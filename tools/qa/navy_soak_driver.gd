@@ -1,0 +1,618 @@
+extends RefCounted
+## Lane navy-n12 (2026-12-17): the navy / air part of one friend in the server soak (tools/qa/server_soak.gd owns it
+## for p0 and p1 when --navy_at is given). Every order goes through the network command path (sim.enqueue ->
+## Lockstep); it only READS sim state (placement checks, unit rows, ports, lines, vessels, events).
+##   navy_at        p0 (the admin) turns sandbox + instant build on for colonies 0 and 1 (WORLD cheats); each player
+##                  then places 2 docks, a harbour and 2 airports (Commands.place, spots found by placement_error_for)
+##   ports built    each player tries real recruits (patrol_boat, landing_craft, destroyer at a dock; fighter, bomber,
+##                  air_transport, scout_plane at an airport) and logs the refusals; opens a barge line dock<->dock
+##                  (route planned with WaterRoute) and a cargo-plane line airport<->airport, then adds a vessel to each
+##   navy_at+100    the admin spawns each player's fleet (one ship per squad) on its dock water and its planes on its
+##                  airport (army_spawn: the recruit path is refused, Finding 1)
+##   every 45 s     ship orders: warships sail a planned route between the two docks / return to base; the landing
+##                  craft UNLOAD_AT a beach by the other dock (no riders: Finding 2) / return to base
+##   every 30 s     plane orders: go, scout, patrol, strike, home, base in turn (refusals counted per op)
+##   front_at       (= --army_at) the admin spawns militia, warships and planes of BOTH players a few tiles apart by
+##                  player 1's home and dock; each side orders its own to engage the other's centroid every 30 s
+## Prints (cumulative per process; the judge takes each process's last line and sums):
+##   NAVY cnt role= proc= k=v ...           every window and at the end
+##   NAVY pvp t= tick= war= d01= d10= ...   (p0) the PvP state every window: why fights do or do not happen
+##   NAVY dump role= tag= tick= rows=...    (p0) every ship / plane row before the restart and after the load
+##   NAVY leave|attach role= at_sea= airborne=   ships sailing / planes in the air when p1 drops and comes back
+##   NAVY ev role= t= <what>                placements, refusals (first 3 of each), lines, spawns
+
+const Commands = preload("res://sim/commands.gd")
+const CA = preload("res://sim/army/commands_army.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Defs = preload("res://sim/defs.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const Vessel = preload("res://sim/transport/vessel.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
+const Ships = preload("res://sim/army/ship.gd")
+
+const AIR_OPS := ["go", "scout", "patrol", "strike", "home", "base"]
+const SHIP_CLS := ["patrol_boat", "landing_craft", "destroyer"]
+const PLANE_CLS := ["fighter", "bomber", "air_transport", "scout_plane"]
+const WANT := {"dock": 2, "harbour": 1, "airport": 2}
+const TRIES := {"dock": 4, "harbour": 2, "airport": 4}   # placement scans per kind (each is up to ~2k checks)
+const SEND_GAP := 1.5          # seconds between two queued navy commands (a refusal event is pinned on the last one)
+const FLEET_DELAY := 100.0     # navy_at + this: the admin's army_spawn fleet (after the recruit tries)
+
+var ev: Callable               # host's _ev(String)
+var role := "p0"
+var navy_at := -1.0
+var front_at := -1.0
+
+var proc := 0
+var cheats_for := {}           # pid -> true (admin: sandbox + instant sent)
+var placed := {}               # kind -> tries
+var next_place := 0.0
+var recruit_q := false
+var recruit_check := -1.0
+var recruit_done := false
+var fleet_for := {}            # pid -> true (admin)
+var front_done := false
+var line_sent := {}            # "boat" / "air" -> true
+var vessel_sent := {}          # "boat" / "air" -> true
+var q: Array = []              # [cmd, tag]
+var next_send := 0.0
+var last_tag := ""
+var last_tag_t := -99.0
+var sent := {}
+var refused := {}
+var logged := {}
+var seen: Array = []           # the events ring as last seen (to find new entries)
+var next_ev_scan := 0.0
+var next_ship := 0.0
+var ship_step := 0
+var next_air := 0.0
+var air_step := 0
+var next_front := 0.0
+var next_sample := 0.0
+var plan = null                # one WaterRoute planner at a time
+var plan_cb: Callable
+var plan_started := 0.0
+var cnt := {"ships_recruited": 0, "planes_recruited": 0, "freight_boat": 0, "freight_air": 0, "refuels": 0,
+	"casualties_p0": 0, "casualties_p1": 0, "planes_shot_down": 0, "planes_lost": 0, "ships_sunk": 0, "ships_hit": 0,
+	"ships_spawned": 0, "planes_spawned": 0, "front_fights": 0}
+var vst := {}                  # vessel id -> last st
+var fuel_seen := {}            # row -> fuel (my planes)
+var rows := {}                 # (p0) row -> [kind, faction, mover, airborne]
+var hit_rows := {}
+
+func _init(p_ev: Callable, p_role: String, p_navy_at: float, p_front_at: float) -> void:
+	ev = p_ev
+	role = p_role
+	navy_at = p_navy_at
+	front_at = p_front_at
+	proc = OS.get_process_id()
+
+func _say(what: String) -> void:
+	ev.call("NAVY " + what)
+
+func _once(key: String, what: String, n: int = 3) -> void:
+	var k := int(logged.get(key, 0))
+	if k < n:
+		logged[key] = k + 1
+		_say(what)
+
+## Once per frame while attached (server_soak._script).
+func tick(s, me: int, now: float) -> void:
+	if navy_at < 0.0 or now < navy_at or s.army == null or s.transport == null:
+		return
+	_plan_step()
+	if now >= next_ev_scan:
+		next_ev_scan = now + 0.5
+		_scan_events(s, me, now)
+	if not q.is_empty() and now >= next_send:
+		next_send = now + SEND_GAP
+		var it: Array = q.pop_front()
+		var cmd: Dictionary = it[0]
+		cmd["tick"] = s.tick
+		s.enqueue(cmd)
+		last_tag = String(it[1])
+		last_tag_t = now
+		sent[last_tag] = int(sent.get(last_tag, 0)) + 1
+	if me == 0:
+		_admin(s, now)
+	if me > 1:
+		return
+	var c = s.players[me].colony
+	if not bool(c.sandbox):
+		return
+	if now >= next_place:
+		next_place = now + 30.0
+		_place_ports(s, me)
+	var ports := _ports(s, me)
+	if not recruit_q and not ports[DT.P_DOCK].is_empty() and not ports[DT.P_AIRPORT].is_empty():
+		recruit_q = true
+		var dock: Dictionary = ports[DT.P_DOCK][0]
+		var air: Dictionary = ports[DT.P_AIRPORT][0]
+		for cls in SHIP_CLS:
+			q.append([Commands.recruit(s.tick, int(dock.bid), cls, 1), "recruit:" + cls])
+		for cls in PLANE_CLS:
+			q.append([Commands.recruit(s.tick, int(air.bid), cls, 1), "recruit:" + cls])
+		recruit_check = now + 30.0
+	if recruit_check > 0.0 and now >= recruit_check and not recruit_done:
+		recruit_done = true
+		var n := _mine(s, me)
+		cnt.ships_recruited = n.ships
+		cnt.planes_recruited = n.based
+		_say("recruit check role=%s ships=%d planes=%d based=%d (before any army_spawn)" % [role, n.ships, n.planes, n.based])
+	_freight(s, me, ports, now)
+	if now >= next_sample:
+		next_sample = now + 1.0
+		_sample(s, me)
+	if now >= navy_at + FLEET_DELAY + 20.0 and now >= next_ship:
+		next_ship = now + 45.0
+		_ship_orders(s, me, ports)
+		ship_step += 1
+	if now >= navy_at + FLEET_DELAY + 30.0 and now >= next_air:
+		next_air = now + 30.0
+		_air_orders(s, me, ports)
+		air_step += 1
+	if front_at > 0.0 and now >= front_at + 20.0 and now >= next_front:
+		next_front = now + 30.0
+		_front_orders(s, me)
+
+# --- admin (p0) --------------------------------------------------------------------------------------------------
+
+func _admin(s, now: float) -> void:
+	for pid in mini(2, s.players.size()):
+		if not bool(s.players[pid].present):
+			continue
+		if not cheats_for.has(pid):
+			cheats_for[pid] = true
+			s.enqueue(Commands.cheat(s.tick, "sandbox", ["on"], pid))
+			s.enqueue(Commands.cheat(s.tick, "instant", ["on"], pid))
+			_say("ev role=%s t=%.1f sandbox + instant on for pid %d" % [role, now, pid])
+		if now >= navy_at + FLEET_DELAY and not fleet_for.has(pid):
+			var ports := _ports(s, pid)
+			if not ports[DT.P_DOCK].is_empty() and not ports[DT.P_AIRPORT].is_empty():
+				fleet_for[pid] = true
+				_spawn_fleet(s, pid, ports, now)
+	if front_at > 0.0 and now >= front_at and not front_done and s.players.size() > 1:
+		front_done = true
+		_spawn_front(s, now)
+
+func _spawn_fleet(s, pid: int, ports: Dictionary, now: float) -> void:
+	var fac := AD.player_faction(pid)
+	var los = s.army.los
+	var berth: Vector2i = ports[DT.P_DOCK][0].berth
+	var ns := 0
+	for i in SHIP_CLS.size():
+		var w: Vector2i = Ships.find_water(los, berth.x + i * 2, berth.y, 10)
+		if w.x < 0:
+			continue
+		s.enqueue(CA.army_spawn(s.tick, SHIP_CLS[i], fac, w.x, w.y, 1, -2))
+		ns += 1
+	var land: Vector2i = ports[DT.P_AIRPORT][0].land
+	for i in PLANE_CLS.size():
+		s.enqueue(CA.army_spawn(s.tick, PLANE_CLS[i], fac, land.x + i, land.y, 1, -2))
+	cnt.ships_spawned += ns
+	cnt.planes_spawned += PLANE_CLS.size()
+	_say("ev role=%s t=%.1f fleet spawned for pid %d: %d ships by dock %s, %d planes on airport %s" % [role, now, pid, ns,
+		str(berth), PLANE_CLS.size(), str(land)])
+
+## Militia, warships and planes of players 0 and 1 a few tiles apart by player 1's home and dock: a real fight once
+## relations.can_damage allows it (the per-window NAVY pvp line says whether it does).
+func _spawn_front(s, now: float) -> void:
+	var los = s.army.los
+	var h: Vector2i = s.players[1].colony.home
+	var f := _land_near(los, h + Vector2i(7, 5))
+	var g := _land_near(los, f + Vector2i(3, 0))
+	var f0 := AD.player_faction(0)
+	var f1 := AD.player_faction(1)
+	if f.x >= 0 and g.x >= 0:
+		s.enqueue(CA.army_spawn(s.tick, "militia", f0, f.x, f.y, 8, -2))
+		s.enqueue(CA.army_spawn(s.tick, "militia", f1, g.x, g.y, 8, -2))
+		s.enqueue(CA.army_spawn(s.tick, "fighter", f0, f.x, f.y + 3, 2, -2))
+		s.enqueue(CA.army_spawn(s.tick, "bomber", f1, g.x, g.y + 3, 2, -2))
+	var ports := _ports(s, 1)
+	var nw := 0
+	if not ports[DT.P_DOCK].is_empty():
+		var b: Vector2i = ports[DT.P_DOCK][0].berth
+		var w0: Vector2i = Ships.find_water(los, b.x + 3, b.y, 10)
+		var w1: Vector2i = Ships.find_water(los, b.x + 5, b.y, 10)
+		if w0.x >= 0 and w1.x >= 0:
+			for k in ["destroyer", "patrol_boat"]:
+				s.enqueue(CA.army_spawn(s.tick, k, f0, w0.x, w0.y, 1, -2))
+				s.enqueue(CA.army_spawn(s.tick, k, f1, w1.x, w1.y, 1, -2))
+			nw = 4
+	_say("ev role=%s t=%.1f front spawned at %s / %s (land) and %d warships by pid 1's dock" % [role, now, str(f), str(g), nw])
+
+static func _land_near(los, p: Vector2i) -> Vector2i:
+	for r in 12:
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var x := posmod(p.x + dx, Defs.WORLD_W)
+				var y := p.y + dy
+				if y > 2 and y < Defs.WORLD_H - 3 and los.tile(x, y) != Defs.Terrain.WATER and los.walkable(x, y, 0):
+					return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+# --- ports and freight -------------------------------------------------------------------------------------------
+
+static func _ports(s, pid: int) -> Dictionary:
+	var out := {DT.P_DOCK: [], DT.P_HARBOUR: [], DT.P_AIRPORT: []}
+	for p in s.transport.ports_of(pid):
+		if out.has(int(p.kind)):
+			out[int(p.kind)].append(p)
+	return out
+
+func _place_ports(s, me: int) -> void:
+	var ports := _ports(s, me)
+	var have := {"dock": ports[DT.P_DOCK].size(), "harbour": ports[DT.P_HARBOUR].size(), "airport": ports[DT.P_AIRPORT].size()}
+	var avoid: Array = []
+	for k in ports:
+		for p in ports[k]:
+			avoid.append(p.land)
+	var home: Vector2i = s.players[me].colony.home
+	for kind in ["dock", "airport", "harbour", "dock", "airport"]:
+		if int(have[kind]) >= int(WANT[kind]):
+			continue
+		var tries := int(placed.get(kind, 0))
+		if tries >= int(TRIES[kind]):
+			continue
+		placed[kind] = tries + 1
+		var why := "no spot"
+		var got := Vector2i(-1, -1)
+		var n := 0
+		for d in range(2, 34):
+			for dy in range(-d, d + 1):
+				for dx in range(-d, d + 1):
+					if maxi(absi(dx), absi(dy)) != d or (dx + dy) % 2 != 0:
+						continue
+					var x := posmod(home.x + dx, Defs.WORLD_W)
+					var y := home.y + dy
+					var near := false
+					for a in avoid:
+						if Defs.tile_dist(a, Vector2i(x, y)) < 10:
+							near = true
+							break
+					if near:
+						continue
+					n += 1
+					var e: String = s.placement_error_for(kind, x, y, me)
+					if e == "":
+						got = Vector2i(x, y)
+						break
+					why = e
+				if got.x >= 0:
+					break
+			if got.x >= 0:
+				break
+		if got.x >= 0:
+			s.enqueue(Commands.place(s.tick, kind, got.x, got.y))
+			avoid.append(got)
+			have[kind] = int(have[kind]) + 1
+			_once("place:" + kind, "ev role=%s place %s at %s (try %d, %d spots checked)" % [role, kind, str(got), tries + 1, n], 4)
+		else:
+			_once("noplace:" + kind, "ev role=%s no %s spot (try %d, %d spots): %s" % [role, kind, tries + 1, n, why], 4)
+
+func _freight(s, me: int, ports: Dictionary, now: float) -> void:
+	var tr = s.transport
+	var docks: Array = ports[DT.P_DOCK] + ports[DT.P_HARBOUR]
+	if docks.size() >= 2 and not line_sent.has("boat") and plan == null:
+		line_sent["boat"] = true
+		var a: Dictionary = docks[0]
+		var b: Dictionary = docks[1]
+		_plan(s, a.berth, b.berth, false, int(DT.VESSELS[DT.V_BARGE].range), func(pts: Array, why):
+			if pts.size() < 2:
+				_say("ev role=%s barge route %s -> %s not found: %s" % [role, str(a.berth), str(b.berth), str(why)])
+				return
+			q.append([Commands.line(0, int(a.id), int(b.id), DT.V_BARGE, [], 2, CA.pts_json(pts), 1), "line:boat"])
+			_say("ev role=%s barge line %d -> %d queued (%d points)" % [role, int(a.id), int(b.id), pts.size()]))
+	if ports[DT.P_AIRPORT].size() >= 2 and not line_sent.has("air"):
+		line_sent["air"] = true
+		var a2: Dictionary = ports[DT.P_AIRPORT][0]
+		var b2: Dictionary = ports[DT.P_AIRPORT][1]
+		q.append([Commands.line(0, int(a2.id), int(b2.id), DT.V_CARGO_PLANE, [], 2, [], 1), "line:air"])
+		_say("ev role=%s cargo-plane line %d -> %d queued" % [role, int(a2.id), int(b2.id)])
+	for l in tr.lines_of(me):
+		var key := "air" if int(l.v) == DT.V_CARGO_PLANE else "boat"
+		if not vessel_sent.has(key):
+			vessel_sent[key] = true
+			q.append([Commands.vessel(0, int(l.id)), "vessel:" + key])
+			_say("ev role=%s line %d (%s) is open: state=%d; adding a vessel" % [role, int(l.id), key, int(l.state)])
+	for v in tr.vessels_of(me):
+		var id := int(v.id)
+		var st := int(v.st)
+		var was := int(vst.get(id, -1))
+		if was == Vessel.ST_SAILING and st == Vessel.ST_UNLOADING:
+			if int(v.kind) == DT.V_CARGO_PLANE or int(v.kind) == DT.V_PASSENGER_PLANE:
+				cnt.freight_air += 1
+			else:
+				cnt.freight_boat += 1
+		vst[id] = st
+
+# --- orders ------------------------------------------------------------------------------------------------------
+
+## My live squads by what leads them: {"ship": [[sq, lc?, tile]], "plane": [[sq, tile]], "land": [[sq, tile]]}.
+static func _squads(s, me: int) -> Dictionary:
+	var a = s.army
+	var fac := AD.player_faction(me)
+	var out := {"ship": [], "plane": [], "land": []}
+	var seen_sq := {}
+	for u in a.n:
+		var st: int = a.state[u]
+		if st == AD.St.FREE or st == AD.St.DOWNED or a.faction[u] != fac:
+			continue
+		var sq: int = a.squad[u]
+		if sq < 0 or seen_sq.has(sq):
+			continue
+		seen_sq[sq] = true
+		var t := Vector2i(a.x[u] >> 8, a.y[u] >> 8)
+		var m: int = a.mover[u]
+		if m == AD.Mover.SHIP:
+			out.ship.append([sq, String(AD.UNITS[a.kind[u]].id) == "landing_craft", t])
+		elif m == AD.Mover.FLY:
+			out.plane.append([sq, t])
+		else:
+			out.land.append([sq, t])
+	return out
+
+func _ship_orders(s, me: int, ports: Dictionary) -> void:
+	var docks: Array = ports[DT.P_DOCK] + ports[DT.P_HARBOUR]
+	if docks.is_empty():
+		return
+	var los = s.army.los
+	var sqs: Dictionary = _squads(s, me)
+	for it in sqs.ship:
+		var sq := int(it[0])
+		var lc := bool(it[1])
+		var at: Vector2i = it[2]
+		var phase := (ship_step + sq) % (3 if lc else 2)
+		if phase == 1:
+			q.append([CA.return_to_base(0, sq, []), "ship:home"])
+			continue
+		if phase == 2:
+			continue
+		var dst: Dictionary = docks[(ship_step / 2 + sq) % docks.size()]
+		if lc:
+			var beach := _beach(los, dst.berth)
+			if beach.x >= 0:
+				q.append([CA.unload_at(0, sq, beach.x, beach.y, []), "ship:unload"])
+			else:
+				_once("nobeach", "ev role=%s no beach by %s" % [role, str(dst.berth)])
+			continue
+		var w: Vector2i = Ships.find_water(los, dst.berth.x + 2, dst.berth.y + 2, 10)
+		if w.x < 0 or plan != null or Defs.tile_dist(w, at) < 4:
+			continue
+		_plan(s, at, w, true, WaterRoute.SHIP_RANGE, func(pts: Array, why):
+			if pts.size() < 2:
+				_once("noroute", "ev role=%s ship route %s -> %s not found: %s" % [role, str(at), str(w), str(why)])
+				return
+			q.append([CA.ship_order(0, sq, pts), "ship:sail"]))
+		break      # one planner at a time: the next squads plan on the next round
+
+## A dry walkable tile 4-next to sailable water, near tile p.
+static func _beach(los, p: Vector2i) -> Vector2i:
+	for r in range(1, 10):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var x := posmod(p.x + dx, Defs.WORLD_W)
+				var y := p.y + dy
+				if los.tile(x, y) == Defs.Terrain.WATER or not los.walkable(x, y, 0):
+					continue
+				for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					if Ships.sail_ok(los, x + o.x, y + o.y):
+						return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+func _air_orders(s, me: int, ports: Dictionary) -> void:
+	var sqs: Dictionary = _squads(s, me)
+	if sqs.plane.is_empty():
+		return
+	var op: String = AIR_OPS[air_step % AIR_OPS.size()]
+	var other := 1 - me
+	var tgt: Vector2i = s.players[other].colony.home if other < s.players.size() else s.players[me].colony.home + Vector2i(20, 0)
+	if op == "base" and not ports[DT.P_AIRPORT].is_empty():
+		tgt = ports[DT.P_AIRPORT][air_step / AIR_OPS.size() % ports[DT.P_AIRPORT].size()].berth
+	for it in sqs.plane:
+		var sq := int(it[0])
+		if op == "home":
+			q.append([CA.air_order(0, sq, op), "air:" + op])
+		else:
+			q.append([CA.air_order(0, sq, op, tgt.x, tgt.y), "air:" + op])
+
+## Player 0's and 1's land squads engage the other side's nearest squad; their warships sail at the other's ships.
+func _front_orders(s, me: int) -> void:
+	if s.players.size() < 2:
+		return
+	var mine: Dictionary = _squads(s, me)
+	var theirs: Dictionary = _squads(s, 1 - me)
+	var land: Array = []
+	for it in mine.land:
+		land.append(int(it[0]))
+	var tgt := Vector2i(-1, -1)
+	if not land.is_empty() and not theirs.land.is_empty():
+		tgt = _nearest(mine.land[0][1], theirs.land)
+	if tgt.x >= 0:
+		q.append([Commands.army_order(0, land, "engage", tgt.x, tgt.y), "front:engage"])
+	var ftgt := Vector2i(-1, -1)
+	if not theirs.ship.is_empty():
+		for it in mine.ship:
+			if not bool(it[1]):
+				ftgt = _nearest(it[2], theirs.ship)
+				if Defs.tile_dist(ftgt, it[2]) <= 12 and Defs.tile_dist(ftgt, it[2]) >= 2:
+					q.append([CA.ship_order(0, int(it[0]), [it[2], ftgt]), "front:sail"])
+	_once("front%d" % (int(sent.get("front:engage", 0)) / 10), "ev role=%s front: %d land squads -> %s, ships %d vs %d" % [
+		role, land.size(), str(tgt), mine.ship.size(), theirs.ship.size()], 1)
+
+static func _nearest(from: Vector2i, items: Array) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var bd := 1 << 30
+	for it in items:
+		var t: Vector2i = it[it.size() - 1]
+		var d: int = Defs.tile_dist(from, t)
+		if d < bd:
+			bd = d
+			best = t
+	return best
+
+# --- the planner (one WaterRoute at a time, a slice per frame) ---------------------------------------------------
+
+func _plan(s, from: Vector2i, to: Vector2i, deep: bool, max_len: int, cb: Callable) -> void:
+	plan = WaterRoute.new(s.world, from, to, deep, max_len)
+	plan_cb = cb
+	plan_started = Time.get_ticks_msec()
+
+func _plan_step() -> void:
+	if plan == null:
+		return
+	if plan.step(3000) or Time.get_ticks_msec() - plan_started > 60000:
+		var p = plan
+		plan = null
+		plan_cb.call(p.result if p.done else [], p.reason if p.done else "timed out")
+
+# --- events: refusals pinned on the last command sent ------------------------------------------------------------
+
+func _scan_events(s, me: int, now: float) -> void:
+	var cur: Array = s.events
+	if cur.size() == seen.size() and (cur.is_empty() or (cur[cur.size() - 1] == seen[seen.size() - 1] and cur[0] == seen[0])):
+		return
+	var to: Array = s.event_to
+	var k := mini(cur.size(), seen.size())
+	while k > 0:
+		var ok := true
+		for i in k:
+			if cur[i] != seen[seen.size() - k + i]:
+				ok = false
+				break
+		if ok:
+			break
+		k -= 1
+	for i in range(k, cur.size()):
+		var who := int(to[i]) if i < to.size() else -1
+		if who != me and who != -1:
+			continue
+		var m := String(cur[i])
+		if m.begins_with("Can't recruit") or m.begins_with("Can't order that") or m.contains("line") and m.begins_with("Can't"):
+			var tag := last_tag if now - last_tag_t < 6.0 else "?"
+			refused[tag] = int(refused.get(tag, 0)) + 1
+			_once("ref:" + tag, "ev role=%s refused %s: %s" % [role, tag, m])
+	seen = cur.duplicate()
+
+# --- samples: casualties, hits, refuels --------------------------------------------------------------------------
+
+func _sample(s, me: int) -> void:
+	var a = s.army
+	var mf := AD.player_faction(me)
+	for u in a.n:
+		if a.state[u] == AD.St.FREE or a.faction[u] != mf or a.mover[u] != AD.Mover.FLY:
+			continue
+		var f: int = a.fuel[u]
+		if fuel_seen.has(u) and f > int(fuel_seen[u]):
+			cnt.refuels += 1
+		fuel_seen[u] = f
+	if me != 0:
+		return
+	var f0 := AD.player_faction(0)
+	var f1 := AD.player_faction(1)
+	for u in a.n:
+		var st: int = a.state[u]
+		var live := st != AD.St.FREE and st != AD.St.DOWNED
+		if rows.has(u):
+			var r: Array = rows[u]
+			if not live or a.kind[u] != int(r[0]) or a.faction[u] != int(r[1]):
+				rows.erase(u)
+				cnt["casualties_p0" if int(r[1]) == f0 else "casualties_p1"] += 1
+				if int(r[2]) == AD.Mover.FLY:
+					cnt["planes_shot_down" if bool(r[3]) else "planes_lost"] += 1
+				elif int(r[2]) == AD.Mover.SHIP:
+					cnt.ships_sunk += 1
+				if not live:
+					continue
+		if not live:
+			continue
+		var fac: int = a.faction[u]
+		if fac != f0 and fac != f1:
+			continue
+		rows[u] = [a.kind[u], fac, a.mover[u], (a.flags[u] & AD.F_AIRBORNE) != 0]
+		if a.mover[u] == AD.Mover.SHIP and a.hp[u] < a.hpmax[u] and not hit_rows.has(u):
+			hit_rows[u] = true
+			cnt.ships_hit += 1
+		if a.state[u] == AD.St.FIGHT:
+			cnt.front_fights += 1
+
+# --- the host's hooks --------------------------------------------------------------------------------------------
+
+## My ships sailing and planes in the air (for the drop / rejoin lines).
+static func _mine(s, me: int) -> Dictionary:
+	var a = s.army
+	var fac := AD.player_faction(me)
+	var out := {"ships": 0, "at_sea": 0, "planes": 0, "airborne": 0, "based": 0}
+	if a == null:
+		return out
+	for u in a.n:
+		if a.state[u] == AD.St.FREE or a.faction[u] != fac:
+			continue
+		if a.mover[u] == AD.Mover.SHIP:
+			out.ships += 1
+			out.at_sea += 1 if a.state[u] == AD.St.MOVE else 0
+		elif a.mover[u] == AD.Mover.FLY:
+			out.planes += 1
+			out.airborne += 1 if (a.flags[u] & AD.F_AIRBORNE) != 0 else 0
+			out.based += 1 if a.base[u] != 0 else 0
+	return out
+
+func moving_line(s, me: int, what: String, now: float) -> void:
+	if navy_at < 0.0 or s == null or me < 0:
+		return
+	var m := _mine(s, me)
+	_say("%s role=%s t=%.1f tick=%d ships=%d at_sea=%d planes=%d airborne=%d based=%d" % [what, role, now, int(s.tick),
+		m.ships, m.at_sea, m.planes, m.airborne, m.based])
+
+## Every ship / plane row: u:kind:fac:x:y:fuel:hp:state:vwp (the judge compares the restart's two dumps).
+func dump(s, tag: String) -> void:
+	if navy_at < 0.0 or s == null or s.army == null:
+		return
+	var a = s.army
+	var parts: PackedStringArray = []
+	for u in a.n:
+		if a.state[u] == AD.St.FREE or (a.mover[u] != AD.Mover.SHIP and a.mover[u] != AD.Mover.FLY):
+			continue
+		parts.append("%d:%s:%d:%d:%d:%d:%d:%d:%d" % [u, AD.UNITS[a.kind[u]].id, a.faction[u], a.x[u], a.y[u], a.fuel[u],
+			a.hp[u], a.state[u], a.vwp[u]])
+	_say("dump role=%s tag=%s tick=%d n=%d rows=%s" % [role, tag, int(s.tick), parts.size(), ";".join(parts)])
+
+func pvp_line(s, now: float) -> void:
+	if navy_at < 0.0 or s == null or s.relations == null or s.players.size() < 2:
+		return
+	var r = s.relations
+	var t := int(s.tick)
+	var a = s.army
+	var fight := [0, 0]
+	var f0 := AD.player_faction(0)
+	var f1 := AD.player_faction(1)
+	if a != null:
+		for u in a.n:
+			if a.state[u] == AD.St.FIGHT:
+				if a.faction[u] == f0:
+					fight[0] += 1
+				elif a.faction[u] == f1:
+					fight[1] += 1
+	_say("pvp t=%.0f tick=%d war=%s d01=%s d10=%s prot0=%s prot1=%s sh0=%s sh1=%s fight0=%d fight1=%d online1=%s" % [now, t,
+		str(r.war(t)), str(r.can_damage(0, 1, t)), str(r.can_damage(1, 0, t)), str(r.protected(0, t)), str(r.protected(1, t)),
+		str(r.shielded(0, t)), str(r.shielded(1, t)), fight[0], fight[1], str(bool(s.players[1].present))])
+
+func counters_line(now: float) -> void:
+	if navy_at < 0.0:
+		return
+	var parts: PackedStringArray = []
+	for k in cnt:
+		parts.append("%s=%d" % [k, int(cnt[k])])
+	var tags: Array = sent.keys()
+	tags.sort()
+	for tg in tags:
+		parts.append("sent.%s=%d" % [tg, int(sent[tg])])
+	var rt: Array = refused.keys()
+	rt.sort()
+	for tg in rt:
+		parts.append("refused.%s=%d" % [tg, int(refused[tg])])
+	_say("cnt role=%s proc=%d t=%.0f %s" % [role, proc, now, " ".join(parts)])

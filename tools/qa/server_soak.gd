@@ -29,6 +29,7 @@ const CA = preload("res://sim/army/commands_army.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const SleepVote = preload("res://sim/sleep_vote.gd")
 const Defs = preload("res://sim/defs.gd")
+const NavyDriver = preload("res://tools/qa/navy_soak_driver.gd")
 
 const TURNS_PER_FRAME := 24
 const REJOIN_EVERY_MS := 3000
@@ -45,6 +46,8 @@ var army_at := -1.0
 var outpost_at := -1.0
 var letter_s := 90.0
 var win_s := 30.0
+var navy_at := -1.0          # lane navy-n12: p0 / p1 drive ships, planes, freight lines and the PvP front from here
+var navy = null
 
 var ses
 var bot
@@ -100,9 +103,12 @@ func _initialize() -> void:
 			"outpost_at": outpost_at = kv[1].to_float()
 			"letter_s": letter_s = kv[1].to_float()
 			"win_s": win_s = kv[1].to_float()
+			"navy_at": navy_at = kv[1].to_float()
 	if t0 <= 0.0:
 		t0 = Time.get_unix_time_from_system()
 	DirAccess.make_dir_recursive_absolute(out)
+	if navy_at > 0.0 and (role == "p0" or role == "p1"):
+		navy = NavyDriver.new(_ev, role, navy_at, army_at)
 	next_letter = _t() + 30.0 + float(role.trim_prefix("p").to_int()) * 7.0
 	_ev("start port=%d profile=%d end_at=%d leave_at=%d stop_at=%s" % [port, Session.profile(), int(end_at), int(leave_at), str(stop_at)])
 	_join()
@@ -140,7 +146,10 @@ func _join() -> void:
 		if mine_ses != ses:
 			return                     # an old session's late word
 		ended_why = why
-		_ev("ended why='%s'" % why))
+		_ev("ended why='%s'" % why)
+		if navy != null and my_pid == 0 and ses.ls.sim != null:
+			navy.dump(ses.ls.sim, "ended")
+			navy.moving_line(ses.ls.sim, my_pid, "ended", _t()))
 	root.add_child(ses)
 	joins += 1
 	var nm := "Friend%s" % role.trim_prefix("p")
@@ -160,6 +169,10 @@ func _on_attached(sim, first: bool) -> void:
 	bot = Bot.new(0 if my_pid == 0 else 1, my_pid)
 	_ev("attached first=%s pid=%d admin=%s turn=%d tick=%d players=%d" % [str(first), my_pid, str(ses.is_admin()),
 		int(ses.ls.turn), int(sim.tick), sim.players.size()])
+	if navy != null:
+		navy.moving_line(sim, my_pid, "attach", _t())
+		if my_pid == 0:
+			navy.dump(sim, "attach")
 	if role == "p0" and my_pid == 0:
 		sim.enqueue(Commands.set_speed(sim.tick, 3))
 		sim.enqueue(Commands.set_paused(sim.tick, false))
@@ -173,6 +186,8 @@ func _process(_delta: float) -> bool:
 		return true
 	if leave_at > 0.0 and now >= leave_at and role != "p0":
 		_ev("leaving (clean close)")
+		if navy != null and attached and ses.ls.sim != null:
+			navy.moving_line(ses.ls.sim, my_pid, "leave", now)
 		_finish("left")
 		return true
 	if ended_why != "":
@@ -251,7 +266,9 @@ func _script(now: float) -> void:
 			_ev("letter n=%d to=%d goods=%s" % [letters_sent, to, str(goods)])
 	if role == "p0" and my_pid == 0:
 		_admin(s, now)
-	if army_at > 0.0 and now >= army_at + 15.0 and now >= next_army_order:
+	if navy != null:
+		navy.tick(s, my_pid, now)
+	if navy == null and army_at > 0.0 and now >= army_at + 15.0 and now >= next_army_order:
 		next_army_order = now + 45.0
 		_army_orders(s)
 	if outpost_at > 0.0 and now >= outpost_at + 20.0 and not outpost_ok and outpost_tries < 3 and now >= outpost_at + 20.0 + outpost_tries * 30.0:
@@ -382,12 +399,18 @@ func _win_print(now: float) -> void:
 			w_maxgap, w_tick_us / maxi(1, w_turns), w_tick_max, desyncs,
 			Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, int(Performance.get_monitor(Performance.OBJECT_COUNT)),
 			pop, bld, str(s.sleeping), a_mine, a_all])
+		if navy != null:
+			navy.counters_line(now)
+			if my_pid == 0:
+				navy.pvp_line(s, now)
 	_win_reset()
 
 func _finish(why: String) -> void:
 	if done:
 		return
 	done = true
+	if navy != null:
+		navy.counters_line(_t())
 	print("SOAK done role=%s t=%.1f why='%s' desyncs=%d joins=%d cps=%d letters=%d outpost=%s" % [role, _t(), why, desyncs,
 		joins, cps, letters_sent, str(outpost_ok)])
 	if ses != null:

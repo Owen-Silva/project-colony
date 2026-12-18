@@ -35,14 +35,15 @@ echo "godot=$G min=$MIN port=$P cpus=$(nproc) mem=$(free -m | awk '/Mem:/{print 
 git log --oneline -1 2>/dev/null
 "$G" --headless --path . --import >"$OUT/import.log" 2>&1
 echo "import exit: $?"
-timeout 120 "$G" --headless --path . -s tools/server_join_check.gd -- --create="Soak World" >"$OUT/create.log" 2>&1
+timeout 600 "$G" --headless --path . -s tools/qa/navy_soak_world.gd -- --create="Soak World" >"$OUT/create.log" 2>&1   # lane navy-n12: a coastal seed
+grep -a "^NAVYWORLD" "$OUT/create.log" | tr -d '\r'
 ID=$(grep -a "^CHECK WORLD " "$OUT/create.log" | tr -d '\r' | awk '{print $3}')
 [ -n "$ID" ] || { tail -20 "$OUT/create.log"; echo "SOAK BAD could not create the world"; exit 1; }
 echo "world: $ID"
 
 E=$((MIN * 60))
 pct() { echo $((E * $1 / 100)); }
-R=$(pct 60); ARMY=$(pct 40); OUTP=$(pct 30)
+R=$(pct 60); ARMY=$(pct 40); OUTP=$(pct 30); NAVY=$(pct 5)   # lane navy-n12: p0 / p1 ports, ships, planes, freight from NAVY
 T0=$(date +%s)
 now() { echo $(( $(date +%s) - T0 )); }
 ev() { echo "$(now),$1" >>"$OUT/events.csv"; echo "SOAK JOB t=$(now) $1"; }
@@ -89,12 +90,12 @@ due() { [ -z "${DONE[$1]:-}" ] && [ "$(now)" -ge "$2" ] && DONE[$1]=1; }
 last_sample=-100; last_print=0
 while :; do
 	t=$(now)
-	due p0 0 && launch p0 1 --stop_at=$R --army_at=$ARMY --outpost_at=$OUTP
-	due p1 15 && launch p1 2 --army_at=$ARMY --outpost_at=$OUTP --leave_at=$(pct 25)
+	due p0 0 && launch p0 1 --stop_at=$R --army_at=$ARMY --outpost_at=$OUTP --navy_at=$NAVY
+	due p1 15 && launch p1 2 --army_at=$ARMY --outpost_at=$OUTP --leave_at=$(pct 25) --navy_at=$NAVY
 	due p2 40 && launch p2 3 --army_at=$ARMY --outpost_at=$OUTP
 	due p3 "$(pct 8)" && launch p3 4 --outpost_at=$OUTP
 	due p1leave "$(pct 25)" && ev "p1 leaves (clean close, its own --leave_at)"
-	due p1back $(( $(pct 25) + 120 )) && launch p1 2 --army_at=$ARMY
+	due p1back $(( $(pct 25) + 120 )) && launch p1 2 --army_at=$ARMY --navy_at=$NAVY
 	due p2kill "$(pct 35)" && { ev "p2 SIGKILL (crash)"; alive p2 && kill -KILL "${PID[p2]}"; }
 	due p2back $(( $(pct 35) + 90 )) && launch p2 3 --army_at=$ARMY
 	due p3stop "$(pct 45)" && { ev "p3 SIGSTOP (hung 40 s)"; alive p3 && kill -STOP "${PID[p3]}"; }
@@ -145,7 +146,9 @@ for r in p0 p1 p2 p3 p4 p5; do alive $r && { ev "$r still running after the end:
 ev "end server_exit=${SRV_END:-?} servers=$SRVN wall=$(now)s"
 echo "--- events ---"; tail -60 "$OUT/events.csv"
 echo "--- client ev (non-letter) ---"
-grep -ah "^SOAK ev" "$OUT"/p*.log | tr -d '\r' | grep -v " letter n=" | grep -v "sleep vote\|sleeping=" | cut -c1-220 | head -120
+grep -ah "^SOAK ev" "$OUT"/p*.log | tr -d '\r' | grep -v " letter n=" | grep -v "sleep vote\|sleeping=\| NAVY " | cut -c1-220 | head -120
+echo "--- navy (no dumps) ---"
+grep -ah " NAVY " "$OUT"/p*.log | tr -d '\r' | grep -v " NAVY dump " | cut -c1-260 | tail -100
 echo "--- errors ---"
 grep -aHn -E "SCRIPT ERROR|Parse Error|Compile Error|Program crashed|CrashHandler|^ERROR:" "$OUT"/server-*.log "$OUT"/p*.log | head -30
 echo "--- server lines ---"
