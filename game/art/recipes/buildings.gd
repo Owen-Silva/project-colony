@@ -55,16 +55,33 @@ const LIT_KINDS := ["shelter", "house", "stone_house", "bakery"]
 ## Bounding box of a sprite's window-glass pixels (the FIRE[2..4] glass _window paints, plus a bakery's
 ## oven mouth), relative to the origin. The grade shader treats pixels of those colours inside this box
 ## as emissive at night, so a tree or colonist standing in front still hides the window correctly.
+## Look-lk1: finds the glass with native PackedInt32Array.find over the RGBA8 words instead of get_pixel per
+## pixel (same rect: glass is painted opaque; tools/look_lk1_sheet.gd --time checks every band against the scan).
 static func _window_band(im: Image, o: Vector2i) -> Rect2i:
-	var keys := [P.FIRE[2], P.FIRE[3], P.FIRE[4]]
 	var lo := Vector2i(1 << 20, 1 << 20)
 	var hi := Vector2i(-1, -1)
-	for y in im.get_height():
-		for x in im.get_width():
-			var c := im.get_pixel(x, y)
-			if c.a > 0.5 and (c.is_equal_approx(keys[0]) or c.is_equal_approx(keys[1]) or c.is_equal_approx(keys[2])):
+	if im.get_format() == Image.FORMAT_RGBA8:
+		var px := im.get_data().to_int32_array()
+		var w := im.get_width()
+		for c: Color in [P.FIRE[2], P.FIRE[3], P.FIRE[4]]:
+			var key := c.r8 | (c.g8 << 8) | (c.b8 << 16) | (255 << 24)
+			if key >= 1 << 31:
+				key -= 1 << 32
+			var i := px.find(key)
+			while i >= 0:
+				var x := i % w
+				var y := i / w
 				lo = Vector2i(mini(lo.x, x), mini(lo.y, y))
 				hi = Vector2i(maxi(hi.x, x), maxi(hi.y, y))
+				i = px.find(key, i + 1)
+	else:
+		var keys := [P.FIRE[2], P.FIRE[3], P.FIRE[4]]
+		for y in im.get_height():
+			for x in im.get_width():
+				var c := im.get_pixel(x, y)
+				if c.a > 0.5 and (c.is_equal_approx(keys[0]) or c.is_equal_approx(keys[1]) or c.is_equal_approx(keys[2])):
+					lo = Vector2i(mini(lo.x, x), mini(lo.y, y))
+					hi = Vector2i(maxi(hi.x, x), maxi(hi.y, y))
 	if hi.x < 0:
 		return Rect2i()
 	return Rect2i(lo - o, hi - lo + Vector2i.ONE)
@@ -1244,6 +1261,7 @@ static func draw_home(kind: String, stage: int, v: int, seed: int) -> Image:
 ## Registers stages 0 and 1 of every home with all variants, shadows and night window bands. Variants move
 ## no window, so they share their stage's band (one pixel scan per window layout).
 static func _add_homes(s, seed: int) -> void:
+	_tones.clear()      # every build starts cold (the cache only shares roof work between one build's variants)
 	for kind: String in HOME_KINDS:
 		var sp: Array = HOME_SPEC[kind]
 		for stage in 2:
@@ -1254,6 +1272,7 @@ static func _add_homes(s, seed: int) -> void:
 				# the shake variant swaps the eyebrow windows for dormers: its own band
 				var own: bool = v == 0 or home_look(kind, stage, v).shake
 				s.windows[nm] = _window_band(s.images[nm], s.origins[nm]) if own else s.windows[name]
+	_tones.clear()
 
 # --- Cached roof tones: a roof pattern is computed once per geometry, then painted per ramp with one
 # native masked blit per tone (variants that only recolour a roof skip the per-pixel pass).
