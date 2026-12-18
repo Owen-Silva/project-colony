@@ -22,6 +22,9 @@ var _btn_retry: Button
 var _btn_page: Button
 var _title_mode := true
 var _scale := 0
+## In a world the card sits bottom-left, left of the health bar (~0.34 of the width at any size): a label wider than
+## this (theme units, x the UI scale) wraps at it instead of covering the bar. 1280x720 shots, lane updater-dl.
+const WRAP_W := 176.0
 var _menu_bar = null                # ui/menu_bar.gd when it has a static reserve_px(viewport_size)
 
 func _ready() -> void:
@@ -154,6 +157,15 @@ func _layout() -> void:
 		panel.grow_horizontal = Control.GROW_DIRECTION_END
 		panel.offset_left = m
 		panel.offset_right = m
+	_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_label.custom_minimum_size.x = 0.0
+	if not _title_mode and _label.visible:
+		var cap := WRAP_W * k
+		var f := _label.get_theme_font("font")
+		var fs := _label.get_theme_font_size("font_size")
+		if f != null and f.get_multiline_string_size(_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > cap:
+			_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_label.custom_minimum_size.x = cap
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.offset_top = -lift
 	panel.offset_bottom = -lift

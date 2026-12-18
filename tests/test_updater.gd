@@ -187,6 +187,19 @@ func scene_test_updater_ui_states(t) -> void:
 		and ui._label.text.contains("download page") and not ui._label.text.contains("Update failed: The")
 		and ui._btn_retry.visible and ui._btn_page.visible, "gave up: plain words + both buttons: %s" % ui._label.text)
 	t.check(view.encloses(ui.panel.get_global_rect()), "failed card inside the view: %s" % ui.panel.get_global_rect())
+	# the longest reason, in a world, at both sizes: the card stays left of the health bar (~0.34 of the width)
+	u.error_text = Updater.GAVE_UP_TEXT % "the download server had a problem (http 503)"
+	u.changed.emit()
+	for sz in [Vector2i(1920, 1080), Vector2i(1280, 720)]:
+		sv.size = sz
+		ui._layout()
+		view = ui.get_viewport().get_visible_rect()
+		r = ui.panel.get_global_rect()
+		t.check(view.encloses(r) and r.end.x <= view.size.x * 0.32 and ui._label.autowrap_mode != TextServer.AUTOWRAP_OFF,
+			"%s: failed card wraps and stays left of the health bar: %s" % [sz, r])
+	ui._title_mode = true
+	ui._layout()
+	t.check(ui._label.autowrap_mode == TextServer.AUTOWRAP_OFF, "title card: no wrap (bottom-right, nothing under it)")
 	sv.free()
 	u.free()
 
