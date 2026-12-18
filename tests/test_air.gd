@@ -702,6 +702,8 @@ func test_air_army_order_refused(t) -> void:
 	t.check(foot >= 0 and not TH.has_event(s.events, "Can't order"), "a soldier squad's move runs: %s" % [s.events])
 	cmd_now(s, CA.army_order(0, [fq, p[3]], "move", h.x + 10, h.y))
 	t.check(TH.has_event(s.events, "Can't order that: %s." % OrdersArmy.E_PLANES), "soldiers and planes together: refused, all or nothing")
+	for op in Air.OPS:     # navy-n11: the refusal names every air order (patrol included)
+		t.check(OrdersArmy.E_PLANES.contains(String(op)), "E_PLANES names the air order '%s'" % op)
 
 # --- 11 put and occ (navy-n10 f) ----------------------------------------------------------------------------------
 

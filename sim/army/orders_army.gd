@@ -33,7 +33,7 @@ const Formations = preload("res://sim/army/formations.gd")
 const CA = preload("res://sim/army/commands_army.gd")
 const Air = preload("res://sim/army/air.gd")
 
-const E_PLANES := "those are planes: give them an air order (go, strike, scout, home or base)"   # navy-n10
+const E_PLANES := "those are planes: give them an air order (go, strike, scout, patrol, home or base)"   # navy-n10 (navy-n11: patrol)
 
 const SUB := AD.SUB
 const TPS := AD.TPS
