@@ -98,8 +98,9 @@ const JOBS_NODES := [
 
 ## v0.2.3 transport (sim/transport/API.md 8, DT.TECH_TRANSPORT; tests/test_transport_hooks.gd checks they match): docks,
 ## harbours, airports. A SEPARATE appended block like JOBS_NODES: NODES stays exactly as it was, and these ids are saved
-## only once researched, so every older save and hash is unchanged. Always known (no switch). Not in unlock_all (the
-## sandbox and the xplat TOWN fixture keep their v0.2.2 tree); `unlock(id)` and research reach them. Grid: row 5.
+## only once researched, so every older (non-sandbox) save and hash is unchanged. Always known (no switch). In
+## unlock_all(true) since navy-n14 (the sandbox and /unlock_tech all open docks, harbours and airports; sandbox-town
+## fixtures moved then). Grid: row 5.
 const TRANSPORT_NODES := [
 	{"id": "boatbuilding", "name": "Boatbuilding", "cost": 60, "req": ["carts", "logistics"], "kinds": ["dock"], "rule": "", "effect": "",
 		"desc": "Docks on any shore and river barges: carry goods and people dock to dock, and use the far bank.", "col": 2, "row": 5},
@@ -110,8 +111,8 @@ const TRANSPORT_NODES := [
 ]
 
 ## Navy/air N1 (navy-air-plan-1216 s3): warships and warplanes. Another SEPARATE appended block, like TRANSPORT_NODES:
-## NODES stays exactly as it was, these ids are saved only once researched, and unlock_all leaves them out, so every
-## older save, fixture and hash is unchanged. Always known. `aviation` (TRANSPORT_NODES) is reused for planes, not
+## NODES stays exactly as it was and these ids are saved only once researched; unlock_all(true) opens them too since
+## navy-n14 (the sandbox and /unlock_tech all reach warships and warplanes). Always known. `aviation` (TRANSPORT_NODES) is reused for planes, not
 ## re-added. Gates follow the transport rows ships and planes are recruited at (N5): Naval yards needs Boatbuilding
 ## (docks), Heavy shipbuilding needs Seafaring (harbours), Radar and AA needs Aviation (airports). Kinds (N4): the
 ## coastal gun on Naval yards, the AA gun and radar post on Radar and AA (BUILDINGS_ARMY rows, Walls pieces 10-12). Rules read by N4/N5: "naval_yards" (patrol boat, landing craft), "destroyer",
@@ -339,12 +340,19 @@ func unlock(id: String) -> void:
 
 ## modern false (the default) = the v0.2.0 tree only. true = the modern nodes as well: the sandbox, /unlock_tech all
 ## and bench pass true since v0.2.1 (sandbox hashes changed then; the xplat TOWN fixture was re-recorded).
+## navy-n14: true also opens TRANSPORT_NODES (docks, harbours, airports) and NAVY_NODES (warships, warplanes); before,
+## "/sandbox on" and "/unlock_tech all" left the dock "locked: research Boatbuilding first".
 func unlock_all(modern: bool = false) -> void:
 	for i in (NODES.size() if modern else BASE_NODE_COUNT):
 		var n: Dictionary = NODES[i]
 		done[n.id] = true
 	if modern and jobs_on:   # J3a: the jobs nodes join "all" only while the jobs system is on
 		for n in JOBS_NODES:
+			done[n.id] = true
+	if modern:
+		for n in TRANSPORT_NODES:
+			done[n.id] = true
+		for n in NAVY_NODES:
 			done[n.id] = true
 	current = ""
 	points.clear()
