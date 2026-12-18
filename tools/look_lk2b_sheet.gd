@@ -50,8 +50,10 @@ func _init() -> void:
 		_time()
 	elif args.has("prof"):
 		_prof()
+	elif args.has("ab"):
+		_ab()
 	else:
-		print("LK2B usage: --strip=<dir>/<name> | --stack=<before>,<after>,<out> | --time | --prof")
+		print("LK2B usage: --strip=<dir>/<name> | --stack=<before>,<after>,<out> | --time | --prof | --ab")
 	quit()
 
 func _strip(out: String) -> void:
@@ -477,3 +479,40 @@ func _prof() -> void:
 			tp[i] += pr[i]
 		print("LK2BP %-26s draw=%.2f outline=%.2f shadow=%.2f band=%.2f gsafe=%.2f" % [k, best[k], pr[0], pr[1], pr[2], pr[3]])
 	print("LK2BP total draw=%.1f outline=%.1f shadow=%.1f band=%.1f gsafe=%.1f" % [tot, tp[0], tp[1], tp[2], tp[3]])
+
+## The lane's speedups A/B in one process: full art builds with B.legacy_draw on (the old paths) and off,
+## interleaved, best of 3 each; then every sprite, origin and window band of the two builds compared byte for byte.
+func _ab() -> void:
+	var A = load("res://game/art/art.gd")
+	var B = load("res://game/art/recipes/buildings.gd")
+	var T = load("res://tests/test_art.gd")
+	A.build(A.ART_SEED, true)
+	var best := {true: INF, false: INF}
+	var keep := {}
+	for r in 3:
+		for leg: bool in [true, false]:
+			B.legacy_draw = leg
+			var c: float = T.calibrate()
+			var t0 := Time.get_ticks_usec()
+			var st = A.build(A.ART_SEED, true)
+			var ms := (Time.get_ticks_usec() - t0) / 1000.0
+			print("LK2BAB round %d %s: %.0f ms calib %.1f ratio %.2f buildings %.1f civic_jobs %.1f industry %.1f transport %.1f outpost %.1f" % [
+				r, "legacy" if leg else "fast", ms, c, ms / c, float(st.ms.get("buildings", 0.0)), float(st.ms.get("civic_jobs", 0.0)),
+				float(st.ms.get("industry", 0.0)), float(st.ms.get("transport", 0.0)), float(st.ms.get("outpost", 0.0))])
+			best[leg] = minf(best[leg], ms)
+			keep[leg] = st
+	B.legacy_draw = false
+	var a = keep[true]
+	var b = keep[false]
+	var same := 0
+	var diff: Array = []
+	for n: String in a.images:
+		var ia: Image = a.images[n]
+		var ib: Image = b.images.get(n)
+		if ib != null and ia.get_size() == ib.get_size() and ia.get_data() == ib.get_data() \
+				and a.origins.get(n) == b.origins.get(n) and a.windows.get(n) == b.windows.get(n):
+			same += 1
+		else:
+			diff.append(n)
+	print("LK2BAB best legacy %.1f ms fast %.1f ms (%.1f ms saved); sprites same %d differ %d (names %d vs %d) %s" % [
+		best[true], best[false], best[true] - best[false], same, diff.size(), a.images.size(), b.images.size(), str(diff.slice(0, 12))])

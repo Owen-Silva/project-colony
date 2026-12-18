@@ -145,9 +145,31 @@ static func _add(s, name: String, im: Image, w: int, h: int, rise: int, depth: i
 static func _lay(im: Image) -> Image:
 	return Px.img(im.get_width(), im.get_height())
 
+## A/B hook for tools/look_lk2b_sheet.gd --ab: true = the pre-lk2b drawing paths (whole-canvas outline,
+## per-pixel blends, every flame pixel sampled). Same pixels either way, only slower; never set in the game.
+static var legacy_draw := false
+
 ## Same result as Px.outline (4-neighbour, 1 px) but done with native blits: fast enough to outline
 ## every part layer separately, which is what gives the internal TS-style part lines.
+## Look-lk2b: works on the used rect (+1 px for the outline) only, like _stamp (nothing outside it changes).
 static func _outline(im: Image, ink: Color) -> void:
+	if legacy_draw:
+		_ink(im, ink, false)
+		return
+	var u := im.get_used_rect()
+	if u.size.x <= 0 or u.size.y <= 0:
+		return
+	u = u.grow(1).intersection(Rect2i(Vector2i.ZERO, im.get_size()))
+	if u.size == im.get_size():
+		_ink(im, ink, im.detect_alpha() != Image.ALPHA_BLEND)
+		return
+	var sub := im.get_region(u)
+	_ink(sub, ink, sub.detect_alpha() != Image.ALPHA_BLEND)
+	im.blit_rect(sub, Rect2i(Vector2i.ZERO, u.size), u.position)
+
+## The outline pass itself. `solid` = no half-transparent pixels in `im`: then laying `im` back over its
+## ink ring is a plain masked copy (an opaque pixel blended over anything is itself), not a per-pixel blend.
+static func _ink(im: Image, ink: Color, solid_px: bool) -> void:
 	var w := im.get_width()
 	var h := im.get_height()
 	var r := Rect2i(0, 0, w, h)
@@ -156,19 +178,27 @@ static func _outline(im: Image, ink: Color) -> void:
 	var out := Px.img(w, h)
 	for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 		out.blit_rect_mask(solid, im, r, o)
-	out.blend_rect(im, r, Vector2i.ZERO)
+	if solid_px:
+		out.blit_rect_mask(im, im, r, Vector2i.ZERO)
+	else:
+		out.blend_rect(im, r, Vector2i.ZERO)
 	im.copy_from(out)
 
 ## Outline a part layer in INK and paste it onto `dst`. Works on the layer's used rect (+1 px for the
 ## outline) only: same pixels as outlining the whole canvas, a fraction of the work on big canvases.
+## Look-lk2b: a layer with no half-transparent pixels (nearly all) is pasted with a masked copy, not a blend.
 static func _stamp(dst: Image, lay: Image) -> void:
 	var u := lay.get_used_rect()
 	if u.size.x <= 0 or u.size.y <= 0:
 		return
 	u = u.grow(1).intersection(Rect2i(Vector2i.ZERO, lay.get_size()))
 	var sub := lay.get_region(u)
-	_outline(sub, P.INK)
-	dst.blend_rect(sub, Rect2i(Vector2i.ZERO, u.size), u.position)
+	var fast := not legacy_draw and dst.get_format() == sub.get_format() and sub.detect_alpha() != Image.ALPHA_BLEND
+	_ink(sub, P.INK, fast)
+	if fast:
+		dst.blit_rect_mask(sub, sub, Rect2i(Vector2i.ZERO, u.size), u.position)
+	else:
+		dst.blend_rect(sub, Rect2i(Vector2i.ZERO, u.size), u.position)
 
 static func _pv(a: Array) -> PackedVector2Array:
 	var out := PackedVector2Array()
@@ -1112,6 +1142,9 @@ static func _flame_frames(seed: int) -> Array:
 			var bw := 6.2 * pow(clampf(1.0 - h, 0.0, 1.0), 0.75) + 0.4
 			for x in 16:
 				var d := absf(x + 0.5 - cx) / bw
+				# look-lk2b: noise is 0..1, so heat can't pass 0.16 here whatever it reads: skip the sample
+				if not legacy_draw and (1.0 - d) * (1.25 - h * 0.9) + 0.5 * (0.5 + h * 0.9) - h * 0.25 < 0.15:
+					continue
 				var n := Px.noise(x * 1.0, y + f * 4.0, seed + 77, 4.0, 32)
 				var heat := (1.0 - d) * (1.25 - h * 0.9) + (n - 0.5) * (0.5 + h * 0.9) - h * 0.25
 				var c := Color(0, 0, 0, 0)
