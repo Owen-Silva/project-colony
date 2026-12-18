@@ -11,7 +11,7 @@ extends SceneTree
 ##   bandits (bombs: splash shells; guns), then scout a far point, then base (re-base to the claim airport: they land
 ##   and refuel from its outpost's store), then go (hold over a point, fighters as air cover, fuel burning). Each
 ##   order waits until every plane is parked with a full tank. Refused on every machine: an AIR_ORDER for a squad
-##   with no planes (the Sim: "Can't order that: that squad has no planes.") and op "patrol" (commands_army).
+##   with no planes (the Sim: "Can't order that: that squad has no planes.") and op "loiter" (no such op: commands_army).
 ##   The host sends an AIR_ORDER for the client's air squad (another player's squad: dropped unheard everywhere).
 ## Every EVERY turns both machines' Lockstep.state_hash must match (and the fixture's, recorded on Linux); the
 ## Lockstep's own checkpoints (HASH_EVERY) must raise no desync.
@@ -38,7 +38,7 @@ const AIR := 0             # the client's colony (pid)
 const HOST_PID := 1        # the host's colony
 const T_RECRUIT := 30
 const T_NOPLANES := 40     # AIR_ORDER for the bandit-free rifle squad: refused by the Sim
-const T_BADOP := 50        # op "patrol": refused by commands_army
+const T_BADOP := 50        # op "loiter" (no such op; "patrol" is a real one since navy-n10): refused by commands_army
 const T_SPOOF := 300       # the host's AIR_ORDER for the client's air squad
 const ORDERS := ["strike", "scout", "base", "go"]
 
@@ -264,7 +264,7 @@ func _client_act() -> void:
 		sent["no_planes"] = u
 	elif u == T_BADOP:
 		var sq0 := _air_sq(s)
-		s.enqueue(CA.air_order(s.tick, sq0 if sq0 >= 0 else rsq, "patrol", bandit_at.x, bandit_at.y))
+		s.enqueue(CA.air_order(s.tick, sq0 if sq0 >= 0 else rsq, "loiter", bandit_at.x, bandit_at.y))
 		sent["bad_op"] = u
 	if u <= T_BADOP:
 		return
@@ -405,7 +405,7 @@ func _judge(f: Dictionary) -> void:
 	if int(f.bandits_left) >= 4:
 		why.append("bandits_left=%d (the strike hit nobody)" % int(f.bandits_left))
 	if int(f.refused) != 2:
-		why.append("refused=%d (want 2: no planes + op patrol; the spoof is dropped unheard)" % int(f.refused))
+		why.append("refused=%d (want 2: no planes + op loiter; the spoof is dropped unheard)" % int(f.refused))
 	if int(f.recruit_refused) != 0:
 		why.append("recruit_refused=%d" % int(f.recruit_refused))
 	if int(f.crashed) != 0:

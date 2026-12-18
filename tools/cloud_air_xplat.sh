@@ -2,7 +2,7 @@
 # navy-n3 step 6: the 2-peer lockstep check for the air force on this OS (tools/qa/air_xplat.gd). A host and a client
 # net/lockstep.gd in memory; the client recruits four planes at its home airport and sends AIR_ORDER strike, scout, base
 # (re-base to the claim airport) and go through Sim.enqueue -> the real command stream, plus two refused AIR_ORDERs (a
-# squad with no planes, op "patrol"); the host an AIR_ORDER for the client's squad (dropped). Same pattern as
+# squad with no planes, op "loiter"); the host an AIR_ORDER for the client's squad (dropped). Same pattern as
 # tools/cloud_navy_cmd_xplat.sh:
 #   MODE=replay (default): runs it against the committed fixture (tools/qa/air_xplat.json; FIXTURE overrides):
 #     every 30 turns host and client hashes must match each other AND the fixture's (recorded on Linux).
