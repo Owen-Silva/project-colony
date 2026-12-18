@@ -12,6 +12,9 @@ extends SceneTree
 ##       times three full builds (+ the test_art calibration), then each home stage/variant's draw, outline, shadow
 ##       and window-band scan (cold roof-tone cache, then warm), and checks _window_band against a pixel scan on
 ##       every sprite with a window band: "LK1T ..." lines
+##   <godot> --headless --path . -s tools/look_lk1_sheet.gd -- --digest
+##       builds this tree's art and prints "LK1D <sprite> <w>x<h> <md5 of its pixels>" for every sprite, sorted
+##       (diff two trees' lines to prove a change pixel-identical)
 ## Rows: 0 = KINDS x stages 0,1,2 (18 cells); 1..3 = shelter, house, stone_house: stages 0,1,2 x the six TILES.
 ## Cell marker (top-left square): green = the exact stage/variant sprite exists, grey = the game falls back.
 ## Works on a tree without look-lk1 (origin/main): no Art.aged_key there, so every stage-1 cell falls back.
@@ -41,9 +44,24 @@ func _init() -> void:
 		_strip(String(args["strip"]))
 	elif args.has("time"):
 		_time()
+	elif args.has("digest"):
+		_digest()
 	else:
-		print("LK1 usage: --strip=<dir>/<name> | --stack=<a.png>,<b.png>,<out.png>")
+		print("LK1 usage: --strip=<dir>/<name> | --stack=<a.png>,<b.png>,<out.png> | --time | --digest")
 	quit()
+
+func _digest() -> void:
+	var A = load("res://game/art/art.gd")
+	var s = A.build(A.ART_SEED, true)
+	var names: Array = s.images.keys()
+	names.sort()
+	for n: String in names:
+		var im: Image = s.images[n]
+		var hc := HashingContext.new()
+		hc.start(HashingContext.HASH_MD5)
+		hc.update(im.get_data())
+		print("LK1D %s %dx%d %s" % [n, im.get_width(), im.get_height(), hc.finish().hex_encode()])
+	print("LK1D done sprites=%d" % names.size())
 
 func _strip(out: String) -> void:
 	var A = load("res://game/art/art.gd")
