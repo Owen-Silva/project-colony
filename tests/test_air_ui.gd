@@ -306,7 +306,7 @@ func scene_test_air_ui_news(t) -> void:
 	var far: Vector2i = s.transport.port(int(d[4])).berth
 	t.check(TA.fly(s, int(q[3]), "base", far.x, far.y) == "" and TA.all_riding(a, men[1], c), "3 aboard the transport")
 	P.poll_news()
-	a.now += 1
+	a.now = maxi(int(a.now), P._ntick) + 1     # (the test bumped now past the sim's tick above; s.step() set it back)
 	for v in men[1]:
 		a._die(v, -1, "drowned")
 	P.poll_news()
