@@ -36,6 +36,10 @@ const Vehicles = preload("res://sim/army/vehicles.gd")
 const AIR_OPS := ["go", "scout", "patrol", "strike", "home", "base"]
 const SHIP_CLS := ["patrol_boat", "landing_craft", "destroyer"]
 const PLANE_CLS := ["fighter", "bomber", "scout_plane"]   # 3 berths per airport; spread over both (spawn_planes parks)
+## Named goods: an "all goods" line (res []) never withdraws from storage (cargo.gd take / avail), and both ends are
+## stock-side with empty buffers, so its vessel slept forever (smoke2: freight 0). The sandbox keeps these topped up.
+const BOAT_RES := [Defs.Res.PLANKS, Defs.Res.STONE]
+const AIR_RES := [Defs.Res.BREAD, Defs.Res.CLOTH]   # a cargo plane carries light goods only (DT.LIGHT)
 const WANT := {"dock": 2, "harbour": 1, "airport": 2}
 const TRIES := {"dock": 4, "harbour": 2, "airport": 4}   # placement scans per kind (each is up to ~2k checks)
 const NAVY_TECH := ["boatbuilding", "seafaring", "aviation", "naval_yards", "shipbuilding_heavy", "radar_aa"]
@@ -326,13 +330,13 @@ func _freight(s, me: int, ports: Dictionary, now: float) -> void:
 			if pts.size() < 2:
 				_say("ev role=%s barge route %s -> %s not found: %s" % [role, str(a.berth), str(b.berth), str(why)])
 				return
-			q.append([Commands.line(0, int(a.id), int(b.id), DT.V_BARGE, [], 2, CA.pts_json(pts), 1), "line:boat"])
+			q.append([Commands.line(0, int(a.id), int(b.id), DT.V_BARGE, BOAT_RES, 2, CA.pts_json(pts), 1), "line:boat"])
 			_say("ev role=%s barge line %d -> %d queued (%d points)" % [role, int(a.id), int(b.id), pts.size()]))
 	if ports[DT.P_AIRPORT].size() >= 2 and not line_sent.has("air"):
 		line_sent["air"] = true
 		var a2: Dictionary = ports[DT.P_AIRPORT][0]
 		var b2: Dictionary = ports[DT.P_AIRPORT][1]
-		q.append([Commands.line(0, int(a2.id), int(b2.id), DT.V_CARGO_PLANE, [], 2, [], 1), "line:air"])
+		q.append([Commands.line(0, int(a2.id), int(b2.id), DT.V_CARGO_PLANE, AIR_RES, 2, [], 1), "line:air"])
 		_say("ev role=%s cargo-plane line %d -> %d queued" % [role, int(a2.id), int(b2.id)])
 	for l in tr.lines_of(me):
 		var key := "air" if int(l.v) == DT.V_CARGO_PLANE else "boat"
