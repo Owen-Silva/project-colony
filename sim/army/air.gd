@@ -401,13 +401,20 @@ static func _patrol_turn(a, u: int, phs: int) -> void:
 ## like an AA gun; the PvP gates are strike's). The spatial hash round the plane, never all pairs; shooters fire in
 ## ascending row order (hash order never matters). True = the plane is down.
 static func _aa(a, u: int) -> bool:
-	# navy-af perf: only the fine chains of factions hostile to the plane (spatial.fpres), and only their cells that
-	# reach the AA disc; a plane with no hostile rows in the world costs one AND (no per-call allocation either)
+	# navy-af perf: only the fine chains of the factions hostile to the plane that have rows (spatial.fpres), over the
+	# square of fine cells round the AA disc (no isqrt per row); none anywhere = a few bit tests, no allocation
 	var sp = a.spatial
 	var fu: int = a.faction[u]
-	var hm: int = sp.fpres & ~(1 << fu)
+	var pm: int = sp.fpres & ~(1 << fu)
+	var hm := 0
+	var g := 0
+	while pm != 0:
+		if (pm & 1) != 0 and a.HOS[g * AD.FACTION_MAX + fu] != 0:
+			hm |= 1 << g
+		pm >>= 1
+		g += 1
 	if hm == 0:
-		return false
+		return false     # no faction hostile to the plane has a row anywhere
 	var now: int = a.now
 	var xu: int = a.x[u]
 	var yu: int = a.y[u]
@@ -421,17 +428,16 @@ static func _aa(a, u: int) -> bool:
 	var r2 := rs * rs
 	var cy0 := (yu - rs) >> sh
 	var cy1 := (yu + rs) >> sh
+	var cx0 := (xu - rs) >> sh
+	var cx1 := (xu + rs) >> sh
 	var shot := PackedInt32Array()
-	var g := 0
+	g = 0
 	while hm != 0:
-		if (hm & 1) != 0 and a.HOS[g * AD.FACTION_MAX + fu] != 0:
+		if (hm & 1) != 0:
 			var fb := g << fbt
 			for cyy in range(cy0, cy1 + 1):
-				# the run of cells of this row that reach the disc: |dx| <= s at the row's nearest y
-				var ey: int = yu - clampi(yu, cyy << sh, ((cyy + 1) << sh) - 1)
-				var s: int = AD.isqrt(r2 - ey * ey)
 				var row := fb | ((cyy & msk) << bt)
-				for cxx in range((xu - s) >> sh, ((xu + s) >> sh) + 1):
+				for cxx in range(cx0, cx1 + 1):
 					var w: int = fh[row | (cxx & msk)]
 					while w >= 0:
 						var fw: int = a.flags[w]
