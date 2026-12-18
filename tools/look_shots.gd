@@ -10,6 +10,12 @@ extends SceneTree
 ##                       camera on the block
 ##           outpost     that colony plus one finished outpost (trading post look) on the nearest legal site outside
 ##                       home land, noon, 2x, camera on the outpost (lane look-lk2)
+##           civ_noon    lane look-lk4: the nearest other civ's town (revealed, hero at its centre) at noon, 2x zoom
+##           civ_night   the same at midnight
+##           port_noon   lane look-lk4: that colony plus a finished harbour, dock and airport on the first legal sites
+##                       nearest home (their research unlocked, as the outpost view does), noon, 2x, camera on the
+##                       harbour + dock
+##           port_night  the same at midnight
 ##           map         the world map at its opening zoom, centred on home, after a trip to the nearest settlement
 ##           title       the real title screen of a fresh install (no saved worlds, default home design)
 ##         Saves <out>/<view>_<WxH>.png per size. Line: "LOOKSHOT saved <view> <WxH> <path>", last "LOOKSHOT END <view>
@@ -29,6 +35,9 @@ const Bench = preload("res://game/bench.gd")
 const SIZES := "1280x720,1920x1080,393x852,320x568"
 const SETTLE := 45               # frames after a resize before the shot (1.5 s at the fixed 30 fps)
 const BOOT := 20                 # frames after main is up before the view is set up
+const VIEWS := ["town_noon", "town_night", "industry", "map", "title", "outpost", "civ_noon", "civ_night", "port_noon",
+	"port_night"]
+const NIGHT_VIEWS := ["town_night", "civ_night", "port_night"]
 
 class Cap extends Logger:
 	var mu := Mutex.new()
@@ -72,8 +81,8 @@ func _initialize() -> void:
 		var d := diff.split(",")
 		quit(_diff_all(d[0], d[1], d[2]))
 		return
-	if not view in ["town_noon", "town_night", "industry", "map", "title", "outpost"]:
-		print("LOOKSHOT bad view '%s' (town_noon town_night industry map title outpost)" % view)
+	if not view in VIEWS:
+		print("LOOKSHOT bad view '%s' (%s)" % [view, " ".join(VIEWS)])
 		quit(2)
 		return
 	DirAccess.make_dir_recursive_absolute(out)
@@ -106,6 +115,10 @@ func _run() -> void:
 			b.free()
 		elif view == "outpost":
 			at = _outpost_near(s, h)
+		elif view in ["civ_noon", "civ_night"]:
+			at = _civ_town(s, h)
+		elif view in ["port_noon", "port_night"]:
+			at = _port_town(s, h)
 		elif view == "map":
 			var sid := _near_sid(s)
 			if sid >= 0:
@@ -114,7 +127,7 @@ func _run() -> void:
 				_trip(s, Vector2i(int(st.x), int(st.y)), h)
 		_hero_to(s, at)
 		main.set_hand("")
-		s.day_time = Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2 if view == "town_night" else Defs.NIGHT_START / 2
+		s.day_time = Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2 if view in NIGHT_VIEWS else Defs.NIGHT_START / 2
 		s.paused = true                        # nothing moves from here on
 		if view == "map":
 			main.open_map()
@@ -244,6 +257,71 @@ func _outpost_near(s, h: Vector2i) -> Vector2i:
 			return p + Vector2i(1, 1)
 	print("LOOKSHOT outpost no site (errors: %s)" % errs)
 	return h + Vector2i(2, 2)
+
+## Lane look-lk4: the nearest other civ's town, revealed round its centre; returns the camera tile (that centre).
+func _civ_town(s, h: Vector2i) -> Vector2i:
+	var sid := _near_sid(s)
+	if sid < 0:
+		print("LOOKSHOT civ no settlement")
+		return h + Vector2i(2, 2)
+	var st: Dictionary = s.civs.sets[sid]
+	var p := Vector2i(int(st.x), int(st.y))
+	var me = s.player(int(s.colony.pid))
+	if me != null and me.explore != null:
+		me.explore.reveal_disc(s.world, p.x, p.y, 18)
+	_hero_to(s, p)
+	s.step()
+	s.events.clear()
+	print("LOOKSHOT civ %s (set %d) at %s" % [String(st.get("name", "")), sid, p])
+	return p
+
+## Lane look-lk4: a harbour, a dock and an airport finished on the first legal sites nearest home (each later one
+## nearest the harbour), scanned ring by ring in a fixed order. Returns the camera tile (harbour + dock centre).
+func _port_town(s, h: Vector2i) -> Vector2i:
+	var c = s.colony
+	for tid in ["logistics", "carts", "boatbuilding", "smelting", "seafaring", "combustion", "machining", "aviation"]:
+		c.tech.unlock(tid)
+	var me = s.player(int(c.pid))
+	if me != null and me.explore != null:
+		me.explore.reveal_disc(s.world, h.x, h.y, 44)
+	var offs: Array = []
+	for dy in range(-40, 41):
+		for dx in range(-40, 41):
+			if dx * dx + dy * dy <= 1600:
+				offs.append(Vector2i(dx, dy))
+	offs.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var da := a.x * a.x + a.y * a.y
+		var db := b.x * b.x + b.y * b.y
+		return da < db if da != db else (a.y < b.y if a.y != b.y else a.x < b.x))
+	var spots := {}
+	var near := h
+	for kind in ["harbour", "dock", "airport"]:
+		var errs := {}
+		for o: Vector2i in offs:
+			var p: Vector2i = near + o
+			var e: String = c.placement_error(kind, p.x, p.y)
+			if e != "":
+				errs[e] = int(errs.get(e, 0)) + 1
+				continue
+			var id: int = c.place(kind, p.x, p.y)
+			if id == 0:
+				continue
+			c.debug_complete(id)
+			s.step()
+			spots[kind] = p
+			print("LOOKSHOT port %s at %s" % [kind, p])
+			break
+		if not spots.has(kind):
+			print("LOOKSHOT port %s no site (errors: %s)" % [kind, errs])
+		elif kind == "harbour":
+			near = spots[kind]
+	s.events.clear()
+	if not spots.has("harbour"):
+		return h + Vector2i(2, 2)
+	var a: Vector2i = spots["harbour"] + Vector2i(2, 2)
+	if spots.has("dock"):
+		a = (a + spots["dock"] + Vector2i(1, 1)) / 2
+	return a
 
 func _trip(s, a: Vector2i, b: Vector2i) -> void:
 	var dx := Defs.wrap_dx(b.x, a.x)
