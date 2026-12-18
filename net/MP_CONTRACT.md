@@ -787,3 +787,22 @@ the host's sim decides; views only draw what the sim holds.
 - **Save / hash:** no new saved state (routes are N2's `army.ships`, already saved when non-empty); `SAVE_VERSION`
   stays 7. A world with no ships hashes and saves exactly as before.
 - **Proof:** `tests/test_navy_cmds.gd`; the two-peer net-path check `tools/cloud_navy_cmd_xplat.sh` (Linux and Windows).
+
+#### navy-n14 additions (2026-12-17, still PROTO 7: the navy set is unreleased, main is on 6)
+
+- **`ship_board`** (`sq`; PLAYER; appended last to `CommandsArmy.TYPES` / `NAVY_TYPES`; in `Sim.NAVY_SQ`, so for
+  `by >= 0` only the sender's own squad is kept). The squad's landing craft (ascending id) take aboard the sender's
+  own squads standing within `Ships.BOARD_R` (2) tiles of one of them: whole squads only (every live member idle or
+  moving), ascending squad id, while each fits the craft's free places (`carry` 12 minus `Army.held_places`). Places
+  (`Army.places`): foot soldier 1, armored car / APC 4, light tank 6 (army_defs `"board"`); heavy tank, SP gun,
+  ships and planes never board. Refusals: "no such squad", "only a landing craft takes troops aboard", "no idle
+  troops of yours within 2 tiles of the landing craft (...)", "the landing craft is full (H of C places taken)".
+  `unload_at` lands vehicle riders as it lands foot ones. The name `board` was taken by the v0.2.3 transport
+  command. The map's Load troops button sends it and shows "Aboard: N of M" (places).
+- **`army_spawn` of a plane kind** (dev/test, WORLD): the planes park on the berth of the nearest own finished
+  airport (Manhattan distance from (x, y), x wraps; ties the lower port id) with `n` free berths, based there as a
+  recruit (`Air.park`: `base`, not airborne). Refused, nothing spawned, when the faction is not a player's ("planes
+  spawn only for a player's faction") or no own airport has `n` free berths ("no own airport with n free berths
+  (...)"). Land kinds spawn as before.
+- **Save / hash:** no new saved state; a world that never sends these hashes as before.
+- **Proof:** `tests/test_navy_n14.gd`.
