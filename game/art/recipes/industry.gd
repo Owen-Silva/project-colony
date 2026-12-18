@@ -166,11 +166,10 @@ static func _research_hut(seed: int) -> Image:
 	var r := Px.rng(seed, 130)
 	var im := B._canvas(2, 2, B.R2)          # 72 x 98, footprint rows 33..96, origin (36, 96)
 	var wall := B._lay(im)
-	B._hboards(wall, 13, 60, 46, 30, P.PLANK, 2, 4, r)
-	Px.rect(wall, 13, 60, 46, 3, P.PLANK[0])
+	_hut_boards(wall, 13, 60, 46, 30, r)
 	B._post(wall, 13, 60, 4, 30, P.WOOD)
 	B._post(wall, 55, 60, 4, 30, P.WOOD)
-	B._stone_course(wall, 12, 89, 48, 7, r)
+	B._masonry(wall, 12, 89, 48, 7, r, 4)   # look-lk2b: dressed stone plinth, two staggered courses
 	# door
 	Px.rect(wall, 19, 69, 13, 21, P.WOOD[1])
 	B._vboards(wall, 21, 71, 9, 19, P.WOOD, 2, 3, r)
@@ -186,13 +185,26 @@ static func _research_hut(seed: int) -> Image:
 	B._stamp(im, wall)
 	# dome: painted wooden ribs (cel-shaded half sphere), open slit
 	var dome := B._lay(im)
-	Px.shaded_ellipse(dome, 36.0, 61.0, 24.0, 27.0, P.WATER, 1, 3)
+	# look-lk2b: a 4-tone cel ramp (deep shadow low right), raised ribs: a step darker than the panel they
+	# cross with their lit left face a step up, and a small glint where the light from the top left strikes
+	Px.shaded_ellipse(dome, 36.0, 61.0, 24.0, 27.0, P.WATER, 0, 3)
 	dome.fill_rect(Rect2i(0, 61, 72, 37), Color(0, 0, 0, 0))
+	var wi := {}
+	for i in 4:
+		wi[(P.WATER[i] as Color).to_rgba32()] = i
 	for y in range(34, 61):
 		var dy := (y + 0.5 - 61.0) / 27.0
 		var hw := 24.0 * sqrt(maxf(1.0 - dy * dy, 0.0))
 		for k: float in [-0.74, -0.4, 0.4, 0.74]:
-			Px.put(dome, roundi(36.0 + k * hw), y, P.WATER[0])
+			var x := roundi(36.0 + k * hw)
+			var ti: int = wi.get(dome.get_pixel(x, y).to_rgba32(), -1)
+			if ti < 0:
+				continue
+			Px.put(dome, x, y, P.WATER[ti - 1] if ti > 0 else P.INK_SOFT)
+			if ti < 3 and wi.has(dome.get_pixel(x - 1, y).to_rgba32()):
+				Px.put(dome, x - 1, y, P.WATER[ti + 1])
+	for g: Vector2i in [Vector2i(23, 48), Vector2i(24, 47), Vector2i(25, 46), Vector2i(26, 45), Vector2i(25, 47)]:
+		Px.put(dome, g.x, g.y, P.WATER[4])
 	for y in range(36, 56):
 		Px.rect(dome, 33, y, 7, 1, P.INK_SOFT)
 	Px.rect(dome, 33, 36, 1, 20, P.WATER[3])
@@ -257,6 +269,28 @@ static func _research_hut(seed: int) -> Image:
 	Px.rect(sc, 61, 80, 1, 3, P.CLOTH_RED[2])
 	B._stamp(im, sc)
 	return im
+
+## Look-lk2b: the research hut's board wall (cf. B._hboards): each board its own tone (a few a step darker), a
+## lit top edge, a darker grain streak, a butt joint whose cut end catches the light, nail heads by the posts;
+## the bottom boards weathered a step darker (splash off the ground), the top ones in the dome rim's shadow.
+static func _hut_boards(im: Image, x: int, y: int, w: int, h: int, r: RandomNumberGenerator) -> void:
+	var by := y
+	while by < y + h:
+		var bh := mini(4, y + h - by)
+		var t := 1 if by >= y + h - 9 or r.randf() < 0.25 else 2
+		Px.rect(im, x, by, w, bh, P.PLANK[t])
+		Px.rect(im, x, by, w, 1, P.PLANK[t + 1])
+		if by + bh - 1 < y + h:
+			Px.rect(im, x, by + bh - 1, w, 1, P.INK_SOFT)
+		Px.rect(im, r.randi_range(x + 4, x + w - 12), by + 1 + r.randi_range(0, maxi(bh - 3, 0)), r.randi_range(3, 7), 1, P.PLANK[t - 1])
+		var jx := r.randi_range(x + 6, x + w - 8)
+		Px.rect(im, jx, by, 1, bh - 1, P.INK_SOFT)
+		Px.put(im, jx + 1, by, P.PLANK[3])
+		Px.put(im, x + 4, by + 1, P.INK_SOFT)
+		Px.put(im, x + w - 5, by + 1, P.INK_SOFT)
+		by += 4
+	Px.rect(im, x, y, w, 3, P.PLANK[0])           # under the dome rim
+	Px.rect(im, x + 5, y + 4, w - 5, 1, P.PLANK[1])
 
 # --- Mine (2x2) ----------------------------------------------------------------------------------------
 
