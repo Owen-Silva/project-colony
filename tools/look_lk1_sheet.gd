@@ -8,6 +8,10 @@ extends SceneTree
 ##        town_civ=<f>" and "LK1 cells exact=<n> fallback=<n>"
 ##   <godot> --headless --path . -s tools/look_lk1_sheet.gd -- --stack=<before.png>,<after.png>,<out.png>
 ##       stacks BEFORE over AFTER (grey band above BEFORE, green band above AFTER)
+##   <godot> --headless --path . -s tools/look_lk1_sheet.gd -- --time
+##       times three full builds (+ the test_art calibration), then each home stage/variant's draw, outline, shadow
+##       and window-band scan (cold roof-tone cache, then warm), and checks _window_band against a pixel scan on
+##       every sprite with a window band: "LK1T ..." lines
 ## Rows: 0 = KINDS x stages 0,1,2 (18 cells); 1..3 = shelter, house, stone_house: stages 0,1,2 x the six TILES.
 ## Cell marker (top-left square): green = the exact stage/variant sprite exists, grey = the game falls back.
 ## Works on a tree without look-lk1 (origin/main): no Art.aged_key there, so every stage-1 cell falls back.
@@ -35,6 +39,8 @@ func _init() -> void:
 		_stack(p[0], p[1], p[2])
 	elif args.has("strip"):
 		_strip(String(args["strip"]))
+	elif args.has("time"):
+		_time()
 	else:
 		print("LK1 usage: --strip=<dir>/<name> | --stack=<a.png>,<b.png>,<out.png>")
 	quit()
@@ -85,6 +91,86 @@ func _strip(out: String) -> void:
 	print("LK1 cells exact=%d fallback=%d sheet=%s.png %dx%d" % [_exact, _fallback, out, big.get_width(), big.get_height()])
 
 ## [sprite name the game draws, exact?] for `kind` at `stage` on tile `t`.
+func _time() -> void:
+	var A = load("res://game/art/art.gd")
+	var B = load("res://game/art/recipes/buildings.gd")
+	var T = load("res://tests/test_art.gd")
+	var last = null
+	for r in 3:
+		var c: float = T.calibrate()
+		var t0 := Time.get_ticks_usec()
+		last = A.build(A.ART_SEED, true)
+		var ms := (Time.get_ticks_usec() - t0) / 1000.0
+		print("LK1T build %d: %.0f ms calib %.1f ratio %.2f buildings %.1f civic_jobs %.1f modern_civ %.1f" % [
+			r, ms, c, ms / c, float(last.ms.get("buildings", 0.0)), float(last.ms.get("civic_jobs", 0.0)),
+			float(last.ms.get("modern_civ", 0.0))])
+	var top: Array = []
+	for k in last.ms:
+		top.append([float(last.ms[k]), k])
+	top.sort()
+	top.reverse()
+	print("LK1T top recipes %s" % [top.slice(0, 8)])
+	if not ("HOME_SPEC" in B):
+		return
+	for rnd in 2:
+		if rnd == 0:
+			B._tones.clear()
+		var tot := [0.0, 0.0, 0.0, 0.0]
+		for kind: String in HOMES:
+			var sp: Array = B.HOME_SPEC[kind]
+			var o: Vector2i = B._origin(sp[0], sp[1], sp[2])
+			for stage in 2:
+				for v in B.HOME_VARIANTS:
+					var t0 := Time.get_ticks_usec()
+					var im: Image = B.draw_home(kind, stage, v, A.ART_SEED)
+					var t1 := Time.get_ticks_usec()
+					B._outline(im, P.INK)
+					var t2 := Time.get_ticks_usec()
+					B._shadow(im, o, sp[3])
+					var t3 := Time.get_ticks_usec()
+					B._window_band(im, o)
+					var t4 := Time.get_ticks_usec()
+					var d := [(t1 - t0) / 1000.0, (t2 - t1) / 1000.0, (t3 - t2) / 1000.0, (t4 - t3) / 1000.0]
+					for i in 4:
+						tot[i] += d[i]
+					if rnd == 0:
+						print("LK1T %s s%d v%d draw=%.2f outline=%.2f shadow=%.2f band=%.2f" % [kind, stage, v, d[0], d[1], d[2], d[3]])
+		print("LK1T homes %s: draw=%.1f outline=%.1f shadow=%.1f band=%.1f (24 sprites)" % [
+			"cold" if rnd == 0 else "warm", tot[0], tot[1], tot[2], tot[3]])
+	# _window_band (what the build registers) vs a reference RGB scan, on every sprite that has a band
+	var same := 0
+	var diff: Array = []
+	var ref_ms := 0.0
+	for n: String in last.windows:
+		if not last.images.has(n):
+			continue
+		var im: Image = last.images[n]
+		var o: Vector2i = last.origins[n]
+		var t0 := Time.get_ticks_usec()
+		var want := _ref_band(im, o)
+		ref_ms += (Time.get_ticks_usec() - t0) / 1000.0
+		var got: Rect2i = B._window_band(im, o)
+		if got == want:
+			same += 1
+		else:
+			diff.append("%s %s/%s" % [n, got, want])
+	print("LK1T band check same=%d diff=%d ref_scan_ms=%.1f %s" % [same, diff.size(), ref_ms, diff.slice(0, 6)])
+
+## The pre-lk1 _window_band scan (get_pixel per pixel), the reference the fast band must equal.
+static func _ref_band(im: Image, o: Vector2i) -> Rect2i:
+	var keys := [P.FIRE[2], P.FIRE[3], P.FIRE[4]]
+	var lo := Vector2i(1 << 20, 1 << 20)
+	var hi := Vector2i(-1, -1)
+	for y in im.get_height():
+		for x in im.get_width():
+			var c := im.get_pixel(x, y)
+			if c.a > 0.5 and (c.is_equal_approx(keys[0]) or c.is_equal_approx(keys[1]) or c.is_equal_approx(keys[2])):
+				lo = Vector2i(mini(lo.x, x), mini(lo.y, y))
+				hi = Vector2i(maxi(hi.x, x), maxi(hi.y, y))
+	if hi.x < 0:
+		return Rect2i()
+	return Rect2i(lo - o, hi - lo + Vector2i.ONE)
+
 func _pick(A, s, has_pick: bool, kind: String, stage: int, t: Vector2i) -> Array:
 	var base := "building/" + kind
 	var name := base
