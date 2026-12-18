@@ -25,6 +25,7 @@ const Arms = preload("res://sim/army/arms.gd")
 const Industry = preload("res://sim/industry.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const Outposts = preload("res://sim/outposts.gd")            # navy-n8: a claim port's outpost (its store feeds the ship)
+const Air = preload("res://sim/army/air.gd")                 # navy-n9: planes based at an airport (its berths)
 const ART = preload("res://game/art/army_art.gd")
 const Cmd = preload("res://ui/army_cmds.gd")
 const Marks = preload("res://ui/arms_marks.gd")
@@ -358,6 +359,7 @@ func _signature() -> int:
 			h = _mix(h, _port)                     # navy-n8: the port picker, its fuel and the sim's refusal
 			for pt in ports():
 				h = _mix(h, int(pt.bid) * 31 + int(pt.fuel))
+				h = _mix(h, int(pt.get("taken", 0)) * 7 + int(pt.get("pid", 0)))   # navy-n9: airport berths
 			h = _mix(h, _rec_why.hash())
 			if c.mil != null:
 				for u in c.mil.sol:
@@ -509,7 +511,7 @@ func _build_recruit() -> void:
 	_cls = clampi(_cls, 0, B.CLASSES.size() - 1)
 	var era_now := Tech.era_of(c)
 	var ar = CA.arms_of(c)
-	var cls_bad := not ship_open(_cls, pts) if B.is_port_cls(_cls) \
+	var cls_bad := not (ship_open(_cls, pts) or plane_open(_cls, pts)) if B.is_port_cls(_cls) \
 		else (bars.is_empty() or cls_state(_cls, era_now, _kit_in(ar, _cls)) != CLS_OPEN)
 	if cls_bad:                                    # navy-n8: a ship class stays picked while a port stands
 		_cls = 0 if not bars.is_empty() else _first_ship(pts)   # militia: no kit, always open
@@ -546,6 +548,7 @@ func _build_recruit() -> void:
 				body.add_child(vr)
 			_cls_button(vr, cg, i, st)
 	_build_ships(cg, pts)
+	_build_planes(cg, pts)
 	var kt := _kit_text(_cls)
 	if kt != "":
 		var kl := _wrap(body, kt, DIM)
@@ -566,14 +569,14 @@ func _build_recruit() -> void:
 	plus.pressed.connect(_on_n.bind(1))
 	var go := _small_button(nr, "Recruit", Vector2.ZERO)
 	go.name = "Recruit"
-	var port_why := port_refusal(_cls, _port_row(pts), _n) if B.is_port_cls(_cls) else ""
+	var port_why := port_refusal(_cls, _port_row(rows_for(_cls, pts)), _n) if B.is_port_cls(_cls) else ""
 	go.disabled = _n > room or (B.is_depot_cls(_cls) and not B.is_port_cls(_cls) and _depot() < 0) or port_why != "" \
 		or (not B.is_port_cls(_cls) and _bar < 0)
 	if B.is_depot_cls(_cls) and not B.is_port_cls(_cls) and _depot() < 0:
 		go.tooltip_text = "Build a Vehicle depot first"
 	go.pressed.connect(_on_recruit)
 	if B.is_port_cls(_cls):
-		_build_port_fuel(pts, port_why)
+		_build_port_fuel(rows_for(_cls, pts), port_why)
 	if _rec_why != "":
 		var rw := _wrap(body, _rec_why, WARN)
 		rw.name = "RecruitRefusal"
@@ -695,7 +698,7 @@ func _on_recruit() -> void:
 		return
 	var at := _bar
 	if B.is_port_cls(_cls):
-		var pr := _port_row(ports())
+		var pr := _port_row(rows_for(_cls, ports()))
 		at = int(pr.bid) if not pr.is_empty() else -1
 	elif B.is_depot_cls(_cls):
 		at = _depot()
@@ -724,7 +727,7 @@ func ports() -> Array:
 	var counts := {}
 	for bd in c.buildings:
 		var kind := String(bd.get("kind", ""))
-		if kind != "dock" and kind != "harbour":
+		if kind != "dock" and kind != "harbour" and kind != "airport":   # navy-n9: airports train planes
 			continue
 		counts[kind] = int(counts.get(kind, 0)) + 1
 		if not bool(bd.get("done", false)):
@@ -745,8 +748,14 @@ func ports() -> Array:
 			for i in claims.size():
 				if int(claims[i].bid) == ob:
 					where = "outpost %d" % (i + 1)
-		out.append({"bid": int(bd.id), "kind": kind, "name": "%s (%s)" % [nm, where], "ob": ob,
-			"fuel": CA._port_fuel(c, ob)})
+		var row := {"bid": int(bd.id), "kind": kind, "name": "%s (%s)" % [nm, where], "ob": ob,
+			"fuel": CA._port_fuel(c, ob)}
+		if kind == "airport":                      # navy-n9: berths (DT.PORT_BERTHS) and the planes based there now
+			var a = _army()
+			row["pid"] = pid
+			row["berths"] = int(tr.ports[pid].get("berths", 0)) if pid != 0 else 0
+			row["taken"] = Air.based_at(a, pid) if pid != 0 and a != null else 0
+		out.append(row)
 	return out
 
 ## The chosen port row ({} = none); an unknown _port falls back to the first port.
@@ -756,13 +765,27 @@ func _port_row(pts: Array) -> Dictionary:
 			return pt
 	return pts[0] if not pts.is_empty() else {}
 
-## A ship class is shown (and pickable) when I have a finished dock or harbour; planes never (B.AIR_RECRUIT).
+## A ship class is shown (and pickable) when I have a finished dock or harbour; planes never (they need an airport).
 static func ship_open(ci: int, pts: Array) -> bool:
-	return B.is_port_cls(ci) and B.is_ship_cls(ci) and not B.is_air_cls(ci) and not pts.is_empty()
+	return B.is_port_cls(ci) and B.is_ship_cls(ci) and not B.is_air_cls(ci) and not rows_for(ci, pts).is_empty()
+
+## navy-n9: a plane class is shown (and pickable) when I have a finished airport (home or outpost claim).
+static func plane_open(ci: int, pts: Array) -> bool:
+	return B.is_port_cls(ci) and B.is_air_cls(ci) and not rows_for(ci, pts).is_empty()
+
+## navy-n9: the port rows class ci can be picked at: airports for a plane, docks and harbours for a ship (the dock row
+## of a harbour-only ship stays, so the sim's own "that is not a harbour of yours" shows on it).
+static func rows_for(ci: int, pts: Array) -> Array:
+	var air := B.is_air_cls(ci)
+	var out: Array = []
+	for pt in pts:
+		if (String(pt.kind) == "airport") == air:
+			out.append(pt)
+	return out
 
 func _first_ship(pts: Array) -> int:
 	for i in B.CLASSES.size():
-		if ship_open(i, pts) and _locked(String(B.CLASSES[i].get("tech", ""))) == "":
+		if (ship_open(i, pts) or plane_open(i, pts)) and _locked(String(B.CLASSES[i].get("tech", ""))) == "":
 			return i
 	return 0
 
@@ -772,12 +795,21 @@ static func ship_fuel(ci: int, n: int) -> int:
 
 ## Why the sim would refuse n of port class ci at port row pt, in the sim's own words ("" = it would go): the
 ## building rule (B.depot_refusal: "that is not a harbour of yours") then the fuel (B.E_FUEL), in recruit's order.
+## navy-n9: a plane then checks the airport is registered (B.E_PORT_OPEN) and its berths (Air.berth_refusal's rule
+## and text, B.E_PORT_FULL: "that airport has no free berth (3 of 3 taken)") before the fuel, as ColonyArmy.recruit.
 static func port_refusal(ci: int, pt: Dictionary, n: int) -> String:
 	if pt.is_empty():
 		return B.E_PORT % " or ".join(PackedStringArray(B.depot_kinds(ci)))
 	var e := B.depot_refusal(ci, {"kind": String(pt.kind), "done": true})
 	if e != "":
 		return e
+	if B.is_air_cls(ci):
+		if int(pt.get("pid", 0)) == 0:
+			return B.E_PORT_OPEN % "airport"
+		var taken := int(pt.get("taken", 0))
+		var cap := int(pt.get("berths", 0))
+		if taken + n > cap:
+			return B.E_PORT_FULL % ["airport", taken, cap]
 	var need := ship_fuel(ci, n)
 	if int(pt.fuel) < need:
 		return B.E_FUEL % [need, int(pt.fuel)]
@@ -799,7 +831,22 @@ func _build_ships(cg: ButtonGroup, pts: Array) -> void:
 			body.add_child(sr)
 		_cls_button(sr, cg, i, CLS_OPEN)
 
-## The port picker and what the ships take from that port's store (shown while a ship class is picked).
+## navy-n9: the Planes section: scout plane, fighter, bomber, air transport, once an airport is finished.
+func _build_planes(cg: ButtonGroup, pts: Array) -> void:
+	var pr: HFlowContainer = null
+	for i in B.CLASSES.size():
+		if not plane_open(i, pts):
+			continue
+		if pr == null:
+			_head(body, "Planes (built at an Airport)")
+			pr = HFlowContainer.new()
+			pr.name = "Planes"
+			GameTheme.set_sep(pr, 2)
+			body.add_child(pr)
+		_cls_button(pr, cg, i, CLS_OPEN)
+
+## The port picker and what the ships take from that port's store (shown while a ship class is picked); a plane gets
+## the airport picker and its berths line ("Berths: 1 of 3 taken.") above the fuel line.
 func _build_port_fuel(pts: Array, why: String) -> void:
 	var pr := _port_row(pts)
 	if not pr.is_empty():
@@ -808,7 +855,8 @@ func _build_port_fuel(pts: Array, why: String) -> void:
 	row.name = "Ports"
 	GameTheme.set_sep(row, 2)
 	body.add_child(row)
-	_label(row, "Port:", HEADING)
+	var air := B.is_air_cls(_cls)
+	_label(row, "Airport:" if air else "Port:", HEADING)
 	var g := ButtonGroup.new()
 	for pt in pts:
 		var b := _small_button(row, String(pt.name), Vector2.ZERO)
@@ -816,10 +864,17 @@ func _build_port_fuel(pts: Array, why: String) -> void:
 		b.toggle_mode = true
 		b.button_group = g
 		b.set_pressed_no_signal(int(pt.bid) == _port)
-		b.tooltip_text = "%d fuel in this port's store" % int(pt.fuel)
+		b.tooltip_text = "%d fuel in this port's store" % int(pt.fuel) if not air else \
+			"%d fuel in this airport's store, %d of %d berths taken" % [int(pt.fuel), int(pt.get("taken", 0)),
+			int(pt.get("berths", 0))]
 		b.pressed.connect(_on_port.bind(int(pt.bid)))
 	if pr.is_empty():
 		return
+	if air:
+		var full := int(pr.get("taken", 0)) + _n > int(pr.get("berths", 0))
+		var bl := _wrap(body, "Berths: %d of %d taken." % [int(pr.get("taken", 0)), int(pr.get("berths", 0))],
+			WARN if full else DIM)
+		bl.name = "PortBerths"
 	var need := ship_fuel(_cls, _n)
 	var fl := _wrap(body, "Fuel: takes %d from %s's store (%d there)." % [need, String(pr.name).get_slice(" (", 0),
 		int(pr.fuel)], DIM if why == "" else WARN)
