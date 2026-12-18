@@ -5,6 +5,8 @@
 # Needs a display: cloudtest --committed --display --fetch-depth 0 --timeout 60 --artifacts "artifacts/look_lk3/**" --setup "<SGL>" -- "bash tools/cloud_look_lk3_sheet.sh e4c02c13"
 # Env RES (default 1280x720), LK3_ARGS (e.g. "--seeds=18,1 --seeds1=77"). Judge by the "[before]/[after] LK3SHOTS shots: N,
 # errors: 0, missing: 0" lines and "SCRIPT ERROR lines: before 0 after 0".
+# Env TESTS="test_look_lk3 test_art ..." first runs each COLONY_TEST_ONLY filter of the lane's tests (headless); judge by
+# each "[tests <f>] N passed, M failed" line. Env SHOTS=0 skips the shots (tests only).
 set -u
 BASE_REF=${1:?usage: cloud_look_lk3_sheet.sh <base-ref|->}
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -22,6 +24,11 @@ if [ "$BASE_REF" != "-" ]; then
 fi
 echo "LK3 lane $(git -C "$HERE" log --oneline -1 | cut -c1-80)"
 (cd "$HERE" && timeout 600 $G --headless --path . --import >/dev/null 2>&1)
+for t in ${TESTS:-}; do
+	(cd "$HERE" && COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$t timeout 900 $G --headless --path . -s tests/run_tests.gd >"$A/logs/tests_$t.log" 2>&1)
+	grep -E "^FAIL|passed,|look-lk3|ratio|SCRIPT ERROR|Parse Error|^ +at: " "$A/logs/tests_$t.log" | head -40 | sed "s/^/[tests $t] /"
+done
+[ "${SHOTS:-1}" = "0" ] && exit 0
 run() {
 	local t0=$(date +%s)
 	(cd "$1" && timeout 1500 $G --path . --resolution "${RES:-1280x720}" --rendering-driver opengl3 -s tools/look_lk3_sheet.gd \
