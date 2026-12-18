@@ -231,6 +231,11 @@ func _spawn_front(s, now: float) -> void:
 	if f.x >= 0 and g.x >= 0:
 		s.enqueue(CA.army_spawn(s.tick, "militia", f0, f.x, f.y, 8, -2))
 		s.enqueue(CA.army_spawn(s.tick, "militia", f1, g.x, g.y, 8, -2))
+		# smoke6: casualties_p1=0. The front is by p1's home, where p1 also has its fleet, its landing craft riders and
+		# its planes, so p0's 8 militia lost 4 at once and p1 lost none. p0 gets a second squad of 8.
+		var f2 := _land_near(los, f + Vector2i(0, 3))
+		if f2.x >= 0:
+			s.enqueue(CA.army_spawn(s.tick, "militia", f0, f2.x, f2.y, 8, -2))
 	var ports := _ports(s, 1)
 	var nw := 0
 	if not ports[DT.P_DOCK].is_empty():
