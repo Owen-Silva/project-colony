@@ -366,7 +366,13 @@ func case_build() -> bool:
 
 func _status(id: int) -> String:
 	var b = c.building(id)
-	return "%s workers=%d pw=%d status='%s'" % [b.kind, int(b.workers), int(b.get("pw", 0)), c.building_status(b)] if b != null else "gone"
+	if b == null:
+		return "gone"
+	var extra: Array = []
+	for k in b.keys():
+		if not (String(k) in ["kind", "workers", "pw", "id", "x", "y"]):
+			extra.append("%s=%s" % [k, str(b[k]).left(60)])
+	return "%s workers=%d pw=%d status='%s' %s" % [b.kind, int(b.workers), int(b.get("pw", 0)), c.building_status(b), " ".join(extra)]
 
 ## Arms tab: ">" until `item`, "-" once (10 -> 5), Add. The sim's queue then holds the row.
 func order(item: int) -> bool:
