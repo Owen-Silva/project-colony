@@ -32,6 +32,7 @@ const Ships = preload("res://sim/army/ship.gd")
 const Craft = preload("res://tools/qa/navy_soak_craft.gd")
 const AirR = preload("res://sim/army/air.gd")
 const Vehicles = preload("res://sim/army/vehicles.gd")
+const Outp = preload("res://sim/outposts.gd")
 
 const AIR_OPS := ["go", "scout", "patrol", "strike", "home", "base"]
 const SHIP_CLS := ["patrol_boat", "landing_craft", "destroyer"]
@@ -357,6 +358,17 @@ func _forward(s, ports: Dictionary, now: float) -> void:
 			_say("ev role=%s forward airfield: no outpost spot by %s: %s" % [role, str(fwd_op), str(why)])
 			fwd_stage = 0
 			return
+		# smoke19: the tp point 90 tiles short of p1 was water, the outpost spot 18 tiles off; the hero swam, the sim
+		# refuses "place" while swimming (SWIM_NO_BUILD), and every airport spot then read "too far from the colony".
+		# Stand the hero on the spot first (a land tile: placement passed), place it next round.
+		var hr = s.players[0].hero
+		var ht := Vector2i(hr.x / Defs.SUB, hr.y / Defs.SUB)
+		if s.world.tile(ht.x, ht.y) == Defs.Terrain.WATER:
+			s.enqueue(Commands.cheat(s.tick, "tp", [got.x, got.y], 0))
+			_say("ev role=%s forward airfield: hero swimming at %s, tp to the outpost spot %s first" % [role, str(ht), str(got)])
+			fwd_op = got
+			fwd_t = now + 4.0
+			return
 		s.enqueue(Commands.place(s.tick, "outpost", got.x, got.y))
 		_say("ev role=%s forward airfield: outpost placed at %s (%d tiles from home airport)" % [role, str(got),
 			Vessel.leg_len(src, got)])
@@ -369,7 +381,15 @@ func _forward(s, ports: Dictionary, now: float) -> void:
 		var spot := _fwd_scan(s, "airport", fwd_op, 3, 40, aps, why2)
 		if spot.x < 0:
 			fwd_air_try += 1
-			_say("ev role=%s forward airfield: no airport spot by outpost %s (try %d): %s" % [role, str(fwd_op), fwd_air_try, str(why2)])
+			var col0 = s.players[0].colony
+			var has_op: bool = Outp.outpost_at(col0, fwd_op) >= 0
+			_say("ev role=%s forward airfield: no airport spot by outpost %s (try %d, its claim there=%s): %s" % [role,
+				str(fwd_op), fwd_air_try, str(has_op), str(why2)])
+			if not has_op and fwd_air_try >= 2:
+				# the outpost never took (refused place): go on to the next spot
+				fwd_air_try = 0
+				fwd_stage = 0
+				return
 			if fwd_air_try >= 5:
 				fwd_stage = 9
 			return
