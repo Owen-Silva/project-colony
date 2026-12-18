@@ -516,7 +516,7 @@ func case_recruit() -> void:
 	var a0: int = c.arms.total(A.AIRFRAME)
 	var e0: int = c.arms.total(A.AERO_ENGINE)
 	var f := await recruit("fighter", air, "airport")
-	if ok("recruit", "the Recruit tab has the fighter row (Planes)", f != -2, "no Cls_fighter row"):
+	if ok("recruit", "the Recruit tab has the fighter row (Planes)", f != -2, "row Cls_fighter %s" % ("found" if f != -2 else "missing")):
 		ok("recruit", "before: the Berths line reads the sim (%d of %d)" % [tk0, nb],
 			berths_seen == "Berths: %d of %d taken." % [tk0, nb], "line='%s' sim taken=%d berths=%d" % [berths_seen, tk0, nb])
 	if f >= 0:
