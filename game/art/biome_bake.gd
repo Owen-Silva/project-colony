@@ -234,9 +234,11 @@ static func begin(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArra
 		batch.snap = Art.get_set().base_snapshot()
 		p.batch = batch
 		# High priority (lane bio-flash): low-priority tasks share ~30% of the workers (one thread on a 4-core box)
-		# with chunk gen, road paving and the art warm-ups, so the landing waited behind them; the world is under
-		# the landing cover until this lands, so the rows get every worker.
-		p.task = WorkerThreadPool.add_group_task(batch.run, batch.jobs.size(), -1, true, "biome bake")
+		# with chunk gen, road paving and the art warm-ups, so the landing waited behind them. Capped at cores - 2
+		# so the main thread (sim ticks, lockstep, rendering) and one more keep a core: with every worker the
+		# wait halved but the frames under the cover ran at half speed (cloud shots, 4 vCPU).
+		var threads := clampi(OS.get_processor_count() - 2, 1, batch.jobs.size())
+		p.task = WorkerThreadPool.add_group_task(batch.run, batch.jobs.size(), threads, true, "biome bake")
 		_pending = p
 	else:
 		for j: SlotJob in p.jobs:
