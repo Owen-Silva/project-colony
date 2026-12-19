@@ -68,6 +68,17 @@ func _initialize() -> void:
 			for i in pa.acc.size():
 				if pa.acc[i] > 0:
 					sl.append("%d:%d" % [i, pa.acc[i] if (i == 32 or i >= 34) else pa.acc[i] / n])   # 32, 34..39 = raw counts
+		if pa != null:
+			var ks: Array = []
+			for k in pa.cmd:
+				if str(k).begins_with("p"):
+					ks.append([int(pa.cmd[k]), str(k), int(pa.cmd.get("#" + str(k), 0))])
+			ks.sort()
+			ks.reverse()
+			var top := PackedStringArray()
+			for e in ks.slice(0, 10):
+				top.append("%s=%d/%d" % [e[1], e[0] / n, e[2]])
+			print("STB %s agents tick=%d %s max=%s %s" % [tag, int(s.tick), " ".join(top), str(pa.cmd.get("!max", 0)), str(pa.cmd.get("!maxk", ""))])
 		print("STB %s win tick=%d day=%.2f us_tick=%d max_us=%d hash=%d slots=%s" % [tag, int(s.tick), float(s.tick) / Defs.DAY_TICKS, dt / n, worst, Lockstep.state_hash(s), ",".join(sl)])
 	print("STB %s done ticks=%d us_tick=%d hash=%d" % [tag, done, t_all / maxi(1, done), Lockstep.state_hash(s)])
 	quit(0)

@@ -7,3 +7,4 @@ static func pa(i: int, t0: int) -> int:
 	if acc.size() < 40: acc.resize(40)
 	acc[i] += n - t0
 	return n
+static var cur := ""

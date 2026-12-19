@@ -1816,7 +1816,19 @@ func step(now: int) -> void:
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_cap_live = true
 	for a in agents:
-		_tick_agent(a)
+		if PA.on:
+			PA.cur = "?"
+			var ta := Time.get_ticks_usec()
+			_tick_agent(a)
+			var da := Time.get_ticks_usec() - ta
+			var ck: String = "p%d:%s" % [pid, PA.cur]
+			PA.cmd[ck] = int(PA.cmd.get(ck, 0)) + da
+			PA.cmd["#" + ck] = int(PA.cmd.get("#" + ck, 0)) + 1
+			if da > int(PA.cmd.get("!max", 0)):
+				PA.cmd["!max"] = da
+				PA.cmd["!maxk"] = ck + " task=" + str(a.task).left(160)
+		else:
+			_tick_agent(a)
 	_cap_live = false
 	_cap_memo = -1
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
@@ -1994,28 +2006,35 @@ func _tick_agent(a: Dictionary) -> void:
 		a.wait = 0
 		t = a.task
 	if a.has("sv"):
+		PA.cur = "sail"
 		if CrewSail.tick(self, a):   # v0.2.3 crew boats (lane v023-crewsail): crossing to / from an island
 			return
 		t = a.task
 	var w = a.wait             # (untyped: a loaded save's number keeps its type, as `a.wait -= 1` did)
 	if w > 0:
 		a.wait = w - 1
+		PA.cur = "wait"
 		return
 	if not a.path.is_empty():
+		PA.cur = "move"
 		_move(a)
 		return
 	if t.is_empty():
+		PA.cur = "think"
 		_think(a)
 		t = a.task
 		if t.is_empty():
 			return
 	if t.get("mv", false):
 		t.mv = false
+		PA.cur = "arrive:" + str(t.get("k", ""))
 		_arrive(a)
 	elif t.get("w", false):
 		if t.k != "shelter":     # (sitting it out: _work's first line)
+			PA.cur = "work:" + str(t.get("k", ""))
 			_work(a)
 	else:
+		PA.cur = "go:" + str(t.get("k", ""))
 		_go(a)
 
 func _move(a: Dictionary) -> void:
