@@ -9,8 +9,8 @@ extends SceneTree
 ## every SHIP_EVERY ticks (sail between the docks / unload / home), planes every AIR_EVERY (go, scout, patrol, strike,
 ## home, base), the front every FRONT_EVERY. Every command goes through Sim.enqueue with "by" (the network path).
 ## With --navy=0 the same players and ticks, nothing of the above (the soak's no-navy baseline).
-## Per window of WIN ticks it prints one line with the avg usec per tick of every timed part (Sim.prof, Sim.prof_x,
-## army.aprof: see sim/sim.gd and sim/army/army.gd) and the state hash (base and lane must print the same hashes).
+## Per window of WIN ticks it prints one line with the avg usec per tick of every timed part (Sim.prof, and
+## army.aprof / tprof / rprof when a probe branch has them: zeros otherwise) and the state hash (base and lane must print the same hashes).
 ##   godot --headless --path . -s tools/perf/navy_late_bench.gd -- [--navy=1] [--days=8] [--win=9000] [--tag=x]
 ## Lines: "NLB <tag> setup ...", "NLB <tag> win=<k> tick= day= pop= bld= rows= planes= ships= vessels= tick_us= ...
 ## hash=<h>", then "NLB <tag> fifth first->last ..." (medians of the first and last fifth of the windows).
@@ -35,7 +35,6 @@ const AIR_EVERY := 2800
 const FRONT_EVERY := 2800
 const NAVY_PIDS := 2
 const P_NAMES := ["cmd", "cre_ref", "hero", "clock", "army_blk", "colony", "rest"]
-const X_NAMES := ["army", "def", "explore", "civs", "letters", "transport", "sleep"]
 const A_NAMES := ["a_ord", "a_veh", "a_lists", "a_hot", "a_close", "a_warm", "a_air", "a_sq"]
 
 var tag := "x"
@@ -68,16 +67,17 @@ func _initialize() -> void:
 		str(_port_counts()), int(s.army.live) if s.army != null else 0, Time.get_ticks_msec() - t0, int(s.tick)])
 	var total: int = days * Defs.DAY_TICKS
 	var nwin: int = total / win
-	var rows: Array = []   # per window: [tick_us, p.., x.., a..]
+	var rows: Array = []   # per window: [tick_us, p.., a..]
 	Sim.prof_on = true
 	var acc := PackedInt64Array()
-	acc.resize(1 + P_NAMES.size() + X_NAMES.size() + A_NAMES.size())
+	acc.resize(1 + P_NAMES.size() + A_NAMES.size())
 	for w in nwin:
 		acc.fill(0)
 		var worst := 0
 		if s.army != null:
 			s.army.profile = true
-			s.army.aprof.fill(0)
+			if "aprof" in s.army:
+				s.army.aprof.fill(0)
 		for k in win:
 			if navy == 1:
 				_orders()
@@ -88,16 +88,14 @@ func _initialize() -> void:
 			worst = maxi(worst, dt)
 			for i in P_NAMES.size():
 				acc[1 + i] += Sim.prof[i]
-			for i in X_NAMES.size():
-				acc[1 + P_NAMES.size() + i] += Sim.prof_x[i]
-		if s.army != null:
+		if s.army != null and "aprof" in s.army:
 			for i in A_NAMES.size():
-				acc[1 + P_NAMES.size() + X_NAMES.size() + i] = s.army.aprof[i]
+				acc[1 + P_NAMES.size() + i] = s.army.aprof[i]
 		var avg := PackedInt64Array()
 		for v in acc:
 			avg.append(v / win)
 		rows.append(avg)
-		var names: Array = ["tick_us"] + P_NAMES + X_NAMES + A_NAMES
+		var names: Array = ["tick_us"] + P_NAMES + A_NAMES
 		var parts := ""
 		for i in names.size():
 			parts += " %s=%d" % [names[i], avg[i]]
@@ -107,7 +105,7 @@ func _initialize() -> void:
 			worst, parts, int(s.state_hash())])
 	Sim.prof_on = false
 	var f := maxi(1, nwin / 5)
-	var names2: Array = ["tick_us"] + P_NAMES + X_NAMES + A_NAMES
+	var names2: Array = ["tick_us"] + P_NAMES + A_NAMES
 	var line := ""
 	for i in names2.size():
 		var a: Array = []
