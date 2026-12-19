@@ -3,10 +3,13 @@ extends RefCounted
 ## learn and get healed (research/jobs-plan.md section 7). J3a adds the kinds; this file only draws them.
 ## Same canvas / origin / outline conventions as buildings.gd (helpers reused through B, IA and C):
 ## canvas = W*32 + 2*M wide, `rise` px of headroom above the footprint, origin = bottom-centre of the
-## footprint. Sprites:
-##   building/school (+ .shadow)       2x2, canvas 72 x 98,   origin (36, 96)
-##   building/university (+ .shadow)   3x3, canvas 104 x 153, origin (52, 151)
-##   building/clinic (+ .shadow)       2x2, canvas 72 x 98,   origin (36, 96)
+## footprint. Sprites (each kind ages with the era like the homes: game/art/art.gd STAGE_SUFFIX / aged_key):
+##   building/<kind>     (+ .shadow)   stage 0, era 0: timber, thatch, shakes and rubble stone (this file)
+##   building/<kind>.t   (+ .shadow)   stage 1, era 1: the brick-and-plaster town looks (this file; the pre-lk1
+##                                     base look, pixel for pixel)
+##   building/<kind>.m   (+ .shadow)   stage 2, era 2+: modern_civ.gd
+##   school 2x2, canvas 72 x 98, origin (36, 96); university 3x3, canvas 104 x 153, origin (52, 151);
+##   clinic 2x2, canvas 72 x 98, origin (36, 96); every stage keeps the canvas, origin and flag pole
 ##   icon/school, icon/university, icon/clinic   16x16, origin (8, 8)
 ## Night: window glass (FIRE[2..4], as buildings.gd `_window` paints it) is registered in `s.windows` like
 ## civic.gd's town hall, so it glows at night.
@@ -15,7 +18,17 @@ extends RefCounted
 ## draw a flag (own_marks: brass standard = public, swallow-tail family banner = private, 20 x 17) with its
 ## top-left at origin + FLAG_POLE[kind] - FLAG_HOIST. The 20 x 17 rect right of each pole top is kept clear
 ## of the bell-cote, the dome and the green cross.
-## Looks (the stage 2 house style: chunky parts each outlined in INK, light from the top-left, 3-4 tones):
+## Looks, stage 0 (era 0: what a young colony could raise with hand tools):
+##   school      oak-framed parish schoolhouse: limewashed infill, riven oak shakes, an open oak bell-frame
+##               with the brass bell astride the front apex, unglazed hearth-lit openings, a plank door
+##               under the chalkboard, a rubble footing, the bench
+##   university  medieval stone college: rubble sandstone wings under oak shakes, a crenellated tower rising
+##               behind the ridge with louvred belfry lancets and a glazed lancet, a gabled stone porch with a
+##               pointed oak door and the brass open book, lancet windows, crimson book banners
+##   clinic      thatched infirmary: limewash in an oak frame under a deep golden thatch, a half-hipped
+##               thatched cross gable whose limewashed gable carries the painted GREEN cross roundel, a
+##               green plank door, iron lanterns, herb boxes, the mortar and pestle and a potted herb
+## Looks, stage 1 (".t", the stage 2 house style: chunky parts each outlined in INK, light from the top-left):
 ##   school      little red clapboard schoolhouse: cream trim, slate roof, a white bell-cote with a brass
 ##               bell on the front apex, a chalkboard over the door, tall many-paned windows, a bench
 ##   university  honey sandstone two-storey wings under slate, a pale columned portico and pediment with a
@@ -56,20 +69,26 @@ const CLEAR := Color(0, 0, 0, 0)
 static func build(s, seed: int) -> void:
 	for kind: String in KINDS:
 		var sp: Array = SPEC[kind]
-		var name := "building/" + kind
-		B._add(s, name, draw(kind, seed), sp[0], sp[1], sp[2], SHADOW_DEPTH[kind])
-		s.windows[name] = B._window_band(s.images[name], s.origins[name])
+		for stage in 2:
+			var name := "building/" + kind
+			if stage == 1:
+				name += B.TOWN_SUFFIX
+			B._add(s, name, draw(kind, seed, stage), sp[0], sp[1], sp[2], SHADOW_DEPTH[kind])
+			s.windows[name] = B._window_band(s.images[name], s.origins[name])
+			B._glass_safe(s.images[name], s.origins[name], s.windows[name])
 		s.add("icon/" + kind, IFX._ink(icon(kind)), ICON_ORIGIN)
+	B._tones.clear()   # the clinic's thatch tones: drop them, the next build starts cold
 
-## The un-outlined building image (B._add outlines it and makes the shadow).
-static func draw(kind: String, seed: int) -> Image:
+## The un-outlined building image (B._add outlines it and makes the shadow): stage 0 = the era-0 look
+## (building/<kind>), stage 1 = the town look (building/<kind>.t).
+static func draw(kind: String, seed: int, stage: int = 0) -> Image:
 	match kind:
 		"school":
-			return _school(seed)
+			return _school(seed) if stage >= 1 else _school0(seed)
 		"university":
-			return _university(seed)
+			return _university(seed) if stage >= 1 else _university0(seed)
 		"clinic":
-			return _clinic(seed)
+			return _clinic(seed) if stage >= 1 else _clinic0(seed)
 	return Px.img(1, 1)
 
 static func icon(kind: String) -> Image:
@@ -203,12 +222,7 @@ static func _school(seed: int) -> Image:
 	B._beam(bb, 36, 32, 8, 61, P.CANVAS)
 	B._beam(bb, 35, 32, 63, 61, P.CANVAS)
 	B._stamp(im, bb)
-	# chalkboard over the door: wooden frame, slate, chalk letters
-	var sign := B._lay(im)
-	B._box(sign, 26, 62, 20, 8, P.WOOD[3], P.WOOD[2], P.WOOD[1])
-	Px.rect(sign, 27, 63, 18, 6, P.STONE[0])
-	_chalk(sign, 28, 64)
-	B._stamp(im, sign)
+	_chalkboard(im)
 	# bell-cote: white base astride the apex, an open belfry, slate cap, brass finial
 	var cote := B._lay(im)
 	B._box(cote, 30, 25, 12, 9, P.WHITE, P.CANVAS[3], P.CANVAS[1])
@@ -219,6 +233,31 @@ static func _school(seed: int) -> Image:
 	Px.rect(cote, 30, 13, 12, 2, P.CANVAS[2])
 	Px.rect(cote, 30, 13, 12, 1, P.WHITE)
 	B._stamp(im, cote)
+	_bell(im)
+	var cap := B._lay(im)
+	Px.poly(cap, B._pv([28, 14, 36, 5, 44, 14]), P.STONE[2])
+	Px.poly(cap, B._pv([36, 5, 44, 14, 36, 14]), P.STONE[1])
+	Px.line(cap, 29, 13, 35, 6, P.STONE[3])
+	Px.rect(cap, 28, 13, 16, 1, P.STONE[0])
+	B._stamp(im, cap)
+	var fin := B._lay(im)
+	Px.rect(fin, 35, 1, 2, 4, P.BRASS[2])
+	Px.put(fin, 35, 1, P.BRASS[3])
+	B._stamp(im, fin)
+	_steps(im, 90)
+	_bench(im)
+	return im
+
+## Chalkboard over the school door: wooden frame, slate, chalk letters.
+static func _chalkboard(im: Image) -> void:
+	var sign := B._lay(im)
+	B._box(sign, 26, 62, 20, 8, P.WOOD[3], P.WOOD[2], P.WOOD[1])
+	Px.rect(sign, 27, 63, 18, 6, P.STONE[0])
+	_chalk(sign, 28, 64)
+	B._stamp(im, sign)
+
+## The school's brass bell, hung in the cote / bell-frame on the front apex.
+static func _bell(im: Image) -> void:
 	var bell := B._lay(im)
 	Px.rect(bell, 35, 16, 2, 1, P.BRASS[2])
 	Px.rect(bell, 34, 17, 4, 4, P.BRASS[2])
@@ -230,28 +269,21 @@ static func _school(seed: int) -> Image:
 	Px.rect(bell, 33, 22, 6, 1, P.BRASS[1])
 	Px.rect(bell, 35, 23, 2, 1, P.BRASS[0])
 	B._stamp(im, bell)
-	var cap := B._lay(im)
-	Px.poly(cap, B._pv([28, 14, 36, 5, 44, 14]), P.STONE[2])
-	Px.poly(cap, B._pv([36, 5, 44, 14, 36, 14]), P.STONE[1])
-	Px.line(cap, 29, 13, 35, 6, P.STONE[3])
-	Px.rect(cap, 28, 13, 16, 1, P.STONE[0])
-	B._stamp(im, cap)
-	var fin := B._lay(im)
-	Px.rect(fin, 35, 1, 2, 4, P.BRASS[2])
-	Px.put(fin, 35, 1, P.BRASS[3])
-	B._stamp(im, fin)
-	# steps up to the door
+
+## Two stone steps up to a 2x2 front door, the top one at row y.
+static func _steps(im: Image, y: int) -> void:
 	var steps := B._lay(im)
-	B._box(steps, 27, 90, 18, 3, P.STONE[4], P.STONE[3], P.STONE[1])
-	B._box(steps, 25, 93, 22, 3, P.STONE[4], P.STONE[3], P.STONE[1])
+	B._box(steps, 27, y, 18, 3, P.STONE[4], P.STONE[3], P.STONE[1])
+	B._box(steps, 25, y + 3, 22, 3, P.STONE[4], P.STONE[3], P.STONE[1])
 	B._stamp(im, steps)
-	# schoolyard bench, front-left
+
+## Schoolyard bench, front-left.
+static func _bench(im: Image) -> void:
 	var bench := B._lay(im)
 	Px.rect(bench, 3, 89, 1, 6, P.WOOD[1])
 	Px.rect(bench, 12, 89, 1, 6, P.WOOD[1])
 	B._box(bench, 1, 87, 14, 3, P.WOOD[3], P.WOOD[2], P.WOOD[1])
 	B._stamp(im, bench)
-	return im
 
 ## Chalk "ABC" (3x4 letters) at (x, y), with a faint underline.
 static func _chalk(im: Image, x: int, y: int) -> void:
@@ -460,12 +492,12 @@ static func _clinic(seed: int) -> Image:
 		var herbs := B._lay(im)
 		_herb_box(herbs, hx, 80, seed + hx)
 		B._stamp(im, herbs)
-	# steps
-	var steps := B._lay(im)
-	B._box(steps, 27, 89, 18, 3, P.STONE[4], P.STONE[3], P.STONE[1])
-	B._box(steps, 25, 92, 22, 3, P.STONE[4], P.STONE[3], P.STONE[1])
-	B._stamp(im, steps)
-	# mortar and pestle (front right) and a potted herb (front left)
+	_steps(im, 89)
+	_apothecary(im)
+	return im
+
+## Mortar and pestle (front right) and a potted herb (front left), both clinic stages.
+static func _apothecary(im: Image) -> void:
 	var mortar := B._lay(im)
 	Px.line(mortar, 63, 89, 68, 82, P.WOOD[2], 2)
 	Px.put(mortar, 68, 81, P.WOOD[3])
@@ -485,7 +517,6 @@ static func _clinic(seed: int) -> Image:
 	B._box(pot, 2, 88, 7, 6, P.ROOF[3], P.ROOF[2], P.ROOF[1])
 	Px.rect(pot, 2, 88, 7, 1, P.ROOF[4])
 	B._stamp(im, pot)
-	return im
 
 ## Big green cross on a white roundel ringed in dark green, centred on (cx, cy) (pixel edges, so a
 ## 10-px arm spans cx-5 .. cx+4).
@@ -522,6 +553,257 @@ static func _herb_box(im: Image, x: int, y: int, seed: int) -> void:
 		Px.put(im, x + 3 + k * 3, y - 3 - (Px.hash3(k, seed, 9) % 2), P.STAMINA[3])
 	B._box(im, x, y, 12, 5, P.WOOD[3], P.WOOD[2], P.WOOD[1])
 	Px.rect(im, x, y + 2, 12, 1, P.WOOD[1])
+
+# --- Stage 0 (era 0) -------------------------------------------------------------------------------------
+
+## Oak-framed parish schoolhouse (stage 0): the same gable-front massing as the stage-1 school.
+static func _school0(seed: int) -> Image:
+	var r := Px.rng(seed, 411)
+	var im := B._canvas(2, 2, B.R2)
+	var lw: Array = P.LIMEWASH
+	var w: Array = P.WOOD
+	# riven oak shakes, the ridge running back from the front apex
+	var rl := B._lay(im)
+	B._shingles(rl, B._pv([36, 14, 36, 34, 6, 66, 6, 50]), P.SHAKE, 3, 4, 5, seed)
+	B._stamp(im, rl)
+	var rr := B._lay(im)
+	B._shingles(rr, B._pv([36, 14, 66, 50, 66, 66, 36, 34]), P.SHAKE, 2, 4, 5, seed + 1)
+	B._stamp(im, rr)
+	_pole(im, "school", 56)
+	# gable face: limewashed daub in an oak frame
+	var wall := B._lay(im)
+	Px.poly(wall, B._pv([36, 34, 61, 59, 61, 89, 11, 89, 11, 59]), lw[2])
+	for _i in 30:
+		Px.put(wall, r.randi_range(15, 55), r.randi_range(62, 86), lw[3])
+	for _i in 12:
+		Px.put(wall, r.randi_range(15, 55), r.randi_range(62, 86), lw[1])
+	B._box(wall, 11, 59, 50, 3, w[3], w[2], w[1])
+	B._post(wall, 11, 59, 3, 30, w)
+	B._post(wall, 58, 59, 3, 30, w)
+	B._post(wall, 27, 62, 3, 27, w)
+	B._post(wall, 43, 62, 3, 27, w)
+	Px.rect(wall, 11, 86, 50, 3, w[2])
+	Px.rect(wall, 11, 86, 50, 1, w[3])
+	B._box(wall, 14, 77, 13, 2, w[3], w[2], w[1])
+	B._box(wall, 46, 77, 12, 2, w[3], w[2], w[1])
+	Px.line(wall, 15, 86, 24, 79, w[2], 2)
+	Px.line(wall, 57, 86, 48, 79, w[2], 2)
+	for wx: int in [17, 48]:
+		B._window0(wall, wx, 65, 7, 8, 0)
+	# gable: collar beam, two queen struts, a small light between them
+	B._box(wall, 19, 52, 35, 2, w[3], w[2], w[1])
+	Px.line(wall, 24, 51, 31, 44, w[2], 2)
+	Px.line(wall, 48, 51, 41, 44, w[2], 2)
+	B._window0(wall, 33, 43, 6, 6, 0)
+	# plank door under an oak lintel, iron strap hinges and latch
+	B._box(wall, 27, 70, 19, 2, w[3], w[2], w[1])
+	B._vboards(wall, 30, 72, 13, 17, w, 2, 4, r)
+	Px.rect(wall, 30, 75, 8, 1, P.METAL[1])
+	Px.rect(wall, 30, 84, 8, 1, P.METAL[1])
+	Px.put(wall, 40, 80, P.METAL[3])
+	B._rubble(wall, 10, 89, 52, 5, r)
+	B._stamp(im, wall)
+	# oak bargeboards up the gable
+	var bb := B._lay(im)
+	B._beam(bb, 36, 32, 8, 61, w)
+	B._beam(bb, 35, 32, 63, 61, w)
+	B._stamp(im, bb)
+	_chalkboard(im)
+	# open oak bell-frame astride the apex: boarded base, two posts, a head beam, a shake cap, an oak knob
+	var cote := B._lay(im)
+	B._hboards(cote, 30, 25, 12, 9, w, 2, 3, r)
+	B._post(cote, 30, 14, 3, 11, w)
+	B._post(cote, 39, 14, 3, 11, w)
+	Px.rect(cote, 33, 14, 6, 11, P.INK_SOFT)
+	Px.rect(cote, 30, 13, 12, 2, w[2])
+	Px.rect(cote, 30, 13, 12, 1, w[3])
+	B._stamp(im, cote)
+	_bell(im)
+	var cap := B._lay(im)
+	Px.poly(cap, B._pv([28, 14, 36, 5, 44, 14]), P.SHAKE[3])
+	Px.poly(cap, B._pv([36, 5, 44, 14, 36, 14]), P.SHAKE[2])
+	Px.line(cap, 29, 13, 35, 6, P.SHAKE[4])
+	Px.rect(cap, 28, 13, 16, 1, P.SHAKE[1])
+	B._stamp(im, cap)
+	var fin := B._lay(im)
+	Px.rect(fin, 35, 2, 2, 3, w[2])
+	Px.put(fin, 35, 2, w[3])
+	B._stamp(im, fin)
+	_steps(im, 90)
+	_bench(im)
+	return im
+
+## Thatched infirmary (stage 0): limewash in an oak frame under a deep thatch with a half-hipped
+## cross gable over the entrance bay, the painted green cross roundel in its gable.
+static func _clinic0(seed: int) -> Image:
+	var r := Px.rng(seed, 413)
+	var im := B._canvas(2, 2, B.R2)
+	var lw: Array = P.LIMEWASH
+	var w: Array = P.WOOD
+	# main walls first: the thatch eave hangs over their top
+	var wall := B._lay(im)
+	Px.rect(wall, 8, 61, 56, 28, lw[2])
+	for _i in 20:
+		Px.put(wall, r.randi_range(10, 60), r.randi_range(66, 86), lw[3])
+	for _i in 8:
+		Px.put(wall, r.randi_range(10, 60), r.randi_range(66, 86), lw[1])
+	B._post(wall, 8, 61, 3, 28, w)
+	B._post(wall, 61, 61, 3, 28, w)
+	Px.rect(wall, 8, 86, 56, 3, w[2])
+	Px.rect(wall, 8, 86, 56, 1, w[3])
+	for wx: int in [12, 53]:
+		B._window0(wall, wx, 67, 7, 6, 0)
+	B._rubble(wall, 7, 89, 58, 5, r)
+	B._stamp(im, wall)
+	B._thatch_roof(im, B._pv([15, 24, 57, 24, 70, 61, 2, 61]), P.THATCH, seed)
+	_pole(im, "clinic", 40)
+	B._thatch_roof(im, B._pv([33, 17, 39, 17, 60, 54, 12, 54]), P.THATCH, seed + 2)
+	# entrance bay: limewashed gable (clipped by the half-hip) and walls, oak frame, the green cross
+	var bay := B._lay(im)
+	Px.poly(bay, B._pv([33, 28, 39, 28, 52, 51, 20, 51]), lw[2])
+	Px.rect(bay, 21, 51, 30, 38, lw[2])
+	Px.rect(bay, 21, 51, 1, 38, lw[3])
+	Px.rect(bay, 50, 51, 1, 38, lw[1])
+	B._post(bay, 21, 51, 3, 38, w)
+	B._post(bay, 48, 51, 3, 38, w)
+	B._box(bay, 21, 51, 30, 3, w[3], w[2], w[1])
+	Px.rect(bay, 21, 86, 30, 3, w[2])
+	Px.rect(bay, 21, 86, 30, 1, w[3])
+	_green_cross(bay, 36.0, 42.0)
+	# door: oak casing, green planks, iron hinges and latch
+	B._box(bay, 29, 68, 14, 21, w[3], w[2], w[1])
+	B._vboards(bay, 31, 70, 10, 19, P.STAMINA, 1, 5, r)
+	Px.rect(bay, 31, 73, 6, 1, P.METAL[1])
+	Px.rect(bay, 31, 84, 6, 1, P.METAL[1])
+	Px.put(bay, 39, 79, P.METAL[3])
+	# iron lanterns either side of the door
+	for lx: int in [24, 45]:
+		Px.rect(bay, lx, 68, 3, 1, P.METAL[2])
+		Px.rect(bay, lx, 69, 3, 4, P.FIRE[3])
+		Px.rect(bay, lx + 2, 69, 1, 4, P.FIRE[2])
+		Px.rect(bay, lx, 73, 3, 1, P.METAL[1])
+		Px.put(bay, lx + 1, 67, P.METAL[1])
+	B._stamp(im, bay)
+	# shake hood over the door
+	var hood := B._lay(im)
+	B._box(hood, 27, 64, 18, 3, P.SHAKE[3], P.SHAKE[2], P.SHAKE[1])
+	B._stamp(im, hood)
+	for hx: int in [9, 51]:
+		var herbs := B._lay(im)
+		_herb_box(herbs, hx, 80, seed + hx)
+		B._stamp(im, herbs)
+	_steps(im, 89)
+	_apothecary(im)
+	return im
+
+## Medieval stone college (stage 0): rubble sandstone wings under oak shakes, a crenellated tower behind
+## the ridge, a gabled porch with a pointed oak door and the brass open book, lancets, crimson banners.
+static func _university0(seed: int) -> Image:
+	var r := Px.rng(seed, 412)
+	var sp: Array = SPEC["university"]
+	var im := B._canvas(sp[0], sp[1], sp[2])
+	var s: Array = P.SANDSTONE
+	# the tower, drawn first so the wing roof covers its foot
+	var tw := B._lay(im)
+	B._masonry(tw, 38, 40, 28, 40, r, 4, s)
+	B._post(tw, 38, 40, 3, 40, s)
+	B._post(tw, 63, 40, 3, 40, s)
+	Px.rect(tw, 37, 38, 30, 2, s[1])
+	for cx in range(37, 67, 3):
+		Px.rect(tw, cx, 38, 2, 1, s[3])
+	B._box(tw, 36, 32, 32, 6, s[4], s[3], s[1])
+	for mx: int in [36, 45, 54, 63]:
+		B._box(tw, mx, 27, 5, 5, s[4], s[3], s[1])
+	# louvred belfry lancets, a string course, a glazed lancet below
+	for lx: int in [44, 55]:
+		_pointed(tw, lx - 1, 43, 7, 14, s[4])
+		_pointed(tw, lx, 44, 5, 12, P.INK_SOFT)
+		for ly in range(48, 56, 2):
+			Px.rect(tw, lx, ly, 5, 1, P.WOOD[1])
+	Px.rect(tw, 38, 57, 28, 1, s[4])
+	Px.rect(tw, 38, 58, 28, 1, s[1])
+	_lancet(tw, 47, 60, 10, 14)
+	B._stamp(im, tw)
+	# wing roof: oak shakes, ridge
+	var roof := B._lay(im)
+	B._shingles(roof, B._pv([16, 78, 88, 78, 100, 100, 4, 100]), P.SHAKE, 3, 4, 5, seed)
+	Px.rect(roof, 15, 76, 74, 3, P.SHAKE[2])
+	Px.rect(roof, 15, 76, 74, 1, P.SHAKE[4])
+	B._stamp(im, roof)
+	_pole(im, "university", 88)
+	# wings: rubble sandstone, dressed quoins, a string course, lancets, eaves and plinth
+	var wing := B._lay(im)
+	B._rubble(wing, 8, 100, 88, 46, r, s)
+	for k in 11:
+		var qw: int = 4 if k % 2 == 0 else 2
+		B._box(wing, 8, 101 + k * 4, qw, 4, s[4], s[3], s[1])
+		B._box(wing, 96 - qw, 101 + k * 4, qw, 4, s[4], s[3], s[1])
+	Px.rect(wing, 8, 120, 88, 2, s[3])
+	Px.rect(wing, 8, 120, 88, 1, s[4])
+	Px.rect(wing, 8, 122, 88, 1, s[1])
+	for wx: int in [13, 85]:
+		_lancet(wing, wx, 104, 6, 12)
+		_lancet(wing, wx, 125, 6, 14)
+	B._box(wing, 6, 98, 92, 3, s[4], s[3], s[1])
+	B._box(wing, 6, 145, 92, 4, s[3], s[2], s[1])
+	B._stamp(im, wing)
+	for bx: int in [24, 73]:
+		var ban := B._lay(im)
+		_uni_banner(ban, bx, 101, 7, 28)
+		B._stamp(im, ban)
+	# gabled porch: coped gable with the brass open book, a moulded pointed doorway, oak door
+	var po := B._lay(im)
+	Px.poly(po, B._pv([33, 99, 52, 81, 71, 99]), s[2])
+	Px.line(po, 34, 98, 51, 82, s[4])
+	Px.poly(po, B._pv([36, 99, 52, 84, 68, 99]), s[3])
+	_book(po, 46, 91)
+	B._masonry(po, 36, 99, 32, 45, r, 5, s)
+	_pointed(po, 43, 108, 18, 36, s[1])
+	_pointed(po, 44, 109, 16, 35, s[4])
+	_pointed(po, 45, 110, 14, 34, P.INK_SOFT)
+	B._vboards(po, 46, 111, 12, 33, P.WOOD, 2, 4, r)
+	_pointed(po, 46, 111, 12, 33, P.INK_SOFT, true)
+	Px.rect(po, 46, 119, 8, 1, P.METAL[1])
+	Px.rect(po, 46, 136, 8, 1, P.METAL[1])
+	Px.put(po, 55, 127, P.METAL[3])
+	Px.put(po, 56, 128, P.METAL[3])
+	Px.put(po, 55, 129, P.METAL[2])
+	B._stamp(im, po)
+	var st := B._lay(im)
+	B._box(st, 34, 143, 36, 3, s[4], s[3], s[1])
+	B._box(st, 30, 146, 44, 4, s[4], s[3], s[1])
+	B._stamp(im, st)
+	return im
+
+## Equilateral pointed (Gothic) arch, w wide and h tall at (x, y): the two arcs of radius w meet at the
+## top centre. outside = paint only the two corners above the springing that lie OUTSIDE the arch
+## (to trim a rectangle into the arch shape).
+static func _pointed(im: Image, x: int, y: int, w: int, h: int, col: Color, outside: bool = false) -> void:
+	var hh := int(round(w * 0.866))
+	for k in hh:
+		var dy := float(hh - k) - 0.5
+		var inset := int(round(w - sqrt(maxf(w * w - dy * dy, 0.0))))
+		if outside:
+			Px.rect(im, x, y + k, inset, 1, col)
+			Px.rect(im, x + w - inset, y + k, inset, 1, col)
+		elif w - 2 * inset > 0:
+			Px.rect(im, x + inset, y + k, w - 2 * inset, 1, col)
+	if not outside:
+		Px.rect(im, x, y + hh, w, h - hh, col)
+
+## Glazed lancet at (x, y), w x h: dark reveal, lit glass with a shaded right half and a glint, a
+## two-pixel mullion when 8+ wide, a sandstone sill.
+static func _lancet(im: Image, x: int, y: int, w: int, h: int) -> void:
+	_pointed(im, x - 1, y - 1, w + 2, h + 1, P.INK_SOFT)
+	_pointed(im, x, y, w, h, P.FIRE[3])
+	var hh := int(round(w * 0.866))
+	Px.rect(im, x + w / 2, y + hh, w - w / 2, h - hh, P.FIRE[2])
+	Px.put(im, x + 1, y + hh, P.FIRE[4])
+	if w >= 8:
+		Px.rect(im, x + w / 2 - 1, y + 2, 2, h - 2, P.WOOD[1])
+		Px.rect(im, x, y + hh + (h - hh) / 2, w, 1, P.WOOD[1])
+	Px.rect(im, x - 2, y + h, w + 4, 1, P.SANDSTONE[3])
+	Px.rect(im, x - 2, y + h + 1, w + 4, 1, P.SANDSTONE[1])
 
 # --- Icons (16x16) ----------------------------------------------------------------------------------------
 

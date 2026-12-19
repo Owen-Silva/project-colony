@@ -65,6 +65,14 @@ const LIGHTS_MODERN := {
 ## Redrawn (modern) kinds whose lit glass registers a night window band (s.windows).
 const MODERN_WINDOWS := ["coal_generator", "machine_shop", "steel_mill", "refinery", "engine_works",
 		"arms_factory", "vehicle_factory", "vehicle_depot"]
+## Look-lk2: old-look kinds whose lit glass (FIRE[2..4]) glows at night too: the hut's round window, the mine's
+## adit lantern, the smithy's window (+ its hearth, already on .glow), the arsenal's barred windows. The powder
+## mill stays dark on purpose (no flame near powder: its window is unlit ICE glass).
+const OLD_WINDOWS := ["research_hut", "mine", "smithy", "arsenal"]
+## Look-lk2: kinds whose window band is taken from one area only (canvas px). The smithy's hearth glows through
+## its .glow sprite already; a band from hearth to window would take in the sandstone between them, and the lit
+## SANDSTONE tones read as window glass to grade.gdshader glass() (chromaticity near FIRE[4]).
+const WINDOW_AREA := {"smithy": Rect2i(41, 67, 12, 11)}
 
 static func build(s, seed: int) -> void:
 	B._add(s, "building/research_hut", _research_hut(seed), 2, 2, B.R2, 32)
@@ -80,7 +88,7 @@ static func build(s, seed: int) -> void:
 	B._add(s, "building/power_pole", _power_pole(seed), 1, 1, R_POLE, 6)
 	B._add(s, "building/well", _well(seed), 1, 1, R_WELL, 14)
 	s.add_anim("fx/turbine_rotor", _rotor_frames(), 8.0, true, Vector2i(24, 24))
-	for k in ["machine_shop", "coal_generator"]:
+	for k in ["machine_shop", "coal_generator", "research_hut", "mine"]:
 		_windows(s, k)
 	s.add("fx/ore_pile/iron", _ore_pile(_iron_ramp(), P.ROOF[3], seed + 1), Vector2i(11, 12))
 	s.add("fx/ore_pile/coal", _ore_pile(_coal_ramp(), P.METAL[3], seed + 2, P.INK), Vector2i(11, 12))
@@ -96,6 +104,14 @@ static func _coal_ramp() -> Array:
 ## Stone ramp one step darker (the shaded side of a stone body, same brick layout via the same rng).
 static func _stone_dark() -> Array:
 	return [P.STONE[0], P.STONE[0], P.STONE[1], P.STONE[2], P.STONE[2]]
+
+## Look-lk2: P.BRICK one step darker (the shaded side of a brick stack / wall).
+static func _brick_shade() -> Array:
+	return [P.BRICK[0], P.BRICK[0], P.BRICK[1], P.BRICK[2], P.BRICK[2]]
+
+## Look-lk2: light grey ashlar (P.STONE two steps up), for the powder mill's walls.
+static func _stone_lite() -> Array:
+	return [P.STONE[1], P.STONE[2], P.STONE[3], P.STONE[4], P.STONE[4]]
 
 ## Brick ramp one step darker.
 static func _brick_dark() -> Array:
@@ -150,11 +166,10 @@ static func _research_hut(seed: int) -> Image:
 	var r := Px.rng(seed, 130)
 	var im := B._canvas(2, 2, B.R2)          # 72 x 98, footprint rows 33..96, origin (36, 96)
 	var wall := B._lay(im)
-	B._hboards(wall, 13, 60, 46, 30, P.PLANK, 2, 4, r)
-	Px.rect(wall, 13, 60, 46, 3, P.PLANK[0])
+	_hut_boards(wall, 13, 60, 46, 30, r)
 	B._post(wall, 13, 60, 4, 30, P.WOOD)
 	B._post(wall, 55, 60, 4, 30, P.WOOD)
-	B._stone_course(wall, 12, 89, 48, 7, r)
+	B._masonry(wall, 12, 89, 48, 7, r, 4)   # look-lk2b: dressed stone plinth, two staggered courses
 	# door
 	Px.rect(wall, 19, 69, 13, 21, P.WOOD[1])
 	B._vboards(wall, 21, 71, 9, 19, P.WOOD, 2, 3, r)
@@ -170,13 +185,26 @@ static func _research_hut(seed: int) -> Image:
 	B._stamp(im, wall)
 	# dome: painted wooden ribs (cel-shaded half sphere), open slit
 	var dome := B._lay(im)
-	Px.shaded_ellipse(dome, 36.0, 61.0, 24.0, 27.0, P.WATER, 1, 3)
+	# look-lk2b: a 4-tone cel ramp (deep shadow low right), raised ribs: a step darker than the panel they
+	# cross with their lit left face a step up, and a small glint where the light from the top left strikes
+	Px.shaded_ellipse(dome, 36.0, 61.0, 24.0, 27.0, P.WATER, 0, 3)
 	dome.fill_rect(Rect2i(0, 61, 72, 37), Color(0, 0, 0, 0))
+	var wi := {}
+	for i in 4:
+		wi[(P.WATER[i] as Color).to_rgba32()] = i
 	for y in range(34, 61):
 		var dy := (y + 0.5 - 61.0) / 27.0
 		var hw := 24.0 * sqrt(maxf(1.0 - dy * dy, 0.0))
 		for k: float in [-0.74, -0.4, 0.4, 0.74]:
-			Px.put(dome, roundi(36.0 + k * hw), y, P.WATER[0])
+			var x := roundi(36.0 + k * hw)
+			var ti: int = wi.get(dome.get_pixel(x, y).to_rgba32(), -1)
+			if ti < 0:
+				continue
+			Px.put(dome, x, y, P.WATER[ti - 1] if ti > 0 else P.INK_SOFT)
+			if ti < 3 and wi.has(dome.get_pixel(x - 1, y).to_rgba32()):
+				Px.put(dome, x - 1, y, P.WATER[ti + 1])
+	for g: Vector2i in [Vector2i(23, 48), Vector2i(24, 47), Vector2i(25, 46), Vector2i(26, 45), Vector2i(25, 47)]:
+		Px.put(dome, g.x, g.y, P.WATER[4])
 	for y in range(36, 56):
 		Px.rect(dome, 33, y, 7, 1, P.INK_SOFT)
 	Px.rect(dome, 33, 36, 1, 20, P.WATER[3])
@@ -242,26 +270,93 @@ static func _research_hut(seed: int) -> Image:
 	B._stamp(im, sc)
 	return im
 
+## Look-lk2b: the research hut's board wall (cf. B._hboards): each board its own tone (a few a step darker), a
+## lit top edge, a darker grain streak, a butt joint whose cut end catches the light, nail heads by the posts;
+## the bottom boards weathered a step darker (splash off the ground), the top ones in the dome rim's shadow.
+static func _hut_boards(im: Image, x: int, y: int, w: int, h: int, r: RandomNumberGenerator) -> void:
+	var by := y
+	while by < y + h:
+		var bh := mini(4, y + h - by)
+		var t := 1 if by >= y + h - 9 or r.randf() < 0.25 else 2
+		Px.rect(im, x, by, w, bh, P.PLANK[t])
+		Px.rect(im, x, by, w, 1, P.PLANK[t + 1])
+		if by + bh - 1 < y + h:
+			Px.rect(im, x, by + bh - 1, w, 1, P.INK_SOFT)
+		Px.rect(im, r.randi_range(x + 4, x + w - 12), by + 1 + r.randi_range(0, maxi(bh - 3, 0)), r.randi_range(3, 7), 1, P.PLANK[t - 1])
+		var jx := r.randi_range(x + 6, x + w - 8)
+		Px.rect(im, jx, by, 1, bh - 1, P.INK_SOFT)
+		Px.put(im, jx + 1, by, P.PLANK[3])
+		Px.put(im, x + 4, by + 1, P.INK_SOFT)
+		Px.put(im, x + w - 5, by + 1, P.INK_SOFT)
+		by += 4
+	Px.rect(im, x, y, w, 3, P.PLANK[0])           # under the dome rim
+	Px.rect(im, x + 5, y + 4, w - 5, 1, P.PLANK[1])
+
 # --- Mine (2x2) ----------------------------------------------------------------------------------------
 
+## Look-lk2b: a squared mine post with chamfered edges. Light from the top left: the left chamfer is the brightest
+## face (WOOD[4]), the front face WOOD[3] with grain streaks and one drying check, the right chamfer in shade
+## (WOOD[1]); a darker joint row just under the cap.
+static func _squared_post(im: Image, x: int, y: int, w: int, h: int, r: RandomNumberGenerator) -> void:
+	Px.rect(im, x, y, w, h, P.WOOD[3])
+	for k in 3:
+		Px.rect(im, x + 1 + r.randi_range(0, w - 3), y + 4 + r.randi_range(0, h - 12), 1, r.randi_range(3, 7), P.WOOD[2])
+	Px.rect(im, x + 1 + r.randi_range(0, w - 4), y + 8 + r.randi_range(0, h - 20), 1, r.randi_range(5, 7), P.WOOD[1])
+	Px.rect(im, x, y, 1, h, P.WOOD[4])
+	Px.rect(im, x + w - 1, y, 1, h, P.WOOD[1])
+	Px.rect(im, x + 1, y + 1, w - 2, 1, P.WOOD[2])
+
+## Look-lk2b: a squared cap beam with chamfered edges: top face WOOD[3], the upper chamfer (facing up and out, the
+## brightest) WOOD[4], front face WOOD[3] with grain and a check, the lower chamfer in shade WOOD[1]; the sawn left
+## end catches the light, the right end is a step darker.
+static func _squared_cap(im: Image, x: int, y: int, w: int, h: int, r: RandomNumberGenerator) -> void:
+	Px.rect(im, x, y, w, h, P.WOOD[3])
+	for k in 4:
+		Px.rect(im, x + 3 + r.randi_range(0, w - 12), y + 2 + r.randi_range(0, h - 4), r.randi_range(3, 7), 1, P.WOOD[2])
+	Px.rect(im, x + 8 + r.randi_range(0, w - 20), y + 3, r.randi_range(5, 8), 1, P.WOOD[1])
+	Px.rect(im, x, y + 1, w, 1, P.WOOD[4])
+	Px.rect(im, x, y + h - 1, w, 1, P.WOOD[1])
+	Px.rect(im, x, y + 1, 1, h - 2, P.WOOD[4])
+	Px.rect(im, x + w - 1, y + 1, 1, h - 2, P.WOOD[2])
+
+## Look-lk2b: the sawn end of a round pole, 5 x 5: bark rim (lit WOOD[2] top/left, shaded WOOD[1] right/bottom),
+## pale end grain PLANK[3] with a growth ring rolling into shade at the lower right and the pith.
+static func _log_end(im: Image, x: int, y: int) -> void:
+	Px.rect(im, x + 1, y, 3, 1, P.WOOD[2])
+	Px.rect(im, x, y + 1, 1, 3, P.WOOD[2])
+	Px.rect(im, x + 4, y + 1, 1, 3, P.WOOD[1])
+	Px.rect(im, x + 1, y + 4, 3, 1, P.WOOD[1])
+	Px.rect(im, x + 1, y + 1, 3, 3, P.PLANK[3])
+	Px.put(im, x + 3, y + 2, P.PLANK[2])
+	Px.rect(im, x + 2, y + 3, 2, 1, P.PLANK[2])
+	Px.put(im, x + 2, y + 2, P.PLANK[1])
+
 ## Rocky outcrop (mountain stone): body, lit top facet, shaded right facet, a highlight along the crest.
-static func _rock(im: Image, body: Array, top: Array, side: Array) -> void:
+## Look-lk2: `cracks` = [x0, y0, x1, y1, tone] runs: a dark groove (MOUNTAIN[tone]) with its lit lower-right
+## lip one tone up (light from the top left), so the rock reads as split stone, not a flat fill.
+static func _rock(im: Image, body: Array, top: Array, side: Array, cracks: Array = []) -> void:
 	var l := B._lay(im)
 	Px.poly(l, B._pv(body), P.MOUNTAIN[2])
 	Px.poly(l, B._pv(top), P.MOUNTAIN[3])
 	Px.poly(l, B._pv(side), P.MOUNTAIN[1])
 	for i in range(0, top.size() - 6, 2):
 		Px.line(l, top[i], top[i + 1], top[i + 2], top[i + 3], P.MOUNTAIN[4])
+	for i in range(0, cracks.size(), 5):
+		var t: int = cracks[i + 4]
+		Px.line(l, cracks[i] + 1, cracks[i + 1] + 1, cracks[i + 2] + 1, cracks[i + 3] + 1, P.MOUNTAIN[t + 2])
+		Px.line(l, cracks[i], cracks[i + 1], cracks[i + 2], cracks[i + 3], P.MOUNTAIN[t])
 	B._stamp(im, l)
 
-## Mine: a timbered adit cut into a grassy rocky knoll, rails running out of the dark tunnel, an ore cart,
-## a hanging lantern and a pickaxe. The right front corner stays clear for fx/ore_pile (MINE_PILE).
+## Mine: a timbered adit cut into a grassy rocky knoll, rails on sleepers running out of the dark tunnel, an ore
+## cart, a hanging lantern and a pickaxe. Look-lk2b: squared chamfered timbers, lagging pole ends over the cap.
+## The right front corner stays clear for fx/ore_pile (MINE_PILE).
 static func _mine(seed: int) -> Image:
 	var r := Px.rng(seed, 131)
 	var im := B._canvas(2, 2, B.R2)
 	# knoll: big back mound + two shoulder rocks
 	_rock(im, [7, 86, 9, 58, 19, 42, 33, 33, 48, 33, 60, 42, 66, 58, 66, 86],
-		[9, 58, 19, 42, 33, 33, 48, 33, 43, 41, 29, 45, 17, 56], [48, 33, 60, 42, 66, 58, 66, 86, 57, 86, 56, 56, 50, 42])
+		[9, 58, 19, 42, 33, 33, 48, 33, 43, 41, 29, 45, 17, 56], [48, 33, 60, 42, 66, 58, 66, 86, 57, 86, 56, 56, 50, 42],
+		[11, 50, 14, 56, 1, 14, 46, 17, 49, 1, 9, 62, 17, 60, 1, 58, 46, 60, 52, 0, 62, 54, 64, 59, 0])
 	var gr := B._lay(im)
 	Px.poly(gr, B._pv([19, 43, 33, 32, 48, 32, 59, 42, 52, 44, 41, 40, 27, 44]), P.GRASS[2])
 	Px.poly(gr, B._pv([22, 41, 33, 33, 46, 33, 41, 36, 30, 38]), P.GRASS[3])
@@ -274,9 +369,9 @@ static func _mine(seed: int) -> Image:
 		Px.put(gr, tx + 1, ty - 1, P.GRASS[2])
 	B._stamp(im, gr)
 	_rock(im, [2, 92, 3, 74, 9, 64, 18, 62, 23, 72, 23, 92], [3, 74, 9, 64, 18, 62, 15, 70, 6, 77],
-		[18, 62, 23, 72, 23, 92, 18, 92, 18, 72])
+		[18, 62, 23, 72, 23, 92, 18, 92, 18, 72], [6, 81, 10, 87, 1, 4, 79, 11, 78, 1])
 	_rock(im, [49, 84, 51, 68, 58, 60, 67, 63, 70, 72, 70, 84], [51, 68, 58, 60, 67, 63, 62, 67, 54, 71],
-		[67, 63, 70, 72, 70, 84, 64, 84, 63, 69])
+		[67, 63, 70, 72, 70, 84, 64, 84, 63, 69], [54, 74, 57, 80, 1, 52, 77, 60, 76, 1])
 	# dirt apron + rails out of the tunnel (left of the pile corner)
 	var gnd := B._lay(im)
 	B._dirt_pad(gnd, 22, 80, 30, 17, seed)
@@ -290,25 +385,46 @@ static func _mine(seed: int) -> Image:
 	Px.rect(tun, 29, 55, 14, 2, P.WOOD[1])
 	B._stamp(im, tun)
 	var rl := B._lay(im)
-	for sy in [84, 88, 92]:
-		var spread: int = (sy - 80) / 4
-		Px.rect(rl, 30 - spread, sy, 13 + 2 * spread, 2, P.PLANK[1])
-		Px.rect(rl, 30 - spread, sy, 13 + 2 * spread, 1, P.PLANK[2])
+	# look-lk2b: sawn sleepers under the rails, wider than the gauge (3 px past each rail): lit top face, shaded
+	# front face, the sunlit left end showing its end grain, the far end in shade, a spike beside each rail
+	for sy in [82, 86, 90, 94]:
+		var off: int = ((sy - 82) * 4) / 14
+		var lx: int = 32 - off - 3
+		var rx: int = 41 + off + 3
+		Px.rect(rl, lx, sy, rx - lx + 1, 2, P.PLANK[1])
+		Px.rect(rl, lx, sy, rx - lx + 1, 1, P.PLANK[2])
+		Px.put(rl, lx, sy, P.PLANK[3])
+		Px.put(rl, lx, sy + 1, P.PLANK[2])
+		Px.put(rl, rx, sy + 1, P.PLANK[0])
+		Px.put(rl, lx + 2, sy, P.METAL[2])
+		Px.put(rl, rx - 2, sy, P.METAL[2])
 	Px.line(rl, 32, 82, 28, 96, P.METAL[3])
 	Px.line(rl, 33, 82, 29, 96, P.METAL[1])
 	Px.line(rl, 40, 82, 44, 96, P.METAL[3])
 	Px.line(rl, 41, 82, 45, 96, P.METAL[1])
 	B._stamp(im, rl)
-	# timber frame: two posts + lintel, knee braces
+	# look-lk2b: lagging poles laid over the cap and run back into the hill, their sawn ends (end grain) facing out
+	var lg := B._lay(im)
+	for k in 6:
+		_log_end(lg, 21 + k * 5, 39)
+	B._stamp(im, lg)
+	# timber set: two squared posts + cap with chamfered edges (look-lk2b), knee braces
+	var tr := Px.rng(seed, 137)
 	var fr := B._lay(im)
-	B._post(fr, 22, 50, 5, 38, P.WOOD)
-	B._post(fr, 45, 50, 5, 38, P.WOOD)
-	B._box(fr, 19, 45, 34, 6, P.WOOD[4], P.WOOD[3], P.WOOD[1])
-	Px.rect(fr, 21, 47, 30, 1, P.WOOD[2])
+	_squared_post(fr, 22, 50, 5, 38, tr)
+	_squared_post(fr, 45, 50, 5, 38, tr)
+	_squared_cap(fr, 19, 45, 34, 6, tr)
 	B._stamp(im, fr)
+	# braces: front face WOOD[3]; the left one's upper chamfer faces the light, its lower one is in shade; the right
+	# one leans the other way, so both its chamfers sit near the face tone (lower one a step down)
 	var kb := B._lay(im)
-	Px.line(kb, 27, 56, 31, 52, P.WOOD[2], 2)
-	Px.line(kb, 44, 56, 40, 52, P.WOOD[2], 2)
+	Px.line(kb, 27, 56, 31, 52, P.WOOD[3], 2)
+	Px.line(kb, 27, 56, 31, 52, P.WOOD[4])
+	Px.line(kb, 29, 56, 32, 53, P.WOOD[1])
+	Px.put(kb, 28, 57, P.WOOD[1])
+	Px.line(kb, 44, 56, 40, 52, P.WOOD[3], 2)
+	Px.line(kb, 43, 56, 40, 53, P.WOOD[2])
+	Px.put(kb, 44, 57, P.WOOD[2])
 	B._stamp(im, kb)
 	# lantern on a hook under the lintel
 	var ln := B._lay(im)
@@ -369,9 +485,9 @@ static func _smelter(seed: int) -> Array:
 	var em := B._lay(im)
 	# brick stack
 	var ch := B._lay(im)
-	B._masonry(ch, 29, 10, 14, 34, Px.rng(seed, 133), 4, P.ROOF)
-	B._masonry(ch, 39, 10, 4, 34, Px.rng(seed, 133), 4, _brick_dark())
-	Px.rect(ch, 29, 10, 1, 34, P.ROOF[3])
+	B._masonry(ch, 29, 10, 14, 34, Px.rng(seed, 133), 4, P.BRICK)
+	B._masonry(ch, 39, 10, 4, 34, Px.rng(seed, 133), 4, _brick_shade())
+	Px.rect(ch, 29, 10, 1, 34, P.BRICK[4])
 	Px.rect(ch, 30, 22, 13, 2, P.METAL[1])
 	Px.rect(ch, 30, 22, 13, 1, P.METAL[2])
 	B._stamp(im, ch)
@@ -1056,7 +1172,7 @@ static func _well(seed: int) -> Image:
 	Px.rect(bu, 17, 35, 7, 1, P.METAL[1])
 	B._stamp(im, bu)
 	var rf := B._lay(im)
-	B._shingles(rf, B._pv([12, 5, 28, 5, 38, 18, 2, 18]), P.WOOD, 2, 4, 5, seed + 41)
+	B._shingles(rf, B._pv([12, 5, 28, 5, 38, 18, 2, 18]), P.SHAKE, 3, 4, 5, seed + 41)
 	Px.rect(rf, 2, 17, 36, 2, P.WOOD[1])
 	Px.rect(rf, 2, 17, 36, 1, P.WOOD[3])
 	B._stamp(im, rf)
@@ -1145,11 +1261,18 @@ static func build_workshops(s, seed: int) -> void:
 ## Night window band (bbox of the lit FIRE glass) for a redrawn kind, if it has lit glass.
 static func _windows(s, kind: String) -> void:
 	var name := "building/" + kind
-	if not MODERN_WINDOWS.has(kind) or not s.images.has(name):
+	if not (MODERN_WINDOWS.has(kind) or OLD_WINDOWS.has(kind)) or not s.images.has(name):
 		return
-	var r: Rect2i = B._window_band(s.images[name], s.origins[name])
+	var im: Image = s.images[name]
+	var o: Vector2i = s.origins[name]
+	if WINDOW_AREA.has(kind):
+		var a: Rect2i = WINDOW_AREA[kind]
+		im = im.get_region(a)
+		o -= a.position
+	var r: Rect2i = B._window_band(im, o)
 	if r.size.x > 0 and r.size.y > 0:
 		s.windows[name] = r
+		B._glass_safe(s.images[name], s.origins[name], r)   # look-lk2b: no lit sandstone round the glass
 
 ## [image] or [image, emissive layer] for one workshop kind (not yet outlined; B._add does that).
 static func _workshop(kind: String, seed: int) -> Array:
@@ -1249,16 +1372,17 @@ static func _pole(im: Image, o: Vector2i, kind: String, foot_y: int) -> void:
 ## iron bands every 18 px, a corbelled cap.
 static func _stack(im: Image, x: int, y: int, w: int, h: int, seed: int) -> void:
 	var sk := B._lay(im)
-	B._masonry(sk, x, y, w, h, Px.rng(seed, 240), 4, P.ROOF)
+	B._masonry(sk, x, y, w, h, Px.rng(seed, 240), 4, P.BRICK)
 	var dw := maxi(2, w / 4)
-	B._masonry(sk, x + w - dw, y, dw, h, Px.rng(seed, 241), 4, _brick_dark())
-	Px.rect(sk, x, y, 1, h, P.ROOF[3])
+	B._masonry(sk, x + w - dw, y, dw, h, Px.rng(seed, 241), 4, _brick_shade())
+	Px.rect(sk, x, y, 1, h, P.BRICK[4])
+	Px.rect(sk, x, y, w, 3, P.BRICK[1])                  # soot under the cap
 	for by in range(y + 10, y + h - 8, 18):
 		Px.rect(sk, x, by, w, 2, P.METAL[1])
 		Px.rect(sk, x, by, w, 1, P.METAL[2])
 	B._stamp(im, sk)
 	var cap := B._lay(im)
-	B._box(cap, x - 2, y - 4, w + 4, 5, P.ROOF[3], P.ROOF[2], P.ROOF[1])
+	B._box(cap, x - 2, y - 4, w + 4, 5, P.STONE[4], P.STONE[3], P.STONE[1])
 	Px.rect(cap, x, y - 4, w, 1, P.INK_SOFT)
 	B._stamp(im, cap)
 
@@ -1272,17 +1396,25 @@ static func _iron_roof(im: Image, xl: int, xr: int, yt: int, el: int, er: int, y
 		var f := float(i) / n
 		var xt := roundi(xl + (xr - xl) * f)
 		var xb := roundi(el + (er - el) * f)
-		Px.line(rf, xt, yt + 1, xb, yb - 1, P.METAL[3] if f < 0.5 else P.METAL[1])
+		Px.line(rf, xt, yt + 1, xb, yb - 1, P.METAL[3])
+		Px.line(rf, xt + 1, yt + 1, xb + 1, yb - 1, P.METAL[1])
+	var ym := (yt + yb) / 2
+	var tm := float(ym - yt) / float(yb - yt)
+	var xa := roundi(xl + (el - xl) * tm)
+	var xz := roundi(xr + (er - xr) * tm)
+	Px.rect(rf, xa, ym, xz - xa, 1, P.METAL[1])          # sheet lap
+	Px.rect(rf, xa, ym + 1, xz - xa, 1, P.METAL[3])
 	Px.line(rf, xl, yt, el, yb, P.METAL[4])
 	Px.line(rf, xr - 1, yt, er - 1, yb, P.METAL[1])
 	Px.rect(rf, el, yb - 2, er - el, 2, P.METAL[1])
 	Px.rect(rf, xl, yt, xr - xl, 1, P.METAL[4])
+	Px.rect(rf, xl, yt + 1, xr - xl, 1, P.METAL[3])
 	B._stamp(im, rf)
 
 ## Slate roof (any polygon), courses of dark stone shingles.
 static func _slate(im: Image, pts: PackedVector2Array, seed: int) -> void:
 	var rf := B._lay(im)
-	B._shingles(rf, pts, _stone_dark(), 3, 4, 6, seed)
+	B._shingles(rf, pts, P.SLATE, 3, 4, 6, seed)
 	B._stamp(im, rf)
 
 ## Round-headed opening: stone rim with a keystone, filled with `fill`. (x, y) = top-left of the opening.
@@ -1341,7 +1473,7 @@ static func _smithy(seed: int) -> Array:
 	_stack(im, 44, 14, 10, 34, seed + 252)  # shaft y 14..47, cap y 10..14
 	# stone walls, timber wall plate and corner posts, footing
 	var wall := B._lay(im)
-	B._masonry(wall, 5, 61, 56, 30, r, 5, P.STONE)
+	B._masonry(wall, 5, 61, 56, 30, r, 5, P.SANDSTONE)
 	Px.rect(wall, 4, 60, 58, 3, P.WOOD[2])
 	Px.rect(wall, 4, 60, 58, 1, P.WOOD[3])
 	Px.rect(wall, 4, 62, 58, 1, P.WOOD[1])
@@ -1359,8 +1491,8 @@ static func _smithy(seed: int) -> Array:
 	em.blend_rect(spill, full, Vector2i.ZERO)
 	# hearth: brick block with glowing coals on top
 	var hf := B._lay(im)
-	B._masonry(hf, 16, 81, 15, 9, Px.rng(seed, 253), 3, P.ROOF)
-	Px.rect(hf, 16, 81, 15, 1, P.ROOF[3])
+	B._masonry(hf, 16, 81, 15, 9, Px.rng(seed, 253), 3, P.BRICK)
+	Px.rect(hf, 16, 81, 15, 1, P.BRICK[4])
 	var gl := B._lay(im)
 	Px.rect(gl, 17, 78, 13, 3, P.FIRE[2])
 	Px.rect(gl, 19, 78, 9, 2, P.FIRE[3])
@@ -1410,13 +1542,14 @@ static func _smithy(seed: int) -> Array:
 
 ## Powder mill: a tall stone mill under a steep wood-shingle roof, a red warning diamond over a strapped door,
 ## a waterwheel turning in a stone race on the right, red-banded powder kegs and saltpeter sacks.
+## Look-lk2b: the wheel hangs on a timber A-frame set into the race, with spray and drips off the paddles.
 static func _powder_mill(seed: int) -> Image:
 	var r := Px.rng(seed, 260)
 	var im := B._canvas(2, 2, B.R2)          # 72 x 98, footprint rows 33..96, origin (36, 96)
 	var o := B._origin(2, 2, B.R2)
 	_pole(im, o, "powder_mill", 48)          # pole top (9, 8)
 	var rf := B._lay(im)
-	B._shingles(rf, B._pv([26, 24, 50, 65, 2, 65]), P.WOOD, 2, 4, 5, seed + 261)
+	B._shingles(rf, B._pv([26, 24, 50, 65, 2, 65]), P.SHAKE, 3, 4, 5, seed + 261)
 	B._stamp(im, rf)
 	var bb := B._lay(im)
 	B._beam(bb, 26, 23, 3, 64, P.WOOD)
@@ -1425,7 +1558,7 @@ static func _powder_mill(seed: int) -> Image:
 	B._stamp(im, bb)
 	# stone ground floor + footing
 	var wall := B._lay(im)
-	B._masonry(wall, 5, 65, 42, 26, r, 5, P.STONE)
+	B._masonry(wall, 5, 65, 42, 26, r, 5, _stone_lite())
 	Px.rect(wall, 5, 65, 42, 2, P.STONE[1])
 	B._stone_course(wall, 4, 90, 44, 6, r)
 	# strapped plank door
@@ -1474,10 +1607,28 @@ static func _powder_mill(seed: int) -> Image:
 		var e := c + Vector2(cos(a), sin(a)) * 13.0
 		Px.rect(pd, roundi(e.x) - 1, roundi(e.y) - 1, 3, 3, P.PLANK[2] if e.y < c.y else P.PLANK[1])
 	B._stamp(im, pd)
+	# Look-lk2b: timber A-frame carrying the axle: two raking legs from a bearing block under the hub down into the
+	# race bed, halved round a bolted collar tie. Wet, weathered oak, so a step darker than the house timber
+	# (lit left arrises, shaded right ones).
+	var af := B._lay(im)
+	Px.line(af, 55, 79, 50, 87, P.WOOD[2], 2)
+	Px.line(af, 55, 79, 50, 87, P.WOOD[3])
+	Px.line(af, 58, 79, 63, 87, P.WOOD[2], 2)
+	Px.line(af, 59, 79, 64, 87, P.WOOD[1])
+	Px.rect(af, 52, 83, 11, 2, P.WOOD[2])
+	Px.rect(af, 52, 83, 11, 1, P.WOOD[3])
+	for bx in [52, 62]:
+		Px.put(af, bx, 84, P.METAL[2])
+	Px.rect(af, 54, 78, 7, 3, P.WOOD[2])
+	Px.rect(af, 54, 78, 7, 1, P.WOOD[3])
+	Px.rect(af, 54, 80, 7, 1, P.WOOD[1])
+	Px.rect(af, 60, 79, 1, 1, P.WOOD[1])
+	B._stamp(im, af)
 	var hb := B._lay(im)
 	Px.shaded_ellipse(hb, c.x, c.y, 3.0, 3.0, P.METAL, 1, 3)
 	Px.put(hb, roundi(c.x), roundi(c.y), P.INK_SOFT)
 	B._stamp(im, hb)
+	_mill_spray(im)
 	# powder kegs with red bands (front middle)
 	for kx in [32, 39]:
 		var kg := B._lay(im)
@@ -1494,11 +1645,72 @@ static func _powder_mill(seed: int) -> Image:
 	B._stamp(im, sk2)
 	return im
 
+## Look-lk2b: water on the powder mill wheel, painted straight onto the sprite (no ink rings on droplets). The race
+## runs left to right, so the wheel turns with its foot going right: paddles enter the water on the left with a
+## splash, rise out of it on the right streaming drips, and the water breaks white round the two frame legs.
+## Only the FOAM tone and the WATER ramp: nothing here lights at night.
+static func _mill_spray(im: Image) -> void:
+	# legs go under the waterline: a bow wave on each leg's upstream (left) face, a wake off its downstream one
+	for x0 in [49, 62]:
+		for x in range(x0, x0 + 4):
+			Px.put(im, x, 89, P.WATER[3])
+			Px.put(im, x, 90, P.WATER[2])
+		Px.put(im, x0, 88, P.FOAM)
+		Px.put(im, x0, 89, P.FOAM)
+		Px.put(im, x0 + 3, 89, P.FOAM)
+	# churn where the paddles bite (left) and leave (right) the water
+	for p in [Vector2i(46, 88), Vector2i(47, 87), Vector2i(48, 86), Vector2i(46, 86), Vector2i(53, 88), Vector2i(54, 89),
+			Vector2i(60, 88), Vector2i(61, 89), Vector2i(66, 88), Vector2i(67, 87)]:
+		Px.put(im, p.x, p.y, P.FOAM)
+	for p in [Vector2i(45, 85), Vector2i(49, 85), Vector2i(47, 84)]:
+		Px.put(im, p.x, p.y, P.WATER[3])
+	# drips streaming off the rising paddles (right side, below each paddle)
+	for p in [Vector2i(69, 80), Vector2i(66, 85), Vector2i(70, 70)]:
+		Px.put(im, p.x, p.y, P.FOAM)
+		Px.put(im, p.x, p.y + 1, P.WATER[3])
+		Px.put(im, p.x, p.y + 2, P.WATER[2])
+
 # --- Arsenal (3x3) ---------------------------------------------------------------------------------------
+
+## Look-lk2b: dressed long-and-short quoins up both arsenal corners, seven blocks of 5 px on dark mortar joints
+## like the brick's. Each block is chamfered: lit top and left arrises, shaded right and bottom ones, a few tool
+## marks. The left blocks stand proud of the brick and throw a 1 px shadow onto it (light from the top left).
+static func _quoins(im: Image, r: RandomNumberGenerator) -> void:
+	for k in 7:
+		var qy := 90 + k * 6
+		var qw := 6 if k % 2 == 0 else 9
+		for qx in [6, 98 - qw]:
+			Px.rect(im, qx, qy, qw, 6, P.INK_SOFT)
+			Px.rect(im, qx, qy, qw, 5, P.STONE[3])
+			Px.rect(im, qx, qy, qw, 1, P.STONE[4])
+			Px.rect(im, qx, qy, 1, 5, P.STONE[4])
+			Px.rect(im, qx + qw - 1, qy + 1, 1, 4, P.STONE[2])
+			Px.rect(im, qx + 1, qy + 4, qw - 1, 1, P.STONE[1])
+			Px.put(im, qx + 1 + r.randi_range(1, qw - 4), qy + r.randi_range(2, 3), P.STONE[2])
+			if qx == 6:
+				Px.rect(im, qx + qw, qy + 1, 1, 5, P.BRICK[0])
+
+## Look-lk2b: the arsenal's plinth, one dark course of dressed stone standing 1 px proud of the walls, its
+## splayed weathering on top catching the light, long blocks with lit left ends, a shadow line at the ground.
+static func _plinth(im: Image, x: int, y: int, w: int, r: RandomNumberGenerator) -> void:
+	Px.rect(im, x, y, w, 7, P.STONE[1])
+	Px.rect(im, x, y, w, 1, P.STONE[4])
+	Px.rect(im, x, y + 1, w, 1, P.STONE[3])
+	Px.rect(im, x, y + 6, w, 1, P.STONE[0])
+	Px.rect(im, x, y + 2, 1, 4, P.STONE[2])
+	var sx := x + r.randi_range(8, 12)
+	while sx < x + w - 6:
+		Px.rect(im, sx, y + 2, 1, 4, P.INK_SOFT)
+		Px.put(im, sx, y + 1, P.STONE[2])
+		Px.rect(im, sx + 1, y + 2, 1, 3, P.STONE[2])
+		Px.put(im, sx + 1, y + 1, P.STONE[4])
+		Px.put(im, sx + 4 + r.randi_range(0, 3), y + 3 + r.randi_range(0, 1), P.STONE[2])
+		sx += r.randi_range(11, 15)
 
 ## Arsenal: a symmetric brick armoury with stone quoins and cornice under an iron hip roof, a stone pediment
 ## with a brass star, two arched plank doors, barred windows, a rack of muskets on the left wall and a field
 ## cannon on its carriage at the right front.
+## Look-lk2b: chamfered long-and-short quoins and a dark stone plinth with a lit splayed top.
 static func _arsenal(seed: int) -> Image:
 	var r := Px.rng(seed, 270)
 	var im := B._canvas(3, 3, B.R3)          # 104 x 141, footprint rows 44..139, origin (52, 139)
@@ -1507,14 +1719,9 @@ static func _arsenal(seed: int) -> Image:
 	_iron_roof(im, 24, 80, 50, 3, 101, 86)
 	# brick walls, stone quoins, footing
 	var wall := B._lay(im)
-	B._masonry(wall, 6, 90, 92, 43, r, 4, P.ROOF)
-	for qy in range(90, 133, 6):
-		var qw := 6 if ((qy - 90) / 6) % 2 == 0 else 9
-		for qx in [6, 98 - qw]:
-			Px.rect(wall, qx, qy, qw, 5, P.STONE[3])
-			Px.rect(wall, qx, qy + 4, qw, 1, P.STONE[1])
-			Px.rect(wall, qx, qy, qw, 1, P.STONE[4])
-	B._stone_course(wall, 5, 133, 94, 6, r)
+	B._masonry(wall, 6, 90, 92, 43, r, 4, P.BRICK)
+	_quoins(wall, r)
+	_plinth(wall, 4, 132, 96, r)
 	# arched plank doors with iron straps
 	for dx in [30, 56]:
 		_arch(wall, dx, 101, 18, 32, P.WOOD[0])
@@ -1530,6 +1737,9 @@ static func _arsenal(seed: int) -> Image:
 		Px.rect(wall, wx - 1, 99, 12, 13, P.STONE[3])
 		Px.rect(wall, wx, 100, 10, 11, P.INK_SOFT)
 		Px.rect(wall, wx, 100, 10, 3, P.FIRE[1])
+		Px.rect(wall, wx, 103, 10, 8, P.FIRE[3])           # lamplit glass (glows at night)
+		Px.rect(wall, wx + 5, 103, 5, 8, P.FIRE[2])
+		Px.rect(wall, wx + 1, 104, 2, 1, P.FIRE[4])
 		for bx in range(wx + 1, wx + 10, 3):
 			Px.rect(wall, bx, 100, 1, 11, P.METAL[3])
 		Px.rect(wall, wx - 2, 111, 14, 2, P.STONE[3])

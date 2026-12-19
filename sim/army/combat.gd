@@ -165,6 +165,7 @@ const SHORE_RANGE := 160 * AD.SUB / 10                 # 16 tiles (SUB)
 const SHORE_R2 := SHORE_RANGE * SHORE_RANGE
 const NAVY_FLAGS := AD.F_NAVAL | AD.F_AIRBORNE         # one mask test keeps every land-only blow on its old path
 const AREA_FIRE_FLAGS := AD.F_INDIRECT | AD.F_SHORE_FIRE
+const SHELL_FLAGS := AD.F_SPLASH | AD.F_INDIRECT       # a shell gun (strike fires a shell for a ranged row)
 
 ## Air rule by row flags: may a row with flags af hit a target with flags vf at all (range aside)?
 static func can_aim(af: int, vf: int) -> bool:
@@ -758,12 +759,15 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 	return out
 
 ## u hits v (both live, in reach). Applies damage, cooldown, ammo, suppression, awareness, shocks, downs.
+## navy-af: a shell gun (SHELL_FLAGS) never fires its shell at a plane: an F_AA one's blow at a plane is its AA, a
+## direct blow (the row's own numbers, cooldown and rounds). Picked by _pick under an order, or by air.gd _aa.
 func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 	if ((flags[u] | flags[v]) & NAVY_FLAGS) != 0 and not engage_ok(u, v, d2):
 		ready[u] = maxi(ready[u], now) + (AD.MELEE_FALLBACK_CD if fallback else cdmax[u])   # navy-n4: air / shore
 		fired[u] = now                                                                      # rule, the blow lands nothing
 		return
-	if not fallback and (flags[u] & (AD.F_SPLASH | AD.F_INDIRECT)) != 0 and (flags[u] & (AD.F_RANGED | AD.F_FIXED)) == AD.F_RANGED:
+	if not fallback and (flags[u] & SHELL_FLAGS) != 0 and (flags[u] & (AD.F_RANGED | AD.F_FIXED)) == AD.F_RANGED \
+			and (flags[v] & AD.F_AIRBORNE) == 0:
 		_fire_shell(u, v, d2)     # v0.2.1 §7.3: a shell; PvP and damage are settled where and when it lands
 		return
 	if PVPF[faction[u] * AD.FACTION_MAX + faction[v]] != 0 and not _pvp_lands(faction[u], AD.faction_pid(faction[v]), flags[u]):

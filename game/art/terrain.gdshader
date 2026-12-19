@@ -57,9 +57,11 @@ uint hash_u(uvec2 p) {
 	h ^= h >> 16u; h *= 2246822519u; h ^= h >> 13u; h *= 3266489917u; h ^= h >> 16u;
 	return h;
 }
-float hash(vec2 p) {
-	vec2 q = mod(p, PERIOD);
+float hash_n(vec2 q) {   // hash of a point already inside [0, PERIOD)
 	return float(hash_u(uvec2(q)) & 65535u) / 65535.0;
+}
+float hash(vec2 p) {
+	return hash_n(mod(p, PERIOD));
 }
 float vnoise(vec2 p, float cell) {
 	vec2 g = p / cell;
@@ -67,12 +69,22 @@ float vnoise(vec2 p, float cell) {
 	vec2 f = fract(g);
 	f = f * f * (3.0 - 2.0 * f);
 	float pc = PERIOD / cell;
-	vec2 i0 = mod(i, pc);
-	vec2 i1 = mod(i + 1.0, pc);
-	float a = hash(i0 * 7.0 + vec2(13.0, 0.0));
-	float b = hash(vec2(i1.x, i0.y) * 7.0 + vec2(13.0, 0.0));
-	float c = hash(vec2(i0.x, i1.y) * 7.0 + vec2(13.0, 0.0));
-	float d = hash(i1 * 7.0 + vec2(13.0, 0.0));
+	vec2 i0 = mod(i, pc) * 7.0 + vec2(13.0, 0.0);
+	vec2 i1 = mod(i + 1.0, pc) * 7.0 + vec2(13.0, 0.0);
+	float a, b, c, d;
+	if (cell >= 8.0) {
+		// lattice * 7 + 13 stays under PERIOD (< 4096 * 7 / cell + 13), so the wrap is a no-op: the same values
+		// without it (cell is a constant at every call, so this folds; the large-scale tone drift runs per pixel)
+		a = hash_n(i0);
+		b = hash_n(vec2(i1.x, i0.y));
+		c = hash_n(vec2(i0.x, i1.y));
+		d = hash_n(i1);
+	} else {
+		a = hash(i0);
+		b = hash(vec2(i1.x, i0.y));
+		c = hash(vec2(i0.x, i1.y));
+		d = hash(i1);
+	}
 	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
@@ -81,23 +93,62 @@ float vnoise(vec2 p, float cell) {
 // OCEANS (gen 2): bit 7 of a water tile's texel = deep ocean (chunk_renderer._deep_mask bakes it).
 #define deep_at(t) (texelFetch(TEXTURE, clamp((t), ivec2(0), ivec2(map_tiles) - 1), 0).r > 0.5 ? 1.0 : 0.0)
 
-uniform int mirror_mask = 0;          // bit per layer 0-31: 64 px cells may be mirrored (breaks tiling)
+uniform int mirror_mask = 0;          // bit per layer 0-31: the layer may break its tiling (slab shuffle below)
 uniform int mirror_mask_hi = 0;       // the same for layers 32-63, _2 64-95, _3 96-127 (planet biome grounds)
 uniform int mirror_mask_2 = 0;
 uniform int mirror_mask_3 = 0;
 
+// Anti-repeat (look-lk3; mask layers only, the old per-cell mirror's bits): the layer is laid in 64 px slabs, each
+// row of slabs shifted by a golden-ratio brick phase, each slab sampling the layer at its own hashed offset. Offsets
+// are whole px, so pixels stay 1:1 and the light stays top left (a mirror flipped it). In a SEAM px band at a
+// slab's left / top edge a pixel keeps the brighter ("higher") of this slab and the slab before it run on past its
+// edge (the layers tile). The cut meanders (two crossed slow triangle waves along the band, no hashes: the band is a
+// hot path) and leans toward the brighter side, so seams wander along dark cracks and blotch edges instead of running
+// straight through a flat patch.
+const float SEAM = 8.0;
+float meander(float s, float k) {   // 0..1 along s, per-seam phase k; whole cycles per PERIOD, so it wraps with the world
+	float a = abs(fract(s * (192.0 / PERIOD) + k * 0.618034) * 2.0 - 1.0);
+	float b = abs(fract(s * (463.0 / PERIOD) + k * 0.414214) * 2.0 - 1.0);
+	return a * 0.65 + b * 0.35;
+}
+// odds across the band: the cut centre wanders 2..6 px in; 0 at the band's start, 1 at its end, so no edge shows
+float seam_t(float b, float s, float k) {
+	return clamp(0.5 + (b - 2.0 - 4.0 * meander(s, k)) * 0.25, 0.0, 1.0);
+}
+float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec2 slab_off(float c, float r) {
+	uint h = hash_u(uvec2(uint(mod(c, 64.0)), uint(r)) + uvec2(7u, 3u));
+	return vec2(float(h & 63u), float((h >> 6u) & 63u));
+}
+vec4 slab_tex(int layer, vec2 p, vec2 o, float ph, float lod) {
+	vec2 l = mod(p + o - vec2(ph, 0.0), 64.0);
+	if (lod <= 0.0) return textureLod(ground, vec3((floor(l) + 0.5) / 64.0, float(layer)), 0.0);
+	return textureLod(ground, vec3(l / 64.0, float(layer)), lod);
+}
+// b (the later slab) wins where it stands higher than a, by a margin that moves from against b to for it over t
+vec4 seam_pick(vec4 a, vec4 b, float t) {
+	return lum(b.rgb) - lum(a.rgb) > (1.0 - 2.0 * t) * 0.45 ? b : a;
+}
+vec4 slab_row(int layer, vec2 p, float r, float lod) {
+	float ph = floor(fract(r * 0.618034) * 64.0);
+	float x = p.x - ph;
+	float c = floor(x / 64.0);
+	vec4 col = slab_tex(layer, p, slab_off(c, r), ph, lod);
+	float bx = x - c * 64.0;
+	if (bx < SEAM) col = seam_pick(slab_tex(layer, p, slab_off(c - 1.0, r), ph, lod), col, seam_t(bx, p.y, mod(c, 64.0) + 64.0 * r));
+	return col;
+}
+
 vec4 ground_px(int layer, vec2 wpx, float lod) {
-	vec2 uv = wpx / 64.0;   // materials are 64 px squares
-	if (lod <= 0.0) {
-		vec2 l = floor(mod(wpx, 64.0));
-		if (layer < 128 && ((word_of(layer, mirror_mask, mirror_mask_hi, mirror_mask_2, mirror_mask_3) >> (layer & 31)) & 1) == 1) {   // layers 128+: never mirrored
-			uint h = hash_u(uvec2(mod(floor(wpx / 64.0), PERIOD / 64.0)) + uvec2(7u, 3u));
-			if ((h & 1u) == 1u) l.x = 63.0 - l.x;
-			if ((h & 2u) == 2u) l.y = 63.0 - l.y;
-		}
-		return textureLod(ground, vec3((l + 0.5) / 64.0, float(layer)), 0.0);
+	if (layer < 128 && ((word_of(layer, mirror_mask, mirror_mask_hi, mirror_mask_2, mirror_mask_3) >> (layer & 31)) & 1) == 1) {   // layers 128+: tile
+		float r = floor(wpx.y / 64.0);
+		vec4 col = slab_row(layer, wpx, r, lod);
+		float by = wpx.y - r * 64.0;
+		if (by < SEAM) col = seam_pick(slab_row(layer, wpx, mod(r - 1.0, 64.0), lod), col, seam_t(by, wpx.x, 4096.0 + r));
+		return col;
 	}
-	return textureLod(ground, vec3(uv, float(layer)), lod);
+	if (lod <= 0.0) return textureLod(ground, vec3((floor(mod(wpx, 64.0)) + 0.5) / 64.0, float(layer)), 0.0);
+	return textureLod(ground, vec3(wpx / 64.0, float(layer)), lod);
 }
 
 // Cliff sheet (opt-in, cliff_cells > 0; 0 keeps the classic cliff): the cliff layer is cliff_cells vertical
@@ -152,39 +203,48 @@ float cliff_cap(float s, float y) {
 	return s * (1.0 - u * u);
 }
 
-// Water: shallows near land, animated foam band, drifting glints (land_d = px to the shore).
+// Water (look-lk3, Tiny Swords): two flat shallow bands, a crisp foam rim whose outer edge bubbles and breathes, a
+// light swell line that rolls in and sinks into the foam, and sparse slow light dashes on open water. land_d = px to
+// the shore (good to ~9 px; water with no land round it gets 1e6).
 vec4 water_fx(vec4 col, float land_d, vec2 wpx, float lod, float time, int s) {
 	vec4 shallow_c = s == 0 ? shallow_col : bio_shallow[s - 1];
 	vec4 foam_c = s == 0 ? foam_col : bio_foam[s - 1];
-	float sh = clamp(1.0 - land_d / 14.0, 0.0, 1.0);
-	col = mix(col, shallow_c, step(0.5, sh) * 0.55);
-	float wave = 2.0 + 1.5 * sin(time * 1.7 + (wpx.x + wpx.y) * 0.045);
-	if (land_d < wave) col = foam_c;
-	else if (land_d < wave + 1.0) col = mix(col, foam_c, 0.35);
-	if (lod <= 0.0) {   // strategy zoom: calm water (glints would turn into noise)
-		float ring = 6.0 + 2.0 * sin(time * 1.1 + wpx.x * 0.03);
-		if (abs(land_d - ring) < 0.5 && hash(floor(wpx / 2.0)) > 0.35) col = mix(col, foam_c, 0.55);
-		vec2 gp = floor((wpx + vec2(time * 6.0, time * 2.0)) / 3.0);
-		float g = hash(gp + floor(time * 0.7));
-		if (g > 0.993) col = mix(col, foam_c, 0.8);
+	float edge = -1.0;
+	if (land_d < 9.5) {
+		float wob = sin(time * 0.8 + (wpx.x - wpx.y) * 0.07);   // the band edges sway a little
+		if (land_d < 8.0 + wob) col = mix(col, shallow_c, 0.55);
+		if (land_d < 4.5 + 0.6 * wob) col = mix(col, mix(shallow_c, foam_c, 0.3), 0.7);
+		edge = 2.0 + 1.2 * sin(time * 1.6 + (wpx.x + wpx.y) * 0.045);   // the foam breathes in and out
+		if (lod <= 0.0) {
+			edge += 2.2 * vnoise(wpx + vec2(time * 1.5, time * 0.7), 4.0) - 0.7;   // bubbly outer edge
+			float r = 9.0 - 7.5 * fract(time * 0.27 + 0.12 * sin((wpx.x + wpx.y) * 0.02));   // the swell rolls in
+			if (abs(land_d - r) < 0.55 && land_d > edge) col = mix(col, foam_c, 0.5 * clamp((r - edge) / 4.0, 0.0, 1.0));
+		}
+		if (land_d < edge) return foam_c;
+		if (land_d < edge + 1.0) return mix(col, foam_c, 0.4);
+	}
+	if (lod <= 0.0) {   // strategy zoom: calm water (dashes would turn into noise)
+		vec2 q = wpx + vec2(time * 2.0, 0.0);
+		vec2 cell = floor(q / vec2(20.0, 10.0));
+		float h = hash(cell * 3.0 + floor(time * 0.3 + fract(dot(cell, vec2(0.618034, 0.414214)))) * 17.0);   // staggered re-rolls
+		vec2 lp = floor(q - cell * vec2(20.0, 10.0));
+		float sx = 3.0 + mod(floor(h * 1000.0), 12.0);
+		if (h > 0.86 && lp.y == 2.0 + floor(fract(h * 7.31) * 6.0) && lp.x >= sx && lp.x < sx + 3.0 + floor(fract(h * 3.7) * 3.0))
+			col = mix(col, mix(shallow_c, foam_c, 0.5), 0.6);
 	}
 	return col;
 }
 
-// Deep ocean: dv = the 4 nearest tiles' deep flags blended at the pixel, plus a wobble (0 = shelf water). A
-// pixel-crisp step to the deep colour with a drifting light wave line on the shelf edge, flecks out at sea.
+// Deep ocean: dv = the 4 nearest tiles' deep flags blended at the pixel, plus a wobble (0 = shelf water). Pixel-crisp
+// steps: a faint line, the light wave line on the drop, a middle slope band, then the deep colour.
 vec4 ocean_fx(vec4 col, float dv, vec2 wpx, float lod, float time) {
 	float sway = 0.035 * sin(time * 0.9 + (wpx.x - wpx.y) * 0.021);
 	if (dv < 0.5 + sway) {
-		if (lod <= 0.0 && dv > 0.44 + sway) col.rgb = mix(col.rgb, foam_col.rgb, 0.22);   // faint line outside the drop
+		if (lod <= 0.0 && dv > 0.45 + sway) col.rgb = mix(col.rgb, foam_col.rgb, 0.18);   // faint line outside the drop
 		return col;
 	}
-	col.rgb = mix(col.rgb, deep_col.rgb, 0.78);
-	if (dv < 0.545 + sway) col.rgb = mix(col.rgb, shallow_col.rgb, 0.55);   // the wave line on the drop
-	else if (lod <= 0.0) {
-		vec2 gp = floor((wpx + vec2(time * 4.0, time * 1.5)) / 4.0);
-		if (hash(gp * 3.0 + floor(time * 0.5)) > 0.996) col.rgb = mix(col.rgb, shallow_col.rgb, 0.6);
-	}
+	if (dv < 0.54 + sway) col.rgb = mix(col.rgb, shallow_col.rgb, 0.5);   // the wave line on the drop
+	else col.rgb = mix(col.rgb, deep_col.rgb, dv < 0.74 + sway ? 0.42 : 0.8);
 	return col;
 }
 
@@ -209,7 +269,8 @@ void fragment() {
 	float bp = prio[own];
 	float depth = 1e6;      // px inside the winning spill (for its outline)
 	float shade = 0.0;      // drop shadow on the lower terrain under a higher edge
-	float land_d = 1e6;     // water: px to the nearest land edge
+	float land_d = 1e6;     // water: px to the nearest land edge (rounded path: < 0 = px inside the land)
+	bool land_s = false;    // rounded path: the shore's water lies south of the land
 	bool cliff_spill = false;
 	float foot_in = -1.0;      // cliff sheet: px inside the foot of the face above (> 0: drawn)
 	float side_in = -1.0;      // cliff sheet: px inside a side mountain's plateau edge / face end
@@ -267,6 +328,7 @@ void fragment() {
 				float lgx = (1.0 - wy) * (l1 - l0) + wy * (l3 - l2);
 				float lgy = (1.0 - wx) * (l2 - l0) + wx * (l3 - l1);
 				land_d = (thr - lf) * TILE / max(length(vec2(lgx, lgy)), 0.25);
+				land_s = lgy * float(sq.y) < -0.6 * abs(lgx);   // the water lies south: the bank faces the viewer
 				land_p = pr;
 			}
 			if (all_x || fld >= thr) {
@@ -345,6 +407,12 @@ void fragment() {
 	if (rounded) {
 		col = ground_px(layer_of[best], wpx, lod);
 		if (is_water(best)) col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME, row_of(best));
+		else if (land_d > -4.0 && lod <= 0.0) {
+			// look-lk3 bank: a wet dark lip on the land side of the shore; a deeper earth face where the bank faces
+			// the viewer (the water lies south)
+			if (land_s && land_d > -3.5) col.rgb *= land_d > -1.5 ? 0.62 : 0.72;
+			else if (land_d > -2.5) col.rgb *= 0.82;
+		}
 		if (has_edge && depth <= 1.0 && lod <= 0.0) col = edge_col[best];
 		else if (has_edge && depth <= 2.0 && lod <= 0.0) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
 		col.rgb = mix(col.rgb, shadow_col.rgb, shade * shadow_col.a);
@@ -419,7 +487,7 @@ void fragment() {
 	// large-scale tone drift (sunny / shady patches) so no two screens look tiled
 	if (!is_water(best)) {
 		float mv = vnoise(wpx + vec2(1000.0), 160.0) * 0.7 + vnoise(wpx + vec2(37.0), 48.0) * 0.3;
-		col.rgb *= mix(vec3(0.93, 0.95, 0.99), vec3(1.05, 1.04, 0.96), mv);
+		col.rgb *= mix(vec3(0.93, 0.95, 0.985), vec3(1.045, 1.05, 1.0), mv);   // shady cool, sunny bright (not yellow)
 	}
 	COLOR = vec4(col.rgb, 1.0);
 }

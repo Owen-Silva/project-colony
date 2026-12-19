@@ -4059,6 +4059,22 @@ class WallsView:
 	func damage_by(tx: int, ty: int, milli: int, attacker_fac: int) -> bool:
 		var w = _at(tx, ty)
 		return w != null and w.damage_by(tx, ty, milli, attacker_fac)
+	## navy-n13f: every colony's own walls layer, in player order (defences.gd radar_near scans each layer's pieces).
+	func layers() -> Array:
+		var out: Array = []
+		for p in players:
+			if p.colony != null and p.colony.walls != null:
+				out.append(p.colony.walls)
+		return out
+	## navy-n13f: changes whenever any layer's topology does (each layer's nav_version only rises; +1 per present layer
+	## so a new layer counts). Not named nav_version on purpose: vehicles.gd nav_version() keys path caches on that
+	## name, and giving the view one would change MP vehicle paths (a separate, hash-moving change).
+	func layers_version() -> int:
+		var v := 0
+		for p in players:
+			if p.colony != null and p.colony.walls != null:
+				v += p.colony.walls.nav_version + 1
+		return v
 
 ## MP-CORE: the "players" save key. Entry pid 0 = player 0's identity; every pid >= 1 entry (in pid order) is a
 ## whole player, loaded with the per-player loaders player 0 uses, then every colony's `others` is wired.

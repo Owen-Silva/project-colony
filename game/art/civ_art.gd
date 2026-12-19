@@ -7,9 +7,10 @@ extends RefCounted
 ##
 ## Contract
 ##   build_style(style) -> {"image": Image (RGBA8 atlas, mipmaps), "sprites": {name: {"rect": Rect2i (atlas),
-##     "origin": Vector2i, "windows": [Rect2i], "smoke": [Vector2i], "lights": [Vector2i]}}, "ms": float}
+##     "origin": Vector2i, "windows": [Rect2i], "smoke": [Vector2i], "lights": [Vector2i]}}, "glow": Image
+##     (same layout: only the glass / flame pixels of the window rects and fire boxes), "ms": float}
 ##     Pure + deterministic (Image only, own integer hashing): safe on a worker thread.
-##   get_style(style) -> the same dict + "tex": ImageTexture (mipmapped); main-thread cache, built lazily.
+##   get_style(style) -> the same dict + "tex" / "gtex": ImageTexture (mipmapped); main-thread cache, lazy.
 ##   origin / windows / smoke / lights are sprite-local px (the sprite rect's top-left = (0, 0)).
 ## Names (every style has all of them):
 ##   "<role>/<tech>"  every CD.ROLES role x tech 0..CD.TECH_MAX. Footprint = CD.ROLE_SIZE[role] tiles;
@@ -68,6 +69,9 @@ const GB := 191          # ground line on the building canvas = the footprint's 
 const ML := 6            # footprint left edge on the building canvas
 const PAD := 4           # atlas gutter (mipmaps never bleed between sprites)
 const SEED := 4219
+## Roof materials (their tone shifts per building, hashed from role + tech: no two neighbours alike).
+const ROOF_KINDS := ["thatch", "reed", "slate", "tile", "shingle", "dshingle", "turf", "hide"]
+const ROOF_TONE := [0, -1, 0, 1]
 const CLEAR := Color(0, 0, 0, 0)
 
 # --- Extra ramps (dark -> light, hue-shifted like palette.gd) --------------------------------------
@@ -106,6 +110,7 @@ static func get_style(style: int) -> Dictionary:
 		return _cache[style]
 	var d := build_style(style)
 	d["tex"] = ImageTexture.create_from_image(d["image"])
+	d["gtex"] = ImageTexture.create_from_image(d["glow"])
 	_cache[style] = d
 	return d
 
@@ -426,8 +431,14 @@ static func _paint(c: Dictionary, src, tone: int = 0, ink: bool = true) -> void:
 	if y1 < y0:
 		return
 	var im: Image = c["im"]
+	if src is String and int(c.get("rt", 0)) != 0 and ROOF_KINDS.has(src):
+		tone += int(c["rt"])
 	var pat: Image = _pat(c, src, tone) if src is String else null
 	var col: Color = P.INK if pat != null else src
+	# cel light from the top-left on a building's outlined masses: lit left rim + top row, shaded right side
+	var bev: bool = ink and pat != null and bool(c.get("bevel", false))
+	var lt: Image = _pat(c, src, tone + 1) if bev else null
+	var dk: Image = _pat(c, src, tone - 1) if bev else null
 	var xa := BIG
 	var xb := -BIG
 	var ya := maxi(y0 - 1, 0) if ink else y0
@@ -452,6 +463,13 @@ static func _paint(c: Dictionary, src, tone: int = 0, ink: bool = true) -> void:
 		if r > l:
 			if pat != null:
 				im.blit_rect(pat, Rect2i(l, y, r - l, 1), Vector2i(l, y))
+				if bev and r - l >= 4:
+					var k := clampi((r - l) / 6, 1, 4)
+					im.blit_rect(dk, Rect2i(r - k, y, k, 1), Vector2i(r - k, y))
+					if y == y0:
+						im.blit_rect(lt, Rect2i(l, y, r - l - k, 1), Vector2i(l, y))
+					else:
+						im.blit_rect(lt, Rect2i(l, y, 1, 1), Vector2i(l, y))
 			else:
 				im.fill_rect(Rect2i(l, y, r - l, 1), col)
 			if l < xa:
@@ -808,6 +826,8 @@ static func _pack(c: Dictionary) -> Dictionary:
 	var h := _shelf(sizes, best_w, spots)
 	h = (h + 3) / 4 * 4
 	var atlas := Px.img(best_w, h)
+	var glow := Px.img(best_w, h)
+	var gkeys := _glass_keys(c)
 	var sprites := {}
 	for i in names.size():
 		var n := names[i]
@@ -815,12 +835,50 @@ static func _pack(c: Dictionary) -> Dictionary:
 		var r := Rect2i(spots[i], sizes[i])
 		var img: Image = e["img"]
 		atlas.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), r.position)
+		var wins := _glow_cut(glow, img, r.position, e, gkeys)
 		if c["ground"].has(n):
 			_wrap_gutter(atlas, img, r.position)
-		sprites[n] = {"rect": r, "origin": e["origin"], "windows": e["windows"], "smoke": e["smoke"], "lights": e["lights"],
+		sprites[n] = {"rect": r, "origin": e["origin"], "windows": wins, "smoke": e["smoke"], "lights": e["lights"],
 			"doors": e.get("doors", []), "fires": e.get("fires", [])}     # (doors / fires: build_derelict's input)
 	atlas.generate_mipmaps()
-	return {"image": atlas, "sprites": sprites}
+	glow.generate_mipmaps()
+	return {"image": atlas, "glow": glow, "sprites": sprites}
+
+## Colours that really light at night: the style's glass and the fire ramp (+ glow / white cores).
+static func _glass_keys(c: Dictionary) -> Dictionary:
+	var k := {}
+	for g: Color in _glass(c):
+		k[g.to_rgba32() | 0xff] = true
+	for f: Color in P.FIRE:
+		k[f.to_rgba32() | 0xff] = true
+	for w: Color in [P.GLOW, P.WHITE]:
+		k[w.to_rgba32() | 0xff] = true
+	return k
+
+## The night-glow mask of one sprite (into `glow` at p): only the glass / flame pixels inside its window
+## rects and fire boxes (civ_layer's emissive redraw reads this, so frames, sills and walls stay dark).
+## Returns the windows that show glass: one a later wall or tower covers whole (a cathedral's towers over
+## its nave lancets) has no pane to light, so it gets no halo either.
+static func _glow_cut(glow: Image, img: Image, p: Vector2i, e: Dictionary, keys: Dictionary) -> Array:
+	var full := Rect2i(Vector2i.ZERO, img.get_size())
+	var wins: Array = e["windows"]
+	var boxes: Array = wins.duplicate()
+	for lp: Vector2i in e["lights"]:
+		boxes.append(Rect2i(lp - Vector2i(5, 7), Vector2i(10, 9)))
+	var seen: Array = []
+	for i in boxes.size():
+		var b: Rect2i = boxes[i]
+		var q := b.intersection(full)
+		var lit := false
+		for y in range(q.position.y, q.end.y):
+			for x in range(q.position.x, q.end.x):
+				var col := img.get_pixel(x, y)
+				if col.a >= 0.5 and keys.has(col.to_rgba32() | 0xff):
+					glow.set_pixel(p.x + x, p.y + y, col)
+					lit = true
+		if lit and i < wins.size():
+			seen.append(b)
+	return seen
 
 ## Shelf layout of `sizes` (in order) at atlas width aw: fills `spots` with each top-left, returns the height.
 static func _shelf(sizes: Array[Vector2i], aw: int, spots: Array[Vector2i]) -> int:
@@ -1897,10 +1955,14 @@ static func _buildings(c: Dictionary) -> void:
 		var R := ML + sz.x * 32
 		var T := GB + 1 - sz.y * 32
 		for t in CD.TECH_MAX + 1:
+			c["bevel"] = true
+			c["rt"] = ROOF_TONE[Px.hash3(CD.ROLES.find(role), t, c["seed"]) % ROOF_TONE.size()]
 			if c["alien"]:
 				_alien(c, role, t, L, R, T)
 			else:
 				_human(c, role, t, L, R, T)
+			c["bevel"] = false
+			c["rt"] = 0
 			_emit(c, "%s/%d" % [role, t], Vector2i(ML + sz.x * 16, GB))
 
 # --- Aliens -----------------------------------------------------------------------------------------------

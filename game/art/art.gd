@@ -36,7 +36,21 @@ const RECIPES := [
 ## (Tech.era_of >= 2) colony_view draws building/<kind> + MODERN_SUFFIX instead (modern_civ.gd; same canvas and
 ## origin as the base sprite). Picked at sprite-build time only, from tech the save already holds.
 const AGED := {"shelter": true, "house": true, "stone_house": true, "school": true, "university": true, "clinic": true}
+## Look-lk1: an AGED kind has three era stages. Stage = clamp(Tech.era_of(colony), 0, 2):
+##   stage 0 (era 0, muscle)    building/<kind>                 thatch / timber / rubble stone (buildings.gd, civic_jobs.gd)
+##   stage 1 (era 1, gunpowder) building/<kind> + TOWN_SUFFIX   clay tile or slate roofs, plaster or dressed stone, glazed
+##                                                              sash windows (buildings.gd homes, civic_jobs.gd services)
+##   stage 2 (era 2, modern)    building/<kind> + MODERN_SUFFIX (modern_civ.gd)
+## Every stage keeps the base sprite's canvas, origin and footprint. A missing stage-1 look falls back to stage 0.
+const TOWN_SUFFIX := ".t"
 const MODERN_SUFFIX := ".m"
+const STAGE_SUFFIX := ["", TOWN_SUFFIX, MODERN_SUFFIX]
+## Look-lk1: homes come in VARIANTS[kind] baked looks per stage (roof tone family, wall finish, small details).
+## Variant 0 is the plain stage name; variant v > 0 adds VARIANT_SEP + v ("building/house.t~2", each with its own
+## ".shadow" and night window band). Picked by a stable hash of the building's tile (variant_of), never randf, so
+## every peer and every reload draws the same house the same way.
+const VARIANT_SEP := "~"
+const VARIANTS := {"shelter": 3, "house": 3, "stone_house": 3}
 ## v0.2.3 (lane v023-outart): aged kinds drawn outside modern_civ.gd (recipes/outpost.gd draws both looks). Kept
 ## apart from AGED, which lists exactly modern_civ.KINDS (tests/test_modern_civ.gd).
 const AGED_MORE := {"outpost": true}
@@ -44,6 +58,32 @@ const AGED_MORE := {"outpost": true}
 ## Does `kind` have a modern ".m" look (AGED or AGED_MORE)?
 static func is_aged(kind: String) -> bool:
 	return AGED.has(kind) or AGED_MORE.has(kind)
+
+## Look-lk1: era (Tech.era_of) -> look stage 0..2.
+static func stage_of_era(era: int) -> int:
+	return clampi(era, 0, 2)
+
+## Look-lk1: which baked variant a `kind` at tile (x, y) draws (0 when the kind has one look).
+static func variant_of(kind: String, x: int, y: int) -> int:
+	var n: int = VARIANTS.get(kind, 1)
+	if n <= 1:
+		return 0
+	var h := ((x * 73856093) ^ (y * 19349663) ^ 0x5bd1e995) & 0x7fffffff
+	h = ((h ^ (h >> 13)) * 0x2c1b3c6d) & 0x7fffffff
+	h ^= h >> 15
+	return posmod(h, n)
+
+## Look-lk1: the sprite name of a finished aged `kind` (base = building/<kind>) at `stage` for tile (x, y) that
+## `art` has: stage + variant, else the stage's variant 0, else (stage 1 only) the stage-0 look, else base.
+static func aged_key(art, base: String, kind: String, stage: int, x: int, y: int) -> String:
+	var v := variant_of(kind, x, y)
+	for s in ([stage, 0] if stage == 1 else [stage]):
+		var name: String = base + STAGE_SUFFIX[s]
+		if v > 0 and art.has(name + VARIANT_SEP + str(v)):
+			return name + VARIANT_SEP + str(v)
+		if art.has(name):
+			return name
+	return base
 
 ## Recipe file that draws the v0.2.1 arms workshops (build_workshops, not part of its build()).
 const WORKSHOPS_PATH := "res://game/art/recipes/industry.gd"

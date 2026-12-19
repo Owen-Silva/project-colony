@@ -422,8 +422,8 @@ static func _boulder(v: int, sd: int, rx: float, ry: float) -> Dictionary:
 	if v == 0:
 		var mx := cx - rx * 0.25
 		var my := gy - ry * 1.62
-		_clump(c, mx + 1.0, my + 1.0, 4.5, 2.4, P.GRASS, 0.0, sd, P.GRASS[1], true, 3.0)
-		_clump(c, mx, my, 4.5, 2.4, P.GRASS, 0.6, sd, CLEAR, false, 3.0, 0.0)
+		_clump(c, mx + 1.0, my + 1.0, 4.5, 2.4, P.LAWN, 0.0, sd, P.LAWN[1], true, 3.0)   # moss in the lawn's greens (look-lk3)
+		_clump(c, mx, my, 4.5, 2.4, P.LAWN, 0.6, sd, CLEAR, false, 3.0, 0.0)
 	return _finish(c, Vector2i(int(cx), gy), 0)
 
 static func _rock(im: Image, cx: float, gy: float, rx: float, ry: float, sd: int) -> void:
@@ -525,7 +525,8 @@ static func _sheaf(im: Image, x: int, by: int, hs: int) -> void:
 
 # --- Grass tufts and flowers --------------------------------------------------------------------
 
-# Grass tufts: spiky blades rising from a low mound (h sunlit tip, l lit, m mid, d shade).
+# Grass tufts: spiky blades rising from a low mound (h sunlit tip, l lit, m mid, d shade), in the LAWN greens so they
+# sit in the lawn ground's hue (look-lk3; the old GRASS ramp read lime on it).
 const TUFTS := [
 	["...h.....", ".h.l..h..", ".l.lm.lm.", "llmlmmlmm", "dmmmmmmmd"],
 	["..h....", "h.l..h.", "lmlm.lm", "lmmmmmd"],
@@ -538,7 +539,7 @@ static func _tuft(v: int, _sd: int) -> Dictionary:
 	var rows: Array = TUFTS[v]
 	var w: int = (rows[0] as String).length()
 	var gy := 10
-	_stamp(c, 10 - w / 2, gy - rows.size() + 1, rows, {"h": P.GRASS[4], "l": P.GRASS[3], "m": P.GRASS[2], "d": P.GRASS[1]})
+	_stamp(c, 10 - w / 2, gy - rows.size() + 1, rows, {"h": P.LAWN[4], "l": P.LAWN[3], "m": P.LAWN[2], "d": P.LAWN[1]})
 	return _finish(c, Vector2i(10, gy), SWAY_M)
 
 const BLOOM := [".pp.", "pcpd", "ppdd", ".dd."]
@@ -550,7 +551,7 @@ static func _flower(v: int, sd: int) -> Dictionary:
 	var gy := 14
 	var cols := [[P.FLOWER[0], P.WHEAT[2], P.WOOD[2]], [P.FLOWER[1], P.BERRY[3], P.FLOWER[0]], [P.FLOWER[2], P.WATER[3], P.FLOWER[0]]]
 	var pal := {"p": cols[v][0], "d": cols[v][1], "c": cols[v][2]}
-	_stamp(c, cx - 4, gy - 2, [".L..LM..", "LLMLMMM.", ".MMMDMD."], {"L": P.GRASS[3], "M": P.GRASS[2], "D": P.GRASS[1]})
+	_stamp(c, cx - 4, gy - 2, [".L..LM..", "LLMLMMM.", ".MMMDMD."], {"L": P.LAWN[3], "M": P.LAWN[2], "D": P.LAWN[1]})
 	var heads := [[-4, -6], [1, -8], [-1, -4]]
 	var cnt := 2 + Px.hash3(sd, v, 1) % 2
 	for i in cnt:

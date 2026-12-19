@@ -37,7 +37,7 @@ const FLAG_H := {"dock": 46, "harbour": 70, "airport": 50}
 ## Runway: [sprite name, footprint row]; rows 9-11 are the apron inside building/airport.shadow.
 const RUNWAY_ROWS := 9
 ## Tower beacon centre relative to the tower foot (blinks at night, building/airport.beacon).
-const BEACON := Vector2i(0, -69)
+const BEACON := Vector2i(0, -75)
 
 ## Water side of a dock/harbour at (x, y) with footprint s, as sim/colony.gd transport_site picks it:
 ## 0 N, 1 S, 2 W, 3 E; 1 (south) when none is all water or there is no world.
@@ -144,7 +144,7 @@ static func layout(kind: String, sd: int) -> Dictionary:
 		"dock":
 			var shed := lp(sd, f, L / 2, D - 20) if ns else lp(sd, f, 30, D - 22)
 			p.append(["shed", shed, 0])
-			p.append(["flag", shed + Vector2i(-20 if sd != 3 else 20, 3), FLAG_H.dock])
+			p.append(["flag", shed + Vector2i(-24 if sd != 3 else 24, 3), FLAG_H.dock])
 			p.append(["lamp_wood", lp(sd, f, 4, 3), 0])
 			p.append(["bollard", lp(sd, f, 36, 1), 0])
 			p.append(["bollard", lp(sd, f, 58, 1), 0])
@@ -163,7 +163,9 @@ static func layout(kind: String, sd: int) -> Dictionary:
 			p.append(["lamp_iron", lp(sd, f, L - 7, 4), 0])
 			for u in [24, 62, 112]:
 				p.append(["bollard", lp(sd, f, u, 1), 0])
-			p.append(["crates", lp(sd, f, 30, 26), 0])
+			# west/east quays: the crane's tower runs up the picture over u 8..88, so the crate stack sits
+			# below its foot (clear of the crane) instead of behind its cab
+			p.append(["crates", lp(sd, f, 30, 26) if ns else lp(sd, f, 118, 40), 0])
 			p.append(["barrels", lp(sd, f, 66, 34), 0])
 		"airport":
 			var fx := f.position.x

@@ -32,15 +32,26 @@ const P1_OFFS := [Vector2i(0, 110), Vector2i(40, 100), Vector2i(-40, 100), Vecto
 
 var kills := 0
 var nsc := 0
+var hp_over := {}         # navy-af: --hp=fighter:240,bomber:450 sets those kinds' hp at spawn (a tuning sweep, one run)
+var seed_v := 727272      # navy-af: --seed=N plays the scenarios on another world (TA.air_arena)
 
 func _init() -> void:
 	var only := ""
 	for a in OS.get_cmdline_user_args():
 		if String(a).begins_with("--only="):
 			only = String(a).substr(7)
+		elif String(a).begins_with("--seed="):
+			seed_v = int(String(a).substr(7))
+		elif String(a).begins_with("--hp="):
+			for kv in String(a).substr(5).split(",", false):
+				var pr := String(kv).split(":")
+				if pr.size() == 2:
+					hp_over[pr[0]] = int(pr[1])
+	print("ARENA_SET run seed=%d hp_over=%s" % [seed_v, str(hp_over)])
 	var t0 := Time.get_ticks_msec()
-	for sc in ["s1_duel", "s2_three_vs_bomber", "s3_patrol_vs_strike", "s4a_destroyer_vs_holding_fighter",
-			"s4b_aagun_vs_holding_fighter", "s4c_destroyer_aagun_vs_bomber"]:
+	for sc in ["s1_duel", "s1b_duel_hurt_foe", "s1c_duel_head_on", "s2_three_vs_bomber", "s3_patrol_vs_strike",
+			"s4a_destroyer_vs_holding_fighter", "s4b_aagun_vs_holding_fighter", "s4c_destroyer_aagun_vs_bomber",
+			"s5_chase_shaken_home"]:
 		if only != "" and not String(sc).begins_with(only):
 			continue
 		call("_" + String(sc))
@@ -88,7 +99,7 @@ func _water(s, p: Vector2i) -> Vector2i:
 
 ## {s, c0, c1, h0, h1, port0, port1, berth0, berth1} or {} (with an ARENA ... setup_failed line).
 func _world(name: String) -> Dictionary:
-	var d := TA.air_arena()
+	var d := TA.air_arena(seed_v)
 	var s = d[0]
 	var c0 = d[1]
 	var h0: Vector2i = d[2]
@@ -171,7 +182,15 @@ func _spawn(w: Dictionary, kind: String, pid: int, p: Vector2i, n: int = 1) -> A
 			out.append(u)
 	if out.size() != n:
 		print("ARENA_SET spawn %s x%d pid %d at %s got %d rows %s" % [kind, n, pid, str(p), out.size(), e])
+	if hp_over.has(kind):
+		for u in out:
+			s.army.hpmax[u] = int(hp_over[kind]) * AD.MILLI
+			s.army.hp[u] = s.army.hpmax[u]
 	return out
+
+## navy-af: knock row u down to pct % of its hp (the crew's nerve follows on its next scan: morale.gd air_morale).
+func _hurt(s, u: int, pct: int) -> void:
+	s.army.hp[u] = int(s.army.hpmax[u]) * pct / 100
 
 func _order(w: Dictionary, pid: int, u: int, op: String, p: Vector2i) -> String:
 	var s = w.s
@@ -356,25 +375,25 @@ func _verdict(name: String, rec: Dictionary, why_never: String, extra: String = 
 	else:
 		res = "alive"
 		if int(rec.tgt_broke) >= 0:
-			reason = "target_shaken_broke_off@%d(morale<WAVER=%d; air.gd:352 _check, morale.gd:364 air_morale)" % [
+			reason = "target_shaken_broke_off@%d(morale<WAVER=%d; air.gd _check, morale.gd air_morale)" % [
 				int(rec.tgt_broke), AD.WAVER]
 		elif int(rec.att_broke) >= 0:
-			reason = "attacker_shaken_broke_off@%d(air.gd:352 _check, morale.gd:364 air_morale)" % int(rec.att_broke)
+			reason = "attacker_shaken_broke_off@%d(air.gd _check, morale.gd air_morale)" % int(rec.att_broke)
 		elif int(rec.first_target) < 0 and int(rec.shots) == 0:
 			reason = "never_targeted(%s)" % why_never
 		elif int(rec.shots) == 0:
-			reason = "never_in_range(min_dist=%d tiles; air.gd:393 _station chase)" % int(rec.min_dist)
+			reason = "never_in_range(min_dist=%d tiles; air.gd _engage chase)" % int(rec.min_dist)
 		elif int(rec.hits) == 0:
-			reason = "blows_land_nothing(shots=%d; combat.gd:761 strike gates, 769 _pvp_lands, 407 splash air rule)" % \
+			reason = "blows_land_nothing(shots=%d; combat.gd strike gates, _pvp_lands)" % \
 				int(rec.shots)
 		elif int(rec.fuel_low_home) >= 0:
-			reason = "out_of_fuel(turned_home@%d; air.gd:366 bingo)" % int(rec.fuel_low_home)
+			reason = "out_of_fuel(turned_home@%d; air.gd _check bingo)" % int(rec.fuel_low_home)
 		elif int(rec.ammo_home) >= 0:
 			reason = "out_of_ammo@%d" % int(rec.ammo_home)
 		elif int(rec.tgt_home) >= 0:
-			reason = "target_outran(landed_home@%d; air.gd:427 _victim_ok COVER_R of the go point)" % int(rec.tgt_home)
+			reason = "target_outran(landed_home@%d; air.gd _victim_ok)" % int(rec.tgt_home)
 		else:
-			reason = "lost_target_or_time_up(ticks=%d; air.gd:427 _victim_ok)" % int(rec.ticks)
+			reason = "lost_target_or_time_up(ticks=%d; air.gd _victim_ok)" % int(rec.ticks)
 	print(("ARENA %s result=%s reason=%s first_target=%d first_shot=%d first_hit=%d shots=%d hits=%d dmg_per_hit=%d/%d/%d"
 		+ " hp=%d->%d fuel=%d->%d min_dist=%d ticks=%d mor_min=%d/%d targeted_by=%s news=%s %s") % [
 		name, res, reason, int(rec.first_target), int(rec.first_shot), int(rec.first_hit), int(rec.shots), int(rec.hits),
@@ -411,8 +430,79 @@ func _s1_duel() -> void:
 	if e != "":
 		print("ARENA_SET %s attack order refused: %s" % [n, e])
 	var rec := _fight(n, w, [ua], [ub], MAX_FIGHT)
-	_verdict(n, rec, "attacker never picked it: air.gd:448 _pick within COVER_R (53) of its go point",
+	_verdict(n, rec, "attacker never picked it: air.gd _pick within COVER_R of its go point",
 		"attacker_hp_left=%d" % (int(s.army.hp[ua]) / 1000 if s.army.state[ua] != AD.St.FREE else -1))
+
+## 1b (navy-af): s1 with the foe already hit (half its hp): the duel is lopsided, the hurt one should fall or run.
+func _s1b_duel_hurt_foe() -> void:
+	_duel("s1b_duel_hurt_foe", 50, false)
+
+## 1c (navy-af): both fighters are ordered "go" at each other's tile (head on), neither hurt.
+func _s1c_duel_head_on() -> void:
+	_duel("s1c_duel_head_on", 100, true)
+
+func _duel(n: String, foe_pct: int, both: bool) -> void:
+	var w := _world(n)
+	if w.is_empty():
+		return
+	var s = w.s
+	var b0: Vector2i = w.berth0
+	var b1: Vector2i = w.berth1
+	var m := _toward(b0, b1, _dist(b0, b1) / 2)
+	var p := _toward(m, b0, 20)
+	var fa := _spawn(w, "fighter", 0, b0)
+	var fb := _spawn(w, "fighter", 1, b1)
+	if fa.is_empty() or fb.is_empty():
+		print("ARENA %s result=setup_failed reason=spawn p0=%d p1=%d" % [n, fa.size(), fb.size()])
+		return
+	var ua: int = fa[0]
+	var ub: int = fb[0]
+	_order(w, 1, ub, "go", m)
+	_order(w, 0, ua, "go", p)
+	var k := _wait_station(s, [ua, ub], 600)
+	if foe_pct < 100:
+		_hurt(s, ub, foe_pct)
+	# head-on: both are sent at the same point halfway between them (two "go"s at each other's tile only swap places)
+	var mid := _toward(_tile(s, ua), _tile(s, ub), _dist(_tile(s, ua), _tile(s, ub)) / 2)
+	var e := _order(w, 0, ua, "go", mid if both else _tile(s, ub))
+	var e2 := _order(w, 1, ub, "go", mid) if both else ""
+	print("ARENA_SET %s sep=%d on_station_after=%d foe_hp_pct=%d head_on=%s orders='%s|%s'" % [n,
+		_dist(_tile(s, ua), _tile(s, ub)), k, foe_pct, str(both), e, e2])
+	var rec := _fight(n, w, [ua], [ub], MAX_FIGHT)
+	_verdict(n, rec, "attacker never picked it: air.gd _pick", "attacker_hp_left=%d attacker_broke=%d" % [
+		int(s.army.hp[ua]) / 1000 if s.army.state[ua] != AD.St.FREE else -1, int(rec.att_broke)])
+
+## 5 (navy-af): a p1 fighter badly hit (30% hp, nerve gone) breaks off home from its hold; a fresh p0 fighter holding
+## 15 tiles off is ordered "go" at it: the chaser should shoot it down on the way home.
+func _s5_chase_shaken_home() -> void:
+	var n := "s5_chase_shaken_home"
+	var w := _world(n)
+	if w.is_empty():
+		return
+	var s = w.s
+	var b0: Vector2i = w.berth0
+	var b1: Vector2i = w.berth1
+	var m := _toward(b0, b1, _dist(b0, b1) / 2)
+	var p := _toward(m, b0, 15)
+	var fa := _spawn(w, "fighter", 0, b0)
+	var fb := _spawn(w, "fighter", 1, b1)
+	if fa.is_empty() or fb.is_empty():
+		print("ARENA %s result=setup_failed reason=spawn p0=%d p1=%d" % [n, fa.size(), fb.size()])
+		return
+	var ua: int = fa[0]
+	var ub: int = fb[0]
+	_order(w, 1, ub, "go", m)
+	_order(w, 0, ua, "go", p)
+	var k := _wait_station(s, [ua, ub], 600)
+	var e := _order(w, 0, ua, "go", _tile(s, ub))
+	var lk := _step_until(s, 300, func(): return int(s.army.target[ua]) == ub)    # the chaser has it locked
+	_hurt(s, ub, 30)
+	s.army.morale[ub] = AD.WAVER - 500
+	var j := _step_until(s, 40, func(): return _op(s, ub) == Air.OP_HOME or _phase(s, ub) == Air.PH_BACK)
+	print("ARENA_SET %s sep=%d on_station_after=%d locked_after=%d foe_turned_home_after=%d op=%d phase=%d order='%s'" % [
+		n, _dist(_tile(s, ua), _tile(s, ub)), k, lk, j, _op(s, ub), _phase(s, ub), e])
+	var rec := _fight(n, w, [ua], [ub], MAX_FIGHT)
+	_verdict(n, rec, "the chaser never picked the fleeing plane: air.gd _pick / _victim_ok", "foe_was_home_bound=%s" % str(j >= 0))
 
 ## 2: three p0 fighters holding a point; a p1 bomber flies a strike past it at p0 militia 15 tiles beyond.
 func _s2_three_vs_bomber() -> void:
@@ -453,8 +543,8 @@ func _bomber_run(n: String, op: String, nf: int) -> void:
 		+ " point_to_q=%d orders='%s|%s'") % [n, str(q), mil.size(), str(p), str(fs), op, k, str(b1), _dist(b1, p),
 		_dist(p, q), e0, e1])
 	var rec := _fight(n, w, fs, [ub], MAX_FIGHT)
-	var why := "patrol has no engage code: air.gd:332 tick() hands OP_PATROL to _patrol_turn (372), never _station (393)" \
-		if op == "patrol" else "bomber never inside COVER_R (air.gd:53) of the hold point on a scan tick: air.gd:448 _pick"
+	var why := "the patrol never picked it: air.gd tick patrol _engage, _pick_disc COVER_R round the plane" \
+		if op == "patrol" else "bomber never inside COVER_R of the hold point on a scan tick: air.gd _pick"
 	var mil_left := 0
 	for u in mil:
 		mil_left += 1 if s.army.state[u] != AD.St.FREE and s.army.state[u] != AD.St.DOWNED else 0
@@ -481,7 +571,7 @@ func _s4a_destroyer_vs_holding_fighter() -> void:
 	print("ARENA_SET %s destroyer=%s(row %d rng=%d tiles) fighter_point=%s order='%s'" % [n, str(_tile(s, ud)), ud,
 		int(s.army.rng[ud]) / AD.SUB, str(pt), e])
 	var rec := _fight(n, w, [ud], [uf], MAX_FIGHT)
-	_verdict(n, rec, "the destroyer never picked the plane (combat.gd:175 engage_ok, 558 indirect pick skips planes)",
+	_verdict(n, rec, "the destroyer's AA never fired (air.gd _aa: AA_R, HOS, ready, rounds)",
 		"destroyer_ammo=%d" % int(s.army.ammo[ud]))
 
 ## 4b: a p0 AA gun (wall command "aa_gun", + a radar post) by p0's home; a p1 fighter holds over a point 2 tiles off.
@@ -546,8 +636,11 @@ func _place_aa(w: Dictionary, n: String) -> Vector2i:
 	var s = w.s
 	var h0: Vector2i = w.h0
 	var c0 = w.c0
-	for item in [R.STONE, R.PLANKS, R.IRON, R.PARTS]:
-		c0.stock[item] += 500
+	# navy-af: pay what the two pieces really cost (Defs.BUILDINGS_ARMY: iron, parts and STEEL), x5 for retries
+	for piece in ["aa_gun", "radar_post"]:
+		var cost: Array = Defs.BUILDINGS_ARMY[piece].cost
+		for i in cost.size():
+			c0.stock[i] += int(cost[i]) * 5
 	var gun := Vector2i(-1, -1)
 	var last := ""
 	for off in [Vector2i(-6, 6), Vector2i(6, 6), Vector2i(-6, -6), Vector2i(6, -6), Vector2i(0, 8), Vector2i(-8, 0),

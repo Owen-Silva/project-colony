@@ -175,16 +175,17 @@ func test_modern_civ_view_picks_by_era(t) -> void:
 	var house := {"id": 1, "kind": "house", "done": true}
 	var site := {"id": 2, "kind": "house", "done": false}
 	var farm := {"id": 3, "kind": "farm", "done": true}
-	t.check(cv._sprite_key(house) == cv.building_sprite_name("house", true), "pre-modern house draws its base look")
+	t.check(cv._sprite_key(house) == Art.aged_key(s, cv.building_sprite_name("house", true), "house", 0, 0, 0) and not cv._sprite_key(house).contains(MC.SUFFIX),
+		"pre-modern house draws its stage-0 look (%s; look-lk1 variants)" % cv._sprite_key(house))
 	c.tech.unlock_all(true)
 	cv._set_age(-1, c)
-	t.check(cv._age == 1 and cv._age_gen == g0 + 1, "unlocking the modern tree flips the age once (gen %d)" % cv._age_gen)
+	t.check(cv._age == 2 and cv._age_gen == g0 + 1, "unlocking the modern tree flips the age once (stage %d, gen %d)" % [cv._age, cv._age_gen])
 	cv._set_age(-1, c)
 	t.check(cv._age_gen == g0 + 1, "no flip while the era holds")
-	t.check(cv._sprite_key(house) == "building/house.m", "modern house draws building/house.m")
+	t.check(cv._sprite_key(house).begins_with("building/house.m"), "modern house draws building/house.m (%s)" % cv._sprite_key(house))
 	t.check(cv._sprite_key(site) == cv.building_sprite_name("house", false), "a house site stays a site")
 	t.check(cv._sprite_key(farm) == cv.building_sprite_name("farm", true), "an un-aged kind keeps its look")
 	for k: String in MC.KINDS:
 		var got: String = cv._sprite_key({"id": 9, "kind": k, "done": true})
-		t.check(got == cv.building_sprite_name(k, true) + MC.SUFFIX, "%s ages (%s)" % [k, got])
+		t.check(got.begins_with(cv.building_sprite_name(k, true) + MC.SUFFIX) and s.has(got), "%s ages (%s)" % [k, got])
 	cv.free()

@@ -35,6 +35,7 @@ const Vessel = preload("res://sim/transport/vessel.gd")
 const Los = preload("res://sim/army/los.gd")
 const Vehicles = preload("res://sim/army/vehicles.gd")
 const B = preload("res://sim/army/barracks.gd")
+const Combat = preload("res://sim/army/combat.gd")
 
 const OP_GO := 1
 const OP_STRIKE := 2
@@ -51,6 +52,7 @@ const RESERVE := 24        # tiles of fuel kept back on every plan (the bingo ma
 const SCAN := 8            # ticks between a plane's fuel / home / target checks (by row phase); power of 2
 const STRIKE_R := 6        # a strike hits targets within this many tiles of its point
 const COVER_R := 10        # a fighter holding over a point (go) attacks enemy planes this close to it
+const AA_R := 20           # navy-af: a shell-gun F_AA row (destroyer) fires its AA at flying planes this close to it
 const PORT_R := 3          # a re-base order names an airport by any tile within this of its berth
 
 const E_NONE := "that squad has no planes"
@@ -302,6 +304,8 @@ static func tick(a) -> void:
 			a.air_morale(u, SCAN)     # navy-n10 h: the crew's nerve, flying or parked (morale.gd)
 		if m == 0:
 			continue
+		if scan and _aa(a, u):
+			continue     # navy-af: knocked out by a ship's AA (it falls next tick)
 		# fuel: BURN_AIR per tile of flight time (spe SUB a tick), by row phase so a 1/3-tile-a-tick plane burns 1 in 3
 		var sp: int = a.spe[u]
 		var b: int = (((now + 1 + u) * sp) >> 8) - (((now + u) * sp) >> 8)
@@ -320,6 +324,10 @@ static func tick(a) -> void:
 			phs = m >> 4
 		if phs == PH_STATION:
 			_station(a, u, op, scan)
+			continue
+		# navy-af: a gun plane on patrol takes on enemy planes it meets along its beat (out and back), the _station way
+		if op == OP_PATROL and (scan or a.target[u] >= 0) and phs != PH_BACK and (a.flags[u] & AD.F_AA) != 0 and a.dmg[u] > 0 \
+				and _engage(a, u, op, scan):
 			continue
 		if _fly(a, u, a.gx[u], a.gy[u]):
 			if phs == PH_BACK:
@@ -388,43 +396,124 @@ static func _patrol_turn(a, u: int, phs: int) -> void:
 	a.gy[u] = m.y
 	a.vwp[u] = OP_PATROL | (PH_LEG << 4)
 
+## navy-af: ship AA. On its scan tick a flying plane draws one blow from each hostile shell-gun F_AA row (the
+## destroyer) within AA_R of it that is ready and has rounds (army.strike: direct, no shell; no squad order needed,
+## like an AA gun; the PvP gates are strike's). The spatial hash round the plane, never all pairs; shooters fire in
+## ascending row order (hash order never matters). True = the plane is down.
+static func _aa(a, u: int) -> bool:
+	# navy-af perf: only the fine chains of the factions hostile to the plane that have rows (spatial.fpres), over the
+	# square of fine cells round the AA disc (no isqrt per row); none anywhere = a few bit tests, no allocation
+	var sp = a.spatial
+	var fu: int = a.faction[u]
+	var pm: int = sp.fpres & ~(1 << fu)
+	var hm := 0
+	var g := 0
+	while pm != 0:
+		if (pm & 1) != 0 and a.HOS[g * AD.FACTION_MAX + fu] != 0:
+			hm |= 1 << g
+		pm >>= 1
+		g += 1
+	if hm == 0:
+		return false     # no faction hostile to the plane has a row anywhere
+	var now: int = a.now
+	var xu: int = a.x[u]
+	var yu: int = a.y[u]
+	var sh: int = sp.fshift
+	var msk: int = sp.fmask
+	var bt: int = sp.bits
+	var fbt: int = sp.fbits
+	var fh: PackedInt32Array = sp.fhead
+	var fn: PackedInt32Array = sp.fnxt
+	var rs := AA_R * AD.SUB
+	var r2 := rs * rs
+	var cy0 := (yu - rs) >> sh
+	var cy1 := (yu + rs) >> sh
+	var cx0 := (xu - rs) >> sh
+	var cx1 := (xu + rs) >> sh
+	var shot := PackedInt32Array()
+	g = 0
+	while hm != 0:
+		if (hm & 1) != 0:
+			var fb := g << fbt
+			for cyy in range(cy0, cy1 + 1):
+				var row := fb | ((cyy & msk) << bt)
+				for cxx in range(cx0, cx1 + 1):
+					var w: int = fh[row | (cxx & msk)]
+					while w >= 0:
+						var fw: int = a.flags[w]
+						if (fw & AD.F_AA) != 0 and (fw & Combat.SHELL_FLAGS) != 0 and (fw & AD.F_AIRBORNE) == 0 \
+								and a.ready[w] <= now and a.state[w] != AD.St.FREE and a.state[w] != AD.St.DOWNED \
+								and (a.ammomax[w] <= 0 or a.ammo[w] > 0):
+							var dx: int = Defs.wrap_delta_sub(xu, a.x[w])
+							var dy: int = yu - a.y[w]
+							if dx * dx + dy * dy <= r2:
+								shot.append(w)
+						w = fn[w]
+		hm >>= 1
+		g += 1
+	if shot.is_empty():
+		return false
+	shot.sort()
+	for w in shot:
+		var dx: int = Defs.wrap_delta_sub(a.x[u], a.x[w])
+		var dy: int = a.y[u] - a.y[w]
+		a.strike(w, u, dx * dx + dy * dy, false)
+		if a.state[u] == AD.St.DOWNED or a.state[u] == AD.St.FREE:
+			return true
+	return false
+
 ## On station: a strike picks and hits targets near its point, going home when none are left or it is dry; a
 ## fighter holding a point (go) attacks enemy planes near it; anything else holds there.
 static func _station(a, u: int, op: int, scan: bool) -> void:
-	if op == OP_STRIKE or (op == OP_GO and (a.flags[u] & AD.F_AA) != 0 and a.dmg[u] > 0):
-		var v: int = a.target[u]
-		if v >= 0 and not _victim_ok(a, u, v, op):
-			v = -1
-			a.target[u] = -1
-		if v < 0 and (scan or op == OP_STRIKE):
-			v = _pick(a, u, op)
-			a.target[u] = v
-		if v < 0:
-			if op == OP_STRIKE:
-				_turn_home(a, u)     # nothing left there
-			else:
-				_fly(a, u, a.gx[u], a.gy[u])
+	# (off its scan tick a hold with no target has nothing to engage: _engage would only say false)
+	if op == OP_STRIKE or (op == OP_GO and (scan or a.target[u] >= 0) and (a.flags[u] & AD.F_AA) != 0 and a.dmg[u] > 0):
+		if _engage(a, u, op, scan):
 			return
-		if a.ammomax[u] > 0 and a.ammo[u] <= 0:
-			_turn_home(a, u)     # out of rounds / bombs
+		if op == OP_STRIKE:
+			_turn_home(a, u)     # nothing left there
 			return
-		var dx: int = Defs.wrap_delta_sub(a.x[v], a.x[u])
-		var dy: int = a.y[v] - a.y[u]
-		var d2 := dx * dx + dy * dy
-		var r: int = a.rng[u]
-		if d2 > r * r:
-			_fly(a, u, a.x[v], a.y[v])
-			return
-		if a.ready[u] <= a.now:
-			if (a.flags[u] & AD.F_ASM_BOMB) != 0:
-				a._fire_shell(u, v, d2)     # bombs: a shell on its spot, splash and PvP settled where it lands
-			else:
-				a.strike(u, v, d2, false)
-		return
 	_fly(a, u, a.gx[u], a.gy[u])
 
-## May u (on op) still go for v: live, hostile, its kind can hit it, not an emplacement, near the point.
-static func _victim_ok(a, u: int, v: int, op: int) -> bool:
+## The one engage path (a strike or a hold on station, a patrol on its beat): keep or pick a target (picks on scan
+## ticks only, a strike every tick), then chase it into gun range and fire. False = no target (the caller flies on).
+static func _engage(a, u: int, op: int, scan: bool) -> bool:
+	var v: int = a.target[u]
+	if v >= 0 and not _victim_ok(a, u, v, op, true):
+		v = -1
+		a.target[u] = -1
+	if v < 0 and (scan or op == OP_STRIKE):
+		v = _pick(a, u, op)
+		a.target[u] = v
+	if v < 0:
+		return false
+	if a.ammomax[u] > 0 and a.ammo[u] <= 0:
+		_turn_home(a, u)     # out of rounds / bombs
+		return true
+	var dx: int = Defs.wrap_delta_sub(a.x[v], a.x[u])
+	var dy: int = a.y[v] - a.y[u]
+	var d2 := dx * dx + dy * dy
+	var r: int = a.rng[u]
+	if d2 > r * r:
+		_fly(a, u, a.x[v], a.y[v])
+		return true
+	if a.ready[u] <= a.now:
+		if (a.flags[u] & AD.F_ASM_BOMB) != 0:
+			a._fire_shell(u, v, d2)     # bombs: a shell on its spot, splash and PvP settled where it lands
+		else:
+			a.strike(u, v, d2, false)
+	return true
+
+## Where op picks from: a strike STRIKE_R round its point, a hold COVER_R round its point, a patrol COVER_R round
+## the plane itself (its beat). SUB centre x, y and radius.
+static func _pick_disc(a, u: int, op: int) -> Vector3i:
+	if op == OP_PATROL:
+		return Vector3i(a.x[u], a.y[u], COVER_R * AD.SUB)
+	return Vector3i(a.gx[u], a.gy[u], (STRIKE_R if op == OP_STRIKE else COVER_R) * AD.SUB)
+
+## May u (on op) still go for v: live, hostile, its kind can hit it, not an emplacement, in its pick disc.
+## navy-af: a plane already locked by air cover or a patrol (held) is chased while it stays within the chaser's own
+## gun range, wherever that leads (a crew breaking off for home can still be shot down); fuel and nerve end the chase.
+static func _victim_ok(a, u: int, v: int, op: int, held: bool = false) -> bool:
 	if v >= a.n or a.state[v] == AD.St.FREE or a.state[v] == AD.St.DOWNED:
 		return false
 	if a.HOS[a.faction[u] * AD.FACTION_MAX + a.faction[v]] == 0:
@@ -435,20 +524,26 @@ static func _victim_ok(a, u: int, v: int, op: int) -> bool:
 	if (fv & AD.F_AIRBORNE) != 0:
 		if (a.flags[u] & AD.F_AA) == 0:
 			return false
-	elif op == OP_GO:
-		return false     # air cover: planes only
+	elif op != OP_STRIKE:
+		return false     # air cover and patrols: planes only
 	if a._ride and a.ships.riding.has(v):
 		return false     # aboard a landing craft: off the map
-	var r := (COVER_R if op == OP_GO else STRIKE_R) * AD.SUB
-	var dx: int = Defs.wrap_delta_sub(a.x[v], a.gx[u])
-	var dy: int = a.y[v] - a.gy[u]
-	return dx * dx + dy * dy <= r * r
+	if held and op != OP_STRIKE:
+		var hx: int = Defs.wrap_delta_sub(a.x[v], a.x[u])
+		var hy: int = a.y[v] - a.y[u]
+		var hr: int = a.rng[u]
+		return hx * hx + hy * hy <= hr * hr
+	var c := _pick_disc(a, u, op)
+	var dx: int = Defs.wrap_delta_sub(a.x[v], c.x)
+	var dy: int = a.y[v] - c.y
+	return dx * dx + dy * dy <= c.z * c.z
 
 ## The nearest fair target to u (lower row on ties), -1 none.
 static func _pick(a, u: int, op: int) -> int:
 	var out := PackedInt32Array()
-	var rc: int = ((COVER_R if op == OP_GO else STRIKE_R) * AD.SUB >> a.spatial.shift) + 1
-	var cnt: int = a.spatial.query(a.gx[u], a.gy[u], rc, out)
+	var c := _pick_disc(a, u, op)
+	var rc: int = (c.z >> a.spatial.shift) + 1
+	var cnt: int = a.spatial.query(c.x, c.y, rc, out)
 	var best := -1
 	var bd := 1 << 62
 	for i in cnt:

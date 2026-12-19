@@ -403,19 +403,23 @@ var _radar_p := PackedInt32Array()
 var _radar_ver := -1
 var _radar_w = null
 
-## True when pid owns a radar post within RADAR_RADIUS tiles of tile key k.
+## True when pid owns a radar post within RADAR_RADIUS tiles of tile key k. walls is one colony's layer (one player)
+## or sim.gd's WallsView over every layer (2+ players, navy-n13f): the view's posts are read from each layer.
 func radar_near(k: int, pid: int) -> bool:
 	if walls == null:
 		return false
-	if _radar_ver != walls.nav_version or _radar_w != walls:
-		_radar_ver = walls.nav_version
+	var one: bool = walls is Walls
+	var ver: int = walls.nav_version if one else walls.layers_version()
+	if _radar_ver != ver or _radar_w != walls:
+		_radar_ver = ver
 		_radar_w = walls
 		_radar_k.clear()
 		_radar_p.clear()
-		for s in walls.n:
-			if int(walls.kind[s]) == Walls.RADAR:
-				_radar_k.append(walls.key[s])
-				_radar_p.append(walls.pid[s])
+		for w in ([walls] if one else walls.layers()):
+			for s in w.n:
+				if int(w.kind[s]) == Walls.RADAR:
+					_radar_k.append(w.key[s])
+					_radar_p.append(w.pid[s])
 	var tx := k % W
 	var ty := k / W
 	for j in _radar_k.size():
