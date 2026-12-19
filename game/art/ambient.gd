@@ -644,8 +644,30 @@ func mist_items() -> Array:
 func _mist_drift() -> Vector2:
 	return (wind_vec() * 0.5).round()
 
+## Lane look-lk6-mist (Owen 12-19, "Roofs poke through"): mist lies on the ground. colony_view.attach moves the mist's
+## canvas item into the world, just under the y-sorted root: over the terrain, the water and the ground shadows, under
+## the trees, buildings, cranes and units, so tall things rise out of the banks. Smoke and birds stay in this node.
+## The item keeps drawing in this node's px (mist_xform) and is freed with this node.
+func mist_under(ysort: Node2D) -> void:
+	var p := ysort.get_parent()
+	if p == null or _mist_ci == null:
+		return
+	_mist_ci.get_parent().remove_child(_mist_ci)
+	_mist_ci.name = "AmbientMist"
+	p.add_child(_mist_ci)
+	p.move_child(_mist_ci, ysort.get_index())
+
+## This node's px -> the mist item's px (identity while the item is still this node's child).
+func mist_xform() -> Transform2D:
+	return _mist_ci.get_global_transform().affine_inverse() * get_global_transform()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and is_instance_valid(_mist_ci) and _mist_ci.get_parent() != self:
+		_mist_ci.queue_free()
+
 func _draw_mist() -> void:
 	var tex := mist_atlas()
+	_mist_ci.draw_set_transform_matrix(mist_xform())
 	for it in mist_items():
 		_mist_ci.draw_texture_rect_region(tex, it[0], it[1], Color(1, 1, 1, it[2]))
 

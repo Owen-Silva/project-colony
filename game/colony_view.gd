@@ -146,7 +146,8 @@ func _init() -> void:
 		_pen = Rect2(consts["RANCH_PEN"])
 
 ## Wire the shared world layers (main): sprites go into `p_ysort`, shadows into `p_shadows`,
-## ambient life into `p_ambient_parent` (above the y-sorted world, under this overlay).
+## ambient life into `p_ambient_parent` (above the y-sorted world, under this overlay); the dawn mist just under
+## `p_ysort` (lane look-lk6-mist: roofs, trees and cranes rise out of it).
 func attach(p_ysort: Node2D, p_shadows: Node2D, p_ambient_parent: Node2D) -> void:
 	ysort = p_ysort
 	shadows = p_shadows
@@ -155,6 +156,7 @@ func attach(p_ysort: Node2D, p_shadows: Node2D, p_ambient_parent: Node2D) -> voi
 	ambient = Ambient.new()
 	ambient.setup(art, 11)
 	p_ambient_parent.add_child(ambient)
+	ambient.mist_under(p_ysort)
 	industry = IndustryView.new()
 	industry.setup(self)
 	add_child(industry)

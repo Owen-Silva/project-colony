@@ -6,6 +6,7 @@ extends RefCounted
 
 const Ambient = preload("res://game/art/ambient.gd")
 const Art = preload("res://game/art/art.gd")
+const ColonyView = preload("res://game/colony_view.gd")
 
 ## A fresh ambient at the root (identity transform: the view rect is the root viewport), stepped by hand.
 static func _amb(t, seed := 11) -> Node2D:
@@ -261,3 +262,43 @@ func scene_test_lk6_one_item_per_layer_toggles_same_seed(t) -> void:
 	t.check(Ambient.layer_on == {"birds": Ambient.BIRDS_ON, "smoke": Ambient.SMOKE_ON, "mist": Ambient.MIST_ON}, "reset_layers: shipped defaults")
 	for n in [a, b, c]:
 		n.queue_free()
+
+# --- look-lk6-mist: the mist lies under the y-sorted world ------------------------------------------------------
+
+## Owen 12-19 ("Roofs poke through"): colony_view.attach moves the mist's one canvas item into the world root, just
+## under the y-sorted root (over the ground shadows), so trees, roofs and cranes rise out of it; smoke and birds stay
+## in the ambient layer above. The banks still draw in the ambient node's px and the item goes when the ambient goes.
+func scene_test_lk6_mist_lies_under_the_ysort_world(t) -> void:
+	Ambient.reset_layers()
+	var world := Node2D.new()
+	t.root.add_child(world)
+	var shadows := Node2D.new()
+	world.add_child(shadows)
+	var ysort := Node2D.new()
+	ysort.y_sort_enabled = true
+	world.add_child(ysort)
+	var amb_layer := Node2D.new()
+	world.add_child(amb_layer)
+	var cv = ColonyView.new()
+	cv.attach(ysort, shadows, amb_layer)
+	var a: Node2D = cv.ambient
+	a.set_process(false)
+	var m: Node2D = a._mist_ci
+	t.check(m.get_parent() == world and m.get_index() == ysort.get_index() - 1 and m.get_index() > shadows.get_index(), "the mist item sits just under the y-sort root, over the shadows (%d < %d < %d)" % [shadows.get_index(), m.get_index(), ysort.get_index()])
+	t.check(m.z_index == 0 and m.z_as_relative and m.get_child_count() == 0 and m.name == "AmbientMist", "one plain item at the world's z")
+	t.check(a._smoke_ci.get_parent() == a and a._birds_ci.get_parent() == a and amb_layer.get_index() > ysort.get_index(), "smoke and birds stay in the ambient layer, above the world")
+	a.position = Vector2(300, -120)
+	t.check(a.mist_xform() == Transform2D(0.0, Vector2(300, -120)), "the banks still draw in the ambient node's px (%s)" % str(a.mist_xform()))
+	a.day_frac = 0.0
+	for cy in 2:
+		for cx in 10:
+			a.add_mist_cell(Vector2(cx * 96 + 48, cy * 96 + 48), Vector2i(cx, cy), Ambient.MistKind.SHORE_WATER)
+	a._process(0.1)
+	t.check(m.visible and not a.mist_items().is_empty(), "dawn: the moved mist still draws (%d banks)" % a.mist_items().size())
+	a.day_frac = 0.2
+	a._process(0.1)
+	t.check(not m.visible and a.mist_items().is_empty(), "mid-morning: gone")
+	a.free()
+	t.check(m.is_queued_for_deletion(), "the mist item goes with the ambient")
+	cv.free()
+	world.queue_free()
