@@ -1149,7 +1149,7 @@ func _dry_goal(u: int) -> void:
 				var ty := gty + dy
 				var d2 := dx * dx + dy * dy
 				if (best < 0 or d2 < best) and ty >= 0 and ty < Defs.WORLD_H:
-					var t := los.tile(tx, ty)
+					var t: int = los.tile(tx, ty)
 					if t != Defs.Terrain.WATER:
 						if Defs.PASSABLE[t]:
 							land = true
