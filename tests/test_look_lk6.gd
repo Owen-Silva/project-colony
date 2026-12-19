@@ -73,3 +73,42 @@ func scene_test_lk6_no_birds_at_night_or_storm(t) -> void:
 	a.weather = ""
 	t.check(a.spawn_flock(), "back by day")
 	a.queue_free()
+
+# --- smoke -----------------------------------------------------------------------------------------------------
+
+func scene_test_lk6_smoke_only_from_ember_sources_capped(t) -> void:
+	Ambient.reset_layers()
+	var a := _amb(t)
+	a._process(0.1)
+	t.check(a.smoke_items().is_empty() and not a._smoke_ci.visible, "no ember source, no smoke")
+	var srcs: Array = []
+	for i in 20:                        # more fires than the cap
+		srcs.append(Vector2(40 + 50 * i, 300 + (i % 3) * 20))
+	for s in srcs:
+		a.add_embers(s)
+	var items0 := _items(a)
+	var near := true
+	var most := 0
+	for k in 100:                       # 10 s: every puff phase
+		a._process(0.1)
+		var its: Array = a.smoke_items()
+		most = maxi(most, its.size())
+		for it in its:
+			var c: Vector2 = (it[0] as Rect2).get_center()
+			var ok := false
+			for j in Ambient.SMOKE_COLS:     # only the first SMOKE_COLS sources smoke
+				var s: Vector2 = srcs[j]
+				ok = ok or (absf(c.x - s.x) <= 6.0 and c.y <= s.y - 6.0 and c.y >= s.y - 8.0 - Ambient.SMOKE_RISE - 2.0)
+			near = near and ok and float(it[2]) > 0.0 and float(it[2]) <= Ambient.SMOKE_ALPHA
+	t.check(a._smoke_ci.visible, "smoke shows with ember sources")
+	t.check(near, "every puff rises from one of the first %d ember sources (calm: straight up)" % Ambient.SMOKE_COLS)
+	t.check(most > 0 and most <= Ambient.SMOKE_COLS * Ambient.SMOKE_PUFFS, "puffs capped at %d (most %d)" % [Ambient.SMOKE_COLS * Ambient.SMOKE_PUFFS, most])
+	t.check(a.stats().smoke_cols == Ambient.SMOKE_COLS, "columns capped at %d" % Ambient.SMOKE_COLS)
+	t.check(_items(a) - items0 == a._sparks.size(), "no per-puff nodes (only the sparks, as before)")
+	a.night = true
+	a._process(0.1)
+	t.check(not a.smoke_items().is_empty(), "smoke day and night")
+	a.clear_sources()
+	a._process(0.1)
+	t.check(a.smoke_items().is_empty() and not a._smoke_ci.visible, "sources gone, smoke gone")
+	a.queue_free()

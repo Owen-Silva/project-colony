@@ -116,6 +116,10 @@ const WHEAT_GS := [Color("#6e4a26"), Color("#b27e21"), Color("#deb95c"), Color("
 const PARCHMENT_GS := [Color("#a98a62"), Color("#d3b885"), Color("#f8d59c"), Color("#faf0d2")]
 ## LK4: quay flagstones (harbour yard), cool grey-buff, light from the top-left.
 const FLAGSTONE := [Color("#3e3b4a"), Color("#5f5b68"), Color("#8a848a"), Color("#b3aca6"), Color("#d6cfc6")]
+## LK6: ambient campfire smoke puffs (the title's smoke: WOOL shade up to warm white, light from the top-left).
+const SMOKE := [Color("#7c7590"), Color("#b9b3c6"), Color("#fbf1d8"), Color("#fff8ea")]
+## LK6: dawn mist banks, 3 cel tones (WOOL shade underneath, WOOL mid, CLOTH_CREAM lit rim top-left).
+const MIST := [Color("#b9b3c6"), Color("#e6e2ea"), Color("#fbf1d8")]
 
 ## Ramp tone by fractional index (0 = darkest). Clamped.
 static func tone(ramp: Array, i: int) -> Color:

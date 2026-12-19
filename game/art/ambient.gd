@@ -95,6 +95,17 @@ const BIRD_SHADOW := Vector2(22, 40)    # light from the top left: the ground sh
 const BIRD_GROUNDED := ["downpour", "blizzard", "sandstorm", "ashfall", "grass_fire"]   # heavy weather: no flocks
 static var _bird_tex: ImageTexture      # one atlas: 3 gull frames, then their 3 ground shadows
 
+## Smoke: the title's campfire smoke (valley_world.gd _draw_smoke), thinner: puffs rise from every ember source,
+## grow, drift and fade with height, day and night. Stateless (phase from the fire's spot): nothing is kept per puff.
+const SMOKE_R := [2, 3, 5, 7]           # puff radii: small at the fire, spreading as they rise
+const SMOKE_COLS := 12                  # columns drawn at most (sources past it keep their embers only)
+const SMOKE_PUFFS := 8                  # puffs per column
+const SMOKE_RISE := 64.0                # px a puff rises before it is gone
+const SMOKE_CYCLE := 6.5                # s a puff takes to rise
+const SMOKE_ALPHA := 0.62
+static var _smoke_tex: ImageTexture     # one atlas: a cel-shaded puff per radius
+static var _smoke_src: Array = []       # its Rect2 per radius
+
 var weather := ""              # the STORM kind drawn now ("" = none)
 var _wx: Node2D                # one canvas item draws every particle (one draw call)
 var _wp := PackedVector2Array()   # particle positions (this node's local px)
@@ -113,6 +124,7 @@ var _leaf_t := 0.0
 var _ember_t := 0.0
 var _t := 0.0
 
+var _smoke_ci: Node2D            # lane look-lk6: one canvas item draws every smoke puff
 var _birds_ci: Node2D            # lane look-lk6: one canvas item draws every bird and its shadow
 var _brng := RandomNumberGenerator.new()
 var _flocks: Array = []          # [head Vector2, dir Vector2, birds int, phase float, height 0.8-1.2]
@@ -125,6 +137,7 @@ func setup(p_art, seed: int = 7) -> void:
 	read_args()
 	_brng.seed = seed * 7919 + 1                 # own RNG: the butterflies / leaves / sparks sequence stays as it was
 	_bird_t = _brng.randf_range(BIRD_FIRST.x, BIRD_FIRST.y)
+	_smoke_ci = _layer_item(0, _draw_smoke)      # before any butterfly / leaf / spark node: the sparks glow over it
 	_birds_ci = _layer_item(2, _draw_birds)      # above sparks and weather; shadows drawn first, under the birds
 
 func add_butterflies(home: Vector2, n: int) -> void:
@@ -218,6 +231,9 @@ func _process(delta: float) -> void:
 			s.queue_free(); _sparks.remove_at(i)
 	if _birds_ci != null:
 		_birds_step(delta)
+		_smoke_ci.visible = layer_on.smoke and not _embers.is_empty()
+		if _smoke_ci.visible:
+			_smoke_ci.queue_redraw()
 
 ## Biome weather: keep up to WX_CAP particles inside the visible rect (wrapped into it, so they stay world-anchored
 ## while the camera moves) and draw them in one pass. Count = density x visible area, so zooming out stays capped.
@@ -312,7 +328,8 @@ func stats() -> Dictionary:
 	var nb := 0
 	for fl in _flocks:
 		nb += int(fl[2])
-	return {"flocks": _flocks.size(), "birds": nb, "flocks_spawned": flocks_spawned}
+	return {"flocks": _flocks.size(), "birds": nb, "flocks_spawned": flocks_spawned,
+		"smoke_cols": mini(_embers.size(), SMOKE_COLS) if layer_on.smoke else 0, "smoke_puffs": smoke_items().size()}
 
 # --- birds -------------------------------------------------------------------------------------------------------
 
@@ -413,3 +430,57 @@ func _draw_birds() -> void:
 	var tex := bird_atlas()
 	for it in bird_items():
 		_birds_ci.draw_texture_rect_region(tex, it[0], it[1])
+
+# --- smoke -------------------------------------------------------------------------------------------------------
+
+static func smoke_atlas() -> ImageTexture:
+	if _smoke_tex == null:
+		var w := 0
+		for r: int in SMOKE_R:
+			w += r * 2 + 4
+		var im := Px.img(w, int(SMOKE_R[SMOKE_R.size() - 1]) * 2 + 4)
+		var x := 0
+		_smoke_src.clear()
+		for r: int in SMOKE_R:
+			var sz := r * 2 + 4
+			var cell := Px.img(sz, sz)
+			Px.shaded_ellipse(cell, sz / 2.0, sz / 2.0, r, r * 0.9, P.SMOKE, 0, 3, true)
+			Px.outline(cell, P.INK_SOFT)
+			im.blit_rect(cell, Rect2i(0, 0, sz, sz), Vector2i(x, 0))
+			_smoke_src.append(Rect2(x, 0, sz, sz))
+			x += sz
+		_smoke_tex = ImageTexture.create_from_image(im)
+	return _smoke_tex
+
+## Every puff as [dst Rect2, src Rect2, alpha]: SMOKE_PUFFS per ember source (the first SMOKE_COLS), each rising
+## SMOKE_RISE px over SMOKE_CYCLE s from just above the fire, growing, meandering wider with height, leaning with
+## the wind (more the higher it is), alpha in fast at the fire and out with height (the title's curve).
+func smoke_items() -> Array:
+	var out: Array = []
+	if not layer_on.smoke or _embers.is_empty():
+		return out
+	smoke_atlas()
+	var lean := _smoke_lean()
+	var nr := SMOKE_R.size()
+	for k in mini(_embers.size(), SMOKE_COLS):
+		var src: Vector2 = _embers[k]
+		var ph := Px.rand01(int(src.x), int(src.y), 4021)        # a fixed phase per fire spot
+		var base := src + Vector2(0, -8)
+		for i in SMOKE_PUFFS:
+			var a := fposmod(_t / SMOKE_CYCLE + float(i) / SMOKE_PUFFS + ph, 1.0)
+			var al := smoothstep(0.0, 0.08, a) * pow(1.0 - a, 1.3) * SMOKE_ALPHA
+			if al < 0.02:
+				continue
+			var sr: Rect2 = _smoke_src[mini(int(a * nr), nr - 1)]
+			var p := base + Vector2(sin(a * 7.0 + i * 1.3 + ph * TAU) * 2.5 * a, -a * SMOKE_RISE) + lean * (a * a)
+			out.append([Rect2((p - sr.size * 0.5).round(), sr.size), sr, al])
+	return out
+
+## How far the top of a column leans (px): calm = straight up.
+func _smoke_lean() -> Vector2:
+	return Vector2.ZERO
+
+func _draw_smoke() -> void:
+	var tex := smoke_atlas()
+	for it in smoke_items():
+		_smoke_ci.draw_texture_rect_region(tex, it[0], it[1], Color(1, 1, 1, it[2]))
