@@ -69,6 +69,18 @@ var _shut := PackedInt32Array()
 var _hk := PackedInt64Array()
 var _gen := 0
 
+# navy-slow: ship path memo (derived, never saved). A ship's search reads only the water map (Ships.sail_ok), so a
+# search from the same tile to the same goal tile finds the same path until a tile turns to or from water. A ship whose
+# goal it cannot reach asks again every STUCK_PATH ticks from where it sits; each search there runs out its whole
+# water window (~1000 expansions, ~12 ms); a few such ships (a fleet in FIGHT chasing a target on land) slowed the shared
+# sim 3-5x for as long as the chase lasted (day ~16 of the 2-player navy soak). The
+# memo answers the repeat with what the search would store (same path, vwp, sweep), so the game and its hash are
+# unchanged. Key (start tile, goal tile key); cleared when the water map or a load changes it.
+const SMEMO_MAX := 256
+var _smemo := {}
+var _smemo_ver := Vector2i(-1, -1)
+var _tick_wv := Vector2i(-2, -2)    # the water version veh.tick saw (= the one Los' chunks were read at this tick)
+
 func is_empty() -> bool:
 	return bail.is_empty() and wrecks.is_empty() and wreck_next == 0 and credit.is_empty() and paths.is_empty() \
 		and queue.is_empty()
@@ -123,6 +135,13 @@ func is_road(army, k: int) -> bool:
 		if p != null and p.colony != null and not p.colony.roads.is_empty() and p.colony.roads.has(k):
 			return true
 	return false
+
+## (world.water_ver, world.load_ver), or (-1, -1) for a world without them (no ship memo then).
+static func water_ver(army) -> Vector2i:
+	var w = army.los.world
+	if w != null and "water_ver" in w and "load_ver" in w:
+		return Vector2i(int(w.water_ver), int(w.load_ver))
+	return Vector2i(-1, -1)
 
 static func nav_version(army) -> int:
 	var w = army.los.walls
@@ -211,6 +230,7 @@ func salvage(id: int, milli: int) -> int:
 
 func tick(army, now: int) -> void:
 	if not queue.is_empty():
+		_tick_wv = water_ver(army)
 		var done := 0
 		while done < PATHS_PER_TICK and not queue.is_empty():
 			var owner := queue[1]
@@ -300,10 +320,15 @@ func _join(army, u: int, p: PackedInt32Array) -> void:
 	var uy: int = army.y[u] >> 8
 	var best := -1
 	var bd := 1 << 30
+	var ww := Defs.WORLD_W
 	for i in p[4]:
 		var k := p[P_HEAD + i]
-		var dx := absi(Defs.wrap_delta_sub((k % Defs.WORLD_W) << 8, ux << 8)) >> 8
-		var dy := absi(k / Defs.WORLD_W - uy)
+		# navy-perf: the wrapped tile delta inline (Defs.wrap_delta_sub on whole tiles << 8, then >> 8: same value)
+		var dx := posmod(k % ww - ux, ww)
+		if dx > ww / 2:
+			dx -= ww
+		dx = absi(dx)
+		var dy := absi(k / ww - uy)
 		var d := maxi(dx, dy)
 		if d <= bd:
 			bd = d
@@ -339,6 +364,26 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 	var tx := posmod(gx, Defs.WORLD_W_SUB) >> 8
 	var ty := gy >> 8
 	var gk := Defs.tkey(tx, ty)
+	var ship := mv == AD.Mover.SHIP
+	var mk := Vector3i(-1, -1, -1)
+	if ship:
+		# navy-slow: the memo only when no tile turned to / from water since this tick's chunk reads (Los caches them a tick)
+		var wv := water_ver(army)
+		if wv.x >= 0 and wv == _tick_wv:
+			if wv != _smemo_ver:
+				_smemo.clear()
+				_smemo_ver = wv
+			mk = Vector3i(posmod(sx, Defs.WORLD_W), sy, gk)
+			var hit = _smemo.get(mk)
+			if hit != null:
+				var hp: PackedInt32Array = (hit as PackedInt32Array).duplicate()
+				hp[1] = fac                    # header: faction and nav version as the search would write them
+				hp[3] = nav_version(army)      # (a ship's search reads neither)
+				paths[owner] = hp
+				if hp[4] > 0:
+					army.vwp[u] = 1
+				_sweep(army)
+				return
 	# window in start-relative x (wrap-safe): [ox, ox + ww) x [oy, oy + wh), start always inside; a goal outside it
 	# gets the best partial path toward it
 	var rdx := Defs.wrap_delta_sub(tx << 8, sx << 8) >> 8
@@ -353,7 +398,6 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 		oy = maxi(0, sy - WIN_PAD if ty >= sy else sy - (WIN_MAX - WIN_PAD - 1))
 		wh = mini(WIN_MAX, Defs.WORLD_H - oy)
 	var cells := ww * wh
-	var ship := mv == AD.Mover.SHIP
 	if ship:
 		Ships.sail_clear()   # navy N2: this search's channel memo (each tile's answer worked out once per search)
 	if _g.size() < WIN_MAX * WIN_MAX:
@@ -454,6 +498,10 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 	for i in ln:
 		p.append(rev[rev.size() - 1 - i])
 	paths[owner] = p
+	if mk.x >= 0:
+		if _smemo.size() >= SMEMO_MAX:
+			_smemo.clear()
+		_smemo[mk] = p.duplicate()
 	if ln > 0:
 		army.vwp[u] = 1
 	# a path is dropped when its owner's last row goes (paths of dead owners are swept here, ascending)
