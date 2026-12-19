@@ -1,0 +1,46 @@
+# Injected by cloudtest into a throwaway snapshot commit only. Never on a real branch.
+name: cloudtest
+on:
+  push:
+    branches: ['cloudtest/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    name: cloudtest 20261219-221612-42448d (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CLOUDTEST: '1'
+      FORCE_COLOR: '0'
+    steps:
+      - name: Checkout snapshot
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install dependencies
+        shell: bash
+        run: bash .cloudtest-job/install.sh
+      - name: Virtual display (xvfb)
+        shell: bash
+        run: |
+          if ! command -v xvfb-run >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq xvfb; fi
+          # Ubuntu 24.04 blocks the Chromium/Electron sandbox via AppArmor userns rules.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || echo "cloudtest: could not relax apparmor userns (sandbox may fail)"
+      - name: Setup command
+        shell: bash
+        run: bash .cloudtest-job/setup.sh
+      - name: Test command
+        shell: bash
+        run: bash .cloudtest-job/test.sh
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cloudtest-artifacts
+          path: |
+            look_bench_out/**
+          retention-days: 1
+          if-no-files-found: warn
+          include-hidden-files: true
