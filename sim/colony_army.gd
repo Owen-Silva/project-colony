@@ -37,6 +37,11 @@ const Families = preload("res://sim/families.gd")
 const ArmsScr = preload("res://sim/army/arms.gd")
 const MarketScr = preload("res://sim/army/arms_market.gd")
 const Charter = preload("res://sim/charter.gd")
+const Defs = preload("res://sim/defs.gd")
+const Outposts = preload("res://sim/outposts.gd")      # navy-n5: an outpost port's store feeds its ships
+const Ships = preload("res://sim/army/ship.gd")         # navy-n5: Ships.find_water (the launch tile)
+const Supply = preload("res://sim/army/supply.gd")      # navy-n5: FUEL_PER_GOOD
+const Air = preload("res://sim/army/air.gd")            # navy-n3: park a new plane on its airport
 
 const SELF_PATH := "res://sim/colony_army.gd"   # load(), not preload: a script cannot preload itself
 
@@ -109,12 +114,15 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 	var ci := B.cls_index(cls)
 	if ci < 0:
 		return B.E_CLASS
+	if B.is_air_cls(ci) and not B.AIR_RECRUIT:
+		return B.E_AIR                 # navy-n5: the one air switch (N3 flips B.AIR_RECRUIT)
 	if n < 1 or n > B.RECRUIT_MAX_PER_CMD:
 		return B.E_COUNT
 	var bar = c.building(bid)
 	if B.is_depot_cls(ci):
-		if not B.is_depot(bar):
-			return B.E_DEPOT
+		var ed := B.depot_refusal(ci, bar)
+		if ed != "":
+			return ed
 	elif not B.is_barracks(bar):
 		return B.E_BARRACKS
 	var tech: String = _tech_of(ci)
@@ -130,6 +138,21 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 	var ek := kit_refusal(arms, kit, n, {})
 	if ek != "":
 		return ek
+	var port := {}                     # navy-n5: {"ob": outpost bid or 0, "at": launch water tile, "fuel": goods}
+	if B.is_port_cls(ci):
+		port = _port_site(c, army, bar, B.is_air_cls(ci))
+		if B.is_air_cls(ci) and int(port.pid) == 0:
+			return B.E_PORT_OPEN % "airport"   # navy-n10: no port id (army.sim unbound, or not registered): never unbased
+		if (port.at as Vector2i).x < 0:
+			return B.E_PORT_WATER
+		if B.is_air_cls(ci):
+			var ef := Air.berth_refusal(army, army.sim.transport.ports[int(port.pid)], n)   # navy-n10: DT.PORT_BERTHS
+			if ef != "":
+				return ef
+		port.fuel = n * B.fuel_goods_of_cls(ci, Supply.FUEL_PER_GOOD)
+		var have := _port_fuel(c, int(port.ob))
+		if have < int(port.fuel):
+			return B.E_FUEL % [int(port.fuel), have]
 	var picks: Array = []
 	for pass_ in 2:
 		for a in c.agents:
@@ -142,6 +165,8 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 			picks.append(a)
 	if picks.size() < heads:
 		return B.E_NO_WORKER
+	if not port.is_empty() and int(port.fuel) > 0 and _port_take_fuel(c, int(port.ob), int(port.fuel)) < int(port.fuel):
+		return B.E_FUEL % [int(port.fuel), _port_fuel(c, int(port.ob))]   # (never: _port_fuel said enough)
 	if c.mil == null:
 		c.mil = load(SELF_PATH).new()
 	var m = c.mil
@@ -160,17 +185,105 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 		for b in rest:
 			_draft(c, b)
 		var s := _loadout_squad(m, army, ci)
+		if s < 0 and army != null and B.is_air_cls(ci):
+			s = _air_squad(army, fac, int(port.pid))   # navy-n10: an auto squad per airport, not one for every plane
 		if s < 0:
 			s = int(m.sq[g])
 			if army != null and (s < 0 or not army.squads.is_live(s) or army.squads.size(s) >= B.SQUAD_SIZE):
 				s = army.squads.create(fac)
 				m.sq[g] = s
-		var u: int = army.spawn(unit, fac, int(a.x), int(a.y), s) if army != null else _free_key(m)
+		var u: int
+		if army == null:
+			u = _free_key(m)
+		elif not port.is_empty():      # navy-n5: launched on the port's water (crews walk aboard; no land spawn)
+			var at: Vector2i = port.at
+			u = army.spawn(unit, fac, at.x * AD.SUB + AD.SUB / 2, at.y * AD.SUB + AD.SUB / 2, s)
+			if B.is_air_cls(ci):
+				Air.park(army, u, int(port.pid))   # navy-n3: its home airport (air.gd lands, refuels and returns here)
+		else:
+			u = army.spawn(unit, fac, int(a.x), int(a.y), s)
 		var kr := take_kit(arms, kit)
 		_set_qual(army, u, kr)
 		m.sol[u] = [ci, bid, now, grad, a, kr, rest]
 	m._refresh_grad()
 	return ""
+
+## navy-n10 (the ship rule: an auto squad, a new one once it holds SQUAD_SIZE; most realistic: a wing is one airfield's
+## planes): the lowest live squad of faction fac whose rows are all planes based at port pid, with room; else a new one.
+## An AIR_ORDER then moves one airport's planes, never every plane the colony has.
+static func _air_squad(army, fac: int, pid: int) -> int:
+	var cnt := {}
+	var other := {}
+	for u in army.n:
+		if army.state[u] == AD.St.FREE:
+			continue
+		var q: int = army.squad[u]
+		if q < 0:
+			continue
+		if army.mover[u] == AD.Mover.FLY and army.base[u] == pid and army.faction[u] == fac:
+			cnt[q] = int(cnt.get(q, 0)) + 1
+		else:
+			other[q] = true
+	var best := -1
+	for q: int in cnt:
+		if not other.has(q) and int(cnt[q]) < B.SQUAD_SIZE and army.squads.is_live(q) and (best < 0 or q < best):
+			best = q
+	return best if best >= 0 else army.squads.create(fac)
+
+## navy-n5: where class rows trained at port building `b` start. ob = the bid of the own outpost whose store feeds the
+## port (the transport registry's "ob", exactly as freight; 0 = a home port, fed from the colony stores); at = the open
+## water tile ships launch on (the port's berth, else the nearest water within 8 tiles; (-1, -1) = none).
+## navy-n3: planes (air) park on the airport's berth itself, the runway's far end (a dry tile), no water search.
+static func _port_site(c, army, b: Dictionary, air: bool = false) -> Dictionary:
+	var ob := 0
+	var berth := Vector2i(-1, -1)
+	var sim = army.sim if army != null and "sim" in army else null
+	var tr = sim.transport if sim != null and "transport" in sim else null
+	var pid: int = tr.port_of_building(int(b.id)) if tr != null else 0
+	if pid != 0:
+		ob = int(tr.ports[pid].get("ob", 0))
+		berth = tr.ports[pid].berth
+	elif c.has_method("transport_site"):
+		berth = c.transport_site(String(b.kind), int(b.x), int(b.y)).berth
+		ob = _claim_ob(c, b)
+	var at := Vector2i(-1, -1)
+	if air:
+		at = berth
+	elif army != null and army.los != null and army.los.world != null and berth.x >= 0:
+		at = Ships.find_water(army.los, berth.x, berth.y, 8)
+	elif army == null:
+		at = berth
+	return {"ob": ob, "at": at, "fuel": 0, "pid": pid}
+
+## navy-n5 (no transport registry yet: tests, a port not registered): transport._claim_of's rule. Any footprint tile
+## in the home square = a home port (0); else the first footprint tile (row order) inside an own claim names it.
+static func _claim_ob(c, b: Dictionary) -> int:
+	if not ("home" in c):
+		return 0
+	var ob := 0
+	for oy in int(b.h):
+		for ox in int(b.w):
+			var t := Vector2i(posmod(int(b.x) + ox, Defs.WORLD_W), int(b.y) + oy)
+			if Defs.tile_dist(t, c.home) <= Defs.COLONY_RADIUS:
+				return 0
+			if ob == 0:
+				ob = maxi(0, Outposts.outpost_at(c, t))
+	return ob
+
+## navy-n5: FUEL goods the port can hand out now: its outpost's store, or the colony's free (unreserved, public) stock.
+static func _port_fuel(c, ob: int) -> int:
+	var r := int(Defs.Res.FUEL)
+	if ob > 0:
+		return int(Outposts.store_of(c, ob).get(r, 0))
+	if not ("stock" in c) or r >= (c.stock as Array).size():
+		return 0
+	var have: int = maxi(0, int(c.stock[r]) - int(c.stock_reserved[r]))
+	var ct = c.get("cit")
+	return mini(have, int(ct.held(0, r))) if ct != null else have
+
+static func _port_take_fuel(c, ob: int, n: int) -> int:
+	var r := int(Defs.Res.FUEL)
+	return Outposts.store_take(c, ob, r, n) if ob > 0 else int(c.withdraw(r, n))
 
 ## Take colonist a out of the labour pool (its job, task, path and building slot freed).
 static func _draft(c, a: Dictionary) -> void:
@@ -464,6 +577,11 @@ static func discharge(c, army, ids_: Array) -> String:
 		if not want.has(u):
 			want.append(u)
 	want.sort()
+	if army != null:
+		for u in want:
+			var why: String = army.discharge_block(u)     # navy-n6: nobody discharged aboard / a loaded craft at sea
+			if why != "":
+				return why
 	var arms = arms_of(c)
 	for u in want:
 		var r: Array = m.sol[u]
@@ -801,8 +919,12 @@ func to_dict() -> Dictionary:
 			e.append(cr)
 		s.append(e)
 	var out := {"s": s, "sq": [sq[0], sq[1], sq[2]]}
-	if sq.size() > B.G_VEH and int(sq[B.G_VEH]) >= 0:
-		out["sq"].append(sq[B.G_VEH])
+	var last := -1                     # navy-n5: up to the last used vehicle / ship / plane slot (-1 gaps kept)
+	for i in range(B.G_VEH, sq.size()):
+		if int(sq[i]) >= 0:
+			last = i
+	for i in range(B.G_VEH, last + 1):
+		out["sq"].append(sq[i])
 	if not lo.is_empty():
 		var ks: Array = lo.keys()
 		ks.sort()
@@ -819,7 +941,7 @@ func from_dict(d: Dictionary) -> void:
 	sq = [-1, -1, -1]
 	var q = d.get("sq", [])
 	var qn: int = (q as Array).size() if q is Array else 0
-	for i in mini(B.G_VEH + 1, qn):
+	for i in mini(B.G_COUNT, qn):
 		if i >= sq.size():
 			sq.append(-1)
 		sq[i] = int(q[i])

@@ -18,7 +18,7 @@ const CW := Defs.WORLD_W / Defs.DEPOSIT_CELL
 
 static func _node_ids() -> Dictionary:
 	var ids := {}
-	for n in Tech.NODES:
+	for n in Tech.NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:   # navy-n14: part rows gate on aviation / navy nodes
 		ids[String(n.id)] = n
 	return ids
 
@@ -62,7 +62,7 @@ func test_every_cost_array_is_res_count_long(t) -> void:
 	# The padding only appended zeros: stage 3 / army rows never cost a new material.
 	for tbl in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_ARMY]:
 		for kind in tbl:
-			if kind in ["concrete_wall", "bunker", "mg_nest", "at_gun", "landmine"]:
+			if kind in ["concrete_wall", "bunker", "mg_nest", "at_gun", "landmine", "aa_gun", "coastal_gun", "radar_post"]:
 				continue   # v0.2.1 L11: the modern defence rows (Walls.COSTS_V021 pay STEEL by design)
 			for r in range(15, Defs.RES_COUNT):
 				t.check(int(tbl[kind].cost[r]) == 0, "%s pays new res %d" % [kind, r])
@@ -104,7 +104,7 @@ func test_modern_rows_and_crafts(t) -> void:
 			t.check(typeof(row.out) == TYPE_INT and typeof(row.arms) == TYPE_BOOL and typeof(row.n) == TYPE_INT
 				and typeof(row.ticks) == TYPE_INT and typeof(row.tech) == TYPE_STRING, "%s recipe types" % kind)
 			if row.arms:
-				t.check(int(row.out) >= 0 and int(row.out) < ArmsS.ARMS_COUNT and ArmsS.ARMS_COUNT == 28, "%s arms out %d" % [kind, row.out])
+				t.check(int(row.out) >= 0 and int(row.out) < ArmsS.ARMS_COUNT and ArmsS.ARMS_COUNT == 35, "%s arms out %d" % [kind, row.out])
 			else:
 				t.check(int(row.out) >= 0 and int(row.out) < Defs.RES_COUNT, "%s res out %d" % [kind, row.out])
 			t.check(int(row.n) > 0 and int(row.ticks) > 0, "%s n/ticks" % kind)
@@ -125,7 +125,7 @@ func test_modern_rows_and_crafts(t) -> void:
 	t.check(sm.size() == 7 and sm[0].out == A.SPEAR and sm[5].out == A.CROSSBOW and sm[5].tech == "crossbows"
 		and sm[6].out == A.ARROWS and sm[6].n == 20, "smithy recipes")
 	var vf: Array = Defs.bdef("vehicle_factory").crafts
-	t.check(vf.size() == 5 and vf[3].out == A.HEAVY_TANK and vf[3].tech == "heavy_armour"
+	t.check(vf.size() == 10 and vf[3].out == A.HEAVY_TANK and vf[3].tech == "heavy_armour"
 		and vf[4].out == A.SP_ARTILLERY and vf[4].arms_in == [[A.ARTILLERY_GUN, 1]], "vehicle factory recipes")
 	var pm: Array = Defs.bdef("powder_mill").crafts
 	t.check(pm[0].out == Defs.Res.GUNPOWDER and pm[0].n == 2 and pm[1].out == Defs.Res.EXPLOSIVE and pm[1].tech == "explosives", "powder mill")

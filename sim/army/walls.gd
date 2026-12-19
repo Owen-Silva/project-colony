@@ -124,22 +124,33 @@ const COSTS := [
 ## Kept out of KINDS so every KINDS name stays a row of AD.STRUCTS (tests/test_army_walls.gd checks that); their
 ## stats come from AD.STRUCTS when a row exists there, else from STRUCTS_V021. Use kind_name(i) / kind_count()
 ## for any lookup by kind id (never KINDS[i] for an id read off a piece).
-const KINDS_V021 := ["concrete_wall", "bunker", "mg_nest", "at_gun"]
+## navy-n4 appends the coast and air defences (ids 10-12; era 2, tech on the navy nodes): aa_gun and coastal_gun
+## are guns (defences.gd GUN_AA / GUN_COASTAL), radar_post is not (it lets those two fire at full range).
+const KINDS_V021 := ["concrete_wall", "bunker", "mg_nest", "at_gun", "aa_gun", "coastal_gun", "radar_post"]
 const CONCRETE := 6
 const BUNKER := 7                   # a tower-like garrison piece (defences.gd: 4 slots, +4 tiles reach)
 const MG_NEST := 8                  # gun emplacement (its gun is in defences.gd, like TURRET)
 const AT_GUN := 9                   # gun emplacement (its gun is in defences.gd, like TURRET)
+const AA_GUN := 10                  # navy-n4: anti-air gun (shoots PLANE class only)
+const COASTAL_GUN := 11             # navy-n4: coastal gun (shoots SHIP class only)
+const RADAR := 12                   # navy-n4: radar post (no gun; widens AA / coastal reach, defences.gd)
 const STRUCTS_V021 := {
 	"concrete_wall": {"hp": 2000, "arm": 150, "cover": 8500, "los": true, "elev": 0},
 	"bunker": {"hp": 2500, "arm": 180, "cover": 9000, "los": true, "elev": 0},
 	"mg_nest": {"hp": 800, "arm": 120, "cover": 6000, "los": false, "elev": 0},
 	"at_gun": {"hp": 600, "arm": 100, "cover": 5000, "los": false, "elev": 0},
+	"aa_gun": {"hp": 700, "arm": 100, "cover": 5000, "los": false, "elev": 0},
+	"coastal_gun": {"hp": 1800, "arm": 160, "cover": 7000, "los": false, "elev": 0},
+	"radar_post": {"hp": 500, "arm": 60, "cover": 3000, "los": false, "elev": 0},
 }
 const COSTS_V021 := [
 	[[Defs.Res.CUT_STONE, 4], [Defs.Res.STEEL, 2]],                                           # concrete_wall (plan)
 	[[Defs.Res.STONE, 15], [Defs.Res.PLANKS, 10], [Defs.Res.CUT_STONE, 14], [Defs.Res.STEEL, 8]], # bunker
 	[[Defs.Res.PLANKS, 8], [Defs.Res.IRON, 12], [Defs.Res.PARTS, 6], [Defs.Res.STEEL, 6]],     # mg_nest
 	[[Defs.Res.PLANKS, 4], [Defs.Res.PARTS, 8], [Defs.Res.STEEL, 10]],                         # at_gun
+	[[Defs.Res.IRON, 40], [Defs.Res.STEEL, 15]],                                              # aa_gun (navy plan)
+	[[Defs.Res.STONE, 90], [Defs.Res.STEEL, 50]],                                             # coastal_gun (navy plan)
+	[[Defs.Res.IRON, 60], [Defs.Res.PARTS, 10], [Defs.Res.STEEL, 25]],                        # radar_post (plan power -> parts)
 ]
 ## Upgrade in place (army-modern 6.2): from kind -> to kind. Cost = per-resource max(0, cost(to) - cost(from)).
 const UPGRADE := {0: 1, 1: CONCRETE, GATE: STONE_GATE, TOWER: BUNKER, TURRET: MG_NEST}
@@ -218,9 +229,9 @@ static func kind_name(i: int) -> String:
 		return KINDS_V021[i - KINDS.size()]
 	return ""
 
-## True for the gun emplacements (gun_turret, mg_nest, at_gun): their gun lives in defences.gd.
+## True for the gun emplacements (gun_turret, mg_nest, at_gun, aa_gun, coastal_gun): their gun lives in defences.gd.
 static func is_gun(i: int) -> bool:
-	return i == TURRET or i == MG_NEST or i == AT_GUN
+	return i == TURRET or i == MG_NEST or i == AT_GUN or i == AA_GUN or i == COASTAL_GUN
 
 static func _kid(k) -> int:
 	if typeof(k) == TYPE_INT:

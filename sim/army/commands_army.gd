@@ -7,7 +7,8 @@ extends RefCounted
 
 const AD = preload("res://sim/army/army_defs.gd")
 
-const TYPES := ["army_order", "army_focus", "squad_set", "army_spawn"]
+const TYPES := ["army_order", "army_focus", "squad_set", "army_spawn", "ship_order", "unload_at", "return_to_base",
+	"air_order", "ship_board"]       # navy-n5 appended four (PROTO 7), navy-n14 "ship_board" (still PROTO 7; never reorder)
 const ORDER_OPS := ["idle", "move", "engage", "hold", "attack", "retreat", "stop", "patrol", "guard", "fire_area", "scout",
 		"blockade"]     # map-command lane: scout / blockade appended (OrdersArmy.Kind SCOUT / BLOCKADE)
 # army_order also takes "q" (bool: shift-queue) and "arg" (int: guard radius tiles / hold ticks); Army.apply_command
@@ -31,6 +32,107 @@ static func squad_set(t: int, sq: int, key: String, value) -> Dictionary:
 ## Dev/test spawn (lane A5 replaces it with recruit). squad -1 = none, -2 = a new squad.
 static func army_spawn(t: int, kind: String, faction: int, x: int, y: int, count: int = 1, squad: int = -2) -> Dictionary:
 	return {"type": "army_spawn", "tick": t, "kind": kind, "faction": faction, "x": x, "y": y, "n": count, "squad": squad}
+
+# --- navy-n5: ship commands (PROTO 7; net/MP_CONTRACT.md 3). Squad `sq` (one squad per command, the sender's own:
+# Sim._own_squads), waypoints `pts` = [[x, y], ...] tiles (JSON ints or floats; x wraps round the world). Army.apply_command
+# runs them through Army.sail (WaterRoute.validate, the ship rule, SHIP_RANGE): a leg over land or a bridge deck is refused.
+const T_SHIP_ORDER := "ship_order"
+const T_UNLOAD_AT := "unload_at"
+const T_RETURN_TO_BASE := "return_to_base"
+const T_AIR_ORDER := "air_order"        # navy-n3: {sq, op, x, y}: a plane squad's mission (sim/army/air.gd)
+## navy-n14: {sq}: squad `sq`'s landing craft take aboard own idle or moving squads within Ships.BOARD_R, whole squads,
+## ascending id, while they fit (Army.board_squads; a vehicle takes its "board" places). Named "ship_board": "board"
+## is the v0.2.3 transport command (passengers at a port).
+const T_SHIP_BOARD := "ship_board"
+const NAVY_TYPES := [T_SHIP_ORDER, T_UNLOAD_AT, T_RETURN_TO_BASE, T_AIR_ORDER, T_SHIP_BOARD]
+const PTS_MAX := 1024                   # == WaterRoute.MAX_PTS
+const AIR_OPS := ["go", "strike", "scout", "home", "base", "patrol"]   # navy-n3: == air.gd OPS keys ("home" needs no point)
+const E_AIR_OP := "unknown air order"
+const E_AIR_POINT := "no point given"
+const E_ROUTE := "bad route"
+const E_SQUAD := "no squad given"
+
+## Squad `sq`'s ships sail waypoints `pts` (Vector2i or [x, y] tiles; the first is where they join the route).
+static func ship_order(t: int, sq: int, pts: Array) -> Dictionary:
+	return {"type": T_SHIP_ORDER, "tick": t, "sq": sq, "pts": pts_json(pts)}
+
+## Squad `sq`'s landing craft run onto beach tile (x, y) (dry, next to open water) and its troops step ashore; the
+## other ships stop at the last waypoint. `pts` = the route (its last point 4-next to the beach); [] = straight in from
+## the first landing craft to the beach's open-water side nearest it (Army.unload_at).
+static func unload_at(t: int, sq: int, x: int, y: int, pts: Array = []) -> Dictionary:
+	return {"type": T_UNLOAD_AT, "tick": t, "sq": sq, "x": x, "y": y, "pts": pts_json(pts)}
+
+## navy-n14: squad `sq`'s landing craft load the own troops standing within Ships.BOARD_R (whole squads, ascending id).
+static func ship_board(t: int, sq: int) -> Dictionary:
+	return {"type": T_SHIP_BOARD, "tick": t, "sq": sq}
+
+## Squad `sq`'s ships sail back to the nearest own finished dock or harbour (home or outpost claim) and refuel there.
+## `pts` = the route (it must end on that port's launch water, Army.navy_base); [] = one straight leg.
+static func return_to_base(t: int, sq: int, pts: Array = []) -> Dictionary:
+	return {"type": T_RETURN_TO_BASE, "tick": t, "sq": sq, "pts": pts_json(pts)}
+
+## Reserved for planes (navy-air-plan; lane N3). Every client and host refuses it today (validate).
+static func air_order(t: int, sq: int, op: String, x: int = -1, y: int = -1) -> Dictionary:
+	return {"type": T_AIR_ORDER, "tick": t, "sq": sq, "op": op, "x": x, "y": y}
+
+## [[x, y], ...] ints for the wire from Vector2i or [x, y] points.
+static func pts_json(pts: Array) -> Array:
+	var out: Array = []
+	for p in pts:
+		if typeof(p) == TYPE_VECTOR2I:
+			out.append([int(p.x), int(p.y)])
+		elif typeof(p) == TYPE_ARRAY and (p as Array).size() >= 2:
+			out.append([int(p[0]), int(p[1])])
+	return out
+
+## The wire points as tile Vector2i (x wrapped round the world, y on the map), [] when malformed or fewer than two.
+static func pts_of(raw) -> Array:
+	if typeof(raw) != TYPE_ARRAY:
+		return []
+	var a: Array = raw
+	if a.size() < 2 or a.size() > PTS_MAX:
+		return []
+	var out: Array = []
+	for p in a:
+		if typeof(p) != TYPE_ARRAY or (p as Array).size() != 2 or not _num(p[0]) or not _num(p[1]):
+			return []
+		var py := int(p[1])
+		if py < 0 or py >= Defs.WORLD_H:
+			return []
+		out.append(Vector2i(posmod(int(p[0]), Defs.WORLD_W), py))
+	return out
+
+## Shape checks for the navy types (Army.apply_command does the world checks). `pts` optional where noted.
+static func _validate_navy(cmd: Dictionary, ty: String) -> String:
+	if not _num(cmd.get("sq")) or int(cmd.sq) < 0:
+		return E_SQUAD
+	if ty == T_AIR_ORDER:     # navy-n3: the shape only; air.gd checks the planes, their fuel and the airports
+		var op = cmd.get("op")
+		if (typeof(op) != TYPE_STRING and typeof(op) != TYPE_STRING_NAME) or not AIR_OPS.has(String(op)):
+			return E_AIR_OP
+		if String(op) != "home" and (not _num(cmd.get("x")) or not _num(cmd.get("y")) or int(cmd.y) < 0 \
+				or int(cmd.y) >= Defs.WORLD_H):
+			return E_AIR_POINT
+		return ""
+	if ty == T_SHIP_BOARD:
+		return ""
+	var raw = cmd.get("pts", [])
+	if typeof(raw) != TYPE_ARRAY:
+		return E_ROUTE
+	if ty == T_SHIP_ORDER or not (raw as Array).is_empty():
+		if pts_of(raw).is_empty():
+			return E_ROUTE
+	if ty == T_UNLOAD_AT and (not _num(cmd.get("x")) or not _num(cmd.get("y"))):
+		return "no beach given"
+	return ""
+
+## navy-n14: an army_spawn of a plane kind (Mover.FLY): Army parks it at an own airport berth (the port registry:
+## Sim binds army.sim around it) or refuses it.
+static func spawns_plane(cmd: Dictionary) -> bool:
+	if String(cmd.get("type", "")) != "army_spawn":
+		return false
+	var ki := AD.kind_index(String(cmd.get("kind", "")))
+	return ki >= 0 and int(AD.UNITS[ki].get("mover", 0)) == AD.Mover.FLY
 
 ## "" if the command is well formed, else the reason (shown as a refusal message).
 static func validate(cmd: Dictionary) -> String:
@@ -68,6 +170,8 @@ static func validate(cmd: Dictionary) -> String:
 			var f := int(cmd.get("faction", -1))
 			if f < 0 or f >= AD.FACTION_MAX:
 				return "bad faction"
+		T_SHIP_ORDER, T_UNLOAD_AT, T_RETURN_TO_BASE, T_AIR_ORDER, T_SHIP_BOARD:
+			return _validate_navy(cmd, ty)
 		_:
 			return "not an army command"
 	return ""
@@ -154,8 +258,9 @@ static func put(army, u: int, tx: int, ty: int) -> void:
 	var nk: int = ty * Defs.WORLD_W + tx
 	var ok: int = army.tk[u]
 	if ok != nk:
-		army._occ_dec(ok)
-		army._occ_inc(nk, int(army.faction[u]))
+		if not army._aloft(u):     # navy-n10: a based plane in the air holds no ground tile (air.gd _take_off / _land)
+			army._occ_dec(ok)
+			army._occ_inc(nk, int(army.faction[u]))
 		army.tk[u] = nk
 		army.elev[u] = army.los.elev(tx, ty)
 		army.conc[u] = army.los.conceal(tx, ty)

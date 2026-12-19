@@ -17,7 +17,8 @@ const NEED_ORDERS := -1       # b.need == NEED_ORDERS: staffed but no order to f
 const ARMS_NAMES := ["spears", "swords", "axes", "shields", "bows", "crossbows", "muskets", "rifles", "pistols",
 	"grenades", "cannon", "mortars", "assault rifles", "machine guns", "sniper rifles", "rocket launchers",
 	"artillery guns", "landmines", "arrows", "shot", "shells", "cartridges", "rockets", "armored cars", "APCs",
-	"light tanks", "heavy tanks", "SP artillery"]
+	"light tanks", "heavy tanks", "SP artillery", "light hulls", "heavy hulls", "naval guns", "marine engines", "airframes",
+	"aero engines", "bomb racks"]   # navy-n14: 28-34 ship/plane parts
 
 const ROAD_RUN_MAX := 160
 ## Tiles a road refuses (the object layer draws them on top of the road): terrain -> what to clear first.
@@ -331,7 +332,8 @@ static func _haul_row(c, a: Dictionary, b: Dictionary, r: int, need: int) -> boo
 	if c.cit_host != null:
 		avail = mini(avail, c.cit_host.avail_for(b, r))
 	var n := mini(Defs.CARRY_MAX, mini(space, avail))
-	if n <= 0 or (space < 2 and b.inp[r] > 0):
+	# haul stall fix (5n+1 rows): a carry that finishes the row's shortfall is never refused as too small
+	if n <= 0 or (space < 2 and b.inp[r] > 0 and b.inp[r] + b.inp_inc[r] + n > need):
 		return false
 	c.stock_reserved[r] += n
 	b.inp_inc[r] += n

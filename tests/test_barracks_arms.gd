@@ -58,6 +58,9 @@ class FakeArmy:
 			squads.members[squad[u]] -= 1
 	func is_live(u: int) -> bool:
 		return live_.has(u)
+	# Matches Army.discharge_block(u) -> String (navy-n6): "" = nothing blocks the discharge (no ships in this fake).
+	func discharge_block(_u: int) -> String:
+		return ""
 
 class FakeTech:
 	func unlocked(_n: String) -> bool:

@@ -942,7 +942,7 @@ func _apply(cmd: Dictionary) -> void:
 			if scope != Commands.PLAYER or by >= players.size() or not players[by].present:
 				return
 			who = by
-			if ty == "squad_set":   # army_order keeps "by": orders_army.gd refuses another player's squad (all or nothing)
+			if ty == "squad_set" or ty in NAVY_SQ:   # army_order keeps "by": orders_army.gd refuses another player's squad
 				cmd = _own_squads(cmd, ty, by)
 				if cmd.is_empty():
 					return
@@ -956,12 +956,15 @@ func _apply(cmd: Dictionary) -> void:
 	_run(ty, cmd)
 	_leave_player()
 
+## navy-n5: one-squad ("sq") ship commands from a player keep only that player's own squad (as squad_set).
+const NAVY_SQ := ["ship_order", "unload_at", "return_to_base", "air_order", "ship_board"]
+
 ## A copy of an army command from player `by` keeping only that player's own squads ({} = none left).
 func _own_squads(cmd: Dictionary, ty: String, by: int) -> Dictionary:
 	var f := Player.faction_of(by)
 	var fac: PackedInt32Array = army.squads.faction
 	var c := cmd.duplicate()
-	if ty == "squad_set":
+	if ty == "squad_set" or ty in NAVY_SQ:
 		var sq := int(c.get("sq", -1))
 		return c if sq >= 0 and sq < fac.size() and fac[sq] == f else {}
 	var keep: Array = []
@@ -1098,8 +1101,13 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			_transport_cmd(ty, cmd)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
-		"army_order", "army_focus", "squad_set", "army_spawn":   # stage 5: army commands (validated in Army)
+		# stage 5: army commands, validated in Army; navy-n5 appended the ship ones (PROTO 7)
+		"army_order", "army_focus", "squad_set", "army_spawn", "ship_order", "unload_at", "return_to_base", "air_order", "ship_board":
+			var was_s = army.sim
+			if ty in NAVY_SQ or CommandsArmy.spawns_plane(cmd):    # navy-n14: a plane army_spawn finds an airport
+				army.sim = self     # navy-n5: return_to_base reads the port registry (unbound again: no RefCounted cycle)
 			var e: String = army.apply_command(cmd)
+			army.sim = was_s
 			if e != "":
 				event("Can't order that: %s." % e, _acting)
 		"pvp":   # relations.gd H9 (WORLD, host only): routing admits by absent (= 0) and the host list (-1); set_pvp refuses by > 0
@@ -1111,7 +1119,10 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		"wall_remove":
 			_wall_unrun(cmd)
 		"recruit":   # barracks.gd B2 (colony_army.gd: all or nothing)
+			var was_r = army.sim
+			army.sim = self         # navy-n5: a ship's port is looked up in the transport registry (its outpost store)
 			var e: String = CA.cmd_recruit(colony, army, cmd, _acting, tick)
+			army.sim = was_r
 			if e != "":
 				event("Can't recruit: %s." % e, _acting)
 		"discharge":   # barracks.gd B2
@@ -3677,6 +3688,23 @@ func _wall_tile_why(c, tx: int, ty: int) -> String:
 		return "there is a trap here"
 	return ""
 
+## navy-n5: a shore tile = a land tile with a water tile (not a bridge deck) among its 8 neighbours. A coastal gun
+## stands only on one (_wall_run). Command time only; reads tiles, changes nothing.
+func shore_tile(tx: int, ty: int) -> bool:
+	if world.tile(posmod(tx, Defs.WORLD_W), ty) == Defs.Terrain.WATER:
+		return false
+	for oy in range(-1, 2):
+		var ny := ty + oy
+		if ny < 0 or ny >= Defs.WORLD_H:
+			continue
+		for ox in range(-1, 2):
+			if ox == 0 and oy == 0:
+				continue
+			var nx := posmod(tx + ox, Defs.WORLD_W)
+			if world.tile(nx, ny) == Defs.Terrain.WATER and not world.is_deck(nx, ny):
+				return true
+	return false
+
 ## "wall" (PLAYER): pieces along Industry.road_run (x, y) -> (x2, y2), paid from the acting colony's stock. Over one
 ## of the colony's roads a piece is a gate (walls.gd ROAD_BECOMES_GATE). Stops at the first piece it cannot pay for.
 func _wall_run(cmd: Dictionary) -> void:
@@ -3705,6 +3733,10 @@ func _wall_run(cmd: Dictionary) -> void:
 				why = e
 			continue
 		var k: int = Walls.GATE if Walls.ROAD_BECOMES_GATE and c.roads.has(Defs.tkey(tx, ty)) else k0
+		if k == Walls.COASTAL_GUN and not shore_tile(tx, ty):   # navy-n5: it guards the water, so it stands on the shore
+			if why == "":
+				why = "a coastal gun needs a shore tile (land next to open water)"
+			continue
 		if not (Walls.kind_name(k) in Walls.GATES):   # wire-b8 (H4): gates never close off
 			var shut := _closes_why(c, pid, tx, ty)
 			if shut != "":
@@ -4027,6 +4059,22 @@ class WallsView:
 	func damage_by(tx: int, ty: int, milli: int, attacker_fac: int) -> bool:
 		var w = _at(tx, ty)
 		return w != null and w.damage_by(tx, ty, milli, attacker_fac)
+	## navy-n13f: every colony's own walls layer, in player order (defences.gd radar_near scans each layer's pieces).
+	func layers() -> Array:
+		var out: Array = []
+		for p in players:
+			if p.colony != null and p.colony.walls != null:
+				out.append(p.colony.walls)
+		return out
+	## navy-n13f: changes whenever any layer's topology does (each layer's nav_version only rises; +1 per present layer
+	## so a new layer counts). Not named nav_version on purpose: vehicles.gd nav_version() keys path caches on that
+	## name, and giving the view one would change MP vehicle paths (a separate, hash-moving change).
+	func layers_version() -> int:
+		var v := 0
+		for p in players:
+			if p.colony != null and p.colony.walls != null:
+				v += p.colony.walls.nav_version + 1
+		return v
 
 ## MP-CORE: the "players" save key. Entry pid 0 = player 0's identity; every pid >= 1 entry (in pid order) is a
 ## whole player, loaded with the per-player loaders player 0 uses, then every colony's `others` is wired.

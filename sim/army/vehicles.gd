@@ -14,10 +14,13 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const Ships = preload("res://sim/army/ship.gd")
 const T = Defs.Terrain
 
 const BURN_WHEELED := 1           # fuel per tile crossed
 const BURN_TRACKED := 2
+const BURN_SHIP := 1              # navy N2: fuel per tile sailed (fuelmax 500-900 = that many tiles)
+const BURN_AIR := 1               # navy-n3: fuel per tile of flight time, also while holding (fuelmax 600-900; air.gd)
 const ROAD_PCT := Defs.ROAD_SPEED_PCT   # wheeled on a road
 const FOREST_PCT := 50                  # tracked in forest
 const STUCK_PATH := 8                   # ticks without progress before a vehicle asks for a path
@@ -66,6 +69,18 @@ var _shut := PackedInt32Array()
 var _hk := PackedInt64Array()
 var _gen := 0
 
+# navy-slow: ship path memo (derived, never saved). A ship's search reads only the water map (Ships.sail_ok), so a
+# search from the same tile to the same goal tile finds the same path until a tile turns to or from water. A ship whose
+# goal it cannot reach asks again every STUCK_PATH ticks from where it sits; each search there runs out its whole
+# water window (~1000 expansions, ~12 ms); a few such ships (a fleet in FIGHT chasing a target on land) slowed the shared
+# sim 3-5x for as long as the chase lasted (day ~16 of the 2-player navy soak). The
+# memo answers the repeat with what the search would store (same path, vwp, sweep), so the game and its hash are
+# unchanged. Key (start tile, goal tile key); cleared when the water map or a load changes it.
+const SMEMO_MAX := 256
+var _smemo := {}
+var _smemo_ver := Vector2i(-1, -1)
+var _tick_wv := Vector2i(-2, -2)    # the water version veh.tick saw (= the one Los' chunks were read at this tick)
+
 func is_empty() -> bool:
 	return bail.is_empty() and wrecks.is_empty() and wreck_next == 0 and credit.is_empty() and paths.is_empty() \
 		and queue.is_empty()
@@ -84,6 +99,8 @@ static func speed_pct(mv: int, t: int, road: bool) -> int:
 static func may_enter(mv: int, t: int) -> bool:
 	if mv == AD.Mover.WHEELED:
 		return t != T.FOREST and t != T.BOULDER
+	if mv == AD.Mover.SHIP:
+		return t == T.WATER    # navy N2: a ship sails water only (the channel rule: Ships.sail_ok)
 	return true
 
 ## v0.2.2 bridges: true if (tx, ty) is a deck too weak for a vehicle (a footbridge or a stone bridge: level 1-2).
@@ -103,6 +120,10 @@ static func step_cost(mv: int, t: int, road: bool, diag: bool) -> int:
 	return c
 
 static func burn(mv: int) -> int:
+	if mv == AD.Mover.SHIP:
+		return BURN_SHIP
+	if mv == AD.Mover.FLY:
+		return BURN_AIR
 	return BURN_TRACKED if mv == AD.Mover.TRACKED else BURN_WHEELED
 
 ## Is tile key `k` a road (any colony's)?
@@ -114,6 +135,13 @@ func is_road(army, k: int) -> bool:
 		if p != null and p.colony != null and not p.colony.roads.is_empty() and p.colony.roads.has(k):
 			return true
 	return false
+
+## (world.water_ver, world.load_ver), or (-1, -1) for a world without them (no ship memo then).
+static func water_ver(army) -> Vector2i:
+	var w = army.los.world
+	if w != null and "water_ver" in w and "load_ver" in w:
+		return Vector2i(int(w.water_ver), int(w.load_ver))
+	return Vector2i(-1, -1)
 
 static func nav_version(army) -> int:
 	var w = army.los.walls
@@ -202,6 +230,7 @@ func salvage(id: int, milli: int) -> int:
 
 func tick(army, now: int) -> void:
 	if not queue.is_empty():
+		_tick_wv = water_ver(army)
 		var done := 0
 		while done < PATHS_PER_TICK and not queue.is_empty():
 			var owner := queue[1]
@@ -210,7 +239,7 @@ func tick(army, now: int) -> void:
 			var gy := queue[4]
 			queue = queue.slice(Q_W)
 			done += 1
-			if army.is_live(u) and army.mover[u] != 0:
+			if army.is_live(u) and army.mover[u] != 0 and not army.ships.route.has(u):   # navy N2: a planned route never searches
 				_solve(army, owner, u, gx, gy)
 	if dirty:
 		_rebuild(army)
@@ -247,10 +276,16 @@ func tick(army, now: int) -> void:
 
 # --- Paths --------------------------------------------------------------------------------------------
 
-## Path owner of row u: its squad (or itself when squadless), per mover.
+## Path owner of row u: its squad (or itself when squadless), per mover. Navy N2: movers 0..3 (FOOT..SHIP) keep the
+## v0.2.1 key (base << 2 | mover, under 2^23), so old saves and hashes are unchanged; FLY (4) and any later mover get
+## a key in their own range at 2^30 and up (base << 3 | mover: 3 bits, movers up to 7; still an int32 for the queue).
 static func owner_of(army, u: int) -> int:
 	var sq: int = army.squad[u]
-	return ((sq if sq >= 0 else 1000000 + u) << 2) | army.mover[u]
+	var base: int = sq if sq >= 0 else 1000000 + u
+	var mv: int = army.mover[u]
+	if mv < 4:
+		return (base << 2) | mv
+	return (1 << 30) | (base << 3) | mv
 
 ## u (not following a path) is stuck on its way to SUB (gx, gy): reuse its owner's path when it fits, else queue
 ## a search (one entry per owner).
@@ -285,10 +320,15 @@ func _join(army, u: int, p: PackedInt32Array) -> void:
 	var uy: int = army.y[u] >> 8
 	var best := -1
 	var bd := 1 << 30
+	var ww := Defs.WORLD_W
 	for i in p[4]:
 		var k := p[P_HEAD + i]
-		var dx := absi(Defs.wrap_delta_sub((k % Defs.WORLD_W) << 8, ux << 8)) >> 8
-		var dy := absi(k / Defs.WORLD_W - uy)
+		# navy-perf: the wrapped tile delta inline (Defs.wrap_delta_sub on whole tiles << 8, then >> 8: same value)
+		var dx := posmod(k % ww - ux, ww)
+		if dx > ww / 2:
+			dx -= ww
+		dx = absi(dx)
+		var dy := absi(k / ww - uy)
 		var d := maxi(dx, dy)
 		if d <= bd:
 			bd = d
@@ -324,6 +364,26 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 	var tx := posmod(gx, Defs.WORLD_W_SUB) >> 8
 	var ty := gy >> 8
 	var gk := Defs.tkey(tx, ty)
+	var ship := mv == AD.Mover.SHIP
+	var mk := Vector3i(-1, -1, -1)
+	if ship:
+		# navy-slow: the memo only when no tile turned to / from water since this tick's chunk reads (Los caches them a tick)
+		var wv := water_ver(army)
+		if wv.x >= 0 and wv == _tick_wv:
+			if wv != _smemo_ver:
+				_smemo.clear()
+				_smemo_ver = wv
+			mk = Vector3i(posmod(sx, Defs.WORLD_W), sy, gk)
+			var hit = _smemo.get(mk)
+			if hit != null:
+				var hp: PackedInt32Array = (hit as PackedInt32Array).duplicate()
+				hp[1] = fac                    # header: faction and nav version as the search would write them
+				hp[3] = nav_version(army)      # (a ship's search reads neither)
+				paths[owner] = hp
+				if hp[4] > 0:
+					army.vwp[u] = 1
+				_sweep(army)
+				return
 	# window in start-relative x (wrap-safe): [ox, ox + ww) x [oy, oy + wh), start always inside; a goal outside it
 	# gets the best partial path toward it
 	var rdx := Defs.wrap_delta_sub(tx << 8, sx << 8) >> 8
@@ -338,6 +398,8 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 		oy = maxi(0, sy - WIN_PAD if ty >= sy else sy - (WIN_MAX - WIN_PAD - 1))
 		wh = mini(WIN_MAX, Defs.WORLD_H - oy)
 	var cells := ww * wh
+	if ship:
+		Ships.sail_clear()   # navy N2: this search's channel memo (each tile's answer worked out once per search)
 	if _g.size() < WIN_MAX * WIN_MAX:
 		_g.resize(WIN_MAX * WIN_MAX)
 		_par.resize(WIN_MAX * WIN_MAX)
@@ -390,12 +452,27 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 			var ni := ny * ww + nx
 			if _shut[ni] == gen:
 				continue
+			var diag := ddx != 0 and ddy != 0
+			if ship:
+				# navy N2: a ship sails tiles of a channel at least 2 wide (WaterRoute's ship rule; a bridge deck is gravel,
+				# so it blocks) and never squeezes diagonally past a land corner; plain 10 / 14 steps
+				if not Ships.sail_ok_memo(los, wx + ddx, wy + ddy):
+					continue
+				if diag and (not Ships.sail_ok_memo(los, wx + ddx, wy) or not Ships.sail_ok_memo(los, wx, wy + ddy)):
+					continue
+				var sg := _g[c] + (14 if diag else 10)
+				if _seen[ni] == gen and _g[ni] <= sg:
+					continue
+				_seen[ni] = gen
+				_g[ni] = sg
+				_par[ni] = c
+				_push(((sg + _h(mv, nx, ny, lgx, lgy)) << 20) | ni)
+				continue
 			var nt: int = los.tile(wx + ddx, wy + ddy)
 			if not may_enter(mv, nt) or not los.walkable(wx + ddx, wy + ddy, fac):
 				continue
 			if nt == T.GRAVEL and deck_low(los.world, wx + ddx, wy + ddy):
 				continue   # v0.2.2: only a steel road bridge carries vehicles (the search goes round)
-			var diag := ddx != 0 and ddy != 0
 			if diag:
 				if not los.walkable(wx + ddx, wy, fac) or not los.walkable(wx, wy + ddy, fac):
 					continue
@@ -421,6 +498,10 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 	for i in ln:
 		p.append(rev[rev.size() - 1 - i])
 	paths[owner] = p
+	if mk.x >= 0:
+		if _smemo.size() >= SMEMO_MAX:
+			_smemo.clear()
+		_smemo[mk] = p.duplicate()
 	if ln > 0:
 		army.vwp[u] = 1
 	# a path is dropped when its owner's last row goes (paths of dead owners are swept here, ascending)

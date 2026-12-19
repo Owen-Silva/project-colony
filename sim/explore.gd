@@ -31,6 +31,7 @@ const CELL := 4                       # tiles per vision cell side (chunk = 8x8 
 const HERO_VISION := 40               # tiles (about the screen at the default zoom on 1080p)
 const COLONIST_VISION := 14           # tiles
 const ARMY_VISION := COLONIST_VISION  # tiles: my own army units (foot, riders, vehicles) see like colonists (lane world-fog)
+const AKEY_R := 64                    # navy-n10 g: army source key = cell key * 64 + radius (a flying plane's AD.air_vision < 64)
 const BUILDING_VISION := 12           # tiles from the building's edge (half its footprint is added)
 const KIND_VISION := {"campfire": 16}  # per-kind override of BUILDING_VISION (later: watchtowers)
 const COURIER_VISION := 6            # tiles: a courier on the road reveals a strip along its path (v0.21, sender only)
@@ -76,7 +77,7 @@ var src_c := {}       # army unit row -> Vector3i(cell x, cell y, radius): this 
 ## units in each cell, so most cell steps only move a unit between two cells that stay lit). counts then holds, per
 ## cell, the hero + colonists + buildings + one per distinct army cell whose disc covers it; the set of cells seen
 ## (counts' keys, live, masks, the hash) is exactly the same as stamping every unit.
-var _acell := {}      # army source cell key -> number of my units registered there (> 0 only)
+var _acell := {}      # army source key (cell key * AKEY_R + radius) -> number of my units registered there (> 0 only)
 var _akey := PackedInt32Array()   # army row -> its src_c cell key, -1 = no source (mirror of src_c for the skip test)
 var _amir := false    # _akey/_acell built from src_c (false after a load)
 var _ahi := 0         # every src_c row is below this (the high-water scan only runs when the army shrank under it)
@@ -315,6 +316,9 @@ func _sync_army(army, fac: int, first: int, stride: int) -> void:
 	var st: PackedInt32Array = army.state
 	var ax: PackedInt32Array = army.x
 	var ay: PackedInt32Array = army.y
+	var afl: PackedInt32Array = army.flags
+	var akd: PackedInt32Array = army.kind
+	var f_air: int = AD.F_AIRBORNE
 	# the hot loop (every stride-th row each tick): locals only, no calls on the common path (unit still in its cell)
 	var s_free: int = AD.St.FREE
 	var s_down: int = AD.St.DOWNED
@@ -341,10 +345,17 @@ func _sync_army(army, fac: int, first: int, stride: int) -> void:
 		var cx: int = ax[u] / sc
 		if cx < 0 or cx >= cw:
 			cx = posmod(cx, cw)
-		var k: int = cy * cw + cx
+		# navy-n10 g: a flying plane sees its kind's vision (AD.air_vision), everything else ARMY_VISION; the key holds
+		# the radius too, so a take-off or landing inside one cell re-stamps
+		var r := ARMY_VISION
+		if (afl[u] & f_air) != 0:
+			r = AD.air_vision(akd[u])
+			if r <= 0:
+				r = ARMY_VISION
+		var k: int = (cy * cw + cx) * AKEY_R + r
 		if k == had:
 			continue
-		var c := Vector3i(cx, cy, ARMY_VISION)
+		var c := Vector3i(cx, cy, r)
 		_amove(src_c[u] if had >= 0 else Vector3i(-1, -1, 0), c)
 		src_c[u] = c
 		ak[u] = k
@@ -364,7 +375,7 @@ func _sync_army(army, fac: int, first: int, stride: int) -> void:
 ## unit and unstamped when it loses its last.
 func _amove(a: Vector3i, b: Vector3i) -> void:
 	if a.x >= 0:
-		var ka: int = a.y * CELLS_W + a.x
+		var ka: int = (a.y * CELLS_W + a.x) * AKEY_R + a.z
 		var m: int = _acell.get(ka, 1) - 1
 		if m > 0:
 			_acell[ka] = m
@@ -372,7 +383,7 @@ func _amove(a: Vector3i, b: Vector3i) -> void:
 		else:
 			_acell.erase(ka)
 	if b.x >= 0:
-		var kb: int = b.y * CELLS_W + b.x
+		var kb: int = (b.y * CELLS_W + b.x) * AKEY_R + b.z
 		var m2: int = _acell.get(kb, 0)
 		_acell[kb] = m2 + 1
 		if m2 > 0:
@@ -392,7 +403,7 @@ func _army_mirror() -> void:
 			_akey.resize(u + 1)
 			for i in range(o, u + 1):
 				_akey[i] = -1
-		_akey[u] = src_c[u].y * CELLS_W + src_c[u].x
+		_akey[u] = (src_c[u].y * CELLS_W + src_c[u].x) * AKEY_R + src_c[u].z
 		_ahi = maxi(_ahi, u + 1)
 
 static func building_vision(b: Dictionary) -> int:

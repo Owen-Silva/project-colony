@@ -104,6 +104,23 @@ static func lead_cls(army, sq: int) -> int:
 	var k: int = army.kind[u]
 	return int(AD.UNITS[k].cls) if k >= 0 and k < AD.UNITS.size() else -1
 
+## navy-n6: the squad name cut to fit `w` px (`width` measures a string): whole when it fits, else the longest
+## prefix that ends on a letter plus "." ("Landing Craft" -> "Landing Cr." or "Landing.", never "Landing ."); a later
+## word keeps at least 2 letters or goes; the first word cut to 1 letter + "." at worst.
+static func fit_name(nm: String, w: float, width: Callable) -> String:
+	if float(width.call(nm)) <= w:
+		return nm
+	for cut in range(nm.length() - 1, 0, -1):
+		var c := nm.substr(0, cut).strip_edges(false, true)
+		if c.length() < cut:
+			continue   # the cut ends on a space: the shorter cut with that word whole comes later
+		var sp := c.rfind(" ")
+		if sp >= 0 and c.length() - sp - 1 < 2 and nm[cut] != " ":
+			continue   # one letter of a later word ("Patrol B.") reads worse than the words before it
+		if float(width.call(c + ".")) <= w:
+			return c + "."
+	return nm.substr(0, 1) + "."
+
 ## What the squad is doing: SquadChips.order_name, the same word the squad's chip shows (one source of truth).
 static func order_name(army, sq: int) -> String:
 	return SquadChips.order_name(army, sq)
@@ -222,9 +239,8 @@ func _draw() -> void:
 			draw_rect(Rect2(rr.position, Vector2(k, rr.size.y)), AMBER)
 		var base := rr.position + Vector2(0, 10 * k)
 		draw_class_icon(self, rr.position + Vector2(2 * k, 1.5 * k), k, int(row[4]))
-		var nm := String(row[1])
-		if nm.length() > 9:
-			nm = nm.substr(0, 8) + "."
+		var nm := fit_name(String(row[1]), (72 - 14 - 3) * k, func(t: String) -> float:
+			return _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
 		draw_string(_font, base + Vector2(14 * k, 0), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, PAPER)
 		draw_string(_font, base + Vector2(72 * k, 0), "%d/%d" % [row[2], row[3]], HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 			PAPER if int(row[2]) == int(row[3]) else KEY)
@@ -234,7 +250,7 @@ func _draw() -> void:
 	if more > 0:
 		draw_string(_font, Vector2(PAD * k + 14 * k, y0 + shown * ROW * k + 10 * k), "+%d more" % more,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIM)
-	var has_sel := not sel.is_empty()
+	var has_sel: bool = not sel.is_empty() and not ov.planes_picked()   # navy-n9: planes get the air panel's orders
 	var armed: String = ov.active_tool()
 	for t in TOOLS:
 		var id := String(t[0])

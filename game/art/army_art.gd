@@ -29,6 +29,8 @@ const AU = preload("res://game/art/recipes/army_units.gd")
 const AV = preload("res://game/art/recipes/army_vehicles.gd")
 const BEASTS_PATH := "res://game/art/recipes/army_beasts.gd"
 const WALLS_PATH := "res://game/art/recipes/army_walls.gd"
+const ShipSkins = preload("res://game/art/ship_skins.gd")   # lane navy-art warships (own textures, not the atlas)
+const AirSkins = preload("res://game/art/air_skins.gd")     # lane navy-n7b warplanes (own textures, not the atlas)
 
 ## Player colours, pid 0..5 (== sim/player.gd COLORS; no preload, that is a sim file; a test checks they agree).
 const TEAM_COLORS := [Color(0.90, 0.70, 0.25), Color(0.30, 0.55, 0.95), Color(0.90, 0.30, 0.25),
@@ -45,10 +47,10 @@ const CELL := 48
 const PITCH := 50
 const UNIT_ORIGIN := Vector2(24, 42)
 const FRAMES := 10
-const SPRITES := 38                     # == Defs.UNITS.size() (checked by tests); sprite s draws UNITS row s
+const SPRITES := 45                     # == Defs.UNITS.size() (checked by tests); sprite s draws UNITS row s
 ## Vehicle recipe kinds that are not UNITS rows: sprite SPRITES + i (sprite_index("arms_cart") finds them).
 const EXTRA := ["arms_cart"]
-const UNIT_SLOTS := 29                  # UNITS rows without a vehicle recipe (checked by tests)
+const UNIT_SLOTS := 36                  # UNITS rows without a vehicle recipe (checked by tests); navy/air N1 +7 (no art yet)
 const VEH_SLOTS := 10                   # == AV.KINDS.size() (checked by tests)
 
 const VEH_SIZE := Vector2i(96, 64)      # == AV.W x AV.H
@@ -70,24 +72,25 @@ const WPY := 58                         # wall row pitch
 const TPY := 82                         # tower row pitch
 const UNIT_BLOCK_W := FRAMES * PITCH     # 500
 const UNIT_BAND := 2 * PITCH            # 100: one unit block's two facing rows
-const VEH_Y := (UNIT_SLOTS + 1) / 2 * UNIT_BAND              # 1500: vehicles start
-const UNITS_H := VEH_Y + VEH_SLOTS * 2 * VPY                 # 2820: walls start
+const VEH_Y := (UNIT_SLOTS + 1) / 2 * UNIT_BAND              # 1800: vehicles start
+const UNITS_H := VEH_Y + VEH_SLOTS * 2 * VPY                 # 3120: walls start
 const GATE_Y := UNITS_H + 4 * WPY       # after 2 kinds x 2 stages of walls
 const TOWER_Y := GATE_Y + WPY
 const HW := 2 * UNIT_BLOCK_W            # 1000: half width (two unit blocks; a vehicle row is 980, walls 544)
-const SIZE := Vector2i(2 * HW, TOWER_Y + 2 * TPY)            # 2000 x 3274
+const SIZE := Vector2i(2 * HW, TOWER_Y + 2 * TPY)            # 2000 x 3574
 
 ## Representative sprite per Defs.Cls (SPEAR, BLADE, ARCHER, RIFLE, CAVALRY, MEDIC, BEAST, SWARM, FIXED, ARMOR, ARTY,
-## AT) for an id the atlas has never heard of.
+## AT, SHIP, PLANE) for an id the atlas has never heard of.
 const CLASS_REP := ["militia", "swordsman", "archer", "rifleman", "rider", "medic", "brute", "swarmer", "gun_turret",
-	"light_tank", "cannon", "rocket_soldier"]
+	"light_tank", "cannon", "rocket_soldier", "patrol_boat", "fighter"]
 ## Recipe kind baked for a UNITS id no recipe draws yet, per class (army_units.gd kinds first, then army_beasts.gd).
 ## Since the L13 soldier art merged, every UNITS row has its own recipe (baked_from() says "units:", "beasts:" or
 ## "vehicles:"); a "fallback:<kind>" placeholder only guards a future row with no recipe. bandit_* ids use the bandit
 ## archer (ranged classes) or the thug. ARMOR / ARTY rows all have vehicle art; their soldier fallback only guards a
-## future row that has none (a 48 px cell can not hold a vehicle).
+## future row that has none (a 48 px cell can not hold a vehicle). Navy/air N1: SHIP and PLANE rows have no recipe
+## until N2/N3 draw them, so they bake a 48 px rifleman placeholder (crew) in the meantime; nothing spawns them yet.
 const BAKE_FALLBACK := ["militia", "swordsman", "archer", "rifleman", "rider", "medic", "brute", "swarmer",
-	"gun_turret", "guard", "rifleman", "rifleman"]
+	"gun_turret", "guard", "rifleman", "rifleman", "rifleman", "rifleman"]
 
 const SHADER := """shader_type canvas_item;
 uniform vec2 fill_offset = vec2(0.5, 0.0);
@@ -215,6 +218,9 @@ static func team_tint(pid: int) -> Color:
 	var c: Color = TEAM_COLORS[posmod(pid, TEAM_COLORS.size())]
 	return c
 
+static func ship_look(id: String, facing8: int) -> Dictionary: return ShipSkins.texture_for(id, facing8) if ShipSkins.has_kind(id) else {}
+static func air_look(id: String, facing8: int) -> Dictionary: return AirSkins.texture_for(id, facing8) if AirSkins.has_kind(id) else {}
+
 ## --- the atlas ------------------------------------------------------------------------------------------------
 
 static func texture() -> Texture2D:
@@ -338,6 +344,8 @@ static func _build() -> void:
 			for mask in 16:
 				var r := tower_rect(mask, st)
 				_blit_split(im, walls.tower(mask, st), int(r.position.x), int(r.position.y), false)
+	ShipSkins.bake_images()   # warships baked on the same worker
+	AirSkins.bake_images()    # lane navy-n7b: warplanes too
 	_img = im
 	build_ms = (Time.get_ticks_usec() - t0) / 1000.0
 

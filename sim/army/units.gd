@@ -15,10 +15,12 @@ const FIELDS := ["kind", "faction", "squad", "cls", "flags", "dom", "x", "y", "g
 	"wait_t", "elev", "conc", "tk", "brk", "spe", "stand", "closing",
 	# v0.2.1 (army-modern 7.2 / 9.2, lane L7), appended: every one is 0 on a foot soldier, so old saves (no such
 	# columns) load as 0 and rows whose new fields are all 0 hash exactly as before (rows_canonical's tail).
-	"fuel", "fuelmax", "mover", "crew", "qual", "vwp"]
+	"fuel", "fuelmax", "mover", "crew", "qual", "vwp",
+	# navy-n3, appended: a plane's home airport (port id); 0 on everything else, hashed in its own tail (base != 0)
+	"base"]
 ## FIELDS before v0.2.1: rows_canonical hashes these per row; the appended ones go in a tail (only rows with any set).
 const FIELDS_V020 := 58
-const FIELDS_NEW := ["fuel", "fuelmax", "mover", "crew", "qual", "vwp"]
+const FIELDS_NEW := ["fuel", "fuelmax", "mover", "crew", "qual", "vwp", "base"]
 
 var n := 0                 # high-water mark: rows 0..n-1 exist (live or free)
 var live := 0              # rows not FREE
@@ -96,6 +98,8 @@ var mover := PackedInt32Array()     # ArmyDefs.Mover: 0 foot, 1 wheeled, 2 track
 var crew := PackedInt32Array()      # soldiers inside (F_CREW); they bail out when it dies (vehicles.gd bail-out records)
 var qual := PackedInt32Array()      # arms grade 0..2 (army-modern 3.4; set by barracks at enlist, read by combat)
 var vwp := PackedInt32Array()       # vehicle path follow: 1 + waypoint index into its owner's path, 0 = none
+                                    # (navy-n3: a plane's mission, air.gd: op | phase << 4; 0 = parked / none)
+var base := PackedInt32Array()      # navy-n3: a plane's home airport (transport port id), set at recruit; 0 = none
 ## Swimming (v0.2.0). Outside FIELDS so a save / hash with nobody swimming is unchanged: `air` is saved and hashed
 ## only when some row's is non-zero (Army.to_dict / canonical); `swm` and `wet` are derived.
 var swm := PackedInt32Array()       # 1 = this kind swims (AD.can_swim: foot, riders, bandits; never beasts or wheels)
@@ -146,7 +150,7 @@ func alloc(k: int, fac: int, px: int, py: int) -> int:
 	slot[u] = -1; mmask[u] = 0; stuck[u] = 0; los_ok[u] = 0; los_a[u] = -1; los_b[u] = -1; run[u] = 0
 	lod[u] = AD.Lod.HOT; stand[u] = 0; closing[u] = 0; wait_t[u] = 0; elev[u] = 0; conc[u] = 0; tk[u] = -1; brk[u] = -1
 	fuelmax[u] = int(row.fuelmax) if (int(row.flags) & AD.F_VEHICLE) != 0 else 0
-	fuel[u] = fuelmax[u]; mover[u] = int(row.mover); crew[u] = int(row.crew); qual[u] = 0; vwp[u] = 0
+	fuel[u] = fuelmax[u]; mover[u] = int(row.mover); crew[u] = int(row.crew); qual[u] = 0; vwp[u] = 0; base[u] = 0
 	swm[u] = 1 if AD.can_swim(cls[u], fac, flags[u]) else 0; wet[u] = 0; air[u] = 0
 	live += 1
 	return u
@@ -270,6 +274,20 @@ func rows_canonical() -> PackedInt32Array:
 		k += 1
 		out.append(u)
 		out.append(fuel[u]); out.append(fuelmax[u]); out.append(mover[u]); out.append(crew[u]); out.append(qual[u]); out.append(vwp[u])
+	if k > 0:
+		out[at + 1] = k
+	# navy-n3: planes' home airports, only rows with one (a world without planes hashes as before)
+	k = 0
+	at = out.size()
+	for u in n:
+		if state[u] == AD.St.FREE or base[u] == 0:
+			continue
+		if k == 0:
+			out.append(-4010)
+			out.append(0)
+		k += 1
+		out.append(u)
+		out.append(base[u])
 	if k > 0:
 		out[at + 1] = k
 	return out

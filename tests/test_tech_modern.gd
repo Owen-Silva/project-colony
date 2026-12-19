@@ -121,7 +121,9 @@ func test_tech_modern_v020_state(t) -> void:
 	var mod = Tech.new()
 	mod.unlock_all(true)
 	var d: Dictionary = mod.to_dict()
-	t.check(d.done.size() == Tech.NODES.size() and d.done.slice(0, OLD.size()) == want, "modern ids appended in the save")
+	# navy-n14: unlock_all(true) also opens TRANSPORT_NODES and NAVY_NODES (the sandbox reaches docks, harbours, airports).
+	t.check(d.done.size() == Tech.NODES.size() + Tech.TRANSPORT_NODES.size() + Tech.NAVY_NODES.size()
+		and d.done.slice(0, OLD.size()) == want, "modern ids appended in the save: %d" % d.done.size())
 	var mb = Tech.new()
 	mb.from_dict(JSON.parse_string(JSON.stringify(d)))
 	t.check(mb.to_dict() == d, "modern round trip")

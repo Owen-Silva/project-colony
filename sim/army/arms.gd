@@ -48,9 +48,15 @@ enum Arms {
 	ASSAULT_RIFLE, MACHINE_GUN, SNIPER_RIFLE, ROCKET_LAUNCHER, ARTILLERY_GUN, LANDMINE,  # 12-17 era 2
 	ARROWS, SHOT, SHELLS, CARTRIDGES, ROCKETS,                                      # 18-22 ammo (grade 0 only)
 	ARMORED_CAR, APC, LIGHT_TANK, HEAVY_TANK, SP_ARTILLERY,                         # 23-27 vehicles
+	HULL_LIGHT, HULL_HEAVY, NAVAL_GUN, ENGINE_MARINE,                               # 28-31 navy parts (N1)
+	AIRFRAME, AERO_ENGINE, BOMB_RACK,                                               # 32-34 air parts (N1)
 }
 
-const ARMS_COUNT := 28            # ids are save-stable: append only once shipped
+## Navy/air N1 appends 28-34: ship and plane parts. They grade like weapons (not ammo) and are not is_vehicle():
+## a ship or plane is built from parts, so VEHICLE_FIRST..LAST stays the five land vehicles. navy-n14: the vehicle
+## factory makes the hulls, marine engines, airframes and aero engines, the arms factory the naval gun and bomb rack
+## (defs.gd crafts, tech-gated); the save and canonical forms are sparse, so old stocks read the same.
+const ARMS_COUNT := 35            # ids are save-stable: append only once shipped
 const GRADES := 3                 # 0 Standard, 1 Fine, 2 Superior
 const CELLS := ARMS_COUNT * GRADES
 const AMMO_FIRST := Arms.ARROWS

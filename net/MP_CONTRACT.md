@@ -102,15 +102,15 @@ A test fails when any type `Sim._apply` handles has no scope.
 
 | Scope | Types |
 |---|---|
-| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal, letter, letter_read, sleep_ready` (v0.2.1: `sleep_ready` = the night-skip vote, section "Sleep vote"; v0.2.0: `letter` / `letter_read` = courier letters, section "Letters and couriers"; `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
+| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal, letter, letter_read, sleep_ready, ship_order, unload_at, return_to_base, air_order` (PROTO 7: the navy commands, section "Navy commands"; `air_order` is reserved and always refused; v0.2.1: `sleep_ready` = the night-skip vote, section "Sleep vote"; v0.2.0: `letter` / `letter_read` = courier letters, section "Letters and couriers"; `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
 | world | `pause, speed, difficulty, cheat, army_spawn, pvp` (v0.2.0: `pvp` = the host's lobby setting, section 11) |
 | sys | `player_join, player_online, player_offline, player_names` |
 
 **Ownership is structural.** A PLAYER command resolves every id inside the sender's own things: buildings and
 colonists in `players[by].colony`, waypoints in its Explore, areas in its Orders, firms and contracts in its econ.
 Another player's id is "not found". Army: for `by >= 0`, `Sim._apply` drops every squad in `army_order.squads` /
-`squad_set.sq` whose `army.squads.faction[sq] != Player.faction_of(by)` before `army.apply_command` (no squads
-left = no-op).
+`squad_set.sq` (and the navy commands' `sq`) whose `army.squads.faction[sq] != Player.faction_of(by)` before
+`army.apply_command` (no squads left = no-op).
 
 **`cheat`** is WORLD (host only in multiplayer; the console stays as it is in single player). It acts on player
 `int(cmd.get("pid", 0))` (`give`, `tp`, `spawn`, `unlockall`, `charter`, `sandbox`, `instant`).
@@ -761,3 +761,48 @@ the host's sim decides; views only draw what the sim holds.
   failed ends with the same line (whichever of the refuse and its own sim comes first); every other client takes
   `my_pid` from the roster (also right after `start_client`, since a welcome's pid can move before the world arrives).
 - **Proof:** `tests/test_join_fail_fix13.gd` (fails on fc91c099).
+
+### Navy commands (lane navy-n5, 2026-12-16, PROTO 7)
+
+- **`PROTO` 6 -> 7.** Four PLAYER command types are appended (`Commands.SCOPE`, `CommandsArmy.TYPES` /
+  `NAVY_TYPES`; nothing reordered). A PROTO 6 peer is refused at `hello` with the usual version message, so no
+  machine that cannot run them ever joins a world that may send them. Unknown types from any peer stay as before:
+  `Lockstep` drops a player's unknown or SYS type before the bundle (never relayed), and `Sim._apply` ignores an
+  unknown type on every machine (`scope_of` = "", a warning), so a stray type can never desync.
+- **Rows** (tiles; ints may arrive as JSON floats, every field goes through `int()`; `pts` = `[[x, y], ...]`, 2..1024
+  points, x wraps round the world, y on the map). All four carry one squad `sq`; for `by >= 0`, `Sim._apply` keeps
+  the command only when `sq` is the sender's own (as `squad_set`). `Army.apply_command` runs them; a refusal is the
+  usual "Can't order that: <reason>." event to the sender.
+
+| type | fields | effect |
+|---|---|---|
+| `ship_order` | `sq, pts` | the squad's ships sail the waypoints (`Army.sail`: `WaterRoute.validate`, ship rule, `SHIP_RANGE` 3000). A leg over land or a bridge deck is refused ("a leg crosses land or a bridge deck"). |
+| `unload_at` | `sq, x, y, pts?` | the squad's landing craft run onto dry beach tile (x, y) at the route's end and their troops step ashore (N2's unload); other ships stop at the last waypoint. `pts` empty = one straight leg from the first landing craft to the beach's open-water side nearest it. No landing craft = "only a landing craft unloads". |
+| `return_to_base` | `sq, pts?` | the squad's ships sail to the nearest own finished dock or harbour (`Army.navy_base`: berth nearest the first ship, ties the lower port id; home or outpost claim) and end on its launch water; `pts`, when given, must end there. In port (leader within 10 tiles of an own dock / harbour berth) the squad counts as home for supply, so `Supply.top_up_units` refuels it. |
+| `air_order` | `sq, op, x, y` | **reserved** for planes (lane N3). Every machine refuses it ("air orders come later") until N3 gives it a body; the id is fixed now so N3 needs no further PROTO bump for the type itself. |
+
+- **Recruiting ships** uses the existing `recruit` command (no new type): `barracks` = a finished own dock or harbour
+  (home or outpost claim), class `patrol_boat` / `landing_craft` (dock or harbour) or `destroyer` (harbour). Plane
+  classes are refused ("Air force comes later") behind `Barracks.AIR_RECRUIT`.
+- **Save / hash:** no new saved state (routes are N2's `army.ships`, already saved when non-empty); `SAVE_VERSION`
+  stays 7. A world with no ships hashes and saves exactly as before.
+- **Proof:** `tests/test_navy_cmds.gd`; the two-peer net-path check `tools/cloud_navy_cmd_xplat.sh` (Linux and Windows).
+
+#### navy-n14 additions (2026-12-17, still PROTO 7: the navy set is unreleased, main is on 6)
+
+- **`ship_board`** (`sq`; PLAYER; appended last to `CommandsArmy.TYPES` / `NAVY_TYPES`; in `Sim.NAVY_SQ`, so for
+  `by >= 0` only the sender's own squad is kept). The squad's landing craft (ascending id) take aboard the sender's
+  own squads standing within `Ships.BOARD_R` (2) tiles of one of them: whole squads only (every live member idle or
+  moving), ascending squad id, while each fits the craft's free places (`carry` 12 minus `Army.held_places`). Places
+  (`Army.places`): foot soldier 1, armored car / APC 4, light tank 6 (army_defs `"board"`); heavy tank, SP gun,
+  ships and planes never board. Refusals: "no such squad", "only a landing craft takes troops aboard", "no idle
+  troops of yours within 2 tiles of the landing craft (...)", "the landing craft is full (H of C places taken)".
+  `unload_at` lands vehicle riders as it lands foot ones. The name `board` was taken by the v0.2.3 transport
+  command. The map's Load troops button sends it and shows "Aboard: N of M" (places).
+- **`army_spawn` of a plane kind** (dev/test, WORLD): the planes park on the berth of the nearest own finished
+  airport (Manhattan distance from (x, y), x wraps; ties the lower port id) with `n` free berths, based there as a
+  recruit (`Air.park`: `base`, not airborne). Refused, nothing spawned, when the faction is not a player's ("planes
+  spawn only for a player's faction") or no own airport has `n` free berths ("no own airport with n free berths
+  (...)"). Land kinds spawn as before.
+- **Save / hash:** no new saved state; a world that never sends these hashes as before.
+- **Proof:** `tests/test_navy_n14.gd`.

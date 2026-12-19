@@ -197,6 +197,8 @@ const SCOPE := {
 	"sleep_ready": PLAYER,   # lane v021-sleepvote (sim/sleep_vote.gd): multiplayer night skip
 	"bridge": PLAYER, "bridge_upgrade": PLAYER,   # v0.2.2 bridges (sim/bridges.gd)
 	"line": PLAYER, "line_del": PLAYER, "vessel": PLAYER, "board": PLAYER,   # v0.2.3 transport (sim/transport/API.md 3)
+	"ship_order": PLAYER, "unload_at": PLAYER, "return_to_base": PLAYER, "air_order": PLAYER,   # navy-n5 (PROTO 7)
+	"ship_board": PLAYER,   # navy-n14 (PROTO 7: unreleased, joins the navy set)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
@@ -340,6 +342,23 @@ static func wall_upgrade_cancel(tick: int, x: int, y: int) -> Dictionary:
 ## PLAYER: lay one landmine at (x, y) (tech explosives; 1 LANDMINE from the armoury; open ground in the colony radius).
 static func mine(tick: int, x: int, y: int) -> Dictionary:
 	return {"type": "mine", "tick": tick, "x": x, "y": y}
+
+## navy-n5 (PROTO 7; sim/army/commands_army.gd NAVY_TYPES, Army.apply_command). PLAYER: squad `sq` (the sender's own)
+## ships sail waypoints `pts` ([x, y] or Vector2i tiles); a leg over land or a bridge deck is refused (WaterRoute).
+static func ship_order(tick: int, sq: int, pts: Array) -> Dictionary:
+	return load("res://sim/army/commands_army.gd").ship_order(tick, sq, pts)
+
+## PLAYER: squad `sq`'s landing craft beach on dry tile (x, y) and unload; pts [] = straight in (Army.unload_at).
+static func unload_at(tick: int, sq: int, x: int, y: int, pts: Array = []) -> Dictionary:
+	return load("res://sim/army/commands_army.gd").unload_at(tick, sq, x, y, pts)
+
+## navy-n14 PLAYER: squad `sq`'s landing craft take aboard own troops within Ships.BOARD_R (Army.board_squads).
+static func ship_board(tick: int, sq: int) -> Dictionary:
+	return load("res://sim/army/commands_army.gd").ship_board(tick, sq)
+
+## PLAYER: squad `sq`'s ships sail back to the nearest own finished dock / harbour and refuel there.
+static func return_to_base(tick: int, sq: int, pts: Array = []) -> Dictionary:
+	return load("res://sim/army/commands_army.gd").return_to_base(tick, sq, pts)
 
 ## PLAYER: draft n colonists at barracks building id `barracks` as class `cls` (barracks.gd B1; colony_army.gd recruit:
 ## all or nothing; Barracks.validate checks the fields, n = 1..RECRUIT_MAX_PER_CMD).

@@ -20,6 +20,7 @@ const TOWER_SIZE := Vector2i(32, 80)
 const TOWER_ORIGIN := Vector2i(16, 64)
 const KINDS := ["stone_wall", "palisade", "concrete_wall"]   # army_art.gd bakes its own WALL_KINDS list, not this
 const DEFENCE_KINDS := ["bunker", "mg_nest", "at_gun", "landmine"]
+const NAVY_DEFENCE_KINDS := ["aa_gun", "coastal_gun", "radar_post"]   # navy-n4: Walls ids 10-12, through defence()
 const KEY := [Color(1, 0, 200.25 / 255.0), Color(1, 0, 210.25 / 255.0), Color(1, 0, 220.25 / 255.0), Color(1, 0, 230.25 / 255.0)]  # team-colour key ramp, dark to light
 
 ## mask bits N=1 E=2 S=4 W=8 = connected neighbour; stage 0 intact, 1 damaged.
@@ -40,6 +41,9 @@ static func defence(kind: String, stage: int) -> Image:
 		"bunker": b.bunker(stage)
 		"mg_nest": b.mg_nest(stage)
 		"at_gun": b.at_gun(stage)
+		"aa_gun": b.aa_gun(stage)
+		"coastal_gun": b.coastal_gun(stage)
+		"radar_post": b.radar_post(stage)
 		"spike_trap": b.spike_trap(stage)   # v023-outart: not in DEFENCE_KINDS (pinned); army_view's mod atlas cells 40/41
 		_: b.landmine(stage)
 	return b.finish()
@@ -424,7 +428,7 @@ class _B extends RefCounted:
 			_banner(-9, 10, 38, 12)
 			_banner(5, 10, 38, 12)
 			_pennant()
-		elif _kind in ["concrete", "bunker", "mg_nest", "at_gun", "landmine"]:
+		elif _kind in ["concrete", "bunker", "mg_nest", "at_gun", "landmine", "aa_gun", "coastal_gun", "radar_post"]:
 			_decals_modern()
 		elif _kind == "spike_trap":
 			_decals_spike()
@@ -750,6 +754,88 @@ class _B extends RefCounted:
 	func _bag_seg(u: int, v: int) -> int:
 		return int(floor((atan2((v + 0.5) / 0.85, u + 0.5) + PI) / TAU * 20.0))
 
+	## AA gun (navy-n4): an octagonal concrete pit (ring 6 high, KEY band on the front arc, open at the back) on a
+	## pale paved floor with two ready-ammo lockers, a twin-barrel AA gun on a pedestal aiming steeply up to the
+	## north-east behind a small pale-steel shield with a KEY stripe. Stage 1: barrels snapped off and lying on the
+	## floor, the front-right of the ring blown down to rubble.
+	func aa_gun(st: int) -> void:
+		stage = st; _kind = "aa_gun"
+		for v in range(-13, 13):
+			for u in range(-14, 14):
+				var fu := absf(u + 0.5)
+				var fv := absf(v + 0.5)
+				if fu > 13.5 or fv > 12.5 or fu + fv > 19.0:
+					continue
+				if (fu <= 10.5 and fv <= 9.5 and fu + fv <= 15.0) or (v < -9 and absi(u * 2 + 1) <= 5):
+					setp(u, v, 0, SLAB)
+				elif st == 1 and v > 1 and u > -2 and u < 10:
+					setp(u, v, 2 + Px.hash3(u, v, 31) % 2, CRUB)
+				else:
+					setp(u, v, 6, RING)
+		box(-10, -8, -8, -6, 3, STEEL)
+		box(7, -8, 9, -6, 3, STEEL)
+
+	## Coastal gun (navy-n4): a broad round casemate (11 high, raised rim, KEY band on the face) carrying a big
+	## flat-topped steel turret (with a cupola) with a long thick barrel aiming out to sea (south-west) and a KEY pennant on a mast at the
+	## back right. Stage 1: a shell crater through the right of the turret and casemate, rubble spilling out in
+	## front, the barrel snapped off and lying across the front.
+	func coastal_gun(st: int) -> void:
+		stage = st; _kind = "coastal_gun"
+		for v in range(-13, 13):
+			for u in range(-15, 15):
+				var fu := u + 0.5
+				var fv := (v + 0.5) / 0.85
+				var rr := sqrt(fu * fu + fv * fv)
+				if rr > 14.5:
+					continue
+				setp(u, v, 12 if rr > 12.5 else 11, PILL)
+		for v in range(-11, 5):
+			for u in range(-9, 9):
+				var fu := u + 0.5
+				var fv := (v + 3.5) / 0.85
+				var d := sqrt(fu * fu + fv * fv)
+				if d <= 7.5:
+					setp(u, v, 15 if d <= 6.3 else 14, STEEL)
+		box(2, -8, 4, -6, 17 if st == 0 else 15, STEEL)   # commander's cupola
+		setp(11, -8, 22 if st == 0 else 14, STEEL)
+		if st == 1:
+			for v in range(-7, 13):
+				for u in range(1, 15):
+					var hh := hat(u, v)
+					var d := Vector2(u - 7, v - 3).length()
+					if hh >= 0 and d < 6.5 + float(Px.hash3(u, v, 37) % 2):
+						setp(u, v, maxi(3, hh - 9 + int(d * 0.8)), CRUB)
+			setp(5, 4, hat(5, 4) + 4, REBAR)
+			setp(9, 6, hat(9, 6) + 3, REBAR)
+			for v in range(12, 15):
+				for u in range(2, 12):
+					if hat(u, v) < 0 and Px.hash3(u, v, 41) % 4 != 0:
+						setp(u, v, 1 + Px.hash3(u, v, 43) % 3, CRUB)
+
+	## Radar post (navy-n4): a pale paved pad, a small concrete equipment hut (11 high, KEY band) with a KEY pennant
+	## on its roof, and a steel lattice mast carrying a wide mesh antenna. Stage 1: the mast buckled halfway, the
+	## antenna down on the pad, the hut's front corner blown in.
+	func radar_post(st: int) -> void:
+		stage = st; _kind = "radar_post"
+		for v in range(-11, 11):
+			for u in range(-13, 13):
+				var fu := absf(u + 0.5)
+				var fv := absf(v + 0.5)
+				if fu > 12.5 or fv > 10.5 or fu + fv > 19.0:
+					continue
+				setp(u, v, 0, SLAB)
+		box(-12, -2, -3, 7, 11, PILL)
+		setp(-11, -1, 18 if st == 0 else 13, STEEL)
+		for p: Vector2i in [Vector2i(3, -5), Vector2i(9, -5), Vector2i(3, -1), Vector2i(9, -1)]:
+			setp(p.x, p.y, 2, STEEL)
+		if st == 1:
+			for v in range(2, 9):
+				for u in range(-9, -2):
+					var d := Vector2(u + 4, v - 7).length()
+					if hat(u, v) >= 0 and d < 4.5 + float(Px.hash3(u, v, 47) % 2):
+						setp(u, v, maxi(2, hat(u, v) - 9 + int(d * 1.2)), CRUB)
+			setp(-5, 6, 6, REBAR)
+
 	## Southmost column of u that is not rubble (the face the viewer sees), or NONE.
 	func _front(u: int) -> int:
 		for v in range(15, -17, -1):
@@ -802,6 +888,12 @@ class _B extends RefCounted:
 			_flag(9, -8, 15, 6 if stage == 0 else 4)
 		elif _kind == "at_gun":
 			_atg(x, y)
+		elif _kind == "aa_gun":
+			_aa(x, y)
+		elif _kind == "coastal_gun":
+			_cg(x, y)
+		elif _kind == "radar_post":
+			_radar(x, y)
 		elif _kind == "landmine" and stage == 0:
 			dec(-1, 0, 2, TK[2])
 			dec(0, 0, 2, TK[3])
@@ -884,6 +976,115 @@ class _B extends RefCounted:
 			_sline(x - 5, y - 8, x - 11, y - 2, 2, P.METAL[2])
 			_sp(x - 12, y - 2, 2, P.METAL[3])
 		_disc(x + 5, y - 4, 3, 4)
+
+	## Twin AA gun at the pit centre (ground point x, y), owner row 3 so the front ring hides the pedestal foot.
+	func _aa(x: int, y: int) -> void:
+		var vo := 3
+		for j in range(1, 6):
+			_sp(x - 1, y - j, vo, P.METAL[3]); _sp(x, y - j, vo, P.METAL[2]); _sp(x + 1, y - j, vo, P.METAL[1])
+		for i in range(-4, 5):
+			_sp(x + i, y - 6, vo, P.METAL[4] if i < 1 else P.METAL[3])
+			_sp(x + i, y - 5, vo, P.METAL[1])
+		if stage == 0:
+			_sline(x - 1, y - 11, x + 5, y - 27, vo, P.METAL[4])
+			_sline(x, y - 11, x + 6, y - 27, vo, P.METAL[2])
+			_sline(x + 2, y - 10, x + 8, y - 26, vo, P.METAL[3])
+			_sline(x + 3, y - 10, x + 9, y - 26, vo, P.METAL[1])
+			for t: Vector2i in [Vector2i(5, -28), Vector2i(6, -28), Vector2i(8, -27), Vector2i(9, -27)]:
+				_sp(x + t.x, y + t.y, vo, P.INK_SOFT)
+			_sp(x + 3, y - 19, vo, P.METAL[4]); _sp(x + 4, y - 19, vo, P.METAL[4])   # sight bar
+			_sp(x + 1, y - 15, vo, P.BRASS[3]); _sp(x + 2, y - 15, vo, P.BRASS[2]); _sp(x + 1, y - 14, vo, P.BRASS[2])
+		else:
+			_sline(x - 1, y - 11, x + 1, y - 16, vo, P.METAL[3])
+			_sline(x + 2, y - 10, x + 4, y - 15, vo, P.METAL[2])
+			_sp(x + 1, y - 17, vo, P.INK_SOFT); _sp(x + 4, y - 16, vo, P.INK_SOFT)
+			_sline(x + 4, y - 3, x + 11, y - 6, vo, P.METAL[3])
+			_sline(x + 4, y - 2, x + 11, y - 5, vo, P.METAL[1])
+			_sline(x - 9, y - 4, x - 4, y - 1, vo, P.METAL[2])
+		for i in range(-2, 4):   # breech cradle
+			for j in range(7, 12):
+				var c: Color = P.METAL[3]
+				if i == -2: c = P.METAL[4]
+				elif i == 3: c = P.METAL[1]
+				elif j == 7: c = P.METAL[1]
+				_sp(x + i, y - j, vo, c)
+		for i in 11:   # shield plate, slanted, KEY stripe
+			var top := y - 13 + i / 4
+			for j in 6:
+				var c: Color = P.METAL[3]
+				if j == 0: c = P.METAL[4]
+				elif j == 2: c = TK[2]
+				elif j == 3: c = TK[1]
+				elif j == 5: c = P.METAL[1]
+				elif i == 0: c = P.METAL[4]
+				if stage == 1 and (i == 3 and j == 1 or i == 7 and j == 4 or i == 8 and j == 4): c = P.INK
+				if stage == 1 and i >= 9 and j < 3: continue
+				_sp(x - 7 + i, top + j, vo + 1, c)
+
+	## Coastal gun barrel and mantlet (screen space, ground point x, y); owner row 13 so it lies over the casemate face.
+	func _cg(x: int, y: int) -> void:
+		var vo := 13
+		for i in range(-7, -2):
+			for j in range(11, 16):
+				var c: Color = P.METAL[2]
+				if j == 15: c = P.METAL[4]
+				elif i == -7: c = P.METAL[3]
+				elif j == 11: c = P.METAL[1]
+				_sp(x + i, y - j, vo, c)
+		if stage == 0:
+			_sline(x - 7, y - 15, x - 15, y - 11, vo, P.METAL[4])
+			_sline(x - 7, y - 14, x - 15, y - 10, vo, P.METAL[3])
+			_sline(x - 7, y - 13, x - 15, y - 9, vo, P.METAL[2])
+			_sline(x - 7, y - 12, x - 15, y - 8, vo, P.METAL[1])
+			for j in range(-13, -6):
+				_sp(x - 16, y + j, vo, P.METAL[4] if j == -13 else (P.METAL[1] if j == -7 else P.METAL[3]))
+			_sp(x - 17, y - 10, vo, P.INK_SOFT); _sp(x - 17, y - 9, vo, P.INK_SOFT)
+			_flag(11, -8, 22, 6)
+		else:
+			_sline(x - 7, y - 14, x - 10, y - 12, vo, P.METAL[3])
+			_sline(x - 7, y - 12, x - 10, y - 11, vo, P.METAL[1])
+			_sp(x - 11, y - 12, vo, P.INK_SOFT)
+			_sline(x - 14, y - 2, x - 4, y + 1, vo, P.METAL[4])
+			_sline(x - 14, y - 1, x - 4, y + 2, vo, P.METAL[2])
+			_sline(x - 14, y, x - 4, y + 3, vo, P.METAL[1])
+
+	## Radar lattice mast (feet at u 3..9, v -5..-1) with a wide mesh antenna on top; stage 1 buckled, antenna down.
+	func _radar(x: int, y: int) -> void:
+		var vo := -1
+		var top := 29 if stage == 0 else 15
+		for k in range(0, top, 1):
+			var lx := x + 3 + (k * 3) / 29
+			var rx := x + 9 - (k * 3) / 29
+			_sp(lx, y - 3 - k, vo, P.METAL[3])
+			_sp(rx, y - 3 - k, vo, P.METAL[1])
+		for k in range(0, top - 4, 5):
+			var lx0 := x + 3 + (k * 3) / 29
+			var rx1 := x + 9 - ((k + 5) * 3) / 29
+			var lx1 := x + 3 + ((k + 5) * 3) / 29
+			_sline(lx0, y - 3 - k, rx1, y - 8 - k, vo, P.METAL[2])
+			_sline(x + 9 - (k * 3) / 29, y - 3 - k, lx1, y - 8 - k, vo, P.METAL[1])
+		if stage == 0:
+			for i in range(5, 8):
+				_sp(x + i, y - 32, vo, P.METAL[3])
+			for i in 19:
+				var bow := ((i - 9) * (i - 9)) / 27
+				for j in 5:
+					var c: Color = P.METAL[3] if (i + j) % 2 == 0 else P.METAL[1]
+					if j == 0: c = P.METAL[4]
+					elif j == 4: c = P.METAL[1]
+					elif i == 0 or i == 18: c = P.METAL[2]
+					_sp(x - 3 + i, y - 37 + j - bow, vo, c)
+			_sp(x + 6, y - 38, vo, TK[3]); _sp(x + 6, y - 39, vo, TK[2])
+		else:
+			_sline(x + 4, y - 18, x + 13, y - 13, vo, P.METAL[3])
+			_sline(x + 8, y - 18, x + 14, y - 15, vo, P.METAL[1])
+			for i in 15:
+				for j in 3:
+					var c: Color = P.METAL[3] if (i + j) % 2 == 0 else P.METAL[1]
+					if j == 0: c = P.METAL[4]
+					if i == 4 and j == 1: c = P.INK
+					_sp(x + 1 + i, y + 3 + j + i / 6, 9, c)
+		_flag(-11, -1, 18 if stage == 0 else 13, 6)
 
 	## Rubber-tyred wheel: dark tyre ring round a pale steel hub.
 	func _disc(cx: int, cy: int, r: int, vo: int) -> void:

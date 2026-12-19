@@ -31,6 +31,9 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
 const Formations = preload("res://sim/army/formations.gd")
 const CA = preload("res://sim/army/commands_army.gd")
+const Air = preload("res://sim/army/air.gd")
+
+const E_PLANES := "those are planes: give them an air order (go, strike, scout, patrol, home or base)"   # navy-n10 (navy-n11: patrol)
 
 const SUB := AD.SUB
 const TPS := AD.TPS
@@ -187,6 +190,10 @@ func apply_order(army, cmd: Dictionary, by: int) -> String:
 		_ids = keep
 		if _ids.is_empty():
 			return e
+	for sq in _ids:     # navy-n10: based planes fly air orders (air.gd), never think / act: refused, not ignored
+		for u in S.members[sq]:
+			if army.is_live(u) and Air.based(army, u):
+				return E_PLANES
 	var op := String(cmd.op)
 	if op == "stop" or op == "idle":
 		for sq in _ids:

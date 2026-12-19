@@ -100,9 +100,24 @@ const CLASSES := [
 	{"id": "light_tank", "unit": "light_tank", "group": 3, "tech": "", "crew": true, "depot": true},
 	{"id": "heavy_tank", "unit": "heavy_tank", "group": 3, "tech": "", "crew": true, "depot": true},
 	{"id": "sp_artillery", "unit": "sp_artillery", "group": 3, "tech": "", "crew": true, "depot": true},
+	# navy-n5 (navy-air-plan 2.3): append only. "port" rows train at a finished transport port of the colony or of one
+	# of its outposts instead of the vehicle depot (no naval base building): warships at a dock or harbour (a destroyer
+	# only at a harbour, as Heavy shipbuilding says), planes at an airport. Tech gates = N1's NAVY_NODES rules.
+	{"id": "patrol_boat", "unit": "patrol_boat", "group": 4, "tech": "naval_yards", "crew": true, "depot": true, "port": ["dock", "harbour"]},
+	{"id": "landing_craft", "unit": "landing_craft", "group": 4, "tech": "naval_yards", "crew": true, "depot": true, "port": ["dock", "harbour"]},
+	{"id": "destroyer", "unit": "destroyer", "group": 4, "tech": "shipbuilding_heavy", "crew": true, "depot": true, "port": ["harbour"]},
+	{"id": "scout_plane", "unit": "scout_plane", "group": 5, "tech": "radar_aa", "crew": true, "depot": true, "port": ["airport"]},
+	{"id": "fighter", "unit": "fighter", "group": 5, "tech": "radar_aa", "crew": true, "depot": true, "port": ["airport"]},
+	{"id": "bomber", "unit": "bomber", "group": 5, "tech": "radar_aa", "crew": true, "depot": true, "port": ["airport"]},
+	{"id": "air_transport", "unit": "air_transport", "group": 5, "tech": "radar_aa", "crew": true, "depot": true, "port": ["airport"]},
 ]
 const GROUPS := 3                          # foot auto squads (melee, ranged, medic); saved "sq" always has these 3
 const G_VEH := 3                           # L5: the vehicle auto squad (saved as a 4th "sq" entry only once used)
+const G_SHIP := 4                          # navy-n5: the warship auto squad (saved as a 5th "sq" entry once used)
+const G_AIR := 5                           # navy-n5: the plane auto squad (N3; planes do not recruit yet)
+const G_COUNT := 6                         # auto squad slots a saved "sq" may hold
+## navy-n5: THE air switch. false = every plane class is refused with E_AIR; navy-n3 flipped it (planes recruit at airports).
+const AIR_RECRUIT := true
 const SQUAD_SIZE := 12                     # an auto squad per 12 recruits of a group (army-model 3.4)
 
 const TRAIN_DAYS := 3
@@ -133,6 +148,13 @@ const E_NOT_SOLDIER := "that is not one of your soldiers"
 const E_NONE := "nobody to discharge"
 const E_ARMS := "needs %d %s (%d in the armoury)"     # L5 (army-modern 3.5): no kit in the armoury
 const E_DEPOT := "that is not a finished vehicle depot of yours"
+const E_AIR := "Air force comes later"                       # navy-n5: planes while AIR_RECRUIT is false
+const E_PORT := "that is not a %s of yours"                  # navy-n5: "dock or harbour" / "harbour" / "airport"
+const E_PORT_BUILD := "that %s is not finished yet"          # navy-n5: the port still a building site
+const E_PORT_WATER := "that port has no open water to launch from"
+const E_PORT_OPEN := "that %s is not open for planes yet"          # navy-n10: no port id (unregistered / unbound)
+const E_PORT_FULL := "that %s has no free berth (%d of %d taken)"   # navy-n10: its berths (DT.PORT_BERTHS) all hold planes
+const E_FUEL := "needs %d fuel at that port (%d there)"      # navy-n5: the first tanks, from the port's store
 const E_RETRAIN := "can only retrain within the same arm or to a later era"
 const E_LOADOUT := "a loadout holds up to 12 known foot classes"
 
@@ -179,6 +201,43 @@ static func is_depot_cls(ci: int) -> bool:
 
 static func is_depot(b) -> bool:
 	return b != null and b is Dictionary and String(b.get("kind", "")) == DEPOT_KIND and bool(b.get("done", false))
+
+## navy-n5: the building kinds class ci trains at: [] = a barracks, ["vehicle_depot"], ["dock", "harbour"],
+## ["harbour"] or ["airport"].
+static func depot_kinds(ci: int) -> Array:
+	if not is_depot_cls(ci):
+		return []
+	return CLASSES[ci].get("port", [DEPOT_KIND])
+
+## navy-n5: a class trained at a transport port (ships, planes); the UI's vehicle list wants is_depot_cls and not this.
+static func is_port_cls(ci: int) -> bool:
+	return CLASSES[ci].has("port")
+
+static func is_ship_cls(ci: int) -> bool:
+	var k := AD.kind_index(String(CLASSES[ci].unit))
+	return k >= 0 and int(AD.UNITS[k].get("mover", 0)) == AD.Mover.SHIP
+
+static func is_air_cls(ci: int) -> bool:
+	var k := AD.kind_index(String(CLASSES[ci].unit))
+	return k >= 0 and int(AD.UNITS[k].get("mover", 0)) == AD.Mover.FLY
+
+## navy-n5: "" when b is a finished building class ci trains at, else the refusal (wrong building, or not finished).
+static func depot_refusal(ci: int, b) -> String:
+	var ks := depot_kinds(ci)
+	if not is_port_cls(ci):
+		return "" if is_depot(b) else E_DEPOT
+	var kind := String(b.get("kind", "")) if b != null and b is Dictionary else ""
+	if not ks.has(kind):
+		return E_PORT % " or ".join(PackedStringArray(ks))
+	if not bool(b.get("done", false)):
+		return E_PORT_BUILD % kind
+	return ""
+
+## navy-n5: FUEL goods one ship / plane of class ci takes from its port's store (its first tank, rounded up; 0 = none).
+static func fuel_goods_of_cls(ci: int, per_good: int) -> int:
+	var k := AD.kind_index(String(CLASSES[ci].unit))
+	var f := 0 if k < 0 else int(AD.UNITS[k].get("fuelmax", 0))
+	return 0 if f <= 0 else (f + per_good - 1) / maxi(1, per_good)
 
 ## L5: the arms ids one soldier of class ci carries (AD "kit" column; [] for militia, medic, engineer).
 static func kit_of_cls(ci: int) -> Array:

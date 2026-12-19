@@ -98,8 +98,9 @@ const JOBS_NODES := [
 
 ## v0.2.3 transport (sim/transport/API.md 8, DT.TECH_TRANSPORT; tests/test_transport_hooks.gd checks they match): docks,
 ## harbours, airports. A SEPARATE appended block like JOBS_NODES: NODES stays exactly as it was, and these ids are saved
-## only once researched, so every older save and hash is unchanged. Always known (no switch). Not in unlock_all (the
-## sandbox and the xplat TOWN fixture keep their v0.2.2 tree); `unlock(id)` and research reach them. Grid: row 5.
+## only once researched, so every older (non-sandbox) save and hash is unchanged. Always known (no switch). In
+## unlock_all(true) since navy-n14 (the sandbox and /unlock_tech all open docks, harbours and airports; sandbox-town
+## fixtures moved then). Grid: row 5.
 const TRANSPORT_NODES := [
 	{"id": "boatbuilding", "name": "Boatbuilding", "cost": 60, "req": ["carts", "logistics"], "kinds": ["dock"], "rule": "", "effect": "",
 		"desc": "Docks on any shore and river barges: carry goods and people dock to dock, and use the far bank.", "col": 2, "row": 5},
@@ -109,13 +110,32 @@ const TRANSPORT_NODES := [
 		"desc": "Airports and cargo planes: light goods fly fast between your airports. Planes burn fuel.", "col": 9, "row": 5},
 ]
 
+## Navy/air N1 (navy-air-plan-1216 s3): warships and warplanes. Another SEPARATE appended block, like TRANSPORT_NODES:
+## NODES stays exactly as it was and these ids are saved only once researched; unlock_all(true) opens them too since
+## navy-n14 (the sandbox and /unlock_tech all reach warships and warplanes). Always known. `aviation` (TRANSPORT_NODES) is reused for planes, not
+## re-added. Gates follow the transport rows ships and planes are recruited at (N5): Naval yards needs Boatbuilding
+## (docks), Heavy shipbuilding needs Seafaring (harbours), Radar and AA needs Aviation (airports). Kinds (N4): the
+## coastal gun on Naval yards, the AA gun and radar post on Radar and AA (BUILDINGS_ARMY rows, Walls pieces 10-12). Rules read by N4/N5: "naval_yards" (patrol boat, landing craft), "destroyer",
+## "air_combat" (fighter, bomber, AA). Grid: row 5 after aviation, row 6 under it.
+const NAVY_NODES := [
+	{"id": "naval_yards", "name": "Naval yards", "cost": 240, "req": ["boatbuilding", "steelmaking", "combustion"], "kinds": ["coastal_gun"],
+		"rule": "naval_yards", "effect": "",
+		"desc": "Warships: patrol boats and landing craft, built and refuelled at your docks.", "col": 10, "row": 5},
+	{"id": "shipbuilding_heavy", "name": "Heavy shipbuilding", "cost": 300, "req": ["naval_yards", "seafaring", "explosives"], "kinds": [],
+		"rule": "destroyer", "effect": "",
+		"desc": "Destroyers: big guns that shell the shore and shoot down planes. Built at harbours.", "col": 11, "row": 5},
+	{"id": "radar_aa", "name": "Radar and AA", "cost": 280, "req": ["aviation", "power"], "kinds": ["aa_gun", "radar_post"],
+		"rule": "air_combat", "effect": "",
+		"desc": "Warplanes: scouts, fighters, bombers and air transports, flown from your airports.", "col": 10, "row": 6},
+]
+
 ## v0.2.1: the first BASE_NODE_COUNT rows are the v0.2.0 tree (ids, costs, reqs frozen). unlock_all() unlocks only
 ## these unless asked for the modern tree too (the sandbox, /unlock_tech all and bench ask: all 34).
 const BASE_NODE_COUNT := 18
 ## Era (army-modern plan 3.1): derived from researched nodes on every call, never saved or cached. Both lockstep
 ## peers read the same `done`, so they agree.
 const ERA_1_NODES := ["firearms"]
-const ERA_2_NODES := ["automatic_weapons", "motor_vehicles"]
+const ERA_2_NODES := ["automatic_weapons", "motor_vehicles", "naval_yards", "shipbuilding_heavy"]   # N1 appends the navy pair
 
 const EFFECT_PCT := {
 	"tools": Defs.TOOLS_PCT, "deep_mining": Defs.DEEP_MINING_PCT, "blast_furnace": Defs.BLAST_FURNACE_PCT,
@@ -129,7 +149,7 @@ var current: String = ""        # "" = no project
 var points: Dictionary = {}     # id -> int banked, kept when you switch away
 var queue: Array = []           # ids, researched in order once their prereqs are met
 
-var _idx: Dictionary = {}       # id -> index in NODES (not saved); JOBS_NODES follow at NODES.size() + j, then TRANSPORT_NODES
+var _idx: Dictionary = {}       # id -> index in NODES (not saved); JOBS_NODES follow at NODES.size() + j, then TRANSPORT_NODES, then NAVY_NODES
 var jobs_on := false            # v0.2.1 J3a: JOBS_NODES live (derived from citizens.jobs_on; never saved here)
 
 func _init() -> void:
@@ -139,6 +159,8 @@ func _init() -> void:
 		_idx[JOBS_NODES[j].id] = NODES.size() + j
 	for k in TRANSPORT_NODES.size():
 		_idx[TRANSPORT_NODES[k].id] = NODES.size() + JOBS_NODES.size() + k
+	for k in NAVY_NODES.size():
+		_idx[NAVY_NODES[k].id] = NODES.size() + JOBS_NODES.size() + TRANSPORT_NODES.size() + k
 
 func node(id: String) -> Dictionary:
 	if not _idx.has(id):
@@ -148,20 +170,22 @@ func node(id: String) -> Dictionary:
 		return NODES[i]
 	if i < NODES.size() + JOBS_NODES.size():
 		return JOBS_NODES[i - NODES.size()]
-	return TRANSPORT_NODES[i - NODES.size() - JOBS_NODES.size()]
+	if i < NODES.size() + JOBS_NODES.size() + TRANSPORT_NODES.size():
+		return TRANSPORT_NODES[i - NODES.size() - JOBS_NODES.size()]
+	return NAVY_NODES[i - NODES.size() - JOBS_NODES.size() - TRANSPORT_NODES.size()]
 
 ## v0.2.1 J3a: the jobs system is on for good (citizens.jobs_switch_on and its load call this). Idempotent.
 func jobs_switch_on() -> void:
 	jobs_on = true
 
 ## Every node the tree screen should list: NODES, plus JOBS_NODES while the jobs system is on, plus the v0.2.3
-## TRANSPORT_NODES. Allocates (UI only).
+## TRANSPORT_NODES, then the navy/air N1 NAVY_NODES. Allocates (UI only).
 func nodes() -> Array:
 	if not jobs_on:
-		return NODES + TRANSPORT_NODES
-	return NODES + JOBS_NODES + TRANSPORT_NODES
+		return NODES + TRANSPORT_NODES + NAVY_NODES
+	return NODES + JOBS_NODES + TRANSPORT_NODES + NAVY_NODES
 
-## Known to the rules: a NODES or TRANSPORT_NODES id, or a JOBS_NODES id while the jobs system is on.
+## Known to the rules: a NODES, TRANSPORT_NODES or NAVY_NODES id, or a JOBS_NODES id while the jobs system is on.
 func _known(id: String) -> bool:
 	if not _idx.has(id):
 		return false
@@ -244,6 +268,9 @@ func rule_unlocked(rule: String) -> bool:
 	for n in NODES:
 		if n.rule == rule:
 			return done.has(n.id)
+	for n in NAVY_NODES:   # N1: rules no NODES row uses ("naval_yards", "destroyer", "air_combat"), so NODES wins as before
+		if n.rule == rule:
+			return done.has(n.id)
 	return false
 
 func bonus_pct(effect: String) -> int:
@@ -313,12 +340,19 @@ func unlock(id: String) -> void:
 
 ## modern false (the default) = the v0.2.0 tree only. true = the modern nodes as well: the sandbox, /unlock_tech all
 ## and bench pass true since v0.2.1 (sandbox hashes changed then; the xplat TOWN fixture was re-recorded).
+## navy-n14: true also opens TRANSPORT_NODES (docks, harbours, airports) and NAVY_NODES (warships, warplanes); before,
+## "/sandbox on" and "/unlock_tech all" left the dock "locked: research Boatbuilding first".
 func unlock_all(modern: bool = false) -> void:
 	for i in (NODES.size() if modern else BASE_NODE_COUNT):
 		var n: Dictionary = NODES[i]
 		done[n.id] = true
 	if modern and jobs_on:   # J3a: the jobs nodes join "all" only while the jobs system is on
 		for n in JOBS_NODES:
+			done[n.id] = true
+	if modern:
+		for n in TRANSPORT_NODES:
+			done[n.id] = true
+		for n in NAVY_NODES:
 			done[n.id] = true
 	current = ""
 	points.clear()
@@ -345,6 +379,11 @@ func to_dict() -> Dictionary:
 		if progress(n.id) > 0:
 			d_points.append([n.id, progress(n.id)])
 	for n in TRANSPORT_NODES:   # v0.2.3: present only once researched / started, so older saves are unchanged
+		if done.has(n.id):
+			d_done.append(n.id)
+		if progress(n.id) > 0:
+			d_points.append([n.id, progress(n.id)])
+	for n in NAVY_NODES:   # N1: same rule, present only once researched / started
 		if done.has(n.id):
 			d_done.append(n.id)
 		if progress(n.id) > 0:

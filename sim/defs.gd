@@ -597,6 +597,14 @@ const BUILDINGS_ARMY := {
 		"build": 600, "tech": "fortification", "wood": false, "cat": "Defence", "desc": "A machine gun that sweeps infantry. Colonists bring cartridges."},
 	"at_gun":     {"name": "AT gun", "piece": "at_gun", "size": Vector2i(1, 1), "cost": [0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 10, 0, 0, 0, 0, 0],
 		"build": 600, "tech": "fortification", "wood": false, "cat": "Defence", "desc": "Slow, heavy shots that punch through armour. Colonists bring shells."},
+	# navy-n4 (navy-air plan): the coast and air defences. Era 2 (tech on the navy nodes; cost == Walls.cost, so
+	# they pay STEEL). The plan's radar "power" cost is PARTS (there is no power resource).
+	"aa_gun":     {"name": "AA gun", "piece": "aa_gun", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 15, 0, 0, 0, 0, 0],
+		"build": 600, "tech": "radar_aa", "wood": false, "cat": "Defence", "desc": "A quick-firing gun that shoots only at planes. Colonists bring cartridges."},
+	"coastal_gun": {"name": "Coastal gun", "piece": "coastal_gun", "size": Vector2i(1, 1), "cost": [0, 90, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 0, 0],
+		"build": 1200, "tech": "naval_yards", "wood": false, "cat": "Defence", "desc": "A heavy gun that shoots only at ships out on the water. Colonists bring shells."},
+	"radar_post": {"name": "Radar post", "piece": "radar_post", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 60, 10, 0, 25, 0, 0, 0, 0, 0],
+		"build": 600, "tech": "radar_aa", "wood": false, "cat": "Defence", "desc": "Spots ships and planes far off, so nearby AA and coastal guns shoot at full range."},
 	"landmine":   {"name": "Landmine", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 60, "tech": "explosives", "wood": false, "cat": "Defence", "desc": "Buried; blows up under the first enemy. Uses one landmine from the armoury."},
 	# Barracks (sim/army/barracks.gd B7): a colony building (no "piece"), recruits train here; its 12 beds count in
@@ -659,7 +667,9 @@ static func catalog_army() -> Array:
 ## Arms ids used below (sim/army/arms.gd Arms): SPEAR 0, SWORD 1, AXE 2, SHIELD 3, BOW 4, CROSSBOW 5, MUSKET 6,
 ## RIFLE 7, PISTOL 8, GRENADE 9, CANNON 10, MORTAR 11, ASSAULT_RIFLE 12, MACHINE_GUN 13, SNIPER_RIFLE 14,
 ## ROCKET_LAUNCHER 15, ARTILLERY_GUN 16, LANDMINE 17, ARROWS 18, SHOT 19, SHELLS 20, CARTRIDGES 21, ROCKETS 22,
-## ARMORED_CAR 23, APC 24, LIGHT_TANK 25, HEAVY_TANK 26, SP_ARTILLERY 27.
+## ARMORED_CAR 23, APC 24, LIGHT_TANK 25, HEAVY_TANK 26, SP_ARTILLERY 27, HULL_LIGHT 28, HULL_HEAVY 29, NAVAL_GUN 30,
+## ENGINE_MARINE 31, AIRFRAME 32, AERO_ENGINE 33, BOMB_RACK 34 (navy-n14: prefab ship/plane parts; the recruit at
+## the dock, harbour or airport assembles them, so ships and planes stay government-only).
 ## Cost order: [logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut_stone, coal, iron_ore, iron,
 ##  parts, saltpeter, steel, oil, fuel, gunpowder, explosive, engine]
 const BUILDINGS_MODERN := {
@@ -753,8 +763,11 @@ const BUILDINGS_MODERN := {
 			{"out": 21, "arms": true, "n": 40, "in": [[Res.STEEL, 1], [Res.GUNPOWDER, 1]], "ticks": 150, "tech": ""},
 			{"out": 22, "arms": true, "n": 2, "in": [[Res.STEEL, 1], [Res.EXPLOSIVE, 1]], "ticks": 300, "tech": ""},
 			{"out": 20, "arms": true, "n": 8, "in": [[Res.STEEL, 2], [Res.EXPLOSIVE, 2]], "ticks": 300, "tech": ""},
+			# navy-n14, appended: the destroyer's gun and the bomber's bomb rack.
+			{"out": 30, "arms": true, "n": 1, "in": [[Res.STEEL, 15], [Res.PARTS, 6]], "ticks": 2700, "tech": "shipbuilding_heavy"},
+			{"out": 34, "arms": true, "n": 1, "in": [[Res.STEEL, 4], [Res.PARTS, 2], [Res.EXPLOSIVE, 2]], "ticks": 900, "tech": "radar_aa"},
 		],
-		"cat": "Military", "desc": "Mass-produces automatic weapons, launchers, artillery guns, mines and ammunition (powered)."},
+		"cat": "Military", "desc": "Mass-produces automatic weapons, launchers, artillery guns, mines, ammunition, naval guns and bomb racks (powered)."},
 	"vehicle_factory": {"name": "Vehicle factory", "size": Vector2i(4, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 20, 0, 50, 0, 0, 0, 0, 0], "cap": 4, "build": 2400,
 		"tech": "motor_vehicles", "wood": false, "power_use": 20, "owner": "dual", "flag": true, "arms_shop": true,
 		"crafts": [
@@ -763,8 +776,15 @@ const BUILDINGS_MODERN := {
 			{"out": 25, "arms": true, "n": 1, "in": [[Res.STEEL, 24], [Res.ENGINE, 1], [Res.PARTS, 8]], "ticks": 5400, "tech": "armour"},
 			{"out": 26, "arms": true, "n": 1, "in": [[Res.STEEL, 45], [Res.ENGINE, 2], [Res.PARTS, 12]], "ticks": 9000, "tech": "heavy_armour"},
 			{"out": 27, "arms": true, "n": 1, "in": [[Res.STEEL, 20], [Res.ENGINE, 1], [Res.PARTS, 6]], "arms_in": [[16, 1]], "ticks": 7200, "tech": "armour"},
+			# navy-n14, appended: prefab hull sections and engines (patrol boat kit = an armored car, fighter kit = a
+			# light tank, destroyer kit well above a heavy tank).
+			{"out": 28, "arms": true, "n": 1, "in": [[Res.STEEL, 10], [Res.PARTS, 2]], "ticks": 2400, "tech": "naval_yards"},
+			{"out": 29, "arms": true, "n": 1, "in": [[Res.STEEL, 60], [Res.ENGINE, 1], [Res.PARTS, 12]], "ticks": 9000, "tech": "shipbuilding_heavy"},
+			{"out": 31, "arms": true, "n": 1, "in": [[Res.STEEL, 2], [Res.ENGINE, 1], [Res.PARTS, 2]], "ticks": 1200, "tech": "naval_yards"},
+			{"out": 32, "arms": true, "n": 1, "in": [[Res.STEEL, 18], [Res.PARTS, 4]], "ticks": 3000, "tech": "aviation"},
+			{"out": 33, "arms": true, "n": 1, "in": [[Res.STEEL, 6], [Res.ENGINE, 1], [Res.PARTS, 4]], "ticks": 2400, "tech": "aviation"},
 		],
-		"cat": "Military", "desc": "Builds armored cars, APCs, tanks and self-propelled guns (powered)."},
+		"cat": "Military", "desc": "Builds armored cars, APCs, tanks, self-propelled guns, and hull sections, marine engines, airframes and aero engines (powered)."},
 	"vehicle_depot":   {"name": "Vehicle depot", "size": Vector2i(3, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 8, 0, 20, 0, 0, 0, 0, 0], "cap": 2, "build": 1200,
 		"tech": "motor_vehicles", "wood": false, "power_use": 6, "owner": "public", "flag": true, "arms_shop": false,
 		"crafts": [],

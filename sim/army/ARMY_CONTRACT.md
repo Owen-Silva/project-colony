@@ -12,7 +12,7 @@ SUB (256 per tile), ranges in SUB (tables: tenths of a tile), time in ticks (30 
 |---|---|---|
 | `sim.army` | `sim/army/army.gd` | created in `Sim._reset_survival()`, `army.attach(sim)` |
 | tick | `Sim.step()`: `army.tick(self)` after `creatures.step`, before `colony.step` | returns at once when `live == 0` |
-| commands | `Sim._apply`: `"army_order", "army_focus", "squad_set", "army_spawn"` -> `army.apply_command(cmd)` | refusal reason -> `sim.event` |
+| commands | `Sim._apply`: `"army_order", "army_focus", "squad_set", "army_spawn"` (navy-n5: also `"ship_order", "unload_at", "return_to_base", "air_order"`) -> `army.apply_command(cmd)` | refusal reason -> `sim.event` |
 | save | `Sim.to_dict()["army"]` OPTIONAL (only when the army has rows/squads); absent = no army | NO version bump (lead bumps once at stage integration) |
 | hash | `Sim.state_array()` appends `army.canonical()` only when the army is non-empty | games without an army hash as before |
 
@@ -42,15 +42,22 @@ army.gd   tick(sim)                                   # sim may be null (arena):
           to_dict() / from_dict(d) / canonical() -> PackedInt32Array
           side_dps(att, def, night_hit) -> milli-hp/s (static)   # A4 cold battles, see section 7
           var focus (PackedInt32Array SUB pairs), lod_force, orders (A2 hook), profile
+          spawn_ship(kind, faction, tile_x, tile_y, squad = -1) -> u   # navy-n2: mover SHIP rows only, nearest sailable tile <= 8
+          sail(squad, pts[Vector2i|[x, y]], beach = (-1, -1)) -> String  # navy-n2: "" or the refusal (WaterRoute.reason_text)
+          board(craft_u, squad) -> int                # navy-n2: foot soldiers within 2 tiles ride a landing craft
+          var ships (ship.gd: route{u: record}, cargo{craft: riders}, riding{rider: craft} derived)
 units.gd  alloc / free_row / is_live(u) / alive_in_rect(rect_tiles) -> PackedInt32Array / wound(u) -> 0|1|2
 combat.gd static damage_q(dmg_milli, hit_bp, counter_pct, armour_eff, mult_permille, target_hpmax) -> 1/1024 milli
           strike(u, v, d2, fallback) ; strike_wall(u, tx, ty) ; strike_hero(u) ; reach_of(u, target_elev)
-morale.gd morale_tick(u, secs) ; rout(u) ; release_target(u)
+morale.gd morale_tick(u, secs) ; air_morale(u, ticks) ; rout(u) ; release_target(u)
 squads.gd create(faction) -> sq ; destroy(sq) ; add(sq, u) ; remove(sq, u) ; size(sq) ; add_shock(sq, bp)
 los.gd    tile(tx, ty) ; walkable(tx, ty, faction) ; elev(tx, ty) ; conceal(tx, ty) ; cover(sx, sy, vx, vy) -> bp
           line(ax, ay, bx, by, raised) -> bool ; first_block(ax, ay, bx, by, faction) -> tile key or -1
 commands_army.gd  army_order(t, squads, op, x, y, x2, y2, target) ; army_focus(t, points) ;
           squad_set(t, sq, key, value) ; army_spawn(t, kind, faction, x, y, n, squad) ; validate(cmd) -> String
+          navy-n5: ship_order(t, sq, pts) ; unload_at(t, sq, x, y, pts = []) ; return_to_base(t, sq, pts = []) ;
+          air_order(t, sq, op, x, y) (navy-n3: live) ; pts_of(raw) -> Array[Vector2i] ; pts_json(pts) -> [[x, y], ...]
+army.gd   navy-n5: unload_at(sq, beach, pts) -> String ; return_to_base(sq, pts) -> String ; navy_base(sq) -> Dictionary
 ```
 
 Commands (tiles; ints may arrive as JSON floats, `apply_command` casts):
@@ -58,6 +65,25 @@ Commands (tiles; ints may arrive as JSON floats, `apply_command` casts):
 `army_focus{points: [[x, y], ...] <= 4}`, `squad_set{sq, key: formation|stance|rally, value}`,
 `army_spawn{kind, faction, x, y, n, squad}` (dev/test; A5 replaces it with `recruit`). A2-A5 add `recruit, discharge,
 wall, wall_remove, gate_lock, set_wage, alert, set_make` the same way (constructor + validate + an apply branch).
+Navy (lane navy-n5, PROTO 7; TYPES appended, never reordered): `ship_order{sq, pts: [[x, y], ...] 2..1024}` (Army.sail:
+WaterRoute ship rule, no land or bridge-deck leg), `unload_at{sq, x, y, pts?}` (landing craft beach on dry (x, y), troops
+ashore), `return_to_base{sq, pts?}` (nearest own finished dock / harbour, `navy_base`; in port within `NAVY_HOME_R` 10
+tiles of the berth the squad is home for supply and `Supply.top_up_units` refuels it), `air_order{sq, op, x, y}`
+(navy-n3, same shape, PROTO unchanged; `sim/army/air.gd`): op `go` (fly to (x, y) and hold there; fighters attack enemy
+planes within COVER_R 10), `strike` (hit soldiers, vehicles and ships within STRIKE_R 6 of the point, bombs as splash
+shells, then home), `scout` (fly over the point, then home), `home` (back to its base), `base` (re-base: (x, y) within
+PORT_R 3 of an own finished airport's berth; it flies there and that port becomes its base), `patrol` (navy-n10: fly out
+to the point and back over its home field without landing, round and round, until bingo fuel, a shaken crew or a
+new order; the point is kept in the plane squad's `squads.ox/oy`; a watch beat, it fires on nothing). validate refuses an
+unknown op (E_AIR_OP) or a missing point (E_AIR_POINT); Air.order refuses (as "Can't order that: <reason>") a squad
+with no based planes, a plane without the fuel for the way out and back plus RESERVE 24 tiles, a transport on strike,
+a base point with no own airport, a plane whose home is gone, a base or recruit with no free berth (navy-n11: an airport's DT.PORT_BERTHS hold its freight planes and military planes together, `transport.berths_taken`; a full field refuses either side, a divert from a lost home may still land over capacity; warships are never based, so dock and harbour berths hold freight vessels only). Planes: `base` column = home port id (0 = unbased, N1
+rules); based planes are flown by air.gd only (army._planes, never think / act). Fuel burns BURN_AIR per tile of flight
+time, also while holding; bingo at RESERVE above the way home (news line); a lost home diverts to the nearest own airport
+in reach (lower port id on ties), none = it flies on until the tank is dry and crashes. Parked on the berth: not
+F_AIRBORNE, holds its tile in occ (a ground target), refuels and re-arms on the supply cadence (no refuel in the air).
+Airborne: not in occ, hit only by F_AA rows and other planes. A plane that dies (shot down, dry tank) leaves a wreck;
+its crew bail out on land, swim to dry land within Ships.SINK_WADE_R, or are lost farther out (never left on water).
 
 ## 4. Unit fields (`Units.FIELDS`, PackedInt32Array per field, indexed by unit id)
 
@@ -137,6 +163,25 @@ hostile player soldier (`AD.hostile`) within 1.5 tiles stops it (hard: the colon
 `relations.may_kill` false: knocked out) and the letter and goods are lost; the courier walks home. The army never
 targets couriers on its own and gains nothing from one; the check reads unit rows only (no army state written), so
 army hashes are unchanged when no letters exist.
+
+Ships (navy-n2, `sim/army/ship.gd`): a `mover` SHIP row (patrol_boat, destroyer, landing_craft) floats (never `wet`)
+and enters only water inside an all-water 2x2 square (`Ship.sail_ok`, the WaterRoute ship rule; a bridge deck is
+gravel, so it blocks), never slipping diagonally past a tile it may not enter. `sail()` validates the polyline with
+`WaterRoute.validate(world, pts, true, SHIP_RANGE)` and stores a record `[beach key, n, waypoint keys...]` per ship;
+a ship on a record follows it waypoint by waypoint (no path search: vehicles.gd never queues a route ship) on its
+`SHIP_K` phase only, `SHIP_K` ticks' worth (army_view's STEP_MAX draws the gap smoothly). Blocked `STUCK_DROP`
+ticks it drops the route; arrived, the route ends (navy-n5b: no finished route is kept; afterwards the ship keeps its
+squad slot by the normal vehicle steering). Every tile changed burns `Vehicles.BURN_SHIP` fuel; an empty tank stops it. Only an
+`F_LANDING` row runs from water straight onto its record's beach (dry, walkable, not a deck, 4-next to the last
+waypoint) and unloads there: riders on the beach and its dry 8-neighbours, each squad that came off whole ordered
+to ENGAGE there. Riders (`board`) are off the map: GARRISON, no hash cell, no occupancy, out of the lists, not drawn;
+their x / y / tk follow the craft. A rider struck down lands first. A ship that sinks within `Ships.SINK_WADE_R` (2) tiles of dry
+land (navy-n5b) puts its riders and its crew's bail-out on the nearest dry tile (`Ships.dry_near`: ring by ring, x
+wraps, ties in row order); farther out they are lost and counted dead the normal way (riders die "drowned", the crew's
+bail-out record carries 0 crew). `kill()` (removed) never loses riders. No row is ever left standing on water. Any new order for the squad ends its routes.
+Saved as `ships` {r, c} and hashed as section -8000 ONLY when a route or a rider exists, so worlds without them keep
+their old saves and hashes. Ship combat chase (N4), commands `army_sail` / `army_board` (N5) and refuelling
+(supply) are other lanes'.
 
 ## 9. Not in A1 (stated plainly)
 
