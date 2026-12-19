@@ -1,0 +1,17 @@
+{
+  "id": "20261219-221612-21f2b7",
+  "base": "4d5091247b8b6f2a91f94ec69d6925c59ceb872e",
+  "os": "linux",
+  "shell": "bash",
+  "setup": "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip xvfb >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip",
+  "artifacts": [
+    "look_bench_out/**"
+  ],
+  "node": null,
+  "python": null,
+  "timeoutMinutes": 90,
+  "display": true,
+  "install": true,
+  "include": [],
+  "command": "LB_SCEN='bigtown amb:mist' LB_REPS='2' bash tools/cloud_look_bench.sh fbcff635 4d509124"
+}
