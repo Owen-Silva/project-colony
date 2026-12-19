@@ -1031,6 +1031,8 @@ func _update_ambient(delta: float) -> void:
 		ambient.add_butterflies(Vector2(-90, 50), 2)
 	ambient.position = (_amb_anchor - origin).round()
 	ambient.night = sim.is_night() or sim.storm_t > 0
+	ambient.day_frac = float(sim.day_time) / Defs.DAY_TICKS   # lane look-lk6: the dawn mist follows the clock
+	ambient.storm = sim.storm_t > 0
 	_amb_t -= delta
 	if _amb_t > 0.0:
 		return
@@ -1047,6 +1049,56 @@ func _update_ambient(delta: float) -> void:
 	if objects != null:
 		for p in objects.canopies_in(view, 8):
 			ambient.add_leaf_source(p - ambient.position, 14.0)
+	if ambient.mist_target() > 0.0:
+		_add_mist()
+	elif not _mist_kind.is_empty():
+		_mist_kind.clear()          # each dawn reads the ground afresh
+
+## Lane look-lk6: the dawn mist's source cells in view. Each Ambient.MIST_CELL cell is classed once (cached for the
+## morning) from 5 tiles: water or low open land at its centre, and whether the other one lies 2 tiles N, S, E or W.
+## Unexplored cells are skipped (and not cached), so no mist hints at land the fog hides.
+var _mist_kind := {}              # Vector2i world cell -> Ambient.MistKind
+const MIST_LOW := [Defs.Terrain.GRASS, Defs.Terrain.SAND, Defs.Terrain.DIRT, Defs.Terrain.FARMLAND, Defs.Terrain.CROP,
+	Defs.Terrain.RIPE, Defs.Terrain.STUMP, Defs.Terrain.GRAVEL]
+
+func _add_mist() -> void:
+	var r: Rect2 = ambient.view_rect()
+	if r.size == Vector2.ZERO:
+		return
+	var o: Vector2 = ambient.position + origin          # ambient local px -> unwrapped world px
+	var c := Ambient.MIST_CELL
+	var ex = sim.get("explore")
+	if ex != null and MeView.is_mp(sim):
+		ex = MeView.explore(sim, me)
+	if _mist_kind.size() > 4096:
+		_mist_kind.clear()
+	for cy in range(floori((r.position.y + o.y) / c), floori((r.end.y + o.y) / c) + 1):
+		for cx in range(floori((r.position.x + o.x) / c), floori((r.end.x + o.x) / c) + 1):
+			var cell := Vector2i(cx, cy)
+			var k: int = _mist_kind.get(cell, -1)
+			if k < 0:
+				k = _mist_kind_at(cell, ex)
+				if k < 0:
+					continue
+				_mist_kind[cell] = k
+			if k > 0:
+				ambient.add_mist_cell((Vector2(cell) + Vector2(0.5, 0.5)) * c - o, cell, k)
+
+func _mist_kind_at(cell: Vector2i, ex) -> int:
+	var tx := floori((cell.x + 0.5) * Ambient.MIST_CELL / TPX)
+	var ty := floori((cell.y + 0.5) * Ambient.MIST_CELL / TPX)
+	if ex != null and not ex.is_explored(tx, ty):
+		return -1
+	var t: int = sim.world.tile(tx, ty)
+	var wet := t == Defs.Terrain.WATER
+	if not wet and not MIST_LOW.has(t):
+		return Ambient.MistKind.NONE
+	var shore := false
+	for d: Vector2i in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+		shore = shore or ((sim.world.tile(tx + d.x, ty + d.y) == Defs.Terrain.WATER) != wet)
+	if wet:
+		return Ambient.MistKind.SHORE_WATER if shore else Ambient.MistKind.OPEN_WATER
+	return Ambient.MistKind.SHORE_LAND if shore else Ambient.MistKind.FIELD
 
 func _add_embers(c, view: Rect2, fog := false) -> void:
 	for b in c.buildings:

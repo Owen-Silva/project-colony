@@ -106,6 +106,19 @@ const SMOKE_ALPHA := 0.62
 static var _smoke_tex: ImageTexture     # one atlas: a cel-shaded puff per radius
 static var _smoke_src: Array = []       # its Rect2 per radius
 
+## Dawn mist: low banks near water (thickest along the shore, a few over open water) and a few over open low ground,
+## from the last minute of the night until mid-morning. `mist_amount` (0..1) is the hook: ambient sets it from the
+## time of day (mist_auto); anything may set it with mist_auto off. Cells come from the view (add_mist_cell, 2x/s).
+enum MistKind { NONE, SHORE_WATER, SHORE_LAND, OPEN_WATER, FIELD }
+const MIST_CELL := 96.0                 # px per source cell (3 tiles): one bank at most per cell
+const MIST_CAP := 40                    # banks drawn at most (the longest-lasting ones are kept)
+const MIST_DENSITY := [0.0, 0.6, 0.5, 0.16, 0.1]   # chance a cell holds a bank, by MistKind
+const MIST_IN := Vector2(0.90, 0.96)    # day fraction: thickening over the last minute of the night
+const MIST_OUT := Vector2(0.03, 0.15)   # thinning from just after sunrise to mid-morning (none after)
+const MIST_SIZES := [Vector2i(112, 22), Vector2i(88, 18), Vector2i(64, 14), Vector2i(100, 16)]
+static var _mist_tex: ImageTexture      # one atlas: a bank per MIST_SIZES entry
+static var _mist_src: Array = []        # its Rect2 per bank shape
+
 var weather := ""              # the STORM kind drawn now ("" = none)
 var _wx: Node2D                # one canvas item draws every particle (one draw call)
 var _wp := PackedVector2Array()   # particle positions (this node's local px)
@@ -124,12 +137,20 @@ var _leaf_t := 0.0
 var _ember_t := 0.0
 var _t := 0.0
 
+var _mist_ci: Node2D             # lane look-lk6: one canvas item draws every mist bank
 var _smoke_ci: Node2D            # lane look-lk6: one canvas item draws every smoke puff
 var _birds_ci: Node2D            # lane look-lk6: one canvas item draws every bird and its shadow
 var _brng := RandomNumberGenerator.new()
 var _flocks: Array = []          # [head Vector2, dir Vector2, birds int, phase float, height 0.8-1.2]
 var _bird_t := 0.0
 var flocks_spawned := 0
+var day_frac := 0.35             # day_time / DAY_TICKS (0 = sunrise); colony_view sets it each frame
+var storm := false               # a storm is on (no mist)
+var mist_auto := true            # ambient sets mist_amount from day_frac (off: whoever sets it keeps it)
+var mist_amount := 0.0           # the mist hook, 0..1
+var _mist_cells: Array = []      # [local Vector2, world cell Vector2i, MistKind] with a bank (density passed)
+var _mist_banks: Array = []      # the drawn ones: [base Vector2, shape int, lasting h float, phase float]
+var _mist_dirty := false
 
 func setup(p_art, seed: int = 7) -> void:
 	art = p_art
@@ -137,6 +158,7 @@ func setup(p_art, seed: int = 7) -> void:
 	read_args()
 	_brng.seed = seed * 7919 + 1                 # own RNG: the butterflies / leaves / sparks sequence stays as it was
 	_bird_t = _brng.randf_range(BIRD_FIRST.x, BIRD_FIRST.y)
+	_mist_ci = _layer_item(0, _draw_mist)        # first: under the smoke and every other ambient thing
 	_smoke_ci = _layer_item(0, _draw_smoke)      # before any butterfly / leaf / spark node: the sparks glow over it
 	_birds_ci = _layer_item(2, _draw_birds)      # above sparks and weather; shadows drawn first, under the birds
 
@@ -155,6 +177,9 @@ func add_butterflies(home: Vector2, n: int) -> void:
 func clear_sources() -> void:
 	_leaf_srcs.clear()
 	_embers.clear()
+	if not _mist_cells.is_empty():
+		_mist_cells.clear()
+		_mist_dirty = true
 
 ## Remove everything (butterflies, falling leaves, sparks, sources): the game re-anchors far away.
 func reset() -> void:
@@ -234,6 +259,7 @@ func _process(delta: float) -> void:
 		_smoke_ci.visible = layer_on.smoke and not _embers.is_empty()
 		if _smoke_ci.visible:
 			_smoke_ci.queue_redraw()
+		_mist_step()
 
 ## Biome weather: keep up to WX_CAP particles inside the visible rect (wrapped into it, so they stay world-anchored
 ## while the camera moves) and draw them in one pass. Count = density x visible area, so zooming out stays capped.
@@ -329,7 +355,12 @@ func stats() -> Dictionary:
 	for fl in _flocks:
 		nb += int(fl[2])
 	return {"flocks": _flocks.size(), "birds": nb, "flocks_spawned": flocks_spawned,
-		"smoke_cols": mini(_embers.size(), SMOKE_COLS) if layer_on.smoke else 0, "smoke_puffs": smoke_items().size()}
+		"smoke_cols": mini(_embers.size(), SMOKE_COLS) if layer_on.smoke else 0, "smoke_puffs": smoke_items().size(),
+		"mist_amount": snappedf(mist_amount, 0.01), "mist_banks": mist_items().size()}
+
+## The visible rect in this node's local px (colony_view: which cells to offer the mist).
+func view_rect() -> Rect2:
+	return _view_rect()
 
 # --- birds -------------------------------------------------------------------------------------------------------
 
@@ -484,3 +515,123 @@ func _draw_smoke() -> void:
 	var tex := smoke_atlas()
 	for it in smoke_items():
 		_smoke_ci.draw_texture_rect_region(tex, it[0], it[1], Color(1, 1, 1, it[2]))
+
+# --- dawn mist ---------------------------------------------------------------------------------------------------
+
+## The mist the clock asks for at a day fraction (0 = sunrise): in over MIST_IN, full through dawn, out over MIST_OUT.
+static func mist_for_time(f: float) -> float:
+	f = fposmod(f, 1.0)
+	if f >= MIST_IN.x:
+		return smoothstep(MIST_IN.x, MIST_IN.y, f)
+	if f < MIST_OUT.x:
+		return 1.0
+	return 1.0 - smoothstep(MIST_OUT.x, MIST_OUT.y, f)
+
+## What mist_auto sets: the clock's mist, none in a storm or with the layer off.
+func mist_target() -> float:
+	return 0.0 if (storm or not layer_on.mist) else mist_for_time(day_frac)
+
+## A source cell in view (colony_view, 2x/s while mist_target() > 0): `local` = its centre in this node's px, `cell`
+## its world cell (the bank's place, shape and life hash from it, so a cell always gets the same bank).
+func add_mist_cell(local: Vector2, cell: Vector2i, kind: int) -> void:
+	if kind <= MistKind.NONE or kind >= MIST_DENSITY.size() or Px.rand01(cell.x, cell.y, 5113) >= MIST_DENSITY[kind]:
+		return
+	_mist_cells.append([local, cell, kind])
+	_mist_dirty = true
+
+func _mist_step() -> void:
+	if mist_auto:
+		mist_amount = mist_target()
+	mist_amount = clampf(mist_amount, 0.0, 1.0)
+	if _mist_dirty:
+		_mist_dirty = false
+		_mist_banks.clear()
+		for mc in _mist_cells:
+			var cell: Vector2i = mc[1]
+			var base: Vector2 = mc[0] + Vector2(Px.rand01(cell.x, cell.y, 5115) * 56.0 - 28.0, Px.rand01(cell.x, cell.y, 5116) * 40.0 - 20.0)
+			_mist_banks.append([base.round(), int(Px.rand01(cell.x, cell.y, 5117) * MIST_SIZES.size()), Px.rand01(cell.x, cell.y, 5114), Px.rand01(cell.x, cell.y, 5118) * TAU])
+		if _mist_banks.size() > MIST_CAP:
+			_mist_banks.sort_custom(func(a, b): return a[2] < b[2])
+			_mist_banks.resize(MIST_CAP)
+	_mist_ci.visible = layer_on.mist and mist_amount > 0.0 and not _mist_banks.is_empty()
+	if _mist_ci.visible:
+		_mist_ci.queue_redraw()
+
+static func mist_atlas() -> ImageTexture:
+	if _mist_tex == null:
+		var w := 0
+		var h := 0
+		for sz: Vector2i in MIST_SIZES:
+			w += sz.x + 1
+			h = maxi(h, sz.y)
+		var im := Px.img(w, h)
+		var x := 0
+		_mist_src.clear()
+		for v in MIST_SIZES.size():
+			var sz: Vector2i = MIST_SIZES[v]
+			im.blit_rect(_mist_bank(sz.x, sz.y, 7301 + v * 17), Rect2i(0, 0, sz.x, sz.y), Vector2i(x, 0))
+			_mist_src.append(Rect2(x, 0, sz.x, sz.y))
+			x += sz.x + 1
+		_mist_tex = ImageTexture.create_from_image(im)
+	return _mist_tex
+
+## One low bank: 2-3 soft lobes with thin waists, three stepped alpha tiers with hard pixel edges (no outline: it is
+## air), lit cream along the top-left rim, the WOOL shade along the bottom edge (light from the top left).
+static func _mist_bank(w: int, h: int, sd: int) -> Image:
+	var c := Px.img(w, h)
+	var tiers := [0.12, 0.2, 0.28]
+	var n := 3 if w >= 96 else 2
+	var lobes: Array = []
+	for i in n:
+		lobes.append([(i + 0.5) / n + (Px.rand01(sd, i, 1) - 0.5) * 0.12, 0.5 / n + 0.06 + Px.rand01(sd, i, 2) * 0.05, 0.42 + Px.rand01(sd, i, 3) * 0.22])
+	for x in w:
+		var u := (x + 0.5) / w
+		var best := 0.0
+		var cy := 0.0
+		for lb: Array in lobes:
+			var d := (u - float(lb[0])) / float(lb[1])
+			if 1.0 - d * d > best:
+				best = 1.0 - d * d
+				cy = float(lb[2]) * (h - 1)
+		if best <= 0.0:
+			continue
+		var lump := Px.noise(x, 0, sd, 7.0) * 0.6 + Px.noise(x, 3, sd + 1, 3.0) * 0.4
+		var half := sqrt(best) * h * 0.5 * (0.65 + 0.35 * lump)
+		var top := maxi(roundi(cy - half * 0.85), 0)
+		var bot := mini(roundi(cy + half * 0.55), h - 1)
+		for y in range(top, bot + 1):
+			var k := 2 if (y - top >= 3 and bot - y >= 2 and best > 0.45) else (1 if (y - top >= 1 and bot - y >= 1) else 0)
+			var tone: Color = P.MIST[1]
+			if y - top <= 1 and u < 0.7:
+				tone = P.MIST[2]                  # lit rim, top-left
+			elif bot - y == 0:
+				tone = P.MIST[0]                  # shaded underside
+			c.set_pixel(x, y, Color(tone.r, tone.g, tone.b, tiers[k]))
+	return c
+
+## Every bank as [dst Rect2, src Rect2, alpha]: each fades with mist_amount, the shorter-lived ones (high h) first,
+## so the mist thins out bank by bank as the morning goes on; all drift slowly side to side.
+func mist_items() -> Array:
+	var out: Array = []
+	if not layer_on.mist or mist_amount <= 0.0:
+		return out
+	mist_atlas()
+	var drift := _mist_drift()
+	for b in _mist_banks:
+		var al := clampf((mist_amount - float(b[2]) * 0.7) / 0.3, 0.0, 1.0)
+		if al <= 0.02:
+			continue
+		var sr: Rect2 = _mist_src[b[1]]
+		var ph: float = b[3]
+		var p: Vector2 = b[0] + Vector2(sin(_t * 0.06 + ph) * 12.0, sin(_t * 0.045 + ph * 1.7) * 2.0) + drift
+		out.append([Rect2((p - sr.size * 0.5).round(), sr.size), sr, al])
+	return out
+
+## How far the banks sit downwind (px): calm = none.
+func _mist_drift() -> Vector2:
+	return Vector2.ZERO
+
+func _draw_mist() -> void:
+	var tex := mist_atlas()
+	for it in mist_items():
+		_mist_ci.draw_texture_rect_region(tex, it[0], it[1], Color(1, 1, 1, it[2]))

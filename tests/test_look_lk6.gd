@@ -104,11 +104,72 @@ func scene_test_lk6_smoke_only_from_ember_sources_capped(t) -> void:
 	t.check(near, "every puff rises from one of the first %d ember sources (calm: straight up)" % Ambient.SMOKE_COLS)
 	t.check(most > 0 and most <= Ambient.SMOKE_COLS * Ambient.SMOKE_PUFFS, "puffs capped at %d (most %d)" % [Ambient.SMOKE_COLS * Ambient.SMOKE_PUFFS, most])
 	t.check(a.stats().smoke_cols == Ambient.SMOKE_COLS, "columns capped at %d" % Ambient.SMOKE_COLS)
-	t.check(_items(a) - items0 == a._sparks.size(), "no per-puff nodes (only the sparks, as before)")
+	t.check(_items(a) == items0, "no per-puff nodes (the sparks stay sprites, as before)")
 	a.night = true
 	a._process(0.1)
 	t.check(not a.smoke_items().is_empty(), "smoke day and night")
 	a.clear_sources()
 	a._process(0.1)
 	t.check(a.smoke_items().is_empty() and not a._smoke_ci.visible, "sources gone, smoke gone")
+	a.queue_free()
+
+# --- dawn mist -------------------------------------------------------------------------------------------------
+
+func test_lk6_mist_window_follows_the_clock(t) -> void:
+	t.check(Ambient.mist_for_time(0.0) == 1.0 and Ambient.mist_for_time(0.98) == 1.0 and Ambient.mist_for_time(1.0) == 1.0, "full mist at sunrise")
+	for f in [0.15, 0.2, 0.35, 0.5, 0.69, 0.75, 0.85, 0.899]:
+		t.check(Ambient.mist_for_time(f) == 0.0, "no mist at day fraction %.3f" % f)
+	var m1 := Ambient.mist_for_time(0.06)
+	var m2 := Ambient.mist_for_time(0.1)
+	t.check(m1 < 1.0 and m1 > m2 and m2 > 0.0, "thins through the morning (%.2f > %.2f)" % [m1, m2])
+	var m0 := Ambient.mist_for_time(0.93)
+	t.check(m0 > 0.0 and m0 < 1.0, "thickens over the last minute of the night (%.2f)" % m0)
+
+func scene_test_lk6_mist_banks_capped_only_in_window(t) -> void:
+	Ambient.reset_layers()
+	var a := _amb(t)
+	var items0 := _items(a)
+	a.day_frac = 0.0
+	for cy in 12:
+		for cx in 20:
+			var c := Vector2(cx * 96 + 48, cy * 96 + 48)
+			a.add_mist_cell(c, Vector2i(cx, cy), Ambient.MistKind.SHORE_WATER)
+			a.add_mist_cell(c + Vector2(5000, 0), Vector2i(cx + 100, cy), Ambient.MistKind.NONE)
+	a._process(0.1)
+	var its: Array = a.mist_items()
+	t.check(a.mist_amount == 1.0 and a._mist_ci.visible, "dawn: full mist, layer shown")
+	t.check(its.size() > 10 and its.size() <= Ambient.MIST_CAP, "banks capped at %d (got %d)" % [Ambient.MIST_CAP, its.size()])
+	var inside := true
+	for it in its:
+		var c: Vector2 = (it[0] as Rect2).get_center()
+		inside = inside and c.x >= 48 - 42 and c.x <= 19 * 96 + 48 + 42 and c.y >= 48 - 24 and c.y <= 11 * 96 + 48 + 24
+	t.check(inside, "banks only at the offered cells (never a MistKind.NONE one)")
+	t.check(_items(a) == items0, "no per-bank nodes")
+	a.day_frac = 0.1
+	a._process(0.1)
+	var thin: Array = a.mist_items()
+	var s0 := 0.0
+	var s1 := 0.0
+	for it in its:
+		s0 += float(it[2])
+	for it in thin:
+		s1 += float(it[2])
+	t.check(thin.size() > 0 and thin.size() <= its.size() and s1 < s0, "mid-morning: thinner (%d banks, alpha %.1f -> %.1f)" % [thin.size(), s0, s1])
+	for f in [0.2, 0.5, 0.8]:
+		a.day_frac = f
+		a._process(0.1)
+		t.check(a.mist_amount == 0.0 and a.mist_items().is_empty() and not a._mist_ci.visible, "no mist at day fraction %.1f" % f)
+	a.day_frac = 0.0
+	a.storm = true
+	a._process(0.1)
+	t.check(a.mist_amount == 0.0 and a.mist_items().is_empty(), "no mist in a storm")
+	a.storm = false
+	a.mist_auto = false
+	a.mist_amount = 0.4
+	a.day_frac = 0.5
+	a._process(0.1)
+	t.check(a.mist_amount == 0.4 and not a.mist_items().is_empty(), "the hook: mist_auto off keeps a set mist_amount")
+	a.clear_sources()
+	a._process(0.1)
+	t.check(a.mist_items().is_empty() and not a._mist_ci.visible, "sources gone, mist gone")
 	a.queue_free()
