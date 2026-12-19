@@ -62,6 +62,14 @@ var _pt := 0
 ## navy-perf (bench only, while profile): hot-loop usec and row count by (mover * 7 + state at the row's start) * 2 + thinks
 var rprof := PackedInt64Array()
 var rcnt := PackedInt64Array()
+## navy-perf (bench only): usec and calls of [_think's _pick, _order_goal, slot_goal, -, hot ship on-route sail, hot ship
+## _step (off route), hot non-ship _step, -]
+var tprof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0])
+var tcnt := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0])
+
+func _tp(k: int, t0: int) -> void:
+	tprof[k] += Time.get_ticks_usec() - t0
+	tcnt[k] += 1
 
 func _pmark(k: int) -> void:
 	var tn := Time.get_ticks_usec()
@@ -641,10 +649,16 @@ func tick(s) -> void:
 			if _sroute and mover[u] == AD.Mover.SHIP and ships.route.has(u):
 				# Navy N2: a ship on a planned route sails on its SHIP_K phase only, SHIP_K ticks' worth (_sfollow;
 				# _step -> _vstep's dispatch inline: an empty tank stands still)
-				if (u + now) % Ships.SHIP_K == 0 and (fuelmax[u] <= 0 or fuel[u] > 0) and _sfollow(u, gx[u], gy[u], Ships.SHIP_K):
+				var _q0 := Time.get_ticks_usec() if profile else 0
+				var _qs := (u + now) % Ships.SHIP_K == 0 and (fuelmax[u] <= 0 or fuel[u] > 0) and _sfollow(u, gx[u], gy[u], Ships.SHIP_K)
+				if profile: _tp(4, _q0)
+				if _qs:
 					state[u] = AD.St.IDLE
 				continue
-			if _step(u, gx[u], gy[u], 1):
+			var _q0 := Time.get_ticks_usec() if profile else 0
+			var _qs := _step(u, gx[u], gy[u], 1)
+			if profile: _tp(5 if mover[u] == AD.Mover.SHIP else 6, _q0)
+			if _qs:
 				state[u] = AD.St.IDLE
 		elif st == AD.St.ROUT and (x[u] != gx[u] or y[u] != gy[u]):
 			_step(u, gx[u], gy[u], 1)
@@ -956,10 +970,14 @@ func _think(u: int) -> void:
 					tdx = Defs.wrap_delta_sub(x[v], x[u])
 				var tdy := y[v] - y[u]
 				_pcap = int(sqrt(float(tdx * tdx + tdy * tdy))) + 1 + REPICK_NEAR
+				var _q0 := Time.get_ticks_usec() if profile else 0
 				best = _pick(u, acq, det)
+				if profile: _tp(0, _q0)
 				_pcap = 0
 			else:
+				var _q0 := Time.get_ticks_usec() if profile else 0
 				best = _pick(u, acq, det)
+				if profile: _tp(0, _q0)
 		wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)   # warm: next re-pick 30 ticks on (hot 32-39)
 		if best != -1 and (op != AD.Op.ATTACK or best != squads.otarget[sq]) and _wet_way(u, best):
 			# its own pick across water (not its ATTACK order's target): a chase never wades in (_enter stops it at
@@ -985,14 +1003,18 @@ func _think(u: int) -> void:
 		state[u] = AD.St.IDLE
 		return
 	if sq >= 0 and squads.ox[sq] >= 0 and (op == AD.Op.RETREAT or ((op == AD.Op.MOVE or op == AD.Op.ENGAGE or op == AD.Op.ATTACK) and not (morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0))):   # (_wavers(u), inline)
+		var _q0 := Time.get_ticks_usec() if profile else 0
 		_order_goal(u, sq)
+		if profile: _tp(1, _q0)
 		var dx := gx[u] - x[u]
 		if dx > HALF_W or dx <= -HALF_W:
 			dx = Defs.wrap_delta_sub(gx[u], x[u])
 		var dy := gy[u] - y[u]
 		state[u] = AD.St.IDLE if dx == 0 and dy == 0 else AD.St.MOVE
 	elif _posts and sq >= 0 and op == AD.Op.HOLD and squads.post_x[sq] >= 0 and orders != null:
+		var _q0 := Time.get_ticks_usec() if profile else 0
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # holding: idle members walk back to their slot
+		if profile: _tp(2, _q0)
 		gx[u] = g.x
 		gy[u] = g.y
 		_dry_goal(u)

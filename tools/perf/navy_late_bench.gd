@@ -121,6 +121,11 @@ func _initialize() -> void:
 	print("NLB %s fifth first->last%s final_hash=%d" % [tag, line, int(s.state_hash())])
 	if s.army != null and s.army.rprof.size() == 70:
 		var tot := nwin * win
+		var tn := ["pick", "order_goal", "slot_goal", "-", "ship_sail", "ship_step", "step", "-"]
+		for k in 8:
+			if s.army.tcnt[k] > 0:
+				print("NLB %s part=%s us_per_ktick=%d calls_per_tick=%.3f ns_per_call=%d" % [tag, tn[k], s.army.tprof[k] * 1000 / tot,
+					float(s.army.tcnt[k]) / tot, s.army.tprof[k] * 1000 / s.army.tcnt[k]])
 		for k in 70:
 			if s.army.rcnt[k] > 0:
 				print("NLB %s hotrow mover=%d state=%s think=%d us_per_ktick=%d rows_per_tick=%.2f ns_per_row=%d" % [tag, k / 14,
