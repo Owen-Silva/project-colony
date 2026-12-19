@@ -64,8 +64,8 @@ var rprof := PackedInt64Array()
 var rcnt := PackedInt64Array()
 ## navy-perf (bench only): usec and calls of [_think's _pick, _order_goal, slot_goal, -, hot ship on-route sail, hot ship
 ## _step (off route), hot non-ship _step, -]
-var tprof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0])
-var tcnt := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0])
+var tprof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+var tcnt := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 
 func _tp(k: int, t0: int) -> void:
 	tprof[k] += Time.get_ticks_usec() - t0
@@ -1083,10 +1083,14 @@ func _think_fire_area(u: int, sq: int) -> void:
 ## facing, FORMS spacing apart, by member index (lane A2's formations.gd replaces this).
 func _order_goal(u: int, sq: int) -> void:
 	if orders != null:
+		var _q0 := Time.get_ticks_usec() if profile else 0
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # formations.gd slots around the order point
+		if profile: _tp(3, _q0)
 		gx[u] = g.x
 		gy[u] = g.y
+		var _q1 := Time.get_ticks_usec() if profile else 0
 		_dry_goal(u)
+		if profile and swm[u] != 0: _tp(7, _q1)
 		return
 	var m: PackedInt32Array = squads.members[sq]
 	var idx := m.find(u)
@@ -1938,17 +1942,26 @@ func _vstep(u: int, tx: int, ty: int, dt: int) -> bool:
 		if state[u] == AD.St.MOVE:
 			return _sfollow(u, tx, ty, dt)     # Navy N2: sailing a planned route
 		return _vmove(u, tx, ty, dt)
+	var _sp := profile and mover[u] == AD.Mover.SHIP
 	if vwp[u] > 0:
+		var _q0 := Time.get_ticks_usec() if _sp else 0
 		var k: int = veh.waypoint(self, u, Defs.tkey(posmod(tx, Defs.WORLD_W_SUB) >> 8, ty >> 8))
+		if _sp: _tp(8, _q0)
 		vwp[u] = veh.wp_vwp
 		if k >= 0:
+			_q0 = Time.get_ticks_usec() if _sp else 0
 			_vmove(u, (k % Defs.WORLD_W) * AD.SUB + AD.SUB / 2, (k / Defs.WORLD_W) * AD.SUB + AD.SUB / 2, dt)
+			if _sp: _tp(9, _q0)
 			if stuck[u] >= Vehicles.STUCK_PATH * 4:
 				vwp[u] = 0     # blocked on its path (men, a new building): steer straight, ask again
 			return false
+	var _q1 := Time.get_ticks_usec() if _sp else 0
 	var arrived := _vmove(u, tx, ty, dt)
+	if _sp: _tp(10, _q1)
 	if not arrived and stuck[u] >= Vehicles.STUCK_PATH and vwp[u] == 0:
+		_q1 = Time.get_ticks_usec() if _sp else 0
 		veh.request(self, u, tx, ty, now)
+		if _sp: _tp(11, _q1)
 	return arrived
 
 ## _step's walk for a vehicle: speed by the tile it stands on (wheeled on a road x1.5, tracked in forest x0.5),
