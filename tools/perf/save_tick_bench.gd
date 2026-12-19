@@ -1,0 +1,73 @@
+## Lane navy-slow (bench-only): load a world save and step its sim headless, printing per-window us/tick, the
+## probe slots (sim/probe_acc.gd) and the lockstep hash, so base and fix trees can be compared on the same state.
+## godot --headless --path . -s tools/perf/save_tick_bench.gd -- --save=<world.json> [--ticks=6000] [--win=600]
+##   [--tag=x] [--present=keep|all]
+extends SceneTree
+
+const Sim = preload("res://sim/sim.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const Lockstep = preload("res://net/lockstep.gd")
+const Commands = preload("res://sim/commands.gd")
+const Defs = preload("res://sim/defs.gd")
+
+func _initialize() -> void:
+	var path := ""
+	var ticks := 6000
+	var win := 600
+	var tag := "x"
+	var present := "keep"
+	for a in OS.get_cmdline_user_args():
+		var kv := String(a).trim_prefix("--").split("=", true, 1)
+		if kv.size() != 2:
+			continue
+		match kv[0]:
+			"save": path = kv[1]
+			"ticks": ticks = int(kv[1])
+			"win": win = int(kv[1])
+			"tag": tag = kv[1]
+			"present": present = kv[1]
+	var s = Sim.new()
+	var err: String = SaveSystem.load_file(path, s)
+	if err != "":
+		print("STB %s BAD load %s" % [tag, err])
+		quit(1)
+		return
+	HostColony.jobs_after_load(s, true)
+	s.paused = false
+	if present == "all":
+		for p in s.players:
+			if not bool(p.present):
+				s.set_present(int(p.pid), true)
+	var on := PackedStringArray()
+	for p in s.players:
+		on.append("%d:%s" % [int(p.pid), "on" if bool(p.present) else "off"])
+	var pa = null
+	if ResourceLoader.exists("res://sim/probe_acc.gd"):
+		pa = load("res://sim/probe_acc.gd")
+		pa.on = true
+	print("STB %s setup tick=%d day=%.2f players=%d present=%s hash=%d" % [tag, int(s.tick), float(s.tick) / Defs.DAY_TICKS, s.players.size(), ",".join(on), Lockstep.state_hash(s)])
+	var t_all := 0
+	var done := 0
+	while done < ticks:
+		var n := mini(win, ticks - done)
+		if pa != null:
+			pa.acc.fill(0)
+			pa.cmd.clear()
+		var a := Time.get_ticks_usec()
+		var worst := 0
+		for i in n:
+			var b := Time.get_ticks_usec()
+			s.step()
+			worst = maxi(worst, Time.get_ticks_usec() - b)
+		var dt := Time.get_ticks_usec() - a
+		t_all += dt
+		done += n
+		var sl := PackedStringArray()
+		if pa != null:
+			for i in pa.acc.size():
+				if pa.acc[i] > 0:
+					sl.append("%d:%d" % [i, pa.acc[i] / n])
+		print("STB %s win tick=%d day=%.2f us_tick=%d max_us=%d hash=%d slots=%s" % [tag, int(s.tick), float(s.tick) / Defs.DAY_TICKS, dt / n, worst, Lockstep.state_hash(s), ",".join(sl)])
+	print("STB %s done ticks=%d us_tick=%d hash=%d" % [tag, done, t_all / maxi(1, done), Lockstep.state_hash(s)])
+	quit(0)
