@@ -113,8 +113,8 @@ enum MistKind { NONE, SHORE_WATER, SHORE_LAND, OPEN_WATER, FIELD }
 const MIST_CELL := 96.0                 # px per source cell (3 tiles): one bank at most per cell
 const MIST_CAP := 40                    # banks drawn at most (the longest-lasting ones are kept)
 const MIST_DENSITY := [0.0, 0.6, 0.5, 0.16, 0.1]   # chance a cell holds a bank, by MistKind
-const MIST_IN := Vector2(0.90, 0.96)    # day fraction: thickening over the last minute of the night
-const MIST_OUT := Vector2(0.03, 0.15)   # thinning from just after sunrise to mid-morning (none after)
+const MIST_IN := [0.90, 0.96]          # day fraction: thickening over the last minute of the night
+const MIST_OUT := [0.03, 0.15]          # thinning from just after sunrise to mid-morning (none from 0.15; float64, exact)
 const MIST_SIZES := [Vector2i(112, 22), Vector2i(88, 18), Vector2i(64, 14), Vector2i(100, 16)]
 static var _mist_tex: ImageTexture      # one atlas: a bank per MIST_SIZES entry
 static var _mist_src: Array = []        # its Rect2 per bank shape
@@ -529,11 +529,13 @@ func _draw_smoke() -> void:
 ## The mist the clock asks for at a day fraction (0 = sunrise): in over MIST_IN, full through dawn, out over MIST_OUT.
 static func mist_for_time(f: float) -> float:
 	f = fposmod(f, 1.0)
-	if f >= MIST_IN.x:
-		return smoothstep(MIST_IN.x, MIST_IN.y, f)
-	if f < MIST_OUT.x:
+	if f >= MIST_IN[0]:
+		return smoothstep(MIST_IN[0], MIST_IN[1], f)
+	if f < MIST_OUT[0]:
 		return 1.0
-	return 1.0 - smoothstep(MIST_OUT.x, MIST_OUT.y, f)
+	if f >= MIST_OUT[1]:
+		return 0.0
+	return 1.0 - smoothstep(MIST_OUT[0], MIST_OUT[1], f)
 
 ## What mist_auto sets: the clock's mist, none in a storm or with the layer off.
 func mist_target() -> float:
