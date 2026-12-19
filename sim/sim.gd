@@ -167,6 +167,8 @@ var _queue: Array = []   # pending command dictionaries, in arrival order
 var net_out = null        # lane lockstep: a Callable while a multiplayer world runs (net/lockstep.gd); not saved or hashed
 static var prof_on := false   # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step): [commands,
 static var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0])   # creatures.refresh, hero, clock + weather, creatures.step + army.tick,
+static var prof_x := PackedInt64Array([0, 0, 0, 0, 0, 0, 0])   # navy-perf (bench only, while prof_on; N >= 2 step): usec of
+	# army.tick, the defences tick, the explore loop, civs.step, letters.step, transport.step (+ its events), sleep vote
 static var prof_cmd := ""     # colony.step, the rest (explore, civs, orders, families)]; prof_cmd: the slowest command ("type usec")
 var ground:                 # lane hauling: = colony.ground (sim/hauling.gd); saved as the optional "ground" key
 	get:
@@ -1226,6 +1228,7 @@ func _step_multi() -> void:
 	var pt := Time.get_ticks_usec() if prof_on else 0
 	if prof_on:
 		prof_cmd = ""
+		prof_x.fill(0)
 	apply_due()
 	if not world.fell.is_empty():
 		Bridges.rescue(self)   # v0.2.2: colonists of every colony step off a deck that fell
@@ -1283,6 +1286,7 @@ func _step_multi() -> void:
 		pt += prof[3]
 	if _acting != 0: _leave_player()   # (flushes the player left)
 	else: _flush_hero()
+	var p4 := pt
 	creatures.step(self)
 	var ne: int = raids._next_event   # wire-c: typed locals for the untyped raids / army reads (none-rung cost)
 	if tick >= ne:
@@ -1292,9 +1296,17 @@ func _step_multi() -> void:
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	var live: int = army.live
 	if live != 0:
+		if prof_on:
+			pt = Time.get_ticks_usec()
 		army.tick(self)     # stage 5 (army.tick returns at once with no unit rows: the call is skipped)
+		if prof_on:
+			prof_x[0] = Time.get_ticks_usec() - pt
 	if _def_gate[0] != 0 and not defences.is_empty():
+		if prof_on:
+			pt = Time.get_ticks_usec()
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
+		if prof_on:
+			prof_x[1] = Time.get_ticks_usec() - pt
 	if live != 0:
 		live = army.live   # (rows may have died this tick; none can appear without rows)
 	if live != 0:
@@ -1311,8 +1323,8 @@ func _step_multi() -> void:
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
 	if prof_on:
-		prof[4] = Time.get_ticks_usec() - pt   # creatures.step + army.tick
-		pt += prof[4]
+		prof[4] = Time.get_ticks_usec() - p4   # creatures.step + army.tick
+		pt = p4 + prof[4]
 	for p in players:
 		if p != _act: _enter_player(p)
 		colony.step(tick)
@@ -1335,10 +1347,15 @@ func _step_multi() -> void:
 		if ep != _act: _enter_player(ep)
 		explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
 		ei -= 1
+	if prof_on:
+		prof_x[2] = Time.get_ticks_usec() - pt
 	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
 		if _acting != 0: _leave_player()
 		else: _flush_hero()
+		var pc := Time.get_ticks_usec() if prof_on else 0
 		civs.step(tick)
+		if prof_on:
+			prof_x[3] = Time.get_ticks_usec() - pc
 	var home := tick % Explore.HOME_SYNC_TICKS == 0
 	var t30 := tick % 30 == 0
 	var hard := difficulty == Defs.Difficulty.HARD
@@ -1363,11 +1380,21 @@ func _step_multi() -> void:
 		prof[6] = Time.get_ticks_usec() - pt
 	if _acting != 0: _leave_player()   # acting is 0 after every step, every Hero current
 	else: _flush_hero()
+	if prof_on:
+		pt = Time.get_ticks_usec()
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters: arrivals, homecomings, PvP
+	if prof_on:
+		prof_x[4] = Time.get_ticks_usec() - pt
+		pt += prof_x[4]
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
 		if not transport._sim_ev.is_empty(): _transport_events()
+	if prof_on:
+		prof_x[5] = Time.get_ticks_usec() - pt
+		pt += prof_x[5]
 	if not sleep_ready.is_empty(): SleepVote.tick(self)   # lane v021-sleepvote: dawn, hurt, left, joined
+	if prof_on:
+		prof_x[6] = Time.get_ticks_usec() - pt
 	tick += 1
 
 ## One player (MP-CORE perf): today's single-player tick, phase for phase and draw for draw, with no player loops and
@@ -1383,6 +1410,7 @@ func step() -> void:
 	var pt := Time.get_ticks_usec() if prof_on else 0
 	if prof_on:
 		prof_cmd = ""
+		prof_x.fill(0)
 	apply_due()
 	if not world.fell.is_empty():
 		Bridges.rescue(self)   # v0.2.2: colonists of every colony step off a deck that fell
