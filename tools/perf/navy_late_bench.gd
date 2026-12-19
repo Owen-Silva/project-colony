@@ -131,6 +131,9 @@ func _initialize() -> void:
 				print("NLB %s hotrow mover=%d state=%s think=%d us_per_ktick=%d rows_per_tick=%.2f ns_per_row=%d" % [tag, k / 14,
 					AD.STATE_NAMES[(k / 2) % 7], k % 2, s.army.rprof[k] * 1000 / tot, float(s.army.rcnt[k]) / tot,
 					s.army.rprof[k] * 1000 / s.army.rcnt[k]])
+	if s.army != null and "dgc" in s.army:
+		var g: Array = s.army.dgc
+		print("NLB %s dry_goal hit=%d found=%d miss_land=%d miss_noland=%d sum_r_found=%d stamp_changed=%d" % [tag, g[0], g[1], g[2], g[3], g[4], g[5]])
 	quit(0)
 
 # --- setup -------------------------------------------------------------------------------------------------------
