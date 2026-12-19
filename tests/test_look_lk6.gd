@@ -186,7 +186,7 @@ func scene_test_lk6_wind_hook_leaves_and_smoke_follow(t) -> void:
 		a.add_embers(Vector2(500, 400))
 	_step(calm, 3.0)
 	_step(windy, 3.0)
-	var same := calm._leaves.size() == windy._leaves.size()
+	var same: bool = calm._leaves.size() == windy._leaves.size()
 	for i in calm._leaves.size():
 		same = same and (calm._leaves[i][0] as Node2D).position == (windy._leaves[i][0] as Node2D).position
 	t.check(same and not calm._leaves.is_empty(), "calm: leaves fall exactly the same (hook adds nothing)")
@@ -194,7 +194,7 @@ func scene_test_lk6_wind_hook_leaves_and_smoke_follow(t) -> void:
 	t.check(windy.wind_vec().is_equal_approx(Vector2(Ambient.WIND_PX, 0)), "set_wind: direction x strength")
 	_step(calm, 2.0)
 	_step(windy, 2.0)
-	var down := calm._leaves.size() == windy._leaves.size()
+	var down: bool = calm._leaves.size() == windy._leaves.size()
 	for i in calm._leaves.size():
 		down = down and (windy._leaves[i][0] as Node2D).position.x > (calm._leaves[i][0] as Node2D).position.x
 	t.check(down, "wind: every leaf drifts downwind of where it falls when calm")
