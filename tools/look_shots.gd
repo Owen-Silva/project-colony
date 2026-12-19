@@ -20,6 +20,10 @@ extends SceneTree
 ##           air_night   the same at midnight
 ##           map         the world map at its opening zoom, centred on home, after a trip to the nearest settlement
 ##           title       the real title screen of a fresh install (no saved worlds, default home design)
+##           town_dawn   lane look-lk6: the port_noon town and camera just after sunrise (day 3%: no night tint left,
+##                       the dawn mist at full; game/art/ambient.gd mist_for_time), 2x
+##           campfire    lane look-lk6: that colony plus three finished campfires on the first legal tiles near home,
+##                       camera on them, early evening (10 s before nightfall: smoke columns + embers), 2x
 ##         Saves <out>/<view>_<WxH>.png per size. Line: "LOOKSHOT saved <view> <WxH> <path>", last "LOOKSHOT END <view>
 ##         shots=<n> errors=<n>".
 ##  diff:  <godot> --headless --path . -s tools/look_shots.gd -- --diff=<base dir>,<lane dir>,<out dir>
@@ -38,7 +42,7 @@ const SIZES := "1280x720,1920x1080,393x852,320x568"
 const SETTLE := 45               # frames after a resize before the shot (1.5 s at the fixed 30 fps)
 const BOOT := 20                 # frames after main is up before the view is set up
 const VIEWS := ["town_noon", "town_night", "industry", "map", "title", "outpost", "civ_noon", "civ_night", "port_noon",
-	"port_night", "air_noon", "air_night"]
+	"port_night", "air_noon", "air_night", "town_dawn", "campfire"]
 const NIGHT_VIEWS := ["town_night", "civ_night", "port_night", "air_night"]
 
 class Cap extends Logger:
@@ -123,6 +127,10 @@ func _run() -> void:
 			at = _port_town(s, h)
 		elif view in ["air_noon", "air_night"]:
 			at = _port_town(s, h, true)
+		elif view == "town_dawn":
+			at = _port_town(s, h)
+		elif view == "campfire":
+			at = _campfires_near(s, h + Vector2i(2, 2))
 		elif view == "map":
 			var sid := _near_sid(s)
 			if sid >= 0:
@@ -132,6 +140,10 @@ func _run() -> void:
 		_hero_to(s, at)
 		main.set_hand("")
 		s.day_time = Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2 if view in NIGHT_VIEWS else Defs.NIGHT_START / 2
+		if view == "town_dawn":
+			s.day_time = int(Defs.DAY_TICKS * 0.03)        # 18 s after sunrise: the dark has faded (15 s), mist still full
+		elif view == "campfire":
+			s.day_time = Defs.NIGHT_START - 300            # 10 s before nightfall
 		s.paused = true                        # nothing moves from here on
 		if view == "map":
 			main.open_map()
@@ -263,6 +275,37 @@ func _outpost_near(s, h: Vector2i) -> Vector2i:
 	return h + Vector2i(2, 2)
 
 ## Lane look-lk4: the nearest other civ's town, revealed round its centre; returns the camera tile (that centre).
+## Lane look-lk6: three finished campfires on the first legal tiles near `p` (rings outward, every 3rd column and 2nd
+## row so they stand apart), placed and finished like game/bench.gd's blocks. Returns the camera tile: just above their
+## middle, so the smoke columns rise into frame.
+func _campfires_near(s, p: Vector2i) -> Vector2i:
+	var c = s.colony
+	for i in c.stock.size():
+		c.stock[i] += 200
+	var got: Array[Vector2i] = []
+	for off: Vector2i in c._rings(9):
+		if got.size() >= 3:
+			break
+		if posmod(off.x, 3) != 0 or posmod(off.y, 2) != 0 or absi(off.x) > 3:
+			continue
+		var x: int = posmod(p.x + off.x, Defs.WORLD_W)
+		var y: int = p.y + off.y
+		if c.placement_error("campfire", x, y) != "":
+			continue
+		var id: int = c.place("campfire", x, y)
+		if id > 0:
+			c.debug_complete(id)
+			got.append(Vector2i(x, y))
+	s.step()
+	s.events.clear()
+	print("LOOKSHOT campfires at %s" % [got])
+	if got.is_empty():
+		return p
+	var sum := Vector2i.ZERO
+	for g in got:
+		sum += g
+	return sum / got.size() + Vector2i(0, -1)
+
 func _civ_town(s, h: Vector2i) -> Vector2i:
 	var sid := _near_sid(s)
 	if sid < 0:
