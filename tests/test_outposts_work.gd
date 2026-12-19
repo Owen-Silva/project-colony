@@ -146,6 +146,41 @@ func test_outposts_work_store_fills(t) -> void:
 	t.check(held == cut, "logs cut %d but store + ground + hands + stock hold %d" % [cut, held])
 	t.check(c.op_stored_total() == _store_total(c, op), "op_stored_total %d != the store's %d" % [c.op_stored_total(), _store_total(c, op)])
 
+# --- 1b. navy-slow: a claim store nobody can walk to is skipped like any unreachable building -----------------
+# (the 2-player navy soak: a colonist at home holding a claim's load re-picked its unreachable outpost store every
+# 31 ticks, each a failing far search of ~0.5 s, from day 23 on.)
+
+func test_outposts_work_unreachable_store_skipped(t) -> void:
+	var f := _far()
+	var s = f[0]
+	var c = f[1]
+	var op: int = f[3]
+	t.check(_core_live(c, op), "no outpost / claim (core API not live): op %d" % op)
+	if not _core_live(c, op):
+		return
+	var wc := _woodcutter(s, c, f[2])
+	var a = _worker_of(c, wc) if wc > 0 else null
+	t.check(a != null, "no woodcutter worker in the claim (test setup)")
+	if a == null:
+		return
+	t.check(c.room_for(R.LOGS) > 0, "no home room for logs (test setup)")
+	a.carry = R.LOGS
+	a.amt = 3
+	a.task = {}
+	c._think_carrying(a)
+	t.check(String(a.task.get("k", "")) == "haul" and int(a.task.get("to", -9)) == op,
+		"a reachable claim store: the load goes to it (task %s)" % str(a.task))
+	c.building(op).unreach = c.tick + Defs.UNREACH_RETRY_TICKS      # what a failed walk there sets (_mark_unreachable)
+	a.task = {}
+	c._think_carrying(a)
+	t.check(String(a.task.get("k", "")) == "haul" and int(a.task.get("to", -9)) == 0,
+		"an unreachable claim store: the load goes home instead (task %s)" % str(a.task))
+	c.building(op).unreach = c.tick - 1                               # retry time passed: the store is tried again
+	a.task = {}
+	c._think_carrying(a)
+	t.check(String(a.task.get("k", "")) == "haul" and int(a.task.get("to", -9)) == op,
+		"past UNREACH_RETRY_TICKS: the claim store is tried again (task %s)" % str(a.task))
+
 # --- 2. porters move goods home ------------------------------------------------------------------------
 
 func test_outposts_work_porters_home(t) -> void:
