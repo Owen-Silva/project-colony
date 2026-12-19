@@ -34,6 +34,7 @@ const NavyDriver = preload("res://tools/qa/navy_soak_driver.gd")
 const TURNS_PER_FRAME := 24
 const REJOIN_EVERY_MS := 3000
 const LEAVE_HOLD_S := 60.0      # lane navy-n12: the longest a leave waits for ships / planes to be moving
+const STOP_HOLD_S := 90.0       # lane navy-n12s: the longest the restart stop waits for a ship / plane row in motion
 
 var role := "p0"
 var port := 41790
@@ -311,11 +312,20 @@ func _admin(s, now: float) -> void:
 				s.enqueue(Commands.cheat(s.tick, "give", ["logs", 200], pid))
 				s.enqueue(Commands.cheat(s.tick, "give", ["stone", 100], pid))
 		_ev("boatbuilding + logistics + goods for every online colony")
-	if stops_sent < stop_at.size() and now >= float(stop_at[stops_sent]):
+	# lane navy-n12s: long90 (GH 50383559205) restarted with no ship / plane row in motion ("moving 0"), so
+	# restart_mid_flight_same stayed 0. From stop-30 s on, send the next ship round and an air "go" (pre_leave), and
+	# hold the restart (up to STOP_HOLD_S) until a row is in motion, the judge's own test.
+	var stop_due: bool = stops_sent < stop_at.size() and now >= float(stop_at[stops_sent])
+	var stop_hold := false
+	if navy != null and stops_sent < stop_at.size() and now >= float(stop_at[stops_sent]) - 30.0:
+		navy.pre_leave(s, my_pid, now)
+		stop_hold = now < float(stop_at[stops_sent]) + STOP_HOLD_S and navy.rows_moving(s) == 0
+	if stop_due and not stop_hold:
 		stops_sent += 1
 		var why: String = ses.stop_server()
-		_ev("stop asked (restart %d): %s" % [stops_sent, why if why != "" else "sent"])
-	elif not final_stop and now >= end_at:
+		_ev("stop asked (restart %d): %s moving_rows=%d" % [stops_sent, why if why != "" else "sent",
+			navy.rows_moving(s) if navy != null else -1])
+	elif not stop_due and not final_stop and now >= end_at:
 		final_stop = true
 		var why2: String = ses.stop_server()
 		_ev("stop asked (the end): %s" % (why2 if why2 != "" else "sent"))

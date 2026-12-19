@@ -1276,6 +1276,17 @@ func moving_line(s, me: int, what: String, now: float) -> void:
 	_say("%s role=%s t=%.1f tick=%d ships=%d at_sea=%d planes=%d airborne=%d based=%d" % [what, role, now, int(s.tick),
 		m.ships, m.at_sea, m.planes, m.airborne, m.based])
 
+## Ship / plane rows (any faction) in St.MOVE: the judge's restart_mid_flight_same needs one in the "ended" dump.
+func rows_moving(s) -> int:
+	if navy_at < 0.0 or s == null or s.army == null:
+		return 0
+	var a = s.army
+	var n := 0
+	for u in a.n:
+		if a.state[u] == AD.St.MOVE and (a.mover[u] == AD.Mover.SHIP or a.mover[u] == AD.Mover.FLY):
+			n += 1
+	return n
+
 ## Every ship / plane row: u:kind:fac:x:y:fuel:hp:state:vwp (the judge compares the restart's two dumps).
 func dump(s, tag: String) -> void:
 	if navy_at < 0.0 or s == null or s.army == null:
