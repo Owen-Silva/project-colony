@@ -12,8 +12,9 @@ extends SceneTree
 ##     mist full) and midnight, each at game zoom 1 and 2 -> <dir>/game_<day|dawn|night>_<1|2>x.png (1280x720). By day
 ##     one flock is put mid-view so the birds are in frame. Lines "LK6S setup ..", "LK6S saved ..", "LK6S stats ..".
 ##   <godot> --headless --path . -s tools/look_lk6_sheet.gd -- --stack=<dir>
-##     <dir>/sheet.png: columns title | day | dawn | night, rows 1x | 2x; each cell the 640x360 centre of its frame
-##     (title 2x = the title's 320x180 centre scaled x2 nearest; game 2x = the zoom 2 frame). Line "LK6S sheet ..".
+##     <dir>/sheet.png: columns title | day | dawn | night, rows 1x | 2x; each game cell the 640x360 centre of its
+##     frame (2x = the zoom 2 frame). Title 1x = the whole title at half size; title 2x = its misty forest and river
+##     edge (px 40..360 x 300..480) scaled x2 nearest, since the menu fills the centre. Line "LK6S sheet ..".
 
 const Defs = preload("res://sim/defs.gd")
 const Bench = preload("res://game/bench.gd")
@@ -206,8 +207,15 @@ func _cell(dir: String, col: String, z: int) -> Image:
 		return null
 	img.convert(Image.FORMAT_RGBA8)
 	var mid := Vector2i(img.get_width(), img.get_height()) / 2
-	if col == "title" and z == 2:
-		var r := img.get_region(Rect2i(mid - CELL / 4, CELL / 2))
+	if col == "title":
+		# The menu sits in the middle of the title, so a centre crop shows only buttons.
+		# 1x row: the whole title at half size. 2x row: the misty forest and river edge on
+		# the left (title px 40..360 x 300..480), doubled with nearest so the pixels stay sharp.
+		if z == 1:
+			var full := img.duplicate() as Image
+			full.resize(CELL.x, CELL.y, Image.INTERPOLATE_BILINEAR)
+			return full
+		var r := img.get_region(Rect2i(Vector2i(40, 300), CELL / 2))
 		r.resize(CELL.x, CELL.y, Image.INTERPOLATE_NEAREST)
 		return r
 	return img.get_region(Rect2i(mid - CELL / 2, CELL))
