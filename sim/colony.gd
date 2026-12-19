@@ -2106,7 +2106,12 @@ func _think_carrying(a: Dictionary) -> void:
 	if int(a.b) != 0 and op_count() > 0:   # v0.2.3 outposts (lane out-colony): a claim's goods go to its store
 		var wb = building(a.b)
 		var op := claim_op(wb) if wb != null else 0
-		if op > 0:
+		var ob = building(op) if op > 0 else null
+		if op > 0 and not (ob != null and _skip_unreachable(ob)):
+			# navy-slow: a claim store nobody can walk to (QA-1 flag, set by the failed walk) is skipped like any
+			# unreachable building until UNREACH_RETRY_TICKS pass: the load goes the home way below. Before, the
+			# colonist re-picked the same store every 31 ticks, ran a far search (4x MAX_EXPAND, ~0.5 s) that failed
+			# again, and never set the load down (a 10x slower shared sim from day 23 of the 2-player navy soak).
 			var m := mini(a.amt, Outp.store_room(self, op))
 			if m > 0:
 				a.task = {"k": "haul", "s": "dst", "from": -1, "to": op, "r": r, "n": m, "ost": op}
