@@ -47,6 +47,8 @@ var ships = null                    # Navy N2 (ship.gd): ships' planned routes, 
 var dead_by := -1                   # raids.gd H7: the killer row of the unit on_dead reports (-1 none); read inside on_dead only
 # derived fast paths (never saved, never hashed; refreshed at the top of tick and on load), so a world without posts or
 # trap slows pays no untyped reads per think / pick / step:
+var _dg_sea := {}                   # navy-perf: _dry_goal (goal tile, faction) -> [_sea_sig, answer tile or -1, turned-down tiles] (derived, never saved)
+var _dg_w = null
 var _posts := false                 # some squad may have a post (orders.posted: sticky since creation / load)
 var _slows := false                 # defences.has_slows() this tick (slows change only in defences.tick, never mid-army-tick)
 var _avoid := false                 # defences.gd H7b: some trap exists this tick (bandits treat armed hostile traps as blocked)
@@ -1050,6 +1052,31 @@ func _dry_goal(u: int) -> void:
 	if los.tile(gtx, gty) != Defs.Terrain.WATER:
 		return
 	var f := faction[u]
+	var ww := Defs.WORLD_W
+	# navy-perf: a swimmer parked at sea re-asks this on every think for the same goal tile. The last answer per (goal
+	# tile, faction) is kept with a terrain stamp (_sea_sig) and the tiles the scan turned down that were PASSABLE dry
+	# land (a building, a wall). Same stamp, the answer still walkable and every turned-down tile still not: a fresh scan
+	# gives the same tile (rings below the answer had no walkable tile; any tile in its ring that could win was read and
+	# turned down; water and non-PASSABLE land are terrain). Anything else scans again. Derived, never saved or hashed:
+	# a peer without it scans and gets the same answer.
+	var mk := (gty * ww + posmod(gtx, ww)) * AD.FACTION_MAX + f
+	var sig := _sea_sig(gtx, gty)
+	var m = _dg_sea.get(mk)
+	if m != null and int(m[0]) == sig:
+		var res: int = m[1]
+		var ok: bool = res < 0 or los.walkable(res % ww, res / ww, f)
+		if ok:
+			var rj: PackedInt32Array = m[2]
+			for k in rj:
+				if los.walkable(k % ww, k / ww, f):
+					ok = false
+					break
+		if ok:
+			if res >= 0:
+				gx[u] = (res % ww) * AD.SUB + AD.SUB / 2
+				gy[u] = (res / ww) * AD.SUB + AD.SUB / 2
+			return
+	var rej := PackedInt32Array()
 	for r in range(1, Defs.SWIM_RUN_MAX + 1):
 		var best := -1
 		var bx := 0
@@ -1058,19 +1085,52 @@ func _dry_goal(u: int) -> void:
 			var edge := dy == -r or dy == r
 			var dx := -r
 			while dx <= r:
-				var tx := posmod(gtx + dx, Defs.WORLD_W)
+				var tx := posmod(gtx + dx, ww)
 				var ty := gty + dy
 				var d2 := dx * dx + dy * dy
-				if (best < 0 or d2 < best) and ty >= 0 and ty < Defs.WORLD_H \
-						and los.tile(tx, ty) != Defs.Terrain.WATER and los.walkable(tx, ty, f):
-					best = d2
-					bx = tx
-					by = ty
+				if (best < 0 or d2 < best) and ty >= 0 and ty < Defs.WORLD_H:
+					var t: int = los.tile(tx, ty)
+					if t != Defs.Terrain.WATER and Defs.PASSABLE[t]:     # (walkable() is false off PASSABLE terrain)
+						if los.walkable(tx, ty, f):
+							best = d2
+							bx = tx
+							by = ty
+						else:
+							rej.append(ty * ww + tx)
 				dx += 1 if edge else 2 * r
 		if best >= 0:
 			gx[u] = bx * AD.SUB + AD.SUB / 2
 			gy[u] = by * AD.SUB + AD.SUB / 2
+			_dg_keep(mk, [sig, by * ww + bx, rej])
 			return
+	_dg_keep(mk, [sig, -1, rej])
+
+func _dg_keep(mk: int, e: Array) -> void:
+	if _dg_sea.size() >= 4096 and not _dg_sea.has(mk):
+		_dg_sea.clear()
+	_dg_sea[mk] = e
+
+## navy-perf: a stamp of the terrain under _dry_goal's box round tile (tx, ty): the World.edit_ver of each chunk the
+## box touches (each only grows, so any set_tile there changes the sum), World.load_ver above them (colony.gd
+## _range_sig's rule). A new world object drops the memo.
+func _sea_sig(tx: int, ty: int) -> int:
+	var w = los.world
+	if w != _dg_w:
+		_dg_w = w
+		_dg_sea.clear()
+	var ev: Dictionary = w.edit_ver
+	var sig: int = int(w.load_ver) << 40
+	var r := Defs.SWIM_RUN_MAX
+	var cs := Defs.CHUNK_SIZE
+	var cy0 := maxi(ty - r, 0) / cs
+	var cy1 := mini(ty + r, Defs.WORLD_H - 1) / cs
+	var cx0 := floori(float(tx - r) / cs)
+	var cx1 := floori(float(tx + r) / cs)
+	if not ev.is_empty():
+		for cy in range(cy0, cy1 + 1):
+			for cx in range(cx0, cx1 + 1):
+				sig += int(ev.get(cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS), 0))
+	return sig
 
 ## wire-c (wire-b's "for the next army.gd owner"): a garrisoned row never moves and never leaves GARRISON (only
 ## Commands ungarrison, the defences eviction sweep, or CommandsArmy.pin for a DOWNED / routing row take it out).
