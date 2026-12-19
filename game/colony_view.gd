@@ -72,8 +72,8 @@ var shadows: Node2D
 var ambient
 var _hero_shadow: Sprite2D
 var _bld := {}                   # building id -> {"s": Sprite2D, "sh": Sprite2D, "key": String, "fx": Array, "pn": int, "pen": Sprite2D}
-## v023-art-civ: the town ages with the colony. _age = 1 while the colony whose buildings are being updated is modern
-## (Tech.era_of >= 2: Art.AGED kinds draw their ".m" look); _age_gen bumps when any colony's age flips, so each
+## v023-art-civ: the town ages with the colony. _age = the look stage (look-lk1: 0..2 = Art.stage_of_era(Tech.era_of))
+## of the colony whose buildings are being updated (Art.aged_key); _age_gen bumps when any colony's stage flips, so each
 ## building re-checks its sprite key once per flip (one int compare a frame otherwise). View only: no sim or save state.
 var _age := 0
 var _age_gen := 0
@@ -381,21 +381,23 @@ func _update_canopy_fade() -> void:
 	objects.set_fade_points(pts)
 
 ## v023-art-civ: sets _age for the colony whose buildings update next (ck = player id, -1 single-player).
+## Look-lk1: _age is the look stage 0..2 (Art.stage_of_era(Tech.era_of)), no longer a 0/1 modern flag.
 func _set_age(ck: int, colony) -> void:
-	var a := 1 if Tech.era_of(colony) >= 2 else 0
+	var a := Art.stage_of_era(Tech.era_of(colony))
 	_age = a
 	if int(_ages.get(ck, 0)) != a:
 		_ages[ck] = a
 		_age_gen += 1
 
-## The sprite a building draws now: a port's water-side look, a finished aged kind's modern look in a modern colony
-## (_age; Art.AGED + AGED_MORE: Art.is_aged), else building_sprite_name.
+## The sprite a building draws now: a port's water-side look, a finished aged kind's look for the colony's stage
+## (_age; Art.AGED + AGED_MORE: Art.is_aged) and the home variant its tile picks (Art.aged_key), else
+## building_sprite_name.
 func _sprite_key(b: Dictionary) -> String:
 	if b.done and TBA.SIZE.has(b.kind):
 		return port_key(b)
 	var key := building_sprite_name(b.kind, b.done)
-	if _age == 1 and b.done and Art.is_aged(b.kind) and art.has(key + Art.MODERN_SUFFIX):
-		return key + Art.MODERN_SUFFIX
+	if b.done and Art.is_aged(b.kind):
+		return Art.aged_key(art, key, b.kind, _age, int(b.get("x", 0)), int(b.get("y", 0)))
 	return key
 
 func _update_building(b: Dictionary) -> void:

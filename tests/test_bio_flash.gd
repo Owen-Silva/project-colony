@@ -1,0 +1,177 @@
+extends RefCounted
+## Lane bio-flash (Owen 12-18: "when you first load into the game the new biomes dont load in for a few seconds it
+## just shows the old plains biome ... and its trees and stuff"): game/landing_cover.gd, put up by
+## chunk_renderer._sync_planet while a gen 2 landing bake is on the workers. In the real game (main, headless):
+## a gen 2 world's first frames are covered (the renderer is still on the plains table under it) until the swap
+## frame, then the cover fades (FADE_S) and frees itself over the baked biomes; a gen 1 world never gets one; the
+## cover follows the world's visibility (title up = no cover); a second gen 2 landing covers again; the 20 s cap
+## drops it with one "landing cover timeout" line while the bake is still out, and the later swap still lands.
+## Not testable headless: what is drawn (tools/bio_flash_shots.gd shoots the first frames on cloud, base vs lane).
+
+const Bake = preload("res://game/art/biome_bake.gd")
+const LandingCover = preload("res://game/landing_cover.gd")
+const SEED_A := 77
+const SEED_B := 424242
+
+func _main(t, tag: String):
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "bioflash_saves_%s/" % tag
+	m.worlds_dir = t.tmp_dir + "bioflash_worlds_%s/" % tag
+	t.root.add_child(m)
+	m.settings.path = t.tmp_dir + "bioflash_%s.cfg" % tag
+	return m
+
+## One game frame: main (sim, camera, world visibility, chunks.update_view = the swap check), then the cover's own.
+static func _frame(m, d := 0.016) -> void:
+	var c = m.chunks.cover          # (taken first: the swap frame drops the renderer's reference)
+	m._process(d)
+	if c == null or not is_instance_valid(c):
+		c = m.chunks.cover
+	if c != null and is_instance_valid(c) and not c.is_queued_for_deletion():
+		c._process(d)
+
+static func _covers(m) -> Array:
+	var out: Array = []
+	for n in m.chunks.get_children():
+		if n.get_script() == LandingCover and not n.is_queued_for_deletion():
+			out.append(n)
+	return out
+
+## Run frames until the landing bake swaps in (30 s guard). Returns [frames while pending, frames not covered].
+static func _until_swap(t, m) -> Array:
+	var frames := 0
+	var bare := 0
+	var t0 := Time.get_ticks_msec()
+	while m.chunks.bake_pending() and Time.get_ticks_msec() - t0 < 30000:
+		_frame(m)
+		if m.chunks.bake_pending():
+			frames += 1
+			var c = m.chunks.cover
+			if c == null or not is_instance_valid(c) or not c.covering() or c.bg.modulate.a < 1.0:
+				bare += 1
+			OS.delay_msec(5)
+	return [frames, bare]
+
+func scene_test_bio_flash_gen2_cover_until_swap(t) -> void:
+	var m = _main(t, "gen2")
+	Bake.reset()
+	m.start_new_game(SEED_A, 0, -1, 2)
+	var r = m.chunks
+	t.check(r.bake_pending(), "a gen 2 landing bakes on the workers")
+	var c = r.cover
+	t.check(c != null and is_instance_valid(c) and c.get_script() == LandingCover and _covers(m).size() == 1,
+			"the landing call itself put the cover up (before any frame is drawn)")
+	if c == null:
+		m.queue_free()
+		Bake.reset()
+		return
+	t.check(c.layer > m.hud.layer and c.layer > m.hud_colony.layer and c.layer > m.map_layer.layer and c.layer > m.night.layer,
+			"the cover is above the world, the night grade, the map and every HUD (layer %d)" % c.layer)
+	t.check(c.layer < m.title.layer and c.layer < m.sleep.layer, "... and under the title and the sleep dark")
+	t.check(c.bg.mouse_filter == Control.MOUSE_FILTER_IGNORE and c.label.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+			"view only: the cover takes no clicks")
+	_frame(m)
+	t.check(m.world_root.visible and c.visible and c.covering() and is_equal_approx(c.bg.modulate.a, 1.0),
+			"first world frame: the world runs under an opaque cover")
+	t.check(r.planet.gen1, "under it the renderer still draws the plains table (what the player used to see)")
+	var tick0: int = m.sim.tick
+	var fb: Array = _until_swap(t, m)
+	t.check(not r.bake_pending() and not r.planet.gen1, "the bake swapped in (%d frames, %.0f ms)" % [fb[0], r.landing_wait_ms])
+	t.check(fb[1] == 0, "every frame before the swap was covered (%d of %d bare)" % [fb[1], fb[0]])
+	t.check(m.sim.tick > tick0 or fb[0] == 0, "the sim kept ticking under the cover (%d -> %d)" % [tick0, m.sim.tick])
+	t.check(r.cover == null and is_instance_valid(c) and c.fading, "the swap frame starts the fade")
+	t.check(c.bg.modulate.a < 1.0, "the fade is under way on the swap frame (alpha %.2f)" % c.bg.modulate.a)
+	var n := 0
+	while is_instance_valid(c) and not c.is_queued_for_deletion() and n < 60:
+		m._process(0.016)
+		c._process(0.016)
+		n += 1
+	t.check(n * 0.016 <= LandingCover.FADE_S + 0.05, "faded out in %.2f s (FADE_S %.2f)" % [n * 0.016, LandingCover.FADE_S])
+	t.check(_covers(m).is_empty(), "no cover left once the biomes show")
+	print("BIOFLASH gen 2 landing seed %d: %d covered frames, wait %.0f ms, swap %.1f ms, fade %d frames" % [
+			SEED_A, fb[0], r.landing_wait_ms, r.landing_swap_ms, n])
+	# A second gen 2 landing with another set (a new world / load in the same process) covers again.
+	Bake.reset()
+	m.start_new_game(SEED_B, 0, -1, 2)
+	if r.bake_pending():
+		t.check(r.cover != null and is_instance_valid(r.cover) and _covers(m).size() == 1, "second gen 2 landing: covered again")
+		var prev_gen1: bool = r.planet.gen1
+		fb = _until_swap(t, m)
+		t.check(fb[1] == 0 and not r.bake_pending(), "second landing: every frame covered until its swap (%d frames, was gen1 table %s)" % [fb[0], prev_gen1])
+	else:
+		t.check(false, "second gen 2 landing should bake (Bake.reset ran)")
+	m.queue_free()
+	Bake.reset()
+
+func scene_test_bio_flash_gen1_no_cover(t) -> void:
+	var m = _main(t, "gen1")
+	Bake.reset()
+	m.start_new_game(SEED_A, 0, -1, 1)
+	var r = m.chunks
+	t.check(not r.bake_pending() and r.planet.gen1, "a gen 1 world needs no bake")
+	t.check(r.cover == null and _covers(m).is_empty(), "gen 1: no cover at the landing")
+	for i in 5:
+		_frame(m)
+	t.check(r.cover == null and _covers(m).is_empty() and m.world_root.visible, "gen 1: no cover on any frame, world shown")
+	m.queue_free()
+	Bake.reset()
+
+func scene_test_bio_flash_cover_follows_world_visibility(t) -> void:
+	var m = _main(t, "vis")
+	Bake.reset()
+	m.start_new_game(SEED_A, 0, -1, 2)
+	var c = m.chunks.cover
+	t.check(c != null and m.chunks.bake_pending(), "covered landing")
+	if c == null:
+		m.queue_free()
+		Bake.reset()
+		return
+	m.title.visible = true
+	_frame(m)
+	t.check(not m.world_root.visible and not c.visible, "title up: world hidden, no cover over the title")
+	m.title.visible = false
+	_frame(m)
+	t.check(m.world_root.visible and c.visible and c.covering(), "title gone: the cover is back over the world")
+	m.chunks.drain_bake()
+	t.check(not m.chunks.bake_pending() and c.fading and m.chunks.cover == null, "drain_bake (the swap) fades it")
+	m.queue_free()
+	Bake.reset()
+
+func scene_test_bio_flash_cap_drops_cover(t) -> void:
+	var m = _main(t, "cap")
+	Bake.reset()
+	var cap0: int = LandingCover.cap_ms
+	var n0: int = LandingCover.timeouts
+	LandingCover.cap_ms = 30
+	m.start_new_game(SEED_A, 0, -1, 2)
+	var r = m.chunks
+	var c = r.cover
+	t.check(c != null and r.bake_pending(), "covered landing")
+	if c != null:
+		OS.delay_msec(40)
+		c._process(0.016)              # the cover's own frame only: the bake stays pending (no update_view swap)
+		t.check(r.bake_pending() and c.timed_out and c.fading and LandingCover.timeouts == n0 + 1,
+				"the cap dropped the cover while the bake was still pending")
+		var k := 0
+		while is_instance_valid(c) and not c.is_queued_for_deletion() and k < 60:
+			c._process(0.016)
+			k += 1
+		t.check(_covers(m).is_empty(), "cover gone after the cap")
+	r.drain_bake()
+	t.check(not r.bake_pending() and not r.planet.gen1 and _covers(m).is_empty(), "the late swap still lands, no new cover")
+	LandingCover.cap_ms = cap0
+	m.queue_free()
+	Bake.reset()
+
+## The MP guest's landing (a join / rejoin: main._attach(s, true), the path a snapshot takes) covers the same way.
+func scene_test_bio_flash_mp_attach_covers(t) -> void:
+	var m = _main(t, "mp")
+	Bake.reset()
+	m._attach(m.new_sim(SEED_B, 0, -1, 2), true)
+	var r = m.chunks
+	t.check(r.bake_pending() and r.cover != null and is_instance_valid(r.cover), "MP attach of a gen 2 world: covered")
+	var fb: Array = _until_swap(t, m)
+	t.check(fb[1] == 0 and not r.bake_pending() and not r.planet.gen1, "MP attach: every frame covered until the swap (%d frames)" % fb[0])
+	m.queue_free()
+	Bake.reset()

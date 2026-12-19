@@ -38,15 +38,20 @@ static func build(s, seed: int) -> void:
 static func _pale(im: Image, x: int, base: int, w: int, h: int, k: int) -> void:
 	var l := B._lay(im)
 	var top := base - h
-	Px.rect(l, x, top + 2, w, h - 2, P.WOOD[2])
-	Px.rect(l, x, top + 2, 1, h - 2, P.WOOD[3])
-	Px.rect(l, x + w - 1, top + 2, 1, h - 2, P.WOOD[1])
+	# look-lk2: unpeeled stakes (bark ramp: lit left, shaded right) with a hewn point, so the palisade frames the
+	# peeled-log storehouse instead of melting into it
+	Px.rect(l, x, top + 2, w, h - 2, P.BARK[2])
+	Px.rect(l, x, top + 2, 1, h - 2, P.BARK[3])
+	Px.rect(l, x + w - 1, top + 2, 1, h - 2, P.BARK[1])
 	Px.rect(l, x + 1, top, w - 2, 1, P.PLANK[3])
 	Px.rect(l, x, top + 1, w, 1, P.PLANK[2])
 	Px.put(l, x, top + 1, P.PLANK[3])
 	Px.put(l, x + w - 1, top + 1, P.PLANK[1])
+	Px.rect(l, x, top + 2, w, 1, P.BARK[1])               # bark lip under the hewn point
 	if h > 12:
-		Px.put(l, x + 1 + k % maxi(w - 2, 1), top + 5 + (k * 7) % (h - 9), P.WOOD[1])
+		var ky := top + 5 + (k * 7) % (h - 9)
+		Px.put(l, x + 1 + k % maxi(w - 2, 1), ky, P.BARK[0])
+		Px.put(l, x + 1 + (k + 1) % maxi(w - 2, 1), ky + 6 - (k % 3), P.BARK[3])
 	B._stamp(im, l)
 
 ## Horizontal rail (2 px) across a run of logs, outlined.
@@ -105,13 +110,17 @@ static func _trading_post(seed: int) -> Image:
 	_standard(im, 59, 7, 10, 9)
 	# storehouse: walls of peeled logs (6 courses), stone footing, plank door with iron straps, lit window
 	var wall := B._lay(im)
+	# look-lk2: peeled logs in the wood ramp (lit crown, body, shaded underside, a check crack and knots)
 	for i in 6:
 		var y := 60 + i * 4
-		Px.rect(wall, 11, y, 35, 4, P.BARK[2])
-		Px.rect(wall, 11, y, 35, 1, P.BARK[3])
-		Px.rect(wall, 11, y + 3, 35, 1, P.BARK[1])
-		for k in 3:
-			Px.put(wall, 14 + Px.hash3(i, k, seed) % 29, y + 1 + k % 2, P.BARK[1])
+		Px.rect(wall, 11, y, 35, 4, P.WOOD[2])
+		Px.rect(wall, 11, y, 35, 1, P.WOOD[4])
+		Px.rect(wall, 11, y + 1, 35, 1, P.WOOD[3])
+		Px.rect(wall, 11, y + 3, 35, 1, P.WOOD[1])
+		var cx := 13 + Px.hash3(i, 9, seed) % 20
+		Px.rect(wall, cx, y + 2, 5 + i % 3, 1, P.WOOD[1])
+		for k in 2:
+			Px.put(wall, 14 + Px.hash3(i, k, seed) % 29, y + 1 + k % 2, P.WOOD[0])
 	B._stone_course(wall, 10, 84, 37, 3, r)
 	Px.rect(wall, 27, 67, 12, 17, P.WOOD[0])
 	B._vboards(wall, 28, 68, 10, 16, P.PLANK, 2, 5, r)
@@ -162,7 +171,37 @@ static func _trading_post(seed: int) -> Image:
 		Px.rect(gp, gx - 1, 70, 7, 1, P.WOOD[1])
 		B._stamp(im, gp)
 		_lantern(im, gx + 2, 63)
+	_pelt(im, 11, 86)
 	return im
+
+## Look-lk2: a beaver pelt laced into a willow hoop, leaning on the front-left palisade (furs are what the
+## post trades in). Bark pales behind it, so the pale hide reads at 1x.
+static func _pelt(im: Image, cx: int, cy: int) -> void:
+	var l := B._lay(im)
+	Px.ellipse(l, cx + 0.5, cy + 0.5, 5.0, 6.0, P.WOOD[3])          # hoop
+	Px.ellipse(l, cx + 0.5, cy + 0.5, 4.0, 5.0, P.WOOD[1])
+	Px.ellipse(l, cx + 0.5, cy + 0.5, 3.2, 4.2, P.LEATHER[2])       # hide (flesh side)
+	Px.rect(l, cx - 2, cy - 3, 3, 1, P.LEATHER[3])
+	Px.rect(l, cx - 3, cy - 2, 1, 4, P.LEATHER[3])
+	Px.rect(l, cx + 3, cy, 1, 3, P.LEATHER[1])
+	Px.rect(l, cx - 1, cy + 4, 3, 1, P.LEATHER[1])
+	for d in [Vector2i(0, -5), Vector2i(-4, 0), Vector2i(4, 0), Vector2i(0, 5)]:
+		Px.put(l, cx + d.x, cy + d.y, P.PLANK[3])                       # lacing
+	B._stamp(im, l)
+
+static var _mesh_img: Image = null
+
+## Look-lk2: the depot's chain-link mesh (x 6..66, y 37..51 diamonds), built once and blended: same pixels as the
+## old per-pixel put loop, a fraction of the build time.
+static func _mesh() -> Image:
+	if _mesh_img == null:
+		var m := Px.img(61, 15)
+		for xx in range(6, 67):
+			for yy in range(37, 52):
+				if (xx + yy) % 4 == 0 or (xx - yy + 400) % 4 == 0:
+					Px.put(m, xx - 6, yy - 37, P.METAL[2])
+		_mesh_img = m
+	return _mesh_img
 
 ## Iron lantern standing on a post top: cap + ring, FIRE glass (glows at night), base plate. (cx, top) = cap centre.
 static func _lantern(im: Image, cx: int, top: int) -> void:
@@ -192,10 +231,7 @@ static func _depot(seed: int) -> Image:
 	Px.rect(im, 8, 52, 1, 42, P.WOOL[3])
 	Px.rect(im, 22, 93, 26, 1, P.BRASS[3])
 	# steel mesh fence along the back
-	for xx in range(6, 67):
-		for yy in range(37, 52):
-			if (xx + yy) % 4 == 0 or (xx - yy + 400) % 4 == 0:
-				Px.put(im, xx, yy, P.METAL[2])
+	im.blend_rect(_mesh(), Rect2i(0, 0, 61, 15), Vector2i(6, 37))
 	Px.rect(im, 6, 36, 61, 1, P.METAL[3])
 	for fx in range(6, 67, 10):
 		var fp := B._lay(im)
