@@ -47,6 +47,8 @@ var ships = null                    # Navy N2 (ship.gd): ships' planned routes, 
 var dead_by := -1                   # raids.gd H7: the killer row of the unit on_dead reports (-1 none); read inside on_dead only
 # derived fast paths (never saved, never hashed; refreshed at the top of tick and on load), so a world without posts or
 # trap slows pays no untyped reads per think / pick / step:
+var _dg_sea := {}                   # navy-perf: _dry_goal all-water goal tiles -> _sea_sig (derived, never saved)
+var _dg_w = null
 var _posts := false                 # some squad may have a post (orders.posted: sticky since creation / load)
 var _slows := false                 # defences.has_slows() this tick (slows change only in defences.tick, never mid-army-tick)
 var _avoid := false                 # defences.gd H7b: some trap exists this tick (bandits treat armed hostile traps as blocked)
@@ -1121,7 +1123,16 @@ func _dry_goal(u: int) -> void:
 	var gty := gy[u] >> 8
 	if los.tile(gtx, gty) != Defs.Terrain.WATER:
 		return
+	# navy-perf: a goal with nothing but WATER within SWIM_RUN_MAX (a squad sent to a point out at sea) finds no dry
+	# tile, so the goal stays: remembered per goal tile with a terrain stamp (_sea_sig), it is not rescanned on every
+	# think until a tile in those chunks is edited. All-water depends on terrain alone (walkable() is only asked of
+	# non-water tiles), so walls and buildings cannot change it. Derived, never saved: a peer without it scans, same answer.
+	var mk := gty * Defs.WORLD_W + posmod(gtx, Defs.WORLD_W)
+	var sig := _sea_sig(gtx, gty)
+	if int(_dg_sea.get(mk, -1)) == sig:
+		return
 	var f := faction[u]
+	var land := false
 	for r in range(1, Defs.SWIM_RUN_MAX + 1):
 		var best := -1
 		var bx := 0
@@ -1134,15 +1145,43 @@ func _dry_goal(u: int) -> void:
 				var ty := gty + dy
 				var d2 := dx * dx + dy * dy
 				if (best < 0 or d2 < best) and ty >= 0 and ty < Defs.WORLD_H \
-						and los.tile(tx, ty) != Defs.Terrain.WATER and los.walkable(tx, ty, f):
-					best = d2
-					bx = tx
-					by = ty
+						and los.tile(tx, ty) != Defs.Terrain.WATER:
+					land = true
+					if los.walkable(tx, ty, f):
+						best = d2
+						bx = tx
+						by = ty
 				dx += 1 if edge else 2 * r
 		if best >= 0:
 			gx[u] = bx * AD.SUB + AD.SUB / 2
 			gy[u] = by * AD.SUB + AD.SUB / 2
 			return
+	if not land:     # every in-world tile of the (2R+1)^2 box was read (best stayed -1) and was WATER
+		if _dg_sea.size() >= 4096:
+			_dg_sea.clear()
+		_dg_sea[mk] = sig
+
+## navy-perf: a stamp of the terrain under _dry_goal's box round tile (tx, ty): the World.edit_ver of each chunk the
+## box touches (each only grows, so any set_tile there changes the sum), World.load_ver above them (colony.gd
+## _range_sig's rule). A new world object drops the memo.
+func _sea_sig(tx: int, ty: int) -> int:
+	var w = los.world
+	if w != _dg_w:
+		_dg_w = w
+		_dg_sea.clear()
+	var ev: Dictionary = w.edit_ver
+	var sig: int = int(w.load_ver) << 40
+	var r := Defs.SWIM_RUN_MAX
+	var cs := Defs.CHUNK_SIZE
+	var cy0 := maxi(ty - r, 0) / cs
+	var cy1 := mini(ty + r, Defs.WORLD_H - 1) / cs
+	var cx0 := floori(float(tx - r) / cs)
+	var cx1 := floori(float(tx + r) / cs)
+	if not ev.is_empty():
+		for cy in range(cy0, cy1 + 1):
+			for cx in range(cx0, cx1 + 1):
+				sig += int(ev.get(cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS), 0))
+	return sig
 
 ## wire-c (wire-b's "for the next army.gd owner"): a garrisoned row never moves and never leaves GARRISON (only
 ## Commands ungarrison, the defences eviction sweep, or CommandsArmy.pin for a DOWNED / routing row take it out).
