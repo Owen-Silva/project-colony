@@ -1,33 +1,16 @@
-**New in v0.2.6: a cleaner first look at your world, and a new look for towns, industry, outposts and ports**
+**New in v0.2.7: a fix for long games that slowed down sharply**
 
-**Get v0.2.6**
-- **On v0.2.5: press Update in the game.** It downloads and installs v0.2.6 and keeps your saves.
-- **On v0.2.4 or older: download v0.2.6 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions can't update themselves; from v0.2.5 on, the game does.
-- **Your saves carry over.** Everyone needs v0.2.6 to play together: v0.2.5 and v0.2.6 can't join each other's worlds.
+**Get v0.2.7**
+- **On v0.2.5 or v0.2.6: press Update in the game.** It downloads and installs v0.2.7 and keeps your saves.
+- **On v0.2.4 or older: download v0.2.7 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions can't update themselves; from v0.2.5 on, the game does.
+- **Your saves carry over.** Everyone needs v0.2.7 to play together: v0.2.6 and v0.2.7 can't join each other's worlds.
 
-**Loading a world**
-- **No more plain grass first:** when a world loads (a new world, a saved world or joining a friend), a short dark "Loading world..." screen now covers it until its real ground, trees and plants are ready, instead of a few seconds of the old plains grass and trees before the real biomes popped in. It fades out the moment the world is ready (and never stays more than 20 seconds).
-- **A shorter wait:** that biome build now runs ahead of the other background work, on all but two of your CPU cores, so the game keeps its frame rate under the cover.
-
-**Homes and town buildings that grow with your colony**
-- Shelters, houses and stone houses now have three looks as your colony moves through the eras: thatch, timber and rubble stone at the start; clay tile or slate roofs, plaster or dressed stone and glazed windows in the gunpowder era; and the modern look after that.
-- Each home comes in three versions (roof colours, walls and small details such as chimneys, window boxes, fences, lean-tos and ivy), so a street of houses no longer looks copy-pasted. Every player and every reload sees the same house the same way.
-- The school, clinic and university get an early-era look too: an oak-framed schoolhouse with a bell frame, a thatched infirmary with a green cross, and a stone college with a tower. Their old looks now show in the gunpowder era.
-
-**Industry and outposts**
-- Redrawn industry: brick stacks and hearths, a slate-roofed sandstone smithy, the powder mill's wheel on a timber frame with splashing paddles, mine timbers and rail sleepers, a research hut with a stone base and a ribbed dome, and an arsenal with dressed-stone corners and base.
-- At night the research hut, smithy and arsenal light their windows and the mine its lantern. Lit windows now glow on the glass only, not on the walls and frames around them.
-- An early outpost is now a log storehouse behind a bark palisade, with a stretched pelt by the gate.
-
-**Ground and water**
-- Grass and rock ground look cleaner, with fewer repeating patterns across the map; grass tufts, flower leaves and moss on boulders match the new grass.
-- Water is flat and clean, with a foam edge that moves in and out, a swell that rolls in to the shore, and darker wet banks on rivers and coasts.
-
-**Other civilizations and ports**
-- Other civilizations' towns get light and shade on their buildings and different roof colours from one building to the next. At night only their windows and fires glow, and towers with many lamps no longer light up the night screen white.
-- The dock is a two-storey plank store with a hoist and lit windows; the harbour has a stone yard, a two-storey warehouse and a taller crane; the airport has a two-storey glass terminal, a taller control tower with its beacon and marked stands. At night their glow stays on glass and lamps.
+**Fixed**
+- **A colonist could get stuck on an outpost it can't walk to.** An outpost on a coast can be one your colonists can't reach on foot (on an island or across water, reached by ship). A colonist carrying goods from that outpost's land kept setting off for its store, ran a long search for a walking path that was never found, and tried again about a second later, over and over, while the goods stayed in their hands. Each of those searches cost the game time, so a long game could slow down sharply.
+- Now that colonist takes the goods to your home storage instead and tries the outpost again a minute later, the same way colonists already skip any other building they can't reach.
 
 **Earlier**
+- v0.2.6: a "Loading world..." cover instead of plain grass while a world loads, and a new look for homes, town buildings, industry, outposts, ground, water, other civilizations and ports.
 - v0.2.5: updates that finish on a slow connection (the download comes in pieces, resumes after a drop, and Retry carries on where it stopped).
 - v0.2.4: one way to place buildings everywhere, outposts that unlock with Logistics, Add crew that takes anyone idle, survivable Chill nights, public builds that buy their own materials, a balanced tax start at the charter, and a frozen friend dropped after 10 seconds in multiplayer.
 - v0.2.3: bridges, docks, harbours and airports with boat and plane lines, outposts on land away from home, freight companies (citizens worlds) and family storage.
@@ -42,7 +25,7 @@
 - v0.1.5: sleep through the night (**Z**), an off-hand slot for the building you held before (**F**), delete waypoints plus a Home marker back to your landing site, your coordinates after researching **Surveying**, and smoother mornings with no stutter at dawn.
 - Music: calm songs play now and then while you build, with quiet gaps between them.
 
-**Project Colony v0.2.6, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
+**Project Colony v0.2.7, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
 
 **How to play on Windows**
 1. Download **ProjectColony-windows.zip** below and unzip it anywhere.
@@ -58,7 +41,7 @@
 
 This is an early build: expect bugs and missing features. Not meant for children under 13.
 
-Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.6-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.6-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
+Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.7-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.7-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
 
 **Music credits** (thank you!): 'Solace' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au; 'Meadow Thoughts' by écrivain (CC0, https://opengameart.org/content/meadow-thoughts); 'November Snow' by The Cynic Project (CC0, pixelsphere.org / cynicmusic.com); 'Underwater Theme' by Cleyton RX (CC0, https://opengameart.org/content/underwater-theme).
 
