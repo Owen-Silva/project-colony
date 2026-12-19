@@ -119,6 +119,13 @@ func _initialize() -> void:
 		b.sort()
 		line += " %s=%d->%d" % [names2[i], a[a.size() / 2], b[b.size() / 2]]
 	print("NLB %s fifth first->last%s final_hash=%d" % [tag, line, int(s.state_hash())])
+	if s.army != null and s.army.rprof.size() == 70:
+		var tot := nwin * win
+		for k in 70:
+			if s.army.rcnt[k] > 0:
+				print("NLB %s hotrow mover=%d state=%s think=%d us_per_ktick=%d rows_per_tick=%.2f ns_per_row=%d" % [tag, k / 14,
+					AD.STATE_NAMES[(k / 2) % 7], k % 2, s.army.rprof[k] * 1000 / tot, float(s.army.rcnt[k]) / tot,
+					s.army.rprof[k] * 1000 / s.army.rcnt[k]])
 	quit(0)
 
 # --- setup -------------------------------------------------------------------------------------------------------

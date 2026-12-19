@@ -59,6 +59,9 @@ var prof_worst_us := 0
 ## classify + lists + rethink, hot rows, closing rows, warm rows, Air.tick, breath + squads' second]
 var aprof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0])
 var _pt := 0
+## navy-perf (bench only, while profile): hot-loop usec and row count by (mover * 7 + state at the row's start) * 2 + thinks
+var rprof := PackedInt64Array()
+var rcnt := PackedInt64Array()
 
 func _pmark(k: int) -> void:
 	var tn := Time.get_ticks_usec()
@@ -580,8 +583,23 @@ func tick(s) -> void:
 	var mper := AD.MORALE_TICKS * AD.MORALE_K
 	var mph := now % mper
 	var fa_on := not _fa.is_empty()     # v0.2.1 L6: some squad has a FIRE_AREA tile (else one bool per row)
+	var rp_on := profile
+	var rp_t := 0
+	var rp_k := -1
+	if rp_on and rprof.size() != 70:
+		rprof.resize(70)
+		rprof.fill(0)
+		rcnt.resize(70)
+		rcnt.fill(0)
 	for i in _hot_n:
 		var u := _hot[i]
+		if rp_on:
+			var tn := Time.get_ticks_usec()
+			if rp_k >= 0:
+				rprof[rp_k] += tn - rp_t
+				rcnt[rp_k] += 1
+			rp_t = tn
+			rp_k = (mover[u] * 7 + state[u]) * 2 + (1 if (u & ((1 << AD.THINK_SHIFT) - 1)) == ph else 0)
 		var st := state[u]
 		if st == AD.St.FREE:
 			continue
@@ -632,6 +650,9 @@ func tick(s) -> void:
 			_step(u, gx[u], gy[u], 1)
 		elif st == AD.St.GARRISON and target[u] >= 0 and not (stand[u] == 1 and ready[u] > now):
 			_act_garrison(u, 1)
+	if rp_on and rp_k >= 0:
+		rprof[rp_k] += Time.get_ticks_usec() - rp_t
+		rcnt[rp_k] += 1
 	if profile:
 		_pmark(3)
 	if _close.size() > 0:
