@@ -119,7 +119,7 @@ func _initialize() -> void:
 		b.sort()
 		line += " %s=%d->%d" % [names2[i], a[a.size() / 2], b[b.size() / 2]]
 	print("NLB %s fifth first->last%s final_hash=%d" % [tag, line, int(s.state_hash())])
-	if s.army != null and s.army.rprof.size() == 70:
+	if s.army != null and "rprof" in s.army and s.army.rprof.size() == 70:
 		var tot := nwin * win
 		var tn := ["pick", "order_goal", "slot_goal", "og_slot", "ship_sail", "ship_step", "step", "dry_goal", "s_wp", "s_wpmove", "s_vmove", "s_request"]
 		for k in tn.size():
