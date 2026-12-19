@@ -49,7 +49,6 @@ var dead_by := -1                   # raids.gd H7: the killer row of the unit on
 # trap slows pays no untyped reads per think / pick / step:
 var _dg_sea := {}                   # navy-perf: _dry_goal (goal tile, faction) -> [_sea_sig, answer tile or -1, turned-down tiles] (derived, never saved)
 var _dg_w = null
-var dgc := [0, 0, 0, 0, 0, 0]   # navy-perf PROBE: hit, found(scan), recheck failed, none(scan), -, stamp changed
 var _posts := false                 # some squad may have a post (orders.posted: sticky since creation / load)
 var _slows := false                 # defences.has_slows() this tick (slows change only in defences.tick, never mid-army-tick)
 var _avoid := false                 # defences.gd H7b: some trap exists this tick (bandits treat armed hostile traps as blocked)
@@ -58,26 +57,6 @@ var profile := false                # arena: time every tick (wall clock; never 
 var prof_ticks := 0
 var prof_sum_us := 0
 var prof_worst_us := 0
-## navy-perf (bench only, while profile): usec summed per part of tick: [orders + supply, los + vehicles + shells,
-## classify + lists + rethink, hot rows, closing rows, warm rows, Air.tick, breath + squads' second]
-var aprof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0])
-var _pt := 0
-## navy-perf (bench only, while profile): hot-loop usec and row count by (mover * 7 + state at the row's start) * 2 + thinks
-var rprof := PackedInt64Array()
-var rcnt := PackedInt64Array()
-## navy-perf (bench only): usec and calls of [_think's _pick, _order_goal, slot_goal, -, hot ship on-route sail, hot ship
-## _step (off route), hot non-ship _step, -]
-var tprof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-var tcnt := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-
-func _tp(k: int, t0: int) -> void:
-	tprof[k] += Time.get_ticks_usec() - t0
-	tcnt[k] += 1
-
-func _pmark(k: int) -> void:
-	var tn := Time.get_ticks_usec()
-	aprof[k] += tn - _pt
-	_pt = tn
 var n_hot := 0
 var n_warm := 0
 var _hot := PackedInt32Array()
@@ -534,7 +513,6 @@ func tick(s) -> void:
 	if live == 0:
 		return
 	var t0 := Time.get_ticks_usec() if profile else 0
-	_pt = t0
 	if s != null:
 		sim = s
 		now = s.tick
@@ -554,8 +532,6 @@ func tick(s) -> void:
 		_posts = false
 		_blk = false
 	supply.tick(now)               # wire-c H1: the away squads' slice (returns at once with none away)
-	if profile:
-		_pmark(0)
 	_slows = defences != null and defences.has_slows()
 	_avoid = defences != null and not defences.r_key.is_empty()   # (traps are added/removed by commands, never mid-tick)
 	los.begin_tick()
@@ -563,8 +539,6 @@ func tick(s) -> void:
 		veh.tick(self, now)        # v0.2.1 L7: queued vehicle paths (<= 4 a tick), mechanics' repairs once a second
 	if shells_n > 0:
 		shells_step()              # v0.2.1 L6: shells due this tick land (before the lists: a kill frees its row)
-	if profile:
-		_pmark(1)
 	var fm := 0
 	for g in AD.FACTION_MAX:
 		if fac_n[g] > 0:
@@ -586,31 +560,14 @@ func tick(s) -> void:
 	_npk = 0
 	if _rp.size() > 0:
 		_rethink_due()     # v021-ladder2: the last 2 ticks' kills' staggered attackers (v021-ladder3: and put-off re-picks)
-	if profile:
-		_pmark(2)
 	var ph := now & ((1 << AD.THINK_SHIFT) - 1)
 	# v021-ladder4: morale on a MORALE_K-second phase by id (u mod 60 == now mod 60, secs = MORALE_K): half the rows
 	# per tick, each with the rates of 2 s. The dense opening of a 2000-unit battle paid ~1.9 ms a tick for it
 	var mper := AD.MORALE_TICKS * AD.MORALE_K
 	var mph := now % mper
 	var fa_on := not _fa.is_empty()     # v0.2.1 L6: some squad has a FIRE_AREA tile (else one bool per row)
-	var rp_on := profile
-	var rp_t := 0
-	var rp_k := -1
-	if rp_on and rprof.size() != 70:
-		rprof.resize(70)
-		rprof.fill(0)
-		rcnt.resize(70)
-		rcnt.fill(0)
 	for i in _hot_n:
 		var u := _hot[i]
-		if rp_on:
-			var tn := Time.get_ticks_usec()
-			if rp_k >= 0:
-				rprof[rp_k] += tn - rp_t
-				rcnt[rp_k] += 1
-			rp_t = tn
-			rp_k = (mover[u] * 7 + state[u]) * 2 + (1 if (u & ((1 << AD.THINK_SHIFT) - 1)) == ph else 0)
 		var st := state[u]
 		if st == AD.St.FREE:
 			continue
@@ -652,30 +609,17 @@ func tick(s) -> void:
 			if _sroute and mover[u] == AD.Mover.SHIP and ships.route.has(u):
 				# Navy N2: a ship on a planned route sails on its SHIP_K phase only, SHIP_K ticks' worth (_sfollow;
 				# _step -> _vstep's dispatch inline: an empty tank stands still)
-				var _q0 := Time.get_ticks_usec() if profile else 0
-				var _qs := (u + now) % Ships.SHIP_K == 0 and (fuelmax[u] <= 0 or fuel[u] > 0) and _sfollow(u, gx[u], gy[u], Ships.SHIP_K)
-				if profile: _tp(4, _q0)
-				if _qs:
+				if (u + now) % Ships.SHIP_K == 0 and (fuelmax[u] <= 0 or fuel[u] > 0) and _sfollow(u, gx[u], gy[u], Ships.SHIP_K):
 					state[u] = AD.St.IDLE
 				continue
-			var _q0 := Time.get_ticks_usec() if profile else 0
-			var _qs := _step(u, gx[u], gy[u], 1)
-			if profile: _tp(5 if mover[u] == AD.Mover.SHIP else 6, _q0)
-			if _qs:
+			if _step(u, gx[u], gy[u], 1):
 				state[u] = AD.St.IDLE
 		elif st == AD.St.ROUT and (x[u] != gx[u] or y[u] != gy[u]):
 			_step(u, gx[u], gy[u], 1)
 		elif st == AD.St.GARRISON and target[u] >= 0 and not (stand[u] == 1 and ready[u] > now):
 			_act_garrison(u, 1)
-	if rp_on and rp_k >= 0:
-		rprof[rp_k] += Time.get_ticks_usec() - rp_t
-		rcnt[rp_k] += 1
-	if profile:
-		_pmark(3)
 	if _close.size() > 0:
 		_closing_tick()
-	if profile:
-		_pmark(4)
 	_wide = true
 	var bucket: PackedInt32Array = _warm[now % AD.WARM_K]
 	# warm morale: one step in 2 * MORALE_K (every MORALE_K s, as hot rows), by id, with the rates of MORALE_K s
@@ -696,12 +640,8 @@ func tick(s) -> void:
 		if state[u] != AD.St.IDLE or (fa_on and (flags[u] & AREA_FIRE_FLAGS) != 0):
 			_act(u, AD.WARM_K)     # (an IDLE indirect gun on a FIRE_AREA order shells from _act's head)
 	_wide = false
-	if profile:
-		_pmark(5)
 	if not _planes.is_empty():
 		Air.tick(self)     # navy-n3: based planes fly, fight, land and crash (air.gd)
-	if profile:
-		_pmark(6)
 	if _swim_live:
 		_breath_tick()
 	var sph := now % AD.MORALE_TICKS
@@ -713,7 +653,6 @@ func tick(s) -> void:
 				_sup_home(sq)
 	_npk = 0     # v021-ladder3: 0 between ticks, so a loaded game counts picks made outside tick the same way
 	if profile:
-		_pmark(7)
 		var dt_us := Time.get_ticks_usec() - t0
 		prof_ticks += 1
 		prof_sum_us += dt_us
@@ -973,14 +912,10 @@ func _think(u: int) -> void:
 					tdx = Defs.wrap_delta_sub(x[v], x[u])
 				var tdy := y[v] - y[u]
 				_pcap = int(sqrt(float(tdx * tdx + tdy * tdy))) + 1 + REPICK_NEAR
-				var _q0 := Time.get_ticks_usec() if profile else 0
 				best = _pick(u, acq, det)
-				if profile: _tp(0, _q0)
 				_pcap = 0
 			else:
-				var _q0 := Time.get_ticks_usec() if profile else 0
 				best = _pick(u, acq, det)
-				if profile: _tp(0, _q0)
 		wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)   # warm: next re-pick 30 ticks on (hot 32-39)
 		if best != -1 and (op != AD.Op.ATTACK or best != squads.otarget[sq]) and _wet_way(u, best):
 			# its own pick across water (not its ATTACK order's target): a chase never wades in (_enter stops it at
@@ -1006,18 +941,14 @@ func _think(u: int) -> void:
 		state[u] = AD.St.IDLE
 		return
 	if sq >= 0 and squads.ox[sq] >= 0 and (op == AD.Op.RETREAT or ((op == AD.Op.MOVE or op == AD.Op.ENGAGE or op == AD.Op.ATTACK) and not (morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0))):   # (_wavers(u), inline)
-		var _q0 := Time.get_ticks_usec() if profile else 0
 		_order_goal(u, sq)
-		if profile: _tp(1, _q0)
 		var dx := gx[u] - x[u]
 		if dx > HALF_W or dx <= -HALF_W:
 			dx = Defs.wrap_delta_sub(gx[u], x[u])
 		var dy := gy[u] - y[u]
 		state[u] = AD.St.IDLE if dx == 0 and dy == 0 else AD.St.MOVE
 	elif _posts and sq >= 0 and op == AD.Op.HOLD and squads.post_x[sq] >= 0 and orders != null:
-		var _q0 := Time.get_ticks_usec() if profile else 0
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # holding: idle members walk back to their slot
-		if profile: _tp(2, _q0)
 		gx[u] = g.x
 		gy[u] = g.y
 		_dry_goal(u)
@@ -1086,14 +1017,10 @@ func _think_fire_area(u: int, sq: int) -> void:
 ## facing, FORMS spacing apart, by member index (lane A2's formations.gd replaces this).
 func _order_goal(u: int, sq: int) -> void:
 	if orders != null:
-		var _q0 := Time.get_ticks_usec() if profile else 0
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # formations.gd slots around the order point
-		if profile: _tp(3, _q0)
 		gx[u] = g.x
 		gy[u] = g.y
-		var _q1 := Time.get_ticks_usec() if profile else 0
 		_dry_goal(u)
-		if profile and swm[u] != 0: _tp(7, _q1)
 		return
 	var m: PackedInt32Array = squads.members[sq]
 	var idx := m.find(u)
@@ -1145,13 +1072,10 @@ func _dry_goal(u: int) -> void:
 					ok = false
 					break
 		if ok:
-			dgc[0] += 1
 			if res >= 0:
 				gx[u] = (res % ww) * AD.SUB + AD.SUB / 2
 				gy[u] = (res / ww) * AD.SUB + AD.SUB / 2
 			return
-		dgc[2] += 1
-	if m != null: dgc[5] += 1
 	var rej := PackedInt32Array()
 	for r in range(1, Defs.SWIM_RUN_MAX + 1):
 		var best := -1
@@ -1175,12 +1099,10 @@ func _dry_goal(u: int) -> void:
 							rej.append(ty * ww + tx)
 				dx += 1 if edge else 2 * r
 		if best >= 0:
-			dgc[1] += 1
 			gx[u] = bx * AD.SUB + AD.SUB / 2
 			gy[u] = by * AD.SUB + AD.SUB / 2
 			_dg_keep(mk, [sig, by * ww + bx, rej])
 			return
-	dgc[3] += 1
 	_dg_keep(mk, [sig, -1, rej])
 
 func _dg_keep(mk: int, e: Array) -> void:
@@ -2008,26 +1930,17 @@ func _vstep(u: int, tx: int, ty: int, dt: int) -> bool:
 		if state[u] == AD.St.MOVE:
 			return _sfollow(u, tx, ty, dt)     # Navy N2: sailing a planned route
 		return _vmove(u, tx, ty, dt)
-	var _sp := profile and mover[u] == AD.Mover.SHIP
 	if vwp[u] > 0:
-		var _q0 := Time.get_ticks_usec() if _sp else 0
 		var k: int = veh.waypoint(self, u, Defs.tkey(posmod(tx, Defs.WORLD_W_SUB) >> 8, ty >> 8))
-		if _sp: _tp(8, _q0)
 		vwp[u] = veh.wp_vwp
 		if k >= 0:
-			_q0 = Time.get_ticks_usec() if _sp else 0
 			_vmove(u, (k % Defs.WORLD_W) * AD.SUB + AD.SUB / 2, (k / Defs.WORLD_W) * AD.SUB + AD.SUB / 2, dt)
-			if _sp: _tp(9, _q0)
 			if stuck[u] >= Vehicles.STUCK_PATH * 4:
 				vwp[u] = 0     # blocked on its path (men, a new building): steer straight, ask again
 			return false
-	var _q1 := Time.get_ticks_usec() if _sp else 0
 	var arrived := _vmove(u, tx, ty, dt)
-	if _sp: _tp(10, _q1)
 	if not arrived and stuck[u] >= Vehicles.STUCK_PATH and vwp[u] == 0:
-		_q1 = Time.get_ticks_usec() if _sp else 0
 		veh.request(self, u, tx, ty, now)
-		if _sp: _tp(11, _q1)
 	return arrived
 
 ## _step's walk for a vehicle: speed by the tile it stands on (wheeled on a road x1.5, tracked in forest x0.5),
