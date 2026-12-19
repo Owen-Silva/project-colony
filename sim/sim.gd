@@ -167,6 +167,7 @@ var _queue: Array = []   # pending command dictionaries, in arrival order
 var net_out = null        # lane lockstep: a Callable while a multiplayer world runs (net/lockstep.gd); not saved or hashed
 static var prof_on := false   # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step): [commands,
 static var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0])   # creatures.refresh, hero, clock + weather, creatures.step + army.tick,
+const PA = preload("res://sim/probe_acc.gd")   # PROBE navy-slow
 static var prof_cmd := ""     # colony.step, the rest (explore, civs, orders, families)]; prof_cmd: the slowest command ("type usec")
 var ground:                 # lane hauling: = colony.ground (sim/hauling.gd); saved as the optional "ground" key
 	get:
@@ -915,8 +916,11 @@ func apply_due() -> void:
 	var worst := -1
 	for cmd in _queue:
 		if int(cmd.get("tick", 0)) <= tick:
-			var t0 := Time.get_ticks_usec() if prof_on else 0
+			var t0 := Time.get_ticks_usec() if (prof_on or PA.on) else 0
 			_apply(cmd)
+			if PA.on:
+				var ck := String(cmd.get("type", ""))
+				PA.cmd[ck] = int(PA.cmd.get(ck, 0)) + Time.get_ticks_usec() - t0
 			if prof_on and Time.get_ticks_usec() - t0 > worst:
 				worst = Time.get_ticks_usec() - t0
 				prof_cmd = "%s %d" % [String(cmd.get("type", "")), worst]
@@ -1223,12 +1227,14 @@ func _set_difficulty(v: int) -> void:
 
 ## MP-CORE: two or more players (step() calls this; one player runs step() itself, no extra call per tick).
 func _step_multi() -> void:
+	var qa := Time.get_ticks_usec()
 	var pt := Time.get_ticks_usec() if prof_on else 0
 	if prof_on:
 		prof_cmd = ""
 	apply_due()
 	if not world.fell.is_empty():
 		Bridges.rescue(self)   # v0.2.2: colonists of every colony step off a deck that fell
+		if PA.on: qa = PA.pa(0, qa)
 	# MP-CORE (net/MP_CONTRACT.md 2, changes 11): two or more players. Per-player phases run `for p in players` in pid
 	# order with p acting (the compat names are p's); neighbouring per-player phases share one loop so Sim switches
 	# players as few times as it can. Shared phases (creatures, army, civs) run with player 0 acting and every Hero
@@ -1237,6 +1243,7 @@ func _step_multi() -> void:
 		prof[0] = Time.get_ticks_usec() - pt
 		pt += prof[0]
 	creatures.refresh(self)     # QA-1: the hero's attack below reads the light cache (N >= 2: before scan_more)
+	if PA.on: qa = PA.pa(1, qa)
 	if prof_on:
 		prof[1] = Time.get_ticks_usec() - pt
 		pt += prof[1]
@@ -1253,6 +1260,7 @@ func _step_multi() -> void:
 				_check_stuck()
 				_tick_hero_gather()
 				_tick_hero_attack()
+	if PA.on: qa = PA.pa(2, qa)
 	if prof_on:
 		prof[2] = Time.get_ticks_usec() - pt   # (N >= 2: orders.scan_more + the heroes)
 		pt += prof[2]
@@ -1281,45 +1289,61 @@ func _step_multi() -> void:
 	if prof_on:
 		prof[3] = Time.get_ticks_usec() - pt
 		pt += prof[3]
+	if PA.on: qa = PA.pa(3, qa)
 	if _acting != 0: _leave_player()   # (flushes the player left)
 	else: _flush_hero()
 	creatures.step(self)
+	if PA.on: qa = PA.pa(4, qa)
 	var ne: int = raids._next_event   # wire-c: typed locals for the untyped raids / army reads (none-rung cost)
 	if tick >= ne:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
+		if PA.on: qa = PA.pa(5, qa)
 	_flush_hero()       # creatures may have hurt player 0's hero
 	if relations != null and (relations.active() or _rel_key > 0):
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
+		if PA.on: qa = PA.pa(6, qa)
 	var live: int = army.live
 	if live != 0:
 		army.tick(self)     # stage 5 (army.tick returns at once with no unit rows: the call is skipped)
+		if PA.on: qa = PA.pa(7, qa)
 	if _def_gate[0] != 0 and not defences.is_empty():
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
+		if PA.on: qa = PA.pa(8, qa)
 	if live != 0:
 		live = army.live   # (rows may have died this tick; none can appear without rows)
 	if live != 0:
 		_mil_tick()   # barracks.gd B3: graduations (no unit rows = no soldiers = this one check)
+		if PA.on: qa = PA.pa(9, qa)
 		if tick % 30 == 0 and raids.camp_count() > 0:
 			_camps_pass()   # raids.gd H7: player squads at bandit camps (no unit rows = never reached)
+			if PA.on: qa = PA.pa(9, qa)
 	if tick % ArmsMarket.SLOW_TICKS == ArmsMarket.SLOW_PHASE or _bail_wait:
 		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
+		if PA.on: qa = PA.pa(10, qa)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
+		if PA.on: qa = PA.pa(11, qa)
 	if tick % 30 == 0 and relations != null and relations.active():
 		_rel_pass()   # relations.gd H7 theft, H12 elimination (two or more colonies only)
+		if PA.on: qa = PA.pa(12, qa)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
+		if PA.on: qa = PA.pa(12, qa)
 	if prof_on:
 		prof[4] = Time.get_ticks_usec() - pt   # creatures.step + army.tick
 		pt += prof[4]
 	for p in players:
 		if p != _act: _enter_player(p)
+		if PA.on: qa = PA.pa(12, qa)
 		colony.step(tick)
+		if PA.on: qa = PA.pa(13, qa)
 		if colony.econ != null:
 			colony.econ.tick(self, tick)   # stage 4 (ECON_CONTRACT 10 item 5): null until the charter
+			if PA.on: qa = PA.pa(14, qa)
 		if colony.cit_host != null:
 			colony.cit_host.step(tick)     # citizens (lane cit1): the households' tick, after colony.step
+			if PA.on: qa = PA.pa(15, qa)
 		if colony.sandbox and tick % Defs.TICK_RATE == 0:
 			Sandbox.top_up(self)           # lane sandbox: the stock never runs out
 	# explore.step after EVERY colony's step (it snapshots the world tiles that leave view, which a later colony's
@@ -1329,16 +1353,19 @@ func _step_multi() -> void:
 	if prof_on:
 		prof[5] = Time.get_ticks_usec() - pt   # colony.step ... (explore.step in slot 6, as with one player)
 		pt += prof[5]
+	if PA.on: qa = PA.pa(15, qa)
 	var ei := players.size() - 1
 	while ei >= 0:
 		var ep = players[ei]
 		if ep != _act: _enter_player(ep)
 		explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
+		if PA.on: qa = PA.pa(16, qa)
 		ei -= 1
 	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
 		if _acting != 0: _leave_player()
 		else: _flush_hero()
 		civs.step(tick)
+		if PA.on: qa = PA.pa(17, qa)
 	var home := tick % Explore.HOME_SYNC_TICKS == 0
 	var t30 := tick % 30 == 0
 	var hard := difficulty == Defs.Difficulty.HARD
@@ -1359,15 +1386,20 @@ func _step_multi() -> void:
 		if not game_over and hard and colony.population() == 0 and hero_down > 0:
 			game_over = true
 			event("The colony is lost: every colonist is dead.", p.pid)
+	if PA.on: qa = PA.pa(18, qa)
 	if prof_on:
 		prof[6] = Time.get_ticks_usec() - pt
 	if _acting != 0: _leave_player()   # acting is 0 after every step, every Hero current
 	else: _flush_hero()
+	if PA.on: qa = PA.pa(18, qa)
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters: arrivals, homecomings, PvP
+	if PA.on: qa = PA.pa(19, qa)
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
 		if not transport._sim_ev.is_empty(): _transport_events()
+	if PA.on: qa = PA.pa(20, qa)
 	if not sleep_ready.is_empty(): SleepVote.tick(self)   # lane v021-sleepvote: dawn, hurt, left, joined
+	if PA.on: qa = PA.pa(21, qa)
 	tick += 1
 
 ## One player (MP-CORE perf): today's single-player tick, phase for phase and draw for draw, with no player loops and
@@ -1376,7 +1408,9 @@ func _step_multi() -> void:
 ## whatever reads it (player_state, _player_dict, a switch to another player: add_player).
 func step() -> void:
 	if not joining.is_empty():
+		var jt := Time.get_ticks_usec()
 		_join_step()   # JOINSPREAD: before this tick's commands (a join's first step ran in its own command)
+		if PA.on: PA.pa(22, jt)
 	if players.size() != 1:
 		_step_multi()
 		return

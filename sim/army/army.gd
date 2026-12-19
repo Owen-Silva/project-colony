@@ -12,6 +12,7 @@ extends "res://sim/army/morale.gd"
 ## rows; marching forces and abstract battles) belongs to lane A4 and uses Army.side_power().
 
 const Spatial = preload("res://sim/army/spatial.gd")
+const PA = preload("res://sim/probe_acc.gd")   # PROBE navy-slow
 const Squads = preload("res://sim/army/squads.gd")
 const OrdersArmy = preload("res://sim/army/orders_army.gd")
 const Supply = preload("res://sim/army/supply.gd")
@@ -513,6 +514,7 @@ func tick(s) -> void:
 	if live == 0:
 		return
 	var t0 := Time.get_ticks_usec() if profile else 0
+	var qa := Time.get_ticks_usec()
 	if s != null:
 		sim = s
 		now = s.tick
@@ -531,14 +533,17 @@ func tick(s) -> void:
 	else:
 		_posts = false
 		_blk = false
+	if PA.on: qa = PA.pa(23, qa)
 	supply.tick(now)               # wire-c H1: the away squads' slice (returns at once with none away)
 	_slows = defences != null and defences.has_slows()
 	_avoid = defences != null and not defences.r_key.is_empty()   # (traps are added/removed by commands, never mid-tick)
+	if PA.on: qa = PA.pa(24, qa)
 	los.begin_tick()
 	if veh.busy(self):
 		veh.tick(self, now)        # v0.2.1 L7: queued vehicle paths (<= 4 a tick), mechanics' repairs once a second
 	if shells_n > 0:
 		shells_step()              # v0.2.1 L6: shells due this tick land (before the lists: a kill frees its row)
+	if PA.on: qa = PA.pa(25, qa)
 	var fm := 0
 	for g in AD.FACTION_MAX:
 		if fac_n[g] > 0:
@@ -565,6 +570,7 @@ func tick(s) -> void:
 	# per tick, each with the rates of 2 s. The dense opening of a 2000-unit battle paid ~1.9 ms a tick for it
 	var mper := AD.MORALE_TICKS * AD.MORALE_K
 	var mph := now % mper
+	if PA.on: qa = PA.pa(26, qa)
 	var fa_on := not _fa.is_empty()     # v0.2.1 L6: some squad has a FIRE_AREA tile (else one bool per row)
 	for i in _hot_n:
 		var u := _hot[i]
@@ -618,8 +624,10 @@ func tick(s) -> void:
 			_step(u, gx[u], gy[u], 1)
 		elif st == AD.St.GARRISON and target[u] >= 0 and not (stand[u] == 1 and ready[u] > now):
 			_act_garrison(u, 1)
+	if PA.on: qa = PA.pa(27, qa)
 	if _close.size() > 0:
 		_closing_tick()
+	if PA.on: qa = PA.pa(28, qa)
 	_wide = true
 	var bucket: PackedInt32Array = _warm[now % AD.WARM_K]
 	# warm morale: one step in 2 * MORALE_K (every MORALE_K s, as hot rows), by id, with the rates of MORALE_K s
@@ -640,8 +648,10 @@ func tick(s) -> void:
 		if state[u] != AD.St.IDLE or (fa_on and (flags[u] & AREA_FIRE_FLAGS) != 0):
 			_act(u, AD.WARM_K)     # (an IDLE indirect gun on a FIRE_AREA order shells from _act's head)
 	_wide = false
+	if PA.on: qa = PA.pa(29, qa)
 	if not _planes.is_empty():
 		Air.tick(self)     # navy-n3: based planes fly, fight, land and crash (air.gd)
+	if PA.on: qa = PA.pa(30, qa)
 	if _swim_live:
 		_breath_tick()
 	var sph := now % AD.MORALE_TICKS
@@ -651,6 +661,7 @@ func tick(s) -> void:
 			_squad_front(sq)
 			if AD.is_player(squads.faction[sq]):
 				_sup_home(sq)
+	if PA.on: qa = PA.pa(31, qa)
 	_npk = 0     # v021-ladder3: 0 between ticks, so a loaded game counts picks made outside tick the same way
 	if profile:
 		var dt_us := Time.get_ticks_usec() - t0

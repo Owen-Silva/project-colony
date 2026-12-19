@@ -1,4 +1,5 @@
 extends RefCounted
+const PA = preload("res://sim/probe_acc.gd")   # PROBE navy-slow
 ## The colony: stockpile, buildings and colonists. Pure sim state + rules (no nodes, Input or
 ## wall-clock); the Sim owns one and calls tick() once per sim tick.
 ##
@@ -1809,7 +1810,7 @@ func step(now: int) -> void:
 		if prof_on:
 			prof[1] = Time.get_ticks_usec() - t0 - prof[0]
 	_tick_food()
-	var t1 := Time.get_ticks_usec() if prof_on else 0
+	var t1 := Time.get_ticks_usec() if (prof_on or PA.on) else 0
 	_idle_left = IDLE_THINKS_PER_TICK
 	_cap_memo = -1
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
@@ -1820,6 +1821,7 @@ func step(now: int) -> void:
 	_cap_memo = -1
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_idle_left = -1
+	if PA.on: PA.pa(33, t1)
 	if prof_on:
 		prof[2] = Time.get_ticks_usec() - t1
 		prof[3] = Time.get_ticks_usec() - t0

@@ -125,6 +125,7 @@ while :; do
 		done
 		sb=$(find "$UD/worlds/$ID" -type f -printf '%s\n' 2>/dev/null | awk '{s+=$1;n++} END{print s+0","n+0}')
 		echo "$t,$sb" >>"$OUT/saves.csv"
+		mkdir -p "$OUT/worldsaves"; for f in "$UD/worlds/$ID"/world.day*.json; do [ -f "$f" ] && cp -n "$f" "$OUT/worldsaves/" 2>/dev/null; done   # PROBE navy-slow
 	fi
 	if [ $((t - last_print)) -ge 300 ]; then
 		last_print=$t

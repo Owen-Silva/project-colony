@@ -29,6 +29,7 @@ const CA = preload("res://sim/army/commands_army.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const SleepVote = preload("res://sim/sleep_vote.gd")
 const Defs = preload("res://sim/defs.gd")
+const PA = preload("res://sim/probe_acc.gd")   # PROBE navy-slow
 const NavyDriver = preload("res://tools/qa/navy_soak_driver.gd")
 
 const TURNS_PER_FRAME := 24
@@ -86,6 +87,7 @@ var last_turn := -1
 var last_turn_ms := 0
 
 func _initialize() -> void:
+	PA.on = true   # PROBE navy-slow
 	for a in OS.get_cmdline_user_args():
 		var kv := String(a).trim_prefix("--").split("=", true, 1)
 		if kv.size() != 2:
@@ -417,6 +419,16 @@ func _win_print(now: float) -> void:
 			w_maxgap, w_tick_us / maxi(1, w_turns), w_tick_max, desyncs,
 			Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, int(Performance.get_monitor(Performance.OBJECT_COUNT)),
 			pop, bld, str(s.sleeping), a_mine, a_all])
+		var pl := PackedStringArray()
+		var tot := 0
+		for i in PA.acc.size():
+			if i <= 22: tot += PA.acc[i]
+			if PA.acc[i] > 0: pl.append("%d:%d" % [i, PA.acc[i] / maxi(1, w_turns)])
+		var cl := PackedStringArray()
+		for k in PA.cmd: cl.append("%s:%d" % [k, int(PA.cmd[k]) / maxi(1, w_turns)])
+		print("SOAK prof role=%s t=%.0f day=%.2f turns=%d all_us=%d sim_us=%d slots=%s cmds=%s" % [role, now, float(s.tick) / Defs.DAY_TICKS, w_turns, w_tick_us / maxi(1, w_turns), tot / maxi(1, w_turns), ",".join(pl), ",".join(cl)])
+		PA.acc.fill(0)
+		PA.cmd.clear()
 		if navy != null:
 			navy.counters_line(now)
 			if my_pid == 0:
