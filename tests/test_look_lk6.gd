@@ -98,7 +98,8 @@ func scene_test_lk6_smoke_only_from_ember_sources_capped(t) -> void:
 			var ok := false
 			for j in Ambient.SMOKE_COLS:     # only the first SMOKE_COLS sources smoke
 				var s: Vector2 = srcs[j]
-				ok = ok or (absf(c.x - s.x) <= 6.0 and c.y <= s.y - 6.0 and c.y >= s.y - 8.0 - Ambient.SMOKE_RISE - 2.0)
+				ok = ok or (absf(c.x - s.x) <= 6.0 and c.y <= s.y - Ambient.SMOKE_BASE + 2.0 \
+						and c.y >= s.y - Ambient.SMOKE_BASE - Ambient.SMOKE_RISE - 2.0)
 			near = near and ok and float(it[2]) > 0.0 and float(it[2]) <= Ambient.SMOKE_ALPHA
 	t.check(a._smoke_ci.visible, "smoke shows with ember sources")
 	t.check(near, "every puff rises from one of the first %d ember sources (calm: straight up)" % Ambient.SMOKE_COLS)

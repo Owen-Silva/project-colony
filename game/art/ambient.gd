@@ -103,6 +103,8 @@ const SMOKE_PUFFS := 8                  # puffs per column
 const SMOKE_RISE := 64.0                # px a puff rises before it is gone
 const SMOKE_CYCLE := 6.5                # s a puff takes to rise
 const SMOKE_ALPHA := 0.62
+const SMOKE_BASE := 14.0                # px above the ember source the column starts: clear of the flame's tip
+const SMOKE_FADE_IN := 0.16             # share of the rise a puff takes to show (hot smoke is clear at the flame)
 static var _smoke_tex: ImageTexture     # one atlas: a cel-shaded puff per radius
 static var _smoke_src: Array = []       # its Rect2 per radius
 
@@ -492,8 +494,9 @@ static func smoke_atlas() -> ImageTexture:
 	return _smoke_tex
 
 ## Every puff as [dst Rect2, src Rect2, alpha]: SMOKE_PUFFS per ember source (the first SMOKE_COLS), each rising
-## SMOKE_RISE px over SMOKE_CYCLE s from just above the fire, growing, meandering wider with height, leaning with
-## the wind (more the higher it is), alpha in fast at the fire and out with height (the title's curve).
+## SMOKE_RISE px over SMOKE_CYCLE s from SMOKE_BASE px above the ember source (clear of the flame, so the fire and
+## its sparks stay bright), growing, meandering wider with height, leaning with the wind (more the higher it is),
+## alpha in over SMOKE_FADE_IN of the rise and out with height (the title's curve).
 func smoke_items() -> Array:
 	var out: Array = []
 	if not layer_on.smoke or _embers.is_empty():
@@ -504,10 +507,10 @@ func smoke_items() -> Array:
 	for k in mini(_embers.size(), SMOKE_COLS):
 		var src: Vector2 = _embers[k]
 		var ph := Px.rand01(int(src.x), int(src.y), 4021)        # a fixed phase per fire spot
-		var base := src + Vector2(0, -8)
+		var base := src + Vector2(0, -SMOKE_BASE)
 		for i in SMOKE_PUFFS:
 			var a := fposmod(_t / SMOKE_CYCLE + float(i) / SMOKE_PUFFS + ph, 1.0)
-			var al := smoothstep(0.0, 0.08, a) * pow(1.0 - a, 1.3) * SMOKE_ALPHA
+			var al := smoothstep(0.0, SMOKE_FADE_IN, a) * pow(1.0 - a, 1.3) * SMOKE_ALPHA
 			if al < 0.02:
 				continue
 			var sr: Rect2 = _smoke_src[mini(int(a * nr), nr - 1)]
