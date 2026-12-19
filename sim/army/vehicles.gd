@@ -300,10 +300,15 @@ func _join(army, u: int, p: PackedInt32Array) -> void:
 	var uy: int = army.y[u] >> 8
 	var best := -1
 	var bd := 1 << 30
+	var ww := Defs.WORLD_W
 	for i in p[4]:
 		var k := p[P_HEAD + i]
-		var dx := absi(Defs.wrap_delta_sub((k % Defs.WORLD_W) << 8, ux << 8)) >> 8
-		var dy := absi(k / Defs.WORLD_W - uy)
+		# navy-perf: the wrapped tile delta inline (Defs.wrap_delta_sub on whole tiles << 8, then >> 8: same value)
+		var dx := posmod(k % ww - ux, ww)
+		if dx > ww / 2:
+			dx -= ww
+		dx = absi(dx)
+		var dy := absi(k / ww - uy)
 		var d := maxi(dx, dy)
 		if d <= bd:
 			bd = d
