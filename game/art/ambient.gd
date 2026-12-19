@@ -26,6 +26,35 @@ const WX := {
 
 static var view_biome := 0     # Biomes.B biome id under the camera (not a set slot or material row; 0 = TEMPERATE: no weather)
 
+## Lane look-lk6: the title screen's living layers in the game (birds + ground shadows, campfire smoke, dawn mist),
+## each one canvas item drawing from one small baked atlas, each with its own RNG (so butterflies, leaves and sparks
+## keep the exact sequence they had). Owen: a graphics setting only if a layer costs FPS, so a layer that fails the
+## LOOK BENCH gate ships OFF here (static flag, no settings UI); `--amb=` still turns it on for the bench.
+const BIRDS_ON := true
+const SMOKE_ON := true
+const MIST_ON := true
+const LAYERS := ["birds", "smoke", "mist"]
+static var layer_on := {"birds": BIRDS_ON, "smoke": SMOKE_ON, "mist": MIST_ON}
+static var _args_read := false
+
+## The bench / shot switch, user arg --amb=<birds,smoke,mist | all | none>, read once per run (tests set layer_on).
+static func read_args() -> void:
+	if _args_read:
+		return
+	_args_read = true
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--amb="):
+			apply_set(a.trim_prefix("--amb="))
+
+## "all" = every layer on (also one shipped OFF), "none" = none, else the comma list.
+static func apply_set(spec: String) -> void:
+	var want := spec.split(",", false)
+	for k in LAYERS:
+		layer_on[k] = spec == "all" or want.has(k)
+
+static func reset_layers() -> void:
+	layer_on = {"birds": BIRDS_ON, "smoke": SMOKE_ON, "mist": MIST_ON}
+
 var weather := ""              # the STORM kind drawn now ("" = none)
 var _wx: Node2D                # one canvas item draws every particle (one draw call)
 var _wp := PackedVector2Array()   # particle positions (this node's local px)
@@ -47,6 +76,7 @@ var _t := 0.0
 func setup(p_art, seed: int = 7) -> void:
 	art = p_art
 	_rng.seed = seed
+	read_args()
 
 func add_butterflies(home: Vector2, n: int) -> void:
 	for i in n:

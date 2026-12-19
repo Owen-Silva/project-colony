@@ -5,6 +5,9 @@
 # (ABBA: a runner that drifts over the run hits both sides alike). Every run gets a fresh user data dir.
 #   bash tools/cloud_look_bench.sh <base-ref> <lane-ref>      ("." = this checkout's HEAD)
 # env: LB_SCEN ("town s3 bigtown map")  LB_SECONDS (30 s recorded per run)  LB_REPS (2)  LB_RES (1280x720)
+#      lane look-lk6: LB_SCEN may also hold amb:<set> entries (amb:birds amb:smoke amb:mist amb:all amb:none): the
+#      look_bench.gd `amb` scenario with --amb=<set>, so one living layer (game/art/ambient.gd) at a time is benched
+#      against base (base draws none and ignores the arg); each entry is its own scenario in the lines and the gate
 #      LOOK_LANE_PATCH_B64: a base64 `git diff` applied on top of the lane tree only (smoke tests: a change that is
 #      never pushed anywhere)
 # Lines: LOOKBENCH RUN <scenario> <base1|lane1|..> <look_bench line>   every run
@@ -54,10 +57,13 @@ args_of() {
 	case $1 in
 		town) echo "--seed=77 --bench=$SECS" ;;
 		s3) echo "--seed=77 --bench=$SECS --bench-s3" ;;
+		amb | amb:*) local set=${1#amb}; set=${set#:}; echo "--no-title --seed=77 --seconds=$SECS --amb=${set:-all}" ;;
 		*) echo "--no-title --seed=77 --seconds=$SECS" ;;
 	esac
 }
 for S in $SCEN; do
+	N=${S%%:*}      # the look_bench.gd scenario (amb:birds -> amb)
+	F=${S//:/-}     # log file stem
 	i=0
 	for r in $(seq 1 "$REPS"); do
 		for side in base lane lane base; do
@@ -66,11 +72,11 @@ for S in $SCEN; do
 			tag=$side$i
 			U=$(mktemp -d)
 			(cd "$D" && XDG_DATA_HOME=$U timeout $((SECS * 4 + 240)) $G --path . --rendering-driver opengl3 --resolution "$RES" \
-				-s tools/look_bench.gd -- --scenario="$S" $(args_of "$S") >"$O/${S}_$tag.log" 2>&1)
+				-s tools/look_bench.gd -- --scenario="$N" $(args_of "$S") >"$O/${F}_$tag.log" 2>&1)
 			rm -rf "$U"
-			grep -E "^LOOKBENCH ($S|art|END)" "$O/${S}_$tag.log" | while read -r line; do echo "LOOKBENCH RUN $S $tag ${line#LOOKBENCH }"; done
-			grep -qE "^LOOKBENCH END $S" "$O/${S}_$tag.log" || echo "LOOKBENCH RUN $S $tag no END line (crash or timeout): $(grep -m1 -E 'SCRIPT ERROR|ERROR' "$O/${S}_$tag.log")"
-			grep -E "^LOOKBENCH ($S |art |END )" "$O/${S}_$tag.log" | grep -vE "^LOOKBENCH $S (setup|missing)" | sed -E "s/^LOOKBENCH //" |
+			grep -E "^LOOKBENCH ($N|art|END)" "$O/${F}_$tag.log" | while read -r line; do echo "LOOKBENCH RUN $S $tag ${line#LOOKBENCH }"; done
+			grep -qE "^LOOKBENCH END $N" "$O/${F}_$tag.log" || echo "LOOKBENCH RUN $S $tag no END line (crash or timeout): $(grep -m1 -E 'SCRIPT ERROR|ERROR' "$O/${F}_$tag.log")"
+			grep -E "^LOOKBENCH ($N |art |END )" "$O/${F}_$tag.log" | grep -vE "^LOOKBENCH $N (setup|missing)" | sed -E "s/^LOOKBENCH //" |
 				awk -v s="$S" -v side="$side" '{
 					kind = $1; for (j = 2; j <= NF; j++) { n = split($j, kv, "="); if (n == 2) {
 						m = (kind == "art") ? "art_" kv[1] : (kind == "END" ? "end_" kv[1] : kv[1]);

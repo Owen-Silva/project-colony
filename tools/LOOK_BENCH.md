@@ -14,6 +14,11 @@ Godot 4.7.2 linux zip, as in tools/cloud_title_shot.sh).
   2x), `bigtown` (150 colonists at noon, 1x then 0.5x), `map` (world map, every zoom, panning).
 - Env: `LB_SCEN` (scenario subset), `LB_SECONDS` (30), `LB_REPS` (2), `LB_RES` (1280x720),
   `LOOK_LANE_PATCH_B64` (a base64 diff applied to the lane side only, for smoke tests that are never pushed).
+- Lane look-lk6, one living layer at a time: `amb` (seed 77's coast via a coastal outpost, 3 campfires by the water,
+  sunrise, sim paused, a flock kept crossing; 1x then 0.5x) takes a layer set in LB_SCEN as `amb:<set>`, e.g.
+  `LB_SCEN="amb:birds amb:smoke amb:mist amb:all"`. The lane runs with `--amb=<set>` (game/art/ambient.gd: birds,
+  smoke, mist, all, none); base has no layers and ignores it. Each entry is its own scenario in the lines and the
+  gate. `LOOKBENCH RUN .. amb setup-1x / setup-0.5x / setup-end` lines count what each layer drew (in view proof).
 
 Lines:
 - `LOOKBENCH RUN <scen> <base1|lane2..> <scen> fps_avg= low1_fps= worst_ms= frames=` is one run.

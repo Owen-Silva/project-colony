@@ -69,8 +69,8 @@ func _initialize() -> void:
 			seconds = maxf(10.0, a.trim_prefix("--bench=").to_float())
 	if OS.get_environment("LB_POP") != "":
 		pop = maxi(10, OS.get_environment("LB_POP").to_int())
-	if not scenario in ["town", "s3", "bigtown", "map"]:
-		print("LOOKBENCH bad scenario %s (town s3 bigtown map)" % scenario)
+	if not scenario in ["town", "s3", "bigtown", "map", "amb"]:
+		print("LOOKBENCH bad scenario %s (town s3 bigtown map amb)" % scenario)
 		quit(2)
 		return
 	var bench_args := false
@@ -100,6 +100,8 @@ func _process(_d: float) -> bool:
 			return false
 		if scenario == "bigtown":
 			_bigtown_setup(s)
+		elif scenario == "amb":
+			_amb_setup(s)
 		else:
 			_map_setup(s)
 		_phase = 1
@@ -110,13 +112,17 @@ func _process(_d: float) -> bool:
 	var f := (_t - WARM) / seconds
 	if f >= 1.0:
 		_done = true
+		if scenario == "amb":
+			_amb_stats("end")
 		quit()
 		return false
 	_rec.append(dt)
-	if scenario == "bigtown":
+	if scenario == "bigtown" or scenario == "amb":
 		var z := 1.0 if f < 0.5 else 0.5
 		if main.zoom != z:
 			main._set_zoom(z)
+		if scenario == "amb":
+			_amb_step(f)
 	else:
 		_map_step(s, f)
 	return false
@@ -300,3 +306,110 @@ func _hero_to(s, t: Vector2i) -> void:
 	s.hero_y = t.y * Defs.SUB + Defs.SUB / 2
 	s.prev_x = s.hero_x
 	s.prev_y = s.hero_y
+
+# --- amb (lane look-lk6) ------------------------------------------------------------------------------------------
+
+## The living layers of game/art/ambient.gd (birds + shadows, campfire smoke, dawn mist) in view: seed 77's coast
+## nearest home (no shore in its home square: a coastal outpost, the game's own way there, as tools/look_shots.gd
+## port views do), 3 finished campfires on the first legal sites nearest the water, the hero (camera) halfway
+## between the outpost and the water, sunrise (dawn mist full), sim paused (the frames time the view, not the sim).
+## A flock is kept crossing the view (lane only: has_method, BASE has no birds). 1x zoom the first half, 0.5x after.
+## tools/cloud_look_bench.sh `amb:<set>` passes --amb=<set> (birds | smoke | mist | all | none) so each layer is
+## benched alone against BASE (BASE draws none of them and ignores the arg).
+var _amb_marks := {}
+
+func _amb_setup(s) -> void:
+	var c = s.colony
+	var h: Vector2i = c.home
+	for i in c.stock.size():
+		c.stock[i] += 500
+	c.tech.unlock("logistics")
+	var cw := _coast_outpost(s, h)
+	var land: Vector2i = cw[0] if not cw.is_empty() else h
+	var water: Vector2i = cw[1] if not cw.is_empty() else h
+	var fires := 0
+	for off: Vector2i in c._rings(12):
+		if fires >= 3:
+			break
+		if maxi(absi(off.x), absi(off.y)) < 2 or posmod(off.x, 2) != 0 or posmod(off.y, 2) != 0:
+			continue
+		var x: int = posmod(water.x + off.x, Defs.WORLD_W)
+		var y: int = water.y + off.y
+		if c.placement_error("campfire", x, y) == "":
+			var id: int = c.place("campfire", x, y)
+			if id > 0:
+				c.debug_complete(id)
+				fires += 1
+	var cam := Vector2i(land.x + Defs.wrap_dx(water.x, land.x) / 2, (land.y + water.y) / 2)
+	_hero_to(s, cam)
+	main.set_hand("")
+	s.day_time = 0                     # sunrise: the dawn mist is full (ambient.gd mist_for_time)
+	s.paused = true
+	main._set_zoom(1.0)
+	var amb := ""
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--amb="):
+			amb = a.trim_prefix("--amb=")
+	print("LOOKBENCH amb setup coast=%s water=%s fires=%d camera=%s day_time=%d amb=%s" % [land, water, fires, cam, s.day_time, amb])
+
+## Keep one flock crossing (lane only) and print what is drawn once at 1x and once at 0.5x zoom.
+func _amb_step(f: float) -> void:
+	var a = _ambient()
+	if a != null and a.has_method("bench_flock"):
+		a.bench_flock()
+	if f > 0.25 and not _amb_marks.has("1x"):
+		_amb_marks["1x"] = true
+		_amb_stats("1x")
+	if f > 0.75 and not _amb_marks.has("0.5x"):
+		_amb_marks["0.5x"] = true
+		_amb_stats("0.5x")
+
+func _ambient():
+	var cv = main.colony_view if main != null else null
+	return cv.ambient if cv != null else null
+
+## "LOOKBENCH amb setup-<at> ..." (cloud_look_bench.sh keeps setup lines out of the numbers).
+func _amb_stats(at: String) -> void:
+	var a = _ambient()
+	var st: Dictionary = a.stats() if a != null and a.has_method("stats") else {}
+	var parts: Array = []
+	for k in st:
+		parts.append("%s=%s" % [k, st[k]])
+	print("LOOKBENCH amb setup-%s %s" % [at, " ".join(parts) if not parts.is_empty() else "(no layer stats: BASE)"])
+
+## tools/look_shots.gd _coast_outpost, trimmed: a finished outpost on the coast nearest home (outside the home
+## square, which has no shore on seed 77). Returns [outpost tile + (1, 1), water tile] or [] when none.
+func _coast_outpost(s, h: Vector2i) -> Array:
+	var c = s.colony
+	var me = s.player(int(c.pid))
+	var ex = me.explore if me != null else null
+	var tried := 0
+	for r in range(Defs.COLONY_RADIUS + 1, Defs.COLONY_RADIUS + 160):
+		for i in 8 * r:
+			var q := i % (2 * r)
+			var o: Vector2i
+			match i / (2 * r):
+				0: o = Vector2i(-r + q, -r)
+				1: o = Vector2i(r, -r + q)
+				2: o = Vector2i(r - q, r)
+				_: o = Vector2i(-r, r - q)
+			var w: Vector2i = h + o
+			if w.y < 2 or w.y > Defs.WORLD_H - 3 or s.world.tile(w.x, w.y) != Defs.Terrain.WATER:
+				continue
+			if ex != null:
+				ex.reveal_disc(s.world, w.x, w.y, 16)
+			for d in [Vector2i(-2, -2), Vector2i(0, -2), Vector2i(-2, 0), Vector2i(1, -2), Vector2i(-2, 1), Vector2i(1, 0),
+					Vector2i(0, 1), Vector2i(1, 1), Vector2i(-3, -1), Vector2i(2, -1), Vector2i(-1, -3), Vector2i(-1, 2)]:
+				var p: Vector2i = w + d
+				if c.placement_error("outpost", p.x, p.y) != "":
+					continue
+				var id: int = c.place("outpost", p.x, p.y)
+				if id == 0:
+					continue
+				c.debug_complete(id)
+				s.step()
+				return [p + Vector2i(1, 1), w]
+			tried += 1
+			if tried >= 400:
+				return []
+	return []
