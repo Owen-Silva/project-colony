@@ -15,6 +15,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Ships = preload("res://sim/army/ship.gd")
+const PA = preload("res://sim/probe_acc.gd")
 const T = Defs.Terrain
 
 const BURN_WHEELED := 1           # fuel per tile crossed
@@ -229,6 +230,9 @@ func salvage(id: int, milli: int) -> int:
 # --- Tick: path queue, repair -------------------------------------------------------------------------
 
 func tick(army, now: int) -> void:
+	if PA.on:
+		if PA.acc.size() < 40: PA.acc.resize(40)
+		PA.acc[39] += queue.size() / Q_W
 	if not queue.is_empty():
 		_tick_wv = water_ver(army)
 		var done := 0
@@ -487,6 +491,14 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 			_par[ni] = c
 			_push(((ng + _h(mv, nx, ny, lgx, lgy)) << 20) | ni)
 	var end := found if found >= 0 else best
+	if PA.on:
+		if PA.acc.size() < 40: PA.acc.resize(40)
+		PA.acc[34] += 1
+		PA.acc[35] += nexp
+		PA.acc[36] += 1 if found < 0 else 0
+		PA.acc[37] += 1 if end == s0 else 0
+		PA.acc[38] += 1 if ship else 0
+		PA.acc[32] += 1 if mv == AD.Mover.FLY else 0
 	# walk back (end .. start), then store start-exclusive in forward order, capped at PATH_MAX
 	var rev := PackedInt32Array()
 	var c2 := end

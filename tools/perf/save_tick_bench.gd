@@ -67,7 +67,7 @@ func _initialize() -> void:
 		if pa != null:
 			for i in pa.acc.size():
 				if pa.acc[i] > 0:
-					sl.append("%d:%d" % [i, pa.acc[i] / n])
+					sl.append("%d:%d" % [i, pa.acc[i] if (i == 32 or i >= 34) else pa.acc[i] / n])   # 32, 34..39 = raw counts
 		print("STB %s win tick=%d day=%.2f us_tick=%d max_us=%d hash=%d slots=%s" % [tag, int(s.tick), float(s.tick) / Defs.DAY_TICKS, dt / n, worst, Lockstep.state_hash(s), ",".join(sl)])
 	print("STB %s done ticks=%d us_tick=%d hash=%d" % [tag, done, t_all / maxi(1, done), Lockstep.state_hash(s)])
 	quit(0)
