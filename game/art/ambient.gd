@@ -7,6 +7,8 @@ extends Node2D
 ## world-anchored pixel particles over the visible rect. TEMPERATE (every gen 1 world) has none.
 
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Px = preload("res://game/art/px.gd")
+const P = preload("res://game/art/palette.gd")
 const WX_CAP := 160
 ## kind -> [particles per 10k px^2, velocity px/s, colour, shape (0 streak, 1 dot, 2 flake, 3 blob, 4 rising)]
 const WX := {
@@ -55,6 +57,44 @@ static func apply_set(spec: String) -> void:
 static func reset_layers() -> void:
 	layer_on = {"birds": BIRDS_ON, "smoke": SMOKE_ON, "mist": MIST_ON}
 
+## Birds: the title's gull (ui/home/designs/valley_dawn/valley_art.gd BIRD, copied here: ui/home is read only),
+## 3 flap frames, front-on so it never flips. Same size as the title (its world is 32 px tiles too).
+const BIRD := [
+	["X.............X",
+	 "XX...........XX",
+	 ".XX.........XX.",
+	 "..XXX.....XXX..",
+	 "....XXX.XXX....",
+	 ".....XXXXX.....",
+	 "......XXX......",
+	 ".......X......."],
+	["...............",
+	 "...............",
+	 ".XXX.......XXX.",
+	 "XXXXXX...XXXXXX",
+	 "...XXXXXXXXX...",
+	 "......XXX......",
+	 ".......X.......",
+	 "..............."],
+	["...............",
+	 "...............",
+	 "......XXX......",
+	 "...XXXXXXXXX...",
+	 ".XXXX.XXX.XXXX.",
+	 "XX.....X.....XX",
+	 "X.............X",
+	 "..............."],
+]
+const BIRD_CELL := Vector2(17, 10)      # a 15x8 frame + its 1 px outline
+const FLOCKS_MAX := 2                   # flocks in the air at once (few and calm)
+const FLOCK_BIRDS := Vector2i(2, 5)     # birds per flock (a V)
+const BIRD_SPEED := 58.0                # px/s, the title's crossing speed
+const BIRD_FIRST := Vector2(3.0, 8.0)   # s until the first flock, then BIRD_EVERY between flocks
+const BIRD_EVERY := Vector2(14.0, 30.0)
+const BIRD_SHADOW := Vector2(22, 40)    # light from the top left: the ground shadow falls down-right (title SHADOW_OFF)
+const BIRD_GROUNDED := ["downpour", "blizzard", "sandstorm", "ashfall", "grass_fire"]   # heavy weather: no flocks
+static var _bird_tex: ImageTexture      # one atlas: 3 gull frames, then their 3 ground shadows
+
 var weather := ""              # the STORM kind drawn now ("" = none)
 var _wx: Node2D                # one canvas item draws every particle (one draw call)
 var _wp := PackedVector2Array()   # particle positions (this node's local px)
@@ -73,10 +113,19 @@ var _leaf_t := 0.0
 var _ember_t := 0.0
 var _t := 0.0
 
+var _birds_ci: Node2D            # lane look-lk6: one canvas item draws every bird and its shadow
+var _brng := RandomNumberGenerator.new()
+var _flocks: Array = []          # [head Vector2, dir Vector2, birds int, phase float, height 0.8-1.2]
+var _bird_t := 0.0
+var flocks_spawned := 0
+
 func setup(p_art, seed: int = 7) -> void:
 	art = p_art
 	_rng.seed = seed
 	read_args()
+	_brng.seed = seed * 7919 + 1                 # own RNG: the butterflies / leaves / sparks sequence stays as it was
+	_bird_t = _brng.randf_range(BIRD_FIRST.x, BIRD_FIRST.y)
+	_birds_ci = _layer_item(2, _draw_birds)      # above sparks and weather; shadows drawn first, under the birds
 
 func add_butterflies(home: Vector2, n: int) -> void:
 	for i in n:
@@ -106,6 +155,9 @@ func reset() -> void:
 	_flies.clear()
 	_leaves.clear()
 	_sparks.clear()
+	_flocks.clear()
+	if _birds_ci != null:
+		_birds_ci.queue_redraw()
 	_wp.clear()
 	_wf.clear()
 
@@ -164,6 +216,8 @@ func _process(delta: float) -> void:
 		s.modulate.a = clampf(S[2] * 1.5, 0.0, 1.0)
 		if S[2] <= 0.0:
 			s.queue_free(); _sparks.remove_at(i)
+	if _birds_ci != null:
+		_birds_step(delta)
 
 ## Biome weather: keep up to WX_CAP particles inside the visible rect (wrapped into it, so they stay world-anchored
 ## while the camera moves) and draw them in one pass. Count = density x visible area, so zooming out stays capped.
@@ -235,3 +289,127 @@ func _draw_weather() -> void:
 				_wx.draw_circle(p, 40.0 + 40.0 * f, c)
 			4:
 				_wx.draw_rect(Rect2(p, Vector2(1, 2)), c.lerp(Color(1.0, 0.9, 0.4, c.a), f - 0.7))
+
+# --- lane look-lk6: the living layers ----------------------------------------------------------------------------
+
+func _layer_item(z: int, cb: Callable) -> Node2D:
+	var n := Node2D.new()
+	n.z_index = z
+	n.visible = false
+	n.draw.connect(cb)
+	add_child(n)
+	return n
+
+## The visible rect in this node's local px (as _weather), or an empty rect with no viewport.
+func _view_rect() -> Rect2:
+	var vp := get_viewport()
+	if vp == null:
+		return Rect2()
+	return (get_global_transform().affine_inverse() * get_canvas_transform().affine_inverse()) * Rect2(Vector2.ZERO, vp.get_visible_rect().size)
+
+## What the layers draw now (the bench prints it; tests check the caps).
+func stats() -> Dictionary:
+	var nb := 0
+	for fl in _flocks:
+		nb += int(fl[2])
+	return {"flocks": _flocks.size(), "birds": nb, "flocks_spawned": flocks_spawned}
+
+# --- birds -------------------------------------------------------------------------------------------------------
+
+static func bird_atlas() -> ImageTexture:
+	if _bird_tex == null:
+		var cw := int(BIRD_CELL.x)
+		var ch := int(BIRD_CELL.y)
+		var im := Px.img(cw * 6, ch)
+		for sh in 2:
+			for f in 3:
+				var rows: Array = BIRD[f]
+				var cell := Px.img(cw, ch)
+				for y in rows.size():
+					var row: String = rows[y]
+					for x in row.length():
+						if row[x] == "X":
+							cell.set_pixel(x + 1, y + 1, P.SHADOW if sh == 1 else P.WOOL[2])
+				if sh == 0:
+					Px.edge_light(cell, P.WHITE, P.WOOL[0])
+					Px.outline(cell, P.INK)
+				im.blit_rect(cell, Rect2i(0, 0, cw, ch), Vector2i((f + 3 * sh) * cw, 0))
+		_bird_tex = ImageTexture.create_from_image(im)
+	return _bird_tex
+
+## Start a flock just outside one edge of the view (its shadow too), heading across it. False when birds are off,
+## it is night or storm, heavy weather grounds them, FLOCKS_MAX are up, or there is no view.
+func spawn_flock() -> bool:
+	if not layer_on.birds or night or weather in BIRD_GROUNDED or _flocks.size() >= FLOCKS_MAX:
+		return false
+	var r := _view_rect()
+	if r.size.x < 2.0 or r.size.y < 2.0:
+		return false
+	var dir := Vector2.from_angle(_brng.randf_range(-0.45, 0.45))
+	if _brng.randf() < 0.5:
+		dir = -dir
+	var side := Vector2(-dir.y, dir.x)
+	var reach := absf(dir.x) * r.size.x * 0.5 + absf(dir.y) * r.size.y * 0.5 + 60.0
+	var head := r.get_center() - dir * reach + side * _brng.randf_range(-0.35, 0.35) * r.size.y - BIRD_SHADOW * 0.5
+	_flocks.append([head, dir, _brng.randi_range(FLOCK_BIRDS.x, FLOCK_BIRDS.y), _brng.randf() * 10.0, _brng.randf_range(0.8, 1.2)])
+	flocks_spawned += 1
+	return true
+
+## Bench helper: keep one flock crossing the view (a no-op when birds cannot fly now).
+func bench_flock() -> void:
+	if _flocks.is_empty():
+		spawn_flock()
+
+func _birds_step(delta: float) -> void:
+	if not layer_on.birds or night:
+		if not _flocks.is_empty():
+			_flocks.clear()            # night or a storm: the birds are gone (none in the air when it lifts)
+		_birds_ci.visible = false
+		return
+	_bird_t -= delta
+	if _bird_t <= 0.0:
+		_bird_t = _brng.randf_range(BIRD_EVERY.x, BIRD_EVERY.y)
+		spawn_flock()
+	if _flocks.is_empty():
+		_birds_ci.visible = false
+		return
+	var r := _view_rect().grow(160.0)
+	for i in range(_flocks.size() - 1, -1, -1):
+		var fl: Array = _flocks[i]
+		fl[0] = (fl[0] as Vector2) + (fl[1] as Vector2) * (BIRD_SPEED * delta)
+		if r.size.x > 0.0 and not r.has_point(fl[0]) and ((fl[0] as Vector2) - r.get_center()).dot(fl[1]) > 0.0:
+			_flocks.remove_at(i)       # past the far edge: gone
+	_birds_ci.visible = not _flocks.is_empty()
+	_birds_ci.queue_redraw()
+
+## Every bird as [dst Rect2, src Rect2]: the ground shadows first (offset by height, no bob), then the birds
+## (title V: rank r birds 14 px back and 11 px out; flap in bursts, then glide).
+func bird_items() -> Array:
+	var out: Array = []
+	for pass_i in 2:
+		for fl in _flocks:
+			var head: Vector2 = fl[0]
+			var dir: Vector2 = fl[1]
+			var side := Vector2(-dir.y, dir.x)
+			for i in int(fl[2]):
+				var rank := (i + 1) / 2
+				var sgn := -1.0 if i % 2 == 1 else 1.0
+				var ts: float = _t + float(fl[3]) + i * 0.37
+				var p := head - dir * 14.0 * rank + side * 11.0 * rank * sgn
+				var fr := 1
+				if fmod(ts, 3.2) < 1.9:
+					fr = [0, 1, 2, 1][int(ts * 9.0) % 4]
+				if pass_i == 0:
+					p += BIRD_SHADOW * float(fl[4])
+					fr += 3
+				else:
+					p.y += sin((ts + i * 0.7) * 2.3) * 2.0
+				out.append([Rect2((p - BIRD_CELL * 0.5).round(), BIRD_CELL), Rect2(fr * BIRD_CELL.x, 0, BIRD_CELL.x, BIRD_CELL.y)])
+	return out
+
+func _draw_birds() -> void:
+	if _flocks.is_empty():
+		return
+	var tex := bird_atlas()
+	for it in bird_items():
+		_birds_ci.draw_texture_rect_region(tex, it[0], it[1])
