@@ -119,6 +119,10 @@ const MIST_SIZES := [Vector2i(112, 22), Vector2i(88, 18), Vector2i(64, 14), Vect
 static var _mist_tex: ImageTexture      # one atlas: a bank per MIST_SIZES entry
 static var _mist_src: Array = []        # its Rect2 per bank shape
 
+## Wind: a direction + strength hook (set_wind) that falling leaves and smoke follow (and the mist leans with);
+## default calm, which leaves everything exactly as before. Biome weather keeps its own per-kind wind.
+const WIND_PX := 24.0                   # px/s a leaf drifts in a full-strength wind
+
 var weather := ""              # the STORM kind drawn now ("" = none)
 var _wx: Node2D                # one canvas item draws every particle (one draw call)
 var _wp := PackedVector2Array()   # particle positions (this node's local px)
@@ -151,6 +155,8 @@ var mist_amount := 0.0           # the mist hook, 0..1
 var _mist_cells: Array = []      # [local Vector2, world cell Vector2i, MistKind] with a bank (density passed)
 var _mist_banks: Array = []      # the drawn ones: [base Vector2, shape int, lasting h float, phase float]
 var _mist_dirty := false
+var wind_dir := Vector2.RIGHT    # the wind hook: unit direction it blows toward
+var wind_strength := 0.0         # 0 calm .. 1 strong
 
 func setup(p_art, seed: int = 7) -> void:
 	art = p_art
@@ -234,6 +240,8 @@ func _process(delta: float) -> void:
 		var a: AnimatedSprite2D = L[0]
 		L[2] -= delta
 		a.position += Vector2((L[1] as Vector2).x * sin(_t * 2.0 + i), (L[1] as Vector2).y) * delta
+		if wind_strength > 0.0:
+			a.position += wind_vec() * delta
 		a.modulate.a = clampf(L[2], 0.0, 1.0)
 		if L[2] <= 0.0:
 			a.queue_free(); _leaves.remove_at(i)
@@ -507,9 +515,9 @@ func smoke_items() -> Array:
 			out.append([Rect2((p - sr.size * 0.5).round(), sr.size), sr, al])
 	return out
 
-## How far the top of a column leans (px): calm = straight up.
+## How far the top of a column leans (px): calm = straight up; it bends over more the higher it is (x a^2).
 func _smoke_lean() -> Vector2:
-	return Vector2.ZERO
+	return wind_vec() * (SMOKE_CYCLE * 0.6)
 
 func _draw_smoke() -> void:
 	var tex := smoke_atlas()
@@ -629,9 +637,20 @@ func mist_items() -> Array:
 
 ## How far the banks sit downwind (px): calm = none.
 func _mist_drift() -> Vector2:
-	return Vector2.ZERO
+	return (wind_vec() * 0.5).round()
 
 func _draw_mist() -> void:
 	var tex := mist_atlas()
 	for it in mist_items():
 		_mist_ci.draw_texture_rect_region(tex, it[0], it[1], Color(1, 1, 1, it[2]))
+
+# --- wind --------------------------------------------------------------------------------------------------------
+
+## The wind hook: blowing toward `dir` (any length; zero = calm) at `strength` 0..1.
+func set_wind(dir: Vector2, strength: float) -> void:
+	wind_dir = dir.normalized() if dir != Vector2.ZERO else Vector2.RIGHT
+	wind_strength = clampf(strength, 0.0, 1.0) if dir != Vector2.ZERO else 0.0
+
+## The wind as a velocity (px/s); zero when calm.
+func wind_vec() -> Vector2:
+	return wind_dir * (wind_strength * WIND_PX)

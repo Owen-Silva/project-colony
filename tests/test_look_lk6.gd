@@ -173,3 +173,90 @@ func scene_test_lk6_mist_banks_capped_only_in_window(t) -> void:
 	a._process(0.1)
 	t.check(a.mist_items().is_empty() and not a._mist_ci.visible, "sources gone, mist gone")
 	a.queue_free()
+
+# --- wind --------------------------------------------------------------------------------------------------------
+
+func scene_test_lk6_wind_hook_leaves_and_smoke_follow(t) -> void:
+	Ambient.reset_layers()
+	var calm := _amb(t)
+	var windy := _amb(t)
+	t.check(calm.wind_vec() == Vector2.ZERO and calm.wind_strength == 0.0, "default calm")
+	for a in [calm, windy]:
+		a.add_leaf_source(Vector2(300, 200), 14.0)
+		a.add_embers(Vector2(500, 400))
+	_step(calm, 3.0)
+	_step(windy, 3.0)
+	var same := calm._leaves.size() == windy._leaves.size()
+	for i in calm._leaves.size():
+		same = same and (calm._leaves[i][0] as Node2D).position == (windy._leaves[i][0] as Node2D).position
+	t.check(same and not calm._leaves.is_empty(), "calm: leaves fall exactly the same (hook adds nothing)")
+	windy.set_wind(Vector2(1, 0), 1.0)
+	t.check(windy.wind_vec().is_equal_approx(Vector2(Ambient.WIND_PX, 0)), "set_wind: direction x strength")
+	_step(calm, 2.0)
+	_step(windy, 2.0)
+	var down := calm._leaves.size() == windy._leaves.size()
+	for i in calm._leaves.size():
+		down = down and (windy._leaves[i][0] as Node2D).position.x > (calm._leaves[i][0] as Node2D).position.x
+	t.check(down, "wind: every leaf drifts downwind of where it falls when calm")
+	var sc: Array = calm.smoke_items()
+	var sw: Array = windy.smoke_items()
+	var lean := sc.size() == sw.size() and not sc.is_empty()
+	var top := 0.0
+	for i in sc.size():
+		var dx := (sw[i][0] as Rect2).position.x - (sc[i][0] as Rect2).position.x
+		lean = lean and dx >= 0.0 and (sw[i][0] as Rect2).position.y == (sc[i][0] as Rect2).position.y
+		top = maxf(top, dx)
+	t.check(lean and top > 20.0, "wind: smoke leans downwind, more the higher (top %.0f px)" % top)
+	windy.set_wind(Vector2.ZERO, 0.7)
+	t.check(windy.wind_vec() == Vector2.ZERO, "zero direction = calm")
+	calm.queue_free()
+	windy.queue_free()
+
+# --- all layers ----------------------------------------------------------------------------------------------------
+
+## Feed one ambient every source kind (a dawn town: fires, canopies, mist cells) and run it.
+static func _feed(a, secs: float) -> void:
+	a.day_frac = 0.01
+	for i in 3:
+		a.add_embers(Vector2(200 + 180 * i, 420))
+		a.add_leaf_source(Vector2(150 + 200 * i, 250), 14.0)
+	for cy in 6:
+		for cx in 10:
+			a.add_mist_cell(Vector2(cx * 96 + 48, cy * 96 + 48), Vector2i(cx, cy), Ambient.MistKind.SHORE_LAND)
+	_step(a, secs)
+
+func scene_test_lk6_one_item_per_layer_toggles_same_seed(t) -> void:
+	Ambient.reset_layers()
+	var a := _amb(t)
+	var items0 := _items(a)
+	var layer_nodes := [a._mist_ci, a._smoke_ci, a._birds_ci]
+	var own := true
+	for n in layer_nodes:
+		own = own and n != null and n.get_parent() == a and n.get_child_count() == 0
+	t.check(own and layer_nodes[0] != layer_nodes[1] and layer_nodes[1] != layer_nodes[2], "one canvas item per layer, no children")
+	_feed(a, 60.0)
+	var st: Dictionary = a.stats()
+	t.check(st.flocks_spawned > 0 and st.smoke_puffs > 0 and st.mist_banks > 0, "all three layers draw at dawn (%s)" % str(st))
+	t.check(_items(a) == items0, "no layer adds nodes as it runs (%d -> %d)" % [items0, _items(a)])
+	# same seed, same inputs -> the same frame; another seed -> other birds
+	var b := _amb(t)
+	_feed(b, 60.0)
+	t.check(a.bird_items() == b.bird_items() and a.smoke_items() == b.smoke_items() and a.mist_items() == b.mist_items(), "same seed = same frame")
+	var c := _amb(t, 12)
+	_feed(c, 60.0)
+	t.check(a.smoke_items() == c.smoke_items() and a.mist_items() == c.mist_items(), "smoke / mist hash from the fire / cell, not the seed")
+	# toggles (the bench's --amb=<set>)
+	for spec in ["none", "smoke", "birds,mist", "all"]:
+		Ambient.apply_set(spec)
+		a._process(0.1)
+		if spec != "none":
+			a.bench_flock()
+		var want := {"birds": spec == "all" or spec.contains("birds"), "smoke": spec == "all" or spec == "smoke", "mist": spec == "all" or spec.contains("mist")}
+		var got := {"birds": not a._flocks.is_empty(), "smoke": not a.smoke_items().is_empty(), "mist": not a.mist_items().is_empty()}
+		t.check(got == want and a._smoke_ci.visible == want.smoke and a._mist_ci.visible == want.mist, "--amb=%s: drawn %s" % [spec, str(got)])
+		if spec == "none":
+			t.check(not a.spawn_flock(), "--amb=none: no flock can start")
+	Ambient.reset_layers()
+	t.check(Ambient.layer_on == {"birds": Ambient.BIRDS_ON, "smoke": Ambient.SMOKE_ON, "mist": Ambient.MIST_ON}, "reset_layers: shipped defaults")
+	for n in [a, b, c]:
+		n.queue_free()
