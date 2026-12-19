@@ -47,9 +47,9 @@ var ships = null                    # Navy N2 (ship.gd): ships' planned routes, 
 var dead_by := -1                   # raids.gd H7: the killer row of the unit on_dead reports (-1 none); read inside on_dead only
 # derived fast paths (never saved, never hashed; refreshed at the top of tick and on load), so a world without posts or
 # trap slows pays no untyped reads per think / pick / step:
-var _dg_sea := {}                   # navy-perf: _dry_goal all-water goal tiles -> _sea_sig (derived, never saved)
+var _dg_sea := {}                   # navy-perf: _dry_goal (goal tile, faction) -> [_sea_sig, answer tile or -1, turned-down tiles] (derived, never saved)
 var _dg_w = null
-var dgc := [0, 0, 0, 0, 0, 0]   # navy-perf PROBE: hit, found, miss-land, miss-noland(memo), sum r found, stamp changed
+var dgc := [0, 0, 0, 0, 0, 0]   # navy-perf PROBE: hit, found(scan), recheck failed, none(scan), -, stamp changed
 var _posts := false                 # some squad may have a post (orders.posted: sticky since creation / load)
 var _slows := false                 # defences.has_slows() this tick (slows change only in defences.tick, never mid-army-tick)
 var _avoid := false                 # defences.gd H7b: some trap exists this tick (bandits treat armed hostile traps as blocked)
@@ -1124,19 +1124,35 @@ func _dry_goal(u: int) -> void:
 	var gty := gy[u] >> 8
 	if los.tile(gtx, gty) != Defs.Terrain.WATER:
 		return
-	# navy-perf: a goal with no PASSABLE dry tile within SWIM_RUN_MAX (open sea, or sea walled by mountain/ice) finds
-	# nothing, so the goal stays: remembered per goal tile with a terrain stamp (_sea_sig), it is not rescanned on every
-	# think until a tile in those chunks is edited. walkable() is false for any tile that is not PASSABLE, whatever the
-	# buildings and walls, so the outcome depends on terrain alone. Derived, never saved: a peer without it scans, same answer.
-	var mk := gty * Defs.WORLD_W + posmod(gtx, Defs.WORLD_W)
-	var sig := _sea_sig(gtx, gty)
-	if int(_dg_sea.get(mk, -1)) == sig:
-		dgc[0] += 1
-		return
-	if _dg_sea.has(mk):
-		dgc[5] += 1
 	var f := faction[u]
-	var land := false
+	var ww := Defs.WORLD_W
+	# navy-perf: a swimmer parked at sea re-asks this on every think for the same goal tile. The last answer per (goal
+	# tile, faction) is kept with a terrain stamp (_sea_sig) and the tiles the scan turned down that were PASSABLE dry
+	# land (a building, a wall). Same stamp, the answer still walkable and every turned-down tile still not: a fresh scan
+	# gives the same tile (rings below the answer had no walkable tile; any tile in its ring that could win was read and
+	# turned down; water and non-PASSABLE land are terrain). Anything else scans again. Derived, never saved or hashed:
+	# a peer without it scans and gets the same answer.
+	var mk := (gty * ww + posmod(gtx, ww)) * AD.FACTION_MAX + f
+	var sig := _sea_sig(gtx, gty)
+	var m = _dg_sea.get(mk)
+	if m != null and int(m[0]) == sig:
+		var res: int = m[1]
+		var ok: bool = res < 0 or los.walkable(res % ww, res / ww, f)
+		if ok:
+			var rj: PackedInt32Array = m[2]
+			for k in rj:
+				if los.walkable(k % ww, k / ww, f):
+					ok = false
+					break
+		if ok:
+			dgc[0] += 1
+			if res >= 0:
+				gx[u] = (res % ww) * AD.SUB + AD.SUB / 2
+				gy[u] = (res / ww) * AD.SUB + AD.SUB / 2
+			return
+		dgc[2] += 1
+	if m != null: dgc[5] += 1
+	var rej := PackedInt32Array()
 	for r in range(1, Defs.SWIM_RUN_MAX + 1):
 		var best := -1
 		var bx := 0
@@ -1145,30 +1161,32 @@ func _dry_goal(u: int) -> void:
 			var edge := dy == -r or dy == r
 			var dx := -r
 			while dx <= r:
-				var tx := posmod(gtx + dx, Defs.WORLD_W)
+				var tx := posmod(gtx + dx, ww)
 				var ty := gty + dy
 				var d2 := dx * dx + dy * dy
 				if (best < 0 or d2 < best) and ty >= 0 and ty < Defs.WORLD_H:
 					var t: int = los.tile(tx, ty)
-					if t != Defs.Terrain.WATER:
-						if Defs.PASSABLE[t]:
-							land = true
+					if t != Defs.Terrain.WATER and Defs.PASSABLE[t]:     # (walkable() is false off PASSABLE terrain)
 						if los.walkable(tx, ty, f):
 							best = d2
 							bx = tx
 							by = ty
+						else:
+							rej.append(ty * ww + tx)
 				dx += 1 if edge else 2 * r
 		if best >= 0:
 			dgc[1] += 1
-			dgc[4] += r
 			gx[u] = bx * AD.SUB + AD.SUB / 2
 			gy[u] = by * AD.SUB + AD.SUB / 2
+			_dg_keep(mk, [sig, by * ww + bx, rej])
 			return
-	dgc[2 if land else 3] += 1
-	if not land:     # every in-world tile of the (2R+1)^2 box was read (best stayed -1): WATER or not PASSABLE
-		if _dg_sea.size() >= 4096:
-			_dg_sea.clear()
-		_dg_sea[mk] = sig
+	dgc[3] += 1
+	_dg_keep(mk, [sig, -1, rej])
+
+func _dg_keep(mk: int, e: Array) -> void:
+	if _dg_sea.size() >= 4096 and not _dg_sea.has(mk):
+		_dg_sea.clear()
+	_dg_sea[mk] = e
 
 ## navy-perf: a stamp of the terrain under _dry_goal's box round tile (tx, ty): the World.edit_ver of each chunk the
 ## box touches (each only grows, so any set_tile there changes the sum), World.load_ver above them (colony.gd
