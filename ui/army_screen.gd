@@ -551,8 +551,14 @@ func _build_recruit() -> void:
 	_build_planes(cg, pts)
 	var kt := _kit_text(_cls)
 	if kt != "":
-		var kl := _wrap(body, kt, DIM)
-		kl.name = "KitText"
+		# look-lk5 army: the kit sits on the heading line of the picked class's row (was its own line).
+		var sb := body.find_child("Cls_%s" % B.CLASSES[_cls].id, true, false)
+		var hh := (sb.get_parent().get_parent().get_node_or_null("Head") if sb != null else null) as Control
+		if hh != null:
+			_gap(hh, TAKES_GAP)
+			_label(hh, kt, DIM).name = "KitText"
+		else:
+			_wrap(body, kt, DIM).name = "KitText"
 	var pop: int = CA.population(c)
 	var lab: int = CA.labour(c)
 	var floor_: int = B.work_floor(pop)
@@ -1693,13 +1699,15 @@ static func _fmt_ticks(ticks: int) -> String:
 func _head(parent: Control, text: String) -> Label:
 	return _label(parent, text, HEADING)
 
-## A heading and its button row, held together (HEAD_GAP) inside the body's wider ROW_GAP rhythm.
+## A heading line and its button row, held together (HEAD_GAP) inside the body's wider ROW_GAP rhythm.
 func _section(title: String, flow_name: String) -> HFlowContainer:
 	var sec := VBoxContainer.new()
 	sec.name = "Sec_" + flow_name
 	GameTheme.set_sep(sec, HEAD_GAP)
 	body.add_child(sec)
-	_head(sec, title)
+	var hh := _hbox(sec)
+	hh.name = "Head"                  # the heading line (the picked class's kit joins it)
+	_head(hh, title)
 	var f := HFlowContainer.new()
 	f.name = flow_name
 	GameTheme.set_sep(f, BTN_GAP)

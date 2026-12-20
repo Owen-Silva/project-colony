@@ -177,7 +177,13 @@ func scene_test_lk5_army_recruit_fits_without_scroll(t) -> void:
 		scr.root.theme = GameTheme.get_theme(k)
 		scr._restyle(k)
 		scr.open(s)
-		for pick in ["militia", "rifleman"]:
+		var picks: Array = ["militia", "rifleman"]
+		if vp == Vector2(1280, 720):                  # the tightest size: every open class, so each kit line is checked
+			for b in scr.root.find_children("Cls_*", "Button", true, false):
+				var id := String(b.name).substr(4)
+				if not (b as Button).disabled and not picks.has(id):
+					picks.append(id)
+		for pick in picks:
 			var cb = scr.root.find_child("Cls_" + pick, true, false)
 			t.check(cb != null and not cb.disabled, "%s: %s listed and open" % [vp, pick])
 			if cb != null:
@@ -185,7 +191,9 @@ func scene_test_lk5_army_recruit_fits_without_scroll(t) -> void:
 			for nm in ["Era_0", "Era_1", "Era_2", "Vehicles"]:
 				t.check(scr.root.find_child(nm, true, false) != null, "%s: the %s row is shown" % [vp, nm])
 			if pick == "rifleman":
-				t.check(scr.root.find_child("KitText", true, false) != null, "%s: rifleman shows its kit line" % vp)
+				var kl = scr.root.find_child("KitText", true, false)
+				t.check(kl != null, "%s: rifleman shows its kit line" % vp)
+				t.check(kl != null and kl.get_parent().name == "Head", "%s: the kit sits on its row's heading line" % vp)
 			scr.fit_to(vp)
 			_sort_tree(scr.root)
 			_sort_tree(scr.root)
