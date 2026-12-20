@@ -1,0 +1,66 @@
+extends RefCounted
+## Lane look-lk5 (whole-game look pass, the UI clean-up). "Clean and bright": readable text, clear contrast, nothing
+## cut off, nothing covering something else; every label matches the sim.
+##  6. The economy Overview's GDP chart never shows a number the "GDP a year" tile calls "Not yet".
+
+const DE = preload("res://sim/econ/defs_econ.gd")
+const Ov = preload("res://ui/econ/page_overview.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
+const PayT = preload("res://tests/test_econ_pay.gd")
+
+# --- 6. GDP tile vs chart --------------------------------------------------------------------------------------
+
+## The chart keeps only the closes from the first full year on; its newest point is the tile's number.
+func test_lk5_gdp_chart_series_waits_for_the_tile(t) -> void:
+	for days in [0, 1, 5, DE.YEAR_DAYS - 1, DE.YEAR_DAYS, DE.YEAR_DAYS + 1, 3 * DE.YEAR_DAYS]:
+		var hist: Array = []
+		for i in mini(days, 2 * DE.YEAR_DAYS):     # a ring shorter than the days on purpose (day_n < dn)
+			hist.append(1000 + 37 * i)
+		var s := {"ind": {"gdp_y": hist[-1] if not hist.is_empty() else 0}, "stats": {"days": days}}
+		var pts: Array = Ov.gdp_chart_series(s, hist)
+		var ready := Ov.gdp_ready(s)
+		t.check(pts.is_empty() == (not ready), "day %d: chart empty exactly while the tile says Not yet (%d pts, ready %s)" % [days, pts.size(), ready])
+		if ready:
+			t.check(pts.size() == mini(hist.size(), days - DE.YEAR_DAYS + 1), "day %d: only the full-year closes (%d)" % [days, pts.size()])
+			t.check(int(pts[-1]) == int(s.ind.gdp_y), "day %d: the chart's newest point is the tile's gdp_y" % days)
+			t.check(String(Ov.gdp_card(s)[0]) == EUI.money_short(s, int(pts[-1])), "day %d: tile value = chart's newest point" % days)
+
+## On the real citizens town: day by day through the first economy year, the Overview page's own chart node and
+## tile agree with the sim (stats.days, the daily gdp_y history, the live gdp_y indicator).
+func scene_test_lk5_gdp_chart_and_tile_match_the_sim(t) -> void:
+	var s = PayT._town_signed()
+	var e = s.colony.econ
+	t.check(e != null and e.chartered(), "the citizens town signs its charter")
+	if e == null or not e.chartered():
+		return
+	var page = Ov.new()
+	t.root.add_child(page)
+	if page.charts.is_empty():
+		page.build()
+	var seen_wait := false
+	var seen_ready := false
+	for d in DE.YEAR_DAYS + 2:
+		for _h in DE.HOURS_PER_DAY:
+			e.hour(s)
+		var snap: Dictionary = e.snapshot()
+		page.snap = snap
+		page.update(snap)
+		var st: Dictionary = snap.get("stats", {})
+		var closed := int(st.get("days", 0))
+		var hist_g: Array = (st.get("hist", {}) as Dictionary).get("gdp_y", [])
+		var ready: bool = closed >= DE.YEAR_DAYS
+		var drawn: Array = page.charts.gdp.series[0] if not page.charts.gdp.series.is_empty() else []
+		t.check(Ov.gdp_ready(snap) == ready, "day %d: the tile's readiness = the sim's closed days (%d)" % [d, closed])
+		t.check(drawn.is_empty() == (not ready), "day %d: the chart draws a line only once the tile is ready (%d pts, %d closed)" % [d, drawn.size(), closed])
+		var tile := String(page.chart_vals.gdp.text)
+		if ready:
+			seen_ready = true
+			var g := int((snap.get("ind", {}) as Dictionary).get("gdp_y", 0))
+			t.check(int(drawn[-1]) == g and int(hist_g[-1]) == g, "day %d: chart's newest point = sim gdp_y %d (%s)" % [d, g, drawn[-1]])
+			t.check(tile == page.money_short(g), "day %d: chart head shows the sim gdp_y (%s)" % [d, tile])
+		else:
+			seen_wait = true
+			t.check(tile == Ov.GDP_WAIT_SHORT, "day %d: chart head says '%s' like the tile (%s)" % [d, Ov.GDP_WAIT_SHORT, tile])
+			t.check(String(page.charts.gdp.tooltip_text).begins_with(Ov.GDP_WAIT), "day %d: the empty chart's hover says why" % d)
+	t.check(seen_wait and seen_ready, "the run covers both the waiting days and the first full year")
+	page.queue_free()

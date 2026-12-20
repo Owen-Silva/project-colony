@@ -332,7 +332,8 @@ func _update_charts(s: Dictionary, hist: Dictionary) -> void:
 	var tr: Array = hist.get("treasury", [])
 	var mfmt := func(v: int) -> String: return money_short(v)
 	var pfmt := func(v: int) -> String: return EUI.pct(v)
-	charts.gdp.set_data([gdp], [EconChart.LINE_BRASS], {"fill": true, "fmt": mfmt, "x_label": func(i): return xl.call(i, gdp.size())})
+	var gdp_pts: Array = gdp_chart_series(s, gdp)    # look-lk5: only the closes the GDP tile calls ready
+	charts.gdp.set_data([gdp_pts], [EconChart.LINE_BRASS], {"fill": true, "fmt": mfmt, "x_label": func(i): return xl.call(i, gdp_pts.size())})
 	charts.unemp.set_data([u], [EconChart.LINE_RED], {"fill": true, "lo": 0, "fmt": pfmt, "x_label": func(i): return xl.call(i, u.size())})
 	var infl_series: Array = [inf]
 	var infl_cols: Array = [EconChart.LINE_TEAL]
@@ -348,6 +349,8 @@ func _update_charts(s: Dictionary, hist: Dictionary) -> void:
 	chart_vals.treasury.text = money_short(int(ind.get("treasury", 0)))
 	for k in charts:
 		(charts[k] as Control).tooltip_text = " " if hist_days(hist) > 1 else "History builds up day by day."
+	if not gdp_ready(s):
+		(charts.gdp as Control).tooltip_text = String(gdp_card(s)[3])   # the empty chart says why, in the tile's words
 
 ## simp-b: the short summary while fewer than EARLY_DAYS days are recorded (the charts after that).
 func _update_early(s: Dictionary, days: int) -> void:
@@ -484,6 +487,17 @@ const GDP_WAIT_SHORT := "Not yet"    # the plaque's 2x value has room for ~10 le
 
 static func gdp_ready(s: Dictionary) -> bool:
 	return int((s.get("stats", {}) as Dictionary).get("days", 0)) >= DE.YEAR_DAYS
+
+## Lane look-lk5: the GDP chart plots only the day closes whose gdp_y is a whole year (the close that made stats.days
+## reach YEAR_DAYS and every one after), so it never shows a number the tile calls "Not yet". hist is the daily
+## gdp_y series, oldest first, newest = the close that made stats.days; sample i of n was close days - (n - 1 - i).
+## Before the first full year: [] (an empty chart, no axis labels; its tooltip gives the tile's "so far" line).
+static func gdp_chart_series(s: Dictionary, hist: Array) -> Array:
+	var closed := int((s.get("stats", {}) as Dictionary).get("days", 0))
+	if closed < DE.YEAR_DAYS:
+		return []
+	var keep := mini(hist.size(), closed - DE.YEAR_DAYS + 1)
+	return hist.slice(hist.size() - keep)
 
 ## [value, sub tags, change pill, tooltip head] for the GDP plaque (a static so tests read the same words).
 static func gdp_card(s: Dictionary) -> Array:
