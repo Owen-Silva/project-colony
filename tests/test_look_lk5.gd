@@ -173,9 +173,11 @@ func scene_test_lk5_army_recruit_fits_without_scroll(t) -> void:
 	for vp: Vector2 in [Vector2(1280, 720), Vector2(1366, 768), Vector2(1920, 1080), Vector2(2560, 1440)]:
 		var k: int = GameTheme.scale_for(vp)
 		GameTheme.ui_scale = k
-		var scr = ArmyScreen.new()
+		var scr = ArmyScreen.new()        # its GameTheme.apply guesses the scale from the test window: set k after
 		t.root.add_child(scr)
+		GameTheme.ui_scale = k
 		scr.root.theme = GameTheme.get_theme(k)
+		GameTheme.rescale_tree(scr.root)
 		scr._restyle(k)
 		scr.open(s)
 		var picks: Array = ["militia", "rifleman"]
@@ -202,6 +204,10 @@ func scene_test_lk5_army_recruit_fits_without_scroll(t) -> void:
 ## The Army Recruit tab laid out at window size vp: its content fits the scroll (no bar), the panel fits above the
 ## menu bar, nothing runs past the body or its own box, and the takes line sits right of Recruit.
 func _army_fits(t, scr, vp: Vector2, tag: String) -> void:
+	var k: int = GameTheme.scale_for(vp)
+	var cnt = scr.root.find_child("Count", true, false)
+	t.check(cnt != null and cnt.get_theme_font_size(&"font_size") == 9 * k, "%s %s: laid out at scale %d (font %s)" % [
+		vp, tag, k, str(cnt.get_theme_font_size(&"font_size")) if cnt != null else "-"])
 	scr.fit_to(vp)
 	_sort_tree(scr.root)
 	_sort_tree(scr.root)
@@ -255,9 +261,11 @@ func scene_test_lk5_army_recruit_fits_with_trainees(t) -> void:
 	for vp: Vector2 in [Vector2(1280, 720), Vector2(1366, 768), Vector2(1920, 1080), Vector2(2560, 1440)]:
 		var k: int = GameTheme.scale_for(vp)
 		GameTheme.ui_scale = k
-		var scr = ArmyScreen.new()
+		var scr = ArmyScreen.new()        # its GameTheme.apply guesses the scale from the test window: set k after
 		t.root.add_child(scr)
+		GameTheme.ui_scale = k
 		scr.root.theme = GameTheme.get_theme(k)
+		GameTheme.rescale_tree(scr.root)
 		scr._restyle(k)
 		scr.open(s)
 		var tf = scr.root.find_child("Trainees", true, false)
