@@ -24,6 +24,10 @@ extends SceneTree
 ##                       the dawn mist at full; game/art/ambient.gd mist_for_time), 2x
 ##           campfire    lane look-lk6: that colony plus three finished campfires on the first legal tiles near home,
 ##                       camera on them, early evening (10 s before nightfall: smoke columns + embers), 2x
+##           ui_dock     lane look-lk5: the port_noon colony in Build mode, the dock list scrolled to the Dock card, noon
+##           ui_army     lane look-lk5: town_noon with the Army screen open
+##           ui_sleep_army lane look-lk5: town_night, every colonist inside (the Sleep (Z) card's rule), Army screen open
+##           ui_econ     lane look-lk5: town_noon with the economy window's Overview open
 ##         Saves <out>/<view>_<WxH>.png per size. Line: "LOOKSHOT saved <view> <WxH> <path>", last "LOOKSHOT END <view>
 ##         shots=<n> errors=<n>".
 ##  diff:  <godot> --headless --path . -s tools/look_shots.gd -- --diff=<base dir>,<lane dir>,<out dir>
@@ -42,8 +46,8 @@ const SIZES := "1280x720,1920x1080,393x852,320x568"
 const SETTLE := 45               # frames after a resize before the shot (1.5 s at the fixed 30 fps)
 const BOOT := 20                 # frames after main is up before the view is set up
 const VIEWS := ["town_noon", "town_night", "industry", "map", "title", "outpost", "civ_noon", "civ_night", "port_noon",
-	"port_night", "air_noon", "air_night", "town_dawn", "campfire"]
-const NIGHT_VIEWS := ["town_night", "civ_night", "port_night", "air_night"]
+	"port_night", "air_noon", "air_night", "town_dawn", "campfire", "ui_dock", "ui_army", "ui_sleep_army", "ui_econ"]
+const NIGHT_VIEWS := ["town_night", "civ_night", "port_night", "air_night", "ui_sleep_army"]
 
 class Cap extends Logger:
 	var mu := Mutex.new()
@@ -127,7 +131,7 @@ func _run() -> void:
 			at = _port_town(s, h)
 		elif view in ["air_noon", "air_night"]:
 			at = _port_town(s, h, true)
-		elif view == "town_dawn":
+		elif view == "town_dawn" or view == "ui_dock":
 			at = _port_town(s, h)
 		elif view == "campfire":
 			at = _campfires_near(s, h + Vector2i(2, 2))
@@ -150,6 +154,7 @@ func _run() -> void:
 			main.map_view.set_zoom_index(main.map_view.DEFAULT_ZI)
 		else:
 			main._set_zoom(2.0)
+		await _ui_view(s)
 		print("LOOKSHOT setup %s home=%s camera_tile=%s day_time=%d pop=%d buildings=%d" % [view, h, at, s.day_time,
 			s.colony.population(), s.colony.buildings.size()])
 	var n := 0
@@ -169,6 +174,25 @@ func _run() -> void:
 			n += 1
 	print("LOOKSHOT END %s shots=%d errors=%d%s" % [view, n, cap.errors, (" first: " + cap.first_err) if cap.first_err != "" else ""])
 	quit(0 if n == sizes.size() else 1)
+
+## Lane look-lk5: the UI views open their screen on the paused world (no other view is touched).
+func _ui_view(s) -> void:
+	match view:
+		"ui_dock":
+			main.build_mode.enter()
+			await _frames(2)
+			var dk = main.build_mode.dock
+			if dk != null:
+				dk.refresh(s)
+				dk.show_row("dock")
+		"ui_army":
+			main.army_screen.open(s)
+		"ui_sleep_army":
+			for a in s.colony.agents:
+				a.inside = true                # the Sleep card's rule: everyone in (the sim is paused: nobody walks out)
+			main.army_screen.open(s)
+		"ui_econ":
+			main.open_econ()
 
 # --- diff ----------------------------------------------------------------------------------------------------------
 
