@@ -269,7 +269,12 @@ func scene_test_lk5_army_recruit_fits_with_trainees(t) -> void:
 		if tf != null:
 			for ch in tf.get_children():
 				rows[int((ch as Control).position.y)] = true
-		t.check(rows.size() == 2, "%s: the trainee list keeps to 2 rows (%d)" % [vp, rows.size()])
+		var xs := PackedStringArray()
+		if tf != null:
+			for ch in tf.get_children():
+				xs.append("%d,%d/%d" % [(ch as Control).position.x, (ch as Control).position.y, (ch as Control).size.x])
+		t.check(rows.size() == 2, "%s: the trainee list keeps to 2 rows (%d; flow %.0f wide: %s)" % [vp, rows.size(),
+			tf.size.x if tf != null else 0.0, " ".join(xs)])
 		scr.free()
 	GameTheme.ui_scale = keep
 
