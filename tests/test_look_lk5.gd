@@ -225,7 +225,7 @@ func scene_test_lk5_dock_cards_fit_and_clear_the_bar(t) -> void:
 		t.check(bar.visible, "%s: the list scrolls (bar shown)" % vp)
 		# The bar is placed by a deferred call (no frame runs here), so find its left edge the way
 		# ScrollContainer does: the scroll's right edge, less the bar margin (-1 = the panel's), less the bar.
-		var sr := dock.scroll.get_global_rect()
+		var sr: Rect2 = dock.scroll.get_global_rect()
 		var bm: int = dock.scroll.get_theme_constant(&"scrollbar_margin_right")
 		if bm < 0:
 			bm = int(dock.scroll.get_theme_stylebox(&"panel").get_margin(SIDE_RIGHT))
