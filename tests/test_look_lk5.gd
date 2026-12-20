@@ -4,6 +4,7 @@ extends RefCounted
 ##  6. The economy Overview's GDP chart never shows a number the "GDP a year" tile calls "Not yet".
 ## 12. The Army screen: bigger class icons, real gaps between buttons and rows (flows honour GameTheme.set_sep).
 ##  9. The night "Sleep (Z)" card never sits on a full screen's panel (game/sleep.gd screen_up).
+## 10. The HUD's red "Sheltered ..." line is at most two lines; the full text is its tooltip.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Ov = preload("res://ui/econ/page_overview.gd")
@@ -14,6 +15,7 @@ const ArmyScreen = preload("res://ui/army_screen.gd")
 const ArmyT = preload("res://tests/test_army_screen.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")
 
 # --- 6. GDP tile vs chart --------------------------------------------------------------------------------------
 
@@ -166,3 +168,27 @@ func test_lk5_muted_text_contrast(t) -> void:
 	t.check(GameTheme.contrast(Color("#7d5c47"), P.PARCHMENT[2]) < 4.5, "sanity: the old DIM was under 4.5:1")
 	t.check(GameTheme.contrast(P.UI_TEXT, P.PARCHMENT[2]) > GameTheme.contrast(GameTheme.TEXT_MUTED, P.PARCHMENT[2]),
 		"muted text stays lighter than the main text")
+
+# --- 10. HUD shelter line --------------------------------------------------------------------------------------
+
+## A long shelter reason wraps to many lines at the card's width; the HUD keeps two (the count first, "..." on the
+## cut line, every kept line inside the width). A short one stays untouched.
+func scene_test_lk5_shelter_line_two_lines(t) -> void:
+	var l := Label.new()
+	t.root.add_child(l)
+	var raw := "Sheltered 3/12 (shelter places 8): 2 can't reach a bed, 1 at a fire with no bed, 3 walking in, 3 out at work. Build shelters or a campfire near the houses."
+	var w := 160.0
+	var wrapped: String = SurvivalHud._wrap(l, raw, w)
+	t.check(wrapped.split("\n").size() > SurvivalHud.SHELTER_LINES, "the sample wraps past two lines at %d px" % int(w))
+	var out: String = SurvivalHud.clip_lines(l, wrapped, SurvivalHud.SHELTER_LINES, w)
+	var lines := out.split("\n")
+	t.check(lines.size() == SurvivalHud.SHELTER_LINES, "clipped to %d lines (got %d)" % [SurvivalHud.SHELTER_LINES, lines.size()])
+	t.check(lines[0].begins_with("Sheltered 3/12"), "the count leads the first line: '%s'" % lines[0])
+	t.check(out.ends_with("..."), "the cut line ends with ...: '%s'" % lines[lines.size() - 1])
+	var f := l.get_theme_font(&"font")
+	var fs := l.get_theme_font_size(&"font_size")
+	for ln in lines:
+		t.check(f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= w + 0.5, "line fits the card: '%s'" % ln)
+	var short := "Sheltered 12/12"
+	t.check(SurvivalHud.clip_lines(l, SurvivalHud._wrap(l, short, w), 2, w) == short, "a short line is left alone")
+	l.queue_free()

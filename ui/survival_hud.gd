@@ -496,8 +496,31 @@ func _fit_card() -> void:
 	if coords_label.visible:
 		cap = maxf(cap, _text_w(coords_label))
 	weather_label.text = _wrap(weather_label, _weather_raw, cap)
-	shelter_label.text = _wrap(shelter_label, _shelter_raw, cap)
+	# look-lk5 #10: the red "Sheltered ..." line ran to 4-5 wrapped lines down the screen. It now shows at most
+	# SHELTER_LINES (the count first, then as much of the why as fits, "..." when cut); the full text is its tooltip.
+	var wrapped := _wrap(shelter_label, _shelter_raw, cap)
+	shelter_label.text = clip_lines(shelter_label, wrapped, SHELTER_LINES, cap)
+	var cut := shelter_label.text != wrapped
+	shelter_label.tooltip_text = _shelter_raw if cut else ""
+	shelter_label.mouse_filter = Control.MOUSE_FILTER_PASS if cut else Control.MOUSE_FILTER_IGNORE   # hover = the full line
 	_card.reset_size()
+
+const SHELTER_LINES := 2
+
+## `wrapped` (already broken into lines no wider than `width`) kept to `n` lines; a cut ends its last line with
+## "..." (words dropped from that line until the "..." fits).
+static func clip_lines(l: Label, wrapped: String, n: int, width: float) -> String:
+	var lines := wrapped.split("\n")
+	if lines.size() <= n:
+		return wrapped
+	var f := l.get_theme_font(&"font")
+	var fs := l.get_theme_font_size(&"font_size")
+	var last := lines[n - 1]
+	while f != null and last.contains(" ") and f.get_string_size(last + "...", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > width:
+		last = last.substr(0, last.rfind(" "))
+	var keep := lines.slice(0, n - 1)
+	keep.append(last.trim_suffix(",").trim_suffix(":").trim_suffix(".") + "...")
+	return "\n".join(keep)
 
 ## Greedy word wrap of `text` to `width` px in the label's font (existing line breaks kept).
 static func _wrap(l: Label, text: String, width: float) -> String:
