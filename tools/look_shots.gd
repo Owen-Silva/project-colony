@@ -197,6 +197,11 @@ func _ui_view(s) -> void:
 					_hero_to(s, s.colony.center(b))
 					break
 			main.army_screen.open(s)
+			s.paused = false                   # one Sleep-card check as a playing frame runs it (a paused world never
+			main.sleep._check_t = 0.0          # offers the card), then the check is held so the paused frames that
+			main.sleep._process(0.0)           # follow keep what it decided
+			main.sleep._check_t = 1.0e9
+			s.paused = true
 		"ui_econ":
 			_charter_world(s)
 			main.open_econ()
