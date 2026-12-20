@@ -239,7 +239,7 @@ func scene_test_lk5_dock_cards_fit_and_clear_the_bar(t) -> void:
 			if rr.end.x + GameTheme.px(BuildDock.SCROLL_GAP) > bar_l + 0.5:
 				bad += 1
 				if bad <= 3:
-					t.check(false, "%s: card %s ends at %.0f, bar starts at %.0f (want a %d px gap)" % [vp, id, rr.end.x, bar_l, int(GameTheme.px(BuildDock.SCROLL_GAP))])
+					t.check(false, "%s: card %s ends at %.0f, bar starts at %.0f (want a %d px gap; scroll %.0f..%.0f, bar w %.0f, list w %.0f min %.0f)" % [vp, id, rr.end.x, bar_l, int(GameTheme.px(BuildDock.SCROLL_GAP)), sr.position.x, sr.end.x, bar.get_combined_minimum_size().x, dock.list.size.x, dock.list.get_combined_minimum_size().x])
 			var sb: StyleBox = r.get_theme_stylebox(&"panel")
 			var inner_r: float = rr.end.x - sb.get_margin(SIDE_RIGHT)
 			for l in r.find_children("*", "Label", true, false):

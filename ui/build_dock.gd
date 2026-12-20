@@ -490,9 +490,14 @@ static func wrap_art(text: String, w: int) -> String:
 ## The wrap width: the text column less 2 art px of slack (the glyph outline never reaches the column's edge).
 ## look-lk5 #8: the cards stopped flush against the scroll bar, its dark grabber sat on their right frame and the
 ## last words of a long cost ("60 planks, 5 parts") read as cut off. The list now keeps SCROLL_GAP art px clear of
-## the bar (ScrollContainer's scrollbar_v_separation: the space between the bar and the content).
+## the bar: the scroll's panel box gets a right margin (counted in the dock's minimum width, so the cards never get
+## squeezed back under the bar) and the bar keeps to the far edge (scrollbar_margin_right 0; its default -1 follows
+## the panel margin, which moved the bar in with the cards).
 func _gutter() -> void:
-	scroll.add_theme_constant_override(&"scrollbar_v_separation", int(GameTheme.px(SCROLL_GAP)))
+	var sb := StyleBoxEmpty.new()
+	sb.content_margin_right = GameTheme.px(SCROLL_GAP)
+	scroll.add_theme_stylebox_override(&"panel", sb)
+	scroll.add_theme_constant_override(&"scrollbar_margin_right", 0)
 
 func _wrap_w() -> int:
 	return _text_w - 2
