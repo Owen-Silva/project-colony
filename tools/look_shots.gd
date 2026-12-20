@@ -28,6 +28,11 @@ extends SceneTree
 ##           ui_army     lane look-lk5: town_noon, a finished Barracks + stock + research, Army screen open
 ##           ui_sleep_army lane look-lk5: town_night, every colonist inside and the hero by a house (the Sleep (Z)
 ##                       card's rule), Army screen open
+##           ui_board_dock lane look-lk5b: the port_noon ports, the Dock's building panel open (Automation row) and its
+##                       Port row's Board window open beside it
+##           ui_thought  lane look-lk5b: town_noon, a building panel open and a colonist's thought card shown for a
+##                       cursor just left of the panel's title (the card keeps off the panel)
+##           ui_command  lane look-lk5b: town_noon in Command mode (the COMMAND card and its title)
 ##           ui_econ     lane look-lk5: town_noon, a Town Hall built and the charter signed, economy Overview open
 ##         Saves <out>/<view>_<WxH>.png per size. Line: "LOOKSHOT saved <view> <WxH> <path>", last "LOOKSHOT END <view>
 ##         shots=<n> errors=<n>".
@@ -47,7 +52,8 @@ const SIZES := "1280x720,1920x1080,393x852,320x568"
 const SETTLE := 45               # frames after a resize before the shot (1.5 s at the fixed 30 fps)
 const BOOT := 20                 # frames after main is up before the view is set up
 const VIEWS := ["town_noon", "town_night", "industry", "map", "title", "outpost", "civ_noon", "civ_night", "port_noon",
-	"port_night", "air_noon", "air_night", "town_dawn", "campfire", "ui_dock", "ui_army", "ui_sleep_army", "ui_econ"]
+	"port_night", "air_noon", "air_night", "town_dawn", "campfire", "ui_dock", "ui_army", "ui_sleep_army", "ui_econ",
+	"ui_board_dock", "ui_thought", "ui_command"]
 const NIGHT_VIEWS := ["town_night", "civ_night", "port_night", "air_night", "ui_sleep_army"]
 
 class Cap extends Logger:
@@ -205,6 +211,32 @@ func _ui_view(s) -> void:
 		"ui_econ":
 			_charter_world(s)
 			main.open_econ()
+		"ui_board_dock":
+			var at := _port_town(s, s.colony.home)
+			_hero_to(s, at)
+			for b in s.colony.buildings:
+				if b.done and b.kind == "dock":
+					main.select_building(int(b.id))
+					break
+			await _frames(4)
+			var pr = main.hud_colony.find_child("PortRow", true, false)
+			if pr != null:
+				pr.open_board()
+		"ui_thought":
+			for b in s.colony.buildings:
+				if b.done and s.colony.is_housing_kind(b.kind):
+					main.select_building(int(b.id))
+					break
+			await _frames(4)
+			var cv = main.selection.cit_view
+			cv.set_process(false)              # no hover logic: the card stays where the shot puts it
+			var text := "Adult of Family 3\nPlan: build a woodcutter by the river\nWhy: logs are short and the river is near"
+			process_frame.connect(func():      # re-placed each frame: the panel moves with every window size
+				var r: Rect2 = main.hud_colony.panel.get_global_rect()
+				if main.hud_colony.panel.is_visible_in_tree():
+					cv._show_tip(text, Vector2(r.position.x - 6.0, r.position.y + 12.0), "agent:1"))
+		"ui_command":
+			main.open_command()
 
 # --- diff ----------------------------------------------------------------------------------------------------------
 
