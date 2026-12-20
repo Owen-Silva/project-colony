@@ -21,6 +21,7 @@ const SurvivalHud = preload("res://ui/survival_hud.gd")
 const BuildDock = preload("res://ui/build_dock.gd")
 const Sim = preload("res://sim/sim.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const Commands = preload("res://sim/commands.gd")
 
 # --- 6. GDP tile vs chart --------------------------------------------------------------------------------------
 
