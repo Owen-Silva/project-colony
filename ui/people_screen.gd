@@ -39,6 +39,13 @@ const NEED_WORDS := ["Food", "Shelter", "Warmth", "Tools", "Comfort", "Wants"]
 ## MUTED grey read faint); the build dock's cost colour (Inventory.COST_TEXT).
 const DIM_TEXT := Color("#4a3b2c")
 
+## look-lk5b #5: the screen's other secondary lines (header counts, "4 or Esc to close", a family's Approval, the jobs
+## summary, "No decisions yet") were EUI.note's MUTED #6e5a4a (~4.7:1, read grey); they take GameTheme.TEXT_MUTED
+## (~6.8:1). The log and the "Day N" rows keep DIM_TEXT (~7.7:1), so nothing on this screen reads under 6.8:1.
+static func _ink(l: Label) -> Label:
+	l.add_theme_color_override(&"font_color", GameTheme.TEXT_MUTED)
+	return l
+
 var sim_getter: Callable
 var root: Control
 var panel: PanelContainer
@@ -95,6 +102,7 @@ func _init() -> void:
 	top.add_child(title)
 	info = EUI.note(top, "")
 	info.name = "Info"
+	_ink(info)
 	EUI.spacer(top)
 	players_btn = EUI.button(top, "Players")
 	players_btn.name = "OpenPlayers"
@@ -104,8 +112,9 @@ func _init() -> void:
 	var ov := EUI.button(top, "Colony overview")
 	ov.name = "OpenOverview"
 	ov.pressed.connect(func(): open_overview.emit())
-	EUI.note(top, "4 or Esc to close")
+	_ink(EUI.note(top, "4 or Esc to close"))
 	jobs_label = EUI.note(col, "")                  # lane v021-J4: the jobs summary (jobs-on worlds only)
+	_ink(jobs_label)
 	jobs_label.name = "JobsSummary"
 	jobs_label.visible = false
 	var body := EUI.hbox(col, 6)
@@ -137,7 +146,7 @@ func _build_detail() -> void:
 	d_title = EUI.heading(h, "")
 	d_title.name = "FamilyTitle"
 	EUI.spacer(h)
-	d["approval"] = EUI.note(h, "")
+	d["approval"] = _ink(EUI.note(h, ""))
 	for k in ["members", "home", "doing", "work", "plan", "petition", "goods", "owns"]:
 		var r := EUI.hbox(detail, 4)
 		r.name = "Row_" + k
@@ -386,7 +395,7 @@ func _fill_detail(c: Dictionary) -> void:
 		_sig["why"] = sig
 		EUI.clear(why_box)
 		if rs.is_empty():
-			EUI.note(why_box, "No decisions yet: families review about every 2 game minutes.")
+			_ink(EUI.note(why_box, "No decisions yet: families review about every 2 game minutes."))
 		for pair in CitWhy.lines(rs, c, REASONS_SHOWN):    # cit-ui2: plain words; time + raw scores in the hover
 			if String(pair[1]) == "":
 				EUI.note(why_box, String(pair[0])).add_theme_color_override(&"font_color", DIM_TEXT)   # the "Day N" row
