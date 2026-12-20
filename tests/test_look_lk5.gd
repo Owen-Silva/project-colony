@@ -4,6 +4,7 @@ extends RefCounted
 ##  6. The economy Overview's GDP chart never shows a number the "GDP a year" tile calls "Not yet".
 ## 12. The Army screen: bigger class icons, real gaps between buttons and rows (flows honour GameTheme.set_sep).
 ##  9. The night "Sleep (Z)" card never sits on a full screen's panel (game/sleep.gd screen_up).
+## 12b. The Army screen's Recruit tab fits without a scroll bar at 1280x720, 1366x768, 1920x1080 and 2560x1440.
 ##  8. The Build dock's cards stand clear of the list's scroll bar and every card's text fits inside its frame.
 ## 10. The HUD's red "Sheltered ..." line is at most two lines; the full text is its tooltip.
 
@@ -19,6 +20,7 @@ const P = preload("res://game/art/palette.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const BuildDock = preload("res://ui/build_dock.gd")
 const Sim = preload("res://sim/sim.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 # --- 6. GDP tile vs chart --------------------------------------------------------------------------------------
 
@@ -157,6 +159,72 @@ func scene_test_lk5_army_icons_and_gaps(t) -> void:
 	t.check(era != null and era.get_theme_constant(&"h_separation") == ArmyScreen.BTN_GAP * k
 		and era.get_theme_constant(&"v_separation") == ArmyScreen.BTN_GAP * k, "the class buttons have a real gap")
 	scr.queue_free()
+
+## look-lk5 army: with a finished Barracks and every class row (Hand-made, Gunpowder, Modern, Vehicles), the Recruit
+## tab fits its scroll with no bar at the four target sizes, also with a kit class picked (its kit line shown); the
+## panel fits above the menu bar, and no text or button runs past its own box or the body's right edge.
+func scene_test_lk5_army_recruit_fits_without_scroll(t) -> void:
+	var keep := GameTheme.ui_scale
+	var r: Array = ArmyT._with_barracks(ArmyT.SEED)
+	var s = r[0]
+	if s.colony.tech != null:
+		s.colony.tech.unlock_all(true)
+	for vp: Vector2 in [Vector2(1280, 720), Vector2(1366, 768), Vector2(1920, 1080), Vector2(2560, 1440)]:
+		var k: int = GameTheme.scale_for(vp)
+		GameTheme.ui_scale = k
+		var scr = ArmyScreen.new()
+		t.root.add_child(scr)
+		scr.root.theme = GameTheme.get_theme(k)
+		scr._restyle(k)
+		scr.open(s)
+		for pick in ["militia", "rifleman"]:
+			var cb = scr.root.find_child("Cls_" + pick, true, false)
+			t.check(cb != null and not cb.disabled, "%s: %s listed and open" % [vp, pick])
+			if cb != null:
+				cb.pressed.emit()
+			for nm in ["Era_0", "Era_1", "Era_2", "Vehicles"]:
+				t.check(scr.root.find_child(nm, true, false) != null, "%s: the %s row is shown" % [vp, nm])
+			if pick == "rifleman":
+				t.check(scr.root.find_child("KitText", true, false) != null, "%s: rifleman shows its kit line" % vp)
+			scr.fit_to(vp)
+			_sort_tree(scr.root)
+			_sort_tree(scr.root)
+			var body_h: float = scr.body.get_combined_minimum_size().y
+			var bar: ScrollBar = scr.scroll.get_v_scroll_bar()
+			t.check(body_h <= scr.scroll.size.y + 0.5 and not bar.visible,
+				"%s %s: content %.0f px in a %.0f px scroll (min %.0f), bar %s" % [vp, pick, body_h, scr.scroll.size.y,
+				scr.scroll.custom_minimum_size.y, "shown" if bar.visible else "hidden"])
+			var ph: float = scr.panel.get_combined_minimum_size().y
+			t.check(ph <= vp.y - GameMenuBar.reserve_px(vp), "%s %s: panel %.0f px tall fits above the bar" % [vp, pick, ph])
+			var right: float = scr.body.get_global_rect().end.x
+			var bad := 0
+			for n in scr.body.find_children("*", "Control", true, false):
+				var cn := n as Control
+				if not cn.is_visible_in_tree():
+					continue
+				var rr := cn.get_global_rect()
+				var why := ""
+				if rr.end.x > right + 0.5:
+					why = "ends at %.0f past the body's %.0f" % [rr.end.x, right]
+				elif cn is Button and cn.get_combined_minimum_size().x > rr.size.x + 0.5:
+					why = "needs %.0f px, has %.0f" % [cn.get_combined_minimum_size().x, rr.size.x]
+				elif cn is Label and (cn as Label).autowrap_mode == TextServer.AUTOWRAP_OFF:
+					var lab := cn as Label
+					var w: float = lab.get_theme_font(&"font").get_string_size(lab.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+						lab.get_theme_font_size(&"font_size")).x
+					if w > rr.size.x + 0.5:
+						why = "text %.0f px in a %.0f px label" % [w, rr.size.x]
+				if why != "":
+					bad += 1
+					if bad <= 3:
+						t.check(false, "%s %s: %s '%s' %s" % [vp, pick, cn.name, cn.get("text") if "text" in cn else "", why])
+			var tk = scr.root.find_child("TakesText", true, false)
+			var go = scr.root.find_child("Recruit", true, false)
+			if tk != null and go != null:
+				t.check(tk.get_global_rect().position.x >= go.get_global_rect().end.x, "%s %s: the takes line starts right of Recruit" % [vp, pick])
+			t.check(bad == 0, "%s %s: %d boxes run past their space" % [vp, pick, bad])
+		scr.free()
+	GameTheme.ui_scale = keep
 
 # --- 13. Contrast ----------------------------------------------------------------------------------------------
 
