@@ -5,12 +5,14 @@ extends RefCounted
 ##  2. The Dock panel's "Locked: research ..." line never draws over the next line; full text kept, readable ink.
 ##  3. A colonist's thought card (citizen tooltip, layer 7) never sits on an open panel; market bubbles draw under it.
 ##  4. The COMMAND card's title reads in the title ink (>= 4.5:1 on the card), with the CREW chip readable beside it.
+##  5. The People screen's town/day log and its other small lines read at >= GameTheme.TEXT_MUTED's ~6.8:1.
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const BoardPanel = preload("res://ui/transport/board_panel.gd")
 const AutomationPanel = preload("res://ui/automation_panel.gd")
 const CitizenView = preload("res://game/citizen_view.gd")
+const PeopleScreen = preload("res://ui/people_screen.gd")
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 
@@ -27,18 +29,33 @@ const DOCK_RECTS := {
 
 # --- 1. Board box beside the Dock panel -------------------------------------------------------------------------
 
-## A real Board window at window size vp's UI scale, filled the way the QA's "waiting at dock" step shows it.
-func _board_box(t, vp: Vector2) -> Array:
-	var k: int = GameTheme.scale_for(vp)
-	GameTheme.ui_scale = k
+## Containers settle over a few passes (wrapping labels change their min height once they have a width).
+static func _settle(n: Node) -> void:
+	for i in 3:
+		for l: Control in n.find_children("*", "Control", true, false):
+			l.update_minimum_size()
+		_sort_tree(n)
+
+## A real Board window in a SubViewport of window size vp (its own ui scale), filled the way the QA's "waiting at
+## dock" step shows it, with a stand-in Dock panel at that size's measured rect, opened with avoid() like PortRow.
+func _board_box(t, vp: Vector2) -> Dictionary:
+	var sv := SubViewport.new()
+	sv.size = Vector2i(vp)
+	t.root.add_child(sv)
+	var host := Control.new()
+	host.size = vp
+	sv.add_child(host)
+	var dock := PanelContainer.new()
+	dock.name = "DockStandIn"
+	host.add_child(dock)
+	var dr: Rect2 = DOCK_RECTS[vp]
+	dock.position = dr.position
+	dock.size = dr.size
 	var bp = BoardPanel.new()
-	t.root.add_child(bp)
-	GameTheme.ui_scale = k
-	bp.root.theme = GameTheme.get_theme(k)
-	GameTheme.rescale_tree(bp.root)
-	bp._w = clampi(int(vp.x / k) - 2 * BoardPanel.MARGIN - 8, 120, BoardPanel.WIDE)
-	GameTheme.set_min(bp.status, Vector2(bp._w, 0))
-	GameTheme.set_min(bp.note, Vector2(bp._w, 0))
+	sv.add_child(bp)
+	for sc in bp.find_children("ThemeScaler", "", true, false):
+		sc._check()
+	bp._fit()
 	bp.title.text = "Board at Dock 1"
 	bp.status.text = "Waiting at dock (River barge)"
 	bp.note.text = "Already aboard."
@@ -48,58 +65,38 @@ func _board_box(t, vp: Vector2) -> Array:
 	GameTheme.set_font(b, 1)
 	GameTheme.set_min(b, Vector2(bp._w, 0))
 	bp.list_box.add_child(b)
-	return [bp, bp.panel.get_combined_minimum_size()]
+	bp.visible = true
+	bp.avoid(dock)
+	for i in 2:
+		_settle(bp.root)
+		bp._place()
+	_settle(bp.root)
+	return {"sv": sv, "bp": bp, "dock": dock}
 
+## At every window size: the laid-out box is on screen and never touches the open Dock panel; with the panel
+## closed it is centred on the whole window again (as before).
 func scene_test_lk5b_board_box_never_covers_the_dock_panel(t) -> void:
 	var keep := GameTheme.ui_scale
 	for vp: Vector2 in DOCK_RECTS:
-		var r: Array = _board_box(t, vp)
-		var bp = r[0]
-		var box: Vector2 = r[1]
-		var dock: Rect2 = DOCK_RECTS[vp]
+		var r: Dictionary = _board_box(t, vp)
+		var bp = r.bp
+		var dock: Control = r.dock
+		var box: Rect2 = bp.panel.get_global_rect()
+		var dr: Rect2 = dock.get_global_rect()
 		var scr := Rect2(Vector2.ZERO, vp)
-		var gap := BoardPanel.AVOID_GAP * GameTheme.ui_scale
-		var free: Rect2 = BoardPanel.free_rect(scr, dock, box, gap)
-		var at := Rect2(free.position + (free.size - box) * 0.5, box)    # the CenterContainer centres the box
-		t.check(free != scr, "%s: a free side beside the Dock panel was found (box %s)" % [vp, box])
-		t.check(not at.intersects(dock), "%s: box %s does not touch the Dock panel %s" % [vp, at, dock])
-		t.check(scr.encloses(at), "%s: box %s is on screen" % [vp, at])
-		bp.free()
-	# Nothing to avoid: centred on the whole window, as before.
+		t.check(box.size.x > 40.0 and box.size.y > 40.0, "%s: the box laid out (%s)" % [vp, box])
+		t.check(not box.intersects(dr), "%s: box %s does not touch the Dock panel %s" % [vp, box, dr])
+		t.check(scr.grow(0.5).encloses(box), "%s: box %s is on screen" % [vp, box])
+		var c: CenterContainer = bp.center
+		dock.visible = false
+		bp._place()
+		t.check(c.offset_left == 0.0 and c.offset_right == 0.0 and c.offset_top == 0.0 and c.offset_bottom == 0.0,
+			"%s: panel closed: centred on the whole window again" % vp)
+		r.sv.free()
 	var scr2 := Rect2(0, 0, 1280, 720)
 	t.check(BoardPanel.free_rect(scr2, Rect2(), Vector2(400, 160), 12) == scr2, "no panel: the whole window")
 	# A window too small for both: the whole window (the old centred box), never an off-screen spot.
 	t.check(BoardPanel.free_rect(scr2, Rect2(0, 0, 1280, 700), Vector2(400, 160), 12) == scr2, "no free side: whole window")
-	GameTheme.ui_scale = keep
-
-## In the scene: avoid(panel) moves the box's CenterContainer to the free side; the box laid out there is off the panel.
-func scene_test_lk5b_board_box_avoid_moves_the_center(t) -> void:
-	var keep := GameTheme.ui_scale
-	var r: Array = _board_box(t, Vector2(1280, 720))
-	var bp = r[0]
-	var host := Control.new()
-	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	t.root.add_child(host)
-	var dock := PanelContainer.new()
-	host.add_child(dock)
-	var vs: Vector2 = bp.root.size
-	dock.position = Vector2(vs.x * 0.5, vs.y * 0.12)
-	dock.size = Vector2(vs.x * 0.48, vs.y * 0.4)
-	bp.visible = true
-	bp.avoid(dock)
-	var c: CenterContainer = bp.center
-	var cr := Rect2(Vector2(c.offset_left, c.offset_top), vs + Vector2(c.offset_right - c.offset_left, c.offset_bottom - c.offset_top))
-	var box: Vector2 = bp.panel.get_combined_minimum_size()
-	var at := Rect2(cr.position + (cr.size - box) * 0.5, box)
-	t.check(not at.intersects(dock.get_global_rect()), "box %s clear of the panel %s (window %s)" % [at, dock.get_global_rect(), vs])
-	t.check(c.offset_left != 0.0 or c.offset_right != 0.0 or c.offset_top != 0.0 or c.offset_bottom != 0.0,
-		"the centre moved off the whole window")
-	dock.visible = false
-	bp._place()
-	t.check(c.offset_left == 0.0 and c.offset_right == 0.0 and c.offset_top == 0.0 and c.offset_bottom == 0.0,
-		"panel closed: centred on the whole window again")
-	bp.free()
-	host.free()
 	GameTheme.ui_scale = keep
 
 # --- 2. Automation "Locked: ..." line ----------------------------------------------------------------------------
@@ -146,9 +143,11 @@ func scene_test_lk5b_lock_line_never_overlaps(t) -> void:
 				var tag := "%s %s%s" % [vp, text.substr(0, 30), " narrow" if narrow else ""]
 				var f := l.get_theme_font(&"font")
 				var fs := l.get_theme_font_size(&"font_size")
-				var lh: float = f.get_height(fs) + l.get_theme_constant(&"line_spacing")
+				var fh: float = f.get_height(fs)
+				var lsp: float = l.get_theme_constant(&"line_spacing")
 				var lines: int = l.get_line_count()
-				t.check(lines * lh <= l.size.y + 0.5, "%s: %d line(s) x %.0f px fit its %.0f px rect" % [tag, lines, lh, l.size.y])
+				var need: float = lines * fh + (lines - 1) * lsp
+				t.check(need <= l.size.y + 0.5, "%s: %d line(s) need %.0f px, its rect is %.0f px" % [tag, lines, need, l.size.y])
 				t.check(nxt.get_global_rect().position.y >= l.get_global_rect().end.y - 0.5,
 					"%s: next row at %.0f, lock line ends at %.0f" % [tag, nxt.get_global_rect().position.y, l.get_global_rect().end.y])
 				if m.x <= 0.0:
@@ -188,48 +187,58 @@ func test_lk5b_tip_spot_never_on_a_panel(t) -> void:
 ## In the game: the open building panel (right side) and a citizen's card shown with the cursor just left of it, at
 ## its title. The card stays off the panel; the market bubbles' layer is under every HUD panel layer.
 func scene_test_lk5b_thought_card_off_the_open_panel(t) -> void:
-	Sim.citizens_new_worlds = true
-	var s = Sim.new()
-	s.new_game(4242)
-	Sim.citizens_new_worlds = false
-	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
-	for i in 3:
-		s.step()
-	var m = load("res://game/main.gd").new()
-	m.show_title = false
-	var d = t.get("tmp_dir")
-	var dir := (String(d) if d != null else "user://test_tmp/%d/" % OS.get_process_id()) + "lk5b_tip/"
-	m.save_dir = dir + "saves/"
-	m.worlds_dir = dir + "worlds/"
-	t.root.add_child(m)
-	m.quick_path = m.save_dir + "quick.json"
-	m._attach(s)
-	m._process(0.016)
-	m.selection._process(0.016)
-	var cv = m.selection.cit_view
-	cv._process(0.3)
-	m.hud_colony.show_building(s, int(s.colony.buildings[0].id))
-	var panel: Rect2 = m.hud_colony.panel.get_global_rect()
-	t.check(m.hud_colony.panel.is_visible_in_tree() and panel.size.x > 0.0, "building panel open (test setup): %s" % panel)
-	var text := "Adult of Family 3\nPlan: build a woodcutter by the river\nWhy: logs are short and the river is near"
-	var hits := 0
-	for dy in [2.0, 12.0, 30.0, panel.size.y * 0.5]:
-		var sp := Vector2(panel.position.x - 6.0, panel.position.y + dy)
-		cv._show_tip(text, sp, "agent:1")
-		var r := Rect2(cv.tip.position, cv.tip.get_combined_minimum_size())
-		if r.intersects(panel):
-			hits += 1
-			t.check(false, "thought card %s on the panel %s (cursor %s)" % [r, panel, sp])
-	t.check(hits == 0, "thought card never on the open building panel (%d hits)" % hits)
-	cv._hide_tip()
-	for n in ["hud_colony", "hud_survival"]:
-		var l = m.get(n)
-		if l is CanvasLayer:
-			t.check(int(l.layer) > int(cv.labels.layer), "%s layer %d over the bubbles' layer %d" % [n, l.layer, cv.labels.layer])
-	var cmd = m.get("command")
-	if cmd != null and cmd.get("ui") is CanvasLayer:
-		t.check(int(cmd.ui.layer) > int(cv.labels.layer), "COMMAND card layer over the bubbles' layer")
-	m.queue_free()
+	var keep := GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		Sim.citizens_new_worlds = true
+		var s = Sim.new()
+		s.new_game(4242)
+		Sim.citizens_new_worlds = false
+		s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
+		for i in 3:
+			s.step()
+		var sv := SubViewport.new()
+		sv.size = vp
+		t.root.add_child(sv)
+		var m = load("res://game/main.gd").new()
+		m.show_title = false
+		var d = t.get("tmp_dir")
+		var dir := (String(d) if d != null else "user://test_tmp/%d/" % OS.get_process_id()) + "lk5b_tip/"
+		m.save_dir = dir + "saves/"
+		m.worlds_dir = dir + "worlds/"
+		sv.add_child(m)
+		m.quick_path = m.save_dir + "quick.json"
+		for sc in m.find_children("ThemeScaler", "", true, false):
+			sc._check()
+		m._attach(s)
+		m._process(0.016)
+		m.selection._process(0.016)
+		var cv = m.selection.cit_view
+		cv._process(0.3)
+		m.hud_colony.show_building(s, int(s.colony.buildings[0].id))
+		_settle(m.hud_colony)
+		var panel: Rect2 = m.hud_colony.panel.get_global_rect()
+		t.check(m.hud_colony.panel.is_visible_in_tree() and panel.size.x > 0.0 and panel.position.x > 100.0,
+			"%s: building panel open on the right (test setup): %s" % [vp, panel])
+		var text := "Adult of Family 3\nPlan: build a woodcutter by the river\nWhy: logs are short and the river is near"
+		var hits := 0
+		for dy in [2.0, 12.0, 30.0, panel.size.y * 0.5]:
+			var sp := Vector2(panel.position.x - 6.0, panel.position.y + dy)
+			cv._show_tip(text, sp, "agent:1")
+			var r := Rect2(cv.tip.position, cv.tip.get_combined_minimum_size())
+			if r.intersects(panel):
+				hits += 1
+				t.check(false, "%s: thought card %s on the panel %s (cursor %s)" % [vp, r, panel, sp])
+		t.check(hits == 0, "%s: thought card never on the open building panel (%d hits)" % [vp, hits])
+		cv._hide_tip()
+		for n in ["hud_colony", "hud_survival"]:
+			var l = m.get(n)
+			if l is CanvasLayer:
+				t.check(int(l.layer) > int(cv.labels.layer), "%s layer %d over the bubbles' layer %d" % [n, l.layer, cv.labels.layer])
+		var cmd = m.get("command")
+		if cmd != null and cmd.get("ui") is CanvasLayer:
+			t.check(int(cmd.ui.layer) > int(cv.labels.layer), "COMMAND card layer over the bubbles' layer")
+		sv.free()
+	GameTheme.ui_scale = keep
 
 # --- 4. COMMAND title -------------------------------------------------------------------------------------------------
 
@@ -262,3 +271,29 @@ func scene_test_lk5b_command_title_colour(t) -> void:
 	t.check(c == GameTheme.TITLE_INK, "COMMAND title colour %s == TITLE_INK" % c.to_html(false))
 	t.check(GameTheme.contrast(c, P.PARCHMENT[2]) >= 4.5, "COMMAND title >= 4.5:1 on the card (%.1f)" % GameTheme.contrast(c, P.PARCHMENT[2]))
 	m.queue_free()
+
+# --- 5. People screen log + small lines -------------------------------------------------------------------------------
+
+## Every coloured label on the People screen (log, header counts, "4 or Esc to close", Approval, jobs line) reads at
+## least as dark as GameTheme.TEXT_MUTED (~6.8:1) on its parchment; the log itself at least 6.0 (brief) and TEXT_MUTED.
+func test_lk5b_people_screen_ink(t) -> void:
+	var ps = PeopleScreen.new()
+	var bg: Color = P.PARCHMENT[2]
+	var need := GameTheme.contrast(GameTheme.TEXT_MUTED, bg) - 0.001
+	var lc: Color = ps.log_label.get_theme_color(&"font_color")
+	t.check(GameTheme.contrast(lc, bg) >= 6.0 and GameTheme.contrast(lc, bg) >= need,
+		"town/day log %s: %.2f:1 (TEXT_MUTED %.2f)" % [lc.to_html(false), GameTheme.contrast(lc, bg), need])
+	var low: Array = []
+	var n := 0
+	for l: Label in ps.root.find_children("*", "Label", true, false):
+		if not l.has_theme_color_override(&"font_color"):
+			continue
+		n += 1
+		var c: Color = l.get_theme_color(&"font_color")
+		if GameTheme.contrast(c, bg) < need:
+			low.append("%s '%s' %s %.2f" % [l.name, l.text.left(30), c.to_html(false), GameTheme.contrast(c, bg)])
+	t.check(n >= 5, "coloured labels found (%d)" % n)
+	t.check(low.is_empty(), "People screen lines under %.2f:1: %s" % [need, low])
+	t.check(ps.info.get_theme_color(&"font_color") == GameTheme.TEXT_MUTED, "header counts in TEXT_MUTED")
+	t.check(ps.d["approval"].get_theme_color(&"font_color") == GameTheme.TEXT_MUTED, "family Approval in TEXT_MUTED")
+	ps.free()
