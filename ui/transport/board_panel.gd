@@ -20,6 +20,8 @@ const WIDE := 200
 const MARGIN := 10
 const RED := Color(0.62, 0.12, 0.1)
 const PENDING_TICKS := 60
+## look-lk5b #1: art px kept between the box and the open panel it stands beside (and the window edge).
+const AVOID_GAP := 6
 
 var root: Control
 var panel: PanelContainer
@@ -35,6 +37,11 @@ var port_id := 0
 var _key := ""
 var _sent_until := -1
 var _w := WIDE
+## look-lk5b #1: the open panel the box must never cover (the Dock's building panel that opened it; set by
+## lines_panel.gd PortRow.open_board through avoid()). The box is centred in the largest free side beside it.
+var center: CenterContainer
+var avoid_node: Control = null
+var _avoid_key := ""
 
 func _init() -> void:
 	layer = 12
@@ -49,7 +56,8 @@ func _init() -> void:
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(dim)
-	var center := CenterContainer.new()
+	center = CenterContainer.new()
+	center.name = "BoardCenter"
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(center)
@@ -112,6 +120,7 @@ func _fit() -> void:
 	GameTheme.set_min(status, Vector2(_w, 0))
 	GameTheme.set_min(note, Vector2(_w, 0))
 	_key = ""
+	_avoid_key = ""
 
 func open(s, at: int) -> void:
 	sim = s
@@ -121,6 +130,59 @@ func open(s, at: int) -> void:
 	_fit()
 	_key = ""
 	refresh()
+
+## look-lk5b #1: keep the box off panel `c` (null = centred on the whole window, as before).
+func avoid(c: Control) -> void:
+	avoid_node = c
+	_avoid_key = ""
+	_place()
+
+## The avoided panel's rect in this layer's coordinates (empty when there is none or it is hidden).
+func avoid_rect() -> Rect2:
+	if avoid_node == null or not is_instance_valid(avoid_node) or not avoid_node.is_visible_in_tree():
+		return Rect2()
+	var xf: Transform2D = root.get_global_transform_with_canvas().affine_inverse() * avoid_node.get_global_transform_with_canvas()
+	return xf * Rect2(Vector2.ZERO, avoid_node.size)
+
+## Where the box goes: the free side of `screen` beside `avoid` (left, right, above or below it, less `gap`) that
+## holds a `box`-sized box with the most room to spare; the whole screen when nothing is avoided or no side holds it
+## (a window too small for both; the box then centres as it always did).
+static func free_rect(screen: Rect2, avoid: Rect2, box: Vector2, gap: float) -> Rect2:
+	var a := avoid.intersection(screen)
+	if a.size.x <= 0.0 or a.size.y <= 0.0:
+		return screen
+	var sides := [
+		Rect2(screen.position.x, screen.position.y, a.position.x - gap - screen.position.x, screen.size.y),
+		Rect2(a.end.x + gap, screen.position.y, screen.end.x - a.end.x - gap, screen.size.y),
+		Rect2(screen.position.x, screen.position.y, screen.size.x, a.position.y - gap - screen.position.y),
+		Rect2(screen.position.x, a.end.y + gap, screen.size.x, screen.end.y - a.end.y - gap),
+	]
+	var best := screen
+	var room := -1.0
+	for r: Rect2 in sides:
+		var spare := minf(r.size.x - box.x - 2.0 * gap, r.size.y - box.y - 2.0 * gap)
+		if spare >= 0.0 and spare > room:
+			room = spare
+			best = r
+	return best
+
+## Centre the box in free_rect() (the CenterContainer's offsets); only when the panel, the window or the box moved.
+func _place() -> void:
+	if center == null:
+		return
+	var scr := Rect2(Vector2.ZERO, root.size)
+	var a := avoid_rect()
+	var box := panel.get_combined_minimum_size()
+	var key := "%s|%s|%s" % [scr, a, box]
+	if key == _avoid_key:
+		return
+	_avoid_key = key
+	var k := maxf(1.0, GameTheme.ui_scale)
+	var r := free_rect(scr, a, box, AVOID_GAP * k)
+	center.offset_left = r.position.x
+	center.offset_top = r.position.y
+	center.offset_right = r.end.x - scr.size.x
+	center.offset_bottom = r.end.y - scr.size.y
 
 func close() -> void:
 	if not visible:
@@ -136,6 +198,7 @@ func _input(ev: InputEvent) -> void:
 func _process(_dt: float) -> void:
 	if visible:
 		refresh()
+		_place()
 
 ## The hero status line: "" when not on a boat.
 static func hero_status(s, p: int = -1) -> String:

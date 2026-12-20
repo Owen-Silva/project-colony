@@ -737,3 +737,10 @@ class Row extends VBoxContainer:
 			_win_parent().add_child(board_win)
 			board_win.command.connect(func(cmd: Dictionary): command.emit(cmd))
 		board_win.open(_sim, port_id)
+		board_win.avoid(dock_panel())     # look-lk5b #1: the box stands beside the open Dock panel, never on it
+	## The building panel this row sits in (its nearest PanelContainer): the Board box keeps off it.
+	func dock_panel() -> Control:
+		var p := get_parent()
+		while p != null and not (p is PanelContainer):
+			p = p.get_parent()
+		return p as Control
