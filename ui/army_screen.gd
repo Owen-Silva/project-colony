@@ -48,6 +48,9 @@ const GRADE_NAMES := ["Standard", "Fine", "Superior"]
 const ICON_ART := 18                 # art px: class icon height on a button (look-lk5 #12: was 14, read too small)
 const ROW_GAP := 4                   # art px between the tab body's rows (look-lk5 #12: was 2, cramped)
 const BTN_GAP := 3                   # art px between the buttons of a row, both ways (flows; see GameTheme._sep)
+const HEAD_GAP := 1                  # art px from a section's heading to its button row (look-lk5 army: was ROW_GAP)
+const TRAIN_W := 130                 # art px per trainee in the Training list (they flow in columns, not one per line)
+const TAKES_GAP := 8                 # art px from the Recruit button to the "Recruiting takes ..." line beside it
 const QUEUE_ROWS := 16               # == Arms.QUEUE_CAP
 const FAMILY_CLOTH := [Color("#b5452f"), Color("#3f6f9a"), Color("#5f8a3a"), Color("#8a4f9a"), Color("#c07a2a"), Color("#2f7f7a")]
 const STANCE_NAMES := ["Hold fire", "Defensive", "Aggressive"]
@@ -185,7 +188,10 @@ func _ready() -> void:
 func _fit() -> void:
 	if root == null or not root.is_inside_tree():
 		return
-	var vp := root.get_viewport().get_visible_rect().size
+	fit_to(root.get_viewport().get_visible_rect().size)
+
+## _fit for a given window size (tests lay the screen out at each target size this way).
+func fit_to(vp: Vector2) -> void:
 	var k := float(GameTheme.scale_for(vp))
 	var reserve := GameMenuBar.reserve_px(vp)
 	var other := panel.get_combined_minimum_size().y - scroll.custom_minimum_size.y
@@ -529,12 +535,8 @@ func _build_recruit() -> void:
 			if st == CLS_HIDDEN:
 				continue
 			if cr == null:
-				_head(body, "Class: %s" % ERA_TITLES[era] if era <= era_now else "Next: %s (%s)" %
-					[ERA_TITLES[era], era_lock(era).to_lower()])
-				cr = HFlowContainer.new()
-				cr.name = "Era_%d" % era
-				GameTheme.set_sep(cr, BTN_GAP)
-				body.add_child(cr)
+				cr = _section("Class: %s" % ERA_TITLES[era] if era <= era_now else "Next: %s (%s)" %
+					[ERA_TITLES[era], era_lock(era).to_lower()], "Era_%d" % era)
 			_cls_button(cr, cg, i, st)
 	var vr: HFlowContainer = null
 	for i in B.CLASSES.size():
@@ -543,11 +545,7 @@ func _build_recruit() -> void:
 			if st == CLS_HIDDEN:
 				continue
 			if vr == null:
-				_head(body, "Vehicles (built at a Vehicle depot)")
-				vr = HFlowContainer.new()
-				vr.name = "Vehicles"
-				GameTheme.set_sep(vr, BTN_GAP)
-				body.add_child(vr)
+				vr = _section("Vehicles (built at a Vehicle depot)", "Vehicles")
 			_cls_button(vr, cg, i, st)
 	_build_ships(cg, pts)
 	_build_planes(cg, pts)
@@ -577,16 +575,18 @@ func _build_recruit() -> void:
 	if B.is_depot_cls(_cls) and not B.is_port_cls(_cls) and _depot() < 0:
 		go.tooltip_text = "Build a Vehicle depot first"
 	go.pressed.connect(_on_recruit)
+	var heads := _n * B.crew_of_cls(_cls)
+	_gap(nr, TAKES_GAP)
+	var tk := _wrap(nr, "Recruiting takes %d colonist%s off their jobs." % [heads, "" if heads == 1 else "s"])
+	tk.name = "TakesText"                          # look-lk5 army: beside the button it explains (was its own line)
+	tk.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if _n > room:
+		tk.add_theme_color_override(&"font_color", WARN)
 	if B.is_port_cls(_cls):
 		_build_port_fuel(rows_for(_cls, pts), port_why)
 	if _rec_why != "":
 		var rw := _wrap(body, _rec_why, WARN)
 		rw.name = "RecruitRefusal"
-	var heads := _n * B.crew_of_cls(_cls)
-	var tk := _wrap(body, "Recruiting takes %d colonist%s off their jobs." % [heads, "" if heads == 1 else "s"])
-	tk.name = "TakesText"
-	if _n > room:
-		tk.add_theme_color_override(&"font_color", WARN)
 	_wrap(body, "Workers %d -> %d   Population %d (soldiers still count)   Keeps at least %d workers" %
 		[lab, lab - mini(_n, room) if _n <= room else lab, pop, floor_], DIM if _n <= room else WARN)
 	if _n > room:
@@ -598,16 +598,26 @@ func _build_recruit() -> void:
 		var pm: int = CA.train_permille(c, u, sim.tick)
 		if pm < 1000:
 			training.append([u, pm])
-	_head(body, "Training (%d)   Soldiers %d" % [training.size(), ids.size()])
+	# look-lk5 army: the heading and "Nobody in training." share a line; trainees flow in TRAIN_W columns.
+	var th := _hbox(body)
+	th.name = "TrainingHead"
+	_head(th, "Training (%d)   Soldiers %d" % [training.size(), ids.size()])
 	if training.is_empty():
-		_label(body, "Nobody in training.", DIM)
+		_gap(th, TAKES_GAP)
+		_label(th, "Nobody in training.", DIM)
+		return
+	var tf := HFlowContainer.new()
+	tf.name = "Trainees"
+	GameTheme.set_sep(tf, BTN_GAP)
+	body.add_child(tf)
 	var a = _army()
 	for i in mini(training.size(), TRAIN_ROWS):
 		var u: int = training[i][0]
-		var l := _label(body, "%s  %d%%" % [_unit_name(a, u, c), int(training[i][1]) / 10])
+		var l := _label(tf, "%s  %d%%" % [_unit_name(a, u, c), int(training[i][1]) / 10])
 		l.name = "Train_%d" % u
+		GameTheme.set_min(l, Vector2(TRAIN_W, 0))
 	if training.size() > TRAIN_ROWS:
-		_label(body, "+%d more" % (training.size() - TRAIN_ROWS), DIM)
+		_label(tf, "+%d more" % (training.size() - TRAIN_ROWS), DIM)
 
 ## A class id as a title: "machine_gunner" -> "Machine Gunner", "apc" -> "APC", "sp_artillery" -> "SP Artillery".
 static func cls_title(id: String) -> String:
@@ -826,11 +836,7 @@ func _build_ships(cg: ButtonGroup, pts: Array) -> void:
 		if not ship_open(i, pts):
 			continue
 		if sr == null:
-			_head(body, "Ships (built at a Dock or Harbour)")
-			sr = HFlowContainer.new()
-			sr.name = "Ships"
-			GameTheme.set_sep(sr, BTN_GAP)
-			body.add_child(sr)
+			sr = _section("Ships (built at a Dock or Harbour)", "Ships")
 		_cls_button(sr, cg, i, CLS_OPEN)
 
 ## navy-n9: the Planes section: scout plane, fighter, bomber, air transport, once an airport is finished.
@@ -840,11 +846,7 @@ func _build_planes(cg: ButtonGroup, pts: Array) -> void:
 		if not plane_open(i, pts):
 			continue
 		if pr == null:
-			_head(body, "Planes (built at an Airport)")
-			pr = HFlowContainer.new()
-			pr.name = "Planes"
-			GameTheme.set_sep(pr, BTN_GAP)
-			body.add_child(pr)
+			pr = _section("Planes (built at an Airport)", "Planes")
 		_cls_button(pr, cg, i, CLS_OPEN)
 
 ## The port picker and what the ships take from that port's store (shown while a ship class is picked); a plane gets
@@ -1690,6 +1692,19 @@ static func _fmt_ticks(ticks: int) -> String:
 
 func _head(parent: Control, text: String) -> Label:
 	return _label(parent, text, HEADING)
+
+## A heading and its button row, held together (HEAD_GAP) inside the body's wider ROW_GAP rhythm.
+func _section(title: String, flow_name: String) -> HFlowContainer:
+	var sec := VBoxContainer.new()
+	sec.name = "Sec_" + flow_name
+	GameTheme.set_sep(sec, HEAD_GAP)
+	body.add_child(sec)
+	_head(sec, title)
+	var f := HFlowContainer.new()
+	f.name = flow_name
+	GameTheme.set_sep(f, BTN_GAP)
+	sec.add_child(f)
+	return f
 
 func _hbox(parent: Control) -> HBoxContainer:
 	var h := HBoxContainer.new()
