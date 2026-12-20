@@ -148,6 +148,21 @@ func _place(c: Control) -> void:
 	c.offset_bottom = -84 * k
 	c.offset_top = c.offset_bottom - sz.y
 
+## look-lk5 (#9): a full screen (Army, Economy, Storage, Tech, the console...), an open menu-bar screen or the
+## overview covers the middle of the window, and the bottom-centre card sat on its panel ("Sleep (Z)" over the
+## Army panel). Owen: "clean and bright", nothing covering. The card waits while such a screen is up and comes
+## back the moment it closes (the world, not a menu, is where you sleep).
+func screen_up() -> bool:
+	if main == null:
+		return false
+	if main.has_method("_modal") and main._modal():
+		return true
+	var menus = main.get("menus")
+	if menus != null and menus.has_method("open_slot") and menus.open_slot() >= 0:
+		return true
+	var ov = main.get("overview")
+	return ov != null and ov.has_method("is_open") and ov.is_open()
+
 ## The read-only "may we sleep?" query (no sim state touched): night, the hero up and by a finished shelter,
 ## and every colonist inside one. No colonists = the hero alone decides.
 static func can_sleep(sim) -> bool:
@@ -307,7 +322,8 @@ func _process(delta: float) -> void:
 		return
 	_check_t = CHECK_S
 	var show: bool = main.playing and not main.title.visible and not main.hud_hidden and not main.map_view.visible \
-		and not main.hud.menu_open() and not main.sim.paused and can_sleep(main.sim) and main.get("net") == null   # lane lockstep: no sleep offer in a shared world
+		and not main.hud.menu_open() and not main.sim.paused and can_sleep(main.sim) and main.get("net") == null \
+		and not screen_up()   # lane lockstep: no sleep offer in a shared world; look-lk5: never on a full screen's panel
 	if show != offer_visible:
 		offer_visible = show
 		_sync()
@@ -421,7 +437,7 @@ func _mp_process(delta: float) -> void:
 		_check_t = CHECK_S
 		_mp_can = SleepVote.can_sleep(sim, me)
 	var open: bool = main.playing and not main.title.visible and not main.hud_hidden and not main.map_view.visible \
-		and not main.hud.menu_open()
+		and not main.hud.menu_open() and not screen_up()   # look-lk5: the card never sits on a full screen's panel
 	var key := ""
 	if mp_dark:
 		var p: int = clampi((sim.day_time - Defs.NIGHT_START) * 100 / maxi(1, Defs.DAY_TICKS - Defs.NIGHT_START), 0, 99) if sim.is_night() else 99

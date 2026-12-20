@@ -2,11 +2,13 @@ extends RefCounted
 ## Lane look-lk5 (whole-game look pass, the UI clean-up). "Clean and bright": readable text, clear contrast, nothing
 ## cut off, nothing covering something else; every label matches the sim.
 ##  6. The economy Overview's GDP chart never shows a number the "GDP a year" tile calls "Not yet".
+##  9. The night "Sleep (Z)" card never sits on a full screen's panel (game/sleep.gd screen_up).
 
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Ov = preload("res://ui/econ/page_overview.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const PayT = preload("res://tests/test_econ_pay.gd")
+const SleepNode = preload("res://game/sleep.gd")
 
 # --- 6. GDP tile vs chart --------------------------------------------------------------------------------------
 
@@ -64,3 +66,41 @@ func scene_test_lk5_gdp_chart_and_tile_match_the_sim(t) -> void:
 			t.check(String(page.charts.gdp.tooltip_text).begins_with(Ov.GDP_WAIT), "day %d: the empty chart's hover says why" % d)
 	t.check(seen_wait and seen_ready, "the run covers both the waiting days and the first full year")
 	page.queue_free()
+
+# --- 9. nothing covering: the night sleep card ----------------------------------------------------------------
+
+class FakeMenus extends RefCounted:
+	var slot := -1
+	func open_slot() -> int:
+		return slot
+
+class FakeOverview extends RefCounted:
+	var up := false
+	func is_open() -> bool:
+		return up
+
+class FakeMain extends RefCounted:
+	var modal := false
+	var menus = FakeMenus.new()
+	var overview = FakeOverview.new()
+	func _modal() -> bool:
+		return modal
+
+## Army / Economy / Storage (main._modal), a menu-bar screen or the overview open: the card stays off their panel.
+func test_lk5_sleep_card_waits_while_a_full_screen_is_up(t) -> void:
+	var sl = SleepNode.new()
+	t.check(not sl.screen_up(), "no main: nothing is up")
+	var m := FakeMain.new()
+	sl.main = m
+	t.check(not sl.screen_up(), "the bare world: the card may show")
+	m.modal = true
+	t.check(sl.screen_up(), "a full screen (the Army panel) is up: the card must wait")
+	m.modal = false
+	m.menus.slot = 3
+	t.check(sl.screen_up(), "a menu-bar screen is open: the card must wait")
+	m.menus.slot = -1
+	m.overview.up = true
+	t.check(sl.screen_up(), "the overview is open: the card must wait")
+	m.overview.up = false
+	t.check(not sl.screen_up(), "every screen closed: the card comes back")
+	sl.free()
