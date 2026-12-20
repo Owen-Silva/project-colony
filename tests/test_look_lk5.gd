@@ -194,43 +194,81 @@ func scene_test_lk5_army_recruit_fits_without_scroll(t) -> void:
 				var kl = scr.root.find_child("KitText", true, false)
 				t.check(kl != null, "%s: rifleman shows its kit line" % vp)
 				t.check(kl != null and kl.get_parent().name == "Head", "%s: the kit sits on its row's heading line" % vp)
-			scr.fit_to(vp)
-			_sort_tree(scr.root)
-			_sort_tree(scr.root)
-			var body_h: float = scr.body.get_combined_minimum_size().y
-			var bar: ScrollBar = scr.scroll.get_v_scroll_bar()
-			t.check(body_h <= scr.scroll.size.y + 0.5 and not bar.visible,
-				"%s %s: content %.0f px in a %.0f px scroll (min %.0f), bar %s" % [vp, pick, body_h, scr.scroll.size.y,
-				scr.scroll.custom_minimum_size.y, "shown" if bar.visible else "hidden"])
-			var ph: float = scr.panel.get_combined_minimum_size().y
-			t.check(ph <= vp.y - GameMenuBar.reserve_px(vp), "%s %s: panel %.0f px tall fits above the bar" % [vp, pick, ph])
-			var right: float = scr.body.get_global_rect().end.x
-			var bad := 0
-			for n in scr.body.find_children("*", "Control", true, false):
-				var cn := n as Control
-				if not cn.is_visible_in_tree():
-					continue
-				var rr := cn.get_global_rect()
-				var why := ""
-				if rr.end.x > right + 0.5:
-					why = "ends at %.0f past the body's %.0f" % [rr.end.x, right]
-				elif cn is Button and cn.get_combined_minimum_size().x > rr.size.x + 0.5:
-					why = "needs %.0f px, has %.0f" % [cn.get_combined_minimum_size().x, rr.size.x]
-				elif cn is Label and (cn as Label).autowrap_mode == TextServer.AUTOWRAP_OFF:
-					var lab := cn as Label
-					var w: float = lab.get_theme_font(&"font").get_string_size(lab.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
-						lab.get_theme_font_size(&"font_size")).x
-					if w > rr.size.x + 0.5:
-						why = "text %.0f px in a %.0f px label" % [w, rr.size.x]
-				if why != "":
-					bad += 1
-					if bad <= 3:
-						t.check(false, "%s %s: %s '%s' %s" % [vp, pick, cn.name, cn.get("text") if "text" in cn else "", why])
-			var tk = scr.root.find_child("TakesText", true, false)
-			var go = scr.root.find_child("Recruit", true, false)
-			if tk != null and go != null:
-				t.check(tk.get_global_rect().position.x >= go.get_global_rect().end.x, "%s %s: the takes line starts right of Recruit" % [vp, pick])
-			t.check(bad == 0, "%s %s: %d boxes run past their space" % [vp, pick, bad])
+			_army_fits(t, scr, vp, pick)
+		scr.free()
+	GameTheme.ui_scale = keep
+
+## The Army Recruit tab laid out at window size vp: its content fits the scroll (no bar), the panel fits above the
+## menu bar, nothing runs past the body or its own box, and the takes line sits right of Recruit.
+func _army_fits(t, scr, vp: Vector2, tag: String) -> void:
+	scr.fit_to(vp)
+	_sort_tree(scr.root)
+	_sort_tree(scr.root)
+	var body_h: float = scr.body.get_combined_minimum_size().y
+	var bar: ScrollBar = scr.scroll.get_v_scroll_bar()
+	t.check(body_h <= scr.scroll.size.y + 0.5 and not bar.visible,
+		"%s %s: content %.0f px in a %.0f px scroll (min %.0f), bar %s" % [vp, tag, body_h, scr.scroll.size.y,
+		scr.scroll.custom_minimum_size.y, "shown" if bar.visible else "hidden"])
+	var ph: float = scr.panel.get_combined_minimum_size().y
+	t.check(ph <= vp.y - GameMenuBar.reserve_px(vp), "%s %s: panel %.0f px tall fits above the bar" % [vp, tag, ph])
+	var right: float = scr.body.get_global_rect().end.x
+	var bad := 0
+	for n in scr.body.find_children("*", "Control", true, false):
+		var cn := n as Control
+		if not cn.is_visible_in_tree():
+			continue
+		var rr := cn.get_global_rect()
+		var why := ""
+		if rr.end.x > right + 0.5:
+			why = "ends at %.0f past the body's %.0f" % [rr.end.x, right]
+		elif cn is Button and cn.get_combined_minimum_size().x > rr.size.x + 0.5:
+			why = "needs %.0f px, has %.0f" % [cn.get_combined_minimum_size().x, rr.size.x]
+		elif cn is Label and (cn as Label).autowrap_mode == TextServer.AUTOWRAP_OFF:
+			var lab := cn as Label
+			var w: float = lab.get_theme_font(&"font").get_string_size(lab.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+				lab.get_theme_font_size(&"font_size")).x
+			if w > rr.size.x + 0.5:
+				why = "text %.0f px in a %.0f px label" % [w, rr.size.x]
+		if why != "":
+			bad += 1
+			if bad <= 3:
+				t.check(false, "%s %s: %s '%s' %s" % [vp, tag, cn.name, cn.get("text") if "text" in cn else "", why])
+	var tk = scr.root.find_child("TakesText", true, false)
+	var go = scr.root.find_child("Recruit", true, false)
+	if tk != null and go != null:
+		t.check(tk.get_global_rect().position.x >= go.get_global_rect().end.x, "%s %s: the takes line starts right of Recruit" % [vp, tag])
+	t.check(bad == 0, "%s %s: %d boxes run past their space" % [vp, tag, bad])
+
+## look-lk5 army: a colony with 12 recruits still training (the list keeps to 2 rows) fits without a bar at all 4 sizes.
+func scene_test_lk5_army_recruit_fits_with_trainees(t) -> void:
+	var keep := GameTheme.ui_scale
+	var r: Array = ArmyT._with_barracks(ArmyT.SEED)
+	var s = r[0]
+	t.check(int(r[1]) > 0, "a finished barracks")
+	if int(r[1]) <= 0:
+		return
+	s.colony.add_colonists(30)
+	ArmyT._apply_now(s, [Commands.recruit(0, int(r[1]), "militia", 12)])
+	for i in 5:
+		s.step()
+	for vp: Vector2 in [Vector2(1280, 720), Vector2(1366, 768), Vector2(1920, 1080), Vector2(2560, 1440)]:
+		var k: int = GameTheme.scale_for(vp)
+		GameTheme.ui_scale = k
+		var scr = ArmyScreen.new()
+		t.root.add_child(scr)
+		scr.root.theme = GameTheme.get_theme(k)
+		scr._restyle(k)
+		scr.open(s)
+		var tf = scr.root.find_child("Trainees", true, false)
+		t.check(tf != null and tf.get_child_count() == 10, "%s: 9 trainees + '+3 more' listed (%s)" % [vp,
+			str(tf.get_child_count()) if tf != null else "no list"])
+		t.check(scr.root.find_child("TrainTakes", true, false) != null, "%s: training time on the Training line" % vp)
+		_army_fits(t, scr, vp, "12 training")
+		var rows := {}
+		if tf != null:
+			for ch in tf.get_children():
+				rows[int((ch as Control).position.y)] = true
+		t.check(rows.size() == 2, "%s: the trainee list keeps to 2 rows (%d)" % [vp, rows.size()])
 		scr.free()
 	GameTheme.ui_scale = keep
 

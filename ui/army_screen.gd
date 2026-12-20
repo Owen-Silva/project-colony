@@ -40,7 +40,7 @@ const FIT_MARGIN := 4
 const SCROLL_MAX := 250              # art px: the tab body never grows past this (it scrolls)
 const REFRESH_HZ := 3.0
 const SOLDIER_ROWS := 12             # soldier lines shown per squad (the rest is a "+N more" line)
-const TRAIN_ROWS := 10
+const TRAIN_ROWS := 10                # most entries the Training list shows (2 rows of 5; "+N more" takes the last)
 const TABS := ["Recruit", "Squads", "Supply", "Raids", "Relations", "Defences", "Arms"]
 enum { T_RECRUIT, T_SQUADS, T_SUPPLY, T_RAIDS, T_RELATIONS, T_DEFENCES, T_ARMS }
 const ERA_TITLES := ["Hand-made", "Gunpowder", "Modern"]
@@ -49,7 +49,7 @@ const ICON_ART := 18                 # art px: class icon height on a button (lo
 const ROW_GAP := 4                   # art px between the tab body's rows (look-lk5 #12: was 2, cramped)
 const BTN_GAP := 3                   # art px between the buttons of a row, both ways (flows; see GameTheme._sep)
 const HEAD_GAP := 1                  # art px from a section's heading to its button row (look-lk5 army: was ROW_GAP)
-const TRAIN_W := 130                 # art px per trainee in the Training list (they flow in columns, not one per line)
+const TRAIN_W := 104                 # art px per trainee in the Training list (5 columns a row, not one per line)
 const TAKES_GAP := 8                 # art px from the Recruit button to the "Recruiting takes ..." line beside it
 const QUEUE_ROWS := 16               # == Arms.QUEUE_CAP
 const FAMILY_CLOTH := [Color("#b5452f"), Color("#3f6f9a"), Color("#5f8a3a"), Color("#8a4f9a"), Color("#c07a2a"), Color("#2f7f7a")]
@@ -597,33 +597,36 @@ func _build_recruit() -> void:
 		[lab, lab - mini(_n, room) if _n <= room else lab, pop, floor_], DIM if _n <= room else WARN)
 	if _n > room:
 		_wrap(body, "Not enough free workers: %d can be recruited now." % room, WARN)
-	_wrap(body, "Training takes %s. Recruits fight at half strength until trained." % _fmt_ticks(B.TRAIN_TICKS), DIM)
 	var ids: PackedInt32Array = CA.soldiers(c)
 	var training: Array = []
 	for u in ids:
 		var pm: int = CA.train_permille(c, u, sim.tick)
 		if pm < 1000:
 			training.append([u, pm])
-	# look-lk5 army: the heading and "Nobody in training." share a line; trainees flow in TRAIN_W columns.
+	# look-lk5 army: the Training heading carries how long training takes (was its own line above it); trainees
+	# flow TRAIN_W columns wide, 5 a row, and a long list keeps to 2 rows ("+N more" takes the last slot).
 	var th := _hbox(body)
 	th.name = "TrainingHead"
 	_head(th, "Training (%d)   Soldiers %d" % [training.size(), ids.size()])
+	_gap(th, TAKES_GAP)
+	_label(th, "Training takes %s. Recruits fight at half strength until trained." % _fmt_ticks(B.TRAIN_TICKS),
+		DIM).name = "TrainTakes"
 	if training.is_empty():
-		_gap(th, TAKES_GAP)
-		_label(th, "Nobody in training.", DIM)
+		_label(body, "Nobody in training.", DIM)
 		return
 	var tf := HFlowContainer.new()
 	tf.name = "Trainees"
 	GameTheme.set_sep(tf, BTN_GAP)
 	body.add_child(tf)
 	var a = _army()
-	for i in mini(training.size(), TRAIN_ROWS):
+	var shown := training.size() if training.size() <= TRAIN_ROWS else TRAIN_ROWS - 1
+	for i in shown:
 		var u: int = training[i][0]
 		var l := _label(tf, "%s  %d%%" % [_unit_name(a, u, c), int(training[i][1]) / 10])
 		l.name = "Train_%d" % u
 		GameTheme.set_min(l, Vector2(TRAIN_W, 0))
-	if training.size() > TRAIN_ROWS:
-		_label(tf, "+%d more" % (training.size() - TRAIN_ROWS), DIM)
+	if training.size() > shown:
+		_label(tf, "+%d more" % (training.size() - shown), DIM)
 
 ## A class id as a title: "machine_gunner" -> "Machine Gunner", "apc" -> "APC", "sp_artillery" -> "SP Artillery".
 static func cls_title(id: String) -> String:
