@@ -4,6 +4,7 @@ extends RefCounted
 ##  6. The economy Overview's GDP chart never shows a number the "GDP a year" tile calls "Not yet".
 ## 12. The Army screen: bigger class icons, real gaps between buttons and rows (flows honour GameTheme.set_sep).
 ##  9. The night "Sleep (Z)" card never sits on a full screen's panel (game/sleep.gd screen_up).
+##  8. The Build dock's cards stand clear of the list's scroll bar and every card's text fits inside its frame.
 ## 10. The HUD's red "Sheltered ..." line is at most two lines; the full text is its tooltip.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
@@ -16,6 +17,8 @@ const ArmyT = preload("res://tests/test_army_screen.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
+const BuildDock = preload("res://ui/build_dock.gd")
+const Sim = preload("res://sim/sim.gd")
 
 # --- 6. GDP tile vs chart --------------------------------------------------------------------------------------
 
@@ -192,3 +195,60 @@ func scene_test_lk5_shelter_line_two_lines(t) -> void:
 	var short := "Sheltered 12/12"
 	t.check(SurvivalHud.clip_lines(l, SurvivalHud._wrap(l, short, w), 2, w) == short, "a short line is left alone")
 	l.queue_free()
+
+# --- 8. Build dock cards ---------------------------------------------------------------------------------------
+
+static func _sort_tree(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for c in n.get_children():
+		_sort_tree(c)
+
+## At each target size's ui scale the dock is laid out for real (container sorts): the scroll bar shows, every shown
+## card ends SCROLL_GAP art px left of it, and every name / cost line is no wider than its label and its label sits
+## inside the card's content box.
+func scene_test_lk5_dock_cards_fit_and_clear_the_bar(t) -> void:
+	var keep := GameTheme.ui_scale
+	var s = Sim.new()
+	s.new_game(4242)
+	for vp: Vector2 in [Vector2(1280, 720), Vector2(1366, 768), Vector2(1920, 1080), Vector2(2560, 1440)]:
+		var k: int = GameTheme.scale_for(vp)
+		GameTheme.ui_scale = k
+		var dock = BuildDock.new()
+		dock.theme = GameTheme.get_theme(k)
+		t.root.add_child(dock)
+		dock.refresh(s)
+		dock.size = Vector2(dock.get_combined_minimum_size().x, vp.y * 0.6)
+		_sort_tree(dock)
+		_sort_tree(dock)
+		var bar: ScrollBar = dock.scroll.get_v_scroll_bar()
+		t.check(bar.visible, "%s: the list scrolls (bar shown)" % vp)
+		var bar_l: float = bar.get_global_rect().position.x
+		var bad := 0
+		for id in dock.rows:
+			var r: Control = dock.rows[id]
+			if not r.visible:
+				continue
+			var rr := r.get_global_rect()
+			if rr.end.x + GameTheme.px(BuildDock.SCROLL_GAP) > bar_l + 0.5:
+				bad += 1
+				if bad <= 3:
+					t.check(false, "%s: card %s ends at %.0f, bar starts at %.0f (want a %d px gap)" % [vp, id, rr.end.x, bar_l, int(GameTheme.px(BuildDock.SCROLL_GAP))])
+			var sb: StyleBox = r.get_theme_stylebox(&"panel")
+			var inner_r: float = rr.end.x - sb.get_margin(SIDE_RIGHT)
+			for l in r.find_children("*", "Label", true, false):
+				var lab := l as Label
+				if not lab.is_visible_in_tree() or lab.text == "":
+					continue
+				var f := lab.get_theme_font(&"font")
+				var fs := lab.get_theme_font_size(&"font_size")
+				var lr := lab.get_global_rect()
+				for ln in lab.text.split("\n"):
+					var w: float = f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+					if w > lr.size.x + 0.5 or lr.position.x + w > inner_r + 0.5:
+						bad += 1
+						if bad <= 3:
+							t.check(false, "%s: %s '%s' %.0f px wide in a %.0f px label (card inner right %.0f, label x %.0f)" % [vp, id, ln, w, lr.size.x, inner_r, lr.position.x])
+		t.check(bad == 0, "%s: %d card overflows" % [vp, bad])
+		dock.free()
+	GameTheme.ui_scale = keep

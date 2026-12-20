@@ -39,6 +39,7 @@ const KEY_FAMILY := "Family: families build these for themselves"
 const TEXT_W_MIN := 84               # art px for the name / cost column (longer names / costs wrap: wrap_art)
 const TEXT_W_MAX := 124
 const ICON := 16                     # art px
+const SCROLL_GAP := 3                # look-lk5 #8: art px between the cards' right frame and the scroll bar
 
 var hand := ""                       # the building in hand (its row is framed)
 var rows := {}                       # id -> row (PanelContainer)
@@ -105,6 +106,7 @@ func _init() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.clip_contents = true          # (the default, kept explicit: rows never draw over the header)
 	scroll.gui_input.connect(_on_scroll_input)
+	_gutter()
 	col.add_child(scroll)
 	list = VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -342,6 +344,7 @@ func refresh(sim) -> void:
 		for id in rows:
 			_restyle(rows[id])
 		cat_strip.add_theme_constant_override(&"h_separation", 5 * _k)
+		_gutter()
 	_sync_chips()
 
 ## One row's look from its lock / short state: tint, cost line (text and colour), cursor and tooltip.
@@ -485,6 +488,14 @@ static func wrap_art(text: String, w: int) -> String:
 	return "\n".join(lines)
 
 ## The wrap width: the text column less 2 art px of slack (the glyph outline never reaches the column's edge).
+## look-lk5 #8: the cards stopped flush against the scroll bar, its dark grabber sat on their right frame and the
+## last words of a long cost ("60 planks, 5 parts") read as cut off. The list now keeps SCROLL_GAP art px clear of
+## the bar (the scroll's panel box: Godot lays the child inside its margins, the bar stays at the far edge).
+func _gutter() -> void:
+	var sb := StyleBoxEmpty.new()
+	sb.content_margin_right = GameTheme.px(SCROLL_GAP)
+	scroll.add_theme_stylebox_override(&"panel", sb)
+
 func _wrap_w() -> int:
 	return _text_w - 2
 
