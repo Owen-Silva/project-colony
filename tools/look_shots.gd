@@ -25,8 +25,9 @@ extends SceneTree
 ##           campfire    lane look-lk6: that colony plus three finished campfires on the first legal tiles near home,
 ##                       camera on them, early evening (10 s before nightfall: smoke columns + embers), 2x
 ##           ui_dock     lane look-lk5: the port_noon colony in Build mode, the dock list scrolled to the Dock card, noon
-##           ui_army     lane look-lk5: town_noon with the Army screen open
-##           ui_sleep_army lane look-lk5: town_night, every colonist inside (the Sleep (Z) card's rule), Army screen open
+##           ui_army     lane look-lk5: town_noon, a finished Barracks + stock + research, Army screen open
+##           ui_sleep_army lane look-lk5: town_night, every colonist inside and the hero by a house (the Sleep (Z)
+##                       card's rule), Army screen open
 ##           ui_econ     lane look-lk5: town_noon with the economy window's Overview open
 ##         Saves <out>/<view>_<WxH>.png per size. Line: "LOOKSHOT saved <view> <WxH> <path>", last "LOOKSHOT END <view>
 ##         shots=<n> errors=<n>".
@@ -186,10 +187,15 @@ func _ui_view(s) -> void:
 				dk.refresh(s)
 				dk.show_row("dock")
 		"ui_army":
+			_army_world(s)
 			main.army_screen.open(s)
 		"ui_sleep_army":
 			for a in s.colony.agents:
 				a.inside = true                # the Sleep card's rule: everyone in (the sim is paused: nobody walks out)
+			for b in s.colony.buildings:       # ... and the hero by a finished house
+				if b.done and s.colony.is_housing_kind(b.kind):
+					_hero_to(s, s.colony.center(b))
+					break
 			main.army_screen.open(s)
 		"ui_econ":
 			main.open_econ()
@@ -467,6 +473,33 @@ func _trip(s, a: Vector2i, b: Vector2i) -> void:
 		s.step()
 		if main.minimap != null:
 			main.minimap._process(0.0)
+
+## ui_army: a finished Barracks, stock and research, so the Recruit tab shows its unit cards (QA only, like
+## tools/qa/army_screen_shots.gd's world).
+func _army_world(s) -> void:
+	var c = s.colony
+	for i in Defs.RES_COUNT:
+		c.stock[i] = maxi(int(c.stock[i]), 500)
+	if c.tech != null:
+		c.tech.unlock_all(true)
+	var kind: String = load("res://sim/army/barracks.gd").KIND
+	var sz: Vector2i = Defs.bdef(kind).size
+	for off: Vector2i in load("res://sim/colony.gd")._rings(20):
+		var x: int = c.home.x + off.x
+		var y: int = c.home.y + off.y
+		if c.placement_error(kind, x, y) != "":
+			continue
+		var ok := true
+		for oy in range(-1, sz.y + 1):
+			for ox in range(-1, sz.x + 1):
+				if not c.world.passable(x + ox, y + oy):
+					ok = false
+		if not ok:
+			continue
+		var bid: int = c.place(kind, posmod(x, Defs.WORLD_W), y)
+		if bid > 0:
+			c.complete(c.building(bid))
+		return
 
 func _hero_to(s, t: Vector2i) -> void:
 	s.hero_x = posmod(t.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
