@@ -28,7 +28,7 @@ extends SceneTree
 ##           ui_army     lane look-lk5: town_noon, a finished Barracks + stock + research, Army screen open
 ##           ui_sleep_army lane look-lk5: town_night, every colonist inside and the hero by a house (the Sleep (Z)
 ##                       card's rule), Army screen open
-##           ui_econ     lane look-lk5: town_noon with the economy window's Overview open
+##           ui_econ     lane look-lk5: town_noon, a Town Hall built and the charter signed, economy Overview open
 ##         Saves <out>/<view>_<WxH>.png per size. Line: "LOOKSHOT saved <view> <WxH> <path>", last "LOOKSHOT END <view>
 ##         shots=<n> errors=<n>".
 ##  diff:  <godot> --headless --path . -s tools/look_shots.gd -- --diff=<base dir>,<lane dir>,<out dir>
@@ -187,7 +187,7 @@ func _ui_view(s) -> void:
 				dk.refresh(s)
 				dk.show_row("dock")
 		"ui_army":
-			_army_world(s)
+			_qa_world(s, load("res://sim/army/barracks.gd").KIND)
 			main.army_screen.open(s)
 		"ui_sleep_army":
 			for a in s.colony.agents:
@@ -198,6 +198,7 @@ func _ui_view(s) -> void:
 					break
 			main.army_screen.open(s)
 		"ui_econ":
+			_charter_world(s)
 			main.open_econ()
 
 # --- diff ----------------------------------------------------------------------------------------------------------
@@ -474,15 +475,14 @@ func _trip(s, a: Vector2i, b: Vector2i) -> void:
 		if main.minimap != null:
 			main.minimap._process(0.0)
 
-## ui_army: a finished Barracks, stock and research, so the Recruit tab shows its unit cards (QA only, like
-## tools/qa/army_screen_shots.gd's world).
-func _army_world(s) -> void:
+## ui_army / ui_econ: stock and research, then a finished building of `kind` by home (QA only, like
+## tools/qa/army_screen_shots.gd's world). Returns its id (0 = no spot).
+func _qa_world(s, kind: String) -> int:
 	var c = s.colony
 	for i in Defs.RES_COUNT:
 		c.stock[i] = maxi(int(c.stock[i]), 500)
 	if c.tech != null:
 		c.tech.unlock_all(true)
-	var kind: String = load("res://sim/army/barracks.gd").KIND
 	var sz: Vector2i = Defs.bdef(kind).size
 	for off: Vector2i in load("res://sim/colony.gd")._rings(20):
 		var x: int = c.home.x + off.x
@@ -499,7 +499,20 @@ func _army_world(s) -> void:
 		var bid: int = c.place(kind, posmod(x, Defs.WORLD_W), y)
 		if bid > 0:
 			c.complete(c.building(bid))
+		return maxi(bid, 0)
+	return 0
+
+## ui_econ: a finished Town Hall, the charter signed through its panel's own buttons, a few steps.
+func _charter_world(s) -> void:
+	var hid := _qa_world(s, "town_hall")
+	if hid <= 0:
 		return
+	main.select_building(hid)
+	main.hud_colony.charter.press_sign()
+	main.hud_colony.charter.press_confirm()
+	for i in 3:
+		s.step()
+	main.deselect()
 
 func _hero_to(s, t: Vector2i) -> void:
 	s.hero_x = posmod(t.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
