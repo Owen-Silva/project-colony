@@ -91,6 +91,7 @@ const HEALTH := [Color("#4d1229"), Color("#9c2340"), Color("#e0445a"), Color("#f
 const STAMINA := [Color("#1e3f4a"), Color("#2b7a6e"), Color("#4fb586"), Color("#a6e39a")]
 const UI_TEXT := Color("#2b1d24")      # dark text on parchment
 const UI_TEXT_LIGHT := Color("#fbf1d8")  # light text on wood/ink
+const UI_TEXT_MUTED := Color("#5b4034")  # look-lk5 #13: secondary text on parchment (~6.8:1 on PARCHMENT[2]; the old #7d5c47 was ~4.3:1)
 const UI_DIM := Color(0.11, 0.07, 0.13, 0.72)  # console/tooltip backdrop
 
 # --- Grade (day/night tint keys used by game/art/grade.gdshader) ------------------------------

@@ -32,7 +32,7 @@ const Marks = preload("res://ui/arms_marks.gd")
 const MarketPanel = preload("res://ui/arms_market_panel.gd")
 
 const HEADING := Color("#5e3424")
-const DIM := Color("#7d5c47")
+const DIM := GameTheme.TEXT_MUTED     # look-lk5 #13: was #7d5c47 (~4.3:1 on the cream, washed out)
 const WARN := Color("#9c2f22")
 const GOOD := Color("#3d6b2c")
 const PANEL_W := 600                 # art px (the canvas is 640 wide)

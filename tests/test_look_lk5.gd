@@ -13,6 +13,7 @@ const SleepNode = preload("res://game/sleep.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const ArmyT = preload("res://tests/test_army_screen.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const P = preload("res://game/art/palette.gd")
 
 # --- 6. GDP tile vs chart --------------------------------------------------------------------------------------
 
@@ -142,10 +143,26 @@ func scene_test_lk5_army_icons_and_gaps(t) -> void:
 		var h: int = mil.icon.get_height()
 		var old: Texture2D = ArmyScreen.unit_icon("militia", scr.me, 14 * k)
 		t.check(h >= old.get_height(), "the icon did not shrink: %d < %d" % [h, old.get_height()])
-		t.check(h >= int(ArmyScreen.ICON_ART * k * 0.6) and h <= int(ArmyScreen.ICON_ART * k * 1.4),
-			"icon %d px tall for ICON_ART %d at scale %d" % [h, ArmyScreen.ICON_ART, k])
+		# whole-pixel steps of the cropped sprite (never blurred): the nearest multiple to ICON_ART * k, at least 1x
+		var u: int = ArmyScreen.unit_icon("militia", scr.me, 0).get_height()
+		var want: int = u * maxi(1, roundi(float(ArmyScreen.ICON_ART * k) / float(u)))
+		t.check(h == want, "icon %d px tall, want %d (sprite %d, ICON_ART %d, scale %d)" % [h, want, u, ArmyScreen.ICON_ART, k])
 	t.check(scr.body.get_theme_constant(&"separation") == ArmyScreen.ROW_GAP * k, "rows: %d" % scr.body.get_theme_constant(&"separation"))
 	var era = scr.root.find_child("Era_0", true, false)
 	t.check(era != null and era.get_theme_constant(&"h_separation") == ArmyScreen.BTN_GAP * k
 		and era.get_theme_constant(&"v_separation") == ArmyScreen.BTN_GAP * k, "the class buttons have a real gap")
 	scr.queue_free()
+
+# --- 13. Contrast ----------------------------------------------------------------------------------------------
+
+## Secondary text is one named theme colour (palette ramp, add-only) and reads clearly on every parchment shade a
+## panel uses; the Army screen's DIM lines use it.
+func test_lk5_muted_text_contrast(t) -> void:
+	t.check(GameTheme.TEXT_MUTED == P.UI_TEXT_MUTED, "theme and palette agree on the muted text colour")
+	t.check(ArmyScreen.DIM == GameTheme.TEXT_MUTED, "the Army screen's secondary text is the theme's muted colour")
+	for i in [2, 3]:
+		var c: float = GameTheme.contrast(GameTheme.TEXT_MUTED, P.PARCHMENT[i])
+		t.check(c >= 6.0, "muted text %.2f:1 on PARCHMENT[%d] (want >= 6)" % [c, i])
+	t.check(GameTheme.contrast(Color("#7d5c47"), P.PARCHMENT[2]) < 4.5, "sanity: the old DIM was under 4.5:1")
+	t.check(GameTheme.contrast(P.UI_TEXT, P.PARCHMENT[2]) > GameTheme.contrast(GameTheme.TEXT_MUTED, P.PARCHMENT[2]),
+		"muted text stays lighter than the main text")

@@ -27,6 +27,19 @@ const INK := Color(0.07, 0.05, 0.07)
 const PAPER := Color(1.0, 0.96, 0.88)
 const AMBER := Color(0.93, 0.66, 0.29)
 const PLUM := Color(0.18, 0.14, 0.2)
+## look-lk5 #13 ("clean and bright"): the one named colour for secondary text on parchment panels (hints, counts,
+## "Workers 18 -> 17"). Same value as palette.gd UI_TEXT_MUTED. The old per-screen DIM #7d5c47 read ~4.3:1 on the
+## cream and washed out on the thin pixel font; this reads ~6.8:1 and still sits clearly under the main text.
+const TEXT_MUTED := Color("#5b4034")
+
+## WCAG contrast ratio of two opaque colours (1..21). Used by the look tests to hold text contrast.
+static func contrast(a: Color, b: Color) -> float:
+	var la := 0.2126 * _lin(a.r) + 0.7152 * _lin(a.g) + 0.0722 * _lin(a.b)
+	var lb := 0.2126 * _lin(b.r) + 0.7152 * _lin(b.g) + 0.0722 * _lin(b.b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+static func _lin(c: float) -> float:
+	return c / 12.92 if c <= 0.04045 else pow((c + 0.055) / 1.055, 2.4)
 
 const ART_THEME_SCRIPT := "res://ui/theme/game_theme.gd"   # builds the art theme at any integer ui_scale
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
