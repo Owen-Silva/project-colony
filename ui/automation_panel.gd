@@ -60,7 +60,8 @@ func _init() -> void:
 	GameTheme.set_font(head, 1)
 	lock_summary = _label(self, "")
 	lock_summary.name = "LockSummary"
-	lock_summary.add_theme_color_override(&"font_color", EconUi.MUTED)
+	lock_summary.add_theme_color_override(&"font_color", GameTheme.TEXT_MUTED)   # look-lk5b #2: was EconUi.MUTED (~5:1)
+	lock_summary.vertical_alignment = VERTICAL_ALIGNMENT_TOP   # a 2nd line grows the row down, never over its neighbours
 	lock_summary.visible = false
 	_value_row("target", "Stop at")
 	out_icon = TextureRect.new()
@@ -202,6 +203,9 @@ func refresh(sim) -> void:
 ## v0.2.3 (OFF-BRIEF, lane v023-j1b): the locked-rules line is as wide as its text (so the desktop building panel
 ## keeps its width) but never wider than the screen less LOCK_MARGIN art px; past that it wraps. At 393x852 (ui_scale
 ## 2) the one-line text made the building panel 576 px wide, 215 px off the left edge.
+## look-lk5b #2: it drew over the next line ("Dock 1: 1 line"): a word-wrapped label at its own exact one-line width
+## could still break the last word, and its row (centred text) kept one line's height. Now one line is never wrapped,
+## and a wrapped line asks for the height of all its lines (lock_fit), so the rows below move down. Full text kept.
 func _fit_lock() -> void:
 	if not is_inside_tree():
 		return
@@ -211,11 +215,24 @@ func _fit_lock() -> void:
 	if key == _lock_key:
 		return
 	_lock_key = key
-	lock_summary.autowrap_mode = TextServer.AUTOWRAP_OFF
-	lock_summary.custom_minimum_size.x = 0.0
-	var natural := lock_summary.get_minimum_size().x      # its one-line width: the desktop panel's width, unchanged
-	lock_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lock_summary.custom_minimum_size.x = minf(natural, maxf(room, 60.0 * k))
+	var m := lock_fit(lock_summary, room, k)
+	lock_summary.autowrap_mode = TextServer.AUTOWRAP_OFF if m.x <= 0.0 else TextServer.AUTOWRAP_WORD_SMART
+	lock_summary.custom_minimum_size = m
+
+## The locked-rules label's minimum size for `room` px of screen: (0, 0) = it fits on one line (no wrap; the label
+## sizes itself); else (wrap width, the height of every wrapped line incl. the label's line spacing).
+static func lock_fit(l: Label, room: float, k: float) -> Vector2:
+	var f := l.get_theme_font(&"font")
+	var fs := l.get_theme_font_size(&"font_size")
+	var pad := l.get_theme_stylebox(&"normal").get_minimum_size()
+	var natural := ceilf(f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x) + 1.0 + pad.x
+	var w := floorf(maxf(room, 60.0 * k))
+	if natural <= w:
+		return Vector2.ZERO
+	var one := f.get_height(fs)
+	var flags := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+	var n := maxi(1, roundi(f.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, w - pad.x, fs, -1, flags).y / one))
+	return Vector2(w, ceilf(n * (one + l.get_theme_constant(&"line_spacing")) + pad.y))
 
 ## +/- on the target or restock row (big = shift: 5 steps).
 func step(rule: String, dir: int, big: bool = false) -> void:

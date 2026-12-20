@@ -2,10 +2,12 @@ extends RefCounted
 ## Lane look-lk5b (LK5 follow-up: six UI problems in files LK5 did not own). "Clean and bright": nothing covers an
 ## open panel, nothing overlaps, readable text, tooltips that say what the button does.
 ##  1. The "Board at Dock 1" box stands beside the open Dock panel, never on it, at every window size.
+##  2. The Dock panel's "Locked: research ..." line never draws over the next line; full text kept, readable ink.
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const BoardPanel = preload("res://ui/transport/board_panel.gd")
+const AutomationPanel = preload("res://ui/automation_panel.gd")
 
 ## The open Dock panel's screen rect at each window size (measured on the BASE transport QA shots; 1366 and 2560 are
 ## the 1280 panel right-anchored at scale 2 / doubled at scale 4).
@@ -93,4 +95,66 @@ func scene_test_lk5b_board_box_avoid_moves_the_center(t) -> void:
 		"panel closed: centred on the whole window again")
 	bp.free()
 	host.free()
+	GameTheme.ui_scale = keep
+
+# --- 2. Automation "Locked: ..." line ----------------------------------------------------------------------------
+
+const LOCK_TEXTS := ["Locked: research Work orders and Logistics to set these",
+	"Locked: research Work orders, Logistics and Machine shop priorities to set these"]
+
+static func _sort_tree(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for c in n.get_children():
+		_sort_tree(c)
+
+## At every window size (and a narrow room that forces a wrap): the line's rect holds every line it draws, the next
+## row starts below it, the text is the full sentence, and its ink reads >= 6.0:1 on the parchment.
+func scene_test_lk5b_lock_line_never_overlaps(t) -> void:
+	var keep := GameTheme.ui_scale
+	var sizes: Array = DOCK_RECTS.keys()
+	for vp: Vector2 in sizes:
+		for text in LOCK_TEXTS:
+			for narrow in [false, true]:
+				var k: int = GameTheme.scale_for(vp)
+				GameTheme.ui_scale = k
+				var col := VBoxContainer.new()
+				col.theme = GameTheme.get_theme(k)
+				t.root.add_child(col)
+				var auto = AutomationPanel.new()
+				col.add_child(auto)
+				var nxt := Label.new()
+				nxt.text = "Dock 1: 1 line"
+				GameTheme.set_font(nxt, 1)
+				col.add_child(nxt)
+				GameTheme.rescale_tree(col)
+				var l: Label = auto.lock_summary
+				l.visible = true
+				l.text = text
+				var room: float = (vp.x - AutomationPanel.LOCK_MARGIN * k) if not narrow else 120.0 * k
+				var m: Vector2 = AutomationPanel.lock_fit(l, room, k)
+				l.autowrap_mode = TextServer.AUTOWRAP_OFF if m.x <= 0.0 else TextServer.AUTOWRAP_WORD_SMART
+				l.custom_minimum_size = m
+				col.size = Vector2(maxf(col.get_combined_minimum_size().x, m.x), 0)
+				_sort_tree(col)
+				_sort_tree(col)
+				var tag := "%s %s%s" % [vp, text.substr(0, 30), " narrow" if narrow else ""]
+				var f := l.get_theme_font(&"font")
+				var fs := l.get_theme_font_size(&"font_size")
+				var lh: float = f.get_height(fs) + l.get_theme_constant(&"line_spacing")
+				var lines: int = l.get_line_count()
+				t.check(lines * lh <= l.size.y + 0.5, "%s: %d line(s) x %.0f px fit its %.0f px rect" % [tag, lines, lh, l.size.y])
+				t.check(nxt.get_global_rect().position.y >= l.get_global_rect().end.y - 0.5,
+					"%s: next row at %.0f, lock line ends at %.0f" % [tag, nxt.get_global_rect().position.y, l.get_global_rect().end.y])
+				if m.x <= 0.0:
+					t.check(lines == 1, "%s: fits the room on one line, never wrapped (%d lines)" % [tag, lines])
+				else:
+					t.check(narrow or vp.x < 800, "%s: wraps only on a narrow room" % tag)
+				t.check(l.text == text, "%s: full text kept" % tag)
+				t.check(l.vertical_alignment == VERTICAL_ALIGNMENT_TOP, "%s: top-aligned" % tag)
+				col.free()
+	t.check(GameTheme.contrast(GameTheme.TEXT_MUTED, P.PARCHMENT[2]) >= 6.0, "lock line ink >= 6.0:1 on the parchment")
+	var a2 = AutomationPanel.new()
+	t.check(a2.lock_summary.get_theme_color(&"font_color") == GameTheme.TEXT_MUTED, "the lock line uses GameTheme.TEXT_MUTED")
+	a2.free()
 	GameTheme.ui_scale = keep
