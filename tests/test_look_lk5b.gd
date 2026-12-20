@@ -297,3 +297,69 @@ func test_lk5b_people_screen_ink(t) -> void:
 	t.check(ps.info.get_theme_color(&"font_color") == GameTheme.TEXT_MUTED, "header counts in TEXT_MUTED")
 	t.check(ps.d["approval"].get_theme_color(&"font_color") == GameTheme.TEXT_MUTED, "family Approval in TEXT_MUTED")
 	ps.free()
+
+# --- 6. Menu bar tooltips -----------------------------------------------------------------------------------------
+
+## Every slot's tooltip on the REAL bar: "Name  (key)" then one short line saying what the screen does, and that
+## line names only things the screen really has (its tabs / tools / items). The key in the tooltip opens that screen.
+func scene_test_lk5b_menu_bar_tooltips(t) -> void:
+	var MenuBar = load("res://ui/menu_bar.gd")
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	var d = t.get("tmp_dir")
+	var dir := (String(d) if d != null else "user://test_tmp/%d/" % OS.get_process_id()) + "lk5b_tips/"
+	m.save_dir = dir + "saves/"
+	m.worlds_dir = dir + "worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	m.hud_colony.refresh(m.sim, 0)
+	m.menu_bar.refresh_locks(m.sim)
+	for i in 9:
+		var e: Dictionary = m.menus.entry(i)
+		var lines: PackedStringArray = String(m.menu_bar.slots[i].tooltip_text).split("\n")
+		t.check(lines.size() >= 2 and lines[0] == "%s  (%d)" % [e.get("name", ""), i + 1],
+			"slot %d tooltip starts with its name and key: %s" % [i + 1, lines])
+		var tip := lines[1] if lines.size() > 1 else ""
+		t.check(tip != "" and tip.length() <= 56 and not tip.ends_with("."), "slot %d: one short line ('%s', %d chars)" % [i + 1, tip, tip.length()])
+		if m.menus.is_unlocked(i):
+			t.check(lines.size() == 2, "slot %d (open): name + one line only: %s" % [i + 1, lines])
+	# The words name what the screens really hold.
+	var army: String = MenuBar.TIPS["army"].to_lower()
+	var tabs: Array = load("res://ui/army_screen.gd").TABS
+	for w in ["Recruit", "Squads", "Raids", "Defences", "Arms"]:
+		t.check(w.to_lower() in army and w in tabs, "Army tip and the Army screen both have %s" % w)
+	var gov_tabs := []
+	for p in load("res://ui/gov_screen.gd").TABS:
+		gov_tabs.append(String(p[1]).to_lower())
+	for w in ["laws", "works crew", "petitions", "stockpile"]:
+		t.check(w in MenuBar.TIP_GOV.to_lower() and w in gov_tabs, "Government tip and screen both have %s" % w)
+	var econ := ""
+	for p in load("res://ui/econ/econ_screen.gd").PAGES:
+		econ += String(p[1]).to_lower() + " "
+	for w in ["prices", "freight", "taxes", "contracts", "businesses"]:
+		t.check(w in MenuBar.TIPS["economy"].to_lower() and w in econ, "Economy tip and screen both have %s" % w)
+	var more := ""
+	for p in MenuBar.MORE_ITEMS:
+		more += String(p[1]).to_lower() + " "
+	for w in ["options", "save", "controls", "helper", "console"]:
+		t.check(w in MenuBar.TIPS["more"].to_lower() and w in more, "More tip and popup both have %s" % w)
+	for k in load("res://game/area_style.gd").KINDS:
+		t.check(String(k) in MenuBar.TIPS["command"], "Command tip names the %s tool" % k)
+	# Press the real key the Army tooltip names: 8 opens the Army screen.
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_8
+	ev.physical_keycode = KEY_8
+	ev.pressed = true
+	m._input(ev)
+	m._unhandled_input(ev)
+	var up: InputEventKey = ev.duplicate()
+	up.pressed = false
+	m._input(up)
+	t.check(m.menus.open_slot() == 7 and m.army_screen != null and m.army_screen.is_open(), "key 8 opens the Army screen")
+	# A citizens world puts People (families) and Government on slots 4 and 6: their tooltips follow.
+	m.menus.register("economy", {"name": "Government", "icon": "government", "open": func(): pass})
+	m.menu_bar.refresh_locks(m.sim)
+	t.check(String(m.menu_bar.slots[5].tooltip_text).ends_with(MenuBar.TIP_GOV) or MenuBar.TIP_GOV in String(m.menu_bar.slots[5].tooltip_text),
+		"Government slot tooltip: %s" % m.menu_bar.slots[5].tooltip_text)
+	t.check(MenuBar.TIP_PEOPLE_CIT in String(m.menu_bar.slots[3].tooltip_text), "citizens People slot tooltip: %s" % m.menu_bar.slots[3].tooltip_text)
+	m.queue_free()

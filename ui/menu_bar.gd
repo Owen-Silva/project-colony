@@ -30,6 +30,7 @@ const Contract = preload("res://ui/contract.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
+const MenuRegistry = preload("res://ui/menu_registry.gd")
 
 const SLOTS := 9
 const RECENT_MAX := 1                    # lane qol: one off-hand slot
@@ -37,6 +38,19 @@ const LOCKED_ALPHA := 0.4                # a locked menu / a recent building tha
 const NAME_SHOW_S := 2.0                 # the hand's name fades after this long
 const HINT_S := 2.5                      # a locked slot's hint bubble stays this long after a press
 const FLASH_S := 1.2                     # an opened menu's name flashes over its slot this long
+## look-lk5b #6: what each slot's screen does, one short true line under "Name  (key)" in its tooltip (read off each
+## screen's real tabs and tools). PEOPLE_CIT / GOV: the citizens world's People and Government screens (ui/cit_ui.gd).
+const TIPS := {"build": "Pick a building and place it from above",
+	"command": "Free camera: mark areas to chop, mine, gather or clear",
+	"map": "The explored world, your buildings and your people",
+	"people": "Your people, stock, food and buildings",
+	"tech": "The research tree: pick what to learn next",
+	"economy": "Prices, freight, taxes, contracts and businesses",
+	"trade": "Trade with the civilizations you have met",
+	"army": "Recruit soldiers; squads, raids, defences and arms",
+	"more": "Options, save, controls, the helper and the console"}
+const TIP_PEOPLE_CIT := "Every family: what it is doing and why"
+const TIP_GOV := "Laws, works crew, petitions and the stockpile"
 const MORE_ITEMS := [["options", "Options"], ["save", "Save"], ["help", "Controls"], ["helper", "Ask the helper  (F4)"],
 	["console", "Console  (T)"], ["overview", "Overview"]]   # Colony overview. Tab = slot 4 in single player only.
 	# v021-simp-names: "helper" opens the helper as F4 does (ui/helper/helper_panel.gd listens).
@@ -336,7 +350,7 @@ func refresh_locks(sim = null) -> void:
 		_locks[i].visible = lk
 		_modulated()
 		var e: Dictionary = registry.entry(i)
-		var t := "%s  (%d)" % [String(e.get("name", "")), i + 1]
+		var t := "%s  (%d)\n%s" % [String(e.get("name", "")), i + 1, slot_tip(i)]
 		if lk:
 			t += "\n" + String(registry.hint(i))
 		_tips[i] = t
@@ -352,6 +366,17 @@ func refresh_locks(sim = null) -> void:
 					_recent_icons[i].modulate.a = a
 					_modulated()
 	sync_open()
+
+## The slot's one-line "what it does" (look-lk5b #6). A citizens world swaps slots 4 and 6 (its slot 6 is named
+## Government there), so those two follow the screen actually behind them.
+func slot_tip(i: int) -> String:
+	var id := String(registry.entry(i).get("id", "")) if registry != null else ""
+	var cit: bool = registry != null and String(registry.entry(MenuRegistry.ORDER.find("economy")).get("name", "")) == MenuRegistry.NAME_ECONOMY_CIT
+	if cit and id == "people":
+		return TIP_PEOPLE_CIT
+	if cit and id == "economy":
+		return TIP_GOV
+	return String(TIPS.get(id, ""))
 
 ## Draw the open menu's slot framed (called every frame: one poll of the registry, a change restyles 2 slots).
 func sync_open() -> void:
