@@ -223,7 +223,13 @@ func scene_test_lk5_dock_cards_fit_and_clear_the_bar(t) -> void:
 		_sort_tree(dock)
 		var bar: ScrollBar = dock.scroll.get_v_scroll_bar()
 		t.check(bar.visible, "%s: the list scrolls (bar shown)" % vp)
-		var bar_l: float = bar.get_global_rect().position.x
+		# The bar is placed by a deferred call (no frame runs here), so find its left edge the way
+		# ScrollContainer does: the scroll's right edge, less the bar margin (-1 = the panel's), less the bar.
+		var sr := dock.scroll.get_global_rect()
+		var bm: int = dock.scroll.get_theme_constant(&"scrollbar_margin_right")
+		if bm < 0:
+			bm = int(dock.scroll.get_theme_stylebox(&"panel").get_margin(SIDE_RIGHT))
+		var bar_l: float = sr.end.x - bm - bar.get_combined_minimum_size().x
 		var bad := 0
 		for id in dock.rows:
 			var r: Control = dock.rows[id]
