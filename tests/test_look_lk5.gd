@@ -12,6 +12,7 @@ const PayT = preload("res://tests/test_econ_pay.gd")
 const SleepNode = preload("res://game/sleep.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const ArmyT = preload("res://tests/test_army_screen.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 
 # --- 6. GDP tile vs chart --------------------------------------------------------------------------------------
 
