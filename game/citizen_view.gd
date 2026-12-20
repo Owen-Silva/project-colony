@@ -990,6 +990,14 @@ static func tip_spot(p: Vector2, sp: Vector2, sz: Vector2, vp: Vector2, keep: Ar
 	var hi := Vector2(maxf(0.0, vp.x - sz.x), maxf(0.0, vp.y - sz.y))
 	var spots := [p, sp + Vector2(14, 14), Vector2(sp.x - sz.x - 8.0, sp.y + 14.0),
 		Vector2(sp.x + 14.0, sp.y - sz.y - 8.0), sp - sz - Vector2(8, 8)]
+	# Then each of those pushed just below / left of every HUD rect it touches (the top bar over a panel's title
+	# leaves no free spot among the five near the panel's top-left corner).
+	for i in 5:
+		var q0: Vector2 = (spots[i] as Vector2).clamp(Vector2.ZERO, hi)
+		for k: Rect2 in keep:
+			if Rect2(q0, sz).intersects(k):
+				spots.append(Vector2(q0.x, k.end.y + 4.0))
+				spots.append(Vector2(k.position.x - sz.x - 4.0, q0.y))
 	var best := p.clamp(Vector2.ZERO, hi)
 	var best_a := INF
 	for q: Vector2 in spots:

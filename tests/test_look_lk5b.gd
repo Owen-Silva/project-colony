@@ -181,6 +181,19 @@ func test_lk5b_tip_spot_never_on_a_panel(t) -> void:
 			if r.intersects(panel) or q.x < 0.0 or q.y < 0.0 or r.end.x > vp.x + 0.5 or r.end.y > vp.y + 0.5:
 				bad += 1
 		t.check(bad == 0, "%s: tooltip spots on the panel / off screen: %d" % [vp, bad])
+	# Desktop: the top bar beside the panel's title too (the ui_thought shot): the card keeps off both.
+	for vp: Vector2 in [Vector2(1280, 720), Vector2(1366, 768), Vector2(1920, 1080), Vector2(2560, 1440)]:
+		var k := float(GameTheme.scale_for(vp))
+		var panel := Rect2(vp.x - 4.0 * k - 160.0 * k, 20.0 * k, 160.0 * k, 120.0 * k)
+		var top := Rect2(90.0 * k, 0.0, panel.position.x - 92.0 * k, 26.0 * k)
+		var sz := Vector2(135.0 * k, 22.0 * k)
+		var bad := 0
+		for y in range(0, int(panel.end.y), int(4 * k)):
+			var sp := Vector2(panel.position.x - 3.0, float(y))
+			var r := Rect2(CitizenView.tip_spot(sp + Vector2(14, 14), sp, sz, vp, [panel, top]), sz)
+			if r.intersects(panel) or r.intersects(top):
+				bad += 1
+		t.check(bad == 0, "%s: card on the panel or the top bar: %d spots" % [vp, bad])
 	var free := CitizenView.tip_spot(Vector2(100, 100), Vector2(86, 86), Vector2(50, 20), Vector2(1280, 720), [])
 	t.check(free == Vector2(100, 100), "no panel near: the usual spot (%s)" % free)
 
@@ -228,6 +241,8 @@ func scene_test_lk5b_thought_card_off_the_open_panel(t) -> void:
 			if r.intersects(panel):
 				hits += 1
 				t.check(false, "%s: thought card %s on the panel %s (cursor %s)" % [vp, r, panel, sp])
+			var top: Rect2 = m.hud_colony.top_rect()
+			t.check(not r.intersects(top), "%s: thought card %s on the top bar %s (cursor %s)" % [vp, r, top, sp])
 		t.check(hits == 0, "%s: thought card never on the open building panel (%d hits)" % [vp, hits])
 		cv._hide_tip()
 		for n in ["hud_colony", "hud_survival"]:
