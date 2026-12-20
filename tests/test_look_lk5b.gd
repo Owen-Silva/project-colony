@@ -4,6 +4,7 @@ extends RefCounted
 ##  1. The "Board at Dock 1" box stands beside the open Dock panel, never on it, at every window size.
 ##  2. The Dock panel's "Locked: research ..." line never draws over the next line; full text kept, readable ink.
 ##  3. A colonist's thought card (citizen tooltip, layer 7) never sits on an open panel; market bubbles draw under it.
+##  4. The COMMAND card's title reads in the title ink (>= 4.5:1 on the card), with the CREW chip readable beside it.
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
@@ -228,4 +229,36 @@ func scene_test_lk5b_thought_card_off_the_open_panel(t) -> void:
 	var cmd = m.get("command")
 	if cmd != null and cmd.get("ui") is CanvasLayer:
 		t.check(int(cmd.ui.layer) > int(cv.labels.layer), "COMMAND card layer over the bubbles' layer")
+	m.queue_free()
+
+# --- 4. COMMAND title -------------------------------------------------------------------------------------------------
+
+func test_lk5b_title_ink_contrast(t) -> void:
+	t.check(GameTheme.TITLE_INK == P.UI_TEXT, "TITLE_INK is the art theme's dark text")
+	for bg: Color in [P.PARCHMENT[2], P.PARCHMENT[3]]:
+		t.check(GameTheme.contrast(GameTheme.TITLE_INK, bg) >= 4.5, "title ink on %s: %.1f:1" % [bg.to_html(false), GameTheme.contrast(GameTheme.TITLE_INK, bg)])
+		t.check(GameTheme.contrast(P.BRASS[0], bg) >= 4.5, "CREW chip on %s: %.1f:1" % [bg.to_html(false), GameTheme.contrast(P.BRASS[0], bg)])
+
+## In the game: enter Command mode; the "COMMAND" label's drawn colour is the title ink.
+func scene_test_lk5b_command_title_colour(t) -> void:
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	var d = t.get("tmp_dir")
+	var dir := (String(d) if d != null else "user://test_tmp/%d/" % OS.get_process_id()) + "lk5b_cmd/"
+	m.save_dir = dir + "saves/"
+	m.worlds_dir = dir + "worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	var s = Sim.new()
+	s.new_game(4242)
+	m._attach(s)
+	m._process(0.016)
+	var cm = m.command
+	t.check(cm != null and cm._title != null, "command mode + its title (test setup)")
+	if cm == null or cm._title == null:
+		m.queue_free()
+		return
+	var c: Color = cm._title.get_theme_color(&"font_color")
+	t.check(c == GameTheme.TITLE_INK, "COMMAND title colour %s == TITLE_INK" % c.to_html(false))
+	t.check(GameTheme.contrast(c, P.PARCHMENT[2]) >= 4.5, "COMMAND title >= 4.5:1 on the card (%.1f)" % GameTheme.contrast(c, P.PARCHMENT[2]))
 	m.queue_free()

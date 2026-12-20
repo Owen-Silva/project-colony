@@ -614,6 +614,7 @@ func _build_ui() -> void:
 	var title := Label.new()
 	GameTheme.set_font(title, 1)
 	title.text = "COMMAND"
+	title.add_theme_color_override("font_color", GameTheme.TITLE_INK)   # look-lk5b #4: the readable title ink, by name
 	_title = title
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE

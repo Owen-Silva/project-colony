@@ -31,6 +31,9 @@ const PLUM := Color(0.18, 0.14, 0.2)
 ## "Workers 18 -> 17"). Same value as palette.gd UI_TEXT_MUTED. The old per-screen DIM #7d5c47 read ~4.3:1 on the
 ## cream and washed out on the thin pixel font; this reads ~6.8:1 and still sits clearly under the main text.
 const TEXT_MUTED := Color("#5b4034")
+## look-lk5b #4: the title ink on parchment cards (the COMMAND card's "COMMAND"): the art theme's dark text / PanelTitle
+## ink (palette.gd UI_TEXT), set by name so a title never falls back to a grey default. ~11.6:1 on PARCHMENT[2].
+const TITLE_INK := Color("#2b1d24")
 
 ## WCAG contrast ratio of two opaque colours (1..21). Used by the look tests to hold text contrast.
 static func contrast(a: Color, b: Color) -> float:
