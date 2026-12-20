@@ -48,6 +48,9 @@ func _initialize() -> void:
 		_q.append([0.1, func(): scr.show_tab(ArmyScreen.T_RECRUIT)])
 		_q.append([0.3, func(): scr.scroll.scroll_vertical = 100000])
 		_q.append([0.4, func(): _shot("recruit_modern_%s" % tag); scr.scroll.scroll_vertical = 0])
+		# look-lk5 army: a kit class picked (its kit rides its row's heading line), then back to militia
+		_q.append([0.1, func(): _pick_cls("rifleman")])
+		_q.append([0.4, func(): _shot("recruit_kit_%s" % tag); _pick_cls("militia")])
 		_q.append([0.1, func(): _loadout_pick()])
 		_q.append([0.3, func(): scr.scroll.scroll_vertical = 100000])
 		_q.append([0.4, func(): _shot("squads_loadout_%s" % tag); scr.scroll.scroll_vertical = 0])
@@ -190,6 +193,14 @@ func _loadout_pick() -> void:
 			scr._pick = i
 	scr._refresh(true)
 	print("ARMY loadout pick %d arms rows %d" % [scr._pick, main.sim.players[int(main.me)].colony.arms.queue_size()])
+
+func _pick_cls(id: String) -> void:
+	for i in B.CLASSES.size():
+		if String(B.CLASSES[i].id) == id:
+			scr._on_cls(i)
+			print("ARMY class pick %s" % id)
+			return
+	print("ARMY class pick %s MISSING" % id)
 
 func _second_player() -> void:
 	var s = main.sim
