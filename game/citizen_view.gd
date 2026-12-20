@@ -979,7 +979,31 @@ func _show_tip(text: String, sp: Vector2, what: String, head := -2) -> void:
 				p.y = b.end.y + 4.0
 			else:
 				p.x = maxf(0.0, b.position.x - sz.x - 4.0)
-	tip.position = p
+	# look-lk5b #3 (QA 12-10: a family-plan thought card over the Woodcutter panel title): the card (layer 7) never
+	# sits on an open HUD panel (building panel, minimap, resource bar, bottom cluster, menu bar, badge, clock card,
+	# COMMAND card). Once per show: no per-frame cost. The market bubbles draw on CitizenLabels (layer 2), under them.
+	tip.position = tip_spot(p, sp, sz, vp, _tag_keep_outs())
+
+## Where a tooltip of size sz goes for cursor sp (look-lk5b #3): p (the usual spot) when it covers none of the keep-out
+## rects, else the first free corner around the cursor, else the least covered spot. Always on screen.
+static func tip_spot(p: Vector2, sp: Vector2, sz: Vector2, vp: Vector2, keep: Array) -> Vector2:
+	var hi := Vector2(maxf(0.0, vp.x - sz.x), maxf(0.0, vp.y - sz.y))
+	var spots := [p, sp + Vector2(14, 14), Vector2(sp.x - sz.x - 8.0, sp.y + 14.0),
+		Vector2(sp.x + 14.0, sp.y - sz.y - 8.0), sp - sz - Vector2(8, 8)]
+	var best := p.clamp(Vector2.ZERO, hi)
+	var best_a := INF
+	for q: Vector2 in spots:
+		q = q.clamp(Vector2.ZERO, hi)
+		var r := Rect2(q, sz)
+		var a := 0.0
+		for k: Rect2 in keep:
+			a += r.intersection(k).get_area()
+		if a <= 0.0:
+			return q
+		if a < best_a:
+			best_a = a
+			best = q
+	return best
 
 func _tip_head(code: int, line: String) -> void:
 	if tip_head == null:

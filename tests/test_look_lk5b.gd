@@ -3,11 +3,15 @@ extends RefCounted
 ## open panel, nothing overlaps, readable text, tooltips that say what the button does.
 ##  1. The "Board at Dock 1" box stands beside the open Dock panel, never on it, at every window size.
 ##  2. The Dock panel's "Locked: research ..." line never draws over the next line; full text kept, readable ink.
+##  3. A colonist's thought card (citizen tooltip, layer 7) never sits on an open panel; market bubbles draw under it.
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const BoardPanel = preload("res://ui/transport/board_panel.gd")
 const AutomationPanel = preload("res://ui/automation_panel.gd")
+const CitizenView = preload("res://game/citizen_view.gd")
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
 
 ## The open Dock panel's screen rect at each window size (measured on the BASE transport QA shots; 1366 and 2560 are
 ## the 1280 panel right-anchored at scale 2 / doubled at scale 4).
@@ -158,3 +162,70 @@ func scene_test_lk5b_lock_line_never_overlaps(t) -> void:
 	t.check(a2.lock_summary.get_theme_color(&"font_color") == GameTheme.TEXT_MUTED, "the lock line uses GameTheme.TEXT_MUTED")
 	a2.free()
 	GameTheme.ui_scale = keep
+
+# --- 3. thought cards / bubbles vs open panels ------------------------------------------------------------------------
+
+## Pure placement: every cursor spot along the left edge of a right-docked panel (the QA 12-10 case: a cursor just
+## left of the Woodcutter panel) puts the card off the panel, on screen, at every size.
+func test_lk5b_tip_spot_never_on_a_panel(t) -> void:
+	for vp: Vector2 in DOCK_RECTS:
+		var k := float(GameTheme.scale_for(vp))
+		var panel := Rect2(vp.x - 4.0 * k - 160.0 * k, 20.0 * k, 160.0 * k, 160.0 * k)
+		var sz := Vector2(minf(150.0 * k, vp.x * 0.45), 40.0 * k)
+		var bad := 0
+		for y in range(0, int(vp.y), int(8 * k)):
+			var sp := Vector2(panel.position.x - 3.0, float(y))
+			var p := sp + Vector2(14, 14)
+			var q := CitizenView.tip_spot(p, sp, sz, vp, [panel])
+			var r := Rect2(q, sz)
+			if r.intersects(panel) or q.x < 0.0 or q.y < 0.0 or r.end.x > vp.x + 0.5 or r.end.y > vp.y + 0.5:
+				bad += 1
+		t.check(bad == 0, "%s: tooltip spots on the panel / off screen: %d" % [vp, bad])
+	var free := CitizenView.tip_spot(Vector2(100, 100), Vector2(86, 86), Vector2(50, 20), Vector2(1280, 720), [])
+	t.check(free == Vector2(100, 100), "no panel near: the usual spot (%s)" % free)
+
+## In the game: the open building panel (right side) and a citizen's card shown with the cursor just left of it, at
+## its title. The card stays off the panel; the market bubbles' layer is under every HUD panel layer.
+func scene_test_lk5b_thought_card_off_the_open_panel(t) -> void:
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(4242)
+	Sim.citizens_new_worlds = false
+	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
+	for i in 3:
+		s.step()
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	var d = t.get("tmp_dir")
+	var dir := (String(d) if d != null else "user://test_tmp/%d/" % OS.get_process_id()) + "lk5b_tip/"
+	m.save_dir = dir + "saves/"
+	m.worlds_dir = dir + "worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	m._attach(s)
+	m._process(0.016)
+	m.selection._process(0.016)
+	var cv = m.selection.cit_view
+	cv._process(0.3)
+	m.hud_colony.show_building(s, int(s.colony.buildings[0].id))
+	var panel: Rect2 = m.hud_colony.panel.get_global_rect()
+	t.check(m.hud_colony.panel.is_visible_in_tree() and panel.size.x > 0.0, "building panel open (test setup): %s" % panel)
+	var text := "Adult of Family 3\nPlan: build a woodcutter by the river\nWhy: logs are short and the river is near"
+	var hits := 0
+	for dy in [2.0, 12.0, 30.0, panel.size.y * 0.5]:
+		var sp := Vector2(panel.position.x - 6.0, panel.position.y + dy)
+		cv._show_tip(text, sp, "agent:1")
+		var r := Rect2(cv.tip.position, cv.tip.get_combined_minimum_size())
+		if r.intersects(panel):
+			hits += 1
+			t.check(false, "thought card %s on the panel %s (cursor %s)" % [r, panel, sp])
+	t.check(hits == 0, "thought card never on the open building panel (%d hits)" % hits)
+	cv._hide_tip()
+	for n in ["hud_colony", "hud_survival"]:
+		var l = m.get(n)
+		if l is CanvasLayer:
+			t.check(int(l.layer) > int(cv.labels.layer), "%s layer %d over the bubbles' layer %d" % [n, l.layer, cv.labels.layer])
+	var cmd = m.get("command")
+	if cmd != null and cmd.get("ui") is CanvasLayer:
+		t.check(int(cmd.ui.layer) > int(cv.labels.layer), "COMMAND card layer over the bubbles' layer")
+	m.queue_free()
