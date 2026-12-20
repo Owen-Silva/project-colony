@@ -97,7 +97,7 @@ static func set_sep(c: Control, art: int) -> void:
 	_sep(c, art * ui_scale)
 
 static func _sep(c: Control, v: int) -> void:
-	if c is GridContainer:
+	if c is GridContainer or c is FlowContainer:   # look-lk5: flows have no "separation" (it did nothing there)
 		c.add_theme_constant_override(&"h_separation", v)
 		c.add_theme_constant_override(&"v_separation", v)
 	else:

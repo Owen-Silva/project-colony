@@ -2,6 +2,7 @@ extends RefCounted
 ## Lane look-lk5 (whole-game look pass, the UI clean-up). "Clean and bright": readable text, clear contrast, nothing
 ## cut off, nothing covering something else; every label matches the sim.
 ##  6. The economy Overview's GDP chart never shows a number the "GDP a year" tile calls "Not yet".
+## 12. The Army screen: bigger class icons, real gaps between buttons and rows (flows honour GameTheme.set_sep).
 ##  9. The night "Sleep (Z)" card never sits on a full screen's panel (game/sleep.gd screen_up).
 
 const DE = preload("res://sim/econ/defs_econ.gd")
@@ -9,6 +10,8 @@ const Ov = preload("res://ui/econ/page_overview.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const PayT = preload("res://tests/test_econ_pay.gd")
 const SleepNode = preload("res://game/sleep.gd")
+const ArmyScreen = preload("res://ui/army_screen.gd")
+const ArmyT = preload("res://tests/test_army_screen.gd")
 
 # --- 6. GDP tile vs chart --------------------------------------------------------------------------------------
 
@@ -104,3 +107,44 @@ func test_lk5_sleep_card_waits_while_a_full_screen_is_up(t) -> void:
 	m.overview.up = false
 	t.check(not sl.screen_up(), "every screen closed: the card comes back")
 	sl.free()
+
+# --- 12. the Army screen: icons and room ------------------------------------------------------------------------
+
+## set_sep on a flow set "separation", which flows don't have: the Army screen's button rows got Godot's 4 raw px.
+func scene_test_lk5_set_sep_spaces_flows(t) -> void:
+	for c in [HFlowContainer.new(), VFlowContainer.new(), GridContainer.new()]:
+		t.root.add_child(c)
+		GameTheme.set_sep(c, 3)
+		var want: int = 3 * GameTheme.ui_scale
+		t.check(c.get_theme_constant(&"h_separation") == want and c.get_theme_constant(&"v_separation") == want,
+			"%s: set_sep(3) gives %d / %d, want %d" % [c.get_class(), c.get_theme_constant(&"h_separation"),
+			c.get_theme_constant(&"v_separation"), want])
+		c.queue_free()
+	var b := VBoxContainer.new()
+	t.root.add_child(b)
+	GameTheme.set_sep(b, 3)
+	t.check(b.get_theme_constant(&"separation") == 3 * GameTheme.ui_scale, "boxes keep their separation")
+	b.queue_free()
+
+## Recruit tab: the class icons are drawn near ICON_ART art px (was 14), the rows and buttons have real gaps.
+func scene_test_lk5_army_icons_and_gaps(t) -> void:
+	t.check(ArmyScreen.ICON_ART >= 18 and ArmyScreen.ROW_GAP >= 4 and ArmyScreen.BTN_GAP >= 3, "the sizes went back down")
+	var r: Array = ArmyT._with_barracks(ArmyT.SEED)
+	var s = r[0]
+	var scr = ArmyScreen.new()
+	t.root.add_child(scr)
+	scr.open(s)
+	var k: int = GameTheme.ui_scale
+	var mil = scr.root.find_child("Cls_militia", true, false)
+	t.check(mil != null and mil.icon != null, "militia has its class icon")
+	if mil != null and mil.icon != null:
+		var h: int = mil.icon.get_height()
+		var old: Texture2D = ArmyScreen.unit_icon("militia", scr.me, 14 * k)
+		t.check(h >= old.get_height(), "the icon did not shrink: %d < %d" % [h, old.get_height()])
+		t.check(h >= int(ArmyScreen.ICON_ART * k * 0.6) and h <= int(ArmyScreen.ICON_ART * k * 1.4),
+			"icon %d px tall for ICON_ART %d at scale %d" % [h, ArmyScreen.ICON_ART, k])
+	t.check(scr.body.get_theme_constant(&"separation") == ArmyScreen.ROW_GAP * k, "rows: %d" % scr.body.get_theme_constant(&"separation"))
+	var era = scr.root.find_child("Era_0", true, false)
+	t.check(era != null and era.get_theme_constant(&"h_separation") == ArmyScreen.BTN_GAP * k
+		and era.get_theme_constant(&"v_separation") == ArmyScreen.BTN_GAP * k, "the class buttons have a real gap")
+	scr.queue_free()

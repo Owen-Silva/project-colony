@@ -45,7 +45,9 @@ const TABS := ["Recruit", "Squads", "Supply", "Raids", "Relations", "Defences", 
 enum { T_RECRUIT, T_SQUADS, T_SUPPLY, T_RAIDS, T_RELATIONS, T_DEFENCES, T_ARMS }
 const ERA_TITLES := ["Hand-made", "Gunpowder", "Modern"]
 const GRADE_NAMES := ["Standard", "Fine", "Superior"]
-const ICON_ART := 14                 # art px: class icon height on a button
+const ICON_ART := 18                 # art px: class icon height on a button (look-lk5 #12: was 14, read too small)
+const ROW_GAP := 4                   # art px between the tab body's rows (look-lk5 #12: was 2, cramped)
+const BTN_GAP := 3                   # art px between the buttons of a row, both ways (flows; see GameTheme._sep)
 const QUEUE_ROWS := 16               # == Arms.QUEUE_CAP
 const FAMILY_CLOTH := [Color("#b5452f"), Color("#3f6f9a"), Color("#5f8a3a"), Color("#8a4f9a"), Color("#c07a2a"), Color("#2f7f7a")]
 const STANCE_NAMES := ["Hold fire", "Defensive", "Aggressive"]
@@ -151,7 +153,7 @@ func _init() -> void:
 	body = VBoxContainer.new()
 	body.name = "Body"
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	GameTheme.set_sep(body, 2)
+	GameTheme.set_sep(body, ROW_GAP)
 	scroll.add_child(body)
 	market_slot = VBoxContainer.new()
 	market_slot.name = "ArmsMarketPanel"   # L20 hosts ui/arms_market_panel.gd here; empty until then
@@ -531,7 +533,7 @@ func _build_recruit() -> void:
 					[ERA_TITLES[era], era_lock(era).to_lower()])
 				cr = HFlowContainer.new()
 				cr.name = "Era_%d" % era
-				GameTheme.set_sep(cr, 2)
+				GameTheme.set_sep(cr, BTN_GAP)
 				body.add_child(cr)
 			_cls_button(cr, cg, i, st)
 	var vr: HFlowContainer = null
@@ -544,7 +546,7 @@ func _build_recruit() -> void:
 				_head(body, "Vehicles (built at a Vehicle depot)")
 				vr = HFlowContainer.new()
 				vr.name = "Vehicles"
-				GameTheme.set_sep(vr, 2)
+				GameTheme.set_sep(vr, BTN_GAP)
 				body.add_child(vr)
 			_cls_button(vr, cg, i, st)
 	_build_ships(cg, pts)
@@ -827,7 +829,7 @@ func _build_ships(cg: ButtonGroup, pts: Array) -> void:
 			_head(body, "Ships (built at a Dock or Harbour)")
 			sr = HFlowContainer.new()
 			sr.name = "Ships"
-			GameTheme.set_sep(sr, 2)
+			GameTheme.set_sep(sr, BTN_GAP)
 			body.add_child(sr)
 		_cls_button(sr, cg, i, CLS_OPEN)
 
@@ -841,7 +843,7 @@ func _build_planes(cg: ButtonGroup, pts: Array) -> void:
 			_head(body, "Planes (built at an Airport)")
 			pr = HFlowContainer.new()
 			pr.name = "Planes"
-			GameTheme.set_sep(pr, 2)
+			GameTheme.set_sep(pr, BTN_GAP)
 			body.add_child(pr)
 		_cls_button(pr, cg, i, CLS_OPEN)
 
@@ -853,7 +855,7 @@ func _build_port_fuel(pts: Array, why: String) -> void:
 		_port = int(pr.bid)
 	var row := HFlowContainer.new()
 	row.name = "Ports"
-	GameTheme.set_sep(row, 2)
+	GameTheme.set_sep(row, BTN_GAP)
 	body.add_child(row)
 	var air := B.is_air_cls(_cls)
 	_label(row, "Airport:" if air else "Port:", HEADING)
@@ -955,7 +957,7 @@ func _build_squads() -> void:
 			order, "   (hungry)" if int(sq.hungry[s]) != 0 else ""], HEADING if not sel else GOOD)
 		hl.name = "Squad_%d" % s
 		var pr := HFlowContainer.new()
-		GameTheme.set_sep(pr, 2)
+		GameTheme.set_sep(pr, BTN_GAP)
 		body.add_child(pr)
 		var fg := ButtonGroup.new()
 		for f in AD.FORMS.size():
@@ -1336,7 +1338,7 @@ func _build_arms() -> void:
 			_ord_item = int(can[0])
 		var ad := HFlowContainer.new()
 		ad.name = "AddOrder"
-		GameTheme.set_sep(ad, 2)
+		GameTheme.set_sep(ad, BTN_GAP)
 		body.add_child(ad)
 		_label(ad, "New order:", HEADING)
 		var pv := _small_button(ad, "<", Vector2(12, 0))
@@ -1541,7 +1543,7 @@ func _build_kit_row(s: int) -> void:
 	var c = _colony()
 	var lr := HFlowContainer.new()
 	lr.name = "Loadout_%d" % s
-	GameTheme.set_sep(lr, 2)
+	GameTheme.set_sep(lr, BTN_GAP)
 	body.add_child(lr)
 	_label(lr, "Loadout:", HEADING)
 	var view: Array = CA.loadout_view(c, _army(), s)
