@@ -459,7 +459,7 @@ func _poll_host() -> void:
 			if int(p.get("load_ms", 0)) > 0 and load_done(int(p.get("load_u", 0)), m):
 				p["load_ms"] = 0
 				_log("%s has loaded the world (checkpoint %d)" % [String(p.name), int(m.get("u", -1))])
-			_host_msg(id, m)
+			_host_msg(id, m, pkt.size())
 			if not _peers.has(id):   # dropped (kicked, refused names twice...): peer ids are never reused
 				break
 		if not _peers.has(id):
@@ -505,7 +505,7 @@ func _not_a_player(id: int) -> void:
 		_log("dropped a connection: that was no hello")
 	_drop(id, "left")
 
-func _host_msg(id: int, m: Dictionary) -> void:
+func _host_msg(id: int, m: Dictionary, bytes := 0) -> void:   # bytes: the message's size on the wire
 	var p: Dictionary = _peers[id]
 	match _str(m.get("t")):
 		"hello":
@@ -519,7 +519,7 @@ func _host_msg(id: int, m: Dictionary) -> void:
 				ls.host_parts(int(p.slot), _num(m.get("u")), m.p)
 		"in":
 			if int(p.slot) >= 0 and m.get("c") is Array:
-				ls.host_input(int(p.slot), _num(m.get("u")), m.c, pkt.size())
+				ls.host_input(int(p.slot), _num(m.get("u")), m.c, bytes)
 		"hash":
 			if p.state == "active":
 				ls.host_hash(int(p.slot), _num(m.get("u")), _num(m.get("h"), 0), _num(m.get("tick"), 0))
