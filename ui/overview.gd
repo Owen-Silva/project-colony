@@ -20,6 +20,7 @@ const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony /
 const StorageScreen = preload("res://ui/storage_screen.gd")   # KEY_PUBLIC / KEY_FAMILY / FAMILY_TIP: one wording
 const PlayersPanel = preload("res://ui/players_panel.gd")   # MP-UI: the shared Players panel (multiplayer only)
 const EUI = preload("res://ui/econ/econ_ui.gd")
+const WeatherChip = preload("res://ui/weather_chip.gd")   # lane sun-l6: drought_line
 const ColonyHud = preload("res://ui/colony_hud.gd")   # polish-b: idle_parts, the HUD's unassigned / resting split
 
 const JOBS_ROWS := ["At school", "Looking for work", "Home/kids"]   # lane v021-uipolish: the chip's groups (jobs on)
@@ -115,8 +116,9 @@ func _init() -> void:
 	for k in JOBS_ROWS:                                         # lane v021-uipolish: shown with wage jobs on (refresh)
 		(values[k] as Label).get_parent().visible = false
 	var food := _card(left, "Food & work")
-	for k in ["Food", "Productivity"]:
+	for k in ["Food", "Productivity", "Drought"]:
 		values[k] = _kv(food, k)
+	(values["Drought"] as Label).get_parent().visible = false   # lane sun-l6: shown while my colony is in one (refresh)
 	var around := _card(left, "Around you")
 	for k in ["Grazers", "Night stalkers"]:
 		values[k] = _kv(around, k)
@@ -287,6 +289,10 @@ func refresh(sim) -> void:
 	_put("Food", str(food), WARN if food < pop * 2 else Color.WHITE)
 	var prod := int(c.productivity())
 	_put("Productivity", "%d%%" % prod, WARN if prod < 100 else Color.WHITE)
+	var dry := WeatherChip.drought_line(c)   # lane sun-l6: "Drought, day 2: crops at 80%"; "" with the weather off
+	_show_row("Drought", dry != "")
+	if dry != "":
+		_put("Drought", dry.trim_prefix("Drought, "), WARN)
 	var grazers := 0
 	var stalkers := 0
 	if sim.creatures != null:

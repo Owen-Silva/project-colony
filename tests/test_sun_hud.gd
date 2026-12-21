@@ -6,6 +6,8 @@ const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Sun = preload("res://sim/sun.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
+const Overview = preload("res://ui/overview.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")
 const TradeScreen = preload("res://ui/trade_screen.gd")
 const Weather = preload("res://sim/weather.gd")
 const WD = preload("res://sim/weather_defs.gd")
@@ -221,3 +223,37 @@ func scene_test_chip_on_the_clock_card(t) -> void:
 	t.check(seen.size() >= 6, "kinds shown: %s" % [seen.keys()])
 	t.check(not h.weather_label.text.to_lower().contains("storm"), "weather on: the old storm line is gone (%s)" % h.weather_label.text)
 	h.free()
+
+# --- 3. Drought --------------------------------------------------------------------------------------------------------
+
+func test_drought_line_is_the_colonys_numbers(t) -> void:
+	for d in 3:
+		var s = _wx_world(d)
+		var c = s.colony
+		c.wx_on = true
+		c.drought_days = WD.DROUGHT_ONSET_DAYS - 1
+		t.check(Chip.drought_line(c) == "", "no drought yet: no line")
+		c.drought_days = WD.DROUGHT_ONSET_DAYS + 1
+		t.check(Chip.drought_line(c) == "Drought, day %d: crops at %d%%" % [c.drought_days, Weather.crop_pct(c)], Chip.drought_line(c))
+		c.wx_on = false
+		t.check(Chip.drought_line(c) == "", "weather off: no line")
+
+func scene_test_drought_on_the_overview(t) -> void:
+	var s = _wx_world(1)
+	var o = Overview.new()
+	t.root.add_child(o)
+	o.refresh(s)
+	var row: Control = o.values["Drought"].get_parent()
+	t.check(not row.visible, "no drought: no row")
+	s.colony.wx_on = true
+	s.colony.drought_days = 2
+	o.refresh(s)
+	t.check(row.visible and o.values["Drought"].text == "day 2: crops at %d%%" % Weather.crop_pct(s.colony), "row: '%s'" % o.values["Drought"].text)
+	var b: Dictionary = s.colony._new_building("farm", 0, 0)
+	b.done = true
+	t.check(ColonyHud.building_lines(s, b).has(Chip.drought_line(s.colony)), "the farm's panel says it too")
+	s.colony.wx_on = false
+	o.refresh(s)
+	t.check(not row.visible, "weather off: no row")
+	t.check(not "\n".join(ColonyHud.building_lines(s, b)).contains("rought"), "weather off: nothing on the farm")
+	o.free()
