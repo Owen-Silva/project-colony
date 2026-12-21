@@ -120,64 +120,67 @@ float relief_h(float id, float hs) {
 	return 0.28;
 }
 
-float relief_id(sampler2D tex, vec2 i, vec2 tps) {
-	return floor(texture(tex, (i + 0.5) * tps).r * 255.0 + 0.5);
-}
-
-vec4 relief_tile(sampler2D tex, vec2 uv, vec2 tps) {
-	vec2 t = uv / tps - 0.5;                     // texel space: rows 0..255 = the terrain half
-	vec2 i0 = clamp(floor(t), vec2(0.0), vec2(255.0));
-	vec2 i1 = min(floor(t) + 1.0, vec2(255.0));
-	vec2 f = clamp(t - floor(t), 0.0, 1.0);
-	float a = relief_id(tex, i0, tps);
-	float b = relief_id(tex, vec2(i1.x, i0.y), tps);
-	float c = relief_id(tex, vec2(i0.x, i1.y), tps);
-	float d = relief_id(tex, i1, tps);
-	vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
-	vec4 wet = vec4(relief_wet(a), relief_wet(b), relief_wet(c), relief_wet(d));
-	float ws = dot(w, wet);
-	float nwet = wet.x + wet.y + wet.z + wet.w;
-	bool edge = max(max(a, b), max(c, d)) > 250.0;
+// The corner to draw: 0..3 = NW NE SW SE of the 4 tiles around the pixel (ids and weights w in that order), its id,
+// the wetness ws (>= 0.5 = water here) and how many corners are wet. t = the pixel in texel space (tile centres whole).
+// The samplers stay in fragment(): the shader compiler can't pass a built-in one (TEXTURE) down a second call.
+void relief_pick(vec4 ids, vec4 w, vec2 t, bool edge, out float corner, out float id, out float ws, out float nwet) {
+	vec4 wet = vec4(relief_wet(ids.x), relief_wet(ids.y), relief_wet(ids.z), relief_wet(ids.w));
+	ws = dot(w, wet);
+	nwet = wet.x + wet.y + wet.z + wet.w;
 	if (!edge && nwet > 0.0 && nwet < 4.0) {
 		ws += (vnoise(t, 1.3) - 0.5) * 0.3;     // a corner (0 or 1) can't flip: the noise only bends the middle
 	}
-	float want = step(0.5, ws);
-	vec4 sc = w + 2.0 * (1.0 - abs(wet - want));
-	if (edge) {
-		sc = w;                                  // nearest tile, as before
+	vec4 sc = w;                                 // edge: the nearest tile, as before
+	if (!edge) {
+		sc = w + 2.0 * (1.0 - abs(wet - step(0.5, ws)));
 	}
-	vec2 pick = i0;
-	float id = a;
+	corner = 0.0;
+	id = ids.x;
 	float best = sc.x;
-	if (sc.y > best) { best = sc.y; pick = vec2(i1.x, i0.y); id = b; }
-	if (sc.z > best) { best = sc.z; pick = vec2(i0.x, i1.y); id = c; }
-	if (sc.w > best) { pick = i1; id = d; }
-	float bio = min(texture(tex, (pick + 0.5) * tps + vec2(0.0, 0.5)).r * 255.0, 31.0);
-	vec4 col = texture(palette, vec2((id + 0.5) / 256.0, (bio + 0.5) / 32.0));
-	if (edge || id > 250.0) {
-		return col;
-	}
-	if (want > 0.5) {
-		// shallows: lighter within a tile of land
-		col.rgb *= 1.0 + 0.22 * clamp((0.9 - ws) / 0.4, 0.0, 1.0) * step(nwet, 3.5);
-		return col;
-	}
+	if (sc.y > best) { best = sc.y; corner = 1.0; id = ids.y; }
+	if (sc.z > best) { best = sc.z; corner = 2.0; id = ids.z; }
+	if (sc.w > best) { corner = 3.0; id = ids.w; }
+}
+
+// The land's light: heights shaded from the north-west, plus the soft mottle.
+float relief_shade(vec4 ids, vec4 w, vec2 f, vec2 i0, vec2 i1) {
 	vec4 hs = vec4(hashf(ivec2(int(i0.x), int(i0.y))), hashf(ivec2(int(i1.x), int(i0.y))), hashf(ivec2(int(i0.x), int(i1.y))), hashf(ivec2(int(i1.x), int(i1.y))));
-	float ha = relief_h(a, hs.x);
-	float hb = relief_h(b, hs.y);
-	float hc = relief_h(c, hs.z);
-	float hd = relief_h(d, hs.w);
+	float ha = relief_h(ids.x, hs.x);
+	float hb = relief_h(ids.y, hs.y);
+	float hc = relief_h(ids.z, hs.z);
+	float hd = relief_h(ids.w, hs.w);
 	float s = mix(hb - ha, hd - hc, f.y) + mix(hc - ha, hd - hb, f.x);   // rises to the SE = faces the NW light
-	float shade = 1.0 + clamp(s * 0.45, -0.3, 0.22);
-	shade *= 0.97 + 0.06 * dot(w, hs);            // soft mottle
-	col.rgb *= shade;
-	return col;
+	return (1.0 + clamp(s * 0.45, -0.3, 0.22)) * (0.97 + 0.06 * dot(w, hs));   // * the soft mottle
 }
 
 void fragment() {
 	float fade = COLOR.a;   // lane qol: the node's modulate (the zoom -> map slide fades the whole map in)
 	if (mode == 0 && relief && TEXTURE_PIXEL_SIZE.y < TEXTURE_PIXEL_SIZE.x * 0.75) {
-		COLOR = relief_tile(TEXTURE, UV, TEXTURE_PIXEL_SIZE);   // lane sun-l5 LK7
+		// lane sun-l5 LK7: the 4 tiles around the pixel (texel space: rows 0..255 = the terrain half)
+		vec2 tps = TEXTURE_PIXEL_SIZE;
+		vec2 t = UV / tps - 0.5;
+		vec2 i0 = clamp(floor(t), vec2(0.0), vec2(255.0));
+		vec2 i1 = min(floor(t) + 1.0, vec2(255.0));
+		vec2 f = clamp(t - floor(t), 0.0, 1.0);
+		vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+		vec4 ids = floor(vec4(texture(TEXTURE, (i0 + 0.5) * tps).r, texture(TEXTURE, (vec2(i1.x, i0.y) + 0.5) * tps).r,
+			texture(TEXTURE, (vec2(i0.x, i1.y) + 0.5) * tps).r, texture(TEXTURE, (i1 + 0.5) * tps).r) * 255.0 + 0.5);
+		bool edge = max(max(ids.x, ids.y), max(ids.z, ids.w)) > 250.0;
+		float corner;
+		float id;
+		float ws;
+		float nwet;
+		relief_pick(ids, w, t, edge, corner, id, ws, nwet);
+		vec2 pick = vec2(mod(corner, 2.0) > 0.5 ? i1.x : i0.x, corner > 1.5 ? i1.y : i0.y);
+		float bio = min(texture(TEXTURE, (pick + 0.5) * tps + vec2(0.0, 0.5)).r * 255.0, 31.0);
+		COLOR = texture(palette, vec2((id + 0.5) / 256.0, (bio + 0.5) / 32.0));
+		if (!edge && id <= 250.0) {
+			if (ws >= 0.5) {
+				COLOR.rgb *= 1.0 + 0.22 * clamp((0.9 - ws) / 0.4, 0.0, 1.0) * step(nwet, 3.5);   // shallows: lighter within a tile of land
+			} else {
+				COLOR.rgb *= relief_shade(ids, w, f, i0, i1);
+			}
+		}
 	} else if (mode == 0) {
 		float id = texture(TEXTURE, UV).r * 255.0;
 		// A region texture is 256 x 512: terrain ids on top (drawn as the region's rect), the tile's biome id
