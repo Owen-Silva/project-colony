@@ -96,6 +96,11 @@ func _both(k: String, flip: bool, f: Callable, nodes_from_last: bool = false) ->
 	_t(k, tb, tl, int(L.last_expanded) if nodes_from_last else 0)
 
 func _seed(sd: int, asks: int) -> void:
+	# space-w0: the lane's warm-up rotation belongs to the world, so it starts over with each seed's; a base copy from
+	# before that keeps it in statics. Start it over too, or the two warm different chunks from the second seed on.
+	if B.get("_warm_calls") != null:
+		B._warm_calls = 0
+		B._warm_i = 0
 	var s = Sim.new()
 	s.new_game(sd)
 	var w = s.world
