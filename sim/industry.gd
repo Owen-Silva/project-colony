@@ -542,9 +542,12 @@ static func store_bonus(c, b: Dictionary) -> int:
 static func road_ground(world, x: int, y: int) -> bool:
 	return world.passable(x, y) and not ROAD_COVER.has(world.tile(x, y))
 
-## Tiles of an L-shaped run: along x from (x, y) to x2, then along y to y2 (wrap-safe, capped).
+## Tiles of an L-shaped run: along x from (x, y) to x2, then along y to y2 (wrap-safe, capped). A row off the map gives
+## no run at all: a command's y2 sizes the loop below, so it is checked first (as Land.rect does).
 static func road_run(x: int, y: int, x2: int, y2: int) -> Array:
 	var out: Array = []
+	if y < 0 or y >= Defs.WORLD_H or y2 < 0 or y2 >= Defs.WORLD_H:
+		return out
 	var dx := Defs.wrap_dx(x2, x)
 	var sx := signi(dx)
 	for i in absi(dx) + 1:
