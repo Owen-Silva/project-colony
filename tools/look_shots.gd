@@ -19,6 +19,7 @@ extends SceneTree
 ##           air_noon    lane look-lk4: the port_noon colony, camera on the airport terminal end (runway south third), noon, 2x
 ##           air_night   the same at midnight
 ##           map         the world map at its opening zoom, centred on home, after a trip to the nearest settlement
+##           map_z<n>    the same at n px per tile (map_z1 map_z2 map_z4 map_z8)
 ##           title       the real title screen of a fresh install (no saved worlds, default home design)
 ##           town_dawn   lane look-lk6: the port_noon town and camera just after sunrise (day 3%: no night tint left,
 ##                       the dawn mist at full; game/art/ambient.gd mist_for_time), 2x
@@ -53,7 +54,8 @@ const SETTLE := 45               # frames after a resize before the shot (1.5 s 
 const BOOT := 20                 # frames after main is up before the view is set up
 const VIEWS := ["town_noon", "town_night", "industry", "map", "title", "outpost", "civ_noon", "civ_night", "port_noon",
 	"port_night", "air_noon", "air_night", "town_dawn", "campfire", "ui_dock", "ui_army", "ui_sleep_army", "ui_econ",
-	"ui_board_dock", "ui_thought", "ui_command", "town_dusk", "map_sun", "wx_rain", "wx_snow", "wx_fog"]
+	"ui_board_dock", "ui_thought", "ui_command", "town_dusk", "map_sun", "wx_rain", "wx_snow", "wx_fog",
+	"map_z1", "map_z2", "map_z4", "map_z8"]
 ## lane sun-l5: town_dusk / map_sun turn the real sun on (sim.sun_on) and put the camera's (map centre's) LOCAL time
 ## mid-dusk, at the widest world zoom / map zoom, so the screen's two edges (the terminator) differ. wx_* = noon by
 ## home with today's storm on; a tree with game/weather_view.gd forces that kind on screen (base: rain for all three).
@@ -146,7 +148,7 @@ func _run() -> void:
 			at = _port_town(s, h)
 		elif view == "campfire":
 			at = _campfires_near(s, h + Vector2i(2, 2))
-		elif view == "map" or view == "map_sun":
+		elif view.begins_with("map"):
 			var sid := _near_sid(s)
 			if sid >= 0:
 				var st: Dictionary = s.civs.sets[sid]
@@ -179,6 +181,9 @@ func _run() -> void:
 		elif view == "map":
 			main.open_map()
 			main.map_view.set_zoom_index(main.map_view.DEFAULT_ZI)
+		elif view.begins_with("map_z"):
+			main.open_map()
+			main.map_view.set_zoom_index(main.map_view.ZOOMS.find(float(view.trim_prefix("map_z"))))
 		else:
 			main._set_zoom(2.0)
 		await _ui_view(s)
@@ -188,7 +193,7 @@ func _run() -> void:
 	for sz: Vector2i in sizes:
 		root.size = sz
 		DisplayServer.window_set_size(sz)
-		if view == "map" or view == "map_sun":
+		if view.begins_with("map"):
 			var h2: Vector2i = main.sim.colony.home
 			main.map_view.center_on(h2.x + 0.5, h2.y + 0.5)
 		await _frames(SETTLE)
