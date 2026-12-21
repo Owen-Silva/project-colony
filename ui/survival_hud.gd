@@ -690,6 +690,7 @@ func refresh(sim) -> void:
 			_place_banner(false)
 	else:
 		banner.visible = false
+	_warn_storage(c)
 	if help.visible and _bar_rect() != _help_bar:   # the bar re-laid out (chips came, a row widened): re-place the card
 		_place_help()
 	game_over_panel.visible = Contract.defeated(sim)
@@ -911,9 +912,9 @@ func _on_place_storage() -> void:
 static func storage_full_text(c) -> String:
 	var kept := food_kept(c)
 	if kept > 0 and c.storage_free() > 0:
-		return ("STORAGE FULL (%d/%d, the last %d kept for food): gathering and production of everything but food"
-			+ " have stopped.\nBuild more storage (1 or E: Build, then click to place).") % [c.stock_total(), c.capacity(), kept]
-	return "STORAGE FULL (%d/%d): gathering and production have stopped.\nBuild more storage (1 or E: Build, then click to place)." % [c.stock_total(), c.capacity()]
+		return ("STORAGE FULL (%d/%d%s, the last %d kept for food): gathering and production of everything but food"
+			+ " have stopped.\nBuild more storage (1 or E: Build, then click to place).") % [c.stock_total(), c.capacity(), _coming_text(c), kept]
+	return "STORAGE FULL (%d/%d%s): gathering and production have stopped.\nBuild more storage (1 or E: Build, then click to place)." % [c.stock_total(), c.capacity(), _coming_text(c)]
 
 ## Lane v023-phonebanner: does `text` (the full banner text) fit the window on its own lines, unwrapped, inside the
 ## window margins? No (393 / 320 wide at ui scale 1): the banner takes storage_short_text. Desktop sizes always fit.
@@ -942,8 +943,8 @@ static func storage_short_text(c) -> String:
 static func storage_strip_text(c) -> String:
 	var kept := food_kept(c)
 	if kept > 0 and c.storage_free() > 0:
-		return "STORAGE FULL (%d/%d, %d kept for food)" % [c.stock_total(), c.capacity(), kept]
-	return "STORAGE FULL (%d/%d)" % [c.stock_total(), c.capacity()]
+		return "STORAGE FULL (%d/%d%s, %d kept for food)" % [c.stock_total(), c.capacity(), _coming_text(c), kept]
+	return "STORAGE FULL (%d/%d%s)" % [c.stock_total(), c.capacity(), _coming_text(c)]
 
 ## Free space held back for food right now (colony.room_for: non-food goods never fill it).
 static func food_kept(c) -> int:
@@ -952,6 +953,49 @@ static func food_kept(c) -> int:
 ## Room for goods other than food (= colony.room_for of any non-food resource).
 static func goods_room(c) -> int:
 	return maxi(0, c.storage_free() - maxi(0, c.food_room() - c.food_stored()))
+
+## Lane play-fix: goods being carried to storage hold their space already (colony.storage_incoming), so it is full at
+## 543/550 with 7 on the way. Every "full" text says so: count + on the way + kept for food = the capacity.
+static func on_the_way(c) -> int:
+	return maxi(0, c.capacity() - c.stock_total() - c.storage_free())
+
+static func _coming_text(c) -> String:
+	var n := on_the_way(c)
+	return ", %d on the way" % n if n > 0 else ""
+
+## The one storage word for the resource bar: "FULL" exactly when the banner is up, "Nearly full" from
+## NEARLY_FULL_PCT of room left, else "". `room` = goods_room(c).
+const NEARLY_FULL_PCT := 15
+static func storage_word(c, room: int) -> String:
+	if room <= 0:
+		return "FULL"
+	return "Nearly full" if room * 100 <= c.capacity() * NEARLY_FULL_PCT else ""
+
+## Why the word is up although the count is below the capacity: "7 on the way, 40 kept for food" ("" = nothing held).
+static func storage_held(c) -> String:
+	var parts := PackedStringArray()
+	if on_the_way(c) > 0:
+		parts.append("%d on the way" % on_the_way(c))
+	if food_kept(c) > 0:
+		parts.append("%d kept for food" % food_kept(c))
+	return ", ".join(parts)
+
+## A toast the moment storage gets nearly full, before the banner: said once, and again only after twice that room was
+## free in between. A world opened already nearly full keeps the bar's word only.
+var _store_low := -1             # -1 not looked yet, 0 room enough, 1 said
+func _warn_storage(c) -> void:
+	var room := goods_room(c)
+	var cap: int = c.capacity()
+	if _store_low == 1:
+		if room * 100 > cap * NEARLY_FULL_PCT * 2:
+			_store_low = 0
+		return
+	var low := storage_word(c, room) != ""
+	if low and _store_low == 0 and room > 0:
+		var h = get_parent().get("hud") if get_parent() != null else null
+		if h != null and h.has_method("toast"):
+			h.toast("Storage is nearly full: room for %d more. Build more storage (1 or E)." % room)
+	_store_low = 1 if low else 0
 
 func _draw_clock() -> void:
 	if _sim == null:

@@ -23,6 +23,7 @@ signal place_pressed(kind: String)   # lane simp-a: the red line's next step ("P
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")   # lane play-fix: one storage word (banner, bar)
 const Contract = preload("res://ui/contract.gd")
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): the outpost panel's store lines
 const UiApi = preload("res://sim/citizens/ui_api.gd")  # lane cit-ui2: the citizens line (read-only)
@@ -669,7 +670,7 @@ func _refresh_people(sim, c) -> bool:
 	else:
 		var ip := idle_parts(c)                # every refresh, as before (one walk of the agents, no allocation)
 		var t := status_text(c, ip)
-		_warn(res_label, c.storage_free() <= 0)
+		_warn(res_label, SurvivalHud.goods_room(c) <= 0)
 		if res_label.text != t:
 			fit = res_label.text.length() != t.length() or fit
 			res_label.text = t
@@ -698,12 +699,14 @@ func _refresh_people(sim, c) -> bool:
 				_store_bar.value = tot
 			fit = _set_text(_store_label, "%s / %s" % [EconUi.short(tot), EconUi.short(cap)]) or fit
 			var st := "Storage %s / %s" % [EconUi.num(tot), EconUi.num(cap)]
+			var held := SurvivalHud.storage_held(c)   # lane play-fix: why it is full below the capacity
+			if held != "":
+				st += " (%s)" % held
 			if stores != "":
 				st += "\n" + stores.replace("   ", "\n")
 			_set_tip(_store_label, st)
 			_set_tip(_store_bar, st)
-			if c.storage_free() <= 0:
-				alert = "FULL"
+			alert = SurvivalHud.storage_word(c, SurvivalHud.goods_room(c))
 			if c.productivity() < 100:
 				alert = (alert + "  " if alert != "" else "") + "Hungry %d%%" % c.productivity()
 		fit = _show(_alert_label, alert != "") or fit
@@ -1147,8 +1150,13 @@ static func status_text(c, ip := Vector2i(-1, -1), who := "") -> String:
 	if who == "" and ip == Vector2i(-1, -1):
 		ip = idle_parts(c)
 	var t := "%s\nStorage %d/%d" % [who if who != "" else colonists_text(c, ip), c.stock_total(), c.capacity()]
-	if c.storage_free() <= 0:
-		t += "  FULL!"
+	var room := SurvivalHud.goods_room(c)      # lane play-fix: the banner's own rule, and the count adds up
+	var word := SurvivalHud.storage_word(c, room)
+	if word == "FULL":
+		var held := SurvivalHud.storage_held(c)
+		t += "  FULL" + (" (%s)" % held if held != "" else "")
+	elif word != "":
+		t += "  %s: room for %d" % [word, room]
 	if c.productivity() < 100:
 		t += "   Hungry: work %d%%" % c.productivity()
 	return t
