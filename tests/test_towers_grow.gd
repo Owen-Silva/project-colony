@@ -102,6 +102,7 @@ func test_towers_grow_step_waits_for_spare_power(t) -> void:
 	t.check(LG.power_look(c, b, 2) == {"add": 0, "grid": true, "spare": 0, "ok": true}, "L2 asks nothing")
 	b.lv = 3
 	b.x = 60
+	_add(c, "well", 60, 28)
 	t.check(LG.desirability(c, b).block == "no_power", "no pole: %s" % str(LG.desirability(c, b)))
 	t.check(LevelsPanel.state(c, b).lines.has("Held back: no power pole reaches it"), "panel names the pole: %s" % str(LevelsPanel.state(c, b).lines))
 
@@ -126,6 +127,7 @@ func test_towers_grow_power_look_is_pure(t) -> void:
 ## A home between two grids would tie them together: both grids' spare power counts, in any building order.
 func test_towers_grow_power_two_grids(t) -> void:
 	var c := _colony()
+	c.tech.done.erase("long_wires")   # poles link up to 8 tiles: these two stand 10 apart
 	_add(c, "coal_generator", 9, 18, {"fuel": 50})
 	_add(c, "power_pole", 10, 20)
 	_add(c, "coal_generator", 21, 18, {"fuel": 50})
