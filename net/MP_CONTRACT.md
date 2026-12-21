@@ -879,7 +879,8 @@ the host's sim decides; views only draw what the sim holds.
 | `offer` | stands for 1 in-game day (`Rel.PACT_OFFER_TICKS`), one per direction; the other kind replaces it. If the other side already offered the same kind, this is an accept. |
 | `accept` | takes the other side's standing offer of that kind. Peace or alliance from this tick; it ends a notice that is running. |
 | `decline` | removes the other side's offer. |
-| `break` | with a pact: 1 in-game day of notice (`Rel.PACT_NOTICE_TICKS`), the pact holds until it ends, a second break changes nothing. With only an own offer standing: takes the offer back. |
+| `withdraw` | takes back the sender's own open offer of that kind. Without one it is refused (the sender alone is told) and changes nothing, so it can never touch a pact accepted a moment earlier. |
+| `break` | needs a pact of that kind: 1 in-game day of notice (`Rel.PACT_NOTICE_TICKS`), the pact holds until it ends, a second break changes nothing. |
 
 - **Meaning:** `Relations.pact_of(a, b)` 0 none, 1 peace, 2 ally. Not 0 = `pair_war` is false, so the one hostility table
   (`army.HOS` / `HOSM`), `can_damage` and `can_rob` all say no. Ally also opens unlocked gates to the partner's soldiers

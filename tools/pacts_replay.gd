@@ -26,7 +26,7 @@ const PACTS := [
 	[330, 1, 0, "accept", "peace"], [340, 1, 0, "accept", "peace"], [350, 5, 4, "accept", "peace"],
 	[700, 1, 0, "break", "peace"], [710, 1, 0, "break", "peace"], [720, 0, 1, "break", "peace"],
 	[4000, 2, 3, "break", "ally"], [5400, 3, 2, "offer", "peace"], [6000, 2, 3, "accept", "peace"],
-	[6100, 0, 2, "offer", "ally"], [6200, 0, 2, "break", "ally"], [6300, 0, 4, "offer", "peace"], [6400, 4, 0, "decline", "peace"],
+	[6100, 0, 2, "offer", "ally"], [6200, 0, 2, "withdraw", "ally"], [6210, 0, 2, "withdraw", "ally"], [6220, 2, 3, "withdraw", "peace"], [6300, 0, 4, "offer", "peace"], [6400, 4, 0, "decline", "peace"],
 ]
 ## [tick, a, b, kind]: what must stand at that tick.
 const STANDS := [

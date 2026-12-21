@@ -104,7 +104,7 @@ func test_pacts_ops(t) -> void:
 	t.check(r.pair_war(0, 1, n) and r.pacts.is_empty(), "two open colonies are at war, no pact state")
 	var k0: int = r.matrix_key(n)
 	for bad in [[0, 0, "offer", 1], [0, 5, "offer", 1], [0, -1, "offer", 1], [0, 1, "offer", 0], [0, 1, "offer", -1],
-			[0, 1, "offer", 3], [0, 1, "accept", 1], [0, 1, "decline", 2], [0, 1, "break", 1], [0, 1, "hug", 1]]:
+			[0, 1, "offer", 3], [0, 1, "accept", 1], [0, 1, "decline", 2], [0, 1, "break", 1], [0, 1, "withdraw", 1], [0, 1, "hug", 1]]:
 		var e: Dictionary = r.pact(bad[0], bad[1], bad[2], bad[3], n)
 		t.check(e.has("err") and r.pacts.is_empty() and r.matrix_key(n) == k0, "refused, nothing changed: %s -> %s" % [bad, e])
 	# offer, decline
@@ -121,7 +121,10 @@ func test_pacts_ops(t) -> void:
 	r.pact(0, 1, "offer", 2, n)
 	t.check(r.offer_of(0, 1) == 2, "a second offer replaces the first")
 	# withdraw
-	t.check(r.pact(0, 1, "break", 2, n).get("did") == "withdraw" and r.pacts.is_empty(), "break before the accept takes the offer back")
+	t.check(r.pact(0, 1, "break", 2, n).has("err") and r.offer_of(0, 1) == 2, "break needs a pact: the offer stands")
+	t.check(r.pact(1, 0, "withdraw", 2, n).has("err") and r.pact(0, 1, "withdraw", 1, n).has("err") and r.offer_of(0, 1) == 2,
+		"nobody takes back another player's offer, or a kind that was not offered")
+	t.check(r.pact(0, 1, "withdraw", 2, n).get("did") == "withdraw" and r.pacts.is_empty(), "taken back before the accept: no state left")
 	# accept
 	r.pact(0, 1, "offer", 1, n)
 	t.check(r.pact(1, 0, "accept", 1, n).get("did") == "accept" and r.pact_of(0, 1) == 1 and r.pact_of(1, 0) == 1, "peace, both ways")
@@ -159,6 +162,33 @@ func test_pacts_crossing_offers(t) -> void:
 	t.check(q.pact_of(0, 1) == 0 and q.offer_of(0, 1) == 1 and q.offer_of(1, 0) == 2, "different kinds: both offers stand")
 	q.pact(0, 1, "accept", 2, T0)
 	t.check(q.pact_of(0, 1) == 2 and q.offer_of(0, 1) == 0, "an accept clears both offers")
+
+## "Take back" pressed while the other side accepts: whichever runs first, no brand-new pact goes on notice.
+func test_pacts_withdraw_race(t) -> void:
+	for kind in ["peace", "ally"]:
+		for first in ["accept", "withdraw"]:
+			var w := WB._duo(t, WB.SEED_B)
+			if w.is_empty():
+				return
+			var s = w[0]
+			s.step()
+			_open(s)
+			var acc := WB._by(Commands.pact(0, 0, "accept", kind), 1)
+			var back := WB._by(Commands.pact(0, 1, "withdraw", kind), 0)
+			var from: int = s.events.size()
+			WB._apply_now(s, [WB._by(Commands.pact(0, 1, "offer", kind), 0)] + ([acc, back] if first == "accept" else [back, acc]))
+			s._rel_sync()
+			var k: int = s.relations.pact_of(0, 1)
+			var mine := _heard(s, from, 0)
+			var theirs := _heard(s, from, 1)
+			var what := "%s, %s first" % [kind, first]
+			t.check(k == (Rel.PACT_KINDS.find(kind) if first == "accept" else 0), "%s: pact %d" % [what, k])
+			t.check(s.relations.pact_left(0, 1, s.tick) == 0 and s.relations.pact_breaker(0, 1) == -1, "%s: nothing on notice" % what)
+			t.check(s.relations.offer_of(0, 1) == 0 and s.relations.offer_of(1, 0) == 0, "%s: no offer left" % what)
+			t.check(not str(mine + theirs).contains("broke"), "%s: nobody is told of a break: %s" % [what, mine + theirs])
+			if first == "accept":
+				var no := "Can't do that: there is no open offer to take back."
+				t.check(mine.has(no) and not theirs.has(no), "%s: only the sender hears the refusal: %s" % [what, mine])
 
 func test_pacts_break_and_notice(t) -> void:
 	for by in [0, 1]:
@@ -552,7 +582,7 @@ func test_pacts_messages(t) -> void:
 	_open(s)
 	for row in [
 			[0, "offer", "peace", "You offered Sam peace.", "Alex offers you peace. Answer in the players list."],
-			[0, "break", "peace", "You took back your offer of peace to Sam.", "Alex took back the offer of peace."],
+			[0, "withdraw", "peace", "You took back your offer of peace to Sam.", "Alex took back the offer of peace."],
 			[0, "offer", "ally", "You offered Sam an alliance.", "Alex offers you an alliance. Answer in the players list."],
 			[1, "decline", "ally", "Sam turned down your offer of an alliance.", "You turned down an alliance with Alex."],
 			[1, "offer", "ally", "Sam offers you an alliance. Answer in the players list.", "You offered Alex an alliance."],

@@ -828,7 +828,7 @@ func _pact_pressed(pid: int, op: String, kind: int) -> void:
 	else:
 		_pact_ask = -1
 		_pact_wait[pid] = PACT_WAIT_S
-		s.enqueue(Commands.pact(int(s.tick), pid, "break" if op == "withdraw" else op, Rel.PACT_KINDS[kind]))
+		s.enqueue(Commands.pact(int(s.tick), pid, op, Rel.PACT_KINDS[kind]))
 	refresh_pacts()
 
 func refresh_pacts() -> void:

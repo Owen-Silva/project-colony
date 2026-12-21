@@ -125,7 +125,7 @@ const PACT_NONE := 0
 const PACT_PEACE := 1
 const PACT_ALLY := 2
 const PACT_KINDS := ["", "peace", "ally"]
-const PACT_OPS := ["offer", "accept", "decline", "break"]
+const PACT_OPS := ["offer", "accept", "decline", "withdraw", "break"]
 const PACT_OFFER_TICKS := DAY              # an open offer runs out after this long
 const PACT_NOTICE_TICKS := DAY             # a broken pact still holds this long
 const PACT_MARK := 0x50414354              # first hash word of the pact block
@@ -412,7 +412,7 @@ func offer_left(from: int, to: int, t: int) -> int:
 
 ## The "pact" command, `from` = the sender the session stamped. Returns {"err": why} and changes nothing, or
 ## {"did": "offer" | "accept" | "decline" | "withdraw" | "break", "kind": 1 | 2}.
-## break: takes back the sender's own open offer of that kind, else gives notice on the pact.
+## withdraw only ever takes back the sender's own open offer; break only ever gives notice on a pact that stands.
 func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
 	if not _ok(from) or not _ok(to) or from == to or not live(from) or not live(to):
 		return {"err": "no such player"}
@@ -448,11 +448,13 @@ func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
 			_offer_set(to, from, 0, 0)
 			_pact_derive()
 			return {"did": "decline", "kind": kind}
+		"withdraw":
+			if offer_of(from, to) != kind:
+				return {"err": "there is no open offer to take back"}
+			_offer_set(from, to, 0, 0)
+			_pact_derive()
+			return {"did": "withdraw", "kind": kind}
 		"break":
-			if offer_of(from, to) == kind:
-				_offer_set(from, to, 0, 0)
-				_pact_derive()
-				return {"did": "withdraw", "kind": kind}
 			if now_k != kind:
 				return {"err": "there is no such pact"}
 			if ending:

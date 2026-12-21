@@ -372,6 +372,6 @@ static func pvp(tick: int, on: bool) -> Dictionary:
 	return {"type": "pvp", "tick": tick, "on": on}
 
 ## PLAYER: peace or an alliance with player `to` (sim/army/relations.gd H16). op "offer" / "accept" / "decline" /
-## "break" (break = take back my own open offer of that kind, else give a day's notice), kind "peace" / "ally".
+## "withdraw" (take back my own open offer of that kind) / "break" (give a day's notice), kind "peace" / "ally".
 static func pact(tick: int, to: int, op: String, kind: String) -> Dictionary:
 	return {"type": "pact", "tick": tick, "to": to, "op": op, "kind": kind}
