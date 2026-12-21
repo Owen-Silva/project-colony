@@ -142,6 +142,50 @@ static func _phys(c) -> String:
 		"logs=%d stone=%d planks=%d cut=%d" % [int(c.cit.pub[Defs.Res.LOGS]), int(c.cit.pub[Defs.Res.STONE]),
 		int(c.cit.pub[Defs.Res.PLANKS]), int(c.cit.pub[Defs.Res.CUT_STONE])]]
 
+## What everyone is doing, added up over the hourly looks of a day (lane econ-owed #3).
+static func _tally(c, into: Dictionary) -> void:
+	for a in c.agents:
+		var k := String(a.task.get("k", "none"))
+		if a.task.has("cm"):
+			k = "hand_%s" % String(Defs.RES_NAMES[int(a.get("jt", 0))])
+		into[k] = int(into.get(k, 0)) + 1
+
+## The berry bushes the families can reach by hand (within COMMONS_FAR_RADIUS of a family home, a bush counted once),
+## what they can give a day at most (each regrows every BUSH_REGROW_TICKS), and the families told there are none.
+static func _hands(c, tally: Dictionary) -> String:
+	var seen := {}
+	var ripe := 0
+	var bare := 0
+	var homes := {}
+	var dry := 0
+	for a in c.agents:
+		var hb = c.cit_host.home_of(a)
+		var at: Vector2i = c.home if hb == null else Vector2i(int(hb.x), int(hb.y))
+		homes[at] = true
+	for h in range(1, 64):
+		if c.cit.commons_dry(h, Defs.Res.FOOD):
+			dry += 1
+	var rad: int = c.cit_host.COMMONS_FAR_RADIUS
+	var sz: Vector2i = Defs.bdef("forager").size
+	for at: Vector2i in homes:
+		var reach: PackedByteArray = c._gather_reach("forager", at.x, at.y, rad)
+		var mid: Vector2i = at + sz / 2
+		for off: Vector2i in c._rings(rad):
+			if reach[(off.y + rad) * (2 * rad + 1) + off.x + rad] == 0:
+				continue
+			var tk := Defs.tkey(mid.x + off.x, mid.y + off.y)
+			if seen.has(tk):
+				continue
+			seen[tk] = true
+			var k: int = c.world.terrain_peek(mid.x + off.x, mid.y + off.y)
+			if k == Defs.Terrain.BUSH:
+				ripe += 1
+			elif k == Defs.Terrain.BUSH_PICKED:
+				bare += 1
+	var per: int = int(Defs.GATHER[Defs.Terrain.BUSH][1]) * Defs.DAY_TICKS / Defs.BUSH_REGROW_TICKS
+	return "bushes ripe=%d bare=%d most_a_day=%d homes=%d dry_families=%d doing=%s" % [ripe, bare, (ripe + bare) * per,
+		homes.size(), dry, str(tally)]
+
 static func _day_line(s, d: int) -> String:
 	var c = s.colony
 	var e = c.econ
@@ -211,6 +255,7 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 	var miss := 0
 	var hg: int = int(c.hunger)
 	var eid: int = int(c.cit_host.eat_id)
+	var tally := {}
 	while d < days:
 		s.step()
 		if int(c.cit_host.eat_id) != eid:
@@ -219,6 +264,8 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 		if int(c.hunger) > hg:
 			miss += 1
 		hg = int(c.hunger)
+		if verbose and s.tick % 750 == 0:
+			_tally(c, tally)
 		if verbose and d >= 1 and d < 3:
 			var st_now: int = int(c.stock[Defs.Res.STONE])
 			if st_now != st_prev:
@@ -260,6 +307,8 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 				print(_day_line(s, d))
 				print(_sum_line(e, d))
 				print("FSECON meals d=%d due=%d missed=%d" % [d, due, miss])
+				print("FSECON hands d=%d %s" % [d, _hands(c, tally)])
+				tally.clear()
 			due = 0
 			miss = 0
 	var ind: Dictionary = e.snapshot().get("ind", {})
