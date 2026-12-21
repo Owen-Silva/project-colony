@@ -58,6 +58,10 @@ const F_N := 6
 
 ## Wind direction bits (byte bits 5..7): 0 E, 1 SE, 2 S, 3 SW, 4 W, 5 NW, 6 N, 7 NE (y grows south). The way the
 ## weather moves TO (east = blowing eastward).
+## Bench hook (tools/ only): a microsecond clock, e.g. func(): return Time.get_ticks_usec(). Empty = no timing: the
+## sim never reads a clock (the no-float / no-clock scans), so build_us / stamp_us stay 0 outside a bench.
+static var us_clock := Callable()
+
 const DIR_DX := [1, 1, 0, -1, -1, -1, 0, 1]
 const DIR_DY := [0, 1, 1, 1, 0, -1, -1, -1]
 const DIR_NAMES := ["east", "southeast", "south", "southwest", "west", "northwest", "north", "northeast"]
@@ -302,16 +306,17 @@ static func refresh(sim) -> void:
 	var a: int = sim.tick - posmod(sim.tick, WD.REFRESH)
 	if a == st.at:
 		return
-	var t0 := Time.get_ticks_usec()
+	var clk := us_clock.is_valid()
+	var t0: int = us_clock.call() if clk else 0
 	var e := a / WD.EPOCH
 	if e != st.epoch:
 		_build(sim, st, e)
-		var t1 := Time.get_ticks_usec()
+		var t1: int = us_clock.call() if clk else 0
 		st.build_us = t1 - t0
 		t0 = t1
 	st.at = a
 	_stamp(sim, st, a)
-	st.stamp_us = Time.get_ticks_usec() - t0
+	st.stamp_us = (us_clock.call() if clk else 0) - t0
 
 ## Mark the table stale (the forced list changed); the next refresh() restamps the same aligned tick.
 static func invalidate(sim) -> void:
