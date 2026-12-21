@@ -112,10 +112,16 @@ func scene_test_key_mask_ground_stays_dark(t) -> void:
 		lvw.feed_mask(mat, FOOT, zoom, VS)
 		var m: KeyMask = lvw.mask
 		var dark := 0
+		var on := []                 # the keyed px on screen (at 2x and 3x the tower's top is above it)
 		for p in keys:
+			var d := (Vector2(p - o) + Vector2(0.5, 0.5)).abs() * zoom
+			if d.x < VS.x * 0.5 and d.y < VS.y * 0.5:
+				on.append(p)
+		t.check(on.size() > 20, "%d keyed px on screen at %sx" % [on.size(), zoom])
+		for p in on:
 			if m.at_px(FOOT + Vector2(p - o) + Vector2(0.5, 0.5)) < 1.0:
 				dark += 1
-		t.check(dark == 0, "%d of %d keyed px are outside the mask at %sx" % [dark, keys.size(), zoom])
+		t.check(dark == 0, "%d of %d keyed px are outside the mask at %sx" % [dark, on.size(), zoom])
 		# Everything lit lies within the stamp's reach of a keyed px; the rest of the window (all the ground) is 0.
 		var near := {}
 		for p in keys:
@@ -143,7 +149,9 @@ func scene_test_key_mask_ground_stays_dark(t) -> void:
 		var u0 := -ko * ki
 		var u1 := (VS - ko) * ki
 		t.check(u0.x > 0.0 and u0.y > 0.0 and u1.x < 1.0 and u1.y < 1.0, "the mask does not cover the screen at %sx" % zoom)
-		var q := (Vector2(keys[0] - o) + Vector2(0.5, 0.5)) * zoom + VS * 0.5
+		if on.is_empty():
+			continue
+		var q := (Vector2(on[0] - o) + Vector2(0.5, 0.5)) * zoom + VS * 0.5
 		var px := Vector2i(((q - ko) * ki * Vector2(m.size)).floor())
 		t.check(is_equal_approx(m.img.get_pixelv(px).r, 1.0), "the shader looks up another cell at %sx" % zoom)
 	view.queue_free()
