@@ -338,7 +338,7 @@ static func prune_force(sim) -> void:
 	sim.wx_force = out
 
 ## Add a forced system of `kind` (level `level`, -1 = FORCE_LEVEL) on tile (tx, ty) for `ticks`; the oldest goes
-## past FORCE_MAX.
+## past FORCE_MAX. Born at the current aligned tick, so it is in the table at once (not at the next refresh).
 static func force(sim, kind: int, tx: int, ty: int, ticks: int, level: int = -1) -> void:
 	var f: PackedInt32Array = sim.wx_force
 	while f.size() >= WD.FORCE_MAX * F_N:
@@ -347,7 +347,7 @@ static func force(sim, kind: int, tx: int, ty: int, ticks: int, level: int = -1)
 	f.append(level if level >= 0 else WD.FORCE_LEVEL)
 	f.append(posmod(tx, Defs.WORLD_W))
 	f.append(clampi(ty, 0, Defs.WORLD_H - 1))
-	f.append(int(sim.tick))
+	f.append(int(sim.tick) - posmod(int(sim.tick), WD.REFRESH))
 	f.append(int(sim.tick) + maxi(ticks, 1))
 	sim.wx_force = f
 	invalidate(sim)

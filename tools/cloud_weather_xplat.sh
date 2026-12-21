@@ -31,13 +31,14 @@ echo "os=$OSN arch=$(uname -m)"
 git log --oneline -1 2>/dev/null
 "$G" --headless --path . --import >"$OUT/import_$OSN.log" 2>&1
 COLONY_TEST_ONLY=test_weather COLONY_TEST_LOCK=0 "$G" --headless --path . -s tests/run_tests.gd >"$OUT/weather_$OSN.log" 2>&1
-grep -aE "^(PASS|FAIL|SKIP)|passed, [0-9]+ failed|WXDIGEST|SCRIPT ERROR|Parse Error" "$OUT/weather_$OSN.log" | cut -c1-300
+grep -aE "^(PASS|FAIL|SKIP)|^  \[|passed, [0-9]+ failed|WXDIGEST|WXKINDS|SCRIPT ERROR|Parse Error" "$OUT/weather_$OSN.log" | cut -c1-300
 SUM=$(grep -aoE "[0-9]+ passed, [0-9]+ failed" "$OUT/weather_$OSN.log" | tail -1)
 DIG=$(grep -aoE "WXDIGEST -?[0-9]+" "$OUT/weather_$OSN.log" | tail -1 | cut -d' ' -f2)
+DIG2=$(grep -aoE "WXDIGEST2 -?[0-9]+" "$OUT/weather_$OSN.log" | tail -1 | cut -d' ' -f2)
 ERR=$(grep -ac "SCRIPT ERROR" "$OUT/weather_$OSN.log")
 FAILS=$(echo "$SUM" | grep -oE "[0-9]+ failed" | cut -d' ' -f1)
 if [ -z "$SUM" ] || [ -z "$DIG" ] || [ "${FAILS:-1}" != "0" ] || [ "$ERR" != "0" ]; then
-	echo "WEATHER XPLAT [$OSN] BAD summary='$SUM' digest=${DIG:-none} script_errors=$ERR"
+	echo "WEATHER XPLAT [$OSN] BAD summary='$SUM' digest=${DIG:-none} digest2=${DIG2:-none} script_errors=$ERR"
 	exit 1
 fi
-echo "WEATHER XPLAT [$OSN] ok digest=$DIG ($SUM)"
+echo "WEATHER XPLAT [$OSN] ok digest=$DIG digest2=$DIG2 ($SUM)"

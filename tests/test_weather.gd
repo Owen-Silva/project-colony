@@ -15,15 +15,17 @@ const Army = preload("res://sim/army/army.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 
 const SEED := 424242
-## The digest of test_weather_xplat_digest (Linux and Windows must both print it). 0 = not pinned yet (fails, prints).
-const WX_DIGEST := 0
+## The digests of test_weather_xplat_digest (Linux and Windows must both print them). 0 = not pinned yet (fails,
+## prints). WX_DIGEST: the frozen gen 1 world (sim default); WX2_DIGEST: a gen 2 world (Sim.GEN_GAME, the climate kinds).
+const WX_DIGEST := 1573441938
+const WX2_DIGEST := 0
 
 # --- setup ---------------------------------------------------------------------------------------------------------
 
 ## A fresh world with live weather on from the start (as WEATHER_NEW_WORLDS would), at difficulty d.
-func _wx_world(d: int):
+func _wx_world(d: int, gen: int = 0):
 	var s = Sim.new()
-	s.new_game(SEED)
+	s.new_game(SEED, -1, -1, gen)
 	s.difficulty = d
 	s.colony.difficulty = d
 	s.storm_next = s.tick + 1000000
@@ -93,15 +95,23 @@ func test_weather_determinism_warm_equals_cold(t) -> void:
 	t.check(Weather.table(a).size() == WD.TAB_W * WD.TAB_H, "table size %d" % Weather.table(a).size())
 	var n: int = Weather.live(a).size() / Weather.V_N
 	t.check(n > 0 and n < 400, "%d systems alive (expect tens)" % n)
+	var g1 := _kinds(a)   # gen 1 (the frozen sim default): one temperate biome, so rain / snow / fog only
+	t.check(g1.has(Weather.RAIN) and g1.has(Weather.SNOW), "gen 1 kinds %s over a year (rain and snow expected)" % [g1.keys()])
+	var g2 := _kinds(_wx_world(Defs.Difficulty.HARD, Sim.GEN_GAME))   # gen 2 (real new worlds): the climate biomes
+	print("WXKINDS gen1=%s gen2=%s" % [g1.keys(), g2.keys()])
+	t.check(g2.size() >= 4, "gen 2: only kinds %s over a year" % [g2.keys()])
+
+## The kinds of the live systems over a year (12 days), sampled at each epoch.
+func _kinds(s) -> Dictionary:
 	var kinds := {}
-	var tk2 := 0
-	while tk2 < 12 * Defs.DAY_TICKS:   # over a year: more than a couple of kinds of weather
-		_at(a, tk2)
-		var lv: PackedInt32Array = Weather.live(a)
+	var tk := 0
+	while tk < 12 * Defs.DAY_TICKS:
+		_at(s, tk)
+		var lv: PackedInt32Array = Weather.live(s)
 		for o in range(0, lv.size(), Weather.V_N):
 			kinds[lv[o + Weather.V_KIND]] = true
-		tk2 += WD.EPOCH
-	t.check(kinds.size() >= 4, "only kinds %s over a year" % [kinds.keys()])
+		tk += WD.EPOCH
+	return kinds
 
 ## No floats, RNG or wall clock in weather.gd / weather_defs.gd (test_sun's scan). Strings and comments stripped.
 func test_weather_no_float(t) -> void:
@@ -145,6 +155,15 @@ func test_weather_xplat_digest(t) -> void:
 	print("WXDIGEST %d" % h)
 	t.check(WX_DIGEST != 0, "WX_DIGEST not pinned: this run printed %d" % h)
 	t.check(WX_DIGEST == 0 or h == WX_DIGEST, "weather digest %d != pinned %d (cross-platform drift or a weather change)" % [h, WX_DIGEST])
+	var s2 = _wx_world(Defs.Difficulty.HARD, Sim.GEN_GAME)
+	var h2 := 2166136261
+	for tk in [0, WD.EPOCH, 3 * Defs.DAY_TICKS + 2 * WD.EPOCH, 7 * Defs.DAY_TICKS + 900]:
+		_at(s2, tk)
+		h2 = _digest_now(s2, h2)
+	h2 = _mix(h2, Weather.eta(s2, s2.colony.home.x, s2.colony.home.y) + 1)
+	print("WXDIGEST2 %d" % h2)
+	t.check(WX2_DIGEST != 0, "WX2_DIGEST not pinned: this run printed %d" % h2)
+	t.check(WX2_DIGEST == 0 or h2 == WX2_DIGEST, "gen 2 weather digest %d != pinned %d" % [h2, WX2_DIGEST])
 
 # --- flag off ------------------------------------------------------------------------------------------------------
 
