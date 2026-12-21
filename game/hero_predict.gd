@@ -56,7 +56,7 @@ func offset(sim, ls, pid: int, alpha: float, dt: float, sub_per_px: float) -> Ve
 	raw.x = shown.x + _wrap_dx(raw.x - shown.x)
 	var lead := raw - shown
 	# How fast the lead can honestly change: both heroes' last-tick speeds at the sim's tick rate, plus half a tick.
-	var ticks: int = int(sim.turn_steps()) if not sim.paused else 0
+	var ticks: int = int(sim.speed) if not sim.paused else 0
 	var v := Vector2(_wrap_dx(st[0] - st[2]), st[1] - st[3]).length() + Vector2(_wrap_dx(cx - cpx), cy - cpy).length()
 	var lim := v * (maxf(dt, 0.0) * Defs.TICK_RATE * maxi(ticks, 1) * 1.25 + 0.5) + 2.0
 	var d := lead - _last_lead
@@ -123,11 +123,14 @@ func _forecast(sim, ls, pid: int, x0: int, y0: int, win: int) -> Array:
 	if sim.paused or turns <= 0:
 		# Paused: no ticks run, so the hero stays (a "move" still changes intent, which shows once unpaused).
 		return [x, y, px, py]
-	var ticks: int = int(sim.turn_steps())   # lane v021-sleepvote: more while the world sleeps
+	var ticks: int = int(sim.speed)   # lane sun-l2: a shared world never skips the night (no sleep vote)
 	# Per-forecast constants (they can change inside the window; a wrong guess is a correction, never a desync).
 	var col = MeView.colony(sim, pid)
 	var roads: Dictionary = col.roads if col != null else {}
-	var storm: bool = int(sim.storm_t) > 0
+	# lane sun-l2: the storm slow is the colony's own move_pct (sim._tick_* sets it per colony every tick; it equals
+	# STORM_SPEED_PCT exactly while sim.storm_t > 0 today, and stays right once weather is per place). Never the
+	# global sim.storm_t, which stays 0 once weather is on (a wrong slow = a visible rubber-band every storm).
+	var move_pct: int = int(col.move_pct) if col != null else 100
 	var cold: bool = MeView.hero_cold(sim, pid) > 0
 	var pack: Dictionary = MeView.pack(sim, pid)
 	var pack_pct: int = 100 if pack.is_empty() else Hauling.hero_pct(pack)
@@ -154,8 +157,8 @@ func _forecast(sim, ls, pid: int, x0: int, y0: int, win: int) -> Array:
 			v = v * int(Defs.HERO_GAIT_PCT[gait]) / 100
 			if not roads.is_empty() and roads.has(Defs.tkey(x / Defs.SUB, y / Defs.SUB)):
 				v = v * Defs.ROAD_SPEED_PCT / 100
-			if storm:
-				v = v * Defs.STORM_SPEED_PCT / 100
+			if move_pct != 100:
+				v = v * move_pct / 100
 			if cold:
 				v = v * Defs.HERO_COLD_SLOW_PCT / 100
 			if pack_pct != 100:
