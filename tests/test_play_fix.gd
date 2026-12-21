@@ -67,3 +67,139 @@ func scene_test_goal_cards_stay_beside_f_slot(t) -> void:
 		g.refresh()
 		t.check(g.shown == "strip" and g.form == "", "%s: the Controls card closed: the full cards (%s %s)" % [vp, g.shown, g.form])
 		_drop(m, keep)
+
+# --- 2: the host's invite line and the Build picker ---
+
+## Stands in for the host's session: its status line is a real label, put where the HUD says.
+class HostSession extends RefCounted:
+	signal roster_changed
+	var role := "host"
+	var code := "ABCD-1234"
+	var my_pid := 0
+	var _label: Label
+	func players_info() -> Array:
+		return []
+	func place_line(y: float, _fs: int, _o: int, _box = null, _ink := Color(0, 0, 0, 0), _f = null, cx := -1.0) -> float:
+		_label.size = Vector2(300, 20)
+		_label.position = Vector2(cx - 150.0 if cx >= 0.0 else 400.0, y)
+		return 20.0
+
+func scene_test_invite_line_keeps_off_build_picker(t) -> void:
+	var holder := Node.new()
+	t.root.add_child(holder)
+	var s := HostSession.new()
+	s._label = Label.new()
+	s._label.text = "Hosting: invite ABCD-1234"
+	holder.add_child(s._label)
+	var hud = load("res://ui/hud.gd").new()
+	holder.add_child(hud)
+	hud.bind_session(s)
+	var win := Control.new()
+	win.visible = false
+	holder.add_child(win)
+	hud.add_window(win)
+	var view: Vector2 = hud._view()
+	win.position = Vector2(4, 0)
+	win.size = view - Vector2(8, 4)      # as big as the picker at 1280x720: no room beside it, none under it
+	hud._place_session_line()
+	t.check(s._label.modulate.a == 1.0, "no window: the invite line shows")
+	win.visible = true
+	hud._place_session_line()
+	t.check(s._label.modulate.a == 0.0, "the picker is open: the invite line is off its tiles (%s)" % s._label.position)
+	s._label.text = "Waiting for Sam"
+	hud._place_session_line()
+	t.check(s._label.modulate.a == 1.0 and s._label.position.y + 20.0 <= view.y + 0.5,
+		"another line stays, on screen: %s in %s" % [s._label.position, view])
+	s._label.text = "Hosting: invite ABCD-1234"
+	win.visible = false
+	hud._place_session_line()
+	t.check(s._label.modulate.a == 1.0, "the picker is closed: the invite line is back")
+	hud.bind_session(null)
+	holder.queue_free()
+
+## The real picker is one of the windows the line keeps off.
+func scene_test_picker_is_a_hud_window(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var m = _main_at(t, SIZES[0])
+	t.check(m.hud._windows.has(m.inventory.panel), "the Build picker is handed to the HUD")
+	# 9: the More menu draws over the health bar, and F1 hides it with the rest of the HUD
+	m.menu_bar.open_more()
+	var lay: CanvasLayer = m.menu_bar.more.get_canvas_layer_node()
+	t.check(lay != null and lay.layer > m.hud_survival.layer and m.menu_bar.more.is_visible_in_tree(),
+		"More's layer %d is over the health bar's %d" % [lay.layer if lay != null else -1, m.hud_survival.layer])
+	m.hud_colony.root.visible = false
+	m.menu_bar._process(0.016)
+	t.check(not m.menu_bar.more.is_visible_in_tree(), "the HUD hidden (F1): More goes with it")
+	m.hud_colony.root.visible = true
+	_drop(m, keep)
+
+# --- 1: storage words ---
+
+class Store extends RefCounted:
+	var stock := 0
+	var cap := 550
+	var coming := 0
+	var food := 0
+	func stock_total() -> int:
+		return stock
+	func capacity() -> int:
+		return cap
+	func storage_free() -> int:
+		return maxi(0, cap - stock - coming)
+	func food_room() -> int:
+		return food
+	func food_stored() -> int:
+		return 0
+
+func test_storage_word_is_the_banners(t) -> void:
+	var S = load("res://ui/survival_hud.gd")
+	var c := Store.new()
+	c.stock = 543
+	c.coming = 7
+	t.check(S.goods_room(c) <= 0 and S.storage_word(c, S.goods_room(c)) == "FULL", "543/550 with 7 on the way is full")
+	t.check(S.storage_held(c) == "7 on the way", "and says why: '%s'" % S.storage_held(c))
+	t.check(S.storage_full_text(c).contains("(543/550, 7 on the way)"), "the banner too: '%s'" % S.storage_full_text(c))
+	c.stock = 545
+	c.coming = 0
+	t.check(S.storage_word(c, S.goods_room(c)) == "Nearly full", "545/550, 5 free: nearly full, not full")
+	c.food = 5
+	t.check(S.storage_word(c, S.goods_room(c)) == "FULL" and S.storage_held(c) == "5 kept for food",
+		"the last 5 are for food: full for goods ('%s')" % S.storage_held(c))
+	c.food = 0
+	c.stock = 100
+	t.check(S.storage_word(c, S.goods_room(c)) == "", "plenty of room: no word")
+
+class ToastBox extends Node:
+	var said: Array = []
+	func toast(m: String) -> void:
+		said.append(m)
+
+class HudHost extends Node:
+	var hud = null
+
+func scene_test_storage_nearly_full_toast_once(t) -> void:
+	var host := HudHost.new()
+	host.hud = ToastBox.new()
+	host.add_child(host.hud)
+	t.root.add_child(host)
+	var h = load("res://ui/survival_hud.gd").new()
+	host.add_child(h)
+	var c := Store.new()
+	var said: Array = host.hud.said
+	h._warn_storage(c)
+	t.check(said.is_empty(), "an empty store: nothing said")
+	c.stock = 500
+	for i in 5:
+		h._warn_storage(c)
+	t.check(said.size() == 1 and String(said[0]).contains("room for 50 more"), "said once: %s" % [said])
+	c.stock = 460
+	h._warn_storage(c)
+	c.stock = 500
+	h._warn_storage(c)
+	t.check(said.size() == 1, "a small dip does not say it again: %s" % [said])
+	c.stock = 100
+	h._warn_storage(c)
+	c.stock = 520
+	h._warn_storage(c)
+	t.check(said.size() == 2, "room in between: said again: %s" % [said])
+	host.queue_free()

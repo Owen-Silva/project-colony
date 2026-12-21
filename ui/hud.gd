@@ -371,6 +371,14 @@ func _place_session_line() -> void:
 	# simp-a 7: then off any open window (it sat on the letter dialog's "Write a letter" title): beside it on the same
 	# row, else under it. The strip (_line_h) stays where it was, so the toast and the menus do not jump.
 	var w := dodge_windows(r, window_rects(), view_w, k)
+	# play-fix 2: under a window as big as the Build picker (E) at 1280x720 there is no free row above the menu bar.
+	# The invite line steps aside until the window closes (the code is in the players list too); any other line
+	# ("Waiting for ...") stays, just above the menu bar.
+	var floor_y := _bars().z if _bars().z >= 0.0 else _view().y
+	var squeezed := w.position.y > r.position.y and w.end.y > floor_y
+	(lab as Control).modulate.a = 0.0 if squeezed and String(lab.get("text")).begins_with("Hosting:") else 1.0
+	if squeezed:
+		w.position.y = floor_y - w.size.y
 	if w != r:
 		s.place_line(w.position.y, fs, 0, box, ink, fnt, w.get_center().x)
 

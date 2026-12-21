@@ -505,6 +505,7 @@ func _add_screens() -> void:
 	add_child(inventory)
 	inventory.picked.connect(_on_picked)
 	inventory.reserve_art = GameMenuBar.RESERVE_ART     # the Build picker sits above the menu bar
+	hud.add_window(inventory.panel)                     # the invite line keeps off the picker's tiles
 	storage_screen = StorageScreen.new()
 	add_child(storage_screen)
 	storage_screen.command.connect(_enqueue_ui_command)
