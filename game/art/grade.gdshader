@@ -29,6 +29,12 @@ uniform vec4 win_key1 : source_color = vec4(1.0, 0.788, 0.290, 1.0);
 uniform vec4 win_key2 : source_color = vec4(1.0, 0.953, 0.722, 1.0);
 uniform float win_tol = 0.07;       // chromaticity distance that still counts as glass (wider below 1x)
 uniform float win_px = 2.0;         // screen px per art px (the zoom): halo reach
+// lane sun-l5: the real sun. sun_edge 1: the screen's left / right edges have their own darkness and tint (local time
+// differs across a wide view); blended left -> centre -> right. sun_edge 0: one darkness / tint (the old pass exactly).
+uniform float sun_edge = 0.0;
+uniform vec2 darkness_lr = vec2(0.0);
+uniform vec4 tint_l : source_color = vec4(1.0);
+uniform vec4 tint_r : source_color = vec4(1.0);
 varying vec2 v_px;
 
 void vertex() {
@@ -50,11 +56,18 @@ float hash(vec2 p) {
 void fragment() {
 	vec3 c = texture(screen, SCREEN_UV).rgb;
 	float l = dot(c, vec3(0.299, 0.587, 0.114));
+	float dark = darkness;
+	vec3 tn = tint.rgb;
+	if (sun_edge > 0.5) {
+		float u = clamp(v_px.x / view_size.x, 0.0, 1.0) * 2.0;
+		dark = u < 1.0 ? mix(darkness_lr.x, darkness, u) : mix(darkness, darkness_lr.y, u - 1.0);
+		tn = u < 1.0 ? mix(tint_l.rgb, tint.rgb, u) : mix(tint.rgb, tint_r.rgb, u - 1.0);
+	}
 	// warm grade: warmer mids/highs, plum-tinted shadows, a touch more saturation
 	vec3 g = mix(c, c * vec3(1.045, 1.0, 0.9) + vec3(0.015, 0.006, 0.0), warmth);
 	g += (1.0 - smoothstep(0.0, 0.42, l)) * vec3(0.035, 0.0, 0.05) * warmth;
 	g = mix(vec3(l), g, 1.0 + 0.14 * warmth);
-	g *= tint.rgb;
+	g *= tn;
 	// point lights
 	float lit = 0.0;
 	for (int i = 0; i < 32; i++) {
@@ -90,13 +103,13 @@ void fragment() {
 		}
 	}
 	// night: darker, bluer, less saturated; lights cut through the dark; window glass glows through it
-	float dk = darkness * (1.0 - 0.92 * lit) * (1.0 - emis) * (1.0 - 0.45 * halo);
+	float dk = dark * (1.0 - 0.92 * lit) * (1.0 - emis) * (1.0 - 0.45 * halo);
 	float gl = dot(g, vec3(0.299, 0.587, 0.114));
 	vec3 night = mix(vec3(gl), g, 0.5) * night_col.rgb * 1.25;
 	g = mix(g, night, dk);
-	g += light_col.rgb * lit * lit * (0.06 + 0.42 * darkness);
-	g = mix(g, c * vec3(1.18, 1.10, 0.96) + light_col.rgb * 0.20 * darkness, emis);
-	g += light_col.rgb * halo * darkness * 0.40;
+	g += light_col.rgb * lit * lit * (0.06 + 0.42 * dark);
+	g = mix(g, c * vec3(1.18, 1.10, 0.96) + light_col.rgb * 0.20 * dark, emis);
+	g += light_col.rgb * halo * dark * 0.40;
 	if (rain > 0.001) {
 		// storm: greyer, dimmer, then falling streaks (wind-slanted, two speeds)
 		float rl = dot(g, vec3(0.299, 0.587, 0.114));
@@ -111,6 +124,6 @@ void fragment() {
 		g = mix(g, vec3(0.80, 0.86, 0.96), streak * 0.45 * rain);
 	}
 	vec2 v = v_px / view_size - 0.5;
-	g *= 1.0 - vignette * (0.7 + darkness) * dot(v, v) * 1.6;
+	g *= 1.0 - vignette * (0.7 + dark) * dot(v, v) * 1.6;
 	COLOR = vec4(g, 1.0);
 }

@@ -67,6 +67,8 @@ var me := 0                       # MP: whose hero carries the lamp (main sets i
 var rect: ColorRect
 var mat: ShaderMaterial
 var darkness := 0.0               # 0 day .. 1 night (gameplay curve, darkness_at)
+var local_t := 0                  # lane sun-l5: the time of day the view shows (the camera tile's local time; sun off = day_time)
+var sun_edge := false             # lane sun-l5: the screen's edges differ (the shader blends left / centre / right)
 var rain := 0.0
 var light_count := 0              # lights drawn last frame (debug/bench)
 var window_count := 0             # lit window boxes sent last frame (debug/tests)
@@ -140,7 +142,18 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	var cam = main.get("camera")
 	if cam is Camera2D and visible_now and cam.is_inside_tree():
 		cam.force_update_scroll()
-	darkness = darkness_at(sim.day_time)
+	# lane sun-l5: the real sun. Sun on: the dark and tint are the camera tile's LOCAL time, and the screen's left and
+	# right edges get their own (the shader blends across), so a dusk line can cross the view. Sun off: the one clock.
+	var lt: int = sim.day_time
+	var t_l := lt
+	var t_r := lt
+	if sim.sun_on and main.has_method("screen_to_tile"):
+		var vh: Vector2 = main.get_viewport().get_visible_rect().size
+		lt = sim.local_time_at(main.screen_to_tile(vh * 0.5).x)
+		t_l = sim.local_time_at(main.screen_to_tile(Vector2(0.0, vh.y * 0.5)).x)
+		t_r = sim.local_time_at(main.screen_to_tile(Vector2(vh.x, vh.y * 0.5)).x)
+	local_t = lt
+	darkness = darkness_at(lt)
 	var want_rain := 1.0 if sim.storm_t > 0 else 0.0
 	rain = move_toward(rain, want_rain, delta * 0.5)       # ~2 s fade in/out
 	rect.visible = visible_now
@@ -179,7 +192,18 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	mat.set_shader_parameter("win_bounds", wb if not wins.is_empty() else Vector4.ZERO)
 	mat.set_shader_parameter("win_tol", 0.07 if main.zoom >= 1.0 else 0.12)
 	mat.set_shader_parameter("win_px", float(main.zoom))
-	mat.set_shader_parameter("tint", tint_at(sim.day_time))
+	var tc := tint_at(lt)
+	mat.set_shader_parameter("tint", tc)
+	var dl := darkness_at(t_l)
+	var dr := darkness_at(t_r)
+	var tlc := tint_at(t_l)
+	var trc := tint_at(t_r)
+	sun_edge = absf(dl - darkness) + absf(dr - darkness) > 0.002 or not tlc.is_equal_approx(tc) or not trc.is_equal_approx(tc)
+	mat.set_shader_parameter("sun_edge", 1.0 if sun_edge else 0.0)
+	if sun_edge:
+		mat.set_shader_parameter("darkness_lr", Vector2(dl, dr) * MAX_DARK)
+		mat.set_shader_parameter("tint_l", tlc)
+		mat.set_shader_parameter("tint_r", trc)
 	mat.set_shader_parameter("view_size", vs)
 	mat.set_shader_parameter("rain", rain)
 	mat.set_shader_parameter("rain_scale", maxf(1.0, floorf(vs.y / 720.0 * 2.0) / 2.0))
