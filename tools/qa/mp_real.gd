@@ -630,7 +630,10 @@ func _host_start() -> String:
 	await qa.wait(0.4)
 	var toast := texts_with("invite code")
 	var code := String(net().code) if net() else ""
-	check("hosting toast shows the invite code", "a visible text with " + code, str(toast), str(toast).contains(code))
+	if DisplayServer.get_name() == "headless":   # lane sun-a: the session's status label is not built headless (ui/hud.gd)
+		skip("hosting toast shows the invite code", "headless: no session status label")
+	else:
+		check("hosting toast shows the invite code", "a visible text with " + code, str(toast), str(toast).contains(code))
 	var clip := DisplayServer.clipboard_get()
 	if DisplayServer.get_name() == "headless":   # lane sun-a: the headless display server has no clipboard (perf, sunon)
 		skip("invite code copied to the clipboard", "headless: no clipboard")
@@ -1489,7 +1492,10 @@ func _sunon() -> void:
 		flag("typed", str(main.sim.tick))
 	# Both: armed by the host's command (it travels through lockstep), on at the next planet day boundary.
 	var pend_ok := await until(func(): return main.sim.sun_pending or main.sim.sun_on, 30.0)
-	var armed_msg := _event_seen("comes on at the next dawn")
+	# main feeds the helper's history on its HUD tick (0.25 s), so the message can land a few frames after the flag
+	var armed_msg := ""
+	if await until(func(): return _event_seen("comes on at the next dawn") != "", 5.0):
+		armed_msg = _event_seen("comes on at the next dawn")
 	check("sunon: %s gets the switch armed + its message" % role, "sun_pending, my messages hold 'comes on at the next dawn'",
 		"pending %s on %s, message '%s'" % [main.sim.sun_pending, main.sim.sun_on, armed_msg], pend_ok and armed_msg != "")
 	var day_armed: int = main.sim.day
