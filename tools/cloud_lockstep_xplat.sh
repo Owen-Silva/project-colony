@@ -102,6 +102,11 @@
 #   213342931 (pop 91; count copy same hashes); cit_town seed 11 end hash 4227396894 (pop 37); army end hash
 #   635932697 at tick 9000; transport town seed 14 (28 cmds) end hash 220644990; survival and PVP unchanged;
 #   recorder_match diff=0 on all four, script errors 0)
+#   Re-recorded 12-21 on lane/perf-late f6207a3d (transport only: the delivered-freight log keeps the newest delivery
+#   of each line and the hash counts every delivery (freight_count), so transport.canonical() changed; run
+#   20261221-203136-678952): town seed 14, same 28 cmds, same facts (burned 281, fseq 271), end hash 1047255570; per
+#   sample only d.transport + the last state_array element (transport.canonical) moved; survival, town, cit_town,
+#   army, PVP, ship, navy, air unchanged; recorder_match diff=0, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)

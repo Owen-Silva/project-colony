@@ -301,7 +301,8 @@ func test_store_full_waits(t) -> void:
 	c.store_cap = 1 << 40
 	_run_to(s, tr, 2421)
 	t.check(int(c.stock[Defs.Res.LOGS]) == 120 and Vessel.hold_units(v) == 0, "the rest unloads at 2421")
-	t.check(tr.freight.size() == 2 and int(tr.freight[1].units) == 70, "two freight entries (50 + 70)")
+	t.check(tr.freight_count() == 2 and int(tr.freight_last(int(v.line)).units) == 70 and tr.freight.size() == 1,
+		"two freight deliveries (50 + 70); the log keeps the line's newest")
 	t.check(int(v.wait) == 0 and int(v.st) == Vessel.ST_SAILING, "then goes home")
 
 func test_dest_buffer_full_waits(t) -> void:
@@ -629,7 +630,7 @@ func test_firms_seam(t) -> void:
 	t.check(int(f.fee) == 30 and int(f.op) == 5 and int(f.pid) == 0 and int(f.line) == lid and int(f.units) == 120,
 		"freight entry %s" % str(f))
 	tr.freight_trim(int(f.seq))
-	t.check(tr.freight.is_empty() and int(tr.fseq) == int(f.seq), "trimmed; seq keeps counting")
+	t.check(tr.freight.is_empty() and int(tr.fseq) == int(f.seq) and tr.freight_count() == 0, "trimmed; seq keeps counting")
 	tr.set_line_rate(lid, -4)
 	t.check(int(tr.lines_of(0)[0].rate) == 0, "rate never negative")
 
@@ -838,7 +839,7 @@ func test_conservation_busy(t) -> void:
 		base += added
 	t.check(bad == 0, "goods never created or lost: %s" % first)
 	t.check(_total(s, tr) == base, "end total %d == %d" % [_total(s, tr), base])
-	t.check(tr.freight.size() >= 4, "lots delivered (%d)" % tr.freight.size())
+	t.check(tr.freight_count() >= 4, "lots delivered (%d)" % tr.freight_count())
 	t.check(int(tr.burned) >= 10, "planes flew (burned %d)" % int(tr.burned))
 	t.check(tr.port_of_building(506) == 0, "airport D destroyed")
 	t.check(not _find(s.ev, "migrants").is_empty() and not _find(s.ev, "hero_land").is_empty(), "migrants + hero")
@@ -870,6 +871,51 @@ func test_save_load_mid_route_busy(t) -> void:
 	t.check(_js(t1) == _js(t2), "same transport state at 6000")
 	t.check(_stocks(s1) == _stocks(s2), "same stocks at 6000")
 	t.check(str(s1.ev) == str(s2.ev), "same sim events")
+
+## perf-late: the freight log keeps the newest delivery of each line; the hash still counts every delivery, and an
+## older save's full log loads into the same state (count, canonical, last shipment per line).
+func test_freight_log_one_per_line_old_save(t) -> void:
+	var w1: Array = _busy()
+	var s1: FakeSim = w1[0]
+	var t1 = w1[1]
+	_drive(s1, t1, 6000, BUSY_ACTS)
+	var n: int = t1.freight.size()
+	t.check(int(t1.fseq) > n and n > 0, "more deliveries (%d) than log entries (%d)" % [int(t1.fseq), n])
+	t.check(t1.freight_count() == int(t1.fseq), "count = every delivery")
+	var lids := {}
+	var newest: Dictionary = t1.freight[n - 1]
+	for i in n:
+		lids[int(t1.freight[i].line)] = true
+		t.check(i == 0 or int(t1.freight[i].seq) > int(t1.freight[i - 1].seq), "log in seq order")
+		t.check(int(newest.seq) >= int(t1.freight[i].seq), "newest last")
+	t.check(lids.size() == n, "one entry per line")
+	var d: Dictionary = JSON.parse_string(_js(t1))
+	var keep := {}
+	for f in d.freight:
+		keep[int(f.seq)] = f
+	for cut in [0, 2]:   # an old save: the full log (cut = deliveries freight_trim had dropped), no "ftrim" key
+		var old: Array = []
+		for q in range(cut + 1, int(t1.fseq) + 1):
+			if keep.has(q):
+				old.append(keep[q])
+			else:
+				var e: Dictionary = (keep[int(newest.seq)] as Dictionary).duplicate()
+				e["seq"] = q
+				e["units"] = q
+				old.append(e)
+		var od: Dictionary = d.duplicate(true)
+		od.erase("ftrim")
+		od["freight"] = old
+		var t2 = _tr()
+		t2.from_dict(null, od)
+		t.check(t2.freight_count() == int(t1.fseq) - cut, "old save count %d (cut %d)" % [t2.freight_count(), cut])
+		if cut == 0:
+			t.check(str(t2.freight) == str(t1.freight), "old save log = one per line")
+			t.check(str(t2.canonical()) == str(t1.canonical()), "old save canonical equal")
+	var t3 = _reload(t1)
+	t.check(str(t3.canonical()) == str(t1.canonical()) and _js(t3) == _js(t1), "new save round trip exact")
+	for lid in lids:
+		t.check(str(t3.freight_last(int(lid))) == str(t1.freight_last(int(lid))), "last shipment line %d" % int(lid))
 
 func test_save_load_bridge_turnback(t) -> void:
 	var acts := {500: "deck", 2000: "undeck"}
