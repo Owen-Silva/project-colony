@@ -10,6 +10,7 @@ const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const Commands = preload("res://sim/commands.gd")
 const Defs = preload("res://sim/defs.gd")
+const PF = preload("res://sim/pathfind.gd")
 
 func _initialize() -> void:
 	var path := ""
@@ -54,6 +55,7 @@ func _initialize() -> void:
 		if pa != null:
 			pa.acc.fill(0)
 			pa.cmd.clear()
+		var pc := [PF.calls, PF.fails, PF.expanded_total, PF.usec_total, PF.proved, PF.oracle_usec]
 		var a := Time.get_ticks_usec()
 		var worst := 0
 		for i in n:
@@ -79,6 +81,7 @@ func _initialize() -> void:
 			for e in ks.slice(0, 10):
 				top.append("%s=%d/%d" % [e[1], e[0] / n, e[2]])
 			print("STB %s agents tick=%d %s max=%s %s" % [tag, int(s.tick), " ".join(top), str(pa.cmd.get("!max", 0)), str(pa.cmd.get("!maxk", ""))])
+		print("STB %s pf tick=%d calls=%d fails=%d expanded=%d usec=%d proved=%d oracle_us=%d" % [tag, int(s.tick), PF.calls - pc[0], PF.fails - pc[1], PF.expanded_total - pc[2], PF.usec_total - pc[3], PF.proved - pc[4], PF.oracle_usec - pc[5]])
 		print("STB %s win tick=%d day=%.2f us_tick=%d max_us=%d hash=%d gh=%d slots=%s" % [tag, int(s.tick), float(s.tick) / Defs.DAY_TICKS, dt / n, worst, Lockstep.state_hash(s), _game_hash(s), ",".join(sl)])
 	print("STB %s done ticks=%d us_tick=%d hash=%d" % [tag, done, t_all / maxi(1, done), Lockstep.state_hash(s)])
 	quit(0)
