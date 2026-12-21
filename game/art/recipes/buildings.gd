@@ -99,7 +99,8 @@ static func _glass_safe_pairs() -> PackedInt32Array:
 	if _gs_pairs.is_empty():
 		for pair: Array in [[P.THATCH, P.THATCH_GS], [P.THATCH_OLD, P.THATCH_OLD_GS], [P.CANVAS, P.CANVAS_GS],
 				[P.SANDSTONE, P.SANDSTONE_GS], [P.DAUB, P.DAUB_GS], [P.CLOTH_CREAM, P.CLOTH_CREAM_GS],
-				[P.BRASS, P.BRASS_GS], [P.SAND, P.SAND_GS], [P.WHEAT, P.WHEAT_GS], [P.PARCHMENT, P.PARCHMENT_GS]]:
+				[P.BRASS, P.BRASS_GS], [P.SAND, P.SAND_GS], [P.WHEAT, P.WHEAT_GS], [P.PARCHMENT, P.PARCHMENT_GS],
+				[P.TAN, P.TAN_GS]]:  # lv-port: levels TAN joins main's look-lk2b twins
 			for i in (pair[0] as Array).size():
 				if pair[0][i] != pair[1][i]:
 					_gs_pairs.append(_word(pair[0][i]))

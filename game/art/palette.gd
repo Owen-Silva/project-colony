@@ -115,6 +115,8 @@ const BRASS_GS := [Color("#5e3424"), Color("#a16530"), Color("#de9c2a"), Color("
 const SAND_GS := [Color("#9c6b4a"), Color("#c99a62"), Color("#e6c587"), Color("#fcdf9a")]
 const WHEAT_GS := [Color("#6e4a26"), Color("#b27e21"), Color("#deb95c"), Color("#f8e08a")]
 const PARCHMENT_GS := [Color("#a98a62"), Color("#d3b885"), Color("#f8d59c"), Color("#faf0d2")]
+## lv-port: the levels ramp TAN (levels_art / levels_ladder) brings a cream top tone that reads as glass; same twin rule.
+const TAN_GS := [Color("#5b3b36"), Color("#8c6248"), Color("#b98d5c"), Color("#dbb47c"), Color("#f7d69a")]
 ## LK4: quay flagstones (harbour yard), cool grey-buff, light from the top-left.
 const FLAGSTONE := [Color("#3e3b4a"), Color("#5f5b68"), Color("#8a848a"), Color("#b3aca6"), Color("#d6cfc6")]
 ## LK6: ambient campfire smoke puffs (the title's smoke: WOOL shade up to warm white, light from the top-left).
