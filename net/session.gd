@@ -101,6 +101,8 @@ const HELLO_MAX_BYTES := 4096       # ... and the longest message one may send (
 const KICK_AFTER_MS := 10000        # a connected player silent this long is dropped (the world must not freeze forever;
                                     # Owen 12-16: 10 s, was 20: a frozen friend held everyone up too long)
 const LOAD_MS := 120000             # v021-drop: ...unless it is loading a world (peer_late): a slow PC may take this long
+const NO_INPUT_MS := 15000          # net-fix B2: a player the world has waited for this long, whatever else it sends, goes
+const HELD_STEP_MS := 250           # ... counted in steps of at most this: a long frame of the host's is not theirs
 const STALL_NOTICE_MS := 1000
 const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const KEY_PATH := "user://player_key.txt"
@@ -118,6 +120,7 @@ var my_name := ""
 var alpha := 1.0
 var drive := true                   # false: the owner calls tick(delta) (headless tools)
 var key_override := ""              # tests/tools: a fixed player key (two instances on one machine)
+var no_input_ms := NO_INPUT_MS      # tests: a shorter wait
 var world_id := ""                  # host: the world folder id (mp.json lives in user://worlds/<id>/)
 var mp_path := ""                   # host, tests/tools: mp.json's path ("" = from world_id / players_path)
 var players_path := ""              # host, before MP-NET: user://mp/players_<id>.json (gives the world id; moved in)
@@ -465,6 +468,7 @@ func _poll_host() -> void:
 				_drop(id, "left")
 			else:
 				_time_out(id, now - int(p.seen))
+	_watch_inputs(now, gap)
 
 ## net-fix A4: may one more connection wait for its hello? Every connection comes from the tunnel on this PC, so the
 ## limit goes by count, not by address: MAX_WAITING that are not players (their hello has not come, or they were refused
@@ -819,24 +823,56 @@ func _loading(p: Dictionary, u: int) -> void:
 	p["load_ms"] = Time.get_ticks_msec()
 	p["load_u"] = u
 
+## net-fix B2: is this player out for holding the world up? `held` = how long the turn the world stands at has waited for
+## its input (_watch_inputs). A ping proves a connection, not a game: only input moves the world, so this does not look
+## at p.seen. A player loading a world has LOAD_MS from the load's start, whatever it sends meanwhile.
+static func input_late(p: Dictionary, now: int, limit := NO_INPUT_MS) -> bool:
+	var load_ms := int(p.get("load_ms", 0))
+	if load_ms > 0 and now - load_ms <= LOAD_MS:
+		return false
+	return int(p.get("held", 0)) > limit
+
+## net-fix B2: host, each poll (every waiting packet has been read): count how long each missing player has held up the
+## turn the world stands at, and take out one past the limit. A turn that runs starts everyone at 0 again, so a slow
+## player is never taken out here (the others see its name, and the admin can kick it).
+func _watch_inputs(now: int, gap: int) -> void:
+	if ls.sim == null or ls.stopped != "" or ls.stall_ms() <= 0:
+		return
+	var miss := ls.missing()
+	for id in _peers.keys():
+		var p: Dictionary = _peers[id]
+		if int(p.slot) < 0:
+			continue
+		if int(p.get("held_u", -1)) != ls.turn or not miss.has(int(p.slot)):
+			p["held_u"] = ls.turn
+			p["held"] = 0
+			continue
+		p["held"] = int(p.get("held", 0)) + mini(gap, HELD_STEP_MS)
+		if input_late(p, now, no_input_ms):
+			_log("%s: no input for turn %d, last heard %d ms ago" % [String(p.name), ls.turn, now - int(p.seen)])
+			_time_out(id, int(p.held), T_NO_INPUT_GUEST, T_NO_INPUT_HOST)
+
 ## v021-drop: words for a player the host stopped hearing from (peer_late). The guest's line rides on a 4001 close
 ## (close_why shows it), so a game that was only slow says why it is out, never a bare "Lost connection".
 const T_TIMED_OUT_GUEST := "Timed out: the host heard nothing from your game for %d seconds. Join again to carry on."
 const T_TIMED_OUT_HOST := "%s timed out (nothing heard from their game for %d s). They can join again."
+const T_NO_INPUT_GUEST := "Timed out: the world waited %d seconds for your game to play on. Join again to carry on."
+const T_NO_INPUT_HOST := "%s timed out (the world waited %d s for their game). They can join again."
 
-## Host: a peer silent past peer_late: out of the world (as _drop, its colony stays offline) and told why.
-func _time_out(id: int, silent_ms: int) -> void:
+## Host: a peer silent past peer_late, or holding the world up (input_late): out of the world (as _drop, its colony
+## stays offline) and told why.
+func _time_out(id: int, silent_ms: int, guest := T_TIMED_OUT_GUEST, host := T_TIMED_OUT_HOST) -> void:
 	var p: Dictionary = _peers[id]
 	var secs := maxi(1, silent_ms / 1000)
 	if int(p.slot) >= 0:
 		_host_remove(int(p.slot))
 		p.slot = -1
-		_log(T_TIMED_OUT_HOST % [String(p.name), secs])
-		_say(T_TIMED_OUT_HOST % [String(p.name), secs])
+		_log(host % [String(p.name), secs])
+		_say(host % [String(p.name), secs])
 		if p.state == "active" and int(p.pid) >= 0:
 			_sys_out(int(p.pid), "leave", "timed out")
 		roster_changed.emit()
-	_refuse(id, T_TIMED_OUT_GUEST % secs)
+	_refuse(id, guest % secs)
 
 func _drop(id: int, why: String) -> void:
 	var p: Dictionary = _peers[id]
