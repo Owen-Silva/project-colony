@@ -539,7 +539,7 @@ static func _and(names: Array) -> String:
 class _BannerColony extends RefCounted:
 	var kept := 0
 	func stock_total() -> int:
-		return 101
+		return 202 - kept      # nothing on the way: count + kept = the capacity, as the banner adds it up
 	func capacity() -> int:
 		return 202
 	func storage_free() -> int:
@@ -553,7 +553,7 @@ static func _banner(kept: int) -> String:
 	var c := _BannerColony.new()
 	c.kept = kept
 	var txt := String(SurvivalHud.storage_full_text(c)).replace("\n", " ")
-	txt = txt.replace("(101/202, the last %d kept" % kept, "(n/cap, the last k kept").replace("(101/202)", "(n/cap)")
+	txt = txt.replace("(%d/202, the last %d kept" % [202 - kept, kept], "(n/cap, the last k kept").replace("(202/202)", "(n/cap)")
 	return txt
 
 static func _gathering_storage() -> String:
