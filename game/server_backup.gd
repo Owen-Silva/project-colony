@@ -1,0 +1,171 @@
+extends RefCounted
+## Lane server-prep: dated copies of a server's world, and the repair of its small files after a crash.
+##   <world>/backups/<YYYY-MM-DD_HH-MM-SS>/   world.json + meta.json + mp.json (who owns which colony, the invite code)
+## The name is this PC's local time: a person picks a backup by when it was, not by the in-game day (the store's own
+## world.day<N>.json copies hold in-game days: seven of them are under two hours of play, and they leave mp.json out).
+## game/server_main.gd calls after_save after each landed save: a copy when the newest is EVERY_S old or from another
+## date. prune keeps the KEEP_LAST newest, plus the newest of each of the KEEP_DAYS latest dates.
+## A copy is made as <name>.part and renamed when whole, so a listed backup is never half of one.
+## Restore (the server must be off): `-- --server <id> --restore=<name|latest>` (game/server_main.gd), or the host kit
+## (tools/host/HOST.md). It keeps what it replaces as one more backup.
+
+const WorldStore = preload("res://game/world_store.gd")
+const Sim = preload("res://sim/sim.gd")
+
+const DIR := "backups"
+const EVERY_S := 1800
+const KEEP_LAST := 12
+const KEEP_DAYS := 14
+const MP_FILE := "mp.json"
+const MP_PREV := "mp.prev.json"     # mp.json as of the last save: net/world_mp.gd writes mp.json in place (no tmp + swap)
+const PART := ".part"
+
+## Seconds since 1970 on this PC's wall clock (its time zone added): the clock the names are made from.
+static func local_now() -> int:
+	return int(Time.get_unix_time_from_system()) + 60 * int(Time.get_time_zone_from_system().bias)
+
+static func name_of(local_s: int) -> String:
+	return Time.get_datetime_string_from_unix_time(local_s).replace("T", "_").replace(":", "-")
+
+## A backup name's local seconds, or -1 when the name is not one.
+static func time_of(name: String) -> int:
+	if name.length() != 19 or name[10] != "_":
+		return -1
+	var t := int(Time.get_unix_time_from_datetime_string(name.left(10) + "T" + name.substr(11).replace("-", ":"))) \
+		if name.replace("-", "").replace("_", "").is_valid_int() else -1
+	return t if t > 0 and name_of(t) == name else -1
+
+static func root(world_dir: String) -> String:
+	return world_dir.path_join(DIR) + "/"
+
+## Backup names, newest first.
+static func names(world_dir: String) -> Array:
+	var out: Array = []
+	if DirAccess.dir_exists_absolute(root(world_dir)):
+		for d in DirAccess.get_directories_at(root(world_dir)):
+			if time_of(d) >= 0:
+				out.append(String(d))
+	out.sort()
+	out.reverse()
+	return out
+
+static func due(world_dir: String, now: int) -> bool:
+	var all := names(world_dir)
+	if all.is_empty():
+		return true
+	var last := time_of(all[0])
+	return now - last >= EVERY_S or String(all[0]).left(10) != name_of(now).left(10)
+
+## Which of these names (newest first) go: see the header.
+static func expired(all: Array) -> Array:
+	var gone: Array = []
+	var dates := {}
+	for i in all.size():
+		var date := String(all[i]).left(10)
+		var first := not dates.has(date)
+		dates[date] = true
+		if i >= KEEP_LAST and not (first and dates.size() <= KEEP_DAYS):
+			gone.append(all[i])
+	return gone
+
+static func prune(world_dir: String) -> void:
+	for n in expired(names(world_dir)):
+		if not WorldStore._remove_tree(root(world_dir) + n):
+			push_warning("Server backup: could not delete the old backup %s" % n)
+
+## After a landed save: remember mp.json, and make a dated copy when one is due. {name, error} ("" = none made / fine).
+static func after_save(world_dir: String, now: int) -> Dictionary:
+	if good(world_dir + MP_FILE):
+		DirAccess.copy_absolute(world_dir + MP_FILE, world_dir + MP_PREV)
+	if not due(world_dir, now):
+		return {"name": "", "error": ""}
+	var r := make(world_dir, now)
+	if r.error == "":
+		prune(world_dir)
+	return r
+
+## Copy the world's files as they are on disk now. {name, error}.
+static func make(world_dir: String, now: int) -> Dictionary:
+	var name := name_of(now)
+	while DirAccess.dir_exists_absolute(root(world_dir) + name):   # (two in one second, or the clock went back)
+		now += 1
+		name = name_of(now)
+	if not good(world_dir + WorldStore.SAVE_FILE):
+		return {"name": "", "error": "the world's save is missing or unreadable"}
+	var part := root(world_dir) + name + PART
+	var err := DirAccess.make_dir_recursive_absolute(part)
+	if err == OK:
+		for f in [WorldStore.SAVE_FILE, WorldStore.META_FILE, MP_FILE]:
+			if err == OK and good(world_dir + f):
+				err = DirAccess.copy_absolute(world_dir + f, part.path_join(f))
+	if err == OK and not good(part.path_join(WorldStore.SAVE_FILE)):   # (a full disk)
+		err = ERR_FILE_CORRUPT
+	if err == OK:
+		err = DirAccess.rename_absolute(part, root(world_dir) + name)
+	if err != OK:
+		if DirAccess.dir_exists_absolute(part):
+			WorldStore._remove_tree(part)
+		return {"name": "", "error": error_string(err)}
+	return {"name": name, "error": ""}
+
+## Put backup `name` ("latest" = the newest) back as the world. {name, kept, error}: kept = the backup made of what was
+## there. Nothing in the world changes unless the backup's save loads. The caller holds the world's lock.
+static func restore(world_dir: String, name: String, now: int) -> Dictionary:
+	var all := names(world_dir)
+	if name == "latest" and not all.is_empty():
+		name = all[0]
+	if not all.has(name):
+		return {"name": name, "kept": "", "error": "there is no backup called '%s'" % name}
+	var from := root(world_dir) + name + "/"
+	var why := WorldStore._load_checked(from + WorldStore.SAVE_FILE, Sim.new())
+	if why != "":
+		return {"name": name, "kept": "", "error": why}
+	var kept := ""
+	if good(world_dir + WorldStore.SAVE_FILE):
+		var k := make(world_dir, now)
+		if k.error != "":
+			return {"name": name, "kept": "", "error": "could not keep a copy of the world as it is now: %s" % k.error}
+		kept = k.name
+	for f in [MP_FILE, WorldStore.META_FILE, WorldStore.SAVE_FILE]:   # (the world itself last)
+		if FileAccess.file_exists(from + f) and not _put(from + f, world_dir + f):
+			return {"name": name, "kept": kept, "error": "could not write %s" % f}
+	prune(world_dir)
+	return {"name": name, "kept": kept, "error": ""}
+
+## Before a server loads a world: meta.json and mp.json that a crash or a power cut left missing or cut short come back
+## from their newest good copy (without meta.json there is no world; without mp.json every friend is a stranger who
+## lands a new colony). A bad file stays next to it as <file>.bad-<unix>. Returns one line per file it put back.
+static func repair(world_dir: String) -> Array:
+	var notes: Array = []
+	for f in [WorldStore.META_FILE, MP_FILE]:
+		if good(world_dir + f):
+			continue
+		var from: Array = [world_dir + (MP_PREV if f == MP_FILE else f + ".tmp")]
+		for n in names(world_dir):
+			from.append(root(world_dir) + n + "/" + f)
+		for src in from:
+			if not good(src):
+				continue
+			var was := "missing"
+			if FileAccess.file_exists(world_dir + f):
+				was = "unreadable"
+				DirAccess.rename_absolute(world_dir + f, world_dir + "%s.bad-%d" % [f, int(Time.get_unix_time_from_system())])
+			if _put(src, world_dir + f):
+				notes.append("%s was %s: put back from %s" % [f, was, String(src).trim_prefix(world_dir)])
+			break
+	return notes
+
+## A file that holds a JSON object (no engine error on garbage).
+static func good(path: String) -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var j := JSON.new()
+	return j.parse(FileAccess.get_file_as_string(path)) == OK and j.data is Dictionary
+
+static func _put(src: String, dst: String) -> bool:
+	var tmp := dst + ".new"
+	if DirAccess.copy_absolute(src, tmp) != OK or not good(tmp):
+		return false
+	if FileAccess.file_exists(dst):
+		DirAccess.remove_absolute(dst)
+	return DirAccess.rename_absolute(tmp, dst) == OK

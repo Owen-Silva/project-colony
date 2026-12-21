@@ -10,8 +10,11 @@ extends Node
 ## one line saying why it could not start. Exit codes: 0 stopped (the admin's Stop, or a close request: saved first),
 ## 2 port busy (the Session.port_problem line is printed: one server per world/port), 3 world missing or could not
 ## load / land / save, 4 could not host.
-## Saves: every main.AUTOSAVE_SECONDS while players are on, once when the last one leaves (the session goes idle), on
-## stop and on a clean exit. Real launches only (not tests): 60 frames a second while players are on, IDLE_FPS while
+## `-- --server <world_id> --restore=<backup|latest>` puts a dated backup back (game/server_backup.gd) and exits: 0 =
+## done, 3 = not (the line says why). A file `server.stop` in the world's folder stops the server like the admin's Stop
+## (the host kit's Stop Server, tools/host/).
+## Saves: every main.AUTOSAVE_SECONDS while players are on, when a new colony lands, once when the last player leaves
+## (the session goes idle), on stop and on a clean exit. Real launches only (not tests): 60 frames a second while players are on, IDLE_FPS while
 ## nobody is (headless Godot otherwise spins a whole core).
 
 const Session = preload("res://net/session.gd")
@@ -22,6 +25,7 @@ const Settings = preload("res://ui/settings.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane v021-J2: the jobs setting on a load
 const WorldLock = preload("res://game/world_lock.gd")   # lane sm2-lock: one process per world folder
 const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: shown_planet (the meta name in every welcome)
+const Backup = preload("res://game/server_backup.gd")   # lane server-prep: dated copies, restore, repair after a crash
 
 const READY_LINE := "COLONY SERVER READY port=%d world=%s code=%s"
 const EXIT_OK := 0
@@ -30,6 +34,8 @@ const EXIT_WORLD := 3
 const EXIT_HOST := 4
 const PLAY_FPS := 60
 const IDLE_FPS := 10
+const STOP_FILE := "server.stop"
+const STOP_LOOK_S := 1.0       # seconds between looks for STOP_FILE
 const STOP_FLUSH_MS := 500     # after a stop, the session keeps polling this long so the refusals go out
 
 var main                       # game/main.gd: world_store, prefs, mp_key, server_quit, new_sim / land_sandbox
@@ -50,6 +56,8 @@ var stop_flush_ms := -1        # -1 = STOP_FLUSH_MS on a real launch, 0 in tests
 var _autosave_t := 0.0
 var _play_t := 0.0
 var _was_idle := true
+var _look_t := 0.0
+var _colonies := 0             # colonies in the world as last saved (a new one is saved at once)
 var _stop_at := 0
 var _stop_frames := 0         # frames since stop(): it quits after 3 (the session polls first each frame: 2 full polls send the refusals)
 
@@ -93,11 +101,17 @@ func start() -> int:
 		if not p.is_valid_int() or int(p) < 1 or int(p) > 65535:
 			return _fail(EXIT_HOST, "--port=%s is not a port number." % p)
 		port = int(p)
+	var store = main.world_store
+	var restore := opt(args, "restore")
+	if restore != "":
+		return _restore(store, restore)
 	var busy: String = Session.port_problem(port)
 	if busy != "":
 		return _fail(EXIT_PORT, busy)
-	var store = main.world_store
 	var meta: Dictionary = store.world_meta(world_id) if world_id != "" else {}
+	if meta.is_empty() and store.has_save(world_id) and WorldLock.holder(store.world_dir(world_id)).is_empty():
+		_repair(store)   # a crash between meta.json's delete and its rename: the world is there, its name card is not
+		meta = store.world_meta(world_id)
 	if meta.is_empty():
 		return _fail(EXIT_WORLD, "No world '%s' in %s (give the folder name of a world after --server)." % [world_id, store.root])
 	# Lane sm2-lock: never two processes on one world (two writers of one save). A game that has it open wins.
@@ -105,6 +119,8 @@ func start() -> int:
 	if not held.is_empty():
 		return _fail(EXIT_WORLD, lock_line(world_id, held, WorldLock.path(store.world_dir(world_id))))
 	_lock_dir = store.world_dir(world_id)
+	_repair(store)
+	DirAccess.remove_absolute(_lock_dir + STOP_FILE)   # (an old ask to stop is not for this run)
 	if store.has_save(world_id):
 		sim = Sim.new()
 		var err: String = store.load_sim(world_id, sim)
@@ -148,10 +164,30 @@ func start() -> int:
 	if herr != "":
 		return _fail(EXIT_HOST, "Could not host world '%s': %s" % [world_id, herr])
 	state = "ready"
+	_colonies = sim.players.size()
 	_was_idle = _idle()
 	ready_line = READY_LINE % [port, world_id, String(net.code)]
 	print(ready_line)
 	return -1
+
+func _repair(store) -> void:
+	for line in Backup.repair(store.world_dir(world_id)):
+		print("Project Colony server: world '%s': %s" % [world_id, line])
+
+## --restore=<name|latest>: under the world's lock, so never while a server or a game has it.
+func _restore(store, name: String) -> int:
+	var dir: String = store.world_dir(world_id)
+	if not store._valid_id(world_id) or not DirAccess.dir_exists_absolute(dir):
+		return _fail(EXIT_WORLD, "No world '%s' in %s (give the folder name of a world after --server)." % [world_id, store.root])
+	var held: Dictionary = WorldLock.take(dir, "server", port)
+	if not held.is_empty():
+		return _fail(EXIT_WORLD, lock_line(world_id, held, WorldLock.path(dir)))
+	_lock_dir = dir
+	var r: Dictionary = Backup.restore(dir, name, Backup.local_now())
+	if r.error != "":
+		return _fail(EXIT_WORLD, "Could not restore world '%s': %s" % [world_id, r.error])
+	_fail(EXIT_OK, "COLONY SERVER RESTORED world=%s backup=%s kept=%s" % [world_id, r.name, r.kept if r.kept != "" else "-"])
+	return EXIT_OK
 
 ## As main._attach does for a world it opens (normal hosting does the same before start_host): never paused, and the
 ## host colony's held intents (move, attack, gather) stopped at the loaded tick.
@@ -188,15 +224,27 @@ func _process(delta: float) -> void:
 		return
 	if state != "ready":
 		return
+	_look_t += delta
+	if _look_t >= STOP_LOOK_S:
+		_look_t = 0.0
+		if FileAccess.file_exists(_lock_dir + STOP_FILE):
+			DirAccess.remove_absolute(_lock_dir + STOP_FILE)
+			stop()
+			return
 	var idle := _idle()
 	if real:
 		Engine.max_fps = IDLE_FPS if idle else PLAY_FPS
-	if idle:
+	if not idle:
+		_play_t += delta
+		_autosave_t += delta
+	var s = live_sim()
+	if s != null and s.players.size() > _colonies:
+		# mp.json holds the newcomer's key at once: a crash before the next save would forget their colony
+		_report(save(), "a new colony landed")
+	elif idle:
 		if not _was_idle:
 			_report(save(), "the last player left")
 	else:
-		_play_t += delta
-		_autosave_t += delta
 		if _autosave_t >= main.AUTOSAVE_SECONDS:
 			_report(save(), "")
 	_was_idle = idle
@@ -218,7 +266,14 @@ func save() -> String:
 	store.save_meta(meta)
 	store.add_play_time(world_id, _play_t)
 	_play_t = 0.0
+	_colonies = s.players.size()
 	save_error = store.save_sim(world_id, s, Settings.VERSION)
+	if save_error == "":
+		var b: Dictionary = Backup.after_save(store.world_dir(world_id), Backup.local_now())
+		if b.error != "":
+			print("Project Colony server: backup failed: " + b.error)
+		elif b.name != "":
+			print("Project Colony server: backup %s" % b.name)
 	return save_error
 
 func _report(err: String, when: String) -> void:
