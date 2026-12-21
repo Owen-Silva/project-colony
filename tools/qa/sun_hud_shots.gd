@@ -135,8 +135,8 @@ func _run() -> void:
 	_row(root.gui_get_hovered_control() == hud.weather_chip, "the mouse is on the chip: %s" % root.gui_get_hovered_control())
 	print("SUNHUD TIP " + String(hud.weather_chip.tooltip_text).replace("\n", " | "))
 	await _hover(Vector2(root.size) * Vector2(0.5, 0.5))
-	for k in [Weather.RAIN, Weather.STORM, Weather.FOG, Weather.GALE, Weather.HEAT, Weather.SNOW]:
-		for lv in [1, 3]:
+	for k in [Weather.RAIN, Weather.FOG, Weather.GALE, Weather.HEAT, Weather.SNOW]:
+		for lv in [1, 2, 3]:
 			_sky(k, lv)
 			await _wait(0.2)
 			var lab: Label = hud.weather_chip.label
