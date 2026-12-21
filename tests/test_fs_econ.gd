@@ -250,6 +250,25 @@ static func _jobs(c) -> String:
 		out.append("%s:%d" % [k, n[k]])
 	return " ".join(out)
 
+## Lane econ-food: the newest food warning as the player reads it.
+static func _food_news(e) -> String:
+	var items: Array = e.news.since(0)
+	for i in range(items.size() - 1, -1, -1):
+		if int(items[i].kind) == DE.NewsKind.FOOD_LOW:
+			return String(items[i].text)
+	return ""
+
+## Lane econ-food (COLONY_FS_ACT=1): a player who does what the warning says: 3 public foragers, placed by the build
+## command, near the bushes when a forager can reach any. Returns [x, y, building id] per forager.
+static func _act_food(s) -> Array:
+	var out := []
+	for i in 3:
+		var p: Vector2i = Sandbox._spot(s, "forager", s.colony.home)
+		var was: int = s.colony.buildings.size()
+		TC._send(s, preload("res://sim/commands.gd").place(s.tick, "forager", p.x, p.y))
+		out.append([p.x, p.y, int(s.colony.buildings[-1].id) if s.colony.buildings.size() > was else 0])
+	return out
+
 static func _day_line(s, d: int) -> String:
 	var c = s.colony
 	var e = c.econ
@@ -353,6 +372,11 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 			if d == 5:
 				r.born_d5 = int(e.entry.born)
 			r.u_max = maxi(int(r.u_max), int(e.snapshot().get("ind", {}).get("u_bp", 0)))
+			if verbose and int(e.news.food_low) != 0 and not r.has("food_low"):
+				r.food_low = [d, int(c.hunger)]
+				print("FSECON food_low day=%d missed=%d: %s" % [d, int(c.hunger), _food_news(e)])
+				if OS.get_environment("COLONY_FS_ACT") == "1":
+					print("FSECON act %s" % str(_act_food(s)))
 			if verbose:
 				print(_day_line(s, d))
 				print(_sum_line(e, d))

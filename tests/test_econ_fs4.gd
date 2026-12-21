@@ -150,6 +150,45 @@ func test_fs4_short_food_passes_the_staffing_gate(t) -> void:
 		t.check((int(en._unstaffed[food]) == 1) == held, "food %d bp short: thinly staffed foragers %s new founders" % [short_bp, "hold back" if held else "do not hold back"])
 		t.check(int(en._unstaffed[other]) == 1, "cloth %d bp short: the staffing gate still holds" % short_bp)
 
+class _Store:
+	var meals := 0
+	func host():
+		return self
+	func econ_stock(r: int) -> int:
+		return meals if r == Defs.Res.FOOD else 0
+	func population() -> int:
+		return 50
+
+## Lane econ-food: the food warning comes while there is food left, once per shortage, with the numbers and what to do.
+func test_fs4_food_warning_days_ahead(t) -> void:
+	var s = PayT._town_signed()
+	var e = s.colony.econ
+	if e == null or not e.chartered():
+		t.check(false, "the citizens town signs its charter")
+		return
+	var n = e.news
+	n.food_r = PackedInt64Array()
+	n.food_low = 0
+	var st := _Store.new()
+	var said: Array = []
+	# steady, a slow fall (10+ days left), a fast fall, empty, back up, a fast fall again
+	var path := [600, 600, 580, 560, 460, 340, 200, 60, 0, 0, 40, 90, 140, 200, 120, 40]
+	for i in path.size():
+		var q: int = n.seq()
+		st.meals = path[i]
+		n._food_watch(st)
+		for it in n.since(q):
+			if int(it.kind) == DE.NewsKind.FOOD_LOW:
+				said.append([i, String(it.text)])
+	t.check(said.size() == 2 and int(said[0][0]) == 5 and int(said[1][0]) == 15, "warned at 340 meals and again in the second shortage: %s" % str(said))
+	t.check(not said.is_empty() and String(said[0][1]) == "Food is running out: the stores hold 340 meals and lose 110 a day, about 3 days' worth. Build foragers and farms, and give them workers.",
+		"the warning's words: %s" % str(said))
+	n.food_low = 1
+	var back = n.get_script().new()
+	back.from_dict(n.to_dict())
+	t.check(back.food_low == 1 and back.food_r == n.food_r, "the watch survives a save")
+	t.check(EUI.is_big({"kind": DE.NewsKind.FOOD_LOW}), "the warning is a toast")
+
 ## 4. One source per firm building: after the charter a handover firm's building outside the food chain rests (its
 ## people stand at their posts; the economy's firm makes the goods), so nothing it would make reaches the public store
 ## from that building. Food-chain firm buildings keep working (the town eats from the public store).
