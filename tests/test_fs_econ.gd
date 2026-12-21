@@ -199,6 +199,97 @@ static func _levels_town(s, plants: int) -> Array:
 	print("FSECON levels town: poles=%d plants=%d of %d" % [poles, gens.size(), plants])
 	return gens
 
+## LEVELS town: TALL_HOMES let houses that want to grow. The economy's own part is held still so only the growth rules
+## (age, one step a quarter each, 8 a quarter, services, power, beds) decide the day a home reaches a level: every bed
+## is taken, the state owns them and tells them to expand, and they have the money. Each stands by a road and a pole.
+const TALL_HOMES := 8
+const TALL_STEP_H := 48            # a posted step is built this many hours later (crews and materials never short)
+
+static func _tall_homes(s) -> PackedInt64Array:
+	var c = s.colony
+	var e = c.econ
+	var fm = e.firms
+	var fids := PackedInt64Array()
+	c.instant_build = true
+	for r in range(4, 22):
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				if fids.size() >= TALL_HOMES or maxi(absi(ox), absi(oy)) != r:
+					continue
+				var x: int = posmod(c.home.x + ox, Defs.WORLD_W)
+				var y: int = c.home.y + oy
+				var free := true
+				for ty in range(-1, 4):
+					for tx in range(-1, 4):
+						var wx: int = posmod(x + tx, Defs.WORLD_W)
+						if c.world.blocked.has(Defs.tkey(wx, y + ty)) or not c.world.passable(wx, y + ty) \
+								or c.is_road(wx, y + ty):
+							free = false
+				if not free or x + 4 >= Defs.WORLD_W or x < 1:
+					continue
+				var cell: int = Defs.tkey(x, y)
+				for tx in 3:
+					c.roads[Defs.tkey(x + tx, y - 1)] = 1
+				var pid: int = c.place("power_pole", x + 3, y + 1)
+				if pid > 0:
+					c.debug_complete(pid)
+				var fid: int = fm.create("housing", cell, DE.ACC_HH + DE.Cls.OWN)
+				fm.activate(fid, 1)
+				e.zoning.claim(cell)
+				c.econ_place("house", cell, DE.ACC_FIRM + fid, 1)
+				fids.append(fid)
+	c.instant_build = false
+	return fids
+
+## Once an hour: money, the order to expand, enough people for every let bed, and posted steps built after TALL_STEP_H.
+static func _tall_hour(c, fids: PackedInt64Array) -> void:
+	var e = c.econ
+	var fm = e.firms
+	var beds := 0
+	for fid in fm.n:
+		if int(fm.kind[fid]) == DE.sector("housing") and int(fm.status[fid]) == DE.FS_ACTIVE:
+			beds += fm.beds_at(int(fm.level[fid]))
+	var short: int = beds + 60 - int(e.households.pop_total())
+	if short > 0:
+		e.households.pop_c[DE.Cls.LAB] += short
+	for fid in fids:
+		if int(fm.status[fid]) != DE.FS_ACTIVE:
+			continue
+		fm.gov_bp[fid] = DE.BP
+		fm.set_directive(fid, fm.DIR_EXPAND, 0)
+		var lv: int = int(fm.level[fid])
+		if lv < 7:
+			var want: int = 2 * int(e.construction.expansion_cost("housing", lv, lv + 1)) + int(fm.reserve(fid))
+			var acct: int = DE.ACC_FIRM + fid
+			if int(e.ledger.bal(acct)) < want:
+				e.ledger.charter_grant(acct, want - int(e.ledger.bal(acct)), DE.Cause.CHARTER)
+		var pid: int = int(fm.proj[fid])
+		var p = e.construction._find(pid) if pid >= 0 else null
+		if p != null and int(e.h) - int(p.h0) >= TALL_STEP_H:
+			for mt in p.mats:
+				mt[2] = mt[1]
+			p.materials_bp = e.construction._mat_calc(p)
+			p.done_mh = int(p.work_h) * 1000
+			e.construction._touch[pid] = p
+
+## The tall homes: how many stand at each level, and why each of the rest waits.
+static func _tall_line(c, fids: PackedInt64Array, d: int) -> String:
+	const LG = preload("res://sim/levels_growth.gd")
+	var fm = c.econ.firms
+	var n := [0, 0, 0, 0, 0, 0, 0, 0]
+	var why := {}
+	for fid in fids:
+		if int(fm.status[fid]) != DE.FS_ACTIVE:
+			why["closed"] = int(why.get("closed", 0)) + 1
+			continue
+		n[int(fm.level[fid])] += 1
+		var b = c.econ_building_at(int(fm.cell[fid]))
+		var k: String = "no building" if b == null else ("growing" if b.has("eup") else String(LG.desirability(c, b).block))
+		if b != null and k == "":
+			k = "ready"
+		why[k] = int(why.get(k, 0)) + 1
+	return "FSECON tall d=%d levels=%s next=%s" % [d, str(n), str(why)]
+
 ## Homes standing at each level (L1..L7), those growing, and the people: the day homes first reach L4 and L5.
 static func _homes_line(c, d: int) -> String:
 	const Lv = preload("res://sim/levels.gd")
@@ -246,6 +337,7 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 	r.bm0 = pre
 	var lvt := OS.get_environment("COLONY_FS_LEVELS")
 	var gens: Array = _levels_town(s, int(lvt)) if lvt != "" else []
+	var tall: PackedInt64Array = _tall_homes(s) if lvt != "" else PackedInt64Array()
 	r.gov_offer_bm = 0
 	r.gov_buy_stone = 0
 	r.u_max = 0
@@ -257,6 +349,8 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 	var st_prev: int = int(c.stock[Defs.Res.STONE])
 	while d < days:
 		s.step()
+		if not tall.is_empty() and s.tick % (Defs.DAY_TICKS / DE.HOURS_PER_DAY) == 0:
+			_tall_hour(c, tall)
 		if not gens.is_empty() and s.tick % 750 == 0:
 			for gid in gens:
 				var gb = c.building(gid)
@@ -304,6 +398,8 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 				print(_day_line(s, d))
 				print(_sum_line(e, d))
 				print(_homes_line(c, d))
+				if not tall.is_empty():
+					print(_tall_line(c, tall, d))
 	var ind: Dictionary = e.snapshot().get("ind", {})
 	var active := 0
 	for fid in e.firms.n:
