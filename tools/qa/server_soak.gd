@@ -7,16 +7,16 @@ extends SceneTree
 ##       Boatbuilding for everyone at --outpost_at, and asks the server to stop at every --stop_at (a restart; the job
 ##       starts the server again) and at --end_at (the end).
 ##   p1.. (--profile=N --code=INVITE): a new colony, then the same colony on every later join (a known key).
-## Everyone: plays the Bot by day; at night stands still, builds a shelter by the hero if none is near and votes to
-## sleep (Commands.sleep_ready) once it may; writes letters (half with goods: a courier) every --letter_s to another
+## Everyone: plays the Bot by day; at night stands still and builds a shelter by the hero if none is near (lane sun-l2:
+## the sleep vote is retired, the night runs at the world's speed); writes letters (half with goods: a courier) every --letter_s to another
 ## online colony; places one outpost after --outpost_at; orders its own squads to engage another colony (PvP).
 ## Leaves on its own at --leave_at (a clean close; the job starts a new process later). After "The server was
 ## stopped." or a time-out it joins again every 3 s until --end_at (a friend pressing Join again).
 ## Prints (t = seconds since --t0, the job's start):
 ##   SOAK cp u=<turn> tick=<tick> h=<hash>          every lockstep checkpoint (the job compares them between friends)
 ##   SOAK win role= t= turn= tick= day= players= online= turns= maxgap_ms= tick_avg_us= tick_max_us= desyncs=
-##            mem_mb= objs= pop= bld= sleeping=   every --win_s seconds while attached
-##   SOAK ev role= t= <what>                        joins, leaves, ends, votes, letters, outposts, army, stop asks
+##            mem_mb= objs= pop= bld= army=       every --win_s seconds while attached
+##   SOAK ev role= t= <what>                        joins, leaves, ends, nights, letters, outposts, army, stop asks
 ##   SOAK done role= t= why= desyncs= joins= cps=   once, last
 ## godot --headless --path . -s tools/qa/server_soak.gd -- --role=pN --port=P --t0=<unix s> --end_at=<s>
 ##     [--code=INVITE] [--profile=N] [--out=soak_out] [--leave_at=s] [--stop_at=s,s] [--army_at=s] [--outpost_at=s]
@@ -27,7 +27,6 @@ const Bot = preload("res://tests/lockstep_bot.gd")
 const Commands = preload("res://sim/commands.gd")
 const CA = preload("res://sim/army/commands_army.gd")
 const AD = preload("res://sim/army/army_defs.gd")
-const SleepVote = preload("res://sim/sleep_vote.gd")
 const Defs = preload("res://sim/defs.gd")
 const NavyDriver = preload("res://tools/qa/navy_soak_driver.gd")
 
@@ -74,8 +73,6 @@ var next_army_order := 0.0
 var next_admin := 0.0
 var night_id := -1           # which night the vote logic last acted in (day number)
 var night_shelter := false
-var night_voted := false
-var was_sleeping := false
 # window stats
 var w_start := 0.0
 var w_turns := 0
@@ -238,29 +235,19 @@ func _frame() -> void:
 	last_turn = int(ls.turn)
 	last_turn_ms = ms
 
-## Once per frame while attached: night vote, letters, admin duties, army, outposts, the stop asks.
+## Once per frame while attached: night shelter, letters, admin duties, army, outposts, the stop asks.
 func _script(now: float) -> void:
 	var s = ses.ls.sim
 	if my_pid < 0 or my_pid >= s.players.size() or ses.ls.stopped != "":
 		return
 	var pl = s.players[my_pid]
-	if s.sleeping != was_sleeping:
-		was_sleeping = s.sleeping
-		var c: Array = SleepVote.counts(s)
-		_ev("sleeping=%s votes=%s day=%d" % [str(s.sleeping), str(c), int(s.tick / Defs.DAY_TICKS)])
 	if s.is_night():
 		var day := int(s.tick / Defs.DAY_TICKS)
 		if day != night_id:
 			night_id = day
 			night_shelter = false
-			night_voted = false
 			s.enqueue(Commands.move(s.tick, 0, 0))
-		if not night_voted and SleepVote.can_sleep(s, my_pid):
-			if not s.sleep_ready.has(my_pid):
-				s.enqueue(Commands.sleep_ready(s.tick, true))
-				_ev("sleep vote day=%d" % day)
-			night_voted = true
-		elif not night_voted and not night_shelter:
+		if not night_shelter and not bool(s.players[my_pid].defeated) and not s.hero_near_shelter_for(my_pid):
 			night_shelter = true
 			_ev("night day=%d no shelter by the hero: %s" % [day, "placed one" if _place_shelter(s) else "no spot"])
 	# letters to another online colony (half carry goods: a courier)
@@ -412,11 +399,11 @@ func _win_print(now: float) -> void:
 			for q in s.army.snapshot().get("squads", []):
 				a_all += int(q.get("n", 0))
 				a_mine += int(q.get("n", 0)) if int(q.get("faction", -1)) == fac else 0
-		print("SOAK win role=%s t=%.0f turn=%d tick=%d day=%.2f players=%d online=%d turns=%d maxgap_ms=%d tick_avg_us=%d tick_max_us=%d desyncs=%d mem_mb=%.1f objs=%d pop=%d bld=%d sleeping=%s army=%d/%d" % [
+		print("SOAK win role=%s t=%.0f turn=%d tick=%d day=%.2f players=%d online=%d turns=%d maxgap_ms=%d tick_avg_us=%d tick_max_us=%d desyncs=%d mem_mb=%.1f objs=%d pop=%d bld=%d army=%d/%d" % [
 			role, now, int(ses.ls.turn), int(s.tick), float(s.tick) / Defs.DAY_TICKS, s.players.size(), online, w_turns,
 			w_maxgap, w_tick_us / maxi(1, w_turns), w_tick_max, desyncs,
 			Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, int(Performance.get_monitor(Performance.OBJECT_COUNT)),
-			pop, bld, str(s.sleeping), a_mine, a_all])
+			pop, bld, a_mine, a_all])
 		if navy != null:
 			navy.counters_line(now)
 			if my_pid == 0:

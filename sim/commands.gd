@@ -194,7 +194,6 @@ const SCOPE := {
 	"arms_order": PLAYER, "arms_offer": PLAYER, "arms_request": PLAYER, "arms_deal": PLAYER, "retrain": PLAYER,
 	"wall_upgrade": PLAYER, "wall_upgrade_cancel": PLAYER, "mine": PLAYER,   # v0.2.1 L11 (CommandsArmy.TYPES_V021)
 	"letter": PLAYER, "letter_read": PLAYER,   # lane letters (sim/letters.gd)
-	"sleep_ready": PLAYER,   # lane v021-sleepvote (sim/sleep_vote.gd): multiplayer night skip
 	"bridge": PLAYER, "bridge_upgrade": PLAYER,   # v0.2.2 bridges (sim/bridges.gd)
 	"line": PLAYER, "line_del": PLAYER, "vessel": PLAYER, "board": PLAYER,   # v0.2.3 transport (sim/transport/API.md 3)
 	"ship_order": PLAYER, "unload_at": PLAYER, "return_to_base": PLAYER, "air_order": PLAYER,   # navy-n5 (PROTO 7)
@@ -240,10 +239,6 @@ static func letter_read(tick: int, ids: Array) -> Dictionary:
 const GIFTABLE := ["logs", "stone", "food", "wheat", "wool", "meat", "bread", "coal", "iron_ore"]
 
 ## SYS: a new player lands (Sim.add_player). Ignored unless pid == sim.players.size().
-## PLAYER (lane v021-sleepvote, sim/sleep_vote.gd): ready to sleep through the night (on) or not.
-static func sleep_ready(tick: int, on: bool) -> Dictionary:
-	return {"type": "sleep_ready", "tick": tick, "on": on}
-
 ## v0.2.3 JOINSPREAD: `spread` (the host's mid-game joins) = the landing search runs over ticks (Sim.joining) and the
 ## colony lands on the tick it answers; without it (fixtures, older replays) it lands in this command, as before.
 static func player_join(tick: int, pid: int, name: String, civ: String, color: int, spread := false) -> Dictionary:

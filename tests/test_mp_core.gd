@@ -281,6 +281,8 @@ static func _built_types(dir: String, out: Dictionary) -> void:
 		if not d.begins_with("."):
 			_built_types(dir.path_join(d), out)
 
+const RETIRED_TYPES := ["sleep_ready"]   # lane sun-l2: retired commands (no scope on purpose)
+
 func test_scope_coverage(t) -> void:
 	var src := FileAccess.get_file_as_string("res://sim/sim.gd")
 	t.check(src != "", "could not read res://sim/sim.gd")
@@ -290,6 +292,11 @@ func test_scope_coverage(t) -> void:
 		t.check(handled.has(must), "the parser did not find \"%s\" in Sim._apply (parser out of date?)" % must)
 	for sys_t in ["player_join", "player_online", "player_offline", "player_names"]:
 		t.check(handled.has(sys_t), "SYS command \"%s\" is not handled by Sim._apply or its helpers" % sys_t)
+	# lane sun-l2: "sleep_ready" (the retired MP sleep vote, PROTO 8) has no scope on purpose, so the host drops it; sim.gd's
+	# no-op handler and sim/sleep_vote.gd stay until the sun-l1/sun-l2 merge deletes them (merge cleanup), then drop this.
+	for ty in RETIRED_TYPES:
+		t.check(Commands.scope_of(ty) == "", "retired command \"%s\" must have no scope (the host drops it)" % ty)
+		handled.erase(ty)
 	for ty in handled:
 		t.check(Commands.scope_of(ty) != "", "Sim handles \"%s\" (in %s) but Commands.scope_of gives no scope" % [ty, handled[ty]])
 	var built := {}
@@ -298,6 +305,8 @@ func test_scope_coverage(t) -> void:
 			_built_types(d, built)
 	for ty in CA.TYPES:
 		built[ty] = "CA.TYPES"
+	for ty in RETIRED_TYPES:
+		built.erase(ty)
 	t.check(built.size() >= 30, "found only %d constructed command types" % built.size())
 	for ty in built:
 		t.check(Commands.scope_of(ty) != "", "command \"%s\" (built in %s) has no scope" % [ty, built[ty]])

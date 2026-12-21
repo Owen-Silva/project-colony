@@ -77,7 +77,9 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 7                    # 7: ship_order / unload_at / return_to_base PLAYER commands, air_order reserved (lane
+const PROTO := 8                    # 8: the sleep_ready command is retired (lane sun-l2, MP_CONTRACT "Sun"): a PROTO 7
+									#    peer is refused at hello
+									# 7: ship_order / unload_at / return_to_base PLAYER commands, air_order reserved (lane
 									#    navy-n5, MP_CONTRACT "Navy commands"): a PROTO 6 peer is refused at hello
 									# 6: adaptive input delay: bundles may carry "dl" (lane v021-mp-lag, MP_CONTRACT "Input delay")
 									# 3: bundles may carry "rs" (a desynced player reloads the host's world)

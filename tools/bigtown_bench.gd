@@ -2,8 +2,9 @@ extends SceneTree
 ## Lane fs-perf: headless big-town bench for the friends-server build. Grows a fixed-seed multiplayer world (BT_PLAYERS
 ## colonies, BT_POP colonists in total, spread evenly) with a plain bot-style town each (storages, farms, foragers,
 ## woodcutters, a quarry, a sawmill, campfires and enough houses for everyone), then steps it through one day and night
-## and prints the per-tick cost of day ticks, dusk ticks and night ticks (night = what a sleeping lockstep turn runs,
-## SleepVote.TURN_STEPS ticks a turn), plus the modelled wall time of the whole night skipped by the sleep vote.
+## and prints the per-tick cost of day ticks, dusk ticks and night ticks (grouped into lockstep turns at the top speed,
+## TURN_STEPS ticks a turn), plus the modelled wall time of the whole night at that speed. Lane sun-l2: the v021 sleep
+## vote (30 ticks a turn) is retired, a shared world never skips the night, so 3x is the most a night turn steps.
 ## Runs on any tree that has the multiplayer sim (base and head of an A/B: tools/cloud_bigtown_bench.sh).
 ##   godot --headless --path . -s tools/bigtown_bench.gd      env: BT_POP (300) BT_PLAYERS (4) BT_SEED (77)
 ##     BT_WARM (1800 ticks after setup, unmeasured) BT_PROF=1 (Sim.prof / Colony.prof parts, per tick; adds timing cost)
@@ -12,8 +13,8 @@ extends SceneTree
 ##   BT day   n= avg_us= p95_us= max_us=       (from the end of warm-up to the dusk call)
 ##   BT dusk  n= avg_us= p95_us= max_us=       (the dusk call to nightfall: everyone walks home)
 ##   BT night n= avg_us= p95_us= max_us= turn_avg_ms= turn_p95_ms= turn_max_ms= sim_ms=   (nightfall to dawn)
-##   BT skip  wall_s= floor_s= slow_turns=     (lockstep model: turn k may start at k/30 s or when turn k-1 ended,
-##                                              whichever is later; floor = turns/30 s, the skip at full speed)
+##   BT skip  wall_s= floor_s= slow_turns=     (the night at 3x; lockstep model: turn k may start at k/30 s or when
+##                                              turn k-1 ended, whichever is later; floor = turns/30 s, no lag)
 ##   BT slices n= avg_us= max_us= max= pulse_us=  (lockstep per-turn record cost: slice_hash per slice, pulse)
 ##   BT spike us= tick= m30= m150= day_time= [phases | branches]  (the SPIKE_K slowest day ticks)
 ##   BT end   pop= tick= hash=                 (same seed = same hash; base and head must print the same hash)
@@ -23,7 +24,7 @@ const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Colony = preload("res://sim/colony.gd")
 
-const TURN_STEPS := 30           # = SleepVote.TURN_STEPS (sim ticks per lockstep turn while the world sleeps)
+const TURN_STEPS := 3            # sim ticks per lockstep turn at the top speed (3x); lane sun-l2: was the vote's 30
 const TURN_US := 1000000.0 / 30.0
 const SPIKE_K := 6
 const SIM_PARTS := ["cmds", "cr_refresh", "heroes", "clock", "cr_army", "colonies", "rest"]
@@ -95,7 +96,7 @@ func _init() -> void:
 	_line("dusk", dusk)
 	_spikes(spikes)
 	_prof_line("day")
-	# Night: the sleep vote steps TURN_STEPS ticks a turn until dawn (day_time wraps to 0).
+	# Night: lockstep at the top speed steps TURN_STEPS ticks a turn until dawn (day_time wraps to 0).
 	var night := PackedInt64Array()
 	var turns := PackedInt64Array()
 	var wall := 0.0
@@ -137,8 +138,7 @@ func _init() -> void:
 	quit(0)
 
 ## Lockstep's per-turn record (net/lockstep.gd _record): one slice hash a turn (in turn order) + the pulse. Times every
-## slice once (read only: hashes, no sim change) and the pulse; a sleeping turn pays one slice + one pulse on top of its
-## 30 ticks.
+## slice once (read only: hashes, no sim change) and the pulse; a turn pays one slice + one pulse on top of its ticks.
 func _slices(s) -> void:
 	var L: Script = load("res://net/lockstep.gd")
 	var names: Array = L.slice_names(s)
