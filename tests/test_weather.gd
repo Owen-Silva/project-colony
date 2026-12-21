@@ -1,0 +1,487 @@
+extends RefCounted
+## Lane sun-l3: live weather (sim/weather.gd, balance in sim/weather_defs.gd), behind sim.weather_on (default off).
+## Covers: determinism (two sims, warm incremental list == cold list across epochs), no floats / RNG / clock in
+## weather.gd + weather_defs.gd, a fixed cross-platform digest of the systems and the env table, flag off bit-identical
+## (no "wx" in the hash or the save, the old storm cheat), each difficulty row of the effects table, eta, the cheats
+## ("/weather on" at the next epoch; forced systems), the army's env lookup, save v9 round trip + refusals.
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const Weather = preload("res://sim/weather.gd")
+const WD = preload("res://sim/weather_defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Army = preload("res://sim/army/army.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+
+const SEED := 424242
+## The digest of test_weather_xplat_digest (Linux and Windows must both print it). 0 = not pinned yet (fails, prints).
+const WX_DIGEST := 0
+
+# --- setup ---------------------------------------------------------------------------------------------------------
+
+## A fresh world with live weather on from the start (as WEATHER_NEW_WORLDS would), at difficulty d.
+func _wx_world(d: int):
+	var s = Sim.new()
+	s.new_game(SEED)
+	s.difficulty = d
+	s.colony.difficulty = d
+	s.storm_next = s.tick + 1000000
+	s._wx_start(false)
+	return s
+
+func _has_wx(s) -> bool:
+	for e in s.state_array():
+		if typeof(e) == TYPE_ARRAY and e.size() > 0 and typeof(e[0]) == TYPE_STRING and e[0] == "wx":
+			return true
+	return false
+
+## Put the sim's clock at tick tk and refresh (the weather is a pure function of the tick, the seed and the switch).
+func _at(s, tk: int) -> void:
+	s.tick = tk
+	Weather.refresh(s)
+
+func _mix(h: int, v: int) -> int:
+	return ((h ^ (v & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+
+func _digest_now(s, h: int) -> int:
+	for b in Weather.table(s):
+		h = _mix(h, b)
+	for v in Weather.live(s):
+		h = _mix(h, v)
+	return h
+
+## Force kind (level lv) over the home and step once: the colony's weather fields come from it.
+func _force_home(s, kind: int, lv: int) -> void:
+	s.wx_force = PackedInt32Array()
+	Weather.force(s, kind, s.colony.home.x, s.colony.home.y, 30 * 600, lv)
+	for i in Defs.TICK_RATE:   # a second: the colony pass sees it, and the wet-ground counter ticks
+		s.step()
+
+# --- weather.gd ----------------------------------------------------------------------------------------------------
+
+func test_weather_season_at(t) -> void:
+	var H := Defs.WORLD_H
+	t.check(Weather.season_at(0, 10) == WD.SPRING and Weather.season_at(2, 10) == WD.SPRING, "days 0..2 north: spring")
+	t.check(Weather.season_at(3, 10) == WD.SUMMER and Weather.season_at(6, 10) == WD.AUTUMN and Weather.season_at(9, 10) == WD.WINTER,
+		"north seasons: %d %d %d" % [Weather.season_at(3, 10), Weather.season_at(6, 10), Weather.season_at(9, 10)])
+	t.check(Weather.season_at(12, 10) == WD.SPRING, "the year is 12 days")
+	t.check(Weather.season_at(0, H / 2 + 1) == WD.AUTUMN and Weather.season_at(3, H - 1) == WD.WINTER and Weather.season_at(0, H / 2) == WD.SPRING,
+		"south is opposite (rows > H/2)")
+
+## Two sims, same seed: the same systems and table at every probe; a sim stepped warm through the epochs (the
+## incremental list) equals one built cold at the same tick.
+func test_weather_determinism_warm_equals_cold(t) -> void:
+	var a = _wx_world(Defs.Difficulty.HARD)
+	var b = _wx_world(Defs.Difficulty.HARD)
+	var bad := 0
+	var empty := 0
+	var probes := 0
+	var tk := 0
+	while tk <= 12 * WD.EPOCH:
+		_at(a, tk)   # warm: one state carried epoch after epoch (the incremental rebuild)
+		probes += 1
+		b.wxs = null   # cold: a fresh state (as a load or a join)
+		_at(b, tk)
+		if Weather.table(a) != Weather.table(b) or Weather.live(a) != Weather.live(b):
+			bad += 1
+		if Weather.live(a).is_empty():
+			empty += 1
+		tk += 7 * WD.REFRESH
+	t.check(bad == 0, "warm != cold at %d of %d probes" % [bad, probes])
+	t.check(empty < probes / 4, "no systems at %d of %d probes (the spawn rate is off)" % [empty, probes])
+	t.check(Weather.table(a).size() == WD.TAB_W * WD.TAB_H, "table size %d" % Weather.table(a).size())
+	var n: int = Weather.live(a).size() / Weather.V_N
+	t.check(n > 0 and n < 400, "%d systems alive (expect tens)" % n)
+	var kinds := {}
+	var tk2 := 0
+	while tk2 < 12 * Defs.DAY_TICKS:   # over a year: more than a couple of kinds of weather
+		_at(a, tk2)
+		var lv: PackedInt32Array = Weather.live(a)
+		for o in range(0, lv.size(), Weather.V_N):
+			kinds[lv[o + Weather.V_KIND]] = true
+		tk2 += WD.EPOCH
+	t.check(kinds.size() >= 4, "only kinds %s over a year" % [kinds.keys()])
+
+## No floats, RNG or wall clock in weather.gd / weather_defs.gd (test_sun's scan). Strings and comments stripped.
+func test_weather_no_float(t) -> void:
+	var banned := RegEx.new()
+	banned.compile("\\b(float|randf|randi|randf_range|randi_range|randomize|RandomNumberGenerator|Time|OS|sqrt|pow|exp|sin|cos|tan|atan2|lerp|lerpf|INF|NAN|PI|TAU|Vector2|Vector3|snapped|floor|ceil|round|fmod|fposmod)\\b")
+	var flit := RegEx.new()
+	flit.compile("(?<![\\w.])(\\d+\\.\\d*|\\.\\d+)(e[+-]?\\d+)?(?![\\w.])|\\b\\d+e[+-]?\\d+\\b")
+	var strs := RegEx.new()
+	strs.compile("\"(\\\\.|[^\"\\\\])*\"")
+	var hits: Array = []
+	var lines := 0
+	for f in ["res://sim/weather.gd", "res://sim/weather_defs.gd"]:
+		var src := FileAccess.get_file_as_string(f)
+		t.check(src != "", "%s missing" % f)
+		var ln := 0
+		for line in src.split("\n"):
+			ln += 1
+			lines += 1
+			var code := strs.sub(line, "\"\"", true)
+			var hashp := code.find("#")
+			if hashp >= 0:
+				code = code.substr(0, hashp)
+			var m := banned.search(code)
+			if m != null:
+				hits.append("%s:%d %s" % [f, ln, m.get_string()])
+			var m2 := flit.search(code)
+			if m2 != null:
+				hits.append("%s:%d float literal %s" % [f, ln, m2.get_string()])
+	t.check(lines > 200, "scanned %d lines" % lines)
+	t.check(hits.is_empty(), "float/RNG/clock in weather.gd / weather_defs.gd: %s" % [hits])
+	t.check(banned.search("var x: float = 1") != null and flit.search("var y := 0.5") != null, "the scan finds nothing")
+
+## A fixed digest of the systems and the table at set ticks (integer FNV-1a). The same number on every OS.
+func test_weather_xplat_digest(t) -> void:
+	var s = _wx_world(Defs.Difficulty.CHILL)
+	var h := 2166136261
+	for tk in [0, WD.REFRESH, WD.EPOCH - WD.REFRESH, WD.EPOCH, 5 * WD.EPOCH + 90, 2 * Defs.DAY_TICKS, 9 * Defs.DAY_TICKS + 4500]:
+		_at(s, tk)
+		h = _digest_now(s, h)
+	h = _mix(h, Weather.eta(s, s.colony.home.x, s.colony.home.y) + 1)
+	print("WXDIGEST %d" % h)
+	t.check(WX_DIGEST != 0, "WX_DIGEST not pinned: this run printed %d" % h)
+	t.check(WX_DIGEST == 0 or h == WX_DIGEST, "weather digest %d != pinned %d (cross-platform drift or a weather change)" % [h, WX_DIGEST])
+
+# --- flag off ------------------------------------------------------------------------------------------------------
+
+## Off: nothing in the hash or the save, the colony fields neutral, the army reads no weather, and the old storm cheat
+## works as before ("rain" = "storm"; other kinds give the usage line).
+func test_weather_flag_off_identity(t) -> void:
+	var s = Sim.new()
+	s.new_game(SEED)
+	t.check(not Sim.weather_new_worlds and not WD.WEATHER_NEW_WORLDS, "new worlds start with live weather (must stay off)")
+	t.check(not s.weather_on and not s.wx_pending and s.wxs == null and Weather.table(s).is_empty(), "a new world has live weather")
+	var b = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), b) == "", "weather off: the save does not load")
+	var bad := 0
+	for i in 200:
+		s.step()
+		b.step()
+		if s.state_hash() != b.state_hash():
+			bad += 1
+	t.check(bad == 0, "weather off: twin drifts %d ticks" % bad)
+	t.check(not _has_wx(s) and not s.to_dict().has("wx"), "weather off: a wx entry in the hash or the save")
+	t.check(SaveSystem.save_version_for(s) == SaveSystem.SAVE_VERSION and SaveSystem.SAVE_VERSION == 7, "weather off: not a v7 save")
+	var c = s.colony
+	t.check(not c.wx_on and c.wx_cell == 0 and c.crop_pct == 100 and c.grace_pct == 100 and c.drought_days == 0 and c.rain_s == 0,
+		"weather off: colony weather fields set")
+	t.check(Weather.bolt_pct(c) == (100 if c.storm_now else 0) and Weather.spread_pct(c) == 100 and Weather.crop_pct(c) == 100,
+		"weather off: lightning / spread / crop changed")
+	t.check(s.army == null or not s.army.env_wx, "weather off: the army reads the weather")
+	s.enqueue(Commands.cheat(s.tick, "weather", ["rain", 20]))
+	s.step()
+	t.check(s.storm_t > 0 and s.storm_t <= 20 * Defs.TICK_RATE and not s.weather_on, "weather off: /weather rain is not the old storm")
+	s.enqueue(Commands.cheat(s.tick, "weather", ["clear"]))
+	s.step()
+	t.check(s.storm_t == 0 and s.storm_next > s.tick, "weather off: /weather clear")
+	var st: int = s.storm_t
+	s.enqueue(Commands.cheat(s.tick, "weather", ["snow"]))
+	s.step()
+	t.check(s.storm_t == st and s.wx_force.is_empty() and not s.wx_pending, "weather off: /weather snow did something")
+
+# --- effects by difficulty -----------------------------------------------------------------------------------------
+
+## Owen's table: Peaceful looks + slow only; Chill rain / snow slow, lightning (level-3 rain only, x2 in a drought),
+## drought crops -20 %; Hard everything (seasons, shelter, snow cold, gale, sight / hit) and STORM_DMG as today.
+func test_weather_difficulty_rows(t) -> void:
+	for d in [Defs.Difficulty.PEACEFUL, Defs.Difficulty.CHILL, Defs.Difficulty.HARD]:
+		var hard: bool = d == Defs.Difficulty.HARD
+		var s = _wx_world(d)
+		var c = s.colony
+		# heavy rain over home
+		_force_home(s, Weather.RAIN, 3)
+		t.check(c.wx_on and (c.wx_cell & 7) == Weather.RAIN and ((c.wx_cell >> 3) & 3) == 3, "d%d: home cell %d, not heavy rain" % [d, c.wx_cell])
+		t.check(c.move_pct == WD.SLOW_PCT[3] and c.storm_now, "d%d: heavy rain slow %d storm %s" % [d, c.move_pct, c.storm_now])
+		t.check(Weather.bolt_pct(c) == (0 if d == Defs.Difficulty.PEACEFUL else 100), "d%d: lightning %d in heavy rain" % [d, Weather.bolt_pct(c)])
+		c.drought_days = WD.DROUGHT_ONSET_DAYS
+		t.check(Weather.bolt_pct(c) == (0 if d == Defs.Difficulty.PEACEFUL else WD.BOLT_DROUGHT_PCT), "d%d: drought lightning %d" % [d, Weather.bolt_pct(c)])
+		t.check(c.night_call == (hard or s.shelter_call()), "d%d: shelter call %s in a storm at home (Hard only)" % [d, c.night_call])
+		c.drought_days = 0
+		# light rain: slow, no lightning, no storm
+		_force_home(s, Weather.RAIN, 1)
+		t.check(c.move_pct == WD.SLOW_PCT[1] and not c.storm_now and Weather.bolt_pct(c) == 0, "d%d: light rain %d %s %d" % [d, c.move_pct, c.storm_now, Weather.bolt_pct(c)])
+		t.check(c.rain_s > WD.RAIN_WET_S - 2, "d%d: rain did not wet the ground (rain_s %d)" % [d, c.rain_s])
+		# snow: Hard cold + shorter cold grace; elsewhere only the slow
+		_force_home(s, Weather.SNOW, 3)
+		var night: bool = s.is_night()
+		t.check(c.move_pct == WD.SLOW_PCT[3], "d%d: snow slow %d" % [d, c.move_pct])
+		t.check(c.cold_now == (night or hard), "d%d: snow cold %s (night %s; Hard only by day)" % [d, c.cold_now, night])
+		t.check(c.grace_pct == (WD.GRACE_PCT[d] if hard else 100), "d%d: snow grace %d" % [d, c.grace_pct])
+		# gale: Hard wind and downwind fire spread
+		_force_home(s, Weather.GALE, 3)
+		t.check(c.move_pct == 100, "d%d: a gale slows (%d)" % [d, c.move_pct])
+		t.check(Weather.wind_pct(null, c) == (WD.GALE_WIND_PCT[3] if hard else 100), "d%d: gale wind %d" % [d, Weather.wind_pct(null, c)])
+		t.check(Weather.spread_pct(c) == (WD.GALE_SPREAD_PCT if hard else 100), "d%d: gale spread %d" % [d, Weather.spread_pct(c)])
+		var dir: int = (c.wx_cell >> 5) & 7
+		var b0 := {"x": 100, "y": 100}
+		var east := {"x": 100 + Weather.DIR_DX[dir] * 5, "y": 100 + Weather.DIR_DY[dir] * 5}
+		var west := {"x": 100 - Weather.DIR_DX[dir] * 5, "y": 100 - Weather.DIR_DY[dir] * 5}
+		t.check(Weather.downwind(c, b0, east) and not Weather.downwind(c, b0, west), "d%d: downwind dir %d" % [d, dir])
+		# drought crops (Chill -20, Hard -40) and Hard seasons
+		_force_home(s, Weather.HEAT, 1)
+		c.drought_days = WD.DROUGHT_ONSET_DAYS
+		c.wx_season = WD.SUMMER
+		c.rain_s = 0
+		var exp_crop: int = 100 + WD.DROUGHT_CROP_PCT[d] + (WD.SEASON_CROP_PCT[WD.SUMMER] if hard else 0)
+		t.check(Weather.crop_pct(c) == exp_crop, "d%d: drought summer crop %d != %d" % [d, Weather.crop_pct(c), exp_crop])
+		c.drought_days = 0
+		c.wx_season = WD.WINTER
+		t.check(Weather.crop_pct(c) == maxi(WD.CROP_PCT_MIN, 100 + (WD.SEASON_CROP_PCT[WD.WINTER] if hard else 0)), "d%d: winter crop %d" % [d, Weather.crop_pct(c)])
+		t.check(Weather.grace_pct(c) == (WD.GRACE_PCT[d] if hard else 100), "d%d: winter grace %d" % [d, Weather.grace_pct(c)])
+		c.wx_season = WD.SPRING
+		c.rain_s = 10
+		t.check(Weather.crop_pct(c) == 100 + ((WD.SEASON_CROP_PCT[WD.SPRING] + WD.SPRING_RAIN_CROP_PCT) if hard else 0), "d%d: spring rain crop %d" % [d, Weather.crop_pct(c)])
+		# sight / hit (Hard only), as the army reads them
+		for k in [Weather.FOG, Weather.SAND, Weather.RAIN]:
+			var bb: int = k | (3 << 3)
+			var es: int = 100
+			var eh: int = 0
+			if hard:
+				es = WD.FOG_SIGHT_PCT if k == Weather.FOG else (WD.SAND_SIGHT_PCT if k == Weather.SAND else WD.RAIN_SIGHT_PCT[3])
+				eh = WD.FOG_HIT_BP if k == Weather.FOG else (0 if k == Weather.SAND else WD.RAIN_HIT_BP[3])
+			t.check(Weather.sight_pct_b(bb, d) == es and Weather.hit_bp_b(bb, d) == eh, "d%d kind %d: sight %d hit %d" % [d, k, Weather.sight_pct_b(bb, d), Weather.hit_bp_b(bb, d)])
+
+## Drought days count at each planet-day boundary under a heat system at home, and reset outside one.
+func test_weather_drought_days_count(t) -> void:
+	var s = _wx_world(Defs.Difficulty.CHILL)
+	var c = s.colony
+	_force_home(s, Weather.HEAT, 1)
+	s.day_time = Defs.DAY_TICKS - 3
+	for i in 6:
+		s.step()
+	t.check(c.drought_days == 1, "a day under heat: drought_days %d" % c.drought_days)
+	t.check(Weather.crop_pct(c) == 100 + WD.DROUGHT_CROP_PCT[Defs.Difficulty.CHILL], "Chill drought crop %d" % Weather.crop_pct(c))
+	_force_home(s, Weather.CLEAR, 0)
+	s.day_time = Defs.DAY_TICKS - 3
+	for i in 6:
+		s.step()
+	t.check(c.drought_days == 0, "clear day: drought_days %d" % c.drought_days)
+
+# --- eta -----------------------------------------------------------------------------------------------------------
+
+## A tile in a moving system's path: eta within WARN, about when the system's centre gets there, and the cell has
+## weather by then; a tile with nothing in reach: -1; inside a system: 0.
+func test_weather_eta(t) -> void:
+	var s = _wx_world(Defs.Difficulty.HARD)
+	var lead: int = WD.WARN - 2 * WD.ETA_STEP
+	var tested := 0
+	var ahead := 0
+	var bad := 0
+	var tk := 3 * WD.EPOCH
+	while tested < 8 and tk < 30 * WD.EPOCH:
+		_at(s, tk)
+		var lv: PackedInt32Array = Weather.live(s)
+		for o in range(0, lv.size(), Weather.V_N):
+			if tested >= 8:
+				break
+			var vx: int = lv[o + Weather.V_VX]
+			var vy: int = lv[o + Weather.V_VY]
+			var ys: int = lv[o + Weather.V_Y] + vy * lead
+			if (vx == 0 and vy == 0) or lv[o + Weather.V_DIE] < tk + lead + WD.REFRESH or ys < 0 or ys >= Defs.WORLD_H * Defs.SUB:
+				continue
+			var tx: int = posmod(lv[o + Weather.V_X] + vx * lead, Defs.WORLD_W_SUB) / Defs.SUB
+			var ty: int = ys / Defs.SUB
+			var e := Weather.eta(s, tx, ty)
+			tested += 1
+			if e < 0 or e > lead + WD.ETA_STEP:
+				bad += 1
+				t.check(false, "tick %d: eta %d to the tile its centre reaches in %d ticks (v %d,%d)" % [tk, e, lead, vx, vy])
+				continue
+			if e > 0:
+				ahead += 1
+			_at(s, tk + e)
+			if Weather.kind_at(s, tx, ty) == Weather.CLEAR:
+				bad += 1
+				t.check(false, "tick %d: eta %d, but the cell is clear then" % [tk, e])
+			_at(s, tk)
+		tk += WD.EPOCH
+	t.check(tested >= 6 and ahead >= 2, "eta: %d moving systems tested, %d still on their way" % [tested, ahead])
+	t.check(bad == 0, "%d eta failures" % bad)
+	# a cell nothing can reach within WARN: -1
+	var found := 0
+	tk = 5 * WD.EPOCH
+	while found == 0 and tk < 30 * WD.EPOCH:
+		_at(s, tk)
+		var lv: PackedInt32Array = Weather.live(s)
+		for cj in WD.TAB_H:
+			for ci in WD.TAB_W:
+				if found > 0:
+					break
+				var cx: int = ci * 256 + 128
+				var cy: int = cj * 256 + 128
+				var clear := true
+				for o in range(0, lv.size(), Weather.V_N):
+					var reach: int = lv[o + Weather.V_R] + (absi(lv[o + Weather.V_VX]) + absi(lv[o + Weather.V_VY])) * (WD.WARN + WD.ETA_STEP) / Defs.SUB + 160
+					var dx: int = absi(posmod(cx - lv[o + Weather.V_X] / Defs.SUB + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2)
+					if dx < reach and absi(cy - lv[o + Weather.V_Y] / Defs.SUB) < reach:
+						clear = false
+						break
+				if clear:
+					found += 1
+					t.check(Weather.eta(s, cx, cy) == -1, "tick %d: eta %d at a cell out of every system's reach" % [tk, Weather.eta(s, cx, cy)])
+		tk += 2 * WD.EPOCH
+	t.check(found > 0, "no cell out of reach found (the test's box is too wide for this seed)")
+	# inside a forced system: 0; storm_eta ignores non-storms; storm_warning reads it
+	Weather.force(s, Weather.SNOW, s.colony.home.x, s.colony.home.y, 3000, 3)
+	t.check(Weather.eta(s, s.colony.home.x, s.colony.home.y) == 0 and Weather.storm_eta(s, s.colony.home.x, s.colony.home.y) == 0,
+		"inside a forced snow storm: eta %d" % Weather.eta(s, s.colony.home.x, s.colony.home.y))
+	t.check(s.storm_warning() == -1, "storm_warning while the storm is here: %d" % s.storm_warning())
+	s.wx_force = PackedInt32Array()
+	Weather.force(s, Weather.FOG, s.colony.home.x, s.colony.home.y, 3000, 3)
+	var se := Weather.storm_eta(s, s.colony.home.x, s.colony.home.y)
+	t.check(se != 0, "fog counted as a storm (storm_eta 0)")
+
+# --- cheats --------------------------------------------------------------------------------------------------------
+
+## "/weather on" arms the switch (hashed); live weather starts at the next epoch boundary; one way; then the kinds force
+## a system over the hero ("/weather clear" holds a clear sky over it); bad args change nothing.
+func test_weather_cheat_on_at_epoch(t) -> void:
+	var s = Sim.new()
+	s.new_game(SEED)
+	s.difficulty = Defs.Difficulty.HARD
+	s.colony.difficulty = Defs.Difficulty.HARD
+	s.storm_next = s.tick + 1000000
+	s.tick = 2 * WD.EPOCH - 40
+	s.enqueue(Commands.cheat(s.tick, "weather", ["on"]))
+	s.step()
+	t.check(s.wx_pending and not s.weather_on and _has_wx(s), "after /weather on: pending %s on %s" % [s.wx_pending, s.weather_on])
+	t.check(SaveSystem.save_version_for(s) == SaveSystem.WEATHER_SAVE_VERSION, "a pending switch is not a v9 save")
+	var on_tick := -1
+	for i in 60:
+		s.step()
+		if s.weather_on and on_tick < 0:
+			on_tick = s.wx_since
+	t.check(on_tick == 2 * WD.EPOCH, "live weather came on at tick %d, not the epoch boundary %d" % [on_tick, 2 * WD.EPOCH])
+	t.check(s.weather_on and not s.wx_pending and s.storm_t == 0 and s.storm_next == Sim.WX_NO_STORM, "the old storm not parked")
+	t.check(s.colony.wx_on and Weather.table(s).size() == WD.TAB_W * WD.TAB_H, "no table / colony weather after the switch")
+	for arg in ["on", "off"]:
+		s.enqueue(Commands.cheat(s.tick, "weather", [arg]))
+		s.step()
+		t.check(s.weather_on and not s.wx_pending, "/weather %s changed a live-weather world" % arg)
+	var hx: int = s.hero_x / Defs.SUB
+	var hy: int = s.hero_y / Defs.SUB
+	for kv in [["snow", Weather.SNOW, 3], ["fog", Weather.FOG, WD.FORCE_LEVEL], ["rain", Weather.RAIN, 2], ["storm", Weather.RAIN, 3], ["gale", Weather.GALE, 3]]:
+		s.enqueue(Commands.cheat(s.tick, "weather", [kv[0], 30]))
+		s.step()
+		t.check(Weather.kind_at(s, hx, hy) == kv[1] and Weather.level_at(s, hx, hy) == kv[2],
+			"/weather %s: cell %d/%d at the hero" % [kv[0], Weather.kind_at(s, hx, hy), Weather.level_at(s, hx, hy)])
+	t.check(s.wx_force.size() == WD.FORCE_MAX * Weather.F_N, "forced list %d ints (max %d systems)" % [s.wx_force.size(), WD.FORCE_MAX])
+	s.enqueue(Commands.cheat(s.tick, "weather", ["clear"]))
+	s.step()
+	t.check(s.wx_force.size() == Weather.F_N and Weather.kind_at(s, hx, hy) == Weather.CLEAR,
+		"/weather clear: %d forced, cell %d" % [s.wx_force.size(), Weather.kind_at(s, hx, hy)])
+	var h0: int = s.state_hash()
+	var f0: PackedInt32Array = s.wx_force.duplicate()
+	for bad in [["rain", -5], ["rain", "x"], ["hail"]]:
+		s.enqueue(Commands.cheat(s.tick, "weather", bad))
+	s.step()
+	t.check(s.wx_force == f0, "bad /weather args changed the forced list")
+	# a forced system ends: pruned at an aligned tick after its die tick
+	s.enqueue(Commands.cheat(s.tick, "weather", ["snow", 1]))
+	s.step()
+	for i in 3 * Defs.TICK_RATE + WD.REFRESH:
+		s.step()
+	t.check(s.wx_force.size() <= Weather.F_N * 1, "forced systems not pruned (%d ints)" % s.wx_force.size())
+	t.check(h0 != 0, "hash")
+
+## New worlds with the constant flipped (the bench's sed): on from tick 0, the old storm parked.
+func test_weather_new_worlds_flag(t) -> void:
+	var was: bool = Sim.weather_new_worlds
+	Sim.weather_new_worlds = true
+	var s = Sim.new()
+	s.new_game(SEED)
+	Sim.weather_new_worlds = was
+	t.check(s.weather_on and s.storm_next == Sim.WX_NO_STORM and Weather.table(s).size() == WD.TAB_W * WD.TAB_H, "new weather world not on")
+	for i in 40:
+		s.step()
+	t.check(s.storm_t == 0 and s.colony.wx_on, "old storm ran or colony fields unset")
+
+# --- army ----------------------------------------------------------------------------------------------------------
+
+## The army's per-unit lookup (combat.gd wx_env / wx_sight / wx_hit) is exactly the env byte's sight / hit at the
+## unit's cell, times the night (sun off: the shared clock's night, every column or none).
+func test_weather_army_env_lookup(t) -> void:
+	var s = _wx_world(Defs.Difficulty.HARD)
+	Weather.force(s, Weather.FOG, s.colony.home.x, s.colony.home.y, 3000, 3)
+	var a = Army.new()
+	a.difficulty = Defs.Difficulty.HARD
+	var bad := 0
+	for night in [false, true]:
+		a.wx_env(s, night)
+		for i in 400:
+			var tx: int = posmod(s.colony.home.x - 600 + i * 37, Defs.WORLD_W)
+			var ty: int = clampi(s.colony.home.y - 300 + (i * 53) % 600, 0, Defs.WORLD_H - 1)
+			var xs: int = tx * Defs.SUB + (i * 31) % Defs.SUB
+			var ys: int = ty * Defs.SUB + (i * 17) % Defs.SUB
+			var b: int = Weather.cell_at(s, tx, ty)
+			var es: int = (AD.NIGHT_SIGHT_PCT if night else 100) * Weather.sight_pct_b(b, Defs.Difficulty.HARD) / 100
+			var eh: int = (AD.NIGHT_HIT if night else 0) + Weather.hit_bp_b(b, Defs.Difficulty.HARD)
+			if a.wx_sight(xs, ys) != es or a.wx_hit(xs, ys) != eh:
+				bad += 1
+	t.check(bad == 0, "army env lookup differs at %d unit cells" % bad)
+	a.wx_env(s, false)
+	var hxs: int = s.colony.home.x * Defs.SUB
+	var hys: int = s.colony.home.y * Defs.SUB
+	t.check(a.wx_sight(hxs, hys) == WD.FOG_SIGHT_PCT and a.wx_hit(hxs, hys) == WD.FOG_HIT_BP, "fog at home: sight %d hit %d" % [a.wx_sight(hxs, hys), a.wx_hit(hxs, hys)])
+
+# --- save / load ---------------------------------------------------------------------------------------------------
+
+## v9 round trip (the joiner's snapshot is the same JSON): flag, calendar, counters, forced systems and the table come
+## back; the two sims stay in step across an epoch boundary. A v9 save without "wx" is refused; a pre-weather build
+## (reads 1..7, and 8 only with "sun") refuses v9; a pending switch saves v9 too.
+func test_weather_save_round_trip_and_refusal(t) -> void:
+	var s = _wx_world(Defs.Difficulty.HARD)
+	s.tick = 3 * WD.EPOCH - 200
+	Weather.force(s, Weather.SNOW, s.colony.home.x + 40, s.colony.home.y, 30 * 400, 3)
+	s.colony.drought_days = 2
+	s.colony.rain_s = 77
+	for i in 30:
+		s.step()
+	t.check(_has_wx(s), "weather on: no wx entry in the hash")
+	var text: String = SaveSystem.to_json(s, 1)
+	t.check(text.contains("\"version\": %d" % SaveSystem.WEATHER_SAVE_VERSION) and SaveSystem.WEATHER_SAVE_VERSION == 9,
+		"a live-weather save is not v9")
+	var b = Sim.new()
+	var err: String = SaveSystem.from_json(text, b)
+	t.check(err == "", "weather save refused: %s" % err)
+	if err != "":
+		return
+	t.check(b.weather_on and not b.wx_pending and b.wx_since == s.wx_since and b.wx_cal == s.wx_cal and b.wx_force == s.wx_force,
+		"loaded weather %s %s %d/%d %d/%d" % [b.weather_on, b.wx_pending, b.wx_since, s.wx_since, b.wx_cal, s.wx_cal])
+	t.check(b.colony.drought_days == s.colony.drought_days and b.colony.rain_s == s.colony.rain_s, "colony counters lost")
+	t.check(Weather.table(b) == Weather.table(s) and Weather.live(b) == Weather.live(s), "table / systems differ after load")
+	t.check(b.colony.wx_cell == s.colony.wx_cell and b.colony.crop_pct == s.colony.crop_pct and b.colony.grace_pct == s.colony.grace_pct,
+		"colony weather fields differ after load")
+	t.check(b.state_hash() == s.state_hash(), "hash differs after the weather save round trip")
+	var bad := 0
+	for i in 400:   # crosses the epoch boundary at 3 * EPOCH
+		s.step()
+		b.step()
+		if s.state_hash() != b.state_hash() or Weather.table(s) != Weather.table(b):
+			bad += 1
+	t.check(bad == 0, "loaded weather world drifts: %d ticks" % bad)
+	# refusals
+	var d: Dictionary = JSON.parse_string(text)
+	d["sim"].erase("wx")
+	t.check(SaveSystem.from_json(JSON.stringify(d), Sim.new()) != "", "a v9 save with no wx key loaded")
+	t.check(not _pre_weather_reads(9, true) and _pre_weather_reads(8, true) and _pre_weather_reads(7, false),
+		"a pre-weather build would read a v9 save")
+	t.check(SaveSystem.WEATHER_SAVE_VERSION > SaveSystem.SUN_SAVE_VERSION and SaveSystem.SUN_SAVE_VERSION > SaveSystem.SAVE_VERSION, "versions")
+	var p = Sim.new()
+	p.new_game(SEED)
+	p.wx_pending = true
+	var pt: String = SaveSystem.to_json(p, 1)
+	var q = Sim.new()
+	t.check(pt.contains("\"version\": 9") and SaveSystem.from_json(pt, q) == "" and q.wx_pending and not q.weather_on,
+		"a pending-switch save does not round trip as v9")
+	# sun on + weather on: still v9 (both keys)
+	p.sun_on = true
+	t.check(SaveSystem.save_version_for(p) == 9 and p.to_dict().has("sun") and p.to_dict().has("wx"), "sun + weather: not v9 with both keys")
+
+## The v8 build's rule (save_system.gd at 7a1c5a88): 1..7, or 8 with a "sun" key.
+func _pre_weather_reads(v: int, has_sun: bool) -> bool:
+	return (v >= 1 and v <= 7) or (v == 8 and has_sun)
