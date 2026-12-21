@@ -19,6 +19,7 @@ const MeView = preload("res://game/me_view.gd")
 const WeatherView = preload("res://game/weather_view.gd")   # lane sun-l5: rain / snow / fog / wind / edge haze
 const MAX_LIGHTS := 32
 const MAX_DARK := 0.65              # grade darkness at full night (lane sun-l5 LK7: was 0.78, the art sample's; lifted by looking)
+const NIGHT_LIFT := 0.15            # lane sun-l5 LK7: deep-night tint brightened this much (hue kept; dusk untouched)
 const HERO_LIGHT_TILES := 3.5
 const FIRE_FLICKER := 0.10
 ## Lit buildings: kind -> [radius tiles, strength, flicker, light point in tiles from the footprint's top-left].
@@ -138,7 +139,9 @@ static func tint_at(t: int) -> Color:
 		c = P.TINT_NIGHT.lerp(P.TINT_DAWN, clampf((1.0 - d) / 0.65, 0.0, 1.0))
 	else:
 		c = P.TINT_DAWN.lerp(P.TINT_DAY, clampf(1.0 - d / 0.35, 0.0, 1.0)) if d > 0.0 else P.TINT_DAY
-	return c.lerp(Color.WHITE, 0.55 * (1.0 - smoothstep(0.1, 0.4, d)))
+	c = c.lerp(Color.WHITE, 0.55 * (1.0 - smoothstep(0.1, 0.4, d)))
+	var k := 1.0 + NIGHT_LIFT * smoothstep(0.6, 1.0, d)
+	return Color(c.r * k, c.g * k, c.b * k)
 
 ## main: for tile_to_screen / zoom / screen_center. visible = false hides it (map view, title).
 func update_frame(sim, main, delta: float, visible_now: bool) -> void:
