@@ -553,7 +553,7 @@ func scene_test_dock_category_jump_and_wheel_row(t) -> void:
 	t.root.add_child(dock)
 	dock.refresh(s)
 	dock.size = Vector2(dock.get_combined_minimum_size().x, 420)
-	for c in [dock, dock.get_child(0), dock.scroll, dock.list, dock.cat_strip]:
+	for c in [dock, dock.get_child(0), dock.scroll, dock.pad, dock.list, dock.cat_strip]:
 		(c as Node).notification(Container.NOTIFICATION_SORT_CHILDREN)
 	dock.scroll.notification(Container.NOTIFICATION_SORT_CHILDREN)
 	t.check(dock.cat_strip.get_node_or_null("Cat_Transport") != null, "no Transport chip in the category strip")
@@ -574,7 +574,7 @@ func scene_test_dock_category_jump_and_wheel_row(t) -> void:
 		(dock.rows[id] as Control).visible = vis0[id]
 	dock._sync_chips()
 	t.check((dock._cat_chips["Transport"] as Control).visible, "Transport chip hidden with its bridge rows shown")
-	for c in [dock.list, dock.scroll]:
+	for c in [dock.list, dock.scroll, dock.pad, dock.list]:
 		(c as Node).notification(Container.NOTIFICATION_SORT_CHILDREN)
 	# the jump: a real click on the chip's gui_input
 	var ev := _mouse(MOUSE_BUTTON_LEFT, true, Vector2.ZERO)

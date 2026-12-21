@@ -46,6 +46,7 @@ var hand := ""                       # the building in hand (its row is framed)
 var rows := {}                       # id -> row (PanelContainer)
 var scroll: ScrollContainer
 var list: VBoxContainer
+var pad: MarginContainer             # round the list: keeps the cards SCROLL_GAP clear of the scroll bar (_gutter)
 var _costs := {}                     # id -> cost Label
 var _bodies := {}                    # id -> the row's HBox (dimmed when locked)
 var _cost_text := {}                 # id -> its plain cost text
@@ -120,12 +121,17 @@ func _init() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.clip_contents = true          # (the default, kept explicit: rows never draw over the header)
 	scroll.gui_input.connect(_on_scroll_input)
-	_gutter()
 	col.add_child(scroll)
 	list = VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_sep(list, 2)
-	scroll.add_child(list)
+	pad = MarginContainer.new()
+	pad.name = "ListPad"
+	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pad.add_child(list)
+	scroll.add_child(pad)
+	_gutter()
 	var hint := Label.new()
 	hint.name = "Hint"
 	hint.text = "Click: place   Drag: pan\nRight-click / Esc: drop\nDel: cancel a site"
@@ -697,19 +703,16 @@ static func wrap_art(text: String, w: int) -> String:
 	return "\n".join(lines)
 
 ## The wrap width: the text column less 2 art px of slack (the glyph outline never reaches the column's edge).
-## look-lk5 #8: the cards stopped flush against the scroll bar, its dark grabber sat on their right frame and the
-## last words of a long cost ("60 planks, 5 parts") read as cut off. The list now keeps SCROLL_GAP art px clear of
-## the bar: the scroll's panel box gets a right margin (counted in the dock's minimum width, so the cards never get
-## squeezed back under the bar) and the bar keeps to the far edge (scrollbar_margin_right 0; its default -1 follows
-## the panel margin, which moved the bar in with the cards).
-func _gutter() -> void:
-	var sb := StyleBoxEmpty.new()
-	sb.content_margin_right = GameTheme.px(SCROLL_GAP)
-	scroll.add_theme_stylebox_override(&"panel", sb)
-	scroll.add_theme_constant_override(&"scrollbar_margin_right", 0)
-
 func _wrap_w() -> int:
 	return _text_w - 2
+
+## look-lk5 #8 + lv-port-2: the cards keep SCROLL_GAP art px clear of the scroll bar, and the bar has the width its art
+## is drawn for (as the inventory's). It was 2 art px wide, flush against the cards: the sliver of its dark grabber
+## read as a "(" after the cost beside it ("30 stone ("), as if the line was cut. The gap is a margin round the list
+## (counted in the dock's width); the scroll's own panel margin moved the bar in along with the cards.
+func _gutter() -> void:
+	pad.add_theme_constant_override(&"margin_right", int(GameTheme.px(SCROLL_GAP)))
+	scroll.get_v_scroll_bar().custom_minimum_size.x = GameTheme.px(Inventory.SCROLLBAR_W)
 
 ## Compact rows: the theme's Slot boxes with tighter content margins (re-made at each ui scale).
 func _restyle(r: Control) -> void:

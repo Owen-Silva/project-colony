@@ -351,13 +351,11 @@ func scene_test_lk5_dock_cards_fit_and_clear_the_bar(t) -> void:
 		_sort_tree(dock)
 		var bar: ScrollBar = dock.scroll.get_v_scroll_bar()
 		t.check(bar.visible, "%s: the list scrolls (bar shown)" % vp)
-		# The bar is placed by a deferred call (no frame runs here), so find its left edge the way
-		# ScrollContainer does: the scroll's right edge, less the bar margin (-1 = the panel's), less the bar.
+		# The bar is placed by a deferred call (no frame runs here): its left edge is the scroll's right edge less the
+		# scroll's panel margin (none) less the bar. The live bar's own rect is checked in tools/qa/levelsqa.gd.
 		var sr: Rect2 = dock.scroll.get_global_rect()
-		var bm: int = dock.scroll.get_theme_constant(&"scrollbar_margin_right")
-		if bm < 0:
-			bm = int(dock.scroll.get_theme_stylebox(&"panel").get_margin(SIDE_RIGHT))
-		var bar_l: float = sr.end.x - bm - bar.get_combined_minimum_size().x
+		var bar_l: float = sr.end.x - dock.scroll.get_theme_stylebox(&"panel").get_margin(SIDE_RIGHT) - bar.get_combined_minimum_size().x
+		t.check(bar.get_combined_minimum_size().x >= 8 * k, "%s: scroll bar %.0f px wide, its art needs %d" % [vp, bar.get_combined_minimum_size().x, 8 * k])
 		var bad := 0
 		for id in dock.rows:
 			var r: Control = dock.rows[id]
@@ -368,21 +366,53 @@ func scene_test_lk5_dock_cards_fit_and_clear_the_bar(t) -> void:
 				bad += 1
 				if bad <= 3:
 					t.check(false, "%s: card %s ends at %.0f, bar starts at %.0f (want a %d px gap; scroll %.0f..%.0f, bar w %.0f, list w %.0f min %.0f)" % [vp, id, rr.end.x, bar_l, int(GameTheme.px(BuildDock.SCROLL_GAP)), sr.position.x, sr.end.x, bar.get_combined_minimum_size().x, dock.list.size.x, dock.list.get_combined_minimum_size().x])
-			var sb: StyleBox = r.get_theme_stylebox(&"panel")
-			var inner_r: float = rr.end.x - sb.get_margin(SIDE_RIGHT)
-			for l in r.find_children("*", "Label", true, false):
-				var lab := l as Label
-				if not lab.is_visible_in_tree() or lab.text == "":
-					continue
-				var f := lab.get_theme_font(&"font")
-				var fs := lab.get_theme_font_size(&"font_size")
-				var lr := lab.get_global_rect()
-				for ln in lab.text.split("\n"):
-					var w: float = f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-					if w > lr.size.x + 0.5 or lr.position.x + w > inner_r + 0.5:
-						bad += 1
-						if bad <= 3:
-							t.check(false, "%s: %s '%s' %.0f px wide in a %.0f px label (card inner right %.0f, label x %.0f)" % [vp, id, ln, w, lr.size.x, inner_r, lr.position.x])
+			bad += _card_text(t, r, str(vp), id)
 		t.check(bad == 0, "%s: %d card overflows" % [vp, bad])
+		_level_costs_fit(t, dock, str(vp))
 		dock.free()
 	GameTheme.ui_scale = keep
+
+## Names / costs of one laid-out card that are wider than their label or end past the card's content box.
+func _card_text(t, r: Control, tag: String, id: String) -> int:
+	var bad := 0
+	var sb: StyleBox = r.get_theme_stylebox(&"panel")
+	var inner_r: float = r.get_global_rect().end.x - sb.get_margin(SIDE_RIGHT)
+	for l in r.find_children("*", "Label", true, false):
+		var lab := l as Label
+		if not lab.is_visible_in_tree() or lab.text == "":
+			continue
+		var f := lab.get_theme_font(&"font")
+		var fs := lab.get_theme_font_size(&"font_size")
+		var lr := lab.get_global_rect()
+		for ln in lab.text.split("\n"):
+			var w: float = f.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+			if w > lr.size.x + 0.5 or lr.position.x + w > inner_r + 0.5:
+				bad += 1
+				if bad <= 3:
+					t.check(false, "%s: %s '%s' %.0f px wide in a %.0f px label (card inner right %.0f, label x %.0f)" % [tag, id, ln, w, lr.size.x, inner_r, lr.position.x])
+	return bad
+
+## lv-port-2: the cost of EVERY level of every levelled kind (bricks, concrete, glass, electronics, space alloy...) on
+## its card, locks lifted so the cost shows: whole text there, every line inside the card.
+func _level_costs_fit(t, dock, tag: String) -> void:
+	var bad := 0
+	var n := 0
+	var words := {}
+	for fam in dock._fam_kinds:
+		for pr in dock._fam_kinds[fam]:
+			var id := String(pr[0])
+			dock.choose_level(String(fam), id, int(pr[1]))
+			for d in [dock._locked, dock._lvlock, dock._short]:
+				d.erase(id)
+			dock._restate(id)
+			(dock.rows[id] as Control).visible = true
+			_sort_tree(dock)
+			n += 1
+			var want := String(dock._cost_text[id])
+			var got := String(dock._costs[id].text).replace("\n", " ")
+			t.check(got == want, "%s: %s L%d shows '%s', costs '%s'" % [tag, id, int(pr[1]), got, want])
+			for w in want.split(", "):
+				words[w.substr(w.find(" ") + 1)] = true
+			bad += _card_text(t, dock.rows[id], tag, "%s L%d" % [id, int(pr[1])])
+	print("  lk5 dock %s: %d level costs, goods %s" % [tag, n, ", ".join(words.keys())])
+	t.check(n > 20 and bad == 0, "%s: %d of %d level costs don't fit their card" % [tag, bad, n])

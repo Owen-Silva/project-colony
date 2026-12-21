@@ -23,6 +23,7 @@ class Errs extends Logger:
 
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const Growth = preload("res://sim/levels_growth.gd")
 const Contract = preload("res://ui/contract.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")
@@ -343,6 +344,12 @@ func dock_picker() -> void:
 	var row: Control = dock.rows[dock.family_shown("homes")]
 	dock.scroll.ensure_control_visible(row)
 	await _frames(3)
+	# lv-port-2: the live scroll bar is as wide as its art and clear of the cards (a sliver of it read as "(")
+	var vb: Rect2 = dock.scroll.get_v_scroll_bar().get_global_rect()
+	var k := float(GameTheme.ui_scale)
+	check(vb.size.x >= 8.0 * k and vb.position.x >= row.get_global_rect().end.x + 3.0 * k - 0.5
+		and dock.scroll.get_global_rect().grow(0.5).encloses(vb), w, "scroll bar", "8 art px wide, 3 clear of the cards, inside the list",
+		"bar %s card %s list %s" % [vb, row.get_global_rect(), dock.scroll.get_global_rect()])
 	await shot("dock_level_picker")
 	var chips: Array = dock._chips[dock.family_shown("homes")]
 	var pr0 := press(chips[0][0])
