@@ -762,7 +762,7 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 		text += ", you offered %s" % ("an alliance" if mine == Rel.PACT_ALLY else "peace")
 		btn = [["Take back", "withdraw", mine]]
 	else:
-		if k == Rel.PACT_NONE or (k == Rel.PACT_PEACE and left > 0):
+		if k == Rel.PACT_NONE or left > 0:     # (an ending pact, of either kind: peace can take its place)
 			btn.append(["Offer peace", "offer", Rel.PACT_PEACE])
 		if k != Rel.PACT_ALLY or left > 0:
 			btn.append(["Offer alliance", "offer", Rel.PACT_ALLY])
