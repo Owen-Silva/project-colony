@@ -485,7 +485,8 @@ func test_pacts_stop_turret_and_trap(t) -> void:
 			return hurt
 		_all_phases(t, s, "trap", kind, trap)
 
-## A wall piece of a partner takes nothing, by hand or by a breaking squad.
+## A wall piece of a partner takes nothing. Played on Hard: on Chill a colony with three buildings or fewer takes no
+## building damage from another player at all, war or not (relations.gd building_damage).
 func test_pacts_stop_wall_damage(t) -> void:
 	for kind in ["peace", "ally"]:
 		var w := WB._duo(t, WB.SEED_B)
@@ -496,6 +497,7 @@ func test_pacts_stop_wall_damage(t) -> void:
 		s.step()
 		_open(s)
 		var at := WB._free_run(s, c1, 2)
+		s._set_difficulty(Defs.Difficulty.HARD)
 		t.check(c1.walls.place(at.x, at.y, Walls.GATE, AD.player_faction(1), 1) == "", "gate piece")
 		s._walls_view()
 		var u: int = s.army.spawn("militia", AD.player_faction(0), at.x * AD.SUB + AD.SUB / 2, (at.y + 1) * AD.SUB + AD.SUB / 2)
