@@ -15,7 +15,10 @@ extends SceneTree
 ##   vers  : a raw hello with an old protocol, then the real UI with another game version
 ## Perf mode (--mode=perf, headless): host + p2..p6 join at once, then everyone walks for --play=S seconds; each
 ## prints "MPQA PERF <role> ..." (turns/s, stalls, desyncs, fps).
-## Usage: <godot> --path . -s tools/qa/mp_real.gd -- --role=host --out=DIR [--mode=story|perf] [--profile=N]
+## Sunon mode (--mode=sunon, headless, roles host + sam; lane sun-a): the host types "/sun on" mid-day in the real
+## console; both cross the next planet dawn and two more days with matching checkpoint hashes; a save after it is v8
+## and reloads. Prints "SUNON <role> ...".
+## Usage: <godot> --path . -s tools/qa/mp_real.gd -- --role=host --out=DIR [--mode=story|perf|sunon] [--profile=N]
 ##        [--mp-url=ws://127.0.0.1:41730]   (tools/qa/cloud_mp_real.sh)
 
 const QaLib = preload("res://tools/qa/qa_lib.gd")
@@ -23,6 +26,9 @@ const TitleMore = preload("res://tools/qa/title_more.gd")   # v021-fixup: press 
 const Session = preload("res://net/session.gd")
 const Contract = preload("res://ui/contract.gd")
 const Names = preload("res://sim/names.gd")
+const SunQ = preload("res://sim/sun.gd")       # lane sun-a: --mode=sunon
+const DefsQ = preload("res://sim/defs.gd")
+const SimQ = preload("res://sim/sim.gd")
 
 var main
 var qa
@@ -561,6 +567,8 @@ func _run() -> void:
 	await qa.wait(1.0)
 	if mode == "perf":
 		await _perf()
+	elif mode == "sunon":
+		await _sunon()
 	else:
 		match role:
 			"host": await _host()
@@ -624,7 +632,10 @@ func _host_start() -> String:
 	var code := String(net().code) if net() else ""
 	check("hosting toast shows the invite code", "a visible text with " + code, str(toast), str(toast).contains(code))
 	var clip := DisplayServer.clipboard_get()
-	check("invite code copied to the clipboard", code, clip, clip.strip_edges() == code)
+	if DisplayServer.get_name() == "headless":   # lane sun-a: the headless display server has no clipboard (perf, sunon)
+		skip("invite code copied to the clipboard", "headless: no clipboard")
+	else:
+		check("invite code copied to the clipboard", code, clip, clip.strip_edges() == code)
 	await shot("hosting")
 	var wt := String(net().world_title()) if net() != null else ""
 	check("host: one world name (HUD planet == world_title == the rerolled meta name)", planet,
@@ -1420,6 +1431,187 @@ func _perf() -> void:
 	if role == "host":
 		await until(func(): return _count_flags("perf_done_") >= n_players, 60.0)
 		await qa.wait(2.0)
+
+# --- sunon (headless, host + sam): "/sun on" typed into a running shared world (lane sun-a) -------------------------
+
+var _cps := {}   # lockstep turn -> "tick hash" (my own checkpoints)
+
+## Lane sun-a: the host types "/sun on" mid-day through the real console (the / key, the letters, Enter); both
+## machines get the switch armed, cross the next planet dawn (the sun comes on, the host's local clock continuous)
+## and two more days at 3x with every common lockstep checkpoint hash equal and no resync; then the host saves the
+## world (main.save_world, the real path): v8 with "sun", and it reloads to the same state hash. Sam (a guest) types
+## "/sun on" first and is refused. Prints "SUNON <role> ..." lines.
+func _sunon() -> void:
+	if role == "host":
+		var code := await _host_start()
+		if code == "":
+			return
+		flag("code", code)
+		var ok := await until(func(): return net() != null and net().players_info().size() >= 2 and _all_online(), 300.0)
+		check("sunon: sam joined", "2 online", roster_names(), ok)
+		if not ok:
+			flag("end", "sam never joined")
+			return
+		flag("all_in")
+	else:
+		var code := await wait_flag("code", 300.0)
+		if code == "" or not await _join_new(code, "Sam"):
+			flag("end", "sam could not join")
+			return
+		if await wait_flag("all_in", 300.0) == "":
+			return
+	var n = net()
+	if n == null:
+		check("sunon: %s has a session" % role, "a session", "none", false)
+		return
+	n.ls.checkpoint.connect(func(u, tk, h): _cps[u] = "%d %d" % [tk, h])
+	var host_only: String = load("res://ui/console.gd").HOST_ONLY
+	if role != "host":
+		await _type_console("sun on")
+		var last := _console_last()
+		check("sunon: a guest's /sun on is refused (host only)", host_only + ", nothing armed",
+			"'%s', pending %s" % [last, main.sim.sun_pending], last == host_only and not main.sim.sun_pending)
+		flag("sam_tried")
+	else:
+		await wait_flag("sam_tried", 120.0)
+		for i in 2:
+			await qa.tap(KEY_EQUAL)   # the real speed-up key, twice: 3x
+		var ok := await until(func(): return main.sim.speed == 3, 10.0)
+		check("sunon: host speeds up to 3x (= key)", "speed 3", "speed %d" % main.sim.speed, ok)
+		var lo: int = DefsQ.NIGHT_START / 3
+		var hi: int = DefsQ.NIGHT_START / 2
+		ok = await until(func(): return main.sim.day_time >= lo and main.sim.day_time < hi, 400.0)
+		check("sunon: host reaches mid-day before typing", "day_time in [%d, %d)" % [lo, hi],
+			"day %d day_time %d tick %d" % [main.sim.day, main.sim.day_time, main.sim.tick], ok)
+		await _type_console("sun on")
+		var last := _console_last()
+		check("sunon: the console answers the host's /sun on", "Asking for the real sun", last, last == "Asking for the real sun")
+		flag("typed", str(main.sim.tick))
+	# Both: armed by the host's command (it travels through lockstep), on at the next planet day boundary.
+	var pend_ok := await until(func(): return main.sim.sun_pending or main.sim.sun_on, 30.0)
+	var armed_msg := _event_seen("comes on at the next dawn")
+	check("sunon: %s gets the switch armed + its message" % role, "sun_pending, my messages hold 'comes on at the next dawn'",
+		"pending %s on %s, message '%s'" % [main.sim.sun_pending, main.sim.sun_on, armed_msg], pend_ok and armed_msg != "")
+	var day_armed: int = main.sim.day
+	var on_ok := await until(func(): return main.sim.sun_on, 900.0)
+	var s = main.sim
+	var hx: int = s.players[0].colony.home.x
+	var lt: int = SunQ.local_time(s.day_time, hx)
+	var since: int = s.sun_since
+	var el: int = s.tick - since
+	var day_on: int = s.day
+	var line := "since %d day %d (armed on day %d) day_time %d host_home_x %d offset %d host_local %d ticks_since %d" % [
+		since, s.day, day_armed, s.day_time, hx, SunQ.offset(hx), lt, el]
+	print("SUNON %s on %s" % [role, line])
+	check("sunon: %s: the sun comes on at the planet dawn, the host's local clock continuous" % role,
+		"sun_on, not pending, host local time = ticks since the switch (+-1)", line,
+		on_ok and not s.sun_pending and absi(lt - el) <= 1)
+	await qa.wait(1.0)
+	var up_msg := _event_seen("The real sun is up")
+	check("sunon: %s gets 'The real sun is up'" % role, "in my messages", "'%s'" % up_msg, up_msg != "")
+	flag("since_" + role, str(since))
+	# Two more days on the real sun, hashes compared at every checkpoint.
+	var end_tick := since + 2 * DefsQ.DAY_TICKS + 600
+	var ok2 := await until(func(): return main.sim.tick >= end_tick or net() == null or String(net().ls.stopped) != "", 1200.0)
+	s = main.sim
+	n = net()
+	var res := "tick %d day %d (on at day %d) since %d speed %d resyncs %d out_of_step '%s' stopped '%s' checkpoints %d" % [
+		s.tick, s.day, day_on, s.sun_since, s.speed, int(n.ls.resyncs) if n else -1,
+		String(n.ls.out_of_step) if n else "?", String(n.ls.stopped) if n else "no session", _cps.size()]
+	print("SUNON %s end %s" % [role, res])
+	check("sunon: %s runs two more planet days on the real sun with no desync" % role,
+		"tick >= %d, day +2, resyncs 0, in step, not stopped" % end_tick, res,
+		ok2 and n != null and s.tick >= end_tick and s.day >= day_on + 2 and int(n.ls.resyncs) == 0
+		and String(n.ls.out_of_step) == "" and String(n.ls.stopped) == "" and s.sun_on and s.sun_since == since)
+	var cl: PackedStringArray = []
+	for u in _cps:
+		cl.append("%d %s" % [u, _cps[u]])
+	var f := FileAccess.open(bus.path_join("cps_" + role), FileAccess.WRITE)
+	if f != null:
+		f.store_string("\n".join(cl))
+		f.close()
+	flag("done_" + role)
+	if role != "host":
+		await wait_flag("host_done", 300.0)
+		return
+	await wait_flag("done_sam", 300.0)
+	_sunon_compare(since)
+	_sunon_save(since)
+	flag("host_done")
+
+## Host: my checkpoints against sam's, turn by turn.
+func _sunon_compare(since: int) -> void:
+	var theirs := {}
+	for l in FileAccess.get_file_as_string(bus.path_join("cps_sam")).split("\n", false):
+		var p := l.split(" ")
+		if p.size() == 3:
+			theirs[int(p[0])] = "%s %s" % [p[1], p[2]]
+	var common := 0
+	var after := 0
+	var bad: Array = []
+	for u in _cps:
+		if not theirs.has(u):
+			continue
+		common += 1
+		if int(String(_cps[u]).split(" ")[0]) > since:
+			after += 1
+		if theirs[u] != _cps[u]:
+			bad.append("u%d host %s sam %s" % [u, _cps[u], theirs[u]])
+	var need := (2 * DefsQ.DAY_TICKS) / (3 * 90) - 10   # 3 ticks a turn at 3x, a checkpoint every 90 turns
+	var sam_since := read_flag("since_sam")
+	var line := "host checkpoints %d, sam %d, common %d (after the switch %d), mismatched %d %s; sun_since host %d sam %s" % [
+		_cps.size(), theirs.size(), common, after, bad.size(), str(bad.slice(0, 3)), since, sam_since]
+	print("SUNON host hashes " + line)
+	check("sunon: host and sam checkpoint hashes match through the switch and two days", "0 mismatched, >= %d common after the switch, same sun_since" % need,
+		line, bad.is_empty() and after >= need and sam_since == str(since))
+
+## Host: Save (the real path) after the switch: v8 with "sun"; it reloads to the same state hash.
+func _sunon_save(since: int) -> void:
+	var err: String = main.save_world()
+	var h0: int = main.sim.state_hash()
+	var tick0: int = main.sim.tick
+	var path: String = main.world_store.world_dir(main.world_id) + load("res://game/world_store.gd").SAVE_FILE
+	var text := FileAccess.get_file_as_string(path)
+	var d = JSON.parse_string(text)
+	var v := int(d.get("version", -1)) if d is Dictionary else -1
+	var sun = d["sim"].get("sun") if d is Dictionary and d.get("sim") is Dictionary else null
+	var b = SimQ.new()
+	var lerr: String = main.world_store.load_sim(main.world_id, b)
+	var hb: int = b.state_hash() if lerr == "" else 0
+	var line := "save err '%s' bytes %d version %d sun %s; reload err '%s' tick %d/%d sun_on %s since %d hash %d/%d" % [
+		err, text.length(), v, str(sun), lerr, b.tick, tick0, b.sun_on, b.sun_since, hb, h0]
+	print("SUNON host save " + line)
+	check("sunon: a save after the switch is v8 with 'sun' and reloads to the same state", "version 8, sun [true, false, %d], same hash" % since,
+		line, err == "" and v == 8 and sun is Array and bool(sun[0]) and not bool(sun[1]) and int(sun[2]) == since
+		and lerr == "" and b.sun_on and b.sun_since == since and hb == h0)
+
+## Opens the console with the real / key, types `text` key by key and presses Enter (checked).
+func _type_console(text: String) -> void:
+	await qa.tap(KEY_SLASH)
+	await qa.frames(2)
+	var open: bool = main.console.is_open()
+	await qa.type_text(text)
+	await qa.frames(2)
+	var got: String = main.console.edit.text
+	await qa.tap(KEY_ENTER)
+	await qa.frames(3)
+	check("sunon: %s types '/%s' in the real console and Enter sends it" % [role, text], "opened by /, line '/%s', closed after Enter" % text,
+		"opened %s, line '%s', open after Enter %s" % [open, got, main.console.is_open()],
+		open and got.strip_edges() == "/" + text and not main.console.is_open())
+
+func _console_last() -> String:
+	var l: Array = main.console.lines
+	return String(l[-1][0]) if not l.is_empty() else ""
+
+## My messages (the "?" helper's history, fed from sim.events by main) holding `sub`, newest; "" = none.
+func _event_seen(sub: String) -> String:
+	if main.helper == null:
+		return ""
+	var items: Array = main.helper.events.items()
+	for i in range(items.size() - 1, -1, -1):
+		if String(items[i][2]).contains(sub):
+			return String(items[i][2]).left(120)
+	return ""
 
 func _all_online() -> bool:
 	for p in net().players_info():
