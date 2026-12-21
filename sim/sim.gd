@@ -1110,6 +1110,10 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
 		# stage 5: army commands, validated in Army; navy-n5 appended the ship ones (PROTO 7)
 		"army_order", "army_focus", "squad_set", "army_spawn", "ship_order", "unload_at", "return_to_base", "air_order", "ship_board":
+			var pr: String = relations.pact_refusal(self, _acting, cmd) if relations != null else ""
+			if pr != "":     # pacts-a1: no attack order on a pact partner
+				event(pr, _acting)
+				return
 			var was_s = army.sim
 			if ty in NAVY_SQ or CommandsArmy.spawns_plane(cmd):    # navy-n14: a plane army_spawn finds an airport
 				army.sim = self     # navy-n5: return_to_base reads the port registry (unbound again: no RefCounted cycle)
@@ -1121,6 +1125,8 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			var why_p: String = relations.set_pvp(bool(cmd.get("on", true)), int(cmd.get("by", 0)), tick)
 			if why_p != "":
 				event("Can't change PvP: %s." % why_p, _acting)
+		"pact":   # pacts-a1 (PLAYER): peace and alliances, relations.gd H16
+			relations.pact_cmd(self, _acting, cmd)
 		"wall":   # army wave 1 (walls.gd hooks)
 			_wall_run(cmd)
 		"wall_remove":
@@ -1299,6 +1305,7 @@ func _step_multi() -> void:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
 	_flush_hero()       # creatures may have hurt player 0's hero
 	if relations != null and (relations.active() or _rel_key > 0):
+		if not relations.pacts.is_empty(): relations.pact_step(self)   # pacts-a1: offers and notices that end now
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	var live: int = army.live
 	if live != 0:
@@ -3210,6 +3217,8 @@ func _rel_sync() -> void:
 	for p in players:
 		if p.colony != null and p.colony.walls != null:
 			p.colony.walls.shield_mask = m
+			p.colony.walls.friend_mask = relations.pact_mask(p.pid, 2)   # pacts-a1: open gates let allies through
+			p.colony.walls.shut_mask = relations.pact_mask(p.pid, 1)     # and stay shut to a peace partner
 
 ## Hash words of raids, relations and every used walls layer, each only when it has state (peace hashes unchanged).
 func _war_state() -> Array:

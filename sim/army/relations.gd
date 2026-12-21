@@ -500,6 +500,111 @@ func pact_tick(t: int) -> PackedInt32Array:
 	_pact_derive()
 	return out
 
+# --- Pacts in the sim (sim.gd calls these; the messages and the refusals live here, not in sim.gd) ----------------
+
+static func _pname(sim, pid: int) -> String:
+	var nm := String(sim.players[pid].name) if pid >= 0 and pid < sim.players.size() else ""
+	return nm if nm != "" else "Player %d" % (pid + 1)
+
+static func _offer_word(kind: int) -> String:
+	return "an alliance" if kind == PACT_ALLY else "peace"
+
+## The "pact" command from player `who`: apply it and tell both sides (accept and break: everyone).
+func pact_cmd(sim, who: int, cmd: Dictionary) -> void:
+	var to := int(cmd.get("to", -1))
+	var r := pact(who, to, str(cmd.get("op", "")), PACT_KINDS.find(str(cmd.get("kind", ""))), sim.tick)
+	if r.has("err"):
+		sim.event("Can't do that: %s." % r.err, who)
+		return
+	var me := _pname(sim, who)
+	var you := _pname(sim, to)
+	var w := _offer_word(int(r.kind))
+	match String(r.did):
+		"offer":
+			sim.event("You offered %s %s." % [you, w], who)
+			sim.event("%s offers you %s. Answer in the players list." % [me, w], to)
+		"withdraw":
+			sim.event("You took back your offer of %s to %s." % [w, you], who)
+			sim.event("%s took back the offer of %s." % [me, w], to)
+		"decline":
+			sim.event("You turned down %s with %s." % [w, you], who)
+			sim.event("%s turned down your offer of %s." % [me, w], to)
+		"accept":
+			_stand_down(sim, who, to)
+			_stand_down(sim, to, who)
+			sim.event(("%s and %s are now allies." if int(r.kind) == PACT_ALLY else "%s and %s made peace.") % [me, you])
+		"break":
+			sim.event("%s broke the %s with %s. It ends in 1 day." % [me, "alliance" if int(r.kind) == PACT_ALLY else "peace", you])
+
+## Offers and notices that end at this tick (sim.gd _step_multi, just before _rel_sync).
+func pact_step(sim) -> void:
+	var ev := pact_tick(sim.tick)
+	for i in range(0, ev.size(), 4):
+		var a := _pname(sim, ev[i + 1])
+		var b := _pname(sim, ev[i + 2])
+		if ev[i] == 1:
+			sim.event("Your offer of %s to %s ran out." % [_offer_word(ev[i + 3]), b], ev[i + 1])
+			sim.event("The offer of %s from %s ran out." % [_offer_word(ev[i + 3]), a], ev[i + 2])
+		else:
+			sim.event("The %s between %s and %s is over." % ["alliance" if ev[i + 3] == PACT_ALLY else "peace", a, b])
+
+## Why player `who` may not give this army order ("" = no pact in the way). Reads only: the UI asks it too, before
+## it sends. attack = the target unit's owner; engage, fire_area and an air strike = whose building or wall stands
+## on the tile. Every other order passes.
+func pact_refusal(sim, who: int, cmd: Dictionary) -> String:
+	if _pact_bits == 0:
+		return ""
+	var ty := String(cmd.get("type", ""))
+	var op := String(cmd.get("op", ""))
+	var foe := -1
+	if ty == "army_order" and op == "attack":
+		foe = _unit_pid(sim.army, int(cmd.get("target", -1)))
+	elif (ty == "army_order" and (op == "engage" or op == "fire_area")) or (ty == "air_order" and op == "strike"):
+		foe = _partner_at(sim, who, int(cmd.get("x", -1)), int(cmd.get("y", -1)))
+		if foe < 0 and int(cmd.get("x2", -1)) >= 0:
+			foe = _partner_at(sim, who, int(cmd.get("x2", -1)), int(cmd.get("y2", -1)))
+	var k := pact_of(who, foe)
+	if k == PACT_NONE:
+		return ""
+	var nm := _pname(sim, foe)
+	if pact_left(who, foe, sim.tick) > 0:
+		return "Your %s with %s has not ended yet." % ["alliance" if k == PACT_ALLY else "peace", nm]
+	return ("You are allied with %s. Break it first." if k == PACT_ALLY else "You have a peace with %s. Break it first.") % nm
+
+static func _unit_pid(army, u: int) -> int:
+	return AD.faction_pid(army.faction[u]) if u >= 0 and u < army.n and army.is_live(u) else -1
+
+## The pact partner of `who` whose building or wall piece covers tile (tx, ty), -1 none.
+func _partner_at(sim, who: int, tx: int, ty: int) -> int:
+	if tx < 0 or ty < 0:
+		return -1
+	var at := Vector2i(posmod(tx, Defs.WORLD_W), ty)
+	for p in sim.players:
+		if p.colony == null or pact_of(who, p.pid) == PACT_NONE:
+			continue
+		if p.colony.walls != null and p.colony.walls.kind_at(at.x, at.y) >= 0:
+			return p.pid
+		for b in p.colony.buildings:
+			if p.colony.dist_to_building(at, b) == 0:
+				return p.pid
+	return -1
+
+## A pact was just made: squads of a that were told to attack b's soldiers, or to shell b's buildings, stop.
+func _stand_down(sim, a: int, b: int) -> void:
+	var S = sim.army.squads
+	var O = sim.army.orders
+	for sq in S.n:
+		if S.alive[sq] == 0 or AD.faction_pid(S.faction[sq]) != a:
+			continue
+		var hit: bool = S.op[sq] == AD.Op.ATTACK and _unit_pid(sim.army, S.otarget[sq]) == b
+		if S.op[sq] == AD.Op.FIRE_AREA:
+			hit = _partner_at(sim, a, S.ox[sq] / AD.SUB, S.oy[sq] / AD.SUB) == b
+		for i in (O.queue_len(sq) if O != null else 0):
+			var r: int = O._rec(sq, i)
+			hit = hit or (O.q[r + O.F_KIND] == O.Kind.ATTACK and _unit_pid(sim.army, O.q[r + O.F_TGT]) == b)
+		if hit:
+			sim.army.apply_command({"type": "army_order", "tick": sim.tick, "squads": [sq], "op": "stop", "x": -1, "y": -1})
+
 ## Every pact and offer of pid is gone (founded afresh, removed, eliminated).
 func clear_pacts(pid: int) -> void:
 	if pacts.is_empty():
