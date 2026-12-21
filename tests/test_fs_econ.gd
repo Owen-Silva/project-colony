@@ -258,15 +258,22 @@ static func _food_news(e) -> String:
 			return String(items[i].text)
 	return ""
 
-## Lane econ-food (COLONY_FS_ACT=1): a player who does what the warning says: 3 public foragers, placed by the build
-## command, near the bushes when a forager can reach any. Returns [x, y, building id] per forager.
-static func _act_food(s) -> Array:
+## Lane econ-food (COLONY_FS_ACT): a player who acts on the warning. "1" = 3 public foragers by the build command,
+## near the bushes when a forager can reach any; "2" = 6 more works crew places by the Works crew command; "3" = both.
+## Returns [x, y, building id] per forager, then the crew places before and after.
+static func _act_food(s, how: String) -> Array:
 	var out := []
-	for i in 3:
-		var p: Vector2i = Sandbox._spot(s, "forager", s.colony.home)
-		var was: int = s.colony.buildings.size()
-		TC._send(s, preload("res://sim/commands.gd").place(s.tick, "forager", p.x, p.y))
-		out.append([p.x, p.y, int(s.colony.buildings[-1].id) if s.colony.buildings.size() > was else 0])
+	if how != "2":
+		for i in 3:
+			var p: Vector2i = Sandbox._spot(s, "forager", s.colony.home)
+			var was: int = s.colony.buildings.size()
+			TC._send(s, preload("res://sim/commands.gd").place(s.tick, "forager", p.x, p.y))
+			out.append([p.x, p.y, int(s.colony.buildings[-1].id) if s.colony.buildings.size() > was else 0])
+	if how != "1":
+		var cit = s.colony.cit
+		var n0: int = cit.crew_places()
+		TC._send(s, {"type": "cit_crew", "slots": n0 + 6, "pay": int(cit.gov.crew_pay)})
+		out.append(["crew", n0, cit.crew_places()])
 	return out
 
 static func _day_line(s, d: int) -> String:
@@ -375,8 +382,8 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 			if verbose and int(e.news.food_low) != 0 and not r.has("food_low"):
 				r.food_low = [d, int(c.hunger)]
 				print("FSECON food_low day=%d missed=%d: %s" % [d, int(c.hunger), _food_news(e)])
-				if OS.get_environment("COLONY_FS_ACT") == "1":
-					print("FSECON act %s" % str(_act_food(s)))
+				if OS.get_environment("COLONY_FS_ACT") != "":
+					print("FSECON act %s" % str(_act_food(s, OS.get_environment("COLONY_FS_ACT"))))
 			if verbose:
 				print(_day_line(s, d))
 				print(_sum_line(e, d))
