@@ -299,8 +299,9 @@ func on_letter(sim, l: Dictionary, now: int) -> String:
 		if not here:
 			var o := int(d.parties[1 - i].pid)
 			var g := _goods(int(q.res), int(q.n))
-			sim.event("The " + g + " you sent " + _who(sim, o) + " for your deal was lost on the road.", int(q.pid))
-			sim.event("The " + g + " from " + _who(sim, int(q.pid)) + " for your deal was lost on the road.", o)
+			var were := "was" if int(q.n) == 1 else "were"
+			sim.event("The " + g + " you sent " + _who(sim, o) + " for your deal " + were + " lost on the road.", int(q.pid))
+			sim.event("The " + g + " from " + _who(sim, int(q.pid)) + " for your deal " + were + " lost on the road.", o)
 	if String(d.state) == "agreed" and String(d.parties[0].goods) != "road" and String(d.parties[1].goods) != "road":
 		_close(d, "done")
 	return ""
