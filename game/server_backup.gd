@@ -90,16 +90,16 @@ static func make(world_dir: String, now: int) -> Dictionary:
 	while DirAccess.dir_exists_absolute(root(world_dir) + name):   # (two in one second, or the clock went back)
 		now += 1
 		name = name_of(now)
-	if not good(world_dir + WorldStore.SAVE_FILE):
+	if not _looks_whole(world_dir + WorldStore.SAVE_FILE):
 		return {"name": "", "error": "the world's save is missing or unreadable"}
 	var part := root(world_dir) + name + PART
 	var err := DirAccess.make_dir_recursive_absolute(part)
 	if err == OK:
 		for f in [WorldStore.SAVE_FILE, WorldStore.META_FILE, MP_FILE]:
-			if err == OK and good(world_dir + f):
+			if err == OK and _looks_whole(world_dir + f):
 				err = DirAccess.copy_absolute(world_dir + f, part.path_join(f))
-	if err == OK and not good(part.path_join(WorldStore.SAVE_FILE)):   # (a full disk)
-		err = ERR_FILE_CORRUPT
+				if err == OK and _size(part.path_join(f)) != _size(world_dir + f):   # (a full disk)
+					err = ERR_FILE_CORRUPT
 	if err == OK:
 		err = DirAccess.rename_absolute(part, root(world_dir) + name)
 	if err != OK:
@@ -163,6 +163,20 @@ static func good(path: String) -> bool:
 		return false
 	var j := JSON.new()
 	return j.parse(FileAccess.get_file_as_string(path)) == OK and j.data is Dictionary
+
+## Starts with { and ends with }: not empty, not cut short, not the zeros a power cut leaves. make's check, because
+## friends are playing while it runs and good() on a big city's save takes too long (tools/qa/backup_bench.gd). The
+## save was parsed when it was written (WorldStore.save_sim), and restore loads a backup before it trusts it.
+static func _looks_whole(path: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null or f.get_length() < 2 or f.get_8() != 0x7B:
+		return false
+	f.seek(maxi(0, f.get_length() - 8))
+	return f.get_buffer(8).get_string_from_ascii().strip_edges().ends_with("}")
+
+static func _size(path: String) -> int:
+	var f := FileAccess.open(path, FileAccess.READ)
+	return f.get_length() if f != null else -1
 
 static func _put(src: String, dst: String) -> bool:
 	var tmp := dst + ".new"

@@ -77,6 +77,26 @@ func test_server_mp_json_whole_or_old(t) -> void:
 	t.check(Backup.repair(dir).size() == 1 and FileAccess.get_file_as_string(dir + "mp.json") == first, "the whole .tmp is used")
 	WorldStore._remove_tree(dir.trim_suffix("/"))
 
+## Friends are playing while a backup is made: it copies the save, it does not read all of it.
+func test_server_backup_is_quick(t) -> void:
+	var dir: String = App._tmp(t) + "server_backup_quick/w/"
+	var rows: Array = []
+	for i in 40000:
+		rows.append({"id": i, "at": [i % 512, i / 512], "kind": "tree", "left": 12.5})
+	_put(dir + "world.json", JSON.stringify({"rows": rows}))
+	var t0 := Time.get_ticks_usec()
+	t.check(Backup.good(dir + "world.json"), "the save reads")
+	var parse := Time.get_ticks_usec() - t0
+	t0 = Time.get_ticks_usec()
+	var r := Backup.make(dir, _at("2026-12-27T18:00:00"))
+	var made := Time.get_ticks_usec() - t0
+	t.check(r.error == "" and Backup.good(Backup.root(dir) + r.name + "/world.json"), "a whole backup (%s)" % r.error)
+	t.check(made < parse, "a backup (%d us) costs less than reading the save once (%d us)" % [made, parse])
+	for cut in ["", "{", "{\"rows\": [1, 2"]:
+		_put(dir + "world.json", cut)
+		t.check(Backup.make(dir, _at("2026-12-27T19:00:00")).error != "", "a save cut short is not backed up (%d bytes)" % cut.length())
+	WorldStore._remove_tree(dir.trim_suffix("/"))
+
 func test_server_backup_repair(t) -> void:
 	var dir: String = App._tmp(t) + "server_backup_repair/w/"
 	t.check(Backup.repair(dir).is_empty(), "a new world: nothing to repair")
