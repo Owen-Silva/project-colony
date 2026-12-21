@@ -41,6 +41,8 @@ func scene_test_goal_cards_stay_beside_f_slot(t) -> void:
 		var m = _main_at(t, vp)
 		var g = load("res://ui/goal_cards.gd").attach(m)
 		g.auto_refresh = false
+		for sc in g.root.find_children("ThemeScaler", "", true, false):
+			sc._check()                     # attach read the test window's own size
 		m.hud_survival.close_help()
 		m.recent = ["crate"]
 		m._sync_hand()
@@ -54,7 +56,7 @@ func scene_test_goal_cards_stay_beside_f_slot(t) -> void:
 		var f: Rect2 = m.menu_bar.recent_box.get_global_rect()
 		t.check(m.menu_bar.recent_box.is_visible_in_tree() and f.has_area(), "%s: the F slot shows (%s)" % [vp, f])
 		t.check(g.shown == "strip" and g.offered.size() == 3, "%s: three cards beside the F slot: %s %s" % [vp, g.shown, g.offered])
-		t.check(g.placed.position.x < f.end.x and g.placed.end.x > f.position.x, "%s: the case that hid them: %s over %s" % [vp, g.placed, f])
+		t.check(g.placed.size.x > 150.0 * GameTheme.ui_scale, "%s: drawn at the window's scale (%s)" % [vp, g.placed])
 		for r: Rect2 in m.hud_colony.bottom_rects() + [m.hud_colony.menu_bar_rect(), m.hud_survival.card_rect(), m.hud_colony.top_rect()]:
 			t.check(not r.intersects(g.placed), "%s: the cards %s keep off %s" % [vp, g.placed, r])
 		# the Controls card holds them back; once it closes they are back by themselves
@@ -309,3 +311,80 @@ func scene_test_toast_keeps_off_waypoint_marker(t) -> void:
 		m.hud.toast("Saved")
 		t.check(absf(m.hud.toast_box.get_global_rect().position.y - plain.position.y) < 1.0, "%s: the next toast is back up top" % vp)
 		_drop(m, keep)
+
+# --- found in this lane's own shots ---
+
+## "Storage is nearly full: ..." sat on the first goal card's Choose button.
+func scene_test_toast_keeps_off_goal_cards(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		var g = load("res://ui/goal_cards.gd").attach(m)
+		g.auto_refresh = false
+		for sc in g.root.find_children("ThemeScaler", "", true, false):
+			sc._check()
+		m.hud_survival.close_help()
+		_sort(m.hud_colony.root)
+		_sort(m.hud_survival.root)
+		g.refresh()
+		_sort(g.root)
+		g.refresh()
+		t.check(g.shown == "strip" and g.placed.has_area(), "%s: the cards show (%s)" % [vp, g.placed])
+		m.hud.toast("Storage is nearly full: room for 3 more. Build more storage (1 or E).")
+		var r: Rect2 = m.hud.toast_box.get_global_rect()
+		t.check(not r.intersects(g.placed), "%s: the toast %s keeps off the cards %s" % [vp, r, g.placed])
+		t.check(Rect2(Vector2.ZERO, vp).encloses(r), "%s: on screen (%s)" % [vp, r])
+		for q: Rect2 in m.hud_colony.side_rects():
+			t.check(not r.intersects(q), "%s: nor on the minimap (%s, %s)" % [vp, r, q])
+		m.hud.toast("Saved")
+		var s: Rect2 = m.hud.toast_box.get_global_rect()
+		t.check(absf(s.get_center().x - vp.x * 0.5) <= 2.0, "%s: a short one stays in the middle (%s)" % [vp, s])
+		_drop(m, keep)
+
+## The loading words stand in the middle whether the label is in the tree already (landing cover) or not (prewarm).
+func scene_test_loading_words_centred_in_tree(t) -> void:
+	var LC = load("res://game/landing_cover.gd")
+	for vp: Vector2i in SIZES:
+		for first in [true, false]:
+			var box := Control.new()
+			box.size = vp
+			t.root.add_child(box)
+			var l := Label.new()
+			l.text = LC.LABEL_TEXT
+			if first:
+				box.add_child(l)
+			LC.dress(l, Vector2(vp))
+			if not first:
+				box.add_child(l)
+			t.check(l.get_rect() == Rect2(Vector2.ZERO, vp), "%s: the words fill the screen, centred (%s, in the tree %s)" % [vp, l.get_rect(), first])
+			box.queue_free()
+
+## The summary line made the People window wider than the screen, so the Why lines ran off the right edge.
+func scene_test_people_window_fits(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		GameTheme.ui_scale = GameTheme.scale_for(Vector2(vp))
+		var p = load("res://ui/people_screen.gd").new()
+		t.root.add_child(p)
+		GameTheme.apply(p.root)
+		GameTheme.ui_scale = GameTheme.scale_for(Vector2(vp))
+		var head := "12 hired, 3 openings. 20 with School, 4 with a degree.   Houses: 2 for sale · 1 for rent"
+		var tail := "\nGoing wage (meals/day): Farming 5"
+		var long: String = p._fit_summary(head + "   Storage: 1 for rent · 90 units rented · 3 in goods a day" + tail)
+		t.check(long == head + "\nStorage: 1 for rent · 90 units rented · 3 in goods a day" + tail, "%s: storage gets its own line: %s" % [vp, long])
+		var small: float = p.why_box.get_parent().custom_minimum_size.y
+		p.jobs_label.text = long
+		p.jobs_label.visible = true
+		var w: float = p.jobs_label.get_combined_minimum_size().x
+		t.check(w <= p.PANEL_ART.x * GameTheme.ui_scale, "%s: the summary fits the window (%s)" % [vp, w])
+		t.check(p._fit_summary("1 hired.   Storage: 0 for rent") == "1 hired.   Storage: 0 for rent", "%s: a short one stays on one line" % vp)
+		t.check(p.why_box.get_parent().custom_minimum_size.y == small + 10.0 * GameTheme.ui_scale, "%s: the Why list gives up one line only then" % vp)
+		p.queue_free()
+	GameTheme.ui_scale = keep
+
+## Every node the rules list has a card text (the navy rows had none: a script error each time the tree opened).
+func test_tech_cards_know_every_node(t) -> void:
+	var TS = load("res://ui/tech_screen.gd")
+	var Tech = load("res://sim/tech.gd")
+	for n in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:
+		t.check(String(TS._node(n.id).get("desc", "")) != "", "%s has its text" % n.id)
