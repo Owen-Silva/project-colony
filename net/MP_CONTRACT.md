@@ -889,4 +889,4 @@ the host's sim decides; views only draw what the sim holds.
 - **Slots:** `colony_founded`, `remove_colony` and elimination clear every pact and offer of that pid.
 - **Save / hash:** key `relations.pacts`, own words in `canonical()`, both only while a pact or offer stands. A world
   without one saves and hashes exactly as before; older saves load with none. `SAVE_VERSION` stays 7.
-- **Proof:** `tests/test_pacts.gd`; `tools/cloud_pacts_xplat.sh` (Linux and Windows).
+- **Proof:** `tests/test_pacts.gd`, `tests/test_pacts_ui.gd`; `tools/cloud_pacts_xplat.sh` (Linux and Windows).
