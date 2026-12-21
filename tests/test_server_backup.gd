@@ -9,6 +9,7 @@ const WorldLock = preload("res://game/world_lock.gd")
 const WorldStore = preload("res://game/world_store.gd")
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
+const WorldMp = preload("res://net/world_mp.gd")
 
 static func _put(path: String, text: String) -> void:
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
@@ -52,6 +53,28 @@ func test_server_backup_keeps_last_and_daily(t) -> void:
 	t.check(Backup.due(dir, _at("2026-12-21T00:00:01")), "a new date is due at once")
 	_put(dir + "world.json", "{cut sho")
 	t.check(Backup.make(dir, _at("2026-12-22T00:00:00")).error != "" and Backup.names(dir).size() == 24, "an unreadable save is never backed up")
+	WorldStore._remove_tree(dir.trim_suffix("/"))
+
+## net/world_mp.gd save(): through mp.json.tmp, so a write that can not finish leaves the old mp.json whole.
+func test_server_mp_json_whole_or_old(t) -> void:
+	var dir: String = App._tmp(t) + "server_backup_mpwhole/"
+	var mp = WorldMp.new()
+	mp.path = dir + "mp.json"
+	mp.code = "FIRST"
+	mp.save()
+	var first := FileAccess.get_file_as_string(dir + "mp.json")
+	t.check(first.contains("FIRST") and Backup.good(dir + "mp.json"), "saved")
+	t.check(not FileAccess.file_exists(dir + "mp.json.tmp"), "no .tmp left behind")
+	DirAccess.make_dir_absolute(dir + "mp.json.tmp")   # (the .tmp can not be written)
+	mp.code = "SECOND"
+	mp.save()
+	t.check(FileAccess.get_file_as_string(dir + "mp.json") == first, "a save that can not write leaves the old file whole")
+	DirAccess.remove_absolute(dir + "mp.json.tmp")
+	mp.save()
+	t.check(FileAccess.get_file_as_string(dir + "mp.json") == first.replace("FIRST", "SECOND"), "the next one lands, same shape")
+	_put(dir + "mp.json.tmp", first)   # (a crash between the write and the rename, mp.json gone)
+	DirAccess.remove_absolute(dir + "mp.json")
+	t.check(Backup.repair(dir).size() == 1 and FileAccess.get_file_as_string(dir + "mp.json") == first, "the whole .tmp is used")
 	WorldStore._remove_tree(dir.trim_suffix("/"))
 
 func test_server_backup_repair(t) -> void:

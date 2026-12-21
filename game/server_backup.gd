@@ -17,7 +17,7 @@ const EVERY_S := 1800
 const KEEP_LAST := 12
 const KEEP_DAYS := 14
 const MP_FILE := "mp.json"
-const MP_PREV := "mp.prev.json"     # mp.json as of the last save: net/world_mp.gd writes mp.json in place (no tmp + swap)
+const MP_PREV := "mp.prev.json"     # mp.json as of the last save
 const PART := ".part"
 
 ## Seconds since 1970 on this PC's wall clock (its time zone added): the clock the names are made from.
@@ -140,7 +140,9 @@ static func repair(world_dir: String) -> Array:
 	for f in [WorldStore.META_FILE, MP_FILE]:
 		if good(world_dir + f):
 			continue
-		var from: Array = [world_dir + (MP_PREV if f == MP_FILE else f + ".tmp")]
+		var from: Array = [world_dir + f + ".tmp"]   # (a crash between writing it and the rename)
+		if f == MP_FILE:
+			from.append(world_dir + MP_PREV)
 		for n in names(world_dir):
 			from.append(root(world_dir) + n + "/" + f)
 		for src in from:
