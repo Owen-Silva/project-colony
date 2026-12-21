@@ -134,11 +134,11 @@ static func _phys(c) -> String:
 	var pr := PackedStringArray()
 	for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.CLOTH, Defs.Res.FOOD]:
 		pr.append("%s=%d" % [String(Defs.RES_NAMES[r]), int(c.produced[r])])
-	# lane econ-owed #3: the meals in store (all / the public share) and the colony's missed meals.
+	# lane econ-owed #3: the meals in store (all / the public share) and the colony's net hunger meter.
 	var ml := PackedStringArray()
 	for r in [Defs.Res.FOOD, Defs.Res.MEAT, Defs.Res.BREAD]:
 		ml.append("%s=%d/%d" % [String(Defs.RES_NAMES[r]), int(c.stock[r]), int(c.cit.pub[r])])
-	return "store %s missed=%d people=%d firm_bld=%d firm_w=%d busy=%s prod %s pub %s" % [" ".join(ml), int(c.hunger),
+	return "store %s hunger=%d people=%d firm_bld=%d firm_w=%d busy=%s prod %s pub %s" % [" ".join(ml), int(c.hunger),
 		c.agents.size(), fb.size(), w, str(busy), " ".join(pr),
 		"logs=%d stone=%d planks=%d cut=%d" % [int(c.cit.pub[Defs.Res.LOGS]), int(c.cit.pub[Defs.Res.STONE]),
 		int(c.cit.pub[Defs.Res.PLANKS]), int(c.cit.pub[Defs.Res.CUT_STONE])]]
@@ -340,8 +340,19 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 	var d := 0
 	var sold := 0
 	var st_prev: int = int(c.stock[Defs.Res.STONE])
+	# lane econ-owed #3: meals due and meals missed a day (c.hunger is a net meter: +1 a miss, -1 a meal eaten).
+	var due := 0
+	var miss := 0
+	var hg: int = int(c.hunger)
+	var eid: int = int(c.cit_host.eat_id)
 	while d < days:
 		s.step()
+		if int(c.cit_host.eat_id) != eid:
+			eid = int(c.cit_host.eat_id)
+			due += 1
+		if int(c.hunger) > hg:
+			miss += 1
+		hg = int(c.hunger)
 		if verbose and d >= 1 and d < 3:
 			var st_now: int = int(c.stock[Defs.Res.STONE])
 			if st_now != st_prev:
@@ -387,6 +398,9 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 			if verbose:
 				print(_day_line(s, d))
 				print(_sum_line(e, d))
+				print("FSECON meals d=%d due=%d missed=%d" % [d, due, miss])
+			due = 0
+			miss = 0
 	var ind: Dictionary = e.snapshot().get("ind", {})
 	var active := 0
 	for fid in e.firms.n:
