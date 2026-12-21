@@ -15,6 +15,12 @@ extends CanvasLayer
 ## civilizations you have met (visible_news: a caravan of a civ that has not met you yet stays hidden). The
 ## screen itself is locked until the first contact, so nothing shows before it. Big items (contact, each swap)
 ## already toast through sim.event (sim/trade.gd); the tab adds no toast of its own.
+## Civ news (lane civ-news): the same list also shows what those civilizations are going through (sim.civs.news():
+## harvests, famines, growth, decline, broken trade, people moving, collapse), one plain sentence each, newest first.
+## Only about civilizations MY colony has met; a civ I have not met that an event names reads "another land". Repeats
+## of one kind within GROUP_DAYS are one line (its tooltip lists them) and civ lines take at most half the rows while
+## trade has news to fill the rest (news_lines). A line about a civ with a mark on the map opens the map there.
+## View only: nothing here is saved, hashed or sent.
 ## Citizens (lane pub-priv-stock, a world with sim.colony.cit): the depot holds public goods and families' goods and
 ## traders only ever get the public share (sim/trade.gd sells through Colony.withdraw). So Have is the public share, in
 ## the brass Public colour (game/art/own_marks.gd), the Have head's tooltip says so, and each row's tooltip names the
@@ -29,6 +35,8 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
+const CivMarks = preload("res://game/civ_marks.gd")   # lane civ-news: the settlements I have found (= the map's marks)
+const Player = preload("res://sim/player.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const HAVE_PUBLIC_TIP := "Public goods: the government's, what traders can take.\nFamilies' goods are theirs: traders never get them."
 
@@ -36,6 +44,7 @@ signal command(cmd: Dictionary)
 
 const HEADING := Color("#5e3424")       # same brown as the inventory headings
 const DIM := Color("#7d5c47")           # secondary text on parchment
+const LINK := Color("#a4492a")          # lane civ-news: a news line under the mouse that opens the map
 const STEP := 5                          # "keep at least" step per click (Shift: STEP_BIG)
 const STEP_BIG := 25
 const DEAL_ROWS := 5
@@ -48,6 +57,9 @@ const SPLIT := 8                         # goods 0..SPLIT-1 in the left column, 
 const MODERN_FROM := 15                  # v0.2.1: Res.SALTPETER..ENGINE (15-21) are hidden until the colony has some
 const MODERN_LEFT := 3                   # ... and split 3 left / 4 right under the old two columns (11 + 11 rows at most)
 const NEWS_ROWS := 12                    # news lines kept on the tab (the scroll shows DEAL_ROWS of them)
+const GROUP_DAYS := 7                    # lane civ-news: one civ's events of one kind this close together are one line
+const TIP_EVENTS := 6                    # ... and its tooltip lists at most this many of them
+const ELSEWHERE := "another land"        # ... and how a civ I have not met is named
 const NUM_GAP := 0                       # QA V-10: a blank after the Have number (+ one more row separation: 4 art px to the - button)
 const LEVER_PAD := 2                     # art px kept clear inside the Your goods frame (right of Buy, under the last row)
 
@@ -80,6 +92,7 @@ var _news_on := false
 var _news_n := -1
 var _news_last = null
 var _news_met := -1
+var _news_civ := [-1, null, -1, -1]      # lane civ-news: the civ news shown: [events, the last one, settlements found, my pid]
 var levers: Array = []                   # per good r: {minus, plus, auto, sell, buy (Buttons), keep (Label), have, row}
 
 var _open := false
@@ -233,7 +246,8 @@ func refresh(p_sim) -> void:
 	if ds.size() != _deal_n or (not ds.is_empty() and not is_same(ds.back(), _deal_last)):
 		_build_deal_rows(p_sim)
 	var ns: Array = tr.news
-	if ns.size() != _news_n or tr.met.size() != _news_met or (not ns.is_empty() and not is_same(ns.back(), _news_last)):
+	if ns.size() != _news_n or tr.met.size() != _news_met or (not ns.is_empty() and not is_same(ns.back(), _news_last)) \
+			or _civ_news_changed(p_sim):
 		_build_news_rows(p_sim)
 	_fit()
 
@@ -307,6 +321,7 @@ func _reset_caches() -> void:
 	_news_n = -1
 	_news_last = null
 	_news_met = -1
+	_news_civ = [-1, null, -1, -1]
 	_civ_ids = [null]                    # never equal to a real id list: the cards are rebuilt
 	_c_have = _blank()                   # (packed arrays are values: each one is replaced, not resized in a loop)
 	_c_raw = _blank()
@@ -741,7 +756,7 @@ func _build_deals(col: Control) -> void:
 		b.button_group = grp
 	deals_tab.set_pressed_no_signal(true)
 	deals_tab.tooltip_text = "Your latest swaps"
-	news_tab.tooltip_text = "What the civilizations you have met did: caravans, swaps, contact"
+	news_tab.tooltip_text = "The civilizations you have met: their caravans and swaps,\nharvests, famines, growth and falls"
 	deals_tab.pressed.connect(func(): show_news(false))
 	news_tab.pressed.connect(func(): show_news(true))
 	deals_scroll = ScrollContainer.new()
@@ -793,6 +808,206 @@ static func visible_news(tr, n: int = NEWS_ROWS) -> Array:
 				break
 	return out
 
+## The News tab's lines, newest first, at most n: trade news and civ news together, [{tick, civ, text, tip}]. Civ
+## lines take at most half of them while trade news can fill the other half.
+static func news_lines(s, n: int = NEWS_ROWS) -> Array:
+	var tr = Contract.trade(s) if s != null else null
+	var trade := visible_news(tr, n)
+	var life := civ_lines(s, tr).slice(0, maxi(n / 2, n - trade.size()))
+	var out: Array = []
+	var i := 0
+	var j := 0
+	while out.size() < n and (i < trade.size() or j < life.size()):
+		if j >= life.size() or (i < trade.size() and int(trade[i].tick) >= int(life[j].tick)):
+			var txt := String(trade[i].get("text", ""))
+			out.append({"tick": int(trade[i].get("tick", 0)), "civ": int(trade[i].get("civ", -1)), "text": txt, "tip": txt})
+			i += 1
+		else:
+			out.append(life[j])
+			j += 1
+	return out
+
+## sim.civs.news() about civilizations `tr` has met, newest first, repeats grouped: [{tick (of the newest), civ, text,
+## tip}]. Every sentence says only what the event recorded.
+static func civ_lines(s, tr) -> Array:
+	var out: Array = []
+	if s == null or tr == null or s.civs == null or s.civs.life == null or not tr.any_met():
+		return out
+	var evs: Array = s.civs.news(s.civs.life.news.size())
+	var names := _names_by_length(s, tr)
+	var groups: Array = []
+	var open := {}                       # key -> the group it goes into (groups run newest to oldest)
+	for i in range(evs.size() - 1, -1, -1):
+		var e: Dictionary = evs[i]
+		var cid := int(e.civ)
+		if not tr.is_met(cid) or not s.civs.civs.has(cid):
+			continue
+		var it := _read_event(s, tr, e, names)
+		var key := "%d|%s" % [cid, it.group]
+		var g = open.get(key)
+		if g == null or int(g[0].tick) - int(it.tick) > GROUP_DAYS * Defs.DAY_TICKS:
+			g = []
+			open[key] = g
+			groups.append(g)
+		g.append(it)
+	for g in groups:
+		var tip := ""
+		for k in mini(g.size(), TIP_EVENTS):
+			tip += ("\n" if k > 0 else "") + ("%s: %s" % [when_text(s, int(g[k].tick)), g[k].text] if g.size() > 1 else String(g[k].text))
+		if g.size() > TIP_EVENTS:
+			tip += "\nand %d more" % (g.size() - TIP_EVENTS)
+		out.append({"tick": int(g[0].tick), "civ": int(g[0].civ), "text": _group_text(s, g), "tip": tip})
+	return out
+
+## One event as the player reads it: {tick, civ, kind, group, n (people, 0 = none), dest, text}. The sim's sentence is
+## kept where it is plain; codes ("overcrowding") become words. What cannot be read is left out, never guessed.
+static func _read_event(s, tr, e: Dictionary, names: Array) -> Dictionary:
+	var cid := int(e.civ)
+	var nm := String(s.civs.civs[cid].name)
+	var kind := String(e.kind)
+	var raw := String(e.text)
+	var it := {"tick": int(e.tick), "civ": cid, "kind": kind, "group": kind, "n": 0, "dest": "", "text": ""}
+	match kind:
+		"famine", "famine_end":
+			it.group = "famine"
+		"growth", "decline":
+			it.group = "size"
+		"emigrants", "immigrants", "scattered":
+			it.n = raw.get_slice(" ", 0).to_int()
+	if kind == "emigrants":
+		var head := "%d people left %s for " % [it.n, nm]
+		var cut := raw.rfind(": ")
+		if not raw.begins_with(head) or cut < head.length():
+			it.text = "%d people left %s." % [it.n, nm]
+			return it
+		it.dest = _dest_text(s, tr, raw.substr(head.length(), cut - head.length()))
+		if it.dest == "your colony":
+			it.group = "emigrants to me"
+		var why := raw.substr(cut + 2)
+		why = {"crash": "trade at home broke down", "overcrowding": "home was too crowded", "unrest": "unrest at home",
+			"collapse": "%s has fallen" % nm}.get(why, _hide_unmet(why, names))
+		it.text = "%s%s: %s." % [head, it.dest, why]
+		return it
+	var txt := _hide_unmet(raw, names)
+	if kind == "crash":
+		var p := txt.find("its imports stopped (")
+		if p >= 0 and txt.ends_with(")"):
+			txt = "%s lost its imports and is running short: %s" % [nm, txt.substr(p + 21, txt.length() - p - 22)]
+	elif kind == "immigrants" and txt.ends_with(")"):
+		var p := txt.rfind(" (")
+		var why: String = {"famine": ", fleeing famine", "crash": " after trade at home broke down",
+			"overcrowding": ", looking for room", "unrest": ", fleeing unrest", "collapse": " after their home fell",
+			"opportunity": ", looking for land and work"}.get(txt.substr(p + 2, txt.length() - p - 3), "")
+		txt = txt.substr(0, p) + why
+	it.text = txt + "."
+	return it
+
+## The line of a group (newest event first): one event = its sentence; repeats are counted.
+static func _group_text(s, g: Array) -> String:
+	var top: Dictionary = g[0]
+	if g.size() == 1:
+		return top.text
+	var nm := String(s.civs.civs[int(top.civ)].name)
+	var people := 0
+	var starts := 0
+	var one_dest := true
+	for it in g:
+		people += int(it.n)
+		starts += 1 if it.kind == "famine" else 0
+		one_dest = one_dest and it.dest == top.dest
+	var span := _span_text(s, int(g[g.size() - 1].tick), int(top.tick))
+	match String(top.group):
+		"harvest":
+			return "%s had %d bad harvests %s." % [nm, g.size(), span]
+		"famine":
+			if starts >= 2:
+				return "Famine struck %s %d times %s%s." % [nm, starts, span, "; the last one is over" if top.kind == "famine_end" else ""]
+		"crash":
+			return "%s lost its imports %d times %s." % [nm, g.size(), span]
+		"emigrants", "emigrants to me":
+			var to := " for %s" % top.dest if one_dest and top.dest != "" and top.dest != ELSEWHERE else ""
+			return "%d people left %s%s in %d groups %s." % [people, nm, to, g.size(), span]
+		"immigrants":
+			return "%d people settled in %s in %d groups %s." % [people, nm, g.size(), span]
+		"scattered":
+			return "%d people of fallen %s scattered %s." % [people, nm, span]
+	return top.text                      # size, tech: the newest one is how it stands now
+
+## "in one day" / "over 5 days": the calendar days from tick a to tick b, both counted (the days the rows show).
+static func _span_text(s, a: int, b: int) -> String:
+	var off := (int(s.day) - 1) * Defs.DAY_TICKS + int(s.day_time) - int(s.tick)
+	var d := maxi(0, b + off) / Defs.DAY_TICKS - maxi(0, a + off) / Defs.DAY_TICKS + 1
+	return "in one day" if d <= 1 else "over %d days" % d
+
+## Where people went, from the name the event recorded: a civ I have met, my own colony, or a player I have met; anyone
+## else (or a name nobody has now) is "another land".
+static func _dest_text(s, tr, dest: String) -> String:
+	var me: int = Contract.me(s)
+	if dest == "your colony":            # single player, or a world that was single player then (its player is pid 0)
+		return dest if me == 0 else ELSEWHERE
+	for cid in s.civs.civ_ids():
+		if String(s.civs.civs[cid].name) == dest:
+			return dest if tr.is_met(cid) else ELSEWHERE
+	var pids: Array = []
+	for pid in s.players.size():
+		if String(s.civs.civ_name(Player.civ_id_of(pid))) == dest:
+			pids.append(pid)
+	if pids == [me]:
+		return "your colony"
+	for pid in pids:
+		if pid != me and not tr.is_met(Player.civ_id_of(pid)):
+			return ELSEWHERE
+	return dest if not pids.is_empty() else ELSEWHERE
+
+## [[civ name, met]] of every civ, longest name first (a name inside a longer one is not taken for it).
+static func _names_by_length(s, tr) -> Array:
+	var out: Array = []
+	for cid in s.civs.civ_ids():
+		out.append([String(s.civs.civs[cid].name), tr.is_met(cid)])
+	out.sort_custom(func(a, b): return a[0].length() > b[0].length() or (a[0].length() == b[0].length() and a[0] < b[0]))
+	return out
+
+## `text` with every civ I have not met named "another land". Names are first swapped for one private-use character
+## each, so a met name that contains an unmet one stays whole.
+static func _hide_unmet(text: String, names: Array) -> String:
+	var said: Array = []
+	for nm in names:
+		var w: String = nm[0]
+		var p := text.find(w) if w != "" else -1
+		while p >= 0:
+			var q := p + w.length()
+			if (p == 0 or not _is_word(text[p - 1])) and (q >= text.length() or not _is_word(text[q])):
+				text = text.substr(0, p) + char(0xE000 + said.size()) + text.substr(q)
+				said.append(w if nm[1] else ELSEWHERE)
+				q = p + 1
+			p = text.find(w, q)
+	for i in said.size():
+		text = text.replace(char(0xE000 + i), said[i])
+	return _cap(text)
+
+static func _is_word(c: String) -> bool:
+	return c.to_lower() != c.to_upper() or c.is_valid_int()
+
+## Where the map can show civ `cid`: the tile of its capital, or of its first other settlement, among the ones I have
+## found (the map's own marks); [] = I have not found any.
+static func place_of(s, cid: int) -> Array:
+	var marks = CivMarks.of(s)
+	var at: Array = []
+	if marks != null:
+		for m in marks.list():
+			if int(m.civ) == cid and (at.is_empty() or bool(m.capital)):
+				at = [int(m.x), int(m.y)]
+	return at
+
+## Did the civ news, the settlements found or my seat change since the rows were built? (Four compares a frame.)
+func _civ_news_changed(s) -> bool:
+	var now := _civ_news_key(s)
+	return now[0] != _news_civ[0] or not is_same(now[1], _news_civ[1]) or now[2] != _news_civ[2] or now[3] != _news_civ[3]
+
+func _civ_news_key(s) -> Array:
+	var ns: Array = s.civs.life.news if s.civs != null and s.civs.life != null else []
+	return [ns.size(), ns.back() if not ns.is_empty() else null, CivMarks.of(s).marks.size(), Contract.me(s)]
+
 func _build_news_rows(s) -> void:
 	for row in news_rows:
 		news_box.remove_child(row)
@@ -802,22 +1017,44 @@ func _build_news_rows(s) -> void:
 	_news_n = tr.news.size()
 	_news_last = tr.news.back() if not tr.news.is_empty() else null
 	_news_met = tr.met.size()
-	for e in visible_news(tr):
+	_news_civ = _civ_news_key(s)
+	for e in news_lines(s):
 		var h := HBoxContainer.new()
 		GameTheme.set_sep(h, 3)
 		GameTheme.set_min(h, Vector2(0, ROW_H))
 		h.clip_contents = true
 		h.mouse_filter = Control.MOUSE_FILTER_PASS
 		news_box.add_child(h)
-		var txt := String(e.get("text", ""))
-		h.tooltip_text = txt
-		var when := _label(h, when_text(s, int(e.get("tick", 0))), DIM)
+		h.tooltip_text = String(e.tip)
+		var when := _label(h, when_text(s, int(e.tick)), DIM)
 		GameTheme.set_min(when, Vector2(_w.when, 0))
-		var l := _label(h, txt, HEADING)
+		var l := _label(h, String(e.text), HEADING)
 		l.clip_text = true
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if not place_of(s, int(e.civ)).is_empty():
+			h.tooltip_text += "\nClick: show on the map"
+			h.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+			h.gui_input.connect(_on_news_input.bind(int(e.civ)))
+			h.mouse_entered.connect(func(): l.add_theme_color_override(&"font_color", LINK))
+			h.mouse_exited.connect(func(): l.add_theme_color_override(&"font_color", HEADING))
 		news_rows.append(h)
 	no_news_label.visible = news_rows.is_empty()
+
+func _on_news_input(e: InputEvent, cid: int) -> void:
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and e.pressed:
+		get_viewport().set_input_as_handled()
+		_show_on_map.call_deferred(cid)  # after the click: the map menu closes this screen
+
+## Open the map on civ `cid` the way the map key does (main.press_menu closes this screen), then centre it there.
+func _show_on_map(cid: int) -> void:
+	var at := place_of(sim, cid) if sim != null else []
+	var main = get_parent()
+	if at.is_empty() or main == null or not main.has_method("press_menu") or main.get("map_view") == null:
+		return
+	if not main.map_view.visible:
+		main.press_menu(main.menus.slot_of("map"))
+	if main.map_view.visible:
+		main.map_view.center_on(at[0] + 0.5, at[1] + 0.5)
 
 func _icon_line(parent: Control, head: String) -> Array:
 	var h := HBoxContainer.new()
