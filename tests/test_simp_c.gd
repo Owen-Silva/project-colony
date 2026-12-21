@@ -116,7 +116,7 @@ func test_simp_c_advisor_lines_short(t) -> void:
 		{"budget": {"bal_rate": -409300000}}, {"hist": hist_up}, {"hist": hist_up, "auto": true},
 		{"hist": hist_up, "roles": [{"role": gov_role, "filled": true, "name": "Ada"}]},
 		{"ind": {"infl_bp": 1690}}, {"ind": {"infl_bp": 1690}, "auto": true}, {"ind": {"infl_bp": -1250}},
-		{"ind": {"u_bp": 3920}}, {"ind": {"u_bp": 850}}, {"ind": {"gdp_growth_bp": -1250}},
+		{"ind": {"u_bp": 3920}}, {"ind": {"u_bp": 850}}, {"ind": {"gdp_growth_bp": -1250}, "days": 12},
 		{"ind": {"gov_debt": 900000000000, "gdp_y": 12200000000}}, {"days": 0}]
 	for v: Dictionary in variants:
 		var ind := calm.duplicate()

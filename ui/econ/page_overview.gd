@@ -598,7 +598,7 @@ func advisor_hints(s: Dictionary) -> Array:
 		out.append([3, "Unemployment %s is high: lower the rate or taxes, or offer public contracts." % EUI.pct(u)])
 	elif u >= 700:
 		out.append([2, "Unemployment %s is getting high: watch the news for layoffs." % EUI.pct(u)])
-	if g < 0:
+	if g < 0 and gdp_ready(s):   # play-fix: a few days scaled to a year are no trend; the GDP tile says "Not yet" too
 		out.append([2, "Output is shrinking %s a year: demand is weak." % EUI.pct(-g)])
 	var dg := debt_gdp_now(ind)
 	if int(ind.get("gov_debt", 0)) > 0 and dg > 6000:
