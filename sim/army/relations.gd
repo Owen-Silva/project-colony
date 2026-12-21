@@ -84,6 +84,10 @@ extends RefCounted
 ##     can_rob, pair_war, shield_mask, matrix_key, protected, shielded, war, theft_cap, may_kill, retaliating).
 ##  H14 orders (orders_army.gd on lane/army-orders): a player squad picks a player target only while
 ##     `orders.pvp_intent(sq)`; relations does not read orders (H4 gates damage, intent gates targeting).
+##  H16 pacts (PROTO 9): sim.gd _apply "pact" -> `pact(from, to, op, kind, tick)`; _rel_sync calls `pact_tick(tick)`
+##     (offers that ran out, notices served) before matrix_key, and sets every walls layer's friend_mask / shut_mask.
+##     A pact gates pair_war(), so damage, targeting, theft and sieges all stop with it. State is `pacts`, [] until
+##     the first offer: saved and hashed only while something stands, as its own words (never through hashed()).
 ##  H15 view (read only): `protected_left(pid, t)`, `shield_state(pid, t)`, `war(t)`, `notice_left(t)` for the
 ##     shield badge with time left over each colony and the lobby/HUD PvP line.
 ## ---------------------------------------------------------------------------------------------------------
@@ -116,6 +120,16 @@ const BLD_HP_MIN := 100
 const BLD_DMG_PER_MAN := 4
 const BLD_SHIFT := 32                      # bdmg key = (pid << BLD_SHIFT) | building id
 
+# Pacts (pacts-a1): peace = no harm; ally = no harm and gates open to each other.
+const PACT_NONE := 0
+const PACT_PEACE := 1
+const PACT_ALLY := 2
+const PACT_KINDS := ["", "peace", "ally"]
+const PACT_OPS := ["offer", "accept", "decline", "break"]
+const PACT_OFFER_TICKS := DAY              # an open offer runs out after this long
+const PACT_NOTICE_TICKS := DAY             # a broken pact still holds this long
+const PACT_MARK := 0x50414354              # first hash word of the pact block
+
 const NEVER := 1 << 50                     # "no event": a power of two, exact after a JSON round trip
 const VERSION := 1
 
@@ -123,6 +137,9 @@ const VERSION := 1
 enum { K_ON, K_FOUNDED, K_PROT_UNTIL, K_ONLINE, K_OFF_SINCE, K_BACK_UNTIL, K_ELIM, K_KILLER, K_DEFEATS, K_N }
 # Pair fields (flat, stride P_N, row = att * PLAYERS + vic).
 enum { P_LAST_HIT, P_AS_LAST, P_AS_BASE, P_AS_TAKEN, P_N }
+# Pact fields (flat, stride S_N, row = a * PLAYERS + b). S_KIND, S_END (0 = no notice) and S_BY (who broke it) live in
+# the row with a < b; S_OFFER and S_UNTIL are a's open offer to b.
+enum { S_KIND, S_END, S_BY, S_OFFER, S_UNTIL, S_N }
 
 var difficulty: int = Defs.Difficulty.CHILL
 var pvp_setting := PVP_DEFAULT             # the host's lobby choice (saved even while Peaceful forces it off)
@@ -133,6 +150,9 @@ var cols := PackedInt64Array()
 var pairs := PackedInt64Array()
 var _n_on := 0
 var _restarts := PackedInt32Array()
+var pacts := PackedInt64Array()            # [] = no pact and no offer anywhere (the state of every world without them)
+var _pact_bits := 0                        # derived from pacts: 2 bits per pair, the pact part of matrix_key
+var _pact_due := NEVER                     # derived from pacts: the next tick an offer or a notice runs out
 var bdmg := {}                             # H6b: (pid << BLD_SHIFT) | building id -> damage taken; standing buildings only
 
 func _init() -> void:
@@ -222,6 +242,7 @@ func colony_founded(pid: int, t: int) -> void:
 		_p_clear(pid * PLAYERS + q)
 		_p_clear(q * PLAYERS + pid)
 	clear_bld_colony(pid)                        # (and the old colony's building damage)
+	clear_pacts(pid)                             # (a new colony never inherits a pact or an offer)
 	_note_war()
 
 ## Load / join-snapshot rebuild (H13): register pid founded at `founded_tick` unless the save already has it.
@@ -236,6 +257,7 @@ func remove_colony(pid: int) -> void:
 		return
 	_k_clear(pid)
 	clear_bld_colony(pid)
+	clear_pacts(pid)
 	_n_on -= 1
 
 ## Presence (host-stamped SYS command, H8). Offline: shielded from off + grace. Back online after the shield had
@@ -312,10 +334,12 @@ func hostile(fa: int, fb: int, t: int) -> bool:
 		return AD.hostile(fa, fb)
 	return pair_war(a, b, t)
 
-## Players a and b fight at t: war on, different live colonies, neither shielded. (Protection is one-way and is
+## Players a and b fight at t: war on, no pact, different live colonies, neither shielded. (Protection is one-way and is
 ## checked at damage time: a protected colony's soldiers may still fight, which ends its protection.)
 func pair_war(a: int, b: int, t: int) -> bool:
 	if a == b or not war(t):
+		return false
+	if _pact_bits != 0 and pact_of(a, b) != 0:
 		return false
 	return live(a) and live(b) and not shielded(a, t) and not shielded(b, t)
 
@@ -342,15 +366,190 @@ func retaliating(a: int, b: int, t: int) -> bool:
 		return false
 	return t - pairs[(b * PLAYERS + a) * P_N + P_LAST_HIT] <= RETALIATE_TICKS
 
-## Changes only on a toggle, difficulty, notice end, found/remove/eliminate or a shield/protection edge: the
+## Changes only on a toggle, difficulty, notice end, found/remove/eliminate, a shield/protection edge or a pact edge
+## (accepted, notice served; 30 more bits, so a pact keeps the word non-zero with PvP off too: ally gates): the
 ## wiring rebuilds its HOS table when this differs from the last value. One word, O(PLAYERS), no allocation.
 func matrix_key(t: int) -> int:
 	if not war(t):
-		return 0
+		return 0 if _pact_bits == 0 else (1 << 30) | _pact_bits
 	var k := 1
 	for p in PLAYERS:
 		k = (k << 2) | (1 if live(p) and not shielded(p, t) else 0) | (2 if protected(p, t) else 0)
-	return k
+	return k if _pact_bits == 0 else (k << 30) | _pact_bits
+
+# --- Pacts ----------------------------------------------------------------------------------------------------
+
+static func _sr(a: int, b: int) -> int:
+	return (mini(a, b) * PLAYERS + maxi(a, b)) * S_N
+
+## 0 none, 1 peace, 2 ally. A broken pact still counts until its notice is served.
+func pact_of(a: int, b: int) -> int:
+	if pacts.is_empty() or a == b or not _ok(a) or not _ok(b):
+		return 0
+	return pacts[_sr(a, b) + S_KIND]
+
+## Ticks until a broken pact ends (0 = no notice running).
+func pact_left(a: int, b: int, t: int) -> int:
+	if pact_of(a, b) == 0:
+		return 0
+	var e: int = pacts[_sr(a, b) + S_END]
+	return maxi(0, e - t) if e > 0 else 0
+
+## Who broke the pact now on notice (-1 = nobody).
+func pact_breaker(a: int, b: int) -> int:
+	if pact_of(a, b) == 0 or pacts[_sr(a, b) + S_END] == 0:
+		return -1
+	return pacts[_sr(a, b) + S_BY]
+
+## The kind of from's open offer to `to` (0 = none).
+func offer_of(from: int, to: int) -> int:
+	if pacts.is_empty() or from == to or not _ok(from) or not _ok(to):
+		return 0
+	return pacts[(from * PLAYERS + to) * S_N + S_OFFER]
+
+func offer_left(from: int, to: int, t: int) -> int:
+	return maxi(0, int(pacts[(from * PLAYERS + to) * S_N + S_UNTIL]) - t) if offer_of(from, to) != 0 else 0
+
+## The "pact" command, `from` = the sender the session stamped. Returns {"err": why} and changes nothing, or
+## {"did": "offer" | "accept" | "decline" | "withdraw" | "break", "kind": 1 | 2}.
+## break: takes back the sender's own open offer of that kind, else gives notice on the pact.
+func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
+	if not _ok(from) or not _ok(to) or from == to or not live(from) or not live(to):
+		return {"err": "no such player"}
+	if kind != PACT_PEACE and kind != PACT_ALLY:
+		return {"err": "unknown pact"}
+	var now_k := pact_of(from, to)
+	var ending: bool = pact_left(from, to, t) > 0
+	match op:
+		"offer":
+			if not pvp_on():
+				return {"err": "PvP is off"}
+			if now_k >= kind and not ending:
+				return {"err": "you are already allies" if now_k == PACT_ALLY else "you are already at peace"}
+			if offer_of(to, from) == kind:
+				return _pact_make(from, to, kind)
+			if offer_of(from, to) == kind:
+				return {"err": "you already offered that"}
+			if pacts.is_empty():
+				pacts.resize(PAIRS * S_N)
+				pacts.fill(0)
+			_offer_set(from, to, kind, t + PACT_OFFER_TICKS)
+			_pact_derive()
+			return {"did": "offer", "kind": kind}
+		"accept":
+			if not pvp_on():
+				return {"err": "PvP is off"}
+			if offer_of(to, from) != kind:
+				return {"err": "there is no such offer"}
+			return _pact_make(from, to, kind)
+		"decline":
+			if offer_of(to, from) != kind:
+				return {"err": "there is no such offer"}
+			_offer_set(to, from, 0, 0)
+			_pact_derive()
+			return {"did": "decline", "kind": kind}
+		"break":
+			if offer_of(from, to) == kind:
+				_offer_set(from, to, 0, 0)
+				_pact_derive()
+				return {"did": "withdraw", "kind": kind}
+			if now_k != kind:
+				return {"err": "there is no such pact"}
+			if ending:
+				return {"err": "it is already ending"}
+			_offer_set(from, to, 0, 0)
+			var o := _sr(from, to)
+			pacts[o + S_END] = t + PACT_NOTICE_TICKS
+			pacts[o + S_BY] = from
+			_pact_derive()
+			return {"did": "break", "kind": kind}
+	return {"err": "unknown pact order"}
+
+func _offer_set(from: int, to: int, kind: int, until: int) -> void:
+	var o := (from * PLAYERS + to) * S_N
+	pacts[o + S_OFFER] = kind
+	pacts[o + S_UNTIL] = until
+
+func _pact_make(a: int, b: int, kind: int) -> Dictionary:
+	_offer_set(a, b, 0, 0)
+	_offer_set(b, a, 0, 0)
+	var o := _sr(a, b)
+	pacts[o + S_KIND] = kind
+	pacts[o + S_END] = 0
+	pacts[o + S_BY] = 0
+	_pact_derive()
+	return {"did": "accept", "kind": kind}
+
+## Offers and notices that run out at t (one int compare on every other tick). Returns [what, a, b, kind, ...] in
+## ascending row order: what 1 = a's offer to b ran out, 2 = the pact of a and b is over.
+func pact_tick(t: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if t < _pact_due:
+		return out
+	for a in PLAYERS:
+		for b in PLAYERS:
+			var o := (a * PLAYERS + b) * S_N
+			if pacts[o + S_OFFER] != 0 and t >= pacts[o + S_UNTIL]:
+				out.append_array(PackedInt32Array([1, a, b, int(pacts[o + S_OFFER])]))
+				_offer_set(a, b, 0, 0)
+			if pacts[o + S_END] > 0 and t >= pacts[o + S_END]:
+				out.append_array(PackedInt32Array([2, a, b, int(pacts[o + S_KIND])]))
+				pacts[o + S_KIND] = 0
+				pacts[o + S_END] = 0
+				pacts[o + S_BY] = 0
+	_pact_derive()
+	return out
+
+## Every pact and offer of pid is gone (founded afresh, removed, eliminated).
+func clear_pacts(pid: int) -> void:
+	if pacts.is_empty():
+		return
+	for q in PLAYERS:
+		for f in S_N:
+			pacts[(pid * PLAYERS + q) * S_N + f] = 0
+			pacts[(q * PLAYERS + pid) * S_N + f] = 0
+	_pact_derive()
+
+## The derived words after any change; back to [] when nothing stands (save and hash as if there never was one).
+func _pact_derive() -> void:
+	_pact_bits = 0
+	_pact_due = NEVER
+	var used := false
+	if pacts.is_empty():
+		return
+	for a in PLAYERS:
+		for b in PLAYERS:
+			var o := (a * PLAYERS + b) * S_N
+			if pacts[o + S_OFFER] != 0:
+				used = true
+				_pact_due = mini(_pact_due, pacts[o + S_UNTIL])
+			if a < b:
+				_pact_bits = (_pact_bits << 2) | int(pacts[o + S_KIND])
+				if pacts[o + S_KIND] != 0:
+					used = true
+					if pacts[o + S_END] > 0:
+						_pact_due = mini(_pact_due, pacts[o + S_END])
+	if not used:
+		pacts = PackedInt64Array()
+
+## Bit f set = faction f is a player whose pact with pid is `kind` (walls.gd friend_mask / shut_mask).
+func pact_mask(pid: int, kind: int) -> int:
+	var m := 0
+	if _pact_bits != 0:
+		for q in PLAYERS:
+			if pact_of(pid, q) == kind:
+				m |= 1 << AD.player_faction(q)
+	return m
+
+## The rows in use, ascending: [row, kind, end, by, offer, until, ...] (save and hash).
+func _pact_flat() -> Array:
+	var out: Array = []
+	for i in pacts.size() / S_N:
+		if pacts[i * S_N + S_KIND] != 0 or pacts[i * S_N + S_OFFER] != 0:
+			out.append(i)
+			for f in S_N:
+				out.append(int(pacts[i * S_N + f]))
+	return out
 
 # --- Damage-time mutations ------------------------------------------------------------------------------------
 
@@ -479,6 +678,7 @@ func check_eliminated(pid: int, hq_left: bool, others_left: int, by: int, t: int
 	cols[o + K_KILLER] = by if _ok(by) and by != pid else -1
 	cols[o + K_DEFEATS] += 1
 	_restarts.append(pid)
+	clear_pacts(pid)
 	return true
 
 func eliminated(pid: int) -> bool:
@@ -515,7 +715,7 @@ func hashed() -> bool:
 ## Save gate: nothing worth keeping (single colony or none, setting and notice at their defaults, never at war).
 ## Multiplayer worlds with PvP off still save their timers, so switching it on later starts from the truth.
 func is_empty() -> bool:
-	return not hashed() and not ever_war and _n_on < 2 and pvp_setting == PVP_DEFAULT and armed_at == 0 \
+	return pacts.is_empty() and not hashed() and not ever_war and _n_on < 2 and pvp_setting == PVP_DEFAULT and armed_at == 0 \
 		and bdmg.is_empty()
 
 ## Save gate (wire-b, gate c): true when a fresh Relations with setup(difficulty, PVP_DEFAULT) and
@@ -523,7 +723,7 @@ func is_empty() -> bool:
 ## timers (an offline spell long over), a notice already served and ever_war only differ in values no query reads
 ## after t. Anything a PvP event, a toggle or a live presence timer wrote is kept (saved).
 func rebuildable(t: int) -> bool:
-	if hashed() or pvp_setting != PVP_DEFAULT or armed_at > t or not bdmg.is_empty():
+	if hashed() or not pacts.is_empty() or pvp_setting != PVP_DEFAULT or armed_at > t or not bdmg.is_empty():
 		return false
 	for p in PLAYERS:
 		var o := p * K_N
@@ -538,8 +738,19 @@ func rebuildable(t: int) -> bool:
 func save_dict(t: int) -> Dictionary:
 	return {} if rebuildable(t) else to_dict()
 
-## Hash words; empty until hashed(), so peace, PvP-off and single-player hashes are unchanged.
+## Hash words; empty until hashed() or a pact stands, so peace, PvP-off and single-player hashes are unchanged.
+## The pact block comes last and alone when nothing else is hashed: the timers before it may still differ between a
+## running host and a peer that loaded (rebuildable), so a pact must not pull them in.
 func canonical() -> PackedInt32Array:
+	var out := _canonical_war()
+	if not pacts.is_empty():
+		out.append(PACT_MARK)
+		for v in _pact_flat():
+			out.append(int(v) & 0xffffffff)
+			out.append((int(v) >> 32) & 0xffffffff)
+	return out
+
+func _canonical_war() -> PackedInt32Array:
 	var out := PackedInt32Array()
 	if not hashed():
 		return out
@@ -570,6 +781,8 @@ func to_dict() -> Dictionary:
 		"seen": pvp_seen, "cols": Array(cols), "pairs": Array(pairs), "restarts": Array(_restarts)}
 	if not bdmg.is_empty():
 		d["bdmg"] = _bld_flat()                  # H6b (optional key: absent = no building damaged)
+	if not pacts.is_empty():
+		d["pacts"] = _pact_flat()                # pacts-a1 (optional key: absent = no pact, no offer)
 	return d
 
 ## Accepts a to_dict() result after a JSON round trip (numbers as floats). {} = keep the fresh state; the sim
@@ -595,6 +808,16 @@ func from_dict(d: Dictionary) -> void:
 	var fl: Array = d.get("bdmg", [])
 	for i in range(0, fl.size() - 1, 2):
 		bdmg[int(fl[i])] = int(fl[i + 1])
+	pacts = PackedInt64Array()
+	var pf := _ints(d.get("pacts", []))
+	if pf.size() > 0:
+		pacts.resize(PAIRS * S_N)
+		pacts.fill(0)
+		for i in range(0, pf.size() - S_N, S_N + 1):
+			if pf[i] >= 0 and pf[i] < PAIRS:
+				for f in S_N:
+					pacts[pf[i] * S_N + f] = pf[i + 1 + f]
+	_pact_derive()
 	_n_on = 0
 	for p in PLAYERS:
 		_n_on += int(cols[p * K_N + K_ON])
