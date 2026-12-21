@@ -218,7 +218,7 @@ func _seat(fid: int, ev: int, d: int, heirs: Dictionary) -> void:
 		aid = _fit(hid, si)
 	if aid == 0:
 		if own == 0:
-			hid = _wealthiest()
+			hid = _wealthiest(si)
 		if hid <= 0:
 			return
 		aid = _fit(hid, si)
@@ -258,8 +258,9 @@ func _fit(hid: int, si: int) -> int:
 			bk = k
 	return best
 
-## The family with the most property that neither owns nor runs a company (ties: the lowest id); 0 = none.
-func _wealthiest() -> int:
+## The family with the most property that neither owns nor runs a company and has a grown-up at home to take on trade
+## si (ties: the lowest id); 0 = none.
+func _wealthiest(si: int) -> int:
 	_families()
 	var busy := {}
 	for r in recs:
@@ -272,7 +273,7 @@ func _wealthiest() -> int:
 		var has := false
 		for bid in _cit.owned(hid):
 			has = has or _bid_firm.has(bid)
-		if not has:
+		if not has and _fit(hid, si) > 0:
 			best = hid
 	return best
 
