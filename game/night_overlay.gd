@@ -59,6 +59,7 @@ const WINDOW_JOIN_BIG := 0.5
 ## panes, runway lights and the tower beacon are glow sprites (colony_view.port_views). The beacon blinks:
 ## on for BEACON_ON s every BEACON_PERIOD s.
 const PORT_LIGHTS := 6
+const SHIP_LIGHTS := 6   # LK7: ships' lamps, their own budget after the ports'
 const PORT_GLOW_MARGIN := 160.0     # px (world, x zoom) a port glow's host may sit off screen and still show
 const BEACON_PERIOD := 1.4
 const BEACON_ON := 0.25
@@ -79,6 +80,7 @@ var _t := 0.0
 var _glow_root: Node2D            # world-space glow sprites over the grade (canvas transform copied per frame)
 var _glows: Array = []            # pooled Sprite2D
 var _port_found: Array[Vector4] = []   # pooled: the port lamps in view this frame (v0.2.3 transport)
+var _ship_found: Array[Vector4] = []   # pooled: the ships' lamps in view (LK7: own budget)
 var _port_centre := Vector2.ZERO       # the screen centre _nearer_centre sorts by
 var _flash: ColorRect
 
@@ -349,30 +351,38 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 
 ## v0.2.3 transport: the ports' lamp pools into `out` (viewport px), nearest the centre first, at most PORT_LIGHTS,
 ## never past MAX_LIGHTS - 1 (the hero's slot). Lamps light only while it's dark, like lit windows.
+## LK7: ships' lamps (army_view's "army_ships" entry, a String key) get their own SHIP_LIGHTS budget after the
+## ports, so a fleet in harbour no longer puts the quay lamps out.
 func _port_lights(main, out: Array, view: Rect2, centre: Vector2, tpx: float) -> void:
 	var pv = _ports(main)
 	var dk := smoothstep(0.05, 0.5, darkness)
 	if pv == null or pv.is_empty() or dk <= 0.001 or out.size() >= MAX_LIGHTS - 1:
 		return
 	var xf: Transform2D = main.get_viewport().get_canvas_transform()
-	# pooled list; on-screen test before the tree walk (is_visible_in_tree); sort only when more lamps than slots
+	# pooled lists; on-screen test before the tree walk (is_visible_in_tree); sort only when more lamps than slots
 	_port_found.clear()
+	_ship_found.clear()
 	for id in pv:
+		var into: Array[Vector4] = _ship_found if id is String else _port_found
 		for l: Array in pv[id].lamps:
 			var host = l[0]
 			if not is_instance_valid(host):
 				continue
 			var p: Vector2 = xf * (host.global_position + (l[1] as Vector2))
 			if view.has_point(p) and host.is_visible_in_tree():
-				_port_found.append(Vector4(p.x, p.y, float(l[2]) * tpx, float(l[3]) * dk))
-	if _port_found.size() > mini(PORT_LIGHTS, MAX_LIGHTS - 1 - out.size()):
-		_port_centre = centre
-		_port_found.sort_custom(_nearer_centre)
+				into.append(Vector4(p.x, p.y, float(l[2]) * tpx, float(l[3]) * dk))
+	_port_centre = centre
+	_lamps_into(out, _port_found, PORT_LIGHTS, 0)
+	_lamps_into(out, _ship_found, SHIP_LIGHTS, PORT_LIGHTS)
+
+func _lamps_into(out: Array, found: Array[Vector4], budget: int, k0: int) -> void:
+	if found.size() > mini(budget, MAX_LIGHTS - 1 - out.size()):
+		found.sort_custom(_nearer_centre)
 	var k := 0
-	for l: Vector4 in _port_found:
-		if k >= PORT_LIGHTS or out.size() >= MAX_LIGHTS - 1:
+	for l: Vector4 in found:
+		if k >= budget or out.size() >= MAX_LIGHTS - 1:
 			break
-		var fl := 0.04 * sin(_t * 7.0 + k * 2.3)
+		var fl := 0.04 * sin(_t * 7.0 + (k + k0) * 2.3)
 		out.append(Vector4(l.x, l.y, l.z * (1.0 + fl), clampf(l.w * (1.0 + fl), 0.0, 1.0)))
 		k += 1
 
