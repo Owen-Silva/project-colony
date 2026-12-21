@@ -9,7 +9,17 @@ case "$(uname -s)" in
 	MINGW*|MSYS*|CYGWIN*) OSN=windows; ZIP=Godot_v4.7.2-stable_win64.exe.zip; G=../godot_dl/Godot_v4.7.2-stable_win64_console.exe ;;
 	*) OSN=linux; ZIP=Godot_v4.7.2-stable_linux.x86_64.zip; G=../godot_dl/Godot_v4.7.2-stable_linux.x86_64 ;;
 esac
-curl -sSL -o ../godot_dl/g.zip "$REL/$ZIP" && unzip -q -o ../godot_dl/g.zip -d ../godot_dl
+curl -sSL -o ../godot_dl/g.zip "$REL/$ZIP"
+# The Windows runner's Git Bash has no unzip
+if command -v unzip >/dev/null 2>&1; then
+	unzip -q -o ../godot_dl/g.zip -d ../godot_dl
+else
+	python3 -m zipfile -e ../godot_dl/g.zip ../godot_dl || python -m zipfile -e ../godot_dl/g.zip ../godot_dl
+fi
+if [ ! -f "$G" ]; then
+	echo "SPACEX BAD $OSN (Godot was not unpacked)"
+	exit 1
+fi
 chmod +x "$G" 2>/dev/null
 echo "os=$OSN arch=$(uname -m)"
 git log --oneline -1 2>/dev/null
