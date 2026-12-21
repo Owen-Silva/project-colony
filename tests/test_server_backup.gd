@@ -23,7 +23,7 @@ static func _at(s: String) -> int:
 func test_server_backup_names(t) -> void:
 	var now := _at("2026-12-27T18:30:05")
 	t.check(Backup.name_of(now) == "2026-12-27_18-30-05" and Backup.time_of("2026-12-27_18-30-05") == now, "name <-> time (%s)" % Backup.name_of(now))
-	for bad in ["", "backup", "2026-12-27_18-30-05.part", "2026-13-41_18-30-05", "2026-12-27 18-30-05"]:
+	for bad in ["", "backup", "2026-12-27_18-30-05.part", "2026-13-41_18-30-05", "2026-02-29_18-30-05", "2026-12-27_24-30-05", "2026-12-27 18-30-05"]:
 		t.check(Backup.time_of(bad) == -1, "'%s' is not a backup" % bad)
 
 ## A week of play, a backup every 30 minutes for 4 hours a day: the 12 newest plus one per day stay.
