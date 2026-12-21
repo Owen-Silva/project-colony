@@ -11,6 +11,7 @@ const Defs = preload("res://sim/defs.gd")
 ## Prints the same MPQA CHECK / NOTE / SHOT lines as mp_real.gd.
 
 var late_s := 240.0
+var gift_res := ""
 
 func _run() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -107,6 +108,7 @@ func _host_letter(to_pid: int) -> void:
 	wd.body.grab_focus()
 	await qa.type_text("Welcome! Come say hi.")
 	await qa.frames(2)
+	await _pick_gift(wd)
 	note("write dialog: mode %d to %d body '%s' reason '%s' send disabled %s" % [wd.mode, wd.to, wd.body.text,
 		wd.reason_label.text, wd.send_btn.disabled])
 	await shot("p2_host_write")
@@ -138,8 +140,34 @@ func _host_letter(to_pid: int) -> void:
 		var l: Dictionary = main.sim.letters.letters[n1 - 1]
 		note("host letter: id %s to %s mode %s state %s at %s now %d" % [l.get("id"), l.get("to"), l.get("mode", 0),
 			l.get("state"), l.get("at"), int(main.sim.tick)])
+		note("host letter gift: %s" % str(l))
 		flag("letter_id", str(l.get("id")))
 	await clear_ui()
+
+## lane play-1221: the gift row, by the keyboard on the real drop-down (its list is a popup window) and real "+" clicks.
+func _pick_gift(wd) -> void:
+	note("gift list: %s" % str(wd._gifts).left(400))
+	if wd._gifts.is_empty():
+		note("no gift on offer (the store holds nothing GIFTABLE)")
+		return
+	await qa.click(wd.gift_pick)
+	await qa.frames(4)
+	await shot("p2_host_gift_list")
+	var pop: PopupMenu = wd.gift_pick.get_popup()
+	if pop != null and pop.visible:
+		pop.hide()
+	wd.gift_pick.select(1)
+	wd.gift_pick.item_selected.emit(1)
+	await qa.frames(2)
+	for i in 4:
+		for b in wd.amount_row.find_children("*", "Button", true, false):
+			if (b as Button).text == "+" and not (b as Button).disabled:
+				await qa.click(b)
+				await qa.frames(2)
+				break
+	gift_res = String(wd.res)
+	check("a gift can be picked for the letter", "a good, 1 or more", "%s x%d" % [wd.res, int(wd.amount)],
+		String(wd.res) != "" and int(wd.amount) >= 1)
 
 func _host_picker() -> void:
 	await qa.tap(KEY_E)
@@ -222,11 +250,17 @@ func _p2_late() -> void:
 	for l in main.sim.letters.letters:
 		if str(l.get("id")) == lid:
 			where = "state %s at %s now %d" % [l.get("state"), l.get("at"), int(main.sim.tick)]
+	if got:
+		var ib: Array = main.sim.letters.inbox(me)
+		note("letter in inbox: %s | stock now %s" % [str(ib[0]).left(400), str(col.stock).left(300)])
 	check("the host's foot letter reaches the late joiner by its courier's arrival tick", "in inbox", "got %s, %s" % [got, where], got)
 	if b != null:
 		await qa.click(b)
 		await qa.frames(6)
 		await shot("p2_late_mailbox")
+		for w in 3:                              # the card once more after it has settled / a click on the first letter
+			await qa.wait(1.0)
+		await shot("p2_late_mailbox_later")
 		note("late mailbox texts: %s" % str(_texts_under(lui.mailbox)).left(400))
 		await clear_ui()
 	flag("late_done", "ok" if got else "not delivered")
