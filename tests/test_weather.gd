@@ -565,8 +565,8 @@ func test_weather_scan_matches_reference(t) -> void:
 			rows.append(WD.TAB_H - 1)
 			for j in rows:
 				for i in range(j % 4, WD.TAB_W, 4):
-					var tx := (i << WD.TAB_CELL_SHIFT) + (i * 29 + j * 7) % 256
-					var ty := (j << WD.TAB_CELL_SHIFT) + (i * 13) % 256
+					var tx: int = (i << WD.TAB_CELL_SHIFT) + (i * 29 + j * 7) % 256
+					var ty: int = (j << WD.TAB_CELL_SHIFT) + (i * 13) % 256
 					for so in [false, true]:
 						var got: Vector4i = Weather._scan(s, s.wxs, tx, ty, so)
 						var want := _scan_ref(s, s.wxs, tx, ty, so)
