@@ -107,23 +107,33 @@ func _run(sc: String, n: int, warm: int, diff: int) -> void:
 		_hooks(s, sc, stamp_sum / maxi(refs, 1), build_max)
 
 ## The weather's own per-tick cost, apart from what the weather makes the colonies do (shelter, slow, crops):
-## HOOK_TICKS more ticks; after each, HOOK_REPS timed repeats of the sim's per-tick weather calls (refresh's early
-## out + apply_colony per colony, eta cached as in the real tick) and one uncached eta scan per colony. Overhead per
-## tick = apply + colonies x (scan + home cell) / REFRESH + stamp / REFRESH + build / EPOCH. fill_us: the whole
+## HOOK_TICKS more ticks; after each (but the once-a-second ones), HOOK_REPS timed repeats of the sim's own per-tick
+## weather calls (_tick_weather + _wx_colony per colony), then per colony one apply_colony worked out anew (full_us) and one
+## uncached eta scan. Overhead per tick = apply + colonies x (full + scan + home cell) / REFRESH + stamp / REFRESH + build / EPOCH. fill_us: the whole
 ## table (what a tick with an army pays once per stamp), not in the overhead.
 func _hooks(s, sc: String, stamp_avg: int, build_max: int) -> void:
 	var cols: Array = s._wx_cols()
 	var apply_us := 0
+	var full_us := 0
+	var timed := 0
 	var scan_us := 0
 	var miss_us := 0
 	var fill_us := 0
 	for i in HOOK_TICKS:
 		s.step()
+		if posmod(s.tick, WD.REFRESH) == 0 or s.day_time == 0:   # the counters' own ticks: a repeat would count twice
+			continue
+		timed += 1
 		var t0 := Time.get_ticks_usec()
 		for r in HOOK_REPS:
-			Weather.refresh(s)
+			s._tick_weather()
 			for c in cols:
-				Weather.apply_colony(s, c, c.night_call, c.cold_now)
+				s._wx_colony(c)
+		var ta := Time.get_ticks_usec()
+		for c in cols:
+			c.wx_ap_gen = -1
+			Weather.apply_colony(s, c, c.night_call, c.cold_now)
+		full_us += Time.get_ticks_usec() - ta
 		var t1 := Time.get_ticks_usec()
 		for c in cols:
 			Weather._scan(s, s.wxs, posmod(int(c.home.x), Defs.WORLD_W), int(c.home.y), true)
@@ -135,17 +145,19 @@ func _hooks(s, sc: String, stamp_avg: int, build_max: int) -> void:
 		var keep: int = s.wxs.tab_at
 		Weather._fill(s, s.wxs)
 		s.wxs.tab_at = keep           # back to the lazy cells (same answers either way)
-		apply_us += t1 - t0
+		apply_us += ta - t0
 		scan_us += t2 - t1
 		miss_us += t3 - t2
 		fill_us += Time.get_ticks_usec() - t3
-	var ap := float(apply_us) / HOOK_TICKS / HOOK_REPS
+	timed = maxi(timed, 1)
+	var ap := float(apply_us) / timed / HOOK_REPS
 	var nc := maxi(cols.size(), 1)
-	var sc1 := float(scan_us) / HOOK_TICKS / nc
-	var ms1 := float(miss_us) / HOOK_TICKS / nc
-	var ov := ap + cols.size() * (sc1 + ms1) / WD.REFRESH + float(stamp_avg) / WD.REFRESH + float(build_max) / WD.EPOCH
-	print("WXHOOK sc=%s colonies=%d apply_us=%.2f scan_us=%.1f cell_us=%.1f fill_us=%d stamp_avg_us=%d build_us=%d overhead_us=%.2f eager=%s" % [
-		sc, cols.size(), ap, sc1, ms1, fill_us / HOOK_TICKS, stamp_avg, build_max, ov, Weather.eager])
+	var sc1 := float(scan_us) / timed / nc
+	var ms1 := float(miss_us) / timed / nc
+	var fl1 := float(full_us) / timed / nc
+	var ov := ap + cols.size() * (sc1 + ms1 + fl1) / WD.REFRESH + float(stamp_avg) / WD.REFRESH + float(build_max) / WD.EPOCH
+	print("WXHOOK sc=%s colonies=%d apply_us=%.2f full_us=%.1f scan_us=%.1f cell_us=%.1f fill_us=%d stamp_avg_us=%d build_us=%d overhead_us=%.2f eager=%s" % [
+		sc, cols.size(), ap, fl1, sc1, ms1, fill_us / timed, stamp_avg, build_max, ov, Weather.eager])
 
 func _town(c, extra: int) -> void:
 	for k in ["storage", "storage", "farm", "farm", "farm", "farm", "forager"]:
