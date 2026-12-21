@@ -40,6 +40,8 @@ const MAX_PLAYERS := 6
 const PANEL_ART := Vector2(330, 0)
 const SWATCH_ART := Vector2(10, 10)
 const ROW_NAME_ART := 96
+const ROW_NAME_MAX := 128         # lane pacts-2: the name / house name columns grow to the widest one in the list, up to these
+const ROW_CIV_MAX := 84           # (16 letters + "(you)"): with every host button the panel stays inside 640 art px
 const ROW_CIV_ART := 64           # the house name keeps room for "House Alice" (clipped past that) next to the host's buttons
 
 static var removed_pids := {}       # pids the host kicked / banned from a Players panel (the HUD's "was removed by
@@ -334,6 +336,7 @@ func rebuild() -> void:
 			_pcs(p)
 	_even_actions()
 	_even_letters()
+	_even_names()
 	if list.is_empty():
 		EUI.note(list_box, "No players yet.")
 	host_box.visible = host
@@ -535,10 +538,12 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 	var nm := EUI.label(h, name_of(p) + ("  (you)" if bool(p.get("me", false)) else ""))
 	nm.name = "Name"
 	nm.clip_text = true
+	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	GameTheme.set_min(nm, Vector2(ROW_NAME_ART, 0))
 	var civ := EUI.note(h, String(p.get("civ", "")))
 	civ.name = "Civ"
 	civ.clip_text = true
+	civ.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	GameTheme.set_min(civ, Vector2(ROW_CIV_ART, 0))
 	civ.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# polish-1210e: every row fills the same three right-hand columns (ping, status, the host's buttons), so the
@@ -563,9 +568,9 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 	st.name = "Status"
 	st.add_theme_color_override(&"font_color", EUI.BAD if banned else (EUI.GOOD if on else EUI.MUTED))
 	GameTheme.set_min(st, Vector2(_status_art(st), 0))
+	var line := _under(p)
 	if _letters_on:
-		_letter_button(h, p)
-	_under(p)
+		_letter_button(line if line != null else h, p)   # lane pacts-2: at the end of the line under the row when there is one
 	if not host:
 		return
 	# polish-1210c: the host's buttons sit in one right-aligned box, so a row's ping + status can be held in line with
@@ -606,6 +611,7 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 
 ## lane letters-ui: "Write letter" on every OTHER player's row (not banned); my own row (and a banned one) gets an
 ## empty slot of the same width so the columns stay in line. Only when I play in this world (a row is mine).
+## lane pacts-2: it stands on the line under the row in a game (the row with the host's four buttons is wide enough).
 func _letter_button(h: HBoxContainer, p: Dictionary) -> void:
 	var pid := int(p.get("pid", 0))
 	if bool(p.get("me", false)) or bool(p.get("banned", false)):
@@ -641,6 +647,24 @@ func _even_letters() -> void:
 	var art := ceilf(w / float(maxi(GameTheme.ui_scale, 1)))
 	for c: Control in cells:
 		GameTheme.set_min(c, Vector2(art, 15 if c is Button else 0))
+
+## lane pacts-2: the name and house name columns are as wide as the widest one in the list needs (within limits), so
+## no usual name is cut and the panel is never wider than it has to be. Once per rebuild, never per frame.
+func _even_names() -> void:
+	for col in [["Name", ROW_NAME_ART, ROW_NAME_MAX], ["Civ", ROW_CIV_ART, ROW_CIV_MAX]]:
+		var w := float(col[1])
+		for pid in rows:
+			w = maxf(w, text_art(rows[pid].get_node(String(col[0]))))
+		for pid in rows:
+			GameTheme.set_min(rows[pid].get_node(String(col[0])), Vector2(minf(w, float(col[2])), 0))
+
+## The width a label's words need, in art px (+1).
+static func text_art(l: Label) -> float:
+	var f := l.get_theme_font(&"font")
+	if f == null:
+		return 0.0
+	var w := f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+	return ceilf(w / float(maxi(GameTheme.ui_scale, 1))) + 1.0
 
 ## The ping column's width in art px: a full ping cell (3 bars, the box gap, "999 ms").
 static func ping_art() -> float:
@@ -683,12 +707,12 @@ func _link_button(h: HBoxContainer, p: Dictionary) -> void:
 	buttons["link_%d" % pid] = lk
 
 ## The line under a row (in a game only): the player's goal on the left (lane goal-cards), what stands between them
-## and me on the right (lane pacts: the state in words, then its buttons).
-func _under(p: Dictionary) -> void:
+## and me on the right (lane pacts: the state in words, then its buttons). null when there is no game to tell of.
+func _under(p: Dictionary) -> HBoxContainer:
 	var pid := int(p.get("pid", 0))
 	var gtext := goal_line(_sim(), pid)
 	if gtext == "":
-		return
+		return null
 	var h := EUI.hbox(list_box, 4)
 	h.name = "Line_%d" % pid
 	var g := EUI.note(h, gtext)
@@ -696,12 +720,13 @@ func _under(p: Dictionary) -> void:
 	g.clip_text = true
 	g.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	GameTheme.set_min(g, Vector2(ROW_NAME_ART, 0))
+	GameTheme.set_min(g, Vector2(maxf(text_art(g), ROW_NAME_ART), 0))
 	var st := EUI.label(h, "")
 	st.name = "Pact"
 	var bx := EUI.hbox(h, 4)
 	bx.name = "PactButtons"
 	_fill_pact(p)
+	return h
 
 # --- Pacts (lane pacts) --------------------------------------------------------------------------------------------
 

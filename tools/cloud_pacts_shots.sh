@@ -6,5 +6,5 @@ G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots
 $G --headless --path . --import >/dev/null 2>&1
 $G --path . --rendering-driver opengl3 --resolution 1920x1080 -s tools/pacts_shots.gd -- --phase=game --no-title --seed=${SEED:-11} --out=shots 2>&1 \
-	| grep -E "MP UI|PACTS|SCRIPT ERROR|ERROR|at: " | head -120
+	| grep -E "MP UI|PACTS|SCRIPT ERROR|ERROR|at: " | head -400
 ls -la shots

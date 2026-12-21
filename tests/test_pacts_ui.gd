@@ -20,6 +20,9 @@ const TA = preload("res://tests/test_air.gd")
 const AU = preload("res://tests/test_air_ui.gd")
 const WB = preload("res://tests/test_army_wire_b.gd")
 const WT = preload("res://tests/test_army_wire_theft.gd")
+const PE = preload("res://tests/test_polish_1210e.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const Contract = preload("res://ui/contract.gd")
 
 class Ls extends RefCounted:
 	var sim = null
@@ -292,3 +295,112 @@ func scene_test_pacts_ui_air_refuses_strike(t) -> void:
 	t.check(got == "You are allied with Sam. Break it first.", "allied: '%s'" % got)
 	t.check(ap.check("go", at) == "", "a flight there is fine: %s" % ap.check("go", at))
 	AU._free_rig(rig)
+
+# --- The whole list on the screen (lane pacts-2) ------------------------------------------------------------------
+
+## 16 letters is the most the title lets you type, for a name and for a house.
+const LONG := [["Owen", "Riverfolk"], ["Alexandrina Wolf", "Northwatch Realm"], ["Leo", "Ashen Clans"],
+	["Maximiliano Wuhl", "Emberfall Empire"], ["Kai", "Stonehold"], ["Bartholomew Gage", "Tidewater League"]]
+const STATES := ["war", "offers", "peace", "peace_offers", "allied", "notice", "protected"]
+
+## Every pair of colonies in one state. "offers" / "peace_offers" / "notice": the even ones offer to the odd ones, so
+## each list holds both an offer to answer and one to take back. Reads and writes only the pacts.
+static func put_state(s, state: String) -> void:
+	var r = s.relations
+	var n: int = s.players.size()
+	for i in n:
+		r.clear_pacts(i)
+		r.cols[i * Rel.K_N + Rel.K_PROT_UNTIL] = s.tick + 9000 if state == "protected" else 0
+	for a in n:
+		for b in range(a + 1, n):
+			var by := a if (a + b) % 2 == 0 else b
+			var to := a + b - by
+			var kind: int = {"peace": Rel.PACT_PEACE, "peace_offers": Rel.PACT_PEACE, "allied": Rel.PACT_ALLY, "notice": Rel.PACT_ALLY}.get(state, 0)
+			if kind != 0:
+				r.pact(by, to, "offer", kind, s.tick)
+				r.pact(to, by, "accept", kind, s.tick)
+			if state == "notice":
+				r.pact(to, by, "break", kind, s.tick)
+			if state in ["offers", "peace_offers", "notice", "protected"]:
+				r.pact(by, to, "offer", Rel.PACT_ALLY, s.tick)
+
+## What is wrong with the open list on a screen of `win`: outside it, words cut, a button smaller than its words, or
+## two things on one line over each other. Empty = all of it can be read.
+static func fit(p, win: Vector2) -> Array:
+	var bad: Array = []
+	var k := float(GameTheme.ui_scale)
+	var box: Rect2 = p.panel.get_global_rect()
+	if box.position.x < 4.0 or box.position.y < 0.0 or box.end.x > win.x - 4.0 or box.end.y > win.y:
+		bad.append("panel %s outside %s" % [box, win])
+	for l: Label in p.panel.find_children("*", "Label", true, false):
+		if l.is_visible_in_tree() and l.autowrap_mode == TextServer.AUTOWRAP_OFF and (PlayersPanel.text_art(l) - 1.0) * k > l.size.x + k:
+			bad.append("'%s' cut to %.0f px" % [l.text, l.size.x])
+	for b: Button in p.panel.find_children("*", "Button", true, false):
+		if b.is_visible_in_tree() and (b.get_combined_minimum_size().x > b.size.x + 0.5 or not box.grow(0.5).encloses(b.get_global_rect())):
+			bad.append("button '%s' at %s" % [b.text, b.get_global_rect()])
+	for h: HBoxContainer in p.panel.find_children("*", "HBoxContainer", true, false):
+		var x := -INF
+		for c in h.get_children():
+			if c is Control and c.is_visible_in_tree():
+				var g: Rect2 = c.get_global_rect()
+				if g.position.x < x - 0.5:
+					bad.append("%s/%s starts under its neighbour" % [h.name, c.name])
+				x = g.end.x
+	var y := -INF
+	for c in p.list_box.get_children():
+		if c is Control and c.is_visible_in_tree():
+			if c.get_global_rect().position.y < y - 0.5:
+				bad.append("%s over the line above" % c.name)
+			y = c.get_global_rect().end.y
+	return bad
+
+## 2, 4 and 6 players with the longest names a player can type, every pact state, the host's list and a guest's, at
+## 1280x720 and 1920x1080: nothing outside the window, nothing cut, nothing over its neighbour.
+func scene_test_pacts_ui_list_fits(t) -> void:
+	var w := _world(t)
+	if w.is_empty():
+		return
+	var s = w[0]
+	var home: Vector2i = s.players[0].colony.home
+	for i in range(3, 6):
+		if s.add_player(String(LONG[i][0]), String(LONG[i][1]), i) == null:
+			s.add_player(String(LONG[i][0]), String(LONG[i][1]), i, s.find_landing(posmod(home.x + 300 * i, Defs.WORLD_W), home.y))
+	t.check(s.players.size() == 6, "six colonies: %d" % s.players.size())
+	if s.players.size() != 6:
+		return
+	for q in s.players:
+		q.goals.active = "roof"                    # the longest goal name
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		var sv := PE._viewport(t, vp)
+		for me in 2:
+			for n: int in [2, 4, 6]:
+				var f := _session(s, me)
+				f.list = f.list.slice(0, n)
+				for i in n:
+					f.list[i]["name"] = LONG[i][0]
+					f.list[i]["civ"] = LONG[i][1]
+					f.list[i]["online"] = i != 2
+				var p = PlayersPanel.new()
+				sv.add_child(p)
+				PE._scale(p)
+				p.open(f)
+				for state: String in STATES:
+					put_state(s, state)
+					p.refresh_pacts()
+					PE._layout(p.root)
+					var bad := fit(p, Vector2(vp))
+					t.check(bad.is_empty(), "%s, %d players, %s's list, %s: %s" % [vp, n, "host" if me == 0 else "guest", state, bad])
+					var o := 1 - me
+					t.check(_line(p, o) == _want(s, me, o) and _btns(p, o).size() >= 1, "%s: '%s' %s" % [state, _line(p, o), _btns(p, o)])
+					for i in n:
+						t.check(p.buttons.has("letter_%d" % i) == (i != me), "%s: Write letter on every row but mine (%d)" % [state, i])
+				if me == 0:
+					p.buttons["ban_1"].pressed.emit()
+					PE._layout(p.root)
+					t.check(fit(p, Vector2(vp)).is_empty(), "%s, %d players, Ban for good?: %s" % [vp, n, fit(p, Vector2(vp))])
+				p.close()
+				p.free()
+		PE._done(sv, keep)
+	Contract.unbind_net()
+	Contract.me_override = -1
