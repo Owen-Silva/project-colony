@@ -69,6 +69,57 @@ if [ -z "$CODE" ]; then
 	echo "SERVER GATE BAD no READY line from the server"
 	exit 1
 fi
+# lane sun-l2: a raw hello with the SAME game version and the previous protocol (PROTO-1) must be refused
+OLDP=$(( $(sed -n 's/^const PROTO := \([0-9]*\).*/\1/p' net/session.gd) - 1 ))
+GVER=$(sed -n 's/^config\/version="\(.*\)"/\1/p' project.godot | tr -d '\r')
+$PY - "$P" "$OLDP" "$GVER" "$CODE" >"$OUT/oldproto.log" 2>&1 <<'PYEOF'
+import socket, os, base64, json, struct, sys, time
+port, proto, ver, code = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+print("OLDPROTO sending hello proto=%d ver=%s" % (proto, ver))
+s = socket.create_connection(("127.0.0.1", port), timeout=10)
+k = base64.b64encode(os.urandom(16)).decode()
+s.sendall(("GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+           "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (port, k)).encode())
+buf = b""
+while b"\r\n\r\n" not in buf:
+    d = s.recv(4096)
+    if not d: break
+    buf += d
+head, _, buf = buf.partition(b"\r\n\r\n")
+print("OLDPROTO upgrade: " + head.split(b"\r\n")[0].decode("latin1"))
+msg = json.dumps({"t": "hello", "proto": proto, "ver": ver, "code": code, "key": "f" * 64}).encode()
+m = os.urandom(4)
+hdr = bytes([0x81]) + (bytes([0x80 | len(msg)]) if len(msg) < 126 else bytes([0x80 | 126]) + struct.pack(">H", len(msg)))
+s.sendall(hdr + m + bytes(b ^ m[i % 4] for i, b in enumerate(msg)))
+got, t0 = [], time.time()
+def need(n):
+    global buf
+    while len(buf) < n:
+        d = s.recv(4096)
+        if not d: raise EOFError
+        buf += d
+    r, buf = buf[:n], buf[n:]
+    return r
+try:
+    while time.time() - t0 < 10:
+        b0, b1 = need(2)
+        n = b1 & 0x7f
+        if n == 126: n = struct.unpack(">H", need(2))[0]
+        elif n == 127: n = struct.unpack(">Q", need(8))[0]
+        if b1 & 0x80: need(4)
+        data = need(n)
+        op = b0 & 0x0f
+        if op == 1: got.append(data.decode("utf-8", "replace"))
+        if op == 8:
+            got.append("[closed %d '%s']" % (struct.unpack(">H", data[:2])[0] if len(data) >= 2 else 0, data[2:].decode("utf-8", "replace")))
+            break
+except (EOFError, socket.timeout, OSError) as e:
+    got.append("[socket %s]" % type(e).__name__)
+r = " ".join(got)
+print("OLDPROTO reply: " + r[:300])
+print("OLDPROTO %s" % ("refused" if "Version mismatch" in r else "NOT refused"))
+PYEOF
+grep -a "^OLDPROTO" "$OUT/oldproto.log" | tr -d '\r'
 CL="$G --headless --path . -s tools/server_gate.gd --"
 timeout 1200 $CL --role=a --port=$P --out="$OUT" --phase="$PHASE" >"$OUT/a.log" 2>&1 &
 AP=$!
@@ -190,6 +241,13 @@ if not re.search(r"^GATE link pcs of colony 0: pcs=\d+ linked_online=1", L["c"],
     rec = False; fails.append("reconnect: c never saw itself as colony 0's linked PC online")
 if not rec and not any(f.startswith("reconnect") for f in fails):
     fails.append("reconnect")
+# lane sun-l2: the same-version previous-PROTO hello was refused (and the current PROTO joined: the a/b/c checks above)
+try:
+    op = open(os.path.join(out, "oldproto.log"), encoding="utf-8", errors="replace").read()
+except OSError:
+    op = ""
+if "OLDPROTO refused" not in op:
+    fails.append("a same-version previous-PROTO hello was not refused")
 # the server: one READY, stopped by its admin, saved, exit 0
 if len(re.findall(r"^COLONY SERVER READY port=\d+ world=%s code=[A-Z0-9-]+$" % re.escape(wid), L["server"], re.M)) != 1:
     fails.append("wanted exactly one READY line")

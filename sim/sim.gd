@@ -29,7 +29,7 @@ const Trade = preload("res://sim/trade.gd")   # lane trade: contact, caravans, a
 const CitHost = preload("res://sim/citizens/host_colony.gd")   # citizens phase 1 (lane cit1): off unless switched on
 const Commands = preload("res://sim/commands.gd")   # MP-CORE: Commands.scope_of (by / scope routing in _apply)
 const Player = preload("res://sim/player.gd")       # MP-CORE (net/MP_CONTRACT.md 1): one player's seat
-const SleepVote = preload("res://sim/sleep_vote.gd")   # lane v021-sleepvote: the multiplayer night skip
+const Sun = preload("res://sim/sun.gd")   # lane sun-l1: the real sun (local time of day by longitude; sun_on)
 const Hero = preload("res://sim/hero.gd")
 const Letters = preload("res://sim/letters.gd")   # lane letters: letters and couriers (null until the first letter)
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
@@ -40,6 +40,7 @@ const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transp
 ## already ignore a guarded hero, so riding costs no per-tick lookup. A respawn guard never reaches it.
 const ABOARD_GUARD := 1 << 20
 static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, read by new_game (default OFF)
+static var sun_new_worlds := Defs.SUN_NEW_WORLDS   # lane sun-l1: new worlds start with the real sun (tests / bench flip it)
 ## BIO-GEN (sim/biomes/BIOMES_CONTRACT.md 12): world gens. 1 = the original worlds (frozen forever), 2 = biome worlds.
 ## A world keeps the gen it was made with for life (saved as "gen"; a save with no "gen" is gen 1). GEN_GAME is the gen
 ## the game's Create New World lands (game/main.gd new_sim: single player, New World to Host and the dedicated server).
@@ -116,6 +117,12 @@ var day_time: int = Defs.START_DAY_TIME   # ticks since sunrise, 0..DAY_TICKS-1
 var day: int = 1
 var storm_t: int = 0                      # ticks left of the current storm (0 = clear)
 var storm_next: int = Defs.STORM_FIRST    # tick the next storm hits
+# Lane sun-l1 (sim/sun.gd): the real sun. Off: one shared clock (day_time) for the whole planet, as before. On: day_time
+# is the time at longitude 0 and every colony, hero and creature reads its own LOCAL time (local_time_at). The econ,
+# citizens, market and contracts stay on the planet clock. Saved and hashed only once set (older hashes unchanged).
+var sun_on := false                       # new worlds: Defs.SUN_NEW_WORLDS; running worlds: the host's one-way "/sun on"
+var sun_pending := false                  # "/sun on" ran: the sun comes on at the next planet day boundary
+var sun_since := 0                        # tick the sun came on (players already here get their first-night grace from it)
 var hero_hp: int = Defs.HERO_HP
 var hero_down: int = 0                   # ticks until the knocked-out hero respawns (0 = up)
 var hero_calm: int = 0                   # ticks since the hero last took damage
@@ -149,9 +156,6 @@ var letters = null                        # lane letters: sim/letters.gd; null =
 ## v0.2.3 transport (sim/transport/API.md 1, read by game/vessel_layer.gd): null = no port ever = unsaved, unhashed,
 ## never ticked, so games without one keep their hashes. Ports, lines and sim events (API.md 3, 5) are lane D.
 var transport = null
-var sleep_ready := {}                     # lane v021-sleepvote (sim/sleep_vote.gd): pid -> hero hp; empty = unsaved, unhashed, never ticked
-var sleeping := false                     # ... every online player is ready: a lockstep turn steps turn_steps() ticks
-var sleep_note := ""                      # ... why the world last woke (view only: never saved or hashed)
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
@@ -462,7 +466,6 @@ func land_owner(x: int, y: int) -> int:
 ## gen (1 or 2; 0 = gen_new_worlds). The game's Create New World passes GEN_GAME.
 func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 0) -> void:
 	_reset_players()
-	SleepVote.from_save(self, null)   # lane v021-sleepvote: a reused Sim starts awake
 	seed = world_seed
 	tick = 0
 	var g := gen if gen > 0 else gen_new_worlds
@@ -508,6 +511,9 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	colony.orders = orders
 	var cit_h = CitHost.new().pre(self) if citizens_new_worlds else null   # citizens (lane cit1)
 	colony.land(hero_tile())
+	sun_on = sun_new_worlds   # lane sun-l1 (off: _reset_survival left the shared clock)
+	if sun_on:   # the landing's LOCAL clock starts where the shared one always has: same first dusk, same first night
+		day_time = posmod(Defs.START_DAY_TIME - Sun.offset(colony.home.x), Defs.DAY_TICKS)
 	if cit_h != null: cit_h.attach()
 	civs = Civs.new()                                   # lane civs: placed from the seed, far from the landing
 	civs.setup_new(seed, world, colony.home, self)
@@ -526,6 +532,9 @@ func _reset_survival() -> void:
 	transport = null   # v0.2.3 transport (API.md 1)
 	day_time = Defs.START_DAY_TIME
 	day = 1
+	sun_on = false   # lane sun-l1: from_dict / new_game set it
+	sun_pending = false
+	sun_since = 0
 	storm_t = 0
 	storm_next = Defs.STORM_FIRST
 	hero_hp = Defs.HERO_HP
@@ -1000,8 +1009,6 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				gait = "walk"
 		"pause":
 			paused = bool(cmd.get("on", false))
-		"sleep_ready":   # lane v021-sleepvote (PLAYER; multiplayer only, sim/sleep_vote.gd)
-			SleepVote.press(self, _acting, bool(cmd.get("on", false)))
 		"speed":
 			speed = clampi(int(cmd.get("value", 1)), 1, 3)
 		"place":
@@ -1270,14 +1277,17 @@ func _step_multi() -> void:
 		if hp.present:
 			_tick_hero_health()
 		hi -= 1
-	var sh_call := shelter_call()
-	var night := is_night()
-	for p in players:
-		var c = p.colony
-		c.night_call = sh_call
-		c.cold_now = night
-		c.storm_now = storm_t > 0
-		c.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
+	if sun_on:
+		_sun_colony_fields()   # lane sun-l1: each colony's dusk call and cold from its own home's local time
+	else:
+		var sh_call := shelter_call()
+		var night := is_night()
+		for p in players:
+			var c = p.colony
+			c.night_call = sh_call
+			c.cold_now = night
+			c.storm_now = storm_t > 0
+			c.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	if prof_on:
 		prof[3] = Time.get_ticks_usec() - pt
 		pt += prof[3]
@@ -1367,7 +1377,6 @@ func _step_multi() -> void:
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
 		if not transport._sim_ev.is_empty(): _transport_events()
-	if not sleep_ready.is_empty(): SleepVote.tick(self)   # lane v021-sleepvote: dawn, hurt, left, joined
 	tick += 1
 
 ## One player (MP-CORE perf): today's single-player tick, phase for phase and draw for draw, with no player loops and
@@ -1414,8 +1423,13 @@ func step() -> void:
 	_tick_weather()
 	if here:
 		_tick_hero_health()
-	colony.night_call = shelter_call()
-	colony.cold_now = is_night()
+	if sun_on:   # lane sun-l1 (perf): one local-time lookup for both fields
+		var hlt := Sun.local_time(day_time, colony.home.x)
+		colony.night_call = _shelter_at(hlt)
+		colony.cold_now = hlt >= Defs.NIGHT_START
+	else:
+		colony.night_call = shelter_call()
+		colony.cold_now = is_night()
 	colony.storm_now = storm_t > 0
 	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	if prof_on:
@@ -1483,23 +1497,119 @@ func step() -> void:
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
 		if not transport._sim_ev.is_empty(): _transport_events()
-	if not sleep_ready.is_empty(): SleepVote.tick(self)   # lane v021-sleepvote (never in single player)
 	tick += 1
 
 # --- Day / night and weather ---------------------------------------------------------
 
-## Lane v021-sleepvote: sim ticks one lockstep turn steps (net/lockstep.gd): speed, or SleepVote.TURN_STEPS while the
-## world sleeps (every online player pressed Sleep). Single player never sleeps this way (game/sleep.gd).
-func turn_steps() -> int:
-	return SleepVote.TURN_STEPS if sleeping else speed
-
+## Night at the ACTING colony's home (lane sun-l1 shim). Sun off: the one shared clock, as always.
 func is_night() -> bool:
-	return day_time >= Defs.NIGHT_START
+	if not sun_on:
+		return day_time >= Defs.NIGHT_START
+	return Sun.local_time(day_time, colony.home.x) >= Defs.NIGHT_START
 
-## Colonists head for (and stay in) shelter: night, just before it, a storm or one about to hit.
+## Lane sun-l1: local time of day (0 = sunrise .. DAY_TICKS-1) at tile column x. Sun off: day_time everywhere.
+func local_time_at(x: int) -> int:
+	if not sun_on:
+		return day_time
+	return Sun.local_time(day_time, x)
+
+## Lane sun-l1: is it night at tile column x?
+func is_night_at(x: int) -> bool:
+	if not sun_on:
+		return day_time >= Defs.NIGHT_START
+	return Sun.local_time(day_time, x) >= Defs.NIGHT_START
+
+## Lane sun-l1: is it night where the ACTING hero stands (cold, exposure)? Sun off: is_night().
+func hero_is_night() -> bool:
+	if not sun_on:
+		return day_time >= Defs.NIGHT_START
+	return Sun.local_time(day_time, hero_x / Defs.SUB) >= Defs.NIGHT_START
+
+## Colonists head for (and stay in) shelter: night, just before it, a storm or one about to hit. Sun on: the dusk
+## call at the acting colony's home (lane sun-l1).
 func shelter_call() -> bool:
+	if sun_on:
+		return _shelter_at(Sun.local_time(day_time, colony.home.x))
 	return day_time >= Defs.NIGHT_START - Defs.DUSK_CALL or storm_t > 0 \
 		or storm_next - tick <= Defs.STORM_CALL
+
+## Lane sun-l1: shelter_call for a colony whose home's local time is lt.
+func _shelter_at(lt: int) -> bool:
+	return lt >= Defs.NIGHT_START - Defs.DUSK_CALL or storm_t > 0 or storm_next - tick <= Defs.STORM_CALL
+
+## Lane sun-l1: the host's one-way "/sun on" switch. It arms the switch (sun_pending); the sun comes on at the next
+## planet day boundary (_tick_clock), where day_time is rebased so the host's local clock runs on without a jump.
+## Returns the chat line. The cheat path (WORLD scope, hashed) is host only in multiplayer.
+func sun_switch_on() -> String:
+	if sun_on:
+		return "The real sun is already on."
+	if sun_pending:
+		return "The real sun comes on at the next dawn."
+	sun_pending = true
+	return "The real sun comes on at the next dawn: from then each colony's day follows its own longitude. It cannot be undone."
+
+## Lane sun-l1: at the planet day boundary after "/sun on". The host's local time stays continuous (dawn of the next
+## local day): day_time = -offset(host home), and when that is not 0 the planet day number holds back one (planet
+## day N simply runs `offset` ticks longer; no day is skipped or counted twice).
+func _sun_start() -> void:
+	var hx: int = players[0].colony.home.x if not players.is_empty() and players[0].colony != null else colony.home.x
+	var off := Sun.offset(hx)
+	if off > 0:
+		day_time = Defs.DAY_TICKS - off
+		day -= 1
+	sun_on = true
+	sun_pending = false
+	sun_since = tick
+	event("The real sun is up: each colony's day and night now follow its own longitude.")
+
+## Lane sun-l1 (sun on): every colony's dusk call, cold, storm and speed from its own home's local time. O(players).
+func _sun_colony_fields() -> void:
+	var storm := storm_t > 0
+	var sc := storm or storm_next - tick <= Defs.STORM_CALL
+	var mv := Defs.STORM_SPEED_PCT if storm else 100
+	for p in players:
+		var c = p.colony
+		var lt := Sun.local_time(day_time, c.home.x)
+		c.night_call = sc or lt >= Defs.NIGHT_START - Defs.DUSK_CALL   # = Sun.dusk_call(lt), inline (per player per tick)
+		c.cold_now = lt >= Defs.NIGHT_START and not _sun_cold_held(int(p.pid), lt)   # = Sun.is_night(lt)
+		c.storm_now = storm
+		c.move_pct = mv
+
+## Lane sun-l1, first-night grace (Owen Q1): the tick player pid's grace counts from: when it landed, or when the sun
+## came on if later. -1 = no grace (the host / founder: its clock never jumps).
+func _sun_grace_start(pid: int) -> int:
+	if pid <= 0 or pid >= players.size():
+		return -1
+	return maxi(int(players[pid].joined), sun_since)
+
+## Is local night `lt` (>= NIGHT_START, now) player pid's first local night since its grace start?
+func _sun_first_night(pid: int, lt: int) -> bool:
+	var st := _sun_grace_start(pid)
+	if st < 0:
+		return false
+	var night_end := tick - (lt - Defs.NIGHT_START) + (Defs.DAY_TICKS - Defs.NIGHT_START)
+	return night_end - st <= Defs.DAY_TICKS
+
+## Colony cold grace x SUN_GRACE_COLD_MULT on the first local night: the colony's cold is held off for the extra
+## grace from nightfall (or the landing, if it landed in the dark), then colony.gd's own COLD_GRACE runs as always.
+func _sun_cold_held(pid: int, lt: int) -> bool:
+	if pid <= 0 or not _sun_first_night(pid, lt):
+		return false
+	var from := maxi(tick - (lt - Defs.NIGHT_START), _sun_grace_start(pid))
+	return tick - from < int(Defs.COLD_GRACE[difficulty]) * Defs.TICK_RATE * (Defs.SUN_GRACE_COLD_MULT - 1)
+
+## Lane sun-l1 (sun on): ticks it has been night at tile column x for player pid's stalkers, -1 = day there. A
+## joiner's (or, after "/sun on", a non-host's) first night counts from its grace start, so no stalker comes for the
+## usual STALKER_FIRST_SPAWN window after landing in the dark (Owen Q1).
+func sun_night_age(pid: int, x: int) -> int:
+	var lt := Sun.local_time(day_time, x)
+	if lt < Defs.NIGHT_START:
+		return -1
+	var age := lt - Defs.NIGHT_START
+	var st := _sun_grace_start(pid)
+	if st >= 0 and tick - st < age:
+		age = tick - st
+	return age
 
 ## Seconds until the next storm hits if it is within the warning window, else -1.
 func storm_warning() -> int:
@@ -1512,21 +1622,24 @@ func _tick_clock() -> void:
 	if day_time >= Defs.DAY_TICKS:
 		day_time = 0
 		day += 1
+		if sun_pending:
+			_sun_start()   # lane sun-l1: "/sun on" takes effect here
 
 ## QA-1: a minute before the dusk call, if some colonists would have no bed and there is no
 ## campfire, say so (every difficulty); at nightfall on Hard, say what the night does.
 ## CPU (lane cit-idle-perf): the two warning ticks are checked first, so every other tick of the day skips the bed
 ## count and the campfire scan (both pure reads). Same events on the same ticks as before.
 func _night_warnings() -> void:
-	var warn_tick := day_time == Defs.NIGHT_START - Defs.DUSK_CALL - Defs.NIGHT_WARN
-	if not warn_tick and not (day_time == Defs.NIGHT_START and difficulty == Defs.Difficulty.HARD):
+	var lt: int = day_time if not sun_on else Sun.local_time(day_time, colony.home.x)   # lane sun-l1: the home's dusk
+	var warn_tick := lt == Defs.NIGHT_START - Defs.DUSK_CALL - Defs.NIGHT_WARN
+	if not warn_tick and not (lt == Defs.NIGHT_START and difficulty == Defs.Difficulty.HARD):
 		return
 	var short: int = colony.population() - colony.shelter_capacity()
 	if short <= 0 or not colony.campfire_tiles().is_empty():
 		return
 	if warn_tick:
 		event("Night falls in a minute: %d colonist%s without a bed. Build a shelter, or a campfire to keep them warm." % [short, "" if short == 1 else "s"], _acting)
-	elif day_time == Defs.NIGHT_START and difficulty == Defs.Difficulty.HARD:
+	elif lt == Defs.NIGHT_START and difficulty == Defs.Difficulty.HARD:
 		event("Night: colonists outside a shelter or campfire light will freeze and be hunted.", _acting)
 
 ## QA-1 hook for the HUD: the hero is losing health to the weather right now (night cold away
@@ -1536,7 +1649,7 @@ func hero_exposed() -> bool:
 		return false
 	if storm_t > 0 and Defs.STORM_DMG[difficulty] > 0 and not hero_near_shelter():
 		return true
-	return is_night() and Defs.HERO_COLD_DMG[difficulty] > 0 and not hero_warm()
+	return hero_is_night() and Defs.HERO_COLD_DMG[difficulty] > 0 and not hero_warm()
 
 ## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
 func hero_exposed_for(pid: int) -> bool:
@@ -1636,17 +1749,20 @@ func _tick_hero_health() -> void:
 	hero_calm += 1
 	if tick % Defs.TICK_RATE == 0:
 		var dmg := 0
-		if is_night() and not hero_warm():
+		var night := hero_is_night()   # lane sun-l1: local night where the hero stands (sun off: is_night())
+		if night and not hero_warm():
 			hero_cold += 1
 			var every: int = Defs.HERO_COLD_EVERY[difficulty]
-			if hero_cold > Defs.HERO_COLD_GRACE and hero_cold % every == 0 and hero_hp > Defs.HERO_COLD_FLOOR[difficulty]:
+			if hero_cold > Defs.HERO_COLD_GRACE and hero_cold % every == 0 and hero_hp > Defs.HERO_COLD_FLOOR[difficulty] \
+					and not (sun_on and hero_cold <= Defs.HERO_COLD_GRACE * Defs.SUN_GRACE_COLD_MULT \
+						and _sun_first_night(_acting, Sun.local_time(day_time, hero_x / Defs.SUB))):   # Q1 grace x2
 				dmg += Defs.HERO_COLD_DMG[difficulty]
 		else:
 			hero_cold = maxi(0, hero_cold - 3)
 		if storm_t > 0 and not hero_near_shelter():
 			dmg += Defs.STORM_DMG[difficulty]
 		if dmg > 0:
-			hurt_hero(dmg, "the cold" if is_night() else "the storm")
+			hurt_hero(dmg, "the cold" if night else "the storm")
 	if hero_calm >= Defs.HERO_REGEN_DELAY and hero_cold == 0 and hero_hp < Defs.HERO_HP \
 			and tick % Defs.HERO_REGEN_EVERY == 0:
 		hero_hp += 1
@@ -2331,8 +2447,13 @@ func _cheat(name: String, args: Array) -> void:
 			if t < 0:
 				event("Usage: /time set day|noon|night|midnight|<ticks>")
 				return
-			day_time = t
+			day_time = t if not sun_on else posmod(t - Sun.offset(colony.home.x), Defs.DAY_TICKS)   # sun on: the home's local time
 			event("Time set to %s." % ("night" if is_night() else "day"))
+		"sun":   # lane sun-l1: "/sun on", the one-way real-sun switch (applies at the next planet day boundary)
+			if _arg_str(a0) == "on":
+				event(sun_switch_on())
+			else:
+				event("Usage: /sun on  (the real sun is %s)" % ("on" if sun_on else ("coming on at the next dawn" if sun_pending else "off")))
 		"weather":
 			match _arg_str(a0):
 				"clear":
@@ -2531,8 +2652,8 @@ func state_array() -> Array:
 		a.append(letters.canonical())   # lane letters: only once a letter exists (older hashes unchanged)
 	if transport != null and transport.has_state():
 		a.append(transport.canonical())   # v0.2.3 transport: only once a port exists (older hashes unchanged)
-	if not sleep_ready.is_empty():
-		a.append(SleepVote.canonical(self))   # lane v021-sleepvote: only while someone is ready
+	if sun_on or sun_pending:
+		a.append(["sun", sun_on, sun_pending, sun_since])   # lane sun-l1: only once switched (older hashes unchanged)
 	if not joining.is_empty():
 		a.append(_joining_state())   # fix13: only while a colony is on its way (older hashes unchanged)
 	return a
@@ -2671,8 +2792,8 @@ func to_dict() -> Dictionary:
 		d["letters"] = letters.to_dict()   # lane letters (optional key: absent = no letter ever)
 	if transport != null and transport.has_state():
 		d["transport"] = transport.to_dict()   # v0.2.3 transport (optional key: absent = no port ever)
-	if not sleep_ready.is_empty():
-		d["sleep"] = SleepVote.to_save(self)   # lane v021-sleepvote (optional key: absent = nobody ready)
+	if sun_on or sun_pending:
+		d["sun"] = [sun_on, sun_pending, sun_since]   # lane sun-l1 (optional key: absent = the shared clock; save v8)
 	return d
 
 ## A player's identity (the "players" save entries).
@@ -2755,6 +2876,9 @@ func from_dict(d: Dictionary) -> void:
 	# v3 (stage 1B). Older saves (migrated) lack these: morning, clear sky, full health.
 	day_time = int(d.get("day_time", Defs.START_DAY_TIME))
 	day = int(d.get("day", 1))
+	var sn = d.get("sun")   # lane sun-l1 (optional: absent = the old shared clock, as every pre-sun save)
+	if typeof(sn) == TYPE_ARRAY and sn.size() >= 3:
+		sun_on = bool(sn[0]); sun_pending = bool(sn[1]); sun_since = int(sn[2])
 	var w: Array = d.get("weather", [0, tick + Defs.STORM_FIRST])
 	storm_t = int(w[0]); storm_next = int(w[1])
 	var hh: Array = d.get("hero_health", [Defs.HERO_HP, 0, 0, 0, 0, 0])
@@ -2824,7 +2948,6 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("transport")) == TYPE_DICTIONARY:   # v0.2.3 transport (API.md 1): after every colony
 		transport = Transport.new()
 		transport.from_dict(self, d["transport"])
-	SleepVote.from_save(self, d.get("sleep"))   # lane v021-sleepvote (absent = awake, nobody ready)
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 

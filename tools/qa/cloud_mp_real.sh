@@ -4,6 +4,8 @@
 #                         host (the drop test: socket closed) and restarted as cara2, who rejoins from the Recent list;
 #                         near the end the host freezes cara2 with SIGSTOP (the silent-peer test) and SIGCONTs it.
 #   MODE=perf           : headless host + (N-1) clients join at once and walk for PLAY seconds (N=6 default).
+#   MODE=sunon          : headless host + sam (lane sun-a): the host types "/sun on" mid-day; both cross the next
+#                         planet dawn and two more days with matching hashes; a save after it is v8 and reloads.
 # Godot comes from the cloudtest --setup (./Godot_v4.7.2-stable_linux.x86_64), else it is fetched here.
 # Output: qa_out/mp_real/ (logs, shots, bus); the summary line is "MPQA SUMMARY ...": PASS, FAIL, SKIP (could not
 # run here, reason in the line) and N/A (not in this build) are counted separately.
@@ -23,7 +25,9 @@ nproc; free -m | head -2
 
 run() {   # run <role> <profile> [extra godot args...]
 	local role=$1 prof=$2; shift 2
-	if [ "$MODE" = perf ]; then
+	if [ "$MODE" = sunon ]; then
+		"$G" --headless --path . "$@" -s tools/qa/mp_real.gd -- --role="$role" --mode=sunon --cap=2400 --out="$OUT" --profile="$prof" --mp-url="$URL" >"$OUT/$role.log" 2>&1 &
+	elif [ "$MODE" = perf ]; then
 		"$G" --headless --path . "$@" -s tools/qa/mp_real.gd -- --role="$role" --mode=perf --play="$PLAY" --out="$OUT" --profile="$prof" --mp-url="$URL" >"$OUT/$role.log" 2>&1 &
 	else
 		xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path . --rendering-driver opengl3 --resolution 1280x720 "$@" -s tools/qa/mp_real.gd -- --role="$role" --mode=story --out="$OUT" --profile="$prof" --mp-url="$URL" >"$OUT/$role.log" 2>&1 &
@@ -39,6 +43,11 @@ if [ "$MODE" = perf ]; then
 	run host 1
 	sleep 2
 	for i in $(seq 2 "$N"); do run "p$i" "$i"; done
+	wait
+elif [ "$MODE" = sunon ]; then
+	run host 1
+	sleep 2
+	run sam 2
 	wait
 else
 	run host 1
@@ -64,7 +73,7 @@ else
 fi
 echo "wall $(( $(date +%s) - T0 )) s"
 echo "=== checks ==="
-grep -h "MPQA CHECK\|MPQA FAIL\|MPQA DONE\|MPQA PERF" "$OUT"/*.log
+grep -h "MPQA CHECK\|MPQA FAIL\|MPQA DONE\|MPQA PERF\|SUNON " "$OUT"/*.log
 echo "=== notes ==="
 grep -h "MPQA NOTE" "$OUT"/*.log | grep -v " flag " | cut -c1-400
 echo "=== errors ==="

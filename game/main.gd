@@ -1041,7 +1041,7 @@ func _screen_key(e: InputEventKey) -> bool:
 	match k:
 		KEY_Q: stow_hand()                          # empty the hand (lane qol: the building goes to the off-hand)
 		KEY_Z:                                      # lane qol: sleep (night, everyone sheltered)
-			if not sleep.request():   # lane v021-sleepvote: in a session Z sends the sleep vote (game/sleep.gd)
+			if not sleep.request():   # lane sun-l2: single player only; a shared world says why (game/sleep.gd)
 				return false
 		KEY_F: swap_hand()                          # lane qol: swap hand and off-hand (Minecraft's F; command mode's F = Gather, handled above)
 		KEY_E: open_picker()   # lane buildmode: E = the full Build picker for the hand (1 = Build mode)

@@ -514,7 +514,7 @@ func test_stage2_save_roundtrip(t) -> void:
 	var a = _stage2_colony(t)
 	var path := "user://test_stage2_save.json"
 	t.check(SaveSystem.save_file(path, a, 1) == "", "save failed")
-	t.check(FileAccess.get_file_as_string(path).contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "not a current-version save")   # s3sim: v5
+	t.check(_has_version(FileAccess.get_file_as_string(path)), "not a current-version save")   # s3sim: v5
 	var b = Sim.new()
 	t.check(SaveSystem.load_file(path, b) == "", "load failed")
 	t.check(a.state_hash() == b.state_hash(), "state differs right after load")
@@ -563,7 +563,7 @@ func test_stage2_migrates_v3_saves(t) -> void:
 	_steps(b, 900)
 	t.check(b.colony.produced[R.PLANKS] > p0, "migrated sawmill stopped")
 	var again := SaveSystem.to_json(b, 1)
-	t.check(again.contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "re-save is not the current version")   # s3sim: v5
+	t.check(_has_version(again), "re-save is not the current version")   # s3sim: v5
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 # --- Determinism ------------------------------------------------------------------------------------
@@ -636,3 +636,8 @@ func test_stage2_pop_cost_flat(t) -> void:
 	# Generous bounds (wall clock on a busy laptop): a 30 Hz tick has 33 ms.
 	t.check(r60[0] < 3.0, "pop 60 avg tick %.3f ms" % r60[0])
 	t.check(r60[0] < maxf(0.5, r10[0] * 12.0), "cost grows faster than the population: %.3f vs %.3f ms" % [r60[0], r10[0]])
+
+## The save text names the current version: its last key (sorted keys), pretty-printed ("version": N) or compact JSON.
+static func _has_version(text: String) -> bool:
+	var tail := text.strip_edges().right(48).replace("\n", "").replace("\t", "").replace(" ", "")
+	return tail.ends_with("\"version\":%d}" % SaveSystem.SAVE_VERSION)

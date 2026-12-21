@@ -19,7 +19,7 @@ const FADE_DELAY := 5.0      # seconds the log stays after closing / the last li
 const FADE_TIME := 1.0
 const HISTORY_MAX := 50
 const COMMANDS := ["time", "weather", "give", "tp", "spawn", "difficulty", "speed", "sandbox", "instant", "unlockall",
-	"charter", "gift", "law", "citizens", "jobs", "seed", "help"]
+	"charter", "gift", "law", "citizens", "jobs", "sun", "seed", "help"]
 const USAGE := {
 	"time": "/time set day|night|<tick>",
 	"weather": "/weather clear|storm",
@@ -36,6 +36,7 @@ const USAGE := {
 	"law": "/law <name> <value>",            # lane cit-sbx: a government law (citizens worlds)
 	"citizens": "/citizens on|off",          # citizens phase 1: families for new worlds
 	"jobs": "/jobs on|off",                  # lane v021-J2: wage jobs for new worlds and loads
+	"sun": "/sun on (one way: the real sun from the next dawn)",   # lane sun-a: the sim's "sun" cheat (lane sun-l1)
 	"seed": "/seed",
 	"help": "/help",
 }
@@ -327,6 +328,10 @@ static func parse(line: String, tick: int, seed: int, host := true) -> Dictionar
 			if a.size() != 1 or not ["on", "off"].has(a[0].to_lower()):
 				return _usage(name)
 			return _ok(Contract.cheat(tick, name, [a[0].to_lower()]), "Wage jobs %s for new worlds" % a[0].to_lower())
+		"sun":                                # lane sun-a: one way, so only "on"; the sim replies when it runs (host only in MP)
+			if a.size() != 1 or a[0].to_lower() != "on":
+				return _usage(name)
+			return _ok(Contract.cheat(tick, "sun", ["on"]), "Asking for the real sun")
 		"seed":
 			if not a.is_empty():
 				return _usage(name)

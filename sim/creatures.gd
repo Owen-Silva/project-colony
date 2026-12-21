@@ -32,6 +32,7 @@ const C = Defs.Creature
 const SUB := Defs.SUB
 const Pathfind = preload("res://sim/pathfind.gd")
 const Raids = preload("res://sim/army/raids.gd")
+const Sun = preload("res://sim/sun.gd")   # lane sun-l1: a stalker's local night (Sun.night_arc)
 
 static var reach_checks := 0      # debug/bench: herd-spot reach checks run (QA-2)
 static var reach_usec := 0        # ... and their total cost in microseconds
@@ -90,6 +91,8 @@ func step(sim) -> void:
 		_warm_home1(sim)
 	var ht: Vector2i = sim.hero_tile()
 	var hm: Vector2i = sim.colony.home
+	var sun: bool = sim.sun_on   # lane sun-l1: a stalker leaves at ITS dawn (local time where it stands)
+	var arc: Vector2i = Sun.night_arc(sim.day_time) if sun else Vector2i.ZERO   # night columns, once a step (= sim.is_night_at)
 	var gone: Array = []
 	for c in list:
 		c.px = c.x
@@ -99,7 +102,7 @@ func step(sim) -> void:
 		if c.k == C.GRAZER:
 			_tick_grazer1(sim, c)
 		else:
-			_tick_stalker1(sim, c, night)
+			_tick_stalker1(sim, c, (posmod(c.x / SUB - arc.x, Defs.WORLD_W) < arc.y) if sun else night)
 		if c.hp <= 0 or c.s == "gone":
 			gone.append(c)
 		else:
@@ -122,6 +125,8 @@ func _step_mp(sim) -> void:
 		_warm_ready = false
 	elif spawn_timer % WARM_GAP == 0 and (not _warm_ready or spawn_timer == WARM_GAP or spawn_timer == WARM_RECHECK):
 		_warm_home(sim)
+	var sun: bool = sim.sun_on   # lane sun-l1: a stalker leaves at ITS dawn (local time where it stands)
+	var arc: Vector2i = Sun.night_arc(sim.day_time) if sun else Vector2i.ZERO   # night columns, once a step (= sim.is_night_at)
 	var gone: Array = []
 	for c in list:
 		c.px = c.x
@@ -131,7 +136,7 @@ func _step_mp(sim) -> void:
 		if c.k == C.GRAZER:
 			_tick_grazer(sim, c)
 		else:
-			_tick_stalker(sim, c, night)
+			_tick_stalker(sim, c, (posmod(c.x / SUB - arc.x, Defs.WORLD_W) < arc.y) if sun else night)
 		if c.hp <= 0 or c.s == "gone" or _far(c):
 			gone.append(c)
 	for c in gone:
@@ -432,6 +437,9 @@ func _spawn(sim, night: bool) -> void:
 					and count_near(C.GRAZER, hero, Defs.CREATURE_ZONE) < Defs.GRAZER_HERO_MIN:
 				_spawn_herd(sim, hero, null)
 	var per: int = Defs.STALKER_PER_ZONE[sim.difficulty]
+	if sim.sun_on:
+		_spawn_sun(sim, per)   # lane sun-l1: each zone's own local night (and a joiner's first-night grace)
+		return
 	if not night or per <= 0 or night_ticks < int(Defs.STALKER_FIRST_SPAWN[sim.difficulty]):
 		return
 	for i in _pres.size():
@@ -444,6 +452,30 @@ func _spawn(sim, night: bool) -> void:
 			continue   # shielded colony: no pack round its hero or home
 		_spawn_stalker(sim, hero, n)
 		if Defs.tile_dist(hero, home) > Defs.CREATURE_ZONE:
+			_spawn_stalker(sim, home, n)
+
+## Lane sun-l1 (sun on): _spawn's night packs, per present player in pid order, each zone (round the hero; round the
+## home too while the hero is away) only once it has been local night there for STALKER_FIRST_SPAWN (counted from a
+## joiner's landing on its first night: sim.sun_night_age).
+func _spawn_sun(sim, per: int) -> void:
+	if per <= 0:
+		return
+	var first := int(Defs.STALKER_FIRST_SPAWN[sim.difficulty])
+	for i in _pres.size():
+		var pid: int = _pres[i]
+		var hero: Vector2i = _hero_t[i]
+		var home: Vector2i = _home_t[i]
+		var at_hero: bool = sim.sun_night_age(pid, hero.x) >= first
+		var at_home: bool = Defs.tile_dist(hero, home) > Defs.CREATURE_ZONE and sim.sun_night_age(pid, home.x) >= first
+		if not at_hero and not at_home:
+			continue
+		var n := per if raids == null else Raids.creature_pack(per, raids.colony_mod_bp(pid, int(sim.tick)))
+		if n <= 0:
+			shield_skipped += 1   # diagnostic only (not saved, not hashed)
+			continue   # shielded colony: no pack round its hero or home
+		if at_hero:
+			_spawn_stalker(sim, hero, n)
+		if at_home:
 			_spawn_stalker(sim, home, n)
 
 func _spawn_stalker(sim, z: Vector2i, per: int) -> void:
@@ -735,11 +767,21 @@ func _spawn1(sim, night: bool) -> void:
 		elif away and count_near(C.GRAZER, hero, Defs.CREATURE_ZONE) < Defs.GRAZER_HERO_MIN:
 			_spawn_herd1(sim, hero)
 	var per: int = Defs.STALKER_PER_ZONE[sim.difficulty]
-	if not night or per <= 0 or night_ticks < int(Defs.STALKER_FIRST_SPAWN[sim.difficulty]):
-		return
 	var zones: Array = [hero]
-	if away:
-		zones.append(home)
+	if sim.sun_on:   # lane sun-l1: each zone's own local night (pid 0: no grace)
+		var first := int(Defs.STALKER_FIRST_SPAWN[sim.difficulty])
+		if per <= 0:
+			return
+		zones = []
+		if sim.sun_night_age(0, hero.x) >= first:
+			zones.append(hero)
+		if away and sim.sun_night_age(0, home.x) >= first:
+			zones.append(home)
+	else:
+		if not night or per <= 0 or night_ticks < int(Defs.STALKER_FIRST_SPAWN[sim.difficulty]):
+			return
+		if away:
+			zones.append(home)
 	for z: Vector2i in zones:
 		if count_near(C.STALKER, z, Defs.CREATURE_ZONE) < per:
 			var p := _find_spot1(sim, z, 22, 34, C.STALKER)

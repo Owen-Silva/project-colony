@@ -3,8 +3,8 @@ extends RefCounted
 ##
 ## Every machine runs the same deterministic sim; only player commands travel. Real time is cut into TURNS
 ## (TURN_HZ per second). A turn applies that turn's commands at the sim's current tick, then steps the sim
-## `sim.speed` ticks (0 while paused), so 1x = 30 ticks/s and pause/speed stay ordinary sim commands. While every
-## online player sleeps (lane v021-sleepvote, sim/sleep_vote.gd) a turn steps `sim.turn_steps()` ticks instead.
+## `sim.speed` ticks (0 while paused), so 1x = 30 ticks/s and pause/speed stay ordinary sim commands. A shared world
+## never skips the night (lane sun-l2: the v021 sleep vote is retired, net/MP_CONTRACT.md "Sun").
 ## Star shape: the host assembles each turn. A player's commands go out as its INPUT for a later turn (one per turn,
 ## empty = the "no-op" marker); the host builds the BUNDLE for turn u only when it has the input of every player in
 ## the roster for u, then broadcasts it; nobody (host included) runs turn u without its bundle.
@@ -45,7 +45,6 @@ signal resync_refused(slot: int, why: String)   # host: this player desyncs agai
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
-const SleepVote = preload("res://sim/sleep_vote.gd")   # lane v021-sleepvote
 
 const TURN_HZ := 30
 const TURN_DT := 1.0 / TURN_HZ
@@ -62,7 +61,6 @@ const RT_SKIP_RS := 120           # turns after a player's reload ("rs") with no
 const RT_SKIP_TRIP := 60          # turns after any round trip (join / reload: every machine stalls) with no samples
 const HASH_EVERY := 90            # turns (3 s) between state-hash checkpoints
 const MAX_TURNS_PER_FRAME := 12
-const SLEEP_TURNS_PER_FRAME := 3   # lane v021-sleepvote: a sleeping turn steps 30 ticks; at most this many turns a frame
 const CATCH_UP := 1               # a client more than this many bundles behind runs them without waiting for the clock
 const KEEP_HASHES := 64
 const KEEP_RECS := 4              # windows of slice records kept (the desync report reads one)
@@ -676,8 +674,7 @@ func advance(delta: float) -> float:
 		_adv_ms = now
 	_acc = minf(_acc + delta, TURN_DT * 4)       # never bank more than a few turns: a stall must not end in a burst
 	var ran := 0
-	var cap := turns_per_advance if not sim.sleeping else mini(turns_per_advance, SLEEP_TURNS_PER_FRAME)
-	while ran < cap and stopped == "":
+	while ran < turns_per_advance and stopped == "":
 		if not ready():
 			if last_stall_ms == 0:
 				last_stall_ms = Time.get_ticks_msec()
@@ -822,11 +819,10 @@ func _run_bundle(b: Dictionary) -> void:
 	sim.apply_due()
 	if sim.paused:
 		return
-	var n: int = sim.turn_steps()             # lane v021-sleepvote: sim.speed, or more while the world sleeps
-	for i in n:
+	for i in sim.speed:
 		sim.step()
-		if sim.paused or (n > sim.speed and not sim.sleeping):
-			break                                # paused, or the world woke mid-turn: the rest at plain speed next turn
+		if sim.paused:
+			break                                # paused mid-turn
 
 ## Client: the host's world for my "rs" bundle (the session loaded it). It replaces mine once I have run that bundle.
 func client_snap(p_sim, first_turn: int, p_roster: Dictionary) -> void:
@@ -871,7 +867,6 @@ func _round_trip(slots: Array) -> void:
 	if err != "":
 		_stop("Could not reload the world for a new player: " + err)
 		return
-	s2.sleep_note = sim.sleep_note   # lane v021-sleepvote: view-only (unsaved, unhashed); keeps the "Someone joined." toast
 	sim.net_out = null
 	_attach(s2)
 	reloaded.emit(s2)
@@ -949,8 +944,8 @@ static func slice_hash(s, nm: String) -> int:
 		"w:clock":
 			var ck := [s.seed, s.tick, s.paused, s.speed, s.rng.state, s._queue.size(), s.difficulty, s.day_time,
 				s.day, s.storm_t, s.storm_next]
-			if not s.sleep_ready.is_empty():
-				ck.append(SleepVote.canonical(s))   # lane v021-sleepvote: only while someone is ready (hashes unchanged)
+			if s.sun_on or s.sun_pending:
+				ck.append(["sun", s.sun_on, s.sun_pending, s.sun_since])   # lane sun-a: same rule as Sim.state_array() (sun-off hashes unchanged)
 			return hash(ck)
 		"w:terrain":
 			return hash(s.world.diffs_to_array())
