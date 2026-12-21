@@ -636,43 +636,65 @@ the usual version message).
   carry, append, pending/horizon, the forecast lands where the sim does, the pick). Real-time proof:
   `tools/qa/cloud_mplag.sh` (latency probe over a ping proxy; `MODE=soak` for the varying-ping desync soak).
 
-### Sun (lanes sun-l1 / sun-l2, 2026-12-21, PROTO 8)
+### Sun (lanes sun-l1 / sun-l2, merged in sun-a, 2026-12-21, PROTO 8)
 
 Owen: "you can't skip the night". The world gets a real moving sun: every place has its own local time, set by its
 longitude, and the lit band sweeps west around the planet once a day. The multiplayer sleep vote (v0.2.1, lane
 v021-sleepvote) is retired with it; single player keeps Sleep. Running worlds keep the old shared clock until their
-host turns the sun on (below). API names are the frozen wave A API from the sun-l1 brief (sun-l1's stop file had no
-"API" section when this was written); sim/sun.gd is static, integers only, no floats (a source scan enforces it).
+host turns the sun on (below). Names below are sun-l1's shipped API (handoffs/sun-l1.md "API"). sim/sun.gd is static,
+integers only, no floats (a source scan in tests/test_sun.gd enforces it).
 
 - **Planet clock (unchanged, hashed as today):** `sim.day`, `sim.day_time` (0..`DAY_TICKS`-1) and everything that keys
-  off the planet day (econ, officials, contracts, market, household days, prices, seasons) stay planet-wide.
-- **Local time (derived, never hashed, never saved):** `Sun.offset(x)` = `(posmod(x, WORLD_W) * DAY_TICKS) / WORLD_W`
-  (exact integer, continuous across the wrap seam); `Sun.local_time(planet_t, x)` = `posmod(planet_t + offset(x),
-  DAY_TICKS)`; `Sun.is_night(lt)`, `Sun.dusk_call(lt)`; `Sun.local_day(day, day_time, x)` (display only, so the HUD's
-  "Day N" agrees with the local clock). On the sim: `sim.local_time_at(x)`, `sim.is_night_at(x)`,
-  `sim.hero_is_night()` (the acting hero's tile x), `sim.is_night()` (shim: night at the ACTING colony's home, so every
-  old caller keeps its meaning per colony).
+  off the planet day (citizens, econ, officials, contracts, market, household days, prices, seasons) stay planet-wide.
+- **Local time (derived, never hashed, never saved):** `Sun.offset(x)` = `posmod(x, WORLD_W) * DAY_TICKS / WORLD_W`
+  (exact integer; east is ahead; one tile = 0 or 1 tick, the wrap seam too); `Sun.local_time(planet_t, x)` =
+  `posmod(planet_t + offset(x), DAY_TICKS)`; `Sun.is_night(lt)` = `lt >= NIGHT_START`; `Sun.dusk_call(lt)` =
+  `lt >= NIGHT_START - DUSK_CALL`; `Sun.night_arc(planet_t)` = `Vector2i(n0, nlen)`, the night columns at planet_t
+  (column x is night iff `posmod(x - n0, WORLD_W) < nlen`, the same answer as `is_night(local_time(...))`; one call per
+  step, then a compare per thing). On the sim: `sim.local_time_at(x)` (= `day_time` when the sun is off),
+  `sim.is_night_at(x)`, `sim.hero_is_night()` (the ACTING hero's tile x), `sim.is_night()` (night at the ACTING
+  colony's home; with the sun off, the old shared test), `sim.shelter_call()` (the dusk call at the acting colony's
+  home).
+- **Local day (display only):** `Sun.local_day(day, day_time, x)` = `day + (day_time + offset(x)) / DAY_TICKS`, so a
+  HUD "Day N" can agree with the local clock. A new sun world keeps `day` = 1, so an eastern home's local day reads 2
+  on its first day.
 - **What is "a place":** colony state (the shelter call `night_call`, `cold_now`, the stalker spawn gate) uses the
-  colony home x; a hero uses its tile x; a creature or army unit its own x. All of it is recomputed from `day_time` and
-  positions every tick on every machine, so none of it adds hash or save state.
-- **Hashed:** only the `sim.sun_on` flag, appended to `state_array()` and the `w:clock` slice ONLY while it is set: a
-  world with the sun off hashes exactly as before (fixtures unchanged). Saved only while set.
+  colony home x; a hero uses its tile x; a creature or army unit its own x (`sim/army/combat.gd`: `env_sun`,
+  `sun_sight(xs)`, `sun_hit(xs)`, exact per tile column). All of it is recomputed from `day_time` and positions every
+  tick on every machine, so none of it adds hash or save state.
+- **Switch state (hashed, saved, only once set):** `sim.sun_on`, `sim.sun_pending` (the host ran `/sun on`; flips at
+  the next planet day boundary) and `sim.sun_since` (the tick the sun came on). While `sun_on or sun_pending`,
+  `["sun", sun_on, sun_pending, sun_since]` is appended to `state_array()` and to the lockstep `w:clock` slice
+  (net/lockstep.gd `slice_hash`), and the save's sim dict carries `"sun": [sun_on, sun_pending, sun_since]`. A world
+  with the sun off hashes and saves exactly as before (fixtures unchanged).
 - **Off (`sun_on == false`, every running world and, for now, every new world):** local time == planet time
-  everywhere: the old clock, tick for tick. Turning it on for new worlds is one named constant in sim.gd, flipped after
-  the wave C benches.
-- **`/sun on`:** the host's console, through the WORLD `cheat` command (section 3: host only in multiplayer, hashed and
-  run on every machine at the same turn), calling `sim.sun_switch_on()`. It takes effect at the next planet day
-  boundary, rebases `day_time` so the HOST's local time is continuous (no jump at the host's home), and is one-way
-  (there is no `/sun off`). Players far from the host see their clock jump once, to their longitude's time.
-- **Saves:** an old save loads with the sun off and plays the same ticks. A save made with the sun on is refused by a
-  pre-sun build (sun-l1 owns the refusal in sim/save_system.gd).
+  everywhere: the old clock, tick for tick. Turning it on for new worlds is one named constant, `Defs.SUN_NEW_WORLDS`
+  (sim/defs.gd, false), copied into `static var Sim.sun_new_worlds` (tests and the bench flip that). A new sun world
+  starts with `sun_on`, `sun_since` = 0 and the HOME's local clock at `START_DAY_TIME`
+  (`day_time = posmod(START_DAY_TIME - offset(home.x), DAY_TICKS)`).
+- **`/sun on`:** the host's console, through the WORLD `cheat` command (`Commands.cheat(tick, "sun", ["on"])`;
+  section 3: host only in multiplayer, hashed and run on every machine at the same turn, the same path as `/time`).
+  It calls `sim.sun_switch_on()`, which arms `sun_pending` and returns the chat line ("comes on at the next dawn" /
+  "already on"); any other argument prints the usage line. At the next planet day boundary (`_tick_clock`) the sun
+  comes on: `sun_on = true`, `sun_pending = false`, `sun_since = tick`, and `day_time = DAY_TICKS - offset(host home)`
+  with `day -= 1` when that offset is > 0, so the HOST's local clock and local day run on with no jump (planet day N
+  simply runs `offset` ticks longer). One-way: there is no `/sun off`. Players far from the host see their clock jump
+  once, to their longitude's time.
+- **First-night grace (Owen Q1):** every colony with pid > 0 (joiners; after `/sun on`, every non-host) gets, on its
+  first local night since `max(joined, sun_since)`: colony cold held off for `COLD_GRACE x (SUN_GRACE_COLD_MULT - 1)`
+  extra, hero cold grace x `SUN_GRACE_COLD_MULT` (`Defs.SUN_GRACE_COLD_MULT` = 2), and the stalkers' night age counted
+  from the landing (`sim.sun_night_age(pid, x)`, -1 = day). It only bites while that colony is in local night.
+- **Saves:** `SaveSystem.SAVE_VERSION` stays 7; `SUN_SAVE_VERSION` = 8 and `save_version_for(sim)` is 8 only when
+  `sun_on or sun_pending`. A v8 save must carry `"sun"` (else refused). Pre-sun builds read 1..7, so they refuse a sun
+  save; an old save loads with the sun off and plays the same ticks.
 - **Sleep:** no skip in multiplayer: the night passes at 1x for everyone, on every machine (`game/sleep.gd` says
   "Sleep is single player only: in a shared world the night can't be skipped." and sends nothing). The
-  `sleep_ready` command, `sim.turn_steps()` fast turns, `Lockstep` `SLEEP_TURNS_PER_FRAME`, the `["sleep", ...]` hash
-  append, the `"sleep"` save key and the Tab list moon are gone; `Lockstep._run_bundle` steps `sim.speed` ticks a
-  turn. Single player Sleep is unchanged: it runs ticks until `is_night()` is false, which with the sun on is dawn at
-  the home city (the planet and the weather keep moving during the skip). A local `--mp-players` world without a
-  session keeps the refusal (`Sleep.MP_BLOCKED`).
+  `sleep_ready` command, `sim.turn_steps()` fast turns, `sim.sleeping` / `sleep_ready` / `sleep_note`,
+  sim/sleep_vote.gd, `Lockstep` `SLEEP_TURNS_PER_FRAME`, the `["sleep", ...]` hash append, the `"sleep"` save key and
+  the Tab list moon are gone; `Lockstep._run_bundle` steps `sim.speed` ticks a turn. Single player Sleep is
+  unchanged: it runs ticks until `is_night()` is false, which with the sun on is dawn at the home city (the planet and
+  the weather keep moving during the skip). A local `--mp-players` world without a session keeps the refusal
+  (`Sleep.MP_BLOCKED`).
 - **PROTO 8:** a PROTO 7 peer could still send `sleep_ready`, so it is refused at hello ("Version mismatch ...") even
   on the same game version. Proof: `tools/qa/mp_real.gd` (titlemp: a raw hello with `PROTO - 1` and this version) and
   `tools/cloud_server_gate.sh` (the dedicated server: the same raw hello must be refused, the a/b/c clients join on 8).
@@ -684,6 +706,9 @@ host turns the sun on (below). API names are the frozen wave A API from the sun-
 Weather becomes seeded drifting systems (rain, snow, fog, gale, heat/drought) that move with latitude wind belts, so
 players see a storm coming. Until wave B lands, sim/weather.gd is a stub that returns "clear / no effect", and the
 existing `storm_t` / `STORM_*` path stays as the flag-off path.
+The stub's frozen names (sun-l1, static, `sim` first): `CLEAR RAIN SNOW FOG GALE HEAT`, `refresh(sim)`,
+`cell_at(sim, tx, ty)`, `kind_at`, `level_at`, `move_pct_at`, `sight_pct_at`, `cold_at`, `shelter_at`, `eta`,
+`wind_pct(sim, c)`; wave B (lane sun-l3) fills them in.
 
 - **A pure function of (seed, tick):** for each `EPOCH` (7200 ticks) and each `GEN` cell (1024 x 1024 tiles) a hash of
   (world seed, epoch, cell) decides whether a system spawns there and its birth tick, origin, radius, life, level 1-3,
