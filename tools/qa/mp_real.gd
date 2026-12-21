@@ -1308,16 +1308,10 @@ func _dan() -> void:
 	flag("dan_back2")
 	await wait_flag("end", 600.0)
 
-func _vers() -> void:
-	await until(func(): return has_flag("vers_go") or has_flag("host_failed"), 1500.0)
-	if has_flag("host_failed"):
-		_finish("no invite code: the host never started hosting")
-		return
-	var code := read_flag("code3")
-	# (1) a raw hello with an older protocol (what a v0.1.9 game sends: proto 2)
+## Sends one raw hello on a fresh socket and returns every reply plus the close frame (10 s cap).
+func _raw_hello(code: String, proto: int, ver: String) -> String:
 	var ws := WebSocketPeer.new()
-	var url := Session.url_from_args()
-	ws.connect_to_url(url)
+	ws.connect_to_url(Session.url_from_args())
 	var t0 := Time.get_ticks_msec()
 	var sent := false
 	var reply := ""
@@ -1326,12 +1320,26 @@ func _vers() -> void:
 		ws.poll()
 		if ws.get_ready_state() == WebSocketPeer.STATE_OPEN and not sent:
 			sent = true
-			ws.send_text(JSON.stringify({"t": "hello", "proto": 2, "ver": "0.1.9", "code": code, "key": "f".repeat(64)}))
+			ws.send_text(JSON.stringify({"t": "hello", "proto": proto, "ver": ver, "code": code, "key": "f".repeat(64)}))
 		while ws.get_available_packet_count() > 0:
 			reply += ws.get_packet().get_string_from_utf8() + " "
 		if ws.get_ready_state() == WebSocketPeer.STATE_CLOSED:
 			reply += "[closed %d '%s']" % [ws.get_close_code(), ws.get_close_reason()]
 			break
+	return reply
+
+func _vers() -> void:
+	await until(func(): return has_flag("vers_go") or has_flag("host_failed"), 1500.0)
+	if has_flag("host_failed"):
+		_finish("no invite code: the host never started hosting")
+		return
+	var code := read_flag("code3")
+	# (0) lane sun-l2: the SAME game version with the previous protocol (PROTO 7 = the sleep-vote build) is refused
+	var reply0 := await _raw_hello(code, Session.PROTO - 1, Session.game_version())
+	check("same version, previous PROTO (%d) hello refused" % (Session.PROTO - 1), "refuse 'Version mismatch ...'", reply0,
+		reply0.contains("Version mismatch"))
+	# (1) a raw hello with an older protocol (what a v0.1.9 game sends: proto 2)
+	var reply := await _raw_hello(code, 2, "0.1.9")
 	check("old protocol hello refused with a version message", "refuse 'Version mismatch ... Update the game first.'", reply,
 		reply.contains("Version mismatch"))
 	# (2) the real UI with another version string (a friend on another build)
