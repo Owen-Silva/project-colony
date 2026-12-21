@@ -53,7 +53,7 @@ const VACANT_PRICE_BP := 5000
 const DEPREC_Q_BP := 250             # = firms.DEPREC_Q_BP
 const CREW_SPREAD_D := 6             # crew backlog (builder-hours) / 6 = builder-hours a day a builder could sell
 const STOCK_SPREAD_D := 30           # input on offer (a stock, not a flow) counts as offer / 30 units a day an entrant could buy
-const STAFF_GATE_BP := 7500         # a sector whose producers fill under 75 % of their posts gets no entrant (blocked 3)
+const STAFF_GATE_BP := 7500         # a sector whose producers fill under 75 % of their posts gets no entrant (blocked 3; not a food in short supply: meal_short)
 const BOOK_MAX_D := 30               # builders booked more than 30 days ahead: few non-builders are founded (builders self-build)
 const BOOKED_ENTRIES := 1            # ... one entrant a quarter besides builders
 
@@ -234,6 +234,13 @@ func _step(e) -> void:
 		_:
 			_exp_run(e)
 
+## Lane econ-food: g is something people eat and the shops run SHORT_SEEN_BP or more short of it. The staffing gate then
+## does not hold its founders back: it never held back the first firm of a new sector, so in a town short of hands and of
+## food (seed 7) workshops, builders and taverns were founded and took the free hands while no forager was, for as long
+## as the foragers there could not fill 75 % of their posts.
+static func meal_short(e, g: int) -> bool:
+	return e.households._meal_g.has(g) and e.market.short_bp[g] >= SHORT_SEEN_BP
+
 ## Stage 1: pipeline, gaps, input blocks, the builders' book, spare input, hurdle, the owners' pool.
 func _scan(e) -> void:
 	var fm = e.firms
@@ -304,7 +311,7 @@ func _scan(e) -> void:
 	blocked = F.zeros(ns)
 	_unstaffed = F.zeros(ns)
 	for si in ns:
-		if wn[si] > 0 and wk[si] * DE.BP < wn[si] * STAFF_GATE_BP and not _at_charter:
+		if wn[si] > 0 and wk[si] * DE.BP < wn[si] * STAFF_GATE_BP and not _at_charter and not meal_short(e, fm.s_g[si]):
 			_unstaffed[si] = 1
 	# The builders' order book: founding into a queue of months only ties the owners' money up in a stalled site (and
 	# the founder gives up after construction.QUEUE_D days). Builders themselves self-build; with no builder firm yet

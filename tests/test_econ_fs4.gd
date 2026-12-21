@@ -110,6 +110,46 @@ func test_fs4_entry_on_charter_day(t) -> void:
 	print("FS4 charter entry day1 born=%d st=%d est_units=%d" % [int(en.born) - born0, int(en._st), want])
 	t.check(int(en._st) == 0, "the charter's founding rounds finish within the first day")
 
+## Lane econ-food: the staffing gate (blocked 3) holds founders back from a sector that cannot fill its posts, but not
+## from a food the shops run short of; a non-food sector stays held back however short its good is.
+func test_fs4_short_food_passes_the_staffing_gate(t) -> void:
+	var s = PayT._town_signed()
+	var e = s.colony.econ
+	if e == null or not e.chartered():
+		t.check(false, "the citizens town signs its charter")
+		return
+	var en = e.entry
+	var fm = e.firms
+	var food := int(en._sec_of[DE.good("food")])
+	var other := int(en._sec_of[DE.good("cloth")])
+	var fids: Array = []
+	for fid in fm.n:
+		if int(fm.status[fid]) == DE.FS_ACTIVE and fids.size() < 2:
+			fids.append(fid)
+	t.check(fids.size() == 2 and food >= 0 and other >= 0, "two working firms to staff thinly")
+	if fids.size() < 2:
+		return
+	# every firm of the two sectors out of the way, then one thinly staffed firm in each (1 of 4 posts)
+	for fid in fm.n:
+		if int(fm.kind[fid]) == food or int(fm.kind[fid]) == other:
+			fm.status[fid] = DE.FS_MOTHBALL
+	for i in 2:
+		var f: int = fids[i]
+		fm.status[f] = DE.FS_ACTIVE
+		fm.kind[f] = food if i == 0 else other
+		for c in DE.WORK_CLS:
+			fm.want_c[f * DE.CLS_COUNT + c] = 0
+			fm.workers_c[f * DE.CLS_COUNT + c] = 0
+		fm.want_c[f * DE.CLS_COUNT] = 4
+		fm.workers_c[f * DE.CLS_COUNT] = 1
+	for short_bp in [en.SHORT_SEEN_BP - 1, en.SHORT_SEEN_BP, 9000]:
+		e.market.short_bp[DE.good("food")] = short_bp
+		e.market.short_bp[DE.good("cloth")] = short_bp
+		en._scan(e)
+		var held: bool = short_bp < en.SHORT_SEEN_BP
+		t.check((int(en._unstaffed[food]) == 1) == held, "food %d bp short: thinly staffed foragers %s new founders" % [short_bp, "hold back" if held else "do not hold back"])
+		t.check(int(en._unstaffed[other]) == 1, "cloth %d bp short: the staffing gate still holds" % short_bp)
+
 ## 4. One source per firm building: after the charter a handover firm's building outside the food chain rests (its
 ## people stand at their posts; the economy's firm makes the goods), so nothing it would make reaches the public store
 ## from that building. Food-chain firm buildings keep working (the town eats from the public store).
