@@ -43,6 +43,8 @@ const NOTE_SEED := "The same seed always makes the same land. Leave it empty for
 const NOTE_INSTANT := "Buildings finish the moment you place them."
 const NOTE_PLANET := "Your planet's name, shown on the title screen. Reroll picks another."
 const AGE_NOTE := "Not meant for children under 13."   # v0.2.1: the home page's quiet footer line (exact text)
+const LIST_H := 330.0        # Select World's list, and while the "running as a server" line shows under it
+const LIST_H_BUSY := 230.0
 const PARENT := {"worlds": "home", "options": "home", "create": "worlds", "rename": "worlds", "delete": "worlds",
 	"multiplayer": "home", "names": "multiplayer"}
 
@@ -70,6 +72,7 @@ var _rename_btn: Button
 var _delete_btn: Button
 var _create_btn: Button
 var _busy_label: Label           # lane sm2-lock: the picked world runs in another process (world_busy)
+var _list_scroll: ScrollContainer
 var _busy_btn: Button            # ... "Join the Server" when it runs as a server
 var _busy_id := ""
 # Create New World
@@ -590,9 +593,10 @@ func _hrow(parent: Node, sep := 10) -> HBoxContainer:
 func _page_worlds() -> Control:
 	var v := _panel("Select World", 760)
 	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(0, 330)
+	sc.custom_minimum_size = Vector2(0, LIST_H)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(sc)
+	_list_scroll = sc
 	_list = VBoxContainer.new()
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_list.add_theme_constant_override("separation", 8)
@@ -775,6 +779,8 @@ func world_busy(id: String, line: String, port: int) -> void:
 		_busy_label.visible = line != ""
 	if _busy_btn != null:
 		_busy_btn.visible = _busy_id != ""
+	if _list_scroll != null:   # (the line + the button need the room: at 1024x600 the bottom row ran off the screen)
+		_list_scroll.custom_minimum_size.y = LIST_H if line == "" else LIST_H_BUSY
 
 func join_busy() -> void:
 	var id := _busy_id
