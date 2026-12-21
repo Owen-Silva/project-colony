@@ -8,6 +8,8 @@ const Sun = preload("res://sim/sun.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const Overview = preload("res://ui/overview.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
+const Console = preload("res://ui/console.gd")
+const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")
 const TradeScreen = preload("res://ui/trade_screen.gd")
 const Weather = preload("res://sim/weather.gd")
 const WD = preload("res://sim/weather_defs.gd")
@@ -257,3 +259,62 @@ func scene_test_drought_on_the_overview(t) -> void:
 	t.check(not row.visible, "weather off: no row")
 	t.check(not "\n".join(ColonyHud.building_lines(s, b)).contains("rought"), "weather off: nothing on the farm")
 	o.free()
+
+# --- 4. Console --------------------------------------------------------------------------------------------------------
+
+func test_console_off_says_what_it_said(t) -> void:
+	var s = _world()
+	for sim in [null, s]:
+		for l in [["/time", "Usage: /time set day|night|<tick>"], ["/weather", "Usage: /weather clear|storm"],
+				["/weather snow", "Usage: /weather clear|storm"], ["/weather storm 60", "Usage: /weather clear|storm"],
+				["/weather storm", "Weather set to storm"], ["/weather clear", "Weather set to clear"]]:
+			t.check(String(Console.parse(l[0], 7, 1, true, sim).reply) == l[1], "%s: %s" % [l[0], Console.parse(l[0], 7, 1, true, sim).reply])
+		t.check(Console.help_text(sim) == Console.help_text() and Console.complete("/weather s", sim) == "/weather storm ", "/help and Tab as before")
+
+func test_console_time_and_weather_when_on(t) -> void:
+	var s = _wx_world(1)
+	s.sun_on = true
+	s.day_time = 4000
+	var hx: int = s.hero_tile().x
+	var r: Dictionary = Console.parse("/time", 7, 1, true, s)
+	t.check(r.cmd == null and not r.error and String(r.reply) == "Local time here: %s, %s" % [SurvivalHud.clock_at(s, hx), SurvivalHud.part_at(s.local_time_at(hx))], "/time: %s" % r.reply)
+	# the words = the sim's own, from its cheat's usage line
+	s.events.clear()
+	s._wx_cheat("no-such-kind", null)
+	t.check(s.events.size() == 1 and String(Console.parse("/weather", 7, 1, true, s).reply) == String(s.events[0]),
+		"/weather: '%s', the sim: %s" % [Console.parse("/weather", 7, 1, true, s).reply, s.events])
+	for k in Console.WX_KINDS:
+		var q: Dictionary = Console.parse("/weather %s 60" % k, s.tick, 1, true, s)
+		t.check(q.cmd is Dictionary and not q.error, "/weather %s 60: %s" % [k, q.reply])
+		s.enqueue(q.cmd)
+		s.step()
+		var got := Weather.kind_at(s, hx, s.hero_tile().y)
+		t.check((got == Weather.CLEAR) == (k == "clear"), "/weather %s: the sky over me is %s" % [k, WD.KIND_NAMES[got]])
+	for bad in ["/weather rain 0", "/weather rain abc", "/weather rain %d" % (Defs.CHEAT_STORM_MAX_S + 1), "/weather hail", "/weather rain 5 5"]:
+		t.check(bool(Console.parse(bad, 7, 1, true, s).error), "%s is refused" % bad)
+	for l in ["/time", "/time set day", "/weather", "/weather on", "/weather rain"]:
+		var c: Dictionary = Console.parse(l, 7, 1, false, s)
+		t.check(c.cmd == null and String(c.reply) == Console.HOST_ONLY, "a client's %s: %s" % [l, c.reply])
+
+func test_console_weather_on_reaches_the_switch(t) -> void:
+	var s = _world()
+	s.enqueue(Console.parse("/weather on", s.tick, 1, true, s).cmd)
+	for i in 3:
+		s.step()
+	t.check(s.wx_pending and not s.weather_on, "/weather on arms the switch (pending %s, on %s)" % [s.wx_pending, s.weather_on])
+
+# --- 5. Helper snapshot ------------------------------------------------------------------------------------------------
+
+func _head(s) -> String:
+	return "\n".join(WorldSnapshot.new().header({"sim": s, "me": 0, "mode": "solo"}).lines)
+
+func test_snapshot_header(t) -> void:
+	var s = _world()
+	t.check(_head(s).contains("\n%s (%s). " % [SurvivalHud.clock_text(s.day, s.day_time), "night" if s.is_night() else "day"]), "off: as before: " + _head(s))
+	s = _wx_world(1)
+	s.sun_on = true
+	var h: Vector2i = s.hero_tile()
+	s.day_time = posmod(Defs.NIGHT_START + 60 - Sun.offset(h.x), Defs.DAY_TICKS)
+	t.check(s.is_night_at(h.x) and _head(s).contains("%s local time (night)" % SurvivalHud.clock_at(s, h.x)), "night where I stand: " + _head(s))
+	Weather.force(s, Weather.SNOW, h.x, h.y, 30 * 60, 2)
+	t.check(_head(s).contains(", heavy snow here"), "the weather where I stand: " + _head(s))
