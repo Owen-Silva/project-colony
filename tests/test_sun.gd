@@ -14,6 +14,7 @@ const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Army = preload("res://sim/army/army.gd")
 const SleepNode = preload("res://game/sleep.gd")
+const Lockstep = preload("res://net/lockstep.gd")
 
 const SEED := 424242
 const FIXTURE := "res://tests/fixtures/charter_pre_save_3fd5885.json"
@@ -152,6 +153,28 @@ func test_sun_flag_off_bit_identity(t) -> void:
 	t.check(SaveSystem.to_json(s, 1).contains("\"version\": %d" % SaveSystem.SAVE_VERSION) and SaveSystem.SAVE_VERSION == 7,
 		"sun off: not a v7 save")
 	t.check(s.army == null or not s.army.env_sun, "sun off: the army reads the sun")
+
+## Lane sun-a: the lockstep "w:clock" slice carries the sun only once switched (the same rule as Sim.state_array()), so a
+## sun-off world's slice is the pre-sun array exactly and a pending or live sun is caught slice by slice.
+func test_sun_lockstep_clock_slice(t) -> void:
+	var s = Sim.new()
+	s.new_game(SEED)
+	for i in 20:
+		s.step()
+	var off: int = Lockstep.slice_hash(s, "w:clock")
+	var old := [s.seed, s.tick, s.paused, s.speed, s.rng.state, s._queue.size(), s.difficulty, s.day_time,
+		s.day, s.storm_t, s.storm_next]
+	t.check(off == hash(old), "sun off: the w:clock slice is not the pre-sun array")
+	s.sun_pending = true
+	var pend: int = Lockstep.slice_hash(s, "w:clock")
+	t.check(pend != off, "a pending /sun on does not change the w:clock slice")
+	s.sun_pending = false
+	s.sun_on = true
+	s.sun_since = 5
+	var on5: int = Lockstep.slice_hash(s, "w:clock")
+	s.sun_since = 6
+	var on6: int = Lockstep.slice_hash(s, "w:clock")
+	t.check(on5 != off and on5 != pend and on6 != on5, "w:clock slice misses sun_on / sun_since (%d %d %d %d)" % [off, pend, on5, on6])
 
 func test_sun_save_round_trip_sun_on(t) -> void:
 	var s = _world2(t, 6000)

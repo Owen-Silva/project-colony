@@ -944,6 +944,8 @@ static func slice_hash(s, nm: String) -> int:
 		"w:clock":
 			var ck := [s.seed, s.tick, s.paused, s.speed, s.rng.state, s._queue.size(), s.difficulty, s.day_time,
 				s.day, s.storm_t, s.storm_next]
+			if s.sun_on or s.sun_pending:
+				ck.append(["sun", s.sun_on, s.sun_pending, s.sun_since])   # lane sun-a: same rule as Sim.state_array() (sun-off hashes unchanged)
 			return hash(ck)
 		"w:terrain":
 			return hash(s.world.diffs_to_array())
