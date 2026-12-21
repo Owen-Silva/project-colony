@@ -151,7 +151,8 @@ func _put_cover() -> void:
 	add_child(cover)
 	_t0 = Time.get_ticks_msec()
 
-## The cover's words, as the landing cover shows them (LandingCover.dress).
+## The cover's words on the landing cover's own plain dark (LandingCover.dress): over the still they sat on the
+## title's buttons.
 func _put_label() -> void:
 	if cover == null or not is_instance_valid(cover) or label != null:
 		return
@@ -162,6 +163,12 @@ func _put_label() -> void:
 	var sz: Vector2 = vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	LandingCover.dress(label, sz)
+	var dark := ColorRect.new()
+	dark.name = "Dark"
+	dark.color = LandingCover.COLOR
+	dark.mouse_filter = Control.MOUSE_FILTER_IGNORE     # the still under it eats the clicks
+	dark.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cover.add_child(dark)
 	cover.add_child(label)
 
 ## While the cover is up every key press stops here (this node is main's last child: it sees input before main and

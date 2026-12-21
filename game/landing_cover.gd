@@ -73,7 +73,7 @@ static func dress(l: Label, sz: Vector2) -> void:
 	l.add_theme_color_override("font_outline_color", GameTheme.INK)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.set_anchors_preset(Control.PRESET_FULL_RECT)
+	l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)     # offsets too: in the tree, anchors alone keep the old rect
 
 func _ready() -> void:
 	var vp := get_viewport()
