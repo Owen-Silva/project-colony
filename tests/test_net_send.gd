@@ -44,3 +44,23 @@ func test_net_send_too_big_drops_one(t) -> void:
 	sam = r.join(SAM, "Sam")
 	t.check(r.inside(sam) and sam.my_pid == 1, "and Sam can come back: '%s'" % r.ended(sam))
 	r.stop()
+
+## C5: only a header with sizes and fields that make sense is gone by; a wrong one ends the join in words.
+func test_net_send_snapshot_header(t) -> void:
+	var good := {"t": "snap", "u": 5.0, "me": 1.0, "roster": {}, "parts": 1.0, "raw": 5000000.0, "z": 400000.0}
+	t.check(Session.snap_ok(good), "a real one")
+	for bad in [["raw", 1.0e12], ["raw", -1.0], ["raw", "9"], ["z", 1.0e12], ["z", null], ["roster", []], ["u", "x"], ["me", {}],
+			["parts", []]]:
+		var m := good.duplicate()
+		m[bad[0]] = bad[1]
+		t.check(not Session.snap_ok(m), "%s = %s is not one" % [bad[0], str(bad[1])])
+	var r = Rig.new(t, "nsend_snap")
+	if r.h == null:
+		return
+	var sam = r.join(SAM, "Sam")
+	t.check(r.inside(sam), "Sam is in")
+	good["raw"] = 1.0e12
+	r.h._queue(r.h._peer_of_pid(1), JSON.stringify(good))
+	r.pump(func(): return r.ended(sam) != "", 5000)
+	t.check(r.ended(sam) == Session.T_BAD_SNAP, "a host stating a world of 1 TB: '%s'" % r.ended(sam))
+	r.stop()

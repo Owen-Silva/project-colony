@@ -92,6 +92,7 @@ const NAMING_TIMEOUT_MS := 300000   # a new player picking names (MP-UI) may tak
 const PORT := 41730
 const DEFAULT_URL := "wss://colony.atlasstudio.software"
 const CHUNK := 32768
+const MAX_WORLD := 1 << 28          # net-fix C5: client: no world is bigger than this (256 MB of text; _send_snapshot logs the real size)
 const MAX_BUFFERED := 262144        # bytes queued in a socket before we hold further sends
 const WS_BUFFER := 1 << 20
 const WS_BUNDLES := 1 << 23         # net-fix B7: ... and for what the host sends: five friends' Lockstep.BYTES_BURST in one bundle
@@ -1662,6 +1663,10 @@ func _poll_client() -> void:
 			"desync_part":
 				_log("DESYNC PART %s %s" % [String(m.get("why", "")), JSON.stringify(m.get("info", {}))])
 			"snap":
+				if not snap_ok(m):
+					_ws.close()
+					_end(T_BAD_SNAP)
+					return
 				_snap = m.duplicate()
 				_snap_buf = PackedByteArray()
 				if int(m.get("parts", 0)) == 0:
@@ -1697,6 +1702,13 @@ static func close_why(code: int, reason: String, in_world: bool, server: bool) -
 	if code == 1000 or code == 1001:
 		return "The server closed." if server else "The host closed the world."
 	return "Lost connection to the %s. It may have closed, or the network dropped." % ("server" if server else "host")
+
+## net-fix C5: is this header of the host's world one we can go by? Its sizes are what we make room for.
+static func snap_ok(m: Dictionary) -> bool:
+	return m.get("roster") is Dictionary and _num(m.get("u")) >= 0 and _num(m.get("me")) >= 0 and _num(m.get("parts")) >= 0 \
+		and _num(m.get("raw")) >= 0 and _num(m.get("raw")) <= MAX_WORLD and _num(m.get("z")) >= 0 and _num(m.get("z")) <= MAX_WORLD
+
+const T_BAD_SNAP := "The host sent a world this game can not read."
 
 func _snap_chunk(pkt: PackedByteArray) -> void:
 	if _snap.is_empty():
