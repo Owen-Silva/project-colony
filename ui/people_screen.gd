@@ -20,6 +20,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
+const Notables = preload("res://ui/people_notables.gd")   # lane notable: the "Notable people" side of this screen
 
 const PANEL_ART := Vector2(600, 284)
 const LIST_ART := Vector2(184, 214)
@@ -69,6 +70,9 @@ var _open := false
 var _since := 0.0
 var _crest_api = null
 var _log_raw := "\u0001"          # the town log lines the footer was made from (rebuilt only when they change)
+var notables = Notables.new()
+var side := "families"             # or "notables": which side shows
+var side_btns := {}                # side -> Button
 var players_btn: Button            # "Players": multiplayer only (opens the shared Players panel)
 
 func _init() -> void:
@@ -120,8 +124,16 @@ func _init() -> void:
 	var body := EUI.hbox(col, 6)
 	var lc := EUI.vbox(body, 1)
 	GameTheme.set_min(lc, LIST_ART)
-	EUI.heading(lc, "Families")
-	list_box = EUI.scroll(lc, Vector2(LIST_ART.x, LIST_ART.y - 14))
+	var sides := EUI.hbox(lc, 2)
+	for it in [["families", "Families"], ["notables", "Notable people"]]:
+		var sb := EUI.button(sides, it[1])
+		sb.name = "Side_" + String(it[0])
+		sb.toggle_mode = true
+		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sb.pressed.connect(show_side.bind(String(it[0])))
+		side_btns[it[0]] = sb
+	(side_btns["families"] as Button).set_pressed_no_signal(true)
+	list_box = EUI.scroll(lc, Vector2(LIST_ART.x, LIST_ART.y - 18))
 	list_box.name = "List"
 	detail = EUI.vbox(body, 2)
 	detail.name = "Detail"
@@ -129,6 +141,7 @@ func _init() -> void:
 	_build_detail()
 	none_label = EUI.label(body, "No families yet.")
 	none_label.visible = false
+	notables.build(lc, body, Vector2(LIST_ART.x, LIST_ART.y - 18))
 	log_label = EUI.note(col, "")
 	log_label.name = "TownLog"
 	log_label.clip_text = true
@@ -234,6 +247,15 @@ func open_players() -> void:
 func is_open() -> bool:
 	return _open
 
+## Families or notable people (the two buttons over the list).
+func show_side(id: String) -> void:
+	side = id
+	for k in side_btns:
+		(side_btns[k] as Button).set_pressed_no_signal(k == id)
+	(list_box.get_parent() as Control).visible = id == "families"
+	notables.show(id == "notables")
+	refresh()
+
 func select(hid: int) -> void:
 	selected = hid
 	_sig.erase("why")
@@ -333,9 +355,11 @@ func refresh() -> void:
 			rows[hid] = b
 	for hid in rows:
 		(rows[hid] as Button).set_pressed_no_signal(hid == selected)
-	detail.visible = selected != 0
-	none_label.visible = selected == 0
-	if selected != 0:
+	detail.visible = selected != 0 and side == "families"
+	none_label.visible = selected == 0 and side == "families"
+	if side == "notables":
+		notables.refresh(s)
+	elif selected != 0:
 		_fill_detail(cards[selected])
 	var lg := UiApi.town_log(s, LOG_SHOWN)
 	lg.reverse()
@@ -421,7 +445,8 @@ static func family_work(sim, hid: int) -> String:
 			continue
 		var t := member_line(sim, a)
 		if t != "":
-			lines.append("%s: %s" % [UiApi.STAGE_WORDS[clampi(int(a.get("ls", 0)), 0, 2)], t])
+			var nm := Notables.name_only(sim, int(aid))      # lane notable: a known member reads by name
+			lines.append("%s: %s" % [nm if nm != "" else UiApi.STAGE_WORDS[clampi(int(a.get("ls", 0)), 0, 2)], t])
 	return "\n".join(lines)
 
 ## Lane v021-uipolish: one member's Work line (UiApi.member_jobs). A pupil's line names the skill they are studying

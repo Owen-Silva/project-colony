@@ -46,6 +46,7 @@ const OwnershipView = preload("res://game/ownership_view.gd")
 const HousingMarks = preload("res://game/art/recipes/housing_marks.gd")   # lane v022-storage: the "For rent" sign
 const Explore = preload("res://sim/explore.gd")
 const WaypointMarkers = preload("res://game/waypoint_markers.gd")
+const Notables = preload("res://ui/people_notables.gd")
 const MeView = preload("res://game/me_view.gd")
 const TPX := Defs.TILE_PX
 
@@ -883,6 +884,9 @@ func citizen_text(a: Dictionary) -> String:
 	var crew := ViewApi.is_crew(a)
 	var age: String = ["Adult", "Child", "Elder"][clampi(int(a.get("ls", 0)), 0, 2)]
 	var lines: Array = []
+	var known := Notables.tag(sim, int(a.id))         # lane notable: a known person's name and what they are known for
+	if known != "":
+		lines.append(known)
 	lines.append("%s of Family %d%s" % [age, cr, ", works crew" if crew else ", private citizen"])
 	lines.append("Job: " + _job_line(cs, a))
 	lines.append("Doing: " + SelectionPanel.activity(sim, a))

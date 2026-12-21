@@ -103,6 +103,10 @@ func refresh(sim, ids: Array, show: bool, now: float, command := false) -> void:
 		if counts.has(act):
 			text += ("\n" if text != "" else "") + line(act, counts[act])
 	var head := "%d selected" % ids.size()
+	if ids.size() == 1:                                  # lane notable: one known person picked reads by name
+		var known := Notables.name_only(sim, int(ids[0]))
+		if known != "":
+			head = known
 	stop_button.disabled = ordered == 0
 	if head + text != _last_text:
 		_last_text = head + text
