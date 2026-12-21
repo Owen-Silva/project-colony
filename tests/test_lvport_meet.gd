@@ -19,11 +19,14 @@ const R = Defs.Res
 const A = ArmsScr.Arms
 
 const NAVY_AIR := ["dock", "harbour", "airport", "radar_post", "coastal_gun", "aa_gun", "vehicle_factory",
-	"arms_factory", "vehicle_depot", "munitions_works"]
+	"arms_factory", "vehicle_depot"]
 
-## Every building kind the game knows: each BUILDINGS* Dictionary constant of Defs plus the transport rows.
+## Every building kind the game knows: Defs.BUILDINGS (a static var), each BUILDINGS* Dictionary constant of Defs
+## and the transport rows.
 static func _all_kinds() -> Array:
 	var seen := {}
+	for kind in Defs.BUILDINGS:
+		seen[String(kind)] = true
 	var consts: Dictionary = (Defs as Script).get_script_constant_map()
 	for k in consts:
 		if String(k).begins_with("BUILDINGS") and consts[k] is Dictionary:
