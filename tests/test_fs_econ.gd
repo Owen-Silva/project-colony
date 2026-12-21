@@ -10,6 +10,7 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const Charter = preload("res://sim/charter.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Families = preload("res://sim/families.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
 const TC = preload("res://tests/test_citizens_charter.gd")
 
 static func _status(e) -> String:
@@ -222,14 +223,41 @@ static func _hands(e) -> String:
 		out.append("%s:n%d/w%d/%d/sale%d/pay%d" % [k, sec[k][0], sec[k][1], sec[k][2], sec[k][3], sec[k][4]])
 	return " ".join(out)
 
+## What the town's people do (grown-ups able to work): hand gathering by good (food:n logs:n stone:n), at a firm or
+## public building, works crew, no job at all; dry = gatherers whose good is marked dry (they gather nothing now).
+static func _jobs(c) -> String:
+	var n := {"food": 0, "logs": 0, "stone": 0, "at": 0, "crew": 0, "none": 0, "other": 0, "dry": 0}
+	for a in c.agents:
+		if int(a.get("hh", 0)) <= 0 or not Families.can_work(a):
+			continue
+		var j := int(a.get("job", 0))
+		if j == DC.Job.COMMONS:
+			var g := int(a.get("jt", 0))
+			var k: String = {Defs.Res.FOOD: "food", Defs.Res.LOGS: "logs", Defs.Res.STONE: "stone"}.get(g, "other")
+			n[k] += 1
+			if c.cit.commons_dry(int(a.hh), g):
+				n.dry += 1
+		elif int(a.b) != 0:
+			n.at += 1
+		elif j == DC.Job.CREW:
+			n.crew += 1
+		elif j == DC.Job.NONE:
+			n.none += 1
+		else:
+			n.other += 1
+	var out := PackedStringArray()
+	for k in n:
+		out.append("%s:%d" % [k, n[k]])
+	return " ".join(out)
+
 static func _day_line(s, d: int) -> String:
 	var c = s.colony
 	var e = c.econ
 	var ind: Dictionary = e.snapshot().get("ind", {})
 	var fl: Dictionary = e.snapshot().get("ledger", {}).get("flows_prev_day", {})
-	return "FSECON day=%d %s| u=%s infl=%s treas=%s tax=%s cls=%s | %s\n  labour %s\n  goods %s\n  firms %s\n  flows %s\n  entry %s\n  phys %s\n  infl %s\n  hands %s" % [
+	return "FSECON day=%d %s| u=%s infl=%s treas=%s tax=%s cls=%s | %s\n  labour %s\n  goods %s\n  firms %s\n  flows %s\n  entry %s\n  phys %s\n  infl %s\n  hands %s\n  jobs %s" % [
 		d, _status(e), str(ind.get("u_bp")), str(ind.get("infl_bp")), str(ind.get("treasury")), str(e.gov.tax), str(e.gov.tax_cls), _crew(c), _labour(e),
-		_goods(e), _firms(e), str(fl), _entry(e), _phys(c), _infl(e), _hands(e)]
+		_goods(e), _firms(e), str(fl), _entry(e), _phys(c), _infl(e), _hands(e), _jobs(c)]
 
 ## One compact line a day (lane fs-econ-4 #1 measuring): unemployment, firms alive (not free, not liquidating), the
 ## income-tax schedule, the treasury and yesterday's household spending (consumer sales), public wages and income tax.

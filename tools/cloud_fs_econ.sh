@@ -14,5 +14,5 @@ done
 wait
 for S in ${SEEDS:-31 23}; do
 	echo "== seed $S"
-	grep -E "^(PASS|FAIL)|FSECON|^  (labour|goods|firms|flows|entry|phys|infl|hands)|SCRIPT ERROR|^[0-9]+ passed" fs_out/s$S.log | cut -c1-1500
+	grep -E "^(PASS|FAIL)|FSECON|^  (labour|goods|firms|flows|entry|phys|infl|hands|jobs)|SCRIPT ERROR|^[0-9]+ passed" fs_out/s$S.log | cut -c1-1500
 done
