@@ -35,8 +35,14 @@ const BLOCK_WORDS := {
 	"abandoned": "nobody lives or works there",
 	"no_road": "it needs a road next to it",
 	"no_power": "it needs full power",
-	"few_services": "it needs more services nearby (school, clinic, market)",
 }
+
+## What holds back the next level, in words: "" = nothing. Services are named ("it needs a clinic nearby").
+static func held_text(c, b: Dictionary, d: Dictionary) -> String:
+	var block := String(d.get("block", ""))
+	if block == "few_services":
+		return "it " + Growth.services_text(Growth.services_missing(c, b), Levels.lv(b) + 1)
+	return String(BLOCK_WORDS.get(block, block))
 
 var building_id := -1
 var badge: Button                    # the title row's "L2" chip: colony_hud puts it in its title row
@@ -375,9 +381,10 @@ static func state(c, b: Dictionary) -> Dictionary:
 		if pl != "":
 			lines.append("Made of: " + pl)
 		if String(d.block) != "":
-			lines.append("Held back: " + String(BLOCK_WORDS.get(String(d.block), String(d.block))))
+			lines.append("Held back: " + held_text(c, b, d))
 		return out
-	lines.append("Public. Next: L%d %s" % [to, Levels.level_name(kind, to)])
+	var firm := int(b.get("eo", 0)) > 0      # a company's building: it also grows on its own
+	lines.append("%s. Next: L%d %s" % ["Company-owned" if firm else "Public", to, Levels.level_name(kind, to)])
 	lines.append_array(stat_lines(kind, at, to))
 	var s := Levels.size(kind, to)
 	if s.x != int(b.w) or s.y != int(b.h):
@@ -386,6 +393,11 @@ static func state(c, b: Dictionary) -> Dictionary:
 	var needs := needs_line(checklist(c, b, to))
 	if needs != "":
 		lines.append(needs)
+	if firm:
+		var fd := Growth.desirability(c, b)
+		lines.append("The company upgrades it when it pays. Land value %d of %d" % [int(fd.score), int(fd.need)])
+		if String(fd.block) != "":
+			lines.append("Held back: " + held_text(c, b, fd))
 	out.button = "Upgrade to level %d" % to
 	var e := Levels.can_upgrade(c, b, to, 0)
 	if e != "":

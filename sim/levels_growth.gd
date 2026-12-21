@@ -42,8 +42,12 @@ const LEVER_LAND_TAX := 15        # at the land tax cap (TAX_CAP_BP land)
 const SUBSIDY_MAX_BP := 5000      # sim/econ/defs_econ.gd SUBSIDY_MAX_BP
 const LAND_TAX_MAX_BP := 500      # sim/econ/defs_econ.gd TAX_CAP_BP[3]
 const LAND_TAX_I := 3             # DE.TAX_WHICH index of the land tax
-## Services covering a home or commerce building a level needs (index = level).
+## DIFFERENT services covering a home or commerce building a level needs (index = level): three wells count once.
 const SVC_NEED := [0, 0, 0, 0, 1, 2, 3, 4]
+## The kinds that count as services (each has a Defs "svc" radius). The order is the bit order of a news record's
+## missing-kinds mask (services_mask), so new kinds go at the end.
+const SVC_KINDS := ["well", "town_hall", "school", "clinic"]
+const SVC_WORDS := ["a well", "a town hall", "a school", "a clinic"]
 
 ## Cause ids (doc 4.2); "land" is the flat placeholder part until the land field's parts land.
 const CAUSES := ["road", "no_road", "services", "few_services", "centre", "far", "industry_near", "crowded", "roomy",
@@ -218,6 +222,8 @@ static func desirability(colony, b: Dictionary) -> Dictionary:
 	var parts := _parts(colony, kind, int(b.get("x", 0)), int(b.get("y", 0)), int(b.get("w", 1)), int(b.get("h", 1)), b)
 	var out := {"score": _score(parts), "need": need(to), "block": "", "parts": parts}
 	out.block = _block(colony, b, kind, to)
+	if out.block == "few_services":
+		out["miss"] = services_mask(services_missing(colony, b))
 	return out
 
 ## The same for an empty plot or lot (a building of `kind` at level `lv` there).
@@ -256,7 +262,7 @@ static func _block(colony, b: Dictionary, kind: String, to: int) -> String:
 		var pw = colony.get("power")
 		if pw == null or int(pw.ratio_of(b)) < 100:
 			return "no_power"
-	if _homes_like(kind) and services_covering(colony, b) < int(SVC_NEED[to]):
+	if _homes_like(kind) and services_covering(colony, b).size() < int(SVC_NEED[to]):
 		return "few_services"
 	return ""
 
@@ -270,20 +276,57 @@ static func _ring_has_road(colony, x: int, y: int, w: int, h: int) -> bool:
 			return true
 	return false
 
-## Finished service buildings ("svc" radius) whose radius reaches the building's centre.
-static func services_covering(colony, b: Dictionary) -> int:
+## The service kinds (SVC_KINDS order, each once however many stand there) with a finished building whose radius
+## reaches the building's centre.
+static func services_covering(colony, b: Dictionary) -> Array:
 	var arr = colony.get("buildings") if colony != null else null
 	if arr == null:
-		return 0
+		return []
 	var c := Vector2i(int(b.get("x", 0)) + int(b.get("w", 1)) / 2, int(b.get("y", 0)) + int(b.get("h", 1)) / 2)
-	var n := 0
+	var got := 0
 	for s in arr:
 		if s == null or not bool(s.get("done", false)):
 			continue
-		var r := Defs.svc_radius(String(s.get("kind", "")))
-		if r <= 0:
+		var i := SVC_KINDS.find(String(s.get("kind", "")))
+		if i < 0 or (got & (1 << i)) != 0:
 			continue
+		var r := Defs.svc_radius(SVC_KINDS[i])
 		var sc := Vector2i(int(s.get("x", 0)) + int(s.get("w", 1)) / 2, int(s.get("y", 0)) + int(s.get("h", 1)) / 2)
 		if Defs.tile_dist(sc, c) <= r:
-			n += 1
-	return n
+			got |= 1 << i
+	return services_of(got)
+
+## The service kinds not covering the building (SVC_KINDS order).
+static func services_missing(colony, b: Dictionary) -> Array:
+	return services_of(((1 << SVC_KINDS.size()) - 1) & ~services_mask(services_covering(colony, b)))
+
+static func services_mask(kinds: Array) -> int:
+	var m := 0
+	for k in kinds:
+		m |= 1 << SVC_KINDS.find(String(k))
+	return m
+
+static func services_of(mask: int) -> Array:
+	var out: Array = []
+	for i in SVC_KINDS.size():
+		if (mask & (1 << i)) != 0:
+			out.append(SVC_KINDS[i])
+	return out
+
+## What a home short of services for level `to` needs, by name, from the kinds it misses: "needs a clinic nearby" when
+## every missing kind is needed, else "needs 1 more service nearby: a school or a clinic".
+static func services_text(missing: Array, to: int) -> String:
+	var short := int(SVC_NEED[clampi(to, 0, SVC_NEED.size() - 1)]) - (SVC_KINDS.size() - missing.size())
+	if short <= 0 or missing.is_empty():
+		return ""
+	var w: Array = []
+	for k in missing:
+		w.append(SVC_WORDS[SVC_KINDS.find(String(k))])
+	if short >= w.size():
+		return "needs %s nearby" % _join(w, "and")
+	return "needs %d more service%s nearby: %s" % [short, "" if short == 1 else "s", _join(w, "or")]
+
+static func _join(w: Array, last: String) -> String:
+	if w.size() < 2:
+		return "" if w.is_empty() else String(w[0])
+	return "%s %s %s" % [", ".join(w.slice(0, w.size() - 1)), last, String(w[w.size() - 1])]

@@ -13,6 +13,7 @@ const _DTN = preload("res://sim/transport/defs_transport.gd")   # v023-freight4:
 const CE = preload("res://sim/econ/commands_econ.gd")
 const Defs = preload("res://sim/defs.gd")
 const Firms = preload("res://sim/econ/firms.gd")
+const Growth = preload("res://sim/levels_growth.gd")
 
 # --- tunables (move to defs_econ)
 const HEADLINE_WINDOW_H := 72        # headlines rank by importance among the last 3 days, then by recency
@@ -224,7 +225,9 @@ func text_of(rec: Dictionary) -> String:
 			t = "%s opened a new %s." % [_firm(s), _sector(a)] if cause == DE.Cause.NONE \
 				else "%s opened a new %s: %s." % [_firm(s), _sector(a), c]
 		DE.NewsKind.FIRM_EXPAND:
-			if b == a:          # v0.2.4 LV-C: held back (the lot cannot take the next level)
+			if a < 0:           # held back, short of services: -a = the mask of the kinds it misses
+				t = "%s cannot grow past level %d: it %s." % [_firm(s), b, Growth.services_text(Growth.services_of(-a), b + 1)]
+			elif b == a:        # v0.2.4 LV-C: held back (the lot cannot take the next level)
 				t = "%s cannot grow past level %d: %s." % [_firm(s), b, c]
 			else:
 				t = ("%s expanded to level %d: %s." if b > a else "%s cut back to level %d: %s.") % [_firm(s), b, c]

@@ -157,7 +157,7 @@ func test_levels_view_blocked_private_top(t) -> void:
 		and _has_line(sp.lines, "The owners upgrade it when it pays.") and _has_line(sp.lines, "Family-owned. Next: L%d %s" % [Levels.lv(a) + 1, Levels.level_name(String(a.kind), Levels.lv(a) + 1)]),
 		"private: no button, spot score from the sim: %s" % str(sp.lines))
 	if String(d.block) != "":
-		t.check(_has_line(sp.lines, "Held back: " + String(LevelsPanel.BLOCK_WORDS.get(String(d.block), d.block))), "says what holds it back")
+		t.check(_has_line(sp.lines, "Held back: " + LevelsPanel.held_text(c, a, d)), "says what holds it back")
 	p.refresh(s)
 	t.check(not p.up_btn.visible and not p.cancel_btn.visible and not p.why.visible, "panel: nothing to press on a family's house")
 	a.erase("own")

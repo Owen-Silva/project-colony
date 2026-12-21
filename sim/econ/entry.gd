@@ -673,6 +673,16 @@ func _grow_gate(e, fid: int, si: int, lv: int) -> int:
 		return DE.Cause.LOW_LAND_VALUE
 	return 0
 
+## The news of a firm held back at level lv: a = b = lv. Short of services: a = -(mask of the kinds it misses,
+## LevelsGrowth.SVC_KINDS), so the story names them.
+func _held_news(e, fid: int, si: int, cause: int, lv: int) -> void:
+	var a := lv
+	if cause == DE.Cause.FEW_SERVICES:
+		var d: Dictionary = e.host().econ_desirability(e.firms.site(fid), DE.level_kind(si), lv + 1)
+		if int(d.get("miss", 0)) > 0:
+			a = -int(d.miss)
+	e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cause, 0, a, lv)
+
 ## Expansions: busy, profitable firms with room in their sector (or fat margins) add a level, funded by their cash
 ## above the reserve plus project finance. Best expected return first, at most MAX_EXPANSIONS a quarter.
 ## Stage 3: the candidates, best first (the next hours start them, _exp_run).
@@ -744,7 +754,7 @@ func _exp_scan(e) -> void:
 		var gz: int = _grow_gate(e, fid, si, lv)
 		if gz != 0:
 			if gz > 0:          # the scan runs once a quarter: one story per held-back firm per quarter
-				e.news.log(DE.NewsKind.FIRM_EXPAND, fid, gz, 0, lv, lv)
+				_held_news(e, fid, si, gz, lv)
 			continue
 		# Insert sorted: best score first, ties to the lower fid (fids arrive ascending).
 		var k := cand_s.size()
