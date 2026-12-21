@@ -30,8 +30,10 @@ var ports := {}                  # id -> port record (API.md 2)
 var lines := {}                  # id -> line record (API.md 4)
 var vessels := {}                # id -> vessel record (API.md 4)
 var arrivals: Array = []         # migrant ships coming in: {id, pid, n, port, tile, t1[, nc, ne]} (nc/ne: of n, children/elders)
-var freight: Array = []          # delivered-freight log (firms seam)
+var freight: Array = []          # delivered-freight log (firms seam): perf-late: only the newest delivery of each line
 var fseq := 0                    # last freight seq handed out
+var ftrim := 0                   # perf-late: the log's deliveries 1..ftrim were trimmed (freight_trim); the hash counts
+                                 # fseq - ftrim deliveries, exactly what the full log held before it kept one per line
 var chk_at: int = FAR            # next line re-validation tick (RECHECK)
 var lost: Array = Defs.zeros()   # goods that had nowhere to go (a port destroyed with storage full)
 var burned := 0                  # fuel planes burned, cargo planes and plane letters (conservation: stock + buffers + holds + lost + burned)
@@ -540,11 +542,41 @@ func freight_trim(upto_seq: int) -> void:
 		if int(f.seq) > upto_seq:
 			keep.append(f)
 	freight = keep
+	ftrim = clampi(upto_seq, ftrim, fseq)
+
+## perf-late: deliveries in the log (seq ftrim+1..fseq). The full log grew by one entry per delivery for ever (7148
+## entries, ~45% of a day-26 friends-server save); only the newest of each line was ever read (lines panel "Last
+## shipment"), so the log keeps just that one, and this count stands in for the old freight.size() (hash unchanged).
+func freight_count() -> int:
+	return fseq - ftrim
+
+## perf-late: line lid's newest logged delivery ({} = none since the last trim).
+func freight_last(lid: int) -> Dictionary:
+	for i in range(freight.size() - 1, -1, -1):
+		if int(freight[i].line) == lid:
+			return freight[i]
+	return {}
+
+## perf-late: keeps only the newest entry of each line (entries stay in seq order).
+static func _freight_compact(fl: Array) -> Array:
+	var seen := {}
+	var out: Array = []
+	for i in range(fl.size() - 1, -1, -1):
+		var l := int(fl[i].line)
+		if not seen.has(l):
+			seen[l] = true
+			out.append(fl[i])
+	out.reverse()
+	return out
 
 func _log_freight(sim, v: Dictionary, units: int) -> void:
 	var lid := int(v.line)
 	var op := int(lines[lid].op) if lines.has(lid) else 0
 	fseq += 1
+	for i in freight.size():
+		if int(freight[i].line) == lid:
+			freight.remove_at(i)   # perf-late: the line's older delivery leaves the log (one entry per line)
+			break
 	freight.append({"seq": fseq, "line": lid, "op": op, "pid": int(v.pid), "units": units,
 		"fee": freight_quote(lid, units), "tick": int(sim.tick)})
 
@@ -1296,7 +1328,7 @@ func _turn_back(v: Dictionary, l: Dictionary, rc: int, now: int) -> void:
 
 func canonical() -> Array:
 	var a: Array = [next_id, next_due, chk_at, fseq, burned, ports.size(), lines.size(), vessels.size(),
-		arrivals.size(), freight.size()]
+		arrivals.size(), freight_count()]
 	a.append_array(lost)
 	for id in _sorted(ports):
 		var p: Dictionary = ports[id]
@@ -1410,7 +1442,7 @@ func to_dict() -> Dictionary:
 		ar.append(rd)
 	return {"next_id": next_id, "next_due": next_due, "chk_at": chk_at, "fseq": fseq, "burned": burned,
 		"lost": lost.duplicate(), "ports": ps, "lines": ls, "vessels": vs, "arrivals": ar,
-		"freight": freight.duplicate(true), "version": version}
+		"freight": freight.duplicate(true), "version": version, "ftrim": ftrim}
 
 func from_dict(_sim, d: Dictionary) -> void:
 	next_id = int(d.get("next_id", 1))
@@ -1461,6 +1493,9 @@ func from_dict(_sim, d: Dictionary) -> void:
 	for f in d.get("freight", []):
 		freight.append({"seq": int(f.seq), "line": int(f.line), "op": int(f.op), "pid": int(f.pid),
 			"units": int(f.units), "fee": int(f.fee), "tick": int(f.tick)})
+	# perf-late: an older save holds the full log (fseq - its size were trimmed); keep the newest entry of each line
+	ftrim = int(d["ftrim"]) if d.has("ftrim") else fseq - freight.size()
+	freight = _freight_compact(freight)
 	# v0.2.3 outposts: the feed tick is derived (the first OUTPOST_FEED_T multiple after the last tick run),
 	# exactly what the saving run held; next_due was saved and already counts it.
 	feed_at = FAR

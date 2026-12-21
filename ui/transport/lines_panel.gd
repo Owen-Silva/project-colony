@@ -543,10 +543,7 @@ func line_text(l: Dictionary) -> String:
 				var wt: String = sim.transport.wait_text(sim, v)
 				if wt != "":
 					t += "\n%s at %s: %s." % [vessel_name(vk), port_label(sim, int(v.at)), wt]
-		var last := {}
-		for f in sim.transport.freight:
-			if int(f.line) == int(l.id):
-				last = f
+		var last: Dictionary = sim.transport.freight_last(int(l.id))   # perf-late: the log keeps one entry per line
 		if last.is_empty():
 			t += "\nNo shipment yet."
 		else:
@@ -556,7 +553,7 @@ func line_text(l: Dictionary) -> String:
 func _refresh_list() -> void:
 	if sim == null or sim.transport == null:
 		return
-	var key := "%d:%d:%d:%d" % [int(sim.transport.version), sim.transport.freight.size(), _w, int(sim.tick) / Defs.TICK_RATE]
+	var key := "%d:%d:%d:%d" % [int(sim.transport.version), int(sim.transport.fseq), _w, int(sim.tick) / Defs.TICK_RATE]
 	if key == _list_key:
 		return
 	_list_key = key
