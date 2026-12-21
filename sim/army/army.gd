@@ -521,6 +521,15 @@ func tick(s) -> void:
 		var storm: bool = s.storm_t > 0
 		env_sight_pct = (AD.NIGHT_SIGHT_PCT if night else 100) * (AD.STORM_SIGHT_PCT if storm else 100) / 100
 		env_ranged_hit = (AD.NIGHT_HIT if night else 0) + (AD.STORM_HIT if storm else 0)
+		env_sun = s.sun_on   # lane sun-l1: night by each unit's longitude (combat.gd sun_sight / sun_hit)
+		if env_sun:
+			sun_arc(int(s.day_time))
+			var ss: int = AD.STORM_SIGHT_PCT if storm else 100
+			var sh: int = AD.STORM_HIT if storm else 0
+			_sun_sight_d = ss
+			_sun_sight_n = AD.NIGHT_SIGHT_PCT * ss / 100
+			_sun_hit_d = sh
+			_sun_hit_n = AD.NIGHT_HIT + sh
 	else:
 		now = clock
 	clock = now + 1
@@ -865,7 +874,7 @@ func _think(u: int) -> void:
 		v = -1
 	var acq := 0
 	if dry and stn != AD.Stance.HOLD_FIRE and op != AD.Op.RETREAT:
-		acq = sight[u] * env_sight_pct / 100
+		acq = sight[u] * (env_sight_pct if not env_sun else sun_sight(x[u])) / 100
 		if op == AD.Op.HOLD:
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # holding: only what is already in reach
 		elif op == AD.Op.MOVE or stn == AD.Stance.DEFENSIVE:
@@ -904,7 +913,7 @@ func _think(u: int) -> void:
 		if acq > 0 and (flags[u] & AD.F_INDIRECT) != 0:
 			best = indirect_pick(u)   # v0.2.1 L6: a hostile in range its side knows of, no line of sight needed
 		if best == -1:
-			var det := sight[u] * env_sight_pct / 100
+			var det := sight[u] * (env_sight_pct if not env_sun else sun_sight(x[u])) / 100
 			if v >= 0 and wait_t[u] >= 0 and state[v] != AD.St.DOWNED:
 				# v021-ladder5: a look re-pick with a live target looks only a little past it (REPICK_NEAR)
 				var tdx := x[v] - x[u]
