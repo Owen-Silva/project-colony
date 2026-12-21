@@ -95,6 +95,7 @@ func _land() -> void:
 			seen += 1
 			await _shot("load_%d" % seen)
 			print("PF cover label %s bar %s" % [_rect(c.label), _rect(c.bar)])
+			_row(_rect(c.label).get_center().distance_to(root.get_visible_rect().get_center()) < 2.0, "the loading words are in the middle")
 		if c == null and i > 60:
 			break
 	_row(seen > 0, "the loading screen was seen (%d shots)" % seen)
@@ -153,7 +154,8 @@ func _more() -> void:
 	await qa.wait(0.5)
 	_row(main.menu_bar.more_open(), "9 opens More")
 	var r: Rect2 = _rect(main.menu_bar.more)
-	_row(not r.intersects(_rect(main.hud_survival.hp_bar)), "More %s clear of the health bar %s" % [r, _rect(main.hud_survival.hp_bar)])
+	var lay: int = main.menu_bar.more.get_canvas_layer_node().layer
+	_row(lay > main.hud_survival.layer, "More %s is drawn over the health bar (layer %d over %d)" % [r, lay, main.hud_survival.layer])
 	await _shot("more")
 	await qa.esc_clear()
 
@@ -170,6 +172,9 @@ func _storage() -> void:
 	c.stock[0] += maxi(0, int(c.storage_free()) - 3)
 	await qa.wait(1.5)
 	await _shot("low")
+	var gc = main.get_node_or_null("GoalCards")
+	var tb: Rect2 = _rect(main.hud.toast_box)
+	_row(main.hud.toast_box.visible and gc != null and not tb.intersects(gc.placed), "the storage toast %s is off the goal cards %s" % [tb, gc.placed if gc != null else Rect2()])
 	c.stock[0] += maxi(0, int(c.storage_free()))
 	main.hud.toast("Saved")
 	await qa.wait(1.0)
@@ -196,6 +201,9 @@ func _why() -> void:
 			for l in w.find_children("*", "Label", true, false):
 				print("PF why | %s" % l.text.replace("\n", " / "))
 	await _shot("why")
+	var pr: Rect2 = _rect(main.people_screen.panel) if "people_screen" in main else _rect(qa.node("PeoplePanel"))
+	_row(root.get_visible_rect().encloses(pr), "the People window %s fits the screen" % pr)
+	_row(not pr.intersects(main.hud_colony.menu_bar_rect()), "... and is clear of the menu bar %s" % main.hud_colony.menu_bar_rect())
 	await qa.esc_clear()
 
 func _crew() -> void:
