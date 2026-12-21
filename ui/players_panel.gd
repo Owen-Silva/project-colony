@@ -29,7 +29,12 @@ const Player = preload("res://sim/player.gd")
 const Contract = preload("res://ui/contract.gd")
 const PingBars = preload("res://ui/ping_bars.gd")
 const Goals = preload("res://sim/goals.gd")   # lane goal-cards: each row's goal line
+const Commands = preload("res://sim/commands.gd")
+const Defs = preload("res://sim/defs.gd")
+const Rel = preload("res://sim/army/relations.gd")   # lane pacts: peace and alliances
 
+const PACT_S := 0.25                # lane pacts: how often the open panel looks at the pacts (reads only)
+const PACT_WAIT_S := 2.0            # a pressed pact button rests until its row changes, at most this long
 const GROUP := &"players_panel"     # one panel per game: the HUD chip and the People screen share it
 const MAX_PLAYERS := 6
 const PANEL_ART := Vector2(330, 0)
@@ -62,6 +67,10 @@ var _letters_on := false             # lane letters-ui: I play in this world (a 
 var _acts_art := 0.0                 # polish-1210e: the button column's width in art px (every row's Actions box)
 var _ban_ask := -1                   # pid whose Ban button asks "Ban for good?" (second press bans)
 var _stop_ask := false               # "Stop server" asks "Stop for everyone?" (second press stops)
+var _pact_seen := {}                 # lane pacts: pid -> the pact_view its line shows now
+var _pact_wait := {}                 # pid -> seconds its buttons still rest after a press
+var _pact_ask := -1                  # pid whose Break button asks "Break it?" (second press breaks)
+var _pact_t := 0.0
 var _asked := {}                     # op -> pid the admin client last asked for (names the admin_note line)
 
 func _init() -> void:
@@ -184,6 +193,8 @@ func open(s = null) -> void:
 	_open = true
 	root.visible = true
 	_ban_ask = -1
+	_pact_ask = -1
+	_pact_wait.clear()
 	_stop_ask = false
 	_say("")
 	rebuild()
@@ -194,6 +205,7 @@ func close() -> void:
 	_open = false
 	root.visible = false
 	_ban_ask = -1
+	_pact_ask = -1
 	_stop_ask = false
 	closed.emit()
 
@@ -235,7 +247,7 @@ func _on_pings() -> void:
 		var h = rows.get(int(p.get("pid", -1)))
 		if h != null and is_instance_valid(h) and h.has_node("Ping"):
 			PingBars.update_cell(h.get_node("Ping"), p, false)
-		var gl = list_box.get_node_or_null("Goal_%d" % int(p.get("pid", -1)))   # lane goal-cards
+		var gl = list_box.get_node_or_null("Line_%d/Goal" % int(p.get("pid", -1)))   # lane goal-cards
 		if gl != null:
 			gl.text = goal_line(_sim(), int(p.get("pid", -1)))
 
@@ -301,10 +313,11 @@ func rebuild() -> void:
 	var list := infos()
 	EUI.clear(list_box)
 	rows.clear()
+	_pact_seen.clear()
 	for k in buttons.keys():
 		var ks := String(k)
 		if ks.begins_with("kick_") or ks.begins_with("ban_") or ks.begins_with("move_") or ks.begins_with("claim_") \
-				or ks.begins_with("link_") or ks.begins_with("unlink_"):
+				or ks.begins_with("link_") or ks.begins_with("unlink_") or ks.begins_with("pact_"):
 			buttons.erase(k)
 	var host := is_admin()
 	var server := server_mode()
@@ -552,9 +565,7 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 	GameTheme.set_min(st, Vector2(_status_art(st), 0))
 	if _letters_on:
 		_letter_button(h, p)
-	var gtext := goal_line(_sim(), pid)   # lane goal-cards: the player's goal under the row (in a game only)
-	if gtext != "":
-		EUI.note(list_box, gtext).name = "Goal_%d" % pid
+	_under(p)
 	if not host:
 		return
 	# polish-1210c: the host's buttons sit in one right-aligned box, so a row's ping + status can be held in line with
@@ -670,6 +681,177 @@ func _link_button(h: HBoxContainer, p: Dictionary) -> void:
 		"your colony" if bool(p.get("me", false)) else "%s's colony" % name_of(p))
 	lk.pressed.connect(link_pc.bind(pid))
 	buttons["link_%d" % pid] = lk
+
+## The line under a row (in a game only): the player's goal on the left (lane goal-cards), what stands between them
+## and me on the right (lane pacts: the state in words, then its buttons).
+func _under(p: Dictionary) -> void:
+	var pid := int(p.get("pid", 0))
+	var gtext := goal_line(_sim(), pid)
+	if gtext == "":
+		return
+	var h := EUI.hbox(list_box, 4)
+	h.name = "Line_%d" % pid
+	var g := EUI.note(h, gtext)
+	g.name = "Goal"
+	g.clip_text = true
+	g.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_min(g, Vector2(ROW_NAME_ART, 0))
+	var st := EUI.label(h, "")
+	st.name = "Pact"
+	var bx := EUI.hbox(h, 4)
+	bx.name = "PactButtons"
+	_fill_pact(p)
+
+# --- Pacts (lane pacts) --------------------------------------------------------------------------------------------
+
+## What the line of player `pid` says and offers to player `me` right now. Reads only.
+## {} = nothing to show (single player, PvP off, my own row, a player without a colony), else
+## {"text", "tone" (1 good, -1 bad, 0 plain), "buttons": [[words, op, kind], ...]}.
+static func pact_view(s, me: int, pid: int) -> Dictionary:
+	if s == null or me < 0 or pid < 0 or me == pid or me >= s.players.size() or pid >= s.players.size():
+		return {}
+	var r = s.relations
+	if r == null or not r.pvp_on() or not r.live(me) or not r.live(pid):
+		return {}
+	var k: int = r.pact_of(me, pid)
+	var left: int = r.pact_left(me, pid, s.tick)
+	var text := "At war"
+	var tone := -1
+	if k != Rel.PACT_NONE:
+		text = "Allies" if k == Rel.PACT_ALLY else "Peace"
+		tone = 1
+		if left > 0:
+			text = "%s ends in %s" % ["Alliance" if k == Rel.PACT_ALLY else "Peace", hours(left)]
+			tone = -1
+	elif not r.pair_war(me, pid, s.tick) or r.protected(me, s.tick) or r.protected(pid, s.tick):
+		text = "Protected"
+		tone = 0
+	var theirs: int = r.offer_of(pid, me)
+	var mine: int = r.offer_of(me, pid)
+	var btn: Array = []
+	if theirs != Rel.PACT_NONE:
+		text += ", offers %s" % ("an alliance" if theirs == Rel.PACT_ALLY else "peace")
+		btn = [["Accept", "accept", theirs], ["Decline", "decline", theirs]]
+	elif mine != Rel.PACT_NONE:
+		text += ", you offered %s" % ("an alliance" if mine == Rel.PACT_ALLY else "peace")
+		btn = [["Take back", "withdraw", mine]]
+	else:
+		if k == Rel.PACT_NONE or (k == Rel.PACT_PEACE and left > 0):
+			btn.append(["Offer peace", "offer", Rel.PACT_PEACE])
+		if k != Rel.PACT_ALLY or left > 0:
+			btn.append(["Offer alliance", "offer", Rel.PACT_ALLY])
+	if k != Rel.PACT_NONE and left == 0:
+		btn.append(["Break", "break", k])
+	return {"text": text, "tone": tone, "buttons": btn}
+
+## Ticks as in-game hours, rounded up ("1 hour", "14 hours").
+static func hours(ticks: int) -> String:
+	var h := maxi(1, ceili(float(ticks) * 24.0 / float(Defs.DAY_TICKS)))
+	return "1 hour" if h == 1 else "%d hours" % h
+
+func _me() -> int:
+	for p in infos():
+		if bool(p.get("me", false)):
+			return int(p.get("pid", -1))
+	return -1
+
+## Brings one line up to date: the words in place, the buttons only when they changed.
+func _fill_pact(p: Dictionary, me: int = -2) -> void:
+	var pid := int(p.get("pid", -1))
+	var h = list_box.get_node_or_null("Line_%d" % pid)
+	if h == null:
+		return
+	var v := pact_view(_sim(), _me() if me == -2 else me, pid)
+	if bool(p.get("banned", false)):
+		v = {}
+	v["on"] = bool(p.get("online", false))
+	v["ask"] = _pact_ask == pid
+	v["rest"] = _pact_wait.has(pid)
+	var was: Dictionary = _pact_seen.get(pid, {})
+	if was == v:
+		return
+	if was.get("buttons") != v.get("buttons"):
+		_pact_wait.erase(pid)
+		v["rest"] = false
+		if _pact_ask == pid:
+			_pact_ask = -1
+			v["ask"] = false
+	_pact_seen[pid] = v
+	var st: Label = h.get_node("Pact")
+	st.text = String(v.get("text", ""))
+	st.visible = st.text != ""
+	st.add_theme_color_override(&"font_color", [EUI.MUTED, EUI.GOOD, EUI.BAD][int(v.get("tone", 0))])
+	var bx: Control = h.get_node("PactButtons")
+	if was.get("buttons") != v.get("buttons"):
+		EUI.clear(bx)
+		for op in ["offer_1", "offer_2", "accept", "decline", "withdraw", "break"]:
+			buttons.erase("pact_%s_%d" % [op, pid])
+		for row in v.get("buttons", []):
+			var op := String(row[1])
+			var b := EUI.button(bx, String(row[0]))
+			b.pressed.connect(_pact_pressed.bind(pid, op, int(row[2])))
+			buttons["pact_%s_%d" % [op + ("_%d" % int(row[2]) if op == "offer" else ""), pid]] = b
+	bx.visible = bx.get_child_count() > 0
+	for row in v.get("buttons", []):
+		var op := String(row[1])
+		var b: Button = buttons["pact_%s_%d" % [op + ("_%d" % int(row[2]) if op == "offer" else ""), pid]]
+		var away: bool = op == "offer" and not v["on"]
+		b.disabled = v["rest"] or away
+		b.tooltip_text = _pact_tip(op, int(row[2]), name_of(p), away)
+		if op == "break":
+			b.text = "Break it?" if v["ask"] else "Break"
+
+static func _pact_tip(op: String, kind: int, who: String, away: bool) -> String:
+	if away:
+		return "%s is offline. You can offer this when they are back." % who
+	var what := "An alliance: you can't harm each other, and your gates open to each other's soldiers." \
+		if kind == Rel.PACT_ALLY else "Peace: you can't harm each other. Gates stay shut."
+	match op:
+		"offer":
+			return "%s The offer stands for 1 day." % what
+		"accept":
+			return what
+		"decline":
+			return "Turn the offer down."
+		"withdraw":
+			return "Take your offer back."
+	return "Everyone hears it. It still holds for 1 more day, then you can fight again."
+
+## A pact button: sent as my command; the line changes when the sim has run it. Break asks once more first.
+func _pact_pressed(pid: int, op: String, kind: int) -> void:
+	var s = _sim()
+	if s == null:
+		return
+	if op == "break" and _pact_ask != pid:
+		_pact_ask = pid
+	else:
+		_pact_ask = -1
+		_pact_wait[pid] = PACT_WAIT_S
+		s.enqueue(Commands.pact(int(s.tick), pid, "break" if op == "withdraw" else op, Rel.PACT_KINDS[kind]))
+	refresh_pacts()
+
+func refresh_pacts() -> void:
+	var list := infos()
+	var me := -1
+	for p in list:
+		if bool(p.get("me", false)):
+			me = int(p.get("pid", -1))
+	for p in list:
+		_fill_pact(p, me)
+
+func _process(d: float) -> void:
+	if not _open:
+		return
+	_pact_t += d
+	if _pact_t < PACT_S:
+		return
+	for pid in _pact_wait.keys():
+		_pact_wait[pid] = float(_pact_wait[pid]) - _pact_t
+		if _pact_wait[pid] <= 0.0:
+			_pact_wait.erase(pid)
+	_pact_t = 0.0
+	refresh_pacts()
 
 ## Lane goal-cards: one player's goal line ("Goal: Iron age, 2 done"; "" without a sim or that player).
 static func goal_line(s, pid: int) -> String:
