@@ -617,13 +617,14 @@ const BUILDINGS_ARMY := {
 		"build": 600, "tech": "fortification", "wood": false, "cat": "Defence", "desc": "Slow, heavy shots that punch through armour. Colonists bring shells."},
 	# navy-n4 (navy-air plan): the coast and air defences. Era 2 (tech on the navy nodes; cost == Walls.cost, so
 	# they pay STEEL). The plan's radar "power" cost is PARTS (there is no power resource).
-	"aa_gun":     {"name": "AA gun", "piece": "aa_gun", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 15, 0, 0, 0, 0, 0],
+	# lv-port: cost rows carry RES_COUNT (27) entries, the level goods 22-26 at 0, like every other const row.
+	"aa_gun":     {"name": "AA gun", "piece": "aa_gun", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 600, "tech": "radar_aa", "wood": false, "cat": "Defence", "desc": "A quick-firing gun that shoots only at planes. Colonists bring cartridges."},
-	"coastal_gun": {"name": "Coastal gun", "piece": "coastal_gun", "size": Vector2i(1, 1), "cost": [0, 90, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 0, 0],
+	"coastal_gun": {"name": "Coastal gun", "piece": "coastal_gun", "size": Vector2i(1, 1), "cost": [0, 90, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 1200, "tech": "naval_yards", "wood": false, "cat": "Defence", "desc": "A heavy gun that shoots only at ships out on the water. Colonists bring shells."},
-	"radar_post": {"name": "Radar post", "piece": "radar_post", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 60, 10, 0, 25, 0, 0, 0, 0, 0],
+	"radar_post": {"name": "Radar post", "piece": "radar_post", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 60, 10, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 600, "tech": "radar_aa", "wood": false, "cat": "Defence", "desc": "Spots ships and planes far off, so nearby AA and coastal guns shoot at full range."},
-	"landmine":   {"name": "Landmine", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"landmine":   {"name": "Landmine", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 60, "tech": "explosives", "wood": false, "cat": "Defence", "desc": "Buried; blows up under the first enemy. Uses one landmine from the armoury."},
 	# Barracks (sim/army/barracks.gd B7): a colony building (no "piece"), recruits train here; its 12 beds count in
 	# housing_capacity(). tech "" until a "drill" tech exists in sim/tech.gd (then set it here).
@@ -786,7 +787,7 @@ const BUILDINGS_MODERN := {
 			{"out": 34, "arms": true, "n": 1, "in": [[Res.STEEL, 4], [Res.PARTS, 2], [Res.EXPLOSIVE, 2]], "ticks": 900, "tech": "radar_aa"},
 		],
 		"cat": "Military", "desc": "Mass-produces automatic weapons, launchers, artillery guns, mines, ammunition, naval guns and bomb racks (powered)."},
-	"vehicle_factory": {"name": "Vehicle factory", "size": Vector2i(4, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 20, 0, 50, 0, 0, 0, 0, 0], "cap": 4, "build": 2400,
+	"vehicle_factory": {"name": "Vehicle factory", "size": Vector2i(4, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 20, 0, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 4, "build": 2400,
 		"tech": "motor_vehicles", "wood": false, "power_use": 20, "owner": "dual", "flag": true, "arms_shop": true,
 		"crafts": [
 			{"out": 23, "arms": true, "n": 1, "in": [[Res.STEEL, 12], [Res.ENGINE, 1], [Res.PARTS, 4]], "ticks": 3600, "tech": ""},
@@ -803,7 +804,7 @@ const BUILDINGS_MODERN := {
 			{"out": 33, "arms": true, "n": 1, "in": [[Res.STEEL, 6], [Res.ENGINE, 1], [Res.PARTS, 4]], "ticks": 2400, "tech": "aviation"},
 		],
 		"cat": "Military", "desc": "Builds armored cars, APCs, tanks, self-propelled guns, and hull sections, marine engines, airframes and aero engines (powered)."},
-	"vehicle_depot":   {"name": "Vehicle depot", "size": Vector2i(3, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 8, 0, 20, 0, 0, 0, 0, 0], "cap": 2, "build": 1200,
+	"vehicle_depot":   {"name": "Vehicle depot", "size": Vector2i(3, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 8, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 1200,
 		"tech": "motor_vehicles", "wood": false, "power_use": 6, "owner": "public", "flag": true, "arms_shop": false,
 		"crafts": [],
 		"cat": "Military", "desc": "Trains vehicle crews, refuels vehicles from public fuel and repairs them. Government only."},

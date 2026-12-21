@@ -161,3 +161,15 @@ func test_lvport_hull_and_airframe_orders_not_multiplied(t) -> void:
 		t.check(_cycle(c, id) == -1, "arms %d: no second cycle without an order" % item)
 		for e in row["in"]:
 			b.inp[int(e[0])] = 0
+
+## lv-port: the merge brought main's navy/air rows in with 22 goods; every placeable kind's cost must hold RES_COUNT
+## entries (catalog_modern and the build costs index 0..RES_COUNT-1).
+func test_lvport_every_cost_row_holds_every_good(t) -> void:
+	var short := []
+	for kind in _all_kinds():
+		var d: Dictionary = Defs.bdef(kind)
+		if d.has("cost") and (d.cost as Array).size() != Defs.RES_COUNT:
+			short.append("%s:%d" % [kind, (d.cost as Array).size()])
+	t.check(short.is_empty(), "cost rows short of RES_COUNT %d: %s" % [Defs.RES_COUNT, str(short)])
+	t.check(Defs.catalog_modern().size() > 0, "catalog_modern builds")
+	t.check(Defs.catalog_army().size() > 0, "catalog_army builds")
