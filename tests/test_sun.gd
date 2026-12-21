@@ -15,6 +15,7 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const Army = preload("res://sim/army/army.gd")
 const SleepNode = preload("res://game/sleep.gd")
 const Lockstep = preload("res://net/lockstep.gd")
+const Console = preload("res://ui/console.gd")
 
 const SEED := 424242
 const FIXTURE := "res://tests/fixtures/charter_pre_save_3fd5885.json"
@@ -180,6 +181,26 @@ func test_sun_lockstep_clock_slice(t) -> void:
 	s.sun_since = 6
 	var on6: int = Lockstep.slice_hash(s, "w:clock")
 	t.check(on5 != off and on5 != pend and on6 != on5, "w:clock slice misses sun_on / sun_since (%d %d %d %d)" % [off, pend, on5, on6])
+
+## Lane sun-a: "/sun on" typed in the game console is the sim's "sun" cheat (it was "Unknown command" before); only "on"
+## (one way); a multiplayer client is refused like every cheat; /help lists it; the sim arms the switch from it.
+func test_sun_console_command(t) -> void:
+	var r: Dictionary = Console.parse("/sun on", 7, 1)
+	t.check(not bool(r.error) and r.cmd is Dictionary and r.cmd == Commands.cheat(7, "sun", ["on"]),
+		"/sun on -> cheat sun [on] (got %s / %s)" % [r.cmd, r.reply])
+	t.check(not String(r.reply).contains("is up") and not String(r.reply).contains("is on"), "/sun on reply claims no result: %s" % r.reply)
+	for bad in ["/sun", "/sun off", "/sun on now", "/sun maybe"]:
+		var b: Dictionary = Console.parse(bad, 7, 1)
+		t.check(b.cmd == null and bool(b.error), "'%s' -> usage error (got %s / %s)" % [bad, b.cmd, b.reply])
+	var c: Dictionary = Console.parse("/sun on", 7, 1, false)
+	t.check(c.cmd == null and String(c.reply) == Console.HOST_ONLY, "client /sun on refused (got %s)" % c.reply)
+	t.check(String(Console.parse("/help", 7, 1).reply).contains("/sun on"), "/help lists /sun on")
+	var s = Sim.new()
+	s.new_game(SEED)
+	s.enqueue(Console.parse("/sun on", s.tick, 1).cmd)
+	for i in 3:
+		s.step()
+	t.check(s.sun_pending and not s.sun_on, "the console's /sun on arms the switch (pending %s on %s)" % [s.sun_pending, s.sun_on])
 
 func test_sun_save_round_trip_sun_on(t) -> void:
 	var s = _world2(t, 6000)
