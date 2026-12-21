@@ -709,9 +709,10 @@ func _wrap_w() -> int:
 ## look-lk5 #8 + lv-port-2: the cards keep SCROLL_GAP art px clear of the scroll bar, and the bar has the width its art
 ## is drawn for (as the inventory's). It was 2 art px wide, flush against the cards: the sliver of its dark grabber
 ## read as a "(" after the cost beside it ("30 stone ("), as if the line was cut. The gap is a margin round the list
-## (counted in the dock's width); the scroll's own panel margin moved the bar in along with the cards.
+## (counted in the dock's width); the scroll's own panel margin moved the bar in along with the cards. The engine lays
+## the cards out as if the bar still had its thin theme width, so the margin holds the whole bar too (as the overview's).
 func _gutter() -> void:
-	pad.add_theme_constant_override(&"margin_right", int(GameTheme.px(SCROLL_GAP)))
+	pad.add_theme_constant_override(&"margin_right", int(GameTheme.px(Inventory.SCROLLBAR_W + SCROLL_GAP)))
 	scroll.get_v_scroll_bar().custom_minimum_size.x = GameTheme.px(Inventory.SCROLLBAR_W)
 
 ## Compact rows: the theme's Slot boxes with tighter content margins (re-made at each ui scale).
