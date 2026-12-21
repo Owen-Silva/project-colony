@@ -643,6 +643,30 @@ func _set_toast_parts(parts: Array) -> void:
 			l.add_theme_color_override(&"font_color", p[1])
 		_toast_row.add_child(l)
 
+## Lane play-fix: "Autosaved" sat on the Home marker at the top edge. How far a toast at `pos` drops to sit under the
+## waypoint markers it would cover (0 = none, or no clear room within a third of the screen). Never less than it
+## already dropped for this toast, so a marker sliding along the edge as you walk cannot make the toast hop.
+const MARK_GAP := 6             # art px: clears a marker's edge arrow too
+var _toast_drop := 0.0
+func _drop_under_marks(pos: Vector2, sz: Vector2, keep_off: Array, k: float) -> float:
+	var par := get_parent()
+	var wm = par.get("wp_markers") if par != null else null
+	if wm == null or not is_instance_valid(wm):
+		return 0.0
+	var marks: Array = wm.mark_rects()
+	var drop := _toast_drop
+	for i in marks.size():          # each pass clears at least one marker, or stops
+		var moved := false
+		for r: Rect2 in marks:
+			if Rect2(pos + Vector2(0, drop), sz).intersects(r.grow(MARK_GAP * k - 1.0)):
+				drop = r.end.y + MARK_GAP * k - pos.y
+				moved = true
+		if not moved:
+			break
+	if drop > _view().y / 3.0 or _toast_spot([pos + Vector2(0, drop)], sz, keep_off, Vector2(-1, -1)).x < 0.0:
+		return 0.0
+	return drop
+
 func _place_toast() -> void:
 	if toast_box == null or not toast_box.visible:
 		return
@@ -728,6 +752,8 @@ func _place_toast() -> void:
 				fb = Vector2(floorf(gl + maxf(0.0, gr - gl - sz.x) * 0.5), below)
 				spots = []
 		pos = _toast_spot(spots, sz, keep_off, fb)
+		_toast_drop = _drop_under_marks(pos, sz, keep_off, k)
+		pos.y += _toast_drop
 	else:
 		pos = _toast_below_screens(screens, sz, keep_off, view, k)
 		if pos.x < 0.0:
@@ -910,6 +936,7 @@ func toast(msg: String, parts: Array = []) -> void:
 	_toast = msg
 	_toast_until = Time.get_ticks_msec() + 2500
 	_toast_label.text = msg
+	_toast_drop = 0.0
 	_set_toast_parts(parts)
 	toast_box.visible = not _status_off.has("f1")
 	_place_toast()

@@ -283,3 +283,29 @@ func scene_test_drop_down_list_is_the_games(t) -> void:
 			"%s: dark words at the game's size" % vp)
 		t.check(pop.get_theme_icon(&"radio_checked").get_width() == 7 * GameTheme.ui_scale, "%s: its own marks" % vp)
 		_drop(m, keep)
+
+func scene_test_toast_keeps_off_waypoint_marker(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_sort(m.hud_colony.root)
+		_sort(m.hud_survival.root)
+		m.wp_markers.set_process(false)
+		m.wp_markers._marks.clear()
+		m.hud.toast("Autosaved")
+		var plain: Rect2 = m.hud.toast_box.get_global_rect()
+		# Home's pin and its two label lines at the top edge, right where the toast goes
+		var at := Vector2(plain.get_center().x, plain.position.y)
+		m.wp_markers._marks.assign([Rect2(at + Vector2(-20, 0), Vector2(40, 48)), Rect2(at + Vector2(-30, 50), Vector2(60, 20))])
+		m.hud.toast("Autosaved")
+		var r: Rect2 = m.hud.toast_box.get_global_rect()
+		for q: Rect2 in m.wp_markers.mark_rects():
+			t.check(not r.intersects(q), "%s: the toast %s keeps off %s" % [vp, r, q])
+		t.check(r.position.y > plain.position.y and r.end.y < vp.y * 0.6, "%s: it sits under the marker (%s, plain %s)" % [vp, r, plain])
+		m.wp_markers._marks.clear()
+		m.hud._place_toast()
+		t.check(m.hud.toast_box.get_global_rect().position == r.position, "%s: it stays there while it shows" % vp)
+		m.hud.toast("Saved")
+		t.check(absf(m.hud.toast_box.get_global_rect().position.y - plain.position.y) < 1.0, "%s: the next toast is back up top" % vp)
+		_drop(m, keep)
