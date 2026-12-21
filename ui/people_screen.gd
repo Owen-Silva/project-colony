@@ -305,7 +305,7 @@ func refresh() -> void:
 		UiApi.approval(s), int(cr.get("hired", 0))])
 	var js := UiApi.jobs_summary(s)                 # lane v021-J4: hires, openings, credentials, houses, going wages
 	jobs_label.visible = js != ""
-	_put(jobs_label, js)
+	_put(jobs_label, _fit_summary(js))
 	var sig := ""
 	for hid in ids:
 		var c: Dictionary = cards[hid]
@@ -405,6 +405,18 @@ func _fill_detail(c: Dictionary) -> void:
 			var l := EUI.hover_label(why_box, String(pair[0]), String(pair[1]))
 			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+## Lane play-fix: the summary's first line (houses + storage) was wider than the window, so the whole screen grew past
+## the right edge and cut the Why lines. Too wide: Storage goes on its own line, and the Why list (it scrolls) gives
+## up that line's height so the window stays clear of the menu bar.
+func _fit_summary(js: String) -> String:
+	var sb := panel.get_theme_stylebox(&"panel")
+	var w: float = PANEL_ART.x * GameTheme.ui_scale - (sb.get_minimum_size().x if sb != null else 0.0)
+	var font := jobs_label.get_theme_font(&"font")
+	var fs := jobs_label.get_theme_font_size(&"font_size")
+	var wide := font.get_string_size(js.get_slice("\n", 0), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > w
+	GameTheme.set_min(why_box.get_parent(), Vector2(0, WHY_ART_H - (10 if wide else 0)))
+	return js.replace("   Storage:", "\nStorage:") if wide else js
 
 ## Lane v021-uipolish: the card's Work row, UiApi.family_work's lines with member_line's pupil fix ("" with jobs off).
 static func family_work(sim, hid: int) -> String:
