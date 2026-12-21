@@ -53,7 +53,11 @@ const SETTLE := 45               # frames after a resize before the shot (1.5 s 
 const BOOT := 20                 # frames after main is up before the view is set up
 const VIEWS := ["town_noon", "town_night", "industry", "map", "title", "outpost", "civ_noon", "civ_night", "port_noon",
 	"port_night", "air_noon", "air_night", "town_dawn", "campfire", "ui_dock", "ui_army", "ui_sleep_army", "ui_econ",
-	"ui_board_dock", "ui_thought", "ui_command"]
+	"ui_board_dock", "ui_thought", "ui_command", "town_dusk", "map_sun", "wx_rain", "wx_snow", "wx_fog"]
+## lane sun-l5: town_dusk / map_sun turn the real sun on (sim.sun_on) and put the camera's (map centre's) LOCAL time
+## mid-dusk, at the widest world zoom / map zoom, so the screen's two edges (the terminator) differ. wx_* = noon by
+## home with today's storm on; a tree with game/weather_view.gd forces that kind on screen (base: rain for all three).
+const SUN_VIEWS := ["town_dusk", "map_sun"]
 const NIGHT_VIEWS := ["town_night", "civ_night", "port_night", "air_night", "ui_sleep_army"]
 
 class Cap extends Logger:
@@ -142,7 +146,7 @@ func _run() -> void:
 			at = _port_town(s, h)
 		elif view == "campfire":
 			at = _campfires_near(s, h + Vector2i(2, 2))
-		elif view == "map":
+		elif view == "map" or view == "map_sun":
 			var sid := _near_sid(s)
 			if sid >= 0:
 				var st: Dictionary = s.civs.sets[sid]
@@ -155,8 +159,24 @@ func _run() -> void:
 			s.day_time = int(Defs.DAY_TICKS * 0.03)        # 18 s after sunrise: the dark has faded (15 s), mist still full
 		elif view == "campfire":
 			s.day_time = Defs.NIGHT_START - 300            # 10 s before nightfall
+		if view in SUN_VIEWS:
+			s.sun_on = true
+			var cx: int = h.x if view == "map_sun" else at.x
+			s.day_time = 0
+			s.day_time = posmod(Defs.NIGHT_START - 450 - s.local_time_at(cx), Defs.DAY_TICKS)
+			print("LOOKSHOT sun %s centre_x=%d local_t=%d (dusk ramp %d..%d)" % [view, cx, s.local_time_at(cx),
+				Defs.NIGHT_START - 1200, Defs.NIGHT_START + 300])
+		elif view.begins_with("wx_"):
+			s.storm_t = 1000000
+			if ResourceLoader.exists("res://game/weather_view.gd"):
+				load("res://game/weather_view.gd").set("force", view.trim_prefix("wx_"))
 		s.paused = true                        # nothing moves from here on
-		if view == "map":
+		if view == "map_sun":
+			main.open_map()
+			main.map_view.set_zoom_index(0)    # 0.5 px per tile: the whole dusk band on screen
+		elif view == "town_dusk":
+			main._set_zoom(0.25)
+		elif view == "map":
 			main.open_map()
 			main.map_view.set_zoom_index(main.map_view.DEFAULT_ZI)
 		else:
@@ -168,7 +188,7 @@ func _run() -> void:
 	for sz: Vector2i in sizes:
 		root.size = sz
 		DisplayServer.window_set_size(sz)
-		if view == "map":
+		if view == "map" or view == "map_sun":
 			var h2: Vector2i = main.sim.colony.home
 			main.map_view.center_on(h2.x + 0.5, h2.y + 0.5)
 		await _frames(SETTLE)

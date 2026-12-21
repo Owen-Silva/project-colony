@@ -69,8 +69,8 @@ func _initialize() -> void:
 			seconds = maxf(10.0, a.trim_prefix("--bench=").to_float())
 	if OS.get_environment("LB_POP") != "":
 		pop = maxi(10, OS.get_environment("LB_POP").to_int())
-	if not scenario in ["town", "s3", "bigtown", "map", "amb"]:
-		print("LOOKBENCH bad scenario %s (town s3 bigtown map amb)" % scenario)
+	if not scenario in ["town", "s3", "bigtown", "map", "amb", "wx"]:
+		print("LOOKBENCH bad scenario %s (town s3 bigtown map amb wx)" % scenario)
 		quit(2)
 		return
 	var bench_args := false
@@ -102,6 +102,8 @@ func _process(_d: float) -> bool:
 			_bigtown_setup(s)
 		elif scenario == "amb":
 			_amb_setup(s)
+		elif scenario == "wx":
+			_wx_setup(s)
 		else:
 			_map_setup(s)
 		_phase = 1
@@ -117,7 +119,7 @@ func _process(_d: float) -> bool:
 		quit()
 		return false
 	_rec.append(dt)
-	if scenario == "bigtown" or scenario == "amb":
+	if scenario == "bigtown" or scenario == "amb" or scenario == "wx":
 		var z := 1.0 if f < 0.5 else 0.5
 		if main.zoom != z:
 			main._set_zoom(z)
@@ -351,6 +353,26 @@ func _amb_setup(s) -> void:
 		if a.begins_with("--amb="):
 			amb = a.trim_prefix("--amb=")
 	print("LOOKBENCH amb setup coast=%s water=%s fires=%d camera=%s day_time=%d amb=%s" % [land, water, fires, cam, s.day_time, amb])
+
+## Lane sun-l5: weather on screen at noon by home (paused, so the same frame every run). --lbwx=<kind>: clear = no
+## storm; anything else = today's storm (storm_t) on both sides, and on a tree with game/weather_view.gd that kind
+## forced on screen (WeatherView.force), so base = today's rain and lane = the kind.
+func _wx_setup(s) -> void:
+	var kind := "rain"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--lbwx="):
+			kind = a.trim_prefix("--lbwx=")
+	_hero_to(s, s.colony.home + Vector2i(2, 2))
+	main.set_hand("")
+	s.day_time = Defs.NIGHT_START / 2
+	s.storm_t = 0 if kind == "clear" else 1000000
+	var forced := false
+	if kind != "clear" and ResourceLoader.exists("res://game/weather_view.gd"):
+		load("res://game/weather_view.gd").set("force", kind)
+		forced = true
+	s.paused = true
+	main._set_zoom(1.0)
+	print("LOOKBENCH wx setup kind=%s storm_t=%d forced=%s day_time=%d" % [kind, s.storm_t, forced, s.day_time])
 
 ## Keep one flock crossing (lane only) and print what is drawn once at 1x and once at 0.5x zoom.
 func _amb_step(f: float) -> void:

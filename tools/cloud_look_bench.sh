@@ -8,6 +8,9 @@
 #      lane look-lk6: LB_SCEN may also hold amb:<set> entries (amb:birds amb:smoke amb:mist amb:all amb:none): the
 #      look_bench.gd `amb` scenario with --amb=<set>, so one living layer (game/art/ambient.gd) at a time is benched
 #      against base (base draws none and ignores the arg); each entry is its own scenario in the lines and the gate
+#      lane sun-l5: wx:<kind> entries (wx:clear wx:rain wx:snow wx:fog): the look_bench.gd `wx` scenario with
+#      --lbwx=<kind>: noon at home; every kind but clear runs today's storm (storm_t) on both sides and, on a side
+#      that has game/weather_view.gd, forces <kind> on screen; so wx:snow / wx:fog = lane snow / fog vs base rain
 #      LOOK_LANE_PATCH_B64: a base64 `git diff` applied on top of the lane tree only (smoke tests: a change that is
 #      never pushed anywhere)
 # Lines: LOOKBENCH RUN <scenario> <base1|lane1|..> <look_bench line>   every run
@@ -58,6 +61,7 @@ args_of() {
 		town) echo "--seed=77 --bench=$SECS" ;;
 		s3) echo "--seed=77 --bench=$SECS --bench-s3" ;;
 		amb | amb:*) local set=${1#amb}; set=${set#:}; echo "--no-title --seed=77 --seconds=$SECS --amb=${set:-all}" ;;
+		wx | wx:*) local k=${1#wx}; k=${k#:}; echo "--no-title --seed=77 --seconds=$SECS --lbwx=${k:-rain}" ;;
 		*) echo "--no-title --seed=77 --seconds=$SECS" ;;
 	esac
 }
