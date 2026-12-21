@@ -18,7 +18,7 @@ const Industry = preload("res://game/art/recipes/industry.gd")
 const MeView = preload("res://game/me_view.gd")
 const WeatherView = preload("res://game/weather_view.gd")   # lane sun-l5: rain / snow / fog / wind / edge haze
 const MAX_LIGHTS := 32
-const MAX_DARK := 0.78              # grade darkness at full night (the approved sample's night)
+const MAX_DARK := 0.65              # grade darkness at full night (lane sun-l5 LK7: was 0.78, the art sample's; lifted by looking)
 const HERO_LIGHT_TILES := 3.5
 const FIRE_FLICKER := 0.10
 ## Lit buildings: kind -> [radius tiles, strength, flicker, light point in tiles from the footprint's top-left].
