@@ -222,3 +222,46 @@ func scene_test_pause_menu_keys_for_this_world(t) -> void:
 		var shown: String = m.hud._menu_keys[0].text + "\n" + m.hud._menu_keys[1].text
 		t.check(shown == "Controls\n" + S.help_text(cit), "citizens %s: the pause menu shows this world's keys:\n%s" % [cit, shown])
 	_drop(m, keep)
+
+# --- 10: cut-off text ---
+
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const GovScreen = preload("res://ui/gov_screen.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const WHY_W := 212      # art px of a building row's reason at 1280x720 and 1920x1080 (play test: 636 px at 3x)
+
+func test_crew_row_reasons_fit(t) -> void:
+	var src := FileAccess.get_file_as_string("res://sim/citizens/host_colony.gd")
+	var a := src.find("func pub_staff_why(")
+	var body := src.substr(a, src.find("\nfunc ", a + 10) - a)
+	var rx := RegEx.create_from_string('return "([^"]+)"')
+	var all: Array = rx.search_all(body).map(func(m): return m.get_string(1))
+	t.check(all.size() >= 9, "the reasons are read from pub_staff_why (%d)" % all.size())
+	for kind in DC.QUAL_OF_KIND:
+		all.append(HostColony.qual_why(kind) + " Nobody on the crew or out of work has it.")
+	for why: String in all:
+		var f: String = GovScreen.pub_why_face(why)
+		t.check(f != "" and f.ends_with(".") and PixelFont.text_width(f) <= WHY_W, "fits: %d '%s'" % [PixelFont.text_width(f), f])
+	t.check(GovScreen.pub_why_face(HostColony.qual_why("mine")) == "Needs Crafting 40 or a School credential.",
+		"the need without the name: '%s'" % GovScreen.pub_why_face(HostColony.qual_why("mine")))
+	t.check(GovScreen.pub_why_face("") == "", "no reason, no words")
+
+func scene_test_tech_card_names_fit(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		var ts = m.tech_screen
+		ts.open(m.sim)
+		for i in 3:
+			_sort(ts.root)
+		var seen := 0
+		for id in ts.cards:
+			var l: Label = ts.parts[id].name
+			if not l.is_visible_in_tree() or l.size.x <= 0.0:
+				continue
+			seen += 1
+			var w := l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+			t.check(w <= l.size.x + 0.5, "%s: tech card '%s' %.0f px in %.0f" % [vp, l.text, w, l.size.x])
+		t.check(seen >= 10, "%s: the cards were measured (%d)" % [vp, seen])
+		_drop(m, keep)

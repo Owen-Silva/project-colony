@@ -870,7 +870,8 @@ func pub_staff_rows() -> Array:
 ## building bid has fewer staff than the count it keeps, in the order the staffing pass (_staff_step ->
 ## Automation._can_work, _crew_fits, staff_keep) tests it. "" = full, stopped by Owen (count 0), not a public
 ## building, or nothing holds it back (a free crew member takes the post at the next pass, every STAFF_TICKS).
-## Read only (the Works crew tab's hint); one walk of the crew at most.
+## Read only (the Works crew tab's hint); one walk of the crew at most. The first sentence is what the row shows
+## (GovScreen.pub_why_face, 212 art px at 1280x720 and 1920x1080); the rest is on its hover.
 func pub_staff_why(bid: int) -> String:
 	var b = c.building(bid)
 	if b == null or not b.done or int(b.get("own", 0)) != 0:
@@ -880,17 +881,17 @@ func pub_staff_why(bid: int) -> String:
 	if cap <= 0 or int(b.workers) >= int(held.get(bid, cap)):
 		return ""
 	if int(b.get("fire", 0)) > 0:
-		return "On fire: nobody works it until the fire is out."
+		return "On fire. Nobody works it until the fire is out."
 	if c._skip_unreachable(b):
 		return "The crew cannot reach it."
 	if d.has("craft") and str(d.craft.out) == "research" and c.tech.current == "":
-		return "No research chosen: pick a project in Research and the crew staffs it."
+		return "No research chosen: pick one in Research. The crew then staffs it."
 	if d.has("gather") and c.gather_tiles(b.kind, b.x, b.y) == 0:
 		return "Nothing left to gather round it."
 	if d.get("deposit", false) and c.deposit_left(int(b.get("dep", -1))) <= 0:
 		return "Its deposit is worked out."
 	if Automation.target_reached(c, b) or pub_stocked(b, 3):
-		return "Stocked to its line: the crew works elsewhere until it runs down."
+		return "Stocked to its line. The crew works elsewhere until it runs down."
 	var kind := String(b.kind)
 	var free := 0
 	var fits := false
@@ -909,10 +910,10 @@ func pub_staff_why(bid: int) -> String:
 		return q + " Nobody free on the crew has it."
 	if free == 0:
 		if cit.crew_money() and cit.crew_ids().size() < cit.crew_places():
-			return "Every crew member is busy; the state hires more at sunrise."
-		return "Every crew member is busy: add crew places in the Works crew tab."
+			return "All crew are busy; more join at sunrise. The state hires them."
+		return "All crew are busy: add crew places above."
 	if free <= staff_keep():
-		return "The free crew are building a public site first."
+		return "Free crew build a public site first."
 	return ""
 
 ## Lane v021-crewsim: idle grown-ups (cit_idle_adults) who qualify for a post at kind, ascending id. Read only.
