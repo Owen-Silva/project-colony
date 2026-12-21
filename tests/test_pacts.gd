@@ -346,7 +346,7 @@ func test_pacts_live_fight_stops(t) -> void:
 	t.check(worst == 0, "no one lost a hit point in 200 ticks after the accept (%d)" % worst)
 	_pact(s, 1, 0, "break", "peace")
 	s.tick += Rel.PACT_NOTICE_TICKS - 20     # (jump over most of the notice)
-	var seen := s.events.size()
+	var seen: int = s.events.size()
 	b0 = _hp_of(s, 16)
 	for i in 18:
 		s.step()
