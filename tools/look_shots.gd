@@ -18,6 +18,9 @@ extends SceneTree
 ##           port_night  the same at midnight
 ##           air_noon    lane look-lk4: the port_noon colony, camera on the airport terminal end (runway south third), noon, 2x
 ##           air_night   the same at midnight
+##           shore_night lane lv-port-2: port_night plus a small town on the harbour's land (each building raised as far
+##                       as its lot allows, L2-L7, where the tree has building levels): beach, town and port in one frame
+##           Any world view takes "-z<zoom>" (town_night-z0.5, shore_night-z0.25): the same view at that zoom.
 ##           map         the world map at its opening zoom, centred on home, after a trip to the nearest settlement
 ##           title       the real title screen of a fresh install (no saved worlds, default home design)
 ##           town_dawn   lane look-lk6: the port_noon town and camera just after sunrise (day 3%: no night tint left,
@@ -53,8 +56,8 @@ const SETTLE := 45               # frames after a resize before the shot (1.5 s 
 const BOOT := 20                 # frames after main is up before the view is set up
 const VIEWS := ["town_noon", "town_night", "industry", "map", "title", "outpost", "civ_noon", "civ_night", "port_noon",
 	"port_night", "air_noon", "air_night", "town_dawn", "campfire", "ui_dock", "ui_army", "ui_sleep_army", "ui_econ",
-	"ui_board_dock", "ui_thought", "ui_command"]
-const NIGHT_VIEWS := ["town_night", "civ_night", "port_night", "air_night", "ui_sleep_army"]
+	"ui_board_dock", "ui_thought", "ui_command", "shore_night"]
+const NIGHT_VIEWS := ["town_night", "civ_night", "port_night", "air_night", "ui_sleep_army", "shore_night"]
 
 class Cap extends Logger:
 	var mu := Mutex.new()
@@ -73,6 +76,8 @@ class Cap extends Logger:
 
 var cap := Cap.new()
 var view := ""
+var shot := ""                   # the view's name as asked for (with its -z<zoom>): the PNG's name
+var zoom := 2.0
 var out := "artifacts/look_shots/shots"
 var sizes: Array = []
 var main
@@ -84,7 +89,10 @@ func _initialize() -> void:
 	var sz := SIZES
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--view="):
-			view = a.trim_prefix("--view=")
+			shot = a.trim_prefix("--view=")
+			view = shot.get_slice("-z", 0)
+			if shot.contains("-z"):
+				zoom = shot.get_slice("-z", 1).to_float()
 		elif a.begins_with("--out="):
 			out = a.trim_prefix("--out=")
 		elif a.begins_with("--sizes="):
@@ -138,6 +146,9 @@ func _run() -> void:
 			at = _port_town(s, h)
 		elif view in ["air_noon", "air_night"]:
 			at = _port_town(s, h, true)
+		elif view == "shore_night":
+			at = _port_town(s, h)
+			_raise_town(s, at)
 		elif view == "town_dawn" or view == "ui_dock":
 			at = _port_town(s, h)
 		elif view == "campfire":
@@ -160,8 +171,11 @@ func _run() -> void:
 			main.open_map()
 			main.map_view.set_zoom_index(main.map_view.DEFAULT_ZI)
 		else:
-			main._set_zoom(2.0)
+			main._set_zoom(zoom)
 		await _ui_view(s)
+		await _frames(2)
+		if "levels_view" in main.colony_view:      # every level sprite drawn now, not whenever the worker is done
+			main.colony_view.levels_view.flush()
 		print("LOOKSHOT setup %s home=%s camera_tile=%s day_time=%d pop=%d buildings=%d" % [view, h, at, s.day_time,
 			s.colony.population(), s.colony.buildings.size()])
 	var n := 0
@@ -174,12 +188,12 @@ func _run() -> void:
 		await _frames(SETTLE)
 		await RenderingServer.frame_post_draw
 		var img: Image = root.get_texture().get_image()
-		var p := "%s/%s_%dx%d.png" % [out, view, sz.x, sz.y]
+		var p := "%s/%s_%dx%d.png" % [out, shot, sz.x, sz.y]
 		var err := img.save_png(p)
-		print("LOOKSHOT saved %s %dx%d %s img=%dx%d err=%d" % [view, sz.x, sz.y, p, img.get_width(), img.get_height(), err])
+		print("LOOKSHOT saved %s %dx%d %s img=%dx%d err=%d" % [shot, sz.x, sz.y, p, img.get_width(), img.get_height(), err])
 		if err == OK:
 			n += 1
-	print("LOOKSHOT END %s shots=%d errors=%d%s" % [view, n, cap.errors, (" first: " + cap.first_err) if cap.first_err != "" else ""])
+	print("LOOKSHOT END %s shots=%d errors=%d%s" % [shot, n, cap.errors, (" first: " + cap.first_err) if cap.first_err != "" else ""])
 	quit(0 if n == sizes.size() else 1)
 
 ## Lane look-lk5: the UI views open their screen on the paused world (no other view is touched).
@@ -422,6 +436,43 @@ func _port_town(s, h: Vector2i, air := false) -> Vector2i:
 	if ex != null:
 		ex.reveal_disc(s.world, a.x, a.y, 40)
 	return a
+
+## shore_night: up to 14 finished buildings on the first legal lots round `at`, one tile apart, the i-th raised to
+## L2 + i % 6 where this tree has building levels (sim/levels.gd) and its lot allows.
+func _raise_town(s, at: Vector2i) -> void:
+	var c = s.colony
+	var lv = load("res://sim/levels.gd") if ResourceLoader.exists("res://sim/levels.gd") else null
+	var cmds = load("res://sim/commands.gd")
+	if lv != null:
+		c.tech.levels_switch_on()
+		c.tech.sandbox = true
+	c.tech.unlock_all(true)
+	var kinds := ["house", "sawmill", "stone_house", "machine_shop", "storage", "house", "bakery"]
+	var got: Array = []
+	var used: Array = []
+	var n := 0
+	for off: Vector2i in load("res://sim/colony.gd")._rings(16):
+		if n >= 14:
+			break
+		var p := at + off
+		var box := Rect2i(p, Vector2i(3, 3)).grow(1)
+		if used.any(func(u): return u.intersects(box)):
+			continue
+		var kind: String = kinds[n % kinds.size()]
+		if c.placement_error(kind, posmod(p.x, Defs.WORLD_W), p.y) != "":
+			continue
+		var id: int = c.place(kind, posmod(p.x, Defs.WORLD_W), p.y)
+		if id == 0:
+			continue
+		c.debug_complete(id)
+		used.append(Rect2i(p, Vector2i(3, 3)))
+		var b = c.building(id)
+		while lv != null and lv.lv(b) < 2 + n % 6 and lv.apply_upgrade(c, cmds.upgrade(s.tick, id, lv.lv(b) + 1)) == "":
+			lv.finish_upgrade(c, b)
+		got.append("%s L%d" % [kind, lv.lv(b) if lv != null else 0])
+		n += 1
+	s.events.clear()
+	print("LOOKSHOT shore town: %d placed: %s" % [n, ", ".join(got)])
 
 ## Places a finished harbour, dock and airport on the first legal sites nearest c (offsets up to r, Chebyshev, nearest
 ## first, then by y, x); the dock and airport search from the harbour once it stands. Returns {kind: top-left}.
