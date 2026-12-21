@@ -38,7 +38,7 @@ class Raw extends RefCounted:
 		for m in got:
 			if String(m.get("t", "")) == "refuse":
 				return String(m.get("why", ""))
-		return ""
+		return ws.get_close_reason()   # the message and the close may land together: then the close has the words
 
 func _init(test, name: String, as_server := false) -> void:
 	t = test

@@ -7,6 +7,7 @@ extends RefCounted
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const Industry = preload("res://sim/industry.gd")
+const Commands = preload("res://sim/commands.gd")
 
 const HUGE := 1000000000
 

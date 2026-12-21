@@ -1457,6 +1457,9 @@ func _flush(id: int) -> bool:
 		var most: int = pkt.length() * 4 if pkt is String else pkt.size()   # (4 bytes a letter at most)
 		if full > 0 and full + most > WS_BUNDLES:
 			break                       # a very big one waits until the socket is empty
+		if most > WS_BUNDLES and (pkt.to_utf8_buffer().size() if pkt is String else pkt.size()) >= WS_BUNDLES:
+			ok = false                  # it will never fit
+			break
 		var err: int = ws.send_text(pkt) if pkt is String else ws.send(pkt, WebSocketPeer.WRITE_MODE_BINARY)
 		if err != OK:
 			ok = full > 0               # no room just now: it stays first in line
