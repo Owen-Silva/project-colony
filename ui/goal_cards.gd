@@ -4,6 +4,7 @@ extends CanvasLayer
 ##
 ## - No active goal: a strip of up to three cards in the left column ("Choose a goal"); each card has its steps and
 ##   a Choose button. The x hides the strip ("dismiss"); a small "Goals" button brings it back ("show").
+## - A little short of room (storm lines, the hosting chip): the compact strip (no descriptions) shows by itself.
 ## - The strip held back (no room under the Controls card / banner): the same small "Goals" button stands in, so a
 ##   waiting choice stays visible (shown "wait"). Pressing it ALWAYS shows the choice in that same refresh (lane
 ##   goal-cards-4): it puts the Controls card away; if the strip still has no room (STORAGE FULL up at 720p), the
@@ -571,6 +572,11 @@ func _place() -> void:
 		_sig = ""
 		refresh()
 		return
+	if top + sz.y > bottom and shown == "strip" and form == "" and compact_ok:
+		form = "compact"                         # a little short (storm lines on the clock card, the hosting chip):
+		_sig = ""                                # the same three cards without their descriptions, not a lone button
+		refresh()
+		return
 	if top + sz.y > bottom:
 		# No room now (the Controls card is up on a small screen): a waiting strip shows the small "Goals" button
 		# in its place; anything else waits hidden.
@@ -605,7 +611,9 @@ func _room(span: Rect2, view: Vector2, toast: bool, sides: Array = []) -> Vector
 				top = maxf(top, r.end.y + GAP * k)
 	var hc = main.hud_colony if "hud_colony" in main else null
 	if hc != null:
-		for r: Rect2 in [hc.bottom_rect(), hc.menu_bar_rect()]:
+		# (piece by piece: one box round the whole cluster took the F slot's column up to the health bar's row, and
+		# the three cards folded away whenever something was in the F slot)
+		for r: Rect2 in hc.bottom_rects() + [hc.menu_bar_rect()]:
 			if r.has_area() and _cols_meet(r, span):
 				bottom = minf(bottom, r.position.y - GAP * k)
 		if hc.top_rect().has_area() and _cols_meet(hc.top_rect(), span):

@@ -1328,6 +1328,18 @@ func top_rect() -> Rect2:
 func bottom_rect() -> Rect2:
 	return _hotbar_rect()
 
+## The same cluster piece by piece (bottom_rect is one box around all of it): a column in the left corner may stand
+## beside the health bar and above the F slot (ui/goal_cards.gd).
+func bottom_rects() -> Array:
+	if _hotbar_col == null or not _hotbar_col.is_visible_in_tree():
+		return []
+	var pr := pack_box.get_global_rect()
+	var cx := _hotbar_col.get_global_rect().get_center().x
+	var out: Array = [_hotbar_col.get_global_rect(), pr, Rect2(Vector2(2.0 * cx - pr.end.x, pr.position.y), pr.size)]
+	if menu_bar.recent_box.is_visible_in_tree():
+		out.append(menu_bar.recent_box.get_global_rect())
+	return out
+
 func menu_bar_rect() -> Rect2:
 	return menu_bar.bar_rect() if menu_bar != null and menu_bar.is_visible_in_tree() else Rect2()
 
