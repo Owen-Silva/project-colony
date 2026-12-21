@@ -214,6 +214,10 @@ const DAY_TICKS := 30 * 600             # one full day = 10 game min (10 real mi
 const NIGHT_START := DAY_TICKS * 7 / 10 # 7 min of day, then 3 min of night; day_time 0 = sunrise
 const START_DAY_TIME := 30 * 60         # new games land 60 s after sunrise. BALANCE 12-05 (simfix2; was 20 s): the first night (5.7-8.7 min) now splits no sawmill: first planks 8-12 min
 const DUSK_CALL := 30 * 15              # colonists head for shelter this long before nightfall
+# The real sun (sim.sun_on, sim/sun.gd): local time of day follows longitude. Running worlds
+# switch with the host's one-way "/sun on" cheat (applies at the next planet day boundary).
+const SUN_NEW_WORLDS := false           # flip to true to start NEW worlds with the real sun on
+const SUN_GRACE_COLD_MULT := 2          # Q1: a joiner's first local night gets this x the cold grace
 
 # --- Storms -------------------------------------------------------------------------
 const STORM_FIRST := DAY_TICKS + DAY_TICKS / 4   # the first storm never comes before 12.5 min
