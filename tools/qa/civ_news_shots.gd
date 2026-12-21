@@ -117,6 +117,13 @@ func _one(s, res: String, pick: int) -> void:
 		if row_of == null and int(want[i].civ) == pick:
 			row_of = row
 	await _shot("civ_news_" + res)
+	var sc: Node = scr.news_box
+	while sc != null and not sc is ScrollContainer:
+		sc = sc.get_parent()
+	if sc != null and row_of != null:
+		sc.ensure_control_visible(row_of)
+		await _wait(0.4)
+		await _shot("civ_news_down_" + res)
 	_check(row_of != null, res + ": a line about the found civ")
 	if row_of == null:
 		return

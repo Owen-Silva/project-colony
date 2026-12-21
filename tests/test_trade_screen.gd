@@ -298,7 +298,7 @@ static func _nm(s, cid: int) -> String:
 	return String(s.civs.civs[cid].name)
 
 static func _meet(s, cid: int) -> void:
-	s.trade.met[cid] = {"tick": s.tick, "how": "explored"}
+	s.trade.met[cid] = [int(s.tick), "explored"]
 
 func _line(t, s, want: String, what: String) -> void:
 	var ls: Array = _screen_script().civ_lines(s, Contract.trade(s))
@@ -389,11 +389,11 @@ func test_trade_screen_civ_news_groups_and_caps(t) -> void:
 			_ev(s, 1, cid, k, "%s x" % _nm(s, cid))
 	t.check(S.news_lines(s).size() == mini(S.NEWS_ROWS, 3 * s.civs.civ_ids().size()), "no trade news: civ news may fill the tab")
 	for i in 20:
-		s.trade.news.append({"tick": s.tick - 3 * DAY + i, "civ": a, "text": "T%d" % i})
+		s.trade.news.append({"tick": s.tick - 3 * DAY + i, "civ": a, "text": "Swap no. %d" % i})
 	ls = S.news_lines(s)
 	var tn := 0
 	for e in ls:
-		tn += 1 if String(e.text).begins_with("T") else 0
+		tn += 1 if String(e.text).begins_with("Swap no. ") else 0
 	t.check(ls.size() == S.NEWS_ROWS and tn == S.NEWS_ROWS / 2, "older trade news keeps %d of %d rows" % [tn, ls.size()])
 
 ## The sim's own events, two years of them, with half of the civs met: every line is about a met civ, no text names an
@@ -461,8 +461,8 @@ func test_trade_screen_civ_news_per_player_and_after_load(t) -> void:
 	var b: int = w[2]
 	s.players[0].trade.met.clear()
 	s.players[1].trade.met.clear()
-	s.players[0].trade.met[a] = {"tick": 0, "how": "explored"}
-	s.players[1].trade.met[b] = {"tick": 0, "how": "explored"}
+	s.players[0].trade.met[a] = [0, "explored"]
+	s.players[1].trade.met[b] = [0, "explored"]
 	_ev(s, 2, a, "emigrants", "8 people left %s for Free Folk: unrest" % _nm(s, a))
 	_ev(s, 1, b, "emigrants", "6 people left %s for Free Folk: unrest" % _nm(s, b))
 	Contract.me_override = 0
@@ -474,7 +474,7 @@ func test_trade_screen_civ_news_per_player_and_after_load(t) -> void:
 		"player 0 sees only the civ they met, and not the player they have not met: %s" % [l0])
 	t.check(l1.size() == 1 and l1[0].text == "6 people left %s for your colony: unrest at home." % _nm(s, b),
 		"player 1 sees only theirs, and their own colony: %s" % [l1])
-	s.players[0].trade.met[Player.civ_id_of(1)] = {"tick": 0, "how": "explored"}
+	s.players[0].trade.met[Player.civ_id_of(1)] = [0, "explored"]
 	_line(t, s, "8 people left %s for Free Folk: unrest at home." % _nm(s, a), "a met player is named")
 	var s2 = Sim.new()
 	s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
