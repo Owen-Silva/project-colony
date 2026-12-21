@@ -83,6 +83,7 @@ const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cach
 const Explore = preload("res://sim/explore.gd")
 const CivMarks = preload("res://game/civ_marks.gd")
 const MeView = preload("res://game/me_view.gd")
+const MapSun = preload("res://game/map_sun.gd")   # lane sun-l5: the terminator + weather washes over the map
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): land borders on the map
 const CourierLayer = preload("res://game/courier_layer.gd")   # letters: CourierLayer.letters_of(sim) (sim.letters, or a test override)
 var _bm_script: GDScript = null           # game/build_mode.gd, cached on first outpost ghost (claim_centre / outpost_r)
@@ -127,6 +128,7 @@ var _terrain: Control
 var _overlay: Control
 var _fogbg: Control
 var _fog: Control
+var _sun: Control             # lane sun-l5 (game/map_sun.gd)
 var _fog_mat: ShaderMaterial
 var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _hint: Label                    # first label of the key list (MapKeys)
@@ -198,6 +200,8 @@ func _ready() -> void:
 	_fog.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR     # smooth cell edges
 	_fog.draw.connect(_draw_fog)
 	add_child(_fog)
+	_sun = MapSun.new()
+	add_child(_sun)
 	_overlay = Control.new()
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -704,6 +708,7 @@ func update_frame(_delta: float) -> void:
 	set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, float(maxi(1, GameTheme.scale_for(size) - 1)))
 	_fogbg.queue_redraw()
 	_fog.queue_redraw()
+	_sun.update(sim, mcx, mcy, ppt, size, _delta)
 	if power_overlay and _power_legend != null and sim != null and "power" in (MeView.colony(sim, me) if is_mp(sim) else sim.colony):
 		var src := PowerOverlay.summary(sim, me)
 		if src != _legend_src:

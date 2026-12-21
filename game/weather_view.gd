@@ -35,7 +35,8 @@ var _edge_want := 0.0
 
 ## Is local weather running for this world? sun-l3 sets the colony field wx_on (absent on the stub: today's rain).
 static func weather_on(sim) -> bool:
-	return sim != null and sim.colony != null and sim.colony.get("wx_on") == true
+	var c = sim.get("colony") if sim != null else null
+	return c != null and c.get("wx_on") == true
 
 ## The weather kind and level at a tile, for the view and the ambience: weather off = today's storm as heavy rain.
 static func here(sim, tx: int, ty: int) -> Vector2i:
