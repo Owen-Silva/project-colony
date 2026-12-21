@@ -25,12 +25,13 @@ const Currency = preload("res://sim/econ/currency.gd")
 const Fx = preload("res://sim/econ/fx.gd")
 const Officials = preload("res://sim/econ/officials.gd")
 const Freight = preload("res://sim/econ/freight.gd")
+const Notables = preload("res://sim/econ/notables.gd")
 
 const SAVE_V := 1
 const TRADE_KEEP_DAYS := 3       # trade_cash leaves the treasury this many days of public payroll
 ## Save/snapshot key of each module, in the fixed order used for reset, charter, save and load.
 const MOD_KEYS := ["cur", "market", "labor", "hh", "gov", "bank", "firms", "entry", "zoning", "construction",
-	"contracts", "news", "stats", "exch", "fx", "officials", "freight"]
+	"contracts", "news", "stats", "exch", "fx", "officials", "freight", "notables"]
 
 var ledger = Ledger.new()
 var currency = Currency.new()
@@ -49,7 +50,8 @@ var stats = Stats.new()
 var exchange = Exchange.new()
 var fx = Fx.new()
 var officials = Officials.new()
-var freight = Freight.new()         # v023 freight round 2: carriers, bookings, the freight cap (last module)
+var freight = Freight.new()         # v023 freight round 2: carriers, bookings, the freight cap
+var notables = Notables.new()       # people who earned a name (lane notable; last module)
 var _mods: Array = []
 
 # Saved state.
@@ -75,7 +77,7 @@ var _snap_dirty := true
 
 func _init() -> void:
 	_mods = [currency, market, labor, households, gov, bank, firms, entry, zoning, construction, contracts, news,
-		stats, exchange, fx, officials, freight]
+		stats, exchange, fx, officials, freight, notables]
 	for m in _mods:
 		m.bind(self)
 	_reset_all()
@@ -415,6 +417,7 @@ func _run_slot(s: int) -> void:
 			gov.hour(h)
 			contracts.hour(h)
 			if day_end:
+				notables.day(d)                  # who earned a name today (reads only; its news line)
 				ledger.roll(DE.PER_DAY)
 			if q_end:
 				ledger.roll(DE.PER_QUARTER)
@@ -721,8 +724,8 @@ func to_dict() -> Dictionary:
 		"ledger": ledger.to_dict()}
 	for i in MOD_KEYS.size():
 		var md: Dictionary = _mods[i].to_dict()
-		if MOD_KEYS[i] == "freight" and md.is_empty():
-			continue                             # optional key: absent = no carriers yet (older saves hash the same)
+		if md.is_empty() and (MOD_KEYS[i] == "freight" or MOD_KEYS[i] == "notables"):
+			continue                             # optional key: absent = no carriers / nobody notable yet (older saves hash the same)
 		d[MOD_KEYS[i]] = md
 	if not cit_hand.is_empty():
 		d["cit"] = cit_hand.duplicate(true)      # lane charter-handover: optional (absent = not a citizens charter)

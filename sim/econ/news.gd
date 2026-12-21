@@ -123,6 +123,8 @@ func _importance(slot: int) -> int:
 		DE.NewsKind.LAYOFF:
 			if absi(ring[j + 5]) >= LAYOFF_BIG_BP:
 				imp = 2
+		DE.NewsKind.NOTABLE:
+			imp = 2
 		DE.NewsKind.POLICY_CHANGE:
 			if (ring[j + 3] == POL_ARREARS and ring[j + 6] > 0) or ring[j + 3] == POL_RESTRUCTURE:
 				imp = 3
@@ -318,6 +320,8 @@ func text_of(rec: Dictionary) -> String:
 		DE.NewsKind.INVESTIGATION:
 			t = ("The investigation found the %s guilty (evidence %s)." if b == 1 else "The investigation cleared the %s (evidence %s).") \
 				% [_role(s), _pct(a)]
+		DE.NewsKind.NOTABLE:              # lane notable: the record carries the name, the company and what happened
+			t = econ().notables.news_text(a, b)
 		_:
 			t = "Something changed: %s." % c
 	return t
