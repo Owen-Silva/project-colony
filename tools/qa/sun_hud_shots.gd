@@ -143,10 +143,14 @@ func _run() -> void:
 	await _wait(1.0)
 	await _shot("6_drought_farm")
 	main.deselect()
-	main.toggle_overview()
+	await _key(KEY_4)
 	await _wait(1.0)
+	var lab7: Label = main.overview.values["Drought"]
+	_row(main.overview.is_open() and lab7.is_visible_in_tree() and lab7.text != "" and dry.to_lower().ends_with(lab7.text.to_lower()), "4 opens the overview, its drought row: '%s'" % lab7.text)
 	await _shot("7_drought_overview")
-	main.toggle_overview()
+	await _key(KEY_4)
+	await _wait(0.3)
+	_row(not main.overview.is_open(), "4 closes the overview")
 	# console, typed
 	s.paused = false
 	await _key(KEY_SLASH, 0x2f)
