@@ -42,6 +42,10 @@ static func held_text(c, b: Dictionary, d: Dictionary) -> String:
 	var block := String(d.get("block", ""))
 	if block == "few_services":
 		return "it " + Growth.services_text(Growth.services_missing(c, b), Levels.lv(b) + 1)
+	if block == "beds_ahead":
+		var bl := Growth.beds_look(c, b, Levels.lv(b) + 1)
+		return "level %d adds beds for %s people; a city of %s takes %s at a time" % [Levels.lv(b) + 1, _thousands(int(bl.add)),
+			_thousands(int(bl.people)), _thousands(int(bl.allow))]
 	if block == "low_power" or block == "no_power":
 		var look := Growth.power_look(c, b, Levels.lv(b) + 1)
 		if not bool(look.grid):
@@ -49,6 +53,15 @@ static func held_text(c, b: Dictionary, d: Dictionary) -> String:
 		if block == "low_power":
 			return "it needs %d more power, its grid has %d to spare" % [int(look.add), maxi(0, int(look.spare))]
 	return String(BLOCK_WORDS.get(block, block))
+
+## 12345 -> "12,345".
+static func _thousands(n: int) -> String:
+	var t := str(absi(n))
+	var i := t.length() - 3
+	while i > 0:
+		t = t.insert(i, ",")
+		i -= 3
+	return "-" + t if n < 0 else t
 
 var building_id := -1
 var badge: Button                    # the title row's "L2" chip: colony_hud puts it in its title row
@@ -347,7 +360,7 @@ static func stage_word(stage: int) -> String:
 const PART_WORDS := {"land": "land", "road": "road", "no_road": "no road", "services": "services", "few_services": "few services",
 	"centre": "near the centre", "far": "far out", "industry_near": "industry next door", "crowded": "crowded", "roomy": "roomy",
 	"short_output": "short of output", "busy": "busy", "idle": "idle", "grant": "grant", "subsidy": "subsidy",
-	"land_tax": "land tax", "no_power": "no power", "low_power": "low power"}
+	"land_tax": "land tax", "no_power": "no power", "low_power": "low power", "beds_ahead": "too many beds at once"}
 
 ## "land +45, road +10" from desirability parts ([cause, points], sorted by the sim); "" when there is only one part.
 static func parts_line(parts: Array) -> String:

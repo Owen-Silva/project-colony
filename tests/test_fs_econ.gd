@@ -166,6 +166,19 @@ static func _sum_line(e, d: int) -> String:
 		str(fl.get("sale_consumer", 0)), str(fl.get("wage_public", 0)), str(fl.get("wage", 0)), str(fl.get("tax_income", 0)),
 		bud, dep]
 
+## Homes standing at each level (L1..L7), those growing, and the people: the day homes first reach L4 and L5.
+static func _homes_line(c, d: int) -> String:
+	const Lv = preload("res://sim/levels.gd")
+	var n := [0, 0, 0, 0, 0, 0, 0, 0]
+	var up := 0
+	for b in c.buildings:
+		if b == null or not bool(b.get("done", false)) or Lv.family(String(b.kind)) != "homes":
+			continue
+		n[clampi(Lv.lv(b), 0, 7)] += 1
+		if b.has("up") or b.has("eup"):
+			up += 1
+	return "FSECON homes d=%d levels=%s growing=%d people=%d" % [d, str(n), up, int(c.econ.households.pop_total())]
+
 ## Sign at half a day, run `days` days on; returns the last day's numbers.
 static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dictionary:
 	var s = TC._town(seed)
@@ -243,6 +256,7 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 			if verbose:
 				print(_day_line(s, d))
 				print(_sum_line(e, d))
+				print(_homes_line(c, d))
 	var ind: Dictionary = e.snapshot().get("ind", {})
 	var active := 0
 	for fid in e.firms.n:

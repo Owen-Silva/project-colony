@@ -49,10 +49,19 @@ const SVC_NEED := [0, 0, 0, 0, 1, 2, 3, 4]
 const SVC_KINDS := ["well", "town_hall", "school", "clinic"]
 const SVC_WORDS := ["a well", "a town hall", "a school", "a clinic"]
 
+## Beds do not outrun people: one home growth step adds at most BEDS_PCT % of the city's people, and always up to
+## BEDS_FLOOR so a small city grows. In people (BED_SCALE to a map bed) the steps add:
+##   L1 -> L2 30, L2 -> L3 60, L3 -> L4 120, L4 -> L5 260 (= the floor: never held back in any city),
+##   L5 -> L6 1,000 (needs 20,000 people), L6 -> L7 3,000 (needs 60,000).
+## The economy starts at most MAX_EXPANSIONS (8) steps a quarter on top of this.
+const BEDS_PCT := 5
+const BEDS_FLOOR := 260
+const BED_SCALE := 5              # people per map bed (= DE.BED_SCALE, colony.ECON_SCALE)
+
 ## Cause ids (doc 4.2); "land" is the flat placeholder part until the land field's parts land.
 const CAUSES := ["road", "no_road", "services", "few_services", "centre", "far", "industry_near", "crowded", "roomy",
 	"short_output", "busy", "idle", "grant", "subsidy", "land_tax", "no_power", "low_power", "locked", "no_room",
-	"burning", "abandoned", "land"]
+	"burning", "abandoned", "land", "beds_ahead"]
 
 static func _homes_like(kind: String) -> bool:
 	var fam := Levels.family(kind)
@@ -266,10 +275,30 @@ static func _block(colony, b: Dictionary, kind: String, to: int) -> String:
 			return "no_power"
 	if _homes_like(kind) and services_covering(colony, b).size() < int(SVC_NEED[to]):
 		return "few_services"
+	if not bool(beds_look(colony, b, to).ok):
+		return "beds_ahead"
 	var look := power_look(colony, b, to)
 	if not bool(look.ok):
 		return "low_power" if bool(look.grid) else "no_power"
 	return ""
+
+## A home growing to level `to`, in people: {"add": the beds the step adds, "people": the city's people, "allow": the
+## most one step may add there, "ok"}. Anything that is not a home, or a colony that cannot say its people, is ok.
+static func beds_look(colony, b: Dictionary, to: int) -> Dictionary:
+	var kind := String(b.get("kind", ""))
+	var add := (Levels.beds(kind, to) - Levels.beds(kind, Levels.lv(b))) * BED_SCALE
+	var people := _people(colony)
+	var allow := maxi(BEDS_FLOOR, people * BEDS_PCT / 100)
+	return {"add": add, "people": people, "allow": allow, "ok": people < 0 or add <= allow}
+
+## The economy's people once the town is chartered, before that the colonists at the same scale; -1 = not known.
+static func _people(colony) -> int:
+	if colony == null:
+		return -1
+	var e = colony.get("econ")
+	if e != null and e.get("households") != null:
+		return int(e.households.pop_total())
+	return int(colony.population()) * BED_SCALE if colony.has_method("population") else -1
 
 ## Growing b to level `to`: {"add": the power load the step adds, "grid": a power pole reaches b, "spare": the power
 ## left over there, "ok": the step adds nothing or the spare power covers it}. A growth step that is not ok waits; the

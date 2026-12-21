@@ -206,3 +206,58 @@ func test_towers_grow_firms_wait_for_power(t) -> void:
 	host.colony.block = "no_road"
 	t.check(not e.entry._power_gone(e, a, hs, 3), "only power is asked again")
 
+# --- Beds do not outrun people ---------------------------------------------------------------------------------------
+
+class People:
+	var n := 0
+	func pop_total() -> int:
+		return n
+
+class PeopleEcon:
+	var households := People.new()
+
+class TownColony extends GridColony:
+	var econ = null
+	var folk := 0
+	func population() -> int:
+		return folk
+
+func test_towers_grow_beds_sums(t) -> void:
+	t.check(LG.BED_SCALE == DE.BED_SCALE and LG.BED_SCALE == load("res://sim/colony.gd").ECON_SCALE, "one people scale")
+	var c := TownColony.new()
+	var adds: Array = []
+	for lv in range(1, 7):
+		var b := {"id": 1, "kind": "house" if lv == 1 else "stone_house", "lv": lv}
+		adds.append(int(LG.beds_look(c, b, lv + 1).add))
+	t.check(adds == [30, 60, 120, 260, 1000, 3000], "people a step adds, L1 to L7: %s" % str(adds))
+	t.check(LG.BEDS_FLOOR == adds.slice(0, 4).max(), "the floor is the largest step up to L5")
+	# Up to L5 never held back, in a town of nobody too; L6 waits for 20,000 people, L7 for 60,000, to the person.
+	c.econ = PeopleEcon.new()
+	for lv in range(1, 5):
+		t.check(LG.beds_look(c, {"id": 1, "kind": "stone_house" if lv > 1 else "house", "lv": lv}, lv + 1).ok, "L%d -> L%d with nobody" % [lv, lv + 1])
+	for q in [[5, 20000], [6, 60000]]:
+		var b := {"id": 1, "kind": "stone_house", "lv": int(q[0])}
+		c.econ.households.n = int(q[1]) - 1
+		t.check(not LG.beds_look(c, b, int(q[0]) + 1).ok, "L%d -> L%d waits below %d" % [q[0], int(q[0]) + 1, q[1]])
+		c.econ.households.n = int(q[1])
+		t.check(LG.beds_look(c, b, int(q[0]) + 1).ok, "and goes at %d" % q[1])
+	# Before the charter: colonists at the same scale. Other buildings and unknown towns are never held.
+	c.econ = null
+	c.folk = 3999
+	t.check(int(LG.beds_look(c, {"id": 1, "kind": "stone_house", "lv": 5}, 6).people) == 19995, "colonists x 5")
+	t.check(LG.beds_look(c, {"id": 1, "kind": "storage", "lv": 5}, 6).ok, "a store adds no beds")
+	t.check(LG.beds_look(_colony(), {"id": 1, "kind": "stone_house", "lv": 5}, 6).ok, "no people count, no hold")
+	var held := LevelsPanel.held_text(c, {"id": 1, "kind": "stone_house", "lv": 5}, {"block": "beds_ahead"})
+	t.check(held == "level 6 adds beds for 1,000 people; a city of 19,995 takes 999 at a time", "panel: %s" % held)
+
+## The economy skips a step held back for beds quietly, like a level that is not researched.
+func test_towers_grow_beds_gate_is_quiet(t) -> void:
+	var tel = TEL.new()
+	var r: Array = tel._new_econ(8, 2000)
+	var e = r[0]
+	var a: int = tel._house(e, r[1], 20, 3)
+	var host := PowerHost.new()
+	e.sim = host
+	host.colony.block = "beds_ahead"
+	t.check(e.entry._grow_gate(e, a, DE.sector("housing"), 3) == -1, "waits without a news item")
+	t.check(not e.entry._power_gone(e, a, DE.sector("housing"), 3), "and is no power story")
