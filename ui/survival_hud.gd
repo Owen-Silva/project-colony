@@ -64,7 +64,7 @@ var _shelter_red := true
 ## and the screens named as the menu bar names them (ui/menu_registry.gd NAMES). qa-1210: V, G, N, the arrows,
 ## Ctrl+wheel, Del and the map's C / H were missing. v021-simp-names (simplicity review fix 9): shorter, grouped under
 ## Move / Build / Menus / Map, and slot 6 / G named for both world types (with citizens on they open Government and
-## Y opens the Economy window). This neutral text is the pause menu's and the guide's; the card itself shows
+## Y opens the Economy window). This neutral text is the guide's; the card and the pause menu show
 ## help_text(citizens), which names slot 6 for the world you are in.
 const HELP_HEADS := ["MOVE", "BUILD", "MENUS", "MAP"]
 const _HELP_TOP := "MOVE\n" \
@@ -85,7 +85,8 @@ const _HELP_BOTTOM := "7 Trade  8 Army  9 More\n" \
 	+ "F4 ask the helper  F1 hide HUD\n" \
 	+ "MAP\n" \
 	+ "N minimap  B waypoint  O owners\n" \
-	+ "C home  H you  P power\n" \
+	+ "C home  H you\n" \
+	+ "P on the map: power view\n" \
 	+ "1-9 squads, right click orders\n" \
 	+ "Ctrl+wheel or F5 zoom  F2 shot"
 ## Slot 6 per world type: survival (citizens off) = the Economy window; citizens on = Government, Y = Economy window.

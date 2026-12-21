@@ -222,14 +222,14 @@ func _build_menu() -> void:
 	stop_leave_btn.visible = false
 	# The controls list in two columns (QA run 1 V-18: one 26-line column made the panel ~275 art px tall, so at
 	# 720p it covered the resource bar's third row; two columns halve that and it fits between the bars).
-	var lines := ("Controls\n" + SurvivalHud.HELP_TEXT.replace("   ", "\n")).split("\n")
-	var half := ceili(lines.size() / 2.0)
-	for part in [lines.slice(0, half), lines.slice(half)]:
+	for i in 2:
 		var keys := Label.new()
-		keys.text = "\n".join(part)
+		keys.name = "MenuKeys%d" % i
 		GameTheme.set_font(keys, 1)
 		keys.modulate = Color(1, 1, 1, 0.8)
 		h.add_child(keys)
+		_menu_keys.append(keys)
+	_fill_menu_keys(false)
 	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	# the multiplayer note wraps (its height settles once it has a width): place the menu again, on change only
 	panel.minimum_size_changed.connect(_place_menu)
@@ -237,6 +237,13 @@ func _build_menu() -> void:
 ## The pause menu / options panel: centred, but below the resource bar and above the bottom cluster (menu bar,
 ## pack box, health bar) when the centre would overlap them (the 3-row sandbox resource bar reached the centred
 ## panel). If the space between is too small it keeps clear of the menu bar first.
+## play-fix 5: the same list as the Controls card, for the world you are in (it named slot 6 and P twice over).
+func _fill_menu_keys(citizens: bool) -> void:
+	var lines := ("Controls\n" + SurvivalHud.help_text(citizens)).split("\n")
+	var half := ceili(lines.size() / 2.0)
+	_menu_keys[0].text = "\n".join(lines.slice(0, half))
+	_menu_keys[1].text = "\n".join(lines.slice(half))
+
 func _place_menu() -> void:
 	if panel == null:
 		return
@@ -299,6 +306,7 @@ func _bars() -> Vector3:
 ## the notice card and the pause menu start under it. Runs on follow / resize / the bar changing height, never per
 ## frame. Single player (no session) or headless (no label): no strip.
 var _line_h := 0.0
+var _menu_keys: Array[Label] = []  # the pause menu's two columns of keys
 var _line_y := -1.0               # where the line was last put (the bar's bottom): the bar's resize acts on change only
 var _res_watch = null             # the resource bar whose `resized` we listen to
 
@@ -527,6 +535,8 @@ func open_menu(planet: String = "") -> void:
 	var role := role_now()
 	quit_btn.text = QUIT_GUEST if role == "guest" else (QUIT_ADMIN if role == "admin" else QUIT_SP)
 	stop_leave_btn.visible = role == "admin"
+	_clock_card_rect()                # looks the survival HUD up once
+	_fill_menu_keys(_clock_hud != null and bool(_clock_hud.get("citizens")))
 	panel.visible = true
 	_place_menu()
 	_resume.grab_focus()

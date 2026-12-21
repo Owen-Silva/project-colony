@@ -203,3 +203,22 @@ func scene_test_storage_nearly_full_toast_once(t) -> void:
 	h._warn_storage(c)
 	t.check(said.size() == 2, "room in between: said again: %s" % [said])
 	host.queue_free()
+
+# --- 5: the keys list names each key once for the world you are in ---
+
+func scene_test_pause_menu_keys_for_this_world(t) -> void:
+	var S = load("res://ui/survival_hud.gd")
+	for cit in [false, true]:
+		var txt: String = S.help_text(cit)
+		t.check(txt.count("6 ") == 1, "citizens %s: slot 6 once:\n%s" % [cit, txt])
+		t.check(txt.contains("P pause") and txt.contains("P on the map: ") and not txt.contains("P power"), "citizens %s: which P is which" % cit)
+		for l in txt.split("\n"):
+			t.check(l.length() <= 33, "'%s' is %d long" % [l, l.length()])
+	var keep: int = GameTheme.ui_scale
+	var m = _main_at(t, SIZES[0])
+	for cit in [false, true]:
+		m.hud_survival.citizens = cit
+		m.hud.open_menu("Test")
+		var shown: String = m.hud._menu_keys[0].text + "\n" + m.hud._menu_keys[1].text
+		t.check(shown == "Controls\n" + S.help_text(cit), "citizens %s: the pause menu shows this world's keys:\n%s" % [cit, shown])
+	_drop(m, keep)
