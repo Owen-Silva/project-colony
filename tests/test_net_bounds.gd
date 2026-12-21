@@ -130,3 +130,34 @@ func test_net_input_wrong_types(t) -> void:
 	ls.host_parts(1, u, rows)
 	t.check(L.desyncs.is_empty(), "no desync: %s" % [L.desyncs])
 	L.dispose()
+
+## net-fix B7: the size of a player's commands has a credit too, so no bundle outgrows the send buffer. A message over it
+## loses its commands, never its turn (the world would wait for that).
+func test_net_input_size_cap(t) -> void:
+	var L = TestLockstep.Loop.new(737373)
+	L.run(20)
+	L.join()
+	L.run(60)
+	var ls = L.host
+	var refused: Array = []
+	ls.input_refused.connect(func(slot, why): refused.append([slot, why]))
+	var cmd := {"type": "move", "ids": [1]}
+	var u: int = ls.turn + 10
+	for i in 10:
+		ls.host_input(1, u, [cmd], 60000)
+	t.check(ls._inputs[u][1].size() == Lockstep.BYTES_BURST / 60000, "ten messages of 60 KB: %d go on" % ls._inputs[u][1].size())
+	t.check(not refused.is_empty() and refused[0][0] == 1, "and it is said: %s" % [refused])
+	ls.host_input(1, u + 1, [cmd], 60000)
+	t.check(ls._inputs[u + 1].has(1) and ls._inputs[u + 1][1].is_empty(), "the turn itself still counts as answered")
+	ls.turn += 60000 / Lockstep.BYTES_PER_TURN + 1
+	ls.host_input(1, ls.turn + 9, [cmd], 60000)
+	t.check(ls._inputs[ls.turn + 9][1].size() == 1, "a moment later it is fine again")
+	for i in 300:   # a box order for 2000 units (12 KB) twice a second for 10 s, from a full credit
+		if i % 15 == 0:
+			var n := refused.size()
+			ls.host_input(1, ls.turn + 1, [cmd], 12000)
+			if refused.size() != n:
+				t.check(false, "a player at work was refused at turn %d" % i)
+		ls.turn += 1
+	t.check(5 * Lockstep.BYTES_BURST * 2 < preload("res://net/session.gd").WS_BUNDLES, "five friends' most fits one message")
+	L.dispose()

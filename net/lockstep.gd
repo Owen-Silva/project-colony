@@ -69,6 +69,10 @@ const RT_SKIP_TRIP := 60          # turns after any round trip (join / reload: e
 const INPUT_AHEAD := 20
 const CMD_PER_TURN := 8
 const CMD_BURST := 4096
+# net-fix B7: the same for the size of its messages with commands (as text). A box order for 2000 units is about 12 KB.
+# So one bundle holds at most BYTES_BURST per player, and always fits the send buffer (Session.WS_BUNDLES).
+const BYTES_PER_TURN := 8192
+const BYTES_BURST := 524288
 const HASH_EVERY := 90            # turns (3 s) between state-hash checkpoints
 const MAX_TURNS_PER_FRAME := 12
 const CATCH_UP := 1               # a client more than this many bundles behind runs them without waiting for the clock
@@ -128,7 +132,7 @@ var _dl_said := INPUT_DELAY       # host: the delay the clients last heard (a ch
 var _dl_again := false            # host: say "dl" in the next bundle even if unchanged (a joiner starts there)
 var _want_delay := -1             # host: a delay set by host_set_delay (tests, tools) for the next bundle
 var _rt_quiet_until := 0          # host: no samples for input turns before this (a round trip stalled everyone)
-var _cmd_credit := {}             # host: slot -> [commands it may still send, turn of that count] (_allowed)
+var _cmd_credit := {}             # host: slot -> [commands it may still send, turn of that count, bytes] (_allowed)
 var _late := {}                   # host: slot -> late commands for the next bundle built
 var _emit_ms := 0                 # host: when the last bundle left
 var _adv_ms := 0                  # host: the last advance() (a long gap = my own hitch, not the link)
@@ -144,6 +148,7 @@ func start_host(p_sim, name: String, pid := 0) -> void:
 	delay = INPUT_DELAY
 	_dl_said = INPUT_DELAY
 	next_in = INPUT_DELAY
+	_resync_log.clear()
 	_attach(p_sim)
 
 func start_client(p_sim, slot: int, first_turn: int, p_roster: Dictionary) -> void:
@@ -303,14 +308,14 @@ func horizon() -> int:
 # --- Host ----------------------------------------------------------------------------------------------------------
 
 ## A client's input for turn u (host side; inputs arrive in order per client).
-func host_input(slot: int, u: int, cmds: Array) -> void:
+func host_input(slot: int, u: int, cmds: Array, bytes := 0) -> void:
 	if not roster.has(slot):
 		return                                   # from a player who already left
 	if slot != me:                               # (net-fix A3: my own input is not checked)
 		if u < 0 or u > turn + maxi(DELAY_MAX, delay) + INPUT_AHEAD:
 			input_refused.emit(slot, "for turn %d while the host is at %d" % [u, turn])
 			return
-		cmds = _allowed(slot, cmds)
+		cmds = _allowed(slot, cmds, bytes)
 		_rt_sample(slot, u)
 	if u < turn:
 		# Late (the host ran u without it; the turn rule should make this impossible): history is never re-ordered and
@@ -325,12 +330,18 @@ func host_input(slot: int, u: int, cmds: Array) -> void:
 	_inputs[u][slot] = cmds if had == null else (had as Array) + cmds   # never replaces what already came
 
 ## net-fix A3: the commands of one input that may go on: well-formed ones, as long as this player has credit. The credit
-## fills by CMD_PER_TURN each turn up to CMD_BURST; what is over it is dropped, never kept for later.
-func _allowed(slot: int, cmds: Array) -> Array:
+## fills by CMD_PER_TURN each turn up to CMD_BURST; what is over it is dropped, never kept for later. net-fix B7: so does
+## a credit for the message's size (`bytes`); a message over it loses its commands, never its turn.
+func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
 	if cmds.is_empty():
 		return cmds
-	var b: Array = _cmd_credit.get(slot, [CMD_BURST, turn])
+	var b: Array = _cmd_credit.get(slot, [CMD_BURST, turn, BYTES_BURST])
 	var credit := mini(CMD_BURST, int(b[0]) + maxi(0, turn - int(b[1])) * CMD_PER_TURN)
+	var room := mini(BYTES_BURST, int(b[2]) + maxi(0, turn - int(b[1])) * BYTES_PER_TURN)
+	if bytes > room:
+		_cmd_credit[slot] = [credit, turn, room]
+		input_refused.emit(slot, "%d KB of commands at once" % (bytes / 1024))
+		return []
 	var out: Array = []
 	var over := 0
 	for c in cmds:
@@ -341,7 +352,7 @@ func _allowed(slot: int, cmds: Array) -> Array:
 			out.append(c)
 		else:
 			over += 1
-	_cmd_credit[slot] = [credit, turn]
+	_cmd_credit[slot] = [credit, turn, room - bytes]
 	if over > 0:
 		input_refused.emit(slot, "%d commands over the limit" % over)
 	return out

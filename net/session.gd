@@ -94,6 +94,8 @@ const DEFAULT_URL := "wss://colony.atlasstudio.software"
 const CHUNK := 32768
 const MAX_BUFFERED := 262144        # bytes queued in a socket before we hold further sends
 const WS_BUFFER := 1 << 20
+const WS_BUNDLES := 1 << 23         # net-fix B7: ... and for what the host sends: five friends' Lockstep.BYTES_BURST in one bundle
+                                    # (2.5 MB; twice that at most once the host has written the numbers again) fit well
 const HELLO_TIMEOUT_MS := 10000
 const MAX_WAITING := 8              # net-fix A4: host: connections that are not players yet, or no more (_room_to_wait)
 const WAIT_GRACE_MS := 3000         # ... and how long the longest-waiting one keeps its place when they are all taken
@@ -179,6 +181,7 @@ var _note := ""                     # a short line shown for NOTE_MS (a healed d
 var _note_until := 0
 var sys_lines: Array = []           # lane letters-net: the last SYS_KEEP system lines, oldest first (_sys_add)
 var ms_override := -1               # tests: the line clock in ms (-1 = Time.get_ticks_msec())
+var _send_failed := false            # net-fix B7: client: a message the host needs did not go out
 var _join_log := {}                 # net-fix B4: host: key hash -> the times (ms) it came in lately
 var _lost_said := {}                # letter id -> true: its sender already got the "lost" line (_letter_news)
 const NOTE_MS := 5000
@@ -413,7 +416,7 @@ func _poll_host() -> void:
 			continue
 		var ws := WebSocketPeer.new()
 		ws.inbound_buffer_size = WS_BUFFER
-		ws.outbound_buffer_size = WS_BUFFER
+		ws.outbound_buffer_size = WS_BUNDLES
 		ws.max_queued_packets = 8192
 		ws.accept_stream(conn)
 		_peers[_next_peer] = {"ws": ws, "slot": -1, "state": "hello", "q": [], "t0": Time.get_ticks_msec(),
@@ -515,7 +518,7 @@ func _host_msg(id: int, m: Dictionary) -> void:
 				ls.host_parts(int(p.slot), _num(m.get("u")), m.p)
 		"in":
 			if int(p.slot) >= 0 and m.get("c") is Array:
-				ls.host_input(int(p.slot), _num(m.get("u")), m.c)
+				ls.host_input(int(p.slot), _num(m.get("u")), m.c, pkt.size())
 		"hash":
 			if p.state == "active":
 				ls.host_hash(int(p.slot), _num(m.get("u")), _num(m.get("h"), 0), _num(m.get("tick"), 0))
@@ -1432,24 +1435,49 @@ func _queue(id: int, pkt) -> void:
 
 func _flush_all() -> void:
 	for id in _peers:
-		_flush(id)
+		if not _flush(id) and _peers[id].state != "closing":
+			_cut_off(id)
 
-func _flush(id: int) -> void:
+## Hands the socket what it has room for. false = net-fix B7: it does not take the next message even when empty, so that
+## player would miss a turn for good (and everyone would wait for them): the caller lets them go.
+func _flush(id: int) -> bool:
 	var p: Dictionary = _peers[id]
 	var ws: WebSocketPeer = p.ws
 	if ws.get_ready_state() != WebSocketPeer.STATE_OPEN:
-		return
+		return true
 	var q: Array = p.q
 	var sent := 0
-	while sent < q.size() and ws.get_current_outbound_buffered_amount() < MAX_BUFFERED:
+	var ok := true
+	while sent < q.size():
+		var full := ws.get_current_outbound_buffered_amount()
+		if full >= MAX_BUFFERED:
+			break
 		var pkt = q[sent]
-		if pkt is String:
-			ws.send_text(pkt)
-		else:
-			ws.send(pkt, WebSocketPeer.WRITE_MODE_BINARY)
+		var most: int = pkt.length() * 4 if pkt is String else pkt.size()   # (4 bytes a letter at most)
+		if full > 0 and full + most > WS_BUNDLES:
+			break                       # a very big one waits until the socket is empty
+		var err: int = ws.send_text(pkt) if pkt is String else ws.send(pkt, WebSocketPeer.WRITE_MODE_BINARY)
+		if err != OK:
+			ok = full > 0               # no room just now: it stays first in line
+			break
 		sent += 1
 	if sent > 0:
 		p.q = q.slice(sent)
+	return ok
+
+const T_NO_SEND := "The host could not send you the world any more. Join again to carry on."
+const T_NO_SEND_HOST := "%s was dropped: a message to them could not be sent."
+
+func _cut_off(id: int) -> void:
+	var p: Dictionary = _peers[id]
+	_log("a message to %s could not be sent: dropped" % String(p.name))
+	p.q = []
+	if int(p.slot) >= 0:
+		_note_for(T_NO_SEND_HOST % String(p.name))
+		_host_remove(int(p.slot))
+		p.slot = -1
+	_refuse(id, T_NO_SEND)
+	roster_changed.emit()
 
 ## A checkpoint differs. Nobody stops any more: the host reloads that player's world from its own at the next bundle
 ## (Lockstep.host_resync); a client tells the host (desync_seen, a second trigger) and shows "reloading" meanwhile.
@@ -1515,7 +1543,7 @@ func start_join(url: String, p_code: String, name: String, civ := "", p_claim :=
 	if cc != 8 and cc != 0:
 		return "A claim code has 8 letters and numbers."
 	_ws = WebSocketPeer.new()
-	_ws.inbound_buffer_size = WS_BUFFER
+	_ws.inbound_buffer_size = WS_BUNDLES
 	_ws.outbound_buffer_size = WS_BUFFER
 	_ws.max_queued_packets = 8192
 	var err := _ws.connect_to_url(url)
@@ -1538,6 +1566,10 @@ func send_names(name: String, civ := "") -> void:
 	_say("Joining...")
 
 func _poll_client() -> void:
+	if _send_failed and not _ended:
+		_ws.close()
+		_end("Your game could not reach the host any more. Join again to carry on.")
+		return
 	_ws.poll()
 	var st := _ws.get_ready_state()
 	if st == WebSocketPeer.STATE_OPEN and not _hello_sent:
@@ -1703,7 +1735,8 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 
 func _send_client(m: Dictionary) -> void:
 	if _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
-		_ws.send_text(JSON.stringify(m))
+		if _ws.send_text(JSON.stringify(m)) != OK and String(m.t) in ["in", "hello", "names"]:
+			_send_failed = true   # net-fix B7: the host would wait for it for good (_poll_client ends the session)
 
 # --- System lines and letters (lane letters-net, net/MP_CONTRACT.md "Letters and couriers") -----------------------
 ## There is no free-text chat. Players write letters (sim/letters.gd) that couriers carry; a letter travels as a PLAYER
@@ -1915,6 +1948,7 @@ func close() -> void:
 	_lost_said.clear()
 	_slow_at.clear()
 	_join_log.clear()
+	_send_failed = false
 
 func _end(why: String) -> void:
 	_ended = true
