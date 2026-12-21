@@ -405,11 +405,12 @@ func test_pacts_stop_theft(t) -> void:
 			return
 		var s = w[0]
 		s._rel_sync()
+		# read from the stock itself: the counter in the pair's row starts again at 0 with every new assault
 		_all_phases(t, s, "theft", kind, func() -> bool:
 			WT._set_stock(s.players[1].colony, {0: 2000, 1: 2000})
-			var b := WT._taken(s)
+			var b: int = s.players[1].colony.stock_total()
 			s._rel_rob()
-			return WT._taken(s) > b)
+			return s.players[1].colony.stock_total() < b)
 
 func test_pacts_stop_siege(t) -> void:
 	for kind in ["peace", "ally"]:
