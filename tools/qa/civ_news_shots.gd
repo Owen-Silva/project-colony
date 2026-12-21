@@ -114,7 +114,7 @@ func _one(s, res: String, pick: int) -> void:
 			var n := String(s.civs.civs[cid].name)
 			if not s.trade.is_met(cid) and String(row.tooltip_text).contains(n):
 				_check(false, "%s: row %d names unmet %s" % [res, i, n])
-		if row_of == null and int(want[i].civ) == pick:
+		if int(want[i].civ) == pick:         # the last one: a line about its life, below the "Met ..." lines
 			row_of = row
 	await _shot("civ_news_" + res)
 	var sc: Node = scr.news_box
