@@ -149,6 +149,13 @@ static func nav_version(army) -> int:
 		return int(w.nav_version)
 	return 0
 
+## The version word of u's stored paths: a land vehicle whose faction has allies keys its paths on who they are, since
+## an ally's gates are open to it (pacts-2). A new or ended alliance so makes every path searched before it stale, and
+## a joiner sees that from the saved path alone. No ally (and any ship, which reads no walls) = nav_version as before.
+static func path_version(army, u: int) -> int:
+	var m: int = army.ally_mask[army.faction[u]] if not army.ally_mask.is_empty() else 0
+	return -m if m != 0 and army.mover[u] != AD.Mover.SHIP else nav_version(army)
+
 # --- Rows ---------------------------------------------------------------------------------------------
 
 func _rebuild(army) -> void:
@@ -294,7 +301,7 @@ func request(army, u: int, gx: int, gy: int, now: int) -> void:
 	var gk := Defs.tkey(posmod(gx, Defs.WORLD_W_SUB) >> 8, gy >> 8)
 	var p: PackedInt32Array = paths.get(owner, PackedInt32Array())
 	if not p.is_empty() and p[0] == army.mover[u] and p[1] == army.faction[u] and p[2] == gk \
-			and p[3] == nav_version(army) and p[4] > 0:
+			and p[3] == path_version(army, u) and p[4] > 0:
 		_join(army, u, p)
 		if army.vwp[u] > 0:
 			return
@@ -342,7 +349,7 @@ func waypoint(army, u: int, gk: int) -> int:
 	var i: int = army.vwp[u] - 1
 	wp_vwp = 0
 	var p: PackedInt32Array = paths.get(owner_of(army, u), PackedInt32Array())
-	if p.is_empty() or p[2] != gk or p[3] != nav_version(army) or p[0] != army.mover[u] or i >= p[4]:
+	if p.is_empty() or p[2] != gk or p[3] != path_version(army, u) or p[0] != army.mover[u] or i >= p[4]:
 		return -1
 	var k := p[P_HEAD + i]
 	if k == army.tk[u]:
@@ -494,7 +501,7 @@ func _solve(army, owner: int, u: int, gx: int, gy: int) -> void:
 		rev.append(Defs.tkey(posmod(ox + c2 % ww, Defs.WORLD_W), oy + c2 / ww))
 		c2 = _par[c2]
 	var ln := mini(rev.size(), PATH_MAX)
-	var p := PackedInt32Array([mv, fac, gk, nav_version(army), ln])
+	var p := PackedInt32Array([mv, fac, gk, path_version(army, u), ln])
 	for i in ln:
 		p.append(rev[rev.size() - 1 - i])
 	paths[owner] = p

@@ -3213,6 +3213,14 @@ func _rel_sync() -> void:
 					hosm[a] |= 1 << b
 		army.set_hostility(hos, hosm)
 		defences.set_hostility(hos)   # defences.gd H2: the turrets read the army's table (re-injected every rebuild)
+	var allies := PackedInt32Array()   # pacts-2: vehicle paths know whose gates they may cross
+	for p in players:
+		var am: int = relations.pact_mask(p.pid, 2)
+		if am != 0:
+			if allies.is_empty():
+				allies.resize(AD.FACTION_MAX)
+			allies[AD.player_faction(p.pid)] = am
+	army.ally_mask = allies
 	var m: int = relations.shield_mask(tick)
 	for p in players:
 		if p.colony != null and p.colony.walls != null:

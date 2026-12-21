@@ -501,6 +501,10 @@ func _behind_line(sq: int, ax: int, ay: int, w: int) -> bool:
 	var c := absi(px * -fy + py * fx) - sp
 	return c <= 0 or c * c <= half2
 
+## Bit g of ally_mask[f] = g is an ally of player faction f (sim.gd _rel_sync, with the tables below). Derived, never
+## saved; empty = nobody has an ally. vehicles.gd path_version() reads it.
+var ally_mask := PackedInt32Array()
+
 ## relations.gd H3 (wire-b): swap this army's hostility tables (sim.gd _rel_sync, on a relations.matrix_key change).
 ## HOS[a * FACTION_MAX + b] = relations.hostile(a, b, t); HOSM[a] bit b = b != a and relations.may_target(a, b, t).
 ## Empty arrays = back to the AD.hostile defaults. _foe is recomputed on the next tick.
