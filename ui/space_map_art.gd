@@ -181,7 +181,7 @@ static func dot(star: int, r: int) -> Texture2D:
 		for x in w:
 			if im.get_pixel(x, y).a > 0.0:
 				continue
-			for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 				var q := Vector2i(x, y) + o
 				if q.x >= 0 and q.y >= 0 and q.x < w and q.y < im.get_height() and im.get_pixelv(q).a > 0.0 and im.get_pixelv(q) != P.INK:
 					im.set_pixel(x, y, P.INK)
