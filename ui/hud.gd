@@ -752,6 +752,15 @@ func _place_toast() -> void:
 				fb = Vector2(floorf(gl + maxf(0.0, gr - gl - sz.x) * 0.5), below)
 				spots = []
 		pos = _toast_spot(spots, sz, keep_off, fb)
+		# lane play-fix: nor over the goal cards ("Storage is nearly full" sat on a Choose button)
+		var goals := _goal_cards_rect()
+		if goals.has_area() and Rect2(pos, sz).intersects(goals.grow(2 * k)):
+			var gl := goals.end.x + 4 * k
+			if left_of - gl >= 40 * k:
+				if sz.x > left_of - gl:
+					_fit_toast_width(left_of - gl + 8 * k, k)
+					sz = toast_box.get_combined_minimum_size()
+				pos.x = maxf(gl, minf(pos.x, left_of - sz.x))
 		_toast_drop = _drop_under_marks(pos, sz, keep_off, k)
 		pos.y += _toast_drop
 	else:
@@ -919,6 +928,11 @@ static func _toast_spot(spots: Array, sz: Vector2, keep_off: Array, fallback: Ve
 		if clear:
 			return p
 	return fallback
+
+## The goal cards' column (ui/goal_cards.gd, a sibling), empty while it is not shown.
+func _goal_cards_rect() -> Rect2:
+	var gc = get_parent().get_node_or_null(^"GoalCards") if get_parent() != null else null
+	return gc.placed if gc != null else Rect2()
 
 ## The survival HUD's clock card (a sibling with card_rect()), empty if none / hidden.
 func _clock_card_rect() -> Rect2:
