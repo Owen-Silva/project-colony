@@ -1,4 +1,4 @@
-PROJECT COLONY v0.2.8 - early playtest build (Mac)
+PROJECT COLONY v0.2.9 - early playtest build (Mac)
 ==================================================
 
 This is an early test version. Expect bugs, rough edges and missing
