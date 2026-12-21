@@ -9,7 +9,11 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Trade = preload("res://sim/trade.gd")
+const Contract = preload("res://ui/contract.gd")
+const CivMarks = preload("res://game/civ_marks.gd")
+const Player = preload("res://sim/player.gd")
 const R = Defs.Res
+const DAY := Defs.DAY_TICKS
 const SEED := 4242
 
 static func _screen_script() -> Script:
@@ -272,3 +276,281 @@ func scene_test_trade_screen_refresh_keeps_nodes_rebuilds_on_deal(t) -> void:
 	t.check(scr.civ_cards.is_empty() and scr.deal_rows.is_empty() and scr.empty_label.is_visible_in_tree(),
 		"new world: cards and deals of the old one gone")
 	_drop(t, scr)
+
+# --- Civ news in the News tab (lane civ-news) ------------------------------------------------------
+
+## A world on day 21 with an empty news log and nobody met: [sim, a, b, c] (three civ ids).
+static func _news_world() -> Array:
+	var s = _game()
+	s.tick = 20 * DAY
+	_sync_clock(s)
+	s.civs.life.news.clear()
+	s.trade.news.clear()
+	s.trade.met.clear()
+	var ids: Array = s.civs.civ_ids()
+	return [s, ids[0], ids[1], ids[2]]
+
+## Put one event in the civs' log as civ_life._event writes it.
+static func _ev(s, days_ago: float, cid: int, kind: String, text: String) -> void:
+	s.civs.life.news.append([int(s.tick - days_ago * DAY), cid, kind, text])
+
+static func _nm(s, cid: int) -> String:
+	return String(s.civs.civs[cid].name)
+
+static func _meet(s, cid: int) -> void:
+	s.trade.met[cid] = {"tick": s.tick, "how": "explored"}
+
+func _line(t, s, want: String, what: String) -> void:
+	var ls: Array = _screen_script().civ_lines(s, Contract.trade(s))
+	var got: String = ls[0].text if not ls.is_empty() else "(no line)"
+	t.check(got == want, "%s: '%s' (want '%s')" % [what, got, want])
+
+func test_trade_screen_civ_news_met_only_newest_first(t) -> void:
+	var w := _news_world()
+	var s = w[0]
+	var S = _screen_script()
+	t.check(S.news_lines(s).is_empty() and S.news_lines(null).is_empty(), "no news, nobody met: an empty list")
+	_ev(s, 5, w[1], "famine", "Famine in %s: the winter stores ran out" % _nm(s, w[1]))
+	_ev(s, 4, w[2], "growth", "%s grew into a village (120 people)" % _nm(s, w[2]))
+	_ev(s, 2, w[1], "decline", "%s shrank to a camp (30 people): hard times" % _nm(s, w[1]))
+	t.check(S.news_lines(s).is_empty(), "nobody met: civ events are not shown")
+	_meet(s, w[1])
+	s.trade.news.append({"tick": s.tick - 3 * DAY, "civ": w[1], "text": "A caravan left"})
+	var ls: Array = S.news_lines(s)
+	t.check(ls.size() == 3, "met one civ: its two events and the caravan (%d)" % ls.size())
+	if ls.size() == 3:
+		t.check(ls[0].text == "%s shrank to a camp (30 people): hard times." % _nm(s, w[1]) and ls[1].text == "A caravan left"
+			and ls[2].text == "Famine in %s: the winter stores ran out." % _nm(s, w[1]), "newest first, trade and civ news mixed: %s" % [ls])
+	_meet(s, w[2])
+	ls = S.news_lines(s)
+	t.check(ls.size() == 4 and ls[2].text.contains("grew into a village"), "meeting the other civ adds its line in its place")
+	s.civs.life = null
+	t.check(S.news_lines(s).size() == 1, "a world without civ life: trade news only")
+
+func test_trade_screen_civ_news_never_names_unmet_civs(t) -> void:
+	var w := _news_world()
+	var s = w[0]
+	var a: int = w[1]
+	var b: int = w[2]
+	var an := _nm(s, a)
+	var bn := _nm(s, b)
+	_meet(s, a)
+	var cases := [
+		["emigrants", "12 people left %s for %s: overcrowding" % [an, bn], "12 people left %s for %%s: home was too crowded." % an],
+		["emigrants", "9 people left %s for %s: food from %s stopped coming" % [an, bn, bn], "9 people left %s for %%s: food from %%s stopped coming." % an],
+		["immigrants", "7 people from %s settled in %s (famine)" % [bn, an], "7 people from %%s settled in %s, fleeing famine." % an],
+		["crash", "Crash in %s: its imports stopped (%s has fallen)" % [an, bn], "%s stopped getting its imports: %%s has fallen." % an],
+		["famine", "Famine in %s: food from %s stopped coming" % [an, bn], "Famine in %s: food from %%s stopped coming." % an],
+		["collapse", "%s has fallen (trade with %s stopped); its settlements lie in ruins" % [an, bn], "%s has fallen (trade with %%s stopped); its settlements lie in ruins." % an],
+	]
+	for met in [false, true]:
+		if met:
+			_meet(s, b)
+		for c in cases:
+			s.civs.life.news.clear()
+			_ev(s, 1, a, c[0], c[1])
+			_line(t, s, String(c[2]).replace("%s", bn if met else "another land"), "%s, other civ %s" % [c[0], "met" if met else "not met"])
+	s.trade.met.erase(b)
+	s.civs.life.news.clear()
+	_ev(s, 1, a, "emigrants", "4 people left %s for Nowhere Known: unrest" % an)
+	_line(t, s, "4 people left %s for another land: unrest at home." % an, "a destination nobody has now is not named")
+
+func test_trade_screen_civ_news_groups_and_caps(t) -> void:
+	var w := _news_world()
+	var s = w[0]
+	var a: int = w[1]
+	var an := _nm(s, a)
+	var S = _screen_script()
+	_meet(s, a)
+	for d in [12, 4, 3, 1]:
+		_ev(s, d, a, "harvest", "Bad harvest in %s: the spring rains failed (40%% of a normal crop)" % an)
+	var ls: Array = S.civ_lines(s, s.trade)
+	t.check(ls.size() == 2 and ls[0].text == "%s had 3 bad harvests over 4 days." % an, "3 of 4 bad harvests in one line: %s" % [ls])
+	t.check(ls.size() == 2 and ls[1].text.begins_with("Bad harvest in") and String(ls[0].tip).split("\n").size() == 3
+		and String(ls[0].tip).begins_with(S.when_text(s, s.tick - DAY)), "the old one stays its own line; the tooltip lists the three")
+	s.civs.life.news.clear()
+	_ev(s, 3, a, "emigrants", "10 people left %s for your colony: famine" % an)
+	_ev(s, 2, a, "emigrants", "5 people left %s for your colony: unrest" % an)
+	_line(t, s, "15 people left %s for your colony in 2 groups over 2 days." % an, "people counted together")
+	s.civs.life.news.clear()
+	_ev(s, 6, a, "famine", "Famine in %s: the winter stores ran out" % an)
+	_ev(s, 5, a, "famine_end", "The famine in %s is over after 1 days" % an)
+	_line(t, s, "The famine in %s is over after 1 day." % an, "a famine and its end are one line")
+	_ev(s, 4, a, "famine", "Famine in %s: the winter stores ran out" % an)
+	_line(t, s, "Famine struck %s 2 times over 3 days." % an, "a second famine is counted")
+	s.civs.life.news.clear()
+	_ev(s, 1, a, "scattered", "1 people walked home to fallen %s and scattered" % an)
+	_line(t, s, "1 person walked home to fallen %s and scattered." % an, "one person")
+	# 9 kinds of civ news against plenty of trade news: trade keeps half
+	s.civs.life.news.clear()
+	for cid in s.civs.civ_ids():
+		_meet(s, cid)
+		for k in ["growth", "harvest", "crash"]:
+			_ev(s, 1, cid, k, "%s x" % _nm(s, cid))
+	t.check(S.news_lines(s).size() == mini(S.NEWS_ROWS, 3 * s.civs.civ_ids().size()), "no trade news: civ news may fill the tab")
+	for i in 20:
+		s.trade.news.append({"tick": s.tick - 3 * DAY + i, "civ": a, "text": "T%d" % i})
+	ls = S.news_lines(s)
+	var tn := 0
+	for e in ls:
+		tn += 1 if String(e.text).begins_with("T") else 0
+	t.check(ls.size() == S.NEWS_ROWS and tn == S.NEWS_ROWS / 2, "older trade news keeps %d of %d rows" % [tn, ls.size()])
+
+## The sim's own events, two years of them, with half of the civs met: every line is about a met civ, no text names an
+## unmet one, and every number in a single-event line is in the event.
+func test_trade_screen_civ_news_true_to_the_sim(t) -> void:
+	var S = _screen_script()
+	var kinds := {}
+	var leaks := 0
+	var wrong := 0
+	var lines := 0
+	var num := RegEx.create_from_string("[0-9]+")
+	for sd in [SEED, 77]:
+		var s = Sim.new()
+		s.new_game(sd)
+		var ids: Array = s.civs.civ_ids()
+		var unmet: Array = []
+		s.trade.met.clear()
+		for i in ids.size():
+			if i % 2 == 0:
+				_meet(s, ids[i])
+			else:
+				unmet.append(_nm(s, ids[i]))
+		for step in 12:
+			s.tick += 2 * DAY
+			_sync_clock(s)
+			s.civs.advance_to(s.tick)
+			for e in S.civ_lines(s, s.trade):
+				lines += 1
+				var all := "%s\n%s" % [e.text, e.tip]
+				if not s.trade.is_met(int(e.civ)):
+					leaks += 1
+				for u in unmet:
+					var inside := false              # an unmet name that is part of a met one is no leak
+					for m in ids:
+						inside = inside or (s.trade.is_met(m) and _nm(s, m).contains(u))
+					if all.contains(u) and not inside:
+						leaks += 1
+						t.check(false, "names unmet %s: %s" % [u, all])
+				if e.tip != e.text:
+					continue
+				var raw := ""
+				for r in s.civs.life.news:
+					if int(r[0]) == int(e.tick) and int(r[1]) == int(e.civ):
+						kinds[r[2]] = true
+						raw += String(r[3]) + "\n"
+				for x in num.search_all(String(e.text)):
+					if not raw.contains(x.get_string()):
+						wrong += 1
+				if raw == "" or not String(e.text).contains(_nm(s, int(e.civ))) or String(e.text).contains("%"+"s"):
+					wrong += 1
+	t.check(lines > 0 and leaks == 0 and wrong == 0, "%d lines from the sim, kinds %s: %d leaks, %d not true to the event" % [lines, kinds.keys(), leaks, wrong])
+
+func test_trade_screen_civ_news_per_player_and_after_load(t) -> void:
+	var w := _news_world()
+	var s = w[0]
+	var S = _screen_script()
+	var p = s.add_player("Sam", "Free Folk", 1)
+	if p == null:
+		var h: Vector2i = s.players[0].colony.home
+		p = s.add_player("Sam", "Free Folk", 1, s.find_landing(posmod(h.x + 400, Defs.WORLD_W), h.y))
+	t.check(p != null, "a second player landed")
+	if p == null:
+		return
+	var a: int = w[1]
+	var b: int = w[2]
+	s.players[0].trade.met.clear()
+	s.players[1].trade.met.clear()
+	s.players[0].trade.met[a] = {"tick": 0, "how": "explored"}
+	s.players[1].trade.met[b] = {"tick": 0, "how": "explored"}
+	_ev(s, 2, a, "emigrants", "8 people left %s for Free Folk: unrest" % _nm(s, a))
+	_ev(s, 1, b, "emigrants", "6 people left %s for Free Folk: unrest" % _nm(s, b))
+	Contract.me_override = 0
+	var l0: Array = S.civ_lines(s, Contract.trade(s))
+	Contract.me_override = 1
+	var l1: Array = S.civ_lines(s, Contract.trade(s))
+	Contract.me_override = -1
+	t.check(l0.size() == 1 and l0[0].text == "8 people left %s for another land: unrest at home." % _nm(s, a),
+		"player 0 sees only the civ they met, and not the player they have not met: %s" % [l0])
+	t.check(l1.size() == 1 and l1[0].text == "6 people left %s for your colony: unrest at home." % _nm(s, b),
+		"player 1 sees only theirs, and their own colony: %s" % [l1])
+	s.players[0].trade.met[Player.civ_id_of(1)] = {"tick": 0, "how": "explored"}
+	_line(t, s, "8 people left %s for Free Folk: unrest at home." % _nm(s, a), "a met player is named")
+	var s2 = Sim.new()
+	s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+	t.check(JSON.stringify(S.news_lines(s2)) == JSON.stringify(S.news_lines(s)) and not S.news_lines(s2).is_empty(),
+		"a loaded save shows the same news: %s" % [S.news_lines(s2)])
+
+## Stands in for game/main.gd: the map key's way in and the map's centre.
+class FakeMap extends Node2D:
+	var at := Vector2(-1, -1)
+	func center_on(x: float, y: float) -> void:
+		at = Vector2(x, y)
+
+class FakeMenus:
+	func slot_of(id: String) -> int:
+		return 2 if id == "map" else -1
+
+class FakeMain extends Node:
+	var map_view := FakeMap.new()
+	var menus := FakeMenus.new()
+	var pressed: Array = []
+	func _init() -> void:
+		map_view.visible = false
+		add_child(map_view)
+	func press_menu(i: int) -> void:
+		pressed.append(i)
+		map_view.visible = true
+
+func scene_test_trade_screen_civ_news_rows_and_map_jump(t) -> void:
+	var w := _news_world()
+	var s = w[0]
+	var a: int = w[1]
+	var b: int = w[2]
+	_meet(s, a)
+	_meet(s, b)
+	_ev(s, 2, a, "growth", "%s grew into a town (300 people)" % _nm(s, a))
+	_ev(s, 1, b, "growth", "%s grew into a town (310 people)" % _nm(s, b))
+	var cap := -1
+	for sid in s.civs.sets:
+		if int(s.civs.sets[sid].civ) == a and (cap < 0 or int(s.civs.sets[sid].idx) == 0):
+			cap = sid
+	var st: Dictionary = s.civs.sets[cap]
+	var main := FakeMain.new()
+	t.root.add_child(main)
+	var scr = _screen_script().new()
+	scr.sim = s
+	main.add_child(scr)
+	scr.open(s)
+	_click(t, scr.news_tab, "the News tab")
+	scr.refresh(s)
+	t.check(scr.news_rows.size() == 2, "two rows (%d)" % scr.news_rows.size())
+	if scr.news_rows.size() != 2:
+		t.root.remove_child(main)
+		main.queue_free()
+		return
+	t.check(_texts(scr.news_rows[0]).contains(_nm(s, b)) and _texts(scr.news_rows[1]).contains("%s grew into a town (300 people)." % _nm(s, a)), "rows in order")
+	var first = scr.news_rows[0]
+	for i in 5:
+		scr.refresh(s)
+	t.check(is_same(scr.news_rows[0], first), "no change: the rows are kept")
+	t.check(scr.news_rows[1].gui_input.get_connections().is_empty() and not String(scr.news_rows[1].tooltip_text).contains("map"),
+		"not found yet: the line does not open the map")
+	scr._show_on_map(a)
+	t.check(main.pressed.is_empty(), "and nothing gives its place away")
+	CivMarks.of(s).marks[cap] = {"sid": cap, "civ": a, "x": int(st.x), "y": int(st.y), "capital": true, "known": true}
+	scr.refresh(s)
+	t.check(not is_same(scr.news_rows[0], first), "a settlement found: rows rebuilt")
+	var row = scr.news_rows[1]
+	t.check(not row.gui_input.get_connections().is_empty() and scr.news_rows[0].gui_input.get_connections().is_empty(), "only the found civ's line can be clicked")
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	row.gui_input.emit(click)
+	scr._show_on_map(a)                     # the click's deferred call, now
+	t.check(main.pressed == [2] and main.map_view.at == Vector2(int(st.x) + 0.5, int(st.y) + 0.5), "the map opens on the civ: %s" % main.map_view.at)
+	_ev(s, 0, a, "harvest", "Bad harvest in %s: the spring rains failed (40%% of a normal crop)" % _nm(s, a))
+	scr.refresh(s)
+	t.check(scr.news_rows.size() == 3 and _texts(scr.news_rows[0]).contains("Bad harvest"), "a new event: a new row on top")
+	t.root.remove_child(main)
+	main.queue_free()

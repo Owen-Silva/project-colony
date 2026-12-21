@@ -843,6 +843,9 @@ static func civ_lines(s, tr) -> Array:
 		if not tr.is_met(cid) or not s.civs.civs.has(cid):
 			continue
 		var it := _read_event(s, tr, e, names)
+		if int(it.n) == 1 and String(it.text).begins_with("1 people "):
+			it.text = "1 person " + String(it.text).substr(9)
+		it.text = String(it.text).replace(" after 1 days.", " after 1 day.")
 		var key := "%d|%s" % [cid, it.group]
 		var g = open.get(key)
 		if g == null or int(g[0].tick) - int(it.tick) > GROUP_DAYS * Defs.DAY_TICKS:
@@ -888,11 +891,11 @@ static func _read_event(s, tr, e: Dictionary, names: Array) -> Dictionary:
 			"collapse": "%s has fallen" % nm}.get(why, _hide_unmet(why, names))
 		it.text = "%s%s: %s." % [head, it.dest, why]
 		return it
-	var txt := _hide_unmet(raw, names)
+	var txt := _cap(_hide_unmet(raw, names))
 	if kind == "crash":
 		var p := txt.find("its imports stopped (")
 		if p >= 0 and txt.ends_with(")"):
-			txt = "%s lost its imports and is running short: %s" % [nm, txt.substr(p + 21, txt.length() - p - 22)]
+			txt = "%s stopped getting its imports: %s" % [nm, txt.substr(p + 21, txt.length() - p - 22)]
 	elif kind == "immigrants" and txt.ends_with(")"):
 		var p := txt.rfind(" (")
 		var why: String = {"famine": ", fleeing famine", "crash": " after trade at home broke down",
@@ -983,7 +986,7 @@ static func _hide_unmet(text: String, names: Array) -> String:
 			p = text.find(w, q)
 	for i in said.size():
 		text = text.replace(char(0xE000 + i), said[i])
-	return _cap(text)
+	return text
 
 static func _is_word(c: String) -> bool:
 	return c.to_lower() != c.to_upper() or c.is_valid_int()
