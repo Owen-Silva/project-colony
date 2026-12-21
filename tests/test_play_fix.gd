@@ -265,3 +265,21 @@ func scene_test_tech_card_names_fit(t) -> void:
 			t.check(w <= l.size.x + 0.5, "%s: tech card '%s' %.0f px in %.0f" % [vp, l.text, w, l.size.x])
 		t.check(seen >= 10, "%s: the cards were measured (%d)" % [vp, seen])
 		_drop(m, keep)
+
+# --- 11: the drop-down lists are the game's own; a toast keeps off a waypoint's marker ---
+
+func scene_test_drop_down_list_is_the_games(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		var o := OptionButton.new()
+		o.add_item("No gift")
+		o.add_item("Logs (211 free)")
+		m.hud.root.add_child(o)
+		var pop := o.get_popup()
+		var tip: StyleBox = m.hud.toast_box.get_theme_stylebox(&"panel", &"GameTooltip")
+		t.check(pop.get_theme_stylebox(&"panel") == tip, "%s: the open list is the parchment panel" % vp)
+		t.check(pop.get_theme_font_size(&"font_size") == m.hud._toast_label.get_theme_font_size(&"font_size") and pop.get_theme_color(&"font_color").get_luminance() < 0.3,
+			"%s: dark words at the game's size" % vp)
+		t.check(pop.get_theme_icon(&"radio_checked").get_width() == 7 * GameTheme.ui_scale, "%s: its own marks" % vp)
+		_drop(m, keep)
