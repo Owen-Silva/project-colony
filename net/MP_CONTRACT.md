@@ -34,7 +34,7 @@ Constants and helpers: `Player.MAX := 6`; `Player.COLORS` (PackedColorArray, 6);
 `Player.faction_of(pid)` = `ArmyDefs.Faction.PLAYER` (0) for pid 0, else `FACTION_BASE + pid - 1` (16..20);
 `Player.CIV_BASE := 1000`; `Player.civ_id_of(pid)` = `CIV_BASE + pid` (the player's virtual civ id, plan 1.4);
 `Player.pid_of_civ(id)` = pid or -1; `p.home()` = `p.colony.home`.
-Sleep: built in v0.2.1 as `sim.sleep_ready` (pid -> hp), see section "Sleep vote".
+Sleep: the v0.2.1 multiplayer vote (`sim.sleep_ready`) is retired in PROTO 8; single player keeps Sleep (section "Sun").
 
 **Hero fields** (moved off `Sim`; same meaning, same units): `x, y, prev_x, prev_y, move_dx, move_dy, gait,
 gather, work, hp, down, calm, cold, cd, swing, guard, stuck, attack_on, attack_id, pack` (Dictionary res id -> n).
@@ -102,7 +102,7 @@ A test fails when any type `Sim._apply` handles has no scope.
 
 | Scope | Types |
 |---|---|
-| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal, letter, letter_read, sleep_ready, ship_order, unload_at, return_to_base, air_order` (PROTO 7: the navy commands, section "Navy commands"; `air_order` is reserved and always refused; v0.2.1: `sleep_ready` = the night-skip vote, section "Sleep vote"; v0.2.0: `letter` / `letter_read` = courier letters, section "Letters and couriers"; `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
+| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal, letter, letter_read, ship_order, unload_at, return_to_base, air_order` (PROTO 8: `sleep_ready`, the v0.2.1 night-skip vote, is retired, section "Sun"; PROTO 7: the navy commands, section "Navy commands"; `air_order` is reserved and always refused; v0.2.0: `letter` / `letter_read` = courier letters, section "Letters and couriers"; `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
 | world | `pause, speed, difficulty, cheat, army_spawn, pvp` (v0.2.0: `pvp` = the host's lobby setting, section 11) |
 | sys | `player_join, player_online, player_offline, player_names` |
 
@@ -125,8 +125,8 @@ Another player's id is "not found". Army: for `by >= 0`, `Sim._apply` drops ever
 | `player_offline` | `pid` | `set_present(pid, false)` |
 | `player_names` | `pid, name, civ, color` | sets the identity (first host of a single-player world locks the host's names on pid 0; host admin rename) |
 
-Phase 2 sleep (plan 6) is built: `sleep_ready {on}` (player), `SleepVote.can_sleep(sim, pid)`, `sim.sleeping`,
-`sim.turn_steps()`; section "Sleep vote".
+Phase 2 sleep (plan 6): the v0.2.1 vote (`sleep_ready`, `sim.sleeping`, `sim.turn_steps()`) is retired in PROTO 8;
+there is no night skip in multiplayer (section "Sun").
 
 ### 4. Colonies in one world (MP-CORE inside `colony.gd` / `world.gd`)
 
@@ -628,7 +628,7 @@ the usual version message).
   never replaced.
 - **Own-hero prediction (view only, `game/hero_predict.gd`).** The view draws MY hero ahead of the sim by stepping a
   copy with `Lockstep.my_pending()` (my commands sent but not run, plus the unsent outbox) over the input window,
-  with the sim's own integer move math (gait, road, storm, cold, pack, swim, collision) and the sim's map read-only.
+  with the sim's own integer move math (gait, road, the colony `move_pct` weather slow, cold, pack, swim, collision) and the sim's map read-only.
   The lead over the sim's drawn hero is rate-limited per frame and any jump fades out (`CORR_TAU` 0.08 s; over 4
   tiles snaps). It never writes to the sim, the commands or the hash; other players' heroes, the camera and single
   player are unchanged. Accessors: `Lockstep.current()`, `my_pending()`, `horizon()`.
@@ -636,39 +636,74 @@ the usual version message).
   carry, append, pending/horizon, the forecast lands where the sim does, the pick). Real-time proof:
   `tools/qa/cloud_mplag.sh` (latency probe over a ping proxy; `MODE=soak` for the varying-ping desync soak).
 
-### Sleep vote (lane v021-sleepvote, 2026-12-12, PROTO stays 6, v0.2.1)
+### Sun (lanes sun-l1 / sun-l2, 2026-12-21, PROTO 8)
 
-Owen 12-12 ("your recs for all"): the night skip in a shared world is a vote, like Minecraft beds. Built simply on
-purpose: it retires when a real moving sun lands. Single player is unchanged (game/sleep.gd's local fast-forward and
-"Everyone is sheltered." card; no `sleep` save key, `state_array()` unchanged).
+Owen: "you can't skip the night". The world gets a real moving sun: every place has its own local time, set by its
+longitude, and the lit band sweeps west around the planet once a day. The multiplayer sleep vote (v0.2.1, lane
+v021-sleepvote) is retired with it; single player keeps Sleep. Running worlds keep the old shared clock until their
+host turns the sun on (below). API names are the frozen wave A API from the sun-l1 brief (sun-l1's stop file had no
+"API" section when this was written); sim/sun.gd is static, integers only, no floats (a source scan enforces it).
 
-- **Command (PLAYER scope, `by` = sender):** `Commands.sleep_ready(tick, on)` -> `{"type": "sleep_ready", "tick",
-  "on"}`. `on` marks the sender ready if `SleepVote.can_sleep(sim, pid)`; `off` takes the mark back.
-- **`SleepVote.can_sleep(sim, pid)`** (sim/sleep_vote.gd, read-only, views may call it): the player is present and
-  not defeated, it is night, the hero is up (`down == 0`) and stands within `SHELTER_WARM_RADIUS` of a finished
-  housing building of the player's OWN colony. Colonists don't count in multiplayer (single player still wants them
-  all inside).
-- **State (in the sim, hashed, saved):** `sim.sleep_ready` = {pid: hero hp when pressed}, `sim.sleeping` = every
-  present, undefeated player is ready (`SleepVote.counts(sim)` -> [ready, online]). Offline colonies and the
-  dedicated server (its slot has no colony: pid -1) are not counted. `sim.sleep_note` = the last wake reason, view
-  only (not hashed, not saved).
-- **Rules, every tick while anyone is ready (`SleepVote.tick`, end of `step()` / `_step_multi()`, sorted pids):**
-  not night -> everything clears ("Good morning."); a ready player who went offline ("left."), lost the colony,
-  is down or below the marked hp ("was hurt!"), or (every `SHELTER_EVERY` 6 ticks) is no longer by a shelter ("left the
-  shelter.") loses the mark. A joiner / a player coming online is present but not ready, so `sleeping` drops at once
-  ("Someone joined."). Marks of the others stay, so the count shows again.
-- **Fast night:** `sim.turn_steps()` = `SleepVote.TURN_STEPS` (30) while `sleeping`, else `speed`. `Lockstep._run_bundle`
-  steps `turn_steps()` ticks a turn (re-read after every turn, so the step where it wakes ends the fast run on the next
-  turn, exactly on every machine); a frame runs at most `SLEEP_TURNS_PER_FRAME` 3 turns while sleeping. The slowest
-  peer sets the pace as for any turn. `game/hero_predict.gd` forecasts `turn_steps()` ticks.
-- **Hashing:** `state_array()` and the `w:clock` slice append `["sleep", [[pid, hp], ...], sleeping]` only while
-  `sleep_ready` is non-empty: no vote = today's hashes, fixtures unchanged.
-- **Save:** optional `"sleep": {"ready": [[pid, hp], ...], "on": bool}` only while non-empty (joins round-trip the save).
-- **View (game/sleep.gd, only when `main.net` is set):** "By your shelter. [Sleep (Z)]" when you may; once anyone is
-  ready every player sees "Sleeping r/n" with Sleep (Z) or Wake (Z); while `sleeping` the screen dims to dark with
-  "Sleeping r/n... NN%" and Wake; any key (not F1-F3, P, speed, Tab, `) sends Wake. A wake toasts `sleep_note`. The
-  Tab list shows a drawn moon (`Moon`) by every ready player. A local `--mp-players` world without a session keeps the
-  old refusal (`MP_BLOCKED`).
+- **Planet clock (unchanged, hashed as today):** `sim.day`, `sim.day_time` (0..`DAY_TICKS`-1) and everything that keys
+  off the planet day (econ, officials, contracts, market, household days, prices, seasons) stay planet-wide.
+- **Local time (derived, never hashed, never saved):** `Sun.offset(x)` = `(posmod(x, WORLD_W) * DAY_TICKS) / WORLD_W`
+  (exact integer, continuous across the wrap seam); `Sun.local_time(planet_t, x)` = `posmod(planet_t + offset(x),
+  DAY_TICKS)`; `Sun.is_night(lt)`, `Sun.dusk_call(lt)`; `Sun.local_day(day, day_time, x)` (display only, so the HUD's
+  "Day N" agrees with the local clock). On the sim: `sim.local_time_at(x)`, `sim.is_night_at(x)`,
+  `sim.hero_is_night()` (the acting hero's tile x), `sim.is_night()` (shim: night at the ACTING colony's home, so every
+  old caller keeps its meaning per colony).
+- **What is "a place":** colony state (the shelter call `night_call`, `cold_now`, the stalker spawn gate) uses the
+  colony home x; a hero uses its tile x; a creature or army unit its own x. All of it is recomputed from `day_time` and
+  positions every tick on every machine, so none of it adds hash or save state.
+- **Hashed:** only the `sim.sun_on` flag, appended to `state_array()` and the `w:clock` slice ONLY while it is set: a
+  world with the sun off hashes exactly as before (fixtures unchanged). Saved only while set.
+- **Off (`sun_on == false`, every running world and, for now, every new world):** local time == planet time
+  everywhere: the old clock, tick for tick. Turning it on for new worlds is one named constant in sim.gd, flipped after
+  the wave C benches.
+- **`/sun on`:** the host's console, through the WORLD `cheat` command (section 3: host only in multiplayer, hashed and
+  run on every machine at the same turn), calling `sim.sun_switch_on()`. It takes effect at the next planet day
+  boundary, rebases `day_time` so the HOST's local time is continuous (no jump at the host's home), and is one-way
+  (there is no `/sun off`). Players far from the host see their clock jump once, to their longitude's time.
+- **Saves:** an old save loads with the sun off and plays the same ticks. A save made with the sun on is refused by a
+  pre-sun build (sun-l1 owns the refusal in sim/save_system.gd).
+- **Sleep:** no skip in multiplayer: the night passes at 1x for everyone, on every machine (`game/sleep.gd` says
+  "Sleep is single player only: in a shared world the night can't be skipped." and sends nothing). The
+  `sleep_ready` command, `sim.turn_steps()` fast turns, `Lockstep` `SLEEP_TURNS_PER_FRAME`, the `["sleep", ...]` hash
+  append, the `"sleep"` save key and the Tab list moon are gone; `Lockstep._run_bundle` steps `sim.speed` ticks a
+  turn. Single player Sleep is unchanged: it runs ticks until `is_night()` is false, which with the sun on is dawn at
+  the home city (the planet and the weather keep moving during the skip). A local `--mp-players` world without a
+  session keeps the refusal (`Sleep.MP_BLOCKED`).
+- **PROTO 8:** a PROTO 7 peer could still send `sleep_ready`, so it is refused at hello ("Version mismatch ...") even
+  on the same game version. Proof: `tools/qa/mp_real.gd` (titlemp: a raw hello with `PROTO - 1` and this version) and
+  `tools/cloud_server_gate.sh` (the dedicated server: the same raw hello must be refused, the a/b/c clients join on 8).
+- **Own-hero prediction:** `game/hero_predict.gd` steps `sim.speed` ticks per turn and takes the weather slow from the
+  colony's `move_pct` (the value the sim derives each tick), never from `sim.storm_t`, which stays 0 once weather is on.
+
+### Weather (API frozen in wave A, built in wave B; still PROTO 8)
+
+Weather becomes seeded drifting systems (rain, snow, fog, gale, heat/drought) that move with latitude wind belts, so
+players see a storm coming. Until wave B lands, sim/weather.gd is a stub that returns "clear / no effect", and the
+existing `storm_t` / `STORM_*` path stays as the flag-off path.
+
+- **A pure function of (seed, tick):** for each `EPOCH` (7200 ticks) and each `GEN` cell (1024 x 1024 tiles) a hash of
+  (world seed, epoch, cell) decides whether a system spawns there and its birth tick, origin, radius, life, level 1-3,
+  kind and velocity. Its position at tick t is `origin*SUB + v*(t - born)` (x wrapped, y clamped). Nothing about a
+  system is stored as state: every machine computes the same systems from the seed and the tick.
+- **Derived env table (never hashed, never saved, rebuilt on load and join):** every 30 ticks `Weather.refresh(sim)`
+  stamps the live systems into one byte per 256 x 256-tile cell (`kind | level << 3 | wind dir << 5`); the live
+  system list is rebuilt only when the epoch changes, or on load/join. The sim reads weather only through
+  `Weather.cell_at(tx, ty)`. A refresh at tick t equals a cold refresh at tick t (a test proves it).
+- **Effects are per colony, from the cell at its home** (`move_pct`, `storm_now`, `cold_now`, lightning, sight), per
+  hero / unit from its own cell; all integer. Difficulty: Peaceful = looks + slow only; Chill = rain/snow slow,
+  lightning fires, drought -20 %; Hard = all of it. Numbers live in one balance file (sim/weather_defs.gd, wave B).
+- **Hashed weather state, only a few per-colony counters:** `drought_days` and `rain_s`, hashed and saved only while
+  weather is on. The debug override `/weather rain|snow|fog|storm|clear` keeps a short list of forced systems in
+  `sim.wx_force`, hashed and saved only while non-empty (WORLD `cheat`, host only). Everything else is derived.
+- **Late joiners need no snapshot:** a joiner already gets the seed, the tick, the counters and `wx_force` in the
+  world save it loads; it rebuilds the system list and the env table from them and matches the host on the next
+  refresh. No weather message, no weather field in the welcome.
+- **Views:** the HUD chip ("Rain in 40 s, from the west" via `Weather.eta(tx, ty)`), the map overlay and the screen
+  edge haze read the same pure function / table and never write to the sim.
 
 ### World name in the welcome (lane v021-names, 2026-12-12, PROTO stays 6, v0.2.1)
 
