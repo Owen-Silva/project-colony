@@ -137,6 +137,8 @@ func scene_test_server_backup_restore(t) -> void:
 	t.check(s.save() == "", "saved")
 	var names := Backup.names(wd)
 	t.check(names.size() == 1, "a save makes the first backup (%s)" % [names])
+	t.check(FileAccess.get_file_as_string(Backup.root(wd) + String(names[0]) + "/mp.json").contains(String(s.net.code)),
+		"with the invite code, also on a new world's first run")
 	# The stop file (the host kit's Stop Server): a normal stop, exit 0, the file gone.
 	_put(wd + ServerMain.STOP_FILE, "")
 	s._process(ServerMain.STOP_LOOK_S)
