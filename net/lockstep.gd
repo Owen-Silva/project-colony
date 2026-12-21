@@ -108,7 +108,7 @@ var _hashes := {}                 # turn -> my hash at that checkpoint
 var _host_hash: Array = []        # host: [turn, hash] to put in the next bundle
 var _resyncs: Array = []          # host: slots whose world is reloaded from mine after the next bundle ("rs")
 var _resync_at := {}              # host: slot -> turn of its last "rs" bundle (its hashes up to then are stale)
-var _resync_log := {}             # host: slot -> turns of its recent "rs" bundles (the RESYNC_MAX cap)
+var _resync_log := {}             # host: pid -> turns of its recent "rs" bundles (the RESYNC_MAX cap)
 var _await_snap := false          # client: I ran my "rs" bundle; the turns wait for the host's world
 var _snap_ready = null            # client: [sim, turn, roster] from the host, kept until I reach my "rs" bundle
 var _acc := 0.0
@@ -385,8 +385,7 @@ func host_remove_player(slot: int) -> void:
 				_sys.append(Commands.player_offline(0, int(_joins[i].pid)))
 			_joins.remove_at(i)              # left before its turn came: never listed
 	_resyncs.erase(slot)                     # a slot may come back as someone else: no reloads carried over
-	_resync_at.erase(slot)
-	_resync_log.erase(slot)
+	_resync_at.erase(slot)                   # (net-fix C4: _resync_log stays: it is the colony's, a rejoin is no fresh start)
 	_rt_forget(slot)
 	_late.erase(slot)
 	_cmd_credit.erase(slot)
@@ -478,7 +477,7 @@ func _build_bundle() -> String:
 				rs.append(s)
 				_resync_at[s] = u
 				_rt_forget(s)
-				(_resync_log.get_or_add(s, []) as Array).append(u)
+				(_resync_log.get_or_add(pid_of_slot(s), []) as Array).append(u)
 		_resyncs.clear()
 		if not rs.is_empty():
 			b["rs"] = rs
@@ -687,11 +686,12 @@ func host_resync(slot: int, u := -1) -> bool:
 		return false
 	if _resyncs.has(slot) or (u >= 0 and _stale(slot, u)):
 		return true
+	var pid := pid_of_slot(slot)
 	var recent: Array = []
-	for t in _resync_log.get(slot, []):
+	for t in _resync_log.get(pid, []):
 		if turn - int(t) < RESYNC_SPAN:
 			recent.append(t)
-	_resync_log[slot] = recent
+	_resync_log[pid] = recent
 	if recent.size() >= RESYNC_MAX:
 		resync_refused.emit(slot, "Your world keeps falling out of step with the host's. Rejoin to load it again.")
 		return false
@@ -833,6 +833,11 @@ func _landing_failed(f: int) -> void:
 	if is_host:
 		if _next_pid > f:
 			_next_pid -= 1
+		var moved := {}
+		for p in _resync_log:                    # (net-fix C4)
+			if int(p) != f:
+				moved[int(p) - 1 if int(p) > f else int(p)] = _resync_log[p]
+		_resync_log = moved
 		# Anything still waiting that names f itself (it went offline, or came back, before the turn its search failed)
 		# is dropped: f is now the pid of the colony behind it. The session refuses a waiting joiner of f (by its pid).
 		for i in range(_joins.size() - 1, -1, -1):

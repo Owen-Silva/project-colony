@@ -46,3 +46,41 @@ func test_net_rejoin_admin_is_free(t) -> void:
 		r.leave(c)
 		r.wait(100)
 	r.stop()
+
+const TestLockstep = preload("res://tests/test_lockstep.gd")
+const Lockstep = preload("res://net/lockstep.gd")
+
+## C4: the world reloads for everyone at each resync, so leaving and coming back gives no new ones: RESYNC_MAX within
+## RESYNC_SPAN turns is a colony's, not a connection's. Later it has them again.
+func test_net_rejoin_keeps_the_resync_count(t) -> void:
+	var L = TestLockstep.Loop.new(515151)
+	L.run(20)
+	L.join()
+	L.run(60)
+	var h = L.host
+	var no: Array = []
+	h.resync_refused.connect(func(slot, _why): no.append(slot))
+	for i in Lockstep.RESYNC_MAX:
+		t.check(h.host_resync(1), "reload %d" % (i + 1))
+		L.run(30)
+	t.check(L.reloads >= 1 and no.is_empty(), "each one ran: %d" % L.reloads)
+	var pid: int = h.pid_of_slot(1)
+	t.check(pid >= 1 and (h._resync_log.get(pid, []) as Array).size() == Lockstep.RESYNC_MAX, "counted: %s" % [h._resync_log])
+	h.host_remove_player(1)
+	h.roster[2] = {"name": "Sam", "pid": pid, "from": h.turn}   # the same colony on its next connection
+	t.check(not h.host_resync(2) and no == [2], "back on a new connection: no more of them: %s" % [no])
+	h.roster[3] = {"name": "Bob", "pid": pid + 1, "from": h.turn}
+	t.check(h.host_resync(3), "another colony has its own count")
+	h.turn += Lockstep.RESYNC_SPAN
+	t.check(h.host_resync(2), "and five minutes later so has this one")
+	L.dispose()
+
+## C4: a colony that found no place to land moves those behind it down one: the counts move along.
+func test_net_rejoin_resync_count_moves_with_the_pid(t) -> void:
+	var L = TestLockstep.Loop.new(515152)
+	L.run(5)
+	var h = L.host
+	h._resync_log = {1: [1], 2: [2], 3: [3, 4]}
+	h._landing_failed(2)
+	t.check(h._resync_log == {1: [1], 2: [3, 4]}, "2 is gone, 3 is 2: %s" % [h._resync_log])
+	L.dispose()
