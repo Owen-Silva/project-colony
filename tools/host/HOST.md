@@ -1,0 +1,90 @@
+# Running the friends server
+
+One PC runs the world all the time. Friends join when they like, up to 6 colonies, and the world keeps their place.
+It takes about 10 minutes to set up.
+
+## You need
+
+- A Windows 10 or 11 PC that stays on and online. While the server runs, Windows will not put the PC to sleep by
+  itself. On a laptop, closing the lid still does: set "closing the lid" to "Do nothing" in Power Options.
+- The game, the same version your friends have.
+- This `host` folder, copied anywhere on that PC (Documents is fine).
+
+## Set up (once)
+
+1. Open the game, make the world, save, and close the game. (World already made on another PC? See "Move" below.)
+2. Double-click **Start Server.cmd**. The first time it asks for the game file (drag `ProjectColony.exe` onto the
+   window) and which world to run.
+3. Wait for `The server is up. Invite code: XXXX-XXXX`. That is it. Leave the window open.
+4. Optional: double-click **Start With Windows.cmd** and say yes. From the next restart the server starts by itself about
+   half a minute after the PC turns on, even before anyone signs in. No window shows then: use **Status.cmd**.
+
+If the game crashes, the server starts again by itself in a few seconds.
+
+## Let friends reach it
+
+The server only listens on its own PC. A free Cloudflare Tunnel carries friends to it; nothing on your router changes.
+If the tunnel already runs on this PC, skip this.
+
+1. In the Cloudflare dashboard: Zero Trust > Networks > Tunnels, open the tunnel (or create one).
+2. Its public hostname is `<YOUR-HOSTNAME>` and its service is `http://localhost:41730`.
+3. Copy the install command it shows for Windows and run it on the host PC as administrator:
+   `cloudflared.exe service install <YOUR-TUNNEL-TOKEN>`
+
+The token is a password. Never post it, send it, or save it in this folder. Run the tunnel on one PC only.
+
+## Invite a friend
+
+Send them the invite code (Status.cmd shows it). In the game: Multiplayer, type the code, Join. The code is only
+needed the first time; after that the server knows their PC.
+You join your own server the same way everyone does, or with **Join the Server** on the world. On the PC that hosts, you
+are the admin and need no code.
+
+## Start, stop, check
+
+| I want to | Double-click |
+|---|---|
+| Start it | Start Server.cmd |
+| Save and stop it | Stop Server.cmd |
+| See if it runs, the code, the backups | Status.cmd |
+| Run another world | Stop Server.cmd, then Change Game Or World.cmd |
+
+Always stop it with Stop Server.cmd, or Stop server in the game's pause menu. Pulling the plug can lose up to 3 minutes.
+
+## Go back to a backup
+
+The server makes a backup every 30 minutes while people play. It keeps the newest 12, plus the last one of each day for
+2 weeks. A backup holds the world, everyone's colonies and the invite code.
+
+1. **Stop Server.cmd**
+2. **Restore Backup.cmd**, and type the number of the date and time you want.
+3. **Start Server.cmd**
+
+The world as it was before the restore is kept as a backup too, so you can undo it.
+Backups are on the same PC. Once in a while copy the world's folder to a USB stick: press Win+R, paste
+`%APPDATA%\Godot\app_userdata\Project Colony\worlds`, press Enter.
+
+## Update the game
+
+Everyone needs the same version, so do it when nobody is playing.
+
+1. **Stop Server.cmd**
+2. Open the game, let it update, and close it.
+3. **Start Server.cmd**, and tell your friends to update.
+
+## Move the server to another PC
+
+1. Stop the server on the old PC. If it starts with Windows there, run **Do Not Start With Windows.cmd**.
+2. Copy the world's folder (see above) into the same place on the new PC, then follow "Set up" there from step 2.
+3. Move the tunnel: install it on the new PC and remove it from the old one (`cloudflared.exe service uninstall`).
+4. The new PC is now the admin. To keep playing your own colony from your old PC, use Link another PC in the game.
+
+Never run the same world on two PCs. They would become two different worlds.
+
+## Something is wrong
+
+- **"The world is open in the game"**: close the game. The server tries again every 30 seconds.
+- **Friends read "Could not reach the host"**: check Status.cmd says RUNNING, then check the tunnel says Healthy.
+- **Friends read "Wrong invite code"**: send the code again. Status.cmd shows the right one.
+- **Friends read something about versions**: someone has to update.
+- **Anything else**: the newest file in the `logs` folder says what happened. Do not post it: it has the invite code.

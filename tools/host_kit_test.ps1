@@ -1,0 +1,65 @@
+# Test of tools/host/ on a real Windows (cloud only; tools/cloud_host_kit_win.sh starts it). The game file is the Godot
+# exe copied into the project's folder as ProjectColony.exe: started there, it runs this project like the export does.
+param([string]$Repo, [string]$World)
+$ErrorActionPreference = 'Stop'
+$Kit = Join-Path $Repo 'hostkit'
+Copy-Item (Join-Path $Repo 'tools\host') $Kit -Recurse
+$Ps = Join-Path $Kit 'colony-host.ps1'
+$Exe = Join-Path $Repo 'ProjectColony.exe'
+$HostLog = Join-Path $Kit 'logs\host.log'
+$script:pass = 0; $script:fail = 0
+function Check([string]$what, [bool]$ok, [string]$detail = '') {
+    if ($ok) { $script:pass++; Write-Host "HOSTKIT ok    $what" } else { $script:fail++; Write-Host "HOSTKIT FAIL  $what  $detail" }
+}
+function Kit([string[]]$a) {
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Ps @a 2>&1 | Out-String
+    return @{ Out = $out; Code = $LASTEXITCODE }
+}
+function Lines([string]$pattern) { if (Test-Path $HostLog) { return @(Select-String -Path $HostLog -Pattern $pattern).Count } return 0 }
+function Wait-Lines([string]$pattern, [int]$n, [int]$sec) {
+    for ($i = 0; $i -lt $sec; $i++) { if ((Lines $pattern) -ge $n) { return $true }; Start-Sleep 1 }
+    return $false
+}
+function Start-Kit { return Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -Unattended -Exe "{1}" -World "{2}" -Port 41796' -f $Ps, $Exe, $World) }
+function Server { return Get-Process ProjectColony -ErrorAction SilentlyContinue }
+$up = 'The server is up. Invite code: [A-Z0-9-]+'
+
+$r = Kit @('-Status'); Check 'status before any setup says so' ($r.Out -match 'No server was ever set up') $r.Out
+$h = Start-Kit; [void]$h.Handle
+Check 'starts and shows the invite code' (Wait-Lines $up 1 120) (Get-Content $HostLog -Raw -ErrorAction SilentlyContinue)
+$r = Kit @('-Status'); Check 'status: running, code, not at boot' ($r.Out -match 'RUNNING since' -and $r.Out -match 'Invite code: \S+' -and $r.Out -match 'Starts with Windows: no') $r.Out
+$r = Kit @('-Unattended'); Check 'a second start leaves the first alone' ($r.Code -eq 0 -and $r.Out -match 'already being kept running' -and @(Server).Count -eq 1) $r.Out
+$r = Kit @('-Restore', '-Backup', 'latest', '-Unattended'); Check 'no restore while it runs' ($r.Code -eq 1 -and $r.Out -match 'Stop it first') $r.Out
+$old = (Server).Id; Stop-Process -Id $old -Force; $t = Get-Date
+Check 'a killed server comes back' ((Wait-Lines $up 2 120) -and (Server).Id -ne $old) ''
+Write-Host ("HOSTKIT back after {0:n0} s" -f ((Get-Date) - $t).TotalSeconds)
+$r = Kit @('-Stop'); Check 'stop saves and stops' ($r.Code -eq 0 -and $r.Out -match 'The world is saved' -and -not (Server)) $r.Out
+Check 'and the window that kept it running ends (0)' ($h.WaitForExit(15000) -and $h.ExitCode -eq 0) "exit $($h.ExitCode)"
+$r = Kit @('-Status'); Check 'status: not running, has backups' ($r.Out -match 'NOT RUNNING' -and $r.Out -match 'Backups: [1-9]') $r.Out
+$r = Kit @('-Restore', '-Backup', '2020-01-01_00-00-00', '-Unattended'); Check 'a wrong backup name changes nothing' ($r.Code -eq 1 -and $r.Out -match 'Nothing was changed') $r.Out
+$r = Kit @('-Restore', '-Backup', 'latest', '-Unattended'); Check 'restore the newest backup' ($r.Code -eq 0 -and $r.Out -match 'Restored \d{4}-') $r.Out
+
+# The port is taken: it says why, waits, and starts by itself once it can.
+$hold = New-Object System.Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 41796); $hold.Start()
+$h = Start-Kit; [void]$h.Handle
+Check 'a taken port: says so and keeps trying' (Wait-Lines 'can not start: .*41796' 1 60) (Get-Content $HostLog -Raw)
+$hold.Stop()
+Check 'then starts by itself' (Wait-Lines $up 3 90) ''
+$r = Kit @('-Stop'); Check 'stopped again' ($r.Code -eq 0 -and $h.WaitForExit(15000)) $r.Out
+
+# Start with Windows: the task, run as at boot (S4U: nobody signed in, no window).
+$r = Kit @('-AtBoot', '-Unattended'); $task = Get-ScheduledTask -TaskName 'Project Colony Server' -ErrorAction SilentlyContinue
+Check 'the start with Windows is set' ($r.Code -eq 0 -and $task) $r.Out
+if ($task) {
+    Check 'at startup, no time limit, on battery too' ($task.Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' -and $task.Settings.ExecutionTimeLimit -eq 'PT0S' -and -not $task.Settings.StopIfGoingOnBatteries -and "$($task.Principal.LogonType)" -eq 'S4U') "$($task.Settings.ExecutionTimeLimit) $($task.Principal.LogonType)"
+    Start-ScheduledTask -TaskName 'Project Colony Server'
+    Check 'the task starts the server' (Wait-Lines $up 4 120) (Get-Content $HostLog -Tail 5 | Out-String)
+    $r = Kit @('-Status'); Check 'status sees it' ($r.Out -match 'RUNNING since' -and $r.Out -match 'Starts with Windows: yes') $r.Out
+    if (Server) { Stop-Process -Id (Server).Id -Force }
+    Check 'the task brings a killed server back' (Wait-Lines $up 5 120) ''
+    $r = Kit @('-Stop'); Check 'stop works on it' ($r.Code -eq 0 -and -not (Server)) $r.Out
+    $r = Kit @('-NotAtBoot', '-Unattended'); Check 'the start with Windows is gone' ($r.Code -eq 0 -and -not (Get-ScheduledTask -TaskName 'Project Colony Server' -ErrorAction SilentlyContinue)) $r.Out
+}
+Get-Content $HostLog | ForEach-Object { Write-Host "  | $_" }
+if ($script:fail) { Write-Host "HOST KIT BAD pass=$($script:pass) fail=$($script:fail)"; exit 1 }
+Write-Host "HOST KIT OK pass=$($script:pass) fail=0"

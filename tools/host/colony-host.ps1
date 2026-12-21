@@ -1,0 +1,261 @@
+# Project Colony: keeps a friends server running on this PC. Read HOST.md first. Double-click the .cmd files next to
+# this one; they call this script with one of:
+#   (nothing)        start the server and keep it running (starts it again after a crash)
+#   -Stop            save and stop it
+#   -Status          is it running, the invite code, the newest backups
+#   -Restore         pick a backup and put it back (the server must be stopped)
+#   -AtBoot / -NotAtBoot   start with Windows, before anyone signs in / undo that (asks for administrator)
+#   -Setup           choose the game file and the world again
+# Settings are in host.json and logs in logs\, both next to this script. Windows PowerShell 5.1, plain ASCII.
+param(
+    [switch]$Stop, [switch]$Status, [switch]$Restore, [switch]$AtBoot, [switch]$NotAtBoot, [switch]$Setup,
+    [switch]$Unattended,          # no questions (the task at boot, tests)
+    [string]$Backup = '',         # -Restore: which one (a name or "latest") instead of asking
+    [string]$Exe = '', [string]$World = '', [int]$Port = 0,
+    [string]$User = ''            # -AtBoot: who the server runs as (kept across the administrator prompt)
+)
+$ErrorActionPreference = 'Stop'
+$Here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ConfigFile = Join-Path $Here 'host.json'
+$LogDir = Join-Path $Here 'logs'
+$Worlds = Join-Path $env:APPDATA 'Godot\app_userdata\Project Colony\worlds'
+$TaskName = 'Project Colony Server'
+$KeepLogs = 20
+
+function Say([string]$text) {
+    $line = '{0}  {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $text
+    Write-Host $line
+    try { Add-Content -Path (Join-Path $LogDir 'host.log') -Value $line -Encoding ASCII } catch { }
+}
+
+function Read-Config {
+    if (Test-Path $ConfigFile) { return Get-Content $ConfigFile -Raw | ConvertFrom-Json }
+    return $null
+}
+
+function Find-Worlds {
+    if (-not (Test-Path $Worlds)) { return @() }
+    $list = foreach ($d in Get-ChildItem $Worlds -Directory) {
+        $f = Join-Path $d.FullName 'meta.json'
+        if (Test-Path $f) {
+            $name = $d.Name
+            try { $name = (Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json).name } catch { }
+            [pscustomobject]@{ Id = $d.Name; Name = $name; When = (Get-Item $f).LastWriteTime }
+        }
+    }
+    return @($list | Sort-Object When -Descending)
+}
+
+function Pick([string]$title, $items, [scriptblock]$show) {
+    Write-Host ''
+    Write-Host $title
+    for ($i = 0; $i -lt $items.Count; $i++) { Write-Host ('  {0}. {1}' -f ($i + 1), (& $show $items[$i])) }
+    while ($true) {
+        $a = Read-Host 'Type its number and press Enter'
+        $n = 0
+        if ([int]::TryParse($a, [ref]$n) -and $n -ge 1 -and $n -le $items.Count) { return $items[$n - 1] }
+    }
+}
+
+function Get-Setup([bool]$again) {
+    $c = Read-Config
+    if ($null -eq $c) { $c = [pscustomobject]@{ exe = ''; world = ''; port = 41730 } }
+    if ($Exe) { $c.exe = $Exe }
+    if ($World) { $c.world = $World }
+    if ($Port) { $c.port = $Port }
+    if ($again -or -not $c.exe -or -not (Test-Path $c.exe)) {
+        $near = @((Join-Path $Here 'ProjectColony.exe'), (Join-Path (Split-Path -Parent $Here) 'ProjectColony.exe')) | Where-Object { Test-Path $_ }
+        if ($near) { $c.exe = @($near)[0] }
+        elseif ($Unattended) { throw "The game file is not there: $($c.exe). Run Start Server.cmd once by hand." }
+        else {
+            do { $c.exe = (Read-Host 'Drag ProjectColony.exe onto this window and press Enter').Trim(' "''&') } until ($c.exe -and (Test-Path $c.exe))
+        }
+    }
+    if ($again -or -not $c.world -or -not (Test-Path (Join-Path $Worlds $c.world))) {
+        if ($Unattended) { throw "The world '$($c.world)' is not on this PC. Run Start Server.cmd once by hand." }
+        $all = Find-Worlds
+        if ($all.Count -eq 0) { throw 'There is no world on this PC yet. Open the game, make a world, save, close the game, then try again.' }
+        $c.world = (Pick 'Which world is the friends server?' $all { param($w) '{0}   (last played {1:yyyy-MM-dd HH:mm})' -f $w.Name, $w.When }).Id
+    }
+    $c | ConvertTo-Json | Set-Content $ConfigFile -Encoding UTF8
+    return $c
+}
+
+# The running server of this world, from the lock the game keeps in the world's folder. $null = not running.
+function Get-Server($c) {
+    $f = Join-Path (Join-Path $Worlds $c.world) 'colony.lock'
+    if (-not (Test-Path $f)) { return $null }
+    try { $l = Get-Content $f -Raw | ConvertFrom-Json } catch { return $null }
+    if ($l.kind -ne 'server') { return $null }
+    $p = Get-Process -Id ([int]$l.pid) -ErrorAction SilentlyContinue
+    if ($p -and $p.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($c.exe)) { return $p }
+    return $null
+}
+
+function Last-Line([string]$file, [string]$pattern) {
+    if (-not (Test-Path $file)) { return '' }
+    $m = Select-String -Path $file -Pattern $pattern | Select-Object -Last 1
+    if ($m) { return $m.Line.Trim() }
+    return ''
+}
+
+function Newest-Log {
+    $f = Get-ChildItem $LogDir -Filter 'server-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.err.log' } |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($f) { return $f.FullName }
+    return ''
+}
+
+function Start-Host {
+    $c = Get-Setup $false
+    $made = $false
+    $mutex = New-Object System.Threading.Mutex($true, "Global\ProjectColonyHost-$($c.world)", [ref]$made)
+    if (-not $made) { Say 'The server is already being kept running (another window, or the start with Windows). Use Status.cmd to see it.'; return 0 }
+    try {
+        # Keep the PC awake while this runs (the screen may still turn off).
+        Add-Type -Namespace Colony -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'
+        [void][Colony.Power]::SetThreadExecutionState([uint32]2147483649)
+        $wait = 5
+        while ($true) {
+            $began = Get-Date
+            $p = Get-Server $c
+            if ($p) {
+                Say "The server is already running (process $($p.Id)). Watching it."
+                $log = Newest-Log
+                $p.WaitForExit()
+                $code = if (Last-Line $log 'COLONY SERVER STOPPED') { 0 } else { -1 }
+            } else {
+                $log = Join-Path $LogDir ('server-{0}.log' -f (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'))
+                $err = $log -replace '\.log$', '.err.log'
+                Say "Starting the server (world $($c.world))..."
+                $p = Start-Process -FilePath $c.exe -ArgumentList @('--headless', '--', '--server', ('"{0}"' -f $c.world), "--port=$($c.port)") `
+                    -WorkingDirectory (Split-Path -Parent $c.exe) -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden -PassThru
+                [void]$p.Handle     # (without this Windows PowerShell forgets the exit code)
+                $told = $false
+                while (-not $p.WaitForExit(1000)) {
+                    if (-not $told) {
+                        $ready = Last-Line $log 'COLONY SERVER READY'
+                        if ($ready -match 'code=(\S+)') { $told = $true; Say "The server is up. Invite code: $($Matches[1])" }
+                    }
+                }
+                $p.WaitForExit()
+                $code = $p.ExitCode
+                Get-ChildItem $LogDir -Filter 'server-*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip (2 * $KeepLogs) | Remove-Item -ErrorAction SilentlyContinue
+            }
+            if ($code -eq 0) { Say 'The server saved and stopped.'; return 0 }
+            if ($code -ge 2 -and $code -le 4) {
+                # It said why it can not start (the world is open in the game, the port is taken, ...): try again by itself.
+                $why = Get-Content $log -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -Last 1
+                Say "The server can not start: $why"
+                $wait = 30
+            } elseif (((Get-Date) - $began).TotalSeconds -gt 120) { $wait = 5 } else { $wait = [Math]::Min(60, $wait * 2) }
+            Say "Trying again in $wait seconds (exit code $code). To give up, close this window."
+            Start-Sleep -Seconds $wait
+        }
+    } finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
+}
+
+function Stop-Host {
+    $c = Read-Config
+    if ($null -eq $c) { Write-Host 'No server was ever set up here.'; return 0 }
+    $p = Get-Server $c
+    if (-not $p) { Write-Host 'The server is not running.'; return 0 }
+    Set-Content (Join-Path (Join-Path $Worlds $c.world) 'server.stop') '' -Encoding ASCII
+    Write-Host 'Asking the server to save and stop...'
+    if ($p.WaitForExit(60000)) { Write-Host 'Stopped. The world is saved.'; return 0 }
+    Write-Host 'It has not stopped after a minute. Look at the newest file in the logs folder.'
+    return 1
+}
+
+function Get-Backups($c) {
+    $d = Join-Path (Join-Path $Worlds $c.world) 'backups'
+    if (-not (Test-Path $d)) { return @() }
+    return @(Get-ChildItem $d -Directory | Where-Object { $_.Name -match '^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$' } | Sort-Object Name -Descending)
+}
+
+function Show-Status {
+    $c = Read-Config
+    if ($null -eq $c) { Write-Host 'No server was ever set up here. Run Start Server.cmd.'; return 1 }
+    $p = Get-Server $c
+    if ($p) {
+        Write-Host ("RUNNING since {0:yyyy-MM-dd HH:mm}, {1} MB of memory" -f $p.StartTime, [int]($p.WorkingSet64 / 1MB))
+        if ((Last-Line (Newest-Log) 'COLONY SERVER READY') -match 'code=(\S+)') { Write-Host "Invite code: $($Matches[1])" }
+    } else { Write-Host 'NOT RUNNING' }
+    $b = Get-Backups $c
+    Write-Host "World: $($c.world)"
+    Write-Host "Backups: $($b.Count)"
+    $b | Select-Object -First 5 | ForEach-Object { Write-Host "  $($_.Name)" }
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Write-Host 'Starts with Windows: yes' } else { Write-Host 'Starts with Windows: no' }
+    return 0
+}
+
+function Restore-Backup {
+    $c = Get-Setup $false
+    if (Get-Server $c) { Write-Host 'The server is running. Stop it first (Stop Server.cmd), then try again.'; return 1 }
+    $name = $Backup
+    if (-not $name) {
+        $all = Get-Backups $c
+        if ($all.Count -eq 0) { Write-Host 'There are no backups yet.'; return 1 }
+        $name = (Pick 'Go back to which backup? (date_time, newest first)' $all { param($b) $b.Name }).Name
+    }
+    $log = Join-Path $LogDir 'restore.log'
+    $p = Start-Process -FilePath $c.exe -ArgumentList @('--headless', '--', '--server', ('"{0}"' -f $c.world), "--restore=$name") `
+        -WorkingDirectory (Split-Path -Parent $c.exe) -RedirectStandardOutput $log -RedirectStandardError ($log -replace '\.log$', '.err.log') -WindowStyle Hidden -PassThru
+    [void]$p.Handle
+    $p.WaitForExit()
+    if ($p.ExitCode -eq 0 -and (Last-Line $log 'COLONY SERVER RESTORED') -match 'backup=(\S+) kept=(\S+)') {
+        Say "Restored $($Matches[1]). The world as it was before is kept as backup $($Matches[2])."
+        Write-Host 'Now start the server again (Start Server.cmd).'
+        return 0
+    }
+    Write-Host 'Nothing was changed:'
+    Get-Content $log | Where-Object { $_.Trim() } | Select-Object -Last 2 | Write-Host
+    return 1
+}
+
+function Set-AtBoot([bool]$on) {
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $User) { $script:User = $me.Name }
+    if ($on) { [void](Get-Setup $false) }
+    if (-not ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Write-Host 'Windows will ask for permission.'
+        $what = if ($on) { '-AtBoot' } else { '-NotAtBoot' }
+        $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}" {1} -Unattended -User "{2}"' -f $PSCommandPath, $what, $User)
+        $there = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+        if ($there -eq $on) { Write-Host 'Done.'; return 0 }
+        Write-Host 'That did not work (was the permission given?).'
+        return 1
+    }
+    if (-not $on) {
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+        Write-Host 'The server no longer starts with Windows.'
+        return 0
+    }
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $Here `
+        -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Unattended' -f $PSCommandPath)
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $trigger.Delay = 'PT30S'
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew `
+        -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1)
+    # S4U: runs as you without anyone signed in, and without storing your password.
+    $who = New-ScheduledTaskPrincipal -UserId $User -LogonType S4U -RunLevel Limited
+    [void](Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $set -Principal $who -Force)
+    Write-Host 'The server now starts with Windows, about half a minute after the PC turns on.'
+    return 0
+}
+
+[void](New-Item -ItemType Directory -Force $LogDir)
+$rc = 0
+try {
+    if ($Stop) { $rc = Stop-Host }
+    elseif ($Status) { $rc = Show-Status }
+    elseif ($Restore) { $rc = Restore-Backup }
+    elseif ($AtBoot) { $rc = Set-AtBoot $true }
+    elseif ($NotAtBoot) { $rc = Set-AtBoot $false }
+    elseif ($Setup) { [void](Get-Setup $true); Write-Host 'Saved.' }
+    else { $rc = Start-Host }
+} catch {
+    Say "Problem: $($_.Exception.Message)"
+    $rc = 1
+}
+exit $rc
