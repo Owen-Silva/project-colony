@@ -355,6 +355,9 @@ func test_pacts_shell_in_flight(t) -> void:
 		var hurt: bool = not a.is_live(foe) or _hpq(a, foe) < h0
 		t.check(hurt != pact_on, "12 shells in the air, pact %s: hurt %s" % [pact_on, hurt])
 
+## Two squads of soldiers beside each other. They stand on guard: a player's squad starts a fight with another player
+## only on an attack, engage, guard or blockade order (orders_army.gd pvp_intent), so two squads without an order stand
+## side by side for ever, also at war. The guard order outlives the pact, so the same two squads fight again after it.
 func test_pacts_live_fight_stops(t) -> void:
 	var w := WB._duo(t, WB.SEED_B)
 	if w.is_empty():
@@ -365,12 +368,14 @@ func test_pacts_live_fight_stops(t) -> void:
 	var h: Vector2i = s.players[0].colony.home
 	var at: Vector2i = s._raid_spawn_tile(h.x, h.y + 10)
 	WB._apply_now(s, [CA.army_spawn(0, "militia", AD.player_faction(0), at.x, at.y, 8), CA.army_spawn(0, "militia", AD.player_faction(1), at.x + 3, at.y, 8)])
+	for pid in 2:
+		WB._apply_now(s, [WB._by(CA.army_order(0, [WT._squad_of(s, _fac(pid))], "guard", at.x + 3 * pid, at.y), pid)])
 	var h0 := _hp_of(s, 1)
 	var ticks := 0
 	while _hp_of(s, 1) >= h0 and ticks < 400:
 		s.step()
 		ticks += 1
-	t.check(ticks < 400, "the squads fight on their own at war (%d ticks)" % ticks)
+	t.check(ticks < 400, "two squads on guard fight at war (%d ticks)" % ticks)
 	_pact(s, 1, 0, "offer", "peace")
 	_pact(s, 0, 1, "accept", "peace")
 	var a0 := _hp_of(s, 0)
@@ -383,10 +388,11 @@ func test_pacts_live_fight_stops(t) -> void:
 	_pact(s, 1, 0, "break", "peace")
 	s.tick += Rel.PACT_NOTICE_TICKS - 20     # (jump over most of the notice)
 	var seen: int = s.events.size()
+	a0 = _hp_of(s, 0)
 	b0 = _hp_of(s, 1)
 	for i in 18:
 		s.step()
-	t.check(s.relations.pact_of(0, 1) == 1 and _hp_of(s, 1) >= b0, "quiet to the end of the notice")
+	t.check(s.relations.pact_of(0, 1) == 1 and _hp_of(s, 0) >= a0 and _hp_of(s, 1) >= b0, "quiet to the end of the notice")
 	for i in 400:
 		s.step()
 	t.check(s.relations.pact_of(0, 1) == 0 and (_hp_of(s, 1) < b0 or _hp_of(s, 0) < a0), "and they fight again after it")
