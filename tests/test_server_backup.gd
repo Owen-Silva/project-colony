@@ -148,7 +148,7 @@ func scene_test_server_backup_restore(t) -> void:
 	var sim = Sim.new()
 	t.check(store.load_sim(id, sim) == "", "loads")
 	sim.tick = tick0 + 5000
-	store.save_sim(id, sim, "test")
+	store.save_sim(id, sim, 1)
 	var code := FileAccess.get_file_as_string(wd + "mp.json")
 	_put(wd + "mp.json", "{\"code\":\"OTHER\"}")
 	# Held by a running server: refused, nothing changed.
