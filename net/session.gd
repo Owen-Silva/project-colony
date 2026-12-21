@@ -1113,6 +1113,8 @@ func _pid_banned(pid: int) -> bool:
 ## Host (server): admin {op, pid, id} from a client. Only the peer playing colony 0 may; anyone else gets NOT_ADMIN.
 func _admin_msg(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
+	if p.state != "joining" and p.state != "active":   # net-fix B6: not a player (yet): no answer, no work for the admin
+		return
 	var op := _str(m.get("op"))
 	var pid := _num(m.get("pid"))
 	if server and (op == "grant" or op == "deny"):   # the answer to a world_ask (normal hosting: admin_result as before)
@@ -1136,7 +1138,8 @@ func _admin_msg(id: int, m: Dictionary) -> void:
 		_log("admin %s colony %d: %s" % [op, pid, why if why != "" else "done"])
 	if _peers.has(id) and String(p.state) != "closing":
 		_queue(id, JSON.stringify({"t": "admin_result", "op": op, "why": why}))
-		_send_admin_info()
+		if int(p.pid) == 0:   # net-fix B6: (nobody else's words changed anything the admin sees)
+			_send_admin_info()
 
 ## Host (server): the admin's view {code, claims, links, pcs, banned} to every peer playing colony 0.
 func _send_admin_info() -> void:
