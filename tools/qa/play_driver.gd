@@ -76,7 +76,10 @@ var cfg := {"seed": 7, "diff": "chill", "name": "", "minutes": 60.0, "real": 50.
 	"zoom": 1.0, "ff": 1, "tour": -2.0, "stuck": 6.0, "out": "user://qa_play", "world": "survival",
 	"continue": "", "prev": "", "save": 1,
 	"citizens": "default", "sbstart": "town", "laws": "", "status": 5.0, "stage4": 1,
-	"v2tour": -1.0, "charter_assist": -1.0, "build_assist": -1.0, "tech_assist": -1.0}
+	"v2tour": -1.0, "charter_assist": -1.0, "build_assist": -1.0, "tech_assist": -1.0,
+	"snap": 0.0}
+# Lane play-1221: --snap=N takes a plain shot of whatever is on screen every N game minutes (snap_<game min>.png), to
+# read the game as a new player sees it between milestones. 0 = off.
 # Lane play-1216: --v2tour=<game min> runs tools/qa/play_v02x.gd's late tour (army, outpost, dock, letters) at that
 # minute when no charter came first (after a charter it runs on econ day 1 anyway); --charter_assist=<game min>: if no
 # Town Hall stands by then, ASSIST unlocks Civics and tops the store (and the public share) up to the hall's cost, so
@@ -149,6 +152,7 @@ func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	qa = QALib.new(self, String(cfg.out))
+	qa.clip_scan = true
 	qa.main = main
 	v2 = V2.new(self)
 	_run.call_deferred()
@@ -695,6 +699,9 @@ func _play() -> void:
 		p._note()
 		await _milestones()
 		_status()
+		if float(cfg.snap) > 0.0 and qa.game_min() >= _next_snap:
+			_next_snap = qa.game_min() + float(cfg.snap)
+			await qa.shot("snap_%03d" % int(qa.game_min()))
 		if String(cfg.stop) == "complete":
 			# first parts and the whole tech tree (lane qanight-play); v0.2.1: the v0.2.0 tree (BASE_NODE_COUNT), as
 			# the modern military nodes are optional and a normal game may never research them
@@ -2531,6 +2538,7 @@ func _tour_trade() -> void:
 
 var status_rows: Array = []
 var _next_status := 0.0
+var _next_snap := 0.0
 var _alive := {}
 var deaths := 0
 var s4 := ""                 # "" working, "done"
