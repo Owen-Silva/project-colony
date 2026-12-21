@@ -63,6 +63,7 @@ const NO_CALL := 1 << 62   # _call_tick: no shelter call due
 ## sim never reads a clock (the no-float / no-clock scans), so build_us / stamp_us stay 0 outside a bench.
 static var us_clock := Callable()
 static var _gen_seq := 0   # stamp ids (equality only: never hashed, never changes an answer)
+static var eager := false  # tests / bench: fill the whole table at every stamp (same answers as the lazy cells)
 
 const DIR_DX := [1, 1, 0, -1, -1, -1, 0, 1]
 const DIR_DY := [0, 1, 1, 1, 0, -1, -1, -1]
@@ -76,6 +77,12 @@ class State:
 	var tab := PackedByteArray()          # TAB_W x TAB_H env bytes
 	var view := PackedInt32Array()        # V_N ints per system alive at `at` (forced ones included)
 	var eta := {}                         # incoming() cache for `at`: key -> Vector4i
+	var row0 := PackedInt32Array()        # row index of `sys` (per list build): row j's systems are
+	var rowi := PackedInt32Array()        #   rowi[row0[j] .. row0[j + 1]) (S_N offsets, list order), every row a
+	                                      #   system can touch over its whole life
+	var lz := PackedInt32Array()          # table cells worked out one by one for `at`: byte | 256 (0 = not yet)
+	var tab_at := -1                      # tick `tab` was filled for (the whole table: army, render, tests)
+	var view_at := -1                     # tick `view` was built for
 	var gen := 0                          # this stamp's id (unique in the process; colony caches compare it)
 	var build_us := 0                     # last list rebuild / stamp cost (bench report only)
 	var stamp_us := 0
@@ -228,6 +235,44 @@ static func _build(sim, st: State, e: int) -> void:
 				_spawn(sim, seed_s, ee, c, t0, out)
 	st.sys = out
 	st.epoch = e
+	_index(st)
+
+## Row index of the list: each system under every table row its disc can touch from birth to death (y drifts by
+## vy only, so a few rows each). Cells and eta scans read one row's systems, in list order, not the whole list.
+static func _index(st: State) -> void:
+	var s := st.sys
+	var n := s.size() / S_N
+	var lo := PackedInt32Array()
+	lo.resize(n)
+	var hi := PackedInt32Array()
+	hi.resize(n)
+	var cnt := PackedInt32Array()
+	cnt.resize(WD.TAB_H + 1)
+	cnt.fill(0)
+	for q in n:
+		var o := q * S_N
+		var y0 := s[o + S_Y]
+		var y1 := y0 + s[o + S_VY] * (s[o + S_DIE] - s[o + S_BORN])
+		var r := s[o + S_R]
+		var ya := clampi(mini(y0, y1), 0, Defs.WORLD_H_SUB - 1) >> 8
+		var yb := clampi(maxi(y0, y1), 0, Defs.WORLD_H_SUB - 1) >> 8
+		var j0 := maxi((ya - r) >> WD.TAB_CELL_SHIFT, 0)
+		var j1 := mini((yb + r) >> WD.TAB_CELL_SHIFT, WD.TAB_H - 1)
+		lo[q] = j0
+		hi[q] = j1
+		for j in range(j0, j1 + 1):
+			cnt[j + 1] += 1
+	for j in WD.TAB_H:
+		cnt[j + 1] += cnt[j]
+	var idx := PackedInt32Array()
+	idx.resize(cnt[WD.TAB_H])
+	var pos := cnt.duplicate()
+	for q in n:
+		for j in range(lo[q], hi[q] + 1):
+			idx[pos[j]] = q * S_N
+			pos[j] += 1
+	st.row0 = cnt
+	st.rowi = idx
 
 ## Stamp one disc (centre tile cx, cy; radius r tiles) into the table: every cell the disc touches. Higher
 ## level wins, then higher kind; a tie keeps the first (list order is deterministic). `over`: a forced system (the
@@ -255,11 +300,94 @@ static func _put(tab: PackedByteArray, cx: int, cy: int, r: int, b: int, over: b
 			if over or key > (tab[k] & 31):
 				tab[k] = b
 
-static func _stamp(sim, st: State, a: int) -> void:
+## Does the disc (centre tile cx, cy; radius r tiles) reach table cell (i, j)? Exactly the cells _put writes.
+static func _covers(cx: int, cy: int, r: int, i: int, j: int) -> bool:
+	if j < maxi((cy - r) >> WD.TAB_CELL_SHIFT, 0) or j > mini((cy + r) >> WD.TAB_CELL_SHIFT, WD.TAB_H - 1):
+		return false
+	var y0 := j << WD.TAB_CELL_SHIFT
+	var dy := maxi(maxi(y0 - cy, cy - y0 - 255), 0)
+	var dy2 := dy * dy
+	var r2 := r * r
+	if dy2 > r2:
+		return false
+	var i0 := (cx - r) >> WD.TAB_CELL_SHIFT
+	var i1 := (cx + r) >> WD.TAB_CELL_SHIFT
+	var ii := i0 + posmod(i - i0, WD.TAB_W)
+	while ii <= i1:
+		var x0 := ii << WD.TAB_CELL_SHIFT
+		var dx := maxi(maxi(x0 - cx, cx - x0 - 255), 0)
+		if dx * dx + dy2 <= r2:
+			return true
+		ii += WD.TAB_W
+	return false
+
+## One table cell at the stamp's tick, as _fill would write it: row j's natural systems in list order (higher
+## level, then kind, wins; a tie keeps the first), then the forced ones (last wins).
+static func _cell(sim, st: State, i: int, j: int) -> int:
+	var a := st.at
+	var s := st.sys
+	var rowi := st.rowi
+	var v := 0
+	for q in range(st.row0[j], st.row0[j + 1]):
+		var o := rowi[q]
+		var born := s[o + S_BORN]
+		if born > a or s[o + S_DIE] <= a:
+			continue
+		var dt := a - born
+		var cx := posmod(s[o + S_X] + s[o + S_VX] * dt, Defs.WORLD_W_SUB) >> 8
+		var cy := clampi(s[o + S_Y] + s[o + S_VY] * dt, 0, Defs.WORLD_H_SUB - 1) >> 8
+		if _covers(cx, cy, s[o + S_R], i, j):
+			var b := s[o + S_KIND] | (s[o + S_LEVEL] << 3) | (s[o + S_DIR] << 5)
+			if (b & 31) > (v & 31):
+				v = b
+	var f: PackedInt32Array = sim.wx_force
+	var p := 0
+	while p < f.size():
+		if f[p + F_BORN] <= a and f[p + F_DIE] > a and _covers(f[p + F_X], f[p + F_Y], WD.FORCE_RADIUS, i, j):
+			v = f[p + F_KIND] | (f[p + F_LEVEL] << 3)
+		p += F_N
+	return v
+
+## New stamp for st.at: the cells, the whole table, the view and the eta cache go stale (worked out when asked).
+static func _stamp(st: State) -> void:
+	if st.lz.size() != WD.TAB_W * WD.TAB_H:
+		st.lz.resize(WD.TAB_W * WD.TAB_H)
+	st.lz.fill(0)
+	st.tab_at = -1
+	st.view_at = -1
+	st.eta.clear()
+	_gen_seq += 1
+	st.gen = _gen_seq
+
+## The whole table for st.at (the army reads it per unit; render and tests read it too).
+static func _fill(sim, st: State) -> void:
+	var a := st.at
 	var tab := st.tab
 	if tab.size() != WD.TAB_W * WD.TAB_H:
 		tab.resize(WD.TAB_W * WD.TAB_H)
 	tab.fill(0)
+	var s := st.sys
+	var o := 0
+	while o < s.size():
+		var born := s[o + S_BORN]
+		if born <= a and s[o + S_DIE] > a:
+			var dt := a - born
+			var xs := posmod(s[o + S_X] + s[o + S_VX] * dt, Defs.WORLD_W_SUB)
+			var ys := clampi(s[o + S_Y] + s[o + S_VY] * dt, 0, Defs.WORLD_H_SUB - 1)
+			_put(tab, xs >> 8, ys >> 8, s[o + S_R], s[o + S_KIND] | (s[o + S_LEVEL] << 3) | (s[o + S_DIR] << 5))
+		o += S_N
+	var f: PackedInt32Array = sim.wx_force
+	o = 0
+	while o < f.size():
+		if f[o + F_BORN] <= a and f[o + F_DIE] > a:
+			_put(tab, f[o + F_X], f[o + F_Y], WD.FORCE_RADIUS, f[o + F_KIND] | (f[o + F_LEVEL] << 3), true)
+		o += F_N
+	st.tab = tab
+	st.tab_at = a
+
+## The live view for st.at (render / HUD).
+static func _view(sim, st: State) -> void:
+	var a := st.at
 	var s := st.sys
 	var f: PackedInt32Array = sim.wx_force
 	var view := PackedInt32Array()
@@ -270,13 +398,9 @@ static func _stamp(sim, st: State, a: int) -> void:
 		var born := s[o + S_BORN]
 		if born <= a and s[o + S_DIE] > a:
 			var dt := a - born
-			var xs := posmod(s[o + S_X] + s[o + S_VX] * dt, Defs.WORLD_W_SUB)
-			var ys := clampi(s[o + S_Y] + s[o + S_VY] * dt, 0, Defs.WORLD_H_SUB - 1)
-			var r := s[o + S_R]
-			_put(tab, xs >> 8, ys >> 8, r, s[o + S_KIND] | (s[o + S_LEVEL] << 3) | (s[o + S_DIR] << 5))
-			view[w] = xs
-			view[w + 1] = ys
-			view[w + 2] = r
+			view[w] = posmod(s[o + S_X] + s[o + S_VX] * dt, Defs.WORLD_W_SUB)
+			view[w + 1] = clampi(s[o + S_Y] + s[o + S_VY] * dt, 0, Defs.WORLD_H_SUB - 1)
+			view[w + 2] = s[o + S_R]
 			view[w + 3] = s[o + S_KIND]
 			view[w + 4] = s[o + S_LEVEL]
 			view[w + 5] = s[o + S_VX]
@@ -287,11 +411,8 @@ static func _stamp(sim, st: State, a: int) -> void:
 	o = 0
 	while o < f.size():
 		if f[o + F_BORN] <= a and f[o + F_DIE] > a:
-			var fx := f[o + F_X]
-			var fy := f[o + F_Y]
-			_put(tab, fx, fy, WD.FORCE_RADIUS, f[o + F_KIND] | (f[o + F_LEVEL] << 3), true)
-			view[w] = fx * Defs.SUB
-			view[w + 1] = fy * Defs.SUB
+			view[w] = f[o + F_X] * Defs.SUB
+			view[w + 1] = f[o + F_Y] * Defs.SUB
 			view[w + 2] = WD.FORCE_RADIUS
 			view[w + 3] = f[o + F_KIND]
 			view[w + 4] = f[o + F_LEVEL]
@@ -301,11 +422,8 @@ static func _stamp(sim, st: State, a: int) -> void:
 			w += V_N
 		o += F_N
 	view.resize(w)
-	st.tab = tab
 	st.view = view
-	st.eta.clear()
-	_gen_seq += 1
-	st.gen = _gen_seq
+	st.view_at = a
 
 ## Rebuild the derived caches for the current aligned tick (no-op when already current, or while the flag is off).
 ## The sim calls it at the top of every weather tick and after a load; safe to call cold at any tick.
@@ -325,7 +443,9 @@ static func refresh(sim) -> void:
 		st.build_us = t1 - t0
 		t0 = t1
 	st.at = a
-	_stamp(sim, st, a)
+	_stamp(st)
+	if eager:
+		_fill(sim, st)
 	st.stamp_us = (us_clock.call() if clk else 0) - t0
 
 ## Mark the table stale (the forced list changed); the next refresh() restamps the same aligned tick.
@@ -374,10 +494,19 @@ static func clear_force(sim) -> void:
 static func cell_at(sim, tx: int, ty: int) -> int:
 	if sim == null or not sim.weather_on or sim.wxs == null:
 		return 0
-	var tab: PackedByteArray = sim.wxs.tab
-	if tab.is_empty():
+	var st: State = sim.wxs
+	if st.at < 0:
 		return 0
-	return tab[clampi(ty >> WD.TAB_CELL_SHIFT, 0, WD.TAB_H - 1) * WD.TAB_W + (posmod(tx, Defs.WORLD_W) >> WD.TAB_CELL_SHIFT)]
+	var j := clampi(ty >> WD.TAB_CELL_SHIFT, 0, WD.TAB_H - 1)
+	var i := posmod(tx, Defs.WORLD_W) >> WD.TAB_CELL_SHIFT
+	var k := j * WD.TAB_W + i
+	if st.tab_at == st.at:
+		return st.tab[k]
+	var v := st.lz[k]
+	if v == 0:
+		v = _cell(sim, st, i, j) | 256
+		st.lz[k] = v
+	return v & 255
 
 static func kind_at(sim, tx: int, ty: int) -> int:
 	return cell_at(sim, tx, ty) & 7
@@ -496,7 +625,10 @@ static func _scan(sim, st: State, tx: int, ty: int, storm_only: bool) -> Vector4
 	var out := Vector4i(-1, 0, 0, 0)
 	var steps := WD.WARN / WD.ETA_STEP
 	var s := st.sys
-	var nat := s.size() / S_N
+	var rowi := st.rowi
+	var rj := clampi(cj, 0, WD.TAB_H - 1)   # a row off the map: the edge row's list holds every system that reaches it
+	var q0 := st.row0[rj]
+	var nat := st.row0[rj + 1] - q0   # only the systems that can ever touch row cj, in list order
 	var f: PackedInt32Array = sim.wx_force
 	for i in nat + f.size() / F_N:
 		var x0: int
@@ -508,7 +640,7 @@ static func _scan(sim, st: State, tx: int, ty: int, storm_only: bool) -> Vector4
 		var r: int
 		var b: int
 		if i < nat:   # life and kind first: most systems are culled before their position is read
-			var o := i * S_N
+			var o := rowi[q0 + i]
 			born = s[o + S_BORN]
 			die = s[o + S_DIE]
 			if die <= a or born > a + WD.WARN:
@@ -620,10 +752,31 @@ static func grace_pct(c) -> int:
 ## The sim's per-tick hook for one colony (after the night / sun fields are set): its home's weather, storm, slow,
 ## Hard shelter call (a storm here or due within STORM_CALL) and Hard snow cold. `call`, `cold`: the night values.
 static func apply_colony(sim, c, call: bool, cold: bool) -> void:
+	var st: State = sim.wxs
 	var hx: int = c.home.x
 	var hy: int = c.home.y
+	var hk := hx * 16384 + hy
+	var key := int(sim.day) * 64 + int(c.difficulty) * 4 + (2 if c.rain_s > 0 else 0) + \
+		(1 if c.drought_days >= WD.DROUGHT_ONSET_DAYS else 0)
+	if st == null or st.at < 0 or c.wx_ap_gen != st.gen or c.wx_ap_home != hk or c.wx_ap_key != key:
+		_apply_fields(sim, c, hx, hy)
+		c.wx_ap_gen = st.gen if st != null and st.at >= 0 else -1
+		c.wx_ap_home = hk
+		c.wx_ap_key = key
+	var o: int = c.wx_ap_out
+	var storm := (o & 256) != 0
+	c.storm_now = storm
+	c.move_pct = o & 255
+	if (o & 1024) != 0 and not call:   # Hard: the shelter call
+		call = storm or int(sim.tick) >= _call_tick(sim, c, hx, hy)
+	c.night_call = call
+	c.cold_now = cold or (o & 512) != 0
+
+## apply_colony's fields from the home cell, the season, the difficulty and the counters; cached on the colony per
+## (stamp, home, day, difficulty, wet ground, drought) in wx_ap_*: wx_ap_out = move % | storm << 8 | snow cold << 9
+## | shelter call on << 10.
+static func _apply_fields(sim, c, hx: int, hy: int) -> void:
 	var b := cell_at(sim, hx, hy)
-	var k := b & 7
 	var d: int = c.difficulty
 	var storm := stormy(b)
 	c.wx_on = true
@@ -631,15 +784,8 @@ static func apply_colony(sim, c, call: bool, cold: bool) -> void:
 	c.wx_season = season_at(int(sim.day), hy)
 	c.grace_pct = grace_pct(c)
 	c.crop_pct = crop_pct(c)
-	c.storm_now = storm
-	c.move_pct = move_pct_b(b)
-	if WD.SHELTER[d] and not call:
-		if storm:
-			call = true
-		else:
-			call = int(sim.tick) >= _call_tick(sim, c, hx, hy)
-	c.night_call = call
-	c.cold_now = cold or (WD.SNOW_COLD[d] and k == SNOW)
+	c.wx_ap_out = move_pct_b(b) | (256 if storm else 0) | (512 if WD.SNOW_COLD[d] and (b & 7) == SNOW else 0) | \
+		(1024 if WD.SHELTER[d] else 0)
 
 ## The first tick of colony c's Hard shelter call (a storm due within Defs.STORM_CALL at home), cached on the colony
 ## per table stamp and home: tick >= it  <=>  storm_eta(home) in [0, STORM_CALL] at that tick (eta falls one per tick
@@ -674,14 +820,20 @@ static func count_colony(sim, c) -> void:
 static func table(sim) -> PackedByteArray:
 	if not on(sim) or sim.wxs == null:
 		return PackedByteArray()
-	return sim.wxs.tab
+	var st: State = sim.wxs
+	if st.at >= 0 and st.tab_at != st.at:
+		_fill(sim, st)
+	return st.tab
 
 ## The systems alive at the table's tick, V_N ints each: x, y (SUB), radius (tiles), kind, level, vx, vy (SUB per
 ## tick), die tick. Read-only. Forced systems included (vx = vy = 0).
 static func live(sim) -> PackedInt32Array:
 	if not on(sim) or sim.wxs == null:
 		return PackedInt32Array()
-	return sim.wxs.view
+	var st: State = sim.wxs
+	if st.at >= 0 and st.view_at != st.at:
+		_view(sim, st)
+	return st.view
 
 ## The tick the table / live view were built for (-1 none).
 static func table_tick(sim) -> int:

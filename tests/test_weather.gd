@@ -504,3 +504,187 @@ func test_weather_save_round_trip_and_refusal(t) -> void:
 ## The v8 build's rule (save_system.gd at 7a1c5a88): 1..7, or 8 with a "sun" key.
 func _pre_weather_reads(v: int, has_sun: bool) -> bool:
 	return (v >= 1 and v <= 7) or (v == 8 and has_sun)
+
+# --- lazy table / row index / apply cache: same answers as the full table -----------------------------------------
+
+## Every cell worked out on its own (cell_at before anything fills the table) == the whole table, gen 1 and gen 2,
+## across epochs, with forced systems on top of the natural ones.
+func test_weather_lazy_cells_equal_table(t) -> void:
+	var bad := 0
+	var probes := 0
+	var seen := 0
+	for gen in [0, Sim.GEN_GAME]:
+		var s = _wx_world(Defs.Difficulty.HARD, gen)
+		var tk := 2 * WD.EPOCH + 90
+		for p in 10:
+			_at(s, tk)
+			if p == 4 or p == 7:   # forced systems over live natural ones (force restamps the same tick)
+				var lv: PackedInt32Array = Weather.live(s)
+				for o in range(0, mini(lv.size(), 3 * Weather.V_N), Weather.V_N):
+					Weather.force(s, [Weather.FOG, Weather.SNOW, Weather.CLEAR][o / Weather.V_N % 3],
+						lv[o + Weather.V_X] / Defs.SUB + 100, lv[o + Weather.V_Y] / Defs.SUB, 30 * 300, 2)
+			t.check(s.wxs.tab_at != s.wxs.at, "gen %d probe %d: the table was filled before any read" % [gen, p])
+			var lazy := PackedByteArray()
+			lazy.resize(WD.TAB_W * WD.TAB_H)
+			for j in WD.TAB_H:
+				for i in WD.TAB_W:
+					var b: int = Weather.cell_at(s, (i << WD.TAB_CELL_SHIFT) + (i * 37 + j * 11) % 256, (j << WD.TAB_CELL_SHIFT) + (j * 53) % 256)
+					lazy[j * WD.TAB_W + i] = b
+					if b != 0:
+						seen += 1
+			var full: PackedByteArray = Weather.table(s)
+			probes += 1
+			if lazy != full:
+				bad += 1
+				var n := 0
+				for k in full.size():
+					if lazy[k] != full[k]:
+						n += 1
+				t.check(false, "gen %d tick %d: %d lazy cells differ from the table" % [gen, tk, n])
+			# the table read now serves cell_at
+			t.check(Weather.cell_at(s, 300, 300) == full[1 * WD.TAB_W + 1], "cell_at after the fill")
+			tk += 2311 * WD.REFRESH / 7
+	t.check(bad == 0 and probes == 20, "lazy != table at %d of %d probes" % [bad, probes])
+	t.check(seen > 100, "only %d weather cells seen (the probes see no weather)" % seen)
+
+## The eta scan over the row index == the scan over the whole list (the pre-index algorithm, kept here).
+func test_weather_scan_matches_reference(t) -> void:
+	var bad := 0
+	var hits := 0
+	var n := 0
+	for gen in [0, Sim.GEN_GAME]:
+		var s = _wx_world(Defs.Difficulty.HARD, gen)
+		var tk := 3 * WD.EPOCH + 30
+		for p in 4:
+			_at(s, tk)
+			if p == 2:
+				var lv: PackedInt32Array = Weather.live(s)
+				if lv.size() >= Weather.V_N:
+					Weather.force(s, Weather.RAIN, lv[Weather.V_X] / Defs.SUB + 300, lv[Weather.V_Y] / Defs.SUB, 30 * 300, 3)
+			var rows := range(0, WD.TAB_H, 2)
+			rows.append(WD.TAB_H - 1)
+			for j in rows:
+				for i in range(j % 4, WD.TAB_W, 4):
+					var tx := (i << WD.TAB_CELL_SHIFT) + (i * 29 + j * 7) % 256
+					var ty := (j << WD.TAB_CELL_SHIFT) + (i * 13) % 256
+					for so in [false, true]:
+						var got: Vector4i = Weather._scan(s, s.wxs, tx, ty, so)
+						var want := _scan_ref(s, s.wxs, tx, ty, so)
+						n += 1
+						if got.x >= 0:
+							hits += 1
+						if got != want:
+							bad += 1
+							if bad <= 3:
+								t.check(false, "gen %d tick %d tile %d,%d storm_only %s: %s != %s" % [gen, tk, tx, ty, so, got, want])
+			tk += 5 * WD.EPOCH / 3 + 60
+	t.check(bad == 0, "scan != reference at %d of %d" % [bad, n])
+	t.check(hits > n / 20, "only %d of %d scans see weather coming" % [hits, n])
+
+## The pre-index _scan: every natural system in list order, then the forced ones.
+func _scan_ref(sim, st, tx: int, ty: int, storm_only: bool) -> Vector4i:
+	var a: int = st.at
+	var ci := tx >> WD.TAB_CELL_SHIFT
+	var cj := ty >> WD.TAB_CELL_SHIFT
+	var best := -1
+	var bkey := -1
+	var out := Vector4i(-1, 0, 0, 0)
+	var s: PackedInt32Array = st.sys
+	var f: PackedInt32Array = sim.wx_force
+	var nat := s.size() / Weather.S_N
+	for i in nat + f.size() / Weather.F_N:
+		var x0: int
+		var y0: int
+		var vx := 0
+		var vy := 0
+		var born: int
+		var die: int
+		var r: int
+		var b: int
+		if i < nat:
+			var o := i * Weather.S_N
+			born = s[o + Weather.S_BORN]
+			die = s[o + Weather.S_DIE]
+			b = s[o + Weather.S_KIND] | (s[o + Weather.S_LEVEL] << 3) | (s[o + Weather.S_DIR] << 5)
+			x0 = s[o + Weather.S_X]
+			y0 = s[o + Weather.S_Y]
+			vx = s[o + Weather.S_VX]
+			vy = s[o + Weather.S_VY]
+			r = s[o + Weather.S_R]
+		else:
+			var o := (i - nat) * Weather.F_N
+			born = f[o + Weather.F_BORN]
+			die = f[o + Weather.F_DIE]
+			b = f[o + Weather.F_KIND] | (f[o + Weather.F_LEVEL] << 3)
+			x0 = f[o + Weather.F_X] * Defs.SUB
+			y0 = f[o + Weather.F_Y] * Defs.SUB
+			r = WD.FORCE_RADIUS
+		if die <= a or born > a + WD.WARN or (b & 7) == Weather.CLEAR or (storm_only and not Weather.stormy(b)):
+			continue
+		for k in WD.WARN / WD.ETA_STEP + 1:
+			var tk := a + k * WD.ETA_STEP
+			if tk >= die or (best >= 0 and k * WD.ETA_STEP > best):
+				break
+			if tk < born:
+				continue
+			var cx := posmod(x0 + vx * (tk - born), Defs.WORLD_W_SUB) >> 8
+			var cy := clampi(y0 + vy * (tk - born), 0, Defs.WORLD_H_SUB - 1) >> 8
+			if Weather._touches(cx, cy, r, ci, cj):
+				var e := k * WD.ETA_STEP
+				if best < 0 or e < best or (b & 31) > bkey:
+					best = e
+					bkey = b & 31
+					out = Vector4i(e, b & 7, (b >> 3) & 3, (b >> 5) & 7)
+				break
+	return out
+
+## Two Hard worlds, ticked side by side across an epoch with storms, snow and a difficulty switch at home: one the
+## old way (the whole table at every stamp, apply_colony worked out every tick), one lazy with the apply cache. The
+## colony's weather fields every tick and the state hash every 30 ticks match.
+func test_weather_eager_equals_lazy(t) -> void:
+	var a = _wx_world(Defs.Difficulty.HARD, Sim.GEN_GAME)
+	var b = _wx_world(Defs.Difficulty.HARD, Sim.GEN_GAME)
+	a.tick = 3 * WD.EPOCH - 600
+	b.tick = a.tick
+	var hx: int = a.colony.home.x
+	var hy: int = a.colony.home.y
+	var hash_bad := 0
+	var field_bad := 0
+	var storms := 0
+	var cold := 0
+	for i in 1500:
+		for s in [a, b]:
+			if i == 100:
+				Weather.force(s, Weather.RAIN, hx, hy, 30 * 10, 3)
+			elif i == 520:
+				Weather.force(s, Weather.SNOW, hx + 200, hy, 30 * 12, 3)
+			elif i == 700:
+				s.colony.difficulty = Defs.Difficulty.CHILL
+			elif i == 820:
+				s.colony.difficulty = Defs.Difficulty.HARD
+			elif i == 900:
+				Weather.clear_force(s)
+		a.colony.wx_ap_gen = -1   # the old way: apply_colony from scratch every tick
+		Weather.eager = true
+		a.step()
+		Weather.eager = false
+		b.step()
+		var ca = a.colony
+		var cb = b.colony
+		if ca.wx_cell != cb.wx_cell or ca.move_pct != cb.move_pct or ca.storm_now != cb.storm_now or ca.night_call != cb.night_call \
+				or ca.cold_now != cb.cold_now or ca.crop_pct != cb.crop_pct or ca.grace_pct != cb.grace_pct or ca.wx_season != cb.wx_season:
+			field_bad += 1
+			if field_bad <= 3:
+				t.check(false, "tick %d: colony weather fields differ (cell %d/%d move %d/%d call %s/%s cold %s/%s)" % [a.tick,
+					ca.wx_cell, cb.wx_cell, ca.move_pct, cb.move_pct, ca.night_call, cb.night_call, ca.cold_now, cb.cold_now])
+		if cb.storm_now:
+			storms += 1
+		if cb.cold_now:
+			cold += 1
+		if i % 30 == 29 and a.state_hash() != b.state_hash():
+			hash_bad += 1
+	Weather.eager = false
+	t.check(field_bad == 0, "colony weather fields differ at %d ticks" % field_bad)
+	t.check(hash_bad == 0, "eager vs lazy state hash differs at %d of 50 checks" % hash_bad)
+	t.check(storms > 100 and cold > 0, "the run saw %d storm ticks and %d cold ticks at home (the forced weather missed)" % [storms, cold])
+	t.check(Weather.table(a) == Weather.table(b), "tables differ at the end")
