@@ -102,7 +102,7 @@ A test fails when any type `Sim._apply` handles has no scope.
 
 | Scope | Types |
 |---|---|
-| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal, letter, letter_read, ship_order, unload_at, return_to_base, air_order` (PROTO 8: `sleep_ready`, the v0.2.1 night-skip vote, is retired, section "Sun"; PROTO 7: the navy commands, section "Navy commands"; `air_order` is reserved and always refused; v0.2.0: `letter` / `letter_read` = courier letters, section "Letters and couriers"; `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
+| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal, letter, letter_read, ship_order, unload_at, return_to_base, air_order` (PROTO 10: `deal`, section "Deals"; PROTO 8: `sleep_ready`, the v0.2.1 night-skip vote, is retired, section "Sun"; PROTO 7: the navy commands, section "Navy commands"; `air_order` is reserved and always refused; v0.2.0: `letter` / `letter_read` = courier letters, section "Letters and couriers"; `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
 | world | `pause, speed, difficulty, cheat, army_spawn, pvp` (v0.2.0: `pvp` = the host's lobby setting, section 11) |
 | sys | `player_join, player_online, player_offline, player_names` |
 
@@ -891,3 +891,31 @@ the host's sim decides; views only draw what the sim holds.
 - **Save / hash:** key `relations.pacts`, own words in `canonical()`, both only while a pact or offer stands. A world
   without one saves and hashes exactly as before; older saves load with none. `SAVE_VERSION` stays 7.
 - **Proof:** `tests/test_pacts.gd`, `tests/test_pacts_ui.gd`; `tools/cloud_pacts_xplat.sh` (Linux and Windows).
+
+### Deals (lane civs-b1, 2026-12-21, PROTO 10)
+
+- **`PROTO` 9 -> 10.** One PLAYER command type is added: `deal {op, ...}` (builders `Commands.deal_*`, sim `sim/deals.gd`).
+- **Sender:** the session stamps `by`. A side's goods only ever leave because that side offered or accepted. Every
+  refusal is one event to the sender and changes nothing; the first command in the bundle's order wins a race.
+
+| op | fields | effect |
+|---|---|---|
+| `offer` | `to, give, gn, want, wn, gmap, wmap, route, mode, pts` | a letter carries the offer; goods are not held. At most 3 open per sender (`Deals.MAX_OPEN`). |
+| `accept` | `id, route, mode, pts` (the accepter's own courier; empty when it gives no goods) | both sides are checked in full at this tick, then both goods leave both stores in the same tick, one courier each, and the maps are copied. |
+| `decline` | `id` | closes a waiting offer. |
+| `withdraw` | `id` | the sender takes back an open offer. |
+| `counter` | `id` + the offer's fields without `to` | declines and sends a new offer the other way; `prev` / `next` link them. Refused as a whole when the new offer can't go. |
+
+- **Waiting:** 3 in-game days (`Deals.WAIT`) from the tick the offer arrives, then it lapses. The receiver cannot see or
+  answer an offer before it arrives.
+- **Goods:** `Commands.GIFTABLE`, the cap of the way they travel by (letters' rules). Lost on the road = lost, no refund;
+  the party's `goods` says "lost" to both sides. War or the end of a pact changes nothing on the road.
+- **Maps:** `gmap` / `wmap` = one copy, at the tick of the accept, of every cell the giver has explored, as the giver last
+  saw it (`Explore.merge_map`). No live vision, no units, no hidden traps.
+- **Restart:** `on_restart` ends that player's open offers ("void").
+- **Host gate** (`Lockstep.deal_gate`): `Deals.read` rebuilds the command from its known keys only. `offer`, `counter` and
+  `accept` spend a letter credit (the same bucket as letters) and pass the land check; the host drops them when the other
+  player is banned (`letter_no` "banned"). The sim never knows bans.
+- **Save / hash:** keys `deals` and, on a deal's letters only, `deal`; hashed only once a deal exists. A world without one
+  saves and hashes exactly as before. `SAVE_VERSION` stays 7.
+- **Proof:** `tests/test_deals.gd`; `tools/cloud_deals_xplat.sh` (Linux and Windows).
