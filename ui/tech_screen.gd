@@ -355,12 +355,12 @@ static func _index(id: String) -> int:
 			return i
 	return -1
 
-## Lane v021-J4: node `id` from Tech.NODES, Tech.JOBS_NODES or Tech.TRANSPORT_NODES ({} if none).
+## Lane v021-J4: node `id` from Tech.NODES, JOBS_NODES, TRANSPORT_NODES or NAVY_NODES ({} if none).
 static func _node(id: String) -> Dictionary:
 	var i := _index(id)
 	if i >= 0:
 		return Tech.NODES[i]
-	for n in Tech.JOBS_NODES + Tech.TRANSPORT_NODES:   # fs-fix-ui 13: transport cards read their node here too
+	for n in Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:   # every list tech.nodes() can show
 		if n.id == id:
 			return n
 	return {}
