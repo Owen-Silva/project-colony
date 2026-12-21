@@ -11,6 +11,7 @@ signal closed
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")   # lane sun-l6: /time says what the clock card says
 const DefsCit = preload("res://sim/citizens/defs_cit.gd")   # lane cit-sbx: /law names
 const GameTheme = preload("res://ui/game_theme.gd")
 
@@ -39,6 +40,10 @@ const USAGE := {
 	"seed": "/seed",
 	"help": "/help",
 }
+## Lane sun-l6: the lines a world with the real sun / live weather gets instead (USAGE stays as it was without them).
+## WX_KINDS = the words the sim's cheat takes (sim.gd _wx_cheat; test_sun_hud compares them with its own usage text).
+const WX_KINDS := ["rain", "storm", "snow", "fog", "gale", "heat", "clear"]
+const TIME_SUN := "/time (the time where you stand) or /time set day|night|<tick>"
 const ERROR_COLOR := Color(1.0, 0.55, 0.45)
 const HOST_ONLY := "Only the host can use cheats in multiplayer."
 const OPEN_TO_ALL := ["seed", "help"]   # read-only lines anyone may use (everything else is a cheat)
@@ -183,7 +188,7 @@ func submit(text: String) -> void:
 			history.append(line)
 			while history.size() > HISTORY_MAX:
 				history.pop_front()
-		var r := parse(line, _tick(), seed_value, _is_host())
+		var r := parse(line, _tick(), seed_value, _is_host(), _sim())
 		if String(r.reply) != "":
 			print_line(String(r.reply), bool(r.error))
 		if r.cmd is Dictionary:
@@ -209,7 +214,7 @@ func history_next() -> String:
 	return edit.text
 
 func tab_complete() -> String:
-	_set_text(complete(edit.text))
+	_set_text(complete(edit.text, _sim()))
 	return edit.text
 
 # --- Parsing -----------------------------------------------------------------------------------
@@ -219,7 +224,7 @@ func tab_complete() -> String:
 ## `host` false = a multiplayer client: cheats are refused (seed and help still answer). Single player passes true.
 ## polish2: a cheat's reply is written before the sim runs it, so it never claims a result the sim may not reach
 ## ("Asked to give 7 iron", "Teleporting to x, y"); the sim's own event line says what really happened.
-static func parse(line: String, tick: int, seed: int, host := true) -> Dictionary:
+static func parse(line: String, tick: int, seed: int, host := true, sim = null) -> Dictionary:
 	var s := line.strip_edges()
 	if s.begins_with("/"):
 		s = s.substr(1).strip_edges()
@@ -234,15 +239,26 @@ static func parse(line: String, tick: int, seed: int, host := true) -> Dictionar
 		a.append(String(w[i]))
 	match name:
 		"time":
+			if a.is_empty() and sim != null and sim.sun_on:   # lane sun-l6: the clock card's own words, where my hero stands
+				var hx: int = Contract.hero_tile(sim).x
+				return {"cmd": null, "reply": "Local time here: %s, %s" % [SurvivalHud.clock_at(sim, hx), SurvivalHud.part_at(sim.local_time_at(hx))], "error": false}
 			if a.size() != 2 or a[0].to_lower() != "set":
-				return _usage(name)
+				return _usage(name, sim)
 			var v: String = a[1].to_lower()
 			if v == "day" or v == "night":
 				return _ok(Contract.cheat(tick, "time_set", [v]), "Time set to %s" % v)
 			if v.is_valid_int() and v.to_int() >= 0:
 				return _ok(Contract.cheat(tick, "time_set", [v.to_int()]), "Setting the time to %d" % v.to_int())   # polish2: the sim wraps it to the day and says so
-			return _usage(name)
+			return _usage(name, sim)
 		"weather":
+			if a.size() == 1 and a[0].to_lower() == "on":     # lane sun-l6: one way, like "/sun on"; the sim replies when it runs
+				return _ok(Contract.cheat(tick, "weather", ["on"]), "Asking for live weather")
+			if sim != null and sim.weather_on:
+				var n := a[1].to_int() if a.size() == 2 and String(a[1]).is_valid_int() else 0
+				if a.is_empty() or a.size() > 2 or not WX_KINDS.has(a[0].to_lower()) or (a.size() == 2 and (n < 1 or n > Defs.CHEAT_STORM_MAX_S)):
+					return _usage(name, sim)
+				var k: String = a[0].to_lower()
+				return _ok(Contract.cheat(tick, "weather", [k, n] if n > 0 else [k]), "Weather here set to %s%s" % [k, " for %d s" % n if n > 0 else ""])
 			if a.size() != 1 or not ["clear", "storm"].has(a[0].to_lower()):
 				return _usage(name)
 			var v: String = a[0].to_lower()
@@ -332,13 +348,13 @@ static func parse(line: String, tick: int, seed: int, host := true) -> Dictionar
 				return _usage(name)
 			return {"cmd": null, "reply": "Seed: %d" % seed, "error": false}
 		"help":
-			return {"cmd": null, "reply": help_text(), "error": false}
+			return {"cmd": null, "reply": help_text(sim), "error": false}
 	return _err("Unknown command '%s'. Try /help" % String(w[0]))
 
-static func help_text() -> String:
+static func help_text(sim = null) -> String:
 	var parts: Array = []
 	for c in COMMANDS:
-		parts.append(USAGE[c])
+		parts.append(usage_of(c, sim))
 	return "Commands: " + ", ".join(parts)
 
 static func creature_kinds() -> Array:
@@ -355,7 +371,7 @@ static func difficulty_names() -> Array:
 
 ## Tab completion. The command word first ("/we" -> "/weather "); after it, the argument words of
 ## time/weather/give/spawn/difficulty. Ambiguous -> the longest common prefix; no match -> unchanged.
-static func complete(text: String) -> String:
+static func complete(text: String, sim = null) -> String:
 	var slash := text.begins_with("/")
 	var body := text.substr(1) if slash else text
 	var w := body.split(" ", true)
@@ -367,7 +383,7 @@ static func complete(text: String) -> String:
 		var pos := w.size() - 2            # index of the argument being typed
 		match cmd:
 			"time": options = ["set"] if pos == 0 else (["day", "night"] if pos == 1 else [])
-			"weather": options = ["clear", "storm"] if pos == 0 else []
+			"weather": options = (WX_KINDS if sim != null and sim.weather_on else ["clear", "storm"]) if pos == 0 else []
 			"give": options = Defs.RES_IDS if pos == 0 else []
 			"spawn": options = creature_kinds() if pos == 0 else []
 			"difficulty": options = difficulty_names() if pos == 0 else []
@@ -406,10 +422,22 @@ static func _ok(cmd: Dictionary, reply: String) -> Dictionary:
 static func _err(reply: String) -> Dictionary:
 	return {"cmd": null, "reply": reply, "error": true}
 
-static func _usage(name: String) -> Dictionary:
-	return _err("Usage: " + String(USAGE[name]))
+static func _usage(name: String, sim = null) -> Dictionary:
+	return _err("Usage: " + usage_of(name, sim))
+
+static func usage_of(name: String, sim = null) -> String:
+	if name == "time" and sim != null and sim.sun_on:
+		return TIME_SUN
+	if name == "weather" and sim != null and sim.weather_on:
+		return "/weather %s [seconds 1-%d]" % ["|".join(WX_KINDS), Defs.CHEAT_STORM_MAX_S]
+	return String(USAGE[name])
 
 # --- Internals ---------------------------------------------------------------------------------
+
+## Main's sim (null without one): the replies that depend on this world's sun and weather read it.
+func _sim():
+	var p := get_parent()
+	return p.sim if p != null and "sim" in p else null
 
 func _tick() -> int:
 	# main enqueues at the current sim tick; the console doesn't hold the sim, so main may restamp.
