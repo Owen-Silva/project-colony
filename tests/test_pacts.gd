@@ -529,6 +529,96 @@ func test_pacts_gates(t) -> void:
 	_serve_notice(s)
 	t.check(ways.call(f0) == [true, true, true, true], "shut again after it: %s" % [ways.call(f0)])
 
+## Painted open ground beside Sam's town with an 11 tile wall of his and his gate in its middle, Alex's tank below it
+## (off the gate, so it needs a searched path) ordered above it, allied, its path through the gate found, and the
+## alliance called off: it ends in `left` ticks. {} when the set-up failed (checked).
+static func _tank_at_gate(t, left: int) -> Dictionary:
+	var w := WB._duo(t, WB.SEED_B)
+	if w.is_empty():
+		return {}
+	var s = w[0]
+	s.step()
+	_open(s)
+	var c1 = s.players[1].colony
+	var g := Vector2i(posmod(c1.home.x + 60, Defs.WORLD_W), c1.home.y)
+	for dy in range(-9, 10):
+		for dx in range(-9, 10):
+			s.world.set_tile(posmod(g.x + dx, Defs.WORLD_W), g.y + dy, Defs.Terrain.GRASS)
+	for dx in range(-5, 6):
+		var why: String = c1.walls.place(posmod(g.x + dx, Defs.WORLD_W), g.y, Walls.STONE_GATE if dx == 0 else "stone_wall", AD.player_faction(1), 1)
+		t.check(why == "", "wall piece %d: %s" % [dx, why])
+	s._walls_view()
+	_make(s, "ally")
+	var f0 := AD.player_faction(0)
+	var sq: int = s.army.squads.create(f0)
+	var u: int = s.army.spawn("light_tank", f0, posmod(g.x - 2, Defs.WORLD_W) * AD.SUB + AD.SUB / 2, (g.y + 4) * AD.SUB + AD.SUB / 2, sq)
+	s.army.set_order(sq, AD.Op.MOVE, posmod(g.x - 2, Defs.WORLD_W), g.y - 4)
+	_pact(s, 1, 0, "break", "ally")
+	var gk := Defs.tkey(g.x, g.y)
+	for i in 300:
+		s.step()
+		if _path_has(s, gk):
+			break
+	t.check(_path_has(s, gk) and s.army.y[u] >> 8 > g.y, "the tank below the wall has a path through the ally's gate")
+	s.relations.pacts[Rel._sr(0, 1) + Rel.S_END] = s.tick + left
+	s.relations._pact_derive()
+	return {"s": s, "u": u, "g": g, "gk": gk}
+
+static func _path_has(s, tk: int) -> bool:
+	for o in s.army.veh.paths:
+		var p: PackedInt32Array = s.army.veh.paths[o]
+		if p.slice(5, 5 + p[4]).has(tk):
+			return true
+	return false
+
+## The alliance ends while a tank is on its way through the ally's gate: it looks for another way instead of pushing
+## at the shut gate for ever.
+func test_pacts_tank_path_gate_shuts(t) -> void:
+	var d := _tank_at_gate(t, 2)
+	if d.is_empty():
+		return
+	var s = d.s
+	var over := -1
+	for i in 1500:
+		s.step()
+		if s.army.y[d.u] >> 8 <= d.g.y - 3:
+			over = i
+			break
+	t.check(s.relations.pact_of(0, 1) == 0, "the alliance is over")
+	t.check(not _path_has(s, d.gk), "no stored path crosses the shut gate")
+	t.check(over >= 0, "the tank went round the wall (at %d, %d from the gate after 1500 ticks)" % [(s.army.x[d.u] >> 8) - d.g.x, (s.army.y[d.u] >> 8) - d.g.y])
+
+## A player who joins (loads the host's world) just before the alliance ends, in the very tick, and just after: every
+## machine drops and searches the same paths. Then the same with the pacts gone late in a tick (a colony lost its
+## slot after the tick's _rel_sync), where a joiner's first sync sees the new table before the host's does.
+func test_pacts_tank_path_joiners(t) -> void:
+	for late in [false, true]:
+		var d := _tank_at_gate(t, 100000 if late else 4)
+		if d.is_empty():
+			return
+		var s = d.s
+		var peers: Array = []
+		var bad := ""
+		for i in 400:
+			if i in [0, 3, 4, 5, 30]:
+				peers.append([i, WB._roundtrip(t, s, "joins at step %d" % i)])
+			s.step()
+			for p in peers:
+				p[1].step()
+			if late and i == 3:
+				s.relations.clear_pacts(1)
+				for p in peers:
+					p[1].relations.clear_pacts(1)
+			if i < 40 or i % 20 == 0:
+				var h: int = s.state_hash()
+				for p in peers:
+					if p[1].state_hash() != h and bad == "":
+						bad = "joined at step %d, differs after step %d" % [p[0], i]
+			if bad != "":
+				break
+		t.check(bad == "" and peers.size() == 5, "late=%s: every joiner keeps the host's hash (%s)" % [late, bad])
+		t.check(s.relations.pact_of(0, 1) == 0 and not _path_has(s, d.gk), "late=%s: the alliance is over and no path crosses the gate" % late)
+
 # --- 8 orders -----------------------------------------------------------------------------------------------------
 
 func test_pacts_refuse_attack_orders(t) -> void:
