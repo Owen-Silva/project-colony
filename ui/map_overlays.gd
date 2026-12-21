@@ -287,16 +287,28 @@ func _order(sp: Vector2, drag: bool, queue: bool, engage: bool) -> void:
 	if drag:
 		var a := _tile_of(_t0)
 		var c := _tile_of(_t1)
-		command.emit(Commands.army_order(t, ids, op, a.x, a.y, queue, 0, c.x, c.y))
+		_send(Commands.army_order(t, ids, op, a.x, a.y, queue, 0, c.x, c.y))
 		return
 	var foe := -1 if engage else unit_at(sp, false)
 	if foe >= 0:
-		command.emit(Commands.army_order(t, ids, "attack", -1, -1, queue, 0, -1, -1, foe))
+		_send(Commands.army_order(t, ids, "attack", -1, -1, queue, 0, -1, -1, foe))
 		return
 	var p := _tile_of(to_tile(sp))
 	if p.y < 0 or p.y >= Defs.WORLD_H:
 		return
-	command.emit(Commands.army_order(t, ids, op, p.x, p.y, queue))
+	_send(Commands.army_order(t, ids, op, p.x, p.y, queue))
+
+## Sends an army order, unless it would attack someone I have a pact with: then the sim's own reason shows as a toast
+## and nothing is sent (lane pacts; the sim refuses it too). False = not sent.
+func _send(cmd: Dictionary) -> bool:
+	var no: String = sim.relations.pact_refusal(sim, me, cmd) if sim != null and sim.relations != null else ""
+	if no == "":
+		command.emit(cmd)
+		return true
+	var hud = main.get("hud") if main != null else null
+	if hud != null:
+		hud.toast(no)
+	return false
 
 ## Left-click with nothing else to do: my walls piece under the cursor opens the wall inspector (true = used);
 ## anything else closes it and passes the click on.
@@ -480,8 +492,8 @@ func _apply_tool(sp: Vector2, drag: bool, queue: bool) -> void:
 			if (_pts.is_empty() or _pts[_pts.size() - 1] != c) and _pts.size() < OrdersArmy.QMAX - 1:
 				_pts.append(c)   # (a fresh patrol takes one extra slot for the squad's start point)
 			return
-	if not cmd.is_empty():
-		command.emit(cmd)
+	if not cmd.is_empty() and not _send(cmd):
+		return     # (the tool stays armed for another target)
 	if not queue:
 		cancel_tool()
 
