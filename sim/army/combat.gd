@@ -8,6 +8,7 @@ extends "res://sim/army/units.gd"
 
 const Defs = preload("res://sim/defs.gd")
 const Los = preload("res://sim/army/los.gd")
+const Sun = preload("res://sim/sun.gd")   # lane sun-l1: the night arc (env_sun)
 
 var now := 0                   # current tick (set at the top of Army.tick)
 var los                        # sim/army/los.gd (terrain reads)
@@ -558,15 +559,12 @@ func sun_sight(xs: int) -> int:
 func sun_hit(xs: int) -> int:
 	return _sun_hit_n if posmod((xs >> 8) - _sun_n0, Defs.WORLD_W) < _sun_nlen else _sun_hit_d
 
-## Lane sun-l1: the columns in local night at planet time day_time, as one wrapping arc. Exact: tile x is night iff
-## Sun.offset(x) is in [a, a + night) mod DAY_TICKS, and offset is floor(x * DAY / W), so the arc runs from
-## ceil(a * W / DAY) to ceil((a + night) * W / DAY) (the same test sim.is_night_at makes, column by column).
+## Lane sun-l1: the columns in local night at planet time day_time, as one wrapping arc (Sun.night_arc: the same test
+## sim.is_night_at makes, column by column).
 func sun_arc(day_time: int) -> void:
-	var a := posmod(Defs.NIGHT_START - day_time, Defs.DAY_TICKS)
-	var b := a + Defs.DAY_TICKS - Defs.NIGHT_START
-	var n0 := (a * Defs.WORLD_W + Defs.DAY_TICKS - 1) / Defs.DAY_TICKS
-	_sun_nlen = (b * Defs.WORLD_W + Defs.DAY_TICKS - 1) / Defs.DAY_TICKS - n0
-	_sun_n0 = posmod(n0, Defs.WORLD_W)
+	var arc := Sun.night_arc(day_time)
+	_sun_n0 = arc.x
+	_sun_nlen = arc.y
 
 func indirect_pick(u: int) -> int:
 	var fu := faction[u]

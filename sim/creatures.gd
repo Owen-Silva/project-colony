@@ -32,6 +32,7 @@ const C = Defs.Creature
 const SUB := Defs.SUB
 const Pathfind = preload("res://sim/pathfind.gd")
 const Raids = preload("res://sim/army/raids.gd")
+const Sun = preload("res://sim/sun.gd")   # lane sun-l1: a stalker's local night (Sun.night_arc)
 
 static var reach_checks := 0      # debug/bench: herd-spot reach checks run (QA-2)
 static var reach_usec := 0        # ... and their total cost in microseconds
@@ -91,6 +92,7 @@ func step(sim) -> void:
 	var ht: Vector2i = sim.hero_tile()
 	var hm: Vector2i = sim.colony.home
 	var sun: bool = sim.sun_on   # lane sun-l1: a stalker leaves at ITS dawn (local time where it stands)
+	var arc: Vector2i = Sun.night_arc(sim.day_time) if sun else Vector2i.ZERO   # night columns, once a step (= sim.is_night_at)
 	var gone: Array = []
 	for c in list:
 		c.px = c.x
@@ -100,7 +102,7 @@ func step(sim) -> void:
 		if c.k == C.GRAZER:
 			_tick_grazer1(sim, c)
 		else:
-			_tick_stalker1(sim, c, sim.is_night_at(c.x / SUB) if sun else night)
+			_tick_stalker1(sim, c, (posmod(c.x / SUB - arc.x, Defs.WORLD_W) < arc.y) if sun else night)
 		if c.hp <= 0 or c.s == "gone":
 			gone.append(c)
 		else:
@@ -124,6 +126,7 @@ func _step_mp(sim) -> void:
 	elif spawn_timer % WARM_GAP == 0 and (not _warm_ready or spawn_timer == WARM_GAP or spawn_timer == WARM_RECHECK):
 		_warm_home(sim)
 	var sun: bool = sim.sun_on   # lane sun-l1: a stalker leaves at ITS dawn (local time where it stands)
+	var arc: Vector2i = Sun.night_arc(sim.day_time) if sun else Vector2i.ZERO   # night columns, once a step (= sim.is_night_at)
 	var gone: Array = []
 	for c in list:
 		c.px = c.x
@@ -133,7 +136,7 @@ func _step_mp(sim) -> void:
 		if c.k == C.GRAZER:
 			_tick_grazer(sim, c)
 		else:
-			_tick_stalker(sim, c, sim.is_night_at(c.x / SUB) if sun else night)
+			_tick_stalker(sim, c, (posmod(c.x / SUB - arc.x, Defs.WORLD_W) < arc.y) if sun else night)
 		if c.hp <= 0 or c.s == "gone" or _far(c):
 			gone.append(c)
 	for c in gone:

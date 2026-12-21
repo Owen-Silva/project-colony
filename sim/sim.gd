@@ -1430,8 +1430,13 @@ func step() -> void:
 	_tick_weather()
 	if here:
 		_tick_hero_health()
-	colony.night_call = shelter_call()
-	colony.cold_now = is_night()
+	if sun_on:   # lane sun-l1 (perf): one local-time lookup for both fields
+		var hlt := Sun.local_time(day_time, colony.home.x)
+		colony.night_call = _shelter_at(hlt)
+		colony.cold_now = hlt >= Defs.NIGHT_START
+	else:
+		colony.night_call = shelter_call()
+		colony.cold_now = is_night()
 	colony.storm_now = storm_t > 0
 	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	if prof_on:
@@ -1512,7 +1517,7 @@ func turn_steps() -> int:
 func is_night() -> bool:
 	if not sun_on:
 		return day_time >= Defs.NIGHT_START
-	return Sun.is_night(Sun.local_time(day_time, colony.home.x))
+	return Sun.local_time(day_time, colony.home.x) >= Defs.NIGHT_START
 
 ## Lane sun-l1: local time of day (0 = sunrise .. DAY_TICKS-1) at tile column x. Sun off: day_time everywhere.
 func local_time_at(x: int) -> int:
@@ -1522,20 +1527,27 @@ func local_time_at(x: int) -> int:
 
 ## Lane sun-l1: is it night at tile column x?
 func is_night_at(x: int) -> bool:
-	return local_time_at(x) >= Defs.NIGHT_START
+	if not sun_on:
+		return day_time >= Defs.NIGHT_START
+	return Sun.local_time(day_time, x) >= Defs.NIGHT_START
 
 ## Lane sun-l1: is it night where the ACTING hero stands (cold, exposure)? Sun off: is_night().
 func hero_is_night() -> bool:
 	if not sun_on:
 		return day_time >= Defs.NIGHT_START
-	return Sun.is_night(Sun.local_time(day_time, hero_x / Defs.SUB))
+	return Sun.local_time(day_time, hero_x / Defs.SUB) >= Defs.NIGHT_START
 
 ## Colonists head for (and stay in) shelter: night, just before it, a storm or one about to hit. Sun on: the dusk
 ## call at the acting colony's home (lane sun-l1).
 func shelter_call() -> bool:
-	var lt: int = day_time if not sun_on else Sun.local_time(day_time, colony.home.x)
-	return lt >= Defs.NIGHT_START - Defs.DUSK_CALL or storm_t > 0 \
+	if sun_on:
+		return _shelter_at(Sun.local_time(day_time, colony.home.x))
+	return day_time >= Defs.NIGHT_START - Defs.DUSK_CALL or storm_t > 0 \
 		or storm_next - tick <= Defs.STORM_CALL
+
+## Lane sun-l1: shelter_call for a colony whose home's local time is lt.
+func _shelter_at(lt: int) -> bool:
+	return lt >= Defs.NIGHT_START - Defs.DUSK_CALL or storm_t > 0 or storm_next - tick <= Defs.STORM_CALL
 
 ## Lane sun-l1: the host's one-way "/sun on" switch. It arms the switch (sun_pending); the sun comes on at the next
 ## planet day boundary (_tick_clock), where day_time is rebased so the host's local clock runs on without a jump.
@@ -1570,8 +1582,8 @@ func _sun_colony_fields() -> void:
 	for p in players:
 		var c = p.colony
 		var lt := Sun.local_time(day_time, c.home.x)
-		c.night_call = sc or Sun.dusk_call(lt)
-		c.cold_now = Sun.is_night(lt) and not _sun_cold_held(int(p.pid), lt)
+		c.night_call = sc or lt >= Defs.NIGHT_START - Defs.DUSK_CALL   # = Sun.dusk_call(lt), inline (per player per tick)
+		c.cold_now = lt >= Defs.NIGHT_START and not _sun_cold_held(int(p.pid), lt)   # = Sun.is_night(lt)
 		c.storm_now = storm
 		c.move_pct = mv
 

@@ -392,12 +392,21 @@ func test_sun_army_arc_matches_is_night_at(t) -> void:
 		a.sun_arc(dt)
 		if a._sun_nlen != Defs.WORLD_W * (Defs.DAY_TICKS - Defs.NIGHT_START) / Defs.DAY_TICKS:
 			bad += 1
+		var arc: Vector2i = Sun.night_arc(dt)
 		for x in Defs.WORLD_W:
 			var night := Sun.is_night(Sun.local_time(dt, x))
 			var xs: int = x * Defs.SUB + (x * 37) % Defs.SUB
 			if a.sun_sight(xs) != (55 if night else 100) or a.sun_hit(xs) != (4000 if night else 3):
 				bad += 1
-	t.check(bad == 0, "army night arc differs from is_night_at at %d columns" % bad)
+			if (posmod(x - arc.x, Defs.WORLD_W) < arc.y) != night:   # the stalkers' per-step arc (creatures.gd)
+				bad += 1
+			if Sun.local_time(dt, x) != posmod(dt + Sun.offset(x), Defs.DAY_TICKS):   # offset inlined in local_time
+				bad += 1
+		for x in [-1, -Defs.WORLD_W, -Defs.WORLD_W - 5, Defs.WORLD_W, Defs.WORLD_W + 7, 3 * Defs.WORLD_W - 1]:
+			if Sun.local_time(dt, x) != posmod(dt + Sun.offset(x), Defs.DAY_TICKS) \
+					or (posmod(x - arc.x, Defs.WORLD_W) < arc.y) != Sun.is_night(Sun.local_time(dt, x)):
+				bad += 1
+	t.check(bad == 0, "army / stalker night arc or local_time differs from is_night_at at %d columns" % bad)
 
 ## Derived caches (the colony fields, the army's arc) are rebuilt from saved state: the same warm or from cold, and
 ## never in the hash.

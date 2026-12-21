@@ -15,8 +15,20 @@ static func offset(x: int) -> int:
 	return (posmod(x, Defs.WORLD_W) * Defs.DAY_TICKS) / Defs.WORLD_W
 
 ## Local time of day (0 = sunrise) at tile column x when the planet clock reads planet_t.
+## offset(x) is written out inline: this is the hot lookup (per tick and per stalker), and a static call costs more
+## than the sum (test_sun checks it equals posmod(planet_t + offset(x), DAY_TICKS) at every column).
 static func local_time(planet_t: int, x: int) -> int:
-	return posmod(planet_t + offset(x), Defs.DAY_TICKS)
+	return posmod(planet_t + (posmod(x, Defs.WORLD_W) * Defs.DAY_TICKS) / Defs.WORLD_W, Defs.DAY_TICKS)
+
+## The columns in local night at planet time planet_t, as one wrapping arc: Vector2i(first column, length). Column x
+## is night iff posmod(x - arc.x, WORLD_W) < arc.y, the same answer as is_night(local_time(planet_t, x)) (exact: x is
+## night iff offset(x) is in [a, a + night) mod DAY_TICKS, offset is floor(x * DAY / W), so the arc runs from
+## ceil(a * W / DAY) to ceil((a + night) * W / DAY)). Built once a step; then each test is integer compares only.
+static func night_arc(planet_t: int) -> Vector2i:
+	var a := posmod(Defs.NIGHT_START - planet_t, Defs.DAY_TICKS)
+	var b := a + Defs.DAY_TICKS - Defs.NIGHT_START
+	var n0 := (a * Defs.WORLD_W + Defs.DAY_TICKS - 1) / Defs.DAY_TICKS
+	return Vector2i(posmod(n0, Defs.WORLD_W), (b * Defs.WORLD_W + Defs.DAY_TICKS - 1) / Defs.DAY_TICKS - n0)
 
 ## Is local time lt (from local_time) night?
 static func is_night(lt: int) -> bool:
