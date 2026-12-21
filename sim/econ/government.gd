@@ -1098,15 +1098,19 @@ func _state_office(e, hst, r: int) -> void:
 			var back0: int = m.withdraw(DE.ACC_GOV, g, over0)
 			if back0 > 0:
 				_store(m, hst, r, g, back0)
-	var stock: int = hst.econ_stock(r)
-	var tgt: int = reserve[r]
+	# Lane econ-owed: storage counts host units, the market its own: div market units of a meal good are one host unit
+	# (Households._meal_div; 1 for every other good and without the meal bridge). The office thinks in market units
+	# here; before, it sold a stored meal as one market meal, of which a family's purchase landed a third.
+	var div := host_div(e, g)
+	var stock: int = hst.econ_stock(r) * div
+	var tgt: int = reserve[r] * div
 	var want: int = _build_want(e, hst, r)
 	tgt = maxi(tgt, want)
 	if stock < tgt:
 		var back: int = m.withdraw(DE.ACC_GOV, g, tgt - stock)
 		if back > 0:
 			_store(m, hst, r, g, back)
-			stock = hst.econ_stock(r)
+			stock = hst.econ_stock(r) * div
 		var pending := int(ct.state_pending(g)) if ct.has_method("state_pending") else 0
 		var short: int = tgt - stock - pending
 		if short <= 0:
@@ -1134,7 +1138,7 @@ func _state_office(e, hst, r: int) -> void:
 		if pending == 0 and short >= TENDER_MIN_UNITS and short * DE.BP >= tgt * TENDER_SHARE_BP and ct.has_method("post_state"):
 			if int(ct.post_state(g, short, TENDER_DAYS, F.mulbp(short * m.price(g), TENDER_BUDGET_BP))) >= 0:
 				return
-		m.bid(DE.ACC_GOV, g, maxi(1, F.mulbp(short, STATE_BUY_BP)), DE.CAT_GOV)
+		m.bid(DE.ACC_GOV, g, maxi(div, F.mulbp(short, STATE_BUY_BP)), DE.CAT_GOV)
 	elif stock * DE.BP > tgt * (DE.BP + STATE_BAND_BP):
 		if m.price(g) < int(m.ref_cost[g]):
 			var back2: int = m.withdraw(DE.ACC_GOV, g, int(m.offered(DE.ACC_GOV, g)))
@@ -1154,10 +1158,17 @@ func _state_office(e, hst, r: int) -> void:
 				if back3 > 0:
 					_store(m, hst, r, g, back3)
 		var add: int = mini(keep - int(m.offered(DE.ACC_GOV, g)), stock - tgt)
-		if add > 0:
-			var x: int = hst.econ_remove(r, add)
+		if add >= div:
+			var x: int = hst.econ_remove(r, add / div)
 			if x > 0:
-				m.supply_add(DE.ACC_GOV, g, x)
+				m.supply_add(DE.ACC_GOV, g, x * div)
+
+## Lane econ-owed: market units of good g in one unit of the host's storage (see _state_office).
+func host_div(e, g: int) -> int:
+	var r: int = DE.res_of(g)
+	if r < 0 or int(DE.Defs.MEAL_VALUE[r]) <= 0:
+		return 1
+	return maxi(1, int(e.households._meal_div(e)))
 
 ## Lane fs-fix-econ #1 (R7): what the public works want on hand of building material r (host econ_build_want: one
 ## building's worth plus the open public sites' need), in a chartered citizens town only; 0 for a good that is not a
@@ -1234,8 +1245,9 @@ func receive(g: int, qty: int) -> void:
 		_store(e.market, hst, r, g, qty)
 
 func _store(m, hst, r: int, g: int, n: int) -> void:
-	var added: int = hst.econ_add(r, n)
-	if added < n:
+	var div := host_div(econ(), g)
+	var added: int = int(hst.econ_add(r, n / div)) * div if n >= div else 0
+	if added < n:                  # no room, or less than one stored unit: back on sale
 		m.supply_add(DE.ACC_GOV, g, n - added)
 
 ## Model 4.6: a treasury overdrawn by the day's other payers borrows back to 0; cash above CASH_DAYS of the day's

@@ -236,7 +236,8 @@ func test_fsfix_add_crew_after_charter(t) -> void:
 			n0, n1, int(c.cit.crew_places()), hw])
 
 ## 3. A household meal purchase that moves money moves food: in the signed town every meal good the households buy in
-## the market lands in the public store (the town eats from it), div market units per host unit, the rest carried.
+## the market lands in storage as the families' own food (lane econ-owed; before, in the public store),
+## div market units per host unit, the rest carried.
 ## The food firms' buildings rest (the firm is the one source of their goods).
 func test_fsfix_meal_purchase_lands(t) -> void:
 	var s = PayT._town_signed()
@@ -296,7 +297,7 @@ func test_fsfix_meal_purchase_lands(t) -> void:
 			bought += u
 			landed += ds
 			hour_units += u
-			if ds * div + int(hh.meal_carry[k]) - int(k0[k]) != u or dp != ds:
+			if ds * div + int(hh.meal_carry[k]) - int(k0[k]) != u or dp != 0:     # lane econ-owed: the families' own
 				bad.append("h%d %s bought %d landed %d pub +%d carry %d->%d" % [i, Defs.RES_NAMES[r], u, ds, dp, k0[k], hh.meal_carry[k]])
 		if hour_units > 0:
 			paid += m0 - m1

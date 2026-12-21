@@ -84,6 +84,10 @@ var _mk_escrow := PackedInt64Array()   # offered goods held aside while the day 
 # the levers the economy replaces (rations, levy, shelter grant, bounties, petitions) are refused. Saved and hashed
 # only when set, so an unchartered town's save and hash are unchanged.
 var chartered := false
+## Lane econ-owed: units of each food the families got from the market and ate at home since load (pantry_add,
+## _pantry_meal). For tests and diagnostics only: not saved, not hashed, nothing in the sim reads them.
+var pantry_in := PackedInt64Array()
+var pantry_eaten := PackedInt64Array()
 # Profiling (lane cit-perf-2, bench only: tools/perf/cit_tick_bench.gd --prof): the host sets prof_clock (a usec
 # counter; nothing here reads a clock itself) while its prof_on is set; usec summed into `prof` per part of step:
 # [pay_crew, clock review, event reviews, planner.step, poll_siting, land.step, market, reviews run, the host's
@@ -1189,8 +1193,8 @@ func transfer(from: int, to: int, r: int, n: int) -> int:
 	return x
 
 func take_meal(aid: int) -> int:
-	if chartered:                  # lane charter-handover: everyone eats from the public stores (bought with wages)
-		return _public_meal()
+	if chartered:                  # lane econ-owed: the food the family bought at market first, then the public store
+		return _pantry_meal(aid)
 	var hid := household_of(aid)
 	var mode: int = gov.ration_mode()
 	if mode == 2:
@@ -1209,6 +1213,98 @@ func take_meal(aid: int) -> int:
 			_ration(hid)
 			return r1
 	return -1
+
+## Lane econ-owed: a chartered town's meal: the eater's own family's food (what it bought at market, pantry_add), else
+## the public store's. One unit from one of the two.
+func _pantry_meal(aid: int) -> int:
+	var hid := household_of(aid)
+	if hid > 0 and hh.is_alive(hid):
+		for r in Defs.FOOD_EAT_ORDER:
+			if hh.claim(hid, r) > 0:
+				hh.add_claim(hid, r, -1)
+				if pantry_eaten.size() != RES:
+					pantry_eaten.resize(RES)
+				pantry_eaten[r] += 1
+				return r
+	return _public_meal()
+
+## Lane econ-owed: meals (Defs.MEAL_VALUE) the families of a chartered town still want at home: DC.FOOD_DAYS_FULL days
+## of what each family eats (children eat half), less what it holds. The market sells them no more than this.
+func pantry_gap() -> int:
+	var gap := 0
+	if chartered:
+		for h in hh.ids():
+			gap += maxi(0, _eat_half(h) * DC.MEALS_PER_DAY / 2 * DC.FOOD_DAYS_FULL - _meals_held(h))
+	return gap
+
+func _eat_half(h: int) -> int:
+	var w := 0
+	for aid in hh.members[h]:
+		w += int(DC.EAT_HALF[clampi(int(host.cit_agent(aid).get("ls", 0)), 0, 2)])
+	return w
+
+func _meals_held(h: int) -> int:
+	var m := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		m += hh.claim(h, r) * int(Defs.MEAL_VALUE[r])
+	return m
+
+## Lane econ-owed: n units of food r the families of a chartered town bought at market go from the public share (the
+## host deposited them there) to the families. The economy keeps the households' money by class, not by family, so
+## the food is shared by need: the family with the fewest meals per mouth first (a water level found by bisection,
+## the last units one each, lowest level first, then ascending id). With no family it stays public. Returns the units
+## handed out.
+func pantry_add(r: int, n: int) -> int:
+	if not chartered or r < 0 or r >= RES:
+		return 0
+	n = mini(n, pub[r])
+	var mv: int = int(Defs.MEAL_VALUE[r])
+	if n <= 0 or mv <= 0:
+		return 0
+	var ids := PackedInt32Array()
+	var w := PackedInt64Array()
+	var m := PackedInt64Array()
+	var top := 0
+	for h in hh.ids():
+		var x := _eat_half(h)
+		if x > 0:
+			ids.append(h)
+			w.append(x)
+			m.append(_meals_held(h) * BP)
+			top = maxi(top, m[m.size() - 1] / x)
+	if ids.is_empty():
+		return 0
+	var lo := 0                    # level (BP of a meal per half mouth) whose shares fit in n
+	var hi: int = top + n * mv * BP + 1
+	while hi - lo > 1:
+		var mid: int = (lo + hi) / 2
+		var s := 0
+		for i in ids.size():
+			s += maxi(0, mid * w[i] - m[i]) / (mv * BP)
+		if s <= n:
+			lo = mid
+		else:
+			hi = mid
+	var left := n
+	var order := []
+	for i in ids.size():
+		var u: int = maxi(0, lo * w[i] - m[i]) / (mv * BP)
+		if u > 0:
+			hh.add_claim(ids[i], r, u)
+			left -= u
+		order.append([(m[i] + u * mv * BP) / w[i], ids[i]])
+	if left > 0:
+		order.sort()
+		var j := 0
+		while left > 0:
+			hh.add_claim(int(order[j][1]), r, 1)
+			left -= 1
+			j = (j + 1) % order.size()
+	pub[r] -= n
+	if pantry_in.size() != RES:
+		pantry_in.resize(RES)
+	pantry_in[r] += n
+	return n
 
 func _public_meal() -> int:
 	for r in Defs.FOOD_EAT_ORDER:

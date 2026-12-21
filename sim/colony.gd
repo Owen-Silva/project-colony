@@ -4275,6 +4275,8 @@ func _cit_charter_input(x: Dictionary) -> void:
 	x["public_stock"] = Array(cz.pub)
 
 func econ_stock(r: int) -> int:
+	if cit != null and cit.chartered and r >= 0 and r < stock.size():
+		return int(cit.public_stock(r))      # lane econ-owed: the families' own food is not the state's to sell
 	return int(stock[r]) if r >= 0 and r < stock.size() else 0
 
 func econ_remove(r: int, n: int) -> int:
@@ -4293,9 +4295,13 @@ func econ_room(_r: int) -> int:
 	return maxi(0, storage_free())
 
 ## Lane fs-fix-econ #3: citizens per colonist when the households' meal purchases land here (a chartered citizens
-## town: the town eats from the public store, so the food the families pay for goes into it); 0 = no physical bridge.
+## town: the food the families pay for lands in storage as their own, econ_pantry); 0 = no physical bridge.
 func econ_meal_scale() -> int:
 	return ECON_SCALE if cit_host != null and cit != null and cit.chartered else 0
+
+## Lane econ-owed: the families' own food (Citizens.pantry_gap, pantry_add) in a chartered citizens town; else null.
+func econ_pantry() -> Object:
+	return cit if econ_meal_scale() > 0 else null
 
 ## Lane fs-fix-econ #1 (R7): units of resource r the public works want on hand (HostColony.build_want: one building's
 ## worth plus the open public sites' need) in a chartered citizens town; 0 otherwise. The state office buys up to it.

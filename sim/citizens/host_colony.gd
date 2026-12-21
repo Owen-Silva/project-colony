@@ -1453,7 +1453,8 @@ func pub_stocked(b: Dictionary, part: int = 4) -> bool:
 
 ## Kinds whose firm buildings keep working into the public store after the charter. Lane fs-econ-4 #4 kept the food
 ## chain (farm, forager, ranch, mill, bakery) here because the town eats from the public store; lane fs-fix-econ #3
-## lands the families' meal purchases there (Households._meal_land), so the economy's food firms are the one source
+## lands the families' meal purchases in storage (Households._meal_land; the families' own food since lane econ-owed:
+## Citizens.pantry_add, eaten before the public store's), so the economy's food firms are the one source
 ## of their food too and the list is empty (food made twice otherwise: once by the building, once by the firm).
 const FIRM_FOOD_KINDS: Array[String] = []
 
@@ -1462,7 +1463,7 @@ const FIRM_FOOD_KINDS: Array[String] = []
 ## each good was made twice): once the town signs, the economy's firm is the one source of a firm building's output.
 ## Its people (kept at the firm's head count by _firm_sync) stand at their posts: no input is drawn from the public
 ## store and nothing is made into it (the food chain too since lane fs-fix-econ #3: FIRM_FOOD_KINDS is empty and the
-## families' meal purchases land in the public store). The firm building ids come from the _firm_sync cache, checked against the economy at most once per
+## families' meal purchases land in storage as their own). The firm building ids come from the _firm_sync cache, checked against the economy at most once per
 ## sim tick (the same check _firm_sync makes, so a loaded game and a running one read the same set).
 func firm_rests(b: Dictionary) -> bool:
 	if not cit.chartered:
