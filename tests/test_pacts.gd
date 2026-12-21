@@ -272,9 +272,12 @@ func test_pacts_stop_soldiers_ships_planes(t) -> void:
 			rows[unit] = s.army.spawn(unit, AD.player_faction(0), h.x * AD.SUB, (h.y + 6) * AD.SUB)
 		var foe: int = s.army.spawn("militia", AD.player_faction(1), (h.x + 1) * AD.SUB, (h.y + 6) * AD.SUB)
 		var sea: int = s.army.spawn("patrol_boat", AD.player_faction(1), (h.x + 1) * AD.SUB, (h.y + 6) * AD.SUB)
+		for u in [rows["fighter"], rows["bomber"]]:
+			s.army.gx[u] = s.army.x[foe]     # ordered to strike right where the soldier stands
+			s.army.gy[u] = s.army.y[foe]
 		var war := func() -> Array:
 			return [_blow(s, rows["militia"], foe), _blow(s, rows["patrol_boat"], sea, 2), _blow(s, rows["patrol_boat"], foe, 2),
-				Air._victim_ok(s.army, rows["fighter"], foe, Air.OP_STRIKE, true) or s.army.HOS[AD.player_faction(0) * AD.FACTION_MAX + AD.player_faction(1)] != 0,
+				Air._victim_ok(s.army, rows["fighter"], foe, Air.OP_STRIKE), Air._victim_ok(s.army, rows["bomber"], foe, Air.OP_STRIKE),
 				WB._hos(s, 1, 16) == 1 and WB._hos(s, 16, 1) == 1 and WB._hosm_bit(s, 1, 16) == 1]
 		t.check(not war.call().has(false), "%s: every one harms at war: %s" % [kind, war.call()])
 		_make(s, kind)
