@@ -9,6 +9,7 @@ const Sun = preload("res://sim/sun.gd")
 const Weather = preload("res://sim/weather.gd")
 const WD = preload("res://sim/weather_defs.gd")
 const Chip = preload("res://ui/weather_chip.gd")
+const Contract = preload("res://ui/contract.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 
 class Errs extends Logger:
@@ -113,38 +114,26 @@ func _run() -> void:
 	await _shot("2_night")
 	_row(s.is_night_at(s.hero_tile().x), "night where I stand")
 	_hour(4000)
-	# real weather on its way from the west: walk the clock forward until the sim says so (its own table, nothing forced)
-	s.wx_force = PackedInt32Array()
 	var h: Vector2i = s.hero_tile()
-	var t0: int = s.tick - posmod(s.tick, WD.REFRESH)
-	var found := false
-	for i in 6000:
-		s.tick = t0 + i * WD.REFRESH
-		Weather.refresh(s)
-		var st := Chip.look(s, h.x, h.y)
-		if int(st.mode) == Chip.COMING and int(st.kind) == Weather.RAIN and Chip.from_word(int(st.b)).contains("west"):
-			found = true
-			break
-	_row(found, "rain on its way from the west at tick %d" % s.tick)
+	_sky(Weather.RAIN, 1)
 	await _wait(0.5)
-	await _shot("3_rain_coming")
-	_row(_card() == w0, "the card did not move: %s -> %s" % [w0, _card()])
-	await _hover(hud.weather_chip.get_global_rect().get_center())
-	await _wait(1.2)
-	await _shot("4_tooltip")
-	_row(root.gui_get_hovered_control() == hud.weather_chip, "the mouse is on the chip: %s" % root.gui_get_hovered_control())
-	print("SUNHUD TIP " + String(hud.weather_chip.tooltip_text).replace("\n", " | "))
-	await _hover(Vector2(root.size) * Vector2(0.5, 0.5))
+	var w1 := _card()
+	_row(w1.position == w0.position and w1.size.x == w0.size.x, "same card, one row more: %s -> %s" % [w0, w1])
 	for k in [Weather.RAIN, Weather.FOG, Weather.GALE, Weather.HEAT, Weather.SNOW]:
 		for lv in [1, 2, 3]:
 			_sky(k, lv)
 			await _wait(0.2)
 			var lab: Label = hud.weather_chip.label
-			_row(_card() == w0 and _card().encloses(lab.get_global_rect()), "steady card, text inside: '%s'" % lab.text)
+			_row(_card() == w1 and _card().encloses(lab.get_global_rect()), "steady card, text inside: '%s'" % lab.text)
 	await _shot("5_snow")
 	# drought: the farm's panel and the overview
-	c.drought_days = WD.DROUGHT_ONSET_DAYS + 1
 	_sky(Weather.HEAT, 2)
+	s.paused = false      # the sim hands each colony its weather when it steps
+	await _wait(1.5)
+	s.paused = true
+	c.drought_days = WD.DROUGHT_ONSET_DAYS + 1
+	var dry := Chip.drought_line(c)
+	_row(dry != "", "drought line '%s'" % dry)
 	var p: Vector2i = Sandbox._spot(s, "farm", h + Vector2i(2, -2))
 	var id: int = c.place_checked("farm", p.x, p.y) if p.x >= 0 else 0
 	_row(id != 0, "a farm at %s" % p)
@@ -178,5 +167,38 @@ func _run() -> void:
 		await _key(KEY_SLASH, 0x2f)
 	await _wait(0.4)
 	await _shot("8_console")
+	# home is in the tropics (weather moves west there): on to the mid latitudes, where it comes from the west
+	await _key(KEY_ESCAPE)
+	for dx in range(0, Defs.WORLD_W, 512):
+		s.enqueue(Contract.cheat(s.tick, "tp", [h.x + dx, Defs.WORLD_H / 2 + WD.TROPIC_BAND + 700]))
+		await _wait(0.6)
+		if s.hero_tile().y > h.y + 500:
+			break
+	h = s.hero_tile()
+	_row(absi(h.y - Defs.WORLD_H / 2) > WD.TROPIC_BAND, "the hero stands at %s" % h)
+	await _wait(4.0)
+	s.paused = true
+	await _wait(0.3)
+	# real weather on its way from the west: walk the clock forward until the sim says so (its own table, nothing forced)
+	s.wx_force = PackedInt32Array()
+	var t0: int = s.tick - posmod(s.tick, WD.REFRESH)
+	var found := false
+	for i in 20000:
+		s.tick = t0 + i * WD.REFRESH * 10
+		Weather.refresh(s)
+		var st := Chip.look(s, h.x, h.y)
+		if int(st.mode) == Chip.COMING and int(st.kind) == Weather.RAIN and Chip.from_word(int(st.b)).contains("west"):
+			found = true
+			break
+	_row(found, "rain on its way from the west at tick %d" % s.tick)
+	await _wait(0.5)
+	await _shot("9_rain_coming")
+	_row(_card() == w1, "the card did not move: %s -> %s" % [w1, _card()])
+	await _hover(hud.weather_chip.get_global_rect().get_center())
+	await _wait(1.2)
+	await _shot("10_tooltip")
+	_row(root.gui_get_hovered_control() == hud.weather_chip, "the mouse is on the chip: %s" % root.gui_get_hovered_control())
+	print("SUNHUD TIP " + String(hud.weather_chip.tooltip_text).replace("\n", " | "))
+	await _hover(Vector2(root.size) * Vector2(0.5, 0.5))
 	print("SUNHUD SUMMARY res=%s fail=%d errors=%d" % [tag, fails, _errs.count])
 	quit()
