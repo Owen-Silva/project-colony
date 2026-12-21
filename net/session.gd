@@ -104,6 +104,8 @@ const LOAD_MS := 120000             # v021-drop: ...unless it is loading a world
 const NO_INPUT_MS := 15000          # net-fix B2: a player the world has waited for this long, whatever else it sends, goes
 const HELD_STEP_MS := 250           # ... counted in steps of at most this: a long frame of the host's is not theirs
 const STALL_NOTICE_MS := 1000
+const JOINS_MAX := 6                # net-fix B4: one player's joins within JOINS_SPAN_MS: everyone waits at each one, so
+const JOINS_SPAN_MS := 300000       # ... the next has to wait too (a bad line drops now and then, never this often)
 const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const KEY_PATH := "user://player_key.txt"
 const NAME_PATH := "user://player_name.txt"
@@ -177,6 +179,7 @@ var _note := ""                     # a short line shown for NOTE_MS (a healed d
 var _note_until := 0
 var sys_lines: Array = []           # lane letters-net: the last SYS_KEEP system lines, oldest first (_sys_add)
 var ms_override := -1               # tests: the line clock in ms (-1 = Time.get_ticks_msec())
+var _join_log := {}                 # net-fix B4: host: key hash -> the times (ms) it came in lately
 var _lost_said := {}                # letter id -> true: its sender already got the "lost" line (_letter_news)
 const NOTE_MS := 5000
 
@@ -593,6 +596,8 @@ func _hello(id: int, m: Dictionary) -> void:
 				why = "Wrong invite code."
 			elif ls.host_next_pid() + _count("naming") >= MAX_COLONIES:
 				why = "This world has %d colonies" % MAX_COLONIES
+	if why == "" and not (server and pid == 0):   # (never the admin of a server)
+		why = _join_wait(kh, Time.get_ticks_msec())
 	if why != "":
 		_refuse(id, why)
 		return
@@ -686,8 +691,25 @@ func names_problem(name: String, civ: String) -> Array:
 		return ["civ", "That civ name is taken in this world. Pick another."]
 	return []
 
+## net-fix B4: "" if this key may come in now, else how long to wait, in words. The world stops for everyone at each
+## join (they re-load, the joiner loads), so JOINS_MAX within JOINS_SPAN_MS is the limit; joins older than that are free.
+func _join_wait(kh: String, now: int) -> String:
+	var recent: Array = _join_log.get(kh, []).filter(func(ms): return now - int(ms) < JOINS_SPAN_MS)
+	if recent.size() < JOINS_MAX:
+		return ""
+	var secs := ceili((JOINS_SPAN_MS - (now - int(recent[recent.size() - JOINS_MAX]))) / 1000.0)
+	return T_JOIN_WAIT % secs
+
+const T_JOIN_WAIT := "You have come back many times in a few minutes, and everyone waits each time. Try again in %d seconds."
+
+func _joined(kh: String, now: int) -> void:
+	var times: Array = _join_log.get(kh, [])
+	times.append(now)
+	_join_log[kh] = times.slice(-JOINS_MAX)
+
 func _welcome(id: int, pid: int, name: String, civ: String, invite := "") -> void:
 	var p: Dictionary = _peers[id]
+	_joined(String(p.kh), Time.get_ticks_msec())
 	p.slot = _next_slot
 	_next_slot += 1
 	p.name = name
@@ -1891,6 +1913,7 @@ func close() -> void:
 	sys_lines.clear()
 	_lost_said.clear()
 	_slow_at.clear()
+	_join_log.clear()
 
 func _end(why: String) -> void:
 	_ended = true
