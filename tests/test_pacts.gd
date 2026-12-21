@@ -444,7 +444,7 @@ func test_pacts_stop_turret_and_trap(t) -> void:
 		t.check(d.add_turret(at.x, at.y, 1, s.tick, true) == "", "turret gun")
 		var v: int = s.army.spawn("militia", AD.player_faction(0), (at.x + 3) * AD.SUB + AD.SUB / 2, at.y * AD.SUB + AD.SUB / 2)
 		var fire := func() -> bool:
-			d.set_turret_ammo(at.x, at.y, 20)
+			var rounds: int = d.turret_ammo(at.x, at.y)     # (they live in the supply table: count what it fires)
 			var tot := 0
 			for i in 60:
 				s.army.hp[v] = s.army.hpmax[v]
@@ -457,7 +457,9 @@ func test_pacts_stop_turret_and_trap(t) -> void:
 			s.tick += 60
 			s.relations.pact_step(s)
 			s._rel_sync()
-			return tot > 0 and d.turret_ammo(at.x, at.y) < 20
+			var fired: bool = d.turret_ammo(at.x, at.y) < rounds
+			t.check(rounds > 0 and fired == (tot > 0), "%d rounds before, %d after, damage %d" % [rounds, d.turret_ammo(at.x, at.y), tot])
+			return tot > 0
 		_all_phases(t, s, "turret", kind, fire)
 		s.army.kill(v)
 		var tx: int = at.x + 5
