@@ -89,10 +89,10 @@ float bayer4(ivec2 p) {
 vec3 parchment(vec2 w, ivec2 pix, float dith) {
 	// big soft blotches, two tones, dithered
 	float m = vnoise(w, 64.0) * 0.6 + vnoise(w, 17.0) * 0.4;
-	vec3 col = mix(paper.rgb, mix(paper.rgb, paper_dark.rgb, 0.55), step(dith, smoothstep(0.5, 0.85, m) * 0.8));
+	vec3 col = mix(paper.rgb, mix(paper.rgb, paper_dark.rgb, 0.55), smoothstep(0.5, 0.85, m) * 0.8);   // lane sun-l5 LK7: soft blotches (were dithered)
 	// grain: sparse darker specks
 	float g = hashf(pix + ivec2(7, 3));
-	col = mix(col, paper_dark.rgb, step(0.94, g) * 0.8);
+	col = mix(col, paper_dark.rgb, step(0.94, g) * 0.4);
 	// graticule every 256 tiles (dotted, faint)
 	vec2 gl = abs(w - 256.0 * floor(w / 256.0 + 0.5)) * ppt;
 	float line = step(min(gl.x, gl.y), px * 0.5 + 0.01) * step(0.5, fract(float(pix.x + pix.y) * 0.25));
@@ -231,15 +231,15 @@ void fragment() {
 				float w_ink = min(px * fpx, 0.08);           // deep fog (field 0) is d >= 0.25: rims stay at the edge
 				float w_burn = min(px * 7.0 * fpx, 0.26);
 				float burn = 1.0 - smoothstep(w_ink, w_burn, d);
-				col = mix(col, paper_burn.rgb, step(dith, burn * 0.85));
+				col = mix(col, paper_burn.rgb, burn * 0.85);   // lane sun-l5 LK7: a soft burn
 				col = mix(col, ink.rgb, step(d, w_ink) * 0.9);
 			}
 			COLOR = vec4(col, 1.0);
 		} else {
 			// explored: remembered cells washed toward the paper, live cells untouched (alpha 0: skipped)
 			float rem = 1.0 - smoothstep(0.3, 0.7, f.g);
-			float a = step(dith, rem) * faded.a;
-			if (a <= 0.0) {
+			float a = rem * faded.a;   // lane sun-l5 LK7: a soft wash
+			if (a <= 0.01) {
 				discard;
 			}
 			COLOR = vec4(faded.rgb, a);
