@@ -324,7 +324,8 @@ func test_pacts_stop_soldiers_ships_planes(t) -> void:
 		_serve_notice(s)
 		t.check(not war.call().has(false), "%s: all again after it: %s" % [kind, war.call()])
 
-## A bomb or shell already in the air when the pact is made does nothing where it lands.
+## A bomb or shell already in the air when the pact is made does nothing where it lands. The soldier is held on the
+## spot aimed at: left alone at war it runs at the mortar and is out of the blast before the shells come down.
 func test_pacts_shell_in_flight(t) -> void:
 	for pact_on in [false, true]:
 		var w := WB._duo(t, WB.SEED_B)
@@ -348,12 +349,22 @@ func test_pacts_shell_in_flight(t) -> void:
 		if pact_on:
 			_make(s, "peace")
 		var h0 := _hpq(a, foe)
+		var low := h0
+		var px: int = a.x[foe]
+		var py: int = a.y[foe]
+		t.check(a.shells_n == 12, "all 12 are in the air: %d" % a.shells_n)
 		for i in 90:
 			s.step()
 			if not a.is_live(foe):
+				low = 0
 				break
-		var hurt: bool = not a.is_live(foe) or _hpq(a, foe) < h0
-		t.check(hurt != pact_on, "12 shells in the air, pact %s: hurt %s" % [pact_on, hurt])
+			low = mini(low, _hpq(a, foe))
+			if a.shells_n == 0:
+				break
+			a.x[foe] = px
+			a.y[foe] = py
+		t.check(a.shells_n == 0 or low == 0, "they came down")
+		t.check((low < h0) != pact_on, "12 shells in the air, pact %s: from %d to %d" % [pact_on, h0, low])
 
 ## Two squads of soldiers beside each other. They stand on guard: a player's squad starts a fight with another player
 ## only on an attack, engage, guard or blockade order (orders_army.gd pvp_intent), so two squads without an order stand
