@@ -55,12 +55,14 @@ const F_Y := 3
 const F_BORN := 4
 const F_DIE := 5
 const F_N := 6
+const NO_CALL := 1 << 62   # _call_tick: no shelter call due
 
 ## Wind direction bits (byte bits 5..7): 0 E, 1 SE, 2 S, 3 SW, 4 W, 5 NW, 6 N, 7 NE (y grows south). The way the
 ## weather moves TO (east = blowing eastward).
 ## Bench hook (tools/ only): a microsecond clock, e.g. func(): return Time.get_ticks_usec(). Empty = no timing: the
 ## sim never reads a clock (the no-float / no-clock scans), so build_us / stamp_us stay 0 outside a bench.
 static var us_clock := Callable()
+static var _gen_seq := 0   # stamp ids (equality only: never hashed, never changes an answer)
 
 const DIR_DX := [1, 1, 0, -1, -1, -1, 0, 1]
 const DIR_DY := [0, 1, 1, 1, 0, -1, -1, -1]
@@ -74,6 +76,7 @@ class State:
 	var tab := PackedByteArray()          # TAB_W x TAB_H env bytes
 	var view := PackedInt32Array()        # V_N ints per system alive at `at` (forced ones included)
 	var eta := {}                         # incoming() cache for `at`: key -> Vector4i
+	var gen := 0                          # this stamp's id (unique in the process; colony caches compare it)
 	var build_us := 0                     # last list rebuild / stamp cost (bench report only)
 	var stamp_us := 0
 
@@ -257,8 +260,11 @@ static func _stamp(sim, st: State, a: int) -> void:
 	if tab.size() != WD.TAB_W * WD.TAB_H:
 		tab.resize(WD.TAB_W * WD.TAB_H)
 	tab.fill(0)
-	var view := PackedInt32Array()
 	var s := st.sys
+	var f: PackedInt32Array = sim.wx_force
+	var view := PackedInt32Array()
+	view.resize((s.size() / S_N + f.size() / F_N) * V_N)   # one allocation; cut to the systems alive below
+	var w := 0
 	var o := 0
 	while o < s.size():
 		var born := s[o + S_BORN]
@@ -268,34 +274,38 @@ static func _stamp(sim, st: State, a: int) -> void:
 			var ys := clampi(s[o + S_Y] + s[o + S_VY] * dt, 0, Defs.WORLD_H_SUB - 1)
 			var r := s[o + S_R]
 			_put(tab, xs >> 8, ys >> 8, r, s[o + S_KIND] | (s[o + S_LEVEL] << 3) | (s[o + S_DIR] << 5))
-			view.append(xs)
-			view.append(ys)
-			view.append(r)
-			view.append(s[o + S_KIND])
-			view.append(s[o + S_LEVEL])
-			view.append(s[o + S_VX])
-			view.append(s[o + S_VY])
-			view.append(s[o + S_DIE])
+			view[w] = xs
+			view[w + 1] = ys
+			view[w + 2] = r
+			view[w + 3] = s[o + S_KIND]
+			view[w + 4] = s[o + S_LEVEL]
+			view[w + 5] = s[o + S_VX]
+			view[w + 6] = s[o + S_VY]
+			view[w + 7] = s[o + S_DIE]
+			w += V_N
 		o += S_N
-	var f: PackedInt32Array = sim.wx_force
 	o = 0
 	while o < f.size():
 		if f[o + F_BORN] <= a and f[o + F_DIE] > a:
 			var fx := f[o + F_X]
 			var fy := f[o + F_Y]
 			_put(tab, fx, fy, WD.FORCE_RADIUS, f[o + F_KIND] | (f[o + F_LEVEL] << 3), true)
-			view.append(fx * Defs.SUB)
-			view.append(fy * Defs.SUB)
-			view.append(WD.FORCE_RADIUS)
-			view.append(f[o + F_KIND])
-			view.append(f[o + F_LEVEL])
-			view.append(0)
-			view.append(0)
-			view.append(f[o + F_DIE])
+			view[w] = fx * Defs.SUB
+			view[w + 1] = fy * Defs.SUB
+			view[w + 2] = WD.FORCE_RADIUS
+			view[w + 3] = f[o + F_KIND]
+			view[w + 4] = f[o + F_LEVEL]
+			view[w + 5] = 0
+			view[w + 6] = 0
+			view[w + 7] = f[o + F_DIE]
+			w += V_N
 		o += F_N
+	view.resize(w)
 	st.tab = tab
 	st.view = view
 	st.eta.clear()
+	_gen_seq += 1
+	st.gen = _gen_seq
 
 ## Rebuild the derived caches for the current aligned tick (no-op when already current, or while the flag is off).
 ## The sim calls it at the top of every weather tick and after a load; safe to call cold at any tick.
@@ -497,28 +507,32 @@ static func _scan(sim, st: State, tx: int, ty: int, storm_only: bool) -> Vector4
 		var die: int
 		var r: int
 		var b: int
-		if i < nat:
+		if i < nat:   # life and kind first: most systems are culled before their position is read
 			var o := i * S_N
 			born = s[o + S_BORN]
 			die = s[o + S_DIE]
+			if die <= a or born > a + WD.WARN:
+				continue
+			b = s[o + S_KIND] | (s[o + S_LEVEL] << 3) | (s[o + S_DIR] << 5)
+			if (b & 7) == CLEAR or (storm_only and not stormy(b)):
+				continue
 			x0 = s[o + S_X]
 			y0 = s[o + S_Y]
 			vx = s[o + S_VX]
 			vy = s[o + S_VY]
 			r = s[o + S_R]
-			b = s[o + S_KIND] | (s[o + S_LEVEL] << 3) | (s[o + S_DIR] << 5)
 		else:
 			var o := (i - nat) * F_N
 			born = f[o + F_BORN]
 			die = f[o + F_DIE]
+			if die <= a or born > a + WD.WARN:
+				continue
+			b = f[o + F_KIND] | (f[o + F_LEVEL] << 3)
+			if (b & 7) == CLEAR or (storm_only and not stormy(b)):
+				continue
 			x0 = f[o + F_X] * Defs.SUB
 			y0 = f[o + F_Y] * Defs.SUB
 			r = WD.FORCE_RADIUS
-			b = f[o + F_KIND] | (f[o + F_LEVEL] << 3)
-		if die <= a or born > a + WD.WARN or (b & 7) == CLEAR:
-			continue
-		if storm_only and not stormy(b):
-			continue
 		var t := maxi(a, born)
 		var px := posmod(x0 + vx * (t - born), Defs.WORLD_W_SUB) >> 8
 		var py := clampi(y0 + vy * (t - born), 0, Defs.WORLD_H_SUB - 1) >> 8
@@ -623,10 +637,24 @@ static func apply_colony(sim, c, call: bool, cold: bool) -> void:
 		if storm:
 			call = true
 		else:
-			var e := storm_eta(sim, hx, hy)
-			call = e >= 0 and e <= Defs.STORM_CALL
+			call = int(sim.tick) >= _call_tick(sim, c, hx, hy)
 	c.night_call = call
 	c.cold_now = cold or (WD.SNOW_COLD[d] and k == SNOW)
+
+## The first tick of colony c's Hard shelter call (a storm due within Defs.STORM_CALL at home), cached on the colony
+## per table stamp and home: tick >= it  <=>  storm_eta(home) in [0, STORM_CALL] at that tick (eta falls one per tick
+## within a stamp), without the eta lookup every tick. NO_CALL: no storm within WD.WARN.
+static func _call_tick(sim, c, hx: int, hy: int) -> int:
+	var st: State = sim.wxs
+	if st == null or st.at < 0:
+		return NO_CALL
+	var hk := hx * 16384 + hy
+	if c.wx_call_gen != st.gen or c.wx_call_home != hk:
+		var e := storm_eta(sim, hx, hy)
+		c.wx_call_gen = st.gen
+		c.wx_call_home = hk
+		c.wx_call_t = NO_CALL if e < 0 else int(sim.tick) + e - Defs.STORM_CALL
+	return c.wx_call_t
 
 ## Hashed counters, after apply_colony: once a second the wet ground (rain_s), at each planet-day boundary the
 ## drought days (+1 under HEAT, else back to 0).
