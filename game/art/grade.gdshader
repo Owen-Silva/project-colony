@@ -35,6 +35,13 @@ uniform float sun_edge = 0.0;
 uniform vec2 darkness_lr = vec2(0.0);
 uniform vec4 tint_l : source_color = vec4(1.0);
 uniform vec4 tint_r : source_color = vec4(1.0);
+// lane sun-l5: local weather (game/weather_view.gd). Each block is skipped when its strength is ~0, like rain.
+uniform float wind_tilt = 0.35;     // rain / snow slant, x per y (0.35 = today's rain, falling left; < 0 falls right)
+uniform float snow = 0.0;           // 0..1 flakes + a cold, paler look
+uniform float fog = 0.0;            // 0..1 a drifting veil, thicker toward the screen edges
+uniform vec4 fog_col : source_color = vec4(0.86, 0.88, 0.90, 1.0);
+uniform vec2 edge_dir = vec2(0.0);  // screen direction of the edge a storm is coming from (unit)
+uniform float edge_amt = 0.0;       // 0..1 how much haze builds on that edge
 varying vec2 v_px;
 
 void vertex() {
@@ -51,6 +58,52 @@ float glass(vec3 c) {
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+// lane sun-l5 snow: square pixel flakes in two layers (big near / small far), drifting with the wind, swaying.
+vec3 wx_snow(vec3 g, vec2 px, float dark) {
+	float sl = dot(g, vec3(0.299, 0.587, 0.114));
+	g = mix(g, vec3(sl) * vec3(0.93, 0.96, 1.0) + vec3(0.04, 0.05, 0.07), 0.30 * snow);
+	float f = 0.0;
+	for (int k = 0; k < 2; k++) {
+		float cs = k == 0 ? 34.0 : 22.0;          // cell px (one flake a cell at most)
+		float sp = k == 0 ? 62.0 : 38.0;          // fall speed px / s
+		float r = k == 0 ? 1.5 : 1.0;             // half size px
+		vec2 p = px / rain_scale;
+		p.y -= TIME * sp;
+		p.x += TIME * sp * wind_tilt * 0.8 + sin(TIME * 1.1 + p.y * 0.018 + float(k) * 2.3) * 5.0;
+		vec2 cell = floor(p / cs);
+		float h = hash(cell + vec2(float(k) * 17.0, 5.0));
+		float h2 = hash(cell.yx + vec2(31.0, float(k) * 7.0));
+		vec2 o = abs(mod(p, cs) - (vec2(h, h2) * 0.7 + 0.15) * cs);
+		f = max(f, step(max(o.x, o.y), r) * step(1.0 - snow * 0.75, h2));
+	}
+	return mix(g, vec3(0.97, 0.98, 1.0) * (1.0 - 0.55 * dark), f * 0.9);
+}
+
+// lane sun-l5 fog: a slow two-octave veil in the fog colour (dimmed by the night), thicker toward the edges.
+vec3 wx_fog(vec3 g, vec2 px, vec2 v, vec3 tn, float dark) {
+	vec2 q = px / (190.0 * rain_scale) + vec2(TIME * 0.035, TIME * 0.01);
+	vec2 i = floor(q);
+	vec2 f = fract(q);
+	f = f * f * (3.0 - 2.0 * f);
+	float n = mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+	vec2 q2 = q * 2.3 + vec2(-TIME * 0.05, 3.7);
+	vec2 i2 = floor(q2);
+	vec2 f2 = fract(q2);
+	f2 = f2 * f2 * (3.0 - 2.0 * f2);
+	n = n * 0.65 + 0.35 * mix(mix(hash(i2), hash(i2 + vec2(1.0, 0.0)), f2.x), mix(hash(i2 + vec2(0.0, 1.0)), hash(i2 + vec2(1.0, 1.0)), f2.x), f2.y);
+	float a = fog * clamp(0.30 + 0.30 * n + 0.9 * dot(v, v), 0.0, 0.85);
+	vec3 fc = fog_col.rgb * tn * (1.0 - 0.72 * dark);
+	float gl = dot(g, vec3(0.299, 0.587, 0.114));
+	return mix(mix(g, vec3(gl), 0.25 * fog), fc, a);
+}
+
+// lane sun-l5 edge haze: a storm on its way darkens and greys the screen edge it comes from.
+vec3 wx_edge(vec3 g, vec2 v) {
+	float e = smoothstep(0.15, 0.95, dot(v * 2.0, edge_dir)) * edge_amt;
+	float gl = dot(g, vec3(0.299, 0.587, 0.114));
+	return mix(g, vec3(gl) * vec3(0.72, 0.78, 0.88), 0.55 * e);
 }
 
 void fragment() {
@@ -115,7 +168,7 @@ void fragment() {
 		float rl = dot(g, vec3(0.299, 0.587, 0.114));
 		g = mix(g, vec3(rl) * vec3(0.80, 0.87, 0.98), 0.38 * rain) * (1.0 - 0.18 * rain);
 		vec2 p = v_px / rain_scale;
-		p.x += p.y * 0.35;
+		p.x += p.y * wind_tilt;
 		float colx = floor(p.x / 7.0);
 		float h = hash(vec2(colx, 3.0));
 		float y = p.y + TIME * (950.0 + h * 450.0) / rain_scale + h * 997.0;
@@ -124,6 +177,15 @@ void fragment() {
 		g = mix(g, vec3(0.80, 0.86, 0.96), streak * 0.45 * rain);
 	}
 	vec2 v = v_px / view_size - 0.5;
+	if (snow > 0.001) {
+		g = wx_snow(g, v_px, dark);
+	}
+	if (fog > 0.001) {
+		g = wx_fog(g, v_px, v, tn, dark);
+	}
+	if (edge_amt > 0.001) {
+		g = wx_edge(g, v);
+	}
 	g *= 1.0 - vignette * (0.7 + dark) * dot(v, v) * 1.6;
 	COLOR = vec4(g, 1.0);
 }

@@ -16,6 +16,7 @@ const P = preload("res://game/art/palette.gd")
 const Art = preload("res://game/art/art.gd")
 const Industry = preload("res://game/art/recipes/industry.gd")
 const MeView = preload("res://game/me_view.gd")
+const WeatherView = preload("res://game/weather_view.gd")   # lane sun-l5: rain / snow / fog / wind / edge haze
 const MAX_LIGHTS := 32
 const MAX_DARK := 0.78              # grade darkness at full night (the approved sample's night)
 const HERO_LIGHT_TILES := 3.5
@@ -70,6 +71,7 @@ var darkness := 0.0               # 0 day .. 1 night (gameplay curve, darkness_a
 var local_t := 0                  # lane sun-l5: the time of day the view shows (the camera tile's local time; sun off = day_time)
 var sun_edge := false             # lane sun-l5: the screen's edges differ (the shader blends left / centre / right)
 var rain := 0.0
+var weather = WeatherView.new()   # lane sun-l5 (ambience reads it too)
 var light_count := 0              # lights drawn last frame (debug/bench)
 var window_count := 0             # lit window boxes sent last frame (debug/tests)
 var glow_count := 0               # stage 3 glow sprites drawn last frame (debug/tests)
@@ -93,6 +95,9 @@ func setup(_world_root: Node2D, _mode: String = "") -> void:
 	mat.set_shader_parameter("win_key2", P.FIRE[4])
 	rect.material = mat
 	add_child(rect)
+	for a: String in OS.get_cmdline_user_args():   # lane sun-l5: --wx=rain|snow|fog|gale|edge forces the view's weather
+		if a.begins_with("--wx="):
+			WeatherView.force = a.trim_prefix("--wx=")
 	_glow_root = Node2D.new()
 	add_child(_glow_root)
 	_flash = ColorRect.new()
@@ -147,15 +152,19 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	var lt: int = sim.day_time
 	var t_l := lt
 	var t_r := lt
-	if sim.sun_on and main.has_method("screen_to_tile"):
-		var vh: Vector2 = main.get_viewport().get_visible_rect().size
-		lt = sim.local_time_at(main.screen_to_tile(vh * 0.5).x)
+	var ct = null                                     # the camera's tile (only looked up when the sun or weather needs it)
+	var vh := Vector2.ZERO
+	if main.has_method("screen_to_tile") and (sim.sun_on or WeatherView.force != "" or WeatherView.weather_on(sim)):
+		vh = main.get_viewport().get_visible_rect().size
+		ct = main.screen_to_tile(vh * 0.5)
+	if sim.sun_on and ct != null:
+		lt = sim.local_time_at(ct.x)
 		t_l = sim.local_time_at(main.screen_to_tile(Vector2(0.0, vh.y * 0.5)).x)
 		t_r = sim.local_time_at(main.screen_to_tile(Vector2(vh.x, vh.y * 0.5)).x)
 	local_t = lt
 	darkness = darkness_at(lt)
-	var want_rain := 1.0 if sim.storm_t > 0 else 0.0
-	rain = move_toward(rain, want_rain, delta * 0.5)       # ~2 s fade in/out
+	weather.update(sim, ct, delta)                    # lane sun-l5: weather off = today's storm rain (same ~2 s fade)
+	rain = weather.rain
 	rect.visible = visible_now
 	var iv = _industry(main)
 	_update_glows(main, iv, visible_now)
@@ -206,6 +215,14 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 		mat.set_shader_parameter("tint_r", trc)
 	mat.set_shader_parameter("view_size", vs)
 	mat.set_shader_parameter("rain", rain)
+	mat.set_shader_parameter("wind_tilt", weather.wind_tilt)
+	mat.set_shader_parameter("snow", weather.snow)
+	mat.set_shader_parameter("fog", weather.fog)
+	if weather.fog > 0.0:
+		mat.set_shader_parameter("fog_col", weather.fog_col)
+	mat.set_shader_parameter("edge_amt", weather.edge_amt)
+	if weather.edge_amt > 0.0:
+		mat.set_shader_parameter("edge_dir", weather.edge_dir)
 	mat.set_shader_parameter("rain_scale", maxf(1.0, floorf(vs.y / 720.0 * 2.0) / 2.0))
 
 ## Window-glass boxes of lit buildings in viewport px (x0, y0, x1, y1), on screen, nearest the centre
