@@ -60,10 +60,16 @@ static func _heard(s, from: int, pid: int) -> Array:
 			out.append(String(s.events[i]))
 	return out
 
+## The faction of player `pid`'s soldiers. Never write it as a number: player 0 is 0, player 1 is 16, and 1 is the bandits.
+static func _fac(pid: int) -> int:
+	return AD.player_faction(pid)
+
 static func _hpq(a, v: int) -> int:
 	return int(a.hp[v]) * 1000000 + int(a.hpf[v])
 
-static func _hp_of(s, f: int) -> int:
+## Hit points of all of player `pid`'s living soldiers.
+static func _hp_of(s, pid: int) -> int:
+	var f := _fac(pid)
 	var tot := 0
 	for u in s.army.n:
 		if s.army.is_live(u) and int(s.army.faction[u]) == f:
@@ -128,7 +134,7 @@ func test_pacts_ops(t) -> void:
 	# accept
 	r.pact(0, 1, "offer", 1, n)
 	t.check(r.pact(1, 0, "accept", 1, n).get("did") == "accept" and r.pact_of(0, 1) == 1 and r.pact_of(1, 0) == 1, "peace, both ways")
-	t.check(not r.pair_war(0, 1, n) and not r.hostile(16, 1, n) and not r.hostile(1, 16, n), "no war")
+	t.check(not r.pair_war(0, 1, n) and not r.hostile(_fac(1), _fac(0), n) and not r.hostile(_fac(0), _fac(1), n), "no war")
 	t.check(not r.can_damage(0, 1, n) and not r.can_damage(1, 0, n) and not r.can_rob(0, 1, n) and not r.can_rob(1, 0, n), "no harm, no robbery")
 	t.check(r.pair_war(0, 2, n) and r.pair_war(1, 2, n), "the third player is still at war with both")
 	t.check(r.matrix_key(n) != k0 and r.matrix_key(n) != 0, "matrix_key moves on the accept")
@@ -308,7 +314,7 @@ func test_pacts_stop_soldiers_ships_planes(t) -> void:
 		var war := func() -> Array:
 			return [_blow(s, rows["militia"], foe), _blow(s, rows["patrol_boat"], sea, 2), _blow(s, rows["patrol_boat"], foe, 2),
 				Air._victim_ok(s.army, rows["fighter"], foe, Air.OP_STRIKE), Air._victim_ok(s.army, rows["bomber"], foe, Air.OP_STRIKE),
-				WB._hos(s, 1, 16) == 1 and WB._hos(s, 16, 1) == 1 and WB._hosm_bit(s, 1, 16) == 1]
+				WB._hos(s, _fac(0), _fac(1)) == 1 and WB._hos(s, _fac(1), _fac(0)) == 1 and WB._hosm_bit(s, _fac(0), _fac(1)) == 1]
 		t.check(not war.call().has(false), "%s: every one harms at war: %s" % [kind, war.call()])
 		_make(s, kind)
 		t.check(not war.call().has(true), "%s: none harms from the accept on: %s" % [kind, war.call()])
@@ -359,31 +365,31 @@ func test_pacts_live_fight_stops(t) -> void:
 	var h: Vector2i = s.players[0].colony.home
 	var at: Vector2i = s._raid_spawn_tile(h.x, h.y + 10)
 	WB._apply_now(s, [CA.army_spawn(0, "militia", AD.player_faction(0), at.x, at.y, 8), CA.army_spawn(0, "militia", AD.player_faction(1), at.x + 3, at.y, 8)])
-	var h0 := _hp_of(s, 16)
+	var h0 := _hp_of(s, 1)
 	var ticks := 0
-	while _hp_of(s, 16) >= h0 and ticks < 400:
+	while _hp_of(s, 1) >= h0 and ticks < 400:
 		s.step()
 		ticks += 1
 	t.check(ticks < 400, "the squads fight on their own at war (%d ticks)" % ticks)
 	_pact(s, 1, 0, "offer", "peace")
 	_pact(s, 0, 1, "accept", "peace")
-	var a0 := _hp_of(s, 1)
-	var b0 := _hp_of(s, 16)
+	var a0 := _hp_of(s, 0)
+	var b0 := _hp_of(s, 1)
 	var worst := 0
 	for i in 200:
 		s.step()
-		worst = mini(worst, mini(_hp_of(s, 1) - a0, _hp_of(s, 16) - b0))
+		worst = mini(worst, mini(_hp_of(s, 0) - a0, _hp_of(s, 1) - b0))
 	t.check(worst == 0, "no one lost a hit point in 200 ticks after the accept (%d)" % worst)
 	_pact(s, 1, 0, "break", "peace")
 	s.tick += Rel.PACT_NOTICE_TICKS - 20     # (jump over most of the notice)
 	var seen: int = s.events.size()
-	b0 = _hp_of(s, 16)
+	b0 = _hp_of(s, 1)
 	for i in 18:
 		s.step()
-	t.check(s.relations.pact_of(0, 1) == 1 and _hp_of(s, 16) >= b0, "quiet to the end of the notice")
+	t.check(s.relations.pact_of(0, 1) == 1 and _hp_of(s, 1) >= b0, "quiet to the end of the notice")
 	for i in 400:
 		s.step()
-	t.check(s.relations.pact_of(0, 1) == 0 and (_hp_of(s, 16) < b0 or _hp_of(s, 1) < a0), "and they fight again after it")
+	t.check(s.relations.pact_of(0, 1) == 0 and (_hp_of(s, 1) < b0 or _hp_of(s, 0) < a0), "and they fight again after it")
 	t.check(_heard(s, seen, 0).any(func(m): return String(m).ends_with("is over.")), "everyone hears that it is over")
 
 func test_pacts_stop_theft(t) -> void:
@@ -631,9 +637,9 @@ func test_pacts_refuse_attack_orders(t) -> void:
 	_open(s)
 	var h: Vector2i = s.players[0].colony.home
 	var at: Vector2i = s._raid_spawn_tile(h.x, h.y + 10)
-	WB._apply_now(s, [CA.army_spawn(0, "militia", 1, at.x, at.y, 4), CA.army_spawn(0, "militia", 16, at.x + 12, at.y, 4)])
-	var sq := WT._squad_of(s, 1)
-	var foe: int = s.army.squads.members[WT._squad_of(s, 16)][0]
+	WB._apply_now(s, [CA.army_spawn(0, "militia", _fac(0), at.x, at.y, 4), CA.army_spawn(0, "militia", _fac(1), at.x + 12, at.y, 4)])
+	var sq := WT._squad_of(s, _fac(0))
+	var foe: int = s.army.squads.members[WT._squad_of(s, _fac(1))][0]
 	WB._apply_now(s, [WB._by(CA.army_order(0, [sq], "attack", -1, -1, -1, -1, foe), 0)])
 	t.check(int(s.army.squads.op[sq]) == AD.Op.ATTACK, "at war the attack order is taken")
 	_make(s, "peace")
