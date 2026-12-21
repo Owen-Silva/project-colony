@@ -25,6 +25,7 @@ const Trade = preload("res://sim/trade.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
+const Sun = preload("res://sim/sun.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
@@ -217,7 +218,7 @@ func refresh(p_sim) -> void:
 		_reset_caches()                  # new world or load: everything is rebuilt from the new sim
 		_for_sim = p_sim.get_instance_id()
 		_for_trade = tr.get_instance_id() if tr != null else 0
-	clock_label.text = SurvivalHud.clock_text(int(p_sim.day), int(p_sim.day_time))
+	clock_label.text = SurvivalHud.clock_at(p_sim, int(Contract.colony(p_sim).home.x))   # lane sun-l6: local time at my home
 	if tr == null:
 		return
 	_sync_levers(p_sim, tr)
@@ -249,6 +250,9 @@ static func keep_text(n: int) -> String:
 static func when_text(p_sim, tick: int) -> String:
 	var now := (int(p_sim.day) - 1) * Defs.DAY_TICKS + int(p_sim.day_time)
 	var a := maxi(0, now - (int(p_sim.tick) - tick))
+	if p_sim.sun_on:                       # lane sun-l6: my home's local time then, like the clock above
+		var hx := int(Contract.colony(p_sim).home.x)
+		return SurvivalHud.clock_text(Sun.local_day(a / Defs.DAY_TICKS + 1, a % Defs.DAY_TICKS, hx), Sun.local_time(a % Defs.DAY_TICKS, hx))
 	return SurvivalHud.clock_text(a / Defs.DAY_TICKS + 1, a % Defs.DAY_TICKS)
 
 ## "412 tiles away. Caravan on the road (here in ~3m)." from a summary_of() dict.
@@ -257,6 +261,12 @@ static func where_text(d: Dictionary) -> String:
 	if st.begins_with("too far"):
 		return _cap(st) + "."
 	return "%d tiles away. %s." % [int(d.get("dist", 0)), _cap(st)]
+
+## Lane sun-l6, sun on only: " There it is Day 2  14:20." = the civ's local time at its capital ("" with the sun off).
+static func there_text(p_sim, cid: int) -> String:
+	if not p_sim.sun_on or p_sim.civs == null or not p_sim.civs.civs.has(cid):
+		return ""
+	return " There it is %s." % SurvivalHud.clock_at(p_sim, int(p_sim.civs.sets[p_sim.civs.civs[cid].capital].x))
 
 ## Coin amounts are in mills (1000 = 1 coin): "8.40".
 static func coins_text(mills: int) -> String:
@@ -456,7 +466,7 @@ func _fill_civ_cards(s) -> void:
 		var cause := String(d.get("cause", ""))
 		if alive:
 			(p.mood as Label).text = cause if cause != "" else _cap(String(d.get("mood", "")))
-			(p.where as Label).text = where_text(d)
+			(p.where as Label).text = where_text(d) + there_text(s, int(p.id))
 		else:
 			(p.mood as Label).text = "Gone: nobody is left to trade with."
 			(p.where as Label).text = cause

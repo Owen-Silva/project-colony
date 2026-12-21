@@ -225,7 +225,7 @@ func refresh(sim) -> void:
 	if sim == null:
 		return
 	var c = Contract.colony(sim)
-	clock_label.text = SurvivalHud.clock_text(int(sim.day), int(sim.day_time))
+	clock_label.text = SurvivalHud.clock_at(sim, int(c.home.x))   # lane sun-l6: local time at my home (sun off: the shared clock)
 	var pop := int(c.population())
 	# polish-b: the HUD's split (ColonyHud.idle_parts). Citizens off: the old Idle row (orders.idle_count: ordered
 	# people are not idle, lane orders2). Citizens on: Unassigned + Resting, Working = everyone else.
