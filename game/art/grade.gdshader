@@ -106,6 +106,15 @@ vec3 wx_edge(vec3 g, vec2 v) {
 	return mix(g, vec3(gl) * vec3(0.72, 0.78, 0.88), 0.55 * e);
 }
 
+// lane sun-l5 LK7 day grade: bright and clean, a little warmth kept (was x(1.045,1,0.9), sat x1.14:
+// the ground read olive). Plum-tinted shadows stay; a soft mid lift by day that never clips highlights.
+vec3 day_grade(vec3 c, float l, float dark) {
+	vec3 g = mix(c, c * vec3(1.03, 1.0, 0.96) + vec3(0.008, 0.004, 0.0), warmth);
+	g += (1.0 - smoothstep(0.0, 0.42, l)) * vec3(0.028, 0.0, 0.04) * warmth;
+	g = mix(vec3(l), g, 1.0 + 0.08 * warmth);
+	return g + 0.12 * g * (1.0 - g) * (1.0 - dark) * warmth;
+}
+
 void fragment() {
 	vec3 c = texture(screen, SCREEN_UV).rgb;
 	float l = dot(c, vec3(0.299, 0.587, 0.114));
@@ -116,10 +125,7 @@ void fragment() {
 		dark = u < 1.0 ? mix(darkness_lr.x, darkness, u) : mix(darkness, darkness_lr.y, u - 1.0);
 		tn = u < 1.0 ? mix(tint_l.rgb, tint.rgb, u) : mix(tint.rgb, tint_r.rgb, u - 1.0);
 	}
-	// warm grade: warmer mids/highs, plum-tinted shadows, a touch more saturation
-	vec3 g = mix(c, c * vec3(1.045, 1.0, 0.9) + vec3(0.015, 0.006, 0.0), warmth);
-	g += (1.0 - smoothstep(0.0, 0.42, l)) * vec3(0.035, 0.0, 0.05) * warmth;
-	g = mix(vec3(l), g, 1.0 + 0.14 * warmth);
+	vec3 g = day_grade(c, l, dark);
 	g *= tn;
 	// point lights
 	float lit = 0.0;
