@@ -61,7 +61,7 @@ func test_dev_build_mp_newer_joiner(t) -> void:
 		"newer joiner: the host updates: %s" % e)
 	var f := DevBuild.channel_mismatch_text("0.1.10", "0.1.9")
 	t.check(f.ends_with("The host needs to update the game to 0.1.10."), "numeric compare (0.1.10 > 0.1.9): %s" % f)
-	t.check(DevBuild.channel_mismatch_text("0.2.1", "0.2.1").ends_with("Update the game first."), "same version (proto differs): old words")
+	t.check(DevBuild.channel_mismatch_text("0.2.1", "0.2.1") == DevBuild.same_version_text("0.2.1"), "same version (proto differs): its own words")
 	t.check(DevBuild.channel_mismatch_text("?", "0.2.1").ends_with("Update the game first."), "unreadable joiner version: old words")
 	# joiner side: an older host's refusal names both versions
 	var old_line := "Version mismatch: you have 0.2.1, the host has 0.2.0. Update the game first."
@@ -81,7 +81,7 @@ func test_dev_build_mp_who_updates(t) -> void:
 	t.check(newer == "Version mismatch: you have 0.2.3, the host has 0.2.2. The host needs to update the game to 0.2.3.", "newer joiner: the host updates: %s" % newer)
 	t.check(DevBuild.channel_mismatch_text("0.9.9", "0.10.0").ends_with("You need to update the game to 0.10.0."), "numeric, not text, compare")
 	t.check(DevBuild.channel_mismatch_text("v0.2.2", "0.2.3").contains("You need to update"), "a leading v still parses")
-	t.check(DevBuild.channel_mismatch_text("0.2.3", "0.2.3").ends_with("Update the game first."), "same version (protocol differs): neutral words")
+	t.check(not DevBuild.channel_mismatch_text("0.2.3", "0.2.3").contains("needs to update"), "same version (protocol differs): neither side is named the old one")
 	t.check(DevBuild.channel_mismatch_text("0.2.x", "0.2.3").ends_with("Update the game first."), "unreadable: neutral words")
 	t.check(Session.PROTO == 8, "protocol number: 8 since sun-l2 (the sleep vote retired; 7 was navy-n5)")
 	t.check(Session.close_why(4001, older, false, false) == older, "close frame: the new line is shown as is")
@@ -103,10 +103,26 @@ func test_dev_build_mp_download_once(t) -> void:
 	t.check(DevBuild.channel_mismatch_text(DevBuild.UPDATER_FIXED_IN, "0.2.6").contains("You need to update the game to 0.2.6"),
 		"a joiner that has the fix updates itself: the normal line")
 	t.check(DevBuild.channel_mismatch_text("0.2.6", "0.2.4").contains("The host needs to update"), "newer joiner: unchanged")
-	t.check(DevBuild.channel_mismatch_text("0.2.4", "0.2.4").ends_with("Update the game first."), "same version: unchanged")
+	t.check(DevBuild.channel_mismatch_text("0.2.4", "0.2.4") == DevBuild.same_version_text("0.2.4"), "same version: no download line")
 	t.check(DevBuild.channel_mismatch_text("0.2.3", "0.2.4") == "Version mismatch: you have 0.2.3, the host has 0.2.4. You need to update the game to 0.2.4.",
 		"both before the fix: the v0.2.3 line")
 	t.check(DevBuild.channel_mismatch_text("0.2.4-dev.abc1234", "0.2.5").begins_with("This is a dev build"), "dev joiner: dev words")
+
+## Only the protocol differs: both games show the same version, so the line says they are different builds of it.
+func test_dev_build_mp_same_version(t) -> void:
+	var w := DevBuild.channel_mismatch_text("0.2.9", "0.2.9")
+	t.check(w == "Version mismatch: you and the host have different builds of 0.2.9. You both need to update to the newest build.", "same version words: %s" % w)
+	t.check(DevBuild.channel_mismatch_text("0.10.10", "0.10.10").length() <= 120, "fits the websocket close reason (120)")
+	# an older host sends the old line for this case; a new joiner re-words it
+	var old_line := "Version mismatch: you have 0.2.9, the host has 0.2.9. Update the game first."
+	t.check(DevBuild.joiner_refusal_text(old_line) == w, "older host, new joiner: %s" % DevBuild.joiner_refusal_text(old_line))
+	t.check(DevBuild.joiner_refusal_text(w) == w, "the new line reaches the joiner unchanged")
+	# an older joiner only re-words the old line (this is its pattern), so it shows the new one as sent
+	var old_pattern := RegEx.create_from_string("^Version mismatch: you have (\\S+), the host has (\\S+)\\. Update the game first\\.$")
+	t.check(old_pattern.search(w) == null and old_pattern.search(old_line) != null, "older joiner: shown as sent")
+	# two dev copies with one sha but another protocol
+	var d := "0.2.9-dev.abc1234"
+	t.check(DevBuild.channel_mismatch_text(d, d) == DevBuild.same_version_text(d), "same dev version: %s" % DevBuild.channel_mismatch_text(d, d))
 
 func test_dev_build_updater_parse(t) -> void:
 	var r: Dictionary = Updater.parse_dev_release(_dev_json())

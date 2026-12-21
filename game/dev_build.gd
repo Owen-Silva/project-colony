@@ -70,7 +70,7 @@ static func current_badge_text() -> String:
 		String(ProjectSettings.get_setting(DATE_SETTING, "")))
 
 ## Multiplayer refusal line for a version mismatch (client `theirs`, host `ours`). Release <-> dev and dev <-> other dev
-## sha get their own words; anything else keeps the old line.
+## sha get their own words; the same version on both sides (only the protocol differs) says so (same_version_text).
 static func channel_mismatch_text(theirs: String, ours: String) -> String:
 	var td := is_dev_version(theirs)
 	var od := is_dev_version(ours)
@@ -78,7 +78,7 @@ static func channel_mismatch_text(theirs: String, ours: String) -> String:
 		return "This is a dev build (%s). It can only join a dev host on the same build; the host runs release v%s." % [theirs, ours]
 	if od and not td:
 		return "The host runs a dev build (%s). Release builds cannot join it; you have v%s." % [ours, theirs]
-	if td and od:
+	if td and od and theirs != ours:
 		return "Dev build mismatch: you have %s, the host has %s. Both players need the same dev build." % [theirs, ours]
 	return release_mismatch_text(theirs, ours)
 
@@ -88,13 +88,16 @@ const UPDATER_FIXED_IN := "0.2.5"
 const DOWNLOAD_PAGE := "github.com/Owen-Silva/project-colony/releases/latest"
 
 ## v0.2.2: a release <-> release mismatch says who needs to update: a newer joiner is told the host needs this version;
-## v0.2.3: an older joiner is told it needs the host's version. Same or unreadable versions keep the old line ("Update
-## the game first."). Words only: the join rule stays an exact version + protocol match.
+## v0.2.3: an older joiner is told it needs the host's version. Unreadable versions keep the old line ("Update the game
+## first."); the same version on both sides gets same_version_text. Words only: the join rule stays an exact version +
+## protocol match.
 ## v0.2.5 (lane updater-dl): an older joiner from before UPDATER_FIXED_IN (when the host has it) is told to download
 ## the host's version once, with the link inside the first 120 characters: an old client shows either the "refuse"
 ## message whole or the websocket close reason, which is cut to 120 (net/session.gd _refuse), whichever lands first.
 ## Keeps the "Version mismatch" start that tools/qa/mp_real.gd checks for.
 static func release_mismatch_text(theirs: String, ours: String) -> String:
+	if theirs == ours:
+		return same_version_text(ours)
 	var c := release_cmp(theirs, ours)
 	if c < 0 and release_cmp(theirs, UPDATER_FIXED_IN) < 0 and release_cmp(ours, UPDATER_FIXED_IN) >= 0:
 		return "Version mismatch: download %s once from %s (your %s can't update itself)." \
@@ -105,8 +108,14 @@ static func release_mismatch_text(theirs: String, ours: String) -> String:
 		return "Version mismatch: you have %s, the host has %s. You need to update the game to %s." % [theirs, ours, ours]
 	return "Version mismatch: you have %s, the host has %s. Update the game first." % [theirs, ours]
 
-## Joiner side: an older host (before v0.2.2) refuses a newer joiner with "... Update the game first." too. The line
-## names both versions, so the joiner re-words it when it is the newer one; any other refusal comes back unchanged.
+## Only the protocol differs: both games show the same version, so "you have X, the host has X" would make no sense.
+## Under 120 characters for the versions we ship, so the websocket close reason carries it whole (net/session.gd _refuse).
+static func same_version_text(ver: String) -> String:
+	return "Version mismatch: you and the host have different builds of %s. You both need to update to the newest build." % ver
+
+## Joiner side: an older host (before v0.2.2) refuses a newer joiner with "... Update the game first." too, and a host
+## before same_version_text sends it when both versions are the same. The line names both versions, so the joiner
+## re-words it; any other refusal comes back unchanged.
 static func joiner_refusal_text(why: String) -> String:
 	var r := RegEx.create_from_string("^Version mismatch: you have (\\S+), the host has (\\S+)\\. Update the game first\\.$")
 	var m := r.search(why)
