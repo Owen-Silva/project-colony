@@ -100,9 +100,85 @@ vec3 parchment(vec2 w, ivec2 pix, float dith) {
 	return col;
 }
 
+// lane sun-l5 LK7 map relief (look-pass #7: 1 texel per tile, stair-step coasts, flat blobs, no relief).
+// Region textures only: the 4 tiles around the pixel. Coasts: the bilinear wetness (+ fine noise) picks water
+// or land, so a coast runs between tile centres instead of along their edges; shallows lighten next to land.
+// Relief: a height per terrain id (mountain/rock/forest jittered per tile) shaded from the north-west, plus a
+// soft mottle so a biome isn't one flat colour. Any never-blitted tile (255) around: the plain tile (fog edge).
+uniform bool relief = true;
+
+float relief_wet(float id) {
+	return (id == 4.0 || id == 36.0) ? 1.0 : 0.0;   // WATER, OCEAN_DEEP
+}
+
+float relief_h(float id, float hs) {
+	if (id == 4.0 || id == 36.0) { return 0.0; }
+	if (id == 5.0) { return 0.85 + 0.3 * hs; }                        // mountain: peaks, not a blob
+	if (id == 2.0 || id == 8.0) { return 0.5 + 0.12 * hs; }           // rock, boulder
+	if (id == 1.0 || id == 7.0 || id == 15.0) { return 0.34 + 0.07 * hs; }   // forest, bushes
+	if (id == 3.0) { return 0.16; }                                    // sand
+	return 0.28;
+}
+
+float relief_id(sampler2D tex, vec2 i, vec2 tps) {
+	return floor(texture(tex, (i + 0.5) * tps).r * 255.0 + 0.5);
+}
+
+vec4 relief_tile(sampler2D tex, vec2 uv, vec2 tps) {
+	vec2 t = uv / tps - 0.5;                     // texel space: rows 0..255 = the terrain half
+	vec2 i0 = clamp(floor(t), vec2(0.0), vec2(255.0));
+	vec2 i1 = min(floor(t) + 1.0, vec2(255.0));
+	vec2 f = clamp(t - floor(t), 0.0, 1.0);
+	float a = relief_id(tex, i0, tps);
+	float b = relief_id(tex, vec2(i1.x, i0.y), tps);
+	float c = relief_id(tex, vec2(i0.x, i1.y), tps);
+	float d = relief_id(tex, i1, tps);
+	vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+	vec4 wet = vec4(relief_wet(a), relief_wet(b), relief_wet(c), relief_wet(d));
+	float ws = dot(w, wet);
+	float nwet = wet.x + wet.y + wet.z + wet.w;
+	bool edge = max(max(a, b), max(c, d)) > 250.0;
+	if (!edge && nwet > 0.0 && nwet < 4.0) {
+		ws += (vnoise(t, 1.3) - 0.5) * 0.3;     // a corner (0 or 1) can't flip: the noise only bends the middle
+	}
+	float want = step(0.5, ws);
+	vec4 sc = w + 2.0 * (1.0 - abs(wet - want));
+	if (edge) {
+		sc = w;                                  // nearest tile, as before
+	}
+	vec2 pick = i0;
+	float id = a;
+	float best = sc.x;
+	if (sc.y > best) { best = sc.y; pick = vec2(i1.x, i0.y); id = b; }
+	if (sc.z > best) { best = sc.z; pick = vec2(i0.x, i1.y); id = c; }
+	if (sc.w > best) { pick = i1; id = d; }
+	float bio = min(texture(tex, (pick + 0.5) * tps + vec2(0.0, 0.5)).r * 255.0, 31.0);
+	vec4 col = texture(palette, vec2((id + 0.5) / 256.0, (bio + 0.5) / 32.0));
+	if (edge || id > 250.0) {
+		return col;
+	}
+	if (want > 0.5) {
+		// shallows: lighter within a tile of land
+		col.rgb *= 1.0 + 0.22 * clamp((0.9 - ws) / 0.4, 0.0, 1.0) * step(nwet, 3.5);
+		return col;
+	}
+	vec4 hs = vec4(hashf(ivec2(int(i0.x), int(i0.y))), hashf(ivec2(int(i1.x), int(i0.y))), hashf(ivec2(int(i0.x), int(i1.y))), hashf(ivec2(int(i1.x), int(i1.y))));
+	float ha = relief_h(a, hs.x);
+	float hb = relief_h(b, hs.y);
+	float hc = relief_h(c, hs.z);
+	float hd = relief_h(d, hs.w);
+	float s = mix(hb - ha, hd - hc, f.y) + mix(hc - ha, hd - hb, f.x);   // rises to the SE = faces the NW light
+	float shade = 1.0 + clamp(s * 0.45, -0.3, 0.22);
+	shade *= 0.97 + 0.06 * dot(w, hs);            // soft mottle
+	col.rgb *= shade;
+	return col;
+}
+
 void fragment() {
 	float fade = COLOR.a;   // lane qol: the node's modulate (the zoom -> map slide fades the whole map in)
-	if (mode == 0) {
+	if (mode == 0 && relief && TEXTURE_PIXEL_SIZE.y < TEXTURE_PIXEL_SIZE.x * 0.75) {
+		COLOR = relief_tile(TEXTURE, UV, TEXTURE_PIXEL_SIZE);   // lane sun-l5 LK7
+	} else if (mode == 0) {
 		float id = texture(TEXTURE, UV).r * 255.0;
 		// A region texture is 256 x 512: terrain ids on top (drawn as the region's rect), the tile's biome id
 		// below; the biome picks the palette row (row 0 = TEMPERATE = the plain terrain colours). A square
