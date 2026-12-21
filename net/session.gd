@@ -103,6 +103,8 @@ const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const KEY_PATH := "user://player_key.txt"
 const NAME_PATH := "user://player_name.txt"
 const NOT_ADMIN := "Only the host can do that."
+const DESYNC_LOG_MS := 5000         # net-fix A2: host: at most one "saw a desync" line per player in this long...
+const DESYNC_LOG_CHARS := 400       # ... cut to this (a real report is about 100 characters)
 const ASK_SECONDS := 30               # a WORLD request waits this long for an answer
 const ASK_GONE := "That request is gone (it was answered or it ran out of time)."
 
@@ -127,6 +129,7 @@ var line := ""                      # the current status line
 var _arrive := false                # JOINSPREAD: client: the world runs but my colony is still on its way in
 const T_ARRIVING := "Finding a place to land..."   # (ends "...": the title shows it as progress, not an error)
 const T_NO_LAND := "No place to land: this world has no free spot for a new colony."   # fix13 #3
+var log_tap := Callable()           # tests: also gets every log line
 var log_lines := true               # print joins / leaves / desyncs
 var my_ping := -1                   # client: my smoothed round trip to the host in ms (-1 = not measured yet)
 var _pings := {}                    # pid -> smoothed round trip ms (host: its own measurements; client: the last table)
@@ -472,10 +475,14 @@ func _host_msg(id: int, m: Dictionary) -> void:
 		"admin":
 			_admin_msg(id, m)
 		"desync_seen":
+			if p.state != "active" or int(p.slot) < 0:   # net-fix A2: only a player in the world has a world to lose
+				return
 			var info = m.get("info", {})
-			_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(info)])
-			if p.state == "active" and int(p.slot) >= 0:
-				ls.host_resync(int(p.slot), int(info.get("turn", -1)) if info is Dictionary else -1)
+			var now := Time.get_ticks_msec()
+			if now - int(p.get("desync_ms", -DESYNC_LOG_MS)) >= DESYNC_LOG_MS:
+				p["desync_ms"] = now
+				_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(info).left(DESYNC_LOG_CHARS)])
+			ls.host_resync(int(p.slot), _num(info.get("turn", -1)) if info is Dictionary else -1)
 
 ## hello {proto, ver, code, key[, claim]} -> who {known, name, civ}. A key that owns a colony here comes back to it at once
 ## (no invite code needed: the code only lets new players in). A new key needs the code and a free colony, then names.
@@ -1851,7 +1858,20 @@ func _say(t: String) -> void:
 	line = t
 	status.emit(t)
 
+## net-fix: a number from the wire as an int, `d` if it is anything else (int("x") or int([]) is a script error, and a
+## float past the int range has no int value).
+static func _num(v, d := -1) -> int:
+	if v is int:
+		return v
+	return int(v) if v is float and is_finite(v) and absf(v) < 9.0e18 else d
+
+## net-fix: text from the wire, `d` if it is anything else (String([]) is a script error).
+static func _str(v, d := "") -> String:
+	return v if v is String else d
+
 func _log(t: String) -> void:
+	if log_tap.is_valid():
+		log_tap.call(t)
 	if log_lines:
 		print("MP %s %.1fs: %s" % [role, Time.get_ticks_msec() / 1000.0, t])
 
