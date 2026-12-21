@@ -9,6 +9,8 @@ const Night = preload("res://game/night_overlay.gd")
 const WeatherView = preload("res://game/weather_view.gd")
 const Weather = preload("res://sim/weather.gd")
 const MapSun = preload("res://game/map_sun.gd")
+const Sim = preload("res://sim/sim.gd")
+const MapView = preload("res://game/map_view.gd")
 
 class FakeSim:
 	var storm_t := 0
@@ -136,3 +138,100 @@ func scene_test_sun_view_port_ship_budgets(t) -> void:
 		"ports and ships: a nearly full list gives its last slots to the ports, never the hero's (%d)" % full.size())
 	n.free()
 	main.queue_free()
+
+## The map draws a region's ore as a mesh of small quads (Regions._ore_mesh), not as a second full-region pass:
+## every ore texel must lie in a quad that reads its own texel, and a changed tile must reach the map on a restamp.
+func test_sun_view_map_ore_mesh(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	s.step()
+	var ht: Vector2i = s.hero_tile()
+	var deps: Array = s.world.deposits_in_rect(ht.x - 256, maxi(0, ht.y - 256), 512, 512)
+	t.check(not deps.is_empty(), "a deposit within 256 tiles of the hero")
+	if deps.is_empty():
+		return
+	var d: Dictionary = deps[0]
+	s.hero_x = posmod(int(d.cx), Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2     # the hero stands on it: seen live
+	s.hero_y = int(d.cy) * Defs.SUB + Defs.SUB / 2
+	s.prev_x = s.hero_x
+	s.prev_y = s.hero_y
+	for i in 2:
+		s.step()
+	for tl: Vector2i in d.tiles:
+		s.explored[s.world.chunk_key(posmod(tl.x, Defs.WORLD_W) / Defs.CHUNK_SIZE, tl.y / Defs.CHUNK_SIZE)] = true
+	var r = MapView.Regions.new()
+	r.reset(s)
+	_map_drain(r, d.cx, d.cy)
+	var ore := 0
+	var bad := 0
+	var bare := 0
+	var share := 0.0
+	for reg: Array in r.regions.values():
+		var quads: Array = _ore_quads(reg, t)
+		var area := 0.0
+		for q: Rect2 in quads:
+			area += q.get_area()
+		share = maxf(share, area / float(MapView.REGION * MapView.REGION))
+		var here := 0
+		for y in MapView.REGION:
+			for x in MapView.REGION:
+				if roundi((reg[2] as Image).get_pixel(x, y).r * 255.0) == MapView.DEP_NONE:
+					continue
+				here += 1
+				var c := Vector2(x + 0.5, y + 0.5)
+				var hit := false
+				for q: Rect2 in quads:
+					hit = hit or q.has_point(c)
+				bad += 0 if hit else 1
+		bare += 1 if here == 0 and reg[9] != null else 0
+		ore += here
+	t.check(ore >= d.tiles.size() and bad == 0, "ore mesh: %d of %d ore texels are outside the quads" % [bad, ore])
+	t.check(bare == 0, "ore mesh: a region without ore draws no ore pass")
+	t.check(share > 0.0 and share < 0.25, "ore mesh: covers %.1f%% of a region (was 100%%)" % (share * 100.0))
+
+	# a changed tile (on the ore, so both layers are restamped) shows on the map
+	var tl0: Vector2i = d.tiles[0]
+	var rk := Vector2i(posmod(tl0.x, Defs.WORLD_W) / MapView.REGION, tl0.y / MapView.REGION)
+	var was: int = r.terrain_texel(tl0.x, tl0.y)
+	var now: int = Defs.Terrain.STUMP if was != Defs.Terrain.STUMP else Defs.Terrain.FOREST
+	t.check(s.explore.tile_state(tl0.x, tl0.y) == 2, "the ore tile is in sight")
+	s.world.set_tile(tl0.x, tl0.y, now)
+	var built0: int = r.chunks_built
+	_map_drain(r, d.cx, d.cy)
+	t.check(r.chunks_built > built0 and r.terrain_texel(tl0.x, tl0.y) == now,
+		"changed tile: %d -> %d, the map shows %d after the restamp" % [was, now, r.terrain_texel(tl0.x, tl0.y)])
+	t.check(r.regions[rk][9] != null and _ore_quads(r.regions[rk], t).size() > 0, "changed tile: the ore mesh survives the restamp")
+
+	# used-up ore turns dull: same quads, so the same mesh, but its texture must go up again
+	var mesh0 = r.regions[rk][9]
+	var up0: int = r.ore_updates
+	s.colony.mined[int(d.id)] = int(d.amount)
+	for i in MapView.SPENT_CHECK_FRAMES + 2:
+		r.update(d.cx, d.cy, 100000)
+	t.check(r.dep_texel(tl0.x, tl0.y) == MapView.dep_tile_id(int(d.kind), false) + 2, "used-up ore: the layer holds the dull colour")
+	t.check(r.ore_updates > up0, "used-up ore: the ore texture was uploaded again")
+	t.check(r.regions[rk][9] == mesh0, "used-up ore: the mesh is kept (its quads did not move)")
+
+func _map_drain(r, x: int, y: int) -> void:
+	for i in 400:
+		r.update(x, y, 100000)
+		if r.pending.is_empty():
+			return
+
+## The region's ore quads in tiles, read back from the mesh itself; each corner's UV must be its own tile / REGION.
+func _ore_quads(reg: Array, t) -> Array:
+	var out: Array = []
+	if reg[9] == null:
+		return out
+	var a: Array = (reg[9] as ArrayMesh).surface_get_arrays(0)
+	var v = a[Mesh.ARRAY_VERTEX]
+	var uv = a[Mesh.ARRAY_TEX_UV]
+	var off := 0
+	for i in v.size():
+		if absf(uv[i].x * MapView.REGION - v[i].x) > 0.02 or absf(uv[i].y * MapView.REGION - v[i].y) > 0.02:
+			off += 1
+	t.check(off == 0, "ore mesh: %d corners read the wrong texel" % off)
+	for k in range(0, v.size(), 4):
+		var p0 := Vector2(v[k].x, v[k].y)
+		out.append(Rect2(p0, Vector2(v[k + 2].x, v[k + 2].y) - p0))
+	return out
