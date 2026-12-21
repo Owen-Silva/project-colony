@@ -26,9 +26,12 @@ else
 	(cd "$B" && timeout 300 $G --headless --path . --import >/dev/null 2>&1)
 	for S in $SAVES; do
 		run "$B" "base_$S" "$S"; run . "lane_$S" "$S"; run . "lane2_$S" "$S"; run "$B" "base2_$S" "$S"
-		a=$(grep -a "^STB base_$S win" bench_out/stb_base_$S.log | sed -E 's/.*(tick=[0-9]+).*(hash=[-0-9]+).*/\1 \2/')
-		b=$(grep -a "^STB lane_$S win" bench_out/stb_lane_$S.log | sed -E 's/.*(tick=[0-9]+).*(hash=[-0-9]+).*/\1 \2/')
+		a=$(grep -a "^STB base_$S win" bench_out/stb_base_$S.log | sed -E 's/.* win (tick=[0-9]+).*(hash=[-0-9]+).*/\1 \2/')
+		b=$(grep -a "^STB lane_$S win" bench_out/stb_lane_$S.log | sed -E 's/.* win (tick=[0-9]+).*(hash=[-0-9]+).*/\1 \2/')
 		if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "STB HASH $S SAME ($(echo "$a" | wc -l) windows)"; else echo "STB HASH $S DIFF"; diff <(echo "$a") <(echo "$b") | head -6; fi
+		ga=$(grep -a "^STB base_$S win" bench_out/stb_base_$S.log | sed -E 's/.* win (tick=[0-9]+).*(gh=[-0-9]+).*/\1 \2/')
+		gb=$(grep -a "^STB lane_$S win" bench_out/stb_lane_$S.log | sed -E 's/.* win (tick=[0-9]+).*(gh=[-0-9]+).*/\1 \2/')
+		if [ -n "$ga" ] && [ "$ga" = "$gb" ]; then echo "STB GHASH $S SAME ($(echo "$ga" | wc -l) windows)"; else echo "STB GHASH $S DIFF"; diff <(echo "$ga") <(echo "$gb") | head -6; fi
 		for T in base_$S lane_$S lane2_$S base2_$S; do grep -a "^STB $T done" bench_out/stb_$T.log; done
 	done
 fi

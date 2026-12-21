@@ -79,6 +79,16 @@ func _initialize() -> void:
 			for e in ks.slice(0, 10):
 				top.append("%s=%d/%d" % [e[1], e[0] / n, e[2]])
 			print("STB %s agents tick=%d %s max=%s %s" % [tag, int(s.tick), " ".join(top), str(pa.cmd.get("!max", 0)), str(pa.cmd.get("!maxk", ""))])
-		print("STB %s win tick=%d day=%.2f us_tick=%d max_us=%d hash=%d slots=%s" % [tag, int(s.tick), float(s.tick) / Defs.DAY_TICKS, dt / n, worst, Lockstep.state_hash(s), ",".join(sl)])
+		print("STB %s win tick=%d day=%.2f us_tick=%d max_us=%d hash=%d gh=%d slots=%s" % [tag, int(s.tick), float(s.tick) / Defs.DAY_TICKS, dt / n, worst, Lockstep.state_hash(s), _game_hash(s), ",".join(sl)])
 	print("STB %s done ticks=%d us_tick=%d hash=%d" % [tag, done, t_all / maxi(1, done), Lockstep.state_hash(s)])
 	quit(0)
+
+## perf-late probe: the whole saved state minus the delivered-freight log (transport.freight / ftrim), so a log-only change
+## can be shown to leave every other bit of the game the same.
+static func _game_hash(s) -> int:
+	var d: Dictionary = s.to_dict()
+	if typeof(d.get("transport")) == TYPE_DICTIONARY:
+		var t: Dictionary = d["transport"]
+		t.erase("freight")
+		t.erase("ftrim")
+	return JSON.stringify(d).hash()
