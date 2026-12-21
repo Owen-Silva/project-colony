@@ -827,7 +827,7 @@ func test_s3_save_roundtrip(t) -> void:
 	var a = _stage3_colony(t)
 	var path: String = t.tmp_dir + "s3_save.json"
 	t.check(SaveSystem.save_file(path, a, 1) == "", "save failed")
-	t.check(FileAccess.get_file_as_string(path).contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "not a current-version save")
+	t.check(_has_version(FileAccess.get_file_as_string(path)), "not a current-version save")
 	var b = Sim.new()
 	t.check(SaveSystem.load_file(path, b) == "", "load failed")
 	t.check(not a.fx.is_empty() and b.fx.is_empty(), "fx should not be saved")
@@ -871,7 +871,7 @@ func test_s3_migrates_v4_saves(t) -> void:
 	_steps(s, 600)
 	_steps(b, 600)
 	t.check(b.state_hash() == s.state_hash(), "migrated game diverged")
-	t.check(SaveSystem.to_json(b, 1).contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "re-save is not the current version")
+	t.check(_has_version(SaveSystem.to_json(b, 1)), "re-save is not the current version")
 
 # --- 9. Determinism -------------------------------------------------------------------------------
 
@@ -914,3 +914,9 @@ func test_s3_determinism(t) -> void:
 	var x := _script_run(t, true)
 	t.check(a == b, "same seed and commands gave different states")
 	t.check(a != x, "an extra command changed nothing (hash too weak?)")
+
+## Lane sun-a (perf-late P1, compact saves): the save text names the current version as its last key (sorted keys),
+## pretty-printed ("version": N) or compact JSON. Same check as test_stage2._has_version.
+static func _has_version(text: String) -> bool:
+	var tail := text.strip_edges().right(48).replace("\n", "").replace("\t", "").replace(" ", "")
+	return tail.ends_with("\"version\":%d}" % SaveSystem.SAVE_VERSION)

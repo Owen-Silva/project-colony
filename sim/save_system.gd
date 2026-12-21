@@ -37,7 +37,7 @@ static func to_json(sim, settings_version: int) -> String:
 		"info": {"day": sim.day, "day_time": sim.day_time, "difficulty": sim.difficulty, "seed": str(sim.seed),
 			"colonists": sim.colony.population()},   # for the Load list only; never read back into the sim
 	}
-	return JSON.stringify(d, "\t")
+	return JSON.stringify(d)   # compact (lane perf-late: half the bytes of the tab-indented form; keys still sorted)
 
 ## v8 only for a sun world, so pre-sun builds refuse it; every other world stays v7.
 static func save_version_for(sim) -> int:

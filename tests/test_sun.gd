@@ -48,6 +48,11 @@ func _has_sun_entry(s) -> bool:
 func _ld(s, hx: int) -> int:
 	return s.day if not s.sun_on else Sun.local_day(s.day, s.day_time, hx)
 
+## Lane sun-a (perf-late P1, compact saves): the save text's version, its last key (sorted), pretty or compact JSON.
+static func _is_version(text: String, v: int) -> bool:
+	var tail := text.strip_edges().right(48).replace("\n", "").replace("\t", "").replace(" ", "")
+	return tail.ends_with("\"version\":%d}" % v)
+
 ## Turn the sun on in place (as _sun_start would, without the rebase), the grace long past for everyone.
 func _sun_on_now(s) -> void:
 	s.sun_on = true
@@ -150,7 +155,7 @@ func test_sun_flag_off_bit_identity(t) -> void:
 	t.check(bad == 0, "sun off: %d bad ticks (twin hash or shared-clock cold)" % bad)
 	t.check(not s.sun_on and not s.sun_pending and not _has_sun_entry(s), "sun off: a sun entry in the hash")
 	t.check(not s.to_dict().has("sun"), "sun off: a sun key in the save")
-	t.check(SaveSystem.to_json(s, 1).contains("\"version\": %d" % SaveSystem.SAVE_VERSION) and SaveSystem.SAVE_VERSION == 7,
+	t.check(_is_version(SaveSystem.to_json(s, 1), SaveSystem.SAVE_VERSION) and SaveSystem.SAVE_VERSION == 7,
 		"sun off: not a v7 save")
 	t.check(s.army == null or not s.army.env_sun, "sun off: the army reads the sun")
 
@@ -186,7 +191,7 @@ func test_sun_save_round_trip_sun_on(t) -> void:
 		s.step()
 	t.check(_has_sun_entry(s), "sun on: no sun entry in the hash")
 	var text: String = SaveSystem.to_json(s, 1)
-	t.check(text.contains("\"version\": %d" % SaveSystem.SUN_SAVE_VERSION) and SaveSystem.SUN_SAVE_VERSION > SaveSystem.SAVE_VERSION,
+	t.check(_is_version(text, SaveSystem.SUN_SAVE_VERSION) and SaveSystem.SUN_SAVE_VERSION > SaveSystem.SAVE_VERSION,
 		"a sun save is not v%d (pre-sun builds read 1..%d)" % [SaveSystem.SUN_SAVE_VERSION, SaveSystem.SAVE_VERSION])
 	var b = Sim.new()
 	var err: String = SaveSystem.from_json(text, b)
@@ -211,7 +216,7 @@ func test_sun_save_round_trip_sun_on(t) -> void:
 	p.sun_pending = true
 	var pt: String = SaveSystem.to_json(p, 1)
 	var q = Sim.new()
-	t.check(pt.contains("\"version\": %d" % SaveSystem.SUN_SAVE_VERSION) and SaveSystem.from_json(pt, q) == "" and q.sun_pending and not q.sun_on,
+	t.check(_is_version(pt, SaveSystem.SUN_SAVE_VERSION) and SaveSystem.from_json(pt, q) == "" and q.sun_pending and not q.sun_on,
 		"a pending-switch save does not round trip as v8")
 
 func test_sun_old_save_loads_sun_off(t) -> void:
