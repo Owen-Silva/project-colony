@@ -756,7 +756,10 @@ func test_pacts_sender(t) -> void:
 	_pact(s, 1, 0, "break", "peace")
 	_pact(s, 1, 0, "accept", "peace")
 	_pact(s, 1, 0, "accept", "ally")
-	t.check(s.relations.pacts.is_empty(), "an offer never made cannot be accepted")
+	t.check(s.relations.pact_of(0, 1) == 0 and s.relations.offer_of(1, 0) == 1 and s.relations.offer_of(0, 1) == 0,
+		"an offer never made cannot be accepted, and none of it touches the one that stands")
+	_pact(s, 1, 0, "withdraw", "peace")
+	t.check(s.relations.pacts.is_empty(), "taken back: nothing left")
 	for junk in [{"type": "pact"}, {"type": "pact", "to": 0}, {"type": "pact", "to": 99, "op": "offer", "kind": "peace"},
 			{"type": "pact", "to": 0, "op": 7, "kind": 1}, {"type": "pact", "to": 0, "op": "offer", "kind": ""}]:
 		WB._apply_now(s, [WB._by(junk, 1)])
