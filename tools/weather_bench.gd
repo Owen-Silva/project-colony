@@ -21,6 +21,8 @@ const Weather = preload("res://sim/weather.gd")
 const WD = preload("res://sim/weather_defs.gd")
 
 const BIG := 100000000   # a forced system's life in ticks: the whole run
+const HOOK_TICKS := 600     # _hooks: extra ticks after the measured run (weather on only)
+const HOOK_REPS := 10      # ... timed repeats of the per-tick weather calls after each
 
 func _init() -> void:
 	var n := _env_int("COLONY_BENCH_TICKS", 18000)
@@ -96,6 +98,34 @@ func _run(sc: String, n: int, warm: int, diff: int) -> void:
 	print("WXBENCH sc=%s avg_ms=%.4f worst_ms=%.2f systems=%d sys_max=%d refreshes=%d stamp_avg_us=%d stamp_max_us=%d builds=%d build_max_us=%d players=%d pop=%d weather=%s" % [
 		sc, avg, worst / 1000.0, Weather.live(s).size() / Weather.V_N, sys_max, refs, stamp_sum / maxi(refs, 1),
 		stamp_max, builds, build_max, s.players.size(), pop, s.weather_on])
+	if s.weather_on:
+		_hooks(s, sc, stamp_sum / maxi(refs, 1), build_max)
+
+## The weather's own per-tick cost, apart from what the weather makes the colonies do (shelter, slow, crops):
+## HOOK_TICKS more ticks; after each, HOOK_REPS timed repeats of the sim's per-tick weather calls (refresh's early
+## out + apply_colony per colony, eta cached as in the real tick) and one uncached eta scan per colony. Overhead per
+## tick = apply + colonies x scan / REFRESH + stamp / REFRESH + build / EPOCH.
+func _hooks(s, sc: String, stamp_avg: int, build_max: int) -> void:
+	var cols: Array = s._wx_cols()
+	var apply_us := 0
+	var scan_us := 0
+	for i in HOOK_TICKS:
+		s.step()
+		var t0 := Time.get_ticks_usec()
+		for r in HOOK_REPS:
+			Weather.refresh(s)
+			for c in cols:
+				Weather.apply_colony(s, c, c.night_call, c.cold_now)
+		var t1 := Time.get_ticks_usec()
+		for c in cols:
+			Weather._scan(s, s.wxs, posmod(int(c.home.x), Defs.WORLD_W), int(c.home.y), true)
+		apply_us += t1 - t0
+		scan_us += Time.get_ticks_usec() - t1
+	var ap := float(apply_us) / HOOK_TICKS / HOOK_REPS
+	var sc1 := float(scan_us) / HOOK_TICKS / maxi(cols.size(), 1)
+	var ov := ap + cols.size() * sc1 / WD.REFRESH + float(stamp_avg) / WD.REFRESH + float(build_max) / WD.EPOCH
+	print("WXHOOK sc=%s colonies=%d apply_us=%.2f scan_us=%.1f stamp_avg_us=%d build_us=%d overhead_us=%.2f" % [
+		sc, cols.size(), ap, sc1, stamp_avg, build_max, ov])
 
 func _town(c, extra: int) -> void:
 	for k in ["storage", "storage", "farm", "farm", "farm", "farm", "forager"]:

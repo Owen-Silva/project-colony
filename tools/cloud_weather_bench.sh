@@ -2,6 +2,8 @@
 # Lane sun-l3: live-weather cost on ONE runner (relative numbers only; no pass/fail on the timings).
 # 1) tools/weather_bench.gd WXB_RUNS times (default 2): scenarios off / on / rain / fogsnow / mp8off / mp8on
 #    ("WXBENCH sc=..." lines), then "WXB pair" lines: the best avg_ms of each scenario against its off twin, in %.
+#    Weather-on scenarios add "WXHOOK" (the weather calls alone, timed apart: what the weather costs, not what it makes
+#    the colonies do); "WXB overhead" = that per tick as % of the off twin.
 # 2) WXB_ARMY=1 (default): tools/army_perf_ladder.gd (rungs LADDER_ARGS, default none,400,1000,3x400 at 900 ticks)
 #    four ways: weather off / on x Chill / Hard. Weather on = WEATHER_NEW_WORLDS sed to true in this runner's copy of
 #    sim/weather_defs.gd; Hard = the ladder's new_game line followed by a difficulty set (runner copy only).
@@ -18,12 +20,17 @@ LOG=$OUT/wxbench.log
 : >"$LOG"
 for i in $(seq 1 "${WXB_RUNS:-2}"); do
 	echo "WXB run=$i" | tee -a "$LOG"
-	timeout 1500 $G --headless --path . -s tools/weather_bench.gd 2>&1 | grep -aE "^WXBENCH|SCRIPT ERROR" | tee -a "$LOG"
+	timeout 1500 $G --headless --path . -s tools/weather_bench.gd 2>&1 | grep -aE "^WXBENCH|^WXHOOK|SCRIPT ERROR" | tee -a "$LOG"
 done
 awk '/^WXBENCH sc=/{
 	for (f = 2; f <= NF; f++) { split($f, kv, "="); v[kv[1]] = kv[2] }
 	sc = v["sc"]; a = v["avg_ms"] + 0
 	if (!(sc in best) || a < best[sc]) best[sc] = a
+}
+/^WXHOOK sc=/{
+	for (f = 2; f <= NF; f++) { split($f, kv, "="); v[kv[1]] = kv[2] }
+	sc = v["sc"]; o = v["overhead_us"] + 0
+	if (!(sc in ov) || o < ov[sc]) ov[sc] = o
 }
 END {
 	n = split("on:off rain:off fogsnow:off mp8on:mp8off", pr, " ")
@@ -33,6 +40,8 @@ END {
 			printf "WXB pair %s vs %s: %.4f vs %.4f ms = %+.1f%%\n", ab[1], ab[2], best[ab[1]], best[ab[2]], (best[ab[1]] / best[ab[2]] - 1) * 100
 		else
 			printf "WXB pair %s vs %s: missing\n", ab[1], ab[2]
+		if ((ab[1] in ov) && (ab[2] in best) && best[ab[2]] > 0)
+			printf "WXB overhead %s: %.2f us/tick = %.1f%% of %s %.4f ms (the weather calls alone)\n", ab[1], ov[ab[1]], ov[ab[1]] / (best[ab[2]] * 1000) * 100, ab[2], best[ab[2]]
 	}
 }' "$LOG"
 MISSING=0
