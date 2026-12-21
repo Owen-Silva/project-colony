@@ -184,3 +184,56 @@ func scene_test_lvplace_cut_key_and_selection_fade(t) -> void:
 		t.check(f.extra.is_empty(), "nothing selected: no extra points")
 	m.command.leave(true)
 	m.queue_free()
+
+## lv-port-2: a building that did not change is one check a frame (colony_view.gd _update_building). Every change that
+## matters still shows on the very next frame: a new level, an upgrade starting, ending or cancelled, a moved origin.
+func scene_test_lvplace_unchanged_buildings_are_skipped(t) -> void:
+	var BM = load("res://tests/test_build_mode.gd").new()
+	var m = BM._new_main(t)
+	var cv = m.colony_view
+	var b = null
+	for x in m.my_colony().buildings:
+		if x.done and String(x.kind) == "house":
+			b = x
+	if b == null:
+		b = {"id": 990001, "kind": "house", "done": true, "x": m.my_colony().home.x + 4, "y": m.my_colony().home.y + 4, "w": 2, "h": 2}
+		m.my_colony().buildings.append(b)
+	cv.update_sprites(0.0)
+	cv.levels_view.flush()
+	cv.update_sprites(0.0)
+	cv.update_sprites(0.0)
+	var e: Dictionary = cv._bld[b.id]
+	t.check(e.s != null and not e.live and e.fg == cv._foot_gen, "a plain house is settled")
+	var foot: Vector2 = e.s.position
+	e.s.position = foot + Vector2(1, 0)          # only a skipped building keeps this
+	cv.update_sprites(0.0)
+	t.check(e.s.position == foot + Vector2(1, 0), "unchanged: nothing is worked out again")
+	cv.origin += Vector2(320, -64)
+	cv.update_sprites(0.0)
+	t.check(e.s.position == cv._building_foot(b) and e.s.position != foot, "the origin moved: the house moved with it")
+	cv.origin -= Vector2(320, -64)
+	cv.cam_ux += 300.0
+	var gen: int = cv._foot_gen
+	cv.update_sprites(0.0)
+	t.check(cv._foot_gen == gen + 1 and e.s.position == cv._building_foot(b), "the camera went a long way: placed again")
+	cv.cam_ux -= 300.0
+	b["up"] = 2
+	cv.update_sprites(0.0)
+	t.check(cv._bld[b.id].live, "an upgrade starts: looked at every frame")
+	b.erase("up")
+	cv.update_sprites(0.0)
+	t.check(cv._bld[b.id].sc == null, "it is cancelled: the scaffold goes")
+	cv.update_sprites(0.0)
+	t.check(not cv._bld[b.id].live, "and the house is settled again")
+	b.kind = "stone_house"
+	b["lv"] = 4
+	cv.update_sprites(0.0)
+	cv.levels_view.flush()
+	cv.update_sprites(0.0)
+	cv.update_sprites(0.0)
+	e = cv._bld[b.id]
+	t.check(int(e.lk) == 4 and String(e.key).begins_with("lv/") and not e.live, "a new level shows: %s lk %d" % [e.key, int(e.lk)])
+	b["lv"] = 5
+	cv.update_sprites(0.0)
+	t.check(int(cv._bld[b.id].lk) == 5, "and the next one")
+	m.queue_free()

@@ -88,6 +88,11 @@ func scene_test_key_mask_ground_stays_dark(t) -> void:
 	var lvw = LevelsView.new(view)
 	lvw.attach(view)
 	var ground := ground_colours(view.art)
+	for i in 3:                    # map.gdshader's fog paper (unexplored land): it lit up as a whole below 1x
+		for j in 3:
+			for f: float in [0.0, 0.25, 0.5, 0.75]:
+				var pc: Color = P.PARCHMENT[i].lerp(P.PARCHMENT[j], f)
+				ground[pc.r8 | (pc.g8 << 8) | (pc.b8 << 16)] = true
 	var hot := 0
 	for v: int in ground:
 		if keyed_far(_col(v)) > 0.0:
