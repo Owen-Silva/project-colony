@@ -709,14 +709,18 @@ func _same_fields(a, b) -> bool:
 ## exactly what the host does, every tick, through a natural storm's shelter call, the storm itself and a day's start;
 ## and all three match the old way (every tick worked out anew).
 func test_weather_hold_load_and_join(t) -> void:
-	var host = _wx_world(Defs.Difficulty.HARD, Sim.GEN_GAME)
+	_hold_run(t, Defs.Difficulty.HARD)
+	_hold_run(t, Defs.Difficulty.CHILL)
+
+func _hold_run(t, d: int) -> void:
+	var host = _wx_world(d, Sim.GEN_GAME)
 	var hx: int = host.colony.home.x
 	var hy: int = host.colony.home.y
 	var tk := _storm_due_tick(host, hx, hy, 3 * WD.EPOCH)
 	t.check(tk > 0, "no natural storm comes to the home in 100 days")
 	if tk < 0:
 		return
-	var old = _wx_world(Defs.Difficulty.HARD, Sim.GEN_GAME)   # the old way
+	var old = _wx_world(d, Sim.GEN_GAME)   # the old way
 	var other = _wx_world(Defs.Difficulty.CHILL, Sim.GEN_GAME)   # the joiner's own world before it joins
 	for s in [host, old]:
 		s.tick = tk
@@ -728,6 +732,7 @@ func test_weather_hold_load_and_join(t) -> void:
 	t.check(other.wx_gen >= 0 and other.colony.wx_ap_gen == other.wx_gen, "the joiner's own world holds nothing: the test proves nothing")
 	var copies := []
 	var held := 0
+	var quiet := 0
 	var called := -1
 	var storm := -1
 	var bad := 0
@@ -745,6 +750,8 @@ func test_weather_hold_load_and_join(t) -> void:
 			s.step()
 		if host.wx_gen >= 0 and host.colony.wx_ap_gen == host.wx_gen:
 			held += 1
+		if host.colony.wx_quiet == host.wx_gen:
+			quiet += 1
 		if called < 0 and host.colony.night_call:
 			called = i
 		if storm < 0 and host.colony.storm_now:
@@ -753,7 +760,7 @@ func test_weather_hold_load_and_join(t) -> void:
 			if not _same_fields(host.colony, s.colony):
 				bad += 1
 				if bad <= 3:
-					t.check(false, "tick %d (+%d): fields differ from the host's (call %s/%s storm %s/%s move %d/%d wet %d/%d)" % [host.tick, i,
+					t.check(false, "difficulty %d tick %d (+%d): fields differ from the host's (call %s/%s storm %s/%s move %d/%d wet %d/%d)" % [d, host.tick, i,
 						host.colony.night_call, s.colony.night_call, host.colony.storm_now, s.colony.storm_now, host.colony.move_pct, s.colony.move_pct,
 						host.colony.rain_s, s.colony.rain_s])
 		if i % 25 == 24:
@@ -772,4 +779,6 @@ func test_weather_hold_load_and_join(t) -> void:
 	t.check(bad == 0 and hash_bad == 0, "fields differ %d times, hashes %d times" % [bad, hash_bad])
 	t.check(joins == 7 and copies.size() == 2, "%d loads" % joins)
 	t.check(held > 1200, "the answer was held at only %d of 1300 ticks" % held)
-	t.check(called > 0 and storm > called, "no shelter call (+%d) before the storm (+%d)" % [called, storm])
+	t.check(quiet > 20, "the sim skipped the question at only %d ticks" % quiet)
+	t.check(storm > 0 and (d != Defs.Difficulty.HARD or (called > 0 and storm > called)),
+		"difficulty %d: no storm (+%d), or on Hard no shelter call (+%d) before it" % [d, storm, called])

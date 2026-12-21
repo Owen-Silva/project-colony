@@ -140,7 +140,8 @@ var wxs = null:                          # Weather.State: the systems and the en
 		wx_at = Weather.STALE
 		wx_gen = -1
 var wx_at := Weather.STALE               # derived, set by Weather.refresh: the aligned tick the table is good from (for
-var wx_gen := -1                         # WD.REFRESH ticks), and its stamp id (-1 = every colony works its fields out anew)
+var wx_gen := -1                         # WD.REFRESH ticks), its stamp id (-1 = every colony works its fields out anew)
+var wx_day := -1                         # and the day it was made
 var hero_hp: int = Defs.HERO_HP
 var hero_down: int = 0                   # ticks until the knocked-out hero respawns (0 = up)
 var hero_calm: int = 0                   # ticks since the hero last took damage
@@ -1455,7 +1456,8 @@ func step() -> void:
 	# Day/night clock, then hazards (cold, storms), then creatures, then the colony.
 	_tick_clock()
 	_night_warnings()
-	_tick_weather()
+	if not weather_on or tick <= wx_at or tick >= wx_at + WD.REFRESH:   # lane sun-l3: once a table stamp
+		_tick_weather()
 	if here:
 		_tick_hero_health()
 	if sun_on:   # lane sun-l1 (perf): one local-time lookup for both fields
@@ -1465,8 +1467,9 @@ func step() -> void:
 	else:
 		colony.night_call = shelter_call()
 		colony.cold_now = is_night()
-	if weather_on:
-		_wx_colony(colony)   # lane sun-l3 (sets storm_now and move_pct too)
+	if weather_on:   # lane sun-l3 (sets storm_now and move_pct too); skipped while the last answer stands (colony.wx_quiet)
+		if colony.wx_quiet != wx_gen or tick == wx_at or day_time == 0 or day != wx_day:
+			_wx_colony(colony)
 	else:
 		colony.storm_now = storm_t > 0
 		colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
@@ -1779,7 +1782,10 @@ func _wx_colony_fields() -> void:
 ## changed, the last answer stands (colony.wx_hold); else it is worked out.
 func _wx_colony(c) -> void:
 	if wx_gen >= 0 and tick % Defs.TICK_RATE != 0 and day_time != 0 and c.wx_hold(wx_gen, day, tick):
+		if day != wx_day:
+			c.wx_quiet = -2
 		return
+	c.wx_quiet = -2
 	Weather.apply_colony(self, c, c.night_call, c.cold_now)
 	Weather.count_colony(self, c)
 

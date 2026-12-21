@@ -452,6 +452,7 @@ static func refresh(sim) -> void:
 	else:
 		sim.wx_at = a
 		sim.wx_gen = st.gen
+		sim.wx_day = sim.day
 	st.stamp_us = (us_clock.call() if clk else 0) - t0
 
 ## Mark the table stale (the forced list changed); the next refresh() restamps the same aligned tick.

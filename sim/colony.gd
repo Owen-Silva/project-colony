@@ -56,7 +56,10 @@ const REGROWS_INTO := {T.STUMP: T.FOREST, T.BUSH_PICKED: T.BUSH}   # counts as a
 
 var world
 var rng: RandomNumberGenerator   # the sim's RNG (shared, never re-seeded here)
-var difficulty: int = Defs.Difficulty.CHILL
+var difficulty: int = Defs.Difficulty.CHILL:
+	set(v):
+		difficulty = v
+		wx_quiet = -2   # lane sun-l3
 var tick := 0                    # mirrored from the sim at the start of each tick
 
 var stock := Defs.zeros()        # colony stockpile by Defs.Res
@@ -71,7 +74,10 @@ var next_id: int:
 		return world.next_id
 	set(v):
 		world.next_id = v
-var home := Vector2i.ZERO        # the landing crate tile: colony centre
+var home := Vector2i.ZERO:       # the landing crate tile: colony centre
+	set(v):
+		home = v
+		wx_quiet = -2   # lane sun-l3
 var regrow := {}                 # tile key -> [ready tick, from terrain, to terrain]
 var reserved := {}               # tile key -> agent id (resource/field tiles being worked)
 var eat_timer := 0
@@ -98,6 +104,8 @@ var wx_ap_gen := -1              # Weather.apply_colony cache (derived; not save
 var wx_ap_home := -1             # difficulty / wet / drought key, and the packed result (move % | storm << 8 |
 var wx_ap_key := -1              # snow cold << 9 | shelter call on << 10)
 var wx_ap_out := 0
+var wx_quiet := -2               # derived: the table stamp (sim.wx_gen) under which the sim need not even ask: storm_now and
+                                 # move_pct stand as they are, night_call and cold_now need no weather. -2 = ask
 ## Weather.apply_colony's answer again (into storm_now / move_pct / night_call / cold_now) while nothing it reads has
 ## changed: same table stamp, home, day, difficulty, wet ground and drought. False = not cached, work it out. Here, not
 ## in weather.gd, because a script reads its own members several times faster than another object's.
@@ -118,6 +126,8 @@ func wx_hold(gen: int, day: int, t: int) -> bool:
 			cold_now = true
 	storm_now = (o & 256) != 0
 	move_pct = o & 255
+	wx_quiet = gen if (o & 512) == 0 and (o < 1024 or ((o & 256) == 0 and wx_call_gen == gen and wx_call_home == wx_ap_home \
+		and wx_call_t >= t + WeatherDefs.REFRESH)) else -2   # Hard: no storm here, no shelter call before the next stamp
 	return true
 
 var drought_days := 0            # hashed / saved by the sim ("wx"): planet days under a drought

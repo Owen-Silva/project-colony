@@ -51,7 +51,7 @@ class ReplaySim extends "res://sim/sim.gd":
 	var last := -1
 
 	func _tick_wx() -> void:
-		pass
+		wx_at = tick - tick % WD.REFRESH   # asked once a stamp, as on the live side
 
 	func _wx_hero_storm() -> bool:
 		return (rec[ri] >> 20) & 1 == 1

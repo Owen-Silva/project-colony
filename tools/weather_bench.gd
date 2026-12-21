@@ -108,11 +108,12 @@ func _run(sc: String, n: int, warm: int, diff: int) -> void:
 
 ## The weather's own per-tick cost, apart from what the weather makes the colonies do (shelter, slow, crops):
 ## HOOK_TICKS more ticks; after each (but the once-a-second ones), HOOK_REPS timed repeats of the sim's own per-tick
-## weather calls (_tick_weather + _wx_colony per colony), then per colony one apply_colony worked out anew (full_us) and one
+## weather code (the lines in step / _step_multi, copied), then per colony one apply_colony worked out anew (full_us) and one
 ## uncached eta scan. Overhead per tick = apply + colonies x (full + scan + home cell) / REFRESH + stamp / REFRESH + build / EPOCH. fill_us: the whole
 ## table (what a tick with an army pays once per stamp), not in the overhead.
 func _hooks(s, sc: String, stamp_avg: int, build_max: int) -> void:
 	var cols: Array = s._wx_cols()
+	var many: bool = s.players.size() > 1
 	var apply_us := 0
 	var full_us := 0
 	var timed := 0
@@ -126,9 +127,15 @@ func _hooks(s, sc: String, stamp_avg: int, build_max: int) -> void:
 		timed += 1
 		var t0 := Time.get_ticks_usec()
 		for r in HOOK_REPS:
-			s._tick_weather()
-			for c in cols:
-				s._wx_colony(c)
+			if many:               # _step_multi
+				s._tick_weather()
+				for c in cols:
+					s._wx_colony(c)
+			else:                  # step
+				if not s.weather_on or s.tick <= s.wx_at or s.tick >= s.wx_at + WD.REFRESH:
+					s._tick_weather()
+				if s.colony.wx_quiet != s.wx_gen or s.tick == s.wx_at or s.day_time == 0 or s.day != s.wx_day:
+					s._wx_colony(s.colony)
 		var ta := Time.get_ticks_usec()
 		for c in cols:
 			c.wx_ap_gen = -1
