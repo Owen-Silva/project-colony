@@ -156,11 +156,6 @@ var letters = null                        # lane letters: sim/letters.gd; null =
 ## v0.2.3 transport (sim/transport/API.md 1, read by game/vessel_layer.gd): null = no port ever = unsaved, unhashed,
 ## never ticked, so games without one keep their hashes. Ports, lines and sim events (API.md 3, 5) are lane D.
 var transport = null
-# SHIMS (lane sun-l1): the multiplayer sleep vote is retired (the real sun gives every colony its own night). These stay
-# for the files that still read them until the merge deletes them with sim/sleep_vote.gd: never set, saved or hashed.
-var sleep_ready := {}                     # SHIM: always empty
-var sleeping := false                     # SHIM: always false (turn_steps() == speed)
-var sleep_note := ""                      # SHIM: always ""
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
@@ -1014,8 +1009,6 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				gait = "walk"
 		"pause":
 			paused = bool(cmd.get("on", false))
-		"sleep_ready":   # SHIM (lane sun-l1): the multiplayer sleep vote is retired; an old command is a no-op
-			pass
 		"speed":
 			speed = clampi(int(cmd.get("value", 1)), 1, 3)
 		"place":
@@ -1507,11 +1500,6 @@ func step() -> void:
 	tick += 1
 
 # --- Day / night and weather ---------------------------------------------------------
-
-## SHIM (lane sun-l1): sim ticks one lockstep turn steps (net/lockstep.gd). The multiplayer sleep vote is retired, so
-## always speed. Single player still sleeps through its own night (game/sleep.gd, which reads is_night()).
-func turn_steps() -> int:
-	return speed
 
 ## Night at the ACTING colony's home (lane sun-l1 shim). Sun off: the one shared clock, as always.
 func is_night() -> bool:
