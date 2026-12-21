@@ -68,7 +68,7 @@ func _command():
 	return m.command if m != null and "command" in m else null
 
 ## Once a frame (game/levels_view.gd end()): lv = the view's TALL level entries (id -> entry; e.box = the sprite round
-## its foot), view = game/colony_view.gd.
+## its foot, e.gbox = the same on the canvas), view = game/colony_view.gd.
 func update(delta: float, lv: Dictionary, view) -> void:
 	var cmd = _command()
 	cut_auto = view.ghost_kind != "" or (cmd != null and bool(cmd.get("_area_on")))
@@ -94,6 +94,8 @@ func update(delta: float, lv: Dictionary, view) -> void:
 	cut_count = 0
 	for id in lv:
 		var e: Dictionary = lv[id]
+		if not cut and not was_cut and not _f.has(id) and not reach.intersects(e.gbox):
+			continue                 # whole, clear and nowhere near a fade point
 		var s: Sprite2D = e.s
 		if s == null or not is_instance_valid(s):
 			continue

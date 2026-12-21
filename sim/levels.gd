@@ -125,6 +125,7 @@ const PRODUCT := {"sawmill": "Plank", "mill": "Flour", "bakery": "Bread", "weave
 
 static var _cost_c := {}
 static var _def_c := {}
+static var _row_c := {}   # kind -> Array by level: row()'s memo (the same rows def_at gives, without its string key)
 
 # --- Shape ---------------------------------------------------------------------------------------------------------
 
@@ -539,7 +540,19 @@ static func eff(b: Dictionary) -> Dictionary:
 ## (shelter, house, stone house, storage and warehouse change kind instead, D10), so every building without one,
 ## and so every pre-levels save, reads exactly what it read before.
 static func row(b: Dictionary) -> Dictionary:
-	return def_at(String(b.kind), int(b.lv)) if b.has("lv") else Defs.bdef(b.kind)
+	if not b.has("lv"):
+		return Defs.bdef(b.kind)
+	var l := int(b.lv)
+	if l < 0 or l > MAX_LV:
+		return def_at(String(b.kind), l)
+	var a = _row_c.get(b.kind)   # lv-port-2: housing, storage and power walk every building through here
+	if a == null:
+		a = []
+		a.resize(MAX_LV + 1)
+		_row_c[b.kind] = a
+	if a[l] == null:
+		a[l] = def_at(String(b.kind), l)
+	return a[l]
 
 ## Work speed of a placed building in % of its L1 speed (cycle ticks x 100 / speed) and its batch (inputs and outputs
 ## per cycle, x), from its row (doc 2.1).

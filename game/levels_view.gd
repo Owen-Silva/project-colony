@@ -171,6 +171,8 @@ func stale(b: Dictionary, e: Dictionary) -> bool:
 func track(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 	if _lv.has(int(b.id)) and shade.move(int(b.id), foot):
 		mask.dirty = true
+	if _tall.has(int(b.id)):
+		e.gbox = Rect2(e.s.global_position + e.box.position, e.box.size)   # for the fade's first test (tall_fade.gd)
 	var up := up_to(b) > 0
 	if up and e.s != null:
 		if e.sc == null:

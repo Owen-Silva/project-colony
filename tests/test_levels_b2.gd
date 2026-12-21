@@ -289,3 +289,13 @@ func test_lvb2_power_rows(t) -> void:
 	t.check(not PowerScr.wants_power(c, hm), "a burning home draws nothing")
 	var sw := {"kind": "sawmill", "workers": 0, "lv": 3}
 	t.check(PowerScr.is_consumer(sw) and not PowerScr.wants_power(c, sw), "an unstaffed L3 sawmill does not draw")
+
+## lv-port-2: row() keeps its rows by kind and level; it must be exactly def_at's row (and the Defs row without "lv").
+func test_lvb2_row_is_def_at(t) -> void:
+	for kind in Levels.FAMILY:
+		if Defs.has_kind(kind):
+			t.check(is_same(Levels.row({"kind": kind}), Defs.bdef(kind)), "%s without a level: its own row" % kind)
+		for l in range(-1, Levels.MAX_LV + 2):
+			for again in 2:
+				t.check(is_same(Levels.row({"kind": kind, "lv": l}), Levels.def_at(kind, l)) \
+					or Levels.def_at(kind, l).is_empty(), "%s L%d: row is not def_at's" % [kind, l])
