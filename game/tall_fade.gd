@@ -67,17 +67,13 @@ func _command():
 	var m = get_tree().current_scene
 	return m.command if m != null and "command" in m else null
 
-## Once a frame (game/levels_view.gd end()): lv = the view's level entries (id -> entry), view = game/colony_view.gd.
+## Once a frame (game/levels_view.gd end()): lv = the view's TALL level entries (id -> entry; e.box = the sprite round
+## its foot), view = game/colony_view.gd.
 func update(delta: float, lv: Dictionary, view) -> void:
 	var cmd = _command()
 	cut_auto = view.ghost_kind != "" or (cmd != null and bool(cmd.get("_area_on")))
 	var cut := cut_shown()
-	var any := false
-	for id in lv:
-		if int(lv[id].tall) > TALL:
-			any = true
-			break
-	if not any:
+	if lv.is_empty():
 		fading = 0
 		cut_count = 0
 		return
@@ -86,26 +82,35 @@ func update(delta: float, lv: Dictionary, view) -> void:
 	else:
 		pts.resize(0)
 	_push()
+	if not cut and cut_count == 0 and _f.is_empty() and pts.is_empty():
+		fading = 0                 # nothing to fade and nothing left over
+		return
+	var reach := Rect2()           # round every fade point: most towers miss it, one test each
+	for i in pts.size():
+		var q := Rect2(pts[i].x - pts[i].z, pts[i].y - 2.0 * pts[i].w, 2.0 * pts[i].z, 2.0 * pts[i].w)
+		reach = q if i == 0 else reach.merge(q)
+	var was_cut := cut_count > 0
 	fading = 0
 	cut_count = 0
 	for id in lv:
 		var e: Dictionary = lv[id]
 		var s: Sprite2D = e.s
-		if s == null or int(e.tall) <= TALL or not is_instance_valid(s):
+		if s == null or not is_instance_valid(s):
 			continue
-		_cut(view, e, s, cut)
+		if cut or was_cut:
+			_cut(view, e, s, cut)
 		if e.cut != null:
 			cut_count += 1
 		var tgt := 0.0
 		if not cut and not pts.is_empty() and s.visible:
 			var foot := s.global_position
-			var o: Vector2i = view.art.origin(String(e.key))
-			var tex := s.texture
-			var r := Rect2(foot - Vector2(o), tex.get_size() if tex != null else Vector2.ZERO)
-			for p in pts:
-				if p.y < foot.y - 1.0 and r.intersects(Rect2(p.x - p.z, p.y - 2.0 * p.w, 2.0 * p.z, 2.0 * p.w)):
-					tgt = 1.0
-					break
+			var bx: Rect2 = e.box
+			var r := Rect2(foot + bx.position, bx.size)
+			if r.intersects(reach):
+				for p in pts:
+					if p.y < foot.y - 1.0 and r.intersects(Rect2(p.x - p.z, p.y - 2.0 * p.w, 2.0 * p.z, 2.0 * p.w)):
+						tgt = 1.0
+						break
 		var f := float(_f.get(id, 0.0))
 		if f != tgt:
 			f = move_toward(f, tgt, delta / EASE) if delta > 0.0 else tgt

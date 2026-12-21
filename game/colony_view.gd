@@ -270,6 +270,7 @@ func update_sprites(delta: float) -> void:
 	var c = sim.colony
 	var mp := MeView.is_mp(sim)
 	_seen.clear()
+	_foot_check()
 	levels_view.begin()
 	var pen_due := _pennants_due(delta)
 	if mp:   # MP: every player's colony (building and agent ids are world-unique, so _bld / _ags keys stay valid)
@@ -416,11 +417,30 @@ func _sprite_key(b: Dictionary) -> String:
 		return Art.aged_key(art, key, b.kind, _age, int(b.get("x", 0)), int(b.get("y", 0)))
 	return key
 
+## lv-port-2: feet are placed again only when the floating origin moved or the camera went FOOT_SLACK px along the wrap
+## (near_x flips a building half a world away, so being late by that much is far off any screen).
+const FOOT_SLACK := 256.0
+var _foot_gen := 0
+var _foot_org := Vector2.INF
+var _foot_cam := 0.0
+
+func _foot_check() -> void:
+	if origin != _foot_org or absf(cam_ux - _foot_cam) > FOOT_SLACK:
+		_foot_org = origin
+		_foot_cam = cam_ux
+		_foot_gen += 1
+
 func _update_building(b: Dictionary) -> void:
+	var known = _bld.get(b.id)
+	# Most buildings, most frames: same look, same place, no upgrade, nothing waited for ("live") = nothing to do.
+	if known != null and known.fg == _foot_gen and not known.live and known.done == b.done and known.ag == _age_gen \
+			and known.lr == b.get("lv") and not b.has("up") and not b.has("eup"):
+		_seen[b.id] = true
+		return
 	if b.has("ax"):
 		return   # v0.2.2: bridges are drawn by game/bridge_layer.gd (no sprite here)
 	_seen[b.id] = true
-	var e: Dictionary = _bld.get(b.id, {})
+	var e: Dictionary = known if known != null else {}
 	var stale: bool = e.is_empty() or e.done != b.done
 	if not stale and int(e.lk) >= 0 and levels_view.stale(b, e):   # v0.2.4 LV-E: level changed / its sprite is ready
 		stale = true
@@ -436,7 +456,8 @@ func _update_building(b: Dictionary) -> void:
 			_free_building(b.id)
 		var key := _sprite_key(b)
 		e = {"key": key, "done": b.done, "ag": _age_gen, "s": null, "sh": null, "fx": [], "sheep": [], "pn": 0, "pen": null, "pole": null,
-			"side": maxi(int(b.w), int(b.h)), "lk": -1, "wt": "", "sc": null, "cut": null, "oy": 0, "tall": 0}
+			"side": maxi(int(b.w), int(b.h)), "lk": -1, "wt": "", "sc": null, "cut": null, "oy": 0, "tall": 0,
+			"fg": -1, "lr": null, "live": true}
 		var lvk := key.begins_with("lv/")
 		if art.has(key):
 			e.s = art.make_sprite(key)
@@ -473,10 +494,16 @@ func _update_building(b: Dictionary) -> void:
 		e.s.position = foot
 	if e.sh != null and e.sh.position != foot:
 		e.sh.position = foot
+	var live := false             # needs a look every frame: a herd on show, a scaffold, a level sprite on its way
 	if b.kind == "ranch" and b.done and not String(e.key).begins_with("lv/"):   # LV-E: L2+ ranch art has its own herd
 		_update_pen(b, e, foot)
+		live = true
 	if int(e.lk) >= 0:
 		levels_view.track(b, e, foot)
+		live = live or e.sc != null or String(e.wt) != ""
+	e.live = live
+	e.lr = b.get("lv")
+	e.fg = _foot_gen
 
 ## v0.2.3 transport (lane v023-art-tr): the art of a finished dock / harbour faces its water, picked like the sim picked
 ## the site (TBA.water_side); the airport has one look.

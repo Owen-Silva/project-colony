@@ -41,6 +41,7 @@ var fx: FxLayer               # dust puffs (child of the view: above the y-sorte
 var mask := KeyMask.new()     # where the night grade may light KEYED colours
 var _cuts := 0                # towers drawn cut when the mask was last made
 var _lv := {}                 # building id -> entry, every building drawn with an "lv/" sprite
+var _tall := {}               # the entries of _lv that fade and cut (art over TallFade.TALL)
 var scaffolds := 0            # scaffolds up now (tests, bench)
 var _up := {}                 # building id -> its Scaffold (any level, plain or level sprite)
 var puffs_made := 0           # dust puffs started (tests)
@@ -71,6 +72,7 @@ func attach(p_shadows: Node2D) -> void:
 ## A new game / load: every record goes (the sprites are freed by the view).
 func reset() -> void:
 	_lv.clear()
+	_tall.clear()
 	mask.dirty = true
 	shade.recs.clear()
 	shade.dirty = true
@@ -90,7 +92,7 @@ func end(delta: float) -> void:
 		shade.rebuild()
 	fx.tick(delta)
 	if view != null:
-		fade.update(delta, _lv, view)
+		fade.update(delta, _tall, view)
 		if fade.cut_count != _cuts:
 			_cuts = fade.cut_count
 			mask.dirty = true
@@ -143,22 +145,28 @@ func made(b: Dictionary, e: Dictionary, old_lk: int, was_up: bool, foot: Vector2
 		e.oy = o.y
 		e.dp = int(b.h) * TPX
 		e.tall = int(atlas.tall.get(k, 0))
+		if e.tall > TallFade.TALL:
+			_tall[int(b.id)] = e
+			e.box = Rect2(-Vector2(o), e.s.texture.get_size() if e.s.texture != null else Vector2.ZERO)
+		else:
+			_tall.erase(int(b.id))
 		shade.put(int(b.id), foot, int(b.w), int(b.h), o.y)
 	else:
 		_lv.erase(int(b.id))
+		_tall.erase(int(b.id))
 		shade.drop(int(b.id))
 	if was_up and e.lk != old_lk and e.lk >= 0:
 		fx.puff(foot, int(b.w) * TPX)
 		puffs_made += 1
 
-## Every frame for a finished building with levels (e.lk >= 0): stale when its level changed or the level sprite
-## it waited for is ready.
+## For a finished building with levels (e.lk >= 0) that upgrades, waits for a sprite or just changed (colony_view.gd
+## skips the rest, "live"): stale when its level changed or the level sprite it waited for is ready.
 func stale(b: Dictionary, e: Dictionary) -> bool:
 	if Levels.lv(b) != int(e.lk):
 		return true
 	return e.wt != "" and art.has(e.wt)
 
-## Every frame for a finished building with levels, after its sprite is placed at foot: shadow moves (only when the
+## The same buildings, and all of them when the feet moved, after the sprite is placed at foot: shadow moves (only when the
 ## foot moved), the scaffold while it upgrades.
 func track(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 	if _lv.has(int(b.id)) and shade.move(int(b.id), foot):
@@ -175,6 +183,7 @@ func track(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 func freed(id: int) -> void:
 	_up.erase(id)
 	scaffolds = _up.size()
+	_tall.erase(id)
 	if _lv.erase(id):
 		mask.dirty = true
 	shade.drop(id)
