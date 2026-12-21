@@ -179,7 +179,11 @@ function Show-Status {
     $p = Get-Server $c
     if ($p) {
         Write-Host ("RUNNING since {0:yyyy-MM-dd HH:mm}, {1} MB of memory" -f $p.StartTime, [int]($p.WorkingSet64 / 1MB))
-        if ((Last-Line (Newest-Log) 'COLONY SERVER READY') -match 'code=(\S+)') { Write-Host "Invite code: $($Matches[1])" }
+        # The world's own file has the code of now: a ban, or the admin's New code, changes it while the server runs.
+        $code = ''
+        try { $code = [string](Get-Content (Join-Path (Join-Path $Worlds $c.world) 'mp.json') -Raw -Encoding UTF8 | ConvertFrom-Json).code } catch { }
+        if (-not $code -and (Last-Line (Newest-Log) 'COLONY SERVER READY') -match 'code=(\S+)') { $code = $Matches[1] }
+        if ($code) { Write-Host "Invite code: $code" }
     } else { Write-Host 'NOT RUNNING' }
     $b = Get-Backups $c
     Write-Host "World: $($c.world)"

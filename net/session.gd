@@ -909,7 +909,10 @@ func kick(pid: int, why := "Removed by the host") -> String:
 	roster_changed.emit()
 	return ""
 
-## Kick and never let this player's key back in (their colony stays, offline).
+## Kick and never let this player's key back in (their colony stays, offline). net-fix B5: a key is a file they can
+## delete, so every code they may know stops as well: the invite code is a new one (the admin's player list shows it),
+## their colony's claim and link codes are gone, and someone still picking names came in on the old code: they need
+## the new one. Everyone who has a colony comes back by key, without a code.
 func ban(pid: int) -> String:
 	if role == "client":
 		return _ask("ban", pid, "", "The host cannot ban themselves.")
@@ -926,6 +929,12 @@ func ban(pid: int) -> String:
 		wm.ban(kh)
 	if _peer_of_pid(pid) >= 0:
 		kick(pid, "You can't join this world")
+	wm.cancel_claim(pid)
+	wm.cancel_link(pid)
+	for id in _peers.keys():
+		if String(_peers[id].state) == "naming":
+			_refuse(id, "The invite code changed. Ask the host for the new one.")
+	rotate_code()
 	roster_changed.emit()
 	return ""
 
