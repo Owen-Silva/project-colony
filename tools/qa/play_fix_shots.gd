@@ -235,6 +235,13 @@ func _tech() -> void:
 	await qa.wait(0.8)
 	_row(main._modal(), "5 opens the tech tree")
 	await _shot("tech")
+	for id in ["naval_yards", "shipbuilding_heavy", "radar_aa"]:
+		_row(qa.node("Card_" + id) != null, "tech: %s has a card" % id)
+	var card = qa.node("Card_shipbuilding_heavy")
+	if card != null:
+		main.tech_screen.tree_scroll.ensure_control_visible(card)
+		await qa.wait(0.3)
+		await _shot("tech_navy")
 	await qa.esc_clear()
 
 ## The hero walks off south until the Home marker sits on the top edge over the toast's place.
