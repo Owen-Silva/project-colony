@@ -95,6 +95,9 @@ const CHUNK := 32768
 const MAX_BUFFERED := 262144        # bytes queued in a socket before we hold further sends
 const WS_BUFFER := 1 << 20
 const HELLO_TIMEOUT_MS := 10000
+const MAX_WAITING := 8              # net-fix A4: host: connections that are not players yet, or no more (_room_to_wait)
+const WAIT_GRACE_MS := 3000         # ... and how long the longest-waiting one keeps its place when they are all taken
+const HELLO_MAX_BYTES := 4096       # ... and the longest message one may send (a hello is about 200 bytes)
 const KICK_AFTER_MS := 10000        # a connected player silent this long is dropped (the world must not freeze forever;
                                     # Owen 12-16: 10 s, was 20: a frozen friend held everyone up too long)
 const LOAD_MS := 120000             # v021-drop: ...unless it is loading a world (peer_late): a slow PC may take this long
@@ -398,11 +401,15 @@ func _open_world(sim) -> void:
 
 func _poll_host() -> void:
 	while _server != null and _server.is_connection_available():
+		var conn := _server.take_connection()
+		if not _room_to_wait():
+			conn.disconnect_from_host()
+			continue
 		var ws := WebSocketPeer.new()
 		ws.inbound_buffer_size = WS_BUFFER
 		ws.outbound_buffer_size = WS_BUFFER
 		ws.max_queued_packets = 8192
-		ws.accept_stream(_server.take_connection())
+		ws.accept_stream(conn)
 		_peers[_next_peer] = {"ws": ws, "slot": -1, "state": "hello", "q": [], "t0": Time.get_ticks_msec(),
 			"seen": Time.get_ticks_msec(), "name": "", "civ": "", "kh": "", "pid": -1, "rtt": -1}
 		_next_peer += 1
@@ -425,9 +432,18 @@ func _poll_host() -> void:
 				_log("first word from %s %d ms after its world was sent (silent %d ms in all)" % [String(p.name),
 					now - int(p.snap_ms), now - int(p.seen)])
 			p.seen = now
+			if p.state == "closing":   # net-fix A4: refused: nothing it says matters any more
+				continue
+			if p.state == "hello" or p.state == "naming":   # ... and not in yet: two short messages are all it has to say
+				if pkt.size() > HELLO_MAX_BYTES or not ws.was_string_packet():
+					_not_a_player(id)
+					break
 			if not ws.was_string_packet():
 				continue
 			var m = JSON.parse_string(pkt.get_string_from_utf8())
+			if p.state == "hello" and not (m is Dictionary and _str(m.get("t")) == "hello"):
+				_not_a_player(id)
+				break
 			if typeof(m) != TYPE_DICTIONARY:
 				continue
 			if int(p.get("load_ms", 0)) > 0 and load_done(int(p.get("load_u", 0)), m):
@@ -450,9 +466,37 @@ func _poll_host() -> void:
 			else:
 				_time_out(id, now - int(p.seen))
 
+## net-fix A4: may one more connection wait for its hello? Every connection comes from the tunnel on this PC, so the
+## limit goes by count, not by address: MAX_WAITING that are not players (their hello has not come, or they were refused
+## and have not hung up). When it is full, the one that has waited longest makes room once it is past WAIT_GRACE_MS (a
+## real game sends its hello the moment it is connected), so silent connections never keep a friend out for long.
+func _room_to_wait() -> bool:
+	var n := 0
+	var oldest := -1
+	for id in _peers:
+		var p: Dictionary = _peers[id]
+		if p.state == "hello" or p.state == "closing":
+			n += 1
+			if oldest < 0 or int(p.t0) < int(_peers[oldest].t0):
+				oldest = id
+	if n < MAX_WAITING:
+		return true
+	if _log_due("waiting"):
+		_log("%d connections are waiting without a hello: no room for more" % n)
+	if Time.get_ticks_msec() - int(_peers[oldest].t0) < WAIT_GRACE_MS:
+		return false
+	_drop(oldest, "left")
+	return true
+
+## net-fix A4: this connection is not a game asking to join: hang up, no answer.
+func _not_a_player(id: int) -> void:
+	if _log_due("not_a_player"):
+		_log("dropped a connection: that was no hello")
+	_drop(id, "left")
+
 func _host_msg(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
-	match String(m.get("t", "")):
+	match _str(m.get("t")):
 		"hello":
 			if p.state == "hello":
 				_hello(id, m)
@@ -470,7 +514,7 @@ func _host_msg(id: int, m: Dictionary) -> void:
 				ls.host_hash(int(p.slot), _num(m.get("u")), _num(m.get("h"), 0), _num(m.get("tick"), 0))
 		"ping":   # a client measuring its own round trip: echo at once (queued, sent this frame)
 			if p.state == "active":
-				_queue(id, JSON.stringify({"t": "pong", "ms": m.get("ms", 0)}))
+				_queue(id, JSON.stringify({"t": "pong", "ms": _num(m.get("ms"), 0)}))
 		"pong":
 			if p.state == "active" and (m.get("ms") is float or m.get("ms") is int):
 				p.rtt = Ping.smooth(int(p.rtt), Time.get_ticks_msec() - _num(m.ms))
@@ -490,14 +534,15 @@ func _host_msg(id: int, m: Dictionary) -> void:
 func _hello(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
 	var why := ""
-	var key := String(m.get("key", ""))
+	var key := _str(m.get("key"))   # net-fix C1: every field may be missing or of any type
+	var ver := _str(m.get("ver")).left(40).c_escape()
 	var kh := WorldMp.key_hash(key)
 	var pid := -1
-	var claim_c := normalize_code(String(m.get("claim", "")))
+	var claim_c := normalize_code(_str(m.get("claim")))
 	var claimed := -1
 	var linking := -1   # a link code: this key is ADDED to that colony
-	if int(m.get("proto", 0)) != PROTO or String(m.get("ver", "")) != game_version():
-		why = DevBuild.channel_mismatch_text(String(m.get("ver", "?")), game_version())
+	if _num(m.get("proto"), 0) != PROTO or ver != game_version():
+		why = DevBuild.channel_mismatch_text(ver if ver != "" else "?", game_version())
 	elif key.length() < 16:
 		why = "Bad player key."
 	elif wm.is_banned(kh):
@@ -540,7 +585,7 @@ func _hello(id: int, m: Dictionary) -> void:
 			wm.forget(kh)
 			pid = -1
 		if pid < 0:
-			if normalize_code(String(m.get("code", ""))) != normalize_code(code):
+			if normalize_code(_str(m.get("code"))) != normalize_code(code):
 				why = "Wrong invite code."
 			elif ls.host_next_pid() + _count("naming") >= MAX_COLONIES:
 				why = "This world has %d colonies" % MAX_COLONIES
@@ -588,8 +633,8 @@ func _hello(id: int, m: Dictionary) -> void:
 
 ## names {name, civ} from a new player: checked now (both lists, the AI civs); the colony is theirs from the welcome.
 func _names(id: int, m: Dictionary) -> void:
-	var name := String(m.get("name", "")).strip_edges()
-	var civ := String(m.get("civ", "")).strip_edges()
+	var name := _str(m.get("name")).strip_edges()
+	var civ := _str(m.get("civ")).strip_edges()
 	if civ == "":
 		civ = default_civ(name)
 	var bad := names_problem(name, civ)
@@ -673,6 +718,7 @@ func _refuse(id: int, why: String) -> void:
 	_flush(id)
 	p.ws.close(4001, why.left(120))   # the reason rides on the close too
 	p.state = "closing"
+	p["closing_ms"] = Time.get_ticks_msec()   # net-fix A4: gone KICK_AFTER_MS from now, whatever it still sends
 	_log("refused a player: " + why)
 
 ## fix13 #3: colony `f` found no place to land; Lockstep already moved its roster (slot `slot` -> pid -1, every pid > f
@@ -765,7 +811,7 @@ static func peer_late(p: Dictionary, now: int) -> bool:
 ## v021-drop: does this message show the peer is past the world load that began at turn `load_u`? Only a checkpoint
 ## hash of turn load_u or later does: inputs are sent `delay` turns ahead, so they can predate the load.
 static func load_done(load_u: int, m: Dictionary) -> bool:
-	return String(m.get("t", "")) == "hash" and (m.get("u") is float or m.get("u") is int) and int(m.u) >= load_u
+	return _str(m.get("t")) == "hash" and (m.get("u") is float or m.get("u") is int) and _num(m.u) >= load_u
 
 ## Host: this player loads a world now (a joiner's from its welcome, everyone's at a round trip): peer_late gives it
 ## LOAD_MS until load_done. `u` = the load's turn (a joiner: its join turn comes with the world, _send_snapshot).
@@ -791,7 +837,6 @@ func _time_out(id: int, silent_ms: int) -> void:
 			_sys_out(int(p.pid), "leave", "timed out")
 		roster_changed.emit()
 	_refuse(id, T_TIMED_OUT_GUEST % secs)
-	p["closing_ms"] = Time.get_ticks_msec()
 
 func _drop(id: int, why: String) -> void:
 	var p: Dictionary = _peers[id]
@@ -1023,10 +1068,10 @@ func _pid_banned(pid: int) -> bool:
 ## Host (server): admin {op, pid, id} from a client. Only the peer playing colony 0 may; anyone else gets NOT_ADMIN.
 func _admin_msg(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
-	var op := String(m.get("op", ""))
-	var pid := int(m.get("pid", -1)) if (m.get("pid") is float or m.get("pid") is int) else -1
+	var op := _str(m.get("op"))
+	var pid := _num(m.get("pid"))
 	if server and (op == "grant" or op == "deny"):   # the answer to a world_ask (normal hosting: admin_result as before)
-		_world_answer(id, p, op, String(m.get("id", "")))
+		_world_answer(id, p, op, _str(m.get("id")))
 		return
 	var why := NOT_ADMIN
 	if server and int(p.pid) == 0 and (p.state == "joining" or p.state == "active"):
@@ -1040,7 +1085,7 @@ func _admin_msg(id: int, m: Dictionary) -> void:
 			"cancel_claim": why = cancel_claim(pid)
 			"new_link": why = new_link(pid)
 			"cancel_link": why = cancel_link(pid)
-			"unlink": why = unlink(pid, String(m.get("id", "")))
+			"unlink": why = unlink(pid, _str(m.get("id")))
 			"stop": why = stop_server()
 			_: why = "Unknown request."
 		_log("admin %s colony %d: %s" % [op, pid, why if why != "" else "done"])
