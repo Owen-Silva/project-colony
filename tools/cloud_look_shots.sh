@@ -39,7 +39,7 @@ if [ -n "${LOOK_LANE_PATCH_B64:-}" ]; then
 fi
 echo "LOOKSHOT base $(git -C "$B" log --oneline -1 | cut -c1-80)"
 echo "LOOKSHOT lane $(git -C "$L" log --oneline -1 | cut -c1-80)$([ -n "${LOOK_LANE_PATCH_B64:-}" ] && echo ' + patch')"
-for D in "$B" "$L"; do (cd "$D" && timeout 600 $G --headless --path . --import >/dev/null 2>&1); done
+for D in "$B" "$L"; do bash "$HERE/tools/godot_import.sh" "$G" "$D" "$A/logs/import_$(basename "$D").log" || exit 1; done
 for side in base lane; do
 	D=$B; [ "$side" = lane ] && D=$L
 	for V in $VIEWS; do
