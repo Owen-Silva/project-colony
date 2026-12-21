@@ -166,6 +166,39 @@ static func _sum_line(e, d: int) -> String:
 		str(fl.get("sale_consumer", 0)), str(fl.get("wage_public", 0)), str(fl.get("wage", 0)), str(fl.get("tax_income", 0)),
 		bud, dep]
 
+## COLONY_FS_LEVELS=<n>: a town that can grow tall. Every level research open today, a set of services, power poles all
+## over the town and n coal plants (kept fuelled in run()), so the homes' steps depend on the economy and the growth rules.
+static func _levels_town(s, plants: int) -> Array:
+	const Tk = preload("res://sim/tech.gd")
+	var c = s.colony
+	for n in Tk.LEVELS_NODES:
+		if int(n.stage) <= Tk.STAGE_OPEN_MAX:
+			c.tech.done[n.id] = true
+	c.tech.done["power"] = true
+	c.instant_build = true
+	for kind in ["well", "town_hall", "school", "clinic"]:
+		var p: Vector2i = Sandbox._spot(s, kind, c.home)
+		c.debug_complete(int(c.place(kind, p.x, p.y)))
+	var poles := 0
+	for oy in range(-24, 25, 6):
+		for ox in range(-24, 25, 6):
+			for off in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(2, 0), Vector2i(0, 2)]:
+				var id: int = c.place("power_pole", posmod(c.home.x + ox + off.x, Defs.WORLD_W), c.home.y + oy + off.y)
+				if id > 0:
+					c.debug_complete(id)
+					poles += 1
+					break
+	var gens: Array = []
+	for i in plants:
+		var p: Vector2i = Sandbox._spot(s, "coal_generator", c.home)
+		var id: int = c.place("coal_generator", p.x, p.y)
+		if id > 0:
+			c.debug_complete(id)
+			gens.append(id)
+	c.instant_build = false
+	print("FSECON levels town: poles=%d plants=%d of %d" % [poles, gens.size(), plants])
+	return gens
+
 ## Homes standing at each level (L1..L7), those growing, and the people: the day homes first reach L4 and L5.
 static func _homes_line(c, d: int) -> String:
 	const Lv = preload("res://sim/levels.gd")
@@ -177,7 +210,13 @@ static func _homes_line(c, d: int) -> String:
 		n[clampi(Lv.lv(b), 0, 7)] += 1
 		if b.has("up") or b.has("eup"):
 			up += 1
-	return "FSECON homes d=%d levels=%s growing=%d people=%d" % [d, str(n), up, int(c.econ.households.pop_total())]
+	var sup := 0
+	var dem := 0
+	for w in c.power.networks:
+		sup += int(w.supply)
+		dem += int(w.demand)
+	return "FSECON homes d=%d levels=%s growing=%d people=%d power=%d/%d expanded=%d" % [d, str(n), up,
+		int(c.econ.households.pop_total()), dem, sup, int(c.econ.entry.expanded)]
 
 ## Sign at half a day, run `days` days on; returns the last day's numbers.
 static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dictionary:
@@ -205,6 +244,8 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 	if not r.chartered:
 		return r
 	r.bm0 = pre
+	var lvt := OS.get_environment("COLONY_FS_LEVELS")
+	var gens: Array = _levels_town(s, int(lvt)) if lvt != "" else []
 	r.gov_offer_bm = 0
 	r.gov_buy_stone = 0
 	r.u_max = 0
@@ -216,6 +257,12 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 	var st_prev: int = int(c.stock[Defs.Res.STONE])
 	while d < days:
 		s.step()
+		if not gens.is_empty() and s.tick % 750 == 0:
+			for gid in gens:
+				var gb = c.building(gid)
+				if gb != null:
+					gb.fuel = 50
+					gb.wear = 0
 		if verbose and d >= 1 and d < 3:
 			var st_now: int = int(c.stock[Defs.Res.STONE])
 			if st_now != st_prev:
