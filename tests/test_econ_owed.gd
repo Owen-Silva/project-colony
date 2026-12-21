@@ -129,7 +129,13 @@ func test_owed_state_office_meal_units(t) -> void:
 	var tot0: int = int(c.econ_stock(r)) * div + int(m.offered(DE.ACC_GOV, g))
 	gov.reserve[r] = 0
 	m.ref_cost[g] = 0
+	# A forager works here, so the office offers only demand the firms leave unmet; on signing day there is none yet.
+	m.dem_cat[g * DE.CAT_COUNT + DE.CAT_HOUSEHOLD] = int(m.supply(g)) + 100000
+	var stored0: int = int(c.econ_stock(r))
 	gov._state_office(e, c, r)
+	var sold: int = int(m.offered(DE.ACC_GOV, g))
+	t.check(sold > 0 and sold == (stored0 - int(c.econ_stock(r))) * div,
+		"the office offers %d market meals for %d stored ones" % [sold, stored0 - int(c.econ_stock(r))])
 	var tot1: int = int(c.econ_stock(r)) * div + int(m.offered(DE.ACC_GOV, g))
 	print("OWED office: stock %d, offered %d, total %d -> %d" % [int(c.econ_stock(r)), int(m.offered(DE.ACC_GOV, g)), tot0, tot1])
 	t.check(tot0 == tot1, "a sale makes and loses no food (%d -> %d market units)" % [tot0, tot1])
