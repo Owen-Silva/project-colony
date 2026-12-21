@@ -7,16 +7,17 @@
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 N=${N:-200}
+RES=${RES:-1280x720}   # lv-port: RES=1920x1080 for the second look size
 UD="$HOME/.local/share/godot/app_userdata/Project Colony"
 $G --headless --path . --import >/dev/null 2>&1
 mkdir -p shots
-$G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/levels_shots.gd -- --out="$PWD/shots" 2>&1 \
+$G --path . --rendering-driver opengl3 --resolution "$RES" -s tools/levels_shots.gd -- --out="$PWD/shots" 2>&1 \
 	| grep -E "SHOTS|SCRIPT ERROR|ERROR:|at: " | head -80
 for t in night midnight day; do
 	day=""
 	[ "$t" = "day" ] && day="--bench-downtown-day"
 	[ "$t" = "midnight" ] && day="--bench-downtown-midnight"
-	$G --path . --seed=77 --bench=8 --resolution 1280x720 --rendering-driver opengl3 --bench-zoom=0.5 \
+	$G --path . --seed=77 --bench=8 --resolution "$RES" --rendering-driver opengl3 --bench-zoom=0.5 \
 		--bench-downtown="$N" $day --shot 2>&1 | grep -E "BENCH (result|downtown|warning|screenshot)|SCRIPT ERROR|ERROR:" \
 		| head -12 | sed "s/^/[DT 0.5 $t] /"
 done
