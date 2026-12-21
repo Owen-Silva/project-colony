@@ -20,6 +20,7 @@ const FIRE_SAFE_SPREAD_PCT := [0, 8, 15]     # vs Defs.FIRE_SPREAD_PCT [0, 35, 6
 const FIRE_SAFE_STRIKE_PERMIL := [0, 2, 4]   # vs Defs.FIRE_STRIKE_PERMIL [0, 5, 10]
 
 const Defs = preload("res://sim/defs.gd")
+const Weather = preload("res://sim/weather.gd")   # lane sun-l3: lightning and gale spread by the colony's weather
 const R = Defs.Res
 const Tech = preload("res://sim/tech.gd")
 
@@ -53,7 +54,8 @@ static func tick_second(c, running: Dictionary, gens: Dictionary) -> void:
 		return
 	var d: int = c.difficulty
 	var safe: bool = c.tech.unlocked(FIRE_SAFETY)
-	if c.storm_now and roll(c, 1) < strike_permil(c, d):
+	var bolt: int = Weather.bolt_pct(c)   # lane sun-l3: weather off = 100 in any storm (as before)
+	if bolt > 0 and roll(c, 1) < strike_permil(c, d) * bolt / 100:
 		var wooden: Array = []
 		var burning := false
 		for b in c.buildings:
@@ -96,9 +98,11 @@ static func ignite(c, b: Dictionary) -> bool:
 
 static func _burn(c, b: Dictionary, d: int, safe: bool) -> void:
 	b.fire = int(b.fire) + 1
-	if int(b.fire) % Defs.FIRE_SPREAD_SECONDS == 0 and roll(c, 100 + b.id) < spread_pct(c, b, d) * 10:
+	if int(b.fire) % Defs.FIRE_SPREAD_SECONDS == 0 and roll(c, 100 + b.id) < spread_pct(c, b, d) * 10 * (Weather.spread_pct(c) if c.wx_on else 100) / 100:
+		var up: bool = c.wx_on and roll(c, 100 + b.id) >= spread_pct(c, b, d) * 10   # lane sun-l3: the gale's extra odds jump downwind only
 		for o in c.buildings:
-			if o.id != b.id and o.done and Defs.burns(o.kind) and int(o.get("fire", 0)) == 0 and gap(b, o) <= Defs.FIRE_SPREAD_GAP:
+			if o.id != b.id and o.done and Defs.burns(o.kind) and int(o.get("fire", 0)) == 0 and gap(b, o) <= Defs.FIRE_SPREAD_GAP \
+					and (not up or Weather.downwind(c, b, o)):
 				o.fire = 1
 				if safe:
 					o.caught = 1      # firebreaks: this one won't jump on (only marked after the tech)

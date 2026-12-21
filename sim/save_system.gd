@@ -22,12 +22,15 @@ extends RefCounted
 ## v8 (SUN): written ONLY when the world's real sun is on (or switching on): the "sim" then carries "sun".
 ## A sun-off world still saves as v7, byte-for-byte as before. Pre-sun builds read 1..7, so they refuse a sun
 ## world (they would play it on the shared clock and desync). This build reads v8 only with a "sun" key.
+## v9 (lane sun-l3, live weather): written ONLY when live weather is on (or switching on): the "sim" carries "wx".
+## Pre-weather builds read 1..8, so they refuse it. This build reads v9 only with a "wx" key.
 
 const Defs = preload("res://sim/defs.gd")
 
 const SAVE_FORMAT := "project-colony-save"
 const SAVE_VERSION := 7
 const SUN_SAVE_VERSION := 8   # a sun world's version; see the v8 note above
+const WEATHER_SAVE_VERSION := 9   # lane sun-l3: a live-weather world (sun on or off); see the v9 note above
 const QUICK_PATH := "user://saves/quick.json"
 
 static func to_json(sim, settings_version: int) -> String:
@@ -41,6 +44,8 @@ static func to_json(sim, settings_version: int) -> String:
 
 ## v8 only for a sun world, so pre-sun builds refuse it; every other world stays v7.
 static func save_version_for(sim) -> int:
+	if sim.weather_on or sim.wx_pending:   # lane sun-l3
+		return WEATHER_SAVE_VERSION
 	return SUN_SAVE_VERSION if (sim.sun_on or sim.sun_pending) else SAVE_VERSION
 
 ## Returns "" on success, else an error message. sim is filled in place.
@@ -53,7 +58,8 @@ static func from_json(text: String, sim) -> String:
 		return "wrong format tag"
 	var v := int(d.get("version", 0))
 	var sun_save: bool = v == SUN_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("sun")
-	if (v < 1 or v > SAVE_VERSION) and not sun_save:
+	var wx_save: bool = v == WEATHER_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("wx")   # lane sun-l3
+	if (v < 1 or v > SAVE_VERSION) and not sun_save and not wx_save:
 		return "unsupported save version %d (this build reads 1..%d)" % [v, SAVE_VERSION]
 	if typeof(d.get("sim")) != TYPE_DICTIONARY:
 		return "no sim data in the save"     # checked before from_dict: a script error there would leave a half-loaded sim

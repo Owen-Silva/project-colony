@@ -223,8 +223,9 @@ static func _build(sim, st: State, e: int) -> void:
 	st.epoch = e
 
 ## Stamp one disc (centre tile cx, cy; radius r tiles) into the table: every cell the disc touches. Higher
-## level wins, then higher kind; a tie keeps the first (list order is deterministic).
-static func _put(tab: PackedByteArray, cx: int, cy: int, r: int, b: int) -> void:
+## level wins, then higher kind; a tie keeps the first (list order is deterministic). `over`: a forced system (the
+## cheat) overwrites whatever is there, so "/weather clear" holds a clear sky.
+static func _put(tab: PackedByteArray, cx: int, cy: int, r: int, b: int, over: bool = false) -> void:
 	var key := b & 31
 	var j0 := maxi((cy - r) >> WD.TAB_CELL_SHIFT, 0)
 	var j1 := mini((cy + r) >> WD.TAB_CELL_SHIFT, WD.TAB_H - 1)
@@ -244,7 +245,7 @@ static func _put(tab: PackedByteArray, cx: int, cy: int, r: int, b: int) -> void
 			if dx * dx + dy2 > r2:
 				continue
 			var k := row + posmod(i, WD.TAB_W)
-			if key > (tab[k] & 31):
+			if over or key > (tab[k] & 31):
 				tab[k] = b
 
 static func _stamp(sim, st: State, a: int) -> void:
@@ -278,7 +279,7 @@ static func _stamp(sim, st: State, a: int) -> void:
 		if f[o + F_BORN] <= a and f[o + F_DIE] > a:
 			var fx := f[o + F_X]
 			var fy := f[o + F_Y]
-			_put(tab, fx, fy, WD.FORCE_RADIUS, f[o + F_KIND] | (f[o + F_LEVEL] << 3))
+			_put(tab, fx, fy, WD.FORCE_RADIUS, f[o + F_KIND] | (f[o + F_LEVEL] << 3), true)
 			view.append(fx * Defs.SUB)
 			view.append(fy * Defs.SUB)
 			view.append(WD.FORCE_RADIUS)
@@ -331,13 +332,14 @@ static func prune_force(sim) -> void:
 		o += F_N
 	sim.wx_force = out
 
-## Add a forced system of `kind` (level FORCE_LEVEL) on tile (tx, ty) for `ticks`; the oldest goes past FORCE_MAX.
-static func force(sim, kind: int, tx: int, ty: int, ticks: int) -> void:
+## Add a forced system of `kind` (level `level`, -1 = FORCE_LEVEL) on tile (tx, ty) for `ticks`; the oldest goes
+## past FORCE_MAX.
+static func force(sim, kind: int, tx: int, ty: int, ticks: int, level: int = -1) -> void:
 	var f: PackedInt32Array = sim.wx_force
 	while f.size() >= WD.FORCE_MAX * F_N:
 		f = f.slice(F_N)
 	f.append(kind)
-	f.append(WD.FORCE_LEVEL)
+	f.append(level if level >= 0 else WD.FORCE_LEVEL)
 	f.append(posmod(tx, Defs.WORLD_W))
 	f.append(clampi(ty, 0, Defs.WORLD_H - 1))
 	f.append(int(sim.tick))
@@ -508,7 +510,7 @@ static func _scan(sim, st: State, tx: int, ty: int, storm_only: bool) -> Vector4
 			y0 = f[o + F_Y] * Defs.SUB
 			r = WD.FORCE_RADIUS
 			b = f[o + F_KIND] | (f[o + F_LEVEL] << 3)
-		if die <= a or born > a + WD.WARN:
+		if die <= a or born > a + WD.WARN or (b & 7) == CLEAR:
 			continue
 		if storm_only and not stormy(b):
 			continue
@@ -608,6 +610,8 @@ static func apply_colony(sim, c, call: bool, cold: bool) -> void:
 	c.wx_on = true
 	c.wx_cell = b
 	c.wx_season = season_at(int(sim.day), hy)
+	c.grace_pct = grace_pct(c)
+	c.crop_pct = crop_pct(c)
 	c.storm_now = storm
 	c.move_pct = move_pct_b(b)
 	if WD.SHELTER[d] and not call:

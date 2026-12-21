@@ -8,6 +8,7 @@ extends RefCounted
 ## (networks, links) is derived for the view and rebuilt after a load (refresh()).
 
 const Defs = preload("res://sim/defs.gd")
+const Weather = preload("res://sim/weather.gd")   # lane sun-l3: a Hard gale at the colony drives the turbines
 
 var networks: Array = []   # {id, members: [ids], poles: [ids], supply, demand, ratio}
 var links: Array = []      # [id_a, id_b] wires: pole-pole and pole-building
@@ -68,6 +69,8 @@ static func wind_pct_at(tick: int, storm: bool) -> int:
 	return pct * Defs.WIND_STORM_PCT / 100 if storm else pct
 
 func wind_pct(c) -> int:
+	if c.wx_on:   # lane sun-l3: the colony's own weather (no planet-wide storm)
+		return wind_pct_at(c.tick, false) * Weather.wind_pct(null, c) / 100
 	return wind_pct_at(c.tick, c.storm_now)
 
 static func link_range(c) -> int:

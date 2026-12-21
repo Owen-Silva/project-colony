@@ -84,6 +84,14 @@ var night_call := false          # colonists head for (and stay in) shelter
 var cold_now := false            # night: colonists outside shelter and campfire warmth get cold
 var storm_now := false
 var move_pct := 100              # storm slow-down
+# Lane sun-l3 (sim/weather.gd, sim.weather_on): the home's weather, set by the sim each tick (derived; not saved).
+var wx_on := false               # live weather is on (off: the fields below stay neutral)
+var wx_cell := 0                 # env byte at home: kind | level << 3 | wind dir << 5
+var wx_season := 0               # 0 spring .. 3 winter at home
+var grace_pct := 100             # cold grace percent (Hard: winter or snow)
+var crop_pct := 100              # crop growth percent (drought; Hard: the seasons)
+var drought_days := 0            # hashed / saved by the sim ("wx"): planet days under a drought
+var rain_s := 0                  # ... and seconds the ground stays wet after rain or snow
 var events: Array = []           # the sim's event list (view-only messages)
 var event_to: Array = []         # MP-CORE: recipient pid per `events` entry (-1 = everyone); shared with Sim.event_to
 var pid := 0                     # MP-CORE: the owning player's pid (Sim sets it before land / from_dict)
@@ -1954,7 +1962,7 @@ func _tick_health() -> void:
 		var cause := "the cold"
 		if cold_now and not warm:
 			a.cold += 1
-			if a.cold > int(Defs.COLD_GRACE[difficulty]):
+			if a.cold > int(Defs.COLD_GRACE[difficulty]) * grace_pct / 100:   # lane sun-l3: Hard winter / snow
 				dmg += Defs.COLD_DMG[difficulty]
 		else:
 			a.cold = maxi(0, a.cold - 3)
@@ -3532,7 +3540,7 @@ func _work(a: Dictionary) -> void:
 				"plant":
 					if cur == T.FARMLAND:
 						world.set_tile(p.x, p.y, T.CROP)
-						regrow[t.t] = [tick + Defs.CROP_GROW_TICKS, T.CROP, T.RIPE]
+						regrow[t.t] = [tick + (Defs.CROP_GROW_TICKS if crop_pct == 100 else Defs.CROP_GROW_TICKS * 100 / crop_pct), T.CROP, T.RIPE]   # lane sun-l3
 					_end(a)
 				"harvest":
 					if cur != T.RIPE:
