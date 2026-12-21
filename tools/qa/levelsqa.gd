@@ -175,6 +175,7 @@ func _run() -> void:
 	await place_at_level()
 	await picker_strip()
 	await lineup_cut()
+	await panel_power(sh, p)
 	_finish()
 
 func _finish() -> void:
@@ -263,6 +264,62 @@ func panel_blocked_research(sh) -> void:
 		check(String(P.info.text).contains("What it needs: ") and String(P.info.text).contains(cross), w, "needs line", cross,
 			String(P.info.text))
 	check(P.up_btn.disabled, w, "Upgrade", "greyed", str(P.up_btn.disabled))
+
+## Placed and finished (hook) on the first free lot near home + (ox, oy); null if none.
+func built_near(kind: String, ox: int, oy: int, r: int):
+	for d in range(0, r + 1):
+		for y in range(-d, d + 1):
+			for x in range(-d, d + 1):
+				if maxi(absi(x), absi(y)) == d:
+					var b = LV._built(c, h, kind, ox + x, oy + y)
+					if b != null:
+						return b
+	return null
+
+## The power the next level adds: the player's button warns with the numbers, a family's home is held back with them.
+## Runs last (every research done by then).
+func panel_power(sh, p) -> void:
+	var w := "panel/power"
+	sh.lv = 3                            # hook: both stand at L3, the next level draws power
+	p.kind = "stone_house"
+	p.lv = 3
+	p.own = 1
+	await ff(1)
+	await select(int(sh.id))
+	var P = lp()
+	var add := Levels.power_use("stone_house", 4)
+	check(Levels.can_upgrade(c, sh, 4) == "", w, "the sim", "L4 may start", Levels.can_upgrade(c, sh, 4))
+	var want := "Power: level 4 needs %d more, and no power pole reaches it." % add
+	await shot("panel_power_no_pole")
+	check(P.warn.is_visible_in_tree() and String(P.warn.text) == want and not P.up_btn.disabled, w, "no pole", want, String(P.warn.text))
+	var pole = built_near("power_pole", 15, 4, 3)
+	var gen = built_near("coal_generator", 18, 5, 4)
+	check(pole != null and gen != null, w, "setup", "a pole and a coal plant", "pole=%s plant=%s" % [pole != null, gen != null])
+	if pole == null or gen == null:
+		return
+	gen.fuel = 0                         # hook: a cold plant, then a running one
+	await ff(1)
+	want = "Power: level 4 needs %d more, the grid has 0 to spare. Everything on it would slow down." % add
+	await shot("panel_power_short")
+	check(P.warn.is_visible_in_tree() and String(P.warn.text) == want and not P.up_btn.disabled, w, "short grid", want, String(P.warn.text))
+	gen.fuel = 50
+	await ff(1)
+	var spare := int(Growth.power_look(c, sh, 4).spare)
+	check(spare >= add and not P.warn.is_visible_in_tree(), w, "enough power (%d to spare)" % spare, "no warning", String(P.warn.text))
+	gen.fuel = 0
+	await ff(1)
+	var pr := press(P.up_btn)
+	await ff(3)
+	check(pr == "" and int(sh.get("up", 0)) == 4, w, "press Upgrade while warned", "the step starts", "press='%s' up=%s" % [pr, str(sh.get("up", "-"))])
+	await select(int(p.id))
+	var d: Dictionary = Growth.desirability(c, p)
+	await shot("panel_power_family")
+	var held := ""
+	for l in lines():
+		if String(l).begins_with("Held back: "):
+			held = String(l)
+	want = "" if String(d.block) == "" else "Held back: " + LevelsPanel.held_text(c, p, d)
+	check(held == want and String(d.block) != "", w, "a family's home", want, held)
 
 func panel_private(p) -> void:
 	var w := "panel/private"

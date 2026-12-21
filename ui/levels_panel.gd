@@ -42,6 +42,12 @@ static func held_text(c, b: Dictionary, d: Dictionary) -> String:
 	var block := String(d.get("block", ""))
 	if block == "few_services":
 		return "it " + Growth.services_text(Growth.services_missing(c, b), Levels.lv(b) + 1)
+	if block == "low_power" or block == "no_power":
+		var look := Growth.power_look(c, b, Levels.lv(b) + 1)
+		if not bool(look.grid):
+			return "no power pole reaches it"
+		if block == "low_power":
+			return "it needs %d more power, its grid has %d to spare" % [int(look.add), maxi(0, int(look.spare))]
 	return String(BLOCK_WORDS.get(block, block))
 
 var building_id := -1
@@ -50,6 +56,7 @@ var unfold := {}                     # family -> bool, set by pressing the badge
 var head: Label
 var info: Label
 var why: Label
+var warn: Label                      # the step may start, but the grid cannot carry it yet (the button stays on)
 var up_btn: Button
 var cancel_btn: Button
 var _sent_until := -1
@@ -72,6 +79,11 @@ func _init() -> void:
 	why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	why.add_theme_color_override("font_color", WHY_RED)
 	GameTheme.set_min(why, Vector2(WRAP, 0))
+	warn = _label("")
+	warn.name = "LevelWarn"
+	warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	warn.add_theme_color_override("font_color", WHY_RED)
+	GameTheme.set_min(warn, Vector2(WRAP, 0))
 	up_btn = _button("Upgrade")
 	up_btn.name = "LevelUpgrade"
 	up_btn.pressed.connect(press_upgrade)
@@ -182,6 +194,8 @@ func refresh(sim) -> void:
 	_put_text(info, "\n".join(st.lines))
 	_put_text(why, String(st.why))
 	why.visible = String(st.why) != ""
+	_put_text(warn, String(st.warn))
+	warn.visible = String(st.warn) != ""
 	up_btn.visible = String(st.button) != ""
 	if up_btn.visible:
 		_put_text(up_btn, "Starting..." if pending else String(st.button))
@@ -349,7 +363,7 @@ static func state(c, b: Dictionary) -> Dictionary:
 	var kind := String(b.kind)
 	var at := Levels.lv(b)
 	var top := Levels.max_level(kind)
-	var out := {"mode": "public", "head": "Level %d of %d" % [at, top], "lines": [], "why": "", "button": "",
+	var out := {"mode": "public", "head": "Level %d of %d" % [at, top], "lines": [], "why": "", "warn": "", "button": "",
 		"cancel": false}
 	var lines: Array = out.lines
 	if b.has("up"):
@@ -402,4 +416,16 @@ static func state(c, b: Dictionary) -> Dictionary:
 	var e := Levels.can_upgrade(c, b, to, 0)
 	if e != "":
 		out.why = "Can't upgrade: " + e
+	else:
+		out.warn = power_warning(c, b, to)
 	return out
+
+## The Upgrade button's warning, "" = the grid covers the step: "Power: level 4 needs 5 more, the grid has 2 to spare."
+static func power_warning(c, b: Dictionary, to: int) -> String:
+	var look := Growth.power_look(c, b, to)
+	if bool(look.ok):
+		return ""
+	if not bool(look.grid):
+		return "Power: level %d needs %d more, and no power pole reaches it." % [to, int(look.add)]
+	return "Power: level %d needs %d more, the grid has %d to spare. Everything on it would slow down." % [to, int(look.add),
+		maxi(0, int(look.spare))]

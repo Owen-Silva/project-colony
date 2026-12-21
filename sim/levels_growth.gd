@@ -222,6 +222,8 @@ static func desirability(colony, b: Dictionary) -> Dictionary:
 	var parts := _parts(colony, kind, int(b.get("x", 0)), int(b.get("y", 0)), int(b.get("w", 1)), int(b.get("h", 1)), b)
 	var out := {"score": _score(parts), "need": need(to), "block": "", "parts": parts}
 	out.block = _block(colony, b, kind, to)
+	if out.block == "low_power":
+		out["add"] = int(power_look(colony, b, to).add)
 	if out.block == "few_services":
 		out["miss"] = services_mask(services_missing(colony, b))
 	return out
@@ -264,7 +266,26 @@ static func _block(colony, b: Dictionary, kind: String, to: int) -> String:
 			return "no_power"
 	if _homes_like(kind) and services_covering(colony, b).size() < int(SVC_NEED[to]):
 		return "few_services"
+	var look := power_look(colony, b, to)
+	if not bool(look.ok):
+		return "low_power" if bool(look.grid) else "no_power"
 	return ""
+
+## Growing b to level `to`: {"add": the power load the step adds, "grid": a power pole reaches b, "spare": the power
+## left over there, "ok": the step adds nothing or the spare power covers it}. A growth step that is not ok waits; the
+## Upgrade button only warns.
+static func power_look(colony, b: Dictionary, to: int) -> Dictionary:
+	var kind := String(b.get("kind", ""))
+	var add := Levels.power_use(kind, to) - Levels.power_use(kind, Levels.lv(b))
+	var out := {"add": add, "grid": true, "spare": 0, "ok": true}
+	var pw = colony.get("power") if colony != null else null
+	if add <= 0 or pw == null or not pw.has_method("spare_for"):
+		return out
+	var s: Dictionary = pw.spare_for(colony, b)
+	out.grid = bool(s.grid)
+	out.spare = int(s.spare)
+	out.ok = out.grid and out.spare >= add
+	return out
 
 ## A road tile on the ring of tiles round a w x h rectangle at (x, y).
 static func _ring_has_road(colony, x: int, y: int, w: int, h: int) -> bool:
