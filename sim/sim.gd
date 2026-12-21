@@ -40,6 +40,7 @@ const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transp
 ## already ignore a guarded hero, so riding costs no per-tick lookup. A respawn guard never reaches it.
 const ABOARD_GUARD := 1 << 20
 static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, read by new_game (default OFF)
+static var sun_new_worlds := Defs.SUN_NEW_WORLDS   # lane sun-l1: new worlds start with the real sun (tests / bench flip it)
 ## BIO-GEN (sim/biomes/BIOMES_CONTRACT.md 12): world gens. 1 = the original worlds (frozen forever), 2 = biome worlds.
 ## A world keeps the gen it was made with for life (saved as "gen"; a save with no "gen" is gen 1). GEN_GAME is the gen
 ## the game's Create New World lands (game/main.gd new_sim: single player, New World to Host and the dedicated server).
@@ -515,7 +516,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	colony.orders = orders
 	var cit_h = CitHost.new().pre(self) if citizens_new_worlds else null   # citizens (lane cit1)
 	colony.land(hero_tile())
-	sun_on = Defs.SUN_NEW_WORLDS   # lane sun-l1 (off: _reset_survival left the shared clock)
+	sun_on = sun_new_worlds   # lane sun-l1 (off: _reset_survival left the shared clock)
 	if sun_on:   # the landing's LOCAL clock starts where the shared one always has: same first dusk, same first night
 		day_time = posmod(Defs.START_DAY_TIME - Sun.offset(colony.home.x), Defs.DAY_TICKS)
 	if cit_h != null: cit_h.attach()
