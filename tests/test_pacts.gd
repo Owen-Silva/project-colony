@@ -688,6 +688,62 @@ func test_pacts_refuse_attack_orders(t) -> void:
 	WB._apply_now(s, [WB._by(tries[0].duplicate(true), 0)])
 	t.check(int(s.army.squads.op[sq]) == AD.Op.ATTACK, "after the notice the attack order is taken again")
 
+## A barrage is never queued: asked for with "queue" it starts at once and drops the orders before it, so no pact can find
+## one waiting. On a partner's town it is called off; on open ground it goes on, and what stands there is not hurt.
+func test_pacts_area_fire(t) -> void:
+	for kind in ["peace", "ally"]:
+		var w := WB._duo(t, WB.SEED_B)
+		if w.is_empty():
+			return
+		var s = w[0]
+		s.step()
+		_open(s)
+		var a = s.army
+		var h: Vector2i = s.players[0].colony.home
+		var at: Vector2i = s._raid_spawn_tile(h.x, h.y + 10)
+		WB._apply_now(s, [CA.army_spawn(0, "mortar", _fac(0), at.x, at.y, 2)])
+		var sq := WT._squad_of(s, _fac(0))
+		t.check(sq >= 0, "a mortar squad")
+		if sq < 0:
+			return
+		var hut = s.players[1].colony.buildings[0]
+		var town := CA.army_order(0, [sq], "fire_area", int(hut.x), int(hut.y))
+		town["q"] = true
+		WB._apply_now(s, [WB._by(CA.army_order(0, [sq], "move", at.x + 2, at.y), 0), WB._by(town, 0)])
+		t.check(int(a.squads.op[sq]) == AD.Op.FIRE_AREA and a.orders.queue_len(sq) == 0,
+			"a queued barrage starts at once: op %d, %d waiting" % [a.squads.op[sq], a.orders.queue_len(sq)])
+		_make(s, kind)
+		t.check(int(a.squads.op[sq]) != AD.Op.FIRE_AREA and a.fire_area_tx(sq) < 0, "%s: the barrage on the partner's town is called off" % kind)
+		_pact(s, 0, 1, "break", kind)
+		_serve_notice(s)
+		# a soldier of player 1 on open ground, seven tiles off, under a barrage
+		var tx := posmod(at.x + 7, Defs.WORLD_W)
+		var foe: int = a.spawn("militia", _fac(1), tx * AD.SUB + AD.SUB / 2, at.y * AD.SUB + AD.SUB / 2)
+		var barrage := func() -> Array:
+			WB._apply_now(s, [WB._by(CA.army_order(0, [sq], "fire_area", tx, at.y), 0)])
+			var landed := 0
+			var hurt := false
+			for i in 500:
+				a.hp[foe] = a.hpmax[foe]
+				a.hpf[foe] = 0
+				var n0: int = a.shells_n
+				s.step()
+				landed += maxi(0, n0 - a.shells_n)
+				hurt = hurt or not a.is_live(foe) or a.hp[foe] < a.hpmax[foe]
+				if landed > 0 or not a.is_live(foe):
+					break
+				a.x[foe] = tx * AD.SUB + AD.SUB / 2
+				a.y[foe] = at.y * AD.SUB + AD.SUB / 2
+			return [landed > 0, hurt, int(a.squads.op[sq]) == AD.Op.FIRE_AREA]
+		var got: Array = barrage.call()
+		t.check(got == [true, true, true], "at war the barrage lands and hurts [landed, hurt, still ordered]: %s" % [got])
+		if not a.is_live(foe) or a.state[foe] == AD.St.DOWNED:
+			a.kill(foe)
+			foe = a.spawn("militia", _fac(1), tx * AD.SUB + AD.SUB / 2, at.y * AD.SUB + AD.SUB / 2)
+		_make(s, kind)
+		got = barrage.call()
+		t.check(got == [true, false, true], "%s: it lands and hurts no one [landed, hurt, still ordered]: %s" % [kind, got])
+
 # --- messages, 9 slots, 10 senders --------------------------------------------------------------------------------
 
 func test_pacts_messages(t) -> void:
