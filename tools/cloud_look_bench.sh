@@ -59,21 +59,23 @@ echo "LOOKBENCH base $(git -C "$B" log --oneline -1 | cut -c1-80)"
 echo "LOOKBENCH lane $(git -C "$L" log --oneline -1 | cut -c1-80)$([ -n "${LOOK_LANE_PATCH_B64:-}" ] && echo ' + patch')"
 # A side whose assets didn't import runs a different game (every missing sound logs errors), so its numbers mean
 # nothing: import with a log (artifact: import_<side>_<try>.log), check that every committed *.import has its file,
-# retry once, else INVALID.
+# retry (3 tries), else INVALID.
 invalid() { echo "LOOKBENCH INVALID $*"; exit 2; }
 missing_imports() {   # tree -> the imported files that aren't there, one per line
 	(cd "$1" && git ls-files -z '*.import' | xargs -0 grep -h '^path=' | sed -E 's#^path="res://(.*)"#\1#' | while read -r f; do [ -s "$f" ] || echo "$f"; done)
 }
 import_side() {   # side tree
+	# Godot 4.7.2's --import crashes at random (exit 134, 5 of 14 clean imports, either commit): 2 in the threaded import
+	# (most files missing: this was the "92 sfx missing" lane side), 3 at editor exit (every file there). So up to 3 tries.
 	local try rc miss n why=""
-	for try in 1 2; do
+	for try in 1 2 3; do
 		(cd "$2" && timeout 600 $G --headless --path . --import >"$O/import_$1_$try.log" 2>&1)
 		rc=$?
 		miss=$(missing_imports "$2")
 		n=$(printf '%s' "$miss" | grep -c .)
 		echo "LOOKBENCH IMPORT $1 try=$try exit=$rc missing=$n$([ "$n" -gt 0 ] && echo " first=$(echo "$miss" | head -1)")"
 		[ "$rc" = 0 ] && [ "$n" = 0 ] && return 0
-		why="$1 import failed twice (exit $rc, $n files missing): $(grep -m1 -E 'ERROR|crash' "$O/import_$1_$try.log" | cut -c1-160)"
+		why="$1 import failed 3 times (exit $rc, $n files missing): $(grep -m1 -E 'ERROR|crash' "$O/import_$1_$try.log" | cut -c1-160)"
 	done
 	invalid "$why"
 }
