@@ -1,5 +1,5 @@
 extends RefCounted
-## Lane net-fix A1: a command's numbers never size a loop unchecked. Industry.road_run (road, road_remove, wall,
+## Lane net-fix A1 + A3: what one command or one input may cost the host. A1: a command's numbers never size a loop unchecked. Industry.road_run (road, road_remove, wall,
 ## wall_remove, trap, trap_remove) built every tile of the run before it cut the list to ROAD_RUN_MAX, so one command
 ## with a huge y2 held every PC in the game for minutes. A row off the map now gives no run.
 
@@ -43,3 +43,90 @@ func test_run_commands_with_huge_rows(t) -> void:
 	s.step()
 	var ms := Time.get_ticks_msec() - t0
 	t.check(ms < 3000, "12 huge runs in one tick took %d ms" % ms)
+
+# --- A3: what the host takes as a client's input -------------------------------------------------------------------
+
+const Lockstep = preload("res://net/lockstep.gd")
+const TestLockstep = preload("res://tests/test_lockstep.gd")
+
+class Refused extends RefCounted:
+	var got: Array = []
+	func add(slot: int, why: String) -> void:
+		got.append([slot, why])
+
+func _pile(n: int) -> Array:
+	var out: Array = []
+	for i in n:
+		out.append(Commands.attack(0, false))
+	return out
+
+## Only inputs for turns near the host's own are kept; an ordinary one and a late one still work.
+func test_net_input_turn_window(t) -> void:
+	var L = TestLockstep.Loop.new(737373)
+	var no := Refused.new()
+	L.host.input_refused.connect(no.add)
+	L.run(20)
+	L.join()
+	L.run(60)
+	t.check(no.got.is_empty(), "a real client's inputs are all taken: %s" % [no.got])
+	var ls = L.host
+	var had: int = ls._inputs.size()
+	var edge: int = ls.turn + maxi(Lockstep.DELAY_MAX, ls.delay) + Lockstep.INPUT_AHEAD
+	for u in [-1, -5000, edge + 1, edge + 5000, 1 << 60]:
+		ls.host_input(1, u, _pile(1))
+	t.check(ls._inputs.size() == had and not ls._late.has(1), "5 far inputs, none kept")
+	t.check(no.got.size() == 5, "each is reported: %d" % no.got.size())
+	ls.host_input(1, edge, _pile(1))
+	t.check(ls._inputs.has(edge), "the last turn of the window is taken")
+	ls.host_input(1, ls.turn - 3, _pile(1))
+	t.check(ls._late.has(1) and ls._late[1].size() == 1, "a late input is carried as before")
+	L.dispose()
+
+## A flood is cut at the burst, late or not; a busy player (4 orders a turn, then 2000 at once after a stall) never is.
+func test_net_input_command_cap(t) -> void:
+	var L = TestLockstep.Loop.new(737373)
+	var no := Refused.new()
+	L.host.input_refused.connect(no.add)
+	L.run(20)
+	L.join()
+	L.run(60)
+	var ls = L.host
+	for i in 100:
+		ls.host_input(1, ls.turn + 1, _pile(4))
+		L.run(1)
+	ls.host_input(1, ls.turn + 1, _pile(2000))
+	t.check(no.got.is_empty(), "a busy player is never cut: %s" % [no.got])
+	L.run(5)
+	var u: int = ls.turn + 10
+	for i in 5:
+		ls.host_input(1, u, _pile(5000))
+	t.check(ls._inputs[u][1].size() <= Lockstep.CMD_BURST, "25000 commands: %d kept" % ls._inputs[u][1].size())
+	ls.host_input(1, ls.turn - 1, _pile(5000))
+	t.check(ls._late.get(1, []).size() == 0, "none by the late way either: %d" % ls._late.get(1, []).size())
+	t.check(no.got.size() == 6, "and it is reported: %d" % no.got.size())
+	ls._inputs[u][1] = []
+	L.run(12)
+	ls.host_input(1, ls.turn, _pile(50))
+	t.check(ls._inputs[ls.turn][1].size() >= 50, "12 turns later the player has credit again")
+	L.dispose()
+
+## Commands and desync records with the wrong types do not stop the world.
+func test_net_input_wrong_types(t) -> void:
+	var L = TestLockstep.Loop.new(737373)
+	L.run(20)
+	L.join()
+	L.run(60)
+	var ls = L.host
+	ls.host_input(1, ls.turn + 2, ["x", 5, [], {}, {"type": 5}, {"type": []}, {"type": "pause", "on": "no"},
+		{"type": "pause", "on": []}, {"type": "speed", "value": []}, {"type": "speed", "value": "fast"},
+		{"type": "no_such_command"}])
+	var at: int = ls.turn
+	L.run(20)
+	t.check(ls.turn >= at + 20 and ls.stopped == "", "the world runs on: turn %d from %d" % [ls.turn, at])
+	var u: int = ls.turn - 1
+	var rows: Array = [5, [], ["a", 1, "w:clock", 2, []], [u, 1, 7, 2, []], [u, 1, "w:clock", [], []]]
+	for i in Lockstep.HASH_EVERY:
+		rows.append([ls.turn - i, 0, "w:clock", 1, ["x", [], {}]])
+	ls.host_parts(1, u, rows)
+	t.check(L.desyncs.is_empty(), "no desync: %s" % [L.desyncs])
+	L.dispose()

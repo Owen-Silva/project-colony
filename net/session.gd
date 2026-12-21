@@ -103,8 +103,8 @@ const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const KEY_PATH := "user://player_key.txt"
 const NAME_PATH := "user://player_name.txt"
 const NOT_ADMIN := "Only the host can do that."
-const DESYNC_LOG_MS := 5000         # net-fix A2: host: at most one "saw a desync" line per player in this long...
-const DESYNC_LOG_CHARS := 400       # ... cut to this (a real report is about 100 characters)
+const LOG_EVERY_MS := 5000          # net-fix: host: a line a player can cause at will is logged once per player in this long
+const DESYNC_LOG_CHARS := 400       # ... and a desync report is cut to this (a real one is about 100 characters)
 const ASK_SECONDS := 30               # a WORLD request waits this long for an answer
 const ASK_GONE := "That request is gone (it was answered or it ran out of time)."
 
@@ -129,6 +129,7 @@ var line := ""                      # the current status line
 var _arrive := false                # JOINSPREAD: client: the world runs but my colony is still on its way in
 const T_ARRIVING := "Finding a place to land..."   # (ends "...": the title shows it as progress, not an error)
 const T_NO_LAND := "No place to land: this world has no free spot for a new colony."   # fix13 #3
+var _log_at := {}                   # host: "<kind>:<pid>" -> when that line was last logged (_log_due)
 var log_tap := Callable()           # tests: also gets every log line
 var log_lines := true               # print joins / leaves / desyncs
 var my_ping := -1                   # client: my smoothed round trip to the host in ms (-1 = not measured yet)
@@ -184,6 +185,7 @@ func _init() -> void:
 	ls.resynced.connect(_on_resynced)
 	ls.resync_refused.connect(_on_resync_refused)
 	ls.request.connect(_on_request)
+	ls.input_refused.connect(_on_input_refused)
 	ls.letter_dropped.connect(_on_letter_dropped)
 	ls.landing_failed.connect(_on_landing_failed)
 	roster_changed.connect(_send_admin_info)   # (a no-op unless this is a server with its admin connected)
@@ -459,28 +461,26 @@ func _host_msg(id: int, m: Dictionary) -> void:
 				_names(id, m)
 		"parts":
 			if p.state == "active" and m.get("p") is Array:
-				ls.host_parts(int(p.slot), int(m.get("u", -1)), m.p)
+				ls.host_parts(int(p.slot), _num(m.get("u")), m.p)
 		"in":
 			if int(p.slot) >= 0 and m.get("c") is Array:
-				ls.host_input(int(p.slot), int(m.get("u", -1)), m.c)
+				ls.host_input(int(p.slot), _num(m.get("u")), m.c)
 		"hash":
 			if p.state == "active":
-				ls.host_hash(int(p.slot), int(m.get("u", -1)), int(m.get("h", 0)), int(m.get("tick", 0)))
+				ls.host_hash(int(p.slot), _num(m.get("u")), _num(m.get("h"), 0), _num(m.get("tick"), 0))
 		"ping":   # a client measuring its own round trip: echo at once (queued, sent this frame)
 			if p.state == "active":
 				_queue(id, JSON.stringify({"t": "pong", "ms": m.get("ms", 0)}))
 		"pong":
 			if p.state == "active" and (m.get("ms") is float or m.get("ms") is int):
-				p.rtt = Ping.smooth(int(p.rtt), Time.get_ticks_msec() - int(m.ms))
+				p.rtt = Ping.smooth(int(p.rtt), Time.get_ticks_msec() - _num(m.ms))
 		"admin":
 			_admin_msg(id, m)
 		"desync_seen":
 			if p.state != "active" or int(p.slot) < 0:   # net-fix A2: only a player in the world has a world to lose
 				return
 			var info = m.get("info", {})
-			var now := Time.get_ticks_msec()
-			if now - int(p.get("desync_ms", -DESYNC_LOG_MS)) >= DESYNC_LOG_MS:
-				p["desync_ms"] = now
+			if _log_due("desync:%d" % int(p.pid)):
 				_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(info).left(DESYNC_LOG_CHARS)])
 			ls.host_resync(int(p.slot), _num(info.get("turn", -1)) if info is Dictionary else -1)
 
@@ -1868,6 +1868,20 @@ static func _num(v, d := -1) -> int:
 ## net-fix: text from the wire, `d` if it is anything else (String([]) is a script error).
 static func _str(v, d := "") -> String:
 	return v if v is String else d
+
+## net-fix: may the line `what` (kind and player) be logged now? True once per LOG_EVERY_MS.
+func _log_due(what: String) -> bool:
+	var now := Time.get_ticks_msec()
+	if _log_at.has(what) and now - int(_log_at[what]) < LOG_EVERY_MS:
+		return false
+	_log_at[what] = now
+	return true
+
+## net-fix A3: the lockstep did not take (all of) a player's input.
+func _on_input_refused(slot: int, why: String) -> void:
+	var pid: int = ls.pid_of_slot(slot)
+	if _log_due("input:%d" % pid):
+		_log("colony %d's input was refused: %s" % [pid, why])
 
 func _log(t: String) -> void:
 	if log_tap.is_valid():
