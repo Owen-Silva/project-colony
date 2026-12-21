@@ -249,6 +249,10 @@ func _cover_down() -> void:
 func bake_pending() -> bool:
 	return _bake != null
 
+## 0..1 of the pending landing bake (the landing cover's bar); -1 with none.
+func bake_progress() -> float:
+	return Bake.progress(_bake) if _bake != null else -1.0
+
 ## Install a landing bake now, waiting for its workers on the main thread (tests, tools).
 func drain_bake() -> void:
 	if _bake != null:

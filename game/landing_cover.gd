@@ -12,6 +12,8 @@ extends CanvasLayer
 ## night grade (1), the map (3), every HUD and full screen (5..11); under the sleep dark and the title (20), the
 ## prewarm still (100) and the busy card (120). The prewarm still (once per process) sits on top of it when both
 ## are up and uses the same "Loading world..." words, so the hand-over reads as one loading screen.
+## Lane play-fix: the words stand in the middle at twice the size with a bar for the bake's finished rows (a friend
+## who joined saw an almost black screen with tiny words in the corner).
 
 const LAYER := 19
 const FADE_S := 0.25
@@ -19,6 +21,9 @@ const CAP_MS := 20000
 const COLOR := Color(0.07, 0.08, 0.1)          # main._busy_card's dark, opaque
 const LABEL_TEXT := "Loading world..."    # ASCII dots: the pixel font has no U+2026 (shots drew a 2026 box)
 const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const BAR := Vector2(160, 8)              # art px
+const BAR_DROP := 16                      # art px from the middle of the screen (the words' middle) to the bar's top
 
 static var cap_ms := CAP_MS    # tests: a short cap
 static var timeouts := 0       # tests: caps hit in this process
@@ -26,6 +31,7 @@ static var timeouts := 0       # tests: caps hit in this process
 var view: CanvasItem           # the chunk renderer: the cover is drawn only while it is visible in the tree
 var bg: ColorRect
 var label: Label
+var bar: ProgressBar           # hidden while there is nothing to measure
 var fading := false
 var timed_out := false
 var _t0 := 0                   # Time.get_ticks_msec() of the landing (up())
@@ -45,24 +51,48 @@ func _init(p_view: CanvasItem) -> void:
 	label.name = "Loading"
 	label.text = LABEL_TEXT
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	label.set_anchors_preset(Control.PRESET_FULL_RECT)
-	label.modulate.a = 0.85
 	bg.add_child(label)
+	bar = ProgressBar.new()
+	bar.name = "Progress"
+	bar.show_percentage = false
+	bar.max_value = 1.0
+	bar.step = 0.0
+	bar.visible = false
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.set_anchors_preset(Control.PRESET_CENTER)
+	bg.add_child(bar)
 	up()
+
+## The loading words' look and place, for a full-rect parent `sz` px (game/prewarm.gd's cover shows the same words).
+static func dress(l: Label, sz: Vector2) -> void:
+	var s: int = GameTheme.scale_for(sz)
+	l.theme = GameTheme.get_theme(s)              # cached per scale (the title built it already)
+	l.add_theme_font_size_override("font_size", PixelFont.size_for(s, 2))
+	# explicit PAPER on INK: the first shots drew the words as a dim purple smudge on the dark
+	l.add_theme_color_override("font_color", GameTheme.PAPER)
+	l.add_theme_color_override("font_outline_color", GameTheme.INK)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.set_anchors_preset(Control.PRESET_FULL_RECT)
 
 func _ready() -> void:
 	var vp := get_viewport()
 	var sz: Vector2 = vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
 	var s: int = GameTheme.scale_for(sz)
-	label.theme = GameTheme.get_theme(s)              # cached per scale (the title built it already)
-	# explicit PAPER on INK: the first shots drew the words as a dim purple smudge on the dark
-	label.add_theme_color_override("font_color", GameTheme.PAPER)
-	label.add_theme_color_override("font_outline_color", GameTheme.INK)
-	label.offset_right = -12.0 * s
-	label.offset_bottom = -12.0 * s
+	dress(label, sz)
+	bar.theme = label.theme
+	bar.offset_left = -BAR.x * s / 2.0
+	bar.offset_right = BAR.x * s / 2.0
+	bar.offset_top = BAR_DROP * s
+	bar.offset_bottom = (BAR_DROP + BAR.y) * s
 	_sync_visible()
+	_sync_bar()
+
+func _sync_bar() -> void:
+	var f: float = view.bake_progress() if view != null and is_instance_valid(view) and view.has_method("bake_progress") else -1.0
+	if f >= 0.0:                      # a finished bake (-1 while fading) keeps the bar as it was
+		bar.value = f
+		bar.visible = true
 
 ## (Re)start: opaque, the cap counts from now. A second landing while up (or fading) keeps the same node.
 func up() -> void:
@@ -87,6 +117,7 @@ func _sync_visible() -> void:
 ## Runs after main._process (a child of the renderer under main), so it reads this frame's world_root visibility.
 func _process(delta: float) -> void:
 	_sync_visible()
+	_sync_bar()
 	if not fading and Time.get_ticks_msec() - _t0 >= cap_ms:
 		print("landing cover timeout (%d ms, the bake is still on the workers; showing the world)" % cap_ms)
 		timed_out = true
