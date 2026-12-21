@@ -21,6 +21,7 @@ $LogDir = Join-Path $Here 'logs'
 $Worlds = Join-Path $env:APPDATA 'Godot\app_userdata\Project Colony\worlds'
 $TaskName = 'Project Colony Server'
 $KeepLogs = 20
+$MaxLog = 64MB       # disk space one log may take while the server runs (Limit-Log)
 
 function Say([string]$text) {
     $line = '{0}  {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $text
@@ -99,6 +100,35 @@ function Last-Line([string]$file, [string]$pattern) {
     return ''
 }
 
+# A log the running server is writing takes at most about $MaxLog on the disk: past that, everything but its first MB and
+# its newest quarter is emptied. The server keeps the file open, so the file can not be cut or replaced: Windows takes
+# the space of the emptied middle back instead (a sparse file), and the server never notices.
+function Limit-Log([string]$file) {
+    try {
+        $fs = [IO.File]::Open($file, 'Open', 'ReadWrite', 'ReadWrite')
+        try {
+            $done = [long]0
+            if ($script:Emptied.ContainsKey($file)) { $done = $script:Emptied[$file] }
+            $from = [Math]::Max([long]1MB, $done)
+            $to = $fs.Length - [long]($MaxLog / 4)
+            if ($fs.Length - $done -le $MaxLog -or $to -le $from) { return }
+            if (-not ('Colony.Disk' -as [type])) {
+                Add-Type -Namespace Colony -Name Disk -MemberDefinition '[DllImport("kernel32.dll", SetLastError = true)] public static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, long[] a, int an, IntPtr b, int bn, out int got, IntPtr o);'
+            }
+            $got = 0
+            $ok = [Colony.Disk]::DeviceIoControl($fs.SafeFileHandle, 0x900C4, $null, 0, [IntPtr]::Zero, 0, [ref]$got, [IntPtr]::Zero)       # FSCTL_SET_SPARSE
+            if ($ok) { $ok = [Colony.Disk]::DeviceIoControl($fs.SafeFileHandle, 0x980C8, [long[]]@($from, $to), 16, [IntPtr]::Zero, 0, [ref]$got, [IntPtr]::Zero) }   # FSCTL_SET_ZERO_DATA
+            if (-not $ok) { throw "Windows error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+            $script:Emptied[$file] = $to
+            Say "The log $(Split-Path -Leaf $file) got very long: emptied the middle of it."
+        } finally { $fs.Dispose() }
+    } catch {
+        if (-not $script:LimitSaid) { $script:LimitSaid = $true; Say "Could not shorten $(Split-Path -Leaf $file): $($_.Exception.Message)" }
+    }
+}
+$script:Emptied = @{}
+$script:LimitSaid = $false
+
 function Newest-Log {
     $f = Get-ChildItem $LogDir -Filter 'server-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.err.log' } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -122,6 +152,9 @@ function Start-Host {
             if ($p) {
                 Say "The server is already running (process $($p.Id)). Watching it."
                 $log = Newest-Log
+                while (-not $p.WaitForExit(10000)) {
+                    if ($log) { Limit-Log $log; Limit-Log ($log -replace '\.log$', '.err.log') }
+                }
                 $p.WaitForExit()
                 $code = if (Last-Line $log 'COLONY SERVER STOPPED') { 0 } else { -1 }
             } else {
@@ -132,7 +165,10 @@ function Start-Host {
                     -WorkingDirectory (Split-Path -Parent $c.exe) -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden -PassThru
                 [void]$p.Handle     # (without this Windows PowerShell forgets the exit code)
                 $told = $false
+                $n = 0
                 while (-not $p.WaitForExit(1000)) {
+                    $n++
+                    if ($n % 10 -eq 0) { Limit-Log $log; Limit-Log $err }
                     if (-not $told) {
                         $ready = Last-Line $log 'COLONY SERVER READY'
                         if ($ready -match 'code=(\S+)') { $told = $true; Say "The server is up. Invite code: $($Matches[1])" }

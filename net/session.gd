@@ -1210,7 +1210,8 @@ func _on_request(_slot: int, pid: int, cmd: Dictionary) -> void:
 		return
 	var to := _admin_peer()
 	if to < 0:
-		_log("dropped colony %d's world request (%s): no admin online" % [pid, String(cmd.get("type", "?"))])
+		if _log_due("no_admin"):   # net-fix B8: a player may ask every turn
+			_log("dropped colony %d's world request (%s): no admin online" % [pid, String(cmd.get("type", "?"))])
 		return
 	_hold(ask_id, pid, cmd)
 	_queue(to, JSON.stringify({"t": "world_ask", "id": ask_id, "pid": pid, "cmd": cmd}))
