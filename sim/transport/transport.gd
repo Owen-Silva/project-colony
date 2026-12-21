@@ -546,7 +546,8 @@ func freight_trim(upto_seq: int) -> void:
 
 ## perf-late: deliveries in the log (seq ftrim+1..fseq). The full log grew by one entry per delivery for ever (7148
 ## entries, ~45% of a day-26 friends-server save); only the newest of each line was ever read (lines panel "Last
-## shipment"), so the log keeps just that one, and this count stands in for the old freight.size() (hash unchanged).
+## shipment"), so the log keeps just that one, and this count stands in for the old freight.size().
+## State hashes differ from builds with the full log all the same: canonical() also hashes each entry still in the log.
 func freight_count() -> int:
 	return fseq - ftrim
 
