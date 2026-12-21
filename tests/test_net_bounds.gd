@@ -1,7 +1,8 @@
 extends RefCounted
 ## Lane net-fix A1 + A3: what one command or one input may cost the host. A1: a command's numbers never size a loop unchecked. Industry.road_run (road, road_remove, wall,
 ## wall_remove, trap, trap_remove) built every tile of the run before it cut the list to ROAD_RUN_MAX, so one command
-## with a huge y2 held every PC in the game for minutes. A row off the map now gives no run.
+## with a huge y2 held every PC in the game for minutes. A start row off the map
+## now gives no run, an end row off it a run to the map's edge.
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -9,13 +10,36 @@ const Industry = preload("res://sim/industry.gd")
 
 const HUGE := 1000000000
 
-func test_road_run_off_map_is_empty(t) -> void:
+func test_road_run_off_map(t) -> void:
 	var t0 := Time.get_ticks_msec()
-	for y2: int in [HUGE, -HUGE, -1, Defs.WORLD_H, -999999]:
-		t.check(Industry.road_run(5, 10, 5, y2).is_empty(), "y2 %d gives no run" % y2)
-		t.check(Industry.road_run(5, y2, 5, 10).is_empty(), "y %d gives no run" % y2)
+	var last := Defs.WORLD_H - 1
+	for far: int in [HUGE, -HUGE, -1, Defs.WORLD_H, -999999]:
+		t.check(Industry.road_run(5, far, 5, 10).is_empty(), "start row %d gives no run" % far)
+		var edge := 0 if far < 0 else last
+		var from := 10 if far < 0 else last - 10
+		var run: Array = Industry.road_run(5, from, 7, far)
+		t.check(run.size() == 13 and run.back() == Vector2i(7, edge), "end row %d: the run ends on the edge row: %s" % [far, run])
+		for y: int in [0, 10, last / 2, last]:
+			t.check(Industry.road_run(5, y, 9, far).size() <= Industry.ROAD_RUN_MAX, "from row %d to %d: not over the cap" % [y, far])
 	t.check(Industry.road_run(5, HUGE, 9, HUGE).is_empty(), "both rows off the map: no run")
-	t.check(Time.get_ticks_msec() - t0 < 200, "refused at once, not after building the run")
+	t.check(Time.get_ticks_msec() - t0 < 200, "at once, not after building the run")
+
+## A drag past the edge lays the same tiles of the map as before net-fix, cut at the same one.
+func test_road_run_past_edge_same_tiles(t) -> void:
+	for a: Array in [[5, 10, 9, -7], [5, 100, 40, -30], [5, 150, 30, -400], [Defs.WORLD_W - 3, Defs.WORLD_H - 9, 4, Defs.WORLD_H + 20],
+			[5, Defs.WORLD_H - 140, 25, Defs.WORLD_H + 90], [5, Defs.WORLD_H - 160, 5, Defs.WORLD_H + 90], [5, Defs.WORLD_H - 161, 5, Defs.WORLD_H]]:
+		var was: Array = _old_run(a[0], a[1], a[2], a[3]).filter(func(p): return p.y >= 0 and p.y < Defs.WORLD_H)
+		t.check(Industry.road_run(a[0], a[1], a[2], a[3]) == was, "%s: the same %d tiles" % [a, was.size()])
+
+## road_run as it was (d9cd1f1b0).
+static func _old_run(x: int, y: int, x2: int, y2: int) -> Array:
+	var out: Array = []
+	var dx := Defs.wrap_dx(x2, x)
+	for i in absi(dx) + 1:
+		out.append(Vector2i(posmod(x + signi(dx) * i, Defs.WORLD_W), y))
+	for i in range(1, absi(y2 - y) + 1):
+		out.append(Vector2i(posmod(x2, Defs.WORLD_W), y + signi(y2 - y) * i))
+	return out.slice(0, Industry.ROAD_RUN_MAX)
 
 func test_road_run_on_map_unchanged(t) -> void:
 	t.check(Industry.road_run(5, 10, 5, 10) == [Vector2i(5, 10)], "one tile")
