@@ -29,6 +29,7 @@ const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
 const LL = preload("res://game/art/levels_ladder.gd")
 const P = preload("res://game/art/palette.gd")
 const TallFade = preload("res://game/tall_fade.gd")
+const KeyMask = preload("res://game/key_mask.gd")
 const TPX := Defs.TILE_PX
 
 var view                      # game/colony_view.gd
@@ -37,6 +38,8 @@ var atlas                     # LevelsAtlas (shared through art.levels)
 var fade                      # game/tall_fade.gd (child of the view)
 var shade: ShadowLayer        # the one shadow CanvasItem (child of the view's shadow layer)
 var fx: FxLayer               # dust puffs (child of the view: above the y-sorted world)
+var mask := KeyMask.new()     # where the night grade may light KEYED colours
+var _cuts := 0                # towers drawn cut when the mask was last made
 var _lv := {}                 # building id -> entry, every building drawn with an "lv/" sprite
 var scaffolds := 0            # scaffolds up now (tests, bench)
 var _up := {}                 # building id -> its Scaffold (any level, plain or level sprite)
@@ -68,6 +71,7 @@ func attach(p_shadows: Node2D) -> void:
 ## A new game / load: every record goes (the sprites are freed by the view).
 func reset() -> void:
 	_lv.clear()
+	mask.dirty = true
 	shade.recs.clear()
 	shade.dirty = true
 	fx.puffs.clear()
@@ -87,6 +91,15 @@ func end(delta: float) -> void:
 	fx.tick(delta)
 	if view != null:
 		fade.update(delta, _lv, view)
+		if fade.cut_count != _cuts:
+			_cuts = fade.cut_count
+			mask.dirty = true
+
+## After the night pass set its uniforms: where the KEYED colours are on screen (nothing to do by day).
+func feed_mask(mat: ShaderMaterial, cam: Vector2, zoom: float, vs: Vector2) -> void:
+	var on = mat.get_shader_parameter("keyed_on") if mat != null else null
+	if atlas != null and on != null and int(on) > 0:
+		mask.feed(mat, _lv, atlas.stamps, cam, zoom, vs)
 
 ## Tests / tools: build every level sprite asked for so far, now.
 func flush() -> void:
@@ -118,6 +131,7 @@ func made(b: Dictionary, e: Dictionary, old_lk: int, was_up: bool, foot: Vector2
 	e.wt = ""
 	e.sc = null
 	e.cut = null
+	mask.dirty = true
 	var k := String(e.key)
 	if e.lk >= 0 and atlas != null:
 		var want := LevelsAtlas.wanted(Levels.family(String(b.kind)), int(e.lk), String(b.kind))
@@ -147,8 +161,8 @@ func stale(b: Dictionary, e: Dictionary) -> bool:
 ## Every frame for a finished building with levels, after its sprite is placed at foot: shadow moves (only when the
 ## foot moved), the scaffold while it upgrades.
 func track(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
-	if _lv.has(int(b.id)):
-		shade.move(int(b.id), foot)
+	if _lv.has(int(b.id)) and shade.move(int(b.id), foot):
+		mask.dirty = true
 	var up := up_to(b) > 0
 	if up and e.s != null:
 		if e.sc == null:
@@ -161,7 +175,8 @@ func track(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 func freed(id: int) -> void:
 	_up.erase(id)
 	scaffolds = _up.size()
-	_lv.erase(id)
+	if _lv.erase(id):
+		mask.dirty = true
 	shade.drop(id)
 	fade.forget(id)
 
@@ -199,12 +214,14 @@ func _scaffold_on(b: Dictionary, e: Dictionary) -> void:
 	e.s.add_child(sc)
 	e.sc = sc
 	_up[int(b.id)] = sc
+	mask.dirty = true
 	scaffolds = _up.size()
 
 func _scaffold_off(id: int, e: Dictionary) -> void:
 	if is_instance_valid(e.sc):
 		e.sc.queue_free()
 	e.sc = null
+	mask.dirty = true
 	_up.erase(id)
 	scaffolds = _up.size()
 
@@ -220,6 +237,7 @@ func _scaffold_step(b: Dictionary, e: Dictionary) -> void:
 	if sc.want != "" and not sc.sized and art.has(sc.want):
 		sc.th = art.origin(sc.want).y - 2
 		sc.sized = true
+		mask.dirty = true
 		sc.queue_redraw()
 	var lifts := int(up_done(b) * float(sc.th) / Scaffold.LIFT)
 	if lifts != sc.lifts:
@@ -273,11 +291,13 @@ class ShadowLayer extends Node2D:
 		recs[id] = [foot, w_t * TPX, h_t * TPX, roundf(lpx)]
 		dirty = true
 
-	func move(id: int, foot: Vector2) -> void:
+	func move(id: int, foot: Vector2) -> bool:
 		var r = recs.get(id)
-		if r != null and r[0] != foot:
-			r[0] = foot
-			dirty = true
+		if r == null or r[0] == foot:
+			return false
+		r[0] = foot
+		dirty = true
+		return true
 
 	func drop(id: int) -> void:
 		if recs.erase(id):
@@ -345,6 +365,14 @@ class Scaffold extends Node2D:
 	var want := ""
 	var sized := false
 
+	## The KEYED px a crane shows (cab window, two beacons), relative to the foot: drawn below, lit through the mask.
+	func lights() -> Array:
+		if not crane:
+			return []
+		var mx := w / 2 + 8
+		var my := -th - 30
+		return [Rect2(mx - 5, my + 3, 3, 2), Rect2(mx + 2, my - 11, 2, 2), Rect2(mx - w - 10, my - 3, 2, 2)]
+
 	func _draw() -> void:
 		var x0 := -w / 2 - 2
 		var x1 := w / 2 + 2
@@ -402,9 +430,10 @@ class Scaffold extends Node2D:
 		draw_line(Vector2(mx + 3, my - 9), Vector2(jr, my - 1), P.METAL[2], 1.0)
 		draw_rect(Rect2(jr - 8, my + 2, 8, 6), P.CONCRETE[1])         # counterweight
 		draw_rect(Rect2(mx - 6, my + 2, 6, 5), P.BRASS[3])            # cab
-		draw_rect(Rect2(mx - 5, my + 3, 3, 2), P.LIT)                 # the operator's lit cab window
-		draw_rect(Rect2(mx + 2, my - 11, 2, 2), P.BEACON)             # aviation beacons (KEYED: they glow at night)
-		draw_rect(Rect2(jl, my - 3, 2, 2), P.BEACON)
+		var lit := lights()
+		draw_rect(lit[0], P.LIT)                 # the operator's lit cab window
+		draw_rect(lit[1], P.BEACON)             # aviation beacons (KEYED: they glow at night)
+		draw_rect(lit[2], P.BEACON)
 		var tx := (jl + mx) / 2                                     # trolley, hook, a beam on the hook
 		draw_rect(Rect2(tx - 2, my + 2, 5, 2), P.METAL[1])
 		var hy := mini(top + 18, -12)

@@ -42,6 +42,11 @@ uniform vec3 key_ch[6];
 uniform float key_l[6];
 uniform float key_floor_x = 0.0;    // exact mode
 uniform float key_floor_s = 0.0;    // chroma + luma window
+// Where a keyed colour may glow (game/key_mask.gd): 1 = on a keyed pixel, 0.5 = halo reach, 0 = nothing lit here (sand
+// and brass pass the colour window below 1x). White until one is set. key_org = its corner in viewport px, key_inv = 1 / size.
+uniform sampler2D key_mask : hint_default_white, filter_nearest, repeat_disable;
+uniform vec2 key_org = vec2(0.0);
+uniform vec2 key_inv = vec2(0.0);
 varying vec2 v_px;
 
 void vertex() {
@@ -140,15 +145,19 @@ void fragment() {
 	}
 	float kem = 0.0;
 	vec3 khalo = vec3(0.0);
-	if (keyed_on > 0) {
+	float kz = keyed_on > 0 ? textureLod(key_mask, (v_px - key_org) * key_inv, 0.0).r : 0.0;
+	if (kz > 0.25) {
 		vec3 kc;
-		kem = keyed(c, kc);
+		kem = kz > 0.75 ? keyed(c, kc) : 0.0;
 		// below 0.5x the halo's reach (2 art px) is under one screen px: the mip-blended pixel is its own glow, skip the taps
 		if (kem < 0.5 && win_px >= 0.5) {
 			float r = 2.0 * win_px;
 			float n = 0.0;
 			for (int k = 0; k < 4; k++) {
 				vec2 o = vec2(k == 0 ? r : (k == 1 ? -r : 0.0), k == 2 ? r : (k == 3 ? -r : 0.0));
+				if (textureLod(key_mask, (v_px + o - key_org) * key_inv, 0.0).r < 0.75) {
+					continue;
+				}
 				vec3 nk;
 				float m = keyed(texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb, nk);
 				n += m;

@@ -13,6 +13,7 @@ extends RefCounted
 
 const LL = preload("res://game/art/levels_ladder.gd")
 const Px = preload("res://game/art/px.gd")
+const KeyMask = preload("res://game/key_mask.gd")
 const PAD := 4
 const BAND_MIN := 1024        # rows the band grows by (whole mip levels; most adoptions then fit and only update())
 const MAX_H := 16384          # GPU texture height limit we allow; past it a level keeps its fallback sprite
@@ -28,6 +29,7 @@ var art:
 var _art_ref: WeakRef = null
 var seed := LL.SEED
 var tall := {}                # adopted sprite name -> art px above its lot's back edge (0 = not tall)
+var stamps := {}              # adopted sprite name -> its lit cells (game/key_mask.gd stamps(); {} = nothing keyed)
 var failed := {}              # names with no image (never asked again)
 var adopted := 0              # sprites adopted so far (tests, bench)
 var ms := {"draw": 0.0, "pack": 0.0, "adopt": 0.0, "rebase": 0.0}
@@ -46,6 +48,7 @@ var _job := {}
 func _init(p_art = null, p_seed: int = LL.SEED) -> void:
 	art = p_art
 	seed = p_seed
+	KeyMask.lut()                 # made here, only read by the worker
 
 ## The sprite to draw for a building of family `fam` at level `l` (kind `kind`): the level's own sprite when it is in
 ## the atlas, else (asking for it) the highest ready level below it, down to today's building sprite.
@@ -116,7 +119,7 @@ func _plan_job(names: Array) -> Dictionary:
 			drawn[n] = _drawn[n]
 			_drawn.erase(n)
 	return {"names": names, "drawn": drawn, "seed": seed, "cur": cur, "below_h": _below.get_height(),
-		"shelf": _shelf, "band_h": _band_h, "out": {}, "rects": {}, "im": null, "ms_draw": 0.0, "ms_pack": 0.0}
+		"shelf": _shelf, "band_h": _band_h, "out": {}, "stamps": {}, "rects": {}, "im": null, "ms_draw": 0.0, "ms_pack": 0.0}
 
 ## Worker: reads only `job` (and the immutable images it references), writes only `job`.
 func _run(job: Dictionary) -> void:
@@ -128,6 +131,7 @@ func _run(job: Dictionary) -> void:
 			im = LL.image_for(n, job.seed)
 		if im != null:
 			out[n] = im
+			job.stamps[n] = KeyMask.stamps(im, LL.origin(im))
 	var t1 := Time.get_ticks_usec()
 	job.ms_draw = (t1 - t0) / 1000.0
 	var order: Array = out.keys()
@@ -199,6 +203,7 @@ func _adopt(job: Dictionary) -> void:
 		var r: Rect2i = job.rects[n]
 		var img: Image = out[n]
 		_imgs[n] = img
+		stamps[n] = job.stamps[n]
 		_band[n] = r
 		_order.append(n)
 		_put(n, img, Rect2i(r.position + Vector2i(0, y0), r.size))

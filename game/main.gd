@@ -778,6 +778,8 @@ func _process(delta: float) -> void:
 		map_view.update_frame(delta)
 	var _p_night := Time.get_ticks_usec()
 	night.update_frame(sim, self, delta, world_on)
+	if world_on:
+		colony_view.levels_view.feed_mask(night.mat, camera.position, zoom, get_viewport().get_visible_rect().size)
 	prof["night"] = prof.get("night", 0) + Time.get_ticks_usec() - _p_night
 	var show_hud: bool = not title.visible and not hud_hidden and not dark
 	hud_colony.visible = show_hud
