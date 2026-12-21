@@ -133,7 +133,12 @@ static func _phys(c) -> String:
 	var pr := PackedStringArray()
 	for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.CLOTH, Defs.Res.FOOD]:
 		pr.append("%s=%d" % [String(Defs.RES_NAMES[r]), int(c.produced[r])])
-	return "firm_bld=%d firm_w=%d busy=%s prod %s pub %s" % [fb.size(), w, str(busy), " ".join(pr),
+	# lane econ-owed #3: the meals in store (all / the public share) and the colony's missed meals.
+	var ml := PackedStringArray()
+	for r in [Defs.Res.FOOD, Defs.Res.MEAT, Defs.Res.BREAD]:
+		ml.append("%s=%d/%d" % [String(Defs.RES_NAMES[r]), int(c.stock[r]), int(c.cit.pub[r])])
+	return "store %s missed=%d people=%d firm_bld=%d firm_w=%d busy=%s prod %s pub %s" % [" ".join(ml), int(c.hunger),
+		c.agents.size(), fb.size(), w, str(busy), " ".join(pr),
 		"logs=%d stone=%d planks=%d cut=%d" % [int(c.cit.pub[Defs.Res.LOGS]), int(c.cit.pub[Defs.Res.STONE]),
 		int(c.cit.pub[Defs.Res.PLANKS]), int(c.cit.pub[Defs.Res.CUT_STONE])]]
 
