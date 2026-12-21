@@ -9,6 +9,7 @@ signal stop_pressed
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
+const Notables = preload("res://ui/people_notables.gd")   # lane notable: names of known people
 const T = Defs.Terrain
 ## Activities in display order (activity() returns one of these).
 const ORDER := ["Chopping", "Mining", "Picking berries", "Harvesting", "Carrying", "Hauling", "Building",

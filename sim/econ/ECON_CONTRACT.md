@@ -52,6 +52,7 @@ A day/quarter/year **closes** in the last hour of it: `day_end = (h + 1) % 24 ==
 | `government.gd`, `contracts.gd`, `news.gd` | L4 | budget, taxes, payroll, state office, contracts, cause log + headlines |
 | `exchange.gd`, `currency.gd`, `fx.gd` | L5 | stock exchange, currency name, FX (stage 6 plug) |
 | `officials.gd` | L7 | optional named officials who run government levers; salaries, corruption, investigations (section 11) |
+| `notables.gd` | notable | people who earned a name: who, why, their story (5.1); reads everything, changes nothing |
 | `freight.gd` | v023-freight2 | carrier companies + family owners, freight lines, bookings + escrow, the freight cap and loss cover (last module) |
 | `tools/econ_sim.gd`, `tests/test_econ_core.gd` | L1 | harness, core tests. Other lanes add `tests/test_econ_<lane>.gd`. |
 
@@ -202,7 +203,7 @@ in any one tick, 200 firms / 50k pop; `tests/test_econ_market.gd` times every sl
 | 9 | if D: `freight.day_close(d)`, `market.update_prices_day(d)`, `freight.after_prices(d)` (v023-freight2) |
 | 10 | if D: `households.day_close(d)`, `contracts.day(d)` ; if Q: `contracts.quarter(q)` |
 | 11 | if D: `bank.day_close(d)`, `gov.day_close(d)`, `exchange.day(d)`, `fx.day(d)` ; if Q: `firms.quarter_close(q)`, `exchange.quarter(q)` ; if Y: `stats.year_close(y)` |
-| 12 | always `stats.hour_close(h)`, `news.scan_hour(h)` ; then L1: ledger flow roll (D/Q/Y), invariants (debug), snapshot rebuild, `h += 1` |
+| 12 | always `stats.hour_close(h)`, `news.scan_hour(h)` ; if D: `notables.day(d)` (5.1) ; then L1: ledger flow roll (D/Q/Y), invariants (debug), snapshot rebuild, `h += 1` |
 
 ## 5. Module APIs (binding signatures; `e` = `econ()`)
 
@@ -345,6 +346,50 @@ officials.day(d) ; officials.quarter(q)
 Section 14 changes made here (raised to the lead): `Econ.tick(sim, t)` takes the sim tick (not `h`) so the facade can
 slice; `Gov.revenue(tag, amt)` became `gov.collect(from, amt, tag, cause)` (money moves need a payer) plus `gov.revenue(tag)` (read).
 
+### 5.1 Notable people (`notables.gd`, lane notable)
+
+Everyone starts unnamed; a colonist earns a name only through a cause in the sim. Runs once per econ day, last of the
+day-end calls in slot 12. Recognition only: it moves no money, goods, jobs or ownership, and nothing reads it to decide
+anything. State: `notables.recs`, one dictionary of ints per person, saved and hashed; no RNG state, no dictionary order.
+
+**Which companies count.** Private (government stake under 50 %), running or in distress. The 5 biggest by book equity,
+then workers, then the lowest id, once the colony has at least 10 private companies, and only with 10 workers or more.
+Any company listed on the exchange counts too.
+
+**Which person stands behind a company** (the owners' pool holds the money, so this is the whole link):
+1. A company that began as a family's own workplace (`econ.cit_hand`, 3.1a): the family that owns that building today.
+   They are called its owner, and the private share of its equity counts as theirs.
+2. Any other company: when it first counts as big, the wealthiest family that neither owns nor runs a company, and has a
+   grown-up free for it, is asked to run it. Wealth = the family's property; ties go to the lowest household id. The words
+   are "asked to run X for its owners", never "owner" or "founder", and nothing of it counts as their worth.
+
+In that family: an adult (an elder only when there is no free adult, never a child) with the highest skill for the
+company's trade, then the most days at it, then the lowest agent id. The choice is stored and never made again until they
+die, the company ends, the state takes all of it, or (rule 1) the building passes to another family. After a death the
+same family is asked first.
+
+**Rich.** Families in order of worth that together fill 1 % of the citizens, only while that is at least 10 people (about
+1,000 citizens), and strictly richer than the first family left out. They stay while inside the top 2 %. The family's
+oldest grown-up is named. Worth = finished buildings at their material cost at today's prices + the private share of an
+owned company's equity.
+
+**After a fall** they keep the name: FORMER (lost the company, or no longer among the richest), RUINED (bankrupt with under
+25 % of their peak worth left), DEAD (final). At most 12 on the live list: heads of the biggest companies, heroes and
+leaders first, then by worth, then the lowest id. A full list only takes someone richer than its poorest. 72 records are
+kept; the longest dead go first, then the longest fallen.
+
+API: `live()`, `past()`, `of(aid)` ({} = not notable), `name_of(r)`, `title_of(r)`, `story(r)` = `[[econ day, sentence]]`,
+`r.w` worth now, `r.pk` peak, `r.ws` one sample per quarter (mills). News: `NewsKind.NOTABLE`, words from `news_text(a, b)`.
+Hooks: `recognise(aid, Ev.HERO | Ev.LEADER)` from inside a sim tick, `release(aid)` when they stand down.
+
+**Next step, not built: notable people as official candidates.** `officials.gd` makes its shortlist from generated people.
+To add notables: when a shortlist is drawn, offer at most one person from `live()` who holds no office, picked by the role's
+trade against `r.sk` (then worth, then the lowest id), and take the candidate's name from `name_of(r)` and the skill from
+the colonist's own level (`cit.sk.level(aid, skill)`), not from the roll. Save the agent id on the official, so a death or
+an emptied household also ends the office. `Ev` needs one more value at its end for "was appointed".
+
+Not covered: worlds without citizen households (nobody real to name) and freight companies' founding families.
+
 ## 6. Commands [model 14] (`commands_econ.gd`)
 
 All `{"type": "econ_<name>", "tick": t, ...}`. `CE.<name>(t, ...)` builds one; `CE.validate(cmd) -> String` checks shape and
@@ -420,6 +465,8 @@ Inside it: `cap, cover, esc, next_bk, fleet_cost` and every per-company / family
 optional int->int maps saved as flat `[key, value, ...]` in ascending key order, each written only when non-empty:
 `hand` (hired crew per line), `pu` / `ps` (unmet slots today / run per port), `cpt` / `cpk` (a company's founding port
 and its kind), `fol` (each port's last founding day); `fon` (foundings so far) only when > 0.
+Optional key `"notables"` (5.1): written only once somebody is recognised; absent = nobody yet, and the next day end applies
+the rules, so older saves load and hash as before.
 Forward-only (Question G): no old trip is ever billed.
 Packed arrays are saved as plain Arrays (`F.unpack`) and rebuilt with `F.pack`. Rings are saved as arrays plus a head index.
 No derived caches are saved (snapshot, indicators, why); I13 checks load -> hash == saved hash.

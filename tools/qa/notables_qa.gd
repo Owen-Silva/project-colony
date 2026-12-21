@@ -182,7 +182,7 @@ func _hover(a: Dictionary, n, r: Dictionary) -> void:
 	main._set_zoom(2.0)
 	main._reset_view()
 	await _frames(10)
-	var text: String = main.citizen_view.citizen_text(a)
+	var text: String = main.selection.cit_view.citizen_text(a)
 	check(text.begins_with(n.name_of(r) + ": " + n.title_of(r)), "hover text '%s'" % text.get_slice("\n", 0))
 	var base: Vector2 = main.sub_to_screen(int(a.x), int(a.y))
 	for dy in range(0, 40, 4):

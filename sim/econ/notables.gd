@@ -1,6 +1,6 @@
 extends "res://sim/econ/econ_module.gd"
 ## Notable people (Owen, 2026-12-06): everyone starts unnamed, and a colonist earns a name only through a real cause in
-## the simulation. This module decides who, once per econ day, and remembers their story. ECON_CONTRACT 5.18.
+## the simulation. This module decides who, once per econ day, and remembers their story. ECON_CONTRACT 5.1.
 ##
 ## It lives with the economy because every cause it reads today (companies, the exchange, prices) and everything it
 ## needs (the day schedule, the news, the save and the hash) is here; families are read through the colony host.
