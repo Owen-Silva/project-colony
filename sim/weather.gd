@@ -56,6 +56,7 @@ const F_BORN := 4
 const F_DIE := 5
 const F_N := 6
 const NO_CALL := 1 << 62   # _call_tick: no shelter call due
+const STALE := -(1 << 40)  # sim.wx_at: no table (never within WD.REFRESH ticks of a real tick)
 
 ## Wind direction bits (byte bits 5..7): 0 E, 1 SE, 2 S, 3 SW, 4 W, 5 NW, 6 N, 7 NE (y grows south). The way the
 ## weather moves TO (east = blowing eastward).
@@ -444,14 +445,21 @@ static func refresh(sim) -> void:
 		t0 = t1
 	st.at = a
 	_stamp(st)
-	if eager:
+	if eager:   # the old way: sim.wx_at / wx_gen stay stale, so nothing is held between ticks either
 		_fill(sim, st)
+		sim.wx_at = STALE
+		sim.wx_gen = -1
+	else:
+		sim.wx_at = a
+		sim.wx_gen = st.gen
 	st.stamp_us = (us_clock.call() if clk else 0) - t0
 
 ## Mark the table stale (the forced list changed); the next refresh() restamps the same aligned tick.
 static func invalidate(sim) -> void:
 	if sim != null and sim.wxs != null:
 		sim.wxs.at = -1
+		sim.wx_at = STALE
+		sim.wx_gen = -1
 
 ## Drop forced systems that have ended (the sim calls it on aligned ticks, before refresh). Hashed state.
 static func prune_force(sim) -> void:

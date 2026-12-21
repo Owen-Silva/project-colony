@@ -30,6 +30,7 @@ const DefsCit = preload("res://sim/citizens/defs_cit.gd")   # citizens phase 1 (
 const Charter = preload("res://sim/charter.gd")   # lane charter2: a chartered Town Hall can't be removed
 const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-bridges)
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
+const WeatherDefs = preload("res://sim/weather_defs.gd")   # lane sun-l3: wx_hold
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
 
 const PATHS_PER_TICK := 4
@@ -97,6 +98,28 @@ var wx_ap_gen := -1              # Weather.apply_colony cache (derived; not save
 var wx_ap_home := -1             # difficulty / wet / drought key, and the packed result (move % | storm << 8 |
 var wx_ap_key := -1              # snow cold << 9 | shelter call on << 10)
 var wx_ap_out := 0
+## Weather.apply_colony's answer again (into storm_now / move_pct / night_call / cold_now) while nothing it reads has
+## changed: same table stamp, home, day, difficulty, wet ground and drought. False = not cached, work it out. Here, not
+## in weather.gd, because a script reads its own members several times faster than another object's.
+func wx_hold(gen: int, day: int, t: int) -> bool:
+	if wx_ap_gen != gen or wx_ap_home != home.x * 16384 + home.y or wx_ap_key != day * 64 + difficulty * 4 \
+			+ (2 if rain_s > 0 else 0) + (1 if drought_days >= WeatherDefs.DROUGHT_ONSET_DAYS else 0):
+		return false
+	var o := wx_ap_out
+	if o >= 512:
+		if o >= 1024 and not night_call:   # Hard: the shelter call
+			if (o & 256) != 0:
+				night_call = true
+			elif wx_call_gen != gen or wx_call_home != wx_ap_home:
+				return false
+			else:
+				night_call = t >= wx_call_t
+		if (o & 512) != 0:
+			cold_now = true
+	storm_now = (o & 256) != 0
+	move_pct = o & 255
+	return true
+
 var drought_days := 0            # hashed / saved by the sim ("wx"): planet days under a drought
 var rain_s := 0                  # ... and seconds the ground stays wet after rain or snow
 var events: Array = []           # the sim's event list (view-only messages)

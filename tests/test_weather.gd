@@ -688,3 +688,88 @@ func test_weather_eager_equals_lazy(t) -> void:
 	t.check(hash_bad == 0, "eager vs lazy state hash differs at %d of 50 checks" % hash_bad)
 	t.check(storms > 100 and cold > 0, "the run saw %d storm ticks and %d cold ticks at home (the forced weather missed)" % [storms, cold])
 	t.check(Weather.table(a) == Weather.table(b), "tables differ at the end")
+
+## The first tick from `from` on (steps of 30) with a storm due at (hx, hy) in more than STORM_CALL + 60 ticks and at
+## most STORM_CALL + 400: the Hard shelter call starts, and the storm arrives, soon after. -1 = none found.
+func _storm_due_tick(s, hx: int, hy: int, from: int) -> int:
+	for k in 6000:
+		_at(s, from + k * 300)
+		var e: int = Weather.storm_eta(s, hx, hy)
+		if e > Defs.STORM_CALL + 60 and e <= Defs.STORM_CALL + 400:
+			return s.tick
+	return -1
+
+func _same_fields(a, b) -> bool:
+	return a.night_call == b.night_call and a.cold_now == b.cold_now and a.storm_now == b.storm_now and a.move_pct == b.move_pct \
+		and a.wx_cell == b.wx_cell and a.wx_season == b.wx_season and a.crop_pct == b.crop_pct and a.grace_pct == b.grace_pct \
+		and a.rain_s == b.rain_s and a.drought_days == b.drought_days
+
+## The fields held between stamps (colony.wx_hold, sim.wx_at / wx_gen) are derived: a world loaded from a save made in the
+## middle of a stamp, and a late joiner loading it over a sim that was already playing another live-weather world, hold
+## exactly what the host does, every tick, through a natural storm's shelter call, the storm itself and a day's start;
+## and all three match the old way (every tick worked out anew).
+func test_weather_hold_load_and_join(t) -> void:
+	var host = _wx_world(Defs.Difficulty.HARD, Sim.GEN_GAME)
+	var hx: int = host.colony.home.x
+	var hy: int = host.colony.home.y
+	var tk := _storm_due_tick(host, hx, hy, 3 * WD.EPOCH)
+	t.check(tk > 0, "no natural storm comes to the home in 100 days")
+	if tk < 0:
+		return
+	var old = _wx_world(Defs.Difficulty.HARD, Sim.GEN_GAME)   # the old way
+	var other = _wx_world(Defs.Difficulty.CHILL, Sim.GEN_GAME)   # the joiner's own world before it joins
+	for s in [host, old]:
+		s.tick = tk
+		s.wxs = null
+		s.day_time = Defs.DAY_TICKS / 8
+	other.tick = tk - 11
+	for i in 40:
+		other.step()
+	t.check(other.wx_gen >= 0 and other.colony.wx_ap_gen == other.wx_gen, "the joiner's own world holds nothing: the test proves nothing")
+	var copies := []
+	var held := 0
+	var called := -1
+	var storm := -1
+	var bad := 0
+	var hash_bad := 0
+	var joins := 0
+	for i in 1300:
+		if i == 700:   # the day turns 20 ticks later, in the middle of a stamp
+			for s in [host, old] + copies:
+				s.day_time = Defs.DAY_TICKS - 20
+		Weather.eager = true
+		old.step()
+		Weather.eager = false
+		host.step()
+		for s in copies:
+			s.step()
+		if host.wx_gen >= 0 and host.colony.wx_ap_gen == host.wx_gen:
+			held += 1
+		if called < 0 and host.colony.night_call:
+			called = i
+		if storm < 0 and host.colony.storm_now:
+			storm = i
+		for s in [old] + copies:
+			if not _same_fields(host.colony, s.colony):
+				bad += 1
+				if bad <= 3:
+					t.check(false, "tick %d (+%d): fields differ from the host's (call %s/%s storm %s/%s move %d/%d wet %d/%d)" % [host.tick, i,
+						host.colony.night_call, s.colony.night_call, host.colony.storm_now, s.colony.storm_now, host.colony.move_pct, s.colony.move_pct,
+						host.colony.rain_s, s.colony.rain_s])
+		if i % 25 == 24:
+			for s in [old] + copies:
+				if s.state_hash() != host.state_hash():
+					hash_bad += 1
+		if i in [7, 101, 262, 403, 700, 713, 725]:   # none on a stamp's own tick: the copies start inside a held stretch
+			t.check(posmod(host.tick, WD.REFRESH) != 0, "+%d is a stamp's own tick" % i)
+			var text: String = SaveSystem.to_json(host, 1)
+			copies = [Sim.new(), other if joins == 0 else copies[1]]   # a fresh load; the same joiner again and again
+			for s in copies:
+				var err: String = SaveSystem.from_json(text, s)
+				t.check(err == "", "load at +%d: %s" % [i, err])
+				t.check(s.state_hash() == host.state_hash(), "load at +%d: the hash differs" % i)
+			joins += 1
+	t.check(bad == 0 and hash_bad == 0, "fields differ %d times, hashes %d times" % [bad, hash_bad])
+	t.check(joins == 7 and copies.size() == 2, "%d loads" % joins)
+	t.check(held > 1200, "the answer was held at only %d of 1300 ticks" % held)
+	t.check(called > 0 and storm > called, "no shelter call (+%d) before the storm (+%d)" % [called, storm])

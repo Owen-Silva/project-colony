@@ -134,7 +134,13 @@ var wx_pending := false                  # "/weather on" ran: live weather start
 var wx_since := 0                        # tick it came on
 var wx_cal := 0                          # calendar offset: season day = (tick + wx_cal) / DAY_TICKS
 var wx_force := PackedInt32Array()       # cheat-forced systems (Weather.F_N ints each); hashed / saved while non-empty
-var wxs = null                           # Weather.State: the systems and the env table (derived; rebuilt on load)
+var wxs = null:                          # Weather.State: the systems and the env table (derived; rebuilt on load)
+	set(v):
+		wxs = v
+		wx_at = Weather.STALE
+		wx_gen = -1
+var wx_at := Weather.STALE               # derived, set by Weather.refresh: the aligned tick the table is good from (for
+var wx_gen := -1                         # WD.REFRESH ticks), and its stamp id (-1 = every colony works its fields out anew)
 var hero_hp: int = Defs.HERO_HP
 var hero_down: int = 0                   # ticks until the knocked-out hero respawns (0 = up)
 var hero_calm: int = 0                   # ticks since the hero last took damage
@@ -1459,10 +1465,11 @@ func step() -> void:
 	else:
 		colony.night_call = shelter_call()
 		colony.cold_now = is_night()
-	colony.storm_now = storm_t > 0
-	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	if weather_on:
-		_wx_colony(colony)   # lane sun-l3
+		_wx_colony(colony)   # lane sun-l3 (sets storm_now and move_pct too)
+	else:
+		colony.storm_now = storm_t > 0
+		colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	if prof_on:
 		prof[3] = Time.get_ticks_usec() - pt
 		pt += prof[3]
@@ -1701,7 +1708,11 @@ func hero_exposed_for(pid: int) -> bool:
 	return r
 
 func _tick_weather() -> void:
-	if weather_on or wx_pending:   # lane sun-l3
+	if weather_on:   # lane sun-l3
+		if tick <= wx_at or tick >= wx_at + WD.REFRESH:   # else nothing is due before the next stamp
+			_tick_wx()
+		return
+	if wx_pending:
 		_tick_wx()
 		if weather_on:
 			return
@@ -1764,7 +1775,11 @@ func _wx_colony_fields() -> void:
 		if p.colony != null:
 			_wx_colony(p.colony)
 
+## One colony's weather this tick. Between the once-a-second counters and the day's start, and while nothing it reads has
+## changed, the last answer stands (colony.wx_hold); else it is worked out.
 func _wx_colony(c) -> void:
+	if wx_gen >= 0 and tick % Defs.TICK_RATE != 0 and day_time != 0 and c.wx_hold(wx_gen, day, tick):
+		return
 	Weather.apply_colony(self, c, c.night_call, c.cold_now)
 	Weather.count_colony(self, c)
 
