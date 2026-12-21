@@ -3,8 +3,8 @@ extends "res://sim/econ/econ_module.gd"
 ## Zones (model 7.2): where private projects may be sited. Lookup by tile key only; saved as sorted [cell, z] pairs
 ## (never an int-keyed Dictionary in the save, never iterated for logic: the per-zone cell lists are rebuilt sorted).
 ## pick_site(si): the sector's zone has no painted tile -> -1 (abstract site, the firm exists without a map cell);
-## else the lowest unclaimed tile of that zone, or -2 when every tile of it is taken (entry skips: the player must zone
-## more land). Claimed cells stay claimed while a firm (or a vacant asset) holds them.
+## else the lowest free 3x3 lot of that zone (its NW tile), or -2 when no lot is free (entry skips: the player must zone
+## more land). Claimed cells stay claimed while a firm (or a vacant asset) holds them; a claim anywhere in a lot blocks it.
 
 const Defs = preload("res://sim/defs.gd")
 
@@ -79,8 +79,10 @@ func snapshot_part() -> Dictionary:
 
 # --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). L3b.
 ## A free site for a new firm of sector si (zone DE.SECTORS[si].zone): a cell key, or -1 = abstract (no map site;
-## allowed only while the player has painted no zone of that type), or -2 = zoned but every tile is claimed.
-## Deterministic (ascending cell order).
+## allowed only while the player has painted no zone of that type), or -2 = zoned but no free lot is left.
+## v0.2.4 LV-C: sites are 3x3 lots on a grid anchored at the host's home tile (ZERO without a host). The site is the
+## lot's NW tile; all nine tiles must be of the zone and unclaimed, and the host's econ_lot_free(cell) (open, unbuilt
+## ground) must agree when it has one. Deterministic (ascending NW cell order; zone strips narrower than a lot give none).
 func pick_site(si: int) -> int:
 	if si < 0 or si >= DE.SECTORS.size():
 		return -1
@@ -89,11 +91,32 @@ func pick_site(si: int) -> int:
 	var z: int = int(DE.SECTORS[si].zone)
 	if z <= DE.Z_NONE or z >= DE.Z_COUNT or _count[z] == 0:
 		return -1
+	var e = econ()
+	var h = e.host() if e != null else null
+	var ho := Vector2i.ZERO
+	if h != null:
+		var hv = h.get("home")
+		if hv is Vector2i:
+			ho = hv
+	var lot_ok: bool = h != null and h.has_method("econ_lot_free")
 	var a: PackedInt64Array = _cells[z]
 	for k in a:
-		if not _claimed.has(k):
+		var p := Defs.key_tile(k)
+		if posmod(p.x - ho.x, LOT) != 0 or posmod(p.y - ho.y, LOT) != 0 or p.x + LOT > Defs.WORLD_W:
+			continue
+		if _lot_open(p, z) and (not lot_ok or bool(h.econ_lot_free(k))):
 			return k
 	return -2
+
+const LOT := 3
+
+func _lot_open(p: Vector2i, z: int) -> bool:
+	for oy in LOT:
+		for ox in LOT:
+			var k := Defs.tkey(p.x + ox, p.y + oy)
+			if int(_zone.get(k, DE.Z_NONE)) != z or _claimed.has(k):
+				return false
+	return true
 
 ## A firm takes / gives back a site (pick_site never returns a claimed cell).
 func claim(cell: int) -> void:

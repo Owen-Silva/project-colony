@@ -281,7 +281,8 @@ func refresh(sim) -> void:
 		shown_n += int(on)
 	# v0.2.1: past 16 goods (the 7 modern ones in stock) the grid goes 3 wide with icons + counts only (the name in the
 	# row's tip), so the column stays as tall AND as wide as the old 15-good one and the Families card fits at 720p
-	_set_compact(shown_n > 16)
+	# v0.2.4 LV-B: past 24 (the five level goods in stock too) it goes 4 wide, so 27 goods stay 7 rows, not 9
+	_set_compact(shown_n > 16, 4 if shown_n > 24 else 3)
 	_put("Stored", "%d / %d" % [stored, cap], WARN if stored >= cap else Color.WHITE)
 	var food := int(c.stock[Defs.Res.FOOD])
 	_put("Food", str(food), WARN if food < pop * 2 else Color.WHITE)
@@ -338,13 +339,17 @@ func _make_cit_marks() -> void:
 		fam_cells.append(fc)
 
 ## v0.2.1: compact stock grid (3 wide, icon + count, the good's name in the row tip) or the classic one (2 wide, named).
-func _set_compact(on: bool) -> void:
+func _set_compact(on: bool, wide: int = 3) -> void:
 	if _stock_grid == null:
 		return
-	var cols := 3 if on else 2
+	var cols := wide if on else 2
 	if _stock_grid.columns == cols:
 		return
+	var was_on := _stock_grid.columns > 2
 	_stock_grid.columns = cols
+	_stock_grid.add_theme_constant_override("h_separation", 10 if cols > 3 else 16)   # 4 wide: tighter, same card width
+	if was_on == on:
+		return
 	for r in _stock.size():
 		var h := (_stock[r] as Label).get_parent() as Control
 		(h.get_child(1) as Control).visible = not on          # the name label (icon, name, count[, family cell])

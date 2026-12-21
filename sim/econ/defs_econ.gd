@@ -4,6 +4,7 @@ extends RefCounted
 ## Goods map onto Defs.RES_IDS by id string (works with 11 or 15 stage resources) plus econ-only goods.
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 
 # --- Time (model 2) ------------------------------------------------------------------------------------------
 const HOUR_TICKS := 750                 # Defs.DAY_TICKS / 24: one econ hour = 25 real s at 1x
@@ -64,25 +65,28 @@ const TAG_COUNT := 35
 enum Cause { NONE, DEMAND_UP, DEMAND_DOWN, SHORTAGE, GLUT, INPUT_COST, WAGE_COST, RATE, TAX, GOV_SPEND, GOV_CUT,
 	CREDIT_TIGHT, CREDIT_EASY, FIRE, STORM, RAID, DEPLETION, TECH, POP_GROWTH, POP_DECLINE, TRADE, BANKRUPTCY,
 	COMPETITION, POLICY, CHARTER, CONTRACT, EARNINGS, CONTROL, POWER, MIGRATION, PLAYER, SUBSISTENCE, OFFICIAL,
-	CORRUPTION, SENTIMENT, DEFICIT }
+	CORRUPTION, SENTIMENT, DEFICIT,
+	NO_ROAD, NO_POWER, FEW_SERVICES, LOW_LAND_VALUE, CROWDED, VACANT, DECAYED }   # v0.2.4 LV-C: building levels
 const CAUSE_IDS := ["none", "demand_up", "demand_down", "shortage", "glut", "input_cost", "wage_cost", "rate", "tax",
 	"gov_spend", "gov_cut", "credit_tight", "credit_easy", "fire", "storm", "raid", "depletion", "tech", "pop_growth",
 	"pop_decline", "trade", "bankruptcy", "competition", "policy", "charter", "contract", "earnings", "control",
-	"power", "migration", "player", "subsistence", "official", "corruption", "sentiment", "deficit"]
-const CAUSE_COUNT := 36
+	"power", "migration", "player", "subsistence", "official", "corruption", "sentiment", "deficit",
+	"no_road", "no_power", "few_services", "low_land_value", "crowded", "vacant", "decayed"]
+const CAUSE_COUNT := 43
 
 ## News / cause-log record kinds (ECON_CONTRACT 8.1).
 enum NewsKind { CHARTER, PRICE_MOVE, WAGE_MOVE, FIRM_OPEN, FIRM_EXPAND, FIRM_MOTHBALL, FIRM_DISTRESS, FIRM_BANKRUPT,
 	HIRE, LAYOFF, RATE_CHANGE, TAX_CHANGE, POLICY_CHANGE, SHOCK, CONTRACT_POSTED, CONTRACT_AWARDED, CONTRACT_DONE,
 	CONTRACT_FAILED, LISTING, STOCK_MOVE, CONTROL_STAKE, PRIVATIZED, NATIONALIZED, RECESSION, RECOVERY, INFLATION,
 	DEFLATION, FIN_CRISIS, MIGRATION, EXCHANGE_OPEN, OFFICIAL_HIRED, OFFICIAL_FIRED, OFFICIAL_DECISION,
-	OFFICIAL_CAUGHT, INVESTIGATION, OFFICIAL_OVERRULED, OFFICIAL_RESIGNED, SCHOOL_ORDERED }   # last 3: v021-edminister
+	OFFICIAL_CAUGHT, INVESTIGATION, OFFICIAL_OVERRULED, OFFICIAL_RESIGNED, SCHOOL_ORDERED,   # last 3: v021-edminister
+	DEMOLISHED }                                    # v0.2.4 LV-C: an empty building pulled down
 const NEWS_IDS := ["charter", "price_move", "wage_move", "firm_open", "firm_expand", "firm_mothball", "firm_distress",
 	"firm_bankrupt", "hire", "layoff", "rate_change", "tax_change", "policy_change", "shock", "contract_posted",
 	"contract_awarded", "contract_done", "contract_failed", "listing", "stock_move", "control_stake", "privatized",
 	"nationalized", "recession", "recovery", "inflation", "deflation", "fin_crisis", "migration", "exchange_open",
 	"official_hired", "official_fired", "official_decision", "official_caught", "investigation",
-	"official_overruled", "official_resigned", "school_ordered"]
+	"official_overruled", "official_resigned", "school_ordered", "demolished"]
 const NEWS_RING := 512                  # saved cause/news ring entries
 const NEWS_FIELDS := 8                  # [seq, h, kind, subject, cause, mag_bp, a, b]
 
@@ -178,17 +182,24 @@ const SAT_EMA_BP := 3333                # satisfaction EMA over ~3 days
 # --- Goods (model 3.1): stage resources first (Defs.RES_IDS ids), then econ-only goods ------------------------
 ## chain: 0 raw, 1 intermediate, 2 final, 3 service. base: fallback price in mills when no sector derives one (unsure).
 const GOOD_IDS := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone",
-	"coal", "iron_ore", "iron", "parts", "household", "luxury", "shelter", "constr", "retail", "leisure", "freight"]
+	"coal", "iron_ore", "iron", "parts", "household", "luxury", "shelter", "constr", "retail", "leisure", "freight",
+	"steel", "bricks", "concrete", "glass", "electronics", "alloy"]
 const GOOD_NAMES := ["Logs", "Stone", "Food", "Planks", "Wheat", "Flour", "Bread", "Wool", "Cloth", "Meat", "Cut stone",
 	"Coal", "Iron ore", "Iron", "Parts", "Household goods", "Luxury goods", "Housing", "Construction", "Retail",
-	"Leisure", "Freight"]
-const GOOD_CHAIN := [0, 0, 0, 1, 0, 1, 2, 0, 1, 0, 1, 0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3]
+	"Leisure", "Freight", "Steel", "Bricks", "Concrete", "Glass", "Electronics", "Space alloy"]
+const GOOD_CHAIN := [0, 0, 0, 1, 0, 1, 2, 0, 1, 0, 1, 0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 1, 1, 1, 1, 2, 2]
 const GOOD_SERVICE := [false, false, false, false, false, false, false, false, false, false, false,
-	false, false, false, false, false, false, true, true, true, true, true]
+	false, false, false, false, false, false, true, true, true, true, true,
+	false, false, false, false, false, false]
 const GOOD_BASE := [300, 300, 300, 250, 250, 300, 600, 300, 900, 600, 900,
-	400, 400, 1200, 3000, 6000, 15000, 2000, 1500, 500, 1200, 1500]
-const G := 22
+	400, 400, 1200, 3000, 6000, 15000, 2000, 1500, 500, 1200, 1500, 3000, 500, 600, 1000, 8000, 12000]
+const G := 28
 const G_V1 := 21                        # goods in a chartered save from before freight (forward-only upgrade on load)
+## v0.2.4 LV-C: the six building-level goods (steel and the five level goods) are appended after freight, so every
+## older id keeps its slot. A chartered save from v0.2.3 has G_V2 goods; loads pad every per-good array to G and open
+## the new goods at their base prices (market._open_new_goods).
+const G_V2 := 22
+const LEVEL_GOOD0 := 22                 # first of the six level goods (steel)
 
 # --- Freight (v0.2.3 freight round 1; research/freight-market-design.md) ----------------------------------------
 ## Good 21 is space on a boat or plane: a service sold in slots of FREIGHT_SLOT crates (= the transport load unit).
@@ -266,7 +277,13 @@ const FS_DISTRESS := 4
 const FS_LIQUIDATING := 5
 const FS_IDS := ["free", "building", "active", "mothball", "distress", "liquidating"]
 const MAX_INPUTS := 3                   # input slots per firm (inv_in is flat fid * MAX_INPUTS + k)
-const LEVEL_MULT := [1, 4, 12, 30, 60]  # (unsure) jobs/output/capex multiple by level 1..5
+## v0.2.4 LV-C: a firm's level is its building's level (research/building-levels.md 4.4). Its jobs / output / capex
+## weight is Levels.econ_mult_bp of the sector's level kind (homes by beds, producers 2^(L-1)); sectors with no ladder
+## (builder, shop, tavern, ...) double per level up to LEVEL_NOLADDER_MAX. LEVEL_TOP bounds every table by level.
+const LEVEL_TOP := 7
+const LEVEL_NOLADDER_MAX := 5
+const LEVEL_KIND := {"housing": "house"}   # the map kind a sector's level ladder is read from
+const BED_SCALE := 5                   # econ people per map bed (= colony.ECON_SCALE)
 const TRAIT_EFF_MIN := 8500
 const TRAIT_EFF_MAX := 11500
 const INPUT_COVER_DAYS := 8
@@ -297,6 +314,13 @@ const SECTORS := [
 	{"kind": "builder", "out": "constr", "in": [], "jobs": 6, "cls_bp": [7000, 3000, 0], "upd": 8, "build_h": 20, "zone": Z_IND, "deposit": false},
 	{"kind": "shop", "out": "retail", "in": [], "jobs": 3, "cls_bp": [7000, 3000, 0], "upd": 100, "build_h": 30, "zone": Z_COM, "deposit": false},
 	{"kind": "tavern", "out": "leisure", "in": [], "jobs": 3, "cls_bp": [8000, 2000, 0], "upd": 15, "build_h": 30, "zone": Z_COM, "deposit": false},
+	# v0.2.4 LV-C: the six recipe kinds of building levels (sim/defs.gd BUILDINGS_LEVELS + the stage 4 steel mill).
+	{"kind": "steel_mill", "out": "steel", "in": [["iron", 2000], ["coal", 1000]], "jobs": 3, "cls_bp": [3000, 7000, 0], "upd": 4, "build_h": 72, "zone": Z_IND, "deposit": false},
+	{"kind": "kiln", "out": "bricks", "in": [["stone", 1000], ["coal", 500]], "jobs": 2, "cls_bp": [8000, 2000, 0], "upd": 20, "build_h": 30, "zone": Z_IND, "deposit": false},
+	{"kind": "cement_works", "out": "concrete", "in": [["stone", 1500], ["coal", 500]], "jobs": 2, "cls_bp": [7000, 3000, 0], "upd": 20, "build_h": 40, "zone": Z_IND, "deposit": false},
+	{"kind": "glassworks", "out": "glass", "in": [["stone", 2000], ["coal", 1000]], "jobs": 2, "cls_bp": [5000, 5000, 0], "upd": 10, "build_h": 40, "zone": Z_IND, "deposit": false},
+	{"kind": "electronics_plant", "out": "electronics", "in": [["parts", 1000], ["glass", 1000]], "jobs": 2, "cls_bp": [0, 6000, 4000], "upd": 2, "build_h": 60, "zone": Z_IND, "deposit": false},
+	{"kind": "alloy_foundry", "out": "alloy", "in": [["steel", 2000], ["parts", 1000]], "jobs": 2, "cls_bp": [0, 6000, 4000], "upd": 1, "build_h": 72, "zone": Z_IND, "deposit": false},
 ]
 
 # --- Government and bank (model 3.4) ---------------------------------------------------------------------------
@@ -374,6 +398,24 @@ const K_MIGR_U_BP := 300              # ... and per bp of unemployment gap (U_NA
 const TRAIN_MAX_BP := 20              # class mobility: at most 0.2 % of the source class a day (at least 1 worker)
 
 # --- Lookups -----------------------------------------------------------------------------------------------------
+
+## v0.2.4 LV-C: the Defs / Levels kind sector si's buildings climb (housing -> house; others their own kind).
+static func level_kind(si: int) -> String:
+	var k := String(SECTORS[si].kind)
+	return String(LEVEL_KIND.get(k, k))
+
+## Highest level a sector-si firm can reach by its ladder (before research: host.econ_level_max gates that).
+static func level_max(si: int) -> int:
+	var m := Levels.max_level(level_kind(si))
+	return clampi(m, 1, LEVEL_TOP) if m >= 1 else LEVEL_NOLADDER_MAX
+
+## Jobs / output / capex weight of a sector-si firm at level lvl, in bp of level 1 (lvl clamped to 1..level_max).
+static func level_mult_bp(si: int, lvl: int) -> int:
+	var k := level_kind(si)
+	var l := clampi(lvl, 1, level_max(si))
+	if Levels.has_levels(k):
+		return maxi(BP, Levels.econ_mult_bp(k, l))
+	return BP << (l - 1)
 
 static func good(id: String) -> int:
 	return GOOD_IDS.find(id)

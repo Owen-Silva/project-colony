@@ -716,7 +716,7 @@ func _place_toast() -> void:
 			# lane v021-govfix G11: no free spot round the window (the Government / Economy window at 1280x720): the
 			# toast draws over the window's top edge (this layer is above the screens) instead of waiting hidden
 			# until it closes, so a refused press is never a silent no-op on screen.
-			pos = toast_over_screens(screens, sz, view, k)
+			pos = toast_over_screens(screens, sz, view, k, open_screen_heads(view))
 			toast_over = true
 	if menu.has_area() and Rect2(pos, sz).intersects(menu.grow(2 * k)):
 		toast_box.visible = false
@@ -758,11 +758,17 @@ static func toast_wrap_w(natural_w: float, pad: float, view_w: float, k: float) 
 
 ## Lane v021-govfix G11: the toast's spot when nothing round the open windows is free: centred, just inside the
 ## top edge of the highest window (on screen).
-static func toast_over_screens(screens: Array, sz: Vector2, view: Vector2, k: float) -> Vector2:
+## v024-simp (item 14): `heads` = the open windows' title rows (screen rects): the toast stacks just under them, so
+## "Autosaved" never covers the Economy header's date and currency name.
+static func toast_over_screens(screens: Array, sz: Vector2, view: Vector2, k: float, heads: Array = []) -> Vector2:
 	var high := view.y
 	for r: Rect2 in screens:
 		high = minf(high, r.position.y)
-	var y := clampf(high + 4 * k, 0.0, maxf(0.0, view.y - sz.y))
+	var top := high + 4 * k
+	for h: Rect2 in heads:
+		if h.has_area():
+			top = maxf(top, h.end.y + 2 * k)
+	var y := clampf(top, 0.0, maxf(0.0, view.y - sz.y))
 	return Vector2(maxf(0.0, floorf((view.x - sz.x) * 0.5)), y)
 
 ## Lane polish (10b): the right-click area menu's card (ui/area_menu.gd, owned by main's selection layer) while it is
@@ -861,6 +867,26 @@ func open_screen_rects() -> Array:
 		if r != null and p != null and r.mouse_filter == Control.MOUSE_FILTER_STOP and r.is_visible_in_tree() \
 				and p.is_visible_in_tree():
 			out.append(p.get_global_rect())
+	return out
+
+## v024-simp (item 14): the title rows of the open windows (screen rects): a window's `open_header_rect(view)` when
+## it has one (the Economy window: its rects lag a frame on open), else a visible "Header" row inside its panel.
+func open_screen_heads(view: Vector2) -> Array:
+	var out: Array = []
+	for c in _screen_nodes:
+		if not is_instance_valid(c):
+			continue
+		var r: Control = c.get("root")
+		var p: Control = c.get("panel")
+		if r == null or p == null or r.mouse_filter != Control.MOUSE_FILTER_STOP or not r.is_visible_in_tree() \
+				or not p.is_visible_in_tree():
+			continue
+		if c.has_method("open_header_rect"):
+			out.append(c.open_header_rect(view))
+			continue
+		var h := p.find_child("Header", true, false) as Control
+		if h != null and h.is_visible_in_tree():
+			out.append(h.get_global_rect())
 	return out
 
 ## The first of `spots` where a `sz` toast covers none of `keep_off`, else `fallback`.

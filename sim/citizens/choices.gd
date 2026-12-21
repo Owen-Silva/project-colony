@@ -18,6 +18,7 @@ const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Housing = preload("res://sim/citizens/housing.gd")
 const Jobs = preload("res://sim/citizens/jobs.gd")
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-CIT: upgrade costs and levels (static tables only)
 
 const RES := DC.RES
 const BP := DC.BP
@@ -45,6 +46,7 @@ var beds := 0
 ## home could never have a child, and beds < n_members alone never asked for a bigger one).
 var want := 0
 var home_level := 0
+var home_up := false                   # v0.2.4 LV-CIT: the home is mid-upgrade (no new bigger home meanwhile)
 var home_pos := Vector2i.ZERO
 var own_ids := PackedInt32Array()
 var own_kind := PackedStringArray()
@@ -106,6 +108,8 @@ func review(c, h: int, tick: int) -> int:
 	var made := _work_pass(tick)
 	if pon:
 		pt = c._lap(17, pt)
+	if _upgrade_pass(tick):            # v0.2.4 LV-CIT (building-levels 4.3): grow a building in place first
+		made += 1
 	if c.hh.plan_state[h] == DC.Plan.NONE and _choose_project(tick):
 		made += 1
 		_snapshot(h)
@@ -145,6 +149,7 @@ func review_phase(c, h: int, tick: int, ph: int) -> int:
 			_work_pass(tick)
 			nx = 3
 		3:
+			_upgrade_pass(tick)           # v0.2.4 LV-CIT (building-levels 4.3)
 			nx = 4 if c.hh.plan_state[h] == DC.Plan.NONE and _choose_project(tick) else 5
 		4:
 			_work_pass(tick)
@@ -207,6 +212,7 @@ func _snapshot(h: int) -> void:
 	home_bid = hh.home[h]
 	beds = 0
 	home_level = 0
+	home_up = false
 	home_pos = host.cit_center()
 	for bid in _c.owned(h):
 		var b: Dictionary = host.cit_building(bid)
@@ -221,6 +227,7 @@ func _snapshot(h: int) -> void:
 		if bid == home_bid:
 			beds = int(b.get("beds", 0))
 			home_level = int(DC.HOME_LEVEL.get(kind, 0))
+			home_up = int(b.get("up", 0)) > 0
 			home_pos = Vector2i(int(b.get("x", 0)), int(b.get("y", 0)))
 	if _c.jobs_on and home_bid != 0 and home_level == 0:   # lane v021-H1: a rented home (another family owns it)
 		var rh: Dictionary = host.cit_building(home_bid)
@@ -719,6 +726,113 @@ func _commons_value(k: int, ls: int) -> int:
 	var units: int = int(DC.UNITS_DAY[str(DC.COMMONS[k][1])][1]) * DC.COMMONS_PCT / 100 * _pct(ls) / 100
 	return units * v[r] * (BP - levy) / BP
 
+# --- Upgrades (v0.2.4 LV-CIT, building-levels 4.3) ----------------------------------------------------------------
+
+const UPG_ADULTS_PER := 15     # colony-wide: at most max(1, adults / this) households' upgrades under way
+const UPG_SPEND_PCT := 75      # a household spends at most this share of each claim on a step (keeps 25 %)
+const UPG_MARGIN_BIG := 1000   # sort key base (margins are 0..100)
+
+## Before the charter a household grows one of its own finished buildings one level in place: every candidate is
+## desirable (LevelsGrowth: no block, score >= need), its step's goods are covered by the claims with a quarter of
+## each kept, and the step pays back (gain a day x PAYBACK_DAYS > the goods' value to it). The best margin
+## (score - need) wins, ties to the lower id (own_ids ascend). At most one a review, never past the colony-wide cap.
+## Integers only, ascending ids, no RNG: two runs choose the same. True = an upgrade started.
+func _upgrade_pass(tick: int) -> bool:
+	if _c.chartered or own_ids.is_empty():
+		return false
+	var host = _c.host
+	var keys := PackedInt64Array()     # (BIG - margin) << 32 | j: best margin first, ties to the lower id
+	var ds: Array = []
+	ds.resize(own_ids.size())
+	for j in own_ids.size():
+		if own_done[j] == 0 or not Levels.has_levels(own_kind[j]):
+			continue
+		var d: Dictionary = host.cit_desirability(own_ids[j])
+		if d.is_empty() or str(d.get("block", "")) != "" or int(d.get("score", 0)) < int(d.get("need", 0)):
+			continue
+		var b: Dictionary = host.cit_building(own_ids[j])
+		if b.is_empty() or int(b.get("up", 0)) > 0:
+			continue
+		var lv: int = Levels.lv(b)
+		var cost: Array = Levels.upgrade_cost(own_kind[j], lv, lv + 1)
+		if cost.is_empty() or not _keeps_quarter(cost):
+			continue
+		if _upgrade_gain(own_kind[j], lv, b) * DC.PAYBACK_DAYS <= _goods_value(cost):
+			continue
+		ds[j] = d
+		keys.append((int(UPG_MARGIN_BIG - (int(d.score) - int(d.need))) << 32) | j)
+	if keys.is_empty() or host.cit_upgrades_running() >= maxi(1, _colony_adults() / UPG_ADULTS_PER):
+		return false
+	keys.sort()
+	var first := ""
+	for k in keys:
+		var j: int = int(k & 0xFFFFFFFF)
+		var bid: int = own_ids[j]
+		var kind: String = own_kind[j]
+		var to: int = Levels.lv(host.cit_building(bid)) + 1
+		var e: String = host.cit_upgrade(bid, hid, tick)
+		if e != "":
+			if first == "":
+				first = "its %s cannot grow: %s" % [kind, e]
+			continue
+		if bid == home_bid:
+			home_up = true
+		var d: Dictionary = ds[j]
+		var why := PackedStringArray()
+		var parts: Array = d.get("parts", [])
+		for i in mini(3, parts.size()):
+			why.append("%s %d" % [str(parts[i][0]), int(parts[i][1])])
+		_c.note(hid, "upgrades its %s to level %d: %d wanted, %d needed (%s)" % [kind, to, int(d.score), int(d.need),
+			", ".join(why)])
+		_c.count_stat("upgrades_started")
+		return true
+	if first != "":
+		_c.note_once(hid, first)
+	return false
+
+## Each good of the step costs at most UPG_SPEND_PCT % of the household's claim on it (a quarter stays).
+func _keeps_quarter(cost: Array) -> bool:
+	for r in mini(cost.size(), RES):
+		var n: int = int(cost[r])
+		if n > 0 and n > _c.hh.claim(hid, r) * UPG_SPEND_PCT / 100:
+			return false
+	return true
+
+## The goods' value to this household (vp).
+func _goods_value(cost: Array) -> int:
+	var t := 0
+	for r in mini(cost.size(), RES):
+		t += int(cost[r]) * int(v[r])
+	return t
+
+## What one more level of `kind` (now at `lv`) adds a day for this household (vp): its own home's beds and comfort,
+## or a producer's extra output at its value. A spare home (let or for sale) gains it nothing here.
+func _upgrade_gain(kind: String, lv: int, b: Dictionary) -> int:
+	if Levels.family(kind) == "homes":
+		if int(b.get("id", 0)) != home_bid:
+			return 0
+		var ob: int = int(b.get("beds", 0))
+		var nb: int = Levels.beds(kind, lv + 1)
+		var g: int = maxi(0, mini(nb, n_members) - mini(ob, n_members)) * int(DC.NEED_VP_DAY[DC.Tier.SHELTER])
+		if want > n_members and nb >= want and ob < want:
+			g += DC.WANTED_BED_VP_DAY
+		return g + n_members * int(DC.NEED_VP_DAY[DC.Tier.COMFORT]) * DC.HOME_COMFORT_BP / BP
+	if not DC.UNITS_DAY.has(kind):
+		return 0
+	var u: Array = DC.UNITS_DAY[kind]
+	var m0: int = maxi(1, Levels.out_mult(kind, lv))
+	var m1: int = Levels.out_mult(kind, lv + 1)
+	return maxi(0, int(u[1]) * (m1 - m0) / m0) * int(v[int(u[0])])
+
+## Adults (life stage 0) in every household; only asked when an upgrade is about to start.
+func _colony_adults() -> int:
+	var n := 0
+	for h in _c.hh.ids():
+		for aid in _c.hh.members[h]:
+			if int(_c.host.cit_agent(aid).get("ls", -1)) == 0:
+				n += 1
+	return n
+
 # --- Build (plan 1.4) -------------------------------------------------------------------------------------------
 
 ## What a finished `kind` adds a day for this household (vp).
@@ -803,7 +917,7 @@ func _choose_project(tick: int) -> bool:
 	# 1. Home: first when it has none (roofs before the first night), an upgrade when beds are short of `want` (a full
 	# home with a couple wants one more: lane cit-grow). The first home, and an upgrade it holds the whole cost of, start
 	# at once; an upgrade still to buy goods for competes with food and workshops below.
-	if home_bid == 0 or beds < want:
+	if home_bid == 0 or (beds < want and not home_up):   # LV-CIT: an upgrading home is the bigger home on its way
 		if not food_ok:
 			_c.note_once(hid, "home waits: food only %d%% covered (food first)" % (food_sat / 100))
 		else:

@@ -28,7 +28,8 @@ const CAUSE_WORDS := ["no single cause", "demand rose", "demand fell", "supply r
 	"the population grew", "the population shrank", "trade", "bankruptcies", "competition", "a policy change",
 	"the town charter", "a government contract", "earnings", "a change of control", "power shortages", "migration",
 	"your decision", "people living off the land", "an official's decision", "corruption",
-	"market mood", "a budget deficit"]
+	"market mood", "a budget deficit",
+	"no road", "no power", "too few services", "low land value", "crowding", "no tenants", "decay"]
 const CLS_WORDS := ["labourers", "skilled workers", "professionals", "owners"]
 ## Lane ui-follow: the one-person words, so a count of 1 reads "1 skilled worker", not "1 skilled workers".
 const CLS_ONE := ["labourer", "skilled worker", "professional", "owner"]
@@ -223,7 +224,10 @@ func text_of(rec: Dictionary) -> String:
 			t = "%s opened a new %s." % [_firm(s), _sector(a)] if cause == DE.Cause.NONE \
 				else "%s opened a new %s: %s." % [_firm(s), _sector(a), c]
 		DE.NewsKind.FIRM_EXPAND:
-			t = ("%s expanded to level %d: %s." if b > a else "%s cut back to level %d: %s.") % [_firm(s), b, c]
+			if b == a:          # v0.2.4 LV-C: held back (the lot cannot take the next level)
+				t = "%s cannot grow past level %d: %s." % [_firm(s), b, c]
+			else:
+				t = ("%s expanded to level %d: %s." if b > a else "%s cut back to level %d: %s.") % [_firm(s), b, c]
 		DE.NewsKind.FIRM_MOTHBALL:
 			t = ("%s closed its doors for now: %s." if b == 1 else "%s reopened: %s.") % [_firm(s), c]
 		DE.NewsKind.FIRM_DISTRESS:
@@ -315,6 +319,8 @@ func text_of(rec: Dictionary) -> String:
 		DE.NewsKind.SCHOOL_ORDERED:       # a = 0 school / 1 university, b = children without a seat
 			t = "%s (%s) ordered a new %s: %d children have no school seat." % [_who(s, true), _role(s),
 				"university" if a == 1 else "school", b]
+		DE.NewsKind.DEMOLISHED:           # v0.2.4 LV-C: subject = cell, a = sector, b = level
+			t = "An empty %s (level %d) was pulled down: %s." % [_sector(a), maxi(1, b), c]
 		DE.NewsKind.INVESTIGATION:
 			t = ("The investigation found the %s guilty (evidence %s)." if b == 1 else "The investigation cleared the %s (evidence %s).") \
 				% [_role(s), _pct(a)]

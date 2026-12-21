@@ -79,6 +79,32 @@
 #   Re-recorded 12-15 on lane/v023-freight3 ad5b654f (transport only: chartered-town ships now link to freight lines
 #   and burn fuel; run 20261215-082923-a70c65): town seed 14, same 28 cmds, burned 227 -> 281, end hash 1361370841;
 #   recorder_match diff=0, replay ok, script errors 0)
+#   Re-recorded 12-15 on lane/v024-levels-b 8a7cca0a (RES_COUNT 22 -> 27: every colony per-good array gains 5 zero
+#   slots, so every hash moves; the command streams are byte-identical; run 20261215-083831-d0b341): seed 11 480 min =
+#   fixture_11 (12735 cmds, end hash 2623385310, pop 20), START=town seed 3 200 min = fixture_town_3 (50866 cmds, end
+#   hash 4103805856, pop 91), START=cit_town seed 11 60 min = fixture_cit_town_11 (end hash 1947933773, pop 37), army
+#   = end hash 2706715481 at tick 9000, transport town seed 14 = end hash 47852347; recorder_match diff=0 on all,
+#   script errors 0)
+#   Re-recorded 12-16 on lane/v024-int 6647073f (merge of v022-int 1460a848 + v024-levels-b; run
+#   20261216-070050-6ca986): all fixtures re-recorded with the levels-b recipe; only transport changed: town seed 14,
+#   same 28 cmds, burned 281 (freight3 fuel) with the 27-good padding, end hash 2477158471; survival / town / cit_town
+#   / army / pvp byte-identical to levels-b's; recorder_match diff=0 on all, guide_test 4 passed, script errors 0)
+#   Re-recorded 12-16 on lane/v024-lv-c c071e1c7 (LV-C: econ goods 22 -> 28 with the level goods, level-table
+#   multipliers, building levels in the economy; run 20261216-090610-badf15): START=town seed 3 200 min =
+#   fixture_town_3 (50866 cmds, end hash 3776370449, pop 91), START=cit_town seed 11 60 min = fixture_cit_town_11
+#   (end hash 136392471, pop 37; first diff after the charter), army = end hash 1171120784 at tick 9000, transport
+#   town seed 14 (28 cmds, end hash 1689500671); command streams byte-identical, only hashes moved; survival
+#   fixture_11 and pvp unchanged (still matched); recorder_match diff=0 on all, guide_test 4 passed, script errors 0)
+#   Re-recorded 12-16 on lane/v024-merge-cd 0566f03d (charter firms capped at their building's level, the 9-day
+#   grace and the post-grace taper / wind-down; run 20261216-112628-7f7736): only START=cit_town seed 11 60 min =
+#   fixture_cit_town_11 moved (end hash 1447310995 at tick 108000, pop 37; same cmds; first diff at tick 55800, 1800
+#   ticks after the charter at 54000); survival / town / army / transport / pvp unchanged; recorder_match diff=0)
+#   Re-recorded 12-16 on lane/v024-wire b9432040 (lv-cit's unlock_all TRANSPORT_NODES, the citizen upgrade pass and
+#   3x3 plots, plus place-at-level / grow_anchor; the merge had kept fit's town / cit_town / army fixtures; runs
+#   20261216-131505-480a7b, -131520-b8d9e9, -131535-c84159): START=town seed 3 200 min = fixture_town_3 (50866 cmds,
+#   end hash 1130014147, pop 91), START=cit_town seed 11 60 min = fixture_cit_town_11 (end hash 119259275, pop 37),
+#   army = end hash 249107524 at tick 9000; command streams byte-identical, only hashes moved; recorder_match diff=0
+#   on all, script errors 0)
 #   Re-recorded 12-16 on lane/fs-econ-2 b3286675 (lane fs-econ: the charter keeps the store's building materials,
 #   the first entry round at day 3 and the state posting back yielded public jobs; run 20261216-121013-91f236):
 #   only START=cit_town seed 11 60 min = fixture_cit_town_11 moved (end hash 3093844342 at tick 108000, pop 37; same
@@ -102,6 +128,13 @@
 #   213342931 (pop 91; count copy same hashes); cit_town seed 11 end hash 4227396894 (pop 37); army end hash
 #   635932697 at tick 9000; transport town seed 14 (28 cmds) end hash 220644990; survival and PVP unchanged;
 #   recorder_match diff=0 on all four, script errors 0)
+#   Re-recorded 12-16 on lane/v024-carry 0f995e91 (merge of fs-final c7c4ea4b into v024-simp: the v0.2.4 levels sim
+#   plus fs-econ-3 / fs-perf; both sides had moved the chartered fixtures; runs 20261216-193058-d54430, -193114-b000dd,
+#   -193129-541242, -193144-7fc78a): START=town seed 3 200 min = fixture_town_3 (50866 cmds, end hash 3254363427,
+#   pop 91), START=cit_town seed 11 60 min = fixture_cit_town_11 (end hash 555980020, pop 37), army = end hash
+#   2742235255 at tick 9000, transport town seed 14 (28 cmds, end hash 1396394504; guide.js / GUIDE.md regenerated
+#   byte-identical, guide_test 4 passed); command streams byte-identical, only hashes moved; survival fixture_11
+#   (end hash 2623385310) and pvp on/off re-recorded byte-identical; recorder_match diff=0 on all, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)

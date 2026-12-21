@@ -303,6 +303,13 @@ func scene_test_citizens_title_toggle(t) -> void:
 	m.show_page("create")
 	var b: Button = m.find_child("Citizens", true, false)
 	t.check(b != null and b.button_pressed and b.text.ends_with("On") and m.find_child("CitizensRow", true, false).visible, "citizens toggle on by default, shown for Survival")
+	# v024-simp (item 15): the row's label names the setting, the switch only shows On / Off
+	var row_l := m.find_child("CitizensRow", true, false).get_child(0) as Label
+	t.check(row_l != null and row_l.text == "Self-running citizens" and b.text == "On", "label + On/Off switch: '%s' '%s'" % [
+		row_l.text if row_l != null else "?", b.text])
+	var jl := m.find_child("JobsRow", true, false).get_child(0) as Label
+	t.check(jl != null and jl.text == "Wage jobs" and not jl.text.contains(":"), "Wage jobs label carries no state")
+	t.check(m.find_child("BottomPad", true, false) != null, "More options list keeps room under its last row")
 	b.toggled.emit(false)
 	var p2 = UiPrefs.new()
 	p2.path = p.path

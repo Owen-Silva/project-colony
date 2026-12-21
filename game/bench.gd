@@ -25,6 +25,8 @@ const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const ChunkR = preload("res://game/chunk_renderer.gd")
 const MeView = preload("res://game/me_view.gd")
+const Levels = preload("res://sim/levels.gd")
+const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
 const T = Defs.Terrain
 
 var main
@@ -64,6 +66,13 @@ var _s3_work := {}               # kind -> [samples working, samples] (measured 
 var _s3_n := 0
 var _ind_off := false            # --bench-off=industry
 var _ind                         # colony_view.industry while it is off (detached)
+var downtown := 0                # --bench-downtown[=N] (v0.2.4 LV-E): N finished towers at L5-L7 (bare = 200)
+var dt_day := false              # --bench-downtown-day: the run at noon (else dusk: the whole run is night)
+var dt_flat := false             # --bench-downtown-flat: the same lots, each left at its kind's own level (A/B)
+var dt_mid := false              # --bench-downtown-midnight: the run at midnight, every light on (dusk only starts them)
+var _dt: Array = []              # downtown building ids
+var _dt_center := Vector2i.ZERO
+var _dt_warm := false
 var _gnd_sig := -1
 var _gnd_n := 0
 
@@ -144,7 +153,13 @@ func _ready() -> void:
 			main.add_child(fs)
 			set_process(false)                     # the shot tool drives the run and quits
 			return
-	if s3 and fixed_zoom <= 0.0:
+	var dt := _flag("bench-downtown")
+	if dt != "":
+		downtown = 200 if dt == "1" else maxi(0, dt.to_int())
+		dt_day = _flag("bench-downtown-day") != ""
+		dt_flat = _flag("bench-downtown-flat") != ""
+		dt_mid = _flag("bench-downtown-midnight") != ""
+	if (s3 or downtown > 0) and fixed_zoom <= 0.0:
 		fixed_zoom = 2.0
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	_early = Stamp.new()
@@ -204,6 +219,8 @@ func _ready() -> void:
 		sim.creatures.spawn(Defs.Creature.GRAZER, gp + Vector2i(-12 + i, 14))
 	if s3:
 		_s3_setup(sim)
+	if downtown > 0:
+		_downtown_setup(sim, c)
 	print("BENCH start: %.0f s, renderer %s, colony %s at home %s" % [seconds, main.renderer_name(), _ids.keys(), h])
 
 ## --bench-off=industry: the stage 3 view does nothing (no FX nodes, no wires, no glows; night_overlay
@@ -309,6 +326,120 @@ func _s3_setup(sim) -> void:
 	c.power.refresh(c)
 	print("BENCH s3 setup: base %s, nearest deposit %s, placed %s, mine %s, colonists %d, links %d" % [
 		base, near, JSON.stringify(_s3), "at %s" % at if _s3.has("mine") else "no", c.population(), c.power.links.size()])
+
+## --bench-downtown[=N] (v0.2.4 LV-E render gate): N finished towers on a grid of 3x3 lots with 1-tile streets, away
+## from the scripted colony (every lot at least DT_GAP tiles from home and inside the colony radius), cycling DT_KINDS
+## and L5 / L6 / L7 (10 kinds x 3 levels: every pairing shows). Each is placed at its kind's own level, finished, then
+## raised one step at a time through the sim's own upgrade path (Levels.apply_upgrade + finish_upgrade: the lot grows,
+## family kinds switch) with every tech unlocked. The hero is parked in the downtown's centre street; the level sprites
+## are built at 0.3 s, inside the warm-up. Fewer than N when the land runs out (the BENCH downtown setup line says so).
+const DT_KINDS := ["stone_house", "warehouse", "sawmill", "research_hut", "coal_generator", "bakery", "stone_house",
+	"weaver", "mason", "smelter"]
+const DT_GAP := 14
+
+func _downtown_setup(sim, c) -> void:
+	sim.step()                                     # apply build_colony's commands first
+	c.tech.levels_switch_on()                      # the level techs live and every stage open: L5-L7 sit past stage 4
+	c.tech.sandbox = true
+	c.tech.unlock_all(true)
+	var kinds: Array = DT_KINDS.filter(func(k): return Defs.has_kind(k))   # placeable kinds only (a refused kind would stall the cycle)
+	var home: Vector2i = c.home
+	var reach := Defs.COLONY_RADIUS - 4
+	var best_n := -1
+	for i in 8:                                    # the centre: of 8 headings 30 tiles out, the one with the most open lots
+		var a := TAU * float(i) / 8.0
+		var at := home + Vector2i(roundi(cos(a) * 30.0), roundi(sin(a) * 30.0))
+		var n := 0
+		for gy in range(-5, 6):
+			for gx in range(-5, 6):
+				if _dt_open(sim, home, at + Vector2i(gx * 4, gy * 4), reach):
+					n += 1
+		if n > best_n:
+			best_n = n
+			_dt_center = at
+	var ctr := _dt_center
+	var lots: Array = []
+	for gy in range(-16, 17):
+		for gx in range(-16, 17):
+			var p := ctr + Vector2i(gx * 4, gy * 4)
+			if _dt_open(sim, home, p, reach):
+				lots.append(p)
+	lots.sort_custom(_dt_less)
+	var fails := {}
+	var got := {}
+	for p: Vector2i in lots:
+		if _dt.size() >= downtown:
+			break
+		var kind: String = kinds[_dt.size() % kinds.size()]
+		var target: int = Levels.base_level(kind) if dt_flat else 5 + _dt.size() % 3
+		var x := posmod(p.x, Defs.WORLD_W)
+		var pe: String = c.placement_error(kind, x, p.y)
+		if pe != "":
+			fails[pe] = int(fails.get(pe, 0)) + 1
+			continue
+		var id: int = c.place(kind, x, p.y)
+		if id == 0:
+			fails["place"] = int(fails.get("place", 0)) + 1
+			continue
+		c.debug_complete(id)
+		var b = c.building(id)
+		while Levels.lv(b) < target:
+			var e := Levels.apply_upgrade(c, Commands.upgrade(sim.tick, id, Levels.lv(b) + 1))
+			if e != "":
+				fails[e] = int(fails.get(e, 0)) + 1
+				break
+			Levels.finish_upgrade(c, b)
+		var k := "%s_%d" % [Levels.family(String(b.kind)), Levels.lv(b)]
+		got[k] = int(got.get(k, 0)) + 1
+		_dt.append(id)
+	sim.enqueue(Commands.cheat(sim.tick, "tp", [posmod(ctr.x + 3, Defs.WORLD_W), ctr.y + 3]))
+	sim.day_time = Defs.NIGHT_START / 2 if dt_day else Defs.NIGHT_START - 30 * 12
+	if dt_mid:
+		sim.day_time = Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2
+	print("BENCH downtown setup: centre %s, open lots %d, placed %d of %d%s, levels %s, refused %s, %s, colony buildings %d" % [
+		ctr, lots.size(), _dt.size(), downtown, " (flat)" if dt_flat else "", JSON.stringify(got), JSON.stringify(fails),
+		"midnight" if dt_mid else ("noon" if dt_day else "dusk"),
+		c.buildings.size()])
+
+## Lots nearest the downtown centre first (ties by row, then column: deterministic).
+func _dt_less(a: Vector2i, b: Vector2i) -> bool:
+	var da := (a - _dt_center).length_squared()
+	var db := (b - _dt_center).length_squared()
+	return da < db or (da == db and (a.y < b.y or (a.y == b.y and a.x < b.x)))
+
+## A 3x3 lot with its top-left at p: open land, nobody's building, inside `reach` of home, DT_GAP clear of it.
+static func _dt_open(sim, home: Vector2i, p: Vector2i, reach: int) -> bool:
+	if Defs.tile_dist(Vector2i(posmod(p.x, Defs.WORLD_W), p.y), home) < DT_GAP:
+		return false
+	for oy in 3:
+		for ox in 3:
+			var x := posmod(p.x + ox, Defs.WORLD_W)
+			var y := p.y + oy
+			if Defs.tile_dist(Vector2i(x, y), home) > reach:
+				return false
+			if not sim.world.passable(x, y) or sim.world.blocked.has(Defs.tkey(x, y)):
+				return false
+	return true
+
+## 0.3 s in: every downtown tower's level sprite drawn and adopted now (one hitch, before the warm-up ends).
+func _downtown_warm() -> void:
+	_dt_warm = true
+	var lvv = main.colony_view.levels_view if main.colony_view != null else null
+	if lvv == null or lvv.atlas == null:
+		print("BENCH warning: downtown: no level atlas")
+		return
+	var sim = main.sim
+	var c = MeView.colony(sim, me) if MeView.is_mp(sim) else sim.colony
+	var t0 := Time.get_ticks_usec()
+	for id in _dt:
+		var b = c.building(id)
+		if b != null:
+			lvv.atlas.request(LevelsAtlas.wanted(Levels.family(String(b.kind)), Levels.lv(b), String(b.kind)))
+	lvv.flush()
+	var ms: Dictionary = lvv.atlas.ms
+	print("BENCH downtown warm: adopted %d level sprites in %.0f ms (draw %.0f, pack %.0f, adopt %.0f, rebase %.0f), atlas %s" % [
+		lvv.atlas.adopted, (Time.get_ticks_usec() - t0) / 1000.0, ms.draw, ms.pack, ms.adopt, ms.rebase,
+		lvv.art.atlas_image.get_size()])
 
 func _s3_fits(c, base: Vector2i) -> bool:
 	for e in S3_LAYOUT:
@@ -552,6 +683,13 @@ func _process(delta: float) -> void:
 		if shot and f >= 0.12 and not _shots_done.has("bench_s3"):
 			_shots_done["bench_s3"] = true
 			_save_shot("bench_s3")
+	if downtown > 0:
+		main.move_override = Vector2i.ZERO             # parked on the downtown the whole run
+		if not _dt_warm and _t > 0.3:
+			_downtown_warm()
+		if shot and f >= 0.12 and not _shots_done.has("bench_downtown"):
+			_shots_done["bench_downtown"] = true
+			_save_shot("bench_downtown_%s_z%s" % ["midnight" if dt_mid else ("day" if dt_day else "night"), str(main.zoom).replace(".", "_")])
 	if _ind_off:
 		if not sim.fx.is_empty():
 			sim.fx.clear()                             # nobody drains the view-only effects while the view is off
@@ -861,6 +999,12 @@ func _print_spikes() -> void:
 
 func _finish() -> void:
 	_print_spikes()
+	if downtown > 0:
+		var lvv = main.colony_view.levels_view if main.colony_view != null else null
+		if lvv != null:
+			print("BENCH downtown end: lv_sprites_drawn=%d fading=%d cut=%d shadow_recs=%d shadow_rebuilds=%d scaffolds=%d adopted=%d atlas=%s" % [
+				lvv.count(), lvv.fade.fading, lvv.fade.cut_count, lvv.shade.recs.size(), lvv.shade.rebuilds, lvv.scaffolds,
+				lvv.atlas.adopted if lvv.atlas != null else -1, str(lvv.art.atlas_image.get_size()) if lvv.art != null else "?"])
 	if draws_probe:
 		var keys := _dp_cost.keys()
 		keys.sort_custom(func(a, b): return _dp_cost[a][0] > _dp_cost[b][0])

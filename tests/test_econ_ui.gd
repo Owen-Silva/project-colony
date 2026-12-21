@@ -65,6 +65,12 @@ func test_econ_ui_number_text(t) -> void:
 	t.check(EUI.money(s, 384000000) == "384,000 VEL", "big money: " + EUI.money(s, 384000000))
 	t.check(EUI.money_short(s, 4200000000) == "4.2M VEL", "short money: " + EUI.money_short(s, 4200000000))
 
+## Lane v024-simp: more staff than posts never reads "Staff 9 of 8 posts".
+func test_econ_ui_staff_over_posts(t) -> void:
+	var PB = load("res://ui/econ/page_business.gd")
+	t.check(PB.staff_words(9, 8) == "9 staff, 8 posts (1 over)", "over: " + PB.staff_words(9, 8))
+	t.check(PB.staff_words(7, 8) == "Staff 7 of 8 posts", "under: " + PB.staff_words(7, 8))
+
 func test_econ_ui_cause_text(t) -> void:
 	t.check(EUI.CAUSE_TEXT.size() == DE.CAUSE_COUNT and EUI.cause_text(DE.Cause.SENTIMENT) == "market mood"
 		and EUI.cause_text(DE.Cause.DEFICIT) == "a budget deficit", "news and tooltips name every cause")
@@ -274,8 +280,8 @@ func scene_test_econ_ui_fits_720_and_1080(t) -> void:
 	var s = _screen(t, "big")
 	s.open(null)
 	var old := GameTheme.ui_scale
-	for sc in ["early", "boom", "crash", "big"]:
-		s.use_fake(Fake.make(sc))
+	for sc in ["early", "boom", "crash", "big", "nobids"]:
+		s.use_fake(_no_bids_fake() if sc == "nobids" else Fake.make(sc))
 		for vp: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080)]:
 			var k := GameTheme.scale_for(vp)
 			GameTheme.ui_scale = k
@@ -289,11 +295,54 @@ func scene_test_econ_ui_fits_720_and_1080(t) -> void:
 				var pg: Vector2 = s.pages[id].get_combined_minimum_size()
 				var room: Vector2 = EconPage.PAGE_SIZE * k
 				t.check(pg.x <= room.x + 0.5 and pg.y <= room.y + 0.5, "%s %s/%s: page needs %s, has %s" % [vp, sc, id, pg, room])
+				if id == "contracts":
+					_check_contracts_summary(t, s.pages[id], "%s %s" % [vp, sc])
+					if sc == "nobids":
+						_check_no_bids_notes(t, s.pages[id], "%s %s" % [vp, sc])
 	GameTheme.ui_scale = old
 	s.root.theme = GameTheme.get_theme(old)
 	GameTheme.rescale_tree(s.root)
 	_free(s)
 
+## v0.2.4 fit: the committed summary under the form is never trimmed ("...") and asks for at most two lines of height
+## before any layout pass (an autowrap label with no settled width asked for one line per character and pushed the
+## page off a 720p screen).
+func _check_contracts_summary(t, pg, tag: String) -> void:
+	var sm: Label = pg.summary
+	var f: Font = sm.get_theme_font(&"font")
+	var fs: int = sm.get_theme_font_size(&"font_size")
+	var line_h: float = f.get_height(fs) + sm.get_theme_constant(&"line_spacing")
+	var sb: StyleBox = sm.get_theme_stylebox(&"normal")
+	var pad: float = sb.get_minimum_size().y if sb != null else 0.0
+	var mh: float = sm.get_combined_minimum_size().y
+	print("ECONFIT %s summary '%s' min %s line_h %.1f list min %s" % [tag, sm.text, sm.get_combined_minimum_size(), line_h,
+		pg.list.get_combined_minimum_size()])
+	t.check(mh <= 2.0 * line_h + pad + 0.5, "%s contracts: summary asks %.1f px tall, two lines are %.1f" % [tag, mh, 2.0 * line_h + pad])
+	t.check(not sm.clip_text and sm.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING,
+		"%s contracts: the summary may trim" % tag)
+	t.check(sm.text.replace("\n", " ").begins_with("Committed "), "%s contracts: summary reads '%s'" % [tag, sm.text])
+
+## v0.2.4 fit: the "big" fake with every open contract unbid (one "no company can take this on", one "no bids yet"),
+## so the fit test also covers the wrapped, indented no-bids notes on the board.
+func _no_bids_fake() -> Dictionary:
+	var snap: Dictionary = Fake.make("big")
+	var first := true
+	for it in snap.contracts.items:
+		if String(it.state) == "open":
+			it.bids = []
+			it.nb = first
+			first = false
+	return snap
+
+func _check_no_bids_notes(t, pg, tag: String) -> void:
+	var notes := 0
+	for l in pg.list.find_children("*", "Label", true, false):
+		if (l as Label).text.begins_with("No "):
+			notes += 1
+			t.check((l as Label).text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING and not (l as Label).clip_text,
+				"%s contracts: a no-bids note may trim" % tag)
+	print("ECONFIT %s no-bids notes %d list min %s" % [tag, notes, pg.list.get_combined_minimum_size()])
+	t.check(notes >= 1, "%s contracts: no no-bids note on the board" % tag)
 ## Lane simp-a: with Freight hidden the Advisor can show a third line; the charts give up that line so the Overview
 ## still fits its page at 720p and 1080p (before, the footer line was pushed under the Latest card).
 func scene_test_econ_ui_overview_three_advisor_lines_fit(t) -> void:
@@ -504,7 +553,14 @@ func scene_test_econ_ui_toast_open_sits_on_title_row(t) -> void:
 		var sep := float((s._header.get_parent() as Control).get_theme_constant(&"separation"))
 		var r := Rect2(s.toast.position, s.toast.size)
 		t.check(r.size.y > 0.0, "%s: toast laid out (%s)" % [view, r])
-		t.check(r.end.y <= hr.end.y + sep, "%s: toast bottom %.0f stays above the tab row (%.0f)" % [view, r.end.y, hr.end.y + sep])
+		# v024-simp (item 14): a toast that fits the gap between the date and the hint sits on the title row; a wider
+		# one (this one) goes under the tab row, never over the date and currency name.
+		var on_row := r.end.y <= hr.end.y + sep
+		var under := r.position.y >= hr.end.y + sep
+		t.check(on_row or under, "%s: toast %s on the title row (bottom <= %.0f) or under the tabs (top >= %.0f)" % [view, r, hr.end.y + sep, hr.end.y + sep])
+		if on_row:
+			var left: float = hr.position.x + s.title.get_combined_minimum_size().x + s.date_label.get_combined_minimum_size().x
+			t.check(r.position.x >= left, "%s: toast on the title row starts right of the date (%.0f >= %.0f)" % [view, r.position.x, left])
 		t.check(r.end.y < view.y * 0.25, "%s: toast %s is near the top, far from the footer" % [view, r])
 		t.check(r.position.x >= 0.0 and r.end.x <= view.x + 0.5 and r.position.y >= 0.0, "%s: toast %s on screen" % [view, r])
 		s.close()
@@ -547,7 +603,7 @@ func scene_test_econ_ui_missing_layers_show_not_running(t) -> void:
 	for id in f.source.LAYERS:
 		f.show_page(id)
 		t.check(f.pages[id].visible and not f.idle_box.visible, "fake %s runs" % id)
-	var snap: Dictionary = Fake.make("early").duplicate()
+	var snap: Dictionary = Fake.make("big").duplicate()
 	snap["_missing"] = f.source.LAYERS.keys()
 	f.use_fake(snap)
 	for id in f.source.LAYERS:

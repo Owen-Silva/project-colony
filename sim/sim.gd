@@ -35,6 +35,7 @@ const Letters = preload("res://sim/letters.gd")   # lane letters: letters and co
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
 const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transport: reason codes and their text
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B: building upgrades (upgrade / upgrade_cancel)
 ## v0.2.3 transport: hero_guard while the hero rides a vessel (set by the hero_board sim event, cleared by hero_land).
 ## The hero block (move, gather, attack, the guard countdown) is skipped at or above it, and hurt_hero / creatures
 ## already ignore a guarded hero, so riding costs no per-tick lookup. A respawn guard never reaches it.
@@ -1008,8 +1009,13 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			var kind := String(cmd.get("kind", ""))
 			var x := int(cmd.get("x", 0))
 			var y := int(cmd.get("y", 0))
-			if placement_error(kind, x, y) == "":
-				var pid: int = colony.place_checked(kind, x, y)   # (Sim.placement_error ran Colony's check: simfix4-spikes)
+			var plv := -1   # v0.2.4 wire (doc 3.9): "lv" places a level directly; none (older saves, replays) = L1 as before
+			if cmd.has("lv"):
+				var pa := Levels.place_as(kind, int(cmd.get("lv", -1)))
+				kind = String(pa[0]) if not pa.is_empty() else ""
+				plv = int(pa[1]) if not pa.is_empty() else -1
+			if kind != "" and placement_error(kind, x, y, plv) == "":
+				var pid: int = colony.place_checked(kind, x, y, plv)   # (Sim.placement_error ran Colony's check: simfix4-spikes)
 				if colony.sandbox and colony.instant_build and pid != 0:
 					colony.debug_complete(pid)   # lane sandbox: Instant build
 		"cancel":
@@ -1097,6 +1103,27 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				event("Can't upgrade that bridge: %s." % ue, _acting)
 			elif colony.sandbox and colony.instant_build:
 				colony.debug_complete(int(cmd.get("id", 0)))
+		"upgrade":   # v0.2.4 LV-B (building-levels 3.2): the government raises one of its buildings a level
+			# Online, lockstep stamps "by" with the sender's pid, so it never names a payer here: a player's upgrade is
+			# always the government's (households start their own from the citizens sim, never by command).
+			var uc: Dictionary = cmd.duplicate()
+			uc["by"] = 0
+			var lvu: String = Levels.apply_upgrade(colony, uc)
+			if lvu != "":
+				event("Can't upgrade that: %s." % lvu, _acting)
+		"upgrade_cancel":   # v0.2.4 LV-B (building-levels 3.6): stop it; every delivered good goes back to storage
+			var cub = colony.building(int(cmd.get("id", 0)))
+			var cue := ""
+			if cub == null:
+				cue = "no such building"
+			elif not cub.has("up"):
+				cue = "it isn't being upgraded"
+			elif int(cub.get("up_by", 0)) != 0:
+				cue = "a family is paying for that one"
+			if cue != "":
+				event("Can't cancel that upgrade: %s." % cue, _acting)
+			else:
+				Levels.cancel_upgrade(colony, cub)
 		"line", "line_del", "vessel", "board":   # v0.2.3 transport (sim/transport/API.md 3)
 			_transport_cmd(ty, cmd)
 		"road_remove":
@@ -2033,11 +2060,12 @@ func can_hero_gather_for(p: Vector2i, pid: int, dig: bool = false) -> bool:
 ## "" if a building can be placed with its top-left at (x, y), else the reason (UI ghost uses it).
 ## MP-CORE: with more than one player also no other present hero on the footprint, never wall any present hero
 ## in, and not inside another player's land (net/MP_CONTRACT.md 2). One player: today's checks, order and strings.
-func placement_error(kind: String, x: int, y: int) -> String:
-	var e: String = colony.placement_error(kind, x, y)
+## v0.2.4 wire: `lv` as Colony.placement_error's (a Levels.place_as'd level, -1 = the kind's own row).
+func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
+	var e: String = colony.placement_error(kind, x, y, lv)
 	if e != "":
 		return e
-	var s: Vector2i = Defs.bdef(kind).size
+	var s: Vector2i = Defs.bdef(kind).size if lv < 0 else Levels.size(kind, lv)
 	var multi := players.size() > 1
 	if multi:
 		e = _land_error(x, y, s)
@@ -2060,12 +2088,12 @@ func placement_error(kind: String, x: int, y: int) -> String:
 	return ""
 
 ## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
-func placement_error_for(kind: String, x: int, y: int, pid: int) -> String:
+func placement_error_for(kind: String, x: int, y: int, pid: int, lv: int = -1) -> String:
 	if pid < 0 or pid == _acting:
-		return placement_error(kind, x, y)
+		return placement_error(kind, x, y, lv)
 	var was := _acting
 	_enter_player(players[pid])
-	var r := placement_error(kind, x, y)
+	var r := placement_error(kind, x, y, lv)
 	_enter_player(players[was])
 	return r
 

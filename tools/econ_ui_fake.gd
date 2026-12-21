@@ -147,7 +147,7 @@ static func _firms(c: Dictionary) -> Dictionary:
 			st = DE.FS_MOTHBALL
 		elif i == n - int(c.distress) - 1 and int(c.trend) > 0:
 			st = DE.FS_BUILDING
-		var wk: int = int(DE.SECTORS[si].jobs) * DE.LEVEL_MULT[mini(lvl - 1, 4)] * (2 + _r(int(c.seed), i, 6, 4))
+		var wk: int = int(DE.SECTORS[si].jobs) * DE.level_mult_bp(si, lvl) / DE.BP * (2 + _r(int(c.seed), i, 6, 4))
 		if st == DE.FS_MOTHBALL or st == DE.FS_BUILDING:
 			wk = 0
 		var profit: int = (wk * int(c.wage) * (3 + _r(int(c.seed), i, 7, 6)) / 10) * (1 if int(c.trend) >= 0 else -1)
@@ -174,7 +174,7 @@ static func _firms(c: Dictionary) -> Dictionary:
 		f.want.append(wk)    # v021-statefirm: posts wanted, the player's orders (Auto), most posts, the market's wage
 		f.ov_jobs.append(-1)
 		f.ov_pay.append(0)
-		f.jmax.append(wk + int(DE.SECTORS[si].jobs) * DE.LEVEL_MULT[mini(lvl - 1, 4)])
+		f.jmax.append(wk + int(DE.SECTORS[si].jobs) * DE.level_mult_bp(si, lvl) / DE.BP)
 		f.wage_mkt.append(int(f.wage[f.wage.size() - 1]))
 	return f
 

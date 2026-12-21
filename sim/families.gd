@@ -29,6 +29,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: open jobs at a building's level
 
 # ==== LIFE CLOCK: read from sim/civs/life_constants.gd, the one source shared with lane civs2's civ_life ====
 const LC = preload("res://sim/civs/life_constants.gd")
@@ -455,7 +456,7 @@ func _try_conceive(c, a: Dictionary) -> void:
 	var home = c.building(hid)
 	if home == null or not home.done:
 		return
-	if int(c.def(home.kind).get("beds", 0)) == 0:
+	if int(Levels.row(home).get("beds", 0)) == 0:
 		return
 	var pop: int = c.population()
 	if pop + pregnant.size() >= mini(Defs.POP_MAX, int(c.housing_capacity())):
@@ -464,7 +465,7 @@ func _try_conceive(c, a: Dictionary) -> void:
 	for p in pregnant:
 		if int(p[1]) == hid:
 			pend += 1
-	if c.cit_host != null and c._slots_used(hid) + pend >= int(c.def(home.kind).get("beds", 0)):
+	if c.cit_host != null and c._slots_used(hid) + pend >= int(Levels.row(home).get("beds", 0)):
 		return                                    # citizens (lane cit1): a free bed in the family's own home
 	var meals: int = c.food_meals()
 	if meals < (pop + pregnant.size()) * BIRTH_MEALS_PER_HEAD:
@@ -512,7 +513,7 @@ func _birth(c, p: Array) -> void:
 	var kid: Dictionary = c._new_agent(spot)
 	kid.born = int(c.tick)
 	kid.ls = CHILD
-	var room: bool = home != null and c._slots_used(home.id) < int(c.def(home.kind).get("beds", 0))
+	var room: bool = home != null and c._slots_used(home.id) < int(Levels.row(home).get("beds", 0))
 	kid.sh = int(home.id) if room else 0
 	c.agents.append(kid)
 	if c.cit_host != null:
@@ -553,7 +554,7 @@ func _compute_pull(c) -> int:
 	var open := 0
 	for b in c.buildings:
 		if b.done:
-			open += maxi(0, int(c.def(b.kind).get("cap", 0)) - int(b.workers))
+			open += maxi(0, int(Levels.row(b).get("cap", 0)) - int(b.workers))
 	var jobs := mini(PULL_JOBS, maxi(0, open - int(c.idle_count())) * PULL_JOBS / 5)
 	if c.cit != null and (int(c.cit.idle_mode) & 32) != 0:
 		# Lane cit-idle2 (round 2, s11 Hard: open jobs drew 44 settlers vs 16, and homeless groups of 3 died outside):

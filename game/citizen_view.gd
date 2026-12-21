@@ -34,6 +34,7 @@ extends Node2D
 ## with who owns it (a chip + the line), and with works crew selected, why they can't work a private thing.
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 wire: a plan ghost at its level
 const ViewApi = preload("res://sim/citizens/view_api.gd")
 const CitArt = preload("res://game/art/citizens_art.gd")
 const CitWhy = preload("res://ui/cit_why.gd")
@@ -436,6 +437,8 @@ func _sync_buildings(sim) -> void:
 		var want_ghost: bool = plan != null and not b.done
 		if want_ghost and rec.ghost == null:
 			var name_ := "building/" + String(b.kind)
+			if Levels.has_levels(String(b.kind)) and cv.has_method("ghost_sprite"):   # v0.2.4 wire: a leveled site's own level
+				name_ = cv.ghost_sprite(String(b.kind), int(b.get("lv", -1)))
 			if cv.art.has(name_):
 				var g: Sprite2D = cv.art.make_sprite(name_)
 				g.name = "PlanGhost"

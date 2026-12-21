@@ -17,7 +17,7 @@ extends RefCounted
 ##     good returns to the seller of that good that gave the most net value (ties lower index); if it gave too much,
 ##     a unit of its dearest sold good comes back from the buyer of it that received the most. Each move undoes one
 ##     unit, so per-good sums stay 0, caps hold, and it ends. SETTLE_PER_STEP moves a step; the last allowed step
-##     finishes. Total steps <= MAX_STEPS (RES * MARKET_PASSES + SETTLE_STEPS + 1).
+##     finishes. Total steps <= MAX_STEPS (MARKET_RES * MARKET_PASSES + SETTLE_STEPS + 1).
 ## The participants' own values are kept for phase 3 (reservation prices); this clearing prices at market_vp only.
 
 const Defs = preload("res://sim/defs.gd")
@@ -28,7 +28,7 @@ const RES := DefsCit.RES
 ## market day near 0.1 ms a step. Was 256 moves a step at O(n * RES) each (tens of ms in one tick at 60 households).
 const SETTLE_PER_STEP := 4
 const SETTLE_STEPS := 240           # settle steps before the last one, which finishes whatever is left
-const MAX_STEPS := DefsCit.RES * DefsCit.MARKET_PASSES + SETTLE_STEPS + 1
+const MAX_STEPS := DefsCit.MARKET_RES * DefsCit.MARKET_PASSES + SETTLE_STEPS + 1
 const KEY_SPAN := 1 << 20           # _share's sort key: remainder * KEY_SPAN + (KEY_SPAN - 1 - index)
 
 var _day := 0
@@ -157,7 +157,7 @@ func step() -> bool:
 	if _phase == 0:
 		_clear_good(_r)
 		_r += 1
-		if _r >= RES:
+		if _r >= DefsCit.MARKET_RES:     # v0.2.4 LV-B: the level goods are not market goods yet
 			_r = 0
 			_pass += 1
 			if _pass >= DefsCit.MARKET_PASSES:
@@ -345,17 +345,17 @@ func from_save(d: Dictionary) -> void:
 	var ids: Array = d.get("ids", [])
 	for v in ids:
 		_ids.append(int(v))
-	_offer = _i64(d.get("offer", []))
-	_want = _i64(d.get("want", []))
-	_value = _i64(d.get("value", []))
-	_d = _i64(d.get("d", []))
-	var vp := _i64(d.get("vp", []))
+	_offer = _i64(DefsCit.restride(d.get("offer", []), _n))     # v0.2.4 LV-B: v0.2.3 saves are n * 22
+	_want = _i64(DefsCit.restride(d.get("want", []), _n))
+	_value = _i64(DefsCit.restride(d.get("value", []), _n))
+	_d = _i64(DefsCit.restride(d.get("d", []), _n))
+	var vp := _i64(DefsCit.restride(d.get("vp", []), 1))
 	if vp.size() == RES:
 		_vp = vp
-	var to := _i64(d.get("toff", []))
+	var to := _i64(DefsCit.restride(d.get("toff", []), 1))
 	if to.size() == RES:
 		_tot_off = to
-	var tw := _i64(d.get("twant", []))
+	var tw := _i64(DefsCit.restride(d.get("twant", []), 1))
 	if tw.size() == RES:
 		_tot_want = tw
 	_budget = _i64(d.get("budget", []))

@@ -59,7 +59,8 @@ const PILE_MAX := 15                     # units on one tile; more spills to the
 const DROP_RINGS := 4                    # how far a drop looks for room (tiles)
 ## Weight per unit, Res order (0 = light: never slows anyone). logs stone food planks wheat flour bread wool
 ## cloth meat cut_stone coal iron_ore iron parts; v0.2.1 saltpeter steel oil fuel gunpowder explosive engine (bulk: 1)
-const WEIGHT := [3, 3, 0, 2, 0, 0, 0, 0, 0, 0, 3, 2, 4, 4, 2, 1, 1, 1, 1, 1, 1, 1]
+## v0.2.4 LV-B: bricks concrete glass electronics space alloy (brick and concrete as heavy as stone).
+const WEIGHT := [3, 3, 0, 2, 0, 0, 0, 0, 0, 0, 3, 2, 4, 4, 2, 1, 1, 1, 1, 1, 1, 1, 3, 3, 2, 1, 2]
 ## Felling + cutting keep the old effort per tree: a colonist fells in GATHER ticks - BUCK_TICKS, then bucks; the
 ## hero's fell + buck + pick-up = Defs.HERO_WORK_TICKS (rock: mine + pick-up), so hand income is unchanged.
 const BUCK_TICKS := 60                   # a colonist cuts a trunk into logs (2 s of the tree's 4 s, x productivity and tools)

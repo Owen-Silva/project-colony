@@ -13,6 +13,7 @@ extends CanvasLayer
 
 const Defs = preload("res://sim/defs.gd")
 const P = preload("res://game/art/palette.gd")
+const Grade = preload("res://game/art/grade.gd")
 const Art = preload("res://game/art/art.gd")
 const Industry = preload("res://game/art/recipes/industry.gd")
 const MeView = preload("res://game/me_view.gd")
@@ -89,6 +90,7 @@ func setup(_world_root: Node2D, _mode: String = "") -> void:
 	mat.set_shader_parameter("win_key0", P.FIRE[2])
 	mat.set_shader_parameter("win_key1", P.FIRE[3])
 	mat.set_shader_parameter("win_key2", P.FIRE[4])
+	Grade.set_keys(mat)                # v0.2.4 LV-E: the level art's KEYED colours glow anywhere at night
 	rect.material = mat
 	add_child(rect)
 	_glow_root = Node2D.new()
@@ -173,6 +175,9 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	mat.set_shader_parameter("win_bounds", wb if not wins.is_empty() else Vector4.ZERO)
 	mat.set_shader_parameter("win_tol", 0.07 if main.zoom >= 1.0 else 0.12)
 	mat.set_shader_parameter("win_px", float(main.zoom))
+	var lv = main.colony_view.levels_view if main.colony_view != null and "levels_view" in main.colony_view else null
+	mat.set_shader_parameter("keyed_on", 1 if darkness > 0.01 and lv != null and lv.count() > 0 else 0)
+	mat.set_shader_parameter("key_exact", 1.0 if main.zoom >= 1.0 else 0.0)
 	mat.set_shader_parameter("tint", tint_at(sim.day_time))
 	mat.set_shader_parameter("view_size", vs)
 	mat.set_shader_parameter("rain", rain)
