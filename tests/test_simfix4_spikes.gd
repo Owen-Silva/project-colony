@@ -119,7 +119,7 @@ func test_simfix4_spikes_chunk_labels_match_the_old_flood(t) -> void:
 		for dy in range(-2, 3):
 			for dx in range(-2, 3):
 				var ck := Pathfind._ckey(hc + dx, hr + dy)
-				cases.append([w.get_chunk(hc + dx, hr + dy), Pathfind._blk.get(ck, PackedInt32Array())])
+				cases.append([w.get_chunk(hc + dx, hr + dy), w.path_cache.blk.get(ck, PackedInt32Array())])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 77
 	for i in 300:

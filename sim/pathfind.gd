@@ -759,19 +759,39 @@ const BLOCK := 8                     # component blocks (tiles a side; CHUNK_SIZ
 const REGION_MARGIN := 3             # the check's area: blocks of start and goals + this margin (24-31 tiles)
 const REGION_MAX := 36               # ... at most this many blocks wide or tall, else no check
 const WARM_PER_FIND := 1             # stale chunks near the start relabelled ahead of need per search (time only)
-static var _ow := 0                  # world instance the caches belong to
-static var _lab := {}                # chunk key -> PackedInt32Array labels (0 closed, 1..n components)
-static var _lblk := {}               # chunk key -> PackedInt32Array label -> its block in the chunk
-static var _adj := {}                # chunk key -> Array label -> PackedInt32Array labels joined inside the chunk
-static var _snap := {}               # chunk key -> PackedByteArray the labels were made from
-static var _sblk := {}               # chunk key -> PackedInt32Array building tiles (local index) they were made with
-static var _ser := {}                # chunk key -> relabel serial
+## Lane space-w0: everything the check remembers about ONE world, held by that world itself (World.path_cache: made on
+## first use, freed with the World). It was a set of statics that belonged to the last world asked about, so two live
+## Sims emptied it at every switch. Time only: never saved, never hashed, and a cold one gives the same answers. It
+## holds no reference to its world (that would be a cycle, and neither would ever be freed).
+class Cache extends RefCounted:
+	var lab := {}                # chunk key -> PackedInt32Array labels (0 closed, 1..n components)
+	var lblk := {}               # chunk key -> PackedInt32Array label -> its block in the chunk
+	var adj := {}                # chunk key -> Array label -> PackedInt32Array labels joined inside the chunk
+	var snap := {}               # chunk key -> PackedByteArray the labels were made from
+	var sblk := {}               # chunk key -> PackedInt32Array building tiles (local index) they were made with
+	var ser := {}                # chunk key -> relabel serial
+	var edges := {}              # chunk key * 2 + side (0 east, 1 south) -> [serial a, serial b, flat label pairs]
+	var bsig := -1               # stamp of world.blocked that `blk` was made from
+	var blk := {}                # chunk key -> PackedInt32Array building tiles (local index, sorted)
+	var warm_i := 0              # the warm-up's place in its rotation, and its searches so far
+	var warm_calls := 0
+	var lm := {}                 # `_labm`'s memo for one check (chunk key -> labels), and the gen_count it is good for
+	var lm_gc := -1
+
+	func clear() -> void:        # (the warm-up's place stays, as it always did)
+		lab.clear()
+		lblk.clear()
+		adj.clear()
+		snap.clear()
+		sblk.clear()
+		ser.clear()
+		edges.clear()
+		blk.clear()
+		bsig = -1
+
+## Relabel serials: ONE counter for all worlds, never reset, so an `area_sig` stamp taken before a cache was emptied (or
+## from another world) can never equal a newer one. Only ever compared for equality.
 static var _serial := 0
-static var _edges := {}              # chunk key * 2 + side (0 east, 1 south) -> [serial a, serial b, Array of [la, lb]]
-static var _bsig := -1
-static var _blk := {}                # chunk key -> PackedInt32Array building tiles (local index, sorted)
-static var _warm_i := 0
-static var _warm_calls := 0
 const WARM_EVERY := 8           # one warm-up look per this many searches
 static var relabels := 0             # debug/bench
 static var border_calls := 0         # debug/tests (simfix4): `_border` asks
@@ -788,14 +808,14 @@ const LAB_MAX := 1024                # labelled chunks kept (~5 KB each)
 const _EMPTY_I := []
 
 static func _sync(world) -> void:
-	_sync_world(world)
+	var c := _sync_world(world)
 	var bl: Dictionary = world.blocked
 	var sig := bl.size()
 	for k: int in bl:
 		sig = (sig * 1000003 + k) & 0xffffffffffff
-	if sig == _bsig:
+	if sig == c.bsig:
 		return
-	_bsig = sig
+	c.bsig = sig
 	var by := {}
 	for k: int in bl:
 		var ck := World_chunk_of(k)
@@ -808,21 +828,18 @@ static func _sync(world) -> void:
 		var a: PackedInt32Array = by[ck]
 		a.sort()
 		by[ck] = a
-	_blk = by
+	c.blk = by
 
-static func _sync_world(world) -> void:
-	var id: int = world.get_instance_id()
-	if id != _ow or _lab.size() >= LAB_MAX:   # (time only: a long game's far-flung chunks, herd checks by the hero)
-		_ow = id
-		_lab.clear()
-		_lblk.clear()
-		_adj.clear()
-		_snap.clear()
-		_sblk.clear()
-		_ser.clear()
-		_edges.clear()
-		_blk.clear()
-		_bsig = -1
+## The world's own cache, made on first use and emptied when it holds LAB_MAX chunks. Every entry point of the check
+## comes through here first; the functions below it read world.path_cache.
+static func _sync_world(world) -> Cache:
+	var c: Cache = world.path_cache
+	if c == null:
+		c = Cache.new()
+		world.path_cache = c
+	elif c.lab.size() >= LAB_MAX:   # (time only: a long game's far-flung chunks, herd checks by the hero)
+		c.clear()
+	return c
 
 static func World_chunk_of(tk: int) -> int:
 	var n := Defs.CHUNK_SIZE
@@ -837,7 +854,7 @@ static func _ckey(cx: int, cy: int) -> int:
 
 ## Labels of chunk (cx, cy), relabelled if its tiles or buildings changed; [] above/below the world (closed).
 ## Components are per BLOCK x BLOCK block (numbered 1..m across the chunk), so the check's area can be cut at block
-## edges; `_lblk[ck][l]` is label l's block (0..15), `_adj[ck][l]` its neighbours inside the chunk.
+## edges; `lblk[ck][l]` is label l's block (0..15), `adj[ck][l]` its neighbours inside the chunk.
 static func _labels(world, cx: int, cy: int):
 	if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
 		return _EMPTY_I
@@ -847,14 +864,15 @@ static func _labels(world, cx: int, cy: int):
 		orc_res[3] += 1
 		return _EMPTY_I
 	var bytes: PackedByteArray = world.get_chunk(cx, cy)
-	var bl: PackedInt32Array = _blk.get(ck, PackedInt32Array())
-	if _lab.has(ck) and _sblk[ck] == bl:
-		var old: PackedByteArray = _snap[ck]
+	var c: Cache = world.path_cache
+	var bl: PackedInt32Array = c.blk.get(ck, PackedInt32Array())
+	if c.lab.has(ck) and c.sblk[ck] == bl:
+		var old: PackedByteArray = c.snap[ck]
 		if old == bytes:
-			return _lab[ck]
+			return c.lab[ck]
 		if _same_pass(old, bytes):      # simfix4: tiles changed, passability didn't: same labels
-			_snap[ck] = bytes.duplicate()
-			return _lab[ck]
+			c.snap[ck] = bytes.duplicate()
+			return c.lab[ck]
 	if _lbudget <= 0:
 		_short = true                   # out of labelling budget: the caller can't answer "no way" this time
 		orc_res[4] += 1
@@ -865,12 +883,12 @@ static func _labels(world, cx: int, cy: int):
 	var lblk: PackedInt32Array = made[1]
 	var adj: Array = made[2]
 	_serial += 1
-	_lab[ck] = lab
-	_lblk[ck] = lblk
-	_adj[ck] = adj
-	_snap[ck] = bytes.duplicate()     # the world edits its chunk arrays in place: keep our own copy
-	_sblk[ck] = bl
-	_ser[ck] = _serial
+	c.lab[ck] = lab
+	c.lblk[ck] = lblk
+	c.adj[ck] = adj
+	c.snap[ck] = bytes.duplicate()     # the world edits its chunk arrays in place: keep our own copy
+	c.sblk[ck] = bl
+	c.ser[ck] = _serial
 	relabels += 1
 	return lab
 
@@ -996,12 +1014,13 @@ static func _border(world, cx: int, cy: int, side: int) -> PackedInt32Array:
 	var lb = _labm(world, cx + 1, cy) if side == 0 else _labm(world, cx, cy + 1)
 	if la.is_empty() or lb.is_empty():
 		return _EMPTY_P
+	var c: Cache = world.path_cache
 	var wc := Defs.WORLD_WIDTH_CHUNKS
 	var ka := cy * wc + posmod(cx, wc)
 	var kb := cy * wc + posmod(cx + 1, wc) if side == 0 else (cy + 1) * wc + posmod(cx, wc)
 	var ek := ka * 2 + side
-	var e = _edges.get(ek)
-	if e != null and e[0] == _ser[ka] and e[1] == _ser[kb]:
+	var e = c.edges.get(ek)
+	if e != null and e[0] == c.ser[ka] and e[1] == c.ser[kb]:
 		return e[2]
 	var n := Defs.CHUNK_SIZE
 	var a0: PackedInt32Array = la
@@ -1015,7 +1034,7 @@ static func _border(world, cx: int, cy: int, side: int) -> PackedInt32Array:
 			seen[a * 4096 + b] = true
 			pairs.append(a)
 			pairs.append(b)
-	_edges[ek] = [_ser[ka], _ser[kb], pairs]
+	c.edges[ek] = [c.ser[ka], c.ser[kb], pairs]
 	return pairs
 
 ## perf5-pf: `_labels` memoised for one check (connected / reach_area / area_sig reset it): a chunk validated once
@@ -1024,26 +1043,25 @@ static func _border(world, cx: int, cy: int, side: int) -> PackedInt32Array:
 ## side effect, unless a chunk was generated since (full checks may: the world's chunk cache may then have been
 ## cleared, and `_labels` would fetch, i.e. regenerate, it again), so the memo is dropped whenever world.gen_count
 ## moves. Empty answers (closed rows, no chunk, no budget) are never memoised: they go through `_labels` each time.
-static var _lm := {}
-static var _lm_gc := -1
 static var _EMPTY_P := PackedInt32Array()   # (never written)
 
 static func _labm(world, cx: int, cy: int):
 	var ck := cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS)
+	var c: Cache = world.path_cache
 	var g0: int = world.gen_count
-	if g0 != _lm_gc:
-		_lm.clear()
-		_lm_gc = g0
+	if g0 != c.lm_gc:
+		c.lm.clear()
+		c.lm_gc = g0
 	else:
-		var got = _lm.get(ck)
+		var got = c.lm.get(ck)
 		if got != null:
 			return got
 	var lab = _labels(world, cx, cy)
 	if world.gen_count != g0:
-		_lm.clear()
-		_lm_gc = world.gen_count
+		c.lm.clear()
+		c.lm_gc = world.gen_count
 	if not lab.is_empty():
-		_lm[ck] = lab
+		c.lm[ck] = lab
 	return lab
 
 ## The check's area for a request, in BLOCK x BLOCK blocks relative to the start's block: the blocks holding the
@@ -1079,7 +1097,7 @@ static func connected(world, start: Vector2i, goals: Dictionary, full: bool = fa
 	if reg.size.x == 0:
 		return -1
 	_sync(world)
-	_lm_gc = -1
+	(world.path_cache as Cache).lm_gc = -1
 	_short = false
 	_full = full
 	_lbudget = 1 << 30 if full else ORACLE_LABELS
@@ -1126,6 +1144,7 @@ static func _flood(world, starts: Array, reg: Rect2i, want: Dictionary, seen: Di
 	var scy := floori(float(s0.y) / n)
 	var sbx := (posmod(s0.x, ww) / BLOCK) % per        # the first start's block inside its chunk
 	var sby := posmod(floori(float(s0.y) / BLOCK), per)
+	var c: Cache = world.path_cache
 	var open := PackedInt32Array()
 	for st: Vector2i in starts:
 		for d: Vector2i in _FLOOD_D:
@@ -1174,7 +1193,7 @@ static func _flood(world, starts: Array, reg: Rect2i, want: Dictionary, seen: Di
 					var by := dy * per + b / per - sby
 					if bx >= rx0 and bx < rx1 and by >= ry0 and by < ry1:
 						m |= 1 << b
-				rec = [_lblk[ck], _adj[ck], m, _cross(world, scx, scy, dx, dy, ck, reg, sbx, sby)]
+				rec = [c.lblk[ck], c.adj[ck], m, _cross(world, scx, scy, dx, dy, ck, reg, sbx, sby)]
 				recs[ok] = rec
 			rk = ok
 			lblk = rec[0]
@@ -1204,7 +1223,8 @@ const _FLOOD_D := [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1
 ## Per label of chunk (scx + dx, scy + dy) (key ck, labelled): its neighbours across the four borders (side 0 east,
 ## 1 south, 2 west, 3 north, each in `_border`'s pair order) that lie inside `reg`, as `_cnode` ints (null: none).
 static func _cross(world, scx: int, scy: int, dx: int, dy: int, ck: int, reg: Rect2i, sbx: int, sby: int) -> Array:
-	var m: int = (_adj[ck] as Array).size()
+	var c: Cache = world.path_cache
+	var m: int = (c.adj[ck] as Array).size()
 	var out: Array = []
 	out.resize(m)
 	var per := Defs.CHUNK_SIZE / BLOCK
@@ -1226,7 +1246,7 @@ static func _cross(world, scx: int, scy: int, dx: int, dy: int, ck: int, reg: Re
 		var pairs := _border(world, scx + ox, scy + oy, s)
 		if pairs.is_empty():
 			continue
-		var tblk: PackedInt32Array = _lblk[(scy + ty) * wc + posmod(scx + tx, wc)]
+		var tblk: PackedInt32Array = c.lblk[(scy + ty) * wc + posmod(scx + tx, wc)]
 		var base := ((tx + 64) * 128 + (ty + 64)) * 4096
 		var j := 0
 		while j < pairs.size():
@@ -1261,7 +1281,7 @@ static func reach_area(world, starts: Array, rect: Rect2i) -> PackedByteArray:
 		return out
 	var s0: Vector2i = starts[0]
 	_sync(world)
-	_lm_gc = -1
+	(world.path_cache as Cache).lm_gc = -1
 	_short = false
 	_full = true
 	_lbudget = 1 << 30
@@ -1357,7 +1377,7 @@ static func _reach_tab(world, scx: int, scy: int, dx: int, dy: int, seen: Dictio
 	if lv.is_empty():
 		return [PackedInt32Array(), hit]
 	var lab: PackedInt32Array = lv
-	var m: int = (_adj[_ckey(scx + dx, scy + dy)] as Array).size()
+	var m: int = ((world.path_cache as Cache).adj[_ckey(scx + dx, scy + dy)] as Array).size()
 	hit.resize(m)
 	var base := ((dx + 64) * 128 + (dy + 64)) * 4096
 	for l in range(1, m):
@@ -1385,6 +1405,7 @@ static func area_sig(world, starts: Array, rect: Rect2i) -> int:
 	if reg.size.x == 0:
 		return -1
 	_sync(world)
+	var c: Cache = world.path_cache
 	_short = false
 	_full = true
 	_lbudget = 1 << 30
@@ -1400,7 +1421,7 @@ static func area_sig(world, starts: Array, rect: Rect2i) -> int:
 	for cy in range(cy0, cy1 + 1):
 		for cx in range(cx0, cx1 + 1):
 			_labels(world, cx, cy)
-			sig = (sig * 1000003 + int(_ser.get(_ckey(cx, cy), -1)) + 7) & 0xffffffffffff
+			sig = (sig * 1000003 + int(c.ser.get(_ckey(cx, cy), -1)) + 7) & 0xffffffffffff
 	return sig
 
 static func _wrap_c(d: int) -> int:
@@ -1416,21 +1437,21 @@ static func _cnode(dcx: int, dcy: int, l: int) -> int:
 ## Time only: relabel up to WARM_PER_FIND stale chunks near the start ahead of need (a fixed rotation over the
 ## (2 * ORACLE_RC + 1)^2 chunks), so a later check rarely has to label many at once.
 static func _warm(world, start: Vector2i) -> void:
-	_warm_calls += 1
-	if _warm_calls % WARM_EVERY != 0:
+	var c := _sync_world(world)
+	c.warm_calls += 1
+	if c.warm_calls % WARM_EVERY != 0:
 		return
-	_sync_world(world)
 	var n := Defs.CHUNK_SIZE
 	var side := 2 * ORACLE_RC + 1
 	var done := 0
 	for tries in 3:
-		_warm_i = (_warm_i + 1) % (side * side)
-		var cx := posmod(start.x, Defs.WORLD_W) / n + _warm_i % side - ORACLE_RC
-		var cy := floori(float(start.y) / n) + _warm_i / side - ORACLE_RC
+		c.warm_i = (c.warm_i + 1) % (side * side)
+		var cx := posmod(start.x, Defs.WORLD_W) / n + c.warm_i % side - ORACLE_RC
+		var cy := floori(float(start.y) / n) + c.warm_i / side - ORACLE_RC
 		if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
 			continue
 		var ck := _ckey(cx, cy)
-		if not world.has_chunk(cx, cy) or (_lab.has(ck) and _snap[ck] == world.get_chunk(cx, cy) 				and _sblk[ck] == _blk.get(ck, PackedInt32Array())):
+		if not world.has_chunk(cx, cy) or (c.lab.has(ck) and c.snap[ck] == world.get_chunk(cx, cy) 				and c.sblk[ck] == c.blk.get(ck, PackedInt32Array())):
 			continue
 		_lbudget = 1
 		_full = false
@@ -1558,7 +1579,7 @@ static func warm_area(world, start: Vector2i, goals: Dictionary) -> bool:
 	var cx1 := floori(float(sbx + reg.end.x - 1) / per) + 1
 	var cy0 := maxi(0, floori(float(sby + reg.position.y) / per) - 1)
 	var cy1 := mini(Defs.WORLD_HEIGHT_CHUNKS - 1, floori(float(sby + reg.end.y - 1) / per) + 1)
-	_sync_world(world)
+	var c := _sync_world(world)
 	var synced := false
 	for cy in range(cy0, cy1 + 1):
 		for cx in range(cx0, cx1 + 1):
@@ -1570,7 +1591,7 @@ static func warm_area(world, start: Vector2i, goals: Dictionary) -> bool:
 				_sync(world)            # the building tiles the labels are checked against (as `connected` does)
 				synced = true
 			var ck := _ckey(wx, cy)
-			if _lab.has(ck) and _snap[ck] == world.get_chunk(wx, cy) and _sblk[ck] == _blk.get(ck, PackedInt32Array()):
+			if c.lab.has(ck) and c.snap[ck] == world.get_chunk(wx, cy) and c.sblk[ck] == c.blk.get(ck, PackedInt32Array()):
 				continue
 			_lbudget = 1
 			_full = false
@@ -1596,15 +1617,16 @@ static func area_ready(world, start: Vector2i, goals: Dictionary) -> bool:
 	var cx1 := floori(float(sbx + reg.end.x - 1) / per) + 1
 	var cy0 := maxi(0, floori(float(sby + reg.position.y) / per) - 1)
 	var cy1 := mini(Defs.WORLD_HEIGHT_CHUNKS - 1, floori(float(sby + reg.end.y - 1) / per) + 1)
-	if _ow != world.get_instance_id():
-		return false                    # caches belong to another world (the next check resets them)
+	var c: Cache = world.path_cache
+	if c == null:
+		return false                    # nothing labelled in this world yet
 	for cy in range(cy0, cy1 + 1):
 		for cx in range(cx0, cx1 + 1):
 			var wx := posmod(cx, Defs.WORLD_WIDTH_CHUNKS)
 			if not world.has_chunk(wx, cy):
 				return false
 			var ck := _ckey(wx, cy)
-			if not _lab.has(ck) or _snap[ck] != world.get_chunk(wx, cy) \
-					or _sblk[ck] != _blk.get(ck, PackedInt32Array()):
+			if not c.lab.has(ck) or c.snap[ck] != world.get_chunk(wx, cy) \
+					or c.sblk[ck] != c.blk.get(ck, PackedInt32Array()):
 				return false
 	return true
