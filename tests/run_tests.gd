@@ -1325,7 +1325,7 @@ func test_save_v3_roundtrip() -> void:
 	var path := tmp_dir + "test_save_v3.json"
 	check(SaveSystem.save_file(path, a, 1) == "", "save failed")
 	var text := FileAccess.get_file_as_string(path)
-	check(text.contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "not a current-version save")   # stage 2: v4
+	check(text.strip_edges().right(48).replace("\n", "").replace("\t", "").replace(" ", "").ends_with("\"version\":%d}" % SaveSystem.SAVE_VERSION), "not a current-version save")   # stage 2: v4 (the last key; pretty or compact JSON)
 	var b = Sim.new()
 	var err := SaveSystem.load_file(path, b)
 	check(err == "", "load failed: " + err)
