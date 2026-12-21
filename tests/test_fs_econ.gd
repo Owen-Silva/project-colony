@@ -142,14 +142,94 @@ static func _phys(c) -> String:
 		"logs=%d stone=%d planks=%d cut=%d" % [int(c.cit.pub[Defs.Res.LOGS]), int(c.cit.pub[Defs.Res.STONE]),
 		int(c.cit.pub[Defs.Res.PLANKS]), int(c.cit.pub[Defs.Res.CUT_STONE])]]
 
+## Lane econ-food: today's price index move split by cause. Each basket good's applied move (move_bp) is shared over its
+## positive terms (unmet demand, cost, competition; a falling good's whole move is "down") and weighted by its share of
+## the basket at today's prices: bp of CPI a day. Then the three goods adding most, the goods that sold nothing today
+## (their share of the basket), and the basket's cost index (ref_cost at the basket weights, the wage-and-input anchor).
+static func _infl(e) -> String:
+	var m = e.market
+	var st = e.stats
+	var tot := 0
+	for g in DE.G:
+		tot += int(st.basket[g]) * int(st.cpx[g])
+	if tot <= 0:
+		return "none"
+	var by := {"short": 0.0, "cost": 0.0, "comp": 0.0, "down": 0.0}
+	var per := []
+	var dead := 0.0
+	var refc := 0.0
+	for g in DE.G:
+		var w: float = float(int(st.basket[g]) * int(st.cpx[g])) / float(tot)
+		if w <= 0.0:
+			continue
+		var mv := float(int(m.move_bp[g]))
+		var add := w * mv
+		if int(m.sold_pd[g]) == 0:
+			dead += w
+		refc += float(int(st.basket[g])) * float(int(m.ref_cost[g]))
+		if mv <= 0.0:
+			by["down"] += add
+		else:
+			var up := [maxi(0, int(m.terms[g * 4])), maxi(0, int(m.terms[g * 4 + 2])), maxi(0, int(m.terms[g * 4 + 3]))]
+			var sum: int = maxi(1, up[0] + up[1] + up[2])
+			by["short"] += add * up[0] / sum
+			by["cost"] += add * up[1] / sum
+			by["comp"] += add * up[2] / sum
+		per.append([add, "%s:w%d%%/+%.1f/p:ref=%.2f" % [DE.GOOD_IDS[g], int(w * 100.0), add,
+			float(int(m.prices[g])) / maxf(1.0, float(int(m.ref_cost[g])))]])
+	per.sort_custom(func(a, b): return a[0] > b[0])
+	var tops := PackedStringArray()
+	for i in mini(5, per.size()):
+		tops.append(per[i][1])
+	return "cpi=%d day_bp short=%.1f cost=%.1f comp=%.1f down=%.1f | unsold_share=%d%% basket_ref=%d wages=%s | top %s" % [
+		int(e.snapshot().get("ind", {}).get("cpi", 0)), by["short"], by["cost"], by["comp"], by["down"],
+		int(dead * 100.0), int(refc / 1000.0), str(e.labor.wage_c), " ".join(tops)]
+
+## Lane econ-food: who works where: hands / wanted posts in food firms that run, food firms still a site, other firms
+## that run, other sites, the public payroll; then the food sectors' wage offer, sales and meals a day.
+static func _hands(e) -> String:
+	const FOOD := ["forager", "farm", "ranch", "butcher", "mill", "bakery"]
+	var h := {"food_run": [0, 0, 0], "food_site": [0, 0, 0], "other_run": [0, 0, 0], "other_site": [0, 0, 0]}
+	var sec := {}
+	var fm = e.firms
+	for fid in fm.n:
+		var st := int(fm.status[fid])
+		if st == DE.FS_FREE:
+			continue
+		var kind := String(DE.SECTORS[int(fm.kind[fid])].kind)
+		var w := 0
+		var wt := 0
+		for c in DE.WORK_CLS:
+			w += int(fm.workers_c[fid * DE.CLS_COUNT + c])
+			wt += int(fm.want_c[fid * DE.CLS_COUNT + c])
+		var key := ("food_" if kind in FOOD else "other_") + ("site" if st == DE.FS_BUILDING else "run")
+		h[key][0] += 1
+		h[key][1] += w
+		h[key][2] += wt
+		if kind in FOOD:
+			if not sec.has(kind):
+				sec[kind] = [0, 0, 0, 0, 0]
+			sec[kind][0] += 1
+			sec[kind][1] += w
+			sec[kind][2] += wt
+			sec[kind][3] += int(fm.sales_ema[fid])
+			sec[kind][4] = maxi(sec[kind][4], int(fm.wage_mult[fid]))
+	var out := PackedStringArray()
+	for k in h:
+		out.append("%s=n%d:%d/%d" % [k, h[k][0], h[k][1], h[k][2]])
+	out.append("pub=%d" % (int(e.labor.workers_at(DE.ACC_GOV, 0)) + int(e.labor.workers_at(DE.ACC_GOV, 1)) + int(e.labor.workers_at(DE.ACC_GOV, 2))))
+	for k in sec:
+		out.append("%s:n%d/w%d/%d/sale%d/pay%d" % [k, sec[k][0], sec[k][1], sec[k][2], sec[k][3], sec[k][4]])
+	return " ".join(out)
+
 static func _day_line(s, d: int) -> String:
 	var c = s.colony
 	var e = c.econ
 	var ind: Dictionary = e.snapshot().get("ind", {})
 	var fl: Dictionary = e.snapshot().get("ledger", {}).get("flows_prev_day", {})
-	return "FSECON day=%d %s| u=%s infl=%s treas=%s tax=%s cls=%s | %s\n  labour %s\n  goods %s\n  firms %s\n  flows %s\n  entry %s\n  phys %s" % [
+	return "FSECON day=%d %s| u=%s infl=%s treas=%s tax=%s cls=%s | %s\n  labour %s\n  goods %s\n  firms %s\n  flows %s\n  entry %s\n  phys %s\n  infl %s\n  hands %s" % [
 		d, _status(e), str(ind.get("u_bp")), str(ind.get("infl_bp")), str(ind.get("treasury")), str(e.gov.tax), str(e.gov.tax_cls), _crew(c), _labour(e),
-		_goods(e), _firms(e), str(fl), _entry(e), _phys(c)]
+		_goods(e), _firms(e), str(fl), _entry(e), _phys(c), _infl(e), _hands(e)]
 
 ## One compact line a day (lane fs-econ-4 #1 measuring): unemployment, firms alive (not free, not liquidating), the
 ## income-tax schedule, the treasury and yesterday's household spending (consumer sales), public wages and income tax.
