@@ -32,6 +32,7 @@ const Player = preload("res://sim/player.gd")       # MP-CORE (net/MP_CONTRACT.m
 const Sun = preload("res://sim/sun.gd")   # lane sun-l1: the real sun (local time of day by longitude; sun_on)
 const Hero = preload("res://sim/hero.gd")
 const Letters = preload("res://sim/letters.gd")   # lane letters: letters and couriers (null until the first letter)
+const Deals = preload("res://sim/deals.gd")   # civs-b1
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
 const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transport: reason codes and their text
@@ -153,6 +154,7 @@ var _walls_on := false                    # army wave 1: some colony has a wall 
 var _def_gate: Array = [1]                # army-perf-n1: defences.gate (shared Array; [0] == 0 = no piece ever: step skips is_empty())
 var _bail_wait := false                   # v0.2.1 L5: a crewed player vehicle died this tick (never saved: cleared the same tick)
 var letters = null                        # lane letters: sim/letters.gd; null = no letter ever = unsaved, unhashed, never ticked
+var deals = null            # civs-b1 (sim/deals.gd): trade deals between players; null until the first "deal" command
 ## v0.2.3 transport (sim/transport/API.md 1, read by game/vessel_layer.gd): null = no port ever = unsaved, unhashed,
 ## never ticked, so games without one keep their hashes. Ports, lines and sim events (API.md 3, 5) are lane D.
 var transport = null
@@ -529,6 +531,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 
 func _reset_survival() -> void:
 	letters = null   # lane letters
+	deals = null
 	transport = null   # v0.2.3 transport (API.md 1)
 	day_time = Defs.START_DAY_TIME
 	day = 1
@@ -1181,6 +1184,9 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			orders.apply(self, cmd)
 		"letter":                    # lane letters: {"to", "text", "res", "n"} (sim/letters.gd apply_letter)
 			_letter_cmd(cmd)
+		"deal":                      # civs-b1: {"op", ...} (sim/deals.gd apply)
+			if deals == null: deals = Deals.new()   # an empty one is neither saved nor hashed (as letters)
+			deals.apply(self, _acting, cmd)
 		"letter_read":               # lane letters: {"ids"} (sim/letters.gd apply_read)
 			if letters != null: letters.apply_read(self, _acting, cmd)
 		"trade":                     # lane trade: {"op": "policy" | "reset", ...} (Trade.cmd_policy / cmd_reset)
@@ -1381,6 +1387,7 @@ func _step_multi() -> void:
 	if _acting != 0: _leave_player()   # acting is 0 after every step, every Hero current
 	else: _flush_hero()
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters: arrivals, homecomings, PvP
+	if deals != null and tick >= deals.next_due: deals.step(self)   # civs-b1: offers run out
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
 		if not transport._sim_ev.is_empty(): _transport_events()
@@ -1501,6 +1508,7 @@ func step() -> void:
 	# a flush of its own (player_state, _player_dict, a switch to another player), so the Hero may lag the compat
 	# fields until then (net/MP_CONTRACT.md, changes 11).
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters
+	if deals != null and tick >= deals.next_due: deals.step(self)   # civs-b1
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
 		if not transport._sim_ev.is_empty(): _transport_events()
@@ -2657,6 +2665,8 @@ func state_array() -> Array:
 			a.append(player_state(i))
 	if letters != null and letters.has_state():
 		a.append(letters.canonical())   # lane letters: only once a letter exists (older hashes unchanged)
+	if deals != null and deals.has_state():
+		a.append(deals.canonical())   # civs-b1: only once a deal exists (older hashes unchanged)
 	if transport != null and transport.has_state():
 		a.append(transport.canonical())   # v0.2.3 transport: only once a port exists (older hashes unchanged)
 	if sun_on or sun_pending:
@@ -2797,6 +2807,8 @@ func to_dict() -> Dictionary:
 		d["biomes"] = world.biome_set().hex_encode()
 	if letters != null and letters.has_state():
 		d["letters"] = letters.to_dict()   # lane letters (optional key: absent = no letter ever)
+	if deals != null and deals.has_state():
+		d["deals"] = deals.to_dict()   # civs-b1 (optional key: absent = no deal ever)
 	if transport != null and transport.has_state():
 		d["transport"] = transport.to_dict()   # v0.2.3 transport (optional key: absent = no port ever)
 	if sun_on or sun_pending:
@@ -2952,6 +2964,9 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("letters")) == TYPE_DICTIONARY:   # lane letters: after every colony (couriers counted back in)
 		letters = Letters.new()
 		letters.from_dict(self, d["letters"])
+	if typeof(d.get("deals")) == TYPE_DICTIONARY:   # civs-b1
+		deals = Deals.new()
+		deals.from_dict(d["deals"])
 	if typeof(d.get("transport")) == TYPE_DICTIONARY:   # v0.2.3 transport (API.md 1): after every colony
 		transport = Transport.new()
 		transport.from_dict(self, d["transport"])
@@ -3522,6 +3537,7 @@ func _rel_restart(p) -> void:
 	if _act == p:   # _found_colony must enter p afresh (its new hero, orders and colony)
 		_enter_player(players[1 if pid == 0 else 0])
 	_rel_clear_army(pid, old)
+	if deals != null: deals.on_restart(self, pid)   # civs-b1: its open offers end (before its couriers are lost)
 	if letters != null: letters.on_restart(self, pid)   # lane letters: the old colony's couriers go with it
 	var home := Vector2i(-1, -1)
 	var got := 0

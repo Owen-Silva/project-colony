@@ -588,6 +588,53 @@ func reveal_disc(world, tx: int, ty: int, r: int) -> void:
 		fog_dirty[ck] = true
 	version += 1   # every call, even with no change: sim/trade.gd rescans contact when this moves (skipping it drifted lockstep fixtures)
 
+## civs-b1 (sim/deals.gd): a one-time copy of another player's map. Every cell `from` has explored and this player has
+## not becomes explored, remembered as `from` last saw it (its own memory; the world now where `from` is looking). Cells
+## explored here keep this player's memory, unless `from` is looking at them now and this player is not. Nothing of
+## `from`'s live view carries over: masks and terrain memory only. Whole-chunk masks, and the engine's own merge for the
+## chunks unknown here, so two large maps fit in one tick.
+func merge_map(world, from) -> void:
+	for ck in from.seen:                 # before the masks change: what is new here is decided by the old ones
+		var add := _mask(from.masks.get(ck, 0)) & ~_mask(masks.get(ck, 0))
+		if add == 0:
+			continue
+		var fs: Dictionary = from.seen[ck]
+		var sc: Dictionary = seen.get(ck, {})
+		for tk in fs:
+			if add & _tile_bit(tk) != 0:
+				sc[tk] = fs[tk]
+		if not sc.is_empty():
+			seen[ck] = sc
+			view_chunks[ck] = true
+	for ck in from.live:
+		var now := int(from.live[ck]) & ~int(live.get(ck, 0))
+		if now == 0:
+			continue
+		var sc = seen.get(ck)
+		if sc != null:
+			for tk in sc.keys():
+				if now & _tile_bit(tk) != 0:
+					sc.erase(tk)
+			if sc.is_empty():
+				seen.erase(ck)
+			view_chunks[ck] = true
+		if world._diff_by_chunk.has(ck):
+			_remember(world, ck, now)
+			view_chunks[ck] = true
+	var gm: Dictionary = from.masks
+	var few: Dictionary = masks if masks.size() <= gm.size() else gm
+	for ck in few:                       # chunks both know: join the bits
+		var g = gm.get(ck)
+		var m = masks.get(ck)
+		if g == null or m == null or g == m:
+			continue
+		var j := _mask(g) | _mask(m)
+		if j != _mask(m):
+			masks[ck] = j
+	masks.merge(gm)                      # chunks only `from` knows
+	fog_dirty.merge(gm)
+	version += 1
+
 ## Remembered cells (bits) of a chunk take the world's diffs as they are now.
 func _remember(world, ck: int, bits: int) -> void:
 	if bits == 0:
