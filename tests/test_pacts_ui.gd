@@ -188,6 +188,73 @@ func scene_test_pacts_ui_press_every_button(t) -> void:
 		p.queue_free()
 	MU._done()
 
+## The whole button table: every pact (none, peace, peace ending, allied, alliance ending) with every open offer (none, mine,
+## theirs, of either kind, and one each way), both players' lists. The sim is asked about every order there is: it must take
+## each order that has a button, and each order it takes must have a button. The only exceptions, all while an offer is
+## open: the second offer, my own offer to take back while theirs asks for an answer, and "offer what they offered"
+## (that is Accept). Each of those is there as soon as the open offer is answered or taken back.
+func scene_test_pacts_ui_button_table(t) -> void:
+	var w := _world(t)
+	if w.is_empty():
+		return
+	var s = w[0]
+	s.step()
+	TP._open(s)
+	var r = s.relations
+	var n: int = s.tick
+	var ps: Array = []
+	for me in 2:
+		var p = PlayersPanel.new()
+		t.root.add_child(p)
+		p.open(_session(s, me))
+		ps.append(p)
+	# [pact, ending] and [offer of 0 to 1, offer of 1 to 0]
+	var put := func(st: Array) -> bool:
+		r.clear_pacts(0)
+		if st[0] > 0:
+			r.pact(0, 1, "offer", st[0], n)
+			r.pact(1, 0, "accept", st[0], n)
+		if st[1]:
+			r.pact(0, 1, "break", st[0], n)
+		var ok := true
+		if st[2] > 0:
+			ok = not r.pact(0, 1, "offer", st[2], n).has("err")
+		if ok and st[3] > 0:
+			ok = r.pact(1, 0, "offer", st[3], n).get("did", "") == "offer"
+		return ok
+	var seen := 0
+	for base in [[0, false], [1, false], [1, true], [2, false], [2, true]]:
+		for offs in [[0, 0], [1, 0], [2, 0], [0, 1], [0, 2], [1, 2], [2, 1]]:
+			var st: Array = base + offs
+			if not put.call(st):
+				continue          # the sim takes no such offer in this state
+			seen += 1
+			_look(ps)
+			for me in 2:
+				var o := 1 - me
+				var mine: int = st[2 + me]
+				var theirs: int = st[2 + o]
+				var v: Dictionary = PlayersPanel.pact_view(s, me, o)
+				t.check(_btns(ps[me], o) == v.buttons.map(func(b): return b[0]), "%s, player %d: the list shows %s" % [st, me, _btns(ps[me], o)])
+				var shown := {}
+				for b in v.buttons:
+					shown["%s %d" % [b[1], b[2]]] = true
+				for op in ["offer", "accept", "decline", "withdraw", "break"]:
+					for kind in [1, 2]:
+						put.call(st)
+						var takes: bool = not r.pact(me, o, op, kind, n).has("err")
+						var key := "%s %d" % [op, kind]
+						var hidden: bool = (op == "offer" and (mine > 0 or theirs > 0)) or (op == "withdraw" and theirs > 0)
+						if shown.has(key):
+							t.check(takes, "%s, player %d: a button for '%s', but the sim refuses it" % [st, me, key])
+						elif takes:
+							t.check(hidden, "%s, player %d: the sim takes '%s', but there is no button (%s)" % [st, me, key, shown.keys()])
+				put.call(st)
+	t.check(seen >= 20, "%d states looked at" % seen)
+	for p in ps:
+		p.queue_free()
+	MU._done()
+
 func scene_test_pacts_ui_hidden_and_offline(t) -> void:
 	var w := _world(t)
 	if w.is_empty():
@@ -301,7 +368,7 @@ func scene_test_pacts_ui_air_refuses_strike(t) -> void:
 ## 16 letters is the most the title lets you type, for a name and for a house.
 const LONG := [["Owen", "Riverfolk"], ["Alexandrina Wolf", "Northwatch Realm"], ["Leo", "Ashen Clans"],
 	["Maximiliano Wuhl", "Emberfall Empire"], ["Kai", "Stonehold"], ["Bartholomew Gage", "Tidewater League"]]
-const STATES := ["war", "offers", "peace", "peace_offers", "allied", "notice", "protected"]
+const STATES := ["war", "offers", "peace", "peace_offers", "allied", "notice", "ending", "protected"]
 
 ## Every pair of colonies in one state. "offers" / "peace_offers" / "notice": the even ones offer to the odd ones, so
 ## each list holds both an offer to answer and one to take back. Reads and writes only the pacts.
@@ -315,11 +382,11 @@ static func put_state(s, state: String) -> void:
 		for b in range(a + 1, n):
 			var by := a if (a + b) % 2 == 0 else b
 			var to := a + b - by
-			var kind: int = {"peace": Rel.PACT_PEACE, "peace_offers": Rel.PACT_PEACE, "allied": Rel.PACT_ALLY, "notice": Rel.PACT_ALLY}.get(state, 0)
+			var kind: int = {"peace": Rel.PACT_PEACE, "peace_offers": Rel.PACT_PEACE, "allied": Rel.PACT_ALLY, "notice": Rel.PACT_ALLY, "ending": Rel.PACT_ALLY}.get(state, 0)
 			if kind != 0:
 				r.pact(by, to, "offer", kind, s.tick)
 				r.pact(to, by, "accept", kind, s.tick)
-			if state == "notice":
+			if state in ["notice", "ending"]:
 				r.pact(to, by, "break", kind, s.tick)
 			if state in ["offers", "peace_offers", "notice", "protected"]:
 				r.pact(by, to, "offer", Rel.PACT_ALLY, s.tick)
