@@ -134,6 +134,12 @@ static func tint_at(t: int) -> Color:
 ## main: for tile_to_screen / zoom / screen_center. visible = false hides it (map view, title).
 func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	_t += delta
+	# lane sun-l5 (LK7 camera lag): main moved the camera this frame, but Camera2D pushes its scroll to the viewport only
+	# in its own internal process, after this call. Flush it now so the windows, port lamps and glows below read this
+	# frame's canvas transform (the light pools no longer trail the world by one frame while the camera moves).
+	var cam = main.get("camera")
+	if cam is Camera2D and visible_now and cam.is_inside_tree():
+		cam.force_update_scroll()
 	darkness = darkness_at(sim.day_time)
 	var want_rain := 1.0 if sim.storm_t > 0 else 0.0
 	rain = move_toward(rain, want_rain, delta * 0.5)       # ~2 s fade in/out
