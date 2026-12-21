@@ -254,7 +254,7 @@ static func parse(line: String, tick: int, seed: int, host := true, sim = null) 
 			if a.size() == 1 and a[0].to_lower() == "on":     # lane sun-l6: one way, like "/sun on"; the sim replies when it runs
 				return _ok(Contract.cheat(tick, "weather", ["on"]), "Asking for live weather")
 			if sim != null and sim.weather_on:
-				var n := a[1].to_int() if a.size() == 2 and String(a[1]).is_valid_int() else 0
+				var n: int = a[1].to_int() if a.size() == 2 and String(a[1]).is_valid_int() else 0
 				if a.is_empty() or a.size() > 2 or not WX_KINDS.has(a[0].to_lower()) or (a.size() == 2 and (n < 1 or n > Defs.CHEAT_STORM_MAX_S)):
 					return _usage(name, sim)
 				var k: String = a[0].to_lower()
