@@ -545,6 +545,11 @@ static func _everywhere(s, id: int) -> Array:
 			out[0 if int(q.res) == L else 1] += int(q.n)
 	return out
 
+## The save text without its wall-clock second ("saved_at", the one field that is not the game's): two saves of the same
+## game made on both sides of a second's end differ in it alone. Everything else stays compared byte for byte.
+static func _no_stamp(txt: String) -> String:
+	return RegEx.create_from_string("\"saved_at\":\\d+").sub(txt, "\"saved_at\":0")
+
 func test_deals_absent_changes_nothing(t) -> void:
 	var s = _stocked(t, 717)
 	if s == null:
@@ -555,7 +560,7 @@ func test_deals_absent_changes_nothing(t) -> void:
 	var a: Array = s.letters.canonical()
 	t.check(not s.letters.letters[0].has("deal") and not s.to_dict().has("deals"), "a plain letter has no deal key")
 	s.deals = Deals.new()
-	t.check(s.state_hash() == h and SaveSystem.to_json(s, 1) == j and s.letters.canonical() == a, "an empty deals book is neither saved nor hashed")
+	t.check(s.state_hash() == h and _no_stamp(SaveSystem.to_json(s, 1)) == _no_stamp(j) and s.letters.canonical() == a, "an empty deals book is neither saved nor hashed")
 	_do(s, 0, {"type": "deal", "tick": s.tick, "op": "steal"})
 	t.check(s.state_hash() == h and s.events[-1] == "That isn't a deal.", "nor after a refusal")
 	var c = TL._copy(s)

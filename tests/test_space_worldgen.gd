@@ -180,6 +180,11 @@ func test_space_gen_accessors(t) -> void:
 		and h.planet_pal().count(0) == SET.size(), "the home planet reads as neutral")
 
 ## The settings are part of a save; the home planet's save has no such field; two loaded copies stay in step.
+## The save text without its wall-clock second ("saved_at", the one field that is not the game's): two saves of the same
+## game made on both sides of a second's end differ in it alone. Everything else stays compared byte for byte.
+static func _no_stamp(txt: String) -> String:
+	return RegEx.create_from_string("\"saved_at\":\\d+").sub(txt, "\"saved_at\":0")
+
 func test_space_gen_save(t) -> void:
 	var was: int = Sim.gen_new_worlds
 	Sim.gen_new_worlds = 2
@@ -202,7 +207,8 @@ func test_space_gen_save(t) -> void:
 	var txt := SaveSystem.to_json(a, 1)
 	var b = Sim.new()
 	err = SaveSystem.from_json(txt, b)
-	t.check(err == "" and b.world.planet_params() == p and SaveSystem.to_json(b, 1) == txt, "save, load, save gives the same bytes (%s)" % err)
+	t.check(err == "" and b.world.planet_params() == p, "the saved copy loads with its settings (%s)" % err)
+	t.check(_no_stamp(SaveSystem.to_json(b, 1)) == _no_stamp(txt), "save, load, save gives the same bytes")
 	for k in 200:
 		a.step()
 		b.step()
