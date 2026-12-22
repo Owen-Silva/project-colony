@@ -222,6 +222,13 @@ func test_fs4_hungry_town_gathers(t) -> void:
 	var hs = e.households
 	var host = c.cit_host
 	var idle0: int = host.cit_idle_adults().size()
+	var had := {}                          # what the idle grown-ups were doing when the charter was signed
+	for id in host.cit_idle_adults():
+		var j := int(c.agent(int(id)).job)
+		had[j] = int(had.get(j, 0)) + 1
+		c.cit.set_job(int(id), DC.Job.NONE, 0)
+	print("FS4 hungry jobs at the charter %s (none %d, commons %d), dry marks %s" % [had, DC.Job.NONE, DC.Job.COMMONS, c.cit._dry])
+	c.cit._dry = {}                        # berries in reach of every family
 	for k in DE.WORK_CLS:
 		hs.emp_c[k] = hs.lf_c[k]
 	hs.emp_c[0] = int(hs.lf_c[0]) - 2 * host.ECON_SCALE    # work for all but two people
