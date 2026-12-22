@@ -59,7 +59,7 @@ old)
 	;;
 sp)
 	for R in 1280x720 1920x1080; do
-		timeout 1200 "$G" --path . --resolution $R --rendering-driver opengl3 -s tools/qa/sunqa.gd --no-title --seed=424242 \
+		timeout 1200 "$G" --path . --resolution $R --rendering-driver opengl3 -s tools/qa/sunqa.gd --no-title --seed=424242 --worldgen=2 \
 			-- --out="$OUT/shots" --tag=$R > "$OUT/sp_$R.log" 2>&1
 		echo "== $R exit $?"
 		grep -A3 -E "SUNQA|SUNHUD error|SCRIPT ERROR|Parse Error" "$OUT/sp_$R.log" | cut -c1-420 | head -130
