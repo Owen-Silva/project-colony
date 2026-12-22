@@ -9,7 +9,7 @@ extends SceneTree
 ##   toast      a letter arriving: the toast and the Letters button's badge beside the players chip
 ##   syslines   bottom-left system lines (names tinted in the player's colour), on layer 8 over the goal cards (7);
 ##              the goal panel (layer 9) is closed first so nothing covers them
-##   panel      the Players panel with "Write letter" on the other players' rows
+##   panel      the Players panel with "Letter" and "Deals" on the other players' rows
 ## A real game underneath (--no-title); the letters UI follows a fake host (fake sim with three colonies, a real
 ## sim/letters.gd) and a fake session bound to the HUD, so nothing reaches the real sim.
 ## Letters in the fake sim are hand-made with every field (nothing goes through the real sim, so no routes needed).
@@ -57,7 +57,7 @@ class FakeColony extends RefCounted:
 		stock_reserved.resize(Defs.RES_NAMES.size())
 		stock_reserved.fill(0)
 		for i in people:
-			agents.append(i)
+			agents.append({"b": 0})      # idle
 
 class FakePlayer extends RefCounted:
 	var name := ""
@@ -238,6 +238,7 @@ func _gift_only() -> void:
 	_add(2, 0, "", 20, "delivered", false, "food", 12, 12)
 	_ui._check()
 	_mailbox()
+	_ui.mailbox.inbox_btn.pressed.emit()      # the desk opens on the tab last used (Sent)
 
 func _to_inbox() -> void:
 	_ui.write_dialog.close()
