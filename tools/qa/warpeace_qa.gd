@@ -63,18 +63,13 @@ func _run() -> void:
 	# 3. at war again (the 5 days of peace are taken away here), the soldiers on the road
 	s.diplo.truce.clear()
 	TW._anger(s, a)
-	if not TW._go(self, s, s.tick + 12 * DAY, a, St.MARCH):
-		info("no march: row %s, hungry %s, open %s, war %s" % [s.civ_war.host_info(a), s.civ_war._hungry(s.civs.life.civ[a]),
-			s.civ_war._open(s, 0), s.diplo.war(0, 3 + a)])
-		var c = s.civs.life.civ[a]
-		info("why: could send %d (4 is the least), strength %s, people %d, goods %d, food %d of %d, calm %d, bandits lately %s, near %s" % [
-			s.civ_war._host_size(s, a, 0), s.civ_war.strength_of(a), (c.ch + c.ad + c.el) / 1000, c.goods / 1000, c.food / 1000,
-			c.need / 1000, c.stab, s.civ_war._raided(s, 0), s.civ_war._reachable(s, a, 0)])
-		for e in s.players[0].trade.news:
-			if String(e.text).contains(nm):
-				info("news at %d: %s" % [int(e.tick), e.text])
-		TW._rich(s, a)
-		ok("marches", TW._go(self, s, s.tick + 5 * DAY, a, St.MARCH), "state %d" % TW._state(s, a))
+	for i in 12:
+		if s.diplo.war(0, 3 + a):
+			break
+		TW._go(self, s, s.tick + DAY)
+	ok("second_war", s.diplo.war(0, 3 + a), "no war after 12 days")
+	TW._rich(s, a)   # (the days of peace left it with 2 soldiers, and fewer than 4 stay home)
+	ok("marches", TW._go(self, s, s.tick + 5 * DAY, a, St.MARCH), "state %d, %s" % [TW._state(s, a), s.civ_war.strength_of(a)])
 	await settle()
 	await hit("row", desk.civs.rows.get(a))
 	await desk_fits("at_war")
