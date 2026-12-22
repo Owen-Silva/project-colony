@@ -56,6 +56,9 @@ const AHEAD_CARDS := {6: "skyscrapers", 7: "arcologies"}   # level -> the resear
 const ROOF_PX := 420.0        # px over the foot a tower not drawn yet may reach (_nearness)
 var _ahead_pid := 0           # _look_ahead()'s place: player, building
 var _ahead_i := 0
+const AHEAD_REST := 500        # ms between two rounds (a card started or finished: the next round starts at once)
+var _ahead_until := 0         # Time.get_ticks_msec() the rest ends at
+var _ahead_mine: Array = []   # ahead_levels() of my tech in this round
 const HINT_LV := 6            # my first tower at this level explains the cut-away view, once ever
 const HINT_KEY := "tall_towers"   # its key in the [hints] part of the UI preferences file (ui/ui_prefs.gd keeps keys it does not know)
 const HINT_TITLE := "Your first tall tower"
@@ -100,6 +103,8 @@ func reset() -> void:
 	scaffolds = 0
 	_ahead_pid = 0
 	_ahead_i = 0
+	_ahead_until = 0
+	_ahead_mine = []
 	_hint_sim = null
 
 ## Before the building pass: adopt finished level sprites, start the next build (never blocks).
@@ -146,12 +151,24 @@ func _look_ahead() -> void:
 		return
 	var mp := MeView.is_mp(sim)
 	var me: int = int(view.me) if mp else 0
+	var my_col = sim.colony
+	if mp:
+		my_col = sim.players[me].colony if me >= 0 and me < sim.players.size() else null
+	var lvs: Array = ahead_levels(my_col.tech) if my_col != null else []
+	if lvs != _ahead_mine:
+		_ahead_mine = lvs
+		_ahead_pid = 0
+		_ahead_i = 0
+		_ahead_until = 0
+	if Time.get_ticks_msec() < _ahead_until:
+		return
 	if _ahead_pid >= sim.players.size():
 		_ahead_pid = 0
 		_ahead_i = 0
+		_ahead_until = Time.get_ticks_msec() + AHEAD_REST
+		return
 	var pid := _ahead_pid
 	var col = sim.players[pid].colony if mp else sim.colony
-	var lvs: Array = ahead_levels(col.tech) if col != null and pid == me else []
 	if col == null or (pid == me and lvs.is_empty()):
 		_ahead_pid += 1
 		_ahead_i = 0

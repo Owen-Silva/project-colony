@@ -514,6 +514,17 @@ func test_levels_view_looks_ahead_mine_and_rivals(t) -> void:
 	exp_w.sort()
 	t.check(w == exp_w, "L6 card: asked for %s, not %s" % [str(w), str(exp_w)])
 	lvw.atlas._want.clear()
+	lvw._ahead_until = Time.get_ticks_msec() + 60000   # the round is over: it rests
+	for i in 5:
+		lvw._look_ahead()
+	t.check(lvw.atlas._want.is_empty(), "asked while it rests: %s" % str(lvw.atlas._want.keys()))
+	lvw._ahead_until = 0                          # the rest is over: the next round asks again
+	for i in 5:
+		lvw._look_ahead()
+	t.check(lvw.atlas._want.size() == 2, "after the rest: asked for %s" % str(lvw.atlas._want.keys()))
+	t.check(lvw._ahead_until > Time.get_ticks_msec(), "no rest after a whole round")
+	lvw.atlas._want.clear()
+	lvw._ahead_until = Time.get_ticks_msec() + 60000   # a changed card must end the rest
 	mine.tech.current = ""
 	sim.players = [{"colony": mine}, {"colony": rival}]
 	view._bld[201] = {}                           # the warehouse is in sight: it asks for its own sprite
