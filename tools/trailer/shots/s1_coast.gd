@@ -13,9 +13,9 @@ func setup() -> void:
 		var got := scout(col.home, 420, 14, Vector2i(56, 32), func(m, _c):
 			var sea: float = m[T.WATER]
 			var bad: float = m[T.MOUNTAIN] + m[T.ICE] + m[T.ROCK]
-			if sea < 0.3 or sea > 0.6 or bad > 0.06:
+			if sea < 0.3 or sea > 0.55 or bad > 0.06 or m[T.SAND] > 0.2 or m[T.FOREST] < 0.12:
 				return 0.0
-			return 1.0 + m[T.SAND] * 2.0 + minf(m[T.FOREST], 0.3) * 2.0 + m[T.BUSH] * 3.0 - absf(sea - 0.42) * 2.0 - bad * 4.0)
+			return 1.0 + minf(m[T.FOREST], 0.35) * 4.0 + m[T.BUSH] * 3.0 - absf(sea - 0.42) * 2.0 - absf(m[T.SAND] - 0.08) * 3.0 - bad * 4.0)
 		for e in got:
 			note("coast %.2f at %s" % [e[0], e[1]])
 		at = got[mini(int(arg("pick", 0)), got.size() - 1)][1] if not got.is_empty() else col.home

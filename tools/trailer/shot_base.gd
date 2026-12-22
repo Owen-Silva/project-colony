@@ -98,8 +98,16 @@ func land(seed_n: int, meta_more := {}, difficulty: int = Defs.Difficulty.CHILL)
 		col.buildings.size()])
 
 ## Frames for textures, chunk bakes and fades to land before the shot starts (drawn, then dropped by SHOT_SKIP).
+## First of all the game's own landing cover ("Loading world...") must be gone: the biomes bake on worker threads.
 func settle(n := 24) -> void:
 	RenderingServer.render_loop_enabled = true
+	await wait(2)
+	var k := 0
+	while k < 1500 and main.chunks.get_children().any(func(c): return c.name.begins_with("LandingCover")):
+		OS.delay_msec(20)                        # the bake runs in real time, the film clock does not
+		await wait(1)
+		k += 1
+	note("cover gone after %d frames" % k)
 	await wait(n)
 
 func run(ticks: int) -> void:

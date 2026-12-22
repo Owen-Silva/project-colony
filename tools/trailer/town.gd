@@ -41,13 +41,13 @@ func _init(sim, at: Vector2i, sd := 7) -> void:
 func dry(p: Vector2i) -> bool:
 	return Defs.is_passable(s.world.tile(posmod(p.x, Defs.WORLD_W), p.y))
 
-func free(p: Vector2i) -> bool:
+func open_at(p: Vector2i) -> bool:
 	return dry(p) and not occ.has(p) and not road.has(p) and not s.world.blocked.has(Defs.tkey(posmod(p.x, Defs.WORLD_W), p.y))
 
 func fits(at: Vector2i, sz: Vector2i) -> bool:
 	for y in sz.y:
 		for x in sz.x:
-			if not free(at + Vector2i(x, y)):
+			if not open_at(at + Vector2i(x, y)):
 				return false
 	return true
 

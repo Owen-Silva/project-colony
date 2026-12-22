@@ -17,6 +17,13 @@ mkdir -p $OUT/stills $OUT/logs
 timeout 900 $G --headless --path . --import >$OUT/logs/import.log 2>&1
 echo "TRAILER: import rc=$?"
 BAD=0
+# every script parses before anything is rendered (a typo in one shot shows in the first minute)
+for f in tools/trailer/*.gd tools/trailer/shots/*.gd; do
+	timeout 120 $G --headless --path . --check-only -s "$f" >/tmp/check.log 2>&1
+	if grep -qE "Parse Error|Compile Error|SCRIPT ERROR" /tmp/check.log; then
+		echo "TRAILER: PARSE $f"; grep -m 6 -A2 -E "Parse Error|Compile Error" /tmp/check.log | cut -c1-240; BAD=1
+	fi
+done
 run_godot() { timeout "${SHOT_TIMEOUT:-2400}" xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 \
 	--resolution 1920x1080 --fixed-fps 30 "$@"; }
 if [ "$MODE" = scout ]; then
