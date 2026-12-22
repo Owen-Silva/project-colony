@@ -22,7 +22,7 @@ const CERAMIC = P.CERAMIC
 const LIT = P.LIT
 const LIT_HI = P.LIT_HI
 
-const DRAWN := {"works": [6], "farm": [6]}
+const DRAWN := {"works": [6], "farm": [6], "storage": [6]}
 
 static func drawn(fam: String, l: int) -> bool:
 	return (DRAWN.get(fam, []) as Array).has(l)
@@ -31,6 +31,7 @@ static func image(fam: String, l: int, kind: String, seed: int, acc: Array) -> I
 	match "%s_%d" % [fam, l]:
 		"works_6": return _works6(kind, seed, acc)
 		"farm_6": return _farm6(seed)
+		"storage_6": return _storage6(seed)
 	return null
 
 # ---------- shared parts ----------
@@ -445,3 +446,134 @@ static func _vault(g: Image, cx: int, foot: int, hw: int, h: int, seed: int) -> 
 			last = x
 	Px.rect(g, cx - hw, foot - wall, hw * 2, 1, METAL[4])
 	Px.rect(g, cx - hw, foot - 2, hw * 2, 2, METAL[2])
+
+# ---------- storage ----------
+
+const RACK := [P.WOOD, P.WHEAT, P.CLOTH_TEAL, P.ROOF, P.WOOD, P.CANVAS, P.CLOTH_RED, P.WOOD]
+
+## Squat and wide: crates on racks behind blue glass, three big doors, a gantry crane over the containers on the roof.
+static func _storage6(seed: int) -> Image:
+	var by := 166
+	var im := LA._cv(by)
+	var fb := by - 9
+	var top := fb - 88                          # 46 px of racks over 42 px of doors
+	WA._apron(im, by, fb, CONCRETE, seed)
+	var rf := B._lay(im)
+	LA._deck(rf, 5, top - 22, 94, 24, METAL, CONCRETE, seed + 5)
+	B._stamp(im, rf)
+	_crane(im, 9, 94, top - 58, top - 8)
+	_container(im, 14, top - 6, 24, 11, P.CLOTH_TEAL)
+	_container(im, 40, top - 6, 24, 11, P.WHEAT)
+	_container(im, 19, top - 17, 24, 11, P.CLOTH_RED)
+	_container(im, 68, top - 5, 24, 11, P.ROOF)
+	var bl := B._lay(im)
+	Px.rect(bl, 5, top, 94, 88, METAL[1])
+	for j in 4:                                 # racks: crates in every bay, a lamp in some
+		for i in 10:
+			var x := 9 + i * 9
+			var y := top + 5 + j * 10
+			var lit := LA._lit(seed, 67, i, j, 30)
+			Px.rect(bl, x, y, 8, 9, LIT if lit else GLASS[1])
+			if lit:
+				Px.rect(bl, x, y, 8, 1, LIT_HI)
+			else:
+				Px.rect(bl, x, y, 8, 1, GLASS[3])
+				Px.rect(bl, x, y, 1, 5, GLASS[3])
+			var c: Array = RACK[Px.hash3(i, j, seed + 3) % RACK.size()]
+			var h := 4 + Px.hash3(i, j, seed + 4) % 3
+			if Px.hash3(i, j, seed + 5) % 8 > 0:
+				Px.rect(bl, x + 1, y + 9 - h, 6, h, c[2])
+				Px.rect(bl, x + 1, y + 9 - h, 6, 1, c[3])
+				Px.rect(bl, x + 6, y + 9 - h, 1, h, c[1])
+	for k: int in [5, 34, 63, 96]:              # the big steel frame in front of the glass
+		Px.rect(bl, k, top, 3, 88, METAL[3])
+		Px.rect(bl, k, top, 1, 88, METAL[4])
+		Px.rect(bl, k + 2, top, 1, 88, METAL[1])
+	_band(bl, 5, top, 94, 4, METAL)
+	_band(bl, 5, top + 45, 94, 5, P.WHEAT + [P.WHEAT[3]])
+	B._stamp(im, bl)
+	for i in 3:
+		_dock_door(im, 9 + i * 29, fb, 25, 34, i, seed)
+	_truck(im, 41, by - 1)
+	return im
+
+static func _container(im: Image, x: int, foot: int, w: int, h: int, ramp: Array) -> void:
+	var c := B._lay(im)
+	Px.rect(c, x, foot - h, w, h, ramp[2])
+	Px.rect(c, x, foot - h, w, 2, ramp[3])
+	for k in range(x + 3, x + w - 1, 3):
+		Px.rect(c, k, foot - h + 3, 1, h - 4, ramp[1])
+	Px.rect(c, x, foot - 1, w, 1, ramp[1])
+	B._stamp(im, c)
+
+## A yellow gantry from x0 to x1: two legs, a deep beam, a trolley with a container on its cable.
+static func _crane(im: Image, x0: int, x1: int, y: int, foot: int) -> void:
+	var y4: Array = P.WHEAT
+	var s := B._lay(im)
+	for k: int in [x0, x1 - 4]:
+		Px.rect(s, k, y + 6, 4, foot - y - 6, y4[2])
+		Px.rect(s, k, y + 6, 1, foot - y - 6, y4[3])
+		Px.rect(s, k + 3, y + 6, 1, foot - y - 6, y4[1])
+	Px.line(s, x0 + 4, y + 18, x0 + 14, y + 8, y4[1], 2)
+	Px.line(s, x1 - 5, y + 18, x1 - 15, y + 8, y4[1], 2)
+	Px.rect(s, x0 - 3, y, x1 - x0 + 6, 8, y4[2])
+	Px.rect(s, x0 - 3, y, x1 - x0 + 6, 2, y4[3])
+	Px.rect(s, x0 - 3, y + 7, x1 - x0 + 6, 1, y4[1])
+	for k in range(x0 + 2, x1 - 4, 8):
+		Px.line(s, k, y + 6, k + 4, y + 2, y4[0])
+		Px.line(s, k + 4, y + 2, k + 8, y + 6, y4[0])
+	B._stamp(im, s)
+	var t := B._lay(im)
+	B._box(t, 62, y - 3, 16, 7, METAL[4], METAL[3], METAL[1])
+	Px.rect(t, 65, y + 4, 1, 16, P.INK_SOFT)
+	Px.rect(t, 74, y + 4, 1, 16, P.INK_SOFT)
+	B._stamp(im, t)
+	_container(im, 58, y + 30, 24, 11, P.CLOTH_TEAL)
+	Px.rect(im, x0 - 2, y - 3, 3, 3, P.BEACON)
+	Px.rect(im, x1 - 1, y - 3, 3, 3, P.BEACON)
+
+static func _dock_door(im: Image, x: int, foot: int, w: int, h: int, i: int, seed: int) -> void:
+	var d := B._lay(im)
+	Px.rect(d, x, foot - h, w, h, METAL[2])
+	Px.rect(d, x + 2, foot - h + 2, w - 4, h - 2, P.SLATE[1])
+	if i == 1:                                  # the open one: lamps and crates inside
+		Px.rect(d, x + 2, foot - h + 2, w - 4, 6, METAL[3])
+		Px.rect(d, x + 2, foot - h + 4, w - 4, 1, METAL[1])
+		Px.rect(d, x + 2, foot - h + 8, w - 4, h - 8, LIT)
+		Px.rect(d, x + 2, foot - h + 8, w - 4, 2, LIT_HI)
+	else:
+		for k in range(foot - h + 2, foot - 2, 4):
+			Px.rect(d, x + 2, k, w - 4, 3, METAL[3])
+			Px.rect(d, x + 2, k, w - 4, 1, METAL[4])
+		Px.rect(d, x + 7, foot - h + 9, w - 14, 9, P.WHITE)
+	B._stamp(im, d)
+	if i != 1:                                  # its number
+		var cx := x + w / 2
+		if i == 0:
+			Px.rect(im, cx, foot - h + 11, 1, 5, P.INK_SOFT)
+			Px.rect(im, cx - 1, foot - h + 12, 1, 1, P.INK_SOFT)
+		else:
+			for k in 3:
+				Px.rect(im, cx - 1, foot - h + 11 + k * 2, 3, 1, P.INK_SOFT)
+			Px.rect(im, cx + 1, foot - h + 11, 1, 5, P.INK_SOFT)
+	for k: int in [x, x + w - 2]:               # striped jambs
+		for y in range(foot - 12, foot, 4):
+			Px.rect(im, k, y, 2, 2, P.WHEAT[2])
+			Px.rect(im, k, y + 2, 2, 2, P.INK_SOFT)
+
+## A truck backed up to the open door.
+static func _truck(im: Image, x: int, foot: int) -> void:
+	var t := B._lay(im)
+	Px.rect(t, x, foot - 22, 19, 17, P.WOOL[2])
+	Px.rect(t, x, foot - 22, 19, 2, P.WOOL[3])
+	Px.rect(t, x + 17, foot - 22, 2, 17, P.WOOL[1])
+	Px.rect(t, x + 2, foot - 17, 14, 3, P.CLOTH_TEAL[2])
+	Px.rect(t, x + 1, foot - 10, 17, 6, P.CLOTH_TEAL[2])
+	Px.rect(t, x + 3, foot - 10, 13, 3, GLASS[1])
+	Px.rect(t, x + 4, foot - 10, 5, 1, GLASS[4])
+	Px.rect(t, x + 1, foot - 5, 17, 2, METAL[1])
+	Px.rect(t, x + 2, foot - 3, 4, 3, P.INK_SOFT)
+	Px.rect(t, x + 13, foot - 3, 4, 3, P.INK_SOFT)
+	Px.rect(t, x + 1, foot - 6, 3, 2, LIT_HI)
+	Px.rect(t, x + 15, foot - 6, 3, 2, LIT_HI)
+	B._stamp(im, t)
