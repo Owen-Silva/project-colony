@@ -9,6 +9,8 @@ const B = preload("res://sim/army/barracks.gd")
 const Commands = preload("res://sim/commands.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const Contract = preload("res://ui/contract.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const LK5 = preload("res://tests/test_look_lk5.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const OP = preload("res://tests/test_outposts_port.gd")
 const Charter = preload("res://sim/charter.gd")
@@ -112,6 +114,36 @@ func scene_test_ui_words_army_lists_all_defences(t) -> void:
 		t.check(_press(scr, "Place_" + id), "%s: Place works once researched" % id)
 	t.check(got == ["at_gun", "coastal_gun", "aa_gun", "radar_post"], "Place sends them: %s" % [got])
 	scr.queue_free()
+
+## Four more rows make the Defences list scroll: every Place button still ends left of the scroll bar.
+func scene_test_ui_words_place_buttons_clear_the_bar(t) -> void:
+	var keep := GameTheme.ui_scale
+	var s = Sim.new()
+	s.new_game(4242)
+	s.step()
+	for vp: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080)]:
+		var k: int = GameTheme.scale_for(vp)
+		var scr = ArmyScreen.new()        # its GameTheme.apply guesses the scale from the test window: set k after
+		t.root.add_child(scr)
+		GameTheme.ui_scale = k
+		scr.root.theme = GameTheme.get_theme(k)
+		GameTheme.rescale_tree(scr.root)
+		scr._restyle(k)
+		scr.open(s)
+		_press(scr, "Tab_%s" % ArmyScreen.TABS[ArmyScreen.T_DEFENCES])
+		scr.fit_to(vp)
+		LK5._sort_tree(scr.root)
+		LK5._sort_tree(scr.root)
+		var bar: ScrollBar = scr.scroll.get_v_scroll_bar()
+		t.check(bar.visible, "%s: the list scrolls" % vp)
+		var n := 0
+		for b in scr.body.find_children("Place_*", "Button", true, false):
+			n += 1
+			t.check(b.get_global_rect().end.x <= bar.get_global_rect().position.x, "%s: %s ends at %.0f, the bar starts at %.0f" % [
+				vp, b.name, b.get_global_rect().end.x, bar.get_global_rect().position.x])
+		t.check(n == Contract.catalog_defence().size(), "%s: %d Place buttons" % [vp, n])
+		scr.free()
+	GameTheme.ui_scale = keep
 
 ## The AT gun a menu now offers is one the rules build: refused before its research, standing after it.
 func test_ui_words_at_gun_can_be_built(t) -> void:

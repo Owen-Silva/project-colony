@@ -1205,6 +1205,7 @@ func _build_defences() -> void:
 		b.disabled = lock != ""
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		b.pressed.connect(_on_place.bind(id))
+		_scroll_gap(r)
 	_build_mine_row()
 
 ## v0.2.1 L16: landmines come from the armoury (a Smithy-line item), so they are not a catalog piece with a cost.
@@ -1225,6 +1226,14 @@ func _build_mine_row() -> void:
 	b.disabled = n <= 0
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	b.pressed.connect(_on_place.bind("landmine"))
+	_scroll_gap(r)
+
+## Room at the end of a row: keeps its last button clear of the scroll bar, which is drawn over the list.
+func _scroll_gap(r: Control) -> void:
+	var gap := Control.new()
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(gap, Vector2(10, 0))
+	r.add_child(gap)
 
 # --- Arms (v0.2.1 L16) -----------------------------------------------------------------------------
 
@@ -1338,10 +1347,7 @@ func _build_arms() -> void:
 		var x := _small_button(r, "Remove", Vector2.ZERO)
 		x.name = "Remove_%d" % i
 		x.pressed.connect(_on_arms.bind(Cmd.OP_REMOVE, i, 0))
-		var gap := Control.new()   # keeps "Remove" clear of the scroll bar
-		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		GameTheme.set_min(gap, Vector2(10, 0))
-		r.add_child(gap)
+		_scroll_gap(r)
 	var can := _makeable()
 	if can.is_empty():
 		_wrap(body, "Research the Armoury and build a Smithy to make arms.", DIM)
