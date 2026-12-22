@@ -74,7 +74,7 @@ func scene_test_ui_left_dock_clear_of_the_resource_box(t) -> void:
 			var dock: Rect2 = m.build_mode.dock.get_global_rect()
 			var box: Rect2 = m.hud_colony.top_rect()
 			var card: Rect2 = m.hud_survival.card_rect()
-			print("ui-left dock %s storm %s: dock %s box %s card %s" % [vp, storm, dock, box, card])
+			print("SAY ui-left dock %s storm %s: dock %s box %s card %s" % [vp, storm, dock, box, card])
 			hard += int(box.position.x < dock.end.x)
 			t.check(m.build_mode.active and m.build_mode.dock.is_visible_in_tree() and box.has_area() and card.has_area(), "%s: all three are up" % vp)
 			t.check(not dock.intersects(box), "%s storm %s: the dock %s and the resource box %s" % [vp, storm, dock, box])
@@ -82,7 +82,7 @@ func scene_test_ui_left_dock_clear_of_the_resource_box(t) -> void:
 			t.check(_inside(dock, vp), "%s storm %s: the dock %s is on screen" % [vp, storm, dock])
 			var menu: Rect2 = m.hud_colony.menu_bar_rect()
 			t.check(not menu.has_area() or not dock.intersects(menu), "%s storm %s: the dock %s and the menu bar %s" % [vp, storm, dock, menu])
-		print("ui-left dock %s: the box reaches over the dock's columns in %d of 2" % [vp, hard])
+		print("SAY ui-left dock %s: the box reaches over the dock's columns in %d of 2" % [vp, hard])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
@@ -113,7 +113,7 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 				var dr: Rect2 = desk.panel.get_global_rect()
 				var box: PanelContainer = m.hud.toast_box
 				var tr: Rect2 = box.get_global_rect()
-				print("ui-left desk %s: desk %s card %s toast %s over %s" % [tag, dr, card, tr, m.hud.toast_over])
+				print("SAY ui-left desk %s: desk %s card %s toast %s over %s" % [tag, dr, card, tr, m.hud.toast_over])
 				t.check(card.has_area() and _inside(dr, vp), "%s: card %s, desk on screen %s" % [tag, card, dr])
 				t.check(not dr.intersects(card), "%s: the desk %s and the clock card %s" % [tag, dr, card])
 				t.check(not dr.intersects(m.hud_colony.top_rect()), "%s: the desk and the resource box" % tag)
@@ -167,7 +167,7 @@ func scene_test_ui_left_army_panel_beside_building_panel(t) -> void:
 		amp.refresh()
 		var bp: Rect2 = m.hud_colony.panel.get_global_rect()
 		var ar := Rect2(amp.global_position, amp.size)
-		print("ui-left army %s: building panel %s army alone %s beside %s" % [vp, bp, alone, ar])
+		print("SAY ui-left army %s: building panel %s army alone %s beside %s" % [vp, bp, alone, ar])
 		t.check(m.hud_colony.panel.visible and bp.has_area(), "%s: the building panel is open" % vp)
 		t.check(alone.intersects(bp), "%s: they want the same place" % vp)
 		t.check(not ar.intersects(bp) and _inside(ar, vp), "%s: ARMY %s and the building panel %s" % [vp, ar, bp])
@@ -196,7 +196,7 @@ func scene_test_ui_left_players_window_fits(t) -> void:
 			p.open(f)
 			PC._layout(p.root)
 			var r: Rect2 = p.panel.get_global_rect()
-			print("ui-left players %s %s: %s, least width %s" % [vp, nm, r, p.panel.get_combined_minimum_size()])
+			print("SAY ui-left players %s %s: %s, least width %s" % [vp, nm, r, p.panel.get_combined_minimum_size()])
 			t.check(_inside(r, vp), "%s %s: the window %s is on screen" % [vp, nm, r])
 			for pid in p.rows:
 				var end := -1.0
