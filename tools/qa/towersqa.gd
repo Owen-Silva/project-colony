@@ -264,12 +264,15 @@ func _ready_names(l: int) -> int:
 
 func early_loading() -> void:
 	check(_ready_names(6) == 0, "before the card", "no L6 picture loaded", "%d of %d" % [_ready_names(6), KINDS.size()])
+	check(_ready_names(7) == 0, "before the card", "no L7 picture loaded", "%d of %d" % [_ready_names(7), KINDS.size()])
 	c.tech.current = "skyscrapers"
 	var t0 := Time.get_ticks_msec()
 	await _frames(8)
 	var fr: int = await idle_atlas()
 	check(_ready_names(6) == KINDS.size() and _ready_names(7) == 0, "skyscrapers card started", "every L6 picture loaded, no L7",
-		"L6 %d of %d, L7 %d, %d frames, %d ms" % [_ready_names(6), KINDS.size(), _ready_names(7), fr, Time.get_ticks_msec() - t0])
+		"L6 %d of %d, L7 %d, %d frames, %d ms; current=%s queue=%s done 6/7=%s/%s ahead=%s paused=%s" % [_ready_names(6), KINDS.size(),
+		_ready_names(7), fr, Time.get_ticks_msec() - t0, c.tech.current, str(c.tech.queue), str(c.tech.done.has("skyscrapers")),
+		str(c.tech.done.has("arcologies")), str(LevelsView.ahead_levels(c.tech)), str(s.paused)])
 	c.tech.current = ""
 	c.tech.done["skyscrapers"] = true
 	check(lvw.hints_shown == 0, "before the first L6", "no hint", str(lvw.hints_shown))
@@ -297,8 +300,9 @@ func recentre(z: float) -> void:
 	await key(KEY_V)
 	await settle(1.0)
 	await key(KEY_V)
-	main._set_zoom(z)
 	await settle(1.0)
+	main._set_zoom(z)
+	await settle(0.6)
 
 ## V, then WASD until the towers left the screen and back, at each zoom; the wheel between zooms.
 func pan_and_zoom(day: String) -> void:
@@ -317,6 +321,8 @@ func pan_and_zoom(day: String) -> void:
 		var roof_shot := false
 		for k: Key in [KEY_W, KEY_D, KEY_S, KEY_A]:
 			await hold(k, true)
+			if not is_equal_approx(main.zoom, z):
+				w_bad["zoom %s, not %s" % [str(main.zoom), str(z)]] = 1
 			for i in (45 if z >= 1.0 else 20):
 				await process_frame
 				var e = v._bld[b.id]
@@ -390,7 +396,7 @@ func people() -> void:
 func whole_atlas() -> void:
 	var asked := {}
 	for k in Levels.FAMILY:
-		for l in range(Levels.base_level(k), 8):
+		for l in range(Levels.base_level(k), Levels.max_level(k) + 1):
 			var n := LevelsAtlas.wanted(Levels.family(k), l, k)
 			if n.begins_with("lv/"):
 				asked[n] = true
