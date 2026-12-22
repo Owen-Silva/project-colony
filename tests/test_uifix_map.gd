@@ -103,6 +103,12 @@ func scene_test_uifix_map_keys_and_legend_pixel_font(t) -> void:
 	mv.update_frame(0.016)
 	# navy-n13: pan and zoom share the army card's first row, so B / R is row 3 and "Planes" fits in the same 9 rows.
 	t.check(mv.ARMY_KEYS.size() == mv.MAP_KEYS.size(), "army card has the map card's %d rows (got %d)" % [mv.MAP_KEYS.size(), mv.ARMY_KEYS.size()])
+	var words := func() -> String:
+		var out := PackedStringArray()
+		for l in mv._key_labels:
+			out.append(l.text)
+		return "|".join(out)
+	t.check(words.call().contains("Shift-click|add a squad"), "squads picked: the key card has Shift-click (%s)" % words.call())
 	t.check(mv._key_labels[6].text == "B / R" and mv._key_labels[7].text == "blockade / patrol",
 		"squads picked: the key card says B blockade ('%s' '%s')" % [mv._key_labels[6].text, mv._key_labels[7].text])
 	t.check(mv._key_labels[12].text == "Planes" and mv._key_labels[13].text == "AIR panel orders",
@@ -111,6 +117,7 @@ func scene_test_uifix_map_keys_and_legend_pixel_font(t) -> void:
 	mv.update_frame(0.016)
 	t.check(mv._key_labels[8].text == "B" and mv._key_labels[9].text == "new waypoint",
 		"no squads picked: B is a new waypoint again ('%s')" % mv._key_labels[9].text)
+	t.check(words.call().contains("Shift-click|pick a squad"), "no squads picked: the key card has Shift-click (%s)" % words.call())
 	t.check(_font_ok(lg, floor_px), "legend font: size %d (floor %d)" % [lg.get_theme_font_size(&"font_size"), floor_px])
 	t.check(lg.get_theme_color(&"font_color").get_luminance() < 0.35, "legend text is dark ink (lum %.2f)" % lg.get_theme_color(&"font_color").get_luminance())
 	var lines := lg.text.split("\n")

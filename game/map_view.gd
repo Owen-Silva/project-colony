@@ -1807,7 +1807,7 @@ const DEP_ICON_PPT := 3.0
 static var _ICON_NAMES := {}
 ## Hero mark: a diamond (unit points; drawn with a transform so nothing is allocated per frame).
 ## The map's key list (MapKeys card): key, action.
-const MAP_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Click", "place / open"],
+const MAP_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Click", "place / open"], ["Shift-click", "pick a squad"],
 	["Right-click", "drop / waypoint"], ["B", "new waypoint"], ["C / H", "colony / hero"],
 	["P", "power overlay"], ["M, Esc", "close the map"], SQUAD_NOTE]
 ## v021-simp-names: the squad order letters (G move, F attack, E scout, B block, H hold, X home) only work here, with
@@ -1815,7 +1815,7 @@ const MAP_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Click", "place / 
 const SQUAD_NOTE := ["G F E B H X", "squads: map only"]
 ## v0.2.1 fix: the same card while squads are picked (map_overlays.map_key: B / H / ... are then the army's tools, not
 ## new waypoint / hero). Same row count as MAP_KEYS, so the labels only change text.
-const ARMY_KEYS := [["WASD, drag", "pan; wheel zoom"], ["Right-click", "order the squads"],
+const ARMY_KEYS := [["WASD, drag", "pan; wheel zoom"], ["Right-click", "order the squads"], ["Shift-click", "add a squad"],
 	["G / F / E", "move / attack / scout"], ["B / R", "blockade / patrol"], ["H / X", "hold / retreat"],
 	["Ctrl+A", "all my squads"], ["Planes", "AIR panel orders"], ["M, Esc", "close the map"], SQUAD_NOTE]
 const KEY_COL: Color = P.WOOD[1]        # the key column: warm wood brown on parchment (actions = UI_TEXT)
