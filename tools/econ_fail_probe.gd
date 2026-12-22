@@ -157,6 +157,17 @@ func _run(seed: int) -> void:
 					ch.append("%s L%d %d/%d cash=%dk loan=%dk %s" % [born[key][1], int(fm.level[cf]), _staff_of(e, cf), fm.jobs_at(fm.kind[cf], int(fm.level[cf])),
 						e.ledger.bal(DE.ACC_FIRM + cf) / 1000, e.ledger.loan(DE.ACC_FIRM + cf) / 1000, _stock_line(e, cf)])
 			print("CH seed=%d day=%d %s" % [seed, d + 1, " | ".join(ch)])
+			# What the last entry scan saw of the raw goods' sectors: gap (units a day), return against the hurdle, what
+			# blocked it (1 = an input nobody makes, 3 = its producers cannot fill their places), input to be had.
+			var en: Array = []
+			var ey = e.entry
+			for kd in ["farm", "mill", "bakery", "quarry", "mason", "shop"]:
+				var sx: int = DE.sector(kd)
+				if sx < 0 or sx >= ey.gap.size():
+					continue
+				en.append("%s gap=%d roi=%d blk=%d in=%d makers=%d" % [kd, int(ey.gap[sx]), int(ey.roi[sx]), int(ey.blocked[sx]) if sx < ey.blocked.size() else -1,
+					mini(99999, int(ey._in_units[sx])) if sx < ey._in_units.size() else -1, fm.active_in(sx)])
+			print("ENT seed=%d day=%d hurdle=%d pool=%dk %s" % [seed, d + 1, int(ey.hurdle), int(ey._pool) / 1000, " | ".join(en)])
 	var g_n = 0
 	var g_dead = 0
 	var g_steps = 0
