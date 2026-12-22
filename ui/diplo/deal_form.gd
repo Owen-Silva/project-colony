@@ -187,6 +187,7 @@ func is_open() -> bool:
 
 func pick_mode(m: int) -> void:
 	mode = m
+	finder.drop()
 	gn = mini(gn, cap(true))
 	refresh()
 
@@ -311,6 +312,8 @@ func refresh() -> void:
 	trip.text = t
 	var no: Array = [refusal(command(way)), false]
 	if stop == "":
+		if finder.stale(way, no[0], Words.sim_name(sim, to)):
+			way = finder.ask(sim, me, to, mode)
 		no = WayFinder.words(way, no[0], Words.sim_name(sim, to))
 	why.text = String(no[0])
 	why.add_theme_color_override(&"font_color", EUI.MUTED if bool(no[1]) else EUI.BAD)

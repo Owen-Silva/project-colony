@@ -208,7 +208,7 @@ func _deal(d: Dictionary, under: bool) -> void:
 			GameTheme.set_min(mp, Vector2(60, 15))
 			mh.add_child(mp)
 			WayFinder.fill_modes(mp, sim, me, int(mode_of.get(id, 0)))
-			mp.item_selected.connect(func(i): mode_of[id] = int(WayFinder.MODES[i]); live())
+			mp.item_selected.connect(func(i): mode_of[id] = int(WayFinder.MODES[i]); finder.drop(); live())
 			c["mode"] = mp
 			c["trip"] = EUI.note(mh, "")
 			c.trip.name = "Trip"
@@ -338,15 +338,28 @@ func live() -> void:
 		if stop == "":
 			why = [dl.answer_refusal(sim, me, ac[0]), false]
 			if not (ac[1] as Dictionary).is_empty():
+				if finder.stale(ac[1], why[0], Words.sim_name(sim, pid)):
+					ac = accept_cmd(d)
 				why = WayFinder.words(ac[1], why[0], Words.sim_name(sim, pid))
 				var t := WayFinder.trip_text(ac[1])
 				if String(ac[1].no_port) != "":
 					t = String(ac[1].no_port) + " " + t
 				c.trip.text = t
 		c.accept.disabled = rest or why[0] != ""
-		c.counter.disabled = rest or stop != ""
+		var cno := counter_stop(id)
+		c.counter.disabled = rest or cno != ""
 		c.decline.disabled = rest or dl.answer_refusal(sim, me, Commands.deal_decline(int(sim.tick), id)) != ""
+		if cno != "" and cno != why[0]:
+			why = [(String(why[0]) + " " if why[0] != "" else "") + "No counter-offer now: " + cno, false]
 		_why(c, String(why[0]), bool(why[1]))
+
+## Why a counter-offer to deal `id` can't be started now ("" = the form opens). Asked with a map and no road, like
+## the desk's offer_stop: what the sim says about the road is left to the form.
+func counter_stop(id: int) -> String:
+	if stop != "":
+		return stop
+	var no: String = Words.engine(sim).answer_refusal(sim, me, Commands.deal_counter(int(sim.tick), id, "", 0, "", 0, 1, 0, "", 0, []))
+	return "" if WayFinder.is_foot_road(no, Words.sim_name(sim, pid)) else no
 
 func _why(c: Dictionary, text: String, waiting: bool) -> void:
 	c.why.text = text

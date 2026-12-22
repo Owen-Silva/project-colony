@@ -30,12 +30,24 @@ var _done := {}               # key -> way
 var _run = null               # the search on now
 var _run_key := ""
 var _run_mode := 0
+var _run_asked := 0           # msec: when the search on now was last asked for
 var _world = null
 
 func clear() -> void:
 	_done = {}
+	drop()
+
+## Stops the search on now (another player or way was picked: the next one asked for starts at once).
+func drop() -> void:
 	_run = null
 	_run_key = ""
+
+## The road found no longer stands (the sim refuses it): forget it, the next `ask` looks again. True = it was so.
+func stale(way: Dictionary, why: String, who: String) -> bool:
+	if int(way.get("st", BAD)) != OK or why == "" or not _is_road(way, why, who):
+		return false
+	clear()
+	return true
 
 func busy() -> bool:
 	return _run != null
@@ -77,7 +89,11 @@ func ask(sim, me: int, to: int, mode: int) -> Dictionary:
 				else Letters.route_text(int(got.rc), eff)
 		return way
 	way.st = FINDING
-	if _run_key != key:
+	var now := Time.get_ticks_msec()
+	if _run_key == key:
+		_run_asked = now
+	elif _run == null or now - _run_asked > 1500:      # two offers on screen ask in turn: one search after the other
+		_run_asked = now
 		_start(key, eff, a, b)
 	return way
 
@@ -144,9 +160,13 @@ static func words(way: Dictionary, why: String, who: String) -> Array:
 		return [why, false]
 	return [(String(way.no_port) + " " if way.no_port != "" else "") + String(way.why), false]
 
+## The sim says no land way to `who` (all it can say about an offer sent with no road).
+static func is_foot_road(why: String, who: String) -> bool:
+	return why.ends_with(Letters.no_land_text(who))
+
 static func _is_road(way: Dictionary, why: String, who: String) -> bool:
 	if bool(way.foot):
-		return why.ends_with(Letters.no_land_text(who))
+		return is_foot_road(why, who)
 	return why == Letters.route_text(Lines.R_TAMPERED, int(way.mode))
 
 ## "It takes about 4 min on foot." / "... by barge." ("" = the way is not known).

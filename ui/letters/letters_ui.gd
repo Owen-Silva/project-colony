@@ -13,6 +13,8 @@ const Letters = preload("res://sim/letters.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
 const WriteDialog = preload("res://ui/letters/write_dialog.gd")
 const Mailbox = preload("res://ui/letters/mailbox.gd")
+const DiploScreen = preload("res://ui/diplo_screen.gd")
+const PactLog = preload("res://ui/diplo/pact_log.gd")
 const SysLines = preload("res://ui/letters/sys_lines.gd")
 const LettersButton = preload("res://ui/letters/letters_button.gd")
 const Chimes = preload("res://game/audio/chimes.gd")
@@ -23,13 +25,16 @@ const TOAST_MS := 6000       # an arrival toast stays longer than the default 2.
 var host = null              # main (sim, me, hud, _enq), or a tool's stand-in with the same fields
 var session = null
 var write_dialog
-var mailbox
+var mailbox                   # shown in the desk's Letters tab
+var desk                      # civs-b2: the Diplomacy desk (L, the Letters button, "Deals" in the Players panel)
+var pact_log = PactLog.new()
 var sys_lines
 var button
 var unread := 0
 var toasts := 0              # tests: arrival toasts shown
 var chimes := 0              # tests: chimes played
 var last_toast := ""         # tests: the last arrival toast's text
+var _pact_at := 0             # the tick of the next look at peace and alliances
 var _seen_version := -1
 var _seen_sim_id := 0
 var _known := {}             # unread letter ids already counted (a toast is only for ids not in here)
@@ -40,13 +45,21 @@ var _roster_sig := ""
 func _init() -> void:
 	name = "LettersUI"
 	add_to_group(GROUP)
+	desk = DiploScreen.new()
+	add_child(desk)          # first: the write dialog draws over it
 	write_dialog = WriteDialog.new()
 	add_child(write_dialog)
 	write_dialog.set_off.connect(_set_off_toast)
 	mailbox = Mailbox.new()
 	add_child(mailbox)
-	mailbox.reply.connect(func(pid): mailbox.close(); open_write(pid))
-	mailbox.write.connect(func(): mailbox.close(); open_write(-1))
+	mailbox.reply.connect(func(pid): open_write(pid))
+	mailbox.write.connect(func(): open_write(-1))
+	desk.log_ = pact_log
+	desk.sim_fn = _sim
+	desk.infos_fn = _infos
+	desk.roster_fn = roster
+	desk.hold_mailbox(mailbox)
+	desk.write.connect(open_write)
 	sys_lines = SysLines.new()
 	add_child(sys_lines)
 	button = LettersButton.new()
@@ -71,7 +84,8 @@ func attach(p_host, p_session) -> void:
 		host.hud.set_letters_button(button)
 	if host != null and host.get("hud") != null and host.hud.has_method(&"add_window"):
 		host.hud.add_window(write_dialog.panel)   # simp-a 7: the Hosting line keeps off the open letter windows
-		host.hud.add_window(mailbox.panel)
+		host.hud.add_window(desk.panel)
+	_pact_at = 0
 	_seen_version = -1
 	_seen_sim_id = 0
 	set_process(true)
@@ -81,7 +95,7 @@ func attach(p_host, p_session) -> void:
 func detach() -> void:
 	set_process(false)
 	write_dialog.cancel()   # lane fs-fix-ui: also a letter still finding its road with the dialog closed
-	mailbox.close()
+	desk.close()
 	sys_lines.bind(null)
 	if host != null and host.get("hud") != null and host.hud.has_method(&"set_letters_button"):
 		host.hud.set_letters_button(null)
@@ -148,39 +162,46 @@ func is_on() -> bool:
 	return session != null and is_processing()
 
 func is_open() -> bool:
-	return write_dialog.is_open() or mailbox.is_open()
+	return write_dialog.is_open() or desk.is_open()
 
 ## Esc: the top-most letters window closes (true = something closed).
 func escape() -> bool:
 	if write_dialog.is_open():
 		write_dialog.close()
 		return true
-	if mailbox.is_open():
-		mailbox.close()
+	if desk.is_open():
+		desk.escape()
 		return true
 	return false
 
-## A key while a letters window is open (the text box not focused): L closes the mailbox, the rest is swallowed.
+## A key while a letters window is open (the text box not focused): L closes the desk, the rest is swallowed.
 func key(k: Key) -> bool:
-	if k == KEY_L and mailbox.is_open() and not write_dialog.is_open():
-		mailbox.close()
+	if k == KEY_L and desk.is_open() and not write_dialog.is_open():
+		desk.close()
 	return true
 
+## L and the Letters button: the Diplomacy desk, at the player with the newest thing for me.
 func toggle_mailbox() -> void:
 	if not is_on():
 		return
-	if mailbox.is_open():
-		mailbox.close()
+	if desk.is_open():
+		desk.close()
+		return
+	open_deals(-1)
+
+## civs-b2: the desk at player `pid` (-1 = it picks). "Deals" in the Players panel lands here.
+func open_deals(pid: int) -> void:
+	if not is_on():
 		return
 	write_dialog.close()
 	_close_players_panel()
-	mailbox.open(_sim(), _me(), roster(), _enq_fn())
+	desk.enq = _enq_fn()
+	desk.open(_me(), pid)
 
 ## The write dialog to `to` (-1 = the first other colony). The Players panel's "Write letter" and Reply land here.
 func open_write(to: int) -> void:
 	if not is_on():
 		return
-	mailbox.close()
 	_close_players_panel()
 	write_dialog.open(_sim(), _me(), to, roster(), _enq_fn())
 
@@ -203,6 +224,9 @@ func _process(_dt: float) -> void:
 ## The per-frame check: an int compare unless sim.letters moved.
 func _check() -> void:
 	var s = _sim()
+	if s != null and int(s.tick) >= _pact_at:      # civs-b2: peace and alliance changes for the desk's threads
+		_pact_at = int(s.tick) + PactLog.EVERY
+		pact_log.sample(s, _me(), func(pid): return LettersView.name_of(_sim(), pid, roster()))
 	var lt = LettersView.letters_of(s)
 	var sid: int = s.get_instance_id() if s != null else 0
 	if lt == null:
@@ -241,7 +265,15 @@ func _arrived(news: Array) -> void:
 	var nm := LettersView.name_of(_sim(), from, roster())
 	var col := LettersView.color_of(_sim(), from, roster())
 	var parts: Array
-	if news.size() == 1:
+	var deal := _deal_of(l)
+	if news.size() == 1 and not deal.is_empty():      # civs-b2: an offer, a counter-offer, or a deal's goods
+		if int(deal.letter) == int(l.id):
+			last_toast = "%s offers you a deal (L to read)" % nm
+			parts = [[nm, col], ["offers you a deal (L to read)"]]
+		else:
+			last_toast = "The goods from %s arrived (L to read)" % nm
+			parts = [["The goods from"], [nm, col], ["arrived (L to read)"]]
+	elif news.size() == 1:
 		var lead: String = "A gift from" if LettersView.gift_only(l) else "A letter from"   # C3: a gift sent on its own
 		last_toast = "%s %s arrived (L to read)" % [lead, nm]
 		parts = [[lead], [nm, col], ["arrived (L to read)"]]
@@ -255,6 +287,12 @@ func _arrived(news: Array) -> void:
 		if "_toast_until" in hud:
 			hud._toast_until = Time.get_ticks_msec() + TOAST_MS
 	_play_chime()
+
+## The trade deal a letter belongs to ({} = a plain letter).
+func _deal_of(l: Dictionary) -> Dictionary:
+	var s = _sim()
+	var dl = s.get("deals") if s != null else null
+	return dl.deal(int(l.deal)) if dl != null and int(l.get("deal", 0)) > 0 else {}
 
 ## Lane fs-int (item i): the letter left; say who carries it and the real road time (the dialog has closed).
 func _set_off_toast(text: String) -> void:
@@ -286,6 +324,9 @@ func _sim():
 
 func _me() -> int:
 	return int(host.get("me")) if host != null and host.get("me") != null else 0
+
+func _infos() -> Array:
+	return session.players_info() if session != null and session.has_method(&"players_info") else []
 
 func _enq_fn() -> Callable:
 	return Callable(host, "_enq") if host != null and host.has_method(&"_enq") else Callable()
