@@ -9,7 +9,7 @@ mkdir -p suite_out
 run_tree() {   # $1 = tree dir, $2 = tag
 	local D=$1 T=$2 L=$PWD/suite_out/pcp_$2.log
 	: >"$L"
-	(cd "$D" && $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" "$D" || exit 1
 	echo "== $T headless" | tee -a "$L"
 	(cd "$D" && timeout 900 $G --headless --path . -s tools/perf_city_probe.gd -- ${PCP_ARGS:-} >>"$L" 2>&1)
 	echo "== $T windowed" | tee -a "$L"

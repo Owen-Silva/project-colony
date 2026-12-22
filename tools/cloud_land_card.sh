@@ -9,7 +9,7 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 if [ "${SUITE:-1}" != "0" ]; then
 	bash tools/cloud_suite.sh | tail -40
 else
-	$G --headless --path . --import >/dev/null 2>&1
+	bash tools/godot_import.sh "$G" . || exit 1
 fi
 mkdir -p shots
 for r in 640x360 800x600 1024x768 1280x720 1920x1080; do

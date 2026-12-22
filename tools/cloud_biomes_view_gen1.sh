@@ -26,11 +26,12 @@ git archive FETCH_HEAD | tar -x -C "$MAIN"
 cp tools/biomes_view_gen1_pixels.gd "$MAIN/tools/biomes_view_gen1_pixels.gd"
 RUN=(--path . --resolution 960x540 --rendering-driver opengl3 -s tools/biomes_view_gen1_pixels.gd --no-title)
 PAT="^PIX|SCRIPT ERROR|Parse Error"
-"$G" --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 T0=$(date +%s)
 "$G" "${RUN[@]}" 2>&1 | grep -E "$PAT" > ../pix_branch.txt
 T1=$(date +%s)
-(cd "$MAIN" && "$G" --headless --path . --import >/dev/null 2>&1 && "$G" "${RUN[@]}" 2>&1) | grep -E "$PAT" > ../pix_main.txt
+bash tools/godot_import.sh "$G" "$MAIN" || exit 1
+(cd "$MAIN" && "$G" "${RUN[@]}" 2>&1) | grep -E "$PAT" > ../pix_main.txt
 echo "--- branch ($((T1 - T0)) s)"; cat ../pix_branch.txt
 echo "--- main"; cat ../pix_main.txt
 N=$(grep -c "^PIX seed" ../pix_branch.txt)

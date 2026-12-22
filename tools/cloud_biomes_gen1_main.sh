@@ -22,9 +22,10 @@ git fetch -q --depth 1 https://github.com/Owen-Silva/project-colony.git main || 
 echo "main:   $(git log --oneline -1 FETCH_HEAD)"
 git archive FETCH_HEAD | tar -x -C "$MAIN"
 cp tools/biomes_gen1_digest.gd "$MAIN/tools/biomes_gen1_digest.gd"
-"$G" --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 "$G" --headless --path . -s tools/biomes_gen1_digest.gd 2>&1 | grep -E "^GEN1|SCRIPT ERROR|Parse Error" > ../gen1_branch.txt
-(cd "$MAIN" && "$G" --headless --path . --import >/dev/null 2>&1 && "$G" --headless --path . -s tools/biomes_gen1_digest.gd 2>&1) | grep -E "^GEN1|SCRIPT ERROR|Parse Error" > ../gen1_main.txt
+bash tools/godot_import.sh "$G" "$MAIN" || exit 1
+(cd "$MAIN" && "$G" --headless --path . -s tools/biomes_gen1_digest.gd 2>&1) | grep -E "^GEN1|SCRIPT ERROR|Parse Error" > ../gen1_main.txt
 echo "--- branch"; cat ../gen1_branch.txt
 echo "--- main"; cat ../gen1_main.txt
 N=$(grep -c "^GEN1" ../gen1_branch.txt)

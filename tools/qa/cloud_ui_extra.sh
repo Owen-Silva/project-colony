@@ -14,7 +14,7 @@ ONLY="${ONLY:-}"
 mkdir -p "$OUT"
 
 echo "== import"
-timeout 300 $G --headless --path . --import >/dev/null 2>&1 || echo "(import exited $?)"
+bash tools/godot_import.sh "$G" . || exit 1
 
 RUN=()
 if command -v xvfb-run >/dev/null 2>&1; then

@@ -11,14 +11,14 @@ CAP=${SLEEP_CAP:-240}
 SEED=1044246578
 OUT=$PWD/qa_out/sleep
 mkdir -p "$OUT"
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 B=$PWD/../sleep_base
 if ! git clone -q --filter=blob:none https://github.com/Owen-Silva/project-colony.git "$B" 2>/dev/null || ! (cd "$B" && git checkout -q "$BASE"); then
 	echo "SLEEPBENCH base checkout FAILED ($BASE)"
 fi
 (cd "$B" && git log --oneline -1)
 cp tools/qa/sleep_bench.gd "$B/tools/qa/"
-(cd "$B" && $G --headless --path . --import >/dev/null 2>&1)
+bash tools/godot_import.sh "$G" "$B" || exit 1
 for W in $WORLDS; do
 	EX=""
 	[ "$W" = "early" ] && EX="--no-title --seed=$SEED"

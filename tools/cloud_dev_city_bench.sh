@@ -7,7 +7,7 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 mkdir -p suite_out
 LOG=suite_out/dcb.log
 : >"$LOG"
-$G --headless --path . --import >suite_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
 for C in ${DCB_HEADLESS:-town city city big}; do
 	echo "== headless $C" | tee -a "$LOG"
 	timeout 1200 $G --headless --path . -s tools/dev_city_bench.gd -- --case=$C >>"$LOG" 2>&1

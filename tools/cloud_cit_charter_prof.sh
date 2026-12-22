@@ -4,7 +4,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p suite_out
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 git log --oneline -1
 for r in $(seq 1 "${REPS:-2}"); do
 	echo "== rep $r"

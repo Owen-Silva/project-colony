@@ -34,7 +34,7 @@ wipe() {
 	done
 }
 echo "== import"
-$G --headless --path . --import >"$OUT/import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 echo "import exit $?"
 case " $VARS " in *perf*)
 	sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 \

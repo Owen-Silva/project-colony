@@ -16,8 +16,8 @@ rm -rf ../base_tree
 git worktree add -q ../base_tree "$BASE" 2>peace_out/wt.err || { echo "PEACE base checkout failed: $(head -2 peace_out/wt.err)"; exit 1; }
 cp tools/army_peace_hash.gd ../base_tree/tools/
 echo "PEACE base $(git -C ../base_tree log --oneline -1) head $(git log --oneline -1)"
-$G --headless --path ../base_tree --import >peace_out/import_base.log 2>&1
-$G --headless --path . --import >peace_out/import_head.log 2>&1
+bash tools/godot_import.sh "$G" ../base_tree peace_out/import_base.log || exit 1
+bash tools/godot_import.sh "$G" . peace_out/import_head.log || exit 1
 timeout 1500 $G --headless --path ../base_tree -s tools/army_peace_hash.gd >peace_out/base.log 2>&1 &
 timeout 1500 $G --headless --path . -s tools/army_peace_hash.gd >peace_out/head.log 2>&1 &
 wait

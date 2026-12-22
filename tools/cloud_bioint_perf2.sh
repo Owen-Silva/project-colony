@@ -41,7 +41,7 @@ for v in $VARS; do
 		*) echo "BIPERF2 unknown variant $v"; exit 1 ;;
 	esac
 	echo "BIPERF2 tree $v $(git -C "$d" log --oneline -1 | cut -c1-60) diff: $(git -C "$d" diff --stat HEAD | tail -1)"
-	$G --headless --path "$d" --import >bench_out/import_$v.log 2>&1
+	bash tools/godot_import.sh "$G" "$d" bench_out/import_$v.log || exit 1
 	DIR[$v]=$d
 done
 for rep in $(seq 1 ${REPS:-3}); do

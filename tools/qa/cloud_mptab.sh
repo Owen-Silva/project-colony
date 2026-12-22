@@ -3,7 +3,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots || exit 1
-if ! timeout 300 "$G" --headless --path . --import >shots/mptab_import.log 2>&1; then
+if ! bash tools/godot_import.sh "$G" . shots/mptab_import.log; then
 	echo "MPTAB FAIL import"
 	echo "MPTAB SUMMARY pass=0 fail=1"
 	exit 1

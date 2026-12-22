@@ -9,7 +9,7 @@
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots
-timeout 300 $G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 RUN=()
 if command -v xvfb-run >/dev/null 2>&1; then
 	RUN=(xvfb-run -a -s "-screen 0 2560x1600x24")
@@ -23,7 +23,7 @@ if [ "${TOPBAR:-0}" = "1" ]; then
 	B=$PWD/../topbar_base
 	if git fetch -q --depth=1 origin "$BASE" 2>/dev/null && git worktree add -q "$B" FETCH_HEAD 2>/dev/null; then
 		cp tools/qa/topbar_bench.gd "$B/tools/qa/topbar_bench.gd"
-		(cd "$B" && timeout 300 $G --headless --path . --import >/dev/null 2>&1)
+		bash tools/godot_import.sh "$G" "$B" || exit 1
 	else
 		echo "TOPBAR BENCH base: could not fetch $BASE (lane only)"
 		B=""

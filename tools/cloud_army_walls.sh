@@ -4,6 +4,6 @@
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots/walls
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/army_walls_shots.gd -- --out=shots/walls > shots/walls_log.txt 2>&1
 grep -E "ARMY WALLS|SCRIPT ERROR|^ERROR|Parse Error|^ +at: " shots/walls_log.txt | head -80

@@ -69,7 +69,7 @@ gd_run() {
 	wait "$pid" 2>/dev/null
 	return 0
 }
-"$G" --headless --path . --import >"$OUT/import_$OSN.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import_$OSN.log" || exit 1
 
 L="$OUT/navy_$OSN.log"
 if [ "$MODE" = "record" ]; then

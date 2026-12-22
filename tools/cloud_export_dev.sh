@@ -17,7 +17,7 @@ if [ ! -f "$TPL_DIR/windows_release_x86_64.exe" ]; then
 	cp -r tpl_x/templates/. "$TPL_DIR/"
 	rm -rf tpl_x tpl.zip
 fi
-$G --headless --path . --import >build/import.log 2>&1
+bash tools/godot_import.sh "$G" . build/import.log || exit 1
 $G --headless --path . --export-release "Windows Dev" build/ProjectColony-dev.exe >build/export.log 2>&1
 echo "export exit: $?"
 grep -iE "error|warning" build/export.log | head -30

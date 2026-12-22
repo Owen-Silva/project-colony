@@ -22,7 +22,7 @@ nproc
 if [ "${SUITE:-0}" = "1" ]; then
 	bash tools/cloud_suite.sh | tail -8
 fi
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 git log --oneline -1
 if [[ "$SIDES" == *base* ]]; then
 	rm -rf ../main_src
@@ -30,7 +30,7 @@ if [[ "$SIDES" == *base* ]]; then
 	(cd ../main_src && git log --oneline -1)
 	cp tools/qa/soak.gd ../main_src/tools/qa/soak.gd
 	[ -f tools/dawn_probe.gd ] && cp tools/dawn_probe.gd ../main_src/tools/dawn_probe.gd
-	(cd ../main_src && $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" ../main_src || exit 1
 fi
 if [[ "$SIDES" == *hold* ]]; then
 	rm -rf ../hold_src

@@ -34,7 +34,7 @@ fi
 [ -x "$G" ] || [ -f "$G" ] || { echo "godot binary missing: $G"; ls "$GD"; echo "CITLAWS XPLAT BAD"; exit 1; }
 echo "os=$OSN arch=$(uname -m) godot=$G"
 git log --oneline -1 2>/dev/null
-"$G" --headless --path . --import >"$OUT/import_$OSN.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import_$OSN.log" || exit 1
 for sd in $SEEDS; do
 	"$G" --headless --path . -s tools/cit_laws_xplat.gd -- --seed="$sd" --ticks="$TICKS" --every="$EVERY" \
 		>"$OUT/${OSN}_seed$sd.log" 2>&1 &

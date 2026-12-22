@@ -15,7 +15,7 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 OUT=perf_out
 mkdir -p "$OUT"
 echo "cpus=$(nproc) seeds=[$SEEDS] days=$DAYS repeat=[$REPEAT] lane: $(git log --oneline -1 | cut -c1-100)"
-"$G" --headless --path . --import >"$OUT/import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 # fail fast on a script error (a broken script hangs each world to its timeout): the errors with their "at:" lines
 if grep -q "SCRIPT ERROR" "$OUT/import.log"; then
 	grep -A2 "SCRIPT ERROR" "$OUT/import.log" | head -30

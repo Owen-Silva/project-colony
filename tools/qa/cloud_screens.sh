@@ -22,7 +22,7 @@ if [ -z "$CAP" ]; then
 fi
 
 echo "== import"
-timeout 300 $G --headless --path . --import >/dev/null 2>&1 || echo "(import exited $?)"
+bash tools/godot_import.sh "$G" . || exit 1
 
 # Our own X screen big enough for 1920x1080 (cloudtest's xvfb-run default screen can be smaller).
 RUN=()

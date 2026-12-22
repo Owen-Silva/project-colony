@@ -11,7 +11,7 @@ REPS=${REPS:-2}
 MIN=${MINUTES:-30}
 OUT=$PWD/cit_ab
 mkdir -p "$OUT"
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 git log --oneline -1
 rm -rf ../main_src
 if [ -n "${BASE:-}" ]; then   # BASE=<commit>: compare against that commit instead of main's head
@@ -19,7 +19,7 @@ if [ -n "${BASE:-}" ]; then   # BASE=<commit>: compare against that commit inste
 else
   git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
 fi
-(cd ../main_src && git log --oneline -1 && $G --headless --path . --import >/dev/null 2>&1)
+(cd ../main_src && git log --oneline -1) && bash tools/godot_import.sh "$G" ../main_src || exit 1
 for side in base lane; do
 	dir=.
 	[ "$side" = "base" ] && dir=../main_src

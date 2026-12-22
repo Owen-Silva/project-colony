@@ -15,13 +15,13 @@ SPIKE=${SPIKE:-1500}
 FIRST=${FIRST:-4}
 OUT=$PWD/cit_warm_probe
 mkdir -p "$OUT"
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 git log --oneline -1
 rm -rf ../base_src
 git clone -q https://github.com/Owen-Silva/project-colony.git ../base_src
 (cd ../base_src && { [ -n "${BASE:-}" ] && git checkout -q "$BASE"; true; } && git log --oneline -1)
 cp tools/cit_warm_probe.gd ../base_src/tools/cit_warm_probe.gd
-(cd ../base_src && $G --headless --path . --import >/dev/null 2>&1)
+bash tools/godot_import.sh "$G" ../base_src || exit 1
 for d in ${DIFFS//,/ }; do
 	for side in base lane; do
 		dir=.

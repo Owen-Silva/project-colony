@@ -16,7 +16,7 @@ UD="$HOME/.local/share/godot/app_userdata/Project Colony"
 mkdir -p qa_out/save_repro
 
 echo "== import"
-timeout 300 $G --headless --path . --import >/dev/null 2>&1 || echo "(import exited $?)"
+bash tools/godot_import.sh "$G" . || exit 1
 RUN=()
 if command -v xvfb-run >/dev/null 2>&1; then
 	RUN=(xvfb-run -a -s "-screen 0 2560x1600x24")

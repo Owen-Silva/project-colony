@@ -24,14 +24,14 @@ nproc
 if [ "${SUITE:-0}" = "1" ]; then
 	bash tools/cloud_suite.sh | tail -8
 fi
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 git log --oneline -1
 if [[ "$SIDES" == *base* ]]; then
 	rm -rf ../main_src
 	git clone -q https://github.com/Owen-Silva/project-colony.git ../main_src
 	(cd ../main_src && git checkout -q "$BASE" && git log --oneline -1)
 	cp tools/qa/creature_prof.gd ../main_src/tools/qa/creature_prof.gd
-	(cd ../main_src && $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" ../main_src || exit 1
 fi
 run_side() {
 	local side=$1 sd=$2 dir=.

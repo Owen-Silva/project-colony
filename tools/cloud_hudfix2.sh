@@ -6,7 +6,7 @@ set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 TAG=${TAG:-x}
 mkdir -p shots
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 for R in 1280x720 1366x768 1920x1080; do
 	H=${R#*x}
 	$G --path . --rendering-driver opengl3 --resolution $R -s tools/hudfix2_shots.gd -- --no-title --seed=${SEED:-77} --out=shots --tag=${TAG}_$H 2>&1 \

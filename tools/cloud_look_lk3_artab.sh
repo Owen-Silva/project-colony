@@ -17,7 +17,7 @@ git worktree add -q --detach "$B" "$BASE" >/dev/null 2>&1 || { echo "LK3AB no tr
 cp "$HERE/tools/look_lk1_sheet.gd" "$B/tools/look_lk1_sheet.gd"
 echo "LK3AB base $(git -C "$B" log --oneline -1 | cut -c1-60)"
 echo "LK3AB lane $(git -C "$HERE" log --oneline -1 | cut -c1-60)"
-for D in "$B" "$HERE"; do (cd "$D" && timeout 600 $G --headless --path . --import >/dev/null 2>&1); done
+for D in "$B" "$HERE"; do bash tools/godot_import.sh "$G" "$D" || exit 1; done
 OUT=$HERE/artifacts/look_lk3_artab
 mkdir -p "$OUT"
 one() {   # one() <name> <dir> <round>: best-of-3 line from one process

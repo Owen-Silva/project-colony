@@ -7,7 +7,7 @@ set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 MIN=${MIN:-180}
 mkdir -p citprog_out
-$G --headless --path . --import >citprog_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . citprog_out/import.log || exit 1
 for part in ${PARTS:-1 7 11 sbx}; do
 	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_cit_progress COLONY_CIT_PROGRESS=1 COLONY_CIT_PROGRESS_MIN=$MIN \
 		COLONY_CIT_PROGRESS_SEED=$part $G --headless --path . -s tests/run_tests.gd >"citprog_out/part_$part.log" 2>&1 &

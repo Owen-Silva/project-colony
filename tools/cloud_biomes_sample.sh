@@ -6,7 +6,7 @@
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots/art_sample
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 $G --path . --resolution 1920x1080 --rendering-driver opengl3 -s tools/biomes_sample_shots.gd --no-title -- --out=shots 2>&1 | grep -E "BIOMES|SCRIPT ERROR" | head -80
 if [ "${ART_SAMPLE:-1}" = "1" ]; then
 	$G --path . --resolution 1920x1080 --rendering-driver opengl3 res://tools/art_sample.tscn --no-title -- --shots=shots/art_sample --size=1920x1080 2>&1 | grep -E "^shot|SCRIPT ERROR" | head -20

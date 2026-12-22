@@ -6,7 +6,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 ONLY=${ONLY:-test_citizens_answer_a}
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 F1=sim/citizens/choices.gd; F2=sim/citizens/defs_cit.gd; F3=sim/citizens/planner.gd
 cp $F1 /tmp/f1; cp $F2 /tmp/f2; cp $F3 /tmp/f3
 off_food() { sed -i 's/if site > 0 and DC.FOOD_KINDS.has(_c.hh.plan_kind\[hid\]):/if false:/' $F1; }

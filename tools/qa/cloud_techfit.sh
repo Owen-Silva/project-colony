@@ -9,7 +9,7 @@ if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
 fi
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 git log --oneline -1 2>/dev/null
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 bad=0
 for R in ${TECHFIT_RES:-1280x720 1920x1080}; do
 	mkdir -p shots/$R

@@ -48,7 +48,7 @@ gd_run() {   # as tools/cloud_lockstep_xplat.sh: kill Godot at the first parse e
 	wait "$pid" 2>/dev/null
 	return 0
 }
-"$G" --headless --path . --import >"$OUT/import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 ABS=$(pwd)
 LOGS=""
 if [ "$GUIDE" = "1" ]; then

@@ -6,7 +6,7 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots/swim
 git log --oneline -1
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 RES=1366x768
 $G --path . --rendering-driver opengl3 --resolution $RES -s tools/army_view_tool.gd --no-title -- --swim \
 	--out=shots/swim --tag=$RES > shots/swim_log.txt 2>&1

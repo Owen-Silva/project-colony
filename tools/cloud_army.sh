@@ -8,7 +8,7 @@ set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p arena_out
 LOG=arena_out/arena.log
-$G --headless --path . --import >arena_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . arena_out/import.log || exit 1
 ARGS=${ARENA_ARGS:---scenario=all --lod=both --perf=50,200,400,1000,2000 --giant=1000,2000}
 timeout 1500 $G --headless --path . -s tools/army_arena.gd -- $ARGS >"$LOG" 2>&1
 echo "harness exit: $?"

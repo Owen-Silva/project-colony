@@ -9,7 +9,7 @@ git clone -q https://github.com/Owen-Silva/project-colony.git ../base_src && git
 cp tools/cit_crew_probe_idle.gd ../base_src/tools/
 for side in lane base; do
 	d=.; [ $side = base ] && d=../base_src
-	(cd $d && $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" "$d" || exit 1
 	for p in 5 1; do
 		(cd $d && timeout 600 $G --headless --path . -s tools/cit_crew_probe_idle.gd -- --pay=$p --min=11 2>&1) \
 			| grep -E "^PROBE|SCRIPT ERROR" | sed "s/^/$side pay$p: /"

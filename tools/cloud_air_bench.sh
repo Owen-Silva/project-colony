@@ -7,7 +7,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p bench_out
-$G --headless --path . --import >bench_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . bench_out/import.log || exit 1
 echo "AIRBENCH CAL before $(timeout 300 $G --headless --path . -s tools/army_cal.gd 2>&1 | grep -E '^CAL' || echo 'CAL <missing>')"
 timeout 900 $G --headless --path . -s tools/qa/air_bench.gd -- ${AIRBENCH_ARGS:---reps=5 --measure=600} >bench_out/air_bench.log 2>&1
 echo "AIRBENCH CAL after $(timeout 300 $G --headless --path . -s tools/army_cal.gd 2>&1 | grep -E '^CAL' || echo 'CAL <missing>')"

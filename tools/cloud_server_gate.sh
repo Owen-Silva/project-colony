@@ -43,7 +43,7 @@ fi
 [ -f "$G" ] || { ls "$GD"; echo "SERVER GATE BAD godot binary missing: $G"; exit 1; }
 echo "os=$OSN godot=$G python=$PY phase=$PHASE port=$P"
 git log --oneline -1 2>/dev/null
-"$G" --headless --path . --import >"$OUT/import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 echo "import exit: $?"
 
 # A meta-only world (the server lands it on its first start).

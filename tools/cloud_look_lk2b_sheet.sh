@@ -21,7 +21,7 @@ git worktree add -q --detach "$B" "$BASE_REF" >"$A/logs/wt.err" 2>&1 || { echo "
 cp "$HERE/tools/look_lk2b_sheet.gd" "$B/tools/look_lk2b_sheet.gd"
 echo "LK2B base $(git -C "$B" log --oneline -1 | cut -c1-80)"
 echo "LK2B lane $(git -C "$HERE" log --oneline -1 | cut -c1-80)"
-for D in "$B" "$HERE"; do (cd "$D" && timeout 600 $G --headless --path . --import >/dev/null 2>&1); done
+for D in "$B" "$HERE"; do bash tools/godot_import.sh "$G" "$D" || exit 1; done
 if [ "$TIME" = "--prof" ]; then
 	(cd "$HERE" && timeout 600 $G --headless --path . -s tools/look_lk2b_sheet.gd -- --prof 2>&1) | grep -E "^LK2BP|SCRIPT ERROR" | sed "s/^/[prof] /"
 fi

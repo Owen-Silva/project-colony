@@ -34,7 +34,7 @@ med3() {   # median of the numbers given
 	printf "%s\n" "$@" | sort -g | awk '{a[NR]=$1} END {print a[int((NR + 1) / 2)]}'
 }
 echo "== L17 part=$PART cpus=$(nproc) sha=$(git rev-parse --short HEAD 2>/dev/null) cpu=$(lscpu 2>/dev/null | grep -m1 "Model name" | sed "s/.*: *//")"
-$G --headless --path . --import >"$OUT/import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 echo "import exit: $?"
 
 if [ "$PART" = "bench" ] || [ "$PART" = "all" ]; then
@@ -87,8 +87,8 @@ if [ "$PART" = "bench" ] || [ "$PART" = "all" ]; then
 		if git worktree add -q --detach "$A" "$AB_REF" 2>"$OUT/ab_worktree.log"; then
 			cp tools/l17_bench.gd "$A/tools/l17_bench.gd"
 			cp tools/l17_compat.gd "$A/tools/l17_compat.gd"
-			$G --headless --path "$A" --import >"$OUT/ab_import.log" 2>&1
-			echo "== AB ref $(git -C "$A" rev-parse --short HEAD) (import exit $?)"
+			bash tools/godot_import.sh "$G" "$A" "$OUT/ab_import.log" || exit 1
+			echo "== AB ref $(git -C "$A" rev-parse --short HEAD)"
 			timeout 900 $G --headless --path "$A" -s tools/l17_bench.gd -- --mode=ladder --units=400,1000,2000 --ticks=900 >"$OUT/ab_ladder.log" 2>&1
 			grep "^L17 ladder-" "$OUT/ab_ladder.log" | sed 's/^/AB ref /'
 			timeout 600 $G --headless --path "$A" -s tools/l17_bench.gd -- --mode=ladder-prof --units=2000 --ticks=900 >"$OUT/ab_ladder_prof.log" 2>&1
@@ -109,8 +109,8 @@ if [ "$PART" = "bench" ] || [ "$PART" = "all" ]; then
 	if git worktree add -q --detach "$B" v0.2.0 2>"$OUT/worktree.log"; then
 		BSHA=$(git -C "$B" rev-parse --short HEAD)
 		cp tools/l17_compat.gd "$B/tools/l17_compat.gd"
-		$G --headless --path "$B" --import >"$OUT/import_base.log" 2>&1
-		echo "== base v0.2.0 at $BSHA (import exit $?)"
+		bash tools/godot_import.sh "$G" "$B" "$OUT/import_base.log" || exit 1
+		echo "== base v0.2.0 at $BSHA"
 		# N=1, interleaved base / lane, x3
 		BN=""; LN=""; BN99=""; LN99=""
 		for r in 1 2 3; do

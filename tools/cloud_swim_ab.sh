@@ -14,11 +14,11 @@ BASE=${BASE:-f6727196}
 OUT=$PWD/avb
 mkdir -p "$OUT"
 git log --oneline -1
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 rm -rf ../base_src
 git clone -q --filter=blob:none https://github.com/Owen-Silva/project-colony.git ../base_src
 (cd ../base_src && git checkout -q $BASE && git log --oneline -1)
-(cd ../base_src && $G --headless --path . --import >/dev/null 2>&1)
+bash tools/godot_import.sh "$G" ../base_src || exit 1
 run() {  # tag dir args...
 	local t=$1 d=$2; shift 2
 	(cd "$d" && $G --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/army_view_tool.gd --no-title -- \

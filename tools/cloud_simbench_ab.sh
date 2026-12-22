@@ -10,8 +10,8 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 BASE=${BASE_SHA:-20e4bb30}
 git worktree add -q /tmp/base "$BASE" 2>&1 | tail -2
-$G --headless --path . --import >/dev/null 2>&1
-$G --headless --path /tmp/base --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
+bash tools/godot_import.sh "$G" /tmp/base || exit 1
 LOG=/tmp/ab.log
 : >$LOG
 for i in $([ "${SKIP_BENCH:-0}" = 1 ] || echo 1 2); do

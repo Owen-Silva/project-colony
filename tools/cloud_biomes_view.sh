@@ -7,7 +7,7 @@
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 IFS=, read -ra SIZES <<< "${RES:-1920x1080}"
 for res in "${SIZES[@]}"; do
 	out=shots

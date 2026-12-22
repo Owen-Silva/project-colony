@@ -12,7 +12,7 @@ for r in 1280x720 1920x1080; do
 done
 [ "${QOL_NO_BENCH:-0}" = "1" ] && exit 0
 git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
-(cd ../main_src && git log --oneline -1 && $G --headless --path . --import >/dev/null 2>&1)
+(cd ../main_src && git log --oneline -1) && bash tools/godot_import.sh "$G" ../main_src || exit 1
 for i in 1 2; do
 	echo "A$i main:"
 	(cd ../main_src && $G --path . --seed=77 --bench=30 --resolution 1280x720 --rendering-driver opengl3 2>&1 | grep -E "BENCH result" | head -3)

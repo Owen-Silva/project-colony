@@ -52,7 +52,7 @@ if [ "$WIN" = 1 ]; then
 	for v in 0.0.1 0.0.2; do
 		set_version "$v"
 		mkdir -p "build/v$v"
-		"$G" --headless --path . --import >"$OUT/import_$v.log" 2>&1
+		bash tools/godot_import.sh "$G" . "$OUT/import_$v.log" || exit 1
 		"$G" --headless --path . --export-release "Windows Desktop" "build/v$v/ProjectColony.exe" >"$OUT/export_$v.log" 2>&1
 		[ -s "build/v$v/ProjectColony.exe" ] || { tail -20 "$OUT/export_$v.log"; echo "EXPORT $v BAD"; echo "SLOW BAD"; exit 1; }
 		echo "EXPORT $v OK $(stat -c %s "build/v$v/ProjectColony.exe")"
@@ -63,7 +63,7 @@ if [ "$WIN" = 1 ]; then
 else
 	G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 	set_version 0.0.1
-	"$G" --headless --path . --import >"$OUT/import.log" 2>&1
+	bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 	game() { "$G" --headless --path . "$@"; }
 fi
 

@@ -14,7 +14,7 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 OUT=shots/modern_civ
 mkdir -p $OUT
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 if [ "${MODCIV_SHEETS:-1}" = "1" ]; then
 	for T in modern_civ army_walls army_art art art2 art_jobs s3b_view; do
 		COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$T timeout 600 $G --headless --path . -s tests/run_tests.gd > $OUT/tests_$T.txt 2>&1
@@ -46,7 +46,7 @@ if [ "${MODCIV_BENCH:-0}" = "1" ]; then
 	[ -d ../base_wt ] || { echo "BENCH base checkout failed: $(tail -2 "$BL")"; }
 	cp tools/dev_city_bench.gd ../base_wt/tools/dev_city_bench.gd
 	echo "== bench base $(git -C ../base_wt rev-parse --short HEAD) vs lane $(git rev-parse --short HEAD), case $CASE x $N, --modern, day + night"
-	(cd ../base_wt && $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" ../base_wt || exit 1
 	for i in $(seq 1 "$N"); do
 		for HOUR in day night; do
 			FL="--modern"

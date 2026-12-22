@@ -6,7 +6,7 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 MODES=${MODES:-"65535 32767 16383 8191 4095 2047 3839 3583 3071 0"}
 ROUNDS=${ROUNDS:-3}
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 for m in $MODES; do
 	$G --headless --path . -s tools/cit_idle_census.gd -- --mode=$m 2>&1 | grep -E "^CENSUS|SCRIPT ERROR" | sed "s/^/m$m: /"
 	$G --headless --path . -s tools/perf/cit_tick_bench.gd -- --warm=600 --early=1800 --mid=1800 --prof --mode=$m 2>&1 \

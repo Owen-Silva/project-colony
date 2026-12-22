@@ -16,7 +16,7 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 REPS=${REPS:-5}
 OUT=$PWD/perf_out
 mkdir -p "$OUT"
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 BASE_SHA=${BASE_SHA:-}
 BL=main
 rm -rf ../main_src
@@ -31,7 +31,7 @@ else
 	git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
 fi
 cp tools/lockstep_endhash.gd ../main_src/tools/lockstep_endhash.gd
-(cd ../main_src && git log --oneline -1 && $G --headless --path . --import >/dev/null 2>&1)
+(cd ../main_src && git log --oneline -1) && bash tools/godot_import.sh "$G" ../main_src || exit 1
 [ -f ../main_src/tools/perf/cit_tick_bench.gd ] || { mkdir -p ../main_src/tools/perf && cp tools/perf/cit_tick_bench.gd ../main_src/tools/perf/; }
 git log --oneline -1
 for side in lane $BL; do

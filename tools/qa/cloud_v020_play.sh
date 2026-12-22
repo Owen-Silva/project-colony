@@ -16,7 +16,7 @@ REAL_CITY=${REAL_CITY:-40}
 REAL_WORLD=${REAL_WORLD:-12}
 mkdir -p qa_out/v020
 echo "== import"
-$G --headless --path . --import >qa_out/v020/import.log 2>&1
+bash tools/godot_import.sh "$G" . qa_out/v020/import.log || exit 1
 for P in $PARTS; do
 	if [ "$P" = city ]; then SEED=$SEED_CITY; REAL=$REAL_CITY; else SEED=$SEED_WORLD; REAL=$REAL_WORLD; fi
 	OUT="qa_out/v020/$P"

@@ -42,7 +42,7 @@ for st in $STAGES; do
 			grep -E 'LETTERS |ROUTE|GATE_US|COURIER |worst' suite_out/suite.log 2>/dev/null | head -60 | sed 's/^/[suite] /' | tee -a "$SUM"
 			;;
 		guide)
-			$G --headless --path . --import >/dev/null 2>&1
+			bash tools/godot_import.sh "$G" . || exit 1
 			$G --headless --path . -s tools/gen_helper_guide.gd >"$L" 2>&1
 			mkdir -p "$OUT/guide"
 			cp server/helper/src/guide.js "$OUT/guide/guide.js" 2>/dev/null

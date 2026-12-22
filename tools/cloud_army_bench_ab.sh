@@ -11,8 +11,8 @@ mkdir -p bench_out
 rm -rf ../base_tree
 git worktree add -q ../base_tree "$BASE" 2>bench_out/wt.err || { echo "BENCHAB base checkout failed: $(head -2 bench_out/wt.err)"; exit 1; }
 echo "BENCHAB base $(git -C ../base_tree log --oneline -1) head $(git log --oneline -1)"
-$G --headless --path ../base_tree --import >bench_out/import_base.log 2>&1
-$G --headless --path . --import >bench_out/import_head.log 2>&1
+bash tools/godot_import.sh "$G" ../base_tree bench_out/import_base.log || exit 1
+bash tools/godot_import.sh "$G" . bench_out/import_head.log || exit 1
 echo "BENCHAB $(timeout 300 $G --headless --path . -s tools/army_cal.gd 2>&1 | grep -E '^CAL' || echo 'CAL <missing>')"
 for rep in $(seq 1 ${BENCH_REPS:-2}); do
 	for side in base head; do

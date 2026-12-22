@@ -13,7 +13,7 @@ PREV=${PREV:-77fc5e8}
 OUT=$PWD/ab_out
 mkdir -p "$OUT"
 nproc
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 git log --oneline -1
 for side in prev base; do
 	rm -rf "../${side}_src"
@@ -21,7 +21,7 @@ for side in prev base; do
 	[ "$side" = "prev" ] && git -C ../prev_src checkout -q "$PREV"
 	git -C "../${side}_src" log --oneline -1 | sed "s/^/$side: /"
 	cp tools/qa/soak.gd "../${side}_src/tools/qa/soak.gd"
-	(cd "../${side}_src" && $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" "../${side}_src" || exit 1
 done
 run_side() {
 	local side=$1 sd=$2 dir=.

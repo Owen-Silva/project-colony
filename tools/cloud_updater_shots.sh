@@ -34,7 +34,7 @@ sleep 2
 sed -i '/^config\/version=/d' project.godot
 sed -i 's/^\[application\]$/[application]\n\nconfig\/version="0.1.0"/' project.godot
 grep -n "config/version" project.godot
-$G --headless --path . --import >"$OUT/import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 N=0
 shot() {   # $1 = name, $2 = WxH, rest = extra args; URL = the fake release (default: no assets)
 	local name=$1 res=$2

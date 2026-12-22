@@ -11,7 +11,7 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 HERE=$PWD
 mkdir -p bench_out
-$G --headless --path . --import >bench_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . bench_out/import.log || exit 1
 echo "SHIPBENCH CAL before $(timeout 300 $G --headless --path . -s tools/army_cal.gd 2>&1 | grep -E '^CAL' || echo 'CAL <missing>')"
 if [ -z "${BASE:-}" ]; then
 	timeout 900 $G --headless --path . -s tools/qa/ship_bench.gd -- ${SHIPBENCH_ARGS:---reps=5 --measure=600} >bench_out/ship_bench.log 2>&1
@@ -27,7 +27,7 @@ lscpu | grep -E "Model name|^CPU\(s\)" || true
 B=$PWD/../ship_bench_base
 git worktree add -q "$B" "$BASE" || { echo "SHIPBENCH no base tree $BASE"; exit 1; }
 cp tools/qa/ship_bench.gd "$B/tools/qa/ship_bench.gd"
-(cd "$B" && timeout 300 $G --headless --path . --import >/dev/null 2>&1)
+bash tools/godot_import.sh "$G" "$B" || exit 1
 # ABBA order: a runner that slows down over the run hits both sides alike
 for R in base1 lane1 lane2 base2 base3 lane3 lane4 base4; do
 	N=${R%[0-9]}
