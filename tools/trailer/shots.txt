@@ -6,7 +6,7 @@ s2_hero tag=fire --part=fire --seed=622 --fx=2
 s3_growth --seed=622
 s4_street tag=day --seed=622
 s4_street tag=dusk --part=dusk --seed=622 --day=0.645 --tpf=6
-s5_laws tag=charter --part=charter --seed=622
+s5_laws tag=charter --part=charter --seed=622 --dx=-0.75 --dy=1.25
 s5_laws tag=money --part=money --seed=622 --days=3
 s6_harbour --seed=622
 s7_friends --seed=622
