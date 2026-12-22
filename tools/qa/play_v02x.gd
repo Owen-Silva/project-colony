@@ -664,7 +664,7 @@ func _place_bm(kind: String, x: int, y: int) -> bool:
 	if dock.is_short(kind) and float(d.cfg.get("build_assist", -1.0)) >= 0.0 and qa.game_min() >= float(d.cfg.build_assist):
 		_build_assist(kind)        # the public share was spent by other sites while the hero walked here
 		await qa.wait(0.6)
-	var aimed := qa.rect_of(row)
+	var aimed: Rect2 = qa.rect_of(row)
 	await qa.click(row)
 	var picked: bool = await qa.until(func(): return m.build_kind == kind, 1.5)
 	# The dock starts under the clock card (ui-left 3), so a line more on the card ("Storm coming", "Night soon") moves
