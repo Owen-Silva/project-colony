@@ -41,10 +41,12 @@ class Raw extends RefCounted:
 				return String(m.get("why", ""))
 		return ws.get_close_reason()   # the message and the close may land together: then the close has the words
 
-func _init(test, name: String, as_server := false) -> void:
+## `world`: host this one, not a new game.
+func _init(test, name: String, as_server := false, world = null) -> void:
 	t = test
-	var s = Sim.new()
-	s.new_game(515)
+	var s = world if world != null else Sim.new()
+	if world == null:
+		s.new_game(515)
 	h = Session.new()
 	h.log_lines = false
 	h.log_tap = func(line): logs.append(line)

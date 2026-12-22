@@ -22,9 +22,10 @@ class Loop extends RefCounted:
 	var held: Array = []
 	var desyncs: Array = []
 	var reloads := 0
-	func _init(seed: int) -> void:
-		var s = Sim.new()
-		s.new_game(seed)
+	func _init(seed: int, world = null) -> void:   # `world`: host this one (join-3), not a new game
+		var s = world if world != null else Sim.new()
+		if world == null:
+			s.new_game(seed)
 		host.pace = false
 		cl.pace = false
 		host.start_host(s, "Host")
