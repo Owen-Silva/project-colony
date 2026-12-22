@@ -398,7 +398,7 @@ func test_sun_sp_sleep_wakes_at_home_dawn(t) -> void:
 	t.check(s.day_time == posmod(-off, Defs.DAY_TICKS), "planet clock %d at the home's dawn (offset %d)" % [s.day_time, off])
 	t.check(SleepNode.wake_reason(s, s.hero_hp) == "Good morning.", "wake reason at home dawn: %s" % SleepNode.wake_reason(s, s.hero_hp))
 
-## No floats, RNG or wall clock in sun.gd and the weather stub (test_biomes_core's scan). Strings and comments stripped.
+## No floats, RNG or wall clock in sun.gd and weather.gd (test_biomes_core's scan). Strings and comments stripped.
 func test_sun_no_float_in_sun(t) -> void:
 	var banned := RegEx.new()
 	banned.compile("\\b(float|randf|randi|randf_range|randi_range|randomize|RandomNumberGenerator|Time|OS|sqrt|pow|exp|sin|cos|tan|lerp|lerpf|INF|NAN|PI|TAU|Vector2|Vector3|snapped|floor|ceil|round|fmod|fposmod)\\b")
