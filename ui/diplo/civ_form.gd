@@ -17,7 +17,7 @@ const TEXT_ART := 326.0
 const LABELS := ["Better prices", "Duty on goods", "Stop trade", "Map", "Peace", "Alliance", "Tribute"]     # by kind
 const SIDES := [["You give", "They give"], ["You take", "They take"], ["You stop", "They stop"], ["You show", "They show"],
 	["Both", "Both"], ["Both", "Both"], ["You pay", "They pay"]]
-const ROWS_ART := 77            # the terms scroll above this height, so Send never leaves the desk
+const ROWS_ART := 99            # the terms scroll above this height, so Send never leaves the desk
 const FIRST_N := [10, 0, 0, 0, 0, 0, 10]
 
 signal done                   # sent, or Back
@@ -235,7 +235,7 @@ func _term_row(i: int) -> void:
 	var row := EUI.vbox(terms_box, 2)
 	row.name = "Row_%d" % i
 	var h := EUI.hbox(row, 2)
-	var kp := _option(h, "Kind", 96)
+	var kp := _option(h, "Kind", 99)
 	for j in Diplo.KINDS.size():
 		kp.add_item(LABELS[j])
 	kp.set_item_disabled(Diplo.EMBARGO, targets().is_empty())
@@ -255,7 +255,7 @@ func _term_row(i: int) -> void:
 	if not lim.is_empty():
 		for by in [-5, -1, 0, 1, 5]:
 			if by == 0:
-				var n := EUI.cell(h, _amount(k, int(q.n)), 22)
+				var n := EUI.cell(h, _amount(k, int(q.n)), 20)
 				n.name = "N"
 				n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				continue
