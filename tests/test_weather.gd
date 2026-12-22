@@ -462,7 +462,7 @@ func test_weather_save_round_trip_and_refusal(t) -> void:
 		s.step()
 	t.check(_has_wx(s), "weather on: no wx entry in the hash")
 	var text: String = SaveSystem.to_json(s, 1)
-	t.check(text.contains("\"version\": %d" % SaveSystem.WEATHER_SAVE_VERSION) and SaveSystem.WEATHER_SAVE_VERSION == 9,
+	t.check(int(JSON.parse_string(text)["version"]) == SaveSystem.WEATHER_SAVE_VERSION and SaveSystem.WEATHER_SAVE_VERSION == 9,
 		"a live-weather save is not v9")
 	var b = Sim.new()
 	var err: String = SaveSystem.from_json(text, b)
@@ -495,7 +495,7 @@ func test_weather_save_round_trip_and_refusal(t) -> void:
 	p.wx_pending = true
 	var pt: String = SaveSystem.to_json(p, 1)
 	var q = Sim.new()
-	t.check(pt.contains("\"version\": 9") and SaveSystem.from_json(pt, q) == "" and q.wx_pending and not q.weather_on,
+	t.check(int(JSON.parse_string(pt)["version"]) == 9 and SaveSystem.from_json(pt, q) == "" and q.wx_pending and not q.weather_on,
 		"a pending-switch save does not round trip as v9")
 	# sun on + weather on: still v9 (both keys)
 	p.sun_on = true
