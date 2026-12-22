@@ -197,7 +197,7 @@ func scene_test_ui_left_army_panel_beside_building_panel(t) -> void:
 		var b: Dictionary = MC._barracks(rig)
 		var box: Control = m.hud_colony.panel
 		var least := box.custom_minimum_size
-		var had: Array = Array(rig[1].colony.stock)   # the rig's storage is over full
+		var had = rig[1].colony.stock.duplicate()   # the rig's storage is over full
 		for full in [false, true]:
 			for i in had.size():
 				rig[1].colony.stock[i] = had[i] if full else 0
