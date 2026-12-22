@@ -235,6 +235,34 @@ func test_free_crew_gather_food_when_low(t) -> void:
 	_pub_food(s, 0)
 	t.check(h._crew_gather() == Defs.Res.FOOD, "food low, no site: free crew pick berries for the public")
 
+## Lane econ-levels: hired against a food shortage, the free crew all searched round the crate and shared its one dry
+## mark, so they stood still once those berries were picked. After the charter they go on near their own home, at the
+## crew's pace; before the charter (food by the home is the family's) and with the home's berries gone too, they do not.
+func test_crew_picks_by_home_when_the_crate_is_dry(t) -> void:
+	var s = _world(SEED + 3)
+	var h = _host(s)
+	var cit = s.colony.cit
+	var crew := _crew(s, 2)
+	var a = s.colony.agent(int(crew[0])) if crew.size() > 0 else null
+	var bid := _build(s, "shelter")
+	if a == null or bid <= 0:
+		t.check(false, "setup: crew %d, shelter %d" % [crew.size(), bid])
+		return
+	var hid := int(a.hh)
+	s.colony.building(bid)["own"] = hid
+	cit.hh.home[hid] = bid
+	a.task = {}
+	cit.mark_dry(0, Defs.Res.FOOD, Defs.DAY_TICKS, false)
+	t.check(not h._crew_food_home(a) and a.task.is_empty(), "before the charter: not the family's berries")
+	cit.chartered = true
+	t.check(h._crew_hand(a, Defs.Res.FOOD), "the crate is dry: the crew member still finds work")
+	var tk := int(a.task.get("t", -1))
+	t.check(tk >= 0 and s.world.tile(tk % Defs.WORLD_W, tk / Defs.WORLD_W) == Defs.Terrain.BUSH, "and it is berries, got %s" % str(a.task))
+	t.check(not a.task.has("cm"), "at the crew's pace, as round the crate")
+	a.task = {}
+	cit.mark_dry(hid, Defs.Res.FOOD, Defs.DAY_TICKS, false)
+	t.check(not h._crew_food_home(a) and a.task.is_empty(), "none by the home either: no berries")
+
 ## Lockstep: two machines, the same setup, the same steps: the same people at the same jobs, the same canonical state.
 func test_food_first_lockstep_pair(t) -> void:
 	var picks: Array = []

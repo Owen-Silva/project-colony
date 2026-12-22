@@ -1819,13 +1819,28 @@ func _crew_hand(a: Dictionary, r: int) -> bool:
 		var g: int = r if k == 0 else int(CREW_HAND_ORDER[k - 1])
 		if k > 0 and g == r:
 			continue
-		if cit.commons_dry(0, g) or _hand_stocked(g):
+		if _hand_stocked(g):
+			continue
+		if cit.commons_dry(0, g):
+			if g == Defs.Res.FOOD and _crew_food_home(a):
+				return true
 			continue
 		if _commons_task(a, g, 0):
 			return true
 		if c.room_for(g) > 0:
 			cit.mark_dry(0, g, COMMONS_FOOD_DRY_TICKS if g == Defs.Res.FOOD else COMMONS_DRY_TICKS, false)
 	return false
+
+## Lane econ-levels: after the charter, with no berries left round the crate, a crew member picks near their own home, as
+## the out-of-work gatherers do (hungry_hands). Before, every free crew hand shared the crate's one dry mark: six people
+## hired against a food shortage stood still while the berries by their homes hung, and the town ate less than before.
+## The load is the public's (citizens.deposit) and the pace the crew's own, as round the crate.
+func _crew_food_home(a: Dictionary) -> bool:
+	var hid := int(a.get("hh", 0))
+	if not cit.chartered or hid <= 0 or home_of(a) == null or not _commons_task(a, Defs.Res.FOOD, hid):
+		return false
+	a.task.erase("cm")
+	return true
 
 ## Lane cit-idle4 (idle_mode bit 16384; round 4c measure: free crew hands gathered logs whenever there was room, the
 ## public logs reached 4,380 on player s1 and 15,941 on default s7, the town storage stood full all game and every
