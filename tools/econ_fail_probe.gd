@@ -53,6 +53,15 @@ static func _stock_line(e, fid: int) -> String:
 	return s + "out=%d S=%d plan=%d short%d%% lq=%d" % [int(fm.last_off[fid]) + int(fm.inv_out[fid]), int(fm.sales_ema[fid]),
 		int(fm.rate_mu[fid]) * DE.HOURS_PER_DAY / 1000, int(e.market.short_bp[o]) / 100, int(fm.loss_q[fid])]
 
+## Does fid stand still for want of an input: none in store and at least half of what that market is asked for is missing?
+static func _starved(e, fid: int) -> bool:
+	var fm = e.firms
+	var si: int = fm.kind[fid]
+	for k in int(fm.s_nin[si]):
+		if int(fm.inv_in[fid * DE.MAX_INPUTS + k]) == 0 and int(e.market.short_bp[fm.s_in_g[si * DE.MAX_INPUTS + k]]) >= 5000 and int(fm.last_off[fid]) + int(fm.inv_out[fid]) == 0:
+			return true
+	return false
+
 static func _staff_of(e, fid: int) -> int:
 	var w = 0
 	for c in DE.WORK_CLS:
@@ -212,6 +221,8 @@ func _fail_line(e, seed: int, d: int, fid: int, h: Array, b: Array, g: Array, dd
 		line = "never_opened"
 	elif "occ" in fm and si == fm._house_si() and last[3] >= 0 and dd == d:
 		line = "no_tenants"
+	elif _starved(e, fid):
+		line = "no_inputs"
 	elif rev >= pay + itr and itr * 4 > rev:
 		line = "debt"
 	elif int(fm.ref_sales[fid]) > 0 and int(fm.sales_ema[fid]) * 2 < int(fm.ref_sales[fid]):
