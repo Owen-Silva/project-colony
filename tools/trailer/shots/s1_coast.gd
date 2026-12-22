@@ -22,14 +22,27 @@ func setup() -> void:
 			note("coast %.2f at %s" % [e[0], e[1]])
 		at = got[mini(int(arg("pick", 0)), got.size() - 1)][1] if not got.is_empty() else col.home
 	note("place %s calm=%.2f" % [at, calm_air(at, 32)])
-	hero_to(Vector2(at) + Vector2(0, 90) if arg("hero") == "" else Vector2(at))
+	hero_to(Vector2(at) + Vector2(0, float(arg("away", 24))) if arg("hero") == "" else Vector2(at))
 	reveal(at, 70)
-	run(2)
+	_herd(at + Vector2i(int(arg("hx", 4)), int(arg("hy", 0))), int(arg("herd", 6)))
+	run(int(arg("pre", 90)))
 	sim.day_time = int(Defs.DAY_TICKS * float(arg("day", 0.012)))
 	_at = Vector2(at)
 	look(_at, float(arg("zoom", 2)))
 
+## The game keeps a few wild grazers round the hero; here a herd of them stands on the grass near `p` and wanders.
+func _herd(p: Vector2i, n: int) -> void:
+	var spots: Array = []
+	for y in range(-7, 8):
+		for x in range(-9, 10):
+			if terrain(p.x + x, p.y + y) == T.GRASS and (x + y * 3) % 4 == 0:
+				spots.append(Vector2i(x, y))
+	spots.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
+	for k in mini(n, spots.size()):
+		sim.creatures.spawn(Defs.Creature.GRAZER, Vector2i(posmod(p.x + spots[k].x, Defs.WORLD_W), p.y + spots[k].y))
+	note("herd of %d near %s" % [mini(n, spots.size()), p])
+
 var _at := Vector2.ZERO
 
 func frame(i: int) -> void:
-	look(_at + Vector2(float(i - frames / 2) / (Defs.TILE_PX * main.zoom), 0.0), main.zoom)
+	look(_at + Vector2(float(i - frames / 2) * float(arg("pan", 1)) / (Defs.TILE_PX * main.zoom), 0.0), main.zoom)
