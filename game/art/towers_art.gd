@@ -24,7 +24,7 @@ const VIOLET := [Color("#1f1a48"), Color("#35307c"), Color("#5148a8"), Color("#7
 const LIT = P.LIT
 const LIT_HI = P.LIT_HI
 
-const DRAWN := {"works": [6, 7], "farm": [6], "storage": [6]}
+const DRAWN := {"works": [6, 7], "farm": [6], "storage": [6], "power": [6, 7]}
 
 static func drawn(fam: String, l: int) -> bool:
 	return (DRAWN.get(fam, []) as Array).has(l)
@@ -35,6 +35,8 @@ static func image(fam: String, l: int, kind: String, seed: int, acc: Array) -> I
 		"farm_6": return _farm6(seed)
 		"storage_6": return _storage6(seed)
 		"works_7": return _works7(kind, seed, acc)
+		"power_6": return _power6(seed)
+		"power_7": return _power7(seed)
 	return null
 
 # ---------- shared parts ----------
@@ -692,3 +694,144 @@ static func _arms(im: Image, x: int, y: int, w: int, h: int, seed: int, acc: Arr
 		Px.rect(im, ax + 6, y + h - 10, 6, 1, acc[3])
 	for k: int in [x + 20, x + 38]:
 		Px.rect(im, k, y + 2, 1, h - 4, CERAMIC[2])
+
+# ---------- power ----------
+
+## A field of mirrors round a tower that burns white at the top.
+static func _power6(seed: int) -> Image:
+	var by := 178
+	var im := LA._cv(by)
+	var fb := by - 44
+	var g := B._lay(im)
+	Px.rect(g, 3, fb - 4, 98, by - fb + 3, P.SAND[2])
+	Px.rect(g, 3, fb - 4, 98, 1, P.SAND[3])
+	for i in 60:
+		Px.rect(g, 4 + Px.hash3(i, seed, 31) % 94, fb + Px.hash3(i, seed, 32) % (by - fb - 4), 2, 1, P.SAND[1])
+	B._stamp(im, g)
+	# the tower: a tall concrete cone, the receiver, a steel cap
+	var t := B._lay(im)
+	LA._taper(t, 52, 34, fb, 13, 27, CONCRETE)
+	for k in range(48, fb - 30, 16):
+		var hw := roundi(lerpf(13.0, 27.0, float(k - 34) / float(fb - 34))) / 2
+		Px.rect(t, 52 - hw, k, hw * 2, 2, METAL[3] if k % 32 == 16 else CONCRETE[1])
+	B._stamp(im, t)
+	var c := B._lay(im)
+	B._box(c, 42, 30, 20, 5, METAL[4], METAL[3], METAL[1])
+	Px.rect(c, 44, 12, 16, 18, LIT)
+	Px.rect(c, 44, 12, 9, 18, LIT_HI)
+	for k in range(47, 60, 4):
+		Px.rect(c, k, 12, 1, 18, METAL[2])
+	B._box(c, 42, 8, 20, 5, METAL[4], METAL[3], METAL[1])
+	Px.rect(c, 51, 1, 2, 7, METAL[2])
+	B._stamp(im, c)
+	Px.rect(im, 51, 0, 2, 2, P.BEACON)
+	for k: int in [-1, 1]:                       # short rays either side of the receiver
+		for j in 3:
+			Px.line(im, 52 + k * 13, 15 + j * 6, 52 + k * (19 - absi(j - 1) * 2), 13 + j * 8, P.WHEAT[3])
+	# the turbine hall under it, blue glass between steel frames, and the switchyard
+	var h := B._lay(im)
+	LA._deck(h, 6, fb - 50, 62, 12, METAL, CONCRETE, seed + 2)
+	_wall(h, 6, fb - 38, 62, 38, GLASS, 7, 9, 30, seed + 11, 4)
+	for k: int in [6, 25, 45, 65]:
+		Px.rect(h, k, fb - 38, 3, 38, METAL[3])
+		Px.rect(h, k + 2, fb - 38, 1, 38, METAL[1])
+	_band(h, 6, fb - 38, 62, 4, METAL)
+	Px.rect(h, 6, fb - 3, 62, 3, METAL[1])
+	B._stamp(im, h)
+	var vent := B._lay(im)                       # the steam pipe: industry_view.gd smokes 16 right, 92 up
+	_pipe(vent, 66, by - 91, fb, 5, METAL)
+	B._box(vent, 65, by - 92, 7, 4, METAL[4], METAL[3], METAL[1])
+	B._stamp(im, vent)
+	for k in 3:                                 # roof fans
+		var fan := B._lay(im)
+		Px.shaded_ellipse(fan, 16.0 + k * 20, fb - 44.0, 7.0, 4.0, METAL, 1, 4)
+		Px.ellipse(fan, 16.0 + k * 20, fb - 44.0, 4.0, 2.0, P.INK_SOFT)
+		B._stamp(im, fan)
+	for k in 2:
+		var tr := B._lay(im)
+		var x := 73 + k * 14
+		B._box(tr, x, fb - 17, 11, 17, METAL[3], METAL[2], METAL[1])
+		for j in range(fb - 13, fb - 3, 3):
+			Px.rect(tr, x + 1, j, 9, 1, METAL[1])
+		for j: int in [x + 2, x + 7]:
+			Px.rect(tr, j, fb - 24, 2, 7, P.ROOF[2])
+			Px.rect(tr, j, fb - 24, 1, 7, P.ROOF[3])
+		B._stamp(im, tr)
+	# the mirrors, rows turned to the tower
+	for row in 3:
+		var n := 5 + row % 2
+		for i in n:
+			var x := 52 + (2 * i - n + 1) * 8
+			_mirror(im, x, fb + 9 + row * 14, signi(52 - x))
+	return im
+
+## One heliostat, 13 x 9, on its post: blue glass that shows the sky.
+static func _mirror(im: Image, cx: int, foot: int, lean: int) -> void:
+	var m := B._lay(im)
+	Px.rect(m, cx, foot - 4, 2, 4, METAL[1])
+	Px.poly(m, B._pv([cx - 6 + lean, foot - 11, cx + 7 + lean, foot - 11, cx + 7 - lean, foot - 3, cx - 6 - lean, foot - 3]), GLASS[3])
+	Px.poly(m, B._pv([cx - 4 + lean, foot - 10, cx + 1 + lean, foot - 10, cx - 3, foot - 4, cx - 6, foot - 4]), GLASS[5])
+	Px.line(m, cx + 5, foot - 10, cx + 1, foot - 4, GLASS[4])
+	B._stamp(im, m)
+
+## The fusion plant: a white ring as wide as the lot, a small sun held in the middle, on a violet hall.
+static func _power7(seed: int) -> Image:
+	var by := 196
+	var im := LA._cv(by)
+	var fb := by - 8
+	var hall := fb - 52
+	var cy := hall - 52
+	WA._apron(im, by, fb, CERAMIC, seed)
+	for sx: int in [-1, 1]:                      # two buttresses hold the ring
+		var bt := B._lay(im)
+		Px.poly(bt, B._pv([52 + sx * 49, hall + 2, 52 + sx * 30, hall + 2, 52 + sx * 42, cy - 2, 52 + sx * 48, cy - 8]), CERAMIC[3 if sx < 0 else 2])
+		Px.line(bt, 52 + sx * 49, hall, 52 + sx * 48, cy - 6, CERAMIC[4 if sx < 0 else 1], 1)
+		B._stamp(im, bt)
+	var ring := B._lay(im)
+	Px.shaded_ellipse(ring, 52.0, float(cy), 46.0, 46.0, CERAMIC, 1, 4)
+	Px.ellipse(ring, 52.0, float(cy), 34.0, 34.0, CERAMIC[1])
+	Px.ellipse(ring, 52.0, float(cy), 32.0, 32.0, VIOLET[0])
+	Px.ellipse(ring, 52.0, float(cy), 26.0, 26.0, VIOLET[1])
+	Px.ellipse(ring, 52.0, float(cy), 18.0, 18.0, VIOLET[2])
+	Px.ellipse(ring, 52.0, float(cy), 12.0, 12.0, VIOLET[3])
+	for a in 12:                                 # copper coils round the ring
+		var g := (float(a) + 0.5) * TAU / 12.0
+		var u := Vector2(cos(g), sin(g))
+		var v := Vector2(-u.y, u.x)
+		var c := Vector2(52.0, float(cy))
+		Px.poly(ring, PackedVector2Array([c + u * 33.0 - v * 4.0, c + u * 33.0 + v * 4.0, c + u * 47.0 + v * 5.0, c + u * 47.0 - v * 5.0]), P.BRASS[2] if u.x + u.y < 0.3 else P.BRASS[1])
+		Px.poly(ring, PackedVector2Array([c + u * 33.0 - v * 4.0, c + u * 33.0 - v * 2.0, c + u * 47.0 - v * 3.0, c + u * 47.0 - v * 5.0]), P.BRASS[3] if u.x + u.y < 0.3 else P.BRASS[2])
+	B._stamp(im, ring)
+	var core := Vector2(52.0, float(cy))
+	for a in 6:                                  # threads of plasma from the core to the wall
+		var g := float(a) * TAU / 6.0 + 0.35
+		var p := core
+		for k in range(1, 6):
+			var q := core + Vector2(cos(g + (0.16 if k % 2 == 0 else -0.16)), sin(g + (0.16 if k % 2 == 0 else -0.16))) * float(k) * 6.0
+			Px.line(im, int(p.x), int(p.y), int(q.x), int(q.y), VIOLET[4] if k < 4 else VIOLET[3])
+			p = q
+	Px.ellipse(im, 52.0, float(cy), 9.0, 9.0, P.NEON_MID)
+	Px.ellipse(im, 52.0, float(cy), 6.0, 6.0, P.NEON_HI)
+	Px.ellipse(im, 51.0, float(cy - 1), 3.0, 3.0, LIT_HI)
+	var cap := B._lay(im)                        # the crown: a cooling head with three masts
+	B._box(cap, 40, cy - 52, 24, 8, CERAMIC[4], CERAMIC[3], CERAMIC[1])
+	for k: int in [44, 51, 58]:
+		Px.rect(cap, k, cy - 62 - (8 if k == 51 else 0), 2, 10 + (8 if k == 51 else 0), METAL[3])
+	B._stamp(im, cap)
+	Px.rect(im, 51, cy - 72, 2, 2, P.BEACON)
+	_ledge(im, 3, 101, hall, seed + 4, [9, 16, 23, 81, 88, 95])
+	var cr := B._lay(im)                         # the cradle under the ring
+	Px.poly(cr, B._pv([30, hall + 3, 36, hall - 10, 68, hall - 10, 74, hall + 3]), CERAMIC[3])
+	Px.rect(cr, 36, hall - 10, 32, 2, CERAMIC[4])
+	Px.rect(cr, 36, hall - 5, 32, 2, P.BRASS[2])
+	B._stamp(im, cr)
+	_violet(im, 5, hall + 4, 94, fb - hall - 4, 14, 30, seed + 5, P.BRASS)
+	var dr := B._lay(im)
+	B._box(dr, 39, fb - 26, 26, 26, CERAMIC[4], CERAMIC[3], CERAMIC[1])
+	Px.rect(dr, 42, fb - 21, 20, 21, LIT)
+	Px.rect(dr, 42, fb - 21, 20, 3, LIT_HI)
+	Px.rect(dr, 51, fb - 21, 2, 21, CERAMIC[2])
+	B._stamp(im, dr)
+	for k: int in [10, 94]:
+		LA._tree(im, k, by - 2, 5)
+	return im
