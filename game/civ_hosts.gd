@@ -8,9 +8,6 @@ const Raids = preload("res://sim/army/raids.gd")
 const MeView = preload("res://game/me_view.gd")
 const St = CivWar.St
 
-## Same words as Contract.FAR_NATION (lane/ui-words). TODO at the merge: use Contract.civ_title and drop title().
-const FAR_NATION := "A distant nation"
-
 ## Any civ with soldiers called up, on the road, at a town or going home? Almost always no rows at all.
 static func any(sim) -> bool:
 	var cw = sim.civ_war
@@ -59,13 +56,6 @@ static func sig(sim, pid := -1) -> int:
 static func is_met(sim, me: int, cid: int) -> bool:
 	var tr = MeView.trade(sim, me)
 	return tr != null and tr.is_met(cid)
-
-## The civ's name, or "A distant nation" while this player has not met it.
-static func title(sim, me: int, cid: int) -> String:
-	var tr = MeView.trade(sim, me)
-	if tr == null or not tr.is_met(cid):
-		return FAR_NATION
-	return tr.civ_name(sim, cid)
 
 ## The civ's own colour, as on its towns and borders.
 static func color(sim, cid: int) -> Color:

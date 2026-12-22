@@ -1183,7 +1183,7 @@ func _host_row(info: Dictionary) -> void:
 	GameTheme.set_sep(col, 1)
 	row.add_child(col)
 	var coming := st <= CivWar.St.HERE
-	var who := _wrap(col, "%s: %d soldier%s, from their town %d tiles %s" % [CivHosts.title(sim, me, cid), int(info.soldiers),
+	var who := _wrap(col, "%s: %d soldier%s, from their town %d tiles %s" % [Contract.civ_title(sim, cid, MeView.trade(sim, me)), int(info.soldiers),
 		"" if int(info.soldiers) == 1 else "s", host_tiles(info), _compass(info["from"], info["target"])], WARN if coming else null)
 	who.name = "Who"
 	var when := _wrap(col, host_when(info, sim.tick), WARN if coming else null)

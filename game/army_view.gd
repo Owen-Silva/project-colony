@@ -34,6 +34,7 @@ const DefencesSim = preload("res://sim/army/defences.gd")   # v023-outart: TRAP_
 const Raids = preload("res://sim/army/raids.gd")
 const ART = preload("res://game/art/army_art.gd")
 const MeView = preload("res://game/me_view.gd")
+const Contract = preload("res://ui/contract.gd")   # civ_title (a civ I have not met has no name yet)
 const CivHosts = preload("res://game/civ_hosts.gd")   # war-l2: a civ's soldiers on their way to a player (read only)
 const CivWar = preload("res://sim/civs/civ_war.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -1893,7 +1894,7 @@ func _host_cache(army) -> void:
 			"walk": CivHosts.full_walk(info), "fx": int(from[0]), "fy": int(from[1]),
 			"dx": Defs.wrap_dx(int(edge[0]), int(from[0])), "dy": int(edge[1]) - int(from[1]),
 			"tx": int(tgt[0]), "ty": int(tgt[1]), "n": int(info.soldiers), "mine": int(info.pid) == me, "fac": fac,
-			"cart": not info.loot.is_empty(), "name": CivHosts.title(sim, me, cid), "label": "", "sec": -2,
+			"cart": not info.loot.is_empty(), "name": Contract.civ_title(sim, cid, MeView.trade(sim, me)), "label": "", "sec": -2,
 			"hx": float(int(edge[0]) * TPX + TPX / 2), "hy": float(int(edge[1]) * TPX + TPX / 2), "seen": false,
 			"kinds": PackedInt32Array(), "camp": Vector2i(-1, -1)}
 		for o: Dictionary in _hosts:           # the same trip in the same state: keep what costs something to work out
