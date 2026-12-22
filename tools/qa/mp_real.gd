@@ -716,6 +716,8 @@ func _host() -> void:
 		for sl in ls.missing():
 			miss.append(String(ls.roster.get(sl, {}).get("name", str(sl))))
 		note("lockstep at the status check: turn %d, stall %d ms, missing %s" % [int(ls.turn), int(ls.stall_ms()), str(miss)])
+	# a guest that stalls on a slow machine puts "Waiting for ..." there for a moment: the count has to come back
+	await until(func(): return status_line().contains("4 players"), 20.0)
 	check("host status line counts players", "Hosting: invite code ... | 4 players", status_line(), status_line().contains("4 players"))
 	await _chip_checks("four_joined", code)
 	await shot("four_joined")

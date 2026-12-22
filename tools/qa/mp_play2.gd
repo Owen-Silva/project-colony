@@ -84,7 +84,7 @@ func _host_letter(to_pid: int) -> void:
 	await qa.frames(4)
 	check("the desk's Letters tab shows the mailbox", "open", str(lui.mailbox.is_open()), lui.mailbox.is_open())
 	await shot("p2_host_mailbox")
-	var wb = lui.mailbox.find_child("Write", true, false)
+	var wb = lui.mailbox.write_btn
 	check("mailbox has a usable Write button", "visible + enabled",
 		"%s" % ("none" if wb == null else "vis %s dis %s" % [wb.is_visible_in_tree(), wb.disabled]),
 		wb != null and wb.is_visible_in_tree() and not wb.disabled)
@@ -236,7 +236,7 @@ func _p2_late() -> void:
 		await qa.click(lui.desk.tab_letters)
 		await qa.frames(4)
 		await shot("p2_late_mailbox")
-		note("late mailbox texts: %s" % str(_texts_under(lui.mailbox)).left(400))
+		note("late mailbox texts: %s" % str(_texts_under(lui.desk.letters_box)).left(400))
 		await clear_ui()
 	await _late_deal()
 	flag("late_done", "ok" if got else "not delivered")
@@ -251,8 +251,11 @@ func _desk_at(pid: int):
 	if not lui.desk.is_open():
 		await qa.click(lui.button)
 		await qa.frames(4)
+	if lui.desk.tab != "players":
+		await qa.click(lui.desk.tab_players)
+		await qa.frames(4)
 	var row = lui.desk.rows.get(pid)
-	if row == null:
+	if row == null or not row.is_visible_in_tree():
 		return null
 	await qa.click(row)
 	await qa.wait(1.0)
@@ -276,6 +279,9 @@ func _host_deal(to_pid: int) -> void:
 		return
 	await qa.click(desk.offer_btn)
 	await qa.frames(4)
+	check("Offer a deal opens the form", "open", str(desk.form.is_open()), desk.form.is_open())
+	if not desk.form.is_open():
+		return
 	var good := 0
 	for i in Commands.GIFTABLE.size():
 		if Letters.gift_free(main.sim.players[my_pid()].colony, int(Defs.Res[String(Commands.GIFTABLE[i]).to_upper()])) >= 12:
