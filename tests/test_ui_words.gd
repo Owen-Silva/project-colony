@@ -16,7 +16,10 @@ const CharterPanel = preload("res://ui/charter_panel.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Charter2T = preload("res://tests/test_charter2.gd")
 const PayT = preload("res://tests/test_econ_pay.gd")
-const CitT = preload("tests/test_citizens_charter.gd")
+const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const CitT = preload("res://tests/test_citizens_charter.gd")
 
 static func _army(t, s):
 	var scr = ArmyScreen.new()
@@ -224,3 +227,60 @@ func scene_test_ui_words_charter_no_remove_hint(t) -> void:
 	h.show_building(s, id)
 	t.check(h._hint.visible, "empty hand: the hint is back")
 	m.get_parent().queue_free()
+
+# --- Fix 3: the Advisor fits the tax rate ---------------------------------------------------------------------------
+
+## The live town, taxes set on the real Taxes & levers page (steppers + Apply), read on the real Overview.
+func scene_test_ui_words_advisor_high_tax(t) -> void:
+	var s = _signed_town()
+	var e = s.colony.econ
+	var scr = EconScreen.new()
+	t.root.add_child(scr)
+	scr.command.connect(func(cmd: Dictionary): s._apply(cmd))
+	scr.open(s)
+	for want_bp in [1500, 6000]:
+		scr.use_fake({})
+		scr.show_page("levers")
+		scr.refresh_current()
+		var pg = scr.pages.levers
+		var st = pg.lv.inc_all.st
+		for i in 200:
+			var d: int = want_bp - int(pg.lv.inc_all.st.value)
+			if d == 0:
+				break
+			st.nudge(signi(d))
+		var ap: Button = pg.find_child("TaxApply", true, false)
+		if not ap.disabled:
+			ap.pressed.emit()
+		t.check(int(e.gov.tax[0]) == want_bp, "the page set the income tax to %d (sim %d)" % [want_bp, int(e.gov.tax[0])])
+		e._snap_dirty = true
+		var sn: Dictionary = e.snapshot().duplicate(true)      # the live numbers, with a town in the red
+		sn.gov.budget["bal_rate"] = -400000000
+		sn.gov.budget["rate_days"] = 5
+		sn.gov.payroll_day = 1000000
+		sn.ind.treasury = 5000000
+		scr.use_fake(sn)
+		scr.show_page("overview")
+		scr.refresh_current()
+		var line: String = scr.pages.overview.advice[0].text
+		t.check(line.begins_with("Budget "), "the first line is the budget: '%s'" % line)
+		if want_bp == 6000:
+			t.check(not line.contains("raise a tax") and line.contains("tax is") and line.contains("cut public wages"),
+				"tax at %s: cut spending or grow, never raise: '%s'" % [EUI.pct(int(e.gov.tax[0])), line])
+		else:
+			t.check(line.contains("raise a tax"), "tax at %s: raising it is fair advice: '%s'" % [EUI.pct(int(e.gov.tax[0])), line])
+		sn = sn.duplicate(true)
+		sn.gov.budget["in_arrears"] = true
+		scr.use_fake(sn)
+		scr.refresh_current()
+		line = scr.pages.overview.advice[0].text
+		t.check(line.begins_with("Behind on the bills") and line.contains("raise taxes") == (want_bp < 4000)
+			and (want_bp < 4000 or line.contains(EUI.pct(int(e.gov.tax[0])))), "behind on the bills, tax %d: '%s'" % [want_bp, line])
+	scr.get_parent().remove_child(scr)
+	scr.free()
+
+static func _signed_town():
+	var s = Charter2T._sim()
+	_finished_hall(s)
+	Sandbox.charter(s, 30)
+	return s
