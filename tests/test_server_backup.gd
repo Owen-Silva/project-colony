@@ -23,7 +23,7 @@ static func _at(s: String) -> int:
 func test_server_backup_names(t) -> void:
 	var now := _at("2026-12-27T18:30:05")
 	t.check(Backup.name_of(now) == "2026-12-27_18-30-05" and Backup.time_of("2026-12-27_18-30-05") == now, "name <-> time (%s)" % Backup.name_of(now))
-	for bad in ["", "backup", "2026-12-27_18-30-05.part", "2026-13-41_18-30-05", "2026-12-27 18-30-05"]:
+	for bad in ["", "backup", "2026-12-27_18-30-05.part", "2026-13-41_18-30-05", "2026-02-29_18-30-05", "2026-12-27_24-30-05", "2026-12-27 18-30-05"]:
 		t.check(Backup.time_of(bad) == -1, "'%s' is not a backup" % bad)
 
 ## A week of play, a backup every 30 minutes for 4 hours a day: the 12 newest plus one per day stay.
@@ -137,6 +137,8 @@ func scene_test_server_backup_restore(t) -> void:
 	t.check(s.save() == "", "saved")
 	var names := Backup.names(wd)
 	t.check(names.size() == 1, "a save makes the first backup (%s)" % [names])
+	t.check(FileAccess.get_file_as_string(Backup.root(wd) + String(names[0]) + "/mp.json").contains(String(s.net.code)),
+		"with the invite code, also on a new world's first run")
 	# The stop file (the host kit's Stop Server): a normal stop, exit 0, the file gone.
 	_put(wd + ServerMain.STOP_FILE, "")
 	s._process(ServerMain.STOP_LOOK_S)
@@ -148,7 +150,7 @@ func scene_test_server_backup_restore(t) -> void:
 	var sim = Sim.new()
 	t.check(store.load_sim(id, sim) == "", "loads")
 	sim.tick = tick0 + 5000
-	store.save_sim(id, sim, "test")
+	store.save_sim(id, sim, 1)
 	var code := FileAccess.get_file_as_string(wd + "mp.json")
 	_put(wd + "mp.json", "{\"code\":\"OTHER\"}")
 	# Held by a running server: refused, nothing changed.
