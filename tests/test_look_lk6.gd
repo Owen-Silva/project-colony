@@ -37,9 +37,16 @@ func scene_test_lk6_birds_fly_capped_with_shadows(t) -> void:
 	var most := 0
 	var shadow_ok := true
 	var per_flock_ok := true
-	for k in 1200:                      # 120 s of day
-		a._process(0.1)
-		most = maxi(most, a._flocks.size())
+	var early := 0                      # flocks started in the first minute
+	var gone := 0                       # flocks that crossed the view and left
+	var up := 0
+	for k in 4800:                      # 40 min of day in 0.5 s steps (29 px of flight each)
+		a._process(0.5)
+		if k < 118:
+			early = a.flocks_spawned
+		gone += 1 if a._flocks.size() < up else 0
+		up = a._flocks.size()
+		most = maxi(most, up)
 		for fl in a._flocks:
 			per_flock_ok = per_flock_ok and int(fl[2]) >= Ambient.FLOCK_BIRDS.x and int(fl[2]) <= Ambient.FLOCK_BIRDS.y
 		var its: Array = a.bird_items()
@@ -51,8 +58,10 @@ func scene_test_lk6_birds_fly_capped_with_shadows(t) -> void:
 			var bd: Rect2 = its[nb][0]
 			shadow_ok = shadow_ok and (its[0][1] as Rect2).position.x >= 3 * Ambient.BIRD_CELL.x \
 				and (its[nb][1] as Rect2).position.x < 3 * Ambient.BIRD_CELL.x and sh.position.x > bd.position.x and sh.position.y > bd.position.y
-	t.check(a.flocks_spawned >= 3, "flocks cross by day (%d in 120 s)" % a.flocks_spawned)
-	t.check(most >= 1 and most <= Ambient.FLOCKS_MAX, "at most %d flocks at once (%d)" % [Ambient.FLOCKS_MAX, most])
+	t.check(a.flocks_spawned >= 40 * 60 / 480 - 1 and a.flocks_spawned <= 40 * 60 / 240 + 1, "a flock every 4-8 minutes by day (%d in 40 min)" % a.flocks_spawned)
+	t.check(early == 0, "no flock in the first minute (%d)" % early)
+	t.check(most == 1, "never more than one flock at once (%d)" % most)
+	t.check(gone >= a.flocks_spawned - 1, "each flock crosses and leaves (%d of %d gone)" % [gone, a.flocks_spawned])
 	t.check(per_flock_ok, "2-5 birds per flock")
 	t.check(shadow_ok, "one ground shadow per bird, drawn first, down-right of it")
 	t.check(_items(a) == items0, "no per-bird nodes (canvas items %d -> %d)" % [items0, _items(a)])
@@ -225,7 +234,9 @@ static func _feed(a, secs: float) -> void:
 	for cy in 6:
 		for cx in 10:
 			a.add_mist_cell(Vector2(cx * 96 + 48, cy * 96 + 48), Vector2i(cx, cy), Ambient.MistKind.SHORE_LAND)
-	_step(a, secs)
+	_step(a, secs - 5.0)
+	a.spawn_flock()                     # the first flock of its own comes after 1-3 min
+	_step(a, 5.0)
 
 func scene_test_lk6_one_item_per_layer_toggles_same_seed(t) -> void:
 	Ambient.reset_layers()
