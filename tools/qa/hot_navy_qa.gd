@@ -403,6 +403,7 @@ func place(kind: String, near: Vector2i) -> void:
 
 func _run() -> void:
 	qa = QaLib.new(self, out)
+	qa.main = main
 	await qa.frames(30)
 	if not build_world():
 		_finish()
