@@ -258,8 +258,10 @@ func summary(sim, cid: int, pid: int) -> Dictionary:
 		"war_in": maxi(0, int(w[WARN]) + DAY - int(sim.tick)) if int(w[WARN]) > 0 and int(w[WAR]) == 0 else 0,
 		"open": open_paper(cid, pid), "signed": papers_of(pid, "signed", cid)}
 
-## Ticks a signed paper still runs, -1 = no end date.
+## Ticks until the answer (an open paper) or the end (a signed one), -1 = no end date.
 static func left(d: Dictionary, t: int) -> int:
+	if is_open(d):
+		return maxi(0, int(d.at) - t)
 	return -1 if int(d.until) >= FAR else maxi(0, int(d.until) - t)
 
 ## Standing it would cost to break term i of a signed paper now (-1 = all of it).
