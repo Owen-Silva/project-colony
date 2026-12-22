@@ -542,6 +542,10 @@ func scene_test_levels_view_people_take_only_free_places(t) -> void:
 	t.root.add_child(view)
 	var fade = TallFade.new()
 	view.add_child(fade)
+	var away := InputEventMouseMotion.new()       # the test before this one left the mouse anywhere: no cursor point here
+	away.position = Vector2(-50, -50)
+	away.global_position = away.position
+	t.root.push_input(away, true)
 	var cc: Vector2 = view.get_viewport().get_visible_rect().size * 0.5
 	var foot := cc + Vector2(0, 200)
 	var s := Sprite2D.new()
@@ -569,7 +573,7 @@ func scene_test_levels_view_people_take_only_free_places(t) -> void:
 	for id in view._ags:                          # all in front of the tower, in the open
 		view._ags[id].n.global_position = foot + Vector2(0, 20)
 	fade.update(0.0, lv, view)
-	t.check(_people_pts(fade) == 0 and fade.fading == 0, "people in the open took %d points" % _people_pts(fade))
+	t.check(_people_pts(fade) == 0 and fade.fading == 0, "people in the open: %d points, %d towers faded, points %s" % [_people_pts(fade), fade.fading, str(fade.pts)])
 	_person(view, 300, foot + Vector2(0, -150))   # farther than they are from nothing: the one hidden still gets his
 	fade.update(0.0, lv, view)
 	t.check(_people_pts(fade) == 1 and fade.fading == 1, "the one hidden colonist got no point")
@@ -599,6 +603,7 @@ func scene_test_levels_view_first_l6_hint_and_ready_sprite(t) -> void:
 	m._attach(s)
 	s.paused = true
 	var v = m.colony_view
+	v.sim = s                                     # main hands it over in its next _process
 	var lvw = v.levels_view
 	v.update_sprites(0.016)
 	lvw.flush()

@@ -175,6 +175,12 @@ func watch_off(what: String, roof: bool) -> void:
 		"%d frames, up to %d towers at once, %d roof-only sightings, worst frame %.0f ms, wrong: %s" % [w_frames, w_seen, w_roof, w_worst, str(w_bad) if not w_bad.is_empty() else "none"])
 
 func raise(b, to: int) -> void:
+	var was: bool = c.tech.sandbox
+	c.tech.sandbox = true         # hook: L6 and L7 are still locked in the game
+	_raise(b, to)
+	c.tech.sandbox = was
+
+func _raise(b, to: int) -> void:
 	while Levels.lv(b) < to:
 		var e := Levels.apply_upgrade(c, Commands.upgrade(s.tick, int(b.id), Levels.lv(b) + 1))
 		if e != "":
@@ -226,6 +232,7 @@ func _run() -> void:
 		towers.append(c.building(id))
 	c.tech.done.erase("skyscrapers")
 	c.tech.done.erase("arcologies")
+	c.tech.sandbox = false   # a sandbox opens every level, and the build dock then asks for its L7 icons by itself
 	main.prefs.path = "user://towersqa_prefs.cfg"
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(main.prefs.path))
 	main._attach(s)
@@ -243,6 +250,7 @@ func _run() -> void:
 	await idle_atlas()
 	check(towers.size() == N, "setup", "%d towers at L5" % N, "%d placed" % towers.size())
 	await early_loading()
+	c.tech.sandbox = true
 	await pan_and_zoom("day")
 	await hero_and_cursor()
 	await people()
