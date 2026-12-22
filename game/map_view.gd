@@ -84,6 +84,7 @@ const Explore = preload("res://sim/explore.gd")
 const CivMarks = preload("res://game/civ_marks.gd")
 const MeView = preload("res://game/me_view.gd")
 const Levels = preload("res://sim/levels.gd")       # v024-simp 6a: the placement ghost at the held level's size
+const MapSun = preload("res://game/map_sun.gd")   # lane sun-l5: the terminator + weather washes over the map
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): land borders on the map
 const CourierLayer = preload("res://game/courier_layer.gd")   # letters: CourierLayer.letters_of(sim) (sim.letters, or a test override)
 var _bm_script: GDScript = null           # game/build_mode.gd, cached on first outpost ghost (claim_centre / outpost_r)
@@ -128,6 +129,7 @@ var _terrain: Control
 var _overlay: Control
 var _fogbg: Control
 var _fog: Control
+var _sun: Control             # lane sun-l5 (game/map_sun.gd)
 var _fog_mat: ShaderMaterial
 var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _hint: Label                    # first label of the key list (MapKeys)
@@ -199,6 +201,8 @@ func _ready() -> void:
 	_fog.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR     # smooth cell edges
 	_fog.draw.connect(_draw_fog)
 	add_child(_fog)
+	_sun = MapSun.new()
+	add_child(_sun)
 	_overlay = Control.new()
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -705,6 +709,7 @@ func update_frame(_delta: float) -> void:
 	set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, float(maxi(1, GameTheme.scale_for(size) - 1)))
 	_fogbg.queue_redraw()
 	_fog.queue_redraw()
+	_sun.update(sim, mcx, mcy, ppt, size, _delta)
 	if power_overlay and _power_legend != null and sim != null and "power" in (MeView.colony(sim, me) if is_mp(sim) else sim.colony):
 		var src := PowerOverlay.summary(sim, me)
 		if src != _legend_src:
@@ -1123,7 +1128,8 @@ class Regions extends RefCounted:
 		var ps = s.get(&"players") if s != null else null
 		return ps != null and ps.size() > 1
 	var regions := {}          # Vector2i(region x wrapped, region y) -> [terrain Image, its texture, deposit Image,
-	                           # its texture, fog Image, its texture, chunk bits (_fog_build), fog runs (null = redo)]
+	                           # its texture, fog Image, its texture, chunk bits (_fog_build), fog runs (null = redo),
+	                           # ore rects {chunk's Vector2i texel corner: [Rect2i]}, their ArrayMesh (null = no ore)]
 	var built := {}            # chunk key -> true
 	var pending: Array = []    # chunk keys waiting to be blitted
 	var queued := {}           # the same keys, for O(1) lookups
@@ -1134,6 +1140,7 @@ class Regions extends RefCounted:
 	var _spent_tick := 0
 	var ex                     # sim.explore (null: a sim without exploration = everything shown)
 	var fog_updates := 0       # fog texture uploads (debug/bench)
+	var ore_updates := 0       # deposit textures re-uploaded (tests)
 	var resets := 0            # reset() calls (the world fog's cache starts over)
 	var fog_log = null         # world fog (lane world-fog2): {} -> chunk key: mask of explored cells changed since
 	                           # its last read (bit = cy * 8 + cx; -1 = the whole chunk). null = off
@@ -1150,10 +1157,12 @@ class Regions extends RefCounted:
 	## deposit layer, chunk at texel (ox, oy)): DEP_NONE everywhere, DEP_ID + kind - 1 on ore tiles
 	## (+ 2 once the colony used the deposit up). Pure world data (seeded, wrap-safe). The terrain
 	## id image stays exactly the World's tiles; the layer is drawn over it with the same palette.
-	func stamp_deposits(dep: Image, x0: int, y0: int, n: int, ox: int, oy: int) -> void:
+	## Returns the texel rects that hold ore, one per deposit: only those are drawn (_ore_mesh).
+	func stamp_deposits(dep: Image, x0: int, y0: int, n: int, ox: int, oy: int) -> Array:
+		var rects: Array = []
 		dep.fill_rect(Rect2i(ox, oy, n, n), Color(DEP_NONE / 255.0, 0, 0))
 		if not sim.world.has_method("deposits_in_rect"):
-			return
+			return rects
 		for d in sim.world.deposits_in_rect(x0 - Defs.DEPOSIT_CELL, y0 - Defs.DEPOSIT_CELL, n + 2 * Defs.DEPOSIT_CELL, n + 2 * Defs.DEPOSIT_CELL):
 			var used: bool = _dep_colony().deposit_left(int(d.id)) <= 0
 			if used:
@@ -1164,11 +1173,44 @@ class Regions extends RefCounted:
 			if clx < n and int(d.cy) >= y0 and int(d.cy) < y0 + n:
 				dep_marks[int(d.id)] = [Vector2(int(d.cx) + 0.5, int(d.cy) + 0.5), int(d.kind)]
 			var col := Color(id / 255.0, 0, 0)
+			var lo := Vector2i(n, n)
+			var hi := Vector2i(-1, -1)
 			for t: Vector2i in d.tiles:
 				var lx := posmod(t.x - x0, Defs.WORLD_W)
 				var ly := t.y - y0
 				if lx < n and ly >= 0 and ly < n:
 					dep.set_pixel(ox + lx, oy + ly, col)
+					lo = lo.min(Vector2i(lx, ly))
+					hi = hi.max(Vector2i(lx, ly))
+			if hi.x >= 0:
+				rects.append(Rect2i(Vector2i(ox, oy) + lo, hi - lo + Vector2i.ONE))
+		return rects
+
+	## The region's ore as one mesh in tiles (a quad per rect of reg[8], drawn with the deposit texture). The layer
+	## was a second full pass over the map, nearly all of it transparent: it cost as much as the terrain itself.
+	static func _ore_mesh(by_chunk: Dictionary) -> ArrayMesh:
+		var v := PackedVector2Array()
+		var uv := PackedVector2Array()
+		var ix := PackedInt32Array()
+		for rects: Array in by_chunk.values():
+			for r: Rect2i in rects:
+				var a := Vector2(r.position)
+				var b := Vector2(r.end)
+				var k := v.size()
+				for c: Vector2 in [a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)]:
+					v.append(c)
+					uv.append(c / REGION)
+				ix.append_array([k, k + 1, k + 2, k, k + 2, k + 3])
+		if v.is_empty():
+			return null
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = v
+		arr[Mesh.ARRAY_TEX_UV] = uv
+		arr[Mesh.ARRAY_INDEX] = ix
+		var m := ArrayMesh.new()
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		return m
 
 	## Deposit id at world tile (x, y) as drawn on the map (DEP_NONE = none / not built yet).
 	func dep_texel(x: int, y: int) -> int:
@@ -1338,6 +1380,7 @@ class Regions extends RefCounted:
 		var t0 := Time.get_ticks_usec()
 		var exd: Dictionary = _masks()
 		var touched := {}
+		var ore := {}                  # regions whose deposit layer changed (true: their rects too)
 		var n := Defs.CHUNK_SIZE
 		var wc := Defs.WORLD_WIDTH_CHUNKS
 		while not pending.is_empty() and (touched.is_empty() or Time.get_ticks_usec() - t0 < budget_usec):
@@ -1364,14 +1407,19 @@ class Regions extends RefCounted:
 				ri.fill_rect(Rect2i(0, REGION, REGION, REGION), Color(0, 0, 0))   # biome half: TEMPERATE
 				var di := Image.create_empty(REGION, REGION, false, Image.FORMAT_R8)
 				di.fill(Color(DEP_NONE / 255.0, 0, 0))
-				reg = [ri, null, di, null, null, null, null, null]
+				reg = [ri, null, di, null, null, null, null, null, {}, null]
 				_fog_build(rk, reg)                         # fog image (reg[4]) + chunk bits (reg[6])
 				regions[rk] = reg
 			var ox := (cx * n) % REGION
 			var oy := (cy * n) % REGION
 			(reg[0] as Image).blit_rect(img, Rect2i(0, 0, n, n), Vector2i(ox, oy))
 			_stamp_biomes(reg[0], cx, cy, ox, oy, n)
-			stamp_deposits(reg[2], cx * n, cy * n, n, (cx * n) % REGION, (cy * n) % REGION)
+			var ok := Vector2i(ox, oy)
+			var had: Array = reg[8].get(ok, [])
+			var rects := stamp_deposits(reg[2], cx * n, cy * n, n, ox, oy)
+			if not rects.is_empty() or not had.is_empty():
+				ore[rk] = ore.get(rk, false) or rects != had
+				reg[8][ok] = rects
 			touched[rk] = true
 			built[ck] = true
 			chunks_built += 1
@@ -1383,7 +1431,11 @@ class Regions extends RefCounted:
 				reg[5] = ImageTexture.create_from_image(reg[4])
 			else:
 				(reg[1] as ImageTexture).update(reg[0])
-				(reg[3] as ImageTexture).update(reg[2])
+				if ore.has(rk):
+					(reg[3] as ImageTexture).update(reg[2])
+					ore_updates += 1
+			if ore.get(rk, false):
+				reg[9] = _ore_mesh(reg[8])
 
 	## The chunk's biome ids into the region image's lower half (the palette row per tile; view only). A chunk in
 	## one biome (most of them) is one fill_rect; gen 1 worlds (no biome layer, every tile TEMPERATE) keep the
@@ -1598,7 +1650,7 @@ class Regions extends RefCounted:
 
 	## Draw the regions that overlap a view of `view_size` px centred on tile (mcx, mcy) at ppt px
 	## per tile, onto `ci` (whose material is map.gdshader, mode 0). One textured rect per region
-	## (+ one for its ore deposits).
+	## (+ one mesh for its ore deposits, only where there is ore).
 	func draw(ci: CanvasItem, view_size: Vector2, mcx: float, mcy: float, ppt: float) -> void:
 		var c := view_size * 0.5
 		var x0 := mcx - c.x / ppt
@@ -1612,7 +1664,8 @@ class Regions extends RefCounted:
 					continue
 				var p := Vector2(c.x + (rx * REGION - mcx) * ppt, c.y + (ry * REGION - mcy) * ppt)
 				ci.draw_texture_rect_region(reg[1], Rect2(p, Vector2(REGION, REGION) * ppt), TERRAIN_SRC)   # its biomes: the lower half
-				ci.draw_texture_rect(reg[3], Rect2(p, Vector2(REGION, REGION) * ppt), false)   # ore deposits
+				if reg[9] != null:
+					ci.draw_mesh(reg[9], reg[3], Transform2D(0.0, Vector2(ppt, ppt), 0.0, p))   # ore deposits
 
 	## The fog pass over the terrain (material map.gdshader mode 1, LINEAR filter), the only fog layer:
 	## every region in view. A built region = its fog runs (fog_runs): mixed chunks show their part of

@@ -14,6 +14,8 @@ extends Node
 const Defs = preload("res://sim/defs.gd")
 const MeView = preload("res://game/me_view.gd")
 const AudioExit = preload("res://game/audio/audio_exit.gd")
+const WeatherView = preload("res://game/weather_view.gd")   # lane sun-l5: the weather where you listen
+const Weather = preload("res://sim/weather.gd")
 const T = Defs.Terrain
 
 const TICK_S := 0.25
@@ -107,18 +109,22 @@ func tick() -> void:
 	if s == null or sim == null or not s.enabled or not main.playing or main.title.visible or s.group_silent("ambience"):
 		_apply(s)
 		return
-	var night: bool = sim.is_night()
-	var storm: bool = sim.storm_t > 0
 	var ear := listener_tile()
+	# lane sun-l5: the listener's local night and weather (sun off: the one clock; weather off: today's storm, which
+	# WeatherView.here reports as severe rain, so rain + wind + thunder exactly as before).
+	var night: bool = sim.is_night_at(ear.x)
+	var wx: Vector2i = WeatherView.here(sim, ear.x, ear.y)
+	var storm: bool = wx.x == Weather.RAIN or wx.x == Weather.GALE
 	var ground: int = sim.world.tile(ear.x, ear.y) if sim.world != null else T.GRASS
 	var bed := biome_bed(ground)
-	var beds := BED_DAY_STORM if storm else 1.0
+	var beds := BED_DAY_STORM if storm else (0.5 if wx.x == Weather.SNOW else (0.7 if wx.x == Weather.FOG else 1.0))
 	want["amb_night" if night else "amb_day"] = beds
 	if bed != "":
 		want[bed] = beds * (0.5 if night else 1.0)
 	if storm:
-		want["amb_rain"] = 1.0
-		want["amb_wind"] = 1.0
+		want["amb_rain"] = 1.0 if wx.x == Weather.RAIN else 0.6
+	if storm or wx.x == Weather.SNOW:
+		want["amb_wind"] = 1.0 if wx.x != Weather.SNOW else 0.6
 	if ear != _tile:
 		_tile = ear
 		_water = _near_water(sim, ear)
@@ -130,7 +136,7 @@ func tick() -> void:
 	_apply(s)
 	# one-shots
 	if storm:
-		if _rng.randf() < THUNDER_CHANCE:
+		if wx.x == Weather.RAIN and wx.y >= 2 and _rng.randf() < THUNDER_CHANCE:
 			s.play("amb_thunder")
 	elif night:
 		if _rng.randf() < OWL_CHANCE:

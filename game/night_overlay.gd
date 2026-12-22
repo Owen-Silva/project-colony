@@ -17,8 +17,10 @@ const Grade = preload("res://game/art/grade.gd")
 const Art = preload("res://game/art/art.gd")
 const Industry = preload("res://game/art/recipes/industry.gd")
 const MeView = preload("res://game/me_view.gd")
+const WeatherView = preload("res://game/weather_view.gd")   # lane sun-l5: rain / snow / fog / wind / edge haze
 const MAX_LIGHTS := 32
-const MAX_DARK := 0.78              # grade darkness at full night (the approved sample's night)
+const MAX_DARK := 0.65              # grade darkness at full night (lane sun-l5 LK7: was 0.78, the art sample's; lifted by looking)
+const NIGHT_LIFT := 0.15            # lane sun-l5 LK7: deep-night tint brightened this much (hue kept; dusk untouched)
 const HERO_LIGHT_TILES := 3.5
 const FIRE_FLICKER := 0.10
 ## Lit buildings: kind -> [radius tiles, strength, flicker, light point in tiles from the footprint's top-left].
@@ -59,6 +61,7 @@ const WINDOW_JOIN_BIG := 0.5
 ## panes, runway lights and the tower beacon are glow sprites (colony_view.port_views). The beacon blinks:
 ## on for BEACON_ON s every BEACON_PERIOD s.
 const PORT_LIGHTS := 6
+const SHIP_LIGHTS := 6   # LK7: ships' lamps, their own budget after the ports'
 const PORT_GLOW_MARGIN := 160.0     # px (world, x zoom) a port glow's host may sit off screen and still show
 const BEACON_PERIOD := 1.4
 const BEACON_ON := 0.25
@@ -68,7 +71,10 @@ var me := 0                       # MP: whose hero carries the lamp (main sets i
 var rect: ColorRect
 var mat: ShaderMaterial
 var darkness := 0.0               # 0 day .. 1 night (gameplay curve, darkness_at)
+var local_t := 0                  # lane sun-l5: the time of day the view shows (the camera tile's local time; sun off = day_time)
+var sun_edge := false             # lane sun-l5: the screen's edges differ (the shader blends left / centre / right)
 var rain := 0.0
+var weather = WeatherView.new()   # lane sun-l5 (ambience reads it too)
 var light_count := 0              # lights drawn last frame (debug/bench)
 var window_count := 0             # lit window boxes sent last frame (debug/tests)
 var glow_count := 0               # stage 3 glow sprites drawn last frame (debug/tests)
@@ -76,6 +82,7 @@ var _t := 0.0
 var _glow_root: Node2D            # world-space glow sprites over the grade (canvas transform copied per frame)
 var _glows: Array = []            # pooled Sprite2D
 var _port_found: Array[Vector4] = []   # pooled: the port lamps in view this frame (v0.2.3 transport)
+var _ship_found: Array[Vector4] = []   # pooled: the ships' lamps in view (LK7: own budget)
 var _port_centre := Vector2.ZERO       # the screen centre _nearer_centre sorts by
 var _flash: ColorRect
 
@@ -93,6 +100,9 @@ func setup(_world_root: Node2D, _mode: String = "") -> void:
 	Grade.set_keys(mat)                # v0.2.4 LV-E: the level art's KEYED colours glow anywhere at night
 	rect.material = mat
 	add_child(rect)
+	for a: String in OS.get_cmdline_user_args():   # lane sun-l5: --wx=rain|snow|fog|gale|edge forces the view's weather
+		if a.begins_with("--wx="):
+			WeatherView.force = a.trim_prefix("--wx=")
 	_glow_root = Node2D.new()
 	add_child(_glow_root)
 	_flash = ColorRect.new()
@@ -131,14 +141,37 @@ static func tint_at(t: int) -> Color:
 		c = P.TINT_NIGHT.lerp(P.TINT_DAWN, clampf((1.0 - d) / 0.65, 0.0, 1.0))
 	else:
 		c = P.TINT_DAWN.lerp(P.TINT_DAY, clampf(1.0 - d / 0.35, 0.0, 1.0)) if d > 0.0 else P.TINT_DAY
-	return c.lerp(Color.WHITE, 0.55 * (1.0 - smoothstep(0.1, 0.4, d)))
+	c = c.lerp(Color.WHITE, 0.55 * (1.0 - smoothstep(0.1, 0.4, d)))
+	var k := 1.0 + NIGHT_LIFT * smoothstep(0.6, 1.0, d)
+	return Color(c.r * k, c.g * k, c.b * k)
 
 ## main: for tile_to_screen / zoom / screen_center. visible = false hides it (map view, title).
 func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	_t += delta
-	darkness = darkness_at(sim.day_time)
-	var want_rain := 1.0 if sim.storm_t > 0 else 0.0
-	rain = move_toward(rain, want_rain, delta * 0.5)       # ~2 s fade in/out
+	# lane sun-l5 (LK7 camera lag): main moved the camera this frame, but Camera2D pushes its scroll to the viewport only
+	# in its own internal process, after this call. Flush it now so the windows, port lamps and glows below read this
+	# frame's canvas transform (the light pools no longer trail the world by one frame while the camera moves).
+	var cam = main.get("camera")
+	if cam is Camera2D and visible_now and cam.is_inside_tree():
+		cam.force_update_scroll()
+	# lane sun-l5: the real sun. Sun on: the dark and tint are the camera tile's LOCAL time, and the screen's left and
+	# right edges get their own (the shader blends across), so a dusk line can cross the view. Sun off: the one clock.
+	var lt: int = sim.day_time
+	var t_l := lt
+	var t_r := lt
+	var ct = null                                     # the camera's tile (only looked up when the sun or weather needs it)
+	var vh := Vector2.ZERO
+	if main.has_method("screen_to_tile") and (sim.sun_on or WeatherView.force != "" or WeatherView.weather_on(sim)):
+		vh = main.get_viewport().get_visible_rect().size
+		ct = main.screen_to_tile(vh * 0.5)
+	if sim.sun_on and ct != null:
+		lt = sim.local_time_at(ct.x)
+		t_l = sim.local_time_at(main.screen_to_tile(Vector2(0.0, vh.y * 0.5)).x)
+		t_r = sim.local_time_at(main.screen_to_tile(Vector2(vh.x, vh.y * 0.5)).x)
+	local_t = lt
+	darkness = darkness_at(lt)
+	weather.update(sim, ct, delta)                    # lane sun-l5: weather off = today's storm rain (same ~2 s fade)
+	rain = weather.rain
 	rect.visible = visible_now
 	var iv = _industry(main)
 	_update_glows(main, iv, visible_now)
@@ -160,7 +193,10 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	mat.set_shader_parameter("lights", arr)
 	mat.set_shader_parameter("light_count", lights.size())
 	mat.set_shader_parameter("darkness", darkness * MAX_DARK)
-	var wins := _windows(main, vs) if darkness > 0.01 else []
+	var dl := darkness_at(t_l)
+	var dr := darkness_at(t_r)
+	var dark_any := maxf(darkness, maxf(dl, dr))      # wave-b: glass and keyed colours glow at a dark edge while the centre is still day
+	var wins := _windows(main, vs) if dark_any > 0.01 else []
 	window_count = wins.size()
 	var wa := PackedVector4Array()
 	wa.resize(MAX_WINDOWS)
@@ -176,11 +212,28 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	mat.set_shader_parameter("win_tol", 0.07 if main.zoom >= 1.0 else 0.12)
 	mat.set_shader_parameter("win_px", float(main.zoom))
 	var lv = main.colony_view.levels_view if main.colony_view != null and "levels_view" in main.colony_view else null
-	mat.set_shader_parameter("keyed_on", 1 if darkness > 0.01 and lv != null and lv.count() > 0 else 0)
+	mat.set_shader_parameter("keyed_on", 1 if dark_any > 0.01 and lv != null and lv.count() > 0 else 0)
 	mat.set_shader_parameter("key_exact", 1.0 if main.zoom >= 1.0 else 0.0)
-	mat.set_shader_parameter("tint", tint_at(sim.day_time))
+	var tc := tint_at(lt)
+	mat.set_shader_parameter("tint", tc)
+	var tlc := tint_at(t_l)
+	var trc := tint_at(t_r)
+	sun_edge = absf(dl - darkness) + absf(dr - darkness) > 0.002 or not tlc.is_equal_approx(tc) or not trc.is_equal_approx(tc)
+	mat.set_shader_parameter("sun_edge", 1.0 if sun_edge else 0.0)
+	if sun_edge:
+		mat.set_shader_parameter("darkness_lr", Vector2(dl, dr) * MAX_DARK)
+		mat.set_shader_parameter("tint_l", tlc)
+		mat.set_shader_parameter("tint_r", trc)
 	mat.set_shader_parameter("view_size", vs)
 	mat.set_shader_parameter("rain", rain)
+	mat.set_shader_parameter("wind_tilt", weather.wind_tilt)
+	mat.set_shader_parameter("snow", weather.snow)
+	mat.set_shader_parameter("fog", weather.fog)
+	if weather.fog > 0.0:
+		mat.set_shader_parameter("fog_col", weather.fog_col)
+	mat.set_shader_parameter("edge_amt", weather.edge_amt)
+	if weather.edge_amt > 0.0:
+		mat.set_shader_parameter("edge_dir", weather.edge_dir)
 	mat.set_shader_parameter("rain_scale", maxf(1.0, floorf(vs.y / 720.0 * 2.0) / 2.0))
 
 ## Window-glass boxes of lit buildings in viewport px (x0, y0, x1, y1), on screen, nearest the centre
@@ -307,30 +360,38 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 
 ## v0.2.3 transport: the ports' lamp pools into `out` (viewport px), nearest the centre first, at most PORT_LIGHTS,
 ## never past MAX_LIGHTS - 1 (the hero's slot). Lamps light only while it's dark, like lit windows.
+## LK7: ships' lamps (army_view's "army_ships" entry, a String key) get their own SHIP_LIGHTS budget after the
+## ports, so a fleet in harbour no longer puts the quay lamps out.
 func _port_lights(main, out: Array, view: Rect2, centre: Vector2, tpx: float) -> void:
 	var pv = _ports(main)
 	var dk := smoothstep(0.05, 0.5, darkness)
 	if pv == null or pv.is_empty() or dk <= 0.001 or out.size() >= MAX_LIGHTS - 1:
 		return
 	var xf: Transform2D = main.get_viewport().get_canvas_transform()
-	# pooled list; on-screen test before the tree walk (is_visible_in_tree); sort only when more lamps than slots
+	# pooled lists; on-screen test before the tree walk (is_visible_in_tree); sort only when more lamps than slots
 	_port_found.clear()
+	_ship_found.clear()
 	for id in pv:
+		var into: Array[Vector4] = _ship_found if id is String else _port_found
 		for l: Array in pv[id].lamps:
 			var host = l[0]
 			if not is_instance_valid(host):
 				continue
 			var p: Vector2 = xf * (host.global_position + (l[1] as Vector2))
 			if view.has_point(p) and host.is_visible_in_tree():
-				_port_found.append(Vector4(p.x, p.y, float(l[2]) * tpx, float(l[3]) * dk))
-	if _port_found.size() > mini(PORT_LIGHTS, MAX_LIGHTS - 1 - out.size()):
-		_port_centre = centre
-		_port_found.sort_custom(_nearer_centre)
+				into.append(Vector4(p.x, p.y, float(l[2]) * tpx, float(l[3]) * dk))
+	_port_centre = centre
+	_lamps_into(out, _port_found, PORT_LIGHTS, 0)
+	_lamps_into(out, _ship_found, SHIP_LIGHTS, PORT_LIGHTS)
+
+func _lamps_into(out: Array, found: Array[Vector4], budget: int, k0: int) -> void:
+	if found.size() > mini(budget, MAX_LIGHTS - 1 - out.size()):
+		found.sort_custom(_nearer_centre)
 	var k := 0
-	for l: Vector4 in _port_found:
-		if k >= PORT_LIGHTS or out.size() >= MAX_LIGHTS - 1:
+	for l: Vector4 in found:
+		if k >= budget or out.size() >= MAX_LIGHTS - 1:
 			break
-		var fl := 0.04 * sin(_t * 7.0 + k * 2.3)
+		var fl := 0.04 * sin(_t * 7.0 + (k + k0) * 2.3)
 		out.append(Vector4(l.x, l.y, l.z * (1.0 + fl), clampf(l.w * (1.0 + fl), 0.0, 1.0)))
 		k += 1
 

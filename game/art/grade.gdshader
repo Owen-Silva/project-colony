@@ -47,6 +47,19 @@ uniform float key_floor_s = 0.0;    // chroma + luma window
 uniform sampler2D key_mask : hint_default_white, filter_nearest, repeat_disable;
 uniform vec2 key_org = vec2(0.0);
 uniform vec2 key_inv = vec2(0.0);
+// lane sun-l5: the real sun. sun_edge 1: the screen's left / right edges have their own darkness and tint (local time
+// differs across a wide view); blended left -> centre -> right. sun_edge 0: one darkness / tint (the old pass exactly).
+uniform float sun_edge = 0.0;
+uniform vec2 darkness_lr = vec2(0.0);
+uniform vec4 tint_l : source_color = vec4(1.0);
+uniform vec4 tint_r : source_color = vec4(1.0);
+// lane sun-l5: local weather (game/weather_view.gd). Each block is skipped when its strength is ~0, like rain.
+uniform float wind_tilt = 0.35;     // rain / snow slant, x per y (0.35 = today's rain, falling left; < 0 falls right)
+uniform float snow = 0.0;           // 0..1 flakes + a cold, paler look
+uniform float fog = 0.0;            // 0..1 a drifting veil, thicker toward the screen edges
+uniform vec4 fog_col : source_color = vec4(0.86, 0.88, 0.90, 1.0);
+uniform vec2 edge_dir = vec2(0.0);  // screen direction of the edge a storm is coming from (unit)
+uniform float edge_amt = 0.0;       // 0..1 how much haze builds on that edge
 varying vec2 v_px;
 
 void vertex() {
@@ -101,14 +114,84 @@ float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
+// lane sun-l5: snow and fog hash every pixel of the screen, so theirs has no sin() (after Brian Sharpe's FAST32).
+// It repeats every 71 cells: wider than a 16:9 screen for the smallest flakes.
+vec2 wx_hash2(vec2 cell, vec2 o) {
+	vec2 p = cell - floor(cell * (1.0 / 71.0)) * 71.0 + o;
+	p *= p;
+	return fract(p.x * p.y * vec2(1.0 / 951.135664, 1.0 / 642.949883));
+}
+
+float wx_noise(vec2 q) {
+	vec2 i = floor(q);
+	vec2 f = q - i;
+	f = f * f * (3.0 - 2.0 * f);
+	vec4 p = vec4(i, i + 1.0);
+	p = p - floor(p * (1.0 / 71.0)) * 71.0 + vec4(26.0, 161.0, 26.0, 161.0);
+	p *= p;
+	vec4 h = fract(p.xzxz * p.yyww * (1.0 / 951.135664));   // corners (0,0) (1,0) (0,1) (1,1)
+	vec2 m = mix(h.xy, h.zw, f.y);
+	return mix(m.x, m.y, f.x);
+}
+
+// lane sun-l5 snow: square pixel flakes in two layers (big near / small far), drifting with the wind, swaying.
+vec3 wx_snow(vec3 g, vec2 px, float dark) {
+	float sl = dot(g, vec3(0.299, 0.587, 0.114));
+	g = mix(g, vec3(sl) * vec3(0.93, 0.96, 1.0) + vec3(0.04, 0.05, 0.07), 0.30 * snow);
+	float f = 0.0;
+	for (int k = 0; k < 2; k++) {
+		float cs = k == 0 ? 34.0 : 22.0;          // cell px (one flake a cell at most)
+		float sp = k == 0 ? 62.0 : 38.0;          // fall speed px / s
+		float r = k == 0 ? 1.5 : 1.0;             // half size px
+		vec2 p = px / rain_scale;
+		p.y -= TIME * sp;
+		p.x += TIME * sp * wind_tilt * 0.8 + sin(TIME * 1.1 + p.y * 0.018 + float(k) * 2.3) * 5.0;
+		vec2 cell = floor(p / cs);
+		vec2 h = wx_hash2(cell, k == 0 ? vec2(26.0, 161.0) : vec2(43.0, 118.0));
+		vec2 o = abs(p - (cell + h * 0.7 + 0.15) * cs);
+		f = max(f, step(max(o.x, o.y), r) * step(1.0 - snow * 0.75, h.y));
+	}
+	return mix(g, vec3(0.97, 0.98, 1.0) * (1.0 - 0.55 * dark), f * 0.9);
+}
+
+// lane sun-l5 fog: a slow two-octave veil in the fog colour (dimmed by the night), thicker toward the edges.
+vec3 wx_fog(vec3 g, vec2 px, vec2 v, vec3 tn, float dark) {
+	vec2 q = px / (190.0 * rain_scale) + vec2(TIME * 0.035, TIME * 0.01);
+	float n = wx_noise(q) * 0.65 + 0.35 * wx_noise(q * 2.3 + vec2(-TIME * 0.05, 3.7));
+	float a = fog * clamp(0.30 + 0.30 * n + 0.9 * dot(v, v), 0.0, 0.85);
+	vec3 fc = fog_col.rgb * tn * (1.0 - 0.72 * dark);
+	float gl = dot(g, vec3(0.299, 0.587, 0.114));
+	return mix(mix(g, vec3(gl), 0.25 * fog), fc, a);
+}
+
+// lane sun-l5 edge haze: a storm on its way darkens and greys the screen edge it comes from.
+vec3 wx_edge(vec3 g, vec2 v) {
+	float e = smoothstep(0.15, 0.95, dot(v * 2.0, edge_dir)) * edge_amt;
+	float gl = dot(g, vec3(0.299, 0.587, 0.114));
+	return mix(g, vec3(gl) * vec3(0.72, 0.78, 0.88), 0.55 * e);
+}
+
+// lane sun-l5 LK7 day grade: bright and clean, a little warmth kept (was x(1.045,1,0.9), sat x1.14:
+// the ground read olive). Plum-tinted shadows stay; a soft mid lift by day that never clips highlights.
+vec3 day_grade(vec3 c, float l, float dark) {
+	vec3 g = mix(c, c * vec3(1.03, 1.0, 0.96) + vec3(0.008, 0.004, 0.0), warmth);
+	g += (1.0 - smoothstep(0.0, 0.42, l)) * vec3(0.028, 0.0, 0.04) * warmth;
+	g = mix(vec3(l), g, 1.0 + 0.08 * warmth);
+	return g + 0.12 * g * (1.0 - g) * (1.0 - dark) * warmth;
+}
+
 void fragment() {
 	vec3 c = texture(screen, SCREEN_UV).rgb;
 	float l = dot(c, vec3(0.299, 0.587, 0.114));
-	// warm grade: warmer mids/highs, plum-tinted shadows, a touch more saturation
-	vec3 g = mix(c, c * vec3(1.045, 1.0, 0.9) + vec3(0.015, 0.006, 0.0), warmth);
-	g += (1.0 - smoothstep(0.0, 0.42, l)) * vec3(0.035, 0.0, 0.05) * warmth;
-	g = mix(vec3(l), g, 1.0 + 0.14 * warmth);
-	g *= tint.rgb;
+	float dark = darkness;
+	vec3 tn = tint.rgb;
+	if (sun_edge > 0.5) {
+		float u = clamp(v_px.x / view_size.x, 0.0, 1.0) * 2.0;
+		dark = u < 1.0 ? mix(darkness_lr.x, darkness, u) : mix(darkness, darkness_lr.y, u - 1.0);
+		tn = u < 1.0 ? mix(tint_l.rgb, tint.rgb, u) : mix(tint.rgb, tint_r.rgb, u - 1.0);
+	}
+	vec3 g = day_grade(c, l, dark);
+	g *= tn;
 	// point lights
 	float lit = 0.0;
 	for (int i = 0; i < 32; i++) {
@@ -167,29 +250,45 @@ void fragment() {
 		}
 	}
 	// night: darker, bluer, less saturated; lights cut through the dark; window glass glows through it
-	float dk = darkness * (1.0 - 0.92 * lit) * (1.0 - max(emis, kem)) * (1.0 - 0.45 * max(halo, length(khalo) * 0.6));
+	if (dark < 0.006) {   // wave-b: the day side of a view the dusk line crosses (sun_edge): nothing glows there
+		emis = 0.0;
+		halo = 0.0;
+		kem = 0.0;
+		khalo = vec3(0.0);
+	}
+	float dk = dark * (1.0 - 0.92 * lit) * (1.0 - max(emis, kem)) * (1.0 - 0.45 * max(halo, length(khalo) * 0.6));
 	float gl = dot(g, vec3(0.299, 0.587, 0.114));
 	vec3 night = mix(vec3(gl), g, 0.5) * night_col.rgb * 1.25;
 	g = mix(g, night, dk);
-	g += light_col.rgb * lit * lit * (0.06 + 0.42 * darkness);
-	g = mix(g, c * vec3(1.18, 1.10, 0.96) + light_col.rgb * 0.20 * darkness, emis);
-	g += light_col.rgb * halo * darkness * 0.40;
-	g = mix(g, min(c * 1.12 + c * c * 0.10 * darkness, vec3(1.0)), kem);   // KEYED: its own colour, never warmed
-	g += khalo * darkness * 0.42;
+	g += light_col.rgb * lit * lit * (0.06 + 0.42 * dark);
+	g = mix(g, c * vec3(1.18, 1.10, 0.96) + light_col.rgb * 0.20 * dark, emis);
+	g += light_col.rgb * halo * dark * 0.40;
+	g = mix(g, min(c * 1.12 + c * c * 0.10 * dark, vec3(1.0)), kem);   // KEYED: its own colour, never warmed
+	g += khalo * dark * 0.42;
 	if (rain > 0.001) {
-		// storm: greyer, dimmer, then falling streaks (wind-slanted, two speeds)
+		// storm: greyer, dimmer, then falling streaks (wind-slanted, two speeds). The dimming fades out as the night
+		// comes (none left at night_overlay.gd MAX_DARK): stacked on the night it turned the ground nearly black.
 		float rl = dot(g, vec3(0.299, 0.587, 0.114));
-		g = mix(g, vec3(rl) * vec3(0.80, 0.87, 0.98), 0.38 * rain) * (1.0 - 0.18 * rain);
+		g = mix(g, vec3(rl) * vec3(0.80, 0.87, 0.98), 0.38 * rain) * (1.0 - 0.18 * rain * max(0.0, 1.0 - dark / 0.65));
 		vec2 p = v_px / rain_scale;
-		p.x += p.y * 0.35;
+		p.x += p.y * wind_tilt;
 		float colx = floor(p.x / 7.0);
 		float h = hash(vec2(colx, 3.0));
-		float y = p.y + TIME * (950.0 + h * 450.0) / rain_scale + h * 997.0;
+		float y = p.y - TIME * (950.0 + h * 450.0) / rain_scale - h * 997.0;   // lane sun-l5: was +TIME (the streaks rose); both terms fall, or the columns line up in rows at TIME ~2 s
 		float on = step(0.55, hash(vec2(colx, floor(y / 70.0))));
 		float streak = on * step(0.8, fract(y / 70.0)) * step(fract(p.x / 7.0), 0.16);
 		g = mix(g, vec3(0.80, 0.86, 0.96), streak * 0.45 * rain);
 	}
 	vec2 v = v_px / view_size - 0.5;
-	g *= 1.0 - vignette * (0.7 + darkness) * dot(v, v) * 1.6;
+	if (snow > 0.001) {
+		g = wx_snow(g, v_px, dark);
+	}
+	if (fog > 0.001) {
+		g = wx_fog(g, v_px, v, tn, dark);
+	}
+	if (edge_amt > 0.001) {
+		g = wx_edge(g, v);
+	}
+	g *= 1.0 - vignette * (0.7 + dark) * dot(v, v) * 1.6;
 	COLOR = vec4(g, 1.0);
 }
