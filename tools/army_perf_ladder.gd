@@ -37,6 +37,11 @@ class TimedArmy extends "res://sim/army/army.gd":
 		var t0 := Time.get_ticks_usec()
 		super(s)
 		acc_us += Time.get_ticks_usec() - t0
+	var died := {}   # "cause by faction" -> men
+	func _die(u: int, by: int, cause: String) -> void:
+		var k := "%s by %d" % [cause, faction[by] if by >= 0 else -1]
+		died[k] = int(died.get(k, 0)) + 1
+		super(u, by, cause)
 
 var AS = null
 var _errors := 0
@@ -172,6 +177,14 @@ func _host(ticks: int, colony: String) -> void:
 			var us := (Time.get_ticks_usec() - t0) / maxi(1, ticks)
 			best[civ] = mini(best[civ], us)
 			ends[civ] = ta.live
+			if round_ == 0:
+				var sts := {}
+				var facs := {}
+				for u in ta.n:
+					sts[ta.state[u]] = int(sts.get(ta.state[u], 0)) + 1
+					facs[ta.faction[u]] = int(facs.get(ta.faction[u], 0)) + 1
+				print("CIVHOST field army_us=%d hot=%d warm=%d states=%s factions=%s died=%s lead=%d,%d home=%d,%d" % [ta.acc_us / maxi(1, ticks),
+					ta.n_hot, ta.n_warm, sts, facs, ta.died, ta.x[0] / 256, ta.y[0] / 256, h.x, h.y])
 			if civ == 1 and round_ == 0:
 				var i: Dictionary = cw.host_info(cid)
 				print("CIVHOST host state=%d soldiers=%d lost=%d hungry=%d war=%d news=%s" % [i.state, i.soldiers, i.lost,
