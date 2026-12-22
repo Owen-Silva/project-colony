@@ -127,6 +127,18 @@ static func order_name(army, sq: int) -> String:
 
 # --- Layout -------------------------------------------------------------------------------------------------
 
+## The right edge (screen px) of a w wide panel in the top right column: the screen's edge, or left of the open
+## building panel (ui-left 2: that panel stands in the same column and covered most of the ARMY panel).
+static func right_edge(main, w: float, top: float, vp: Vector2, k: float) -> float:
+	var right := vp.x - 6.0 * k
+	var hc = main.get("hud_colony") if main != null else null
+	var bp = hc.get("panel") if hc != null and is_instance_valid(hc) else null
+	if bp is Control and (bp as Control).is_visible_in_tree():
+		var r: Rect2 = (bp as Control).get_global_rect()
+		if r.end.x > right - w and r.end.y > top and r.position.x - 4.0 * k - w >= 4.0 * k:
+			right = minf(right, r.position.x - 4.0 * k)
+	return right
+
 func _layout() -> void:
 	_k = float(GameTheme.ui_scale)
 	var k := _k
@@ -134,11 +146,12 @@ func _layout() -> void:
 	var w := W_ART * k
 	var top := TOP_ART * k
 	var bottom := vp.y - 6.0 * k
+	var right := right_edge(ov.main, w, top, vp, k)
 	var keys = ov.main.map_view.find_child("MapKeys", true, false) if ov.main != null and ov.main.map_view != null \
 		and ov.main.map_view is Node else null
 	if keys is Control and keys.is_visible_in_tree():
 		var kr: Rect2 = keys.get_global_rect()
-		if kr.end.x > vp.x - w - 6.0 * k and kr.position.y > top:   # the key card is under the panel's column
+		if kr.end.x > right - w and kr.position.x < right and kr.position.y > top:   # the key card is under the panel's column
 			bottom = minf(bottom, kr.position.y - 4.0 * k)
 	_hits.clear()
 	var y := PAD * k
@@ -163,7 +176,7 @@ func _layout() -> void:
 		y += tool_rows * (BTN + 2) * k - 2 * k
 	var h := y + PAD * k
 	size = Vector2(w, h)
-	position = Vector2(vp.x - w - 6.0 * k, top)
+	position = Vector2(right - w, top)
 
 ## The hit id under a local point ("" none).
 func hit_at(p: Vector2) -> String:

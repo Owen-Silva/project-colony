@@ -686,7 +686,7 @@ func _layout() -> void:
 	if above != null:
 		position = Vector2(above.position.x + above.size.x - w, above.position.y + above.size.y + 4.0 * k)
 	else:
-		position = Vector2(vp.x - 6.0 * k - w, TOP_ART * k)
+		position = Vector2(AMP.right_edge(ov.main, w, TOP_ART * k, vp, k) - w, TOP_ART * k)
 
 func hit_at(p: Vector2) -> String:
 	for h in _hits:
