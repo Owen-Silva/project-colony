@@ -484,8 +484,8 @@ func _fill_civ_cards(s) -> void:
 		(p.orow as Control).visible = alive
 		(p.wrow as Control).visible = alive
 		if alive:
-			_set_icons(p, "o", p.offers, d.get("offers", []), "none spare")
-			_set_icons(p, "w", p.wants, d.get("wants", []), "none short")
+			_set_icons(p, "o", p.offers, d.get("offers", []), "nothing")
+			_set_icons(p, "w", p.wants, d.get("wants", []), "nothing")
 
 ## Icons for `list` (resource indices) in `flow`, rebuilt only when the list changed.
 func _set_icons(p: Dictionary, key: String, flow: Control, list: Array, none: String) -> void:
