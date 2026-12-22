@@ -22,6 +22,7 @@ extends Node2D
 
 const MeView = preload("res://game/me_view.gd")
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const Industry = preload("res://game/art/recipes/industry.gd")
 const IndustryDraw = preload("res://game/art/industry_draw.gd")
 const P = preload("res://game/art/palette.gd")
@@ -32,6 +33,9 @@ const CELL := 1024.0                # wire region size (px): one CanvasItem per 
 const CULL_MARGIN := 160.0          # px around the view where FX stay shown
 const GEN_STACK := Vector2(16, -92) # coal_generator stack-top centre from its origin (industry.gd stack cap)
 const SMELTER_STACK := Vector2(0, -93)
+## The furnace top of the smelter art at each higher level (works_art.gd / levels_art.gd works_sig), from the origin.
+const SMELTER_STACKS := {2: Vector2(36, -74), 3: Vector2(38, -90), 4: Vector2(-26, -112), 5: Vector2(38, -106),
+	6: Vector2(33, -93), 7: Vector2(-30, -120)}
 const CHAR := Color(0.62, 0.52, 0.48)   # a burning building darkens toward this
 ## Flame / smoke spots (art px from the building origin) by footprint size 1..3; x / y scale with w / h.
 const FIRE_SPOTS := [
@@ -283,9 +287,11 @@ func _apply(e: Dictionary, b: Dictionary, fire: int, wear: int, wind: int) -> vo
 			_stack(e, "stack", "fx/gen_smoke", GEN_STACK, lit and int(b.get("pw", 0)) > 0)
 		"smelter":
 			lit = not burning and _working.get(b.id, -1) == _gen
-			glow = "building/smelter.glow"
-			_stack(e, "stack", "fx/smelter_sparks", SMELTER_STACK, lit)
-			_stack(e, "smoke", "fx/gen_smoke", SMELTER_STACK + Vector2(0, 1), lit)   # under the sparks: reads from afar
+			var sl := Levels.lv(b)
+			var top: Vector2 = SMELTER_STACKS.get(sl, SMELTER_STACK)
+			glow = "building/smelter.glow" if sl <= 1 else ""     # the glow is the L1 furnace's own shape
+			_stack(e, "stack", "fx/smelter_sparks", top, lit)
+			_stack(e, "smoke", "fx/gen_smoke", top + Vector2(0, 1), lit)   # under the sparks: reads from afar
 	e.lit = lit
 	if lit and art.has(glow):
 		_glow(glow, e.host)
@@ -314,6 +320,7 @@ func _stack(e: Dictionary, key: String, name: String, at: Vector2, on: bool) -> 
 		if key == "smoke":
 			e.root.move_child(n, 0)
 		e[key] = n
+	n.position = at                 # an upgrade moves the stack
 	n.visible = on
 
 func _fire(e: Dictionary, b: Dictionary, fire: int) -> void:

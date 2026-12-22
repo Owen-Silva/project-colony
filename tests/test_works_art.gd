@@ -52,3 +52,20 @@ func test_works_every_level_climbs_and_is_lit(t) -> void:
 			if i > 0 and int(r[0]) <= 4 and int(r[2]) <= int(rows[i - 1][2]):
 				bad.append("%s L%d covers %d px, L%d covers %d" % [kind, r[0], r[2], rows[i - 1][0], rows[i - 1][2]])
 	t.check(bad.is_empty(), "works levels that do not climb: %s" % "; ".join(bad))
+
+## The sparks and smoke of a working smelter start at the top of the furnace drawn at that level (within 3 px).
+func test_works_smelter_smoke_starts_at_the_furnace(t) -> void:
+	var bad: Array = []
+	for l: int in IndustryView.SMELTER_STACKS:
+		var im: Image = LL.image_for(LevelsAtlas.wanted("works", l, "smelter"))
+		var o := LL.origin(im)
+		var at: Vector2 = IndustryView.SMELTER_STACKS[l]
+		var x := o.x + int(at.x)
+		var y := o.y + int(at.y)
+		var hit := false
+		for yy in range(maxi(0, y - 3), mini(im.get_height(), y + 4)):
+			if x >= 0 and x < im.get_width() and im.get_pixel(x, yy).a > 0.5:
+				hit = true
+		if not hit:
+			bad.append("L%d: nothing drawn near (%d, %d)" % [l, x, y])
+	t.check(bad.is_empty(), "smelter smoke off its stack: %s" % "; ".join(bad))
