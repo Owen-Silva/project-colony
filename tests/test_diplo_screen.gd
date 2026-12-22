@@ -394,7 +394,7 @@ func scene_test_they_leave_mid_thread(t) -> void:
 	_same(t, s, a, 1, "Sam's offer")
 	a.session.list[1].online = false
 	a.tick()
-	t.check(a.text("On", a.desk.rows[1]) == "Away" and not a.find("Accept", a.card(1)).disabled, "Sam left: Away, his offer still stands")
+	t.check(a.text("On", a.desk.rows[1]) == "Offline" and not a.find("Accept", a.card(1)).disabled, "Sam left: Offline, his offer still stands")
 	t.check(a.find("Pact_offer_%d" % Rel.PACT_PEACE).disabled and a.text("DeskWhy").begins_with("Sam is offline."), a.text("DeskWhy"))
 	s.deals.on_restart(s, 1)
 	_same(t, s, a, 1, "Sam started over")
