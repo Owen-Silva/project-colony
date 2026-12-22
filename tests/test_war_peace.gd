@@ -9,6 +9,7 @@ const Defs = preload("res://sim/defs.gd")
 const CivWar = preload("res://sim/civs/civ_war.gd")
 const TD = preload("res://tests/test_civ_desk.gd")
 const CW = preload("res://ui/diplo/civ_words.gd")
+const Contract = preload("res://ui/contract.gd")
 const St = CivWar.St
 const DAY := Defs.DAY_TICKS
 
@@ -382,7 +383,7 @@ func scene_test_peace_demand_on_the_desk(t) -> void:
 	for i in 2:
 		var d: Dictionary = s.civ_war.demand_of(s, cid, 0)
 		var card := c.card(int(d.id))
-		var time := CW.span(int(s.civ_war.rows[cid].launch_tick) - s.tick)
+		var time := Contract.game_span(int(s.civ_war.rows[cid].launch_tick) - s.tick)
 		t.check(c.text("By", card) == nm + " demands", "title '%s'" % c.text("By", card))
 		t.check(c.text("WarText").contains("They leave in %s." % time) and c.text("State", card).begins_with("Their soldiers leave in %s." % time),
 			"the time is the time they leave (%s): '%s' '%s'" % [time, c.text("WarText"), c.text("State", card)])

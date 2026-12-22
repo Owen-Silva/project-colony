@@ -5,6 +5,7 @@ extends "res://tools/qa/civdesk_qa.gd"
 
 const TW = preload("res://tests/test_civ_war.gd")
 const CivWar = preload("res://sim/civs/civ_war.gd")
+const Contract = preload("res://ui/contract.gd")
 const St = CivWar.St
 
 func check(cond: bool, why := "") -> void:
@@ -45,7 +46,7 @@ func _run() -> void:
 	if not ok("demand", not d.is_empty() and paper(int(d.id)) != null, "%s" % [d]):
 		_sum()
 		return
-	var time := CW.span(int(s.civ_war.rows[a].launch_tick) - int(s.tick))
+	var time := Contract.game_span(int(s.civ_war.rows[a].launch_tick) - int(s.tick))
 	var card := paper(int(d.id))
 	ok("title", String(n("By", card).text) == nm + " demands", String(n("By", card).text))
 	ok("war_text", txt("WarText") == CW.war_text(s, 0, a) and txt("WarText").contains("They leave in %s." % time), txt("WarText"))
