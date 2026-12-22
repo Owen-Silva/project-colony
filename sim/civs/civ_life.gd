@@ -102,6 +102,7 @@ class CS extends RefCounted:
 	var ch := 0                  # children, adults, elders (pm)
 	var ad := 0
 	var el := 0
+	var away := 0                # war-l1: adults out with a host (pm): they eat and count as people, but do no work
 	var food := 0
 	var goods := 0
 	var wealth := 0
@@ -401,7 +402,7 @@ func _day(c: CS, t: int) -> void:
 	c.ch = ch
 	c.ad = ad
 	c.el = el
-	pop = ch + ad + el
+	pop = ch + ad + el + c.away
 	# 7 stability
 	var tgt := 55 + mini(c.food * 10 / maxi(1, need), 60) * 4 / 10
 	if gshort > 0:
@@ -860,6 +861,7 @@ func _collapse(c: CS, t: int, _legacy = null) -> void:
 	c.ch = 0
 	c.ad = 0
 	c.el = 0
+	c.away = 0
 	c.emig_acc = 0
 	c.mood = "ruins"
 	c.cause = "Ruins: fell in year %d (%s)" % [LC.year_of(t) + 1, c.fell_cause]
@@ -867,20 +869,44 @@ func _collapse(c: CS, t: int, _legacy = null) -> void:
 # --- State helpers ----------------------------------------------------------------------------
 
 static func _pop(c: CS) -> int:
-	return c.ch + c.ad + c.el
+	return c.ch + c.ad + c.el + c.away
 
 ## People the civ's homes and land hold now (grows with tech gained since the start).
 static func _room(c: CS) -> int:
 	return c.room0 * (100 + CD.ROOM_PER_TECH_PCT * (c.tech - c.tech0)) / 100
 
 static func _food_need(c: CS) -> int:
-	return c.ad + c.el + c.ch * LC.CHILD_FOOD_PCT / 100
+	return c.ad + c.away + c.el + c.ch * LC.CHILD_FOOD_PCT / 100
 
 static func _goods_need(c: CS) -> int:
-	return (c.ch + c.ad + c.el) * int(CD.GOODS_NEED[c.tech]) / 100
+	return _pop(c) * int(CD.GOODS_NEED[c.tech]) / 100 + c.away * AWAY_GOODS / 100
+
+## war-l1: soldiers. Out: grown-ups leave their work and take `arms` goods each. Back: both return. Dead: neither does.
+const AWAY_GOODS := 20           # goods x100 a soldier away uses a day, over what everyone uses
+
+func soldiers_out(id: int, n: int, arms: int) -> int:
+	var c: CS = civ[id]
+	n = maxi(0, mini(n, mini(c.ad / 1000, c.goods / (1000 * arms))))
+	c.ad -= n * 1000
+	c.away += n * 1000
+	c.goods -= n * arms * 1000
+	return n
+
+func soldiers_back(id: int, n: int, arms: int) -> void:
+	var c: CS = civ[id]
+	n = mini(n, c.away / 1000)
+	c.ad += n * 1000
+	c.away -= n * 1000
+	c.goods += n * arms * 1000
+
+func soldiers_dead(id: int, n: int) -> void:
+	var c: CS = civ[id]
+	n = mini(n, c.away / 1000)
+	c.away -= n * 1000
+	c.died += n * 1000
 
 static func _size_of(c: CS) -> int:
-	var p := (c.ch + c.ad + c.el) / 1000
+	var p := _pop(c) / 1000
 	var s := 0
 	for i in CD.SIZE_POP.size():
 		if p >= int(CD.SIZE_POP[i]):
@@ -990,6 +1016,8 @@ func to_save() -> Dictionary:
 			o[k] = int(c.get(k))
 		for k in _STR_KEYS:
 			o[k] = String(c.get(k))
+		if c.away != 0:
+			o["away"] = c.away   # war-l1 (absent = nobody out)
 		cl[str(id)] = o
 	var gl: Array = []
 	for g in groups:
@@ -1009,6 +1037,7 @@ func from_save(d) -> bool:
 		var c: CS = civ[id]
 		var o: Dictionary = cl[k]
 		c.alive = bool(o.get("alive", true))
+		c.away = int(o.get("away", 0))
 		for key in _INT_KEYS:
 			if o.has(key):
 				c.set(key, int(o[key]))
