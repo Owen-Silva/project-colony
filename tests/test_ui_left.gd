@@ -9,6 +9,9 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const MC = preload("res://tests/test_map_click.gd")
 const PC = preload("res://tests/test_polish_1210c.gd")
+const WV = preload("res://tests/test_worldview.gd")
+const BorderLayer = preload("res://game/border_layer.gd")
+const CD = preload("res://sim/civs/civ_defs.gd")
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080)]
 const SHORT := "3 buildings finished"
@@ -207,3 +210,29 @@ func scene_test_ui_left_players_window_fits(t) -> void:
 				t.check(end <= r.end.x + 0.5, "%s %s: row %d ends inside the window (%.0f, %.0f)" % [vp, nm, pid, end, r.end.x])
 			PC._done(sv, keep)
 	GameTheme.ui_scale = keep
+
+## The land of an AI civ is drawn in that civ's own colour, not in white.
+func scene_test_ui_left_civ_borders_have_their_colour(t) -> void:
+	var s = WV._game()
+	var bl = BorderLayer.new()
+	bl._origin = Vector2.ZERO
+	var seen := {}
+	for sid in s.civs.sets.keys():
+		var st: Dictionary = s.civs.sets[sid]
+		var cid := int(st.civ)
+		if seen.has(cid) or seen.size() >= 4:
+			continue
+		var r := int(st.r)
+		WV._hero_to(s, int(st.x) + r - 2, int(st.y))        # just inside the edge, so a piece of it is explored
+		bl._rebuild(s, 0, float(st.x), Rect2(int(st.x) - r - 3, int(st.y) - r - 3, 2 * r + 7, 2 * r + 7))
+		var want: int = CD.STYLES[int(s.civs.civs[cid].style)].map
+		var hit := 0
+		var white := 0
+		for c: Color in bl._cols:
+			hit += int(c.to_rgba32() >> 8 == want)
+			white += int(c.to_rgba32() >> 8 == 0xffffff)
+		t.check(hit > 0 and white == 0, "civ %d: %d of %d border pieces in its colour %06x, %d white" % [cid, hit, bl._cols.size(), want, white])
+		seen[cid] = "%06x" % want
+	print("SAY ui-left civ border colours %s" % seen)
+	t.check(seen.size() >= 2, "at least two civs looked at")
+	bl.free()
