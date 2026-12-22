@@ -2,7 +2,8 @@
 # Lane sun-l7, the sunqa gate (cloudtest --display; check 4 needs --fetch-depth 0): the sun and the weather through the
 # real buttons, every text held against the sim. Checks: 1 Sleep button and dawn, 3 rain walking home (chip, screen, slow,
 # map), 3b hover text and overview, 5 dusk and dawn edges (tools/qa/sunqa.gd at both sizes); 2 two clients 6000 tiles
-# apart (tools/qa/sunqa_mp.gd); 4 the old save plays the same ticks as on OLD_SHA (tools/qa/sunqa_old.gd); and
+# apart (tools/qa/sunqa_mp.gd); 4 the old save plays the same ticks as on OLD_SHA (tools/qa/sunqa_old.gd; default the
+# parent of the live-weather merge), and OLD_PAIRS="a:b ..." compares older commits with each other; and
 # tests/test_sunqa.gd. SQ_PARTS picks some of "unit old sp mp". Ends with "SUNQA GATE OK|BAD ...".
 set -u
 if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
@@ -25,7 +26,7 @@ old)
 	"$G" --headless --path . -s tools/qa/sunqa_old.gd > "$OUT/old_head.log" 2>&1
 	grep "^SUNOLDINFO" "$OUT/old_head.log"
 	grep "^SUNOLD " "$OUT/old_head.log" > "$OUT/old_head.txt"
-	for B in ${OLD_SHA:-}; do
+	for B in ${OLD_SHA:-d1749df5b}; do
 		git worktree add -q "/tmp/old_$B" "$B" && cp tools/qa/sunqa_old.gd "/tmp/old_$B/tools/qa/"
 		"$G" --headless --path "/tmp/old_$B" --import >/dev/null 2>&1
 		"$G" --headless --path "/tmp/old_$B" -s tools/qa/sunqa_old.gd > "$OUT/old_$B.log" 2>&1
@@ -37,6 +38,20 @@ old)
 			echo "SUNQA ROW FAIL old save against $B: $n lines there, $(wc -l < "$OUT/old_head.txt") here, first difference:"
 			diff "$OUT/old_$B.txt" "$OUT/old_head.txt" | head -4
 			bad="$bad old"
+		fi
+	done
+	for PR in ${OLD_PAIRS:-}; do
+		for B in ${PR/:/ }; do
+			[ -s "$OUT/old_$B.txt" ] && continue
+			git worktree add -q "/tmp/old_$B" "$B" && cp tools/qa/sunqa_old.gd "/tmp/old_$B/tools/qa/"
+			"$G" --headless --path "/tmp/old_$B" --import >/dev/null 2>&1
+			"$G" --headless --path "/tmp/old_$B" -s tools/qa/sunqa_old.gd > "$OUT/old_$B.log" 2>&1
+			grep "^SUNOLD " "$OUT/old_$B.log" > "$OUT/old_$B.txt"
+		done
+		if [ "$(wc -l < "$OUT/old_${PR#*:}.txt")" = 25 ] && cmp -s "$OUT/old_${PR%:*}.txt" "$OUT/old_${PR#*:}.txt"; then
+			echo "SUNQA PAIR SAME $PR"
+		else
+			echo "SUNQA PAIR DIFFERENT $PR: $(diff "$OUT/old_${PR%:*}.txt" "$OUT/old_${PR#*:}.txt" | grep -c '^<') of 25 lines"
 		fi
 	done
 	[ "$(wc -l < "$OUT/old_head.txt")" = 25 ] || bad="$bad old"

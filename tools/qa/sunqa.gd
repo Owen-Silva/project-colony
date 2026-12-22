@@ -335,10 +335,22 @@ func _menus_check() -> void:
 # --- 5: dusk and dawn across the screen --------------------------------------------------------------------------------
 
 ## Mean brightness of a strip at the left and the right edge (the middle of the height: no HUD cards there).
+## The world alone: every panel layer is hidden for the picture (a panel at the left edge does not darken at night).
 func _strips() -> Vector2:
+	var off: Array = []
+	for l in root.find_children("*", "CanvasLayer", true, false):
+		var f: String = l.get_script().resource_path if l.get_script() != null else ""
+		if l.visible and not f.ends_with("night_overlay.gd") and not f.ends_with("grade.gd"):
+			l.visible = false
+			off.append(l)
 	await process_frame
 	await process_frame
 	var im := root.get_texture().get_image()
+	if not _strip_saved:
+		_strip_saved = true
+		im.save_png(out.path_join("sunqa_5_no_panels_%s.png" % tag))
+	for l in off:
+		l.visible = true
 	var w := im.get_width()
 	var ht := im.get_height()
 	var r := Vector2.ZERO
@@ -352,6 +364,8 @@ func _strips() -> Vector2:
 				n += 1
 		r[side] = sum / (3.0 * n)
 	return r
+
+var _strip_saved := false
 
 func _edges_check() -> void:
 	var s = main.sim
@@ -383,7 +397,7 @@ func _edges_check() -> void:
 			if diff > best:
 				best = diff
 				at = d
-		_row(best > 0.004, "%s: the right edge is %s than the left by %.4f of daylight, most at %+d ticks" % [e[0], "darker" if e[0] == "dusk" else "lighter", best, at])
+		_row(best > 0.02, "%s: the right edge is %s than the left by %.4f of daylight, most at %+d ticks" % [e[0], "darker" if e[0] == "dusk" else "lighter", best, at])
 		_hour(int(e[1]) + at)
 		await _wait(0.5)
 		_clock_ok(String(e[0]))
