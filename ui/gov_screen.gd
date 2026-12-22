@@ -664,16 +664,28 @@ func _build_crew(pg: VBoxContainer) -> void:
 
 const PLACES_TIP := "The places you set here. Public buildings add their own places on top while the public food can pay them."
 const PLACES_TIP_MONEY := "The places you set here. Public buildings add their own places on top (Running public buildings, below); the treasury pays them all the public wage."
+const CREW_STAYS := "this town has its charter but no wage jobs, so nobody leaves the crew."
+const PLACES_TIP_STAYS := "The places you set here. More places hire right away. Fewer places send nobody home: " + CREW_STAYS
+
+## A chartered town without wage jobs: its families no longer review (citizens._step_chartered) and no sunrise sets
+## the crew (_charter_crew_day needs the jobs), so fewer places send nobody home (more places do hire, in cit_crew).
+static func crew_stays(s) -> bool:
+	var c = UiApi.cit(s)
+	return c != null and bool(c.chartered) and not bool(c.crew_money())
 
 ## The Works crew status line (also read by tests). places = UiApi.crew().places (citizens.crew_places): the slots
 ## you set, or more while public buildings add their own jobs.
+## stays (lane ui-left: a chartered town without wage jobs, crew_stays): nobody leaves there, so say it.
 ## money (lane v021-crewwage: a chartered town with the jobs economy, UiApi.crew().money): the extra leave at the
 ## next sunrise (citizens._charter_crew_day), paid one last day; before the charter at their family's next review.
-static func crew_status_text(slots: int, places: int, hired: int, money := false) -> String:
+static func crew_status_text(slots: int, places: int, hired: int, money := false, stays := false) -> String:
 	places = maxi(places, slots)
 	if hired > places:   # citizens._crew_trim: the extra leave first-come at their family's review
 		var extra := " (%d you set, plus %d in public buildings)" % [slots, places - slots] if places > slots else ""
 		var when := "at sunrise, paid one last day" if money else "at their family's next review"
+		if stays:
+			return "Hired: %d, more than the %d place%s%s. The extra %d stay: %s" % [hired, places,
+				"" if places == 1 else "s", extra, hired - places, CREW_STAYS]
 		return "Hired: %d, more than the %d place%s%s. The extra %d leave %s." % [hired,
 			places, "" if places == 1 else "s", extra, hired - places, when]
 	if places > slots:
@@ -757,8 +769,8 @@ func _refresh_crew(s) -> void:
 			ctl.visible = not money
 	var ph: Control = crew_rows.find_child("CrewPlacesHead", false, false)
 	if ph != null:
-		ph.tooltip_text = PLACES_TIP_MONEY if money else PLACES_TIP
-	_put(crew_status, crew_status_text(slots, int(cr.get("places", slots)), hired, money))
+		ph.tooltip_text = PLACES_TIP_MONEY if money else (PLACES_TIP_STAYS if crew_stays(s) else PLACES_TIP)
+	_put(crew_status, crew_status_text(slots, int(cr.get("places", slots)), hired, money, crew_stays(s)))
 	_refresh_pub_staff(s, money)
 	if money:
 		if cr.has("fmt"):
