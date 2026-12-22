@@ -560,7 +560,9 @@ func _map(sim, d: Dictionary, q: Array, t: int) -> void:
 	from.reveal_disc(sim.world, int(c.territory[0]), int(c.territory[1]), int(c.territory[2]) + pad)
 	from.seen = {}
 	from.live = from.masks.duplicate()                                # they are looking at it: what is there today
-	sim.player(pid).explore.merge_map(sim.world, from)
+	var ks := PackedInt64Array(from.masks.keys())                     # a few hundred chunks at most: in one tick
+	ks.sort()
+	sim.player(pid).explore.copy_chunks(sim.world, from, ks, 0, ks.size())
 
 ## Break term i (-1 = all). why "unpaid" = tribute that never came.
 func _break(sim, d: Dictionary, i: int, why: String) -> void:
