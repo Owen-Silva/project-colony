@@ -844,30 +844,59 @@ static func _power7(seed: int) -> Image:
 
 # ---------- research ----------
 
-## A radio dish that looks up and left: rx, ry the open face; the mount stands on row foot.
-static func _big_dish(im: Image, cx: int, cy: int, rx: float, ry: float, foot: int, ramp: Array) -> void:
-	var m := B._lay(im)
-	Px.poly(m, B._pv([cx - 4, cy + 4, cx + 10, cy + 2, cx + 13, foot, cx - 7, foot]), METAL[2])
-	Px.poly(m, B._pv([cx - 4, cy + 4, cx - 1, cy + 4, cx - 3, foot, cx - 7, foot]), METAL[4])
-	Px.rect(m, cx - 10, foot - 4, 26, 4, METAL[1])
-	Px.rect(m, cx - 10, foot - 4, 26, 1, METAL[3])
+## A radio dish that looks up and to the left, seen from the side so nobody takes it for a clock: a the radius of its rim,
+## its receiver out in front on three struts, the yoke standing on row foot.
+static func _big_dish(im: Image, cx: int, cy: int, a: float, foot: int, ramp: Array) -> void:
+	var d := Vector2(-0.62, -0.785)              # where it looks: up and to the left, into the light
+	var v := Vector2(-d.y, d.x)                  # along the rim
+	var b := a * 0.46                            # the rim seen from the side
+	var deep := a * 0.74                         # the bowl bulging out behind it
+	var m := B._lay(im)                          # the turning base and the two arms of the yoke
+	Px.poly(m, B._pv([cx - 9, foot - 20, cx + 15, foot - 20, cx + 20, foot, cx - 14, foot]), METAL[2])
+	Px.poly(m, B._pv([cx - 9, foot - 20, cx - 5, foot - 20, cx - 9, foot, cx - 14, foot]), METAL[4])
+	Px.poly(m, B._pv([cx + 11, foot - 20, cx + 15, foot - 20, cx + 20, foot, cx + 15, foot]), METAL[1])
+	B._box(m, cx - 12, foot - 23, 30, 4, METAL[4], METAL[3], METAL[1])
 	B._stamp(im, m)
-	var d := B._lay(im)
-	Px.ellipse(d, cx + 5.0, cy + 5.0, rx - 2.0, ry - 1.0, ramp[1])         # the back of the bowl
-	Px.ellipse(d, float(cx), float(cy), rx, ry, ramp[4])
-	Px.ellipse(d, cx + 0.5, cy + 0.5, rx - 2.0, ry - 2.0, ramp[2])
-	Px.ellipse(d, cx + 2.0, cy + 2.0, rx - 5.0, ry - 5.0, ramp[3])
-	Px.ellipse(d, cx + 4.0, cy + 4.0, rx - 11.0, ry - 10.0, ramp[4])
-	B._stamp(im, d)
-	for a in 8:                                  # the panel seams
-		var g := float(a) * TAU / 8.0 + 0.2
-		Px.line(im, cx + 3 + roundi(cos(g) * 4.0), cy + 3 + roundi(sin(g) * 4.0), cx + roundi(cos(g) * (rx - 3.0)), cy + roundi(sin(g) * (ry - 3.0)), ramp[2])
-	var f := B._lay(im)
-	for q: Vector2i in [Vector2i(-int(rx * 0.7), int(ry * 0.45)), Vector2i(int(rx * 0.5), -int(ry * 0.65)), Vector2i(int(rx * 0.55), int(ry * 0.6))]:
-		Px.line(f, cx + q.x, cy + q.y, cx - 6, cy - 8, METAL[1])
-	Px.ellipse(f, cx - 6.0, cy - 8.0, 3.5, 3.5, P.ROOF[2])
-	Px.rect(f, cx - 8, cy - 10, 2, 2, P.ROOF[4])
+	var o := B._lay(im)
+	var r := int(a) + 1
+	for y in range(-r, r + 1):
+		for x in range(-r, r + 1):
+			var q := Vector2(x, y)
+			var u := q.dot(d)
+			var w := q.dot(v) / a
+			if absf(w) > 1.0:
+				continue
+			var rim := u / b
+			if rim * rim + w * w <= 1.0:
+				var in_u := u / (b - 2.6)
+				var in_w := w * a / (a - 2.6)
+				var k := in_u * in_u + in_w * in_w
+				if k > 1.0:
+					Px.put(o, cx + x, cy + y, ramp[4])              # the bright lip
+					continue
+				var s := in_u * 0.75 + in_w * 0.35 + 0.1          # hollow: the side by the light is the shaded one
+				Px.put(o, cx + x, cy + y, ramp[1] if s > 0.62 else (ramp[2] if s > 0.22 else (ramp[3] if s > -0.3 else ramp[4])))
+			elif u < 0.0 and (u / deep) * (u / deep) + w * w <= 1.0:
+				var g := (u / deep) * 0.8 + w * 0.6
+				Px.put(o, cx + x, cy + y, ramp[1] if g > -0.7 else ramp[0])
+	for n in range(-2, 3):                       # panel seams, bent with the bowl
+		var last := Vector2.ZERO
+		for i in 9:
+			var f := float(i) / 8.0 * 2.0 - 1.0
+			var wv := float(n) * 0.33 * sqrt(maxf(0.0, 1.0 - f * f))
+			var at := v * wv * (a - 3.0) + d * (f * (b - 3.0) - (1.0 - f * f) * 2.0)
+			if i > 0:
+				Px.line(o, cx + roundi(last.x), cy + roundi(last.y), cx + roundi(at.x), cy + roundi(at.y), ramp[2] if n < 1 else ramp[1])
+			last = at
+	B._stamp(im, o)
+	var f := B._lay(im)                          # the receiver on three struts, out in front of the bowl
+	var tip := d * (a * 0.86)
+	for e: Vector2 in [v * (a - 3.0), v * -(a - 3.0), d * -(b - 3.0)]:
+		Px.line(f, cx + roundi(e.x), cy + roundi(e.y), cx + roundi(tip.x), cy + roundi(tip.y), METAL[1])
+	Px.ellipse(f, cx + tip.x, cy + tip.y, 4.0, 4.0, P.ROOF[2])
+	Px.rect(f, cx + roundi(tip.x) - 2, cy + roundi(tip.y) - 2, 2, 2, P.ROOF[4])
 	B._stamp(im, f)
+	Px.rect(im, cx + roundi(tip.x), cy + roundi(tip.y), 2, 2, P.BEACON)
 
 static func _research6(seed: int) -> Image:
 	var by := 180
@@ -877,8 +906,7 @@ static func _research6(seed: int) -> Image:
 	var tw := B._lay(im)                         # the tower: three glass storeys in a steel frame
 	LA._deck(tw, 22, 70, 60, 14, METAL, CONCRETE, seed + 2)
 	B._stamp(im, tw)
-	_big_dish(im, 50, 34, 31.0, 28.0, 80, P.WOOL + [P.WHITE])
-	Px.rect(im, 43, 24, 2, 2, P.BEACON)
+	_big_dish(im, 54, 38, 35.0, 80, P.WOOL + [P.WHITE])
 	var t := B._lay(im)
 	_wall(t, 22, 82, 60, 50, GLASS, 6, 8, 30, seed + 21, 5)
 	for k: int in [82, 98, 114]:
