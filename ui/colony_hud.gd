@@ -22,6 +22,7 @@ signal crew_toast(text: String)      # lane bldg-crew: why Add crew sent nobody 
 signal place_pressed(kind: String)   # lane simp-a: the red line's next step ("Place dock"): main puts it in the hand
 
 const Defs = preload("res://sim/defs.gd")
+const WeatherChip = preload("res://ui/weather_chip.gd")   # lane sun-l6: drought_line
 const GameTheme = preload("res://ui/game_theme.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")   # lane play-fix: one storage word (banner, bar)
 const Contract = preload("res://ui/contract.gd")
@@ -1772,6 +1773,9 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			grow += int(tt == Defs.Terrain.CROP)
 			ripe += int(tt == Defs.Terrain.RIPE)
 		lines.append("Fields %d: %d growing, %d ripe" % [b.field.size(), grow, ripe])
+		var dry := WeatherChip.drought_line(c)   # lane sun-l6: "" with the weather off
+		if dry != "":
+			lines.append(dry)
 		if c.grows_wheat():
 			lines.append("Harvests: wheat (mill staffed, colony wheat %d/%d)" % [int(c.stock[Defs.Res.WHEAT]), Defs.WHEAT_TARGET])
 		else:

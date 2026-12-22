@@ -13,11 +13,17 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const BoardPanel = preload("res://ui/transport/board_panel.gd")   # v0.2.3 j1: "Waiting at dock" / "Aboard <vessel>"
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
 const TLines = preload("res://sim/transport/lines.gd")   # v0.2.3 polish: the board refusal text a boarding makes stale
+const Sun = preload("res://sim/sun.gd")   # lane sun-l6: the local clock while the real sun is on
+const WeatherChip = preload("res://ui/weather_chip.gd")   # lane sun-l6
 const UiArt = preload("res://ui/theme/ui_art.gd")   # swim lane: the Breath bar's own bubble medallion + blue fill
 
 var clock_bar: Control
 var clock_label: Label
 var weather_label: Label
+var weather_chip: WeatherChip     # lane sun-l6: the regional weather where my hero stands (weather_on worlds only)
+var _top: VBoxContainer          # the clock card's rows
+var _chip_w := 0.0               # width kept for the chip while the weather is on (_fit_card)
+var _wx := false                 # the weather was on at the last refresh
 var shelter_label: Label   # simp-a 13: "Sheltered n/m" on its own line: red only when below need
 var hp_bar: Control
 var breath_bar: ProgressBar        # swim lane: shown beside the Health bar only while the hero swims or gets its breath back
@@ -58,6 +64,8 @@ var _sim
 var _weather_raw := ""           # the warning text before _fit_card() wraps it
 var _shelter_raw := ""           # the Sheltered line before _fit_card() wraps it
 var _shelter_red := true
+var _dial_t := 0                 # lane sun-l6: the time of day and night the dial draws (refresh; local while the sun is on)
+var _dial_night := false
 
 ## The full controls list (More > Controls, the card's "More keys", the pause menu, the helper's guide). One control
 ## group a line, at most ~33 characters (the card stays narrower than the gap left of the health bar at 640 art px),
@@ -141,6 +149,10 @@ func _ready() -> void:
 	clock_bar.draw.connect(_draw_clock)
 	top.add_child(clock_bar)
 	clock_label = _label(top, 14)
+	_top = top
+	weather_chip = WeatherChip.new()
+	GameTheme.set_font(weather_chip.label)
+	top.add_child(weather_chip)
 	weather_label = _label(top, 14)
 	weather_label.add_theme_color_override("font_color", WEATHER_RED)   # dark red on the light chip
 	shelter_label = _label(top, 14)
@@ -462,6 +474,22 @@ func _build_game_over() -> void:
 static func clock_text(day: int, t: int) -> String:
 	return "Day %d  %s" % [day, DC.clock_text(t)]
 
+## Lane sun-l6: the clock at tile column x: the local day and time there while the real sun is on (sim/sun.gd), else the
+## shared clock, so with the sun off every x reads exactly clock_text(sim.day, sim.day_time).
+static func clock_at(sim, x: int) -> String:
+	if not sim.sun_on:
+		return clock_text(int(sim.day), int(sim.day_time))
+	return clock_text(Sun.local_day(int(sim.day), int(sim.day_time), x), int(sim.local_time_at(x)))
+
+## "Dawn" / "Day" / "Dusk" / "Night" at local time lt (sun on only; the shared clock never says Dawn). Dusk is the sim's
+## dusk call; Dawn is as long, from sunrise (the view's dawn tint, game/night_overlay.gd, fades out over the same 15 s).
+static func part_at(lt: int) -> String:
+	if Sun.is_night(lt):
+		return "Night"
+	if Sun.dusk_call(lt):
+		return "Dusk"
+	return "Dawn" if lt < Defs.DUSK_CALL else "Day"
+
 ## lane qol-wp: the coordinates line under the clock ("" hides it). Called only when the text changes.
 ## Lane v021-topbar: kept, and shown only while show_coords(true) (game/qol_wp.gd: the M map, or the mouse over this
 ## card); the label is touched only when what it shows changes.
@@ -497,6 +525,10 @@ func _fit_card() -> void:
 	var cap := maxf(GameTheme.px(CARD_TEXT_W), maxf(_text_w(clock_label), _text_w(planet_label)))
 	if coords_label.visible:
 		cap = maxf(cap, _text_w(coords_label))
+	_chip_w = weather_chip.reserve_width() if _wx else 0.0   # the longest line it can show: the card never changes width with it
+	cap = maxf(cap, _chip_w)
+	if _top.custom_minimum_size.x != _chip_w:
+		_top.custom_minimum_size.x = _chip_w
 	weather_label.text = _wrap(weather_label, _weather_raw, cap)
 	# look-lk5 #10: the red "Sheltered ..." line ran to 4-5 wrapped lines down the screen. It now shows at most
 	# SHELTER_LINES (the count first, then as much of the why as fits, "..." when cut); the full text is its tooltip.
@@ -624,18 +656,29 @@ func refresh(sim) -> void:
 	var c = Contract.colony(sim)
 	var night: bool = sim.is_night()
 	var part := "Night" if night else ("Dusk" if sim.day_time >= Defs.NIGHT_START - Defs.DUSK_CALL else "Day")
-	clock_label.text = "%s   %s   %s" % [clock_text(sim.day, sim.day_time), part, Defs.DIFFICULTY_NAMES[sim.difficulty]]
+	var lt: int = sim.day_time                       # the time the clock, the dial and the dusk warning read
+	var hx: int = Contract.hero_tile(sim).x if sim.sun_on else 0
+	if sim.sun_on:                                   # lane sun-l6: the sun where MY hero stands
+		lt = sim.local_time_at(hx)
+		night = Sun.is_night(lt)
+		part = part_at(lt)
+	_dial_t = lt
+	_dial_night = night
+	clock_label.text = "%s   %s   %s" % [clock_at(sim, hx), part, Defs.DIFFICULTY_NAMES[sim.difficulty]]
 	var w := ""
 	var warn: int = sim.storm_warning()
-	if sim.storm_t > 0:
+	if sim.weather_on:                               # lane sun-l6: the chip says it (which storm, from where, for how long)
+		pass
+	elif sim.storm_t > 0:
 		w = "STORM (%d s): everyone slower%s" % [sim.storm_t / Defs.TICK_RATE, ", hurts outside shelters" if Defs.STORM_DMG[sim.difficulty] > 0 else ""]
 	elif warn >= 0:
 		w = "Storm coming in %d s: colonists will take shelter" % warn
-	var dusk := dusk_text(sim.day_time, sim.difficulty)
+	var dusk := dusk_text(lt, sim.difficulty)
 	if dusk != "":
 		w += ("\n" if w != "" else "") + dusk
 	var sh := ""
-	if sim.shelter_call() and c.population() > 0:
+	var call: bool = c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
+	if call and c.population() > 0:
 		var cap: int = c.shelter_capacity()
 		var inside: int = c.sheltered_count()
 		sh = "Sheltered %d/%d (shelter places %d)" % [inside, c.population(), cap]
@@ -654,6 +697,13 @@ func refresh(sim) -> void:
 				shelter_label.remove_theme_color_override("font_color")   # the clock line's ink
 	if c.downed_count() > 0:
 		w += ("\n" if w != "" else "") + "%d colonist(s) downed" % c.downed_count()
+	var chip_was := weather_chip.visible
+	weather_chip.refresh(sim, c, Contract.hero_tile(sim))
+	if _wx != sim.weather_on:
+		_wx = sim.weather_on
+		_fit_card()
+	elif chip_was != weather_chip.visible:
+		_card.reset_size()
 	weather_label.visible = w != ""
 	shelter_label.visible = sh != ""
 	if _weather_raw != w or _shelter_raw != sh:
@@ -1009,11 +1059,11 @@ func _draw_clock() -> void:
 	clock_bar.draw_rect(Rect2(0, 3 * k, w, h - 6 * k), Color(0, 0, 0, 0.6))
 	clock_bar.draw_rect(Rect2(k, 4 * k, (w - 2 * k) * nf, h - 8 * k), Color(0.55, 0.75, 0.95))
 	clock_bar.draw_rect(Rect2(k + (w - 2 * k) * nf, 4 * k, (w - 2 * k) * (1.0 - nf), h - 8 * k), Color(0.12, 0.14, 0.32))
-	var x := k + (w - 2 * k) * float(_sim.day_time) / Defs.DAY_TICKS
-	if _sim.is_night():
+	var x := k + (w - 2 * k) * float(_dial_t) / Defs.DAY_TICKS
+	if _dial_night:
 		clock_bar.draw_circle(Vector2(x, h * 0.5), 5.0 * k, Color(0.92, 0.94, 1.0))
 		clock_bar.draw_circle(Vector2(x + 2 * k, h * 0.5 - k), 4.0 * k, Color(0.12, 0.14, 0.32))
 	else:
 		clock_bar.draw_circle(Vector2(x, h * 0.5), 5.0 * k, Color(1.0, 0.85, 0.25))
-	if _sim.storm_t > 0 or _sim.storm_warning() >= 0:
+	if weather_chip.storm() if _sim.weather_on else (_sim.storm_t > 0 or _sim.storm_warning() >= 0):
 		clock_bar.draw_rect(Rect2(0, 0, w, h), Color(1.0, 0.7, 0.3), false, k)
