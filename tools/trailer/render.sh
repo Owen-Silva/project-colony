@@ -19,6 +19,9 @@ echo "TRAILER: import rc=$?"
 BAD=0
 run_godot() { timeout "${SHOT_TIMEOUT:-2400}" xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 \
 	--resolution 1920x1080 --fixed-fps 30 "$@"; }
+if [ "$MODE" = scout ]; then
+	timeout 1500 $G --headless --path . -s tools/trailer/scout.gd -- "$@" 2>&1 | grep -E "SCOUT|SCRIPT ERROR|Parse"; echo "TRAILER OK"; exit 0
+fi
 if [ "$MODE" = captions ]; then
 	timeout 300 $G --headless --path . -s tools/trailer/captions.gd -- --out=$OUT/captions; exit $?
 fi
