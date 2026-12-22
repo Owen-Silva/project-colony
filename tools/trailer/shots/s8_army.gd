@@ -55,11 +55,12 @@ func _piece(t: int, k: String) -> void:
 ## The column, front first: `d` tiles outside the gate (minus = still inside, on the main street).
 func _march() -> void:
 	var k := 0
-	for e in [["heavy_tank", 2, 6, 2, 4], ["rifleman", 12, 1, 4, 1], ["rifleman", 12, -6, 3, 1], ["light_tank", 2, -8, 1, -3],
-			["rifleman", 12, -15, 3, 1]]:
+	for e in [["heavy_tank", 2, 5, 2, 3], ["rifleman", 12, 0, 3, 1], ["heavy_tank", 2, -5, 2, 3], ["rifleman", 12, -11, 3, 1],
+			["rifleman", 12, -16, 3, 1]]:
 		var at := Vector2i(_gx - (int(e[3]) - 1) * maxi(int(e[4]), 1) / 2, _wy + int(e[2]))
 		var q := squad(e[0], e[1], at, e[3], e[4])
-		order([q], "move", Vector2i(_gx, _wy + 26 - k * 5))
+		sim.army.squads.form[q] = AD.Form.COLUMN if e[0] == "rifleman" else AD.Form.LINE
+		order([q], "move", Vector2i(_gx, _wy + 34 - k * 5))
 		k += 1
 	_at = Vector2(_gx, _wy + float(arg("dy", 1.5)))
 
@@ -68,13 +69,20 @@ func _raid(size: int) -> void:
 	squad("rifleman", 12, Vector2i(_gx + 2, _wy - 1), 12)
 	squad("machine_gunner", 6, Vector2i(_gx - 8, _wy - 2), 6, 3)
 	if size > 1:
-		squad("heavy_tank", 4, Vector2i(_gx - 9, _wy + 3), 4, 6)
-		squad("sp_artillery", 3, Vector2i(_gx - 6, _wy - 3), 3, 6)
-	var foe := _wy + int(arg("foe", 14 if size == 1 else 9))
+		# Tanks in two echelons go forward; the guns stay behind the wall.
+		for t in [[-10, 3], [-5, 4], [4, 4], [9, 3], [-7, 1], [7, 1]]:
+			var q := squad("heavy_tank", 1, Vector2i(_gx + t[0], _wy + t[1]), 1)
+			sim.army.squads.stance[q] = AD.Stance.AGGRESSIVE
+			sim.army.set_order(q, AD.Op.ATTACK, w(Vector2i(_gx + t[0], 0)).x, _wy + int(arg("push", 9)) + t[1])
+		squad("sp_artillery", 3, Vector2i(_gx - 7, _wy - 3), 3, 7)
+	var foe := _wy + int(arg("foe", 13 if size == 1 else 12))
 	var fs: Array = []
 	for k in (3 if size == 1 else 9):
-		fs.append(squad(["bandit_gunner", "bandit_thug", "bandit_musket"][k % 3], 12, Vector2i(_gx - 12 + (k % 3) * 9, foe + (k / 3) * 4), 6, 1,
-			AD.Faction.BANDIT))
+		# loose lines over the whole width, not blocks
+		var fq := squad(["bandit_gunner", "bandit_thug", "bandit_musket"][k % 3], 12, Vector2i(_gx - 15 + (k % 3) * 11 + k / 3 * 2, foe + (k / 3) * 3 + k % 2),
+			6, 2, AD.Faction.BANDIT)
+		sim.army.squads.form[fq] = AD.Form.LOOSE
+		fs.append(fq)
 	if size > 1:
 		fs.append(squad("bandit_technical", 5, Vector2i(_gx - 12, foe + 3), 5, 5, AD.Faction.BANDIT))
 		var sea := open_water(Vector2i(_gx + int(arg("nx", 13)), _wy + int(arg("ny", 2))))
@@ -84,9 +92,10 @@ func _raid(size: int) -> void:
 			note("navy at %s" % [at])
 		if arg("airport") != "":
 			_bombers(Vector2i(_gx - 3, _wy + 7))
-	for q in fs:
+	for k in fs.size():                    # each squad comes straight on, so they do not bunch up at the gate
+		var q: int = fs[k]
 		sim.army.squads.stance[q] = AD.Stance.AGGRESSIVE
-		sim.army.set_order(q, AD.Op.ATTACK, w(Vector2i(_gx, 0)).x, _wy)
+		sim.army.set_order(q, AD.Op.ATTACK, w(Vector2i(_gx - 10 + (k % 3) * 10, 0)).x, _wy + 1)
 	_at = Vector2(_gx + float(arg("dx", 0 if size == 1 else 2)), _wy + float(arg("dy", 3.5)))
 
 ## Bombers out of the town's own airport, sent to strike at `to`.

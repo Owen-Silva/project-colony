@@ -71,9 +71,16 @@ func _process(_d: float) -> bool:
 	if _i >= shot.frames:
 		_finish()
 		return true
+	_clock()
 	shot.frame(_i)
 	_i += 1
 	return false
+
+## The game's wall-clock effects run on the film's time from here (tools/trailer/filmclock.c, cloud only).
+func _clock() -> void:
+	OS.set_environment("FILM_FRAME", str(_i + 1))
+	if _i == 0 or _i == 30:
+		print("SHOT clock frame %d at %d ms" % [_i, Time.get_ticks_msec()])
 
 func _stills_run() -> void:
 	_stills.sort()
@@ -83,6 +90,7 @@ func _stills_run() -> void:
 		var want: bool = _stills.has(_i)
 		if _stills.any(func(s): return s >= _i and s - _i <= 2):
 			RenderingServer.render_loop_enabled = true
+		_clock()
 		shot.frame(_i)
 		await process_frame
 		if want:

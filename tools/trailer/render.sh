@@ -26,7 +26,9 @@ for f in tools/trailer/*.gd tools/trailer/shots/*.gd; do
 		echo "TRAILER: PARSE $f"; grep -m 6 -A2 -E "Parse Error|Compile Error" /tmp/check.log | cut -c1-240; BAD=1; BROKEN="$BROKEN$(basename "$f" .gd) "
 	fi
 done
-run_godot() { timeout "${SHOT_TIMEOUT:-1500}" xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 \
+# the film clock: effects timed by the wall clock last as long as a player sees them (see filmclock.c)
+gcc -shared -fPIC -O2 -o /tmp/filmclock.so tools/trailer/filmclock.c -ldl && echo "TRAILER: film clock built" || { echo "TRAILER: no film clock"; BAD=1; }
+run_godot() { timeout "${SHOT_TIMEOUT:-1500}" xvfb-run -a -s "-screen 0 2560x1600x24" env LD_PRELOAD=/tmp/filmclock.so $G --path . --rendering-driver opengl3 \
 	--resolution 1920x1080 --fixed-fps 30 "$@"; }
 look_sheet() { ffmpeg -nostdin -loglevel error -y -i "$1" -vf "fps=2,scale=390:-2:flags=area,tile=4x${3:-3}" -frames:v 1 -q:v 3 "$2"; }
 CUT=""

@@ -23,20 +23,21 @@ func setup() -> void:
 	field(Rect2i(col.home - Vector2i(30, 18), Vector2i(60, 36)), float(arg("thin", 0.5)))
 	town.clear_streets()
 	set_era(0)
-	col.add_colonists(int(arg("people", 20)))
+	col.add_colonists(int(arg("people", 12)))
 	note("town sites=%d streets=%d" % [town.sites.size(), town.runs.size()])
 	reveal(col.home, 60)
 	hero_to(Vector2(col.home) + Vector2(1.5, 2.5))
-	run(2)
+	for e in CAMP:                                 # the camp is being built when the camera rolls
+		main._enq(Commands.place(sim.tick, e[0], posmod(col.home.x + e[1], Defs.WORLD_W), col.home.y + e[2]))
+	for q in [[-29, -16, -11, 16], [12, -16, 26, 16]]:      # idle hands go to the woods
+		work_area("chop", col.home + Vector2i(q[0], q[1]), col.home + Vector2i(q[2], q[3]))
+	run(int(arg("pre", 260)))
 	sim.day_time = int(Defs.DAY_TICKS * float(arg("day", 0.03)))
 	_at = Vector2(col.home) + Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
 	look(_at, float(arg("zoom", 1)))
 
 func frame(i: int) -> void:
-	if i == 3:
-		for e in CAMP:
-			main._enq(Commands.place(sim.tick, e[0], posmod(col.home.x + e[1], Defs.WORLD_W), col.home.y + e[2]))
-	var t := clampf(float(i - 40) / float(last - 40), 0.0, 1.0)
+	var t := clampf(float(i - 4) / float(last - 4), 0.0, 1.0)
 	var w := t * t * 0.55 + t * 0.45                 # the town grows faster and faster
 	while _street < int(ceilf(w * town.runs.size())):
 		town.lay_street(_street)
@@ -48,7 +49,7 @@ func frame(i: int) -> void:
 	for e in [[0.4, "firearms"], [0.8, "motor_vehicles"]]:       # new ages: the roofs change
 		if t >= e[0] and not col.tech.has(e[1]) and int(arg("era", 1)) >= (1 if e[0] < 0.5 else 2):
 			cheat("unlock_tech", [e[1]])
-	if i % 10 == 0 and col.agents.size() < mini(int(arg("most", 60)), 12 + col.buildings.size() / 2):
+	if i % 10 == 0 and col.agents.size() < mini(int(arg("most", 60)), 10 + col.buildings.size() / 2):
 		col.add_colonists(6)          # as many as the town has work for
 	if i % 20 == 0 and t > 0.6:            # hands build first, the workshops fill up later
 		town.staff()

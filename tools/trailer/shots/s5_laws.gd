@@ -10,7 +10,8 @@ func setup() -> void:
 	frames = int(arg("frames", 120))
 	if _part == "charter":
 		crew = 1
-		grow(int(arg("people", 68)), 1200)
+		grow(int(arg("people", 0)), 1200)
+		_live(int(arg("days", 11)))
 		_stores()
 		at_day(float(arg("day", 0.3)))
 		var hall := 0
@@ -30,12 +31,24 @@ func setup() -> void:
 				_at = Vector2(b.x, b.y) + Vector2(1, 1)
 		hero_to(_at + Vector2(0, 40))
 		reveal(Vector2i(_at), 60)
+		_live(int(arg("days", 11)))
 		sim.day_time = int(Defs.DAY_TICKS * 0.3)
 		run(60)
 		look(_at, 2.0)
 		main.hud_hidden = false
 		_clean()
 		main.press_menu(main.menus.slot_of("economy"))
+
+## The town really lives through its first days: the date, the news and the charts on the screens are its own.
+func _live(days: int) -> void:
+	var to: int = sim.day + days
+	while sim.day < to:
+		sim.storm_t = 0
+		sim.storm_next = sim.tick + 30 * 3600
+		run(600)
+	if town != null:
+		town.staff()
+	note("day %d people %d buildings %d" % [sim.day, col.population(), col.buildings.size()])
 
 ## The survival rules again, and the stock of a town that has been working for a while instead of a sandbox's ten thousands.
 func _stores() -> void:
@@ -52,6 +65,7 @@ func _stores() -> void:
 
 func _clean() -> void:
 	no_cards()
+	main.hud.toast_box.modulate.a = 0.0        # no pop-up messages in the picture
 	if main.wp_markers != null:
 		main.wp_markers.visible = false
 	sim.events.clear()

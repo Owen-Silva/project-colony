@@ -10,13 +10,13 @@ var _tpf := 3
 func setup() -> void:
 	_z = arg("zooms", "2,1").split_floats(",")
 	_hold = int(arg("hold", 75))
-	_tpf = int(arg("tpf", 3))                # the night deepens while the camera pulls back
+	_tpf = int(arg("tpf", 2))                # the night deepens while the camera pulls back
 	era = 1
 	frames = _hold * _z.size()
 	fires = 14
 	crew = 0
 	grow(int(arg("spare", 45)))
-	at_day(float(arg("day", 0.672)))
+	at_day(float(arg("day", 0.660)))
 	run(int(arg("pre", 0)))
 	calm()
 	_at = Vector2(home) + Vector2(float(arg("dx", -4)), float(arg("dy", -1)))

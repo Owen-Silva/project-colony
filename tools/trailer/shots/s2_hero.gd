@@ -46,7 +46,7 @@ func _setup_tree() -> void:
 	sim.day_time = int(Defs.DAY_TICKS * float(arg("day", 0.05)))
 	main._enq(Commands.gather(sim.tick, posmod(_tree.x, Defs.WORLD_W), _tree.y))
 	var need: int = sim.hero_work_need("cut", _tree)
-	var lead := int(arg("lead", 45))
+	var lead := int(arg("lead", 85))
 	for i in 600:
 		sim.step()
 		if sim.hero_work >= need - lead:
