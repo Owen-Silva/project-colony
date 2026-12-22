@@ -3,9 +3,8 @@ extends SceneTree
 ## tests/test_balance.gd plays WXBAL_DAYS game days (default 20) on one seed and difficulty, with the sun and the weather
 ## off or on from the first tick; one "WXBAL ..." line per run (tools/cloud_wx_balance.sh runs the matrix and compares).
 ## env: WXBAL_SEED  WXBAL_DIFF 0 Peaceful, 1 Chill, 2 Hard  WXBAL_CFG off | sun | wx | both  WXBAL_DAYS
-## Fields: deaths (and by cause), attack_deaths (creatures), hungry_s = seconds with a missed meal on the books, food_min =
-## fewest meals in store after day 2, out = everything the colony produced, by resource below; lost = finished
-## buildings that went away unasked; shelter_s = seconds under a shelter call, weather_s = seconds of it by day;
+## Fields: deaths (and by cause; "a night stalker" = the night attacks), hungry_s = seconds with a missed meal on the books, food_min =
+## fewest meals in store after day 2, out = everything the colony produced, by resource below; shelter_s = seconds under a shelter call, weather_s = seconds of it by day;
 ## sky = share of the time each kind of weather (level 3 = storm) stood over home.
 
 const Defs = preload("res://sim/defs.gd")
