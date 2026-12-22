@@ -40,7 +40,11 @@ const Player = preload("res://sim/player.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const HAVE_PUBLIC_TIP := "Public goods: the government's, what traders can take.\nFamilies' goods are theirs: traders never get them."
 
+const CivWords = preload("res://ui/diplo/civ_words.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
+
 signal command(cmd: Dictionary)
+signal agreements(cid: int)              # civs-c2: "Agreements" on a civ's card (game/main.gd opens the Diplomacy desk there)
 
 const HEADING := Color("#5e3424")       # same brown as the inventory headings
 const DIM := Color("#7d5c47")           # secondary text on parchment
@@ -97,6 +101,7 @@ var levers: Array = []                   # per good r: {minus, plus, auto, sell,
 
 var _open := false
 var _w := {}                             # column widths in art px
+var _dip_ver := -2
 var _small: Array = []                   # buttons drawn with the compact style
 var _flows: Array = []                   # icon rows (HFlowContainer separations follow the scale)
 var _check: Texture2D                   # the "on" mark of the Sell / Buy toggles, at the current scale
@@ -235,12 +240,15 @@ func refresh(p_sim) -> void:
 		return
 	_sync_levers(p_sim, tr)
 	var t := int(p_sim.tick)
-	if int(tr.version) != _ver or t - _civ_tick >= CIV_REFRESH_TICKS or t < _civ_tick:
+	var dv := int(p_sim.diplo.version) if p_sim.get("diplo") != null else -1      # agreements move the prices
+	if int(tr.version) != _ver or dv != _dip_ver or t - _civ_tick >= CIV_REFRESH_TICKS or t < _civ_tick:
 		var ids: Array = tr.met_ids()
 		if ids != _civ_ids:
 			_build_civ_cards(ids)
+			_restyle(GameTheme.ui_scale)       # the new "Agreements" buttons
 		_fill_civ_cards(p_sim)
 		_ver = int(tr.version)
+		_dip_ver = dv
 		_civ_tick = t
 	var ds: Array = tr.deals
 	if ds.size() != _deal_n or tr.met.size() != _news_met or (not ds.is_empty() and not is_same(ds.back(), _deal_last)):
@@ -314,6 +322,7 @@ func _on_defaults() -> void:
 
 func _reset_caches() -> void:
 	_ver = -1
+	_dip_ver = -2
 	_lever_seen = PackedByteArray()
 	_civ_tick = -1
 	_deal_n = -1
@@ -431,6 +440,8 @@ func _build_civ_cards(ids: Array) -> void:
 		civ_box.remove_child(c)
 		c.queue_free()
 	civ_cards.clear()
+	for p in _parts:
+		_small.erase(p.deal)
 	_parts.clear()
 	_civ_ids = ids.duplicate()
 	for cid in ids:
@@ -446,14 +457,21 @@ func _build_civ_cards(ids: Array) -> void:
 		v.add_child(top)
 		var nm := _label(top, "", HEADING)
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nm.clip_text = true
+		nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART      # a long name takes a second line, never cut
 		var tag := _label(top, "", DIM)
+		tag.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		var mood := _wrap(v, "")
 		var where := _wrap(v, "", DIM)
+		var prices := _wrap(v, "")
+		prices.name = "Prices"
 		var o := _icon_line(v, "Offers")
 		var w := _icon_line(v, "Wants")
+		var deal := _small_button(v, "Agreements", Vector2.ZERO)
+		deal.name = "Agreements"
+		deal.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		deal.pressed.connect(func(): agreements.emit(int(cid)))
 		civ_cards.append(card)
-		_parts.append({"id": int(cid), "name": nm, "tag": tag, "mood": mood, "where": where,
+		_parts.append({"id": int(cid), "name": nm, "tag": tag, "mood": mood, "where": where, "prices": prices, "deal": deal,
 			"offers": o[1], "wants": w[1], "orow": o[0], "wrow": w[0], "o": null, "w": null})
 	var n := ids.size()
 	civ_head.text = "Civilizations met (%d)" % n if n > 0 else "Civilizations"
@@ -475,11 +493,15 @@ func _fill_civ_cards(s) -> void:
 		else:
 			(p.mood as Label).text = "Gone: nobody is left to trade with."
 			(p.where as Label).text = cause
+		var pr: Array = CivWords.price_line(s, Contract.me(s), int(p.id))
+		(p.prices as Label).text = String(pr[0])
+		(p.prices as Label).visible = pr[0] != ""
+		(p.prices as Label).add_theme_color_override(&"font_color", [DIM, EUI.GOOD, EUI.BAD][int(pr[1])])
 		(p.orow as Control).visible = alive
 		(p.wrow as Control).visible = alive
 		if alive:
-			_set_icons(p, "o", p.offers, d.get("offers", []), "nothing spare")
-			_set_icons(p, "w", p.wants, d.get("wants", []), "nothing short")
+			_set_icons(p, "o", p.offers, d.get("offers", []), "nothing")
+			_set_icons(p, "w", p.wants, d.get("wants", []), "nothing")
 
 ## Icons for `list` (resource indices) in `flow`, rebuilt only when the list changed.
 func _set_icons(p: Dictionary, key: String, flow: Control, list: Array, none: String) -> void:

@@ -3,7 +3,7 @@ extends RefCounted
 ## DESIGN rows "Everything exists from day 1" + "Civilizations": civs are placed from the seed when the
 ## world is created; their sites and tech schedule are pure functions of (seed, civ id), their life is the
 ## daily macro sim (sim/civs/civ_life.gd, lane civs2): they trade with each other and send emigrants to
-## each other and to the player's families. No attacks or diplomacy before stage 6.
+## each other and to the player's families. Agreements with players: diplo.gd; no attacks yet.
 ## Shared by the sim (sim/civs/*) and the view (game/civ_layer.gd, game/art/civ_art.gd).
 
 # --- Placement (sim/civs/civ_gen.gd) ----------------------------------------------------------

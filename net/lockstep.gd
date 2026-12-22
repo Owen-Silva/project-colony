@@ -446,6 +446,14 @@ func _build_bundle() -> String:
 					var ok := letter_gate(pid_of_slot(s), cmd, u)
 					if not ok.is_empty():
 						keep.append(ok)
+				elif t == "deal":   # civs-b1: the same gate for a deal's courier (deal_gate)
+					var dk := deal_gate(pid_of_slot(s), cmd, u)
+					if not dk.is_empty():
+						keep.append(dk)
+				elif t == "diplo":   # civs-c1: an offer to a civ costs a letter credit (diplo_gate)
+					var dg := diplo_gate(pid_of_slot(s), cmd, u)
+					if not dg.is_empty():
+						keep.append(dg)
 				else:
 					keep.append(cmd)
 			elif scope == Commands.WORLD:
@@ -513,7 +521,7 @@ func _build_bundle() -> String:
 ## the host after it arrives), also bounded by WS_BUFFER. Snapshots are cut into Session.CHUNK parts; bundles are not.
 ## tests/test_letters_net.gd measures these numbers.
 
-signal letter_dropped(pid: int, why: String)   # host: a letter was dropped: "slow" (rate limit) or "route" (land_ok)
+signal letter_dropped(pid: int, why: String)   # host: a letter was dropped: "slow" (rate limit) or "route" (land_ok); a deal: also "banned"
 
 const Letters = preload("res://sim/letters.gd")
 const LETTER_BURST := 3                  # letters a colony may send at once...
@@ -549,6 +557,10 @@ func letter_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
 	var ok := letter_ok(cmd)
 	if ok.is_empty():
 		return {}
+	return _letter_pass(pid, ok, u)
+
+## The rate limit and the land check for one command that sends a courier (a letter; civs-b1: a deal).
+func _letter_pass(pid: int, ok: Dictionary, u: int) -> Dictionary:
 	var full := LETTER_BURST * LETTER_EVERY
 	var b: Array = _letter_credit.get(pid, [full, u])
 	var credit := mini(full, int(b[0]) + maxi(0, u - int(b[1])))
@@ -653,6 +665,47 @@ static func _whole(v) -> bool:
 	if v is int:
 		return true
 	return v is float and is_finite(v) and v == floorf(v) and absf(v) < 1e9
+
+## civs-b1 (MP_CONTRACT "Deals"): the host's check of a "deal" command: a clean copy, or {} = drop it. offer, counter and
+## accept may send a courier, so they spend a letter credit and pass the letters' land check; decline and withdraw send
+## nothing and pass free. deal_bar (Session: is this pid banned?) stops a deal with a banned player: only the host knows.
+const Deals = preload("res://sim/deals.gd")
+var deal_bar := Callable()
+
+func deal_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
+	if pid < 0:
+		return {}
+	var ok := Deals.read(cmd)
+	if ok.is_empty():
+		return {}
+	ok["tick"] = int(cmd.get("tick", 0)) if _whole(cmd.get("tick", 0)) else 0
+	var op := String(ok.op)
+	if op == "decline" or op == "withdraw":
+		return ok
+	if (ok.pts as Array).size() > LETTER_PTS or (String(ok.route) != "" and not _route_shape(ok.route)):
+		return {}
+	var other := int(ok.get("to", -1))
+	if op != "offer" and sim != null and sim.deals != null:
+		other = int(sim.deals.theirs(sim.deals.deal(int(ok.id)), pid).get("pid", -1))
+	if other >= 0 and deal_bar.is_valid() and bool(deal_bar.call(other)):
+		letter_dropped.emit(pid, "banned")
+		return {}
+	if String(ok.route) == "":
+		ok.erase("route")   # nothing for the land check
+	return _letter_pass(pid, ok, u)
+
+## Host gate for a client's "diplo" command (civs-c1): rebuilt from its known keys; offers and counters spend a letter
+## credit (the same bucket), answers pass free.
+const Diplo = preload("res://sim/civs/diplo.gd")
+
+func diplo_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
+	if pid < 0:
+		return {}
+	var ok := Diplo.read(cmd)
+	if ok.is_empty():
+		return {}
+	ok["tick"] = int(cmd.get("tick", 0)) if _whole(cmd.get("tick", 0)) else 0
+	return _letter_pass(pid, ok, u) if ok.op == "offer" or ok.op == "counter" else ok
 
 ## A client's WORLD command anyone may make at once (plan section 6): resume, and slowing down.
 func _at_once(cmd: Dictionary) -> bool:

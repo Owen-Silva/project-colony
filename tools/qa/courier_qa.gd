@@ -230,17 +230,20 @@ func open_write_to(pid: int, cn: String):
 		return null
 	await click(b)
 	await _frames(3)
-	if not ok("%s_click_opens_mailbox" % cn, lui.mailbox.is_open(), "a real click on Letters did not open the mailbox"):
+	if not ok("%s_click_opens_desk" % cn, lui.desk.is_open(), "a real click on Letters did not open the desk"):
 		press(b)
 		await _frames(3)
-		if not lui.mailbox.is_open():
-			return null
+	press(lui.desk.tab_letters)          # civs-b2: the mailbox is the desk's Letters tab
+	await _frames(3)
+	if not ok("%s_letters_tab" % cn, lui.mailbox.is_open(), "the Letters tab did not show the mailbox"):
+		return null
 	var wb = lui.mailbox.find_child("Write", true, false)
 	var pr := press(wb)
 	await _frames(3)
 	var wd = lui.write_dialog
 	if not ok("%s_write_opens" % cn, pr == "" and wd.is_open(), "Write: %s, dialog open=%s" % [pr, wd.is_open()]):
 		return null
+	lui.desk.close()                     # the desk stays open under the dialog; the cases want the map after Send
 	var i: int = wd._pids.find(pid)
 	if i < 0:
 		ok("%s_to_listed" % cn, false, "pid %d not in To (%s)" % [pid, wd._pids])

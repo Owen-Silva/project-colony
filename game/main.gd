@@ -59,6 +59,7 @@ const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to t
 const MeView = preload("res://game/me_view.gd")   # MP-VIEW: the view's reads of one player's things (me = my pid)
 const Player = preload("res://sim/player.gd")
 const ServerMain = preload("res://game/server_main.gd")   # lane server-mode: --server <id> (a headless world host)
+const DiploScreen = preload("res://ui/diplo_screen.gd")   # civs-c2
 const LettersUI = preload("res://ui/letters/letters_ui.gd")   # lane letters-ui: letters by courier (multiplayer only)
 const LettersView = preload("res://ui/letters/letters_view.gd")
 
@@ -238,6 +239,7 @@ var squad_chips               # army-ui: ui/squad_chips.gd (my squads; the squad
 var army_overlay              # army-ui: ui/map_overlays.gd (rings, order paths, right-click orders, army placement)
 var minimap                   # game/minimap.gd (map lane) or null
 var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
+var civ_desk = null           # civs-c2: single player's Diplomacy desk (civilizations only), made when first opened
 var letters_ui = null         # lane letters-ui: ui/letters/letters_ui.gd, made on the first multiplayer attach (never in SP)
 var wp_markers                # mapfog: game/waypoint_markers.gd
 var qol_wp = preload("res://game/qol_wp.gd").new()   # lane qol-wp: death-waypoint toggle -> sim, Surveying coordinates line
@@ -518,6 +520,7 @@ func _add_screens() -> void:
 	trade_screen.sim = sim
 	add_child(trade_screen)
 	trade_screen.command.connect(_enqueue_ui_command)
+	trade_screen.agreements.connect(open_diplomacy)   # civs-c2
 	tech_screen = TechScreen.new()
 	add_child(tech_screen)
 	tech_screen.command.connect(_enqueue_ui_command)
@@ -836,7 +839,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open()) or (army_screen != null and army_screen.is_open()) or (letters_ui != null and letters_ui.is_open())   # mapfog, lane econui, lane trade, lane helper, army-ui, lane letters-ui
+	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open()) or (army_screen != null and army_screen.is_open()) or (letters_ui != null and letters_ui.is_open()) or (civ_desk != null and civ_desk.is_open())   # mapfog, lane econui, lane trade, lane helper, army-ui, lane letters-ui
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -1013,6 +1016,10 @@ func _screen_key(e: InputEventKey) -> bool:
 		return wp_dialog.key(k)
 	if letters_ui != null and letters_ui.is_open():   # lane letters-ui: the mailbox / write dialog swallow keys (L closes the mailbox)
 		return letters_ui.key(k)
+	if civ_desk != null and civ_desk.is_open():   # civs-c2: L closes it, other keys do nothing
+		if k == KEY_L:
+			civ_desk.close()
+		return true
 	# While a screen is open only its own toggle key (and Esc) does anything.
 	if console.is_open():
 		return false
@@ -1072,6 +1079,9 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_O: toggle_owners()   # v021-ownerflags: the Owners view (every building's owner flag; off by default)
 		KEY_B: open_waypoint_here()   # mapfog
 		KEY_L:                        # lane letters-ui: the mailbox (multiplayer only; never while typing in a field)
+			if net == null and not LettersView.typing(get_viewport()):   # civs-c2: single player: the civilizations
+				open_diplomacy()
+				return true
 			if net == null or letters_ui == null or not letters_ui.is_on() or LettersView.typing(get_viewport()):
 				return false
 			letters_ui.toggle_mailbox()
@@ -1102,6 +1112,8 @@ func escape() -> void:
 		wp_dialog.close()
 	elif letters_ui != null and letters_ui.is_open():   # lane letters-ui
 		letters_ui.escape()
+	elif civ_desk != null and civ_desk.is_open():   # civs-c2
+		civ_desk.escape()
 	elif console.is_open():
 		console.close()
 	elif menu_bar != null and menu_bar.more_open():
@@ -1838,7 +1850,7 @@ func _attach(s, mp := false, keep := false) -> void:
 	_menu_paused = false
 	if landing_laws != null:
 		landing_laws.dismiss()   # lane landing-laws: another world under the card: hide it, send nothing
-	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen]:   # lane econui, lane trade
+	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen] + ([civ_desk] if civ_desk != null else []):   # lane econui, lane trade, civs-c2
 		if scr.is_open():
 			scr.close()
 	title.visible = false
@@ -1921,7 +1933,7 @@ func quit_to_title() -> void:
 	deselect()
 	hud.close_menu()
 	_menu_paused = false
-	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen]:   # lane econui, lane trade
+	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen] + ([civ_desk] if civ_desk != null else []):   # lane econui, lane trade, civs-c2
 		if scr.is_open():
 			scr.close()
 	_army_ui_attach(null, false)   # army-ui: back at the title: no squads, no tool, no screen
@@ -1944,6 +1956,29 @@ func _enq(cmd: Dictionary) -> void:
 	if me != 0 and sim.net_out == null and Commands.scope_of(String(cmd.get("type", ""))) == Commands.PLAYER:
 		cmd["by"] = me
 	sim.enqueue(cmd)
+
+## civs-c2: the Diplomacy desk at civilization `cid` (-1 = whoever needs me most). Multiplayer: the letters' own desk.
+func open_diplomacy(cid := -1) -> void:
+	if sim == null or not playing:
+		return
+	if trade_screen.is_open():
+		trade_screen.close()
+	if net != null:
+		if letters_ui != null and letters_ui.is_on():
+			letters_ui.open_deals(-1)
+			letters_ui.desk.show_civ(cid)
+		return
+	if civ_desk == null:
+		civ_desk = DiploScreen.new()
+		civ_desk.solo = true
+		add_child(civ_desk)
+		civ_desk.sim_fn = func(): return sim
+		civ_desk.infos_fn = func(): return []
+		civ_desk.roster_fn = func(): return {}
+		civ_desk.enq = _enq
+		hud.add_window(civ_desk.panel)
+	civ_desk.open(me)
+	civ_desk.show_civ(cid)
 
 func _is_guest() -> bool:
 	return net != null and net.role == "client"
@@ -3272,6 +3307,8 @@ func join_world(code: String, name: String) -> void:
 func _net_attached(s, first: bool) -> void:
 	Contract.bind_net(net)        # MP-UI hand-off 6: MY pid for the UI even if the title is gone (idempotent)
 	var t0 := Time.get_ticks_usec()   # v021-drop (diagnostics): where a slow re-attach spends its time (_att_mark)
+	if civ_desk != null:
+		civ_desk.close()          # civs-c2: the session's own desk takes over
 	_attach(s, true, not first)   # MP-VIEW: a re-attach (after a join) keeps the view
 	if letters_ui == null:        # lane letters-ui: letters exist in multiplayer only
 		letters_ui = LettersUI.new()

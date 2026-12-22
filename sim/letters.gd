@@ -11,7 +11,7 @@ extends RefCounted
 ##
 ## letters: Array (id order) of {id, from, to, text, res (resource index, -1 none), n (units sent),
 ##   got (units the recipient kept, -1 until delivered), sent (tick), state ("road" | "delivered" | "lost"),
-##   at (arrival or lost tick, -1 while on the road), read (bool)}
+##   at (arrival or lost tick, -1 while on the road), read (bool)} + deal (civs-b1: the deal's id, only on its letters)
 ## couriers: Array (id order) of {id (= letter id), pid (sender), to, letter (id), leg (0 out, 1 home),
 ##   path (PackedInt32Array of Defs.tkey tile keys IN WALKING ORDER for the current leg; leg 1 holds the
 ##   reversed route, or the reversed prefix when the courier was stopped), t0 (tick the leg started),
@@ -386,7 +386,14 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 				sim.event(fuel_text(fuel, have), p)
 				return
 			tr.burned += fuel   # v023-simfix: one fuel book for every plane (stock + buffers + holds + lost + burned)
-	# Departure: the colonist leaves colony.agents (as a recruit does), the goods leave storage.
+	dispatch(sim, p, to, text, r, n, mode, route, wet, vr, a, pre)
+
+## Departure of a courier everything was checked for (apply_letter; sim/deals.gd for an offer or a deal's goods, which
+## pass the deal's id): the colonist leaves colony.agents (as a recruit does), the goods leave storage. Returns the
+## letter's id.
+func dispatch(sim, p: int, to: int, text: String, r: int, n: int, mode: int, route: PackedInt32Array, wet: PackedByteArray,
+		vr: Dictionary, a: Dictionary, pre := "", deal := 0) -> int:
+	var col = sim.player(p).colony
 	if int(a.b) != 0 or not (a.get("task", {}) as Dictionary).is_empty():
 		col._release(a)
 		if int(a.b) != 0:
@@ -415,6 +422,8 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 		cr["mode"] = mode
 		cr["fp"] = int(vr.get("from_port", 0))
 		cr["tp"] = int(vr.get("to_port", 0))
+	if deal != 0:           # civs-b1, optional key: a letter without a deal saves and hashes as before
+		lr["deal"] = deal
 	letters.append(lr)
 	couriers.append(cr)
 	if pre != "":
@@ -425,6 +434,7 @@ func apply_letter(sim, p: int, cmd: Dictionary) -> void:
 	_trim(p)
 	_trim(to)
 	_reschedule(now)
+	return id
 
 ## Lane letters (Sim._run "letter_read"): p marks delivered letters addressed to p as read.
 func apply_read(_sim, p: int, cmd: Dictionary) -> void:
@@ -477,6 +487,7 @@ func on_restart(sim, pid: int) -> void:
 			l.state = "lost"
 			l.at = now
 			_news("lost", pid, int(c.to), int(c.letter), int(c.res), int(c.n), 0)
+			_deal_news(sim, l, now)
 		couriers.remove_at(i)
 		forget(c)
 		hit = true
@@ -495,6 +506,8 @@ func canonical() -> Array:
 			int(l.sent), _state_code(String(l.state)), int(l.at), 1 if bool(l.read) else 0])
 		if int(l.get("mode", 0)) != 0:   # v0.2.3 vessel letter (foot letters hash as before)
 			a.append_array([-1, int(l.mode)])
+		if int(l.get("deal", 0)) != 0:   # civs-b1: a deal's letter
+			a.append_array([-2, int(l.deal)])
 	for c in couriers:
 		var keys: PackedInt32Array = c.path
 		var ag: Dictionary = c.agent
@@ -551,6 +564,8 @@ func from_dict(sim, d: Dictionary) -> void:
 			"at": int(e.at), "read": bool(e.read)}
 		if int(e.get("mode", 0)) != 0:
 			le["mode"] = int(e.mode)
+		if int(e.get("deal", 0)) != 0:
+			le["deal"] = int(e.deal)
 		letters.append(le)
 	for e in d.get("couriers", []):
 		var keys := PackedInt32Array()
@@ -603,6 +618,7 @@ func _arrive(sim, c: Dictionary, now: int) -> void:
 	var to := int(c.to)
 	var from := int(c.pid)
 	var got := 0
+	var line := ""
 	var rp = sim.player(to)
 	if not bool(c.lost) and int(c.res) >= 0 and int(c.n) > 0 and rp != null and rp.colony != null:
 		got = rp.colony.deposit_goods(int(c.res), int(c.n))
@@ -611,11 +627,14 @@ func _arrive(sim, c: Dictionary, now: int) -> void:
 		l.state = "delivered"
 		l.at = now
 		l.got = got
+		line = _deal_news(sim, l, now)
 	var sp = sim.player(from)
 	if sp != null and sp.colony != null and _mark_at(to, from) < 0:
 		marks_list.append({"to": to, "from": from, "x": int(sp.colony.home.x), "y": int(sp.colony.home.y)})
 	var ne := _news("arrived", from, to, int(c.letter), int(c.res), int(l.get("n", 0)) if not l.is_empty() else 0, got)
 	_mode_news(sim, ne, c, int(c.get("tp", 0)))
+	if line != "":
+		ne["line"] = line
 	var keys: PackedInt32Array = c.path
 	var back := PackedInt32Array()
 	back.resize(keys.size())
@@ -714,6 +733,7 @@ func _stop(sim, c: Dictionary, now: int, by: int, kill: bool) -> bool:
 	if not l.is_empty() and String(l.state) == "road":
 		l.state = "lost"
 		l.at = now
+		_deal_news(sim, l, now)
 	var n0 := int(c.n)
 	_news("lost", from, to, int(c.letter), int(c.res), n0, 0)
 	var ne := _news("stopped", from, to, int(c.letter), int(c.res), n0, 0)
@@ -787,6 +807,12 @@ func _reschedule(now: int) -> void:
 		nd = mini(nd, (now / PVP_EVERY + 1) * PVP_EVERY)
 	next_due = maxi(nd, now + 1) if nd != FAR else FAR
 	version += 1
+
+## civs-b1: a deal's letter arrived or was lost (sim/deals.gd). The recipient's line for an offer, else "".
+func _deal_news(sim, l: Dictionary, now: int) -> String:
+	if int(l.get("deal", 0)) == 0 or sim.deals == null:
+		return ""
+	return sim.deals.on_letter(sim, l, now)
 
 func _mark_at(to: int, from: int) -> int:
 	for i in marks_list.size():

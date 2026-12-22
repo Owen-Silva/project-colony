@@ -1,5 +1,7 @@
 extends "res://tools/qa/mp_real.gd"
 const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Letters = preload("res://sim/letters.gd")
 ## Lane play-1216: a 2-player real-input session (tools/qa/cloud_mp_play2.sh). Reuses mp_real.gd's real-UI helpers
 ## (title > Multiplayer > + New world > names > hosting; Join with a code) and adds what a friend's first evening hits:
 ##   host : hosts a Chill world, plays alone for --late=S seconds, then lets the late joiner in (flag late_go, the
@@ -55,8 +57,10 @@ func _p2_host() -> void:
 	note("Players panel opened=%s texts=%s" % [opened, str(texts_with("Lata")).left(300)])
 	await clear_ui()
 	await _host_letter(int(lp))
+	await _host_deal(int(lp))
 	await _host_picker()
 	await wait_flag("late_done", 1500.0)
+	await _host_deal_end(int(lp))
 	await shot("p2_host_end")
 	flag("end", "done")
 
@@ -71,11 +75,14 @@ func _host_letter(to_pid: int) -> void:
 		return
 	await qa.click(b)
 	await qa.frames(4)
-	var mb_open: bool = lui.mailbox.is_open()
-	check("a click on Letters opens the mailbox", "open", str(mb_open), mb_open)
-	if not mb_open:
+	var dk_open: bool = lui.desk.is_open()
+	check("a click on Letters opens the Diplomacy desk", "open", str(dk_open), dk_open)
+	if not dk_open:
 		b.pressed.emit()
 		await qa.frames(4)
+	await qa.click(lui.desk.tab_letters)     # civs-b2: the mailbox is the desk's Letters tab
+	await qa.frames(4)
+	check("the desk's Letters tab shows the mailbox", "open", str(lui.mailbox.is_open()), lui.mailbox.is_open())
 	await shot("p2_host_mailbox")
 	var wb = lui.mailbox.find_child("Write", true, false)
 	check("mailbox has a usable Write button", "visible + enabled",
@@ -226,8 +233,105 @@ func _p2_late() -> void:
 	if b != null:
 		await qa.click(b)
 		await qa.frames(6)
+		await qa.click(lui.desk.tab_letters)
+		await qa.frames(4)
 		await shot("p2_late_mailbox")
 		note("late mailbox texts: %s" % str(_texts_under(lui.mailbox)).left(400))
 		await clear_ui()
+	await _late_deal()
 	flag("late_done", "ok" if got else "not delivered")
 	await wait_flag("end", 600.0)
+
+# --- civs-b2: one deal between two real games, all of it on the Diplomacy desk -------------------------------------
+
+const DealsS = preload("res://sim/deals.gd")
+
+func _desk_at(pid: int):
+	var lui = main.letters_ui
+	if not lui.desk.is_open():
+		await qa.click(lui.button)
+		await qa.frames(4)
+	var row = lui.desk.rows.get(pid)
+	if row == null:
+		return null
+	await qa.click(row)
+	await qa.wait(1.0)
+	return lui.desk if lui.desk.is_open() and lui.desk.pid == pid else null
+
+func _d(nm: String, inside: Node = null):
+	return (inside if inside != null else main.letters_ui.desk.root).find_child(nm, true, false)
+
+## The card's state line against this game's own sim.
+func _deal_same(what: String, id: int) -> void:
+	await qa.wait(1.0)
+	var c = _d("Deal_%d" % id, main.letters_ui.desk.view.list)
+	var want: String = DealsS.state_text(main.sim, main.sim.deals.deal(id), my_pid()) if main.sim.deals != null else "no deals"
+	var got: String = String(_d("State", c).text) if c != null else "no card"
+	check(what, want, got, got == want)
+
+func _host_deal(to_pid: int) -> void:
+	var desk = await _desk_at(to_pid)
+	check("the desk shows the late joiner", "her page", str(desk != null), desk != null)
+	if desk == null:
+		return
+	await qa.click(desk.offer_btn)
+	await qa.frames(4)
+	var good := 0
+	for i in Commands.GIFTABLE.size():
+		if Letters.gift_free(main.sim.players[my_pid()].colony, int(Defs.Res[String(Commands.GIFTABLE[i]).to_upper()])) >= 12:
+			good = i + 1
+			break
+	check("the host has something to offer", "a good with 12 free", str(good), good > 0)
+	var gp: OptionButton = _d("GivePick")
+	gp.select(good)
+	gp.item_selected.emit(good)
+	await qa.click(_d("WantMap"))
+	var send: Button = _d("SendOffer")
+	await until(func(): return not send.disabled, 300.0)
+	note("offer form: '%s' / '%s' / '%s'" % [_d("Says").text, _d("Trip").text, _d("FormWhy").text])
+	await shot("p2_host_offer_form")
+	check("Send the offer is on once the road is found", "enabled", str(not send.disabled), not send.disabled)
+	await qa.click(send)
+	await until(func(): return main.sim.deals != null and not main.sim.deals.deal(1).is_empty(), 10.0)
+	var made: bool = main.sim.deals != null and not main.sim.deals.deal(1).is_empty()
+	check("the offer is in the sim", "deal 1", str(made), made)
+	if made:
+		await _deal_same("the host's card says what the sim says (sent)", 1)
+		await shot("p2_host_offer_sent")
+		flag("deal_id", "1")
+	await clear_ui()
+
+func _late_deal() -> void:
+	if read_flag("deal_id") == "":
+		return
+	var there := func(): return main.sim.deals != null and String(main.sim.deals.deal(1).get("state", "")) == "waiting"
+	await until(there, 400.0)
+	check("the offer reaches the late joiner", "waiting", str(main.sim.deals.deal(1).get("state", "gone")) if main.sim.deals != null else "no deals", there.call())
+	note("late toast: '%s'" % main.letters_ui.last_toast)
+	var from := int(main.sim.deals.deal(1).parties[0].pid)
+	if await _desk_at(from) == null:
+		check("the desk shows the host", "his page", "no", false)
+		return
+	await _deal_same("the late joiner's card says what the sim says (waiting)", 1)
+	var acc := func(): return _d("Accept", _d("Deal_1", main.letters_ui.desk.view.list))
+	await until(func(): return acc.call() != null and not acc.call().disabled, 300.0)
+	await shot("p2_late_offer")
+	var on: bool = acc.call() != null and not acc.call().disabled
+	check("Accept is on", "enabled", str(on), on)
+	if on:
+		await qa.click(acc.call())
+		var said := func(): return String(main.sim.deals.deal(1).state) in ["agreed", "done"]
+		await until(said, 10.0)
+		check("a click on Accept agrees the deal", "agreed", String(main.sim.deals.deal(1).state), said.call())
+		await _deal_same("the late joiner's card says what the sim says (agreed)", 1)
+		await shot("p2_late_agreed")
+	await clear_ui()
+
+func _host_deal_end(to_pid: int) -> void:
+	if main.sim.deals == null or main.sim.deals.deal(1).is_empty():
+		return
+	var state := String(main.sim.deals.deal(1).state)
+	check("the host's game has the same answer", "agreed or done", state, state in ["agreed", "done"])
+	if await _desk_at(to_pid) != null:
+		await _deal_same("the host's card says what the sim says (answered)", 1)
+		await shot("p2_host_deal")

@@ -1,0 +1,154 @@
+extends RefCounted
+## civs-c2: the plain words the civilization half of the Diplomacy desk and the Trade screen share. Every number and
+## every reason comes from sim/civs/diplo.gd; this file only says it. Reads the sim only.
+
+const Defs = preload("res://sim/defs.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
+const Trade = preload("res://sim/trade.gd")
+const PlayersPanel = preload("res://ui/players_panel.gd")
+
+const TEMPER_TEXT := {
+	"easygoing": "Easygoing: they take a broken promise less hard than others.",
+	"fair": "Fair: you get back what you put in.",
+	"proud": "Proud: they take a broken promise harder than others."}
+
+## sim.diplo, or an empty one before the first agreement of a world (its answers are the same).
+static func engine(sim):
+	var d = sim.get("diplo") if sim != null else null
+	return d if d != null else Diplo.new()
+
+## The civs player `me` has met, in order. Nobody else is ever listed or named.
+static func met(sim, me: int) -> Array:
+	var p = sim.player(me) if sim != null else null
+	return p.trade.met_ids() if p != null and p.trade != null and sim.civs != null else []
+
+static func alive(sim, cid: int) -> bool:
+	return sim.civs != null and sim.civs.civs.has(cid) and sim.civs.life.alive(cid)
+
+static func name_of(sim, cid: int) -> String:
+	return Trade.civ_name(sim, cid)
+
+static func cap(t: String) -> String:
+	return t.left(1).to_upper() + t.substr(1)
+
+## "5 hours", "3 days", "1 day 6 hours": never less than what is left.
+static func span(ticks: int) -> String:
+	if ticks <= Defs.DAY_TICKS - Defs.DAY_TICKS / 24:
+		return PlayersPanel.hours(ticks)
+	var h := ceili(float(ticks) * 24.0 / float(Defs.DAY_TICKS))
+	var out := "1 day" if h / 24 == 1 else "%d days" % (h / 24)
+	if h % 24 > 0 and h < 240:
+		out += " 1 hour" if h % 24 == 1 else " %d hours" % (h % 24)
+	return out
+
+## The one line under a civ's name in the list, and its tone (0 plain, 1 good, 2 bad).
+static func row_line(sim, me: int, cid: int) -> Array:
+	if not alive(sim, cid):
+		return ["Gone", 0]
+	var s: Dictionary = engine(sim).summary(sim, cid, me)
+	if bool(s.war):
+		return ["At war with you", 2]
+	if int(s.war_in) > 0:
+		return ["War in %s" % span(int(s.war_in)), 2]
+	var o: Dictionary = s.open
+	if not o.is_empty():
+		return ["They want an answer", 1] if String(o.state) == "offered" else ["Your offer is with them", 0]
+	for d in s.signed:
+		if soon(sim, d):
+			return ["Ends soon: %s" % PlayersPanel.hours(Diplo.left(d, int(sim.tick))), 2]
+	if bool(s.embargo):
+		return ["They stopped trading", 2]
+	var n: int = (s.signed as Array).size()
+	return ["No agreement" if n == 0 else ("1 agreement signed" if n == 1 else "%d agreements signed" % n), 1 if n > 0 else 0]
+
+## Does a signed paper end within the time the sim warns about?
+static func soon(sim, d: Dictionary) -> bool:
+	return String(d.state) == "signed" and int(d.until) < Diplo.FAR and Diplo._soon_at(d) <= int(sim.tick)
+
+## Offers of civs that wait for my answer (the number beside the tab).
+static func waiting(sim, me: int) -> int:
+	var dip = sim.get("diplo") if sim != null else null
+	if dip == null:
+		return 0
+	return dip.papers_of(me, "offered").filter(func(d): return int(d.by) == 1).size()
+
+## What a civ charges and pays me, "" while its caravans don't come. [text, tone]
+static func price_line(sim, me: int, cid: int) -> Array:
+	if not alive(sim, cid):
+		return ["", 0]
+	var dip = engine(sim)
+	if dip.barred(cid, me):
+		return ["No caravans: %s" % barred_why(sim, me, cid), 2]
+	var a: Array = dip.price_pct(cid, me)
+	var duty: int = dip.duty_of(cid, me)
+	if int(a[0]) == 100 and int(a[1]) == 100 and duty == 0:
+		return ["Their usual prices", 0]
+	var out := "You pay %d%% of their usual price and get %d%% for your goods." % [int(a[0]), int(a[1])]
+	if duty > 0:
+		out += " Their duty on your goods is %d%%." % duty
+	return [out, 1 if int(a[1]) >= int(a[0]) and duty == 0 else 2]
+
+## Why no caravans run between us (the sim's three causes, the worst first).
+static func barred_why(sim, me: int, cid: int) -> String:
+	var s: Dictionary = engine(sim).summary(sim, cid, me)
+	if bool(s.get("war", false)):
+		return "you are at war."
+	if bool(s.get("embargo", false)):
+		return "they stopped trading with you because you broke your word."
+	for d in engine(sim).papers_of(me, "signed"):
+		for q in d.terms:
+			if int(q[0]) == Diplo.EMBARGO and int(q[1]) == 0 and int(q[2]) == cid:
+				return "you agreed with %s to stop trading with them." % name_of(sim, int(d.civ))
+	return ""
+
+## War or a warning, as the desk's notice ("" = neither).
+static func war_text(sim, me: int, cid: int) -> String:
+	if not alive(sim, cid):
+		return ""
+	var s: Dictionary = engine(sim).summary(sim, cid, me)
+	var nm := name_of(sim, cid)
+	if bool(s.war):
+		return "%s is at war with you. It ends when you both sign peace, or once their anger has cooled." % nm
+	if int(s.war_in) > 0:
+		return "%s warned you: war starts in %s. Why: you broke your word to them. Signing peace before then stops it." % [nm, span(int(s.war_in))]
+	return ""
+
+## A paper's state in plain words, with the civ's own reason. [text, tone]
+static func state_line(sim, d: Dictionary) -> Array:
+	var nm := name_of(sim, int(d.civ))
+	var t := int(sim.tick)
+	var why := Diplo.reason_text(String(d.why))
+	match String(d.state):
+		"waiting":
+			return ["%s answers in %s." % [nm, span(maxi(1, int(d.at) - t))], 0]
+		"offered":
+			var o := "Open for %s." % span(maxi(1, int(d.at) - t))
+			return [(why + " " + o) if int(d.prev) > 0 and why != "" else o, 0]
+		"signed":
+			var l := Diplo.left(d, t)
+			if l < 0:
+				return ["Signed. It has no end date.", 1]
+			var r := " Then they say if they renew it." if int(d.renew) == 1 else ""
+			return ["Signed. It %s %s.%s" % ["ends soon, in" if soon(sim, d) else "ends in", span(l), r], 2 if soon(sim, d) and r == "" else 1]
+		"countered":
+			return ["Answered with other terms.", 0]
+		"declined":
+			if int(d.by) == 1:
+				return ["You said no.", 0]
+			return ["You took it back.", 0] if String(d.why) == "" else ["%s said no. %s" % [nm, why], 2]
+		"lapsed":
+			return ["It ran out without an answer.", 0]
+		"ended":
+			return [("It ended. " + why) if String(d.why) in ["over", "gone"] else "%s did not renew it. %s" % [nm, why], 0]
+		"broken":
+			if String(d.why) == "":
+				return ["You broke it.", 2]
+			return [("Broken. " if String(d.why) == "unpaid" else "%s cancelled it. " % nm) + why, 2]
+		"done":
+			return ["Signed and done.", 1]
+	return ["", 0]
+
+## What breaking costs, before anything is pressed. i = one term, -1 = all of it.
+static func cost_text(sim, d: Dictionary, i := -1) -> String:
+	var c: int = engine(sim).break_cost(sim, d, i)
+	return "Breaking %s costs %d standing with %s." % ["it" if i < 0 else "this part", c, name_of(sim, int(d.civ))]

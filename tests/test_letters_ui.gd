@@ -29,7 +29,7 @@ class FakeColony extends RefCounted:
 		stock_reserved.resize(Defs.RES_NAMES.size())
 		stock_reserved.fill(0)
 		for i in people:
-			agents.append(i)
+			agents.append({"b": 0})      # idle
 
 class FakePlayer extends RefCounted:
 	var name := ""
@@ -41,6 +41,8 @@ class FakeSim extends RefCounted:
 	var tick := 9000
 	var players: Array = []
 	var letters = null
+	func player(pid: int):
+		return players[pid] if pid >= 0 and pid < players.size() else null
 
 class FakeHost extends Node:
 	var sim = null
@@ -205,13 +207,16 @@ func scene_test_focus_guard(t) -> void:
 	t.root.add_child(host)
 	ui.attach(host, _session())
 	ui.toggle_mailbox()
-	t.check(ui.mailbox.is_open(), "L opens the mailbox")
+	t.check(ui.desk.is_open() and not ui.mailbox.is_open(), "L opens the desk, at the players")
+	ui.desk.tab_letters.pressed.emit()
+	t.check(ui.mailbox.is_open(), "its Letters tab shows the mailbox")
 	ui.open_write(1)
-	t.check(ui.write_dialog.is_open() and not ui.mailbox.is_open(), "write opens over (and closes) the mailbox")
-	t.check(ui.key(KEY_L) and ui.write_dialog.is_open(), "L while writing is swallowed, the dialog stays")
-	t.check(ui.escape() and not ui.is_open(), "Esc closes the write dialog")
+	t.check(ui.write_dialog.is_open() and ui.desk.is_open(), "write opens over the desk")
+	t.check(ui.key(KEY_L) and ui.write_dialog.is_open() and ui.desk.is_open(), "L while writing is swallowed, both stay")
+	t.check(ui.escape() and not ui.write_dialog.is_open() and ui.desk.is_open(), "Esc closes the write dialog first")
+	t.check(ui.escape() and not ui.is_open(), "Esc again closes the desk")
 	ui.toggle_mailbox()
-	t.check(ui.key(KEY_L) and not ui.mailbox.is_open(), "L closes the open mailbox")
+	t.check(ui.key(KEY_L) and not ui.desk.is_open() and not ui.mailbox.is_open(), "L closes the open desk")
 	ui.detach()
 	ui.queue_free()
 	host.queue_free()
@@ -406,7 +411,7 @@ func scene_test_button_on_others_rows(t) -> void:
 	t.check(p.buttons.has("letter_1") and p.buttons.has("letter_2"), "Write letter on Mia's and Leo's rows")
 	t.check(not p.buttons.has("letter_0"), "none on my own row")
 	t.check(p.rows[0].has_node("LetterSlot") and not p.rows[0].has_node("Letter"), "my row keeps an empty slot")
-	t.check(String(p.buttons["letter_1"].text) == "Write letter", "label: %s" % p.buttons["letter_1"].text)
+	t.check(String(p.buttons["letter_1"].text) == "Letter", "label: %s" % p.buttons["letter_1"].text)
 	var got: Array = []
 	p.write_letter.connect(func(pid): got.append(pid))
 	p.buttons["letter_2"].pressed.emit()

@@ -588,6 +588,53 @@ func reveal_disc(world, tx: int, ty: int, r: int) -> void:
 		fog_dirty[ck] = true
 	version += 1   # every call, even with no change: sim/trade.gd rescans contact when this moves (skipping it drifted lockstep fixtures)
 
+## civs-b1 (sim/deals.gd): a one-time copy of another player's map, for the chunks ks[a .. b - 1] (Deals spreads a large
+## map over ticks). Every cell `from` has explored and this player has not becomes explored, remembered as `from` last saw
+## it (its own memory; the world now where `from` is looking). Cells explored here keep this player's memory, unless
+## `from` is looking at them now and this player is not. Nothing of `from`'s live view carries over: masks and terrain
+## memory only.
+func copy_chunks(world, from, ks: PackedInt64Array, a: int, b: int) -> void:
+	var gm: Dictionary = from.masks
+	var gs: Dictionary = from.seen
+	var gl: Dictionary = from.live
+	for i in range(a, b):
+		var ck := ks[i]
+		var theirs := _mask(gm.get(ck, 0))
+		var mine := _mask(masks.get(ck, 0))
+		var add := theirs & ~mine
+		if add != 0:
+			masks[ck] = theirs | mine
+			fog_dirty[ck] = true
+			var fs = gs.get(ck)
+			if fs != null:
+				if add == -1:            # the whole chunk is new here: no tile to look at
+					seen[ck] = fs.duplicate()
+				else:
+					var sc: Dictionary = seen.get(ck, {})
+					for tk in fs:
+						if add & _tile_bit(tk) != 0:
+							sc[tk] = fs[tk]
+					if not sc.is_empty():
+						seen[ck] = sc
+				view_chunks[ck] = true
+		var now := int(gl.get(ck, 0))
+		if now != 0:
+			now &= ~int(live.get(ck, 0))
+		if now == 0:
+			continue
+		var sm = seen.get(ck)
+		if sm != null:
+			for tk in sm.keys():
+				if now & _tile_bit(tk) != 0:
+					sm.erase(tk)
+			if sm.is_empty():
+				seen.erase(ck)
+			view_chunks[ck] = true
+		if world._diff_by_chunk.has(ck):
+			_remember(world, ck, now)
+			view_chunks[ck] = true
+	version += 1
+
 ## Remembered cells (bits) of a chunk take the world's diffs as they are now.
 func _remember(world, ck: int, bits: int) -> void:
 	if bits == 0:

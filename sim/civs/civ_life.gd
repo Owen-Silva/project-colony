@@ -78,6 +78,7 @@ var rain_civ := {}               # tests only: civ id -> forced rain (%) over th
 var frontier := true             # tests only: false = no frontier draw to the player (isolates the crisis rules)
 var _gid := 0
 var _elder_days := LC.elder_mean_days()
+var bans := {}                   # a * 64 + b: these two do not trade (sim/civs/diplo.gd sets it, both ways; derived)
 var _near := {}                  # id -> [[other id, dist]] within TRADE_RANGE, nearest TRADE_PARTNERS
 var _mig := {}                   # id -> [[other id, dist]] within MIGRATION_RANGE, nearest MIGRATION_DESTS
 var _ring: Array = []            # civ ids in the order of their next day (a fixed cycle: O(1) per tick)
@@ -526,7 +527,7 @@ func _trade(c: CS, t: int, season: int) -> void:
 		return
 	for e in _near[c.id]:
 		var p: CS = civ[e[0]]
-		if not p.alive:
+		if not p.alive or (not bans.is_empty() and bans.has(c.id * 64 + p.id)):
 			continue
 		if wf > 0 and p.food > p.need * fdays:          # inline surplus checks: a call only for a real deal
 			wf -= _deal(c, p, FOOD, wf, e[1], t, season)
