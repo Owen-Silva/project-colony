@@ -5,6 +5,10 @@ extends RefCounted
 const Commands = preload("res://sim/commands.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const TW = preload("res://tests/test_civ_war.gd")
+const Defs = preload("res://sim/defs.gd")
+const CivWar = preload("res://sim/civs/civ_war.gd")
+const St = CivWar.St
+const DAY := Defs.DAY_TICKS
 
 func test_peace_left(t) -> void:
 	var open := {"state": "offered", "at": 500, "until": Diplo.FAR}
@@ -26,3 +30,20 @@ func test_peace_take_back_words(t) -> void:
 		t.check(String(d.state) == "declined", "closed: %s" % d)
 		t.check(TW._news(s, "You took back your offer to ", 0) == 1, "my own offer is taken back, said once")
 		t.check(TW._news(s, "You turned down the offer from ", 0) == by, "only theirs is turned down")
+
+## A civ that falls while its soldiers are at your town: nothing they took is lost.
+func test_peace_fallen_civ_loot(t) -> void:
+	var w := TW._here(t)
+	var s = w[0]
+	if s == null or TW._state(s, w[1]) != St.HERE:
+		return
+	var cid: int = w[1]
+	var r: Dictionary = s.civ_war.rows[cid]
+	r.loot = [int(Defs.Res.LOGS), 25, int(Defs.Res.FOOD), 7]
+	var logs: int = s.colony.ground.units
+	var food := int(s.colony.stock[Defs.Res.FOOD])
+	s.civs.life._collapse(s.civs.life.civ[cid], s.tick)
+	s.civ_war.step(s)
+	t.check(s.colony.ground.units == logs + 25, "the logs lie on the ground: %d, was %d" % [s.colony.ground.units, logs])
+	t.check(int(s.colony.stock[Defs.Res.FOOD]) == food + 7, "the food is in the stores")
+	t.check(TW._news(s, "left 32 stolen goods behind") == 1, "told")

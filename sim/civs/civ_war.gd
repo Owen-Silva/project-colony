@@ -21,6 +21,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Raids = preload("res://sim/army/raids.gd")
 const Trade = preload("res://sim/trade.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const Hauling = preload("res://sim/hauling.gd")
 
 const DAY := Defs.DAY_TICKS
 const PASS_TICKS := 30          # rows are looked at this often
@@ -342,7 +343,13 @@ func _row_step(sim, r: Dictionary, t: int) -> void:
 	var st := int(r.state)
 	var c = _cs(cid)
 	if c == null or not c.alive:   # (a fallen civ has no `away` left: its soldiers scatter)
+		var at := Vector2i(int(r.tx), int(r.ty))
+		for u in _units(sim, r):
+			at = Vector2i(sim.army.x[u] / AD.SUB, sim.army.y[u] / AD.SUB)
+			break
 		_remove(sim, r)
+		if st == St.HERE or st == St.LEAVE:
+			_leave_loot(sim, r, at)
 		if st >= St.MUSTER and st <= St.HOME and sim.diplo != null:
 			_tell(sim, r, "%s has fallen. Its soldiers have no home to go back to and scattered." % _name(sim, r))
 		rows.erase(cid)
@@ -591,6 +598,26 @@ func _drop_loot(sim, r: Dictionary, hold: int) -> void:
 			keep.append_array([int(r.loot[i]), int(r.loot[i + 1]) - k])
 	r.loot = keep
 	_tell(sim, r, "Your people got %d stolen goods back." % back)
+
+## A fallen civ's soldiers let go of all they took: logs, stone and ore lie where they stood, the rest (nothing else can
+## lie on the ground) goes back to the stores.
+func _leave_loot(sim, r: Dictionary, at: Vector2i) -> void:
+	var col = _colony(sim, int(r.pid))
+	var n := 0
+	if col != null:
+		for i in range(0, r.loot.size(), 2):
+			var res := int(r.loot[i])
+			var k := int(r.loot[i + 1])
+			if k <= 0:
+				continue
+			if Hauling.GROUND_RES.has(res):
+				col.ground.drop(col, res, k, at)
+				n += k
+			else:
+				n += col.deposit_goods(res, k)
+	r.loot = []
+	if n > 0:
+		_tell(sim, r, "The soldiers of %s left %d stolen goods behind." % [_name(sim, r), n])
 
 func _home(sim, r: Dictionary, t: int) -> void:
 	var cid := int(r.cid)
