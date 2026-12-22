@@ -34,7 +34,7 @@ func _init() -> void:
 	icon = Control.new()
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	GameTheme.set_min(icon, Vector2(ICON_PX, ICON_PX))
+	GameTheme.set_min(icon, Vector2(ICON_PX, ICON_PX + 1))   # leave a pixel below like the text
 	icon.draw.connect(_draw_icon)
 	add_child(icon)
 	label = Label.new()

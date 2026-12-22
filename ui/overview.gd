@@ -97,7 +97,7 @@ func _init() -> void:
 
 	body = ScrollContainer.new()
 	body.name = "Body"
-	body.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	body.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	body.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	col.add_child(body)
 	var cards := HBoxContainer.new()
@@ -414,9 +414,9 @@ func _fit() -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GameTheme.scale_for(vp))
 	var reserve := GameMenuBar.reserve_px(vp)
-	var want := _cards.get_combined_minimum_size().y
+	var want := _cards.get_combined_minimum_size()
 	var other := panel.get_combined_minimum_size().y - body.custom_minimum_size.y
-	var key := "%s|%d|%d" % [vp, int(want), int(other)]
+	var key := "%s|%s|%d" % [vp, want, int(other)]
 	if key == _fit_key:
 		return
 	_fit_key = key
@@ -425,7 +425,12 @@ func _fit() -> void:
 		sc.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
 	bld_pad.add_theme_constant_override("margin_right", int(ceilf((Inventory.SCROLLBAR_W + BAR_GAP) * k)))
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
-	body.custom_minimum_size = Vector2(0, floorf(clampf(avail, minf(want, MIN_BODY * k), want)))
+	var width := vp.x - 2.0 * FIT_MARGIN * k - panel.get_theme_stylebox(&"panel").get_minimum_size().x
+	if want.y > avail:
+		want.x += body.get_v_scroll_bar().get_combined_minimum_size().x
+	if want.x > width:
+		want.y += body.get_h_scroll_bar().get_combined_minimum_size().y
+	body.custom_minimum_size = Vector2(minf(width, want.x), floorf(clampf(avail, minf(want.y, MIN_BODY * k), want.y)))
 
 func _num(text: String) -> void:
 	var l := _label(_bld_grid, text, 17)

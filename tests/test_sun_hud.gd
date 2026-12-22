@@ -206,6 +206,7 @@ func scene_test_chip_on_the_clock_card(t) -> void:
 	s.hero_y = spot[1] * Defs.SUB
 	h = _hud(t, s)
 	var chip = h.weather_chip
+	t.check(chip.icon.custom_minimum_size.y > chip.icon.custom_minimum_size.x, "space below the weather icon")
 	var inc := Weather.incoming(s, spot[0], spot[1])
 	t.check(chip.visible and chip.label.text.contains(" in %d s, from the " % ceili(inc.x / 30.0)), "chip: '%s' for %s" % [chip.label.text, inc])
 	s.speed = 3

@@ -2,7 +2,7 @@ extends CanvasLayer
 ## Lane dev-channel: the small "DEV <sha> <date>" line a dev build shows (game/dev_build.gd). Its own CanvasLayer
 ## (above the title and the HUD, under the updater's button), added by main._ready only when wanted(): a dev build,
 ## or a source run with the test-only --dev-badge. Quiet on purpose: the title screen's version-line look (HudLabel,
-## light text at 72%), top-right on the title, bottom-right in a world (just above the menu bar), never takes input.
+## light text at 72%), full opacity over the world just above the menu bar, never takes input.
 ## Test-only: --dev-badge-shot=<png> saves the frame 3 s after start (--dev-badge-shot-after=<s> to change), then quits
 ## (tools/cloud_dev_shots.sh).
 
@@ -37,7 +37,6 @@ func _ready() -> void:
 	label.text = DevBuild.current_badge_text()
 	label.theme_type_variation = &"HudLabel"
 	label.add_theme_color_override(&"font_color", P.UI_TEXT_LIGHT)
-	label.modulate = Color(1, 1, 1, 0.72)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.tooltip_text = ""
 	add_child(label)
@@ -80,6 +79,7 @@ func _layout() -> void:
 		_scale = k
 		label.theme = GameTheme.get_theme(k)
 	var t := _on_title()
+	label.modulate.a = 0.72 if t else 1.0
 	_title_mode = int(t)
 	var m := 6.0 * k
 	label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
