@@ -679,7 +679,8 @@ func _even_names() -> void:
 
 ## ui-left 6: with every host button (and a guest's long names) the rows could ask for more than the screen has, and the
 ## window ran off its right edge at 1280x720. What is too much comes off the name columns (a cut name ends in "..."):
-## first down to their usual width, then to the least that still reads. The same on every row.
+## first down to their usual width, then to the least that still reads (short names need less than that, so they give
+## their empty room before a house name is cut). The same on every row.
 const VIEW_GAP_ART := 2.0
 const ROW_NAME_MIN := 64
 const ROW_CIV_MIN := 40
@@ -688,7 +689,10 @@ func _fit_view() -> void:
 		return
 	var k := float(maxi(GameTheme.ui_scale, 1))
 	var room := root.size.x / k - 2.0 * VIEW_GAP_ART
-	for col in [["Name", ROW_NAME_ART], ["Civ", ROW_CIV_ART], ["Name", ROW_NAME_MIN], ["Civ", ROW_CIV_MIN]]:
+	var longest := 0.0
+	for pid in rows:
+		longest = maxf(longest, text_art(rows[pid].get_node("Name")))
+	for col in [["Name", ROW_NAME_ART], ["Civ", ROW_CIV_ART], ["Name", minf(ROW_NAME_MIN, longest)], ["Civ", ROW_CIV_MIN]]:
 		var over := ceilf(panel.get_combined_minimum_size().x / k - room)
 		if over <= 0.0:
 			return
