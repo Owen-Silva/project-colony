@@ -24,7 +24,7 @@ const VIOLET := [Color("#1f1a48"), Color("#35307c"), Color("#5148a8"), Color("#7
 const LIT = P.LIT
 const LIT_HI = P.LIT_HI
 
-const DRAWN := {"works": [6, 7], "farm": [6], "storage": [6], "power": [6, 7]}
+const DRAWN := {"works": [6, 7], "farm": [6], "storage": [6], "power": [6, 7], "research": [6, 7]}
 
 static func drawn(fam: String, l: int) -> bool:
 	return (DRAWN.get(fam, []) as Array).has(l)
@@ -37,6 +37,8 @@ static func image(fam: String, l: int, kind: String, seed: int, acc: Array) -> I
 		"works_7": return _works7(kind, seed, acc)
 		"power_6": return _power6(seed)
 		"power_7": return _power7(seed)
+		"research_6": return _research6(seed)
+		"research_7": return _research7(seed)
 	return null
 
 # ---------- shared parts ----------
@@ -835,3 +837,172 @@ static func _power7(seed: int) -> Image:
 	for k: int in [10, 94]:
 		LA._tree(im, k, by - 2, 5)
 	return im
+
+# ---------- research ----------
+
+## A radio dish that looks up and left: rx, ry the open face; the mount stands on row foot.
+static func _big_dish(im: Image, cx: int, cy: int, rx: float, ry: float, foot: int, ramp: Array) -> void:
+	var m := B._lay(im)
+	Px.poly(m, B._pv([cx - 4, cy + 4, cx + 10, cy + 2, cx + 13, foot, cx - 7, foot]), METAL[2])
+	Px.poly(m, B._pv([cx - 4, cy + 4, cx - 1, cy + 4, cx - 3, foot, cx - 7, foot]), METAL[4])
+	Px.rect(m, cx - 10, foot - 4, 26, 4, METAL[1])
+	Px.rect(m, cx - 10, foot - 4, 26, 1, METAL[3])
+	B._stamp(im, m)
+	var d := B._lay(im)
+	Px.ellipse(d, cx + 5.0, cy + 5.0, rx - 2.0, ry - 1.0, ramp[1])         # the back of the bowl
+	Px.ellipse(d, float(cx), float(cy), rx, ry, ramp[4])
+	Px.ellipse(d, cx + 0.5, cy + 0.5, rx - 2.0, ry - 2.0, ramp[2])
+	Px.ellipse(d, cx + 2.0, cy + 2.0, rx - 5.0, ry - 5.0, ramp[3])
+	Px.ellipse(d, cx + 4.0, cy + 4.0, rx - 11.0, ry - 10.0, ramp[4])
+	B._stamp(im, d)
+	for a in 8:                                  # the panel seams
+		var g := float(a) * TAU / 8.0 + 0.2
+		Px.line(im, cx + 3 + roundi(cos(g) * 4.0), cy + 3 + roundi(sin(g) * 4.0), cx + roundi(cos(g) * (rx - 3.0)), cy + roundi(sin(g) * (ry - 3.0)), ramp[2])
+	var f := B._lay(im)
+	for q: Vector2i in [Vector2i(-int(rx * 0.7), int(ry * 0.45)), Vector2i(int(rx * 0.5), -int(ry * 0.65)), Vector2i(int(rx * 0.55), int(ry * 0.6))]:
+		Px.line(f, cx + q.x, cy + q.y, cx - 6, cy - 8, METAL[1])
+	Px.ellipse(f, cx - 6.0, cy - 8.0, 3.5, 3.5, P.ROOF[2])
+	Px.rect(f, cx - 8, cy - 10, 2, 2, P.ROOF[4])
+	B._stamp(im, f)
+
+static func _research6(seed: int) -> Image:
+	var by := 180
+	var im := LA._cv(by)
+	var fb := by - 8
+	WA._apron(im, by, fb, CONCRETE, seed)
+	var tw := B._lay(im)                         # the tower: three glass storeys in a steel frame
+	LA._deck(tw, 22, 70, 60, 14, METAL, CONCRETE, seed + 2)
+	B._stamp(im, tw)
+	_big_dish(im, 50, 34, 31.0, 28.0, 80, P.WOOL + [P.WHITE])
+	Px.rect(im, 43, 24, 2, 2, P.BEACON)
+	var t := B._lay(im)
+	_wall(t, 22, 82, 60, 50, GLASS, 6, 8, 30, seed + 21, 5)
+	for k: int in [82, 98, 114]:
+		_band(t, 21, k, 62, 4, METAL)
+	B._stamp(im, t)
+	var st := B._lay(im)                         # a stair tower of white steel on its left side
+	LA._face(st, 14, 74, 11, 58, METAL, 3)
+	for k in range(80, 128, 8):
+		Px.rect(st, 17, k, 5, 4, LIT if k % 3 == 0 else GLASS[1])
+	B._stamp(im, st)
+	# the lab wings, their roofs planted with instruments
+	var w := B._lay(im)
+	LA._deck(w, 4, 122, 96, 12, METAL, CONCRETE, seed + 3)
+	B._stamp(im, w)
+	var dm := B._lay(im)                         # a small observatory on the right wing
+	Px.shaded_ellipse(dm, 88.0, 125.0, 10.0, 10.0, P.WOOL, 1, 3)
+	Px.rect(dm, 77, 125, 23, 11, Color(0, 0, 0, 0))
+	B._box(dm, 78, 124, 20, 6, METAL[4], METAL[3], METAL[1])
+	B._stamp(im, dm)
+	Px.line(im, 84, 116, 88, 123, P.INK_SOFT, 3)
+	var wl := B._lay(im)
+	_wall(wl, 4, 133, 96, fb - 133, GLASS, 8, 10, 40, seed + 23, 4)
+	_band(wl, 4, 133, 96, 4, METAL)
+	for k: int in [4, 34, 67, 97]:
+		Px.rect(wl, k, 133, 3, fb - 133, METAL[3])
+		Px.rect(wl, k + 2, 133, 1, fb - 133, METAL[1])
+	Px.rect(wl, 4, fb - 3, 96, 3, METAL[1])
+	B._stamp(im, wl)
+	_glass_door(im, 52, fb, METAL)
+	for k in 2:
+		LA._tree(im, 11 + k * 82, by - 2, 6)
+	return im
+
+static func _glass_door(im: Image, cx: int, foot: int, ramp: Array) -> void:
+	var d := B._lay(im)
+	B._box(d, cx - 13, foot - 25, 26, 4, ramp[4], ramp[3], ramp[1])
+	Px.rect(d, cx - 9, foot - 21, 18, 21, ramp[2])
+	Px.rect(d, cx - 8, foot - 19, 7, 19, LIT)
+	Px.rect(d, cx + 1, foot - 19, 7, 19, LIT)
+	Px.rect(d, cx - 8, foot - 19, 7, 3, LIT_HI)
+	Px.rect(d, cx + 1, foot - 19, 7, 3, LIT_HI)
+	B._stamp(im, d)
+
+## Three white pylons carry a glass globe with a planet's rings: the academy.
+static func _research7(seed: int) -> Image:
+	var by := 299
+	var im := LA._cv(by)
+	var fb := by - 8
+	var cy := 82
+	WA._apron(im, by, fb, CERAMIC, seed)
+	var ms := B._lay(im)
+	Px.rect(ms, 51, 2, 2, 50, CERAMIC[3])
+	for k: int in [14, 24]:
+		Px.rect(ms, 47, k, 10, 1, METAL[2])
+	B._stamp(im, ms)
+	Px.rect(im, 51, 0, 2, 3, P.BEACON)
+	_orbit(im, 52, cy, false)
+	# the shaft of labs up the middle
+	_violet(im, 36, cy + 30, 32, fb - cy - 60, 9, 34, seed + 5, [])
+	for k in 3:                                  # planted rings between the storeys
+		_ledge(im, 31, 73, cy + 78 + k * 40, seed + 6 + k, [36, 42, 63, 69])
+	for sx: int in [-1, 1]:                      # the outer pylons lean in to the globe
+		var py := B._lay(im)
+		var x0 := 52 + sx * 46
+		var x1 := 52 + sx * 25
+		Px.poly(py, B._pv([x0, fb - 34, x0 - sx * 13, fb - 34, x1 - sx * 6, cy + 20, x1 + sx * 3, cy + 14]), CERAMIC[3 if sx < 0 else 2])
+		Px.line(py, x0 - (0 if sx < 0 else 1), fb - 35, x1 + sx * 3 - (0 if sx < 0 else 1), cy + 16, CERAMIC[4 if sx < 0 else 1], 2)
+		B._stamp(im, py)
+		for k in 9:
+			var f := float(k + 1) / 10.0
+			var px := roundi(lerpf(float(x0) - sx * 6.5, float(x1) - sx * 1.5, f))
+			var yy := roundi(lerpf(float(fb - 34), float(cy + 18), f))
+			Px.rect(im, px - 1, yy, 3, 4, LIT if k % 3 != 1 else VIOLET[1])
+	# the globe
+	var gl := B._lay(im)
+	Px.shaded_ellipse(gl, 52.0, float(cy), 33.0, 33.0, VIOLET, 1, 4)
+	B._stamp(im, gl)
+	for k in range(-2, 3):                       # its frame: parallels and meridians
+		var yy := cy + k * 12
+		var hw := int(sqrt(maxf(0.0, 33.0 * 33.0 - float(k * k * 144)))) - 1
+		Px.rect(im, 52 - hw, yy, hw * 2, 1, CERAMIC[3] if k < 1 else CERAMIC[2])
+	for m: float in [-0.75, -0.3, 0.3, 0.75]:
+		var last := 52
+		for dy in range(-32, 33):
+			var x := 52 + roundi(m * sqrt(33.0 * 33.0 - float(dy * dy)))
+			if dy > -32:
+				Px.rect(im, mini(x, last), cy + dy, maxi(1, absi(x - last)), 1, CERAMIC[3] if m < 0.5 else CERAMIC[2])
+			last = x
+	for i in 26:                                 # lit rooms behind the panes
+		var g := float(Px.hash3(i, seed, 91) % 360)
+		var d := 6.0 + float(Px.hash3(i, seed, 92) % 22)
+		var x := 52 + roundi(cos(deg_to_rad(g)) * d)
+		var y := cy + roundi(sin(deg_to_rad(g)) * d)
+		Px.rect(im, x, y, 4, 2, LIT)
+		Px.rect(im, x, y, 4, 1, LIT_HI)
+	Px.ellipse(im, 39.0, cy - 17.0, 5.0, 3.0, VIOLET[5])
+	_orbit(im, 52, cy, true)
+	# the base: arches of glass under a garden
+	_ledge(im, 3, 101, fb - 36, seed + 9, [8, 15, 22, 82, 89, 96])
+	var bs := B._lay(im)
+	LA._face(bs, 4, fb - 32, 96, 32, CERAMIC, 3)
+	Px.rect(bs, 4, fb - 3, 96, 3, CERAMIC[1])
+	for cx: int in [19, 85]:
+		Px.ellipse(bs, float(cx), float(fb - 16), 10.0, 10.0, VIOLET[1])
+		Px.rect(bs, cx - 10, fb - 16, 20, 13, VIOLET[1])
+		for i in 3:
+			for j in 3:
+				Px.rect(bs, cx - 8 + i * 6, fb - 20 + j * 6, 4, 4, LIT if LA._lit(seed, 93 + cx, i, j, 55) else VIOLET[2])
+	B._stamp(im, bs)
+	_glass_door(im, 52, fb, CERAMIC)
+	return im
+
+## A tilted ring round the globe: its far half first, its near half after the globe.
+static func _orbit(im: Image, cx: int, cy: int, near: bool) -> void:
+	var o := B._lay(im)
+	for a in range(0, 360, 2):
+		var g := deg_to_rad(float(a))
+		if (sin(g) > 0.0) != near:
+			continue
+		var x := cx + roundi(cos(g) * 47.0)
+		var y := cy + roundi(sin(g) * 11.0 - cos(g) * 9.0)
+		Px.rect(o, x - 1, y - 1, 3, 3, CERAMIC[4] if a % 180 > 40 else CERAMIC[2])
+	B._stamp(im, o)
+	for a in range(0, 360, 9):
+		var g := deg_to_rad(float(a))
+		if (sin(g) > 0.0) == near:
+			Px.put(im, cx + roundi(cos(g) * 47.0), cy + roundi(sin(g) * 11.0 - cos(g) * 9.0), P.NEON_MID)
+	if near:
+		var s := B._lay(im)
+		Px.shaded_ellipse(s, cx + 30.0, cy + 2.0, 4.0, 4.0, P.BRASS, 1, 4)
+		B._stamp(im, s)
