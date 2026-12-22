@@ -1039,6 +1039,16 @@ func _pay_term(sim, cid: int, pid: int, n: int) -> Array:
 			best = q
 	return best
 
+## HOOK, not called yet (tests/test_war_peace.gd checks that). For the lane that lets players fight in a civ's towns:
+## call it once when the last soldier in the civ's capital is gone. The civ offers peace and a tribute at once to every
+## player it is at war with.
+func capital_bare(sim, cid: int, t: int) -> void:
+	for pid in sim.players.size():
+		var w = rows.get(cid * 8 + pid)
+		if w != null and int(w[WAR]) == 1 and open_paper(cid, pid).is_empty():
+			_ask_peace(sim, cid, pid, w, t, true)
+	_after(sim, t)
+
 # --- Words -------------------------------------------------------------------------------------
 
 ## A paper's terms in plain English, from the player's side.

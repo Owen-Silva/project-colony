@@ -238,3 +238,32 @@ func test_peace_offer_inside_its_means(t) -> void:
 		var q: Array = s.diplo._pay_term(s, cid, 0, 40)
 		t.check(q.is_empty() or s.diplo._can_pay(s, cid, 0, q) and int(q[2]) >= 1 and int(q[2]) <= Diplo.TRIBUTE_MAX, "stock %d: %s" % [stock, q])
 	t.check(s.diplo._pay_term(s, cid, 0, 40).is_empty(), "nothing in the stores, nothing promised")
+
+## For the lane that fights in their towns: nothing in the game calls capital_bare yet.
+func test_peace_capital_bare(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	s.diplo.capital_bare(s, cid, s.tick)
+	t.check(_offers(s, cid).is_empty(), "no war, no offer")
+	row[Diplo.WAR] = 1
+	s.diplo.capital_bare(s, cid, s.tick)
+	var os := _offers(s, cid)
+	t.check(os.size() == 1 and int(os[0].terms[1][0]) == Diplo.TRIBUTE and int(os[0].terms[1][1]) == 1, "peace and a tribute at once: %s" % [os])
+	s.diplo.capital_bare(s, cid, s.tick)
+	t.check(_offers(s, cid).size() == 1, "one offer at a time")
+	var calls: Array = []
+	for dir in ["res://sim", "res://ui", "res://net"]:
+		_callers(dir, "capital_bare(", calls)
+	t.check(calls == ["res://sim/civs/diplo.gd"], "only written down, never called: %s" % [calls])
+
+static func _callers(dir: String, words: String, out: Array) -> void:
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".gd"):
+			for i in FileAccess.get_file_as_string(dir + "/" + f).count(words):
+				out.append(dir + "/" + f)
+	for d in DirAccess.get_directories_at(dir):
+		_callers(dir + "/" + d, words, out)
