@@ -17,6 +17,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Letters = preload("res://sim/letters.gd")
 const Commands = preload("res://sim/commands.gd")
+const Explore = preload("res://sim/explore.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 const Lines = preload("res://sim/transport/lines.gd")
@@ -29,6 +30,7 @@ const KEEP := 20                          # answered deals kept per player; open
 const FAR := 1 << 50
 const MAX_ID := 2147483647
 const MAX_PTS := 4096                     # way points looked at in one command (Lines checks the real limit)
+const COPY_CHUNKS := 1000                 # map chunks copied per tick (a small map is there in the accept's own tick)
 const STATES := ["sent", "waiting", "agreed", "done", "declined", "countered", "withdrawn", "lapsed", "lost", "void"]
 const GOODS := ["none", "road", "here", "lost"]
 const OPS := ["offer", "accept", "decline", "withdraw", "counter"]
@@ -39,7 +41,10 @@ const T_EMPTY := "The deal is empty: pick goods or a map."
 
 var deals: Array = []                     # id order
 var next_id := 1
-var next_due := FAR                       # tick the first waiting offer lapses (derived: never saved or hashed)
+## Maps being copied, first in first served: {to, from (pids), keys (the giver's explored chunks at the accept, sorted), i
+## (next one)}. Saved and hashed while there are any, so a player who joins in between goes on at the same chunk.
+var copies: Array = []
+var next_due := FAR                       # tick step() has work: a map to copy, a waiting offer lapses (derived)
 var version := 0                          # view-only
 var _rh := {}                             # deal id -> hash of route + pts (derived)
 
@@ -257,6 +262,11 @@ func apply(sim, p: int, cmd: Dictionary) -> void:
 ## Sim.step's gate: `tick >= deals.next_due`.
 func step(sim) -> void:
 	var now: int = sim.tick
+	if not copies.is_empty():
+		_copy(sim, COPY_CHUNKS)
+	if now < _lapse_due():
+		_due()
+		return
 	for d in deals.duplicate():
 		if String(d.state) == "waiting" and now >= int(d.until):
 			var a := int(d.parties[0].pid)
@@ -317,6 +327,8 @@ func on_restart(sim, pid: int) -> void:
 		_close(d, "void")
 		if seen:
 			sim.event("The offer between you and " + _who(sim, pid) + " ended: their colony started over.", o)
+	if copies.any(func(m): return int(m.to) == pid or int(m.from) == pid):
+		_copy(sim, FAR)                       # a map given before the restart is given in full: the old one goes now
 	_reschedule()
 
 func has_state() -> bool:
@@ -331,13 +343,18 @@ func canonical() -> Array:
 		for q in d.parties:
 			a.append_array([int(q.pid), int(q.res), int(q.n), 1 if bool(q.map) else 0, GOODS.find(String(q.goods)),
 				int(q.letter), int(q.got)])
+	for m in copies:
+		a.append_array([int(m.to), int(m.from), int(m.i), m.keys.size(), hash(m.keys)])
 	return a
 
 func to_dict() -> Dictionary:
 	var out: Array = []
 	for d in deals:
 		out.append((d as Dictionary).duplicate(true))
-	return {"next_id": next_id, "deals": out}
+	var o := {"next_id": next_id, "deals": out}
+	if not copies.is_empty():                 # only while a map is being copied
+		o["copies"] = copies.map(func(m): return {"to": m.to, "from": m.from, "i": m.i, "keys": Explore._b64(m.keys)})
+	return o
 
 func from_dict(d: Dictionary) -> void:
 	deals.clear()
@@ -354,6 +371,9 @@ func from_dict(d: Dictionary) -> void:
 		deals.append({"id": int(e.id), "state": String(e.state), "made": int(e.made), "at": int(e.at),
 			"until": int(e.until), "letter": int(e.letter), "prev": int(e.prev), "next": int(e.next),
 			"mode": int(e.mode), "parties": ps, "route": String(e.get("route", "")), "pts": pts})
+	copies.clear()
+	for m in d.get("copies", []):
+		copies.append({"to": int(m.to), "from": int(m.from), "i": int(m.i), "keys": Explore._unb64(String(m.keys))})
 	_reschedule()
 
 # --- internals -----------------------------------------------------------------------------------------------------
@@ -566,12 +586,38 @@ func _go(sim, p: int, pl: Dictionary) -> void:
 	sim.event(_who(sim, p) + " accepted your offer. " + terms_text(sim, d, o), o)
 	for i in 2:
 		if bool(q[i].map):                    # one copy, now: neither side keeps seeing what the other explores later
-			sim.player(int(q[1 - i].pid)).explore.merge_map(sim.world, sim.player(int(q[i].pid)).explore,
-				i == 1 and bool(q[0].map))   # a swap: the other side has just been given all of mine
+			_share(sim, int(q[i].pid), int(q[1 - i].pid))
 			sim.event(_who(sim, int(q[i].pid)) + " shared a map with you.", int(q[1 - i].pid))
+	var left := 0
+	for m in copies:
+		left += m.keys.size() - int(m.i)
+	if left > 0 and left <= COPY_CHUNKS:
+		_copy(sim, left)
+	_due()
 	if String(q[0].goods) != "road" and String(q[1].goods) != "road":
 		_close(d, "done")
 	version += 1
+
+## `from`'s map goes to `to`: the chunks explored now. Sorted, because a loaded game holds them in another order.
+func _share(sim, from: int, to: int) -> void:
+	var ks := PackedInt64Array(sim.player(from).explore.masks.keys())
+	ks.sort()
+	copies.append({"to": to, "from": from, "keys": ks, "i": 0})
+
+## The next n chunks of the maps being copied.
+func _copy(sim, n: int) -> void:
+	while n > 0 and not copies.is_empty():
+		var m: Dictionary = copies[0]
+		var to = sim.player(int(m.to))
+		var from = sim.player(int(m.from))
+		var i := int(m.i)
+		var end := mini(i + n, m.keys.size())
+		if to != null and from != null:
+			to.explore.copy_chunks(sim.world, from.explore, m.keys, i, end)
+		n -= end - i
+		m.i = end
+		if end >= m.keys.size():
+			copies.pop_front()
 
 func _close(d: Dictionary, st: String) -> void:
 	d.state = st
@@ -594,11 +640,19 @@ func _trim(pid: int) -> void:
 			deals.remove_at(i)
 
 func _reschedule() -> void:
-	next_due = FAR
+	_due()
+	version += 1
+
+func _due() -> void:
+	next_due = 0 if not copies.is_empty() else _lapse_due()
+
+## Tick the first waiting offer lapses.
+func _lapse_due() -> int:
+	var due := FAR
 	for d in deals:
 		if String(d.state) == "waiting":
-			next_due = mini(next_due, int(d.until))
-	version += 1
+			due = mini(due, int(d.until))
+	return due
 
 static func _sees(d: Dictionary, pid: int) -> bool:
 	return int(d.parties[0].pid) == pid or (int(d.parties[1].pid) == pid and int(d.at) >= 0)
