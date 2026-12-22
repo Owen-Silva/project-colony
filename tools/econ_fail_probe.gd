@@ -2,7 +2,7 @@ extends SceneTree
 ## Why firms fail (lane econ-levels). The econ gate's own town (tools/econ_sim.gd --cit --policy=hands_off, no --synth) run
 ## hour by hour; reads only, so the end hash equals the gate's. Per seed it prints
 ##   FAIL  one line per bankruptcy: day, kind, age, level, workers / posts, days since it last grew, money of its last
-##         FLOW_D days (sales, wages, inputs, interest, tax and dividends), prices against its last good quarter, the
+##         FLOW_D days (sales, wages and interest), prices against its last good quarter, the
 ##         sim's own diagnosis (why_firm) and the days of distress the player saw before it closed
 ##   GROW  how many firms grew a level and what became of them
 ##   MKT   the town's indicators (unemployment lowest / mean / highest, posts open, wages, inflation, treasury, firms)
@@ -68,6 +68,13 @@ static func _staff_of(e, fid: int) -> int:
 		w += e.labor.workers_at(DE.ACC_FIRM + fid, c)
 	return w
 
+static func _charter_keys(e) -> Dictionary:
+	var keys := {}
+	for row in e.handover_firms():
+		var fid := int(row[1])
+		keys["%d:%d" % [fid, e.firms.serial_of(fid)]] = true
+	return keys
+
 func _run(seed: int) -> void:
 	var host = Host.new(seed, int(opt.pop))
 	var e = Econ.new()
@@ -79,6 +86,7 @@ func _run(seed: int) -> void:
 		print("FAILSUM seed=%d charter refused: %s" % [seed, why])
 		return
 	var fm = e.firms
+	var charter := _charter_keys(e)
 	var hist = {}        # "fid:serial" -> Array of day rows [rev, pay, int, cash, loan, staff, price, tax]
 	var born = {}        # key -> [day, kind, charter]
 	var grew = {}        # key -> [[day, old, new], ...]
@@ -109,47 +117,42 @@ func _run(seed: int) -> void:
 				u_min = mini(u_min, u)
 				u_max = maxi(u_max, u)
 			for fid in fm.n:
-				if fm.status[fid] != DE.FS_LIQUIDATING:
+				var st: int = fm.status[fid]
+				if st == DE.FS_FREE or (hr != DE.HOURS_PER_DAY - 1 and st != DE.FS_LIQUIDATING):
 					continue
 				var key = "%d:%d" % [fid, fm.serial_of(fid)]
 				if dead.has(key):
 					continue
-				dead[key] = d
 				var kd = String(DE.SECTORS[fm.kind[fid]].kind)
-				n_dead[kd] = int(n_dead.get(kd, 0)) + 1
-				var w = _fail_line(e, seed, d, fid, hist.get(key, []), born.get(key, [d, "?", false]), grew.get(key, []), int(dist_day.get(key, d)), int(pay_peak.get(key, 0)))
-				n_why[w] = int(n_why.get(w, 0)) + 1
-		for fid in fm.n:
-			var st: int = fm.status[fid]
-			if st == DE.FS_FREE or st == DE.FS_LIQUIDATING:
-				continue
-			var key = "%d:%d" % [fid, fm.serial_of(fid)]
-			if not born.has(key):
-				var kd = String(DE.SECTORS[fm.kind[fid]].kind)
-				born[key] = [d, kd, d == 0]
-				hist[key] = []
-				grew[key] = []
-				lvl[key] = int(fm.level[fid])
-				if d > 0:
-					n_open[kd] = int(n_open.get(kd, 0)) + 1
-			if st == DE.FS_BUILDING:
-				lvl[key] = int(fm.level[fid])
-				continue
-			if int(fm.level[fid]) != int(lvl[key]):
-				if int(fm.level[fid]) > int(lvl[key]) and hist[key].size() > 0:
+				if not born.has(key):
+					born[key] = [d, kd, charter.has(key)]
+					hist[key] = []
+					grew[key] = []
+					lvl[key] = int(fm.level[fid])
+					if not charter.has(key):
+						n_open[kd] = int(n_open.get(kd, 0)) + 1
+				if st != DE.FS_BUILDING and int(fm.level[fid]) > int(lvl[key]) and not hist[key].is_empty():
 					grew[key].append([d, int(lvl[key]), int(fm.level[fid])])
 				lvl[key] = int(fm.level[fid])
-			if st == DE.FS_DISTRESS:
-				if not dist_day.has(key):
-					dist_day[key] = d
-			else:
-				dist_day.erase(key)
-			var acct = DE.ACC_FIRM + fid
-			pay_peak[key] = maxi(int(pay_peak.get(key, 0)), int(fm.pay_d[fid]))
-			hist[key].append([int(fm.rev_d[fid]), int(fm.pay_d[fid]), int(fm.int_d[fid]), int(e.ledger.bal(acct)), int(e.ledger.loan(acct)),
-				_staff_of(e, fid), int(e.market.prices[fm.s_g[fm.kind[fid]]]), int(fm.sales_ema[fid])])
-			if hist[key].size() > FLOW_D + 1:
-				hist[key].pop_front()
+				if st == DE.FS_BUILDING:
+					continue
+				pay_peak[key] = maxi(int(pay_peak.get(key, 0)), int(fm.pay_d[fid]))
+				if st != DE.FS_LIQUIDATING:
+					if st == DE.FS_DISTRESS:
+						if not dist_day.has(key):
+							dist_day[key] = d
+					else:
+						dist_day.erase(key)
+					var acct = DE.ACC_FIRM + fid
+					hist[key].append([int(fm.rev_d[fid]), int(fm.pay_d[fid]), int(fm.int_d[fid]), int(e.ledger.bal(acct)), int(e.ledger.loan(acct)),
+						_staff_of(e, fid), int(e.market.prices[fm.s_g[fm.kind[fid]]]), int(fm.sales_ema[fid])])
+					if hist[key].size() > FLOW_D + 1:
+						hist[key].pop_front()
+					continue
+				dead[key] = d
+				n_dead[kd] = int(n_dead.get(kd, 0)) + 1
+				var w = _fail_line(e, seed, d, fid, hist[key], born[key], grew[key], int(dist_day.get(key, d)), int(pay_peak[key]))
+				n_why[w] = int(n_why.get(w, 0)) + 1
 		v_sum += e.indicator(DE.Ind.VAC_BP)
 		var inf: int = e.indicator(DE.Ind.INFL_BP)
 		if d >= DE.QUARTER_DAYS:
@@ -175,7 +178,7 @@ func _run(seed: int) -> void:
 				if sx < 0 or sx >= ey.gap.size():
 					continue
 				en.append("%s gap=%d roi=%d blk=%d in=%d makers=%d" % [kd, int(ey.gap[sx]), int(ey.roi[sx]), int(ey.blocked[sx]) if sx < ey.blocked.size() else -1,
-					mini(99999, int(ey._in_units[sx])) if sx < ey._in_units.size() else -1, fm.active_in(sx)])
+					mini(99999, int(ey._in_units[sx])) if sx < ey._in_units.size() else -1, int(ey._prod_n[sx]) if sx < ey._prod_n.size() else -1])
 			print("ENT seed=%d day=%d hurdle=%d pool=%dk %s" % [seed, d + 1, int(ey.hurdle), int(ey._pool) / 1000, " | ".join(en)])
 	var g_n = 0
 	var g_dead = 0
@@ -197,17 +200,22 @@ func _run(seed: int) -> void:
 	print("KINDS seed=%d dead=%s opened=%s" % [seed, str(n_dead).replace(" ", ""), str(n_open).replace(" ", "")])
 	print("FAILSUM seed=%d years=%d bankrupt=%d by=%s hash=%d" % [seed, int(opt.years), dead.size(), str(n_why).replace(" ", ""), e.state_hash()])
 
+## The final daily books survive liquidation. Cash and staff have already been cleared.
+static func _flows(h: Array, fm, fid: int) -> Array:
+	var sums := [int(fm.rev_d[fid]), int(fm.pay_d[fid]), int(fm.int_d[fid])]
+	for i in range(maxi(0, h.size() - FLOW_D + 1), h.size()):
+		for j in 3:
+			sums[j] += h[i][j]
+	return sums
+
 ## One bankruptcy; returns the line of its books that broke it.
 func _fail_line(e, seed: int, d: int, fid: int, h: Array, b: Array, g: Array, dd: int, peak: int) -> String:
 	var fm = e.firms
 	var si: int = fm.kind[fid]
-	var rev = 0
-	var pay = 0
-	var itr = 0
-	for i in range(maxi(0, h.size() - FLOW_D), h.size()):
-		rev += h[i][0]
-		pay += h[i][1]
-		itr += h[i][2]
+	var sums := _flows(h, fm, fid)
+	var rev := int(sums[0])
+	var pay := int(sums[1])
+	var itr := int(sums[2])
 	var mat: int = _pc(int(fm.vc_mat[fid]), int(fm.vc_unit[fid])) if fm.vc_unit[fid] > 0 else 0
 	var price: int = e.market.prices[fm.s_g[si]]
 	var last: Array = h[h.size() - 1] if h.size() > 0 else [0, 0, 0, 0, 0, 0, price, 0]
@@ -238,6 +246,6 @@ func _fail_line(e, seed: int, d: int, fid: int, h: Array, b: Array, g: Array, dd
 	var last_g = "-" if g.is_empty() else "L%d>L%d %dd ago" % [g[g.size() - 1][1], g[g.size() - 1][2], d - int(g[g.size() - 1][0])]
 	print("FAIL seed=%d day=%d %s%s age=%d L%d staff=%d/%d grew=%s line=%s | %dd: sales=%dk wages=%dk interest=%dk | cash=%dk loan=%dk(%dk) | price=%d ref=%d cost=%d(lab %d ref %d, mat %d ref %d; mat%%=%d) sold/d=%d ref=%d | grew steps=%d distress=%dd peak_pay=%dk | why=%s" % [
 		seed, d, b[1], "(charter)" if b[2] else "", d - int(b[0]), int(fm.level[fid]), last[5], fm.jobs_at(si, int(fm.level[fid])), last_g, line,
-		mini(FLOW_D, h.size()), rev / 1000, pay / 1000, itr / 1000, last[3] / 1000, last[4] / 1000, old[4] / 1000, price, int(fm.ref_price[fid]), int(fm.vc_unit[fid]),
+		mini(FLOW_D, h.size() + 1), rev / 1000, pay / 1000, itr / 1000, last[3] / 1000, last[4] / 1000, old[4] / 1000, price, int(fm.ref_price[fid]), int(fm.vc_unit[fid]),
 		int(fm.vc_lab[fid]), int(fm.ref_lab[fid]), int(fm.vc_mat[fid]), int(fm.ref_mat[fid]), mat, int(fm.sales_ema[fid]), int(fm.ref_sales[fid]), g.size(), d - dd, peak / 1000, " ".join(ws)])
 	return line
