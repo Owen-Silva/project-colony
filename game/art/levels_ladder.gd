@@ -13,6 +13,7 @@ const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const B = preload("res://game/art/recipes/buildings.gd")
 const LA = preload("res://game/art/levels_art.gd")
+const WA = preload("res://game/art/works_art.gd")
 
 const SEED := 20261205
 const W := 104
@@ -61,7 +62,7 @@ static func sprite_name(look: String, kind: String) -> String:
 	if fam == "storage" and l <= 2:
 		return "building/" + ("storage" if l <= 1 else "warehouse")
 	if l <= 1:
-		if fam == "works" and NEW_L1.has(kind):
+		if fam == "works" and LA.WORKS_GOODS.has(kind):   # every works kind: lit glass at night from L1 on
 			return "lv/works_1:" + kind
 		return "building/" + kind
 	if PER_KIND.has(fam):
@@ -93,7 +94,9 @@ static func image_for(name: String, seed: int = SEED) -> Image:
 	var kind: String = p.kind
 	var acc: Array = ACCENT.get(kind, P.BRASS)
 	if fam == "works" and l <= 1:
-		return _l1(kind, seed) if NEW_L1.has(kind) else null
+		return _l1(kind, seed) if NEW_L1.has(kind) else _finish(WA.l1(kind, seed, acc))
+	if fam == "works" and (l == 2 or l == 3 or l == 5):
+		return _finish(WA.block(l, kind, seed, acc))
 	if LA_FAM.has(fam) and LA.drawn(LA_FAM[fam]).has(l):
 		var la_im: Image = LA.image(LA_FAM[fam], l, seed, acc if fam == "works" else [], kind if fam == "works" else "")
 		if la_im != null:
@@ -101,6 +104,12 @@ static func image_for(name: String, seed: int = SEED) -> Image:
 	if fam == "wind":
 		return _turbine(l)
 	var im: Image = _block(fam, l, kind, seed, acc)
+	if im == null:
+		return null
+	B._outline(im, P.INK)
+	return _crop_top(im)
+
+static func _finish(im: Image) -> Image:
 	if im == null:
 		return null
 	B._outline(im, P.INK)
