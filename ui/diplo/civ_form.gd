@@ -16,7 +16,7 @@ const CW = preload("res://ui/diplo/civ_words.gd")
 
 const TEXT_ART := 326.0
 const LABELS := ["Better prices", "Duty on goods", "Stop trade", "Map", "Peace", "Alliance", "Tribute"]     # by kind
-const SIDES := [["You give", "They give"], ["You take", "They take"], ["You stop", "They stop"], ["You show", "They show"],
+const SIDES := [["You give", "They give"], ["You take", "They take"], ["You stop", "They stop"], ["You share", "They share"],
 	["Both", "Both"], ["Both", "Both"], ["You pay", "They pay"]]
 const ROWS_ART := 99            # the terms scroll above this height, so Send never leaves the desk
 const FIRST_N := [10, 0, 0, 0, 0, 0, 10]

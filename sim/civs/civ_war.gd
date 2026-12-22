@@ -337,7 +337,7 @@ func _muster(sim, r: Dictionary, n: int, t: int) -> void:
 	r.ty = h.y
 	r.ex = e.x
 	r.ey = e.y
-	_tell(sim, r, "%s is arming %d soldiers. They march in one day unless you make it right." % [_name(sim, r), n])
+	_tell(sim, r, "%s is arming %d soldiers. They march in one game day unless you make it right." % [_name(sim, r), n])
 	_demand(sim, r, t)
 
 static func _walk(c, h: Vector2i) -> int:
@@ -422,8 +422,12 @@ func _step_muster(sim, r: Dictionary, c, over: bool, t: int) -> void:
 	r.arrive_tick = t + _walk(c, h)
 	r.tx = h.x
 	r.ty = h.y
-	_tell(sim, r, "%d soldiers of %s have set out for your colony. They arrive in about %d hours." % [int(r.soldiers),
-		_name(sim, r), maxi(1, (int(r.arrive_tick) - t) * 24 / DAY)])
+	_tell(sim, r, "%d soldiers of %s have set out for your colony. They arrive in about %s." % [int(r.soldiers),
+		_name(sim, r), _march_time(int(r.arrive_tick) - t)])
+
+static func _march_time(ticks: int) -> String:
+	var hours := maxi(1, (ticks * 24 + DAY - 1) / DAY)
+	return "1 game hour" if hours == 1 else "%d game hours" % hours
 
 ## Bandits came first: the soldiers wait until `launch`, and the demand stays open just as long.
 func _put_off(sim, r: Dictionary, launch: int, t: int) -> void:

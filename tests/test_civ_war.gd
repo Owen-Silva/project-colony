@@ -115,6 +115,11 @@ func test_war_nothing_in_peace(t) -> void:
 	s.civ_war.step(s)
 	t.check(not s.civ_war.has_state(), "no quarrel, no row")
 
+func test_war_march_time(t) -> void:
+	var hour := DAY / 24
+	for pair in [[1, "1 game hour"], [hour, "1 game hour"], [hour + 1, "2 game hours"], [DAY, "24 game hours"]]:
+		t.check(CivWar._march_time(pair[0]) == pair[1], "march of %d ticks takes %s" % pair)
+
 func test_war_whole_trip(t) -> void:
 	var w := _world(t)
 	var s = w[0]
@@ -128,6 +133,7 @@ func test_war_whole_trip(t) -> void:
 	var told: int = s.tick
 	var i: Dictionary = s.civ_war.host_info(cid)
 	t.check(_news(s, "is arming %d soldiers" % i.soldiers) == 1 and int(i.soldiers) >= CivWar.HOST_MIN, "says so: %s" % i)
+	t.check(_news(s, "They march in one game day") == 1, "the warning uses game days")
 	t.check(_news(s, " demands: ") == 1 and not s.diplo.open_paper(cid, 0).is_empty(), "with a paper that ends it")
 	t.check(int(i.aim) == CivWar.Aim.DEMAND and s.civ_war.hosts_for(0).size() == 1, "one host")
 	var sum := 0
@@ -139,6 +145,7 @@ func test_war_whole_trip(t) -> void:
 	t.check(s.army.live == 0, "nobody on the map on the way")
 	i = s.civ_war.host_info(cid)
 	t.check(int(i.arrive) > int(i.launch) and int(i.launch) == s.tick, "walks %d ticks" % (int(i.arrive) - int(i.launch)))
+	t.check(_news(s, "They arrive in about %s." % CivWar._march_time(int(i.arrive) - int(i.launch))) == 1, "arrival in game hours")
 	t.check(_go(t, s, int(i.arrive) + 30, cid, St.HERE), "arrives")
 	t.check(s.tick >= int(i.arrive) and s.army.live == int(i.soldiers), "%d real soldiers" % s.army.live)
 	s.colony.stock[0] = maxi(int(s.colony.stock[0]), 60)

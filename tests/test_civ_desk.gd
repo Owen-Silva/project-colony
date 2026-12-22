@@ -148,6 +148,8 @@ static func _choose(t, c: Seat, k: int) -> void:
 	if not k in [Diplo.PEACE, Diplo.ALLY]:
 		_pick(t, c, "Side", 0, c.find("Row_0"))
 	if k == Diplo.MAP:
+		var side: OptionButton = c.find("Side", c.find("Row_0"))
+		t.check(side.get_item_text(0) == "You share" and side.get_item_text(1) == "They share", "both sides share a map")
 		_pick(t, c, "Often", 1, c.find("Row_0"))
 
 ## Break paper d with its two presses: the cost stands there first, the first press sends nothing.
