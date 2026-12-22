@@ -469,10 +469,9 @@ static func _spire_garden(t: Image, foot: int, tip: int, sh: int) -> void:
 	for q: Array in [[-12, 9, 6], [12, 8, 6], [1, 17, 9]]:   # x from the middle, trunk height, crown radius
 		Px.rect(t, 52 + q[0], foot - q[1], 2, q[1] - 3, P.WOOD[1])
 		Px.shaded_ellipse(t, 53.0 + q[0], float(foot - q[1] - 3), float(q[2]), q[2] + 1.0, P.LEAF, 1, 4)
-	for x: int in [46, 59]:                      # two garden lamps on the lawn
-		Px.rect(t, x, foot - 9, 1, 6, P.INK_SOFT)
-		Px.rect(t, x - 1, foot - 12, 3, 3, LIT)
-		Px.rect(t, x - 1, foot - 12, 3, 1, LIT_HI)
+	for x: int in [31, 37, 45, 56, 67, 72]:      # low path lights in the grass (two lamps by the trunk read as eyes)
+		Px.rect(t, x, foot - 5, 2, 1, LIT_HI)
+		Px.rect(t, x, foot - 4, 2, 1, LIT)
 
 ## The white frame: two edge ribs and two inner ones that follow the outline up to the point.
 static func _spire_ribs(im: Image, tip: int, sh: int, foot: int) -> void:
