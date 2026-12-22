@@ -1056,7 +1056,9 @@ static func _ban(out: Dictionary, a: int, b: int) -> void:
 	out[b * 64 + a] = true
 
 func has_state() -> bool:
-	return opened != 0 or not papers.is_empty() or not rows.is_empty()
+	# next_id too: after the only player with dealings starts over nothing else is left, and a joiner would number the next
+	# paper from 1 again (join-3).
+	return opened != 0 or next_id > 1 or not papers.is_empty() or not rows.is_empty()
 
 ## Hashed state (ints only).
 func canonical() -> Array:

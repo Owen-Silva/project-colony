@@ -333,6 +333,22 @@ func test_diplo_two_players(t) -> void:
 	s.diplo.on_restart(s, 0)
 	t.check(s.diplo.papers_of(0).is_empty() and s.diplo.papers_of(1).size() == 1 and not s.diplo.rows.has(cid * 8), "a restart clears 0 only")
 
+## join-3: the only player with dealings starts over, then somebody joins. The next paper has the same number on both.
+func test_diplo_save_after_restart(t) -> void:
+	var s = _world()
+	var cid: int = s.civs.civ_ids()[0]
+	_signed(s, cid, [{"k": "peace"}])
+	s.diplo.on_restart(s, 0)
+	t.check(s.diplo.papers.is_empty() and s.diplo.rows.is_empty() and s.diplo.opened == 0, "nothing left but the count")
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "loads")
+	t.check(q.state_hash() == s.state_hash(), "same hash")
+	t.check(q.diplo != null and q.diplo.next_id == s.diplo.next_id, "the count of papers is kept")
+	var a := _signed(s, cid, [{"k": "peace"}])
+	var b := _signed(q, cid, [{"k": "peace"}])
+	t.check(int(a.id) == int(b.id), "paper %d and %d" % [int(a.id), int(b.id)])
+	t.check(q.state_hash() == s.state_hash(), "same hash after the next paper")
+
 func test_diplo_save_mid_agreement(t) -> void:
 	var s = _world()
 	var ids: Array = s.civs.civ_ids()
