@@ -12,7 +12,7 @@ func setup() -> void:
 	if _part == "charter":
 		crew = 1
 		grow(int(arg("people", 0)), 1200)
-		_live(int(arg("days", 11)))
+		_live(int(arg("days", 4)))
 		_stores()
 		at_day(float(arg("day", 0.3)))
 		var hall := 0
@@ -32,7 +32,7 @@ func setup() -> void:
 				_at = Vector2(b.x, b.y) + Vector2(1, 1)
 		hero_to(_at + Vector2(0, 40))
 		reveal(Vector2i(_at), 60)
-		_live(int(arg("days", 11)))
+		_live(int(arg("days", 5)))
 		sim.day_time = int(Defs.DAY_TICKS * 0.3)
 		run(60)
 		look(_at, 2.0)
@@ -65,6 +65,8 @@ func _stores() -> void:
 	run(30)
 
 func _clean() -> void:
+	sim.hero_hp = Defs.HERO_HP                 # he slept at home
+	sim.hero_cold = 0
 	no_cards()
 	main.hud.toast_box.modulate.a = 0.0        # no pop-up messages in the picture
 	if main.wp_markers != null:
