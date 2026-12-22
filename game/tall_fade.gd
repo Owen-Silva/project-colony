@@ -30,6 +30,7 @@ const LID := 8                # lid depth px (the cut's top face)
 
 var mats: Array = []          # STEPS ShaderMaterials, amount (i + 1) / STEPS
 var extra: Array = []         # more fade points (canvas px Vector4: centre x, foot y, radius x, radius y), e.g. selection
+var stand_ins: Array = []     # more people-sized points, only from the bench (game/main.gd rewrites extra every frame)
 var people := PEOPLE          # colonists that may take a fade point (the bench tries others)
 var enabled := true           # false: no fade, no cut (before/after shots)
 var cut_on := false           # the cut-away view, toggled by hand
@@ -161,6 +162,8 @@ func _gather(view, cmd, lv: Dictionary) -> void:
 		var sz := Vector2(hi - lo) * TPX
 		out.append(Vector4(p0.x + sz.x * 0.5, p0.y + sz.y, sz.x * 0.5, sz.y * 0.5))
 	for p in extra:
+		out.append(p)
+	for p in stand_ins:
 		out.append(p)
 	if vp != null and float(view.zoom) >= 1.0:
 		_people(view, lv, get_canvas_transform().affine_inverse() * (vp.get_visible_rect().size * 0.5), out)

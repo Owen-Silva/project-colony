@@ -432,7 +432,7 @@ static func _dt_open(sim, home: Vector2i, p: Vector2i, reach: int) -> bool:
 	return true
 
 ## --bench-holes=N (towers-t3): a person's see-through hole behind each of the N tall towers nearest the screen centre, all
-## run long (game/tall_fade.gd extra). The scripted colonists seldom stand behind one, so without it no hole is measured.
+## run long (game/tall_fade.gd stand_ins). The scripted colonists seldom stand behind one, so without it no hole is measured.
 func _downtown_holes(n: int) -> void:
 	var lvv = main.colony_view.levels_view if main.colony_view != null else null
 	if n <= 0 or lvv == null or lvv.fade == null:
@@ -445,11 +445,11 @@ func _downtown_holes(n: int) -> void:
 			var p: Vector2 = e.s.global_position
 			feet.append([p.distance_squared_to(cc), p])
 	feet.sort()
-	lvv.fade.extra.clear()
+	lvv.fade.stand_ins.clear()
 	for i in mini(n, feet.size()):
 		var p: Vector2 = feet[i][1]
-		lvv.fade.extra.append(Vector4(p.x, p.y - 24.0, 10.0, 13.0))
-	print("BENCH downtown holes: %d of %d asked, %d tall towers" % [lvv.fade.extra.size(), n, feet.size()])
+		lvv.fade.stand_ins.append(Vector4(p.x, p.y - 24.0, 10.0, 13.0))
+	print("BENCH downtown holes: %d of %d asked, %d tall towers" % [lvv.fade.stand_ins.size(), n, feet.size()])
 
 ## 0.3 s in: every downtown tower's level sprite drawn and adopted now (one hitch, before the warm-up ends).
 func _downtown_warm() -> void:
