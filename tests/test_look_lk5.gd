@@ -151,8 +151,12 @@ func scene_test_lk5_army_icons_and_gaps(t) -> void:
 		var h: int = mil.icon.get_height()
 		var old: Texture2D = ArmyScreen.unit_icon("militia", scr.me, 14 * k)
 		t.check(h >= old.get_height(), "the icon did not shrink: %d < %d" % [h, old.get_height()])
-		# whole-pixel steps of the group's box (never blurred), near ICON_ART * k; its own test below: one box for all
-		t.check(absf(h - ArmyScreen.ICON_ART * k) <= h * 0.5, "icon %d px tall, ICON_ART %d, scale %d" % [h, ArmyScreen.ICON_ART, k])
+		# whole-pixel steps of the cropped sprite (never blurred): the nearest multiple to ICON_ART * k, at least 1x
+		# (ui-left 17: the picture is the box every soldier shares, so its drawn part is what is measured)
+		var u: int = ArmyScreen.unit_icon("militia", scr.me, 0).get_height()
+		var want: int = u * maxi(1, roundi(float(ArmyScreen.ICON_ART * k) / float(u)))
+		var drawn: int = mil.icon.get_image().get_used_rect().size.y
+		t.check(drawn == want, "icon %d px tall, want %d (sprite %d, ICON_ART %d, scale %d)" % [drawn, want, u, ArmyScreen.ICON_ART, k])
 	t.check(scr.body.get_theme_constant(&"separation") == ArmyScreen.ROW_GAP * k, "rows: %d" % scr.body.get_theme_constant(&"separation"))
 	var era = scr.root.find_child("Era_0", true, false)
 	t.check(era != null and era.get_theme_constant(&"h_separation") == ArmyScreen.BTN_GAP * k

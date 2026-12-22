@@ -1490,7 +1490,7 @@ static func unit_icon(unit: String, pid: int, h_px: int = 0) -> Texture2D:
 		if u.size.x > 0 and u.size.y > 0:
 			img = img.get_region(u)
 			if h_px > 0:
-				var most := _icon_most(k)
+				var most: Vector2i = _icon_group(k).most
 				var f := icon_step(k, h_px)
 				img.resize(u.size.x * f, u.size.y * f, Image.INTERPOLATE_NEAREST)
 				var box := Image.create(most.x * f, most.y * f, false, Image.FORMAT_RGBA8)
@@ -1504,14 +1504,16 @@ static func unit_icon(unit: String, pid: int, h_px: int = 0) -> Texture2D:
 
 ## The whole-number scale a class icon about h_px tall is drawn at: the same for every soldier, the same for every vehicle.
 static func icon_step(k: int, h_px: int) -> int:
-	return maxi(1, roundi(float(h_px) / float(maxi(_icon_most(k).y, 1))))
+	return maxi(1, roundi(float(h_px) / float(maxi(int(_icon_group(k).usual), 1))))
 
-## The widest and tallest idle sprite (px) among the recruit list's soldiers, or its vehicles when sprite k is one.
-static var _most := {}
-static func _icon_most(k: int) -> Vector2i:
+## {most: the widest and tallest idle sprite (px), usual: the middle height} of the recruit list's soldiers, or of its
+## vehicles when sprite k is one.
+static var _groups := {}
+static func _icon_group(k: int) -> Dictionary:
 	var size := ART.frame_rect(k, ART.Anim.IDLE, 0, 1).size
-	if not _most.has(size):
+	if not _groups.has(size):
 		var m := Vector2i.ONE
+		var tall: Array = []
 		var im: Image = ART.image()
 		for row: Dictionary in B.CLASSES:
 			var i := ART.sprite_index(String(row.unit))
@@ -1525,8 +1527,11 @@ static func _icon_most(k: int) -> Vector2i:
 			var b := im.get_region(Rect2i(r.position + Vector2i(ART.HW, 0), r.size)).get_used_rect()
 			var u := a if not b.has_area() else (b if not a.has_area() else a.merge(b))
 			m = m.max(u.size)
-		_most[size] = m
-	return _most[size]
+			tall.append(u.size.y)
+		tall.sort()
+		@warning_ignore("integer_division")
+		_groups[size] = {"most": m, "usual": m.y if tall.is_empty() else tall[tall.size() / 2]}
+	return _groups[size]
 
 func _icon_button(parent: Control, text: String, unit: String) -> Button:
 	var b := _small_button(parent, text, Vector2.ZERO)
