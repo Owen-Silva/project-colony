@@ -36,7 +36,7 @@ func setup() -> void:
 		main.press_menu(main.menus.slot_of("economy"))
 
 func _clean() -> void:
-	sim.players[0].goals.dismissed = true
+	no_cards()
 	if main.wp_markers != null:
 		main.wp_markers.visible = false
 	sim.events.clear()
@@ -57,6 +57,7 @@ func settle(n := 24) -> void:
 
 func frame(i: int) -> void:
 	sim.events.clear()
+	no_cards()
 	if _part == "charter":
 		if i == int(arg("sign", 30)):
 			main.hud_colony.charter.press_sign()

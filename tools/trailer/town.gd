@@ -7,18 +7,20 @@ const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const T = Defs.Terrain
 
-## Street runs round home, tiles: [x1, y1, x2, y2]. In the order a town would lay them.
+## Street runs round home, tiles: [x1, y1, x2, y2]. In the order a town would lay them. Short pieces are bends.
 const STREETS := [
-	[-9, 2, 11, 2], [-9, 2, -9, -8], [11, 2, 11, 12], [11, 2, 25, 2], [-9, 2, -23, 2],
-	[-9, -8, 5, -8], [11, 11, -5, 11], [5, -8, 5, -14], [-5, 11, -5, 15], [16, 2, 16, -10],
-	[-17, 2, -17, 12], [5, -8, 26, -8], [-9, -8, -25, -8], [11, 11, 27, 11], [-17, 11, -28, 11],
-	[24, 11, 24, 16], [-25, -8, -25, -15],
+	[-8, 2, 4, 2], [4, 2, 4, 4], [4, 4, 13, 4], [-8, 2, -8, -5], [-8, -5, -10, -5], [-10, -5, -10, -10],
+	[13, 4, 13, 10], [13, 10, 11, 10], [11, 10, 11, 15], [-8, 2, -15, 2], [-15, 2, -15, 4], [-15, 4, -25, 4],
+	[-10, -10, 2, -10], [2, -10, 2, -8], [2, -8, 9, -8], [13, 4, 13, 1], [13, 1, 27, 1], [-4, 3, -4, 13],
+	[11, 15, -1, 15], [-1, 15, -1, 13], [-1, 13, -12, 13], [15, 1, 15, -6], [15, -6, 27, -6], [-18, 4, -18, 12],
+	[-18, 12, -28, 12], [-10, -10, -21, -10], [9, -8, 9, -15], [11, 15, 25, 15], [-21, -10, -21, -16], [23, 1, 23, 8],
 ]
-## What stands where, nearest to home first. Houses fill the rest.
-const CENTRE := ["town_hall", "stone_house", "bakery", "clinic", "stone_house", "school", "weaver", "university", "warehouse", "mason"]
-const WEST := ["mill", "farm", "house", "farm", "ranch", "house", "farm", "sawmill", "house", "farm", "house", "house"]
-const EAST := ["warehouse", "machine_shop", "house", "smelter", "stone_house", "storage", "steel_mill", "house", "engine_works",
-	"coal_generator", "house", "vehicle_depot", "arms_factory", "house"]
+## What stands where, nearest to home first. Homes of all kinds, wells and trees left standing fill the rest.
+const CENTRE := ["town_hall", "bakery", "clinic", "school", "well", "weaver", "university", "warehouse", "mason"]
+const WEST := ["mill", "farm", "farm", "ranch", "farm", "sawmill", "farm", "well", "farm", "storage", "farm"]
+const EAST := ["warehouse", "machine_shop", "smelter", "storage", "well", "mason", "farm", "farm"]
+const EAST_LATE := ["steel_mill", "engine_works", "coal_generator", "vehicle_depot", "arms_factory"]
+const HOMES := ["shelter", "house", "house", "house", "stone_house", "stone_house", "well"]
 
 var s
 var c
@@ -31,6 +33,7 @@ var rng := RandomNumberGenerator.new()
 var missed := 0
 var ports: Array = []          # footprints of port()
 var port_ids := {}             # kind -> building id
+var port_a := 0               # shot 6: the port the camera watches
 
 func _init(sim, at: Vector2i, sd := 7) -> void:
 	s = sim
@@ -82,7 +85,8 @@ func _clear_of_ports(r: Rect2i) -> bool:
 	return ports.all(func(q): return not r.intersects(q))
 
 ## streets: how many of STREETS to use; keep: tiles (Rect2i, world) left empty, e.g. a square or a harbour.
-func plan(streets := STREETS.size(), keep: Array = []) -> void:
+## late: the age of steel (factories, a vehicle depot).
+func plan(streets := STREETS.size(), keep: Array = [], late := false) -> void:
 	for r: Rect2i in keep:
 		for y in range(r.position.y, r.end.y):
 			for x in range(r.position.x, r.end.x):
@@ -119,20 +123,25 @@ func plan(streets := STREETS.size(), keep: Array = []) -> void:
 	var qc := CENTRE.duplicate()
 	var qw := WEST.duplicate()
 	var qe := EAST.duplicate()
+	if late:
+		qe = EAST_LATE + qe
 	for l in lots:
 		var d: Vector2i = l[2]
 		var n: int = maxi(absi(l[1].x - l[0].x), absi(l[1].y - l[0].y))
+		if n < 4:                       # a bend: no lots on it
+			continue
 		for side in [-1, 1]:
-			var i := rng.randi_range(0, 1)
+			var i := rng.randi_range(0, 2)
 			while i <= n:
 				var on: Vector2i = l[0] + d * i
 				var rel := on - home
 				var q: Array = qw if rel.x < -13 else (qe if rel.x > 13 else qc)
-				var kind := "house"
-				if not q.is_empty() and rng.randf() < 0.72:
+				if rng.randf() < 0.14:                 # nobody built here: the trees stay
+					i += rng.randi_range(2, 4)
+					continue
+				var kind: String = HOMES[rng.randi_range(0, HOMES.size() - 1)]
+				if not q.is_empty() and rng.randf() < 0.5:
 					kind = q[0]
-				elif rng.randf() < 0.2:
-					kind = "stone_house"
 				var step := _lot(on, d, side, kind)
 				if step == 0 and kind != "house":
 					kind = "house"
@@ -142,7 +151,7 @@ func plan(streets := STREETS.size(), keep: Array = []) -> void:
 					continue
 				if not q.is_empty() and q[0] == kind:
 					q.pop_front()
-				i += step + (0 if rng.randf() < 0.2 else (1 if rng.randf() < 0.7 else 2))
+				i += step + (0 if rng.randf() < 0.3 else (1 if rng.randf() < 0.7 else 2))
 	sites.sort_custom(func(a, b): return a.d < b.d)
 
 ## Try `kind` on the lot at street tile `on`, side -1 / 1. The street length it takes, 0 = no room.

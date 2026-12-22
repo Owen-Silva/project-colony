@@ -44,6 +44,7 @@ var col:
 	get: return main.sim.colony
 var cam: RailCam
 var frames := 120
+var worlds := "user://trailer_worlds/"
 
 # --- a shot overrides these ---------------------------------------------------------------------------------------
 func setup() -> void:
@@ -69,7 +70,7 @@ func boot() -> void:
 	main = load("res://main.tscn").instantiate()
 	main.show_title = false
 	main.save_dir = "user://trailer_saves/"
-	main.worlds_dir = "user://trailer_worlds/"
+	main.worlds_dir = worlds
 	st.root.add_child(main)
 	await wait(2)
 	main.chunks.async_gen = false
@@ -185,3 +186,47 @@ func scout(from: Vector2i, r: int, grid: int, box: Vector2i, score: Callable, wa
 			if out.size() >= want:
 				break
 	return out
+
+## The corner cards that explain the game to a new player ("Controls", "Your first steps", goals), out of the picture.
+func no_cards() -> void:
+	if main.hud_survival != null:
+		main.hud_survival.close_help()
+	sim.players[0].goals.dismissed = true
+	_fade_cards(main)
+
+func _fade_cards(n: Node) -> void:
+	for q in n.get_children():
+		var sc = q.get_script()
+		if q is CanvasLayer and sc != null and String(sc.resource_path).ends_with("ui/goal_cards.gd"):
+			q.visible = false
+		_fade_cards(q)
+
+## The game's own console command for a sandbox world (unlock_tech, give).
+func cheat(name: String, a: Array) -> void:
+	var c := Commands.cheat(sim.tick, name, a)
+	c["by"] = -1
+	sim.enqueue_net(c)
+
+## Which age the town's roofs show: 0 thatch and timber, 1 tile and slate, 2 modern. Setup only: the sandbox starts with
+## everything researched; an earlier town simply has not researched the last things yet.
+func set_era(e: int) -> void:
+	var t = col.tech
+	if e < 2:
+		for id in t.ERA_2_NODES:
+			t.done.erase(id)
+	if e < 1:
+		for id in t.ERA_1_NODES:
+			t.done.erase(id)
+	note("era %d" % t.era())
+
+const GROWN := [T.FOREST, T.BUSH, T.BUSH_PICKED, T.BOULDER, T.STUMP, T.ROCK]
+
+## Setup: thin the wood on a field, leaving a few clumps standing.
+func field(r: Rect2i, leave := 0.1) -> void:
+	var nz := FastNoiseLite.new()
+	nz.seed = 5
+	nz.frequency = 0.16
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			if terrain(x, y) in GROWN and (leave <= 0.0 or nz.get_noise_2d(x, y) < 0.42 - leave):
+				sim.world.set_tile(posmod(x, Defs.WORLD_W), y, T.GRASS)

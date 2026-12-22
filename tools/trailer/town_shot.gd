@@ -5,6 +5,7 @@ const Town = preload("res://tools/trailer/town.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 var town
 var home: Vector2i
+var era := 1
 
 func grow(people := 110, spread_ticks := 2400) -> void:
 	main.prefs.citizens = false
@@ -13,9 +14,11 @@ func grow(people := 110, spread_ticks := 2400) -> void:
 	town = Town.new(sim, home, int(arg("plan", 7)))
 	note("harbour at %s" % town.port("harbour", home, 40))
 	if arg("airport") != "":
-		note("airport at %s" % town.port("airport", home + Vector2i(int(arg("ax", 0)), int(arg("ay", -24))), 34))
-	town.plan(int(arg("streets", 99)))
+		airport(home + Vector2i(int(arg("ax", -34)), int(arg("ay", -20))))
+	var e := int(arg("era", era))
+	town.plan(int(arg("streets", 99)), [], e > 1)
 	town.build(int(arg("people", people)))
+	set_era(e)
 	note("town sites=%d missed=%d streets=%d people=%d" % [town.sites.size(), town.missed, town.runs.size(), col.agents.size()])
 	reveal(home, 90)
 	hero_to(Vector2(home) + Vector2(0, 60))
@@ -24,6 +27,33 @@ func grow(people := 110, spread_ticks := 2400) -> void:
 		run(400)
 		town.staff()
 	calm()
+
+## An airport near `near`: a field is cleared for the runway when the wood leaves no room. Building id, 0 = none.
+func airport(near: Vector2i) -> int:
+	var at: Vector2i = town.port("airport", near, 14)
+	if at.x < 0:
+		for k in 300:
+			var p := near + Vector2i((Vector2.from_angle(k * 0.7) * sqrt(float(k)) * 1.6).round())
+			var ok := true
+			for y in range(-1, 13):
+				for x in range(-1, 4):
+					var q := p + Vector2i(x, y)
+					ok = ok and (terrain(q.x, q.y) == T.GRASS or terrain(q.x, q.y) in GROWN) and not town.occ.has(q) and not town.road.has(q)
+			if ok:
+				field(Rect2i(p - Vector2i(1, 1), Vector2i(5, 14)), 0.0)
+				at = town.port("airport", p + Vector2i(1, 6), 4)
+				if at.x >= 0:
+					break
+	note("airport at %s" % at)
+	return int(town.port_ids.get("airport", 0)) if at.x >= 0 else 0
+
+## Dry tiles along the main street on side `s` (1 east, -1 west) of home.
+func land_on(s: int) -> int:
+	var n := 0
+	for x in range(0, 60):
+		var p := w(home + Vector2i(s * x, 2))
+		n += 1 if Defs.is_passable(terrain(p.x, p.y)) else 0
+	return n
 
 ## No storm during a shot (weather is not what the shot is about).
 func calm() -> void:

@@ -1,63 +1,123 @@
 extends "res://tools/trailer/town_shot.gd"
-## Shot 6: the harbour of the grown town: a cargo ship comes in and ties up, others lie at the quay, a plane crosses.
-## The vessels are the transport system's own; they stand on straight all-water legs into the berth.
+## Shot 6: the harbour of the grown town. Real lines of the game's own transport: a ship line to a second harbour down
+## the coast, and (--air=1) cargo planes between two airports. The sim runs until a ship is about to come in, then the
+## camera rolls.
 
 const Vessel = preload("res://sim/transport/vessel.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
+const Lines = preload("res://sim/transport/lines.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
 var _at: Vector2
+var _pan := Vector2.RIGHT
 
-func _vessel(kind: int) -> Dictionary:
-	var tr = sim.transport
-	var v: Dictionary = Vessel.make(tr._new_id(), 0, kind, 0, 0, Vector2i.ZERO, 0)
-	tr.vessels[int(v.id)] = v
-	return v
+func _port(kind: String, at: Vector2i) -> int:
+	var id := int(town.put({"kind": kind, "at": at}))
+	return int(sim.transport.port_of_building(id)) if id != 0 else 0
 
-func dock(kind: int, port: int, berth: Vector2i) -> void:
-	var v := _vessel(kind)
-	v.pts = [berth]
-	v.st = Vessel.ST_LOADING
-	v.at = port
-	v.to = 0
-	v.t0 = sim.tick
-	v.t1 = Vessel.FAR
-	Vessel.forget(v)
+func _way(a: Vector2i, b: Vector2i, vk: int) -> Array:
+	var vd := DT.vdef(vk)
+	var p = WaterRoute.plan(sim.world, a, b, bool(vd.get("deep", false)), int(vd.get("range", 400)))
+	if not p.done or p.result.size() < 2 or Lines.check_route(sim.world, sim.transport.water, vk, p.result) != Lines.R_OK:
+		return []
+	return p.result
 
-## On its leg a -> b, arriving `left` ticks from now.
-func sail(kind: int, a: Vector2i, b: Vector2i, port: int, left: int) -> void:
-	var v := _vessel(kind)
-	v.pts = [a, b]
-	v.st = Vessel.ST_SAILING
-	v.at = 0
-	v.to = port
-	Vessel.forget(v)
-	var lt: int = Vessel.leg_ticks(v)
-	v.t1 = sim.tick + left
-	v.t0 = v.t1 - lt
-	note("vessel kind %d leg %d ticks, in %d" % [kind, lt, left])
+func _line(a: int, b: int, vk: int, res: Array, pts: Array, n: int) -> bool:
+	var ri: Array = []
+	for r in res:
+		ri.append(Defs.res_index(r))
+	var had: int = sim.transport.lines_of(0).size()
+	main._enq(Commands.line(sim.tick, a, b, vk, ri, 2, pts.map(func(q): return [int(q.x), int(q.y)]), n))
+	run(3)
+	var ok: bool = sim.transport.lines_of(0).size() > had
+	note("line %s %d->%d x%d %s" % [DT.vdef(vk).name, a, b, n, "open" if ok else "refused: %s" % Lines.reason_text(int(sim.transport.last_reason))])
+	return ok
+
+## The other end of the ship line: a second harbour the game accepts, a good way off by sea.
+func _far_harbour(a: Dictionary) -> int:
+	var spots: Array = []
+	for y in range(home.y - 62, home.y + 63, 2):
+		for x in range(home.x - 62, home.x + 63, 2):
+			var d := Vector2(x - a.berth.x, y - a.berth.y).length()
+			if d > 34.0 and wet(Vector2i(x, y)) != wet(Vector2i(x + 5, y + 2)) and col.placement_error("harbour", posmod(x, Defs.WORLD_W), y) == "":
+				spots.append([d, Vector2i(x, y)])
+	spots.sort_custom(func(p, q): return p[0] > q[0])
+	var tried: Array = []
+	for q in spots:
+		if tried.size() >= 6:
+			break
+		if tried.any(func(t): return Vector2(t - q[1]).length() < 9.0):
+			continue
+		tried.append(q[1])
+		var id := _port("harbour", q[1])
+		if id != 0:
+			var way := _way(a.berth, sim.transport.ports[id].berth, DT.V_SHIP)
+			note("far harbour %s d=%.0f way=%d" % [q[1], q[0], way.size()])
+			if not way.is_empty():
+				_line(int(town.port_a), id, DT.V_SHIP, ["planks", "stone"], way, int(arg("ships", 3)))
+				return id
+	note("no far harbour, spots=%d" % spots.size())
+	return 0
 
 func setup() -> void:
 	frames = int(arg("frames", 180))
 	grow()
 	var tr = sim.transport
-	var pid: int = tr.port_of_building(int(town.port_ids.get("harbour", 0)))
-	var berth: Vector2i = tr.ports[pid].berth if tr.ports.has(pid) else home
-	var far := sea_lane(berth)
-	note("berth %s lane to %s ports=%d" % [berth, far, tr.ports.size()])
-	reveal(far, 60)
-	run(30)
-	at_day(float(arg("day", 0.62)))
+	town.port_a = tr.port_of_building(int(town.port_ids.get("harbour", 0)))
+	var a: Dictionary = tr.ports[town.port_a]
+	for e in [["logs", 900], ["stone", 900], ["planks", 900], ["cloth", 200], ["bread", 300], ["wool", 200], ["iron", 300],
+			["parts", 200], ["steel", 300], ["fuel", 600], ["engine", 40]]:
+		cheat("give", e)
+	run(2)
+	sim.events.clear()
+	_far_harbour(a)
+	var barge: Vector2i = town.port("dock", Vector2i(a.berth) + Vector2i(0, 9), 14)
+	if arg("air", "1") != "":
+		var p1 := airport(home + Vector2i(int(arg("ax", -36)), int(arg("ay", -14))))
+		var p2 := airport(home + Vector2i(int(arg("bx", 36)), int(arg("by", 18))))
+		if p1 != 0 and p2 != 0 and p1 != p2:
+			_line(tr.port_of_building(p1), tr.port_of_building(p2), DT.V_CARGO_PLANE, ["cloth", "bread"], [], 3)
+	note("dock %s said %s" % [barge, str(sim.events).left(200)])
+	# Let the lines run until a ship is `left` ticks out, and (at best) a plane passes over during the shot.
+	var left := int(arg("left", 130))
+	var best := -1
+	var t0: int = sim.tick
+	var ship: Dictionary = {}
+	while sim.tick - t0 < int(arg("limit", 14000)):
+		for k in 10:
+			sim.step()
+		sim.events.clear()
+		sim.storm_t = 0
+		for v in tr.vessels.values():
+			if int(v.kind) == DT.V_SHIP and int(v.st) == Vessel.ST_SAILING and int(v.to) == int(town.port_a) \
+					and absi(int(v.t1) - sim.tick - left) <= 10:
+				best = 1 if _plane_near(a.berth) else 0
+				ship = v
+		if best == 1 or (best == 0 and sim.tick - t0 > int(arg("limit", 14000)) * 2 / 3):
+			break
+		best = -1
+	note("rolled %d ticks: %s; vessels %d" % [sim.tick - t0, ["no ship", "ship", "ship and plane"][best + 1], tr.vessels.size()])
+	at_day(float(arg("day", 0.4)))
 	calm()
-	sail(DT.V_SHIP, far, berth, pid, int(arg("left", 130)))
-	var side := Vector2(far - berth).normalized()
-	var off := Vector2i((side.orthogonal() * 5.0).round())
-	for s in [1, -1]:
-		var a: Vector2i = berth + Vector2i((side * 9.0).round()) + off * s
-		if wet(a):
-			sail(DT.V_BARGE, a, w(a + Vector2i((side * 34.0).round())), pid, 1500)
-	var pl := Vector2(berth) + Vector2(-46, 18)
-	sail(DT.V_CARGO_PLANE, Vector2i(pl), Vector2i(Vector2(berth) + Vector2(60, -26)), pid, int(arg("plane", 900)))
-	_at = Vector2(berth) + side * float(arg("out", 6)) + Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
+	var from := Vector2(a.berth) + Vector2(12, 0)
+	if not ship.is_empty():
+		from = Vessel.pos_of(ship, float(sim.tick))
+		note("ship at %s berth %s in %d ticks" % [from, a.berth, int(ship.t1) - sim.tick])
+	reveal(Vector2i(from), 50)
+	reveal(a.berth, 60)
+	var side := (from - Vector2(a.berth)).normalized()
+	_at = Vector2(a.berth) + side * float(arg("out", 4)) + Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
+	_pan = Vector2(signf(-side.x) if absf(side.x) > 0.3 else 1.0, 0)
 	look(_at, float(arg("zoom", 2)))
 
+## A plane in the air that comes within 9 tiles of `berth` while the shot runs.
+func _plane_near(berth: Vector2i) -> bool:
+	for v in sim.transport.vessels.values():
+		if int(v.kind) == DT.V_CARGO_PLANE and int(v.st) == Vessel.ST_SAILING:
+			for k in [40, 70, 100, 130]:
+				if sim.tick + k < int(v.t1) and (Vessel.pos_of(v, float(sim.tick + k)) - Vector2(berth)).length() < 9.0:
+					return true
+	return false
+
 func frame(i: int) -> void:
-	look(_at + Vector2.RIGHT * float(i - frames / 2) * float(arg("pan", 0.5)) / (Defs.TILE_PX * main.zoom), main.zoom)
+	sim.events.clear()
+	look(_at + _pan * float(i - frames / 2) * float(arg("pan", 0.5)) / (Defs.TILE_PX * main.zoom), main.zoom)

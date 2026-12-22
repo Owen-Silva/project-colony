@@ -21,6 +21,7 @@ func setup() -> void:
 	town = Town.new(sim, col.home, int(arg("plan", 7)))
 	town.plan(int(arg("streets", 15)))
 	town.clear_streets()
+	set_era(0)
 	col.add_colonists(int(arg("people", 14)))
 	note("town sites=%d streets=%d" % [town.sites.size(), town.runs.size()])
 	reveal(col.home, 60)
@@ -43,6 +44,9 @@ func frame(i: int) -> void:
 		var q: Dictionary = town.sites[_site]
 		main._enq(Commands.place(sim.tick, q.kind, posmod(q.at.x, Defs.WORLD_W), q.at.y))
 		_site += 1
+	for e in [[0.4, "firearms"], [0.8, "motor_vehicles"]]:       # new ages: the roofs change
+		if t >= e[0] and not col.tech.has(e[1]) and int(arg("era", 2)) >= (1 if e[0] < 0.5 else 2):
+			cheat("unlock_tech", [e[1]])
 	if i % 12 == 0 and col.agents.size() < int(arg("most", 90)) and t > 0.0:
 		col.add_colonists(4)
 	if i % 20 == 0:

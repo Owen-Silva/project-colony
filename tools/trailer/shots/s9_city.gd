@@ -7,11 +7,12 @@ var _z: PackedFloat64Array
 var _hold := 50
 
 func setup() -> void:
-	_z = arg("zooms", "2,1,0.5").split_floats(",")
-	_hold = int(arg("hold", 50))
+	_z = arg("zooms", "2,1").split_floats(",")
+	_hold = int(arg("hold", 75))
+	era = 2
 	frames = _hold * _z.size()
 	grow(140)
-	at_day(float(arg("day", 0.8)))
+	at_day(float(arg("day", 0.72)))
 	run(int(arg("pre", 300)))
 	calm()
 	_at = Vector2(home) + Vector2(float(arg("dx", 0)), float(arg("dy", -1)))

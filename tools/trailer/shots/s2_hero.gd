@@ -16,10 +16,12 @@ func setup() -> void:
 
 func _setup_tree() -> void:
 	frames = int(arg("frames", 110))
-	var best := -1.0
+	var best := -99.0
 	var h: Vector2i = col.home
 	for y in range(h.y - 45, h.y + 46):
 		for x in range(h.x - 45, h.x + 46):
+			if calm_air(Vector2i(x, y), 14) < 0.99:
+				continue
 			if terrain(x, y) != T.FOREST or terrain(x - 1, y) != T.GRASS or terrain(x - 2, y) != T.GRASS or \
 					terrain(x + 1, y) != T.GRASS or terrain(x, y + 1) != T.GRASS or terrain(x - 1, y + 1) != T.GRASS or \
 					terrain(x + 1, y + 1) != T.GRASS:
@@ -33,6 +35,8 @@ func _setup_tree() -> void:
 				best = v
 				_tree = Vector2i(x, y)
 	note("tree at %s score %.2f" % [_tree, best])
+	if best < -90.0:
+		push_error("no tree to fell here")
 	reveal(_tree, 60)
 	hero_to(Vector2(_tree) + Vector2(-0.35, 0.5))
 	run(5)
@@ -63,11 +67,11 @@ func _setup_fire() -> void:
 	note("fire %d at %s" % [id, f])
 	hero_to(Vector2(f) + Vector2(-1.6, 1.3))
 	run(60)
-	sim.day_time = Defs.NIGHT_START + int(arg("dt", -150))
+	sim.day_time = Defs.NIGHT_START + int(arg("dt", -350))
 	var b = col.building(id)
 	var full: int = Defs.build_of(b) * 100
 	b.progress = maxi(int(b.progress), full - int(arg("left", 60)) * 100)   # nearly built: the settlers finish it on camera
-	run(int(arg("pre", 200)))
+	run(int(arg("pre", 280)))
 	note("fire done=%s progress %d of %d" % [b.done, int(b.progress), full])
 	if not b.done and arg("force") != "":
 		col.debug_complete(id)
