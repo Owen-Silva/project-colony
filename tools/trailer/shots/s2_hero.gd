@@ -40,6 +40,7 @@ func _setup_tree() -> void:
 		for dx in range(-1, 5):
 			if (dx != 0 or dy != 0) and terrain(_tree.x + dx, _tree.y + dy) in GROWN:
 				sim.world.set_tile(posmod(_tree.x + dx, Defs.WORLD_W), _tree.y + dy, T.GRASS)
+	plain_ground(Vector2(_tree) + Vector2(0.5, -0.5), float(arg("zoom", 3)))
 	reveal(_tree, 60)
 	hero_to(Vector2(_tree) + Vector2(-0.35, 0.5))
 	run(5)

@@ -5,6 +5,9 @@ extends "res://tools/trailer/town_shot.gd"
 var _at: Vector2
 var _part := "charter"
 
+func keep_free() -> Array:
+	return [Rect2i(home + Vector2i(0, 5), Vector2i(13, 5))]      # the village green: the words lie over it
+
 func setup() -> void:
 	_part = arg("part", "charter")
 	hold = false
@@ -21,7 +24,9 @@ func setup() -> void:
 				hall = int(b.id)
 				_at = Vector2(b.x, b.y) + Vector2(col.def("town_hall").size) * 0.5
 		note("hall %d at %s" % [hall, _at])
-		look(_at + Vector2(float(arg("dx", 0)), float(arg("dy", 0))), float(arg("zoom", 2)))
+		_at += Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
+		plain_ground(_at, float(arg("zoom", 2)), 480.0)
+		look(_at, float(arg("zoom", 2)))
 		main.hud_hidden = false
 		_clean()
 		main.select_building(hall)

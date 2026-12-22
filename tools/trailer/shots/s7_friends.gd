@@ -27,9 +27,10 @@ func setup() -> void:
 	load("res://ui/game_theme.gd").ui_scale = int(arg("ui", 3))      # the game's own "UI size" option: bigger name labels
 	_goal = Vector2(home) + focus
 	field(Rect2i(home + Vector2i(-1, 5), Vector2i(11, 5)), 0.0)
-	_trees = [home + Vector2i(int(arg("tx", 5)), 7), home + Vector2i(int(arg("tx", 5)) - 4, 8), home + Vector2i(int(arg("tx", 5)) + 3, 8)]
-	for t in _trees:
-		sim.world.set_tile(posmod(t.x, Defs.WORLD_W), t.y, T.FOREST)
+	var t := Vector2i(int(arg("tx", 5)), int(arg("ty", 5)))         # between the street and the words
+	_trees = [home + t, home + t + Vector2i(-4, 0), home + t + Vector2i(3, -1)]
+	for q in _trees:
+		sim.world.set_tile(posmod(q.x, Defs.WORLD_W), q.y, T.FOREST)
 	hero_to(Vector2(_trees[0]) + Vector2(-0.35, 0.5))
 	main._enq(Commands.gather(sim.tick, posmod(_trees[0].x, Defs.WORLD_W), _trees[0].y))
 	var need: int = sim.hero_work_need("cut", _trees[0])       # the axe has been at it: the tree falls early in the shot

@@ -65,7 +65,8 @@ func _march() -> void:
 			AD.Faction.PLAYER, AD.Form.COLUMN)
 		order([q], "move", Vector2i(_gx + roundi(float(e[2])), _wy + 46 - k * 3))
 		k += 1
-	_at = Vector2(_gx, _wy + float(arg("dy", 1.5)))
+	_at = Vector2(_gx + float(arg("dx", -5)), _wy + float(arg("dy", 1.5)))       # the column beside the words, not under them
+	plain_ground(_at, 2.0)
 
 func _raid(size: int) -> void:
 	squad("rifleman", 12, Vector2i(_gx - 13, _wy - 1), 12)     # the garrison stands right behind the wall and shoots over it

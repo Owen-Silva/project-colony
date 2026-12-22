@@ -260,6 +260,14 @@ func no_herd(c: Vector2, r: float) -> void:
 		if Vector2(float(a.x) / Defs.SUB - c.x, float(a.y) / Defs.SUB - c.y).length() < r:
 			sim.creatures.list.erase(a)
 
+## The words of the trailer lie at one fixed place on the screen (captions.gd BASE): no tree, bush or rock stands
+## behind them. `at` = the tile in the middle of the picture, `half` = half the width of the words in screen pixels.
+func plain_ground(at: Vector2, zoom: float, half := 330.0) -> void:
+	var px := Defs.TILE_PX * zoom
+	var a := Vector2i((at + Vector2(-half, 240.0) / px).floor())
+	var b := Vector2i((at + Vector2(half, 310.0) / px).ceil()) + Vector2i(1, 3)       # a tree is taller than its tile
+	field(Rect2i(a, b - a), 0.0)
+
 const GROWN := [T.FOREST, T.BUSH, T.BUSH_PICKED, T.BOULDER, T.STUMP, T.ROCK]
 
 ## Setup: thin the wood on a field, leaving a few clumps standing.
