@@ -76,6 +76,57 @@ static func orders(sim):
 static func trade(sim):
 	return sim.trade if me(sim) == 0 else sim.players[me(sim)].trade
 
+## Lane ui-words: how a civilization is named on every screen: its name once I have met it (players' colonies always),
+## "A distant nation" before that. `tr` = the trade state that knows whom I met (default: mine).
+const FAR_NATION := "A distant nation"
+static func civ_title(sim, cid: int, tr = null) -> String:
+	if tr == null:
+		tr = trade(sim)
+	if _unmet(sim, cid, tr):
+		return FAR_NATION
+	return tr.civ_name(sim, cid)
+
+static func _unmet(sim, cid: int, tr) -> bool:
+	return sim.civs != null and sim.civs.civs.has(cid) and not tr.is_met(cid)
+
+## A sentence from the sim with every civilization I have not met called "a distant nation" (whole names only, the
+## longest name first, so a met name that contains an unmet one stays whole).
+static func hide_unmet(sim, text: String, tr = null) -> String:
+	if sim.civs == null or text == "":
+		return text
+	if tr == null:
+		tr = trade(sim)
+	var names: Array = []
+	var any := false
+	for cid in sim.civs.civs:
+		var nm := String(sim.civs.civs[cid].name)
+		if nm != "" and text.contains(nm):
+			names.append([nm, _unmet(sim, int(cid), tr)])
+			any = any or names.back()[1]
+	if not any:
+		return text
+	names.sort_custom(func(a, b): return a[0].length() > b[0].length() or (a[0].length() == b[0].length() and a[0] < b[0]))
+	var out := ""
+	var i := 0
+	while i < text.length():
+		var hit = null
+		if i == 0 or not _word_char(text[i - 1]):
+			for n in names:
+				var q: int = i + String(n[0]).length()
+				if text.substr(i, q - i) == n[0] and (q >= text.length() or not _word_char(text[q])):
+					hit = n
+					break
+		if hit == null:
+			out += text[i]
+			i += 1
+			continue
+		out += String(hit[0]) if not hit[1] else (FAR_NATION if out == "" else FAR_NATION.to_lower())
+		i += String(hit[0]).length()
+	return out
+
+static func _word_char(ch: String) -> bool:
+	return ch.to_lower() != ch.to_upper() or ch.is_valid_int()
+
 static func families(sim):
 	return sim.families if me(sim) == 0 else sim.players[me(sim)].families
 

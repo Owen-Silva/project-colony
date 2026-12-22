@@ -18,6 +18,7 @@ const AudioExit = preload("res://game/audio/audio_exit.gd")
 const Settings = preload("res://ui/settings.gd")
 const Defs = preload("res://sim/defs.gd")
 const MeView = preload("res://game/me_view.gd")
+const Contract = preload("res://ui/contract.gd")   # lane ui-words: civ_title (a civ I have not met has no name yet)
 const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")   # _stage(): the one stage rule (helper, HUD)
 const EconDefs = preload("res://sim/econ/defs_econ.gd")
 const Tech = preload("res://sim/tech.gd")
@@ -325,7 +326,7 @@ func _trade(s, items: Array) -> void:
 	var deals: Array = tr.deals
 	if d == 1 and not deals.is_empty():
 		var last: Dictionary = deals[deals.size() - 1]
-		items.append(["trade", "Caravan from %s: %s." % [tr.civ_name(s, int(last.civ)), tr.deal_text(last)]])
+		items.append(["trade", "Caravan from %s: %s." % [Contract.civ_title(s, int(last.civ), tr), tr.deal_text(last)]])
 	else:
 		items.append(["trade", "%d trade deals done" % d])
 

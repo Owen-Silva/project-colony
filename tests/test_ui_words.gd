@@ -383,3 +383,78 @@ func scene_test_ui_words_companies_number_is_the_list(t) -> void:
 		t.check(said.get_slice(" ", 1).replace(",", "").to_int() == rows and rows > 0, "%s: '%s' over %d rows" % [sc, said, rows])
 	t.root.remove_child(scr)
 	scr.free()
+
+# --- 7: a civilization has no name on any screen before I have met it ------------------------------------------
+
+const WV = preload("res://tests/test_worldview.gd")
+const CivMarks = preload("res://game/civ_marks.gd")
+const TradeScreen = preload("res://ui/trade_screen.gd")
+const BorderLayer = preload("res://game/border_layer.gd")
+
+static func _cards_text(scr) -> String:
+	var out := ""
+	for k in scr.civ_cards:
+		out += _all_text(k)
+	return out
+
+func scene_test_ui_words_no_name_before_we_meet(t) -> void:
+	var s = WV._game()
+	var ids: Array = s.civs.civ_ids()
+	var a: int = ids[0]
+	var b: int = ids[1]
+	var an: String = s.civs.civ_name(a)
+	var bn: String = s.civs.civ_name(b)
+	s.trade.meet(s, a, "explored")
+	t.check(Contract.civ_title(s, a) == an and Contract.civ_title(s, b) == "A distant nation", "met '%s', not met '%s'" % [Contract.civ_title(s, a), Contract.civ_title(s, b)])
+	s.civs.life.civ[a].cause = "Thriving: full granaries, buying Grain from %s" % bn     # civ_life._mood's own words
+	t.check(String(s.trade.summary_of(s, a).cause).contains(bn), "the sim's line names the stranger")
+	s.trade.deals.append({"tick": s.tick, "civ": b, "got": {Defs.Res.IRON: 6}, "gave": {Defs.Res.LOGS: 30}, "how": "barter"})
+	s.trade.version += 1
+	var scr = TradeScreen.new()
+	scr.sim = s
+	t.root.add_child(scr)
+	scr.open(s)
+	var said := _cards_text(scr)
+	t.check(said.contains(an) and said.contains("buying Grain from a distant nation") and not said.contains(bn), "the card of %s: %s" % [an, said])
+	t.check(scr.deal_rows.size() == 1 and _all_text(scr.deal_rows[0]).contains("A distant nation"), "the deal row")
+	t.check(not _all_text(scr).contains(bn), "%s is nowhere on the Trade screen" % bn)
+	# the land under the cursor, the settlement's sign and the settlement's line in the world
+	var sid := -1
+	for k in s.civs.sets:
+		if int(s.civs.sets[k].civ) == b:
+			sid = int(k)
+			break
+	var m := {"name": s.civs.sets[sid].name, "civ": b, "civ_name": bn, "capital": false, "known": false}
+	t.check(CivMarks.note(s, m).begins_with("%s (a distant nation)" % m.name), "map sign: %s" % CivMarks.note(s, m))
+	m.capital = true
+	t.check(CivMarks.note(s, m).begins_with("%s, capital of a distant nation" % m.name), "capital: %s" % CivMarks.note(s, m))
+	var line := Contract.hide_unmet(s, String(s.civs.settlement(sid).line))
+	t.check(line.begins_with("%s (a distant nation): " % m.name), "the hover line: %s" % line)
+	var site := Vector2i(int(s.civs.sets[sid].x), int(s.civs.sets[sid].y))
+	WV._hero_to(s, site.x, site.y)
+	s.trade.met.erase(b)                 # walking up is a meeting: take it back, the land stays explored
+	var bl = BorderLayer.new()
+	t.check(s.civs.owner_at(site.x, site.y) == b, "the site is b's land")
+	t.check(bl.land_text(s, 0, site) == "Land of a distant nation", "land before we meet: '%s'" % bl.land_text(s, 0, site))
+	# we meet: the name is back everywhere
+	s.civs.life.civ[a].cause = "Thriving: full granaries, buying Grain from %s" % bn
+	s.trade.meet(s, b, "explored")
+	scr.open(s)
+	t.check(_cards_text(scr).contains("buying Grain from %s" % bn), "after we meet the card says %s" % bn)
+	t.check(_all_text(scr.deal_rows[0]).contains(bn), "and the deal row")
+	t.check(CivMarks.note(s, m).contains(bn) and bl.land_text(s, 0, site) == "%s territory" % bn, "and the map: '%s'" % bl.land_text(s, 0, site))
+	bl.free()
+	t.root.remove_child(scr)
+	scr.free()
+
+func test_ui_words_hide_unmet_whole_names(t) -> void:
+	var s = WV._game()
+	var ids: Array = s.civs.civ_ids()
+	var a: int = ids[0]
+	var b: int = ids[1]
+	s.trade.meet(s, a, "explored")
+	s.civs.civs[a].name = "Norvale Reach"
+	s.civs.civs[b].name = "Norvale"
+	t.check(Contract.hide_unmet(s, "Norvale sells to Norvale Reach") == "A distant nation sells to Norvale Reach", "a met name that contains an unmet one stays whole")
+	t.check(Contract.hide_unmet(s, "Norvales and 5 wheat") == "Norvales and 5 wheat", "part of a word is not a name")
+	t.check(Contract.hide_unmet(s, "") == "" and Contract.hide_unmet(s, "Norvale Reach") == "Norvale Reach", "nothing to hide")

@@ -46,6 +46,7 @@ const Defs = preload("res://sim/defs.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
+const Contract = preload("res://ui/contract.gd")       # lane ui-words: no name for a civ I have not met
 const GameTheme = preload("res://ui/game_theme.gd")   # the HUD's theme: the hover note matches its tooltips
 const CIV_ART := "res://game/art/civ_art.gd"   # loaded lazily (built by another lane)
 
@@ -1585,7 +1586,7 @@ func _update_hover(delta: float) -> void:
 			_hover_t = 0.0
 			var line := ""
 			if sid >= 0:
-				line = String(sim.civs.settlement(sid).get("line", ""))
+				line = Contract.hide_unmet(sim, String(sim.civs.settlement(sid).get("line", "")))
 			if line != _hover_label.text:
 				_hover_label.text = line
 				_hover_box.reset_size()

@@ -29,6 +29,7 @@ const Explore = preload("res://sim/explore.gd")
 const P = preload("res://game/art/palette.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const MeView = preload("res://game/me_view.gd")
+const Contract = preload("res://ui/contract.gd")   # lane ui-words: civ_title
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
 const META := &"civ_marks"
@@ -193,9 +194,12 @@ func list() -> Array:
 
 ## The note for one mark: name and people, what was seen, when. Never live info for a site out of sight.
 static func note(sim, m: Dictionary) -> String:
-	var head := "%s (%s)" % [m.name, m.civ_name]
+	var who := Contract.civ_title(sim, int(m.civ))
+	if who == Contract.FAR_NATION:
+		who = who.to_lower()
+	var head := "%s (%s)" % [m.name, who]
 	if m.capital:
-		head = "%s, capital of %s" % [m.name, m.civ_name]
+		head = "%s, capital of %s" % [m.name, who]
 	if not m.known:
 		return "%s\nNot seen since this world was loaded" % head
 	var what: String
