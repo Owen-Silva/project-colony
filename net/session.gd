@@ -92,17 +92,29 @@ const NAMING_TIMEOUT_MS := 300000   # a new player picking names (MP-UI) may tak
 const PORT := 41730
 const DEFAULT_URL := "wss://colony.atlasstudio.software"
 const CHUNK := 32768
+const MAX_WORLD := 1 << 28          # net-fix C5: client: no world is bigger than this (256 MB of text; _send_snapshot logs the real size)
 const MAX_BUFFERED := 262144        # bytes queued in a socket before we hold further sends
 const WS_BUFFER := 1 << 20
+const WS_BUNDLES := 1 << 23         # net-fix B7: ... and for what the host sends: five friends' Lockstep.BYTES_BURST in one bundle
+                                    # (2.5 MB; twice that at most once the host has written the numbers again) fit well
 const HELLO_TIMEOUT_MS := 10000
+const MAX_WAITING := 8              # net-fix A4: host: connections that are not players yet, or no more (_room_to_wait)
+const WAIT_GRACE_MS := 3000         # ... and how long the longest-waiting one keeps its place when they are all taken
+const HELLO_MAX_BYTES := 4096       # ... and the longest message one may send (a hello is about 200 bytes)
 const KICK_AFTER_MS := 10000        # a connected player silent this long is dropped (the world must not freeze forever;
                                     # Owen 12-16: 10 s, was 20: a frozen friend held everyone up too long)
 const LOAD_MS := 120000             # v021-drop: ...unless it is loading a world (peer_late): a slow PC may take this long
+const NO_INPUT_MS := 15000          # net-fix B2: a player the world has waited for this long, whatever else it sends, goes
+const HELD_STEP_MS := 250           # ... counted in steps of at most this: a long frame of the host's is not theirs
 const STALL_NOTICE_MS := 1000
+const JOINS_MAX := 6                # net-fix B4: one player's joins within JOINS_SPAN_MS: everyone waits at each one, so
+const JOINS_SPAN_MS := 300000       # ... the next has to wait too (a bad line drops now and then, never this often)
 const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const KEY_PATH := "user://player_key.txt"
 const NAME_PATH := "user://player_name.txt"
 const NOT_ADMIN := "Only the host can do that."
+const LOG_EVERY_MS := 5000          # net-fix: host: a line a player can cause at will is logged once per player in this long
+const DESYNC_LOG_CHARS := 400       # ... and a desync report is cut to this (a real one is about 100 characters)
 const ASK_SECONDS := 30               # a WORLD request waits this long for an answer
 const ASK_GONE := "That request is gone (it was answered or it ran out of time)."
 
@@ -113,6 +125,7 @@ var my_name := ""
 var alpha := 1.0
 var drive := true                   # false: the owner calls tick(delta) (headless tools)
 var key_override := ""              # tests/tools: a fixed player key (two instances on one machine)
+var no_input_ms := NO_INPUT_MS      # tests: a shorter wait
 var world_id := ""                  # host: the world folder id (mp.json lives in user://worlds/<id>/)
 var mp_path := ""                   # host, tests/tools: mp.json's path ("" = from world_id / players_path)
 var players_path := ""              # host, before MP-NET: user://mp/players_<id>.json (gives the world id; moved in)
@@ -127,6 +140,8 @@ var line := ""                      # the current status line
 var _arrive := false                # JOINSPREAD: client: the world runs but my colony is still on its way in
 const T_ARRIVING := "Finding a place to land..."   # (ends "...": the title shows it as progress, not an error)
 const T_NO_LAND := "No place to land: this world has no free spot for a new colony."   # fix13 #3
+var _log_at := {}                   # host: "<kind>:<pid>" -> when that line was last logged (_log_due)
+var log_tap := Callable()           # tests: also gets every log line
 var log_lines := true               # print joins / leaves / desyncs
 var my_ping := -1                   # client: my smoothed round trip to the host in ms (-1 = not measured yet)
 var _pings := {}                    # pid -> smoothed round trip ms (host: its own measurements; client: the last table)
@@ -167,6 +182,8 @@ var _note := ""                     # a short line shown for NOTE_MS (a healed d
 var _note_until := 0
 var sys_lines: Array = []           # lane letters-net: the last SYS_KEEP system lines, oldest first (_sys_add)
 var ms_override := -1               # tests: the line clock in ms (-1 = Time.get_ticks_msec())
+var _send_failed := false            # net-fix B7: client: a message the host needs did not go out
+var _join_log := {}                 # net-fix B4: host: key hash -> the times (ms) it came in lately
 var _lost_said := {}                # letter id -> true: its sender already got the "lost" line (_letter_news)
 const NOTE_MS := 5000
 
@@ -181,6 +198,7 @@ func _init() -> void:
 	ls.resynced.connect(_on_resynced)
 	ls.resync_refused.connect(_on_resync_refused)
 	ls.request.connect(_on_request)
+	ls.input_refused.connect(_on_input_refused)
 	ls.letter_dropped.connect(_on_letter_dropped)
 	ls.landing_failed.connect(_on_landing_failed)
 	roster_changed.connect(_send_admin_info)   # (a no-op unless this is a server with its admin connected)
@@ -393,11 +411,15 @@ func _open_world(sim) -> void:
 
 func _poll_host() -> void:
 	while _server != null and _server.is_connection_available():
+		var conn := _server.take_connection()
+		if not _room_to_wait():
+			conn.disconnect_from_host()
+			continue
 		var ws := WebSocketPeer.new()
 		ws.inbound_buffer_size = WS_BUFFER
-		ws.outbound_buffer_size = WS_BUFFER
+		ws.outbound_buffer_size = WS_BUNDLES
 		ws.max_queued_packets = 8192
-		ws.accept_stream(_server.take_connection())
+		ws.accept_stream(conn)
 		_peers[_next_peer] = {"ws": ws, "slot": -1, "state": "hello", "q": [], "t0": Time.get_ticks_msec(),
 			"seen": Time.get_ticks_msec(), "name": "", "civ": "", "kh": "", "pid": -1, "rtt": -1}
 		_next_peer += 1
@@ -420,15 +442,24 @@ func _poll_host() -> void:
 				_log("first word from %s %d ms after its world was sent (silent %d ms in all)" % [String(p.name),
 					now - int(p.snap_ms), now - int(p.seen)])
 			p.seen = now
+			if p.state == "closing":   # net-fix A4: refused: nothing it says matters any more
+				continue
+			if p.state == "hello" or p.state == "naming":   # ... and not in yet: two short messages are all it has to say
+				if pkt.size() > HELLO_MAX_BYTES or not ws.was_string_packet():
+					_not_a_player(id)
+					break
 			if not ws.was_string_packet():
 				continue
 			var m = JSON.parse_string(pkt.get_string_from_utf8())
+			if p.state == "hello" and not (m is Dictionary and _str(m.get("t")) == "hello"):
+				_not_a_player(id)
+				break
 			if typeof(m) != TYPE_DICTIONARY:
 				continue
 			if int(p.get("load_ms", 0)) > 0 and load_done(int(p.get("load_u", 0)), m):
 				p["load_ms"] = 0
 				_log("%s has loaded the world (checkpoint %d)" % [String(p.name), int(m.get("u", -1))])
-			_host_msg(id, m)
+			_host_msg(id, m, pkt.size())
 			if not _peers.has(id):   # dropped (kicked, refused names twice...): peer ids are never reused
 				break
 		if not _peers.has(id):
@@ -444,10 +475,39 @@ func _poll_host() -> void:
 				_drop(id, "left")
 			else:
 				_time_out(id, now - int(p.seen))
+	_watch_inputs(now, gap)
 
-func _host_msg(id: int, m: Dictionary) -> void:
+## net-fix A4: may one more connection wait for its hello? Every connection comes from the tunnel on this PC, so the
+## limit goes by count, not by address: MAX_WAITING that are not players (their hello has not come, or they were refused
+## and have not hung up). When it is full, the one that has waited longest makes room once it is past WAIT_GRACE_MS (a
+## real game sends its hello the moment it is connected), so silent connections never keep a friend out for long.
+func _room_to_wait() -> bool:
+	var n := 0
+	var oldest := -1
+	for id in _peers:
+		var p: Dictionary = _peers[id]
+		if p.state == "hello" or p.state == "closing":
+			n += 1
+			if oldest < 0 or int(p.t0) < int(_peers[oldest].t0):
+				oldest = id
+	if n < MAX_WAITING:
+		return true
+	if _log_due("waiting"):
+		_log("%d connections are waiting without a hello: no room for more" % n)
+	if Time.get_ticks_msec() - int(_peers[oldest].t0) < WAIT_GRACE_MS:
+		return false
+	_drop(oldest, "left")
+	return true
+
+## net-fix A4: this connection is not a game asking to join: hang up, no answer.
+func _not_a_player(id: int) -> void:
+	if _log_due("not_a_player"):
+		_log("dropped a connection: that was no hello")
+	_drop(id, "left")
+
+func _host_msg(id: int, m: Dictionary, bytes := 0) -> void:   # bytes: the message's size on the wire
 	var p: Dictionary = _peers[id]
-	match String(m.get("t", "")):
+	match _str(m.get("t")):
 		"hello":
 			if p.state == "hello":
 				_hello(id, m)
@@ -456,26 +516,28 @@ func _host_msg(id: int, m: Dictionary) -> void:
 				_names(id, m)
 		"parts":
 			if p.state == "active" and m.get("p") is Array:
-				ls.host_parts(int(p.slot), int(m.get("u", -1)), m.p)
+				ls.host_parts(int(p.slot), _num(m.get("u")), m.p)
 		"in":
 			if int(p.slot) >= 0 and m.get("c") is Array:
-				ls.host_input(int(p.slot), int(m.get("u", -1)), m.c)
+				ls.host_input(int(p.slot), _num(m.get("u")), m.c, bytes)
 		"hash":
 			if p.state == "active":
-				ls.host_hash(int(p.slot), int(m.get("u", -1)), int(m.get("h", 0)), int(m.get("tick", 0)))
+				ls.host_hash(int(p.slot), _num(m.get("u")), _num(m.get("h"), 0), _num(m.get("tick"), 0))
 		"ping":   # a client measuring its own round trip: echo at once (queued, sent this frame)
 			if p.state == "active":
-				_queue(id, JSON.stringify({"t": "pong", "ms": m.get("ms", 0)}))
+				_queue(id, JSON.stringify({"t": "pong", "ms": _num(m.get("ms"), 0)}))
 		"pong":
 			if p.state == "active" and (m.get("ms") is float or m.get("ms") is int):
-				p.rtt = Ping.smooth(int(p.rtt), Time.get_ticks_msec() - int(m.ms))
+				p.rtt = Ping.smooth(int(p.rtt), Time.get_ticks_msec() - _num(m.ms))
 		"admin":
 			_admin_msg(id, m)
 		"desync_seen":
+			if p.state != "active" or int(p.slot) < 0:   # net-fix A2: only a player in the world has a world to lose
+				return
 			var info = m.get("info", {})
-			_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(info)])
-			if p.state == "active" and int(p.slot) >= 0:
-				ls.host_resync(int(p.slot), int(info.get("turn", -1)) if info is Dictionary else -1)
+			if _log_due("desync:%d" % int(p.pid)):
+				_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(info).left(DESYNC_LOG_CHARS)])
+			ls.host_resync(int(p.slot), _num(info.get("turn", -1)) if info is Dictionary else -1)
 
 ## hello {proto, ver, code, key[, claim]} -> who {known, name, civ}. A key that owns a colony here comes back to it at once
 ## (no invite code needed: the code only lets new players in). A new key needs the code and a free colony, then names.
@@ -483,14 +545,15 @@ func _host_msg(id: int, m: Dictionary) -> void:
 func _hello(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
 	var why := ""
-	var key := String(m.get("key", ""))
+	var key := _str(m.get("key"))   # net-fix C1: every field may be missing or of any type
+	var ver := _str(m.get("ver")).left(40).c_escape()
 	var kh := WorldMp.key_hash(key)
 	var pid := -1
-	var claim_c := normalize_code(String(m.get("claim", "")))
+	var claim_c := normalize_code(_str(m.get("claim")))
 	var claimed := -1
 	var linking := -1   # a link code: this key is ADDED to that colony
-	if int(m.get("proto", 0)) != PROTO or String(m.get("ver", "")) != game_version():
-		why = DevBuild.channel_mismatch_text(String(m.get("ver", "?")), game_version())
+	if _num(m.get("proto"), 0) != PROTO or ver != game_version():
+		why = DevBuild.channel_mismatch_text(ver if ver != "" else "?", game_version())
 	elif key.length() < 16:
 		why = "Bad player key."
 	elif wm.is_banned(kh):
@@ -533,10 +596,12 @@ func _hello(id: int, m: Dictionary) -> void:
 			wm.forget(kh)
 			pid = -1
 		if pid < 0:
-			if normalize_code(String(m.get("code", ""))) != normalize_code(code):
+			if normalize_code(_str(m.get("code"))) != normalize_code(code):
 				why = "Wrong invite code."
 			elif ls.host_next_pid() + _count("naming") >= MAX_COLONIES:
 				why = "This world has %d colonies" % MAX_COLONIES
+	if why == "" and not (server and pid == 0):   # (never the admin of a server)
+		why = _join_wait(kh, Time.get_ticks_msec())
 	if why != "":
 		_refuse(id, why)
 		return
@@ -581,8 +646,8 @@ func _hello(id: int, m: Dictionary) -> void:
 
 ## names {name, civ} from a new player: checked now (both lists, the AI civs); the colony is theirs from the welcome.
 func _names(id: int, m: Dictionary) -> void:
-	var name := String(m.get("name", "")).strip_edges()
-	var civ := String(m.get("civ", "")).strip_edges()
+	var name := _str(m.get("name")).strip_edges()
+	var civ := _str(m.get("civ")).strip_edges()
 	if civ == "":
 		civ = default_civ(name)
 	var bad := names_problem(name, civ)
@@ -630,8 +695,25 @@ func names_problem(name: String, civ: String) -> Array:
 		return ["civ", "That civ name is taken in this world. Pick another."]
 	return []
 
+## net-fix B4: "" if this key may come in now, else how long to wait, in words. The world stops for everyone at each
+## join (they re-load, the joiner loads), so JOINS_MAX within JOINS_SPAN_MS is the limit; joins older than that are free.
+func _join_wait(kh: String, now: int) -> String:
+	var recent: Array = _join_log.get(kh, []).filter(func(ms): return now - int(ms) < JOINS_SPAN_MS)
+	if recent.size() < JOINS_MAX:
+		return ""
+	var secs := ceili((JOINS_SPAN_MS - (now - int(recent[recent.size() - JOINS_MAX]))) / 1000.0)
+	return T_JOIN_WAIT % secs
+
+const T_JOIN_WAIT := "You have come back many times in a few minutes, and everyone waits each time. Try again in %d seconds."
+
+func _joined(kh: String, now: int) -> void:
+	var times: Array = _join_log.get(kh, [])
+	times.append(now)
+	_join_log[kh] = times.slice(-JOINS_MAX)
+
 func _welcome(id: int, pid: int, name: String, civ: String, invite := "") -> void:
 	var p: Dictionary = _peers[id]
+	_joined(String(p.kh), Time.get_ticks_msec())
 	p.slot = _next_slot
 	_next_slot += 1
 	p.name = name
@@ -666,6 +748,7 @@ func _refuse(id: int, why: String) -> void:
 	_flush(id)
 	p.ws.close(4001, why.left(120))   # the reason rides on the close too
 	p.state = "closing"
+	p["closing_ms"] = Time.get_ticks_msec()   # net-fix A4: gone KICK_AFTER_MS from now, whatever it still sends
 	_log("refused a player: " + why)
 
 ## fix13 #3: colony `f` found no place to land; Lockstep already moved its roster (slot `slot` -> pid -1, every pid > f
@@ -758,7 +841,7 @@ static func peer_late(p: Dictionary, now: int) -> bool:
 ## v021-drop: does this message show the peer is past the world load that began at turn `load_u`? Only a checkpoint
 ## hash of turn load_u or later does: inputs are sent `delay` turns ahead, so they can predate the load.
 static func load_done(load_u: int, m: Dictionary) -> bool:
-	return String(m.get("t", "")) == "hash" and (m.get("u") is float or m.get("u") is int) and int(m.u) >= load_u
+	return _str(m.get("t")) == "hash" and (m.get("u") is float or m.get("u") is int) and _num(m.u) >= load_u
 
 ## Host: this player loads a world now (a joiner's from its welcome, everyone's at a round trip): peer_late gives it
 ## LOAD_MS until load_done. `u` = the load's turn (a joiner: its join turn comes with the world, _send_snapshot).
@@ -766,25 +849,56 @@ func _loading(p: Dictionary, u: int) -> void:
 	p["load_ms"] = Time.get_ticks_msec()
 	p["load_u"] = u
 
+## net-fix B2: is this player out for holding the world up? `held` = how long the turn the world stands at has waited for
+## its input (_watch_inputs). A ping proves a connection, not a game: only input moves the world, so this does not look
+## at p.seen. A player loading a world has LOAD_MS from the load's start, whatever it sends meanwhile.
+static func input_late(p: Dictionary, now: int, limit := NO_INPUT_MS) -> bool:
+	var load_ms := int(p.get("load_ms", 0))
+	if load_ms > 0 and now - load_ms <= LOAD_MS:
+		return false
+	return int(p.get("held", 0)) > limit
+
+## net-fix B2: host, each poll (every waiting packet has been read): count how long each missing player has held up the
+## turn the world stands at, and take out one past the limit. A turn that runs starts everyone at 0 again, so a slow
+## player is never taken out here (the others see its name, and the admin can kick it).
+func _watch_inputs(now: int, gap: int) -> void:
+	if ls.sim == null or ls.stopped != "" or ls.stall_ms() <= 0:
+		return
+	var miss := ls.missing()
+	for id in _peers.keys():
+		var p: Dictionary = _peers[id]
+		if int(p.slot) < 0:
+			continue
+		if int(p.get("held_u", -1)) != ls.turn or not miss.has(int(p.slot)):
+			p["held_u"] = ls.turn
+			p["held"] = 0
+			continue
+		p["held"] = int(p.get("held", 0)) + mini(gap, HELD_STEP_MS)
+		if input_late(p, now, no_input_ms):
+			_log("%s: no input for turn %d, last heard %d ms ago" % [String(p.name), ls.turn, now - int(p.seen)])
+			_time_out(id, int(p.held), T_NO_INPUT_GUEST, T_NO_INPUT_HOST)
+
 ## v021-drop: words for a player the host stopped hearing from (peer_late). The guest's line rides on a 4001 close
 ## (close_why shows it), so a game that was only slow says why it is out, never a bare "Lost connection".
 const T_TIMED_OUT_GUEST := "Timed out: the host heard nothing from your game for %d seconds. Join again to carry on."
 const T_TIMED_OUT_HOST := "%s timed out (nothing heard from their game for %d s). They can join again."
+const T_NO_INPUT_GUEST := "Timed out: the world waited %d seconds for your game to play on. Join again to carry on."
+const T_NO_INPUT_HOST := "%s timed out (the world waited %d s for their game). They can join again."
 
-## Host: a peer silent past peer_late: out of the world (as _drop, its colony stays offline) and told why.
-func _time_out(id: int, silent_ms: int) -> void:
+## Host: a peer silent past peer_late, or holding the world up (input_late): out of the world (as _drop, its colony
+## stays offline) and told why.
+func _time_out(id: int, silent_ms: int, guest := T_TIMED_OUT_GUEST, host := T_TIMED_OUT_HOST) -> void:
 	var p: Dictionary = _peers[id]
 	var secs := maxi(1, silent_ms / 1000)
 	if int(p.slot) >= 0:
 		_host_remove(int(p.slot))
 		p.slot = -1
-		_log(T_TIMED_OUT_HOST % [String(p.name), secs])
-		_say(T_TIMED_OUT_HOST % [String(p.name), secs])
+		_log(host % [String(p.name), secs])
+		_say(host % [String(p.name), secs])
 		if p.state == "active" and int(p.pid) >= 0:
 			_sys_out(int(p.pid), "leave", "timed out")
 		roster_changed.emit()
-	_refuse(id, T_TIMED_OUT_GUEST % secs)
-	p["closing_ms"] = Time.get_ticks_msec()
+	_refuse(id, guest % secs)
 
 func _drop(id: int, why: String) -> void:
 	var p: Dictionary = _peers[id]
@@ -821,7 +935,10 @@ func kick(pid: int, why := "Removed by the host") -> String:
 	roster_changed.emit()
 	return ""
 
-## Kick and never let this player's key back in (their colony stays, offline).
+## Kick and never let this player's key back in (their colony stays, offline). net-fix B5: a key is a file they can
+## delete, so every code they may know stops as well: the invite code is a new one (the admin's player list shows it),
+## their colony's claim and link codes are gone, and someone still picking names came in on the old code: they need
+## the new one. Everyone who has a colony comes back by key, without a code.
 func ban(pid: int) -> String:
 	if role == "client":
 		return _ask("ban", pid, "", "The host cannot ban themselves.")
@@ -838,6 +955,12 @@ func ban(pid: int) -> String:
 		wm.ban(kh)
 	if _peer_of_pid(pid) >= 0:
 		kick(pid, "You can't join this world")
+	wm.cancel_claim(pid)
+	wm.cancel_link(pid)
+	for id in _peers.keys():
+		if String(_peers[id].state) == "naming":
+			_refuse(id, "The invite code changed. Ask the host for the new one.")
+	rotate_code()
 	roster_changed.emit()
 	return ""
 
@@ -1016,10 +1139,12 @@ func _pid_banned(pid: int) -> bool:
 ## Host (server): admin {op, pid, id} from a client. Only the peer playing colony 0 may; anyone else gets NOT_ADMIN.
 func _admin_msg(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
-	var op := String(m.get("op", ""))
-	var pid := int(m.get("pid", -1)) if (m.get("pid") is float or m.get("pid") is int) else -1
+	if p.state != "joining" and p.state != "active":   # net-fix B6: not a player (yet): no answer, no work for the admin
+		return
+	var op := _str(m.get("op"))
+	var pid := _num(m.get("pid"))
 	if server and (op == "grant" or op == "deny"):   # the answer to a world_ask (normal hosting: admin_result as before)
-		_world_answer(id, p, op, String(m.get("id", "")))
+		_world_answer(id, p, op, _str(m.get("id")))
 		return
 	var why := NOT_ADMIN
 	if server and int(p.pid) == 0 and (p.state == "joining" or p.state == "active"):
@@ -1033,13 +1158,14 @@ func _admin_msg(id: int, m: Dictionary) -> void:
 			"cancel_claim": why = cancel_claim(pid)
 			"new_link": why = new_link(pid)
 			"cancel_link": why = cancel_link(pid)
-			"unlink": why = unlink(pid, String(m.get("id", "")))
+			"unlink": why = unlink(pid, _str(m.get("id")))
 			"stop": why = stop_server()
 			_: why = "Unknown request."
 		_log("admin %s colony %d: %s" % [op, pid, why if why != "" else "done"])
 	if _peers.has(id) and String(p.state) != "closing":
 		_queue(id, JSON.stringify({"t": "admin_result", "op": op, "why": why}))
-		_send_admin_info()
+		if int(p.pid) == 0:   # net-fix B6: (nobody else's words changed anything the admin sees)
+			_send_admin_info()
 
 ## Host (server): the admin's view {code, claims, links, pcs, banned} to every peer playing colony 0.
 func _send_admin_info() -> void:
@@ -1088,7 +1214,8 @@ func _on_request(_slot: int, pid: int, cmd: Dictionary) -> void:
 		return
 	var to := _admin_peer()
 	if to < 0:
-		_log("dropped colony %d's world request (%s): no admin online" % [pid, String(cmd.get("type", "?"))])
+		if _log_due("no_admin"):   # net-fix B8: a player may ask every turn
+			_log("dropped colony %d's world request (%s): no admin online" % [pid, String(cmd.get("type", "?"))])
 		return
 	_hold(ask_id, pid, cmd)
 	_queue(to, JSON.stringify({"t": "world_ask", "id": ask_id, "pid": pid, "cmd": cmd}))
@@ -1309,24 +1436,52 @@ func _queue(id: int, pkt) -> void:
 
 func _flush_all() -> void:
 	for id in _peers:
-		_flush(id)
+		if not _flush(id) and _peers[id].state != "closing":
+			_cut_off(id)
 
-func _flush(id: int) -> void:
+## Hands the socket what it has room for. false = net-fix B7: it does not take the next message even when empty, so that
+## player would miss a turn for good (and everyone would wait for them): the caller lets them go.
+func _flush(id: int) -> bool:
 	var p: Dictionary = _peers[id]
 	var ws: WebSocketPeer = p.ws
 	if ws.get_ready_state() != WebSocketPeer.STATE_OPEN:
-		return
+		return true
 	var q: Array = p.q
 	var sent := 0
-	while sent < q.size() and ws.get_current_outbound_buffered_amount() < MAX_BUFFERED:
+	var ok := true
+	while sent < q.size():
+		var full := ws.get_current_outbound_buffered_amount()
+		if full >= MAX_BUFFERED:
+			break
 		var pkt = q[sent]
-		if pkt is String:
-			ws.send_text(pkt)
-		else:
-			ws.send(pkt, WebSocketPeer.WRITE_MODE_BINARY)
+		var most: int = pkt.length() * 4 if pkt is String else pkt.size()   # (4 bytes a letter at most)
+		if full > 0 and full + most > WS_BUNDLES:
+			break                       # a very big one waits until the socket is empty
+		if most > WS_BUNDLES and (pkt.to_utf8_buffer().size() if pkt is String else pkt.size()) >= WS_BUNDLES:
+			ok = false                  # it will never fit
+			break
+		var err: int = ws.send_text(pkt) if pkt is String else ws.send(pkt, WebSocketPeer.WRITE_MODE_BINARY)
+		if err != OK:
+			ok = full > 0               # no room just now: it stays first in line
+			break
 		sent += 1
 	if sent > 0:
 		p.q = q.slice(sent)
+	return ok
+
+const T_NO_SEND := "The host could not send you the world any more. Join again to carry on."
+const T_NO_SEND_HOST := "%s was dropped: a message to them could not be sent."
+
+func _cut_off(id: int) -> void:
+	var p: Dictionary = _peers[id]
+	_log("a message to %s could not be sent: dropped" % String(p.name))
+	p.q = []
+	if int(p.slot) >= 0:
+		_note_for(T_NO_SEND_HOST % String(p.name))
+		_host_remove(int(p.slot))
+		p.slot = -1
+	_refuse(id, T_NO_SEND)
+	roster_changed.emit()
 
 ## A checkpoint differs. Nobody stops any more: the host reloads that player's world from its own at the next bundle
 ## (Lockstep.host_resync); a client tells the host (desync_seen, a second trigger) and shows "reloading" meanwhile.
@@ -1392,7 +1547,7 @@ func start_join(url: String, p_code: String, name: String, civ := "", p_claim :=
 	if cc != 8 and cc != 0:
 		return "A claim code has 8 letters and numbers."
 	_ws = WebSocketPeer.new()
-	_ws.inbound_buffer_size = WS_BUFFER
+	_ws.inbound_buffer_size = WS_BUNDLES
 	_ws.outbound_buffer_size = WS_BUFFER
 	_ws.max_queued_packets = 8192
 	var err := _ws.connect_to_url(url)
@@ -1415,6 +1570,10 @@ func send_names(name: String, civ := "") -> void:
 	_say("Joining...")
 
 func _poll_client() -> void:
+	if _send_failed and not _ended:
+		_ws.close()
+		_end("Your game could not reach the host any more. Join again to carry on.")
+		return
 	_ws.poll()
 	var st := _ws.get_ready_state()
 	if st == WebSocketPeer.STATE_OPEN and not _hello_sent:
@@ -1507,6 +1666,10 @@ func _poll_client() -> void:
 			"desync_part":
 				_log("DESYNC PART %s %s" % [String(m.get("why", "")), JSON.stringify(m.get("info", {}))])
 			"snap":
+				if not snap_ok(m):
+					_ws.close()
+					_end(T_BAD_SNAP)
+					return
 				_snap = m.duplicate()
 				_snap_buf = PackedByteArray()
 				if int(m.get("parts", 0)) == 0:
@@ -1542,6 +1705,13 @@ static func close_why(code: int, reason: String, in_world: bool, server: bool) -
 	if code == 1000 or code == 1001:
 		return "The server closed." if server else "The host closed the world."
 	return "Lost connection to the %s. It may have closed, or the network dropped." % ("server" if server else "host")
+
+## net-fix C5: is this header of the host's world one we can go by? Its sizes are what we make room for.
+static func snap_ok(m: Dictionary) -> bool:
+	return m.get("roster") is Dictionary and _num(m.get("u")) >= 0 and _num(m.get("me")) >= 0 and _num(m.get("parts")) >= 0 \
+		and _num(m.get("raw")) >= 0 and _num(m.get("raw")) <= MAX_WORLD and _num(m.get("z")) >= 0 and _num(m.get("z")) <= MAX_WORLD
+
+const T_BAD_SNAP := "The host sent a world this game can not read."
 
 func _snap_chunk(pkt: PackedByteArray) -> void:
 	if _snap.is_empty():
@@ -1580,7 +1750,8 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 
 func _send_client(m: Dictionary) -> void:
 	if _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
-		_ws.send_text(JSON.stringify(m))
+		if _ws.send_text(JSON.stringify(m)) != OK and String(m.t) in ["in", "hello", "names"]:
+			_send_failed = true   # net-fix B7: the host would wait for it for good (_poll_client ends the session)
 
 # --- System lines and letters (lane letters-net, net/MP_CONTRACT.md "Letters and couriers") -----------------------
 ## There is no free-text chat. Players write letters (sim/letters.gd) that couriers carry; a letter travels as a PLAYER
@@ -1791,6 +1962,8 @@ func close() -> void:
 	sys_lines.clear()
 	_lost_said.clear()
 	_slow_at.clear()
+	_join_log.clear()
+	_send_failed = false
 
 func _end(why: String) -> void:
 	_ended = true
@@ -1851,7 +2024,34 @@ func _say(t: String) -> void:
 	line = t
 	status.emit(t)
 
+## net-fix: a number from the wire as an int, `d` if it is anything else (int("x") or int([]) is a script error, and a
+## float past the int range has no int value).
+static func _num(v, d := -1) -> int:
+	if v is int:
+		return v
+	return int(v) if v is float and is_finite(v) and absf(v) < 9.0e18 else d
+
+## net-fix: text from the wire, `d` if it is anything else (String([]) is a script error).
+static func _str(v, d := "") -> String:
+	return v if v is String else d
+
+## net-fix: may the line `what` (kind and player) be logged now? True once per LOG_EVERY_MS.
+func _log_due(what: String) -> bool:
+	var now := Time.get_ticks_msec()
+	if _log_at.has(what) and now - int(_log_at[what]) < LOG_EVERY_MS:
+		return false
+	_log_at[what] = now
+	return true
+
+## net-fix A3: the lockstep did not take (all of) a player's input.
+func _on_input_refused(slot: int, why: String) -> void:
+	var pid: int = ls.pid_of_slot(slot)
+	if _log_due("input:%d" % pid):
+		_log("colony %d's input was refused: %s" % [pid, why])
+
 func _log(t: String) -> void:
+	if log_tap.is_valid():
+		log_tap.call(t)
 	if log_lines:
 		print("MP %s %.1fs: %s" % [role, Time.get_ticks_msec() / 1000.0, t])
 

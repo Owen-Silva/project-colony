@@ -123,7 +123,7 @@ while :; do
 			cpu=$(awk '{print $14+$15}' /proc/$pp/stat 2>/dev/null)
 			echo "$t,$r,$pp,${rss:-0},${cpu:-0}" >>"$OUT/metrics.csv"
 		done
-		sb=$(find "$UD/worlds/$ID" -type f -printf '%s\n' 2>/dev/null | awk '{s+=$1;n++} END{print s+0","n+0}')
+		sb=$(find "$UD/worlds/$ID" -path "*/backups" -prune -o -type f -printf '%s\n' 2>/dev/null | awk '{s+=$1;n++} END{print s+0","n+0}')
 		echo "$t,$sb" >>"$OUT/saves.csv"
 	fi
 	if [ $((t - last_print)) -ge 300 ]; then
@@ -154,4 +154,7 @@ grep -aHn -E "SCRIPT ERROR|Parse Error|Compile Error|Program crashed|CrashHandle
 echo "--- server lines ---"
 grep -ah -iE "joining|joined|left|timed out|refused|DESYNC|RESYNC|stopp|saved|autosave|READY" "$OUT"/server-*.log | tr -d '\r' | cut -c1-200 | tail -40
 ls -la "$UD/worlds/$ID" > "$OUT/save_files.txt" 2>&1 || true
+ls -la "$UD/worlds/$ID/backups" >> "$OUT/save_files.txt" 2>&1 || true
+# lane server-prep: the save at the end, and the dated backups (game/server_backup.gd)
+echo "SOAK FILES world_json=$(stat -c %s "$UD/worlds/$ID/world.json" 2>/dev/null) backups=$(ls "$UD/worlds/$ID/backups" 2>/dev/null | wc -l) backups_kb=$(du -sk "$UD/worlds/$ID/backups" 2>/dev/null | cut -f1) backup_fails=$(cat "$OUT"/server-*.log | grep -ac "backup failed")"
 python3 tools/qa/server_soak_judge.py "$OUT" "$E" "${SRV_END:-999}" "$SRVN"

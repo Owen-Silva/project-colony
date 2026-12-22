@@ -124,7 +124,10 @@ func save() -> void:
 	if path == "":
 		return
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
-	var f := FileAccess.open(path, FileAccess.WRITE)
+	# Lane server-prep: whole or not at all (path.tmp, then renamed over path). Written in place, a power cut here left
+	# half a file, and every friend was a stranger afterwards.
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f != null:
 		var d := {"code": code, "players": players, "banned": banned, "created": created, "claims": _wire(claims),
 			"moved": moved}
@@ -135,6 +138,12 @@ func save() -> void:
 		if not links.is_empty():
 			d["links"] = _wire(links)
 		f.store_string(JSON.stringify(d, "\t"))
+		var wrote := f.get_error() == OK
+		f.close()
+		if not wrote or DirAccess.rename_absolute(tmp, path) != OK:
+			push_warning("Could not write %s: it stays as it was" % path)
+	else:
+		push_warning("Could not write %s: it stays as it was" % path)
 
 ## Known keys only, each kept as its default's type (bool / int); anything else in the file is ignored.
 func _load_settings(st) -> void:

@@ -34,6 +34,7 @@ signal to_host(msg: Dictionary)     # client: send this to the host
 signal snapshot_out(slots: Array, turn: int, text: String)   # host: these joiners start at `turn` from `text`
 signal checkpoint(turn: int, tick: int, h: int)   # my hash at a checkpoint (logs, tools)
 signal request(slot: int, pid: int, cmd: Dictionary)   # host: a client asked for a WORLD change; grant = host_sys(cmd)
+signal input_refused(slot: int, why: String)   # net-fix A3: host: a client's input was not taken, or not all of it
 signal want_parts(slot: int, u: int)   # host: a client's checkpoint u differs; ask it for its records (window_recs)
 signal desync_part(text: String, info: Dictionary)   # host: the part that differs, named (after host_parts)
 signal resynced(info: Dictionary)   # a desync healed: client = the host's world replaced mine {"turn", "count"};
@@ -59,6 +60,19 @@ const RT_MIN_SAMPLES := 8         # fewer than this: the player is "unsure" (rai
 const RT_SKIP_JOIN := 60          # turns after a player's first input with no samples (it is loading in)
 const RT_SKIP_RS := 120           # turns after a player's reload ("rs") with no samples
 const RT_SKIP_TRIP := 60          # turns after any round trip (join / reload: every machine stalls) with no samples
+# net-fix A3: what the host takes from a client. A real client sends for turn u + delay at most, u = the last bundle it
+# got (< turn); INPUT_AHEAD more is allowed. Commands: every order in the UI is one command whatever its size (a road,
+# wall or trap drag, a box order for any number of units), movement and attack send one when they change, at most once a
+# frame, and the few buttons that send several (a law preset, a patrol route, Apply taxes) send one per law / point /
+# tax. So CMD_PER_TURN (240 a second) is above one command every frame, and CMD_BURST is for the pile a client sends as
+# one input after the world stood still for a load: 34 commands a second for all of the session's LOAD_MS (120 s).
+const INPUT_AHEAD := 20
+const CMD_PER_TURN := 8
+const CMD_BURST := 4096
+# net-fix B7: the same for the size of its messages with commands (as text). A box order for 2000 units is about 12 KB.
+# So one bundle holds at most BYTES_BURST per player, and always fits the send buffer (Session.WS_BUNDLES).
+const BYTES_PER_TURN := 8192
+const BYTES_BURST := 524288
 const HASH_EVERY := 90            # turns (3 s) between state-hash checkpoints
 const MAX_TURNS_PER_FRAME := 12
 const CATCH_UP := 1               # a client more than this many bundles behind runs them without waiting for the clock
@@ -94,7 +108,7 @@ var _hashes := {}                 # turn -> my hash at that checkpoint
 var _host_hash: Array = []        # host: [turn, hash] to put in the next bundle
 var _resyncs: Array = []          # host: slots whose world is reloaded from mine after the next bundle ("rs")
 var _resync_at := {}              # host: slot -> turn of its last "rs" bundle (its hashes up to then are stale)
-var _resync_log := {}             # host: slot -> turns of its recent "rs" bundles (the RESYNC_MAX cap)
+var _resync_log := {}             # host: pid -> turns of its recent "rs" bundles (the RESYNC_MAX cap)
 var _await_snap := false          # client: I ran my "rs" bundle; the turns wait for the host's world
 var _snap_ready = null            # client: [sim, turn, roster] from the host, kept until I reach my "rs" bundle
 var _acc := 0.0
@@ -118,6 +132,7 @@ var _dl_said := INPUT_DELAY       # host: the delay the clients last heard (a ch
 var _dl_again := false            # host: say "dl" in the next bundle even if unchanged (a joiner starts there)
 var _want_delay := -1             # host: a delay set by host_set_delay (tests, tools) for the next bundle
 var _rt_quiet_until := 0          # host: no samples for input turns before this (a round trip stalled everyone)
+var _cmd_credit := {}             # host: slot -> [commands it may still send, turn of that count, bytes] (_allowed)
 var _late := {}                   # host: slot -> late commands for the next bundle built
 var _emit_ms := 0                 # host: when the last bundle left
 var _adv_ms := 0                  # host: the last advance() (a long gap = my own hitch, not the link)
@@ -133,6 +148,7 @@ func start_host(p_sim, name: String, pid := 0) -> void:
 	delay = INPUT_DELAY
 	_dl_said = INPUT_DELAY
 	next_in = INPUT_DELAY
+	_resync_log.clear()
 	_attach(p_sim)
 
 func start_client(p_sim, slot: int, first_turn: int, p_roster: Dictionary) -> void:
@@ -292,10 +308,14 @@ func horizon() -> int:
 # --- Host ----------------------------------------------------------------------------------------------------------
 
 ## A client's input for turn u (host side; inputs arrive in order per client).
-func host_input(slot: int, u: int, cmds: Array) -> void:
+func host_input(slot: int, u: int, cmds: Array, bytes := 0) -> void:
 	if not roster.has(slot):
 		return                                   # from a player who already left
-	if slot != me:
+	if slot != me:                               # (net-fix A3: my own input is not checked)
+		if u < 0 or u > turn + maxi(DELAY_MAX, delay) + INPUT_AHEAD:
+			input_refused.emit(slot, "for turn %d while the host is at %d" % [u, turn])
+			return
+		cmds = _allowed(slot, cmds, bytes)
 		_rt_sample(slot, u)
 	if u < turn:
 		# Late (the host ran u without it; the turn rule should make this impossible): history is never re-ordered and
@@ -308,6 +328,34 @@ func host_input(slot: int, u: int, cmds: Array) -> void:
 		_inputs[u] = {}
 	var had = _inputs[u].get(slot)
 	_inputs[u][slot] = cmds if had == null else (had as Array) + cmds   # never replaces what already came
+
+## net-fix A3: the commands of one input that may go on: well-formed ones, as long as this player has credit. The credit
+## fills by CMD_PER_TURN each turn up to CMD_BURST; what is over it is dropped, never kept for later. net-fix B7: so does
+## a credit for the message's size (`bytes`); a message over it loses its commands, never its turn.
+func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
+	if cmds.is_empty():
+		return cmds
+	var b: Array = _cmd_credit.get(slot, [CMD_BURST, turn, BYTES_BURST])
+	var credit := mini(CMD_BURST, int(b[0]) + maxi(0, turn - int(b[1])) * CMD_PER_TURN)
+	var room := mini(BYTES_BURST, int(b[2]) + maxi(0, turn - int(b[1])) * BYTES_PER_TURN)
+	if bytes > room:
+		_cmd_credit[slot] = [credit, turn, room]
+		input_refused.emit(slot, "%d KB of commands at once" % (bytes / 1024))
+		return []
+	var out: Array = []
+	var over := 0
+	for c in cmds:
+		if typeof(c) != TYPE_DICTIONARY or not (c.get("type") is String):
+			continue                             # (a type that is no text would stop _build_bundle half way)
+		if credit > 0:
+			credit -= 1
+			out.append(c)
+		else:
+			over += 1
+	_cmd_credit[slot] = [credit, turn, room - bytes]
+	if over > 0:
+		input_refused.emit(slot, "%d commands over the limit" % over)
+	return out
 
 ## A joiner (validated by the session) playing colony `pid`. It is listed in the next bundle ("j") with its SYS
 ## command: player_join for a new colony (pid -1 = the next free one; tests pass no civ name), player_online for a
@@ -337,10 +385,10 @@ func host_remove_player(slot: int) -> void:
 				_sys.append(Commands.player_offline(0, int(_joins[i].pid)))
 			_joins.remove_at(i)              # left before its turn came: never listed
 	_resyncs.erase(slot)                     # a slot may come back as someone else: no reloads carried over
-	_resync_at.erase(slot)
-	_resync_log.erase(slot)
+	_resync_at.erase(slot)                   # (net-fix C4: _resync_log stays: it is the colony's, a rejoin is no fresh start)
 	_rt_forget(slot)
 	_late.erase(slot)
+	_cmd_credit.erase(slot)
 	if roster.has(slot):
 		if pid_of_slot(slot) >= 0:               # (-1: a server's own slot, or a colony that found no place to land)
 			_sys.append(Commands.player_offline(0, pid_of_slot(slot)))
@@ -429,7 +477,7 @@ func _build_bundle() -> String:
 				rs.append(s)
 				_resync_at[s] = u
 				_rt_forget(s)
-				(_resync_log.get_or_add(s, []) as Array).append(u)
+				(_resync_log.get_or_add(pid_of_slot(s), []) as Array).append(u)
 		_resyncs.clear()
 		if not rs.is_empty():
 			b["rs"] = rs
@@ -610,9 +658,11 @@ static func _whole(v) -> bool:
 func _at_once(cmd: Dictionary) -> bool:
 	match String(cmd.get("type", "")):
 		"pause":
-			return not bool(cmd.get("on", false))
+			var on = cmd.get("on", false)
+			return on is bool and not on
 		"speed":
-			return sim != null and int(cmd.get("value", 1)) <= int(sim.speed)
+			var v = cmd.get("value", 1)
+			return sim != null and _whole(v) and int(v) <= int(sim.speed)
 	return false
 
 ## A client's checkpoint hash (host side).
@@ -636,11 +686,12 @@ func host_resync(slot: int, u := -1) -> bool:
 		return false
 	if _resyncs.has(slot) or (u >= 0 and _stale(slot, u)):
 		return true
+	var pid := pid_of_slot(slot)
 	var recent: Array = []
-	for t in _resync_log.get(slot, []):
+	for t in _resync_log.get(pid, []):
 		if turn - int(t) < RESYNC_SPAN:
 			recent.append(t)
-	_resync_log[slot] = recent
+	_resync_log[pid] = recent
 	if recent.size() >= RESYNC_MAX:
 		resync_refused.emit(slot, "Your world keeps falling out of step with the host's. Rejoin to load it again.")
 		return false
@@ -782,6 +833,11 @@ func _landing_failed(f: int) -> void:
 	if is_host:
 		if _next_pid > f:
 			_next_pid -= 1
+		var moved := {}
+		for p in _resync_log:                    # (net-fix C4)
+			if int(p) != f:
+				moved[int(p) - 1 if int(p) > f else int(p)] = _resync_log[p]
+		_resync_log = moved
 		# Anything still waiting that names f itself (it went offline, or came back, before the turn its search failed)
 		# is dropped: f is now the pid of the colony behind it. The session refuses a waiting joiner of f (by its pid).
 		for i in range(_joins.size() - 1, -1, -1):
@@ -993,7 +1049,7 @@ func window_recs(u: int) -> Array:
 func host_parts(slot: int, u: int, theirs: Array) -> String:
 	var by_turn := {}
 	for r in theirs:
-		if r is Array and (r as Array).size() >= 5:
+		if r is Array and (r as Array).size() >= 5 and _whole(r[0]) and r[2] is String and (r[3] is float or r[3] is int):
 			by_turn[int(r[0])] = r
 	var pulse_at := []          # [tick, index] of the first pulse difference
 	var text := ""
@@ -1006,7 +1062,7 @@ func host_parts(slot: int, u: int, theirs: Array) -> String:
 			var pm: Array = m[3]
 			var po: Array = o[4] if o[4] is Array else []
 			for i in maxi(pm.size(), po.size()):
-				if i >= pm.size() or i >= po.size() or int(pm[i]) != int(po[i]):
+				if i >= pm.size() or i >= po.size() or not (po[i] is float or po[i] is int) or int(pm[i]) != int(po[i]):
 					pulse_at = [int(m[0]), i]
 					break
 		if String(o[2]) != String(m[1]):
