@@ -521,7 +521,7 @@ static func _land_fail(sim, t: Vector2i, homes: Array, roads: Array, ai: PackedI
 static func _land_coast_nodes(g, oc: Array, targets: Dictionary, upto: int = 3) -> PackedInt32Array:
 	var keys: Array = targets.keys()
 	keys.sort()
-	var ck := "%d:%d:%d:%s" % [int(g.seed), int(g.gen_ver), int(g.home_land), str(keys)]
+	var ck := "%d:%d:%d:%s" % [int(g.seed), int(g.gen_ver), int(g.home_land), str(keys)] + ("" if g.water == 0 else ":w%d" % g.water)   # SPACE: water moves the seas
 	var hit = _coast_cache.get(ck)
 	if hit != null:
 		return hit
@@ -630,7 +630,7 @@ static func _land_coast_point(g, oc: Array, targets: Dictionary, k: int) -> Vect
 static func _ocean_of(g) -> Array:
 	if g._lm_lab.is_empty():
 		g._lm_build()
-	var key: int = int(g.seed) * 8 + int(g.gen_ver)
+	var key: int = int(g.seed) * 8 + int(g.gen_ver) + 2 * (int(g.water) & 3)   # SPACE: gen 1-2, water 0 / 1 / 3
 	var hit = _ocean_cache.get(key)
 	if hit != null:
 		return hit
