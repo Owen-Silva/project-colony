@@ -1340,6 +1340,8 @@ func _step_multi() -> void:
 		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
+	if civ_war.due(self):
+		civ_war.step(self)   # war-l1: civs that march (nothing before a player's first dealings with one)
 	if tick % 30 == 0 and relations != null and relations.active():
 		_rel_pass()   # relations.gd H7 theft, H12 elimination (two or more colonies only)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
@@ -1466,6 +1468,8 @@ func step() -> void:
 	var ne: int = raids._next_event   # wire-c: typed locals for the untyped raids / army reads (none-rung cost)
 	if tick >= ne:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
+	if diplo != null and diplo.wars != _dip_key and relations != null:
+		_rel_sync()   # war-l1: alone too, a civ at war is an enemy to soldiers and turrets
 	var live: int = army.live
 	if live != 0:
 		_flush_hero()
@@ -1482,6 +1486,8 @@ func step() -> void:
 		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
+	if civ_war.due(self):
+		civ_war.step(self)   # war-l1: civs that march (nothing before a player's first dealings with one)
 	if tick % 30 == 0 and relations != null and relations.active():
 		_rel_pass()   # relations.gd H7 theft, H12 elimination (two or more colonies only)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
@@ -3570,6 +3576,7 @@ func _rel_restart(p) -> void:
 		_enter_player(players[1 if pid == 0 else 0])
 	_rel_clear_army(pid, old)
 	if diplo != null: diplo.on_restart(self, pid)   # civs-c1: its agreements end
+	civ_war.on_restart(self, pid)   # war-l1: a host on its way goes home
 	if deals != null: deals.on_restart(self, pid)   # civs-b1: its open offers end (before its couriers are lost)
 	if letters != null: letters.on_restart(self, pid)   # lane letters: the old colony's couriers go with it
 	var home := Vector2i(-1, -1)

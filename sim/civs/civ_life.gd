@@ -987,7 +987,7 @@ func summary(id: int, t: int) -> Dictionary:
 		evs.append({"tick": int(e[0]), "kind": String(e[1]), "text": String(e[2])})
 	return {
 		"id": id, "name": c.name, "alive": c.alive, "tech": c.tech,
-		"pop": _pop(c) / 1000, "children": c.ch / 1000, "adults": c.ad / 1000, "elders": c.el / 1000,
+		"pop": _pop(c) / 1000, "children": c.ch / 1000, "adults": (c.ad + c.away) / 1000, "elders": c.el / 1000,
 		"room": _room(c), "food": c.food / 1000, "food_days": c.food * 10 / maxi(1, c.need) / 10,
 		"goods": c.goods / 1000, "harvest": c.prod / 1000, "food_need": c.need / 1000,
 		"surplus": surplus, "shortage": shortage, "wealth": c.wealth / 1000, "stability": c.stab,

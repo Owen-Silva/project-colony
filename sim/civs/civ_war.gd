@@ -156,6 +156,479 @@ static func _kinds(tech: int, n: int) -> Array:
 			out.append_array([k, int(by[k])])
 	return out
 
+# --- What a civ thinks of a player --------------------------------------------------------------
+
+## 0 = no quarrel, 1 = it has warned the player, 2 = war.
+static func _anger(sim, cid: int, pid: int) -> int:
+	if sim.diplo == null:
+		return 0
+	var w = sim.diplo.rows.get(cid * 8 + pid)
+	if w == null:
+		return 0
+	return 2 if int(w[Diplo.WAR]) == 1 else (1 if int(w[Diplo.WARN]) != 0 else 0)
+
+static func _colony(sim, pid: int):
+	var pl = sim.player(pid)
+	return pl.colony if pl != null else null
+
+## Near enough and on the same land (nobody walks over water).
+func _reachable(sim, cid: int, pid: int) -> bool:
+	var col = _colony(sim, pid)
+	var c = _cs(cid)
+	if col == null or c == null or _dist(c.x, c.y, col.home.x, col.home.y) > REACH_TILES:
+		return false
+	var g = sim.world.gen
+	if g.gen_ver < 2:
+		return true
+	var l: int = g.land_label(col.home.x, col.home.y)
+	return l >= 0 and g.land_label(posmod(c.x, Defs.WORLD_W), c.y) == l
+
+## The player is there and no shield (new colony, offline, coming back) covers the town.
+static func _open(sim, pid: int) -> bool:
+	return _colony(sim, pid) != null and sim.player(pid).present and not sim.raids.colony_shielded(pid, sim.tick)
+
+## Bandits came less than a day ago: one trouble at a time.
+static func _raided(sim, pid: int) -> bool:
+	return sim.tick < sim.raids.colony_field(pid, Raids.K_LAST_RAID) + DAY
+
+static func _hungry(c) -> bool:
+	return c.short > 0 or c.food < c.need
+
+## How many would march on this player now (0 = none).
+func _host_size(sim, cid: int, pid: int) -> int:
+	var c = _cs(cid)
+	if difficulty <= 0 or _hungry(c) or c.ch + c.ad + c.el < PEOPLE_MIN * 1000:
+		return 0
+	if not _open(sim, pid) or _raided(sim, pid) or not sim.player(pid).trade.is_met(cid):
+		return 0
+	var n := 0
+	for k in rows:   # (a count: the order does not matter)
+		if int(rows[k].pid) == pid and _busy(rows[k]):
+			n += 1
+	if n >= HOSTS_PER_PLAYER:
+		return 0
+	n = int(strength_of(cid).march) * sim.raids.colony_mod_bp(pid, sim.tick) / 10000
+	return n if n >= HOST_MIN else 0
+
+## Where the host steps onto the map: APPROACH_TILES out on its side of the town, nearer if that is water or other land.
+func _edge(sim, cid: int, pid: int) -> Vector2i:
+	var c = _cs(cid)
+	var h: Vector2i = _colony(sim, pid).home
+	var d := maxi(1, _dist(c.x, c.y, h.x, h.y))
+	var g = sim.world.gen
+	var r: int = mini(Raids.APPROACH_TILES, d)
+	while r >= 20 or r == d:
+		var at: Vector2i = sim._raid_spawn_tile(posmod(h.x + Defs.wrap_dx(c.x, h.x) * r / d, Defs.WORLD_W), h.y + (c.y - h.y) * r / d)
+		if sim.world.passable(at.x, at.y) and (g.gen_ver < 2 or g.land_label(at.x, at.y) == g.land_label(h.x, h.y)):
+			return at
+		r -= 8
+	return Vector2i(-1, -1)
+
+func _tell(sim, r: Dictionary, text: String) -> void:
+	sim.diplo._tell(sim, int(r.cid), int(r.pid), text)   # (only to a player who has met them)
+
+func _name(sim, r: Dictionary) -> String:
+	return Trade.civ_name(sim, int(r.cid))
+
+# --- Time --------------------------------------------------------------------------------------
+
+func due(sim) -> bool:
+	return sim.tick % PASS_TICKS == 0 and (not rows.is_empty() or (sim.diplo != null and sim.tick % SCAN_TICKS == 0))
+
+func step(sim) -> void:
+	difficulty = sim.difficulty
+	for cid in _cids():
+		_row_step(sim, rows[cid], sim.tick)
+	if sim.tick % SCAN_TICKS == 0 and sim.diplo != null:
+		_scan(sim, sim.tick)
+
+## Civs at home with a quarrel: arm against the next player in turn that can be marched on, or wait.
+func _scan(sim, t: int) -> void:
+	var np: int = sim.players.size()
+	for cid in civs.life.ids:
+		var r = rows.get(cid)
+		if r != null and int(r.state) != St.WAIT:
+			continue
+		var foe := -1
+		var go := -1
+		var n := 0
+		if difficulty > 0 and _cs(cid).alive:
+			for i in np:
+				var pid: int = ((int(r.pid) + 1 if r != null else 0) + i) % np
+				if _anger(sim, cid, pid) == 0 or not _reachable(sim, cid, pid):
+					continue
+				if foe < 0 or (r != null and pid == int(r.pid)):
+					foe = pid
+				if go < 0:
+					n = _host_size(sim, cid, pid)
+					if n > 0:
+						go = pid
+		if foe < 0:
+			rows.erase(cid)
+			continue
+		if r == null:
+			r = {}
+			for k in K_INT:
+				r[k] = 0
+			for k in K_ARR:
+				r[k] = []
+			r.cid = cid
+			r.since = t
+			rows[cid] = r
+		r.pid = foe
+		if go >= 0:
+			r.pid = go
+			_muster(sim, r, n, t)
+
+func _muster(sim, r: Dictionary, n: int, t: int) -> void:
+	var cid := int(r.cid)
+	var e := _edge(sim, cid, int(r.pid))
+	r.since = t
+	r.peace = 0
+	if e.x < 0:
+		r.state = St.REST   # no dry way in: look again later
+		return
+	n = civs.life.soldiers_out(cid, n, ARM_GOODS)
+	var c = _cs(cid)
+	var h: Vector2i = _colony(sim, int(r.pid)).home
+	r.state = St.MUSTER
+	r.aim = Aim.DEMAND
+	r.muster_tick = t
+	r.launch_tick = t + DAY
+	r.arrive_tick = t + DAY + _walk(c, h)
+	r.soldiers = n
+	r.out = n
+	r.lost = 0
+	r.kinds = _kinds(c.tech, n)
+	r.loot = []
+	r.squads = []
+	r.fx = c.x
+	r.fy = c.y
+	r.tx = h.x
+	r.ty = h.y
+	r.ex = e.x
+	r.ey = e.y
+	_tell(sim, r, "%s is arming %d soldiers. They march in one day unless you make it right." % [_name(sim, r), n])
+	_demand(sim, r, t)
+
+static func _walk(c, h: Vector2i) -> int:
+	return maxi(1, _dist(c.x, c.y, h.x, h.y) - Raids.APPROACH_TILES) * Raids.MARCH_TICKS_PER_TILE
+
+## "Pay this, or we march": a paper like any other, open until they leave. Signing it is peace.
+func _demand(sim, r: Dictionary, t: int) -> void:
+	var dip = sim.diplo
+	r.paper = 0
+	if not dip.open_paper(int(r.cid), int(r.pid)).is_empty():
+		return
+	var stock = _colony(sim, int(r.pid)).stock
+	var best := -1
+	var have := 0
+	for i in Diplo.PAY.size():
+		var s := int(stock[Diplo._res([Diplo.TRIBUTE, 0, 1, i])])
+		if s > have:
+			have = s
+			best = i
+	var ts: Array = [[Diplo.PEACE, 0, 0, -1]]
+	if best >= 0:
+		ts.append([Diplo.TRIBUTE, 0, clampi(mini(int(r.soldiers) / 2, have / TRIBUTE_DAYS), 1, Diplo.TRIBUTE_MAX), best])
+	var d: Dictionary = dip._write(int(r.cid), int(r.pid), 1, "offered", t, int(r.launch_tick), ts, TRIBUTE_DAYS, 0, "", {})
+	r.paper = int(d.id)
+	_tell(sim, r, "%s demands: %s. Sign it and nobody marches." % [_name(sim, r), dip.terms_text(sim, d)])
+	dip._after(sim, t)
+
+func _row_step(sim, r: Dictionary, t: int) -> void:
+	var cid := int(r.cid)
+	var pid := int(r.pid)
+	var st := int(r.state)
+	var c = _cs(cid)
+	if c == null or not c.alive:   # (a fallen civ has no `away` left: its soldiers scatter)
+		_remove(sim, r)
+		if st >= St.MUSTER and st <= St.HOME and sim.diplo != null:
+			_tell(sim, r, "%s has fallen. Its soldiers have no home to go back to and scattered." % _name(sim, r))
+		rows.erase(cid)
+		return
+	if st == St.WAIT:
+		return
+	if st == St.REST:
+		if t >= int(r.since) + REST_DAYS * DAY:
+			r.state = St.WAIT
+			r.since = t
+		return
+	if st == St.HOME:
+		if t >= int(r.arrive_tick):
+			_home(sim, r, t)
+		return
+	var over: bool = int(r.peace) == 1 or _anger(sim, cid, pid) == 0 or difficulty <= 0
+	match st:
+		St.MUSTER: _step_muster(sim, r, c, over, t)
+		St.MARCH: _step_march(sim, r, c, over, t)
+		St.HERE, St.LEAVE: _step_here(sim, r, c, over, t)
+
+func _step_muster(sim, r: Dictionary, c, over: bool, t: int) -> void:
+	var pid := int(r.pid)
+	if over:
+		_stand_down(r, t)
+		_tell(sim, r, "The soldiers of %s went back to work. Nobody marches." % _name(sim, r))
+		return
+	if t < int(r.launch_tick) or _anger(sim, int(r.cid), pid) < 2:
+		return
+	if _hungry(c) or not _open(sim, pid):
+		_stand_down(r, t)
+		if _hungry(c):
+			_tell(sim, r, "%s is too short of food to march. Its soldiers went back to work." % _name(sim, r))
+		return
+	if _raided(sim, pid):
+		r.launch_tick = sim.raids.colony_field(pid, Raids.K_LAST_RAID) + DAY
+		return
+	var h: Vector2i = _colony(sim, pid).home
+	r.state = St.MARCH
+	r.aim = Aim.RAID
+	r.since = t
+	r.launch_tick = t
+	r.arrive_tick = t + _walk(c, h)
+	r.tx = h.x
+	r.ty = h.y
+	_tell(sim, r, "%d soldiers of %s have set out for your colony. They arrive in about %d hours." % [int(r.soldiers),
+		_name(sim, r), maxi(1, (int(r.arrive_tick) - t) * 24 / DAY)])
+
+## Nobody left: everyone back to work with his arms.
+func _stand_down(r: Dictionary, t: int) -> void:
+	civs.life.soldiers_back(int(r.cid), int(r.soldiers), ARM_GOODS)
+	r.state = St.WAIT
+	r.since = t
+	r.soldiers = 0
+	r.kinds = []
+
+func _step_march(sim, r: Dictionary, c, over: bool, t: int) -> void:
+	var why := ""
+	if over:
+		why = "The soldiers of %s have turned back: the quarrel is over."
+	elif c.short > 0:
+		why = "The soldiers of %s have turned back: their people are going hungry."
+	elif t >= int(r.arrive_tick):
+		if _open(sim, int(r.pid)):
+			_arrive(sim, r, t)
+			return
+		why = "The soldiers of %s have turned back."
+	if why != "":
+		_tell(sim, r, why % _name(sim, r))
+		_go_home(r, t, t - int(r.since))
+
+func _go_home(r: Dictionary, t: int, walk: int) -> void:
+	r.state = St.HOME
+	r.since = t
+	r.arrive_tick = t + maxi(1, walk)
+	r.squads = []
+
+# --- At the colony ------------------------------------------------------------------------------
+
+func _arrive(sim, r: Dictionary, t: int) -> void:
+	var army = sim.army
+	var fac := AD.CIV_FIRST + int(r.cid)
+	var at: Vector2i = sim._raid_spawn_tile(int(r.ex), int(r.ey))
+	var sq := -1
+	var k := 0
+	var here := 0
+	var kinds: Array = []
+	for i in range(0, r.kinds.size(), 2):
+		var got := 0
+		for j in int(r.kinds[i + 1]):
+			if sq < 0 or army.squads.size(sq) >= AD.SQUAD_MAX:
+				sq = army.squads.create(fac)
+				army.squads.stance[sq] = AD.Stance.AGGRESSIVE
+				r.squads.append(sq)
+			var tx := posmod(at.x + k % 8, Defs.WORLD_W)
+			var ty := at.y + (k / 8) % 8
+			if ty < 0 or ty >= Defs.WORLD_H or not sim.world.passable(tx, ty):
+				tx = at.x
+				ty = at.y
+			var u: int = army.spawn(int(r.kinds[i]), fac, tx * AD.SUB + AD.SUB / 2, ty * AD.SUB + AD.SUB / 2, sq)
+			if u >= 0:
+				army.ammomax[u] = 0   # like raiders: no supply line, never out of ammo
+				got += 1
+			k += 1
+		if got > 0:
+			kinds.append_array([int(r.kinds[i]), got])
+		here += got
+	if here < int(r.soldiers):   # (no room for more unit rows: the rest turn back at once)
+		civs.life.soldiers_back(int(r.cid), int(r.soldiers) - here, ARM_GOODS)
+	r.soldiers = here
+	r.out = here
+	r.kinds = kinds
+	if here == 0:
+		_rest(r, t)
+		return
+	r.state = St.HERE
+	r.since = t
+	r.arrive_tick = t
+	_orders(sim, r, AD.Op.MOVE, int(r.tx), int(r.ty))
+	var pl = sim.player(int(r.pid))
+	if pl.families != null:
+		pl.families.note_raid(t)
+	_tell(sim, r, "Soldiers of %s are at your colony (%d of them)." % [_name(sim, r), here])
+
+func _orders(sim, r: Dictionary, op: int, x: int, y: int) -> void:
+	for sq in r.squads:
+		if sim.army.squads.is_live(sq) and sim.army.squads.faction[sq] == AD.CIV_FIRST + int(r.cid):
+			sim.army.set_order(sq, op, x, y)
+
+## The host's unit rows, ids ascending (a civ has one host, so its faction is the host).
+func _units(sim, r: Dictionary) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var army = sim.army
+	var fac := AD.CIV_FIRST + int(r.cid)
+	for u in army.n:
+		if army.faction[u] == fac and army.state[u] != AD.St.FREE:
+			out.append(u)
+	return out
+
+func _remove(sim, r: Dictionary) -> void:
+	for u in _units(sim, r):
+		sim.army.kill(u)
+	r.squads = []
+
+## Settle the dead since the last pass: they leave the civ for good (counted here, never inside the army tick).
+func _settle(r: Dictionary, by: Dictionary, alive: int) -> void:
+	var dead := int(r.soldiers) - alive
+	if dead <= 0:
+		return
+	civs.life.soldiers_dead(int(r.cid), dead)
+	r.lost = int(r.lost) + dead
+	r.weary = int(r.weary) + dead
+	r.soldiers = alive
+	var ks: Array = by.keys()
+	ks.sort()
+	r.kinds = []
+	for k in ks:
+		r.kinds.append_array([k, by[k]])
+
+func _step_here(sim, r: Dictionary, c, over: bool, t: int) -> void:
+	var army = sim.army
+	var pid := int(r.pid)
+	var by := {}
+	var standing := 0
+	var alive := 0
+	var lead := -1
+	var up := {}
+	for u in _units(sim, r):
+		alive += 1
+		by[army.kind[u]] = int(by.get(army.kind[u], 0)) + 1
+		if army.state[u] != AD.St.DOWNED:
+			standing += 1
+			up[army.kind[u]] = int(up.get(army.kind[u], 0)) + 1
+			if lead < 0:
+				lead = u
+	_settle(r, by, alive)
+	if standing == 0:
+		_settle(r, {}, 0)
+		_remove(sim, r)
+		_drop_loot(sim, r, 0)
+		_tell(sim, r, "None of the %d soldiers of %s will go home." % [int(r.out), _name(sim, r)])
+		_rest(r, t)
+		return
+	var lx: int = army.x[lead] / AD.SUB
+	var ly: int = army.y[lead] / AD.SUB
+	if int(r.state) == St.HERE:
+		var shut: bool = _colony(sim, pid) == null or sim.raids.colony_shielded(pid, t)
+		var near := _dist(lx, ly, int(r.tx), int(r.ty)) <= Raids.LOOT_REACH_TILES
+		if not (over or shut or near or c.short > 0 or standing * 2 <= int(r.out) or t >= int(r.since) + Raids.STAY_TICKS):
+			return
+		var got := 0
+		if near and not over and not shut:
+			got = _rob(sim, r, standing * Raids.CARRY_PER_UNIT)
+		r.state = St.LEAVE
+		r.since = t
+		_orders(sim, r, AD.Op.RETREAT, int(r.ex), int(r.ey))
+		if over:
+			_tell(sim, r, "The soldiers of %s are going home: the quarrel is over." % _name(sim, r))
+		elif got > 0:
+			_tell(sim, r, "Soldiers of %s took %d goods and are leaving." % [_name(sim, r), got])
+		else:
+			_tell(sim, r, "The soldiers of %s are leaving with nothing." % _name(sim, r))
+		return
+	_drop_loot(sim, r, standing * Raids.CARRY_PER_UNIT)
+	if _dist(lx, ly, int(r.ex), int(r.ey)) <= 2 or t >= int(r.since) + Raids.LEAVE_TICKS:
+		_settle(r, up, standing)   # the wounded left on the field do not come home
+		_remove(sim, r)
+		_go_home(r, t, _walk(c, Vector2i(int(r.tx), int(r.ty))))
+
+## What _take_split takes, by resource.
+class Bag extends RefCounted:
+	var got := {}
+	func deposit_goods(res: int, n: int) -> int:
+		got[res] = int(got.get(res, 0)) + n
+		return n
+
+func _rob(sim, r: Dictionary, carry: int) -> int:
+	var col = _colony(sim, int(r.pid))
+	var total: int = col.stock_total()
+	var bag := Bag.new()
+	var n: int = sim._take_split(col, mini(total * int(Raids.LOOT_CAP_PCT[clampi(difficulty, 0, 2)]) / 100, carry), total, bag)
+	var ks: Array = bag.got.keys()
+	ks.sort()
+	r.loot = []
+	for k in ks:
+		r.loot.append_array([k, int(bag.got[k])])
+	return n
+
+## Fewer hands carry less: what they can no longer hold is the colony's again.
+func _drop_loot(sim, r: Dictionary, hold: int) -> void:
+	var sum := 0
+	for i in range(0, r.loot.size(), 2):
+		sum += int(r.loot[i + 1])
+	var left := sum - hold
+	if left <= 0:
+		return
+	var back := left
+	var col = _colony(sim, int(r.pid))
+	var keep: Array = []
+	for i in range(0, r.loot.size(), 2):
+		var k := mini(left, int(r.loot[i + 1]))
+		left -= k
+		if k > 0 and col != null:
+			col.deposit_goods(int(r.loot[i]), k)
+		if int(r.loot[i + 1]) > k:
+			keep.append_array([int(r.loot[i]), int(r.loot[i + 1]) - k])
+	r.loot = keep
+	_tell(sim, r, "Your people got %d stolen goods back." % back)
+
+func _home(sim, r: Dictionary, t: int) -> void:
+	var cid := int(r.cid)
+	civs.life.soldiers_back(cid, int(r.soldiers), ARM_GOODS)
+	for i in range(0, r.loot.size(), 2):
+		var res := int(r.loot[i])
+		var pm := Trade.pm_of(res, int(r.loot[i + 1]))
+		civs.life.player_trade(cid, pm if int(Trade.COM[res]) == Trade.FOOD else 0, pm if int(Trade.COM[res]) == Trade.GOODS else 0, 0, t)
+	_tell(sim, r, "The soldiers of %s are home: %d of %d came back." % [_name(sim, r), int(r.soldiers), int(r.soldiers) + int(r.lost)])
+	_rest(r, t)
+
+func _rest(r: Dictionary, t: int) -> void:
+	r.state = St.REST
+	r.since = t
+	r.soldiers = 0
+	r.kinds = []
+	r.squads = []
+
+## The player starts over (sim.gd _rel_restart): the host leaves the old town at once.
+func on_restart(sim, pid: int) -> void:
+	for cid in _cids():
+		var r: Dictionary = rows[cid]
+		if int(r.pid) != pid:
+			continue
+		match int(r.state):
+			St.MUSTER:
+				_stand_down(r, sim.tick)
+			St.MARCH:
+				_go_home(r, sim.tick, sim.tick - int(r.since))
+			St.HERE, St.LEAVE:
+				var left := _units(sim, r).size()
+				if left < int(r.soldiers):
+					civs.life.soldiers_dead(cid, int(r.soldiers) - left)
+					r.lost = int(r.lost) + int(r.soldiers) - left
+					r.soldiers = left
+				_remove(sim, r)
+				_go_home(r, sim.tick, _walk(_cs(cid), Vector2i(int(r.tx), int(r.ty))))
+
 # --- Save / hash -------------------------------------------------------------------------------
 
 func canonical() -> Array:
