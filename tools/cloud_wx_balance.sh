@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lane sun-l7: the balance matrix of tools/wx_balance.gd, four runs at a time. Headless.
-# env: SEEDS ("1 2 3 7")  DIFFS ("0 1 2" = Peaceful Chill Hard)  CFGS ("off sun wx both", more: drought snow storm)  WXBAL_DAYS (20)
+# env: SEEDS ("1 2 3 7")  DIFFS ("0 1 2" = Peaceful Chill Hard)  CFGS ("off sun wx both", more: drought snow storm wsnow wstorm, or only: spells)  WXBAL_DAYS (20)
 # Prints one "WXBAL {json}" line per run, then one "WXBAL TABLE" line per difficulty and cfg (all seeds together, each
 # against off), then "WXBAL STARVE ..." for every run hungrier than its off twin, and
 # "WXBAL DONE runs=N want=N script_errors=N".
@@ -30,7 +30,7 @@ at = {(r["diff"], r["seed"], r["cfg"]): r for r in rows}
 def starve(r): return r["hungry_s"]   # no hunger death exists in the sim: missed meals are the signal
 for d in ["Peaceful", "Chill", "Hard"]:
     seeds = sorted({r["seed"] for r in rows if r["diff"] == d and (d, r["seed"], "off") in at})
-    for c in ["off", "sun", "wx", "both", "drought", "snow", "storm"]:
+    for c in ["off", "sun", "wx", "both", "drought", "snow", "storm", "wsnow", "wstorm"]:
         rs = [at[d, s, c] for s in seeds if (d, s, c) in at]
         if not rs: continue
         of = [at[d, r["seed"], "off"] for r in rs]

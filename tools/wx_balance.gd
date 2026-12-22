@@ -5,6 +5,10 @@ extends SceneTree
 ## env: WXBAL_SEED  WXBAL_DIFF 0 Peaceful, 1 Chill, 2 Hard  WXBAL_CFG off | sun | wx | both  WXBAL_DAYS
 ##   or drought | snow | storm: sun + weather on, and that weather (level 3) held over home WXBAL_HELD days (default 6)
 ##   from day 5 on; the 20 natural days at these homes hold no drought and no snow, so this is the only look at both.
+##   Six days is a stress test, far past anything natural (see spells).
+##   or wsnow | wstorm: sun + weather on, and home gets the real weather of the place in this world with the most snow /
+##   the most level 3 storms in those days (its own spells, replayed tick for tick at SCAN_STEP).
+##   or spells: no colony; prints the longest unbroken spells anywhere on land over WXBAL_DAYS days ("WXBAL SPELL").
 ## Fields: deaths (and by cause; "a night stalker" = the night attacks), hungry_s = seconds with a missed meal on the books, food_min =
 ## fewest meals in store after day 2, out = everything the colony produced, by resource below; shelter_s = seconds under a shelter call, weather_s = seconds of it by day;
 ## sky = share of the time each kind of weather (level 3 = storm) stood over home.
@@ -14,6 +18,7 @@ const Sim = preload("res://sim/sim.gd")
 const Weather = preload("res://sim/weather.gd")
 const WD = preload("res://sim/weather_defs.gd")
 const TB = preload("res://tests/test_balance.gd")
+const SCAN_STEP := 300      # ticks between two looks of the scan (10 s)
 
 class P extends TB.Player:
 	var causes := {}
@@ -32,6 +37,7 @@ class P extends TB.Player:
 	var last_events: Array = []
 	var hold := -1            # Weather kind held over home, -1 = natural weather only
 	var hold_days := 6
+	var replay := PackedByteArray()   # home's weather cell per SCAN_STEP ticks (wsnow, wstorm); empty = off
 
 	func _init(sd: int, diff: int) -> void:
 		super(sd, diff)
@@ -59,6 +65,11 @@ class P extends TB.Player:
 			return
 		if hold >= 0 and s.tick == Defs.DAY_TICKS * 5:
 			Weather.force(s, hold, c.home.x, c.home.y, Defs.DAY_TICKS * hold_days, WD.STORM_LEVEL)
+		if not replay.is_empty() and s.tick % SCAN_STEP == 0 and s.tick / SCAN_STEP < replay.size():
+			var rb := replay[s.tick / SCAN_STEP]
+			Weather.clear_force(s)
+			if (rb & 7) != WD.CLEAR:
+				Weather.force(s, rb & 7, c.home.x, c.home.y, SCAN_STEP, (rb >> 3) & 3)
 		var nt: bool = s.is_night()
 		if c.night_call and not nt:
 			shelter_day += 30
@@ -82,9 +93,17 @@ func _init() -> void:
 	var days := _env("WXBAL_DAYS", 20)
 	var cfg := OS.get_environment("WXBAL_CFG")
 	var held: int = {"drought": Weather.HEAT, "snow": Weather.SNOW, "storm": Weather.RAIN}.get(cfg, -1)
-	Sim.sun_new_worlds = cfg == "sun" or cfg == "both" or held >= 0
-	Sim.weather_new_worlds = cfg == "wx" or cfg == "both" or held >= 0
+	var far := cfg == "wsnow" or cfg == "wstorm" or cfg == "spells"
+	Sim.sun_new_worlds = cfg == "sun" or cfg == "both" or held >= 0 or far
+	Sim.weather_new_worlds = cfg == "wx" or cfg == "both" or held >= 0 or far
+	var track := PackedByteArray()
+	if far:
+		track = _scan(sd, diff, days, cfg)
+		if cfg == "spells":
+			quit(0)
+			return
 	var p := P.new(sd, diff)
+	p.replay = track
 	p.hold = held
 	p.hold_days = _env("WXBAL_HELD", 6)
 	if p.s.sun_on != Sim.sun_new_worlds or p.s.weather_on != Sim.weather_new_worlds:
@@ -112,6 +131,72 @@ func _init() -> void:
 		"sky": sky, "first": p.metrics().settler, "prod": prod, "pops": p.pops, "foods": p.foods,
 		"ms": Time.get_ticks_msec() - t0}, "", false))
 	quit(0)
+
+## The weather of every land cell of the table over `days` days, without playing: one line per class of weather with the
+## longest unbroken spell and the largest share of the time at one place. Returns the track of the worst place for cfg.
+func _scan(sd: int, diff: int, days: int, cfg: String) -> PackedByteArray:
+	var s = P.new(sd, diff).s
+	var cells: Array = []
+	for j in WD.TAB_H:
+		for i in WD.TAB_W:
+			var at := Vector2i((i << WD.TAB_CELL_SHIFT) + 128, (j << WD.TAB_CELL_SHIFT) + 128)
+			if s.world.gen.land_label(at.x, at.y) >= 0:
+				cells.append(at)
+	var steps := Defs.DAY_TICKS * days / SCAN_STEP
+	var names := ["snow", "snow3", "storm3", "rain3", "heat"]
+	var run: Array = []
+	var total: Array = []
+	var best: Array = []        # [longest, cell, end step] per class
+	for k in names.size():
+		var z := PackedInt32Array()
+		z.resize(cells.size())
+		run.append(z)
+		total.append(z.duplicate())
+		best.append([0, 0, 0])
+	var all: Array = []
+	var day0: int = s.day * Defs.DAY_TICKS + s.day_time - s.tick
+	for n in steps:
+		s.tick = n * SCAN_STEP
+		s.day = (day0 + s.tick) / Defs.DAY_TICKS
+		s.day_time = (day0 + s.tick) % Defs.DAY_TICKS
+		Weather.refresh(s)
+		var row := PackedByteArray()
+		row.resize(cells.size())
+		for q in cells.size():
+			var b: int = Weather.cell_at(s, cells[q].x, cells[q].y)
+			row[q] = b & 31
+			var kd := b & 7
+			var top := ((b >> 3) & 3) >= WD.STORM_LEVEL
+			for k in names.size():
+				var hit: bool = [kd == WD.SNOW, kd == WD.SNOW and top, Weather.stormy(b), kd == WD.RAIN and top, kd == WD.HEAT][k]
+				if hit:
+					run[k][q] += 1
+					total[k][q] += 1
+					if run[k][q] > best[k][0]:
+						best[k] = [run[k][q], q, n]
+				else:
+					run[k][q] = 0
+		all.append(row)
+	for k in names.size():
+		var w := 0
+		for q in cells.size():
+			if total[k][q] > total[k][w]:
+				w = q
+		print("WXBAL SPELL seed=%d days=%d land_cells=%d %s longest_s=%d at=%s day=%.1f most_pct=%.1f at=%s mean_pct=%.2f" % [sd, days,
+			cells.size(), names[k], best[k][0] * SCAN_STEP / 30, cells[best[k][1]], float(best[k][2]) * SCAN_STEP / Defs.DAY_TICKS,
+			100.0 * total[k][w] / steps, cells[w], 100.0 * _sum(total[k]) / (steps * maxi(1, cells.size()))])
+		if (cfg == "wsnow" and k == 0) or (cfg == "wstorm" and k == 2):
+			var out := PackedByteArray()
+			for row in all:
+				out.append(row[w])
+			return out
+	return PackedByteArray()
+
+func _sum(a: PackedInt32Array) -> int:
+	var n := 0
+	for v in a:
+		n += v
+	return n
 
 func _env(k: String, d: int) -> int:
 	var v := OS.get_environment(k)
