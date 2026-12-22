@@ -73,8 +73,9 @@ static func wanted(fam: String, l: int, kind: String) -> String:
 func is_ready(name: String) -> bool:
 	return art.has(name)
 
+## Not one the worker is drawing now: asked for again meanwhile, it would be drawn and packed twice.
 func request(name: String) -> void:
-	if not art.has(name) and not failed.has(name):
+	if not art.has(name) and not failed.has(name) and not _job.get("names", []).has(name):
 		_want[name] = true
 
 func busy() -> bool:

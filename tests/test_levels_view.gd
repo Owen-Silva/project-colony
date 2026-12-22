@@ -481,6 +481,21 @@ func test_levels_view_atlas_draws_nearest_first(t) -> void:
 	var got: Array = atlas.next_names()
 	t.check(got.size() == LevelsAtlas.BATCH and got.slice(0, 3) == ["lv/t_8", "lv/t_7", "lv/t_0"], "order: %s" % str(got))
 
+## A sprite asked for again every frame while the worker draws it (what resolve() and _look_ahead() do) is drawn once.
+func test_levels_view_atlas_draws_a_sprite_once(t) -> void:
+	var art = preload("res://game/art/art.gd").build(77, true)
+	var atlas = LevelsAtlas.new(art)
+	art.levels = atlas
+	atlas.request("lv/homes_6")
+	atlas.request("lv/power_6")
+	atlas.pump()                                  # the job starts and takes both
+	atlas.request("lv/homes_6")
+	atlas.request("lv/power_6")
+	t.check(atlas._want.is_empty(), "asked for again while it is drawn: %s" % str(atlas._want.keys()))
+	atlas.flush()
+	t.check(atlas.adopted == 2 and atlas.names().size() == 2, "2 sprites, %d adopted: %s" % [atlas.adopted, str(atlas.names())])
+	t.check(art.has("lv/homes_6") and art.has("lv/power_6"), "not in the atlas")
+
 ## My colony's kinds at the levels being researched; a rival's buildings the fog hides, at the level they stand at.
 func test_levels_view_looks_ahead_mine_and_rivals(t) -> void:
 	var view := TowerView.new()
