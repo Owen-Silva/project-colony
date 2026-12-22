@@ -26,6 +26,7 @@ const CivWords = preload("res://ui/diplo/civ_words.gd")
 const PANEL_ART := Vector2(516, 296)
 const TOP_ART := 56.0         # the toasts keep the strip above it
 const EDGE_ART := 8.0
+const TOP_MOST := 0.35        # the desk never starts lower than this part of the screen
 const MAP_ART := 116.0        # the minimap's column on the right
 const LEFT_ART := 142.0
 const LIVE_S := 0.5
@@ -103,10 +104,12 @@ func _init() -> void:
 	panel.theme_type_variation = &"GamePanel"
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.add_to_group(&"banner_dodge")
+	panel.add_to_group(&"toast_over")    # ui-left 5: news with no clear spot stands on the desk, not half behind it
 	root.add_child(panel)
 	root.resized.connect(_place)
 	var col := EUI.vbox(panel, 4)
 	var top := EUI.hbox(col, 4)
+	top.name = "Header"
 	EUI.label(top, "Diplomacy", 2)
 	var gap := Control.new()
 	GameTheme.set_min(gap, Vector2(6, 0))
@@ -369,6 +372,7 @@ func _process(dt: float) -> void:
 		form.close()
 		civs.close()
 		show_tab(tab)
+	_place()
 	if _scroll_n > 0:
 		_scroll_n -= 1
 		thread_sc.scroll_vertical = _scroll_to
@@ -430,6 +434,27 @@ func _first() -> int:
 		return pid
 	return int(o[0]) if not o.is_empty() else -1
 
+## The desk's top edge in screen px. ui-left 4 and 5: under the clock card when the card stands over the desk's
+## columns (a storm warning makes the card a line taller), and low enough that a line of news fits between the
+## resource bar and the desk. TOP_ART when there is nothing to keep clear of.
+func _top_px(k: float, x: float) -> float:
+	var top := TOP_ART * k
+	var n := get_parent()
+	while n != null and not ("hud_survival" in n and "hud" in n):
+		n = n.get_parent()
+	if n == null:
+		return top
+	var sh = n.get("hud_survival")
+	if sh != null and is_instance_valid(sh) and sh.has_method("card_rect"):
+		var c: Rect2 = sh.card_rect()
+		if c.has_area() and c.end.x + 2.0 * k > x:
+			top = maxf(top, c.end.y + 4.0 * k)
+	var hd = n.get("hud")
+	if hd != null and is_instance_valid(hd) and hd.has_method("toast_line_end"):
+		top = maxf(top, hd.toast_line_end() + 3.0 * k)
+	return ceilf(minf(top, root.size.y * TOP_MOST))
+
+## Also run while the desk is open (_process): the clock card and the resource bar grow and shrink under it.
 func _place() -> void:
 	var k := float(GameTheme.scale_for(root.size))
 	if root.size.x <= 0:
@@ -437,8 +462,12 @@ func _place() -> void:
 	var art := root.size / k
 	var w := minf(PANEL_ART.x, art.x - EDGE_ART - MAP_ART)
 	var x := maxf(EDGE_ART, floorf((art.x - MAP_ART - w) / 2.0))
-	panel.position = Vector2(x, TOP_ART) * k
-	panel.size = Vector2(w, minf(PANEL_ART.y, art.y - TOP_ART - EDGE_ART)) * k
+	var top := _top_px(k, x * k)
+	var at := Vector2(x * k, top)
+	var sz := Vector2(w * k, minf(PANEL_ART.y * k, root.size.y - top - EDGE_ART * k))
+	if panel.position != at or panel.size != sz:
+		panel.position = at
+		panel.size = sz
 
 func _rows() -> void:
 	var now: Array = []
