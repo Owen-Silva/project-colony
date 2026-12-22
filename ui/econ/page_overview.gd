@@ -8,6 +8,7 @@ extends "res://ui/econ/econ_page.gd"
 ## give way to a plain three-line summary: money, work, prices (and when the charts start).
 
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const FoodChain = preload("res://ui/econ/food_chain.gd")   # lane ui-words: what is missing between wheat and bread
 
 const CHART_H := 86          # art px of each chart
 const CHART_H_3 := 76        # simp-a: with a third Advisor line the charts give up its 10 art px, so the page still fits
@@ -575,6 +576,10 @@ func advisor_hints(s: Dictionary) -> Array:
 			if taxes_high(s) else "Behind on the bills: raise taxes or cut spending now (Taxes & levers)."])
 	var bal := budget_balance_y(s)
 	var cash := int(ind.get("treasury", 0))
+	# lane ui-words: bread short while its grain lies unsold = say which step is missing (live sim only, never a guess)
+	var bread := FoodChain.line(screen.source.sim, s) if screen != null and screen.source.econ() != null else ""
+	if bread != "":
+		out.append([5, bread])
 	var hist: Dictionary = (s.get("stats", {}) as Dictionary).get("hist", {})
 	var tf := falling_streak(hist.get("treasury", []))   # [days, from, to] or []
 	if bal < 0 and not budget_pending(s):

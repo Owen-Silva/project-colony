@@ -284,3 +284,102 @@ static func _signed_town():
 	_finished_hall(s)
 	Sandbox.charter(s, 30)
 	return s
+
+# --- Fix 4: bread short, grain unsold: the Advisor names the missing step ------------------------------------------
+
+## The Advisor's bread line on the real Overview, for the sim as it stands now ("" = none).
+static func _bread_line(scr, e, supply: Dictionary, short_bp: int) -> String:
+	for g in supply:
+		e.market.sup_tot[DE.GOOD_IDS.find(g)] = int(supply[g])
+	e.market.short_bp[DE.GOOD_IDS.find("bread")] = short_bp
+	e._snap_dirty = true
+	scr._poll()
+	scr.show_page("overview")
+	scr.pages.overview.refresh(e.snapshot())
+	for l in scr.pages.overview.advice:
+		if l.visible and String(l.text).begins_with("Bread is short"):
+			return String(l.text)
+	return ""
+
+func scene_test_ui_words_advisor_names_the_missing_step(t) -> void:
+	var s = _signed_town()
+	var c = s.colony
+	var e = c.econ
+	var r_wheat := Defs.RES_IDS.find("wheat")
+	var r_flour := Defs.RES_IDS.find("flour")
+	c.stock[r_flour] = 0
+	c.stock[r_wheat] = 0
+	var scr = EconScreen.new()
+	t.root.add_child(scr)
+	scr.open(s)
+	var firms: Dictionary = e.snapshot().firms
+	for i in firms.kind.size():
+		if String(DE.SECTORS[int(firms.kind[i])].kind) in ["mill", "bakery"]:
+			t.check(false, "the test town has a private %s: pick another seed" % DE.SECTORS[int(firms.kind[i])].kind)
+	var pile := {"wheat": 2505, "flour": 0}
+	var head := "Bread is short and 2,505 wheat is unsold: "
+	t.check(_bread_line(scr, e, pile, 0) == "", "bread is not short: no line")
+	t.check(_bread_line(scr, e, {"wheat": 0, "flour": 0}, 4000) == "", "no pile: nothing is claimed")
+	var got := _bread_line(scr, e, pile, 4000)
+	t.check(got == head + "there is no mill. Build one.", "no mill: '%s'" % got)
+	var p: Vector2i = Sandbox._spot(s, "mill", c.home)
+	var id: int = c.place_checked("mill", p.x, p.y)
+	t.check(id != 0, "a mill site at %s" % p)
+	if id == 0:
+		return
+	var mill = null
+	for b in c.buildings:
+		if int(b.id) == id:
+			mill = b
+	got = _bread_line(scr, e, pile, 4000)
+	t.check(got == head + "the mill is not finished yet.", "a site: '%s'" % got)
+	c.debug_complete(id)
+	mill.workers = 0
+	got = _bread_line(scr, e, pile, 4000)
+	t.check(got == head + "the mill has no workers. Add some.", "0 workers: '%s'" % got)
+	mill.workers = 1
+	mill.inp[r_wheat] = 0
+	mill.inp_inc[r_wheat] = 0
+	got = _bread_line(scr, e, pile, 4000)
+	t.check(got == head + "none of it reaches the mill.", "workers, no wheat in it: '%s'" % got)
+	mill.inp[r_wheat] = 5
+	got = _bread_line(scr, e, pile, 4000)
+	t.check(got == "", "the mill works: no line ('%s')" % got)
+	got = _bread_line(scr, e, {"wheat": 2505, "flour": 300}, 4000)
+	t.check(got == "Bread is short and 300 flour is unsold: there is no bakery. Build one.", "flour waits: the bakery is missing: '%s'" % got)
+	c.stock[r_flour] = 400
+	got = _bread_line(scr, e, {"wheat": 0, "flour": 0}, 4000)
+	t.check(got == "Bread is short and 400 flour is in store: there is no bakery. Build one.", "flour in the stores: '%s'" % got)
+	t.root.remove_child(scr)
+	scr.free()
+
+## Every sentence fits the Advisor's row uncut, with a big number.
+func test_ui_words_bread_lines_fit(t) -> void:
+	var FC = load("res://ui/econ/food_chain.gd")
+	var Over = load("res://ui/econ/page_overview.gd")
+	for why in FC.RANK:
+		for st in FC.STEPS:
+			var l := "Bread is short and 999,999 %s is in store: " % st[1] + String(FC.SAY[why]) % st[0]
+			t.check(l.length() <= Over.ADVICE_MAX and Over.cap_line(l) == l, "fits (%d): %s" % [l.length(), l])
+
+# --- Fix 1: Companies N = the rows of the list ------------------------------------------------------------------
+
+func scene_test_ui_words_companies_number_is_the_list(t) -> void:
+	var Fake = load("res://tools/econ_ui_fake.gd")
+	var scr = EconScreen.new()
+	t.root.add_child(scr)
+	for sc in ["early", "recession", "crash", "big"]:
+		scr.use_fake(Fake.make(sc))
+		if not scr._open:
+			scr.open(null)
+		scr.show_page("business")
+		scr.refresh_current()
+		var pg = scr.pages.business
+		var rows := 0
+		for k in pg.rows_box.get_children():
+			if String(k.name).begins_with("Firm_") and not k.is_queued_for_deletion():
+				rows += 1
+		var said := String(pg.jm.firms.text)
+		t.check(said.get_slice(" ", 1).replace(",", "").to_int() == rows and rows > 0, "%s: '%s' over %d rows" % [sc, said, rows])
+	t.root.remove_child(scr)
+	scr.free()
