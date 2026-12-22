@@ -203,6 +203,19 @@ func test_fs4_food_warning_days_ahead(t) -> void:
 	t.check(said.size() == 2 and int(said[0][0]) == 5 and int(said[1][0]) == 15, "warned at 340 meals and again in the second shortage: %s" % str(said))
 	t.check(not said.is_empty() and String(said[0][1]) == "Food is running out: 340 meals left, 3 days' worth. Add Works crew places (Government, G): free crew gather food.",
 		"the warning's words: %s" % str(said))
+	# A town that signs its charter with a small store (seed 7 of tests/test_fs_econ.gd) is told at the second day's close.
+	n.food_r = PackedInt64Array()
+	n.food_low = 0
+	var early: Array = []
+	for m in [532, 394, 276]:
+		var q1: int = n.seq()
+		st.meals = m
+		n._food_watch(st)
+		for it in n.since(q1):
+			if int(it.kind) == DE.NewsKind.FOOD_LOW:
+				early.append(String(it.text))
+	t.check(early.size() == 1 and early[0].begins_with("Food is running out: 394 meals left, 2 days' worth."),
+		"a small opening store is warned about after one day's fall: %s" % str(early))
 	n.food_low = 1
 	var back = n.get_script().new()
 	back.from_dict(n.to_dict())
