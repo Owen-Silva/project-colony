@@ -78,7 +78,8 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 13                   # 13: signed joins and the civ commands together (lane join-3): neither 11 nor 12 alone
+const PROTO := 14                   # 14: joined business rules, storm tuning and sim fixes change lockstep results
+									# 13: signed joins and the civ commands together (lane join-3): neither 11 nor 12 alone
 									# 12: the PLAYER command "diplo" (civs-c1, MP_CONTRACT "Civ diplomacy")
 									# 11: a player proves who they are with a signature (lane net-key, MP_CONTRACT "Who a player is"): hello
 									#    carries a public key, then prove / proof
