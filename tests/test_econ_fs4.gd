@@ -201,7 +201,7 @@ func test_fs4_food_warning_days_ahead(t) -> void:
 			if int(it.kind) == DE.NewsKind.FOOD_LOW:
 				said.append([i, String(it.text)])
 	t.check(said.size() == 2 and int(said[0][0]) == 5 and int(said[1][0]) == 15, "warned at 340 meals and again in the second shortage: %s" % str(said))
-	t.check(not said.is_empty() and String(said[0][1]) == "Food is running out: the stores hold 340 meals and lose 110 a day, about 3 days' worth. Build foragers and farms, and give them workers.",
+	t.check(not said.is_empty() and String(said[0][1]) == "Food is running out: the stores hold 340 meals and lose 110 a day, about 3 days' worth. Add places to the Works crew (Government, G): free crew gather food by hand.",
 		"the warning's words: %s" % str(said))
 	n.food_low = 1
 	var back = n.get_script().new()
