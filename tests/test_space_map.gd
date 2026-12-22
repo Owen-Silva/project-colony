@@ -4,7 +4,6 @@ extends RefCounted
 
 const SpaceMap = preload("res://ui/space_map.gd")
 const Art = preload("res://ui/space_map_art.gd")
-const Art = preload("res://ui/space_map_art.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 
 const NOTHING := {"systems": {}, "bodies": {}}
