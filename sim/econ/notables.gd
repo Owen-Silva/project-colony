@@ -647,7 +647,8 @@ func _say(ev: int, who: String, sr: int, si: int, p: int, own: int) -> String:
 			t = "stood down"
 	if t == "":
 		return ""
-	return (t.left(1).to_upper() + t.substr(1) if who == "" else who + " " + t) + "."
+	t = t.left(1).to_upper() + t.substr(1) if who == "" else who + " " + t
+	return t if t.ends_with(".") else t + "."        # "Dale Builders Co." brings its own full stop
 
 ## The news line of a NOTABLE record. It needs only the record, so it still reads right after the person is dropped.
 func news_text(a: int, b: int) -> String:

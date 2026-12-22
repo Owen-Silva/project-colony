@@ -401,6 +401,12 @@ func test_notables_words(t) -> void:
 			var a: int = 7 + 100 * 9 + 10000 * int(ev) + 1000000 * 3 + 100000000 * own
 			var s: String = nt.news_text(a, 6 * 10000 + 1208)
 			t.check(s.begins_with(N.full_name(7, 9)) and s.ends_with(".") and not s.contains("%"[0] + "s"), s)
+	var dots := 0
+	for sr in 60:                      # "... for running Dale Builders Co." ends with one full stop, not two
+		var s: String = nt.news_text(7 + 100 * 9 + 10000 * int(N.Ev.DIED) + 1000000 * 3, (sr + 1) * 10000)
+		dots += int(s.ends_with("Co.") or s.ends_with("Ltd."))
+		t.check(s.ends_with(".") and not s.ends_with(".."), s)
+	t.check(dots > 0, "some of them end in Co. or Ltd.")
 	t.check(EUI.NEWS_TEXT.size() == DE.NewsKind.size() and DE.NEWS_IDS.size() == DE.NewsKind.size(), "one heading per kind of news")
 	t.check(News.GROUP_OF.has(DE.NewsKind.NOTABLE), "News page group")
 	t.check(DE.NEWS_IDS[DE.NewsKind.NOTABLE] == "notable", "id")
