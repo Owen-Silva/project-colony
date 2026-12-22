@@ -325,6 +325,32 @@ func panel_power(sh, p) -> void:
 			held = String(l)
 	want = "" if String(d.block) == "" else "Held back: " + LevelsPanel.held_text(c, p, d)
 	check(held == want and String(d.block) != "", w, "a family's home", want, held)
+	# hook: a road, a well and a pole by it, the plant running, and two neighbours' steps under way that take its power
+	for tx in range(-1, int(p.w) + 1):
+		c.roads[Defs.tkey(int(p.x) + tx, int(p.y) + int(p.h))] = 1
+	var well = built_near("well", 20, -1, 5)
+	var pole2 = built_near("power_pole", 16, 0, 3)
+	var other = built_near("house", 12, 7, 4)
+	check(well != null and pole2 != null and other != null, w, "setup 2", "a well, a pole and a home",
+		"well=%s pole=%s home=%s" % [well != null, pole2 != null, other != null])
+	if well == null or pole2 == null or other == null:
+		return
+	other.kind = "stone_house"
+	other.lv = 3
+	var started: String = Levels.apply_upgrade(c, {"id": int(other.id), "to": 4, "by": 0})
+	check(started == "", w, "the neighbour's step", "starts", started)
+	gen.fuel = 50
+	await ff(1)
+	await select(int(p.id))
+	d = Growth.desirability(c, p)
+	var look: Dictionary = Growth.power_look(c, p, 4)
+	await shot("panel_power_waits")
+	held = ""
+	for l in lines():
+		if String(l).begins_with("Held back: "):
+			held = String(l)
+	want = "Held back: it needs %d more power, its grid has %d to spare" % [int(look.add), maxi(0, int(look.spare))]
+	check(String(d.block) == "low_power" and held == want, w, "a family's home waits on power", want, "%s [%s]" % [held, str(d.block)])
 
 func panel_private(p) -> void:
 	var w := "panel/private"
