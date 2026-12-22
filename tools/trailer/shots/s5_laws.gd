@@ -7,6 +7,7 @@ var _part := "charter"
 
 func setup() -> void:
 	_part = arg("part", "charter")
+	hold = false
 	frames = int(arg("frames", 120))
 	if _part == "charter":
 		crew = 1

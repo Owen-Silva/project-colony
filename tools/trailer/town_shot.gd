@@ -116,6 +116,25 @@ func squad(kind: String, n: int, at: Vector2i, cols: int, gap := 1, fac: int = A
 			a.face[u] = face
 	return sq
 
+## The same, but men walking or fighting in the open: spread at random over a w x h box round `c`, `gap` tiles apart at least.
+func spread(kind: String, n: int, c: Vector2, box: Vector2, gap: float, fac: int = AD.Faction.PLAYER, form: int = AD.Form.LOOSE) -> int:
+	var a = sim.army
+	var sq: int = a.squads.create(fac)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([kind, n, c - Vector2(home)])
+	var at: Array = []
+	for t in n * 40:
+		if at.size() >= n:
+			break
+		var p := c + Vector2(rng.randf_range(-0.5, 0.5) * box.x, rng.randf_range(-0.5, 0.5) * box.y)
+		var q := w(Vector2i(p.floor()))
+		if not Defs.is_passable(terrain(q.x, q.y)) or at.any(func(o): return o.distance_to(p) < gap):
+			continue
+		at.append(p)
+		a.spawn(kind, fac, posmod(int(p.x * AD.SUB), Defs.WORLD_W * AD.SUB), int(p.y * AD.SUB), sq)
+	a.squads.form[sq] = form
+	return sq
+
 func ships(kind: String, at: Array, fac: int = AD.Faction.PLAYER) -> int:
 	var a = sim.army
 	var sq: int = a.squads.create(fac)

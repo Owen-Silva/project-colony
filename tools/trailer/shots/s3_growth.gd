@@ -32,7 +32,7 @@ func setup() -> void:
 	for q in [[-29, -16, -11, 16], [12, -16, 26, 16]]:      # idle hands go to the woods
 		work_area("chop", col.home + Vector2i(q[0], q[1]), col.home + Vector2i(q[2], q[3]))
 	run(int(arg("pre", 260)))
-	sim.day_time = int(Defs.DAY_TICKS * float(arg("day", 0.03)))
+	sim.day_time = int(Defs.DAY_TICKS * float(arg("day", 0.125)))
 	_at = Vector2(col.home) + Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
 	look(_at, float(arg("zoom", 1)))
 

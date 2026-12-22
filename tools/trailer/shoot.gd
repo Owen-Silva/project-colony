@@ -56,7 +56,7 @@ func _initialize() -> void:
 func _run() -> void:
 	await shot.boot()
 	await shot.setup()
-	shot.sim.paused = true                            # what was staged waits for the first frame, however long the bake takes
+	shot.sim.paused = shot.hold                       # what was staged waits for the first frame, however long the bake takes
 	await shot.settle()
 	shot.sim.paused = false
 	print("SHOT_SKIP=%d" % Engine.get_process_frames())

@@ -45,6 +45,7 @@ var col:
 	get: return main.sim.colony
 var cam: RailCam
 var frames := 120
+var hold := true                 # the staged moment waits for the first frame (off for shots that open screens)
 var worlds := "user://trailer_worlds/"
 
 # --- a shot overrides these ---------------------------------------------------------------------------------------
@@ -231,6 +232,33 @@ func set_era(e: int) -> void:
 		for id in t.ERA_1_NODES:
 			t.done.erase(id)
 	note("era %d" % t.era())
+
+## Wild ground: clumps of wood, bushes and a few rocks on the open grass of `r`, except where `free` says no.
+func wild(r: Rect2i, dense: float, free: Callable) -> void:
+	var nz := FastNoiseLite.new()
+	nz.seed = 9
+	nz.frequency = 0.21
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			if terrain(x, y) != T.GRASS or free.call(x, y):
+				continue
+			var v := nz.get_noise_2d(x, y)
+			var h := posmod(x * 73 + y * 151, 97)
+			var k := -1
+			if v > 0.42 - dense:
+				k = T.BUSH if h % 5 == 0 else T.FOREST
+			elif h < 2:
+				k = T.ROCK
+			elif h < 4:
+				k = T.BUSH
+			if k >= 0:
+				sim.world.set_tile(posmod(x, Defs.WORLD_W), y, k)
+
+## No grazing animals in a battle.
+func no_herd(c: Vector2, r: float) -> void:
+	for a in sim.creatures.list.duplicate():
+		if Vector2(float(a.x) / Defs.SUB - c.x, float(a.y) / Defs.SUB - c.y).length() < r:
+			sim.creatures.list.erase(a)
 
 const GROWN := [T.FOREST, T.BUSH, T.BUSH_PICKED, T.BOULDER, T.STUMP, T.ROCK]
 

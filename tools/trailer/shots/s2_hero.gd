@@ -46,7 +46,7 @@ func _setup_tree() -> void:
 	sim.day_time = int(Defs.DAY_TICKS * float(arg("day", 0.05)))
 	main._enq(Commands.gather(sim.tick, posmod(_tree.x, Defs.WORLD_W), _tree.y))
 	var need: int = sim.hero_work_need("cut", _tree)
-	var lead := int(arg("lead", 85))
+	var lead := int(arg("lead", 52))
 	for i in 600:
 		sim.step()
 		if sim.hero_work >= need - lead:
@@ -73,12 +73,12 @@ func _setup_fire() -> void:
 	var b = col.building(id)
 	var full: int = Defs.build_of(b) * 100
 	var k := 0                    # by day the settlers bring the wood and build it nearly up; they finish it on camera
-	while not b.done and int(b.progress) < full - int(arg("left", 285)) * 100 and k < 4000:
+	while not b.done and int(b.progress) < full - int(arg("left", 230)) * 100 and k < 4000:
 		sim.step()
 		k += 1
 	note("built up in %d ticks" % k)
 	calm_sky()
-	sim.day_time = Defs.NIGHT_START + int(arg("dt", -950))
+	sim.day_time = Defs.NIGHT_START + int(arg("dt", -880))
 	note("fire done=%s progress %d of %d" % [b.done, int(b.progress), full])
 	if not b.done and arg("force") != "":
 		col.debug_complete(id)

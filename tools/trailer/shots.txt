@@ -12,6 +12,6 @@ s6_harbour --seed=622
 s7_friends --seed=622
 s8_army tag=march --seed=622
 s8_army tag=walls --part=walls --seed=622
-s8_army tag=big --part=big --seed=622 --airport=1 --ax=6 --ay=-36 --frames=175
+s8_army tag=big --part=big --seed=622 --airport=1 --ax=6 --ay=-36 --frames=200
 s9_city --seed=622
 s9_title
