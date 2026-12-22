@@ -101,6 +101,20 @@ func same(cn: String, id: int) -> void:
 			var want := "%d %s" % [int(side[1].n), LettersView.res_name(int(side[1].res))]
 			ok("%s_%s" % [cn, side[0]], txt("Goods", n(side[0], c)) == want, "'%s' sim '%s'" % [txt("Goods", n(side[0], c)), want])
 
+## What makes a box as wide as it is: from it down the widest child, each with its siblings' least widths.
+func widest(c: Node, cn: String) -> void:
+	while c != null:
+		var next: Control = null
+		var all: Array = []
+		for x in c.get_children():
+			if x is Control and x.is_visible_in_tree():
+				all.append("%s %d" % [x.name if not String(x.name).begins_with("@") else x.get_class(), x.get_combined_minimum_size().x])
+				if next == null or x.get_combined_minimum_size().x > next.get_combined_minimum_size().x:
+					next = x
+		if not all.is_empty():
+			info("%s: in %s: %s" % [cn, c.name, ", ".join(all)])
+		c = next
+
 ## The desk keeps off the minimap, and nothing on it is cut or stands outside its panel.
 func desk_fits(cn: String, beside_map := true) -> void:
 	await _frames(3)
