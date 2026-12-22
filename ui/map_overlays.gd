@@ -232,6 +232,11 @@ func _my_building_at(sp: Vector2) -> bool:
 	var b = c.building(v.pick_building(sp)) if c != null else null
 	return b != null and v.building_rect(v, b).has_point(sp)
 
+## A building is in hand (main.build_kind: the hero's hand and the Build dock's are the same one).
+func _hand_full() -> bool:
+	var k = main.get("build_kind")
+	return k is String and k != ""
+
 ## Map: the selected squad whose drawn ring (its line, not the hole) is under `sp`, or -1.
 func _ring_at(sp: Vector2) -> int:
 	var army = _army()
@@ -286,6 +291,11 @@ func _mouse_input(e: InputEvent) -> bool:
 	if not (e is InputEventMouseButton):
 		return false
 	var b := e as InputEventMouseButton
+	if b.button_index == MOUSE_BUTTON_LEFT and b.pressed and _hand_full():
+		# Lane ui-left: a building in hand goes down where you click (main / build mode place it), also beside a soldier.
+		if not b.shift_pressed:
+			chips.clear()
+		return false
 	if b.button_index == MOUSE_BUTTON_LEFT and b.pressed:
 		var sq := _press_squad(b.position, b.shift_pressed)
 		if sq >= 0:

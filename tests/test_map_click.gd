@@ -328,3 +328,32 @@ func scene_test_map_click_counts(t) -> void:
 		t.check(over_ok == over and hit["soldier"] == 20 - over, "%s: soldiers on open ground are picked (%d), over a building it opens (%d of %d)" % [tag, hit["soldier"], over_ok, over])
 		t.check(hit["soldier, Shift"] == 20, "%s: Shift-click picks every soldier's squad (%d/20)" % [tag, hit["soldier, Shift"]])
 	_done(rig)
+
+## Lane ui-left: a building in hand goes down where you click, also right beside your own soldiers (map and world).
+func scene_test_map_click_places_beside_a_squad(t) -> void:
+	var rig := _rig(t, 1)
+	var m = rig[0]
+	var s = rig[1]
+	var c = s.colony
+	var mine := _mine(rig)
+	for in_map in [true, false]:
+		var tag := "map" if in_map else "world"
+		if not in_map:
+			m.close_map()
+			m._process(0.016)
+		_clear(rig)
+		m.set_hand("campfire")
+		t.check(m.build_kind == "campfire", "%s: a campfire is in hand ('%s')" % [tag, m.build_kind])
+		var p := AS._spot(c, "campfire")
+		t.check(p.x >= 0, "%s: a free tile" % tag)
+		_stand(rig, mine[0], Vector2(p) + Vector2(0.5, 0.5))
+		m._process(0.016)
+		var before: int = c.buildings.size()
+		var at: Vector2 = m.army_overlay.to_screen(p.x + 0.5, p.y + 0.5).round()
+		_click(rig, at)
+		s.step()
+		s.step()
+		t.check(not m.squad_chips.has_selection(), "%s: the squad stays unpicked (%s)" % [tag, _state(rig)])
+		t.check(c.buildings.size() == before + 1, "%s: the campfire went down (%d, was %d)" % [tag, c.buildings.size(), before])
+		m.set_hand("")
+	_done(rig)
