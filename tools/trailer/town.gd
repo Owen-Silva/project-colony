@@ -33,6 +33,8 @@ var rng := RandomNumberGenerator.new()
 var missed := 0
 var ports: Array = []          # footprints of port()
 var port_ids := {}             # kind -> building id
+var fires := 0                # camp fires at street corners (the game's warmest light)
+var later: Array = []         # sites held back by hold(): built on camera by the colonists
 var port_a := 0               # shot 6: the port the camera watches
 
 func _init(sim, at: Vector2i, sd := 7) -> void:
@@ -120,6 +122,15 @@ func plan(streets := STREETS.size(), keep: Array = [], late := false) -> void:
 				break
 			p += d
 		lots.append([a, b, d])
+	var left := fires
+	for l in lots:                  # a fire on the corner, off the street
+		for q in [Vector2i(-1, -1), Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1)]:
+			var p: Vector2i = l[0] + q
+			if left > 0 and open_at(p) and road.has(l[0]) and not sites.any(func(o): return Vector2(o.at - p).length() < 6.0):
+				occ[p] = true
+				sites.append({"kind": "campfire", "at": p, "d": Vector2(p - home).length()})
+				left -= 1
+				break
 	var qc := CENTRE.duplicate()
 	var qw := WEST.duplicate()
 	var qe := EAST.duplicate()
@@ -190,7 +201,25 @@ func put(site: Dictionary, done := true) -> int:
 		c.debug_complete(id)
 	return id
 
-## Everything at once: the prepared town.
+## Keep the `n` homes nearest to `near` out of build(): open_later() places them as real building sites.
+func hold(n: int, near: Vector2, from := 3.0) -> void:
+	var q: Array = sites.filter(func(e): return e.kind in ["house", "stone_house", "shelter"] and Vector2(e.at).distance_to(near) >= from)
+	q.sort_custom(func(a, b): return Vector2(a.at).distance_to(near) < Vector2(b.at).distance_to(near))
+	later = q.slice(0, n)
+	sites = sites.filter(func(e): return not e in later)
+
+func open_later() -> void:
+	for e in later:
+		put(e, false)
+
+## Every job in the town as planned.
+func jobs() -> int:
+	var n := 0
+	for b in c.buildings:
+		n += int(Defs.bdef(b.kind).get("cap", 0)) if b.done else 0
+	return n
+
+## Everything at once: the prepared town. people 0: one for every job, a crew for every held-back site, a few spare.
 func build(people: int) -> void:
 	clear_streets()
 	for k in runs.size():
@@ -198,6 +227,8 @@ func build(people: int) -> void:
 	s.step()
 	for site in sites:
 		put(site)
+	if people <= 0:
+		people = jobs() + later.size() * 3 + 6
 	c.add_colonists(maxi(0, people - c.agents.size()))
 	staff()
 

@@ -6,8 +6,15 @@ const AD = preload("res://sim/army/army_defs.gd")
 var town
 var home: Vector2i
 var era := 1
+var fires := 6               # camp fires at the street corners
+var crew := 7                # homes the idle people build while the camera looks
+var focus := Vector2(0, 0)   # tiles from home: where the camera will look
 
-func grow(people := 110, spread_ticks := 2400) -> void:
+## Ground the town may not use (Rect2i, world tiles); asked after landing.
+func keep_free() -> Array:
+	return []
+
+func grow(people := 0, spread_ticks := 2400) -> void:
 	main.prefs.citizens = false
 	land(int(arg("seed", 4242)), {"world_type": "sandbox", "sandbox_start": "empty", "instant_build": true})
 	home = col.home
@@ -16,7 +23,12 @@ func grow(people := 110, spread_ticks := 2400) -> void:
 	if arg("airport") != "":
 		airport(home + Vector2i(int(arg("ax", -34)), int(arg("ay", -20))))
 	var e := int(arg("era", era))
-	town.plan(int(arg("streets", 99)), [], e > 1)
+	var thin := float(arg("thin", 0.3))            # people clear the wood they live in; clumps stay
+	if thin < 1.0:
+		field(Rect2i(home - Vector2i(30, 18), Vector2i(60, 36)), thin)
+	town.fires = int(arg("fires", fires))
+	town.plan(int(arg("streets", 99)), keep_free(), e > 1)
+	town.hold(int(arg("crew", crew)), Vector2(home) + focus)
 	town.build(int(arg("people", people)))
 	set_era(e)
 	note("town sites=%d missed=%d streets=%d people=%d" % [town.sites.size(), town.missed, town.runs.size(), col.agents.size()])
@@ -26,6 +38,9 @@ func grow(people := 110, spread_ticks := 2400) -> void:
 	for k in ceili(spread_ticks / 400.0):          # let the town spread out and get to work
 		run(400)
 		town.staff()
+	col.instant_build = false
+	town.open_later()
+	run(int(arg("head", 240)))                   # the crews are on their way with the first loads
 	calm()
 
 ## An airport near `near`: a field is cleared for the runway when the wood leaves no room. Building id, 0 = none.
@@ -107,6 +122,26 @@ func ships(kind: String, at: Array, fac: int = AD.Faction.PLAYER) -> int:
 		if u < 0:
 			note("no water for %s at %s" % [kind, p])
 	return sq
+
+const WaterWay = preload("res://sim/transport/water_route.gd")
+
+## A sea route the game accepts, [] = none.
+func sea_way(a: Vector2i, b: Vector2i, deep := true) -> Array:
+	var p = WaterWay.plan(sim.world, w(a), w(b), deep, 400)
+	return p.result if p.done and p.result.size() >= 2 else []
+
+## The water tile nearest to `p` with water all round it (room for a ship). (-1, -1) = none within `r`.
+func open_water(p: Vector2i, r := 24) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var bd := INF
+	for y in range(p.y - r, p.y + r + 1):
+		for x in range(p.x - r, p.x + r + 1):
+			var d := Vector2(x - p.x, y - p.y).length()
+			if d < bd and wet(Vector2i(x, y)) and wet(Vector2i(x - 2, y)) and wet(Vector2i(x + 2, y)) and wet(Vector2i(x, y - 2)) \
+					and wet(Vector2i(x, y + 2)):
+				bd = d
+				best = Vector2i(x, y)
+	return best
 
 func order(sqs: Array, op: String, to: Vector2i) -> void:
 	sim.enqueue(Commands.army_order(sim.tick, sqs, op, w(to).x, to.y))

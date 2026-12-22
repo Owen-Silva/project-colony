@@ -11,7 +11,9 @@ func setup() -> void:
 	_hold = int(arg("hold", 75))
 	era = 2
 	frames = _hold * _z.size()
-	grow(140)
+	fires = 14
+	crew = 0
+	grow(int(arg("spare", 100)))
 	at_day(float(arg("day", 0.72)))
 	run(int(arg("pre", 300)))
 	calm()

@@ -151,6 +151,11 @@ func hero_to(t: Vector2) -> void:
 	sim.prev_y = sim.hero_y
 	main._reset_view()
 
+## No storm in the picture (weather is not in what the trailer shows).
+func calm_sky() -> void:
+	sim.storm_t = 0
+	sim.storm_next = sim.tick + 30 * 3600
+
 func terrain(x: int, y: int) -> int:
 	return sim.world.tile(posmod(x, Defs.WORLD_W), clampi(y, 0, Defs.WORLD_H - 1))
 

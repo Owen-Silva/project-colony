@@ -14,15 +14,16 @@ var _at: Vector2
 
 func setup() -> void:
 	frames = int(arg("frames", 300))
-	tpf = int(arg("tpf", 180))
+	tpf = int(arg("tpf", 240))
 	main.prefs.citizens = false
 	land(int(arg("seed", 4242)), {"world_type": "sandbox", "sandbox_start": "empty", "instant_build": false})
 	last = frames - int(arg("tail", 40))            # the town is up a little before the end
 	town = Town.new(sim, col.home, int(arg("plan", 7)))
-	town.plan(int(arg("streets", 15)))
+	town.plan(int(arg("streets", 99)))
+	field(Rect2i(col.home - Vector2i(30, 18), Vector2i(60, 36)), float(arg("thin", 0.5)))
 	town.clear_streets()
 	set_era(0)
-	col.add_colonists(int(arg("people", 14)))
+	col.add_colonists(int(arg("people", 20)))
 	note("town sites=%d streets=%d" % [town.sites.size(), town.runs.size()])
 	reveal(col.home, 60)
 	hero_to(Vector2(col.home) + Vector2(1.5, 2.5))
@@ -47,11 +48,11 @@ func frame(i: int) -> void:
 	for e in [[0.4, "firearms"], [0.8, "motor_vehicles"]]:       # new ages: the roofs change
 		if t >= e[0] and not col.tech.has(e[1]) and int(arg("era", 2)) >= (1 if e[0] < 0.5 else 2):
 			cheat("unlock_tech", [e[1]])
-	if i % 12 == 0 and col.agents.size() < int(arg("most", 90)) and t > 0.0:
-		col.add_colonists(4)
-	if i % 20 == 0:
+	if i % 10 == 0 and col.agents.size() < int(arg("most", 150)) and t > 0.0:
+		col.add_colonists(6)
+	if i % 20 == 0 and t > 0.6:            # hands build first, the workshops fill up later
 		town.staff()
-	sim.storm_t = 0
+	calm_sky()
 	for k in tpf - 1:
 		sim.step()
 	sim.events.clear()

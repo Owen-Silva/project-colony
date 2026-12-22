@@ -66,12 +66,15 @@ func _setup_fire() -> void:
 	var id: int = col.place_checked("campfire", f.x, f.y)
 	note("fire %d at %s" % [id, f])
 	hero_to(Vector2(f) + Vector2(-1.6, 1.3))
-	run(60)
-	sim.day_time = Defs.NIGHT_START + int(arg("dt", -350))
 	var b = col.building(id)
 	var full: int = Defs.build_of(b) * 100
-	b.progress = maxi(int(b.progress), full - int(arg("left", 60)) * 100)   # nearly built: the settlers finish it on camera
-	run(int(arg("pre", 280)))
+	var k := 0                    # by day the settlers bring the wood and build it nearly up; they finish it on camera
+	while not b.done and int(b.progress) < full - int(arg("left", 110)) * 100 and k < 4000:
+		sim.step()
+		k += 1
+	note("built up in %d ticks" % k)
+	calm_sky()
+	sim.day_time = Defs.NIGHT_START + int(arg("dt", -350))
 	note("fire done=%s progress %d of %d" % [b.done, int(b.progress), full])
 	if not b.done and arg("force") != "":
 		col.debug_complete(id)

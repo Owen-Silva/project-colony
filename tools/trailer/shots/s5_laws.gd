@@ -9,7 +9,8 @@ func setup() -> void:
 	_part = arg("part", "charter")
 	frames = int(arg("frames", 120))
 	if _part == "charter":
-		grow(int(arg("people", 110)), 1200)
+		grow(int(arg("people", 0)), 1200)
+		_stores()
 		at_day(float(arg("day", 0.3)))
 		var hall := 0
 		for b in col.buildings:
@@ -34,6 +35,20 @@ func setup() -> void:
 		main.hud_hidden = false
 		_clean()
 		main.press_menu(main.menus.slot_of("economy"))
+
+## The survival rules again, and the stock of a town that has been working for a while instead of a sandbox's ten thousands.
+func _stores() -> void:
+	cheat("sandbox", ["off"])
+	run(1)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	for r in col.stock.size():
+		var want := rng.randi_range(60, 900)
+		if String(Defs.RES_IDS[r]) in ["logs", "stone", "planks", "bread", "food", "wheat"]:
+			want = rng.randi_range(500, 1800)
+		if int(col.stock[r]) > want:
+			col.withdraw(r, int(col.stock[r]) - want)
+	run(30)
 
 func _clean() -> void:
 	no_cards()

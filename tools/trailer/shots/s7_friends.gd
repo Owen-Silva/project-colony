@@ -9,6 +9,7 @@ const CourierRoute = preload("res://sim/courier_route.gd")
 
 func setup() -> void:
 	frames = int(arg("frames", 180))
+	focus = Vector2(float(arg("gx", 0)), float(arg("gy", 2.5)))
 	grow()
 	main.add_debug_players(sim, 2)
 	sim.enqueue(Commands.player_names(sim.tick, 0, arg("me", "Rowan"), "", 0))
@@ -37,7 +38,7 @@ func setup() -> void:
 	note("letter said %s" % str(sim.events).left(300))
 	_courier(int(arg("left", 200)))
 	_at = _goal + Vector2(2.0 * _side, -1.5)
-	look(_at, float(arg("zoom", 2)))
+	look(_at, float(arg("zoom", 3)))
 
 ## Setup only: the letter left its colony long ago; its courier now has `left` ticks of road to go.
 func _courier(left: int) -> void:
