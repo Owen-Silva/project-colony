@@ -170,9 +170,10 @@ void fragment() {
 	g = mix(g, c * vec3(1.18, 1.10, 0.96) + light_col.rgb * 0.20 * dark, emis);
 	g += light_col.rgb * halo * dark * 0.40;
 	if (rain > 0.001) {
-		// storm: greyer, dimmer, then falling streaks (wind-slanted, two speeds)
+		// storm: greyer, dimmer, then falling streaks (wind-slanted, two speeds). The dimming fades out as the night
+		// comes (none left at night_overlay.gd MAX_DARK): stacked on the night it turned the ground nearly black.
 		float rl = dot(g, vec3(0.299, 0.587, 0.114));
-		g = mix(g, vec3(rl) * vec3(0.80, 0.87, 0.98), 0.38 * rain) * (1.0 - 0.18 * rain);
+		g = mix(g, vec3(rl) * vec3(0.80, 0.87, 0.98), 0.38 * rain) * (1.0 - 0.18 * rain * max(0.0, 1.0 - dark / 0.65));
 		vec2 p = v_px / rain_scale;
 		p.x += p.y * wind_tilt;
 		float colx = floor(p.x / 7.0);

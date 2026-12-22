@@ -62,6 +62,17 @@ func test_sun_view_forced_kinds(t) -> void:
 		t.check(want[k], "forced %s reaches its own uniform (rain %.2f snow %.2f fog %.2f tilt %.2f)" % [k, wv.rain, wv.snow, wv.fog, wv.wind_tilt])
 	WeatherView.force = ""
 
+## A storm's own dimming is gone at full night (stacked, the ground was nearly black): the shader's fade ends exactly
+## at the darkness night_overlay.gd feeds it at midnight. Change MAX_DARK and grade.gdshader's rain block together.
+func test_sun_view_storm_dim_fades_at_night(t) -> void:
+	var code: String = (load("res://game/art/grade.gdshader") as Shader).code
+	var re := RegEx.create_from_string("0\\.18 \\* rain \\* max\\(0\\.0, 1\\.0 - dark / ([0-9.]+)\\)")
+	var m := re.search(code)
+	t.check(m != null, "grade.gdshader: the storm's dimming fades with the night")
+	if m != null:
+		t.check(is_equal_approx(m.get_string(1).to_float(), Night.MAX_DARK),
+			"the fade ends at %s, full night is %s" % [m.get_string(1), Night.MAX_DARK])
+
 func test_sun_view_map_lut(t) -> void:
 	var noon := MapSun.lut_color(Defs.NIGHT_START / 2)
 	var dusk := MapSun.lut_color(Defs.NIGHT_START - 450)
