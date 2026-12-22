@@ -14,6 +14,7 @@ const Px = preload("res://game/art/px.gd")
 const B = preload("res://game/art/recipes/buildings.gd")
 const LA = preload("res://game/art/levels_art.gd")
 const WA = preload("res://game/art/works_art.gd")
+const TA = preload("res://game/art/towers_art.gd")
 
 const SEED := 20261205
 const W := 104
@@ -95,6 +96,8 @@ static func image_for(name: String, seed: int = SEED) -> Image:
 		return _l1(kind, seed) if NEW_L1.has(kind) else _finish(WA.l1(kind, seed, acc))
 	if fam == "works" and (l == 2 or l == 3 or l == 5):
 		return _finish(WA.block(l, kind, seed, acc))
+	if TA.drawn(fam, l):
+		return _finish(TA.image(fam, l, kind, seed, acc))
 	if LA_FAM.has(fam) and LA.drawn(LA_FAM[fam]).has(l):
 		var la_im: Image = LA.image(LA_FAM[fam], l, seed, acc if fam == "works" else [], kind if fam == "works" else "")
 		if la_im != null:

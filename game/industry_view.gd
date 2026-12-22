@@ -32,6 +32,7 @@ const WEAR_SHOWN := 40              # badge from this wear (a hauler brings a pa
 const CELL := 1024.0                # wire region size (px): one CanvasItem per cell, culled by the renderer
 const CULL_MARGIN := 160.0          # px around the view where FX stay shown
 const GEN_STACK := Vector2(16, -92) # coal_generator stack-top centre from its origin (industry.gd stack cap)
+const GEN_CLEAN := 7                # from this level the generator is a fusion ring: no stack, no smoke
 const SMELTER_STACK := Vector2(0, -93)
 ## The furnace top of the smelter art at each higher level (works_art.gd / levels_art.gd works_sig), from the origin.
 const SMELTER_STACKS := {2: Vector2(36, -74), 3: Vector2(38, -90), 4: Vector2(-26, -112), 5: Vector2(38, -106),
@@ -283,8 +284,9 @@ func _apply(e: Dictionary, b: Dictionary, fire: int, wear: int, wind: int) -> vo
 					e.pile.visible = res >= 0
 		"coal_generator":
 			lit = not burning and int(b.get("fuel", 0)) > 0
-			glow = "building/coal_generator.glow"
-			_stack(e, "stack", "fx/gen_smoke", GEN_STACK, lit and int(b.get("pw", 0)) > 0)
+			var gl := Levels.lv(b)
+			glow = "building/coal_generator.glow" if gl <= 1 else ""     # the glow is the L1 plant's own shape
+			_stack(e, "stack", "fx/gen_smoke", GEN_STACK, gl < GEN_CLEAN and lit and int(b.get("pw", 0)) > 0)
 		"smelter":
 			lit = not burning and _working.get(b.id, -1) == _gen
 			var sl := Levels.lv(b)
