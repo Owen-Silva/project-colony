@@ -19,6 +19,7 @@ class GridColony:
 	var power
 	var tick := 0
 	var storm_now := false
+	var wx_on := false   # as in sim/colony.gd: power.gd asks it for the wind (sun-l3); off = the old planet-wide storm
 	var _bld_epoch := 0
 	func is_road(_x: int, _y: int) -> bool:
 		return true

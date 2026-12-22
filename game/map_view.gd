@@ -1141,6 +1141,7 @@ class Regions extends RefCounted:
 	var ex                     # sim.explore (null: a sim without exploration = everything shown)
 	var fog_updates := 0       # fog texture uploads (debug/bench)
 	var ore_updates := 0       # deposit textures re-uploaded (tests)
+	var _spare_meshes: Array[ArrayMesh] = []   # empty ore meshes, kept alive for what still draws them (_ore_mesh)
 	var resets := 0            # reset() calls (the world fog's cache starts over)
 	var fog_log = null         # world fog (lane world-fog2): {} -> chunk key: mask of explored cells changed since
 	                           # its last read (bit = cy * 8 + cx; -1 = the whole chunk). null = off
@@ -1188,7 +1189,10 @@ class Regions extends RefCounted:
 
 	## The region's ore as one mesh in tiles (a quad per rect of reg[8], drawn with the deposit texture). The layer
 	## was a second full pass over the map, nearly all of it transparent: it cost as much as the terrain itself.
-	static func _ore_mesh(by_chunk: Dictionary) -> ArrayMesh:
+	## A drawn CanvasItem holds only the mesh's RID, and it draws that again until its next redraw (the minimap, the
+	## map under a cover). So a mesh that was handed out never dies while this cache lives: a restamp refills it in
+	## place, and one that is no longer needed waits empty in _spare_meshes (a freed one = "mesh is null" errors).
+	func _ore_mesh(by_chunk: Dictionary, m: ArrayMesh) -> ArrayMesh:
 		var v := PackedVector2Array()
 		var uv := PackedVector2Array()
 		var ix := PackedInt32Array()
@@ -1201,14 +1205,19 @@ class Regions extends RefCounted:
 					v.append(c)
 					uv.append(c / REGION)
 				ix.append_array([k, k + 1, k + 2, k, k + 2, k + 3])
+		if m != null:
+			m.clear_surfaces()
 		if v.is_empty():
+			if m != null:
+				_spare_meshes.append(m)
 			return null
+		if m == null:
+			m = ArrayMesh.new() if _spare_meshes.is_empty() else _spare_meshes.pop_back()
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = v
 		arr[Mesh.ARRAY_TEX_UV] = uv
 		arr[Mesh.ARRAY_INDEX] = ix
-		var m := ArrayMesh.new()
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		return m
 
@@ -1254,6 +1263,10 @@ class Regions extends RefCounted:
 		ex = p_sim.get("explore") if p_sim != null else null
 		if ex != null and _mp(p_sim):     # MP-VIEW: my fog (N=1: the sim's explore, as before)
 			ex = MeView.explore(p_sim, me)
+		for reg: Array in regions.values():
+			if reg[9] != null:
+				reg[9].clear_surfaces()
+				_spare_meshes.append(reg[9])
 		regions.clear()
 		built.clear()
 		pending.clear()
@@ -1435,7 +1448,7 @@ class Regions extends RefCounted:
 					(reg[3] as ImageTexture).update(reg[2])
 					ore_updates += 1
 			if ore.get(rk, false):
-				reg[9] = _ore_mesh(reg[8])
+				reg[9] = _ore_mesh(reg[8], reg[9])
 
 	## The chunk's biome ids into the region image's lower half (the palette row per tile; view only). A chunk in
 	## one biome (most of them) is one fill_rect; gen 1 worlds (no biome layer, every tile TEMPERATE) keep the
