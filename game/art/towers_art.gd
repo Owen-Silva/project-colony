@@ -420,7 +420,7 @@ static func _farm7(seed: int) -> Image:
 		var y := foot - f * 17
 		var hw := _spire_hw(sh - (y - 14))
 		_spire_tray(t, 52 - hw + 2, y, hw * 2 - 4, f, seed)
-	_spire_garden(t, foot - 14 * 17, tip, sh, seed)
+	_spire_garden(t, foot - 14 * 17, tip, sh)
 	B._stamp(im, t)
 	_spire_ribs(im, tip, sh, foot)
 	for k: int in [5, 10]:                       # two belts of trees round the shaft
@@ -456,7 +456,7 @@ static func _spire_tray(t: Image, x: int, foot: int, w: int, f: int, seed: int) 
 			Px.rect(t, x + i * 4 + 1, foot - 4, 1, 7, P.LEAF[2])
 
 ## The greenhouse in the point: trees on a lawn behind pale panes.
-static func _spire_garden(t: Image, foot: int, tip: int, sh: int, _seed: int) -> void:
+static func _spire_garden(t: Image, foot: int, tip: int, sh: int) -> void:
 	for y in range(tip, foot):
 		var hw := _spire_hw(sh - y)
 		if hw < 1:
@@ -469,8 +469,10 @@ static func _spire_garden(t: Image, foot: int, tip: int, sh: int, _seed: int) ->
 	for q: Array in [[-12, 9, 6], [12, 8, 6], [1, 17, 9]]:   # x from the middle, trunk height, crown radius
 		Px.rect(t, 52 + q[0], foot - q[1], 2, q[1] - 3, P.WOOD[1])
 		Px.shaded_ellipse(t, 53.0 + q[0], float(foot - q[1] - 3), float(q[2]), q[2] + 1.0, P.LEAF, 1, 4)
-	Px.rect(t, 48, foot - 30, 9, 2, LIT)
-	Px.rect(t, 48, foot - 30, 9, 1, LIT_HI)
+	for x: int in [46, 59]:                      # two garden lamps on the lawn
+		Px.rect(t, x, foot - 9, 1, 6, P.INK_SOFT)
+		Px.rect(t, x - 1, foot - 12, 3, 3, LIT)
+		Px.rect(t, x - 1, foot - 12, 3, 1, LIT_HI)
 
 ## The white frame: two edge ribs and two inner ones that follow the outline up to the point.
 static func _spire_ribs(im: Image, tip: int, sh: int, foot: int) -> void:
@@ -654,7 +656,7 @@ static func _storage7(seed: int) -> Image:
 	var pod := fb - 42                           # top of the podium, of the wide block, of the narrow one
 	var low := pod - 100
 	var up := low - 66
-	_hub_deck(im, up - 6, seed)
+	_hub_deck(im, up - 6)
 	_hub_block(im, 19, up, 66, 4, seed + 1)
 	_drone_deck(im, 1, 20, low - 20, P.CLOTH_RED)
 	_drone_deck(im, 84, 103, low - 38, P.WHEAT)
@@ -729,7 +731,7 @@ static func _drone_deck(im: Image, x0: int, x1: int, y: int, crate: Array) -> vo
 	LA._drone(im, clampi((x0 + x1) / 2, 11, 92), y - 13, [])
 
 ## The round landing deck: a white saucer on a flared neck, a control cab, two pads and drones coming and going.
-static func _hub_deck(im: Image, y: int, _seed: int) -> void:
+static func _hub_deck(im: Image, y: int) -> void:
 	var n := B._lay(im)
 	Px.poly(n, B._pv([22, y + 2, 82, y + 2, 74, y + 12, 30, y + 12]), CERAMIC[2])
 	Px.poly(n, B._pv([22, y + 2, 46, y + 2, 46, y + 12, 30, y + 12]), CERAMIC[3])
