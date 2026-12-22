@@ -18,6 +18,11 @@ extends RefCounted
 ##   things behind them and the cut-away view.
 ## - pick(p): a click on a tower's upper body finds the tower by an alpha test on the CPU copy of its image.
 ##
+## - Early loading (towers-t3): nothing culls a tower by its foot, so what popped in was the ART: a lower level's sprite
+##   standing in until the worker had drawn the right one. _look_ahead() asks before it shows: the L6 / L7 sprites of
+##   the kinds my colony has from the moment their research card is started or queued, and a rival's buildings while
+##   the fog still hides them. When many wait (a load), the ones nearest the screen are drawn first (_nearness()).
+##
 ## Hooks (game/colony_view.gd): levels_view = LevelsView.new(self) in _init; attach(shadows) in attach; begin() /
 ## end(delta) around the building pass of update_sprites; level_of(b) / key(b) / made() / track() / freed(id) in
 ## the building entry code. The fade's extra points and the cut-away toggle are reachable for other lanes as
@@ -30,6 +35,7 @@ const LL = preload("res://game/art/levels_ladder.gd")
 const P = preload("res://game/art/palette.gd")
 const TallFade = preload("res://game/tall_fade.gd")
 const KeyMask = preload("res://game/key_mask.gd")
+const MeView = preload("res://game/me_view.gd")
 const TPX := Defs.TILE_PX
 
 var view                      # game/colony_view.gd
@@ -45,6 +51,11 @@ var _tall := {}               # the entries of _lv that fade and cut (art over T
 var scaffolds := 0            # scaffolds up now (tests, bench)
 var _up := {}                 # building id -> its Scaffold (any level, plain or level sprite)
 var puffs_made := 0           # dust puffs started (tests)
+const AHEAD_N := 24           # buildings _look_ahead() checks a frame (a round of 1000 takes under a second)
+const AHEAD_CARDS := {6: "skyscrapers", 7: "arcologies"}   # level -> the research card that opens it (sim/levels.gd GATE)
+const ROOF_PX := 420.0        # px over the foot a tower not drawn yet may reach (_nearness)
+var _ahead_pid := 0           # _look_ahead()'s place: player, building
+var _ahead_i := 0
 
 func _init(p_view = null) -> void:
 	view = p_view
@@ -80,10 +91,15 @@ func reset() -> void:
 	fade.clear()
 	_up.clear()
 	scaffolds = 0
+	_ahead_pid = 0
+	_ahead_i = 0
 
 ## Before the building pass: adopt finished level sprites, start the next build (never blocks).
 func begin() -> void:
 	if atlas != null:
+		_look_ahead()
+		if atlas.crowded():
+			atlas.near = _nearness()
 		atlas.pump()
 
 ## After the building pass: the shadow record (only if something changed), the dust and the fade.
@@ -102,6 +118,74 @@ func feed_mask(mat: ShaderMaterial, cam: Vector2, zoom: float, vs: Vector2) -> v
 	var on = mat.get_shader_parameter("keyed_on") if mat != null else null
 	if atlas != null and on != null and int(on) > 0:
 		mask.feed(mat, _lv, atlas.stamps, cam, zoom, vs)
+
+## The levels whose card tech is researching, has queued or has done, 6 and up.
+static func ahead_levels(tech) -> Array:
+	var out: Array = []
+	if tech != null:
+		for l: int in AHEAD_CARDS:
+			var card: String = AHEAD_CARDS[l]
+			if tech.current == card or tech.queue.has(card) or tech.done.has(card):
+				out.append(l)
+	return out
+
+## Ask for sprites before they show, AHEAD_N buildings a frame: mine at the levels being researched, a rival's still in
+## the fog at the level it stands at (everything drawn asks for its own, in key()).
+func _look_ahead() -> void:
+	var sim = view.get("sim") if view != null else null
+	if sim == null:
+		return
+	var mp := MeView.is_mp(sim)
+	var me: int = int(view.me) if mp else 0
+	if _ahead_pid >= sim.players.size():
+		_ahead_pid = 0
+		_ahead_i = 0
+	var pid := _ahead_pid
+	var col = sim.players[pid].colony if mp else sim.colony
+	var lvs: Array = ahead_levels(col.tech) if col != null and pid == me else []
+	if col == null or (pid == me and lvs.is_empty()):
+		_ahead_pid += 1
+		_ahead_i = 0
+		return
+	var stop := mini(_ahead_i + AHEAD_N, col.buildings.size())
+	while _ahead_i < stop:
+		var b: Dictionary = col.buildings[_ahead_i]
+		_ahead_i += 1
+		var kind := String(b.kind)
+		if not Levels.has_levels(kind):
+			continue
+		if pid == me:
+			for l: int in lvs:
+				if l <= Levels.max_level(kind):
+					_ask(kind, l)
+		elif not view._bld.has(b.id) and level_of(b) > 0:
+			_ask(kind, level_of(b))
+	if _ahead_i >= col.buildings.size():
+		_ahead_pid += 1
+		_ahead_i = 0
+
+func _ask(kind: String, l: int) -> void:
+	var n := LevelsAtlas.wanted(Levels.family(kind), l, kind)
+	if n.begins_with("lv/"):
+		atlas.request(n)
+
+## Every sprite a building on the map waits for -> how far that building is from the screen (px, 0 = any part of it may
+## be on screen: a foot below the edge counts by its roof).
+func _nearness() -> Dictionary:
+	var out := {}
+	if view == null or not view.is_inside_tree():
+		return out
+	var scr: Rect2 = view.get_canvas_transform().affine_inverse() * view.get_viewport().get_visible_rect()
+	for id in view._bld:
+		var e: Dictionary = view._bld[id]
+		var n := String(e.wt)
+		if n == "" or e.s == null:
+			continue
+		var p: Vector2 = e.s.global_position
+		var dx := maxf(0.0, maxf(scr.position.x - p.x - 48.0, p.x - 48.0 - scr.end.x))
+		var dy := maxf(0.0, maxf(scr.position.y - p.y, p.y - ROOF_PX - scr.end.y))
+		out[n] = minf(float(out.get(n, INF)), maxf(dx, dy))
+	return out
 
 ## Tests / tools: build every level sprite asked for so far, now.
 func flush() -> void:
