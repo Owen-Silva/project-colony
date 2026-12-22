@@ -56,7 +56,8 @@ static func _seat(client, me: int) -> Seat:
 	c.ui = client.ui
 	c.desk = client.desk
 	c.me = me
-	c.desk.open(me, -1, "civs")
+	c.ui.open_deals(-1)              # what the Letters button and main.open_diplomacy do
+	c.desk.show_civ()
 	c.tick()
 	return c
 
