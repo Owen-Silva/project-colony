@@ -132,6 +132,13 @@ func scene_test_server_app_lands_hosts_stops(t) -> void:
 	t.check(store.load_sim(id, back) == "" and back.seed == 2468, "the saved world loads (seed %d)" % back.seed)
 	t.check(FileAccess.file_exists(store.world_dir(id) + "mp.json"), "mp.json next to the world's save")
 	t.check(m.sim == s.sim and m.world_id == id and not bool(s.sim.paused), "main.sim / world_id are the server's world, not paused")
+	# a new invite code (a ban makes one too) must not leave the dead one in ready_line (join-3)
+	var first := String(s.net.code)
+	s.net.rotate_code()
+	_frames(s, 1)
+	t.check(String(s.net.code) != first and not s.ready_line.contains(first) and s.ready_line == ServerMain.READY_LINE % [port, id, s.net.code]
+		and s._shown_code == String(s.net.code), "after a new code: %s" % s.ready_line)
+	t.check(ServerMain.CODE_LINE % ["w1", "ABCD-EFGH"] == "COLONY SERVER NEW CODE world=w1 code=ABCD-EFGH", "the line it prints")
 	var code := String(s.net.code)
 	# Stop (the admin's Stop server: the session's stop_requested; else server_main.stop()).
 	if s.net.has_method("stop_server"):

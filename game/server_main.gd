@@ -31,6 +31,7 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const Backup = preload("res://game/server_backup.gd")   # lane server-prep: dated copies, restore, repair after a crash
 
 const READY_LINE := "COLONY SERVER READY port=%d world=%s code=%s"
+const CODE_LINE := "COLONY SERVER NEW CODE world=%s code=%s"   # after READY, each time the code changed (a ban, the admin's New code)
 const EXIT_OK := 0
 const EXIT_PORT := 2
 const EXIT_WORLD := 3
@@ -52,7 +53,8 @@ var state := ""                # "" starting, "ready" hosting, "stopping" saved 
 var exit_code := -1            # the code passed to quit (-1 = still running)
 var _lock_dir := ""            # lane sm2-lock: the world folder whose WorldLock this server holds
 var why := ""                  # why it could not start ("" = it did)
-var ready_line := ""
+var ready_line := ""           # the READY line; its code follows a change (printed once: a change prints CODE_LINE)
+var _shown_code := ""          # the invite code last printed
 var saves := 0                 # how many saves ran (tests)
 var save_error := ""           # the last save's error ("" = saved)
 var stop_flush_ms := -1        # -1 = STOP_FLUSH_MS on a real launch, 0 in tests (no wait; the 3 frames still apply)
@@ -180,9 +182,18 @@ func start() -> int:
 	state = "ready"
 	_colonies = sim.players.size()
 	_was_idle = _idle()
-	ready_line = READY_LINE % [port, world_id, String(net.code)]
+	_shown_code = String(net.code)
+	ready_line = READY_LINE % [port, world_id, _shown_code]
 	print(ready_line)
 	return -1
+
+## A ban or the admin's New code changed the invite code: the log must not leave the dead one as the last word.
+func _show_code() -> void:
+	if net == null or String(net.code) == _shown_code:
+		return
+	_shown_code = String(net.code)
+	ready_line = READY_LINE % [port, world_id, _shown_code]
+	print(CODE_LINE % [world_id, _shown_code])
 
 func _repair(store) -> void:
 	for line in Backup.repair(store.world_dir(world_id)):
@@ -238,6 +249,7 @@ func _process(delta: float) -> void:
 		return
 	if state != "ready":
 		return
+	_show_code()
 	_look_t += delta
 	if _look_t >= STOP_LOOK_S:
 		_look_t = 0.0
