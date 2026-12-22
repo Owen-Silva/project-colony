@@ -9,7 +9,8 @@ const CourierRoute = preload("res://sim/courier_route.gd")
 
 func setup() -> void:
 	frames = int(arg("frames", 180))
-	focus = Vector2(float(arg("gx", 0)), float(arg("gy", 2.5)))
+	focus = Vector2(float(arg("gx", 6)), float(arg("gy", 5)))
+	crew = 1
 	grow()
 	main.add_debug_players(sim, 2)
 	sim.enqueue(Commands.player_names(sim.tick, 0, arg("me", "Rowan"), "", 0))
@@ -19,7 +20,7 @@ func setup() -> void:
 	at_day(float(arg("day", 0.3)))
 	calm()
 	_side = 1 if land_on(1) >= land_on(-1) else -1
-	_goal = Vector2(home) + Vector2(float(arg("gx", 0)), float(arg("gy", 2.5)))
+	_goal = Vector2(home) + focus
 	hero_to(_goal + Vector2(-0.8 * _side, 0))
 	var f = sim.players[1].hero
 	var from := _goal + Vector2(float(arg("from", 13)) * _side, 0.0)

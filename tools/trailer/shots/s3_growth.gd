@@ -17,7 +17,7 @@ func setup() -> void:
 	tpf = int(arg("tpf", 240))
 	main.prefs.citizens = false
 	land(int(arg("seed", 4242)), {"world_type": "sandbox", "sandbox_start": "empty", "instant_build": false})
-	last = frames - int(arg("tail", 40))            # the town is up a little before the end
+	last = frames - int(arg("tail", 6))            # the town is up a little before the end
 	town = Town.new(sim, col.home, int(arg("plan", 7)))
 	town.plan(int(arg("streets", 99)))
 	field(Rect2i(col.home - Vector2i(30, 18), Vector2i(60, 36)), float(arg("thin", 0.5)))
@@ -36,6 +36,9 @@ func frame(i: int) -> void:
 	if i == 3:
 		for e in CAMP:
 			main._enq(Commands.place(sim.tick, e[0], posmod(col.home.x + e[1], Defs.WORLD_W), col.home.y + e[2]))
+	if i == 30:                              # who has nothing to build goes and clears the wood
+		work_area("chop", col.home + Vector2i(-29, -16), col.home + Vector2i(-9, 16))
+		work_area("chop", col.home + Vector2i(9, -16), col.home + Vector2i(27, 16))
 	var t := clampf(float(i - 40) / float(last - 40), 0.0, 1.0)
 	var w := t * t * 0.55 + t * 0.45                 # the town grows faster and faster
 	while _street < int(ceilf(w * town.runs.size())):
@@ -46,9 +49,9 @@ func frame(i: int) -> void:
 		main._enq(Commands.place(sim.tick, q.kind, posmod(q.at.x, Defs.WORLD_W), q.at.y))
 		_site += 1
 	for e in [[0.4, "firearms"], [0.8, "motor_vehicles"]]:       # new ages: the roofs change
-		if t >= e[0] and not col.tech.has(e[1]) and int(arg("era", 2)) >= (1 if e[0] < 0.5 else 2):
+		if t >= e[0] and not col.tech.has(e[1]) and int(arg("era", 1)) >= (1 if e[0] < 0.5 else 2):
 			cheat("unlock_tech", [e[1]])
-	if i % 10 == 0 and col.agents.size() < int(arg("most", 150)) and t > 0.0:
+	if i % 10 == 0 and col.agents.size() < int(arg("most", 90)) and t > 0.0:
 		col.add_colonists(6)
 	if i % 20 == 0 and t > 0.6:            # hands build first, the workshops fill up later
 		town.staff()

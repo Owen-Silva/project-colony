@@ -5,6 +5,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
+const Orders = preload("res://sim/orders.gd")
 const Prewarm = preload("res://game/prewarm.gd")
 const T = Defs.Terrain
 const VIEW := Vector2(1920, 1080)
@@ -191,6 +192,10 @@ func scout(from: Vector2i, r: int, grid: int, box: Vector2i, score: Callable, wa
 			if out.size() >= want:
 				break
 	return out
+
+## An open work area through the game's own command: whoever has nothing else to do goes and works there.
+func work_area(kind: String, a: Vector2i, b: Vector2i) -> void:
+	sim.enqueue(Orders.cmd_area(sim.tick, kind, posmod(a.x, Defs.WORLD_W), a.y, posmod(b.x, Defs.WORLD_W), b.y))
 
 ## The corner cards that explain the game to a new player ("Controls", "Your first steps", goals), out of the picture.
 func no_cards() -> void:

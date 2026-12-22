@@ -11,6 +11,7 @@ func setup() -> void:
 	frames = int(arg("frames", 120))
 	tpf = int(arg("tpf", 8 if dusk else 1))
 	fires = 10 if dusk else 4
+	crew = 0 if dusk else 4
 	focus = Vector2(float(arg("dx", 0)), float(arg("dy", 1)))
 	grow()
 	at_day(float(arg("day", 0.655 if dusk else 0.3)))

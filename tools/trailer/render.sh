@@ -16,15 +16,15 @@ printf '[display]\n\nwindow/size/viewport_width=1920\nwindow/size/viewport_heigh
 mkdir -p $OUT/stills $OUT/logs
 timeout 900 $G --headless --path . --import >$OUT/logs/import.log 2>&1
 echo "TRAILER: import rc=$?"
-BAD=0
+BAD=0; BROKEN=" "
 # every script parses before anything is rendered (a typo in one shot shows in the first minute)
 for f in tools/trailer/*.gd tools/trailer/shots/*.gd; do
 	timeout 120 $G --headless --path . --check-only -s "$f" >/tmp/check.log 2>&1
 	if grep -qE "Parse Error|Compile Error|SCRIPT ERROR" /tmp/check.log; then
-		echo "TRAILER: PARSE $f"; grep -m 6 -A2 -E "Parse Error|Compile Error" /tmp/check.log | cut -c1-240; BAD=1
+		echo "TRAILER: PARSE $f"; grep -m 6 -A2 -E "Parse Error|Compile Error" /tmp/check.log | cut -c1-240; BAD=1; BROKEN="$BROKEN$(basename "$f" .gd) "
 	fi
 done
-run_godot() { timeout "${SHOT_TIMEOUT:-2400}" xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 \
+run_godot() { timeout "${SHOT_TIMEOUT:-600}" xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 \
 	--resolution 1920x1080 --fixed-fps 30 "$@"; }
 if [ "$MODE" = scout ]; then
 	timeout 2400 $G --headless --path . -s tools/trailer/scout.gd -- "$@" 2>&1 | grep -E "SCOUT|SCRIPT ERROR|Parse"
@@ -42,6 +42,7 @@ for SPEC in "$@"; do
 	S=$1; shift
 	for w in "$@"; do case $w in tag=*) TAG="_${w#tag=}" ;; --*) EXTRA+=("$w") ;; *) FRAMES=$w ;; esac; done
 	NAME=$S$TAG
+	case "$BROKEN" in *" $S "*|*" shot_base "*|*" town_shot "*|*" town "*|*" shoot "*) echo "TRAILER: $NAME skipped, its script does not parse"; BAD=1; continue ;; esac
 	LOG=$OUT/logs/$NAME.log
 	T0=$(date +%s)
 	if [ "$MODE" = stills ]; then

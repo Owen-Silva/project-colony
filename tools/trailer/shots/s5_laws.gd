@@ -9,7 +9,8 @@ func setup() -> void:
 	_part = arg("part", "charter")
 	frames = int(arg("frames", 120))
 	if _part == "charter":
-		grow(int(arg("people", 0)), 1200)
+		crew = 1
+		grow(int(arg("people", 68)), 1200)
 		_stores()
 		at_day(float(arg("day", 0.3)))
 		var hall := 0
@@ -43,9 +44,8 @@ func _stores() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 11
 	for r in col.stock.size():
-		var want := rng.randi_range(60, 900)
-		if String(Defs.RES_IDS[r]) in ["logs", "stone", "planks", "bread", "food", "wheat"]:
-			want = rng.randi_range(500, 1800)
+		var want := int({"logs": 320, "stone": 280, "food": 260, "planks": 180, "wheat": 160, "bread": 140}.get(
+			String(Defs.RES_IDS[r]), rng.randi_range(18, 80)))
 		if int(col.stock[r]) > want:
 			col.withdraw(r, int(col.stock[r]) - want)
 	run(30)

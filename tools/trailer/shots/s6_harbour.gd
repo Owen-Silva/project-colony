@@ -53,13 +53,14 @@ func _far_harbour(a: Dictionary) -> int:
 			var way := _way(a.berth, sim.transport.ports[id].berth, DT.V_SHIP)
 			note("far harbour %s d=%.0f way=%d" % [q[1], q[0], way.size()])
 			if not way.is_empty():
-				_line(int(town.port_a), id, DT.V_SHIP, ["planks", "stone"], way, int(arg("ships", 3)))
+				_line(int(town.port_a), id, DT.V_SHIP, ["planks", "stone"], way, int(arg("ships", 5)))
 				return id
 	note("no far harbour, spots=%d" % spots.size())
 	return 0
 
 func setup() -> void:
 	frames = int(arg("frames", 180))
+	crew = 2
 	grow()
 	var tr = sim.transport
 	town.port_a = tr.port_of_building(int(town.port_ids.get("harbour", 0)))
@@ -72,13 +73,13 @@ func setup() -> void:
 	_far_harbour(a)
 	var barge: Vector2i = town.port("dock", Vector2i(a.berth) + Vector2i(0, 9), 14)
 	if arg("air", "1") != "":
-		var p1 := airport(home + Vector2i(int(arg("ax", -36)), int(arg("ay", -14))))
-		var p2 := airport(home + Vector2i(int(arg("bx", 36)), int(arg("by", 18))))
+		var p1 := airport(home + Vector2i(int(arg("ax", 6)), int(arg("ay", -36))))
+		var p2 := airport(home + Vector2i(int(arg("bx", 8)), int(arg("by", 36))))
 		if p1 != 0 and p2 != 0 and p1 != p2:
 			_line(tr.port_of_building(p1), tr.port_of_building(p2), DT.V_CARGO_PLANE, ["cloth", "bread"], [], 3)
 	note("dock %s said %s" % [barge, str(sim.events).left(200)])
 	# Let the lines run until a ship is `left` ticks out, and (at best) a plane passes over during the shot.
-	var left := int(arg("left", 130))
+	var left := int(arg("left", 170))
 	var best := -1
 	var t0: int = sim.tick
 	var ship: Dictionary = {}
@@ -105,7 +106,7 @@ func setup() -> void:
 	reveal(Vector2i(from), 50)
 	reveal(a.berth, 60)
 	var side := (from - Vector2(a.berth)).normalized()
-	_at = Vector2(a.berth) + side * float(arg("out", 4)) + Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
+	_at = Vector2(a.berth) + side * float(arg("out", 4)) + Vector2(float(arg("dx", 4)), float(arg("dy", 2)))
 	_pan = Vector2(signf(-side.x) if absf(side.x) > 0.3 else 1.0, 0)
 	look(_at, float(arg("zoom", 2)))
 

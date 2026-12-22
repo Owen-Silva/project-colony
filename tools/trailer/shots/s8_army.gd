@@ -24,12 +24,12 @@ func setup() -> void:
 	at_day(float(arg("day", 0.3 if _part == "march" else 0.5)))
 	calm()
 	# The wall stands across the main street on the land side.
+	var g := _g
 	var y0 := home.y - 13
 	var y1 := home.y + 17
 	field(Rect2i(_wall_x - 3, y0, 7, y1 - y0 + 1), 0.0)
 	field(Rect2i(_wall_x - 30 if _in > 0 else _wall_x, home.y - 16, 30, 36), float(arg("leave", 0.1)))
 	field(Rect2i(mini(_wall_x, _wall_x - _in * 40), g - 1, 41, 4), 0.0)       # the road out
-	var g := _g
 	run(1)
 	# The game's own wall command, piece by piece: the gate first, then the street through it, then the wall.
 	_piece(g, "stone_gate")

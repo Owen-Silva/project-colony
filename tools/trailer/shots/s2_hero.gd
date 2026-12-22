@@ -5,6 +5,7 @@ extends "res://tools/trailer/shot_base.gd"
 var _at: Vector2
 var _tree: Vector2i
 var _dir := Vector2.RIGHT
+var _tpf := 1
 
 func setup() -> void:
 	main.prefs.citizens = false
@@ -22,9 +23,7 @@ func _setup_tree() -> void:
 		for x in range(h.x - 45, h.x + 46):
 			if calm_air(Vector2i(x, y), 14) < 0.99:
 				continue
-			if terrain(x, y) != T.FOREST or terrain(x - 1, y) != T.GRASS or terrain(x - 2, y) != T.GRASS or \
-					terrain(x + 1, y) != T.GRASS or terrain(x, y + 1) != T.GRASS or terrain(x - 1, y + 1) != T.GRASS or \
-					terrain(x + 1, y + 1) != T.GRASS:
+			if terrain(x, y) != T.FOREST or terrain(x - 1, y) != T.GRASS or terrain(x - 2, y) != T.GRASS:
 				continue
 			var m := mix(Vector2i(x, y), 20, 11, 1)
 			var v: float = 1.0 - absf(m[T.FOREST] - 0.22) * 3.0 + minf(m[T.WATER], 0.2) * 3.0 + minf(m[T.BUSH], 0.06) * 6.0 \
@@ -37,6 +36,10 @@ func _setup_tree() -> void:
 	note("tree at %s score %.2f" % [_tree, best])
 	if best < -90.0:
 		push_error("no tree to fell here")
+	for dy in range(-1, 2):                  # room for the trunk to fall, seen from the front
+		for dx in range(-1, 5):
+			if (dx != 0 or dy != 0) and terrain(_tree.x + dx, _tree.y + dy) in GROWN:
+				sim.world.set_tile(posmod(_tree.x + dx, Defs.WORLD_W), _tree.y + dy, T.GRASS)
 	reveal(_tree, 60)
 	hero_to(Vector2(_tree) + Vector2(-0.35, 0.5))
 	run(5)
@@ -58,6 +61,7 @@ func _setup_fire() -> void:
 	frames = int(arg("frames", 110))
 	var h: Vector2i = col.home
 	reveal(h, 60)
+	_tpf = int(arg("tpf", 5))                 # evening falls while they build
 	var f := h + Vector2i(int(arg("fx", 3)), int(arg("fy", 2)))
 	for r in 6:
 		if col.placement_error("campfire", f.x, f.y) == "":
@@ -74,7 +78,7 @@ func _setup_fire() -> void:
 		k += 1
 	note("built up in %d ticks" % k)
 	calm_sky()
-	sim.day_time = Defs.NIGHT_START + int(arg("dt", -350))
+	sim.day_time = Defs.NIGHT_START + int(arg("dt", -800))
 	note("fire done=%s progress %d of %d" % [b.done, int(b.progress), full])
 	if not b.done and arg("force") != "":
 		col.debug_complete(id)
@@ -82,4 +86,8 @@ func _setup_fire() -> void:
 	look(_at, float(arg("zoom", 3)))
 
 func frame(i: int) -> void:
+	for k in _tpf - 1:
+		sim.step()
+	if _tpf > 1:
+		sim.events.clear()
 	look(_at + _dir * float(i - frames / 2) * float(arg("pan", 0.5)) / (Defs.TILE_PX * main.zoom), main.zoom)
