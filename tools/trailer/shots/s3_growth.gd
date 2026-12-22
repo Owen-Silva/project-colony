@@ -22,6 +22,7 @@ func setup() -> void:
 	last = frames - slow - int(arg("tail", 6))     # the town is up a little before the end
 	town = Town.new(sim, col.home, int(arg("plan", 7)))
 	town.plan(int(arg("streets", 99)))
+	_words_first()
 	field(Rect2i(col.home - Vector2i(30, 18), Vector2i(60, 36)), float(arg("thin", 0.5)))
 	town.clear_streets()
 	set_era(0)
@@ -37,6 +38,15 @@ func setup() -> void:
 	sim.day_time = int(Defs.DAY_TICKS * float(arg("day", 0.03)))
 	_at = Vector2(col.home) + Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
 	look(_at, float(arg("zoom", 1)))
+
+## The houses that would grow up behind the words are built after the words are gone (cut.txt: the first 3.6 s).
+func _words_first() -> void:
+	var words := Rect2(Vector2(col.home) + Vector2(-7.5, 6.5), Vector2(15, 3.3))
+	var behind: Array = town.sites.filter(func(e): return words.intersects(Rect2(Vector2(e.at) - Vector2(0, 1), Vector2(col.def(e.kind).size) + Vector2(0, 1))))
+	var rest: Array = town.sites.filter(func(e): return not e in behind)
+	var k := mini(int(town.sites.size() * float(arg("after", 0.33))), rest.size())
+	town.sites = rest.slice(0, k) + behind + rest.slice(k)
+	note("sites behind the words %d, built from site %d on" % [behind.size(), k])
 
 func frame(i: int) -> void:
 	var t := clampf(float(i - 4) / float(last - 4), 0.0, 1.0)
