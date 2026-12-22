@@ -41,7 +41,7 @@ const PANEL_ART := Vector2(330, 0)
 const SWATCH_ART := Vector2(10, 10)
 const ROW_NAME_ART := 96
 const ROW_NAME_MAX := 128         # lane pacts-2: the name / house name columns grow to the widest one in the list, up to these
-const ROW_CIV_MAX := 84           # (16 letters + "(you)"): with every host button the panel stays inside 640 art px
+const ROW_CIV_MAX := 96           # (16 letters + "(you)"): with every host button the panel stays inside 640 art px
 const ROW_CIV_ART := 64           # the house name keeps room for "House Alice" (clipped past that) next to the host's buttons
 
 static var removed_pids := {}       # pids the host kicked / banned from a Players panel (the HUD's "was removed by
