@@ -429,3 +429,94 @@ static func _callers(dir: String, words: String, out: Array) -> void:
 				out.append(dir + "/" + f)
 	for d in DirAccess.get_directories_at(dir):
 		_callers(dir + "/" + d, words, out)
+
+# --- One civ at war with two players at once: it has one army and one row, aimed at one of them at a time ------------------
+
+## Two players, and a civ that can walk to both and is at war with both: [sim, civ id].
+static func _two_wars(t) -> Array:
+	var s = TW.TL._duo(t, 77, false)
+	if s == null:
+		return [null, -1]
+	s.tick = TW.Raids.PROTECTION_TICKS + 5 * DAY
+	s.civs.advance_to(s.tick, s.colony)
+	var cid := -1
+	for k in s.civs.civ_ids():
+		for p in s.players:
+			p.trade.meet(s, k, "test")
+		if cid < 0 and s.civs.life.alive(k):
+			cid = k
+	for p in s.players:
+		s.raids.set_colony(p.pid, p.colony.home.x, p.colony.home.y, 100, 0, 0, false)
+	s.raids._next_event = 1 << 50
+	var c = s.civs.life.civ[cid]
+	var a: Vector2i = s.players[0].colony.home
+	var b: Vector2i = s.players[1].colony.home
+	var ok := false
+	for i in range(1, 20):                        # (put it between them, where both can be marched on)
+		c.x = posmod(a.x + Defs.wrap_dx(a.x, b.x) * i / 20, Defs.WORLD_W)
+		c.y = a.y + (b.y - a.y) * i / 20
+		ok = true
+		for pid in 2:
+			ok = ok and s.civ_war._reachable(s, cid, pid) and s.civ_war._edge(s, cid, pid).x >= 0
+		if ok:
+			break
+	t.check(ok, "a place within reach of both: homes %s %s" % [a, b])
+	if not ok:
+		return [null, -1]
+	TW._rich(s, cid)
+	for pid in 2:
+		TW._anger(s, cid, pid)[Diplo.WAR] = 1
+	return [s, cid]
+
+## Runs both wars until each has ended once, at most `days`. weak: the civ never has enough people to send anybody.
+## signs: these players take the first offer of a tired civ, the others answer nothing.
+## -> {offer: [day, day], over: [day, day], marched: [n, n]}, -1 = never.
+static func _run_wars(t, s, cid: int, days: int, signs: Array, weak: bool) -> Dictionary:
+	var o := {"offer": [-1, -1], "over": [-1, -1], "marched": [0, 0]}
+	var from: int = s.tick
+	for day in range(1, days + 1):
+		var c = s.civs.life.civ[cid]
+		if weak and c.away == 0:
+			c.ad = 45000
+			c.short = 0
+		if not weak:
+			TW._rich(s, cid)
+		var was: int = TW._state(s, cid)
+		TW._go(t, s, from + day * DAY)
+		if TW._state(s, cid) == St.MUSTER and was != St.MUSTER:
+			o.marched[int(s.civ_war.rows[cid].pid)] += 1
+		for pid in 2:
+			if int(o.over[pid]) >= 0:
+				continue
+			if int(o.offer[pid]) < 0 and TW._news(s, "is tired of this war", pid) > 0:
+				o.offer[pid] = day
+				var d: Dictionary = s.diplo.open_paper(cid, pid)
+				if signs.has(pid) and String(d.get("state", "")) == "offered":
+					s.diplo.apply(s, pid, Commands.diplo_accept(s.tick, int(d.id)))
+			if int(s.diplo.rows[cid * 8 + pid][Diplo.WAR]) == 0:
+				o.over[pid] = day
+		if int(o.over[0]) >= 0 and int(o.over[1]) >= 0:
+			break
+	print("TWO WARS signs %s weak %s: %s, row %s" % [signs, weak, o, s.civ_war.host_info(cid)])
+	return o
+
+## Both take the peace a tired civ offers them: both are offered one and both wars end.
+func test_peace_two_wars_both_sign(t) -> void:
+	for weak in [false, true]:
+		var w := _two_wars(t)
+		if w[0] == null:
+			return
+		var o := _run_wars(t, w[0], w[1], 90, [0, 1], weak)
+		t.check(int(o.offer[0]) > 0 and int(o.offer[1]) > 0, "weak %s: both are offered peace: %s" % [weak, o])
+		t.check(int(o.over[0]) > 0 and int(o.over[1]) > 0, "weak %s: both wars end: %s" % [weak, o])
+
+## One never answers: the other still gets his offer, and nobody is at war for ever.
+func test_peace_two_wars_one_silent(t) -> void:
+	for weak in [false, true]:
+		for silent in 2:
+			var w := _two_wars(t)
+			if w[0] == null:
+				return
+			var o := _run_wars(t, w[0], w[1], 90, [1 - silent], weak)
+			t.check(int(o.offer[1 - silent]) > 0, "weak %s, player %d silent: the other is offered peace: %s" % [weak, silent, o])
+			t.check(int(o.over[0]) > 0 and int(o.over[1]) > 0, "weak %s, player %d silent: both wars end: %s" % [weak, silent, o])
