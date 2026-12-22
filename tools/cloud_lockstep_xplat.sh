@@ -148,6 +148,10 @@
 #   guide.js next to the merged GUIDE.md, guide_test 4 passed); command streams byte-identical to the old fixtures,
 #   only hashes moved; survival fixture_11 end hash 2623385310 unchanged (part hashes re-recorded); recorder_match
 #   diff=0 on all, script errors 0)
+#   Re-recorded 12-21 on lane/wave-a 4366942f (building levels + main-next's freight count in the transport hash; run
+#   20261222-012244-ac3869), transport only: town seed 14 (28 cmds, end hash 2180852979). Command stream and facts are
+#   the same as in both parents' files; against lane/lv-port's file only the transport part moved. The other four
+#   replayed ok unchanged in the same run; recorder_match diff=0, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
