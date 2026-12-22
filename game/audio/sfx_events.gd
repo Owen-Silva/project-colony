@@ -255,7 +255,6 @@ func _creatures(s: Node, sim) -> void:
 	_cr_gen += 1
 	var quiet := _cr_fresh
 	_cr_fresh = false
-	var night: bool = sim.is_night()
 	var grazers := 0
 	for c: Dictionary in sim.creatures.list:
 		var id: int = c.id
@@ -266,7 +265,7 @@ func _creatures(s: Node, sim) -> void:
 		var was = _cr.get(id)
 		if was == null:
 			_cr[id] = [st, hit, bite, _cr_gen]
-			if not quiet and k == C.STALKER and night:
+			if not quiet and k == C.STALKER and sim.is_night_at(floori(float(c.x) / SUB)):   # night where it stands
 				_say_at(s, "stalker_howl", c.x, c.y)
 			continue
 		if not quiet:

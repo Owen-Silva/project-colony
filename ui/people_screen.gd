@@ -18,6 +18,8 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const CitWhy = preload("res://ui/cit_why.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Defs = preload("res://sim/defs.gd")
+const Sun = preload("res://sim/sun.gd")
+const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const Notables = preload("res://ui/people_notables.gd")   # lane notable: the "Notable people" side of this screen
@@ -362,6 +364,10 @@ func refresh() -> void:
 	elif selected != 0:
 		_fill_detail(cards[selected])
 	var lg := UiApi.town_log(s, LOG_SHOWN)
+	if s.sun_on:
+		var hx := int(Contract.colony(s).home.x)
+		for i in lg.size():
+			lg[i] = local_line(s, String(lg[i]), hx)
 	lg.reverse()
 	var raw := "\n".join(lg) if not lg.is_empty() else ""
 	if raw != _log_raw:                  # set only when the log changes (its stamps are the HUD clock's: DC.clock_text)
@@ -369,6 +375,14 @@ func refresh() -> void:
 		_put(log_label, raw)
 		log_label.tooltip_text = log_label.text
 		log_label.mouse_filter = Control.MOUSE_FILTER_PASS if raw != "" else Control.MOUSE_FILTER_IGNORE
+
+## A town log line ("Day 3 14:20 text", stamped by the sim on the planet clock) with its stamp in local time at column x.
+static func local_line(s, line: String, x: int) -> String:
+	var p := line.split(" ", true, 3)
+	if p.size() < 4 or p[0] != "Day" or not p[1].is_valid_int() or p[2].length() != 5:
+		return line
+	var t := DC.clock_ticks(int(p[2].substr(0, 2)) * 60 + int(p[2].substr(3, 2)))
+	return "Day %d %s %s" % [Sun.local_day(int(p[1]), t, x), DC.clock_text(Sun.local_time(t, x)), p[3]]
 
 func _fill_detail(c: Dictionary) -> void:
 	d_crest.texture = _crest_api.crest_texture(int(c.crest))

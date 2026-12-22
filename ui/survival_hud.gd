@@ -481,6 +481,12 @@ static func clock_at(sim, x: int) -> String:
 		return clock_text(int(sim.day), int(sim.day_time))
 	return clock_text(Sun.local_day(int(sim.day), int(sim.day_time), x), int(sim.local_time_at(x)))
 
+## A past moment, planet day `day` and time `t`, on the clock at tile column x (sun off: the shared clock).
+static func clock_then(sim, day: int, t: int, x: int) -> String:
+	if not sim.sun_on:
+		return clock_text(day, t)
+	return clock_text(Sun.local_day(day, t, x), Sun.local_time(t, x))
+
 ## "Dawn" / "Day" / "Dusk" / "Night" at local time lt (sun on only; the shared clock never says Dawn). Dusk is the sim's
 ## dusk call; Dawn is as long, from sunrise (the view's dawn tint, game/night_overlay.gd, fades out over the same 15 s).
 static func part_at(lt: int) -> String:

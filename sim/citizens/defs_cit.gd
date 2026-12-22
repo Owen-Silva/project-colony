@@ -450,6 +450,12 @@ static func clock_mins(day_time: int) -> int:
 		return 360 + 840 * t / Defs.NIGHT_START
 	return (1200 + 600 * (t - Defs.NIGHT_START) / (Defs.DAY_TICKS - Defs.NIGHT_START)) % 1440
 
+## The first day time (ticks) at which the clock reads `mins` (0..1439): clock_mins backwards.
+static func clock_ticks(mins: int) -> int:
+	if mins >= 360 and mins < 1200:
+		return ((mins - 360) * Defs.NIGHT_START + 839) / 840
+	return Defs.NIGHT_START + (posmod(mins - 1200, 1440) * (Defs.DAY_TICKS - Defs.NIGHT_START) + 599) / 600
+
 ## "12:30" from a day time in ticks, the HUD clock's way (clock_mins).
 static func clock_text(day_time: int) -> String:
 	var mins := clock_mins(day_time)

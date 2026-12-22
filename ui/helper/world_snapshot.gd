@@ -29,6 +29,7 @@ const CitHost = preload("res://sim/citizens/host_colony.gd")
 const CitWhy = preload("res://ui/cit_why.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
+const Sun = preload("res://sim/sun.gd")
 const Weather = preload("res://sim/weather.gd")
 const WD = preload("res://sim/weather_defs.gd")
 const WeatherChip = preload("res://ui/weather_chip.gd")
@@ -80,10 +81,16 @@ class Events:
 		if sid != sim_id:
 			clear()
 			sim_id = sid
+		var day := int(sim.day)
+		var lt := int(sim.day_time)
+		if sim.sun_on:                     # the clock my HUD shows now: local time where my hero stands
+			var hx: int = (sim.hero_tile() if me == 0 else sim.hero_tile_for(me)).x
+			day = Sun.local_day(day, lt, hx)
+			lt = sim.local_time_at(hx)
 		for i in sim.events.size():
 			if MeView.event_is_mine(sim, i, me):
 				# One line each, capped: messages can carry player-typed names.
-				push(int(sim.day), int(sim.day_time),
+				push(day, lt,
 						String(sim.events[i]).replace("\n", " ").replace("\r", " ").replace("\t", " ").substr(0, EVENT_CHARS))
 
 	## Oldest first.
