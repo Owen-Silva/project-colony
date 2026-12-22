@@ -27,6 +27,7 @@ const MAP_ART := 116.0        # the minimap's column on the right
 const LEFT_ART := 142.0
 const LIVE_S := 0.5
 const PACT_REST_MS := 2000
+const AGO_TICKS := 1200       # the "N min ago" words move on about once a minute
 const T_BANNED := "That player is banned, so you can't make a deal with them."   # net/session.gd T_DEAL_BANNED
 
 signal write(pid: int)
@@ -532,7 +533,7 @@ func _pact_pressed(op: String, kind: int) -> void:
 func _thread() -> void:
 	if pid < 0:
 		return
-	var now := [pid, _vd, _vl, _vp, _name(pid), stop_text(pid)]
+	var now := [pid, _vd, _vl, _vp, _name(pid), stop_text(pid), int(sim.tick) / AGO_TICKS]
 	if now == _thread_seen:
 		view.live()
 		return
