@@ -139,7 +139,7 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 				plain = m.hud_survival.card_rect().size.y
 			else:
 				t.check(m.hud_survival.card_rect().size.y > plain, "%s: the storm warning makes the card taller" % vp)
-		# the storage is full too: the desk covers the banner whole or leaves it whole, short news stands off the desk
+		# the storage is full too: no half banner sticks out over the desk, short news stands off the desk
 		_fill(m.sim.colony)
 		for storm in [false, true]:
 			m.sim.storm_t = 0
@@ -156,14 +156,17 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 				var tr: Rect2 = m.hud.toast_box.get_global_rect()
 				print("SAY ui-left desk %s: desk %s card %s banner %s news %s over %s" % [tag, dr, m.hud_survival.card_rect(), bn, tr, m.hud.toast_over])
 				t.check(bn.has_area() and _inside(dr, vp), "%s: the banner is up %s, desk %s" % [tag, bn, dr])
-				t.check(dr.encloses(bn) or not dr.intersects(bn), "%s: the desk %s cuts the banner %s" % [tag, dr, bn])
+				var drawn: bool = m.hud_survival.banner.modulate.a > 0.0
+				t.check(not drawn or not dr.intersects(bn), "%s: the desk %s cuts the banner %s" % [tag, dr, bn])
 				t.check(not dr.intersects(m.hud_survival.card_rect()), "%s: the desk %s and the clock card" % [tag, dr])
 				t.check(_inside(tr, vp) and not tr.intersects(m.hud_survival.card_rect()), "%s: the news %s and the clock card" % [tag, tr])
 				if msg == SHORT:
-					t.check(not m.hud.toast_over and not tr.intersects(dr) and not tr.intersects(bn), "%s: short news %s covers nothing (desk %s, banner %s)" % [tag, tr, dr, bn])
+					t.check(not m.hud.toast_over and not tr.intersects(dr) and not (drawn and tr.intersects(bn)), "%s: short news %s covers nothing (desk %s, banner %s)" % [tag, tr, dr, bn])
+					t.check(not tr.intersects(m.hud.status_label.get_global_rect()), "%s: short news %s and the Zoom line %s" % [tag, tr, m.hud.status_label.get_global_rect()])
 				else:
 					t.check(dr.encloses(tr) or not dr.intersects(tr), "%s: the news %s is half behind the desk %s" % [tag, tr, dr])
 		desk.close()
+		t.check(m.hud_survival.banner.visible and m.hud_survival.banner.modulate.a == 1.0, "%s: the desk closed: the banner is drawn again" % vp)
 		m.hud.toast(SHORT)
 		_settle(m)
 		t.check(not m.hud.toast_over and m.hud.toast_box.get_parent() == m.hud.root, "%s: the desk closed: the news is back in the HUD" % vp)
@@ -194,15 +197,17 @@ func scene_test_ui_left_army_panel_beside_building_panel(t) -> void:
 		var b: Dictionary = MC._barracks(rig)
 		var box: Control = m.hud_colony.panel
 		var least := box.custom_minimum_size
+		var had: Array = Array(rig[1].colony.stock)   # the rig's storage is over full
 		for full in [false, true]:
-			if full:
-				_fill(rig[1].colony)
+			for i in had.size():
+				rig[1].colony.stock[i] = had[i] if full else 0
 			for tall in [false, true]:   # tall: a building panel that leaves no room under it
 				box.custom_minimum_size = Vector2(least.x, vp.y * 0.72) if tall else least
 				m.hud_colony.show_building(rig[1], int(b.id))
 				_settle(m)
 				m.hud_colony.show_building(rig[1], int(b.id))
 				m.hud_colony._place_panel()
+				m.hud_survival._place_banner(true)
 				amp.refresh()
 				var tag := "%s full %s tall %s" % [vp, full, tall]
 				var bp: Rect2 = box.get_global_rect()

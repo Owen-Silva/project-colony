@@ -160,7 +160,7 @@ func step_desk() -> void:
 		await qa.frames(4)
 		var dr: Rect2 = desk.panel.get_global_rect()
 		var bn: Rect2 = main.hud_survival.banner_rect()
-		ok("the desk covers the storage banner whole or not at all", bn.has_area() and (dr.encloses(bn) or not dr.intersects(bn)), "%s, desk %s" % [bn, dr])
+		ok("no half storage banner over the desk", bn.has_area() and (main.hud_survival.banner.modulate.a == 0.0 or not dr.intersects(bn)), "%s, desk %s" % [bn, dr])
 		await shot("desk_full%s" % ("_long" if msg == NEWS else "_short"))
 	s.colony.stock[Defs.Res.LOGS] = had
 	await qa.tap(KEY_ESCAPE)
