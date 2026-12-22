@@ -16,6 +16,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
 const Explore = preload("res://sim/explore.gd")
+const Rel = preload("res://sim/army/relations.gd")
 const TL = preload("res://tests/test_letters.gd")
 
 const SEED := 6262
@@ -74,6 +75,21 @@ static func _dry(s, a: int, b: int) -> void:
 				s.world.tile(keys[i] % Defs.WORLD_W, keys[i] / Defs.WORLD_W)
 				s.world.set_tile(keys[i] % Defs.WORLD_W, keys[i] / Defs.WORLD_W, Defs.Terrain.GRASS)
 
+## A finished shelter on the nearest free ground.
+static func _shelter(col) -> bool:
+	for r in range(4, 24):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var x := posmod(col.home.x + dx, Defs.WORLD_W)
+				if col.placement_error("shelter", x, col.home.y + dy) == "":
+					var id: int = col.place("shelter", x, col.home.y + dy)
+					if id > 0:
+						col.complete(col.building(id))
+						return true
+	return false
+
 ## Chunks where `to` lacks a cell `from` has explored.
 static func _short(from, to) -> int:
 	var n := 0
@@ -103,6 +119,12 @@ func _initialize() -> void:
 	for i in 6:
 		s.players[i].colony.deposit_goods(Defs.Res.LOGS, 40)
 		s.players[i].colony.deposit_goods(Defs.Res.STONE, 40)
+	for i in 6:                               # _war only opens 0 and 1; and without a roof everyone freezes the first night
+		var o: int = i * Rel.K_N
+		s.relations.cols[o + Rel.K_PROT_UNTIL] = s.tick
+		s.relations.cols[o + Rel.K_BACK_UNTIL] = 0
+		for k in 2:
+			_want(_shelter(s.players[i].colony), "no_shelter%d" % i)
 	for pr in PAIRS:
 		_dry(s, pr[0], pr[1])
 		var ha: Vector2i = s.players[pr[0]].colony.home
@@ -146,6 +168,11 @@ func _initialize() -> void:
 				copies.append(q)
 				_want(q.state_hash() == s.state_hash(), "load_differs_" + save)
 				print("DEALS tick=%d saved and loaded: %s" % [s.tick, save])
+		if s.tick % Defs.DAY_TICKS == 0:
+			var pops := []
+			for p in s.players:
+				pops.append(p.colony.agents.size() + int(p.colony.couriers))
+			print("DEALS tick=%d colonists=%s" % [s.tick, pops])
 		if s.tick % EVERY == 0:
 			var hv: int = s.state_hash()
 			digest.append(hv)

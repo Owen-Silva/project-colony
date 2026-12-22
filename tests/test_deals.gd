@@ -174,16 +174,16 @@ func test_deals_three_open_at_most(t) -> void:
 	var s = _stocked(t, 704)
 	if s == null:
 		return
-	for i in 3:
+	for i in 3:                               # together: one after the other, the first lapses before the last arrives
 		t.check(_offer(s, 0, 1, "logs", 1 + i, "", 0) == i + 1, "offer %d goes" % (i + 1))
-		_walk_all(s)
-		_home_all(s)
+	_walk_all(s)
+	_home_all(s)
 	t.check(s.deals.open_count(0) == 3, "3 open")
 	_refused(t, s, 0, Commands.deal_offer(s.tick, 1, "logs", 1, "", 0, 0, 0, TL._route_for(s, 0, 1)),
 		"You already have 3 offers open.", "a 4th")
 	t.check(_offer(s, 1, 0, "stone", 1, "", 0) == 4, "Sam has his own three")
 	_walk_all(s)
-	_home_all(s)
+	t.check(s.deals.open_count(0) == 3 and _st(s, 4) == "waiting", "Owen's three still wait when Sam's offer arrives")
 	_refused(t, s, 0, Commands.deal_counter(s.tick, 4, "logs", 1, "", 0, 0, 0, TL._route_for(s, 0, 1)),
 		"You already have 3 offers open.", "a counter is an offer too")
 	t.check(_st(s, 4) == "waiting", "and the refused counter leaves Sam's offer waiting")
@@ -226,9 +226,10 @@ func test_deals_accept_refusals(t) -> void:
 	_refused(t, s, 0, Commands.deal_decline(s.tick, id), "You can't answer your own offer.", "decline my own")
 	_refused(t, s, 1, Commands.deal_withdraw(s.tick, id), "Only the player who made an offer can take it back.", "take back his")
 	_refused(t, s, 1, Commands.deal_accept(s.tick, 99, rt), "There is no such offer.", "an unknown id")
-	s.players[0].defeated = true
+	s.game_over = true                        # player 0 acts between steps: his defeat is set here, as the sim sets it
+	t.check(s.players[0].defeated, "Owen has fallen")
 	_refused(t, s, 1, Commands.deal_accept(s.tick, id, rt), "Owen's colony has fallen.", "the offerer has fallen")
-	s.players[0].defeated = false
+	s.game_over = false
 	t.check(_st(s, id) == "waiting", "still waiting after all of it")
 	_accept(s, 1, id, 0)
 	t.check(_st(s, id) == "agreed", "and it still goes through")
@@ -639,8 +640,8 @@ func test_deals_map_copy(t) -> void:
 		c.step()
 	t.check(c.state_hash() == s.state_hash(), "and plays on the same")
 
-## Two big maps swapped in one tick; each knows half of the other's chunks already.
-func _cost(chunks: int, w) -> float:
+## Two explored maps of `chunks` chunks, half of them the same ones.
+static func _maps(chunks: int) -> Array:
 	var ex := [Explore.new(), Explore.new()]
 	for k in 2:
 		for i in chunks:
@@ -656,9 +657,14 @@ func _cost(chunks: int, w) -> float:
 			for j in 40:
 				sc[Defs.tkey(x + j % 32, y + j / 32 + 4)] = 1
 			ex[k].seen[ck] = sc
+	return ex
+
+## Two big maps swapped in one tick; each knows half of the other's chunks already.
+func _cost(chunks: int, w) -> float:
+	var ex := _maps(chunks)
 	var t0 := Time.get_ticks_usec()
 	ex[1].merge_map(w, ex[0])
-	ex[0].merge_map(w, ex[1])
+	ex[0].merge_map(w, ex[1], true)           # as Deals._go does a swap
 	return (Time.get_ticks_usec() - t0) / 1000.0
 
 func test_deals_map_copy_cost(t) -> void:
@@ -670,3 +676,38 @@ func test_deals_map_copy_cost(t) -> void:
 		print("DEALS MAPCOPY chunks=%d both_ways_ms=%.2f" % [n, best])
 		if n == 10000:
 			t.check(best < 12.0, "two maps of 10000 chunks swapped in %.2f ms" % best)
+
+## The short ways through merge_map (whole new chunks, the second half of a swap) end with the same maps as cell by cell.
+func test_deals_map_copy_same_as_slow(t) -> void:
+	var w = World.new(4242)
+	var ex := _maps(400)
+	for k in 2:                               # a few chunks in every mix of the two, each remembering other terrain
+		for ck in range(100, 300, 7):
+			ex[k].masks[ck] = [0x0F0F0F0F, -1, 0x00FF00FF00FF00FF, 1][(ck + k * (ck / 7)) % 4]
+		for ck in ex[k].seen:
+			for tk in ex[k].seen[ck].keys():
+				if ex[k].masks[ck] & Explore._tile_bit(tk) == 0:
+					ex[k].seen[ck].erase(tk)      # only explored cells are remembered
+				else:
+					ex[k].seen[ck][tk] = 1 + k
+	var want := []
+	for k in 2:
+		var bits := {}
+		var mem := {}
+		for q in [ex[1 - k], ex[k]]:          # my own memory wins where I have been
+			for ck in q.masks:
+				bits[ck] = int(bits.get(ck, 0)) | int(q.masks[ck])
+			for ck in q.seen:
+				for tk in q.seen[ck]:
+					if q == ex[k] or int(ex[k].masks.get(ck, 0)) & Explore._tile_bit(tk) == 0:
+						mem[tk] = q.seen[ck][tk]
+		want.append([bits, mem])
+	ex[1].merge_map(w, ex[0])
+	ex[0].merge_map(w, ex[1], true)
+	for k in 2:
+		var mem := {}
+		for ck in ex[k].seen:
+			for tk in ex[k].seen[ck]:
+				mem[tk] = ex[k].seen[ck][tk]
+		t.check(ex[k].masks == want[k][0], "player %d: every cell of both (%d chunks)" % [k, ex[k].masks.size()])
+		t.check(mem.size() > 0 and mem == want[k][1], "player %d: the terrain each last saw (%d tiles, want %d)" % [k, mem.size(), want[k][1].size()])

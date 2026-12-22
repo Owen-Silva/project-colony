@@ -566,7 +566,8 @@ func _go(sim, p: int, pl: Dictionary) -> void:
 	sim.event(_who(sim, p) + " accepted your offer. " + terms_text(sim, d, o), o)
 	for i in 2:
 		if bool(q[i].map):                    # one copy, now: neither side keeps seeing what the other explores later
-			sim.player(int(q[1 - i].pid)).explore.merge_map(sim.world, sim.player(int(q[i].pid)).explore)
+			sim.player(int(q[1 - i].pid)).explore.merge_map(sim.world, sim.player(int(q[i].pid)).explore,
+				i == 1 and bool(q[0].map))   # a swap: the other side has just been given all of mine
 			sim.event(_who(sim, int(q[i].pid)) + " shared a map with you.", int(q[1 - i].pid))
 	if String(q[0].goods) != "road" and String(q[1].goods) != "road":
 		_close(d, "done")
