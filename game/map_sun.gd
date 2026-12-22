@@ -16,9 +16,8 @@ const WeatherView = preload("res://game/weather_view.gd")
 const LUT_N := 256
 const MAP_SOFT := 0.25        # the map's night tint, eased toward white (the map must stay readable at night)
 const MAP_DARK := 0.38        # how much the map's night side darkens (the world's MAX_DARK is for close up)
-const WX_W := 80              # env table cells (one byte per WX_CELL x WX_CELL tiles, row-major)
+const WX_W := 80              # env table cells (WD.TAB_W x WD.TAB_H, one byte per 256 x 256 tiles, row-major)
 const WX_H := 40
-const WX_CELL := 256
 const WX_EVERY := 1.0         # s between weather rebakes while the map is open
 const WX_COLS := {            # kind -> wash colour (alpha = base + per level)
 	1: Color(0.30, 0.37, 0.52, 0.22),   # RAIN

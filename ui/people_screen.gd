@@ -367,7 +367,7 @@ func refresh() -> void:
 	if s.sun_on:
 		var hx := int(Contract.colony(s).home.x)
 		for i in lg.size():
-			lg[i] = local_line(s, String(lg[i]), hx)
+			lg[i] = local_line(String(lg[i]), hx)
 	lg.reverse()
 	var raw := "\n".join(lg) if not lg.is_empty() else ""
 	if raw != _log_raw:                  # set only when the log changes (its stamps are the HUD clock's: DC.clock_text)
@@ -377,7 +377,7 @@ func refresh() -> void:
 		log_label.mouse_filter = Control.MOUSE_FILTER_PASS if raw != "" else Control.MOUSE_FILTER_IGNORE
 
 ## A town log line ("Day 3 14:20 text", stamped by the sim on the planet clock) with its stamp in local time at column x.
-static func local_line(s, line: String, x: int) -> String:
+static func local_line(line: String, x: int) -> String:
 	var p := line.split(" ", true, 3)
 	if p.size() < 4 or p[0] != "Day" or not p[1].is_valid_int() or p[2].length() != 5:
 		return line
