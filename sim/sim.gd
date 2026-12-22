@@ -1470,7 +1470,9 @@ func _step_multi() -> void:
 	else: _flush_hero()
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters: arrivals, homecomings, PvP
 	if deals != null and tick >= deals.next_due: deals.step(self)   # civs-b1: offers run out
-	if diplo != null and tick >= diplo.next_due: diplo.step(self)   # civs-c1: answers, end dates, civ days
+	if diplo != null and tick >= diplo.next_due:   # civs-c1: answers, end dates, civ days
+		diplo.step(self)
+		if diplo.wars != _dip_key and relations != null: _rel_sync()   # join-3: now, as a joiner's load does (heroes act before the next sync)
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
 		if not transport._sim_ev.is_empty(): _transport_events()
@@ -1601,7 +1603,9 @@ func step() -> void:
 	# fields until then (net/MP_CONTRACT.md, changes 11).
 	if letters != null and tick >= letters.next_due: letters.step(self)   # lane letters
 	if deals != null and tick >= deals.next_due: deals.step(self)   # civs-b1
-	if diplo != null and tick >= diplo.next_due: diplo.step(self)   # civs-c1
+	if diplo != null and tick >= diplo.next_due:   # civs-c1
+		diplo.step(self)
+		if diplo.wars != _dip_key and relations != null: _rel_sync()   # join-3: now, as a joiner's load does (heroes act before the next sync)
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
 		if not transport._sim_ev.is_empty(): _transport_events()

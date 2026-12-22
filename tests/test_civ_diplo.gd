@@ -333,6 +333,28 @@ func test_diplo_two_players(t) -> void:
 	s.diplo.on_restart(s, 0)
 	t.check(s.diplo.papers_of(0).is_empty() and s.diplo.papers_of(1).size() == 1 and not s.diplo.rows.has(cid * 8), "a restart clears 0 only")
 
+## join-3: a war that starts at the end of a tick is in the army tables before the next one (a hero acts before that
+## tick's own sync), so a joiner who loads right there has the same tables as the host.
+func test_diplo_war_tables_same_tick(t) -> void:
+	var s = _world()
+	var cid := _easy(s, 2)
+	_at(s, cid, 20)
+	for i in 3:
+		var d := _signed(s, cid, [{"k": "ally"}], 0)
+		_do(s, 0, Commands.diplo_break(s.tick, int(d.id)))
+	var w: Array = s.diplo.rows[cid * 8]
+	_run(s, s.tick + DAY)
+	_run(s, int(w[Diplo.WARN]) + DAY - 1)
+	t.check(s.diplo.wars == 0, "the last tick of the warning")
+	for i in 3:
+		if s.diplo.wars == 0:
+			s.step()
+	var f := AD.Faction.CIV_FIRST + cid
+	t.check(s.diplo.war(0, f), "a real step declared the war")
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "loads")
+	t.check(s.army.HOS[f] == 1 and q.army.HOS == s.army.HOS and q.army.HOSM == s.army.HOSM, "the same tables at once")
+
 ## join-3: the only player with dealings starts over, then somebody joins. The next paper has the same number on both.
 func test_diplo_save_after_restart(t) -> void:
 	var s = _world()
