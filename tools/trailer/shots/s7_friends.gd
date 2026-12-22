@@ -28,7 +28,7 @@ func setup() -> void:
 	_goal = Vector2(home) + focus
 	field(Rect2i(home + Vector2i(-1, 5), Vector2i(11, 5)), 0.0)
 	var t := Vector2i(int(arg("tx", 5)), int(arg("ty", 5)))         # between the street and the words
-	_trees = [home + t, home + t + Vector2i(-4, 0), home + t + Vector2i(3, -1)]
+	_trees = [home + t, home + t + Vector2i(-4, 0), home + t + Vector2i(3, 2)]
 	for q in _trees:
 		sim.world.set_tile(posmod(q.x, Defs.WORLD_W), q.y, T.FOREST)
 	hero_to(Vector2(_trees[0]) + Vector2(-0.35, 0.5))
