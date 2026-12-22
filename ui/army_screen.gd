@@ -411,7 +411,7 @@ func _signature() -> int:
 				for p in sim.players.size():
 					h = _mix(h, int(rel.live(p)) + 2 * rel.shield_state(p, t))
 		T_DEFENCES:
-			for row in Defs.catalog_army():
+			for row in defence_rows():
 				h = _mix(h, int(_locked(String(row.get("tech", ""))) != ""))
 			var ar = CA.arms_of(c)
 			h = _mix(h, ar.total(Arms.Arms.LANDMINE) if ar != null else -1)
@@ -1185,8 +1185,12 @@ func _build_relations() -> void:
 
 # --- Defences -------------------------------------------------------------------------------------
 
+## The rows of the Defences tab: the same defences the Build menu lists (Contract.catalog_defence, landmine apart).
+static func defence_rows() -> Array:
+	return Defs.catalog_army() + Contract.catalog_navy_defences()
+
 func _build_defences() -> void:
-	for row in Defs.catalog_army():
+	for row in defence_rows():
 		var id := String(row.id)
 		var r := _hbox(body)
 		var v := VBoxContainer.new()
