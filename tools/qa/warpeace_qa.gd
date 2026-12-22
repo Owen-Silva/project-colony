@@ -66,6 +66,10 @@ func _run() -> void:
 	if not TW._go(self, s, s.tick + 12 * DAY, a, St.MARCH):
 		info("no march: row %s, hungry %s, open %s, war %s" % [s.civ_war.host_info(a), s.civ_war._hungry(s.civs.life.civ[a]),
 			s.civ_war._open(s, 0), s.diplo.war(0, 3 + a)])
+		var c = s.civs.life.civ[a]
+		info("why: could send %d (4 is the least), strength %s, people %d, goods %d, food %d of %d, calm %d, bandits lately %s, near %s" % [
+			s.civ_war._host_size(s, a, 0), s.civ_war.strength_of(a), (c.ch + c.ad + c.el) / 1000, c.goods / 1000, c.food / 1000,
+			c.need / 1000, c.stab, s.civ_war._raided(s, 0), s.civ_war._reachable(s, a, 0)])
 		for e in s.players[0].trade.news:
 			if String(e.text).contains(nm):
 				info("news at %d: %s" % [int(e.tick), e.text])
