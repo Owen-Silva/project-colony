@@ -37,8 +37,15 @@ var s_v := 0
 var luts := PackedByteArray()
 var hot_v := false
 var hot_g := false
+## PlanetParams climate: added to every corner's temperature / moisture (16.16), then clamped to 0..ONE - 1. 0 = home.
+var warm_add := 0
+var moist_add := 0
+const WARM_STEP := 10923             # one temperature band (ONE / 6) per warmth step
+const MOIST_STEP := 16384            # one moisture band per moist step
 
-func _init(world_seed: int, biome_set: PackedByteArray = PackedByteArray()) -> void:
+func _init(world_seed: int, biome_set: PackedByteArray = PackedByteArray(), warmth: int = 0, moist: int = 0) -> void:
+	warm_add = warmth * WARM_STEP
+	moist_add = moist * MOIST_STEP
 	planet_seed = world_seed
 	biomes = biome_set if not biome_set.is_empty() else roll_start_set(world_seed)
 	in_set.resize(Biomes.COUNT)
@@ -167,7 +174,12 @@ func corner(x: int, y: int) -> int:
 		at += WEIGHTS[o] * _vn(x, y, SHIFTS[o], s_t[o])
 		am += WEIGHTS[o] * _vn(x, y, SHIFTS[o], s_m[o])
 	var t := (_lat(y) * 6 + _stretch(at / 15, 9) * 4) / 10
-	return (t << 16) | _stretch(am / 15, 10)
+	var m := _stretch(am / 15, 10)
+	if warm_add != 0:
+		t = clampi(t + warm_add, 0, ONE - 1)
+	if moist_add != 0:
+		m = clampi(m + moist_add, 0, ONE - 1)
+	return (t << 16) | m
 
 ## One octave over a chunk's 5 x 5 corners, separably, from at most 3 x 3 lattice hashes. Adds w * value.
 static func _oct_chunk(x0: int, y0: int, sh: int, salt: int, w: int, acc: PackedInt32Array) -> void:
@@ -215,6 +227,12 @@ func _corners(x0: int, y0: int, ct: PackedInt32Array, cm: PackedInt32Array) -> v
 			var k := i * 5 + j
 			ct[k] = (l6 + _stretch(ct[k] / 15, 9) * 4) / 10
 			cm[k] = _stretch(cm[k] / 15, 10)
+	if warm_add != 0:
+		for k in 25:
+			ct[k] = clampi(ct[k] + warm_add, 0, ONE - 1)
+	if moist_add != 0:
+		for k in 25:
+			cm[k] = clampi(cm[k] + moist_add, 0, ONE - 1)
 
 static func _tb(t: int) -> int:
 	return clampi((t * 6) >> 16, 0, 5)

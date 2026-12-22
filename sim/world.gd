@@ -40,9 +40,11 @@ var _bcache := {}         # gen 2: chunk key -> PackedByteArray of biome ids (ge
 var _b0 := PackedByteArray()   # gen 1: the one shared all-TEMPERATE chunk (read-only)
 
 ## biome_set (gen 2, BIO-WIDE): the planet's start set; empty = the pre-BIO-WIDE roll (see WorldGen._init).
-func _init(world_seed: int, p_gen_ver: int = 1, biome_set: PackedByteArray = PackedByteArray()) -> void:
+## p_params (gen 2): the planet's settings (sim/space/planet_params.gd); empty = the home planet. Ask WorldGen.refusal
+## first: a planet without a surface is refused with an error (gen.refused says why).
+func _init(world_seed: int, p_gen_ver: int = 1, biome_set: PackedByteArray = PackedByteArray(), p_params: Dictionary = {}) -> void:
 	gen_ver = p_gen_ver
-	gen = WorldGen.new(world_seed, gen_ver, biome_set)
+	gen = WorldGen.new(world_seed, gen_ver, biome_set, p_params)
 	_b0.resize(Defs.CHUNK_SIZE * Defs.CHUNK_SIZE)
 
 static func chunk_key(cx: int, cy: int) -> int:
@@ -147,9 +149,23 @@ func biome(x: int, y: int) -> int:
 	var cy := clampi(y, 0, Defs.WORLD_H - 1)
 	return biome_chunk(wx / n, cy / n)[(cy % n) * n + wx % n]
 
+## The planet's settings (read-only; {} = the home planet or neutral), its palette byte per biome slot, sky preset and
+## modifier bits (Biomes.mod_get). The view draws pal and sky; nothing in the rules reads them.
+func planet_params() -> Dictionary:
+	return gen.params
+
+func planet_pal() -> PackedByteArray:
+	return gen.planet_pal()
+
+func planet_sky() -> int:
+	return gen.planet_sky()
+
+func planet_mods() -> int:
+	return gen.planet_mods()
+
 ## The planet's biome set in slot order (Biomes.B ids; slot = art material slot). Gen 1: [TEMPERATE].
 func biome_set() -> PackedByteArray:
-	if gen_ver < 2:
+	if gen_ver < 2 or gen.climate == null:
 		return PackedByteArray([0])
 	return gen.climate.biomes
 

@@ -29,6 +29,7 @@ var modern_deposits := true
 var civ_sites := {}
 const CivClear = preload("res://sim/civs/civ_clear.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Params = preload("res://sim/space/planet_params.gd")
 const HIGH_E := 14418                # = Climate.HIGH_E (e > 0.22 is high ground for the biome lookup)
 
 ## BIO-GEN: 1 = original worlds, 2 = biome worlds. Fixed for a world's life (saved as "gen").
@@ -70,10 +71,93 @@ const OC_CORE := OC_SEA + OC_BEACH + OC_EK   # node / tile c at or above: land (
 const OC_DEEP := OC_SEA - 6000            # c below (on ocean water): drawn as deep water
 const OC_LAT := 8                         # landmass nodes stay this many rows (512 tiles) from the poles
 
+## SPACE (gen 2 only): the planet's settings (sim/space/planet_params.gd), read-only. Empty = the home planet or neutral
+## settings: every number below keeps its default, so the world is byte for byte the one without settings.
+var params := {}
+var water := 0                            # params.water: -1 little, 0 home, 1 a lot (part of every node cache key)
+var refused := ""                         # why the settings cannot make a surface ("" = fine); nothing is generated then
+var _oc_add := 0                          # added to every continent node (q16): + = more land
+var _bush := PackedInt32Array([110, 8])          # bushes per mille of open tiles: [in a patch, elsewhere]
+var _dep_p := PackedInt32Array([DEP_P_ROCK, DEP_P_EDGE, DEP_P_PLAIN, DEP_P_SALTPETER, DEP_P_OIL])
+const OC_WATER_STEP := 8000               # node shift per water step (0.12)
+const WATER_RIVER_PM := [450, 1000, 1700]        # river width per mille by water + 1
+const MOIST_RIVER_PM := [800, 1000, 1200]        # ... and by moist + 1
+const RIVER_PM_MAX := 2800
+const MOIST_FOREST_DT := 50               # forest threshold (x 1/1000) per dry step
+const DENSITY_FOREST_DT := [0, 110, -110]        # ... by flora density (normal, sparse, dense)
+const FOREST_DT_MIN := -200
+const FOREST_DT_MAX := 200                # never fewer trees than the home desert: a landing needs wood
+const MIX_BUSH := [[110, 8], [70, 20], [170, 3]] # by flora mix: usual patches, spread out, a few thick patches
+const DENSITY_BUSH_PM := [1000, 600, 1500]
+const DEPOSITS_PM := [1000, 500, 1600]    # deposit chances by Mod.DEPOSITS (normal, poor, rich)
+
+## "" when p_params can make a world of generator p_gen_ver, else why not. Ask before building a planet from settings:
+## a gas giant (no biomes) has no surface.
+static func refusal(p_gen_ver: int, p_params: Dictionary) -> String:
+	if p_params.is_empty():
+		return ""
+	if p_gen_ver < 2:
+		return "planet settings need generator 2, not %d" % p_gen_ver
+	var why := Params.problem(p_params)
+	if why != "":
+		return "bad planet settings: " + why
+	if p_params.biomes.is_empty():
+		return "this planet has no surface (a gas giant): nothing to generate"
+	return ""
+
+## The save's "params" (all but the biomes, which every gen 2 save already has): plain JSON values. Written only for
+## planets with settings; {} = the home planet, so its saves keep their exact bytes.
+func params_to_save() -> Dictionary:
+	if params.is_empty():
+		return {}
+	var d := {"pal": params.pal.hex_encode()}
+	for k in PARAMS_INTS:
+		d[k] = params[k]
+	return d
+
+## Back to a PlanetParams dictionary ({} from {}: a save without the field is a home planet).
+static func params_from_save(biome_set: PackedByteArray, d: Dictionary) -> Dictionary:
+	if d.is_empty():
+		return {}
+	var p := {"biomes": biome_set, "pal": String(d.get("pal", "")).hex_decode()}
+	for k in PARAMS_INTS:
+		p[k] = int(d.get(k, 0))
+	return p
+
+const PARAMS_INTS := ["sky", "flora", "warmth", "moist", "water", "mods"]
+
+## Looks and modifiers for the view and the rules that will read them; the generator uses none of pal / sky, and only
+## Mod.DEPOSITS of the modifiers. pal: one byte per biome slot (planet_params.gd's layout).
+func planet_pal() -> PackedByteArray:
+	if not params.is_empty():
+		return params.pal
+	var z := PackedByteArray()
+	z.resize(climate.biomes.size() if climate != null else 1)
+	return z
+
+func planet_sky() -> int:
+	return params.get("sky", 0)
+
+func planet_mods() -> int:
+	return params.get("mods", 0)
+
 ## biome_set (gen 2): the planet's start set; empty = Climate's default roll (roll_start_set: the pre-BIO-WIDE
 ## worlds). Sim.new_game passes the wide roll for new worlds; Sim.from_dict passes the saved "biomes".
-func _init(world_seed: int, p_gen_ver: int = 1, biome_set: PackedByteArray = PackedByteArray()) -> void:
+## p_params (gen 2): a whole PlanetParams dictionary; its biomes replace biome_set. Settings that cannot make a surface
+## (refusal) are refused: an error, `refused` set, and every chunk comes back empty.
+func _init(world_seed: int, p_gen_ver: int = 1, biome_set: PackedByteArray = PackedByteArray(), p_params: Dictionary = {}) -> void:
 	seed = world_seed
+	refused = refusal(p_gen_ver, p_params)
+	if refused != "":
+		gen_ver = p_gen_ver
+		params = p_params
+		push_error("WorldGen: " + refused)
+		return
+	if not p_params.is_empty():
+		biome_set = p_params.biomes
+		if not Params.is_neutral(p_params):
+			params = p_params.duplicate(true)
+			params.make_read_only()
 	_radius = float(Defs.WORLD_W) / TAU
 	_salt_cell = _mix(seed, 5)
 	_salt_tile = _mix(seed, 6)
@@ -86,20 +170,36 @@ func _init(world_seed: int, p_gen_ver: int = 1, biome_set: PackedByteArray = Pac
 	gen_ver = p_gen_ver
 	if gen_ver >= 2:
 		_setup(_cont, OC_SALT, OC_FREQ, OC_OCT)
-		climate = load("res://sim/biomes/climate.gd").new(seed, biome_set)
+		climate = load("res://sim/biomes/climate.gd").new(seed, biome_set, int(params.get("warmth", 0)), int(params.get("moist", 0)))
 		_forest_thr.resize(Biomes.COUNT)
 		_river_w.resize(Biomes.COUNT)
 		_river_s.resize(Biomes.COUNT)
+		var dt_add := 0
+		var river_pm := 1000
+		if not params.is_empty():
+			var density := Params.flora_density(params.flora)
+			water = params.water
+			_oc_add = -water * OC_WATER_STEP
+			river_pm = WATER_RIVER_PM[water + 1] * MOIST_RIVER_PM[params.moist + 1] / 1000
+			dt_add = DENSITY_FOREST_DT[density] - params.moist * MOIST_FOREST_DT
+			for k in 2:
+				_bush[k] = MIX_BUSH[Params.flora_mix(params.flora)][k] * DENSITY_BUSH_PM[density] / 1000
+			for k in _dep_p.size():
+				_dep_p[k] = _dep_p[k] * DEPOSITS_PM[Biomes.mod_get(params.mods, Biomes.Mod.DEPOSITS)] / 1000
 		for b in Biomes.COUNT:
 			var dt: int = Biomes.FOREST_DT.get(b, 0)
 			var pm: int = Biomes.RIVER_PM.get(b, 1000)
+			if dt_add != 0:
+				dt = clampi(dt + dt_add, FOREST_DT_MIN, FOREST_DT_MAX)
+			if river_pm != 1000:
+				pm = mini(pm * river_pm / 1000, RIVER_PM_MAX)
 			_forest_thr[b] = 0.12 if dt == 0 else 0.12 + dt / 1000.0
 			_river_w[b] = 0.018 if pm == 1000 else 0.018 * pm / 1000.0
 			_river_s[b] = 0.032 if pm == 1000 else 0.032 * pm / 1000.0
 
-## A fresh generator for another thread: same seed, gen and settlement sites (the sites dict is shared, read-only).
+## A fresh generator for another thread: same seed, gen, planet settings and settlement sites (the sites dict is shared, read-only).
 func clone():
-	var g = get_script().new(seed, gen_ver, climate.biomes if climate != null else PackedByteArray())
+	var g = get_script().new(seed, gen_ver, climate.biomes if climate != null else PackedByteArray(), params)
 	g.civ_sites = civ_sites
 	return g
 
@@ -133,6 +233,8 @@ func terrain_at(x: int, y: int) -> int:
 	if y < 0 or y >= Defs.WORLD_H:
 		return T.ICE
 	if gen_ver >= 2:
+		if climate == null:
+			return T.ICE   # refused settings
 		var t2 := _tile2(posmod(x, Defs.WORLD_W), y) >> 8
 		if not civ_sites.is_empty():   # lane civs: settlement clearings
 			var cs2 = civ_sites.get((y / Defs.CHUNK_SIZE) * Defs.WORLD_WIDTH_CHUNKS + posmod(x, Defs.WORLD_W) / Defs.CHUNK_SIZE)
@@ -151,7 +253,7 @@ func terrain_at(x: int, y: int) -> int:
 
 ## Tiles of one chunk, row-major (index = ly * CHUNK_SIZE + lx). cx wraps; cy must be in range.
 func generate_chunk(cx: int, cy: int) -> PackedByteArray:
-	if gen_ver >= 2:
+	if gen_ver >= 2 or refused != "":
 		return generate_chunk2(cx, cy)[0]
 	var n := Defs.CHUNK_SIZE
 	var out := PackedByteArray()
@@ -185,6 +287,8 @@ func generate_chunk(cx: int, cy: int) -> PackedByteArray:
 ## eq_out (optional, size 1024): receives e_q per tile (tests).
 func generate_chunk2(cx: int, cy: int, eq_out: PackedInt32Array = PackedInt32Array()) -> Array:
 	var n := Defs.CHUNK_SIZE
+	if refused != "":
+		return [PackedByteArray(), PackedByteArray()]
 	if gen_ver < 2:
 		var z := PackedByteArray()
 		z.resize(n * n)
@@ -425,6 +529,8 @@ static var _id256 := PackedByteArray()
 func _bio2(cx: int, cy: int, km: PackedByteArray) -> PackedByteArray:
 	var n := Defs.CHUNK_SIZE
 	var bio := PackedByteArray()
+	if refused != "":
+		return bio
 	bio.resize(n * n)
 	if gen_ver < 2:
 		return bio
@@ -602,10 +708,11 @@ func _tile2(x: int, y: int) -> int:
 
 # --- OCEANS (gen 2): continent mask, landmass labels, coast helpers --------------------------------------------
 
-## Continent value of node (i, j) (i wraps; 0 <= j < OC_NY), q16. Pure: thread-safe.
+## Continent value of node (i, j) (i wraps; 0 <= j < OC_NY), q16. Pure: thread-safe. The planet's water setting shifts
+## it here, the one source of every node value, so all readers of the OC_* limits agree.
 func _onode(i: int, j: int) -> int:
 	var a := TAU * float(posmod(i, OC_NX) * OC_G) / float(Defs.WORLD_W)
-	return int(_cont.get_noise_3d(_radius * cos(a), _radius * sin(a), float(j * OC_G)) * 65536.0)
+	return int(_cont.get_noise_3d(_radius * cos(a), _radius * sin(a), float(j * OC_G)) * 65536.0) + _oc_add
 
 ## Integer bilinear of a cell's 4 node values at (fx, fy) in 0..63. Every path uses this exact expression.
 static func _oc(n00: int, n10: int, n01: int, n11: int, fx: int, fy: int) -> int:
@@ -866,7 +973,7 @@ func coast_starts(sx: int, sy: int, want: int, big: int, lat: int, coast: int) -
 
 ## Biome id at a tile (x wraps; y clamped into the map). Gen 1: 0 (TEMPERATE). Gen 2: main thread only.
 func biome_at(x: int, y: int) -> int:
-	if gen_ver < 2:
+	if climate == null:
 		return 0
 	return _tile2(posmod(x, Defs.WORLD_W), clampi(y, 0, Defs.WORLD_H - 1)) & 255
 
@@ -878,7 +985,7 @@ func _feature(t: int, x: int, y: int) -> int:
 		return t
 	var cell := _ihash(x >> 3, y >> 3, _salt_cell)
 	var h := _ihash(x, y, _salt_tile) % 1000
-	var bush_p := 110 if cell % 5 == 0 else 8
+	var bush_p := _bush[0] if cell % 5 == 0 else _bush[1]
 	if h < bush_p:
 		return T.BUSH
 	var boulder_p := 160 if (cell / 5) % 6 == 0 else 6
@@ -953,9 +1060,9 @@ func _deposit_cell_modern(ccx: int, ccy: int) -> Dictionary:
 	var cy := ccy * c + 3 + (h / 10) % 10
 	var roll := (h / 100) % 100
 	var kind := Defs.Deposit.NONE
-	if roll < DEP_P_SALTPETER:
+	if roll < _dep_p[3]:
 		kind = Defs.Deposit.SALTPETER
-	elif roll < DEP_P_SALTPETER + DEP_P_OIL:
+	elif roll < _dep_p[3] + _dep_p[4]:
 		kind = Defs.Deposit.OIL
 	else:
 		return {}
@@ -994,19 +1101,19 @@ func _deposit_cell_base(ccx: int, ccy: int) -> Dictionary:
 	var roll := (h / 100) % 100
 	var ct := terrain_at(cx, cy)
 	if ct == T.ROCK:
-		if roll >= DEP_P_ROCK:
+		if roll >= _dep_p[0]:
 			return {}
 	elif ct == T.GRASS or ct == T.FOREST or ct == T.BUSH or ct == T.BOULDER:
-		if roll >= maxi(DEP_P_EDGE, DEP_P_PLAIN):
+		if roll >= maxi(_dep_p[1], _dep_p[2]):
 			return {}
-		if roll >= mini(DEP_P_EDGE, DEP_P_PLAIN):
+		if roll >= mini(_dep_p[1], _dep_p[2]):
 			var hilly := false
 			for o in [Vector2i(-6, 0), Vector2i(6, 0), Vector2i(0, -6), Vector2i(0, 6)]:
 				var pt := terrain_at(cx + o.x, cy + o.y)
 				if pt == T.ROCK or pt == T.MOUNTAIN:
 					hilly = true
 					break
-			var p := DEP_P_EDGE if hilly else DEP_P_PLAIN
+			var p := _dep_p[1] if hilly else _dep_p[2]
 			if roll >= p:
 				return {}
 	else:
