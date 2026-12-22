@@ -65,11 +65,17 @@ func scene_test_goal_cards_stay_beside_f_slot(t) -> void:
 		g.refresh()
 		t.check(not m.hud_survival.help_rect().intersects(g.placed), "%s: nothing over the Controls card" % vp)
 		m.hud_survival.close_help()
-		for i in 4:                             # what the next frames do: the HUD settles, then the cards look again
-			_sort(m.hud_survival.root)
-			g.refresh()
+		g.refresh()
+		t.check(g.shown == "strip" and g.offered.size() == 3, "%s: the Controls card closed: the three cards are back (%s)" % [vp, g.shown])
+		# a new world's first-steps card shares the column (the cards fold their descriptions); its x gives the room back
+		var x = g.col.find_child("FirstHide", true, false)
+		t.check(x != null, "%s: the first steps show in a new world" % vp)
+		if x != null:
+			x.pressed.emit()
+		for i in 3:
 			_sort(g.root)
-		t.check(g.shown == "strip" and g.form == "", "%s: the Controls card closed: the full cards (%s %s, full %s, clock card %s)" % [
+			g.refresh()
+		t.check(g.shown == "strip" and g.form == "", "%s: the first steps hidden: the full cards (%s %s, full %s, clock card %s)" % [
 			vp, g.shown, g.form, g._full_size, m.hud_survival.card_rect()])
 		_drop(m, keep)
 
