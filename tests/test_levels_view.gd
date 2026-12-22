@@ -604,13 +604,13 @@ func scene_test_levels_view_first_l6_hint_and_ready_sprite(t) -> void:
 	lvw.flush()
 	v.update_sprites(0.016)
 	t.check(String(v._bld[a.id].key) == "lv/homes_5", "the L5 home drew %s" % v._bld[a.id].key)
-	t.check(not m.art.has("lv/homes_6"), "homes_6 was there before anybody asked")
+	t.check(not v.art.has("lv/homes_6"), "homes_6 was there before anybody asked")
 	c.tech.levels_switch_on()
 	c.tech.current = "skyscrapers"                # hook: the card's stage is still locked
 	for i in 1 + c.buildings.size() / LevelsView.AHEAD_N:
 		v.update_sprites(0.016)
 	lvw.flush()
-	t.check(m.art.has("lv/homes_6"), "starting the card did not load homes_6")
+	t.check(v.art.has("lv/homes_6"), "starting the card did not load homes_6")
 	t.check(lvw.hints_shown == 0, "the hint came before any L6")
 	a.lv = 6
 	v.update_sprites(0.016)

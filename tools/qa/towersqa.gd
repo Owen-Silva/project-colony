@@ -48,6 +48,7 @@ var watching := false
 var w_frames := 0
 var w_roof := 0               # tower-frames with the roof on screen and the foot off it
 var w_bad := {}               # "id key want" -> frames
+var w_seen := 0               # most towers on screen at once
 var w_worst := 0.0
 
 func _initialize() -> void:
@@ -142,6 +143,7 @@ func _watch() -> void:
 	w_frames += 1
 	w_worst = maxf(w_worst, root.get_process_delta_time() * 1000.0)
 	var r := scr()
+	var seen := 0
 	for b in towers:
 		var e = v._bld.get(b.id)
 		if e == null or e.s == null:
@@ -150,24 +152,27 @@ func _watch() -> void:
 		var gb := Rect2(e.s.global_position + e.s.offset, e.s.get_rect().size)
 		if not gb.intersects(r):
 			continue
+		seen += 1
 		if e.s.global_position.y > r.end.y and gb.position.y < r.end.y:
 			w_roof += 1
 		if String(e.key) != want(b) or String(e.wt) != "" or not e.s.is_visible_in_tree():
 			var k := "%d %s for %s" % [b.id, e.key, want(b)]
 			w_bad[k] = int(w_bad.get(k, 0)) + 1
+	w_seen = maxi(w_seen, seen)
 
 func watch_on() -> void:
 	w_frames = 0
 	w_roof = 0
 	w_worst = 0.0
+	w_seen = 0
 	w_bad = {}
 	watching = true
 
 func watch_off(what: String, roof: bool) -> void:
 	watching = false
-	check(w_frames > 0 and w_bad.is_empty() and (w_roof > 0 or not roof), what,
+	check(w_frames > 0 and w_seen > 0 and w_bad.is_empty() and (w_roof > 0 or not roof), what,
 		"every tower on screen drawn at its level every frame%s" % (", some by the roof alone" if roof else ""),
-		"%d frames, %d roof-only sightings, worst frame %.0f ms, wrong: %s" % [w_frames, w_roof, w_worst, str(w_bad) if not w_bad.is_empty() else "none"])
+		"%d frames, up to %d towers at once, %d roof-only sightings, worst frame %.0f ms, wrong: %s" % [w_frames, w_seen, w_roof, w_worst, str(w_bad) if not w_bad.is_empty() else "none"])
 
 func raise(b, to: int) -> void:
 	while Levels.lv(b) < to:
@@ -246,13 +251,14 @@ func _run() -> void:
 	s.day_time = Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2
 	await settle(1.0)
 	await pan_and_zoom("night")
+	await whole_atlas()
 	print("TOWERSQA SUMMARY res=%s pass=%d fail=%d errors=%d shots=%d" % [tag, npass, nfail, errs.count, nshot])
 	quit(0 if nfail == 0 and errs.count == 0 else 1)
 
 func _ready_names(l: int) -> int:
 	var n := 0
 	for k in KINDS:
-		if main.art.has(LevelsAtlas.wanted(Levels.family(k), l, k)):
+		if v.art.has(LevelsAtlas.wanted(Levels.family(k), l, k)):
 			n += 1
 	return n
 
@@ -284,7 +290,15 @@ func early_loading() -> void:
 	await settle()
 	watch_off("the district raised to L6 / L7 at once", false)
 	check(lvw.hints_shown == 1, "hint again", "never", str(lvw.hints_shown))
-	print("TOWERSQA atlas %s, level sprites adopted %d" % [main.art.atlas_image.get_size(), lvw.atlas.adopted])
+	print("TOWERSQA atlas %s, level sprites adopted %d" % [v.art.atlas.get_size(), lvw.atlas.adopted])
+
+## Command mode off and on again puts the camera back on the hero: a pan never ends exactly where it began.
+func recentre(z: float) -> void:
+	await key(KEY_V)
+	await settle(1.0)
+	await key(KEY_V)
+	main._set_zoom(z)
+	await settle(1.0)
 
 ## V, then WASD until the towers left the screen and back, at each zoom; the wheel between zooms.
 func pan_and_zoom(day: String) -> void:
@@ -296,8 +310,7 @@ func pan_and_zoom(day: String) -> void:
 	await settle()
 	check(main.command.is_active(), "%s, key V" % day, "command mode", str(main.command.is_active()))
 	for z: float in [2.0, 1.0, 0.5, 0.25]:
-		main._set_zoom(z)
-		await settle(0.2)
+		await recentre(z)
 		if z == 2.0 or z == 0.5 or (z == 0.25):
 			await shot("%s_z%s" % [day, str(z).replace(".", "")])
 		watch_on()
@@ -315,6 +328,7 @@ func pan_and_zoom(day: String) -> void:
 			await hold(k, false)
 			await settle(0.2)
 		watch_off("%s, WASD pan at zoom %s" % [day, str(z)], z >= 1.0)
+	await recentre(0.25)
 	watch_on()
 	for i in 6:
 		await wheel(true, mid)
@@ -331,8 +345,7 @@ func hero_and_cursor() -> void:
 	await settle()
 	await shot("hero_behind")
 	check(_faded(b) and v.hero_node.is_visible_in_tree(), "hero behind the tallest tower", "it opens round him", _fade_text(b))
-	await put_hero(Vector2i(int(b.x) + 1, int(b.y) + int(b.h) + 1))
-	await settle()
+	await beside(b)
 	var before := _faded(b)
 	var foot: Vector2 = v._bld[b.id].s.global_position
 	var at: Vector2 = v.get_canvas_transform() * (foot + Vector2(0, -float(b.h) * Defs.TILE_PX - 40.0))
@@ -340,6 +353,11 @@ func hero_and_cursor() -> void:
 	await settle()
 	await shot("cursor_behind")
 	check(not before and _faded(b), "mouse over the street behind it (hero in front)", "whole before, open under the mouse", "before=%s %s" % [str(before), _fade_text(b)])
+
+## The hero stands in the open street right of the tower, so the street behind it is mid-screen, clear of the panels.
+func beside(b) -> void:
+	await put_hero(Vector2i(int(b.x) + int(b.w) + 1, int(b.y) - 1))
+	await settle()
 
 func _faded(b) -> bool:
 	return v._bld[b.id].s.material != null
@@ -350,6 +368,7 @@ func _fade_text(b) -> String:
 func people() -> void:
 	var b := tallest()
 	await mouse(Vector2(root.get_visible_rect().size.x - 4, root.get_visible_rect().size.y * 0.5))
+	await beside(b)
 	var i := 0
 	for a in c.agents:                       # hook: the colonists stand in the street behind it
 		a.inside = false
@@ -366,6 +385,22 @@ func people() -> void:
 			pp += 1
 	await shot("people_behind")
 	check(pp > 0 and pp <= fade.people and _faded(b), "%d colonists behind it" % i, "holes for at most %d" % fade.people, "%d holes; %s" % [pp, _fade_text(b)])
+
+## Every level sprite of the game adopted: does the sheet still fit?
+func whole_atlas() -> void:
+	var asked := {}
+	for k in Levels.FAMILY:
+		for l in range(Levels.base_level(k), 8):
+			var n := LevelsAtlas.wanted(Levels.family(k), l, k)
+			if n.begins_with("lv/"):
+				asked[n] = true
+				lvw.atlas.request(n)
+	lvw.flush()
+	await _frames(3)
+	var no := asked.keys().filter(func(n): return not v.art.has(n))
+	var h: int = v.art.atlas_image.get_height()
+	check(no.is_empty() and h <= LevelsAtlas.MAX_H, "every level sprite adopted", "the sheet fits in %d" % LevelsAtlas.MAX_H,
+		"%d sprites, sheet %s, missing %d %s" % [asked.size(), str(v.art.atlas_image.get_size()), no.size(), str(no.slice(0, 6))])
 
 func cut_away() -> void:
 	await key(KEY_V)
@@ -399,6 +434,7 @@ func placing() -> void:
 	main._set_zoom(1.0)
 	await key(KEY_1)
 	await _frames(40)
+	main._set_zoom(1.0)
 	main.set_hand("stone_house")
 	await mouse(root.get_visible_rect().size * Vector2(0.6, 0.5))
 	await settle()
