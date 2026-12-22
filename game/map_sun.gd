@@ -33,6 +33,7 @@ var _sun: ColorRect
 var _mat: ShaderMaterial
 var _wx: Control
 var _wx_img: Image
+var _wx_key := []                  # sim, table stamp and bytes of the last bake
 var _wx_tex: ImageTexture
 var _wx_t := 0.0
 var _wx_rect := Rect2()       # the world (0, 0) .. (WORLD_W, WORLD_H) in screen px, before the east-west repeats
@@ -100,14 +101,19 @@ func update(sim, cx: float, cy: float, ppt: float, sz: Vector2, delta: float) ->
 	_wx.queue_redraw()
 
 ## The env table as an 80 x 40 RGBA image (cleared cells transparent), filtered LINEAR when drawn: soft washes.
-## TODO(sun-l3 API): read Weather.table(sim) (one PackedByteArray, row-major WX_W x WX_H) once sun-l3 lands;
-## until then each cell's centre goes through the frozen cell_at (same bytes: kind | level << 3 | dir << 5).
+## One read of Weather.table(sim) (row-major WX_W x WX_H, each byte kind | level << 3 | dir << 5; empty = weather off).
+## Skipped while the table's stamp is the one already baked.
 func bake_wx(sim) -> void:
+	var tab: PackedByteArray = Weather.table(sim)
+	var key := [sim.get_instance_id(), Weather.table_tick(sim), hash(tab)]
+	if _wx_tex != null and key == _wx_key:
+		return
+	_wx_key = key
 	if _wx_img == null:
 		_wx_img = Image.create(WX_W, WX_H, false, Image.FORMAT_RGBA8)
-	for cy in WX_H:
-		for cx in WX_W:
-			_wx_img.set_pixel(cx, cy, wx_color(Weather.cell_at(sim, cx * WX_CELL + WX_CELL / 2, cy * WX_CELL + WX_CELL / 2)))
+	var full := tab.size() == WX_W * WX_H
+	for i in WX_W * WX_H:
+		_wx_img.set_pixel(i % WX_W, i / WX_W, wx_color(tab[i]) if full else Color(0, 0, 0, 0))
 	if _wx_tex == null:
 		_wx_tex = ImageTexture.create_from_image(_wx_img)
 	else:
