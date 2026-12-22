@@ -69,8 +69,14 @@ func test_join3_login_keeps_deals_pacts_letters_papers(t) -> void:
 	t.check(r.inside(sam) and sam.my_pid == 1, "the same key is the same colony: %d '%s'" % [sam.my_pid, r.ended(sam)])
 	for x in [r.h, sam, bob]:
 		t.check(_has(x.ls.sim, deal, paper) == want, "still his: %s" % [_has(x.ls.sim, deal, paper)])
-	var eve = r.join(EVE, "Sam")
-	t.check(r.inside(eve) and eve.my_pid == 3, "his name with another key is another colony: %d '%s'" % [eve.my_pid, r.ended(eve)])
+	var fake = r.join(EVE, "Sam")
+	t.check(not r.inside(fake) and r.ended(fake).contains("name is taken"), "his name with another key gets nobody in: '%s'" % r.ended(fake))
+	r.leave(fake)
+	var eve = r.join(EVE, "Eve")
+	t.check(r.inside(eve) and eve.my_pid == 3, "Eve is a colony of her own: %d '%s'" % [eve.my_pid, r.ended(eve)])
+	if not r.inside(eve):
+		r.stop()
+		return
 	eve.ls.local_command(Commands.deal_decline(0, deal))
 	eve.ls.local_command(Commands.diplo_break(0, paper))
 	t.check(r.turns(60) and _has(r.h.ls.sim, deal, paper) == want, "and can end nothing of his: %s" % [_has(r.h.ls.sim, deal, paper)])
@@ -127,6 +133,7 @@ func test_join3_war_in_sun_and_weather(t) -> void:
 			t.check(false, "hashes differ at turn %d" % L.host.turn)
 			break
 	t.check(L.cl.turn == L.host.turn and L.cl.sim.state_hash() == L.host.sim.state_hash(), "host and guest equal at turn %d (%d of 20 looks at night)" % [L.host.turn, night])
+	t.check(night > 0 and night < 20, "part of it in the dark, part by day: %d of 20" % night)
 	t.check(L.desyncs.is_empty() and L.reloads == 0, "no desync (%s), %d reloads" % [L.desyncs, L.reloads])
 	t.check(int(L.host.sim.army.live) < n0 or int(L.host.sim.civ_war.rows[cid].lost) > 0, "they fought: %d of %d live, %d lost" % [
 		L.host.sim.army.live, n0, L.host.sim.civ_war.rows[cid].lost])
