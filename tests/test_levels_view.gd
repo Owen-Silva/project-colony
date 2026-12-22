@@ -542,12 +542,9 @@ func scene_test_levels_view_people_take_only_free_places(t) -> void:
 	t.root.add_child(view)
 	var fade = TallFade.new()
 	view.add_child(fade)
-	var away := InputEventMouseMotion.new()       # the test before this one left the mouse anywhere: no cursor point here
-	away.position = Vector2(-50, -50)
-	away.global_position = away.position
-	t.root.push_input(away, true)
 	var cc: Vector2 = view.get_viewport().get_visible_rect().size * 0.5
-	var foot := cc + Vector2(0, 200)
+	# the headless mouse stands somewhere in the window and is a point of its own: the tower goes to its other side
+	var foot := cc + Vector2(220 if view.get_global_mouse_position().x <= cc.x else -220, 200)
 	var s := Sprite2D.new()
 	view.add_child(s)
 	s.position = foot

@@ -23,6 +23,7 @@ const Commands = preload("res://sim/commands.gd")
 const Levels = preload("res://sim/levels.gd")
 const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
 const LevelsView = preload("res://game/levels_view.gd")
+const LevelsLadder = preload("res://game/art/levels_ladder.gd")
 const LV = preload("res://tests/test_levels_sim.gd")
 
 const SEED := 7171
@@ -232,7 +233,7 @@ func _run() -> void:
 		towers.append(c.building(id))
 	c.tech.done.erase("skyscrapers")
 	c.tech.done.erase("arcologies")
-	c.tech.sandbox = false   # a sandbox opens every level, and the build dock then asks for its L7 icons by itself
+	c.tech.sandbox = false   # the cards below must count: a sandbox opens every level
 	main.prefs.path = "user://towersqa_prefs.cfg"
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(main.prefs.path))
 	main._attach(s)
@@ -270,17 +271,43 @@ func _ready_names(l: int) -> int:
 			n += 1
 	return n
 
+## Every L6 / L7 picture in the sheet.
+func _tall_names() -> Array:
+	var out: Array = v.art.levels.names().filter(func(n): return int(LevelsLadder.parse(n).get("lv", 0)) >= 6)
+	out.sort()
+	return out
+
+## The L6 / L7 pictures the Build dock asks for when it is built: the last (top) entry of every family's strip.
+func _dock_names() -> Array:
+	var out: Array = []
+	var fams: Dictionary = main.build_mode.dock._fam_kinds
+	for f in fams:
+		var top: Array = fams[f][fams[f].size() - 1]
+		if int(top[1]) >= 6:
+			var n := LevelsAtlas.wanted(Levels.family(String(top[0])), int(top[1]), String(top[0]))
+			if not out.has(n):
+				out.append(n)
+	out.sort()
+	return out
+
 func early_loading() -> void:
 	check(_ready_names(6) == 0, "before the card", "no L6 picture loaded", "%d of %d" % [_ready_names(6), KINDS.size()])
-	check(_ready_names(7) == 0, "before the card", "no L7 picture loaded", "%d of %d" % [_ready_names(7), KINDS.size()])
+	# The Build dock, as it is built (before it knows any lock), shows every family at its top level and asks for that
+	# icon (ui/build_dock.gd, the end of its level strips): those pictures are in the sheet in every world.
+	var before := _tall_names()
+	var dock := _dock_names()
+	check(before == dock, "before the card", "no L6 / L7 picture but the Build dock's icons", "sheet %s, dock %s" % [str(before), str(dock)])
 	c.tech.current = "skyscrapers"
 	var t0 := Time.get_ticks_msec()
 	await _frames(8)
 	var fr: int = await idle_atlas()
-	check(_ready_names(6) == KINDS.size() and _ready_names(7) == 0, "skyscrapers card started", "every L6 picture loaded, no L7",
-		"L6 %d of %d, L7 %d, %d frames, %d ms; current=%s queue=%s done 6/7=%s/%s ahead=%s paused=%s" % [_ready_names(6), KINDS.size(),
-		_ready_names(7), fr, Time.get_ticks_msec() - t0, c.tech.current, str(c.tech.queue), str(c.tech.done.has("skyscrapers")),
-		str(c.tech.done.has("arcologies")), str(LevelsView.ahead_levels(c.tech)), str(s.paused)])
+	var want: Array = []
+	for k in KINDS:
+		want.append(LevelsAtlas.wanted(Levels.family(k), 6, k))
+	want.sort()
+	var got := _tall_names().filter(func(n): return not before.has(n))
+	check(got == want, "skyscrapers card started", "the L6 pictures of the district's kinds, nothing else",
+		"added %s, %d frames, %d ms; ahead=%s" % [str(got), fr, Time.get_ticks_msec() - t0, str(LevelsView.ahead_levels(c.tech))])
 	c.tech.current = ""
 	c.tech.done["skyscrapers"] = true
 	check(lvw.hints_shown == 0, "before the first L6", "no hint", str(lvw.hints_shown))
