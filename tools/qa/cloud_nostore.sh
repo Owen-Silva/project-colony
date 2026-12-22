@@ -10,7 +10,7 @@ if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
 fi
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 git log --oneline -1 2>/dev/null
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 OUT=suite_out/nostore
 mkdir -p $OUT
 bad=0

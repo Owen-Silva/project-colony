@@ -12,7 +12,7 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 BASE=${OF_BASE:-70dc3584e91ad6c5e865a0048b7d2ba138dda7d8}
 mkdir -p shots/sleep suite_out
-timeout 300 $G --headless --path . --import >suite_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
 RUN=(xvfb-run -a -s "-screen 0 2560x1600x24")
 for P in city off; do
 	echo "=== ownerflags part $P"

@@ -28,7 +28,7 @@ for sv in $SIDES; do
 	NAMES+=("$n")
 	if [ "$sha" = "." ]; then
 		DIR[$n]=$PWD
-		$G --headless --path . --import >"$OUT/import_$n.log" 2>&1
+		bash tools/godot_import.sh "$G" . "$OUT/import_$n.log" || exit 1
 	else
 		d=$(cd .. && pwd)/idle_$n
 		rm -rf "$d"
@@ -36,7 +36,7 @@ for sv in $SIDES; do
 		mkdir -p "$d/tools" && cp "$TOOL" "$d/tools/cit_idle_measure.gd"
 		# v0.1.9's stage 3 brain has no works crew manager: drop the override there (player == default on that side)
 		grep -q "func _cit_crew" "$d/tests/test_stage3_pacing.gd" || sed -i '/^\tfunc _cit_crew/,/^\t\t\tsuper._cit_crew()/d' "$d/tools/cit_idle_measure.gd"
-		(cd "$d" && $G --headless --path . --import >"$OUT/import_$n.log" 2>&1)
+		bash tools/godot_import.sh "$G" "$d" "$OUT/import_$n.log" || exit 1
 		DIR[$n]=$d
 	fi
 	echo "$n: $(git -C "${DIR[$n]}" log --oneline -1 | cut -c1-120)"

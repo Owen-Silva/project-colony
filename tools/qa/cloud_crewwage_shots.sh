@@ -7,7 +7,7 @@
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots suite_out
-timeout 300 $G --headless --path . --import >suite_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
 timeout 900 xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 --resolution 1280x720 \
 	-s tools/qa/crewwage_shots.gd -- --out=shots >shots/cw.log 2>&1
 echo "exit $?"

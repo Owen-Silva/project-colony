@@ -29,7 +29,7 @@ checkout() {
 	rm -rf "$d"
 	git -C ../herd_full worktree add -q --detach "$d" "$2" || { echo "CITHERD no commit $2" >&2; return 1; }
 	mkdir -p "$d/tools" && cp "$TOOL" "$d/tools/cit_herd_measure.gd"
-	(cd "$d" && $G --headless --path . --import >"$OUT/import_$1.log" 2>&1)
+	bash tools/godot_import.sh "$G" "$d" "$OUT/import_$1.log" >&2 || return 1
 	echo "$d"
 }
 declare -A DIR
@@ -38,7 +38,7 @@ if [ -n "$LANE_SHA" ]; then
 	DIR[lane]=$(checkout lane "$LANE_SHA") || exit 1
 else
 	DIR[lane]=$PWD
-	[ "${NO_LANE_IMPORT:-0}" = "1" ] || $G --headless --path . --import >"$OUT/import_lane.log" 2>&1
+	[ "${NO_LANE_IMPORT:-0}" = "1" ] || bash tools/godot_import.sh "$G" . "$OUT/import_lane.log" || exit 1
 fi
 echo "base: $(git -C "${DIR[base]}" log --oneline -1 | cut -c1-120)"
 echo "lane: $(git -C "${DIR[lane]}" log --oneline -1 | cut -c1-120)$([ -z "$LANE_SHA" ] && [ -n "$(git status --porcelain -- sim)" ] && echo ' +dirty sim')"

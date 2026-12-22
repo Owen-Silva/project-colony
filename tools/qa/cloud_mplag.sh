@@ -45,7 +45,7 @@ fi
 [ -x "$G" ] || [ -f "$G" ] || { echo "godot binary missing: $G"; ls "$GD"; echo "MPLAG VERDICT BAD"; exit 1; }
 echo "os=$OSN arch=$(uname -m) cpus=$(nproc 2>/dev/null) godot=$G python=$PY mode=$MODE"
 git log --oneline -1 2>/dev/null
-"$G" --headless --path . --import >"$OUT/import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 
 # run_pair TAG SECS MODE: proxy + host + client; logs in $OUT/TAG/
 run_pair() {

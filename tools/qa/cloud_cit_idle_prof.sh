@@ -11,7 +11,7 @@ cp tools/cit_idle_census.gd ../base_src/tools/
 cp tools/perf/cit_tick_bench.gd ../base_src/tools/perf/
 for side in lane base; do
 	d=.; [ $side = base ] && d=../base_src
-	(cd $d && $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" "$d" || exit 1
 	(cd $d && $G --headless --path . -s tools/cit_idle_census.gd 2>&1) | grep -E "^CENSUS|SCRIPT ERROR" | sed "s/^/$side: /"
 done
 for r in 1 2; do

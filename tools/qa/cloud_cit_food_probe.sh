@@ -13,7 +13,7 @@ PMIN=${PMIN:-60}
 OUT=$PWD/citherd_out
 mkdir -p "$OUT"
 echo "lane tree: $(git log --oneline -1 | cut -c1-120)"
-$G --headless --path . --import >"$OUT/import_lane.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import_lane.log" || exit 1
 rm -rf ../probe_full
 git clone -q https://github.com/Owen-Silva/project-colony.git ../probe_full
 declare -A DIR
@@ -25,7 +25,7 @@ for side in base prev; do
 	rm -rf "$d"
 	git -C ../probe_full worktree add -q --detach "$d" "$sha" || { echo "FOODPROBE no commit $sha"; exit 1; }
 	mkdir -p "$d/tools/qa" && cp tools/qa/cit_food_probe.gd "$d/tools/qa/cit_food_probe.gd"
-	(cd "$d" && $G --headless --path . --import >"$OUT/import_$side.log" 2>&1)
+	bash tools/godot_import.sh "$G" "$d" "$OUT/import_$side.log" || exit 1
 	DIR[$side]=$d
 done
 for side in base prev lane; do

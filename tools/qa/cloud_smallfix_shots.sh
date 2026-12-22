@@ -5,7 +5,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p suite_out
-[ -f suite_out/import.log ] || $G --headless --path . --import >suite_out/import.log 2>&1
+[ -f suite_out/import.log ] || bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
 LOG=suite_out/sf.log
 xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 --resolution 1280x720 \
 	-s tools/qa/smallfix_shots.gd >"$LOG" 2>&1

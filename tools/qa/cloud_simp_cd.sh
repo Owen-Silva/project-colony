@@ -3,7 +3,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots || exit 1
-timeout 300 "$G" --headless --path . --import >/dev/null 2>&1 || exit 1
+bash tools/godot_import.sh "$G" . || exit 1
 RUN=()
 if command -v xvfb-run >/dev/null 2>&1; then
 	RUN=(xvfb-run -a -s "-screen 0 1920x1080x24")

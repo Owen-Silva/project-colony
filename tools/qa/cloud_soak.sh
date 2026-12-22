@@ -38,8 +38,8 @@ if [ ! -f override.cfg ]; then
 	MADE_OVR=1
 fi
 echo "== import"
-$G --headless --path . --import >"$OUT/import.log" 2>&1
-echo "import exit $? ($(grep -c -E '^(ERROR|SCRIPT ERROR)' "$OUT/import.log") error lines)"
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
+echo "import: ($(grep -c -E '^(ERROR|SCRIPT ERROR)' "$OUT/import.log") error lines)"
 
 # Raw-log tally: every ERROR / SCRIPT ERROR / WARNING (and USER/SHADER variants) grouped by message (digits folded)
 # with its first "at:" line and first script frame.

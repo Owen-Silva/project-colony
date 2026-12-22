@@ -15,7 +15,7 @@ lscpu | grep -E "Model name|^CPU\(s\)" || true
 B=$PWD/../navy_bench_base
 git worktree add -q "$B" "$BASE" || { echo "NAVYBENCH no base tree $BASE"; exit 1; }
 cp tools/qa/navy_ui_bench.gd "$B/tools/qa/navy_ui_bench.gd"
-for D in "$HERE" "$B"; do (cd "$D" && timeout 300 $G --headless --path . --import >/dev/null 2>&1); done
+for D in "$HERE" "$B"; do bash tools/godot_import.sh "$G" "$D" || exit 1; done
 # ABBA order (base lane lane base, twice): a runner that slows down over the run (it does, ~1%/run) hits both sides alike
 for R in base1 lane1 lane2 base2 base3 lane3 lane4 base4; do
 	N=${R%[0-9]}

@@ -106,7 +106,7 @@ gd_run() {
 }
 
 T0=$(date +%s)
-"$G" --headless --path . --import >"$OUT/import_lane.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import_lane.log" || exit 1
 
 # Base tree (jobs-off control): a detached worktree of BASE with this lane's tool + checker copied in.
 BD=$(cd .. && pwd)/citjobs_base
@@ -116,7 +116,7 @@ if git clone -q https://github.com/Owen-Silva/project-colony.git ../citjobs_full
 	mkdir -p "$BD/tools/qa"
 	cp tools/cit_jobs_measure.gd "$BD/tools/cit_jobs_measure.gd"
 	cp tools/qa/cit_jobs_check.gd "$BD/tools/qa/cit_jobs_check.gd"
-	(cd "$BD" && "$G" --headless --path . --import >"$ABS/$OUT/import_base.log" 2>&1)
+	bash tools/godot_import.sh "$G" "$BD" "$ABS/$OUT/import_base.log" || exit 1
 	echo "base: $(git -C "$BD" log --oneline -1 | cut -c1-120)"
 else
 	echo "base: checkout of $BASE FAILED"

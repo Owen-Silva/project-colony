@@ -14,7 +14,7 @@ fail() {
 	echo "PRICES FAIL $1: $2"
 	failed=$((failed + 1))
 }
-if ! "$G" --headless --path . --import >prices_import.log 2>&1 || grep -Eq "$errors" prices_import.log; then
+if ! bash tools/godot_import.sh "$G" . prices_import.log || grep -Eq "$errors" prices_import.log; then
 	grep -A3 -E "$errors" prices_import.log | head -40
 	fail import "Godot import failed or reported errors"
 else

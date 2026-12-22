@@ -8,7 +8,7 @@ if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then   # run 3 
 	exec xvfb-run -a -s "-screen 0 1920x1080x24" bash "$0" "$@"
 fi
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 mkdir -p shots
 bad=0
 for R in ${GOVQA_RES:-1280x720 1920x1080}; do

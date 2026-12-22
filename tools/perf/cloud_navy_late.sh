@@ -8,7 +8,7 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 HERE=$PWD
 mkdir -p bench_out
-$G --headless --path . --import >bench_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . bench_out/import.log || exit 1
 lscpu | grep -E "Model name|^CPU\(s\)" || true
 ARGS=${NLB_ARGS:---days=6 --win=9000}
 run() {   # run <dir> <tag> <navy>
@@ -23,7 +23,7 @@ else
 	B=$PWD/../nlb_base
 	git worktree add -q "$B" "$BASE" || { echo "NLB no base tree $BASE"; exit 1; }
 	cp tools/perf/navy_late_bench.gd "$B/tools/perf/navy_late_bench.gd"
-	(cd "$B" && timeout 300 $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" "$B" || exit 1
 	for P in ${NLB_RUNS:-navy:1}; do
 		T=${P%%:*}
 		N=${P##*:}

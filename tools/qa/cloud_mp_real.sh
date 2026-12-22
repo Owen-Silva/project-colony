@@ -19,7 +19,7 @@ G=./Godot_v4.7.2-stable_linux.x86_64
 if [ ! -x "$G" ]; then
 	wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q -o g.zip
 fi
-"$G" --headless --path . --import >"$OUT/import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 URL=ws://127.0.0.1:41730
 nproc; free -m | head -2
 
