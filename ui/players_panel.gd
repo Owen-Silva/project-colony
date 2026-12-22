@@ -62,6 +62,7 @@ var _letters_on := false             # lane letters-ui: I play in this world (a 
 var _acts_art := 0.0                 # polish-1210e: the button column's width in art px (every row's Actions box)
 var _ban_ask := -1                   # pid whose Ban button asks "Ban for good?" (second press bans)
 var _stop_ask := false               # "Stop server" asks "Stop for everyone?" (second press stops)
+var _ban_code := ""                  # the invite code before the last ban (a ban can change it: _ban_line)
 var _asked := {}                     # op -> pid the admin client last asked for (names the admin_note line)
 
 func _init() -> void:
@@ -751,15 +752,25 @@ func ban_player(pid: int) -> String:
 	removed_pids[pid] = true
 	removing.emit(pid)
 	_asked["ban"] = pid
+	_ban_code = String(session.code)
 	var err := String(session.ban(pid))
 	if err != "":
 		removed_pids.erase(pid)
 		kept.emit(pid)
 		return _say(friendly(err, who))
-	_say("%s is banned from this world. Their colony stays." % who)
+	_say(_ban_line(who))
 	if _open:
 		rebuild()                          # the session emits roster_changed too; this covers a quiet fake
 	return ""
+
+## What a ban did. When it also changed the invite code, a friend who never joined holds a dead one, so the line gives
+## the new code (lane ui-words). Players who have a colony here rejoin without it.
+func _ban_line(who: String) -> String:
+	var line := "%s is banned from this world. Their colony stays." % who
+	var now := String(session.code) if _live() else ""
+	if _ban_code != "" and now != "" and now != _ban_code:
+		line += " The invite code changed too. Friends who have not joined yet need the new one: %s." % now
+	return line
 
 ## Move to a new PC: a new one-time claim code for this colony (the old one stops), shown under the invite code.
 func move_player(pid: int) -> String:
@@ -920,7 +931,7 @@ func note_text(op: String, why: String, pid := -1) -> String:
 		"kick":
 			return "%s was removed. Their colony stays; they can rejoin." % who
 		"ban":
-			return "%s is banned from this world. Their colony stays." % who
+			return _ban_line(who)
 		"rotate_code":
 			return "New invite code %s. The old code no longer lets new players in." % String(session.code) if _live() \
 				else "New invite code made."
