@@ -142,7 +142,7 @@ func _diplo(days: int, seeds: Array) -> void:
 	quit(0 if bad.is_empty() else 1)
 
 ## --war=DAYS (lane war-l1): a player who signs and breaks an alliance with every civ within reach (three words broken on
-## day 5, again on day 15 and 25), and from day 40 on tries to buy peace. Real soldiers: the whole sim steps while a host
+## day 5, again on day 15 and 25 when not at war), and from day 40 on tries to buy peace. Real soldiers: the whole sim steps while a host
 ## is at the town. Every second seed keeps 12 swordsmen at home. The same days run once more without the broken words, to
 ## see which civs would have fallen anyway. A civ's own offer of peace is taken on any day (war-l3); every war says how it
 ## ended and after how many days, and a war within Diplo.TRUCE_DAYS of a peace is BAD.
@@ -164,6 +164,8 @@ func _war(days: int, seeds: Array) -> void:
 			bad.append("seed %d: %d wars, %d ended, %d left" % [seeds[k], a.wars, a.ended, a.left])
 		if a.warred > 0 and a.sent == 0:
 			bad.append("seed %d: war but no host" % seeds[k])
+		if a.ends.has("no paper"):
+			bad.append("seed %d: a war ended without a paper" % seeds[k])
 		if a.left > 0:
 			bad.append("seed %d: %d wars could not be ended" % [seeds[k], a.left])
 		for cid in a.fallen:
@@ -228,7 +230,7 @@ func _war_run(days: int, seed: int, angry: bool, guards: bool) -> Dictionary:
 				col.stock[r] = maxi(int(col.stock[r]), 200)
 			if angry and day in [5, 15, 25]:
 				for cid in reach:
-					if life.alive(cid):
+					if life.alive(cid) and not s.diplo.war(0, 3 + cid):          # (an alliance would end the war)
 						for i in 3:
 							var d: Dictionary = s.diplo._write(cid, 0, 1, "offered", s.tick, s.tick + LC.DAY_TICKS, [[Diplo.ALLY, 0, 0, -1]], 0, 0, "", {})
 							s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(d.id)))
@@ -245,7 +247,6 @@ func _war_run(days: int, seed: int, angry: bool, guards: bool) -> Dictionary:
 							s.diplo.apply(s, 0, c)
 					elif String(d.state) == "offered":
 						s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(d.id)))
-						out.signed += 1 if String(d.state) == "signed" else 0
 		for cid in reach:
 			var at_war: bool = s.diplo.war(0, 3 + cid)
 			if at_war and not since.has(cid):
@@ -258,6 +259,7 @@ func _war_run(days: int, seed: int, angry: bool, guards: bool) -> Dictionary:
 				var n: int = (s.tick - int(since[cid])) / LC.DAY_TICKS
 				out.ends[how] = out.ends.get(how, []) + [n]
 				out.ended += 1
+				out.signed += 1 if how.contains(",") else 0
 				out.log.append("day %d civ %d war over after %d days: %s" % [day, cid, n, how])
 				since.erase(cid)
 				peace_at[cid] = s.tick
