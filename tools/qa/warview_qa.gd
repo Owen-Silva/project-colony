@@ -101,9 +101,29 @@ func _hero_to(x: int, y: int, off := 0) -> void:
 					s.hero_y = (y + oy) * Defs.SUB + Defs.SUB / 2
 					s.prev_x = s.hero_x
 					s.prev_y = s.hero_y
+					s.hero_hp = Defs.HERO_HP
 					s.players[int(main.me)].explore.reveal_now(s)
 					print("WARVIEW hero at %d,%d for %d,%d" % [posmod(x + ox, Defs.WORLD_W), y + oy, x, y])
 					return
+
+## Dry pictures: Hard sends storms, only the rain picture wants one.
+func _dry() -> void:
+	s.storm_t = 0
+	s.storm_next = 1 << 40
+
+## The arrow of the alarm and its words lie on no panel, pin or map.
+func _arrow_clear(name: String) -> void:
+	await _wait(0.4)
+	var v = main.army_view
+	var own: Array = v._cue_hud.slice(v._cue_taken)
+	var hit := ""
+	for r: Rect2 in own:
+		for q: Rect2 in v._cue_hud.slice(0, v._cue_taken):
+			if q.intersects(r):
+				hit += " %s on %s" % [r, q]
+		if not root.get_visible_rect().encloses(r):
+			hit += " %s off the screen" % r
+	check(own.size() == 2 and hit == "", "%s: an arrow clear of %d panels%s, drawn in %d us" % [name, v._cue_taken, hit, v.cue_usec])
 
 func _host() -> Dictionary:
 	return s.civ_war.host_info(cid)
@@ -111,6 +131,21 @@ func _host() -> Dictionary:
 func _along(h: Dictionary, f: float) -> Vector2i:
 	return Vector2i(posmod(int(h["from"][0]) + roundi(Defs.wrap_dx(int(h.edge[0]), int(h["from"][0])) * f), Defs.WORLD_W),
 		int(h["from"][1]) + roundi((int(h.edge[1]) - int(h["from"][1])) * f))
+
+## The middle of the civ's soldiers that stand in the world now.
+func _units() -> Vector2i:
+	var a = s.army
+	var at := Vector2.ZERO
+	var x0 := 0
+	var n := 0
+	for u in int(a.n):
+		if int(a.state[u]) != AD.St.FREE and int(a.faction[u]) == AD.Faction.CIV_FIRST + cid:
+			if n == 0:
+				x0 = int(a.x[u])
+			at += Vector2(Defs.wrap_dx(int(a.x[u]) / Defs.SUB, x0 / Defs.SUB), int(a.y[u]) / Defs.SUB)
+			n += 1
+	print("WARVIEW soldiers in the world: %d" % n)
+	return Vector2i(posmod(x0 / Defs.SUB + roundi(at.x / maxi(n, 1)), Defs.WORLD_W), roundi(at.y / maxi(n, 1)))
 
 ## The view's own state: how many figures and tents it draws.
 func _seen(what: String, figs: bool, tents: bool) -> void:
@@ -167,6 +202,10 @@ func _run() -> void:
 	s.civs.advance_to(s.tick, s.colony)
 	s.raids.set_colony(0, s.colony.home.x, s.colony.home.y, 100, 0, 0, false)
 	s.raids._next_event = 1 << 50
+	_dry()
+	var gc = main.get_node_or_null(^"GoalCards")  # the goal column is not what these pictures are about
+	if gc != null:
+		gc.visible = false
 	TW._rich(s, cid)
 	s.civs.life.civ[cid].ad = 2500000
 	s.civs.life.civ[cid].tech = maxi(s.civs.life.civ[cid].tech, 2)
@@ -184,7 +223,7 @@ func _run() -> void:
 	await _wait(3.0)
 	var cp: Vector2i = main.army_view._hosts[0].camp if not main.army_view._hosts.is_empty() else Vector2i(int(h["from"][0]), int(h["from"][1]))
 	print("WARVIEW camp %s, town %s" % [cp, h["from"]])
-	_hero_to(cp.x, cp.y + 5, 0)
+	_hero_to(cp.x, cp.y + 3, 0)
 	await _wait(4.0)
 	for z in SIZES:
 		await _size(z)
@@ -218,7 +257,7 @@ func _run() -> void:
 	s.tick = mid
 	s.day_time = NOON
 	var p := _along(h, 0.5)
-	_hero_to(p.x, p.y + 4, 0)
+	_hero_to(p.x, p.y + 2, 0)
 	await _wait(4.0)
 	for z in SIZES:
 		await _size(z)
@@ -241,25 +280,36 @@ func _run() -> void:
 	await _wait(0.7)
 	_seen("column in the rain", true, false)
 	await _shot("column_rain")
-	s.debug_storm(1)
+	_dry()
 	_perf(h)
 	# at home while they come: the arrow at the edge of the screen
 	_hero_to(s.colony.home.x, s.colony.home.y, 2)
 	await _wait(3.0)
 	for z in SIZES:
 		await _size(z)
+		await _arrow_clear("alarm_far")
 		await _shot("alarm_far")
 	await _raids_tab("marching", "On the march, arrives in")
 	# they arrive
 	check(TW._go(self, s, s.tick + 5 * DAY, cid, St.HERE), "they arrive")
 	h = _host()
 	s.day_time = NOON
-	_hero_to(int(h.edge[0]), int(h.edge[1]), 6)
-	await _wait(2.5)
+	_hero_to(int(h.edge[0]), int(h.edge[1]), 3)
+	await _wait(12.0)                             # they walk out of the trees
 	for z in SIZES:
 		await _size(z)
+		var at := _units()
+		_hero_to(at.x, at.y + 3, 0)
+		await _wait(1.5)
 		_seen("arrival", false, false)
 		await _shot("arrival")
+	var far := _units()                           # and with the soldiers out of the picture, below it: the arrow keeps off the bars
+	_hero_to(far.x, maxi(3, far.y - 40), 0)
+	await _wait(2.0)
+	for z in SIZES:
+		await _size(z)
+		await _arrow_clear("alarm_below")
+		await _shot("alarm_below")
 	await _raids_tab("attacking", "Attacking now")
 	# home again
 	check(TW._go(self, s, s.tick + 5 * DAY, cid, St.HOME), "they go home")
@@ -268,7 +318,7 @@ func _run() -> void:
 	await _raids_tab("going_home", "On the way home, back in")
 	mid = (int(h.since) + int(h.arrive)) / 2
 	p = _along(h, 0.5)
-	_hero_to(p.x, p.y + 4, 0)
+	_hero_to(p.x, p.y + 2, 0)
 	s.tick = mid
 	s.day_time = NOON
 	await _wait(4.0)
@@ -281,6 +331,13 @@ func _run() -> void:
 	check(TW._go(self, s, s.tick + 5 * DAY, cid, St.REST), "they are home")
 	await _wait(1.0)
 	_seen("all over", false, false)
+	# a bandit camp beside the hero: its drawing shares the tent, the fire and the banner with the civ's camp
+	_hero_to(s.colony.home.x + 30, s.colony.home.y, 0)
+	s.raids.add_camp(s.hero_x / Defs.SUB, s.hero_y / Defs.SUB - 3, 0, s.tick)
+	s.day_time = NOON
+	_dry()
+	await _wait(2.0)
+	await _shot("bandit_camp")
 	check(errs.count == 0, "%d errors printed" % errs.count)
 	print("WARVIEW SUMMARY checks=%d fail=%d shots=%d" % [checks, fails, nshot])
 	quit(0 if fails == 0 else 1)
@@ -302,4 +359,4 @@ func _perf(h: Dictionary) -> void:
 				v.update_view(cx, cy, vp, (i % 10) / 10.0)
 			best[k] = minf(best[k], (Time.get_ticks_usec() - t0) / 300.0)
 	s.civ_war.rows = rows
-	print("WARVIEW COST %d soldiers on the road: %.1f us a frame, nobody: %.1f us" % [int(h.soldiers), best[1], best[0]])
+	print("WARVIEW COST %d soldiers on the road: %.1f us a frame, nobody: %.1f us, the alarm's words and ring %d us" % [int(h.soldiers), best[1], best[0], v.cue_usec])
