@@ -79,9 +79,9 @@ class Events:
 			sim_id = sid
 		for i in sim.events.size():
 			if MeView.event_is_mine(sim, i, me):
-				# One line each, capped: messages can carry player-typed names.
+				# One line each, capped: messages can carry player-typed names. A civ I have not met keeps no name.
 				push(int(sim.day), int(sim.day_time),
-						String(sim.events[i]).replace("\n", " ").replace("\r", " ").replace("\t", " ").substr(0, EVENT_CHARS))
+						Contract.hide_unmet(sim, String(sim.events[i])).replace("\n", " ").replace("\r", " ").replace("\t", " ").substr(0, EVENT_CHARS))
 
 	## Oldest first.
 	func items() -> Array:

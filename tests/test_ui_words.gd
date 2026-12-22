@@ -520,3 +520,40 @@ func test_ui_left_game_span(t) -> void:
 			[23 * hour + 1, "1 day"], [24 * hour, "1 day"], [25 * hour, "1 day 1 hour"], [30 * hour, "1 day 6 hours"],
 			[48 * hour, "2 days"], [72 * hour, "3 days"], [0, "1 game hour"]]:
 		t.check(Contract.game_span(int(w[0])) == String(w[1]), "%d ticks: '%s', want '%s'" % [w[0], Contract.game_span(int(w[0])), w[1]])
+
+## Lane ui-left 16: the messages on screen, the helper's copy of them and the News tab never name a civ I have not met.
+func scene_test_ui_words_messages_no_name_before_we_meet(t) -> void:
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "uiwords_saves/"
+	m.worlds_dir = t.tmp_dir + "uiwords_worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	var s = WV._game()
+	var ids: Array = s.civs.civ_ids()
+	var a: int = ids[0]
+	var b: int = ids[1]
+	var bn: String = s.civs.civ_name(b)
+	s.trade.meet(s, a, "explored")
+	m._attach(s)
+	s.paused = true
+	s.events.clear()
+	s.event_to.clear()
+	var line := "%s and %s made peace" % [s.civs.civ_name(a), bn]
+	s.event(line)
+	m._process(0.016)
+	var shown: String = m.hud._toast_label.text
+	t.check(shown.contains(s.civs.civ_name(a)) and not shown.contains(bn) and shown.to_lower().contains("a distant nation"), "the message: '%s'" % shown)
+	var log_txt := str(m.helper.events.items()) if m.helper != null else ""
+	t.check(m.helper == null or (log_txt.contains("made peace") and not log_txt.contains(bn)), "the helper's log: '%s'" % log_txt)
+	s.trade.news.append({"tick": s.tick, "civ": a, "text": "%s sold wheat to %s" % [s.civs.civ_name(a), bn]})
+	var row := String(TradeScreen.news_lines(s)[0].text)
+	t.check(row.contains("sold wheat to") and not row.contains(bn), "the News tab: '%s'" % row)
+	s.trade.meet(s, b, "explored")
+	s.events.clear()
+	s.event_to.clear()
+	s.event(line)
+	m._process(0.016)
+	t.check(m.hud._toast_label.text.contains(bn), "after we meet: '%s'" % m.hud._toast_label.text)
+	t.check(String(TradeScreen.news_lines(s)[0].text).contains(bn), "after we meet, the News tab names it")
+	m.queue_free()

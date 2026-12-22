@@ -843,7 +843,7 @@ static func news_lines(s, n: int = NEWS_ROWS) -> Array:
 	var j := 0
 	while out.size() < n and (i < trade.size() or j < life.size()):
 		if j >= life.size() or (i < trade.size() and int(trade[i].tick) >= int(life[j].tick)):
-			var txt := String(trade[i].get("text", ""))
+			var txt := Contract.hide_unmet(s, String(trade[i].get("text", "")), tr)
 			out.append({"tick": int(trade[i].get("tick", 0)), "civ": int(trade[i].get("civ", -1)), "text": txt, "tip": txt})
 			i += 1
 		else:

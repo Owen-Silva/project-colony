@@ -2101,10 +2101,10 @@ func _update_hud() -> void:
 		if MeView.is_mp(sim):   # MP-VIEW: the newest of MY messages (to me, or to everyone)
 			for i in range(sim.events.size() - 1, -1, -1):
 				if MeView.event_is_mine(sim, i, me):
-					hud.toast(sim.events[i])
+					hud.toast(Contract.hide_unmet(sim, String(sim.events[i])))   # ui-left: never a civ I have not met
 					break
 		else:
-			hud.toast(sim.events[sim.events.size() - 1])     # newest message (view-only list)
+			hud.toast(Contract.hide_unmet(sim, String(sim.events[sim.events.size() - 1])))     # newest message (view-only list)
 		sim.events.clear()
 		sim.event_to.clear()   # (Sim.event: the parallel recipient list)
 	hud.set_status(status_text(sim.paused, sim.speed, badge_zoom()))
