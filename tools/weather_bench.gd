@@ -9,6 +9,7 @@ extends SceneTree
 ##   fogsnow  on + a forced snow (level 3) over home and a fog a forced radius east
 ##   mp8off   off, 8 players (7 more colonies via Sim.add_player, 20 extra colonists each)
 ##   mp8on    the same with live weather
+## Lane sun-l7, only when named in WXB_ONLY: sun / mp8sun = the real sun on, weather off; both / mp8both = sun + weather on.
 ## Warm-up WXB_WARM ticks (default 3000), then COLONY_BENCH_TICKS (default 18000 = one game day, 2.5 epochs) measured.
 ## Weather.us_clock is set here (weather.gd itself reads no clock), so each refresh records its build / stamp cost.
 ## One line per scenario: "WXBENCH sc= avg_ms= worst_ms= systems= sys_max= refreshes= stamp_avg_us= stamp_max_us=
@@ -33,8 +34,8 @@ func _init() -> void:
 	var only := OS.get_environment("WXB_ONLY")
 	Weather.us_clock = func() -> int: return Time.get_ticks_usec()
 	Weather.eager = _env_int("WXB_EAGER", 0) != 0   # 1: the whole table at every stamp (the pre-lazy cost)
-	for sc in ["off", "on", "rain", "fogsnow", "mp8off", "mp8on"]:
-		if only != "" and not (sc in only.split(",")):
+	for sc in ["off", "sun", "on", "both", "rain", "fogsnow", "mp8off", "mp8sun", "mp8on", "mp8both"]:
+		if (only != "" and not (sc in only.split(","))) or (only == "" and (sc.ends_with("sun") or sc.ends_with("both"))):
 			continue
 		_run(sc, n, warm, diff)
 	quit(0)
@@ -44,8 +45,12 @@ func _env_int(k: String, d: int) -> int:
 	return int(v) if v != "" else d
 
 func _run(sc: String, n: int, warm: int, diff: int) -> void:
+	var sun: bool = sc.ends_with("sun") or sc.ends_with("both")
+	Sim.sun_new_worlds = sun
 	var s = Sim.new()
 	s.new_game(77)
+	if s.sun_on != sun:
+		print("SCRIPT ERROR weather_bench: sun_on is %s in %s" % [s.sun_on, sc])
 	s.difficulty = diff
 	s.colony.difficulty = diff
 	_town(s.colony, 55)
@@ -55,7 +60,7 @@ func _run(sc: String, n: int, warm: int, diff: int) -> void:
 			if p != null and p.colony != null:
 				p.colony.difficulty = diff
 				_town(p.colony, 20)
-	var wx := sc != "off" and sc != "mp8off"
+	var wx: bool = not sc.ends_with("off") and not sc.ends_with("sun")
 	if wx:
 		s._wx_start(false)
 	var h: Vector2i = s.colony.home
