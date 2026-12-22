@@ -175,6 +175,18 @@ func test_econ_levels_grow_gate(t) -> void:
 	var top := _house(e, host, 32, 99)
 	t.check(int(fm.level[top]) == fm.s_lvmax[hs], "a firm never stands above its ladder (%d)" % fm.level[top])
 
+## The news of a home held back for services names the kinds it misses; other causes keep their words.
+func test_econ_levels_held_news_names_services(t) -> void:
+	var r := _new_econ(8, 2000)
+	var e = r[0]
+	var a := _house(e, r[1], 20, 1)
+	var s0: int = e.news.seq()
+	e.news.log(DE.NewsKind.FIRM_EXPAND, a, DE.Cause.FEW_SERVICES, 0, -LevelsGrowth.services_mask(["clinic"]), 6)
+	e.news.log(DE.NewsKind.FIRM_EXPAND, a, DE.Cause.NO_ROAD, 0, 2, 2)
+	var got: Array = e.news.since(s0)
+	t.check(got.size() == 2 and String(got[0].text).ends_with(" cannot grow past level 6: it needs a clinic nearby."), "names the clinic: %s" % str(got))
+	t.check(got.size() == 2 and String(got[1].text).ends_with(" cannot grow past level 2: no road."), "no road as before")
+
 # --- Expansion = a real upgrade --------------------------------------------------------------------------------------
 
 ## A crowded, funded L1 let on road cell 40 with its expansion started (stage 4 run on an injected candidate).

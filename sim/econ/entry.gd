@@ -663,7 +663,7 @@ func _grow_gate(e, fid: int, si: int, lv: int) -> int:
 			pass
 		"no_road":
 			return DE.Cause.NO_ROAD
-		"no_power":
+		"no_power", "low_power":
 			return DE.Cause.NO_POWER
 		"few_services":
 			return DE.Cause.FEW_SERVICES
@@ -672,6 +672,26 @@ func _grow_gate(e, fid: int, si: int, lv: int) -> int:
 	if int(d.get("score", 0)) < int(d.get("need", 0)):
 		return DE.Cause.LOW_LAND_VALUE
 	return 0
+
+## The news of a firm held back at level lv: a = b = lv. Short of services: a = -(mask of the kinds it misses,
+## LevelsGrowth.SVC_KINDS), so the story names them. Too little spare power: the record's mag = the load the step adds.
+func _held_news(e, fid: int, si: int, cause: int, lv: int) -> void:
+	var a := lv
+	var mag := 0
+	if cause == DE.Cause.FEW_SERVICES or cause == DE.Cause.NO_POWER:
+		var d: Dictionary = e.host().econ_desirability(e.firms.site(fid), DE.level_kind(si), lv + 1)
+		mag = int(d.get("add", 0))
+		if int(d.get("miss", 0)) > 0:
+			a = -int(d.miss)
+	e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cause, mag, a, lv)
+
+## The candidates start over the hours after the scan, and each start takes some of the grid's spare power: true (and
+## the news says so) when none is left for this one, so it waits for the next quarter.
+func _power_gone(e, fid: int, si: int, lv: int) -> bool:
+	if _grow_gate(e, fid, si, lv) != DE.Cause.NO_POWER:
+		return false
+	_held_news(e, fid, si, DE.Cause.NO_POWER, lv)
+	return true
 
 ## Expansions: busy, profitable firms with room in their sector (or fat margins) add a level, funded by their cash
 ## above the reserve plus project finance. Best expected return first, at most MAX_EXPANSIONS a quarter.
@@ -744,7 +764,7 @@ func _exp_scan(e) -> void:
 		var gz: int = _grow_gate(e, fid, si, lv)
 		if gz != 0:
 			if gz > 0:          # the scan runs once a quarter: one story per held-back firm per quarter
-				e.news.log(DE.NewsKind.FIRM_EXPAND, fid, gz, 0, lv, lv)
+				_held_news(e, fid, si, gz, lv)
 			continue
 		# Insert sorted: best score first, ties to the lower fid (fids arrive ascending).
 		var k := cand_s.size()
@@ -776,6 +796,8 @@ func _exp_run(e) -> void:
 		tried += 1
 		var si: int = fm.kind[fid]
 		var lv: int = fm.level[fid]
+		if _power_gone(e, fid, si, lv):
+			continue
 		var kind_s := String(DE.SECTORS[si].kind)
 		var capex: int = maxi(1, e.construction.expansion_cost(kind_s, lv, lv + 1))
 		var acct := DE.ACC_FIRM + fid

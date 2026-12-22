@@ -26,6 +26,7 @@ var _g_rr := -1
 var _g_nodes: Array = []             # ... those buildings (refresh's `nodes`)
 var _g_fl := PackedByteArray()       # ... 1 pole, 2 generator, 4 consumer
 var _g_by := {}                      # network id -> network
+var _look = null                     # spare_for()'s own grid: a question between seconds leaves the live one alone
 
 static func is_consumer(b: Dictionary) -> bool:
 	return int(Levels.row(b).get("power_use", 0)) > 0
@@ -249,12 +250,8 @@ static func wants_power(c, b: Dictionary) -> bool:
 			return true
 	return b.workers > 0 and int(b.get("fire", 0)) <= 0 and not Automation.target_reached(c, b)
 
-## Once a second: rebuild, write `pw` on every power building, burn fuel on networks where a
-## machine actually ran this second (`running`: building ids with a colonist working a craft
-## there right now), and return the generator ids that ran (for wear).
-## fs-perf-3: the graph is rebuilt only when the finished power buildings or the wire ranges changed (else the same
-## networks are summed again from zero); the walk is over the finished power buildings in building order.
-func tick_second(c, running: Dictionary) -> Dictionary:
+## The networks and their sums from the buildings as they are now (writes no building).
+func _resum(c) -> void:
 	_cands(c)
 	var ids := _done_ids()
 	if not _g_ok or ids != _g_ids or link_range(c) != _g_lr or reach_range(c) != _g_rr:
@@ -265,6 +262,63 @@ func tick_second(c, running: Dictionary) -> Dictionary:
 			n.demand = 0
 			n.ratio = 0
 	_sum(c)
+
+## The power left over for building b right now: {"grid": a pole reaches it, "spare": supply - demand of its networks,
+## less what the growth steps already under way there will add} (below 0 = short). Summed afresh from the saved
+## building state on a second grid of its own: `networks` is only as fresh as the last whole second and is rebuilt after
+## a load, so a sim decision that read it could differ between a machine that just joined and the others.
+func spare_for(c, b: Dictionary) -> Dictionary:
+	if _look == null:
+		_look = get_script().new()
+	return _look._spare(c, b)
+
+func _spare(c, b: Dictionary) -> Dictionary:
+	_resum(c)
+	var nets := _nets_at(b)
+	if nets.is_empty():
+		return {"grid": false, "spare": 0}
+	var spare := 0
+	for n in networks:
+		if nets.has(int(n.id)):
+			spare += int(n.supply) - int(n.demand)
+	for o in c.buildings:
+		if o == null or int(o.id) == int(b.id):
+			continue
+		var to := maxi(int(o.get("up", 0)), int(o.get("eup", 0)))
+		if to <= 0:
+			continue
+		var add := Levels.power_use(String(o.kind), to) - Levels.power_use(String(o.kind), Levels.lv(o))
+		if add <= 0:
+			continue
+		for nid in _nets_at(o):
+			if nets.has(nid):
+				spare -= add
+				break
+	return {"grid": true, "spare": spare}
+
+## Ids of the networks building b is on, or would join once it draws power (its new wires would tie them together).
+func _nets_at(b: Dictionary) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var own := net_of(int(b.id))
+	if own != 0:
+		out.append(own)
+		return out
+	for i in _g_nodes.size():
+		if (_g_fl[i] & 1) == 0:
+			continue
+		var p: Dictionary = _g_nodes[i]
+		var nid := net_of(int(p.id))
+		if nid != 0 and not out.has(nid) and dist_to_foot(Vector2i(int(p.x), int(p.y)), b) <= _g_rr:
+			out.append(nid)
+	return out
+
+## Once a second: rebuild, write `pw` on every power building, burn fuel on networks where a
+## machine actually ran this second (`running`: building ids with a colonist working a craft
+## there right now), and return the generator ids that ran (for wear).
+## fs-perf-3: the graph is rebuilt only when the finished power buildings or the wire ranges changed (else the same
+## networks are summed again from zero); the walk is over the finished power buildings in building order.
+func tick_second(c, running: Dictionary) -> Dictionary:
+	_resum(c)
 	var ran_net := {}
 	for id in running:
 		var nid := net_of(id)

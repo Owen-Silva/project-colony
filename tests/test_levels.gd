@@ -6,6 +6,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
 const LG = preload("res://sim/levels_growth.gd")
+const LevelsPanel = preload("res://ui/levels_panel.gd")
 const Tech = preload("res://sim/tech.gd")
 const Commands = preload("res://sim/commands.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -13,6 +14,10 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const R = Defs.Res
 
 const OLD_SAVE := "res://tests/fixtures/charter_pre_save_3fd5885.json"   # v5, seed 4242, written by main 3fd5885
+
+class FakePower:
+	func ratio_of(_b: Dictionary) -> int:
+		return 100
 
 class FakeColony:
 	var tech
@@ -302,12 +307,65 @@ func test_levels_growth_signal(t) -> void:
 	t.check(LG.desirability(c, s).block == "no_road", "L3 needs a road on the ring")
 	c.roads["13,11"] = true
 	t.check(LG.desirability(c, s).block == "" and LG.desirability(c, s).need == 40, "road on the ring: wanted at 40")
-	t.check(LG.services_covering(c, s) == 0, "no services")
+	t.check(LG.services_covering(c, s) == [], "no services")
 	c.buildings = [{"kind": "well", "x": 14, "y": 14, "w": 1, "h": 1, "done": true}, {"kind": "well", "x": 90, "y": 90, "w": 1, "h": 1, "done": true}]
-	t.check(LG.services_covering(c, s) == 1, "one well in range")
+	t.check(LG.services_covering(c, s) == ["well"], "one well in range")
 	var lot := LG.lot_desirability(c, 30, 30, "house", 3)
 	t.check(lot.need == 40 and lot.block == "no_road" and lot.score == 50, "lot: %s" % str(lot))
 	t.check(LG.CAUSES.has(d.parts[0][0]), "part causes are known ids")
+
+## A colony with every level tech known and a road on the ring of the 3x3 lot at (10, 10).
+func _grown_colony() -> FakeColony:
+	var c := FakeColony.new()
+	c.tech = Tech.new()
+	c.tech.levels_switch_on()
+	c.tech.unlock_all(true)
+	for n in Tech.LEVELS_NODES:
+		c.tech.done[n.id] = true
+	c.roads["13,11"] = true
+	return c
+
+func _svc(kind: String, x: int, y: int, done: bool = true) -> Dictionary:
+	var s := Defs.row_lv(kind).size as Vector2i
+	return {"kind": kind, "x": x, "y": y, "w": s.x, "h": s.y, "done": done}
+
+## Rule: services count different kinds. Three wells and a hall are two services, in any building order; an
+## unfinished or far school is none; each home level names the kind it misses.
+func test_levels_services_count_kinds(t) -> void:
+	var c := _grown_colony()
+	var wells := [_svc("well", 14, 14), _svc("well", 8, 14), _svc("well", 14, 8)]
+	c.buildings = wells + [_svc("town_hall", 20, 10)]
+	var h := {"id": 9, "kind": "house", "lv": 5, "x": 10, "y": 10, "w": 3, "h": 3, "done": true, "own": 3}
+	t.check(LG.services_covering(c, h) == ["well", "town_hall"], "3 wells and a hall = 2 kinds: %s" % str(LG.services_covering(c, h)))
+	var back: Array = c.buildings.duplicate()
+	back.reverse()
+	c.buildings = back
+	t.check(LG.services_covering(c, h) == ["well", "town_hall"], "building order does not matter")
+	c.buildings = wells + [_svc("town_hall", 20, 10), _svc("school", 16, 10, false), _svc("clinic", 40, 10)]
+	t.check(LG.services_missing(c, h) == ["school", "clinic"], "a site and a clinic 29 tiles off do not count")
+	for lv in range(3, 7):
+		var need: int = LG.SVC_NEED[lv + 1]
+		for n in LG.SVC_KINDS.size() + 1:
+			c.buildings = []
+			for i in n:
+				c.buildings.append(_svc(LG.SVC_KINDS[i], 14, 14))
+			t.check((LG.services_covering(c, h).size() < need) == (LG.services_text(LG.services_missing(c, h), lv + 1) != ""),
+				"L%d with %d kinds: the text shows exactly when the rule blocks" % [lv + 1, n])
+	t.check(LG.services_text(["clinic"], 7) == "needs a clinic nearby", LG.services_text(["clinic"], 7))
+	t.check(LG.services_text(["school", "clinic"], 7) == "needs a school and a clinic nearby", LG.services_text(["school", "clinic"], 7))
+	t.check(LG.services_text(["school", "clinic"], 6) == "needs 1 more service nearby: a school or a clinic", LG.services_text(["school", "clinic"], 6))
+	t.check(LG.services_text(LG.SVC_KINDS, 5) == "needs 2 more services nearby: a well, a town hall, a school or a clinic", LG.services_text(LG.SVC_KINDS, 5))
+	t.check(LG.services_of(LG.services_mask(["town_hall", "clinic"])) == ["town_hall", "clinic"] and LG.services_of(0) == [], "mask round trip")
+	# The panel says what the rule says.
+	c.buildings = wells
+	h.lv = 4
+	c.power = FakePower.new()
+	var d := LG.desirability(c, h)
+	t.check(d.block == "few_services" and int(d.miss) == LG.services_mask(["town_hall", "school", "clinic"]), "L5 with 3 wells: held back: %s" % str(d))
+	var st := LevelsPanel.state(c, h)
+	t.check(st.lines.has("Held back: it needs 1 more service nearby: a town hall, a school or a clinic"), "panel: %s" % str(st.lines))
+	c.buildings.append(_svc("clinic", 16, 10))
+	t.check(LG.desirability(c, h).block == "", "a clinic makes the second kind: %s" % str(LG.desirability(c, h)))
 
 # --- Commands, Defs, saves -----------------------------------------------------------------------------------------
 
@@ -325,7 +383,7 @@ func test_levels_commands_and_defs(t) -> void:
 		t.check(row.cost.size() == Defs.RES_COUNT_LV and row.size == Vector2i(2, 2) and int(row.cap) == 2 and row.has("craft"), "%s row shape" % kind)
 		t.check(Levels.family(kind) == "works", "%s is a works kind" % kind)
 	t.check(Defs.is_nuisance("steel_mill") and Defs.is_nuisance("kiln") and not Defs.is_nuisance("glassworks"), "nuisance flags")
-	t.check(Defs.svc_radius("well") == 12 and Defs.is_svc("town_hall") and not Defs.is_svc("house"), "service radii")
+	t.check(Defs.svc_radius("well") == 12 and Defs.is_svc("town_hall") and Defs.svc_radius("school") == 16 and Defs.svc_radius("clinic") == 16 and not Defs.is_svc("house"), "service radii")
 
 func test_levels_old_save_loads(t) -> void:
 	var text := FileAccess.get_file_as_string(OLD_SAVE)
