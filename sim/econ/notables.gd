@@ -30,6 +30,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 
 const TOP_FIRMS := 5
 const MIN_FIRMS := 10              # "one of the 5 biggest" means nothing in a town with six companies
+const TOP_KEEP_PCT := 10           # a company already among them is passed only by one this much bigger (no daily swaps)
 const MIN_WORKERS := 10            # and a two-hand workshop is not a big company
 const ECON_SCALE := 5              # = Colony.ECON_SCALE: citizens one colonist stands for
 const RICH_MIN := 10               # people the top 1 % must hold before anyone is "rich"
@@ -157,6 +158,10 @@ func _big() -> Array:
 	var fm = e.firms
 	var rows: Array = []
 	var firms_n := 0
+	var was := {}                  # serials of the companies counted among the biggest yesterday (lookup only)
+	for r in recs:
+		if int(r.run) == 1 and int(r.top) == 1:
+			was[int(r.sr)] = true
 	for fid in int(fm.n):
 		var st: int = fm.status[fid]
 		if (st != DE.FS_ACTIVE and st != DE.FS_DISTRESS) or fm.gov_stake(fid) * 2 >= DE.BP:
@@ -168,6 +173,8 @@ func _big() -> Array:
 		if w < MIN_WORKERS:
 			continue
 		var q: int = fm.equity(fid)
+		if was.has(int(fm.serial_of(fid))):
+			q += q / 100 * TOP_KEEP_PCT
 		if q > 0:
 			rows.append([q, w, fid])
 	rows.sort_custom(_bigger)
@@ -258,13 +265,14 @@ func _fit(hid: int, si: int) -> int:
 			bk = k
 	return best
 
-## The family with the most property that neither owns nor runs a company and has a grown-up at home to take on trade
-## si (ties: the lowest id); 0 = none.
+## The family with the most property that neither owns nor runs a company, has no living member who already lost one
+## (nobody is handed the next company the day theirs went bankrupt), and has a grown-up at home to take on trade si
+## (ties: the lowest id); 0 = none.
 func _wealthiest(si: int) -> int:
 	_families()
 	var busy := {}
 	for r in recs:
-		if int(r.run) == 1:
+		if int(r.run) == 1 or int(r.st) == St.FORMER or int(r.st) == St.RUINED:
 			busy[int(r.hid)] = true
 	var best := 0
 	for hid in _cit.hh.ids():
@@ -440,13 +448,13 @@ func _new_name(aid: int, crest: int) -> Array:
 	var nl: int = Officials.LAST.size()
 	var f0 := F.hash3(seed, aid, DE.NS_NOTABLE)
 	var l0 := F.hash3(seed, -crest, DE.NS_NOTABLE)
-	for i in nf * nl:
+	for i in 2 * nf * nl:          # the first round also skips surnames another family here bears
 		var f := (f0 + i) % nf
 		var l := (l0 + i / nf) % nl
-		var used := not Names.is_clean(Officials.FIRST[f] + " " + Officials.LAST[l])
+		var used := false
 		for r in recs:
-			used = used or (int(r.fn) == f and int(r.ln) == l)
-		if not used:
+			used = used or (int(r.ln) == l and (int(r.fn) == f or (i < nf * nl and int(r.cr) != crest)))
+		if not used and Names.is_clean(Officials.FIRST[f] + " " + Officials.LAST[l]):
 			return [f, l]
 	return [f0 % nf, l0 % nl]
 

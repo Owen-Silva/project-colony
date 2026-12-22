@@ -71,6 +71,10 @@ func build(left: Control, right: Control, list_art: Vector2) -> void:
 	chart = EconChart.new()
 	chart.art_size = CHART_ART
 	detail.add_child(chart)
+	for ax in ["AxisHi", "AxisLo"]:            # this page is brighter than the economy pages' chart box
+		var l = chart.find_child(ax, true, false)
+		if l != null:
+			l.add_theme_color_override(&"font_color", GameTheme.TEXT_MUTED)
 	EUI.heading(detail, "Their story")
 	story_box = EUI.scroll(detail, Vector2(0, STORY_ART_H))
 	story_box.name = "NotableStory"
@@ -110,7 +114,7 @@ func refresh(sim) -> void:
 		for r in now:
 			_row(n, r)
 		if not old.is_empty():
-			EUI.heading(list_box, "Before them")
+			EUI.heading(list_box, "Others and former")
 		for r in old:
 			_row(n, r)
 	for id in rows:

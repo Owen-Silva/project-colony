@@ -440,6 +440,39 @@ func test_notables_two_machines(t) -> void:
 
 ## A real citizens town under the charter: the module reads the real households, names somebody, and a save taken then
 ## runs on to the same hash through the next day end.
+## A company that counted yesterday is only passed by one more than 10 % bigger.
+func test_notables_no_daily_swaps(t) -> void:
+	var w := _made(20)
+	var f := _firms(w, 12)
+	_day(w)
+	var n0: int = w.e.notables.recs.size()
+	w.e.firms.cap_book[f[6]] = int(w.e.firms.cap_book[f[7]]) + 1000000
+	_day(w)
+	t.check(w.e.notables.recs.size() == n0, "a hair bigger changes nothing (%d, %d)" % [n0, w.e.notables.recs.size()])
+	w.e.firms.cap_book[f[6]] = int(w.e.firms.cap_book[f[7]]) * 2
+	_day(w)
+	t.check(w.e.notables.recs.size() == n0 + 1, "twice as big does (%d)" % w.e.notables.recs.size())
+
+## The Developed city's families own what the map says they own, before any load (a joining player loads the world).
+func test_notables_city_index(t) -> void:
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(4242)
+	Sim.citizens_new_worlds = false
+	load("res://sim/dev_city.gd").setup_new(s, 24, false)
+	var c = s.colony
+	var want := {}
+	for b in c.buildings:
+		var h := int(b.get("own", 0))
+		if h > 0:
+			want[h] = want.get(h, []) + [int(b.id)]
+	var bad := 0
+	for h in c.cit.hh.ids():
+		var l: Array = want.get(h, [])
+		l.sort()
+		bad += 0 if Array(c.cit.owned(h)) == l else 1
+	t.check(want.size() >= 10 and bad == 0, "%d owning families, %d wrong" % [want.size(), bad])
+
 func test_notables_real_town(t) -> void:
 	var s = Town._town(77)
 	Sandbox.charter(s)
@@ -448,6 +481,12 @@ func test_notables_real_town(t) -> void:
 	t.check(e != null and e.chartered(), "chartered")
 	var w := {"e": e}
 	var f := _firms(w, 12)
+	var hids: PackedInt32Array = c.cit.hh.ids()
+	var k := 0
+	for b in c.buildings:                           # a few families own a house's worth: only they can be asked
+		if bool(b.done) and k < mini(8, hids.size()):
+			c.cit._set_owner(int(b.id), hids[k])
+			k += 1
 	e.sim = s
 	e.notables.day(int(e.h) / DE.HOURS_PER_DAY)
 	e.sim = null

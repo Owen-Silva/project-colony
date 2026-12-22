@@ -1,7 +1,7 @@
 extends SceneTree
 ## Lane notable: the People screen's "Notable people" side, driven in the running game with real key and mouse events
 ## in the Developed city (2,100 citizens, exchange open), at each resolution. Checks that the words on the screen are
-## the sim's own, then that a notable who dies moves to "Before them" with the death in the story.
+## the sim's own, then that a notable who dies moves to "Others and former" with the death in the story.
 ## Prints "NOTQA PASS|FAIL <what>", "NOTQA SHOT <png>", "NOTQA WHO <name>: <title>", "NOTQA SUMMARY pass=.. fail=.. errors=..".
 ## Cloud: tools/qa/cloud_notables_qa.sh.
 
@@ -123,7 +123,9 @@ func _run() -> void:
 		if n.recs.size() > 0:
 			break
 	for r in n.live():
-		print("NOTQA WHO %s: %s, family %d, worth %d" % [n.name_of(r), n.title_of(r), int(r.cr), int(r.w)])
+		print("NOTQA WHO %s: %s, family %d, worth %d, since day %d" % [n.name_of(r), n.title_of(r), int(r.cr), int(r.w), int(r.d)])
+	print("NOTQA DAY %d, %d records" % [int(c.econ.h) / DE.HOURS_PER_DAY, n.recs.size()])
+	check(n.live().size() > 0 and int(n.live()[0].w) > 0, "the first one's family has a worth")
 	check(n.live().size() >= 3, "%d people are known by name" % n.live().size())
 	if n.live().is_empty():
 		_finish()
@@ -147,7 +149,7 @@ func _run() -> void:
 	await _frames(40)
 	var top: Dictionary = n.live()[0]
 	await click(page.rows[int(top.id)])
-	check(page.chart.visible == (top.ws as Array).size() >= 2 and page.chart.visible, "worth line of %d samples" % (top.ws as Array).size())
+	check((top.ws as Array).size() >= 2 and page.chart.visible, "worth line of %d samples" % (top.ws as Array).size())
 	_same(page, n, top, "two quarters on")
 	await _shot("4_worth")
 	# The first one dies: they stay, under "Before them", with their death in the story.

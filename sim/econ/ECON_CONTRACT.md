@@ -354,13 +354,13 @@ anything. State: `notables.recs`, one dictionary of ints per person, saved and h
 
 **Which companies count.** Private (government stake under 50 %), running or in distress. The 5 biggest by book equity,
 then workers, then the lowest id, once the colony has at least 10 private companies, and only with 10 workers or more.
-Any company listed on the exchange counts too.
+A company that counted yesterday keeps its place until one more than 10 % bigger passes it (no daily swaps). Any company listed on the exchange counts too.
 
 **Which person stands behind a company** (the owners' pool holds the money, so this is the whole link):
 1. A company that began as a family's own workplace (`econ.cit_hand`, 3.1a): the family that owns that building today.
    They are called its owner, and the private share of its equity counts as theirs.
-2. Any other company: when it first counts as big, the wealthiest family that neither owns nor runs a company, and has a
-   grown-up free for it, is asked to run it. Wealth = the family's property; ties go to the lowest household id. The words
+2. Any other company: when it first counts as big, the wealthiest family that neither owns nor runs a company, has no
+   living member who already lost one, and has a grown-up free for it, is asked to run it. Wealth = the family's property; ties go to the lowest household id. The words
    are "asked to run X for its owners", never "owner" or "founder", and nothing of it counts as their worth.
 
 In that family: an adult (an elder only when there is no free adult, never a child) with the highest skill for the

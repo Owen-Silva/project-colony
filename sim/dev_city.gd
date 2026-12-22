@@ -143,6 +143,7 @@ static func setup_new(sim, families: int = FAMILIES, run_econ: bool = true) -> D
 		c.debug_complete(id)
 		out.placed = int(out.placed) + 1
 	out.ms["people"] = Time.get_ticks_msec() - t1
+	c.cit._rebuild_index()   # owners were written after the instant build had indexed each building as public (a load rebuilds it)
 	# 4. Jobs (as the Developed town): families staff their own workplaces, the rest form the works crew.
 	var busy := {}
 	for b in c.buildings:
