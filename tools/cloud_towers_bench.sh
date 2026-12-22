@@ -3,6 +3,7 @@
 # THIS tree's game/bench.gd, so they build the same downtown (200 towers next to the scripted colony).
 #   PART=low   L1-L5 downtown, base against head (the gate: average and 1%-low within 3%)
 #   PART=tall  L6 / L7 downtown, base against head, and head with 16 people holes against 8 (--bench-people)
+#   PART=holes L6 / L7 downtown, head only: 0, 8 and 16 people-sized holes open all run long (--bench-holes); use ZOOMS="2 1"
 # Env: BASE_SHA (needs --fetch-depth 0), N (200), SECS (20), ZOOMS ("2 1 0.5"), TIMES ("night day"), REPS (3).
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -24,6 +25,9 @@ for z in $ZOOMS; do for t in $TIMES; do for k in $(seq "$REPS"); do
 	if [ "$PART" = low ]; then
 		if [ $((k % 2)) -eq 1 ]; then o="base head"; else o="head base"; fi
 		for side in $o; do run $side "$z" "$t" "$k" --bench-levels=1-5; done
+	elif [ "$PART" = holes ]; then
+		if [ $((k % 2)) -eq 1 ]; then o="0 8 16"; else o="16 8 0"; fi
+		for h in $o; do run "h$h" "$z" "$t" "$k" --bench-levels=6-7 --bench-people=0 --bench-holes="$h"; done
 	else
 		if [ $((k % 2)) -eq 1 ]; then o="base p8 p16"; else o="p16 p8 base"; fi
 		for side in $o; do

@@ -75,6 +75,7 @@ var dt_hi := 7
 var _dt: Array = []              # downtown building ids
 var _dt_center := Vector2i.ZERO
 var _dt_warm := false
+var _dt_holes := false
 var _gnd_sig := -1
 var _gnd_n := 0
 
@@ -430,6 +431,26 @@ static func _dt_open(sim, home: Vector2i, p: Vector2i, reach: int) -> bool:
 				return false
 	return true
 
+## --bench-holes=N (towers-t3): a person's see-through hole behind each of the N tall towers nearest the screen centre, all
+## run long (game/tall_fade.gd extra). The scripted colonists seldom stand behind one, so without it no hole is measured.
+func _downtown_holes(n: int) -> void:
+	var lvv = main.colony_view.levels_view if main.colony_view != null else null
+	if n <= 0 or lvv == null or lvv.fade == null:
+		return
+	var cc: Vector2 = lvv.fade.get_canvas_transform().affine_inverse() * (main.get_viewport().get_visible_rect().size * 0.5)
+	var feet: Array = []
+	for id in lvv._tall:
+		var e: Dictionary = lvv._tall[id]
+		if e.s != null and is_instance_valid(e.s):
+			var p: Vector2 = e.s.global_position
+			feet.append([p.distance_squared_to(cc), p])
+	feet.sort()
+	lvv.fade.extra.clear()
+	for i in mini(n, feet.size()):
+		var p: Vector2 = feet[i][1]
+		lvv.fade.extra.append(Vector4(p.x, p.y - 24.0, 10.0, 13.0))
+	print("BENCH downtown holes: %d of %d asked, %d tall towers" % [lvv.fade.extra.size(), n, feet.size()])
+
 ## 0.3 s in: every downtown tower's level sprite drawn and adopted now (one hitch, before the warm-up ends).
 func _downtown_warm() -> void:
 	_dt_warm = true
@@ -698,6 +719,9 @@ func _process(delta: float) -> void:
 		main.move_override = Vector2i.ZERO             # parked on the downtown the whole run
 		if not _dt_warm and _t > 0.3:
 			_downtown_warm()
+		if not _dt_holes and _t > 0.6:
+			_dt_holes = true
+			_downtown_holes(_flag("bench-holes").to_int())
 		if shot and f >= 0.12 and not _shots_done.has("bench_downtown"):
 			_shots_done["bench_downtown"] = true
 			_save_shot("bench_downtown_%s_z%s" % ["midnight" if dt_mid else ("day" if dt_day else "night"), str(main.zoom).replace(".", "_")])
