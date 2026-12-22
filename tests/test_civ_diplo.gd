@@ -271,6 +271,9 @@ func test_diplo_war(t) -> void:
 	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "saves at war")
 	t.check(q.diplo.war(0, f) and q.army.HOS[f] == 1 and q.state_hash() == s.state_hash(), "a loaded war is the same")
 	t.check(s.diplo.judge(s, cid, 0, [[Diplo.TRADE, 0, 25, -1]], 5, 0).why == "war", "only peace is on the table")
+	var j: Dictionary = s.diplo.judge(s, cid, 0, [[Diplo.PEACE, 0, 0, -1]], 10, 0)
+	t.check(j.act == "counter" and j.why == "more" and j.terms.any(func(q): return q[0] == Diplo.TRIBUTE and q[1] == 0),
+		"and it has a price: %s at %d" % [j, s.diplo.standing(cid, 0)])
 	_signed(s, cid, [{"k": "peace"}], 0)
 	s._rel_sync()
 	t.check(not s.diplo.war(0, f) and s.army.HOS[f] == 0 and _news(s, "is over") == 1, "peace ends it")

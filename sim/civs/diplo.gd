@@ -807,7 +807,7 @@ func judge(sim, cid: int, pid: int, terms: Array, days: int, rounds: int) -> Dic
 		var theirs := int(q[1]) == 1 or int(q[0]) == PEACE or int(q[0]) == ALLY
 		asked = asked or theirs
 		var no := ""
-		if _trust(q) > st and not (int(q[0]) == PEACE and gift):
+		if _trust(q) > st and not (int(q[0]) == PEACE and (gift or int(w[WAR]) == 1)):   # peace in a war has its price (3.)
 			no = "trust"
 		elif int(q[0]) == TRIBUTE and int(q[1]) == 1 and not _can_pay(sim, cid, pid, q):
 			no = "cant"
