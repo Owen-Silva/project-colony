@@ -89,14 +89,18 @@ func test_mpa_factions(t) -> void:
 			t.check(not AD.hostile(f, g), "players %d and %d hostile" % [pid, q])
 			t.check(Army.HOS0[f * AD.FACTION_MAX + g] == 0, "combat HOS: players %d and %d hostile" % [pid, q])
 			t.check((Army.HOSM0[f] & (1 << g)) == 0, "combat HOSM: player %d scans player %d" % [pid, q])
-		for o in [AD.Faction.BANDIT, AD.Faction.BEAST, AD.Faction.CIV_FIRST, AD.Faction.CIV_FIRST + 9]:
+		for o in [AD.Faction.CIV_FIRST, AD.Faction.CIV_FIRST + 9]:   # civs-c1: at peace until diplo.gd says war
+			t.check(not AD.hostile(f, o) and not AD.hostile(o, f), "player %d vs civ faction %d hostile" % [pid, o])
+			t.check(Army.HOS0[f * AD.FACTION_MAX + o] == 0 and Army.HOS0[o * AD.FACTION_MAX + f] == 0, "HOS: player %d vs civ %d" % [pid, o])
+		for o in [AD.Faction.BANDIT, AD.Faction.BEAST]:
 			t.check(AD.hostile(f, o) and AD.hostile(o, f), "player %d vs faction %d not hostile" % [pid, o])
 			t.check(Army.HOS0[f * AD.FACTION_MAX + o] == 1 and Army.HOS0[o * AD.FACTION_MAX + f] == 1, "HOS: player %d vs %d" % [pid, o])
 	for f in [AD.Faction.BANDIT, AD.Faction.BEAST, AD.Faction.CIV_FIRST, 15, 21, 22, 23]:
 		t.check(not AD.is_player(f) and AD.faction_pid(f) == -1, "faction %d counted as a player" % f)
 	t.check(AD.hostile(AD.Faction.BANDIT, AD.Faction.BEAST) and not AD.hostile(AD.Faction.BANDIT, AD.Faction.BANDIT),
 		"non-player hostility changed")
-	t.check(AD.hostile(AD.Faction.CIV_FIRST, AD.Faction.CIV_FIRST + 1), "two civs no longer hostile")
+	t.check(not AD.hostile(AD.Faction.CIV_FIRST, AD.Faction.CIV_FIRST + 1), "two civs hostile by default")
+	t.check(AD.hostile(AD.Faction.BANDIT, AD.Faction.CIV_FIRST), "bandits and civs no longer hostile")
 
 # --- 2. army_spawn for player factions ------------------------------------------------------------------------------
 

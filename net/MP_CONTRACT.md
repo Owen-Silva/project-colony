@@ -920,3 +920,26 @@ the host's sim decides; views only draw what the sim holds.
 - **Save / hash:** keys `deals` and, on a deal's letters only, `deal`; hashed only once a deal exists. A world without one
   saves and hashes exactly as before. `SAVE_VERSION` stays 7.
 - **Proof:** `tests/test_deals.gd`; `tools/cloud_deals_xplat.sh` (Linux and Windows).
+
+### Civ diplomacy (civs-c1, PROTO 12, `sim/civs/diplo.gd`)
+
+PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own civilizations. No courier and no route.
+
+| op | fields | effect |
+|---|---|---|
+| `offer` | `civ, terms, days, renew` | one open paper per (civ, player). The civ answers `Diplo.ANSWER_TICKS` later: signs, declines or counters. |
+| `counter` | `id, terms, days, renew` | the player's changed terms for a civ's open paper; `prev` / `next` link the thread. |
+| `accept` | `id` | signs a civ's open paper. |
+| `decline` | `id` | closes an open paper; on a signed one with `renew` it only stops the renewal. |
+| `break` | `id, term` (-1 = all) | ends the term; costs `Diplo.break_cost` standing. |
+
+- **Terms:** `{k, s, n, res}`, at most 6; see the header of `diplo.gd`. `s` 0 = the player gives it, 1 = the civ.
+- **Per player:** standing, grudge and papers belong to one (civ, player). A civ the player has not met refuses by "You have
+  not met them yet." and is never named.
+- **Trade:** `Diplo.barred` and `Diplo.price_pct` are read by `trade.plan` and the swap. Caravans on the road finish.
+- **War:** a bit in `Diplo.wars` that `Sim._rel_sync` lays over the army tables. Players and civs are at peace by default
+  (`ArmyDefs.hostile`).
+- **Host gate** (`Lockstep.diplo_gate`): `Diplo.read` rebuilds the command; `offer` and `counter` spend a letter credit.
+- **Save / hash:** key `diplo`, only once a player used it. Everything derived (`next_due`, `wars`, `CivLife.bans`) is rebuilt
+  on load.
+- **Proof:** `tests/test_civ_diplo.gd`; `tools/cloud_diplo_xplat.sh` (Linux and Windows).

@@ -729,6 +729,10 @@ func plan(sim, cid: int, t: int) -> Dictionary:
 	var c = _cs(sim, cid)
 	if c == null or not bool(c.alive):
 		return out
+	var dip = sim.get("diplo")                            # civs-c1: war or an embargo = no caravans; agreed prices and duties
+	if dip != null and dip.barred(cid, pid):
+		return out
+	var adj: Array = dip.price_pct(cid, pid) if dip != null else NO_ADJ
 	var colony = _col(sim)
 	var tech := int(c.tech)
 	var st := _civ_stock(sim, c, t)
@@ -760,7 +764,7 @@ func plan(sim, cid: int, t: int) -> Dictionary:
 		if n <= 0:
 			continue
 		give_left -= n
-		give_c += n * unit_price(colony, r, pct)
+		give_c += n * _adj(unit_price(colony, r, pct), adj[1])
 	var freed := cap - give_left                          # what you hand over frees that much storage first
 	if coin:
 		var e = _econ(sim)
@@ -778,7 +782,7 @@ func plan(sim, cid: int, t: int) -> Dictionary:
 				break
 			if not bool(buy[r]) or not carries(probe, r):
 				continue
-			var p := unit_price(colony, r, pct)
+			var p := _adj(unit_price(colony, r, pct), adj[0])
 			var n := mini(lack(colony, r), mini(units_of(r, int(sur[com])), left))
 			n = mini(n, mini(budget / p, colony.room_for(r) + freed - (cap - left)))
 			if n <= 0:
@@ -796,6 +800,11 @@ func plan(sim, cid: int, t: int) -> Dictionary:
 	else:
 		out.ok = mini(buy_c, give_c) >= MIN_DEAL_CENTS
 	return out
+
+const NO_ADJ := [100, 100]            # civs-c1: diplo.price_pct with no agreement and no duty
+
+static func _adj(cents: int, pct: int) -> int:
+	return cents if pct == 100 else maxi(1, cents * pct / 100)
 
 func _civ_check(sim, cid: int, t: int) -> void:
 	work += 1
@@ -1036,6 +1045,15 @@ func _swap(sim, cv: Dictionary, t: int) -> void:
 	var pr := {}                                          # unit prices fixed when the caravan arrives
 	for r in Defs.RES_COUNT:
 		pr[r] = unit_price(colony, r, pct)
+	var bp := pr                                          # ... of what you take, pr = of what you give (civs-c1)
+	var dip = sim.get("diplo")
+	if dip != null:
+		var adj: Array = dip.price_pct(cid, pid)
+		if adj != NO_ADJ:
+			bp = {}
+			for r in Defs.RES_COUNT:
+				bp[r] = _adj(pr[r], adj[0])
+				pr[r] = _adj(pr[r], adj[1])
 	var got := {}
 	var gave := {}
 	var coin_in := 0
@@ -1058,7 +1076,7 @@ func _swap(sim, cv: Dictionary, t: int) -> void:
 		var cash := _to_theirs(e, cid, maxi(0, int(e.trade_cash()))) + sold     # their mills we can spend
 		var paid := 0
 		for r in want:
-			var p: int = pr[r]
+			var p: int = bp[r]
 			var n := mini(int(want[r]), (cash - paid) / maxi(1, p * 10))
 			n = colony.deposit_goods(r, n) if n > 0 else 0
 			if n <= 0:
@@ -1082,10 +1100,10 @@ func _swap(sim, cv: Dictionary, t: int) -> void:
 		var take := {}
 		var owed := 0
 		for r in want:
-			var n := mini(int(want[r]), (give_max - owed) / int(pr[r]))
+			var n := mini(int(want[r]), (give_max - owed) / int(bp[r]))
 			if n > 0:
 				take[r] = n
-				owed += n * int(pr[r])
+				owed += n * int(bp[r])
 		left = cap
 		var paid := 0
 		for e2 in cand:
@@ -1102,12 +1120,12 @@ func _swap(sim, cv: Dictionary, t: int) -> void:
 			paid += n * p
 		var took := 0
 		for r in take:
-			var n := mini(int(take[r]), (paid - took) / int(pr[r]))
+			var n := mini(int(take[r]), (paid - took) / int(bp[r]))
 			n = colony.deposit_goods(r, n) if n > 0 else 0
 			if n <= 0:
 				continue
 			got[r] = n
-			took += n * int(pr[r])
+			took += n * int(bp[r])
 		# pay back what was over (it did not fit, or the value rounded): most expensive units first
 		var back_keys := gave.keys()
 		back_keys.sort_custom(func(x, y): return int(pr[x]) > int(pr[y]) or (int(pr[x]) == int(pr[y]) and int(x) < int(y)))
@@ -1133,7 +1151,7 @@ func _swap(sim, cv: Dictionary, t: int) -> void:
 	trades += 1
 	var used := {}
 	for r in got:
-		used[r] = int(pr[r])
+		used[r] = int(bp[r])
 	for r in gave:
 		used[r] = int(pr[r])
 	var d := {"tick": t, "civ": cid, "got": got, "gave": gave, "coin_in": coin_in, "coin_out": coin_out,

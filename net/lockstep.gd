@@ -402,6 +402,10 @@ func _build_bundle() -> String:
 					var dk := deal_gate(pid_of_slot(s), cmd, u)
 					if not dk.is_empty():
 						keep.append(dk)
+				elif t == "diplo":   # civs-c1: an offer to a civ costs a letter credit (diplo_gate)
+					var dg := diplo_gate(pid_of_slot(s), cmd, u)
+					if not dg.is_empty():
+						keep.append(dg)
 				else:
 					keep.append(cmd)
 			elif scope == Commands.WORLD:
@@ -641,6 +645,19 @@ func deal_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
 	if String(ok.route) == "":
 		ok.erase("route")   # nothing for the land check
 	return _letter_pass(pid, ok, u)
+
+## Host gate for a client's "diplo" command (civs-c1): rebuilt from its known keys; offers and counters spend a letter
+## credit (the same bucket), answers pass free.
+const Diplo = preload("res://sim/civs/diplo.gd")
+
+func diplo_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
+	if pid < 0:
+		return {}
+	var ok := Diplo.read(cmd)
+	if ok.is_empty():
+		return {}
+	ok["tick"] = int(cmd.get("tick", 0)) if _whole(cmd.get("tick", 0)) else 0
+	return _letter_pass(pid, ok, u) if ok.op == "offer" or ok.op == "counter" else ok
 
 ## A client's WORLD command anyone may make at once (plan section 6): resume, and slowing down.
 func _at_once(cmd: Dictionary) -> bool:

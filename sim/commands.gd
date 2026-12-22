@@ -200,6 +200,7 @@ const SCOPE := {
 	"ship_board": PLAYER,   # navy-n14 (PROTO 7: unreleased, joins the navy set)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"deal": PLAYER,   # civs-b1 (PROTO 10, sim/deals.gd)
+	"diplo": PLAYER,  # civs-c1 (PROTO 12, sim/civs/diplo.gd)
 	"pact": PLAYER,   # pacts-a1 (PROTO 9, sim/army/relations.gd H16)
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
@@ -267,6 +268,26 @@ static func _deal_way(d: Dictionary, route: String, mode: int, pts: Array) -> Di
 		if l.has(k):
 			d[k] = l[k]
 	return d
+
+## PLAYER (civs-c1, sim/civs/diplo.gd): offer civ `civ` an agreement. terms = [{"k": Diplo.KINDS, "s": 0 you / 1 they,
+## "n": int, "res": tribute only}], days = how long it runs (0 = no end date), renew 1 = ask to renew it at the end.
+static func diplo_offer(tick: int, civ: int, terms: Array, days := 0, renew := 0) -> Dictionary:
+	return {"type": "diplo", "tick": tick, "op": "offer", "civ": civ, "terms": terms, "days": days, "renew": renew}
+
+## PLAYER: answer the civ's open paper `id` with these terms instead.
+static func diplo_counter(tick: int, id: int, terms: Array, days := 0, renew := 0) -> Dictionary:
+	return {"type": "diplo", "tick": tick, "op": "counter", "id": id, "terms": terms, "days": days, "renew": renew}
+
+static func diplo_accept(tick: int, id: int) -> Dictionary:
+	return {"type": "diplo", "tick": tick, "op": "accept", "id": id}
+
+## PLAYER: turn the civ's paper down, take my own back before they answer, or stop a signed one from being renewed.
+static func diplo_decline(tick: int, id: int) -> Dictionary:
+	return {"type": "diplo", "tick": tick, "op": "decline", "id": id}
+
+## PLAYER: break term `term` of signed paper `id` (-1 = all of it). Costs Diplo.break_cost standing.
+static func diplo_break(tick: int, id: int, term := -1) -> Dictionary:
+	return {"type": "diplo", "tick": tick, "op": "break", "id": id, "term": term}
 
 ## Raw goods and food only: crafted goods (planks, flour, cloth, cut stone, iron, parts) stay with the colony that made
 ## them, so each colony still climbs its own workshop and smelter ladder.
