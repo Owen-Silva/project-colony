@@ -9,7 +9,7 @@ extends RefCounted
 ## Settlement population = the civ's population shared by settlement cap; layouts follow it (grow, shrink
 ## with abandoned buildings, ruins after a fall). View queries never run growth maths: work_count counts
 ## them (tests: far civs cost nothing).
-## No attacks or diplomacy before stage 6. What civs do to the player's world today: their settlement
+## Agreements with players: sim/civs/diplo.gd; no attacks yet. What civs do to the player's world today: their settlement
 ## sites are cleared land (WorldGen.civ_sites), the player can't build there ("belongs to <civ>"), the
 ## colony's gatherers don't harvest there, and their emigrants may come to the player (families).
 ##

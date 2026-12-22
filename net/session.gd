@@ -78,8 +78,11 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 11                   # 11: a player proves who they are with a signature (lane net-key, MP_CONTRACT "Who a player is"): hello
-									#    carries a public key, then prove / proof (10: lane civs-b1, deals)
+const PROTO := 13                   # 13: signed joins and the civ commands together (lane join-3): neither 11 nor 12 alone
+									# 12: the PLAYER command "diplo" (civs-c1, MP_CONTRACT "Civ diplomacy")
+									# 11: a player proves who they are with a signature (lane net-key, MP_CONTRACT "Who a player is"): hello
+									#    carries a public key, then prove / proof
+									# 10: the PLAYER command "deal" (civs-b1, MP_CONTRACT "Deals")
 									# 9: the PLAYER command "pact" (pacts-a1, MP_CONTRACT "Pacts")
 									# 8: the sleep_ready command is retired (lane sun-l2, MP_CONTRACT "Sun"): a PROTO 7
 									#    peer is refused at hello
@@ -214,6 +217,7 @@ func _init() -> void:
 	ls.request.connect(_on_request)
 	ls.input_refused.connect(_on_input_refused)
 	ls.letter_dropped.connect(_on_letter_dropped)
+	ls.deal_bar = _pid_banned   # civs-b1
 	ls.landing_failed.connect(_on_landing_failed)
 	roster_changed.connect(_send_admin_info)   # (a no-op unless this is a server with its admin connected)
 
@@ -1779,6 +1783,8 @@ func _poll_client() -> void:
 					_sys_add("slow", T_SLOW)
 				elif why_no == "route":
 					_sys_add("route", T_ROUTE)
+				elif why_no == "banned":   # civs-b1
+					_sys_add("route", T_DEAL_BANNED)
 			"admin_result":
 				admin_note.emit(String(m.get("op", "")), String(m.get("why", "")))
 				roster_changed.emit()
@@ -1926,6 +1932,7 @@ const T_LOST := "Your courier to %s never arrived."
 const T_STOPPED := "Your soldiers stopped a courier from %s's colony."
 const T_SLOW := "Slow down: one letter every 10 seconds."   # == Lockstep.LETTER_EVERY (tests check)
 const T_ROUTE := "That road crosses water or a building."   # the host's land check dropped my letter
+const T_DEAL_BANNED := "That player is banned, so you can't make a deal with them."   # civs-b1
 const T_JOINED := "%s joined"
 const T_YOU_JOINED := "You joined"
 const T_LEFT := "%s left"
@@ -1983,7 +1990,7 @@ func _sys_who(pid: int, kind: String, why: String, name: String, color: int) -> 
 ## connection). "slow" notes are throttled (SLOW_NOTE_MS); "route" drops already spent a letter credit, so the rate
 ## limit bounds them.
 func _on_letter_dropped(pid: int, why: String) -> void:
-	if not (why in ["slow", "route"]) or pid < 0:
+	if not (why in ["slow", "route", "banned"]) or pid < 0:
 		return
 	if why == "slow":
 		var now := _ms()
@@ -1994,7 +2001,7 @@ func _on_letter_dropped(pid: int, why: String) -> void:
 		if why == "slow":
 			_sys_add("slow", T_SLOW)
 		else:
-			_sys_add("route", T_ROUTE)
+			_sys_add("route", T_DEAL_BANNED if why == "banned" else T_ROUTE)
 		return
 	for id in _peers:
 		if _peers[id].state == "active" and int(_peers[id].pid) == pid:
