@@ -53,7 +53,7 @@ func _far_harbour(a: Dictionary) -> int:
 			var way := _way(a.berth, sim.transport.ports[id].berth, DT.V_SHIP)
 			note("far harbour %s d=%.0f way=%d" % [q[1], q[0], way.size()])
 			if not way.is_empty():
-				_line(int(town.port_a), id, DT.V_SHIP, ["planks", "stone"], way, int(arg("ships", 5)))
+				_line(int(town.port_a), id, DT.V_SHIP, ["planks", "stone"], way, int(arg("ships", 4)))
 				return id
 	note("no far harbour, spots=%d" % spots.size())
 	return 0
@@ -81,7 +81,7 @@ func setup() -> void:
 		var bw := _way(tr.ports[docks[0]].berth, tr.ports[docks[1]].berth, DT.V_BARGE)
 		note("docks %s way=%d" % [docks, bw.size()])
 		if not bw.is_empty():
-			_line(docks[0], docks[1], DT.V_BARGE, ["logs", "stone"], bw, int(arg("barges", 3)))
+			_line(docks[0], docks[1], DT.V_BARGE, ["logs", "stone"], bw, int(arg("barges", 2)))
 	if arg("air", "1") != "":
 		var p1 := airport(Vector2i(int(a.berth.x) + int(arg("ax", -3)), home.y + int(arg("ay", -36))))
 		var p2 := airport(Vector2i(int(a.berth.x) + int(arg("bx", -3)), home.y + int(arg("by", 36))))
@@ -89,7 +89,7 @@ func setup() -> void:
 			_line(tr.port_of_building(p1), tr.port_of_building(p2), DT.V_CARGO_PLANE, ["cloth", "bread"], [], 3)
 	note("said %s" % str(sim.events).left(200))
 	# Let the lines run until a ship is `left` ticks out, and (at best) a plane passes over during the shot.
-	var left := int(arg("left", 170))
+	var left := int(arg("left", 160))
 	var best := -1
 	var t0: int = sim.tick
 	var ship: Dictionary = {}
@@ -116,9 +116,9 @@ func setup() -> void:
 	reveal(Vector2i(from), 50)
 	reveal(a.berth, 60)
 	var side := (from - Vector2(a.berth)).normalized()
-	_at = Vector2(a.berth) + side * float(arg("out", 1.5)) + Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
+	_at = Vector2(a.berth) + side * float(arg("out", 3)) + Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
 	_pan = Vector2(signf(-side.x) if absf(side.x) > 0.3 else 1.0, 0)
-	look(_at, float(arg("zoom", 3)))
+	look(_at, float(arg("zoom", 2)))
 
 ## A plane in the air that comes within 9 tiles of `berth` while the shot runs.
 func _plane_near(berth: Vector2i) -> bool:
@@ -131,4 +131,12 @@ func _plane_near(berth: Vector2i) -> bool:
 
 func frame(i: int) -> void:
 	sim.events.clear()
+	if i % 45 == 0 or i == frames - 1:
+		var at: Array = []
+		for v in sim.transport.vessels.values():
+			if int(v.kind) != DT.V_CARGO_PLANE:
+				var d := (Vessel.pos_of(v, float(sim.tick)) - _at) * Defs.TILE_PX * main.zoom
+				if absf(d.x) < 1000.0 and absf(d.y) < 580.0:
+					at.append("%s st%d %d,%d" % [DT.vdef(int(v.kind)).name, int(v.st), int(d.x) + 960, int(d.y) + 540])
+		note("frame %d in the picture: %s" % [i, at])
 	look(_at + _pan * float(i - frames / 2) * float(arg("pan", 0.5)) / (Defs.TILE_PX * main.zoom), main.zoom)
