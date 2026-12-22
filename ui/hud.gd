@@ -1162,20 +1162,24 @@ func _place_notice() -> void:
 	var k := GameTheme.ui_scale
 	var view := _view()
 	var sz := notice_box.get_combined_minimum_size()
-	var keep: Array = []
+	var bars := _bars()
+	var keep := map_panel_rects()
+	for r: Rect2 in [_command_card_rect(), _goal_cards_rect(), _area_menu_rect()]:
+		if r.has_area():
+			keep.append(r)
 	if toast_box.visible:
 		keep.append(Rect2(toast_box.position, toast_box.size))
 	var card := _clock_card_rect()
 	if card.has_area():
 		keep.append(card)
 	if _clock_hud != null and _clock_hud.has_method("banner_rect"):
-		for r: Rect2 in [_clock_hud.banner_rect(), _clock_hud.help_rect()]:
+		for r: Rect2 in [_clock_hud.banner_rect(), _clock_hud.help_rect(), _clock_hud.build_dock_rect()]:
 			if r.has_area():
 				keep.append(r)
 	if _colony_hud != null and _colony_hud.has_method("side_rects"):
 		keep.append_array(_colony_hud.side_rects())
-	var pos := Vector2(floorf((view.x - sz.x) * 0.5), maxf(_bars().x, 0.0) + 4 * k)
-	for _i in 8:
+	var pos := Vector2(floorf((view.x - sz.x) * 0.5), maxf(bars.x, 0.0) + 4 * k)
+	for _i in keep.size():
 		var moved := false
 		for r: Rect2 in keep:
 			if Rect2(pos, sz).intersects(r.grow(2 * k)):
@@ -1183,6 +1187,9 @@ func _place_notice() -> void:
 				moved = true
 		if not moved:
 			break
+	if pos.y + sz.y > minf(bars.y, bars.z if bars.z >= 0.0 else view.y) - 2 * k:
+		notice_box.visible = false
+		return
 	notice_box.position = pos
 	notice_box.size = sz
 

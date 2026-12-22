@@ -168,7 +168,7 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 			_drawn_key = ""
 			dock.refresh(main.sim)
 			if _bar_rect() != _dock_bar or _clock_rect() != _dock_card:   # lane v023-phonebanner: the bar re-fit after a resize (it moves under the card)
-				_layout()
+				_layout_dock(true)
 		var key := _draw_key()
 		if key != _drawn_key:
 			_drawn_key = key
@@ -403,11 +403,15 @@ func _clock_rect() -> Rect2:
 
 ## The dock: left edge, below the planet card, down to just above the menu bar's reserve (never over the bar).
 func _layout() -> void:
+	_layout_dock(false)
+
+func _layout_dock(follow_clock: bool) -> void:
 	if dock == null or not dock.is_inside_tree():
 		return
 	var k := float(GameTheme.ui_scale)
 	var vs: Vector2 = main.get_viewport().get_visible_rect().size
 	var top := 6.0 * k
+	var old_card := _dock_card
 	_dock_card = _clock_rect()
 	if _dock_card.has_area():
 		top = maxf(top, _dock_card.end.y + 4.0 * k)
@@ -422,6 +426,8 @@ func _layout() -> void:
 	if _dock_bar.has_area() and _dock_card.has_area() and _dock_bar.position.x < 6.0 * k + wmin \
 			and _dock_bar.end.y > top and _dock_bar.position.y < bottom:
 		top = _dock_bar.end.y + 4.0 * k
+	var moved := follow_clock and old_card.position == _dock_card.position and old_card.size.y != _dock_card.size.y
+	dock.follow_clock(roundi(top - dock.position.y) if moved else 0)
 	dock.position = Vector2(6.0 * k, top)
 	dock.size = Vector2(wmin, maxf(bottom - top, 40.0 * k))
 	frame.queue_redraw()

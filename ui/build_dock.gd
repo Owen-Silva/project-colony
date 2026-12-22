@@ -45,6 +45,8 @@ const SCROLL_GAP := 3                # look-lk5 #8: art px between the cards' ri
 var hand := ""                       # the building in hand (its row is framed)
 var rows := {}                       # id -> row (PanelContainer)
 var scroll: ScrollContainer
+var _clock_shift := 0
+var _old_page := 0.0
 var list: VBoxContainer
 var pad: MarginContainer             # round the list: keeps the cards SCROLL_GAP clear of the scroll bar (_gutter)
 var _costs := {}                     # id -> cost Label
@@ -121,6 +123,7 @@ func _init() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.clip_contents = true          # (the default, kept explicit: rows never draw over the header)
 	scroll.gui_input.connect(_on_scroll_input)
+	scroll.get_v_scroll_bar().changed.connect(_scroll_range_changed)
 	col.add_child(scroll)
 	list = VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -140,6 +143,24 @@ func _init() -> void:
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(hint)
 	_build_rows()
+
+func follow_clock(dy: int) -> void:
+	_clock_shift = 0
+	var bar := scroll.get_v_scroll_bar()
+	if dy == 0 or bar.value + bar.page >= bar.max_value:
+		return
+	if dy < 0:
+		# Scroll up before the larger page clamps the value near the end.
+		scroll.scroll_vertical += dy
+	else:
+		# The extra room to scroll down only exists once the page shrinks.
+		_old_page = bar.page
+		_clock_shift = dy
+
+func _scroll_range_changed() -> void:
+	if _clock_shift > 0 and scroll.get_v_scroll_bar().page < _old_page:
+		scroll.scroll_vertical += _clock_shift
+		_clock_shift = 0
 
 func _build_rows() -> void:
 	var cats: Array = []
@@ -776,6 +797,7 @@ func jump_to(c: String) -> bool:
 	var h := list.get_node_or_null("Heading_" + c) as Control
 	if h == null:
 		return false
+	_clock_shift = 0
 	scroll.scroll_vertical = int(h.position.y)
 	return true
 
