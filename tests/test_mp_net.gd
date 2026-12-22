@@ -585,7 +585,7 @@ func test_mp_net_websocket_six_colony_cap(t) -> void:
 	var mp: String = t.tmp_dir + "mp_cap/mp.json"
 	var wm := WorldMp.new()
 	wm.open(mp)
-	wm.lock(WorldMp.key_hash(ANN_KEY), 1)            # Ada's key
+	wm.lock(Session.PlayerId.labelled(ANN_KEY).id, 1)            # Ada's key
 	var h = _host(t, mp, s)
 	if h == null:
 		return
@@ -643,9 +643,9 @@ func test_mp_net_mp_json_survives_a_new_host_session(t) -> void:
 		_close([h])
 		return
 	t.check(String(d.get("code", "")) == code, "mp.json has the code")
-	t.check(int(d.players.get(WorldMp.key_hash(SAM_KEY), -1)) == 1 and int(d.players.get(WorldMp.key_hash(HOST_KEY), -1)) == 0,
+	t.check(int(d.players.get(Session.PlayerId.labelled(SAM_KEY).id, -1)) == 1 and int(d.players.get(Session.PlayerId.labelled(HOST_KEY).id, -1)) == 0,
 		"mp.json has the locks: %s" % [d.players])
-	t.check((d.banned as Array).has(WorldMp.key_hash(BOB_KEY)), "mp.json has the ban")
+	t.check((d.banned as Array).has(Session.PlayerId.labelled(BOB_KEY).id), "mp.json has the ban")
 	t.check(not JSON.stringify(d).contains(SAM_KEY), "keys are stored hashed")
 	var text := SaveSystem.to_json(h.ls.sim, h.ls.settings_version)    # save the game, quit
 	_close([h])
@@ -656,7 +656,7 @@ func test_mp_net_mp_json_survives_a_new_host_session(t) -> void:
 		return
 	url = "ws://127.0.0.1:%d" % NetPorts.port_of(h)
 	t.check(h.code == code, "the code survives: %s / %s" % [h.code, code])
-	t.check(h.wm.pid_of(WorldMp.key_hash(SAM_KEY)) == 1 and h.wm.is_banned(WorldMp.key_hash(BOB_KEY)), "locks and bans survive")
+	t.check(h.wm.pid_of(Session.PlayerId.labelled(SAM_KEY).id) == 1 and h.wm.is_banned(Session.PlayerId.labelled(BOB_KEY).id), "locks and bans survive")
 	t.check(String(h.ls.sim.players[0].name) == "Owen", "the host keeps its colony's name")
 	var c = _client(SAM_KEY)
 	var pr := Probe.new(c)
@@ -700,6 +700,7 @@ func test_mp_net_legacy_players_file_moves_in(t) -> void:
 	t.check(FileAccess.file_exists(h.mp_path), "mp.json written")
 	var url := "ws://127.0.0.1:%d" % port
 	var c = _client(SAM_KEY)
+	c.old_key_override = SAM_KEY   # (this PC had the old key before it had an id)
 	var pr := Probe.new(c)
 	var why := _join([h], c, pr, url, "", "Sam")
 	t.check(pr.sim != null and c.my_pid == 1, "Sam rejoins colony 1 without a code: pid %d '%s'" % [c.my_pid, why])

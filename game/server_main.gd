@@ -1,6 +1,6 @@
 extends Node
 ## Lane server-mode: this process hosts one world with no window and no colony of its own.
-##   <exe> --headless -- --server <world_id> [--name=N] [--civ=C] [--port=P] [--profile=N]
+##   <exe> --headless -- --server <world_id> [--name=N] [--civ=C] [--port=P] [--profile=N] [--address=A[,B]] [--old-keys=on|off]
 ## (the editor binary needs `--path <project>` too). main._ready sees `--server` and hands over here before it builds
 ## any view, HUD or title. The world loads from user://worlds/<id>/ (a world with only its meta, as Create New World
 ## and New World to Host leave it, lands and is saved first), then a Session with `server = true` (net/session.gd)
@@ -13,6 +13,9 @@ extends Node
 ## `-- --server <world_id> --restore=<backup|latest>` puts a dated backup back (game/server_backup.gd) and exits: 0 =
 ## done, 3 = not (the line says why). A file `server.stop` in the world's folder stops the server like the admin's Stop
 ## (the host kit's Stop Server, tools/host/).
+## --address (lane net-key): the name players reach this server by, e.g. play.example.org. A player's proof is made for
+## the address they dialled, and one made for another server is refused here. None = any is taken, with one warning.
+## --old-keys=off: a colony still on a player key from before signed joins needs a claim code (saved in mp.json; on = again).
 ## Saves: every main.AUTOSAVE_SECONDS while players are on, when a new colony lands, once when the last player leaves
 ## (the session goes idle), on stop and on a clean exit. Real launches only (not tests): 60 frames a second while players are on, IDLE_FPS while
 ## nobody is (headless Godot otherwise spins a whole core).
@@ -160,9 +163,20 @@ func start() -> int:
 		host_name = Session.saved_name("Host")
 	var civ := opt(args, "civ").strip_edges()
 	net.my_civ = civ if civ != "" and Session.name_error(civ) == "" else Session.default_civ(host_name)
+	net.own_addresses = Session.addresses_from(args)
+	if net.own_addresses.is_empty():
+		if opt(args, "address").strip_edges() != "":   # (never quietly less careful than asked)
+			return _fail(EXIT_HOST, "Could not host world '%s': --address is not an address (give a name like play.example.org)." % world_id)
+		print("Project Colony server: %s" % Session.NO_ADDRESS)
 	var herr: String = net.start_host(sim, host_name, port)
 	if herr != "":
 		return _fail(EXIT_HOST, "Could not host world '%s': %s" % [world_id, herr])
+	if opt(args, "old-keys") in ["on", "off"]:
+		net.set_old_keys(opt(args, "old-keys") == "on")
+	var ok: Dictionary = net.old_keys()
+	if not ok.pids.is_empty():
+		print("Project Colony server: colonies still on an old player key: %s (old keys are %s)" % [
+			", ".join(ok.pids.map(func(p): return str(p))), "on" if ok.on else "off"])
 	state = "ready"
 	_colonies = sim.players.size()
 	_was_idle = _idle()

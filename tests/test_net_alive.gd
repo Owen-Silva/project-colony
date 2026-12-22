@@ -28,10 +28,7 @@ func test_net_alive_pings_only(t) -> void:
 	r.h.no_input_ms = 1500
 	var c = r.join(SAM, "Sam")
 	t.check(r.inside(c) and r.turns(30), "Sam is in and the world runs: '%s'" % r.ended(c))
-	var x = r.raw()
-	r.pump(func(): return x.open(), 3000)
-	x.say({"t": "hello", "proto": Session.PROTO, "ver": Session.game_version(), "key": BOB, "code": r.h.code})
-	r.pump(func(): return x.got.size() > 0, 3000)
+	var x = r.knock(BOB, r.h.code)
 	x.say({"t": "names", "name": "Bob", "civ": "Bobland"})
 	t.check(r.pump(func(): return String(r.row("Bob").get("state", "")) == "active", 5000), "Bob is sent the world: '%s'" % x.why())
 	var ping := func(ms: int):

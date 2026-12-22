@@ -8,7 +8,6 @@ const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const Session = preload("res://net/session.gd")
-const WorldMp = preload("res://net/world_mp.gd")
 
 const HOST_KEY := "srv-host-key-0123456789abcdef"
 const LINK_KEY := "srv-link-key-0123456789abcdef"
@@ -53,7 +52,7 @@ class Note extends RefCounted:
 		return "(no answer)"
 
 static func _h(key: String) -> String:
-	return WorldMp.key_hash(key)
+	return Session.PlayerId.labelled(key).id
 
 ## A free port from `from` up (Session.port_problem: nothing else listens there).
 static func _free_port(from: int) -> int:
@@ -234,9 +233,9 @@ func test_server_mode_link_drops_older_pc(t) -> void:
 	t.check(h.wm.keys_of(0).size() == 3, "three PCs on colony 0")
 	# Unlink: the own PC can't go this way; a linked one is forgotten.
 	var n2 := Note.new(l2)
-	t.check(l2.unlink(0, _h(HOST_KEY).left(8)) == "", "asked")
+	t.check(l2.unlink(0, Session._pc_id(_h(HOST_KEY))) == "", "asked")
 	t.check(_answer([h, l2], n2, "unlink") == "Only a linked PC can be removed.", "the own PC stays")
-	l2.unlink(0, _h(LINK_KEY).left(8))
+	l2.unlink(0, Session._pc_id(_h(LINK_KEY)))
 	t.check(_answer([h, l2], n2, "unlink") == "", "the linked PC is removed")
 	t.check(h.wm.pid_of(_h(LINK_KEY)) == -1 and h.wm.keys_of(0).size() == 2, "its key is forgotten")
 	l2.unlink(0, "zzzzzzzz")

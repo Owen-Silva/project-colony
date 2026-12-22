@@ -34,7 +34,7 @@ jc() {   # godot running the check client; $1 = log, rest = its user args
 	timeout 150 "$G" --headless --path . -s tools/server_join_check.gd -- "$@" >"$log" 2>&1
 	echo "  (exit $?)"
 }
-KEYF="$(cygpath "$APPDATA")/Godot/app_userdata/Project Colony/player_key.txt"
+KEYF="$(cygpath "$APPDATA")/Godot/app_userdata/Project Colony/player_id.key"
 
 # 1. A world and its server.
 jc out/create_a.log --create="Win Server A"
@@ -53,7 +53,7 @@ echo "server: $READY"
 [ "$(echo "$READY" | grep -c .)" = "1" ] || bad "wanted exactly one READY line"
 echo "$READY" | grep -qE "^COLONY SERVER READY port=$P world=$ID code=[A-Z0-9-]+$" || bad "READY line format"
 CODE=$(echo "$READY" | sed -n 's/.* code=\([^ ]*\).*/\1/p')
-if [ -f "$KEYF" ] && grep -aqF "$(cat "$KEYF" | tr -d '\r\n ')" out/server_a.log; then bad "the server log shows the player key"; fi
+if [ -f "$KEYF" ] && grep -aqF -f <(tr -d '\r' < "$KEYF" | grep -v '^-----' | grep .) out/server_a.log; then bad "the server log shows the player key"; fi
 [ -f "$KEYF" ] || echo "note: no key file at the default user path (cannot check the log for it)"
 
 if [ -n "$READY" ]; then

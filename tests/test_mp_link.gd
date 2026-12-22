@@ -30,7 +30,7 @@ static func _file(path: String) -> Dictionary:
 	return d if typeof(d) == TYPE_DICTIONARY else {}
 
 static func _h(key: String) -> String:
-	return WorldMp.key_hash(key)
+	return Session.PlayerId.labelled(key).id
 
 # --- mp.json -------------------------------------------------------------------------------------------------------
 

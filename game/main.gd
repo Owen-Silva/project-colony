@@ -254,6 +254,7 @@ func _ready() -> void:
 	settings.apply()
 	if Settings.boot_window_mode():   # v021-simp-title: the saved Display mode, real launches only (never harnesses/tests)
 		settings.apply_window_mode()
+		Session.own_player_id()   # lane net-key: a first launch makes this player's key now, on a worker, long before a join
 	prefs = UiPrefs.new()
 	prefs.load_cfg()
 	HostColony.adopt_old_saves = true   # lane cit-bal: old saves load as citizens worlds in the game (off in tools/tests)

@@ -23,6 +23,7 @@ func test_mp_drop_hello_and_naming(t) -> void:
 	var h := _peer("hello", 1000)
 	t.check(not Session.peer_late(h, 1000 + Session.HELLO_TIMEOUT_MS), "hello: on time at the limit")
 	t.check(Session.peer_late(h, 1001 + Session.HELLO_TIMEOUT_MS), "hello: late past HELLO_TIMEOUT_MS")
+	t.check(Session.peer_late(_peer("proving", 1000), 1001 + Session.HELLO_TIMEOUT_MS), "proving: the same limit, from connecting")
 	var n := _peer("naming", 1000)
 	t.check(not Session.peer_late(n, 1000 + Session.KICK_AFTER_MS * 5), "naming: a person typing is no silence")
 	t.check(Session.peer_late(n, 1001 + Session.NAMING_TIMEOUT_MS), "naming: late past NAMING_TIMEOUT_MS")

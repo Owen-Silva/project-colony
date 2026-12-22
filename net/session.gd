@@ -67,6 +67,7 @@ signal sys_line(line: Dictionary)   # lane letters-net: a system line arrived (s
 
 const Lockstep = preload("res://net/lockstep.gd")
 const WorldMp = preload("res://net/world_mp.gd")
+const PlayerId = preload("res://net/player_id.gd")   # lane net-key: this player's key and proof
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -77,7 +78,9 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 8                    # 8: the sleep_ready command is retired (lane sun-l2, MP_CONTRACT "Sun"): a PROTO 7
+const PROTO := 11                   # 11: a player proves who they are with a signature (lane net-key, MP_CONTRACT "Who a player is"): hello
+									#    carries a public key, then prove / proof (9 and 10: other lanes, pacts and deals)
+									# 8: the sleep_ready command is retired (lane sun-l2, MP_CONTRACT "Sun"): a PROTO 7
 									#    peer is refused at hello
 									# 7: ship_order / unload_at / return_to_base PLAYER commands, air_order reserved (lane
 									#    navy-n5, MP_CONTRACT "Navy commands"): a PROTO 6 peer is refused at hello
@@ -100,7 +103,7 @@ const WS_BUNDLES := 1 << 23         # net-fix B7: ... and for what the host send
 const HELLO_TIMEOUT_MS := 10000
 const MAX_WAITING := 8              # net-fix A4: host: connections that are not players yet, or no more (_room_to_wait)
 const WAIT_GRACE_MS := 3000         # ... and how long the longest-waiting one keeps its place when they are all taken
-const HELLO_MAX_BYTES := 4096       # ... and the longest message one may send (a hello is about 200 bytes)
+const HELLO_MAX_BYTES := 4096       # ... and the longest message one may send (a hello or a proof is about 700 bytes)
 const KICK_AFTER_MS := 10000        # a connected player silent this long is dropped (the world must not freeze forever;
                                     # Owen 12-16: 10 s, was 20: a frozen friend held everyone up too long)
 const LOAD_MS := 120000             # v021-drop: ...unless it is loading a world (peer_late): a slow PC may take this long
@@ -110,7 +113,12 @@ const STALL_NOTICE_MS := 1000
 const JOINS_MAX := 6                # net-fix B4: one player's joins within JOINS_SPAN_MS: everyone waits at each one, so
 const JOINS_SPAN_MS := 300000       # ... the next has to wait too (a bad line drops now and then, never this often)
 const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-const KEY_PATH := "user://player_key.txt"
+const KEY_PATH := "user://player_key.txt"   # the old secret key (before lane net-key): only read, to move its colonies
+const ID_PATH := "user://player_id.key"
+const BAD_KEY := "This server could not check your player key. Join again."
+const WRONG_CODE := "Wrong invite code."
+const WRONG_ADDRESS := "This server does not know the address you joined through. Ask the host to add it."
+const OLD_KEY_OFF := "This server no longer takes old player keys. Ask the host for a claim code to get your colony back."
 const NAME_PATH := "user://player_name.txt"
 const NOT_ADMIN := "Only the host can do that."
 const LOG_EVERY_MS := 5000          # net-fix: host: a line a player can cause at will is logged once per player in this long
@@ -124,7 +132,8 @@ var code := ""                      # host: the invite code
 var my_name := ""
 var alpha := 1.0
 var drive := true                   # false: the owner calls tick(delta) (headless tools)
-var key_override := ""              # tests/tools: a fixed player key (two instances on one machine)
+var key_override := ""              # tests/tools: a player of its own by this label (two instances on one machine)
+var old_key_override := ""          # tests: the old key that player had
 var no_input_ms := NO_INPUT_MS      # tests: a shorter wait
 var world_id := ""                  # host: the world folder id (mp.json lives in user://worlds/<id>/)
 var mp_path := ""                   # host, tests/tools: mp.json's path ("" = from world_id / players_path)
@@ -158,18 +167,22 @@ var _asks := {}                     # WORLD requests waiting: "<pid>:<type>" -> 
 var _ask_n := 0                     # host: the last request id
 
 var _server: TCPServer
-var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/naming/joining/active/closing), "q", "t0",
-									#   "seen", "name", "civ", "kh", "pid", "rtt" (smoothed ms, -1 = none yet)}
+var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/proving/naming/joining/active/closing), "q", "t0",
+									#   "seen", "name", "civ", "kh" (who it is: PlayerId's id, "" until proven), "pid", "rtt" (smoothed ms, -1 = none yet)}
 var _next_peer := 1
 var _polled_ms := 0                 # host: when _poll_host last ran
 var _ticked_ms := 0                # (diagnostics) when tick() last ran: a slow frame is logged (SLOW_FRAME_MS)
 var _slow_logged := 0
 const SLOW_FRAME_MS := 1500
 var _next_slot := 1
-var _host_kh := ""
+var _host_kh := ""                  # this PC's own player id ("" = its key is still being made: nobody is let in yet)
+var _me = null                      # lane net-key: PlayerId, from player_id()
+var own_addresses: Array = []       # host: the addresses players reach this server by (PlayerId.address_of); [] = any
 var _new_seats := {}                # host: pid -> [name, civ] of colonies made this session (until they land)
 var _ws: WebSocketPeer              # client
 var _hello_sent := false
+var _proof_sent := false            # lane net-key: one proof per connection
+var _url := ""                      # client: where to connect once this player's key is ready
 var _join_at := 0                   # v021-mp-menu: client: when the connection was asked for (0 = not joining)
 const CONNECT_MS := 10000           # ... no answer by then: "Timed out reaching the host."
 var _snap := {}                     # client: the snapshot header being received
@@ -328,7 +341,6 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 		return "could not listen on port %d (%s)" % [port, error_string(err)]
 	role = "host"
 	my_pid = -1 if server else 0
-	_host_kh = WorldMp.key_hash(player_key())
 	_open_world(sim)
 	var first: bool = not sim.mp_world()
 	if not first and String(sim.players[0].name) != "":
@@ -340,7 +352,12 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 			my_civ = default_civ(name)
 	code = wm.code if wm.code != "" else new_code()
 	wm.set_code(code)
-	wm.lock(_host_kh, 0)
+	_host_kh = ""
+	_seat_host()
+	if own_addresses.is_empty():
+		own_addresses = addresses_from(OS.get_cmdline_user_args())
+	if own_addresses.is_empty() and not server:   # (a server says it itself, game/server_main.gd)
+		_log(NO_ADDRESS)
 	ls.start_host(sim, "Server" if server else my_name, -1 if server else 0)   # (a server's slot 0 plays no colony)
 	if String(sim.players[0].name) == "":   # the host's colony has no names yet (a single-player world opens to
 		# friends, or an mp world from before names): it gets them
@@ -352,6 +369,32 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 		grant(pvp_cmd(false))
 	_say(("Server running: players join with code %s" if server else "Hosting: friends join with code %s") % code)
 	return ""
+
+## Lane net-key: colony 0 is this PC's player's, as soon as its key is ready (_poll_host asks again until then).
+func _seat_host() -> bool:
+	var me = player_id()
+	if not me.ready():
+		return false
+	if me.error == "":
+		_host_kh = me.id
+		wm.lock(_host_kh, 0)
+	else:   # (it hosts all the same: only a join needs the key)
+		_host_kh = "none"
+		_log(me.error)
+	return true
+
+const NO_ADDRESS := "No --address is set: a player's proof for any address is taken here. Set it to the name friends join through."
+
+## The host's own addresses from `--address=a[,b]` (after --), each as PlayerId writes it.
+static func addresses_from(args: Array) -> Array:
+	var out: Array = []
+	for a in args:
+		if String(a).begins_with("--address="):
+			for one in String(a).substr(10).split(",", false):
+				var ad := PlayerId.address_of(one)
+				if ad != "" and not out.has(ad):
+					out.append(ad)
+	return out
 
 ## Lane server-mode: a server with nobody joining or playing holds the world still (no turns, no CPU spent on the sim)
 ## until someone joins. The last roster change (a player going offline) still runs first.
@@ -410,6 +453,8 @@ func _open_world(sim) -> void:
 	wm.open(p, legacy, names)
 
 func _poll_host() -> void:
+	if _host_kh == "" and not _seat_host():
+		return   # (a connection waits in the socket meanwhile)
 	while _server != null and _server.is_connection_available():
 		var conn := _server.take_connection()
 		if not _room_to_wait():
@@ -444,14 +489,15 @@ func _poll_host() -> void:
 			p.seen = now
 			if p.state == "closing":   # net-fix A4: refused: nothing it says matters any more
 				continue
-			if p.state == "hello" or p.state == "naming":   # ... and not in yet: two short messages are all it has to say
+			if p.state == "hello" or p.state == "proving" or p.state == "naming":   # ... and not in yet: three short messages are all it has to say
 				if pkt.size() > HELLO_MAX_BYTES or not ws.was_string_packet():
 					_not_a_player(id)
 					break
 			if not ws.was_string_packet():
 				continue
 			var m = JSON.parse_string(pkt.get_string_from_utf8())
-			if p.state == "hello" and not (m is Dictionary and _str(m.get("t")) == "hello"):
+			if (p.state == "hello" or p.state == "proving") and not (m is Dictionary
+					and _str(m.get("t")) == ("hello" if p.state == "hello" else "proof")):
 				_not_a_player(id)
 				break
 			if typeof(m) != TYPE_DICTIONARY:
@@ -486,7 +532,7 @@ func _room_to_wait() -> bool:
 	var oldest := -1
 	for id in _peers:
 		var p: Dictionary = _peers[id]
-		if p.state == "hello" or p.state == "closing":
+		if p.state == "hello" or p.state == "proving" or p.state == "closing":
 			n += 1
 			if oldest < 0 or int(p.t0) < int(_peers[oldest].t0):
 				oldest = id
@@ -502,7 +548,7 @@ func _room_to_wait() -> bool:
 ## net-fix A4: this connection is not a game asking to join: hang up, no answer.
 func _not_a_player(id: int) -> void:
 	if _log_due("not_a_player"):
-		_log("dropped a connection: that was no hello")
+		_log("dropped a connection: that was no hello or proof")
 	_drop(id, "left")
 
 func _host_msg(id: int, m: Dictionary, bytes := 0) -> void:   # bytes: the message's size on the wire
@@ -511,6 +557,9 @@ func _host_msg(id: int, m: Dictionary, bytes := 0) -> void:   # bytes: the messa
 		"hello":
 			if p.state == "hello":
 				_hello(id, m)
+		"proof":
+			if p.state == "proving":
+				_proof(id, m)
 		"names":
 			if p.state == "naming":
 				_names(id, m)
@@ -539,24 +588,58 @@ func _host_msg(id: int, m: Dictionary, bytes := 0) -> void:   # bytes: the messa
 				_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(info).left(DESYNC_LOG_CHARS)])
 			ls.host_resync(int(p.slot), _num(info.get("turn", -1)) if info is Dictionary else -1)
 
-## hello {proto, ver, code, key[, claim]} -> who {known, name, civ}. A key that owns a colony here comes back to it at once
-## (no invite code needed: the code only lets new players in). A new key needs the code and a free colony, then names.
-## A claim code (host: new_claim) moves its colony to this key instead; see the header and net/MP_CONTRACT.md.
+## hello {proto, ver, code, pub[, claim]} -> prove {nonce} -> proof {addr, sig[, old]} -> who {known, name, civ}.
+## The version comes first, before anything about the key is read. Nothing is looked up or worked on for a connection
+## that has not proven who it is (lane net-key); hello and proof share one HELLO_TIMEOUT_MS from connecting.
 func _hello(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
+	var ver := _str(m.get("ver")).left(40).c_escape()   # net-fix C1: every field may be missing or of any type
+	if _num(m.get("proto"), 0) != PROTO or ver != game_version():
+		_refuse(id, DevBuild.channel_mismatch_text(ver if ver != "" else "?", game_version()))
+		return
+	var pub := _str(m.get("pub"))
+	if PlayerId.public_key(pub) == null:
+		_refuse(id, BAD_KEY)
+		return
+	p["hello"] = {"nonce": PlayerId.new_nonce(), "pub": pub, "code": _str(m.get("code")), "claim": _str(m.get("claim"))}
+	p.state = "proving"
+	_queue(id, JSON.stringify({"t": "prove", "nonce": p.hello.nonce}))
+
+func _proof(id: int, m: Dictionary) -> void:
+	var p: Dictionary = _peers[id]
+	var h: Dictionary = p.hello
+	p.erase("hello")   # the nonce is used up, whatever comes of it
+	var addr := _str(m.get("addr"))
+	var old := _str(m.get("old"))
+	if addr == "" or addr != PlayerId.address_of(addr) or (m.has("old") and not PlayerId.is_hex(old, 64)):
+		_refuse(id, BAD_KEY)
+		return
+	var kh := PlayerId.id_of(h.pub)
+	var text := PlayerId.prove_text(h.nonce, kh, addr)
+	if not PlayerId.signed(h.pub, text, _str(m.get("sig"))):
+		_refuse(id, BAD_KEY)
+	elif not PlayerId.is_own(addr, own_addresses):   # a proof made for another server, passed on
+		_refuse(id, WRONG_ADDRESS)
+	else:
+		_admit(id, kh, h, wm.old_entry(text, old) if old != "" else "")
+
+## Player `kh` is who they say. One who owns a colony here comes back to it at once (no invite code needed: the code
+## only lets new players in). A new one needs the code and a free colony, then names. A claim code (host: new_claim)
+## moves its colony to this player instead; see the header and net/MP_CONTRACT.md. `old`: the entry of the old key
+## they also proved ("" = none): its colony becomes theirs, once.
+func _admit(id: int, kh: String, h: Dictionary, old: String) -> void:
+	var p: Dictionary = _peers[id]
 	var why := ""
-	var key := _str(m.get("key"))   # net-fix C1: every field may be missing or of any type
-	var ver := _str(m.get("ver")).left(40).c_escape()
-	var kh := WorldMp.key_hash(key)
 	var pid := -1
-	var claim_c := normalize_code(_str(m.get("claim")))
+	var claim_c := normalize_code(h.claim)
 	var claimed := -1
 	var linking := -1   # a link code: this key is ADDED to that colony
-	if _num(m.get("proto"), 0) != PROTO or ver != game_version():
-		why = DevBuild.channel_mismatch_text(ver if ver != "" else "?", game_version())
-	elif key.length() < 16:
-		why = "Bad player key."
-	elif wm.is_banned(kh):
+	var banned: bool = wm.is_banned(kh) or (old != "" and wm.is_banned(old))
+	var carries: bool = not banned and wm.pid_of(kh) < 0 and wm.pid_of(old) >= 0 and (server or kh != _host_kh)
+	if carries and not wm.old_off:
+		wm.carry(old, kh)
+		_log("colony %d's player moved from an old key to a new one" % wm.pid_of(kh))
+	if banned:
 		why = "You can't join this world"
 	elif kh == _host_kh and not server:   # (a server plays no colony: its own key plays colony 0 from a client)
 		why = "That is the host's own player key. To run a second copy on this PC, start it with --profile=2."
@@ -586,7 +669,9 @@ func _hello(id: int, m: Dictionary) -> void:
 		else:
 			claimed = cp
 			pid = cp
-	elif wm.was_moved(kh):
+	elif carries and wm.old_off:
+		why = OLD_KEY_OFF
+	elif wm.was_moved(kh) or (old != "" and wm.pid_of(kh) < 0 and wm.was_moved(old)):
 		why = "The host moved your colony to another PC. Ask the host if that was a mistake."
 	else:
 		pid = wm.pid_of(kh)
@@ -596,8 +681,8 @@ func _hello(id: int, m: Dictionary) -> void:
 			wm.forget(kh)
 			pid = -1
 		if pid < 0:
-			if normalize_code(_str(m.get("code"))) != normalize_code(code):
-				why = "Wrong invite code."
+			if normalize_code(h.code) != normalize_code(code):
+				why = WRONG_CODE
 			elif ls.host_next_pid() + _count("naming") >= MAX_COLONIES:
 				why = "This world has %d colonies" % MAX_COLONIES
 	if why == "" and not (server and pid == 0):   # (never the admin of a server)
@@ -819,7 +904,7 @@ func _count(state: String) -> int:
 
 ## v021-drop: the host's silence rule, one place (tests/test_mp_drop.gd). `p` is a _peers row; `now` in ms. Silence
 ## counts from the last packet the host has READ (_poll_host reads every waiting packet first). A peer sending its
-## hello gets HELLO_TIMEOUT_MS from connecting, a person picking names NAMING_TIMEOUT_MS; a refused peer ("closing")
+## hello and proof gets HELLO_TIMEOUT_MS from connecting, a person picking names NAMING_TIMEOUT_MS; a refused peer ("closing")
 ## gets KICK_AFTER_MS from its refusal to take the close. A player loading a world may be silent for LOAD_MS from the
 ## later of its last word and the load's start: a joiner from its welcome on (it says nothing until its world is
 ## loaded and its view built), and every player at a join's or resync's round trip (every machine re-loads its world
@@ -827,7 +912,7 @@ func _count(state: String) -> int:
 static func peer_late(p: Dictionary, now: int) -> bool:
 	var seen := int(p.get("seen", 0))
 	match String(p.get("state", "")):
-		"hello":
+		"hello", "proving":
 			return now - int(p.get("t0", seen)) > HELLO_TIMEOUT_MS
 		"naming":
 			return now - int(p.get("t0", seen)) > NAMING_TIMEOUT_MS   # a person is typing: no silence rule
@@ -1083,9 +1168,30 @@ func linked_pcs(pid: int) -> Array:
 		for p in _peers.values():
 			if String(p.kh) == kh and int(p.slot) >= 0:
 				on = true
-		out.append({"id": String(kh).left(8), "added": int(wm.linked.get(kh, 0)), "linked": wm.is_linked(kh),
+		out.append({"id": _pc_id(kh), "added": int(wm.linked.get(kh, 0)), "linked": wm.is_linked(kh),
 			"online": on})
 	return out
+
+static func _pc_id(kh: String) -> String:
+	return kh.trim_prefix(PlayerId.ID_PREFIX).left(8)
+
+## Lane net-key: {"on": old keys still work here, "pids": the colonies with a PC still on one} (host; an admin client:
+## the last admin_info).
+func old_keys() -> Dictionary:
+	if role == "client":
+		return _admin_info.get("old_keys", {"on": true, "pids": []})
+	return {"on": not wm.old_off, "pids": wm.old_pids()}
+
+## Take old keys here or not. Off: a colony still on one needs a claim code. Returns "" or why not.
+func set_old_keys(on: bool) -> String:
+	if role == "client":
+		return _ask("old_keys", -1, "on" if on else "off")
+	if role != "host":
+		return NOT_ADMIN
+	wm.set_old_off(not on)
+	_log("old player keys are %s" % ("on" if on else "off"))
+	roster_changed.emit()
+	return ""
 
 ## Remove linked PC `pc` (an id from linked_pcs) from colony pid: its key is forgotten; if it is playing it leaves now.
 ## The colony's own PC can't be removed this way (Move to new PC replaces it). Returns "" or why not.
@@ -1096,7 +1202,7 @@ func unlink(pid: int, pc: String) -> String:
 		return NOT_ADMIN
 	var kh := ""
 	for k in wm.keys_of(pid):
-		if pc != "" and String(k).left(8) == pc:
+		if pc != "" and _pc_id(k) == pc:
 			kh = String(k)
 	if kh == "":
 		return "That PC is not linked to this colony."
@@ -1159,6 +1265,7 @@ func _admin_msg(id: int, m: Dictionary) -> void:
 			"new_link": why = new_link(pid)
 			"cancel_link": why = cancel_link(pid)
 			"unlink": why = unlink(pid, _str(m.get("id")))
+			"old_keys": why = set_old_keys(_str(m.get("id")) == "on") if _str(m.get("id")) in ["on", "off"] else "Unknown request."
 			"stop": why = stop_server()
 			_: why = "Unknown request."
 		_log("admin %s colony %d: %s" % [op, pid, why if why != "" else "done"])
@@ -1167,7 +1274,7 @@ func _admin_msg(id: int, m: Dictionary) -> void:
 		if int(p.pid) == 0:   # net-fix B6: (nobody else's words changed anything the admin sees)
 			_send_admin_info()
 
-## Host (server): the admin's view {code, claims, links, pcs, banned} to every peer playing colony 0.
+## Host (server): the admin's view {code, claims, links, pcs, banned, old_keys} to every peer playing colony 0.
 func _send_admin_info() -> void:
 	if role != "host" or not server or ls.sim == null:
 		return
@@ -1194,7 +1301,7 @@ func _send_admin_info() -> void:
 		if _pid_banned(pid):
 			bans.append(pid)
 	var msg := JSON.stringify({"t": "admin_info", "code": code, "claims": claims, "links": links, "pcs": pcs,
-		"banned": bans})
+		"banned": bans, "old_keys": old_keys()})
 	for id in to:
 		_queue(id, msg)
 
@@ -1546,21 +1653,33 @@ func start_join(url: String, p_code: String, name: String, civ := "", p_claim :=
 	var cc := normalize_code(p_claim).length()
 	if cc != 8 and cc != 0:
 		return "A claim code has 8 letters and numbers."
-	_ws = WebSocketPeer.new()
-	_ws.inbound_buffer_size = WS_BUNDLES
-	_ws.outbound_buffer_size = WS_BUFFER
-	_ws.max_queued_packets = 8192
-	var err := _ws.connect_to_url(url)
-	_join_at = Time.get_ticks_msec()
-	if err != OK:
-		return "Could not connect (%s)." % error_string(err)
+	if PlayerId.address_of(url) == "":
+		return "That is not a server's address."
+	_url = url
+	var ready: bool = player_id().ready()   # (else its key is being made: _poll_client connects after that)
+	if ready:
+		why = _dial()
+		if why != "":
+			return why
 	role = "client"
 	code = p_code
 	claim = p_claim.strip_edges()
 	my_name = name.strip_edges()
 	my_civ = civ.strip_edges()
-	_say("Connecting...")
+	_say("Connecting..." if ready else "Setting up your player key...")
 	return ""
+
+## Client: connect to _url. Returns "" or why not.
+func _dial() -> String:
+	if player_id().error != "":
+		return player_id().error
+	_ws = WebSocketPeer.new()
+	_ws.inbound_buffer_size = WS_BUNDLES
+	_ws.outbound_buffer_size = WS_BUFFER
+	_ws.max_queued_packets = 8192
+	var err := _ws.connect_to_url(_url)
+	_join_at = Time.get_ticks_msec()
+	return "" if err == OK else "Could not connect (%s)." % error_string(err)
 
 ## Client: the names for a new colony (after need_names or names_refused).
 func send_names(name: String, civ := "") -> void:
@@ -1574,11 +1693,19 @@ func _poll_client() -> void:
 		_ws.close()
 		_end("Your game could not reach the host any more. Join again to carry on.")
 		return
+	if _ws == null:   # lane net-key: this player's key is still being made
+		if _ended or not player_id().ready():
+			return
+		var why := _dial()
+		if why != "":
+			_end(why)
+			return
+		_say("Connecting...")
 	_ws.poll()
 	var st := _ws.get_ready_state()
 	if st == WebSocketPeer.STATE_OPEN and not _hello_sent:
 		_hello_sent = true
-		var hello := {"t": "hello", "proto": PROTO, "ver": game_version(), "code": code, "key": player_key()}
+		var hello := {"t": "hello", "proto": PROTO, "ver": game_version(), "code": code, "pub": player_id().pub}
 		if normalize_code(claim) != "":
 			hello["claim"] = claim
 		_send_client(hello)
@@ -1596,8 +1723,13 @@ func _poll_client() -> void:
 			continue
 		match String(m.t):
 			"refuse":   # (v0.2.2: an older host's version line is re-worded when this joiner is the newer one)
-				_end(DevBuild.joiner_refusal_text(String(m.get("why", "The host refused."))))
+				var no := DevBuild.joiner_refusal_text(String(m.get("why", "The host refused.")))
+				_end(no + ("\n" + String(player_id().note) if no == WRONG_CODE and player_id().note != "" else ""))
 				return
+			"prove":   # lane net-key: sign the server's nonce, once, for the address this player dialled
+				if not _proof_sent and PlayerId.is_hex(_str(m.get("nonce")), 64):
+					_proof_sent = true
+					_send_client(player_id().proof(m.nonce, PlayerId.address_of(_url)))
 			"who":
 				if bool(m.get("known", false)):
 					my_name = String(m.get("name", my_name))
@@ -1607,6 +1739,8 @@ func _poll_client() -> void:
 				else:
 					_say("Pick your names")
 					need_names.emit()
+					if player_id().note != "":   # never a new player without a word about it
+						_say(player_id().note)
 			"names_refused":
 				var why := String(m.get("why", "Pick other names."))
 				if names_refused.get_connections().is_empty():
@@ -1750,7 +1884,7 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 
 func _send_client(m: Dictionary) -> void:
 	if _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
-		if _ws.send_text(JSON.stringify(m)) != OK and String(m.t) in ["in", "hello", "names"]:
+		if _ws.send_text(JSON.stringify(m)) != OK and String(m.t) in ["in", "hello", "proof", "names"]:
 			_send_failed = true   # net-fix B7: the host would wait for it for good (_poll_client ends the session)
 
 # --- System lines and letters (lane letters-net, net/MP_CONTRACT.md "Letters and couriers") -----------------------
@@ -2089,23 +2223,18 @@ static func game_version() -> String:
 static func default_civ(name: String) -> String:
 	return ("House " + name.strip_edges()).left(16).strip_edges()
 
-## This install's secret player key (created once): the world ties your colony to it.
-func player_key() -> String:
-	if key_override != "":
-		return key_override
-	var kp := key_path()
-	if FileAccess.file_exists(kp):
-		var k := FileAccess.get_file_as_string(kp).strip_edges()
-		if k.length() >= 32:
-			return k
-	var key := Crypto.new().generate_random_bytes(32).hex_encode()
-	var f := FileAccess.open(kp, FileAccess.WRITE)
-	if f != null:
-		f.store_string(key)
-	return key
+## This install's player (lane net-key: net/player_id.gd): the world ties your colony to it. Not ready() while its key
+## is made for the first time.
+func player_id():
+	if _me == null:
+		_me = PlayerId.labelled(key_override, old_key_override) if key_override != "" else own_player_id()
+	return _me
+
+static func own_player_id():
+	return PlayerId.of(ID_PATH if profile() <= 1 else "user://player_id_%d.key" % profile(), key_path())
 
 ## --profile=N (N >= 2, before or after --): a second copy of the game on the same PC is another player, with its
-## own key and name (user://player_key_N.txt). Tests set profile_n directly (-1 = read the args).
+## own key and name (user://player_id_N.key). Tests set profile_n directly (-1 = read the args).
 static var profile_n := -1
 
 static func profile() -> int:
