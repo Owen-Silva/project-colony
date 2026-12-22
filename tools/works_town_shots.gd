@@ -39,6 +39,7 @@ func _run() -> void:
 	var at := _town(s, s.colony.home + Vector2i(2, 2))
 	_hero_to(s, at)
 	main.set_hand("")
+	main.hud_hidden = true                 # F1: the town, not the menus
 	s.paused = true
 	main._set_zoom(zoom)
 	await _frames(2)
