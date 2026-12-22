@@ -646,6 +646,31 @@ func test_goals_cards_wait_for_colour_card(t) -> void:
 	t.check(g._hidden_now(), "the colour card is up: the goal column is hidden")
 	g.free()
 
+## wave-a2 (pacts-3's titlemp run): the "Hosting: invite code ..." chip came back wider over the goal cards and stayed
+## on them until the next refresh. A chip that moved, grew or went makes the column stale at once, and it goes under it.
+class _ChipHud extends RefCounted:
+	var chip := Rect2()
+	func session_chip_rect() -> Rect2:
+		return chip
+
+class _ChipMain extends RefCounted:
+	var hud = _ChipHud.new()
+
+func test_goals_cards_follow_the_hosting_chip(t) -> void:
+	var g = load("res://ui/goal_cards.gd").new()
+	var m := _ChipMain.new()
+	g.main = m
+	t.check(not g._stale(), "no chip: nothing to do")
+	m.hud.chip = Rect2(500, 118, 120, 22)
+	t.check(g._stale(), "a chip appeared: re-place now")
+	g._chip = m.hud.chip
+	t.check(not g._stale(), "placed for this chip: quiet")
+	m.hud.chip = Rect2(327, 118, 458, 22)
+	t.check(g._stale(), "it grew: re-place now")
+	var room: Vector2 = g._room(Rect2(12, 0, 340, 720), Vector2(1280, 720), false)
+	t.check(room.x >= 140.0, "the column starts under it (%s)" % room)
+	g.free()
+
 ## Lane simp-b (simplicity review item 4): the "Your first steps" card after the charter reads the sim (never sends):
 ## none before the charter; three rows in a citizens world; a tax change ticks the tax step; the market step is goods
 ## sold for the town's money; a ticked step stays ticked; all ticked shows briefly, then the card goes for good.

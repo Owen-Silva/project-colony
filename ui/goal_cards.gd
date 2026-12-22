@@ -66,6 +66,7 @@ var _t := 0.0
 var _hold := 0.0
 var _hold_sig := ""
 var _open_views := 0
+var _chip := Rect2()                         # the multiplayer chip where the column was last placed under it
 var _collapsed := false
 var first_rows: Array = []                   # simp-b: the first-steps card's [text, done] rows while it shows
 var first_hidden := false                    # its x was pressed (this game)
@@ -121,10 +122,15 @@ func _process(delta: float) -> void:
 	if _hold > 0.0:
 		_hold -= delta
 	_t += delta
-	if _t < REFRESH_S and _view_mask() == _open_views:
+	if _t < REFRESH_S and not _stale():
 		return
 	_t = 0.0
 	refresh()
+
+## Something the column stands clear of changed: refresh now, not at the next beat. (The multiplayer chip grew over
+## the cards when "Waiting for ..." turned back into "Hosting: invite code ...", for up to REFRESH_S.)
+func _stale() -> bool:
+	return _view_mask() != _open_views or _chip_rect() != _chip
 
 # ---- state ----
 
@@ -171,6 +177,7 @@ func refresh() -> void:
 	if views == 0 or (views & ~_open_views) != 0:
 		_collapsed = views != 0
 	_open_views = views
+	_chip = _chip_rect()
 	if _hidden_now():
 		_show("")
 		return
@@ -624,10 +631,9 @@ func _room(span: Rect2, view: Vector2, toast: bool, sides: Array = []) -> Vector
 			top = maxf(top, t.end.y + GAP * k)
 	# v0.2.3 polish3: under the MP hosting chip where they meet (393 wide: the chip, dropped under the minimap, sat
 	# over "Daily bread"). Single player has no chip (empty rect): nothing changes there.
-	if "hud" in main and main.hud != null and main.hud.has_method("session_chip_rect"):
-		var sc: Rect2 = main.hud.session_chip_rect()
-		if sc.has_area() and _cols_meet(sc, span):
-			top = maxf(top, sc.end.y + GAP * k)
+	var sc := _chip_rect()
+	if sc.has_area() and _cols_meet(sc, span):
+		top = maxf(top, sc.end.y + GAP * k)
 	for r: Rect2 in sides + map_rects():
 		if r.has_area() and _cols_meet(r, span) and r.end.y > top and r.position.y < bottom:
 			if r.get_center().y > (top + bottom) * 0.5:
@@ -635,6 +641,12 @@ func _room(span: Rect2, view: Vector2, toast: bool, sides: Array = []) -> Vector
 			else:
 				top = maxf(top, r.end.y + GAP * k)
 	return Vector2(top, bottom)
+
+## The multiplayer chip ("Hosting: invite code ..."), empty in single player.
+func _chip_rect() -> Rect2:
+	if main != null and "hud" in main and main.hud != null and main.hud.has_method("session_chip_rect"):
+		return main.hud.session_chip_rect()
+	return Rect2()
 
 ## The open side panels the goal UI never covers, as screen rects: Build mode's docked picker (left edge, while the
 ## mode is on) and the colony HUD's right-docked panels (ui/colony_hud.gd side_rects: the open building panel, the
