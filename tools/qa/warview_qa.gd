@@ -111,8 +111,8 @@ func _dry() -> void:
 	s.storm_t = 0
 	s.storm_next = 1 << 40
 
-## The arrow of the alarm and its words lie on no panel, pin or map.
-func _arrow_clear(name: String) -> void:
+## The words of the alarm (and its arrow, when `arrow`) lie on no panel, pin or map.
+func _arrow_clear(name: String, arrow := true) -> void:
 	await _wait(0.4)
 	var v = main.army_view
 	var own: Array = v._cue_hud.slice(v._cue_taken)
@@ -123,7 +123,8 @@ func _arrow_clear(name: String) -> void:
 				hit += " %s on %s" % [r, q]
 		if not root.get_visible_rect().encloses(r):
 			hit += " %s off the screen" % r
-	check(own.size() == 2 and hit == "", "%s: an arrow clear of %d panels%s, drawn in %d us" % [name, v._cue_taken, hit, v.cue_usec])
+	check((own.size() == 2 or (not arrow and own.size() == 1)) and hit == "",
+		"%s: %s clear of %d panels%s, drawn in %d us" % [name, "an arrow and words" if own.size() == 2 else "words", v._cue_taken, hit, v.cue_usec])
 
 func _host() -> Dictionary:
 	return s.civ_war.host_info(cid)
@@ -264,6 +265,7 @@ func _run() -> void:
 		s.tick = mid
 		await _wait(0.7)
 		_seen("column by day", true, false)
+		await _arrow_clear("column", false)
 		await _shot("column_day")
 	s.day_time = NIGHT
 	await _wait(1.0)
@@ -302,6 +304,7 @@ func _run() -> void:
 		_hero_to(at.x, at.y + 3, 0)
 		await _wait(1.5)
 		_seen("arrival", false, false)
+		await _arrow_clear("arrival", false)
 		await _shot("arrival")
 	var far := _units()                           # and with the soldiers out of the picture, below it: the arrow keeps off the bars
 	_hero_to(far.x, maxi(3, far.y - 40), 0)
@@ -327,6 +330,7 @@ func _run() -> void:
 		s.tick = mid
 		await _wait(0.7)
 		_seen("going home", true, false)
+		await _arrow_clear("home", false)
 		await _shot("home_day")
 	check(TW._go(self, s, s.tick + 5 * DAY, cid, St.REST), "they are home")
 	await _wait(1.0)

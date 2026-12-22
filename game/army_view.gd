@@ -2019,7 +2019,7 @@ func _host_camp(i: int, h: Dictionary, ex, place: bool, dk: float, torch: int) -
 	for j in n:
 		var rank := j / 5
 		var inrank := mini(5, n - rank * 5)
-		var p := Vector2(wx + (float(j % 5) - float(inrank - 1) * 0.5) * 19.0 - 8.0, wy + 20.0 + float(rank) * 17.0)
+		var p := Vector2(wx + (float(j % 5) - float(inrank - 1) * 0.5) * 24.0 - 8.0, wy + 32.0 + float(rank) * 25.0)
 		var beat := fposmod(_ms * 0.001 - float(rank) * 0.35, 2.2)
 		var k: int = h.kinds[j * h.kinds.size() / n]
 		if beat < 0.42:
@@ -2028,11 +2028,14 @@ func _host_camp(i: int, h: Dictionary, ex, place: bool, dk: float, torch: int) -
 			_march_fig(_fign, p, k, 1, true, j, h.fac, ART.Anim.IDLE, int(_ms * 0.003) + rank)
 		_fign += 1
 	if n >= 3:
-		_march_fig(_fign, Vector2(wx + 58.0, wy + 28.0), h.kinds[0], -1, true, 0, h.fac, ART.Anim.IDLE, int(_ms * 0.002))
+		_march_fig(_fign, Vector2(wx + 76.0, wy + 44.0), h.kinds[0], -1, true, 0, h.fac, ART.Anim.IDLE, int(_ms * 0.002))
 		_fign += 1
 	if dk > 0.001:
 		torch = _torch(torch, Vector2(lx + 2.0, ly - 9.0), dk, 1.5)
-		_torch_light(Vector2(lx, ly + 6.0), 4.5, 0.75)
+		_torch_light(Vector2(lx, ly - 12.0), 5.5, 1.0)
+		if n >= 3:                       # they drill by the light of the leader's torch
+			torch = _torch(torch, Vector2(lx + 68.0, ly + 20.0), dk, 1.0)
+			_torch_light(Vector2(lx, ly + 48.0), 4.5, 0.9)
 	return torch
 
 ## The tents of a civ's soldiers: linen with a band in the civ's colour, a fire, the civ's banner. Origin = the front edge.
@@ -2301,14 +2304,16 @@ func _draw_cues(ci: CanvasItem) -> void:
 	for r in _rn:
 		var b := r * RN
 		_cue(ci, float(_raid[b + 10]), float(_raid[b + 11]), _raid[b + 13], _raid[b + 14], _raid[b + 9] == 1,
-			_raid[b + 12] == 1, _rlabel[r])
+			_raid[b + 12] == 1, _rlabel[r], float(_raid[b + 14] * TPX) - float(_raid[b + 11]) > 64.0)
 	for h: Dictionary in _hosts:
 		if h.st == CivWar.St.MARCH or h.st == CivWar.St.HERE:
-			_cue(ci, h.hx, h.hy, h.tx, h.ty, h.mine, h.seen, h.label)
+			_cue(ci, h.hx, h.hy, h.tx, h.ty, h.mine, h.seen, h.label, h.st == CivWar.St.MARCH and h.dy > 0)
 		elif h.st == CivWar.St.HOME and h.seen:
 			var at := _cue_screen(h.hx, h.hy)
 			if Rect2(Vector2.ZERO, get_viewport_rect().size).has_point(at):
-				_cue_words(ci, _cue_box(at - Vector2(0.0, 44.0 / _upp), h.label), h.label, _tints[h.fac].lerp(Color.WHITE, 0.7))
+				var box := _cue_by(at, h.label, h.dy < 0)
+				if box.has_area():
+					_cue_words(ci, box, h.label, _tints[h.fac].lerp(Color.WHITE, 0.7))
 	cue_usec = Time.get_ticks_usec() - t_us
 
 func _cue_screen(wx: float, wy: float) -> Vector2:
@@ -2317,8 +2322,20 @@ func _cue_screen(wx: float, wy: float) -> Vector2:
 func _cue_local(scr: Vector2) -> Vector2:
 	return (scr - get_viewport_rect().size * 0.5) * _upp + Vector2(_cam_ux, _cam_y) - _origin
 
-## The alarm for a party at (wx, wy) world px heading for tile (tx, ty): `mine` = it comes for me.
-func _cue(ci: CanvasItem, wx: float, wy: float, tx: int, ty: int, mine: bool, seen: bool, label: String) -> void:
+## The box of the words by a party's head at screen point `scr`: over it, or under it when the column behind it is above
+## (`below`); on the other side when a panel is there. Empty = no room. Later words keep off it.
+func _cue_by(scr: Vector2, label: String, below: bool) -> Rect2:
+	var over := _cue_box(scr - Vector2(0.0, 44.0 / _upp), label)
+	var under := _cue_box(scr + Vector2(0.0, 30.0 / _upp + 9.0 * GameTheme.ui_scale), label)
+	for box: Rect2 in ([under, over] if below else [over, under]):
+		if _cue_free(box):
+			_cue_hud.append(box)
+			return box
+	return Rect2()
+
+## The alarm for a party at (wx, wy) world px heading for tile (tx, ty): `mine` = it comes for me, `below` = its words go
+## under the ring.
+func _cue(ci: CanvasItem, wx: float, wy: float, tx: int, ty: int, mine: bool, seen: bool, label: String, below: bool) -> void:
 	var view := get_viewport_rect().size
 	var pulse2 := 0.55 + 0.45 * sin(_ms * 0.008)
 	var scr := _cue_screen(wx, wy)
@@ -2337,8 +2354,11 @@ func _cue(ci: CanvasItem, wx: float, wy: float, tx: int, ty: int, mine: bool, se
 				ci.draw_colored_polygon(_chev, Color(RAID_RED, clampf(pulse2 - 0.25 * k2 + 0.3, 0.15, 1.0)))
 			ci.draw_set_transform(Vector2.ZERO)
 	if shown and _cue_free(Rect2(scr, Vector2.ZERO).grow(4.0)):
-		_cue_words(ci, _cue_box(scr - Vector2(0.0, 44.0 / _upp), label), label, CUE_TEXT)
-	elif mine:
+		var box := _cue_by(scr, label, below)
+		if box.has_area():
+			_cue_words(ci, box, label, CUE_TEXT)
+			return
+	if mine:
 		_cue_arrow(ci, scr - view * 0.5, label, pulse2)
 
 ## The screen point of the arrow for a party `d` screen px from the middle, and the box of its words on the inner side: as
