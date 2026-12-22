@@ -14,7 +14,8 @@ It takes about 10 minutes to set up.
 
 1. Open the game, make the world, save, and close the game. (World already made on another PC? See "Move" below.)
 2. Double-click **Start Server.cmd**. The first time it asks for the game file (drag `ProjectColony.exe` onto the
-   window) and which world to run.
+   window), which world to run, and the address friends join through: the public hostname of your tunnel, like
+   `play.example.org`. No tunnel yet? Press Enter, and set it later with **Change Game Or World.cmd**.
 3. Wait for `The server is up. Invite code: XXXX-XXXX`. That is it. Leave the window open.
 4. Optional: double-click **Start With Windows.cmd** and say yes. From the next restart the server starts by itself about
    half a minute after the PC turns on, even before anyone signs in. No window shows then: use **Status.cmd**.
@@ -33,10 +34,15 @@ If the tunnel already runs on this PC, skip this.
 
 The token is a password. Never post it, send it, or save it in this folder. Run the tunnel on one PC only.
 
+Then stop the server, run **Change Game Or World.cmd** and type that hostname as the address. A player's game signs each
+join for the address it dialled. When the server knows its own, another server can not pass a friend's join on to yours
+and play as them. More than one address: put a comma between them.
+
 ## Invite a friend
 
 Send them the invite code (Status.cmd shows it). In the game: Multiplayer, type the code, Join. The code is only
-needed the first time; after that the server knows their PC.
+needed the first time; after that the server knows their PC. It knows it by a key made on that PC, which never leaves it:
+the server only gets the public half and a signature.
 You join your own server the same way everyone does, or with **Join the Server** on the world. On the PC that hosts, you
 are the admin and need no code.
 
@@ -82,10 +88,24 @@ Everyone needs the same version, so do it when nobody is playing.
 
 Never run the same world on two PCs. They would become two different worlds.
 
+## Old player keys
+
+Worlds from before signed joins know each friend by an old key. The first time a friend joins with the new version, their
+colony moves to their new key by itself. **Status.cmd** shows which colonies had not moved yet at the last start.
+When everyone has moved (or a week later), turn old keys off. An old key was sent to every server its owner joined, so one
+of those could still use it. Stop the server, open PowerShell in this folder, and run:
+
+`powershell -ExecutionPolicy Bypass -File .\colony-host.ps1 -Setup -OldKeys off`
+
+A friend who comes back after that needs a claim code from you (Players, Move to a new PC). `-OldKeys on` undoes it.
+
 ## Something is wrong
 
 - **"The world is open in the game"**: close the game. The server tries again every 30 seconds.
 - **Friends read "Could not reach the host"**: check Status.cmd says RUNNING, then check the tunnel says Healthy.
 - **Friends read "Wrong invite code"**: send the code again. Status.cmd shows the right one.
+- **Friends read "This server does not know the address you joined through"**: run Change Game Or World.cmd and type the
+  address they use, or add it after a comma.
+- **A friend reads "Your player key on this PC was damaged"**: make a claim code for their colony and send it to them.
 - **Friends read something about versions**: someone has to update.
 - **Anything else**: the newest file in the `logs` folder says what happened. Do not post it: it has the invite code.
