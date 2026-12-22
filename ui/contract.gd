@@ -193,7 +193,7 @@ static func locked_text(sim, id: String) -> String:
 	for d in Tech.TRANSPORT_NODES:   # v0.2.3: a row whose tech is a transport node
 		if d.id == n:
 			return lock_line(n, d.name)
-	for d in Tech.NODES:
+	for d in Tech.NODES + Tech.NAVY_NODES:   # v0.2.10: the coastal gun, AA gun and radar post wait for a navy node
 		if d.id == n:
 			return lock_line(n, d.name)
 	return lock_line(n, n)
@@ -209,9 +209,25 @@ static func locked_text(sim, id: String) -> String:
 const DEFENCE := "Defence"
 const LANDMINE := "landmine"     # == ui/map_overlays.gd MINE: placed from the armoury, no build cost
 
+## v0.2.10 (lane hot-navy): the coast and air defences. The rules knew them but Defs.CATALOG_ORDER_ARMY does not list
+## them, so no menu offered them and a player could never build one.
+const NAVY_DEFENCES := ["coastal_gun", "aa_gun", "radar_post"]
+
+static func catalog_navy_defences() -> Array:
+	var out: Array = []
+	for kind in NAVY_DEFENCES:
+		var d: Dictionary = Defs.BUILDINGS_ARMY[kind]
+		var cost := {}
+		for r in mini(Defs.RES_COUNT, (d.cost as Array).size()):
+			if int(d.cost[r]) > 0:
+				cost[Defs.RES_IDS[r]] = int(d.cost[r])
+		out.append({"id": kind, "name": d.name, "category": DEFENCE, "cost": cost, "size": d.size, "desc": d.desc,
+			"tech": String(d.tech), "piece": d.piece})
+	return out
+
 static func catalog_defence() -> Array:
 	var out: Array = []
-	for e in Defs.catalog_army():
+	for e in Defs.catalog_army() + catalog_navy_defences():
 		var d: Dictionary = e.duplicate()
 		d["category"] = DEFENCE
 		d["defence"] = true
