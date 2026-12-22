@@ -53,7 +53,9 @@ func _far_harbour(a: Dictionary) -> int:
 			var way := _way(a.berth, sim.transport.ports[id].berth, DT.V_SHIP)
 			note("far harbour %s d=%.0f way=%d" % [q[1], q[0], way.size()])
 			if not way.is_empty():
-				_line(int(town.port_a), id, DT.V_SHIP, ["planks", "stone"], way, int(arg("ships", 4)))
+				for k in int(arg("ships", 4)):       # one after the other, so that they never sail as one
+					_line(int(town.port_a), id, DT.V_SHIP, ["planks", "stone"], way, 1)
+					run(int(arg("gap", 58)))
 				return id
 	note("no far harbour, spots=%d" % spots.size())
 	return 0
@@ -88,50 +90,46 @@ func setup() -> void:
 		if p1 != 0 and p2 != 0 and p1 != p2:
 			_line(tr.port_of_building(p1), tr.port_of_building(p2), DT.V_CARGO_PLANE, ["cloth", "bread"], [], 3)
 	note("said %s" % str(sim.events).left(200))
-	# Let the lines run until a ship is `left` ticks out, and (at best) a plane passes over during the shot.
-	var left := int(arg("left", 160))
-	var best := -1
+	# Let the lines run until one ship after the other comes in during the shot; the longer it takes, the less is asked.
 	var t0: int = sim.tick
-	var ship: Dictionary = {}
-	while sim.tick - t0 < int(arg("limit", 40000)):
-		for k in 10:
+	var limit := int(arg("limit", 30000))
+	var seen := 0.0
+	while sim.tick - t0 < limit:
+		for k in 5:
 			sim.step()
 		sim.events.clear()
 		sim.storm_t = 0
-		for v in tr.vessels.values():
-			if int(v.kind) == DT.V_SHIP and int(v.st) == Vessel.ST_SAILING and int(v.to) == int(town.port_a) \
-					and absi(int(v.t1) - sim.tick - left) <= 10:
-				best = 1 if _plane_near(a.berth) else 0
-				ship = v
-		if best == 1 or (best == 0 and sim.tick - t0 > int(arg("limit", 40000)) * 2 / 3):
+		if (sim.tick - t0) % 3000 < 5:
+			for q in ["planks", "stone", "fuel"]:
+				cheat("give", [q, 600])
+		seen = _ships_seen()
+		if seen >= lerpf(0.97, 0.3, float(sim.tick - t0) / limit):
 			break
-		best = -1
-	note("rolled %d ticks: %s; vessels %d" % [sim.tick - t0, ["no ship", "ship", "ship and plane"][best + 1], tr.vessels.size()])
+	note("rolled %d ticks: a ship under way in %.2f of the shot; vessels %d" % [sim.tick - t0, seen, tr.vessels.size()])
 	at_day(float(arg("day", 0.4)))
 	calm()
-	var from := Vector2(a.berth) + Vector2(12, 0)
-	if not ship.is_empty():
-		from = Vessel.pos_of(ship, float(sim.tick))
-		note("ship at %s berth %s in %d ticks" % [from, a.berth, int(ship.t1) - sim.tick])
-	reveal(Vector2i(from), 50)
-	reveal(a.berth, 60)
-	var side := (from - Vector2(a.berth)).normalized()
-	_at = Vector2(a.berth) + side * float(arg("out", 3)) + Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
-	_pan = Vector2(signf(-side.x) if absf(side.x) > 0.3 else 1.0, 0)
+	reveal(a.berth, 70)
+	_at = Vector2(a.berth) + Vector2(float(arg("dx", -2.2)), float(arg("dy", 1.1)))      # the quay in the middle, plain sand under the words
+	_pan = Vector2.LEFT
 	look(_at, float(arg("zoom", 2)))
 
-## A plane in the air that comes within 9 tiles of `berth` while the shot runs.
-func _plane_near(berth: Vector2i) -> bool:
-	for v in sim.transport.vessels.values():
-		if int(v.kind) == DT.V_CARGO_PLANE and int(v.st) == Vessel.ST_SAILING:
-			for k in [60, 90, 120]:
-				if sim.tick + k < int(v.t1) and (Vessel.pos_of(v, float(sim.tick + k)) - Vector2(berth)).length() < float(arg("near", 5)):
-					return true
-	return false
+## The share of the shot in which a ship is on its last `near` ticks to this harbour (that is when it is in the picture).
+func _ships_seen() -> float:
+	var hit := 0
+	var n := 0
+	for f in range(0, frames, 10):
+		n += 1
+		for v in sim.transport.vessels.values():
+			if int(v.kind) == DT.V_SHIP and int(v.st) == Vessel.ST_SAILING and int(v.to) == int(town.port_a):
+				var d: int = int(v.t1) - sim.tick - f
+				if d >= 0 and d <= int(arg("near", 58)):
+					hit += 1
+					break
+	return float(hit) / maxi(n, 1)
 
 func frame(i: int) -> void:
 	sim.events.clear()
-	if i % 45 == 0 or i == frames - 1:
+	if i % 30 == 0 or i == frames - 1:
 		var at: Array = []
 		for v in sim.transport.vessels.values():
 			if int(v.kind) != DT.V_CARGO_PLANE:
