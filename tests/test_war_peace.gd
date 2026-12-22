@@ -47,3 +47,36 @@ func test_peace_fallen_civ_loot(t) -> void:
 	t.check(s.colony.ground.units == logs + 25, "the logs lie on the ground: %d, was %d" % [s.colony.ground.units, logs])
 	t.check(int(s.colony.stock[Defs.Res.FOOD]) == food + 7, "the food is in the stores")
 	t.check(TW._news(s, "left 32 stolen goods behind") == 1, "told")
+
+## A grudge fades a point a day, but not while the civ's soldiers are out.
+func test_peace_no_cooling_in_a_march(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	row[Diplo.WAR] = 1
+	s.civ_war.rows = {cid: _row(cid, 0, St.WAIT)}
+	for st in [St.WAIT, St.MUSTER, St.MARCH, St.HERE, St.LEAVE, St.HOME, St.REST]:
+		s.civ_war.rows[cid].state = st
+		row[Diplo.GRUDGE] = 90
+		s.diplo._day(s, cid, 0, s.tick)
+		var out: bool = st >= St.MUSTER and st <= St.LEAVE
+		t.check(int(row[Diplo.GRUDGE]) == (90 if out else 89), "state %d: %d" % [st, row[Diplo.GRUDGE]])
+	s.civ_war.rows[cid].state = St.MARCH
+	s.civ_war.rows[cid].pid = 1
+	row[Diplo.GRUDGE] = 90
+	s.diplo._day(s, cid, 0, s.tick)
+	t.check(int(row[Diplo.GRUDGE]) == 89, "a march on somebody else does not count")
+
+static func _row(cid: int, pid: int, state: int) -> Dictionary:
+	var r := {}
+	for k in CivWar.K_INT:
+		r[k] = 0
+	for k in CivWar.K_ARR:
+		r[k] = []
+	r.cid = cid
+	r.pid = pid
+	r.state = state
+	return r

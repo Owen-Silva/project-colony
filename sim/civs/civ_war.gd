@@ -14,6 +14,7 @@ extends RefCounted
 ##       launch, arrive, from, target, edge, squads, weary}
 ##   hosts_for(pid) -> [host_info, ...] of the hosts arming, marching, here or walking back out, civ ascending
 ##   strength_of(cid) -> {civ, adults, soldiers, march, home, away, tech, kinds}
+##   busy_with(cid, pid) -> bool: soldiers of the civ are arming, marching, here or leaving, against this player
 ##   on_peace(cid, pid) -> void: the war is over; the host stands down or turns back within 30 ticks
 
 const Defs = preload("res://sim/defs.gd")
@@ -110,6 +111,10 @@ func strength_of(cid: int) -> Dictionary:
 	for i in range(0, ks.size(), 2):
 		out.kinds[String(AD.UNITS[int(ks[i])].id)] = int(ks[i + 1])
 	return out
+
+## Its soldiers are arming against this player, on the road to him, at his town or walking out of it.
+func busy_with(cid: int, pid: int) -> bool:
+	return rows.has(cid) and int(rows[cid].pid) == pid and _busy(rows[cid])
 
 func on_peace(cid: int, pid: int) -> void:
 	if rows.has(cid) and int(rows[cid].pid) == pid:

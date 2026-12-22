@@ -711,7 +711,8 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 					_pay(sim, d, q, w)
 				elif int(q[0]) == MAP and int(q[2]) == 1:
 					_map(sim, d, q, t)
-	w[GRUDGE] = maxi(0, int(w[GRUDGE]) - 1)
+	if sim.civ_war == null or not sim.civ_war.busy_with(cid, pid):     # nobody calms down with an army out
+		w[GRUDGE] = maxi(0, int(w[GRUDGE]) - 1)
 	var aim := aim_of(sim, cid, pid, int(w[GRUDGE]), int(word[pid]))
 	_add_standing(w, clampi(aim - int(w[ST]), -DRIFT, DRIFT))
 	_act_on_grudge(sim, cid, pid, w)
