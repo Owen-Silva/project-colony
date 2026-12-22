@@ -204,5 +204,91 @@ func _run() -> void:
 	_row(root.gui_get_hovered_control() == hud.weather_chip, "the mouse is on the chip: %s" % root.gui_get_hovered_control())
 	print("SUNHUD TIP " + String(hud.weather_chip.tooltip_text).replace("\n", " | "))
 	await _hover(Vector2(root.size) * Vector2(0.5, 0.5))
+	await _storm()
+	await _far_apart()
 	print("SUNHUD SUMMARY res=%s fail=%d errors=%d" % [tag, fails, _errs.count])
 	quit()
+
+## wave-b: one real storm (nothing forced), first on its way, then here: the chip, the edge haze, the map's picture and
+## the rain on screen against what the sim itself says.
+func _storm() -> void:
+	var s = main.sim
+	var h: Vector2i = s.hero_tile()
+	var wv = main.night.weather
+	var t0: int = s.tick - posmod(s.tick, WD.REFRESH)
+	var inc := Vector4i(-1, 0, 0, 0)
+	for i in range(1, 40000):
+		s.tick = t0 + i * WD.REFRESH * 5
+		Weather.refresh(s)
+		inc = Weather.incoming(s, h.x, h.y)
+		if inc.x > 600 and inc.x < 1500 and inc.y == Weather.RAIN and inc.z == 3 and Weather.cell_at(s, h.x, h.y) & 7 == 0:
+			break
+	_hour(1800)                       # daylight: the rain and the haze are easy to see
+	var ok := inc.x > 600 and inc.x < 1500 and inc.z == 3
+	_row(ok, "a real storm on its way at tick %d: eta %d ticks, moves %d" % [s.tick, inc.x, inc.w])
+	if not ok:
+		return
+	await _wait(6.0)                  # the haze fades in
+	inc = Weather.incoming(s, h.x, h.y)
+	var chip := Chip.look(s, h.x, h.y)
+	_row(int(chip.mode) == Chip.COMING and bool(chip.storm) and int(chip.ticks) == inc.x and int(chip.kind) == inc.y,
+		"chip '%s' = the sim's incoming %s" % [hud.weather_chip.label.text, inc])
+	var mv := Vector2(Weather.DIR_DX[inc.w], Weather.DIR_DY[inc.w]).normalized()
+	_row(wv.edge_amt > 0.2 and wv.edge_dir.dot(mv) < -0.99, "edge haze %.2f on side %s, the storm moves %s" % [wv.edge_amt, wv.edge_dir, mv])
+	await _shot("11_storm_coming")
+	await _map_shot("12_storm_coming_map", h)
+	# the promise kept: at tick + eta (the table is made every REFRESH ticks) it is here, one table before it is not
+	var due: int = s.tick + inc.x
+	s.tick = due - WD.REFRESH
+	Weather.refresh(s)
+	var before: int = Weather.cell_at(s, h.x, h.y) & 7
+	s.tick = due + WD.REFRESH
+	Weather.refresh(s)
+	var b := Weather.cell_at(s, h.x, h.y)
+	_row(before == Weather.CLEAR and (b & 7) == Weather.RAIN and Weather.stormy(b), "the storm arrives when the chip said (before %d, then %d level %d)" % [before, b & 7, (b >> 3) & 3])
+	_hour(1800)
+	await _wait(6.0)
+	chip = Chip.look(s, h.x, h.y)
+	_row(int(chip.mode) == Chip.HERE and int(chip.kind) == Weather.RAIN and wv.kind == Weather.RAIN and wv.rain > 0.5,
+		"chip '%s', rain on screen %.2f" % [hud.weather_chip.label.text, wv.rain])
+	await _shot("13_storm_here")
+	await _map_shot("14_storm_here_map", h)
+
+func _map_shot(name: String, h: Vector2i) -> void:
+	main.open_map()
+	main.map_view.set_zoom_index(0)
+	main.map_view.center_on(h.x + 0.5, h.y + 0.5)
+	await _wait(1.5)
+	await _shot(name)
+	main.close_map()
+	await _wait(0.3)
+
+## wave-b: the same moment on the clock card of a player here and of one a third of the world further east.
+func _far_apart() -> void:
+	var s = main.sim
+	s.wx_force = PackedInt32Array()
+	Weather.refresh(s)
+	var a: Vector2i = s.hero_tile()
+	var x := a.x
+	for dx in range(Defs.WORLD_W / 3, Defs.WORLD_W / 3 + 6000, 400):
+		s.paused = false
+		s.enqueue(Contract.cheat(s.tick, "tp", [posmod(a.x + dx, Defs.WORLD_W), a.y]))
+		await _wait(0.6)
+		x = s.hero_tile().x
+		if x != a.x:
+			break
+	s.paused = true
+	s.day_time = posmod(Defs.NIGHT_START - 900 - Sun.offset(a.x), Defs.DAY_TICKS)
+	await _wait(3.0)
+	var there: String = hud.clock_label.text
+	await _shot("15_player_east")
+	s.enqueue(Contract.cheat(s.tick, "tp", [a.x, a.y]))
+	s.paused = false
+	await _wait(0.6)
+	s.paused = true
+	s.day_time = posmod(Defs.NIGHT_START - 900 - Sun.offset(a.x), Defs.DAY_TICKS)
+	await _wait(3.0)
+	var here: String = hud.clock_label.text
+	await _shot("16_player_west")
+	var gap: int = posmod(Sun.offset(x) - Sun.offset(a.x), Defs.DAY_TICKS)
+	_row(x != a.x and here != there and gap > Defs.DAY_TICKS / 4, "same moment: '%s' here, '%s' %d tiles east (%d ticks later)" % [here, there, posmod(x - a.x, Defs.WORLD_W), gap])
