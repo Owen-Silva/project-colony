@@ -73,8 +73,8 @@ func setup() -> void:
 	_far_harbour(a)
 	var barge: Vector2i = town.port("dock", Vector2i(a.berth) + Vector2i(0, 9), 14)
 	if arg("air", "1") != "":
-		var p1 := airport(home + Vector2i(int(arg("ax", 6)), int(arg("ay", -36))))
-		var p2 := airport(home + Vector2i(int(arg("bx", 8)), int(arg("by", 36))))
+		var p1 := airport(home + Vector2i(int(arg("ax", 16)), int(arg("ay", -36))))
+		var p2 := airport(home + Vector2i(int(arg("bx", 14)), int(arg("by", 36))))
 		if p1 != 0 and p2 != 0 and p1 != p2:
 			_line(tr.port_of_building(p1), tr.port_of_building(p2), DT.V_CARGO_PLANE, ["cloth", "bread"], [], 3)
 	note("dock %s said %s" % [barge, str(sim.events).left(200)])
@@ -106,7 +106,7 @@ func setup() -> void:
 	reveal(Vector2i(from), 50)
 	reveal(a.berth, 60)
 	var side := (from - Vector2(a.berth)).normalized()
-	_at = Vector2(a.berth) + side * float(arg("out", 4)) + Vector2(float(arg("dx", 4)), float(arg("dy", 2)))
+	_at = Vector2(a.berth) + side * float(arg("out", 4)) + Vector2(float(arg("dx", 0)), float(arg("dy", 2)))
 	_pan = Vector2(signf(-side.x) if absf(side.x) > 0.3 else 1.0, 0)
 	look(_at, float(arg("zoom", 2)))
 
@@ -114,8 +114,8 @@ func setup() -> void:
 func _plane_near(berth: Vector2i) -> bool:
 	for v in sim.transport.vessels.values():
 		if int(v.kind) == DT.V_CARGO_PLANE and int(v.st) == Vessel.ST_SAILING:
-			for k in [40, 70, 100, 130]:
-				if sim.tick + k < int(v.t1) and (Vessel.pos_of(v, float(sim.tick + k)) - Vector2(berth)).length() < 9.0:
+			for k in [50, 80, 110]:
+				if sim.tick + k < int(v.t1) and (Vessel.pos_of(v, float(sim.tick + k)) - Vector2(berth) + Vector2(5, 0)).length() < 9.0:
 					return true
 	return false
 

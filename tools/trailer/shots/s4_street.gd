@@ -12,10 +12,10 @@ func setup() -> void:
 	tpf = int(arg("tpf", 8 if dusk else 1))
 	fires = 10 if dusk else 4
 	crew = 0 if dusk else 2
-	focus = Vector2(float(arg("dx", 0 if dusk else -6)), float(arg("dy", 1 if dusk else 5)))
+	focus = Vector2(float(arg("dx", 0 if dusk else -11)), float(arg("dy", 1 if dusk else 5)))
 	grow()
 	at_day(float(arg("day", 0.655 if dusk else 0.3)))
-	_at = Vector2(home) + Vector2(float(arg("dx", 0 if dusk else -6)), float(arg("dy", 1 if dusk else 5)))
+	_at = Vector2(home) + Vector2(float(arg("dx", 0 if dusk else -11)), float(arg("dy", 1 if dusk else 5)))
 	look(_at, float(arg("zoom", 2)))
 
 func frame(i: int) -> void:

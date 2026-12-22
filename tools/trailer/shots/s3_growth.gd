@@ -14,7 +14,7 @@ var _at: Vector2
 
 func setup() -> void:
 	frames = int(arg("frames", 300))
-	tpf = int(arg("tpf", 240))
+	tpf = int(arg("tpf", 274))
 	main.prefs.citizens = false
 	land(int(arg("seed", 4242)), {"world_type": "sandbox", "sandbox_start": "empty", "instant_build": false})
 	last = frames - int(arg("tail", 6))            # the town is up a little before the end
@@ -48,7 +48,7 @@ func frame(i: int) -> void:
 	for e in [[0.4, "firearms"], [0.8, "motor_vehicles"]]:       # new ages: the roofs change
 		if t >= e[0] and not col.tech.has(e[1]) and int(arg("era", 1)) >= (1 if e[0] < 0.5 else 2):
 			cheat("unlock_tech", [e[1]])
-	if i % 10 == 0 and col.agents.size() < mini(int(arg("most", 90)), 16 + col.buildings.size()):
+	if i % 10 == 0 and col.agents.size() < mini(int(arg("most", 60)), 12 + col.buildings.size() / 2):
 		col.add_colonists(6)          # as many as the town has work for
 	if i % 20 == 0 and t > 0.6:            # hands build first, the workshops fill up later
 		town.staff()

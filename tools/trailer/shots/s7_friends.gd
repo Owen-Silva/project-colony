@@ -25,7 +25,7 @@ func setup() -> void:
 	_way = [Vector2(home) + Vector2(3.0, 2.9), _goal + Vector2(-1.2, 0)]      # along the street, then down to the meeting place
 	hero_to(_goal)
 	var f = sim.players[1].hero
-	var from := Vector2(home) + Vector2(float(arg("from", -7.0)), 2.9)
+	var from := Vector2(home) + Vector2(float(arg("from", -12.0)), 2.9)
 	f.x = posmod(int(from.x * Defs.SUB), Defs.WORLD_W_SUB)
 	f.y = int(from.y * Defs.SUB)
 	f.prev_x = f.x
