@@ -31,6 +31,14 @@ static func name_of(local_s: int) -> String:
 static func time_of(name: String) -> int:
 	if name.length() != 19 or name[10] != "_":
 		return -1
+	# (the engine prints an error for a month or day that does not exist: a folder made by hand)
+	var y := int(name.left(4))
+	var mon := int(name.substr(5, 2))
+	var leap := y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+	if mon < 1 or mon > 12 or int(name.substr(8, 2)) < 1 or int(name.substr(11, 2)) > 23 \
+			or int(name.substr(14, 2)) > 59 or int(name.substr(17, 2)) > 59 \
+			or int(name.substr(8, 2)) > [31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mon - 1]:
+		return -1
 	var t := int(Time.get_unix_time_from_datetime_string(name.left(10) + "T" + name.substr(11).replace("-", ":"))) \
 		if name.replace("-", "").replace("_", "").is_valid_int() else -1
 	return t if t > 0 and name_of(t) == name else -1

@@ -268,7 +268,8 @@ func save() -> String:
 	_play_t = 0.0
 	_colonies = s.players.size()
 	save_error = store.save_sim(world_id, s, Settings.VERSION)
-	if save_error == "":
+	# Not before it hosts: a new world's first save is made before mp.json is, and that backup would have no invite code.
+	if save_error == "" and state == "ready":
 		var b: Dictionary = Backup.after_save(store.world_dir(world_id), Backup.local_now())
 		if b.error != "":
 			print("Project Colony server: backup failed: " + b.error)

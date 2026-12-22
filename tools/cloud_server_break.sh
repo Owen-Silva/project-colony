@@ -93,7 +93,8 @@ kill -KILL $SRV; wait $SRV 2>/dev/null
 head -c 40 "$W/mp.json" > "$W/mp.cut" && mv "$W/mp.cut" "$W/mp.json"
 start; grep -a "put back" $O/server$SRVN.log
 JCODE="" join mpcut 5; want "9 after a cut-short mp.json, no code needed" mpcut "JOIN OK $(grep -a '^CHECK IN' $O/six5.log | awk '{print $3}') "
-# 10 stop file
+# 10 stop file (its save makes the backup 11 restores: the first one is from before the friends came)
+rm -rf "$W/backups"
 stopfile
 [ "$SE" = 0 ] && grep -aq "COLONY SERVER STOPPED" $O/server$SRVN.log && ok "10 stop file: exit 0, STOPPED line" || bad "10 stop file: exit $SE"
 [ -e "$W/colony.lock" ] && bad "10 the world is still locked" || ok "10 the world is let go"
