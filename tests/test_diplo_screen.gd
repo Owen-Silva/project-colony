@@ -181,7 +181,7 @@ func scene_test_offer_counter_counter_accept(t) -> void:
 	a.tick()
 	t.check(a.text("GiveN") == "10" and a.text("WantN") == "8", "10 for 8")
 	t.check(a.text("Says") == "If Sam says yes, you give 10 logs and get 8 stone and a copy of their map.", a.text("Says"))
-	t.check(a.text("Store") == "You have %d logs in your store. It stays there until Sam says yes. You can't see how much Sam has." % Letters.gift_free(s.players[0].colony, L), a.text("Store"))
+	t.check(a.text("Store") == "You have %d logs in your store. Nothing leaves it until Sam says yes. You can't see how much Sam has." % Letters.gift_free(s.players[0].colony, L), a.text("Store"))
 	t.check(a.text("Trip").begins_with("The trip takes ") and a.text("Trip").ends_with(" on foot."), a.text("Trip"))
 	_press(t, a, "SendOffer")
 	t.check(s.deals != null and TD._st(s, 1) == "sent" and a.desk.thread_part.visible, "the offer set out, back to the thread")

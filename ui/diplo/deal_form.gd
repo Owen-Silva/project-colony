@@ -283,7 +283,7 @@ func store_text() -> String:
 	var out: Array = []
 	if give != "":
 		var h := Words.have(sim, me, _res(give))
-		out.append("You have %s in your store. It stays there until %s says yes." % [Words.goods(_res(give), h), who])
+		out.append("You have %s in your store. Nothing leaves it until %s says yes." % [Words.goods(_res(give), h), who])
 		if h < gn:
 			out.append("That is less than you offer, so %s can't accept yet." % who)
 	if want != "":

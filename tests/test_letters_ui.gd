@@ -29,7 +29,7 @@ class FakeColony extends RefCounted:
 		stock_reserved.resize(Defs.RES_NAMES.size())
 		stock_reserved.fill(0)
 		for i in people:
-			agents.append(i)
+			agents.append({"b": 0})      # idle
 
 class FakePlayer extends RefCounted:
 	var name := ""
