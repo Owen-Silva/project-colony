@@ -1,9 +1,10 @@
 extends CanvasLayer
-## civs-b2: the Diplomacy desk (multiplayer only): letters, trade deals, counter-offers, peace and alliances with the
+## civs-b2: the Diplomacy desk: letters, trade deals, counter-offers, peace and alliances with the
 ## other players on one screen. Opened by L, the Letters button and "Deals" on a player's row; ui/letters/letters_ui.gd
 ## owns it. Left: every other player with what stands between you and how many things wait for your answer. Right: one
 ## thread with the chosen player (ui/diplo/thread_view.gd), or the deal form (ui/diplo/deal_form.gd). The "Letters" tab
-## holds the mailbox (ui/letters/mailbox.gd), embedded.
+## holds the mailbox (ui/letters/mailbox.gd), embedded. The "Civilizations" tab (civs-c2, ui/diplo/civ_view.gd) holds
+## the agreements with the AI civilizations; in single player (`solo`, owned by game/main.gd) the desk is that page alone.
 ##
 ## Reads the sim only; every change goes out through `enq` as a command. Open: three int compares a frame, words that
 ## run with the clock twice a second, the road search 2 ms a frame while one is on. Closed: no processing at all.
@@ -19,6 +20,8 @@ const Words = preload("res://ui/diplo/deal_words.gd")
 const WayFinder = preload("res://ui/diplo/way_finder.gd")
 const ThreadView = preload("res://ui/diplo/thread_view.gd")
 const DealForm = preload("res://ui/diplo/deal_form.gd")
+const CivView = preload("res://ui/diplo/civ_view.gd")
+const CivWords = preload("res://ui/diplo/civ_words.gd")
 
 const PANEL_ART := Vector2(516, 296)
 const TOP_ART := 56.0         # the toasts keep the strip above it
@@ -37,6 +40,7 @@ var root: Control
 var panel: PanelContainer
 var tab_players: Button
 var tab_letters: Button
+var tab_civs: Button
 var close_btn: Button
 var players_box: Control
 var letters_box: VBoxContainer
@@ -55,6 +59,8 @@ var nobody: Label
 var finder := WayFinder.new()
 var view := ThreadView.new()
 var form: DealForm
+var civs: CivView
+var solo := false             # single player: no players, no letters
 var mailbox = null
 var log_ = null               # ui/diplo/pact_log.gd (letters_ui's)
 var sim_fn: Callable
@@ -72,6 +78,7 @@ var _infos := {}              # pid -> players_info row
 var _vd := -2
 var _vl := -2
 var _vp := -2
+var _vc := -2
 var _t := 0.0
 var _rows_seen: Array = []
 var _head_seen: Array = []
@@ -106,6 +113,7 @@ func _init() -> void:
 	top.add_child(gap)
 	tab_players = _tab(top, "Players", func(): show_tab("players"))
 	tab_letters = _tab(top, "Letters", func(): show_tab("letters"))
+	tab_civs = _tab(top, "Civilizations", func(): show_tab("civs"))
 	EUI.spacer(top)
 	EUI.note(top, "L or Esc close")
 	close_btn = EUI.button(top, "Close")
@@ -153,6 +161,9 @@ func _init() -> void:
 	letters_box.name = "LettersTab"
 	letters_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	letters_box.visible = false
+	civs = CivView.new(col)
+	civs.send = _send
+	civs.badge = _badge
 	root.visible = false
 	set_process(false)
 
@@ -198,6 +209,7 @@ func close() -> void:
 	_open = false
 	set_process(false)
 	form.close()
+	civs.close()
 	if mailbox != null:
 		mailbox.close()
 	finder.clear()
@@ -212,16 +224,32 @@ func is_open() -> bool:
 func escape() -> void:
 	if tab == "players" and form.is_open():
 		form.close()
+	elif tab == "civs" and civs.form.is_open():
+		civs.form.close()
 	else:
 		close()
 
 func show_tab(t: String) -> void:
-	tab = "letters" if t == "letters" else "players"
+	tab = "civs" if solo else (t if t in ["letters", "civs"] else "players")
+	for b in [tab_players, tab_letters, tab_civs]:
+		b.visible = not solo
+	tab_civs.set_pressed_no_signal(tab == "civs")
 	tab_players.set_pressed_no_signal(tab == "players")
 	tab_letters.set_pressed_no_signal(tab == "letters")
 	players_box.visible = tab == "players"
 	letters_box.visible = tab == "letters"
-	if tab == "letters":
+	if tab == "civs":
+		finder.drop()
+		form.close()
+		if mailbox != null:
+			mailbox.close()
+		if not civs.box.visible:
+			civs.open(sim, me, not solo)
+	else:
+		civs.close()
+	if tab == "civs":
+		pass
+	elif tab == "letters":
 		form.close()
 		if mailbox != null:
 			mailbox.open(sim, me, roster_fn.call(), enq, mailbox.tab)
@@ -230,6 +258,14 @@ func show_tab(t: String) -> void:
 			mailbox.close()
 		_thread_seen = []
 	refresh()
+
+## The civilizations page, at civilization c (-1 = whoever needs me most).
+func show_civ(c := -1) -> void:
+	if not _open:
+		return
+	show_tab("civs")
+	if c >= 0:
+		civs.select(c)
 
 func select(p: int) -> void:
 	if not p in others():
@@ -303,6 +339,11 @@ func refresh() -> void:
 	var lt = LettersView.letters_of(sim)
 	_vl = int(lt.version) if lt != null else -1
 	_vp = int(log_.count) if log_ != null else 0
+	_vc = CivView.version(sim)
+	var n := CivWords.waiting(sim, me)
+	tab_civs.text = "Civilizations" if n == 0 else "Civilizations (%d)" % n
+	if tab == "civs":
+		civs.refresh()
 	if tab != "players":
 		return
 	if not pid in others():
@@ -328,6 +369,7 @@ func _process(dt: float) -> void:
 		_forget()
 		_read_infos()
 		form.close()
+		civs.close()
 		show_tab(tab)
 	if _scroll_n > 0:
 		_scroll_n -= 1
@@ -335,7 +377,7 @@ func _process(dt: float) -> void:
 	_t += dt
 	var lt = s.get("letters")
 	if _version(s) != _vd or (int(lt.version) if lt != null else -1) != _vl \
-			or (log_ != null and int(log_.count) != _vp):
+			or (log_ != null and int(log_.count) != _vp) or CivView.version(s) != _vc or civs.due():
 		refresh()
 	elif _t >= LIVE_S:
 		_t = 0.0

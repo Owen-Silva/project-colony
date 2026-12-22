@@ -26,7 +26,7 @@ func shot(name: String) -> String:
 	if tb.is_visible_in_tree():
 		var tr := tb.get_global_rect()
 		ok("toast_fits_%s" % name, view().grow(0.5).encloses(tr) and not (desk.is_open() and tr.intersects(desk.panel.get_global_rect())), "%s at %s" % [main.hud._toast, tr])
-	if desk.is_open() and desk.tab == "players" and desk.rows.has(desk.pid):
+	if desk.is_open() and desk.get("tab") == "players" and desk.rows.has(desk.pid):
 		ok("row_marked_%s" % name, desk.rows[desk.pid].button_pressed, "the open thread's player is not marked on the left")
 	var img: Image = root.get_texture().get_image()
 	var p := out.path_join("diplo_%s_%s.png" % [name, tag])
@@ -103,13 +103,27 @@ func same(cn: String, id: int) -> void:
 			var want := "%d %s" % [int(side[1].n), LettersView.res_name(int(side[1].res))]
 			ok("%s_%s" % [cn, side[0]], txt("Goods", n(side[0], c)) == want, "'%s' sim '%s'" % [txt("Goods", n(side[0], c)), want])
 
+## What makes a box as wide as it is: from it down the widest child, each with its siblings' least widths.
+func widest(c: Node, cn: String) -> void:
+	while c != null:
+		var next: Control = null
+		var all: Array = []
+		for x in c.get_children():
+			if x is Control and x.is_visible_in_tree():
+				all.append("%s %d" % [x.name if not String(x.name).begins_with("@") else x.get_class(), x.get_combined_minimum_size().x])
+				if next == null or x.get_combined_minimum_size().x > next.get_combined_minimum_size().x:
+					next = x
+		if not all.is_empty():
+			info("%s: in %s: %s" % [cn, c.name, ", ".join(all)])
+		c = next
+
 ## The desk keeps off the minimap, and nothing on it is cut or stands outside its panel.
-func desk_fits(cn: String) -> void:
+func desk_fits(cn: String, beside_map := true) -> void:
 	await _frames(3)
 	var pr: Rect2 = desk.panel.get_global_rect()
 	var k := root.get_visible_rect().size.y / 360.0
 	ok("fit_%s_panel" % cn, view().grow(0.5).encloses(pr), "panel %s view %s" % [pr, view()])
-	ok("fit_%s_minimap" % cn, not pr.intersects(Rect2(532 * k, 18 * k, 104 * k, 78 * k)), "panel %s" % pr)
+	ok("fit_%s_minimap" % cn, not beside_map or not pr.intersects(Rect2(532 * k, 18 * k, 104 * k, 78 * k)), "panel %s" % pr)
 	for r in lui.hud_rects():
 		if r is Rect2 and r.has_area() and r.intersects(pr):
 			info("%s: the desk stands over a HUD piece at %s" % [cn, r])
