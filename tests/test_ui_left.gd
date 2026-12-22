@@ -59,7 +59,7 @@ func _settle(m, more: Array = []) -> void:
 
 ## Fills the colony's storage, so the STORAGE FULL banner stands under the resource box.
 static func _fill(c) -> void:
-	c.stock[Defs.Res.WOOD] += c.capacity() + 50
+	c.stock[Defs.Res.LOGS] += c.capacity() + 50
 
 static func _inside(r: Rect2, vp: Vector2i) -> bool:
 	return r.has_area() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(r)

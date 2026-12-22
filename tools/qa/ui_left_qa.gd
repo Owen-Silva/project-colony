@@ -70,10 +70,10 @@ func storm(on: bool) -> void:
 	s.storm_t = 0
 	s.storm_next = s.tick + (Defs.STORM_WARN / 2 if on else Defs.STORM_WARN * 4)
 
-## Fills the storage; returns the wood there was.
+## Fills the storage; returns the logs there were.
 func fill() -> int:
-	var had: int = s.colony.stock[Defs.Res.WOOD]
-	s.colony.stock[Defs.Res.WOOD] += s.colony.capacity() + 50
+	var had: int = s.colony.stock[Defs.Res.LOGS]
+	s.colony.stock[Defs.Res.LOGS] += s.colony.capacity() + 50
 	return had
 
 func _run() -> void:
@@ -162,7 +162,7 @@ func step_desk() -> void:
 		var bn: Rect2 = main.hud_survival.banner_rect()
 		ok("the desk covers the storage banner whole or not at all", bn.has_area() and (dr.encloses(bn) or not dr.intersects(bn)), "%s, desk %s" % [bn, dr])
 		await shot("desk_full%s" % ("_long" if msg == NEWS else "_short"))
-	s.colony.stock[Defs.Res.WOOD] = had
+	s.colony.stock[Defs.Res.LOGS] = had
 	await qa.tap(KEY_ESCAPE)
 	await settle()
 
@@ -195,7 +195,7 @@ func step_map() -> void:
 	apart("ARMY panel and the storage banner", ar, main.hud_survival.banner_rect())
 	apart("ARMY panel and building panel, storage full", ar, main.hud_colony.panel.get_global_rect())
 	await shot("map_army_and_building_full")
-	c.stock[Defs.Res.WOOD] = had
+	c.stock[Defs.Res.LOGS] = had
 	main.deselect()
 	main.mouse_override = Vector2(4, 4)
 	await qa.tap(KEY_M)
