@@ -138,6 +138,13 @@ func _run(seed: int) -> void:
 			print("Q seed=%d day=%d u=%.2f vac=%.2f wage=%d cpi=%d infl=%.2f treasury=%dk firms=%d dead=%d" % [seed, d + 1, e.indicator(DE.Ind.U_BP) / 100.0,
 				e.indicator(DE.Ind.VAC_BP) / 100.0, e.indicator(DE.Ind.WAGE_INDEX), e.indicator(DE.Ind.CPI), inf / 100.0,
 				e.indicator(DE.Ind.TREASURY) / 1000, e.indicator(DE.Ind.FIRMS), dead.size()])
+			var ch: Array = []
+			for key in born:
+				if born[key][2] and not dead.has(key):
+					var cf = int(String(key).get_slice(":", 0))
+					ch.append("%s L%d %d/%d cash=%dk loan=%dk" % [born[key][1], int(fm.level[cf]), _staff_of(e, cf), fm.jobs_at(fm.kind[cf], int(fm.level[cf])),
+						e.ledger.bal(DE.ACC_FIRM + cf) / 1000, e.ledger.loan(DE.ACC_FIRM + cf) / 1000])
+			print("CH seed=%d day=%d %s" % [seed, d + 1, " | ".join(ch)])
 	var g_n = 0
 	var g_dead = 0
 	var g_steps = 0
