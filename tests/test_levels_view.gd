@@ -418,7 +418,7 @@ func test_levels_view_level_icon(t) -> void:
 
 ## The article follows the name: every building at every level.
 func test_level_names_take_the_right_article(t) -> void:
-	t.eq(Levels.a_name("research", 5), "a university", "university takes a")
+	t.check(Levels.a_name("research", 5) == "a university", "university takes a")
 	var seen := {}
 	for kind: String in Defs.BUILDINGS:
 		for l in range(1, 8):
