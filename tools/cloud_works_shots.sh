@@ -18,6 +18,6 @@ if [ -n "${BASE:-}" ]; then
 fi
 for t in ${ONLY:-}; do
 	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY="$t" timeout --signal=KILL 12m "$G" --headless --path . -s tests/run_tests.gd 2>&1 \
-		| grep -aE "summary: |FAIL|SCRIPT ERROR|Parse Error" | head -20 | sed "s/^/[$t] /"
+		| grep -aE "summary: |^WORKS |FAIL|SCRIPT ERROR|Parse Error" | head -40 | sed "s/^/[$t] /"
 done
 echo "WORKS SHOTS done"
