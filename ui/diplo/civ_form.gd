@@ -5,6 +5,7 @@ extends RefCounted
 
 const Commands = preload("res://sim/commands.gd")
 const Defs = preload("res://sim/defs.gd")
+const Contract = preload("res://ui/contract.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
@@ -331,7 +332,7 @@ func says_text() -> String:
 func hint_text() -> String:
 	var nm := CW.name_of(sim, cid)
 	var most := Diplo.max_days(Diplo.standing_of(sim, cid, me))
-	var out := "%s answers in about %s." % [nm, CW.span(Diplo.ANSWER_TICKS)]
+	var out := "%s answers in about %s." % [nm, Contract.game_span(Diplo.ANSWER_TICKS)]
 	if most > 0 and not terms.all(func(e): return Diplo._spent(Diplo._read_term(e))):
 		out += " At your standing they sign for %d days at most, and never without an end date." % most
 	return out

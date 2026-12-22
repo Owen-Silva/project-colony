@@ -394,9 +394,9 @@ func scene_test_answers_costs_and_warnings(t) -> void:
 	c.tick()
 	var sm: Dictionary = s.diplo.summary(s, cid, 0)
 	t.check(int(sm.war_in) == DAY / 2, "the sim: war in half a day")
-	t.check(c.find("WarText").is_visible_in_tree() and c.text("WarText").contains(nm) and c.text("WarText").contains("12 hours") and c.text("WarText").contains("Why:"),
+	t.check(c.find("WarText").is_visible_in_tree() and c.text("WarText").contains(nm) and c.text("WarText").contains("12 game hours") and c.text("WarText").contains("Why:"),
 		"the notice: '%s'" % c.text("WarText"))
-	t.check(_row(c, cid).find_child("Line", true, false).text == "War in 12 hours", "the row: '%s'" % _row(c, cid).find_child("Line", true, false).text)
+	t.check(_row(c, cid).find_child("Line", true, false).text == "War in 12 game hours", "the row: '%s'" % _row(c, cid).find_child("Line", true, false).text)
 	w[Diplo.WARN] = 0
 	w[Diplo.WAR] = 1
 	s.diplo._after(s, s.tick)

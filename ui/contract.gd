@@ -453,6 +453,18 @@ static func cost_text(cost) -> String:
 				parts.append(amount(int(cost[r]), r))
 	return "free" if parts.is_empty() else ", ".join(parts)
 
+## A span of ticks in the game's own time, never less than what is left: "14 game hours", "1 day", "3 days",
+## "1 day 6 hours". Every line about time left says it with this (pacts, offers, deals, wars), so a game span never
+## reads like the real "1 min ago" beside it.
+static func game_span(ticks: int) -> String:
+	var h := maxi(1, ceili(float(ticks) * 24.0 / float(Defs.DAY_TICKS)))
+	if h < 24:
+		return "1 game hour" if h == 1 else "%d game hours" % h
+	var out := "1 day" if h / 24 == 1 else "%d days" % (h / 24)
+	if h % 24 > 0 and h < 240:
+		out += " 1 hour" if h % 24 == 1 else " %d hours" % (h % 24)
+	return out
+
 # --- The hero's pack (Hero carrying; sim.pack is keyed by Defs.RES_IDS) --------------------
 
 static func has_pack(sim) -> bool:

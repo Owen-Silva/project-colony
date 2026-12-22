@@ -10,6 +10,7 @@ const Rel = preload("res://sim/army/relations.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
+const Contract = preload("res://ui/contract.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const Words = preload("res://ui/diplo/deal_words.gd")
 const WayFinder = preload("res://ui/diplo/way_finder.gd")
@@ -330,7 +331,7 @@ func live() -> void:
 			continue
 		var rest: bool = pending.has(id) and Time.get_ticks_msec() - int(pending[id]) < 2000
 		if c.has("left"):
-			c.left.text = "The offer ends in %s." % PlayersPanel.hours(dl.left(d, int(sim.tick)))
+			c.left.text = "The offer ends in %s." % Contract.game_span(dl.left(d, int(sim.tick)))
 		if bool(c.own):
 			var no: String = dl.answer_refusal(sim, me, Commands.deal_withdraw(int(sim.tick), id))
 			c.back.disabled = rest or no != ""

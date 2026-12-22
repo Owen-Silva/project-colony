@@ -765,7 +765,7 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 		text = "Allies" if k == Rel.PACT_ALLY else "Peace"
 		tone = 1
 		if left > 0:
-			text = "%s ends in %s" % ["Alliance" if k == Rel.PACT_ALLY else "Peace", hours(left)]
+			text = "%s ends in %s" % ["Alliance" if k == Rel.PACT_ALLY else "Peace", Contract.game_span(left)]
 			tone = -1
 	elif not r.pair_war(me, pid, s.tick) or r.protected(me, s.tick) or r.protected(pid, s.tick):
 		text = "Protected"
@@ -788,10 +788,6 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 		btn.append(["Break", "break", k])
 	return {"text": text, "tone": tone, "buttons": btn}
 
-## Ticks as in-game hours, rounded up ("1 hour", "14 hours").
-static func hours(ticks: int) -> String:
-	var h := maxi(1, ceili(float(ticks) * 24.0 / float(Defs.DAY_TICKS)))
-	return "1 hour" if h == 1 else "%d hours" % h
 
 func _me() -> int:
 	for p in infos():

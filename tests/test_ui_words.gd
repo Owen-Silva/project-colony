@@ -511,3 +511,12 @@ func test_ui_left_one_of_a_good(t) -> void:
 		for part in Contract.cost_text(e.cost).split(", "):
 			for nm in one:
 				t.check(part != "1 " + nm, "%s: %s" % [e.id, part])
+
+# --- Lane ui-left: one way to say a span of ticks ---------------------------------------------------------------------
+
+func test_ui_left_game_span(t) -> void:
+	var hour: int = Defs.DAY_TICKS / 24
+	for w in [[1, "1 game hour"], [hour, "1 game hour"], [hour + 1, "2 game hours"], [14 * hour, "14 game hours"],
+			[23 * hour + 1, "1 day"], [24 * hour, "1 day"], [25 * hour, "1 day 1 hour"], [30 * hour, "1 day 6 hours"],
+			[48 * hour, "2 days"], [72 * hour, "3 days"], [0, "1 game hour"]]:
+		t.check(Contract.game_span(int(w[0])) == String(w[1]), "%d ticks: '%s', want '%s'" % [w[0], Contract.game_span(int(w[0])), w[1]])

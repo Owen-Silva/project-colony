@@ -107,8 +107,13 @@ static func _want(s, me: int, pid: int) -> String:
 		out = ["Peace", "Allies"][k - 1]
 		var left: int = r.pact_left(me, pid, s.tick)
 		if left > 0:
-			var hr := ceili(left / 750.0)      # 18000 ticks = 24 hours
-			out = "%s ends in %d hour%s" % [["Peace", "Alliance"][k - 1], hr, "" if hr == 1 else "s"]
+			var hr := ceili(left / 750.0)      # 18000 ticks = 24 game hours
+			var span := "%d game hour%s" % [hr, "" if hr == 1 else "s"]
+			if hr >= 24:
+				span = "%d day%s" % [hr / 24, "" if hr < 48 else "s"]
+				if hr % 24 != 0:
+					span += " %d hour%s" % [hr % 24, "" if hr % 24 == 1 else "s"]
+			out = "%s ends in %s" % [["Peace", "Alliance"][k - 1], span]
 	if r.offer_of(pid, me) > 0:
 		out += ", offers " + ["peace", "an alliance"][r.offer_of(pid, me) - 1]
 	elif r.offer_of(me, pid) > 0:
@@ -160,19 +165,19 @@ func scene_test_pacts_ui_press_every_button(t) -> void:
 	t.check(s.relations.pact_left(0, 1, s.tick) == 0, "the first press of Break only asks")
 	_same(t, s, ps, "Allies", ["Break it?"], "Allies", ["Break"], "break asked")
 	_press(t, s, ps, 0, "pact_break_1", "Break it?")
-	_same(t, s, ps, "Alliance ends in 24 hours", offers, "Alliance ends in 24 hours", offers, "broken")
+	_same(t, s, ps, "Alliance ends in 1 day", offers, "Alliance ends in 1 day", offers, "broken")
 	s.tick += 750 * 10
 	_look(ps)
-	_same(t, s, ps, "Alliance ends in 14 hours", offers, "Alliance ends in 14 hours", offers, "ten hours on")
+	_same(t, s, ps, "Alliance ends in 14 game hours", offers, "Alliance ends in 14 game hours", offers, "ten hours on")
 	_press(t, s, ps, 1, "pact_offer_1_0", "Offer peace")
-	_same(t, s, ps, "Alliance ends in 14 hours, offers peace", ["Accept", "Decline"], "Alliance ends in 14 hours, you offered peace", ["Take back"], "offer in the notice")
+	_same(t, s, ps, "Alliance ends in 14 game hours, offers peace", ["Accept", "Decline"], "Alliance ends in 14 game hours, you offered peace", ["Take back"], "offer in the notice")
 	_press(t, s, ps, 0, "pact_accept_1", "Accept")
 	_same(t, s, ps, "Peace", ["Offer alliance", "Break"], "Peace", ["Offer alliance", "Break"], "a new peace ends the notice")
 	_press(t, s, ps, 1, "pact_break_0", "Break")
 	_press(t, s, ps, 1, "pact_break_0", "Break it?")
 	s.tick += Rel.PACT_NOTICE_TICKS - 1
 	_look(ps)
-	_same(t, s, ps, "Peace ends in 1 hour", offers, "Peace ends in 1 hour", offers, "the last hour")
+	_same(t, s, ps, "Peace ends in 1 game hour", offers, "Peace ends in 1 game hour", offers, "the last hour")
 	s.tick += 1
 	s.relations.pact_step(s)
 	s._rel_sync()
