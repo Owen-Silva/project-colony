@@ -55,7 +55,7 @@ func _far_harbour(a: Dictionary) -> int:
 			if not way.is_empty():
 				for k in int(arg("ships", 4)):       # one after the other, so that they never sail as one
 					_line(int(town.port_a), id, DT.V_SHIP, ["planks", "stone"], way, 1)
-					run(int(arg("gap", 58)))
+					run(int(arg("gap", 48)))
 				return id
 	note("no far harbour, spots=%d" % spots.size())
 	return 0
@@ -109,7 +109,7 @@ func setup() -> void:
 	at_day(float(arg("day", 0.4)))
 	calm()
 	reveal(a.berth, 70)
-	_at = Vector2(a.berth) + Vector2(float(arg("dx", -2.2)), float(arg("dy", 1.1)))      # the quay in the middle, plain sand under the words
+	_at = Vector2(a.berth) + Vector2(float(arg("dx", -4.1)), float(arg("dy", -1.5)))      # sand and grass under the words, the ships pass to the right of them
 	_pan = Vector2.LEFT
 	look(_at, float(arg("zoom", 2)))
 
@@ -122,9 +122,11 @@ func _ships_seen() -> float:
 		for v in sim.transport.vessels.values():
 			if int(v.kind) == DT.V_SHIP and int(v.st) == Vessel.ST_SAILING and int(v.to) == int(town.port_a):
 				var d: int = int(v.t1) - sim.tick - f
-				if d >= 0 and d <= int(arg("near", 58)):
+				if d >= 0 and d <= int(arg("near", 50)):
 					hit += 1
 					break
+		if hit == 0:                             # the first picture already has one
+			return 0.0
 	return float(hit) / maxi(n, 1)
 
 func frame(i: int) -> void:
@@ -137,4 +139,4 @@ func frame(i: int) -> void:
 				if absf(d.x) < 1000.0 and absf(d.y) < 580.0:
 					at.append("%s st%d %d,%d" % [DT.vdef(int(v.kind)).name, int(v.st), int(d.x) + 960, int(d.y) + 540])
 		note("frame %d in the picture: %s" % [i, at])
-	look(_at + _pan * float(i - frames / 2) * float(arg("pan", 0.5)) / (Defs.TILE_PX * main.zoom), main.zoom)
+	look(_at + _pan * float(i - frames / 2) * float(arg("pan", 0.25)) / (Defs.TILE_PX * main.zoom), main.zoom)
