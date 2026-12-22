@@ -62,6 +62,125 @@ func test_mp_drop_load_done_needs_a_hash_past_the_load(t) -> void:
 	t.check(Session.load_done(300, {"t": "hash", "u": 389, "h": 1, "tick": 9}), "a later hash does")
 	t.check(not Session.load_done(300, {"t": "hash", "u": "389"}), "a malformed turn does not")
 
+func test_mp_slow_wait_log(t) -> void:
+	var s = Session.new()
+	s.role = "host"
+	s.server = true
+	s.log_lines = false
+	var logs: Array = []
+	s.log_tap = func(line): logs.append(line)
+	s._wait_log_at = 60000
+	s._peers = {1: _peer("active", 0), 2: _peer("active", 0, {"slot": 2, "pid": 0, "name": "Sam"})}
+	s.ls.sim = {"paused": false}
+	s.ls.roster = {1: {"from": 1}, 2: {"from": 1}}
+	s.ls.turn = 1
+	s.ls.last_stall_ms = 1000
+	var msg := {"t": "in", "u": 1, "c": []}
+	s._polled_ms = 1266
+	s._host_msg(1, msg, 0, 16)   # missing for exactly 250 ms at the last poll
+	s._polled_ms = 1620
+	s._host_msg(1, msg)   # duplicate while Sam is still missing
+	s._host_msg(2, {"t": "in", "u": 4, "c": []})   # input sent ahead
+	s._host_msg(2, msg)
+	s.ls.turn = 2
+	s.ls.last_stall_ms = 2000
+	msg.u = 2
+	s._polled_ms = 2267
+	s._host_msg(1, msg, 0, 16)
+	s._polled_ms = 2400
+	s._host_msg(2, msg)
+	s._log_waits(59999)
+	t.check(logs.is_empty(), "no early summary")
+	s._log_waits(60000)
+	t.check(logs == ["net: last minute waited for Bob 1 time, longest 251 ms, Sam 2 times, longest 620 ms"],
+		"one line with each player's own waits: %s" % str(logs))
+	logs.clear()
+	s.ls.turn = 3
+	s.ls.last_stall_ms = 119900
+	s._log_waits(120000)
+	t.check(logs.is_empty(), "a quiet minute prints nothing")
+	s._polled_ms = 120200
+	msg.u = 3
+	s._host_msg(1, msg)
+	s._host_msg(2, msg)
+	s._peers.erase(1)
+	s._peers[3] = _peer("active", 0)   # Bob rejoined
+	s._log_waits(179999)
+	t.check(logs.is_empty(), "a quiet minute also resets the timer")
+	s._log_waits(180000)
+	t.check(logs == ["net: last minute waited for Sam 1 time, longest 300 ms"], "new minute and new peers start fresh")
+	s.free()
+
+func test_mp_slow_wait_host_pause(t) -> void:
+	var s = Session.new()
+	s.role = "host"
+	s.log_lines = false
+	var logs: Array = []
+	s.log_tap = func(line): logs.append(line)
+	s._wait_log_at = 60000
+	s._peers = {1: _peer("active", 0)}
+	s.ls.sim = {"paused": false}
+	s.ls.roster = {1: {"from": 1}}
+	s.ls.turn = 1
+	s.ls.last_stall_ms = 1000
+	s._polled_ms = 1500
+	s._log_waits(1500, 500)
+	s._host_msg(1, {"t": "in", "u": 1, "c": []}, 0, 500)
+	s._log_waits(60000)
+	t.check(logs == ["net: last minute this PC paused 1 time, longest 500 ms"],
+		"input was ready after the host paused: %s" % str(logs))
+	logs.clear()
+	s.ls.turn = 2
+	s.ls.last_stall_ms = 61000
+	s._polled_ms = 61636
+	s._host_msg(1, {"t": "in", "u": 2, "c": []}, 0, 16)
+	s._log_waits(63000, 810)
+	s._log_waits(64000, 251)
+	s._log_waits(120000)
+	t.check(logs == ["net: last minute waited for Bob 1 time, longest 620 ms; this PC paused 2 times, longest 810 ms"],
+		"one line counts the wait and this PC's pauses separately: %s" % str(logs))
+	s.free()
+
+func test_mp_slow_wait_exclusions(t) -> void:
+	var s = Session.new()
+	s.role = "host"
+	s.ls.sim = {"paused": true}
+	s.ls.roster = {1: {"from": 1}}
+	s.ls.turn = 1
+	var p := _peer("active", 0)
+	s._note_wait(p, 500)
+	s.ls.sim.paused = false
+	p.state = "joining"
+	s._note_wait(p, 500)
+	p.state = "active"
+	p["load_ms"] = 100
+	s._note_wait(p, 500)
+	p.load_ms = 0
+	p["loaded_during"] = 1
+	s._note_wait(p, 500)
+	t.check(not p.has("wait_count"), "pause, join and load time do not count")
+	s.ls.turn = 2
+	s._note_wait(p, 500)
+	t.check(int(p.get("wait_count", 0)) == 1, "a later turn counts normally")
+	s._wait_log_at = 60000
+	s._log_waits(1000, 250)
+	s.ls.sim.paused = true
+	s._log_waits(1500, 500)
+	s.ls.sim.paused = false
+	s.ls.stopped = "stopped"
+	s._log_waits(2000, 500)
+	s.ls.stopped = ""
+	s.server = true
+	s._log_waits(2500, 500)
+	s.log_lines = false
+	s._peers = {1: _peer("joining", 0, {"pid": -1, "q": []})}
+	s._send_snapshot([1], 2, "{}")
+	s._log_waits(3000, 500)
+	t.check(s._pause_count == 0, "250 ms, paused, stopped, idle and saving a join snapshot do not count")
+	s._log_waits(3500, 500)
+	t.check(s._pause_count == 1, "only the gap with the snapshot is skipped")
+	s.free()
+
 func test_mp_drop_guest_gets_a_reason(t) -> void:
 	var line: String = Session.T_TIMED_OUT_GUEST % (Session.KICK_AFTER_MS / 1000)
 	t.check(line.length() <= 120, "the reason fits a close frame (_refuse sends 120 chars): %d" % line.length())
