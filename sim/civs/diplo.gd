@@ -830,7 +830,11 @@ func judge(sim, cid: int, pid: int, terms: Array, days: int, rounds: int) -> Dic
 		out.days = most
 		why = "long" if why == "" else why
 	# 3. is it worth it?
-	var need := int(TEMPER_ASK[temper(sim, cid)]) - (st / 4 if st > 0 else st / 3) + (10 if int(w[WAR]) == 1 else 0)
+	var need := int(TEMPER_ASK[temper(sim, cid)])
+	if int(w[WAR]) == 1:
+		need += int(w[GRUDGE]) / 12                                    # at most 13: 40 food a day always buys peace
+	else:
+		need -= st / 4 if st > 0 else st / 3
 	var gap := need - _worth(sim, cid, pid, ts, w)
 	if gap > 0 and asks:
 		_ask_more(sim, cid, pid, ts, w, need)
