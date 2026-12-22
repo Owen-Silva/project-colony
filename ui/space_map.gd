@@ -643,8 +643,11 @@ func _draw_galaxy() -> void:
 		var tex := Art.dot(star, r if star >= 0 else maxi(r - 1, 1))
 		var spot := Rect2(at - Vector2(tex.get_height() >> 1, tex.get_height() >> 1), tex.get_size())
 		map.draw_texture(tex, spot.position)
+		var under := r + 3
 		if it.id == selected or it.id == hovered:
 			_corners(at, r + 4, TEXT if it.id == selected else TEXT_DIM)
+			under = r + 6
+			spot = spot.merge(Rect2(at - Vector2(r + 4, r + 4), Vector2(2 * r + 9, 2 * r + 9)))
 		if it.id == Galaxy.HOME:
 			map.draw_texture(Art.house(), at - Vector2(4, r + 11))
 			spot = spot.merge(Rect2(at - Vector2(4, r + 11), Art.house().get_size()))
@@ -652,7 +655,7 @@ func _draw_galaxy() -> void:
 		var named: bool = name_known(gal, known, it.id) and (zoom_step >= 1 or charted(known, it.id))
 		if it.id == Galaxy.HOME or it.id == selected or it.id == hovered or named:
 			var rank := 0 if it.id == selected else (1 if it.id == hovered else (2 if it.id == Galaxy.HOME else 3))
-			marks.append([rank, it.id, at + Vector2(0, r + 3), _system_label(it.id), spot])
+			marks.append([rank, it.id, at + Vector2(0, under), _system_label(it.id), spot])
 	_draw_names(marks, dots)
 
 func _draw_system() -> void:
@@ -714,6 +717,11 @@ func _draw_names(marks: Array, dots: Array[Rect2]) -> void:
 			places.append(Vector2(places[0].x, own.position.y - PixelFont.SIZE - 3))
 			places.append(Vector2(own.end.x + 4, side))
 			places.append(Vector2(own.position.x - w - 4, side))
+			if m[0] < 3:                       # these must be readable: slide along the star until it fits
+				for step in range(2, int(w * 0.5) + 1, 2):
+					for y: float in [places[0].y, places[1].y]:
+						places.append(Vector2(places[0].x - step, y))
+						places.append(Vector2(places[0].x + step, y))
 		var found := Rect2()
 		for strict: bool in ([true] if m[0] > 2 else [true, false]):
 			for place: Vector2 in places:

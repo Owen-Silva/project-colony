@@ -149,14 +149,18 @@ func fits(what: String) -> void:
 			hits += 1 if m.label_boxes[i].intersects(m.label_boxes[j]) else 0
 	check(hits == 0, what + ": names on the map do not overlap", "%d names" % m.label_boxes.size())
 	if m.level_system < 0:
-		var covered := []                   # the middle of a star under a name
-		for it in m._items:
-			for box: Rect2 in m.label_boxes:
-				if box.has_point(m._at(it.pos)):
-					covered.append(it.id)
-		check(covered.is_empty(), what + ": no name covers a star", covered)
+		check(covered().is_empty(), what + ": no name covers a star", covered())
 	var over: float = m.card.size.y - m.card_scroll.size.y
 	print("SPACEMAP INFO %s: card %s" % [what, "fits" if over <= 0.0 else "scrolls by %d px" % over])
+
+## Stars whose middle is under a name.
+func covered() -> Array:
+	var out := []
+	for it in m._items:
+		for box: Rect2 in m.label_boxes:
+			if box.has_point(m._at(it.pos)):
+				out.append(it.id)
+	return out
 
 func all_known() -> Dictionary:
 	var k := {"systems": {}, "bodies": {}}
@@ -215,11 +219,16 @@ func _run() -> void:
 	check(m.selected == dark and c.title == "Unknown star" and c.sub == "Not scanned yet" and c.lines.is_empty(), "unknown star: nothing but that", c)
 	check(not str(c).contains(g.system_name(dark)), "unknown star: its name is not on the card", g.system_name(dark))
 	var wrong := 0
+	var hid := []
 	for sys in g.size:                      # every star can be clicked at the first zoom
 		await click(m.screen_pos(sys))
 		if m.selected != sys or card_shown() != SpaceMap.system_card(g, part, sys):
 			wrong += 1
+		await _frames(1)
+		if not covered().is_empty():
+			hid.append([sys, covered()])
 	check(wrong == 0, "all 100 stars: click picks it and the card matches", "%d wrong" % wrong)
+	check(hid.is_empty(), "all 100 stars: no name covers a star while one is picked", hid)
 	var before: Vector2 = m.screen_pos(star)
 	move(before)
 	await wheel(before, true, 2)
