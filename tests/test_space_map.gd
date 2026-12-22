@@ -4,6 +4,7 @@ extends RefCounted
 
 const SpaceMap = preload("res://ui/space_map.gd")
 const Art = preload("res://ui/space_map_art.gd")
+const Art = preload("res://ui/space_map_art.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 
 const NOTHING := {"systems": {}, "bodies": {}}
@@ -73,6 +74,7 @@ func test_space_map_layout_fits(t) -> void:
 		var half := AREA * 0.5
 		var out := 0
 		var touch := 0
+		var cut := 0
 		for sys in g.size:
 			var items := SpaceMap.system_layout(g, k, sys, AREA)
 			t.check(items.size() == g.system(sys).bodies, "system %d: all worlds are placed" % sys)
@@ -81,10 +83,13 @@ func test_space_map_layout_fits(t) -> void:
 				var r: float = items[i].r
 				if absf(p.x) + r + 1 > half.x or absf(p.y) + r + 1 > half.y:
 					out += 1
+				if int(g.body(items[i].id).rings) == 1 and p.x + r * Art.RING_OUT + 1 > half.x:
+					cut += 1
 				for j in i:
 					if p.distance_to(items[j].pos) < r + float(items[j].r) + 1.0:
 						touch += 1
 		t.check(out == 0, "seed %d: %d worlds stick out of the map" % [seed_n, out])
+		t.check(cut == 0, "seed %d: %d rings are cut off at the edge" % [seed_n, cut])
 		t.check(touch == 0, "seed %d: %d pairs of worlds touch" % [seed_n, touch])
 	for size in Galaxy.SIZES:
 		for it in SpaceMap.galaxy_layout(Galaxy.new(5, size), AREA):

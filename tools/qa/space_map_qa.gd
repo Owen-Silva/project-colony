@@ -148,6 +148,13 @@ func fits(what: String) -> void:
 		for j in i:
 			hits += 1 if m.label_boxes[i].intersects(m.label_boxes[j]) else 0
 	check(hits == 0, what + ": names on the map do not overlap", "%d names" % m.label_boxes.size())
+	if m.level_system < 0:
+		var covered := []                   # the middle of a star under a name
+		for it in m._items:
+			for box: Rect2 in m.label_boxes:
+				if box.has_point(m._at(it.pos)):
+					covered.append(it.id)
+		check(covered.is_empty(), what + ": no name covers a star", covered)
 	var over: float = m.card.size.y - m.card_scroll.size.y
 	print("SPACEMAP INFO %s: card %s" % [what, "fits" if over <= 0.0 else "scrolls by %d px" % over])
 
@@ -343,7 +350,8 @@ func _every_world(what: String, k: Dictionary, sys: int) -> void:
 			var b := g.body(id)
 			ok = ok and c.title == g.body_name(id, HOME_NAME) and c.sub == Galaxy.KIND_TEXT[b.kind] and line(c, "Size") == Galaxy.SIZE_TEXT[b.size]
 			for l in Params.lines(b.params):
-				ok = ok and (line(c, l[0]) == l[1] or (b.kind == Galaxy.Kind.GAS and SpaceMap.NOT_FOR_GAS.has(l[0])))
+				ok = ok and (line(c, l[0]) == l[1] or (b.kind == Galaxy.Kind.GAS and SpaceMap.NOT_FOR_GAS.has(l[0])) \
+					or (id == Galaxy.HOME and SpaceMap.NOT_FOR_HOME.has(l[0])))
 		else:
 			ok = ok and c.sub == "Not scanned yet" and c.lines.is_empty()
 		if not ok:

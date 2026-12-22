@@ -30,12 +30,14 @@ const UNKNOWN_STAR := "Unknown star"
 const UNKNOWN_PLANET := "Unknown planet"
 const UNKNOWN_MOON := "Unknown moon"
 ## Surface lines that say nothing about a world you cannot land on.
-const NOT_FOR_GAS := ["Biome", "Biomes", "Colours", "Plants", "Rain", "Open water"]
+const NOT_FOR_GAS := ["Biome", "Biomes", "Colours", "Plants", "Rain", "Open water", "Air", "Deposits"]
+## The home planet plays with the sky it always had, so its own moon is not in it: the Moons line says it better.
+const NOT_FOR_HOME := ["In the sky"]
 
 const ZOOMS := [1.0, 1.5, 2.0, 3.0, 4.0]
 const MARGIN := 4                    # art px between the panel and the screen edge
 const CARD_W := 176
-const LABEL_W := 54
+const LABEL_W := 58
 const GAL_EDGE := 16
 const TILT := 0.62                   # the galaxy disc is seen at a slant
 const DRAG := 3.0                    # art px the mouse moves before a press counts as a drag
@@ -167,8 +169,11 @@ static func body_card(g: Galaxy, k: Dictionary, id: int, home: String = "") -> D
 		if int(b.rings) == 1:
 			lines.append(["Rings", "Yes"])
 	for l in Params.lines(b.params):
-		if int(b.kind) != Galaxy.Kind.GAS or not NOT_FOR_GAS.has(l[0]):
-			lines.append(l)
+		if int(b.kind) == Galaxy.Kind.GAS and NOT_FOR_GAS.has(l[0]):
+			continue
+		if id == Galaxy.HOME and NOT_FOR_HOME.has(l[0]):
+			continue
+		lines.append(l)
 	return {"title": g.body_name(id, home), "sub": Galaxy.KIND_TEXT[b.kind], "lines": lines,
 		"note": "" if b.landable else "No ground to land on."}
 
@@ -192,7 +197,7 @@ static func system_layout(g: Galaxy, k: Dictionary, sys: int, area: Vector2) -> 
 			columns += 1
 	var sun := sun_pos(area)
 	var first := 34.0 + 34.0
-	var step := minf(64.0, (area.x - first - 26.0) / maxf(columns - 1, 1.0))
+	var step := minf(64.0, (area.x - first - 38.0) / maxf(columns - 1, 1.0))
 	var n := 0
 	for id in shown:
 		var b := g.body(id)
@@ -471,9 +476,11 @@ func _fill_card() -> void:
 		var a := _label(card_grid, "")
 		a.modulate = Color(1, 1, 1, 0.7)
 		a.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		a.size_flags_vertical = Control.SIZE_FILL
 		GameTheme.set_min(a, Vector2(LABEL_W, 0))
 		var v := _label(card_grid, "")
 		v.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		v.size_flags_vertical = Control.SIZE_FILL
 		v.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for i in card_grid.get_child_count():
@@ -628,21 +635,25 @@ func _draw_galaxy() -> void:
 	for i in DISC.size():
 		_fill_ellipse(Vector2.ZERO, rx * [1.0, 0.72, 0.36][i], DISC[i])
 	var marks := []
+	var dots: Array[Rect2] = []
 	for it in _items:
 		var at := _at(it.pos)
 		var r := _radius(it)
 		var star: int = gal.system(it.id).star if star_known(known, it.id) else -1
 		var tex := Art.dot(star, r if star >= 0 else maxi(r - 1, 1))
-		map.draw_texture(tex, at - Vector2(tex.get_height() >> 1, tex.get_height() >> 1))
+		var spot := Rect2(at - Vector2(tex.get_height() >> 1, tex.get_height() >> 1), tex.get_size())
+		map.draw_texture(tex, spot.position)
 		if it.id == selected or it.id == hovered:
 			_corners(at, r + 4, TEXT if it.id == selected else TEXT_DIM)
 		if it.id == Galaxy.HOME:
 			map.draw_texture(Art.house(), at - Vector2(4, r + 11))
+			spot = spot.merge(Rect2(at - Vector2(4, r + 11), Art.house().get_size()))
+		dots.append(spot)
 		var named: bool = name_known(gal, known, it.id) and (zoom_step >= 1 or charted(known, it.id))
 		if it.id == Galaxy.HOME or it.id == selected or it.id == hovered or named:
 			var rank := 0 if it.id == selected else (1 if it.id == hovered else (2 if it.id == Galaxy.HOME else 3))
-			marks.append([rank, it.id, at + Vector2(0, r + 3), _system_label(it.id)])
-	_draw_names(marks)
+			marks.append([rank, it.id, at + Vector2(0, r + 3), _system_label(it.id), spot])
+	_draw_names(marks, dots)
 
 func _draw_system() -> void:
 	var z := _zoom()
@@ -681,32 +692,49 @@ func _draw_system() -> void:
 			if it.parent < 0 and int(it.get("moons", 0)) > 0:
 				under = r + 13.0 * z
 			marks.append([0 if it.id == selected else (1 if it.id == hovered else 2), it.id, at + Vector2(0, under), text])
-	_draw_names(marks)
+	_draw_names(marks, [])
 
-## Names centred under their mark, most wanted first; a name that would touch one already drawn is left out.
-func _draw_names(marks: Array) -> void:
+## Names under their mark, most wanted first. A mark that brings its own box (a star) may have its name above or beside
+## it instead, wherever it covers no star in `dots`. A name with no free place is left out; the picked, hovered and home
+## ones may cover a star before that, never another name.
+func _draw_names(marks: Array, dots: Array[Rect2]) -> void:
 	marks.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
 	var k := _k()
 	var a := _area()
 	map.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var font := PixelFont.get_font_outlined()
 	for m in marks:
-		var w := float(PixelFont.text_width(m[3]))
-		var p: Vector2 = (m[2] - Vector2(w * 0.5, 0)).floor()
 		if m[2].x < 0.0 or m[2].x > a.x or m[2].y < 0.0 or m[2].y > a.y:
 			continue
-		p = p.clamp(Vector2(2, 2), (a - Vector2(w + 2, PixelFont.SIZE + 2)).max(Vector2(2, 2)))
-		var box := Rect2(p - Vector2.ONE, Vector2(w + 2, PixelFont.SIZE + 1))
-		var free := true
-		for other in label_boxes:
-			if other.intersects(box):
-				free = false
+		var w := float(PixelFont.text_width(m[3]))
+		var places: Array[Vector2] = [m[2] - Vector2(w * 0.5, 0)]
+		if m.size() > 4:
+			var own: Rect2 = m[4]
+			var side: float = own.end.y - (own.end.y - own.position.y + PixelFont.SIZE) * 0.5
+			places.append(Vector2(places[0].x, own.position.y - PixelFont.SIZE - 3))
+			places.append(Vector2(own.end.x + 4, side))
+			places.append(Vector2(own.position.x - w - 4, side))
+		var found := Rect2()
+		for strict: bool in ([true] if m[0] > 2 else [true, false]):
+			for place: Vector2 in places:
+				var p := place.floor().clamp(Vector2(2, 2), (a - Vector2(w + 2, PixelFont.SIZE + 2)).max(Vector2(2, 2)))
+				var box := Rect2(p - Vector2.ONE, Vector2(w + 2, PixelFont.SIZE + 1))
+				if not _touches(box.grow_individual(3, 0, 3, 0), label_boxes) and not (strict and _touches(box, dots)):
+					found = box
+					break
+			if found.has_area():
 				break
-		if not free:
+		if not found.has_area():
 			continue
-		label_boxes.append(box)
-		map.draw_string(font, (p + Vector2(0, PixelFont.ASCENT)) * k, m[3], HORIZONTAL_ALIGNMENT_LEFT, -1,
+		label_boxes.append(found)
+		map.draw_string(font, (found.position + Vector2(1, 1 + PixelFont.ASCENT)) * k, m[3], HORIZONTAL_ALIGNMENT_LEFT, -1,
 			PixelFont.size_for(int(k)), TEXT if m[0] < 3 else TEXT_DIM)
+
+static func _touches(box: Rect2, others: Array) -> bool:
+	for other: Rect2 in others:
+		if other.intersects(box):
+			return true
+	return false
 
 ## A flat ellipse in whole art px rows, zoomed and panned like everything else.
 func _fill_ellipse(mid: Vector2, rx: float, col: Color) -> void:
