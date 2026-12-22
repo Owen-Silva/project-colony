@@ -24,7 +24,7 @@ func setup() -> void:
 	note("place %s calm=%.2f" % [at, calm_air(at, 32)])
 	hero_to(Vector2(at) + Vector2(0, float(arg("away", 24))) if arg("hero") == "" else Vector2(at))
 	reveal(at, 70)
-	for q in arg("walk", "-31,1.9;-18,1.9;-9.6,-6.5;-6.5,-9.9;0,-10.6").split(";", false):
+	for q in arg("walk", "-17,0.7;-8.3,0.7;-4.3,-3.5;-2.9,-5;3,-5;5.6,-4.2;8.6,-1.6;9.4,4").split(";", false):
 		_walk.append(Vector2(at) + Vector2(q.split_floats(",")[0], q.split_floats(",")[1]))
 	if not _walk.is_empty():
 		hero_to(_walk.pop_front())
@@ -62,4 +62,6 @@ func _step() -> void:
 
 func frame(i: int) -> void:
 	_step()
+	if i % 30 == 0:
+		note("frame %d hero at %s" % [i, Vector2(sim.hero_x, sim.hero_y) / Defs.SUB - _at])
 	look(_at + Vector2(float(i - frames / 2) * float(arg("pan", 1)) / (Defs.TILE_PX * main.zoom), 0.0), main.zoom)
