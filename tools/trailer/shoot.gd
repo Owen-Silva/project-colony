@@ -56,7 +56,9 @@ func _initialize() -> void:
 func _run() -> void:
 	await shot.boot()
 	await shot.setup()
+	shot.sim.paused = true                            # what was staged waits for the first frame, however long the bake takes
 	await shot.settle()
+	shot.sim.paused = false
 	print("SHOT_SKIP=%d" % Engine.get_process_frames())
 	print("SHOT_FRAMES=%d" % shot.frames)
 	_rolling = true
@@ -106,4 +108,5 @@ func _stills_run() -> void:
 
 func _finish() -> void:
 	_rolling = false
+	OS.set_environment("FILM_FRAME", "-1")            # the clock runs on, or the engine never gets through its quit
 	print("SHOT %s END frames=%d script_errors=%d" % [shot_name, _i, errs.count])

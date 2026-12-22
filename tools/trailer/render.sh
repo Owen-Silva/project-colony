@@ -28,8 +28,19 @@ for f in tools/trailer/*.gd tools/trailer/shots/*.gd; do
 done
 # the film clock: effects timed by the wall clock last as long as a player sees them (see filmclock.c)
 gcc -shared -fPIC -O2 -o /tmp/filmclock.so tools/trailer/filmclock.c -ldl && echo "TRAILER: film clock built" || { echo "TRAILER: no film clock"; BAD=1; }
-run_godot() { timeout "${SHOT_TIMEOUT:-1500}" xvfb-run -a -s "-screen 0 2560x1600x24" env LD_PRELOAD=/tmp/filmclock.so $G --path . --rendering-driver opengl3 \
-	--resolution 1920x1080 --fixed-fps 30 "$@"; }
+# run_godot <log> <args...>: a Godot that does not get through its quit is ended 90 s after the shot's END line.
+run_godot() {
+	local log=$1 pid end=0; shift
+	timeout "${SHOT_TIMEOUT:-1500}" xvfb-run -a -s "-screen 0 2560x1600x24" env LD_PRELOAD=/tmp/filmclock.so $G --path . --rendering-driver opengl3 \
+		--resolution 1920x1080 --fixed-fps 30 "$@" >"$log" 2>&1 &
+	pid=$!
+	while kill -0 $pid 2>/dev/null; do
+		sleep 2
+		grep -qE "^SHOT .* END " "$log" && end=$((end + 1))
+		if [ $end = 45 ]; then echo "TRAILER: quit hangs, ended by the script"; kill $pid; fi
+	done
+	wait $pid
+}
 look_sheet() { ffmpeg -nostdin -loglevel error -y -i "$1" -vf "fps=2,scale=390:-2:flags=area,tile=4x${3:-3}" -frames:v 1 -q:v 3 "$2"; }
 CUT=""
 if [ "$MODE" = cut ]; then
@@ -58,7 +69,7 @@ for SPEC in "$@"; do
 	T0=$(date +%s)
 	if [ "$MODE" = stills ]; then
 		TMP=$OUT/tmp_$NAME; mkdir -p "$TMP"
-		run_godot -s tools/trailer/shoot.gd -- --no-title --shot=$S --stills=$FRAMES --out=$TMP "${EXTRA[@]}" >"$LOG" 2>&1
+		run_godot "$LOG" -s tools/trailer/shoot.gd -- --no-title --shot=$S --stills=$FRAMES --out=$TMP "${EXTRA[@]}"
 		RC=$?
 		N=0
 		for f in "$TMP"/*.png; do [ -f "$f" ] && mv "$f" "$OUT/stills/$NAME${f##*/$S}" && N=$((N + 1)); done
@@ -66,7 +77,7 @@ for SPEC in "$@"; do
 		NEED=$(echo "$FRAMES" | tr ',' '\n' | wc -l)
 	else
 		FR=/tmp/trailer_$NAME; rm -rf "$FR"; mkdir -p "$FR"
-		run_godot --write-movie "$FR/f.png" -s tools/trailer/shoot.gd -- --no-title --shot=$S "${EXTRA[@]}" >"$LOG" 2>&1
+		run_godot "$LOG" --write-movie "$FR/f.png" -s tools/trailer/shoot.gd -- --no-title --shot=$S "${EXTRA[@]}"
 		RC=$?
 		SKIP=$(grep -m1 -oE "^SHOT_SKIP=[0-9]+" "$LOG" | cut -d= -f2); SKIP=${SKIP:-0}
 		NEED=$(grep -m1 -oE "^SHOT_FRAMES=[0-9]+" "$LOG" | cut -d= -f2); NEED=${NEED:-9999}
