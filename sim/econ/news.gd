@@ -22,6 +22,9 @@ const CRUNCH_OFF_BP := 7000          # ... over once equity >= 0 and conditions 
 const SOV_OFF_DAYS := 3              # fiscal crisis over after 3 days with nothing unpaid
 const PRICE_BIG_BP := 1500           # price moves this big rank with policy news
 const LAYOFF_BIG_BP := 500           # so do layoffs of 5 % of a class's workforce
+const FOOD_WARN_DAYS := 4            # FOOD_LOW: the meals in the public store last this many days or fewer at the rate ...
+const FOOD_FALL_DAYS := 2            # ... they fell over the last 2 days
+const FOOD_OK_MEALS := 2             # said again only after the store stopped falling with 2 meals a person in it
 
 const CAUSE_WORDS := ["no single cause", "demand rose", "demand fell", "supply ran short", "too much supply",
 	"input costs rose", "wage costs rose", "the interest rate", "taxes", "government spending", "government cuts",
@@ -38,7 +41,7 @@ const TAX_WORDS := ["Income", "Profit", "Sales", "Land"]
 const SHOCK_WORDS := ["fire", "storm", "raid", "depleted deposit", "technology change", "population change"]
 ## Importance by DE.NewsKind (3 = crisis, 2 = decisions and firms, 1 = routine market moves).
 const IMPORTANCE := [2, 1, 1, 2, 1, 2, 2, 3, 1, 1, 2, 2, 2, 3, 2, 2, 2, 2, 2, 1, 2, 3, 3, 3, 2, 3, 3, 3, 1, 2,
-	2, 2, 2, 3, 2]
+	2, 2, 2, 3, 2, 1, 1, 1, 3]
 
 var ring := PackedInt64Array()
 var head := 0
@@ -46,6 +49,8 @@ var count := 0
 var next_seq := 0
 var fin := 0                         # bit 0 banking crisis on, bit 1 fiscal crisis on
 var sov_ok := 0                      # days in a row with no arrears while the fiscal crisis is on
+var food_r := PackedInt64Array()     # meals in the public store at the last FOOD_FALL_DAYS day closes, oldest first
+var food_low := 0                    # 1 = the food warning was given and the store has not recovered
 
 func reset() -> void:
 	ring = F.zeros(DE.NEWS_RING * DE.NEWS_FIELDS)
@@ -54,6 +59,8 @@ func reset() -> void:
 	next_seq = 0
 	fin = 0
 	sov_ok = 0
+	food_r = PackedInt64Array()
+	food_low = 0
 
 ## Record a thing that just happened and why (DE.NewsKind, subject id, DE.Cause, signed size in bp, extras).
 func log(kind: int, subject: int, cause: int, mag_bp: int, a: int = 0, b: int = 0) -> void:
@@ -160,9 +167,32 @@ func scan_hour(h: int) -> void:
 			sov_ok = 0
 			self.log(DE.NewsKind.FIN_CRISIS, 3, DE.Cause.POLICY, 0, 0, e.ledger.loan(DE.ACC_GOV))
 
+	_food_watch(e)
+
+## Lane econ-food: say that food is running out while there is still time to act, not when a meal is missed. The meals
+## in the public store and how fast they fell over the last FOOD_FALL_DAYS days give the days left.
+func _food_watch(e) -> void:
+	var hst = e.host()
+	if hst == null or not hst.has_method("econ_stock"):
+		return
+	var have := 0
+	for r in Defs.MEAL_VALUE.size():
+		if int(Defs.MEAL_VALUE[r]) > 0:
+			have += int(hst.econ_stock(r)) * int(Defs.MEAL_VALUE[r])
+	if food_r.size() >= FOOD_FALL_DAYS:
+		var fall: int = (food_r[0] - have) / FOOD_FALL_DAYS
+		if food_low == 0 and fall > 0 and have <= fall * FOOD_WARN_DAYS:
+			food_low = 1
+			self.log(DE.NewsKind.FOOD_LOW, 0, DE.Cause.SHORTAGE, 0, have, fall)
+		elif food_low != 0 and fall <= 0 and hst.has_method("population") and have >= int(hst.population()) * FOOD_OK_MEALS:
+			food_low = 0
+		food_r.remove_at(0)
+	food_r.append(have)
+
 func to_dict() -> Dictionary:
 	return {"ring": F.unpack(ring.slice(0, maxi(count, 0) * DE.NEWS_FIELDS if count < DE.NEWS_RING else ring.size())),
-		"head": head, "count": count, "seq": next_seq, "fin": fin, "sov_ok": sov_ok}
+		"head": head, "count": count, "seq": next_seq, "fin": fin, "sov_ok": sov_ok,
+		"food_r": F.unpack(food_r), "food_low": food_low}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -174,6 +204,9 @@ func from_dict(d: Dictionary) -> void:
 	next_seq = int(d.get("seq", 0))
 	fin = int(d.get("fin", 0))
 	sov_ok = int(d.get("sov_ok", 0))
+	for x in d.get("food_r", []):
+		food_r.append(int(x))
+	food_low = int(d.get("food_low", 0))
 
 func snapshot_part() -> Dictionary:
 	return {"items": headlines(20)}
@@ -325,6 +358,9 @@ func text_of(rec: Dictionary) -> String:
 				"university" if a == 1 else "school", b]
 		DE.NewsKind.DEMOLISHED:           # v0.2.4 LV-C: subject = cell, a = sector, b = level
 			t = "An empty %s (level %d) was pulled down: %s." % [_sector(a), maxi(1, b), c]
+		DE.NewsKind.FOOD_LOW:             # a = meals in the public store, b = meals it loses a day
+			t = "Food is running out: %d meals left%s. Add Works crew places (Government, G): free crew gather food." \
+				% [a, (", %d days' worth" % (a / b) if a / b > 1 else ", a day's worth") if b > 0 and a >= b else ""]   # one toast line: 120 characters fit
 		DE.NewsKind.INVESTIGATION:
 			t = ("The investigation found the %s guilty (evidence %s)." if b == 1 else "The investigation cleared the %s (evidence %s).") \
 				% [_role(s), _pct(a)]

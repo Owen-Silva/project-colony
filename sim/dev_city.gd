@@ -345,6 +345,9 @@ static func _stock_to(sim, want: Array, plenty: bool) -> void:
 		if int(cit._mk_state) != 0:     # a market day's escrow counts too (as check_ledger)
 			for i in cit._mk_ids.size():
 				led += int(cit._mk_escrow[i * DC.RES + r])
+		# Lane econ-food: only the public share can shrink. After the charter the families own the food they bought
+		# (Citizens.pantry_add); it stays theirs and in store.
+		to = maxi(to, led - int(cit.pub[r]))
 		if to > led:
 			cit.deposit(0, r, to - led)
 		elif to < led:

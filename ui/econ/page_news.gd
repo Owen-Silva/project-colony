@@ -9,7 +9,7 @@ const LIST_H := 196          # art px of the scrolling feed
 
 ## Filter group per news kind (index into FILTERS; 0 = only under All).
 const GROUP_OF := {
-	DE.NewsKind.PRICE_MOVE: 1, DE.NewsKind.INFLATION: 1, DE.NewsKind.DEFLATION: 1, DE.NewsKind.SHOCK: 1,
+	DE.NewsKind.PRICE_MOVE: 1, DE.NewsKind.INFLATION: 1, DE.NewsKind.DEFLATION: 1, DE.NewsKind.SHOCK: 1, DE.NewsKind.FOOD_LOW: 1,
 	DE.NewsKind.WAGE_MOVE: 2, DE.NewsKind.HIRE: 2, DE.NewsKind.LAYOFF: 2, DE.NewsKind.MIGRATION: 2,
 	DE.NewsKind.FIRM_OPEN: 3, DE.NewsKind.FIRM_EXPAND: 3, DE.NewsKind.FIRM_MOTHBALL: 3, DE.NewsKind.FIRM_DISTRESS: 3, DE.NewsKind.FIRM_BANKRUPT: 3,
 	DE.NewsKind.RATE_CHANGE: 4, DE.NewsKind.RECESSION: 4, DE.NewsKind.RECOVERY: 4, DE.NewsKind.FIN_CRISIS: 4, DE.NewsKind.LISTING: 4, DE.NewsKind.STOCK_MOVE: 4,

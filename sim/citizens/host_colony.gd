@@ -518,6 +518,43 @@ func _firm_take(bid: int, owner: int, n: int) -> void:
 			if int(a.b) == bid:
 				n -= 1
 
+## Lane econ-food: after the charter, once a day: while the public store holds under 4 meals a person, people out of
+## work gather food by hand, as they did before it (one grown-up per ECON_SCALE unemployed, unpaid, at COMMONS_PCT of a
+## forager's rate); at 8 meals a person, or once employed, they stop. They still count as idle (_firm_idle), so a firm
+## or the works crew hires them away at once. "hg" = sent here (saved with the person).
+func hungry_hands() -> void:
+	var e = c.econ
+	if e == null or not e.chartered():
+		return
+	var free := 0
+	for k in DE.WORK_CLS:
+		free += maxi(0, int(e.households.lf(k)) - int(e.households.emp(k)))
+	var meals := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		meals += int(cit.held(0, int(r))) * int(Defs.MEAL_VALUE[r])
+	var pop: int = c.population()
+	var on := 0
+	for a in c.agents:
+		if int(a.get("hg", 0)) != 1:
+			continue
+		if int(a.job) != DC.Job.COMMONS:
+			a.erase("hg")
+		elif meals >= pop * 8 or on >= free / ECON_SCALE:
+			cit.set_job(int(a.id), DC.Job.NONE, 0)
+			a.erase("hg")
+		else:
+			on += 1
+	if meals >= pop * 4:
+		return
+	for a in c.agents:
+		if on >= free / ECON_SCALE:
+			return
+		var hid := int(a.get("hh", 0))
+		if hid > 0 and int(a.get("job", 0)) == DC.Job.NONE and _firm_idle(a) and not cit.commons_dry(hid, Defs.Res.FOOD):
+			cit.set_job(int(a.id), DC.Job.COMMONS, Defs.Res.FOOD)
+			a["hg"] = 1
+			on += 1
+
 static func _firm_idle(a) -> bool:
 	return int(a.b) == 0 and not a.get("down", false) and int(a.get("gov", 0)) == 0 and Families.can_work(a) \
 		and not a.has("fcv")                # v023-freight4: a vessel's crew has a job
@@ -1455,7 +1492,8 @@ func pub_stocked(b: Dictionary, part: int = 4) -> bool:
 
 ## Kinds whose firm buildings keep working into the public store after the charter. Lane fs-econ-4 #4 kept the food
 ## chain (farm, forager, ranch, mill, bakery) here because the town eats from the public store; lane fs-fix-econ #3
-## lands the families' meal purchases there (Households._meal_land), so the economy's food firms are the one source
+## lands the families' meal purchases in storage (Households._meal_land; the families' own food since lane econ-owed:
+## Citizens.pantry_add, eaten before the public store's), so the economy's food firms are the one source
 ## of their food too and the list is empty (food made twice otherwise: once by the building, once by the firm).
 const FIRM_FOOD_KINDS: Array[String] = []
 
@@ -1464,7 +1502,7 @@ const FIRM_FOOD_KINDS: Array[String] = []
 ## each good was made twice): once the town signs, the economy's firm is the one source of a firm building's output.
 ## Its people (kept at the firm's head count by _firm_sync) stand at their posts: no input is drawn from the public
 ## store and nothing is made into it (the food chain too since lane fs-fix-econ #3: FIRM_FOOD_KINDS is empty and the
-## families' meal purchases land in the public store). The firm building ids come from the _firm_sync cache, checked against the economy at most once per
+## families' meal purchases land in storage as their own). The firm building ids come from the _firm_sync cache, checked against the economy at most once per
 ## sim tick (the same check _firm_sync makes, so a loaded game and a running one read the same set).
 func firm_rests(b: Dictionary) -> bool:
 	if not cit.chartered:
