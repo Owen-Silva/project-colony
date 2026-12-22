@@ -33,9 +33,8 @@ const TRADE_KEEP_DAYS := 3       # trade_cash leaves the treasury this many days
 ## v0.2.4 merge-cd: econ days after the charter in which a family firm keeps every worker it brought, even beyond its
 ## level's posts (firms._plan does not shed them). Quarter 0 runs no entry pipeline, so the first expansion scan that
 ## can grow its building comes at the end of quarter 1 (day 6); one more quarter (3 days) lets that upgrade build.
-## A firm whose upgrade is still building at day 9 keeps its staff firms.GRACE_HOLD_D days longer. After that a firm
-## still above its posts sheds firms.TAPER_PER_DAY a day, never all at once (real-play towns: 10 on a 2-post farm,
-## and the upgrades rarely finish in the grace).
+## A firm whose upgrade is still building at day 9 keeps its staff firms.GRACE_HOLD_D days longer. After that,
+## firms.taper sets the daily limit on layoffs from the size of the workforce.
 const CHARTER_GRACE_D := 9
 ## Save/snapshot key of each module, in the fixed order used for reset, charter, save and load.
 const MOD_KEYS := ["cur", "market", "labor", "hh", "gov", "bank", "firms", "entry", "zoning", "construction",
