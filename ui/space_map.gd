@@ -698,8 +698,8 @@ func _draw_system() -> void:
 	_draw_names(marks, [])
 
 ## Names under their mark, most wanted first. A mark that brings its own box (a star) may have its name above or beside
-## it instead, wherever it covers no star in `dots`. A name with no free place is left out; the picked, hovered and home
-## ones may cover a star before that, never another name.
+## it instead. No name covers a star in `dots` or another name: one with no free place is left out (the brackets, the
+## house and the card still tell which star it is, and zooming in makes room).
 func _draw_names(marks: Array, dots: Array[Rect2]) -> void:
 	marks.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
 	var k := _k()
@@ -711,26 +711,30 @@ func _draw_names(marks: Array, dots: Array[Rect2]) -> void:
 			continue
 		var w := float(PixelFont.text_width(m[3]))
 		var places: Array[Vector2] = [m[2] - Vector2(w * 0.5, 0)]
+		var close: Array = dots
 		if m.size() > 4:
 			var own: Rect2 = m[4]
 			var side: float = own.end.y - (own.end.y - own.position.y + PixelFont.SIZE) * 0.5
 			places.append(Vector2(places[0].x, own.position.y - PixelFont.SIZE - 3))
 			places.append(Vector2(own.end.x + 4, side))
 			places.append(Vector2(own.position.x - w - 4, side))
-			if m[0] < 3:                       # these must be readable: slide along the star until it fits
-				for step in range(2, int(w * 0.5) + 1, 2):
-					for y: float in [places[0].y, places[1].y]:
-						places.append(Vector2(places[0].x - step, y))
-						places.append(Vector2(places[0].x + step, y))
+			if m[0] < 3:                       # picked, hovered, home: slide along the star, then a little further off
+				for dy: int in [0, 1, 2, -2, -4, -6, -8, -10]:
+					for step in range(0, int(w * 0.5) + 1, 2):
+						for y: float in [places[0].y - mini(dy, 2), places[1].y + dy]:
+							places.append(Vector2(places[0].x - step, y))
+							places.append(Vector2(places[0].x + step, y))
+				for dy: int in [0, -2, 2, -4, 4, -6, 6, -8, 8]:
+					places.append(Vector2(own.end.x + 2, side + dy))
+					places.append(Vector2(own.position.x - w - 2, side + dy))
+			var reach := own.grow_individual(w + 8, 26, w + 8, 26)
+			close = dots.filter(func(d: Rect2) -> bool: return d.intersects(reach))
 		var found := Rect2()
-		for strict: bool in ([true] if m[0] > 2 else [true, false]):
-			for place: Vector2 in places:
-				var p := place.floor().clamp(Vector2(2, 2), (a - Vector2(w + 2, PixelFont.SIZE + 2)).max(Vector2(2, 2)))
-				var box := Rect2(p - Vector2.ONE, Vector2(w + 2, PixelFont.SIZE + 1))
-				if not _touches(box.grow_individual(3, 0, 3, 0), label_boxes) and not (strict and _touches(box, dots)):
-					found = box
-					break
-			if found.has_area():
+		for place: Vector2 in places:
+			var p := place.floor().clamp(Vector2(2, 2), (a - Vector2(w + 2, PixelFont.SIZE + 2)).max(Vector2(2, 2)))
+			var box := Rect2(p - Vector2.ONE, Vector2(w + 2, PixelFont.SIZE + 1))
+			if not _touches(box.grow_individual(3, 0, 3, 0), label_boxes) and not _touches(box, close):
+				found = box
 				break
 		if not found.has_area():
 			continue
