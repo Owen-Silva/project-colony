@@ -6,22 +6,21 @@ extends RefCounted
 const Sim = preload("res://sim/sim.gd")
 const Session = preload("res://net/session.gd")
 const WorldMp = preload("res://net/world_mp.gd")
+const NetPorts = preload("res://tests/net_ports.gd")
 
 const HOST_KEY := "host-key-0123456789abcdef"
 
-## Distinct ports per test (k < 4), away from test_lockstep (42000-43899) and test_mp_net (44000-49999).
-static func _port(k: int) -> int:
-	return 50000 + (OS.get_process_id() % 250) * 4 + k
-
-func _host(t, port: int, mp: String):
+## A host on a port the OS picks (tests/net_ports.gd). The old fixed per-PID ports (50000-50999) sit in Linux's
+## ephemeral range, and one full suite run failed "could not listen on port 50204 (Already in use)".
+func _host(t, mp: String):
 	var s = Sim.new()
 	s.new_game(515)
 	var h = Session.new()
 	h.log_lines = false
 	h.key_override = HOST_KEY
 	h.mp_path = mp
-	var err: String = h.start_host(s, "Owen", port)
-	t.check(err == "", "host listens on %d: %s" % [port, err])
+	var err: String = NetPorts.start_host(h, s, "Owen")
+	t.check(err == "", "host listens on %d: %s" % [NetPorts.port_of(h) if err == "" else -1, err])
 	if err != "":
 		h.free()
 		return null
@@ -49,7 +48,7 @@ func test_net_pvp_lobby_default_on(t) -> void:
 	var s = Session.new()
 	t.check(s.pvp() == true, "a session before hosting reads pvp on")
 	s.free()
-	var h = _host(t, _port(0), t.tmp_dir + "pvp_default/mp.json")
+	var h = _host(t, t.tmp_dir + "pvp_default/mp.json")
 	if h == null:
 		return
 	t.check(h.pvp() == true, "a new hosted world has pvp on")
@@ -57,7 +56,7 @@ func test_net_pvp_lobby_default_on(t) -> void:
 	_close(h)
 
 func test_net_pvp_lobby_set_grants_once(t) -> void:
-	var h = _host(t, _port(1), t.tmp_dir + "pvp_set/mp.json")
+	var h = _host(t, t.tmp_dir + "pvp_set/mp.json")
 	if h == null:
 		return
 	t.check(h.set_pvp(true) == "", "host may set pvp")
@@ -88,7 +87,7 @@ func test_net_pvp_lobby_non_host_refused(t) -> void:
 
 func test_net_pvp_lobby_persists_and_reopens_off(t) -> void:
 	var mp: String = t.tmp_dir + "pvp_keep/mp.json"
-	var h = _host(t, _port(2), mp)
+	var h = _host(t, mp)
 	if h == null:
 		return
 	h.set_pvp(false)
@@ -97,7 +96,7 @@ func test_net_pvp_lobby_persists_and_reopens_off(t) -> void:
 	wm.open(mp)
 	t.check(wm.setting("pvp") == false, "mp.json keeps pvp off: %s" % [FileAccess.get_file_as_string(mp)])
 	# Opening the world again with pvp off: the host tells the sim exactly once.
-	h = _host(t, _port(3), mp)
+	h = _host(t, mp)
 	if h == null:
 		return
 	t.check(h.pvp() == false, "the reopened world reads pvp off")
