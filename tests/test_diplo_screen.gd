@@ -276,9 +276,9 @@ func scene_test_refusals_shown(t) -> void:
 	var s = r[0]
 	var a: Client = r[1]
 	var b: Client = r[2]
-	for i in 3:
+	for i in 3:                      # together: one after the other, the first would lapse
 		TD._offer(s, 0, 1, "logs", 10, "stone", 10)
-		_road(s)
+	_road(s)
 	a.ui.open_deals(1)
 	a.tick()
 	t.check(a.find("OfferDeal").disabled and a.text("DeskWhy") == "You already have 3 offers open.", "a 4th: " + a.text("DeskWhy"))
@@ -297,7 +297,8 @@ func scene_test_refusals_shown(t) -> void:
 	# a counter costs one of Sam's own three
 	for i in 3:
 		TD._offer(s, 1, 0, "stone", 1, "", 0)
-		_road(s)
+	TD._walk_all(s)
+	t.check(TD._st(s, 1) == "waiting" and s.deals.open_count(1) == 3, "Owen's first offer still waits, Sam has three open")
 	b.tick()
 	t.check(b.find("Counter", b.card(1)).disabled and b.text("Why", b.card(1)).ends_with("You already have 3 offers open."), "no counter: " + b.text("Why", b.card(1)))
 	# banned: nothing can be agreed, the words say so, Decline still works
@@ -396,6 +397,7 @@ func scene_test_they_leave_mid_thread(t) -> void:
 	a.tick()
 	t.check(a.text("Line", a.desk.rows[1]) == "Their colony has fallen" and a.find("OfferDeal").disabled and a.find("WriteLetter").disabled
 		and a.text("DeskWhy") == "Sam's colony has fallen.", "fallen: %s / %s" % [a.text("Line", a.desk.rows[1]), a.text("DeskWhy")])
+	t.check(a.desk.pact_box.get_children().all(func(x): return x.is_queued_for_deletion() or x.disabled), "no pact with a fallen colony")
 	a.session.list.remove_at(1)
 	a.tick()
 	t.check(a.desk.is_open() and a.find("Nobody").visible and not a.desk.thread_part.visible, "gone from the list: nobody to deal with")
