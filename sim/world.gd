@@ -30,6 +30,7 @@ var chg_base := 0         # written only by Colony._set_chg_base (it sets every 
 var edit_ver := {}        # perf5 (derived, never saved): chunk key -> set_tile calls in that chunk (Colony._gather_cands)
 var load_ver := 0         # perf5 (derived): bumped when diffs_from_array replaces every edit (a load)
 var pass_ver := 0         # simfix4 (derived): bumped by every edit that changes a tile's passability (none in play today)
+var path_cache = null     # space-w0 (derived, never saved, never hashed): this world's Pathfind.Cache, made on first use
 var water_ver := 0        # navy-slow (derived): bumped by every edit that turns a tile to or from water (bridge decks)
 var dirty_chunks := {}    # chunk key -> true when its tiles changed; the renderer drains it (view only)
 var map_dirty := {}       # same, drained by the map view (view only)

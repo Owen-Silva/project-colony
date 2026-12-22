@@ -14,6 +14,8 @@ var L
 var B
 var bad := 0
 var us := {}
+var W                               # the seed's world
+var slot := [null, null]            # World.path_cache of the base side and of the lane side (space-w0)
 
 func _init() -> void:
 	var seeds := [3, 7, 11, 1, 2]
@@ -80,9 +82,11 @@ func _both(k: String, flip: bool, f: Callable, nodes_from_last: bool = false) ->
 	for side in 2:
 		var use_b := (side == 0) != flip
 		var P = B if use_b else L
+		W.path_cache = slot[0 if use_b else 1]     # each side its own cache, also when both keep it in the world
 		var t0 := Time.get_ticks_usec()
 		var r = f.call(P)
 		var dt := Time.get_ticks_usec() - t0
+		slot[0 if use_b else 1] = W.path_cache
 		if use_b:
 			rb = r
 			tb = dt
@@ -95,24 +99,35 @@ func _both(k: String, flip: bool, f: Callable, nodes_from_last: bool = false) ->
 		_bad("%s: base %s %s lane %s %s" % [k, str(rb).left(120), cb, str(rl).left(120), cl])
 	_t(k, tb, tl, int(L.last_expanded) if nodes_from_last else 0)
 
+## Both sides forget everything: no labels, all counters 0. new_game asks only the sim's own Pathfind (the lane), so
+## without this the lane starts with labels, serials and counters the base copy lacks, and every later counter and
+## area_sig value differs with all answers equal (bad=7865). Replaying new_game's calls on the base copy broke when
+## new_game got another one (5280830b3: crate_reach in add_colonists).
+func _fresh(w) -> void:
+	W = w
+	slot = [null, null]
+	w.path_cache = null
+	for P in [B, L]:
+		if P.get("_ow") != null:        # a copy from before space-w0 keeps its caches in statics: drop them
+			P._ow = 0
+			P._warm_calls = 0
+			P._warm_i = 0
+		P.last_expanded = 0
+		P.proved = 0
+		P.relabels = 0
+		P.border_calls = 0
+		P.reach_calls = 0
+		P.orc_res = PackedInt32Array([0, 0, 0, 0, 0])
+		P._serial = 0
+		P.calls = 0
+		P.fails = 0
+
 func _seed(sd: int, asks: int) -> void:
 	var s = Sim.new()
 	s.new_game(sd)
 	var w = s.world
 	var home: Vector2i = s.colony.home
-	# new_game ran the lane copy (the sim's own Pathfind) for a119193's landing warm-up (Colony: area_sig round the
-	# crate). Run the same call on the base copy so both start with the same labels, serials and counters; without it
-	# every later counter and area_sig value differs by that warm-up alone (pfab/pfab2 bad=7865, answers all equal).
-	var crate: Dictionary = {}
-	for bb in s.colony.buildings:
-		if bb.kind == "crate":
-			crate = bb
-			break
-	var st0: Array = []
-	for k in (s.colony._ring_goals(crate) if not crate.is_empty() else []):
-		st0.append(Defs.key_tile(k))
-	if not crate.is_empty() and not st0.is_empty():
-		B.area_sig(w, st0, Rect2i(home.x - 40, home.y - 40, 81, 81))
+	_fresh(w)
 	var n := Defs.CHUNK_SIZE
 	# Every chunk the asks can touch generated up front: neither side generates terrain the other then finds cached.
 	for dy in range(-13, 14):

@@ -237,7 +237,7 @@ func _line(tag: String, a: PackedInt64Array) -> void:
 
 ## A plain town for `want` colonists around colony c's crate; returns the buildings placed. Fixed scan order (same seed =
 ## same town).
-func _build_town(c, want: int) -> int:
+static func _build_town(c, want: int) -> int:
 	var plan: Array = []
 	var houses := (want + 5) / 6 + 1
 	var farms := maxi(2, want / 14)
@@ -275,7 +275,7 @@ func _build_town(c, want: int) -> int:
 			short -= c._add_colonist_at(p)
 	return n
 
-func _place(c, kind: String) -> int:
+static func _place(c, kind: String) -> int:
 	for off: Vector2i in c._rings(34):
 		if maxi(absi(off.x), absi(off.y)) < 3 or posmod(off.x, 3) != 0 or posmod(off.y, 3) != 0:
 			continue                      # a 3-tile grid: 2x2 buildings keep 1-tile lanes (no walled-in pockets)

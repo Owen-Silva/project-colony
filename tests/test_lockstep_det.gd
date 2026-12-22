@@ -4,7 +4,7 @@ extends RefCounted
 ##
 ## - two independent runs of one seed end in the same state (state_hash and the whole saved state);
 ## - a run whose caches are disturbed the way another player's VIEW disturbs them (chunks generated / evicted around
-##   a different camera, deposit cells, Pathfind's static component labels, the colony's reach memos, the UI's read
+##   a different camera, deposit cells, Pathfind's component labels, the colony's reach memos, the UI's read
 ##   queries) ends in the same state as an undisturbed run;
 ## - a save -> load at a tick plays on like the unbroken run (single-player save/load parity; the join protocol);
 ## - saved and hashed state holds no floats and no Objects (JSON / hash() stay exact and machine-independent);
@@ -76,7 +76,7 @@ static func _disturb(s, r: Lcg, hard: bool) -> void:
 		s.state_hash()                    # a debug overlay / desync check run on one machine only
 		w._cache.clear()
 		w._dep_cache.clear()
-		Pathfind._ow = -1                 # the static component labels start over (another call history)
+		w.path_cache = null               # the component labels start over (another call history)
 		c._reach_memo.clear()
 		c._reach_area_memo.clear()
 		c._gcand.clear()
@@ -114,7 +114,7 @@ func test_lockstep_two_runs_same_state(t) -> void:
 	var ok := true
 	for i in TICKS:
 		a.step()
-		b.step()                          # interleaved: the static Pathfind caches flip between the two worlds
+		b.step()                          # interleaved: two live worlds, each with its own Pathfind cache
 		if (i + 1) % CHECK_EVERY == 0 and a.state_hash() != b.state_hash():
 			ok = false
 			t.check(false, "state_hash differs at tick %d" % a.tick)
