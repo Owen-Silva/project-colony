@@ -10,6 +10,7 @@
 #    "WXARMY cfg=<off|on>-<chill|hard>" then the ARMY PERF summary line of each.
 # Lane sun-l7: WXB_SUN=1 adds the scenarios with the real sun (sun, both, mp8sun, mp8both) and runs the ladder
 #    off / sun / both x Chill / Hard (SUN_NEW_WORLDS sed to true in this runner's copy of sim/defs.gd).
+# WXB_GEN=2 builds the biome worlds players get (default: the frozen gen 1).
 # Ends with "WXBENCH DONE script_errors=N" (N > 0 or a missing scenario = "WXBENCH BAD").
 # cloudtest --committed --timeout 60 --setup "<godot linux setup>" -- "bash tools/cloud_weather_bench.sh"
 set -u

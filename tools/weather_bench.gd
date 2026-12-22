@@ -48,7 +48,7 @@ func _run(sc: String, n: int, warm: int, diff: int) -> void:
 	var sun: bool = sc.ends_with("sun") or sc.ends_with("both")
 	Sim.sun_new_worlds = sun
 	var s = Sim.new()
-	s.new_game(77)
+	s.new_game(77, -1, -1, _env_int("WXB_GEN", 0))   # 0 = the frozen gen 1; 2 = the biome worlds players get
 	if s.sun_on != sun:
 		print("SCRIPT ERROR weather_bench: sun_on is %s in %s" % [s.sun_on, sc])
 	s.difficulty = diff

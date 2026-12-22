@@ -2,12 +2,15 @@ extends SceneTree
 ## Lane sun-l7: what the sun and the weather do to a normally run colony. The scripted sensible player of
 ## tests/test_balance.gd plays WXBAL_DAYS game days (default 20) on one seed and difficulty, with the sun and the weather
 ## off or on from the first tick; one "WXBAL ..." line per run (tools/cloud_wx_balance.sh runs the matrix and compares).
+## The world is the one Create New World makes (gen 2, biomes: Sim.GEN_GAME); WXBAL_GEN=1 = the old frozen generator, which
+## has no biomes and so can never have a drought.
 ## env: WXBAL_SEED  WXBAL_DIFF 0 Peaceful, 1 Chill, 2 Hard  WXBAL_CFG off | sun | wx | both  WXBAL_DAYS
 ##   or drought | snow | storm: sun + weather on, and that weather (level 3) held over home WXBAL_HELD days (default 6)
 ##   from day 5 on; the 20 natural days at these homes hold no drought and no snow, so this is the only look at both.
 ##   Six days is a stress test, far past anything natural (see spells).
 ##   or wsnow | wstorm: sun + weather on, and home gets the real weather of the place in this world with the most snow /
 ##   the most level 3 storms in those days (its own spells, replayed tick for tick at SCAN_STEP).
+##   or wheat: the same for the place under HEAT the longest share of the time (its real droughts).
 ##   or spells: no colony; prints the longest unbroken spells anywhere on land over WXBAL_DAYS days ("WXBAL SPELL").
 ## Fields: deaths (and by cause; "a night stalker" = the night attacks), hungry_s = seconds with a missed meal on the books, food_min =
 ## fewest meals in store after day 2, out = everything the colony produced, by resource below; shelter_s = seconds under a shelter call, weather_s = seconds of it by day;
@@ -93,7 +96,8 @@ func _init() -> void:
 	var days := _env("WXBAL_DAYS", 20)
 	var cfg := OS.get_environment("WXBAL_CFG")
 	var held: int = {"drought": Weather.HEAT, "snow": Weather.SNOW, "storm": Weather.RAIN}.get(cfg, -1)
-	var far := cfg == "wsnow" or cfg == "wstorm" or cfg == "spells"
+	var far := cfg in ["wsnow", "wstorm", "wheat", "spells"]
+	Sim.gen_new_worlds = _env("WXBAL_GEN", Sim.GEN_GAME)
 	Sim.sun_new_worlds = cfg == "sun" or cfg == "both" or held >= 0 or far
 	Sim.weather_new_worlds = cfg == "wx" or cfg == "both" or held >= 0 or far
 	var track := PackedByteArray()
@@ -123,7 +127,7 @@ func _init() -> void:
 	var sky := {}
 	for k in p.sky:
 		sky[k] = snappedf(100.0 * p.sky[k] / secs, 0.1)
-	print("WXBAL %s" % JSON.stringify({"seed": sd, "diff": Defs.DIFFICULTY_NAMES[diff], "cfg": cfg, "days": days,
+	print("WXBAL %s" % JSON.stringify({"seed": sd, "gen": p.s.world.gen_ver, "biome": p.s.world.biome(c.home.x, c.home.y), "diff": Defs.DIFFICULTY_NAMES[diff], "cfg": cfg, "days": days,
 		"deaths": p.deaths, "causes": p.causes, "pop": c.population(), "built": p.ids.size(), "out": total,
 		"hungry_s": p.hungry / 30, "food_min": p.food_min, "food_end": c.food_meals(), "down_s": p.down,
 		"shelter_s": p.shelter / 30, "weather_s": p.shelter_day / 30, "storm_pct": snappedf(100.0 * p.storm / secs, 0.1),
@@ -185,7 +189,7 @@ func _scan(sd: int, diff: int, days: int, cfg: String) -> PackedByteArray:
 		print("WXBAL SPELL seed=%d days=%d land_cells=%d %s longest_s=%d at=%s day=%.1f most_pct=%.1f at=%s mean_pct=%.2f" % [sd, days,
 			cells.size(), names[k], best[k][0] * SCAN_STEP / 30, cells[best[k][1]], float(best[k][2]) * SCAN_STEP / Defs.DAY_TICKS,
 			100.0 * total[k][w] / steps, cells[w], 100.0 * _sum(total[k]) / (steps * maxi(1, cells.size()))])
-		if (cfg == "wsnow" and k == 0) or (cfg == "wstorm" and k == 2):
+		if (cfg == "wsnow" and k == 0) or (cfg == "wstorm" and k == 2) or (cfg == "wheat" and k == 4):
 			var out := PackedByteArray()
 			for row in all:
 				out.append(row[w])

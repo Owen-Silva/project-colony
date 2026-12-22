@@ -5,6 +5,7 @@
 # env: SB_SCEN     day midnight dusk rain fogsnow map town townnight walk (default: the first six)
 #      SB_SECONDS  (45: long enough to average over the machine's once-a-minute stall)   SB_REPS (1)
 #      SB_CFG      "off sun wx both"
+#      SB_GEN      2 = the biome worlds players get (default), 1 = the frozen gen 1 the other benches boot
 # Lines: SUNBENCH RUN <scenario> <cfg> <the BENCH scen line>
 #        SUNBENCH COST <scenario> <cfg> p50=<ms> (+x.x%) mean=<ms> (+x.x%) tick=<ms> (+x.x%) runs=N spread_p50=<min>..<max>
 #        SUNBENCH GATE OK | BAD <scenario:cfg ...>   (p50 or tick over +3% of off)   SUNBENCH INVALID <why>
@@ -47,7 +48,7 @@ for S in $SCEN; do
 			U=$(mktemp -d)
 			L=$O/${S}_${C}_${r}_$n.log
 			# shellcheck disable=SC2046
-			XDG_DATA_HOME=$U timeout $((SECS * 4 + 240)) "$G" --path . --seed=77 --bench="$SECS" $(flags "$S") $(cfg "$C") \
+			XDG_DATA_HOME=$U timeout $((SECS * 4 + 240)) "$G" --path . --seed=77 --worldgen="${SB_GEN:-2}" --bench="$SECS" $(flags "$S") $(cfg "$C") \
 				--resolution "${SB_RES:-1280x720}" --rendering-driver opengl3 >"$L" 2>&1
 			rm -rf "$U"
 			line=$(grep -a -m1 "^BENCH scen:" "$L")
