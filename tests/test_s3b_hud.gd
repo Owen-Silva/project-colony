@@ -433,6 +433,7 @@ static func _settle(hc) -> void:
 ## sits outside the panel.
 func scene_test_s3b_panel_clear_of_hud(t) -> void:
 	var keep: int = ColonyHud.GameTheme.ui_scale
+	var limited := 0                                   # sizes where the unpowered shop's details had to scroll
 	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080)]:
 		var sv := SubViewport.new()
 		sv.size = vp
@@ -468,6 +469,7 @@ func scene_test_s3b_panel_clear_of_hud(t) -> void:
 		if shop == 0:
 			shop = _building(s, "machine_shop", posmod(h.x + 20, Defs.WORLD_W), h.y + 20).id
 			print("  note: no room for a powered block at %s (loose machine shop)" % vp)
+		limited += int(_unpowered_shop_clear(t, m, vp))
 		var b: Dictionary = c.building(shop)
 		b["wear"] = 90
 		b["fire"] = 12
@@ -511,3 +513,47 @@ func scene_test_s3b_panel_clear_of_hud(t) -> void:
 		t.check(m.minimap.visible == m.prefs.minimap, "%s: minimap state after closing the panel" % vp)
 		sv.queue_free()
 	ColonyHud.GameTheme.ui_scale = keep
+	t.check(limited > 0, "the unpowered shop's panel fitted unscrolled at every size: the tall case was not covered")
+
+## The tallest machine shop panel, on every world: no power, no way there for its workers, worn, a fire. Which lines a
+## shop showed used to depend on the random ground, so only a few runs met the panel over the pack box.
+## True = its details scroll (the panel would not have fitted above the hotbar / pack box).
+func _unpowered_shop_clear(t, m, vp: Vector2i) -> bool:
+	var s = m.sim
+	var c = s.colony
+	var hc = m.hud_colony
+	var h: Vector2i = s.hero_tile()
+	var b := _building(s, "machine_shop", posmod(h.x + 20, Defs.WORLD_W), h.y + 40)
+	b["wear"] = 90
+	b["fire"] = 12
+	c.power.refresh(c)
+	s.enqueue(Commands.set_target(s.tick, int(b.id), 10))
+	_ticks(m, 2)
+	m.select_building(int(b.id))
+	for i in 3:
+		m._process(0.3)
+		b["unreach"] = c.tick + 100000                # set again: the colony may clear it on a tick
+		hc.show_building(s, int(b.id))
+		_settle(hc)
+	var pr: Rect2 = hc.panel.get_global_rect()
+	var bottom: Rect2 = hc._hotbar_rect()
+	var ib: ScrollContainer = hc._info_box
+	var full: float = hc._info.get_combined_minimum_size().y
+	var scrolls := ib.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+	print("  unpowered shop %s: panel %s, hotbar / pack box %s, details %d of %d px, scroll %s" % [vp, pr, bottom, int(ib.size.y), int(full), scrolls])
+	t.check(hc.panel.visible and hc._alert.visible, "%s: unpowered shop: panel %s, red line %s" % [vp, hc.panel.visible, hc._alert.visible])
+	t.check(hc._info.text.contains("No power"), "%s: the loose shop has power: %s" % [vp, hc._info.text])
+	t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(pr), "%s: unpowered shop panel %s off screen" % [vp, pr])
+	t.check(not pr.intersects(hc._res_bar.get_global_rect()), "%s: unpowered shop panel %s over the resource bar" % [vp, pr])
+	t.check(not pr.intersects(bottom), "%s: unpowered shop panel %s over the hotbar / pack box %s" % [vp, pr, bottom])
+	t.check(not pr.intersects(hc.badge_rect()), "%s: unpowered shop panel %s over the speed badge %s" % [vp, pr, hc.badge_rect()])
+	for w: Control in [hc._title, hc._alert, hc._hint]:
+		t.check(not w.visible or pr.encloses(w.get_global_rect()), "%s: %s outside the panel %s" % [vp, w.get_global_rect(), pr])
+	if scrolls:
+		t.check(ib.size.y >= ColonyHud.GameTheme.px(ColonyHud.INFO_MIN) - 0.5, "%s: details squeezed to %s" % [vp, ib.size])
+		t.check(ib.get_v_scroll_bar().max_value >= full - 0.5, "%s: can't scroll to the last line" % vp)
+	else:
+		t.check(ib.size.y >= full - 0.5, "%s: details cut with no scroll bar" % vp)
+	m.deselect()
+	m._process(0.3)
+	return scrolls

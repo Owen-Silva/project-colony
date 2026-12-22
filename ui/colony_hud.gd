@@ -1317,6 +1317,14 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 	var on := _info_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
 	var rest := panel.get_combined_minimum_size().y - _info_box.get_combined_minimum_size().y
 	var room := floorf(root.size.y - GameTheme.px(2) - top - rest)
+	# Over the hotbar / pack box the room ends above it (an unpowered shop its workers can't reach, with a fire, covered
+	# the pack box by 14 px at 1920x1080). Not when even the shortest details can't clear it (the minimap showing).
+	var bottom := _hotbar_rect()
+	var gap := GameTheme.px(2)
+	if bottom.has_area() and x < bottom.end.x + gap and x + sz.x > bottom.position.x - gap:   # panel_spot's own test
+		var above := floorf(bottom.position.y - gap - top - rest)
+		if above >= minf(full, GameTheme.px(INFO_MIN)):
+			room = minf(room, above)
 	if full <= room or not _info.visible:
 		if on:
 			_info_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
