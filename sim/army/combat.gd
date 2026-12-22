@@ -9,6 +9,8 @@ extends "res://sim/army/units.gd"
 const Defs = preload("res://sim/defs.gd")
 const Los = preload("res://sim/army/los.gd")
 const Sun = preload("res://sim/sun.gd")   # lane sun-l1: the night arc (env_sun)
+const Weather = preload("res://sim/weather.gd")   # lane sun-l3: the env table (env_wx)
+const WD = preload("res://sim/weather_defs.gd")
 
 var now := 0                   # current tick (set at the top of Army.tick)
 var los                        # sim/army/los.gd (terrain reads)
@@ -31,6 +33,13 @@ var _sun_sight_d := 100        # sight pct by local day / by local night (storm 
 var _sun_sight_n := 100
 var _sun_hit_d := 0            # ranged hit cut (bp) by local day / by local night (storm included)
 var _sun_hit_n := 0
+# Lane sun-l3: with live weather on (sim.weather_on) the hot reads take the unit's weather cell too: one byte of the
+# 80 x 40 env table (Weather.table) and two 64-entry tables (byte & 31 | local night << 5). env_sun is on as well.
+var env_wx := false
+var _wx_tab := PackedByteArray()
+var _wx_lsight := PackedInt32Array()
+var _wx_lhit := PackedInt32Array()
+var _wx_lut_d := -1
 var hero_frac := 0             # damage remainder on player 0's hero (1/1024 milli-hp)
 var hero_frac_mp := PackedInt32Array()   # the same for pids 1.. (index pid - 1); saved / hashed only when non-zero
 var fx := PackedInt32Array()   # view-only ring of recent hits: [tick, attacker, target, milli] x FX_RING
@@ -532,7 +541,7 @@ func fire_area_act(u: int) -> bool:
 		return false
 	if ready[u] > now:
 		return true
-	var hit := clampi(hitb[u] + rank[u] * AD.RANK_HIT - (env_ranged_hit if not env_sun else sun_hit(x[u])), AD.HIT_MIN, AD.HIT_MAX)
+	var hit := clampi(hitb[u] + rank[u] * AD.RANK_HIT - (env_ranged_hit if not env_sun else (sun_hit(x[u]) if not env_wx else wx_hit(x[u], y[u]))), AD.HIT_MIN, AD.HIT_MAX)
 	var dm := dmg[u] * AD.MILLI
 	var qg := qual[u]     # v0.2.1 quality grade (0 = no change)
 	if qg != 0:
@@ -559,6 +568,33 @@ func sun_sight(xs: int) -> int:
 func sun_hit(xs: int) -> int:
 	return _sun_hit_n if posmod((xs >> 8) - _sun_n0, Defs.WORLD_W) < _sun_nlen else _sun_hit_d
 
+## Lane sun-l3 (env_wx): sight pct at army (x, y) (SUB units) from its weather cell and its local night.
+func wx_sight(xs: int, ys: int) -> int:
+	return _wx_lsight[(_wx_tab[(ys >> 16) * WD.TAB_W + (xs >> 16)] & 31) | (32 if posmod((xs >> 8) - _sun_n0, Defs.WORLD_W) < _sun_nlen else 0)]
+
+## Lane sun-l3 (env_wx): ranged hit cut (bp) at army (x, y).
+func wx_hit(xs: int, ys: int) -> int:
+	return _wx_lhit[(_wx_tab[(ys >> 16) * WD.TAB_W + (xs >> 16)] & 31) | (32 if posmod((xs >> 8) - _sun_n0, Defs.WORLD_W) < _sun_nlen else 0)]
+
+## Lane sun-l3: per army tick with the weather on (army.tick, after the sun block): the table, the night arc (sun
+## off: the shared clock's night, all columns or none) and the two lookup tables (rebuilt when the difficulty changes).
+func wx_env(s, night: bool) -> void:
+	if not s.sun_on:
+		_sun_n0 = 0
+		_sun_nlen = Defs.WORLD_W if night else 0
+	_wx_tab = Weather.table(s)
+	if _wx_tab.size() != WD.TAB_W * WD.TAB_H:   # not stamped yet: clear everywhere
+		_wx_tab = PackedByteArray()
+		_wx_tab.resize(WD.TAB_W * WD.TAB_H)
+	if _wx_lut_d != difficulty:
+		_wx_lut_d = difficulty
+		_wx_lsight.resize(64)
+		_wx_lhit.resize(64)
+		for i in 64:
+			var n := i >= 32
+			_wx_lsight[i] = (AD.NIGHT_SIGHT_PCT if n else 100) * Weather.sight_pct_b(i & 31, difficulty) / 100
+			_wx_lhit[i] = (AD.NIGHT_HIT if n else 0) + Weather.hit_bp_b(i & 31, difficulty)
+
 ## Lane sun-l1: the columns in local night at planet time day_time, as one wrapping arc (Sun.night_arc: the same test
 ## sim.is_night_at makes, column by column).
 func sun_arc(day_time: int) -> void:
@@ -570,7 +606,7 @@ func indirect_pick(u: int) -> int:
 	var fu := faction[u]
 	var r := rng[u]
 	var r2 := r * r
-	var sg := sight[u] * (env_sight_pct if not env_sun else sun_sight(x[u])) / 100
+	var sg := sight[u] * (env_sight_pct if not env_sun else (sun_sight(x[u]) if not env_wx else wx_sight(x[u], y[u]))) / 100
 	var sg2 := sg * sg
 	var su := squad[u]
 	var rc := (r >> SP_SHIFT) + 1
@@ -698,7 +734,7 @@ func reach_of(u: int, ev: int) -> int:
 		var de := elev[u] - ev
 		if de > 0:
 			r += de * AD.ELEV_RANGE
-		r = r * (env_sight_pct if not env_sun else sun_sight(x[u])) / 100
+		r = r * (env_sight_pct if not env_sun else (sun_sight(x[u]) if not env_wx else wx_sight(x[u], y[u]))) / 100
 		var mr := AD.MELEE_FALLBACK_RNG * AD.SUB / 10
 		if r < mr:
 			r = mr
@@ -732,7 +768,7 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 		if mvt[v] > 0:
 			hit -= AD.MOVING_HIT
 		hit += de * AD.ELEV_HIT
-		hit -= env_ranged_hit if not env_sun else sun_hit(x[u])
+		hit -= env_ranged_hit if not env_sun else (sun_hit(x[u]) if not env_wx else wx_hit(x[u], y[u]))
 		var sv := squad[v]
 		if sv >= 0:
 			hit += FORM_T[squads.form[sv] * FT_N + FT_DEFHIT]
@@ -769,7 +805,7 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 	# enemy yet and the attacker is hidden or beyond its sight. A foe in the open within sight is never a surprise,
 	# however late the target's last look round was (scan phases must not decide fights).
 	var hidden := conc[u] != 0 and now - fired[u] > AD.REVEAL_TICKS
-	var sv2 := sight[v] * (env_sight_pct if not env_sun else sun_sight(x[v])) / 100
+	var sv2 := sight[v] * (env_sight_pct if not env_sun else (sun_sight(x[v]) if not env_wx else wx_sight(x[v], y[v]))) / 100
 	if (aware[v] < now and (hidden or d2 > sv2 * sv2)) or (ranged and hidden and d2 > AD.CONCEAL_DETECT * AD.CONCEAL_DETECT):
 		hit += AD.AMBUSH_HIT
 		mult = mult * AD.AMBUSH_PCT / 100

@@ -30,6 +30,7 @@ const DefsCit = preload("res://sim/citizens/defs_cit.gd")   # citizens phase 1 (
 const Charter = preload("res://sim/charter.gd")   # lane charter2: a chartered Town Hall can't be removed
 const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-bridges)
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
+const WeatherDefs = preload("res://sim/weather_defs.gd")   # lane sun-l3: wx_hold
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 building levels (lane LV-B): upgrades (sites, "up" tasks)
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # LV-C: econ_desirability
@@ -57,7 +58,10 @@ const REGROWS_INTO := {T.STUMP: T.FOREST, T.BUSH_PICKED: T.BUSH}   # counts as a
 
 var world
 var rng: RandomNumberGenerator   # the sim's RNG (shared, never re-seeded here)
-var difficulty: int = Defs.Difficulty.CHILL
+var difficulty: int = Defs.Difficulty.CHILL:
+	set(v):
+		difficulty = v
+		wx_quiet = -2   # lane sun-l3
 var tick := 0                    # mirrored from the sim at the start of each tick
 
 var stock := Defs.zeros()        # colony stockpile by Defs.Res
@@ -72,7 +76,10 @@ var next_id: int:
 		return world.next_id
 	set(v):
 		world.next_id = v
-var home := Vector2i.ZERO        # the landing crate tile: colony centre
+var home := Vector2i.ZERO:       # the landing crate tile: colony centre
+	set(v):
+		home = v
+		wx_quiet = -2   # lane sun-l3
 var regrow := {}                 # tile key -> [ready tick, from terrain, to terrain]
 var reserved := {}               # tile key -> agent id (resource/field tiles being worked)
 var eat_timer := 0
@@ -86,6 +93,47 @@ var night_call := false          # colonists head for (and stay in) shelter
 var cold_now := false            # night: colonists outside shelter and campfire warmth get cold
 var storm_now := false
 var move_pct := 100              # storm slow-down
+# Lane sun-l3 (sim/weather.gd, sim.weather_on): the home's weather, set by the sim each tick (derived; not saved).
+var wx_on := false               # live weather is on (off: the fields below stay neutral)
+var wx_cell := 0                 # env byte at home: kind | level << 3 | wind dir << 5
+var wx_season := 0               # 0 spring .. 3 winter at home
+var grace_pct := 100             # cold grace percent (Hard: winter or snow)
+var crop_pct := 100              # crop growth percent (drought; Hard: the seasons)
+var wx_call_gen := -1            # Weather._call_tick cache (derived; not saved): the table stamp, home key and
+var wx_call_home := -1           # the first tick of the Hard shelter call for a storm due at home
+var wx_call_t := 0
+var wx_ap_gen := -1              # Weather.apply_colony cache (derived; not saved): the table stamp, home key, day /
+var wx_ap_home := -1             # difficulty / wet / drought key, and the packed result (move % | storm << 8 |
+var wx_ap_key := -1              # snow cold << 9 | shelter call on << 10)
+var wx_ap_out := 0
+var wx_quiet := -2               # derived: the table stamp (sim.wx_gen) under which the sim need not even ask: storm_now and
+                                 # move_pct stand as they are, night_call and cold_now need no weather. -2 = ask
+## Weather.apply_colony's answer again (into storm_now / move_pct / night_call / cold_now) while nothing it reads has
+## changed: same table stamp, home, day, difficulty, wet ground and drought. False = not cached, work it out. Here, not
+## in weather.gd, because a script reads its own members several times faster than another object's.
+func wx_hold(gen: int, day: int, t: int) -> bool:
+	if wx_ap_gen != gen or wx_ap_home != home.x * 16384 + home.y or wx_ap_key != day * 64 + difficulty * 4 \
+			+ (2 if rain_s > 0 else 0) + (1 if drought_days >= WeatherDefs.DROUGHT_ONSET_DAYS else 0):
+		return false
+	var o := wx_ap_out
+	if o >= 512:
+		if o >= 1024 and not night_call:   # Hard: the shelter call
+			if (o & 256) != 0:
+				night_call = true
+			elif wx_call_gen != gen or wx_call_home != wx_ap_home:
+				return false
+			else:
+				night_call = t >= wx_call_t
+		if (o & 512) != 0:
+			cold_now = true
+	storm_now = (o & 256) != 0
+	move_pct = o & 255
+	wx_quiet = gen if (o & 512) == 0 and (o < 1024 or ((o & 256) == 0 and wx_call_gen == gen and wx_call_home == wx_ap_home \
+		and wx_call_t >= t + WeatherDefs.REFRESH)) else -2   # Hard: no storm here, no shelter call before the next stamp
+	return true
+
+var drought_days := 0            # hashed / saved by the sim ("wx"): planet days under a drought
+var rain_s := 0                  # ... and seconds the ground stays wet after rain or snow
 var events: Array = []           # the sim's event list (view-only messages)
 var event_to: Array = []         # MP-CORE: recipient pid per `events` entry (-1 = everyone); shared with Sim.event_to
 var pid := 0                     # MP-CORE: the owning player's pid (Sim sets it before land / from_dict)
@@ -1990,7 +2038,7 @@ func _tick_health() -> void:
 		var cause := "the cold"
 		if cold_now and not warm:
 			a.cold += 1
-			if a.cold > int(Defs.COLD_GRACE[difficulty]):
+			if a.cold > int(Defs.COLD_GRACE[difficulty]) * grace_pct / 100:   # lane sun-l3: Hard winter / snow
 				dmg += Defs.COLD_DMG[difficulty]
 		else:
 			a.cold = maxi(0, a.cold - 3)
@@ -3581,7 +3629,7 @@ func _work(a: Dictionary) -> void:
 				"plant":
 					if cur == T.FARMLAND:
 						world.set_tile(p.x, p.y, T.CROP)
-						regrow[t.t] = [tick + Defs.CROP_GROW_TICKS, T.CROP, T.RIPE]
+						regrow[t.t] = [tick + (Defs.CROP_GROW_TICKS if crop_pct == 100 else Defs.CROP_GROW_TICKS * 100 / crop_pct), T.CROP, T.RIPE]   # lane sun-l3
 					_end(a)
 				"harvest":
 					if cur != T.RIPE:
