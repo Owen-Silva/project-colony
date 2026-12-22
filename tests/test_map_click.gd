@@ -278,6 +278,8 @@ func scene_test_map_click_counts(t) -> void:
 		var hit := {"building": 0, "building, a squad selected": 0, "soldier": 0, "soldier, Shift": 0, "ring": 0}
 		var over := 0
 		var over_ok := 0
+		var ringed := 0
+		var wrong := 0
 		for i in 20:
 			var b: Dictionary = c.buildings[i % c.buildings.size()]
 			var k: int = i / c.buildings.size()
@@ -288,7 +290,13 @@ func scene_test_map_click_counts(t) -> void:
 			_clear(rig)
 			m.squad_chips.select_only(int(mine[i % 8]))
 			_click(rig, at)
-			hit["building, a squad selected"] += int(_opened_there(rig, at) and not m.squad_chips.has_selection())
+			var opened: bool = _opened_there(rig, at) and not m.squad_chips.has_selection()
+			hit["building, a squad selected"] += int(opened)
+			# the one exception: the click is on the line of that squad's ring (2 px wide, 3 px dark line 1 px outside)
+			var rd := _scr(rig, Vector2(SquadChips.squad_centre(a, int(mine[i % 8]))) / float(Defs.SUB)).distance_to(at) - maxf(7.0, m.map_view.ppt * 1.6)
+			var on_ring := rd >= -1.0 and rd <= 2.5
+			ringed += int(on_ring)
+			wrong += int(opened == on_ring)
 			# a soldier (nothing is drawn where he stands): his squad is picked
 			var u: int = rows[i * 2]
 			at = _scr(rig, Vector2(a.x[u], a.y[u]) / float(Defs.SUB)).round()
@@ -314,6 +322,8 @@ func scene_test_map_click_counts(t) -> void:
 		for k in hit:
 			print("MAPCLICK %s, aimed at %s: %d/20" % [tag, k, hit[k]])
 		print("MAPCLICK %s, soldiers aimed at that stand over a building: %d, of those opened the building: %d" % [tag, over, over_ok])
+		print("MAPCLICK %s, of the clicks on a building with a squad selected, on its ring's line: %d" % [tag, ringed])
+		t.check(wrong == 0, "%s: a squad selected: the building opens unless the click is on the ring's line (%d wrong)" % [tag, wrong])
 		t.check(hit["building"] == 20, "%s: every click on a building opens it (%d/20)" % [tag, hit["building"]])
 		t.check(over_ok == over and hit["soldier"] == 20 - over, "%s: soldiers on open ground are picked (%d), over a building it opens (%d of %d)" % [tag, hit["soldier"], over_ok, over])
 		t.check(hit["soldier, Shift"] == 20, "%s: Shift-click picks every soldier's squad (%d/20)" % [tag, hit["soldier, Shift"]])
