@@ -316,6 +316,91 @@ func scene_test_peace_surrender_button(t) -> void:
 	TD._same(t, s, c, "after the war")
 	c.host.queue_free()
 
+static func _mustering(t) -> Array:
+	var w := TW._world(t)
+	if w[0] == null:
+		return w
+	TW._anger(w[0], w[1])
+	t.check(TW._go(t, w[0], w[0].tick + 3 * DAY, w[1], St.MUSTER), "arms")
+	return w
+
+## Bandits put the march off: the demand stays open just as long. A game saved in the middle of it goes on the same.
+func test_peace_demand_and_a_raid(t) -> void:
+	var w := _mustering(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null or TW._state(s, cid) != St.MUSTER:
+		return
+	var r: Dictionary = s.civ_war.rows[cid]
+	var d: Dictionary = s.civ_war.demand_of(s, cid, 0)
+	t.check(not d.is_empty() and int(d.at) == int(r.launch_tick), "open until they leave: %s" % d)
+	TW._go(t, s, s.tick + DAY / 2)
+	_raid(s, s.tick)
+	var due: int = s.tick + DAY
+	TW._go(t, s, s.tick + 60)
+	t.check(int(r.launch_tick) == due and int(d.at) == due, "both moved to %d: %d %d" % [due, r.launch_tick, d.at])
+	t.check(TW._news(s, " demands: ") == 1, "said once")
+	# saved in the middle
+	var b = TW.Sim.new()
+	t.check(TW.SaveSystem.from_json(TW.SaveSystem.to_json(s, 1), b) == "", "loads")
+	t.check(b.state_hash() == s.state_hash(), "the same hash after loading")
+	t.check(b.civ_war.demand_of(b, cid, 0) == d, "the same demand: %s" % b.civ_war.demand_of(b, cid, 0))
+	TW._go(t, s, due - 60)
+	t.check(String(d.state) == "offered" and int(r.state) == St.MUSTER, "still open a moment before")
+	t.check(TW._go(t, s, due + 90, cid, St.MARCH), "then they leave (state %d)" % r.state)
+	t.check(String(d.state) == "lapsed" and s.civ_war.demand_of(s, cid, 0).is_empty(), "and it is too late")
+
+## The bandits come in the last moment, when the demand has just run out: it is written again.
+func test_peace_demand_written_again(t) -> void:
+	var w := _mustering(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null or TW._state(s, cid) != St.MUSTER:
+		return
+	var r: Dictionary = s.civ_war.rows[cid]
+	var d: Dictionary = s.civ_war.demand_of(s, cid, 0)
+	s.tick = int(d.at)
+	s.diplo.step(s)
+	_raid(s, s.tick - 1)
+	s.civ_war._row_step(s, r, s.tick)
+	var n: Dictionary = s.civ_war.demand_of(s, cid, 0)
+	t.check(String(d.state) == "lapsed" and not n.is_empty() and int(n.at) == int(r.launch_tick) and int(n.at) > s.tick, "a new one: %s" % n)
+
+static func _raid(s, at: int) -> void:
+	s.raids.cols[CivWar.Raids.K_LAST_RAID] = at                          # (player 0)
+
+## The demand on the desk: what they want, for how long, until when. Signed with the real button nobody leaves.
+func scene_test_peace_demand_on_the_desk(t) -> void:
+	var w := _mustering(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null or TW._state(s, cid) != St.MUSTER:
+		return
+	var nm := CW.name_of(s, cid)
+	var c := TD._solo(t, s)
+	TD._show(t, c, cid)
+	for i in 2:
+		var d: Dictionary = s.civ_war.demand_of(s, cid, 0)
+		var card := c.card(int(d.id))
+		var time := CW.span(int(s.civ_war.rows[cid].launch_tick) - s.tick)
+		t.check(c.text("By", card) == nm + " demands", "title '%s'" % c.text("By", card))
+		t.check(c.text("WarText").contains("They leave in %s." % time) and c.text("State", card).begins_with("Their soldiers leave in %s." % time),
+			"the time is the time they leave (%s): '%s' '%s'" % [time, c.text("WarText"), c.text("State", card)])
+		t.check(c.text("WarText").contains("%d soldiers" % s.civ_war.rows[cid].soldiers), "how many")
+		t.check(c.text("Days", card) == "It runs for 5 days.", "how long: '%s'" % c.text("Days", card))
+		if (d.terms as Array).size() > 1:
+			t.check(c.text("TermText", c.find("Term_1", card)).contains("%d " % d.terms[1][2]) and c.text("TermText", c.find("Term_1", card)).ends_with(" a day"), "how much")
+		TD._same(t, s, c, "demand %d" % i)
+		if i == 0:
+			TW._go(t, s, s.tick + DAY / 4)
+			_raid(s, s.tick)                                          # and the time moves with a raid
+			TW._go(t, s, s.tick + 60)
+			c.tick()
+	TD._press(t, c, "Sign", c.card(int(s.civ_war.demand_of(s, cid, 0).id)))
+	TW._go(t, s, s.tick + 60)
+	t.check(TW._state(s, cid) == St.WAIT and TW._news(s, "Nobody marches") == 1, "they stay home (state %d)" % TW._state(s, cid))
+	c.host.queue_free()
+
 ## For the lane that fights in their towns: nothing in the game calls capital_bare yet.
 func test_peace_capital_bare(t) -> void:
 	var w := TW._world(t)

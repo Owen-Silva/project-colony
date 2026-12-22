@@ -107,11 +107,19 @@ static func war_text(sim, me: int, cid: int) -> String:
 		return ""
 	var s: Dictionary = engine(sim).summary(sim, cid, me)
 	var nm := name_of(sim, cid)
+	var ask := demand_of(sim, cid, me)
+	if not ask.is_empty():
+		return "%s is arming %d soldiers against you. They leave in %s. Sign the demand below before then and they stay home." % [nm,
+			int(sim.civ_war.host_info(cid).soldiers), span(maxi(1, int(ask.at) - int(sim.tick)))]
 	if bool(s.war):
 		return "%s is at war with you. It ends when you both sign peace, or once their anger has cooled." % nm
 	if int(s.war_in) > 0:
 		return "%s warned you: war starts in %s. Why: you broke your word to them. Signing peace before then stops it." % [nm, span(int(s.war_in))]
 	return ""
+
+## The demand of a civ whose soldiers are about to leave for my town, {} = none.
+static func demand_of(sim, cid: int, me: int) -> Dictionary:
+	return sim.civ_war.demand_of(sim, cid, me) if sim.get("civ_war") != null else {}
 
 ## A paper's state in plain words, with the civ's own reason. [text, tone]
 static func state_line(sim, d: Dictionary) -> Array:
@@ -123,6 +131,8 @@ static func state_line(sim, d: Dictionary) -> Array:
 			return ["%s answers in %s." % [nm, span(maxi(1, int(d.at) - t))], 0]
 		"offered":
 			var o := "Open for %s." % span(maxi(1, int(d.at) - t))
+			if int(demand_of(sim, int(d.civ), int(d.pid)).get("id", 0)) == int(d.id):
+				o = "Their soldiers leave in %s. Sign it before then and they stay home." % span(maxi(1, int(d.at) - t))
 			return [(why + " " + o) if int(d.prev) > 0 and why != "" else o, 0]
 		"signed":
 			var l := Diplo.left(d, t)

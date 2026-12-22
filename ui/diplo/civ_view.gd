@@ -357,6 +357,8 @@ func _card(d: Dictionary, under: bool) -> void:
 		by = "You asked for other terms" if int(d.by) == 0 else nm + " asks for other terms"
 	if String(d.state) == "signed":
 		by = "Agreement with " + nm
+	elif int(CW.demand_of(sim, cid, me).get("id", 0)) == id:
+		by = nm + " demands"
 	EUI.label(h, by).name = "By"
 	EUI.spacer(h)
 	EUI.note(h, LettersView.ago_text(int(sim.tick), int(d.start) if String(d.state) == "signed" else int(d.made))).name = "Ago"
