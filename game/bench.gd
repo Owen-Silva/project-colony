@@ -16,6 +16,15 @@ extends Node
 ## the block would work); the storm still comes. Prints a BENCH s3 line; --shot adds bench_s3.png early.
 ## --bench-off=industry: colony_view's industry view stopped (reset, hidden, detached) and the chunk ground
 ## layers (deposit decals + roads) hidden, kept hidden as chunks stream in.
+## Sun and weather (lane sun-l7; every flag also works with the sun and the weather off, so one tree benches both sides):
+##   --bench-sun             the real sun on from the first tick (the home's LOCAL clock starts at the bench's hour)
+##   --bench-wx              live weather on from the first tick (natural systems)
+##   --bench-local=HOUR      day | dusk | midnight at the home (default: the run's own hour, dusk)
+##   --bench-sky=SKY         clear | rain | snow | fog | fogsnow over the home for the whole run instead of the storm at
+##                           35% (weather off: every sky but clear is today's storm)
+##   --bench-mapopen         the map view open for the whole measured run (panning), the hero parked
+##   --bench-stay            the hero parked at home, no map phase
+## They add one line, "BENCH scen: ...": the flags, the median and mean frame ms, and the tick ms.
 ## Multiplayer (--mp-players=N, --me=K; lane mp-view-d): the scripted colony is MY colony (main.me), every other
 ## player's colony gets the same scripted build (so the view draws N full colonies), and the stalker / result line
 ## read my hero and colony. Setup commands for player K carry "by" = K (cheats: the "pid" arg), exactly as a
@@ -27,6 +36,8 @@ const ChunkR = preload("res://game/chunk_renderer.gd")
 const MeView = preload("res://game/me_view.gd")
 const Levels = preload("res://sim/levels.gd")
 const Weather = preload("res://sim/weather.gd")
+const WD = preload("res://sim/weather_defs.gd")
+const Sun = preload("res://sim/sun.gd")
 const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
 const T = Defs.Terrain
 
@@ -77,6 +88,12 @@ var _dt: Array = []              # downtown building ids
 var _dt_center := Vector2i.ZERO
 var _dt_warm := false
 var _dt_holes := false
+var sun := false                 # --bench-sun
+var wx := false                  # --bench-wx
+var sky := ""                    # --bench-sky
+var local_hour := ""             # --bench-local
+var map_open := false            # --bench-mapopen
+var stay := false                # --bench-stay
 var _gnd_sig := -1
 var _gnd_n := 0
 
@@ -229,7 +246,58 @@ func _ready() -> void:
 		_s3_setup(sim)
 	if downtown > 0:
 		_downtown_setup(sim, c)
+	_sky_setup(sim, h)
 	print("BENCH start: %.0f s, renderer %s, colony %s at home %s" % [seconds, main.renderer_name(), _ids.keys(), h])
+
+## The sun / weather flags (header). Off = nothing here touches the sim.
+func _sky_setup(sim, h: Vector2i) -> void:
+	sun = _flag("bench-sun") != ""
+	wx = _flag("bench-wx") != ""
+	sky = _flag("bench-sky")
+	local_hour = _flag("bench-local")
+	map_open = _flag("bench-mapopen") != ""
+	stay = _flag("bench-stay") != ""
+	if (map_open or stay) and fixed_zoom <= 0.0:
+		fixed_zoom = 2.0                           # no map phase, no zoom steps
+	match local_hour:
+		"day": sim.day_time = Defs.NIGHT_START / 2
+		"dusk": sim.day_time = Defs.NIGHT_START - 30 * 12
+		"midnight": sim.day_time = Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2
+	if local_hour != "":                           # the night's age too, as if it had been played up to here: with the
+		sim.creatures.night_ticks = maxi(sim.day_time - Defs.NIGHT_START, 0)   # sun on it is read off the clock
+	if sun:
+		sim.sun_on = true
+		sim.sun_since = sim.tick
+		sim.day_time = posmod(sim.day_time - Sun.offset(h.x), Defs.DAY_TICKS)   # the same hour at home as with it off
+	if wx:
+		sim._wx_start(false)
+	if sky != "":
+		_storm_done = true                         # not the storm at 35%
+		const LONG := 100000000
+		if sky != "clear" and not wx:
+			sim.debug_storm(LONG)
+		elif sky == "rain":
+			Weather.force(sim, Weather.RAIN, h.x, h.y, LONG, WD.STORM_LEVEL)
+		elif sky == "snow":
+			Weather.force(sim, Weather.SNOW, h.x, h.y, LONG, WD.STORM_LEVEL)
+		elif sky == "fog":
+			Weather.force(sim, Weather.FOG, h.x, h.y, LONG, WD.FORCE_LEVEL)
+		elif sky == "fogsnow":
+			Weather.force(sim, Weather.FOG, h.x + WD.FORCE_RADIUS, h.y, LONG, WD.FORCE_LEVEL)
+			Weather.force(sim, Weather.SNOW, h.x, h.y, LONG, WD.STORM_LEVEL)
+
+func _sky_report(sorted: PackedFloat32Array, total: float) -> void:
+	if not (sun or wx or map_open or stay or sky != "" or local_hour != ""):
+		return
+	var sim = main.sim
+	var hx: int = sim.colony.home.x
+	var clk = main.clock
+	print("BENCH scen: sun=%s wx=%s local=%s sky=%s map=%s stay=%s p50_ms=%.3f p90_ms=%.3f mean_ms=%.3f tick_ms=%.4f frames=%d ticks=%d local_now=%d home_sky=%d systems=%d" % [
+		sim.sun_on, sim.weather_on, local_hour, sky, map_open, stay, sorted[sorted.size() / 2] * 1000.0,
+		sorted[sorted.size() * 9 / 10] * 1000.0, total * 1000.0 / sorted.size(),
+		clk.step_usec_total / 1000.0 / maxi(1, clk.steps_total), sorted.size(), clk.steps_total,
+		sim.local_time_at(hx), Weather.kind_at(sim, hx, sim.colony.home.y),
+		Weather.live(sim).size() / Weather.V_N if sim.weather_on else 0])
 
 ## --bench-off=industry: the stage 3 view does nothing (no FX nodes, no wires, no glows; night_overlay
 ## takes a null industry) and the per-chunk ground layers are hidden.
@@ -726,6 +794,10 @@ func _process(delta: float) -> void:
 		if shot and f >= 0.12 and not _shots_done.has("bench_downtown"):
 			_shots_done["bench_downtown"] = true
 			_save_shot("bench_downtown_%s_z%s" % ["midnight" if dt_mid else ("day" if dt_day else "night"), str(main.zoom).replace(".", "_")])
+	if map_open or stay:
+		main.move_override = Vector2i.ZERO
+		if map_open and not main.map_view.visible:
+			main.open_map()
 	if _ind_off:
 		if not sim.fx.is_empty():
 			sim.fx.clear()                             # nobody drains the view-only effects while the view is off
@@ -744,12 +816,12 @@ func _process(delta: float) -> void:
 		sim.creatures.spawn(Defs.Creature.STALKER, _nearest(sim, [T.GRASS, T.FOREST], ht + Vector2i(9, -3)))
 	if fixed_zoom <= 0.0 and f >= MAP_FROM and f < MAP_TO and not main.map_view.visible:
 		main.open_map()
-	if f >= MAP_TO and main.map_view.visible:
+	if f >= MAP_TO and main.map_view.visible and not map_open:
 		main.close_map()
 	if main.map_view.visible:
 		_map_frames += 1
 		main.map_view.drag(Vector2(-40.0 * delta, 12.0 * delta))
-		if f >= 0.62 and main.map_view.ppt > 2.0:
+		if f >= 0.62 and main.map_view.ppt > 2.0 and not map_open:
 			main.map_view.zoom_at(main.map_view.size * 0.5, -1)
 	var ht: Vector2i = sim.hero_tile()
 	if sim.storm_t > 0 or (sim.weather_on and Weather.stormy(Weather.cell_at(sim, ht.x, ht.y))):
@@ -1071,6 +1143,7 @@ func _finish() -> void:
 	print("BENCH colony: colonists=%d buildings=%d produced logs=%d stone=%d food=%d planks=%d stock=%s hunger=%d diffs=%d" % [
 		c.population(), c.buildings.size(), c.produced[0], c.produced[1], c.produced[2], c.produced[3],
 		str(c.stock), c.hunger, main.sim.world.diff_count()])
+	_sky_report(sorted, total)
 	var art = load("res://game/art/art.gd").get_set()
 	var ch = main.chunks
 	var nf := maxf(1.0, _deltas.size())

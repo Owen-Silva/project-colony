@@ -8,6 +8,9 @@
 #    four ways: weather off / on x Chill / Hard. Weather on = WEATHER_NEW_WORLDS sed to true in this runner's copy of
 #    sim/weather_defs.gd; Hard = the ladder's new_game line followed by a difficulty set (runner copy only).
 #    "WXARMY cfg=<off|on>-<chill|hard>" then the ARMY PERF summary line of each.
+# Lane sun-l7: WXB_SUN=1 adds the scenarios with the real sun (sun, both, mp8sun, mp8both) and runs the ladder
+#    off / sun / both x Chill / Hard (SUN_NEW_WORLDS sed to true in this runner's copy of sim/defs.gd).
+# WXB_GEN=2 builds the biome worlds players get (default: the frozen gen 1).
 # Ends with "WXBENCH DONE script_errors=N" (N > 0 or a missing scenario = "WXBENCH BAD").
 # cloudtest --committed --timeout 60 --setup "<godot linux setup>" -- "bash tools/cloud_weather_bench.sh"
 set -u
@@ -18,11 +21,12 @@ $G --headless --path . --import >"$OUT/import.log" 2>&1
 git log --oneline -1 2>/dev/null
 LOG=$OUT/wxbench.log
 : >"$LOG"
+[ "${WXB_SUN:-0}" = 1 ] && export WXB_ONLY=off,sun,on,both,rain,fogsnow,mp8off,mp8sun,mp8on,mp8both
 for i in $(seq 1 "${WXB_RUNS:-2}"); do
 	echo "WXB run=$i" | tee -a "$LOG"
 	timeout 1500 $G --headless --path . -s tools/weather_bench.gd 2>&1 | grep -aE "^WXBENCH|^WXHOOK|SCRIPT ERROR" | tee -a "$LOG"
 done
-awk '/^WXBENCH sc=/{
+awk -v sunpairs="${WXB_SUN:-0}" '/^WXBENCH sc=/{
 	for (f = 2; f <= NF; f++) { split($f, kv, "="); v[kv[1]] = kv[2] }
 	sc = v["sc"]; a = v["avg_ms"] + 0
 	if (!(sc in best) || a < best[sc]) best[sc] = a
@@ -33,7 +37,7 @@ awk '/^WXBENCH sc=/{
 	if (!(sc in ov) || o < ov[sc]) ov[sc] = o
 }
 END {
-	n = split("on:off rain:off fogsnow:off mp8on:mp8off", pr, " ")
+	n = split("on:off rain:off fogsnow:off mp8on:mp8off" (sunpairs == "1" ? " sun:off both:off mp8sun:mp8off mp8both:mp8off" : ""), pr, " ")
 	for (i = 1; i <= n; i++) {
 		split(pr[i], ab, ":")
 		if ((ab[1] in best) && (ab[2] in best) && best[ab[2]] > 0)
@@ -45,23 +49,31 @@ END {
 	}
 }' "$LOG"
 MISSING=0
-for sc in off on rain fogsnow mp8off mp8on; do
+SCS="off on rain fogsnow mp8off mp8on"
+[ "${WXB_SUN:-0}" = 1 ] && SCS="off sun on both rain fogsnow mp8off mp8sun mp8on mp8both"
+for sc in $SCS; do
 	grep -q "^WXBENCH sc=$sc " "$LOG" || { echo "WXBENCH missing scenario $sc"; MISSING=1; }
 done
 if [ "${WXB_ARMY:-1}" = 1 ]; then
 	ARGS=${LADDER_ARGS:---rungs=none,400,1000,3x400 --ticks=900}
 	cp sim/weather_defs.gd /tmp/wd_orig.gd
 	cp tools/army_perf_ladder.gd /tmp/ladder_orig.gd
-	for cfg in off-chill off-hard on-chill on-hard; do
+	cp sim/defs.gd /tmp/defs_orig.gd
+	CFGS="off-chill off-hard on-chill on-hard"
+	[ "${WXB_SUN:-0}" = 1 ] && CFGS="off-chill sun-chill both-chill off-hard sun-hard both-hard"
+	for cfg in $CFGS; do
 		cp /tmp/wd_orig.gd sim/weather_defs.gd
 		cp /tmp/ladder_orig.gd tools/army_perf_ladder.gd
-		case $cfg in on-*) sed -i 's/^const WEATHER_NEW_WORLDS := false/const WEATHER_NEW_WORLDS := true/' sim/weather_defs.gd ;; esac
+		cp /tmp/defs_orig.gd sim/defs.gd
+		case $cfg in sun-* | both-*) sed -i 's/^const SUN_NEW_WORLDS := false/const SUN_NEW_WORLDS := true/' sim/defs.gd ;; esac
+		case $cfg in on-* | both-*) sed -i 's/^const WEATHER_NEW_WORLDS := false/const WEATHER_NEW_WORLDS := true/' sim/weather_defs.gd ;; esac
 		case $cfg in *-hard) sed -i 's/^\(\t*\)s\.new_game(77)$/\1s.new_game(77)\n\1s.difficulty = Defs.Difficulty.HARD\n\1s.colony.difficulty = Defs.Difficulty.HARD/' tools/army_perf_ladder.gd ;; esac
-		echo "WXARMY cfg=$cfg weather_new_worlds=$(grep -c '^const WEATHER_NEW_WORLDS := true' sim/weather_defs.gd) hard=$(grep -c 's.difficulty = Defs.Difficulty.HARD' tools/army_perf_ladder.gd)" | tee -a "$LOG"
+		echo "WXARMY cfg=$cfg sun_new_worlds=$(grep -c '^const SUN_NEW_WORLDS := true' sim/defs.gd) weather_new_worlds=$(grep -c '^const WEATHER_NEW_WORLDS := true' sim/weather_defs.gd) hard=$(grep -c 's.difficulty = Defs.Difficulty.HARD' tools/army_perf_ladder.gd)" | tee -a "$LOG"
 		timeout 1200 $G --headless --path . -s tools/army_perf_ladder.gd -- $ARGS --out=$OUT/army_$cfg >"$OUT/army_$cfg.log" 2>&1
 		grep -aE "^ARMYPERF rung|^ARMY PERF|SCRIPT ERROR" "$OUT/army_$cfg.log" | sed -E 's/ (cpu|godot)=[^ ]*//g' | cut -c1-330 | tee -a "$LOG"
 	done
 	cp /tmp/wd_orig.gd sim/weather_defs.gd
+	cp /tmp/defs_orig.gd sim/defs.gd
 	cp /tmp/ladder_orig.gd tools/army_perf_ladder.gd
 fi
 ERRS=$(grep -ac "SCRIPT ERROR" "$LOG")

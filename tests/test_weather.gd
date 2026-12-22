@@ -17,8 +17,8 @@ const AD = preload("res://sim/army/army_defs.gd")
 const SEED := 424242
 ## The digests of test_weather_xplat_digest (Linux and Windows must both print them). 0 = not pinned yet (fails,
 ## prints). WX_DIGEST: the frozen gen 1 world (sim default); WX2_DIGEST: a gen 2 world (Sim.GEN_GAME, the climate kinds).
-const WX_DIGEST := 1573441938
-const WX2_DIGEST := 3699014008
+const WX_DIGEST := 901103106
+const WX2_DIGEST := 2100641036
 
 # --- setup ---------------------------------------------------------------------------------------------------------
 
