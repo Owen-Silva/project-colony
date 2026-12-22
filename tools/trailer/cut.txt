@@ -1,16 +1,17 @@
-# clip  from  len  caption  fade-in  fade-out
-s1_coast          0.3  4.2  -        0.4 0
-s2_hero_tree      0.0  3.4  nothing  0   0
-s2_hero_fire      0.0  3.6  -        0   0
-s3_growth         0.0  10.0 colony   0   0
-s4_street_day     0.2  3.4  -        0   0
-s4_street_dusk    0.0  4.0  -        0   0
-s5_laws_charter   0.4  3.6  laws     0   0
-s5_laws_money     0.3  3.4  -        0   0
-s6_harbour        0.0  6.0  trade    0   0
-s7_friends        0.2  5.4  friends  0   0
-s8_army_march     0.0  3.4  defend   0   0
-s8_army_walls     0.2  4.0  -        0   0
-s8_army_big       0.0  5.5  -        0   0
-s9_city           0.0  5.0  -        0   0
-s9_title          0.5  4.0  -        0.2 0.6
+# The cut, one clip a line. To move a cut to a beat: change "from" and "length" here and run cut.sh again, no new render.
+# clip            from  length  caption  fade-in  fade-out  caption seconds (0 = all)  sound level in dB (mean)
+s1_coast          0.0   4.4     -        0.3      0         0                          -30
+s2_hero_tree      0.0   3.4     nothing  0        0         0                          -27
+s2_hero_fire      0.0   3.6     -        0        0         0                          -27
+s3_growth         0.0   10.0    colony   0        0         3.6                        -26
+s4_street_day     0.2   3.4     -        0        0         0                          -27
+s4_street_dusk    0.0   4.0     -        0        0         0                          -28
+s5_laws_charter   0.4   3.6     laws     0        0         0                          -27
+s5_laws_money     0.3   3.4     -        0        0         0                          -28
+s6_harbour        0.0   6.0     trade    0        0         0                          -27
+s7_friends        0.2   5.4     friends  0        0         0                          -27
+s8_army_march     0.0   3.4     defend   0        0         0                          -25
+s8_army_walls     1.5   3.4     -        0        0         0                          -21
+s8_army_big       1.5   5.1     -        0        0         0                          -20
+s9_city           0.0   5.0     -        0        0         0                          -28
+s9_title          0.5   4.0     -        0.2      0.6       0                          -27
