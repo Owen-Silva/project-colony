@@ -69,3 +69,16 @@ func test_works_smelter_smoke_starts_at_the_furnace(t) -> void:
 		if not hit:
 			bad.append("L%d: nothing drawn near (%d, %d)" % [l, x, y])
 	t.check(bad.is_empty(), "smelter smoke off its stack: %s" % "; ".join(bad))
+
+## The dock shows the shop that gets built: a kind with no 16 px icon of its own shows its L1 art once it is drawn.
+func test_works_dock_icon_is_the_shop_that_gets_built(t) -> void:
+	var Inv = load("res://ui/inventory.gd")
+	var s = load("res://game/art/art.gd").get_set()
+	if s.levels == null:
+		s.levels = load("res://game/art/levels_atlas.gd").new(s)
+	t.check(not s.has("icon/steel_mill"), "steel_mill has no icon of its own (else this test needs another kind)")
+	Inv.icon("steel_mill")                                 # asks for the L1 sprite, shows the old picture meanwhile
+	s.levels.flush()
+	t.check(s.has("lv/works_1:steel_mill"), "asking for the icon draws the L1 shop")
+	t.check(Inv.icon("steel_mill") == s.tex("lv/works_1:steel_mill"), "the steel mill's icon is its L1 shop")
+	t.check(Inv.icon("bakery") == s.tex("icon/bakery"), "a kind with its own icon keeps it")
