@@ -17,6 +17,7 @@ const SimClock = preload("res://sim/sim_clock.gd")
 const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Ambient = preload("res://game/art/ambient.gd")
 
 const SEED := 424242
 
@@ -285,8 +286,10 @@ func _shard_ok() -> bool:
 			and p[0].to_int() < p[1].to_int() and p[0] == str(p[0].to_int())
 
 ## The files of this part, sorted by name. Every process works out the same split from the same list: the slowest file
-## first, each to the part with the least work so far. A file missing from tests/shard_times.txt counts as an average
-## one, and runs alone if it reads a clock (it may hold a time budget).
+## first, each to the part with the least work so far. The whole list is dealt out, also files that are gone, and files
+## missing from it come last: so adding or removing a test file never moves another one to a different part (what runs
+## before a test only changes when the list does). A file missing from tests/shard_times.txt counts as an average one,
+## and runs alone if it reads a clock (it may hold a time budget).
 const SHARD_TIMES := "res://tests/shard_times.txt"
 func _shard_pick(files: Array) -> Array:
 	var ms := {}
@@ -300,30 +303,28 @@ func _shard_pick(files: Array) -> Array:
 		total += w[0].to_int()
 		if w.size() > 2 and w[2] == "alone":
 			alone[w[1]] = true
-	var rest: Array = []
-	var picked: Array = []
 	var usual := total / maxi(ms.size(), 1)
+	var built_in := int(ms.get("built-in", 0))
+	ms.erase("built-in")
+	var order: Array = ms.keys()
+	order.sort_custom(func(a, b): return ms[a] > ms[b] or (ms[a] == ms[b] and a < b))
 	for f in files:
 		if not ms.has(f):
 			ms[f] = usual
+			order.append(f)
 			if FileAccess.get_file_as_string("res://tests/" + f).contains("get_ticks_"):
 				alone[f] = true
-		if alone.has(f):
-			picked.append(f)
-		else:
-			rest.append(f)
-	if _shard == "alone":
-		return picked
-	var me := _shard.get_slice("/", 0).to_int()
+	var picked: Array = []
 	var sums: Array[int] = []
-	sums.resize(_shard.get_slice("/", 1).to_int())
-	sums[0] = int(ms.get("built-in", 0))
-	rest.sort_custom(func(a, b): return ms[a] > ms[b] or (ms[a] == ms[b] and a < b))
-	picked = []
-	for f in rest:
-		var to := sums.find(sums.min())
-		sums[to] += int(ms[f])
-		if to == me:
+	sums.resize(1 if _shard == "alone" else _shard.get_slice("/", 1).to_int())
+	sums[0] = built_in
+	for f in order:
+		var here := _shard == "alone"
+		if not alone.has(f):
+			var to := sums.find(sums.min())
+			sums[to] += int(ms[f])
+			here = not here and to == _shard.get_slice("/", 0).to_int()
+		if here and files.has(f):
 			picked.append(f)
 	picked.sort()
 	return picked
@@ -344,6 +345,7 @@ func _test_files() -> Array:
 ## Runs the `prefix` methods of one lane file (loaded once, on first use).
 func _run_file(f: String, prefix: String) -> void:
 	var f0 := Time.get_ticks_msec()
+	Ambient.view_biome = 0  # static: a file that draws a map leaves its biome's weather on for the files after it
 	if not _file_objs.has(f):
 		_file_objs[f] = _load_file(f)
 		_file_ms[f] = Time.get_ticks_msec() - f0

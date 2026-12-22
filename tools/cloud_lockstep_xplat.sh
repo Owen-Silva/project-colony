@@ -134,7 +134,7 @@ case "$(uname -s)" in
 	Darwin*) OSN=macos; ZIP=Godot_v4.7.2-stable_macos.universal.zip; G=$GD/Godot.app/Contents/MacOS/Godot ;;
 	*) echo "unknown OS $(uname -s)"; echo "XPLAT BAD"; exit 1 ;;
 esac
-# XPLAT_GODOT=<binary> (tools/cloud_suite.sh): use this Godot; the caller has already imported the tree.
+# XPLAT_GODOT=<binary>: use this Godot; the tree is already imported (after tools/cloud_suite.sh in the same job).
 [ -z "${XPLAT_GODOT:-}" ] || G=$XPLAT_GODOT
 if [ ! -x "$G" ]; then
 	curl -sSL -o "$GD/g.zip" "$REL/$ZIP" || { echo "godot download failed"; echo "XPLAT BAD"; exit 1; }
