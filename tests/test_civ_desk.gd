@@ -307,6 +307,15 @@ static func _words(n: Node) -> String:
 		out += _words(k)
 	return out
 
+## The same word for a standing always has the same colour: every standing from -100 to 100.
+func test_standing_colour_follows_the_word(t) -> void:
+	var want := {"hostile": 2, "cold": 2, "neutral": 0, "friendly": 1, "close": 1}
+	var bad: Array = []
+	for st in range(-100, 101):
+		if preload("res://ui/diplo/civ_view.gd")._tone(st) != want[Diplo.standing_word(st)]:
+			bad.append(st)
+	t.check(bad.is_empty(), "standings whose colour does not match their word: %s" % [bad])
+
 func scene_test_row_stays_lit_and_idle_is_quiet(t) -> void:
 	var s = TC._world()
 	var c := _solo(t, s)

@@ -261,8 +261,9 @@ func _rows(ids: Array) -> void:
 		ln.name = "Line"
 		_tint(ln, int(r[5]))
 
+## The colour goes with the sim's own word for the standing, so the same word never shows in two colours.
 static func _tone(st: int) -> int:
-	return 1 if st >= 25 else (2 if st < 0 else 0)
+	return int({"hostile": 2, "cold": 2, "neutral": 0}.get(Diplo.standing_word(st), 1))
 
 static func _tint(l: Label, tone: int) -> Label:
 	l.add_theme_color_override(&"font_color", [EUI.MUTED, EUI.GOOD, EUI.BAD][tone])
