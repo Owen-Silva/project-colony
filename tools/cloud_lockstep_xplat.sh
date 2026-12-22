@@ -152,6 +152,16 @@
 #   20261222-012244-ac3869), transport only: town seed 14 (28 cmds, end hash 2180852979). Command stream and facts are
 #   the same as in both parents' files; against lane/lv-port's file only the transport part moved. The other four
 #   replayed ok unchanged in the same run; recorder_match diff=0, script errors 0)
+#   Re-recorded 12-22 on lane/wave-a2 43e559c8 (runs 20261222-030222-b43fa9, 20261222-030251-a0d4fe, 20261222-030317-2ea500,
+#   transport 20261222-023504-700669): lane econ-food's rules moved the four chartered fixtures. The News module saves
+#   the food watch (food_r, food_low) from the first day of every charter; in a citizens town the food a family buys is
+#   its own, and the state office trades stored meals at the market's rate. Proof it was only that merge: each merge
+#   commit of the branch replayed (run 20261222-030200-a8dea6): towers-grow's still matches the old files, econ-food's
+#   8641695f gives the new hashes, play-fix, pacts-3, notable and the tip give the same. START=town seed 3 200 min
+#   = fixture_town_3 (50866 cmds, end hash 259184321, pop 91), START=cit_town seed 11 60 min = fixture_cit_town_11
+#   (end hash 771501273, pop 37), army = end hash 2816847680 at tick 9000, transport town seed 14 (28 cmds, end hash
+#   4117746694). Command streams identical, only hashes moved; survival fixture_11 and pvp on/off replayed ok
+#   unchanged; recorder_match diff=0 on all, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)

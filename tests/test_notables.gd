@@ -47,23 +47,28 @@ class FakeCit extends RefCounted:
 	func household_of(aid: int) -> int:
 		return int(hh_of.get(aid, 0))
 	func owned(hid: int) -> PackedInt32Array:
-		var out := PackedInt32Array()
-		for b in host.blds:
-			if int(b.own) == hid:
-				out.append(int(b.id))
-		return out
+		return host.owned_by(hid)
 
 class FakeColony extends Host.StubColony:
 	var cit = null
 	var agents := {}
-	var blds: Array = []
+	var blds: Array = []               # building id n is blds[n - 1]
+	var _own := {}                     # family -> ids, rebuilt by _day and when a building is added
+	var _own_n := -1
+	func owned_by(hid: int) -> PackedInt32Array:
+		if _own_n != blds.size():
+			_own_n = blds.size()
+			var by := {}
+			for b in blds:
+				if not by.has(int(b.own)):
+					by[int(b.own)] = []
+				by[int(b.own)].append(int(b.id))
+			_own = by
+		return PackedInt32Array(_own.get(hid, []))
 	func cit_agent(aid: int) -> Dictionary:
 		return agents.get(aid, {})
 	func cit_building(bid: int) -> Dictionary:
-		for b in blds:
-			if int(b.id) == bid:
-				return b
-		return {}
+		return blds[bid - 1] if bid > 0 and bid <= blds.size() else {}
 	func cit_building_pos(bid: int) -> Dictionary:
 		return cit_building(bid)
 
@@ -126,6 +131,7 @@ static func _handover(w: Dictionary, fid: int, hid: int) -> int:
 	return int(w.bid)
 
 static func _day(w: Dictionary, n: int = 1) -> void:
+	w.c._own_n = -1                    # a test may have changed an owner
 	for _i in n:
 		w.e.h = int(w.d) * DE.HOURS_PER_DAY
 		w.e.notables.day(int(w.d))
@@ -395,6 +401,12 @@ func test_notables_words(t) -> void:
 			var a: int = 7 + 100 * 9 + 10000 * int(ev) + 1000000 * 3 + 100000000 * own
 			var s: String = nt.news_text(a, 6 * 10000 + 1208)
 			t.check(s.begins_with(N.full_name(7, 9)) and s.ends_with(".") and not s.contains("%"[0] + "s"), s)
+	var dots := 0
+	for sr in 60:                      # "... for running Dale Builders Co." ends with one full stop, not two
+		var s: String = nt.news_text(7 + 100 * 9 + 10000 * int(N.Ev.DIED) + 1000000 * 3, (sr + 1) * 10000)
+		dots += int(s.ends_with("Co.") or s.ends_with("Ltd."))
+		t.check(s.ends_with(".") and not s.ends_with(".."), s)
+	t.check(dots > 0, "some of them end in Co. or Ltd.")
 	t.check(EUI.NEWS_TEXT.size() == DE.NewsKind.size() and DE.NEWS_IDS.size() == DE.NewsKind.size(), "one heading per kind of news")
 	t.check(News.GROUP_OF.has(DE.NewsKind.NOTABLE), "News page group")
 	t.check(DE.NEWS_IDS[DE.NewsKind.NOTABLE] == "notable", "id")
