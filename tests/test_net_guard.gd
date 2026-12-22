@@ -76,10 +76,10 @@ func test_net_guard_hello_types(t) -> void:
 	var r = Rig.new(t, "ng_types")
 	if r.h == null:
 		return
-	var good := {"t": "hello", "proto": Session.PROTO, "ver": Session.game_version(), "code": r.h.code,
-		"key": "guard-types-key-0123456789"}
+	var who := "guard-types-key-0123456789"
+	var good: Dictionary = r.hello(who, r.h.code)
 	var odd: Array = [5, [], {}, null, true]
-	for field in ["proto", "ver", "key", "code"]:
+	for field in ["proto", "ver", "pub"]:
 		for v in odd:
 			var m: Dictionary = good.duplicate()
 			m[field] = v
@@ -88,11 +88,10 @@ func test_net_guard_hello_types(t) -> void:
 			x.say(m)
 			r.pump(func(): return x.why() != "" or x.closed(), 3000)
 			t.check(x.why() != "", "hello with %s = %s is refused: '%s'" % [field, str(v), x.why()])
-	var y = r.raw()
-	r.pump(func(): return y.open(), 3000)
-	good["claim"] = [1]
-	y.say(good)
-	r.pump(func(): return not y.got.is_empty(), 3000)
+	for v in odd:
+		var z = r.knock(who, "", {"code": v})
+		t.check(z.why() == Session.WRONG_CODE, "a code = %s is a wrong one: '%s'" % [str(v), z.why()])
+	var y = r.knock(who, r.h.code, {"claim": [1]})
 	t.check(y.why() == "" and not y.got.is_empty() and y.got[0].t == "who", "an odd claim is no claim: %s" % [y.got])
 	for v in odd:
 		y.got.clear()

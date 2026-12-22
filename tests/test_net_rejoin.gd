@@ -4,7 +4,6 @@ extends RefCounted
 
 const Rig = preload("res://tests/net_rig.gd")
 const Session = preload("res://net/session.gd")
-const WorldMp = preload("res://net/world_mp.gd")
 
 const SAM := "rejoin-sam-key-0123456789abcdef"
 const BOB := "rejoin-bob-key-0123456789abcdef"
@@ -26,7 +25,7 @@ func test_net_rejoin_limit(t) -> void:
 	r.leave(c2)
 	var bob = r.join(BOB, "Bob")
 	t.check(r.inside(bob), "nobody else has to: '%s'" % r.ended(bob))
-	var kh := WorldMp.key_hash(SAM)
+	var kh: String = Session.PlayerId.labelled(SAM).id
 	var times: Array = r.h._join_log[kh]
 	t.check(times.size() == Session.JOINS_MAX, "a refused try does not make the wait longer: %d" % times.size())
 	times[0] = int(times[0]) - Session.JOINS_SPAN_MS   # as if the time had passed

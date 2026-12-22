@@ -179,9 +179,9 @@ func test_mp_claim_websocket_happy_path(t) -> void:
 	t.check(h.claim_info(1).is_empty() and String(h.players_info()[1].get("claim", "")) == "", "the claim is used up")
 	var disk = WorldMp.new()
 	disk.open(mp)
-	t.check(disk.pid_of(WorldMp.key_hash(NEW_KEY)) == 1 and disk.pid_of(WorldMp.key_hash(SAM_KEY)) == -1,
+	t.check(disk.pid_of(Session.PlayerId.labelled(NEW_KEY).id) == 1 and disk.pid_of(Session.PlayerId.labelled(SAM_KEY).id) == -1,
 		"mp.json: the new key owns colony 1, the old one nothing")
-	t.check(disk.was_moved(WorldMp.key_hash(SAM_KEY)) and disk.claims.is_empty(), "mp.json: old key moved, no claims left")
+	t.check(disk.was_moved(Session.PlayerId.labelled(SAM_KEY).id) and disk.claims.is_empty(), "mp.json: old key moved, no claims left")
 	# The old PC: refused with the reason, with or without the invite code.
 	for code in ["", h.code]:
 		var w := _refused([h, c], url, SAM_KEY, code, "")
@@ -269,7 +269,7 @@ func test_mp_claim_websocket_wrong_expired_replaced_cancelled(t) -> void:
 	t.check(h.claim_info(1).is_empty() and String(h.players_info()[1].claim) == "", "nothing shows after cancel")
 	t.check(h.cancel_claim(1) == "That colony has no claim code.", "cancel twice: '%s'" % h.cancel_claim(1))
 	t.check(_refused([h], url, NEW_KEY, "", c3) == WRONG, "a cancelled code is refused")
-	t.check(h.wm.pid_of(WorldMp.key_hash(NEW_KEY)) == -1 and h.ls.sim.players.size() == 2, "no refusal took a colony")
+	t.check(h.wm.pid_of(Session.PlayerId.labelled(NEW_KEY).id) == -1 and h.ls.sim.players.size() == 2, "no refusal took a colony")
 	# Sam's own PC is untouched.
 	var c = _client(SAM_KEY)
 	var pr := Probe.new(c)
@@ -311,7 +311,7 @@ func test_mp_claim_websocket_host_banned_taken(t) -> void:
 	t.check(_refused(all, url, SAM_KEY, "", cb) == "You can't join this world", "a banned key can't claim")
 	t.check(_refused(all, url, ANN_KEY, "", cb) == TAKEN, "Ann (colony 3) can't take Bob's colony too")
 	t.check(String(h.claim_info(2).get("code", "")) == cb, "the refusals left Bob's claim pending")
-	t.check(h.wm.pid_of(WorldMp.key_hash(BOB_KEY)) == 2 and h.wm.pid_of(WorldMp.key_hash(ANN_KEY)) == 3, "locks unchanged")
+	t.check(h.wm.pid_of(Session.PlayerId.labelled(BOB_KEY).id) == 2 and h.wm.pid_of(Session.PlayerId.labelled(ANN_KEY).id) == 3, "locks unchanged")
 	_close(all)
 
 # --- mp.json ------------------------------------------------------------------------------------------------------
@@ -322,22 +322,22 @@ func test_mp_claim_world_mp_keeps_pending_claims(t) -> void:
 	var a = WorldMp.new()
 	a.open(path)
 	a.set_code("ABCD-EFGH")
-	var sam := WorldMp.key_hash(SAM_KEY)
-	var bob := WorldMp.key_hash(BOB_KEY)
-	var nk := WorldMp.key_hash(NEW_KEY)
+	var sam: String = Session.PlayerId.labelled(SAM_KEY).id
+	var bob: String = Session.PlayerId.labelled(BOB_KEY).id
+	var nk: String = Session.PlayerId.labelled(NEW_KEY).id
 	a.lock(sam, 1)
 	a.lock(bob, 2)
-	a.lock(WorldMp.key_hash(ANN_KEY), 3)
-	a.ban(WorldMp.key_hash(ODD_KEY))
+	a.lock(Session.PlayerId.labelled(ANN_KEY).id, 3)
+	a.ban(Session.PlayerId.labelled(ODD_KEY).id)
 	a.set_claim(1, "KLMN-PQRS", 1000)
 	a.set_claim(2, "TUVW-XYZ2", 1000)
 	a.take_claim(2, nk)                       # Bob moved to a new PC
 	var b = WorldMp.new()
 	b.open(path)
 	t.check(b.code == "ABCD-EFGH" and b.created == a.created, "code and created kept")
-	t.check(b.pid_of(sam) == 1 and b.pid_of(nk) == 2 and b.pid_of(bob) == -1 and b.pid_of(WorldMp.key_hash(ANN_KEY)) == 3,
+	t.check(b.pid_of(sam) == 1 and b.pid_of(nk) == 2 and b.pid_of(bob) == -1 and b.pid_of(Session.PlayerId.labelled(ANN_KEY).id) == 3,
 		"locks kept: %s" % [b.players])
-	t.check(b.is_banned(WorldMp.key_hash(ODD_KEY)) and b.banned.size() == 1, "ban kept")
+	t.check(b.is_banned(Session.PlayerId.labelled(ODD_KEY).id) and b.banned.size() == 1, "ban kept")
 	t.check(b.claims.size() == 1 and b.claims.has(1), "the pending claim is kept (pid as int): %s" % [b.claims])
 	t.check(String(b.claim_of(1, 1000).get("code", "")) == "KLMN-PQRS" and int(b.claim_of(1, 1000).expires) == 1000 + WorldMp.CLAIM_TTL,
 		"claim kept: %s" % [b.claim_of(1, 1000)])
@@ -353,8 +353,8 @@ func test_mp_claim_world_mp_keeps_pending_claims(t) -> void:
 func test_mp_claim_old_mp_json_loads(t) -> void:
 	var path: String = t.tmp_dir + "claim_old/mp.json"
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
-	var sam := WorldMp.key_hash(SAM_KEY)
-	var bad := WorldMp.key_hash(ODD_KEY)
+	var sam: String = Session.PlayerId.labelled(SAM_KEY).id
+	var bad: String = Session.PlayerId.labelled(ODD_KEY).id
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string(JSON.stringify({"code": "WXYZ-2345", "players": {sam: 1}, "banned": [bad], "created": 1700000000}))
 	f.close()

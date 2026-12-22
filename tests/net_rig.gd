@@ -7,6 +7,7 @@ const Sim = preload("res://sim/sim.gd")
 const Session = preload("res://net/session.gd")
 const Ports = preload("res://tests/net_ports.gd")
 
+const NO_CODE := "none"   # client(), join(): send no invite code ("" = the host's)
 const HOST_KEY := "rig-host-key-0123456789abcdef"
 
 var t
@@ -81,14 +82,16 @@ func turns(n: int, ms := 8000) -> bool:
 	return pump(func(): return h.ls.turn >= goal, ms)
 
 ## A real client on its way in. Its end reason is in ended(c).
-func client(key: String, name: String, code := ""):
+## `old`: the old key this player had before signed joins.
+func client(key: String, name: String, code := "", old := ""):
 	var c = Session.new()
 	c.log_lines = false
 	c.key_override = key
+	c.old_key_override = old
 	c.ls.pace = false
 	c.set_meta("ended", "")
 	c.ended.connect(func(w): c.set_meta("ended", w))
-	var err: String = c.start_join(url, code if code != "" else h.code, name, "")
+	var err: String = c.start_join(url, "" if code == NO_CODE else code if code != "" else h.code, name, "")
 	t.check(err == "", "%s starts to join: '%s'" % [name, err])
 	clients.append(c)
 	return c
@@ -100,8 +103,8 @@ func ended(c) -> String:
 func inside(c) -> bool:
 	return c.ls.sim != null and ended(c) == ""
 
-func join(key: String, name: String, code := ""):
-	var c = client(key, name, code)
+func join(key: String, name: String, code := "", old := ""):
+	var c = client(key, name, code, old)
 	pump(func(): return inside(c) or ended(c) != "", 8000)
 	return c
 
@@ -115,6 +118,28 @@ func raw() -> Raw:
 	r.ws.connect_to_url(url)
 	raws.append(r)
 	return r
+
+## The hello a player with this label sends.
+func hello(key: String, code := "") -> Dictionary:
+	return {"t": "hello", "proto": Session.PROTO, "ver": Session.game_version(), "code": code, "pub": Session.PlayerId.labelled(key).pub}
+
+## A new Raw that has said m (a hello) and has the host's first answer.
+func greet(m: Dictionary) -> Raw:
+	var x := raw()
+	pump(func(): return x.open(), 3000)
+	x.say(m)
+	pump(func(): return not x.got.is_empty() or x.closed(), 3000)
+	return x
+
+## greet(), then the right proof: x.got holds only what the host said after it.
+func knock(key: String, code := "", extra := {}) -> Raw:
+	var x := greet(hello(key, code).merged(extra, true))
+	if not x.got.is_empty() and String(x.got[0].t) == "prove":
+		var nonce: String = x.got[0].nonce
+		x.got.clear()
+		x.say(Session.PlayerId.labelled(key).proof(nonce, "127.0.0.1"))
+		pump(func(): return not x.got.is_empty() or x.closed(), 3000)
+	return x
 
 ## The host's row for the player with this name ({} = none).
 func row(name: String) -> Dictionary:

@@ -271,17 +271,17 @@ try:
         fails.append("mp.json: %d keys on colony 0, %d linked (wanted 2, 1)" % (z, len(mp.get("linked", {}))))
 except Exception as ex:
     fails.append("mp.json unreadable: %s" % ex)
-# no player key in any log
-keys = []
-for kf in glob.glob(os.path.join(ud, "player_key*.txt")):
-    k = open(kf).read().strip()
-    if len(k) >= 16:
-        keys.append(k)
-print("GATE key files checked: %d" % len(keys))
-if len(keys) < 3:
-    fails.append("found %d key files (wanted 3: server/a, b, c)" % len(keys))
+# no player key in any log: not one line of a private key, no old key, no signature (512 hex digits)
+keys, nk = [], 0
+for kf in glob.glob(os.path.join(ud, "player_id*.key")) + glob.glob(os.path.join(ud, "player_key*.txt")):
+    ls_ = [x.strip() for x in open(kf) if len(x.strip()) >= 16 and not x.startswith("-----")]
+    nk += 1 if ls_ else 0
+    keys += ls_
+print("GATE key files checked: %d" % nk)
+if nk < 3:
+    fails.append("found %d key files (wanted 3: server/a, b, c)" % nk)
 for name, t in L.items():
-    if any(k in t for k in keys):
+    if any(k in t for k in keys) or re.search("[0-9a-f]{512}|PRIVATE KEY", t):
         fails.append("a player key appears in %s.log" % name)
 for f in fails:
     print("GATE fail: " + f)

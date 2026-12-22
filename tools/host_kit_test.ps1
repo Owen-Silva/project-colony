@@ -47,6 +47,13 @@ $hold.Stop()
 Check 'then starts by itself' (Wait-Lines $up 3 90) ''
 $r = Kit @('-Stop'); Check 'stopped again' ($r.Code -eq 0 -and $h.WaitForExit(15000)) $r.Out
 
+# Lane net-key: the server's own address and the old keys switch.
+Check 'no address set: it says so' ((Lines 'No address is set') -ge 1) ''
+$r = Kit @('-Setup', '-Unattended', '-Address', 'not an address'); Check 'a wrong address is refused' ($r.Code -eq 1 -and $r.Out -match 'That is not an address') $r.Out
+$r = Kit @('-Setup', '-Unattended', '-Address', 'wss://Play.Example.org/, b.example.org', '-OldKeys', 'off'); Check 'address and old keys are saved' ($r.Code -eq 0 -and $r.Out -match 'Saved') $r.Out
+$r = Kit @('-Status'); Check 'status shows the address' ($r.Out -match 'Address: play\.example\.org,b\.example\.org') $r.Out
+$no = Lines 'No address is set'
+
 # Start with Windows: the task, run as at boot (S4U: nobody signed in, no window).
 $r = Kit @('-AtBoot', '-Unattended'); $task = Get-ScheduledTask -TaskName 'Project Colony Server' -ErrorAction SilentlyContinue
 Check 'the start with Windows is set' ($r.Code -eq 0 -and $task) $r.Out
@@ -54,6 +61,9 @@ if ($task) {
     Check 'at startup, no time limit, on battery too' ($task.Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' -and $task.Settings.ExecutionTimeLimit -eq 'PT0S' -and -not $task.Settings.StopIfGoingOnBatteries -and "$($task.Principal.LogonType)" -eq 'S4U') "$($task.Settings.ExecutionTimeLimit) $($task.Principal.LogonType)"
     Start-ScheduledTask -TaskName 'Project Colony Server'
     Check 'the task starts the server' (Wait-Lines $up 4 120) (Get-Content $HostLog -Tail 5 | Out-String)
+    $mp = Get-Content (Join-Path $env:APPDATA "Godot\app_userdata\Project Colony\worlds\$World\mp.json") -Raw
+    $cmd = (Get-CimInstance Win32_Process -Filter "Name='ProjectColony.exe'" | Select-Object -First 1).CommandLine
+    Check 'the server got both' ($cmd -match '--address=play\.example\.org,b\.example\.org' -and $cmd -match '--old-keys=off' -and $mp -match '"old_off": *true' -and (Lines 'No address is set') -eq $no) "$cmd"
     $r = Kit @('-Status'); Check 'status sees it' ($r.Out -match 'RUNNING since' -and $r.Out -match 'Starts with Windows: yes') $r.Out
     if (Server) { Stop-Process -Id (Server).Id -Force }
     Check 'the task brings a killed server back' (Wait-Lines $up 5 120) ''

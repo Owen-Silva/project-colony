@@ -5,13 +5,16 @@
 #   -Status          is it running, the invite code, the newest backups
 #   -Restore         pick a backup and put it back (the server must be stopped)
 #   -AtBoot / -NotAtBoot   start with Windows, before anyone signs in / undo that (asks for administrator)
-#   -Setup           choose the game file and the world again
+#   -Setup           choose the game file, the world and the address friends join through again
+#   -Address A[,B]   that address without a question, e.g. play.example.org ("none" = no address)
+#   -OldKeys off|on  off: a colony still on a player key from before signed joins needs a claim code
 # Settings are in host.json and logs in logs\, both next to this script. Windows PowerShell 5.1, plain ASCII.
 param(
     [switch]$Stop, [switch]$Status, [switch]$Restore, [switch]$AtBoot, [switch]$NotAtBoot, [switch]$Setup,
     [switch]$Unattended,          # no questions (the task at boot, tests)
     [string]$Backup = '',         # -Restore: which one (a name or "latest") instead of asking
     [string]$Exe = '', [string]$World = '', [int]$Port = 0,
+    [string]$Address = '', [ValidateSet('', 'on', 'off')][string]$OldKeys = '',
     [string]$User = ''            # -AtBoot: who the server runs as (kept across the administrator prompt)
 )
 $ErrorActionPreference = 'Stop'
@@ -58,6 +61,37 @@ function Pick([string]$title, $items, [scriptblock]$show) {
     }
 }
 
+# "wss://Play.Example.org/, b.example.org" -> "play.example.org,b.example.org". $null = one of them is no address.
+function Clean-Address([string]$text) {
+    $all = @()
+    foreach ($a in $text.Split(',')) {
+        $a = ($a.Trim().ToLower() -replace '^(wss?|https?)://', '') -replace '[/?].*$', ''
+        if ($a -eq '') { continue }
+        if ($a -notmatch '^(\[[0-9a-f:.]+\]|[a-z0-9_-]+(\.[a-z0-9_-]+)*)(:[0-9]{1,5})?$') { return $null }
+        $all += $a
+    }
+    return ($all -join ',')
+}
+
+# The address friends join through: a proof a player made for another server is refused only when the server knows its own.
+function Set-Address($c, [bool]$again) {
+    $new = $null -eq $c.PSObject.Properties['address']      # (a host.json from before there was one)
+    if ($new) { $c | Add-Member address '' }
+    if ($null -eq $c.PSObject.Properties['oldKeys']) { $c | Add-Member oldKeys '' }
+    if ($OldKeys) { $c.oldKeys = $OldKeys }
+    if ($Address) {
+        $a = if ($Address -eq 'none') { '' } else { Clean-Address $Address }
+        if ($null -eq $a) { throw "That is not an address: $Address. Give a name like play.example.org." }
+        $c.address = $a
+    } elseif (($again -or $new) -and -not $Unattended -and -not $Restore) {
+        do {
+            $a = Clean-Address (Read-Host 'The address friends join through, like play.example.org (the public hostname of your tunnel; Enter = none)')
+            if ($null -eq $a) { Write-Host 'That is not an address.' }
+        } while ($null -eq $a)
+        $c.address = $a
+    }
+}
+
 function Get-Setup([bool]$again) {
     $c = Read-Config
     if ($null -eq $c) { $c = [pscustomobject]@{ exe = ''; world = ''; port = 41730 } }
@@ -78,6 +112,7 @@ function Get-Setup([bool]$again) {
         if ($all.Count -eq 0) { throw 'There is no world on this PC yet. Open the game, make a world, save, close the game, then try again.' }
         $c.world = (Pick 'Which world is the friends server?' $all { param($w) '{0}   (last played {1:yyyy-MM-dd HH:mm})' -f $w.Name, $w.When }).Id
     }
+    Set-Address $c $again
     $c | ConvertTo-Json | Set-Content $ConfigFile -Encoding UTF8
     return $c
 }
@@ -161,7 +196,11 @@ function Start-Host {
                 $log = Join-Path $LogDir ('server-{0}.log' -f (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'))
                 $err = $log -replace '\.log$', '.err.log'
                 Say "Starting the server (world $($c.world))..."
-                $p = Start-Process -FilePath $c.exe -ArgumentList @('--headless', '--', '--server', ('"{0}"' -f $c.world), "--port=$($c.port)") `
+                $opts = @('--headless', '--', '--server', ('"{0}"' -f $c.world), "--port=$($c.port)")
+                if ($c.address) { $opts += "--address=$($c.address)" }
+                else { Say 'No address is set, so the server can not tell a join made for another server. Change Game Or World.cmd sets it.' }
+                if ($c.oldKeys) { $opts += "--old-keys=$($c.oldKeys)" }
+                $p = Start-Process -FilePath $c.exe -ArgumentList $opts `
                     -WorkingDirectory (Split-Path -Parent $c.exe) -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden -PassThru
                 [void]$p.Handle     # (without this Windows PowerShell forgets the exit code)
                 $told = $false
@@ -223,6 +262,9 @@ function Show-Status {
     } else { Write-Host 'NOT RUNNING' }
     $b = Get-Backups $c
     Write-Host "World: $($c.world)"
+    Write-Host "Address: $(if ($c.address) { $c.address } else { 'none set' })"
+    $old = Last-Line (Newest-Log) 'still on an old player key'
+    if ($old) { Write-Host ('At the last start, ' + ($old -replace '^Project Colony server: ', '')) }
     Write-Host "Backups: $($b.Count)"
     $b | Select-Object -First 5 | ForEach-Object { Write-Host "  $($_.Name)" }
     if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Write-Host 'Starts with Windows: yes' } else { Write-Host 'Starts with Windows: no' }
@@ -292,7 +334,7 @@ try {
     elseif ($Restore) { $rc = Restore-Backup }
     elseif ($AtBoot) { $rc = Set-AtBoot $true }
     elseif ($NotAtBoot) { $rc = Set-AtBoot $false }
-    elseif ($Setup) { [void](Get-Setup $true); Write-Host 'Saved.' }
+    elseif ($Setup) { [void](Get-Setup (-not ($Address -or $OldKeys))); Write-Host 'Saved. It counts from the next start of the server.' }
     else { $rc = Start-Host }
 } catch {
     Say "Problem: $($_.Exception.Message)"

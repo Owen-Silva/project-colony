@@ -10,9 +10,6 @@ const SAM2 := "admin-sam-new-key-0123456789ab"
 const BOB := "admin-bob-key-0123456789abcdef"
 const ANN := "admin-ann-key-0123456789abcdef"
 
-static func _hello(key: String, code: String) -> Dictionary:
-	return {"t": "hello", "proto": Session.PROTO, "ver": Session.game_version(), "key": key, "code": code}
-
 ## B5: a ban ends every code the banned player may know; friends with a colony never notice.
 func test_net_admin_ban_changes_the_code(t) -> void:
 	var r = Rig.new(t, "na_ban")
@@ -26,10 +23,7 @@ func test_net_admin_ban_changes_the_code(t) -> void:
 	t.check(r.h.new_claim(pid) == "" and r.h.new_claim(bob_pid) == "", "claim codes for both")
 	var claim: String = r.h.claim_info(pid).code
 	var old: String = r.h.code
-	var x = r.raw()   # someone (Sam's second window, say) is picking names on the old code
-	r.pump(func(): return x.open(), 3000)
-	x.say(_hello(ANN, old))
-	r.pump(func(): return not x.got.is_empty(), 3000)
+	var x = r.knock(ANN, old)   # someone (Sam's second window, say) is picking names on the old code
 	var said: Array = []
 	r.h.status.connect(func(line): said.append(String(line)))
 	t.check(r.h.ban(pid) == "", "ban Sam")
@@ -42,11 +36,7 @@ func test_net_admin_ban_changes_the_code(t) -> void:
 	t.check(r.ended(sam) == "You can't join this world", "Sam is out: '%s'" % r.ended(sam))
 	t.check(x.why().contains("invite code changed"), "names half picked on the old code: '%s'" % x.why())
 	r.leave(sam)
-	for m in [_hello(SAM2, old), _hello(SAM2, "").merged({"claim": claim})]:
-		var y = r.raw()
-		r.pump(func(): return y.open(), 3000)
-		y.say(m)
-		r.pump(func(): return not y.got.is_empty(), 3000)
+	for y in [r.knock(SAM2, old), r.knock(SAM2, "", {"claim": claim})]:
 		t.check(y.why() != "", "a new key with an old code is refused: '%s'" % y.why())
 	r.leave(bob)
 	r.wait(200)
@@ -79,7 +69,7 @@ func test_net_admin_messages_from_others(t) -> void:
 	t.check(r.inside(owen) and r.inside(sam), "the admin and Sam are in")
 	var x = r.raw()
 	r.pump(func(): return x.open(), 3000)
-	x.say(_hello(ANN, r.h.code))
+	x.say(r.hello(ANN, r.h.code))
 	r.pump(func(): return not x.got.is_empty(), 3000)
 	r.wait(300)
 	var seen := [0]
