@@ -9,6 +9,7 @@ extends SceneTree
 ##       --hold=S (lane server-prep): stays in the world S seconds first; the OK line then ends with
 ##       "held=.. ticks=<first>-><last> gap_ms=<longest time the world stood still>", and a connection that ends early
 ##       prints "CHECK BAD ended after <s> s: <what the player reads>". --ver=X joins as a game of version X.
+##       --host=NAME (lane net-key): dials ws://NAME:P instead of 127.0.0.1. --log: prints the session's own log lines.
 ##   godot --headless --path . -s tools/server_join_check.gd -- --spawn=<id> --port=P [--timeout=S]
 ##       the title's Run as server path: starts the server like main.run_server does (main.server_args +
 ##       OS.create_process, no console), joins it (retrying while it starts), asks it to stop as its admin and waits
@@ -81,14 +82,14 @@ func _join() -> void:
 		net.close()
 		net.queue_free()
 	net = Session.new()
-	net.log_lines = false
+	net.log_lines = opts.has("log")
 	root.add_child(net)
 	net.attached.connect(_attached)
 	net.ended.connect(_ended)
 	net.need_names.connect(_need_names)
 	net.names_refused.connect(_names_refused)
 	net.admin_note.connect(_admin_note)
-	var err: String = net.start_join("ws://127.0.0.1:%d" % int(opts.port), String(opts.get("code", "")),
+	var err: String = net.start_join("ws://%s:%d" % [String(opts.get("host", "127.0.0.1")), int(opts.port)], String(opts.get("code", "")),
 		String(opts.get("name", "Checker")))
 	if err != "":
 		_done("CHECK BAD join: %s" % err, 1)
