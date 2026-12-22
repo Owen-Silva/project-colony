@@ -504,7 +504,7 @@ func test_ui_left_one_of_a_good(t) -> void:
 		var nm := String(Defs.RES_NAMES[r])
 		t.check(Contract.amount(1, r) == String(one.get(nm, "1 " + nm)), "one of %s: %s" % [nm, Contract.amount(1, r)])
 		t.check(Contract.amount(2, r) == "2 " + nm, "two of %s: %s" % [nm, Contract.amount(2, r)])
-		t.check(one.has(nm) or not nm.ends_with("s") or nm in ["glass"], "%s is a plural with no word for one" % nm)
+		t.check(one.has(nm) or not nm.ends_with("s") or nm in ["glass", "electronics"], "%s is a plural with no word for one" % nm)
 	t.check(Contract.cost_text({"planks": 1, "logs": 2, "bricks": 1}) == "1 plank, 2 logs, 1 brick", Contract.cost_text({"planks": 1, "logs": 2, "bricks": 1}))
 	# every row of the Build dock and the picker: no "1 planks" in any price
 	for e in Contract.picker_catalog():
@@ -553,7 +553,7 @@ func scene_test_ui_words_messages_no_name_before_we_meet(t) -> void:
 	s.events.clear()
 	s.event_to.clear()
 	s.event(line)
-	m._process(0.016)
+	m._process(0.3)                    # the HUD reads the messages four times a second
 	t.check(m.hud._toast_label.text.contains(bn), "after we meet: '%s'" % m.hud._toast_label.text)
 	t.check(String(TradeScreen.news_lines(s)[0].text).contains(bn), "after we meet, the News tab names it")
 	m.queue_free()

@@ -430,7 +430,8 @@ func test_levels_view_new_game_asks_for_no_locked_art(t) -> void:
 		if String(k).contains("@"):
 			Inv._icons.erase(k)          # an earlier test's level icons must not hide an ask
 	aset.levels._want.clear()
-	var s = Sim.new_game(4343)
+	var s = Sim.new()
+	s.new_game(4343)
 	var dock = BuildDock.new()
 	t.root.add_child(dock)
 	dock.refresh(s)

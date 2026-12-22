@@ -367,7 +367,7 @@ func scene_test_map_click_wall_beside_a_squad(t) -> void:
 	var sq: int = _mine(rig)[0]
 	c.tech.unlock_all(true)
 	var p := AS._spot(c, "campfire")
-	t.check(p.x >= 0 and c.walls.place(p.x, p.y, "stone_wall", AD.player_faction(0), 0) != 0, "fixture: a stone wall at %s" % p)
+	t.check(p.x >= 0 and c.walls.place(p.x, p.y, "stone_wall", AD.player_faction(0), 0) == "", "fixture: a stone wall at %s" % p)
 	t.check(m.map_view.can_place(), "this zoom opens things")
 	var mid := Vector2(p) + Vector2(0.5, 0.5)
 	var insp = m.army_overlay.inspector
