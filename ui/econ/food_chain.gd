@@ -24,7 +24,7 @@ static func missing(sim, s: Dictionary) -> Dictionary:
 	if sim == null or not m.has("short_bp") or not m.has("supply"):
 		return {}
 	var c = Contract.colony(sim)
-	if c == null or not "econ" in c or c.econ == null:
+	if c == null or not "stock" in c or not "econ" in c or c.econ == null:     # a stand-in colony (tests): nothing to read
 		return {}
 	if int(m.short_bp[DE.GOOD_IDS.find("bread")]) < SHORT_BP:
 		return {}
