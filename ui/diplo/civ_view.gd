@@ -54,6 +54,7 @@ var _seen: Array = []
 var _live: Array = []         # cards with something that moves
 var _ask := []                # [paper id, term] whose Break was pressed once
 var _rest := {}               # paper id (0 = a new offer) -> msec
+var again := false            # drawn again at the desk's next frame
 var _ver := -2
 
 func _init(parent: Control) -> void:
@@ -127,6 +128,8 @@ func close() -> void:
 	box.visible = false
 	EUI.clear(list)
 	forget()
+	again = false
+	form.again = false
 
 func forget() -> void:
 	_rows_seen = []
@@ -177,9 +180,14 @@ func offer_stop() -> String:
 			return no
 	return ""
 
+## Does the page wait to be drawn again?
+func due() -> bool:
+	return again or form.again
+
 func refresh() -> void:
 	if sim == null or not box.visible:
 		return
+	again = false
 	if version(sim) != _ver:
 		_ver = version(sim)
 		_rest = {}                   # the sim answered
@@ -230,7 +238,7 @@ func _rows(ids: Array) -> void:
 		b.tooltip_text = String(r[1])
 		GameTheme.set_min(b, Vector2(LEFT_ART - 10, 28))
 		rows_box.add_child(b)
-		b.pressed.connect(func(): select.call_deferred(int(r[0])))
+		b.pressed.connect(select.bind(int(r[0])))
 		rows[int(r[0])] = b
 		var m := MarginContainer.new()
 		m.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -417,11 +425,11 @@ func _btn(parent: Control, c: Dictionary, text: String, nm: String, f: Callable)
 
 func _set_ask(a: Array) -> void:
 	_ask = a
-	refresh.call_deferred()          # not while the pressed button is still sending its signal
+	again = true                     # not while the pressed button is still sending its signal
 
 func _do(id: int, cmd: Dictionary) -> void:
 	if Diplo.answer_refusal(sim, me, cmd) != "":
-		refresh.call_deferred()
+		again = true
 		return
 	_ask = []
 	send.call(cmd)

@@ -42,6 +42,7 @@ var answer_to := 0
 var terms: Array = []         # [{k, s, n, res}] as the command carries them
 var days := 20
 var sends := 0                # tests
+var again := false            # the term rows are drawn again at the next look (the desk's next frame)
 var _open := false
 
 func _init(parent: Control) -> void:
@@ -200,13 +201,14 @@ static func limits(k: int) -> Array:
 	return []
 
 func _build() -> void:
+	again = false
 	EUI.clear(terms_box)
 	for i in terms.size():
 		_term_row(i)
 	refresh()
 
 func _changed() -> void:
-	_build.call_deferred()           # not while the pressed control is still sending its signal
+	again = true                     # not while the pressed control is still sending its signal
 
 func _term_row(i: int) -> void:
 	var q: Dictionary = terms[i]
@@ -312,6 +314,9 @@ func hint_text() -> String:
 
 func refresh() -> void:
 	if not _open or sim == null:
+		return
+	if again:
+		_build()
 		return
 	add_btn.disabled = terms.size() >= Diplo.MAX_TERMS
 	days_n.text = "no end date" if days == 0 else ("1 day" if days == 1 else "%d days" % days)

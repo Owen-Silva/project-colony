@@ -375,7 +375,7 @@ func _process(dt: float) -> void:
 	_t += dt
 	var lt = s.get("letters")
 	if _version(s) != _vd or (int(lt.version) if lt != null else -1) != _vl \
-			or (log_ != null and int(log_.count) != _vp) or CivView.version(s) != _vc:
+			or (log_ != null and int(log_.count) != _vp) or CivView.version(s) != _vc or civs.due():
 		refresh()
 	elif _t >= LIVE_S:
 		_t = 0.0

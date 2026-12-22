@@ -453,7 +453,7 @@ func _build_civ_cards(ids: Array) -> void:
 		var deal := _small_button(v, "Agreements", Vector2.ZERO)
 		deal.name = "Agreements"
 		deal.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		deal.pressed.connect(func(): agreements.emit.call_deferred(int(cid)))
+		deal.pressed.connect(func(): agreements.emit(int(cid)))
 		civ_cards.append(card)
 		_parts.append({"id": int(cid), "name": nm, "tag": tag, "mood": mood, "where": where, "prices": prices, "deal": deal,
 			"offers": o[1], "wants": w[1], "orow": o[0], "wrow": w[0], "o": null, "w": null})
