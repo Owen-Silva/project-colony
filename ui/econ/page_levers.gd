@@ -629,10 +629,11 @@ func _update_tax_gap() -> void:
 	tax_gap.text = t
 	tax_gap.visible = t != ""
 	var sy := sent_y()
-	tax_gap.tooltip_text = ("Revenue - spending - interest a year (the Budget strip's Balance: %s)%s%s. Raise a tax or cut "
-		+ "spending to close it, or borrow.") % [money(bud_bal),
+	tax_gap.tooltip_text = ("Revenue - spending - interest a year (the Budget strip's Balance: %s)%s%s. %s "
+		+ "to close it, or borrow.") % [money(bud_bal),
 		(", with the rates sent but not yet in the closed days: %s" % money(bud_bal + sy)) if sy != 0 else "",
-		(", with the rates not sent yet: %s" % money(g)) if pend else ""]
+		(", with the rates not sent yet: %s" % money(g)) if pend else "",
+		"Tax is high already: cut spending" if preload("res://ui/econ/page_overview.gd").taxes_high(snap) else "Raise a tax or cut spending"]
 
 ## Treasury change a day if tax key moved to v (the same estimates the rows show). The all-classes rate scales the
 ## whole schedule (government.set_tax: class rate x v / headline, capped), so it is modelled that way.

@@ -113,6 +113,8 @@ func test_simp_c_advisor_lines_short(t) -> void:
 	var hist_up := {"infl_bp": [180, 400, 900, 1690], "treasury": [190000000000, 180000000000, 170000000000, 166000000000]}
 	var calm := {"infl_bp": 300, "rate_bp": 500, "treasury": 166000000000, "u_bp": 300, "gdp_growth_bp": 100}
 	var variants: Array = [{"budget": {"in_arrears": true}}, {"budget": {"bal_rate": -4093000000000}},
+		{"budget": {"in_arrears": true}, "tax": 6000}, {"budget": {"bal_rate": -4093000000000}, "tax": 6000},
+		{"hist": hist_up, "tax": 4550},
 		{"budget": {"bal_rate": -409300000}}, {"hist": hist_up}, {"hist": hist_up, "auto": true},
 		{"hist": hist_up, "roles": [{"role": gov_role, "filled": true, "name": "Ada"}]},
 		{"ind": {"infl_bp": 1690}}, {"ind": {"infl_bp": 1690}, "auto": true}, {"ind": {"infl_bp": -1250}},
@@ -122,7 +124,7 @@ func test_simp_c_advisor_lines_short(t) -> void:
 		var ind := calm.duplicate()
 		ind.merge(v.get("ind", {}), true)
 		snaps.append({"ind": ind, "bank": {"rate_bp": int(ind.rate_bp), "auto": bool(v.get("auto", false))},
-			"gov": {"budget": v.get("budget", {})}, "officials": {"roles": v.get("roles", [])},
+			"gov": {"budget": v.get("budget", {}), "tax": {"income": int(v.get("tax", 1500))}, "payroll_day": 1000000}, "officials": {"roles": v.get("roles", [])},
 			"stats": {"days": int(v.get("days", 10)), "hist": v.get("hist", {})}})
 	var n := 0
 	for sn in snaps:

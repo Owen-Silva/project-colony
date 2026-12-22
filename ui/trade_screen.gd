@@ -243,7 +243,7 @@ func refresh(p_sim) -> void:
 		_ver = int(tr.version)
 		_civ_tick = t
 	var ds: Array = tr.deals
-	if ds.size() != _deal_n or (not ds.is_empty() and not is_same(ds.back(), _deal_last)):
+	if ds.size() != _deal_n or tr.met.size() != _news_met or (not ds.is_empty() and not is_same(ds.back(), _deal_last)):
 		_build_deal_rows(p_sim)
 	var ns: Array = tr.news
 	if ns.size() != _news_n or tr.met.size() != _news_met or (not ns.is_empty() and not is_same(ns.back(), _news_last)) \
@@ -468,7 +468,7 @@ func _fill_civ_cards(s) -> void:
 		var alive := bool(d.get("alive", true))
 		(p.name as Label).text = String(d.get("name", ""))
 		(p.tag as Label).text = ("coin" if bool(d.get("coin", false)) else "barter") if alive else "gone"
-		var cause := String(d.get("cause", ""))
+		var cause := Contract.hide_unmet(s, String(d.get("cause", "")))   # "buying grain from <a civ I may not know>"
 		if alive:
 			(p.mood as Label).text = cause if cause != "" else _cap(String(d.get("mood", "")))
 			(p.where as Label).text = where_text(d)
@@ -514,7 +514,7 @@ func _deal_row(s, d: Dictionary) -> Control:
 	h.clip_contents = true
 	h.mouse_filter = Control.MOUSE_FILTER_PASS
 	deals_box.add_child(h)
-	var who := Trade.civ_name(s, int(d.get("civ", -1)))
+	var who := Contract.civ_title(s, int(d.get("civ", -1)))
 	h.tooltip_text = "%s: %s" % [who, Trade.deal_text(d)]
 	var when := _label(h, when_text(s, int(d.get("tick", 0))), DIM)
 	GameTheme.set_min(when, Vector2(_w.when, 0))
