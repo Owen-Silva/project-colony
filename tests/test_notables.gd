@@ -483,9 +483,9 @@ func test_notables_real_town(t) -> void:
 	var f := _firms(w, 12)
 	var hids: PackedInt32Array = c.cit.hh.ids()
 	var k := 0
-	for b in c.buildings:                           # a few families own a house's worth: only they can be asked
-		if bool(b.done) and k < mini(8, hids.size()):
-			c.cit._set_owner(int(b.id), hids[k])
+	for b in c.buildings:                           # the town's owning families all have companies: give public buildings to
+		if bool(b.done) and int(b.get("own", 0)) == 0 and k < mini(4, hids.size()):     # the newest families, who have none
+			c.cit._set_owner(int(b.id), hids[hids.size() - 1 - k])
 			k += 1
 	e.sim = s
 	e.notables.day(int(e.h) / DE.HOURS_PER_DAY)

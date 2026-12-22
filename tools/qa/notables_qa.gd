@@ -124,7 +124,7 @@ func _run() -> void:
 			break
 	for r in n.live():
 		print("NOTQA WHO %s: %s, family %d, worth %d, since day %d" % [n.name_of(r), n.title_of(r), int(r.cr), int(r.w), int(r.d)])
-	print("NOTQA DAY %d, %d records" % [int(c.econ.h) / DE.HOURS_PER_DAY, n.recs.size()])
+	_recs(c, n)
 	check(n.live().size() > 0 and int(n.live()[0].w) > 0, "the first one's family has a worth")
 	check(n.live().size() >= 3, "%d people are known by name" % n.live().size())
 	if n.live().is_empty():
@@ -147,6 +147,7 @@ func _run() -> void:
 	# Two quarters on: the worth line is drawn.
 	await ff(2 * DE.QUARTER_DAYS * DE.HOURS_PER_DAY * DE.HOUR_TICKS)
 	await _frames(40)
+	_recs(c, n)
 	var top: Dictionary = n.live()[0]
 	await click(page.rows[int(top.id)])
 	check((top.ws as Array).size() >= 2 and page.chart.visible, "worth line of %d samples" % (top.ws as Array).size())
@@ -172,12 +173,23 @@ func _run() -> void:
 	check(ppl.list_box.is_visible_in_tree() and ppl.detail.visible and not page.detail.visible, "back to Families")
 	_finish()
 
+## Every name so far: when and why, in one line each.
+func _recs(c, n) -> void:
+	print("NOTQA DAY %d, %d records" % [int(c.econ.h) / DE.HOURS_PER_DAY, n.recs.size()])
+	for r in n.recs:
+		print("NOTQA REC day %d st %d run %d own %d top %d rich %d firm %d equity %d: %s, %s" % [int(r.d), int(r.st),
+			int(r.run), int(r.own), int(r.top), int(r.rich), int(r.fid), c.econ.firms.equity(int(r.fid)), n.name_of(r), n.title_of(r)])
+
 ## The tooltip on the map names them.
 func _hover(a: Dictionary, n, r: Dictionary) -> void:
 	await key(KEY_ESCAPE)
 	check(not main.cit_ui.people.is_open(), "Esc closes People")
+	var was := {}
+	for o in main.selection._col().agents:          # alone on the street: a crowd shares the spot at their door
+		was[int(o.id)] = o.inside
+		o.inside = true
 	a.inside = false
-	s.hero_x = int(a.x)
+	s.hero_x = int(a.x) - 3 * Defs.SUB
 	s.hero_y = int(a.y)
 	s.prev_x = s.hero_x
 	s.prev_y = s.hero_y
@@ -187,12 +199,23 @@ func _hover(a: Dictionary, n, r: Dictionary) -> void:
 	var text: String = main.selection.cit_view.citizen_text(a)
 	check(text.begins_with(n.name_of(r) + ": " + n.title_of(r)), "hover text '%s'" % text.get_slice("\n", 0))
 	var base: Vector2 = main.sub_to_screen(int(a.x), int(a.y))
-	for dy in range(0, 40, 4):
+	var on := false
+	for dy in range(0, 80, 4):
 		if main.selection.colonist_at(base - Vector2(0, dy)) == int(a.id):
 			main.mouse_override = base - Vector2(0, dy)
+			var mo := InputEventMouseMotion.new()    # the pointer itself too, so no panel still counts as hovered
+			mo.position = main.mouse_override
+			mo.global_position = main.mouse_override
+			root.push_input(mo, true)
+			on = true
 			break
-	await _frames(40)
+	check(on, "the mouse is on them")
+	await _frames(60)
+	var cv = main.selection.cit_view
+	check(cv.tip_layer.visible and cv.tip_label.text.begins_with(n.name_of(r)), "the label on the map shows '%s'" % cv.tip_label.text.get_slice("\n", 0))
 	await _shot("5_hover")
+	for o in main.selection._col().agents:
+		o.inside = was[int(o.id)]
 	main.mouse_override = Vector2(-4000, -4000)
 	await key(KEY_4)
 

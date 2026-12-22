@@ -154,6 +154,8 @@ func _fill(n, r: Dictionary) -> void:
 		EUI.money_short(cur, int(r.w)), EUI.money_short(cur, int(r.pk))])
 	worth_label.tooltip_text = "The family's buildings at today's prices, and their own share of a company they own"
 	worth_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	if int(r.st) != n.St.DEAD and not ws.is_empty() and int(ws[ws.size() - 1]) != int(r.w):
+		ws = ws + [int(r.w)]                   # the line ends at today's worth, the number written above it
 	chart.visible = ws.size() >= 2             # one sample is no line yet
 	if chart.visible:
 		chart.set_data([ws], [EconChart.LINE_BRASS], {"fill": true, "fmt": func(v): return EUI.money_short(cur, int(v))})
