@@ -179,7 +179,7 @@ func tick(s, me: int, now: float) -> void:
 		ship_step += 1
 	if now >= navy_at + FLEET_DELAY + 30.0 and now >= next_air:
 		next_air = now + 30.0
-		_air_orders(s, me, ports)
+		_air_orders(s, me, ports, now)
 		air_step += 1
 	if me == 0 and not fwd_port.is_empty() and now >= next_icpt:
 		next_icpt = now + (0.25 if chase_u >= 0 else 1.0)     # smoke20: a raid lasts a few seconds; smoke21: a chase 0.25 s
@@ -970,7 +970,16 @@ func _fwd_intercept(s, now: float) -> void:
 		_say("ev role=%s forward squads %s intercept: go to p1 plane's hold point %s (%d from the field, plane at %s, hp %d, %d up)" % [
 			role, str(sent), str(tgt), Vessel.leg_len(fb, tgt), str(best[2]), int(best[1]), foes.size()])
 
-func _air_orders(s, me: int, ports: Dictionary) -> void:
+## 300-min soak: planes_shot_down=0. p1's planes flew at the front destroyer's AA seconds after the front spawned, a
+## minute before p0's forward fighters stood on their field. All four came home at 14-36 % hp, and a plane under 40 %
+## is refused every sortie until an engineer mends it, so p1 never flew again. Now p1's planes stay parked from the
+## front spawn until FWD_READY enemy planes are parked near p1's home (the forward field), at most FWD_WAIT_S, and while
+## one is parked there both patrol and strike raid it instead of the destroyer.
+const FWD_WAIT_S := 300.0
+const FWD_READY := 3          # p0 gets one fresh fighter there every 45 s
+const FWD_NEAR := 260         # tiles from p1's home: FWD_FROM_P1 is at most 200; p0's own airport is far beyond
+
+func _air_orders(s, me: int, ports: Dictionary, now: float) -> void:
 	var a = s.army
 	var mf := AD.player_faction(me)
 	var op: String = AIR_OPS[air_step % AIR_OPS.size()]
@@ -1004,6 +1013,12 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 		sqs[sq][1] = mini(int(sqs[sq][1]), int(a.fuel[u]))
 		sqs[sq][2] = bool(sqs[sq][2]) or int(a.dmg[u]) > 0
 		sqs[sq][3] = bool(sqs[sq][3]) or (a.flags[u] & AD.F_AA) != 0
+	var near_parked: Array = []
+	if me == 1:
+		near_parked = parked_foes.filter(func(f): return Vessel.leg_len(s.players[1].colony.home, f) <= FWD_NEAR)
+		if front_at > 0.0 and now >= front_at and now < front_at + FWD_WAIT_S and near_parked.size() < FWD_READY and op != "home" and op != "base":
+			_once("fwdwait", "ev role=%s planes wait on the ground for p0's forward field (%d squads)" % [role, sqs.size()])
+			return
 	var k := 0
 	for sq in sqs:
 		k += 1
@@ -1038,10 +1053,10 @@ func _air_orders(s, me: int, ports: Dictionary) -> void:
 		var tgt := Vector2i(-1, -1)
 		if op == "strike" or op == "patrol" or (op == "go" and bool(sqs[sq][3]) and not air_foes.is_empty()):
 			var bd := r + 1
-			if op == "strike" and me == 1:
+			if me == 1 and (op == "strike" or not near_parked.is_empty()):
 				# smoke20: p1 struck p0's soldiers by its own home, far from p0's forward fighters; raid the field so
 				# the fight is over it (p0's fighters launch on the raid: _fwd_intercept)
-				for f in parked_foes:
+				for f in (parked_foes if near_parked.is_empty() else near_parked):
 					var d := Vessel.leg_len(here, f)
 					if d < bd:
 						bd = d
