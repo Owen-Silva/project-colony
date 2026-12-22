@@ -12,10 +12,13 @@ const LA = preload("res://game/art/levels_art.gd")
 const IA = preload("res://game/art/recipes/industry.gd")
 
 const W := 104
+## Two roof ramps mixed from palette colours: dyed violet and blue steel sheet.
+const VIOLET := [P.STALKER[1], P.STALKER[2], P.STALKER[3], P.WOOL[1], P.WOOL[2]]
+const STEEL_BLUE := [P.SLATE[1], P.SIDING_BLUE[0], P.SIDING_BLUE[1], P.SIDING_BLUE[2], P.SIDING_BLUE[3]]
 ## Roof tiles of a kind's L2 guild house (5 steps): the colour that tells the kinds apart from afar.
-const ROOFS := {"sawmill": P.SHAKE, "mill": P.THATCH, "bakery": P.ROOF, "weaver": P.TEAL, "mason": P.SLATE,
+const ROOFS := {"sawmill": P.SHAKE, "mill": P.THATCH, "bakery": P.ROOF, "weaver": VIOLET, "mason": P.SLATE,
 	"smelter": P.ROOF_CHARCOAL, "machine_shop": P.METAL, "kiln": P.TILE_OCHRE, "cement_works": P.STONE,
-	"glassworks": P.TEAL, "steel_mill": P.SLATE, "electronics_plant": P.LEAF, "alloy_foundry": P.TILE_BROWN}
+	"glassworks": P.TEAL, "steel_mill": STEEL_BLUE, "electronics_plant": P.LEAF, "alloy_foundry": P.TILE_BROWN}
 ## Plaster of its upper storey (4 steps).
 const PLASTER := {"bakery": P.DAUB, "mill": P.DAUB, "weaver": P.LIMEWASH, "sawmill": P.PLANK, "kiln": P.PLASTER_ROSE,
 	"glassworks": P.LIMEWASH, "electronics_plant": P.PLASTER_SAGE, "machine_shop": P.SIDING_BLUE}
@@ -27,7 +30,7 @@ const ICONS := {
 	"weaver": [".ttttttt.", "..ccccc..", "..cwwcc..", "..ccccc..", "..cwwcc..", "..ccccc..", ".ttttttt."],
 	"mason": [".........", "...sssss.", "..ssssss.", ".wwwwwsk.", ".sssssk..", ".sssssk..", "........."],
 	"smelter": ["....f....", "...ff....", "..fff.f..", "..ffyff..", ".ffyyyff.", ".ffyyyff.", "..fffff.."],
-	"machine_shop": ["...mmm...", ".mmmmmmm.", ".mmkkkmm.", "mmk...kmm", ".mmkkkmm.", ".mmmmmmm.", "...mmm..."],
+	"machine_shop": [".m.mmm.m.", "..mmmmm..", "mmm...mmm", ".mm...mm.", "mmm...mmm", "..mmmmm..", ".m.mmm.m."],
 	"kiln": ["...rrr...", "....r....", "..rrrrr..", ".rryrrrr.", ".rryrrrr.", "..rrrrr..", "...rrr..."],
 	"cement_works": ["..sssss..", "...sss...", "..swsss..", ".swssssk.", ".swssssk.", ".sssssk..", "..kkkkk.."],
 	"glassworks": ["....g....", "....g....", "...ggg...", "..gwggg..", "..gwggg..", "..ggggg..", "...ggg..."],
@@ -38,13 +41,13 @@ const ICONS := {
 
 static func _ink(c: String) -> Color:
 	match c:
-		"m": return P.METAL[2]
+		"m": return P.METAL[1]
 		"w": return P.WHITE
 		"k": return P.INK_SOFT
 		"y": return P.WHEAT[2]
 		"t": return P.WOOD[2]
 		"c": return P.CLOTH_TEAL[2]
-		"s": return P.STONE[2]
+		"s": return P.STONE[1]
 		"f": return P.CLOTH_RED[2]
 		"r": return P.ROOF[2]
 		"g": return LA.GLASS[2]
@@ -139,14 +142,11 @@ static func _shed(kind: String, seed: int, acc: Array) -> Image:
 	LA._sill(im, 11, fb - 10, 10, P.STONE)
 	LA._win(im, 58, fb - 19, 7, 9, not steel, P.WOOD[1])
 	LA._sill(im, 57, fb - 10, 9, P.STONE)
-	_tiles(im, 7, 69, fb - 32, 24, P.SLATE if steel else P.METAL, seed + 3)
-	_dormer(im, 48, fb - 37, 11, P.SLATE if steel else P.METAL, steel)
+	_tiles(im, 7, 69, fb - 32, 24, ROOFS[kind], seed + 3)
+	_dormer(im, 48, fb - 37, 11, ROOFS[kind], steel)
 	sign_board(im, kind, 34, fb - 41, acc)
-	LA.works_sig(im, kind, 86, fb + 2, 58 if steel else 46, 2, acc)
-	if not steel:                       # the power line lands here (industry.gd WIRE_ANCHOR: 42, -53)
-		var pole := B._lay(im)
-		B._post(pole, 93, by - 47, 2, 40, P.WOOD)
-		B._stamp(im, pole)
+	LA.works_sig(im, kind, 86, fb + 2, 58 if steel else 40, 2, acc)
+	if not steel:                       # the power line lands on the gantry (industry.gd WIRE_ANCHOR: 42, -53)
 		IA._insulator2(im, 92, by - 53)
 	_goods(im, kind, [3, 56], by, acc)
 	return im
@@ -355,10 +355,20 @@ static func _arch(im: Image, x: int, foot: int, w: int, h: int, lit: bool) -> vo
 
 ## L5, the modern plant: white walls, a sawtooth roof of glass, a glazed office tower with the trade sign, steel
 ## stacks, roller doors. The steel mill keeps its big white melt shop and blast furnace, which used to be its L1.
+## The image `add` px taller: everything moves down but columns x0..x1-1, where rows above `cut` stay at the top and
+## the `add` rows before it repeat (the twin stacks: one more joint of pipe).
+static func _taller(im: Image, x0: int, x1: int, cut: int, add: int) -> Image:
+	var w := im.get_width()
+	var out := Px.img(w, im.get_height() + add)
+	out.blit_rect(im, Rect2i(0, 0, w, im.get_height()), Vector2i(0, add))
+	out.fill_rect(Rect2i(x0, 0, x1 - x0, cut), Color(0, 0, 0, 0))
+	out.blit_rect(im, Rect2i(x0, 0, x1 - x0, cut), Vector2i(x0, 0))
+	return out
+
 static func _plant(kind: String, seed: int, acc: Array) -> Image:
 	if kind == "steel_mill":
-		var sm: Image = IA._steel_mill(seed)[0]
-		sign_board(sm, kind, 13, 98, acc)
+		var sm := _taller(IA._steel_mill(seed)[0], 26, 50, 51, 9)
+		sign_board(sm, kind, 13, 107, acc)
 		relight(sm)
 		return sm
 	var trim: Array = [acc[0], acc[1], acc[2], acc[3]]
