@@ -81,13 +81,14 @@ enum NewsKind { CHARTER, PRICE_MOVE, WAGE_MOVE, FIRM_OPEN, FIRM_EXPAND, FIRM_MOT
 	DEFLATION, FIN_CRISIS, MIGRATION, EXCHANGE_OPEN, OFFICIAL_HIRED, OFFICIAL_FIRED, OFFICIAL_DECISION,
 	OFFICIAL_CAUGHT, INVESTIGATION, OFFICIAL_OVERRULED, OFFICIAL_RESIGNED, SCHOOL_ORDERED,   # last 3: v021-edminister
 	DEMOLISHED,                                     # v0.2.4 LV-C: an empty building pulled down
-	FOOD_LOW }                                      # econ-food: the public store runs out
+	FOOD_LOW,                                       # econ-food: the public store runs out
+	NOTABLE }                                       # lane notable (notables.gd)
 const NEWS_IDS := ["charter", "price_move", "wage_move", "firm_open", "firm_expand", "firm_mothball", "firm_distress",
 	"firm_bankrupt", "hire", "layoff", "rate_change", "tax_change", "policy_change", "shock", "contract_posted",
 	"contract_awarded", "contract_done", "contract_failed", "listing", "stock_move", "control_stake", "privatized",
 	"nationalized", "recession", "recovery", "inflation", "deflation", "fin_crisis", "migration", "exchange_open",
 	"official_hired", "official_fired", "official_decision", "official_caught", "investigation",
-	"official_overruled", "official_resigned", "school_ordered", "demolished", "food_low"]
+	"official_overruled", "official_resigned", "school_ordered", "demolished", "food_low", "notable"]
 const NEWS_RING := 512                  # saved cause/news ring entries
 const NEWS_FIELDS := 8                  # [seq, h, kind, subject, cause, mag_bp, a, b]
 
@@ -249,6 +250,7 @@ const FREIGHT_HEAD_DAYS_MAX := 360
 const FREIGHT_NO_HEIR_BP := 1500        # chance a head dies with no heir (the town takes the lines over)
 const FREIGHT_CAP_MAX := 1 << 30        # cap bound for validation (mills per slot)
 const NS_FREIGHT := 107                 # hash namespace: family names, heads' lifespans, heirs
+const NS_NOTABLE := 108                 # hash namespace: notable people's names (notables.gd)
 const MARKUP_BP := 2000                 # base price = (labour + materials) * 1.2 (model 11.1)
 
 ## Market order categories (demand_cat[g][5]).
