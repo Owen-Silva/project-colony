@@ -783,11 +783,18 @@ func _place_toast() -> void:
 			by = maxf(by, r.end.y + 4 * k)
 		if status_label.is_visible_in_tree() and status_label.text != "":   # the PAUSED / Zoom line under the minimap
 			by = maxf(by, status_label.get_global_rect().end.y + 2 * k)
+		# Long news wraps to that same column first (join-3: on the desk it hid the chosen civ's row); it goes on the
+		# desk only when the column is too narrow or too short for it.
+		var room := view.x - dr.end.x - 4 * k
+		if sz.x > room:
+			_fit_toast_width(room, k)
+			sz = toast_box.get_combined_minimum_size()
 		pos = Vector2(floorf((dr.end.x + view.x - sz.x) * 0.5), by)
-		if sz.x > view.x - dr.end.x - 4 * k or _toast_spot([pos], sz, keep_off, Vector2(-1, -1)).x < 0.0:
-			if sz.x > dr.size.x - 8 * k:
-				_fit_toast_width(dr.size.x, k)
-				sz = toast_box.get_combined_minimum_size()
+		var low: Rect2 = _colony_hud.bottom_rect() if _colony_hud != null else Rect2()
+		var beside: Array = keep_off + ([low.grow(2 * k)] if low.has_area() else [])
+		if sz.x > room or pos.y + sz.y > view.y - 4 * k or _toast_spot([pos], sz, beside, Vector2(-1, -1)).x < 0.0:
+			_fit_toast_width(dr.size.x, k)
+			sz = toast_box.get_combined_minimum_size()
 			var hd := desk.find_child("Header", true, false) as Control
 			pos = toast_over_screens([dr], sz, view, k, [hd.get_global_rect()] if hd != null else [])
 			pos.x = floorf(dr.get_center().x - sz.x * 0.5)
