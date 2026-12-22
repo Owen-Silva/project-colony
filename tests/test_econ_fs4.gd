@@ -150,6 +150,25 @@ func test_fs4_short_food_passes_the_staffing_gate(t) -> void:
 		t.check((int(en._unstaffed[food]) == 1) == held, "food %d bp short: thinly staffed foragers %s new founders" % [short_bp, "hold back" if held else "do not hold back"])
 		t.check(int(en._unstaffed[other]) == 1, "cloth %d bp short: the staffing gate still holds" % short_bp)
 
+## Lane econ-food: what a short food is made of (flour for bread, wheat for flour) passes the gate too, while it is
+## short itself; it does not when the shops have enough bread or enough flour.
+func test_fs4_short_food_inputs_pass_the_gate(t) -> void:
+	var s = PayT._town_signed()
+	var e = s.colony.econ
+	if e == null or not e.chartered():
+		t.check(false, "the citizens town signs its charter")
+		return
+	var en = e.entry
+	for row in [[9000, 9000, 9000, true, true], [9000, 9000, 0, true, false], [9000, 0, 9000, false, false],
+			[0, 9000, 9000, false, false]]:
+		e.market.short_bp[DE.good("bread")] = row[0]
+		e.market.short_bp[DE.good("flour")] = row[1]
+		e.market.short_bp[DE.good("wheat")] = row[2]
+		t.check(en.meal_short(e, DE.good("flour")) == row[3], "bread %d flour %d wheat %d short: flour" % row.slice(0, 3))
+		t.check(en.meal_short(e, DE.good("wheat")) == row[4], "bread %d flour %d wheat %d short: wheat" % row.slice(0, 3))
+	e.market.short_bp[DE.good("planks")] = 9000
+	t.check(not en.meal_short(e, DE.good("planks")), "planks are in no food")
+
 class _Store:
 	var meals := 0
 	func host():

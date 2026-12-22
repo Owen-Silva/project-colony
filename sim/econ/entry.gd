@@ -238,8 +238,18 @@ func _step(e) -> void:
 ## does not hold its founders back: it never held back the first firm of a new sector, so in a town short of hands and of
 ## food (seed 7) workshops, builders and taverns were founded and took the free hands while no forager was, for as long
 ## as the foragers there could not fill 75 % of their posts.
+## The same holds for what such a food is made of while that is short too (flour for bread, wheat for flour).
 static func meal_short(e, g: int) -> bool:
-	return e.households._meal_g.has(g) and e.market.short_bp[g] >= SHORT_SEEN_BP
+	if e.market.short_bp[g] < SHORT_SEEN_BP:
+		return false
+	if e.households._meal_g.has(g):
+		return true
+	var fm = e.firms
+	for si in fm.s_g.size():
+		for k in fm.s_nin[si]:
+			if fm.s_in_g[si * DE.MAX_INPUTS + k] == g and meal_short(e, fm.s_g[si]):
+				return true
+	return false
 
 ## Stage 1: pipeline, gaps, input blocks, the builders' book, spare input, hurdle, the owners' pool.
 func _scan(e) -> void:
