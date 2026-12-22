@@ -1,0 +1,70 @@
+extends "res://tools/trailer/town_shot.gd"
+## Shot 5: the real screens. --part=charter: the Town Hall's panel, the charter is signed (small towns see the confirm
+## step first). --part=money: the Economy window's exchange page of the game's own Developed city, a company picked.
+
+var _at: Vector2
+var _part := "charter"
+
+func setup() -> void:
+	_part = arg("part", "charter")
+	frames = int(arg("frames", 120))
+	if _part == "charter":
+		grow(int(arg("people", 110)), 1200)
+		at_day(float(arg("day", 0.3)))
+		var hall := 0
+		for b in col.buildings:
+			if String(b.kind) == "town_hall":
+				hall = int(b.id)
+				_at = Vector2(b.x, b.y) + Vector2(col.def("town_hall").size) * 0.5
+		note("hall %d at %s" % [hall, _at])
+		look(_at + Vector2(float(arg("dx", 0)), float(arg("dy", 0))), float(arg("zoom", 2)))
+		main.hud_hidden = false
+		_clean()
+		main.select_building(hall)
+	else:
+		land(int(arg("seed", 4242)), {"dev_start": "city"})
+		for b in col.buildings:
+			if String(b.kind) == "town_hall":
+				_at = Vector2(b.x, b.y) + Vector2(1, 1)
+		hero_to(_at + Vector2(0, 40))
+		reveal(Vector2i(_at), 60)
+		sim.day_time = int(Defs.DAY_TICKS * 0.3)
+		run(60)
+		look(_at, 2.0)
+		main.hud_hidden = false
+		_clean()
+		main.press_menu(main.menus.slot_of("economy"))
+
+func _clean() -> void:
+	sim.players[0].goals.dismissed = true
+	if main.wp_markers != null:
+		main.wp_markers.visible = false
+	sim.events.clear()
+
+func settle(n := 24) -> void:
+	await super.settle(n)
+	if _part == "money":
+		if main.cit_ui != null and main.cit_ui.gov != null:
+			main.cit_ui.gov.show_tab("economy")
+			await wait(20)
+			if main.cit_ui.gov.econ_open_button != null:
+				main.cit_ui.gov.econ_open_button.pressed.emit()
+				await wait(20)
+		if main.econ_screen != null:
+			main.econ_screen.show_page("exchange")
+			await wait(30)
+	note("ui gov=%s econ=%s" % [main.cit_ui != null, main.econ_screen != null])
+
+func frame(i: int) -> void:
+	sim.events.clear()
+	if _part == "charter":
+		if i == int(arg("sign", 30)):
+			main.hud_colony.charter.press_sign()
+		elif i == int(arg("confirm", 60)):
+			main.hud_colony.charter.press_confirm()
+	else:
+		var pg = main.econ_screen.pages.get("exchange") if main.econ_screen != null else null
+		var stocks: Array = col.econ.exchange.snapshot_part().get("stocks", []) if col.econ != null else []
+		for k in 3:
+			if pg != null and i == 10 + k * 35 and stocks.size() > k:
+				pg._select(int(stocks[k].fid))
