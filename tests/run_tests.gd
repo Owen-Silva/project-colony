@@ -5,6 +5,9 @@ extends SceneTree
 ## first distinct messages follow as "  error x<count>: file:line: text"). Exits 1 on any failed test OR any error.
 ## Single file: COLONY_TEST_ONLY=<substring of a tests/test_*.gd file name> (e.g. COLONY_TEST_ONLY=test_stage2) runs
 ## only the matching lane file(s), skipping the built-in tests and built-in scene tests; the summary counts those only.
+## Part of the suite: COLONY_TEST_SHARD=<i>/<n> (i from 0) runs one of n parts that can run side by side, each with its
+## own XDG_DATA_HOME; COLONY_TEST_SHARD=alone runs the files with a time budget, meant to run with nothing beside them.
+## Parts 0..n-1 plus "alone" run every test exactly once (tools/cloud_suite.sh checks that). See tests/shard_times.txt.
 
 const Defs = preload("res://sim/defs.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
@@ -14,6 +17,7 @@ const SimClock = preload("res://sim/sim_clock.gd")
 const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Ambient = preload("res://game/art/ambient.gd")
 
 const SEED := 424242
 
@@ -144,7 +148,16 @@ func _init() -> void:
 	_only = OS.get_environment("COLONY_TEST_ONLY")
 	if _only != "":
 		print("test filter: COLONY_TEST_ONLY=%s (built-in tests skipped)" % _only)
-	for t in ([] if _only != "" else [
+	else:
+		_shard = OS.get_environment("COLONY_TEST_SHARD")
+	if not _shard_ok():
+		failed += 1
+		_scene_done = true  # nothing runs; the summary says 1 failed
+		print("FAIL COLONY_TEST_SHARD=%s is neither <i>/<n> with i < n nor alone" % _shard)
+		return
+	if _shard != "":
+		print("test shard: %s files: %d built-in: %d" % [_shard, _test_files().size(), int(_built_in())])
+	for t in ([] if not _built_in() else [
 		"test_determinism_same_seed", "test_different_seeds_differ",
 		"test_seam_noise_continuous", "test_seam_tiles_continuous",
 		"test_poles_are_ice", "test_framerate_independence",
@@ -183,6 +196,7 @@ var _scene_done := false
 var _scene_files: Array = []  # lane files whose scene_test_* methods are still to run, one file per frame
 var _scene_next := -1         # index into _scene_files; -1 = the built-in scene tests have not run yet
 var _only := ""             # COLONY_TEST_ONLY filter ("" = everything)
+var _shard := ""            # COLONY_TEST_SHARD ("" = everything)
 var _settle := 0            # frames run after the scene tests, before the summary
 const SETTLE_FRAMES := 10   # lets nodes the scene tests left in the tree run; their errors count too
 var _summary_errs := -1     # _errs.count when the summary printed (-1 = not yet)
@@ -203,7 +217,7 @@ func _process(_delta: float) -> bool:
 			return false
 		_scene_done = true
 		return false
-	for t in ([] if _only != "" else ["test_main_input_wiring", "test_render_crosses_seam_smoothly",
+	for t in ([] if not _built_in() else ["test_main_input_wiring", "test_render_crosses_seam_smoothly",
 			"test_mouse_picking_near_seam", "test_build_mode_places_via_command", "test_map_view_picks_building",
 			"test_title_new_game_continue_game_over"]):
 		_cur = t
@@ -227,6 +241,8 @@ func _process(_delta: float) -> bool:
 func _summary() -> void:
 	var n := _errs.count
 	_summary_errs = n
+	for f in _file_ms:
+		print("file ms: %s %d" % [f, _file_ms[f]])
 	print("%d passed, %d failed" % [passed, failed])
 	print("script errors: %d" % n)
 	_print_errors(0)
@@ -253,23 +269,86 @@ func _print_errors(from: int) -> void:
 ## shown); a file with no test_*/scene_test_* methods counts as one failure "<file>:EMPTY". Either way
 ## the remaining files still run. Script errors inside a test are caught by the ErrorCounter.
 var _file_objs := {}
+var _file_ms := {}  # test file -> ms spent loading it and in all its tests ("file ms:" lines before the summary)
 func _run_files(prefix: String) -> void:
 	for f in _test_files():
 		_run_file(f, prefix)
 
-## Every res://tests/test_*.gd (filtered by COLONY_TEST_ONLY), sorted by name.
+## The built-in tests of this file run with no filter, or in part 0 of the parts.
+func _built_in() -> bool:
+	return _only == "" and (_shard == "" or _shard.begins_with("0/"))
+
+func _shard_ok() -> bool:
+	if _shard == "" or _shard == "alone":
+		return true
+	var p := _shard.split("/")
+	return p.size() == 2 and p[0].is_valid_int() and p[1].is_valid_int() and p[0].to_int() >= 0 \
+			and p[0].to_int() < p[1].to_int() and p[0] == str(p[0].to_int())
+
+## The files of this part, sorted by name. Every process works out the same split from the same list: the slowest file
+## first, each to the part with the least work so far. The whole list is dealt out, also files that are gone, and files
+## missing from it come last: so adding or removing a test file never moves another one to a different part (what runs
+## before a test only changes when the list does). A file missing from tests/shard_times.txt counts as an average one,
+## and runs alone if it reads a clock (it may hold a time budget).
+const SHARD_TIMES := "res://tests/shard_times.txt"
+func _shard_pick(files: Array) -> Array:
+	var ms := {}
+	var alone := {}
+	var total := 0
+	for line in FileAccess.get_file_as_string(SHARD_TIMES).split("\n"):
+		var w := line.strip_edges().split(" ", false)
+		if w.size() < 2 or w[0].begins_with("#"):
+			continue
+		ms[w[1]] = w[0].to_int()
+		total += w[0].to_int()
+		if w.size() > 2 and w[2] == "alone":
+			alone[w[1]] = true
+	var usual := total / maxi(ms.size(), 1)
+	var built_in := int(ms.get("built-in", 0))
+	ms.erase("built-in")
+	var order: Array = ms.keys()
+	order.sort_custom(func(a, b): return ms[a] > ms[b] or (ms[a] == ms[b] and a < b))
+	for f in files:
+		if not ms.has(f):
+			ms[f] = usual
+			order.append(f)
+			if FileAccess.get_file_as_string("res://tests/" + f).contains("get_ticks_"):
+				alone[f] = true
+	var picked: Array = []
+	var sums: Array[int] = []
+	sums.resize(1 if _shard == "alone" else _shard.get_slice("/", 1).to_int())
+	sums[0] = built_in
+	for f in order:
+		var here := _shard == "alone"
+		if not alone.has(f):
+			var to := sums.find(sums.min())
+			sums[to] += int(ms[f])
+			here = not here and to == _shard.get_slice("/", 0).to_int()
+		if here and files.has(f):
+			picked.append(f)
+	picked.sort()
+	return picked
+
+## Every res://tests/test_*.gd (filtered by COLONY_TEST_ONLY or COLONY_TEST_SHARD), sorted by name.
+var _files_memo: Array = []
 func _test_files() -> Array:
+	if not _files_memo.is_empty():
+		return _files_memo
 	var files: Array = []
 	for f in DirAccess.get_files_at("res://tests"):
 		if f.begins_with("test_") and f.ends_with(".gd") and (_only == "" or f.contains(_only)):
 			files.append(f)
 	files.sort()
-	return files
+	_files_memo = files if _shard == "" else _shard_pick(files)
+	return _files_memo
 
 ## Runs the `prefix` methods of one lane file (loaded once, on first use).
 func _run_file(f: String, prefix: String) -> void:
+	var f0 := Time.get_ticks_msec()
+	Ambient.view_biome = 0  # static: a file that draws a map leaves its biome's weather on for the files after it
 	if not _file_objs.has(f):
 		_file_objs[f] = _load_file(f)
+		_file_ms[f] = Time.get_ticks_msec() - f0
 	var obj = _file_objs[f]
 	if obj == null:
 		return  # already counted once as <file>:LOAD or <file>:EMPTY
@@ -281,14 +360,17 @@ func _run_file(f: String, prefix: String) -> void:
 		_beat()
 		_test_failed = false
 		var e0 := _errs.count
+		var t0 := Time.get_ticks_msec()
 		obj.call(name, self)
+		var ms := Time.get_ticks_msec() - t0
+		_file_ms[f] += ms
 		if _errs.count > e0:
 			check(false, "%d engine/script error(s) during the test" % (_errs.count - e0))
 		if _test_failed:
 			failed += 1
 		else:
 			passed += 1
-		print(("FAIL " if _test_failed else "PASS ") + _cur)
+		print(("FAIL " if _test_failed else "PASS ") + _cur + "  (%d ms)" % ms)
 
 ## Loads and instantiates one lane file. Never calls into an invalid script (an invalid call there
 ## would abort _run_files and silently drop every later file). Returns null after counting a failure.

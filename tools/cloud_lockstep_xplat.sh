@@ -189,6 +189,8 @@ case "$(uname -s)" in
 	Darwin*) OSN=macos; ZIP=Godot_v4.7.2-stable_macos.universal.zip; G=$GD/Godot.app/Contents/MacOS/Godot ;;
 	*) echo "unknown OS $(uname -s)"; echo "XPLAT BAD"; exit 1 ;;
 esac
+# XPLAT_GODOT=<binary>: use this Godot; the tree is already imported (after tools/cloud_suite.sh in the same job).
+[ -z "${XPLAT_GODOT:-}" ] || G=$XPLAT_GODOT
 if [ ! -x "$G" ]; then
 	curl -sSL -o "$GD/g.zip" "$REL/$ZIP" || { echo "godot download failed"; echo "XPLAT BAD"; exit 1; }
 	if command -v unzip >/dev/null 2>&1; then
@@ -231,7 +233,9 @@ gd_run() {
 	wait "$pid" 2>/dev/null
 	return 0
 }
-"$G" --headless --path . --import >"$OUT/import_$OSN.log" 2>&1
+if [ -z "${XPLAT_GODOT:-}" ]; then
+	bash tools/godot_import.sh "$G" . "$OUT/import_$OSN.log" || { echo "XPLAT BAD"; exit 1; }
+fi
 
 if [ "$MODE" = "army_record" ]; then
 	ABS=$(pwd)
@@ -255,7 +259,7 @@ if [ "$MODE" = "record" ]; then
 	sed -i 's/^\tif _idle_left == 0:$/\tif _idle_left == 0:\n\t\tidle_hits_dbg += 1/' ../count_src/sim/colony.gd
 	printf '\nstatic var idle_hits_dbg := 0   # lockstep-xplat count copy only\n' >> ../count_src/sim/colony.gd
 	grep -n -A1 "if _idle_left == 0:" ../count_src/sim/colony.gd
-	(cd ../count_src && "$ABS/$G" --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" ../count_src "$OUT/import_count.log" || { echo "XPLAT BAD"; exit 1; }
 	for sd in $SEEDS; do
 		gd_run "$OUT/record_$sd.log" --headless --path . -s tools/lockstep_record.gd -- --mp --seed="$sd" --minutes="$MINUTES" \
 			--every="$EVERY" --start="$START" --out="$ABS/$OUT/fixture_$PFX$sd.json.gz" &
