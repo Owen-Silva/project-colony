@@ -165,7 +165,7 @@ func add_term() -> void:
 				if q.is_empty() or terms.any(func(e): return e.k == q.k and int(e.s) == int(q.s)):
 					continue
 				terms.append(q)
-				if refusal() == "" or answer_to > 0:
+				if refusal() == "":
 					_build()
 					return
 				terms.pop_back()

@@ -41,6 +41,7 @@ var offer_btn: Button
 var form: CivForm
 
 var send: Callable
+var badge: Callable           # the desk's red number
 var sim = null
 var me := -1
 var cid := -1
@@ -52,7 +53,8 @@ var _rows_seen: Array = []
 var _seen: Array = []
 var _live: Array = []         # cards with something that moves
 var _ask := []                # [paper id, term] whose Break was pressed once
-var _rest := {}               # paper id -> msec
+var _rest := {}               # paper id (0 = a new offer) -> msec
+var _ver := -2
 
 func _init(parent: Control) -> void:
 	box = EUI.hbox(parent, 6)
@@ -98,7 +100,9 @@ func _init(parent: Control) -> void:
 	offer_btn.name = "OfferAgreement"
 	offer_btn.pressed.connect(func(): open_form(0))
 	form = CivForm.new(right)
-	form.send = func(cmd): send.call(cmd)
+	form.send = func(cmd):
+		_rest[0] = Time.get_ticks_msec()
+		send.call(cmd)
 	form.done.connect(func():
 		_seen = []
 		if box.visible:
@@ -176,6 +180,9 @@ func offer_stop() -> String:
 func refresh() -> void:
 	if sim == null or not box.visible:
 		return
+	if version(sim) != _ver:
+		_ver = version(sim)
+		_rest = {}                   # the sim answered
 	var ids := CW.met(sim, me)
 	cid = _first(ids)
 	_rows(ids)
@@ -187,7 +194,7 @@ func refresh() -> void:
 		form.refresh()
 		return
 	_head()
-	var now := [cid, version(sim), _ask.duplicate()]
+	var now := [cid, _ver, _ask.duplicate()]
 	if now != _seen:
 		var keep := scroll.scroll_vertical if not _seen.is_empty() and int(_seen[0]) == cid else 0
 		_seen = now
@@ -206,6 +213,8 @@ func _rows(ids: Array) -> void:
 		var o: Dictionary = CW.engine(sim).open_paper(c, me)
 		now.append([c, CW.name_of(sim, c), word, _tone(st), ln[0], ln[1], c == cid, String(o.get("state", "")) == "offered"])
 	if now == _rows_seen:
+		for c in rows:                # a click on the row that is chosen already turned its light off
+			rows[c].set_pressed_no_signal(c == cid)
 		return
 	_rows_seen = now
 	row_builds += 1
@@ -238,6 +247,8 @@ func _rows(ids: Array) -> void:
 		nm.name = "Who"
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_tint(EUI.note(h, String(r[2])), int(r[3])).name = "Standing"
+		if bool(r[7]):
+			badge.call(h, 1)
 		var ln := EUI.cell(c, String(r[4]), 20)
 		ln.name = "Line"
 		_tint(ln, int(r[5]))
@@ -278,7 +289,6 @@ func _build() -> void:
 	builds += 1
 	EUI.clear(list)
 	_live = []
-	_rest = {}
 	var dip = CW.engine(sim)
 	var all: Array = dip.papers_of(me, "", cid)
 	var under := {}                # ids shown under a newer version
@@ -334,7 +344,7 @@ func _card(d: Dictionary, under: bool) -> void:
 	c.state.name = "State"
 	if signed:
 		if int(d.renew) == 1:
-			_muted(EUI.note(card, "It is marked for renewal.")).name = "Renews"
+			_muted(EUI.note(card, "On the end date it renews, if they still agree.")).name = "Renews"
 		c["cost"] = _muted(Words.wrap(card, "", w))
 		c.cost.name = "Cost"
 	_live.append(c)
@@ -348,6 +358,8 @@ func _card(d: Dictionary, under: bool) -> void:
 			_btn(b, c, "Keep it", "BreakNo", func(): _set_ask([]))
 		else:
 			_btn(b, c, "Break it" if (d.terms as Array).size() == 1 else "Break all of it", "Break", func(): _set_ask([id, -1]))
+			if not _ask.is_empty() and int(_ask[0]) == id:      # one term's Break was pressed
+				_btn(b, c, "Keep it", "BreakNo", func(): _set_ask([]))
 		if int(d.renew) == 1:
 			_btn(b, c, "Don't renew", "StopRenew", func(): _do(id, Commands.diplo_decline(int(sim.tick), id)))
 	elif String(d.state) == "offered":
@@ -363,7 +375,7 @@ static func days_text(d: Dictionary) -> String:
 	var n := int(d.days)
 	if n <= 0:
 		return "" if (d.terms as Array).all(func(q): return Diplo._spent(q)) else "It has no end date."
-	return "It runs for %s.%s" % ["1 day" if n == 1 else "%d days" % n, " It is marked for renewal." if int(d.renew) == 1 else ""]
+	return "It runs for %s%s." % ["1 day" if n == 1 else "%d days" % n, ", then renews if they still agree" if int(d.renew) == 1 else ""]
 
 ## The terms in the sim's words. Against the version before: a new or changed term is green, what it was is struck out.
 func _terms(card: Control, d: Dictionary, w: float, signed: bool, c: Dictionary) -> void:
