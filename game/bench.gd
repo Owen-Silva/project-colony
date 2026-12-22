@@ -70,6 +70,8 @@ var downtown := 0                # --bench-downtown[=N] (v0.2.4 LV-E): N finishe
 var dt_day := false              # --bench-downtown-day: the run at noon (else dusk: the whole run is night)
 var dt_flat := false             # --bench-downtown-flat: the same lots, each left at its kind's own level (A/B)
 var dt_mid := false              # --bench-downtown-midnight: the run at midnight, every light on (dusk only starts them)
+var dt_lo := 5                   # --bench-levels=lo-hi (towers-t3): the downtown's levels (default 5-7); under L6 their cards stay unresearched
+var dt_hi := 7
 var _dt: Array = []              # downtown building ids
 var _dt_center := Vector2i.ZERO
 var _dt_warm := false
@@ -159,6 +161,10 @@ func _ready() -> void:
 		dt_day = _flag("bench-downtown-day") != ""
 		dt_flat = _flag("bench-downtown-flat") != ""
 		dt_mid = _flag("bench-downtown-midnight") != ""
+		var lr := _flag("bench-levels").split("-", false)
+		if lr.size() == 2:
+			dt_lo = clampi(lr[0].to_int(), 1, 7)
+			dt_hi = clampi(lr[1].to_int(), dt_lo, 7)
 	if (s3 or downtown > 0) and fixed_zoom <= 0.0:
 		fixed_zoom = 2.0
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
@@ -371,7 +377,7 @@ func _downtown_setup(sim, c) -> void:
 		if _dt.size() >= downtown:
 			break
 		var kind: String = kinds[_dt.size() % kinds.size()]
-		var target: int = Levels.base_level(kind) if dt_flat else 5 + _dt.size() % 3
+		var target: int = Levels.base_level(kind) if dt_flat else dt_lo + _dt.size() % (dt_hi - dt_lo + 1)
 		var x := posmod(p.x, Defs.WORLD_W)
 		var pe: String = c.placement_error(kind, x, p.y)
 		if pe != "":
@@ -392,6 +398,9 @@ func _downtown_setup(sim, c) -> void:
 		var k := "%s_%d" % [Levels.family(String(b.kind)), Levels.lv(b)]
 		got[k] = int(got.get(k, 0)) + 1
 		_dt.append(id)
+	if dt_flat or dt_hi < 6:                       # as in play: nobody loads L6 / L7 art before its card is started
+		c.tech.done.erase("skyscrapers")
+		c.tech.done.erase("arcologies")
 	sim.enqueue(Commands.cheat(sim.tick, "tp", [posmod(ctr.x + 3, Defs.WORLD_W), ctr.y + 3]))
 	sim.day_time = Defs.NIGHT_START / 2 if dt_day else Defs.NIGHT_START - 30 * 12
 	if dt_mid:
@@ -428,6 +437,8 @@ func _downtown_warm() -> void:
 	if lvv == null or lvv.atlas == null:
 		print("BENCH warning: downtown: no level atlas")
 		return
+	if _flag("bench-people") != "":                # towers-t3: how many colonists may open a hole (game/tall_fade.gd people)
+		lvv.fade.people = _flag("bench-people").to_int()
 	var sim = main.sim
 	var c = MeView.colony(sim, me) if MeView.is_mp(sim) else sim.colony
 	var t0 := Time.get_ticks_usec()

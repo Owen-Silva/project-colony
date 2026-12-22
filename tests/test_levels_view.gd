@@ -415,3 +415,227 @@ func test_levels_view_level_icon(t) -> void:
 	var tex: Texture2D = Inv.level_icon("woodcutter", 3)
 	t.check(tex != null and tex != Inv.icon("woodcutter") and tex == s.tex(want), "woodcutter L3 icon = its level sprite, not the L1 icon")
 	t.check(Inv.level_icon("stone_house", 2) == Inv.icon("stone_house"), "stone house at its own base: its icon")
+
+# --- Very tall towers (lane towers-t3): early loading, people behind them, the one-time hint ------------------------
+
+const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
+const LevelsView = preload("res://game/levels_view.gd")
+const TallFade = preload("res://game/tall_fade.gd")
+
+## Just what LevelsAtlas asks an ArtSet before it draws: nothing is ready.
+class NoArt extends RefCounted:
+	var levels = null
+
+	func has(_n: String) -> bool:
+		return false
+
+class FakeColony extends RefCounted:
+	var buildings: Array = []
+	var tech = null
+
+class FakeSim extends RefCounted:
+	var players: Array = []
+	var colony = null
+
+class TowerView extends Node2D:
+	var art = null
+	var sim = null
+	var me := 0
+	var _bld := {}
+	var _ags := {}
+	var ghost_kind := ""
+	var ghost_tile := Vector2i.ZERO
+	var hero_node: Node2D = null
+	var zoom := 1.0
+	var origin := Vector2.ZERO
+
+	func _tile_pos(tx: int, ty: int) -> Vector2:
+		return Vector2(tx * 32, ty * 32)
+
+static func _bdict(id: int, kind: String, l: int) -> Dictionary:
+	return {"id": id, "kind": kind, "done": true, "lv": l, "x": 0, "y": 0, "w": 3, "h": 3}
+
+func test_levels_view_ahead_levels_follow_the_cards(t) -> void:
+	var tech = Tech.new()
+	t.check(LevelsView.ahead_levels(tech).is_empty(), "no card started, but levels are asked for ahead")
+	tech.current = "skyscrapers"
+	t.check(LevelsView.ahead_levels(tech) == [6], "skyscrapers started: %s" % str(LevelsView.ahead_levels(tech)))
+	tech.queue = ["arcologies"]
+	t.check(LevelsView.ahead_levels(tech) == [6, 7], "arcologies queued: %s" % str(LevelsView.ahead_levels(tech)))
+	tech.current = ""
+	tech.queue = []
+	tech.done["skyscrapers"] = true
+	t.check(LevelsView.ahead_levels(tech) == [6], "skyscrapers done: %s" % str(LevelsView.ahead_levels(tech)))
+	for l: int in LevelsView.AHEAD_CARDS:
+		t.check(Levels.gate_tech("stone_house", l) == String(LevelsView.AHEAD_CARDS[l]),
+			"L%d opens with %s in the sim, not %s" % [l, Levels.gate_tech("stone_house", l), LevelsView.AHEAD_CARDS[l]])
+
+func test_levels_view_atlas_draws_nearest_first(t) -> void:
+	var no := NoArt.new()
+	var atlas = LevelsAtlas.new(no)
+	for i in LevelsAtlas.BATCH + 3:
+		atlas.request("lv/t_%d" % i)
+	t.check(atlas.crowded(), "%d waiting is not crowded" % (LevelsAtlas.BATCH + 3))
+	t.check(atlas.next_names()[0] == "lv/t_0", "nothing known about the screen: not by name")
+	atlas.near = {"lv/t_8": 0.0, "lv/t_7": 40.0}
+	var got: Array = atlas.next_names()
+	t.check(got.size() == LevelsAtlas.BATCH and got.slice(0, 3) == ["lv/t_8", "lv/t_7", "lv/t_0"], "order: %s" % str(got))
+
+## My colony's kinds at the levels being researched; a rival's buildings the fog hides, at the level they stand at.
+func test_levels_view_looks_ahead_mine_and_rivals(t) -> void:
+	var view := TowerView.new()
+	view.art = NoArt.new()
+	var mine := FakeColony.new()
+	mine.tech = Tech.new()
+	for i in 60:                                  # more than one frame's share, the bakery last
+		mine.buildings.append(_bdict(i + 1, "stone_house" if i < 59 else "bakery", 3))
+	mine.buildings.append(_bdict(90, "wind_turbine", 3))   # stops at L3: never asked at L6
+	var rival := FakeColony.new()
+	rival.tech = Tech.new()
+	rival.tech.current = "arcologies"             # a rival's research is not my business
+	rival.buildings = [_bdict(200, "stone_house", 5), _bdict(201, "warehouse", 4)]
+	var sim := FakeSim.new()
+	sim.colony = mine
+	sim.players = [{"colony": mine}]
+	view.sim = sim
+	var lvw = LevelsView.new(view)
+	for i in 10:
+		lvw._look_ahead()
+	t.check(lvw.atlas._want.is_empty(), "no card started, but asked for %s" % str(lvw.atlas._want.keys()))
+	mine.tech.current = "skyscrapers"
+	lvw._look_ahead()
+	t.check(lvw.atlas._want.keys() == ["lv/homes_6"], "first frame asked for %s" % str(lvw.atlas._want.keys()))
+	for i in 5:
+		lvw._look_ahead()
+	var bakery := LevelsAtlas.wanted("works", 6, "bakery")
+	var w: Array = lvw.atlas._want.keys()
+	w.sort()
+	var exp_w := ["lv/homes_6", bakery]
+	exp_w.sort()
+	t.check(w == exp_w, "L6 card: asked for %s, not %s" % [str(w), str(exp_w)])
+	lvw.atlas._want.clear()
+	mine.tech.current = ""
+	sim.players = [{"colony": mine}, {"colony": rival}]
+	view._bld[201] = {}                           # the warehouse is in sight: it asks for its own sprite
+	for i in 8:
+		lvw._look_ahead()
+	t.check(lvw.atlas._want.keys() == [LevelsAtlas.wanted("homes", 5, "stone_house")],
+		"rival in the fog: asked for %s" % str(lvw.atlas._want.keys()))
+	view.free()
+	lvw.shade.free()
+
+func _person(view, id: int, p: Vector2) -> void:
+	var n := Node2D.new()
+	view.add_child(n)
+	n.global_position = p
+	view._ags[id] = {"n": n}
+
+static func _people_pts(fade) -> int:
+	var n := 0
+	for p in fade.pts:
+		if p.z == 10.0 and p.w == 13.0:
+			n += 1
+	return n
+
+func scene_test_levels_view_people_take_only_free_places(t) -> void:
+	var view := TowerView.new()
+	t.root.add_child(view)
+	var fade = TallFade.new()
+	view.add_child(fade)
+	var cc: Vector2 = view.get_viewport().get_visible_rect().size * 0.5
+	var foot := cc + Vector2(0, 200)
+	var s := Sprite2D.new()
+	view.add_child(s)
+	s.position = foot
+	var box := Rect2(-60, -398, 120, 400)
+	var lv := {5: {"s": s, "key": "", "cut": null, "box": box, "gbox": Rect2(foot + box.position, box.size)}}
+	for i in 20:                                  # hidden behind the tower
+		_person(view, 100 + i, foot + Vector2(-50 + 5 * i, -150))
+	fade.update(0.0, lv, view)
+	t.check(_people_pts(fade) == TallFade.PEOPLE, "%d people points, not %d" % [_people_pts(fade), TallFade.PEOPLE])
+	t.check(fade.fading == 1, "the tower in front of them did not fade")
+	fade.people = 16
+	fade.extra = []
+	for i in 12:                                  # a big selection behind it
+		fade.extra.append(Vector4(foot.x - 50 + i * 8, foot.y - 60, 11.5, 12.5))
+	fade.update(0.0, lv, view)
+	var kept := 0
+	for p in fade.pts:
+		if p.z == 11.5:
+			kept += 1
+	t.check(fade.pts.size() == TallFade.MAX_PTS and kept == 12, "a crowd pushed the selection out: %d of 12 kept, %d points" % [kept, fade.pts.size()])
+	t.check(_people_pts(fade) >= 3, "the free places went unused: %d people" % _people_pts(fade))
+	fade.extra = []
+	for id in view._ags:                          # all in front of the tower, in the open
+		view._ags[id].n.global_position = foot + Vector2(0, 20)
+	fade.update(0.0, lv, view)
+	t.check(_people_pts(fade) == 0 and fade.fading == 0, "people in the open took %d points" % _people_pts(fade))
+	_person(view, 300, foot + Vector2(0, -150))   # farther than they are from nothing: the one hidden still gets his
+	fade.update(0.0, lv, view)
+	t.check(_people_pts(fade) == 1 and fade.fading == 1, "the one hidden colonist got no point")
+	view.zoom = 0.5
+	fade.update(0.0, lv, view)
+	t.check(_people_pts(fade) == 0, "people points while zoomed out")
+	t.root.remove_child(view)
+	view.free()
+
+func scene_test_levels_view_first_l6_hint_and_ready_sprite(t) -> void:
+	var r: Array = LV._arena(7171)
+	var s = r[0]
+	var c = r[1]
+	var a = LV._built(c, r[2], "house", 12, 12)
+	var a2 = LV._built(c, r[2], "house", 17, 12)
+	t.check(a != null and a2 != null, "two houses placed")
+	if a == null or a2 == null:
+		return
+	for b in [a, a2]:                             # hook: L5 homes (L6 is still locked in the game)
+		b.kind = "stone_house"
+		b.lv = 5
+	var m = load("res://tests/test_build_mode.gd").new()._new_main(t)
+	var old_scene = t.root.get_tree().current_scene
+	t.root.get_tree().current_scene = m
+	m.prefs.path = String(t.tmp_dir) + "towers_prefs.cfg"
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(m.prefs.path))
+	m._attach(s)
+	s.paused = true
+	var v = m.colony_view
+	var lvw = v.levels_view
+	v.update_sprites(0.016)
+	lvw.flush()
+	v.update_sprites(0.016)
+	t.check(String(v._bld[a.id].key) == "lv/homes_5", "the L5 home drew %s" % v._bld[a.id].key)
+	t.check(not m.art.has("lv/homes_6"), "homes_6 was there before anybody asked")
+	c.tech.levels_switch_on()
+	c.tech.current = "skyscrapers"                # hook: the card's stage is still locked
+	for i in 1 + c.buildings.size() / LevelsView.AHEAD_N:
+		v.update_sprites(0.016)
+	lvw.flush()
+	t.check(m.art.has("lv/homes_6"), "starting the card did not load homes_6")
+	t.check(lvw.hints_shown == 0, "the hint came before any L6")
+	a.lv = 6
+	v.update_sprites(0.016)
+	t.check(String(v._bld[a.id].key) == "lv/homes_6" and String(v._bld[a.id].wt) == "",
+		"the first L6 showed %s first, waiting for '%s'" % [v._bld[a.id].key, v._bld[a.id].wt])
+	t.check(lvw.hints_shown == 1 and String(m.hud.notice_text).contains(LevelsView.HINT_TITLE), "no hint at the first L6: '%s'" % m.hud.notice_text)
+	a2.lv = 6
+	v.update_sprites(0.016)
+	t.check(lvw.hints_shown == 1, "the hint came again at the second L6")
+	# A save that already has an L6 says nothing, even on a computer that never showed the hint.
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(m.prefs.path))
+	v.reset()
+	v.update_sprites(0.016)
+	v.update_sprites(0.016)
+	t.check(lvw.hints_shown == 1, "loading a colony with an L6 showed the hint")
+	# The preferences file keeps both: the game's own save does not lose the hint's mark.
+	a2.lv = 5
+	v.update_sprites(0.016)
+	a2.lv = 6
+	v.update_sprites(0.016)
+	t.check(lvw.hints_shown == 2, "after a fresh preferences file the next new L6 did not explain itself")
+	m.prefs.save_cfg()
+	var cf := ConfigFile.new()
+	cf.load(m.prefs.path)
+	t.check(bool(cf.get_value("hints", LevelsView.HINT_KEY, false)), "saving the preferences lost the hint's mark")
+	t.root.get_tree().current_scene = old_scene
+	t.root.remove_child(m)
+	m.free()
