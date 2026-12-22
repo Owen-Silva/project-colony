@@ -349,8 +349,8 @@ func text_of(rec: Dictionary) -> String:
 			t = "%s (%s) ordered a new %s: %d children have no school seat." % [_who(s, true), _role(s),
 				"university" if a == 1 else "school", b]
 		DE.NewsKind.FOOD_LOW:             # a = meals in the public store, b = meals it loses a day
-			t = "Food is running out: the stores hold %d meals and lose %d a day%s. Add places to the Works crew (Government, G): free crew gather food by hand." \
-				% [a, b, (", about %d days' worth" % (a / b) if a / b > 1 else ", a day's worth") if b > 0 and a >= b else ""]
+			t = "Food is running out: %d meals left%s. Add Works crew places (Government, G): free crew gather food." \
+				% [a, (", %d days' worth" % (a / b) if a / b > 1 else ", a day's worth") if b > 0 and a >= b else ""]   # one toast line: 120 characters fit
 		DE.NewsKind.INVESTIGATION:
 			t = ("The investigation found the %s guilty (evidence %s)." if b == 1 else "The investigation cleared the %s (evidence %s).") \
 				% [_role(s), _pct(a)]
