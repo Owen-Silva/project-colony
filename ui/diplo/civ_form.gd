@@ -15,8 +15,9 @@ const CW = preload("res://ui/diplo/civ_words.gd")
 
 const TEXT_ART := 326.0
 const LABELS := ["Better prices", "Duty on goods", "Stop trade", "Map", "Peace", "Alliance", "Tribute"]     # by kind
-const SIDES := [["You give", "They give"], ["You take", "They take"], ["You stop", "They stop"], ["You share", "They share"],
+const SIDES := [["You give", "They give"], ["You take", "They take"], ["You stop", "They stop"], ["You show", "They show"],
 	["Both", "Both"], ["Both", "Both"], ["You pay", "They pay"]]
+const ROWS_ART := 77            # the terms scroll above this height, so Send never leaves the desk
 const FIRST_N := [10, 0, 0, 0, 0, 0, 10]
 
 signal done                   # sent, or Back
@@ -24,6 +25,7 @@ signal done                   # sent, or Back
 var box: VBoxContainer
 var title: Label
 var terms_box: VBoxContainer
+var scroll: ScrollContainer
 var add_btn: Button
 var days_n: Label
 var days_btns: Array = []
@@ -44,20 +46,32 @@ var days := 20
 var sends := 0                # tests
 var again := false            # the term rows are drawn again at the next look (the desk's next frame)
 var _open := false
+var _to_end := false          # a new term is the last row: scroll there once the list has its new height
 
 func _init(parent: Control) -> void:
 	box = EUI.vbox(parent, 4)
 	box.name = "CivForm"
 	box.visible = false
 	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	title = EUI.heading(box, "")
+	var top := EUI.hbox(box, 3)
+	title = EUI.heading(top, "")
 	title.name = "CivFormTitle"
-	terms_box = EUI.vbox(box, 2)
-	terms_box.name = "Terms"
-	var ah := EUI.hbox(box, 3)
-	add_btn = EUI.button(ah, "Add a term")
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_btn = EUI.button(top, "Add a term")
 	add_btn.name = "AddTerm"
-	add_btn.pressed.connect(add_term)
+	add_btn.pressed.connect(func():
+		_to_end = true
+		add_term())
+	terms_box = EUI.scroll(box)
+	terms_box.name = "Terms"
+	GameTheme.set_sep(terms_box, 2)
+	scroll = terms_box.get_parent()
+	scroll.size_flags_vertical = Control.SIZE_FILL
+	terms_box.minimum_size_changed.connect(_fit)
+	scroll.get_v_scroll_bar().changed.connect(func():
+		if _to_end and scroll.get_v_scroll_bar().max_value > scroll.size.y:
+			_to_end = false
+			scroll.scroll_vertical = int(scroll.get_v_scroll_bar().max_value))
 	var dh := EUI.hbox(box, 3)
 	EUI.cell(dh, "Runs for", 46)
 	for by in [-10, -1, 0, 1, 10]:
@@ -207,15 +221,21 @@ func _build() -> void:
 		_term_row(i)
 	refresh()
 
+## The list is as tall as its rows, up to ROWS_ART.
+func _fit() -> void:
+	scroll.custom_minimum_size.y = minf(terms_box.get_combined_minimum_size().y, ROWS_ART * GameTheme.ui_scale)
+
 func _changed() -> void:
+	_to_end = false
 	again = true                     # not while the pressed control is still sending its signal
 
 func _term_row(i: int) -> void:
 	var q: Dictionary = terms[i]
 	var k := Diplo.KINDS.find(String(q.k))
-	var h := EUI.hbox(terms_box, 2)
-	h.name = "Row_%d" % i
-	var kp := _option(h, "Kind", 84)
+	var row := EUI.vbox(terms_box, 2)
+	row.name = "Row_%d" % i
+	var h := EUI.hbox(row, 2)
+	var kp := _option(h, "Kind", 96)
 	for j in Diplo.KINDS.size():
 		kp.add_item(LABELS[j])
 	kp.set_item_disabled(Diplo.EMBARGO, targets().is_empty())
@@ -223,7 +243,7 @@ func _term_row(i: int) -> void:
 	kp.item_selected.connect(func(j):
 		terms[i] = _fresh(j, int(q.s))
 		_changed())
-	var sp := _option(h, "Side", 62)
+	var sp := _option(h, "Side", 75)
 	for t in (SIDES[k] if SIDES[k][0] != SIDES[k][1] else [SIDES[k][0]]):
 		sp.add_item(t)
 	sp.select(int(q.s))
@@ -235,7 +255,7 @@ func _term_row(i: int) -> void:
 	if not lim.is_empty():
 		for by in [-5, -1, 0, 1, 5]:
 			if by == 0:
-				var n := EUI.cell(h, _amount(k, int(q.n)), 24)
+				var n := EUI.cell(h, _amount(k, int(q.n)), 22)
 				n.name = "N"
 				n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				continue
@@ -247,7 +267,9 @@ func _term_row(i: int) -> void:
 				q.n = clampi(int(q.n) + by, int(lim[0]), int(lim[1]))
 				_changed())
 	if k == Diplo.TRIBUTE:
-		var rp := _option(h, "Good", 58)
+		var h2 := EUI.hbox(row, 2)      # its own line: beside the amount it would cut the words
+		EUI.cell(h2, "Paid each day in", 96)
+		var rp := _option(h2, "Good", 90)
 		for r in Diplo.PAY:
 			var res := Defs.res_index(r)
 			rp.add_icon_item(Inventory.good_icon(res), LettersView.res_name(res).capitalize())
@@ -265,6 +287,7 @@ func _term_row(i: int) -> void:
 			refresh())
 	elif k == Diplo.EMBARGO:
 		var tp := _option(h, "With", 112)
+		tp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var ids := targets()
 		for c in ids:
 			tp.add_item("with " + CW.name_of(sim, c))
@@ -272,7 +295,8 @@ func _term_row(i: int) -> void:
 		tp.item_selected.connect(func(j):
 			q.n = ids[j]
 			refresh())
-	EUI.spacer(h)
+	if k != Diplo.EMBARGO:
+		EUI.spacer(h)
 	var x := EUI.button(h, "X")
 	x.name = "Remove"
 	x.tooltip_text = "Take this term out"
