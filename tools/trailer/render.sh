@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Lane trailer (cloud only): renders trailer shots with the real game under xvfb (opengl3 = llvmpipe) at a native
+# 1920x1080 / 30 fps.
+#   bash tools/trailer/render.sh video  "s1_coast" "s2_tree --seed=7"      -> trailer_out/<shot>.mp4 (with the game's sound)
+#   bash tools/trailer/render.sh stills "s1_coast 0,75,149 --pick=1" ...   -> trailer_out/stills/<shot>[_tag]_<frame>.png
+#   bash tools/trailer/render.sh captions                                  -> trailer_out/captions/*.png
+# A spec word "tag=x" keeps two takes of one shot apart. Prints "TRAILER:" lines, the last one "TRAILER OK" or "TRAILER BAD".
+set -u
+G=./Godot_v4.7.2-stable_linux.x86_64
+MODE=$1; shift
+OUT=trailer_out
+export COLONY_PREWARM=0
+# Movie Maker records the project's viewport size (1280x720) whatever --resolution says: a throwaway override on the
+# runner (never committed) makes it 1080p.
+printf '[display]\n\nwindow/size/viewport_width=1920\nwindow/size/viewport_height=1080\n' > override.cfg
+mkdir -p $OUT/stills $OUT/logs
+timeout 900 $G --headless --path . --import >$OUT/logs/import.log 2>&1
+echo "TRAILER: import rc=$?"
+BAD=0
+run_godot() { timeout "${SHOT_TIMEOUT:-2400}" xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 \
+	--resolution 1920x1080 --fixed-fps 30 "$@"; }
+if [ "$MODE" = captions ]; then
+	timeout 300 $G --headless --path . -s tools/trailer/captions.gd -- --out=$OUT/captions; exit $?
+fi
+for SPEC in "$@"; do
+	TAG=""; FRAMES=""; EXTRA=()
+	set -- $SPEC
+	S=$1; shift
+	for w in "$@"; do case $w in tag=*) TAG="_${w#tag=}" ;; --*) EXTRA+=("$w") ;; *) FRAMES=$w ;; esac; done
+	NAME=$S$TAG
+	LOG=$OUT/logs/$NAME.log
+	T0=$(date +%s)
+	if [ "$MODE" = stills ]; then
+		TMP=$OUT/tmp_$NAME; mkdir -p "$TMP"
+		run_godot -s tools/trailer/shoot.gd -- --no-title --shot=$S --stills=$FRAMES --out=$TMP "${EXTRA[@]}" >"$LOG" 2>&1
+		RC=$?
+		N=0
+		for f in "$TMP"/*.png; do [ -f "$f" ] && mv "$f" "$OUT/stills/$NAME${f##*/$S}" && N=$((N + 1)); done
+		rmdir "$TMP" 2>/dev/null
+		NEED=$(echo "$FRAMES" | tr ',' '\n' | wc -l)
+	else
+		FR=/tmp/trailer_$NAME; rm -rf "$FR"; mkdir -p "$FR"
+		run_godot --write-movie "$FR/f.png" -s tools/trailer/shoot.gd -- --no-title --shot=$S "${EXTRA[@]}" >"$LOG" 2>&1
+		RC=$?
+		SKIP=$(grep -m1 -oE "^SHOT_SKIP=[0-9]+" "$LOG" | cut -d= -f2); SKIP=${SKIP:-0}
+		NEED=$(grep -m1 -oE "^SHOT_FRAMES=[0-9]+" "$LOG" | cut -d= -f2); NEED=${NEED:-9999}
+		ls "$FR"/*.png | sort | head -n "$SKIP" | xargs -r rm -f
+		ls "$FR"/*.png | sort | tail -n +$((NEED + 1)) | xargs -r rm -f
+		N=$(ls "$FR"/*.png 2>/dev/null | wc -l)
+		WAV=$(ls "$FR"/*.wav 2>/dev/null | head -1); AUD=()
+		if [ -n "$WAV" ]; then
+			AUD=(-ss "$(awk -v n="$SKIP" 'BEGIN{printf "%.4f", n / 30}')" -i "$WAV")
+		fi
+		ffmpeg -loglevel error -y -framerate 30 -pattern_type glob -i "$FR/*.png" "${AUD[@]}" -c:v libx264 -preset slow \
+			-crf 14 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -vf "scale=out_color_matrix=bt709:out_range=tv" \
+			-c:a aac -b:a 192k -shortest -movflags +faststart "$OUT/$NAME.mp4"
+		echo "TRAILER: $NAME.mp4 rc=$? $(ffprobe -v error -select_streams v -show_entries stream=width,height,r_frame_rate,pix_fmt,duration -of csv=p=0 "$OUT/$NAME.mp4") bytes=$(stat -c %s "$OUT/$NAME.mp4") wav=${WAV:+yes}"
+		rm -rf "$FR"
+	fi
+	ERRS=$(grep -c "SCRIPT ERROR" "$LOG")
+	echo "TRAILER: $NAME rc=$RC frames=$N need=$NEED secs=$(( $(date +%s) - T0 )) script_errors=$ERRS"
+	grep -E "^SHOT" "$LOG" | cut -c1-300
+	grep -m 8 -A3 -E "SCRIPT ERROR|^ERROR|Parse Error" "$LOG" | cut -c1-240
+	if [ "$N" -lt "$NEED" ] || [ "$ERRS" != 0 ]; then BAD=1; fi
+done
+[ "$BAD" = 0 ] && echo "TRAILER OK" || { echo "TRAILER BAD"; exit 1; }
