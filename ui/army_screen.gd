@@ -1186,8 +1186,8 @@ func _host_row(info: Dictionary) -> void:
 	GameTheme.set_sep(col, 1)
 	row.add_child(col)
 	var coming := st <= CivWar.St.HERE
-	var who := _wrap(col, "%s: %d soldier%s from the %s, %d tiles away" % [CivHosts.title(sim, me, cid), int(info.soldiers),
-		"" if int(info.soldiers) == 1 else "s", _compass(info["from"], info["target"]), host_tiles(info)], WARN if coming else null)
+	var who := _wrap(col, "%s: %d soldier%s, from their town %d tiles %s" % [CivHosts.title(sim, me, cid), int(info.soldiers),
+		"" if int(info.soldiers) == 1 else "s", host_tiles(info), _compass(info["from"], info["target"])], WARN if coming else null)
 	who.name = "Who"
 	var when := _wrap(col, host_when(info, sim.tick), WARN if coming else null)
 	when.name = "When"
@@ -1195,10 +1195,17 @@ func _host_row(info: Dictionary) -> void:
 	var kinds := PackedStringArray()
 	for k in info.kinds:
 		if int(info.kinds[k]) > 0:
-			kinds.append("%d %s" % [int(info.kinds[k]), String(k).replace("_", " ")])
+			kinds.append(kind_count(int(info.kinds[k]), String(k)))
 	if not kinds.is_empty():
 		_wrap(col, ", ".join(kinds), DIM).name = "Kinds"
 	_wrap(col, host_want(info), DIM).name = "Want"
+
+## "1 swordsman", "27 swordsmen", "9 riders", "20 militia".
+static func kind_count(n: int, id: String) -> String:
+	var nm := id.replace("_", " ")
+	if n != 1 and nm != "militia":
+		nm = nm.trim_suffix("man") + "men" if nm.ends_with("man") else nm + "s"
+	return "%d %s" % [n, nm]
 
 static func host_tiles(info: Dictionary) -> int:
 	return maxi(absi(Defs.wrap_dx(int(info["from"][0]), int(info["target"][0]))), absi(int(info["from"][1]) - int(info["target"][1])))

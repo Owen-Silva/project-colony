@@ -105,13 +105,13 @@ func _check_row(t, s, scr, cid: int, what: String) -> void:
 		return
 	var who: String = row.find_child("Who", true, false).text
 	var tiles := maxi(absi(Defs.wrap_dx(int(h["from"][0]), int(h.target[0]))), absi(int(h["from"][1]) - int(h.target[1])))
-	t.check(who == "%s: %d soldier%s from the %s, %d tiles away" % [s.players[0].trade.civ_name(s, cid), int(h.soldiers),
-		"" if int(h.soldiers) == 1 else "s", ArmyScreen._compass(h["from"], h.target), tiles], "%s: who = '%s'" % [what, who])
+	t.check(who == "%s: %d soldier%s, from their town %d tiles %s" % [s.players[0].trade.civ_name(s, cid), int(h.soldiers),
+		"" if int(h.soldiers) == 1 else "s", tiles, ArmyScreen._compass(h["from"], h.target)], "%s: who = '%s'" % [what, who])
 	var kinds: String = row.find_child("Kinds", true, false).text
 	var sum := 0
 	for k in h.kinds:
 		sum += int(h.kinds[k])
-		t.check(kinds.contains("%d %s" % [int(h.kinds[k]), String(k).replace("_", " ")]), "%s: %s in '%s'" % [what, k, kinds])
+		t.check(kinds.split(", ").has(ArmyScreen.kind_count(int(h.kinds[k]), String(k))), "%s: %s in '%s'" % [what, k, kinds])
 	t.check(sum == int(h.soldiers), "%s: kinds add up (%d of %d)" % [what, sum, h.soldiers])
 	var when: String = row.find_child("When", true, false).text
 	var left := maxi(0, int(h.launch if int(h.state) == St.MUSTER else h.arrive) - s.tick)
@@ -139,6 +139,9 @@ func test_war_view_words_and_places(t) -> void:
 		[[0, 3, 7, 8, 38, 42, 49, 54, 96, 199, 230].map(CivHosts.rough)])
 	# launch 1000, 600 ticks of walking
 	t.check(CivHosts.along(St.MARCH, 1000, 1000, 1600, 600, 1000.0) == 0.0, "sets out from the town")
+	t.check(ArmyScreen.kind_count(1, "swordsman") == "1 swordsman" and ArmyScreen.kind_count(27, "crossbowman") == "27 crossbowmen"
+		and ArmyScreen.kind_count(2, "machine_gunner") == "2 machine gunners" and ArmyScreen.kind_count(20, "militia") == "20 militia",
+		"kinds in plain words")
 	t.check(is_equal_approx(CivHosts.along(St.MARCH, 1000, 1000, 1600, 600, 1300.0), 0.5), "half way at half time")
 	t.check(CivHosts.along(St.MARCH, 1000, 1000, 1600, 600, 1600.0) == 1.0 and CivHosts.along(St.MARCH, 1000, 1000, 1600, 600, 9999.0) == 1.0, "stops at the edge")
 	t.check(CivHosts.along(St.HOME, 1000, 2000, 2600, 600, 2000.0) == 1.0 and CivHosts.along(St.HOME, 1000, 2000, 2600, 600, 2600.0) == 0.0, "and home again")
