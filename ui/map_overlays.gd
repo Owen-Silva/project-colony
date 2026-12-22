@@ -65,7 +65,7 @@ const TOOL_KEYS := {KEY_G: "move", KEY_F: "attack", KEY_E: "scout", KEY_B: "bloc
 	KEY_X: "retreat"}
 ## Single-tile pieces (one click places one); the rest lay a run (drag).
 const ONE_TILE := ["gate", "stone_gate", "tower", "gun_turret"]
-const RUN_KINDS := ["palisade", "stone_wall", "spike_trap"]
+const RUN_KINDS := ["palisade", "stone_wall", "concrete_wall", "spike_trap"]
 const MINE := Cmd.TOOL_MINE                # v0.2.1 L16: the landmine tool (one tile; id "landmine" = the army screen Place and the L11 Defs row; it sends Cmd.mine)
 
 var main = null                           # game/main.gd (duck-typed: camera, chunks, zoom, map_view, screen_center)

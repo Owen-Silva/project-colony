@@ -269,8 +269,10 @@ const DEFENCE := "Defence"
 const LANDMINE := "landmine"     # == ui/map_overlays.gd MINE: placed from the armoury, no build cost
 
 ## v0.2.10 (lane hot-navy): the coast and air defences. The rules knew them but Defs.CATALOG_ORDER_ARMY does not list
-## them, so no menu offered them and a player could never build one. Lane ui-words: the AT gun had the same gap.
-const NAVY_DEFENCES := ["at_gun", "coastal_gun", "aa_gun", "radar_post"]
+## them, so no menu offered them and a player could never build one. Lane ui-words: the AT gun had the same gap. Lane
+## ui-left: so had the concrete wall, the bunker and the MG nest (upgrades of a stone wall, a tower and a gun turret
+## until now; the sim always took them as new pieces too, once Fortification is researched).
+const NAVY_DEFENCES := ["concrete_wall", "bunker", "mg_nest", "at_gun", "coastal_gun", "aa_gun", "radar_post"]
 
 static func catalog_navy_defences() -> Array:
 	var out: Array = []
