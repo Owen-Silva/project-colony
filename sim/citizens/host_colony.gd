@@ -516,6 +516,43 @@ func _firm_take(bid: int, owner: int, n: int) -> void:
 			if int(a.b) == bid:
 				n -= 1
 
+## Lane econ-food: after the charter, once a day: while the public store holds under 4 meals a person, people out of
+## work gather food by hand, as they did before it (one grown-up per ECON_SCALE unemployed, unpaid, at COMMONS_PCT of a
+## forager's rate); at 8 meals a person, or once employed, they stop. They still count as idle (_firm_idle), so a firm
+## or the works crew hires them away at once. "hg" = sent here (saved with the person).
+func hungry_hands() -> void:
+	var e = c.econ
+	if e == null or not e.chartered():
+		return
+	var free := 0
+	for k in DE.WORK_CLS:
+		free += maxi(0, int(e.households.lf(k)) - int(e.households.emp(k)))
+	var meals := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		meals += int(cit.held(0, int(r))) * int(Defs.MEAL_VALUE[r])
+	var pop: int = c.population()
+	var on := 0
+	for a in c.agents:
+		if int(a.get("hg", 0)) != 1:
+			continue
+		if int(a.job) != DC.Job.COMMONS:
+			a.erase("hg")
+		elif meals >= pop * 8 or on >= free / ECON_SCALE:
+			cit.set_job(int(a.id), DC.Job.NONE, 0)
+			a.erase("hg")
+		else:
+			on += 1
+	if meals >= pop * 4:
+		return
+	for a in c.agents:
+		if on >= free / ECON_SCALE:
+			return
+		var hid := int(a.get("hh", 0))
+		if hid > 0 and int(a.get("job", 0)) == DC.Job.NONE and _firm_idle(a) and not cit.commons_dry(hid, Defs.Res.FOOD):
+			cit.set_job(int(a.id), DC.Job.COMMONS, Defs.Res.FOOD)
+			a["hg"] = 1
+			on += 1
+
 static func _firm_idle(a) -> bool:
 	return int(a.b) == 0 and not a.get("down", false) and int(a.get("gov", 0)) == 0 and Families.can_work(a) \
 		and not a.has("fcv")                # v023-freight4: a vessel's crew has a job

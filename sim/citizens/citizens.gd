@@ -265,6 +265,8 @@ func _step_chartered(tick: int) -> void:
 	gov.pay_crew(self, int(host.cit_day()))
 	if jobs_on and int(gov.pay_day) != day0:
 		_charter_crew_day()   # lane v021-crewwage: the sunrise after that day's pay (fired members were paid one last day)
+	if int(gov.pay_day) != day0:
+		host.hungry_hands()   # lane econ-food: people out of work gather food while the store is low
 	land.step(tick)
 	if jobs_on and schools.charter_on:   # v021-edminister: the Education minister's schools keep teaching children
 		schools.step(self, int(host.cit_day()), false)

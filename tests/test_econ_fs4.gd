@@ -10,6 +10,7 @@ extends RefCounted
 ##  6. The Overview's "GDP a year" waits for a whole economy year instead of scaling the first days up.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
 const PayT = preload("res://tests/test_econ_pay.gd")
 const Ov = preload("res://ui/econ/page_overview.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
@@ -207,6 +208,50 @@ func test_fs4_food_warning_days_ahead(t) -> void:
 	back.from_dict(n.to_dict())
 	t.check(back.food_low == 1 and back.food_r == n.food_r, "the watch survives a save")
 	t.check(EUI.is_big({"kind": DE.NewsKind.FOOD_LOW}), "the warning is a toast")
+
+## Lane econ-food: after the charter people out of work gather food by hand while the public store holds under 4 meals
+## a person (host_colony.hungry_hands): one grown-up per ECON_SCALE unemployed. They still count as idle, so a firm or
+## the works crew hires them away; employed again, or with 8 meals a person in store, they stop.
+func test_fs4_hungry_town_gathers(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var e = c.econ
+	if e == null or not e.chartered():
+		t.check(false, "the citizens town signs its charter")
+		return
+	var hs = e.households
+	var host = c.cit_host
+	var idle0: int = host.cit_idle_adults().size()
+	for k in DE.WORK_CLS:
+		hs.emp_c[k] = hs.lf_c[k]
+	hs.emp_c[0] = int(hs.lf_c[0]) - 2 * host.ECON_SCALE    # work for all but two people
+	for r in Defs.FOOD_EAT_ORDER:
+		c.cit.pub[int(r)] = 0
+	host.hungry_hands()
+	var on := _gatherers(c)
+	print("FS4 hungry idle %d lf %d emp %d gather %s" % [idle0, int(hs.lf_c[0]), int(hs.emp_c[0]), on])
+	t.check(idle0 >= 2 and on.size() == 2, "an empty store sends the two people out of work to gather (idle %d, sent %s)" % [idle0, on])
+	for id in on:
+		t.check(host._firm_idle(c.agent(int(id))), "a gatherer can still be hired (#%d)" % int(id))
+	host.hungry_hands()
+	t.check(_gatherers(c) == on, "the next day sends nobody more")
+	hs.emp_c[0] = hs.lf_c[0]
+	host.hungry_hands()
+	t.check(_gatherers(c).is_empty(), "with work for everybody they stop")
+	hs.emp_c[0] = int(hs.lf_c[0]) - 2 * host.ECON_SCALE
+	host.hungry_hands()
+	t.check(_gatherers(c).size() == 2, "out of work again: they gather again")
+	c.cit.pub[Defs.Res.FOOD] = int(c.population()) * 8
+	host.hungry_hands()
+	t.check(_gatherers(c).is_empty(), "with 8 meals a person in store they stop")
+	t.check(DC.COMMONS_PCT < 100, "gathering by hand makes less than a forager's job (%d%%)" % DC.COMMONS_PCT)
+
+static func _gatherers(c) -> Array:
+	var out: Array = []
+	for a in c.agents:
+		if int(a.get("hg", 0)) == 1 and int(a.job) == DC.Job.COMMONS:
+			out.append(int(a.id))
+	return out
 
 ## 4. One source per firm building: after the charter a handover firm's building outside the food chain rests (its
 ## people stand at their posts; the economy's firm makes the goods), so nothing it would make reaches the public store
