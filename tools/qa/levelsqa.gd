@@ -23,6 +23,7 @@ class Errs extends Logger:
 
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
+const Tech = preload("res://sim/tech.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Growth = preload("res://sim/levels_growth.gd")
 const Contract = preload("res://ui/contract.gd")
@@ -280,6 +281,10 @@ func built_near(kind: String, ox: int, oy: int, r: int):
 ## Runs last (every research done by then).
 func panel_power(sh, p) -> void:
 	var w := "panel/power"
+	c.tech.chartered = true              # hook: a signed charter and the open level research, so L4 may start
+	for n in Tech.LEVELS_NODES:
+		if int(n.stage) <= Tech.STAGE_OPEN_MAX:
+			c.tech.done[n.id] = true
 	sh.lv = 3                            # hook: both stand at L3, the next level draws power
 	p.kind = "stone_house"
 	p.lv = 3

@@ -225,20 +225,23 @@ static func _tall_homes(s) -> PackedInt64Array:
 						if c.world.blocked.has(Defs.tkey(wx, y + ty)) or not c.world.passable(wx, y + ty) \
 								or c.is_road(wx, y + ty):
 							free = false
-				if not free or x + 4 >= Defs.WORLD_W or x < 1:
+				if not free or x + 4 >= Defs.WORLD_W or x < 1 or c.placement_error("house", x, y) != "":
 					continue
 				var cell: int = Defs.tkey(x, y)
 				for tx in 3:
 					c.roads[Defs.tkey(x + tx, y - 1)] = 1
+					c.roads[Defs.tkey(x + tx, y + 3)] = 1
 				var pid: int = c.place("power_pole", x + 3, y + 1)
 				if pid > 0:
 					c.debug_complete(pid)
 				var fid: int = fm.create("housing", cell, DE.ACC_HH + DE.Cls.OWN)
 				fm.activate(fid, 1)
 				e.zoning.claim(cell)
-				c.econ_place("house", cell, DE.ACC_FIRM + fid, 1)
+				if int(c.econ_place("house", cell, DE.ACC_FIRM + fid, 1)) == 0:
+					print("FSECON tall: no house at %d,%d" % [x, y])
 				fids.append(fid)
 	c.instant_build = false
+	print("FSECON tall: %d homes" % fids.size())
 	return fids
 
 ## Once an hour: money, the order to expand, enough people for every let bed, and posted steps built after TALL_STEP_H.
@@ -249,7 +252,8 @@ static func _tall_hour(c, fids: PackedInt64Array) -> void:
 	for fid in fm.n:
 		if int(fm.kind[fid]) == DE.sector("housing") and int(fm.status[fid]) == DE.FS_ACTIVE:
 			beds += fm.beds_at(int(fm.level[fid]))
-	var short: int = beds + 60 - int(e.households.pop_total())
+	# 10 % more people than beds: the homes stay "crowded" (FULL_HIGH_PCT) while the new beds come in
+	var short: int = maxi(beds + 60, int(e.households.beds) * 11 / 10) - int(e.households.pop_total())
 	if short > 0:
 		e.households.pop_c[DE.Cls.LAB] += short
 	for fid in fids:
@@ -286,7 +290,8 @@ static func _tall_line(c, fids: PackedInt64Array, d: int) -> String:
 		var b = c.econ_building_at(int(fm.cell[fid]))
 		var k: String = "no building" if b == null else ("growing" if b.has("eup") else String(LG.desirability(c, b).block))
 		if b != null and k == "":
-			k = "ready"
+			var ds: Dictionary = LG.desirability(c, b)
+			k = "ready %d/%d" % [int(ds.score), int(ds.need)]
 		why[k] = int(why.get(k, 0)) + 1
 	return "FSECON tall d=%d levels=%s next=%s" % [d, str(n), str(why)]
 
