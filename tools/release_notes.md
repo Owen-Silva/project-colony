@@ -13,7 +13,9 @@
   - **Naval yards** (after Boatbuilding, Steelmaking and Combustion): patrol boats, landing craft and the coastal gun.
   - **Heavy shipbuilding** (after Naval yards, Seafaring and Explosives): destroyers.
   - **Radar and AA** (after Aviation and Power): scout planes, fighters, bombers, air transports, the AA gun and the radar post.
-- Nothing else changed.
+
+**Also changed**
+- **Fewer birds.** A flock of gulls now flies over every few minutes instead of several times a minute.
 
 **Earlier**
 - v0.2.9: dawn mist, gulls and campfire smoke, an Army screen Recruit tab that fits without a scroll bar, and cards that no longer cover open panels.

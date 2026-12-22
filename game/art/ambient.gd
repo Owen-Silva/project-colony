@@ -86,11 +86,11 @@ const BIRD := [
 	 "..............."],
 ]
 const BIRD_CELL := Vector2(17, 10)      # a 15x8 frame + its 1 px outline
-const FLOCKS_MAX := 2                   # flocks in the air at once (few and calm)
+const FLOCKS_MAX := 1                   # flocks in the air at once (a rare sight)
 const FLOCK_BIRDS := Vector2i(2, 5)     # birds per flock (a V)
 const BIRD_SPEED := 58.0                # px/s, the title's crossing speed
-const BIRD_FIRST := Vector2(3.0, 8.0)   # s until the first flock, then BIRD_EVERY between flocks
-const BIRD_EVERY := Vector2(14.0, 30.0)
+const BIRD_FIRST := Vector2(60.0, 180.0)   # s until the first flock (1-3 min), then BIRD_EVERY between flocks
+const BIRD_EVERY := Vector2(240.0, 480.0)  # s: one every 4-8 min, so each is long gone before the next
 const BIRD_SHADOW := Vector2(22, 40)    # light from the top left: the ground shadow falls down-right (title SHADOW_OFF)
 const BIRD_GROUNDED := ["downpour", "blizzard", "sandstorm", "ashfall", "grass_fire"]   # heavy weather: no flocks
 static var _bird_tex: ImageTexture      # one atlas: 3 gull frames, then their 3 ground shadows
