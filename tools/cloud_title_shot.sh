@@ -7,7 +7,7 @@ set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 RES=${RES:-1920x1080,1280x720}
 mkdir -p suite_out
-[ -f suite_out/import.log ] || $G --headless --path . --import >suite_out/import.log 2>&1
+[ -f suite_out/import.log ] || bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
 BAD=0
 for R in ${RES//,/ }; do
 	rm -rf suite_out/title; mkdir -p suite_out/title

@@ -39,8 +39,8 @@ else
 	echo "MPVIEW base checkout failed: $(head -2 "$OUT/logs/wt.err")"; bad base_checkout; BT=""
 fi
 echo "MPVIEW tree $(git log --oneline -1 | cut -c1-70)"
-$G --headless --path . --import >"$OUT/logs/import_tree.log" 2>&1
-[ -n "$BT" ] && $G --headless --path "$BT" --import >"$OUT/logs/import_base.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/logs/import_tree.log" || exit 1
+if [ -n "$BT" ]; then bash tools/godot_import.sh "$G" "$BT" "$OUT/logs/import_base.log" || exit 1; fi
 
 # One bench run: $1 = dir, $2 = log name, rest = extra args. Prints the avg_fps (or "").
 bench() {

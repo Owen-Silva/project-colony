@@ -10,6 +10,6 @@
 # cloudtest --timeout 20 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_balance.sh"
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 COLONY_BALANCE_TRACE=${TRACE:-0} COLONY_BALANCE_DIAG=${DIAG:-0} COLONY_TEST_ONLY=test_balance COLONY_BALANCE_SEEDS=${SEEDS:-1-16} COLONY_BALANCE=1 $G --headless --path . -s tests/run_tests.gd 2>&1 \
 	| grep --line-buffered -E "^(PASS|FAIL|SKIP)|passed,|  \[|  t=|BALANCE|SCRIPT ERROR|script errors|test lock" | head -400

@@ -12,7 +12,7 @@ git show "$BASE:game/art/recipes/army_walls.gd" > $OLD 2>/dev/null \
   || { git fetch -q --depth=1 origin "$BASE" && git show "$BASE:game/art/recipes/army_walls.gd" > $OLD; } \
   || curl -fsSL "https://raw.githubusercontent.com/Owen-Silva/project-colony/$BASE/game/art/recipes/army_walls.gd" -o $OLD
 echo "base recipe: $(wc -l < $OLD) lines from $BASE"
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 $G --headless --path . -s tools/army_walls_bench.gd -- --a=res://$OLD --b=res://game/art/recipes/army_walls.gd --reps=5 > shots/walls_bench.txt 2>&1
 grep -E "ARMY WALLS|SCRIPT ERROR|^ERROR|Parse Error|^ +at: " shots/walls_bench.txt | head -40
 rm -f $OLD

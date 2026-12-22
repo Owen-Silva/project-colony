@@ -68,7 +68,7 @@ fi
 grep -n 'config/version\|import_etc2_astc' project.godot
 
 rm -rf "$OUT"
-"$G" --headless --path . --import >"$LOGP.import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$LOGP.import.log" || exit 1
 "$G" --headless --path . --export-release "macOS" "$OUT" >"$LOGP.log" 2>&1
 echo "export exit: $?"
 grep -iE "error|warn|codesign|sign" "$LOGP.log" | head -20

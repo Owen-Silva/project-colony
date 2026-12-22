@@ -11,7 +11,7 @@ G=./Godot_v4.7.2-stable_linux.x86_64
 WHAT="${*:-tests bench shots}"
 SEED=1044246578
 mkdir -p farzoom/shots
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 run() {   # zoom, extra args
 	timeout 300 xvfb-run -a -s "-screen 0 1280x720x24" $G --path . --seed=$SEED --worldgen=2 --bench=30 --bench-zoom=$1 $2 --resolution 1280x720 --rendering-driver opengl3 2>&1 \
 		| grep -E "BENCH far|BENCH result|BENCH ab|BENCH prof|SCRIPT ERROR|Parse Error" | head -6

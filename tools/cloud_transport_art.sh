@@ -21,7 +21,7 @@ RUN=()
 if command -v xvfb-run >/dev/null 2>&1; then
 	RUN=(xvfb-run -a -s "-screen 0 2560x1600x24")
 fi
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 
 echo "== tests (COLONY_TEST_ONLY=test_transport_art)"
 COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_transport_art timeout 600 $G --headless --path . -s tests/run_tests.gd > $O/tests.txt 2>&1
@@ -41,7 +41,7 @@ echo "== A/B bench vs $BASE (head $(git rev-parse --short HEAD))"
 use_tree() {
 	rm -rf game
 	if [ "$1" = base ]; then git checkout -q "$BASE" -- game; else git checkout -q HEAD -- game; fi
-	$G --headless --path . --import >/dev/null 2>&1
+	bash tools/godot_import.sh "$G" . || exit 1
 }
 : > $O/ab.txt
 for rep in $(seq 1 $REPS); do

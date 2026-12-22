@@ -13,11 +13,11 @@ SECS=${SECS:-20}
 OUT=$PWD/cvb
 mkdir -p "$OUT"
 git log --oneline -1
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 rm -rf ../main_src
 git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
 cp tools/cit_view_bench.gd ../main_src/tools/
-(cd ../main_src && git log --oneline -1 && $G --headless --path . --import >/dev/null 2>&1)
+(cd ../main_src && git log --oneline -1) && bash tools/godot_import.sh "$G" ../main_src || exit 1
 run() {  # tag dir case
 	(cd "$2" && $G --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/cit_view_bench.gd --no-title -- \
 		--case=$3 --secs=$SECS --tag=$1) 2>&1 | grep -E "CVB|SCRIPT ERROR" | tee -a "$OUT/all.log"

@@ -33,7 +33,7 @@ side_tree() {   # side ref -> worktree path on stdout
 	[ "$ref" = "." ] && ref=HEAD
 	rm -rf "$d"
 	git worktree add -q --detach "$d" "$ref" >"$O/wt_$1.err" 2>&1 || { echo "LK3ZOOM no tree for $1 ($ref): $(head -2 "$O/wt_$1.err")" >&2; return 1; }
-	(cd "$d" && timeout 600 "$G" --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" "$d" || exit 1
 	echo "$d"
 }
 TB=$(side_tree base "$BASE_REF") || exit 1

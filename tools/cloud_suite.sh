@@ -13,7 +13,7 @@ G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p suite_out
 LOG=suite_out/suite.log
 WD=${COLONY_SUITE_WATCHDOG_MIN:-30}
-$G --headless --path . --import >suite_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
 COLONY_TEST_LOCK=0 timeout --signal=KILL "${WD}m" $G --headless --path . -s tests/run_tests.gd >"$LOG" 2>&1 &
 PID=$!
 # Fail fast: a parse error in a script outside tests/ (sim, ui, the runner's own deps) breaks every test after it

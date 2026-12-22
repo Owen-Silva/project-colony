@@ -9,7 +9,7 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 git log --oneline -1
 [ "${SHOTS_ONLY:-0}" = "1" ] || bash tools/cloud_suite.sh | tail -40
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 mkdir -p shots
 for r in 1280x720 1920x1080; do
 	$G --path . --resolution $r --rendering-driver opengl3 -s tools/cit_view_shots.gd --no-title -- --out=shots --tag=$r 2>&1 | grep -E "CITVIEW|SCRIPT ERROR"

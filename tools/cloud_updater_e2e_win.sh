@@ -64,7 +64,7 @@ set_version() {
 export_as() {   # $1 = version, $2 = out dir
 	set_version "$1"
 	mkdir -p "$2"
-	"$G" --headless --path . --import >"build/import_$1.log" 2>&1
+	bash tools/godot_import.sh "$G" . "build/import_$1.log" || exit 1
 	"$G" --headless --path . --export-release "Windows Desktop" "$2/ProjectColony.exe" >"build/export_$1.log" 2>&1
 	if [ ! -s "$2/ProjectColony.exe" ]; then tail -20 "build/export_$1.log"; echo "EXPORT $1 BAD"; echo "E2E BAD"; exit 1; fi
 	echo "EXPORT $1 OK $(stat -c %s "$2/ProjectColony.exe") $(sha256sum "$2/ProjectColony.exe" | cut -d' ' -f1)"

@@ -8,7 +8,7 @@ set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 RUNS=${RUNS:-2}
 mkdir -p leak_out
-$G --headless --path . --import >leak_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . leak_out/import.log || exit 1
 echo "import exit: $?"
 PAT="SCRIPT ERROR|^ERROR:|USER ERROR|crash|Failed to load|Cannot open file|Resource file not found|No loader found|Parse Error"
 NOISE="Unreferenced static string|leaked at exit|PagedAllocator"

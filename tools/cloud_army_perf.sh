@@ -6,7 +6,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p arena_out
-$G --headless --path . --import >arena_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . arena_out/import.log || exit 1
 STEPS=${PERF_STEPS:-hash perf}
 for s in $STEPS; do
 	case $s in

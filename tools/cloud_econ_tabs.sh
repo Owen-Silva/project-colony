@@ -14,7 +14,7 @@ LOG=suite_out/ets.log
 # RES: comma list of window sizes (default 1280x720). With more than one, each size's shots and log are kept in
 # suite_out/econ_tabs_<size>/ and suite_out/ets_<size>.log.
 RES=${RES:-1280x720}
-$G --headless --path . --import >suite_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
 BAD=0
 for R in ${RES//,/ }; do
 	rm -rf suite_out/econ_tabs; mkdir -p suite_out/econ_tabs

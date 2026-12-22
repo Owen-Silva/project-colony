@@ -8,7 +8,7 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots
 LIST=$(echo "$*" | tr ' ' ',')
 LOG=dryshots.log
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 $G --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/biomes_variants_dry.gd --no-title -- --out=shots --biomes="$LIST" >"$LOG" 2>&1
 echo "godot exit: $?"
 grep -E "^DRY|SCRIPT ERROR|^ERROR" "$LOG" | head -400

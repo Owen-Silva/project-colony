@@ -6,7 +6,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 echo "== tests (COLONY_TEST_ONLY=test_vessel_layer)"
 COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_vessel_layer timeout 600 $G --headless --path . -s tests/run_tests.gd > shots/tests.txt 2>&1
 grep -E "FAIL|SKIP|SCRIPT ERROR|Parse Error|passed|failed|at: " shots/tests.txt | head -80

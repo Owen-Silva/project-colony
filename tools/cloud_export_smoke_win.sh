@@ -21,7 +21,7 @@ curl -sSL -o gd/tpl.zip "$REL/Godot_v4.7.2-stable_export_templates.tpz" || { ech
 cp -r gd/tpl/templates/. "$TPL/"
 ls "$TPL"
 
-"$G" --headless --path . --import >build/import.log 2>&1
+bash tools/godot_import.sh "$G" . build/import.log || exit 1
 "$G" --headless --path . --export-release "Windows Desktop" build/ProjectColony.exe >build/export.log 2>&1
 echo "export exit: $?"
 grep -iE "error|warn" build/export.log | head -20

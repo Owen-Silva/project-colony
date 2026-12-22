@@ -24,8 +24,8 @@ B=$HERE/../bf_base
 rm -rf "$B"
 git worktree add -q --detach "$B" "$BASE_REF" || { echo "BIOFLASH no base tree"; exit 1; }
 cp tools/bio_flash_shots.gd "$B/tools/"
-"$G" --headless --path . --import >/dev/null 2>&1
-"$G" --headless --path "$B" --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
+bash tools/godot_import.sh "$G" "$B" || exit 1
 run() {   # side tree
 	mkdir -p "$HERE/shots/$1"
 	timeout 900 "$G" --path "$2" --resolution "$RES" --rendering-driver opengl3 -s tools/bio_flash_shots.gd -- \

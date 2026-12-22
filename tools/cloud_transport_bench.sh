@@ -29,7 +29,7 @@ mkdir -p $O
 BASE=${BASE_SHA:-3cca22b7}
 REPS=${BENCH_REPS:-3}
 ARGS="--seed=${BENCH_SEED:-11} --frames=${BENCH_FRAMES:-600} --windows=${BENCH_WINDOWS:-3}"
-$G --headless --path . --import >$O/import_head.log 2>&1
+bash tools/godot_import.sh "$G" . $O/import_head.log || exit 1
 rm -rf ../base_tree
 if ! git worktree add -q ../base_tree "$BASE" 2>$O/wt.err; then
 	echo "TBENCH AB base checkout failed: $(head -2 $O/wt.err)"
@@ -37,7 +37,7 @@ if ! git worktree add -q ../base_tree "$BASE" 2>$O/wt.err; then
 fi
 echo "TBENCH base $(git -C ../base_tree log --oneline -1) head $(git log --oneline -1)"
 cp tools/transport_bench.gd ../base_tree/tools/
-$G --headless --path ../base_tree --import >$O/import_base.log 2>&1
+bash tools/godot_import.sh "$G" ../base_tree $O/import_base.log || exit 1
 : >$O/base.med
 : >$O/head.med
 for rep in $(seq 1 $REPS); do

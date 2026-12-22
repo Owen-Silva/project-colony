@@ -14,17 +14,17 @@ CIT=${CIT:-1}
 ROUNDS=${ROUNDS:-2}
 OUT=$PWD/cit_step_ab
 mkdir -p "$OUT"
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 git log --oneline -1
 rm -rf ../main_src
 git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
 cp tools/cit_step_ab.gd ../main_src/tools/cit_step_ab.gd
-(cd ../main_src && git log --oneline -1 && $G --headless --path . --import >/dev/null 2>&1)
+(cd ../main_src && git log --oneline -1) && bash tools/godot_import.sh "$G" ../main_src || exit 1
 SIDES="base lane"
 if [ -n "${MID:-}" ]; then
 	rm -rf ../mid_src
 	git clone -q https://github.com/Owen-Silva/project-colony.git ../mid_src
-	(cd ../mid_src && git checkout -q "$MID" && git log --oneline -1 && $G --headless --path . --import >/dev/null 2>&1)
+	(cd ../mid_src && git checkout -q "$MID" && git log --oneline -1) && bash tools/godot_import.sh "$G" ../mid_src || exit 1
 	cp tools/cit_step_ab.gd ../mid_src/tools/cit_step_ab.gd
 	SIDES="base mid lane"
 fi

@@ -8,7 +8,7 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 mkdir -p suite_out
 LOG=suite_out/sweep.log
 : >"$LOG"
-[ -d .godot ] || $G --headless --path . --import >suite_out/import_sweep.log 2>&1
+[ -d .godot ] || bash tools/godot_import.sh "$G" . suite_out/import_sweep.log || exit 1
 SEEDS=${SWEEP_SEEDS:-"1 2 3 4 5 6 7 8"}
 FAMS=${SWEEP_FAMILIES:-"96 120"}
 DAYS=${SWEEP_DAYS:-160}

@@ -46,7 +46,7 @@ if [ "${SKIP_AFTER:-0}" != "1" ]; then
 			sed -i "s/^config\/version=.*/config\/version=\"$2\"/" project.godot
 		fi
 		mkdir -p "$1"
-		"$G" --headless --path . --import >"build/tls_import_$(basename "$1").log" 2>&1
+		bash tools/godot_import.sh "$G" . "build/tls_import_$(basename "$1").log" || exit 1
 		"$G" --headless --path . --export-release "Windows Desktop" "$1/ProjectColony.exe" >"build/tls_export_$(basename "$1").log" 2>&1
 		git checkout -- project.godot 2>/dev/null
 		[ -s "$1/ProjectColony.exe" ] || { tail -20 "build/tls_export_$(basename "$1").log"; echo "TLS BAD export $1"; exit 1; }

@@ -37,7 +37,7 @@ if [[ ",$PARTS," == *",review,"* ]]; then
 	# tools/bioint_bake_shots.gd: the default shots plus each biome's water edge and mountain face (SEEDS optional)
 	echo "===== REVIEW SHOTS"
 	G=$PWD/Godot_v4.7.2-stable_linux.x86_64
-	$G --headless --path . --import >/dev/null 2>&1
+	bash tools/godot_import.sh "$G" . || exit 1
 	ARGS=(--no-title --out=shots)
 	[ -n "${SEEDS:-}" ] && ARGS+=(--seeds="$SEEDS")
 	timeout 2400 $G --path . --resolution 1920x1080 --rendering-driver opengl3 -s tools/bioint_bake_shots.gd -- "${ARGS[@]}" 2>&1 \

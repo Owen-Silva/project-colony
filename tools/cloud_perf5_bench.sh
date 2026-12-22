@@ -10,14 +10,14 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 SEEDS=${SEEDS:-1-16}
 REPS=${REPS:-2}
 MIN=${MINUTES:-50}
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 SIDES="lane"
 if [ -d tools/_perf5_base ]; then
 	rm -rf ../p5base
 	mkdir ../p5base
 	tar --exclude=./Godot_v4.7.2-stable_linux.x86_64 --exclude=./g.zip -cf - . | (cd ../p5base && tar -xf -)
 	(cd tools/_perf5_base && find . -type f | while read -r f; do cp "$f" "../../../p5base/$f"; echo "base file: $f"; done)
-	$G --headless --path ../p5base --import >/dev/null 2>&1
+	bash tools/godot_import.sh "$G" ../p5base || exit 1
 	SIDES="lane base"
 fi
 LIST=""

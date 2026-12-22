@@ -6,7 +6,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p cit_out
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 git log --oneline -1
 COLONY_CIT_INTEG=1 $G --headless --path . -s tools/run_test_file.gd -- tests/test_citizens_integ.gd >cit_out/integ.log 2>&1
 grep -E "^(PASS|FAIL|SKIP)|CITINTEG|SCRIPT ERROR|^[0-9]+ passed" cit_out/integ.log | cut -c1-600

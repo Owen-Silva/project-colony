@@ -21,7 +21,7 @@ git worktree add -q --detach "$B" "$BASE_REF" >"$A/logs/wt.err" 2>&1 || { echo "
 cp "$HERE/tools/look_lk4_sheet.gd" "$B/tools/look_lk4_sheet.gd"
 echo "LK4 base $(git -C "$B" log --oneline -1 | cut -c1-80)"
 echo "LK4 lane $(git -C "$HERE" log --oneline -1 | cut -c1-80)"
-for D in "$B" "$HERE"; do (cd "$D" && timeout 600 $G --headless --path . --import >/dev/null 2>&1); done
+for D in "$B" "$HERE"; do bash tools/godot_import.sh "$G" "$D" || exit 1; done
 (cd "$B" && timeout 1200 $G --headless --path . -s tools/look_lk4_sheet.gd -- --strip="$A/before" >"$A/logs/before.log" 2>&1)
 (cd "$HERE" && timeout 1200 $G --headless --path . -s tools/look_lk4_sheet.gd -- --strip="$A/after" >"$A/logs/after.log" 2>&1)
 grep -E "^LK4" "$A/logs/before.log" | sed "s/^/[before] /"

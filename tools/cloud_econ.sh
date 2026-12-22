@@ -11,7 +11,7 @@ SEEDS=${ECON_SEEDS:-1..8}
 YEARS=${ECON_YEARS:-100}
 POLICIES=${ECON_POLICIES:-"hands_off taylor stimulus austerity hostile_0 hostile_1 hostile_2 hostile_3 hostile_4 hostile_5"}
 mkdir -p econ_out
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 echo "== econ tests"
 $G --headless --path . -s tests/run_tests.gd 2>&1 | grep -E "^(FAIL|SKIP).*econ|^FAIL|PROFILE|passed,|SCRIPT ERROR" | tail -40
 echo "== harness: $YEARS years, seeds $SEEDS, --synth, hourly invariant checks on"

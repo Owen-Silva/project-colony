@@ -6,7 +6,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p suite_out
-$G --headless --path . --import >suite_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
 $G --headless --path . -s tools/gen_helper_guide.gd 2>&1 | grep -E "GUIDE|ERROR"
 cp server/helper/guide/GUIDE.md server/helper/src/guide.js suite_out/
 git diff --stat -- server/helper

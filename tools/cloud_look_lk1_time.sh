@@ -26,7 +26,7 @@ for R in "${REFS[@]}"; do
 		cp "$HERE/tools/look_lk1_sheet.gd" "$D/tools/look_lk1_sheet.gd"
 	fi
 	echo "== ref $R $(git -C "$D" log --oneline -1 | cut -c1-70)"
-	(cd "$D" && timeout 600 $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" "$D" || exit 1
 	(cd "$D" && timeout 600 $G --headless --path . -s tools/look_lk1_sheet.gd -- --time 2>&1) | grep -E "^LK1T|SCRIPT ERROR" | sed "s/^/[$R] /"
 	(cd "$D" && timeout 600 $G --headless --path . -s tools/look_lk1_sheet.gd -- --digest 2>&1) | grep "^LK1D" >"$A/digest_$R.txt"
 	if [ -n "$prev" ]; then

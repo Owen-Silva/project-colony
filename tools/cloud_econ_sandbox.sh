@@ -9,7 +9,7 @@ DAYS=${DAYS:-48}
 SEED=${SEED:-7}
 mkdir -p suite_out
 LOG=suite_out/esb.log
-$G --headless --path . --import >suite_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
 $G --headless --path . -s tools/econ_sandbox_run.gd -- --seed="$SEED" --days="$DAYS" >"$LOG" 2>&1
 echo "runner exit: $?"
 grep -E "^ESB" "$LOG"
