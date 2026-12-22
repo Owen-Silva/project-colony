@@ -27,7 +27,7 @@ const SHARE_STEP := 100
 const PAYOUT_DEFAULT := 4000
 const JOBS_DEFAULT := 20
 ## List columns: [header, art width, right-aligned].
-const COLS := [["Sym", 22, false], ["Company", 80, false], ["Price", 38, true], ["Day", 32, true],
+const COLS := [["Sym", 24, false], ["Company", 78, false], ["Price", 38, true], ["Day", 32, true],
 	["Cap", 34, true], ["P/E", 24, true], ["Div", 24, true], ["Gov", 26, true]]
 const TABS := [["home", "Our companies"], ["abroad", "Companies abroad"], ["money", "Currencies"]]
 const TABS_H := 24                     # what the button row takes from the list

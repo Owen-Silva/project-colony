@@ -75,6 +75,24 @@ func test_econ_ui_cause_text(t) -> void:
 	t.check(EUI.CAUSE_TEXT.size() == DE.CAUSE_COUNT and EUI.cause_text(DE.Cause.SENTIMENT) == "market mood"
 		and EUI.cause_text(DE.Cause.DEFICIT) == "a budget deficit", "news and tooltips name every cause")
 
+func scene_test_exchange_four_letter_symbols(t) -> void:
+	var page = load("res://ui/econ/page_exchange.gd").new()
+	var keep := GameTheme.ui_scale
+	for k in [2, 3]:
+		GameTheme.ui_scale = k
+		var list := VBoxContainer.new()
+		list.theme = GameTheme.get_theme(k)
+		t.root.add_child(list)
+		var row: Dictionary = page._make_row(1, list)
+		var sym: Label = row.cells[0]
+		sym.text = "WWWW"
+		var font := sym.get_theme_font(&"font")
+		var needed := font.get_string_size(sym.text, HORIZONTAL_ALIGNMENT_LEFT, -1, sym.get_theme_font_size(&"font_size"))
+		t.check(sym.custom_minimum_size.x >= needed.x, "scale %d: four wide capitals fit the symbol cell" % k)
+		list.free()
+	GameTheme.ui_scale = keep
+	page.free()
+
 ## v021-simp-econ: Exchange / Businesses / Officials only once they hold something; every other page always.
 func test_econ_ui_tabs_only_with_content(t) -> void:
 	var empty := {"exch": {"open": true, "stocks": [], "listed": 0}, "firms": {"status": [DE.FS_FREE, DE.FS_FREE]},

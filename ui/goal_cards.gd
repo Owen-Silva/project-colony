@@ -67,6 +67,7 @@ var _hold := 0.0
 var _hold_sig := ""
 var _open_views := 0
 var _chip := Rect2()                         # the multiplayer chip where the column was last placed under it
+var _command := Rect2()
 var _collapsed := false
 var first_rows: Array = []                   # simp-b: the first-steps card's [text, done] rows while it shows
 var first_hidden := false                    # its x was pressed (this game)
@@ -82,6 +83,10 @@ static func attach(m: Node) -> CanvasLayer:
 	var g: CanvasLayer = load("res://ui/goal_cards.gd").new()
 	g.main = m
 	m.add_child(g)
+	# Citizen hovers above the strip (7), below the modal choice (9).
+	var tip := m.get_node_or_null(^"CitizenTip") as CanvasLayer
+	if tip != null:
+		tip.layer = 8
 	return g
 
 func _init() -> void:
@@ -130,7 +135,7 @@ func _process(delta: float) -> void:
 ## Something the column stands clear of changed: refresh now, not at the next beat. (The multiplayer chip grew over
 ## the cards when "Waiting for ..." turned back into "Hosting: invite code ...", for up to REFRESH_S.)
 func _stale() -> bool:
-	return _view_mask() != _open_views or _chip_rect() != _chip
+	return _view_mask() != _open_views or _chip_rect() != _chip or _command_rect() != _command
 
 # ---- state ----
 
@@ -178,6 +183,7 @@ func refresh() -> void:
 		_collapsed = views != 0
 	_open_views = views
 	_chip = _chip_rect()
+	_command = _command_rect()
 	if _hidden_now():
 		_show("")
 		return
@@ -634,6 +640,8 @@ func _room(span: Rect2, view: Vector2, toast: bool, sides: Array = []) -> Vector
 	var sc := _chip_rect()
 	if sc.has_area() and _cols_meet(sc, span):
 		top = maxf(top, sc.end.y + GAP * k)
+	if _command.has_area() and _cols_meet(_command, span):
+		top = maxf(top, _command.end.y + GAP * k)
 	for r: Rect2 in sides + map_rects():
 		if r.has_area() and _cols_meet(r, span) and r.end.y > top and r.position.y < bottom:
 			if r.get_center().y > (top + bottom) * 0.5:
@@ -641,6 +649,11 @@ func _room(span: Rect2, view: Vector2, toast: bool, sides: Array = []) -> Vector
 			else:
 				top = maxf(top, r.end.y + GAP * k)
 	return Vector2(top, bottom)
+
+func _command_rect() -> Rect2:
+	if main != null and "hud" in main and main.hud != null and main.hud.has_method("_command_card_rect"):
+		return main.hud._command_card_rect()
+	return Rect2()
 
 ## The multiplayer chip ("Hosting: invite code ..."), empty in single player.
 func _chip_rect() -> Rect2:

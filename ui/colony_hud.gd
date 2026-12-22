@@ -354,8 +354,8 @@ func _build_resource_bar() -> void:
 	_tick_row.mouse_filter = Control.MOUSE_FILTER_STOP
 	_tick_row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_tick_row.tooltip_text = TICK_TIP
-	_tick_row.mouse_entered.connect(func(): _tick_hover = true)
-	_tick_row.mouse_exited.connect(func(): _tick_hover = false)
+	_tick_row.mouse_entered.connect(_hover_ticker.bind(true))
+	_tick_row.mouse_exited.connect(_hover_ticker.bind(false))
 	_tick_row.gui_input.connect(_on_tick_input)
 	col.add_child(_tick_row)
 	_pin_box = HBoxContainer.new()
@@ -846,6 +846,14 @@ func _quotes(sim) -> Array:
 		out.append([String(ex.sym[fid]), int(ex.px[fid]), int(ex.pxc[fid])])
 	return out
 
+func _hover_ticker(on: bool) -> void:
+	_tick_hover = on
+	var v := _tick_view
+	if on and v.scrolls() and not v.stops.is_empty():
+		v.rest_at(v.stop_i, TICK_HOLD)
+	elif not on and not grid_open():
+		v.hold = 0.0
+
 ## Click on the ticker: the full grid drops under the bar (or folds away).
 func _on_tick_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
@@ -872,7 +880,11 @@ func _place_ticker() -> void:
 		return
 	var r := _tick_slot.get_global_rect()
 	_tick_view.position = r.position
+	var changed := _tick_view.size.x != r.size.x
 	_tick_view.size = r.size
+	if changed and _tick_view.scrolls() and not _tick_view.stops.is_empty():
+		if _tick_view.hold > 0.0 or _tick_hover or grid_open():
+			_tick_view.rest_at(_tick_view.stop_i, TICK_HOLD)
 	_tick_view.fade_px = float(TICK_FADE * GameTheme.ui_scale)
 	_tick_view.visible = _res_bar.is_visible_in_tree() and r.size.x > 0.0
 	_tick_view.queue_redraw()
@@ -942,6 +954,8 @@ func _tick_stops(gap: float) -> void:
 			i = j
 	if v.hold > 0.0:
 		v.rest_at(i, v.hold)
+	elif _tick_hover or grid_open():
+		v.rest_at(i, TICK_HOLD)
 	else:
 		v.stop_i = i
 

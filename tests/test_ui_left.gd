@@ -72,15 +72,37 @@ func scene_test_ui_left_dock_clear_of_the_resource_box(t) -> void:
 		t.check(m.hud_colony.cit_label.is_visible_in_tree() and m.hud_colony.cit_label.text.begins_with("Approval"),
 			"%s: the resource box shows Approval ('%s')" % [vp, m.hud_colony.cit_label.text])
 		m.build_mode.enter()
+		var panel = m.build_mode.dock
+		var scroll: ScrollContainer = panel.scroll
+		var row: Control
+		var row_pos := Vector2.ZERO
 		var hard := 0
-		for storm in [false, true]:
+		var calm_top := 0.0
+		var calm_height := 0.0
+		for storm in [false, true, false]:
 			m.sim.storm_t = 0
 			m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if storm else Defs.STORM_WARN * 4)
-			_settle(m, [m.build_mode.dock])
+			_settle(m, [panel])
 			m.build_mode.camera_px(Vector2.ZERO, 1.0)
-			var dock: Rect2 = m.build_mode.dock.get_global_rect()
+			_sort(panel)
+			var dock: Rect2 = panel.get_global_rect()
 			var box: Rect2 = m.hud_colony.top_rect()
 			var card: Rect2 = m.hud_survival.card_rect()
+			if row == null:
+				calm_top = dock.position.y
+				calm_height = card.size.y
+				# Leave one pixel so a storm needs the new scroll range.
+				var bar := scroll.get_v_scroll_bar()
+				scroll.scroll_vertical = int(bar.max_value - bar.page) - 1
+				_sort(scroll)
+				for child in panel.list.get_children():
+					if child is PanelContainer and child.visible:
+						row = child
+				row_pos = row.global_position
+			t.check((card.size.y > calm_height) == storm, "%s: storm warning changes clock height" % vp)
+			t.check((dock.position.y > calm_top) == storm, "%s: dock follows the warning" % vp)
+			t.check(scroll.get_global_rect().has_point(row.get_global_rect().get_center()), "%s: %s in view" % [vp, row.name])
+			t.check(row.global_position == row_pos, "%s storm %s: %s moved from %s to %s" % [vp, storm, row.name, row_pos, row.global_position])
 			print("SAY ui-left dock %s storm %s: dock %s box %s card %s" % [vp, storm, dock, box, card])
 			hard += int(box.position.x < dock.end.x)
 			t.check(m.build_mode.active and m.build_mode.dock.is_visible_in_tree() and box.has_area() and card.has_area(), "%s: all three are up" % vp)
@@ -89,7 +111,46 @@ func scene_test_ui_left_dock_clear_of_the_resource_box(t) -> void:
 			t.check(_inside(dock, vp), "%s storm %s: the dock %s is on screen" % [vp, storm, dock])
 			var menu: Rect2 = m.hud_colony.menu_bar_rect()
 			t.check(not menu.has_area() or not dock.intersects(menu), "%s storm %s: the dock %s and the menu bar %s" % [vp, storm, dock, menu])
-		print("SAY ui-left dock %s: the box reaches over the dock's columns in %d of 2" % [vp, hard])
+		print("SAY ui-left dock %s: the box reaches over the dock's columns in %d of 3" % [vp, hard])
+		# With the resource box out of the way the dock sits just below the clock.
+		m.hud_colony._res_bar.visible = false
+		m.build_mode.camera_px(Vector2.ZERO, 1.0)
+		var card_bottom: float = m.hud_survival.card_rect().end.y
+		t.check(panel.position.y == card_bottom + 4 * GameTheme.ui_scale, "%s: no space reserved for warnings" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+func scene_test_ui_left_command_goals_and_tower_hint(t) -> void:
+	var towers = load("res://game/levels_view.gd")
+	var keep := GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		m.get_node("Alerts").poll()
+		var goals = m.get_node("GoalCards")
+		m.command.enter()
+		_scaled(m)
+		_settle(m, [goals.root])
+		# Full labels with the minimap on the right and no crew count.
+		var k := GameTheme.ui_scale
+		m.minimap.visible = true
+		m.minimap._layout()
+		m.command.crew_chip.visible = false
+		m.command._place_card()
+		var cmd: Rect2 = m.command.card.get_global_rect()
+		goals.refresh()
+		t.check(goals.shown == "wait" and goals.placed.has_area(), "%s: Goals button visible" % vp)
+		t.check(goals.placed.end.x > cmd.position.x and goals.placed.position.y >= cmd.end.y + 3 * k,
+			"%s: Goals %s clears COMMAND %s" % [vp, goals.placed, cmd])
+		m.hud.notice(towers.HINT_TITLE, towers.HINT_LINE, Color.TRANSPARENT, 14000)
+		var hint: Rect2 = m.hud.notice_box.get_global_rect()
+		t.check(m.hud.notice_box.visible and _inside(hint, vp) and not hint.intersects(cmd) and not hint.intersects(goals.placed),
+			"%s: tower hint %s clears the buttons" % [vp, hint])
+		var tip: CanvasLayer = m.selection.cit_view.tip_layer
+		goals._show("strip")
+		t.check(tip.layer > goals.layer, "%s: citizen hover above goal cards" % vp)
+		goals._show("panel")
+		t.check(tip.layer < goals.layer, "%s: modal choice stays above the hover" % vp)
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
