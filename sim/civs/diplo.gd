@@ -70,6 +70,7 @@ const WAR_AT := 60                    # it warns you; a civ day later war, if th
 const WAR_KEEP := 55
 const WAR_STANDING := -40
 const PEACE_GRUDGE := 30              # signing peace leaves at most this much
+const TRUCE_DAYS := 5                 # after peace neither side can go to war for this long, whatever the grudge
 const MISS_MAX := 2                   # tribute days missed in a row before it counts as broken
 const IDEA_DAYS := 6                  # a civ writes first at most this often
 const MAP_PAD := 64                   # tiles round its own land a civ's map shows ...
@@ -84,6 +85,8 @@ var papers: Array = []                # id order: {id, civ, pid, state, by, made
 var rows := {}                        # civ * 8 + pid -> [ST, GRUDGE, DUTY, EMB, WARN, WAR, MAPT, MISS, IDEA]
 enum { ST, GRUDGE, DUTY, EMB, WARN, WAR, MAPT, MISS, IDEA, ROW_N }
 var word: Array = [0, 0, 0, 0, 0, 0, 0, 0]           # per pid: broken word every civ has heard of
+var truce := {}                       # civ * 8 + pid -> the tick this peace stops holding by itself (saved and hashed only when
+									  #   there is one)
 var opened := 0                       # bit per pid: has sent a valid command
 
 # --- Derived (never saved) ---------------------------------------------------------------------
@@ -539,11 +542,15 @@ func _sign(sim, d: Dictionary, t: int) -> void:
 			MAP:
 				_map(sim, d, q, t)
 			PEACE, ALLY:
+				if int(w[WAR]) == 1 or int(w[WARN]) > 0:
+					truce[cid * 8 + pid] = t + TRUCE_DAYS * DAY
 				w[WARN] = 0
 				w[GRUDGE] = mini(int(w[GRUDGE]), PEACE_GRUDGE)
 				if int(w[WAR]) == 1:
 					w[WAR] = 0
-					_tell(sim, cid, pid, "The war with %s is over." % nm)
+					_tell(sim, cid, pid, "The war with %s is over. Neither of you can start a new one for %d days." % [nm, TRUCE_DAYS])
+				if sim.civ_war != null:
+					sim.civ_war.on_peace(cid, pid)
 		lasting = lasting or not _spent(q)
 	if not lasting:
 		_close(d, "done", "ok")
@@ -703,6 +710,7 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 		w[WARN] = 0
 		w[EMB] = 0
 		w[DUTY] = 0
+		truce.erase(cid * 8 + pid)
 		return
 	for d in papers.duplicate():
 		if int(d.civ) == cid and int(d.pid) == pid and String(d.state) == "signed" and int(d.start) < t:
@@ -716,19 +724,22 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 	var aim := aim_of(sim, cid, pid, int(w[GRUDGE]), int(word[pid]))
 	_add_standing(w, clampi(aim - int(w[ST]), -DRIFT, DRIFT))
 	_act_on_grudge(sim, cid, pid, w)
+	if int(truce.get(cid * 8 + pid, FAR)) <= t:
+		truce.erase(cid * 8 + pid)
+	var calm: bool = truce.has(cid * 8 + pid) or at_peace(cid, pid)
 	if int(w[WAR]) == 1:
 		if int(w[GRUDGE]) < EMBARGO_AT:                               # it cooled down by itself
 			w[WAR] = 0
 			_tell(sim, cid, pid, "The war with %s is over." % nm)
 	elif int(w[WARN]) > 0:
-		if int(w[GRUDGE]) < WAR_KEEP or at_peace(cid, pid):
+		if int(w[GRUDGE]) < WAR_KEEP or calm:
 			w[WARN] = 0
 			_tell(sim, cid, pid, "%s took back its warning." % nm)
 		elif t - int(w[WARN]) >= DAY:
 			w[WARN] = 0
 			w[WAR] = 1
 			_tell(sim, cid, pid, "%s declared war on you. You broke your word to them." % nm)
-	elif int(w[GRUDGE]) >= WAR_AT and int(w[ST]) <= WAR_STANDING and not at_peace(cid, pid):
+	elif int(w[GRUDGE]) >= WAR_AT and int(w[ST]) <= WAR_STANDING and not calm:
 		w[WARN] = t
 		_tell(sim, cid, pid, "%s warns you: make it right within a day, or it is war." % nm)
 	if t - int(w[IDEA]) >= IDEA_DAYS * DAY and int(w[WAR]) == 0 and int(w[WARN]) == 0 and open_paper(cid, pid).is_empty():
@@ -1008,12 +1019,18 @@ func _keys() -> Array:
 	k.sort()
 	return k
 
+func _truce_keys() -> Array:
+	var k := truce.keys()
+	k.sort()
+	return k
+
 ## A colony starts over: its papers and rows go with it.
 func on_restart(sim, pid: int) -> void:
 	papers = papers.filter(func(d): return int(d.pid) != pid)
 	for key in _keys():
 		if key % 8 == pid:
 			rows.erase(key)
+			truce.erase(key)
 	word[pid] = 0
 	opened &= ~(1 << pid)
 	_after(sim, sim.tick)
@@ -1073,6 +1090,10 @@ func canonical() -> Array:
 	for key in _keys():
 		a.append(key)
 		a.append_array(rows[key])
+	if not truce.is_empty():
+		a.append("truce")
+		for key in _truce_keys():
+			a.append_array([key, int(truce[key])])
 	return a
 
 func to_dict() -> Dictionary:
@@ -1085,11 +1106,15 @@ func to_dict() -> Dictionary:
 	var rs: Array = []
 	for key in _keys():
 		rs.append([key] + rows[key])
-	return {"next_id": next_id, "opened": opened, "word": word.duplicate(), "papers": ps, "rows": rs}
+	var o := {"next_id": next_id, "opened": opened, "word": word.duplicate(), "papers": ps, "rows": rs}
+	if not truce.is_empty():
+		o["truce"] = _truce_keys().map(func(k): return [k, int(truce[k])])
+	return o
 
 func from_dict(sim, d: Dictionary) -> void:
 	papers.clear()
 	rows.clear()
+	truce.clear()
 	next_id = int(d.get("next_id", 1))
 	opened = int(d.get("opened", 0))
 	var ws: Array = d.get("word", [])
@@ -1108,4 +1133,6 @@ func from_dict(sim, d: Dictionary) -> void:
 		for i in ROW_N:
 			w.append(int(r[i + 1]))
 		rows[int(r[0])] = w
+	for e in d.get("truce", []):
+		truce[int(e[0])] = int(e[1])
 	_after(sim, sim.tick)

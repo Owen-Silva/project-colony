@@ -80,3 +80,36 @@ static func _row(cid: int, pid: int, state: int) -> Dictionary:
 	r.pid = pid
 	r.state = state
 	return r
+
+## Peace turns the host round at once, and for TRUCE_DAYS no grudge makes a new war. The days are saved and hashed.
+func test_peace_truce(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	t.check(not s.diplo.to_dict().has("truce") and not s.diplo.canonical().has("truce"), "nothing saved or hashed before a peace")
+	t.check(TW._go(t, s, s.tick + 12 * DAY, cid, St.MARCH), "a host is on the road (state %d)" % TW._state(s, cid))
+	var d: Dictionary = s.diplo._write(cid, 0, 1, "offered", s.tick, s.tick + DAY, [[Diplo.PEACE, 0, 0, -1]], 1, 0, "", {})
+	s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(d.id)))
+	var from: int = s.tick
+	t.check(String(d.state) == "signed" and int(row[Diplo.WAR]) == 0, "signed")
+	t.check(int(s.civ_war.rows[cid].peace) == 1, "the host is told")
+	t.check(TW._news(s, "Neither of you can start a new one for %d days." % Diplo.TRUCE_DAYS) == 1, "the player is told")
+	t.check(TW._go(t, s, s.tick + 60, cid, St.HOME), "it turned back (state %d)" % TW._state(s, cid))
+	var o: Dictionary = JSON.parse_string(JSON.stringify(s.diplo.to_dict()))
+	var b := Diplo.new()
+	b.from_dict(s, o)
+	t.check(b.canonical() == s.diplo.canonical() and b.truce == s.diplo.truce and b.truce.size() == 1, "saved: %s" % b.truce)
+	s.diplo._after(s, s.tick)
+	while s.tick < from + Diplo.TRUCE_DAYS * DAY - 60:                 # (the paper itself held for one day only)
+		row[Diplo.GRUDGE] = 100
+		row[Diplo.ST] = -80
+		TW._go(t, s, s.tick + 3000)
+		if int(row[Diplo.WAR]) != 0 or int(row[Diplo.WARN]) != 0 or not s.civ_war.hosts_for(0).is_empty():
+			t.check(false, "quarrel %d ticks after peace: %s" % [s.tick - from, row])
+			return
+	row[Diplo.GRUDGE] = 100
+	TW._go(t, s, from + (Diplo.TRUCE_DAYS + 1) * DAY + 60)
+	t.check(int(row[Diplo.WARN]) > 0 and s.diplo.truce.is_empty(), "after that it can warn again: %s %s" % [row, s.diplo.truce])
