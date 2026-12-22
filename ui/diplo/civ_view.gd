@@ -38,6 +38,7 @@ var scroll: ScrollContainer
 var letters: Label
 var why: Label
 var offer_btn: Button
+var surrender_btn: Button
 var form: CivForm
 
 var send: Callable
@@ -100,6 +101,9 @@ func _init(parent: Control) -> void:
 	offer_btn = EUI.button(btns, "Offer an agreement", 17)
 	offer_btn.name = "OfferAgreement"
 	offer_btn.pressed.connect(func(): open_form(0))
+	surrender_btn = EUI.button(btns, "Offer to surrender", 17)
+	surrender_btn.name = "OfferSurrender"
+	surrender_btn.pressed.connect(open_surrender)
 	form = CivForm.new(right)
 	form.send = func(cmd):
 		_rest[0] = Time.get_ticks_msec()
@@ -154,6 +158,15 @@ func open_form(answer_to: int) -> void:
 	_ask = []
 	part.visible = false
 	form.open(sim, me, cid, answer_to)
+
+## Giving up a war: the same form, filled in. If they wait for my answer, it answers that offer.
+func open_surrender() -> void:
+	if cid < 0:
+		return
+	var o: Dictionary = CW.engine(sim).open_paper(cid, me)
+	_ask = []
+	part.visible = false
+	form.open(sim, me, cid, int(o.id) if String(o.get("state", "")) == "offered" else 0, true)
 
 static func version(s) -> int:
 	var d = s.get("diplo") if s != null else null
@@ -286,6 +299,11 @@ func _head() -> void:
 	letters.visible = multi
 	var no := offer_stop()
 	offer_btn.disabled = no != "" or _resting(0)
+	var mine: bool = String(CW.engine(sim).open_paper(cid, me).get("state", "")) == "waiting"
+	surrender_btn.visible = on and bool(CW.engine(sim).summary(sim, cid, me).get("war", false))
+	surrender_btn.disabled = mine or _resting(0)
+	if surrender_btn.visible and mine:
+		no += " Take yours back to offer something else."
 	why.text = no
 	why.visible = no != ""
 

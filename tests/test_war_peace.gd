@@ -7,6 +7,8 @@ const Diplo = preload("res://sim/civs/diplo.gd")
 const TW = preload("res://tests/test_civ_war.gd")
 const Defs = preload("res://sim/defs.gd")
 const CivWar = preload("res://sim/civs/civ_war.gd")
+const TD = preload("res://tests/test_civ_desk.gd")
+const CW = preload("res://ui/diplo/civ_words.gd")
 const St = CivWar.St
 const DAY := Defs.DAY_TICKS
 
@@ -238,6 +240,81 @@ func test_peace_offer_inside_its_means(t) -> void:
 		var q: Array = s.diplo._pay_term(s, cid, 0, 40)
 		t.check(q.is_empty() or s.diplo._can_pay(s, cid, 0, q) and int(q[2]) >= 1 and int(q[2]) <= Diplo.TRIBUTE_MAX, "stock %d: %s" % [stock, q])
 	t.check(s.diplo._pay_term(s, cid, 0, 40).is_empty(), "nothing in the stores, nothing promised")
+
+## Giving up works in every state of a war, with every civ, also when things got worse until they answer. Never over 40.
+func test_peace_surrender(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	if s == null:
+		return
+	TW._anger(s, w[1])
+	s.colony.stock[int(Defs.Res.LOGS)] = 500
+	var paid := {}
+	for c in s.civs.civ_ids():
+		if not s.civs.life.alive(c):
+			continue
+		for how in ["no host", "road", "nearly there", "here", "beaten", "rested"]:
+			for g in [30, 60, 100]:
+				var o: Array = s.diplo._row(s, c, 0)
+				o[Diplo.WAR] = 1
+				o[Diplo.GRUDGE] = g
+				o[Diplo.ST] = -80
+				var r := _row(c, 0, {"road": St.MARCH, "nearly there": St.MARCH, "here": St.HERE, "beaten": St.HOME, "rested": St.REST}.get(how, St.WAIT))
+				r.since = s.tick - (3 * DAY if how == "rested" else 0)
+				r.arrive_tick = s.tick + (DAY / 8 if how == "nearly there" else DAY)
+				r.out = 20
+				r.lost = 20 if how in ["beaten", "rested"] else 0
+				r.weary = r.lost
+				s.civ_war.rows = {} if how == "no host" else {c: r}
+				var ts: Array = s.diplo.surrender_terms(s, c, 0)
+				var what := "civ %d, %s, grudge %d: %s" % [c, how, g, ts]
+				t.check(ts.size() == 2 and int(ts[1][2]) >= 1 and int(ts[1][2]) <= Diplo.TRIBUTE_MAX, "peace and a tribute: " + what)
+				t.check(String(s.diplo.judge(s, c, 0, ts, Diplo.PEACE_DAYS, 0).act) == "sign", "taken now: " + what)
+				if how == "nearly there" or how == "here":
+					r.state = St.HERE
+					r.loot = [int(Defs.Res.FOOD), 900]
+				elif how == "rested":
+					r.lost = 0
+				o[Diplo.GRUDGE] = mini(100, g + 5)
+				t.check(String(s.diplo.judge(s, c, 0, ts, Diplo.PEACE_DAYS, 0).act) == "sign", "and when it got worse: " + what)
+				if g == 60:
+					paid[how] = int(paid.get(how, 0)) + int(ts[1][2]) * int(preload("res://sim/trade.gd").CENTS[Diplo._res(ts[1])])
+	t.check(paid["beaten"] < paid["road"] and paid["road"] < paid["here"], "cheaper when they lose, dearer when they win: %s" % paid)
+
+## The same with the real buttons: surrender, take it back, surrender again, and the war is over the same day.
+func scene_test_peace_surrender_button(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	s.colony.stock[int(Defs.Res.LOGS)] = 500
+	var c := TD._solo(t, s)
+	TD._show(t, c, cid)
+	t.check(not c.find("OfferSurrender").visible, "no war: nothing to surrender")
+	t.check(TW._go(t, s, s.tick + 12 * DAY, cid, St.MARCH), "at war, a host on the road")
+	for i in 2:
+		c.tick()
+		var want: Array = s.diplo.surrender_terms(s, cid, 0)
+		if not TD._press(t, c, "OfferSurrender"):
+			break
+		var cmd: Dictionary = c.desk.civs.form.command()
+		t.check((cmd.terms as Array).map(Diplo._read_term) == want and int(cmd.days) == Diplo.PEACE_DAYS, "filled in: %s, want %s" % [cmd, want])
+		t.check(c.text("CivHint").begins_with("Right now %s would take this." % CW.name_of(s, cid)), "says they take it: '%s'" % c.text("CivHint"))
+		TD._press(t, c, "SendAgreement")
+		TD._same(t, s, c, "surrender %d" % i)
+		t.check(c.find("OfferSurrender").disabled and c.text("CivWhy").contains("Take yours back"), "one at a time: '%s'" % c.text("CivWhy"))
+		if i == 0:
+			TD._press(t, c, "TakeBackCiv", c.card(int(TD._last(s, c, cid).id)))
+			t.check(String(TD._last(s, c, cid).state) == "declined", "taken back")
+	TW._go(t, s, s.tick + Diplo.ANSWER_TICKS + 60)
+	t.check(int(row[Diplo.WAR]) == 0 and String(TD._last(s, c, cid).state) == "signed", "the war is over the same day: %s" % TD._last(s, c, cid))
+	t.check(TW._news(s, "You surrendered to ") == 1, "news")
+	c.tick()
+	t.check(not c.find("OfferSurrender").visible, "nothing left to surrender")
+	TD._same(t, s, c, "after the war")
+	c.host.queue_free()
 
 ## For the lane that fights in their towns: nothing in the game calls capital_bare yet.
 func test_peace_capital_bare(t) -> void:

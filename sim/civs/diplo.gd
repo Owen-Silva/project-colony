@@ -560,12 +560,24 @@ func _sign(sim, d: Dictionary, t: int) -> void:
 				w[GRUDGE] = mini(int(w[GRUDGE]), PEACE_GRUDGE)
 				if int(w[WAR]) == 1:
 					w[WAR] = 0
-					_tell(sim, cid, pid, "The war with %s is over. Neither of you can start a new one for %d days." % [nm, TRUCE_DAYS])
+					_tell(sim, cid, pid, "%s Neither of you can start a new one for %d days." % [_war_end(d, nm), TRUCE_DAYS])
 				if sim.civ_war != null:
 					sim.civ_war.on_peace(cid, pid)
 		lasting = lasting or not _spent(q)
 	if not lasting:
 		_close(d, "done", "ok")
+
+## Who gave in: the side that pays for the peace.
+static func _war_end(d: Dictionary, nm: String) -> String:
+	var pays := [false, false]
+	for q in d.terms:
+		if int(q[0]) == TRIBUTE:
+			pays[int(q[1])] = true
+	if pays[0] and not pays[1]:
+		return "You surrendered to %s. The war is over." % nm
+	if pays[1] and not pays[0]:
+		return "%s surrendered to you. The war is over." % nm
+	return "The war with %s is over." % nm
 
 ## The civ's land as it is now, on the player's map (the merge deals use); or your copy in their hands.
 func _map(sim, d: Dictionary, q: Array, t: int) -> void:
@@ -888,18 +900,47 @@ func judge(sim, cid: int, pid: int, terms: Array, days: int, rounds: int) -> Dic
 	return out
 
 ## What peace in a war must be worth to the civ: its anger, more while it wins, less as it loses and tires.
-func war_need(sim, cid: int, pid: int, w: Array) -> int:
-	var need := int(TEMPER_ASK[temper(sim, cid)]) + int(w[GRUDGE]) / 12
+## later: the most it can be when they answer, a quarter of a day from now.
+func war_need(sim, cid: int, pid: int, w: Array, later := false) -> int:
+	var need := int(TEMPER_ASK[temper(sim, cid)]) + mini(100, int(w[GRUDGE]) + (12 if later else 0)) / 12
 	var h: Dictionary = sim.civ_war.host_info(cid) if sim.civ_war != null else {}
 	if not h.is_empty() and int(h.pid) == pid:
-		if int(h.state) == HOST_HERE:
+		var then: int = int(sim.tick) + ANSWER_TICKS
+		var here := int(h.state) == HOST_HERE
+		if later and (here or int(h.state) > 0 and int(h.state) < HOST_HERE and int(h.arrive) <= then):
+			return clampi(need + HERE_ASK + ROBBED_ASK - int(h.lost) * LOST_ASK / maxi(1, int(h.out)) - int(h.weary) / WEARY_PER, 0, WAR_ASK_MAX)
+		if here:
 			need += HERE_ASK
 		var took := 0
 		for r in h.loot:                                              # (a sum: the order does not matter)
 			took += int(h.loot[r])
 		need += mini(ROBBED_ASK, (took + ROBBED_PER - 1) / ROBBED_PER)
-		need -= int(h.lost) * LOST_ASK / maxi(1, int(h.out)) + int(h.weary) / WEARY_PER
+		need -= int(h.weary) / WEARY_PER
+		if not (later and sim.civ_war.may_arm(cid, then)):                 # (a new host starts with nobody lost)
+			need -= int(h.lost) * LOST_ASK / maxi(1, int(h.out))
 	return clampi(need, 0, WAR_ASK_MAX)
+
+## Giving up: peace and the smallest tribute this civ still takes when it answers, in the goods you can pay the longest.
+## Read by the desk, for PEACE_DAYS days. Changes nothing.
+func surrender_terms(sim, cid: int, pid: int) -> Array:
+	var p = sim.player(pid)
+	var size: int = p.colony.population() * 75 / maxi(1, sim.civs.life.pop_of(cid))         # (people may die until they answer)
+	var need := maxi(1, war_need(sim, cid, pid, rows.get(cid * 8 + pid, _new_row(0)), true) - _peace_worth(size))
+	var best: Array = []
+	var most := -1
+	for i in PAY.size():
+		var r := _res([TRIBUTE, 0, 1, i])
+		var cents := int(Trade.CENTS[r])
+		var q := [TRIBUTE, 0, (need * 60 + cents - 1) / cents, i]
+		var lasts := int(p.colony.stock[r]) / int(q[2])
+		if int(q[2]) <= TRIBUTE_MAX and lasts > most and not _has_term(cid, pid, q):
+			best = q
+			most = lasts
+	return [[PEACE, 0, 0, -1]] if best.is_empty() else [[PEACE, 0, 0, -1], best]
+
+## A small colony is no danger to them. size: your people in % of theirs.
+static func _peace_worth(size: int) -> int:
+	return 8 if size >= 120 else (4 if size >= 25 else 0)
 
 ## Standing a term needs before a civ will talk about it.
 static func _trust(q: Array) -> int:
@@ -952,7 +993,7 @@ func worth_of(sim, cid: int, pid: int, q: Array, w: Array) -> int:
 				return 14
 			return 10 if int(w[MAPT]) < 0 or int(sim.tick) - int(w[MAPT]) > 20 * DAY else 2
 		PEACE:
-			return 8 if size >= 120 else (4 if size >= 25 else 0)         # a small colony is no danger to them
+			return _peace_worth(size)
 		ALLY:
 			return 8 if size >= 120 else (2 if size >= 25 else -6)
 		TRIBUTE:

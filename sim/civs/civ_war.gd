@@ -117,6 +117,13 @@ func strength_of(cid: int) -> Dictionary:
 func busy_with(cid: int, pid: int) -> bool:
 	return rows.has(cid) and int(rows[cid].pid) == pid and _busy(rows[cid])
 
+## Can it start a new host by tick `until`? (Nobody is out and its rest is over by then.)
+func may_arm(cid: int, until: int) -> bool:
+	if not rows.has(cid):
+		return true
+	var st := int(rows[cid].state)
+	return st == St.WAIT or st == St.REST and int(rows[cid].since) + REST_DAYS * DAY <= until
+
 ## One more day at war with this player (diplo.gd, once a civ day): it tires them. Returns how tired they are now.
 func war_day(cid: int, pid: int) -> int:
 	if not rows.has(cid) or int(rows[cid].pid) != pid:

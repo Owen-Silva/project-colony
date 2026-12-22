@@ -43,6 +43,7 @@ var cid := -1
 var answer_to := 0
 var terms: Array = []         # [{k, s, n, res}] as the command carries them
 var days := 20
+var _surrender := false
 var sends := 0                # tests
 var again := false            # the term rows are drawn again at the next look (the desk's next frame)
 var _open := false
@@ -117,7 +118,8 @@ func _init(parent: Control) -> void:
 
 # --- Public API --------------------------------------------------------------------------------------------------------
 
-func open(p_sim, p_me: int, p_cid: int, p_answer: int) -> void:
+## surrender: filled in with peace and a tribute they would take now (all of it can be changed).
+func open(p_sim, p_me: int, p_cid: int, p_answer: int, surrender := false) -> void:
 	sim = p_sim
 	me = p_me
 	cid = p_cid
@@ -131,9 +133,16 @@ func open(p_sim, p_me: int, p_cid: int, p_answer: int) -> void:
 			terms.append(Diplo.term_dict(q))
 		days = int(d.get("days", 0))
 		rn = int(d.get("renew", 0)) == 1
+	_surrender = surrender
+	if surrender:
+		terms = CW.engine(sim).surrender_terms(sim, cid, me).map(Diplo.term_dict)
+		days = Diplo.PEACE_DAYS
+		rn = false
 	renew.set_pressed_no_signal(rn)
 	var nm := CW.name_of(sim, cid)
 	title.text = "Other terms for %s" % nm if answer_to > 0 else "Offer %s an agreement" % nm
+	if surrender:
+		title.text = "Surrender to %s" % nm
 	send_btn.text = "Send counter" if answer_to > 0 else "Send offer"
 	_open = true
 	box.visible = true
@@ -334,6 +343,10 @@ func hint_text() -> String:
 	var out := "%s answers in about %s." % [nm, CW.span(Diplo.ANSWER_TICKS)]
 	if most > 0 and not terms.all(func(e): return Diplo._spent(Diplo._read_term(e))):
 		out += " At your standing they sign for %d days at most, and never without an end date." % most
+	if _surrender and not terms.is_empty():
+		var ts: Array = terms.map(Diplo._read_term)
+		var yes: bool = String(CW.engine(sim).judge(sim, cid, me, ts, days, 0).act) == "sign"
+		out = ("Right now %s would take this. " if yes else "Right now %s would not take this. ") % nm + out
 	return out
 
 func refresh() -> void:
