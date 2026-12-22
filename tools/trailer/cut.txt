@@ -1,7 +1,7 @@
 # clip  from  len  caption  fade-in  fade-out
 s1_coast          0.3  4.2  -        0.4 0
 s2_hero_tree      0.0  3.4  nothing  0   0
-s2_hero_fire      0.3  3.2  -        0   0
+s2_hero_fire      0.0  3.6  -        0   0
 s3_growth         0.0  10.0 colony   0   0
 s4_street_day     0.2  3.4  -        0   0
 s4_street_dusk    0.0  4.0  -        0   0
@@ -9,7 +9,7 @@ s5_laws_charter   0.4  3.6  laws     0   0
 s5_laws_money     0.3  3.4  -        0   0
 s6_harbour        0.0  6.0  trade    0   0
 s7_friends        0.2  5.4  friends  0   0
-s8_army_march     0.2  4.0  defend   0   0
+s8_army_march     0.0  3.4  defend   0   0
 s8_army_walls     0.2  4.0  -        0   0
 s8_army_big       0.0  5.5  -        0   0
 s9_city           0.0  5.0  -        0   0

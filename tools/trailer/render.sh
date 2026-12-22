@@ -24,7 +24,7 @@ for f in tools/trailer/*.gd tools/trailer/shots/*.gd; do
 		echo "TRAILER: PARSE $f"; grep -m 6 -A2 -E "Parse Error|Compile Error" /tmp/check.log | cut -c1-240; BAD=1; BROKEN="$BROKEN$(basename "$f" .gd) "
 	fi
 done
-run_godot() { timeout "${SHOT_TIMEOUT:-600}" xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 \
+run_godot() { timeout "${SHOT_TIMEOUT:-1500}" xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 \
 	--resolution 1920x1080 --fixed-fps 30 "$@"; }
 if [ "$MODE" = scout ]; then
 	timeout 2400 $G --headless --path . -s tools/trailer/scout.gd -- "$@" 2>&1 | grep -E "SCOUT|SCRIPT ERROR|Parse"

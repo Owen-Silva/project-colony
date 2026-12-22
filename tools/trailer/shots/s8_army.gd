@@ -45,7 +45,7 @@ func setup() -> void:
 		"march": _march()
 		"walls": _raid(1)
 		"big": _raid(2)
-	run(int(arg("pre", 10 if _part == "march" else 60)))
+	run(int(arg("pre", {"march": 10, "walls": 60}.get(_part, 24))))
 	look(_at, float(arg("zoom", 2)))
 
 func _piece(t: int, k: String) -> void:
@@ -70,10 +70,10 @@ func _raid(size: int) -> void:
 	if size > 1:
 		squad("heavy_tank", 4, Vector2i(_gx - 9, _wy + 3), 4, 6)
 		squad("sp_artillery", 3, Vector2i(_gx - 6, _wy - 3), 3, 6)
-	var foe := _wy + int(arg("foe", 14))
+	var foe := _wy + int(arg("foe", 14 if size == 1 else 9))
 	var fs: Array = []
-	for k in 3 * size:
-		fs.append(squad(["bandit_gunner", "bandit_thug", "bandit_musket"][k % 3], 12, Vector2i(_gx - 12 + (k % 3) * 9, foe + (k / 3) * 5), 6, 1,
+	for k in (3 if size == 1 else 9):
+		fs.append(squad(["bandit_gunner", "bandit_thug", "bandit_musket"][k % 3], 12, Vector2i(_gx - 12 + (k % 3) * 9, foe + (k / 3) * 4), 6, 1,
 			AD.Faction.BANDIT))
 	if size > 1:
 		fs.append(squad("bandit_technical", 5, Vector2i(_gx - 12, foe + 3), 5, 5, AD.Faction.BANDIT))
@@ -83,11 +83,11 @@ func _raid(size: int) -> void:
 			sim.army.squads.stance[ships("destroyer", at)] = AD.Stance.AGGRESSIVE
 			note("navy at %s" % [at])
 		if arg("airport") != "":
-			_bombers(Vector2i(_gx, foe - 3))
+			_bombers(Vector2i(_gx - 3, _wy + 7))
 	for q in fs:
 		sim.army.squads.stance[q] = AD.Stance.AGGRESSIVE
 		sim.army.set_order(q, AD.Op.ATTACK, w(Vector2i(_gx, 0)).x, _wy)
-	_at = Vector2(_gx + float(arg("dx", 0)), _wy + float(arg("dy", 3.5)))
+	_at = Vector2(_gx + float(arg("dx", 0 if size == 1 else 2)), _wy + float(arg("dy", 3.5)))
 
 ## Bombers out of the town's own airport, sent to strike at `to`.
 func _bombers(to: Vector2i, op := "strike") -> void:
