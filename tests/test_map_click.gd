@@ -357,3 +357,38 @@ func scene_test_map_click_places_beside_a_squad(t) -> void:
 		t.check(c.buildings.size() == before + 1, "%s: the campfire went down (%d, was %d)" % [tag, c.buildings.size(), before])
 		m.set_hand("")
 	_done(rig)
+
+## Lane ui-left: a wall piece of mine opens on a plain click like a building does; the ring and Shift-click pick squads.
+func scene_test_map_click_wall_beside_a_squad(t) -> void:
+	var rig := _rig(t, 1)
+	var m = rig[0]
+	var s = rig[1]
+	var c = s.colony
+	var sq: int = _mine(rig)[0]
+	c.tech.unlock_all(true)
+	var p := AS._spot(c, "campfire")
+	t.check(p.x >= 0 and c.walls.place(p.x, p.y, "stone_wall", AD.player_faction(0), 0) != 0, "fixture: a stone wall at %s" % p)
+	t.check(m.map_view.can_place(), "this zoom opens things")
+	var mid := Vector2(p) + Vector2(0.5, 0.5)
+	var insp = m.army_overlay.inspector
+	_stand(rig, sq, mid)
+	_clear(rig)
+	_click(rig, _scr(rig, mid).round())
+	t.check(insp.is_open() and not m.squad_chips.has_selection(), "a click on the wall opens it, soldiers on it (open %s, %s)" % [insp.is_open(), _state(rig)])
+	insp.close()
+	_click(rig, _scr(rig, mid).round(), true)
+	t.check(m.squad_chips.selected == PackedInt32Array([sq]), "Shift-click picks the squad (%s)" % _state(rig))
+	insp.close()
+	# selected, the squad beside the wall: one click on the wall opens it and drops the squad
+	_stand(rig, sq, mid + Vector2(6, 0))
+	m.squad_chips.select_only(sq)
+	_click(rig, _scr(rig, mid).round())
+	t.check(insp.is_open() and not m.squad_chips.has_selection(), "a squad selected: one click opens the wall (open %s, %s)" % [insp.is_open(), _state(rig)])
+	insp.close()
+	# the wall under the ring's line: the ring wins
+	var r := maxf(7.0, m.map_view.ppt * 1.6)
+	_stand(rig, sq, mid + Vector2(r / m.map_view.ppt, 0))
+	m.squad_chips.select_only(sq)
+	_click(rig, _scr(rig, Vector2(SquadChips.squad_centre(s.army, sq)) / float(Defs.SUB)) - Vector2(r, 0))
+	t.check(m.squad_chips.selected == PackedInt32Array([sq]) and not insp.is_open(), "on the ring: the squad stays (open %s, %s)" % [insp.is_open(), _state(rig)])
+	_done(rig)

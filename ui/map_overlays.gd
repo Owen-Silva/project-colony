@@ -215,10 +215,10 @@ func unit_at(sp: Vector2, want_mine: bool) -> int:
 	return best
 
 ## Lane map-click: the squad a plain left press at `sp` picks, or -1. In the world: the soldier's under the cursor. On the
-## map a building of mine under the cursor wins over the soldiers near or on it (they have no mark of their own there),
+## map a building or a wall piece of mine under the cursor wins over the soldiers near or on it (they have no mark of their own there),
 ## except on the ring drawn round a selected squad; Shift-click still picks the squad standing on a building.
 func _press_squad(sp: Vector2, shift: bool) -> int:
-	if _in_map() and not shift and _my_building_at(sp):
+	if _in_map() and not shift and (_my_building_at(sp) or _my_wall_at(sp)):
 		return _ring_at(sp)
 	var u := unit_at(sp, true)
 	return _army().squad[u] if u >= 0 else -1
@@ -236,6 +236,13 @@ func _my_building_at(sp: Vector2) -> bool:
 func _hand_full() -> bool:
 	var k = main.get("build_kind")
 	return k is String and k != ""
+
+## Map: a wall piece of mine is on the tile under `sp`, at a zoom where a click can open it (inspect_at).
+func _my_wall_at(sp: Vector2) -> bool:
+	if not main.map_view.can_place():
+		return false
+	var p := _tile_of(to_tile(sp))
+	return not inspector.info(sim, me, p.x, p.y).is_empty()
 
 ## Map: the selected squad whose drawn ring (its line, not the hole) is under `sp`, or -1.
 func _ring_at(sp: Vector2) -> int:
@@ -304,7 +311,7 @@ func _mouse_input(e: InputEvent) -> bool:
 		_box_start(b)
 		if chips.has_selection() and not b.shift_pressed:
 			chips.clear()   # a click on anything else drops the squads (the click then does what it did before)
-			return false
+			return _in_map() and _my_wall_at(b.position) and inspect_at(b.position)   # a wall opens on that click, as a building does
 		return inspect_at(b.position)
 	if b.button_index != MOUSE_BUTTON_RIGHT or not chips.has_selection():
 		return false
