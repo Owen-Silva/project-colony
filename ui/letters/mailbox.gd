@@ -114,6 +114,7 @@ func embed(parent: Control) -> void:
 	col.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	GameTheme.set_min(list.get_parent(), Vector2.ZERO)      # the desk sets the height, the list takes what is left
 	empty_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	empty_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	top.visible = false
 	close_btn.visible = false
 

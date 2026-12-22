@@ -194,6 +194,7 @@ func _run() -> void:
 	await shot("letters_empty")
 	await hit("tab_sent_empty", desk.mailbox.sent_btn)
 	await desk_fits("sent_empty")
+	await hit("tab_inbox_back", desk.mailbox.inbox_btn)
 	await hit("tab_players_back", n("TabPlayers"))
 	await hit("row_sam", desk.rows.get(1))
 	ok("six_players", desk.rows.size() == 5, "%d rows" % desk.rows.size())
