@@ -183,6 +183,14 @@ static func lock_line(node: String, nm: String) -> String:
 		return "Needs the %s tech: %s" % [nm, TECH_WHY[node]]
 	return "Research %s first" % nm
 
+## The name on tech card `node` in the Research window, whichever list the card is in (lane ui-words: a list that was
+## not searched showed the raw id, "Research Radar Aa first").
+static func tech_name(node: String) -> String:
+	for d in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:
+		if String(d.id) == node:
+			return String(d.name)
+	return node.capitalize()
+
 ## "Research Smelting first" (or lock_line's plain reason) for a locked item, else "".
 static func locked_text(sim, id: String) -> String:
 	if Defs.is_transport_kind(id):
