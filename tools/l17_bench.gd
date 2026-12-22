@@ -23,6 +23,7 @@ const Vehicles = preload("res://sim/army/vehicles.gd")
 const MarketScr = preload("res://sim/army/arms_market.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const Levels = preload("res://sim/levels.gd")
 const Compat = preload("res://tools/l17_compat.gd")
 const Scenes = preload("res://tools/l17_scenes.gd")
 
@@ -823,6 +824,19 @@ func _oldsave(path: String) -> void:
 			why += " buildings %d != %d" % [c.buildings.size(), int(meta.buildings)]
 		if int(meta.army_live) >= 0 and int(s.army.live) != int(meta.army_live):
 			why += " army %d != %d" % [s.army.live, int(meta.army_live)]
+	# lv-port: a save from before building levels brings every building in at its default level (no "lv" key)
+	var fam := 0
+	var off := []
+	for bb in c.buildings:
+		var k := String(bb.get("kind", ""))
+		if Levels.has_levels(k):
+			fam += 1
+		if bb.has("lv") or Levels.lv(bb) != Levels.base_level(k):
+			off.append("%s:%d" % [k, Levels.lv(bb)])
+	print("L17 oldsave levels %s buildings=%d with_levels=%d off_default=%d %s" % [_pf(off.is_empty() and fam > 0),
+		c.buildings.size(), fam, off.size(), str(off.slice(0, 5))])
+	if not off.is_empty():
+		why += " %d buildings not at their default level" % off.size()
 	for i in 600:
 		s.step()
 	var t2: String = SaveSystem.to_json(s, 1)

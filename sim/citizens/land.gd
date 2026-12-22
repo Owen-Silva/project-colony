@@ -144,6 +144,17 @@ func value_at(x: int, y: int) -> int:
 	var c := _cell(x, y)
 	return 0 if c < 0 else int(_value[c])
 
+## v0.2.4 LV-CIT: the part of value_at that is the cell's place alone: VALUE_BASE plus the centre falloff (0 outside the
+## field). Pure geometry from the centre and radius (no state, nothing saved); _refresh_cell adds roads, depots,
+## services and workshops on top. sim/levels_growth.gd splits LAND into "centre" and the rest with it.
+func centre_at(x: int, y: int) -> int:
+	var c := _cell(x, y)
+	if c < 0:
+		return 0
+	var half := DefsCit.VALUE_CELL / 2
+	var d := maxi(absi((c % _cside) * DefsCit.VALUE_CELL + half - _r), absi((c / _cside) * DefsCit.VALUE_CELL + half - _r))
+	return VALUE_BASE + maxi(0, VALUE_CENTRE - d * VALUE_CENTRE / maxi(1, _r))
+
 # --- Step -----------------------------------------------------------------------------------------------------------
 
 func step(_tick: int) -> void:

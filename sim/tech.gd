@@ -98,9 +98,10 @@ const JOBS_NODES := [
 
 ## v0.2.3 transport (sim/transport/API.md 8, DT.TECH_TRANSPORT; tests/test_transport_hooks.gd checks they match): docks,
 ## harbours, airports. A SEPARATE appended block like JOBS_NODES: NODES stays exactly as it was, and these ids are saved
-## only once researched, so every older (non-sandbox) save and hash is unchanged. Always known (no switch). In
-## unlock_all(true) since navy-n14 (the sandbox and /unlock_tech all open docks, harbours and airports; sandbox-town
-## fixtures moved then). Grid: row 5.
+## only once researched, so every older (non-sandbox) save and hash is unchanged. Always known (no switch).
+## unlock_all(true) opens them too (navy-n14 and v0.2.4 LV-CIT both made this change: the sandbox, dev city, bench and
+## /unlock_tech all get docks, harbours, airports; sandbox-town fixtures moved then); unlock_all() (the v0.2.0 tree)
+## still leaves them shut. Grid: row 5.
 const TRANSPORT_NODES := [
 	{"id": "boatbuilding", "name": "Boatbuilding", "cost": 60, "req": ["carts", "logistics"], "kinds": ["dock"], "rule": "", "effect": "",
 		"desc": "Docks on any shore and river barges: carry goods and people dock to dock, and use the far bank.", "col": 2, "row": 5},
@@ -128,6 +129,34 @@ const NAVY_NODES := [
 		"rule": "air_combat", "effect": "",
 		"desc": "Warplanes: scouts, fighters, bombers and air transports, flown from your airports.", "col": 10, "row": 6},
 ]
+## v0.2.4 LV-A (building-levels 2.9): the building-level research. A SEPARATE appended block like JOBS_NODES: NODES
+## stays exactly as it was. Live only while `levels_on` (lane LV-B switches it on with the Upgrade flow); while off
+## these ids are unknown to every rule (refused, never available, never listed, never in unlock_all, never saved), so
+## every hash, save and fixture is unchanged. Steelmaking (v0.2.1, NODES) is reused, so nine are new. "level" = the
+## building level the node opens (0 = none), "stage" = the game stage it belongs to (3 if absent; stage_open()).
+const LEVELS_NODES := [
+	{"id": "brickmaking", "name": "Brickmaking", "cost": 60, "req": ["mining"], "kinds": ["kiln"], "rule": "", "effect": "",
+		"level": 3, "stage": 3, "desc": "Kilns fire bricks; level 3 buildings: brick townhouses, depots, powered workshops.", "col": 1, "row": 4},
+	{"id": "cement", "name": "Cement", "cost": 150, "req": ["brickmaking"], "kinds": ["cement_works"], "rule": "", "effect": "",
+		"level": 0, "stage": 4, "desc": "Cement works burn stone and coal into concrete.", "col": 3, "row": 4},
+	{"id": "glassmaking", "name": "Glassmaking", "cost": 150, "req": ["brickmaking"], "kinds": ["glassworks"], "rule": "", "effect": "",
+		"level": 0, "stage": 4, "desc": "Glassworks melt stone and coal into glass.", "col": 4, "row": 5},
+	{"id": "electronics", "name": "Electronics", "cost": 600, "req": ["machining", "glassmaking"], "kinds": ["electronics_plant"], "rule": "", "effect": "",
+		"level": 0, "stage": 6, "desc": "Electronics plants build circuits from parts and glass.", "col": 5, "row": 4},
+	{"id": "reinforced_concrete", "name": "Reinforced concrete", "cost": 250, "req": ["steelmaking", "cement"], "kinds": [], "rule": "", "effect": "",
+		"level": 4, "stage": 4, "desc": "Level 4 buildings: apartment blocks, distribution centres, factories, greenhouses.", "col": 8, "row": 5},
+	{"id": "high_rise", "name": "High-rise construction", "cost": 400, "req": ["reinforced_concrete", "glassmaking"], "kinds": [], "rule": "", "effect": "",
+		"level": 5, "stage": 4, "desc": "Level 5 buildings: high-rises, automated warehouses, large factories.", "col": 9, "row": 3},
+	{"id": "skyscrapers", "name": "Skyscrapers", "cost": 1000, "req": ["high_rise", "electronics"], "kinds": [], "rule": "", "effect": "",
+		"level": 6, "stage": 6, "desc": "Level 6 buildings: glass skyscrapers, logistics hubs, automated plants, solar towers.", "col": 10, "row": 3},
+	{"id": "space_alloys", "name": "Space alloys", "cost": 2000, "req": ["steelmaking", "electronics"], "kinds": ["alloy_foundry"], "rule": "", "effect": "",
+		"level": 0, "stage": 8, "desc": "Alloy foundries forge space alloy from steel and parts.", "col": 10, "row": 4},
+	{"id": "arcologies", "name": "Arcologies", "cost": 3000, "req": ["skyscrapers", "space_alloys"], "kinds": [], "rule": "", "effect": "",
+		"level": 7, "stage": 8, "desc": "Level 7 buildings: megatowers, megahubs, fusion reactors.", "col": 11, "row": 3},
+]
+## The highest stage whose nodes may be researched outside a sandbox (stage 4 also needs the charter). Each stage
+## integration bumps it (building-levels 2.9).
+const STAGE_OPEN_MAX := 4
 
 ## v0.2.1: the first BASE_NODE_COUNT rows are the v0.2.0 tree (ids, costs, reqs frozen). unlock_all() unlocks only
 ## these unless asked for the modern tree too (the sandbox, /unlock_tech all and bench ask: all 34).
@@ -149,8 +178,12 @@ var current: String = ""        # "" = no project
 var points: Dictionary = {}     # id -> int banked, kept when you switch away
 var queue: Array = []           # ids, researched in order once their prereqs are met
 
-var _idx: Dictionary = {}       # id -> index in NODES (not saved); JOBS_NODES follow at NODES.size() + j, then TRANSPORT_NODES, then NAVY_NODES
+var _idx: Dictionary = {}       # id -> index in NODES (not saved); JOBS_NODES follow at NODES.size() + j, then TRANSPORT_NODES, then NAVY_NODES, then LEVELS_NODES
 var jobs_on := false            # v0.2.1 J3a: JOBS_NODES live (derived from citizens.jobs_on; never saved here)
+var levels_on := false          # v0.2.4 LV-A: LEVELS_NODES live (set by lane LV-B's host; never saved here)
+var chartered := false          # v0.2.4 LV-A: stage 4 open (the host mirrors the charter; never saved here)
+var _lv0 := NODES.size() + JOBS_NODES.size() + TRANSPORT_NODES.size() + NAVY_NODES.size()   # _idx of the first LEVELS_NODES row (after navy: merge lv-port)
+var sandbox := false            # v0.2.4 LV-A: every stage open (the host mirrors the sandbox; never saved here)
 
 func _init() -> void:
 	for i in NODES.size():
@@ -161,6 +194,10 @@ func _init() -> void:
 		_idx[TRANSPORT_NODES[k].id] = NODES.size() + JOBS_NODES.size() + k
 	for k in NAVY_NODES.size():
 		_idx[NAVY_NODES[k].id] = NODES.size() + JOBS_NODES.size() + TRANSPORT_NODES.size() + k
+	# merge lv-port: main's NAVY_NODES keep their shipped index; levels' LEVELS_NODES follow them (_lv0 counts navy)
+	for m in LEVELS_NODES.size():
+		_idx[LEVELS_NODES[m].id] = _lv0 + m
+
 
 func node(id: String) -> Dictionary:
 	if not _idx.has(id):
@@ -172,7 +209,13 @@ func node(id: String) -> Dictionary:
 		return JOBS_NODES[i - NODES.size()]
 	if i < NODES.size() + JOBS_NODES.size() + TRANSPORT_NODES.size():
 		return TRANSPORT_NODES[i - NODES.size() - JOBS_NODES.size()]
-	return NAVY_NODES[i - NODES.size() - JOBS_NODES.size() - TRANSPORT_NODES.size()]
+	if i < _lv0:   # merge lv-port: main's NAVY_NODES sit between TRANSPORT_NODES and levels' LEVELS_NODES
+		return NAVY_NODES[i - NODES.size() - JOBS_NODES.size() - TRANSPORT_NODES.size()]
+	return LEVELS_NODES[i - _lv0]
+
+## v0.2.4 LV-A: LEVELS_NODES live for good (lane LV-B). Idempotent.
+func levels_switch_on() -> void:
+	levels_on = true
 
 ## v0.2.1 J3a: the jobs system is on for good (citizens.jobs_switch_on and its load call this). Idempotent.
 func jobs_switch_on() -> void:
@@ -181,15 +224,19 @@ func jobs_switch_on() -> void:
 ## Every node the tree screen should list: NODES, plus JOBS_NODES while the jobs system is on, plus the v0.2.3
 ## TRANSPORT_NODES, then the navy/air N1 NAVY_NODES. Allocates (UI only).
 func nodes() -> Array:
-	if not jobs_on:
-		return NODES + TRANSPORT_NODES + NAVY_NODES
-	return NODES + JOBS_NODES + TRANSPORT_NODES + NAVY_NODES
+	# merge lv-port: main's NAVY_NODES after TRANSPORT_NODES, then levels' LEVELS_NODES while levels_on
+	var out: Array = NODES + TRANSPORT_NODES + NAVY_NODES if not jobs_on else NODES + JOBS_NODES + TRANSPORT_NODES + NAVY_NODES
+	if levels_on:
+		out += LEVELS_NODES
+	return out
 
 ## Known to the rules: a NODES, TRANSPORT_NODES or NAVY_NODES id, or a JOBS_NODES id while the jobs system is on.
 func _known(id: String) -> bool:
 	if not _idx.has(id):
 		return false
 	var i: int = _idx[id]
+	if i >= _lv0:
+		return levels_on
 	return i < NODES.size() or i >= NODES.size() + JOBS_NODES.size() or jobs_on
 
 func cost(id: String) -> int:
@@ -223,7 +270,36 @@ static func era_of(colony) -> int:
 	return 0 if t == null else int(t.era())
 
 func available(id: String) -> bool:
-	return _known(id) and not done.has(id) and _missing_req(id) == ""
+	return _known(id) and not done.has(id) and _missing_req(id) == "" and _stage_ok(id)
+
+## v0.2.4 LV-A (building-levels 2.9): the building level a node opens (0 = none) and its stage (3 if absent).
+func node_level(id: String) -> int:
+	return int(node(id).get("level", 0))
+
+func node_stage(id: String) -> int:
+	return int(node(id).get("stage", 3))
+
+## Stage 3 always; 4 once chartered; 5..8 only up to STAGE_OPEN_MAX; everything in a sandbox.
+func stage_open(stage: int) -> bool:
+	if stage <= 3 or sandbox:
+		return true
+	if stage > STAGE_OPEN_MAX:
+		return false
+	return stage != 4 or chartered
+
+## L0-L2 always; L3+ once the LEVELS_NODES node with that level is researched (needs levels_on).
+func level_unlocked(lv: int) -> bool:
+	if lv <= 2:
+		return true
+	for n in LEVELS_NODES:
+		if int(n.level) == lv:
+			return levels_on and done.has(String(n.id))
+	return false
+
+## Only LEVELS_NODES carry a stage today; every other node is stage 3 (open), checked without a lookup.
+func _stage_ok(id: String) -> bool:
+	var i: int = int(_idx.get(id, 0))
+	return i < _lv0 or stage_open(node_stage(id))
 
 func progress(id: String) -> int:
 	return int(points.get(id, 0))
@@ -251,6 +327,11 @@ func _kind_unlocked_v021(kind: String) -> bool:
 	if Defs.BUILDINGS_OUTPOST.has(kind):   # v0.2.3 outposts: its row's tech (Logistics, Owen 12-16); no node lists it
 		var ot: String = String(Defs.BUILDINGS_OUTPOST[kind].get("tech", ""))
 		return ot == "" or done.has(ot)
+	if Defs.is_level_kind(kind):        # v0.2.4 LV-A: kiln .. alloy_foundry, only with the levels research live
+		for n in LEVELS_NODES:
+			if n.kinds.has(kind):
+				return levels_on and done.has(n.id)
+		return false
 	if Defs.is_transport_kind(kind):    # v0.2.3 transport: dock / harbour / airport
 		for n in TRANSPORT_NODES:
 			if n.kinds.has(kind):
@@ -349,11 +430,15 @@ func unlock_all(modern: bool = false) -> void:
 	if modern and jobs_on:   # J3a: the jobs nodes join "all" only while the jobs system is on
 		for n in JOBS_NODES:
 			done[n.id] = true
-	if modern:
+	if modern:   # navy-n14 + v0.2.4 LV-CIT (merge lv-port: both sides): transport and navy nodes join "all"
 		for n in TRANSPORT_NODES:
 			done[n.id] = true
 		for n in NAVY_NODES:
 			done[n.id] = true
+	if modern and levels_on:   # v0.2.4 LV-A: open stages only, every stage in a sandbox (/unlockall, section 9 G)
+		for n in LEVELS_NODES:
+			if stage_open(int(n.stage)):
+				done[n.id] = true
 	current = ""
 	points.clear()
 	queue.clear()
@@ -388,6 +473,11 @@ func to_dict() -> Dictionary:
 			d_done.append(n.id)
 		if progress(n.id) > 0:
 			d_points.append([n.id, progress(n.id)])
+	for n in LEVELS_NODES:   # v0.2.4 LV-A: never present with levels off (nothing can research them)
+		if done.has(n.id):
+			d_done.append(n.id)
+		if progress(n.id) > 0:
+			d_points.append([n.id, progress(n.id)])
 	return {"done": d_done, "current": current, "points": d_points, "queue": queue.duplicate()}
 
 ## Tolerates {} or missing keys (fresh tree) and drops unknown ids.
@@ -417,6 +507,8 @@ func _refuse(id: String) -> String:
 		return "unknown"
 	if done.has(id):
 		return "already researched"
+	if not _stage_ok(id):
+		return "needs stage %d" % node_stage(id)
 	return ""
 
 ## First prereq of id that isn't researched ("" = none).

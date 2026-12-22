@@ -24,6 +24,11 @@
 #     Re-recorded 12-11 on lane/v021-ladder4 2676422f (morale on a 2 s phase by unit id; run
 #     20261211-172026-9151cb): on = 1782727503, off = 3650950684, tick 57000, recorder_match checked=63 diff=0
 #     both, PVP XPLAT ok os=linux.
+#     Re-recorded 12-15 on lane/v024-levels-b 8a7cca0a (RES_COUNT 22 -> 27 pads every colony array; run
+#     20261215-083831-d0b341): on = 4025717613, off = 455474078, tick 57000, recorder_match checked=63 diff=0 both,
+#     PVP XPLAT ok os=linux.
+#     Re-recorded 12-21 on lane/lv-port c1e4dfa9 (levels merged onto main ac6a368d; run 20261221-195334-26c784):
+#     on = 1887698858, off = 3341789842, tick 57000, recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
 # Linux:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Windows: cloudtest --committed --os windows --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Record:  cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_army_pvp_xplat.sh"

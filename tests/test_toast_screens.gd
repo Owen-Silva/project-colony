@@ -76,8 +76,14 @@ func scene_test_toast_never_covers_an_open_screen(t) -> void:
 				# lane v021-govfix G11: no free spot round this window: the toast shows at once on the window's top
 				# edge (never waits hidden until it closes: a refused press read as a silent no-op)
 				print("toast-screens %s %s: over the window's top (window %s, toast %s)" % [vp, nm, panel, toast])
-				t.check(toast.position.y >= panel.position.y and toast.position.y <= panel.position.y + 8.0 * GameTheme.ui_scale,
-					"%s %s: toast %s not on the window's top edge %s" % [vp, nm, toast, panel])
+				# v024-simp (item 14): stacked under the window's title row when it has one (never on the Economy
+				# header's date and currency name), else just inside its top edge
+				var top_y := panel.position.y + 8.0 * GameTheme.ui_scale
+				for hr: Rect2 in m.hud.open_screen_heads(Vector2(vp)):
+					t.check(not toast.intersects(hr), "%s %s: toast %s on the title row %s" % [vp, nm, toast, hr])
+					top_y = maxf(top_y, hr.end.y + 2.0 * GameTheme.ui_scale + 1.0)
+				t.check(toast.position.y >= panel.position.y and toast.position.y <= top_y,
+					"%s %s: toast %s not under the window's top edge / title row %s" % [vp, nm, toast, panel])
 				t.check(absf(toast.get_center().x - vp.x * 0.5) <= 1.0, "%s %s: toast %s not centred" % [vp, nm, toast])
 				t.check(toast.position.x >= 0 and toast.position.y >= 0 and toast.end.x <= vp.x and toast.end.y <= vp.y,
 					"%s %s: toast %s off screen" % [vp, nm, toast])

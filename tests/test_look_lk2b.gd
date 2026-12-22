@@ -96,7 +96,8 @@ func test_look_lk2b_twins_cover_every_glass_tone(t) -> void:
 	var pal: Dictionary = (load("res://game/art/palette.gd") as Script).get_script_constant_map()
 	for nm in pal:
 		var ramp = pal[nm]
-		if not (ramp is Array) or String(nm) == "FIRE" or String(nm).ends_with("_GS"):
+		# lv-port: KEYED holds the level art's reserved lit colours (LIT, NEON, BEACON); they glow by design, like FIRE.
+		if not (ramp is Array) or String(nm) == "FIRE" or String(nm) == "KEYED" or String(nm).ends_with("_GS"):
 			continue
 		for c in ramp:
 			if c is Color and _glass(c, 0.12) > 0.05:

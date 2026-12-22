@@ -28,6 +28,7 @@ const ColonyHud = preload("res://ui/colony_hud.gd")  # its WARN: the HUD's missi
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv: the Public / Family chips, words, colours
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Town Hall's text in a citizens world
+const Levels = preload("res://sim/levels.gd")    # v0.2.4 LV-D: the level picker's families
 
 const HEADING := Color("#5e3424")    # the picker's category heading colour (dark brown on the parchment)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" (palette CLOTH_RED[1])
@@ -45,6 +46,7 @@ var hand := ""                       # the building in hand (its row is framed)
 var rows := {}                       # id -> row (PanelContainer)
 var scroll: ScrollContainer
 var list: VBoxContainer
+var pad: MarginContainer             # round the list: keeps the cards SCROLL_GAP clear of the scroll bar (_gutter)
 var _costs := {}                     # id -> cost Label
 var _bodies := {}                    # id -> the row's HBox (dimmed when locked)
 var _cost_text := {}                 # id -> its plain cost text
@@ -62,6 +64,19 @@ var _jobs := {}                      # lane v021-J4: id -> true for the wage-job
 var _cit_tags := {}                  # id -> its row's crest chip + "Families" (family-built kinds; made on first on)
 var _modern := {}                    # lane v021-simp-build: id -> true for the v0.2.1 workshop rows (shown from their era)
 var _ports := {}                     # v0.2.3 lane v023-j1: id -> true for the dock / harbour / airport rows (shown from their stage)
+var _fam_of := {}                    # v0.2.4 LV-D: kind -> its level family ("homes" / "storage") for the level picker
+var _fam_kinds := {}                 # family -> its placeable kinds by level, lowest first (rows that exist)
+var _fam_pick := {}                  # family -> the kind shown (its level chip pressed); one row per family is shown
+var _fam_chosen := {}                # family -> true once the player pressed a chip (no more highest-unlocked default)
+var _chips := {}                     # kind -> [[chip Button, the kind it picks, its level], ...]: that row's level strip
+var _pick_lv := {}                   # v0.2.4 wire: group -> the level chosen (its chip pressed) of the kind shown
+var _multi := {}                     # group -> true: more than one row kind (homes, storage): only the chosen row shows
+var _chip_lock := {}                 # "kind:lv" -> why that level can't be placed yet (levels above the kind's base)
+var _lvlock := {}                    # id -> why the row's chosen level can't be placed yet (a row at its base: none)
+var _names := {}                     # id -> its name Label
+var _base_name := {}                 # id -> the catalog name (the row at its own base level)
+var _base_cost := {}                 # id -> [the catalog cost, its text]
+var hand_lv := -1                    # the level of the building in hand (main.build_lv; -1 = the kind's base)
 var cat_strip: HFlowContainer        # lane fs-int (a): one chip per category; a click scrolls its heading to the top
 var _cat_chips := {}                 # category -> its chip Label ("Cat_<category>"); hidden while no row of it shows
 var _cat_of := {}                    # id -> its category (the chip of a category hides when none of its rows show)
@@ -106,12 +121,17 @@ func _init() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.clip_contents = true          # (the default, kept explicit: rows never draw over the header)
 	scroll.gui_input.connect(_on_scroll_input)
-	_gutter()
 	col.add_child(scroll)
 	list = VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_sep(list, 2)
-	scroll.add_child(list)
+	pad = MarginContainer.new()
+	pad.name = "ListPad"
+	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pad.add_child(list)
+	scroll.add_child(pad)
+	_gutter()
 	var hint := Label.new()
 	hint.name = "Hint"
 	hint.text = "Click: place   Drag: pan\nRight-click / Esc: drop\nDel: cancel a site"
@@ -151,6 +171,168 @@ func _build_rows() -> void:
 			var r := _make_row(e)
 			r.visible = not _modern.has(String(e.id)) and not _ports.has(String(e.id))   # lane v021-simp-build: workshops wait for their era (refresh); v0.2.3 ports for their stage
 			list.add_child(r)
+	_make_level_picker()
+
+# --- Level picker (v0.2.4 LV-D, building-levels 3.9) ---------------------------------------------------------------
+## One entry per levelled family that has more than one placeable kind (homes: Shelter L0 / House L1 / Stone house L2;
+## storage: Storage L1 / Warehouse L2): only the chosen level's row is shown, with a "Level" chip strip under its cost.
+## The strip defaults to the highest unlocked level until the player presses a chip. A chip press shows that level's
+## row and puts it in the hand. Locked levels' chips are greyed (their row's lock line says why).
+## v0.2.4 wire: every kind with levels gets the strip (level_chips): homes / storage add their top kind's levels above
+## its base (Stone house L3-L7, Warehouse L3-L7), every other kind its own levels (Woodcutter L1-L4). A row shown at a
+## level above its kind's base names the level and costs C(L) (Levels.cost); picking it holds (kind, lv) and
+## game/main.gd sends Commands.place(..., lv). A level still gated greys its chip and its row says why.
+
+## The placeable (kind, level) pairs of family `fam`, lowest first. Today: the family's own kinds at their base level.
+static func place_levels(fam: String) -> Array:
+	var out: Array = []
+	var ks: Array = Levels.FAMILY_KIND.get(fam, [])
+	for i in ks.size():
+		if String(ks[i]) != "":
+			out.append([String(ks[i]), i])
+	return out
+
+## Every chip of group `key`, lowest first, as [kind, lv]: a family with kinds (homes, storage) = its kinds at their
+## base levels then its top kind's higher levels; any other kind with levels = its own levels. [] = no levels.
+static func level_chips(key: String) -> Array:
+	if Levels.FAMILY_KIND.has(key):
+		var out := place_levels(key)
+		var top := String(Levels.FAMILY_KIND[key].back())
+		for l in range(Levels.base_level(top) + 1, Levels.max_level(top) + 1):
+			out.append([top, l])
+		return out
+	var out2: Array = []
+	if Levels.has_levels(key) and not Levels.FAMILY_KIND.has(Levels.family(key)):
+		for l in range(Levels.base_level(key), Levels.max_level(key) + 1):
+			out2.append([key, l])
+	return out2
+
+func _make_level_picker() -> void:
+	var groups: Array = Levels.FAMILY_KIND.keys()
+	for id in rows:
+		if Levels.has_levels(String(id)) and not Levels.FAMILY_KIND.has(Levels.family(String(id))):
+			groups.append(String(id))
+	for fam in groups:
+		var ks: Array = []
+		var kinds: Array = []
+		for pr in level_chips(String(fam)):
+			if rows.has(pr[0]):
+				ks.append(pr)
+				if not kinds.has(pr[0]):
+					kinds.append(pr[0])
+		if ks.size() < 2:
+			continue
+		_fam_kinds[fam] = ks
+		if kinds.size() > 1:
+			_multi[fam] = true
+		for id in kinds:
+			_fam_of[id] = fam
+			var chips: Array = []
+			var strip := HFlowContainer.new()   # wire: up to 8 chips (homes L0-L7) wrap inside the text column
+			strip.name = "LevelPicker"
+			var lab := Label.new()
+			lab.text = "Build as level:"
+			GameTheme.set_font(lab, 1)
+			lab.add_theme_color_override("font_color", COST_TEXT)
+			lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			strip.add_child(lab)
+			for pr2 in ks:
+				var b := Button.new()
+				b.name = "Lv%d" % int(pr2[1])
+				b.text = str(int(pr2[1]))
+				b.toggle_mode = true
+				b.focus_mode = Control.FOCUS_NONE
+				GameTheme.set_font(b, 1)
+				b.tooltip_text = "Level %d: %s" % [int(pr2[1]), _level_title(String(pr2[0]), int(pr2[1]))]
+				b.pressed.connect(choose_level.bind(String(fam), String(pr2[0]), int(pr2[1])))
+				strip.add_child(b)
+				chips.append([b, String(pr2[0]), int(pr2[1])])
+			_chips[id] = chips
+			(_costs[id] as Control).get_parent().add_child(strip)
+		_fam_pick[fam] = String(ks[ks.size() - 1][0])
+		_pick_lv[fam] = int(ks[ks.size() - 1][1])
+		_show_family(String(fam))
+
+static func _level_title(kind: String, l: int) -> String:
+	var nm := Levels.level_name(kind, l)
+	return nm if nm != "" else String(Defs.bdef(kind).get("name", kind))
+
+var _row_icons := {}                 # row id -> its icon TextureRect
+
+## A level chip pressed: show that level's row and hold it (a locked level only shows its row and why).
+## l < 0 = the kind's base level.
+func choose_level(fam: String, kind: String, l := -1) -> void:
+	if not _fam_kinds.has(fam):
+		return
+	_fam_chosen[fam] = true
+	_fam_pick[fam] = kind
+	_pick_lv[fam] = l if l >= 0 else Levels.base_level(kind)
+	_show_family(fam)
+	pick(kind)
+
+## The level a pick of row `id` holds: its strip's chosen level (-1 = none, or the kind's base level).
+func level_of_pick(id: String) -> int:
+	var g := String(_fam_of.get(id, ""))
+	if g == "" or String(_fam_pick.get(g, "")) != id:
+		return -1
+	var l := int(_pick_lv.get(g, -1))
+	return -1 if l == Levels.base_level(id) else l
+
+## The family's chosen row shown, its other rows hidden; every strip's chips pressed on the chosen level, greyed when locked.
+func _show_family(fam: String) -> void:
+	var want := String(_fam_pick.get(fam, ""))
+	var wl := int(_pick_lv.get(fam, -1))
+	var done := {}
+	for pr in _fam_kinds.get(fam, []):
+		var id := String(pr[0])
+		if done.has(id):
+			continue
+		done[id] = true
+		if _multi.has(fam):
+			(rows[id] as Control).visible = id == want
+		for ch in _chips.get(id, []):
+			var kid := String(ch[1])
+			(ch[0] as Button).set_pressed_no_signal(kid == want and int(ch[2]) == wl)
+			(ch[0] as Button).modulate = LOCKED_TINT if _locked.has(kid) or _chip_lock.has("%s:%d" % [kid, int(ch[2])]) else Color.WHITE
+	if rows.has(want):
+		_row_level(want, wl)
+
+## Row `id` shown at level l: its base (catalog name and cost) or the level's name, C(L) and lock line.
+func _row_level(id: String, l: int) -> void:
+	if not _names.has(id):
+		return
+	var nm: String
+	if l < 0 or l == Levels.base_level(id):
+		nm = String(_base_name[id])
+		_cost_raw[id] = _base_cost[id][0]
+		_cost_text[id] = String(_base_cost[id][1])
+		_lvlock.erase(id)
+	else:
+		nm = "%s (L%d)" % [_level_title(id, l), l]
+		_cost_raw[id] = Levels.cost(id, l)
+		_cost_text[id] = Contract.cost_text(_cost_raw[id])
+		var why := String(_chip_lock.get("%s:%d" % [id, l], ""))
+		if why != "":
+			_lvlock[id] = why
+		else:
+			_lvlock.erase(id)
+	(_names[id] as Label).text = wrap_art(nm, _wrap_w())
+	if _row_icons.has(id):               # v0.2.4 wire: never the L1 icon for a level above the base
+		(_row_icons[id] as TextureRect).texture = Inventory.level_icon(id, l)
+	_tips[id] = "%s\n%s" % [nm, _cost_text[id]]
+	_restate(id)
+
+## The pair of `fam` shown by default: its highest unlocked level (the lowest when none is unlocked), [kind, lv].
+func _default_pick(fam: String) -> Array:
+	var ks: Array = _fam_kinds[fam]
+	for i in range(ks.size() - 1, -1, -1):
+		if not _locked.has(String(ks[i][0])) and not _chip_lock.has("%s:%d" % [String(ks[i][0]), int(ks[i][1])]):
+			return ks[i]
+	return ks[0]
+
+## The family kind shown right now (tests / QA).
+func family_shown(fam: String) -> String:
+	return String(_fam_pick.get(fam, ""))
 
 ## Lane v021-J4: the wage-jobs kinds (Defs.catalog_jobs: School, University, Clinic) join the list under their
 ## category ("Civic") the first time a jobs-on world is refreshed, and hide again in a world with jobs off. Listed
@@ -211,6 +393,7 @@ func _make_row(e: Dictionary) -> Control:
 	_bodies[id] = hb
 	var ic := TextureRect.new()
 	ic.texture = Inventory.icon(id)
+	_row_icons[id] = ic                  # v0.2.4 wire: the chosen level's sprite (_row_level)
 	ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -224,6 +407,8 @@ func _make_row(e: Dictionary) -> Control:
 	hb.add_child(v)
 	var n := Label.new()
 	n.text = wrap_art(String(e.get("name", id)), _wrap_w())
+	_names[id] = n
+	_base_name[id] = String(e.get("name", id))
 	GameTheme.set_font(n, 1)
 	GameTheme.set_min(n, Vector2(_text_w, 0))
 	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -234,6 +419,7 @@ func _make_row(e: Dictionary) -> Control:
 	if bool(e.get("per_tile", false)):   # v0.2.2: a bridge's price is per deck tile
 		_cost_text[id] += " a tile"
 	cost.text = wrap_art(_cost_text[id], _wrap_w())
+	_base_cost[id] = [_cost_raw[id], _cost_text[id]]
 	GameTheme.set_font(cost, 1)
 	GameTheme.set_min(cost, Vector2(_text_w, 0))
 	cost.add_theme_color_override("font_color", COST_TEXT)
@@ -256,19 +442,32 @@ func _on_row_input(ev: InputEvent, id: String) -> void:
 
 ## A row clicked: hold that building (locked ones can't be picked).
 func pick(id: String) -> void:
-	if id == "" or _locked.has(id) or not rows.has(id):
+	if id == "" or is_locked(id) or not rows.has(id):
 		return
 	picked.emit(id)
 
 func is_locked(id: String) -> bool:
-	return _locked.has(id)
+	return _locked.has(id) or _lvlock.has(id)
+
+## Why row `id` can't be picked ("" = it can): its kind's research, or its chosen level's gate.
+func _lock_of(id: String) -> String:
+	return String(_locked.get(id, _lvlock.get(id, "")))
 
 ## True while the colony stock can't pay for `id` (refresh() keeps it current; locked rows are never short).
 func is_short(id: String) -> bool:
 	return _short.has(id)
 
-## The row of `kind` framed (SlotSelected), every other one plain.
-func set_hand(kind: String) -> void:
+## The row of `kind` framed (SlotSelected), every other one plain. lv: the hand's level (-1 = the kind's base); the
+## kind's strip follows it.
+func set_hand(kind: String, lv := -1) -> void:
+	var l := lv if lv >= 0 else Levels.base_level(kind)
+	if kind == hand and l == hand_lv:
+		return
+	hand_lv = l
+	if _fam_of.has(kind) and (String(_fam_pick.get(_fam_of[kind], "")) != kind or int(_pick_lv.get(_fam_of[kind], -1)) != l):   # LV-D: a level picked elsewhere (E)
+		_fam_pick[_fam_of[kind]] = kind
+		_pick_lv[_fam_of[kind]] = l
+		_show_family(String(_fam_of[kind]))
 	if kind == hand:
 		return
 	if rows.has(hand):
@@ -311,6 +510,21 @@ func refresh(sim) -> void:
 				_locked[id] = txt
 			else:
 				_locked.erase(id)
+		_chip_lock.clear()                 # v0.2.4 wire: the levels above a kind's base wait for their gate
+		var col = Contract.colony(sim) if sim != null and "colony" in sim else null
+		for fam in _fam_kinds:
+			for pr in _fam_kinds[fam]:
+				var kid := String(pr[0])
+				if int(pr[1]) != Levels.base_level(kid):
+					var why := Levels.place_level_error(col, kid, int(pr[1]))
+					if why != "":
+						_chip_lock["%s:%d" % [kid, int(pr[1])]] = why[0].to_upper() + why.substr(1)
+		for fam in _fam_kinds:             # v0.2.4 LV-D: the level picker's default and greyed chips follow research
+			if not _fam_chosen.has(fam) and String(_fam_of.get(hand, "")) != String(fam):
+				var d: Array = _default_pick(String(fam))
+				_fam_pick[fam] = String(d[0])
+				_pick_lv[fam] = int(d[1])
+			_show_family(String(fam))
 		for id in _modern:                 # lane v021-simp-build: a workshop row shows from its era on
 			var on_era := Contract.modern_shown(sim, id)
 			if (rows[id] as Control).visible != on_era:
@@ -328,7 +542,8 @@ func refresh(sim) -> void:
 				_locked.erase(Contract.LANDMINE)
 			_restate(Contract.LANDMINE)
 	for id in rows:
-		var short: bool = not _locked.has(id) and not can_afford(sim, _cost_raw[id])
+		# merge lv-port: v024's is_locked (level rows lock too) + main's fs-rc short tooltip text
+		var short: bool = not is_locked(id) and not can_afford(sim, _cost_raw[id])
 		# lane fs-rc (3a): the tooltip names what is short and, when the store has no room for it, says so; re-read
 		# while short so the counts follow the sim
 		var st := short_text(sim, _cost_raw[id]) if short else ""
@@ -349,7 +564,7 @@ func refresh(sim) -> void:
 
 ## One row's look from its lock / short state: tint, cost line (text and colour), cursor and tooltip.
 func _restate(id: String) -> void:
-	var lock := String(_locked.get(id, ""))
+	var lock := _lock_of(id)
 	var short := _short.has(id)
 	(_bodies[id] as Control).modulate = LOCKED_TINT if lock != "" else (SHORT_TINT if short else Color.WHITE)
 	var l: Label = _costs[id]
@@ -488,19 +703,17 @@ static func wrap_art(text: String, w: int) -> String:
 	return "\n".join(lines)
 
 ## The wrap width: the text column less 2 art px of slack (the glyph outline never reaches the column's edge).
-## look-lk5 #8: the cards stopped flush against the scroll bar, its dark grabber sat on their right frame and the
-## last words of a long cost ("60 planks, 5 parts") read as cut off. The list now keeps SCROLL_GAP art px clear of
-## the bar: the scroll's panel box gets a right margin (counted in the dock's minimum width, so the cards never get
-## squeezed back under the bar) and the bar keeps to the far edge (scrollbar_margin_right 0; its default -1 follows
-## the panel margin, which moved the bar in with the cards).
-func _gutter() -> void:
-	var sb := StyleBoxEmpty.new()
-	sb.content_margin_right = GameTheme.px(SCROLL_GAP)
-	scroll.add_theme_stylebox_override(&"panel", sb)
-	scroll.add_theme_constant_override(&"scrollbar_margin_right", 0)
-
 func _wrap_w() -> int:
 	return _text_w - 2
+
+## look-lk5 #8 + lv-port-2: the cards keep SCROLL_GAP art px clear of the scroll bar, and the bar has the width its art
+## is drawn for (as the inventory's). It was 2 art px wide, flush against the cards: the sliver of its dark grabber
+## read as a "(" after the cost beside it ("30 stone ("), as if the line was cut. The gap is a margin round the list
+## (counted in the dock's width); the scroll's own panel margin moved the bar in along with the cards. The engine lays
+## the cards out as if the bar still had its thin theme width, so the margin holds the whole bar too (as the overview's).
+func _gutter() -> void:
+	pad.add_theme_constant_override(&"margin_right", int(GameTheme.px(Inventory.SCROLLBAR_W + SCROLL_GAP)))
+	scroll.get_v_scroll_bar().custom_minimum_size.x = GameTheme.px(Inventory.SCROLLBAR_W)
 
 ## Compact rows: the theme's Slot boxes with tighter content margins (re-made at each ui scale).
 func _restyle(r: Control) -> void:
@@ -564,14 +777,19 @@ func jump_to(c: String) -> bool:
 	scroll.scroll_vertical = int(h.position.y)
 	return true
 
-## One wheel notch = about one row (the first shown row's height plus the list's gap; 1 art px of slack).
+## One wheel notch = about one row (the shortest shown row's height plus the list's gap; 1 art px of slack).
+## v024-carry: the shortest, not the first: v0.2.4's level strips make a levelled row 2-5x a plain one (the homes
+## row with its 8 chips set a 392 px notch at 1920x1080, more than the list's whole window).
 func wheel_step() -> int:
 	var k := GameTheme.ui_scale
 	var gap: int = list.get_theme_constant(&"separation")
+	var best := 0
 	for c in list.get_children():
 		if c is PanelContainer and (c as Control).visible and (c as Control).size.y > 0.0:
-			return int((c as Control).size.y) + gap
-	return 26 * k
+			var h := int((c as Control).size.y)
+			if best == 0 or h < best:
+				best = h
+	return best + gap if best > 0 else 26 * k
 
 func _on_scroll_input(ev: InputEvent) -> void:
 	var mb := ev as InputEventMouseButton

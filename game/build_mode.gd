@@ -190,7 +190,7 @@ func sync_hero_bars() -> void:
 func sync_hand() -> void:
 	if dock == null:
 		return
-	dock.set_hand(main.build_kind)
+	dock.set_hand(main.build_kind, int(main.get("build_lv")) if main.get("build_lv") != null else -1)   # v0.2.4 wire: the strip follows the hand's level
 	if main.build_kind != "":
 		dock.show_row(main.build_kind)
 	_drawn_key = ""
@@ -382,7 +382,7 @@ func _build_ui() -> void:
 	frame.resized.connect(frame.queue_redraw)
 	root.add_child(frame)
 	dock = BuildDock.new()
-	dock.picked.connect(func(id: String): main.set_hand(id))
+	dock.picked.connect(func(id: String): main.set_hand(id, true, dock.level_of_pick(id)))   # v0.2.4 wire: the strip's level
 	root.add_child(dock)
 	root.resized.connect(_layout)
 	_layout()

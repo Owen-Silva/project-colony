@@ -295,6 +295,7 @@ func test_helper_server_excluded_and_key_documented(t) -> void:
 			n += 1
 	t.check(n >= 2, "expected 2 export presets, found %d exclude lines" % n)
 	t.check(SurvivalHud.HELP_TEXT.contains("F4 ask the helper"), "F4 is not on the controls card")
+	t.check(SurvivalHud.HELP_TEXT.contains("U cut-away (Command mode)") and SurvivalHud.help_text(true).contains("U cut-away"), "U cut-away is not on the controls card")
 	t.check(HelperPanel.KEY == KEY_F4, "panel key is not F4")
 
 # --- Scene tests ----------------------------------------------------------------------------------

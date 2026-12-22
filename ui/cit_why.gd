@@ -230,7 +230,7 @@ static func _kind_need(kind: String) -> String:
 static func _other(body: String) -> String:
 	var m := _rx("rests", "^(adult|elder) #(\\d+) rests: .*$").search(body)
 	if m != null:
-		return "%s #%s rests: needs met, nothing they make is short at market" % [m.get_string(1).capitalize(), m.get_string(2)]
+		return "%s #%s is resting: has everything it needs" % [m.get_string(1).capitalize(), m.get_string(2)]   # v024-simp item 14
 	m = _rx("waits", "^home waits: food only (\\d+)% covered").search(body)
 	if m != null:
 		return "Home waits: food comes first (only %s%% covered)" % m.get_string(1)

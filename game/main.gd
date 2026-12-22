@@ -4,6 +4,7 @@ extends Node
 ## Controls are Minecraft-like (DESIGN "Minecraft-style controls"); the HUD look is our own.
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")   # v0.2.4 wire: placing at a level (the hand's level, ghost size, tip)
 const Sim = preload("res://sim/sim.gd")
 const SimClock = preload("res://sim/sim_clock.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -123,6 +124,8 @@ var bridge_layer               # v0.2.2: bridges drawn under the shadows / y-sor
 var break_fx                  # game/break_fx.gd (pooled break / fall / collapse FX)
 var hud_colony
 var build_kind := ""          # the building in hand ("" = empty hand); picked in Build (1 / E)
+var build_lv := -1            # v0.2.4 wire (doc 3.9): its level (-1 = the kind's own base level: place sends no "lv")
+var _hand_lv := {}            # kind -> the level last picked for it on the Build dock's level strip
 var ghost_tile := Vector2i.ZERO
 var ghost_ok := false
 var selected_id := 0
@@ -755,6 +758,7 @@ func _process(delta: float) -> void:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
 	if world_on:
 		var _p_sprites := Time.get_ticks_usec()
+		_fade_selection()
 		colony_view.update_sprites(delta)
 		prof["sprites"] = prof.get("sprites", 0) + Time.get_ticks_usec() - _p_sprites
 	_update_ghost()
@@ -774,6 +778,8 @@ func _process(delta: float) -> void:
 		map_view.update_frame(delta)
 	var _p_night := Time.get_ticks_usec()
 	night.update_frame(sim, self, delta, world_on)
+	if world_on:
+		colony_view.levels_view.feed_mask(night.mat, camera.position, zoom, get_viewport().get_visible_rect().size)
 	prof["night"] = prof.get("night", 0) + Time.get_ticks_usec() - _p_night
 	var show_hud: bool = not title.visible and not hud_hidden and not dark
 	hud_colony.visible = show_hud
@@ -1291,13 +1297,24 @@ func _more_action(a: String) -> void:
 ## Hold `kind` ("" = empty hand). Lane qol (off-hand, Minecraft-like): remember = a pick (Build picker, a new
 ## building): the building held before goes to the one off-hand slot (`recent`); the wheel / F / a click on the slot
 ## swap hand and off-hand instead (swap_hand). Holding a building leaves command mode (lane orders; simp-a: left-click places).
-func set_hand(kind: String, remember := true) -> void:
+## lv (v0.2.4 wire): the level to hold it at (the Build dock's level strip); -1 = the kind's base, -2 = the level last
+## picked for that kind (its base when none). Normalised by Levels.place_as (house L2 = the Stone house, no "lv").
+func set_hand(kind: String, remember := true, lv := -2) -> void:
 	if Contract.is_defence(kind):        # lane v021-simp-build: a Defence pick (Build dock / E picker) is never held; it
 		_army_ui_place(kind)             # starts the Army -> Defences placement tool (same commands, lockstep-safe)
 		return
 	var prev := build_kind
 	build_kind = kind if Contract.is_buildable(kind) else ""
+	build_lv = -1
 	if build_kind != "":
+		var want: int = lv if lv != -2 else int(_hand_lv.get(build_kind, -1))
+		if want >= 0:
+			var pa := Levels.place_as(build_kind, want)
+			if pa.size() == 2 and Contract.is_buildable(String(pa[0])):
+				build_kind = String(pa[0])
+				build_lv = int(pa[1])
+		if lv != -2:
+			_hand_lv[build_kind] = build_lv
 		if remember and prev != "" and prev != build_kind:
 			recent = [prev]
 		if selection != null:
@@ -1752,8 +1769,14 @@ func my_hero_tile() -> Vector2i:
 func my_hero_step(t: Vector2i, dig: bool = false) -> String:
 	return sim.hero_step(t, dig) if me == 0 else sim.hero_step_for(t, me, dig)
 
-func my_placement_error(kind: String, x: int, y: int) -> String:
-	return sim.placement_error(kind, x, y) if me == 0 else sim.placement_error_for(kind, x, y, me)
+func my_placement_error(kind: String, x: int, y: int, lv := -1) -> String:
+	return sim.placement_error(kind, x, y, lv) if me == 0 else sim.placement_error_for(kind, x, y, me, lv)
+
+## v0.2.4 wire: the footprint of the building in hand (its level's lot: 3x3 from L2).
+func hand_size() -> Vector2i:
+	if build_lv >= 0:
+		return Levels.size(build_kind, build_lv)
+	return Defs.bdef(build_kind).size
 
 ## mp (lane lockstep): a multiplayer world: never touch the sim's state here (every machine must keep the same).
 ## keep (MP-VIEW): a re-attach after a join (the session's attached(s, false)): every machine re-loaded the same world
@@ -2141,6 +2164,55 @@ func building_at(t: Vector2i) -> int:
 		return Bridges.at(my_colony(), t.x, t.y)
 	return int(bid) if bid != null else 0
 
+## v0.2.4 wire: the building under screen point sp and the tile to measure reach from, [id, tile]. The ground
+## tile's building first; when it has none, a tall level sprite drawn over that point (game/levels_view.gd pick:
+## a tower's upper body stands over tiles behind its lot), measured from the tower's own lot. Only my buildings.
+func building_under(sp: Vector2) -> Array:
+	var t := screen_to_tile(sp)
+	var bid := building_at(t)
+	if bid != 0 or colony_view == null or colony_view.levels_view == null:
+		return [bid, t]
+	var id: int = colony_view.levels_view.pick(camera.position + (sp - screen_center()) / float(zoom))
+	var b = my_colony().building(id) if id != 0 else null
+	if b == null:
+		return [0, t]
+	return [id, Vector2i(b.x, b.y)]
+
+## v0.2.4 wire: a building's lot now (a leveled building's grows to 3x3 from L2).
+func _lot_of(b) -> Vector2i:
+	return Levels.size(b.kind, Levels.lv(b)) if Levels.has_levels(b.kind) else Defs.bdef(b.kind).size
+
+## v0.2.4 wire: the selected colonists are fade points too (doc 6), so a tall building never hides the people
+## being ordered: one point each up to SEL_FADE, beyond that one oval round the group (canvas px Vector4).
+const SEL_FADE := 8
+func _fade_selection() -> void:
+	var lv = colony_view.levels_view if colony_view != null else null
+	if lv == null or lv.fade == null:
+		return
+	var out: Array = []
+	var ids: Dictionary = selection.selected if selection != null else {}
+	if not ids.is_empty():
+		var pts: Array = []
+		for a in my_colony().agents:
+			if ids.has(a.id) and not a.inside:
+				pts.append(colony_view.to_global(colony_view._lerp_pos(a)))
+		if pts.size() <= SEL_FADE:
+			for p in pts:
+				out.append(Vector4(p.x, p.y, 10.0, 13.0))
+		else:
+			var c := Vector2.ZERO
+			for p in pts:
+				c += p
+			c /= float(pts.size())
+			var rx := 10.0
+			var ry := 13.0
+			for p in pts:
+				rx = maxf(rx, absf(p.x - c.x) + 10.0)
+				ry = maxf(ry, absf(p.y - c.y) + 13.0)
+			out.append(Vector4(c.x, c.y + ry - 13.0, minf(rx, 160.0), minf(ry, 120.0)))
+	if out != lv.fade.extra:
+		lv.fade.extra = out
+
 func _left_press(sp: Vector2) -> void:
 	_left_held = true
 	_left_mode = "swing"
@@ -2158,8 +2230,9 @@ func _left_press(sp: Vector2) -> void:
 		_left_mode = ""
 		_place_press(sp)
 		return
-	var t := screen_to_tile(sp)
-	var bid := building_at(t)
+	var under := building_under(sp)              # v0.2.4 wire: a tower drawn over this point counts
+	var t: Vector2i = under[1]
+	var bid: int = under[0]
 	if bid != 0:
 		var b = my_colony().building(bid)
 		if b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and _dist(t) <= BREAK_REACH:
@@ -2217,7 +2290,10 @@ func _right_press(sp: Vector2) -> void:
 		else:
 			stow_hand()
 		return
-	var bid := building_at(t)
+	var under := building_under(sp)              # v0.2.4 wire: right click on a tower's body opens it
+	var bid: int = under[0]
+	if bid != 0:
+		t = under[1]
 	if bid != 0 and _dist(t) <= PLACE_REACH:
 		use_building(bid)
 		return
@@ -2249,7 +2325,7 @@ func _hold_place() -> void:
 		return
 	if not ghost_ok:
 		return
-	var s: Vector2i = Defs.bdef(build_kind).size
+	var s: Vector2i = hand_size()
 	if absi(Defs.wrap_dx(ghost_tile.x, _last_place.x)) < s.x and absi(ghost_tile.y - _last_place.y) < s.y:
 		return
 	try_place()
@@ -2281,12 +2357,12 @@ func try_place() -> bool:
 		hud.toast("Zoom the map in to place buildings")
 		ui_sound("ui_deny")
 		return false
-	var err: String = my_placement_error(build_kind, ghost_tile.x, ghost_tile.y)
+	var err: String = my_placement_error(build_kind, ghost_tile.x, ghost_tile.y, build_lv)
 	if err != "":
 		hud.toast("Can't build here: " + err)
 		ui_sound("ui_deny")
 		return false
-	_enq(Commands.place(sim.tick, build_kind, ghost_tile.x, ghost_tile.y))
+	_enq(Commands.place(sim.tick, build_kind, ghost_tile.x, ghost_tile.y, build_lv))   # lv -1 = no "lv" key (as before)
 	_last_place = ghost_tile
 	_placed_tile = ghost_tile
 	_placed_kind = build_kind
@@ -2326,7 +2402,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		_update_road_ghost(mp)
 		return
 	var bd: Dictionary = Defs.bdef(build_kind)
-	var size: Vector2i = bd.size
+	var size: Vector2i = hand_size()
 	var fx: float
 	var fy: float
 	if map_view.visible:
@@ -2339,7 +2415,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		fy = w[1] / Defs.TILE_PX
 	# Footprint centred on the cursor.
 	ghost_tile = Vector2i(posmod(floori(fx - (size.x - 1) * 0.5), Defs.WORLD_W), floori(fy - (size.y - 1) * 0.5))
-	var err: String = my_placement_error(build_kind, ghost_tile.x, ghost_tile.y)
+	var err: String = my_placement_error(build_kind, ghost_tile.x, ghost_tile.y, build_lv)
 	if map_view.visible and err == "" and not map_view.can_place():
 		err = "zoom the map in to place"
 	ghost_ok = err == ""
@@ -2354,9 +2430,12 @@ func _update_ghost_at(mp: Vector2) -> void:
 	if map_view.visible:
 		map_view.ghost = [build_kind, ghost_tile, ghost_ok]
 	colony_view.ghost_kind = build_kind
+	colony_view.ghost_lv = build_lv
 	colony_view.ghost_tile = ghost_tile
 	colony_view.ghost_ok = ghost_ok
 	var text := "%s: %s" % [bd.name, ColonyHud.cost_text(bd.cost)]
+	if build_lv >= 0:
+		text = "%s (L%d): %s" % [Levels.level_name(build_kind, build_lv), build_lv, ColonyHud.cost_text(Levels.cost(build_kind, build_lv))]
 	if err != "":
 		text += "\n" + err
 	hud_colony.set_tip(text, mp, ghost_ok)
@@ -2457,15 +2536,16 @@ func _update_target() -> void:
 	if _left_mode == "decon" and _decon_id != 0:
 		var b = my_colony().building(_decon_id)
 		if b != null:
-			target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "decon", decon_t / DECON_HOLD_S)
+			target.set_target(true, Vector2i(b.x, b.y), _lot_of(b), "decon", decon_t / DECON_HOLD_S)
 			return
 	var t := screen_to_tile(_mouse_pos())
 	var d := _dist(t)
-	var bid := building_at(t)
-	if bid != 0 and d <= PLACE_REACH:
+	var under := building_under(_mouse_pos())    # v0.2.4 wire: a tower's body under the cursor is its target
+	var bid: int = under[0]
+	if bid != 0 and _dist(under[1]) <= PLACE_REACH:
 		var b = my_colony().building(bid)
 		if b != null:   # a wall piece (Colony.WALL_BLOCK) or another colony's site has no building of ours
-			target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "use")
+			target.set_target(true, Vector2i(b.x, b.y), _lot_of(b), "use")
 			return
 	if my_hero_step(t, true) != "" and d <= break_reach():   # lane hauling: trunks and piles too (v021-qol2: and stumps)
 		var crack := -1.0

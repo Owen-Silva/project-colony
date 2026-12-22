@@ -115,6 +115,8 @@ const BRASS_GS := [Color("#5e3424"), Color("#a16530"), Color("#de9c2a"), Color("
 const SAND_GS := [Color("#9c6b4a"), Color("#c99a62"), Color("#e6c587"), Color("#fcdf9a")]
 const WHEAT_GS := [Color("#6e4a26"), Color("#b27e21"), Color("#deb95c"), Color("#f8e08a")]
 const PARCHMENT_GS := [Color("#a98a62"), Color("#d3b885"), Color("#f8d59c"), Color("#faf0d2")]
+## lv-port: the levels ramp TAN (levels_art / levels_ladder) brings a cream top tone that reads as glass; same twin rule.
+const TAN_GS := [Color("#5b3b36"), Color("#8c6248"), Color("#b98d5c"), Color("#dbb47c"), Color("#f7d69a")]
 ## LK4: quay flagstones (harbour yard), cool grey-buff, light from the top-left.
 const FLAGSTONE := [Color("#3e3b4a"), Color("#5f5b68"), Color("#8a848a"), Color("#b3aca6"), Color("#d6cfc6")]
 ## LK6: ambient campfire smoke puffs (the title's smoke: WOOL shade up to warm white, light from the top-left).
@@ -125,3 +127,27 @@ const MIST := [Color("#b9b3c6"), Color("#e6e2ea"), Color("#fbf1d8")]
 ## Ramp tone by fractional index (0 = darkest). Clamped.
 static func tone(ramp: Array, i: int) -> Color:
 	return ramp[clampi(i, 0, ramp.size() - 1)]
+
+# --- Building levels (v0.2.4 LV-E; game/art/levels_art.gd draws L3-L7) ------------------------
+# Materials by stage: brick + slate (s3), tan brick (s4 early), concrete (s4 late), curtain glass (s6),
+# white ceramic + violet glass + solar (s8). L7 is bright solarpunk, never dark neon.
+## merge lv-port: BRICK and SLATE are main's look-lk1 ramps above (same names, near-identical tones); the levels
+## block's own copies were dropped so the script parses. Levels art draws with them.
+const TAN := [Color("#5b3b36"), Color("#8c6248"), Color("#b98d5c"), Color("#dbb47c"), Color("#f1d9a4")]
+const CONCRETE := [Color("#36324a"), Color("#5a5668"), Color("#85808e"), Color("#b0aaa8"), Color("#d9d2c4")]
+const GLASS := [Color("#16284a"), Color("#1d4676"), Color("#2a6ea4"), Color("#4a9fcb"), Color("#90d5e6"), Color("#ddf6f2")]
+const SCIFI := [Color("#1a1c46"), Color("#2a3478"), Color("#3c56a8"), Color("#5a8ccd"), Color("#9ccff0"), Color("#e4f5ff")]
+const CERAMIC := [Color("#57546e"), Color("#9590a6"), Color("#c9c4cf"), Color("#e9e3e0"), Color("#fdf8ef")]
+const SOLAR := [Color("#131a3c"), Color("#22316c"), Color("#3a56a0")]
+
+# Reserved light colours: lit glass, light strips, grow lights, beacons. ONLY level sprites may use them; the grade
+# pass lights every pixel that matches one at night (grade.gdshader key_*; tests/test_levels_art.gd checks that no
+# other sprite contains one).
+const LIT := Color("#ffc984")          # lit window glass
+const LIT_HI := Color("#fffaca")       # its highlight
+const NEON_LO := Color("#1d8bb0")      # a strip's dark edge (not keyed)
+const NEON_MID := Color("#5ce6f5")
+const NEON_HI := Color("#d2fffa")
+const GROW := Color("#ff8fe0")         # vertical-farm grow lights
+const BEACON := Color("#ff6b5b")       # aviation beacons
+const KEYED := [LIT, LIT_HI, NEON_MID, NEON_HI, GROW, BEACON]

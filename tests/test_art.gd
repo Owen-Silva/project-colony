@@ -119,3 +119,75 @@ static func calibrate() -> float:
 	if acc < 0.0:
 		print(acc)                  # keeps the loop's result live
 	return (Time.get_ticks_usec() - t0) / 1000.0
+
+# ---- v0.2.4 LV-E: lazy level sprites ------------------------------------------------------------------------------
+
+const LEVEL_RATIO_BUDGET := 60.0   # every level sprite drawn once / calibration (the worker's whole job, never a frame)
+const LEVEL_SPRITE_BUDGET := 12.0  # the slowest single level sprite / calibration (a worker batch adopts promptly)
+
+## Every level sprite the sim can produce, drawn once (what the lazy worker does over a whole game) within budget.
+func test_art_level_ladder_within_budget(t) -> void:
+	const LL = preload("res://game/art/levels_ladder.gd")
+	var names: Array = preload("res://tests/test_levels_art.gd").level_names().keys()
+	names.sort()
+	var c := calibrate()
+	var worst := 0.0
+	var worst_n := ""
+	var t0 := Time.get_ticks_usec()
+	for n: String in names:
+		var t1 := Time.get_ticks_usec()
+		LL.image_for(n)
+		var one := (Time.get_ticks_usec() - t1) / 1000.0
+		if one > worst:
+			worst = one
+			worst_n = n
+	var all_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	print("    level ladder: %d sprites %.0f ms (ratio %.2f, budget %.1f), slowest %s %.1f ms (ratio %.2f, budget %.1f), calibration %.1f ms"
+		% [names.size(), all_ms, all_ms / c, LEVEL_RATIO_BUDGET, worst_n, worst, worst / c, LEVEL_SPRITE_BUDGET, c])
+	t.check(all_ms / c < LEVEL_RATIO_BUDGET, "level ladder %.2fx calibration (budget %.1fx)" % [all_ms / c, LEVEL_RATIO_BUDGET])
+	t.check(worst / c < LEVEL_SPRITE_BUDGET, "level sprite %s %.2fx calibration (budget %.1fx)" % [worst_n, worst / c, LEVEL_SPRITE_BUDGET])
+
+## The ArtSet digest covers adopted level sprites; same seed = same digest whatever the adoption order; adopted
+## regions sit inside the atlas below the base sprites and overlap nothing.
+func test_art_digest_covers_level_sprites(t) -> void:
+	const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
+	var names := ["lv/homes_5", "lv/works_4:sawmill", "lv/power_7", "lv/mine_3", "lv/storage_6"]
+	var a = Art.build(Art.ART_SEED, true)
+	var b = Art.build(Art.ART_SEED, true)
+	var d0: String = a.digest()
+	var base_h: int = a.atlas_image.get_height()
+	var base: Array = a.regions.values()
+	a.levels = LevelsAtlas.new(a)
+	b.levels = LevelsAtlas.new(b)
+	for n: String in names:
+		a.levels.request(n)
+	a.levels.flush()
+	for i in range(names.size() - 1, -1, -1):
+		b.levels.request(names[i])
+		b.levels.flush()
+	for n: String in names:
+		t.check(a.has(n) and b.has(n), "level sprite %s not adopted" % n)
+	t.check(a.digest() != d0, "the digest does not cover adopted level sprites")
+	t.check(a.digest() == b.digest(), "same seed, different digest after adopting level sprites in another order")
+	t.check(a.atlas_image.get_height() > base_h and a.atlas.get_height() == a.atlas_image.get_height(),
+		"the level band did not grow the atlas (or the texture is stale)")
+	var bounds := Rect2i(Vector2i.ZERO, a.atlas_image.get_size())
+	var ok := true
+	for n: String in names:
+		var r: Rect2i = a.regions[n]
+		if not bounds.encloses(r) or r.position.y < base_h:
+			ok = false
+		for q: Rect2i in base:
+			if r.intersects(q):
+				ok = false
+		var im: Image = a.images[n]
+		for p in [Vector2i(im.get_width() / 2, im.get_height() - 2), Vector2i(im.get_width() / 2, im.get_height() / 2)]:
+			if a.atlas_image.get_pixelv(r.position + p) != im.get_pixelv(p):
+				ok = false
+	t.check(ok, "adopted level regions outside the band, overlapping base sprites, or holding other pixels")
+	# strip / restore (ArtSet.set_extras): names out, then back at the same place
+	var r0: Rect2i = a.regions["lv/power_7"]
+	a.levels.strip()
+	t.check(not a.has("lv/power_7") and a.atlas_image.get_height() == base_h, "strip() left level sprites in the set")
+	a.levels.restore()
+	t.check(a.has("lv/power_7") and a.regions["lv/power_7"] == r0, "restore() lost or moved a level sprite")

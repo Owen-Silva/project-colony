@@ -24,7 +24,7 @@ static func _node_ids() -> Dictionary:
 
 func test_res_ids_appended(t) -> void:
 	var R = Defs.Res
-	t.check(Defs.RES_COUNT == 22, "RES_COUNT %d" % Defs.RES_COUNT)
+	t.check(Defs.RES_COUNT == 27 and Defs.RES_COUNT_V023 == 22, "RES_COUNT %d (v0.2.4 LV-B: level goods live)" % Defs.RES_COUNT)
 	t.check(R.LOGS == 0 and R.CUT_STONE == 10 and R.COAL == 11 and R.IRON_ORE == 12 and R.IRON == 13 and R.PARTS == 14,
 		"old Res ids moved")
 	t.check(R.SALTPETER == 15 and R.STEEL == 16 and R.OIL == 17 and R.FUEL == 18 and R.GUNPOWDER == 19

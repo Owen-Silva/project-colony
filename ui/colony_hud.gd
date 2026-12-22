@@ -30,6 +30,7 @@ const EconUi = preload("res://ui/econ/econ_ui.gd")   # lane v021-topbar: short n
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: the public brass for the counts
 const AutomationPanel = preload("res://ui/automation_panel.gd")
+const LevelsPanel = preload("res://ui/levels_panel.gd")     # v0.2.4 LV-D: level, next level, Upgrade / Cancel
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")   # v0.2.3 j1: a port's [Lines] [Board] row
 const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
@@ -46,6 +47,7 @@ const DTr = preload("res://sim/transport/defs_transport.gd")
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 ## Lane fs-rc (3b): plus a firm building's state in a chartered town (fs-fix-econ #4, HostColony.FIRM_WHY + "firm
 ## resting"; tests/test_fs_rc.gd keeps the two lists in step).
+const INFO_MIN := 33   # art px: three lines of a building's details always show (they scroll in a panel too tall to fit)
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn", "firm setting up", "firm at work: sells at market", "firm resting: no buyers",
 	"firm resting: short of money", "firm closing down", "firm resting"]
@@ -137,6 +139,7 @@ var tip: Label
 var _tip_box: PanelContainer
 var _title: Label
 var _info: Label
+var _info_box: ScrollContainer   # holds _info; scrolls it when the whole panel can't fit under the badge
 var _alert: Label                  # red line above the info: colonists can't reach this building (simfix4 "unreachable")
 var _alert_fix: Button             # lane simp-a: the red line's next step, "Place dock" (shown with NO_CREW_ROUTE only)
 var _workers_row: HBoxContainer
@@ -148,6 +151,7 @@ var _upgrade_id := 0
 var _upgrade_sim = null
 var auto                             # ui/automation_panel.gd inside the building panel (stage 3 rules)
 var ports_row                        # v0.2.3 j1: LinesPanel.Row (finished ports of mine only)
+var levels                           # ui/levels_panel.gd inside the building panel (v0.2.4 LV-D: kinds with levels)
 var charter                          # ui/charter_panel.gd inside the building panel (lane charter: Town Hall only)
 var rent_store: Button               # lane v022-storage: "Rent out spare space" on a public store (jobs on, before the charter)
 var _rent_id := 0                    # the store rent_store acts on
@@ -1185,7 +1189,13 @@ func _build_panel() -> void:
 	_alert_fix.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_alert_fix.visible = false
 	_alert_fix.pressed.connect(func(): place_pressed.emit("dock"))
-	_info = _label(v, 13)
+	_info_box = ScrollContainer.new()            # passes its text's height through until the panel is too tall (_fit_info)
+	_info_box.name = "InfoBox"
+	_info_box.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_info_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(_info_box)
+	_info = _label(_info_box, 13)
+	_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_wrap(_info)
 	_workers_row = HBoxContainer.new()
 	v.add_child(_workers_row)
@@ -1196,6 +1206,11 @@ func _build_panel() -> void:
 	auto = AutomationPanel.new()
 	v.add_child(auto)
 	auto.command.connect(func(cmd: Dictionary): command.emit(cmd))
+	levels = LevelsPanel.new()
+	v.add_child(levels)
+	_title.get_parent().add_child(levels.badge)   # v0.2.4 LV-D: the "L2" chip before the name folds the section
+	_title.get_parent().move_child(levels.badge, 0)
+	levels.command.connect(func(cmd: Dictionary): command.emit(cmd))
 	charter = CharterPanel.new()
 	v.add_child(charter)
 	charter.command.connect(func(cmd: Dictionary): command.emit(cmd))
@@ -1261,6 +1276,9 @@ func _place_panel() -> void:
 		if w < sz.x and w >= panel.get_combined_minimum_size().x:
 			sz.x = w
 			p = panel_spot(root.size, sz, tops, cluster)
+	if _fit_info(p.x, sz, tops):
+		sz.y = panel.get_combined_minimum_size().y
+		p = panel_spot(root.size, sz, tops, cluster)
 	var off := Vector4(p.x - root.size.x, p.y, p.x + sz.x - root.size.x, p.y + sz.y)
 	if Vector4(panel.offset_left, panel.offset_top, panel.offset_right, panel.offset_bottom) == off:
 		return
@@ -1268,6 +1286,30 @@ func _place_panel() -> void:
 	panel.offset_top = off.y
 	panel.offset_right = off.z
 	panel.offset_bottom = off.w
+
+## Lane lv-port-2: a panel taller than the room under the badge's line used to ride up over the badge (a machine shop
+## its workers can't reach: two red lines more). Its details scroll instead, by just what is too tall; the title, the
+## red line and every button stay. Fits again = the plain full text. True = the panel's height changed.
+func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
+	var top := GameTheme.px(3)
+	for t: Rect2 in tops:
+		if t.has_area() and x < t.end.x and x + sz.x > t.position.x:
+			top = maxf(top, t.end.y + GameTheme.px(2))
+	var full := _info.get_combined_minimum_size().y
+	var on := _info_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+	var rest := panel.get_combined_minimum_size().y - _info_box.get_combined_minimum_size().y
+	var room := floorf(root.size.y - GameTheme.px(2) - top - rest)
+	if full <= room or not _info.visible:
+		if on:
+			_info_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			_info_box.custom_minimum_size.y = 0.0
+		return on
+	var h := maxf(room, minf(full, GameTheme.px(INFO_MIN)))
+	if on and is_equal_approx(_info_box.custom_minimum_size.y, h):
+		return false
+	_info_box.custom_minimum_size.y = h
+	_info_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	return true
 
 ## Top-left of a `sz` panel at the right edge of `view`: below every rect in `tops` it would overlap
 ## horizontally (resource bar, minimap), above `bottom` (the bottom HUD cluster) if it overlaps that.
@@ -1341,15 +1383,19 @@ func show_building(sim, id: int) -> void:
 	if auto.building_id != id or not panel.visible:
 		auto.show_building(sim, id)      # a fresh open: forgets clicks still in flight
 		charter.show_building(sim, id)
+		levels.show_building(sim, id)
+		_info_box.scroll_vertical = 0
 	else:
 		auto.refresh(sim)                # refresh() calls this 4x a second while the panel is open
 		charter.refresh(sim)
+		levels.refresh(sim)
 	ports_row.show_building(sim, id)
 	if not b.done:
 		auto.visible = false
 	panel.visible = true
 	var d: Dictionary = Defs.bdef(b.kind)
-	_title.text = d.name + ("" if b.done else " (construction site)")
+	var lname := LevelsPanel.level_title(b)     # v0.2.4 LV-D: "Brick townhouse" at L3; the "L3" is levels.badge
+	_title.text = (lname if lname != "" else d.name) + ("" if b.done else " (construction site)")
 	# v0.2.1 L20: a family's arms workshop is private: no recipe, staffing or automation the government can't set,
 	# just who it sells to and its open deals with the armoury.
 	var arms_shop: bool = b.done and ArmsMarketPanel.is_private_shop(b)
@@ -1444,7 +1490,7 @@ func _show_badge(sim, b: Dictionary, on: bool) -> void:
 		w.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		GameTheme.set_min(w, Vector2(PANEL_WRAP - 16, 0))
-		var v := _info.get_parent()
+		var v := _alert.get_parent()
 		v.add_child(_badge)
 		v.move_child(_badge, _alert.get_index())
 	if not _badge.visible:

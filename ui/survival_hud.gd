@@ -78,6 +78,7 @@ const _HELP_TOP := "MOVE\n" \
 	+ "F / wheel: off-hand  Del: cancel\n" \
 	+ "MENUS\n" \
 	+ "1 Build  2 Command mode (V)\n" \
+	+ "U cut-away (Command mode)\n" \
 	+ "3 Map (M)  4 People\n" \
 	+ "Tab People, MP: hold = list\n"
 const _HELP_BOTTOM := "7 Trade  8 Army  9 More\n" \

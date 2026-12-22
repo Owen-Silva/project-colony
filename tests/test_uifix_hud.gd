@@ -192,7 +192,11 @@ func scene_test_uifix_hud_layout_every_size(t) -> void:
 
 func scene_test_uifix_hud_panel_keeps_minimap(t) -> void:
 	var keep: int = GameTheme.ui_scale
-	for vp: Vector2i in SIZES:
+	# Lane lv-port-2: the machine shop lands on random ground, so some runs had two red "can't reach" lines more and a
+	# panel too tall for the room under the badge. Both cases run at every size now: the flag is set here each time.
+	for vc: Array in SIZES.map(func(x): return [x, false]) + SIZES.map(func(x): return [x, true]):
+		var vp: Vector2i = vc[0]
+		var cut: bool = vc[1]
 		var m = _main_at(t, vp)
 		var k: int = GameTheme.ui_scale
 		var view := Rect2(Vector2.ZERO, Vector2(vp))
@@ -211,7 +215,10 @@ func scene_test_uifix_hud_panel_keeps_minimap(t) -> void:
 			m._process(0.05)
 		m.select_building(int(b.id))
 		for i in 3:
+			b["unreach"] = c.tick + 100000 if cut else 0
 			m._process(0.3)
+			b["unreach"] = c.tick + 100000 if cut else 0
+			m.hud_colony.show_building(s, int(b.id))
 			_settle(m)
 		var hc = m.hud_colony
 		t.check(hc.panel.visible, "%s: building panel not shown" % vp)
@@ -223,6 +230,8 @@ func scene_test_uifix_hud_panel_keeps_minimap(t) -> void:
 			m.toggle_minimap()                    # N: the minimap shows with the panel open
 			for i in 2:
 				m._process(0.3)
+				b["unreach"] = c.tick + 100000 if cut else 0
+				m.hud_colony.show_building(s, int(b.id))
 				_settle(m)
 		t.check(m.minimap.visible, "%s: minimap hidden with a building selected" % vp)
 		var pr: Rect2 = hc.panel.get_global_rect()
@@ -234,7 +243,19 @@ func scene_test_uifix_hud_panel_keeps_minimap(t) -> void:
 		var cl: Rect2 = hc._hotbar_rect()
 		if pr.size.y <= cl.position.y - mm.end.y - 18 * k:   # room for it between the badge and the pack box
 			t.check(not pr.intersects(cl), "%s: panel %s covers the hotbar / pack box %s" % [vp, pr, cl])
-		print("  uifix-hud %s: panel %s, minimap %s, bottom cluster %s" % [vp, pr, mm, cl])
+		print("  uifix-hud %s cut=%s: panel %s, minimap %s, bottom cluster %s" % [vp, cut, pr, mm, cl])
+		t.check(hc._alert.visible == cut, "%s: red line shown %s, flag %s" % [vp, hc._alert.visible, cut])
+		var ib: ScrollContainer = hc._info_box
+		var hid: float = hc._info.get_combined_minimum_size().y - ib.size.y      # details below the fold
+		print("    details %s px, %d hidden, scroll mode %d" % [ib.size, int(hid), ib.vertical_scroll_mode])
+		t.check(ib.size.y >= 30 * k, "%s: details squeezed to %s" % [vp, ib.size])
+		if ib.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED:
+			t.check(hid <= 0.5, "%s: %d px of details cut with no scroll bar" % [vp, int(hid)])
+		else:
+			t.check(cut and hid > 0.0, "%s cut=%s: details scroll with %d px hidden" % [vp, cut, int(hid)])
+			t.check(ib.get_v_scroll_bar().max_value >= hc._info.get_combined_minimum_size().y - 0.5, "%s: can't scroll to the last line" % vp)
+		for w: Control in [hc._title, hc._alert, hc._hint]:
+			t.check(not w.visible or pr.encloses(w.get_global_rect()), "%s: %s %s outside the panel %s" % [vp, w.name, w.get_global_rect(), pr])
 		t.check(not pr.intersects(hc._res_bar.get_global_rect()), "%s: panel %s covers the resource bar" % [vp, pr])
 		var br := _badge_rect(m)
 		t.check(m.hud.status_label.visible and m.hud.status_label.text != "", "%s: badge not shown" % vp)
@@ -242,6 +263,12 @@ func scene_test_uifix_hud_panel_keeps_minimap(t) -> void:
 		t.check(not br.intersects(mm), "%s: badge %s over the minimap %s" % [vp, br, mm])
 		t.check(br.position.y >= mm.end.y and br.position.y <= mm.end.y + 8 * k, "%s: badge %s not under the minimap %s (floats)" % [vp, br, mm])
 		t.check(br.end.x >= vp.x - 8 * k, "%s: badge %s not at the right edge (floats left of the panel)" % [vp, br])
+		if cut:                                       # a way there again: the full details come back
+			b["unreach"] = 0
+			for i in 2:
+				hc.show_building(s, int(b.id))
+				_settle(m)
+			t.check(ib.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "%s: still scrolling with room again" % vp)
 		m.deselect()
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep

@@ -363,7 +363,7 @@ func _sync_levers(s, tr) -> void:
 		_lever_seen.fill(0)
 	for r in Defs.RES_COUNT:
 		var total := int(c.stock[r])
-		if r >= MODERN_FROM and _lever_seen[r] == 0 and (total > 0 or int(tr.keep[r]) >= 0):
+		if r >= MODERN_FROM and _lever_seen[r] == 0 and Trade.TIER[r] != Trade.NOT_TRADED and (total > 0 or int(tr.keep[r]) >= 0):
 			_lever_seen[r] = 1
 			if r < _lever_rows.size() and _lever_rows[r] != null:
 				(_lever_rows[r] as Control).visible = true
@@ -562,6 +562,8 @@ func _chips(parent: Control, m: Dictionary, names: bool) -> void:
 func _measure() -> void:
 	var nm := 0
 	for r in Defs.RES_COUNT:
+		if Trade.TIER[r] == Trade.NOT_TRADED:
+			continue                     # v0.2.4 LV-B: the level goods never show here until LV-C trades them
 		nm = maxi(nm, PixelFont.text_width(_res_name(r)))
 	_w["name"] = nm + 2
 	# QA V-10: fixed columns wide enough for every number the table shows (have_text / keep_text cap them), so 5-digit

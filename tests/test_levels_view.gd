@@ -1,0 +1,417 @@
+extends RefCounted
+## v0.2.4 LV-D: the building panel's levels section (ui/levels_panel.gd) in a live sim, headless. Every state the
+## panel can be in (public, upgrading, blocked, private, top) shows the sim's own numbers and reasons: the stats and
+## goods come from sim/levels.gd, the refusal is Levels.can_upgrade word for word, the spot score is
+## levels_growth.desirability. Its buttons send the real commands (Upgrade starts a step, Cancel stops it).
+
+const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
+const Growth = preload("res://sim/levels_growth.gd")
+const LevelsPanel = preload("res://ui/levels_panel.gd")
+const LV = preload("res://tests/test_levels_sim.gd")
+const Sim = preload("res://sim/sim.gd")
+const Tech = preload("res://sim/tech.gd")
+const TechScreen = preload("res://ui/tech_screen.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const BuildDock = preload("res://ui/build_dock.gd")
+const Contract = preload("res://ui/contract.gd")
+
+## A panel on building `id`, its emitted commands collected in `sent`.
+static func _panel(s, id: int, sent: Array):
+	var p = LevelsPanel.new()
+	p.command.connect(func(cmd: Dictionary): sent.append(cmd))
+	p.show_building(s, id)
+	return p
+
+static func _has_line(lines: Array, want: String) -> bool:
+	for l in lines:
+		if String(l) == want:
+			return true
+	return false
+
+static func _has_line_part(lines: Array, want: String) -> bool:
+	for l in lines:
+		if String(l).contains(want):
+			return true
+	return false
+
+func test_levels_view_public_upgrade_and_cancel(t) -> void:
+	var r: Array = LV._arena(7171)
+	var s = r[0]
+	var c = r[1]
+	var h: Vector2i = r[2]
+	var a = LV._built(c, h, "house", 12, 12)
+	t.check(a != null, "a house placed")
+	if a == null:
+		return
+	var aid := int(a.id)
+	t.check(LevelsPanel.parts_line([["land", 45]]) == "" and LevelsPanel.parts_line([["land", 45], ["far", -5]]) == "land +45, far out -5",
+		"parts line: %s" % LevelsPanel.parts_line([["land", 45], ["far", -5]]))
+	t.check(LevelsPanel.badge_text(a) == "L1" and LevelsPanel.level_title(a) == Levels.level_name("house", 1),
+		"title badge: '%s' '%s'" % [LevelsPanel.badge_text(a), LevelsPanel.level_title(a)])
+	var st: Dictionary = LevelsPanel.state(c, a)
+	t.check(String(st.mode) == "public" and String(st.head) == "Level 1 of %d" % Levels.max_level("house"),
+		"public house: %s / %s" % [st.mode, st.head])
+	t.check(_has_line(st.lines, "Public. Next: L2 " + Levels.level_name("house", 2)), "names the next level: %s" % str(st.lines))
+	t.check(_has_line(st.lines, "Beds %d -> %d" % [Levels.beds("house", 1), Levels.beds("house", 2)]),
+		"beds now and next from the sim: %s" % str(st.lines))
+	var need: Array = Levels.step_cost("house", 2)
+	var gl: String = LevelsPanel.goods_line(c, need)
+	var cl: String = "Costs: %s, %d work" % [gl, Levels.step_work("house", 2)]
+	t.check(_has_line(st.lines, cl) and gl != "free", "goods and work of the step: %s / %s" % [cl, str(st.lines)])
+	t.check(not str(st.lines).contains("[yes]") and not str(st.lines).contains("Owner: the town"), "plain words: %s" % str(st.lines))
+	for rr in need.size():
+		if int(need[rr]) > 0:
+			t.check(gl.contains("%d %s (" % [int(need[rr]), Defs.RES_NAMES[rr]]), "goods line has %d %s" % [int(need[rr]), Defs.RES_NAMES[rr]])
+	var sz := Levels.size("house", 2)
+	if sz.x != int(a.w) or sz.y != int(a.h):
+		t.check(_has_line(st.lines, "What it needs: " + LevelsPanel.TICK + " all ready"), "every need met, one line: %s" % str(st.lines))
+	t.check(LevelsPanel.needs_line([["A", true], ["B", false]]) == "What it needs: %s A, %s B" % [LevelsPanel.TICK, LevelsPanel.CROSS]
+		and LevelsPanel.needs_line([]) == "", "needs line folds the checklist: %s" % LevelsPanel.needs_line([["A", true], ["B", false]]))
+	t.check(String(st.why) == "" and String(st.button) == "Upgrade to level 2", "can upgrade: why='%s' button='%s'" % [st.why, st.button])
+	var sent: Array = []
+	var p = _panel(s, aid, sent)
+	t.check(p.visible and p.up_btn.visible and not p.up_btn.disabled and not p.why.visible and not p.cancel_btn.visible,
+		"panel: Upgrade live, no red line, no Cancel")
+	t.check(p.info.text == "\n".join(st.lines), "panel text = state lines")
+	p.up_btn.pressed.emit()
+	t.check(sent.size() == 1 and String(sent[0].type) == "upgrade" and int(sent[0].id) == aid and int(sent[0].to) == 2,
+		"Upgrade sends upgrade id->2: %s" % str(sent))
+	t.check(p.up_btn.disabled and p.up_btn.text == "Starting...", "pressed: waits for the sim")
+	for cmd in sent:
+		s.enqueue(cmd)
+	s.step()
+	t.check(a.has("up") and int(a.up) == 2, "the step started")
+	p.refresh(s)
+	var su: Dictionary = LevelsPanel.state(c, a)
+	t.check(String(su.mode) == "upgrading" and String(su.head) == "Upgrading to L2 " + Levels.level_name("house", 2),
+		"upgrading head: %s" % su.head)
+	t.check(_has_line(su.lines, "Goods: " + LevelsPanel.delivered_line(a)) and LevelsPanel.delivered_line(a).begins_with("0/"),
+		"delivered so far: %s" % LevelsPanel.delivered_line(a))
+	t.check(_has_line(su.lines, "Work done: 0%"), "no work yet: %s" % str(su.lines))
+	t.check(p.cancel_btn.visible and not p.cancel_btn.disabled and not p.up_btn.visible, "panel: Cancel live, no Upgrade")
+	# progress maths: half the work = 50%
+	a.up_prog = Levels.step_work("house", 2) * 50
+	t.check(LevelsPanel.work_pct(a) == 50, "half the work reads 50%%: %d" % LevelsPanel.work_pct(a))
+	a.up_prog = 0
+	sent.clear()
+	p.cancel_btn.pressed.emit()
+	t.check(sent.size() == 1 and String(sent[0].type) == "upgrade_cancel" and int(sent[0].id) == aid, "Cancel sends upgrade_cancel")
+	for cmd in sent:
+		s.enqueue(cmd)
+	s.step()
+	p.refresh(s)
+	t.check(not a.has("up") and String(LevelsPanel.state(c, a).mode) == "public" and p.up_btn.visible and not p.up_btn.disabled,
+		"cancelled: back to public with Upgrade live (%s)" % p.up_btn.text)
+	# a family pays: the step is theirs, no Cancel
+	a.up = 2
+	a.up_dl = Defs.zeros()
+	a.up_inc = Defs.zeros()
+	a.up_prog = 0
+	a.up_by = 4
+	var sf: Dictionary = LevelsPanel.state(c, a)
+	t.check(not bool(sf.cancel) and _has_line(sf.lines, "A family is paying for this upgrade."), "a family's step: no Cancel")
+	for k in ["up", "up_dl", "up_inc", "up_prog", "up_by"]:
+		a.erase(k)
+	p.free()
+
+func test_levels_view_blocked_private_top(t) -> void:
+	var r: Array = LV._arena(7272)
+	var s = r[0]
+	var c = r[1]
+	var h: Vector2i = r[2]
+	var a = LV._built(c, h, "house", 12, 12)
+	t.check(a != null, "a house placed")
+	if a == null:
+		return
+	# blocked: on fire, the sim's reason word for word
+	a.fire = 40
+	var sb: Dictionary = LevelsPanel.state(c, a)
+	t.check(String(sb.why) == "Can't upgrade: " + Levels.can_upgrade(c, a, 2) and Levels.can_upgrade(c, a, 2) == "it is on fire",
+		"burning: '%s'" % sb.why)
+	var sent: Array = []
+	var p = _panel(s, int(a.id), sent)
+	t.check(p.up_btn.visible and p.up_btn.disabled and p.why.visible and p.why.text == String(sb.why), "panel: greyed + red reason")
+	p.up_btn.pressed.emit()   # a stray press on the greyed button sends nothing
+	t.check(sent.is_empty(), "a greyed Upgrade sends nothing: %s" % str(sent))
+	a.erase("fire")
+	# blocked: L3 waits on research (or its stage)
+	a.lv = 2
+	a.kind = "stone_house"
+	var st3: Dictionary = LevelsPanel.state(c, a)
+	var why3: String = Levels.can_upgrade(c, a, 3)
+	t.check(why3 != "" and String(st3.why) == "Can't upgrade: " + why3, "L3 gate: '%s' vs '%s'" % [st3.why, why3])
+	var gate: String = Levels.gate_tech("stone_house", 3)
+	t.check(_has_line_part(st3.lines, LevelsPanel.CROSS + " %s researched" % c.tech.name_of(gate)), "checklist says the research is missing: %s" % str(st3.lines))
+	c.tech.unlock(gate)
+	var st3b: Dictionary = LevelsPanel.state(c, a)
+	t.check(_has_line_part(st3b.lines, LevelsPanel.TICK + " %s researched" % c.tech.name_of(gate)) or _has_line(st3b.lines, "What it needs: " + LevelsPanel.TICK + " all ready"),
+		"researched: the row flips: %s" % str(st3b.lines))
+	t.check(String(st3b.why) == ("" if Levels.can_upgrade(c, a, 3) == "" else "Can't upgrade: " + Levels.can_upgrade(c, a, 3)),
+		"why follows the sim after research: '%s'" % st3b.why)
+	# private: a family's house
+	a.own = 3
+	var sp: Dictionary = LevelsPanel.state(c, a)
+	var d: Dictionary = Growth.desirability(c, a)
+	t.check(String(sp.mode) == "private" and String(sp.button) == "" and _has_line(sp.lines, "Land value %d of %d" % [int(d.score), int(d.need)])
+		and _has_line(sp.lines, "The owners upgrade it when it pays.") and _has_line(sp.lines, "Family-owned. Next: L%d %s" % [Levels.lv(a) + 1, Levels.level_name(String(a.kind), Levels.lv(a) + 1)]),
+		"private: no button, spot score from the sim: %s" % str(sp.lines))
+	if String(d.block) != "":
+		t.check(_has_line(sp.lines, "Held back: " + String(LevelsPanel.BLOCK_WORDS.get(String(d.block), d.block))), "says what holds it back")
+	p.refresh(s)
+	t.check(not p.up_btn.visible and not p.cancel_btn.visible and not p.why.visible, "panel: nothing to press on a family's house")
+	a.erase("own")
+	# top level
+	a.lv = Levels.max_level("stone_house")
+	var stp: Dictionary = LevelsPanel.state(c, a)
+	t.check(String(stp.mode) == "top" and String(stp.button) == "", "top level: nothing to press")
+	# the title row's badge folds the section: homes and storage start open, the rest folded (full panels at 1280x720)
+	a.lv = 1
+	p.show_building(s, int(a.id))
+	t.check(p.visible and p.badge.visible and p.badge.text == "L1", "badge L1, section open: %s '%s'" % [p.visible, p.badge.text])
+	p.press_badge()
+	t.check(not p.visible and p.badge.visible, "badge press folds the section")
+	a.up = 2
+	p.refresh(s)
+	t.check(p.badge.text == "L1 %d%%" % LevelsPanel.work_pct(a), "folded while upgrading: '%s'" % p.badge.text)
+	a.erase("up")
+	p.press_badge()
+	t.check(p.visible and p.badge.text == "L1", "badge press unfolds it again")
+	t.check(not p.is_open("machine_shop") and not p.is_open("woodcutter") and not p.is_open("coal_generator")
+		and p.is_open("storage") and p.is_open("house"), "only homes and storage start open")
+	# kinds without levels and sites: hidden
+	var plain = null
+	for pb in c.buildings:
+		if not Levels.has_levels(String(pb.kind)):
+			plain = pb
+			break
+	if plain != null:
+		p.show_building(s, int(plain.id))
+		t.check(not p.visible and not p.badge.visible and LevelsPanel.badge_text(plain) == "", "%s: no levels section" % plain.kind)
+	var sid: int = c.place("house", h.x + 12, h.y + 18)
+	p.show_building(s, sid)
+	t.check(sid > 0 and not p.visible and not p.badge.visible, "a construction site: no levels section")
+	p.badge.free()
+	p.free()
+
+func test_levels_view_stats_match_sim(t) -> void:
+	for kind in ["house", "storage", "woodcutter", "sawmill", "coal_generator", "wind_turbine", "farm", "mine"]:
+		for at in range(Levels.min_level(kind), Levels.max_level(kind)):
+			var lines: Array = LevelsPanel.stat_lines(kind, at, at + 1)
+			var fam := Levels.family(kind)
+			if fam == "homes":
+				t.check(lines.has("Beds %d -> %d" % [Levels.beds(kind, at), Levels.beds(kind, at + 1)]), "%s L%d beds" % [kind, at])
+			elif fam == "storage":
+				t.check(lines.has("Storage %d -> %d" % [Levels.store(kind, at), Levels.store(kind, at + 1)]), "%s L%d store" % [kind, at])
+			elif fam != "power" and fam != "wind":
+				t.check(lines.has("Output x%d -> x%d" % [Levels.out_mult(kind, at), Levels.out_mult(kind, at + 1)]), "%s L%d output: %s" % [kind, at, str(lines)])
+			var g := Levels.power_gen(kind, at + 1)
+			if g > 0:
+				t.check(lines.has("Makes power %d -> %d" % [Levels.power_gen(kind, at), g]), "%s L%d power made: %s" % [kind, at, str(lines)])
+			var u := Levels.power_use(kind, at + 1)
+			if u > 0:
+				t.check(lines.has("Uses power %d -> %d" % [Levels.power_use(kind, at), u]), "%s L%d power use: %s" % [kind, at, str(lines)])
+
+## v024-carry play gate 49885789185: with the levels research live, describe() of a levels card named its kinds through
+## Defs.bdef, which has no row for kiln .. alloy_foundry (SCRIPT ERROR 'kiln' x3 from tech_screen.refresh). Every listed card
+## must describe itself and name its buildings.
+func test_levels_view_tech_describe_levels_cards(t) -> void:
+	var tech = Tech.new()
+	tech.levels_switch_on()
+	for n in tech.nodes():
+		var txt = TechScreen.describe(tech, String(n.id))
+		t.check(txt is String and String(txt) != "", "card %s describes itself" % n.id)
+	var brick = TechScreen.describe(tech, "brickmaking")
+	t.check(brick is String and String(brick).contains("Kiln"), "Brickmaking names the Kiln: %s" % str(brick))
+
+# --- The tech screen's stage pages (building-levels 2.9) ------------------------------------------------------------
+
+## The 10 levels cards live on stage pages 3/4/6/8; the tabs switch the grid; each page says if its stage is open,
+## in the sim's own terms (Tech.stage_open); "Research complete" only when no page has a card left to start.
+func test_levels_view_tech_stage_pages(t) -> void:
+	var wide: Vector2 = TechScreen.card_size([{"name": "High-rise construction"}])
+	t.check(TechScreen.card_size([{"name": "Mining"}]) == TechScreen.CARD and wide.x > TechScreen.CARD.x and wide.y == TechScreen.CARD.y,
+		"cards widen only for a long name: %s" % str(wide))
+	# v024-simp (item 11): a name too long for the widest card breaks at a word onto two lines (the card taller)
+	var long_name := "Orbital space elevator anchor foundations"
+	var two: Vector2 = TechScreen.card_size([{"name": long_name}])
+	t.check(two.x == TechScreen.CARD_MAX_W and two.y > TechScreen.CARD.y, "capped width, one line taller: %s" % str(two))
+	var inner := two.x - TechScreen.PAD.x * 2 - 4
+	var nl: String = TechScreen.name_lines(long_name, inner)
+	var ls := nl.split("\n")
+	t.check(ls.size() == 2 and ls[0] + " " + ls[1] == long_name and PixelFont.text_width(ls[0]) <= inner,
+		"broken at a word: %s" % [ls])
+	t.check(TechScreen.name_lines("Mining", inner) == "Mining", "a short name stays one line")
+	var s = Sim.new()
+	s.new_game(4242)
+	var tech = s.colony.tech
+	t.check(tech.levels_on, "new game: levels cards are part of the tree")
+	var all: Array = tech.nodes()
+	t.check(TechScreen.stages_of(all) == [3, 4, 6, 8], "stages: %s" % [TechScreen.stages_of(all)])
+	var four: Array = []
+	for n in TechScreen.page_nodes(all, 4):
+		four.append(String(n.id))
+	four.sort()
+	t.check(four == ["cement", "glassmaking", "high_rise", "reinforced_concrete"], "stage 4 page: %s" % [four])
+	for n in Tech.LEVELS_NODES + Tech.TRANSPORT_NODES:
+		t.check(String(TechScreen._node(String(n.id)).get("name", "")) == String(n.name), "card found: %s" % n.id)
+		t.check(tech.node_stage(String(n.id)) == int(n.get("stage", 3)), "stage of %s matches the sim" % n.id)
+	t.check(TechScreen.stage_line(tech, 3) == "", "stage 3: no note")
+	t.check(not tech.stage_open(4) and TechScreen.stage_line(tech, 4).begins_with("Town cards open when you sign the town charter"),
+		"stage 4 closed: %s" % TechScreen.stage_line(tech, 4))
+	t.check(not tech.stage_open(6) and TechScreen.stage_line(tech, 6) == "City cards aren't open yet. Read them now, research them later.",
+		"stage 6 closed: %s" % TechScreen.stage_line(tech, 6))
+	var ts = TechScreen.new()
+	ts.refresh(s)
+	t.check(ts.stage_tabs.keys() == [3, 4, 6, 8] and ts.stage_row.visible, "tabs: %s" % [ts.stage_tabs.keys()])
+	t.check(ts.page == 3 and ts.cards.has("mining") and ts.cards.has("brickmaking") and not ts.cards.has("cement"),
+		"opens on stage 3: mining + brickmaking, no cement")
+	t.check(ts.cards.has("boatbuilding"), "transport cards shown on stage 3")
+	(ts.stage_tabs[4] as Button).pressed.emit()          # the real tab
+	t.check(ts.page == 4 and ts.cards.has("cement") and ts.cards.has("high_rise") and not ts.cards.has("mining"),
+		"Stage 4 tab: cement, high-rise, no mining")
+	t.check(ts.stage_note.visible and ts.stage_note.text == TechScreen.stage_line(tech, 4), "stage 4 note: %s" % ts.stage_note.text)
+	t.check(ts.node_state(tech, "cement") != TechScreen.State.AVAILABLE, "closed stage: cement can't be started")
+	tech.chartered = true                                # the host mirrors the signed charter
+	ts.refresh(s)
+	t.check(ts.stage_note.text == "Town cards are open: the town charter is signed.", "charter signed: %s" % ts.stage_note.text)
+	tech.sandbox = true
+	ts.refresh(s)
+	t.check(ts.stage_note.text == "Sandbox: every stage is open.", "sandbox: %s" % ts.stage_note.text)
+	tech.sandbox = false
+	tech.chartered = false
+	(ts.stage_tabs[3] as Button).pressed.emit()
+	tech.unlock_all(true)
+	for n in Tech.TRANSPORT_NODES:
+		tech.unlock(String(n.id))
+	tech.queue_clear()
+	ts.refresh(s)
+	t.check(ts.status.text == "Research complete: every card you can research now is done. More open at later stages.",
+		"stage 3 done, 4 shut: %s" % ts.status.text)
+	tech.chartered = true                                # stage 4 opens: its cards can start, so not "complete"
+	ts.refresh(s)
+	t.check(ts.status.text == "Every card on this page is done. Open cards wait on Stage 4.", "stage 4 open: %s" % ts.status.text)
+	ts.free()
+
+# --- The build dock's level picker (building-levels 3.9) -------------------------------------------------------------
+
+## Homes and storage are one entry each with a Level strip; it starts on the highest unlocked level, a chip shows that
+## level's row and puts it in the hand, and a level picked elsewhere (E's picker) moves the strip with it.
+func test_levels_view_dock_level_picker(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	var dock = BuildDock.new()
+	t.root.add_child(dock)
+	var got: Array = []
+	dock.picked.connect(func(id: String): got.append(id))
+	dock.refresh(s)
+	t.check(BuildDock.place_levels("homes") == [["shelter", 0], ["house", 1], ["stone_house", 2]], "homes levels: %s" % [BuildDock.place_levels("homes")])
+	for fam in ["homes", "storage"]:
+		var want := ""
+		var shown := 0
+		for pr in BuildDock.place_levels(fam):
+			if Contract.locked_text(s, String(pr[0])) == "":
+				want = String(pr[0])
+			if (dock.rows[pr[0]] as Control).visible:
+				shown += 1
+		if want == "":
+			want = String(BuildDock.place_levels(fam)[0][0])
+		t.check(dock.family_shown(fam) == want and shown == 1 and (dock.rows[want] as Control).visible,
+			"%s: one row, the highest unlocked level (%s, shown %s)" % [fam, want, dock.family_shown(fam)])
+	var house_chips: Array = dock._chips[dock.family_shown("homes")]
+	t.check(house_chips.size() == 8, "homes strip: 8 chips (L0-L7): %d" % house_chips.size())
+	t.check(BuildDock.level_chips("homes").slice(0, 3) == BuildDock.place_levels("homes") and BuildDock.level_chips("homes")[3] == ["stone_house", 3],
+		"homes chips: the kinds, then the stone house L3+ (%s)" % [BuildDock.level_chips("homes")])
+	t.check(BuildDock.level_chips("woodcutter") == [["woodcutter", 1], ["woodcutter", 2], ["woodcutter", 3], ["woodcutter", 4]],
+		"woodcutter chips L1-L4 (%s)" % [BuildDock.level_chips("woodcutter")])
+	t.check(dock._chips.has("woodcutter") and dock._chips["woodcutter"].size() == 4, "the woodcutter row has a level strip")
+	t.check(dock._chip_lock.has("stone_house:3"), "L3 homes greyed before brickmaking")
+	(house_chips[0][0] as Button).pressed.emit()          # the real chip: Level 0
+	t.check(dock.family_shown("homes") == "shelter" and (dock.rows["shelter"] as Control).visible
+		and not (dock.rows["house"] as Control).visible, "chip 0: the Shelter row")
+	t.check(got == ["shelter"], "chip 0 puts the Shelter in the hand: %s" % [got])
+	t.check((dock._chips["shelter"][0][0] as Button).button_pressed and not (dock._chips["shelter"][1][0] as Button).button_pressed,
+		"chip 0 pressed, chip 1 not")
+	dock.set_hand("warehouse")                            # picked on E: the storage entry follows
+	t.check(dock.family_shown("storage") == "warehouse" and (dock.rows["warehouse"] as Control).visible
+		and not (dock.rows["storage"] as Control).visible, "hand from E: storage shows the Warehouse")
+	s.colony.tech.unlock_all(true)
+	dock.refresh(s)
+	t.check(dock.family_shown("homes") == "shelter", "a chosen level stays after research")
+	t.check(not dock._chip_lock.has("stone_house:3"), "L3 homes open after research")
+	got.clear()
+	for ch in dock._chips["stone_house"]:
+		if int(ch[2]) == 3:
+			(ch[0] as Button).pressed.emit()                 # the real chip: Level 3 (L4+ wait for a later stage)
+	t.check(got == ["stone_house"] and dock.level_of_pick("stone_house") == 3, "chip 3 holds the stone house at L3: %s %d" % [got, dock.level_of_pick("stone_house")])
+	t.check(dock._chip_lock.has("stone_house:4"), "L4 still waits for its stage: %s" % str(dock._chip_lock.get("stone_house:4", "")))
+	t.check(String(dock._names["stone_house"].text).find("(L3)") >= 0, "the row names the level: %s" % dock._names["stone_house"].text)
+	t.check(String(dock._cost_text["stone_house"]) == Contract.cost_text(Levels.cost("stone_house", 3)), "the row costs C(3): %s" % dock._cost_text["stone_house"])
+	var wl := dock.level_of_pick("woodcutter")
+	t.check(wl == 3, "woodcutter defaults to its highest unlocked level (L3 after research; L4 waits for a stage): %d" % wl)
+	# v024-simp 6d: the chosen level lasts the session (the dock outlives a world: build_mode makes it once), like the
+	# hand and the off-hand; in a world where it is still gated its row stays, greyed, saying why.
+	var s2 = Sim.new()
+	s2.new_game(4243)
+	dock.refresh(s2)
+	t.check(dock.family_shown("homes") == "stone_house" and int(dock._pick_lv["homes"]) == 3 and dock.level_of_pick("stone_house") == 3,
+		"the chosen L3 stays in the next world: %s L%d" % [dock.family_shown("homes"), int(dock._pick_lv["homes"])])
+	t.check(dock.is_locked("stone_house") and dock._lock_of("stone_house") != "", "gated there: the row says why (%s)" % dock._lock_of("stone_house"))
+	t.root.remove_child(dock)
+	dock.free()
+
+## v024-simp 6e: the E picker's "Build as level:" strip (the dock's words and chips) follows the building pointed at; a
+## chip holds that building at its level (picked_level: base = -1), a gated chip is greyed and its tip says why.
+func test_levels_view_picker_level_strip(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	var Inv = load("res://ui/inventory.gd")
+	var inv = Inv.new()
+	t.root.add_child(inv)
+	var got: Array = []
+	inv.picked_level.connect(func(id: String, lv: int): got.append([id, lv]))
+	inv.open(s)
+	t.check(inv.LEVEL_HEAD == "Build as level:" and String(inv._lv_name.text) == inv.LEVEL_NONE, "nothing pointed at yet: %s" % inv._lv_name.text)
+	inv.show_levels("woodcutter")
+	t.check(inv.lv_chips.size() == 4 and String((inv.lv_chips[0][0] as Button).text) == "1", "woodcutter: chips 1-4 (%d)" % inv.lv_chips.size())
+	t.check(String(inv._lv_name.text) == String(Contract.entry("woodcutter").get("name", "")), "the strip names it: %s" % inv._lv_name.text)
+	t.check(String((inv.lv_chips[0][0] as Button).tooltip_text).begins_with("Level 1: "), "the dock's tip words: %s" % (inv.lv_chips[0][0] as Button).tooltip_text)
+	(inv.lv_chips[0][0] as Button).pressed.emit()
+	t.check(got == [["woodcutter", -1]], "chip 1 = the woodcutter at its base: %s" % [got])
+	inv.show_levels("house")
+	t.check(String(inv._lv_name.text) == "Homes" and inv.lv_chips.size() == 8, "a home: the Homes strip L0-L7 (%s, %d)" % [inv._lv_name.text, inv.lv_chips.size()])
+	var l3: Button = null
+	for ch in inv.lv_chips:
+		if int(ch[2]) == 3:
+			l3 = ch[0]
+	t.check(l3 != null and l3.disabled and String(l3.tooltip_text).split("\n").size() == 2, "L3 homes greyed before brickmaking, tip says why: %s" % (l3.tooltip_text if l3 != null else "-"))
+	s.colony.tech.unlock_all(true)
+	inv.refresh(s)
+	t.check(l3 != null and not l3.disabled, "L3 open after research")
+	got.clear()
+	l3.pressed.emit()
+	t.check(got == [["stone_house", 3]], "chip 3 = the stone house at L3: %s" % [got])
+	inv.show_levels("road")
+	t.check(inv.lv_chips.is_empty() and String(inv._lv_name.text).ends_with("one level"), "a road: one level, no chips (%s)" % inv._lv_name.text)
+	t.root.remove_child(inv)
+	inv.free()
+
+## v0.2.4 wire (doc 3.9): a leveled kind never shows its L1 icon above its base: Inventory.level_icon is the level's
+## sprite once the lazy atlas has drawn it (before that the highest ready level below), the base is the plain icon.
+func test_levels_view_level_icon(t) -> void:
+	var Inv = load("res://ui/inventory.gd")
+	var Art = load("res://game/art/art.gd")
+	var LL = load("res://game/art/levels_ladder.gd")
+	var s = Art.get_set()
+	if s.levels == null:
+		s.levels = load("res://game/art/levels_atlas.gd").new(s)
+	t.check(Inv.level_icon("woodcutter", -1) == Inv.icon("woodcutter") and Inv.level_icon("woodcutter", 1) == Inv.icon("woodcutter"),
+		"the base level is the plain icon")
+	t.check(Inv.level_icon("bakery_x_not_a_kind", 3) == Inv.icon("bakery_x_not_a_kind"), "a kind without levels: the plain icon")
+	Inv.level_icon("woodcutter", 3)                       # asks the atlas for the L3 sprite
+	s.levels.flush()
+	var want: String = LL.sprite_name(Levels.look({"kind": "woodcutter", "lv": 3}), "woodcutter")
+	t.check(want.begins_with("lv/") and s.has(want), "the L3 sprite is drawn after the ask: %s" % want)
+	var tex: Texture2D = Inv.level_icon("woodcutter", 3)
+	t.check(tex != null and tex != Inv.icon("woodcutter") and tex == s.tex(want), "woodcutter L3 icon = its level sprite, not the L1 icon")
+	t.check(Inv.level_icon("stone_house", 2) == Inv.icon("stone_house"), "stone house at its own base: its icon")

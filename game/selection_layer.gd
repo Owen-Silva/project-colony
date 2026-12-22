@@ -434,13 +434,17 @@ func _left_press(sp: Vector2, shift: bool) -> bool:
 	# What main's held left would act on here (own building / gatherable tile in reach) keeps priority over
 	# a colonist standing in front of it (existing controls unchanged); Shift-click always selects.
 	var t: Vector2i = main.screen_to_tile(sp)
-	var bid: int = main.building_at(t)
+	# v024-simp: the building the way main's left press finds it (main.building_under): the ground tile's, else a
+	# tall tower's upper body drawn over this point, with reach measured from the tower's own lot.
+	var under: Array = main.building_under(sp)
+	var bid: int = int(under[0])
+	var bt: Vector2i = under[1]
 	var in_reach: bool = main._dist(t) <= main.break_reach()
 	var gather_here: bool = Defs.GATHER.has(sim.world.tile(t.x, t.y)) and in_reach
 	var hold_acts := gather_here
 	if bid != 0:
 		var b = _col().building(bid)
-		hold_acts = b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and main._dist(t) <= main.BREAK_REACH
+		hold_acts = b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and main._dist(bt) <= main.BREAK_REACH
 	var id := colonist_at(sp) if (shift or not hold_acts) else 0
 	if id != 0:
 		_toggle(id, shift)

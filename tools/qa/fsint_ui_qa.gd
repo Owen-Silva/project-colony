@@ -16,6 +16,7 @@ const Defs = preload("res://sim/defs.gd")
 const Colony = preload("res://sim/colony.gd")
 const BldgCrew = preload("res://ui/bldg_crew.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")   # fs-final a: the red line's next step
+const Levels = preload("res://sim/levels.gd")          # v024-carry: the homes' level strip (House = its base level)
 
 const CHUNK := 600
 const SETTLE_S := 0.6
@@ -385,9 +386,21 @@ func t_dock_and_place() -> void:
 	var hrow: Control = fnd(dock, "Row_house")
 	if not check(hrow != null, st, "a House row", ""):
 		return
-	sc.ensure_control_visible(hrow)
-	await settle()
-	await click(srect(hrow).get_center())
+	var hfam := String(dock._fam_of.get("house", ""))
+	if hfam != "" and not hrow.visible:
+		# v024-carry: v0.2.4's level strip starts the homes on the highest unlocked level (a Stone house here); the
+		# shown row's House chip (its base level) is the real control that puts a House in hand.
+		for ch in dock._chips.get(dock.family_shown(hfam), []):
+			if String(ch[1]) == "house" and int(ch[2]) == Levels.base_level("house"):
+				sc.ensure_control_visible(ch[0])
+				await settle()
+				await click(srect(ch[0]).get_center())
+				await settle()
+				break
+	if main.build_kind != "house":   # (the chip already holds it; the row's centre sits on its level strip)
+		sc.ensure_control_visible(hrow)
+		await settle()
+		await click(srect(hrow).get_center())
 	await settle()
 	var sp := await spot("house", c.home + Vector2i(5, 4), "bld")
 	if not check(not sp.is_empty() and main.build_kind == "house", st, "a free house spot on screen with House in hand",

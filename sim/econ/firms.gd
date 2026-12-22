@@ -13,6 +13,7 @@ extends "res://sim/econ/econ_module.gd"
 ## Profit = change in cash - financing (loans, equity in, capex, repayments made between slices) - depreciation.
 
 const Market = preload("res://sim/econ/market.gd")
+const Levels = preload("res://sim/levels.gd")
 
 # --- tunables (move to defs_econ)
 const BATCH_H := 4                   # production runs every 4 hours per firm
@@ -22,6 +23,8 @@ const MAX_COVER_D := 8               # above 8 days of sales in stock: stop (GLU
 const SERVICE_SLACK_BP := 1000
 const SHORT_HIRE_BP := 300           # sold out and the market is this short: grow faster
 const NEW_FIRM_DAYS := 3
+const GRACE_HOLD_D := 3              # v0.2.4 merge-cd: grace held this much longer while a charter firm's expansion runs
+const TAPER_PER_DAY := 1             # merge-cd: after its grace a charter firm above its posts lets this many go a day
 const NEW_FIRM_RUN_BP := 6000        # a new firm with no sales yet runs at >= 60 % of capacity
 const SHUTDOWN_TOL_BP := 1000        # price below unit cost by more than 10 % ...
 const SHUTDOWN_RUN_BP := 5000        # ... halves the output plan
@@ -52,6 +55,8 @@ const REOPEN_MARGIN_BP := 1000
 const CREW_WAGE_BP := 10000
 const CREW_UNPAID_D := 2
 const VACANT_MAX := 8
+const EMPTY_D := 6                   # v0.2.4 LV-C: a let with no tenants this many days running is given up (VACANT)
+const DECAY_D := 60                  # an empty building nobody re-lets in this many days is pulled down (DECAYED)
 const LOSS_MAX_BP := 9000
 const TECH_MAX_BP := 15000
 const CONTROL_BP := 5000             # directives apply only while the government holds this stake
@@ -132,7 +137,16 @@ var wage_acc := PackedInt64Array()   # wages paid by all firms per class since t
 var wage_day := PackedInt64Array()   # ... of the last pay day (income tax base)
 var div_acc := 0
 var div_day := 0
-var vacant: Array = []               # [[si, cell, level], ...] built assets of bankrupt firms, oldest first
+var vacant: Array = []               # [[si, cell, level, day empty], ...] built assets of bankrupt firms, oldest first
+var vacated := 0                     # LV-C run stats (not saved; reset on load): built assets left empty since start
+var razed := 0                       # ... and empty assets pulled down (decayed, or pushed off the vacant list)
+var occ := {}                        # v0.2.4 LV-C: housing fid -> [tenants, days empty] (levels_day; saved when set)
+var _si_house := -1
+# v0.2.4 merge-cd (lead decision b, charter firm level): the citizens charter's family firms. Not saved: econ derives
+# both from its saved cit_hand (grace_sync, at the handover and on load), so they cost no save key and no hash.
+var grace_h := -1                    # econ hour the charter grace ends (-1: none); see in_grace
+var grace := {}                      # charter fid -> [serial, building cell] (cell -1: off the map)
+var _day_plan := false               # transient: _plan runs from the firm's own daily review (the taper's one cut a day)
 # The player's orders for a fully state-owned firm (econ_set_state_firm): fid -> [jobs, pay]; jobs -1 = Auto else the
 # posts it keeps, pay 0 = Auto else bp of the class market wage. Sparse and saved only when set, so a game that never
 # uses them hashes and saves exactly as before (and an old save loads as Auto).
@@ -150,6 +164,8 @@ const _STRIDED := [["workers_c", 4], ["want_c", 4], ["wage_c", 4], ["inv_in", 3]
 var s_dep := PackedInt64Array()      # depreciation bp per quarter (dep_q_bp)
 var s_upd := PackedInt64Array()      # units per worker-day
 var s_jobs := PackedInt64Array()
+var s_mult := PackedInt64Array()     # LV-C: flat si * (LEVEL_TOP + 1) + lvl -> DE.level_mult_bp (bp of level 1)
+var s_lvmax := PackedInt64Array()    # LV-C: DE.level_max(si)
 var s_g := PackedInt64Array()        # output good
 var s_nin := PackedInt64Array()
 var s_in_g := PackedInt64Array()     # flat si * MAX_INPUTS + k
@@ -172,6 +188,9 @@ const SUFFIXES := [" & Sons", " Co.", " Works", " Ltd.", " Brothers", " Guild"]
 
 func reset() -> void:
 	n = 0
+	occ = {}
+	grace_h = -1
+	grace = {}
 	free = PackedInt32Array()
 	for f in _FIELDS:
 		set(f, PackedInt64Array())
@@ -202,6 +221,8 @@ func _build_tables() -> void:
 		s_dep[si] = dep_q_bp(si)
 	s_upd = F.zeros(ns)
 	s_jobs = F.zeros(ns)
+	s_mult = F.zeros(ns * (DE.LEVEL_TOP + 1))
+	s_lvmax = F.zeros(ns)
 	s_g = F.zeros(ns)
 	s_nin = F.zeros(ns)
 	s_in_g = F.filled(ns * DE.MAX_INPUTS, -1)
@@ -212,6 +233,9 @@ func _build_tables() -> void:
 		var s: Dictionary = DE.SECTORS[si]
 		s_upd[si] = maxi(1, Market.upd(si))
 		s_jobs[si] = int(s.jobs)
+		s_lvmax[si] = DE.level_max(si)
+		for l in DE.LEVEL_TOP + 1:
+			s_mult[si * (DE.LEVEL_TOP + 1) + l] = DE.level_mult_bp(si, l)
 		s_g[si] = DE.good(String(s.out))
 		s_service[si] = 1 if DE.GOOD_SERVICE[s_g[si]] else 0
 		var ins: Array = DE.sector_inputs(si)
@@ -622,7 +646,7 @@ func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
 	sold_acc[fid] = 0
 	rev_acc[fid] = 0
 	var upw := _upw(fid, si)
-	var cap_mu: int = s_jobs[si] * int(DE.LEVEL_MULT[level[fid] - 1]) * upw
+	var cap_mu: int = jobs_at(si, level[fid]) * upw
 	util_ema[fid] = F.ema(util_ema[fid], mini(DE.BP, F.ratio_bp(prod_d[fid] * 1000, cap_mu)), EMA_BP)
 	prod_d[fid] = 0
 	# 3 payroll (borrow working capital when short)
@@ -675,7 +699,9 @@ func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
 			_bankrupt(e, fid, diagnose(fid))
 			return
 	# 9 plan
+	_day_plan = true
 	_plan(e, fid, si, g, ctx)
+	_day_plan = false
 	# 10 finance: repay from cash above the reserve
 	cash = lg.bal(acct)
 	var res := reserve(fid)
@@ -716,6 +742,11 @@ func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 	e.exchange.note_dividend(fid, paid)     # the listed stock's dividend yield (a no-op for private firms)
 	loss_q[fid] = loss_q[fid] + 1 if pq < 0 else 0
 	low_util_q[fid] = low_util_q[fid] + 1 if util_ema[fid] < SHRINK_UTIL_BP else 0
+	# merge-cd: a charter firm still carrying more people than its posts (held in its grace, then the taper) loses
+	# money on them by design; those quarters do not count towards mothballing it (that would let them all go in one
+	# day). A charter firm within its posts counts its losses as any firm does, grace or not.
+	if grace_h >= 0 and _charter(fid) and _staff(fid) > jobs_at(si, level[fid]):
+		loss_q[fid] = 0
 	if pq > 0:
 		ref_sales[fid] = sales_ema[fid]
 		ref_price[fid] = e.market.prices[g]
@@ -726,15 +757,10 @@ func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 	if state_jobs(fid) >= 0:
 		pass    # the player's jobs order holds: no mothballing or shrinking under it (Auto hands it back)
 	elif status[fid] == DE.FS_ACTIVE and loss_q[fid] >= MOTHBALL_LOSS_Q and util_ema[fid] < MOTHBALL_UTIL_BP:
-		status[fid] = DE.FS_MOTHBALL
-		_dirty = true
-		var why := diagnose(fid)
-		e.news.log(DE.NewsKind.FIRM_MOTHBALL, fid, why, 0, si, 1)
-		e.labor.release(acct, why)
-		for c in DE.WORK_CLS:
-			want_c[fid * DE.CLS_COUNT + c] = 0
-			workers_c[fid * DE.CLS_COUNT + c] = 0
-		rate_mu[fid] = 0
+		# merge-cd: a charter firm with people still on it winds down instead (_plan: no posts, the taper lets
+		# TAPER_PER_DAY go a day, then it mothballs empty), so a town's losing charter firms never let all go at once.
+		if not (grace_h >= 0 and _charter(fid) and _staff(fid) > 0):
+			_mothball(e, fid, si, acct)
 	elif low_util_q[fid] >= SHRINK_Q and level[fid] > 1 and proj[fid] < 0:
 		var old: int = level[fid]
 		var jo := jobs_at(si, old)
@@ -743,6 +769,25 @@ func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 		cap_book[fid] = cap_book[fid] * jn / maxi(1, jo)
 		low_util_q[fid] = 0
 		e.news.log(DE.NewsKind.FIRM_EXPAND, fid, DE.Cause.DEMAND_DOWN, -(DE.BP - jn * DE.BP / maxi(1, jo)), old, old - 1)
+
+## Mothball fid: every worker let go, no posts, no output (it may reopen in _plan when its good pays again).
+func _mothball(e, fid: int, si: int, acct: int) -> void:
+	status[fid] = DE.FS_MOTHBALL
+	_dirty = true
+	var why := diagnose(fid)
+	e.news.log(DE.NewsKind.FIRM_MOTHBALL, fid, why, 0, si, 1)
+	e.labor.release(acct, why)
+	for c in DE.WORK_CLS:
+		want_c[fid * DE.CLS_COUNT + c] = 0
+		workers_c[fid * DE.CLS_COUNT + c] = 0
+	rate_mu[fid] = 0
+
+## merge-cd: is fid a charter firm winding down (its review found it losing and idle enough to mothball while it still
+## had people)? It posts no jobs and the taper lets them go TAPER_PER_DAY a day; empty, it mothballs (_plan). A
+## profitable quarter (loss_q back to 0) or the player's jobs order ends it.
+func _winding(fid: int) -> bool:
+	return grace_h >= 0 and status[fid] == DE.FS_ACTIVE and loss_q[fid] >= MOTHBALL_LOSS_Q \
+		and util_ema[fid] < MOTHBALL_UTIL_BP and state_jobs(fid) < 0 and _charter(fid)
 
 ## Money out to the owners (dividends, liquidation): the government's stake to the treasury, the rest to the pool.
 func _pay_out(e, fid: int, acct: int, amt: int, tag: int, cause: int) -> void:
@@ -773,6 +818,10 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 		else:
 			rate_mu[fid] = 0
 			return
+	var wind := _winding(fid)
+	if wind and _staff(fid) == 0:
+		_mothball(e, fid, si, acct)
+		return
 	var upw := maxi(1, _upw(fid, si))
 	var jmax := jobs_at(si, level[fid])
 	var cap: int = jmax * upw
@@ -845,12 +894,34 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 	if oj >= 0:
 		tgt = oj    # the player's jobs order: these posts, whatever the steps and the bank say (pay comes from its cash)
 	tgt = clampi(tgt, 0, jmax)
+	if wind:
+		tgt = 0
+		why = diagnose(fid)
 	var wts := PackedInt64Array()
 	for c in DE.WORK_CLS:
 		wts.append(s_cls[si * DE.WORK_CLS + c])
 	var split := F.alloc_largest_remainder(tgt, wts)
+	# v0.2.4 merge-cd: a charter firm in its grace keeps every worker it was handed (no class's posts below its staff),
+	# even above its level's posts; the player's own jobs order still rules.
+	var hold: bool = oj < 0 and e.h < grace_h + GRACE_HOLD_D * DE.HOURS_PER_DAY and in_grace(e.h, fid)
+	# After the grace (merge-cd, Owen: no layoff wave at the charter) a charter firm still above what it now plans
+	# keeps its people too, but for TAPER_PER_DAY a day at its own daily review (the class with the most to shed,
+	# lowest class first on a tie): it comes down to its level's posts over days, never all at once.
+	var cut_c := -1
+	if not hold and oj < 0 and grace_h >= 0 and _charter(fid):
+		var most := 0
+		for c in DE.WORK_CLS:
+			var x: int = workers_c[fid * DE.CLS_COUNT + c] - split[c]
+			if x > most:
+				most = x
+				cut_c = c
+		hold = most > 0
+		if not _day_plan:
+			cut_c = -1
 	for c in DE.WORK_CLS:
 		var i := fid * DE.CLS_COUNT + c
+		if hold:
+			split[c] = maxi(split[c], workers_c[i] - (TAPER_PER_DAY if c == cut_c else 0))
 		if split[c] != want_c[i] or absi(wages[c] - wage_c[i]) * 100 > wage_c[i]:
 			want_c[i] = split[c]
 			wage_c[i] = wages[c]
@@ -946,14 +1017,105 @@ func _bankrupt(e, fid: int, cause: int) -> void:
 		e.construction.cancel(p, DE.Cause.BANKRUPTCY)
 	_settle(e, fid, acct)
 	var c0: int = cell[fid]
+	occ.erase(fid)
 	if built:
-		vacant.append([si, c0, level[fid]])
+		# v0.2.4 LV-C: the building stands empty on the map (abandoned) until entry re-lets it or it decays.
+		var ho = e.host()
+		if c0 >= 0 and ho != null and ho.has_method("econ_abandon"):
+			ho.econ_abandon(c0, cause)
+		vacant.append([si, c0, level[fid], e.h / DE.HOURS_PER_DAY])
+		vacated += 1
 		while vacant.size() > VACANT_MAX:
-			var drop: Array = vacant.pop_front()
-			e.zoning.release(int(drop[1]))
+			_demolish(e, vacant.pop_front(), DE.Cause.DECAYED)
 	else:
 		e.zoning.release(c0)
 	cell[fid] = -1
+
+## v0.2.4 LV-C: an empty asset is pulled down (no refund: its value was written off at the bankruptcy); the lot is free.
+func _demolish(e, a: Array, cause: int) -> void:
+	var c := int(a[1])
+	razed += 1
+	e.zoning.release(c)
+	if c < 0:
+		return
+	var ho = e.host()
+	if ho != null and ho.has_method("econ_demolish"):
+		ho.econ_demolish(c, cause)
+	e.news.log(DE.NewsKind.DEMOLISHED, c, cause, 0, int(a[0]), int(a[2]))
+
+## Beds of an active housing firm at level lvl, in econ people.
+func beds_at(lvl: int) -> int:
+	return Levels.beds(DE.level_kind(_house_si()), lvl) * DE.BED_SCALE
+
+func _house_si() -> int:
+	if _si_house < 0:
+		_si_house = DE.sector("housing")
+	return _si_house
+
+## A housing firm whose every bed is let (entry grows only these).
+func crowded(fid: int) -> bool:
+	var r = occ.get(fid)
+	return r != null and int(r[0]) >= beds_at(int(level[fid])) and int(r[0]) > 0
+
+## v0.2.4 LV-C, slot 10 at day end (after the host sync, before the households' close). Tenants: the town's people
+## take the housing firms' beds first, the best lots first (host desirability; ties and sites off the map to the lower
+## fid), the state's own homes the rest. A let empty EMPTY_D days running is given up (bankrupt, VACANT: the building
+## stands abandoned). Firms with no map site add their beds to the households' room (beds_x). Empty assets nobody has
+## re-let in DECAY_D days are pulled down.
+func levels_day(_d: int) -> void:
+	var e = econ()
+	var hs := _house_si()
+	var ho = e.host()
+	var pop: int = e.households.pop_total()
+	var keys := PackedInt64Array()
+	var tot := 0
+	var bx := 0
+	var lk := DE.level_kind(hs)
+	var rank: bool = ho != null and ho.has_method("econ_desirability")
+	var caps := {}
+	for fid in n:
+		if kind[fid] != hs or status[fid] != DE.FS_ACTIVE:
+			continue
+		var cap: int = beds_at(int(level[fid]))
+		caps[fid] = cap
+		tot += cap
+		if cell[fid] < 0:
+			bx += cap
+	e.households.beds_x = bx
+	for fid in occ.keys():
+		if not caps.has(fid):
+			occ.erase(fid)
+	for fid in caps:
+		var sc := 50
+		if pop < tot and rank and cell[fid] >= 0:
+			sc = clampi(int(ho.econ_desirability(int(cell[fid]), lk, int(level[fid])).get("score", 0)), 0, 9999)
+		keys.append(((9999 - sc) << 24) | int(fid))
+	keys.sort()
+	var left := pop
+	var gone := PackedInt64Array()
+	for k in keys:
+		var fid: int = k & 0xFFFFFF
+		var t: int = mini(int(caps[fid]), left)
+		left -= t
+		var r = occ.get(fid)
+		var ed: int = 0 if t > 0 else (int(r[1]) if r != null else 0) + 1
+		occ[fid] = [t, ed]
+		if ed >= EMPTY_D:
+			gone.append(fid)
+	gone.sort()
+	for fid in gone:
+		_bankrupt(e, fid, DE.Cause.VACANT)
+	var today: int = e.h / DE.HOURS_PER_DAY
+	var i := 0
+	while i < vacant.size():
+		var a: Array = vacant[i]
+		if a.size() < 4:
+			a.append(today)          # an old save's empty asset counts from the load
+		if int(a[1]) >= 0 and today - int(a[3]) >= DECAY_D:
+			vacant.remove_at(i)
+			_demolish(e, a, DE.Cause.DECAYED)
+			continue
+		i += 1
 
 ## Slot 5 at day end: publish the day's wage / dividend totals (income tax base); service firms count their sales
 ## before the market expires unsold service units (slot 6).
@@ -998,6 +1160,13 @@ func to_dict() -> Dictionary:
 		for fid in keys:
 			rows.append([int(fid), int(ovr[fid][0]), int(ovr[fid][1])])
 		d["ovr"] = rows
+	if not occ.is_empty():
+		var ok: Array = occ.keys()
+		ok.sort()
+		var orows: Array = []
+		for fid in ok:
+			orows.append([int(fid), int(occ[fid][0]), int(occ[fid][1])])
+		d["occ"] = orows
 	for f in _FIELDS:
 		var a: PackedInt64Array = get(f)
 		d[f] = F.unpack(a.slice(0, n))
@@ -1037,6 +1206,9 @@ func from_dict(d: Dictionary) -> void:
 		var fid := int(r[0])
 		if fid >= 0 and fid < n:
 			ovr[fid] = PackedInt64Array([int(r[1]), int(r[2])])
+	for r in d.get("occ", []):
+		if int(r[0]) >= 0 and int(r[0]) < n:
+			occ[int(r[0])] = [int(r[1]), int(r[2])]
 	_dirty = true
 
 func snapshot_part() -> Dictionary:
@@ -1082,7 +1254,15 @@ func snapshot_part() -> Dictionary:
 
 ## Jobs of a sector-si firm at level lvl.
 func jobs_at(si: int, lvl: int) -> int:
-	return s_jobs[si] * int(DE.LEVEL_MULT[clampi(lvl, 1, DE.LEVEL_MULT.size()) - 1])
+	return s_jobs[si] * s_mult[si * (DE.LEVEL_TOP + 1) + clampi(lvl, 1, s_lvmax[si])] / DE.BP
+
+## Jobs / output / capex weight of a sector-si firm at level lvl, bp of level 1 (LV-C: from the level tables).
+func mult_bp(si: int, lvl: int) -> int:
+	return s_mult[si * (DE.LEVEL_TOP + 1) + clampi(lvl, 1, s_lvmax[si])]
+
+## Highest level a sector-si firm's ladder reaches (the host's econ_level_max gates it further by research).
+func lv_max(si: int) -> int:
+	return s_lvmax[si]
 
 ## Units per day a level-lvl firm of sector si makes at full staffing with an average trait (entry's planning).
 func cap_units(si: int, lvl: int) -> int:
@@ -1123,7 +1303,7 @@ func start_project(fid: int, pid: int, lvl: int, cause: int, value: int) -> void
 	if fid < 0 or fid >= n or status[fid] == DE.FS_FREE:
 		return
 	proj[fid] = pid
-	proj_lvl[fid] = clampi(lvl, 1, DE.LEVEL_MULT.size())
+	proj_lvl[fid] = clampi(lvl, 1, s_lvmax[kind[fid]])
 	proj_cause[fid] = cause
 	proj_val[fid] = maxi(0, value)
 
@@ -1241,6 +1421,44 @@ const DIR_EXPAND := 3        # expand whenever financing allows (hurdle ignored)
 const DIR_PAYOUT := 4        # pay out arg bp of quarterly profit as dividends
 const DIR_IDS := ["none", "jobs", "full_output", "expand", "payout"]
 
+## v0.2.4 merge-cd: is fid a charter firm still in its grace? (No staff shed in _plan; an overstaffed one may grow its
+## building in entry's expansion scan.) The grace runs to grace_h, and on while the firm's own expansion it started is
+## under way, up to GRACE_HOLD_D more days (so an upgrade it began can finish before planning goes back to normal).
+func in_grace(h: int, fid: int) -> bool:
+	if h >= grace_h + (GRACE_HOLD_D * DE.HOURS_PER_DAY if proj[fid] >= 0 else 0):
+		return false
+	var r = grace.get(fid)
+	return r != null and int(r[0]) == serial_of(fid)
+
+## Workers fid employs now, every class.
+func _staff(fid: int) -> int:
+	var w := 0
+	for c in DE.WORK_CLS:
+		w += workers_c[fid * DE.CLS_COUNT + c]
+	return w
+
+## Is fid one of the charter's family firms (the same firm, not a later one on its reused fid)?
+func _charter(fid: int) -> bool:
+	var r = grace.get(fid)
+	return r != null and int(r[0]) == serial_of(fid)
+
+## A charter firm in its grace with more workers than its level's posts (it keeps them; its building may grow).
+func overstaffed(h: int, fid: int) -> bool:
+	if h >= grace_h + GRACE_HOLD_D * DE.HOURS_PER_DAY or not in_grace(h, fid):
+		return false
+	return _staff(fid) > jobs_at(kind[fid], level[fid])
+
+## The map cell a firm's building stands on: its own site, else (a charter firm, off the econ's lots) the family
+## building it was handed at the charter; -1 = none. Used to level the building up with the firm (never to abandon,
+## re-let or pull down a family's building: those still read cell[]).
+func site(fid: int) -> int:
+	if cell[fid] >= 0:
+		return cell[fid]
+	var r = grace.get(fid)
+	if r != null and int(r[0]) == serial_of(fid):
+		return int(r[1])
+	return -1
+
 ## Founding serial: unique forever (fids are reused, serials never). Other modules key per-firm memory by it.
 func serial_of(fid: int) -> int:
 	return serial[fid] if fid >= 0 and fid < n and status[fid] != DE.FS_FREE else -1
@@ -1271,7 +1489,7 @@ func activate(fid: int, lvl: int) -> void:
 	var g: int = s_g[si]
 	var acct := DE.ACC_FIRM + fid
 	status[fid] = DE.FS_ACTIVE
-	level[fid] = clampi(lvl, 1, DE.LEVEL_MULT.size())
+	level[fid] = clampi(lvl, 1, s_lvmax[si])
 	if cap_book[fid] == 0:
 		cap_book[fid] = e.construction.cost_estimate(String(DE.SECTORS[si].kind), level[fid])
 	cash_mark[fid] = e.ledger.bal(acct)

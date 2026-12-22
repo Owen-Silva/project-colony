@@ -82,6 +82,7 @@ var _seed_note: Label            # the "Couldn't create" line (hidden otherwise;
 var _summary_label: Label        # v021-simp-title: "Survival, Chill" under the name
 var _more_btn: Button            # "More options" (toggle; folded on open)
 var _more_scroll: ScrollContainer
+const MORE_PAD := 16.0                 # v024-simp (item 15): px kept clear under the More options list's last row
 var _more_list: VBoxContainer
 var _planet_edit: LineEdit
 var _diff_buttons: Array = []
@@ -853,41 +854,19 @@ func _page_create() -> Control:
 	mo.add_child(_sandbox_box)
 	var strow := _field_row(_sandbox_box, "Start")
 	_start_buttons = _choice_buttons(strow, "Start_", SANDBOX_START_NAMES, func(i: int): set_sandbox_start(SANDBOX_STARTS[i]))
-	var irow := _field_row(_sandbox_box, "Building")
-	_instant_btn = Button.new()
-	_instant_btn.name = "InstantBuild"
-	_instant_btn.theme_type_variation = &"GameButton"
-	_instant_btn.toggle_mode = true
-	_instant_btn.custom_minimum_size = Vector2(0, 40)
-	_instant_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_mark_selected_style(_instant_btn)
+	_instant_btn = _switch(_field_row(_sandbox_box, "Instant build"), "InstantBuild")
 	_instant_btn.toggled.connect(func(on: bool): set_instant_build(on))
-	irow.add_child(_instant_btn)
 	_note(_sandbox_box, NOTE_INSTANT, null)
-	_citizens_box = _field_row(mo, "Citizens")      # lane cit-bal: the saved setting /citizens on|off also sets
+	_citizens_box = _field_row(mo, "Self-running citizens")      # lane cit-bal: the saved setting /citizens on|off also sets
 	_citizens_box.name = "CitizensRow"
-	_citizens_btn = Button.new()
-	_citizens_btn.name = "Citizens"
-	_citizens_btn.theme_type_variation = &"GameButton"
-	_citizens_btn.toggle_mode = true
-	_citizens_btn.custom_minimum_size = Vector2(0, 40)
-	_citizens_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_mark_selected_style(_citizens_btn)
+	_citizens_btn = _switch(_citizens_box, "Citizens")
 	_citizens_btn.toggled.connect(func(on: bool): set_citizens(on))
-	_citizens_box.add_child(_citizens_btn)
 	_note(mo, NOTE_CITIZENS, _citizens_box).name = "CitizensNote"
-	_jobs_box = _field_row(mo, "Jobs")             # lane v021-J4: the saved setting /jobs on|off also sets
+	_jobs_box = _field_row(mo, "Wage jobs")             # lane v021-J4: the saved setting /jobs on|off also sets
 	_jobs_box.name = "JobsRow"
-	_jobs_btn = Button.new()
-	_jobs_btn.name = "Jobs"
-	_jobs_btn.theme_type_variation = &"GameButton"
-	_jobs_btn.toggle_mode = true
-	_jobs_btn.custom_minimum_size = Vector2(0, 40)
-	_jobs_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_jobs_btn = _switch(_jobs_box, "Jobs")
 	_jobs_btn.tooltip_text = "Adults take paid jobs at the buildings that hire them, learn skills and go to school.\nNeeds self-running citizens. Applies to new worlds and loads."
-	_mark_selected_style(_jobs_btn)
 	_jobs_btn.toggled.connect(func(on: bool): set_jobs(on))
-	_jobs_box.add_child(_jobs_btn)
 	_note(mo, NOTE_JOBS, _jobs_box).name = "JobsNote"
 	var srow := _field_row(mo, "Seed")
 	_seed_edit = LineEdit.new()
@@ -912,6 +891,12 @@ func _page_create() -> Control:
 	rr.pressed.connect(reroll_planet)
 	prow.add_child(rr)
 	_note(mo, NOTE_PLANET, null)
+	var pad := Control.new()                     # v024-simp (item 15): room under the last row (Difficulty was cut)
+	pad.name = "BottomPad"
+	pad.custom_minimum_size = Vector2(0, MORE_PAD)
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mo.add_child(pad)
+	mo.minimum_size_changed.connect(_fit_more_options)   # wrapped notes grow after the first layout
 	_seed_note = _label(v, "", 14)              # only for "Couldn't create the world folder." (no seed echo)
 	_seed_note.name = "CreateNote"
 	_seed_note.modulate = Color(1, 0.85, 0.7, 1)
@@ -951,7 +936,28 @@ func _fit_more_options() -> void:
 	if _more_scroll == null or _more_list == null:
 		return
 	var room := get_viewport().get_visible_rect().size.y - 340.0
-	_more_scroll.custom_minimum_size = Vector2(0, clampf(_more_list.get_combined_minimum_size().y, 0.0, maxf(160.0, room)))
+	var want := _more_list.get_combined_minimum_size().y + MORE_PAD
+	var cap := maxf(160.0, room)
+	var h := minf(want, cap)
+	if want > cap:
+		# v024-simp (item 15): too tall: stop the box at the end of the last whole row, so no row (Difficulty at
+		# 1280x720) shows half cut; the rest scrolls into view.
+		var sep := float(_more_list.get_theme_constant(&"separation"))
+		var y := 0.0
+		var fit := 0.0
+		for ch in _more_list.get_children():
+			var cc := ch as Control
+			if cc == null or not cc.visible:
+				continue
+			var e := y + cc.get_combined_minimum_size().y
+			if e > cap:
+				break
+			fit = e
+			y = e + sep
+		if fit > 0.0:
+			h = fit
+	if _more_scroll.custom_minimum_size.y != h:
+		_more_scroll.custom_minimum_size = Vector2(0, h)
 
 ## The one-line summary of what Create makes now ("Survival, Chill"), plus anything turned off.
 func create_summary() -> String:
@@ -1047,7 +1053,7 @@ func _show_jobs() -> void:
 		return
 	var on := jobs_on()
 	_jobs_btn.set_pressed_no_signal(on)
-	_jobs_btn.text = "Wage jobs: On" if on else "Wage jobs: Off"
+	_jobs_btn.text = switch_text(on)
 	_jobs_btn.disabled = not citizens_on()
 
 func citizens_on() -> bool:
@@ -1058,14 +1064,14 @@ func _show_citizens() -> void:
 		return
 	var on := citizens_on()
 	_citizens_btn.set_pressed_no_signal(on)
-	_citizens_btn.text = "Self-running citizens: On" if on else "Self-running citizens: Off"
+	_citizens_btn.text = switch_text(on)
 	_show_jobs()
 	_update_summary()
 
 func set_instant_build(on: bool) -> void:
 	instant_build = on
 	_instant_btn.set_pressed_no_signal(on)
-	_instant_btn.text = "Instant build: On" if on else "Instant build: Off"
+	_instant_btn.text = switch_text(on)
 
 ## Toggle buttons: the chosen one gets a light fill and a thick paper border (the theme's pressed amber is too subtle).
 static func _mark_selected_style(b: Button) -> void:
@@ -1085,6 +1091,24 @@ func _field_row(parent: Node, label: String) -> HBoxContainer:
 	var l := _label(h, label, 17)
 	l.custom_minimum_size = Vector2(130, 0)
 	return h
+
+## v024-simp (item 15): an On/Off switch at the end of a field row (the row's label names the setting; the switch shows
+## only its state): a toggle button, pressed = On, a fixed width so every switch lines up at the right.
+func _switch(row: HBoxContainer, node_name: String) -> Button:
+	var l := row.get_child(0) as Control
+	if l != null:
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var b := Button.new()
+	b.name = node_name
+	b.theme_type_variation = &"GameButton"
+	b.toggle_mode = true
+	b.custom_minimum_size = Vector2(110, 40)
+	_mark_selected_style(b)
+	row.add_child(b)
+	return b
+
+static func switch_text(on: bool) -> String:
+	return "On" if on else "Off"
 
 func _field(parent: Node, label: String, value: String) -> LineEdit:
 	var h := _field_row(parent, label)

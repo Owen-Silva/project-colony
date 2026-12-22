@@ -24,11 +24,13 @@ const Inventory = preload("res://ui/inventory.gd")
 const P = preload("res://game/art/palette.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Civics text in a citizens world
+const PixelFont = preload("res://ui/theme/pixel_font.gd")   # v0.2.4 LV-D: card width from the name
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 
 enum State { LOCKED, AVAILABLE, RESEARCHING, DONE }
 
-const CARD := Vector2(108, 36)       # art px per node card
+const CARD := Vector2(108, 36)       # art px per node card (the narrowest; see `card`)
+const CARD_MAX_W := 150.0            # v024-simp: art px a card widens to at most; a longer name takes two lines
 const GAP := Vector2(14, 6)          # art px between cards (wires run in the column gaps)
 const PAD := Vector2(8, 3)           # card content inset (GameButton margins 8/3/8/4)
 const FIT_MARGIN := 1                # art px kept clear above and below the panel (1: the whole tree still fits 1366x768)
@@ -70,14 +72,20 @@ var grid_size := Vector2i.ZERO
 var hovered := ""
 var _sim = null
 var _cit_on := false                 # lane th-text: the shown sim is a citizens world (Civics' text follows it)
+var card := CARD                     # v0.2.4 LV-D: this page's card size: wider when a name would not fit (High-rise construction)
+var _tips_dirty := true              # v0.2.4 LV-D: cards were rebuilt (a stage page or the node list changed)
 var _open := false
 var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
 var _fit_key := ""                   # viewport + panel heights the tree scroll was last fitted for
-# fs-fix-ui 13: the default is tech.nodes() with jobs off, so it holds TRANSPORT_NODES (Boatbuilding, Seafaring,
-# Aviation): the grid was built from Tech.NODES alone and only rebuilt when jobs switched on, so those cards never showed.
-# play-fix: NAVY_NODES too, or a world without jobs could not research warships and warplanes.
-var _nodes: Array = Tech.NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES   # lane v021-J4: the shown sim's tech.nodes() (+ jobs nodes when on)
-var _jobs := false                   # lane v021-J4: those nodes are in the grid
+# fs-fix-ui 13: the default holds TRANSPORT_NODES (Boatbuilding, Seafaring, Aviation) too. merge lv-port: refresh rebuilds
+# the grid from tech.nodes() whenever its size changes (v0.2.4 LV-D), so navy, jobs and levels nodes all come in there.
+var _nodes: Array = Tech.NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES   # lane v021-J4: the shown sim's tech.nodes(), one stage page of it
+var _all: Array = Tech.NODES         # v0.2.4 LV-D: every node of the shown sim (tech.nodes()); `_nodes` is one stage page
+var _nodes_key := -1                 # v0.2.4 LV-D: tech.nodes().size() the grid was built for (jobs / levels switch on)
+var page := 3                        # v0.2.4 LV-D: the stage page shown (3, 4, 6, 8: the nodes' "stage")
+var stage_row: HBoxContainer         # v0.2.4 LV-D: one tab per stage that has nodes (hidden with a single stage)
+var stage_tabs := {}                 # stage -> Button ("StageTab<N>")
+var stage_note: Label                # v0.2.4 LV-D: whether the shown stage is open, in plain words
 var _hbar_h := 0.0                   # screen px the sideways scrollbar takes under the cards (0 when the tree fits)
 var _pad: Control                    # fs-tech: empty strip under the tree scroll (the rest of a part row, see _fit)
 var _cards_h := 0.0                  # fs-tech: screen px of the card rows alone (the tree's min height adds the h-bar room)
@@ -129,6 +137,14 @@ func _init() -> void:
 	status.clip_text = true
 	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	status.mouse_filter = Control.MOUSE_FILTER_PASS   # the full-queue tooltip shows on hover
+	stage_row = HBoxContainer.new()      # v0.2.4 LV-D: the stage pages
+	stage_row.name = "StageTabs"
+	GameTheme.set_sep(stage_row, 4)
+	col.add_child(stage_row)
+	stage_note = _label(col, "")
+	stage_note.name = "StageNote"
+	stage_note.visible = false
+	stage_row.visible = false
 
 	tree_scroll = ScrollContainer.new()     # QA V-1: the tree scrolls instead of pushing the panel over the menu bar
 	tree_scroll.name = "TreeScroll"
@@ -201,7 +217,7 @@ func _fill_grid() -> void:
 			if id == "":
 				var hole := Control.new()
 				hole.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				GameTheme.set_min(hole, CARD)
+				GameTheme.set_min(hole, card)
 				grid.add_child(hole)
 			else:
 				grid.add_child(_make_card(id))
@@ -216,10 +232,44 @@ func _rebuild(nodes: Array) -> void:
 	cards.clear()
 	parts.clear()
 	_drawn.clear()
+	card = card_size(nodes)
 	_compute_layout()
 	_fill_grid()
 	_rescale()
-	_cit_on = not _cit_on                # re-apply the card tooltips below
+	_tips_dirty = true                   # re-apply the card tooltips in refresh (new cards carry the raw text)
+
+## v0.2.4 LV-D: the card size for `nodes`: CARD, wider when a name would be cut ("High-rise construction").
+## v024-simp (item 11): never wider than CARD_MAX_W; a longer name breaks at a word onto a second line (the card one
+## line taller) instead of being clipped.
+static func card_size(nodes: Array) -> Vector2:
+	var c := CARD
+	var two := false
+	for n in nodes:
+		var need := PixelFont.text_width(String(n.get("name", ""))) + PAD.x * 2 + 4
+		c.x = maxf(c.x, minf(need, CARD_MAX_W))
+		two = two or need > CARD_MAX_W
+	if two:
+		c.y += PixelFont.SIZE
+	return c
+
+## v024-simp (item 11): `name` as the card shows it in `inner_w` art px: one line when it fits, else broken at the last
+## word that fits onto two lines (the autowrap gotcha: a wrapped Label asks for one glyph per line at zero width, so
+## the break is done here and the Label keeps autowrap off).
+static func name_lines(name: String, inner_w: float) -> String:
+	if PixelFont.text_width(name) <= inner_w:
+		return name
+	var words := name.split(" ", false)
+	var first := ""
+	var i := 0
+	while i < words.size():
+		var t := words[i] if first == "" else first + " " + words[i]
+		if first != "" and PixelFont.text_width(t) > inner_w:
+			break
+		first = t
+		i += 1
+	if i >= words.size():
+		return name
+	return first + "\n" + " ".join(words.slice(i))
 
 ## Squeezed grid position per node: Tech.NODES (or `nodes`: tech.nodes()) col/row with empty columns and rows removed.
 static func compute_layout(nodes: Array = Tech.NODES) -> Dictionary:
@@ -309,7 +359,7 @@ static func describe(tech, id: String, citizens := false) -> String:
 		s += "  Needs: " + ", ".join(names) + "."
 	var ks: Array = []
 	for k in n.kinds:
-		ks.append(String(Defs.bdef(k).get("name", k)))
+		ks.append(String(Defs.row_lv(k).get("name", k)))   # row_lv: the v0.2.4 levels kinds (kiln ..) are not in bdef
 	for k in Defs.BUILDINGS_OUTPOST:   # Owen 12-16: the Outpost row names its own tech (Logistics), no node lists it
 		if String(Defs.BUILDINGS_OUTPOST[k].get("tech", "")) == id:
 			ks.append(String(Defs.BUILDINGS_OUTPOST[k].name))
@@ -356,15 +406,120 @@ static func _index(id: String) -> int:
 			return i
 	return -1
 
-## Lane v021-J4: node `id` from Tech.NODES, JOBS_NODES, TRANSPORT_NODES or NAVY_NODES ({} if none).
+## Lane v021-J4: node `id` from Tech.NODES or Tech.JOBS_NODES; fs-fix-ui 13 / v0.2.4 LV-D: TRANSPORT_NODES and
+## LEVELS_NODES too (the stage pages build their cards from them); merge lv-port: NAVY_NODES as well, since tech.nodes()
+## lists them and the grid now rebuilds from it ({} if none).
 static func _node(id: String) -> Dictionary:
 	var i := _index(id)
 	if i >= 0:
 		return Tech.NODES[i]
-	for n in Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:   # every list tech.nodes() can show
+	for n in Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.LEVELS_NODES:
 		if n.id == id:
 			return n
 	return {}
+
+# --- Stage pages (v0.2.4 LV-D, building-levels 2.9) -----------------------------------------------------------------
+
+## The stages that have nodes in `nodes`, sorted (3 when a node has no "stage").
+static func stages_of(nodes: Array) -> Array:
+	var out: Array = []
+	for n in nodes:
+		var st := int(n.get("stage", 3))
+		if not out.has(st):
+			out.append(st)
+	out.sort()
+	return out
+
+## The nodes of one stage page.
+static func page_nodes(nodes: Array, stage: int) -> Array:
+	var out: Array = []
+	for n in nodes:
+		if int(n.get("stage", 3)) == stage:
+			out.append(n)
+	return out
+
+## v0.2.4 LV-D: the status line once every card on the shown page is done. It looks at every page, so it never
+## says "complete" while a card can still be started on another stage page.
+static func done_line(tech, all: Array, shown: int) -> String:
+	var open_pages: Array = []
+	var later := false
+	for n in all:
+		var id := String(n.id)
+		if tech.unlocked(id):
+			continue
+		if tech.available(id):
+			var st: int = tech.node_stage(id)
+			if st != shown and not open_pages.has(st):
+				open_pages.append(st)
+		else:
+			later = true
+	if not open_pages.is_empty():
+		open_pages.sort()
+		return "Every card on this page is done. Open cards wait on Stage %s." % ", ".join(open_pages.map(func(x): return str(x)))
+	if not later:
+		return "Research complete: every card is done."
+	return "Research complete: every card you can research now is done. More open at later stages."
+
+## Lane v024-simp: a stage page's tab names its era, not "Stage 4" (the tab's tooltip says the stage and what it gives).
+const STAGE_TABS := {3: ["Settlement", "Farms, mines, workshops and brick buildings."],
+	4: ["Town", "Opens when you sign the town charter: cement, glass, apartment blocks and high-rises."],
+	6: ["City", "Electronics and glass skyscrapers."],
+	8: ["Space age", "Space alloy and megatowers."]}
+
+static func stage_tab(stage: int) -> String:
+	return String(STAGE_TABS[stage][0]) if STAGE_TABS.has(stage) else "Stage %d" % stage
+
+static func stage_tip(stage: int) -> String:
+	return "Stage %d: %s" % [stage, String(STAGE_TABS[stage][1])] if STAGE_TABS.has(stage) else "Stage %d" % stage
+
+## Whether stage `stage` is open, in plain words ("" for stage 3: always open).
+static func stage_line(tech, stage: int) -> String:
+	if stage <= 3:
+		return ""
+	if tech != null and bool(tech.get("sandbox")):
+		return "Sandbox: every stage is open."
+	var nm := stage_tab(stage)
+	if tech != null and tech.stage_open(stage):
+		return "%s cards are open: the town charter is signed." % nm if stage == 4 else "%s cards are open." % nm
+	if stage == 4:
+		return "%s cards open when you sign the town charter (Town Hall). Read them now, research them then." % nm
+	return "%s cards aren't open yet. Read them now, research them later." % nm
+
+## Show stage page `stage` (a tab press). Rebuilds the card grid from that stage's nodes.
+func show_stage(stage: int) -> void:
+	if not stages_of(_all).has(stage):
+		return
+	page = stage
+	_rebuild(page_nodes(_all, page))
+	_style_tabs()
+	if _sim != null:
+		refresh(_sim)
+
+## The shown sim's node list changed (a world switch, jobs or levels switching on): tabs + the page again.
+func _set_all(all: Array) -> void:
+	_all = all
+	var sts := stages_of(_all)
+	if not sts.has(page):
+		page = 3 if sts.has(3) else (int(sts[0]) if not sts.is_empty() else 3)
+	for ch in stage_row.get_children():
+		stage_row.remove_child(ch)
+		ch.queue_free()
+	stage_tabs.clear()
+	for st in sts:
+		var b := _button(stage_row, stage_tab(int(st)))
+		b.name = "StageTab%d" % int(st)
+		b.tooltip_text = stage_tip(int(st))
+		b.toggle_mode = true
+		var stv := int(st)
+		b.pressed.connect(func(): show_stage(stv))
+		stage_tabs[stv] = b
+	stage_row.visible = sts.size() > 1
+	_rebuild(page_nodes(_all, page))
+	_style_tabs()
+
+func _style_tabs() -> void:
+	for st in stage_tabs:
+		(stage_tabs[st] as Button).set_pressed_no_signal(int(st) == page)
 
 # --- Public API ---------------------------------------------------------------------------------------
 
@@ -396,13 +551,18 @@ func refresh(sim) -> void:
 	var restyled := false
 	var open_n := 0                      # cards the player can start now (the bright ones)
 	var done_n := 0
-	var jn := bool(tech.jobs_on)          # lane v021-J4: the jobs nodes come and go with the shown sim's jobs system
-	if jn != _jobs:
-		_jobs = jn
-		_rebuild(tech.nodes())
+	var all: Array = tech.nodes()        # lane v021-J4 / v0.2.4 LV-D: jobs and levels nodes come with their systems
+	if all.size() != _nodes_key:
+		_nodes_key = all.size()
+		_set_all(all)
+	var sl := stage_line(tech, page)
+	if stage_note.text != sl:
+		stage_note.text = sl
+	stage_note.visible = sl != ""
 	var on := Charter.citizens_world(col)
-	if on != _cit_on:                    # lane th-text: citizens on/off for this sim changed: the card tooltips
+	if on != _cit_on or _tips_dirty:     # lane th-text: citizens on/off for this sim changed (or new cards): the card tooltips
 		_cit_on = on
+		_tips_dirty = false
 		for id in cards:
 			(cards[id] as Button).tooltip_text = Charter.tech_desc(id, String(_node(id).desc), on)
 	for id in cards:
@@ -448,9 +608,11 @@ func refresh(sim) -> void:
 	elif open_n > 0:                     # QA sb2560 05: only point at cards that can actually be started
 		line = "Researching: nothing. Click a bright card to start (%d open)." % open_n
 	elif done_n == cards.size():
-		line = "Research complete: every card is done."
+		line = done_line(tech, _all, page)
+	elif page != 3 and not tech.stage_open(page):   # v0.2.4 LV-D: a later stage's page (the note below says when it opens)
+		line = "Researching: nothing. %s cards aren't open yet." % stage_tab(page)
 	else:
-		line = "Researching: nothing. No card is open yet: each needs the cards wired before it."
+		line = "Researching: nothing. Pick a card to see what it unlocks."
 	if not tech.queue.is_empty():
 		line += "     " + next_text(tech)
 	status.text = line
@@ -458,7 +620,7 @@ func refresh(sim) -> void:
 	if status.tooltip_text != tip:
 		status.tooltip_text = tip
 	var show := hovered if hovered != "" else cur
-	detail.text = describe(tech, show, _cit_on) if show != "" else "Hover a card to read it. Research huts turn planks and cloth into points."
+	detail.text = describe(tech, show, _cit_on) if show != "" else "Pick a card to see what it unlocks. Research huts turn planks and cloth into points."
 	stop_btn.disabled = cur == ""
 	clear_btn.disabled = tech.queue.is_empty()
 	var all_done: bool = done_n == cards.size()   # polish-1210b: nothing left to research or queue: no Stop / Clear
@@ -560,7 +722,7 @@ func _make_card(id: String) -> Button:
 	b.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 	b.focus_mode = Control.FOCUS_NONE
 	b.tooltip_text = n.desc
-	GameTheme.set_min(b, CARD)
+	GameTheme.set_min(b, card)
 	b.pressed.connect(func(): click_node(id, Input.is_key_pressed(KEY_SHIFT)))
 	b.mouse_entered.connect(func():
 		hovered = id
@@ -573,7 +735,9 @@ func _make_card(id: String) -> Button:
 	box.name = "Box"
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(box)
-	var name_l := _light(box, String(n.name))
+	var name_l := _light(box, name_lines(String(n.name), card.x - PAD.x * 2 - 4))
+	if name_l.text.contains("\n"):
+		name_l.clip_text = false
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(row)
@@ -613,7 +777,7 @@ func _rescale() -> void:
 		box.offset_right = -PAD.x * k
 		box.offset_bottom = -2.0 * k
 		box.add_theme_constant_override(&"separation", int(k))
-	var sz := Vector2(grid_size.x * CARD.x + (grid_size.x - 1) * GAP.x, grid_size.y * CARD.y + (grid_size.y - 1) * GAP.y)
+	var sz := Vector2(grid_size.x * card.x + (grid_size.x - 1) * GAP.x, grid_size.y * card.y + (grid_size.y - 1) * GAP.y)
 	# QA sb2560 05: room for the scrollbar right of the last card column, so it never sits over a card
 	tree.custom_minimum_size = Vector2(sz.x + Inventory.SCROLLBAR_W + BAR_ROOM, sz.y) * k
 	_cards_h = ceilf(sz.y * k)           # _fit adds the sideways bar's room under the last row
@@ -637,9 +801,11 @@ func _draw_wires() -> void:
 	for n in _nodes:
 		var to: Vector2i = layout[n.id]
 		for r in n.req:
+			if not layout.has(r):
+				continue                 # v0.2.4 LV-D: a prereq on another stage page (named in the hover text)
 			var fr: Vector2i = layout[r]
-			var a := _cell_pos(fr, k) + Vector2(CARD.x, CARD.y * 0.5) * k
-			var b := _cell_pos(to, k) + Vector2(0, CARD.y * 0.5) * k
+			var a := _cell_pos(fr, k) + Vector2(card.x, card.y * 0.5) * k
+			var b := _cell_pos(to, k) + Vector2(0, card.y * 0.5) * k
 			var mx := b.x - GAP.x * 0.5 * k
 			var pts := PackedVector2Array([a, Vector2(mx, a.y), Vector2(mx, b.y), b])
 			var lit: bool = tech != null and tech.unlocked(r)
@@ -648,10 +814,10 @@ func _draw_wires() -> void:
 	# brass ring round the current project
 	if tech != null and tech.current != "" and layout.has(tech.current):
 		var p := _cell_pos(layout[tech.current], k)
-		wires.draw_rect(Rect2(p - Vector2(2, 2) * k, (CARD + Vector2(4, 4)) * k), P.BRASS[3], false, 2.0 * k)
+		wires.draw_rect(Rect2(p - Vector2(2, 2) * k, (card + Vector2(4, 4)) * k), P.BRASS[3], false, 2.0 * k)
 
 func _cell_pos(c: Vector2i, k: float) -> Vector2:
-	return Vector2(c.x * (CARD.x + GAP.x), c.y * (CARD.y + GAP.y)) * k
+	return Vector2(c.x * (card.x + GAP.x), c.y * (card.y + GAP.y)) * k
 
 func _label(parent: Control, text: String) -> Label:
 	var l := Label.new()

@@ -83,6 +83,7 @@ const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cach
 const Explore = preload("res://sim/explore.gd")
 const CivMarks = preload("res://game/civ_marks.gd")
 const MeView = preload("res://game/me_view.gd")
+const Levels = preload("res://sim/levels.gd")       # v024-simp 6a: the placement ghost at the held level's size
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): land borders on the map
 const CourierLayer = preload("res://game/courier_layer.gd")   # letters: CourierLayer.letters_of(sim) (sim.letters, or a test override)
 var _bm_script: GDScript = null           # game/build_mode.gd, cached on first outpost ghost (claim_centre / outpost_r)
@@ -746,6 +747,24 @@ func _left_top() -> float:
 	if _hud_card != null:
 		return floorf(_hud_card.get_global_rect().end.y + 4.0 * k)
 	return 80.0 * k
+
+## v024-simp 6a: the placement ghost's lot in tiles: the held level's size (Levels.size; the Build dock's level strip,
+## main.build_lv) when the ghost is main's building in hand, else the kind's own. `ghost[3]`, when given, is the level.
+func ghost_size() -> Vector2i:
+	if ghost.is_empty():
+		return Vector2i.ZERO
+	var kind := String(ghost[0])
+	var lv := -1
+	if ghost.size() > 3:
+		lv = int(ghost[3])
+	else:
+		var layer := get_parent()
+		var m = layer.get_parent() if layer != null else null
+		if m != null and String(m.get(&"build_kind")) == kind and m.get(&"build_lv") != null:
+			lv = int(m.get(&"build_lv"))
+	if lv >= 0:                               # the same rule as main.hand_size
+		return Levels.size(kind, lv)
+	return Vector2i(Defs.bdef(kind).size)
 
 ## Lays out the left column (the key list card sits bottom right: _layout_keys) at x = 8:
 ## the power toggle, its legend when shown, then the waypoint list down to
@@ -1699,9 +1718,8 @@ func _draw_overlay() -> void:
 		var th := GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
 		PowerOverlay.draw(o, self, sim, size, th.default_font, GameTheme.scale_for(get_viewport_rect().size) * 9, me)
 	if not ghost.is_empty():
-		var d: Dictionary = Defs.bdef(ghost[0])
 		var gp := tile_pos_to_screen(ghost[1].x, ghost[1].y)
-		var gr := Rect2(gp, Vector2(d.size) * ppt)
+		var gr := Rect2(gp, Vector2(ghost_size()) * ppt)     # v024-simp 6a: the chosen level's lot
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4, 0.35) if ghost[2] else Color(1.0, 0.25, 0.2, 0.4))
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4) if ghost[2] else Color(1.0, 0.3, 0.2), false, 1.0)
 		if String(ghost[0]) == Outposts.KIND:     # v0.2.3: the outpost's claim ring, green fits / red doesn't

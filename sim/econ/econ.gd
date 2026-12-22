@@ -28,6 +28,13 @@ const Freight = preload("res://sim/econ/freight.gd")
 
 const SAVE_V := 1
 const TRADE_KEEP_DAYS := 3       # trade_cash leaves the treasury this many days of public payroll
+## v0.2.4 merge-cd: econ days after the charter in which a family firm keeps every worker it brought, even beyond its
+## level's posts (firms._plan does not shed them). Quarter 0 runs no entry pipeline, so the first expansion scan that
+## can grow its building comes at the end of quarter 1 (day 6); one more quarter (3 days) lets that upgrade build.
+## A firm whose upgrade is still building at day 9 keeps its staff firms.GRACE_HOLD_D days longer. After that a firm
+## still above its posts sheds firms.TAPER_PER_DAY a day, never all at once (real-play towns: 10 on a 2-post farm,
+## and the upgrades rarely finish in the grace).
+const CHARTER_GRACE_D := 9
 ## Save/snapshot key of each module, in the fixed order used for reset, charter, save and load.
 const MOD_KEYS := ["cur", "market", "labor", "hh", "gov", "bank", "firms", "entry", "zoning", "construction",
 	"contracts", "news", "stats", "exch", "fx", "officials", "freight"]
@@ -149,7 +156,8 @@ func charter(inp: Dictionary, t: int) -> String:
 
 ## Adds "pub_jobs" [[bldg, sector, lab, skl, pro]] and "jobs_cls" [lab, skl, pro] to the charter input copy. A
 ## citizens town (the input has "households", ECON_CONTRACT 3.1a): a family's finished workplace (a row with "own" > 0
-## and a sector) is not a public job; it goes to "firm_jobs" [[bldg, sector, lab, skl, pro, owner]] (rows with no
+## and a sector) is not a public job; it goes to "firm_jobs" [[bldg, sector, lab, skl, pro, owner, level, cell]] (level
+## 0 / cell -1: the host gave none; v0.2.4 merge-cd) (rows with no
 ## workers too: the firm is made either way), and "jobs_all" counts both (the labour force is sized on it). Homes and
 ## other private rows with no sector are neither.
 func _derive_jobs(x: Dictionary) -> void:
@@ -174,7 +182,7 @@ func _derive_jobs(x: Dictionary) -> void:
 		var split := F.alloc_largest_remainder(int(b.workers), F.pack(mix))
 		var own := int(b.get("own", 0)) if cit else 0
 		if own > 0:
-			frows.append([int(b.id), si, split[0], split[1], split[2], own])
+			frows.append([int(b.id), si, split[0], split[1], split[2], own, int(b.get("lv", 0)), int(b.get("cell", -1))])
 		else:
 			rows.append([int(b.id), si, split[0], split[1], split[2]])
 			for c in DE.WORK_CLS:
@@ -226,8 +234,15 @@ func _handover(x: Dictionary, t: int) -> void:
 		for c in W:
 			w += int(fr[2 + c])
 		var lvl := 1
-		while lvl < DE.LEVEL_MULT.size() and firms.jobs_at(si, lvl) < w:
+		while lvl < firms.lv_max(si) and firms.jobs_at(si, lvl) < w:
 			lvl += 1
+		# v0.2.4 merge-cd (lead decision b): never above the family's building on the map, nor above what research has
+		# unlocked. The workers it has beyond that level's posts stay (the grace, firms.in_grace) and its building may
+		# grow meanwhile (entry's expansion scan, firms.overstaffed).
+		var blv: int = int(fr[6]) if fr.size() > 6 else 0
+		if blv > 0:
+			lvl = mini(lvl, blv)
+		lvl = clampi(lvl, 1, entry._host_lv_max(self, si))
 		var fid: int = firms.create(String(DE.SECTORS[si].kind), -1, DE.ACC_HH + DE.Cls.OWN)
 		if fid < 0:
 			continue
@@ -251,11 +266,21 @@ func _handover(x: Dictionary, t: int) -> void:
 			firms.want_c[j] = maxi(int(firms.want_c[j]), k)
 			if firms.wage_c[j] == 0:
 				firms.wage_c[j] = labor.wage(c)
-		hrows.append([int(fr[0]), fid, int(fr[5]), int(firms.serial_of(fid))])
+		hrows.append([int(fr[0]), fid, int(fr[5]), int(firms.serial_of(fid)), int(fr[7]) if fr.size() > 7 else -1])
 	for c in W:
 		labor.em_work[DE.ACC_GOV * DE.WORK_CLS + c] = left[c]
 	_trim_public(left)
-	cit_hand = {"claims_value": value, "capital": capital, "goods": F.unpack(goods), "rows": hrows, "tick": t}
+	cit_hand = {"claims_value": value, "capital": capital, "goods": F.unpack(goods), "rows": hrows, "tick": t,
+		"gh": h + CHARTER_GRACE_D * DE.HOURS_PER_DAY}
+	grace_sync()
+
+## v0.2.4 merge-cd: the charter firms' grace and building cells (firms.grace, grace_h) from the saved handover record.
+## Rows saved before merge-cd have no cell (-1: the firm grows off the map, as before) and the record no "gh" (no grace).
+func grace_sync() -> void:
+	firms.grace = {}
+	firms.grace_h = int(cit_hand.get("gh", -1))
+	for row in cit_hand.get("rows", []):
+		firms.grace[int(row[1])] = [int(row[3]), int(row[4]) if row.size() > 4 else -1]
 
 ## Lane econ-balance: after the handover the state keeps only the public posts its people fill (ECON_CONTRACT 3.1a).
 ## The camp's public rows (the crate crew at ECON_SCALE) counted more posts than the town had adults once the
@@ -393,6 +418,7 @@ func _run_slot(s: int) -> void:
 		10:
 			if day_end:
 				_host_sync()
+				firms.levels_day(d)
 				households.day_close(d)
 				contracts.day(d)
 			if q_end:
@@ -749,6 +775,7 @@ func from_dict(d0: Dictionary) -> void:
 	for i in MOD_KEYS.size():
 		var md = d.get(MOD_KEYS[i], {})
 		_mods[i].from_dict(md if typeof(md) == TYPE_DICTIONARY else {})
+	grace_sync()
 	_snap_dirty = true
 
 ## Sorted-key JSON of the saved state (what the hash covers).

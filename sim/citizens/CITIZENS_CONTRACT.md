@@ -108,7 +108,13 @@ cit_agent(aid: int) -> Dictionary        # read only. Keys used: id, hh, gov, ls
 cit_building_ids() -> PackedInt32Array   # every building and site, ascending
 cit_building(bid: int) -> Dictionary     # read only. Keys used: id, kind, x, y (top-left), own, done (bool),
                                          # need (units of cost still undelivered), left (build ticks still
-                                         # to do, 0 when done), beds (0 if none), workers (int), cap (int)
+                                         # to do, 0 when done), beds (0 if none), workers (int), cap (int),
+                                         # lv (building level), up (level it is upgrading to, 0 = none)
+cit_desirability(bid: int) -> Dictionary # v0.2.4 LV-CIT: LevelsGrowth.desirability {score, need, block, parts}
+                                         # ({} = none; the stub returns a record's "desir"). Reviews only.
+cit_upgrade(bid: int, hid: int, tick: int) -> String   # household hid starts bid's step one level up from its
+                                         # claims (Levels.apply_upgrade, by = hid); "" = started, else why not
+cit_upgrades_running() -> int            # households' upgrades under way (up_by > 0): the colony-wide cap
 cit_terrain(x: int, y: int) -> int       # Defs.Terrain
 cit_road(x: int, y: int) -> int          # 0 none, 1 path, 2 road
 cit_building_pos(bid: int) -> Dictionary   # cit_building's kind, x, y, done only ({} = none)
