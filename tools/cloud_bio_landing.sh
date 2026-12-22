@@ -18,7 +18,7 @@ if [ ! -x "$G" ]; then
 	chmod +x "$G"
 fi
 git log --oneline -1 2>/dev/null
-"$G" --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 "$G" --headless --path . -s tools/bio_landing_probe.gd 2>&1 | grep -E "BIOLAND|SCRIPT ERROR|ERROR|Error"
 [ "${BL_EXTRA:-1}" = "0" ] && exit 0
 "$G" --headless --path . -s tools/biomes_gencost.gd 2>&1 | grep -E "BIOGEN|SCRIPT ERROR|ERROR|Error"

@@ -11,7 +11,7 @@ G=./Godot_v4.7.2-stable_linux.x86_64
 OUT=suite_out/army_perf
 mkdir -p "$OUT"
 LOG=$OUT/ladder.log
-$G --headless --path . --import >"$OUT/import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 ARGS=${LADDER_ARGS:---rungs=none,400,1000,2000,3x400 --ticks=900}
 timeout 1200 $G --headless --path . -s tools/army_perf_ladder.gd -- $ARGS --out=$OUT >"$LOG" 2>&1
 echo "ladder exit: $?"

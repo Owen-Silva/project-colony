@@ -15,8 +15,8 @@ mkdir -p bench_out
 rm -rf ../base_tree
 git worktree add -q ../base_tree "$BASE" 2>bench_out/wt.err || { echo "BVBENCH base checkout failed: $(head -2 bench_out/wt.err)"; exit 1; }
 echo "BVBENCH base $(git -C ../base_tree log --oneline -1) head $(git log --oneline -1)"
-$G --headless --path ../base_tree --import >bench_out/import_base.log 2>&1
-$G --headless --path . --import >bench_out/import_head.log 2>&1
+bash tools/godot_import.sh "$G" ../base_tree bench_out/import_base.log || exit 1
+bash tools/godot_import.sh "$G" . bench_out/import_head.log || exit 1
 one() {   # side rep dir [extra game arg]
 	local side=$1 rep=$2 dir=$3
 	timeout 400 $G --path "$dir" --seed=77 --bench=40 ${4:-} --resolution 1280x720 --rendering-driver opengl3 >bench_out/bench_${side}_$rep.log 2>&1

@@ -18,8 +18,11 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const CitWhy = preload("res://ui/cit_why.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Defs = preload("res://sim/defs.gd")
+const Sun = preload("res://sim/sun.gd")
+const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
+const Notables = preload("res://ui/people_notables.gd")   # lane notable: the "Notable people" side of this screen
 
 const PANEL_ART := Vector2(600, 284)
 const LIST_ART := Vector2(184, 214)
@@ -69,6 +72,9 @@ var _open := false
 var _since := 0.0
 var _crest_api = null
 var _log_raw := "\u0001"          # the town log lines the footer was made from (rebuilt only when they change)
+var notables = Notables.new()
+var side := "families"             # or "notables": which side shows
+var side_btns := {}                # side -> Button
 var players_btn: Button            # "Players": multiplayer only (opens the shared Players panel)
 
 func _init() -> void:
@@ -120,8 +126,16 @@ func _init() -> void:
 	var body := EUI.hbox(col, 6)
 	var lc := EUI.vbox(body, 1)
 	GameTheme.set_min(lc, LIST_ART)
-	EUI.heading(lc, "Families")
-	list_box = EUI.scroll(lc, Vector2(LIST_ART.x, LIST_ART.y - 14))
+	var sides := EUI.hbox(lc, 2)
+	for it in [["families", "Families"], ["notables", "Notable people"]]:
+		var sb := EUI.button(sides, it[1])
+		sb.name = "Side_" + String(it[0])
+		sb.toggle_mode = true
+		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sb.pressed.connect(show_side.bind(String(it[0])))
+		side_btns[it[0]] = sb
+	(side_btns["families"] as Button).set_pressed_no_signal(true)
+	list_box = EUI.scroll(lc, Vector2(LIST_ART.x, LIST_ART.y - 18))
 	list_box.name = "List"
 	detail = EUI.vbox(body, 2)
 	detail.name = "Detail"
@@ -129,6 +143,7 @@ func _init() -> void:
 	_build_detail()
 	none_label = EUI.label(body, "No families yet.")
 	none_label.visible = false
+	notables.build(lc, body, Vector2(LIST_ART.x, LIST_ART.y - 18))
 	log_label = EUI.note(col, "")
 	log_label.name = "TownLog"
 	log_label.clip_text = true
@@ -234,6 +249,15 @@ func open_players() -> void:
 func is_open() -> bool:
 	return _open
 
+## Families or notable people (the two buttons over the list).
+func show_side(id: String) -> void:
+	side = id
+	for k in side_btns:
+		(side_btns[k] as Button).set_pressed_no_signal(k == id)
+	(list_box.get_parent() as Control).visible = id == "families"
+	notables.show(id == "notables")
+	refresh()
+
 func select(hid: int) -> void:
 	selected = hid
 	_sig.erase("why")
@@ -305,7 +329,7 @@ func refresh() -> void:
 		UiApi.approval(s), int(cr.get("hired", 0))])
 	var js := UiApi.jobs_summary(s)                 # lane v021-J4: hires, openings, credentials, houses, going wages
 	jobs_label.visible = js != ""
-	_put(jobs_label, js)
+	_put(jobs_label, _fit_summary(js))
 	var sig := ""
 	for hid in ids:
 		var c: Dictionary = cards[hid]
@@ -333,11 +357,17 @@ func refresh() -> void:
 			rows[hid] = b
 	for hid in rows:
 		(rows[hid] as Button).set_pressed_no_signal(hid == selected)
-	detail.visible = selected != 0
-	none_label.visible = selected == 0
-	if selected != 0:
+	detail.visible = selected != 0 and side == "families"
+	none_label.visible = selected == 0 and side == "families"
+	if side == "notables":
+		notables.refresh(s)
+	elif selected != 0:
 		_fill_detail(cards[selected])
 	var lg := UiApi.town_log(s, LOG_SHOWN)
+	if s.sun_on:
+		var hx := int(Contract.colony(s).home.x)
+		for i in lg.size():
+			lg[i] = local_line(String(lg[i]), hx)
 	lg.reverse()
 	var raw := "\n".join(lg) if not lg.is_empty() else ""
 	if raw != _log_raw:                  # set only when the log changes (its stamps are the HUD clock's: DC.clock_text)
@@ -345,6 +375,14 @@ func refresh() -> void:
 		_put(log_label, raw)
 		log_label.tooltip_text = log_label.text
 		log_label.mouse_filter = Control.MOUSE_FILTER_PASS if raw != "" else Control.MOUSE_FILTER_IGNORE
+
+## A town log line ("Day 3 14:20 text", stamped by the sim on the planet clock) with its stamp in local time at column x.
+static func local_line(line: String, x: int) -> String:
+	var p := line.split(" ", true, 3)
+	if p.size() < 4 or p[0] != "Day" or not p[1].is_valid_int() or p[2].length() != 5:
+		return line
+	var t := DC.clock_ticks(int(p[2].substr(0, 2)) * 60 + int(p[2].substr(3, 2)))
+	return "Day %d %s %s" % [Sun.local_day(int(p[1]), t, x), DC.clock_text(Sun.local_time(t, x)), p[3]]
 
 func _fill_detail(c: Dictionary) -> void:
 	d_crest.texture = _crest_api.crest_texture(int(c.crest))
@@ -406,6 +444,18 @@ func _fill_detail(c: Dictionary) -> void:
 			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
+## Lane play-fix: the summary's first line (houses + storage) was wider than the window, so the whole screen grew past
+## the right edge and cut the Why lines. Too wide: Storage goes on its own line, and the Why list (it scrolls) gives
+## up that line's height so the window stays clear of the menu bar.
+func _fit_summary(js: String) -> String:
+	var sb := panel.get_theme_stylebox(&"panel")
+	var w: float = PANEL_ART.x * GameTheme.ui_scale - (sb.get_minimum_size().x if sb != null else 0.0)
+	var font := jobs_label.get_theme_font(&"font")
+	var fs := jobs_label.get_theme_font_size(&"font_size")
+	var wide := font.get_string_size(js.get_slice("\n", 0), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > w
+	GameTheme.set_min(why_box.get_parent(), Vector2(0, WHY_ART_H - (12 if wide else 0)))   # a line, and the art px that touched the menu bar
+	return js.replace("   Storage:", "\nStorage:") if wide else js
+
 ## Lane v021-uipolish: the card's Work row, UiApi.family_work's lines with member_line's pupil fix ("" with jobs off).
 static func family_work(sim, hid: int) -> String:
 	if not UiApi.jobs_on(sim):
@@ -421,7 +471,8 @@ static func family_work(sim, hid: int) -> String:
 			continue
 		var t := member_line(sim, a)
 		if t != "":
-			lines.append("%s: %s" % [UiApi.STAGE_WORDS[clampi(int(a.get("ls", 0)), 0, 2)], t])
+			var nm := Notables.name_only(sim, int(aid))      # lane notable: a known member reads by name
+			lines.append("%s: %s" % [nm if nm != "" else UiApi.STAGE_WORDS[clampi(int(a.get("ls", 0)), 0, 2)], t])
 	return "\n".join(lines)
 
 ## Lane v021-uipolish: one member's Work line (UiApi.member_jobs). A pupil's line names the skill they are studying

@@ -14,8 +14,8 @@ SIZES=${BT_SIZES:-150 300 500}
 RUNS=${BT_RUNS:-2}
 git worktree add -q /tmp/base "$BASE" 2>&1 | tail -2
 cp tools/bigtown_bench.gd /tmp/base/tools/bigtown_bench.gd
-$G --headless --path . --import >/dev/null 2>&1
-$G --headless --path /tmp/base --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
+bash tools/godot_import.sh "$G" /tmp/base || exit 1
 LOG=/tmp/bt.log
 : >$LOG
 for n in $SIZES; do

@@ -7,7 +7,7 @@ set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots/beasts
 LOG=shots/beasts/beasts.log
-$G --headless --path . --import >shots/beasts/import.log 2>&1
+bash tools/godot_import.sh "$G" . shots/beasts/import.log || exit 1
 timeout 600 $G --headless --path . -s tools/army_beasts_shots.gd -- --out=shots/beasts >"$LOG" 2>&1
 echo "tool exit: $?"
 grep -E "BEASTS|SCRIPT ERROR|^ERROR|Parse Error|^ +at:" "$LOG" | head -80

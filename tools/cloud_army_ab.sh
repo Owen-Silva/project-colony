@@ -8,7 +8,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p arena_out
-$G --headless --path . --import >arena_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . arena_out/import.log || exit 1
 cp -r sim arena_out/sim_head
 cal() { echo "AB CAL $1 $(timeout 300 $G --headless --path . -s tools/army_cal.gd 2>&1 | grep -E '^CAL' || echo 'CAL <missing>')"; }
 cal start

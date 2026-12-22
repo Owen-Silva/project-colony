@@ -866,3 +866,28 @@ the host's sim decides; views only draw what the sim holds.
   (...)"). Land kinds spawn as before.
 - **Save / hash:** no new saved state; a world that never sends these hashes as before.
 - **Proof:** `tests/test_navy_n14.gd`.
+
+### Pacts (lane pacts, 2026-12-21, PROTO 9)
+
+- **`PROTO` 8 -> 9.** One PLAYER command type is added (`Commands.SCOPE`): `pact {to, op, kind}`. A PROTO 8 peer is
+  refused at `hello` as usual, so no machine that cannot run it joins a world that may send it.
+- **Sender:** the session stamps `by` from the slot, so nobody can offer, accept or break for someone else. `to` is the
+  other player's pid; `kind` is "peace" or "ally". A refusal is a "Can't do that: <reason>." event to the sender only.
+
+| op | effect |
+|---|---|
+| `offer` | stands for 1 in-game day (`Rel.PACT_OFFER_TICKS`), one per direction; the other kind replaces it. If the other side already offered the same kind, this is an accept. |
+| `accept` | takes the other side's standing offer of that kind. Peace or alliance from this tick; it ends a notice that is running. |
+| `decline` | removes the other side's offer. |
+| `withdraw` | takes back the sender's own open offer of that kind. Without one it is refused (the sender alone is told) and changes nothing, so it can never touch a pact accepted a moment earlier. |
+| `break` | needs a pact of that kind: 1 in-game day of notice (`Rel.PACT_NOTICE_TICKS`), the pact holds until it ends, a second break changes nothing. |
+
+- **Meaning:** `Relations.pact_of(a, b)` 0 none, 1 peace, 2 ally. Not 0 = `pair_war` is false, so the one hostility table
+  (`army.HOS` / `HOSM`), `can_damage` and `can_rob` all say no. Ally also opens unlocked gates to the partner's soldiers
+  (`Walls.friend_mask`); in peace they stay shut (`Walls.shut_mask`). No shared vision, no joining of wars.
+- **On accept** both sides' squads with an attack order on the partner stand down in the same tick. An attack order on a
+  partner (`attack`, `engage`, `fire_area`, `air_order strike`) is refused: "You have a peace with Sam. Break it first."
+- **Slots:** `colony_founded`, `remove_colony` and elimination clear every pact and offer of that pid.
+- **Save / hash:** key `relations.pacts`, own words in `canonical()`, both only while a pact or offer stands. A world
+  without one saves and hashes exactly as before; older saves load with none. `SAVE_VERSION` stays 7.
+- **Proof:** `tests/test_pacts.gd`, `tests/test_pacts_ui.gd`; `tools/cloud_pacts_xplat.sh` (Linux and Windows).

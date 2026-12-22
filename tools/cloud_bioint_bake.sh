@@ -22,7 +22,7 @@ if [[ ",$PARTS," == *",gen1,"* ]]; then
 	if grep -q "^GEN1 PIXELS: DIFFERENT (.*, 0 main lines)" suite_out/gen1.out && [ -d ../mainsrc_pix ]; then
 		echo "----- gen1 main tree printed no PIX lines: its import and run again, unfiltered"
 		G=$(cd ../godot_dl && pwd)/Godot_v4.7.2-stable_linux.x86_64
-		(cd ../mainsrc_pix && "$G" --headless --path . --import > ../main_import.txt 2>&1; echo "main import exit $?"; \
+		(bash tools/godot_import.sh "$G" ../mainsrc_pix ../main_import.txt; cd ../mainsrc_pix || exit 1; \
 			grep -E "ERROR|Error" ../main_import.txt | head -20; tail -5 ../main_import.txt; \
 			timeout 300 "$G" --path . --resolution 960x540 --rendering-driver opengl3 -s tools/biomes_view_gen1_pixels.gd --no-title 2>&1 | tail -30; \
 			echo "main run exit ${PIPESTATUS[0]}") 2>&1 | tee suite_out/gen1_main_diag.out
@@ -37,7 +37,7 @@ if [[ ",$PARTS," == *",review,"* ]]; then
 	# tools/bioint_bake_shots.gd: the default shots plus each biome's water edge and mountain face (SEEDS optional)
 	echo "===== REVIEW SHOTS"
 	G=$PWD/Godot_v4.7.2-stable_linux.x86_64
-	$G --headless --path . --import >/dev/null 2>&1
+	bash tools/godot_import.sh "$G" . || exit 1
 	ARGS=(--no-title --out=shots)
 	[ -n "${SEEDS:-}" ] && ARGS+=(--seeds="$SEEDS")
 	timeout 2400 $G --path . --resolution 1920x1080 --rendering-driver opengl3 -s tools/bioint_bake_shots.gd -- "${ARGS[@]}" 2>&1 \

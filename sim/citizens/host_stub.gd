@@ -353,6 +353,10 @@ func pub_staff_rows() -> Array:
 func crew_posts_sync() -> void:
 	pass
 
+## Lane econ-food: the stub has no economy, so nobody to send gathering after the charter.
+func hungry_hands() -> void:
+	pass
+
 func cit_idle_adults() -> PackedInt32Array:
 	return PackedInt32Array()
 

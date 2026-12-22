@@ -19,6 +19,7 @@ extends Node2D
 const Defs = preload("res://sim/defs.gd")
 const Outposts = preload("res://sim/outposts.gd")
 const MeView = preload("res://game/me_view.gd")
+const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 
 const TPX := Defs.TILE_PX
@@ -269,6 +270,8 @@ func land_text(sim, me: int, t: Vector2i) -> String:
 	if sim.civs != null:
 		var cid: int = sim.civs.owner_at(w.x, w.y)
 		if cid >= 0:
+			if Contract.civ_title(sim, cid, MeView.trade(sim, me) if me > 0 else sim.trade) == Contract.FAR_NATION:
+				return "Land of a distant nation"      # lane ui-words: no name before we have met
 			var nm: String = sim.civs.civ_name(cid)
 			return ("%s territory" % nm) if nm != "" else "Their territory"
 	return ""

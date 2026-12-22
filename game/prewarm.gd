@@ -47,7 +47,8 @@ const MAP_MAX := 10            # ... and at most (while map_view.regions still h
 const COVER_LAYER := 100       # above every game layer (title 20, Build 5, map 3)
 const ALPHA := 0.01            # main.badge_zoom: a map at or under 2x this is not "up" (a slide's first frames)
 const LABEL_MS := 250          # the cover's "Loading world..." label shows once the cover has been up this long
-const LABEL_TEXT := "Loading world\u2026"
+const LandingCover = preload("res://game/landing_cover.gd")
+const LABEL_TEXT := LandingCover.LABEL_TEXT    # one loading screen: same words, same place
 const GameTheme = preload("res://ui/game_theme.gd")
 const CitArt = preload("res://game/art/citizens_art.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
@@ -150,7 +151,8 @@ func _put_cover() -> void:
 	add_child(cover)
 	_t0 = Time.get_ticks_msec()
 
-## The cover's quiet label, bottom right, in the game's own UI theme (PAPER on an INK outline; no new assets).
+## The cover's words on the landing cover's own plain dark (LandingCover.dress): over the still they sat on the
+## title's buttons.
 func _put_label() -> void:
 	if cover == null or not is_instance_valid(cover) or label != null:
 		return
@@ -159,15 +161,14 @@ func _put_label() -> void:
 	label.text = LABEL_TEXT
 	var vp := main.get_viewport() as Viewport
 	var sz: Vector2 = vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
-	label.theme = GameTheme.get_theme(GameTheme.scale_for(sz))
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	label.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var m: float = 12.0 * GameTheme.scale_for(sz)
-	label.offset_right = -m
-	label.offset_bottom = -m
-	label.modulate.a = 0.85
+	LandingCover.dress(label, sz)
+	var dark := ColorRect.new()
+	dark.name = "Dark"
+	dark.color = LandingCover.COLOR
+	dark.mouse_filter = Control.MOUSE_FILTER_IGNORE     # the still under it eats the clicks
+	dark.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cover.add_child(dark)
 	cover.add_child(label)
 
 ## While the cover is up every key press stops here (this node is main's last child: it sees input before main and

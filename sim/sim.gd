@@ -30,6 +30,8 @@ const CitHost = preload("res://sim/citizens/host_colony.gd")   # citizens phase 
 const Commands = preload("res://sim/commands.gd")   # MP-CORE: Commands.scope_of (by / scope routing in _apply)
 const Player = preload("res://sim/player.gd")       # MP-CORE (net/MP_CONTRACT.md 1): one player's seat
 const Sun = preload("res://sim/sun.gd")   # lane sun-l1: the real sun (local time of day by longitude; sun_on)
+const Weather = preload("res://sim/weather.gd")   # lane sun-l3: live weather (weather_on)
+const WD = preload("res://sim/weather_defs.gd")
 const Hero = preload("res://sim/hero.gd")
 const Letters = preload("res://sim/letters.gd")   # lane letters: letters and couriers (null until the first letter)
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
@@ -42,6 +44,7 @@ const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B: building upgrades
 const ABOARD_GUARD := 1 << 20
 static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, read by new_game (default OFF)
 static var sun_new_worlds := Defs.SUN_NEW_WORLDS   # lane sun-l1: new worlds start with the real sun (tests / bench flip it)
+static var weather_new_worlds: bool = WD.WEATHER_NEW_WORLDS   # lane sun-l3: new worlds start with live weather (tests / bench)
 ## BIO-GEN (sim/biomes/BIOMES_CONTRACT.md 12): world gens. 1 = the original worlds (frozen forever), 2 = biome worlds.
 ## A world keeps the gen it was made with for life (saved as "gen"; a save with no "gen" is gen 1). GEN_GAME is the gen
 ## the game's Create New World lands (game/main.gd new_sim: single player, New World to Host and the dedicated server).
@@ -124,6 +127,22 @@ var storm_next: int = Defs.STORM_FIRST    # tick the next storm hits
 var sun_on := false                       # new worlds: Defs.SUN_NEW_WORLDS; running worlds: the host's one-way "/sun on"
 var sun_pending := false                  # "/sun on" ran: the sun comes on at the next planet day boundary
 var sun_since := 0                        # tick the sun came on (players already here get their first-night grace from it)
+# Lane sun-l3: live weather (sim/weather.gd). Off = the old planet-wide storm, bit for bit. Hashed and saved only once
+# switched ("wx"; save v9). On: storm_t stays 0 and storm_next is parked at WX_NO_STORM.
+const WX_NO_STORM := 1 << 40
+var weather_on := false                  # new worlds: WD.WEATHER_NEW_WORLDS; running worlds: the host's one-way "/weather on"
+var wx_pending := false                  # "/weather on" ran: live weather starts at the next epoch boundary
+var wx_since := 0                        # tick it came on
+var wx_cal := 0                          # calendar offset: season day = (tick + wx_cal) / DAY_TICKS
+var wx_force := PackedInt32Array()       # cheat-forced systems (Weather.F_N ints each); hashed / saved while non-empty
+var wxs = null:                          # Weather.State: the systems and the env table (derived; rebuilt on load)
+	set(v):
+		wxs = v
+		wx_at = Weather.STALE
+		wx_gen = -1
+var wx_at := Weather.STALE               # derived, set by Weather.refresh: the aligned tick the table is good from (for
+var wx_gen := -1                         # WD.REFRESH ticks), its stamp id (-1 = every colony works its fields out anew)
+var wx_day := -1                         # and the day it was made
 var hero_hp: int = Defs.HERO_HP
 var hero_down: int = 0                   # ticks until the knocked-out hero respawns (0 = up)
 var hero_calm: int = 0                   # ticks since the hero last took damage
@@ -515,6 +534,8 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	sun_on = sun_new_worlds   # lane sun-l1 (off: _reset_survival left the shared clock)
 	if sun_on:   # the landing's LOCAL clock starts where the shared one always has: same first dusk, same first night
 		day_time = posmod(Defs.START_DAY_TIME - Sun.offset(colony.home.x), Defs.DAY_TICKS)
+	if weather_new_worlds:
+		_wx_start(false)   # lane sun-l3
 	if cit_h != null: cit_h.attach()
 	civs = Civs.new()                                   # lane civs: placed from the seed, far from the landing
 	civs.setup_new(seed, world, colony.home, self)
@@ -536,6 +557,12 @@ func _reset_survival() -> void:
 	sun_on = false   # lane sun-l1: from_dict / new_game set it
 	sun_pending = false
 	sun_since = 0
+	weather_on = false   # lane sun-l3: from_dict / new_game set it
+	wx_pending = false
+	wx_since = 0
+	wx_cal = 0
+	wx_force = PackedInt32Array()
+	wxs = null
 	storm_t = 0
 	storm_next = Defs.STORM_FIRST
 	hero_hp = Defs.HERO_HP
@@ -1137,6 +1164,10 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
 		# stage 5: army commands, validated in Army; navy-n5 appended the ship ones (PROTO 7)
 		"army_order", "army_focus", "squad_set", "army_spawn", "ship_order", "unload_at", "return_to_base", "air_order", "ship_board":
+			var pr: String = relations.pact_refusal(self, _acting, cmd) if relations != null else ""
+			if pr != "":     # pacts-a1: no attack order on a pact partner
+				event(pr, _acting)
+				return
 			var was_s = army.sim
 			if ty in NAVY_SQ or CommandsArmy.spawns_plane(cmd):    # navy-n14: a plane army_spawn finds an airport
 				army.sim = self     # navy-n5: return_to_base reads the port registry (unbound again: no RefCounted cycle)
@@ -1148,6 +1179,8 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			var why_p: String = relations.set_pvp(bool(cmd.get("on", true)), int(cmd.get("by", 0)), tick)
 			if why_p != "":
 				event("Can't change PvP: %s." % why_p, _acting)
+		"pact":   # pacts-a1 (PLAYER): peace and alliances, relations.gd H16
+			relations.pact_cmd(self, _acting, cmd)
 		"wall":   # army wave 1 (walls.gd hooks)
 			_wall_run(cmd)
 		"wall_remove":
@@ -1315,6 +1348,8 @@ func _step_multi() -> void:
 			c.cold_now = night
 			c.storm_now = storm_t > 0
 			c.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
+	if weather_on:
+		_wx_colony_fields()   # lane sun-l3
 	if prof_on:
 		prof[3] = Time.get_ticks_usec() - pt
 		pt += prof[3]
@@ -1326,6 +1361,7 @@ func _step_multi() -> void:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
 	_flush_hero()       # creatures may have hurt player 0's hero
 	if relations != null and (relations.active() or _rel_key > 0):
+		if not relations.pacts.is_empty(): relations.pact_step(self)   # pacts-a1: offers and notices that end now
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	var live: int = army.live
 	if live != 0:
@@ -1447,7 +1483,8 @@ func step() -> void:
 	# Day/night clock, then hazards (cold, storms), then creatures, then the colony.
 	_tick_clock()
 	_night_warnings()
-	_tick_weather()
+	if not weather_on or tick <= wx_at or tick >= wx_at + WD.REFRESH:   # lane sun-l3: once a table stamp
+		_tick_weather()
 	if here:
 		_tick_hero_health()
 	if sun_on:   # lane sun-l1 (perf): one local-time lookup for both fields
@@ -1457,8 +1494,12 @@ func step() -> void:
 	else:
 		colony.night_call = shelter_call()
 		colony.cold_now = is_night()
-	colony.storm_now = storm_t > 0
-	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
+	if weather_on:   # lane sun-l3 (sets storm_now and move_pct too); skipped while the last answer stands (colony.wx_quiet)
+		if colony.wx_quiet != wx_gen or tick == wx_at or day_time == 0 or day != wx_day:
+			_wx_colony(colony)
+	else:
+		colony.storm_now = storm_t > 0
+		colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	if prof_on:
 		prof[3] = Time.get_ticks_usec() - pt
 		pt += prof[3]
@@ -1640,6 +1681,9 @@ func sun_night_age(pid: int, x: int) -> int:
 
 ## Seconds until the next storm hits if it is within the warning window, else -1.
 func storm_warning() -> int:
+	if weather_on:   # lane sun-l3: the next storm system over home
+		var e := Weather.storm_eta(self, colony.home.x, colony.home.y)
+		return -1 if e <= 0 else e / Defs.TICK_RATE
 	if storm_t > 0 or storm_next - tick > Defs.STORM_WARN:
 		return -1
 	return maxi(0, storm_next - tick) / Defs.TICK_RATE
@@ -1674,7 +1718,7 @@ func _night_warnings() -> void:
 func hero_exposed() -> bool:
 	if hero_down > 0:
 		return false
-	if storm_t > 0 and Defs.STORM_DMG[difficulty] > 0 and not hero_near_shelter():
+	if (storm_t > 0 or (weather_on and _wx_hero_storm())) and Defs.STORM_DMG[difficulty] > 0 and not hero_near_shelter():
 		return true
 	return hero_is_night() and Defs.HERO_COLD_DMG[difficulty] > 0 and not hero_warm()
 
@@ -1689,6 +1733,14 @@ func hero_exposed_for(pid: int) -> bool:
 	return r
 
 func _tick_weather() -> void:
+	if weather_on:   # lane sun-l3
+		if tick <= wx_at or tick >= wx_at + WD.REFRESH:   # else nothing is due before the next stamp
+			_tick_wx()
+		return
+	if wx_pending:
+		_tick_wx()
+		if weather_on:
+			return
 	if storm_t > 0:
 		storm_t -= 1
 		if storm_t == 0:
@@ -1700,8 +1752,150 @@ func _tick_weather() -> void:
 
 ## Bench/tests: start a storm now for `ticks`.
 func debug_storm(ticks: int) -> void:
+	if weather_on:   # lane sun-l3: a heavy rain over the hero instead (the old storm stays off)
+		Weather.force(self, Weather.RAIN, hero_x / Defs.SUB, hero_y / Defs.SUB, ticks, WD.STORM_LEVEL)
+		return
 	storm_t = ticks
 	storm_next = tick
+
+# --- Lane sun-l3: live weather (sim/weather.gd; balance in sim/weather_defs.gd) ------------------------------------
+
+## The host's one-way "/weather on": live weather starts at the next weather epoch boundary (WD.EPOCH ticks).
+func wx_switch_on() -> String:
+	if weather_on:
+		return "Live weather is already on."
+	var s: int = (WD.EPOCH - posmod(tick, WD.EPOCH)) / Defs.TICK_RATE
+	if wx_pending:
+		return "Live weather comes on in %d s." % s
+	wx_pending = true
+	return "Live weather comes on in %d s: storms drift in on the wind and the seasons turn. It cannot be undone." % s
+
+## Live weather starts: the old planet-wide storm stops for good (storm_next parked), the calendar is pinned to the
+## planet day, the table is built.
+func _wx_start(announce: bool = true) -> void:
+	weather_on = true
+	wx_pending = false
+	wx_since = tick
+	wx_cal = day * Defs.DAY_TICKS + day_time - tick
+	storm_t = 0
+	storm_next = WX_NO_STORM
+	wxs = null
+	Weather.refresh(self)
+	if announce:
+		event("Live weather is on: storms drift in on the wind, and the seasons turn.")
+
+## Per tick, from _tick_weather: the pending switch at the epoch boundary, the forced systems' end, the table.
+func _tick_wx() -> void:
+	if wx_pending and posmod(tick, WD.EPOCH) == 0:
+		_wx_start()
+	if not weather_on:
+		return
+	if posmod(tick, WD.REFRESH) == 0:
+		Weather.prune_force(self)
+	Weather.refresh(self)
+
+## MP tick: every colony's weather (after the night / sun fields).
+func _wx_colony_fields() -> void:
+	for p in players:
+		if p.colony != null:
+			_wx_colony(p.colony)
+
+## One colony's weather this tick. Between the once-a-second counters and the day's start, and while nothing it reads has
+## changed, the last answer stands (colony.wx_hold); else it is worked out.
+func _wx_colony(c) -> void:
+	if wx_gen >= 0 and tick % Defs.TICK_RATE != 0 and day_time != 0 and c.wx_hold(wx_gen, day, tick):
+		if day != wx_day:
+			c.wx_quiet = -2
+		return
+	c.wx_quiet = -2
+	Weather.apply_colony(self, c, c.night_call, c.cold_now)
+	Weather.count_colony(self, c)
+
+## The acting hero stands in a storm (heavy rain, snow, gale or sand at its tile).
+func _wx_hero_storm() -> bool:
+	return Weather.stormy(Weather.cell_at(self, hero_x / Defs.SUB, hero_y / Defs.SUB))
+
+## The colonies whose weather counters are hashed and saved, in player order.
+func _wx_cols() -> Array:
+	var out := []
+	for p in players:
+		if p.colony != null:
+			out.append(p.colony)
+	if out.is_empty() and colony != null:
+		out.append(colony)
+	return out
+
+## Hashed (state_array, the lockstep clock slice) only once switched: the flag, the calendar, each colony's drought
+## days and wet seconds, and the forced systems while there are any.
+func wx_state() -> Array:
+	var cols := []
+	for c in _wx_cols():
+		cols.append([c.drought_days, c.rain_s])
+	var a := ["wx", weather_on, wx_pending, wx_since, wx_cal, cols]
+	if not wx_force.is_empty():
+		a.append(wx_force)
+	return a
+
+func _wx_save() -> Dictionary:
+	var cols := []
+	for c in _wx_cols():
+		cols.append([c.drought_days, c.rain_s])
+	var d := {"on": weather_on, "pending": wx_pending, "since": wx_since, "cal": wx_cal, "cols": cols}
+	if not wx_force.is_empty():
+		d["force"] = Array(wx_force)
+	return d
+
+## from_dict, after every colony: the switch, the counters, the table at the save's tick, and each colony's weather
+## fields (so a joiner's first tick reads what the host's does).
+func _wx_load(w) -> void:
+	weather_on = false
+	wx_pending = false
+	wx_since = 0
+	wx_cal = 0
+	wx_force = PackedInt32Array()
+	wxs = null
+	if typeof(w) != TYPE_DICTIONARY:
+		return
+	weather_on = bool(w.get("on", false))
+	wx_pending = bool(w.get("pending", false))
+	wx_since = int(w.get("since", 0))
+	wx_cal = int(w.get("cal", 0))
+	if typeof(w.get("force")) == TYPE_ARRAY:
+		for v in w["force"]:
+			wx_force.append(int(v))
+	var cols = w.get("cols", [])
+	var cs := _wx_cols()
+	if typeof(cols) == TYPE_ARRAY:
+		for i in mini(cs.size(), cols.size()):
+			if typeof(cols[i]) == TYPE_ARRAY and cols[i].size() >= 2:
+				cs[i].drought_days = int(cols[i][0])
+				cs[i].rain_s = int(cols[i][1])
+	if weather_on:
+		Weather.refresh(self)
+		for c in cs:
+			c.wx_on = true
+			c.wx_cell = Weather.cell_at(self, c.home.x, c.home.y)
+			c.wx_season = Weather.season_at(int(day), c.home.y)
+			c.grace_pct = Weather.grace_pct(c)
+			c.crop_pct = Weather.crop_pct(c)
+
+## "/weather ..." once live weather is on (or "/weather on" before): a forced system over the acting hero.
+func _wx_cheat(arg: String, a1) -> void:
+	if arg == "on":
+		event(wx_switch_on())
+		return
+	var kinds := {"rain": [Weather.RAIN, 2], "storm": [Weather.RAIN, WD.STORM_LEVEL], "snow": [Weather.SNOW, WD.STORM_LEVEL],
+		"fog": [Weather.FOG, WD.FORCE_LEVEL], "gale": [Weather.GALE, WD.STORM_LEVEL], "heat": [Weather.HEAT, 1], "clear": [Weather.CLEAR, 0]}
+	var usage := "Usage: /weather rain|storm|snow|fog|gale|heat|clear [seconds 1-%d]" % Defs.CHEAT_STORM_MAX_S
+	if not kinds.has(arg) or (a1 != null and (not _is_num(a1) or _arg_int(a1, 0) <= 0)):
+		event(usage)
+		return
+	var secs: int = mini(_arg_int(a1, 0), Defs.CHEAT_STORM_MAX_S) if a1 != null else Defs.STORM_LEN[1] / Defs.TICK_RATE
+	if arg == "clear":
+		wx_force = PackedInt32Array()
+	var k: Array = kinds[arg]
+	Weather.force(self, int(k[0]), hero_x / Defs.SUB, hero_y / Defs.SUB, secs * Defs.TICK_RATE, int(k[1]))
+	event("The sky clears here." if arg == "clear" else "The weather turns: %s here for %d s." % [arg, secs])
 
 ## A view-only toast. `to` = the recipient pid, -1 = everyone (net/MP_CONTRACT.md 2 "Events").
 ## event_to is put back to events' length first (a caller that cleared only `events` left it longer; the oldest
@@ -1786,7 +1980,7 @@ func _tick_hero_health() -> void:
 				dmg += Defs.HERO_COLD_DMG[difficulty]
 		else:
 			hero_cold = maxi(0, hero_cold - 3)
-		if storm_t > 0 and not hero_near_shelter():
+		if (storm_t > 0 or (weather_on and _wx_hero_storm())) and not hero_near_shelter():   # lane sun-l3: a storm at the hero
 			dmg += Defs.STORM_DMG[difficulty]
 		if dmg > 0:
 			hurt_hero(dmg, "the cold" if night else "the storm")
@@ -2270,7 +2464,9 @@ func _move_hero() -> void:
 	v = v * int(Defs.HERO_GAIT_PCT[gait]) / 100      # sprint 150 %, sneak 40 % (integer math)
 	if not colony.roads.is_empty() and colony.roads.has(Defs.tkey(hero_x / Defs.SUB, hero_y / Defs.SUB)):
 		v = v * Defs.ROAD_SPEED_PCT / 100            # stage 3: roads
-	if storm_t > 0:
+	if weather_on:
+		v = v * colony.move_pct / 100   # lane sun-l3: the weather at home (Weather.move_pct_b)
+	elif storm_t > 0:
 		v = v * Defs.STORM_SPEED_PCT / 100
 	if hero_cold > 0:
 		v = v * Defs.HERO_COLD_SLOW_PCT / 100
@@ -2483,6 +2679,9 @@ func _cheat(name: String, args: Array) -> void:
 			else:
 				event("Usage: /sun on  (the real sun is %s)" % ("on" if sun_on else ("coming on at the next dawn" if sun_pending else "off")))
 		"weather":
+			if _arg_str(a0) == "on" or weather_on:   # lane sun-l3: the one-way switch, then forced systems
+				_wx_cheat(_arg_str(a0), a1)
+				return
 			match _arg_str(a0):
 				"clear":
 					storm_t = 0
@@ -2500,7 +2699,7 @@ func _cheat(name: String, args: Array) -> void:
 					event("A storm hits! Everyone slows down; colonists take shelter.%s" % [
 						" (Length capped at %d s.)" % Defs.CHEAT_STORM_MAX_S if a1 != null and _arg_int(a1, 0) > secs else ""])
 				_:
-					event("Usage: /weather clear|storm")
+					event("Usage: /weather clear|storm|on")
 		"citizens":   # citizens phase 1 (lane cit1): the flag for new worlds; a world keeps what it landed with
 			var v := _arg_str(a0)
 			if v == "on" or v == "off":
@@ -2682,6 +2881,8 @@ func state_array() -> Array:
 		a.append(transport.canonical())   # v0.2.3 transport: only once a port exists (older hashes unchanged)
 	if sun_on or sun_pending:
 		a.append(["sun", sun_on, sun_pending, sun_since])   # lane sun-l1: only once switched (older hashes unchanged)
+	if weather_on or wx_pending:
+		a.append(wx_state())   # lane sun-l3: only once switched (older hashes unchanged)
 	if not joining.is_empty():
 		a.append(_joining_state())   # fix13: only while a colony is on its way (older hashes unchanged)
 	return a
@@ -2822,6 +3023,8 @@ func to_dict() -> Dictionary:
 		d["transport"] = transport.to_dict()   # v0.2.3 transport (optional key: absent = no port ever)
 	if sun_on or sun_pending:
 		d["sun"] = [sun_on, sun_pending, sun_since]   # lane sun-l1 (optional key: absent = the shared clock; save v8)
+	if weather_on or wx_pending:
+		d["wx"] = _wx_save()   # lane sun-l3 (optional key: absent = the old storm; save v9)
 	return d
 
 ## A player's identity (the "players" save entries).
@@ -2976,6 +3179,7 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("transport")) == TYPE_DICTIONARY:   # v0.2.3 transport (API.md 1): after every colony
 		transport = Transport.new()
 		transport.from_dict(self, d["transport"])
+	_wx_load(d.get("wx"))   # lane sun-l3: after every colony (their counters and weather fields)
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 
@@ -3234,10 +3438,20 @@ func _rel_sync() -> void:
 					hosm[a] |= 1 << b
 		army.set_hostility(hos, hosm)
 		defences.set_hostility(hos)   # defences.gd H2: the turrets read the army's table (re-injected every rebuild)
+	var allies := PackedInt32Array()   # pacts-2: vehicle paths know whose gates they may cross
+	for p in players:
+		var am: int = relations.pact_mask(p.pid, 2)
+		if am != 0:
+			if allies.is_empty():
+				allies.resize(AD.FACTION_MAX)
+			allies[AD.player_faction(p.pid)] = am
+	army.ally_mask = allies
 	var m: int = relations.shield_mask(tick)
 	for p in players:
 		if p.colony != null and p.colony.walls != null:
 			p.colony.walls.shield_mask = m
+			p.colony.walls.friend_mask = relations.pact_mask(p.pid, 2)   # pacts-a1: open gates let allies through
+			p.colony.walls.shut_mask = relations.pact_mask(p.pid, 1)     # and stay shut to a peace partner
 
 ## Hash words of raids, relations and every used walls layer, each only when it has state (peace hashes unchanged).
 func _war_state() -> Array:

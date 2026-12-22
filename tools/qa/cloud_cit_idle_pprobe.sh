@@ -9,7 +9,7 @@ git clone -q https://github.com/Owen-Silva/project-colony.git ../base_src && git
 cp tools/cit_idle_perfprobe.gd ../base_src/tools/
 for side in lane base lane base; do
 	d=.; [ $side = base ] && d=../base_src
-	(cd $d && $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" "$d" || exit 1
 	(cd $d && $G --headless --path . -s tools/cit_idle_perfprobe.gd 2>&1) | grep -E "^PPROBE|SCRIPT ERROR" | cut -c1-900 | sed "s/^/$side: /"
 done
 for side in lane base; do

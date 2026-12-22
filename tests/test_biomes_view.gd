@@ -19,6 +19,7 @@ const Bake = preload("res://game/art/biome_bake.gd")
 const Ambient = preload("res://game/art/ambient.gd")
 const ChunkRenderer = preload("res://game/chunk_renderer.gd")
 const Gate = preload("res://tests/test_perf_gate.gd")
+const BUILD_PASSES := 30           # timed passes of the chunk build budget test (about 0.3 s in all)
 const T = Defs.Terrain
 const B = Biomes.B
 const K = Biomes.Kind
@@ -666,25 +667,35 @@ func scene_test_bv_gen2_chunk_build_budget(t) -> void:
 	t.root.add_child(r)
 	r.setup(w)
 	r.drain_bake()
-	var n := [0]
-	var best := INF
+	# Lane test-tools: 2 chunks x 3 rounds was a ~2 ms sample, so one slow moment on a cloud runner read as over budget.
+	# Now every pass times the calibration and then the same chunks, and each keeps its fastest pass: a short stall
+	# can't reach the result, a build that really got slower is slower in every pass.
+	# COLONY_BUILD_SLOWDOWN=<n> builds each chunk n times (tests only: proof that this gate still catches a slower build).
+	var reps := maxi(1, OS.get_environment("COLONY_BUILD_SLOWDOWN").to_int())
+	var cal := INF
+	var ms: Array = []
+	for k in ks:
+		ms.append(INF)
+	for pass_i in BUILD_PASSES + 1:
+		var c := Gate.calibrate()
+		if pass_i > 0:                                # pass 0 only warms up
+			cal = minf(cal, c)
+		for i in ks.size():
+			var t0 := Time.get_ticks_usec()
+			for rep in reps:
+				r._slot_cache.clear()                    # a fresh border chunk: the slow, mixed path
+				var spr := Sprite2D.new()
+				spr.material = r._base.duplicate()
+				r._fill(ks[i], spr)
+				spr.free()
+			if pass_i > 0:
+				ms[i] = minf(ms[i], (Time.get_ticks_usec() - t0) / 1000.0)
 	var best_ms := 0.0
-	for rd in Gate.ROUNDS:
-		var cal := Gate.calibrate()
-		var t0 := Time.get_ticks_usec()
-		for i in 2:
-			var k: Vector2i = ks[n[0] % ks.size()]
-			n[0] += 1
-			r._slot_cache.clear()                    # a fresh border chunk: the slow, mixed path
-			var spr := Sprite2D.new()
-			spr.material = r._base.duplicate()
-			r._fill(k, spr)
-			spr.free()
-		var ms := (Time.get_ticks_usec() - t0) / 1000.0 / 2.0
-		if ms / cal < best:
-			best = ms / cal
-			best_ms = ms
-	print("PERF ratio chunk build gen 2 border: %.3f (%.2f ms per chunk; budget %.2f)" % [best, best_ms, Gate.BUILD_BUDGET])
+	for x: float in ms:
+		best_ms += x / ks.size()
+	var best := best_ms / cal
+	print("PERF ratio chunk build gen 2 border: %.3f (%.2f ms per chunk, calibration %.2f ms, %d chunks x %d passes; budget %.2f)" % [
+		best, best_ms, cal, ks.size(), BUILD_PASSES, Gate.BUILD_BUDGET])
 	t.check(best <= Gate.BUILD_BUDGET, "gen 2 border chunk build %.2f ms = %.3f x calibration > budget %.2f" % [best_ms, best, Gate.BUILD_BUDGET])
 	r.queue_free()
 	Bake.reset()

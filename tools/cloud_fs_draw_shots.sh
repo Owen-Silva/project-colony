@@ -7,8 +7,8 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots/head shots/base shots/diff
 git worktree add -q /tmp/base "${BASE_SHA:?}"
 cp tools/dev_city_bench.gd /tmp/base/tools/dev_city_bench.gd
-$G --headless --path . --import >/dev/null 2>&1
-$G --headless --path /tmp/base --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
+bash tools/godot_import.sh "$G" /tmp/base || exit 1
 for C in ${DCB_SHOT_CASES:-town city}; do
 	for side in head base; do
 		D=.; [ $side = base ] && D=/tmp/base

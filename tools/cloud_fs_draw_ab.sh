@@ -6,8 +6,8 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 git worktree add -q /tmp/base "${AB_BASE:?}"
 cp tools/dev_city_bench.gd /tmp/base/tools/dev_city_bench.gd
-$G --headless --path . --import >/dev/null 2>&1
-$G --headless --path /tmp/base --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
+bash tools/godot_import.sh "$G" /tmp/base || exit 1
 for T in ${AB_TESTS:-}; do
 	echo "== test $T"
 	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$T timeout 900 $G --headless --path . -s tests/run_tests.gd 2>&1 | grep -E "^FAIL|passed,|script errors|SCRIPT ERROR|SHADER ERROR" | head -20

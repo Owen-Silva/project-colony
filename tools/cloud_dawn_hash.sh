@@ -14,11 +14,11 @@ REPS=${REPS:-2}
 MIN=${MINUTES:-50}
 OUT=$PWD/dawn_hash
 mkdir -p "$OUT"
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 git log --oneline -1
 rm -rf ../main_src ../hold_src
 git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
-(cd ../main_src && git log --oneline -1 && $G --headless --path . --import >/dev/null 2>&1)
+(cd ../main_src && git log --oneline -1) && bash tools/godot_import.sh "$G" ../main_src || exit 1
 mkdir ../hold_src
 tar --exclude=./Godot_v4.7.2-stable_linux.x86_64 --exclude=./g.zip --exclude=./dawn_hash -cf - . | (cd ../hold_src && tar -xf -)
 sed -i 's/^const IDLE_THINKS_PER_TICK := .*/const IDLE_THINKS_PER_TICK := 1 << 30/' ../hold_src/sim/colony.gd

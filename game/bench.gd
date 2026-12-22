@@ -26,6 +26,7 @@ const Commands = preload("res://sim/commands.gd")
 const ChunkR = preload("res://game/chunk_renderer.gd")
 const MeView = preload("res://game/me_view.gd")
 const Levels = preload("res://sim/levels.gd")
+const Weather = preload("res://sim/weather.gd")
 const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
 const T = Defs.Terrain
 
@@ -750,7 +751,8 @@ func _process(delta: float) -> void:
 		main.map_view.drag(Vector2(-40.0 * delta, 12.0 * delta))
 		if f >= 0.62 and main.map_view.ppt > 2.0:
 			main.map_view.zoom_at(main.map_view.size * 0.5, -1)
-	if sim.storm_t > 0:
+	var ht: Vector2i = sim.hero_tile()
+	if sim.storm_t > 0 or (sim.weather_on and Weather.stormy(Weather.cell_at(sim, ht.x, ht.y))):
 		_storm_frames += 1
 	_max_creatures = maxi(_max_creatures, sim.creatures.list.size())
 	_max_stalkers = maxi(_max_stalkers, sim.creatures.count(Defs.Creature.STALKER))

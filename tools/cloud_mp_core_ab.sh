@@ -185,9 +185,10 @@ git -C ../main_src rev-parse HEAD >"$OUT/base.sha"
 git -C "$LANE_DIR" rev-parse HEAD >"$OUT/lane.sha"
 echo "MPAB base sha $(cat "$OUT/base.sha") (BASE_REF=$BASE_REF)"
 echo "MPAB lane sha $(cat "$OUT/lane.sha") (LANE_REF=${LANE_REF:-this tree})"
-(cd "$LANE_DIR" && $G --headless --path . --import >/dev/null 2>&1) &
-(cd ../main_src && $G --headless --path . --import >/dev/null 2>&1) &
-wait
+bash tools/godot_import.sh "$G" "$LANE_DIR" &
+IMP=$!
+bash tools/godot_import.sh "$G" ../main_src || exit 1
+wait "$IMP" || exit 1
 COMMON="--warmup=$WARMUP --cit=$CIT"
 # One case on both sides at once; $1 = case, the rest = per-side args with SIDE in place of base|lane.
 both() {

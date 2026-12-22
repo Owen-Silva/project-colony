@@ -13,7 +13,7 @@ RUN=()
 if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
 	RUN=(xvfb-run -a -s "-screen 0 2560x1600x24")
 fi
-$G --headless --path . --import >v2_out/import_head.log 2>&1
+bash tools/godot_import.sh "$G" . v2_out/import_head.log || exit 1
 if [ "${AB:-0}" != "1" ]; then
 	for t in test_transport_views2 test_trade_view test_courier_view test_vessel_layer; do
 		echo "== tests $t"
@@ -34,7 +34,7 @@ git worktree add -q ../base_tree "$BASE" 2>v2_out/wt.err || { echo "V2AB base ch
 mkdir -p ../base_tree/tools/qa
 cp tools/qa/transport_views2_shots.gd ../base_tree/tools/qa/
 echo "V2AB base $(git -C ../base_tree log --oneline -1) head $(git log --oneline -1)"
-$G --headless --path ../base_tree --import >v2_out/import_base.log 2>&1
+bash tools/godot_import.sh "$G" ../base_tree v2_out/import_base.log || exit 1
 one() {   # side rep dir
 	local side=$1 rep=$2 dir=$3
 	timeout 600 "${RUN[@]}" $G --path "$dir" --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/transport_views2_shots.gd -- \

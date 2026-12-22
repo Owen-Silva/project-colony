@@ -43,8 +43,9 @@ GD
 	git worktree add --detach /tmp/coldbase "$COLD_DIGESTS" >/dev/null 2>&1 || { echo "COLD DIGESTS cannot check out $COLD_DIGESTS"; exit 1; }
 	cp _cold_digests.gd /tmp/coldbase/
 	OUT=$PWD/shots/cold
-	(cd /tmp/coldbase && $G --headless --path . --import >/dev/null 2>&1; $G --headless --path . -s _cold_digests.gd -- "$OUT/digests_base.txt" 2>&1 | grep -E "COLD|SCRIPT ERROR")
-	$G --headless --path . --import >/dev/null 2>&1
+	bash tools/godot_import.sh "$G" /tmp/coldbase || exit 1
+	(cd /tmp/coldbase && $G --headless --path . -s _cold_digests.gd -- "$OUT/digests_base.txt" 2>&1 | grep -E "COLD|SCRIPT ERROR")
+	bash tools/godot_import.sh "$G" . || exit 1
 	$G --headless --path . -s _cold_digests.gd -- "$OUT/digests_head.txt" 2>&1 | grep -E "COLD|SCRIPT ERROR"
 	rm -f _cold_digests.gd
 	awk 'NR==FNR { h[$1] = $2; nh++; next }
@@ -53,7 +54,7 @@ GD
 		"$OUT/digests_head.txt" "$OUT/digests_base.txt"
 	exit 0
 fi
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 ONLY=""
 if [ -n "${COLD_ONLY:-}" ]; then ONLY="--only=$COLD_ONLY"; fi
 $G --path . --resolution 1920x1080 --rendering-driver opengl3 -s tools/biomes_variants_cold.gd --no-title -- --out=shots/cold $ONLY 2>&1 | grep -E "COLD|SCRIPT ERROR" | head -120

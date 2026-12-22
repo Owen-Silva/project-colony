@@ -245,6 +245,8 @@ func check(op: String, t: Vector2i) -> String:
 	var old = _bind(army)
 	var r := _check(army, mem, pid, op, pt)
 	army.sim = old
+	if r == "" and op == "strike":   # lane pacts: no strike on a partner's town
+		r = ov.sim.relations.pact_refusal(ov.sim, pid, CommandsArmy.air_order(int(ov.sim.tick), sq, op, pt.x, pt.y))
 	return r
 
 func _check(army, mem: PackedInt32Array, pid: int, op: String, pt: Vector2i) -> String:

@@ -5,6 +5,8 @@ extends RefCounted
 ## Food 40% covered without them." That becomes: what they did, the need that drove it ("short of food", "no roof of
 ## its own", "the market is short of logs") and how it compared with the next best option ("far ahead of gathering
 ## logs by hand"). The exact scores stay in the hover only.
+## Lane play-fix: said the way a person would ("without them the family has 56% of its food", "Worth much more than
+## gathering food"), one sentence for the need and one for the comparison.
 ##
 ## The need comes from the line itself (its "Food N% covered" figure and the good the job makes) and, for building,
 ## from the family's own "plans a <kind>: <why>" line earlier in the log (else its live plan, else the kind's class).
@@ -12,7 +14,7 @@ extends RefCounted
 ##
 ## API: lines(reasons: Array, card: Dictionary, n) -> Array of [text, hover], NEWEST FIRST (reasons is oldest first, as
 ## UiApi.family().reasons gives it): a ["Day N", ""] row before each day's lines, then one row per reason (the time
-## of day in its hover: rows stay under ~78 chars, one line at 1280x720). Unknown formats pass
+## of day in its hover: a row wraps onto a second line at 1280x720 when it must). Unknown formats pass
 ## through with a capital letter.
 
 const DC = preload("res://sim/citizens/defs_cit.gd")
@@ -69,7 +71,7 @@ static func line(reasons: Array, i: int, card: Dictionary) -> Array:
 		var alt := w.get_string(5)
 		var sv := int(w.get_string(6))
 		var food := int(w.get_string(7))
-		text = "%s %s: %s; %s" % [who, _does(act), _need(act, food, reasons, i, card), _compare(bv, sv, alt)]
+		text = "%s %s: %s. %s." % [who, _does(act), _need(act, food, reasons, i, card), _compare(bv, sv, alt)]
 		scores = "\nScores (value a day to the family): %d, next best %d. Food %d%% covered without them." % [bv, sv, food]
 	else:
 		text = _other(body)
@@ -97,24 +99,24 @@ static func _doing(act: String) -> String:
 			return String(v[1]) + a.substr(String(v[0]).length())
 	return a
 
-## Plain comparison with the next best option (the friction rule is 15 %, so "level with" happens on a forced move).
+## Plain comparison with the next best option (the friction rule is 15 %, so "about the same" happens on a forced move).
 static func _compare(bv: int, sv: int, alt: String) -> String:
 	if alt == "rest" or sv <= 0:
-		return "nothing else paid" if bv > 0 else "nothing pays now"
+		return "No other work paid" if bv > 0 else "No work pays right now"
 	var d := _doing(alt)
 	if bv >= sv * 3:
-		return "far ahead of " + d
+		return "Worth far more than " + d
 	if bv * 2 >= sv * 3:
-		return "well ahead of " + d
+		return "Worth much more than " + d
 	if bv * 10 >= sv * 11:
-		return "ahead of " + d
-	return "level with " + d
+		return "Worth more than " + d
+	return "Worth about the same as " + d
 
 ## The need behind a work choice.
 static func _need(act: String, food: int, reasons: Array, i: int, card: Dictionary) -> String:
 	var a := _rx("act", "^(work their|build their|gather) (.+?)( by hand)?$").search(act)
 	if act == "join the works crew":
-		return _food_need(food) + ", paid in food"
+		return "the crew pays in food" + (", and " + _food_need(food, "that") if food < 100 else "")   # paid in public meals
 	if a == null:
 		return _food_need(food)
 	var verb := a.get_string(1)
@@ -129,12 +131,13 @@ static func _need(act: String, food: int, reasons: Array, i: int, card: Dictiona
 		r = int(DC.UNITS_DAY[obj][0])
 	return _good_need(r, food, reasons, i)
 
-static func _food_need(food: int) -> String:
+## The log's figure is the family's food WITHOUT this person's work (choices.gd), and the words say so.
+static func _food_need(food: int, without := "them") -> String:
 	if food < 50:
-		return "short of food"
+		return "without %s the family goes short of food" % without
 	if food < 100:
-		return "food %d%% covered" % food
-	return "food covered"
+		return "without %s the family has %d%% of its food" % [without, food]
+	return "the family has enough food"
 
 ## Why a good `r` (Defs.Res) is wanted, as of reason i.
 static func _good_need(r: int, food: int, reasons: Array, i: int) -> String:
@@ -142,14 +145,14 @@ static func _good_need(r: int, food: int, reasons: Array, i: int) -> String:
 		return _food_need(food)
 	var tier: int = int(DC.GOOD_TIER[r]) if r < DC.GOOD_TIER.size() else -1
 	if tier == DC.Tier.FOOD:
-		return "short of food" if food < 50 else ("food %d%% covered" % food if food < 100 else "food to sell")
+		return _food_need(food) if food < 100 else "food to sell"
 	var open := _open_plan(reasons, i)
 	if open != "" and tier == DC.Tier.SHELTER:
 		return "%s for their %s" % [Defs.RES_NAMES[r], _kind_name(open)]
 	if tier == DC.Tier.TOOLS:
-		return "wants tools"
+		return "the family wants tools"
 	if tier == DC.Tier.COMFORT:
-		return "wants comfort"
+		return "the family wants comforts"
 	return "%s to sell" % Defs.RES_NAMES[r]
 
 ## The kind of the family's project still open at reason i ("" if none): its newest "plans a K" with no later
@@ -233,7 +236,7 @@ static func _other(body: String) -> String:
 		return "%s #%s is resting: has everything it needs" % [m.get_string(1).capitalize(), m.get_string(2)]   # v024-simp item 14
 	m = _rx("waits", "^home waits: food only (\\d+)% covered").search(body)
 	if m != null:
-		return "Home waits: food comes first (only %s%% covered)" % m.get_string(1)
+		return "Their home waits: food comes first, and the family has only %s%% of it" % m.get_string(1)
 	m = _rx("plansl", "^plans a ([a-z_]+): (.*)$").search(body)
 	if m != null:
 		return "Plans a %s: %s" % [_kind_name(m.get_string(1)), plain_reason(m.get_string(2))]

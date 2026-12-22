@@ -16,5 +16,5 @@ if [ ! -x "$G" ]; then
 	chmod +x "$G"
 fi
 git log --oneline -1 2>/dev/null
-"$G" --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 "$G" --headless --path . -s tools/oceans_sweep.gd 2>&1 | grep -E "OCEANS|SCRIPT ERROR|ERROR|Error"

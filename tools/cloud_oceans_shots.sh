@@ -6,7 +6,7 @@
 # Judge by "OCEANSHOTS shots: N, errors: 0, no_coast: 0" (one per size).
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 IFS=, read -ra SIZES <<< "${RES:-1280x720,2560x1440}"
 first=1
 for res in "${SIZES[@]}"; do

@@ -12,13 +12,13 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 BASE=${BASE_SHA:-6c833f56}
 mkdir -p shots/base
 echo "BRSHOT head $(git log --oneline -1)"
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 timeout 1800 $G --path . --resolution 1920x1080 --rendering-driver opengl3 -s tools/biomes_shots.gd -- --no-title \
 	--out=shots --seeds="${SEEDS:-11,64,1}" 2>&1 | grep -E "BIOSHOT|SCRIPT ERROR|Parse Error" | head -150
 rm -rf ../base_tree
 git worktree add -q ../base_tree "$BASE" 2>shots/base/wt.err || { echo "BRSHOT base checkout failed: $(head -2 shots/base/wt.err)"; exit 1; }
 echo "BRSHOT base $(git -C ../base_tree log --oneline -1)"
-$G --headless --path ../base_tree --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" ../base_tree || exit 1
 timeout 900 $G --path ../base_tree --resolution 1920x1080 --rendering-driver opengl3 -s tools/biomes_shots.gd -- --no-title \
 	--out="$PWD/shots/base" --seeds="${BASE_SEEDS:-11,1}" 2>&1 | grep -E "BIOSHOT|SCRIPT ERROR|Parse Error" | head -80
 python3 - <<'EOF'

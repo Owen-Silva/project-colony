@@ -43,8 +43,9 @@ GD
 	git worktree add --detach /tmp/wetbase "$WET_DIGESTS" >/dev/null 2>&1 || { echo "WET DIGESTS cannot check out $WET_DIGESTS"; exit 1; }
 	cp _wet_digests.gd /tmp/wetbase/
 	OUT=$PWD/shots/wet
-	(cd /tmp/wetbase && $G --headless --path . --import >/dev/null 2>&1; $G --headless --path . -s _wet_digests.gd -- "$OUT/digests_base.txt" 2>&1 | grep -E "WET|SCRIPT ERROR")
-	$G --headless --path . --import >/dev/null 2>&1
+	bash tools/godot_import.sh "$G" /tmp/wetbase || exit 1
+	(cd /tmp/wetbase && $G --headless --path . -s _wet_digests.gd -- "$OUT/digests_base.txt" 2>&1 | grep -E "WET|SCRIPT ERROR")
+	bash tools/godot_import.sh "$G" . || exit 1
 	$G --headless --path . -s _wet_digests.gd -- "$OUT/digests_head.txt" 2>&1 | grep -E "WET|SCRIPT ERROR"
 	rm -f _wet_digests.gd
 	awk 'NR==FNR { h[$1] = $2; nh++; next }
@@ -53,7 +54,7 @@ GD
 		"$OUT/digests_head.txt" "$OUT/digests_base.txt"
 	exit 0
 fi
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 ONLY=""
 if [ -n "${WET_ONLY:-}" ]; then ONLY="--only=$WET_ONLY"; fi
 $G --path . --resolution 1920x1080 --rendering-driver opengl3 -s tools/biomes_variants_wet.gd --no-title -- --out=shots/wet $ONLY 2>&1 | grep -E "WET|SCRIPT ERROR" | head -120

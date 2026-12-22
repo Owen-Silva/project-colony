@@ -202,6 +202,7 @@ static func _build_citizens_town(sim) -> Dictionary:
 			c.building(id)["own"] = int(hids[fi])
 		c.debug_complete(id)
 		placed += 1
+	c.cit._rebuild_index()   # owners were written after the instant build had indexed each building as public (a load rebuilds it)
 	# 3. Jobs: each family staffs its own workplaces (adults in ascending id); the adults left over form the works
 	#    crew, which staffs the public buildings (set_workers only hands public jobs to the crew).
 	var busy := {}

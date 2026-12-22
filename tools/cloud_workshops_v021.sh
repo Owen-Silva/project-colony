@@ -13,7 +13,7 @@ git show "$BASE:game/art/recipes/industry.gd" > $OLD 2>/dev/null \
   || { git fetch -q --depth=1 origin "$BASE" && git show "$BASE:game/art/recipes/industry.gd" > $OLD; } \
   || curl -fsSL "https://raw.githubusercontent.com/Owen-Silva/project-colony/$BASE/game/art/recipes/industry.gd" -o $OLD
 echo "base industry.gd: $(wc -l < $OLD) lines from $BASE"
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=army_workshops_art $G --headless --path . -s tests/run_tests.gd > shots/workshops_tests.txt 2>&1
 grep -E "^(PASS|FAIL)|passed,|  \[|SCRIPT ERROR|Parse Error|^ +at: " shots/workshops_tests.txt | head -60
 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/workshops_v021_shots.gd -- --out=shots/workshops --base=res://$OLD > shots/workshops_log.txt 2>&1

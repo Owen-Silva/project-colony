@@ -14,7 +14,7 @@ echo "WVHASH base $(git -C ../base_tree log --oneline -1 | cut -c1-60) head $(gi
 for side in base head; do
 	dir=.
 	[ "$side" = "base" ] && dir=../base_tree
-	$G --headless --path "$dir" --import >/dev/null 2>&1
+	bash tools/godot_import.sh "$G" "$dir" || exit 1
 	COLONY_HASH_SEEDS=$SEEDS COLONY_HASH_TICKS=${TICKS:-40000} timeout 1500 $G --headless --path "$dir" -s tools/civlife_trade_hash.gd >wv_out/hash_$side.log 2>&1
 	grep "^HASH" wv_out/hash_$side.log >wv_out/hash_$side.txt
 	echo "== $side"; cat wv_out/hash_$side.txt

@@ -14,7 +14,7 @@ MID=${2:-}
 CONFIGS=${WF_CONFIGS:-"plain: hotplain:--hot hotstand:--hot,--stand=40 warmstand:--stand=40"}
 mkdir -p shots/wf
 git log --oneline -1
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 run() {   # tag flags...
 	local t=$1; shift
 	$G --path . --rendering-driver opengl3 --resolution 1280x720 --fixed-fps 60 -s tools/army_view_tool.gd --no-title -- \

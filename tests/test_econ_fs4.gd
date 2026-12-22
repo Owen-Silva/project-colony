@@ -10,6 +10,7 @@ extends RefCounted
 ##  6. The Overview's "GDP a year" waits for a whole economy year instead of scaling the first days up.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
 const PayT = preload("res://tests/test_econ_pay.gd")
 const Ov = preload("res://ui/econ/page_overview.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
@@ -109,6 +110,155 @@ func test_fs4_entry_on_charter_day(t) -> void:
 		e.hour(s)
 	print("FS4 charter entry day1 born=%d st=%d est_units=%d" % [int(en.born) - born0, int(en._st), want])
 	t.check(int(en._st) == 0, "the charter's founding rounds finish within the first day")
+
+## Lane econ-food: the staffing gate (blocked 3) holds founders back from a sector that cannot fill its posts, but not
+## from a food the shops run short of; a non-food sector stays held back however short its good is.
+func test_fs4_short_food_passes_the_staffing_gate(t) -> void:
+	var s = PayT._town_signed()
+	var e = s.colony.econ
+	if e == null or not e.chartered():
+		t.check(false, "the citizens town signs its charter")
+		return
+	var en = e.entry
+	var fm = e.firms
+	var food := int(en._sec_of[DE.good("food")])
+	var other := int(en._sec_of[DE.good("cloth")])
+	var fids: Array = []
+	for fid in fm.n:
+		if int(fm.status[fid]) == DE.FS_ACTIVE and fids.size() < 2:
+			fids.append(fid)
+	t.check(fids.size() == 2 and food >= 0 and other >= 0, "two working firms to staff thinly")
+	if fids.size() < 2:
+		return
+	# every firm of the two sectors out of the way, then one thinly staffed firm in each (1 of 4 posts)
+	for fid in fm.n:
+		if int(fm.kind[fid]) == food or int(fm.kind[fid]) == other:
+			fm.status[fid] = DE.FS_MOTHBALL
+	for i in 2:
+		var f: int = fids[i]
+		fm.status[f] = DE.FS_ACTIVE
+		fm.kind[f] = food if i == 0 else other
+		for c in DE.WORK_CLS:
+			fm.want_c[f * DE.CLS_COUNT + c] = 0
+			fm.workers_c[f * DE.CLS_COUNT + c] = 0
+		fm.want_c[f * DE.CLS_COUNT] = 4
+		fm.workers_c[f * DE.CLS_COUNT] = 1
+	for short_bp in [en.SHORT_SEEN_BP - 1, en.SHORT_SEEN_BP, 9000]:
+		e.market.short_bp[DE.good("food")] = short_bp
+		e.market.short_bp[DE.good("cloth")] = short_bp
+		en._scan(e)
+		var held: bool = short_bp < en.SHORT_SEEN_BP
+		t.check((int(en._unstaffed[food]) == 1) == held, "food %d bp short: thinly staffed foragers %s new founders" % [short_bp, "hold back" if held else "do not hold back"])
+		t.check(int(en._unstaffed[other]) == 1, "cloth %d bp short: the staffing gate still holds" % short_bp)
+
+## Lane econ-food: what a short food is made of (flour for bread, wheat for flour) passes the gate too, while it is
+## short itself; it does not when the shops have enough bread or enough flour.
+func test_fs4_short_food_inputs_pass_the_gate(t) -> void:
+	var s = PayT._town_signed()
+	var e = s.colony.econ
+	if e == null or not e.chartered():
+		t.check(false, "the citizens town signs its charter")
+		return
+	var en = e.entry
+	for row in [[9000, 9000, 9000, true, true], [9000, 9000, 0, true, false], [9000, 0, 9000, false, false],
+			[0, 9000, 9000, false, false]]:
+		e.market.short_bp[DE.good("bread")] = row[0]
+		e.market.short_bp[DE.good("flour")] = row[1]
+		e.market.short_bp[DE.good("wheat")] = row[2]
+		t.check(en.meal_short(e, DE.good("flour")) == row[3], "bread %d flour %d wheat %d short: flour" % row.slice(0, 3))
+		t.check(en.meal_short(e, DE.good("wheat")) == row[4], "bread %d flour %d wheat %d short: wheat" % row.slice(0, 3))
+	e.market.short_bp[DE.good("planks")] = 9000
+	t.check(not en.meal_short(e, DE.good("planks")), "planks are in no food")
+
+class _Store:
+	var meals := 0
+	func host():
+		return self
+	func econ_stock(r: int) -> int:
+		return meals if r == Defs.Res.FOOD else 0
+	func population() -> int:
+		return 50
+
+## Lane econ-food: the food warning comes while there is food left, once per shortage, with the numbers and what to do.
+func test_fs4_food_warning_days_ahead(t) -> void:
+	var s = PayT._town_signed()
+	var e = s.colony.econ
+	if e == null or not e.chartered():
+		t.check(false, "the citizens town signs its charter")
+		return
+	var n = e.news
+	n.food_r = PackedInt64Array()
+	n.food_low = 0
+	var st := _Store.new()
+	var said: Array = []
+	# steady, a slow fall (10+ days left), a fast fall, empty, back up, a fast fall again
+	var path := [600, 600, 580, 560, 460, 340, 200, 60, 0, 0, 40, 90, 140, 200, 120, 40]
+	for i in path.size():
+		var q: int = n.seq()
+		st.meals = path[i]
+		n._food_watch(st)
+		for it in n.since(q):
+			if int(it.kind) == DE.NewsKind.FOOD_LOW:
+				said.append([i, String(it.text)])
+	t.check(said.size() == 2 and int(said[0][0]) == 5 and int(said[1][0]) == 15, "warned at 340 meals and again in the second shortage: %s" % str(said))
+	t.check(not said.is_empty() and String(said[0][1]) == "Food is running out: 340 meals left, 3 days' worth. Add Works crew places (Government, G): free crew gather food.",
+		"the warning's words: %s" % str(said))
+	n.food_low = 1
+	var back = n.get_script().new()
+	back.from_dict(n.to_dict())
+	t.check(back.food_low == 1 and back.food_r == n.food_r, "the watch survives a save")
+	t.check(EUI.is_big({"kind": DE.NewsKind.FOOD_LOW}), "the warning is a toast")
+
+## Lane econ-food: after the charter people out of work gather food by hand while the public store holds under 4 meals
+## a person (host_colony.hungry_hands): one grown-up per ECON_SCALE unemployed. They still count as idle, so a firm or
+## the works crew hires them away; employed again, or with 8 meals a person in store, they stop.
+func test_fs4_hungry_town_gathers(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var e = c.econ
+	if e == null or not e.chartered():
+		t.check(false, "the citizens town signs its charter")
+		return
+	var hs = e.households
+	var host = c.cit_host
+	var idle0: int = host.cit_idle_adults().size()
+	var had := {}                          # what the idle grown-ups were doing when the charter was signed
+	for id in host.cit_idle_adults():
+		var j := int(c.agent(int(id)).job)
+		had[j] = int(had.get(j, 0)) + 1
+		c.cit.set_job(int(id), DC.Job.NONE, 0)
+	print("FS4 hungry jobs at the charter %s (none %d, commons %d), dry marks %s" % [had, DC.Job.NONE, DC.Job.COMMONS, c.cit._dry])
+	c.cit._dry = {}                        # berries in reach of every family
+	for k in DE.WORK_CLS:
+		hs.emp_c[k] = hs.lf_c[k]
+	hs.emp_c[0] = int(hs.lf_c[0]) - 2 * host.ECON_SCALE    # work for all but two people
+	for r in Defs.FOOD_EAT_ORDER:
+		c.cit.pub[int(r)] = 0
+	host.hungry_hands()
+	var on := _gatherers(c)
+	print("FS4 hungry idle %d lf %d emp %d gather %s" % [idle0, int(hs.lf_c[0]), int(hs.emp_c[0]), on])
+	t.check(idle0 >= 2 and on.size() == 2, "an empty store sends the two people out of work to gather (idle %d, sent %s)" % [idle0, on])
+	for id in on:
+		t.check(host._firm_idle(c.agent(int(id))), "a gatherer can still be hired (#%d)" % int(id))
+	host.hungry_hands()
+	t.check(_gatherers(c) == on, "the next day sends nobody more")
+	hs.emp_c[0] = hs.lf_c[0]
+	host.hungry_hands()
+	t.check(_gatherers(c).is_empty(), "with work for everybody they stop")
+	hs.emp_c[0] = int(hs.lf_c[0]) - 2 * host.ECON_SCALE
+	host.hungry_hands()
+	t.check(_gatherers(c).size() == 2, "out of work again: they gather again")
+	c.cit.pub[Defs.Res.FOOD] = int(c.population()) * 8
+	host.hungry_hands()
+	t.check(_gatherers(c).is_empty(), "with 8 meals a person in store they stop")
+	t.check(DC.COMMONS_PCT < 100, "gathering by hand makes less than a forager's job (%d%%)" % DC.COMMONS_PCT)
+
+static func _gatherers(c) -> Array:
+	var out: Array = []
+	for a in c.agents:
+		if int(a.get("hg", 0)) == 1 and int(a.job) == DC.Job.COMMONS:
+			out.append(int(a.id))
+	return out
 
 ## 4. One source per firm building: after the charter a handover firm's building outside the food chain rests (its
 ## people stand at their posts; the economy's firm makes the goods), so nothing it would make reaches the public store

@@ -18,6 +18,7 @@ extends SceneTree
 ##   worst_ms = slowest frame. The first WARM seconds are not recorded.
 ## Lines:
 ##   LOOKBENCH <scenario> fps_avg=<f> low1_fps=<f> worst_ms=<f> frames=<n>
+##   LOOKBENCH map zoom_ms z<ppt>=<mean frame ms> ...   (map only: where the cost is)
 ##   LOOKBENCH art build_ms=<f> atlas_bytes=<n> atlas=<w>x<h> sprites=<n>   (the art set this process built; bytes =
 ##            the CPU atlas image incl. mipmaps = the VRAM the atlas takes)
 ##   LOOKBENCH END <scenario> errors=<n>   (engine + script errors while it ran; a missing END = it crashed / hung)
@@ -69,8 +70,8 @@ func _initialize() -> void:
 			seconds = maxf(10.0, a.trim_prefix("--bench=").to_float())
 	if OS.get_environment("LB_POP") != "":
 		pop = maxi(10, OS.get_environment("LB_POP").to_int())
-	if not scenario in ["town", "s3", "bigtown", "map", "amb"]:
-		print("LOOKBENCH bad scenario %s (town s3 bigtown map amb)" % scenario)
+	if not scenario in ["town", "s3", "bigtown", "map", "amb", "wx"]:
+		print("LOOKBENCH bad scenario %s (town s3 bigtown map amb wx)" % scenario)
 		quit(2)
 		return
 	var bench_args := false
@@ -102,6 +103,8 @@ func _process(_d: float) -> bool:
 			_bigtown_setup(s)
 		elif scenario == "amb":
 			_amb_setup(s)
+		elif scenario == "wx":
+			_wx_setup(s)
 		else:
 			_map_setup(s)
 		_phase = 1
@@ -117,7 +120,10 @@ func _process(_d: float) -> bool:
 		quit()
 		return false
 	_rec.append(dt)
-	if scenario == "bigtown" or scenario == "amb":
+	if _map_z != "":                   # dt = the frame just drawn, at the zoom set in the step before
+		_zoom_ms[_map_z] = _zoom_ms.get(_map_z, 0.0) + dt
+		_zoom_n[_map_z] = _zoom_n.get(_map_z, 0) + 1
+	if scenario == "bigtown" or scenario == "amb" or scenario == "wx":
 		var z := 1.0 if f < 0.5 else 0.5
 		if main.zoom != z:
 			main._set_zoom(z)
@@ -133,6 +139,11 @@ func _finalize() -> void:
 		print("LOOKBENCH %s missing (no frame numbers)" % scenario)
 	else:
 		print("LOOKBENCH %s fps_avg=%.2f low1_fps=%.2f worst_ms=%.2f frames=%d" % [scenario, r.fps_avg, r.low1_fps, r.worst_ms, r.frames])
+	if not _zoom_ms.is_empty():
+		var zl := "LOOKBENCH map zoom_ms"
+		for z: String in _zoom_ms:
+			zl += " %s=%.2f" % [z, _zoom_ms[z] / _zoom_n[z]]
+		print(zl)
 	var Art = load("res://game/art/art.gd")
 	var art = Art._cached
 	if art != null and art.atlas_image != null:
@@ -249,6 +260,9 @@ func _place(c, kind: String) -> int:
 
 var _map_home := Vector2.ZERO
 var _map_zi := -1
+var _map_z := ""                   # its label: z<ppt> (z0.5, z1, z2 ..)
+var _zoom_ms := {}                 # map zoom label -> summed frame ms, and the frame count
+var _zoom_n := {}
 
 func _map_setup(s) -> void:
 	_sid = _near_sid(s)
@@ -273,6 +287,7 @@ func _map_step(_s, f: float) -> void:
 	var zi := clampi(int(f * nz), 0, nz - 1)
 	if zi != _map_zi:
 		_map_zi = zi
+		_map_z = ("z%.1f" % mv.ZOOMS[zi]).trim_suffix(".0")
 		mv.set_zoom_index(zi)
 	var vs: Vector2 = mv.get_viewport_rect().size
 	var span := 1.5 * vs.x / float(mv.ZOOMS[zi])
@@ -351,6 +366,26 @@ func _amb_setup(s) -> void:
 		if a.begins_with("--amb="):
 			amb = a.trim_prefix("--amb=")
 	print("LOOKBENCH amb setup coast=%s water=%s fires=%d camera=%s day_time=%d amb=%s" % [land, water, fires, cam, s.day_time, amb])
+
+## Lane sun-l5: weather on screen at noon by home (paused, so the same frame every run). --lbwx=<kind>: clear = no
+## storm; anything else = today's storm (storm_t) on both sides, and on a tree with game/weather_view.gd that kind
+## forced on screen (WeatherView.force), so base = today's rain and lane = the kind.
+func _wx_setup(s) -> void:
+	var kind := "rain"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--lbwx="):
+			kind = a.trim_prefix("--lbwx=")
+	_hero_to(s, s.colony.home + Vector2i(2, 2))
+	main.set_hand("")
+	s.day_time = Defs.NIGHT_START / 2
+	s.storm_t = 0 if kind == "clear" else 1000000
+	var forced := false
+	if kind != "clear" and ResourceLoader.exists("res://game/weather_view.gd"):
+		load("res://game/weather_view.gd").set("force", kind)
+		forced = true
+	s.paused = true
+	main._set_zoom(1.0)
+	print("LOOKBENCH wx setup kind=%s storm_t=%d forced=%s day_time=%d" % [kind, s.storm_t, forced, s.day_time])
 
 ## Keep one flock crossing (lane only) and print what is drawn once at 1x and once at 0.5x zoom.
 func _amb_step(f: float) -> void:

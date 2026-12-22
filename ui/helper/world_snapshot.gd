@@ -29,6 +29,10 @@ const CitHost = preload("res://sim/citizens/host_colony.gd")
 const CitWhy = preload("res://ui/cit_why.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
+const Sun = preload("res://sim/sun.gd")
+const Weather = preload("res://sim/weather.gd")
+const WD = preload("res://sim/weather_defs.gd")
+const WeatherChip = preload("res://ui/weather_chip.gd")
 const Charter = preload("res://sim/charter.gd")
 const ArmyDefs = preload("res://sim/army/army_defs.gd")
 const Letters = preload("res://sim/letters.gd")
@@ -77,10 +81,16 @@ class Events:
 		if sid != sim_id:
 			clear()
 			sim_id = sid
+		var day := int(sim.day)
+		var lt := int(sim.day_time)
+		if sim.sun_on:                     # the clock my HUD shows now: local time where my hero stands
+			var hx: int = (sim.hero_tile() if me == 0 else sim.hero_tile_for(me)).x
+			day = Sun.local_day(day, lt, hx)
+			lt = sim.local_time_at(hx)
 		for i in sim.events.size():
 			if MeView.event_is_mine(sim, i, me):
 				# One line each, capped: messages can carry player-typed names.
-				push(int(sim.day), int(sim.day_time),
+				push(day, lt,
 						String(sim.events[i]).replace("\n", " ").replace("\r", " ").replace("\t", " ").substr(0, EVENT_CHARS))
 
 	## Oldest first.
@@ -179,14 +189,30 @@ func header(ctx: Dictionary) -> Dictionary:
 	var lines: Array = ["== Game (read-only facts from the player's game) =="]
 	lines.append("Version %s. Mode: %s%s." % [String(ProjectSettings.get_setting("application/config/version", "?")),
 		String(ctx.get("mode", "solo")), (", %d players" % sim.players.size()) if MeView.is_mp(sim) else ""])
-	lines.append("%s (%s)%s. %s. Difficulty %s." % [SurvivalHud.clock_text(int(sim.day), int(sim.day_time)),
-		"night" if sim.is_night() else "day", ", storm" if int(sim.get("storm_t")) > 0 else "",
+	var at: Vector2i = sim.hero_tile() if me == 0 else sim.hero_tile_for(me)   # lane sun-l6: the clock, night and weather where the player stands
+	var night: bool = sim.is_night_at(at.x) if sim.sun_on else sim.is_night()
+	var sky := ", storm" if int(sim.get("storm_t")) > 0 else ""
+	if sim.weather_on:
+		sky = _sky(sim, at)
+	lines.append("%s (%s)%s. %s. Difficulty %s." % [SurvivalHud.clock_at(sim, at.x) + (" local time" if sim.sun_on else ""),
+		"night" if night else "day", sky,
 		"PAUSED" if sim.paused else "Speed %dx" % int(sim.speed),
 		_pick(Defs.DIFFICULTY_NAMES, int(sim.difficulty))])
 	lines.append("Stage %d (inferred)%s." % [_stage(c, ctx), ", citizens (self-running families) on" if UiApi.on(sim) and Contract.me(sim) == me else ""])
 	if MeView.is_mp(sim):
 		lines.append("I am %s." % _q(MeView.label(sim, me)))
 	return {"lines": lines, "prio": 0}
+
+## ", light rain here" / ", clear, Storm in 40 s, from the west" where the player stands (weather_on worlds): the chip's words.
+static func _sky(sim, at: Vector2i) -> String:
+	var b := Weather.cell_at(sim, at.x, at.y)
+	var out := ", clear"
+	if (b & 7) != Weather.CLEAR:
+		out = ", %s %s here" % [WeatherChip.LEVEL_NAMES[(b >> 3) & 3], WD.KIND_NAMES[b & 7]]
+	var st := WeatherChip.look(sim, at.x, at.y)
+	if int(st.mode) == WeatherChip.COMING:
+		out += ", " + WeatherChip.line(st, int(sim.speed))
+	return out
 
 func colony(ctx: Dictionary) -> Dictionary:
 	var sim = ctx.sim

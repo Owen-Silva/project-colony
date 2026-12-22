@@ -8,7 +8,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p cit_proof
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 git log --oneline -1
 $G --headless --path . -s tools/enclosed_bench.gd -- --seeds=1-3 --mins=0,10,30 --r=12 >cit_proof/encl.log 2>&1
 grep -E "SCRIPT ERROR|^ENCB (total|DIFF)" cit_proof/encl.log | head -8

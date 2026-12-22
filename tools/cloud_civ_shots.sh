@@ -8,7 +8,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 echo "== civ layer perf (headless)"
 for i in 1 2; do   # twice: the steady numbers move between runs on a shared runner
 	$G --headless --path . -s tools/civ_shots.gd -- --perf 2>&1 | grep -E "CIVPERF|SCRIPT ERROR|^ERROR" | head -40

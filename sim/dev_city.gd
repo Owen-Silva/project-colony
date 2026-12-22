@@ -143,6 +143,7 @@ static func setup_new(sim, families: int = FAMILIES, run_econ: bool = true) -> D
 		c.debug_complete(id)
 		out.placed = int(out.placed) + 1
 	out.ms["people"] = Time.get_ticks_msec() - t1
+	c.cit._rebuild_index()   # owners were written after the instant build had indexed each building as public (a load rebuilds it)
 	# 4. Jobs (as the Developed town): families staff their own workplaces, the rest form the works crew.
 	var busy := {}
 	for b in c.buildings:
@@ -345,6 +346,9 @@ static func _stock_to(sim, want: Array, plenty: bool) -> void:
 		if int(cit._mk_state) != 0:     # a market day's escrow counts too (as check_ledger)
 			for i in cit._mk_ids.size():
 				led += int(cit._mk_escrow[i * DC.RES + r])
+		# Lane econ-food: only the public share can shrink. After the charter the families own the food they bought
+		# (Citizens.pantry_add); it stays theirs and in store.
+		to = maxi(to, led - int(cit.pub[r]))
 		if to > led:
 			cit.deposit(0, r, to - led)
 		elif to < led:

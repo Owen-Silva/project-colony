@@ -228,9 +228,10 @@ func _market(s: Dictionary) -> void:
 	for v in st:
 		if int(v) >= 0 and int(v) < cnt.size():
 			cnt[int(v)] += 1
-	_put(jm.firms, "Companies %d" % int(cnt[DE.FS_ACTIVE]),
-		"%d active, %d building, %d mothballed, %d in distress, %d liquidating." % [cnt[DE.FS_ACTIVE], cnt[DE.FS_BUILDING],
-			cnt[DE.FS_MOTHBALL], cnt[DE.FS_DISTRESS], cnt[DE.FS_LIQUIDATING]])
+	# lane ui-words: the number counts the rows of the table below (_rows lists every firm that is not FS_FREE)
+	_put(jm.firms, "Companies %d" % firm_rows(f).size(),
+		"Every company in the list below: %d open for business, %d still building, %d shut for now, %d short of money, %d closing down." % [
+			cnt[DE.FS_ACTIVE], cnt[DE.FS_BUILDING], cnt[DE.FS_MOTHBALL], cnt[DE.FS_DISTRESS], cnt[DE.FS_LIQUIDATING]])
 	_put(jm.wage, "Wages a day: labour %s, skilled %s, professional %s" % [_coins(_at(w, 0)), _coins(_at(w, 1)), _coins(_at(w, 2))],
 		"The market wage companies pay to hire, by class (moves with vacancies and unemployment).\nPublic wage: %s." % _wages(pw))
 	_put(jm.flow, "Hires %s a week, quits %s" % [EUI.num(_sum(lab.get("hire_w", []))), EUI.num(_sum(lab.get("quit_w", [])))],
@@ -329,6 +330,14 @@ func _name(f: Dictionary, i: int) -> String:
 		return String(names[i])
 	return "%s #%d" % [EUI.sector_name(_col(f, "kind", i)), _col(f, "fid", i)]
 
+## The table's companies (indexes into the firms columns): every slot in use. The header counts the same list.
+static func firm_rows(f: Dictionary) -> Array:
+	var out: Array = []
+	for i in f.get("fid", []).size():
+		if _col(f, "status", i) != DE.FS_FREE:
+			out.append(i)
+	return out
+
 func _rows() -> void:
 	if rows_box == null:
 		return
@@ -337,12 +346,10 @@ func _rows() -> void:
 	_group = ButtonGroup.new()
 	var f: Dictionary = snap.get("firms", {})
 	var fids = f.get("fid", [])
-	var order: Array = []
+	var order := firm_rows(f)
 	var keys := {}
-	for i in fids.size():
-		if _col(f, "status", i) != DE.FS_FREE:
-			order.append(i)
-			keys[i] = _key(f, i)
+	for i in order:
+		keys[i] = _key(f, i)
 	var desc := sort_desc
 	order.sort_custom(func(a, b):
 		if keys[a] == keys[b]:

@@ -9,6 +9,8 @@ extends RefCounted
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
+const Weather = preload("res://sim/weather.gd")
+const WD = preload("res://sim/weather_defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Families = preload("res://sim/families.gd")
@@ -175,6 +177,42 @@ func test_work_day_scales_citizens_output(t) -> void:
 	t.check(o.colony.cit_host == null, "a citizens-off world has no work-day hook (old colonies unchanged)")
 
 # --- Night work: fires ------------------------------------------------------------------------------------------
+
+## wave-b: with live weather the law asks for THIS colony's storm (here or due within the storm call), not the old
+## world-wide storm clock.
+func test_fires_with_live_weather(t) -> void:
+	var s = _world(SEED, Defs.Difficulty.CHILL)
+	var c = s.colony
+	var host = c.cit_host
+	var fire := _place(s, "campfire", c.home, 3, 20)
+	var lit: int = _place(s, "farm", _at(s, fire), 2, Defs.WARM_RADIUS) if fire > 0 else 0
+	var ws := _workers(s)
+	if lit == 0 or ws.is_empty():
+		t.check(false, "setup: fire %d, lit farm %d, workers %d" % [fire, lit, ws.size()])
+		return
+	var a = c.agent(ws[0])
+	a.b = lit
+	a.task = {"k": "build", "s": "go", "b": lit}
+	t.check(_law(s, "night_work", "fires") == "", "night work fires accepted")
+	s._wx_start(false)
+	c.storm_now = false
+	var seen := {"none": 0, "due": 0, "far": 0, "here": 0}
+	var bad := 0
+	var t0: int = s.tick - posmod(s.tick, WD.REFRESH)
+	for i in 4000:
+		s.tick = t0 + i * 300
+		Weather.refresh(s)
+		var e := Weather.storm_eta(s, c.home.x, c.home.y)
+		var k := "none" if e < 0 else ("here" if e == 0 else ("due" if e <= Defs.STORM_CALL else "far"))
+		if int(seen[k]) >= 3:
+			continue
+		seen[k] += 1
+		if host.works_late(a) != (k == "none" or k == "far"):
+			bad += 1
+		if int(seen.none) >= 3 and int(seen.due) >= 3 and int(seen.far) >= 3 and int(seen.here) >= 3:
+			break
+	t.check(bad == 0 and int(seen.none) > 0 and int(seen.due) > 0 and int(seen.far) > 0 and int(seen.here) > 0,
+		"live weather: works on under a clear sky, not in this colony's storm or its warning (%d wrong, seen %s)" % [bad, seen])
 
 func test_fires_lit_worker_works_unlit_shelters(t) -> void:
 	var s = _world(SEED, Defs.Difficulty.HARD)

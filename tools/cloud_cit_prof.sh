@@ -11,7 +11,7 @@ MIN=${MINUTES:-30}
 STUB_REPS=${STUB_REPS:-2}
 OFF=${OFF:-1}
 mkdir -p cit_prof
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 git log --oneline -1
 for r in $(seq 1 "$STUB_REPS"); do
 	$G --headless --path . -s tools/citizens_sim.gd -- --seed=1 --minutes=60 --top=8 >cit_prof/stub$r.log 2>&1

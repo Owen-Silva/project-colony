@@ -50,6 +50,8 @@ const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.5)   # a locked tile's icon + name
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" in the tooltip (palette CLOTH_RED[1], dark on the cream)
 const COST_TEXT := Color("#4a3b2c")  # the build dock's cost colour: the citizens "who builds this" tooltip line
 const MORE_NOTE := "Bridges, docks, harbours and outposts are in Build mode (key 1), same buttons."
+## With citizens on the second line is CIT_NOTE, so the first says both how to place and where docks are (play-fix 3).
+const MORE_NOTE_CIT := "Click a building, click to place it" + SEP + "Bridges, docks, outposts: Build mode (key 1)"
 const CIT_NOTE := "Everything you place is public. Families build the crest-marked kinds for themselves."
 const CIT_TIP := {
 	"private": "Families build these for themselves: theirs are private, the government can't use them.\nYours would be public: built by the works crew or the hero from public stock.",
@@ -104,6 +106,7 @@ var _modern := {}                # lane v021-simp-build: workshop id -> true for
 var _mines_n := -1               # landmines in the armoury the landmine tile's lock was computed for
 var _fit_k := 0                  # the ui scale fit_to last sized the panel for (the scroll's px size follows it)
 var _cit_on := false             # citizens on in the shown sim (the note, tags and tooltip line follow it)
+var _hint: Label                 # header line 1 with citizens off: how to place (on: MORE_NOTE_CIT says it shorter)
 var _cit_note: Label             # the header's citizens note (hidden with citizens off: the header keeps its size)
 var _cit_key: Control            # lane pub-priv: the Public / Family chip key beside the title (made on first citizens on)
 var _cit_tags := {}              # id -> its tile's crest chip (family-built kinds; made on first citizens on)
@@ -156,9 +159,9 @@ func _init() -> void:
 	var hint_col := VBoxContainer.new()        # the hint, and under it the citizens note (two 1x lines = the title's height)
 	GameTheme.set_sep(hint_col, 0)
 	top.add_child(hint_col)
-	var hint := _label(hint_col, "Click a building to hold it" + SEP + "Click to place, right-click to drop" + SEP + "1, E or Esc closes", 14)
-	hint.modulate = Color(1, 1, 1, 0.75)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_hint = _label(hint_col, "Click a building to hold it" + SEP + "Click to place, right-click to drop" + SEP + "1, E or Esc closes", 14)
+	_hint.modulate = Color(1, 1, 1, 0.75)
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	# Lane fs-int (f): the bridges, the ports (dock, harbour) and the outpost live in Build mode's list only (an 8th
 	# block breaks the unscrolled fit, and so did this note in the side column), so the header's second line says where.
 	more_note = _label(hint_col, MORE_NOTE, 14)
@@ -491,7 +494,8 @@ func _apply_cit(sim) -> void:
 	if on and _cit_key == null:
 		_make_cit_marks()
 	_cit_note.visible = on
-	more_note.visible = not on   # one second header line: the header keeps its height (test_cit_picker on_fits)
+	_hint.visible = not on       # two header lines either way: the header keeps its height (test_cit_picker on_fits)
+	more_note.text = MORE_NOTE_CIT if on else MORE_NOTE
 	if _cit_key != null:
 		_cit_key.visible = on
 	for id in _cit_tags:

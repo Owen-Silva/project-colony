@@ -1,0 +1,114 @@
+extends RefCounted
+## The space map's rules (ui/space_map.gd): what it shows is only what `known` holds, and an unscanned star or world
+## gives away nothing (words, disc size, picture, counts). The real clicks, wheel and keys: tools/qa/space_map_qa.gd.
+
+const SpaceMap = preload("res://ui/space_map.gd")
+const Art = preload("res://ui/space_map_art.gd")
+const Galaxy = preload("res://sim/space/galaxy.gd")
+
+const NOTHING := {"systems": {}, "bodies": {}}
+const AREA := Vector2(420, 240)
+
+func _charted(sys: int) -> Dictionary:
+	return {"systems": {sys: true}, "bodies": {}}
+
+func _all(g: Galaxy) -> Dictionary:
+	var k := {"systems": {}, "bodies": {}}
+	for sys in g.size:
+		k.systems[sys] = true
+		for id in g.body_ids(sys):
+			k.bodies[id] = true
+	return k
+
+func test_space_map_unscanned_leaks_nothing(t) -> void:
+	var g := Galaxy.new(777, 100)
+	var star := {}
+	var looks := {}
+	for sys in range(1, g.size):
+		star[str(SpaceMap.system_card(g, NOTHING, sys))] = true
+		t.check(SpaceMap.shown_bodies(g, NOTHING, sys).is_empty(), "system %d shows worlds before anything is known" % sys)
+		var k := _charted(sys)
+		var s := g.system(sys)
+		t.check(SpaceMap.shown_bodies(g, k, sys).size() == s.planets, "system %d: a charted star shows its planets, no moons" % sys)
+		var c := str(SpaceMap.system_card(g, k, sys))
+		if s.bodies != s.planets and s.bodies > 12:
+			t.check(not c.contains(str(s.bodies)), "system %d: the card gives the number of worlds away: %s" % [sys, c])
+		for id in SpaceMap.shown_bodies(g, k, sys):
+			looks[str(SpaceMap.body_card(g, k, id, "Home"))] = true
+		for it in SpaceMap.system_layout(g, k, sys, AREA):
+			looks["r%d" % it.r] = true
+	t.check(star.size() == 1, "every unknown star has the same card (got %d)" % star.size())
+	t.check(looks.size() == 2, "every unscanned planet has the same card and the same disc size: %s" % [looks.keys()])
+	t.check(Art.unknown(6) == Art.unknown(6), "one picture for all of them")
+
+func test_space_map_known_worlds_only(t) -> void:
+	var g := Galaxy.new(1, 100)
+	var id := -1                       # a planet with moons, outside home
+	for sys in range(1, g.size):
+		for b in g.body_ids(sys):
+			if id < 0 and g.body(b).moons >= 2:
+				id = b
+	var sys := Galaxy.system_of(id)
+	var k := {"systems": {}, "bodies": {id: true}}
+	t.check(SpaceMap.shown_bodies(g, k, sys) == PackedInt32Array([id]), "an uncharted star shows just the scanned world")
+	var c := SpaceMap.system_card(g, k, sys)
+	t.check(c.title == g.system_name(sys) and c.sub == SpaceMap.NOT_SCANNED, "its name is earned with the world, its class is not: %s" % [c])
+	k.systems[sys] = true
+	var shown := SpaceMap.shown_bodies(g, k, sys)
+	t.check(shown.size() == int(g.system(sys).planets) + int(g.body(id).moons), "charted: all planets and the scanned one's moons")
+	for m in g.moon_ids(id):
+		t.check(SpaceMap.body_card(g, k, m).title == SpaceMap.UNKNOWN_MOON, "its moons still wait for a scan")
+	var moon: int = g.moon_ids(id)[1]
+	var mk := {"systems": {sys: true}, "bodies": {moon: true}}
+	t.check(SpaceMap.shown_bodies(g, mk, sys).size() == int(g.system(sys).planets) + 1, "a scanned moon shows, its sisters do not")
+	t.check(str(SpaceMap.body_card(g, mk, moon).lines).contains(SpaceMap.UNKNOWN_PLANET), "the moon's planet stays unnamed")
+	var full := SpaceMap.body_card(g, k, id)
+	t.check(full.title == g.body_name(id) and full.sub == Galaxy.KIND_TEXT[g.body(id).kind], "a scanned world has its name and kind")
+	t.check(SpaceMap.body_card(g, NOTHING, 0, "Tessa").title == "Tessa", "home is always known, under the player's own name")
+
+func test_space_map_layout_fits(t) -> void:
+	for seed_n in [1, 777]:
+		var g := Galaxy.new(seed_n, 100)
+		var k := _all(g)
+		var half := AREA * 0.5
+		var out := 0
+		var touch := 0
+		var cut := 0
+		for sys in g.size:
+			var items := SpaceMap.system_layout(g, k, sys, AREA)
+			t.check(items.size() == g.system(sys).bodies, "system %d: all worlds are placed" % sys)
+			for i in items.size():
+				var p: Vector2 = items[i].pos
+				var r: float = items[i].r
+				if absf(p.x) + r + 1 > half.x or absf(p.y) + r + 1 > half.y:
+					out += 1
+				if int(g.body(items[i].id).rings) == 1 and p.x + r * Art.RING_OUT + 1 > half.x:
+					cut += 1
+				for j in i:
+					if p.distance_to(items[j].pos) < r + float(items[j].r) + 1.0:
+						touch += 1
+		t.check(out == 0, "seed %d: %d worlds stick out of the map" % [seed_n, out])
+		t.check(cut == 0, "seed %d: %d rings are cut off at the edge" % [seed_n, cut])
+		t.check(touch == 0, "seed %d: %d pairs of worlds touch" % [seed_n, touch])
+	for size in Galaxy.SIZES:
+		for it in SpaceMap.galaxy_layout(Galaxy.new(5, size), AREA):
+			t.check(absf(it.pos.x) < AREA.x * 0.5 - 6 and absf(it.pos.y) < AREA.y * 0.5 - 6, "size %d: star %d is on the map" % [size, it.id])
+
+func scene_test_space_map_levels(t) -> void:
+	var m := SpaceMap.new()
+	t.root.add_child(m)
+	var shut := [0]
+	m.closed.connect(func(): shut[0] += 1)
+	var g := Galaxy.new(777, 100)
+	m.open(g, _all(g), "Tessa")
+	t.check(m.is_open() and m.level_system == -1, "opens on the galaxy")
+	m.open_system(0)
+	t.check(m.level_system == 0 and m.selected == 0, "the home system opens with the home planet picked")
+	t.check(m.card_title.text == "Tessa", "card title: %s" % m.card_title.text)
+	m.set_known(NOTHING)
+	t.check(m.level_system == 0 and m.is_open(), "new knowledge keeps the level")
+	m.back()
+	t.check(m.level_system == -1 and m.selected == 0 and shut[0] == 0, "back: the galaxy, home star still picked")
+	m.back()
+	t.check(not m.is_open() and shut[0] == 1, "back again closes it, once")
+	m.free()

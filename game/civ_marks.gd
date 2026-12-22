@@ -29,6 +29,7 @@ const Explore = preload("res://sim/explore.gd")
 const P = preload("res://game/art/palette.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const MeView = preload("res://game/me_view.gd")
+const Contract = preload("res://ui/contract.gd")   # lane ui-words: civ_title
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
 const META := &"civ_marks"
@@ -193,9 +194,12 @@ func list() -> Array:
 
 ## The note for one mark: name and people, what was seen, when. Never live info for a site out of sight.
 static func note(sim, m: Dictionary) -> String:
-	var head := "%s (%s)" % [m.name, m.civ_name]
+	var who := Contract.civ_title(sim, int(m.civ))
+	if who == Contract.FAR_NATION:
+		who = who.to_lower()
+	var head := "%s (%s)" % [m.name, who]
 	if m.capital:
-		head = "%s, capital of %s" % [m.name, m.civ_name]
+		head = "%s, capital of %s" % [m.name, who]
 	if not m.known:
 		return "%s\nNot seen since this world was loaded" % head
 	var what: String
@@ -208,10 +212,12 @@ static func note(sim, m: Dictionary) -> String:
 	var when := "In sight now" if m.live else "Last seen %s" % seen_text(sim, int(m.seen))
 	return "%s\n%s\n%s" % [head, what, when]
 
-## "Day 3  14:20" of a past tick (as the Trade screen's deal times).
+## "Day 3  14:20" of a past tick (as the Trade screen's deal times: my home's local time while the sun is on).
 static func seen_text(sim, tick: int) -> String:
 	var now := (int(sim.day) - 1) * Defs.DAY_TICKS + int(sim.day_time)
 	var a := maxi(0, now - (int(sim.tick) - tick))
+	if sim.sun_on:
+		return load("res://ui/survival_hud.gd").clock_then(sim, a / Defs.DAY_TICKS + 1, a % Defs.DAY_TICKS, int(Contract.colony(sim).home.x))
 	return clock_text(a / Defs.DAY_TICKS + 1, a % Defs.DAY_TICKS)
 
 static func clock_text(day: int, t: int) -> String:

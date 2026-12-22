@@ -6,7 +6,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 $G --path . --rendering-driver opengl3 --resolution 1920x1080 -s tools/mp_ui_shots.gd -- --phase=title --out=shots 2>&1 \
 	| grep -E "MP UI|SCRIPT ERROR|ERROR|at: " | head -60
 $G --path . --rendering-driver opengl3 --resolution 1920x1080 -s tools/mp_ui_shots.gd -- --phase=game --no-title --seed=${SEED:-11} --out=shots 2>&1 \

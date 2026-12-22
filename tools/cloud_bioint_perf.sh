@@ -22,7 +22,7 @@ for s in $SHAS $GEN2_SHAS $AB_SHAS; do
 	rm -rf "$d"
 	git worktree add -q "$d" "$s" 2>bench_out/wt.err || { echo "BIPERF checkout $s failed: $(head -2 bench_out/wt.err)"; exit 1; }
 	echo "BIPERF tree $(git -C "$d" log --oneline -1)"
-	$G --headless --path "$d" --import >bench_out/import_$s.log 2>&1
+	bash tools/godot_import.sh "$G" "$d" bench_out/import_$s.log || exit 1
 	DIR[$s]=$d
 done
 one() {   # side rep dir env extra-args

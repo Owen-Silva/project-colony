@@ -74,6 +74,11 @@ func scene_test_bio_flash_gen2_cover_until_swap(t) -> void:
 	_frame(m)
 	t.check(m.world_root.visible and c.visible and c.covering() and is_equal_approx(c.bg.modulate.a, 1.0),
 			"first world frame: the world runs under an opaque cover")
+	var mid: Vector2 = c.bg.get_global_rect().get_center()
+	t.check(c.bar.visible and c.bar.value >= 0.0 and c.bar.value <= 1.0 and absf(c.bar.get_global_rect().get_center().x - mid.x) < 2.0
+			and c.bar.get_global_rect().position.y > mid.y and c.bar.mouse_filter == Control.MOUSE_FILTER_IGNORE, "the bar shows the bake, under the words")
+	t.check(c.label.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER and c.label.vertical_alignment == VERTICAL_ALIGNMENT_CENTER
+			and c.label.get_theme_font_size("font_size") >= 2 * c.bar.get_theme_font_size("font_size"), "the words are big and in the middle")
 	t.check(r.planet.gen1, "under it the renderer still draws the plains table (what the player used to see)")
 	var tick0: int = m.sim.tick
 	var fb: Array = _until_swap(t, m)

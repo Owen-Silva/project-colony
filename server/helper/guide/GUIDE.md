@@ -54,7 +54,8 @@ The controls card (More > Controls) shows (the card itself names slot 6 for the 
     F4 ask the helper  F1 hide HUD
     MAP
     N minimap  B waypoint  O owners
-    C home  H you  P power
+    C home  H you
+    P on the map: power view
     1-9 squads, right click orders
     Ctrl+wheel or F5 zoom  F2 shot
 One place rule everywhere (main view, map, Build mode, Army tools): left-click places the held building (hold and drag to keep placing), right-click or Esc drops it. With the road tool held, right-click on a road takes it up.
@@ -260,11 +261,15 @@ Recipe buildings get their inputs from storage: idle colonists carry them in (ea
 - Health: colonists have 100 hp and heal 3 hp/s inside housing, 1 hp/s when warm elsewhere or by day (not in a second they took damage). A downed colonist crawls to housing at 40% speed and gets up at 60 hp.
 - The hero has 100 hp and regenerates 1 hp every 0.5 s after 5 s without damage while not cold. At 0 hp he is knocked out for 5 s and respawns at full health beside a campfire, else housing, else the crate, safe from damage for 6 s. A "Last knocked out" waypoint marks the spot (Options, Waypoint row; on by default).
 - Warning: "Night falls in a minute" shows 60 s before the dusk call when there are more colonists than beds and no campfire.
+- The real sun is an extra, off in a new world. The host turns it on for good with /sun on; it starts at the next dawn. Then every place has its own time of day, later the further east, so players far apart see different clocks. The clock shows the time where your hero stands, bare /time says it too, the map (M) shows the night moving across the world, and a colony sleeps and works by the time at its home.
 
 ## Storms, fire and wells
 
 - The first storm never comes before 12 min 30 s; after a storm ends the next comes 10 min to 25 min later; a storm lasts 45 s to 90 s. The HUD warns 30 s ahead.
 - In a storm everyone moves at 70%, colonists shelter, and on Hard anyone not inside housing loses health (a campfire does not protect). Wind turbines make double power.
+- Live weather is an extra too, off in a new world. The host turns it on for good with /weather on; it starts within 4 min. Then storms no longer cover the whole world: rain, snow, fog, gales, heat and sand drift over the land on the wind, and the seasons turn every 3 days. The weather chip under the clock says what is here or what comes next, from which side and in how long (up to 90 s ahead); hover it for what it does to you. The map (M) shows all weather.
+- With live weather only the heaviest rain, snow, gale or sand counts as a storm; colonists shelter from it, and it hurts outside, on Hard only. Rain and snow slow everyone (92%, 85% or 70% speed by strength). When heat lies over a colony as a new day starts, that is a drought: crops grow slower on Chill and Hard until the heat has moved on, and the overview says so.
+- With live weather on, the host's /weather takes rain, storm, snow, fog, gale, heat, clear and seconds: /weather snow 60 puts snow where the hero stands for a minute.
 - Fire and machine wear start only on Chill and Hard and only after the first technology has been researched. Lightning in a storm can set one finished wooden building alight.
 - Fireproof: the Supply crate, Stone house, Warehouse, Campfire, Bakery, Smelter, Machine shop, Coal generator, Wind turbine, Well, Town Hall. Wooden (can burn): Shelter, House, Storage, Woodcutter, Quarry, Forager, Farm, Ranch, Sawmill, Mill, Weaver, Mason, Research hut, Mine, Power pole.
 - A fire may jump every 30 s to one wooden building at most 1 tile away. Up to 4 colonists (idle ones and workers) fight each fire with buckets: each bucket takes 3 s and puts it out with the chance listed under Difficulty, +40 points with a finished Well within 12 tiles. Colonists sheltering from a storm do not fight fires until it ends.

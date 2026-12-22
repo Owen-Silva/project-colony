@@ -8,7 +8,7 @@ if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then   # run 3 
 	exec xvfb-run -a -s "-screen 0 1920x1080x24" bash "$0" "$@"
 fi
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 mkdir -p shots
 $G --headless --path . -s tools/qa/load_probe.gd > probe.log 2>&1   # which script in the UI chain fails to load
 grep -E "PROBE|SCRIPT ERROR|Parse Error|ERROR:|at: " probe.log | head -80

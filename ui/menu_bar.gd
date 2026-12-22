@@ -13,8 +13,8 @@ extends VBoxContainer
 ## wheel swap it with the hand (main.swap_hand). It is NOT in the column (lane hudfix2, 12-05):
 ## stacked above the health / pack row it covered the tiles 4-6 below the hero at 720p, zoom 1. It is a block of
 ## up to RECENT_COLS x 2 wells on the bar's row, left of it (place_recent); its owner (ColonyHud) parents it.
-## Two live (uncached) siblings go under `popup_parent`: the More popup (Options / Save / Controls / Console /
-## Overview, above slot 9) and the locked-hint bubble.
+## Two live (uncached) popups go on their own layer under `popup_parent` (over every HUD card): the More popup
+## (Options / Save / Controls / Console / Overview, above slot 9) and the locked-hint bubble.
 ##
 ## Perf: this column sits in ColonyHud's draw cache (ColonyHud._hotbar_col): it only re-renders when a control
 ## here changes. Per frame: one open-slot poll (<= 9 bool callables, no allocation) and the name fade; locks,
@@ -174,7 +174,6 @@ func _init() -> void:
 func setup(reg, parent: Control) -> void:
 	registry = reg
 	popup_parent = parent
-	parent.add_child(more)
 	_hint_layer = CanvasLayer.new()
 	_hint_layer.name = "MenuHintLayer"
 	_hint_layer.layer = HINT_LAYER
@@ -183,6 +182,7 @@ func setup(reg, parent: Control) -> void:
 	_hint_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_hint_layer.add_child(_hint_root)
+	_hint_root.add_child(more)            # over the health bar (survival HUD, its own layer), which drew across a row
 	_hint_root.add_child(hint_box)
 	parent.add_child(_hint_layer)
 	if not reg.changed.is_connected(_on_registry_changed):
@@ -278,6 +278,7 @@ func _on_more(action: String) -> void:
 # --- More popup ----------------------------------------------------------------------------------------
 
 func open_more() -> void:
+	_sync_hint_layer()
 	more.visible = true
 	_place_popups()
 
@@ -456,8 +457,8 @@ func _process(delta: float) -> void:
 		_hint_t -= delta
 		if _hint_t <= 0.0:
 			hint_box.visible = false
-		elif _hint_layer != null and _hint_layer.visible != popup_parent.is_visible_in_tree():
-			_hint_layer.visible = popup_parent.is_visible_in_tree()   # the HUD hid (or came back) under the bubble
+	if (_hint_t > 0.0 or more.visible) and _hint_layer != null and _hint_layer.visible != popup_parent.is_visible_in_tree():
+		_hint_layer.visible = popup_parent.is_visible_in_tree()   # the HUD hid (or came back) under the bubble or More
 	_fade_name(delta)
 
 func _fade_name(delta: float) -> void:

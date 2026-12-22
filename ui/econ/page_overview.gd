@@ -8,6 +8,7 @@ extends "res://ui/econ/econ_page.gd"
 ## give way to a plain three-line summary: money, work, prices (and when the charts start).
 
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const FoodChain = preload("res://ui/econ/food_chain.gd")   # lane ui-words: what is missing between wheat and bread
 
 const CHART_H := 86          # art px of each chart
 const CHART_H_3 := 76        # simp-a: with a third Advisor line the charts give up its 10 art px, so the page still fits
@@ -260,7 +261,7 @@ func update(s: Dictionary) -> void:
 		var l: Label = advice[i]
 		l.text = String(hints[i]) if i < hints.size() else ""
 		l.tooltip_text = l.text + ("\nThe levers are on the Taxes & levers page." if l.text.ends_with("a step.")
-			or l.text.ends_with("public wages.") or l.text.ends_with("take back taxes.") else "")
+			or l.text.ends_with("public wages.") or l.text.contains(": tax is ") or l.text.ends_with("take back taxes.") else "")
 		l.visible = i < 2 or i < hints.size()
 
 ## The first sub note in `subs` (longest first) that fits whole beside the 2x value, else "" (the tooltip still says it).
@@ -571,19 +572,23 @@ func advisor_hints(s: Dictionary) -> Array:
 	var out: Array = []     # [severity, text]
 	var bud: Dictionary = gov.get("budget", {})
 	if bool(bud.get("in_arrears", false)):
-		out.append([5, "Behind on the bills: raise taxes or cut spending now (Taxes & levers)."])
+		out.append([5, ("Behind on the bills, tax already at %s: cut spending now (Taxes & levers)." % EUI.pct(income_tax(s)))
+			if taxes_high(s) else "Behind on the bills: raise taxes or cut spending now (Taxes & levers)."])
 	var bal := budget_balance_y(s)
 	var cash := int(ind.get("treasury", 0))
+	# lane ui-words: bread short while its grain lies unsold = say which step is missing (live sim only, never a guess)
+	var bread := FoodChain.line(screen.source.sim, s) if screen != null and screen.source.econ() != null else ""
+	if bread != "":
+		out.append([5, bread])
 	var hist: Dictionary = (s.get("stats", {}) as Dictionary).get("hist", {})
-	var fix_budget := _budget_action(s)
 	var tf := falling_streak(hist.get("treasury", []))   # [days, from, to] or []
 	if bal < 0 and not budget_pending(s):
 		var days := _days_left(cash, bal)
 		var sev := 4 if days < 2 * DE.YEAR_DAYS else (3 if not tf.is_empty() else 1)
-		out.append([sev, "Budget %s a year, cash for %d days: %s" % [money_short(bal), days, fix_budget]])
+		out.append([sev, _with_budget_action(s, "Budget %s a year, cash for %d days: " % [money_short(bal), days])])
 	elif not tf.is_empty():
-		out.append([3, "Treasury down %s in %d days: %s" % [EUI.pct(int((int(tf[1]) - int(tf[2])) * 10000 / maxi(1, int(tf[1])))),
-			int(tf[0]), fix_budget]])
+		out.append([3, _with_budget_action(s, "Treasury down %s in %d days: " % [
+			EUI.pct(int((int(tf[1]) - int(tf[2])) * 10000 / maxi(1, int(tf[1])))), int(tf[0])])])
 	var ir := rising_streak(hist.get("infl_bp", []))      # [days, from, to] or []
 	if not ir.is_empty() and inf > 0:
 		out.append([3, "Inflation up from %s to %s in %d days: %s" % [EUI.pct(int(ir[1])), EUI.pct(int(ir[2])), int(ir[0]),
@@ -598,7 +603,7 @@ func advisor_hints(s: Dictionary) -> Array:
 		out.append([3, "Unemployment %s is high: lower the rate or taxes, or offer public contracts." % EUI.pct(u)])
 	elif u >= 700:
 		out.append([2, "Unemployment %s is getting high: watch the news for layoffs." % EUI.pct(u)])
-	if g < 0:
+	if g < 0 and gdp_ready(s):   # play-fix: a few days scaled to a year are no trend; the GDP tile says "Not yet" too
 		out.append([2, "Output is shrinking %s a year: demand is weak." % EUI.pct(-g)])
 	var dg := debt_gdp_now(ind)
 	if int(ind.get("gov_debt", 0)) > 0 and dg > 6000:
@@ -673,9 +678,32 @@ static func _streak(a: Array, dir: int) -> int:
 ## One concrete step against a falling treasury (short: the Advisor line is one row; the levers are on Taxes & levers,
 ## which the line's tooltip names).
 static func _budget_action(s: Dictionary) -> String:
+	if taxes_high(s):
+		return _high_tax_actions(s)[0]
 	if not EUI.owner_row(s, "econ_set_tax").is_empty():
 		return "cut public wages or take back taxes."
 	return "raise a tax or cut public wages."
+
+## Lane ui-words: with the income tax already high (a small town can start at the 60% cap), "raise a tax" is no advice.
+## High = two thirds of the cap or more. What is left: spend less, or have more people at work paying it.
+static func income_tax(s: Dictionary) -> int:
+	return int(((s.get("gov", {}) as Dictionary).get("tax", {}) as Dictionary).get("income", 0))
+
+static func taxes_high(s: Dictionary) -> bool:
+	return income_tax(s) * 3 >= int(DE.TAX_CAP_BP[0]) * 2
+
+## The same advice, longest first (the line shows the first that fits). Public wages only when the state pays some.
+static func _high_tax_actions(s: Dictionary) -> Array:
+	var cut := "cut public wages" if int((s.get("gov", {}) as Dictionary).get("payroll_day", 0)) > 0 else "cut spending"
+	return ["tax is already %s, so %s or add jobs." % [EUI.pct(income_tax(s)), cut], "tax is high: %s or add jobs." % cut,
+		"tax is high: %s." % cut]
+
+static func _with_budget_action(s: Dictionary, head: String) -> String:
+	if taxes_high(s):
+		for a in _high_tax_actions(s):
+			if (head + String(a)).length() <= ADVICE_MAX:
+				return head + String(a)
+	return head + _budget_action(s)
 
 ## One concrete step against rising inflation for whoever holds the bank rate.
 static func _cool_prices_action(s: Dictionary) -> String:

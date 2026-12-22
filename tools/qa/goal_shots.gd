@@ -243,8 +243,11 @@ func _check(name: String) -> void:
 	var hc = main.hud_colony
 	var others := {
 		"clock": hs.card_rect(), "controls": hs.help_rect(), "banner": hs.banner_rect(),
-		"resbar": hc.top_rect(), "bottom": hc.bottom_rect(), "menubar": hc.menu_bar_rect(),
+		"resbar": hc.top_rect(), "menubar": hc.menu_bar_rect(),
 	}
+	var br: Array = hc.bottom_rects()
+	for i in br.size():
+		others["bottom%d" % i] = br[i]
 	var bm = main.build_mode
 	if bm != null and bm.active and bm.dock != null and bm.dock.is_visible_in_tree():
 		others["buildpanel"] = bm.dock.get_global_rect()

@@ -6,7 +6,7 @@
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 mkdir -p artjobs
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=art_jobs $G --headless --path . -s tests/run_tests.gd > artjobs/tests.txt 2>&1
 grep -E "^(PASS|FAIL)|passed,|  \[|SCRIPT ERROR|Parse Error|^ +at: |art jobs:|silhouettes" artjobs/tests.txt | head -60
 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/art_jobs_shots.gd -- --out=artjobs > artjobs/shots_log.txt 2>&1

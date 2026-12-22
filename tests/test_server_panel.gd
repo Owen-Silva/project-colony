@@ -28,8 +28,11 @@ class PlainHost extends RefCounted:
 	func kick(pid: int) -> String:
 		calls.append(["kick", pid])
 		return ""
+	var ban_code := ""                  # the new invite code a ban makes ("" = this session keeps the old one)
 	func ban(pid: int) -> String:
 		calls.append(["ban", pid])
+		if ban_code != "" and role == "host":
+			code = ban_code             # on an admin's PC it comes with admin_info, just before the admin_note
 		return ""
 	func rotate_code() -> String:
 		calls.append(["rotate"])
@@ -243,6 +246,43 @@ func scene_test_server_panel_stop_and_notes(t) -> void:
 	s.code = "WXYZ-9876"
 	s.admin_note.emit("rotate_code", "")
 	t.check(p.code_label.text == "WXYZ-9876" and p.msg_label.text.contains("WXYZ-9876"), "new code shown: %s" % p.msg_label.text)
+	p.queue_free()
+	_done()
+
+## Lane ui-words: a ban that changed the invite code says so and gives the new one. The real Ban button, pressed twice.
+func scene_test_server_panel_ban_says_the_new_code(t) -> void:
+	const NEW := " The invite code changed too. Friends who have not joined yet need the new one: "
+	var s := PlainHost.new()
+	s.list = [_p(0, "Owen", true, true, true), _p(1, "Mia", true), _p(2, "Leo", true), _p(3, "Zoe", true)]
+	s.ban_code = "NEWC-5678"
+	var p = PlayersPanel.new()
+	t.root.add_child(p)
+	p.open(s)
+	p.buttons["ban_1"].pressed.emit()
+	t.check(s.calls.is_empty() and s.code == "ABCD-1234", "the first press only asks")
+	p.buttons["ban_1"].pressed.emit()
+	t.check(s.calls == [["ban", 1]], "the second press bans: %s" % [s.calls])
+	t.check(p.msg_label.text == "Mia is banned from this world. Their colony stays." + NEW + s.code + ".",
+		"the note gives the new code: %s" % p.msg_label.text)
+	t.check(p.code_label.text == "NEWC-5678", "the code row shows it too: %s" % p.code_label.text)
+	s.ban_code = ""                      # the next ban leaves the code alone: nothing about it
+	p.buttons["ban_2"].pressed.emit()
+	p.buttons["ban_2"].pressed.emit()
+	t.check(p.msg_label.text == "Leo is banned from this world. Their colony stays.", "same code: %s" % p.msg_label.text)
+	p.queue_free()
+	# An admin on another PC: the server's new code lands with admin_info, then the note.
+	var a := _admin()
+	p = PlayersPanel.new()
+	t.root.add_child(p)
+	p.open(a)
+	p.buttons["ban_1"].pressed.emit()
+	p.buttons["ban_1"].pressed.emit()
+	t.check(not p.msg_label.text.contains("invite code"), "before the answer: %s" % p.msg_label.text)
+	a.code = "SRVR-2468"
+	a.roster_changed.emit()
+	a.admin_note.emit("ban", "")
+	t.check(p.msg_label.text == "Mia is banned from this world. Their colony stays." + NEW + "SRVR-2468.",
+		"the admin's note gives it: %s" % p.msg_label.text)
 	p.queue_free()
 	_done()
 

@@ -10,7 +10,7 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 AB=""
 if [ -d _ab_base ]; then AB=/tmp/ab_base; rm -rf "$AB"; mv _ab_base "$AB"; fi   # out of res:// before importing
 echo "nproc=$(nproc)"
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 echo "===== soak"
 $G --headless --path . -s tools/civ_soak.gd -- --years=5 --seeds=77,4242,9001 2>&1 | grep -E "^(SOAK|  )" | cut -c1-400
 $G --headless --path . -s tools/civ_soak.gd -- --years=5 --seeds=77 --families=0 2>&1 | grep -E "^SOAK|  trades"
@@ -18,7 +18,8 @@ echo "===== suite"
 bash tools/cloud_suite.sh
 if [ -n "$AB" ]; then
 	echo "===== bench A/B (base = $AB)"
-	(cd "$AB" && cp "$G" . 2>/dev/null; $G --headless --path . --import >/dev/null 2>&1)
+	(cd "$AB" && cp "$G" . 2>/dev/null)
+	bash tools/godot_import.sh "$G" "$AB" || exit 1
 	for i in 1 2 3; do
 		echo "=== round $i base"
 		(cd "$AB" && $G --path . --seed=77 --bench=40 --resolution 1280x720 --rendering-driver opengl3 2>&1 | grep -E "BENCH result|SCRIPT ERROR" | head -3)

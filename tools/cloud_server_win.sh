@@ -18,7 +18,7 @@ curl -sSL -o gd/g.zip "$REL/Godot_v4.7.2-stable_win64.exe.zip" || { echo "godot 
 7z x -y -ogd gd/g.zip >/dev/null
 G=gd/Godot_v4.7.2-stable_win64_console.exe
 [ -f "$G" ] || G=gd/Godot_v4.7.2-stable_win64.exe
-"$G" --headless --path . --import >out/import.log 2>&1
+bash tools/godot_import.sh "$G" . out/import.log || exit 1
 echo "import exit: $?"
 
 BAD=0

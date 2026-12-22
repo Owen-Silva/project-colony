@@ -9,6 +9,7 @@ signal stop_pressed
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
+const Notables = preload("res://ui/people_notables.gd")   # lane notable: names of known people
 const T = Defs.Terrain
 ## Activities in display order (activity() returns one of these).
 const ORDER := ["Chopping", "Mining", "Picking berries", "Harvesting", "Carrying", "Hauling", "Building",
@@ -103,6 +104,10 @@ func refresh(sim, ids: Array, show: bool, now: float, command := false) -> void:
 		if counts.has(act):
 			text += ("\n" if text != "" else "") + line(act, counts[act])
 	var head := "%d selected" % ids.size()
+	if ids.size() == 1:                                  # lane notable: one known person picked reads by name
+		var known := Notables.name_only(sim, int(ids[0]))
+		if known != "":
+			head = known
 	stop_button.disabled = ordered == 0
 	if head + text != _last_text:
 		_last_text = head + text

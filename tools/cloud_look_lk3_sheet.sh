@@ -20,10 +20,10 @@ if [ "$BASE_REF" != "-" ]; then
 	git worktree add -q --detach "$B" "$BASE_REF" >"$A/logs/wt.err" 2>&1 || { echo "LK3 no base tree ($BASE_REF): $(head -2 "$A/logs/wt.err")"; exit 1; }
 	cp "$HERE/tools/look_lk3_sheet.gd" "$B/tools/look_lk3_sheet.gd"
 	echo "LK3 base $(git -C "$B" log --oneline -1 | cut -c1-80)"
-	(cd "$B" && timeout 600 $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" "$B" || exit 1
 fi
 echo "LK3 lane $(git -C "$HERE" log --oneline -1 | cut -c1-80)"
-(cd "$HERE" && timeout 600 $G --headless --path . --import >/dev/null 2>&1)
+bash tools/godot_import.sh "$G" "$HERE" || exit 1
 for t in ${TESTS:-}; do
 	(cd "$HERE" && COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$t timeout 900 $G --headless --path . -s tests/run_tests.gd >"$A/logs/tests_$t.log" 2>&1)
 	grep -E "^FAIL|passed,|look-lk3|ratio|SCRIPT ERROR|Parse Error|^ +at: " "$A/logs/tests_$t.log" | head -40 | sed "s/^/[tests $t] /"

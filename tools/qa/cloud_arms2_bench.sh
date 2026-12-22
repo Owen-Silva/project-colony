@@ -11,7 +11,7 @@ BASE=${BENCH_BASE:-62a6bc6a43755b7ea73a2c1060afc1f02dacab89}
 lscpu | grep -E "Model name|^CPU\(s\)" || true
 git fetch -q --depth=1 origin "$BASE" && mkdir -p /tmp/base && git archive FETCH_HEAD | tar -x -C /tmp/base || { echo "BENCH no base tree"; exit 1; }
 for D in "$HERE" /tmp/base; do
-	(cd "$D" && $G --headless --path . --import >/dev/null 2>&1)
+	bash tools/godot_import.sh "$G" "$D" || exit 1
 done
 for i in 1 2; do
 	for D in /tmp/base "$HERE"; do

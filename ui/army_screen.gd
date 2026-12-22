@@ -10,6 +10,7 @@ signal select_squads(ids: Array)    # main selects those squads; the screen clos
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
+const Contract = preload("res://ui/contract.gd")
 const CommandsArmy = preload("res://sim/army/commands_army.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const B = preload("res://sim/army/barracks.gd")
@@ -409,8 +410,9 @@ func _signature() -> int:
 				h = _mix(h, t / (AD.TPS * 10))
 				for p in sim.players.size():
 					h = _mix(h, int(rel.live(p)) + 2 * rel.shield_state(p, t))
+					h = _mix(h, rel.pact_of(me, p) + 4 * int(rel.pact_left(me, p, t) > 0))
 		T_DEFENCES:
-			for row in Defs.catalog_army():
+			for row in defence_rows():
 				h = _mix(h, int(_locked(String(row.get("tech", ""))) != ""))
 			var ar = CA.arms_of(c)
 			h = _mix(h, ar.total(Arms.Arms.LANDMINE) if ar != null else -1)
@@ -667,11 +669,7 @@ static func era_lock(era: int) -> String:
 	var ids: Array = Tech.ERA_1_NODES if era == 1 else Tech.ERA_2_NODES
 	var names := PackedStringArray()
 	for id in ids:
-		var nm := String(id).capitalize()
-		for nd in Tech.NODES:
-			if String(nd.id) == String(id):
-				nm = String(nd.name)
-		names.append(nm)
+		names.append(Contract.tech_name(String(id)))
 	return "Research %s first" % " or ".join(names)
 
 ## One of each kit item for class ci is in the armoury `ar` (false for a class with no kit).
@@ -1172,7 +1170,13 @@ func _build_relations() -> void:
 		if not rel.live(p):
 			bits.append("gone")
 		else:
-			bits.append("HOSTILE" if rel.hostile(AD.player_faction(me), AD.player_faction(p), t) else "at peace")
+			var pact: int = rel.pact_of(me, p)     # 0 none, 1 peace, 2 alliance
+			if pact > 0:
+				bits.append("Allies" if pact == 2 else "Peace")
+				if rel.pact_left(me, p, t) > 0:
+					bits.append("ends in %s" % _fmt_ticks(rel.pact_left(me, p, t)))
+			else:
+				bits.append("HOSTILE" if rel.hostile(AD.player_faction(me), AD.player_faction(p), t) else "at peace")
 			var pt: int = rel.protected_left(p, t)
 			if pt > 0:
 				bits.append("protected %s" % _fmt_ticks(pt))
@@ -1188,8 +1192,12 @@ func _build_relations() -> void:
 
 # --- Defences -------------------------------------------------------------------------------------
 
+## The rows of the Defences tab: the same defences the Build menu lists (Contract.catalog_defence, landmine apart).
+static func defence_rows() -> Array:
+	return Defs.catalog_army() + Contract.catalog_navy_defences()
+
 func _build_defences() -> void:
-	for row in Defs.catalog_army():
+	for row in defence_rows():
 		var id := String(row.id)
 		var r := _hbox(body)
 		var v := VBoxContainer.new()
@@ -1204,6 +1212,7 @@ func _build_defences() -> void:
 		b.disabled = lock != ""
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		b.pressed.connect(_on_place.bind(id))
+		_scroll_gap(r)
 	_build_mine_row()
 
 ## v0.2.1 L16: landmines come from the armoury (a Smithy-line item), so they are not a catalog piece with a cost.
@@ -1224,6 +1233,14 @@ func _build_mine_row() -> void:
 	b.disabled = n <= 0
 	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	b.pressed.connect(_on_place.bind("landmine"))
+	_scroll_gap(r)
+
+## Room at the end of a row: keeps its last button clear of the scroll bar, which is drawn over the list.
+func _scroll_gap(r: Control) -> void:
+	var gap := Control.new()
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(gap, Vector2(10, 0))
+	r.add_child(gap)
 
 # --- Arms (v0.2.1 L16) -----------------------------------------------------------------------------
 
@@ -1337,10 +1354,7 @@ func _build_arms() -> void:
 		var x := _small_button(r, "Remove", Vector2.ZERO)
 		x.name = "Remove_%d" % i
 		x.pressed.connect(_on_arms.bind(Cmd.OP_REMOVE, i, 0))
-		var gap := Control.new()   # keeps "Remove" clear of the scroll bar
-		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		GameTheme.set_min(gap, Vector2(10, 0))
-		r.add_child(gap)
+		_scroll_gap(r)
 	var can := _makeable()
 	if can.is_empty():
 		_wrap(body, "Research the Armoury and build a Smithy to make arms.", DIM)
@@ -1657,10 +1671,7 @@ func _locked(tech: String) -> String:
 	var c = _colony()
 	if c.tech != null and c.tech.unlocked(tech):
 		return ""
-	for nd in Tech.NODES:
-		if String(nd.id) == tech:
-			return "Research %s first" % String(nd.name)
-	return "Research %s first" % tech.capitalize()
+	return "Research %s first" % Contract.tech_name(tech)
 
 func _unit_name(a, u: int, c) -> String:
 	if c != null and c.mil != null and c.mil.sol.has(u):

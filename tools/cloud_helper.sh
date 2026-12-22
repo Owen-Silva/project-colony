@@ -8,7 +8,7 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 if [ "${HELPER_ONLY:-0}" = "1" ]; then
 	mkdir -p suite_out
-	$G --headless --path . --import >suite_out/import.log 2>&1
+	bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
 	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_helper $G --headless --path . -s tests/run_tests.gd >suite_out/suite.log 2>&1
 	grep -E "^(PASS|FAIL|SKIP)|SCRIPT ERROR|^  error" suite_out/suite.log | head -60
 	grep -E "^[0-9]+ passed, [0-9]+ failed|^script errors" suite_out/suite.log

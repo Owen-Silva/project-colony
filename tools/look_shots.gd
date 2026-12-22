@@ -6,6 +6,7 @@ extends SceneTree
 ##         views (seed 77 always; <main args> = "--no-title --seed=77" for all but title, "--seed=77" for title):
 ##           town_noon   my colony (game/bench.gd build_colony, 12 colonists) at noon, hero at home, 2x zoom
 ##           town_night  the same at midnight
+##           storm_night town_night in heavy storm rain (is the ground still readable when night and storm stack?)
 ##           industry    that colony plus game/bench.gd's powered stage 3 block (smelter, generator, mine...), noon, 2x,
 ##                       camera on the block
 ##           outpost     that colony plus one finished outpost (trading post look) on the nearest legal site outside
@@ -22,6 +23,7 @@ extends SceneTree
 ##                       as its lot allows, L2-L7, where the tree has building levels): beach, town and port in one frame
 ##           Any world view takes "-z<zoom>" (town_night-z0.5, shore_night-z0.25): the same view at that zoom.
 ##           map         the world map at its opening zoom, centred on home, after a trip to the nearest settlement
+##           map_z<n>    the same at n px per tile (map_z1 map_z2 map_z4 map_z8)
 ##           title       the real title screen of a fresh install (no saved worlds, default home design)
 ##           town_dawn   lane look-lk6: the port_noon town and camera just after sunrise (day 3%: no night tint left,
 ##                       the dawn mist at full; game/art/ambient.gd mist_for_time), 2x
@@ -56,8 +58,15 @@ const SETTLE := 45               # frames after a resize before the shot (1.5 s 
 const BOOT := 20                 # frames after main is up before the view is set up
 const VIEWS := ["town_noon", "town_night", "industry", "map", "title", "outpost", "civ_noon", "civ_night", "port_noon",
 	"port_night", "air_noon", "air_night", "town_dawn", "campfire", "ui_dock", "ui_army", "ui_sleep_army", "ui_econ",
-	"ui_board_dock", "ui_thought", "ui_command", "shore_night"]
-const NIGHT_VIEWS := ["town_night", "civ_night", "port_night", "air_night", "ui_sleep_army", "shore_night"]
+	"ui_board_dock", "ui_thought", "ui_command", "shore_night", "town_dusk", "map_sun", "wx_rain", "wx_snow", "wx_fog",
+	"map_z1", "map_z2", "map_z4", "map_z8", "storm_night", "lamps_dusk", "lamps_night", "lamps_dusk_wide"]
+## lane sun-l5: town_dusk / map_sun turn the real sun on (sim.sun_on) and put the camera's (map centre's) LOCAL time
+## mid-dusk, at the widest world zoom / map zoom, so the screen's two edges (the terminator) differ. wx_* = noon by
+## home with today's storm on; a tree with game/weather_view.gd forces that kind on screen (base: rain for all three).
+## wave-b: lamps_dusk / lamps_night = the shore_night town, its buildings L1 to L6, under the real sun at the camera's
+## local dusk / midnight; lamps_dusk_wide the same dusk at the widest world zoom.
+const SUN_VIEWS := ["town_dusk", "map_sun", "lamps_dusk", "lamps_night", "lamps_dusk_wide"]
+const NIGHT_VIEWS := ["town_night", "storm_night", "civ_night", "port_night", "air_night", "ui_sleep_army", "shore_night"]
 
 class Cap extends Logger:
 	var mu := Mutex.new()
@@ -149,11 +158,14 @@ func _run() -> void:
 		elif view == "shore_night":
 			at = _port_town(s, h)
 			_raise_town(s, at)
+		elif view.begins_with("lamps_"):
+			at = _port_town(s, h)
+			_raise_town(s, at, 1)
 		elif view == "town_dawn" or view == "ui_dock":
 			at = _port_town(s, h)
 		elif view == "campfire":
 			at = _campfires_near(s, h + Vector2i(2, 2))
-		elif view == "map":
+		elif view.begins_with("map"):
 			var sid := _near_sid(s)
 			if sid >= 0:
 				var st: Dictionary = s.civs.sets[sid]
@@ -166,10 +178,32 @@ func _run() -> void:
 			s.day_time = int(Defs.DAY_TICKS * 0.03)        # 18 s after sunrise: the dark has faded (15 s), mist still full
 		elif view == "campfire":
 			s.day_time = Defs.NIGHT_START - 300            # 10 s before nightfall
+		if view in SUN_VIEWS:
+			s.sun_on = true
+			var cx: int = h.x if view == "map_sun" else at.x
+			s.day_time = 0
+			var want := Defs.NIGHT_START - 450
+			if view == "lamps_night":
+				want = (Defs.NIGHT_START + Defs.DAY_TICKS) / 2
+			s.day_time = posmod(want - s.local_time_at(cx), Defs.DAY_TICKS)
+			print("LOOKSHOT sun %s centre_x=%d local_t=%d (dusk ramp %d..%d)" % [view, cx, s.local_time_at(cx),
+				Defs.NIGHT_START - 1200, Defs.NIGHT_START + 300])
+		elif view.begins_with("wx_") or view == "storm_night":
+			s.storm_t = 1000000
+			if ResourceLoader.exists("res://game/weather_view.gd"):
+				load("res://game/weather_view.gd").set("force", "rain" if view == "storm_night" else view.trim_prefix("wx_"))
 		s.paused = true                        # nothing moves from here on
-		if view == "map":
+		if view == "map_sun":
+			main.open_map()
+			main.map_view.set_zoom_index(0)    # 0.5 px per tile: the whole dusk band on screen
+		elif view == "town_dusk" or view == "lamps_dusk_wide":
+			main._set_zoom(0.25)
+		elif view == "map":
 			main.open_map()
 			main.map_view.set_zoom_index(main.map_view.DEFAULT_ZI)
+		elif view.begins_with("map_z"):
+			main.open_map()
+			main.map_view.set_zoom_index(main.map_view.ZOOMS.find(float(view.trim_prefix("map_z"))))
 		else:
 			main._set_zoom(zoom)
 		await _ui_view(s)
@@ -182,7 +216,7 @@ func _run() -> void:
 	for sz: Vector2i in sizes:
 		root.size = sz
 		DisplayServer.window_set_size(sz)
-		if view == "map":
+		if view.begins_with("map"):
 			var h2: Vector2i = main.sim.colony.home
 			main.map_view.center_on(h2.x + 0.5, h2.y + 0.5)
 		await _frames(SETTLE)
@@ -438,8 +472,8 @@ func _port_town(s, h: Vector2i, air := false) -> Vector2i:
 	return a
 
 ## shore_night: up to 14 finished buildings on the first legal lots round `at`, one tile apart, the i-th raised to
-## L2 + i % 6 where this tree has building levels (sim/levels.gd) and its lot allows.
-func _raise_town(s, at: Vector2i) -> void:
+## L`first` + i % 6 where this tree has building levels (sim/levels.gd) and its lot allows.
+func _raise_town(s, at: Vector2i, first := 2) -> void:
 	var c = s.colony
 	var lv = load("res://sim/levels.gd") if ResourceLoader.exists("res://sim/levels.gd") else null
 	var cmds = load("res://sim/commands.gd")
@@ -467,7 +501,7 @@ func _raise_town(s, at: Vector2i) -> void:
 		c.debug_complete(id)
 		used.append(Rect2i(p, Vector2i(3, 3)))
 		var b = c.building(id)
-		while lv != null and lv.lv(b) < 2 + n % 6 and lv.apply_upgrade(c, cmds.upgrade(s.tick, id, lv.lv(b) + 1)) == "":
+		while lv != null and lv.lv(b) < first + n % 6 and lv.apply_upgrade(c, cmds.upgrade(s.tick, id, lv.lv(b) + 1)) == "":
 			lv.finish_upgrade(c, b)
 		got.append("%s L%d" % [kind, lv.lv(b) if lv != null else 0])
 		n += 1

@@ -433,7 +433,12 @@ func scene_test_civs_layer_hover_line(t) -> void:
 	layer.mouse_local = a + Vector2(0.5, 0.5) * Defs.TILE_PX + Vector2(Defs.TILE_PX * 2, Defs.TILE_PX)
 	_go(layer, int(st.x), int(st.y), 2, CivLayer.REFRESH_S)
 	var want: String = s.civs.settlement(sid).line
-	t.check(layer.hover_text() == want, "hover line '%s' == settlement line '%s'" % [layer.hover_text(), want])
+	var nm: String = s.civs.civ_name(int(st.civ))
+	t.check(not s.trade.is_met(int(st.civ)) and layer.hover_text() == want.replace(nm, "a distant nation"), "not met: no name (lane ui-words): '%s'" % layer.hover_text())
+	s.trade.meet(s, int(st.civ), "explored")
+	_go(layer, int(st.x), int(st.y), 2, CivLayer.REFRESH_S)
+	want = s.civs.settlement(sid).line
+	t.check(want.contains(nm) and layer.hover_text() == want, "hover line '%s' == settlement line '%s'" % [layer.hover_text(), want])
 	t.check(layer.hover_shown(), "hover label shown over the site")
 	t.check(layer._hover_layer != null and layer._hover_layer.layer == CivLayer.GLOW_LAYER and not layer._hover_layer.follow_viewport_enabled, "own screen-space CanvasLayer above the grade, under map/HUD")
 	# off the site (just past its radius): hidden

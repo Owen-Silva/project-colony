@@ -13,7 +13,7 @@ A=$HERE/artifacts/look_lk6
 rm -rf "$A"
 mkdir -p "$A/logs"
 echo "LK6S lane $(git -C "$HERE" log --oneline -1 | cut -c1-80)"
-timeout 600 $G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 for P in title game; do
 	extra="--no-title --seed=77"; [ "$P" = title ] && extra="--seed=77"
 	U=$(mktemp -d)

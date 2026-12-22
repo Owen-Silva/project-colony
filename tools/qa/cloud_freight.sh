@@ -10,7 +10,7 @@ if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
 	exec xvfb-run -a -s "-screen 0 1920x1080x24" bash "$0" "$@"
 fi
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
-$G --headless --path . --import > import_fq.log 2>&1
+bash tools/godot_import.sh "$G" . import_fq.log || exit 1
 echo "== import: $(grep -c "SCRIPT ERROR" import_fq.log) script errors"
 grep -A2 -E "SCRIPT ERROR|Parse Error" import_fq.log | head -40
 for F in ui/econ/page_freight.gd ui/econ/page_prices.gd tools/econ_ui_fake.gd tools/qa/govqa.gd tools/qa/freight_shots.gd \

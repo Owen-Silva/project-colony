@@ -18,7 +18,7 @@ SEEDS=${SEEDS:-1..4}
 POLICIES=${POLICIES:-"hands_off taylor stimulus austerity hostile_0 hostile_1 hostile_2 hostile_3 hostile_4 hostile_5"}
 NP=${NP:-4}
 mkdir -p econ_out
-$G --headless --path . --import >econ_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . econ_out/import.log || exit 1
 echo "cpus: $(nproc)"
 if [ "${PROF:-1}" = "1" ]; then
 	echo "== profile per module (200 active firms, 50k pop, 1 warm year, 2 timed years)"

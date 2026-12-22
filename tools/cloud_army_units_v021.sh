@@ -11,7 +11,7 @@ git cat-file -e $BASE^{commit} 2>/dev/null || git fetch -q --depth=1 origin $BAS
 git show $BASE:game/art/recipes/army_units.gd > tools/_base_units.gd 2>/dev/null || rm -f tools/_base_units.gd
 git show $BASE:game/art/recipes/army_beasts.gd > tools/_base_beasts.gd 2>/dev/null || rm -f tools/_base_beasts.gd
 ls -la tools/_base_*.gd 2>/dev/null
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/army_units_v021_shots.gd -- --out=shots/v021 > shots/v021_log.txt 2>&1
 rm -f tools/_base_units.gd tools/_base_beasts.gd
 grep -E "^V021|SCRIPT ERROR|^ERROR|Parse Error|^ +at: " shots/v021_log.txt | head -120

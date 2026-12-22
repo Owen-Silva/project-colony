@@ -11,7 +11,7 @@ G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p suite_out
 OUT=suite_out/water_route_bench.txt
 : > "$OUT"
-[ -d .godot ] || $G --headless --path . --import >/dev/null 2>&1
+[ -d .godot ] || bash tools/godot_import.sh "$G" . || exit 1
 D=""
 [ "${WR_DIAG:-0}" = "1" ] && D="--diag"
 for r in $(seq 1 "${WR_ROUNDS:-3}"); do

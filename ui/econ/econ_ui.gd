@@ -28,11 +28,13 @@ const NEWS_TEXT := ["Town charter signed", "Price move", "Wages move", "New busi
 	"Contract failed", "New listing", "Share price move", "Controlling stake", "Privatised", "Nationalised",
 	"Recession", "Recovery", "Inflation rising", "Prices falling", "Financial crisis", "Migration", "Stock exchange opens",
 	"Official hired", "Official fired", "Official's decision", "Official caught", "Investigation",
-	"Official overruled", "Official resigned", "New school ordered"]
+	"Official overruled", "Official resigned", "New school ordered", "Empty building pulled down", "Food is running out",
+	"A notable person"]
 
 ## News kinds big enough for a toast while the screens are closed (crash, recession, strike-like waves).
 const BIG_NEWS := [DE.NewsKind.RECESSION, DE.NewsKind.FIN_CRISIS, DE.NewsKind.FIRM_BANKRUPT, DE.NewsKind.EXCHANGE_OPEN,
-	DE.NewsKind.OFFICIAL_CAUGHT, DE.NewsKind.OFFICIAL_RESIGNED, DE.NewsKind.INFLATION, DE.NewsKind.DEFLATION, DE.NewsKind.RECOVERY]
+	DE.NewsKind.OFFICIAL_CAUGHT, DE.NewsKind.OFFICIAL_RESIGNED, DE.NewsKind.INFLATION, DE.NewsKind.DEFLATION, DE.NewsKind.RECOVERY,
+	DE.NewsKind.FOOD_LOW]
 ## Layoffs this big (jobs, news `a`) also toast (the closest thing to a strike the sim logs).
 const BIG_LAYOFF := 25
 

@@ -7,7 +7,7 @@ set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots
 sudo apt-get install -y -qq openbox x11-utils >/dev/null 2>&1 || echo "openbox install failed"
-timeout 300 $G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 Xvfb :77 -screen 0 2560x1600x24 >/dev/null 2>&1 &
 XP=$!
 sleep 2

@@ -7,7 +7,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 echo "== ruin sheets (headless)"
 $G --headless --path . -s tools/civ_sheet.gd -- --out=shots --ruins${1:+=$1} "${@:2}" 2>&1 \
 	| grep -E -A2 "DERELICT|AREA|wrote|missing|SCRIPT ERROR|^ERROR|Parse Error" | grep -v "^--$" | head -120

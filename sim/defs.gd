@@ -820,7 +820,7 @@ const BUILD_ORDER_MODERN := ["smithy", "saltpeter_works", "nitre_bed", "powder_m
 ## makes steel). NOT live yet: kept out of BUILDINGS / bdef / has_kind / every BUILD_ORDER and catalog, so nothing can
 ## place one; their cost arrays are RES_COUNT_LV long. sim/levels.gd reads them (Levels.def_at); lane LV-B wires them
 ## into bdef and the build menu when RES_COUNT becomes RES_COUNT_LV. Rows use the stage 3 `craft` format. "nuisance" =
-## industry the land value marks down next door (citizens land.gd); "svc" (well 12, town hall 24) = the radius a service covers.
+## industry the land value marks down next door (citizens land.gd); "svc" (well 12, school and clinic 16, town hall 24) = the radius a service covers.
 const BUILDINGS_LEVELS := {
 	"kiln":              {"name": "Kiln", "size": Vector2i(2, 2), "cost": [10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 450,
 		"tech": "brickmaking", "wood": false, "nuisance": true, "fireproof": true,
@@ -946,7 +946,7 @@ static func build_of(b: Dictionary) -> int:
 
 const BUILDINGS_JOBS := {
 	"school":     {"name": "School", "size": Vector2i(2, 2), "cost": [20, 10, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
-		"tech": "writing", "wood": true, "power_use": 0, "owner": "public", "flag": true, "arms_shop": false,
+		"tech": "writing", "wood": true, "svc": 16, "power_use": 0, "owner": "public", "flag": true, "arms_shop": false,
 		"crafts": [],
 		"cat": "Civic", "desc": "Teachers (Learning 40+, schooled) teach 8 children or 4 adults each. Graduates earn a school certificate."},
 	"university": {"name": "University", "size": Vector2i(3, 3), "cost": [0, 30, 0, 30, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1800,
@@ -954,7 +954,7 @@ const BUILDINGS_JOBS := {
 		"crafts": [],
 		"cat": "Civic", "desc": "Lecturers (Learning 60+, a degree) teach 4 students each: Medicine, Science or Engineering degrees."},
 	"clinic":     {"name": "Clinic", "size": Vector2i(2, 2), "cost": [10, 10, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
-		"tech": "medicine", "wood": true, "power_use": 0, "owner": "public", "flag": true, "arms_shop": false,
+		"tech": "medicine", "wood": true, "svc": 16, "power_use": 0, "owner": "public", "flag": true, "arms_shop": false,
 		"crafts": [],
 		"cat": "Civic", "desc": "Nurses (Healing 25+, schooled) heal the hurt faster and save some from dying. A doctor doubles it."},
 }

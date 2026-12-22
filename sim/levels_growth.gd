@@ -42,13 +42,26 @@ const LEVER_LAND_TAX := 15        # at the land tax cap (TAX_CAP_BP land)
 const SUBSIDY_MAX_BP := 5000      # sim/econ/defs_econ.gd SUBSIDY_MAX_BP
 const LAND_TAX_MAX_BP := 500      # sim/econ/defs_econ.gd TAX_CAP_BP[3]
 const LAND_TAX_I := 3             # DE.TAX_WHICH index of the land tax
-## Services covering a home or commerce building a level needs (index = level).
+## DIFFERENT services covering a home or commerce building a level needs (index = level): three wells count once.
 const SVC_NEED := [0, 0, 0, 0, 1, 2, 3, 4]
+## The kinds that count as services (each has a Defs "svc" radius). The order is the bit order of a news record's
+## missing-kinds mask (services_mask), so new kinds go at the end.
+const SVC_KINDS := ["well", "town_hall", "school", "clinic"]
+const SVC_WORDS := ["a well", "a town hall", "a school", "a clinic"]
+
+## Beds do not outrun people: one home growth step adds at most BEDS_PCT % of the city's people, and always up to
+## BEDS_FLOOR so a small city grows. In people (BED_SCALE to a map bed) the steps add:
+##   L1 -> L2 30, L2 -> L3 60, L3 -> L4 120, L4 -> L5 260 (= the floor: never held back in any city),
+##   L5 -> L6 1,000 (needs 20,000 people), L6 -> L7 3,000 (needs 60,000).
+## The economy starts at most MAX_EXPANSIONS (8) steps a quarter on top of this.
+const BEDS_PCT := 5
+const BEDS_FLOOR := 260
+const BED_SCALE := 5              # people per map bed (= DE.BED_SCALE, colony.ECON_SCALE)
 
 ## Cause ids (doc 4.2); "land" is the flat placeholder part until the land field's parts land.
 const CAUSES := ["road", "no_road", "services", "few_services", "centre", "far", "industry_near", "crowded", "roomy",
 	"short_output", "busy", "idle", "grant", "subsidy", "land_tax", "no_power", "low_power", "locked", "no_room",
-	"burning", "abandoned", "land"]
+	"burning", "abandoned", "land", "beds_ahead"]
 
 static func _homes_like(kind: String) -> bool:
 	var fam := Levels.family(kind)
@@ -218,6 +231,10 @@ static func desirability(colony, b: Dictionary) -> Dictionary:
 	var parts := _parts(colony, kind, int(b.get("x", 0)), int(b.get("y", 0)), int(b.get("w", 1)), int(b.get("h", 1)), b)
 	var out := {"score": _score(parts), "need": need(to), "block": "", "parts": parts}
 	out.block = _block(colony, b, kind, to)
+	if out.block == "low_power":
+		out["add"] = int(power_look(colony, b, to).add)
+	if out.block == "few_services":
+		out["miss"] = services_mask(services_missing(colony, b))
 	return out
 
 ## The same for an empty plot or lot (a building of `kind` at level `lv` there).
@@ -256,9 +273,48 @@ static func _block(colony, b: Dictionary, kind: String, to: int) -> String:
 		var pw = colony.get("power")
 		if pw == null or int(pw.ratio_of(b)) < 100:
 			return "no_power"
-	if _homes_like(kind) and services_covering(colony, b) < int(SVC_NEED[to]):
+	if _homes_like(kind) and services_covering(colony, b).size() < int(SVC_NEED[to]):
 		return "few_services"
+	if not bool(beds_look(colony, b, to).ok):
+		return "beds_ahead"
+	var look := power_look(colony, b, to)
+	if not bool(look.ok):
+		return "low_power" if bool(look.grid) else "no_power"
 	return ""
+
+## A home growing to level `to`, in people: {"add": the beds the step adds, "people": the city's people, "allow": the
+## most one step may add there, "ok"}. Anything that is not a home, or a colony that cannot say its people, is ok.
+static func beds_look(colony, b: Dictionary, to: int) -> Dictionary:
+	var kind := String(b.get("kind", ""))
+	var add := (Levels.beds(kind, to) - Levels.beds(kind, Levels.lv(b))) * BED_SCALE
+	var people := _people(colony)
+	var allow := maxi(BEDS_FLOOR, people * BEDS_PCT / 100)
+	return {"add": add, "people": people, "allow": allow, "ok": people < 0 or add <= allow}
+
+## The economy's people once the town is chartered, before that the colonists at the same scale; -1 = not known.
+static func _people(colony) -> int:
+	if colony == null:
+		return -1
+	var e = colony.get("econ")
+	if e != null and e.get("households") != null:
+		return int(e.households.pop_total())
+	return int(colony.population()) * BED_SCALE if colony.has_method("population") else -1
+
+## Growing b to level `to`: {"add": the power load the step adds, "grid": a power pole reaches b, "spare": the power
+## left over there, "ok": the step adds nothing or the spare power covers it}. A growth step that is not ok waits; the
+## Upgrade button only warns.
+static func power_look(colony, b: Dictionary, to: int) -> Dictionary:
+	var kind := String(b.get("kind", ""))
+	var add := Levels.power_use(kind, to) - Levels.power_use(kind, Levels.lv(b))
+	var out := {"add": add, "grid": true, "spare": 0, "ok": true}
+	var pw = colony.get("power") if colony != null else null
+	if add <= 0 or pw == null or not pw.has_method("spare_for"):
+		return out
+	var s: Dictionary = pw.spare_for(colony, b)
+	out.grid = bool(s.grid)
+	out.spare = int(s.spare)
+	out.ok = out.grid and out.spare >= add
+	return out
 
 ## A road tile on the ring of tiles round a w x h rectangle at (x, y).
 static func _ring_has_road(colony, x: int, y: int, w: int, h: int) -> bool:
@@ -270,20 +326,57 @@ static func _ring_has_road(colony, x: int, y: int, w: int, h: int) -> bool:
 			return true
 	return false
 
-## Finished service buildings ("svc" radius) whose radius reaches the building's centre.
-static func services_covering(colony, b: Dictionary) -> int:
+## The service kinds (SVC_KINDS order, each once however many stand there) with a finished building whose radius
+## reaches the building's centre.
+static func services_covering(colony, b: Dictionary) -> Array:
 	var arr = colony.get("buildings") if colony != null else null
 	if arr == null:
-		return 0
+		return []
 	var c := Vector2i(int(b.get("x", 0)) + int(b.get("w", 1)) / 2, int(b.get("y", 0)) + int(b.get("h", 1)) / 2)
-	var n := 0
+	var got := 0
 	for s in arr:
 		if s == null or not bool(s.get("done", false)):
 			continue
-		var r := Defs.svc_radius(String(s.get("kind", "")))
-		if r <= 0:
+		var i := SVC_KINDS.find(String(s.get("kind", "")))
+		if i < 0 or (got & (1 << i)) != 0:
 			continue
+		var r := Defs.svc_radius(SVC_KINDS[i])
 		var sc := Vector2i(int(s.get("x", 0)) + int(s.get("w", 1)) / 2, int(s.get("y", 0)) + int(s.get("h", 1)) / 2)
 		if Defs.tile_dist(sc, c) <= r:
-			n += 1
-	return n
+			got |= 1 << i
+	return services_of(got)
+
+## The service kinds not covering the building (SVC_KINDS order).
+static func services_missing(colony, b: Dictionary) -> Array:
+	return services_of(((1 << SVC_KINDS.size()) - 1) & ~services_mask(services_covering(colony, b)))
+
+static func services_mask(kinds: Array) -> int:
+	var m := 0
+	for k in kinds:
+		m |= 1 << SVC_KINDS.find(String(k))
+	return m
+
+static func services_of(mask: int) -> Array:
+	var out: Array = []
+	for i in SVC_KINDS.size():
+		if (mask & (1 << i)) != 0:
+			out.append(SVC_KINDS[i])
+	return out
+
+## What a home short of services for level `to` needs, by name, from the kinds it misses: "needs a clinic nearby" when
+## every missing kind is needed, else "needs 1 more service nearby: a school or a clinic".
+static func services_text(missing: Array, to: int) -> String:
+	var short := int(SVC_NEED[clampi(to, 0, SVC_NEED.size() - 1)]) - (SVC_KINDS.size() - missing.size())
+	if short <= 0 or missing.is_empty():
+		return ""
+	var w: Array = []
+	for k in missing:
+		w.append(SVC_WORDS[SVC_KINDS.find(String(k))])
+	if short >= w.size():
+		return "needs %s nearby" % _join(w, "and")
+	return "needs %d more service%s nearby: %s" % [short, "" if short == 1 else "s", _join(w, "or")]
+
+static func _join(w: Array, last: String) -> String:
+	if w.size() < 2:
+		return "" if w.is_empty() else String(w[0])
+	return "%s %s %s" % [", ".join(w.slice(0, w.size() - 1)), last, String(w[w.size() - 1])]

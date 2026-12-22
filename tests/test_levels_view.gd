@@ -157,7 +157,7 @@ func test_levels_view_blocked_private_top(t) -> void:
 		and _has_line(sp.lines, "The owners upgrade it when it pays.") and _has_line(sp.lines, "Family-owned. Next: L%d %s" % [Levels.lv(a) + 1, Levels.level_name(String(a.kind), Levels.lv(a) + 1)]),
 		"private: no button, spot score from the sim: %s" % str(sp.lines))
 	if String(d.block) != "":
-		t.check(_has_line(sp.lines, "Held back: " + String(LevelsPanel.BLOCK_WORDS.get(String(d.block), d.block))), "says what holds it back")
+		t.check(_has_line(sp.lines, "Held back: " + LevelsPanel.held_text(c, a, d)), "says what holds it back")
 	p.refresh(s)
 	t.check(not p.up_btn.visible and not p.cancel_btn.visible and not p.why.visible, "panel: nothing to press on a family's house")
 	a.erase("own")
@@ -667,3 +667,16 @@ func scene_test_levels_view_first_l6_hint_and_ready_sprite(t) -> void:
 	t.root.get_tree().current_scene = old_scene
 	t.root.remove_child(m)
 	m.free()
+
+## The article follows the name: every building at every level.
+func test_level_names_take_the_right_article(t) -> void:
+	t.check(Levels.a_name("research_hut", 5) == "a university", "university takes a")
+	var seen := {}
+	for kind: String in Defs.BUILDINGS:
+		for l in range(1, 8):
+			var s := Levels.a_name(kind, l)
+			seen[s] = true
+			var word := s.get_slice(" ", 1)
+			var an := word.left(1) in ["a", "e", "i", "o", "u"] and word != "university"
+			t.check(s.begins_with("an " if an else "a "), "%s level %d: %s" % [kind, l, s])
+	t.check(seen.has("an apartment block") and seen.has("a wood house"), "both articles are used")

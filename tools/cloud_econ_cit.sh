@@ -7,7 +7,7 @@ set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 SEEDS=${ECON_SEEDS:-1..8}
 YEARS=${ECON_YEARS:-20}
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 run() {
 	echo "== econ pop=$1 policy=$2 $3"
 	$G --headless --path . -s tools/econ_sim.gd -- --seeds=$SEEDS --years=$YEARS --policy=$2 --pop=$1 --synth $3 --quiet 2>&1 \

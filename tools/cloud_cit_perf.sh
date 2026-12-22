@@ -20,7 +20,7 @@ mkdir -p "$OUT"
 LANE=$PWD
 BENCH=$LANE/tools/perf/cit_tick_bench.gd
 git log --oneline -1
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 rm -rf ../cit_full
 git clone -q https://github.com/Owen-Silva/project-colony.git ../cit_full
 declare -A DIR
@@ -31,7 +31,7 @@ for p in $POINTS; do
 	rm -rf "$d"
 	git -C ../cit_full worktree add -q --detach "$d" "$p" || { echo "CITPERF no commit $p"; continue; }
 	mkdir -p "$d/tools/perf" && cp "$BENCH" "$d/tools/perf/cit_tick_bench.gd"
-	(cd "$d" && git log --oneline -1 && $G --headless --path . --import >/dev/null 2>&1)
+	(cd "$d" && git log --oneline -1) && bash tools/godot_import.sh "$G" "$d" || exit 1
 	DIR[$p]=$d
 	ORDER="$ORDER $p"
 done

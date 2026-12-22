@@ -150,6 +150,8 @@ func consume_hour(h: int) -> void:
 			# Meals: cheapest per meal first; a short good leaves the rest of the meals to the next one.
 			var ord := _meal_order(m)
 			var div := _meal_div(e)
+			var pan = e.host().econ_pantry() if div > 0 else null
+			var gap: int = int(pan.pantry_gap()) if pan != null else 0      # host meals the families still want at home
 			for k in ord:
 				var g: int = _meal_g[k]
 				var mv: int = _meal_v[k]
@@ -160,7 +162,10 @@ func consume_hour(h: int) -> void:
 					any = any or qty[c] > 0
 				if any and div > 0:
 					# Lane fs-fix-econ #3: no more than the host's storage can take is bought (a purchase lands).
-					var cap: int = maxi(0, int(e.host().econ_room(DE.res_of(g))) * div - meal_carry[k])
+					var room: int = int(e.host().econ_room(DE.res_of(g)))
+					if pan != null:
+						room = mini(room, (gap + mv - 1) / mv)      # lane econ-owed: nor more than they want at home
+					var cap: int = maxi(0, room * div - meal_carry[k])
 					if F.sum(qty) > cap:
 						qty = F.alloc_largest_remainder(cap, qty)
 						any = cap > 0
@@ -168,7 +173,7 @@ func consume_hour(h: int) -> void:
 					continue
 				var got: PackedInt64Array = m.clear_batch(g, _buyers, qty, DE.CAT_HOUSEHOLD)
 				if div > 0:
-					_meal_land(e, k, F.sum(got), div)
+					gap = maxi(0, gap - _meal_land(e, k, F.sum(got), div) * mv)
 				for c in DE.CLS_COUNT:
 					var meals: int = mini(want[c], got[c] * mv)
 					want[c] -= meals
@@ -176,6 +181,10 @@ func consume_hour(h: int) -> void:
 					value[c] += got[c] * m.prices[g]
 					carry[c * NEED_N + n] -= meals * 1000
 					got_d[c * DE.TIERS + tier] += meals * 1000
+			if pan != null and gap == 0:
+				# Lane econ-owed: every family has its days of food at home, so the meals not bought are not hunger.
+				for c in DE.CLS_COUNT:
+					got_d[c * DE.TIERS + tier] += want[c] * 1000
 		else:
 			var g: int = _need_g[n]
 			var unit: int = m.prices[g] * mult / DE.BP
@@ -215,16 +224,24 @@ func _meal_div(e) -> int:
 		return 0
 	return maxi(1, int(DE.NEEDS[0].per_cap_mu) * sc * DE.Defs.EAT_INTERVAL / (1000 * DE.Defs.DAY_TICKS))
 
-## The meal good k the households just bought (n market units) lands in the host's store as whole host units; the
-## remainder carries to the next purchase (saved), so every unit bought lands.
-func _meal_land(e, k: int, n: int, div: int) -> void:
+## The meal good k the households just bought (n market units) lands in the host's storage as whole host units, the
+## families' own (lane econ-owed: Citizens.pantry_add; they eat it before the public store's); the remainder carries
+## to the next purchase (saved), so every unit bought lands. Returns the host units landed.
+func _meal_land(e, k: int, n: int, div: int) -> int:
 	if n <= 0:
-		return
+		return 0
 	var t: int = meal_carry[k] + n
 	var units: int = t / div
 	meal_carry[k] = t - units * div
 	if units > 0:
-		e.host().econ_add(DE.res_of(_meal_g[k]), units)
+		var r: int = DE.res_of(_meal_g[k])
+		var x: int = int(e.host().econ_add(r, units))
+		meal_carry[k] += (units - x) * div      # storage filled since the cap was read: the rest lands next hour
+		var pan = e.host().econ_pantry()
+		if pan != null:
+			pan.pantry_add(r, x)
+		return x
+	return 0
 
 ## Engel curve: once the waterfall is funded, what is left of the hour's budget goes to tier 4 (luxury, leisure) in
 ## proportion to their base value, up to DE.LUX_MAX_X times the base need. Richer towns buy more, not save everything.

@@ -1,0 +1,784 @@
+extends CanvasLayer
+## Space map: one screen, two levels. View only: it never touches the sim and sends no command.
+##   Galaxy level: every star of the galaxy as a dot (stars are always visible), the home star marked.
+##   System level: the sun at the left, one orbit per planet, moons under their planet.
+## Click selects a star or a world and the card on the right tells what is known about it. Double-click a star (or
+## "Open system") goes in; Esc, right-click and Back go out one level, and close the screen from the galaxy level.
+## Wheel zooms round the cursor, dragging moves the view.
+##
+## What the player knows is a plain argument, never worked out here:
+##   known = {"systems": {system id: true}, "bodies": {body id: true}}
+## A charted system shows its star class and how many worlds it has; each world stays "Not scanned yet" (one plain
+## grey disc, the same size for all) until its own id is in `bodies`. The home planet and the home star's name are
+## always known. Every text on the card comes from system_card() / body_card(): static, so a test can ask them too.
+##
+##   var m = preload("res://ui/space_map.gd").new(); add_child(m); m.open(galaxy, known, "My planet")
+## Laid out on the 640x360 art-px HUD canvas (GameTheme: 1280x720 = 2x, 1920x1080 = 3x).
+
+signal closed
+
+const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
+const P = preload("res://game/art/palette.gd")
+const Galaxy = preload("res://sim/space/galaxy.gd")
+const Params = preload("res://sim/space/planet_params.gd")
+const Art = preload("res://ui/space_map_art.gd")
+
+const NOT_SCANNED := "Not scanned yet"
+const UNKNOWN_STAR := "Unknown star"
+const UNKNOWN_PLANET := "Unknown planet"
+const UNKNOWN_MOON := "Unknown moon"
+## Surface lines that say nothing about a world you cannot land on.
+const NOT_FOR_GAS := ["Biome", "Biomes", "Colours", "Plants", "Rain", "Open water", "Air", "Deposits"]
+## The home planet plays with the sky it always had, so its own moon is not in it: the Moons line says it better.
+const NOT_FOR_HOME := ["In the sky"]
+
+const ZOOMS := [1.0, 1.5, 2.0, 3.0, 4.0]
+const MARGIN := 4                    # art px between the panel and the screen edge
+const CARD_W := 176
+const LABEL_W := 58
+const GAL_EDGE := 16
+const TILT := 0.62                   # the galaxy disc is seen at a slant
+const DRAG := 3.0                    # art px the mouse moves before a press counts as a drag
+const PICK := 7.0                    # smallest click radius, art px
+const SUN_R := [24, 30, 34, 28]
+const UNKNOWN_SUN_R := 28
+const PLANET_R := [4, 6, 8, 11, 15]
+const MOON_R := [2, 3, 3, 3, 3]
+const UNKNOWN_R := 6
+const UNKNOWN_MOON_R := 2
+const LANES := [-12, 46, -54, 18, 62, -32, 38, -64, 6, 54, -42, 26]   # planet heights, so neighbours keep clear
+
+const SPACE := Color("#1b2038")
+const DISC := [Color("#222946"), Color("#2b3455"), Color("#374268")]
+const ORBIT := Color("#5a668c")
+const TEXT := Color("#fff8ea")
+const TEXT_DIM := Color("#a9b3d3")
+
+var root: Control
+var panel: PanelContainer
+var title: Label
+var place: Label
+var back_btn: Button
+var map: Control
+var card: VBoxContainer
+var card_scroll: ScrollContainer
+var card_pic: TextureRect
+var card_title: Label
+var card_sub: Label
+var card_grid: GridContainer
+var card_note: Label
+var open_btn: Button
+var hint: Label
+
+var gal: Galaxy = null
+var known := {}
+var home_name := ""
+var level_system := -1               # -1 = galaxy level, else the open system
+var selected := -1                   # a system id on the galaxy level, a body id on the system level
+var hovered := -1
+var zoom_step := 0
+var pan := Vector2.ZERO              # art px
+var label_boxes: Array[Rect2] = []   # the names drawn last frame, art px (checked by the qa: they never overlap)
+
+var _items: Array = []               # what the open level shows: {id, pos (art px from the middle), r, parent}
+var _open := false
+var _press := Vector2.INF
+var _dragged := false
+var _gal_view := {}                  # zoom and pan of the galaxy level, kept while a system is open
+
+# ---------------------------------------------------------------- what the player knows
+
+static func star_known(k: Dictionary, sys: int) -> bool:
+	return sys == Galaxy.HOME or Dictionary(k.get("systems", {})).has(sys)
+
+static func charted(k: Dictionary, sys: int) -> bool:
+	return Dictionary(k.get("systems", {})).has(sys)
+
+static func body_known(k: Dictionary, id: int) -> bool:
+	return id == Galaxy.HOME or Dictionary(k.get("bodies", {})).has(id)
+
+## A star's name is earned with the star, or with any world of it (a world's name holds its star's name).
+static func name_known(g: Galaxy, k: Dictionary, sys: int) -> bool:
+	return star_known(k, sys) or not known_bodies(g, k, sys).is_empty()
+
+static func known_bodies(g: Galaxy, k: Dictionary, sys: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for id in g.body_ids(sys):
+		if body_known(k, id):
+			out.append(id)
+	return out
+
+## The worlds the system level shows, id order. Charted: every planet, and a moon once it or its planet is scanned.
+## Not charted: only the worlds scanned already, so nothing tells how many more there are.
+static func shown_bodies(g: Galaxy, k: Dictionary, sys: int) -> PackedInt32Array:
+	if not charted(k, sys):
+		return known_bodies(g, k, sys)
+	var out := PackedInt32Array()
+	for id in g.body_ids(sys):
+		var parent: int = g.body(id).parent
+		if parent < 0 or body_known(k, id) or body_known(k, parent):
+			out.append(id)
+	return out
+
+# ---------------------------------------------------------------- the card's words
+
+static func galaxy_card(g: Galaxy, k: Dictionary) -> Dictionary:
+	var stars := 0
+	var worlds := 0
+	for sys in g.size:
+		stars += 1 if charted(k, sys) else 0
+		worlds += known_bodies(g, k, sys).size()
+	return {"title": "Galaxy", "sub": "%d stars" % g.size, "lines": [
+		["Charted", "%d of %d" % [stars, g.size]], ["Worlds", "%d scanned" % worlds]],
+		"note": "Pick a star to see what is known about it."}
+
+static func system_card(g: Galaxy, k: Dictionary, sys: int) -> Dictionary:
+	var out := {"title": g.system_name(sys) if name_known(g, k, sys) else UNKNOWN_STAR, "sub": NOT_SCANNED, "lines": [], "note": ""}
+	var here := known_bodies(g, k, sys).size()
+	if star_known(k, sys):
+		out.sub = Galaxy.STAR_TEXT[g.system(sys).star]
+	if sys == Galaxy.HOME:
+		out.lines.append(["Home", "Your home star"])
+	if charted(k, sys):
+		out.lines.append(["Planets", str(g.system(sys).planets)])
+		out.lines.append(["Worlds", "%d scanned" % here])      # no total: it would give the moons away
+	else:
+		if star_known(k, sys):
+			out.lines.append(["Planets", NOT_SCANNED])
+		if here > 0:
+			out.lines.append(["Worlds", "%d scanned" % here])
+		else:
+			out.note = "Nothing is known about this star but where it is."
+	return out
+
+static func body_card(g: Galaxy, k: Dictionary, id: int, home: String = "") -> Dictionary:
+	var b := g.body(id)
+	if not body_known(k, id):
+		return {"title": UNKNOWN_PLANET if int(b.parent) < 0 else UNKNOWN_MOON, "sub": NOT_SCANNED, "lines": [],
+			"note": "Scan this world to learn what it is."}
+	var lines := []
+	if id == Galaxy.HOME:
+		lines.append(["Home", "Your home planet"])
+	lines.append(["Size", Galaxy.SIZE_TEXT[b.size]])
+	if int(b.parent) >= 0:
+		lines.append(["Moon of", g.body_name(b.parent, home) if body_known(k, b.parent) else UNKNOWN_PLANET])
+	else:
+		lines.append(["Moons", str(b.moons) if int(b.moons) > 0 else "None"])
+		if int(b.rings) == 1:
+			lines.append(["Rings", "Yes"])
+	for l in Params.lines(b.params):
+		if int(b.kind) == Galaxy.Kind.GAS and NOT_FOR_GAS.has(l[0]):
+			continue
+		if id == Galaxy.HOME and NOT_FOR_HOME.has(l[0]):
+			continue
+		lines.append(l)
+	return {"title": g.body_name(id, home), "sub": Galaxy.KIND_TEXT[b.kind], "lines": lines,
+		"note": "" if b.landable else "No ground to land on."}
+
+# ---------------------------------------------------------------- where things sit (art px from the map's middle)
+
+static func galaxy_layout(g: Galaxy, area: Vector2) -> Array:
+	var rx := minf(area.x * 0.5 - GAL_EDGE, (area.y * 0.5 - GAL_EDGE) / TILT)
+	var out := []
+	for sys in g.size:
+		out.append({"id": sys, "pos": (Vector2(g.system_pos(sys)) * rx / g.radius() * Vector2(1.0, TILT)).round(), "r": 3 if g.size <= Galaxy.NORMAL else 2, "parent": -1})
+	return out
+
+## Planets left to right on their orbits, each at its own height; moons in a row under their planet.
+static func system_layout(g: Galaxy, k: Dictionary, sys: int, area: Vector2) -> Array:
+	var out := []
+	var at := {}                         # planet id -> index in `out`
+	var shown := shown_bodies(g, k, sys)
+	var columns := 0
+	for id in shown:
+		if g.body(id).parent < 0 or not shown.has(g.body(id).parent):
+			columns += 1
+	var sun := sun_pos(area)
+	var first := 34.0 + 34.0
+	var step := minf(64.0, (area.x - first - 38.0) / maxf(columns - 1, 1.0))
+	var n := 0
+	for id in shown:
+		var b := g.body(id)
+		if int(b.parent) >= 0 and shown.has(b.parent):
+			continue
+		var y := roundf(LANES[n % LANES.size()] * area.y / 250.0)
+		var orbit := first + step * n
+		var r: int = UNKNOWN_R
+		if int(b.parent) >= 0:
+			r = MOON_R[b.size] + 1
+		elif body_known(k, id):
+			r = PLANET_R[b.size]
+		at[id] = out.size()
+		out.append({"id": id, "pos": Vector2(roundf(sun.x + sqrt(maxf(orbit * orbit - y * y, 0.0))), y), "r": r, "parent": -1, "orbit": orbit, "moons": 0})
+		n += 1
+	for id in shown:
+		var b := g.body(id)
+		if at.has(id):
+			continue
+		var host: Dictionary = out[at[b.parent]]
+		host.moons += 1
+		out.append({"id": id, "pos": Vector2.ZERO, "r": MOON_R[b.size] if body_known(k, id) else UNKNOWN_MOON_R, "parent": b.parent, "nth": host.moons - 1})
+	for it in out:
+		if it.parent >= 0:
+			var host: Dictionary = out[at[it.parent]]
+			it.pos = host.pos + Vector2(it.nth * 9.0 - (host.moons - 1) * 4.5, host.r + 8.0).round()
+	return out
+
+static func sun_pos(area: Vector2) -> Vector2:
+	return Vector2(-area.x * 0.5 + 6.0, 0.0).round()
+
+# ---------------------------------------------------------------- building the screen
+
+func _init() -> void:
+	layer = 8
+	root = Control.new()
+	root.name = "SpaceMapRoot"
+	var scaler := GameTheme.apply(root)
+	scaler.rescaled.connect(func(_s): _fit())
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.5)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.name = "SpaceMapPanel"
+	panel.theme_type_variation = &"GamePanel"
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	GameTheme.set_sep(col, 4)
+	panel.add_child(col)
+
+	var top := HBoxContainer.new()
+	GameTheme.set_sep(top, 6)
+	col.add_child(top)
+	title = Label.new()
+	title.name = "Title"
+	title.text = "Space map"
+	title.theme_type_variation = &"PanelTitle"
+	top.add_child(title)
+	place = _label(top, "")
+	place.name = "Place"
+	place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	place.clip_text = true
+	place.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	back_btn = _button(top, "Close")
+	back_btn.name = "Back"
+	back_btn.pressed.connect(back)
+
+	var mid := HBoxContainer.new()
+	mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(mid, 6)
+	col.add_child(mid)
+	map = Control.new()
+	map.name = "Map"
+	map.clip_contents = true
+	map.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map.mouse_filter = Control.MOUSE_FILTER_STOP
+	map.draw.connect(_draw_map)
+	map.gui_input.connect(_map_input)
+	map.resized.connect(_relayout)
+	map.mouse_exited.connect(_hover.bind(-1))
+	mid.add_child(map)
+
+	var side := VBoxContainer.new()
+	side.name = "Card"
+	GameTheme.set_min(side, Vector2(CARD_W, 0))
+	GameTheme.set_sep(side, 4)
+	mid.add_child(side)
+	card_scroll = ScrollContainer.new()
+	card_scroll.name = "CardScroll"
+	card_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	card_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	side.add_child(card_scroll)
+	card = VBoxContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_sep(card, 2)
+	card_scroll.add_child(card)
+	card_pic = TextureRect.new()
+	card_pic.name = "Picture"
+	card_pic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	card_pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	card_pic.stretch_mode = TextureRect.STRETCH_SCALE
+	card_pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	card_pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(card_pic)
+	card_title = _label(card, "")
+	card_title.name = "CardTitle"
+	card_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	card_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card_sub = _label(card, "")
+	card_sub.name = "CardSub"
+	card_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	card_sub.modulate = Color(1, 1, 1, 0.8)
+	card_grid = GridContainer.new()
+	card_grid.name = "CardLines"
+	card_grid.columns = 2
+	card_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(card_grid, 1)
+	card.add_child(card_grid)
+	card_note = _label(card, "")
+	card_note.name = "CardNote"
+	card_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card_note.modulate = Color(1, 1, 1, 0.8)
+	open_btn = _button(side, "Open system")
+	open_btn.name = "OpenSystem"
+	open_btn.pressed.connect(func(): open_system(selected))
+
+	hint = _label(col, "")
+	hint.name = "Hint"
+	hint.modulate = Color(1, 1, 1, 0.75)
+	root.visible = false
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(_fit)
+	_fit()
+
+func _label(parent: Control, text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	GameTheme.set_font(l, 1)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+func _button(parent: Control, text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.theme_type_variation = &"GameButton"
+	b.focus_mode = Control.FOCUS_NONE
+	GameTheme.set_font(b, 1)
+	GameTheme.set_min(b, Vector2(0, 17))
+	parent.add_child(b)
+	return b
+
+## The panel fills the screen above the menu bar.
+func _fit() -> void:
+	if root == null or not root.is_inside_tree():
+		return
+	var vp := root.get_viewport().get_visible_rect().size
+	var k := float(GameTheme.scale_for(vp))
+	var reserve := GameMenuBar.reserve_px(vp)
+	root.offset_bottom = -reserve
+	panel.custom_minimum_size = (vp - Vector2(0, reserve) - Vector2.ONE * 2.0 * MARGIN * k).max(Vector2.ZERO)
+	if _open:
+		_fill_card()
+	_relayout()
+
+# ---------------------------------------------------------------- opening, going in, going back
+
+func is_open() -> bool:
+	return _open
+
+func open(galaxy: Galaxy, what_is_known: Dictionary, home: String = "") -> void:
+	gal = galaxy
+	known = what_is_known
+	home_name = home
+	level_system = -1
+	selected = -1
+	hovered = -1
+	zoom_step = 0
+	pan = Vector2.ZERO
+	_gal_view = {}
+	_press = Vector2.INF
+	_open = true
+	root.visible = true
+	_refresh()
+
+func close() -> void:
+	if not _open:
+		return
+	_open = false
+	root.visible = false
+	closed.emit()
+
+## Something was scanned while the map is open.
+func set_known(what_is_known: Dictionary) -> void:
+	known = what_is_known
+	if _open:
+		_refresh()
+
+func open_system(sys: int) -> void:
+	if gal == null or level_system >= 0 or not gal.has_system(sys):
+		return
+	_gal_view = {"zoom": zoom_step, "pan": pan}
+	level_system = sys
+	selected = Galaxy.HOME if sys == Galaxy.HOME else -1
+	hovered = -1
+	zoom_step = 0
+	pan = Vector2.ZERO
+	_press = Vector2.INF
+	_refresh()
+
+## One level out: system -> galaxy (its star stays selected) -> closed.
+func back() -> void:
+	if level_system < 0:
+		close()
+		return
+	selected = level_system
+	level_system = -1
+	hovered = -1
+	zoom_step = _gal_view.get("zoom", 0)
+	pan = _gal_view.get("pan", Vector2.ZERO)
+	_press = Vector2.INF
+	_refresh()
+
+func select(id: int) -> void:
+	selected = id
+	_fill_card()
+	map.queue_redraw()
+
+func _refresh() -> void:
+	var inside := level_system >= 0
+	place.text = _system_label(level_system) if inside else "All stars"
+	back_btn.text = "Back" if inside else "Close"
+	hint.text = ("Click: select   Wheel: zoom   Drag: move   Right-click or Esc: back to the galaxy" if inside
+		else "Click: select   Double-click: open   Wheel: zoom   Drag: move   Right-click or Esc: close")
+	_fill_card()
+	_relayout()
+
+func _system_label(sys: int) -> String:
+	return gal.system_name(sys) if name_known(gal, known, sys) else UNKNOWN_STAR
+
+# ---------------------------------------------------------------- the card
+
+## What the card says now (the same words system_card / body_card give).
+func card_now() -> Dictionary:
+	if level_system >= 0:
+		return body_card(gal, known, selected, home_name) if selected >= 0 else system_card(gal, known, level_system)
+	return system_card(gal, known, selected) if selected >= 0 else galaxy_card(gal, known)
+
+func _fill_card() -> void:
+	if gal == null:
+		return
+	var c := card_now()
+	card_title.text = c.title
+	GameTheme.set_font(card_title, 2 if PixelFont.text_width(c.title) * 2 <= CARD_W - 12 else 1)
+	card_sub.text = c.sub
+	card_note.text = c.note
+	card_note.visible = c.note != ""
+	var lines: Array = c.lines
+	card_grid.visible = not lines.is_empty()
+	while card_grid.get_child_count() < lines.size() * 2:
+		var a := _label(card_grid, "")
+		a.modulate = Color(1, 1, 1, 0.7)
+		a.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		a.size_flags_vertical = Control.SIZE_FILL
+		GameTheme.set_min(a, Vector2(LABEL_W, 0))
+		var v := _label(card_grid, "")
+		v.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		v.size_flags_vertical = Control.SIZE_FILL
+		v.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for i in card_grid.get_child_count():
+		var l: Label = card_grid.get_child(i)
+		l.visible = i < lines.size() * 2
+		if l.visible:
+			l.text = lines[i >> 1][i & 1]
+	open_btn.visible = level_system < 0
+	open_btn.disabled = selected < 0
+	card_scroll.scroll_vertical = 0
+	var tex := _card_picture()
+	card_pic.visible = tex != null
+	if tex != null:
+		card_pic.texture = tex
+		GameTheme.set_min(card_pic, tex.get_size())
+
+func _card_picture() -> Texture2D:
+	if level_system >= 0 and selected >= 0:
+		return Art.planet(gal.body(selected), 16) if body_known(known, selected) else Art.unknown(16)
+	var sys := level_system if level_system >= 0 else selected
+	if sys < 0:
+		return null
+	return Art.sun(int(gal.system(sys).star) if star_known(known, sys) else -1, 16)
+
+# ---------------------------------------------------------------- the view: art px, zoom, pan
+
+func _k() -> float:
+	return float(GameTheme.ui_scale)
+
+func _area() -> Vector2:
+	return (map.size / _k()).floor()
+
+func _zoom() -> float:
+	return ZOOMS[zoom_step]
+
+func _at(p: Vector2) -> Vector2:
+	return (_area() * 0.5 + p * _zoom() + pan).floor()
+
+func _relayout() -> void:
+	if gal == null or not _open:
+		return
+	var a := _area()
+	_items = galaxy_layout(gal, a) if level_system < 0 else system_layout(gal, known, level_system, a)
+	_clamp_pan()
+	map.queue_redraw()
+
+func _clamp_pan() -> void:
+	var most := _area() * 0.5 * (_zoom() - 1.0)
+	pan = pan.clamp(-most, most)
+
+func _radius(it: Dictionary) -> int:
+	return int(it.r) + (zoom_step >> 1) if level_system < 0 else roundi(int(it.r) * _zoom())
+
+## Screen position of a star (galaxy level) or a world (system level); INF when the level does not show it.
+func screen_pos(id: int) -> Vector2:
+	for it in _items:
+		if it.id == id:
+			return map.get_global_rect().position + (_at(it.pos) + Vector2(0.5, 0.5)) * _k()
+	return Vector2.INF
+
+func _pick(p: Vector2) -> int:
+	var best := -1
+	var best_d := INF
+	for it in _items:
+		var d := p.distance_to(_at(it.pos))
+		var reach := maxf(_radius(it) + 2.0, PICK if it.parent < 0 else 4.0)
+		if d <= reach and d < best_d:
+			best = it.id
+			best_d = d
+	return best
+
+func _zoom_by(dir: int, about: Vector2) -> void:
+	var z0 := _zoom()
+	zoom_step = clampi(zoom_step + dir, 0, ZOOMS.size() - 1)
+	var from := about - _area() * 0.5
+	pan = from - (from - pan) * (_zoom() / z0)
+	_clamp_pan()
+	map.queue_redraw()
+
+func _hover(id: int) -> void:
+	if id == hovered:
+		return
+	hovered = id
+	map.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if id >= 0 else Control.CURSOR_ARROW
+	map.queue_redraw()
+
+# ---------------------------------------------------------------- input
+
+## Esc and right-click work anywhere on the screen, so they are taken before the buttons and the map see them.
+func _input(event: InputEvent) -> void:
+	if not _open:
+		return
+	var esc: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
+	var right: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT
+	if esc or right:
+		get_viewport().set_input_as_handled()
+		back()
+
+func _map_input(event: InputEvent) -> void:
+	if gal == null:
+		return
+	if event is InputEventMouseMotion:
+		var p: Vector2 = event.position / _k()
+		if _press != Vector2.INF:
+			if _dragged or p.distance_to(_press) > DRAG:
+				_dragged = true
+				pan += event.relative / _k()
+				_clamp_pan()
+				map.queue_redraw()
+			return
+		_hover(_pick(p))
+	elif event is InputEventMouseButton:
+		var p: Vector2 = event.position / _k()
+		match event.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				if event.pressed:
+					_zoom_by(1, p)
+					map.accept_event()
+			MOUSE_BUTTON_WHEEL_DOWN:
+				if event.pressed:
+					_zoom_by(-1, p)
+					map.accept_event()
+			MOUSE_BUTTON_LEFT:
+				map.accept_event()
+				if event.pressed:
+					_press = p
+					_dragged = false
+					if event.double_click and level_system < 0 and _pick(p) >= 0:
+						open_system(_pick(p))
+				elif _press != Vector2.INF:
+					_press = Vector2.INF
+					if not _dragged:
+						select(_pick(p))
+
+# ---------------------------------------------------------------- drawing (art px; names in screen px, last)
+
+func _draw_map() -> void:
+	label_boxes.clear()
+	if gal == null:
+		return
+	var k := _k()
+	map.draw_set_transform(Vector2.ZERO, 0.0, Vector2(k, k))
+	map.draw_rect(Rect2(Vector2.ZERO, _area() + Vector2.ONE), SPACE)
+	if level_system < 0:
+		_draw_galaxy()
+	else:
+		_draw_system()
+
+func _draw_galaxy() -> void:
+	var a := _area()
+	var rx := minf(a.x * 0.5 - GAL_EDGE, (a.y * 0.5 - GAL_EDGE) / TILT) + 9.0
+	for i in DISC.size():
+		_fill_ellipse(Vector2.ZERO, rx * [1.0, 0.72, 0.36][i], DISC[i])
+	var marks := []
+	var dots: Array[Rect2] = []
+	for it in _items:
+		var at := _at(it.pos)
+		var r := _radius(it)
+		var star: int = gal.system(it.id).star if star_known(known, it.id) else -1
+		var tex := Art.dot(star, r if star >= 0 else maxi(r - 1, 1))
+		var spot := Rect2(at - Vector2(tex.get_height() >> 1, tex.get_height() >> 1), tex.get_size())
+		map.draw_texture(tex, spot.position)
+		var under := r + 3
+		if it.id == selected or it.id == hovered:
+			_corners(at, r + 4, TEXT if it.id == selected else TEXT_DIM)
+			under = r + 6
+			spot = spot.merge(Rect2(at - Vector2(r + 4, r + 4), Vector2(2 * r + 9, 2 * r + 9)))
+		if it.id == Galaxy.HOME:
+			map.draw_texture(Art.house(), at - Vector2(4, r + 11))
+			spot = spot.merge(Rect2(at - Vector2(4, r + 11), Art.house().get_size()))
+		dots.append(spot)
+		var named: bool = name_known(gal, known, it.id) and (zoom_step >= 1 or charted(known, it.id))
+		if it.id == Galaxy.HOME or it.id == selected or it.id == hovered or named:
+			var rank := 0 if it.id == selected else (1 if it.id == hovered else (2 if it.id == Galaxy.HOME else 3))
+			marks.append([rank, it.id, at + Vector2(0, under), _system_label(it.id), spot])
+	_draw_names(marks, dots)
+
+func _draw_system() -> void:
+	var z := _zoom()
+	var sun := sun_pos(_area())
+	for it in _items:
+		if it.has("orbit"):
+			_orbit(sun, it.orbit * z)
+	var star: int = gal.system(level_system).star if star_known(known, level_system) else -1
+	var sr := UNKNOWN_SUN_R if star < 0 else int(SUN_R[star])
+	var big := Art.sun(star, roundi(sr * z))
+	map.draw_texture(big, _at(sun) - Vector2(big.get_size() / 2.0).floor())
+	if star == Galaxy.Star.BINARY:
+		var small := Art.sun(Galaxy.Star.RED, roundi(13 * z))
+		map.draw_texture(small, _at(sun + Vector2(18, 26)) - Vector2(small.get_size() / 2.0).floor())
+	var marks := []
+	for it in _items:
+		var at := _at(it.pos)
+		var r := _radius(it)
+		var sure := body_known(known, it.id)
+		var tex := Art.planet(gal.body(it.id), r) if sure else Art.unknown(r)
+		map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
+		if it.id == Galaxy.HOME:
+			map.draw_texture(Art.house(), at - Vector2(4, r + 11))
+		if it.id == selected or it.id == hovered:
+			_corners(at, r + 3, TEXT if it.id == selected else TEXT_DIM)
+		var picked: bool = it.id == selected or it.id == hovered
+		if it.parent >= 0 and not picked:
+			continue
+		var text := ""
+		if picked:
+			text = body_card(gal, known, it.id, home_name).title
+		elif sure:
+			text = gal.body_name(it.id, home_name)
+		if text != "":
+			var under := r + 4.0
+			if it.parent < 0 and int(it.get("moons", 0)) > 0:
+				under = r + 13.0 * z
+			marks.append([0 if it.id == selected else (1 if it.id == hovered else 2), it.id, at + Vector2(0, under), text])
+	_draw_names(marks, [])
+
+## Names under their mark, most wanted first. A mark that brings its own box (a star) may have its name above or beside
+## it instead. No name covers a star in `dots` or another name: one with no free place is left out (the brackets, the
+## house and the card still tell which star it is, and zooming in makes room).
+func _draw_names(marks: Array, dots: Array[Rect2]) -> void:
+	marks.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	var k := _k()
+	var a := _area()
+	map.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var font := PixelFont.get_font_outlined()
+	for m in marks:
+		if m[2].x < 0.0 or m[2].x > a.x or m[2].y < 0.0 or m[2].y > a.y:
+			continue
+		var w := float(PixelFont.text_width(m[3]))
+		var places: Array[Vector2] = [m[2] - Vector2(w * 0.5, 0)]
+		var close: Array = dots
+		if m.size() > 4:
+			var own: Rect2 = m[4]
+			var side: float = own.end.y - (own.end.y - own.position.y + PixelFont.SIZE) * 0.5
+			places.append(Vector2(places[0].x, own.position.y - PixelFont.SIZE - 3))
+			places.append(Vector2(own.end.x + 4, side))
+			places.append(Vector2(own.position.x - w - 4, side))
+			if m[0] < 3:                       # picked, hovered, home: slide along the star, then a little further off
+				for dy: int in [0, 1, 2, -2, -4, -6, -8, -10]:
+					for step in range(0, int(w * 0.5) + 1, 2):
+						for y: float in [places[0].y - mini(dy, 2), places[1].y + dy]:
+							places.append(Vector2(places[0].x - step, y))
+							places.append(Vector2(places[0].x + step, y))
+				for dy: int in [0, -2, 2, -4, 4, -6, 6, -8, 8]:
+					places.append(Vector2(own.end.x + 2, side + dy))
+					places.append(Vector2(own.position.x - w - 2, side + dy))
+			var reach := own.grow_individual(w + 8, 26, w + 8, 26)
+			close = dots.filter(func(d: Rect2) -> bool: return d.intersects(reach))
+		var found := Rect2()
+		for place: Vector2 in places:
+			var p := place.floor().clamp(Vector2(2, 2), (a - Vector2(w + 2, PixelFont.SIZE + 2)).max(Vector2(2, 2)))
+			var box := Rect2(p - Vector2.ONE, Vector2(w + 2, PixelFont.SIZE + 1))
+			if not _touches(box.grow_individual(3, 0, 3, 0), label_boxes) and not _touches(box, close):
+				found = box
+				break
+		if not found.has_area():
+			continue
+		label_boxes.append(found)
+		map.draw_string(font, (found.position + Vector2(1, 1 + PixelFont.ASCENT)) * k, m[3], HORIZONTAL_ALIGNMENT_LEFT, -1,
+			PixelFont.size_for(int(k)), TEXT if m[0] < 3 else TEXT_DIM)
+
+static func _touches(box: Rect2, others: Array) -> bool:
+	for other: Rect2 in others:
+		if other.intersects(box):
+			return true
+	return false
+
+## A flat ellipse in whole art px rows, zoomed and panned like everything else.
+func _fill_ellipse(mid: Vector2, rx: float, col: Color) -> void:
+	var c := _at(mid)
+	var a := _area()
+	var x := rx * _zoom()
+	var y := x * TILT
+	for row in range(maxi(int(c.y - y), 0), mini(int(c.y + y) + 1, int(a.y) + 1)):
+		var t := (row - c.y) / y
+		var half := floorf(x * sqrt(maxf(1.0 - t * t, 0.0)))
+		var left := maxf(c.x - half, 0.0)
+		var right := minf(c.x + half, a.x + 1.0)
+		if right > left:
+			map.draw_rect(Rect2(left, row, right - left, 1), col)
+
+## A dotted orbit: one art px every third row of the part inside the map.
+func _orbit(sun: Vector2, r: float) -> void:
+	var c := _at(sun)
+	var a := _area()
+	for i in ceili(r * PI / 3.5):
+		var ang := -PI * 0.5 + i * 3.5 / r
+		var p := (c + Vector2(cos(ang), sin(ang)) * r).floor()
+		if p.x >= 0.0 and p.y >= 0.0 and p.x <= a.x and p.y <= a.y:
+			map.draw_rect(Rect2(p, Vector2.ONE), ORBIT)
+
+## Four corner marks round a picked thing.
+func _corners(at: Vector2, r: int, col: Color) -> void:
+	for sx in [-1, 1]:
+		for sy in [-1, 1]:
+			var p := at + Vector2(sx * r, sy * r)
+			map.draw_rect(Rect2(p, Vector2.ONE), col)
+			map.draw_rect(Rect2(p - Vector2(sx, 0), Vector2.ONE), col)
+			map.draw_rect(Rect2(p - Vector2(sx * 2, 0), Vector2.ONE), col)
+			map.draw_rect(Rect2(p - Vector2(0, sy), Vector2.ONE), col)
+			map.draw_rect(Rect2(p - Vector2(0, sy * 2), Vector2.ONE), col)

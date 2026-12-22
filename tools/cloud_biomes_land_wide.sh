@@ -27,5 +27,5 @@ if [ ! -x "$G" ]; then
 fi
 echo "os=$OSN arch=$(uname -m) cpu=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2)"
 git log --oneline -1 2>/dev/null
-"$G" --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 "$G" --headless --path . -s tools/biomes_land_wide.gd 2>&1 | grep -E "LANDW|SCRIPT ERROR|ERROR|Error"

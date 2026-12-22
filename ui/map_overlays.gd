@@ -34,6 +34,8 @@ const NavyRouteView = preload("res://game/navy_route_view.gd")   # navy-n8: ship
 const AirPanel = preload("res://ui/air_panel.gd")   # navy-n9: plane orders + range ring, M map
 
 const DRAG_PX := 10.0                     # right-drag longer than this = a formation line
+const RING_W := 2.0                       # the ring round a selected squad on the map, and the dark line round it
+const RING_SHADOW_W := 3.0
 const PICK_PX := 14.0                     # screen px around a soldier that counts as clicking it
 const RING := Color(0.98, 0.82, 0.42, 0.95)
 const RING_DIM := Color(0.98, 0.82, 0.42, 0.35)
@@ -212,6 +214,44 @@ func unit_at(sp: Vector2, want_mine: bool) -> int:
 			best = u
 	return best
 
+## Lane map-click: the squad a plain left press at `sp` picks, or -1. In the world: the soldier's under the cursor. On the
+## map a building of mine under the cursor wins over the soldiers near or on it (they have no mark of their own there),
+## except on the ring drawn round a selected squad; Shift-click still picks the squad standing on a building.
+func _press_squad(sp: Vector2, shift: bool) -> int:
+	if _in_map() and not shift and _my_building_at(sp):
+		return _ring_at(sp)
+	var u := unit_at(sp, true)
+	return _army().squad[u] if u >= 0 else -1
+
+## Map: a building of mine is drawn under `sp` (exactly: MapView.pick_building also snaps to one within 6 px).
+func _my_building_at(sp: Vector2) -> bool:
+	var v = main.map_view
+	if v == null or not v.has_method(&"pick_building"):
+		return false
+	var c = MeView.colony(sim, me)
+	var b = c.building(v.pick_building(sp)) if c != null else null
+	return b != null and v.building_rect(v, b).has_point(sp)
+
+## Map: the selected squad whose drawn ring (its line, not the hole) is under `sp`, or -1.
+func _ring_at(sp: Vector2) -> int:
+	var army = _army()
+	if army == null:
+		return -1
+	for sq in chips.selected:
+		if sq >= army.squads.n or army.squads.alive[sq] == 0:
+			continue
+		var c := SquadChips.squad_centre(army, sq)
+		if c.x < 0:
+			continue
+		var off := to_screen(c.x / float(Defs.SUB), c.y / float(Defs.SUB)).distance_to(sp) - _ring_r()
+		if off >= -RING_W * 0.5 and off <= 1.0 + RING_SHADOW_W * 0.5:
+			return sq
+	return -1
+
+## Map: the radius of the ring round a selected squad.
+func _ring_r() -> float:
+	return maxf(7.0, _px_per_tile() * 1.6)
+
 # --- Input --------------------------------------------------------------------------------------------------
 
 ## World view mouse (main._unhandled_input, after command / build mode). True = used.
@@ -247,13 +287,10 @@ func _mouse_input(e: InputEvent) -> bool:
 		return false
 	var b := e as InputEventMouseButton
 	if b.button_index == MOUSE_BUTTON_LEFT and b.pressed:
-		var u := unit_at(b.position, true)
-		if u >= 0:
-			var army = _army()
-			var sq: int = army.squad[u]
-			if sq >= 0:
-				chips.pick(sq, b.shift_pressed)
-				return true
+		var sq := _press_squad(b.position, b.shift_pressed)
+		if sq >= 0:
+			chips.pick(sq, b.shift_pressed)
+			return true
 		_box_start(b)
 		if chips.has_selection() and not b.shift_pressed:
 			chips.clear()   # a click on anything else drops the squads (the click then does what it did before)
@@ -287,16 +324,28 @@ func _order(sp: Vector2, drag: bool, queue: bool, engage: bool) -> void:
 	if drag:
 		var a := _tile_of(_t0)
 		var c := _tile_of(_t1)
-		command.emit(Commands.army_order(t, ids, op, a.x, a.y, queue, 0, c.x, c.y))
+		_send(Commands.army_order(t, ids, op, a.x, a.y, queue, 0, c.x, c.y))
 		return
 	var foe := -1 if engage else unit_at(sp, false)
 	if foe >= 0:
-		command.emit(Commands.army_order(t, ids, "attack", -1, -1, queue, 0, -1, -1, foe))
+		_send(Commands.army_order(t, ids, "attack", -1, -1, queue, 0, -1, -1, foe))
 		return
 	var p := _tile_of(to_tile(sp))
 	if p.y < 0 or p.y >= Defs.WORLD_H:
 		return
-	command.emit(Commands.army_order(t, ids, op, p.x, p.y, queue))
+	_send(Commands.army_order(t, ids, op, p.x, p.y, queue))
+
+## Sends an army order, unless it would attack someone I have a pact with: then the sim's own reason shows as a toast
+## and nothing is sent (lane pacts; the sim refuses it too). False = not sent.
+func _send(cmd: Dictionary) -> bool:
+	var no: String = sim.relations.pact_refusal(sim, me, cmd) if sim != null and sim.relations != null else ""
+	if no == "":
+		command.emit(cmd)
+		return true
+	var hud = main.get("hud") if main != null else null
+	if hud != null:
+		hud.toast(no)
+	return false
 
 ## Left-click with nothing else to do: my walls piece under the cursor opens the wall inspector (true = used);
 ## anything else closes it and passes the click on.
@@ -480,8 +529,8 @@ func _apply_tool(sp: Vector2, drag: bool, queue: bool) -> void:
 			if (_pts.is_empty() or _pts[_pts.size() - 1] != c) and _pts.size() < OrdersArmy.QMAX - 1:
 				_pts.append(c)   # (a fresh patrol takes one extra slot for the squad's start point)
 			return
-	if not cmd.is_empty():
-		command.emit(cmd)
+	if not cmd.is_empty() and not _send(cmd):
+		return     # (the tool stays armed for another target)
 	if not queue:
 		cancel_tool()
 
@@ -774,9 +823,9 @@ func _draw_all() -> void:
 				var c := SquadChips.squad_centre(army, sq)
 				if c.x >= 0:
 					var p := to_screen(c.x / float(Defs.SUB), c.y / float(Defs.SUB))
-					var r := maxf(7.0, ppt * 1.6)
-					root.draw_arc(p, r + 1.0, 0.0, TAU, 20, SHADOW, 3.0)
-					root.draw_arc(p, r, 0.0, TAU, 20, RING, 2.0)
+					var r := _ring_r()
+					root.draw_arc(p, r + 1.0, 0.0, TAU, 20, SHADOW, RING_SHADOW_W)
+					root.draw_arc(p, r, 0.0, TAU, 20, RING, RING_W)
 			else:
 				var rr := maxf(5.0, ppt * 0.42)
 				for u in army.squads.members[sq]:

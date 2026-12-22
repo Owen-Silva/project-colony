@@ -11,6 +11,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const Citizens = preload("res://sim/citizens/citizens.gd")
 const Families = preload("res://sim/families.gd")
 const Automation = preload("res://sim/automation.gd")
+const Weather = preload("res://sim/weather.gd")   # lane sun-l3: this colony's storm (works_late)
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: a public building's workers at its level
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # v0.2.4 LV-CIT: desirability for the upgrade trigger
@@ -518,6 +519,43 @@ func _firm_take(bid: int, owner: int, n: int) -> void:
 			if int(a.b) == bid:
 				n -= 1
 
+## Lane econ-food: after the charter, once a day: while the public store holds under 4 meals a person, people out of
+## work gather food by hand, as they did before it (one grown-up per ECON_SCALE unemployed, unpaid, at COMMONS_PCT of a
+## forager's rate); at 8 meals a person, or once employed, they stop. They still count as idle (_firm_idle), so a firm
+## or the works crew hires them away at once. "hg" = sent here (saved with the person).
+func hungry_hands() -> void:
+	var e = c.econ
+	if e == null or not e.chartered():
+		return
+	var free := 0
+	for k in DE.WORK_CLS:
+		free += maxi(0, int(e.households.lf(k)) - int(e.households.emp(k)))
+	var meals := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		meals += int(cit.held(0, int(r))) * int(Defs.MEAL_VALUE[r])
+	var pop: int = c.population()
+	var on := 0
+	for a in c.agents:
+		if int(a.get("hg", 0)) != 1:
+			continue
+		if int(a.job) != DC.Job.COMMONS:
+			a.erase("hg")
+		elif meals >= pop * 8 or on >= free / ECON_SCALE:
+			cit.set_job(int(a.id), DC.Job.NONE, 0)
+			a.erase("hg")
+		else:
+			on += 1
+	if meals >= pop * 4:
+		return
+	for a in c.agents:
+		if on >= free / ECON_SCALE:
+			return
+		var hid := int(a.get("hh", 0))
+		if hid > 0 and int(a.get("job", 0)) == DC.Job.NONE and _firm_idle(a) and not cit.commons_dry(hid, Defs.Res.FOOD):
+			cit.set_job(int(a.id), DC.Job.COMMONS, Defs.Res.FOOD)
+			a["hg"] = 1
+			on += 1
+
 static func _firm_idle(a) -> bool:
 	return int(a.b) == 0 and not a.get("down", false) and int(a.get("gov", 0)) == 0 and Families.can_work(a) \
 		and not a.has("fcv")                # v023-freight4: a vessel's crew has a job
@@ -872,7 +910,8 @@ func pub_staff_rows() -> Array:
 ## building bid has fewer staff than the count it keeps, in the order the staffing pass (_staff_step ->
 ## Automation._can_work, _crew_fits, staff_keep) tests it. "" = full, stopped by Owen (count 0), not a public
 ## building, or nothing holds it back (a free crew member takes the post at the next pass, every STAFF_TICKS).
-## Read only (the Works crew tab's hint); one walk of the crew at most.
+## Read only (the Works crew tab's hint); one walk of the crew at most. The first sentence is what the row shows
+## (GovScreen.pub_why_face, 212 art px at 1280x720 and 1920x1080); the rest is on its hover.
 func pub_staff_why(bid: int) -> String:
 	var b = c.building(bid)
 	if b == null or not b.done or int(b.get("own", 0)) != 0:
@@ -882,17 +921,17 @@ func pub_staff_why(bid: int) -> String:
 	if cap <= 0 or int(b.workers) >= int(held.get(bid, cap)):
 		return ""
 	if int(b.get("fire", 0)) > 0:
-		return "On fire: nobody works it until the fire is out."
+		return "On fire. Nobody works it until the fire is out."
 	if c._skip_unreachable(b):
 		return "The crew cannot reach it."
 	if d.has("craft") and str(d.craft.out) == "research" and c.tech.current == "":
-		return "No research chosen: pick a project in Research and the crew staffs it."
+		return "No research chosen: pick one in Research. The crew then staffs it."
 	if d.has("gather") and c.gather_tiles(b.kind, b.x, b.y) == 0:
 		return "Nothing left to gather round it."
 	if d.get("deposit", false) and c.deposit_left(int(b.get("dep", -1))) <= 0:
 		return "Its deposit is worked out."
 	if Automation.target_reached(c, b) or pub_stocked(b, 3):
-		return "Stocked to its line: the crew works elsewhere until it runs down."
+		return "Stocked to its line. The crew works elsewhere until it runs down."
 	var kind := String(b.kind)
 	var free := 0
 	var fits := false
@@ -911,10 +950,10 @@ func pub_staff_why(bid: int) -> String:
 		return q + " Nobody free on the crew has it."
 	if free == 0:
 		if cit.crew_money() and cit.crew_ids().size() < cit.crew_places():
-			return "Every crew member is busy; the state hires more at sunrise."
-		return "Every crew member is busy: add crew places in the Works crew tab."
+			return "All crew are busy; more join at sunrise. The state hires them."
+		return "All crew are busy: add crew places above."
 	if free <= staff_keep():
-		return "The free crew are building a public site first."
+		return "Free crew build a public site first."
 	return ""
 
 ## Lane v021-crewsim: idle grown-ups (cit_idle_adults) who qualify for a post at kind, ascending id. Read only.
@@ -1455,7 +1494,8 @@ func pub_stocked(b: Dictionary, part: int = 4) -> bool:
 
 ## Kinds whose firm buildings keep working into the public store after the charter. Lane fs-econ-4 #4 kept the food
 ## chain (farm, forager, ranch, mill, bakery) here because the town eats from the public store; lane fs-fix-econ #3
-## lands the families' meal purchases there (Households._meal_land), so the economy's food firms are the one source
+## lands the families' meal purchases in storage (Households._meal_land; the families' own food since lane econ-owed:
+## Citizens.pantry_add, eaten before the public store's), so the economy's food firms are the one source
 ## of their food too and the list is empty (food made twice otherwise: once by the building, once by the firm).
 const FIRM_FOOD_KINDS: Array[String] = []
 
@@ -1464,7 +1504,7 @@ const FIRM_FOOD_KINDS: Array[String] = []
 ## each good was made twice): once the town signs, the economy's firm is the one source of a firm building's output.
 ## Its people (kept at the firm's head count by _firm_sync) stand at their posts: no input is drawn from the public
 ## store and nothing is made into it (the food chain too since lane fs-fix-econ #3: FIRM_FOOD_KINDS is empty and the
-## families' meal purchases land in the public store). The firm building ids come from the _firm_sync cache, checked against the economy at most once per
+## families' meal purchases land in storage as their own). The firm building ids come from the _firm_sync cache, checked against the economy at most once per
 ## sim tick (the same check _firm_sync makes, so a loaded game and a running one read the same set).
 func firm_rests(b: Dictionary) -> bool:
 	if not cit.chartered:
@@ -1706,7 +1746,11 @@ func works_late(a: Dictionary) -> bool:
 		return false
 	if String(a.task.get("k", "")) == "shelter":
 		return false
-	if sim.storm_t > 0 or sim.storm_next - sim.tick <= Defs.STORM_CALL:
+	if sim.weather_on:   # lane sun-l3: the storm over this colony's home (0 = here), not the old world-wide clock
+		var due := Weather.storm_eta(sim, int(c.home.x), int(c.home.y))
+		if c.storm_now or (due >= 0 and due <= Defs.STORM_CALL):
+			return false
+	elif sim.storm_t > 0 or sim.storm_next - sim.tick <= Defs.STORM_CALL:
 		return false
 	if _lit_tick != int(sim.tick):
 		_lit_tick = int(sim.tick)

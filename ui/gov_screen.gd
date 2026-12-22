@@ -860,6 +860,16 @@ static func pub_up_tip(want: int, cap: int) -> String:
 		return "All %d places here are already kept. A short row waits on the works crew: see the note beside it." % cap
 	return "Keep one more worker here (%d of %d places kept)" % [want, cap]
 
+## Lane play-fix: the reason as the row shows it: its first sentence, without the building's name (the row has it) and
+## with the three degrees as one word, so nothing is cut at 1280x720 / 1920x1080. The hover has the full words.
+static func pub_why_face(why: String) -> String:
+	var i := why.find(". ")
+	var s := why.substr(0, i + 1) if i >= 0 else why
+	i = s.find(" needs ")
+	if i >= 0:
+		s = "Needs " + s.substr(i + 7).replace(" and a ", " + a ")
+	return s.replace("a Medicine or Science or Engineering credential", "a degree")
+
 func _refresh_pub_staff(s, _money: bool) -> void:
 	var rows := UiApi.pub_staff(s)
 	var sig := ""
@@ -903,7 +913,7 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 		(e.up as Button).disabled = want >= int(r.cap)
 		(e.up as Button).tooltip_text = pub_up_tip(want, int(r.cap))
 		var why := String(r.get("why", "")) if int(r.staff) < want else ""
-		_put(e.why, why)
+		_put(e.why, pub_why_face(why))
 		(e.why as Label).tooltip_text = why
 		var ft := "Restart" if want <= 0 else "Fire staff"
 		if (e.fire as Button).text != ft and not FireConfirm.armed(e.fire):   # an armed button keeps its ask

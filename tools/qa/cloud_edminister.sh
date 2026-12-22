@@ -9,7 +9,7 @@ G=./Godot_v4.7.2-stable_linux.x86_64
 DAYS=${DAYS:-8}
 mkdir -p qa_out
 echo "tree: $(git log --oneline -1 | cut -c1-100)"
-$G --headless --path . --import >qa_out/import.log 2>&1
+bash tools/godot_import.sh "$G" . qa_out/import.log || exit 1
 (timeout 1500 $G --headless --path . -s tools/qa/edminister_probe.gd -- --days=$DAYS) >qa_out/probe.log 2>&1 &
 (COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_edminister timeout 1500 $G --headless --path . -s tests/run_tests.gd) >qa_out/tests.log 2>&1 &
 RUN=()

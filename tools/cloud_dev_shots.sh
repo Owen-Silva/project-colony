@@ -9,7 +9,7 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 OUT=$PWD/shots_out
 mkdir -p "$OUT"
 bash tools/dev_stamp.sh | tee "$OUT/dev_stamp.txt"
-$G --headless --path . --import >"$OUT/import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 N=0
 shot() {   # $1 = name, $2 = WxH, $3 = seconds before the shot, rest = extra args
 	local name=$1 res=$2 after=$3

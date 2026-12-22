@@ -13,7 +13,7 @@ set -u
 G=$(pwd)/Godot_v4.7.2-stable_linux.x86_64
 BASE=${BASE_SHA:-f4703064}
 mkdir -p shots wf_out
-$G --headless --path . --import >wf_out/import_head.log 2>&1
+bash tools/godot_import.sh "$G" . wf_out/import_head.log || exit 1
 ONLY=${WF_ONLY:-}
 SHOTS=${WF_SHOTS:-1}
 [ -n "$ONLY" ] || [ "$SHOTS" = 0 ] || echo "== shots + chunk coverage (lane)"
@@ -29,10 +29,10 @@ PREV=${PREV_SHA:-}
 if [ -n "$PREV" ]; then
 	git worktree add -q ../prev_tree "$PREV" 2>wf_out/wt2.err || { echo "WFT prev checkout failed: $(head -2 wf_out/wt2.err)"; exit 1; }
 	cp tools/world_fog_tool.gd ../prev_tree/tools/
-	$G --headless --path ../prev_tree --import >wf_out/import_prev.log 2>&1
+	bash tools/godot_import.sh "$G" ../prev_tree wf_out/import_prev.log || exit 1
 fi
 echo "== A/B base $(git -C ../base_tree log --oneline -1) head $(git log --oneline -1)${PREV:+ prev $PREV}"
-$G --headless --path ../base_tree --import >wf_out/import_base.log 2>&1
+bash tools/godot_import.sh "$G" ../base_tree wf_out/import_base.log || exit 1
 # tick cases: the fight (default) and the march, unless WF_ONLY=march
 TICKS="fight march"
 [ "$ONLY" = "march" ] && TICKS="march"

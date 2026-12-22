@@ -14,10 +14,10 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 OUT=$PWD/icon_out
 mkdir -p "$OUT"
 MODE=${MODE:-verify}
-"$G" --headless --path . --import >"$OUT/import.log" 2>&1
+bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 if [ "$MODE" = bake ]; then
 	"$G" --headless --path . -s tools/app_icon/bake_icon.gd -- --out=res://icon "--prev=$OUT/prev" 2>&1 | grep -E "ICON|ERROR|at: "
-	"$G" --headless --path . --import >"$OUT/import2.log" 2>&1
+	bash tools/godot_import.sh "$G" . "$OUT/import2.log" || exit 1
 	mkdir -p "$OUT/icon" "$OUT/uid" && cp -a icon/. "$OUT/icon/" && cp tools/app_icon/*.uid "$OUT/uid/" 2>/dev/null
 	ls -la "$OUT/icon" "$OUT/prev"
 	echo "ICON bake done"

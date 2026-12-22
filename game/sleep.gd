@@ -311,7 +311,7 @@ func _show_progress() -> void:
 	var sim = main.sim
 	if sim == null or not sim.is_night():
 		return
-	var p: int = clampi((sim.day_time - Defs.NIGHT_START) * 100 / maxi(1, Defs.DAY_TICKS - Defs.NIGHT_START), 0, 99)
+	var p: int = clampi((sim.local_time_at(sim.colony.home.x) - Defs.NIGHT_START) * 100 / maxi(1, Defs.DAY_TICKS - Defs.NIGHT_START), 0, 99)
 	if p != _pct:
 		_pct = p
 		_asleep_label.text = "Sleeping until dawn... %d%%" % p

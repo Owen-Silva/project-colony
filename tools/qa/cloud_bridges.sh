@@ -15,7 +15,7 @@ fi
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 O=cloud_out
 mkdir -p $O/shots $O/guide $O/logs
-$G --headless --path . --import >$O/logs/import.log 2>&1
+bash tools/godot_import.sh "$G" . $O/logs/import.log || exit 1
 bad=0
 
 echo "== guide"
@@ -47,7 +47,7 @@ rm -rf ../base_tree
 if git worktree add -q ../base_tree "$BASE" 2>$O/logs/wt.err; then
 	echo "BENCHAB base $(git -C ../base_tree log --oneline -1) head $(git log --oneline -1)"
 	cp tools/bridges_path_bench.gd ../base_tree/tools/
-	$G --headless --path ../base_tree --import >$O/logs/import_base.log 2>&1
+	bash tools/godot_import.sh "$G" ../base_tree $O/logs/import_base.log || exit 1
 	for rep in $(seq 1 ${BENCH_REPS:-3}); do
 		for side in base head; do
 			dir=.

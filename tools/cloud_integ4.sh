@@ -10,7 +10,7 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 UD="$HOME/.local/share/godot/app_userdata/Project Colony"
 mkdir -p shots/integ4
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 for mode in "$@"; do
 	case "$mode" in
 	shots)
@@ -21,7 +21,7 @@ for mode in "$@"; do
 		;;
 	bench=*)
 		SHA=${mode#bench=}
-		git worktree add -q /tmp/basewt "$SHA" && (cd /tmp/basewt && $G --headless --path . --import >/dev/null 2>&1)
+		git worktree add -q /tmp/basewt "$SHA" && bash tools/godot_import.sh "$G" /tmp/basewt || exit 1
 		for i in 1 2 3; do
 			(cd /tmp/basewt && $G --headless --path . --seed=77 --bench=40 2>&1 | grep -E "^BENCH result" | sed "s/^/base $i: /")
 			$G --headless --path . --seed=77 --bench=40 2>&1 | grep -E "^BENCH result" | sed "s/^/this $i: /"

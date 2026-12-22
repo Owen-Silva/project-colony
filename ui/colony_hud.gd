@@ -22,7 +22,9 @@ signal crew_toast(text: String)      # lane bldg-crew: why Add crew sent nobody 
 signal place_pressed(kind: String)   # lane simp-a: the red line's next step ("Place dock"): main puts it in the hand
 
 const Defs = preload("res://sim/defs.gd")
+const WeatherChip = preload("res://ui/weather_chip.gd")   # lane sun-l6: drought_line
 const GameTheme = preload("res://ui/game_theme.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")   # lane play-fix: one storage word (banner, bar)
 const Contract = preload("res://ui/contract.gd")
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): the outpost panel's store lines
 const UiApi = preload("res://sim/citizens/ui_api.gd")  # lane cit-ui2: the citizens line (read-only)
@@ -546,7 +548,15 @@ func _sync_pack() -> void:
 	pack_box.visible = _pack_on and not pack_hidden and not (_map != null and _map.visible)
 
 ## The building in hand + the recent strip (main). The column hugs its content again when the strip hides.
+var _hand := ""                      # the building in hand ("" = none): left click places it, so nothing says "remove"
+
+## The charter section changed by a press: the rest of the panel follows at once, not at the next refresh.
+func _charter_changed() -> void:
+	if panel.visible and _upgrade_sim != null and charter.building_id >= 0:
+		show_building(_upgrade_sim, charter.building_id)
+
 func set_hand(kind: String, recent: Array) -> void:
+	_hand = kind
 	var was: bool = menu_bar.recent_box.visible
 	menu_bar.set_hand(kind, recent)
 	if menu_bar.recent_box.visible != was:
@@ -673,7 +683,7 @@ func _refresh_people(sim, c) -> bool:
 	else:
 		var ip := idle_parts(c)                # every refresh, as before (one walk of the agents, no allocation)
 		var t := status_text(c, ip)
-		_warn(res_label, c.storage_free() <= 0)
+		_warn(res_label, SurvivalHud.goods_room(c) <= 0)
 		if res_label.text != t:
 			fit = res_label.text.length() != t.length() or fit
 			res_label.text = t
@@ -702,12 +712,14 @@ func _refresh_people(sim, c) -> bool:
 				_store_bar.value = tot
 			fit = _set_text(_store_label, "%s / %s" % [EconUi.short(tot), EconUi.short(cap)]) or fit
 			var st := "Storage %s / %s" % [EconUi.num(tot), EconUi.num(cap)]
+			var held := SurvivalHud.storage_held(c)   # lane play-fix: why it is full below the capacity
+			if held != "":
+				st += " (%s)" % held
 			if stores != "":
 				st += "\n" + stores.replace("   ", "\n")
 			_set_tip(_store_label, st)
 			_set_tip(_store_bar, st)
-			if c.storage_free() <= 0:
-				alert = "FULL"
+			alert = SurvivalHud.storage_word(c, SurvivalHud.goods_room(c))
 			if c.productivity() < 100:
 				alert = (alert + "  " if alert != "" else "") + "Hungry %d%%" % c.productivity()
 		fit = _show(_alert_label, alert != "") or fit
@@ -1151,8 +1163,13 @@ static func status_text(c, ip := Vector2i(-1, -1), who := "") -> String:
 	if who == "" and ip == Vector2i(-1, -1):
 		ip = idle_parts(c)
 	var t := "%s\nStorage %d/%d" % [who if who != "" else colonists_text(c, ip), c.stock_total(), c.capacity()]
-	if c.storage_free() <= 0:
-		t += "  FULL!"
+	var room := SurvivalHud.goods_room(c)      # lane play-fix: the banner's own rule, and the count adds up
+	var word := SurvivalHud.storage_word(c, room)
+	if word == "FULL":
+		var held := SurvivalHud.storage_held(c)
+		t += "  FULL" + (" (%s)" % held if held != "" else "")
+	elif word != "":
+		t += "  %s: room for %d" % [word, room]
 	if c.productivity() < 100:
 		t += "   Hungry: work %d%%" % c.productivity()
 	return t
@@ -1214,6 +1231,7 @@ func _build_panel() -> void:
 	charter = CharterPanel.new()
 	v.add_child(charter)
 	charter.command.connect(func(cmd: Dictionary): command.emit(cmd))
+	charter.changed.connect(_charter_changed)
 	ports_row = LinesPanel.hook(self, v)
 	rent_store = _button(v, "Rent out spare space")
 	rent_store.name = "RentStore"
@@ -1362,6 +1380,18 @@ func top_rect() -> Rect2:
 func bottom_rect() -> Rect2:
 	return _hotbar_rect()
 
+## The same cluster piece by piece (bottom_rect is one box around all of it): a column in the left corner may stand
+## beside the health bar and above the F slot (ui/goal_cards.gd).
+func bottom_rects() -> Array:
+	if _hotbar_col == null or not _hotbar_col.is_visible_in_tree():
+		return []
+	var pr := pack_box.get_global_rect()
+	var cx := _hotbar_col.get_global_rect().get_center().x
+	var out: Array = [_hotbar_col.get_global_rect(), pr, Rect2(Vector2(2.0 * cx - pr.end.x, pr.position.y), pr.size)]
+	if menu_bar.recent_box.is_visible_in_tree():
+		out.append(menu_bar.recent_box.get_global_rect())
+	return out
+
 func menu_bar_rect() -> Rect2:
 	return menu_bar.bar_rect() if menu_bar != null and menu_bar.is_visible_in_tree() else Rect2()
 
@@ -1435,7 +1465,8 @@ func show_building(sim, id: int) -> void:
 	_show_crew(sim, b, b.done and cap > 0 and cit_on and not arms_shop)
 	var kept := family_keeps(sim, b)      # lane v021-uipolish: a family's own building can't be removed (jobs on)
 	_cancel.visible = not b.done and not kept
-	_hint.visible = (bool(d.get("buildable", true)) or Defs.is_bridge(String(b.kind))) and not kept
+	_hint.visible = (bool(d.get("buildable", true)) or Defs.is_bridge(String(b.kind))) and not kept \
+		and not charter.busy() and _hand == ""   # lane ui-words: not under "Sign it"; with a building in hand a click places
 	_upgrade_sim = sim
 	_show_upgrade(c, b)
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
@@ -1742,6 +1773,9 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			grow += int(tt == Defs.Terrain.CROP)
 			ripe += int(tt == Defs.Terrain.RIPE)
 		lines.append("Fields %d: %d growing, %d ripe" % [b.field.size(), grow, ripe])
+		var dry := WeatherChip.drought_line(c)   # lane sun-l6: "" with the weather off
+		if dry != "":
+			lines.append(dry)
 		if c.grows_wheat():
 			lines.append("Harvests: wheat (mill staffed, colony wheat %d/%d)" % [int(c.stock[Defs.Res.WHEAT]), Defs.WHEAT_TARGET])
 		else:

@@ -8,7 +8,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p shots_letters
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/letters_shots.gd -- --phase=game --no-title --seed=${SEED:-11} --out=shots_letters 2>&1 \
 	| grep -E "LETTERS|SCRIPT ERROR|ERROR|at: " | head -120
 ls -la shots_letters
