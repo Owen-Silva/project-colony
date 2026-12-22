@@ -114,6 +114,12 @@ static func _press(t, c: Client, nm: String, inside: Node = null) -> void:
 		b.pressed.emit()
 	c.tick()
 
+## What a mouse click does to a toggle button: it flips, then says it was pressed.
+static func _click_row(c: Client, b: Button) -> void:
+	b.set_pressed_no_signal(not b.button_pressed)
+	b.pressed.emit()
+	c.tick()
+
 static func _pick(t, c: Client, nm: String, good: String) -> void:
 	var o: OptionButton = c.find(nm)
 	t.check(o != null and o.is_visible_in_tree(), nm + " is on screen")
@@ -446,6 +452,10 @@ func scene_test_ways_in_and_out(t) -> void:
 	for i in 200:
 		a.desk._process(0.016)
 	t.check([a.desk.view.builds, a.desk.row_builds] == v0, "200 idle frames: no rebuild (%s, %s)" % [v0, [a.desk.view.builds, a.desk.row_builds]])
+	# a click on the chosen row (it turns a toggle button off) leaves it lit
+	for i in 2:
+		_click_row(a, a.desk.rows[1])
+		t.check(a.desk.rows[1].button_pressed and a.desk.pid == 1, "click %d on Sam's row: still lit" % (i + 1))
 	# write over the desk
 	_press(t, a, "WriteLetter")
 	t.check(a.ui.write_dialog.is_open() and a.ui.write_dialog.to == 1, "Write a letter: the dialog, to Sam")
