@@ -56,6 +56,13 @@ const AHEAD_CARDS := {6: "skyscrapers", 7: "arcologies"}   # level -> the resear
 const ROOF_PX := 420.0        # px over the foot a tower not drawn yet may reach (_nearness)
 var _ahead_pid := 0           # _look_ahead()'s place: player, building
 var _ahead_i := 0
+const HINT_LV := 6            # my first tower at this level explains the cut-away view, once ever
+const HINT_KEY := "tall_towers"   # its key in the [hints] part of the UI preferences file (ui/ui_prefs.gd keeps keys it does not know)
+const HINT_TITLE := "Your first tall tower"
+const HINT_LINE := "It can hide the streets behind it. Press V for command mode, then U to cut tall buildings down. Press U again to bring them back."
+const PREFS := "user://ui_prefs.cfg"
+var hints_shown := 0          # tower hints put on screen (tests)
+var _hint_sim = null          # the sim whose buildings were all seen once: a tower new after that was finished now, not loaded
 
 func _init(p_view = null) -> void:
 	view = p_view
@@ -93,6 +100,7 @@ func reset() -> void:
 	scaffolds = 0
 	_ahead_pid = 0
 	_ahead_i = 0
+	_hint_sim = null
 
 ## Before the building pass: adopt finished level sprites, start the next build (never blocks).
 func begin() -> void:
@@ -108,6 +116,7 @@ func end(delta: float) -> void:
 		shade.rebuild()
 	fx.tick(delta)
 	if view != null:
+		_hint_sim = view.get("sim")
 		fade.update(delta, _tall, view)
 		if fade.cut_count != _cuts:
 			_cuts = fade.cut_count
@@ -242,6 +251,23 @@ func made(b: Dictionary, e: Dictionary, old_lk: int, was_up: bool, foot: Vector2
 	if was_up and e.lk != old_lk and e.lk >= 0:
 		fx.puff(foot, int(b.w) * TPX)
 		puffs_made += 1
+	if e.lk >= HINT_LV and old_lk < HINT_LV and _hint_sim != null and is_same(_hint_sim, view.get("sim")):
+		_tower_hint(int(b.id))
+
+## The one-time hint about the cut-away view (the plan's section 3): my colony's first finished tower at HINT_LV+.
+func _tower_hint(id: int) -> void:
+	var main = fade.main_scene()
+	if main == null or main.get("hud") == null or MeView.colony(_hint_sim, int(view.me)).building(id) == null:
+		return
+	var path := String(main.prefs.path) if main.get("prefs") != null else PREFS
+	var cf := ConfigFile.new()
+	cf.load(path)                 # missing = nothing shown yet
+	if bool(cf.get_value("hints", HINT_KEY, false)):
+		return
+	cf.set_value("hints", HINT_KEY, true)
+	cf.save(path)
+	hints_shown += 1
+	main.hud.notice(HINT_TITLE, HINT_LINE, Color(0, 0, 0, 0), 14000)
 
 ## For a finished building with levels (e.lk >= 0) that upgrades, waits for a sprite or just changed (colony_view.gd
 ## skips the rest, "live"): stale when its level changed or the level sprite it waited for is ready.
