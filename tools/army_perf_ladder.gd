@@ -122,6 +122,7 @@ func _town(ta, colony: String):
 ## times each in turn, plus civ_war's own pass with ten hosts on the road. "CIVHOST" lines; judge the ratio.
 func _host(ticks: int, colony: String) -> void:
 	var best := [1 << 60, 1 << 60]
+	var ends := [0, 0]   # soldiers still on the field: the two runs compare only while both hosts stay
 	for round_ in 5:
 		for civ in 2:
 			var ta := TimedArmy.new()
@@ -154,6 +155,7 @@ func _host(ticks: int, colony: String) -> void:
 			r.ey = h.y
 			cw._arrive(s, r, s.tick)
 			if civ == 1:
+				r.tx = posmod(h.x + Defs.WORLD_W / 2, Defs.WORLD_W)   # (never "at the town": it must not rob and leave mid-run)
 				cw.rows[cid] = r
 			else:   # the same people as bandits
 				for sq in r.squads:
@@ -167,6 +169,7 @@ func _host(ticks: int, colony: String) -> void:
 				s.step()
 			var us := (Time.get_ticks_usec() - t0) / maxi(1, ticks)
 			best[civ] = mini(best[civ], us)
+			ends[civ] = ta.live
 			print("CIVHOST round=%d %s units=60 live_end=%d tick_mean=%dus" % [round_, "civ" if civ == 1 else "bandits", ta.live, us])
 			if round_ == 0 and civ == 1:   # ten hosts on the road
 				for k in 10:
@@ -180,6 +183,8 @@ func _host(ticks: int, colony: String) -> void:
 				for i in 1000:
 					cw.step(s)
 				print("CIVHOST road hosts=%d pass=%.1fus (every 30 ticks)" % [cw.rows.size(), (Time.get_ticks_usec() - t1) / 1000.0])
+	if absi(ends[0] - ends[1]) > 6 or ends[1] == 0:
+		print("CIVHOST BAD: %d bandits and %d soldiers left, not the same fight" % ends)
 	print("CIVHOST SUMMARY bandits=%dus civ=%dus ratio=%.3f" % [best[0], best[1], float(best[1]) / maxi(1, best[0])])
 	quit(0)
 
