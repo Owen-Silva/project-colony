@@ -53,7 +53,7 @@ func _far_harbour(a: Dictionary) -> int:
 			var way := _way(a.berth, sim.transport.ports[id].berth, DT.V_SHIP)
 			note("far harbour %s d=%.0f way=%d" % [q[1], q[0], way.size()])
 			if not way.is_empty():
-				_line(int(town.port_a), id, DT.V_SHIP, ["planks", "stone"], way, int(arg("ships", 5)))
+				_line(int(town.port_a), id, DT.V_SHIP, ["planks", "stone"], way, int(arg("ships", 3)))
 				return id
 	note("no far harbour, spots=%d" % spots.size())
 	return 0

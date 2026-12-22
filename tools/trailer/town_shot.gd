@@ -42,7 +42,7 @@ func grow(people := 0, spread_ticks := 2400) -> void:
 	town.open_later()
 	for q in [[-29, -16, -11, 16], [12, -16, 26, 16]]:      # idle hands go to the woods, not round the crate
 		work_area("chop", home + Vector2i(q[0], q[1]), home + Vector2i(q[2], q[3]))
-	run(int(arg("head", 240)))                   # the crews are on their way with the first loads
+	run(int(arg("head", 500)))                   # the crews are on their way with the first loads
 	calm()
 
 ## An airport near `near`: a field is cleared for the runway when the wood leaves no room. Building id, 0 = none.

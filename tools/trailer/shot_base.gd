@@ -131,6 +131,9 @@ func run(ticks: int) -> void:
 
 # --- camera -------------------------------------------------------------------------------------------------------
 func look(tile: Vector2, zoom: float) -> void:
+	if main.hud_hidden and main.selection != null:       # the work areas' dashed outlines are HUD too
+		for v in main.selection.find_children("Area*", "", true, false):
+			v.modulate.a = 0.0
 	if main.zoom != zoom:
 		main._set_zoom(zoom)
 	cam.at = tile * Defs.TILE_PX

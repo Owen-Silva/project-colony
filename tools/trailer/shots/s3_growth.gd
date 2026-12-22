@@ -36,9 +36,6 @@ func frame(i: int) -> void:
 	if i == 3:
 		for e in CAMP:
 			main._enq(Commands.place(sim.tick, e[0], posmod(col.home.x + e[1], Defs.WORLD_W), col.home.y + e[2]))
-	if i == 30:                              # who has nothing to build goes and clears the wood
-		work_area("chop", col.home + Vector2i(-29, -16), col.home + Vector2i(-9, 16))
-		work_area("chop", col.home + Vector2i(9, -16), col.home + Vector2i(27, 16))
 	var t := clampf(float(i - 40) / float(last - 40), 0.0, 1.0)
 	var w := t * t * 0.55 + t * 0.45                 # the town grows faster and faster
 	while _street < int(ceilf(w * town.runs.size())):
@@ -51,8 +48,8 @@ func frame(i: int) -> void:
 	for e in [[0.4, "firearms"], [0.8, "motor_vehicles"]]:       # new ages: the roofs change
 		if t >= e[0] and not col.tech.has(e[1]) and int(arg("era", 1)) >= (1 if e[0] < 0.5 else 2):
 			cheat("unlock_tech", [e[1]])
-	if i % 10 == 0 and col.agents.size() < int(arg("most", 90)) and t > 0.0:
-		col.add_colonists(6)
+	if i % 10 == 0 and col.agents.size() < mini(int(arg("most", 90)), 16 + col.buildings.size()):
+		col.add_colonists(6)          # as many as the town has work for
 	if i % 20 == 0 and t > 0.6:            # hands build first, the workshops fill up later
 		town.staff()
 	calm_sky()

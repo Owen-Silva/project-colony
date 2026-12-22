@@ -16,7 +16,7 @@ func setup() -> void:
 	fires = 14
 	crew = 0
 	grow(int(arg("spare", 100)))
-	at_day(float(arg("day", 0.675)))
+	at_day(float(arg("day", 0.665)))
 	run(int(arg("pre", 0)))
 	calm()
 	_at = Vector2(home) + Vector2(float(arg("dx", -4)), float(arg("dy", -1)))

@@ -32,13 +32,14 @@ func setup() -> void:
 	field(Rect2i(mini(_wall_x, _wall_x - _in * 40), g - 1, 41, 4), 0.0)       # the road out
 	run(1)
 	# The game's own wall command, piece by piece: the gate first, then the street through it, then the wall.
-	_piece(g, "stone_gate")
+	for k in [-1, 0, 1]:                     # wide enough for a column of tanks
+		_piece(g + k, "stone_gate")
 	sim.enqueue(Commands.road(sim.tick, w(Vector2i(home.x - _in * (27 if _in < 0 else 25), 0)).x, g, w(Vector2i(_wall_x + _in, 0)).x, g))
 	sim.enqueue(Commands.road(sim.tick, w(Vector2i(_wall_x - _in, 0)).x, g, w(Vector2i(_wall_x - _in * 14, 0)).x, g))
 	for y in range(y0, y1 + 1):
-		if y != g:
-			var off := absi(y - g) % 6
-			_piece(y, "stone_wall" if off != 2 else ("gun_turret" if absi(y - g) % 12 == 8 else "tower"))
+		var off := absi(y - g)
+		if off > 1:
+			_piece(y, "stone_wall" if off % 3 != 2 else ("gun_turret" if off % 6 == 5 else "tower"))
 	sim.step()
 	note("wall pieces %d said %s" % [col.walls.n, str(sim.events).left(300)])
 	sim.step()
@@ -72,18 +73,21 @@ func _march(g: int) -> void:
 	sqs.append(squad("rifleman", 12, Vector2i(_wall_x + _in * 5 - 2, g - 1), 4))
 	sqs.append(squad("light_tank", 2, Vector2i(_wall_x - _in * 14 - 1, g), 2, 3))
 	sqs.append(squad("heavy_tank", 2, Vector2i(_wall_x + _in * 10 - 2, g), 2, 4))
-	order(sqs, "move", out)
-	_at = Vector2(_wall_x - _in * 3, g)
+	for k in sqs.size():                     # every squad keeps its place in the column
+		order([sqs[k]], "move", out + Vector2i(_in * [6, 14, 0, 22][k], 0))
+	_at = Vector2(_wall_x - _in * int(arg("off", 4)), g - 1)
 
 func _raid(g: int, size: int) -> void:
 	var line := _wall_x - _in * 4
-	squad("rifleman", 16, Vector2i(line - 1, g - 5), 2, 1)
-	squad("rifleman", 10, Vector2i(line - 1, g + 4), 2, 1)
-	squad("machine_gunner", 4, Vector2i(line, g - 7), 1, 5)
+	var post := _wall_x + _in                # the garrison stands right behind the wall and shoots over it
+	squad("rifleman", 11, Vector2i(post, g - 12), 1)
+	squad("rifleman", 11, Vector2i(post, g + 2), 1)
+	squad("machine_gunner", 6, Vector2i(post + _in, g - 8), 1, 3)
+	squad("rifleman", 6, Vector2i(post + _in * 2, g - 1), 2)
 	if size > 1:
 		squad("heavy_tank", 4, Vector2i(line - _in * 2, g - 7), 1, 4)
 		squad("sp_artillery", 3, Vector2i(_wall_x + _in * 5, g - 4), 1, 4)
-	var foe := _wall_x - _in * int(arg("foe", 20))
+	var foe := _wall_x - _in * int(arg("foe", 17))
 	var fs: Array = []
 	for k in 3 * size:
 		fs.append(squad(["bandit_gunner", "bandit_thug", "bandit_musket"][k % 3], 12, Vector2i(foe - _in * (k / 3) * 5, g - 9 + (k % 3) * 7), 3, 1,
@@ -91,20 +95,20 @@ func _raid(g: int, size: int) -> void:
 	if size > 1:
 		fs.append(squad("bandit_technical", 5, Vector2i(foe - _in * 4, g - 8), 1, 4, AD.Faction.BANDIT))
 	if size > 1:                 # the navy off the beach shells the raiders, bombers come over
-		var sea := open_water(Vector2i((line + foe) / 2, g - 20))
+		var sea := open_water(Vector2i(_wall_x + int(arg("nx", -4)), g + int(arg("ny", -9))))
 		if sea.x >= 0:
 			var at: Array = []
-			for k in 3:
-				at.append(open_water(sea + Vector2i((k - 1) * 8, -2 - (k % 2) * 2), 8))
+			for k in 2:
+				at.append(open_water(sea + Vector2i(k * 7, -k * 2), 8))
 			var sq := ships("destroyer", at)
 			sim.army.squads.stance[sq] = AD.Stance.AGGRESSIVE
 			note("navy at %s" % [at])
 		if arg("airport") != "":
-			_bombers(Vector2i(foe - _in * 2, g - 2))
+			_bombers(Vector2i(foe + _in * 3, g - 2))
 	for q in fs:
 		sim.army.squads.stance[q] = AD.Stance.AGGRESSIVE
 		sim.army.set_order(q, AD.Op.ATTACK, w(Vector2i(_wall_x, 0)).x, g)
-	_at = Vector2(_wall_x - _in * int(arg("off", 8)), g)
+	_at = Vector2(_wall_x - _in * int(arg("off", 6)), g + int(arg("dy", -2)))
 
 ## Bombers out of the town's own airport, sent to strike at `to`.
 func _bombers(to: Vector2i, op := "strike") -> void:
