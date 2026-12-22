@@ -3,9 +3,9 @@ extends RefCounted
 ## STANDALONE for now: not in Art.RECIPES and not in the atlas. It draws the new levels of the first four
 ## families on a 3x3 lot (every level from L2 up is 3x3; L1 is today's 2x2 sprite):
 ##   home      L3 Brick townhouse, L4 Apartment block, L5 High-rise, L6 Glass skyscraper, L7 Megatower
-##   farm      L4 Greenhouse, L7 Agri-spire
-##   workshop  L4 Factory, L7 Fabricator (accent ramp = the recipe's colour on the sign / stripe)
-##   storage   L4 Distribution centre, L7 Megahub
+##   farm      L4 Greenhouse            (every other family's L6/L7 is in towers_art.gd)
+##   workshop  L4 Factory (accent ramp = the recipe's colour on the sign / stripe)
+##   storage   L4 Distribution centre
 ## L1/L2 art is today's sprite (EXISTING). Same look rules as recipes/buildings.gd: chunky parts, each part
 ## outlined in INK (B._stamp), light from the top-left, 3-5 tones per material, seams in INK_SOFT.
 ## Canvas: 104 px wide (the 96 px lot + 4 px each side, like buildings.gd 3x3), height = art height + 2.
@@ -55,7 +55,7 @@ const EXISTING := {
 	"workshop": {1: "building/sawmill"},
 	"storage": {1: "building/storage", 2: "building/warehouse"},
 }
-const DRAWN := {"home": [3, 4, 5, 6, 7], "farm": [4, 7], "workshop": [4, 7], "storage": [4, 7]}
+const DRAWN := {"home": [3, 4, 5, 6, 7], "farm": [4], "workshop": [4], "storage": [4]}   # their L6/L7: towers_art.gd
 
 static func drawn(family: String) -> Array:
 	return DRAWN.get(family, [])
@@ -72,11 +72,8 @@ static func image(family: String, level: int, seed: int = SEED, accent: Array = 
 		"home6": im = _skyscraper(seed)
 		"home7": im = _megatower(seed)
 		"farm4": im = _greenhouse(seed)
-		"farm7": im = _agrispire(seed)
 		"workshop4": im = _factory(seed, acc, kind)
-		"workshop7": im = _autoplant(seed, acc, kind)
 		"storage4": im = _depot(seed)
-		"storage7": im = _hub(seed, acc)
 	if im != null:
 		B._outline(im, P.INK)
 	return im
@@ -828,101 +825,6 @@ static func _greenhouse(seed: int) -> Image:
 
 # --- Farm L7: Agri-spire (stage 8) -----------------------------------------------------------------------
 
-## A vertical farm: eighteen open floors of crops (lettuce, wheat, tomatoes, herbs) under pink grow lights,
-## white slabs and posts, vines spilling over the edges, a roof garden with a water tank and a helix wind
-## turbine, and a market arcade podium with striped awnings and produce.
-static func _agrispire(seed: int) -> Image:
-	var r := Px.rng(seed, 402)
-	var by := 388
-	var im := _cv(by)
-	var tb := B._lay(im)
-	Px.rect(tb, 51, by - 384, 2, 44, CERAMIC[2])
-	for y in range(by - 382, by - 346):
-		var a := float(y) * 0.22
-		Px.rect(tb, 52 + roundi(sin(a) * 9.0), y, 2, 1, CERAMIC[4])
-		Px.rect(tb, 52 + roundi(sin(a + PI) * 9.0), y, 2, 1, CERAMIC[2])
-	B._box(tb, 48, by - 386, 8, 3, CERAMIC[4], CERAMIC[3], CERAMIC[1])
-	B._box(tb, 48, by - 346, 8, 3, CERAMIC[4], CERAMIC[3], CERAMIC[1])
-	B._stamp(im, tb)
-	var deck := B._lay(im)
-	Px.rect(deck, 16, by - 345, 72, 13, P.GRASS[2])
-	Px.rect(deck, 16, by - 345, 72, 1, P.GRASS[1])
-	B._box(deck, 16, by - 334, 72, 2, CERAMIC[4], CERAMIC[3], CERAMIC[1])
-	B._stamp(im, deck)
-	var tank := B._lay(im)
-	Px.shaded_ellipse(tank, 26.0, by - 350.0, 7.0, 4.0, CERAMIC, 1, 4)
-	_face(tank, 19, by - 350, 14, 12, CERAMIC, 3)
-	B._stamp(im, tank)
-	_bush(im, 72, by - 335, 4)
-	_bush(im, 80, by - 336, 3)
-	var crops := [[P.LEAF, 0], [P.WHEAT, 1], [P.LEAF, 2], [P.PINE, 3]]
-	var tw := B._lay(im)
-	for f in 18:
-		var yb := by - 44 - f * 16
-		Px.rect(tw, 16, yb - 16, 72, 13, GLASS[0])
-		Px.rect(tw, 16, yb - 16, 72, 1, GROW)
-		for k in range(18, 86, 4):
-			Px.put(tw, k, yb - 15, GROW)
-		var kind: int = crops[f % 4][1]
-		var ramp: Array = crops[f % 4][0]
-		for x in range(18, 86, 3):
-			var h := 3 + Px.hash3(x, f, seed) % 4
-			match kind:
-				0:
-					Px.shaded_ellipse(tw, x + 1.0, yb - 5.0, 2.0, 2.0, ramp, 2, 4)
-				1:
-					Px.rect(tw, x, yb - 3 - h - 2, 1, h + 2, ramp[2])
-					Px.rect(tw, x, yb - 4 - h - 2, 2, 2, ramp[3])
-				2:
-					Px.rect(tw, x, yb - 3 - h - 3, 1, h + 3, P.LEAF[2])
-					Px.put(tw, x + 1, yb - 4 - h, P.LEAF[3])
-					if (x / 3) % 2 == 0:
-						Px.rect(tw, x + 1, yb - 3 - h / 2 - 2, 2, 2, P.BERRY[2])
-				3:
-					Px.rect(tw, x, yb - 3 - h, 2, h, ramp[3])
-					Px.put(tw, x, yb - 3 - h, ramp[4])
-					Px.put(tw, x + 1, yb - 3, P.ROOF[3])
-		Px.rect(tw, 16, yb - 3, 72, 3, CERAMIC[3])
-		Px.rect(tw, 16, yb - 3, 72, 1, CERAMIC[4])
-		Px.rect(tw, 16, yb - 1, 72, 1, CERAMIC[1])
-	for px: int in [16, 51, 86]:
-		Px.rect(tw, px, by - 332, 2, 288, CERAMIC[3])
-		Px.rect(tw, px, by - 332, 1, 288, CERAMIC[4])
-	B._stamp(im, tw)
-	for f in 18:
-		var yb := by - 44 - f * 16
-		for side in 2:
-			if Px.hash3(f, side, seed + 9) % 3 != 0:
-				var vx := 18 + side * 66 + Px.hash3(f, side, seed + 10) % 4
-				var vl := 3 + Px.hash3(f, side, seed + 11) % 6
-				Px.rect(im, vx, yb, 1, vl, P.LEAF[2])
-				Px.put(im, vx + 1, yb + vl - 1, P.LEAF[3])
-	var ptop := B._lay(im)
-	Px.rect(ptop, 6, by - 44, 92, 8, P.GRASS[2])
-	Px.rect(ptop, 6, by - 44, 92, 1, P.GRASS[1])
-	B._stamp(im, ptop)
-	for bx: int in [10, 92]:
-		_bush(im, bx, by - 37, 4)
-	var pod := B._lay(im)
-	_face(pod, 6, by - 36, 92, 36, CERAMIC, 3)
-	B._box(pod, 5, by - 3, 94, 3, CERAMIC[3], CERAMIC[2], CERAMIC[1])
-	for i in 4:
-		var ax := 10 + i * 22
-		Px.rect(pod, ax, by - 26, 18, 23, CERAMIC[0])
-	B._stamp(im, pod)
-	for i in 4:
-		var ax := 10 + i * 22
-		Px.rect(im, ax + 1, by - 25, 16, 10, LIT)
-		Px.rect(im, ax + 1, by - 25, 16, 1, LIT_HI)
-		var aw := B._lay(im)
-		var stripe: Array = P.CLOTH_RED if i % 2 == 0 else P.CLOTH_TEAL
-		Px.poly(aw, B._pv([ax - 1, by - 30, ax + 19, by - 30, ax + 21, by - 24, ax - 3, by - 24]), P.CLOTH_CREAM[3])
-		for k in range(ax, ax + 18, 6):
-			Px.poly(aw, B._pv([k, by - 30, k + 3, by - 30, k + 3.5, by - 24, k - 0.5, by - 24]), stripe[2])
-		B._stamp(im, aw)
-		_veg_crate(im, ax + 2, by - 10, 14, 8, r, [P.BERRY[2], P.LEAF[3], P.WHEAT[3], P.ROOF[3]])
-	return im
-
 # --- Workshop L4: Factory (stage 4) ----------------------------------------------------------------------
 
 ## A brick works hall: arched multi-pane windows, a big braced sliding door under the recipe's sign (accent
@@ -1013,110 +915,6 @@ static func _factory(seed: int, acc: Array, kind: String = "") -> Image:
 
 # --- Workshop L7: Fabricator (stage 8) --------------------------------------------------------------
 
-## A white automated plant: a long window onto orange robot arms over a conveyor, a light strip, a hazard-
-## striped shutter, an accent stripe, solar panels and a silo on the roof deck, a control tower with a glass
-## cab, dish and beacon, and a cargo drone carrying a crate.
-static func _autoplant(seed: int, acc: Array, kind: String = "") -> Image:
-	var by := 216
-	var im := _cv(by)
-	var deck := B._lay(im)
-	_deck(deck, 8, by - 82, 88, 26, CERAMIC, CERAMIC, seed + 5)
-	B._stamp(im, deck)
-	for row in 2:
-		var sy := by - 77 + row * 9
-		var sp := B._lay(im)
-		Px.rect(sp, 38, sy, 30, 7, SOLAR[1])
-		for k in range(38, 68, 5):
-			Px.rect(sp, k, sy, 1, 7, SOLAR[0])
-		Px.rect(sp, 38, sy + 3, 30, 1, SOLAR[0])
-		Px.rect(sp, 38, sy, 30, 1, SOLAR[2])
-		B._stamp(im, sp)
-	var own := WORKS_GOODS.has(kind)             # a works kind: its own plant stands on the deck where the silo was
-	var silo := B._lay(im)
-	Px.shaded_ellipse(silo, 21.0, by - 112.0, 11.0, 6.0, P.METAL, 1, 4)
-	for x in range(10, 32):
-		var f := float(x - 10) / 22.0
-		var c: Color = P.METAL[3] if f < 0.3 else (P.METAL[2] if f < 0.75 else P.METAL[1])
-		Px.rect(silo, x, by - 112, 1, 46, c)
-	for k in range(by - 104, by - 68, 12):
-		Px.rect(silo, 10, k, 22, 1, P.METAL[0])
-	if not own:
-		B._stamp(im, silo)
-	var tower := B._lay(im)
-	_face(tower, 70, by - 172, 20, 108, CERAMIC, 3)
-	for k in range(by - 164, by - 70, 10):
-		Px.rect(tower, 73, k, 5, 4, SCIFI[1])
-		Px.rect(tower, 82, k, 5, 4, SCIFI[1])
-	B._stamp(im, tower)
-	_neon(im, 79, by - 170, 2)
-	Px.rect(im, 79, by - 170, 1, 104, NEON[1])
-	var cab := B._lay(im)
-	Px.rect(cab, 62, by - 196, 36, 24, SCIFI[2])
-	for k in range(62, 98, 6):
-		Px.rect(cab, k, by - 196, 1, 24, CERAMIC[3])
-	for y in range(by - 195, by - 172):
-		for x in range(63, 97):
-			if posmod(2 * x + y, 60) < 8 and x % 6 != 2:
-				cab.set_pixel(x, y, SCIFI[4])
-	Px.rect(cab, 64, by - 184, 6, 5, LIT)
-	Px.rect(cab, 82, by - 186, 10, 6, LIT)
-	B._box(cab, 60, by - 200, 40, 4, CERAMIC[4], CERAMIC[3], CERAMIC[1])
-	B._box(cab, 62, by - 172, 36, 3, CERAMIC[4], CERAMIC[3], CERAMIC[1])
-	B._stamp(im, cab)
-	_neon(im, 63, by - 169, 34)
-	var dish := B._lay(im)
-	Px.rect(dish, 70, by - 206, 2, 6, P.METAL[1])
-	Px.shaded_ellipse(dish, 71.0, by - 208.0, 5.0, 3.0, P.METAL, 1, 4)
-	Px.rect(dish, 90, by - 212, 1, 12, P.METAL[1])
-	B._stamp(im, dish)
-	Px.rect(im, 89, by - 214, 3, 2, BEACON)
-	var hall := B._lay(im)
-	_face(hall, 8, by - 56, 88, 54, CERAMIC, 3)
-	for k in range(by - 48, by - 4, 8):
-		Px.rect(hall, 9, k, 85, 1, CERAMIC[2])
-	Px.rect(hall, 8, by - 56, 88, 3, acc[2])
-	Px.rect(hall, 8, by - 56, 88, 1, acc[3])
-	B._box(hall, 7, by - 3, 90, 3, CERAMIC[2], CERAMIC[1], CERAMIC[0])
-	B._stamp(im, hall)
-	Px.rect(im, 13, by - 45, 59, 27, P.INK_SOFT)
-	Px.rect(im, 14, by - 44, 57, 25, SCIFI[0])
-	Px.rect(im, 14, by - 44, 57, 1, LIT)
-	for ax: int in [26, 56]:
-		Px.rect(im, ax - 3, by - 26, 7, 4, P.METAL[1])
-		Px.line(im, ax, by - 26, ax + 4, by - 38, P.ROOF[3], 2)
-		Px.line(im, ax + 4, by - 38, ax + 11, by - 33, P.ROOF[3], 2)
-		Px.rect(im, ax + 4, by - 39, 2, 2, P.ROOF[1])
-		Px.rect(im, ax + 11, by - 33, 3, 2, P.METAL[3])
-	Px.rect(im, 14, by - 22, 57, 3, P.METAL[1])
-	for k in range(15, 71, 3):
-		Px.put(im, k, by - 21, P.METAL[3])
-	for cxp: int in [20, 40, 64]:
-		Px.rect(im, cxp, by - 25, 5, 3, acc[2])
-		Px.rect(im, cxp, by - 25, 5, 1, acc[3])
-	for y in range(by - 44, by - 19):
-		for x in range(14, 71):
-			if posmod(2 * x + y, 64) < 4:
-				im.set_pixel(x, y, SCIFI[3])
-	for mx: int in [33, 52]:
-		Px.rect(im, mx, by - 44, 1, 25, CERAMIC[2])
-	_neon(im, 14, by - 17, 57)
-	var sh := B._lay(im)
-	Px.rect(sh, 76, by - 41, 17, 4, P.WHEAT[3])
-	for k in range(76, 93, 4):
-		Px.line(sh, k, by - 38, k + 2, by - 41, P.INK_SOFT, 2)
-	Px.rect(sh, 77, by - 37, 15, 34, P.METAL[2])
-	for k in range(by - 36, by - 3, 3):
-		Px.rect(sh, 77, k, 15, 1, P.METAL[1])
-	B._stamp(im, sh)
-	if own:
-		works_sig(im, kind, 22, by - 64, 56, 7, acc)
-		for gx: int in [3, 58]:
-			var g := B._lay(im)
-			works_goods(g, kind, gx, by - 1, acc)
-			B._stamp(im, g)
-	_drone(im, 42 if not own else 48, by - 112, acc)
-	return im
-
 # --- Storage L4: Distribution centre (stage 4) -----------------------------------------------------------------
 
 ## A barrel-vault goods shed: corrugated metal vault, brick gable with a lunette window, a closed and an open
@@ -1192,95 +990,6 @@ static func _depot(seed: int) -> Image:
 	return im
 
 # --- Storage L7: Megahub (stage 8) -----------------------------------------------------------------
-
-## An automated high-bay store: a ceramic frame around a glass front onto racks of coloured crates, a
-## glowing lift rail with its car, drone ports, a landing pad roof with a parked and a hovering drone,
-## and loading bays with light frames and a self-driving truck.
-static func _hub(seed: int, acc: Array) -> Image:
-	var by := 276
-	var im := _cv(by)
-	var pad := B._lay(im)
-	_deck(pad, 12, by - 258, 80, 26, CERAMIC, CERAMIC, seed + 7)
-	B._stamp(im, pad)
-	for a in range(0, 360, 10):
-		var t := deg_to_rad(float(a))
-		Px.put(im, 52 + roundi(cos(t) * 16.0), by - 245 + roundi(sin(t) * 7.0), P.WHEAT[3])
-	Px.rect(im, 14, by - 257, 2, 2, BEACON)
-	Px.rect(im, 88, by - 257, 2, 2, BEACON)
-	_drone(im, 52, by - 248, [])
-	_drone(im, 30, by - 266, P.CLOTH_RED)
-	var fr := B._lay(im)
-	_face(fr, 12, by - 232, 80, 202, CERAMIC, 3)
-	Px.rect(fr, 16, by - 226, 72, 192, P.METAL[3])        # a bright rack hall (L7 solarpunk, never a dark tower)
-	B._stamp(im, fr)
-	var colors := [P.PLANK[2], P.CLOTH_RED[2], P.CLOTH_TEAL[2], P.WHEAT[2], P.CANVAS[2], P.BERRY[2]]
-	for row in range(0, 19):
-		var ry := by - 226 + row * 10
-		Px.rect(im, 16, ry + 9, 72, 1, P.METAL[2])
-		for col in 6:
-			var rx := 16 + col * 12
-			Px.rect(im, rx, ry, 1, 10, P.METAL[2])
-			var hv := Px.hash3(row, col, seed + 61)
-			if hv % 5 == 0:
-				continue
-			var bw := 4 + hv % 5
-			var bh := 4 + (hv >> 4) % 4
-			var c: Color = colors[(hv >> 8) % colors.size()]
-			Px.rect(im, rx + 2, ry + 9 - bh, bw, bh, c)
-			Px.rect(im, rx + 2, ry + 9 - bh, bw, 1, c.lightened(0.25))
-			if (hv >> 12) % 3 == 0 and bw < 7:
-				Px.rect(im, rx + 3 + bw, ry + 6, 3, 3, colors[(hv >> 14) % colors.size()])
-	Px.rect(im, 51, by - 226, 3, 192, NEON[0])
-	Px.rect(im, 52, by - 226, 1, 192, NEON[1])
-	var lift := B._lay(im)
-	B._box(lift, 46, by - 152, 13, 9, CERAMIC[4], CERAMIC[3], CERAMIC[1])
-	B._box(lift, 48, by - 157, 9, 5, acc[3], acc[2], acc[1])
-	B._stamp(im, lift)
-	for y in range(by - 226, by - 34):
-		for x in range(16, 88):
-			var u := posmod(2 * x + y, 140)
-			if u < 16:
-				var o := im.get_pixel(x, y)
-				im.set_pixel(x, y, o.lerp(SCIFI[4], 0.35))
-			elif u < 19:
-				var o2 := im.get_pixel(x, y)
-				im.set_pixel(x, y, o2.lerp(SCIFI[5], 0.6))
-	for row in range(0, 19):                # a strip lamp over every rack bay: the hall glows at night
-		var ly := by - 225 + row * 10
-		for col in 6:
-			var lx := 16 + col * 12 + 6
-			if lx + 3 > 44 and lx < 61 and ly > by - 159 and ly < by - 142:
-				continue                       # behind the lift car
-			Px.rect(im, lx, ly, 4, 1, LIT_HI if Px.hash3(row, col, seed + 67) % 3 == 0 else LIT)
-	for p: Vector2i in [Vector2i(14, by - 190), Vector2i(90, by - 120), Vector2i(14, by - 80)]:
-		var port := B._lay(im)
-		Px.ellipse(port, float(p.x), float(p.y), 6.0, 6.0, CERAMIC[3])
-		Px.ellipse(port, float(p.x), float(p.y), 3.5, 3.5, SCIFI[0])
-		B._stamp(im, port)
-		for a in range(0, 360, 30):
-			var t := deg_to_rad(float(a))
-			Px.put(im, p.x + roundi(cos(t) * 4.5), p.y + roundi(sin(t) * 4.5), NEON[1])
-	var base := B._lay(im)
-	_face(base, 6, by - 32, 92, 30, CERAMIC, 3)
-	B._box(base, 5, by - 3, 94, 3, CERAMIC[2], CERAMIC[1], CERAMIC[0])
-	for bx: int in [12, 40, 68]:
-		Px.rect(base, bx, by - 26, 24, 23, SCIFI[0])
-	B._stamp(im, base)
-	for bx: int in [12, 40, 68]:
-		_neon(im, bx, by - 27, 24)
-		Px.rect(im, bx, by - 26, 1, 23, NEON[0])
-		Px.rect(im, bx + 23, by - 26, 1, 23, NEON[0])
-		Px.rect(im, bx + 2, by - 10, 8, 7, P.PLANK[2])
-		Px.rect(im, bx + 12, by - 8, 6, 5, P.CLOTH_TEAL[2])
-	var truck := B._lay(im)
-	B._box(truck, 66, by - 15, 20, 12, acc[3], acc[2], acc[1])
-	B._box(truck, 86, by - 12, 9, 9, CERAMIC[4], CERAMIC[3], CERAMIC[1])
-	Px.rect(truck, 88, by - 11, 5, 3, SCIFI[3])
-	Px.ellipse(truck, 71.0, by - 2.0, 2.5, 2.5, P.INK_SOFT)
-	Px.ellipse(truck, 89.0, by - 2.0, 2.5, 2.5, P.INK_SOFT)
-	B._stamp(im, truck)
-	Px.rect(im, 67, by - 4, 18, 1, NEON[1])
-	return im
 
 # --- Works identity (v0.2.4 LV-E2) -------------------------------------------------------------------------
 ## Each works kind reads apart at every level, at 1x zoom, by two things drawn into its sprite: a signature
