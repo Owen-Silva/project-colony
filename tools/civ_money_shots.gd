@@ -11,6 +11,7 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const DevBuild = preload("res://game/dev_build.gd")
 const CivMoney = preload("res://sim/econ/civ_money.gd")
 const Page = preload("res://ui/econ/page_exchange.gd")
+const LC = preload("res://sim/civs/life_constants.gd")
 
 const SEED := 4242
 
@@ -86,6 +87,7 @@ func _meet_and_run() -> void:
 		if s.civs.macro(id).get("alive", false):
 			s.trade.met[id] = [int(s.tick), "explored"]
 	for d in 30:
+		s.civs.advance_to(int(s.tick) + (d + 1) * LC.DAY_TICKS)      # the civs really live these days
 		e.sim = s
 		CivMoney.day(e, d)
 		e.fx.day(d)

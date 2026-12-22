@@ -268,10 +268,12 @@ func test_civ_money_no_loop_in_real_worlds(t) -> void:
 			e.ledger.charter_grant(DE.ACC_GOV, 1 << 36, DE.Cause.CHARTER)
 			var g0: int = e.ledger.bal(DE.ACC_GOV)
 			var trades := 0
+			var seen: Array = []
 			for d in DAYS + 1:
 				s.tick = (d + 1) * LC.DAY_TICKS
 				s.civs.advance_to(s.tick)
 				_days(e, rw, d, d + 1)
+				seen.append(Array(e.fx.rate))
 				for x in e.exchange.foreign:
 					if int(x.get("gone", 0)) == 1:
 						continue
@@ -287,6 +289,10 @@ func test_civ_money_no_loop_in_real_worlds(t) -> void:
 					if buy:
 						e.apply_command(CE.buy_shares(0, x.fid, 200), rw)
 			var gain: int = e.ledger.bal(DE.ACC_GOV) - g0
+			if plan == "watch":
+				for i in e.fx.ids.size():
+					var rs: Array = seen.map(func(x): return x[i] if i < x.size() else DE.BP)
+					print("CIVMONEY rate seed %d %s: day 20 %d, 40 %d, end %d, lowest %d, highest %d" % [seed, e.fx.ids[i], rs[20], rs[40], rs[-1], rs.min(), rs.max()])
 			print("CIVMONEY loop seed %d %s: %d sales, result %d mills" % [seed, plan, trades, gain])
 			t.check(gain < 0 or (trades == 0 and gain == 0), "seed %d, %s: %d sales, gained %d" % [seed, plan, trades, gain])
 
