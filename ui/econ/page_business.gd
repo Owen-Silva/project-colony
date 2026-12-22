@@ -228,7 +228,7 @@ func _market(s: Dictionary) -> void:
 		if int(v) >= 0 and int(v) < cnt.size():
 			cnt[int(v)] += 1
 	# lane ui-words: the number counts the rows of the table below (_rows lists every firm that is not FS_FREE)
-	_put(jm.firms, "Companies %d (%d open)" % [firm_rows(f).size(), int(cnt[DE.FS_ACTIVE])],
+	_put(jm.firms, "Companies %d" % firm_rows(f).size(),
 		"Every company in the list below: %d open for business, %d still building, %d shut for now, %d short of money, %d closing down." % [
 			cnt[DE.FS_ACTIVE], cnt[DE.FS_BUILDING], cnt[DE.FS_MOTHBALL], cnt[DE.FS_DISTRESS], cnt[DE.FS_LIQUIDATING]])
 	_put(jm.wage, "Wages a day: labour %s, skilled %s, professional %s" % [_coins(_at(w, 0)), _coins(_at(w, 1)), _coins(_at(w, 2))],
