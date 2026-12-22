@@ -178,6 +178,12 @@ var _polled_ms := 0                 # host: when _poll_host last ran
 var _ticked_ms := 0                # (diagnostics) when tick() last ran: a slow frame is logged (SLOW_FRAME_MS)
 var _slow_logged := 0
 const SLOW_FRAME_MS := 1500
+const SLOW_WAIT_MS := 250
+const WAIT_LOG_MS := 60000
+var _wait_log_at := 0              # host: next summary of waits and pauses
+var _pause_count := 0
+var _pause_max := 0
+var _join_snapshot := false
 var _next_slot := 1
 var _host_kh := ""                  # this PC's own player id ("" = its key is still being made: nobody is let in yet)
 var _me = null                      # lane net-key: PlayerId, from player_id()
@@ -345,6 +351,11 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 	if err != OK:
 		return "could not listen on port %d (%s)" % [port, error_string(err)]
 	role = "host"
+	_polled_ms = 0
+	_pause_count = 0
+	_pause_max = 0
+	_join_snapshot = false
+	_wait_log_at = Time.get_ticks_msec() + WAIT_LOG_MS
 	my_pid = -1 if server else 0
 	_open_world(sim)
 	var first: bool = not sim.mp_world()
@@ -476,6 +487,7 @@ func _poll_host() -> void:
 	var now := Time.get_ticks_msec()
 	var gap: int = (now - _polled_ms) if _polled_ms > 0 else 0   # (diagnostics) this host's own frame gap
 	_polled_ms = now
+	_log_waits(now, gap)
 	for id in _peers.keys():
 		if not _peers.has(id):   # dropped while handling another peer (same key reconnected)
 			continue
@@ -509,8 +521,10 @@ func _poll_host() -> void:
 				continue
 			if int(p.get("load_ms", 0)) > 0 and load_done(int(p.get("load_u", 0)), m):
 				p["load_ms"] = 0
+				if ls.last_stall_ms > 0:
+					p["loaded_during"] = ls.turn   # this wait includes loading
 				_log("%s has loaded the world (checkpoint %d)" % [String(p.name), int(m.get("u", -1))])
-			_host_msg(id, m, pkt.size())
+			_host_msg(id, m, pkt.size(), gap)
 			if not _peers.has(id):   # dropped (kicked, refused names twice...): peer ids are never reused
 				break
 		if not _peers.has(id):
@@ -556,7 +570,7 @@ func _not_a_player(id: int) -> void:
 		_log("dropped a connection: that was no hello or proof")
 	_drop(id, "left")
 
-func _host_msg(id: int, m: Dictionary, bytes := 0) -> void:   # bytes: the message's size on the wire
+func _host_msg(id: int, m: Dictionary, bytes := 0, gap := 0) -> void:   # bytes: the message's size on the wire
 	var p: Dictionary = _peers[id]
 	match _str(m.get("t")):
 		"hello":
@@ -573,7 +587,11 @@ func _host_msg(id: int, m: Dictionary, bytes := 0) -> void:   # bytes: the messa
 				ls.host_parts(int(p.slot), _num(m.get("u")), m.p)
 		"in":
 			if int(p.slot) >= 0 and m.get("c") is Array:
-				ls.host_input(int(p.slot), _num(m.get("u")), m.c, bytes)
+				var u := _num(m.get("u"))
+				if ls.last_stall_ms > 0 and u == ls.turn:
+					# The input may have arrived just after the previous poll.
+					_note_wait(p, _polled_ms - gap - int(ls.last_stall_ms))
+				ls.host_input(int(p.slot), u, m.c, bytes)
 		"hash":
 			if p.state == "active":
 				ls.host_hash(int(p.slot), _num(m.get("u")), _num(m.get("h"), 0), _num(m.get("tick"), 0))
@@ -940,6 +958,46 @@ static func load_done(load_u: int, m: Dictionary) -> bool:
 func _loading(p: Dictionary, u: int) -> void:
 	p["load_ms"] = Time.get_ticks_msec()
 	p["load_u"] = u
+
+# Check before host_input fills the slot. A second input for this turn cannot count.
+func _note_wait(p: Dictionary, ms: int) -> void:
+	if ms <= SLOW_WAIT_MS or p.state != "active" or int(p.get("load_ms", 0)) > 0:
+		return
+	if ls.sim == null or ls.sim.paused or ls.stopped != "" or int(p.get("loaded_during", -1)) == ls.turn:
+		return
+	if ls.missing().has(int(p.slot)):
+		p["wait_count"] = int(p.get("wait_count", 0)) + 1
+		p["wait_max"] = maxi(ms, int(p.get("wait_max", 0)))
+
+func _log_waits(now: int, gap := 0) -> void:
+	if gap > SLOW_WAIT_MS and not _join_snapshot and ls.sim != null and not ls.sim.paused and ls.stopped == "" and not idle():
+		_pause_count += 1
+		_pause_max = maxi(_pause_max, gap)
+	_join_snapshot = false
+	if now < _wait_log_at:
+		return
+	_wait_log_at = now + WAIT_LOG_MS
+	var summary := ""
+	for id in _peers:
+		var p: Dictionary = _peers[id]
+		var n := int(p.get("wait_count", 0))
+		if n == 0 or p.state != "active":
+			continue
+		if summary != "":
+			summary += ", "
+		summary += "%s %d %s, longest %d ms" % [String(p.name), n, "time" if n == 1 else "times", int(p.wait_max)]
+		p["wait_count"] = 0
+		p["wait_max"] = 0
+	if summary != "":
+		summary = "waited for " + summary
+	if _pause_count > 0:
+		if summary != "":
+			summary += "; "
+		summary += "this PC paused %d %s, longest %d ms" % [_pause_count, "time" if _pause_count == 1 else "times", _pause_max]
+		_pause_count = 0
+		_pause_max = 0
+	if summary != "":
+		_log("net: last minute " + summary)
 
 ## net-fix B2: is this player out for holding the world up? `held` = how long the turn the world stands at has waited for
 ## its input (_watch_inputs). A ping proves a connection, not a game: only input moves the world, so this does not look
@@ -1528,6 +1586,8 @@ func _send_snapshot(slots: Array, turn: int, text: String) -> void:
 		if (p.state != "joining" and p.state != "active") or not slots.has(int(p.slot)):
 			continue
 		var again: bool = p.state == "active"
+		if not again:
+			_join_snapshot = true
 		_queue(id, JSON.stringify({"t": "snap", "u": turn, "me": p.slot, "roster": ls.roster, "parts": parts,
 			"raw": raw.size(), "z": z.size()}))
 		for i in parts:
