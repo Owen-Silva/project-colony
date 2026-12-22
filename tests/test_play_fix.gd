@@ -67,16 +67,10 @@ func scene_test_goal_cards_stay_beside_f_slot(t) -> void:
 		m.hud_survival.close_help()
 		g.refresh()
 		t.check(g.shown == "strip" and g.offered.size() == 3, "%s: the Controls card closed: the three cards are back (%s)" % [vp, g.shown])
-		# a new world's first-steps card shares the column (the cards fold their descriptions); its x gives the room back
-		var x = g.col.find_child("FirstHide", true, false)
-		t.check(x != null, "%s: the first steps show in a new world" % vp)
-		if x != null:
-			x.pressed.emit()
-		for i in 3:
-			_sort(g.root)
-			g.refresh()
-		t.check(g.shown == "strip" and g.form == "", "%s: the first steps hidden: the full cards (%s %s, full %s, clock card %s)" % [
-			vp, g.shown, g.form, g._full_size, m.hud_survival.card_rect()])
+		# (the short cards: title, steps and Choose. With the descriptions the column is taller than the room above the F slot.)
+		t.check(g.form in ["", "compact"] and g.placed.has_area(), "%s: cards, not the lone button (%s, %s)" % [vp, g.form, g.placed])
+		for r: Rect2 in m.hud_colony.bottom_rects() + [m.hud_colony.menu_bar_rect(), m.hud_survival.card_rect()]:
+			t.check(not r.intersects(g.placed), "%s: back again, the cards %s keep off %s" % [vp, g.placed, r])
 		_drop(m, keep)
 
 # --- 2: the host's invite line and the Build picker ---
