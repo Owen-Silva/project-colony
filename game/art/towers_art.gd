@@ -24,7 +24,7 @@ const VIOLET := [Color("#1f1a48"), Color("#35307c"), Color("#5148a8"), Color("#7
 const LIT = P.LIT
 const LIT_HI = P.LIT_HI
 
-const DRAWN := {"works": [6], "farm": [6], "storage": [6]}
+const DRAWN := {"works": [6, 7], "farm": [6], "storage": [6]}
 
 static func drawn(fam: String, l: int) -> bool:
 	return (DRAWN.get(fam, []) as Array).has(l)
@@ -34,6 +34,7 @@ static func image(fam: String, l: int, kind: String, seed: int, acc: Array) -> I
 		"works_6": return _works6(kind, seed, acc)
 		"farm_6": return _farm6(seed)
 		"storage_6": return _storage6(seed)
+		"works_7": return _works7(kind, seed, acc)
 	return null
 
 # ---------- shared parts ----------
@@ -580,3 +581,114 @@ static func _truck(im: Image, x: int, foot: int) -> void:
 	Px.rect(t, x + 1, foot - 6, 3, 2, LIT_HI)
 	Px.rect(t, x + 15, foot - 6, 3, 2, LIT_HI)
 	B._stamp(im, t)
+
+# ---------- works, level 7 ----------
+
+## A violet glass block in a white ceramic frame: ribs every rib px, the trade's colour in a thin line under the coping.
+static func _violet(im: Image, x: int, y: int, w: int, h: int, rib: int, pct: int, seed: int, acc: Array) -> void:
+	var b := B._lay(im)
+	_wall(b, x, y, w, h, VIOLET, 6, 7, pct, seed, 5)
+	for k in range(x + rib, x + w - 4, rib):
+		Px.rect(b, k, y, 2, h, CERAMIC[3])
+		Px.rect(b, k + 1, y, 1, h, CERAMIC[2])
+	Px.rect(b, x, y, 3, h, CERAMIC[4])
+	Px.rect(b, x + 2, y, 1, h, CERAMIC[2])
+	Px.rect(b, x + w - 3, y, 3, h, CERAMIC[2])
+	Px.rect(b, x + w - 1, y, 1, h, CERAMIC[1])
+	Px.rect(b, x, y, w, 4, CERAMIC[3])
+	Px.rect(b, x, y, w, 1, CERAMIC[4])
+	if not acc.is_empty():
+		Px.rect(b, x + 3, y + 4, w - 6, 2, acc[2])
+	B._stamp(im, b)
+
+## A planted roof edge: grass, a ceramic lip, bushes and small trees. y = the lip's row.
+static func _ledge(im: Image, x0: int, x1: int, y: int, seed: int, trees: Array) -> void:
+	var g := B._lay(im)
+	Px.rect(g, x0, y - 7, x1 - x0, 8, P.GRASS[2])
+	Px.rect(g, x0, y - 7, x1 - x0, 1, P.GRASS[3])
+	for i in (x1 - x0) / 3:
+		Px.put(g, x0 + 1 + Px.hash3(i, seed, 71) % maxi(1, x1 - x0 - 2), y - 6 + Px.hash3(i, seed, 72) % 5, P.GRASS[3])
+	B._box(g, x0, y, x1 - x0, 4, CERAMIC[4], CERAMIC[3], CERAMIC[1])
+	B._stamp(im, g)
+	for i in trees.size():
+		if i % 3 == 1:
+			LA._bush(im, trees[i], y, 4)
+		else:
+			LA._tree(im, trees[i], y, 5 + i % 2, P.PINE if i % 4 == 2 else P.LEAF)
+
+## The product in a white ring on the skyline, 35 px across.
+static func _medal(im: Image, kind: String, cx: int, cy: int, acc: Array) -> void:
+	var s := B._lay(im)
+	Px.shaded_ellipse(s, float(cx), float(cy), 17.0, 17.0, CERAMIC, 2, 4)
+	Px.ellipse(s, float(cx), float(cy), 14.0, 14.0, acc[2])
+	Px.ellipse(s, float(cx), float(cy), 12.0, 12.0, P.WOOL[3])
+	product(s, kind, cx, cy)
+	B._stamp(im, s)
+	for a in range(0, 360, 12):                  # a dotted ring of light in the rim
+		var g := deg_to_rad(float(a))
+		Px.put(im, cx + roundi(cos(g) * 15.4), cy + roundi(sin(g) * 15.4), P.NEON_MID if a % 24 == 0 else CERAMIC[1])
+
+static func _works7(kind: String, seed: int, acc: Array) -> Image:
+	var by := 216
+	var im := LA._cv(by)
+	var fb := by - 6
+	var hall := fb - 50
+	WA._apron(im, by, fb, CERAMIC, seed)
+	# the top: the product ring on its mast over the upper block
+	var ms := B._lay(im)
+	Px.rect(ms, 64, 2, 2, 60, CERAMIC[3])
+	Px.rect(ms, 65, 2, 1, 60, CERAMIC[1])
+	Px.poly(ms, B._pv([56, hall - 98, 60, hall - 118, 70, hall - 118, 74, hall - 98]), CERAMIC[2])
+	Px.poly(ms, B._pv([56, hall - 98, 60, hall - 118, 63, hall - 118, 61, hall - 98]), CERAMIC[4])
+	B._stamp(im, ms)
+	Px.rect(im, 64, 0, 2, 3, P.BEACON)
+	_ledge(im, 38, 95, hall - 96, seed + 1, [43, 49, 82, 90])
+	_medal(im, kind, 65, hall - 128, acc)
+	_violet(im, 40, hall - 92, 53, 38, 13, 28, seed + 3, acc)
+	_ledge(im, 27, 100, hall - 56, seed + 2, [32, 98, 37])
+	_violet(im, 29, hall - 52, 69, 54, 11, 26, seed + 9, acc)
+	# the works' own plant on the terrace, its pipe into the block
+	var pp := B._lay(im)
+	_pipe_h(pp, 16, 31, hall - 42, 4, CERAMIC)
+	_pipe_h(pp, 16, 31, hall - 34, 4, CERAMIC)
+	B._stamp(im, pp)
+	_ledge(im, 3, 101, hall, seed + 4, [])
+	var fur := kind == "smelter"                 # its smoke spot is fixed in industry_view.gd: 30 left, 120 up
+	LA.works_sig(im, kind, 22 if fur else 15, hall - 2, 60 if fur else 88, 7, acc)
+	for k: int in [34, 47, 60, 73, 86, 96]:
+		LA._bush(im, k, hall, 4 - k % 2)
+	# the hall: ceramic, the arms at work behind one long window, two doors
+	var hl := B._lay(im)
+	LA._face(hl, 4, hall + 4, 96, fb - hall - 4, CERAMIC, 3)
+	Px.rect(hl, 4, hall + 4, 96, 4, acc[2])
+	Px.rect(hl, 4, hall + 4, 96, 1, acc[3])
+	for k in range(hall + 16, fb - 4, 8):
+		Px.rect(hl, 5, k, 93, 1, CERAMIC[2])
+	Px.rect(hl, 4, fb - 3, 96, 3, CERAMIC[1])
+	B._stamp(im, hl)
+	_arms(im, 9, hall + 13, 58, 25, seed, acc)
+	_roller(im, 73, fb, 20, 30)
+	WA._goods(im, kind, [5, 48], by, acc)
+	LA._drone(im, 31, hall - 124, acc)
+	return im
+
+## The long window of the hall: three arms over a belt, pale light behind them.
+static func _arms(im: Image, x: int, y: int, w: int, h: int, seed: int, acc: Array) -> void:
+	var b := B._lay(im)
+	Px.rect(b, x, y, w, h, CERAMIC[1])
+	Px.rect(b, x + 2, y + 2, w - 4, h - 4, VIOLET[1])
+	Px.rect(b, x + 2, y + 2, w - 4, 1, LIT_HI)
+	Px.rect(b, x + 2, y + 3, w - 4, 2, LIT)
+	Px.rect(b, x + 2, y + h - 7, w - 4, 4, METAL[1])
+	Px.rect(b, x + 2, y + h - 7, w - 4, 1, METAL[3])
+	B._stamp(im, b)
+	for i in 3:
+		var ax := x + 8 + i * 18
+		Px.rect(im, ax - 2, y + h - 10, 6, 3, METAL[2])
+		Px.line(im, ax, y + h - 10, ax + 2, y + 9, P.ROOF[3], 2)
+		Px.line(im, ax + 2, y + 9, ax + 9, y + 12, P.ROOF[3], 2)
+		Px.rect(im, ax + 8, y + 13, 3, 2, METAL[4])
+		Px.rect(im, ax + 6, y + h - 10, 6, 3, acc[2])
+		Px.rect(im, ax + 6, y + h - 10, 6, 1, acc[3])
+	for k: int in [x + 20, x + 38]:
+		Px.rect(im, k, y + 2, 1, h - 4, CERAMIC[2])
