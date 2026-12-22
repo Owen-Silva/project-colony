@@ -614,6 +614,8 @@ func story(r: Dictionary) -> Array:
 
 func _say(ev: int, who: String, sr: int, si: int, p: int, own: int) -> String:
 	var firm := firm_name(sr, si) if sr >= 0 else ""
+	if firm == "" and ev in [Ev.TOP, Ev.LISTED, Ev.HEIR, Ev.BANKRUPT, Ev.STATE, Ev.PASSED]:
+		firm = "a company"        # these lines name one; a record without it still reads as a sentence
 	var by := "" if who == "" else who + (", owner of %s," % firm if own == 1 else ", asked to run %s for its owners," % firm)
 	var t := ""
 	match ev:
