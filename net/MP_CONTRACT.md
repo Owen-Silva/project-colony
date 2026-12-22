@@ -911,7 +911,8 @@ the host's sim decides; views only draw what the sim holds.
 - **Goods:** `Commands.GIFTABLE`, the cap of the way they travel by (letters' rules). Lost on the road = lost, no refund;
   the party's `goods` says "lost" to both sides. War or the end of a pact changes nothing on the road.
 - **Maps:** `gmap` / `wmap` = one copy, at the tick of the accept, of every cell the giver has explored, as the giver last
-  saw it (`Explore.merge_map`). No live vision, no units, no hidden traps.
+  saw it (`Explore.copy_chunks`, at most `Deals.COPY_CHUNKS` 1000 chunks a tick: a larger map arrives over the next
+  ticks, the rest is saved and hashed as `copies`; the deal's state does not wait for it). No live vision, no units, no hidden traps.
 - **Restart:** `on_restart` ends that player's open offers ("void").
 - **Host gate** (`Lockstep.deal_gate`): `Deals.read` rebuilds the command from its known keys only. `offer`, `counter` and
   `accept` spend a letter credit (the same bucket as letters) and pass the land check; the host drops them when the other

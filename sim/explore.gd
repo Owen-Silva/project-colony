@@ -588,56 +588,51 @@ func reveal_disc(world, tx: int, ty: int, r: int) -> void:
 		fog_dirty[ck] = true
 	version += 1   # every call, even with no change: sim/trade.gd rescans contact when this moves (skipping it drifted lockstep fixtures)
 
-## civs-b1 (sim/deals.gd): a one-time copy of another player's map. Every cell `from` has explored and this player has
-## not becomes explored, remembered as `from` last saw it (its own memory; the world now where `from` is looking). Cells
-## explored here keep this player's memory, unless `from` is looking at them now and this player is not. Nothing of
-## `from`'s live view carries over: masks and terrain memory only. Whole-chunk masks, and the engine's own merge for the
-## chunks unknown here, so two large maps fit in one tick.
-## all_mine = `from` already has every cell this player has (the second half of a swap): its masks are the answer.
-func merge_map(world, from, all_mine := false) -> void:
-	for ck in from.seen:                 # before the masks change: what is new here is decided by the old ones
-		var add := _mask(from.masks.get(ck, 0)) & ~_mask(masks.get(ck, 0))
-		if add == 0:
-			continue
-		var fs: Dictionary = from.seen[ck]
-		if add == -1:                    # the whole chunk is new here: no tile to look at
-			seen[ck] = fs.duplicate()
-			view_chunks[ck] = true
-			continue
-		var sc: Dictionary = seen.get(ck, {})
-		for tk in fs:
-			if add & _tile_bit(tk) != 0:
-				sc[tk] = fs[tk]
-		if not sc.is_empty():
-			seen[ck] = sc
-			view_chunks[ck] = true
-	for ck in from.live:
-		var now := int(from.live[ck]) & ~int(live.get(ck, 0))
+## civs-b1 (sim/deals.gd): a one-time copy of another player's map, for the chunks ks[a .. b - 1] (Deals spreads a large
+## map over ticks). Every cell `from` has explored and this player has not becomes explored, remembered as `from` last saw
+## it (its own memory; the world now where `from` is looking). Cells explored here keep this player's memory, unless
+## `from` is looking at them now and this player is not. Nothing of `from`'s live view carries over: masks and terrain
+## memory only.
+func copy_chunks(world, from, ks: PackedInt64Array, a: int, b: int) -> void:
+	var gm: Dictionary = from.masks
+	var gs: Dictionary = from.seen
+	var gl: Dictionary = from.live
+	for i in range(a, b):
+		var ck := ks[i]
+		var theirs := _mask(gm.get(ck, 0))
+		var mine := _mask(masks.get(ck, 0))
+		var add := theirs & ~mine
+		if add != 0:
+			masks[ck] = theirs | mine
+			fog_dirty[ck] = true
+			var fs = gs.get(ck)
+			if fs != null:
+				if add == -1:            # the whole chunk is new here: no tile to look at
+					seen[ck] = fs.duplicate()
+				else:
+					var sc: Dictionary = seen.get(ck, {})
+					for tk in fs:
+						if add & _tile_bit(tk) != 0:
+							sc[tk] = fs[tk]
+					if not sc.is_empty():
+						seen[ck] = sc
+				view_chunks[ck] = true
+		var now := int(gl.get(ck, 0))
+		if now != 0:
+			now &= ~int(live.get(ck, 0))
 		if now == 0:
 			continue
-		var sc = seen.get(ck)
-		if sc != null:
-			for tk in sc.keys():
+		var sm = seen.get(ck)
+		if sm != null:
+			for tk in sm.keys():
 				if now & _tile_bit(tk) != 0:
-					sc.erase(tk)
-			if sc.is_empty():
+					sm.erase(tk)
+			if sm.is_empty():
 				seen.erase(ck)
 			view_chunks[ck] = true
 		if world._diff_by_chunk.has(ck):
 			_remember(world, ck, now)
 			view_chunks[ck] = true
-	var gm: Dictionary = from.masks
-	if not all_mine:
-		var few: Dictionary = masks if masks.size() <= gm.size() else gm
-		var many: Dictionary = gm if masks.size() <= gm.size() else masks
-		var ks := few.keys()
-		var vs := few.values()
-		for i in ks.size():              # chunks both know: join the bits
-			var o = many.get(ks[i])
-			if o != null and o != vs[i]:
-				masks[ks[i]] = _mask(o) | _mask(vs[i])
-	masks.merge(gm, all_mine)            # chunks only `from` knows
-	fog_dirty.merge(gm)
 	version += 1
 
 ## Remembered cells (bits) of a chunk take the world's diffs as they are now.
