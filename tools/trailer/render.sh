@@ -27,10 +27,14 @@ done
 run_godot() { timeout "${SHOT_TIMEOUT:-2400}" xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 \
 	--resolution 1920x1080 --fixed-fps 30 "$@"; }
 if [ "$MODE" = scout ]; then
-	timeout 1500 $G --headless --path . -s tools/trailer/scout.gd -- "$@" 2>&1 | grep -E "SCOUT|SCRIPT ERROR|Parse"; echo "TRAILER OK"; exit 0
+	timeout 2400 $G --headless --path . -s tools/trailer/scout.gd -- "$@" 2>&1 | grep -E "SCOUT|SCRIPT ERROR|Parse"
+	MODE=captions                                                # the captions are free on the same runner
 fi
 if [ "$MODE" = captions ]; then
-	timeout 300 $G --headless --path . -s tools/trailer/captions.gd -- --out=$OUT/captions; exit $?
+	timeout 300 $G --headless --path . -s tools/trailer/captions.gd -- --out=$OUT/captions
+	echo "TRAILER: captions rc=$? files=$(ls $OUT/captions/*.png 2>/dev/null | wc -l)"
+	[ "$BAD" = 0 ] && echo "TRAILER OK" || echo "TRAILER BAD"
+	exit $BAD
 fi
 for SPEC in "$@"; do
 	TAG=""; FRAMES=""; EXTRA=()
