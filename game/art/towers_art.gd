@@ -24,7 +24,7 @@ const VIOLET := [Color("#1f1a48"), Color("#35307c"), Color("#5148a8"), Color("#7
 const LIT = P.LIT
 const LIT_HI = P.LIT_HI
 
-const DRAWN := {"works": [6, 7], "farm": [6], "storage": [6], "power": [6, 7], "research": [6, 7]}
+const DRAWN := {"works": [6, 7], "farm": [6], "storage": [6], "power": [6, 7], "research": [6, 7], "ranch": [6, 7]}
 
 static func drawn(fam: String, l: int) -> bool:
 	return (DRAWN.get(fam, []) as Array).has(l)
@@ -39,6 +39,8 @@ static func image(fam: String, l: int, kind: String, seed: int, acc: Array) -> I
 		"power_7": return _power7(seed)
 		"research_6": return _research6(seed)
 		"research_7": return _research7(seed)
+		"ranch_6": return _ranch6(seed)
+		"ranch_7": return _ranch7(seed)
 	return null
 
 # ---------- shared parts ----------
@@ -1006,3 +1008,104 @@ static func _orbit(im: Image, cx: int, cy: int, near: bool) -> void:
 		var s := B._lay(im)
 		Px.shaded_ellipse(s, cx + 30.0, cy + 2.0, 4.0, 4.0, P.BRASS, 1, 4)
 		B._stamp(im, s)
+
+# ---------- ranch ----------
+
+static func _cow(im: Image, x: int, foot: int, brown: bool, left: bool) -> void:
+	var c := B._lay(im)
+	var body: Array = P.LEATHER if brown else P.WOOL
+	Px.rect(c, x + 1, foot - 3, 1, 3, P.INK_SOFT)
+	Px.rect(c, x + 3, foot - 2, 1, 2, P.INK_SOFT)
+	Px.rect(c, x + 7, foot - 2, 1, 2, P.INK_SOFT)
+	Px.rect(c, x + 9, foot - 3, 1, 3, P.INK_SOFT)
+	Px.rect(c, x, foot - 8, 11, 6, body[2])
+	Px.rect(c, x, foot - 8, 11, 1, body[3])
+	Px.rect(c, x, foot - 3, 11, 1, body[1])
+	if brown:
+		Px.rect(c, x + 5, foot - 6, 3, 2, P.WOOL[2])
+	else:
+		Px.rect(c, x + 2, foot - 8, 3, 3, P.INK_SOFT)
+		Px.rect(c, x + 7, foot - 6, 3, 2, P.INK_SOFT)
+	var hx := x - 3 if left else x + 10
+	Px.rect(c, hx, foot - 10, 4, 5, body[2])
+	Px.rect(c, hx, foot - 6, 4, 2, P.BERRY[3])
+	Px.put(c, hx + (1 if left else 2), foot - 8, P.INK)
+	Px.put(c, hx, foot - 11, P.WOOL[3])
+	Px.put(c, hx + 3, foot - 11, P.WOOL[3])
+	B._stamp(im, c)
+
+## One pasture floor: a lit stable behind, grass seen from above, cows, a rail along the edge.
+static func _pasture(im: Image, x: int, y: int, w: int, f: int, seed: int, ramp: Array, glass: Array) -> void:
+	var s := B._lay(im)
+	Px.rect(s, x + 4, y, w - 8, 9, glass[1])
+	for i in (w - 10) / 9:
+		var lit := LA._lit(seed, 68, i, f, 38)
+		Px.rect(s, x + 5 + i * 9, y + 2, 8, 7, LIT if lit else glass[2])
+		Px.rect(s, x + 5 + i * 9, y + 2, 8 if lit else 3, 1 if lit else 4, LIT_HI if lit else glass[3])
+	Px.rect(s, x, y + 9, w, 13, P.GRASS[2])
+	Px.rect(s, x, y + 9, w, 1, P.GRASS[1])
+	for i in w / 3:
+		Px.rect(s, x + 1 + Px.hash3(i, seed + f, 41) % (w - 4), y + 11 + Px.hash3(i, seed + f, 42) % 10, 2, 1, P.GRASS[3] if i % 3 > 0 else P.GRASS[1])
+	_band(s, x, y + 22, w, 5, ramp)
+	B._stamp(im, s)
+	for i in 3:
+		var cx := x + 9 + i * (w - 18) / 3 + Px.hash3(i, seed + f, 43) % 7
+		_cow(im, cx, y + 19 + (i + f) % 2, (i + f) % 3 == 1, Px.hash3(i, f, seed) % 2 == 0)
+	for k in range(x + 1, x + w - 1, 7):
+		Px.rect(im, k, y + 17, 1, 6, ramp[4])
+	Px.rect(im, x + 1, y + 18, w - 2, 1, ramp[4])
+
+## A gambrel barn end: ramp for its roof edge, glass for its face.
+static func _barn(im: Image, cx: int, foot: int, hw: int, h: int, ramp: Array, glass: Array, wall: Array) -> void:
+	var b := B._lay(im)
+	var kx := hw * 7 / 10                        # the roof's knee
+	Px.poly(b, B._pv([cx - hw, foot - h * 45 / 100, cx - kx, foot - h * 80 / 100, cx, foot - h, cx + kx, foot - h * 80 / 100, cx + hw, foot - h * 45 / 100, cx + hw, foot, cx - hw, foot]), wall[2])
+	Px.poly(b, B._pv([cx - kx + 3, foot - h * 76 / 100, cx, foot - h + 5, cx + kx - 3, foot - h * 76 / 100, cx + hw - 6, foot - h * 48 / 100, cx - hw + 6, foot - h * 48 / 100]), glass[2])
+	Px.poly(b, B._pv([cx - kx + 3, foot - h * 76 / 100, cx - 4, foot - h + 7, cx - 12, foot - h * 48 / 100, cx - hw + 6, foot - h * 48 / 100]), glass[3])
+	Px.rect(b, cx, foot - h + 4, 1, h / 2, wall[3])
+	for sx: int in [-1, 1]:
+		var r3: Color = ramp[4] if sx < 0 else ramp[2]
+		Px.line(b, cx + sx * (hw + 2), foot - h * 42 / 100, cx + sx * (kx + 1), foot - h * 82 / 100, r3, 3)
+		Px.line(b, cx + sx * (kx + 1), foot - h * 82 / 100, cx, foot - h - 1, r3, 3)
+	Px.rect(b, cx - 10, foot - h * 38 / 100, 20, h * 38 / 100, wall[3])
+	Px.rect(b, cx - 9, foot - h * 38 / 100 + 1, 18, h * 38 / 100 - 1, LIT)
+	Px.rect(b, cx - 9, foot - h * 38 / 100 + 1, 18, 2, LIT_HI)
+	Px.rect(b, cx - 1, foot - h * 38 / 100, 2, h * 38 / 100, wall[3])
+	B._stamp(im, b)
+
+static func _silo(im: Image, x: int, y0: int, foot: int, w: int, ramp: Array, acc: Array) -> void:
+	var s := B._lay(im)
+	LA._cyl(s, x, y0 + 7, w, foot - y0 - 7, ramp)
+	LA._hump(s, x + w / 2, y0 + 8, w / 2.0, 8, acc)
+	for k in range(y0 + 16, foot - 2, 10):
+		Px.rect(s, x, k, w, 1, ramp[1])
+	B._stamp(im, s)
+
+static func _ranch6(seed: int) -> Image:
+	var by := 143
+	var im := LA._cv(by)
+	var fb := by - 6
+	WA._apron(im, by, fb, CONCRETE, seed)
+	_silo(im, 84, 14, fb, 15, METAL, P.CLOTH_RED + [P.ROOF[4]])
+	_barn(im, 44, fb - 81, 28, 48, METAL, GLASS, P.CLOTH_RED)
+	for f in 3:
+		_pasture(im, 5 + (2 - f) * 2, fb - 27 * (3 - f), 80 - (2 - f) * 4, f, seed, METAL, GLASS)
+	return im
+
+static func _ranch7(seed: int) -> Image:
+	var by := 226
+	var im := LA._cv(by)
+	var fb := by - 6
+	WA._apron(im, by, fb, CERAMIC, seed)
+	_silo(im, 3, 40, fb, 14, CERAMIC, VIOLET)
+	_silo(im, 87, 58, fb, 14, CERAMIC, VIOLET)
+	var fin := B._lay(im)
+	Px.rect(fin, 51, 2, 2, 20, CERAMIC[3])
+	Px.poly(fin, B._pv([53, 4, 64, 7, 53, 11]), P.CLOTH_RED[2])
+	B._stamp(im, fin)
+	_barn(im, 52, fb - 27 * 5 - 26, 30, 45, CERAMIC, VIOLET, P.CLOTH_RED)
+	_ledge(im, 16, 88, fb - 27 * 5 - 24, seed + 3, [21, 28, 77, 83])
+	_violet(im, 18, fb - 27 * 5 - 20, 68, 21, 11, 40, seed + 7, [])
+	for f in 5:
+		_pasture(im, 12 - f * 2, fb - 27 * (5 - f), 80 + f * 4, f, seed, CERAMIC, VIOLET)
+	return im
