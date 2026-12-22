@@ -409,6 +409,7 @@ func _signature() -> int:
 				h = _mix(h, t / (AD.TPS * 10))
 				for p in sim.players.size():
 					h = _mix(h, int(rel.live(p)) + 2 * rel.shield_state(p, t))
+					h = _mix(h, rel.pact_of(me, p) + 4 * int(rel.pact_left(me, p, t) > 0))
 		T_DEFENCES:
 			for row in Defs.catalog_army():
 				h = _mix(h, int(_locked(String(row.get("tech", ""))) != ""))
@@ -1172,7 +1173,13 @@ func _build_relations() -> void:
 		if not rel.live(p):
 			bits.append("gone")
 		else:
-			bits.append("HOSTILE" if rel.hostile(AD.player_faction(me), AD.player_faction(p), t) else "at peace")
+			var pact: int = rel.pact_of(me, p)     # 0 none, 1 peace, 2 alliance
+			if pact > 0:
+				bits.append("Allies" if pact == 2 else "Peace")
+				if rel.pact_left(me, p, t) > 0:
+					bits.append("ends in %s" % _fmt_ticks(rel.pact_left(me, p, t)))
+			else:
+				bits.append("HOSTILE" if rel.hostile(AD.player_faction(me), AD.player_faction(p), t) else "at peace")
 			var pt: int = rel.protected_left(p, t)
 			if pt > 0:
 				bits.append("protected %s" % _fmt_ticks(pt))
