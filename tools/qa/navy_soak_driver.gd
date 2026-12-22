@@ -606,13 +606,17 @@ func _ship_orders(s, me: int, ports: Dictionary) -> void:
 		return
 	var los = s.army.los
 	var sqs: Dictionary = _squads(s, me)
+	# Landing craft first, every one of them: the warship loop below stops at the first route it plans, so a recruited
+	# patrol boat with a lower unit row than the craft cut every round short (300-min soak: unloads=0, p0's craft
+	# never left its berth, p1's lay at its dock with its riders aboard).
 	for it in sqs.ship:
-		var sq := int(it[0])
-		var lc := bool(it[1])
-		var at: Vector2i = it[2]
-		if lc:
-			_lc_round(s, me, sq, at, sqs, docks)
+		if bool(it[1]):
+			_lc_round(s, me, int(it[0]), it[2], sqs, docks)
+	for it in sqs.ship:
+		if bool(it[1]):
 			continue
+		var sq := int(it[0])
+		var at: Vector2i = it[2]
 		if me == 0 and String(sqs.kid.get(sq, "")) == "destroyer" and Defs.tile_dist(at, s.players[1].colony.home) < FRONT_HOLD_R:
 			_once("aahold%d" % sq, "ev role=%s front destroyer squad %d holds at %s as AA cover (no ship orders)" % [role, sq, str(at)])
 			continue
