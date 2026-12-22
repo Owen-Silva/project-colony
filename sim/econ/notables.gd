@@ -6,14 +6,14 @@ extends "res://sim/econ/econ_module.gd"
 ## needs (the day schedule, the news, the save and the hash) is here; families are read through the colony host.
 ## Recognition only: it never moves money, goods, jobs or ownership, and no other module reads it to decide anything.
 ##
-## Causes. FIRM: the person behind one of the TOP_FIRMS biggest private companies (book equity, then workers, then the
-## lowest id) or behind one listed on the exchange. RICH: one of the richest 1 % of citizens by family property, only
+## Causes. FIRM: the person behind a company that has been one of the TOP_FIRMS biggest private ones for HOLD_DAYS (book
+## equity, then workers, then the lowest id) or behind one listed on the exchange. RICH: one of the richest 1 % of citizens by family property, only
 ## while that 1 % is at least RICH_MIN people. HERO and LEADER are hooks: recognise() / release().
 ##
 ## Who stands behind a company (the company's money itself belongs to the owners' pool, not to a person):
 ##   1. A company that began as a family's own workplace (the charter handover rows): the family that owns that
 ##      building today. They are its "owner".
-##   2. Any other company: at the moment it first counts as big, the wealthiest family without a company is asked to
+##   2. Any other company: at the moment it has earned a name for its head, the wealthiest family without a company is asked to
 ##      run it. They "run it for its owners" and are never called an owner, and it adds nothing to their worth.
 ##   In the family: the adult (an elder only when there is no adult, never a child) with the highest skill for the
 ##   company's trade, then the most days at it, then the lowest id. The choice is kept, never made again, until the
@@ -31,6 +31,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const TOP_FIRMS := 5
 const MIN_FIRMS := 10              # "one of the 5 biggest" means nothing in a town with six companies
 const TOP_KEEP_PCT := 10           # a company already among them is passed only by one this much bigger (no daily swaps)
+const HOLD_DAYS := 6               # days in a row among them before its person earns a name (half a year: one good order is no big figure)
 const MIN_WORKERS := 10            # and a two-hand workshop is not a big company
 const ECON_SCALE := 5              # = Colony.ECON_SCALE: citizens one colonist stands for
 const RICH_MIN := 10               # people the top 1 % must hold before anyone is "rich"
@@ -46,6 +47,8 @@ enum Ev { TOP, LISTED, HEIR, RICH, BANKRUPT, STATE, PASSED, RICH_OUT, DIED, HERO
 const NO_NAME := 9999
 
 var recs: Array = []               # one Dictionary per person, in the order they were first recognised
+var big: Array = []                # [company serial, first day of its present run among the biggest], biggest first
+var hold := HOLD_DAYS              # not saved: only tests of the other rules shorten it
 
 # Transient, valid only inside day() / recognise().
 var _cit = null
@@ -56,6 +59,7 @@ var _frow := {}                    # fid -> workplace building id (lookup only)
 
 func reset() -> void:
 	recs = []
+	big = []
 	_end()
 
 func _end() -> void:
@@ -66,13 +70,20 @@ func _end() -> void:
 	_frow = {}
 
 func to_dict() -> Dictionary:
-	return {} if recs.is_empty() else {"recs": recs.duplicate(true)}
+	var out := {}
+	if not recs.is_empty():
+		out["recs"] = recs.duplicate(true)
+	if not big.is_empty():
+		out["big"] = big.duplicate(true)
+	return out
 
 func from_dict(d: Dictionary) -> void:
 	reset()
 	var a = d.get("recs", [])
 	if typeof(a) == TYPE_ARRAY:
 		recs = a.duplicate(true)
+	for row in d.get("big", []):
+		big.append([int(row[0]), int(row[1])])
 
 # --- The day --------------------------------------------------------------------------------------------------------
 
@@ -94,7 +105,7 @@ func day(d: int) -> void:
 	for r in recs:
 		if int(r.st) != St.DEAD:
 			_check(r, d, heirs)
-	for row in _big():
+	for row in _big(d):
 		_seat(int(row[0]), int(row[1]), d, heirs)
 	_rich(d)
 	for r in recs:
@@ -153,15 +164,15 @@ func _state(r: Dictionary, st: int, d: int) -> void:
 # --- Companies ------------------------------------------------------------------------------------------------------
 
 ## [[fid, Ev.TOP | Ev.LISTED]]: the biggest private companies first, then the other listed ones by id.
-func _big() -> Array:
+func _big(d: int) -> Array:
 	var e = econ()
 	var fm = e.firms
 	var rows: Array = []
 	var firms_n := 0
-	var was := {}                  # serials of the companies counted among the biggest yesterday (lookup only)
-	for r in recs:
-		if int(r.run) == 1 and int(r.top) == 1:
-			was[int(r.sr)] = true
+	var was := {}                  # company serial -> first day of its run among the biggest, yesterday's (lookup only)
+	for row in big:
+		was[int(row[0])] = int(row[1])
+	big = []
 	for fid in int(fm.n):
 		var st: int = fm.status[fid]
 		if (st != DE.FS_ACTIVE and st != DE.FS_DISTRESS) or fm.gov_stake(fid) * 2 >= DE.BP:
@@ -179,17 +190,24 @@ func _big() -> Array:
 			rows.append([q, w, fid])
 	rows.sort_custom(_bigger)
 	var out: Array = []
-	var seen := {}
+	var seen := {}                 # among the biggest today
+	var got := {}                  # has a place in out
 	if firms_n >= MIN_FIRMS:
 		for i in mini(TOP_FIRMS, rows.size()):
-			out.append([int(rows[i][2]), Ev.TOP])
-			seen[int(rows[i][2])] = true
+			var fid := int(rows[i][2])
+			var sr := int(fm.serial_of(fid))
+			var since := int(was.get(sr, d))
+			big.append([sr, since])
+			seen[fid] = true
+			if d - since >= hold:
+				out.append([fid, Ev.TOP])
+				got[fid] = true
 	for r in recs:
 		r.top = 1 if int(r.run) == 1 and seen.has(int(r.fid)) else 0
 	var ls: PackedInt32Array = e.exchange.listed_ids()
 	ls.sort()
 	for fid in ls:
-		if not seen.has(fid) and fm.gov_stake(fid) * 2 < DE.BP and int(fm.status_of(fid)) != DE.FS_LIQUIDATING:
+		if not got.has(fid) and fm.gov_stake(fid) * 2 < DE.BP and int(fm.status_of(fid)) != DE.FS_LIQUIDATING:
 			out.append([fid, Ev.LISTED])
 	return out
 

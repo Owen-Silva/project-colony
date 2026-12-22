@@ -350,18 +350,22 @@ slice; `Gov.revenue(tag, amt)` became `gov.collect(from, amt, tag, cause)` (mone
 
 Everyone starts unnamed; a colonist earns a name only through a cause in the sim. Runs once per econ day, last of the
 day-end calls in slot 12. Recognition only: it moves no money, goods, jobs or ownership, and nothing reads it to decide
-anything. State: `notables.recs`, one dictionary of ints per person, saved and hashed; no RNG state, no dictionary order.
+anything. State: `notables.recs`, one dictionary of ints per person, and `notables.big`, the 5 biggest companies' serials
+and the day each run began, both saved and hashed; no RNG state, no dictionary order.
 
 **Which companies count.** Private (government stake under 50 %), running or in distress. The 5 biggest by book equity,
 then workers, then the lowest id, once the colony has at least 10 private companies, and only with 10 workers or more.
-A company that counted yesterday keeps its place until one more than 10 % bigger passes it (no daily swaps). Any company listed on the exchange counts too.
+A company that was among them yesterday keeps its place until one more than 10 % bigger passes it (no daily swaps), and
+it must stay among them for 6 days in a row (half a year) before its person earns a name: one good order is no big
+figure. Any company listed on the exchange counts at once.
 
 **Which person stands behind a company** (the owners' pool holds the money, so this is the whole link):
 1. A company that began as a family's own workplace (`econ.cit_hand`, 3.1a): the family that owns that building today.
    They are called its owner, and the private share of its equity counts as theirs.
-2. Any other company: when it first counts as big, the wealthiest family that neither owns nor runs a company, has no
-   living member who already lost one, and has a grown-up free for it, is asked to run it. Wealth = the family's property; ties go to the lowest household id. The words
-   are "asked to run X for its owners", never "owner" or "founder", and nothing of it counts as their worth.
+2. Any other company: on the day it first counts by the rule above, the wealthiest family that neither owns nor runs a
+   company, has no living member who already lost one, and has a grown-up free for it, is asked to run it. Wealth = the
+   family's property; ties go to the lowest household id. The words are
+   "asked to run X for its owners", never "owner" or "founder", and nothing of it counts as their worth.
 
 In that family: an adult (an elder only when there is no free adult, never a child) with the highest skill for the
 company's trade, then the most days at it, then the lowest agent id. The choice is stored and never made again until they

@@ -98,6 +98,7 @@ static func _made(fams: int) -> Dictionary:
 	var s := FakeSim.new()
 	s.colony = c
 	e.sim = s
+	e.notables.hold = 0                               # the wait has its own test
 	return {"e": e, "c": c, "s": s, "d": 1, "bid": bid}
 
 static func _firm(w: Dictionary, kind: String, value: int, workers: int = 20) -> int:
@@ -409,6 +410,7 @@ func test_notables_save_load(t) -> void:
 	t.check(e2.state_hash() == w.e.state_hash(), "hash after load")
 	t.check(e2.notables.recs == w.e.notables.recs, "same people")
 	e2.sim = w.s
+	e2.notables.hold = 0
 	w.e.firms.status[f[11]] = DE.FS_LIQUIDATING
 	e2.firms.status[f[11]] = DE.FS_LIQUIDATING
 	var w2 := w.duplicate()
@@ -422,6 +424,7 @@ func test_notables_save_load(t) -> void:
 	e3.from_dict(JSON.parse_string(JSON.stringify(old)))
 	t.check(e3.notables.recs.is_empty(), "an old save has nobody")
 	e3.sim = w.s
+	e3.notables.hold = 0
 	var w3 := w.duplicate()
 	w3.e = e3
 	_day(w3)
@@ -438,8 +441,38 @@ func test_notables_two_machines(t) -> void:
 		h.append(w.e.state_hash())
 	t.check(h[0] == h[1], "same town, same people (%d vs %d)" % [h[0], h[1]])
 
-## A real citizens town under the charter: the module reads the real households, names somebody, and a save taken then
-## runs on to the same hash through the next day end.
+## A name takes HOLD_DAYS in a row among the biggest; a day out starts the wait again, a save and load does not.
+func test_notables_hold(t) -> void:
+	var w := _made(20)
+	w.e.notables.hold = N.HOLD_DAYS
+	var f := _firms(w, 12)
+	_day(w, N.HOLD_DAYS)
+	t.check(w.e.notables.recs.is_empty() and w.e.notables.big.size() == 5, "nobody yet, five companies waiting")
+	w.e.firms.cap_book[f[11]] = 1000000                      # the biggest has a bad day
+	var sim_: Object = w.e.sim
+	var col = w.e._col
+	var e2 = Econ.new()
+	e2.from_dict(JSON.parse_string(JSON.stringify(w.e.to_dict())))
+	t.check(e2.notables.big == w.e.notables.big, "the wait is saved")
+	e2.sim = sim_
+	e2._col = col
+	_day(w)
+	e2.h = w.e.h
+	e2.notables.day(int(w.d) - 1)
+	t.check(w.e.notables.recs.size() == 4, "the four that stayed (%d)" % w.e.notables.recs.size())
+	t.check(e2.notables.to_dict() == w.e.notables.to_dict(), "the loaded machine names the same people")
+	w.e.firms.cap_book[f[11]] = 400000000
+	_day(w, N.HOLD_DAYS)
+	t.check(w.e.notables.recs.size() == 4, "back on top, waiting again")
+	_day(w)
+	t.check(w.e.notables.recs.size() == 5, "and named after the full wait (%d)" % w.e.notables.recs.size())
+	var w2 := _made(20)
+	w2.e.notables.hold = N.HOLD_DAYS
+	var g := _firms(w2, 12)
+	_list(w2, g[11])
+	_day(w2)
+	t.check(w2.e.notables.recs.size() == 1, "a listed company does not wait (%d)" % w2.e.notables.recs.size())
+
 ## A company that counted yesterday is only passed by one more than 10 % bigger.
 func test_notables_no_daily_swaps(t) -> void:
 	var w := _made(20)
@@ -473,6 +506,8 @@ func test_notables_city_index(t) -> void:
 		bad += 0 if Array(c.cit.owned(h)) == l else 1
 	t.check(want.size() >= 10 and bad == 0, "%d owning families, %d wrong" % [want.size(), bad])
 
+## A real citizens town under the charter: the module reads the real households, names somebody, and a save taken then
+## runs on to the same hash through the next day end.
 func test_notables_real_town(t) -> void:
 	var s = Town._town(77)
 	Sandbox.charter(s)
@@ -488,7 +523,9 @@ func test_notables_real_town(t) -> void:
 			c.cit._set_owner(int(b.id), hids[hids.size() - 1 - k])
 			k += 1
 	e.sim = s
+	e.notables.hold = 0
 	e.notables.day(int(e.h) / DE.HOURS_PER_DAY)
+	e.notables.hold = N.HOLD_DAYS
 	e.sim = null
 	t.check(e.notables.recs.size() >= 1, "somebody is recognised (%d)" % e.notables.recs.size())
 	for r in e.notables.recs:

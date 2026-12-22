@@ -189,7 +189,7 @@ func _hover(a: Dictionary, n, r: Dictionary) -> void:
 		was[int(o.id)] = o.inside
 		o.inside = true
 	a.inside = false
-	s.hero_x = int(a.x) - 3 * Defs.SUB
+	s.hero_x = int(a.x) + 3 * Defs.SUB
 	s.hero_y = int(a.y)
 	s.prev_x = s.hero_x
 	s.prev_y = s.hero_y
