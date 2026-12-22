@@ -1,0 +1,57 @@
+extends "res://tools/trailer/shot_base.gd"
+## Shot 3: one place, a locked camera, three days in ten seconds: camp, village, town. A sandbox world (Create New World)
+## with instant build off: every site goes through the place command and is built by the colonists; the sim runs
+## --tpf ticks per film frame.
+
+const Town = preload("res://tools/trailer/town.gd")
+const CAMP := [["campfire", 2, -1], ["shelter", -5, -4], ["storage", 3, -5], ["shelter", 5, 4], ["campfire", -4, 5]]
+var town
+var tpf := 180
+var last := 0
+var _street := 0
+var _site := 0
+var _at: Vector2
+
+func setup() -> void:
+	frames = int(arg("frames", 300))
+	tpf = int(arg("tpf", 180))
+	main.prefs.citizens = false
+	land(int(arg("seed", 4242)), {"world_type": "sandbox", "sandbox_start": "empty", "instant_build": false})
+	last = frames - int(arg("tail", 40))            # the town is up a little before the end
+	town = Town.new(sim, col.home, int(arg("plan", 7)))
+	town.plan(int(arg("streets", 15)))
+	town.clear_streets()
+	col.add_colonists(int(arg("people", 14)))
+	note("town sites=%d streets=%d" % [town.sites.size(), town.runs.size()])
+	reveal(col.home, 60)
+	hero_to(Vector2(col.home) + Vector2(1.5, 2.5))
+	run(2)
+	sim.day_time = int(Defs.DAY_TICKS * float(arg("day", 0.03)))
+	_at = Vector2(col.home) + Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
+	look(_at, float(arg("zoom", 1)))
+
+func frame(i: int) -> void:
+	if i == 3:
+		for e in CAMP:
+			main._enq(Commands.place(sim.tick, e[0], posmod(col.home.x + e[1], Defs.WORLD_W), col.home.y + e[2]))
+	var t := clampf(float(i - 40) / float(last - 40), 0.0, 1.0)
+	var w := t * t * 0.55 + t * 0.45                 # the town grows faster and faster
+	while _street < int(ceilf(w * town.runs.size())):
+		town.lay_street(_street)
+		_street += 1
+	while _site < int(ceilf(w * town.sites.size())):
+		var q: Dictionary = town.sites[_site]
+		main._enq(Commands.place(sim.tick, q.kind, posmod(q.at.x, Defs.WORLD_W), q.at.y))
+		_site += 1
+	if i % 12 == 0 and col.agents.size() < int(arg("most", 90)) and t > 0.0:
+		col.add_colonists(4)
+	if i % 20 == 0:
+		town.staff()
+	sim.storm_t = 0
+	for k in tpf - 1:
+		sim.step()
+	sim.events.clear()
+	if i % 50 == 0 or i == frames - 1:
+		note("frame %d tick %d people %d buildings %d (unfinished %d)" % [i, sim.tick, col.agents.size(),
+			col.buildings.size(), col.buildings.filter(func(b): return not b.done).size()])
+	look(_at, main.zoom)
