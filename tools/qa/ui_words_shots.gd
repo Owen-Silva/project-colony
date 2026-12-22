@@ -12,6 +12,8 @@ const ArmyScreen = preload("res://ui/army_screen.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const Fake = preload("res://tools/econ_ui_fake.gd")
 const QaLib = preload("res://tools/qa/qa_lib.gd")
+const Prewarm = preload("res://game/prewarm.gd")
+const B = preload("res://sim/army/barracks.gd")
 const Host = preload("res://tests/test_server_panel.gd")
 const SEED := 4343
 
@@ -38,6 +40,12 @@ func _initialize() -> void:
 			size = Vector2i(int(p[0]), int(p[1]))
 	_run.call_deferred()
 
+func _covered() -> bool:
+	for n in main.get_children():
+		if n.get_script() == Prewarm and n.cover != null and is_instance_valid(n.cover):
+			return true
+	return false
+
 func _shot(name: String) -> void:
 	await qa.wait(0.4)
 	await qa.shot("%s_%d" % [name, size.y])
@@ -58,6 +66,8 @@ func _run() -> void:
 	qa.main = main
 	await qa.set_window(size)
 	await qa.wait(1.0)
+	if part == "town":
+		main.prefs.citizens = false        # this town lands with its charter signed and its economy running
 	var meta: Dictionary = main.world_store.create_world("Words", SEED, Defs.Difficulty.CHILL, "")
 	meta["world_type"] = "sandbox"
 	meta["sandbox_start"] = "town" if part == "town" else "empty"
@@ -67,6 +77,11 @@ func _run() -> void:
 	if main.title != null:
 		main.title.visible = false
 	await qa.wait(4.0)
+	for i in 120:                      # the "Loading world..." cover: wait until it is gone
+		if not _covered():
+			break
+		await qa.wait(0.5)
+	await qa.wait(1.0)
 	if main.landing_laws != null and main.landing_laws.is_open():
 		main.landing_laws.close()
 	main.sim.paused = true
@@ -93,7 +108,7 @@ func _charter() -> void:
 	var id: int = c.place_checked(Charter.KIND, p.x, p.y)
 	c.debug_complete(id)
 	var h = main.hud_colony
-	h.show_building(s, id)
+	main.select_building(id)
 	await qa.wait(0.5)
 	await qa.click(h.charter.sign_btn)
 	await _shot("2_charter")
@@ -102,6 +117,9 @@ func _charter() -> void:
 	await qa.esc_clear()
 
 func _army() -> void:
+	var c = main.sim.colony
+	var bp: Vector2i = Sandbox._spot(main.sim, B.KIND, c.home)
+	c.debug_complete(c.place_checked(B.KIND, bp.x, bp.y))      # Recruit lists the units once a Barracks stands
 	var scr = main.army_screen
 	scr.open(main.sim)
 	scr.show_tab(ArmyScreen.T_RECRUIT)
