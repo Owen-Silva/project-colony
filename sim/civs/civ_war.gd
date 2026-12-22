@@ -43,6 +43,7 @@ const REACH_TILES := 2600
 const HOSTS_PER_PLAYER := 2
 const REST_DAYS := 3
 const TRIBUTE_DAYS := 5
+const WEARY_DAY := 4             # how much a day at war tires a civ (every dead soldier: 1)
 ## What marches, by tech: [unit, percent]; the first takes what rounding leaves. Guns wait for the siege lane.
 const TROOPS := [
 	[["militia", 70], ["axeman", 30]],
@@ -115,6 +116,13 @@ func strength_of(cid: int) -> Dictionary:
 ## Its soldiers are arming against this player, on the road to him, at his town or walking out of it.
 func busy_with(cid: int, pid: int) -> bool:
 	return rows.has(cid) and int(rows[cid].pid) == pid and _busy(rows[cid])
+
+## One more day at war with this player (diplo.gd, once a civ day): it tires them. Returns how tired they are now.
+func war_day(cid: int, pid: int) -> int:
+	if not rows.has(cid) or int(rows[cid].pid) != pid:
+		return 0
+	rows[cid].weary = int(rows[cid].weary) + WEARY_DAY
+	return int(rows[cid].weary)
 
 func on_peace(cid: int, pid: int) -> void:
 	if rows.has(cid) and int(rows[cid].pid) == pid:

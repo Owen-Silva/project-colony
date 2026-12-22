@@ -175,3 +175,66 @@ func test_peace_40_food(t) -> void:
 		s.civ_war.rows = {c: r}
 		var j: Dictionary = s.diplo.judge(s, c, 0, ts, 10, 0)
 		t.check(String(j.act) == "sign", "civ %d (%s): %s" % [c, Diplo.TEMPERS[Diplo.temper(s, c)], j])
+
+static func _tired(s, cid: int, weary: int, lost: int) -> Dictionary:
+	var r := _row(cid, 0, St.REST)
+	r.weary = weary
+	r.lost = lost
+	r.out = 20
+	r.since = s.tick
+	s.civ_war.rows = {cid: r}
+	return r
+
+static func _offers(s, cid: int) -> Array:
+	return s.diplo.papers.filter(func(d): return int(d.civ) == cid and int(d.by) == 1)
+
+## A civ that had enough writes to you itself, pays if it lost badly, and never more than it has. Turned down: it waits.
+func test_peace_they_ask(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	row[Diplo.WAR] = 1
+	row[Diplo.IDEA] = s.tick - Diplo.PEACE_AGAIN_DAYS * DAY
+	var r := _tired(s, cid, 50, 0)
+	s.diplo._day(s, cid, 0, s.tick)
+	t.check(_offers(s, cid).is_empty() and int(r.weary) == 50 + CivWar.WEARY_DAY, "a day at war tires them: %d" % r.weary)
+	r = _tired(s, cid, Diplo.WEARY_ASKS, 2)
+	s.diplo._day(s, cid, 0, s.tick)
+	var os := _offers(s, cid)
+	t.check(os.size() == 1 and (os[0].terms as Array).size() == 1 and int(os[0].terms[0][0]) == Diplo.PEACE, "asks for plain peace: %s" % [os])
+	t.check(TW._news(s, "is tired of this war") == 1, "news")
+	s.diplo.apply(s, 0, Commands.diplo_decline(s.tick, int(os[0].id)))
+	r = _tired(s, cid, Diplo.WEARY_ASKS, 15)
+	var from: int = s.tick
+	for i in range(1, Diplo.PEACE_AGAIN_DAYS):
+		s.diplo._day(s, cid, 0, from + i * DAY)
+	t.check(_offers(s, cid).size() == 1, "turned down: it waits")
+	s.diplo._day(s, cid, 0, from + Diplo.PEACE_AGAIN_DAYS * DAY)
+	os = _offers(s, cid)
+	t.check(os.size() == 2 and (os[1].terms as Array).size() == 2, "then asks again, and pays: %s" % [os])
+	if os.size() < 2 or (os[1].terms as Array).size() < 2:
+		return
+	var q: Array = os[1].terms[1]
+	t.check(int(q[0]) == Diplo.TRIBUTE and int(q[1]) == 1 and int(q[2]) <= Diplo.TRIBUTE_MAX, "they pay you: %s" % [q])
+	t.check(s.diplo._can_pay(s, cid, 0, q), "and can")
+	s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(os[1].id)))
+	t.check(int(row[Diplo.WAR]) == 0 and String(os[1].state) == "signed", "taken: the war is over")
+
+## The tribute they offer stays inside what they can pay, down to nothing at all.
+func test_peace_offer_inside_its_means(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	TW._anger(s, cid)
+	var c = s.civs.life.civ[cid]
+	for stock in [60000000, 60000, 3000, 0]:
+		c.food = stock
+		c.goods = stock
+		var q: Array = s.diplo._pay_term(s, cid, 0, 40)
+		t.check(q.is_empty() or s.diplo._can_pay(s, cid, 0, q) and int(q[2]) >= 1 and int(q[2]) <= Diplo.TRIBUTE_MAX, "stock %d: %s" % [stock, q])
+	t.check(s.diplo._pay_term(s, cid, 0, 40).is_empty(), "nothing in the stores, nothing promised")

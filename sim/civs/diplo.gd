@@ -77,6 +77,10 @@ const ROBBED_ASK := 3
 const LOST_ASK := 6                   # ... and this much less with a whole host dead (a part of it: that part)
 const WEARY_PER := 10                 # ... and a point less for so much weariness
 const WAR_ASK_MAX := TRIBUTE_MAX * 20 / 60           # never dearer than 40 food a day
+const WEARY_ASKS := 100               # a civ this tired of a war asks for peace itself ...
+const PEACE_AGAIN_DAYS := 6           # ... and again so many days later
+const PEACE_DAYS := 10                # for so long
+const BEATEN_PAY := 20                # what a beaten civ offers a day, if it has that
 const MISS_MAX := 2                   # tribute days missed in a row before it counts as broken
 const IDEA_DAYS := 6                  # a civ writes first at most this often
 const MAP_PAD := 64                   # tiles round its own land a civ's map shows ...
@@ -750,6 +754,11 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 	elif int(w[GRUDGE]) >= WAR_AT and int(w[ST]) <= WAR_STANDING and not calm:
 		w[WARN] = t
 		_tell(sim, cid, pid, "%s warns you: make it right within a day, or it is war." % nm)
+	if int(w[WAR]) == 1 and sim.civ_war != null:
+		var tired: int = sim.civ_war.war_day(cid, pid)
+		if tired >= WEARY_ASKS and t - int(w[IDEA]) >= PEACE_AGAIN_DAYS * DAY and open_paper(cid, pid).is_empty():
+			var h: Dictionary = sim.civ_war.host_info(cid)
+			_ask_peace(sim, cid, pid, w, t, int(h.out) > 0 and int(h.lost) * 2 >= int(h.out))
 	if t - int(w[IDEA]) >= IDEA_DAYS * DAY and int(w[WAR]) == 0 and int(w[WARN]) == 0 and open_paper(cid, pid).is_empty():
 		var idea := _idea(sim, cid, pid, w)
 		if not idea.is_empty():
@@ -1001,6 +1010,34 @@ func _idea(sim, cid: int, pid: int, w: Array) -> Array:
 	if st >= 0 and int(w[MAPT]) < 0:
 		return [[[MAP, 1, 0, -1], [MAP, 0, 0, -1]], 0, 0]
 	return []
+
+## The civ writes a peace offer itself. beaten: it pays for it, as far as it can.
+func _ask_peace(sim, cid: int, pid: int, w: Array, t: int, beaten: bool) -> void:
+	var ts: Array = [[PEACE, 0, 0, -1]]
+	var pay := _pay_term(sim, cid, pid, BEATEN_PAY) if beaten else []
+	if not pay.is_empty():
+		ts.append(pay)
+	w[IDEA] = t
+	_write(cid, pid, 1, "offered", t, t + OPEN_DAYS * DAY, ts, PEACE_DAYS, 0, "", {})
+	_tell(sim, cid, pid, "%s is tired of this war and offers peace: %s." % [Trade.civ_name(sim, cid), terms_text(sim, papers[-1])])
+
+## A tribute from the civ of up to n a day that it can really pay ([] = it has nothing to give): the first of PAY it has
+## enough of, else the one it has most of.
+func _pay_term(sim, cid: int, pid: int, n: int) -> Array:
+	var p = sim.player(pid)
+	var c = p.trade._cs(sim, cid)
+	var best: Array = []
+	if c == null:
+		return best
+	var stock: Array = p.trade._civ_stock(sim, c, sim.tick)[0]
+	for i in PAY.size():
+		var r := _res([TRIBUTE, 1, 1, i])
+		var q := [TRIBUTE, 1, mini(mini(n, TRIBUTE_MAX), Trade.units_of(r, int(stock[int(Trade.COM[r])])) / 3), i]
+		if int(q[2]) < 1 or not _can_pay(sim, cid, pid, q) or _has_term(cid, pid, q):
+			continue
+		if best.is_empty() or int(q[2]) > int(best[2]):
+			best = q
+	return best
 
 # --- Words -------------------------------------------------------------------------------------
 
