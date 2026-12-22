@@ -18,6 +18,8 @@ const Raids = preload("res://sim/army/raids.gd")
 const Supply = preload("res://sim/army/supply.gd")
 const Tech = preload("res://sim/tech.gd")
 const MeView = preload("res://game/me_view.gd")
+const CivHosts = preload("res://game/civ_hosts.gd")           # war-l2: a civ's soldiers coming for a player (read only)
+const CivWar = preload("res://sim/civs/civ_war.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Inventory = preload("res://ui/inventory.gd")
@@ -274,6 +276,8 @@ func _refresh(force: bool) -> void:
 	_sync_tabs()
 	var sig := _signature()
 	if not force and sig == _sig:
+		if tab == T_RAIDS:
+			_tick_raids()
 		_sync_market(false)
 		return
 	_sig = sig
@@ -397,10 +401,14 @@ func _signature() -> int:
 		T_RAIDS:
 			var rd = sim.get("raids")
 			if rd != null:
-				h = _mix(h, t / AD.TPS)
-				for r in rd.raid_count():
+				for r in rd.raid_count():       # (the times tick by themselves: _tick_raids)
 					var q: int = r * Raids.R_N
 					h = _mix(h, int(rd.raids[q + Raids.R_ID]) * 4 + int(rd.raids[q + Raids.R_STATE]))
+				h = _mix(h, _camps_alive(rd))
+			h = _mix(h, CivHosts.sig(sim, me))
+			if sim.civ_war != null:
+				for cid in sim.civ_war.rows:
+					h = _mix(h, int(cid) * 2 + int(CivHosts.is_met(sim, me, cid)))
 		T_RELATIONS:
 			var rel = sim.get("relations")
 			h = _mix(h, sim.players.size())
@@ -1096,11 +1104,18 @@ func _build_supply() -> void:
 
 # --- Raids ----------------------------------------------------------------------------------------
 
+var _raid_times: Array = []      # [time label, raid id or -1, civ id or -1]: ticks once a second, no rebuild
+var _raid_sec := -1
+
 func _build_raids() -> void:
 	var rd = sim.get("raids")
-	var t: int = sim.tick
 	var n := 0
+	_raid_times = []
+	_raid_sec = sim.tick / AD.TPS
 	_head(body, "Raids on your colony")
+	for info: Dictionary in CivHosts.trips(sim, me):
+		n += 1
+		_host_row(info)
 	if rd != null:
 		for r in rd.raid_count():
 			var q: int = r * Raids.R_N
@@ -1109,31 +1124,115 @@ func _build_raids() -> void:
 			var info: Dictionary = rd.raid_info(int(rd.raids[q + Raids.R_ID]))
 			if info.is_empty():
 				continue
-			var st := int(info.state)
-			if st == Raids.RS_LEAVING:
+			if int(info.state) == Raids.RS_LEAVING:
 				continue
 			n += 1
-			var dir := _compass(info["from"], info["target"])
-			var when := "arrives in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t)) if st == Raids.RS_MARCH else (
-				"at the edge of your colony" if st == Raids.RS_ARRIVED else "attacking now")
 			var kinds := PackedStringArray()
 			for k in info.kinds:
 				if int(info.kinds[k]) > 0:
 					kinds.append("%d %s" % [int(info.kinds[k]), String(k).trim_prefix("bandit_")])
-			var l := _label(body, "%d bandits from the %s   %s" % [int(info.units), dir, when], WARN)
+			var l := _label(body, _raid_text(info), WARN)
 			l.name = "Raid_%d" % int(info.id)
+			_raid_times.append([l, int(info.id), -1])
 			if not kinds.is_empty():
 				_label(body, "    " + ", ".join(kinds), DIM)
 	if n == 0:
 		_label(body, "No raids coming.", GOOD)
 	if rd != null:
-		var camps := 0
-		for c in rd.camp_count():
-			if rd.camp_alive(c):
-				camps += 1
+		var camps := _camps_alive(rd)
 		_head(body, "Bandit camps")
 		_label(body, "%d camp%s in the world. Raids grow with your wealth; walls and soldiers deter them." %
 			[camps, "" if camps == 1 else "s"], DIM)
+
+static func _camps_alive(rd) -> int:
+	var camps := 0
+	for c in rd.camp_count():
+		if rd.camp_alive(c):
+			camps += 1
+	return camps
+
+func _raid_text(info: Dictionary) -> String:
+	var st := int(info.state)
+	var when := "arrives in %s" % _fmt_ticks(maxi(0, int(info.arrive) - sim.tick)) if st == Raids.RS_MARCH else (
+		"at the edge of your colony" if st == Raids.RS_ARRIVED else "attacking now")
+	return "%d bandits from the %s   %s" % [int(info.units), _compass(info["from"], info["target"]), when]
+
+## The times on the Raids tab, once a second.
+func _tick_raids() -> void:
+	if _raid_times.is_empty() or sim.tick / AD.TPS == _raid_sec:
+		return
+	_raid_sec = sim.tick / AD.TPS
+	for e: Array in _raid_times:
+		var info: Dictionary = sim.raids.raid_info(e[1]) if e[1] >= 0 else sim.civ_war.host_info(e[2])
+		if not info.is_empty():
+			e[0].text = _raid_text(info) if e[1] >= 0 else host_when(info, sim.tick)
+
+## war-l2: a civ's soldiers coming for me: who, how many, from where, when, which kinds, what they are after.
+## The bar on the left is the civ's own colour, as on its towns, its tents and its flag.
+func _host_row(info: Dictionary) -> void:
+	var cid := int(info.civ)
+	var st := int(info.state)
+	var row := HBoxContainer.new()
+	row.name = "Host_%d" % cid
+	GameTheme.set_sep(row, 5)
+	body.add_child(row)
+	var bar := ColorRect.new()
+	bar.color = CivHosts.color(sim, cid)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(bar, Vector2(3, 0))
+	row.add_child(bar)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(col, 1)
+	row.add_child(col)
+	var coming := st <= CivWar.St.HERE
+	var who := _wrap(col, "%s: %d soldier%s, from their town %d tiles %s" % [CivHosts.title(sim, me, cid), int(info.soldiers),
+		"" if int(info.soldiers) == 1 else "s", host_tiles(info), _compass(info["from"], info["target"])], WARN if coming else null)
+	who.name = "Who"
+	var when := _wrap(col, host_when(info, sim.tick), WARN if coming else null)
+	when.name = "When"
+	_raid_times.append([when, -1, cid])
+	var kinds := PackedStringArray()
+	for k in info.kinds:
+		if int(info.kinds[k]) > 0:
+			kinds.append(kind_count(int(info.kinds[k]), String(k)))
+	if not kinds.is_empty():
+		_wrap(col, ", ".join(kinds), DIM).name = "Kinds"
+	_wrap(col, host_want(info), DIM).name = "Want"
+
+## "1 swordsman", "27 swordsmen", "9 riders", "20 militia".
+static func kind_count(n: int, id: String) -> String:
+	var nm := id.replace("_", " ")
+	if n != 1 and nm != "militia":
+		nm = nm.trim_suffix("man") + "men" if nm.ends_with("man") else nm + "s"
+	return "%d %s" % [n, nm]
+
+static func host_tiles(info: Dictionary) -> int:
+	return maxi(absi(Defs.wrap_dx(int(info["from"][0]), int(info["target"][0]))), absi(int(info["from"][1]) - int(info["target"][1])))
+
+static func host_when(info: Dictionary, t: int) -> String:
+	match int(info.state):
+		CivWar.St.MUSTER:
+			if int(info.launch) > t:
+				return "Arming, marches in %s" % _fmt_ticks(int(info.launch) - t)
+			return "Armed and ready to march"
+		CivWar.St.MARCH: return "On the march, arrives in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
+		CivWar.St.HERE: return "Attacking now"
+		CivWar.St.LEAVE: return "Leaving your colony"
+	return "On the way home, back in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
+
+static func host_want(info: Dictionary) -> String:
+	var st := int(info.state)
+	if st == CivWar.St.LEAVE or st == CivWar.St.HOME:
+		var got := PackedStringArray()
+		for r in info.loot:
+			var i := int(r) if r is int else Defs.RES_IDS.find(r)
+			if int(info.loot[r]) > 0:
+				got.append("%d %s" % [int(info.loot[r]), Defs.RES_NAMES[i] if i >= 0 and i < Defs.RES_NAMES.size() else str(r)])
+		return "They carry off %s." % ", ".join(got) if not got.is_empty() else "They carry nothing off."
+	if int(info.aim) == CivWar.Aim.DEMAND:
+		return "They want a deal. Make peace with them and nobody marches."
+	return "They want what is in your stores. Make peace with them and they turn back."
 
 ## 8-point compass word for where `from` lies seen from `to` (tiles; x wraps).
 static func _compass(from: Array, to: Array) -> String:
