@@ -1,0 +1,209 @@
+extends RefCounted
+## Lane ui-left: no panel stands on another one. Rectangles measured on a real main at 1280x720 and 1920x1080: the Build
+## dock and the resource box, the Diplomacy desk and the clock card, news and the desk, the map's ARMY panel and an open
+## building panel, the Players window and the screen.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const PlayersPanel = preload("res://ui/players_panel.gd")
+const MC = preload("res://tests/test_map_click.gd")
+const PC = preload("res://tests/test_polish_1210c.gd")
+
+const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080)]
+const SHORT := "3 buildings finished"
+const LONG := "The town charter is signed. The town's money is the crown. Your families can now earn, spend and save it, and the Economy screen shows where it goes."
+
+func _main_at(t, vp: Vector2i):
+	var sv := SubViewport.new()
+	sv.size = vp
+	t.root.add_child(sv)
+	Sim.citizens_new_worlds = true
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "uileft_saves/"
+	m.worlds_dir = t.tmp_dir + "uileft_worlds/"
+	sv.add_child(m)
+	Sim.citizens_new_worlds = false
+	m.quick_path = m.save_dir + "quick.json"
+	_scaled(m)
+	m.set_hand("")
+	m.sim.step()
+	m.cit_ui.sync()
+	m.sim.paused = true
+	return m
+
+static func _scaled(n: Node) -> void:
+	for sc in n.find_children("ThemeScaler", "", true, false):
+		sc._check()
+
+static func _sort(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for c in n.get_children():
+		_sort(c)
+
+## Frames as the running game has them, with the containers sorted in between (headless tests get no idle frame).
+func _settle(m, more: Array = []) -> void:
+	for i in 5:
+		m._process(0.3)
+		for r in [m.hud_colony.root, m.hud_survival.root, m.hud.root] + more:
+			_sort(r)
+		var card: Control = m.hud_survival._card
+		card.size = card.size.max(card.get_combined_minimum_size())
+		m.hud_colony._place_panel()
+		m.hud._place_toast()
+
+static func _inside(r: Rect2, vp: Vector2i) -> bool:
+	return r.has_area() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(r)
+
+func scene_test_ui_left_dock_clear_of_the_resource_box(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		_settle(m)
+		t.check(m.hud_colony.cit_label.is_visible_in_tree() and m.hud_colony.cit_label.text.begins_with("Approval"),
+			"%s: the resource box shows Approval ('%s')" % [vp, m.hud_colony.cit_label.text])
+		m.build_mode.enter()
+		var hard := 0
+		for storm in [false, true]:
+			m.sim.storm_t = 0
+			m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if storm else Defs.STORM_WARN * 4)
+			_settle(m, [m.build_mode.dock])
+			m.build_mode.camera_px(Vector2.ZERO, 1.0)
+			var dock: Rect2 = m.build_mode.dock.get_global_rect()
+			var box: Rect2 = m.hud_colony.top_rect()
+			var card: Rect2 = m.hud_survival.card_rect()
+			print("ui-left dock %s storm %s: dock %s box %s card %s" % [vp, storm, dock, box, card])
+			hard += int(box.position.x < dock.end.x)
+			t.check(m.build_mode.active and m.build_mode.dock.is_visible_in_tree() and box.has_area() and card.has_area(), "%s: all three are up" % vp)
+			t.check(not dock.intersects(box), "%s storm %s: the dock %s and the resource box %s" % [vp, storm, dock, box])
+			t.check(not dock.intersects(card), "%s storm %s: the dock %s and the clock card %s" % [vp, storm, dock, card])
+			t.check(_inside(dock, vp), "%s storm %s: the dock %s is on screen" % [vp, storm, dock])
+			var menu: Rect2 = m.hud_colony.menu_bar_rect()
+			t.check(not menu.has_area() or not dock.intersects(menu), "%s storm %s: the dock %s and the menu bar %s" % [vp, storm, dock, menu])
+		print("ui-left dock %s: the box reaches over the dock's columns in %d of 2" % [vp, hard])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		m.open_diplomacy()
+		_scaled(m)
+		var desk = m.civ_desk
+		t.check(desk != null and desk.is_open(), "%s: L opens the desk" % vp)
+		if desk == null:
+			m.get_parent().queue_free()
+			continue
+		var plain := 0.0
+		for storm in [false, true]:
+			m.sim.storm_t = 0
+			m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if storm else Defs.STORM_WARN * 4)
+			t.check((m.sim.storm_warning() >= 0) == storm, "%s: the sim warns of a storm: %s" % [vp, storm])
+			for msg in [SHORT, LONG]:
+				m.hud.toast(msg)
+				_settle(m, [desk.root])
+				desk._process(0.016)
+				_sort(desk.root)
+				m.hud._place_toast()
+				var tag := "%s storm %s, %s news" % [vp, storm, "short" if msg == SHORT else "long"]
+				var card: Rect2 = m.hud_survival.card_rect()
+				var dr: Rect2 = desk.panel.get_global_rect()
+				var box: PanelContainer = m.hud.toast_box
+				var tr: Rect2 = box.get_global_rect()
+				print("ui-left desk %s: desk %s card %s toast %s over %s" % [tag, dr, card, tr, m.hud.toast_over])
+				t.check(card.has_area() and _inside(dr, vp), "%s: card %s, desk on screen %s" % [tag, card, dr])
+				t.check(not dr.intersects(card), "%s: the desk %s and the clock card %s" % [tag, dr, card])
+				t.check(not dr.intersects(m.hud_colony.top_rect()), "%s: the desk and the resource box" % tag)
+				t.check(box.visible and _inside(tr, vp), "%s: the news is on screen %s" % [tag, tr])
+				t.check(not tr.intersects(card), "%s: the news %s and the clock card %s" % [tag, tr, card])
+				if m.hud.toast_over:
+					var head: Rect2 = (desk.panel.find_child("Header", true, false) as Control).get_global_rect()
+					t.check(dr.encloses(tr), "%s: the news %s stands whole on the desk %s" % [tag, tr, dr])
+					t.check(not tr.intersects(head), "%s: the news %s and the desk's title row %s" % [tag, tr, head])
+					t.check(_layer(box) > _layer(desk.panel), "%s: the news is drawn above the desk (%d, %d)" % [tag, _layer(box), _layer(desk.panel)])
+				else:
+					t.check(not tr.intersects(dr), "%s: the news %s half behind the desk %s" % [tag, tr, dr])
+				if msg == SHORT:
+					t.check(not m.hud.toast_over, "%s: one line of news fits above the desk" % tag)
+			if not storm:
+				plain = m.hud_survival.card_rect().size.y
+			else:
+				t.check(m.hud_survival.card_rect().size.y > plain, "%s: the storm warning makes the card taller" % vp)
+		desk.close()
+		m.hud.toast(SHORT)
+		_settle(m)
+		t.check(not m.hud.toast_over and m.hud.toast_box.get_parent() == m.hud.root, "%s: the desk closed: the news is back in the HUD" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+static func _layer(n: Node) -> int:
+	while n != null and not (n is CanvasLayer):
+		n = n.get_parent()
+	return (n as CanvasLayer).layer if n != null else 0
+
+## The M map with a squad and a building panel open: the ARMY panel stands beside the building panel, not under it.
+func scene_test_ui_left_army_panel_beside_building_panel(t) -> void:
+	for vp: Vector2i in SIZES:
+		var rig: Array = MC.new()._rig(t, 2)
+		var m = rig[0]
+		rig[2].size = vp
+		_scaled(m)
+		m.map_view.update_frame(0.016)
+		m.squad_chips.refresh()
+		var amp = m.army_overlay.panel
+		_settle(m)
+		amp.refresh()
+		var alone := Rect2(amp.global_position, amp.size)
+		t.check(amp.visible and alone.has_area(), "%s: the ARMY panel is up" % vp)
+		t.check(absf(alone.end.x - (vp.x - 6.0 * GameTheme.ui_scale)) <= 1.0, "%s: alone it stands at the right edge %s" % [vp, alone])
+		var b: Dictionary = MC._barracks(rig)
+		m.hud_colony.show_building(rig[1], int(b.id))
+		_settle(m)
+		m.hud_colony.show_building(rig[1], int(b.id))
+		m.hud_colony._place_panel()
+		amp.refresh()
+		var bp: Rect2 = m.hud_colony.panel.get_global_rect()
+		var ar := Rect2(amp.global_position, amp.size)
+		print("ui-left army %s: building panel %s army alone %s beside %s" % [vp, bp, alone, ar])
+		t.check(m.hud_colony.panel.visible and bp.has_area(), "%s: the building panel is open" % vp)
+		t.check(alone.intersects(bp), "%s: they want the same place" % vp)
+		t.check(not ar.intersects(bp) and _inside(ar, vp), "%s: ARMY %s and the building panel %s" % [vp, ar, bp])
+		# a click still lands on the row it shows: every hit box is inside the moved panel
+		for h in amp._hits:
+			t.check(Rect2(Vector2.ZERO, amp.size).grow(1).encloses(h[1] if h is Array else h.rect), "%s: hit box %s outside the panel" % [vp, h])
+		m.hud_colony.panel.visible = false
+		_settle(m)
+		m.hud_colony.panel.visible = false
+		amp.refresh()
+		t.check(absf(amp.global_position.x - alone.position.x) <= 1.0, "%s: closed again: back at the right edge" % vp)
+		MC.new()._done(rig)
+	GameTheme.ui_scale = 1
+
+## The host's Players window with one guest: short and long names, every host button.
+func scene_test_ui_left_players_window_fits(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		for nm in ["Alice", "Maximiliano Wuhl"]:
+			var sv := PC._viewport(t, vp)
+			var f := PC.FakeHost.new()
+			f.list = [PC._p(0, "Hosty", -1, true, true), PC._p(1, nm, 523)]
+			var p = PlayersPanel.new()
+			sv.add_child(p)
+			PC._scale(p)
+			p.open(f)
+			PC._layout(p.root)
+			var r: Rect2 = p.panel.get_global_rect()
+			print("ui-left players %s %s: %s, least width %s" % [vp, nm, r, p.panel.get_combined_minimum_size()])
+			t.check(_inside(r, vp), "%s %s: the window %s is on screen" % [vp, nm, r])
+			for pid in p.rows:
+				var end := -1.0
+				for c in p.rows[pid].get_children():
+					if c is Control and c.visible and c.size.x > 0:
+						t.check(c.get_global_rect().position.x >= end - 0.5, "%s %s: %s stands on its neighbour" % [vp, nm, c.name])
+						end = c.get_global_rect().end.x
+				t.check(end <= r.end.x + 0.5, "%s %s: row %d ends inside the window (%.0f, %.0f)" % [vp, nm, pid, end, r.end.x])
+			PC._done(sv, keep)
+	GameTheme.ui_scale = keep
