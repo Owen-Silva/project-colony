@@ -30,7 +30,7 @@ const JOBS_DEFAULT := 20
 const COLS := [["Sym", 22, false], ["Company", 80, false], ["Price", 38, true], ["Day", 32, true],
 	["Cap", 34, true], ["P/E", 24, true], ["Div", 24, true], ["Gov", 26, true]]
 const TABS := [["home", "Our companies"], ["abroad", "Companies abroad"], ["money", "Currencies"]]
-const TABS_H := 18                     # what the button row takes from the list
+const TABS_H := 24                     # what the button row takes from the list
 const ABROAD_COLS := [["Sym", 28, false], ["Company", 108, false], ["Price", 38, true], ["Day", 32, true],
 	["Div", 28, true], ["Ours", 34, true]]
 const MONEY_COLS := [["Sym", 24, false], ["Money", 64, false], ["Whose", 78, false], ["Worth", 38, true],
