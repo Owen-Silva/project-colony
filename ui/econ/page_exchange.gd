@@ -7,7 +7,10 @@ extends "res://ui/econ/econ_page.gd"
 ## and with control (>= 50 %) the directives. While a Sovereign fund manager is in office the trade lever is
 ## theirs: the page says so; a trade still goes through (the host toasts the overrule, the manager stays on).
 ## Built once; update(snap) rewrites texts in place (rows are rebuilt only when the listed set changes).
-## Reads: exch {open, stocks[], index_hist[], ready | progress, index, index_chg_bp}, stocks[] {fid, sym, name,
+## Lane civs-d1: once we have met a civilization, three buttons over the list switch it between our own companies,
+## the companies abroad (prices in OUR money; the same card buys and sells them, a quarter of each at most) and the
+## foreign currencies (whose money, what one is worth in ours, where it is heading). Never shown before that.
+## Reads: exch.foreign[] (sim/econ/civ_money.gd), fx.rates[], exch {open, stocks[], index_hist[], ready | progress, index, index_chg_bp}, stocks[] {fid, sym, name,
 ## price, prev, chg_bp, shares, gov_shares | gov_pct, cap, eps, div_bp, hist[], directive}, firms.kind,
 ## ind.treasury, officials (fund role) and the currency.
 
@@ -26,6 +29,13 @@ const JOBS_DEFAULT := 20
 ## List columns: [header, art width, right-aligned].
 const COLS := [["Sym", 22, false], ["Company", 80, false], ["Price", 38, true], ["Day", 32, true],
 	["Cap", 34, true], ["P/E", 24, true], ["Div", 24, true], ["Gov", 26, true]]
+const TABS := [["home", "Our companies"], ["abroad", "Companies abroad"], ["money", "Currencies"]]
+const TABS_H := 24                     # what the button row takes from the list
+const ABROAD_COLS := [["Sym", 28, false], ["Company", 108, false], ["Price", 38, true], ["Day", 32, true],
+	["Div", 28, true], ["Ours", 34, true]]
+const MONEY_COLS := [["Sym", 24, false], ["Money", 64, false], ["Whose", 78, false], ["Worth", 38, true],
+	["Heading", 66, true]]
+const STEADY_BP := 50                  # a rate within half a percent of its target is steady
 const BADGE_TEXT := ["10% Dividends", "25% Blocking", "50% Control"]
 const BADGE_TIP := ["10% stake: the treasury gets dividends and the board's report on the company.",
 	"25% stake: a blocking minority. The state can veto a liquidation and rescue the firm with a treasury loan.",
@@ -48,6 +58,21 @@ var rows := {}                  # fid -> {"btn": Button, "cells": [Label]}
 var _row_fids: Array = []
 var _by_fid := {}               # fid -> stock dict (current snapshot)
 var sel_fid := -1
+var tab_row: HBoxContainer
+var tab_btns := {}              # tab id -> Button
+var tab := "home"
+var home_box: VBoxContainer
+var abroad_box: VBoxContainer
+var money_box: VBoxContainer
+var abroad_list: VBoxContainer
+var money_list: VBoxContainer
+var abroad_rows := {}           # fid -> {"btn", "cells"}
+var money_rows := {}            # currency id -> {"btn", "cells"}
+var badge_row: HBoxContainer
+var d_abroad: VBoxContainer
+var d_whose: Label
+var d_quarter: Label
+var d_limit: Label
 
 var d_sym: Label
 var d_name: Label
@@ -118,13 +143,42 @@ func _build_market(body: HBoxContainer) -> void:
 	idx_chart.name = "IndexChart"
 	idx_chart.art_size = Vector2i(LIST_W, IDX_H)
 	col.add_child(idx_chart)
-	var hdr := EUI.hbox(col, 2)
+	tab_row = EUI.hbox(col, 3)
+	tab_row.name = "Tabs"
+	for t in TABS:
+		var b := EUI.button(tab_row, String(t[1]))
+		b.name = "Tab_" + String(t[0])
+		b.toggle_mode = true
+		b.pressed.connect(_show_tab.bind(String(t[0])))
+		tab_btns[t[0]] = b
+	tab_row.visible = false
+	home_box = EUI.vbox(col, 3)
+	list = _table(home_box, COLS, LIST_H)
+	list.name = "Stocks"
+	abroad_box = EUI.vbox(col, 3)
+	abroad_list = _table(abroad_box, ABROAD_COLS, LIST_H - TABS_H)
+	abroad_list.name = "Abroad"
+	money_box = EUI.vbox(col, 3)
+	money_list = _table(money_box, MONEY_COLS, LIST_H - TABS_H)
+	money_list.name = "Currencies"
+	_show_tab("home")
+
+## A column header and the scrolling list under it; returns the list.
+func _table(box: VBoxContainer, cols: Array, art_h: int) -> VBoxContainer:
+	var hdr := EUI.hbox(box, 2)
 	_pad(hdr, 9)
-	for c in COLS:
+	for c in cols:
 		var l := EUI.cell(hdr, String(c[0]), int(c[1]), bool(c[2]))
 		l.add_theme_color_override(&"font_color", EUI.MUTED)
-	list = EUI.scroll(col, Vector2(LIST_W, LIST_H))
-	list.name = "Stocks"
+	return EUI.scroll(box, Vector2(LIST_W, art_h))
+
+func _show_tab(id: String) -> void:
+	tab = id
+	for k in tab_btns:
+		(tab_btns[k] as Button).set_pressed_no_signal(k == id)
+	home_box.visible = id == "home"
+	abroad_box.visible = id == "abroad"
+	money_box.visible = id == "money"
 
 func _build_detail(body: HBoxContainer) -> void:
 	var dc := EUI.card(body, Vector2(DETAIL_W, 0))
@@ -157,6 +211,7 @@ func _build_detail(body: HBoxContainer) -> void:
 	d_ctrl = EUI.label(sr, "")
 	d_stake_bar = Art.tex_rect(dc, null, Vector2(INNER_W, 8))
 	var br := EUI.hbox(dc, 8)
+	badge_row = br
 	for i in 3:
 		var bh := EUI.hbox(br, 2)
 		bh.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -216,6 +271,13 @@ func _build_detail(body: HBoxContainer) -> void:
 		dir_btns[k] = b
 	no_ctrl = EUI.cell(dc, "", INNER_W)
 	no_ctrl.add_theme_color_override(&"font_color", EUI.MUTED)
+	d_abroad = EUI.vbox(dc, 1)
+	d_abroad.name = "AbroadNotes"
+	d_whose = EUI.cell(d_abroad, "", INNER_W)
+	d_quarter = EUI.cell(d_abroad, "", INNER_W)
+	d_limit = EUI.cell(d_abroad, "", INNER_W)
+	d_limit.add_theme_color_override(&"font_color", EUI.MUTED)
+	d_abroad.visible = false
 
 static func _pad(parent: Control, art_w: int) -> void:
 	var c := Control.new()
@@ -237,11 +299,22 @@ func update(s: Dictionary) -> void:
 	_by_fid.clear()
 	for st in stocks:
 		_by_fid[int(st.get("fid", -1))] = st
+	var abroad: Array = []
+	for r in ex.get("foreign", []):
+		if r.has("fid"):
+			abroad.append(_abroad_stock(r))
+			_by_fid[int(r.fid)] = abroad[-1]
+	abroad.sort_custom(func(a, b): return int(a.fid) < int(b.fid))
+	var rates: Array = []
+	for r in (s.get("fx", {}) as Dictionary).get("rates", []):
+		if r.has("owner"):
+			rates.append(r)
 	_update_index(ex, stocks.size())
 	_update_list(stocks)
-	tape.set_items(_tape_items(stocks))
+	_update_tabs(abroad, rates)
+	tape.set_items(_tape_items(stocks + abroad))
 	if not _by_fid.has(sel_fid):
-		sel_fid = _default_pick(stocks)
+		sel_fid = _default_pick(stocks if not stocks.is_empty() else abroad)
 		_reset_steppers()
 	_show_detail()
 
@@ -349,7 +422,83 @@ func _update_list(stocks: Array) -> void:
 		(row.btn as Button).tooltip_text = "%s (%s): %s a share, %s today" % [String(st.get("name", "")),
 			String(st.get("sym", "")), money(int(st.get("price", 0))), EUI.pct_signed(chg)]
 
-func _make_row(fid: int) -> Dictionary:
+## A company abroad as a stock row like ours: every amount in our money (exchange.snapshot_part).
+static func _abroad_stock(r: Dictionary) -> Dictionary:
+	var hist: Array = r.get("hist", [])
+	var price := int(r.get("price_ours", 0))
+	var prev := int(hist[hist.size() - 2]) if hist.size() >= 2 else price
+	var n := maxi(1, int(r.shares))
+	var out := {"fid": int(r.fid), "abroad": true, "sym": String(r.sym), "name": String(r.name), "price": price,
+		"prev": prev, "chg_bp": (price - prev) * 10000 / maxi(1, prev), "shares": int(r.shares),
+		"gov_shares": int(r.gov_shares), "cap": price * int(r.shares), "hist": hist, "sector": int(r.sector),
+		"div_bp": int(r.dv) * 4 * 10000 / maxi(1, int(r.price)), "eps": 0, "ask": int(r.ask), "bid": int(r.bid),
+		"left": int(r.get("left", 0)), "owner": String(r.owner), "cur": String(r.cur),
+		"cur_name": String(r.get("cur_name", "")), "lq": int(r.lq) * price / maxi(1, int(r.price))}
+	out["eps"] = int(out.lq) * 4 / n
+	return out
+
+func _update_tabs(abroad: Array, rates: Array) -> void:
+	var on := not abroad.is_empty() or not rates.is_empty()
+	if on != tab_row.visible:
+		tab_row.visible = on
+		GameTheme.set_min(list.get_parent() as Control, Vector2(LIST_W, LIST_H - (TABS_H if on else 0)))
+	if not on:
+		if tab != "home":
+			_show_tab("home")
+		return
+	var fids: Array = abroad.map(func(a): return a.fid)
+	if fids != abroad_rows.keys():
+		EUI.clear(abroad_list)
+		abroad_rows.clear()
+		for a in abroad:
+			abroad_rows[a.fid] = _make_row(int(a.fid), abroad_list, ABROAD_COLS)
+	for a in abroad:
+		var row: Dictionary = abroad_rows[a.fid]
+		var txt := [a.sym, a.name, _amt(a.price), EUI.pct_signed(a.chg_bp), EUI.pct((int(a.div_bp) + 50) / 100 * 100), EUI.pct(_stake_bp(a))]
+		for i in txt.size():
+			(row.cells[i] as Label).text = String(txt[i])
+		(row.cells[3] as Label).add_theme_color_override(&"font_color", EUI.trend_color(a.chg_bp))
+		(row.btn as Button).tooltip_text = "%s, a company of %s: %s a share" % [a.name, a.owner, money(a.price)]
+	var ids: Array = rates.map(func(r): return r.id)
+	if ids != money_rows.keys():
+		EUI.clear(money_list)
+		money_rows.clear()
+		for id in ids:
+			var made := _make_row(-1, money_list, MONEY_COLS)
+			(made.btn as Button).name = "Money_" + String(id).replace(":", "_")
+			(made.btn as Button).pressed.connect(_pick_money.bind(String(id)))
+			money_rows[id] = made
+	for r in rates:
+		var row: Dictionary = money_rows[r.id]
+		var head := _heading(r)
+		var txt := [r.symbol, r.name, r.owner, rate_text(int(r.rate_bp)), head]
+		for i in txt.size():
+			(row.cells[i] as Label).text = String(txt[i])
+		(row.cells[4] as Label).add_theme_color_override(&"font_color",
+			EUI.trend_color(1 if head == "rising" else (-1 if head == "falling" else 0)))
+		(row.btn as Button).tooltip_text = ("%s has fallen. Nobody takes its money, the %s, any more." % [r.owner, r.name]) if r.dead else \
+			"The %s is the money of %s. One is worth %s of our coins; it is %s." % [r.name, r.owner, rate_text(int(r.rate_bp)), head]
+
+## Our coins for one of theirs, 3 decimals.
+static func rate_text(bp: int) -> String:
+	return "%d.%03d" % [bp / 10000, bp % 10000 / 10]
+
+static func _heading(r: Dictionary) -> String:
+	if bool(r.get("dead", false)):
+		return "not used now"
+	var gap := (int(r.target_bp) - int(r.rate_bp)) * 10000 / maxi(1, int(r.rate_bp))
+	return "rising" if gap > STEADY_BP else ("falling" if gap < -STEADY_BP else "steady")
+
+## A currency's row shows that civilization's first company in the card.
+func _pick_money(id: String) -> void:
+	for k in money_rows:
+		(money_rows[k].btn as Button).set_pressed_no_signal(k == id)
+	for fid in abroad_rows:
+		if String((_by_fid[fid] as Dictionary).cur) == id:
+			_select(int(fid))
+			return
+
+func _make_row(fid: int, into: VBoxContainer = null, cols: Array = COLS) -> Dictionary:
 	var b := Button.new()
 	b.theme_type_variation = &"WorldListItem"
 	b.toggle_mode = true
@@ -357,15 +506,16 @@ func _make_row(fid: int) -> Dictionary:
 	b.name = "Stock_%d" % fid
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_min(b, Vector2(0, ROW_H))
-	list.add_child(b)
+	(into if into != null else list).add_child(b)
 	var h := EUI.hbox(null, 2)
 	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	b.add_child(h)
 	_pad(h, 9)
 	var cells: Array = []
-	for c in COLS:
+	for c in cols:
 		cells.append(EUI.cell(h, "", int(c[1]), bool(c[2])))
-	b.pressed.connect(_select.bind(fid))
+	if fid >= 0:
+		b.pressed.connect(_select.bind(fid))
 	return {"btn": b, "cells": cells}
 
 func _tape_items(stocks: Array) -> Array:
@@ -437,7 +587,14 @@ static func _amt(mills: int) -> String:
 func _show_detail() -> void:
 	for fid in rows:
 		(rows[fid].btn as Button).set_pressed_no_signal(int(fid) == sel_fid)
+	for fid in abroad_rows:
+		(abroad_rows[fid].btn as Button).set_pressed_no_signal(int(fid) == sel_fid)
 	var st := _sel()
+	var away := bool(st.get("abroad", false))
+	for k in money_rows:
+		(money_rows[k].btn as Button).set_pressed_no_signal(away and String(st.cur) == String(k))
+	d_abroad.visible = away
+	badge_row.visible = not away
 	if st.is_empty():
 		d_sym.text = ""
 		d_name.text = "No companies listed yet"
@@ -451,6 +608,8 @@ func _show_detail() -> void:
 	d_sym.text = String(st.get("sym", ""))
 	d_name.text = String(st.get("name", ""))
 	var kind := EUI.firm_col(snap, sel_fid, "kind") if EUI.firm_row(snap, sel_fid) >= 0 else -1
+	if away:
+		kind = int(st.sector)
 	d_sector.text = EUI.sector_name(kind) if kind >= 0 else ""
 	d_price.text = money(price)
 	d_arrow.texture = Art.arrow(chg > 0, false) if chg != 0 else null
@@ -477,13 +636,21 @@ func _show_detail() -> void:
 	d_stake_bar.tooltip_text = "Treasury stake %s. Marks at 10%%, 25%% and 50%%." % EUI.pct(bp)
 	for i in 3:
 		(badge_icons[i] as TextureRect).texture = Art.badge(i, bp >= int(Art.STAKE_MARKS[i]))
-	var free := maxi(0, int(st.get("shares", 0)) - gov)
+	var free := int(st.left) if away else maxi(0, int(st.get("shares", 0)) - gov)
 	var hi := maxi(SHARE_STEP, maxi(free, gov) / SHARE_STEP * SHARE_STEP)
 	share_step.setup(clampi(int(share_step.value), SHARE_STEP, hi), SHARE_STEP, SHARE_STEP, hi, func(v): return EUI.num(v))
 	_trade_state()
 	var control := bp >= 5000 or bool(st.get("control", false))
 	dir_box.visible = control
-	no_ctrl.visible = not control
+	no_ctrl.visible = not control and not away
+	if away:
+		d_ctrl.text = ""
+		d_whose.text = "A company of %s. Its money is the %s." % [st.owner, st.cur_name]
+		var lq := int(st.lq)
+		d_quarter.text = "Last quarter: %s" % ("a profit of %s." % money(lq) if lq > 0 else \
+			("a loss of %s, so no dividend." % money(-lq) if lq < 0 else "no report yet."))
+		d_quarter.add_theme_color_override(&"font_color", EUI.BAD if lq < 0 else P.UI_TEXT)
+		d_limit.text = "We may own a quarter of a company abroad, no more."
 	no_ctrl.text = "Hold 50% to direct it: payout, a jobs floor, expansion."
 	var cur := String(_directive_of(st).get("kind", ""))
 	for k in dir_btns:
@@ -500,6 +667,10 @@ func _trade_state() -> void:
 	var free := maxi(0, int(st.get("shares", 0)) - gov)
 	var cash := int((snap.get("ind", {}) as Dictionary).get("treasury", 0))
 	var cost := n * price
+	var away := bool(st.get("abroad", false))
+	if away:
+		free = int(st.left)
+		cost = n * int(st.ask)
 	buy_btn.disabled = n > free or cost > cash
 	sell_btn.disabled = n > gov
 	buy_btn.tooltip_text = "Buy %s shares for about %s (buying lifts the price)." % [EUI.num(n), money(cost)] if not buy_btn.disabled \
@@ -508,6 +679,13 @@ func _trade_state() -> void:
 		else "The treasury holds %s shares." % EUI.num(gov)
 	var part := n * 10000 / maxi(1, int(st.get("shares", 1)))
 	d_hint.text = "%s shares (%s) ~ %s. Treasury %s" % [EUI.num(n), EUI.pct(part), money(cost), money_short(cash)]
+	if away:
+		var back := n * int(st.bid)
+		d_hint.text = "%s shares: buy %s, sell %s. Treasury %s" % [EUI.num(n), _amt(cost), _amt(back), money_short(cash)]
+		buy_btn.tooltip_text = "Buy %s shares for %s, today's price with the traders' fee." % [EUI.num(n), money(cost)] if not buy_btn.disabled \
+			else ("We may buy %s more shares: a quarter of the company at most." % EUI.num(free) if n > free else "The treasury has %s." % money(cash))
+		if not sell_btn.disabled:
+			sell_btn.tooltip_text = "Sell %s shares for %s, today's price less the traders' fee." % [EUI.num(n), money(back)]
 	var own := EUI.owner_row(snap, "econ_buy_shares")
 	var locked := not own.is_empty()
 	d_lock.visible = locked
@@ -531,8 +709,11 @@ func _trade(buy: bool) -> void:
 	var cmd := CE.buy_shares(tick(), sel_fid, n) if buy else CE.sell_shares(tick(), sel_fid, n)
 	send(cmd)
 	if not cmd.is_empty():
+		var each := int(st.get("price", 0))
+		if st.has("ask"):
+			each = int(st.ask if buy else st.bid)
 		status("%s %s %s shares for about %s." % ["Buying" if buy else "Selling", EUI.num(n), String(st.get("sym", "")),
-			money(n * int(st.get("price", 0)))])
+			money(n * each)])
 
 func _directive(kind: String, arg: int) -> void:
 	var st := _sel()

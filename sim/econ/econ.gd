@@ -23,6 +23,7 @@ const News = preload("res://sim/econ/news.gd")
 const Exchange = preload("res://sim/econ/exchange.gd")
 const Currency = preload("res://sim/econ/currency.gd")
 const Fx = preload("res://sim/econ/fx.gd")
+const CivMoney = preload("res://sim/econ/civ_money.gd")
 const Officials = preload("res://sim/econ/officials.gd")
 const Freight = preload("res://sim/econ/freight.gd")
 const Notables = preload("res://sim/econ/notables.gd")
@@ -429,11 +430,14 @@ func _run_slot(s: int) -> void:
 			if day_end:
 				bank.day_close(d)
 				gov.day_close(d)
+				CivMoney.day(self, d)            # the met civilisations' numbers: their money and their companies
 				exchange.day(d)
 				fx.day(d)
+				CivMoney.quotes(self)
 			if q_end:
 				firms.quarter_close(q)
 				exchange.quarter(q)
+				CivMoney.quarter(self)
 			if y_end:
 				stats.year_close(h / DE.HOURS_PER_YEAR)
 		12:

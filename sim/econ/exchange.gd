@@ -147,6 +147,11 @@ const QH := 8                       # per listed stock: profit of the last 4 clo
 ##       "price": int (their mills/share), "shares": int, "chg_bp": int, "gov_shares": int}
 ## Their prices come from the civilisation's macro-lite (sector growth, their rate) with these same formulas; the UI
 ## shows them converted with fx.rate_bp(cur); buying settles through ACC_FX + k (stage 6).
+## Stage 6 (civ_money.gd) adds: fid (FOREIGN_BASE + civ id * 4 + slot), owner (the civ's name), avg (daily output value),
+## fair (their mills/share), qp / lq (profit this quarter so far / last quarter), dv (last dividend, mills/share),
+## ask / bid (today's quotes, OUR mills), hist (daily closes, OUR mills), gone (1 = the civilisation fell).
+const FOREIGN_BASE := 1 << 30      # fids of companies abroad: far above any firm, inside the commands' range
+const FOREIGN_CAP_BP := 2500       # the most of one company abroad a colony may own
 var foreign: Array = []
 
 # Saved market state.
@@ -1143,7 +1148,7 @@ func _ticker(d: int, fid: int, p: int, c: int, cause: int, kind: int) -> void:
 	tick[j + 3] = c
 	tick[j + 4] = cause
 	tick[j + 5] = kind
-	tick_sym[t_head] = sym[fid] if fid >= 0 and fid < nn else ""
+	tick_sym[t_head] = sym[fid] if fid >= 0 and fid < nn else String(foreign_row(fid).get("sym", ""))
 	t_head = (t_head + 1) % TICKER_N
 	t_n = mini(t_n + 1, TICKER_N)
 
@@ -1153,6 +1158,56 @@ func _ticker(d: int, fid: int, p: int, c: int, cause: int, kind: int) -> void:
 func _impact(fid: int, n: int) -> int:
 	var cap := px[fid] * sh[fid]
 	return mini(IMPACT_MAX_BP, F.muldiv(n * px[fid], DE.BP, maxi(1, F.mulbp(cap, DEPTH_BP))))
+
+## The row of a company abroad (the live one), {} when there is none.
+func foreign_row(fid: int) -> Dictionary:
+	if fid >= FOREIGN_BASE:
+		for row in foreign:
+			if int(row.get("fid", -1)) == fid:
+				return row
+	return {}
+
+## Shares of a company abroad the treasury may still buy (it can hold FOREIGN_CAP_BP of them at most).
+static func foreign_left(row: Dictionary) -> int:
+	return maxi(0, F.muldiv(int(row.shares), FOREIGN_CAP_BP, DE.BP) - int(row.gov_shares))
+
+## Buy (n > 0) or sell (n < 0) shares of a company abroad at today's quotes in our mills (row ask / bid, set once a
+## day by civ_money.gd), settled through that currency's account.
+func _trade_foreign(fid: int, n: int, buy: bool) -> String:
+	if not is_open:
+		return "The exchange is not open yet."
+	var row := foreign_row(fid)
+	if row.is_empty():
+		return "That company is not listed on the exchange."
+	if int(row.get("gone", 0)) == 1:
+		return "%s no longer exists." % row.name
+	if n <= 0:
+		return "Trade at least one share."
+	var e = econ()
+	var acc: int = e.fx.account(String(row.cur))
+	var p := int(row.ask if buy else row.bid)
+	if p <= 0:
+		return "%s has no price yet. Try again tomorrow." % row.name
+	if buy:
+		var left := foreign_left(row)
+		if left <= 0:
+			return "We already own a quarter of %s. No colony may own more of a company abroad." % row.name
+		n = mini(n, left)
+		var cost := n * p
+		var have: int = e.ledger.bal(DE.ACC_GOV)
+		if cost > have:
+			return "The treasury has %s; %d %s shares cost %s." % [e.currency.format(have), n, row.sym, e.currency.format(cost)]
+		e.ledger.transfer(DE.ACC_GOV, acc, cost, DE.Tag.SHARE_TRADE, DE.Cause.PLAYER)
+		row["gov_shares"] = int(row.gov_shares) + n
+	else:
+		if int(row.gov_shares) <= 0:
+			return "The state owns no %s shares." % row.sym
+		n = mini(n, int(row.gov_shares))
+		e.ledger.transfer(acc, DE.ACC_GOV, n * p, DE.Tag.SHARE_TRADE, DE.Cause.PLAYER)
+		row["gov_shares"] = int(row.gov_shares) - n
+	_ticker(e.h / DE.HOURS_PER_DAY, fid, p, 0, DE.Cause.PLAYER, TK_BUY if buy else TK_SELL)
+	_snap_ok = false
+	return ""
 
 func _trade_refusal(fid: int, n: int) -> String:
 	if not is_open:
@@ -1165,6 +1220,8 @@ func _trade_refusal(fid: int, n: int) -> String:
 
 ## The treasury buys up to n shares from private owners at the market price plus impact (GOV -> HH+OWN).
 func buy_shares(fid: int, n: int) -> String:
+	if fid >= FOREIGN_BASE:
+		return _trade_foreign(fid, n, true)
 	var why := _trade_refusal(fid, n)
 	if why != "":
 		return why
@@ -1187,6 +1244,8 @@ func buy_shares(fid: int, n: int) -> String:
 
 ## The treasury sells up to n of its shares to private owners at the market price less impact (HH+OWN -> GOV).
 func sell_shares(fid: int, n: int) -> String:
+	if fid >= FOREIGN_BASE:
+		return _trade_foreign(fid, n, false)
 	var why := _trade_refusal(fid, n)
 	if why != "":
 		return why
@@ -1309,6 +1368,12 @@ func from_dict(d: Dictionary) -> void:
 	for r in d.get("req", []):
 		req.append([int(r[0]), int(r[1])])
 	foreign = (d.get("foreign", []) as Array).duplicate(true)
+	for row in foreign:                 # numbers of a JSON save come back as floats
+		for k in (row as Dictionary).keys():
+			if typeof(row[k]) == TYPE_FLOAT:
+				row[k] = int(row[k])
+			elif typeof(row[k]) == TYPE_ARRAY:
+				row[k] = row[k].map(func(v): return int(v))
 	cur_d = int(d.get("cur_d", -1))
 	shut_d = int(d.get("shut_d", -1))
 	scur = int(d.get("scur", 0))
@@ -1391,7 +1456,14 @@ func snapshot_part() -> Dictionary:
 			"cause": tick[j + 4], "kind": TK_IDS[tick[j + 5]]})
 	var fr: Array = []
 	for row in foreign:
-		var r2: Dictionary = (row as Dictionary).duplicate()
+		if int(row.get("gone", 0)) == 1:
+			continue
+		var r2: Dictionary = (row as Dictionary).duplicate(true)
+		if r2.has("fid"):
+			var k: int = e.fx.ids.find(String(r2.cur))
+			r2["left"] = foreign_left(row)
+			r2["cur_name"] = String(e.fx.names[k]) if k >= 0 else ""
+			r2["cur_sym"] = String(e.fx.syms[k]) if k >= 0 else ""
 		r2["price_ours"] = e.fx.convert(int(row.get("price", 0)), String(row.get("cur", "")))
 		fr.append(r2)
 	_snap = {"open": is_open, "stocks": stocks, "index": index(), "index_chg_bp": idx_chg, "index_hist": ih,

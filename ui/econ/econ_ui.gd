@@ -170,7 +170,8 @@ static func tab_has_content(snap: Dictionary, id: String) -> bool:
 					or int(fr.get("open_bookings", 0)) > 0)
 		"exchange":
 			var ex: Dictionary = snap.get("exch", {})
-			return bool(ex.get("open", false)) and ((ex.get("stocks", []) as Array).size() > 0 or int(ex.get("listed", 0)) > 0)
+			return bool(ex.get("open", false)) and ((ex.get("stocks", []) as Array).size() > 0 or int(ex.get("listed", 0)) > 0 \
+				or not (ex.get("foreign", []) as Array).is_empty())   # companies abroad alone keep the tab: we may hold some
 		"business":
 			for v in (snap.get("firms", {}) as Dictionary).get("status", []):
 				if int(v) != DE.FS_FREE:
