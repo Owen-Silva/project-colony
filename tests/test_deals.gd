@@ -182,6 +182,11 @@ func test_deals_three_open_at_most(t) -> void:
 	_refused(t, s, 0, Commands.deal_offer(s.tick, 1, "logs", 1, "", 0, 0, 0, TL._route_for(s, 0, 1)),
 		"You already have 3 offers open.", "a 4th")
 	t.check(_offer(s, 1, 0, "stone", 1, "", 0) == 4, "Sam has his own three")
+	_walk_all(s)
+	_home_all(s)
+	_refused(t, s, 0, Commands.deal_counter(s.tick, 4, "logs", 1, "", 0, 0, 0, TL._route_for(s, 0, 1)),
+		"You already have 3 offers open.", "a counter is an offer too")
+	t.check(_st(s, 4) == "waiting", "and the refused counter leaves Sam's offer waiting")
 	_do(s, 0, Commands.deal_withdraw(s.tick, 2))
 	t.check(_st(s, 2) == "withdrawn" and _offer(s, 0, 1, "logs", 1, "", 0) == 5, "one taken back makes room")
 
@@ -432,6 +437,82 @@ func test_deals_save_load_and_join(t) -> void:
 		copies[2].step()
 	t.check(copies[2].state_hash() == s.state_hash(), "40 full steps later too")
 
+## A third player joins at each stage of a deal: the host applies player_join, the joiner loads the snapshot taken right
+## after it, and both run the whole sim on with the same orders through the answer, the map copy and the arrival.
+## Nothing is held twice on the way: what left the stores is on the couriers or arrived.
+func test_deals_third_player_joins(t) -> void:
+	for stage in ["sent", "waiting", "agreed"]:
+		var s = _stocked(t, 730)
+		if s == null:
+			return
+		var id := _offer(s, 0, 1, "logs", 10, "stone", 10, 1, 1)
+		if stage != "sent":
+			_walk_all(s)
+		if stage == "agreed":
+			_accept(s, 1, id, 0)
+		t.check(_st(s, id) == stage, "%s: before the join" % stage)
+		_do(s, -1, Commands.player_join(s.tick, s.next_pid(), "Late", "Late Folk", 2))   # -1: the host's own list
+		t.check(s.players.size() == 3, stage + ": the third player is in")
+		var c = TL._copy(s)
+		t.check(c != null and c.state_hash() == s.state_hash(), stage + ": the joiner loads the same state")
+		if c == null or s.players.size() != 3:
+			return
+		t.check(s.deals.list_for(2).is_empty() and c.deals.list_for(2).is_empty(), stage + ": the deal is not the third player's to see")
+		_refused(t, s, 2, Commands.deal_accept(s.tick, id, TL._route_for(s, 2, 0)), "There is no such offer.", stage + ": nor to accept")
+		_do(c, 2, Commands.deal_accept(c.tick, id, TL._route_for(c, 2, 0)))
+		if stage == "waiting":                # answered at once: no step in between that could hide a difference
+			for q in [s, c]:
+				_accept(q, 1, id, 0)
+				t.check(_st(q, id) == "agreed", "agreed on both")
+		var bad := -1
+		for i in 600:
+			s.step()
+			c.step()
+			if i % 50 == 0 and bad < 0 and c.state_hash() != s.state_hash():
+				bad = i
+		t.check(bad < 0 and c.state_hash() == s.state_hash(), "%s: 600 full steps on, host and joiner agree (first differs %d)" % [stage, bad])
+		for q in [s, c]:
+			_walk_all(q)
+			if stage == "sent":
+				_accept(q, 1, id, 0)
+				_walk_all(q)
+			_home_all(q)
+		t.check(_st(s, id) == "done" and _st(c, id) == "done" and c.state_hash() == s.state_hash(), stage + ": the deal ends the same on both")
+		for i in 100:
+			s.step()
+			c.step()
+		t.check(c.state_hash() == s.state_hash(), stage + ": and 100 steps after it")
+
+## The goods of a deal are in exactly one place at any tick: the sender's store, the courier, or the receiver's store.
+func test_deals_goods_never_twice(t) -> void:
+	var s = _stocked(t, 731)
+	if s == null:
+		return
+	var id := _offer(s, 0, 1, "logs", 10, "stone", 8)
+	_walk_all(s)
+	_home_all(s)
+	var sum0 := _everywhere(s, id)
+	_accept(s, 1, id, 0)
+	t.check(_st(s, id) == "agreed" and _everywhere(s, id) == sum0, "at the accept: %s, was %s" % [_everywhere(s, id), sum0])
+	var bad := 0
+	for i in 40000:
+		if s.letters.couriers.is_empty():
+			break
+		_adv(s, s.tick + 1)
+		if _everywhere(s, id) != sum0:
+			bad += 1
+	t.check(bad == 0 and _st(s, id) == "done" and s.letters.couriers.is_empty(), "every tick until both couriers are home (%d wrong, %s)" % [bad, _st(s, id)])
+	var c = TL._copy(s)
+	t.check(c != null and _everywhere(c, id) == sum0, "nor after a load")
+
+## [logs, stone] in both stores + on the road for deal id.
+static func _everywhere(s, id: int) -> Array:
+	var out := [TL._stock(s, 0, L) + TL._stock(s, 1, L), TL._stock(s, 0, S) + TL._stock(s, 1, S)]
+	for q in s.deals.deal(id).parties:
+		if String(q.goods) == "road":
+			out[0 if int(q.res) == L else 1] += int(q.n)
+	return out
+
 func test_deals_absent_changes_nothing(t) -> void:
 	var s = _stocked(t, 717)
 	if s == null:
@@ -581,7 +662,7 @@ func _cost(chunks: int, w) -> float:
 	return (Time.get_ticks_usec() - t0) / 1000.0
 
 func test_deals_map_copy_cost(t) -> void:
-	var w = World.new()
+	var w = World.new(4242)
 	for n in [2000, 10000, 40000, 100000]:
 		var best := 1e9
 		for i in 3:
