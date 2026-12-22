@@ -13,6 +13,7 @@ const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const B = preload("res://game/art/recipes/buildings.gd")
 const LA = preload("res://game/art/levels_art.gd")
+const WA = preload("res://game/art/works_art.gd")
 
 const SEED := 20261205
 const W := 104
@@ -30,14 +31,12 @@ const ACCENT := {"sawmill": P.LEATHER, "mill": P.THATCH, "bakery": P.ROOF, "weav
 
 ## Works kinds whose L1 is not one of today's building sprites: drawn here, lazily, as "lv/works_1:<kind>".
 const NEW_L1 := ["kiln", "cement_works", "glassworks", "electronics_plant", "alloy_foundry"]
-## Of those, the ones whose L1 is already a modern plant (concrete and glass, flat roof).
-const MODERN_L1 := ["electronics_plant", "alloy_foundry"]
 
 ## Facade height per family per level (index = level; 0 = drawn by levels_art or not a level of that family).
 const FACADE := {
 	"storage": [0, 0, 0, 40, 0, 78, 124, 0],
 	"farm": [0, 0, 22, 30, 0, 54, 170, 0],
-	"works": [0, 0, 36, 50, 0, 80, 120, 0],
+	"works": [0, 0, 36, 50, 0, 80, 148, 0],
 	"ranch": [0, 0, 40, 48, 56, 64, 120, 196],
 	"mine": [0, 0, 26, 30, 38, 46, 58, 74],
 	"research": [0, 0, 30, 48, 70, 100, 140, 230],
@@ -61,7 +60,7 @@ static func sprite_name(look: String, kind: String) -> String:
 	if fam == "storage" and l <= 2:
 		return "building/" + ("storage" if l <= 1 else "warehouse")
 	if l <= 1:
-		if fam == "works" and NEW_L1.has(kind):
+		if fam == "works" and LA.WORKS_GOODS.has(kind):   # every works kind: lit glass at night from L1 on
 			return "lv/works_1:" + kind
 		return "building/" + kind
 	if PER_KIND.has(fam):
@@ -93,7 +92,9 @@ static func image_for(name: String, seed: int = SEED) -> Image:
 	var kind: String = p.kind
 	var acc: Array = ACCENT.get(kind, P.BRASS)
 	if fam == "works" and l <= 1:
-		return _l1(kind, seed) if NEW_L1.has(kind) else null
+		return _l1(kind, seed) if NEW_L1.has(kind) else _finish(WA.l1(kind, seed, acc))
+	if fam == "works" and (l == 2 or l == 3 or l == 5):
+		return _finish(WA.block(l, kind, seed, acc))
 	if LA_FAM.has(fam) and LA.drawn(LA_FAM[fam]).has(l):
 		var la_im: Image = LA.image(LA_FAM[fam], l, seed, acc if fam == "works" else [], kind if fam == "works" else "")
 		if la_im != null:
@@ -101,6 +102,12 @@ static func image_for(name: String, seed: int = SEED) -> Image:
 	if fam == "wind":
 		return _turbine(l)
 	var im: Image = _block(fam, l, kind, seed, acc)
+	if im == null:
+		return null
+	B._outline(im, P.INK)
+	return _crop_top(im)
+
+static func _finish(im: Image) -> Image:
 	if im == null:
 		return null
 	B._outline(im, P.INK)
@@ -120,12 +127,12 @@ static func _crop_top(im: Image) -> Image:
 		return im
 	return im.get_region(Rect2i(0, top, im.get_width(), im.get_height() - top))
 
-## L1 of a works kind that has no building sprite yet (NEW_L1): its own 2x2 lot, like today's L1 works: a small
-## hall (brick under a tile roof, or concrete ribbons under a flat deck for the modern ones), the kind's plant
-## beside it and its goods in front. Origin (36, 96) like a building/ 2x2 sprite.
+## L1 of a works kind that has no building sprite yet (NEW_L1): its own 2x2 lot, like today's L1 works: a small brick
+## hall under the kind's own roof with its trade sign, a lit work bay, the kind's plant beside it and its goods in
+## front. Origin (36, 96) like a building/ 2x2 sprite.
 static func _l1(kind: String, seed: int) -> Image:
 	var acc: Array = ACCENT.get(kind, P.BRASS)
-	var modern := MODERN_L1.has(kind)
+	var roof: Array = WA.ROOFS[kind]
 	var r := Px.rng(seed, 700 + hash(kind) % 997)
 	var im := B._canvas(2, 2, B.R2)                # 72 x 98, footprint rows 33..96
 	var by := im.get_height() - 2
@@ -137,29 +144,22 @@ static func _l1(kind: String, seed: int) -> Image:
 		var cx := 2 + Px.hash3(k, seed, 701) % 66
 		Px.rect(im, cx, by - 1 - Px.hash3(k, seed, 702) % 3, 2, 1, P.GRAVEL[2] if k % 2 else P.GRAVEL[1])
 	var wl := B._lay(im)
-	if modern:
-		LA._ribbons(wl, hx, wt, hw, 30, 10, seed, 703)
-	else:
-		B._masonry(wl, hx, wt, hw, 30, r, 3, LA.BRICK)
-		Px.rect(wl, hx, wt, 1, 30, LA.BRICK[4])
-		LA._win(wl, hx + 5, wt + 9, 6, 8, true, P.WOOD[1])
-	Px.rect(wl, hx + 22, wt + 12, 11, 18, P.INK)                       # the open hall door
-	Px.rect(wl, hx + 22, wt + 12, 11, 2, P.INK_SOFT)
-	B._box(wl, hx + 20, wt + 6, 15, 5, acc[3], acc[2], acc[1])         # the trade's sign board
+	B._masonry(wl, hx, wt, hw, 30, r, 3, LA.BRICK)
+	Px.rect(wl, hx, wt, 1, 30, LA.BRICK[4])
+	LA._win(wl, hx + 5, wt + 9, 7, 9, true, P.WOOD[1])
 	B._stamp(im, wl)
+	LA._sill(im, hx + 4, wt + 19, 9, P.STONE)
+	WA._bay(im, kind, hx + 18, fb, 20, 22, acc)
 	var rf := B._lay(im)
-	if modern:
-		LA._deck(rf, hx - 1, wt - 7, hw + 2, 8, LA.CONCRETE, P.CONCRETE, seed + 11)
-		Px.rect(rf, hx - 1, wt - 1, hw + 2, 1, acc[2])
-	else:
-		B._shingles(rf, B._pv([hx + 6, wt - 18, hx + hw - 6, wt - 18, hx + hw + 4, wt + 2, hx - 4, wt + 2]), P.ROOF, 2, 4, 6, seed + 17)
-		Px.line(rf, hx + 5, wt - 17, hx - 5, wt + 1, P.ROOF[4])
-		Px.line(rf, hx + hw - 5, wt - 17, hx + hw + 3, wt + 1, P.ROOF[0])
-		Px.rect(rf, hx - 4, wt + 1, hw + 8, 2, P.WOOD[1])
-		Px.rect(rf, hx + 5, wt - 21, hw - 10, 4, P.ROOF[1])
-		Px.rect(rf, hx + 5, wt - 21, hw - 10, 1, P.ROOF[3])
+	B._shingles(rf, B._pv([hx + 6, wt - 18, hx + hw - 6, wt - 18, hx + hw + 4, wt + 2, hx - 4, wt + 2]), roof, 2, 4, 6, seed + 17)
+	Px.line(rf, hx + 5, wt - 17, hx - 5, wt + 1, roof[4])
+	Px.line(rf, hx + hw - 5, wt - 17, hx + hw + 3, wt + 1, roof[0])
+	Px.rect(rf, hx - 4, wt + 1, hw + 8, 2, P.WOOD[1])
+	Px.rect(rf, hx + 5, wt - 21, hw - 10, 4, roof[1])
+	Px.rect(rf, hx + 5, wt - 21, hw - 10, 1, roof[3])
 	B._stamp(im, rf)
-	LA.works_sig(im, kind, 58, fb + 2, 58 if modern else 60, 5 if modern else 3, acc)
+	WA.sign_board(im, kind, hx + 14, wt - 7, acc)
+	LA.works_sig(im, kind, 58, fb + 2, 60, 3, acc)
 	var g := B._lay(im)
 	LA.works_goods(g, kind, 2, by, acc)
 	B._stamp(im, g)

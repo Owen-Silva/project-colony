@@ -25,6 +25,7 @@ const FRONT := 22          # ground in front of the foot (label space)
 const SHEET_W := 2400
 
 var out_dir := "user://lv_shots"
+var only_fam := ""         # --fam=works: only that family, one sheet per kind (its levels side by side)
 var art
 var wrote := 0
 var fails: Array = []
@@ -54,6 +55,8 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out_dir = a.substr(6)
+		elif a.begins_with("--fam="):
+			only_fam = a.substr(6)
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	_run()
 
@@ -71,6 +74,17 @@ func _run() -> void:
 	la.flush()
 	print("SHOTS art + %d level sprites in %d ms, atlas %s" % [la.adopted, Time.get_ticks_msec() - t0,
 		art.atlas.get_size() if art.atlas != null else Vector2.ZERO])
+	if only_fam != "":
+		var by_kind := {}
+		for it: Array in fams.get(only_fam, []):
+			if not by_kind.has(it[1]):
+				by_kind[it[1]] = []
+			by_kind[it[1]].append(it)
+		for night in [false, true]:
+			for kind: String in by_kind:
+				await _sheet(by_kind, [kind], 2.0, night, "kind_%s_%s_2x" % [kind, "night" if night else "day"])
+		_done()
+		return
 	for night in [false, true]:
 		var tag := "night" if night else "day"
 		await _sheet(fams, fams.keys(), 1.0, night, "sheet_%s_1x" % tag)
@@ -78,6 +92,9 @@ func _run() -> void:
 			await _sheet(fams, [fam], 2.0, night, "fam_%s_%s_2x" % [fam, tag])
 		await _upgrade(night, "upgrade_%s_2x" % tag)
 	await _fade("fade_2x")
+	_done()
+
+func _done() -> void:
 	for f in fails:
 		print("SHOTS FAIL %s" % f)
 	print("SHOTS wrote %d (%d fails)" % [wrote, fails.size()])

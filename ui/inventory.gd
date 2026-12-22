@@ -1147,6 +1147,14 @@ static func icon(id: String) -> Texture2D:
 		tex = ImageTexture.create_from_image(road_image())
 	if tex == null:
 		tex = art_tex("building/" + id)
+		if tex != null and Levels.has_levels(id):       # a kind whose own level has level art: that, once it is drawn
+			var want := LevelsLadder.sprite_name(Levels.look({"kind": id, "lv": Levels.base_level(id)}), id)
+			var s = Art.get_set()
+			if want.begins_with("lv/") and s.get("levels") != null:
+				if not s.has(want):
+					s.levels.request(want)
+					return tex
+				tex = s.tex(want)
 	if tex == null:
 		var w := 2
 		var h := 2
