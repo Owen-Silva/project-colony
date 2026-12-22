@@ -135,7 +135,7 @@ func frame(i: int) -> void:
 		var at: Array = []
 		for v in sim.transport.vessels.values():
 			if int(v.kind) != DT.V_CARGO_PLANE:
-				var d := (Vessel.pos_of(v, float(sim.tick)) - _at) * Defs.TILE_PX * main.zoom
+				var d: Vector2 = (Vessel.pos_of(v, float(sim.tick)) - _at) * Defs.TILE_PX * main.zoom
 				if absf(d.x) < 1000.0 and absf(d.y) < 580.0:
 					at.append("%s st%d %d,%d" % [DT.vdef(int(v.kind)).name, int(v.st), int(d.x) + 960, int(d.y) + 540])
 		note("frame %d in the picture: %s" % [i, at])
