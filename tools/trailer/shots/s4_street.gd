@@ -15,6 +15,7 @@ func setup() -> void:
 	main.prefs.citizens = false
 	land(int(arg("seed", 4242)), {"world_type": "sandbox", "sandbox_start": "empty", "instant_build": true})
 	town = Town.new(sim, col.home, int(arg("plan", 7)))
+	note("harbour at %s" % town.port("harbour", col.home, 40))
 	town.plan()
 	town.build(int(arg("people", 110)))
 	note("town sites=%d missed=%d streets=%d" % [town.sites.size(), town.missed, town.runs.size()])

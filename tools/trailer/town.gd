@@ -29,6 +29,8 @@ var runs: Array = []         # [Vector2i a, Vector2i b] world tiles, street orde
 var sites: Array = []        # {kind, at: Vector2i, d: float}, nearest first
 var rng := RandomNumberGenerator.new()
 var missed := 0
+var ports: Array = []          # footprints of port()
+var port_ids := {}             # kind -> building id
 
 func _init(sim, at: Vector2i, sd := 7) -> void:
 	s = sim
@@ -37,7 +39,7 @@ func _init(sim, at: Vector2i, sd := 7) -> void:
 	rng.seed = sd
 
 func dry(p: Vector2i) -> bool:
-	return Defs.is_passable(s.world.tile(posmod(p.x, Defs.WORLD_W), p.y)) and s.world.tile(posmod(p.x, Defs.WORLD_W), p.y) != T.SAND
+	return Defs.is_passable(s.world.tile(posmod(p.x, Defs.WORLD_W), p.y))
 
 func free(p: Vector2i) -> bool:
 	return dry(p) and not occ.has(p) and not road.has(p) and not s.world.blocked.has(Defs.tkey(posmod(p.x, Defs.WORLD_W), p.y))
@@ -48,6 +50,36 @@ func fits(at: Vector2i, sz: Vector2i) -> bool:
 			if not free(at + Vector2i(x, y)):
 				return false
 	return true
+
+## The port site (dock / harbour / airport) nearest to `near` the game accepts, built or only kept free. (-1, -1) = none.
+func port(kind: String, near: Vector2i, r: int, build_it := true, gap := 0) -> Vector2i:
+	var sz: Vector2i = c.def(kind).size
+	var best := Vector2i(-1, -1)
+	var bd := INF
+	for y in range(near.y - r, near.y + r + 1):
+		for x in range(near.x - r, near.x + r + 1):
+			var at := Vector2i(x, y)
+			var d := Vector2(at + sz / 2 - near).length()
+			if d >= bd or d > r or Rect2i(home - Vector2i(6, 5), Vector2i(13, 10)).intersects(Rect2i(at, sz)):
+				continue
+			if gap > 0 and not _clear_of_ports(Rect2i(at, sz).grow(gap)):
+				continue
+			if c.placement_error(kind, posmod(x, Defs.WORLD_W), y) == "":
+				best = at
+				bd = d
+	if bd == INF:
+		return best
+	for y in sz.y:
+		for x in sz.x:
+			occ[best + Vector2i(x, y)] = true
+	ports.append(Rect2i(best, sz))
+	if build_it:
+		var id := put({"kind": kind, "at": best})
+		port_ids[kind] = id
+	return best
+
+func _clear_of_ports(r: Rect2i) -> bool:
+	return ports.all(func(q): return not r.intersects(q))
 
 ## streets: how many of STREETS to use; keep: tiles (Rect2i, world) left empty, e.g. a square or a harbour.
 func plan(streets := STREETS.size(), keep: Array = []) -> void:
