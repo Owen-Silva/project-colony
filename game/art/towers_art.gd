@@ -24,7 +24,7 @@ const VIOLET := [Color("#1f1a48"), Color("#35307c"), Color("#5148a8"), Color("#7
 const LIT = P.LIT
 const LIT_HI = P.LIT_HI
 
-const DRAWN := {"works": [6, 7], "farm": [6], "storage": [6], "power": [6, 7], "research": [6, 7], "ranch": [6, 7], "mine": [6, 7]}
+const DRAWN := {"works": [6, 7], "farm": [6, 7], "storage": [6], "power": [6, 7], "research": [6, 7], "ranch": [6, 7], "mine": [6, 7]}
 
 static func drawn(fam: String, l: int) -> bool:
 	return (DRAWN.get(fam, []) as Array).has(l)
@@ -33,6 +33,7 @@ static func image(fam: String, l: int, kind: String, seed: int, acc: Array) -> I
 	match "%s_%d" % [fam, l]:
 		"works_6": return _works6(kind, seed, acc)
 		"farm_6": return _farm6(seed)
+		"farm_7": return _farm7(seed)
 		"storage_6": return _storage6(seed)
 		"works_7": return _works7(kind, seed, acc)
 		"power_6": return _power6(seed)
@@ -374,6 +375,139 @@ static func _farm6(seed: int) -> Image:
 		LA._veg_crate(im, 14 + k * 13, by - 9, 11, 8, r, [[P.BERRY[2]], [P.WHEAT[2]], [P.LEAF[3]]][k])
 	LA._tree(im, 88, by - 2, 6)
 	return im
+
+## The garden spire: bright tray floors of crops hung in a white ceramic frame that closes to a point, two belts of
+## trees round it, and a greenhouse garden under the tip.
+const SPIRE_HW := 37            # half the shaft's width
+const SPIRE_TIP := 128          # rows from the shoulder to the point
+
+## Half the width of the frame k rows above its shoulder: two arcs that meet in a point.
+static func _spire_hw(k: int) -> int:
+	if k <= 0:
+		return SPIRE_HW
+	var hw := float(SPIRE_HW)
+	var h := float(SPIRE_TIP)
+	var arc := (h * h + hw * hw) / (2.0 * hw)
+	return maxi(0, roundi(hw - arc + sqrt(maxf(0.0, arc * arc - float(k * k)))))
+
+static func _farm7(seed: int) -> Image:
+	var by := 386
+	var im := LA._cv(by)
+	var fb := by - 8
+	WA._apron(im, by, fb, CERAMIC, seed)
+	var foot := fb - 40                          # the shaft stands on the market's roof garden
+	var sh := foot - 11 * 17                     # the shoulder: straight below it, closing above
+	var tip := sh - SPIRE_TIP
+	var ms := B._lay(im)                         # the mast with a double-helix wind turbine
+	Px.rect(ms, 51, tip - 22, 2, 34, CERAMIC[2])
+	for y in range(tip - 20, tip + 2):
+		var g := float(y) * 0.29
+		Px.rect(ms, 51 + roundi(sin(g) * 6.0), y, 2, 1, CERAMIC[4])
+		Px.rect(ms, 51 + roundi(sin(g + PI) * 6.0), y, 2, 1, CERAMIC[2])
+	B._stamp(im, ms)
+	Px.rect(im, 51, tip - 24, 2, 3, P.BEACON)
+	# everything inside the frame, row by row, so the panes close with the point
+	var t := B._lay(im)
+	for y in range(tip, foot):
+		var hw := _spire_hw(sh - y)
+		if hw < 1:
+			continue
+		Px.rect(t, 52 - hw, y, hw * 2, 1, VIOLET[3])
+		Px.rect(t, 52 - hw, y, maxi(1, hw * 2 / 5), 1, VIOLET[4])
+		Px.rect(t, 52 + hw * 3 / 5, y, hw - hw * 3 / 5, 1, VIOLET[2])
+	for f in 14:                                 # tray floors, 17 px each, three of them in the narrowing part
+		var y := foot - f * 17
+		var hw := _spire_hw(sh - (y - 14))
+		_spire_tray(t, 52 - hw + 2, y, hw * 2 - 4, f, seed)
+	_spire_garden(t, foot - 14 * 17, tip, sh, seed)
+	B._stamp(im, t)
+	_spire_ribs(im, tip, sh, foot)
+	for k: int in [5, 10]:                       # two belts of trees round the shaft
+		var y := foot - k * 17
+		var hw := _spire_hw(sh - y) + 8
+		_ledge(im, 52 - hw, 52 + hw, y - 3, seed + k, [52 - hw + 5, 52 - hw + 15, 52 - 9, 52 + 9, 52 + hw - 16, 52 + hw - 6])
+	_market(im, fb, seed)
+	return im
+
+## One tray floor of the spire: violet panes (a few lit, some under pink grow lamps), a tall row of crop, a white planter
+## with green hanging over it. foot = the row under the planter.
+static func _spire_tray(t: Image, x: int, foot: int, w: int, f: int, seed: int) -> void:
+	for i in w / 12 + 1:
+		var px := x + i * 12
+		var pw := mini(11, x + w - px)
+		if pw < 4:
+			break
+		var h := Px.hash3(i, f, seed + 71) % 10
+		if h < 2:
+			Px.rect(t, px, foot - 15, pw, 10, LIT)
+			Px.rect(t, px, foot - 15, pw, 1, LIT_HI)
+		elif h < 5:
+			Px.rect(t, px, foot - 15, pw, 1, P.GROW)
+	_crop(t, x, foot - 4, w, [0, 1, 2, 3, 5][(f * 2 + 1) % 5], seed + f)
+	Px.rect(t, x - 1, foot - 5, w + 2, 5, CERAMIC[3])
+	Px.rect(t, x - 1, foot - 5, w + 2, 1, CERAMIC[4])
+	Px.rect(t, x - 1, foot - 1, w + 2, 1, CERAMIC[1])
+	for i in w / 4:                              # leaves and vines over the planter's edge
+		var h := Px.hash3(i, f, seed + 72)
+		if h % 3 > 0:
+			Px.rect(t, x + i * 4, foot - 5, 3, 1 + h % 3, P.LEAF[3 if i % 2 == 0 else 2])
+		if h % 11 == 0:
+			Px.rect(t, x + i * 4 + 1, foot - 4, 1, 7, P.LEAF[2])
+
+## The greenhouse in the point: trees on a lawn behind pale panes.
+static func _spire_garden(t: Image, foot: int, tip: int, sh: int, _seed: int) -> void:
+	for y in range(tip, foot):
+		var hw := _spire_hw(sh - y)
+		if hw < 1:
+			continue
+		Px.rect(t, 52 - hw, y, hw * 2, 1, GLASS[4])
+		Px.rect(t, 52 - hw / 4, y, hw + hw / 4, 1, GLASS[3])
+	var hw := _spire_hw(sh - foot)
+	Px.rect(t, 52 - hw, foot - 4, hw * 2, 4, P.GRASS[2])
+	Px.rect(t, 52 - hw, foot - 4, hw * 2, 1, P.GRASS[3])
+	for q: Array in [[-12, 9, 6], [12, 8, 6], [1, 17, 9]]:   # x from the middle, trunk height, crown radius
+		Px.rect(t, 52 + q[0], foot - q[1], 2, q[1] - 3, P.WOOD[1])
+		Px.shaded_ellipse(t, 53.0 + q[0], float(foot - q[1] - 3), float(q[2]), q[2] + 1.0, P.LEAF, 1, 4)
+	Px.rect(t, 48, foot - 30, 9, 2, LIT)
+	Px.rect(t, 48, foot - 30, 9, 1, LIT_HI)
+
+## The white frame: two edge ribs and two inner ones that follow the outline up to the point.
+static func _spire_ribs(im: Image, tip: int, sh: int, foot: int) -> void:
+	var r := B._lay(im)
+	for y in range(tip - 2, foot):
+		var hw := _spire_hw(sh - maxi(y, tip))
+		var a := hw * 2 / 5
+		Px.rect(r, 52 - a - 1, y, 2, 1, CERAMIC[4])
+		Px.rect(r, 52 + a, y, 2, 1, CERAMIC[2])
+		Px.rect(r, 52 - hw - 2, y, 4, 1, CERAMIC[3])
+		Px.rect(r, 52 - hw - 2, y, 2, 1, CERAMIC[4])
+		Px.rect(r, 52 + hw - 2, y, 4, 1, CERAMIC[2])
+		Px.rect(r, 52 + hw + 1, y, 1, 1, CERAMIC[1])
+	B._stamp(im, r)
+
+## The market at the foot of the spire: a roof garden over four striped stalls and a glass door.
+static func _market(im: Image, fb: int, seed: int) -> void:
+	_ledge(im, 3, 101, fb - 36, seed + 9, [9, 18, 87, 95])
+	var r := Px.rng(seed, 607)
+	var m := B._lay(im)
+	LA._face(m, 4, fb - 32, 96, 32, CERAMIC, 3)
+	Px.rect(m, 4, fb - 3, 96, 3, CERAMIC[1])
+	B._stamp(im, m)
+	for k in 4:
+		var x: int = [7, 26, 60, 79][k]
+		var st := B._lay(im)
+		Px.rect(st, x, fb - 21, 18, 18, VIOLET[1])
+		Px.rect(st, x + 1, fb - 17, 16, 7, LIT)
+		Px.rect(st, x + 1, fb - 17, 16, 1, LIT_HI)
+		B._stamp(im, st)
+		LA._veg_crate(im, x + 1, fb - 11, 16, 9, r, [[P.BERRY[2]], [P.LEAF[3]], [P.WHEAT[2]], [P.ROOF[3]]][k])
+		var aw := B._lay(im)
+		var c: Array = P.LEAF if k % 2 == 0 else P.BERRY
+		for s in 5:
+			Px.rect(aw, x - 1 + s * 4, fb - 25, 4, 7, c[2] if s % 2 == 0 else P.WHITE)
+			Px.rect(aw, x - 1 + s * 4, fb - 19, 4, 1, c[1] if s % 2 == 0 else P.WOOL[1])
+		B._stamp(im, aw)
+	_glass_door(im, 52, fb, CERAMIC)
 
 ## One tray floor, 14 px: glass behind, a row of crop, the steel planter in front.
 static func _tray(im: Image, x: int, y: int, w: int, f: int, seed: int, r: RandomNumberGenerator) -> void:
