@@ -215,6 +215,7 @@ const SCOPE := {
 	"ship_board": PLAYER,   # navy-n14 (PROTO 7: unreleased, joins the navy set)
 	"upgrade": PLAYER, "upgrade_cancel": PLAYER,   # v0.2.4 building levels (sim.gd -> sim/levels.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
+	"pact": PLAYER,   # pacts-a1 (PROTO 9, sim/army/relations.gd H16)
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
 
@@ -385,3 +386,8 @@ static func discharge(tick: int, ids: Array, squad: int = -1) -> Dictionary:
 ## no-op (no notice re-arm, no hash change); OFF -> ON re-arms the 1-day notice.
 static func pvp(tick: int, on: bool) -> Dictionary:
 	return {"type": "pvp", "tick": tick, "on": on}
+
+## PLAYER: peace or an alliance with player `to` (sim/army/relations.gd H16). op "offer" / "accept" / "decline" /
+## "withdraw" (take back my own open offer of that kind) / "break" (give a day's notice), kind "peace" / "ally".
+static func pact(tick: int, to: int, op: String, kind: String) -> Dictionary:
+	return {"type": "pact", "tick": tick, "to": to, "op": op, "kind": kind}

@@ -204,6 +204,8 @@ var n := 0
 var nav_version := 0
 var broken := 0                    # pieces broken by damage, ever (ArenaWalls / army_hash compatible)
 var breaches := PackedInt32Array() # tile keys broken since the last clear_breaches() (wave 1 reads + clears)
+var friend_mask := 0               # bit f: an ally's faction, open gates pass it (relations.gd pacts; derived, unsaved)
+var shut_mask := 0                 # bit f: a peace partner's faction, gates stay shut to it (the same; derived)
 var shield_mask := 0               # bit p: pid p's walls take no PvP damage (set by relations.gd; derived, unsaved)
 var _sorted := PackedInt32Array()
 var _sorted_ver := -1
@@ -579,12 +581,13 @@ func piece_at(tx: int, ty: int) -> int:
 func has_key(kk: int) -> bool:
 	return _slot.has(kk)
 
-## True when a unit of faction `fac` cannot walk onto (tx, ty). Gates pass their owner unless locked.
+## True when a unit of faction `fac` cannot walk onto (tx, ty). Gates pass their owner and its allies unless locked.
 func blocks_move(tx: int, ty: int, fac: int) -> bool:
 	var s: int = _slot.get(ty * W + posmod(tx, W), -1)
 	if s < 0:
 		return false
-	return K_GATE[kind[s]] == 0 or own[s] != fac or (flags[s] & F_LOCKED) != 0
+	return K_GATE[kind[s]] == 0 or (flags[s] & F_LOCKED) != 0 \
+		or (own[s] != fac and (friend_mask == 0 or fac < 0 or (friend_mask >> fac) & 1 == 0))
 
 ## army-defences (A3b) gate query: true when a walker of faction `fac` may step onto (tx, ty). Empty tiles pass;
 ## non-gate pieces block; a locked gate blocks everyone; an open gate passes its owner and, when `hos` (the army's
@@ -600,6 +603,11 @@ func passable(tx: int, ty: int, fac: int, hos: PackedByteArray = PackedByteArray
 	var o: int = own[s]
 	if o == fac:
 		return true
+	if (friend_mask | shut_mask) != 0 and fac >= 0:   # pacts: an ally passes, a peace partner does not
+		if (friend_mask >> fac) & 1 != 0:
+			return true
+		if (shut_mask >> fac) & 1 != 0:
+			return false
 	if hos.is_empty() or o < 0 or fac < 0 or o >= AD.FACTION_MAX or fac >= AD.FACTION_MAX:
 		return false
 	return hos[o * AD.FACTION_MAX + fac] == 0

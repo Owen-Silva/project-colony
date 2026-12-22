@@ -255,6 +255,22 @@ func scene_test_army_screen_relations(t) -> void:
 	t.check(rl != null and String(rl.text).find("Sam") >= 0, "a row for player 2 by name")
 	t.check(_find(scr, "MyProtection") != null and String(_find(scr, "MyProtection").text).find("left") >= 0,
 		"my protection time left shows (fresh colony)")
+	# lane pacts: the row says how the two stand, and follows a change at once
+	for i in 2:
+		s.relations.cols[i * s.relations.K_N + s.relations.K_PROT_UNTIL] = s.tick       # the opening protection is over
+	s._rel_sync()
+	scr._process(1.0)
+	t.check(String(_find(scr, "Rel_1").text).contains("HOSTILE"), "at war: '%s'" % _find(scr, "Rel_1").text)
+	for st in [[1, "Peace"], [2, "Allies"]]:
+		s.relations.pact(1, 0, "offer", st[0], s.tick)
+		s.relations.pact(0, 1, "accept", st[0], s.tick)
+		s._rel_sync()
+		scr._process(1.0)
+		var tx := String(_find(scr, "Rel_1").text)
+		t.check(tx.contains(st[1]) and not tx.contains("HOSTILE") and not tx.contains("ends in"), "%s: '%s'" % [st[1], tx])
+	s.relations.pact(0, 1, "break", 2, s.tick)
+	scr._process(1.0)
+	t.check(String(_find(scr, "Rel_1").text).contains("Allies   ends in "), "ending: '%s'" % _find(scr, "Rel_1").text)
 	s.relations.pvp_setting = false
 	scr._process(1.0)
 	pv = _find(scr, "PvP")
