@@ -1476,8 +1476,9 @@ func _on_arms(op: String, a: int, b: int) -> void:
 
 ## Class icon: the unit's idle frame in team colour, cropped; h_px > 0 = scaled (nearest, whole steps) to about
 ## h_px tall. ui-left 17: every soldier is drawn at ONE scale, feet on the bottom of one box (each sprite used to pick
-## its own step, so at 1920x1080 a short soldier stood 3x next to a tall one at 2x); the vehicles likewise. Buttons draw it unscaled (expand_icon off: an expanded icon adds nothing to a Button's minimum size,
-## so beside text it got no room and vanished).
+## its own step, so at 1920x1080 a short soldier stood 3x next to a tall one at 2x); the vehicles likewise.
+## Buttons draw it unscaled (expand_icon off: an expanded icon adds nothing to a Button's minimum size, so beside text it got
+## no room and vanished).
 static func unit_icon(unit: String, pid: int, h_px: int = 0) -> Texture2D:
 	var key := "%s|%d|%d" % [unit, pid, h_px]
 	if _icons.has(key):
@@ -1490,7 +1491,7 @@ static func unit_icon(unit: String, pid: int, h_px: int = 0) -> Texture2D:
 		if u.size.x > 0 and u.size.y > 0:
 			img = img.get_region(u)
 			if h_px > 0:
-				var most: Vector2i = _icon_group(k).most
+				var most: Vector2i = _icon_group(k)
 				var f := icon_step(k, h_px)
 				img.resize(u.size.x * f, u.size.y * f, Image.INTERPOLATE_NEAREST)
 				var box := Image.create(most.x * f, most.y * f, false, Image.FORMAT_RGBA8)
@@ -1502,18 +1503,18 @@ static func unit_icon(unit: String, pid: int, h_px: int = 0) -> Texture2D:
 	_icons[key] = tex
 	return tex
 
-## The whole-number scale a class icon about h_px tall is drawn at: the same for every soldier, the same for every vehicle.
+## The whole-number scale a class icon is drawn at, so the tallest one is at most h_px: the same for every
+## soldier, the same for every vehicle.
 static func icon_step(k: int, h_px: int) -> int:
-	return maxi(1, roundi(float(h_px) / float(maxi(int(_icon_group(k).usual), 1))))
+	@warning_ignore("integer_division")
+	return maxi(1, h_px / maxi(_icon_group(k).y, 1))
 
-## {most: the widest and tallest idle sprite (px), usual: the middle height} of the recruit list's soldiers, or of its
-## vehicles when sprite k is one.
+## The widest and tallest idle sprite (px) of the recruit list's soldiers, or of its vehicles when sprite k is one.
 static var _groups := {}
-static func _icon_group(k: int) -> Dictionary:
+static func _icon_group(k: int) -> Vector2i:
 	var size := ART.frame_rect(k, ART.Anim.IDLE, 0, 1).size
 	if not _groups.has(size):
 		var m := Vector2i.ONE
-		var tall: Array = []
 		var im: Image = ART.image()
 		for row: Dictionary in B.CLASSES:
 			var i := ART.sprite_index(String(row.unit))
@@ -1527,10 +1528,7 @@ static func _icon_group(k: int) -> Dictionary:
 			var b := im.get_region(Rect2i(r.position + Vector2i(ART.HW, 0), r.size)).get_used_rect()
 			var u := a if not b.has_area() else (b if not a.has_area() else a.merge(b))
 			m = m.max(u.size)
-			tall.append(u.size.y)
-		tall.sort()
-		@warning_ignore("integer_division")
-		_groups[size] = {"most": m, "usual": m.y if tall.is_empty() else tall[tall.size() / 2]}
+		_groups[size] = m
 	return _groups[size]
 
 func _icon_button(parent: Control, text: String, unit: String) -> Button:
