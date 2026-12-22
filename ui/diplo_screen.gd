@@ -433,8 +433,8 @@ func _rows() -> void:
 		var m := MarginContainer.new()
 		m.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		for side in [&"margin_left", &"margin_right"]:
-			m.add_theme_constant_override(side, int(GameTheme.px(5)))
+		m.add_theme_constant_override(&"margin_left", int(GameTheme.px(8)))      # the list's own mark stands at the left edge
+		m.add_theme_constant_override(&"margin_right", int(GameTheme.px(5)))
 		for side in [&"margin_top", &"margin_bottom"]:
 			m.add_theme_constant_override(side, int(GameTheme.px(2)))
 		b.add_child(m)

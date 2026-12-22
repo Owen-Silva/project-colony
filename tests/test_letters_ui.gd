@@ -41,6 +41,8 @@ class FakeSim extends RefCounted:
 	var tick := 9000
 	var players: Array = []
 	var letters = null
+	func player(pid: int):
+		return players[pid] if pid >= 0 and pid < players.size() else null
 
 class FakeHost extends Node:
 	var sim = null

@@ -124,6 +124,7 @@ func build(p_sim, p_me: int, p_pid: int, p_roster: Dictionary, pacts: Array, p_s
 				Words.wrap(h, String(e.text), TEXT_ART - 60).add_theme_color_override(&"font_color", EUI.MUTED)
 				EUI.spacer(h)
 				EUI.note(h, LettersView.ago_text(int(sim.tick), int(e.tick)))
+				GameTheme.set_min(EUI.hbox(h), Vector2(4, 0))      # clear of the scroll bar
 	if shown.is_empty():
 		Words.wrap(list, "Nothing between you and %s yet. Write a letter or offer a deal." % _name(), TEXT_ART).name = "Empty"
 	live()
@@ -205,7 +206,7 @@ func _deal(d: Dictionary, under: bool) -> void:
 			mp.clip_text = true
 			mp.fit_to_longest_item = false
 			GameTheme.set_font(mp, 1)
-			GameTheme.set_min(mp, Vector2(60, 15))
+			GameTheme.set_min(mp, Vector2(70, 15))
 			mh.add_child(mp)
 			WayFinder.fill_modes(mp, sim, me, int(mode_of.get(id, 0)))
 			mp.item_selected.connect(func(i): mode_of[id] = int(WayFinder.MODES[i]); finder.drop(); live())
@@ -243,7 +244,7 @@ func _tone(d: Dictionary) -> Color:
 func _side(card: Control, head: String, q: Dictionary, old: Dictionary, map_words: String, nm: String) -> void:
 	var h := EUI.hbox(card, 3)
 	h.name = nm
-	EUI.cell(h, head, 40).add_theme_color_override(&"font_color", EUI.MUTED)
+	EUI.cell(h, head, 46).add_theme_color_override(&"font_color", EUI.MUTED)
 	var has := int(q.res) >= 0
 	var had := not old.is_empty() and int(old.res) >= 0
 	var changed: bool = not old.is_empty() and (int(old.res) != int(q.res) or int(old.n) != int(q.n))
@@ -290,7 +291,10 @@ static func road_text(q: Dictionary, own: bool, who: String) -> String:
 		"here":
 			var got := int(q.got)
 			if got >= 0 and got < int(q.n):
-				return what + ": arrived, %d fitted in %s store." % [got, "their" if own else "your"]
+				var whose := "their" if own else "your"
+				if got == 0:
+					return what + ": arrived, but %s store was full." % whose
+				return what + ": arrived, but only %d fitted in %s store." % [got, whose]
 			return what + ": arrived."
 	return ""
 

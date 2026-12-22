@@ -129,6 +129,10 @@ func desk_fits(cn: String) -> void:
 		var cut: bool = c is Label and c.autowrap_mode != TextServer.AUTOWRAP_OFF and c.get_visible_line_count() < c.get_line_count()
 		if c is Label and c.autowrap_mode == TextServer.AUTOWRAP_OFF:
 			cut = c.get_theme_font(&"font").get_string_size(c.text, HORIZONTAL_ALIGNMENT_LEFT, -1, c.get_theme_font_size(&"font_size")).x > r.size.x + 1.0
+		if c is Button and c.clip_text:          # what it would need without cutting its words
+			c.clip_text = false
+			cut = c.get_combined_minimum_size().x > r.size.x + 1.0
+			c.clip_text = true
 		if out_x or out_y or cut:
 			bad.append("%s '%s' %s in %s%s" % [c.name, c.text, r, box, " CUT" if cut else ""])
 	ok("fit_%s_all" % cn, bad.is_empty(), "\n   ".join(bad.slice(0, 12)))
@@ -152,8 +156,8 @@ func _run() -> void:
 		var p = s.add_player(NAMES[i + 3], "Free Folk", i + 3, tile_at(dx, 0))
 		ok("world_player_%d" % (i + 3), p != null, "add_player gave null")
 	TL._war(s, Defs.Difficulty.CHILL)
-	give(0, R.LOGS, 200)
-	give(1, R.STONE, 200)
+	give(0, R.LOGS, 100)         # room is left in both stores: the goods can land
+	give(1, R.STONE, 100)
 	main._attach(s)
 	if main.title != null and main.title.visible:
 		main.title.visible = false

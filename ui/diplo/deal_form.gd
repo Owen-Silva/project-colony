@@ -97,7 +97,7 @@ func _init(parent: Control) -> void:
 func _side(head: String, nm: String, btns: Array, pick: Callable, add: Callable) -> Array:
 	var h := EUI.hbox(box, 3)
 	EUI.cell(h, head, 46)
-	var o := _option(h, nm + "Pick", 110)
+	var o := _option(h, nm + "Pick", 124)
 	o.item_selected.connect(pick)
 	var n: Label
 	for by in [-10, -1, 0, 1, 10]:
@@ -241,7 +241,7 @@ func _fill() -> void:
 			var r := Defs.res_index(String(g))
 			var t: String = LettersView.res_name(r).capitalize()
 			if o == give_pick:
-				t += " (have %d)" % Words.have(sim, me, r)
+				t += " (%d)" % Words.have(sim, me, r)      # the line under the form says "You have 245 logs"
 			o.add_icon_item(Inventory.good_icon(r), t)
 	give_pick.select(Commands.GIFTABLE.find(give) + 1)
 	want_pick.select(Commands.GIFTABLE.find(want) + 1)
