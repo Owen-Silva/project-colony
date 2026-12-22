@@ -475,7 +475,8 @@ func _update_building(b: Dictionary) -> void:
 			f.play("burn")
 			e.s.add_child(f)
 			e.fx.append(f)
-		if b.done and b.kind == "mill" and _mill_hub != null and e.s != null and not lvk:   # LV-E: L2+ art has its own sails
+		if b.done and b.kind == "mill" and _mill_hub != null and e.s != null \
+				and (not lvk or key == "lv/works_1:mill"):   # LV-E: L2+ art has its own sails; the L1 mill turns these
 			var m: AnimatedSprite2D = AnimatedSprite2D.new()
 			m.sprite_frames = art.sprite_frames({"turn": "fx/mill_sails"})
 			m.centered = false
@@ -564,6 +565,11 @@ func _add_pennant(b: Dictionary, e: Dictionary) -> void:
 func flag_spot(b: Dictionary) -> Array:
 	var kind := String(b.kind)
 	var done := bool(b.get("done", false))
+	if done:   # works-art: level art has no bare pole of its own, so its flag gets the plain one at the front left
+		var lk := _sprite_key(b)
+		if lk.begins_with("lv/"):
+			var lh := clampi((art.origin(lk).y - 3) if art.has(lk) else 0, 24, 96)
+			return [Vector2(-int(b.w) * TPX * 0.5 + 5.0, float(1 - lh)), lh]
 	if done and IndArt.FLAG_POLE.has(kind) and art.has(building_sprite_name(kind, true)):
 		return [Vector2(IndArt.FLAG_POLE[kind]), 0]
 	if done and CivicJobsArt.FLAG_POLE.has(kind) and art.has(building_sprite_name(kind, true)):
