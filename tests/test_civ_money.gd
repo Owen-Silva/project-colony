@@ -234,7 +234,7 @@ func test_civ_money_no_quick_round_trip_gains(t) -> void:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = seed
 		var before := {}
-		var worst := -1 << 40
+		var worst: int = -(1 << 40)
 		for d in DAYS:
 			for id in 3:
 				var m: Dictionary = w.civs.civs[id]
@@ -248,7 +248,7 @@ func test_civ_money_no_quick_round_trip_gains(t) -> void:
 			for x in e.exchange.foreign:
 				worst = maxi(worst, int(x.bid) - int(x.ask))
 				if before.has(x.fid):
-					var dv := int(x.dv) * e.fx.rate_bp(x.cur) / DE.BP if (d + 1) % DE.QUARTER_DAYS == 0 else 0
+					var dv: int = int(x.dv) * e.fx.rate_bp(x.cur) / DE.BP if (d + 1) % DE.QUARTER_DAYS == 0 else 0
 					worst = maxi(worst, int(x.bid) + dv - int(before[x.fid]))
 				before[x.fid] = int(x.ask)
 		t.check(worst < 0, "seed %d: the best quick round trip still loses (%d mills a share)" % [seed, worst])
