@@ -12,7 +12,7 @@ const Rel = preload("res://sim/army/relations.gd")
 const Defs = preload("res://sim/defs.gd")
 const TU = preload("res://tests/test_pacts_ui.gd")
 const NAMES := ["Owen", "Mia", "Leo", "Alexandrina Wolf", "Kai", "Maximiliano Wu"]
-const CIVS := ["Riverfolk", "Stonehold", "Ashen Clans", "Northwatch Frontier", "Emberfall", "Tidewater"]
+const CIVS := ["Riverfolk", "Stonehold", "Ashen Clans", "Northwatch Realm", "Emberfall", "Tidewater"]
 
 class Ls extends RefCounted:
 	var sim = null
@@ -100,7 +100,7 @@ func _game_steps(tag: String) -> void:
 	_q.append([0.1, func(): _show(5)])
 	_q.append([0.8, func(): _fit("pacts_client_%s" % tag)])
 	for n in [2, 4, 6]:
-		for state in ["war", "offers", "peace", "allied", "notice"]:
+		for state in ["war", "offers", "peace", "allied", "notice", "ending"]:
 			_q.append([0.1, func(): _case(n, state, 0)])
 			_q.append([0.6, func(): _fit("fit_%dp_%s_%s" % [n, state, tag])])
 		_q.append([0.1, func(): _case(n, "notice", 1)])
