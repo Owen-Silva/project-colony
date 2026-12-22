@@ -2788,6 +2788,9 @@ func to_dict() -> Dictionary:
 		d["players"] = pl
 	if world.gen_ver >= 2:   # BIO-WIDE (save v7): the planet's start set, slot order; missing = the v6 4-6 roll
 		d["biomes"] = world.biome_set().hex_encode()
+		var pp: Dictionary = world.gen.params_to_save()   # SPACE: the planet's settings (optional: absent = home planet)
+		if not pp.is_empty():
+			d["params"] = pp
 	if letters != null and letters.has_state():
 		d["letters"] = letters.to_dict()   # lane letters (optional key: absent = no letter ever)
 	if transport != null and transport.has_state():
@@ -2830,7 +2833,9 @@ func from_dict(d: Dictionary) -> void:
 	seed = String(d["seed"]).to_int()
 	# BIO-GEN: saves before v6 have no "gen" = gen 1. BIO-WIDE: gen 2 saves before v7 have no "biomes" = the old
 	# 4-6 roll (Climate.roll_start_set, World's default), so their terrain and biomes stay bit-identical.
-	world = World.new(seed, int(d.get("gen", 1)), String(d.get("biomes", "")).hex_decode())
+	# SPACE: "params" (optional) = the planet's settings; no save before them has any = the home planet.
+	var bset := String(d.get("biomes", "")).hex_decode()
+	world = World.new(seed, int(d.get("gen", 1)), bset, World.WorldGen.params_from_save(bset, d.get("params", {})))
 	rng.seed = _rng_seed(seed)
 	rng.state = String(d["rng_state"]).to_int()
 	tick = int(d["tick"])

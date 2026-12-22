@@ -18,12 +18,16 @@ extends RefCounted
 ## v7 (BIO-WIDE): a gen 2 "sim" carries "biomes" (hex of the planet's start set, slot order; new worlds roll 10-12
 ## biomes); a v6 gen 2 save has none = the 4-6 roll from its seed (Climate.roll_start_set), so it loads unchanged.
 ## Older builds refuse v7 (they would re-roll the old set and get another world).
+## SPACE (no version bump: no game path writes it yet): a gen 2 "sim" may carry "params", a planet's settings without
+## its biomes (WorldGen.params_to_save); none = the home planet. Builds before it would ignore the field and make another
+## world, so the first build that saves away planets must raise the version for them, as v8 does for the sun.
 ## Older versions are migrated in _migrate(), never rejected.
 ## v8 (SUN): written ONLY when the world's real sun is on (or switching on): the "sim" then carries "sun".
 ## A sun-off world still saves as v7, byte-for-byte as before. Pre-sun builds read 1..7, so they refuse a sun
 ## world (they would play it on the shared clock and desync). This build reads v8 only with a "sun" key.
 
 const Defs = preload("res://sim/defs.gd")
+const WorldGen = preload("res://sim/world_gen.gd")
 
 const SAVE_FORMAT := "project-colony-save"
 const SAVE_VERSION := 7
@@ -58,7 +62,15 @@ static func from_json(text: String, sim) -> String:
 	if typeof(d.get("sim")) != TYPE_DICTIONARY:
 		return "no sim data in the save"     # checked before from_dict: a script error there would leave a half-loaded sim
 	d = _migrate(d, v)
-	sim.from_dict(d["sim"])
+	var ds: Dictionary = d["sim"]
+	if ds.has("params"):   # SPACE: checked before from_dict too
+		if typeof(ds["params"]) != TYPE_DICTIONARY:
+			return "bad planet settings in the save"
+		var why: String = WorldGen.refusal(int(ds.get("gen", 1)),
+				WorldGen.params_from_save(String(ds.get("biomes", "")).hex_decode(), ds["params"]))
+		if why != "":
+			return why
+	sim.from_dict(ds)
 	return ""
 
 static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
