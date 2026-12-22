@@ -309,6 +309,8 @@ static func _sum_line(e, d: int) -> String:
 static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dictionary:
 	var s = TC._town(seed)
 	var c = s.colony
+	if OS.get_environment("COLONY_FS_JOBS") == "1":   # lane econ-food: a world made with "Wage jobs: On"
+		c.cit_host.jobs_switch_on(true)
 	if real:
 		_trim_real(c)
 	if not Charter.hall_done(c):
