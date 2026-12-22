@@ -1,0 +1,431 @@
+extends RefCounted
+## Ending a war with a civilization (lane war-l3): the time left on a paper, the words of the desk's news, the price of
+## peace, offers from a tired civ, surrender and the days of peace after it. Worlds come from tests/test_civ_war.gd.
+
+const Commands = preload("res://sim/commands.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
+const TW = preload("res://tests/test_civ_war.gd")
+const Defs = preload("res://sim/defs.gd")
+const CivWar = preload("res://sim/civs/civ_war.gd")
+const TD = preload("res://tests/test_civ_desk.gd")
+const CW = preload("res://ui/diplo/civ_words.gd")
+const St = CivWar.St
+const DAY := Defs.DAY_TICKS
+
+func test_peace_left(t) -> void:
+	var open := {"state": "offered", "at": 500, "until": Diplo.FAR}
+	t.check(Diplo.left(open, 200) == 300 and Diplo.left(open, 900) == 0, "an open paper: ticks to the answer")
+	open.state = "waiting"
+	t.check(Diplo.left(open, 200) == 300, "my own offer: ticks to their answer")
+	t.check(Diplo.left({"state": "signed", "at": 500, "until": 900}, 600) == 300, "a signed paper: ticks to its end")
+	t.check(Diplo.left({"state": "signed", "at": 500, "until": Diplo.FAR}, 600) == -1, "a signed paper with no end date")
+
+func test_peace_take_back_words(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	s.diplo = Diplo.new()
+	for by in 2:
+		var d: Dictionary = s.diplo._write(cid, 0, by, "offered" if by == 1 else "waiting", s.tick, s.tick + 1000, [[Diplo.PEACE, 0, 0, -1]], 0, 0, "", {})
+		s.diplo.apply(s, 0, Commands.diplo_decline(s.tick, int(d.id)))
+		t.check(String(d.state) == "declined", "closed: %s" % d)
+		t.check(TW._news(s, "You took back your offer to ", 0) == 1, "my own offer is taken back, said once")
+		t.check(TW._news(s, "You turned down the offer from ", 0) == by, "only theirs is turned down")
+
+## A civ that falls while its soldiers are at your town: nothing they took is lost.
+func test_peace_fallen_civ_loot(t) -> void:
+	var w := TW._here(t)
+	var s = w[0]
+	if s == null or TW._state(s, w[1]) != St.HERE:
+		return
+	var cid: int = w[1]
+	var r: Dictionary = s.civ_war.rows[cid]
+	r.loot = [int(Defs.Res.LOGS), 25, int(Defs.Res.FOOD), 7]
+	var logs: int = s.colony.ground.units
+	var food := int(s.colony.stock[Defs.Res.FOOD])
+	s.civs.life._collapse(s.civs.life.civ[cid], s.tick)
+	s.civ_war.step(s)
+	t.check(s.colony.ground.units == logs + 25, "the logs lie on the ground: %d, was %d" % [s.colony.ground.units, logs])
+	t.check(int(s.colony.stock[Defs.Res.FOOD]) == food + 7, "the food is in the stores")
+	t.check(TW._news(s, "left 32 stolen goods behind") == 1, "told")
+
+## A grudge fades a point a day, but not while the civ's soldiers are out.
+func test_peace_no_cooling_in_a_march(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	row[Diplo.WAR] = 1
+	s.civ_war.rows = {cid: _row(cid, 0, St.WAIT)}
+	for st in [St.WAIT, St.MUSTER, St.MARCH, St.HERE, St.LEAVE, St.HOME, St.REST]:
+		s.civ_war.rows[cid].state = st
+		row[Diplo.GRUDGE] = 90
+		s.diplo._day(s, cid, 0, s.tick)
+		var out: bool = st >= St.MUSTER and st <= St.LEAVE
+		t.check(int(row[Diplo.GRUDGE]) == (90 if out else 89), "state %d: %d" % [st, row[Diplo.GRUDGE]])
+	s.civ_war.rows[cid].state = St.MARCH
+	s.civ_war.rows[cid].pid = 1
+	row[Diplo.GRUDGE] = 90
+	s.diplo._day(s, cid, 0, s.tick)
+	t.check(int(row[Diplo.GRUDGE]) == 89, "a march on somebody else does not count")
+
+static func _row(cid: int, pid: int, state: int) -> Dictionary:
+	var r := {}
+	for k in CivWar.K_INT:
+		r[k] = 0
+	for k in CivWar.K_ARR:
+		r[k] = []
+	r.cid = cid
+	r.pid = pid
+	r.state = state
+	return r
+
+## Peace turns the host round at once, and for TRUCE_DAYS no grudge makes a new war. The days are saved and hashed.
+func test_peace_truce(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	t.check(not s.diplo.to_dict().has("truce") and not s.diplo.canonical().has("truce"), "nothing saved or hashed before a peace")
+	t.check(TW._go(t, s, s.tick + 12 * DAY, cid, St.MARCH), "a host is on the road (state %d)" % TW._state(s, cid))
+	var d: Dictionary = s.diplo._write(cid, 0, 1, "offered", s.tick, s.tick + DAY, [[Diplo.PEACE, 0, 0, -1]], 1, 0, "", {})
+	s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(d.id)))
+	var from: int = s.tick
+	t.check(String(d.state) == "signed" and int(row[Diplo.WAR]) == 0, "signed")
+	t.check(int(s.civ_war.rows[cid].peace) == 1, "the host is told")
+	t.check(TW._news(s, "Neither of you can start a new one for %d days." % Diplo.TRUCE_DAYS) == 1, "the player is told")
+	t.check(TW._go(t, s, s.tick + 60, cid, St.HOME), "it turned back (state %d)" % TW._state(s, cid))
+	var o: Dictionary = JSON.parse_string(JSON.stringify(s.diplo.to_dict()))
+	var b := Diplo.new()
+	b.from_dict(s, o)
+	t.check(b.canonical() == s.diplo.canonical() and b.truce == s.diplo.truce and b.truce.size() == 1, "saved: %s" % b.truce)
+	s.diplo._after(s, s.tick)
+	while s.tick < from + Diplo.TRUCE_DAYS * DAY - 60:                 # (the paper itself held for one day only)
+		row[Diplo.GRUDGE] = 100
+		row[Diplo.ST] = -80
+		TW._go(t, s, s.tick + 3000)
+		if int(row[Diplo.WAR]) != 0 or int(row[Diplo.WARN]) != 0 or not s.civ_war.hosts_for(0).is_empty():
+			t.check(false, "quarrel %d ticks after peace: %s" % [s.tick - from, row])
+			return
+	row[Diplo.GRUDGE] = 100
+	TW._go(t, s, from + (Diplo.TRUCE_DAYS + 1) * DAY + 60)
+	t.check(int(row[Diplo.WARN]) > 0 and s.diplo.truce.is_empty(), "after that it can warn again: %s %s" % [row, s.diplo.truce])
+
+## The price of peace follows the war: down as they lose soldiers and tire, up while they stand at your town and rob it.
+func test_peace_price(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	row[Diplo.WAR] = 1
+	row[Diplo.GRUDGE] = 60
+	var plain := int(Diplo.TEMPER_ASK[Diplo.temper(s, cid)]) + 5
+	t.check(s.diplo.war_need(s, cid, 0, row) == plain, "no soldiers out: the anger alone")
+	var r := _row(cid, 0, St.HERE)
+	s.civ_war.rows = {cid: r}
+	r.out = 20
+	r.soldiers = 20
+	var here: int = s.diplo.war_need(s, cid, 0, row)
+	t.check(Diplo.HOST_HERE == St.HERE and here > plain, "at your town: %d, was %d" % [here, plain])
+	r.state = St.LEAVE
+	r.loot = [int(Defs.Res.FOOD), 80]
+	t.check(s.diplo.war_need(s, cid, 0, row) > plain, "they robbed you")
+	r.loot = []
+	r.state = St.MARCH
+	var last: int = s.diplo.war_need(s, cid, 0, row)
+	t.check(last == plain, "on the road, nothing won or lost: %d" % last)
+	for k in 5:
+		r.lost = 4 * (k + 1)
+		r.weary = 20 * (k + 1)
+		var now: int = s.diplo.war_need(s, cid, 0, row)
+		t.check(now <= last, "%d dead: %d, was %d" % [r.lost, now, last])
+		last = now
+	t.check(last == 0, "beaten: peace alone will do (%d)" % last)
+	t.check(String(s.diplo.judge(s, cid, 0, [[Diplo.PEACE, 0, 0, -1]], 10, 0).act) == "sign", "they sign plain peace")
+	r.pid = 1
+	t.check(s.diplo.war_need(s, cid, 0, row) == plain, "a host against somebody else moves nothing")
+
+## 40 food a day always buys peace, however well the war goes for them.
+func test_peace_40_food(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	row[Diplo.WAR] = 1
+	var ts := [[Diplo.PEACE, 0, 0, -1], [Diplo.TRIBUTE, 0, Diplo.TRIBUTE_MAX, Diplo.PAY.find("food")]]
+	for c in s.civs.civ_ids():
+		if not s.civs.life.alive(c):
+			continue
+		var o: Array = s.diplo._row(s, c, 0)
+		o[Diplo.WAR] = 1
+		o[Diplo.GRUDGE] = 100
+		o[Diplo.ST] = -100
+		var r := _row(c, 0, St.HERE)
+		r.out = 60
+		r.soldiers = 60
+		r.loot = [int(Defs.Res.FOOD), 900]
+		s.civ_war.rows = {c: r}
+		var j: Dictionary = s.diplo.judge(s, c, 0, ts, 10, 0)
+		t.check(String(j.act) == "sign", "civ %d (%s): %s" % [c, Diplo.TEMPERS[Diplo.temper(s, c)], j])
+
+static func _tired(s, cid: int, weary: int, lost: int) -> Dictionary:
+	var r := _row(cid, 0, St.REST)
+	r.weary = weary
+	r.lost = lost
+	r.out = 20
+	r.since = s.tick
+	s.civ_war.rows = {cid: r}
+	return r
+
+static func _offers(s, cid: int) -> Array:
+	return s.diplo.papers.filter(func(d): return int(d.civ) == cid and int(d.by) == 1)
+
+## A civ that had enough writes to you itself, pays if it lost badly, and never more than it has. Turned down: it waits.
+func test_peace_they_ask(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	row[Diplo.WAR] = 1
+	row[Diplo.IDEA] = s.tick - Diplo.PEACE_AGAIN_DAYS * DAY
+	var r := _tired(s, cid, 50, 0)
+	s.diplo._day(s, cid, 0, s.tick)
+	t.check(_offers(s, cid).is_empty() and int(r.weary) == 50 + CivWar.WEARY_DAY, "a day at war tires them: %d" % r.weary)
+	r = _tired(s, cid, Diplo.WEARY_ASKS, 2)
+	s.diplo._day(s, cid, 0, s.tick)
+	var os := _offers(s, cid)
+	t.check(os.size() == 1 and (os[0].terms as Array).size() == 1 and int(os[0].terms[0][0]) == Diplo.PEACE, "asks for plain peace: %s" % [os])
+	t.check(TW._news(s, "is tired of this war") == 1, "news")
+	s.diplo.apply(s, 0, Commands.diplo_decline(s.tick, int(os[0].id)))
+	r = _tired(s, cid, Diplo.WEARY_ASKS, 15)
+	var from: int = s.tick
+	for i in range(1, Diplo.PEACE_AGAIN_DAYS):
+		s.diplo._day(s, cid, 0, from + i * DAY)
+	t.check(_offers(s, cid).size() == 1, "turned down: it waits")
+	s.diplo._day(s, cid, 0, from + Diplo.PEACE_AGAIN_DAYS * DAY)
+	os = _offers(s, cid)
+	t.check(os.size() == 2 and (os[1].terms as Array).size() == 2, "then asks again, and pays: %s" % [os])
+	if os.size() < 2 or (os[1].terms as Array).size() < 2:
+		return
+	var q: Array = os[1].terms[1]
+	t.check(int(q[0]) == Diplo.TRIBUTE and int(q[1]) == 1 and int(q[2]) <= Diplo.TRIBUTE_MAX, "they pay you: %s" % [q])
+	t.check(s.diplo._can_pay(s, cid, 0, q), "and can")
+	s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(os[1].id)))
+	t.check(int(row[Diplo.WAR]) == 0 and String(os[1].state) == "signed", "taken: the war is over")
+
+## The tribute they offer stays inside what they can pay, down to nothing at all.
+func test_peace_offer_inside_its_means(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	TW._anger(s, cid)
+	var c = s.civs.life.civ[cid]
+	for stock in [60000000, 60000, 3000, 0]:
+		c.food = stock
+		c.goods = stock
+		var q: Array = s.diplo._pay_term(s, cid, 0, 40)
+		t.check(q.is_empty() or s.diplo._can_pay(s, cid, 0, q) and int(q[2]) >= 1 and int(q[2]) <= Diplo.TRIBUTE_MAX, "stock %d: %s" % [stock, q])
+	t.check(s.diplo._pay_term(s, cid, 0, 40).is_empty(), "nothing in the stores, nothing promised")
+
+## Giving up works in every state of a war, with every civ, also when things got worse until they answer. Never over 40.
+func test_peace_surrender(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	if s == null:
+		return
+	TW._anger(s, w[1])
+	s.colony.stock[int(Defs.Res.LOGS)] = 500
+	var paid := {}
+	for c in s.civs.civ_ids():
+		if not s.civs.life.alive(c):
+			continue
+		for how in ["no host", "road", "nearly there", "here", "beaten", "rested"]:
+			for g in [30, 60, 100]:
+				var o: Array = s.diplo._row(s, c, 0)
+				o[Diplo.WAR] = 1
+				o[Diplo.GRUDGE] = g
+				o[Diplo.ST] = -80
+				var r := _row(c, 0, {"road": St.MARCH, "nearly there": St.MARCH, "here": St.HERE, "beaten": St.HOME, "rested": St.REST}.get(how, St.WAIT))
+				r.since = s.tick - (3 * DAY if how == "rested" else 0)
+				r.arrive_tick = s.tick + (DAY / 8 if how == "nearly there" else DAY)
+				r.out = 20
+				r.lost = 20 if how in ["beaten", "rested"] else 0
+				r.weary = r.lost
+				s.civ_war.rows = {} if how == "no host" else {c: r}
+				var ts: Array = s.diplo.surrender_terms(s, c, 0)
+				var what := "civ %d, %s, grudge %d: %s" % [c, how, g, ts]
+				t.check(ts.size() == 2 and int(ts[1][2]) >= 1 and int(ts[1][2]) <= Diplo.TRIBUTE_MAX, "peace and a tribute: " + what)
+				t.check(String(s.diplo.judge(s, c, 0, ts, Diplo.PEACE_DAYS, 0).act) == "sign", "taken now: " + what)
+				if how == "nearly there" or how == "here":
+					r.state = St.HERE
+					r.loot = [int(Defs.Res.FOOD), 900]
+				elif how == "rested":
+					r.lost = 0
+				o[Diplo.GRUDGE] = mini(100, g + 5)
+				t.check(String(s.diplo.judge(s, c, 0, ts, Diplo.PEACE_DAYS, 0).act) == "sign", "and when it got worse: " + what)
+				if g == 60:
+					paid[how] = int(paid.get(how, 0)) + int(ts[1][2]) * int(preload("res://sim/trade.gd").CENTS[Diplo._res(ts[1])])
+	t.check(paid["beaten"] < paid["road"] and paid["road"] < paid["here"], "cheaper when they lose, dearer when they win: %s" % paid)
+
+## The same with the real buttons: surrender, take it back, surrender again, and the war is over the same day.
+func scene_test_peace_surrender_button(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	s.colony.stock[int(Defs.Res.LOGS)] = 500
+	var c := TD._solo(t, s)
+	TD._show(t, c, cid)
+	t.check(not c.find("OfferSurrender").visible, "no war: nothing to surrender")
+	t.check(TW._go(t, s, s.tick + 12 * DAY, cid, St.MARCH), "at war, a host on the road")
+	for i in 2:
+		c.tick()
+		var want: Array = s.diplo.surrender_terms(s, cid, 0)
+		if not TD._press(t, c, "OfferSurrender"):
+			break
+		var cmd: Dictionary = c.desk.civs.form.command()
+		t.check((cmd.terms as Array).map(Diplo._read_term) == want and int(cmd.days) == Diplo.PEACE_DAYS, "filled in: %s, want %s" % [cmd, want])
+		t.check(c.text("CivHint").begins_with("Right now %s would take this." % CW.name_of(s, cid)), "says they take it: '%s'" % c.text("CivHint"))
+		TD._press(t, c, "SendAgreement")
+		TD._same(t, s, c, "surrender %d" % i)
+		t.check(c.find("OfferSurrender").disabled and c.text("CivWhy").contains("Take yours back"), "one at a time: '%s'" % c.text("CivWhy"))
+		if i == 0:
+			TD._press(t, c, "TakeBackCiv", c.card(int(TD._last(s, c, cid).id)))
+			t.check(String(TD._last(s, c, cid).state) == "declined", "taken back")
+	TW._go(t, s, s.tick + Diplo.ANSWER_TICKS + 60)
+	t.check(int(row[Diplo.WAR]) == 0 and String(TD._last(s, c, cid).state) == "signed", "the war is over the same day: %s" % TD._last(s, c, cid))
+	t.check(TW._news(s, "You surrendered to ") == 1, "news")
+	c.tick()
+	t.check(not c.find("OfferSurrender").visible, "nothing left to surrender")
+	TD._same(t, s, c, "after the war")
+	c.host.queue_free()
+
+static func _mustering(t) -> Array:
+	var w := TW._world(t)
+	if w[0] == null:
+		return w
+	TW._anger(w[0], w[1])
+	t.check(TW._go(t, w[0], w[0].tick + 3 * DAY, w[1], St.MUSTER), "arms")
+	return w
+
+## Bandits put the march off: the demand stays open just as long. A game saved in the middle of it goes on the same.
+func test_peace_demand_and_a_raid(t) -> void:
+	var w := _mustering(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null or TW._state(s, cid) != St.MUSTER:
+		return
+	var r: Dictionary = s.civ_war.rows[cid]
+	var d: Dictionary = s.civ_war.demand_of(s, cid, 0)
+	t.check(not d.is_empty() and int(d.at) == int(r.launch_tick), "open until they leave: %s" % d)
+	TW._go(t, s, s.tick + DAY / 2)
+	_raid(s, s.tick)
+	var due: int = s.tick + DAY
+	TW._go(t, s, s.tick + 60)
+	t.check(int(r.launch_tick) == due and int(d.at) == due, "both moved to %d: %d %d" % [due, r.launch_tick, d.at])
+	t.check(TW._news(s, " demands: ") == 1, "said once")
+	# saved in the middle
+	var b = TW.Sim.new()
+	t.check(TW.SaveSystem.from_json(TW.SaveSystem.to_json(s, 1), b) == "", "loads")
+	t.check(b.state_hash() == s.state_hash(), "the same hash after loading")
+	t.check(b.civ_war.demand_of(b, cid, 0) == d, "the same demand: %s" % b.civ_war.demand_of(b, cid, 0))
+	TW._go(t, s, due - 60)
+	t.check(String(d.state) == "offered" and int(r.state) == St.MUSTER, "still open a moment before")
+	t.check(TW._go(t, s, due + 90, cid, St.MARCH), "then they leave (state %d)" % r.state)
+	t.check(String(d.state) == "lapsed" and s.civ_war.demand_of(s, cid, 0).is_empty(), "and it is too late")
+
+## The bandits come in the last moment, when the demand has just run out: it is written again.
+func test_peace_demand_written_again(t) -> void:
+	var w := _mustering(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null or TW._state(s, cid) != St.MUSTER:
+		return
+	var r: Dictionary = s.civ_war.rows[cid]
+	var d: Dictionary = s.civ_war.demand_of(s, cid, 0)
+	s.tick = int(d.at)
+	s.diplo.step(s)
+	_raid(s, s.tick - 1)
+	s.civ_war._row_step(s, r, s.tick)
+	var n: Dictionary = s.civ_war.demand_of(s, cid, 0)
+	t.check(String(d.state) == "lapsed" and not n.is_empty() and int(n.at) == int(r.launch_tick) and int(n.at) > s.tick, "a new one: %s" % n)
+
+static func _raid(s, at: int) -> void:
+	s.raids.cols[CivWar.Raids.K_LAST_RAID] = at                          # (player 0)
+
+## The demand on the desk: what they want, for how long, until when. Signed with the real button nobody leaves.
+func scene_test_peace_demand_on_the_desk(t) -> void:
+	var w := _mustering(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null or TW._state(s, cid) != St.MUSTER:
+		return
+	var nm := CW.name_of(s, cid)
+	var c := TD._solo(t, s)
+	TD._show(t, c, cid)
+	for i in 2:
+		var d: Dictionary = s.civ_war.demand_of(s, cid, 0)
+		var card := c.card(int(d.id))
+		var time := CW.span(int(s.civ_war.rows[cid].launch_tick) - s.tick)
+		t.check(c.text("By", card) == nm + " demands", "title '%s'" % c.text("By", card))
+		t.check(c.text("WarText").contains("They leave in %s." % time) and c.text("State", card).begins_with("Their soldiers leave in %s." % time),
+			"the time is the time they leave (%s): '%s' '%s'" % [time, c.text("WarText"), c.text("State", card)])
+		t.check(c.text("WarText").contains("%d soldiers" % s.civ_war.rows[cid].soldiers), "how many")
+		t.check(c.text("Days", card) == "It runs for 5 days.", "how long: '%s'" % c.text("Days", card))
+		if (d.terms as Array).size() > 1:
+			t.check(c.text("TermText", c.find("Term_1", card)).contains("%d " % d.terms[1][2]) and c.text("TermText", c.find("Term_1", card)).ends_with(" a day"), "how much")
+		TD._same(t, s, c, "demand %d" % i)
+		if i == 0:
+			TW._go(t, s, s.tick + DAY / 4)
+			_raid(s, s.tick)                                          # and the time moves with a raid
+			TW._go(t, s, s.tick + 60)
+			c.tick()
+	TD._press(t, c, "Sign", c.card(int(s.civ_war.demand_of(s, cid, 0).id)))
+	TW._go(t, s, s.tick + 60)
+	t.check(TW._state(s, cid) == St.WAIT and TW._news(s, "Nobody marches") == 1, "they stay home (state %d)" % TW._state(s, cid))
+	c.host.queue_free()
+
+## For the lane that fights in their towns: nothing in the game calls capital_bare yet.
+func test_peace_capital_bare(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	s.diplo.capital_bare(s, cid, s.tick)
+	t.check(_offers(s, cid).is_empty(), "no war, no offer")
+	row[Diplo.WAR] = 1
+	s.diplo.capital_bare(s, cid, s.tick)
+	var os := _offers(s, cid)
+	t.check(os.size() == 1 and int(os[0].terms[1][0]) == Diplo.TRIBUTE and int(os[0].terms[1][1]) == 1, "peace and a tribute at once: %s" % [os])
+	s.diplo.capital_bare(s, cid, s.tick)
+	t.check(_offers(s, cid).size() == 1, "one offer at a time")
+	var calls: Array = []
+	for dir in ["res://sim", "res://ui", "res://net"]:
+		_callers(dir, "capital_bare(", calls)
+	t.check(calls == ["res://sim/civs/diplo.gd"], "only written down, never called: %s" % [calls])
+
+static func _callers(dir: String, words: String, out: Array) -> void:
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".gd"):
+			for i in FileAccess.get_file_as_string(dir + "/" + f).count(words):
+				out.append(dir + "/" + f)
+	for d in DirAccess.get_directories_at(dir):
+		_callers(dir + "/" + d, words, out)

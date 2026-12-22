@@ -14,6 +14,7 @@ extends RefCounted
 ##       launch, arrive, from, target, edge, squads, weary}
 ##   hosts_for(pid) -> [host_info, ...] of the hosts arming, marching, here or walking back out, civ ascending
 ##   strength_of(cid) -> {civ, adults, soldiers, march, home, away, tech, kinds}
+##   busy_with(cid, pid) -> bool: soldiers of the civ are arming, marching, here or leaving, against this player
 ##   on_peace(cid, pid) -> void: the war is over; the host stands down or turns back within 30 ticks
 
 const Defs = preload("res://sim/defs.gd")
@@ -21,6 +22,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Raids = preload("res://sim/army/raids.gd")
 const Trade = preload("res://sim/trade.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const Hauling = preload("res://sim/hauling.gd")
 
 const DAY := Defs.DAY_TICKS
 const PASS_TICKS := 30          # rows are looked at this often
@@ -41,6 +43,7 @@ const REACH_TILES := 2600
 const HOSTS_PER_PLAYER := 2
 const REST_DAYS := 3
 const TRIBUTE_DAYS := 5
+const WEARY_DAY := 4             # how much a day at war tires a civ (every dead soldier: 1)
 ## What marches, by tech: [unit, percent]; the first takes what rounding leaves. Guns wait for the siege lane.
 const TROOPS := [
 	[["militia", 70], ["axeman", 30]],
@@ -109,6 +112,32 @@ func strength_of(cid: int) -> Dictionary:
 	for i in range(0, ks.size(), 2):
 		out.kinds[String(AD.UNITS[int(ks[i])].id)] = int(ks[i + 1])
 	return out
+
+## Its soldiers are arming against this player, on the road to him, at his town or walking out of it.
+func busy_with(cid: int, pid: int) -> bool:
+	return rows.has(cid) and int(rows[cid].pid) == pid and _busy(rows[cid])
+
+## Can it start a new host by tick `until`? (Nobody is out and its rest is over by then.)
+func may_arm(cid: int, until: int) -> bool:
+	if not rows.has(cid):
+		return true
+	var st := int(rows[cid].state)
+	return st == St.WAIT or st == St.REST and int(rows[cid].since) + REST_DAYS * DAY <= until
+
+## The open paper of a civ that arms its soldiers against this player: signed before they leave (host_info().launch),
+## they stay home. {} = there is none.
+func demand_of(sim, cid: int, pid: int) -> Dictionary:
+	if sim.diplo == null or not rows.has(cid) or int(rows[cid].pid) != pid or int(rows[cid].state) != St.MUSTER:
+		return {}
+	var d: Dictionary = sim.diplo.paper(int(rows[cid].paper))
+	return d if String(d.get("state", "")) == "offered" else {}
+
+## One more day at war with this player (diplo.gd, once a civ day): it tires them. Returns how tired they are now.
+func war_day(cid: int, pid: int) -> int:
+	if not rows.has(cid) or int(rows[cid].pid) != pid:
+		return 0
+	rows[cid].weary = int(rows[cid].weary) + WEARY_DAY
+	return int(rows[cid].weary)
 
 func on_peace(cid: int, pid: int) -> void:
 	if rows.has(cid) and int(rows[cid].pid) == pid:
@@ -333,7 +362,7 @@ func _demand(sim, r: Dictionary, t: int) -> void:
 		ts.append([Diplo.TRIBUTE, 0, clampi(mini(int(r.soldiers) / 2, have / TRIBUTE_DAYS), 1, Diplo.TRIBUTE_MAX), best])
 	var d: Dictionary = dip._write(int(r.cid), int(r.pid), 1, "offered", t, int(r.launch_tick), ts, TRIBUTE_DAYS, 0, "", {})
 	r.paper = int(d.id)
-	_tell(sim, r, "%s demands: %s. Sign it and nobody marches." % [_name(sim, r), dip.terms_text(sim, d)])
+	_tell(sim, r, "%s demands: %s. Sign it before their soldiers leave and they stay home." % [_name(sim, r), dip.terms_text(sim, d)])
 	dip._after(sim, t)
 
 func _row_step(sim, r: Dictionary, t: int) -> void:
@@ -342,7 +371,13 @@ func _row_step(sim, r: Dictionary, t: int) -> void:
 	var st := int(r.state)
 	var c = _cs(cid)
 	if c == null or not c.alive:   # (a fallen civ has no `away` left: its soldiers scatter)
+		var at := Vector2i(int(r.tx), int(r.ty))
+		for u in _units(sim, r):
+			at = Vector2i(sim.army.x[u] / AD.SUB, sim.army.y[u] / AD.SUB)
+			break
 		_remove(sim, r)
+		if st == St.HERE or st == St.LEAVE:
+			_leave_loot(sim, r, at)
 		if st >= St.MUSTER and st <= St.HOME and sim.diplo != null:
 			_tell(sim, r, "%s has fallen. Its soldiers have no home to go back to and scattered." % _name(sim, r))
 		rows.erase(cid)
@@ -370,15 +405,14 @@ func _step_muster(sim, r: Dictionary, c, over: bool, t: int) -> void:
 		_stand_down(r, t)
 		_tell(sim, r, "The soldiers of %s went back to work. Nobody marches." % _name(sim, r))
 		return
+	if _raided(sim, pid):
+		_put_off(sim, r, sim.raids.colony_field(pid, Raids.K_LAST_RAID) + DAY, t)
 	if t < int(r.launch_tick) or _anger(sim, int(r.cid), pid) < 2:
 		return
 	if _hungry(c) or not _open(sim, pid):
 		_stand_down(r, t)
 		if _hungry(c):
 			_tell(sim, r, "%s is too short of food to march. Its soldiers went back to work." % _name(sim, r))
-		return
-	if _raided(sim, pid):
-		r.launch_tick = sim.raids.colony_field(pid, Raids.K_LAST_RAID) + DAY
 		return
 	var h: Vector2i = _colony(sim, pid).home
 	r.state = St.MARCH
@@ -390,6 +424,21 @@ func _step_muster(sim, r: Dictionary, c, over: bool, t: int) -> void:
 	r.ty = h.y
 	_tell(sim, r, "%d soldiers of %s have set out for your colony. They arrive in about %d hours." % [int(r.soldiers),
 		_name(sim, r), maxi(1, (int(r.arrive_tick) - t) * 24 / DAY)])
+
+## Bandits came first: the soldiers wait until `launch`, and the demand stays open just as long.
+func _put_off(sim, r: Dictionary, launch: int, t: int) -> void:
+	if launch <= int(r.launch_tick):
+		return
+	r.arrive_tick = int(r.arrive_tick) + launch - int(r.launch_tick)
+	r.launch_tick = launch
+	var d: Dictionary = sim.diplo.paper(int(r.paper))
+	if d.is_empty():
+		return
+	if String(d.state) == "offered":
+		d.at = launch
+		sim.diplo._after(sim, t)
+	elif String(d.state) == "lapsed":                                  # (it ran out a moment before the bandits were seen)
+		_demand(sim, r, t)
 
 ## Nobody left: everyone back to work with his arms.
 func _stand_down(r: Dictionary, t: int) -> void:
@@ -591,6 +640,26 @@ func _drop_loot(sim, r: Dictionary, hold: int) -> void:
 			keep.append_array([int(r.loot[i]), int(r.loot[i + 1]) - k])
 	r.loot = keep
 	_tell(sim, r, "Your people got %d stolen goods back." % back)
+
+## A fallen civ's soldiers let go of all they took: logs, stone and ore lie where they stood, the rest (nothing else can
+## lie on the ground) goes back to the stores.
+func _leave_loot(sim, r: Dictionary, at: Vector2i) -> void:
+	var col = _colony(sim, int(r.pid))
+	var n := 0
+	if col != null:
+		for i in range(0, r.loot.size(), 2):
+			var res := int(r.loot[i])
+			var k := int(r.loot[i + 1])
+			if k <= 0:
+				continue
+			if Hauling.GROUND_RES.has(res):
+				col.ground.drop(col, res, k, at)
+				n += k
+			else:
+				n += col.deposit_goods(res, k)
+	r.loot = []
+	if n > 0:
+		_tell(sim, r, "The soldiers of %s left %d stolen goods behind." % [_name(sim, r), n])
 
 func _home(sim, r: Dictionary, t: int) -> void:
 	var cid := int(r.cid)

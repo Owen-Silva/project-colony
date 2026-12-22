@@ -142,11 +142,13 @@ func _diplo(days: int, seeds: Array) -> void:
 	quit(0 if bad.is_empty() else 1)
 
 ## --war=DAYS (lane war-l1): a player who signs and breaks an alliance with every civ within reach (three words broken on
-## day 5, again on day 15 and 25), and from day 40 on tries to buy peace. Real soldiers: the whole sim steps while a host
+## day 5, again on day 15 and 25 when not at war), and from day 40 on tries to buy peace. Real soldiers: the whole sim steps while a host
 ## is at the town. Every second seed keeps 12 swordsmen at home. The same days run once more without the broken words, to
-## see which civs would have fallen anyway.
+## see which civs would have fallen anyway. A civ's own offer of peace is taken on any day (war-l3); every war says how it
+## ended and after how many days, and a war within Diplo.TRUCE_DAYS of a peace is BAD.
 func _war(days: int, seeds: Array) -> void:
 	var bad: Array = []
+	var ends := {}                          # how a war ended -> the days each lasted
 	print("WAR seed | in reach | at war | hosts sent, arrived | soldiers out, lost | goods taken | peace signed | wars left | fallen (without war)")
 	for k in seeds.size():
 		var a := _war_run(days, int(seeds[k]), true, k % 2 == 1)
@@ -155,8 +157,15 @@ func _war(days: int, seeds: Array) -> void:
 			a.lost, a.took, a.signed, a.left, a.fallen, b.fallen])
 		for l in a.log:
 			print("    " + l)
+		for h in a.ends:
+			var ds: Array = a.ends[h]
+			ends[h] = ends.get(h, []) + ds
+		if a.wars != a.ended + a.left:
+			bad.append("seed %d: %d wars, %d ended, %d left" % [seeds[k], a.wars, a.ended, a.left])
 		if a.warred > 0 and a.sent == 0:
 			bad.append("seed %d: war but no host" % seeds[k])
+		if a.ends.has("no paper"):
+			bad.append("seed %d: a war ended without a paper" % seeds[k])
 		if a.left > 0:
 			bad.append("seed %d: %d wars could not be ended" % [seeds[k], a.left])
 		for cid in a.fallen:
@@ -164,8 +173,31 @@ func _war(days: int, seeds: Array) -> void:
 				bad.append("seed %d: civ %d fell only with the war" % [seeds[k], cid])
 		if a.wrong != "":
 			bad.append("seed %d: %s" % [seeds[k], a.wrong])
+	var hs := ends.keys()
+	hs.sort()
+	for h in hs:
+		print("WAR END %s: %d, after %s days" % [h, ends[h].size(), ends[h]])
 	print("SOAK ok" if bad.is_empty() else "SOAK BAD: %s" % "; ".join(bad))
 	quit(0 if bad.is_empty() else 1)
+
+## How the war with this civ ended: who wrote the paper and who pays.
+func _how(s, cid: int) -> String:
+	if not s.civs.life.alive(cid):
+		return "the civ fell"
+	var ps: Array = s.diplo.papers_of(0, "", cid)
+	for i in range(ps.size() - 1, -1, -1):
+		var d: Dictionary = ps[i]
+		if not String(d.state) in ["signed", "done"] or s.tick - int(d.start) > LC.DAY_TICKS:
+			continue
+		var peace := false
+		var pays := "nobody pays"
+		for q in d.terms:
+			peace = peace or int(q[0]) == Diplo.PEACE
+			if int(q[0]) == Diplo.TRIBUTE:
+				pays = "you pay" if int(q[1]) == 0 else "they pay"
+		if peace:
+			return "%s, %s" % ["your offer" if int(d.by) == 0 else ("their counter" if int(d.prev) != 0 else "their offer or demand"), pays]
+	return "no paper"
 
 func _war_run(days: int, seed: int, angry: bool, guards: bool) -> Dictionary:
 	var s = Sim.new()
@@ -183,7 +215,9 @@ func _war_run(days: int, seed: int, angry: bool, guards: bool) -> Dictionary:
 		if cw._reachable(s, cid, 0):
 			reach.append(cid)
 	var out := {"reach": reach.size(), "warred": 0, "sent": 0, "came": 0, "out": 0, "lost": 0, "took": 0, "signed": 0,
-		"left": 0, "fallen": [], "log": [], "wrong": ""}
+		"left": 0, "fallen": [], "log": [], "wrong": "", "wars": 0, "ended": 0, "ends": {}}
+	var since := {}                         # civ -> the tick its war began
+	var peace_at := {}
 	var was := {}
 	var war := {}
 	var lost := {}
@@ -196,7 +230,7 @@ func _war_run(days: int, seed: int, angry: bool, guards: bool) -> Dictionary:
 				col.stock[r] = maxi(int(col.stock[r]), 200)
 			if angry and day in [5, 15, 25]:
 				for cid in reach:
-					if life.alive(cid):
+					if life.alive(cid) and not s.diplo.war(0, 3 + cid):          # (an alliance would end the war)
 						for i in 3:
 							var d: Dictionary = s.diplo._write(cid, 0, 1, "offered", s.tick, s.tick + LC.DAY_TICKS, [[Diplo.ALLY, 0, 0, -1]], 0, 0, "", {})
 							s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(d.id)))
@@ -207,12 +241,33 @@ func _war_run(days: int, seed: int, angry: bool, guards: bool) -> Dictionary:
 						continue
 					var d: Dictionary = s.diplo.open_paper(cid, 0)
 					if d.is_empty():
-						var c := Commands.diplo_offer(s.tick, cid, [{"k": "peace"}, {"k": "tribute", "s": 0, "n": 10, "res": "logs"}], 5, 0)
+						var ts: Array = s.diplo.surrender_terms(s, cid, 0).map(func(q): return Diplo.term_dict(q))
+						var c := Commands.diplo_offer(s.tick, cid, ts, Diplo.PEACE_DAYS, 0)
 						if Diplo.offer_refusal(s, 0, c) == "":
 							s.diplo.apply(s, 0, c)
 					elif String(d.state) == "offered":
 						s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(d.id)))
-						out.signed += 1 if String(d.state) == "signed" else 0
+		for cid in reach:
+			var at_war: bool = s.diplo.war(0, 3 + cid)
+			if at_war and not since.has(cid):
+				since[cid] = s.tick
+				out.wars += 1
+				if peace_at.has(cid) and s.tick - int(peace_at[cid]) < Diplo.TRUCE_DAYS * LC.DAY_TICKS:
+					out.wrong = "civ %d at war again %d ticks after a peace" % [cid, s.tick - int(peace_at[cid])]
+			elif since.has(cid) and not (at_war and life.alive(cid)):
+				var how := _how(s, cid)
+				var n: int = (s.tick - int(since[cid])) / LC.DAY_TICKS
+				out.ends[how] = out.ends.get(how, []) + [n]
+				out.ended += 1
+				out.signed += 1 if how.contains(",") else 0
+				out.log.append("day %d civ %d war over after %d days: %s" % [day, cid, n, how])
+				since.erase(cid)
+				peace_at[cid] = s.tick
+			if at_war:
+				var d: Dictionary = s.diplo.open_paper(cid, 0)
+				if not d.is_empty() and String(d.state) == "offered" and int(d.by) != 0 and int(d.prev) == 0 \
+						and int(d.id) != int(cw.demand_of(s, cid, 0).get("id", 0)) and d.terms.any(func(q): return int(q[0]) == Diplo.PEACE):
+					s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(d.id)))
 		var here := false
 		for cid in cw.rows:
 			here = here or int(cw.rows[cid].state) in [3, 4]
