@@ -38,9 +38,15 @@ func _initialize() -> void:
 		var bad: float = n[T.MOUNTAIN] + n[T.ICE] + n[T.ROCK]
 		if n[T.WATER] < 0.12 or n[T.WATER] > 0.45 or bad > 0.12 or near > 8.0:
 			continue
+		var calm := 0.0                            # share of temperate ground (the other biomes always draw their weather)
+		for y in range(-24, 25, 6):
+			for x in range(-36, 37, 6):
+				calm += float(s.world.biome(h.x + x, h.y + y) == 0) / (9.0 * 13.0)
+		if calm < 0.9:
+			continue
 		var score := 1.0 - absf(n[T.WATER] - 0.27) * 3.0 + n[T.SAND] * 2.0 + minf(n[T.FOREST], 0.25) * 2.0 - bad * 3.0
-		rows.append([score, "SCOUT %.2f seed=%d home=%s sea=%.2f sand=%.2f forest=%.2f rock=%.2f dir=%s" % [score, sd, h,
-			n[T.WATER], n[T.SAND], n[T.FOREST], bad, Vector2(sx, sy).normalized().snapped(Vector2(0.1, 0.1))]])
+		rows.append([score, "SCOUT %.2f seed=%d home=%s sea=%.2f sand=%.2f forest=%.2f rock=%.2f calm=%.2f dir=%s" % [score, sd, h,
+			n[T.WATER], n[T.SAND], n[T.FOREST], bad, calm, Vector2(sx, sy).normalized().snapped(Vector2(0.1, 0.1))]])
 	rows.sort_custom(func(p, q): return p[0] > q[0])
 	for r in rows.slice(0, 25):
 		print(r[1])

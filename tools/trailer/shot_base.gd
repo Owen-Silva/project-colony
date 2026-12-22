@@ -94,8 +94,20 @@ func land(seed_n: int, meta_more := {}, difficulty: int = Defs.Difficulty.CHILL)
 	main.hud_hidden = true
 	if main.landing_laws != null and main.landing_laws.is_open():
 		main.landing_laws.close()
-	note("landed seed=%d err='%s' home=%s people=%d buildings=%d" % [seed_n, err, col.home, col.agents.size(),
-		col.buildings.size()])
+	note("landed seed=%d err='%s' home=%s people=%d buildings=%d calm=%.2f" % [seed_n, err, col.home, col.agents.size(),
+		col.buildings.size(), calm_air(col.home, 34)])
+
+## Share of the ground round c in the temperate biome. The other biomes draw their weather (rain, dust, snow) all the
+## time (game/art/ambient.gd), and v0.2.10 has no weather to show, so a shot stands where this is near 1.
+func calm_air(c: Vector2i, r: int) -> float:
+	var n := 0
+	var ok := 0
+	for y in range(-r / 2, r / 2 + 1, 6):
+		for x in range(-r, r + 1, 6):
+			n += 1
+			if sim.world.biome(c.x + x, c.y + y) == 0:
+				ok += 1
+	return float(ok) / float(n)
 
 ## Frames for textures, chunk bakes and fades to land before the shot starts (drawn, then dropped by SHOT_SKIP).
 ## First of all the game's own landing cover ("Loading world...") must be gone: the biomes bake on worker threads.
