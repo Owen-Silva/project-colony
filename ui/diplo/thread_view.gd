@@ -176,7 +176,7 @@ func _deal(d: Dictionary, under: bool) -> void:
 	EUI.spacer(h)
 	EUI.note(h, LettersView.ago_text(int(sim.tick), seen_tick(d, me)))
 	var before := {}
-	if int(d.prev) > 0 and sim.deals != null:
+	if int(d.prev) > 0 and sim.get("deals") != null:
 		before = sim.deals.deal(int(d.prev))
 	_side(card, "You give", Deals.mine(d, me), Deals.mine(before, me), "a copy of your map", "Give")
 	_side(card, "You get", Deals.theirs(d, me), Deals.theirs(before, me), "a copy of their map", "Get")

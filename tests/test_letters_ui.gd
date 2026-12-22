@@ -409,7 +409,7 @@ func scene_test_button_on_others_rows(t) -> void:
 	t.check(p.buttons.has("letter_1") and p.buttons.has("letter_2"), "Write letter on Mia's and Leo's rows")
 	t.check(not p.buttons.has("letter_0"), "none on my own row")
 	t.check(p.rows[0].has_node("LetterSlot") and not p.rows[0].has_node("Letter"), "my row keeps an empty slot")
-	t.check(String(p.buttons["letter_1"].text) == "Write letter", "label: %s" % p.buttons["letter_1"].text)
+	t.check(String(p.buttons["letter_1"].text) == "Letter", "label: %s" % p.buttons["letter_1"].text)
 	var got: Array = []
 	p.write_letter.connect(func(pid): got.append(pid))
 	p.buttons["letter_2"].pressed.emit()

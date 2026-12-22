@@ -624,7 +624,7 @@ func _letter_button(h: HBoxContainer, p: Dictionary) -> void:
 		ds.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_child(ds)
 		return
-	var b := EUI.button(h, "Write letter")
+	var b := EUI.button(h, "Letter")            # short: with Deals beside it the host's widest row must stay inside 640 art px
 	b.name = "Letter"
 	b.tooltip_text = "Write to %s. A courier from your colony walks it over." % name_of(p)
 	b.pressed.connect(_write_pressed.bind(pid))

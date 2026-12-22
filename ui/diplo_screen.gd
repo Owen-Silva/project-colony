@@ -268,8 +268,9 @@ func stop_text(p: int) -> String:
 ## Things of p's that wait for my answer: their offers, and peace or an alliance they offer.
 func waiting(p: int) -> int:
 	var n := 0
-	if sim.deals != null:
-		for d in sim.deals.incoming(me):
+	var ds = sim.get("deals")            # null until the first deal of a world
+	if ds != null:
+		for d in ds.incoming(me):
 			if int(Deals.theirs(d, me).get("pid", -1)) == p:
 				n += 1
 	for row in pact(p).get("buttons", []):
@@ -289,10 +290,14 @@ func offer_stop(p: int) -> String:
 	var no: String = Words.engine(sim).offer_refusal(sim, me, Commands.deal_offer(int(sim.tick), p, "", 0, "", 0, 1, 0, "", 0, []))
 	return "" if WayFinder.is_foot_road(no, Words.sim_name(sim, p)) else no
 
+static func _version(s) -> int:
+	var ds = s.get("deals")
+	return int(ds.version) if ds != null else -1
+
 func refresh() -> void:
 	if not _open:
 		return
-	_vd = int(sim.deals.version) if sim.deals != null else -1
+	_vd = _version(sim)
 	var lt = LettersView.letters_of(sim)
 	_vl = int(lt.version) if lt != null else -1
 	_vp = int(log_.count) if log_ != null else 0
@@ -327,7 +332,7 @@ func _process(dt: float) -> void:
 		thread_sc.scroll_vertical = _scroll_to
 	_t += dt
 	var lt = s.get("letters")
-	if (int(s.deals.version) if s.deals != null else -1) != _vd or (int(lt.version) if lt != null else -1) != _vl \
+	if _version(s) != _vd or (int(lt.version) if lt != null else -1) != _vl \
 			or (log_ != null and int(log_.count) != _vp):
 		refresh()
 	elif _t >= LIVE_S:
