@@ -172,6 +172,11 @@ func scene_test_uifix_overview_fits_and_buildings_scroll(t) -> void:
 		if sc != null:
 			var cells: Array = ov._bld_grid.get_children()
 			_check_reachable(t, "overview buildings at %s" % vp, sc, cells[cells.size() - 1])
+		ov._cards.custom_minimum_size.x = vp.x + 100
+		ov._fit()
+		_layout(ov.root)
+		_check_fits(t, "wide overview", Vector2(vp), ov.panel)
+		t.check(ov.body.get_h_scroll_bar().visible, "wide cards can scroll at %s" % vp)
 		ov.close()
 		_done(sv, keep)
 

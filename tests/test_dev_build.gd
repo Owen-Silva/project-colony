@@ -167,11 +167,21 @@ func scene_test_dev_build_updater_dev_check(t) -> void:
 	t.check(u.latest.get("sha") == "def5678" and u.state == Updater.State.AVAILABLE, "new sha: offered (state %s)" % u.state)
 	u.free()
 
+class BadgeHost extends Node:
+	var title := Control.new()
+
 func scene_test_dev_build_badge(t) -> void:
+	var host := BadgeHost.new()
+	t.root.add_child(host)
+	host.add_child(host.title)
 	var b = DevBadge.new()
-	t.root.add_child(b)
+	host.add_child(b)
 	t.check(b.layer == 99 and b.label != null, "badge layer + label")
 	t.check(b.label.text.begins_with("DEV "), "label: %s" % b.label.text)
 	t.check(b.label.mouse_filter == Control.MOUSE_FILTER_IGNORE, "never takes input")
 	t.check(b.label.theme_type_variation == &"HudLabel", "HudLabel look")
-	b.queue_free()
+	t.check(b.label.modulate.a < 1.0, "quiet on the title")
+	host.title.hide()
+	b._layout()
+	t.check(b.label.modulate.a == 1.0, "full strength outline over the map")
+	host.queue_free()
