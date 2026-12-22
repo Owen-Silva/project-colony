@@ -324,17 +324,20 @@ func open_write_to(pid: int, cn: String):
 		return null
 	await click(b)
 	await _frames(3)
-	if not lui.mailbox.is_open():
-		info("%s: a click on Letters did not open the mailbox; pressed by signal" % cn)
+	if not lui.desk.is_open():
+		info("%s: a click on Letters did not open the desk; pressed by signal" % cn)
 		b.pressed.emit()
 		await _frames(3)
-	var wb = lui.mailbox.find_child("Write", true, false)
+	lui.desk.tab_letters.pressed.emit()  # civs-b2: the mailbox is the desk's Letters tab
+	await _frames(3)
+	var wb = lui.mailbox.write_btn
 	if wb != null and wb.is_visible_in_tree() and not wb.disabled:
 		wb.pressed.emit()
 	await _frames(3)
 	var wd = lui.write_dialog
 	if not ok("%s_write_opens" % cn, wd.is_open(), "write dialog not open"):
 		return null
+	lui.desk.close()                     # it stays open under the dialog; the cases want the map after Send
 	ok("%s_opens_on_foot" % cn, wd.mode == DT.M_FOOT and wd.mode_pick.selected == 0, "mode %d sel %d" % [wd.mode, wd.mode_pick.selected])
 	var i: int = wd._pids.find(pid)
 	if not ok("%s_to_listed" % cn, i >= 0, "pid %d not in To (%s)" % [pid, wd._pids]):
@@ -366,7 +369,7 @@ func send_and_take(wd, cn: String, to: int, mode: int, res: String, n: int) -> i
 	var l0: int = s.letters.letters.size()
 	await click(wd.send_btn)
 	for f in 2400:
-		if not wd.is_open() or wd.route_error != "":
+		if (not wd.is_open() and wd.job == null) or wd.route_error != "":   # it closes at once; the road is found behind it
 			break
 		await process_frame
 	if not ok("%s_sent_closed" % cn, not wd.is_open(), "open=%s route_error '%s'" % [wd.is_open(), wd.route_error]):

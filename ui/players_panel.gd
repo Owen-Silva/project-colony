@@ -620,12 +620,25 @@ func _letter_button(h: HBoxContainer, p: Dictionary) -> void:
 		slot.name = "LetterSlot"
 		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_child(slot)
+		var ds := Control.new()
+		ds.name = "DealsSlot"
+		ds.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		h.add_child(ds)
 		return
-	var b := EUI.button(h, "Write letter")
+	var b := EUI.button(h, "Letter")            # short: with Deals beside it the host's widest row must stay inside 640 art px
 	b.name = "Letter"
 	b.tooltip_text = "Write to %s. A courier from your colony walks it over." % name_of(p)
 	b.pressed.connect(_write_pressed.bind(pid))
 	buttons["letter_%d" % pid] = b
+	var db := EUI.button(h, "Deals")            # civs-b2: the Diplomacy desk, open at this player
+	db.name = "Deals"
+	db.tooltip_text = "Letters, trade deals, peace and alliance with %s." % name_of(p)
+	db.pressed.connect(_deals_pressed.bind(pid))
+	buttons["deals_%d" % pid] = db
+
+func _deals_pressed(pid: int) -> void:
+	if is_inside_tree():
+		get_tree().call_group(&"letters_ui", &"open_deals", pid)
 
 func _write_pressed(pid: int) -> void:
 	write_letter.emit(pid)
@@ -634,13 +647,17 @@ func _write_pressed(pid: int) -> void:
 
 ## lane letters-ui: the letter slots get the button's width (once per rebuild, never per frame).
 func _even_letters() -> void:
+	_even(["Letter", "LetterSlot"])
+	_even(["Deals", "DealsSlot"])
+
+func _even(names: Array) -> void:
 	var w := 0.0
 	var cells: Array = []
 	for pid in rows:
 		var h = rows[pid]
 		if h == null or not is_instance_valid(h):
 			continue
-		for nm in ["Letter", "LetterSlot"]:
+		for nm in names:
 			if (h as Node).has_node(nm):
 				var c := (h as Node).get_node(nm) as Control
 				cells.append(c)
@@ -822,11 +839,15 @@ func _fill_pact(p: Dictionary, me: int = -2) -> void:
 	for row in v.get("buttons", []):
 		var op := String(row[1])
 		var b: Button = buttons["pact_%s_%d" % [op + ("_%d" % int(row[2]) if op == "offer" else ""), pid]]
-		var away: bool = op == "offer" and not v["on"]
+		var away := pact_away(op, bool(v["on"]))
 		b.disabled = v["rest"] or away
 		b.tooltip_text = _pact_tip(op, int(row[2]), name_of(p), away)
 		if op == "break":
 			b.text = "Break it?" if v["ask"] else "Break"
+
+## Peace or an alliance is offered only to a player who is here to answer (the Diplomacy desk asks this too).
+static func pact_away(op: String, on: bool) -> bool:
+	return op == "offer" and not on
 
 static func _pact_tip(op: String, kind: int, who: String, away: bool) -> String:
 	if away:

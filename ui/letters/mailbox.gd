@@ -11,6 +11,7 @@ extends CanvasLayer
 signal closed
 signal reply(pid: int)
 signal write
+signal thread(pid: int)       # civs-b2: "See the deal": the desk shows that player's thread
 
 const Letters = preload("res://sim/letters.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -24,6 +25,8 @@ const LIST_ART := Vector2(310, 200)
 
 var root: Control
 var panel: PanelContainer
+var col: VBoxContainer
+var top: HBoxContainer
 var inbox_btn: Button
 var sent_btn: Button
 var list: VBoxContainer
@@ -39,6 +42,7 @@ var tab := "inbox"
 var builds := 0               # tests: rebuilds (never per frame)
 var cards := []               # tests: the letter dicts shown, in order
 var read_sent := 0            # tests: letter_read commands sent
+var embedded := false         # civs-b2: the content stands in the Diplomacy desk's Letters tab
 var _new := {}                # letter id -> true: unread when this opening showed it (keeps "New" until close)
 var _open := false
 
@@ -64,9 +68,9 @@ func _init() -> void:
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	GameTheme.set_min(panel, PANEL_ART)
 	center.add_child(panel)
-	var col := EUI.vbox(panel, 5)
+	col = EUI.vbox(panel, 5)
 
-	var top := EUI.hbox(col, 4)
+	top = EUI.hbox(col, 4)
 	EUI.label(top, "Letters", 2)
 	EUI.spacer(top)
 	EUI.label(top, "L or Esc close", 1).modulate = Color(1, 1, 1, 0.6)
@@ -102,6 +106,18 @@ func _init() -> void:
 
 # --- Public API ------------------------------------------------------------------------
 
+## civs-b2: the lists move into `parent` (the Diplomacy desk's Letters tab); this window itself never shows then.
+func embed(parent: Control) -> void:
+	embedded = true
+	panel.remove_child(col)
+	parent.add_child(col)
+	col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	GameTheme.set_min(list.get_parent(), Vector2.ZERO)      # the desk sets the height, the list takes what is left
+	empty_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	empty_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	top.visible = false
+	close_btn.visible = false
+
 func open(p_sim, p_me: int, p_roster: Dictionary, p_enq: Callable, p_tab := "inbox") -> void:
 	sim = p_sim
 	me = p_me
@@ -109,7 +125,7 @@ func open(p_sim, p_me: int, p_roster: Dictionary, p_enq: Callable, p_tab := "inb
 	enq = p_enq
 	_open = true
 	_new = {}
-	root.visible = true
+	root.visible = not embedded
 	show_tab(p_tab)
 
 func close() -> void:
@@ -156,6 +172,7 @@ func refresh() -> void:
 		empty_label.text = "No letters yet. Couriers bring them from other colonies." if tab == "inbox" \
 				else "You haven't sent a letter yet. Write one from here or the Players panel."
 	empty_label.visible = rows.is_empty()
+	(list.get_parent() as Control).visible = not (embedded and rows.is_empty())      # the words stand where the letters would
 	write_btn.disabled = LettersView.recipients(sim, me).is_empty()
 	inbox_btn.text = "Inbox (%d)" % unread_ids.size() if not unread_ids.is_empty() else "Inbox"
 	if not unread_ids.is_empty():
@@ -204,6 +221,10 @@ func _inbox_card(l: Dictionary) -> void:
 		gl.add_theme_color_override(&"font_color", EUI.GOOD)
 	EUI.spacer(foot)
 	var from := int(l.from)
+	if embedded and int(l.get("deal", 0)) > 0:      # civs-b2: an offer, or the goods of a deal
+		var tb := EUI.button(foot, "See the deal")
+		tb.name = "SeeDeal"
+		tb.pressed.connect(func(): thread.emit(from))
 	var rb := EUI.button(foot, "Reply")
 	rb.name = "Reply"
 	GameTheme.set_min(rb, Vector2(44, 15))
