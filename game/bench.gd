@@ -256,6 +256,8 @@ func _sky_setup(sim, h: Vector2i) -> void:
 		"day": sim.day_time = Defs.NIGHT_START / 2
 		"dusk": sim.day_time = Defs.NIGHT_START - 30 * 12
 		"midnight": sim.day_time = Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2
+	if local_hour != "":                           # the night's age too, as if it had been played up to here: with the
+		sim.creatures.night_ticks = maxi(sim.day_time - Defs.NIGHT_START, 0)   # sun on it is read off the clock
 	if sun:
 		sim.sun_on = true
 		sim.sun_since = sim.tick
