@@ -185,8 +185,7 @@ func test_fsfix_add_crew_same_tick(t) -> void:
 func test_fsfix_add_crew_after_charter(t) -> void:
 	var s = PayT._town_signed()
 	var c = s.colony
-	# Every new game lands with jobs on (host_colony._land); this old fixture town predates them. Jobs off, Add crew's
-	# extra place still goes to the families' review (_crew_call), as before.
+	# Every new game lands with jobs on (host_colony._land); this old fixture town predates them. Jobs off: the next test.
 	c.cit_host.jobs_switch_on(true)
 	var ids: Array = []
 	for kind in ["woodcutter", "research_hut"]:
@@ -234,6 +233,20 @@ func test_fsfix_add_crew_after_charter(t) -> void:
 		t.check(n1 > n0 and n1 == mini(int(c.cit.crew_places()), n0 + c.cit_host.cit_idle_adults().size() + n1 - n0),
 			"one more works crew place after the charter is filled that step (crew %d -> %d of %d places, '%s')" % [
 			n0, n1, int(c.cit.crew_places()), hw])
+
+## Lane econ-food: the same with wage jobs off. No family weighs its work again after the charter, so the review call
+## (_crew_call) hired nobody: the Works crew places control did nothing. The state hires idle grown-ups that step.
+func test_fsfix_crew_places_after_charter_jobs_off(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var idle: int = c.cit_host.cit_idle_adults().size()
+	var n0: int = c.cit.crew_ids().size()
+	t.check(not c.cit.jobs_on and c.cit.chartered and idle > 0, "a signed town with wage jobs off and %d idle" % idle)
+	var why: String = CitT._send_why(s, {"type": "cit_crew", "slots": int(c.cit.gov.crew_slots) + 2, "pay": int(c.cit.gov.crew_pay)})
+	var n1: int = c.cit.crew_ids().size()
+	var want: int = mini(int(c.cit.crew_places()), n0 + idle)
+	print("FSFIX crew jobs off: idle %d crew %d -> %d places %d why '%s'" % [idle, n0, n1, int(c.cit.crew_places()), why])
+	t.check(why == "" and n1 > n0 and n1 == want, "two more places are filled that step (crew %d -> %d, want %d, '%s')" % [n0, n1, want, why])
 
 ## 3. A household meal purchase that moves money moves food: in the signed town every meal good the households buy in
 ## the market lands in storage as the families' own food (lane econ-owed; before, in the public store),

@@ -1484,6 +1484,8 @@ func apply_command(cmd: Dictionary) -> String:
 			# showed one more place and the building's crew stayed 0 for up to a day: the state hires now.
 			if _crew_hire(crew_places() - _crew.size()) > 0:
 				host.crew_posts_sync()
+		elif chartered:
+			_crew_hire(crew_places() - _crew.size())   # lane econ-food: wage jobs off, no family reviews any more: hire now
 		else:
 			_crew_call(0)
 	if why == "" and t == "cit_bounty":    # lane gov-laws: every family weighs a new bounty now; a cancelled one
