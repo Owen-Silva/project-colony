@@ -659,25 +659,102 @@ static func _maps(chunks: int) -> Array:
 			ex[k].seen[ck] = sc
 	return ex
 
-## Two big maps swapped in one tick; each knows half of the other's chunks already.
-func _cost(chunks: int, w) -> float:
-	var ex := _maps(chunks)
+## As much of a Sim as the map copy reads.
+class TwoMaps:
+	var world
+	var ex: Array
+	func player(pid: int):
+		return {"explore": ex[pid]}
+
+static func _two(w, ex: Array) -> TwoMaps:
+	var m := TwoMaps.new()
+	m.world = w
+	m.ex = ex
+	return m
+
+## Two big maps swapped, each knows half of the other's chunks already: [ms of the accept, worst tick after it, ticks].
+func _cost(chunks: int, w) -> Array:
+	var m := _two(w, _maps(chunks))
+	var d := Deals.new()
 	var t0 := Time.get_ticks_usec()
-	ex[1].merge_map(w, ex[0])
-	ex[0].merge_map(w, ex[1], true)           # as Deals._go does a swap
-	return (Time.get_ticks_usec() - t0) / 1000.0
+	d._share(m, 0, 1)
+	d._share(m, 1, 0)
+	var first := (Time.get_ticks_usec() - t0) / 1000.0
+	var worst := 0.0
+	var n := 0
+	while not d.copies.is_empty():
+		t0 = Time.get_ticks_usec()
+		d._copy(m, Deals.COPY_CHUNKS)
+		worst = maxf(worst, (Time.get_ticks_usec() - t0) / 1000.0)
+		n += 1
+	return [first, worst, n]
 
 func test_deals_map_copy_cost(t) -> void:
 	var w = World.new(4242)
 	for n in [2000, 10000, 40000, 100000]:
-		var best := 1e9
-		for i in 3:
-			best = minf(best, _cost(n, w))
-		print("DEALS MAPCOPY chunks=%d both_ways_ms=%.2f" % [n, best])
+		var first := 1e9
+		var worst := 1e9
+		var ticks := 0
+		for i in 3:                           # the best of three: the machine is shared
+			var c := _cost(n, w)
+			first = minf(first, c[0])
+			worst = minf(worst, c[1])
+			ticks = c[2]
+		print("DEALS MAPCOPY chunks=%d accept_ms=%.2f worst_tick_ms=%.2f ticks=%d" % [n, first, worst, ticks])
+		t.check(ticks == 2 * n / Deals.COPY_CHUNKS, "%d chunks each way in %d ticks" % [n, ticks])
+		t.check(worst < 4.0, "%d chunks: the worst tick took %.2f ms" % [n, worst])
 		if n == 10000:
-			t.check(best < 12.0, "two maps of 10000 chunks swapped in %.2f ms" % best)
+			t.check(first < 4.0, "two maps of 10000 chunks: the accept took %.2f ms" % first)
 
-## The short ways through merge_map (whole new chunks, the second half of a swap) end with the same maps as cell by cell.
+## A map too big for one tick: the deal is done at once, the map comes over the next ticks. Whoever loads in between
+## goes on at the same chunk, and a restart in between leaves neither side with half a map.
+func test_deals_map_copy_over_ticks(t) -> void:
+	var s = _stocked(t, 721)
+	if s == null:
+		return
+	s.step()
+	var a = s.players[0].explore
+	var b = s.players[1].explore
+	for i in 2500:                            # out of key order, as walking about leaves them
+		a.masks[(i * 7) % 2500] = -1
+	for i in 1500:
+		b.masks[2000 + (i * 7) % 1500] = 0x0F0F0F0F
+	var id := _offer(s, 0, 1, "", 0, "", 0, 1, 1)
+	_walk_all(s)
+	_do(s, 1, Commands.deal_accept(s.tick, id))
+	t.check(_st(s, id) == "done" and s.deals.copies.size() == 2, "done, both maps on their way (%s, %d)" % [_st(s, id), s.deals.copies.size()])
+	var hashes := {}
+	var loaded := []
+	var r = null
+	for i in 12:
+		if s.deals.copies.is_empty():
+			break
+		var c = TL._copy(s)                   # a load before each of its ticks
+		t.check(c != null and c.state_hash() == s.state_hash(), "tick %d of the copy: a load is the same" % i)
+		loaded.append(c)
+		if i == 1:
+			r = TL._copy(s)
+		hashes[s.state_hash()] = true
+		s.step()
+		for q in loaded:
+			q.step()
+			t.check(q.state_hash() == s.state_hash(), "tick %d of the copy: every loaded game goes on the same" % i)
+	t.check(s.deals.copies.is_empty() and hashes.size() >= 4, "over %d ticks" % hashes.size())
+	for q in [s] + loaded:
+		t.check(_short(q.players[0].explore, q.players[1].explore) == 0 and _short(q.players[1].explore, q.players[0].explore) == 0, "both have both maps")
+	if r != null:
+		r.deals.on_restart(r, 0)
+		t.check(r.deals.copies.is_empty() and _short(r.players[0].explore, r.players[1].explore) == 0, "a restart: Sam has the whole map first")
+
+## Chunks of `from` with a cell `to` has not explored.
+static func _short(from, to) -> int:
+	var n := 0
+	for ck in from.masks:
+		if (Explore._mask(from.masks[ck]) & ~Explore._mask(to.masks.get(ck, 0))) != 0:
+			n += 1
+	return n
+
+## The copy, in uneven pieces, ends with the same maps as cell by cell.
 func test_deals_map_copy_same_as_slow(t) -> void:
 	var w = World.new(4242)
 	var ex := _maps(400)
@@ -702,8 +779,12 @@ func test_deals_map_copy_same_as_slow(t) -> void:
 					if q == ex[k] or int(ex[k].masks.get(ck, 0)) & Explore._tile_bit(tk) == 0:
 						mem[tk] = q.seen[ck][tk]
 		want.append([bits, mem])
-	ex[1].merge_map(w, ex[0])
-	ex[0].merge_map(w, ex[1], true)
+	var d := Deals.new()
+	var m := _two(w, ex)
+	d._share(m, 0, 1)
+	d._share(m, 1, 0)
+	while not d.copies.is_empty():
+		d._copy(m, 37)
 	for k in 2:
 		var mem := {}
 		for ck in ex[k].seen:
