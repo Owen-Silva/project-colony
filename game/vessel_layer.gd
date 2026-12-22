@@ -26,6 +26,7 @@ const MeView = preload("res://game/me_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const CrewSail = preload("res://sim/crew_sail.gd")   # v0.2.3 crew boats: a sailing colonist draws as a barge
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")   # fs-final: eta_text in game hours
+const Contract = preload("res://ui/contract.gd")
 
 const TPX := Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -425,7 +426,7 @@ static func cargo_parts(s, rec: Dictionary, viewer: int, arrival: bool) -> Packe
 	for i in hold.size():
 		var n := int(hold[i])
 		if n > 0 and i < Defs.RES_NAMES.size():
-			out.append("%d %s" % [n, Defs.RES_NAMES[i]])
+			out.append(Contract.amount(n, i))
 	return out
 
 static func port_name(tr, port_id: int) -> String:

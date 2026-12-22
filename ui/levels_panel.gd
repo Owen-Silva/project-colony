@@ -289,7 +289,7 @@ static func goods_line(c, cost: Array) -> String:
 	var parts: Array = []
 	for r in mini(cost.size(), Defs.RES_COUNT):
 		if int(cost[r]) > 0:
-			parts.append("%d %s (have %d)" % [int(cost[r]), Defs.RES_NAMES[r], _have(c, r)])
+			parts.append("%s (have %d)" % [Contract.amount(int(cost[r]), r), _have(c, r)])
 	return "free" if parts.is_empty() else ", ".join(parts)
 
 ## "12/40 bricks" for each good of a step under way.

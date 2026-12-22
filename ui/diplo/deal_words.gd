@@ -10,6 +10,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
 const Inventory = preload("res://ui/inventory.gd")
+const Contract = preload("res://ui/contract.gd")
 
 const ICON_ART := Vector2(12, 12)
 
@@ -23,7 +24,7 @@ static func sim_name(sim, pid: int) -> String:
 	return Letters.who(sim.players[pid]) if LettersView.player_ok(sim, pid) else "another player"
 
 static func goods(res: int, n: int) -> String:
-	return "%d %s" % [n, LettersView.res_name(res)]
+	return Contract.amount(n, res)
 
 ## "10 stone and a copy of your map" / "nothing". map_words "" = no map.
 static func gives(res: int, n: int, map_words: String) -> String:

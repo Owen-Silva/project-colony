@@ -429,6 +429,14 @@ static func _rule_node(rule: String) -> String:
 			return d.id
 	return ""
 
+## "12 planks", "1 plank": n of good r (a Defs.Res index) as every price and load says it. Only the goods whose name is a
+## plural have a word for one.
+const SINGULAR := {"logs": "log", "planks": "plank", "parts": "part", "bricks": "brick"}
+
+static func amount(n: int, r: int) -> String:
+	var nm := String(Defs.RES_NAMES[r]) if r >= 0 and r < Defs.RES_NAMES.size() else "goods"
+	return "%d %s" % [n, SINGULAR.get(nm, nm) if n == 1 else nm]
+
 ## "15 logs, 4 stone" from a cost given as {res_id: n} (catalog) or a per-resource Array (Defs.BUILDINGS).
 static func cost_text(cost) -> String:
 	var parts: Array = []
@@ -436,11 +444,11 @@ static func cost_text(cost) -> String:
 		for k in cost:
 			var r := Defs.res_index(k)
 			if int(cost[k]) > 0:
-				parts.append("%d %s" % [int(cost[k]), Defs.RES_NAMES[r] if r >= 0 else str(k)])
+				parts.append(amount(int(cost[k]), r) if r >= 0 else "%d %s" % [int(cost[k]), str(k)])
 	elif cost is Array:
 		for r in mini(cost.size(), Defs.RES_COUNT):
 			if int(cost[r]) > 0:
-				parts.append("%d %s" % [int(cost[r]), Defs.RES_NAMES[r]])
+				parts.append(amount(int(cost[r]), r))
 	return "free" if parts.is_empty() else ", ".join(parts)
 
 # --- The hero's pack (Hero carrying; sim.pack is keyed by Defs.RES_IDS) --------------------

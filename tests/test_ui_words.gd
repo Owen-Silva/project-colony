@@ -495,3 +495,19 @@ func test_ui_words_hide_unmet_whole_names(t) -> void:
 	t.check(Contract.hide_unmet(s, "Norvale sells to Norvale Reach") == "A distant nation sells to Norvale Reach", "a met name that contains an unmet one stays whole")
 	t.check(Contract.hide_unmet(s, "Norvales and 5 wheat") == "Norvales and 5 wheat", "part of a word is not a name")
 	t.check(Contract.hide_unmet(s, "") == "" and Contract.hide_unmet(s, "Norvale Reach") == "Norvale Reach", "nothing to hide")
+
+# --- Lane ui-left: one of a good is singular ---------------------------------------------------------------------------
+
+func test_ui_left_one_of_a_good(t) -> void:
+	var one := {"logs": "1 log", "planks": "1 plank", "parts": "1 part", "bricks": "1 brick"}
+	for r in Defs.RES_COUNT:
+		var nm := String(Defs.RES_NAMES[r])
+		t.check(Contract.amount(1, r) == String(one.get(nm, "1 " + nm)), "one of %s: %s" % [nm, Contract.amount(1, r)])
+		t.check(Contract.amount(2, r) == "2 " + nm, "two of %s: %s" % [nm, Contract.amount(2, r)])
+		t.check(one.has(nm) or not nm.ends_with("s") or nm in ["glass"], "%s is a plural with no word for one" % nm)
+	t.check(Contract.cost_text({"planks": 1, "logs": 2, "bricks": 1}) == "1 plank, 2 logs, 1 brick", Contract.cost_text({"planks": 1, "logs": 2, "bricks": 1}))
+	# every row of the Build dock and the picker: no "1 planks" in any price
+	for e in Contract.picker_catalog():
+		for part in Contract.cost_text(e.cost).split(", "):
+			for nm in one:
+				t.check(part != "1 " + nm, "%s: %s" % [e.id, part])

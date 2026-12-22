@@ -574,7 +574,7 @@ func _chips(parent: Control, m: Dictionary, names: bool) -> void:
 		var c := HBoxContainer.new()
 		GameTheme.set_sep(c, 1)
 		c.mouse_filter = Control.MOUSE_FILTER_PASS
-		c.tooltip_text = "%d %s" % [n, Defs.RES_NAMES[r]] if r >= 0 and r < Defs.RES_COUNT else str(n)
+		c.tooltip_text = Contract.amount(n, r) if r >= 0 and r < Defs.RES_COUNT else str(n)
 		parent.add_child(c)
 		_icon(c, r)
 		_label(c, ("%d %s" % [n, _res_name(r)]) if names else str(n))

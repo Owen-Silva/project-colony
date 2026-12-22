@@ -1696,11 +1696,11 @@ static func _cost_text(cost) -> String:
 	if cost is Array:
 		for i in mini((cost as Array).size(), Defs.RES_NAMES.size()):
 			if int(cost[i]) > 0:
-				parts.append("%d %s" % [int(cost[i]), Defs.RES_NAMES[i]])
+				parts.append(Contract.amount(int(cost[i]), i))
 	elif cost is Dictionary:
 		for r in cost:
 			var i := Defs.RES_IDS.find(r)
-			parts.append("%d %s" % [int(cost[r]), Defs.RES_NAMES[i] if i >= 0 and i < Defs.RES_NAMES.size() else str(r)])
+			parts.append(Contract.amount(int(cost[r]), i) if i >= 0 else "%d %s" % [int(cost[r]), str(r)])
 	return ", ".join(parts) if not parts.is_empty() else "free"
 
 ## Real time at 1x: "1h 05m", "3:07".
