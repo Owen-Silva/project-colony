@@ -149,7 +149,7 @@ const QH := 8                       # per listed stock: profit of the last 4 clo
 ## shows them converted with fx.rate_bp(cur); buying settles through ACC_FX + k (stage 6).
 ## Stage 6 (civ_money.gd) adds: fid (FOREIGN_BASE + civ id * 4 + slot), owner (the civ's name), avg (daily output value),
 ## fair (their mills/share), qp / lq (profit this quarter so far / last quarter), dv (last dividend, mills/share),
-## ask / bid (today's quotes, OUR mills), gone (1 = the civilisation fell).
+## ask / bid (today's quotes, OUR mills), hist (daily closes, OUR mills), gone (1 = the civilisation fell).
 const FOREIGN_BASE := 1 << 30      # fids of companies abroad: far above any firm, inside the commands' range
 const FOREIGN_CAP_BP := 2500       # the most of one company abroad a colony may own
 var foreign: Array = []
@@ -1372,6 +1372,8 @@ func from_dict(d: Dictionary) -> void:
 		for k in (row as Dictionary).keys():
 			if typeof(row[k]) == TYPE_FLOAT:
 				row[k] = int(row[k])
+			elif typeof(row[k]) == TYPE_ARRAY:
+				row[k] = row[k].map(func(v): return int(v))
 	cur_d = int(d.get("cur_d", -1))
 	shut_d = int(d.get("shut_d", -1))
 	scur = int(d.get("scur", 0))
@@ -1456,7 +1458,7 @@ func snapshot_part() -> Dictionary:
 	for row in foreign:
 		if int(row.get("gone", 0)) == 1:
 			continue
-		var r2: Dictionary = (row as Dictionary).duplicate()
+		var r2: Dictionary = (row as Dictionary).duplicate(true)
 		if r2.has("fid"):
 			var k: int = e.fx.ids.find(String(r2.cur))
 			r2["left"] = foreign_left(row)

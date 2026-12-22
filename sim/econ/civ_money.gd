@@ -33,6 +33,8 @@ const PX_STEP_BP := 150            # a price moves at most 1.5 % a day
 const PX_FLOOR := 100              # their mills: below this one mill would be more than a day's step
 const PX_LIST := 2000              # shares are cut so that one costs about 2 coins at the listing
 const SHARES_MIN := 800
+const SHARES_LOT := 400            # share counts are multiples of this: a quarter of a company is whole hundreds
+const HIST_D := 24                 # daily closes kept for the chart
 const AVG_K_BP := 417
 const MARGIN_BP := 2000            # profit margin with happy people; half of it with none
 const RET_BP := 1000               # yearly return investors ask, + RET_STAB per missing point of stability
@@ -143,11 +145,11 @@ static func _companies(e, cid: int, m: Dictionary, fresh: bool) -> void:
 
 static func _list(e, cid: int, fid: int, slot: int, civ: String, out: int, stab: int) -> Dictionary:
 	var w := _worth(out, stab)
-	var n := maxi(SHARES_MIN, (w / PX_LIST + 99) / 100 * 100)
+	var n := maxi(SHARES_MIN, (w / PX_LIST + SHARES_LOT - 1) / SHARES_LOT * SHARES_LOT)
 	var p := maxi(PX_FLOOR, w / n)
 	return {"civ": key(cid), "cur": key(cid), "sym": _sym(e, civ, slot), "name": NAMES[slot] % civ, "sector": _sector(KINDS[slot]),
 		"price": p, "shares": n, "chg_bp": 0, "gov_shares": 0, "fid": fid, "owner": civ, "avg": out, "fair": p,
-		"qp": 0, "lq": 0, "dv": 0, "ask": 0, "bid": 0}
+		"qp": 0, "lq": 0, "dv": 0, "ask": 0, "bid": 0, "hist": []}
 
 static func _sector(kind: String) -> int:
 	for i in DE.SECTORS.size():
@@ -197,6 +199,10 @@ static func quotes(e) -> void:
 		var t: int = fx.target_bp(i)
 		var hi := maxi(int(row.price), int(row.fair)) * maxi(r, t)
 		var lo := mini(int(row.price), int(row.fair)) * mini(r, t)
+		var hs: Array = row.hist               # closes in our mills, oldest first
+		hs.append(F.muldiv(int(row.price), r, DE.BP))
+		if hs.size() > HIST_D:
+			hs.pop_front()
 		row["ask"] = maxi(1, (hi * (DE.BP + COST_FEE_BP) + DE.BP * DE.BP - 1) / (DE.BP * DE.BP))
 		row["bid"] = lo * (DE.BP - COST_FEE_BP) / (DE.BP * DE.BP)
 	e.exchange._snap_ok = false
