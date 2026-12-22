@@ -12,6 +12,8 @@ func grow(people := 110, spread_ticks := 2400) -> void:
 	home = col.home
 	town = Town.new(sim, home, int(arg("plan", 7)))
 	note("harbour at %s" % town.port("harbour", home, 40))
+	if arg("airport") != "":
+		note("airport at %s" % town.port("airport", home + Vector2i(int(arg("ax", 0)), int(arg("ay", -24))), 34))
 	town.plan(int(arg("streets", 99)))
 	town.build(int(arg("people", people)))
 	note("town sites=%d missed=%d streets=%d people=%d" % [town.sites.size(), town.missed, town.runs.size(), col.agents.size()])
