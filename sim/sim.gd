@@ -38,6 +38,7 @@ const Deals = preload("res://sim/deals.gd")   # civs-b1
 const Diplo = preload("res://sim/civs/diplo.gd")   # civs-c1
 const CivWar = preload("res://sim/civs/civ_war.gd")   # war-l1
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
+const Landing = preload("res://sim/space/landing.gd")   # SPACE: the first landing on an away planet, landing_report
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
 const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transport: reason codes and their text
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B: building upgrades (upgrade / upgrade_cancel)
@@ -656,6 +657,12 @@ func _ocean_landing(sx: int, sy: int, explicit: bool) -> Vector2i:
 	g.home_land = -1
 	if g.gen_ver < 2:
 		return find_landing(sx, sy)
+	if Landing.is_away(g):   # SPACE: the rest of this function is the home planet's rule
+		var a: Vector2i = Landing.find(world, sx, sy).spot
+		if a.x < 0:
+			a = find_landing(sx, sy)
+		g.home_land = g.land_label(a.x, a.y)
+		return a
 	var spot := Vector2i(-1, -1)
 	if not explicit or g.is_ocean(sx, sy):
 		var fb := Vector2i(-1, -1)
@@ -676,6 +683,11 @@ func _ocean_landing(sx: int, sy: int, explicit: bool) -> Vector2i:
 		spot = find_landing(sx, sy)
 	g.home_land = g.land_label(spot.x, spot.y)
 	return spot
+
+## SPACE: may player `pid` (-1 = the acting one) land on this tile? Keys ok, why, water, wood, room, harsh: see
+## Landing.report. Any planet; read only.
+func landing_report(x: int, y: int, pid: int = -1) -> Dictionary:
+	return Landing.report(self, x, y, players[pid] if pid >= 0 else _act)
 
 ## BIO-WIDE: the colony's crate lands up to 6 tiles from the hero (Colony.land), so a coast landing also needs the
 ## corners of that 13 x 13 box on the same landmass (a landing at the very edge of a labelled area could otherwise
@@ -2461,10 +2473,10 @@ func _walls_in(ht: Vector2i, x: int, y: int, s: Vector2i, foot: Dictionary) -> b
 	return not _pocket(ht, foot).is_empty()
 
 ## MP-CORE: a footprint tile inside another player's land (its Defs.COLONY_RADIUS square, or v0.2.3 one of its
-## outpost claims), else "".
-func _land_error(x: int, y: int, s: Vector2i) -> String:
+## outpost claims), else "". `me`: the player asking.
+func _land_error(x: int, y: int, s: Vector2i, me = _act) -> String:
 	for p in players:
-		if p == _act or p.colony == null:
+		if p == me or p.colony == null:
 			continue
 		var home: Vector2i = p.colony.home
 		for oy in s.y:
@@ -2474,7 +2486,7 @@ func _land_error(x: int, y: int, s: Vector2i) -> String:
 	for oy in s.y:
 		for ox in s.x:
 			var co := Outp.claim_owner(self, Vector2i(posmod(x + ox, Defs.WORLD_W), y + oy))
-			if co >= 0 and players[co] != _act:
+			if co >= 0 and players[co] != me:
 				return _land_msg(players[co])
 	return ""
 
@@ -3051,6 +3063,9 @@ func to_dict() -> Dictionary:
 		d["players"] = pl
 	if world.gen_ver >= 2:   # BIO-WIDE (save v7): the planet's start set, slot order; missing = the v6 4-6 roll
 		d["biomes"] = world.biome_set().hex_encode()
+		var pp: Dictionary = world.gen.params_to_save()   # SPACE: the planet's settings (optional: absent = home planet)
+		if not pp.is_empty():
+			d["params"] = pp
 	if letters != null and letters.has_state():
 		d["letters"] = letters.to_dict()   # lane letters (optional key: absent = no letter ever)
 	if deals != null and deals.has_state():
@@ -3101,7 +3116,9 @@ func from_dict(d: Dictionary) -> void:
 	seed = String(d["seed"]).to_int()
 	# BIO-GEN: saves before v6 have no "gen" = gen 1. BIO-WIDE: gen 2 saves before v7 have no "biomes" = the old
 	# 4-6 roll (Climate.roll_start_set, World's default), so their terrain and biomes stay bit-identical.
-	world = World.new(seed, int(d.get("gen", 1)), String(d.get("biomes", "")).hex_decode())
+	# SPACE: "params" (optional) = the planet's settings; no save before them has any = the home planet.
+	var bset := String(d.get("biomes", "")).hex_decode()
+	world = World.new(seed, int(d.get("gen", 1)), bset, World.WorldGen.params_from_save(bset, d.get("params", {})))
 	rng.seed = _rng_seed(seed)
 	rng.state = String(d["rng_state"]).to_int()
 	tick = int(d["tick"])
