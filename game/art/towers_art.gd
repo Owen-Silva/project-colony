@@ -19,6 +19,8 @@ const GLASS = P.GLASS
 const METAL = P.METAL
 const CONCRETE = P.CONCRETE
 const CERAMIC = P.CERAMIC
+## Level 7's glass: between the blue of level 6 and a true violet, so it reads as its own stage by day.
+const VIOLET := [Color("#1f1a48"), Color("#35307c"), Color("#5148a8"), Color("#746cca"), Color("#a9a6ec"), Color("#e6e2ff")]
 const LIT = P.LIT
 const LIT_HI = P.LIT_HI
 
@@ -249,7 +251,8 @@ static func _works6(kind: String, seed: int, acc: Array) -> Image:
 	_shop_bay(im, kind, 7, fb, 26, 26, acc)
 	_shop_hall(im, 37, fb - 25, 21, 17, seed, acc)
 	_roller(im, 62, fb, 15, 24)
-	LA.works_sig(im, kind, 90, fb + 2, 104, 6, acc)
+	var fur := kind == "smelter"                 # its smoke spot is fixed in industry_view.gd: 33 right, 93 up
+	LA.works_sig(im, kind, 85 if fur else 90, fb + 2, 85 if fur else 104, 6, acc)
 	WA._goods(im, kind, [2, 44], by, acc)
 	return im
 
