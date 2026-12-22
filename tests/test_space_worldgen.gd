@@ -20,12 +20,12 @@ const SET := [B.TEMPERATE, B.TAIGA, B.DESERT, B.JUNGLE, B.SWAMP, B.TUNDRA]
 
 ## [name, seed, biomes, flora mix, density, warmth, moist, water, deposits, digest of terrain + biomes]
 const PLANETS := [
-	["warm dry", 11, [B.TEMPERATE, B.DESERT, B.SAVANNA, B.BADLANDS], 0, 1, 2, -1, -1, 0, ""],
-	["cold wet", 22, [B.TEMPERATE, B.TAIGA, B.TUNDRA, B.SWAMP, B.HIGHLANDS], 1, 2, -2, 1, 1, 1, ""],
-	["watery", 33, [B.CORAL, B.FUNGAL, B.JUNGLE], 2, 2, 1, 1, 1, 2, ""],
-	["native", 44, [B.CRYSTAL, B.GLOAM, B.VOLCANIC, B.GEYSER, B.SALT, B.FLOATSTONE, B.AMBER], 1, 0, 0, 0, -1, 2, ""],
-	["one biome", 55, [B.DESERT], 2, 1, 1, -1, 0, 0, ""],
-	["barren", 66, [B.BARREN], 0, 1, -1, -1, -1, 1, ""],
+	["warm dry", 11, [B.TEMPERATE, B.DESERT, B.SAVANNA, B.BADLANDS], 0, 1, 2, -1, -1, 0, "7f7d0bf1565763e2261b81a053b55042"],
+	["cold wet", 22, [B.TEMPERATE, B.TAIGA, B.TUNDRA, B.SWAMP, B.HIGHLANDS], 1, 2, -2, 1, 1, 1, "0f48c4689f6fd69ee12795a6376e67c0"],
+	["watery", 33, [B.CORAL, B.FUNGAL, B.JUNGLE], 2, 2, 1, 1, 1, 2, "664f8e2a5893e0aa92cfa1a80c6718fc"],
+	["native", 44, [B.CRYSTAL, B.GLOAM, B.VOLCANIC, B.GEYSER, B.SALT, B.FLOATSTONE, B.AMBER], 1, 0, 0, 0, -1, 2, "ecdf9953dd1b75907ac9603ba7d1169f"],
+	["one biome", 55, [B.DESERT], 2, 1, 1, -1, 0, 0, "7cbfe4f20470ea3dfaa5647894dda782"],
+	["barren", 66, [B.BARREN], 0, 1, -1, -1, -1, 1, "8002261ec8fc8660b0c6cf3a682e9c70"],
 ]
 
 static func make(biomes: Array, o: Dictionary = {}) -> Dictionary:
