@@ -4,6 +4,8 @@
 #   bash tools/trailer/render.sh video  "s1_coast" "s2_tree --seed=7"      -> trailer_out/<shot>.mp4 (with the game's sound)
 #   bash tools/trailer/render.sh stills "s1_coast 0,75,149 --pick=1" ...   -> trailer_out/stills/<shot>[_tag]_<frame>.png
 #   bash tools/trailer/render.sh captions                                  -> trailer_out/captions/*.png
+#   bash tools/trailer/render.sh cut                                       -> every shot of shots.txt + trailer_out/cut.mp4
+# Video and cut also write trailer_out/look/<shot>.jpg: one frame per half second, small, to watch a clip in one picture.
 # A spec word "tag=x" keeps two takes of one shot apart. Prints "TRAILER:" lines, the last one "TRAILER OK" or "TRAILER BAD".
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
@@ -13,7 +15,7 @@ export COLONY_PREWARM=0
 # Movie Maker records the project's viewport size (1280x720) whatever --resolution says: a throwaway override on the
 # runner (never committed) makes it 1080p.
 printf '[display]\n\nwindow/size/viewport_width=1920\nwindow/size/viewport_height=1080\n' > override.cfg
-mkdir -p $OUT/stills $OUT/logs
+mkdir -p $OUT/stills $OUT/logs $OUT/look
 timeout 900 $G --headless --path . --import >$OUT/logs/import.log 2>&1
 echo "TRAILER: import rc=$?"
 BAD=0; BROKEN=" "
@@ -26,6 +28,13 @@ for f in tools/trailer/*.gd tools/trailer/shots/*.gd; do
 done
 run_godot() { timeout "${SHOT_TIMEOUT:-1500}" xvfb-run -a -s "-screen 0 2560x1600x24" $G --path . --rendering-driver opengl3 \
 	--resolution 1920x1080 --fixed-fps 30 "$@"; }
+look_sheet() { ffmpeg -nostdin -loglevel error -y -i "$1" -vf "fps=2,scale=390:-2:flags=area,tile=4x${3:-3}" -frames:v 1 -q:v 3 "$2"; }
+CUT=""
+if [ "$MODE" = cut ]; then
+	CUT=1; MODE=video
+	mapfile -t LIST < <(grep -vE '^ *(#|$)' tools/trailer/shots.txt); set -- "${LIST[@]}"
+	timeout 300 $G --headless --path . -s tools/trailer/captions.gd -- --out=$OUT/captions 2>&1 | grep -E "SCRIPT ERROR"
+fi
 if [ "$MODE" = scout ]; then
 	timeout 2400 $G --headless --path . -s tools/trailer/scout.gd -- "$@" 2>&1 | grep -E "SCOUT|SCRIPT ERROR|Parse"
 	MODE=captions                                                # the captions are free on the same runner
@@ -71,6 +80,8 @@ for SPEC in "$@"; do
 			-c:a aac -b:a 192k -shortest -movflags +faststart "$OUT/$NAME.mp4"
 		echo "TRAILER: $NAME.mp4 rc=$? $(ffprobe -v error -select_streams v -show_entries stream=width,height,r_frame_rate,pix_fmt,duration -of csv=p=0 "$OUT/$NAME.mp4") bytes=$(stat -c %s "$OUT/$NAME.mp4") wav=${WAV:+yes}"
 		rm -rf "$FR"
+		look_sheet "$OUT/$NAME.mp4" "$OUT/look/$NAME.jpg" $(( (N / 15 + 4) / 4 ))
+		echo "TRAILER: $NAME sound $(ffmpeg -nostdin -i "$OUT/$NAME.mp4" -af volumedetect -vn -f null - 2>&1 | grep -oE "(mean|max)_volume: [-0-9.]+ dB" | tr '\n' ' ')"
 	fi
 	ERRS=$(grep -c "SCRIPT ERROR" "$LOG")
 	echo "TRAILER: $NAME rc=$RC frames=$N need=$NEED secs=$(( $(date +%s) - T0 )) script_errors=$ERRS"
@@ -78,4 +89,8 @@ for SPEC in "$@"; do
 	grep -m 8 -A3 -E "SCRIPT ERROR|^ERROR|Parse Error" "$LOG" | cut -c1-240
 	if [ "$N" -lt "$NEED" ] || [ "$ERRS" != 0 ]; then BAD=1; fi
 done
+if [ -n "$CUT" ]; then
+	THREADS=4 bash tools/trailer/cut.sh $OUT $OUT/captions $OUT/cut.mp4 || BAD=1
+	look_sheet $OUT/cut.mp4 $OUT/look/cut_%d.jpg 9 2>/dev/null || true
+fi
 [ "$BAD" = 0 ] && echo "TRAILER OK" || { echo "TRAILER BAD"; exit 1; }
