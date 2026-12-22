@@ -37,7 +37,7 @@ uniform int keyed_on = 0;
 uniform vec3 keys[6];
 uniform float key_exact = 1.0;      // 1: exact colour match (>= 1x zoom); 0: chroma + luma window (below 1x)
 // Precomputed by grade.gd set_keys(): each key's chroma (k / luma) and luma, and the brightest-channel floor under
-// which no key can match in either mode (a pixel below it skips the key loop: most of the screen at night).
+// which no key can match in either mode.
 uniform vec3 key_ch[6];
 uniform float key_l[6];
 uniform float key_floor_x = 0.0;    // exact mode
@@ -61,9 +61,15 @@ uniform vec4 fog_col : source_color = vec4(0.86, 0.88, 0.90, 1.0);
 uniform vec2 edge_dir = vec2(0.0);  // screen direction of the edge a storm is coming from (unit)
 uniform float edge_amt = 0.0;       // 0..1 how much haze builds on that edge
 varying vec2 v_px;
+varying flat vec2 win_dir[8];
 
 void vertex() {
 	v_px = VERTEX;
+	// Keep the original angle rounding for nearest screen taps.
+	for (int k = 0; k < 8; k++) {
+		float ang = float(k) * 0.785398;
+		win_dir[k] = vec2(cos(ang), sin(ang));
+	}
 }
 
 // 0..1: how much a raw world colour looks like lit window glass (FIRE[2..4], any brightness >= ~0.4).
@@ -74,40 +80,37 @@ float glass(vec3 c) {
 	return (1.0 - smoothstep(win_tol * 0.6, win_tol, d)) * smoothstep(0.30, 0.55, c.r);
 }
 
+// Each split clears the full match radius of both sides (test_key_mask.gd).
+// KEYED order: glass, highlight, neon, bright neon, grow light, beacon.
+int rgb_key(vec3 c) {
+	return c.g < 0.68 ? (c.g < 0.49 ? 5 : 4) :
+		(c.g < 0.85 ? 0 : (c.r < 0.60 ? 2 : (c.r < 0.91 ? 3 : 1)));
+}
+
+int chroma_key(vec3 c) {
+	return c.b < 0.726 ? (c.r < 1.46 ? 0 : 5) :
+		(c.b < 0.93 ? 1 : (c.r < 0.68 ? 2 : (c.r < 1.12 ? 3 : 4)));
+}
+
 // 0..1: how much c is one of the KEYED colours; kc = that key.
-float keyed(vec3 c, out vec3 kc) {
+float keyed(vec3 c, float lc, out vec3 kc) {
 	kc = vec3(0.0);
 	float mx = max(c.r, max(c.g, c.b));
 	if (key_exact > 0.5) {
 		if (mx < key_floor_x) {
 			return 0.0;
 		}
-		for (int i = 0; i < 6; i++) {
-			if (distance(c, keys[i]) < 0.025) {
-				kc = keys[i];
-				return 1.0;
-			}
-		}
-		return 0.0;
+		kc = keys[rgb_key(c)];
+		return distance(c, kc) < 0.025 ? 1.0 : 0.0;
 	}
 	if (mx < key_floor_s) {
 		return 0.0;
 	}
-	float lc = dot(c, vec3(0.299, 0.587, 0.114));
 	vec3 cc = c / max(lc, 0.05);
-	float best = 0.0;
-	for (int i = 0; i < 6; i++) {
-		float dl = abs(lc - key_l[i]);
-		if (dl >= 0.18) {
-			continue;
-		}
-		float m = (1.0 - smoothstep(0.05, 0.09, distance(cc, key_ch[i]))) * (1.0 - smoothstep(0.10, 0.18, dl));
-		if (m > best) {
-			best = m;
-			kc = keys[i];
-		}
-	}
-	return best;
+	int i = chroma_key(cc);
+	kc = keys[i];
+	float dl = abs(lc - key_l[i]);
+	return (1.0 - smoothstep(0.05, 0.09, distance(cc, key_ch[i]))) * (1.0 - smoothstep(0.10, 0.18, dl));
 }
 
 float hash(vec2 p) {
@@ -204,7 +207,8 @@ void fragment() {
 	lit = clamp(lit, 0.0, 1.0);
 	float emis = 0.0;
 	float halo = 0.0;
-	if (window_count > 0 && v_px.x >= win_bounds.x && v_px.y >= win_bounds.y && v_px.x < win_bounds.z && v_px.y < win_bounds.w) {
+	bool glow = dark >= 0.006;
+	if (glow && window_count > 0 && v_px.x >= win_bounds.x && v_px.y >= win_bounds.y && v_px.x < win_bounds.z && v_px.y < win_bounds.w) {
 		float reach = 4.0 * win_px;
 		for (int i = 0; i < 24; i++) {
 			if (i >= window_count) break;
@@ -215,9 +219,8 @@ void fragment() {
 					// soft glow spilling round the glass: 8 taps at 2 and 4 art px
 					float n = 0.0;
 					for (int k = 0; k < 8; k++) {
-						float ang = float(k) * 0.785398;
 						float r = (k % 2 == 0 ? 2.0 : 4.0) * win_px;
-						vec2 o = vec2(cos(ang), sin(ang)) * r;
+						vec2 o = win_dir[k] * r;
 						n += glass(texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb) * (k % 2 == 0 ? 1.0 : 0.6);
 					}
 					halo = clamp(n / 4.0, 0.0, 1.0);
@@ -228,10 +231,13 @@ void fragment() {
 	}
 	float kem = 0.0;
 	vec3 khalo = vec3(0.0);
-	float kz = keyed_on > 0 ? textureLod(key_mask, (v_px - key_org) * key_inv, 0.0).r : 0.0;
+	float kz = 0.0;
+	if (glow && keyed_on > 0) {
+		kz = textureLod(key_mask, (v_px - key_org) * key_inv, 0.0).r;
+	}
 	if (kz > 0.25) {
 		vec3 kc;
-		kem = kz > 0.75 ? keyed(c, kc) : 0.0;
+		kem = kz > 0.75 ? keyed(c, l, kc) : 0.0;
 		// below 0.5x the halo's reach (2 art px) is under one screen px: the mip-blended pixel is its own glow, skip the taps
 		if (kem < 0.5 && win_px >= 0.5) {
 			float r = 2.0 * win_px;
@@ -242,7 +248,8 @@ void fragment() {
 					continue;
 				}
 				vec3 nk;
-				float m = keyed(texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb, nk);
+				vec3 tap = texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb;
+				float m = keyed(tap, dot(tap, vec3(0.299, 0.587, 0.114)), nk);
 				n += m;
 				khalo += nk * m;
 			}
@@ -250,12 +257,6 @@ void fragment() {
 		}
 	}
 	// night: darker, bluer, less saturated; lights cut through the dark; window glass glows through it
-	if (dark < 0.006) {   // wave-b: the day side of a view the dusk line crosses (sun_edge): nothing glows there
-		emis = 0.0;
-		halo = 0.0;
-		kem = 0.0;
-		khalo = vec3(0.0);
-	}
 	float dk = dark * (1.0 - 0.92 * lit) * (1.0 - max(emis, kem)) * (1.0 - 0.45 * max(halo, length(khalo) * 0.6));
 	float gl = dot(g, vec3(0.299, 0.587, 0.114));
 	vec3 night = mix(vec3(gl), g, 0.5) * night_col.rgb * 1.25;

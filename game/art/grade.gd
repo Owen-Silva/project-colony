@@ -13,6 +13,12 @@ var warmth := 1.0
 var keyed_on := false        # v0.2.4 LV-E: light the level art's KEYED colours at night (a caller with level sprites sets it)
 var _lights: Array = []      # [Node2D, radius world px, strength, flicker]
 var _t := 0.0
+var _last_time := NAN
+var _last_keyed := false
+var _last_zoom := NAN
+var _last_warmth := NAN
+var _last_size := Vector2(-1, -1)
+var _last_count := -1
 
 ## v0.2.4 LV-E: the KEYED colours and what grade.gdshader's keyed() precomputes from them (shared with
 ## night_overlay.gd). The floors are proofs, not tuning: exact mode needs every channel within 0.025 of a key, so the
@@ -46,6 +52,7 @@ func _ready() -> void:
 	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	mat = ShaderMaterial.new()
 	mat.shader = load("res://game/art/grade.gdshader")
+	mat.set_shader_parameter("light_col", P.GLOW)
 	set_keys(mat)                      # v0.2.4 LV-E: KEYED colours (level art) glow at night once keyed_on is set
 	rect.material = mat
 	add_child(rect)
@@ -76,20 +83,30 @@ static func curve(t: float) -> Array:
 
 func _process(delta: float) -> void:
 	_t += delta
-	var c := curve(day_time)
-	var tint: Color = c[0]
-	var dark: float = c[1]
+	if day_time != _last_time or keyed_on != _last_keyed:
+		_last_time = day_time
+		_last_keyed = keyed_on
+		var c := curve(day_time)
+		var tint: Color = c[0]
+		var dark: float = c[1]
+		mat.set_shader_parameter("tint", tint.lerp(Color.WHITE, 0.55 if dark < 0.3 else 0.0))
+		mat.set_shader_parameter("darkness", dark)
+		mat.set_shader_parameter("keyed_on", 1 if keyed_on and dark > 0.01 else 0)
 	var vs := get_viewport().get_visible_rect().size
-	mat.set_shader_parameter("tint", tint.lerp(Color.WHITE, 0.55 if dark < 0.3 else 0.0))
-	mat.set_shader_parameter("darkness", dark)
-	mat.set_shader_parameter("keyed_on", 1 if keyed_on and dark > 0.01 else 0)
-	mat.set_shader_parameter("key_exact", 1.0 if get_viewport().get_canvas_transform().get_scale().x >= 0.99 else 0.0)
-	mat.set_shader_parameter("win_px", get_viewport().get_canvas_transform().get_scale().x)
-	mat.set_shader_parameter("warmth", warmth)
-	mat.set_shader_parameter("view_size", vs)
-	mat.set_shader_parameter("light_col", P.GLOW)
 	var ct := get_viewport().get_canvas_transform()
 	var zoom := ct.get_scale().x
+	if zoom != _last_zoom:
+		_last_zoom = zoom
+		mat.set_shader_parameter("key_exact", 1.0 if zoom >= 0.99 else 0.0)
+		mat.set_shader_parameter("win_px", zoom)
+	if warmth != _last_warmth:
+		_last_warmth = warmth
+		mat.set_shader_parameter("warmth", warmth)
+	if vs != _last_size:
+		_last_size = vs
+		mat.set_shader_parameter("view_size", vs)
+	if _lights.is_empty() and _last_count == 0:
+		return
 	var arr := PackedVector4Array()
 	var i := 0
 	for L in _lights:
@@ -105,7 +122,9 @@ func _process(delta: float) -> void:
 		i += 1
 		if i >= MAX_LIGHTS:
 			break
-	while arr.size() < MAX_LIGHTS:
-		arr.append(Vector4.ZERO)
-	mat.set_shader_parameter("lights", arr)
-	mat.set_shader_parameter("light_count", i)
+	if i > 0:
+		arr.resize(MAX_LIGHTS)
+		mat.set_shader_parameter("lights", arr)
+	if i != _last_count:
+		_last_count = i
+		mat.set_shader_parameter("light_count", i)

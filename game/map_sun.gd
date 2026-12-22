@@ -30,6 +30,8 @@ const WX_COLS := {            # kind -> wash colour (alpha = base + per level)
 
 var _sun: ColorRect
 var _mat: ShaderMaterial
+var _t0 := NAN
+var _span := NAN
 var _wx: Control
 var _wx_img: Image
 var _wx_key := []                  # sim, table stamp and bytes of the last bake
@@ -37,6 +39,7 @@ var _wx_tex: ImageTexture
 var _wx_t := 0.0
 var _wx_rect := Rect2()       # the world (0, 0) .. (WORLD_W, WORLD_H) in screen px, before the east-west repeats
 var _wx_w := 0.0              # the world's width in screen px
+var _wx_size := Vector2.ZERO
 static var _lut: ImageTexture # baked once (it depends only on the day curves)
 
 func _ready() -> void:
@@ -84,8 +87,14 @@ func update(sim, cx: float, cy: float, ppt: float, sz: Vector2, delta: float) ->
 	var sun_on: bool = sim != null and sim.get("sun_on") == true and ppt > 0.0
 	_sun.visible = sun_on
 	if sun_on:
-		_mat.set_shader_parameter(&"t0", phase_at(sim, cx - sz.x * 0.5 / ppt))
-		_mat.set_shader_parameter(&"span", sz.x / ppt / Defs.WORLD_W)
+		var t0 := phase_at(sim, cx - sz.x * 0.5 / ppt)
+		var span := sz.x / ppt / Defs.WORLD_W
+		if t0 != _t0:
+			_t0 = t0
+			_mat.set_shader_parameter(&"t0", t0)
+		if span != _span:
+			_span = span
+			_mat.set_shader_parameter(&"span", span)
 	var wx_on: bool = sim != null and ppt > 0.0 and WeatherView.weather_on(sim)
 	_wx.visible = wx_on
 	if not wx_on:
@@ -95,9 +104,13 @@ func update(sim, cx: float, cy: float, ppt: float, sz: Vector2, delta: float) ->
 	if _wx_tex == null or _wx_t <= 0.0:
 		_wx_t = WX_EVERY
 		bake_wx(sim)
-	_wx_rect = Rect2(Vector2(sz.x * 0.5 - cx * ppt, sz.y * 0.5 - cy * ppt), Vector2(Defs.WORLD_W, Defs.WORLD_H) * ppt)
-	_wx_w = Defs.WORLD_W * ppt
-	_wx.queue_redraw()
+	var rect := Rect2(Vector2(sz.x * 0.5 - cx * ppt, sz.y * 0.5 - cy * ppt), Vector2(Defs.WORLD_W, Defs.WORLD_H) * ppt)
+	var w := Defs.WORLD_W * ppt
+	if rect != _wx_rect or w != _wx_w or sz != _wx_size:
+		_wx_rect = rect
+		_wx_w = w
+		_wx_size = sz
+		_wx.queue_redraw()
 
 ## The env table as an 80 x 40 RGBA image (cleared cells transparent), filtered LINEAR when drawn: soft washes.
 ## One read of Weather.table(sim) (row-major WX_W x WX_H, each byte kind | level << 3 | dir << 5; empty = weather off).
