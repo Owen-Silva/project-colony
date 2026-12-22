@@ -8,16 +8,18 @@ const CAMP := [["campfire", 2, -1], ["shelter", -5, -4], ["storage", 3, -5], ["s
 var town
 var tpf := 180
 var last := 0
+var slow := 0                    # the last frames run slower: the town goes into the dusk with its windows lit
 var _street := 0
 var _site := 0
 var _at: Vector2
 
 func setup() -> void:
 	frames = int(arg("frames", 300))
-	tpf = int(arg("tpf", 274))
+	tpf = int(arg("tpf", 252))
 	main.prefs.citizens = false
 	land(int(arg("seed", 4242)), {"world_type": "sandbox", "sandbox_start": "empty", "instant_build": false})
-	last = frames - int(arg("tail", 6))            # the town is up a little before the end
+	slow = int(arg("slow", 60))
+	last = frames - slow - int(arg("tail", 6))     # the town is up a little before the end
 	town = Town.new(sim, col.home, int(arg("plan", 7)))
 	town.plan(int(arg("streets", 99)))
 	field(Rect2i(col.home - Vector2i(30, 18), Vector2i(60, 36)), float(arg("thin", 0.5)))
@@ -32,7 +34,7 @@ func setup() -> void:
 	for q in [[-29, -16, -11, 16], [12, -16, 26, 16]]:      # idle hands go to the woods
 		work_area("chop", col.home + Vector2i(q[0], q[1]), col.home + Vector2i(q[2], q[3]))
 	run(int(arg("pre", 260)))
-	sim.day_time = int(Defs.DAY_TICKS * float(arg("day", 0.125)))
+	sim.day_time = int(Defs.DAY_TICKS * float(arg("day", 0.03)))
 	_at = Vector2(col.home) + Vector2(float(arg("dx", 0)), float(arg("dy", 0)))
 	look(_at, float(arg("zoom", 1)))
 
@@ -54,10 +56,11 @@ func frame(i: int) -> void:
 	if i % 20 == 0 and t > 0.6:            # hands build first, the workshops fill up later
 		town.staff()
 	calm_sky()
-	for k in tpf - 1:
+	var left := float(frames - i) / float(slow + 1)
+	for k in (tpf if left >= 1.0 else maxi(int(tpf * left * left), int(arg("crawl", 12)))) - 1:
 		sim.step()
 	sim.events.clear()
 	if i % 50 == 0 or i == frames - 1:
-		note("frame %d tick %d people %d buildings %d (unfinished %d)" % [i, sim.tick, col.agents.size(),
+		note("frame %d day %.3f tick %d people %d buildings %d (unfinished %d)" % [i, float(sim.day_time) / Defs.DAY_TICKS, sim.tick, col.agents.size(),
 			col.buildings.size(), col.buildings.filter(func(b): return not b.done).size()])
 	look(_at, main.zoom)
