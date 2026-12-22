@@ -26,6 +26,9 @@ const R = Defs.Res
 
 const SEED := 727272
 const CARDS := ["naval_yards", "shipbuilding_heavy", "radar_aa"]
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const CREW := 24                 # works crew the player hires: six huts take 12, the rest keep the public jobs going
+const STORES := 8                # finished storages, so the research goods always have room
 const MAX_TICKS := 120000        # a card not researched after this many sim ticks (over an hour of play) is a FAIL
 
 class Errs extends Logger:
@@ -112,6 +115,28 @@ func _supply() -> void:
 			OP._room(c, g[0], short)
 			c.deposit_goods(g[0], short)
 
+## A works crew as a player sets it (Government -> crew places), filled with housed grown-ups who have no job.
+func _hire() -> void:
+	if c.cit == null:
+		return
+	c.cit.gov.crew_slots = maxi(int(c.cit.gov.crew_slots), CREW)
+	var n: int = c.cit.crew_ids().size()
+	for a in c.agents:
+		if n >= CREW:
+			return
+		if int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0 and int(a.b) == 0 and not c.cit.crew_ids().has(int(a.id)):
+			c.cit.set_job(int(a.id), DC.Job.CREW, 0)
+			n += 1
+
+## Why research stands still, for a FAIL row.
+func _hut_state() -> String:
+	var o := "planks %d cloth %d room %d crew %d/%d" % [c.stock[R.PLANKS], c.stock[R.CLOTH], c.room_for(R.PLANKS),
+		c.cit.crew_ids().size() if c.cit != null else -1, int(c.cit.gov.crew_slots) if c.cit != null else -1]
+	for b in c.buildings:
+		if String(b.kind) == "research_hut":
+			o += " | hut %d workers %d %s" % [int(b.id), int(b.workers), c.cit.host.pub_staff_why(int(b.id)) if c.cit != null else ""]
+	return o
+
 func build_world() -> bool:
 	var was: bool = Sim.citizens_new_worlds
 	Sim.citizens_new_worlds = cits
@@ -135,6 +160,13 @@ func build_world() -> bool:
 			continue
 		var hid := OP._done(c, "research_hut", h.x + off.x, h.y + off.y)
 		huts += 1 if hid > 0 else 0
+	var stores := 0
+	for off: Vector2i in Colony._rings(18):
+		if stores >= STORES:
+			break
+		if Defs.tile_dist(Vector2i.ZERO, off) < 5 or c.placement_error("storage", h.x + off.x, h.y + off.y) != "":
+			continue
+		stores += 1 if OP._done(c, "storage", h.x + off.x, h.y + off.y) > 0 else 0
 	c.add_colonists(40)
 	NC._stock_arms(c)
 	NC._home_fuel(c, 80)
@@ -228,11 +260,12 @@ func research(id: String) -> bool:
 	while not c.tech.unlocked(id) and int(s.tick) - t0 < MAX_TICKS:
 		if (int(s.tick) - t0) % 300 == 0:
 			_supply()
+			_hire()
 		s.step()
 		if (int(s.tick) - t0) % 900 == 0:
 			await process_frame
-	return ok("research", "the huts finish %s in the sim" % id, c.tech.unlocked(id), "%d ticks (%.1f min of play), progress %d of %d" % [
-		int(s.tick) - t0, (int(s.tick) - t0) / 1800.0, c.tech.progress(id), c.tech.cost(id)])
+	return ok("research", "the huts finish %s in the sim" % id, c.tech.unlocked(id), "%d ticks (%.1f min of play), progress %d of %d; %s" % [
+		int(s.tick) - t0, (int(s.tick) - t0) / 1800.0, c.tech.progress(id), c.tech.cost(id), _hut_state()])
 
 # --- Recruit ------------------------------------------------------------------------------------------------------
 
@@ -318,10 +351,14 @@ func place(kind: String, near: Vector2i) -> void:
 	await settle()
 	if not ok("build", "%s: a click on the row starts placing it" % kind, main.army_overlay.placing() == kind, main.army_overlay.placing()):
 		return
+	main.map_view.center_on(near.x + 0.5, near.y + 0.5)    # framing only
+	await settle()
 	var at := Vector2i(-1, -1)
 	for off: Vector2i in Colony._rings(14):
 		var p := Vector2i(posmod(near.x + off.x, Defs.WORLD_W), near.y + off.y)
 		if s._wall_tile_why(c, p.x, p.y) != "" or main.building_at(p) != 0 or c.is_road(p.x, p.y):
+			continue
+		if kind == "coastal_gun" and not s.shore_tile(p.x, p.y):
 			continue
 		if qa.world_point(p, 70.0) == null:
 			continue
@@ -376,7 +413,7 @@ func _run() -> void:
 	await qa.tap(KEY_ESCAPE)
 	await settle()
 	for kind in ["coastal_gun", "aa_gun", "radar_post"]:
-		await place(kind, h + Vector2i(4, 3))
+		await place(kind, h + (Vector2i(18, 17) if kind == "coastal_gun" else Vector2i(4, 3)))
 	_finish()
 
 func _finish() -> void:
