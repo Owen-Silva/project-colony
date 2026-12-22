@@ -37,6 +37,11 @@ class TimedArmy extends "res://sim/army/army.gd":
 		var t0 := Time.get_ticks_usec()
 		super(s)
 		acc_us += Time.get_ticks_usec() - t0
+	var died := {}   # "cause by faction" -> men
+	func _die(u: int, by: int, cause: String) -> void:
+		var k := "%s by %d" % [cause, faction[by] if by >= 0 else -1]
+		died[k] = int(died.get(k, 0)) + 1
+		super(u, by, cause)
 
 var AS = null
 var _errors := 0
@@ -64,6 +69,9 @@ func _init() -> void:
 	var over: PackedStringArray = []
 	var worst_tick := 0
 	var worst_army := 0
+	if opts.has("host"):   # war-l1: --host = only the civ host step
+		_host(ticks, colony)
+		return
 	for r in rungs:
 		var res := _rung(r.strip_edges(), ticks, warm, colony)
 		if res.is_empty():
@@ -93,6 +101,122 @@ func _opts() -> Dictionary:
 		out[kv[0]] = kv[1] if kv.size() > 1 else "1"
 	return out
 
+## The 60-person colony of every rung, warmed, with the timed army.
+func _town(ta, colony: String):
+	var s = Sim.new()
+	s.new_game(77)
+	var c = s.colony
+	if colony != "bare":
+		for k in ["storage", "storage", "farm", "farm", "farm", "farm", "forager"]:
+			_place(c, k)
+		for i in 10:
+			_place(c, "house")
+		c.add_colonists(55)
+		for b in c.buildings:
+			if b.done and int(Defs.bdef(b.kind).get("cap", 0)) > 0:
+				c.set_workers(b.id, int(Defs.bdef(b.kind).cap))
+	# the timed army in place of the Sim's own (as Sim._reset_survival binds it)
+	ta.attach(s)
+	ta.sim = null
+	s.army = ta
+	for i in COLONY_WARM:
+		s.step()
+	return s
+
+## --host (war-l1): 60 soldiers of a civ at the town against the same 60 as bandits (same kinds, places and orders), five
+## times each in turn, plus civ_war's own pass with ten hosts on the road. "CIVHOST" lines; judge the ratio.
+func _host(ticks: int, colony: String) -> void:
+	var best := [1 << 60, 1 << 60]
+	var ends := [0, 0]   # soldiers still on the field: the two runs compare only while both hosts stay
+	for round_ in 5:
+		for civ in 2:
+			var ta := TimedArmy.new()
+			var s = _town(ta, colony)
+			s.tick = 6 * Defs.DAY_TICKS
+			var cid: int = s.civs.civ_ids()[0]
+			var cw = s.civ_war
+			s.diplo = load("res://sim/civs/diplo.gd").new()
+			s.players[0].trade.meet(s, cid, "bench")
+			s.raids._next_event = 1 << 50
+			s.diplo.opened = 1
+			var w: Array = s.diplo._row(s, cid, 0)
+			w[1] = 100
+			w[5] = 1
+			s.diplo._after(s, s.tick)
+			s.civs.life.civ[cid].ad = 900000
+			s.civs.life.civ[cid].goods = 900000
+			s.civs.life.civ[cid].food = 60000000   # (a hungry civ calls its host home)
+			s.civs.life.civ[cid].short = 0
+			var h: Vector2i = s.colony.home
+			var r := {}
+			for k in cw.K_INT:
+				r[k] = 0
+			for k in cw.K_ARR:
+				r[k] = []
+			r.cid = cid
+			r.soldiers = s.civs.life.soldiers_out(cid, 60, 2)
+			r.kinds = cw._kinds(1, 60)
+			r.tx = h.x
+			r.ty = h.y
+			r.ex = posmod(h.x + 40, Defs.WORLD_W)
+			r.ey = h.y
+			cw._arrive(s, r, s.tick)
+			if civ == 1:
+				r.tx = posmod(h.x + Defs.WORLD_W / 2, Defs.WORLD_W)   # (never "at the town": it must not rob and leave mid-run)
+				cw.rows[cid] = r
+			else:   # the same people as bandits
+				var men: Array = []   # (spawned anew: the spatial index keeps the faction a row was born with)
+				for u in ta.n:
+					if ta.is_live(u) and ta.faction[u] == 3 + cid:
+						men.append([ta.kind[u], ta.x[u], ta.y[u], r.squads.find(ta.squad[u])])
+						ta.kill(u)
+				var bs: Array = []
+				for sq in r.squads:
+					bs.append(ta.squads.create(1))
+					ta.squads.stance[bs.back()] = 2
+				for m in men:
+					ta.ammomax[ta.spawn(m[0], 1, m[1], m[2], bs[m[3]])] = 0
+				for sq in bs:
+					ta.set_order(sq, 1, h.x, h.y)
+				ta.died.clear()
+			for i in 30:
+				s.step()
+			var t0 := Time.get_ticks_usec()
+			for i in ticks:
+				s.step()
+			var us := (Time.get_ticks_usec() - t0) / maxi(1, ticks)
+			best[civ] = mini(best[civ], us)
+			ends[civ] = ta.live
+			if round_ == 0:
+				var sts := {}
+				var facs := {}
+				for u in ta.n:
+					sts[ta.state[u]] = int(sts.get(ta.state[u], 0)) + 1
+					facs[ta.faction[u]] = int(facs.get(ta.faction[u], 0)) + 1
+				print("CIVHOST field army_us=%d hot=%d warm=%d states=%s factions=%s died=%s lead=%d,%d home=%d,%d" % [ta.acc_us / maxi(1, ticks),
+					ta.n_hot, ta.n_warm, sts, facs, ta.died, ta.x[0] / 256, ta.y[0] / 256, h.x, h.y])
+			if civ == 1 and round_ == 0:
+				var i: Dictionary = cw.host_info(cid)
+				print("CIVHOST host state=%d soldiers=%d lost=%d hungry=%d war=%d news=%s" % [i.state, i.soldiers, i.lost,
+					s.civs.life.civ[cid].short, w[5], s.players[0].trade.news.slice(-3).map(func(e): return e.text)])
+			print("CIVHOST round=%d %s units=60 live_end=%d tick_mean=%dus" % [round_, "civ" if civ == 1 else "bandits", ta.live, us])
+			if round_ == 0 and civ == 1:   # ten hosts on the road
+				for k in 10:
+					var q: Dictionary = r.duplicate(true)
+					q.cid = s.civs.civ_ids()[k % s.civs.civ_ids().size()]
+					q.state = 2
+					q.arrive_tick = 1 << 50
+					cw.rows[int(q.cid)] = q
+					s.diplo._row(s, int(q.cid), 0)[5] = 1
+				var t1 := Time.get_ticks_usec()
+				for i in 1000:
+					cw.step(s)
+				print("CIVHOST road hosts=%d pass=%.1fus (every 30 ticks)" % [cw.rows.size(), (Time.get_ticks_usec() - t1) / 1000.0])
+	if absi(ends[0] - ends[1]) > 6 or ends[1] == 0:
+		print("CIVHOST BAD: %d bandits and %d soldiers left, not the same fight" % ends)
+	print("CIVHOST SUMMARY bandits=%dus civ=%dus ratio=%.3f" % [best[0], best[1], float(best[1]) / maxi(1, best[0])])
+	quit(0)
+
 ## "none" -> [0, 0]; "400" -> [1, 400]; "3x400" -> [3, 400] (fights, units per fight).
 func _parse(r: String) -> PackedInt32Array:
 	if r == "none":
@@ -107,25 +231,9 @@ func _rung(r: String, ticks: int, warm: int, colony: String) -> Dictionary:
 	var fights := fu[0]
 	var per := fu[1]
 	var t_build := Time.get_ticks_msec()
-	var s = Sim.new()
-	s.new_game(77)
-	var c = s.colony
-	if colony != "bare":
-		for k in ["storage", "storage", "farm", "farm", "farm", "farm", "forager"]:
-			_place(c, k)
-		for i in 10:
-			_place(c, "house")
-		c.add_colonists(55)
-		for b in c.buildings:
-			if b.done and int(Defs.bdef(b.kind).get("cap", 0)) > 0:
-				c.set_workers(b.id, int(Defs.bdef(b.kind).cap))
-	# the timed army in place of the Sim's own (as Sim._reset_survival binds it)
 	var ta := TimedArmy.new()
-	ta.attach(s)
-	ta.sim = null
-	s.army = ta
-	for i in COLONY_WARM:
-		s.step()
+	var s = _town(ta, colony)
+	var c = s.colony
 	# fights: arenas, then the spawn + focus commands through the Sim's queue
 	var plan: Array = []    # per squad, in command order: [fight, side, target tile x, target tile y]
 	var centers: Array = []
