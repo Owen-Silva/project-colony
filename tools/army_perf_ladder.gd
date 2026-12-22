@@ -165,10 +165,20 @@ func _host(ticks: int, colony: String) -> void:
 				r.tx = posmod(h.x + Defs.WORLD_W / 2, Defs.WORLD_W)   # (never "at the town": it must not rob and leave mid-run)
 				cw.rows[cid] = r
 			else:   # the same people as bandits
-				for sq in r.squads:
-					ta.squads.faction[sq] = 1
+				var men: Array = []   # (spawned anew: the spatial index keeps the faction a row was born with)
 				for u in ta.n:
-					ta.faction[u] = 1
+					if ta.is_live(u) and ta.faction[u] == 3 + cid:
+						men.append([ta.kind[u], ta.x[u], ta.y[u], r.squads.find(ta.squad[u])])
+						ta.kill(u)
+				var bs: Array = []
+				for sq in r.squads:
+					bs.append(ta.squads.create(1))
+					ta.squads.stance[bs.back()] = 2
+				for m in men:
+					ta.ammomax[ta.spawn(m[0], 1, m[1], m[2], bs[m[3]])] = 0
+				for sq in bs:
+					ta.set_order(sq, 1, h.x, h.y)
+				ta.died.clear()
 			for i in 30:
 				s.step()
 			var t0 := Time.get_ticks_usec()
