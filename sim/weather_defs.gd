@@ -39,7 +39,10 @@ const SALT := 0x5EA7E7                          # mixed into the world seed
 ## (2.5 epochs) 110 alive needs ~22 % (8 % gives ~40). Tuned for ~110: 200 cells x 22 % x 2.5 = 110.
 const P_SPAWN_PERMIL := 220
 const SUMMER_SPAWN_PCT := 125                   # summer: storm frequency +25 % (season at the spawn cell)
-const RADIUS := [120, 260]                      # tiles
+## A storm hurts whoever is caught outside on Hard, so how long one stands over a home is what kills a colony. Measured
+## (lane sun-l7, tools/wx_balance.gd, Hard, 20 days, 30 landings): radius 120-260 at 1..6 t/s wiped 2 colonies that live
+## without weather; 120-180 at 4..7 t/s wiped none.
+const RADIUS := [120, 180]                      # tiles
 const LIFE := [30 * 360, 30 * 840]              # 6..14 min
 const LEVELS := 3                               # level 1 (light) .. 3 (heavy)
 const LOOKBACK := 3                             # epochs back a storm can still be alive (14 min < 3.5 epochs)
@@ -58,11 +61,11 @@ const AUTUMN_FOG_PERMIL := 150
 
 # --- wind belts (plan 3a), SUB per tick (1 tile/s = 256 / 30 = 8.5 SUB per tick) ---
 const TROPIC_BAND := Defs.WORLD_H / 6           # |y - H/2| < this: tropics (westward)
-const POLAR_BAND := Defs.WORLD_H / 3            # |y - H/2| >= this: polar third (weak eastward)
-const TROPIC_VX := [-43, -26]                   # westward 3..5 t/s
-const MID_VX := [26, 51]                        # eastward 3..6 t/s ...
+const POLAR_BAND := Defs.WORLD_H / 3            # |y - H/2| >= this: polar third (slower eastward)
+const TROPIC_VX := [-60, -43]                   # westward 5..7 t/s
+const MID_VX := [43, 60]                        # eastward 5..7 t/s ...
 const MID_VY := [-9, 9]                         # ... plus a slow north/south part (up to 1 t/s)
-const POLAR_VX := [9, 17]                       # weak eastward 1..2 t/s
+const POLAR_VX := [34, 51]                      # slower eastward 4..6 t/s
 
 # --- env table (plan 3a) ---
 const TAB_CELL_SHIFT := 8                       # 256 x 256 tiles per cell
