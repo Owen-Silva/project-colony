@@ -284,6 +284,7 @@ func _run() -> void:
 	await _shot("column_rain")
 	_dry()
 	_perf(h)
+	await _frames(h)
 	# at home while they come: the arrow at the edge of the screen
 	_hero_to(s.colony.home.x, s.colony.home.y, 2)
 	await _wait(3.0)
@@ -364,3 +365,37 @@ func _perf(h: Dictionary) -> void:
 			best[k] = minf(best[k], (Time.get_ticks_usec() - t0) / 300.0)
 	s.civ_war.rows = rows
 	print("WARVIEW COST %d soldiers on the road: %.1f us a frame, nobody: %.1f us, the alarm's words and ring %d us" % [int(h.soldiers), best[1], best[0], v.cue_usec])
+
+## The whole frame (wall time from one frame to the next, drawing included) with the host on the road and with nobody:
+## same camera, the sim held still, short blocks turn and turn about so a slow spell of the machine hits both.
+func _frames(h: Dictionary) -> void:
+	await _size(SIZES[0])
+	var rows: Dictionary = s.civ_war.rows
+	var cap := Engine.max_fps
+	Engine.max_fps = 0
+	s.paused = true
+	var ms: Array = [[], []]
+	var figs := [0, 0]
+	for rep in 12:
+		for side in 2:
+			var k := (side + rep) % 2
+			s.civ_war.rows = rows if k == 1 else {}
+			for i in 4:
+				await process_frame
+			for i in 30:
+				var t0 := Time.get_ticks_usec()
+				await process_frame
+				ms[k].append((Time.get_ticks_usec() - t0) / 1000.0)
+			figs[k] = main.army_view._fign
+	s.paused = false
+	s.civ_war.rows = rows
+	Engine.max_fps = cap
+	var out := []
+	for k in 2:
+		ms[k].sort()
+		var sum := 0.0
+		for x: float in ms[k]:
+			sum += x
+		out.append([ms[k][ms[k].size() / 2], sum / ms[k].size()])
+	print("WARVIEW FRAME %d soldiers on the road (%d figures): median %.2f ms, mean %.2f ms; nobody (%d figures): median %.2f ms, mean %.2f ms; ratio median %.4f, mean %.4f (%d frames each)" % [
+		int(h.soldiers), figs[1], out[1][0], out[1][1], figs[0], out[0][0], out[0][1], out[1][0] / out[0][0], out[1][1] / out[0][1], ms[0].size()])
