@@ -36,6 +36,15 @@ const ART = preload("res://game/art/army_art.gd")
 const MeView = preload("res://game/me_view.gd")
 const CivHosts = preload("res://game/civ_hosts.gd")   # war-l2: a civ's soldiers on their way to a player (read only)
 const CivWar = preload("res://sim/civs/civ_war.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const LettersUI = preload("res://ui/letters/letters_ui.gd")   # hud_rects_of: what the HUD covers (read only)
+
+## war-l2: the alarm over the night's dark (as the name plates), under the HUD.
+class Cues extends Node2D:
+	var av
+	func _draw() -> void:
+		av._draw_cues(self)
 
 const TPX := Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -75,8 +84,7 @@ const BAR_OWN := Color(0.42, 0.86, 0.36)
 const BAR_LOW := Color(0.98, 0.78, 0.22)
 const BAR_FOE := Color(0.95, 0.22, 0.16)
 const RAID_RED := Color(0.96, 0.20, 0.14)
-const CUE_FS := 17                                # the words beside the arrow at the screen edge: read at a glance
-const CUE_TEXT := Color(1.0, 0.72, 0.62)          # RAID_RED is too dark for words over grass
+const CUE_TEXT := Color(1.0, 0.74, 0.64)          # the alarm's words: RAID_RED is too dark to read over grass
 const ARROW_COL := Color(0.30, 0.20, 0.12)
 const TRACER := Color(1.0, 0.92, 0.55)
 const ZAP_COL := Color(0.62, 0.86, 1.0)
@@ -291,7 +299,12 @@ var _c_sel := PackedColorArray()
 var _pennant := PackedVector2Array()
 var _tri := PackedVector2Array()
 var _chev := PackedVector2Array()
-var _font: Font = null
+var _cues: Cues = null             # war-l2: ring, chevrons, arrow and words of the alarm (made for the first party)
+var _cue_layer: CanvasLayer = null
+var _cue_hud: Array = []           # screen boxes (Rect2) the arrow and its words keep off: HUD, minimap, waypoint pins
+var _cue_taken := 0                # how many of them are the HUD's (the rest: this frame's own arrows)
+var _cue_scan := -1e9
+var cue_usec := 0                  # what the alarm's last drawing took (tools/qa/warview_qa.gd)
 
 func _ready() -> void:
 	_shadow = _ellipse(9.0, 3.5, 14)
@@ -319,7 +332,6 @@ func _ready() -> void:
 		_shots[i * SHOT_N + 6] = -1.0
 	_dwx.resize(MAX_DEAD); _dwy.resize(MAX_DEAD); _dt.resize(MAX_DEAD)
 	_dt.fill(-1.0)
-	_font = ThemeDB.fallback_font
 	_epoch = Time.get_ticks_msec()
 	_k_gun = ART.sprite_index("gun_turret")
 	_k_arc = ART.sprite_index("arc_turret")
@@ -566,11 +578,16 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 			if _mvis[i] != 0:
 				_mvis[i] = 0
 				RenderingServer.canvas_item_set_visible(_mci[i], false)
-	var drew: bool = _nbar > 0 or _nmark > 0 or _slive > 0 or _rn > 0 or _nbub > 0 or not _hosts.is_empty()
+	var drew: bool = _nbar > 0 or _nmark > 0 or _slive > 0 or _nbub > 0
 	if drew or _drew:
 		queue_redraw()
 	_drew = drew
-	_busy = drew or int(army.n) > 0 or _dlive > 0 or _pn > 0 or ncamp > 0 or nraid > 0 or nturret > 0 or ntrap > 0 or _trn > 0 \
+	var cue := _rn > 0
+	for h: Dictionary in _hosts:
+		cue = cue or h.st != CivWar.St.MUSTER
+	if cue or (_cue_layer != null and _cue_layer.visible):
+		_cue_show(cue)
+	_busy = drew or cue or int(army.n) > 0 or _dlive > 0 or _pn > 0 or ncamp > 0 or nraid > 0 or nturret > 0 or ntrap > 0 or _trn > 0 \
 		or _hsig != 0
 	last_usec = Time.get_ticks_usec() - t_us
 	worst_usec = maxi(worst_usec, last_usec)
@@ -2064,9 +2081,9 @@ func _host_column(h: Dictionary, ex, now: float, dk: float, torch: int) -> int:
 		var cart := i == n
 		var p := Vector2(h.hx, h.hy)
 		if cart:
-			p -= dir * (float((n + 1) / 2) * 15.0 + 22.0)
+			p -= dir * (float((n + 1) / 2) * 19.0 + 24.0)
 		else:
-			p += perp * (5.0 if i % 2 == 0 else -5.0) - dir * (float(i / 2) * 15.0 + float(i % 2) * 7.0)
+			p += perp * (7.0 if i % 2 == 0 else -7.0) - dir * (float(i / 2) * 19.0 + float(i % 2) * 9.0)
 		var seen: bool = ex == null or ex.is_live(int(floorf(p.x / TPX)), int(floorf(p.y / TPX)))
 		_march_fig(_fign, p, _k_cart if cart else h.kinds[i], side, seen, i, h.fac)
 		_fign += 1
@@ -2075,7 +2092,7 @@ func _host_column(h: Dictionary, ex, now: float, dk: float, torch: int) -> int:
 			torch = _torch(torch, lp + Vector2(7.0 * side, -24.0), dk, 1.0)
 			if lit < 2 and i % 8 == 0:
 				lit += 1
-				_torch_light(lp - dir * 20.0, 3.5, 0.7)
+				_torch_light(lp - dir * 20.0, 4.5, 0.9)
 	return torch
 
 ## A torch flame in the glow layer (over the night, as the ships' lamps), flickering. `at` = local px.
@@ -2244,70 +2261,139 @@ func _draw() -> void:
 		if foe:
 			draw_rect(Rect2(Vector2(2, 2), Vector2(3, 3)), Color(0.08, 0.05, 0.06))
 		draw_set_transform(Vector2.ZERO)
-	# raid cue: pulsing ring + chevrons at the party, an arrow at the screen edge when it is off screen
+
+# ---------------------------------------------------------------- the alarm (over the night, under the HUD)
+func _cue_show(on: bool) -> void:
+	if _cues == null:
+		_cue_layer = CanvasLayer.new()
+		_cue_layer.name = "ArmyAlarm"
+		_cue_layer.layer = 2
+		_cue_layer.follow_viewport_enabled = true
+		add_child(_cue_layer)
+		_cues = Cues.new()
+		_cues.av = self
+		_cue_layer.add_child(_cues)
+	on = on and is_visible_in_tree()                 # a CanvasLayer does not inherit the world's visibility
+	if _cue_layer.visible != on:
+		_cue_layer.visible = on
+	if on:
+		_cues.transform = get_global_transform()
+		_cues.queue_redraw()
+
+## A raid's party, or a civ's soldiers coming or here: a pulsing ring and chevrons, an arrow at the screen edge when it
+## is out of sight. A civ's soldiers going home = their name only.
+func _draw_cues(ci: CanvasItem) -> void:
+	var t_us := Time.get_ticks_usec()
+	if _ms - _cue_scan > 250.0:
+		_cue_scan = _ms
+		_cue_hud = LettersUI.hud_rects_of(main)
+		var mm = main.get("minimap") if main != null else null
+		if mm is Control and mm.is_visible_in_tree():
+			_cue_hud.append(mm.get_global_rect())
+		var hud = main.get("hud") if main != null else null
+		if hud != null and hud.has_method("session_line_avoid"):
+			_cue_hud.append_array(hud.session_line_avoid())
+		var wp = main.get("wp_markers") if main != null else null
+		if wp != null:
+			_cue_hud.append_array(wp.mark_rects())
+		_cue_taken = _cue_hud.size()
+	_cue_hud.resize(_cue_taken)
 	for r in _rn:
-		var b4 := r * RN
-		_cue(float(_raid[b4 + 10]), float(_raid[b4 + 11]), _raid[b4 + 13], _raid[b4 + 14], _raid[b4 + 9] == 1,
-			_raid[b4 + 12] == 1, _rlabel[r], 80.0)
-	for h: Dictionary in _hosts:           # war-l2: a civ's soldiers coming or here = the same alarm; going home = a plain name
+		var b := r * RN
+		_cue(ci, float(_raid[b + 10]), float(_raid[b + 11]), _raid[b + 13], _raid[b + 14], _raid[b + 9] == 1,
+			_raid[b + 12] == 1, _rlabel[r])
+	for h: Dictionary in _hosts:
 		if h.st == CivWar.St.MARCH or h.st == CivWar.St.HERE:
-			_cue(h.hx, h.hy, h.tx, h.ty, h.mine, h.seen, h.label, 240.0)
+			_cue(ci, h.hx, h.hy, h.tx, h.ty, h.mine, h.seen, h.label)
 		elif h.st == CivWar.St.HOME and h.seen:
-			var at := Vector2(_near_x(h.hx) - ox, h.hy - oy)
-			if at.x > _vx0 and at.x < _vx1 and at.y > _vy0 and at.y < _vy1:
-				_label(at + Vector2(0, -44.0), h.label, _tints[h.fac].lerp(Color.WHITE, 0.55), 1.0, 240.0)
+			var at := _cue_screen(h.hx, h.hy)
+			if Rect2(Vector2.ZERO, get_viewport_rect().size).has_point(at):
+				_cue_words(ci, _cue_box(at - Vector2(0.0, 44.0 / _upp), h.label), h.label, _tints[h.fac].lerp(Color.WHITE, 0.7))
+	cue_usec = Time.get_ticks_usec() - t_us
+
+func _cue_screen(wx: float, wy: float) -> Vector2:
+	return Vector2(_near_x(wx) - _cam_ux, wy - _cam_y) / _upp + get_viewport_rect().size * 0.5
+
+func _cue_local(scr: Vector2) -> Vector2:
+	return (scr - get_viewport_rect().size * 0.5) * _upp + Vector2(_cam_ux, _cam_y) - _origin
 
 ## The alarm for a party at (wx, wy) world px heading for tile (tx, ty): `mine` = it comes for me.
-func _cue(wx: float, wy: float, tx: int, ty: int, mine: bool, seen: bool, label: String, width: float) -> void:
-	var ox := _origin.x
-	var oy := _origin.y
-	var c0 := Vector2(_cam_ux - ox, _cam_y - oy)
-	var half := Vector2((_vx1 - _vx0 - VIEW_PAD * 2.0) * 0.5, (_vy1 - _vy0 - VIEW_PAD * 2.0 - 40.0) * 0.5)
+func _cue(ci: CanvasItem, wx: float, wy: float, tx: int, ty: int, mine: bool, seen: bool, label: String) -> void:
+	var view := get_viewport_rect().size
 	var pulse2 := 0.55 + 0.45 * sin(_ms * 0.008)
-	var hp4 := Vector2(_near_x(wx) - ox, wy - oy)
-	var tgt := Vector2(_near_x(float(tx * TPX + TPX / 2)) - ox, float(ty * TPX + TPX / 2) - oy)
-	var d := hp4 - c0
-	var inside := absf(d.x) < half.x and absf(d.y) < half.y
-	if inside and (mine or seen):
-		draw_arc(hp4, 22.0 + 4.0 * pulse2, 0.0, TAU, 28, Color(RAID_RED, 0.35 + 0.4 * pulse2), 2.0)
+	var scr := _cue_screen(wx, wy)
+	var shown := (mine or seen) and Rect2(Vector2.ZERO, view).has_point(scr)
+	if shown:
+		var hp4 := _cue_local(scr)
+		ci.draw_arc(hp4, 22.0 + 4.0 * pulse2, 0.0, TAU, 28, Color(RAID_RED, 0.35 + 0.4 * pulse2), 2.0)
 		if mine:
-			var dir := tgt - hp4
+			var dir := Vector2(_near_x(float(tx * TPX + TPX / 2)), float(ty * TPX + TPX / 2)) - _origin - hp4
 			if dir.length() < 8.0:
 				dir = Vector2.RIGHT
 			var ang := dir.angle()
 			for k2 in 3:
 				var q := hp4 + Vector2.from_angle(ang) * (34.0 + 16.0 * k2)
-				var aa := clampf(pulse2 - 0.25 * k2 + 0.3, 0.15, 1.0)
-				draw_set_transform(q, ang, Vector2.ONE)
-				draw_colored_polygon(_chev, Color(RAID_RED, aa))
-				draw_set_transform(Vector2.ZERO)
-		_label(hp4 + Vector2(0, -44.0), label, RAID_RED, 1.0, width)
+				ci.draw_set_transform(q, ang, Vector2.ONE)
+				ci.draw_colored_polygon(_chev, Color(RAID_RED, clampf(pulse2 - 0.25 * k2 + 0.3, 0.15, 1.0)))
+			ci.draw_set_transform(Vector2.ZERO)
+	if shown and _cue_free(Rect2(scr, Vector2.ZERO).grow(4.0)):
+		_cue_words(ci, _cue_box(scr - Vector2(0.0, 44.0 / _upp), label), label, CUE_TEXT)
 	elif mine:
-		var m := 30.0 * _upp
-		var hx := maxf(1.0, half.x - m)
-		var hy := maxf(1.0, half.y - m)
-		var s := minf(hx / maxf(absf(d.x), 0.001), hy / maxf(absf(d.y), 0.001))
-		var ep := c0 + d * s
-		var ang2 := d.angle()
-		draw_set_transform(ep, ang2, Vector2(_upp, _upp) * (1.6 + 0.25 * pulse2))
-		draw_colored_polygon(_tri, Color(0.08, 0.04, 0.05, 0.7))
-		draw_set_transform(ep, ang2, Vector2(_upp, _upp) * (1.3 + 0.25 * pulse2))
-		draw_colored_polygon(_tri, RAID_RED)
-		draw_set_transform(Vector2.ZERO)
-		if _font != null:       # on the inner side of the arrow, clear of it, and always whole on the screen
-			var tw := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, CUE_FS).x * 0.5
-			var dn := d.normalized()
-			var lab := ep - dn * (26.0 + absf(dn.x) * tw + absf(dn.y) * 6.0) * _upp
-			lab.x = clampf(lab.x, c0.x - half.x + (tw + 8.0) * _upp, c0.x + half.x - (tw + 8.0) * _upp)
-			_label(lab + Vector2(0, 6.0 * _upp), label, CUE_TEXT, _upp, width * CUE_FS / 11.0, CUE_FS)
+		_cue_arrow(ci, scr - view * 0.5, label, pulse2)
 
-func _label(p: Vector2, text: String, col: Color, sc: float, w: float = 80.0, fs: int = 11) -> void:
-	if _font == null or text == "":
-		return
-	draw_set_transform(p, 0.0, Vector2(sc, sc))
-	draw_string_outline(_font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_CENTER, w, fs, 4 + (fs - 11) / 3, Color(0.06, 0.03, 0.04, 0.9))
-	draw_string(_font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_CENTER, w, fs, col)
-	draw_set_transform(Vector2.ZERO)
+## The screen point of the arrow for a party `d` screen px from the middle, and the box of its words on the inner side: as
+## far out as it goes without covering (or hiding under) a panel.
+func _cue_spot(d: Vector2, label: String) -> Array:
+	var k := float(GameTheme.ui_scale)
+	var mid := get_viewport_rect().size * 0.5
+	var dn := d.normalized() if d.length() > 1.0 else Vector2.DOWN
+	var s := minf((mid.x - 12.0 * k) / maxf(absf(dn.x), 0.001), (mid.y - 12.0 * k) / maxf(absf(dn.y), 0.001))
+	var sz := _cue_box(mid, label).size
+	var back := dn * (14.0 * k + absf(dn.x) * sz.x * 0.5 + absf(dn.y) * sz.y * 0.5)
+	while true:
+		var ep := mid + dn * s
+		var box := _cue_box(ep - back + Vector2(0.0, sz.y * 0.5), label)
+		if s < 60.0 * k or (_cue_free(Rect2(ep, Vector2.ZERO).grow(10.0 * k)) and _cue_free(box)):
+			return [ep, box]
+		s -= 6.0 * k
+	return []
+
+func _cue_arrow(ci: CanvasItem, d: Vector2, label: String, pulse2: float) -> void:
+	var k := float(GameTheme.ui_scale)
+	var spot := _cue_spot(d, label)
+	var ep: Vector2 = spot[0]
+	var box: Rect2 = spot[1]
+	var dn := d.normalized() if d.length() > 1.0 else Vector2.DOWN
+	_cue_hud.append(Rect2(ep, Vector2.ZERO).grow(10.0 * k))
+	_cue_hud.append(box)
+	var at := _cue_local(ep)
+	var sc := _upp * k * (0.85 + 0.12 * pulse2)
+	ci.draw_set_transform(at, dn.angle(), Vector2(sc, sc) * 1.35)
+	ci.draw_colored_polygon(_tri, Color(0.08, 0.04, 0.05, 0.8))
+	ci.draw_set_transform(at, dn.angle(), Vector2(sc, sc))
+	ci.draw_colored_polygon(_tri, RAID_RED)
+	ci.draw_set_transform(Vector2.ZERO)
+	_cue_words(ci, box, label, CUE_TEXT)
+
+func _cue_free(box: Rect2) -> bool:
+	for r: Rect2 in _cue_hud:
+		if r.intersects(box):
+			return false
+	return true
+
+## The words' screen box: centred on at.x, standing on at.y, whole on the screen.
+func _cue_box(at: Vector2, text: String) -> Rect2:
+	var k := GameTheme.ui_scale
+	var view := get_viewport_rect().size
+	var sz := Vector2(PixelFont.get_font_outlined().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, PixelFont.size_for(k)).x, 9.0 * k)
+	var p := Vector2(at.x - sz.x * 0.5, at.y - sz.y)
+	return Rect2(p.clamp(Vector2(4 * k, 4 * k), (view - sz - Vector2(4 * k, 4 * k)).max(Vector2(4 * k, 4 * k))).round(), sz)
+
+func _cue_words(ci: CanvasItem, box: Rect2, text: String, col: Color) -> void:
+	var k := GameTheme.ui_scale
+	ci.draw_set_transform(_cue_local(box.position + Vector2(0.0, PixelFont.ASCENT * k)), 0.0, Vector2(_upp, _upp))
+	ci.draw_string(PixelFont.get_font_outlined(), Vector2.ZERO, text, HORIZONTAL_ALIGNMENT_LEFT, -1, PixelFont.size_for(k), col)
+	ci.draw_set_transform(Vector2.ZERO)
 
 func _draw_spark(p: Vector2, age: float, col: Color, size: float) -> void:
 	var k := clampf(age / 200.0, 0.0, 1.0)
