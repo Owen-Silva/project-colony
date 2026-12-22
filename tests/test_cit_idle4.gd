@@ -376,6 +376,52 @@ func test_crew_hand_far_then_next_good(t) -> void:
 	cit.idle_mode |= 2048
 	_unreserve(s, near)
 
+func test_commons_skip_survives_load(t) -> void:
+	var s = _world()
+	var c = s.colony
+	var a: Dictionary = c.agents[0]
+	c._abort(a)
+	for tk in c._ring_goals(c.buildings[0]):
+		var p := Defs.key_tile(tk)
+		s.world.set_tile(p.x, p.y, Defs.Terrain.BUSH)
+	var first := _crew_tile(s, "forager")
+	if first < 0 or not c.cit_host._commons_task(a, Defs.Res.FOOD, 0):
+		t.check(false, "setup: a free bush by the crate")
+		return
+	t.check(a.task.t == first, "the nearest bush is tried first")
+	var second := _crew_tile(s, "forager")   # first is still reserved
+	t.check(second >= 0, "a second bush is available")
+	# The crate can reach the bush, but the worker is on an island.
+	var island: Vector2i = c.home + Vector2i(30, 0)
+	for off: Vector2i in c._rings(1):
+		s.world.set_tile(island.x + off.x, island.y + off.y, Defs.Terrain.GRASS if off == Vector2i.ZERO else Defs.Terrain.WATER)
+	var start := Vector2i(a.x, a.y)
+	a.x = island.x * Defs.SUB + Defs.SUB / 2
+	a.y = island.y * Defs.SUB + Defs.SUB / 2
+	c._paths_left = 1
+	c._go(a)
+	t.check(a.task.is_empty() and a.wait == 30 and not c.reserved.has(first), "failed walk releases the bush")
+	a.x = start.x
+	a.y = start.y
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	var copy = Sim.new()
+	_keep.append(copy)
+	copy.from_dict(saved)
+	for col in [c, copy.colony]:
+		var worker = col.agent(a.id)
+		t.check(col.cit_host._commons_task(worker, Defs.Res.FOOD, 0) and worker.task.get("t", -1) == second,
+			"both searches skip the failed bush and pick the next one")
+	for i in 60:
+		s.step()
+		copy.step()
+	t.check(s.state_hash() == copy.state_hash(), "hand gathering stays in step after load")
+	saved.citizens.host.erase("commons_skip")
+	copy.from_dict(saved)
+	var b = copy.colony
+	var hand = b.agent(a.id)
+	t.check(b.cit_host._commons_task(hand, Defs.Res.FOOD, 0) and hand.task.get("t", -1) == first,
+		"older saves start with no skipped bushes")
+
 ## (g) crew_hires bit 8192: the auto crew takes a homeless family whose home siting failed lately, but only while
 ## nobody sleeps outside; not once the failure lapses (the family tries its home again), not for a failed depot, not
 ## with bit 8192 off (the bit 512 rule).

@@ -2825,7 +2825,8 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 		if e[1] > tick or e[1] == mark:
 			skip[e[0]] = true
 			keep.append(e)
-	b.skip = keep
+	if keep.size() != b.skip.size():
+		b.skip.assign(keep)   # Both commons searches share the saved list.
 	var reach := _gather_reach(b.kind, b.x, b.y, radius)
 	var w2 := 2 * radius + 1
 	# perf5: the same tests, cheapest first (packed reach and terrain-table reads before the dictionary ones).
@@ -3258,6 +3259,8 @@ func _go(a: Dictionary) -> void:
 			var b = building(t.b)
 			if b != null:
 				b.skip.append([t.t, -world_mark()])     # simfix4: until the world changes (see _find_gather)
+			elif t.b == 0 and t.has("co") and cit_host != null:
+				cit_host.skip_commons(t.t, tick + SKIP_TICKS)
 		elif t.k == "haul" and t.s == "src" and int(t.from) == -2:
 			ground.mark_skip(self, t.g)            # lane hauling: nobody can reach that pile for a while
 		elif t.k == "arm":

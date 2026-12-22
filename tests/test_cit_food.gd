@@ -259,7 +259,24 @@ func test_crew_picks_by_home_when_the_crate_is_dry(t) -> void:
 	var tk := int(a.task.get("t", -1))
 	t.check(tk >= 0 and s.world.tile(tk % Defs.WORLD_W, tk / Defs.WORLD_W) == Defs.Terrain.BUSH, "and it is berries, got %s" % str(a.task))
 	t.check(not a.task.has("cm"), "at the crew's pace, as round the crate")
-	a.task = {}
+	if tk < 0:
+		return
+	var c = s.colony
+	c._arrive(a)
+	a.work = 0
+	c._work(a)
+	t.check(a.carry == Defs.Res.FOOD and a.co == 0, "the crew carries public berries")
+	c._end(a)
+	var bed: Dictionary = c._new_building("nitre_bed", c.home.x + 30, c.home.y)
+	bed.done = true
+	bed.workers = 1
+	c._add_building(bed)
+	var incoming: int = c.storage_incoming
+	c.storage_incoming += c.storage_free()
+	c._think_carrying(a)
+	t.check(a.task.get("to", -1) == bed.id, "with full stores the public nitre bed takes the berries")
+	c._abort(a)
+	c.storage_incoming = incoming
 	cit.mark_dry(hid, Defs.Res.FOOD, Defs.DAY_TICKS, false)
 	t.check(not h._crew_food_home(a) and a.task.is_empty(), "none by the home either: no berries")
 

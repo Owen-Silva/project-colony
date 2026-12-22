@@ -20,6 +20,7 @@ const ECON_SCALE := 5            # = Colony.ECON_SCALE (contract rule 5: colony.
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
 const COMMONS_KIND := {Defs.Res.FOOD: "forager", Defs.Res.LOGS: "woodcutter", Defs.Res.STONE: "quarry"}
 const COMMONS_RADIUS := 14        # tiles round the family's home (the crate before they have one)
+const COMMONS_SKIP_MAX := 64
 ## Lane cit-idle: how long a family's hand gathering of a good stays "dry" (worth 0 to the work pass) after a think
 ## found no room for it in storage / no tile of it in reach. Then they try it again (storage empties, plants regrow).
 const COMMONS_FULL_TICKS := 3600  # one review period (2 game minutes)
@@ -55,6 +56,7 @@ var cit:
 var landed := false               # the landing party arrives on the first step (the difficulty command is in by then)
 var crate_store := 0              # the party's crate room (DefsCit.party: 250 + 12 per head)
 var eat_id := 0                   # the colonist fed last: meals go round in ascending id
+var _commons_skip := []           # [tile, retry tick] shared by both search radii
 var posts := {}                   # lane cit-bal: public building id -> jobs a crew member left by leaving the crew;
                                   # the next free crew member takes it back (the player's +/- staffing stays as set)
 var held := {}                    # lane cit-crew2: public building id -> the workers Owen set with + / - (cit_staff);
@@ -141,6 +143,11 @@ func attach(saved: Dictionary = {}) -> void:
 		landed = bool(hs.get("landed", true))
 		crate_store = int(hs.get("crate", 0))
 		eat_id = int(hs.get("eat", 0))
+		var skip = hs.get("commons_skip")
+		if typeof(skip) == TYPE_ARRAY:
+			for e in skip:
+				if typeof(e) == TYPE_ARRAY and e.size() == 2:
+					skip_commons(int(e[0]), int(e[1]))
 		var ps = hs.get("posts", {})
 		if typeof(ps) == TYPE_DICTIONARY:
 			for k in ps:
@@ -389,6 +396,8 @@ func _adults(ids: Array) -> int:
 func to_save() -> Dictionary:
 	var d: Dictionary = cit.to_save()
 	d["host"] = {"landed": landed, "crate": crate_store, "eat": eat_id}
+	if not _commons_skip.is_empty():
+		d["host"]["commons_skip"] = _commons_skip.duplicate(true)
 	if not posts.is_empty():
 		d["host"]["posts"] = posts.duplicate()
 	if not held.is_empty():
@@ -1840,6 +1849,7 @@ func _crew_food_home(a: Dictionary) -> bool:
 	if not cit.chartered or hid <= 0 or home_of(a) == null or not _commons_task(a, Defs.Res.FOOD, hid):
 		return false
 	a.task.erase("cm")
+	a.task.co = 0
 	return true
 
 ## Lane cit-idle4 (idle_mode bit 16384; round 4c measure: free crew hands gathered logs whenever there was room, the
@@ -1905,6 +1915,11 @@ func _public_site_open() -> bool:
 			return true
 	return false
 
+func skip_commons(tk: int, until: int) -> void:
+	if _commons_skip.size() >= COMMONS_SKIP_MAX:
+		_commons_skip.pop_front()
+	_commons_skip.append([tk, until])
+
 func _commons_task(a: Dictionary, r: int, hid: int, co: int = 0) -> bool:
 	var kind: String = COMMONS_KIND.get(r, "")
 	if probe_on:
@@ -1929,7 +1944,7 @@ func _commons_task(a: Dictionary, r: int, hid: int, co: int = 0) -> bool:
 	var sb = _commons.get(key)
 	if sb == null or int(sb.x) != anchor.x or int(sb.y) != anchor.y:
 		var sz: Vector2i = Defs.bdef(kind).size
-		sb = {"id": COMMONS_ID + key, "kind": kind, "x": anchor.x, "y": anchor.y, "w": sz.x, "h": sz.y, "skip": []}
+		sb = {"id": COMMONS_ID + key, "kind": kind, "x": anchor.x, "y": anchor.y, "w": sz.x, "h": sz.y, "skip": _commons_skip}
 		_commons[key] = sb
 	if probe_on:
 		var p0 := int(prof_clock.call())
@@ -1947,7 +1962,7 @@ func _commons_task(a: Dictionary, r: int, hid: int, co: int = 0) -> bool:
 		var fb = _commons_far.get(key)
 		if fb == null or int(fb.x) != anchor.x or int(fb.y) != anchor.y:
 			var fz: Vector2i = Defs.bdef(kind).size
-			fb = {"id": COMMONS_FAR_ID + key, "kind": kind, "x": anchor.x, "y": anchor.y, "w": fz.x, "h": fz.y, "skip": []}
+			fb = {"id": COMMONS_FAR_ID + key, "kind": kind, "x": anchor.x, "y": anchor.y, "w": fz.x, "h": fz.y, "skip": _commons_skip}
 			_commons_far[key] = fb
 		tk = c._find_gather(fb, Defs.bdef(kind).gather, COMMONS_FAR_RADIUS)
 	if tk < 0:
