@@ -41,8 +41,10 @@ func card(id: int) -> Node:
 
 ## A real click on a control of the desk; it must be on screen and usable.
 func hit(cn: String, c) -> bool:
-	if not ok("%s_usable" % cn, c != null and c.is_visible_in_tree() and not c.disabled, "missing" if c == null else
-			"shown %s greyed %s why '%s' '%s'" % [c.is_visible_in_tree(), c.disabled, txt("DeskWhy"), txt("FormWhy")]):
+	var off: bool = c is BaseButton and (c as BaseButton).disabled      # the Letters button is a panel
+	if not ok("%s_usable" % cn, c != null and c.is_visible_in_tree() and not off, "missing" if c == null else
+			"shown %s greyed %s why '%s' '%s'" % [c.is_visible_in_tree(), off, "" if desk.root == null else txt("DeskWhy"),
+			"" if desk.root == null else txt("FormWhy")]):
 		return false
 	await click(c)
 	await _frames(3)
