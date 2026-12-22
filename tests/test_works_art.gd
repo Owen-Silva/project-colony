@@ -77,6 +77,12 @@ func test_works_dock_icon_is_the_shop_that_gets_built(t) -> void:
 	if s.levels == null:
 		s.levels = load("res://game/art/levels_atlas.gd").new(s)
 	t.check(not s.has("icon/steel_mill"), "steel_mill has no icon of its own (else this test needs another kind)")
+	if not s.has("lv/works_1:steel_mill"):                 # asked before the level art exists: the old picture must not stick
+		var levels = s.levels
+		s.levels = null
+		Inv.icon("steel_mill")
+		s.levels = levels
+		t.check(not Inv._icons.has("steel_mill"), "the old picture is kept when the level art is not there yet")
 	Inv.icon("steel_mill")                                 # asks for the L1 sprite, shows the old picture meanwhile
 	s.levels.flush()
 	t.check(s.has("lv/works_1:steel_mill"), "asking for the icon draws the L1 shop")
