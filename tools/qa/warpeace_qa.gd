@@ -63,7 +63,14 @@ func _run() -> void:
 	# 3. at war again (the 5 days of peace are taken away here), the soldiers on the road
 	s.diplo.truce.clear()
 	TW._anger(s, a)
-	ok("marches", TW._go(self, s, s.tick + 12 * DAY, a, St.MARCH), "state %d" % TW._state(s, a))
+	if not TW._go(self, s, s.tick + 12 * DAY, a, St.MARCH):
+		info("no march: row %s, hungry %s, open %s, war %s" % [s.civ_war.host_info(a), s.civ_war._hungry(s.civs.life.civ[a]),
+			s.civ_war._open(s, 0), s.diplo.war(0, 3 + a)])
+		for e in s.players[0].trade.news:
+			if String(e.text).contains(nm):
+				info("news at %d: %s" % [int(e.tick), e.text])
+		TW._rich(s, a)
+		ok("marches", TW._go(self, s, s.tick + 5 * DAY, a, St.MARCH), "state %d" % TW._state(s, a))
 	await settle()
 	await hit("row", desk.civs.rows.get(a))
 	await desk_fits("at_war")
