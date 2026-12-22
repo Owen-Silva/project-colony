@@ -60,6 +60,26 @@ float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
+// lane sun-l5: snow and fog hash every pixel of the screen, so theirs has no sin() (after Brian Sharpe's FAST32).
+// It repeats every 71 cells: wider than a 16:9 screen for the smallest flakes.
+vec2 wx_hash2(vec2 cell, vec2 o) {
+	vec2 p = cell - floor(cell * (1.0 / 71.0)) * 71.0 + o;
+	p *= p;
+	return fract(p.x * p.y * vec2(1.0 / 951.135664, 1.0 / 642.949883));
+}
+
+float wx_noise(vec2 q) {
+	vec2 i = floor(q);
+	vec2 f = q - i;
+	f = f * f * (3.0 - 2.0 * f);
+	vec4 p = vec4(i, i + 1.0);
+	p = p - floor(p * (1.0 / 71.0)) * 71.0 + vec4(26.0, 161.0, 26.0, 161.0);
+	p *= p;
+	vec4 h = fract(p.xzxz * p.yyww * (1.0 / 951.135664));   // corners (0,0) (1,0) (0,1) (1,1)
+	vec2 m = mix(h.xy, h.zw, f.y);
+	return mix(m.x, m.y, f.x);
+}
+
 // lane sun-l5 snow: square pixel flakes in two layers (big near / small far), drifting with the wind, swaying.
 vec3 wx_snow(vec3 g, vec2 px, float dark) {
 	float sl = dot(g, vec3(0.299, 0.587, 0.114));
@@ -73,10 +93,9 @@ vec3 wx_snow(vec3 g, vec2 px, float dark) {
 		p.y -= TIME * sp;
 		p.x += TIME * sp * wind_tilt * 0.8 + sin(TIME * 1.1 + p.y * 0.018 + float(k) * 2.3) * 5.0;
 		vec2 cell = floor(p / cs);
-		float h = hash(cell + vec2(float(k) * 17.0, 5.0));
-		float h2 = hash(cell.yx + vec2(31.0, float(k) * 7.0));
-		vec2 o = abs(mod(p, cs) - (vec2(h, h2) * 0.7 + 0.15) * cs);
-		f = max(f, step(max(o.x, o.y), r) * step(1.0 - snow * 0.75, h2));
+		vec2 h = wx_hash2(cell, k == 0 ? vec2(26.0, 161.0) : vec2(43.0, 118.0));
+		vec2 o = abs(p - (cell + h * 0.7 + 0.15) * cs);
+		f = max(f, step(max(o.x, o.y), r) * step(1.0 - snow * 0.75, h.y));
 	}
 	return mix(g, vec3(0.97, 0.98, 1.0) * (1.0 - 0.55 * dark), f * 0.9);
 }
@@ -84,15 +103,7 @@ vec3 wx_snow(vec3 g, vec2 px, float dark) {
 // lane sun-l5 fog: a slow two-octave veil in the fog colour (dimmed by the night), thicker toward the edges.
 vec3 wx_fog(vec3 g, vec2 px, vec2 v, vec3 tn, float dark) {
 	vec2 q = px / (190.0 * rain_scale) + vec2(TIME * 0.035, TIME * 0.01);
-	vec2 i = floor(q);
-	vec2 f = fract(q);
-	f = f * f * (3.0 - 2.0 * f);
-	float n = mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-	vec2 q2 = q * 2.3 + vec2(-TIME * 0.05, 3.7);
-	vec2 i2 = floor(q2);
-	vec2 f2 = fract(q2);
-	f2 = f2 * f2 * (3.0 - 2.0 * f2);
-	n = n * 0.65 + 0.35 * mix(mix(hash(i2), hash(i2 + vec2(1.0, 0.0)), f2.x), mix(hash(i2 + vec2(0.0, 1.0)), hash(i2 + vec2(1.0, 1.0)), f2.x), f2.y);
+	float n = wx_noise(q) * 0.65 + 0.35 * wx_noise(q * 2.3 + vec2(-TIME * 0.05, 3.7));
 	float a = fog * clamp(0.30 + 0.30 * n + 0.9 * dot(v, v), 0.0, 0.85);
 	vec3 fc = fog_col.rgb * tn * (1.0 - 0.72 * dark);
 	float gl = dot(g, vec3(0.299, 0.587, 0.114));
