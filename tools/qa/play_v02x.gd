@@ -664,8 +664,23 @@ func _place_bm(kind: String, x: int, y: int) -> bool:
 	if dock.is_short(kind) and float(d.cfg.get("build_assist", -1.0)) >= 0.0 and qa.game_min() >= float(d.cfg.build_assist):
 		_build_assist(kind)        # the public share was spent by other sites while the hero walked here
 		await qa.wait(0.6)
+	var aimed := qa.rect_of(row)
 	await qa.click(row)
-	if not await qa.until(func(): return m.build_kind == kind, 1.5):
+	var picked: bool = await qa.until(func(): return m.build_kind == kind, 1.5)
+	# The dock starts under the clock card (ui-left 3), so a line more on the card ("Storm coming", "Night soon") moves
+	# the whole list down. A click under way just then lands on the row above: a player aims again, once. A row that
+	# did not move gets no second click: that miss is a real failure.
+	if not picked and qa.rect_of(row) != aimed:
+		note("%s: Row_%s moved from %s to %s during the click (the clock card grew or shrank); aiming again" % [
+			kind, kind, aimed, qa.rect_of(row)])
+		for i in 8:
+			if sc == null or qa.rect_of(sc).encloses(qa.rect_of(row)):
+				break
+			await qa.wheel(qa.center_of(sc), qa.rect_of(row).position.y < qa.rect_of(sc).position.y, 1)
+			await qa.frames(1)
+		await qa.click(row)
+		picked = await qa.until(func(): return m.build_kind == kind, 1.5)
+	if not picked:
 		note("%s: clicking Row_%s did not put it in the hand (hand '%s', locked %s, short %s)" % [
 			kind, kind, m.build_kind, dock.is_locked(kind), dock.is_short(kind)])
 		await qa.shot("v2_%s_row" % kind)
