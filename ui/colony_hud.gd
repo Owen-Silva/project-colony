@@ -543,7 +543,15 @@ func _sync_pack() -> void:
 	pack_box.visible = _pack_on and not pack_hidden and not (_map != null and _map.visible)
 
 ## The building in hand + the recent strip (main). The column hugs its content again when the strip hides.
+var _hand := ""                      # the building in hand ("" = none): left click places it, so nothing says "remove"
+
+## The charter section changed by a press: the rest of the panel follows at once, not at the next refresh.
+func _charter_changed() -> void:
+	if panel.visible and _upgrade_sim != null and charter.building_id >= 0:
+		show_building(_upgrade_sim, charter.building_id)
+
 func set_hand(kind: String, recent: Array) -> void:
+	_hand = kind
 	var was: bool = menu_bar.recent_box.visible
 	menu_bar.set_hand(kind, recent)
 	if menu_bar.recent_box.visible != was:
@@ -1207,6 +1215,7 @@ func _build_panel() -> void:
 	charter = CharterPanel.new()
 	v.add_child(charter)
 	charter.command.connect(func(cmd: Dictionary): command.emit(cmd))
+	charter.changed.connect(_charter_changed)
 	ports_row = LinesPanel.hook(self, v)
 	rent_store = _button(v, "Rent out spare space")
 	rent_store.name = "RentStore"
@@ -1409,7 +1418,8 @@ func show_building(sim, id: int) -> void:
 	_show_crew(sim, b, b.done and cap > 0 and cit_on and not arms_shop)
 	var kept := family_keeps(sim, b)      # lane v021-uipolish: a family's own building can't be removed (jobs on)
 	_cancel.visible = not b.done and not kept
-	_hint.visible = (bool(d.get("buildable", true)) or Defs.is_bridge(String(b.kind))) and not kept
+	_hint.visible = (bool(d.get("buildable", true)) or Defs.is_bridge(String(b.kind))) and not kept \
+		and not charter.busy() and _hand == ""   # lane ui-words: not under "Sign it"; with a building in hand a click places
 	_upgrade_sim = sim
 	_show_upgrade(c, b)
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."

@@ -3,7 +3,8 @@ extends VBoxContainer
 ## parchment). DESIGN "Stage 4 scope: Economy" (L1b "the charter / Town Hall") and "People run themselves" (Owen 12-05:
 ## the charter can be signed any time once the Town Hall exists, warning under 60 people).
 ##   finished hall, no charter:  what the charter switches on + [Sign the town charter]
-##   after the first press:      "Sign it now? It can't be undone." (+ the small-town warning) + [Sign it] [Not yet]
+##   after the first press:      "Sign it now? It can't be undone." + the taxes people will pay (+ the small-town
+##                                warning) + [Sign it] [Not yet]
 ##   after [Sign it]:            the existing econ_charter command (CE.charter) goes out through `command`; "Signing..."
 ##                                until the sim answers (a refusal shows as the sim's toast and the button comes back)
 ##   chartered:                  "Town charter: signed" + the town's currency name and symbol
@@ -12,15 +13,19 @@ extends VBoxContainer
 ##   charter.command.connect(...); charter.show_building(sim, id) on open; charter.refresh(sim) while open.
 
 signal command(cmd: Dictionary)
+signal changed                       # Sign / Sign it / Not yet pressed (the building panel's remove hint follows)
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const Charter = preload("res://sim/charter.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const CE = preload("res://sim/econ/commands_econ.gd")
+const Econ = preload("res://sim/econ/econ.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 const GoalCards = preload("res://ui/goal_cards.gd")   # simp-b: the "Your first steps" card's steps (read only)
 
 const WRAP := 150                    # art px: same wrap width as the building panel's long lines
 const PENDING_TICKS := 45            # "Signing..." at most this long (commands land at the next tick boundary)
+const TAX_REFRESH := 150              # ticks between two looks at the starting taxes while the question stands
 const EXPLAIN := "The town charter turns the camp into a town. It brings in the town's own money, a treasury, taxes " + \
 	"and an interest rate. People start earning wages, buying goods and opening businesses; you steer them from the " + \
 	"Economy menu (G)."
@@ -41,6 +46,8 @@ var no_btn: Button
 var armed := false                   # the first press asked to confirm
 var _sent_until := -1                # tick: the command is in flight until then
 var _sim
+var _tax_line := ""                  # tax_line() as of tick _tax_at
+var _tax_at := -1
 
 func _init() -> void:
 	name = "CharterPanel"
@@ -88,14 +95,17 @@ func _button(parent: Node, text: String) -> Button:
 func show_building(sim, id: int) -> void:
 	building_id = id
 	armed = false
+	_tax_at = -1
 	_sent_until = -1
 	refresh(sim)
 
 ## First press: ask to confirm.
 func press_sign() -> void:
 	armed = true
+	_tax_at = -1
 	if _sim != null:
 		refresh(_sim)
+	changed.emit()
 
 ## Second press: send the existing econ_charter command (the sim checks the hall and refuses a second charter).
 func press_confirm() -> void:
@@ -105,11 +115,41 @@ func press_confirm() -> void:
 	_sent_until = int(_sim.tick) + PENDING_TICKS
 	command.emit(CE.charter(int(_sim.tick)))
 	refresh(_sim)
+	changed.emit()
 
 func press_cancel() -> void:
 	armed = false
 	if _sim != null:
 		refresh(_sim)
+	changed.emit()
+
+## The question or "Signing..." shows: a removal hint under it would read as if it were about the charter.
+func busy() -> bool:
+	return visible and (armed or _sent_until >= 0)
+
+## The taxes signing now would start with (lane ui-words: a small town can start at 60% on wages, and nothing said so
+## before the point of no return). They depend on the public payroll that day (sim/econ/government.gd balanced_start),
+## so this asks the rules: a throwaway economy chartered from the same input Sandbox.charter uses. Reads only; the
+## colony's own economy is not touched. {} when the charter would be refused.
+static func start_taxes(sim, c) -> Dictionary:
+	var e = Econ.new()
+	if e.charter(c.econ_charter_input(), int(sim.tick)) != "":
+		return {}
+	var wages: Array = Array(e.gov.tax_cls)
+	return {"wages_lo": int(wages.min()), "wages_hi": int(wages.max()), "profit": int(e.gov.tax[1]),
+		"sales": int(e.gov.tax[2]), "land": int(e.gov.tax[3])}
+
+static func _pct(bp: int) -> String:
+	return "%d%%" % (bp / 100) if bp % 100 == 0 else "%.1f%%" % (bp / 100.0)
+
+static func tax_line(sim, c) -> String:
+	var x := start_taxes(sim, c)
+	if x.is_empty():
+		return ""
+	var wages := _pct(x.wages_hi) if x.wages_lo == x.wages_hi else "%s to %s" % [_pct(x.wages_lo), _pct(x.wages_hi)]
+	return "Taxes start at once: %s on wages, %s on business profit, %s on sales and %s a year on land. " % [
+		wages, _pct(x.profit), _pct(x.sales), _pct(x.land)] + "You can change them later in the %s." % (
+		ECON_WHERE_CIT if Charter.citizens_world(c) else ECON_WHERE)
 
 ## The small-town warning ("" at WARN_POP people or more).
 static func warning(c) -> String:
@@ -154,7 +194,11 @@ func refresh(sim) -> void:
 		signing = true
 	elif armed:
 		var w := warning(c)
-		txt = "Sign the town charter now? It can't be undone." + ("\n" + w if w != "" else "")
+		if _tax_at < 0 or int(sim.tick) - _tax_at >= TAX_REFRESH or int(sim.tick) < _tax_at:
+			_tax_at = int(sim.tick)
+			_tax_line = tax_line(sim, c)
+		txt = "Sign the town charter now? It can't be undone." + ("\n" + _tax_line if _tax_line != "" else "") + \
+			("\n" + w if w != "" else "")
 		asking = true
 	else:
 		_sent_until = -1

@@ -11,6 +11,12 @@ const Walls = preload("res://sim/army/walls.gd")
 const Contract = preload("res://ui/contract.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const OP = preload("res://tests/test_outposts_port.gd")
+const Charter = preload("res://sim/charter.gd")
+const CharterPanel = preload("res://ui/charter_panel.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const Charter2T = preload("res://tests/test_charter2.gd")
+const PayT = preload("res://tests/test_econ_pay.gd")
+const CitT = preload("tests/test_citizens_charter.gd")
 
 static func _army(t, s):
 	var scr = ArmyScreen.new()
@@ -124,7 +130,97 @@ func test_ui_words_at_gun_can_be_built(t) -> void:
 		var cmd: Dictionary = Commands.wall(int(s.tick), at.x, at.y, at.x, at.y, "at_gun")
 		s.enqueue(cmd)
 		s.apply_due()
-		var there := 0
-		for k in c.walls.kind:
-			there += 1 if int(k) == Walls.AT_GUN else 0
+		var there := 1 if int(c.walls.kind_at(at.x, at.y)) == Walls.AT_GUN else 0
 		t.check(there == (1 if researched else 0), "researched %s: %d AT guns" % [researched, there])
+
+# --- Fix 2: the taxes are said before you sign ----------------------------------------------------------------------
+
+## A finished Town Hall by the home stores (the one already there, or a new one); 0 = no room.
+static func _finished_hall(s) -> int:
+	var c = s.colony
+	for b in c.buildings:
+		if b.done and String(b.kind) == Charter.KIND:
+			return int(b.id)
+	c.tech.unlock("civics")
+	var p: Vector2i = Sandbox._spot(s, Charter.KIND, c.home)
+	var id: int = c.place_checked(Charter.KIND, p.x, p.y) if p.x >= 0 else 0
+	if id != 0:
+		c.debug_complete(id)
+	return id
+
+static func _wages_text(cls: Array) -> String:
+	var lo := int(cls.min())
+	var hi := int(cls.max())
+	return _pct(hi) if lo == hi else "%s to %s" % [_pct(lo), _pct(hi)]
+
+static func _pct(bp: int) -> String:
+	return ("%d%%" % (bp / 100)) if bp % 100 == 0 else "%.1f%%" % (bp / 100.0)
+
+## Press Sign, read the text, sign, and compare the text with the taxes the sim really starts with.
+func _charter_taxes(t, s, id: int, tag: String) -> void:
+	var c = s.colony
+	var cp = CharterPanel.new()
+	t.root.add_child(cp)
+	var sent: Array = []
+	cp.command.connect(func(cmd: Dictionary): sent.append(cmd))
+	cp.show_building(s, id)
+	t.check(not cp.info.text.contains("% on wages"), "%s: no taxes before the question" % tag)
+	var h0: int = s.state_hash()
+	var us := Time.get_ticks_usec()
+	cp.sign_btn.pressed.emit()
+	print("UIWORDS charter dry run %s: %.1f ms" % [tag, (Time.get_ticks_usec() - us) / 1000.0])
+	var asked: String = cp.info.text
+	t.check(s.state_hash() == h0 and not Charter.chartered(c), "%s: asking changes nothing in the sim" % tag)
+	t.check(cp.confirm_row.visible and cp.info.get_index() < cp.confirm_row.get_index(), "%s: the taxes are above Sign it" % tag)
+	cp.yes_btn.pressed.emit()
+	t.check(sent.size() == 1, "%s: Sign it sends the charter" % tag)
+	if sent.is_empty():
+		cp.free()
+		return
+	sent[0].tick = s.tick
+	s._apply(sent[0])
+	t.check(Charter.chartered(c), "%s: signed" % tag)
+	if Charter.chartered(c):
+		var g = c.econ.gov
+		var want := "Taxes start at once: %s on wages, %s on business profit, %s on sales and %s a year on land." % [
+			_wages_text(Array(g.tax_cls)), _pct(g.tax[1]), _pct(g.tax[2]), _pct(g.tax[3])]
+		t.check(asked.contains(want), "%s: the question names the sim's taxes: '%s' in '%s'" % [tag, want, asked])
+	cp.free()
+
+func scene_test_ui_words_charter_says_the_taxes(t) -> void:
+	var s = Charter2T._sim()
+	_charter_taxes(t, s, _finished_hall(s), "plain town")
+
+func scene_test_ui_words_charter_says_the_taxes_citizens(t) -> void:
+	var s = CitT._town(PayT.SEED)
+	while s.tick < 600 or s.tick % 750 != 5:
+		s.step()
+	var id := _finished_hall(s)
+	t.check(id != 0, "citizens town: a finished hall")
+	if id != 0:
+		_charter_taxes(t, s, id, "citizens town")
+
+## "Hold left click to remove" is about the building: gone while the charter asks, and while a building is in hand.
+func scene_test_ui_words_charter_no_remove_hint(t) -> void:
+	var m = Charter2T.new()._main_at(t, Vector2i(1280, 720))
+	var s = m.sim
+	var id := _finished_hall(s)
+	var h = m.hud_colony
+	h.show_building(s, id)
+	t.check(h._hint.visible, "hall open: the remove hint shows")
+	h.charter.sign_btn.pressed.emit()
+	t.check(h.charter.confirm_row.visible and not h._hint.visible, "asking: no remove hint under Sign it")
+	h.show_building(s, id)
+	t.check(not h._hint.visible, "asking: still none after a refresh")
+	h.charter.no_btn.pressed.emit()
+	t.check(h._hint.visible and h.charter.sign_btn.visible, "Not yet: the hint is back")
+	m.set_hand("house")
+	h.show_building(s, id)
+	t.check(not h._hint.visible, "a building in hand: no remove hint")
+	h.charter.sign_btn.pressed.emit()
+	t.check(not h._hint.visible, "in hand and asking: none")
+	h.charter.no_btn.pressed.emit()
+	m.set_hand("")
+	h.show_building(s, id)
+	t.check(h._hint.visible, "empty hand: the hint is back")
+	m.get_parent().queue_free()
