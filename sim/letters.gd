@@ -872,13 +872,17 @@ static func can_pick(col) -> bool:
 static func who(p) -> String:
 	return _name(p) if p != null else "another player"
 
+## who() at the start of a sentence: only the words for a blank name get a capital, a real name stays as typed.
+static func who_start(name: String) -> String:
+	return "Another player" if name == "another player" else name
+
 # The refusal texts apply_letter posts, as pure helpers so the write dialog shows the very same words before Send
 # (lane v023-j2; one source, the strings unchanged).
 static func no_port_text(mode: int) -> String:
 	return "You have no %s to send a %s from." % [_port_word(mode), _mode_word(mode)]
 
 static func their_port_text(name: String, mode: int) -> String:
-	return "%s has no %s, so the letter goes on foot." % [name, _port_word(mode)]
+	return "%s has no %s, so the letter goes on foot." % [who_start(name), _port_word(mode)]
 
 static func route_text(rc: int, mode: int) -> String:
 	return Lines.reason_text(rc, int(DT.MODE_VESSEL.get(mode, 0))) + "."

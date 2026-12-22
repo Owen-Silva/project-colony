@@ -495,3 +495,65 @@ func test_ui_words_hide_unmet_whole_names(t) -> void:
 	t.check(Contract.hide_unmet(s, "Norvale sells to Norvale Reach") == "A distant nation sells to Norvale Reach", "a met name that contains an unmet one stays whole")
 	t.check(Contract.hide_unmet(s, "Norvales and 5 wheat") == "Norvales and 5 wheat", "part of a word is not a name")
 	t.check(Contract.hide_unmet(s, "") == "" and Contract.hide_unmet(s, "Norvale Reach") == "Norvale Reach", "nothing to hide")
+
+# --- Lane ui-left: one of a good is singular ---------------------------------------------------------------------------
+
+func test_ui_left_one_of_a_good(t) -> void:
+	var one := {"logs": "1 log", "planks": "1 plank", "parts": "1 part", "bricks": "1 brick"}
+	for r in Defs.RES_COUNT:
+		var nm := String(Defs.RES_NAMES[r])
+		t.check(Contract.amount(1, r) == String(one.get(nm, "1 " + nm)), "one of %s: %s" % [nm, Contract.amount(1, r)])
+		t.check(Contract.amount(2, r) == "2 " + nm, "two of %s: %s" % [nm, Contract.amount(2, r)])
+		t.check(one.has(nm) or not nm.ends_with("s") or nm in ["glass", "electronics"], "%s is a plural with no word for one" % nm)
+	t.check(Contract.cost_text({"planks": 1, "logs": 2, "bricks": 1}) == "1 plank, 2 logs, 1 brick", Contract.cost_text({"planks": 1, "logs": 2, "bricks": 1}))
+	# every row of the Build dock and the picker: no "1 planks" in any price
+	for e in Contract.picker_catalog():
+		for part in Contract.cost_text(e.cost).split(", "):
+			for nm in one:
+				t.check(part != "1 " + nm, "%s: %s" % [e.id, part])
+
+# --- Lane ui-left: one way to say a span of ticks ---------------------------------------------------------------------
+
+func test_ui_left_game_span(t) -> void:
+	var hour: int = Defs.DAY_TICKS / 24
+	for w in [[1, "1 game hour"], [hour, "1 game hour"], [hour + 1, "2 game hours"], [14 * hour, "14 game hours"],
+			[23 * hour + 1, "1 day"], [24 * hour, "1 day"], [25 * hour, "1 day 1 hour"], [30 * hour, "1 day 6 hours"],
+			[48 * hour, "2 days"], [72 * hour, "3 days"], [0, "1 game hour"]]:
+		t.check(Contract.game_span(int(w[0])) == String(w[1]), "%d ticks: '%s', want '%s'" % [w[0], Contract.game_span(int(w[0])), w[1]])
+
+## Lane ui-left 16: the messages on screen, the helper's copy of them and the News tab never name a civ I have not met.
+func scene_test_ui_words_messages_no_name_before_we_meet(t) -> void:
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "uiwords_saves/"
+	m.worlds_dir = t.tmp_dir + "uiwords_worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	var s = WV._game()
+	var ids: Array = s.civs.civ_ids()
+	var a: int = ids[0]
+	var b: int = ids[1]
+	var bn: String = s.civs.civ_name(b)
+	s.trade.meet(s, a, "explored")
+	m._attach(s)
+	s.paused = true
+	s.events.clear()
+	s.event_to.clear()
+	var line := "%s and %s made peace" % [s.civs.civ_name(a), bn]
+	s.event(line)
+	m._process(0.016)
+	var shown: String = m.hud._toast_label.text
+	t.check(shown.contains(s.civs.civ_name(a)) and not shown.contains(bn) and shown.to_lower().contains("a distant nation"), "the message: '%s'" % shown)
+	var log_txt := str(m.helper.events.items()) if m.helper != null else ""
+	t.check(m.helper == null or (log_txt.contains("made peace") and not log_txt.contains(bn)), "the helper's log: '%s'" % log_txt)
+	s.trade.news.append({"tick": s.tick, "civ": a, "text": "%s sold wheat to %s" % [s.civs.civ_name(a), bn]})
+	var row := String(TradeScreen.news_lines(s)[0].text)
+	t.check(row.contains("sold wheat to") and not row.contains(bn), "the News tab: '%s'" % row)
+	s.trade.meet(s, b, "explored")
+	s.events.clear()
+	s.event_to.clear()
+	s.event(line)
+	m._process(0.3)                    # the HUD reads the messages four times a second
+	t.check(m.hud._toast_label.text.contains(bn), "after we meet: '%s'" % m.hud._toast_label.text)
+	t.check(String(TradeScreen.news_lines(s)[0].text).contains(bn), "after we meet, the News tab names it")
+	m.queue_free()

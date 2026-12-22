@@ -26,6 +26,7 @@ const CivWords = preload("res://ui/diplo/civ_words.gd")
 const PANEL_ART := Vector2(516, 296)
 const TOP_ART := 56.0         # the toasts keep the strip above it
 const EDGE_ART := 8.0
+const TOP_MOST := 0.35        # the desk never starts lower than this part of the screen
 const MAP_ART := 116.0        # the minimap's column on the right
 const LEFT_ART := 142.0
 const LIVE_S := 0.5
@@ -103,10 +104,12 @@ func _init() -> void:
 	panel.theme_type_variation = &"GamePanel"
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.add_to_group(&"banner_dodge")
+	panel.add_to_group(&"toast_over")    # ui-left 5: news with no clear spot stands on the desk, not half behind it
 	root.add_child(panel)
 	root.resized.connect(_place)
 	var col := EUI.vbox(panel, 4)
 	var top := EUI.hbox(col, 4)
+	top.name = "Header"
 	EUI.label(top, "Diplomacy", 2)
 	var gap := Control.new()
 	GameTheme.set_min(gap, Vector2(6, 0))
@@ -215,6 +218,9 @@ func close() -> void:
 	finder.clear()
 	EUI.clear(view.list)
 	root.visible = false
+	var b := _hud_banner()
+	if b != null:
+		_veil(b, false)
 	closed.emit()
 
 func is_open() -> bool:
@@ -371,6 +377,7 @@ func _process(dt: float) -> void:
 		form.close()
 		civs.close()
 		show_tab(tab)
+	_place()
 	if _scroll_n > 0:
 		_scroll_n -= 1
 		thread_sc.scroll_vertical = _scroll_to
@@ -432,6 +439,31 @@ func _first() -> int:
 		return pid
 	return int(o[0]) if not o.is_empty() else -1
 
+## The desk's top edge in screen px. ui-left 4 and 5: under the clock card when the card stands over the desk's
+## columns (a storm warning makes the card a line taller), and low enough that a line of news fits between the
+## resource bar and the desk. TOP_ART when there is nothing to keep clear of.
+func _top_px(k: float, x: float) -> float:
+	var top := TOP_ART * k
+	var n := get_parent()
+	while n != null and not ("hud_survival" in n and "hud" in n):
+		n = n.get_parent()
+	if n == null:
+		return top
+	var sh = n.get("hud_survival")
+	if sh != null and is_instance_valid(sh) and sh.has_method("card_rect"):
+		var c: Rect2 = sh.card_rect()
+		if c.has_area() and c.end.x + 2.0 * k > x:
+			top = maxf(top, c.end.y + 3.0 * k)
+		if sh.has_method("banner_rect") and (sh.banner_rect() as Rect2).has_area():
+			# the STORAGE FULL banner fills that strip: cover it whole (news goes beside the desk), never cut it in half
+			var b: Rect2 = sh.banner_rect()
+			return ceilf(minf(maxf(top, minf(b.position.y, top + 4.0 * k)), root.size.y * TOP_MOST))
+	var hd = n.get("hud")
+	if hd != null and is_instance_valid(hd) and hd.has_method("toast_line_end"):
+		top = maxf(top, hd.toast_line_end() + 3.0 * k)
+	return ceilf(minf(top, root.size.y * TOP_MOST))
+
+## Also run while the desk is open (_process): the clock card and the resource bar grow and shrink under it.
 func _place() -> void:
 	var k := float(GameTheme.scale_for(root.size))
 	if root.size.x <= 0:
@@ -439,8 +471,30 @@ func _place() -> void:
 	var art := root.size / k
 	var w := minf(PANEL_ART.x, art.x - EDGE_ART - MAP_ART)
 	var x := maxf(EDGE_ART, floorf((art.x - MAP_ART - w) / 2.0))
-	panel.position = Vector2(x, TOP_ART) * k
-	panel.size = Vector2(w, minf(PANEL_ART.y, art.y - TOP_ART - EDGE_ART)) * k
+	var top := _top_px(k, x * k)
+	var at := Vector2(x * k, top)
+	var sz := Vector2(w * k, minf(PANEL_ART.y * k, root.size.y - top - EDGE_ART * k))
+	if panel.position != at or panel.size != sz:
+		panel.position = at
+		panel.size = sz
+	var b = _hud_banner()
+	if b != null:
+		_veil(b, _open and b.visible and Rect2(at, sz).intersects(b.get_global_rect()))
+
+## The STORAGE FULL banner's box, or null.
+func _hud_banner() -> Control:
+	var n := get_parent()
+	while n != null and not ("hud_survival" in n):
+		n = n.get_parent()
+	var sh = n.get("hud_survival") if n != null else null
+	return sh.get("banner") as Control if sh != null and is_instance_valid(sh) else null
+
+## ui-left 4: under a tall clock card the desk starts below the banner's top, so a strip of red with half a line of text
+## stuck out over it. While the desk lies on the banner it is not drawn (the resource box says FULL too).
+func _veil(b: Control, on: bool) -> void:
+	var a := 0.0 if on else 1.0
+	if b.modulate.a != a:
+		b.modulate.a = a
 
 func _rows() -> void:
 	var now: Array = []
@@ -456,7 +510,7 @@ func _rows() -> void:
 			tone = 0
 		else:
 			line = line.get_slice(", ", 0)       # an offer shows as the number beside the name
-		now.append([p, _name(p), LettersView.color_of(sim, p, roster_fn.call()), "Online" if bool(info.get("online", false)) else "Away", line, tone, waiting(p), p == pid])
+		now.append([p, _name(p), LettersView.color_of(sim, p, roster_fn.call()), "Online" if bool(info.get("online", false)) else "Offline", line, tone, waiting(p), p == pid])
 	if now == _rows_seen:
 		return
 	_rows_seen = now

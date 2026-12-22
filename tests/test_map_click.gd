@@ -328,3 +328,67 @@ func scene_test_map_click_counts(t) -> void:
 		t.check(over_ok == over and hit["soldier"] == 20 - over, "%s: soldiers on open ground are picked (%d), over a building it opens (%d of %d)" % [tag, hit["soldier"], over_ok, over])
 		t.check(hit["soldier, Shift"] == 20, "%s: Shift-click picks every soldier's squad (%d/20)" % [tag, hit["soldier, Shift"]])
 	_done(rig)
+
+## Lane ui-left: a building in hand goes down where you click, also right beside your own soldiers (map and world).
+func scene_test_map_click_places_beside_a_squad(t) -> void:
+	var rig := _rig(t, 1)
+	var m = rig[0]
+	var s = rig[1]
+	var c = s.colony
+	var mine := _mine(rig)
+	for in_map in [true, false]:
+		var tag := "map" if in_map else "world"
+		if not in_map:
+			m.close_map()
+			m._process(0.016)
+		_clear(rig)
+		m.set_hand("campfire")
+		t.check(m.build_kind == "campfire", "%s: a campfire is in hand ('%s')" % [tag, m.build_kind])
+		var p := AS._spot(c, "campfire")
+		t.check(p.x >= 0, "%s: a free tile" % tag)
+		_stand(rig, mine[0], Vector2(p) + Vector2(0.5, 0.5))
+		m._process(0.016)
+		var before: int = c.buildings.size()
+		var at: Vector2 = m.army_overlay.to_screen(p.x + 0.5, p.y + 0.5).round()
+		_click(rig, at)
+		s.step()
+		s.step()
+		t.check(not m.squad_chips.has_selection(), "%s: the squad stays unpicked (%s)" % [tag, _state(rig)])
+		t.check(c.buildings.size() == before + 1, "%s: the campfire went down (%d, was %d)" % [tag, c.buildings.size(), before])
+		m.set_hand("")
+	_done(rig)
+
+## Lane ui-left: a wall piece of mine opens on a plain click like a building does; the ring and Shift-click pick squads.
+func scene_test_map_click_wall_beside_a_squad(t) -> void:
+	var rig := _rig(t, 1)
+	var m = rig[0]
+	var s = rig[1]
+	var c = s.colony
+	var sq: int = _mine(rig)[0]
+	c.tech.unlock_all(true)
+	var p := AS._spot(c, "campfire")
+	t.check(p.x >= 0 and c.walls.place(p.x, p.y, "stone_wall", AD.player_faction(0), 0) == "", "fixture: a stone wall at %s" % p)
+	t.check(m.map_view.can_place(), "this zoom opens things")
+	var mid := Vector2(p) + Vector2(0.5, 0.5)
+	var insp = m.army_overlay.inspector
+	_stand(rig, sq, mid)
+	_clear(rig)
+	_click(rig, _scr(rig, mid).round())
+	t.check(insp.is_open() and not m.squad_chips.has_selection(), "a click on the wall opens it, soldiers on it (open %s, %s)" % [insp.is_open(), _state(rig)])
+	insp.close()
+	_click(rig, _scr(rig, mid).round(), true)
+	t.check(m.squad_chips.selected == PackedInt32Array([sq]), "Shift-click picks the squad (%s)" % _state(rig))
+	insp.close()
+	# selected, the squad beside the wall: one click on the wall opens it and drops the squad
+	_stand(rig, sq, mid + Vector2(6, 0))
+	m.squad_chips.select_only(sq)
+	_click(rig, _scr(rig, mid).round())
+	t.check(insp.is_open() and not m.squad_chips.has_selection(), "a squad selected: one click opens the wall (open %s, %s)" % [insp.is_open(), _state(rig)])
+	insp.close()
+	# the wall under the ring's line: the ring wins
+	var r := maxf(7.0, m.map_view.ppt * 1.6)
+	_stand(rig, sq, mid + Vector2(r / m.map_view.ppt, 0))
+	m.squad_chips.select_only(sq)
+	_click(rig, _scr(rig, Vector2(SquadChips.squad_centre(s.army, sq)) / float(Defs.SUB)) - Vector2(r, 0))
+	t.check(m.squad_chips.selected == PackedInt32Array([sq]) and not insp.is_open(), "on the ring: the squad stays (open %s, %s)" % [insp.is_open(), _state(rig)])
+	_done(rig)

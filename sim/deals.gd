@@ -107,7 +107,7 @@ static func terms_text(sim, d: Dictionary, pid: int) -> String:
 	var b := theirs(d, pid)
 	if a.is_empty() or b.is_empty():
 		return ""
-	return "You give " + _gives(a, "your") + ". " + _who(sim, int(b.pid)) + " gives " + _gives(b, "their") + "."
+	return "You give " + _gives(a, "your") + ". " + _who_start(sim, int(b.pid)) + " gives " + _gives(b, "their") + "."
 
 static func state_text(sim, d: Dictionary, pid: int) -> String:
 	var a := mine(d, pid)
@@ -115,12 +115,13 @@ static func state_text(sim, d: Dictionary, pid: int) -> String:
 	if a.is_empty() or b.is_empty():
 		return ""
 	var nm := _who(sim, int(b.pid))
+	var at_start := _who_start(sim, int(b.pid))
 	var own := int(d.parties[0].pid) == pid      # pid made the offer
 	match String(d.state):
 		"sent":
 			return "Your courier is taking the offer to " + nm + "."
 		"waiting":
-			return "Waiting for " + nm + " to answer." if own else nm + " is waiting for your answer."
+			return "Waiting for " + nm + " to answer." if own else at_start + " is waiting for your answer."
 		"agreed":
 			return "Agreed. The goods are on the road."
 		"done":
@@ -132,11 +133,11 @@ static func state_text(sim, d: Dictionary, pid: int) -> String:
 				return "Agreed, but the goods from " + nm + " were lost on the road."
 			return "Done."
 		"declined":
-			return nm + " turned the offer down." if own else "You turned the offer down."
+			return at_start + " turned the offer down." if own else "You turned the offer down."
 		"countered":
-			return nm + " made another offer instead." if own else "You made another offer instead."
+			return at_start + " made another offer instead." if own else "You made another offer instead."
 		"withdrawn":
-			return "You took the offer back." if own else nm + " took the offer back."
+			return "You took the offer back." if own else at_start + " took the offer back."
 		"lapsed":
 			return "The offer ran out."
 		"lost":
@@ -246,15 +247,15 @@ func apply(sim, p: int, cmd: Dictionary) -> void:
 				return
 			d.next = id
 			_close(d, "countered")
-			sim.event(_who(sim, p) + " answered your offer with another one. It is on its way.", to)
+			sim.event(_who_start(sim, p) + " answered your offer with another one. It is on its way.", to)
 		"decline":
 			_close(pl.d, "declined")
-			sim.event(_who(sim, p) + " turned down your offer.", int(pl.d.parties[0].pid))
+			sim.event(_who_start(sim, p) + " turned down your offer.", int(pl.d.parties[0].pid))
 		"withdraw":
 			var was := String(pl.d.state)
 			_close(pl.d, "withdrawn")
 			if was == "waiting":
-				sim.event(_who(sim, p) + " took their offer back.", int(pl.d.parties[1].pid))
+				sim.event(_who_start(sim, p) + " took their offer back.", int(pl.d.parties[1].pid))
 		"accept":
 			_go(sim, p, pl)
 	_reschedule()
@@ -291,11 +292,11 @@ func on_letter(sim, l: Dictionary, now: int) -> String:
 		if here:
 			d.at = now
 			if String(d.state) != "sent":
-				return _who(sim, a) + " sent you an offer, then took it back"
+				return _who_start(sim, a) + " sent you an offer, then took it back"
 			d.state = "waiting"
 			d.until = now + WAIT
 			_reschedule()
-			return _who(sim, a) + " sent you an offer"
+			return _who_start(sim, a) + " sent you an offer"
 		if String(d.state) == "sent":
 			_close(d, "lost")
 			sim.event("Your offer to " + _who(sim, b) + " was lost on the road.", a)
@@ -457,13 +458,14 @@ func _leg(sim, from: int, to: int, res: int, n: int, w: Dictionary, v: int, good
 		"vr": {}, "fuel": 0, "a": null}
 	var own := from == v
 	var nm := _who(sim, from)
+	var at_start := _who_start(sim, from)
 	var tn := _who(sim, to)
 	var col = sim.player(from).colony
 	var home: Vector2i = sim.player(to).colony.home
 	if goods:
 		var free: int = Letters.gift_free(col, res)
 		if free < n:
-			out.why = ("You have " if own else nm + " has ") + "%d %s, the deal needs %d." % [free, _res_word(res), n]
+			out.why = ("You have " if own else at_start + " has ") + "%d %s, the deal needs %d." % [free, _res_word(res), n]
 			return out
 	var mode := int(w.mode)
 	var tr = sim.get("transport")
@@ -477,7 +479,7 @@ func _leg(sim, from: int, to: int, res: int, n: int, w: Dictionary, v: int, good
 			mode = DT.M_FOOT
 			out.vr = {}
 		elif rc == Lines.R_NO_PORT or rc == Lines.R_MODE:
-			out.why = Letters.no_port_text(mode) if own else nm + " has no %s to send a %s from." % [Letters.port_word(mode), Letters.mode_word(mode)]
+			out.why = Letters.no_port_text(mode) if own else at_start + " has no %s to send a %s from." % [Letters.port_word(mode), Letters.mode_word(mode)]
 			return out
 		elif rc != Lines.R_OK and rc != Lines.R_GIFT:
 			out.why = Letters.route_text(rc, mode) if own else "The %s can't leave " % Letters.mode_word(mode) + nm + "'s colony. " + Letters.route_text(rc, mode)
@@ -494,11 +496,11 @@ func _leg(sim, from: int, to: int, res: int, n: int, w: Dictionary, v: int, good
 		out.why = sp + (Letters.couriers_text() if own else "All %d of " % Letters.MAX_OUT + nm + "'s couriers are already on the road.")
 		return out
 	if col.agents.size() <= 1:
-		out.why = sp + (Letters.colonists_text() if own else nm + "'s colony needs more than one colonist to spare a courier.")
+		out.why = sp + (Letters.colonists_text() if own else at_start + "'s colony needs more than one colonist to spare a courier.")
 		return out
 	out.a = Letters._pick(col)
 	if out.a == null:
-		out.why = sp + ("You have no colonist free to be a courier." if own else nm + " has no colonist free to be a courier.")
+		out.why = sp + ("You have no colonist free to be a courier." if own else at_start + " has no colonist free to be a courier.")
 		return out
 	if mode == DT.M_FOOT:
 		var rt := String(w.route)
@@ -523,7 +525,7 @@ func _leg(sim, from: int, to: int, res: int, n: int, w: Dictionary, v: int, good
 		out.fuel = Letters.plane_fuel(vpts)
 		var have: int = Letters.fuel_have(col)
 		if have < int(out.fuel):
-			out.why = Letters.fuel_text(int(out.fuel), have) if own else nm + " has %d fuel, the plane needs %d." % [have, int(out.fuel)]
+			out.why = Letters.fuel_text(int(out.fuel), have) if own else at_start + " has %d fuel, the plane needs %d." % [have, int(out.fuel)]
 	return out
 
 ## Pay for a leg's plane. False = nothing was taken.
@@ -565,7 +567,7 @@ func _go(sim, p: int, pl: Dictionary) -> void:
 	var q: Array = d.parties
 	var o := int(q[0].pid)
 	if not _pay(sim, o, pl.legs[0]):
-		sim.event(_who(sim, o) + " can't fuel the plane.", p)
+		sim.event(_who_start(sim, o) + " can't fuel the plane.", p)
 		return
 	if not _pay(sim, p, pl.legs[1]):
 		var f := int((pl.legs[0] as Dictionary).get("fuel", 0))
@@ -583,11 +585,11 @@ func _go(sim, p: int, pl: Dictionary) -> void:
 			continue
 		q[i].goods = "road"
 		q[i].letter = _dispatch(sim, int(q[i].pid), int(q[1 - i].pid), "For our deal.", int(q[i].res), int(q[i].n), pl.legs[i], int(d.id))
-	sim.event(_who(sim, p) + " accepted your offer. " + terms_text(sim, d, o), o)
+	sim.event(_who_start(sim, p) + " accepted your offer. " + terms_text(sim, d, o), o)
 	for i in 2:
 		if bool(q[i].map):                    # one copy, now: neither side keeps seeing what the other explores later
 			_share(sim, int(q[i].pid), int(q[1 - i].pid))
-			sim.event(_who(sim, int(q[i].pid)) + " shared a map with you.", int(q[1 - i].pid))
+			sim.event(_who_start(sim, int(q[i].pid)) + " shared a map with you.", int(q[1 - i].pid))
 	var left := 0
 	for m in copies:
 		left += m.keys.size() - int(m.i)
@@ -675,7 +677,7 @@ static func _gone(sim, pid: int, other: int) -> String:
 	if ot == null or ot.colony == null:
 		return "There is no such player to deal with."
 	if bool(ot.defeated):
-		return _who(sim, other) + "'s colony has fallen."
+		return _who_start(sim, other) + "'s colony has fallen."
 	return ""
 
 static func _closed_text(sim, d: Dictionary, pid: int) -> String:
@@ -687,7 +689,7 @@ static func _closed_text(sim, d: Dictionary, pid: int) -> String:
 		"countered":
 			return "That offer was already answered with another one."
 		"withdrawn":
-			return _who(sim, int(d.parties[0].pid)) + " took that offer back." if int(d.parties[0].pid) != pid else "You already took that offer back."
+			return _who_start(sim, int(d.parties[0].pid)) + " took that offer back." if int(d.parties[0].pid) != pid else "You already took that offer back."
 		"lapsed":
 			return "That offer has run out."
 		"lost":
@@ -699,6 +701,10 @@ static func _out(sim, pid: int) -> int:
 
 static func _who(sim, pid: int) -> String:
 	return Letters.who(sim.player(pid))
+
+## The same at the start of a sentence: a player without a name is "Another player". A name stays as it was typed.
+static func _who_start(sim, pid: int) -> String:
+	return Letters.who_start(_who(sim, pid))
 
 static func _res_word(res: int) -> String:
 	return String(Defs.RES_IDS[res]).replace("_", " ")

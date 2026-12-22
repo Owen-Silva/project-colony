@@ -170,6 +170,37 @@ func test_deals_offer_refusals(t) -> void:
 	s.players[1].defeated = false
 	t.check(not s.deals.has_state(), "no deal came of any of them")
 
+## Lane ui-left: a player without a name is "Another player" at the start of a sentence, "another player" inside one,
+## and a name that starts small stays as it was typed.
+func test_deals_blank_name_starts_with_a_capital(t) -> void:
+	var s = _stocked(t, 731)
+	if s == null:
+		return
+	s.players[1].name = ""
+	var rt: String = TL._route_for(s, 0, 1)
+	s.players[1].defeated = true
+	_refused(t, s, 0, Commands.deal_offer(s.tick, 1, "logs", 5, "", 0, 0, 0, rt), "Another player's colony has fallen.", "fallen")
+	s.players[1].defeated = false
+	var id := _offer(s, 1, 0, "stone", 5, "logs", 5)
+	t.check(id > 0, "the player without a name sends an offer")
+	_walk_all(s)
+	var d: Dictionary = s.deals.deal(id)
+	t.check(s.deals.state_text(s, d, 0) == "Another player is waiting for your answer.", s.deals.state_text(s, d, 0))
+	t.check(s.deals.state_text(s, d, 1) == "Waiting for Owen to answer.", s.deals.state_text(s, d, 1))
+	t.check(s.deals.terms_text(s, d, 0).contains(". Another player gives "), s.deals.terms_text(s, d, 0))
+	_free(s, 1, S, 2)
+	_refused(t, s, 0, Commands.deal_accept(s.tick, id, TL._route_for(s, 0, 1)), "Another player has 2 stone, the deal needs 5.", "too little stone")
+	TL._ev0(s)
+	_do(s, 0, Commands.deal_decline(s.tick, id))
+	t.check(s.deals.state_text(s, d, 0) == "You turned the offer down.", s.deals.state_text(s, d, 0))
+	id = _offer(s, 0, 1, "logs", 1, "", 0)
+	_walk_all(s)
+	TL._ev0(s)
+	_do(s, 1, Commands.deal_decline(s.tick, id))
+	t.check(s.events.has("Another player turned down your offer."), "the message to me: %s" % [s.events])
+	s.players[1].name = "sam"
+	t.check(s.deals.state_text(s, s.deals.deal(id), 0) == "sam turned the offer down.", s.deals.state_text(s, s.deals.deal(id), 0))
+
 func test_deals_three_open_at_most(t) -> void:
 	var s = _stocked(t, 704)
 	if s == null:

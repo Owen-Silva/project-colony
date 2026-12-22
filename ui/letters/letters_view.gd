@@ -11,6 +11,7 @@ const Player = preload("res://sim/player.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 const Lines = preload("res://sim/transport/lines.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
+const Contract = preload("res://ui/contract.gd")
 
 const TPS := 30.0            # sim ticks per second
 const WIND := 1.2            # a land route winds ~1.2x the straight (Chebyshev) distance
@@ -289,10 +290,10 @@ static func gift_text(l: Dictionary, sent_view: bool, to_name: String = "") -> S
 	var n := int(l.get("n", 0))
 	if r < 0 or n <= 0:
 		return ""
-	var what := "%d %s" % [n, res_name(r)]
+	var what := Contract.amount(n, r)
 	if not sent_view:
 		var got := int(l.get("got", -1))
-		return "+ %d %s" % [got if got >= 0 else n, res_name(r)]
+		return "+ " + Contract.amount(got if got >= 0 else n, r)
 	var st := String(l.get("state", ""))
 	if st == "delivered":
 		var got := int(l.get("got", -1))

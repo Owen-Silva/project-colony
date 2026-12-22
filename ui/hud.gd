@@ -667,6 +667,51 @@ func _drop_under_marks(pos: Vector2, sz: Vector2, keep_off: Array, k: float) -> 
 		return 0.0
 	return drop
 
+## ui-left 5: where a one-line toast in its usual spot under the resource bar ends, in screen px (the Diplomacy desk
+## starts below it).
+func toast_line_end() -> float:
+	var k := float(GameTheme.ui_scale)
+	var h := float(_toast_label.get_line_height())
+	var sb := toast_box.get_theme_stylebox(&"panel")
+	if sb != null:
+		h += sb.get_minimum_size().y
+	return maxf(_bars().x, 0.0) + 4.0 * k + ceilf(h)
+
+## ui-left 5: the open desk's panel (group "toast_over"), or null.
+func _desk_panel() -> Control:
+	if is_inside_tree():
+		for n in get_tree().get_nodes_in_group(&"toast_over"):
+			if n is Control and (n as Control).is_visible_in_tree():
+				return n
+	return null
+
+## ui-left 5: the desk is drawn above this HUD, so a toast standing on it moves to a layer above the desk while it is
+## there, and back into the HUD after.
+const TOAST_LIFT_LAYER := 13
+var _toast_lift: CanvasLayer
+var _toast_at := -1
+func _lift_toast(on: bool) -> void:
+	if on == (toast_box.get_parent() != root):
+		return
+	if on:
+		if _toast_lift == null:
+			_toast_lift = CanvasLayer.new()
+			_toast_lift.name = "ToastLift"
+			_toast_lift.layer = TOAST_LIFT_LAYER
+			var hold := Control.new()
+			hold.name = "Hold"
+			hold.theme = root.theme
+			hold.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_toast_lift.add_child(hold)
+			hold.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			add_child(_toast_lift)
+		(_toast_lift.get_child(0) as Control).theme = root.theme
+		_toast_at = toast_box.get_index()
+		toast_box.reparent(_toast_lift.get_child(0), false)
+	else:
+		toast_box.reparent(root, false)
+		root.move_child(toast_box, mini(_toast_at, root.get_child_count() - 1))
+
 func _place_toast() -> void:
 	if toast_box == null or not toast_box.visible:
 		return
@@ -726,7 +771,28 @@ func _place_toast() -> void:
 	var slid := maxf(4 * k, minf(pos.x, left_of - sz.x))
 	var screens := open_screen_rects()
 	toast_over = false
-	if screens.is_empty():
+	var desk: Control = _desk_panel() if screens.is_empty() else null
+	if desk != null and _toast_spot([pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)],
+			sz, keep_off, Vector2(-1, -1)).x < 0.0:
+		# ui-left 5: no clear spot above the open Diplomacy desk: the toast stands on the desk, just under its title
+		# row and no wider than it, instead of half behind its top edge.
+		# Short news that fits beside the desk, under the minimap and its Zoom line, goes there and covers nothing.
+		var dr := desk.get_global_rect()
+		var by := dr.position.y
+		for r: Rect2 in side:
+			by = maxf(by, r.end.y + 4 * k)
+		if status_label.is_visible_in_tree() and status_label.text != "":   # the PAUSED / Zoom line under the minimap
+			by = maxf(by, status_label.get_global_rect().end.y + 2 * k)
+		pos = Vector2(floorf((dr.end.x + view.x - sz.x) * 0.5), by)
+		if sz.x > view.x - dr.end.x - 4 * k or _toast_spot([pos], sz, keep_off, Vector2(-1, -1)).x < 0.0:
+			if sz.x > dr.size.x - 8 * k:
+				_fit_toast_width(dr.size.x, k)
+				sz = toast_box.get_combined_minimum_size()
+			var hd := desk.find_child("Header", true, false) as Control
+			pos = toast_over_screens([dr], sz, view, k, [hd.get_global_rect()] if hd != null else [])
+			pos.x = floorf(dr.get_center().x - sz.x * 0.5)
+			toast_over = true
+	elif screens.is_empty():
 		var spots := [pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)]
 		var fb := Vector2(pos.x, below)
 		var mp := map_panel_rects()
@@ -771,6 +837,7 @@ func _place_toast() -> void:
 			# until it closes, so a refused press is never a silent no-op on screen.
 			pos = toast_over_screens(screens, sz, view, k, open_screen_heads(view))
 			toast_over = true
+	_lift_toast(desk != null and toast_over)
 	if menu.has_area() and Rect2(pos, sz).intersects(menu.grow(2 * k)):
 		toast_box.visible = false
 		_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)

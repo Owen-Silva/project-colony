@@ -249,8 +249,10 @@ func _make_level_picker() -> void:
 				chips.append([b, String(pr2[0]), int(pr2[1])])
 			_chips[id] = chips
 			(_costs[id] as Control).get_parent().add_child(strip)
-		_fam_pick[fam] = String(ks[ks.size() - 1][0])
-		_pick_lv[fam] = int(ks[ks.size() - 1][1])
+		# Lane ui-left: the lowest level until the first refresh knows what is unlocked (_default_pick). Showing a level
+		# loads its picture, so starting at the top loaded every family's tall art in every game.
+		_fam_pick[fam] = String(ks[0][0])
+		_pick_lv[fam] = int(ks[0][1])
 		_show_family(String(fam))
 
 static func _level_title(kind: String, l: int) -> String:

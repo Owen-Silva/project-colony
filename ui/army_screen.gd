@@ -1574,8 +1574,10 @@ func _on_arms(op: String, a: int, b: int) -> void:
 # --- Class art (v0.2.1 L16) ------------------------------------------------------------------------
 
 ## Class icon: the unit's idle frame in team colour, cropped; h_px > 0 = scaled (nearest, whole steps) to about
-## h_px tall. Buttons draw it unscaled (expand_icon off: an expanded icon adds nothing to a Button's minimum size,
-## so beside text it got no room and vanished).
+## h_px tall. ui-left 17: every soldier is drawn at ONE scale, feet on the bottom of one box (each sprite used to pick
+## its own step, so at 1920x1080 a short soldier stood 3x next to a tall one at 2x); the vehicles likewise.
+## Buttons draw it unscaled (expand_icon off: an expanded icon adds nothing to a Button's minimum size, so beside text it got
+## no room and vanished).
 static func unit_icon(unit: String, pid: int, h_px: int = 0) -> Texture2D:
 	var key := "%s|%d|%d" % [unit, pid, h_px]
 	if _icons.has(key):
@@ -1588,11 +1590,45 @@ static func unit_icon(unit: String, pid: int, h_px: int = 0) -> Texture2D:
 		if u.size.x > 0 and u.size.y > 0:
 			img = img.get_region(u)
 			if h_px > 0:
-				var f := maxi(1, roundi(float(h_px) / float(u.size.y)))
+				var most: Vector2i = _icon_group(k)
+				var f := icon_step(k, h_px)
 				img.resize(u.size.x * f, u.size.y * f, Image.INTERPOLATE_NEAREST)
+				var box := Image.create(most.x * f, most.y * f, false, Image.FORMAT_RGBA8)
+				@warning_ignore("integer_division")
+				box.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()),
+					Vector2i((most.x - u.size.x) / 2 * f, (most.y - u.size.y) * f))
+				img = box
 			tex = ImageTexture.create_from_image(img)
 	_icons[key] = tex
 	return tex
+
+## The whole-number scale a class icon is drawn at, so the tallest one is at most h_px: the same for every
+## soldier, the same for every vehicle.
+static func icon_step(k: int, h_px: int) -> int:
+	@warning_ignore("integer_division")
+	return maxi(1, h_px / maxi(_icon_group(k).y, 1))
+
+## The widest and tallest idle sprite (px) of the recruit list's soldiers, or of its vehicles when sprite k is one.
+static var _groups := {}
+static func _icon_group(k: int) -> Vector2i:
+	var size := ART.frame_rect(k, ART.Anim.IDLE, 0, 1).size
+	if not _groups.has(size):
+		var m := Vector2i.ONE
+		var im: Image = ART.image()
+		for row: Dictionary in B.CLASSES:
+			var i := ART.sprite_index(String(row.unit))
+			if i < 0:
+				continue
+			var r := Rect2i(ART.frame_rect(i, ART.Anim.IDLE, 0, 1))
+			if Vector2(r.size) != size:
+				continue
+			# drawn part + the team colour's mask beside it (ART.composite_rect), without building the picture
+			var a := im.get_region(r).get_used_rect()
+			var b := im.get_region(Rect2i(r.position + Vector2i(ART.HW, 0), r.size)).get_used_rect()
+			var u := a if not b.has_area() else (b if not a.has_area() else a.merge(b))
+			m = m.max(u.size)
+		_groups[size] = m
+	return _groups[size]
 
 func _icon_button(parent: Control, text: String, unit: String) -> Button:
 	var b := _small_button(parent, text, Vector2.ZERO)
@@ -1795,11 +1831,11 @@ static func _cost_text(cost) -> String:
 	if cost is Array:
 		for i in mini((cost as Array).size(), Defs.RES_NAMES.size()):
 			if int(cost[i]) > 0:
-				parts.append("%d %s" % [int(cost[i]), Defs.RES_NAMES[i]])
+				parts.append(Contract.amount(int(cost[i]), i))
 	elif cost is Dictionary:
 		for r in cost:
 			var i := Defs.RES_IDS.find(r)
-			parts.append("%d %s" % [int(cost[r]), Defs.RES_NAMES[i] if i >= 0 and i < Defs.RES_NAMES.size() else str(r)])
+			parts.append(Contract.amount(int(cost[r]), i) if i >= 0 else "%d %s" % [int(cost[r]), str(r)])
 	return ", ".join(parts) if not parts.is_empty() else "free"
 
 ## Real time at 1x: "1h 05m", "3:07".

@@ -584,7 +584,7 @@ func _chips(parent: Control, m: Dictionary, names: bool) -> void:
 		var c := HBoxContainer.new()
 		GameTheme.set_sep(c, 1)
 		c.mouse_filter = Control.MOUSE_FILTER_PASS
-		c.tooltip_text = "%d %s" % [n, Defs.RES_NAMES[r]] if r >= 0 and r < Defs.RES_COUNT else str(n)
+		c.tooltip_text = Contract.amount(n, r) if r >= 0 and r < Defs.RES_COUNT else str(n)
 		parent.add_child(c)
 		_icon(c, r)
 		_label(c, ("%d %s" % [n, _res_name(r)]) if names else str(n))
@@ -853,7 +853,7 @@ static func news_lines(s, n: int = NEWS_ROWS) -> Array:
 	var j := 0
 	while out.size() < n and (i < trade.size() or j < life.size()):
 		if j >= life.size() or (i < trade.size() and int(trade[i].tick) >= int(life[j].tick)):
-			var txt := String(trade[i].get("text", ""))
+			var txt := Contract.hide_unmet(s, String(trade[i].get("text", "")), tr)
 			out.append({"tick": int(trade[i].get("tick", 0)), "civ": int(trade[i].get("civ", -1)), "text": txt, "tip": txt})
 			i += 1
 		else:

@@ -15,6 +15,7 @@ const MeView = preload("res://game/me_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Cmd = preload("res://ui/army_cmds.gd")
 const Defences = preload("res://sim/army/defences.gd")
+const Contract = preload("res://ui/contract.gd")
 
 const REFRESH_S := 0.2
 const WARN := Color(1.0, 0.62, 0.5)
@@ -216,7 +217,7 @@ static func _cost_text(cost) -> String:
 	if cost is Array:
 		for i in mini((cost as Array).size(), Defs.RES_NAMES.size()):
 			if int(cost[i]) > 0:
-				parts.append("%d %s" % [int(cost[i]), Defs.RES_NAMES[i]])
+				parts.append(Contract.amount(int(cost[i]), i))
 	return ", ".join(parts) if not parts.is_empty() else "free"
 
 ## "concrete_wall" -> "Concrete wall"; "mg_nest" -> "MG nest".

@@ -152,14 +152,45 @@ func scene_test_lk5_army_icons_and_gaps(t) -> void:
 		var old: Texture2D = ArmyScreen.unit_icon("militia", scr.me, 14 * k)
 		t.check(h >= old.get_height(), "the icon did not shrink: %d < %d" % [h, old.get_height()])
 		# whole-pixel steps of the cropped sprite (never blurred): the nearest multiple to ICON_ART * k, at least 1x
+		# (ui-left 17: the picture is the box every soldier shares, so its drawn part is what is measured)
 		var u: int = ArmyScreen.unit_icon("militia", scr.me, 0).get_height()
 		var want: int = u * maxi(1, roundi(float(ArmyScreen.ICON_ART * k) / float(u)))
-		t.check(h == want, "icon %d px tall, want %d (sprite %d, ICON_ART %d, scale %d)" % [h, want, u, ArmyScreen.ICON_ART, k])
+		var drawn: int = mil.icon.get_image().get_used_rect().size.y
+		t.check(drawn == want, "icon %d px tall, want %d (sprite %d, ICON_ART %d, scale %d)" % [drawn, want, u, ArmyScreen.ICON_ART, k])
 	t.check(scr.body.get_theme_constant(&"separation") == ArmyScreen.ROW_GAP * k, "rows: %d" % scr.body.get_theme_constant(&"separation"))
 	var era = scr.root.find_child("Era_0", true, false)
 	t.check(era != null and era.get_theme_constant(&"h_separation") == ArmyScreen.BTN_GAP * k
 		and era.get_theme_constant(&"v_separation") == ArmyScreen.BTN_GAP * k, "the class buttons have a real gap")
 	scr.queue_free()
+
+## ui-left 17: at both screen sizes every soldier's icon is the same box, drawn at the same whole-number scale and
+## standing on the bottom of it; the vehicles likewise.
+func scene_test_lk5_army_icons_one_size(t) -> void:
+	var B = load("res://sim/army/barracks.gd")
+	for k in [2, 3]:
+		var h_px: int = ArmyScreen.ICON_ART * k
+		var boxes := {}
+		var steps := {}
+		for row: Dictionary in B.CLASSES:
+			var id := String(row.unit)
+			var own: Texture2D = ArmyScreen.unit_icon(id, 0, 0)
+			var tex: Texture2D = ArmyScreen.unit_icon(id, 0, h_px)
+			t.check(own != null and tex != null, "%dx %s: no icon" % [k, id])
+			if own == null or tex == null:
+				continue
+			var i: int = ArmyScreen.ART.sprite_index(id)
+			var grp: Vector2 = ArmyScreen.ART.frame_rect(i, ArmyScreen.ART.Anim.IDLE, 0, 1).size
+			var used := tex.get_image().get_used_rect()
+			var f := float(used.size.y) / float(own.get_height())
+			print("lk5 icon %dx %s: sprite %s, icon %s, drawn %s, step %.2f" % [k, id, own.get_size(), tex.get_size(), used, f])
+			t.check(is_equal_approx(f, roundf(f)) and f >= 1.0 and is_equal_approx(float(used.size.x) / own.get_width(), f),
+				"%dx %s: not a whole-number scale (%.2f)" % [k, id, f])
+			t.check(used.end.y == tex.get_height(), "%dx %s: feet not on the bottom of the box" % [k, id])
+			t.check(boxes.get(grp, tex.get_size()) == tex.get_size(), "%dx %s: box %s, others %s" % [k, id, tex.get_size(), boxes.get(grp)])
+			t.check(is_equal_approx(steps.get(grp, f), f), "%dx %s: scale %.2f, others %s" % [k, id, f, steps.get(grp)])
+			boxes[grp] = tex.get_size()
+			steps[grp] = f
+		t.check(boxes.size() >= 1, "%dx: icons were measured" % k)
 
 ## look-lk5 army: with a finished Barracks and every class row (Hand-made, Gunpowder, Modern, Vehicles), the Recruit
 ## tab fits its scroll with no bar at the four target sizes, also with a kit class picked (its kit line shown); the

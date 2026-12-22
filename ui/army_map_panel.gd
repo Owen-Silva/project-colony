@@ -127,19 +127,64 @@ static func order_name(army, sq: int) -> String:
 
 # --- Layout -------------------------------------------------------------------------------------------------
 
+## Where the top right column's first map panel stands: [right edge, top], screen px. Alone: the screen's edge, under the
+## badge. With a building panel open in that column (ui-left 2: it covered most of the ARMY panel): under it when `need`
+## px fit there above the map's key card, else left of it, below the resource box and the STORAGE FULL banner.
+static func corner(main, w: float, need: float, vp: Vector2, k: float) -> Vector2:
+	var at := Vector2(vp.x - 6.0 * k, TOP_ART * k)
+	var hc = main.get("hud_colony") if main != null else null
+	var bp = hc.get("panel") if hc != null and is_instance_valid(hc) else null
+	if not (bp is Control and (bp as Control).is_visible_in_tree()):
+		return at
+	var r: Rect2 = (bp as Control).get_global_rect()
+	if r.end.x <= at.x - w or r.end.y <= at.y:
+		return at
+	if r.end.y + 4.0 * k + need <= column_end(main, at.x - w, at.x, at.y, vp, k):
+		return Vector2(at.x, r.end.y + 4.0 * k)
+	if r.position.x - 4.0 * k - w < 4.0 * k:
+		return at
+	at.x = r.position.x - 4.0 * k
+	var tops: Array = [hc.top_rect()]
+	var sh = main.get("hud_survival")
+	if sh != null and is_instance_valid(sh) and sh.has_method("banner_rect"):
+		tops.append(sh.banner_rect())
+	for b: Rect2 in tops:
+		if b.has_area():
+			at.y = maxf(at.y, b.end.y + 4.0 * k)
+	return at
+
+## The lowest px a map panel between x0 and x1 may reach: above the map's key card when that stands in its column.
+static func column_end(main, x0: float, x1: float, top: float, vp: Vector2, k: float) -> float:
+	var end := vp.y - 6.0 * k
+	var mv = main.get("map_view") if main != null else null
+	var keys = mv.find_child("MapKeys", true, false) if mv is Node else null
+	if keys is Control and keys.is_visible_in_tree():
+		var kr: Rect2 = keys.get_global_rect()
+		if kr.end.x > x0 and kr.position.x < x1 and kr.position.y > top:
+			end = minf(end, kr.position.y - 4.0 * k)
+	return end
+
+## Px the NAVY and AIR panels take under the ARMY panel (they stack below it).
+func _stack_px(k: float) -> float:
+	var px := 0.0
+	var nav = ov.get("navy")
+	for p in [nav.get("panel") if nav != null else null, ov.get("air")]:
+		if p is Control and (p as Control).visible and (p as Control).size.y > 0.0:
+			px += (p as Control).size.y + 4.0 * k
+	return px
+
 func _layout() -> void:
 	_k = float(GameTheme.ui_scale)
 	var k := _k
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1280, 720)
 	var w := W_ART * k
-	var top := TOP_ART * k
-	var bottom := vp.y - 6.0 * k
-	var keys = ov.main.map_view.find_child("MapKeys", true, false) if ov.main != null and ov.main.map_view != null \
-		and ov.main.map_view is Node else null
-	if keys is Control and keys.is_visible_in_tree():
-		var kr: Rect2 = keys.get_global_rect()
-		if kr.end.x > vp.x - w - 6.0 * k and kr.position.y > top:   # the key card is under the panel's column
-			bottom = minf(bottom, kr.position.y - 4.0 * k)
+	var tools_px := float((TOOLS.size() + COLS - 1) / COLS * (BTN + 2) + PAD + 1) * k
+	var need := float(PAD * 2 + HEAD) * k
+	if not collapsed:
+		need += mini(rows.size(), 3) * ROW * k + tools_px
+	var at := corner(ov.main, w, need + _stack_px(k), vp, k)
+	var top := at.y
+	var bottom := column_end(ov.main, at.x - w, at.x, top, vp, k)
 	_hits.clear()
 	var y := PAD * k
 	_hits.append([Rect2(w - (PAD + 13) * k, y, 13 * k, 11 * k), "fold"])
@@ -163,7 +208,7 @@ func _layout() -> void:
 		y += tool_rows * (BTN + 2) * k - 2 * k
 	var h := y + PAD * k
 	size = Vector2(w, h)
-	position = Vector2(vp.x - w - 6.0 * k, top)
+	position = Vector2(at.x - w, top)
 
 ## The hit id under a local point ("" none).
 func hit_at(p: Vector2) -> String:

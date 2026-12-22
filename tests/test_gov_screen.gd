@@ -217,6 +217,8 @@ func test_crew_line(t) -> void:
 	# more hired than places (places lowered, or the public food stopped paying): say what happens, not "222 of 16"
 	t.check(GovScreen.crew_status_text(16, 16, 222) ==
 		"Hired: 222, more than the 16 places. The extra 206 leave at their family's next review.", GovScreen.crew_status_text(16, 16, 222))
+	t.check(GovScreen.crew_status_text(1, 1, 3, false, true) == "Hired: 3, more than the 1 place. The extra 2 stay: " +
+		"this town has its charter but no wage jobs, so nobody leaves the crew.", GovScreen.crew_status_text(1, 1, 3, false, true))
 	t.check(GovScreen.crew_status_text(50, 144, 150) ==
 		"Hired: 150, more than the 144 places (50 you set, plus 94 in public buildings). The extra 6 leave at their family's next review.",
 		GovScreen.crew_status_text(50, 144, 150))
@@ -859,4 +861,64 @@ func scene_test_gov_tabs_hide_until_content(t) -> void:
 		t.check(not (g.tab_buttons.priorities as Button).visible and String(lines.get("crew", "")).contains("Priorities opens"),
 			"no public building yet: Priorities hidden, Works crew says when it opens: %s" % [lines])
 	g.close()
+	m.free()
+
+## Lane ui-left 15: a chartered town without wage jobs. Pressing - on Places sends nobody home (the sim has no step for
+## it), and the page says so in the status line and on the word Places.
+func scene_test_gov_crew_fewer_places_after_charter_no_jobs(t) -> void:
+	const CW = preload("res://tests/test_crew_wage.gd")
+	const Charter = preload("res://sim/charter.gd")
+	const Sandbox = preload("res://sim/sandbox.gd")
+	var was_j: bool = HostColony.jobs_new_worlds
+	HostColony.jobs_new_worlds = false
+	var m = _new_main(t, true)
+	m.start_new_game(CREW_WAGE_SEED, m.sim.difficulty, 1, 1, 0)
+	HostColony.jobs_new_worlds = was_j
+	_steps(m, 3)
+	var s = m.sim
+	var c = s.colony
+	m.cit_ui.sync()
+	c.tech.unlock("civics")
+	var p: Vector2i = Sandbox._spot(s, Charter.KIND, s.hero_tile() + Vector2i(2, -4))
+	if p.x < 0:
+		p = Sandbox._spot(s, Charter.KIND, c.home)
+	var hid: int = c.place_checked(Charter.KIND, p.x, p.y) if p.x >= 0 else 0
+	t.check(hid != 0 and not c.cit.jobs_on, "a Town Hall, no wage jobs")
+	if hid == 0:
+		m.free()
+		return
+	c.debug_complete(hid)
+	m.select_building(hid)
+	m.hud_colony.charter.press_sign()
+	m.hud_colony.charter.press_confirm()
+	_steps(m, 3)
+	t.check(c.cit.chartered and not c.cit.crew_money() and GovScreen.crew_stays(s), "chartered, still no wage jobs")
+	m.deselect()
+	c.stock[Defs.Res.FOOD] = maxi(int(c.stock[Defs.Res.FOOD]), 400)
+	var g = m.cit_ui.gov
+	_tap(m, KEY_6)
+	g.show_tab("crew")
+	g.refresh()
+	for i in 4:
+		_press(g.root, "HireCrew" if g.hire_button.is_visible_in_tree() else "CrewUp")
+		_steps(m, 2)
+		g.refresh()
+	var cr0: Dictionary = UiApi.crew(s)
+	t.check(int(cr0.hired) >= 2, "a crew of 2 or more is hired (%s)" % str(cr0))
+	for i in int(cr0.slots) - 1:
+		_press(g.root, "CrewDown")
+		_steps(m, 1)
+		g.refresh()
+	var hired0 := int(UiApi.crew(s).hired)
+	CW._sunrise(s)
+	CW._sunrise(s)
+	g.refresh()
+	var cr: Dictionary = UiApi.crew(s)
+	t.check(int(cr.slots) == 1 and int(cr.hired) == hired0, "two sunrises later the crew is the same (%d places, %d hired, was %d)" % [int(cr.slots), int(cr.hired), hired0])
+	if int(cr.hired) > int(cr.places):
+		t.check(g.crew_status.text.ends_with("stay: " + GovScreen.CREW_STAYS), "the page says they stay ('%s')" % g.crew_status.text)
+	else:
+		t.check(false, "fixture: more hired than places (%s)" % str(cr))
+	var ph: Control = g.crew_rows.find_child("CrewPlacesHead", false, false)
+	t.check(ph != null and ph.tooltip_text == GovScreen.PLACES_TIP_STAYS, "the word Places says it too")
 	m.free()

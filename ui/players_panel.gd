@@ -338,6 +338,7 @@ func rebuild() -> void:
 	_even_actions()
 	_even_letters()
 	_even_names()
+	_fit_view()
 	if list.is_empty():
 		EUI.note(list_box, "No players yet.")
 	host_box.visible = host
@@ -676,6 +677,30 @@ func _even_names() -> void:
 		for pid in rows:
 			GameTheme.set_min(rows[pid].get_node(String(col[0])), Vector2(minf(w, float(col[2])), 0))
 
+## ui-left 6: with every host button (and a guest's long names) the rows could ask for more than the screen has, and the
+## window ran off its right edge at 1280x720. What is too much comes off the name columns (a cut name ends in "..."):
+## first down to their usual width, then to the least that still reads (short names need less than that, so they give
+## their empty room before a house name is cut). The same on every row.
+const VIEW_GAP_ART := 1.0              # art px left free on each side when the window needs all the width
+const ROW_NAME_MIN := 64
+const ROW_CIV_MIN := 40
+func _fit_view() -> void:
+	if rows.is_empty() or root.size.x <= 0.0:
+		return
+	var k := float(maxi(GameTheme.ui_scale, 1))
+	var room := root.size.x / k - 2.0 * VIEW_GAP_ART
+	var longest := 0.0
+	for pid in rows:
+		longest = maxf(longest, text_art(rows[pid].get_node("Name")))
+	for col in [["Name", ROW_NAME_ART], ["Civ", ROW_CIV_ART], ["Name", minf(ROW_NAME_MIN, longest)], ["Civ", ROW_CIV_MIN]]:
+		var over := ceilf(panel.get_combined_minimum_size().x / k - room)
+		if over <= 0.0:
+			return
+		for pid in rows:
+			var l := rows[pid].get_node(String(col[0])) as Label
+			var now := l.custom_minimum_size.x / k
+			GameTheme.set_min(l, Vector2(minf(now, maxf(float(col[1]), now - over)), 0))
+
 ## The width a label's words need, in art px (+1).
 static func text_art(l: Label) -> float:
 	var f := l.get_theme_font(&"font")
@@ -765,7 +790,7 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 		text = "Allies" if k == Rel.PACT_ALLY else "Peace"
 		tone = 1
 		if left > 0:
-			text = "%s ends in %s" % ["Alliance" if k == Rel.PACT_ALLY else "Peace", hours(left)]
+			text = "%s ends in %s" % ["Alliance" if k == Rel.PACT_ALLY else "Peace", Contract.game_span(left)]
 			tone = -1
 	elif not r.pair_war(me, pid, s.tick) or r.protected(me, s.tick) or r.protected(pid, s.tick):
 		text = "Protected"
@@ -788,10 +813,6 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 		btn.append(["Break", "break", k])
 	return {"text": text, "tone": tone, "buttons": btn}
 
-## Ticks as in-game hours, rounded up ("1 hour", "14 hours").
-static func hours(ticks: int) -> String:
-	var h := maxi(1, ceili(float(ticks) * 24.0 / float(Defs.DAY_TICKS)))
-	return "1 hour" if h == 1 else "%d hours" % h
 
 func _me() -> int:
 	for p in infos():

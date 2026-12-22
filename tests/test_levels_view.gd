@@ -416,6 +416,48 @@ func test_levels_view_level_icon(t) -> void:
 	t.check(tex != null and tex != Inv.icon("woodcutter") and tex == s.tex(want), "woodcutter L3 icon = its level sprite, not the L1 icon")
 	t.check(Inv.level_icon("stone_house", 2) == Inv.icon("stone_house"), "stone house at its own base: its icon")
 
+## Lane ui-left 18: a dock made for a new game asks the lazy atlas for no locked level's art, so that stays undrawn (the
+## picker used to ask for each family's top level at once, tall towers too). What it may ask for: the row it shows.
+func test_levels_view_new_game_asks_for_no_locked_art(t) -> void:
+	var Inv = load("res://ui/inventory.gd")
+	var Art = load("res://game/art/art.gd")
+	var aset = Art.get_set()
+	if aset.levels == null:
+		aset.levels = load("res://game/art/levels_atlas.gd").new(aset)
+	var icons: Dictionary = Inv._icons.duplicate()
+	var want: Dictionary = aset.levels._want.duplicate()
+	for k in Inv._icons.keys():
+		if String(k).contains("@"):
+			Inv._icons.erase(k)          # an earlier test's level icons must not hide an ask
+	aset.levels._want.clear()
+	var s = Sim.new()
+	s.new_game(4343)
+	var dock = BuildDock.new()
+	t.root.add_child(dock)
+	dock.refresh(s)
+	t.check(not dock._fam_kinds.is_empty(), "the dock has level pickers")
+	t.check(not dock._chip_lock.is_empty(), "a new game has locked levels")
+	var shown := {}
+	for fam in dock._fam_kinds:
+		var kid := String(dock._fam_pick[fam])
+		var lv := int(dock._pick_lv[fam])
+		var open: bool = lv == Levels.base_level(kid) or Levels.place_level_error(s.colony, kid, lv) == ""
+		if open:
+			shown[load("res://game/art/levels_ladder.gd").sprite_name(Levels.look({"kind": kid, "lv": lv}), kid)] = true
+	for n in aset.levels._want:
+		t.check(shown.has(n), "a new game's dock asks for a locked level's art: %s" % n)
+	aset.levels._want.clear()
+	for l in range(7, 1, -1):
+		Inv.level_icon("woodcutter", l)
+	var ladder = load("res://game/art/levels_ladder.gd")
+	var drawn := false
+	for l in range(2, 8):
+		drawn = drawn or aset.has(ladder.sprite_name(Levels.look({"kind": "woodcutter", "lv": l}), "woodcutter"))
+	t.check(drawn or not aset.levels._want.is_empty(), "asking for a level's icon does reach the atlas")
+	dock.queue_free()
+	Inv._icons.merge(icons)
+	aset.levels._want.merge(want)
+
 ## The article follows the name: every building at every level.
 func test_level_names_take_the_right_article(t) -> void:
 	t.check(Levels.a_name("research_hut", 5) == "a university", "university takes a")

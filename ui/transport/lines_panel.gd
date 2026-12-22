@@ -386,7 +386,7 @@ func _restate() -> void:
 	if not vd.is_empty():
 		var parts: Array = []
 		for e in vd.get("cost", []):
-			parts.append("%d %s" % [int(e[1]), String(Defs.RES_NAMES[int(e[0])])])
+			parts.append(Contract.amount(int(e[1]), int(e[0])))
 		cost_label.text = "Builds a %s: %s" % [vessel_name(vk).to_lower(), ", ".join(parts)]
 	var rc := _precheck(pa, pb, vk, vd)
 	if rc == Lines.R_OK:

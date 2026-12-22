@@ -185,11 +185,15 @@ func _rebuild(sim, me: int, cam_tx: float, area: Rect2) -> void:
 				ceili(area.size.y)):
 			var s: Dictionary = sim.civs.sets[sid]
 			var cid := int(s.civ)
-			var col = sim.civs.civs[cid].get("color", Color.WHITE) if sim.civs.civs.has(cid) else Color.WHITE
-			_ring(ex, "c", cid, Vector2i(int(s.x), int(s.y)), int(s.r), false, false,
-				col if col is Color else Color.WHITE, ctx, area)
+			_ring(ex, "c", cid, Vector2i(int(s.x), int(s.y)), int(s.r), false, false, civ_color(sim, cid), ctx, area)
 	segments = _pts.size() / 2
 	queue_redraw()
+
+## A civ's map colour, the one its settlement signs have (game/civ_marks.gd). The sim keeps it as a number, 0xRRGGBB.
+static func civ_color(sim, cid: int) -> Color:
+	if not sim.civs.civs.has(cid):
+		return Color.WHITE
+	return Color.hex(int(sim.civs.civs[cid].color) << 8 | 0xff)
 
 ## One ring: a square (Chebyshev r round c: tiles c-r .. c+r) or a circle (the tiles dx*dx+dy*dy <= r*r: drawn at
 ## radius r + 0.5 round the tile's centre). Segments of SEG_TILES; a segment of a ring that is not mine is kept only

@@ -269,8 +269,10 @@ const DEFENCE := "Defence"
 const LANDMINE := "landmine"     # == ui/map_overlays.gd MINE: placed from the armoury, no build cost
 
 ## v0.2.10 (lane hot-navy): the coast and air defences. The rules knew them but Defs.CATALOG_ORDER_ARMY does not list
-## them, so no menu offered them and a player could never build one. Lane ui-words: the AT gun had the same gap.
-const NAVY_DEFENCES := ["at_gun", "coastal_gun", "aa_gun", "radar_post"]
+## them, so no menu offered them and a player could never build one. Lane ui-words: the AT gun had the same gap. Lane
+## ui-left: so had the concrete wall, the bunker and the MG nest (upgrades of a stone wall, a tower and a gun turret
+## until now; the sim always took them as new pieces too, once Fortification is researched).
+const NAVY_DEFENCES := ["concrete_wall", "bunker", "mg_nest", "at_gun", "coastal_gun", "aa_gun", "radar_post"]
 
 static func catalog_navy_defences() -> Array:
 	var out: Array = []
@@ -429,6 +431,14 @@ static func _rule_node(rule: String) -> String:
 			return d.id
 	return ""
 
+## "12 planks", "1 plank": n of good r (a Defs.Res index) as every price and load says it. Only the goods whose name is a
+## plural have a word for one.
+const SINGULAR := {"logs": "log", "planks": "plank", "parts": "part", "bricks": "brick"}
+
+static func amount(n: int, r: int) -> String:
+	var nm := String(Defs.RES_NAMES[r]) if r >= 0 and r < Defs.RES_NAMES.size() else "goods"
+	return "%d %s" % [n, SINGULAR.get(nm, nm) if n == 1 else nm]
+
 ## "15 logs, 4 stone" from a cost given as {res_id: n} (catalog) or a per-resource Array (Defs.BUILDINGS).
 static func cost_text(cost) -> String:
 	var parts: Array = []
@@ -436,12 +446,24 @@ static func cost_text(cost) -> String:
 		for k in cost:
 			var r := Defs.res_index(k)
 			if int(cost[k]) > 0:
-				parts.append("%d %s" % [int(cost[k]), Defs.RES_NAMES[r] if r >= 0 else str(k)])
+				parts.append(amount(int(cost[k]), r) if r >= 0 else "%d %s" % [int(cost[k]), str(k)])
 	elif cost is Array:
 		for r in mini(cost.size(), Defs.RES_COUNT):
 			if int(cost[r]) > 0:
-				parts.append("%d %s" % [int(cost[r]), Defs.RES_NAMES[r]])
+				parts.append(amount(int(cost[r]), r))
 	return "free" if parts.is_empty() else ", ".join(parts)
+
+## A span of ticks in the game's own time, never less than what is left: "14 game hours", "1 day", "3 days",
+## "1 day 6 hours". Every line about time left says it with this (pacts, offers, deals, wars), so a game span never
+## reads like the real "1 min ago" beside it.
+static func game_span(ticks: int) -> String:
+	var h := maxi(1, ceili(float(ticks) * 24.0 / float(Defs.DAY_TICKS)))
+	if h < 24:
+		return "1 game hour" if h == 1 else "%d game hours" % h
+	var out := "1 day" if h / 24 == 1 else "%d days" % (h / 24)
+	if h % 24 > 0 and h < 240:
+		out += " 1 hour" if h % 24 == 1 else " %d hours" % (h % 24)
+	return out
 
 # --- The hero's pack (Hero carrying; sim.pack is keyed by Defs.RES_IDS) --------------------
 
