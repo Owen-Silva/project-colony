@@ -450,7 +450,11 @@ func _top_px(k: float, x: float) -> float:
 	if sh != null and is_instance_valid(sh) and sh.has_method("card_rect"):
 		var c: Rect2 = sh.card_rect()
 		if c.has_area() and c.end.x + 2.0 * k > x:
-			top = maxf(top, c.end.y + 4.0 * k)
+			top = maxf(top, c.end.y + 3.0 * k)
+		if sh.has_method("banner_rect") and (sh.banner_rect() as Rect2).has_area():
+			# the STORAGE FULL banner fills that strip: cover it whole (news goes beside the desk), never cut it in half
+			var b: Rect2 = sh.banner_rect()
+			return ceilf(minf(maxf(top, minf(b.position.y, top + 4.0 * k)), root.size.y * TOP_MOST))
 	var hd = n.get("hud")
 	if hd != null and is_instance_valid(hd) and hd.has_method("toast_line_end"):
 		top = maxf(top, hd.toast_line_end() + 3.0 * k)
