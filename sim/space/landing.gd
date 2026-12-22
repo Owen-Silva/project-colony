@@ -80,8 +80,9 @@ static func find(world, sx: int, sy: int) -> Dictionary:
 			if best.looked >= LOOK_CAP:
 				return best
 			var at: Vector2i = starts[(key >> 24) & 7]
-			var x := posmod(at.x + (key % span - rings) * step, Defs.WORLD_W)
-			var y: int = at.y + (((key & 0xffffff) / span) - rings) * step
+			var cell := key & 0xffffff
+			var x := posmod(at.x + (cell % span - rings) * step, Defs.WORLD_W)
+			var y: int = at.y + (cell / span - rings) * step
 			best.looked += _touch(chunks, x, y, WOOD_R) + 25
 			if not _clear5(world, x, y):
 				continue
