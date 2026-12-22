@@ -776,11 +776,13 @@ func _place_toast() -> void:
 			sz, keep_off, Vector2(-1, -1)).x < 0.0:
 		# ui-left 5: no clear spot above the open Diplomacy desk: the toast stands on the desk, just under its title
 		# row and no wider than it, instead of half behind its top edge.
-		# Short news that fits beside the desk, under the minimap, goes there and covers nothing.
+		# Short news that fits beside the desk, under the minimap and its Zoom line, goes there and covers nothing.
 		var dr := desk.get_global_rect()
 		var by := dr.position.y
 		for r: Rect2 in side:
 			by = maxf(by, r.end.y + 4 * k)
+		if status_label.is_visible_in_tree() and status_label.text != "":   # the PAUSED / Zoom line under the minimap
+			by = maxf(by, status_label.get_global_rect().end.y + 2 * k)
 		pos = Vector2(floorf((dr.end.x + view.x - sz.x) * 0.5), by)
 		if sz.x > view.x - dr.end.x - 4 * k or _toast_spot([pos], sz, keep_off, Vector2(-1, -1)).x < 0.0:
 			if sz.x > dr.size.x - 8 * k:

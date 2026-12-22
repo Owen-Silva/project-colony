@@ -218,6 +218,9 @@ func close() -> void:
 	finder.clear()
 	EUI.clear(view.list)
 	root.visible = false
+	var b := _hud_banner()
+	if b != null:
+		_veil(b, false)
 	closed.emit()
 
 func is_open() -> bool:
@@ -474,6 +477,24 @@ func _place() -> void:
 	if panel.position != at or panel.size != sz:
 		panel.position = at
 		panel.size = sz
+	var b = _hud_banner()
+	if b != null:
+		_veil(b, _open and b.visible and Rect2(at, sz).intersects(b.get_global_rect()))
+
+## The STORAGE FULL banner's box, or null.
+func _hud_banner() -> Control:
+	var n := get_parent()
+	while n != null and not ("hud_survival" in n):
+		n = n.get_parent()
+	var sh = n.get("hud_survival") if n != null else null
+	return sh.get("banner") as Control if sh != null and is_instance_valid(sh) else null
+
+## ui-left 4: under a tall clock card the desk starts below the banner's top, so a strip of red with half a line of text
+## stuck out over it. While the desk lies on the banner it is not drawn (the resource box says FULL too).
+func _veil(b: Control, on: bool) -> void:
+	var a := 0.0 if on else 1.0
+	if b.modulate.a != a:
+		b.modulate.a = a
 
 func _rows() -> void:
 	var now: Array = []
