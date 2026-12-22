@@ -197,6 +197,9 @@ func open_deals(pid: int) -> void:
 	_close_players_panel()
 	desk.enq = _enq_fn()
 	desk.open(_me(), pid)
+	var hud = host.get("hud") if host != null else null
+	if desk.is_open() and last_toast != "" and hud != null and hud.has_method(&"drop_toast"):
+		hud.drop_toast(last_toast)   # "L to read" is answered
 
 ## The write dialog to `to` (-1 = the first other colony). The Players panel's "Write letter" and Reply land here.
 func open_write(to: int) -> void:
@@ -266,20 +269,23 @@ func _arrived(news: Array) -> void:
 	var col := LettersView.color_of(_sim(), from, roster())
 	var parts: Array
 	var deal := _deal_of(l)
+	var tail := "" if desk.is_open() else " (L to read)"   # civs-b2: with the desk open, L would close it
 	if news.size() == 1 and not deal.is_empty():      # civs-b2: an offer, a counter-offer, or a deal's goods
 		if int(deal.letter) == int(l.id):
-			last_toast = "%s offers you a deal (L to read)" % nm
-			parts = [[nm, col], ["offers you a deal (L to read)"]]
+			last_toast = "%s offers you a deal%s" % [nm, tail]
+			parts = [[nm, col], ["offers you a deal" + tail]]
 		else:
-			last_toast = "The goods from %s arrived (L to read)" % nm
-			parts = [["The goods from"], [nm, col], ["arrived (L to read)"]]
+			last_toast = "The goods from %s arrived%s" % [nm, tail]
+			parts = [["The goods from"], [nm, col], ["arrived" + tail]]
 	elif news.size() == 1:
 		var lead: String = "A gift from" if LettersView.gift_only(l) else "A letter from"   # C3: a gift sent on its own
-		last_toast = "%s %s arrived (L to read)" % [lead, nm]
-		parts = [[lead], [nm, col], ["arrived (L to read)"]]
+		last_toast = "%s %s arrived%s" % [lead, nm, tail]
+		parts = [[lead], [nm, col], ["arrived" + tail]]
 	else:
-		last_toast = "%d letters arrived (L to read)" % news.size()
+		last_toast = "%d letters arrived%s" % [news.size(), tail]
 		parts = []
+	if desk.is_open():
+		parts = []               # the gap beside the open desk is narrow, and the HUD wraps only a plain toast
 	toasts += 1
 	var hud = host.get("hud") if host != null else null
 	if hud != null and hud.has_method(&"toast"):

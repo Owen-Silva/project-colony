@@ -22,6 +22,10 @@ var sam_way := WayFinder.new()
 
 func shot(name: String) -> String:
 	await _frames(3)
+	var tb: Control = main.hud.toast_box      # a toast is never cut by the screen edge nor on the open desk
+	if tb.is_visible_in_tree():
+		var tr := tb.get_global_rect()
+		ok("toast_fits_%s" % name, view().grow(0.5).encloses(tr) and not (desk.is_open() and tr.intersects(desk.panel.get_global_rect())), "%s at %s" % [main.hud._toast, tr])
 	var img: Image = root.get_texture().get_image()
 	var p := out.path_join("diplo_%s_%s.png" % [name, tag])
 	img.save_png(p)
@@ -218,6 +222,7 @@ func _run() -> void:
 	ok("toast", lui.last_toast == "Sam offers you a deal (L to read)", lui.last_toast)
 	await shot("toast")
 	await hit("letters_button2", lui.button)
+	ok("toast_answered", not main.hud.toast_box.visible, main.hud._toast)
 	await hit("row_sam2", desk.rows.get(1))
 	await same("counter", 2)
 	await scroll_end()

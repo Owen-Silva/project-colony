@@ -236,7 +236,7 @@ func scene_test_offer_counter_counter_accept(t) -> void:
 	_same(t, s, b, 3, "done")
 	t.check(TD._st(s, 3) == "done" and TL._stock(s, 1, L) == logs0[1] + 11 and TL._stock(s, 0, S) == st0[0] + 9, "the goods landed on both sides")
 	t.check(a.text("TheirGoods", a.card(3)) == "The 9 stone from Sam: arrived.", a.text("TheirGoods", a.card(3)))
-	t.check(a.ui.last_toast == "The goods from Sam arrived (L to read)", a.ui.last_toast)
+	t.check(a.desk.is_open() and a.ui.last_toast == "The goods from Sam arrived", "desk open: no 'L to read': " + a.ui.last_toast)
 	_end(r)
 
 func scene_test_decline_withdraw_lapse(t) -> void:
