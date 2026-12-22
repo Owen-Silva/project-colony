@@ -71,12 +71,20 @@ const WAR_KEEP := 55
 const WAR_STANDING := -40
 const PEACE_GRUDGE := 30              # signing peace leaves at most this much
 const TRUCE_DAYS := 5                 # after peace neither side can go to war for this long, whatever the grudge
+const HERE_ASK := 4                   # peace costs this much more while their soldiers are at your town ...
+const ROBBED_PER := 20                # ... and a point for so many goods they took, up to
+const ROBBED_ASK := 3
+const LOST_ASK := 6                   # ... and this much less with a whole host dead (a part of it: that part)
+const WEARY_PER := 10                 # ... and a point less for so much weariness
+const WAR_ASK_MAX := TRIBUTE_MAX * 20 / 60           # never dearer than 40 food a day
 const MISS_MAX := 2                   # tribute days missed in a row before it counts as broken
 const IDEA_DAYS := 6                  # a civ writes first at most this often
 const MAP_PAD := 64                   # tiles round its own land a civ's map shows ...
 const MAP_PAD_TECH := 16              # ... more per tech tier
 const MAP_PAD_DAY := 8                # ... and an ongoing share grows with what they explore, up to
 const MAP_PAD_GROW := 120
+
+const HOST_HERE := 3                  # civ_war.gd St.HERE (that file preloads this one)
 
 # --- State (saved, hashed) ---------------------------------------------------------------------
 var next_id := 1
@@ -847,7 +855,7 @@ func judge(sim, cid: int, pid: int, terms: Array, days: int, rounds: int) -> Dic
 	# 3. is it worth it?
 	var need := int(TEMPER_ASK[temper(sim, cid)])
 	if int(w[WAR]) == 1:
-		need += int(w[GRUDGE]) / 12                                    # at most 13: 40 food a day always buys peace
+		need = war_need(sim, cid, pid, w)
 	else:
 		need -= st / 4 if st > 0 else st / 3
 	var gap := need - _worth(sim, cid, pid, ts, w)
@@ -869,6 +877,20 @@ func judge(sim, cid: int, pid: int, terms: Array, days: int, rounds: int) -> Dic
 		out.act = "counter"
 		out.terms = ts
 	return out
+
+## What peace in a war must be worth to the civ: its anger, more while it wins, less as it loses and tires.
+func war_need(sim, cid: int, pid: int, w: Array) -> int:
+	var need := int(TEMPER_ASK[temper(sim, cid)]) + int(w[GRUDGE]) / 12
+	var h: Dictionary = sim.civ_war.host_info(cid) if sim.civ_war != null else {}
+	if not h.is_empty() and int(h.pid) == pid:
+		if int(h.state) == HOST_HERE:
+			need += HERE_ASK
+		var took := 0
+		for r in h.loot:                                              # (a sum: the order does not matter)
+			took += int(h.loot[r])
+		need += mini(ROBBED_ASK, (took + ROBBED_PER - 1) / ROBBED_PER)
+		need -= int(h.lost) * LOST_ASK / maxi(1, int(h.out)) + int(h.weary) / WEARY_PER
+	return clampi(need, 0, WAR_ASK_MAX)
 
 ## Standing a term needs before a civ will talk about it.
 static func _trust(q: Array) -> int:

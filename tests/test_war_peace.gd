@@ -24,6 +24,7 @@ func test_peace_take_back_words(t) -> void:
 	var cid: int = w[1]
 	if s == null:
 		return
+	s.diplo = Diplo.new()
 	for by in 2:
 		var d: Dictionary = s.diplo._write(cid, 0, by, "offered" if by == 1 else "waiting", s.tick, s.tick + 1000, [[Diplo.PEACE, 0, 0, -1]], 0, 0, "", {})
 		s.diplo.apply(s, 0, Commands.diplo_decline(s.tick, int(d.id)))
@@ -113,3 +114,64 @@ func test_peace_truce(t) -> void:
 	row[Diplo.GRUDGE] = 100
 	TW._go(t, s, from + (Diplo.TRUCE_DAYS + 1) * DAY + 60)
 	t.check(int(row[Diplo.WARN]) > 0 and s.diplo.truce.is_empty(), "after that it can warn again: %s %s" % [row, s.diplo.truce])
+
+## The price of peace follows the war: down as they lose soldiers and tire, up while they stand at your town and rob it.
+func test_peace_price(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	row[Diplo.WAR] = 1
+	row[Diplo.GRUDGE] = 60
+	var plain := int(Diplo.TEMPER_ASK[Diplo.temper(s, cid)]) + 5
+	t.check(s.diplo.war_need(s, cid, 0, row) == plain, "no soldiers out: the anger alone")
+	var r := _row(cid, 0, St.HERE)
+	s.civ_war.rows = {cid: r}
+	r.out = 20
+	r.soldiers = 20
+	var here: int = s.diplo.war_need(s, cid, 0, row)
+	t.check(Diplo.HOST_HERE == St.HERE and here > plain, "at your town: %d, was %d" % [here, plain])
+	r.state = St.LEAVE
+	r.loot = [int(Defs.Res.FOOD), 80]
+	t.check(s.diplo.war_need(s, cid, 0, row) > plain, "they robbed you")
+	r.loot = []
+	r.state = St.MARCH
+	var last: int = s.diplo.war_need(s, cid, 0, row)
+	t.check(last == plain, "on the road, nothing won or lost: %d" % last)
+	for k in 5:
+		r.lost = 4 * (k + 1)
+		r.weary = 20 * (k + 1)
+		var now: int = s.diplo.war_need(s, cid, 0, row)
+		t.check(now <= last, "%d dead: %d, was %d" % [r.lost, now, last])
+		last = now
+	t.check(last == 0, "beaten: peace alone will do (%d)" % last)
+	t.check(String(s.diplo.judge(s, cid, 0, [[Diplo.PEACE, 0, 0, -1]], 10, 0).act) == "sign", "they sign plain peace")
+	r.pid = 1
+	t.check(s.diplo.war_need(s, cid, 0, row) == plain, "a host against somebody else moves nothing")
+
+## 40 food a day always buys peace, however well the war goes for them.
+func test_peace_40_food(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	var row: Array = TW._anger(s, cid)
+	row[Diplo.WAR] = 1
+	var ts := [[Diplo.PEACE, 0, 0, -1], [Diplo.TRIBUTE, 0, Diplo.TRIBUTE_MAX, Diplo.PAY.find("food")]]
+	for c in s.civs.civ_ids():
+		if not s.civs.life.alive(c):
+			continue
+		var o: Array = s.diplo._row(s, c, 0)
+		o[Diplo.WAR] = 1
+		o[Diplo.GRUDGE] = 100
+		o[Diplo.ST] = -100
+		var r := _row(c, 0, St.HERE)
+		r.out = 60
+		r.soldiers = 60
+		r.loot = [int(Defs.Res.FOOD), 900]
+		s.civ_war.rows = {c: r}
+		var j: Dictionary = s.diplo.judge(s, c, 0, ts, 10, 0)
+		t.check(String(j.act) == "sign", "civ %d (%s): %s" % [c, Diplo.TEMPERS[Diplo.temper(s, c)], j])
