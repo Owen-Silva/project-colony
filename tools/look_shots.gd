@@ -6,6 +6,7 @@ extends SceneTree
 ##         views (seed 77 always; <main args> = "--no-title --seed=77" for all but title, "--seed=77" for title):
 ##           town_noon   my colony (game/bench.gd build_colony, 12 colonists) at noon, hero at home, 2x zoom
 ##           town_night  the same at midnight
+##           storm_night town_night in heavy storm rain (is the ground still readable when night and storm stack?)
 ##           industry    that colony plus game/bench.gd's powered stage 3 block (smelter, generator, mine...), noon, 2x,
 ##                       camera on the block
 ##           outpost     that colony plus one finished outpost (trading post look) on the nearest legal site outside
@@ -55,12 +56,12 @@ const BOOT := 20                 # frames after main is up before the view is se
 const VIEWS := ["town_noon", "town_night", "industry", "map", "title", "outpost", "civ_noon", "civ_night", "port_noon",
 	"port_night", "air_noon", "air_night", "town_dawn", "campfire", "ui_dock", "ui_army", "ui_sleep_army", "ui_econ",
 	"ui_board_dock", "ui_thought", "ui_command", "town_dusk", "map_sun", "wx_rain", "wx_snow", "wx_fog",
-	"map_z1", "map_z2", "map_z4", "map_z8"]
+	"map_z1", "map_z2", "map_z4", "map_z8", "storm_night"]
 ## lane sun-l5: town_dusk / map_sun turn the real sun on (sim.sun_on) and put the camera's (map centre's) LOCAL time
 ## mid-dusk, at the widest world zoom / map zoom, so the screen's two edges (the terminator) differ. wx_* = noon by
 ## home with today's storm on; a tree with game/weather_view.gd forces that kind on screen (base: rain for all three).
 const SUN_VIEWS := ["town_dusk", "map_sun"]
-const NIGHT_VIEWS := ["town_night", "civ_night", "port_night", "air_night", "ui_sleep_army"]
+const NIGHT_VIEWS := ["town_night", "storm_night", "civ_night", "port_night", "air_night", "ui_sleep_army"]
 
 class Cap extends Logger:
 	var mu := Mutex.new()
@@ -168,10 +169,10 @@ func _run() -> void:
 			s.day_time = posmod(Defs.NIGHT_START - 450 - s.local_time_at(cx), Defs.DAY_TICKS)
 			print("LOOKSHOT sun %s centre_x=%d local_t=%d (dusk ramp %d..%d)" % [view, cx, s.local_time_at(cx),
 				Defs.NIGHT_START - 1200, Defs.NIGHT_START + 300])
-		elif view.begins_with("wx_"):
+		elif view.begins_with("wx_") or view == "storm_night":
 			s.storm_t = 1000000
 			if ResourceLoader.exists("res://game/weather_view.gd"):
-				load("res://game/weather_view.gd").set("force", view.trim_prefix("wx_"))
+				load("res://game/weather_view.gd").set("force", "rain" if view == "storm_night" else view.trim_prefix("wx_"))
 		s.paused = true                        # nothing moves from here on
 		if view == "map_sun":
 			main.open_map()
