@@ -222,14 +222,14 @@ func _build_menu() -> void:
 	stop_leave_btn.visible = false
 	# The controls list in two columns (QA run 1 V-18: one 26-line column made the panel ~275 art px tall, so at
 	# 720p it covered the resource bar's third row; two columns halve that and it fits between the bars).
-	var lines := ("Controls\n" + SurvivalHud.HELP_TEXT.replace("   ", "\n")).split("\n")
-	var half := ceili(lines.size() / 2.0)
-	for part in [lines.slice(0, half), lines.slice(half)]:
+	for i in 2:
 		var keys := Label.new()
-		keys.text = "\n".join(part)
+		keys.name = "MenuKeys%d" % i
 		GameTheme.set_font(keys, 1)
 		keys.modulate = Color(1, 1, 1, 0.8)
 		h.add_child(keys)
+		_menu_keys.append(keys)
+	_fill_menu_keys(false)
 	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	# the multiplayer note wraps (its height settles once it has a width): place the menu again, on change only
 	panel.minimum_size_changed.connect(_place_menu)
@@ -237,6 +237,13 @@ func _build_menu() -> void:
 ## The pause menu / options panel: centred, but below the resource bar and above the bottom cluster (menu bar,
 ## pack box, health bar) when the centre would overlap them (the 3-row sandbox resource bar reached the centred
 ## panel). If the space between is too small it keeps clear of the menu bar first.
+## play-fix 5: the same list as the Controls card, for the world you are in (it named slot 6 and P twice over).
+func _fill_menu_keys(citizens: bool) -> void:
+	var lines := ("Controls\n" + SurvivalHud.help_text(citizens)).split("\n")
+	var half := ceili(lines.size() / 2.0)
+	_menu_keys[0].text = "\n".join(lines.slice(0, half))
+	_menu_keys[1].text = "\n".join(lines.slice(half))
+
 func _place_menu() -> void:
 	if panel == null:
 		return
@@ -299,6 +306,7 @@ func _bars() -> Vector3:
 ## the notice card and the pause menu start under it. Runs on follow / resize / the bar changing height, never per
 ## frame. Single player (no session) or headless (no label): no strip.
 var _line_h := 0.0
+var _menu_keys: Array[Label] = []  # the pause menu's two columns of keys
 var _line_y := -1.0               # where the line was last put (the bar's bottom): the bar's resize acts on change only
 var _res_watch = null             # the resource bar whose `resized` we listen to
 
@@ -371,6 +379,14 @@ func _place_session_line() -> void:
 	# simp-a 7: then off any open window (it sat on the letter dialog's "Write a letter" title): beside it on the same
 	# row, else under it. The strip (_line_h) stays where it was, so the toast and the menus do not jump.
 	var w := dodge_windows(r, window_rects(), view_w, k)
+	# play-fix 2: under a window as big as the Build picker (E) at 1280x720 there is no free row above the menu bar.
+	# The invite line steps aside until the window closes (the code is in the players list too); any other line
+	# ("Waiting for ...") stays, just above the menu bar.
+	var floor_y := _bars().z if _bars().z >= 0.0 else _view().y
+	var squeezed := w.position.y > r.position.y and w.end.y > floor_y
+	(lab as Control).modulate.a = 0.0 if squeezed and String(lab.get("text")).begins_with("Hosting:") else 1.0
+	if squeezed:
+		w.position.y = floor_y - w.size.y
 	if w != r:
 		s.place_line(w.position.y, fs, 0, box, ink, fnt, w.get_center().x)
 
@@ -519,6 +535,8 @@ func open_menu(planet: String = "") -> void:
 	var role := role_now()
 	quit_btn.text = QUIT_GUEST if role == "guest" else (QUIT_ADMIN if role == "admin" else QUIT_SP)
 	stop_leave_btn.visible = role == "admin"
+	_clock_card_rect()                # looks the survival HUD up once
+	_fill_menu_keys(_clock_hud != null and bool(_clock_hud.get("citizens")))
 	panel.visible = true
 	_place_menu()
 	_resume.grab_focus()
@@ -625,6 +643,30 @@ func _set_toast_parts(parts: Array) -> void:
 			l.add_theme_color_override(&"font_color", p[1])
 		_toast_row.add_child(l)
 
+## Lane play-fix: "Autosaved" sat on the Home marker at the top edge. How far a toast at `pos` drops to sit under the
+## waypoint markers it would cover (0 = none, or no clear room within a third of the screen). Never less than it
+## already dropped for this toast, so a marker sliding along the edge as you walk cannot make the toast hop.
+const MARK_GAP := 6             # art px: clears a marker's edge arrow too
+var _toast_drop := 0.0
+func _drop_under_marks(pos: Vector2, sz: Vector2, keep_off: Array, k: float) -> float:
+	var par := get_parent()
+	var wm = par.get("wp_markers") if par != null else null
+	if wm == null or not is_instance_valid(wm):
+		return 0.0
+	var marks: Array = wm.mark_rects()
+	var drop := _toast_drop
+	for i in marks.size():          # each pass clears at least one marker, or stops
+		var moved := false
+		for r: Rect2 in marks:
+			if Rect2(pos + Vector2(0, drop), sz).intersects(r.grow(MARK_GAP * k - 1.0)):
+				drop = r.end.y + MARK_GAP * k - pos.y
+				moved = true
+		if not moved:
+			break
+	if drop > _view().y / 3.0 or _toast_spot([pos + Vector2(0, drop)], sz, keep_off, Vector2(-1, -1)).x < 0.0:
+		return 0.0
+	return drop
+
 func _place_toast() -> void:
 	if toast_box == null or not toast_box.visible:
 		return
@@ -710,6 +752,17 @@ func _place_toast() -> void:
 				fb = Vector2(floorf(gl + maxf(0.0, gr - gl - sz.x) * 0.5), below)
 				spots = []
 		pos = _toast_spot(spots, sz, keep_off, fb)
+		# lane play-fix: nor over the goal cards ("Storage is nearly full" sat on a Choose button)
+		var goals := _goal_cards_rect()
+		if goals.has_area() and Rect2(pos, sz).intersects(goals.grow(2 * k)):
+			var gl := goals.end.x + 4 * k
+			if left_of - gl >= 40 * k:
+				if sz.x > left_of - gl:
+					_fit_toast_width(left_of - gl + 8 * k, k)
+					sz = toast_box.get_combined_minimum_size()
+				pos.x = maxf(gl, minf(pos.x, left_of - sz.x))
+		_toast_drop = _drop_under_marks(pos, sz, keep_off, k)
+		pos.y += _toast_drop
 	else:
 		pos = _toast_below_screens(screens, sz, keep_off, view, k)
 		if pos.x < 0.0:
@@ -902,6 +955,11 @@ static func _toast_spot(spots: Array, sz: Vector2, keep_off: Array, fallback: Ve
 			return p
 	return fallback
 
+## The goal cards' column (ui/goal_cards.gd, a sibling), empty while it is not shown.
+func _goal_cards_rect() -> Rect2:
+	var gc = get_parent().get_node_or_null(^"GoalCards") if get_parent() != null else null
+	return gc.placed if gc != null else Rect2()
+
 ## The survival HUD's clock card (a sibling with card_rect()), empty if none / hidden.
 func _clock_card_rect() -> Rect2:
 	if _clock_hud == null or not is_instance_valid(_clock_hud):
@@ -918,6 +976,7 @@ func toast(msg: String, parts: Array = []) -> void:
 	_toast = msg
 	_toast_until = Time.get_ticks_msec() + 2500
 	_toast_label.text = msg
+	_toast_drop = 0.0
 	_set_toast_parts(parts)
 	toast_box.visible = not _status_off.has("f1")
 	_place_toast()

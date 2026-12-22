@@ -187,6 +187,24 @@ static func populate(t: Theme, k: int = 2) -> void:
 	t.set_font_size(&"font_size", &"TooltipLabel", fs)
 	t.set_color(&"font_shadow_color", &"TooltipLabel", Color(0, 0, 0, 0))
 
+	# Lane play-fix: an OptionButton's open list (letters' To / By / Gift, Options, trade lines) was the engine's grey box.
+	t.set_stylebox(&"panel", &"PopupMenu", tip)
+	t.set_stylebox(&"hover", &"PopupMenu", UiArt.box(UiArt.list_hover(), k))
+	t.set_stylebox(&"separator", &"PopupMenu", sep)
+	t.set_font(&"font", &"PopupMenu", font)
+	t.set_font_size(&"font_size", &"PopupMenu", fs)
+	t.set_color(&"font_color", &"PopupMenu", dark)
+	t.set_color(&"font_hover_color", &"PopupMenu", dark)
+	t.set_color(&"font_disabled_color", &"PopupMenu", Color(dark, 0.5))
+	t.set_constant(&"v_separation", &"PopupMenu", 4 * k)
+	t.set_constant(&"h_separation", &"PopupMenu", 3 * k)
+	t.set_constant(&"item_start_padding", &"PopupMenu", 3 * k)
+	t.set_constant(&"item_end_padding", &"PopupMenu", 3 * k)
+	for on in [true, false]:
+		var mark := UiArt.list_mark(on, k)
+		for nm in ["radio_%s", "%s"]:
+			t.set_icon(nm % ("checked" if on else "unchecked"), &"PopupMenu", mark)
+
 	_panel_var(t, &"ConsoleBox", UiArt.box(UiArt.console_box(), k))
 
 	t.set_type_variation(&"HealthBar", &"ProgressBar")

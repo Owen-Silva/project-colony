@@ -54,7 +54,8 @@ The controls card (More > Controls) shows (the card itself names slot 6 for the 
     F4 ask the helper  F1 hide HUD
     MAP
     N minimap  B waypoint  O owners
-    C home  H you  P power
+    C home  H you
+    P on the map: power view
     1-9 squads, right click orders
     Ctrl+wheel or F5 zoom  F2 shot
 One place rule everywhere (main view, map, Build mode, Army tools): left-click places the held building (hold and drag to keep placing), right-click or Esc drops it. With the road tool held, right-click on a road takes it up.

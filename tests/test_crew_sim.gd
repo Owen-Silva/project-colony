@@ -216,7 +216,7 @@ func test_crewsim_research_hut_staffs(t) -> void:
 		t.check(why1.begins_with(HostColony.qual_why("research_hut")) and why1.ends_with("Nobody on the crew or out of work has it."),
 			"nobody schooled: the qualification is the reason ('%s')" % why1)
 	else:
-		t.check(why1.begins_with("Every crew member is busy"), "nobody schooled, nobody free: busy ('%s')" % why1)
+		t.check(why1.begins_with("All crew are busy"), "nobody schooled, nobody free: busy ('%s')" % why1)
 	var gap := false
 	for g in gaps1:
 		gap = gap or (int(g[0]) == h and int(g[2]) == 2)

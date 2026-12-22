@@ -181,6 +181,13 @@ class Batch:
 				parts.append(j.part)
 			packed = ArtSet.pack_extras(snap, parts)
 
+	## 0..1 of the row jobs done (main thread, the loading screen's bar).
+	func share() -> float:
+		_mx.lock()
+		var l := left
+		_mx.unlock()
+		return 1.0 - float(l) / maxf(jobs.size(), 1.0)
+
 static var _current: Planet = null
 static var _pending: Planet = null     # the planet worker tasks are baking (begin threaded); finish() installs it
 static var _orphans: Array = []        # superseded pending planets: their tasks are waited for, never installed
@@ -249,6 +256,10 @@ static func begin(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArra
 static func ready(p: Planet) -> bool:
 	_reap()
 	return p.task < 0 or WorkerThreadPool.is_group_task_completed(p.task)
+
+## How much of a planet's bake is done, 0..1; -1 when it has no worker bake to measure.
+static func progress(p: Planet) -> float:
+	return p.batch.share() if p != null and p.batch != null else -1.0
 
 ## Install a planet (main thread): waits for its tasks if still running, puts its sprites and ground layers on
 ## the shared ArtSet (set_extras: with a threaded bake the atlas and layer images were already packed and

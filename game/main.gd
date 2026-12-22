@@ -508,6 +508,7 @@ func _add_screens() -> void:
 	add_child(inventory)
 	inventory.picked.connect(_on_picked)
 	inventory.reserve_art = GameMenuBar.RESERVE_ART     # the Build picker sits above the menu bar
+	hud.add_window(inventory.panel)                     # the invite line keeps off the picker's tiles
 	storage_screen = StorageScreen.new()
 	add_child(storage_screen)
 	storage_screen.command.connect(_enqueue_ui_command)
@@ -3347,6 +3348,7 @@ func _army_ui_init() -> void:
 	squad_chips.look_at.connect(_army_ui_look)
 	squad_chips.above.append(hud_survival.hp_bar)    # the strip sits over the hero's bars, not on them
 	squad_chips.above.append(hud_colony.pack_box)
+	squad_chips.above.append(hud_survival.ko_label)   # play-fix: nor on "Knocked out: back at base in N s" above them
 	squad_chips.name_line = hud_colony.menu_bar.item_name   # fs-int (c): never over the hand's name line
 	var keys := map_view.find_child("MapKeys", true, false) as Control
 	if keys != null:

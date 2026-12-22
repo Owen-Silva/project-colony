@@ -32,7 +32,7 @@ enum State { LOCKED, AVAILABLE, RESEARCHING, DONE }
 const CARD := Vector2(108, 36)       # art px per node card (the narrowest; see `card`)
 const CARD_MAX_W := 150.0            # v024-simp: art px a card widens to at most; a longer name takes two lines
 const GAP := Vector2(14, 6)          # art px between cards (wires run in the column gaps)
-const PAD := Vector2(8, 3)           # card content inset (GameButton margins 8/3/8/4)
+const PAD := Vector2(7, 3)           # card content inset (at 8 "Automatic weapons" lost its last letter at 1920x1080)
 const FIT_MARGIN := 1                # art px kept clear above and below the panel (1: the whole tree still fits 1366x768)
 const MIN_TREE := 60                 # art px of card tree the scroll keeps on a very short screen
 const BAR_ROOM := 2                  # art px between the last card column and the tree's scrollbar (QA sb2560 05)

@@ -274,6 +274,15 @@ func test_econ_ui_advisor_trend_warnings(t) -> void:
 	page.snap.stats = {"days": 0, "hist": {}}
 	a = page.advisor_hints(page.snap)
 	t.check(a.size() == 1 and String(a[0]).begins_with("Charts fill in"), "first day: says when charts fill (%s)" % [a])
+	# play-fix: "Output is shrinking" waits for the first full economy year, as the GDP tile's "Not yet" does
+	page.snap = mk.call(flat_i, flat_c, false, [])
+	page.snap.ind.gdp_growth_bp = -800
+	page.snap.stats.days = DE.YEAR_DAYS - 1
+	a = page.advisor_hints(page.snap)
+	t.check(not " ".join(a).contains("shrinking"), "before a full year: no shrinking line (%s)" % [a])
+	page.snap.stats.days = DE.YEAR_DAYS
+	a = page.advisor_hints(page.snap)
+	t.check(String(a[0]).begins_with("Output is shrinking 8% a year"), "after a full year it says so (%s)" % [a])
 	page.free()
 
 func scene_test_econ_ui_fits_720_and_1080(t) -> void:

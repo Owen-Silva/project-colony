@@ -211,7 +211,7 @@ func scene_test_citizen_view_tooltip_words_and_night_layer(t) -> void:
 	big.compile("\\d{4,}")
 	t.check(big.search(txt) == null and not txt.contains("64260") and not txt.contains("41840"),
 		"no raw score digits in the tooltip:\n%s" % txt)
-	t.check(txt.contains("Why: Adult #1 works their ") and txt.contains("ahead of gathering logs"),
+	t.check(txt.contains("Why: Adult #1 works their ") and txt.contains("orth much more than gathering logs"),
 		"the Why line reads in words:\n%s" % txt)
 	t.check(cv.pin_citizen(aid, Vector2(200, 200)) and cv.tip_layer.visible, "a click pins the tooltip")
 	t.check(big.search(String(cv.tip_label.text)) == null and String(cv.tip_label.text).contains("Why:"),

@@ -239,6 +239,22 @@ static func tooltip() -> Dictionary:
 		fill(P.PARCHMENT[3])])
 	return {"im": im, "m": [3, 3, 3, 3], "c": [5, 4, 5, 4]}
 
+## Lane play-fix: the row under the cursor in an open drop-down list (parchment panel: tooltip()).
+static func list_hover() -> Dictionary:
+	var im := plate(16, 12, CUT1, [{"t": 1, "c": P.BRASS[2]}, fill(P.BRASS[4])])
+	return {"im": im, "m": [3, 3, 3, 3], "c": [0, 0, 0, 0]}
+
+## A drop-down list's mark: a small ink ring, filled roof red on the chosen row.
+static func list_mark(on: bool, k: int) -> ImageTexture:
+	var im := Px.img(7, 7)
+	for y in 7:
+		for x in 7:
+			var d := (x - 3) * (x - 3) + (y - 3) * (y - 3)
+			if d <= 10:
+				im.set_pixel(x, y, P.INK_SOFT if d > 5 else (P.ROOF[2] if on else P.PARCHMENT[1]))
+	im.resize(7 * k, 7 * k, Image.INTERPOLATE_NEAREST)
+	return ImageTexture.create_from_image(im)
+
 static func console_box() -> Dictionary:
 	var im := plate(16, 16, CUT2, [{"t": 1, "c": Color(P.INK, 0.9)},
 		{"t": 1, "c": Color(P.INK_SOFT, 0.8), "hi": Color(P.UI_WOOD[2], 0.85), "lo": Color(P.INK_SOFT, 0.8)},

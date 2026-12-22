@@ -38,7 +38,7 @@ static func _kind(s, ids, role: String) -> String:
 
 ## Every glyph of the new text exists in the pixel font (no tofu).
 func test_cit_picker_text_glyphs(t) -> void:
-	var texts: Array = [Inventory.CIT_NOTE, "Families", BuildDock.KEY_PUBLIC, BuildDock.KEY_FAMILY,
+	var texts: Array = [Inventory.CIT_NOTE, Inventory.MORE_NOTE_CIT, "Families", BuildDock.KEY_PUBLIC, BuildDock.KEY_FAMILY,
 		OwnMarks.PUBLIC_WORD, OwnMarks.FAMILY_WORD]
 	texts.append_array(Inventory.CIT_TIP.values())
 	for s: String in texts:
@@ -100,6 +100,8 @@ func scene_test_cit_picker_on_marks(t) -> void:
 	t.root.add_child(inv)
 	inv.open(s)
 	t.check(inv.cit_on() and inv._cit_note.visible and inv._cit_note.text == Inventory.CIT_NOTE, "on: E's picker shows the note")
+	t.check(inv.more_note.visible and inv.more_note.text.contains("docks") and inv.more_note.text.contains("outposts")
+		and inv.more_note.text.contains("Build mode") and not inv._hint.visible, "on: and where docks and outposts are: '%s'" % inv.more_note.text)
 	t.check(inv._cit_key != null and inv._cit_key.visible and inv._cit_key.get_parent() == inv._head
 		and inv._cit_key.get_index() == 1, "on: the Public / Family key sits after the title")
 	var n_priv := 0
@@ -131,6 +133,7 @@ func scene_test_cit_picker_on_marks(t) -> void:
 	inv.refresh(_sim(false))                 # another world without citizens: everything back off
 	t.check(not inv._cit_note.visible and not (inv._cit_tags[priv_id] as Control).visible and not inv._tip_cit.visible
 		and not inv._cit_key.visible, "off again: note, key, chip and tooltip line hidden")
+	t.check(inv._hint.visible and inv.more_note.visible and inv.more_note.text == Inventory.MORE_NOTE, "off again: the hint and the docks note as before")
 	inv.close()
 	t.root.remove_child(inv)
 	inv.free()
@@ -193,6 +196,7 @@ func scene_test_cit_picker_on_fits(t) -> void:
 		inv.panel.size = got
 		_sort(inv.panel)
 		t.check(inv._cit_note.size.x >= inv._cit_note.get_combined_minimum_size().x - 1, "%s: note clipped" % vp)
+		t.check(inv.more_note.size.x >= inv.more_note.get_combined_minimum_size().x - 1, "%s: docks note clipped" % vp)
 		var sc: ScrollContainer = inv.scroll
 		var bar := sc.get_v_scroll_bar()
 		var cb: Control = inv.catalog_box
