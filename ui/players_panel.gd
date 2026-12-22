@@ -681,7 +681,7 @@ func _even_names() -> void:
 ## window ran off its right edge at 1280x720. What is too much comes off the name columns (a cut name ends in "..."):
 ## first down to their usual width, then to the least that still reads (short names need less than that, so they give
 ## their empty room before a house name is cut). The same on every row.
-const VIEW_GAP_ART := 2.0
+const VIEW_GAP_ART := 1.0              # art px left free on each side when the window needs all the width
 const ROW_NAME_MIN := 64
 const ROW_CIV_MIN := 40
 func _fit_view() -> void:
