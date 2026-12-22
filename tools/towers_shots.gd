@@ -4,6 +4,7 @@ extends "res://tools/levels_shots.gd"
 ## Writes, each at 1x and 0.5x, noon and midnight:
 ##   climb_*    every family's L5, L6, L7 side by side (works = the smelter)
 ##   works_*    all works kinds, one row per level (L5, L6, L7)
+##   power_*    the generator at L1-L7 (its night light must be its own windows: no glow is laid over L2 and up)
 ##   contact_*  every L6 in one row, every L7 in the next (all families, the works kinds after them)
 ## Prints "TOWERS MS <name> <median ms of 5 draws> <w>x<h>" for each L5-L7 sprite, the sum per level and the atlas size.
 
@@ -21,6 +22,10 @@ func _run() -> void:
 	var climb := {"a": [], "b": []}
 	var kinds := {}
 	var contact := {"L6": [], "L7": []}
+	var power := {"power": []}
+	for it: Array in fams.get("power", []):
+		la.request(String(it[2]))
+		power["power"].append(it)
 	for lv in [5, 6, 7]:
 		kinds["L%d" % lv] = []
 	for f: String in FAMS:
@@ -48,6 +53,7 @@ func _run() -> void:
 			var tag := "%s_%s" % ["midnight" if night else "noon", "1x" if z == 1.0 else "05x"]
 			await _wide(climb, 1460.0, z, night, "climb_" + tag)
 			await _wide(kinds, 1620.0, z, night, "works_" + tag)
+			await _wide(power, 920.0, z, night, "power_" + tag)
 			await _wide(contact, 2460.0, z, night, "contact_" + tag)
 	_done()
 

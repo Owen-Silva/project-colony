@@ -9,6 +9,7 @@ const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
 const Levels = preload("res://sim/levels.gd")
 const Works = preload("res://tests/test_works_art.gd")
 const LevelArt = preload("res://tests/test_levels_art.gd")
+const IndustryView = preload("res://game/industry_view.gd")
 
 const FAMS := {"homes": "house", "works": "smelter", "farm": "farm", "storage": "storage", "ranch": "ranch",
 	"mine": "mine", "research": "research_hut", "power": "coal_generator"}
@@ -101,3 +102,37 @@ func test_drawn_towers_reach_the_ladder(t) -> void:
 			t.check(FAMS.has(fam) and l <= Levels.max_level(String(FAMS[fam])), "%s L%d is a level the game has" % [fam, l])
 			var a := pic(fam, l)
 			t.check(hash(a.get_data()) == hash(pic(fam, l).get_data()), "%s L%d draws the same twice" % [fam, l])
+
+## A running generator: the L1 plant alone wears the L1 glow (its own lit px, laid over the art), every higher level
+## has lit windows in its own art instead, and the L7 fusion ring gives off no smoke.
+func test_generator_smoke_and_glow_fit_its_level(t) -> void:
+	var iv = IndustryView.new()
+	iv.art = load("res://game/art/art.gd").get_set()
+	t.check(iv.art.has("building/coal_generator.glow") and iv.art.has("fx/gen_smoke"), "the glow and the smoke exist")
+	var lut := LevelArt.key_lut()
+	var host := Sprite2D.new()
+	var b := {"id": 1, "kind": "coal_generator", "x": 0, "y": 0, "w": 3, "h": 3, "fuel": 120, "pw": 50, "lv": 1}
+	var e: Dictionary = iv._entry(b, host)
+	for l in range(1, 8):
+		b.lv = l
+		iv.glow_n = 0
+		iv._apply(e, b, 0, 0, 0)
+		t.check(e.lit, "L%d: a fuelled generator is lit" % l)
+		t.check(iv.glow_n == (1 if l == 1 else 0), "L%d: %d glow overlays" % [l, iv.glow_n])
+		var smoke: bool = e.stack != null and e.stack.visible
+		t.check(smoke == (l < 7), "L%d: smoke is %s" % [l, "on" if smoke else "off"])
+		if l == 1:
+			continue
+		var im := pic("power", l)
+		var lit := LevelArt.keyed_px(im, lut)
+		var o := LL.origin(im)
+		var gap := 99                                       # px from the smoke's start down to the drawn plant
+		for d in range(-3, 60):
+			var y := o.y + int(IndustryView.GEN_STACK.y) + d
+			if y >= 0 and y < im.get_height() and im.get_pixel(o.x + int(IndustryView.GEN_STACK.x), y).a > 0.5:
+				gap = d
+				break
+		print("TOWERGEN L%d lit=%d share=%.3f smoke starts %d px above the art" % [l, lit, float(lit) / float(maxi(1, Works.opaque_px(im))), gap])
+		t.check(lit >= LIT_MIN, "L%d: %d lit px of its own at night" % [l, lit])
+	host.free()
+	iv.free()
