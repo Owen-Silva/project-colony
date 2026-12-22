@@ -233,7 +233,7 @@ func _run() -> void:
 	for p in desk._parts:
 		var want: Array = CW.price_line(s, 0, int(p.id))
 		ok("trade_prices_%d" % p.id, String(p.prices.text) == String(want[0]), "'%s' = '%s'" % [p.prices.text, want[0]])
-	await desk_fits("trade")
+	await desk_fits("trade", false)        # a full width window, over the minimap by design
 	await shot("trade")
 	for p in desk._parts:
 		if int(p.id) == b:

@@ -102,12 +102,12 @@ func same(cn: String, id: int) -> void:
 			ok("%s_%s" % [cn, side[0]], txt("Goods", n(side[0], c)) == want, "'%s' sim '%s'" % [txt("Goods", n(side[0], c)), want])
 
 ## The desk keeps off the minimap, and nothing on it is cut or stands outside its panel.
-func desk_fits(cn: String) -> void:
+func desk_fits(cn: String, beside_map := true) -> void:
 	await _frames(3)
 	var pr: Rect2 = desk.panel.get_global_rect()
 	var k := root.get_visible_rect().size.y / 360.0
 	ok("fit_%s_panel" % cn, view().grow(0.5).encloses(pr), "panel %s view %s" % [pr, view()])
-	ok("fit_%s_minimap" % cn, not pr.intersects(Rect2(532 * k, 18 * k, 104 * k, 78 * k)), "panel %s" % pr)
+	ok("fit_%s_minimap" % cn, not beside_map or not pr.intersects(Rect2(532 * k, 18 * k, 104 * k, 78 * k)), "panel %s" % pr)
 	for r in lui.hud_rects():
 		if r is Rect2 and r.has_area() and r.intersects(pr):
 			info("%s: the desk stands over a HUD piece at %s" % [cn, r])
