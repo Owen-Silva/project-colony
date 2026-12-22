@@ -26,6 +26,8 @@ func shot(name: String) -> String:
 	if tb.is_visible_in_tree():
 		var tr := tb.get_global_rect()
 		ok("toast_fits_%s" % name, view().grow(0.5).encloses(tr) and not (desk.is_open() and tr.intersects(desk.panel.get_global_rect())), "%s at %s" % [main.hud._toast, tr])
+	if desk.is_open() and desk.tab == "players" and desk.rows.has(desk.pid):
+		ok("row_marked_%s" % name, desk.rows[desk.pid].button_pressed, "the open thread's player is not marked on the left")
 	var img: Image = root.get_texture().get_image()
 	var p := out.path_join("diplo_%s_%s.png" % [name, tag])
 	img.save_png(p)
@@ -187,6 +189,12 @@ func _run() -> void:
 	if not ok("desk_opens", desk.is_open(), "a click on Letters did not open it"):
 		_sum()
 		return
+	await hit("tab_letters_empty", n("TabLetters"))
+	await desk_fits("letters_empty")
+	await shot("letters_empty")
+	await hit("tab_sent_empty", desk.mailbox.sent_btn)
+	await desk_fits("sent_empty")
+	await hit("tab_players_back", n("TabPlayers"))
 	await hit("row_sam", desk.rows.get(1))
 	ok("six_players", desk.rows.size() == 5, "%d rows" % desk.rows.size())
 	await wait_way()

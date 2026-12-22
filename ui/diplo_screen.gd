@@ -235,6 +235,8 @@ func select(p: int) -> void:
 	if not p in others():
 		return
 	pid = p
+	if rows.has(p):
+		rows[p].set_pressed_no_signal(true)      # a click on the chosen row switched its mark off
 	_pact_ask = -1
 	_pact_rest = 0
 	finder.drop()

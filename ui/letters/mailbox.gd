@@ -112,6 +112,8 @@ func embed(parent: Control) -> void:
 	panel.remove_child(col)
 	parent.add_child(col)
 	col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	GameTheme.set_min(list.get_parent(), Vector2.ZERO)      # the desk sets the height, the list takes what is left
+	empty_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	top.visible = false
 	close_btn.visible = false
 
@@ -169,6 +171,7 @@ func refresh() -> void:
 		empty_label.text = "No letters yet. Couriers bring them from other colonies." if tab == "inbox" \
 				else "You haven't sent a letter yet. Write one from here or the Players panel."
 	empty_label.visible = rows.is_empty()
+	(list.get_parent() as Control).visible = not (embedded and rows.is_empty())      # the words stand where the letters would
 	write_btn.disabled = LettersView.recipients(sim, me).is_empty()
 	inbox_btn.text = "Inbox (%d)" % unread_ids.size() if not unread_ids.is_empty() else "Inbox"
 	if not unread_ids.is_empty():

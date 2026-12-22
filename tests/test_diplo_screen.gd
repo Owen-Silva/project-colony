@@ -17,6 +17,7 @@ const LettersView = preload("res://ui/letters/letters_view.gd")
 const Desk = preload("res://ui/diplo_screen.gd")
 const Words = preload("res://ui/diplo/deal_words.gd")
 const PactLog = preload("res://ui/diplo/pact_log.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 
 const L := Defs.Res.LOGS
 const S := Defs.Res.STONE
@@ -422,6 +423,16 @@ func scene_test_ways_in_and_out(t) -> void:
 	t.check(a.desk.is_open() and a.desk.pid == 1, "it opens the desk at Sam")
 	p.close()
 	p.queue_free()
+	# a click on the row that is already chosen keeps its mark (a real click switches a toggle first)
+	a.desk.rows[1].set_pressed_no_signal(false)
+	a.desk.rows[1].pressed.emit()
+	t.check(a.desk.pid == 1 and a.desk.rows[1].button_pressed, "Sam's row stays marked when it is clicked again")
+	# an empty mailbox fits in the desk
+	for b2 in ["TabLetters", "Sent", "Inbox"]:
+		_press(t, a, b2)
+		var need: float = a.desk.panel.get_combined_minimum_size().y
+		t.check(a.find("Empty").visible and need <= a.desk.PANEL_ART.y * GameTheme.ui_scale, "%s, no letters: the desk needs %s of %s" % [b2, need, a.desk.PANEL_ART.y * GameTheme.ui_scale])
+	_press(t, a, "TabPlayers")
 	# Esc: the form first, then the desk
 	_press(t, a, "OfferDeal")
 	t.check(a.ui.escape() and a.desk.is_open() and not a.desk.form.is_open(), "Esc: back to the thread")
