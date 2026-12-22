@@ -613,7 +613,7 @@ func story(r: Dictionary) -> Array:
 	return out
 
 func _say(ev: int, who: String, sr: int, si: int, p: int, own: int) -> String:
-	var firm := firm_name(sr, si) if sr >= 0 else ""
+	var firm := firm_name(sr, si) if sr >= 0 else "" if ev == Ev.DIED else "a company"
 	var by := "" if who == "" else who + (", owner of %s," % firm if own == 1 else ", asked to run %s for its owners," % firm)
 	var t := ""
 	match ev:

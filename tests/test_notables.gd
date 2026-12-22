@@ -47,23 +47,28 @@ class FakeCit extends RefCounted:
 	func household_of(aid: int) -> int:
 		return int(hh_of.get(aid, 0))
 	func owned(hid: int) -> PackedInt32Array:
-		var out := PackedInt32Array()
-		for b in host.blds:
-			if int(b.own) == hid:
-				out.append(int(b.id))
-		return out
+		return host.owned_by(hid)
 
 class FakeColony extends Host.StubColony:
 	var cit = null
 	var agents := {}
-	var blds: Array = []
+	var blds: Array = []               # building id n is blds[n - 1]
+	var _own := {}                     # family -> ids, rebuilt by _day and when a building is added
+	var _own_n := -1
+	func owned_by(hid: int) -> PackedInt32Array:
+		if _own_n != blds.size():
+			_own_n = blds.size()
+			var by := {}
+			for b in blds:
+				if not by.has(int(b.own)):
+					by[int(b.own)] = []
+				by[int(b.own)].append(int(b.id))
+			_own = by
+		return PackedInt32Array(_own.get(hid, []))
 	func cit_agent(aid: int) -> Dictionary:
 		return agents.get(aid, {})
 	func cit_building(bid: int) -> Dictionary:
-		for b in blds:
-			if int(b.id) == bid:
-				return b
-		return {}
+		return blds[bid - 1] if bid > 0 and bid <= blds.size() else {}
 	func cit_building_pos(bid: int) -> Dictionary:
 		return cit_building(bid)
 
@@ -126,6 +131,7 @@ static func _handover(w: Dictionary, fid: int, hid: int) -> int:
 	return int(w.bid)
 
 static func _day(w: Dictionary, n: int = 1) -> void:
+	w.c._own_n = -1                    # a test may have changed an owner
 	for _i in n:
 		w.e.h = int(w.d) * DE.HOURS_PER_DAY
 		w.e.notables.day(int(w.d))
