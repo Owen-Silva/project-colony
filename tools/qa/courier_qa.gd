@@ -237,7 +237,7 @@ func open_write_to(pid: int, cn: String):
 	await _frames(3)
 	if not ok("%s_letters_tab" % cn, lui.mailbox.is_open(), "the Letters tab did not show the mailbox"):
 		return null
-	var wb = lui.mailbox.find_child("Write", true, false)
+	var wb = lui.mailbox.write_btn
 	var pr := press(wb)
 	await _frames(3)
 	var wd = lui.write_dialog
