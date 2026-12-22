@@ -99,6 +99,8 @@ static func l1(kind: String, seed: int, acc: Array) -> Image:
 			LA._win(im, 10, 61, 8, 7, true, P.WOOD[1])
 		"mill":
 			im = B._mill(seed)
+			LA._win(im, 33, 48, 6, 7, true, P.WOOD[1])       # its two windows, lit whole
+			LA._win(im, 45, 70, 5, 6, true, P.WOOD[1])
 		"bakery":
 			im = B._bakery(seed)
 		"weaver":
