@@ -12,7 +12,7 @@ const LINES := {
 	"defend": "Defend it.",
 }
 const SCALE := 6                 # whole screen pixels per font pixel
-const BASE := 930                # the text's foot on the 1080 high picture
+const BASE := 840                # the text's foot on the 1080 high picture: above the game's own bars at the bottom
 
 func _initialize() -> void:
 	var out := "trailer_out/captions"
@@ -41,7 +41,20 @@ func _line(text: String) -> Image:
 	for o: Image in gs:
 		strip.blend_rect(o, Rect2i(Vector2i.ZERO, o.get_size()), Vector2i(x, 0))
 		x += o.get_width() - 1
+	strip = _thick(strip)
 	strip.resize(strip.get_width() * SCALE, strip.get_height() * SCALE, Image.INTERPOLATE_NEAREST)
 	var img := Image.create_empty(1920, 1080, false, Image.FORMAT_RGBA8)
 	img.blit_rect(strip, Rect2i(Vector2i.ZERO, strip.get_size()), Vector2i((1920 - strip.get_width()) / 2, BASE - strip.get_height()))
 	return img
+
+## A second ring of the game's own ink round the letters: readable on sand, roofs and water alike.
+func _thick(src: Image) -> Image:
+	var sz := src.get_size()
+	var out := Image.create_empty(sz.x + 2, sz.y + 2, false, Image.FORMAT_RGBA8)
+	for y in sz.y:
+		for x in sz.x:
+			if src.get_pixel(x, y).a > 0.5:
+				for d in [Vector2i(0, 1), Vector2i(2, 1), Vector2i(1, 0), Vector2i(1, 2), Vector2i(1, 1)]:
+					out.set_pixel(x + d.x, y + d.y, Palette.INK)
+	out.blend_rect(src, Rect2i(Vector2i.ZERO, sz), Vector2i(1, 1))
+	return out
