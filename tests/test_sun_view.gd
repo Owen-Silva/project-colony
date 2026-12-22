@@ -223,6 +223,32 @@ func test_sun_view_map_ore_mesh(t) -> void:
 	t.check(r.ore_updates > up0, "used-up ore: the ore texture was uploaded again")
 	t.check(r.regions[rk][9] == mesh0, "used-up ore: the mesh is kept (its quads did not move)")
 
+	# What is already drawn keeps only the mesh's RID until its next redraw: a restamp with other quads and a new game
+	# must not free it (gles3: 'Parameter "mesh" is null' on every such draw). The RID stays, its quads change.
+	var ids := {}
+	for reg: Array in r.regions.values():
+		if reg[9] != null:
+			ids[reg[9].get_rid()] = weakref(reg[9])
+	var rid0: RID = r.regions[rk][9].get_rid()
+	var quads0: int = _ore_quads(r.regions[rk], t).size()
+	mesh0 = null
+	for key in r.regions[rk][8]:
+		r.regions[rk][8][key] = []                    # as if this region's ore had been stamped otherwise before
+	s.world.set_tile(tl0.x, tl0.y, was)               # restamps its chunk only
+	_map_drain(r, d.cx, d.cy)
+	t.check(r.regions[rk][9] != null and r.regions[rk][9].get_rid() == rid0, "a restamp with other quads keeps the mesh's RID")
+	t.check(_ore_quads(r.regions[rk], t).size() > 0 and quads0 > 0, "and fills it again")
+	r.reset(s)
+	var dead := 0
+	var full := 0
+	for id in ids:
+		var m = ids[id].get_ref()
+		dead += 1 if m == null else 0
+		full += 1 if m != null and m.get_surface_count() > 0 else 0
+	t.check(not ids.is_empty() and dead == 0 and full == 0, "a new game: %d of %d drawn meshes freed, %d not emptied" % [dead, ids.size(), full])
+	_map_drain(r, d.cx, d.cy)
+	t.check(ids.has(r.regions[rk][9].get_rid()), "the new game's ore uses the kept meshes")
+
 func _map_drain(r, x: int, y: int) -> void:
 	for i in 400:
 		r.update(x, y, 100000)
