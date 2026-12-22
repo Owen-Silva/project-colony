@@ -619,6 +619,8 @@ func _proof(id: int, m: Dictionary) -> void:
 	if not PlayerId.signed(h.pub, text, _str(m.get("sig"))):
 		_refuse(id, BAD_KEY)
 	elif not PlayerId.is_own(addr, own_addresses):   # a proof made for another server, passed on
+		if _log_due("wrong_address"):
+			_log("a player joined through %s, which is not one of this server's addresses" % addr.left(80))
 		_refuse(id, WRONG_ADDRESS)
 	else:
 		_admit(id, kh, h, wm.old_entry(text, old) if old != "" else "")

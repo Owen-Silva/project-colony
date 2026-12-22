@@ -7,6 +7,7 @@ const Sim = preload("res://sim/sim.gd")
 const Session = preload("res://net/session.gd")
 const Ports = preload("res://tests/net_ports.gd")
 
+const NO_CODE := "none"   # client(), join(): send no invite code ("" = the host's)
 const HOST_KEY := "rig-host-key-0123456789abcdef"
 
 var t
@@ -90,7 +91,7 @@ func client(key: String, name: String, code := "", old := ""):
 	c.ls.pace = false
 	c.set_meta("ended", "")
 	c.ended.connect(func(w): c.set_meta("ended", w))
-	var err: String = c.start_join(url, code if code != "" else h.code, name, "")
+	var err: String = c.start_join(url, "" if code == NO_CODE else code if code != "" else h.code, name, "")
 	t.check(err == "", "%s starts to join: '%s'" % [name, err])
 	clients.append(c)
 	return c

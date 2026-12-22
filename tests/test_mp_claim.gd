@@ -322,9 +322,9 @@ func test_mp_claim_world_mp_keeps_pending_claims(t) -> void:
 	var a = WorldMp.new()
 	a.open(path)
 	a.set_code("ABCD-EFGH")
-	var sam := Session.PlayerId.labelled(SAM_KEY).id
-	var bob := Session.PlayerId.labelled(BOB_KEY).id
-	var nk := Session.PlayerId.labelled(NEW_KEY).id
+	var sam: String = Session.PlayerId.labelled(SAM_KEY).id
+	var bob: String = Session.PlayerId.labelled(BOB_KEY).id
+	var nk: String = Session.PlayerId.labelled(NEW_KEY).id
 	a.lock(sam, 1)
 	a.lock(bob, 2)
 	a.lock(Session.PlayerId.labelled(ANN_KEY).id, 3)
@@ -353,8 +353,8 @@ func test_mp_claim_world_mp_keeps_pending_claims(t) -> void:
 func test_mp_claim_old_mp_json_loads(t) -> void:
 	var path: String = t.tmp_dir + "claim_old/mp.json"
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
-	var sam := Session.PlayerId.labelled(SAM_KEY).id
-	var bad := Session.PlayerId.labelled(ODD_KEY).id
+	var sam: String = Session.PlayerId.labelled(SAM_KEY).id
+	var bad: String = Session.PlayerId.labelled(ODD_KEY).id
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string(JSON.stringify({"code": "WXYZ-2345", "players": {sam: 1}, "banned": [bad], "created": 1700000000}))
 	f.close()

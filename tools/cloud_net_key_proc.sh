@@ -90,7 +90,7 @@ jc create --create="Key World"
 ID=$(line create | awk '{print $3}'); W="$UD/worlds/$ID"
 [ -n "$ID" ] || { tail -20 $O/create.log; die "no world"; }
 # 1
-start --address=colony.test
+start --address=colony.test:$P
 jc admin --join --log --port=$P --timeout=120; want "1 the server's own player" admin "JOIN OK pid=0 admin=true"
 join new2 2 --code="$CODE"; want "1 a new player" new2 "JOIN OK pid=[1-9]"
 join new3 3 --code="$CODE"; want "1 another new player" new3 "JOIN OK pid=[1-9]"
@@ -99,7 +99,7 @@ if [ -z "$P2" ] || [ -z "$P3" ] || [ "$P2" = "$P3" ]; then tail -5 "$L"; die "no
 join wrongname 2 --host=other.colony.test; want "1 a name that is not this server's" wrongname "BAD .*does not know the address"
 stop; make_old
 # 2
-start --address=colony.test
+start --address=colony.test:$P
 if grep -aq "still on an old player key: $P3 (old keys are on)" "$L"; then ok "2 the server names colony $P3"; else bad "2 the server does not name colony $P3"; fi
 join both2 2 --hold=15 & JP[2]=$!
 join both3 3 --hold=15 & JP[3]=$!
@@ -113,7 +113,7 @@ cp "$UD/player_key_3.txt" "$UD/player_key_4.txt"
 join copy4 4; want "3 a copy of the old key" copy4 "CHECK BAD ended"
 stop; make_old
 # 4
-start --address=colony.test --old-keys=off
+start --address=colony.test:$P --old-keys=off
 join off3 3; want "4 old keys off" off3 "BAD .*no longer takes old player keys"
 w=$(mpj who "$P3"); if [ "$w" = old ]; then ok "4 the entry stays"; else bad "4 colony $P3 is on: $w"; fi
 stop

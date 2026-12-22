@@ -25,7 +25,7 @@ func test_net_rejoin_limit(t) -> void:
 	r.leave(c2)
 	var bob = r.join(BOB, "Bob")
 	t.check(r.inside(bob), "nobody else has to: '%s'" % r.ended(bob))
-	var kh := Session.PlayerId.labelled(SAM).id
+	var kh: String = Session.PlayerId.labelled(SAM).id
 	var times: Array = r.h._join_log[kh]
 	t.check(times.size() == Session.JOINS_MAX, "a refused try does not make the wait longer: %d" % times.size())
 	times[0] = int(times[0]) - Session.JOINS_SPAN_MS   # as if the time had passed

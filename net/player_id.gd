@@ -135,8 +135,12 @@ func _make(p: String) -> void:
 
 ## Use this private key's text. False = damaged (it must also sign something its own public half accepts).
 func _take(text: String) -> bool:
+	var lines := text.strip_edges().split("\n")   # (whole, by its first and last line: the engine logs an error for a cut one)
+	if not lines[0].begins_with("-----BEGIN ") or not lines[0].contains("PRIVATE KEY-----") \
+			or not lines[-1].begins_with("-----END ") or not lines[-1].contains("PRIVATE KEY-----"):
+		return false
 	var k := CryptoKey.new()
-	if not text.begins_with("-----BEGIN") or k.load_from_string(text, false) != OK or k.is_public_only():
+	if k.load_from_string(text, false) != OK or k.is_public_only():
 		return false
 	var p := k.save_to_string(true)
 	var h := TEXT_TAG.sha256_buffer()
@@ -148,6 +152,8 @@ func _take(text: String) -> bool:
 	return true
 
 func _note_if_damaged() -> void:
+	if not DirAccess.dir_exists_absolute(path.get_base_dir()):
+		return
 	var from := int(Time.get_unix_time_from_system()) - BAD_NOTE_DAYS * 86400
 	for n in DirAccess.get_files_at(path.get_base_dir()):
 		if n.begins_with(path.get_file() + ".bad-") and n.get_slice(".bad-", 1).to_int() > from:

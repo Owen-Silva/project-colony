@@ -36,7 +36,8 @@ The token is a password. Never post it, send it, or save it in this folder. Run 
 
 Then stop the server, run **Change Game Or World.cmd** and type that hostname as the address. A player's game signs each
 join for the address it dialled. When the server knows its own, another server can not pass a friend's join on to yours
-and play as them. More than one address: put a comma between them.
+and play as them. More than one address: put a comma between them. If friends type a port after the name (like
+`play.example.com:7777`), type it here too; a tunnel's name has none.
 
 ## Invite a friend
 

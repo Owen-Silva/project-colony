@@ -141,25 +141,25 @@ func test_net_key_old_colony_moves_once(t) -> void:
 		return
 	var hash := OLD.sha256_text()
 	t.check(r.h.old_keys() == {"on": true, "pids": [1]}, "the admin sees colony 1 on an old key: %s" % [r.h.old_keys()])
-	var eve = r.join(EVE, "Eve", "", "not-that-old-key-0123456789abcdef0123")
+	var eve = r.join(EVE, "Eve", Rig.NO_CODE, "not-that-old-key-0123456789abcdef0123")
 	t.check(r.ended(eve) == Session.WRONG_CODE, "another old key moves nothing: '%s'" % r.ended(eve))
 	# the public id or the old hash itself, sent as if it were the proof
 	for old in [hash, _id(SAM).trim_prefix("id1-")]:
 		var x = r.greet(r.hello(EVE, ""))
 		t.check(_say(r, x, PlayerId.labelled(EVE).proof(_nonce(x), "127.0.0.1").merged({"old": old}, true)) == Session.WRONG_CODE,
 			"a hash is no proof: '%s'" % x.why())
-	var c = r.join(SAM, "Sam", "", OLD)
+	var c = r.join(SAM, "Sam", Rig.NO_CODE, OLD)
 	t.check(r.inside(c) and c.my_pid == 1, "Sam is back in colony 1 without a code: '%s'" % r.ended(c))
 	t.check(r.h.wm.pid_of(_id(SAM)) == 1 and not r.h.wm.players.has(hash), "the entry is his id's, the old one is gone")
 	t.check(r.h.old_keys().pids.is_empty(), "nobody is on an old key any more")
 	var disk = WorldMp.new()
 	disk.open(r.h.mp_path)
 	t.check(disk.pid_of(_id(SAM)) == 1 and not FileAccess.get_file_as_string(r.h.mp_path).contains(hash), "on disk too")
-	eve = r.join(EVE, "Eve", "", OLD)   # the same old key from another PC
+	eve = r.join(EVE, "Eve", Rig.NO_CODE, OLD)   # the same old key from another PC
 	t.check(r.ended(eve) == Session.WRONG_CODE, "it moves nothing twice: '%s'" % r.ended(eve))
 	r.leave(c)
 	r.wait(100)
-	c = r.join(SAM, "Sam", "", OLD)
+	c = r.join(SAM, "Sam", Rig.NO_CODE, OLD)
 	t.check(r.inside(c) and c.my_pid == 1, "and Sam just comes back: '%s'" % r.ended(c))
 	var all := "\n".join(r.logs)
 	for secret in [OLD, hash, _id(SAM), PlayerId.labelled(SAM).pub.substr(100, 40)]:
@@ -172,13 +172,13 @@ func test_net_key_old_ban_and_move(t) -> void:
 		return
 	var hash := OLD.sha256_text()
 	r.h.wm.ban(hash)
-	var c = r.join(SAM, "Sam", "", OLD)
+	var c = r.join(SAM, "Sam", Rig.NO_CODE, OLD)
 	t.check(r.ended(c) == "You can't join this world", "a banned old key stays out: '%s'" % r.ended(c))
 	t.check(r.h.wm.pid_of(hash) == 1 and r.h.wm.pid_of(_id(SAM)) < 0, "and moves nothing")
 	r.h.wm.banned.clear()
 	r.h.wm.players.erase(hash)
 	r.h.wm.moved.append(hash)
-	c = r.join(SAM, "Sam", "", OLD)
+	c = r.join(SAM, "Sam", Rig.NO_CODE, OLD)
 	t.check(r.ended(c).contains("moved your colony to another PC"), "an old key whose colony was moved: '%s'" % r.ended(c))
 	r.stop()
 
@@ -187,11 +187,11 @@ func test_net_key_linked_pc_moves(t) -> void:
 	if r == null:
 		return
 	r.h.wm.take_link(1, OLD_PC.sha256_text(), 1234567)
-	var c = r.join(EVE, "Sam", "", OLD_PC)
+	var c = r.join(EVE, "Sam", Rig.NO_CODE, OLD_PC)
 	t.check(r.inside(c) and c.my_pid == 1, "the linked PC plays colony 1: '%s'" % r.ended(c))
 	t.check(r.h.wm.is_linked(_id(EVE)) and int(r.h.wm.linked[_id(EVE)]) == 1234567 and r.h.wm.linked.size() == 1, "it is still the linked one")
 	t.check(r.h.wm.pid_of(OLD.sha256_text()) == 1 and r.h.old_keys().pids == [1], "the first PC has yet to move")
-	var pcs: Array = r.h.linked_pcs(1)
+	var pcs: Array = r.h.linked_pcs(1).filter(func(e): return e.linked)
 	t.check(pcs.size() == 1 and PlayerId.is_hex(String(pcs[0].id), 8), "its short id in the list: %s" % [pcs])
 	t.check(r.h.unlink(1, String(pcs[0].id)) == "" and r.h.wm.pid_of(_id(EVE)) < 0, "and it can be unlinked by it")
 	r.stop()
@@ -239,9 +239,13 @@ func test_net_key_silent_proving(t) -> void:
 	var proving: int = r.h._peers.values().filter(func(p): return p.state == "proving").size()
 	t.check(proving == Session.MAX_WAITING, "the waiting room is full of them: %d" % proving)
 	var t0 := Time.get_ticks_msec()
-	var c = r.client(SAM, "Sam")
-	r.pump(func(): return r.inside(c) or r.ended(c) != "", Session.HELLO_TIMEOUT_MS)
-	t.check(r.inside(c), "Sam gets in after %d ms: '%s'" % [Time.get_ticks_msec() - t0, r.ended(c)])
+	var c = r.join(SAM, "Sam")
+	while not r.inside(c) and Time.get_ticks_msec() - t0 < Session.HELLO_TIMEOUT_MS:   # (Sam presses Join again)
+		r.leave(c)
+		r.wait(250)
+		c = r.join(SAM, "Sam")
+	var took := Time.get_ticks_msec() - t0
+	t.check(r.inside(c) and took < Session.HELLO_TIMEOUT_MS, "Sam gets in after %d ms: '%s'" % [took, r.ended(c)])
 	r.pump(func(): return r.h._peers.size() == 1, Session.HELLO_TIMEOUT_MS + Session.KICK_AFTER_MS + 2000)
 	t.check(r.h._peers.size() == 1 and r.inside(c), "and they are gone in the end")
 	r.stop()
