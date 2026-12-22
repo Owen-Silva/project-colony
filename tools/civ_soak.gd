@@ -207,7 +207,7 @@ func _war_run(days: int, seed: int, angry: bool, guards: bool) -> Dictionary:
 						continue
 					var d: Dictionary = s.diplo.open_paper(cid, 0)
 					if d.is_empty():
-						var c := Commands.diplo_offer(s.tick, cid, [{"k": "peace"}, {"k": "tribute", "s": 0, "n": 10, "r": "logs"}], 5, 0)
+						var c := Commands.diplo_offer(s.tick, cid, [{"k": "peace"}, {"k": "tribute", "s": 0, "n": 10, "res": "logs"}], 5, 0)
 						if Diplo.offer_refusal(s, 0, c) == "":
 							s.diplo.apply(s, 0, c)
 					elif String(d.state) == "offered":
