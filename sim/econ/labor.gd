@@ -2,7 +2,8 @@ extends "res://sim/econ/econ_module.gd"
 ## L2 (markets and people). The daily job market (model 4.4). Every employer is a ledger account (ACC_GOV for the
 ## public sector, ACC_FIRM + fid for firms) that posts, per working class, how many workers it wants and the wage it
 ## offers (post). Once a day (match_day) citizens quit low payers faster, the pool (unemployed + quitters) is hired
-## by weight vacancies x (wage / mean)^2, capped at each employer's vacancies (no per-person dice), and each class's
+## by weight vacancies x (wage / mean)^2, capped at each employer's vacancies (no per-person dice; whole people go
+## round by turns, so a farm of two is not passed over every day for a building site of forty), and each class's
 ## market wage moves on a Phillips rule: tight market (vacancies over unemployment) up, slack down (sticky), cost of
 ## living passed through, minimum wage as a floor. Every hire, layoff and wage move is logged with its cause.
 
@@ -112,7 +113,7 @@ func match_day(d: int) -> void:
 ## touch only their own rows. The day's CPI change is read against cpi_prev in every class's slot (the CPI only moves
 ## in the hour close, after all three) and cpi_prev rolls in the last class's slot, so a save between the class slots
 ## needs no extra state and the result equals the old one-slot match.
-func match_class(_d: int, c: int) -> void:
+func match_class(d: int, c: int) -> void:
 	var e = econ()
 	var hh = e.households
 	var n_acct := em_want.size() / W
@@ -148,7 +149,7 @@ func match_class(_d: int, c: int) -> void:
 		var r: int = em_wage[i] * 100 / mk            # wage relative to market, percent
 		wts[a] = v * r * r
 	var hires: int = mini(pool, vsum)
-	var got := _alloc_capped(hires, wts, vac)
+	var got := _alloc_capped(hires, wts, vac, turn_bp(d))
 	var emp := 0
 	var pub_h := 0
 	for a in n_acct:
@@ -225,9 +226,31 @@ func _min_wage() -> int:
 		return int(gv.min_wage_now())
 	return int(gv.min_wage)
 
-## Largest-remainder allocation of total by weights, each item capped at caps[i]; what a capped item cannot take is
+## Where today's round of hiring starts along the row of employers (bp of the row). A golden-section step a day spreads
+## the starts evenly, so over some days each employer's hires add up to its share. The day alone sets it: no dice.
+static func turn_bp(d: int) -> int:
+	return posmod(d * 6181, DE.BP)
+
+## total whole people over weights: everyone gets its exact share rounded down or up, and `turn` says who is rounded up
+## today. (Largest remainder always rounded up the same big employers: with two hires a day a small firm never got one.)
+static func _by_turns(total: int, weights: PackedInt64Array, turn: int) -> PackedInt64Array:
+	var n := weights.size()
+	var out := F.zeros(n)
+	var sum := 0
+	for w in weights:
+		sum += w
+	if total <= 0 or sum <= 0:
+		return out
+	var acc: int = sum * turn / DE.BP       # < sum
+	for i in n:
+		acc += weights[i] * total
+		out[i] = acc / sum
+		acc -= out[i] * sum
+	return out
+
+## Allocation of total by weights (by turns, see above), each item capped at caps[i]; what a capped item cannot take is
 ## re-offered to the rest (a few rounds), then handed out in id order to jobs with a positive weight (one paying ~0 draws nobody). No dice.
-static func _alloc_capped(total: int, weights: PackedInt64Array, caps: PackedInt64Array) -> PackedInt64Array:
+static func _alloc_capped(total: int, weights: PackedInt64Array, caps: PackedInt64Array, turn: int) -> PackedInt64Array:
 	var n := weights.size()
 	var out := F.zeros(n)
 	var left := total
@@ -235,7 +258,7 @@ static func _alloc_capped(total: int, weights: PackedInt64Array, caps: PackedInt
 	for _round in 4:
 		if left <= 0:
 			break
-		var part := F.alloc_largest_remainder(left, wts)
+		var part := _by_turns(left, wts, turn)
 		var gave := 0
 		for i in n:
 			var x: int = mini(part[i], caps[i] - out[i])
