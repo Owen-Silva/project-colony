@@ -102,7 +102,7 @@ A test fails when any type `Sim._apply` handles has no scope.
 
 | Scope | Types |
 |---|---|
-| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal, letter, letter_read, ship_order, unload_at, return_to_base, air_order` (PROTO 10: `deal`, section "Deals"; PROTO 8: `sleep_ready`, the v0.2.1 night-skip vote, is retired, section "Sun"; PROTO 7: the navy commands, section "Navy commands"; `air_order` is reserved and always refused; v0.2.0: `letter` / `letter_read` = courier letters, section "Letters and couriers"; `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
+| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal, letter, letter_read, ship_order, unload_at, return_to_base, air_order, upgrade, upgrade_cancel` (PROTO 10: `deal`, section "Deals"; PROTO 8: `sleep_ready`, the v0.2.1 night-skip vote, is retired, section "Sun"; PROTO 7: the navy commands, section "Navy commands"; `air_order` is reserved and always refused; v0.2.4: `upgrade`, `upgrade_cancel` = building levels, section "Building levels"; v0.2.0: `letter` / `letter_read` = courier letters, section "Letters and couriers"; `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
 | world | `pause, speed, difficulty, cheat, army_spawn, pvp` (v0.2.0: `pvp` = the host's lobby setting, section 11) |
 | sys | `player_join, player_online, player_offline, player_names` |
 
@@ -795,6 +795,26 @@ the host's sim decides; views only draw what the sim holds.
   derived `world.decks` (tile key -> level 1-3, rebuilt on load, never saved, never on the wire). `World.is_deck(x, y)`
   is the public predicate. A destroyed deck goes back to WATER at once in every peer's sim (same step, lockstep).
 - **No new message types**, no welcome or snapshot fields: worlds without bridges hash and save exactly as before.
+
+### Building levels (v0.2.4, no new message types)
+
+Raising a public building one level (Workshop to Factory and so on, `sim/levels.gd`). Two ordinary commands: the host
+stamps and orders them like every other, and every peer's sim decides the same way.
+
+- **Commands (PLAYER scope, `by` = sender):**
+  - `Commands.upgrade(tick, id, to)` -> `{"type": "upgrade", "tick", "id", "to", "by"}`: the sender's own finished
+    building `id` starts its next level; `to` is its level now + 1, so a command sent twice can't raise it twice. The
+    government pays (the public stores): families start their own upgrades inside the sim, never by command.
+    Refusal: an event "Can't upgrade that: <reason>." (`Levels.can_upgrade`, the same words the building panel shows).
+  - `Commands.upgrade_cancel(tick, id)` -> `{"type": "upgrade_cancel", "tick", "id", "by"}`: stops that upgrade and
+    gives back the goods already brought; what the stores can't hold is lost, and the event says so. A lot that grew
+    for it shrinks back. Refusal: "Can't cancel that upgrade: <reason>." (a family is paying for it, for one).
+- **Ids are structural:** `id` resolves inside the sender's own colony only (an id of another colony is "no such
+  building").
+- **State:** the building keeps its id and stays one building (saved, hashed). While it upgrades it also carries `up`
+  (the level it is going to), `up_dl` and `up_inc` (goods brought and on the way), `up_prog` (work done), `up_by` (who
+  pays, 0 = the government) and `up_from` (the old lot, only when the lot grew). They go when it is done or cancelled.
+- **No new message types**, no welcome or snapshot fields.
 
 ### A landing that fails (lane fix13-joinfail, 2026-12-15, PROTO stays 6)
 
