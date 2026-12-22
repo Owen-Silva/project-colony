@@ -277,14 +277,16 @@ func _tall_names() -> Array:
 	out.sort()
 	return out
 
-## The L6 / L7 pictures the Build dock asks for when it is built: the last (top) entry of every family's strip.
+## The L6 / L7 pictures the Build dock asks for: the level each family shows now (its highest unlocked one, never a
+## locked one: lane ui-left 18), so none while L6 and L7 are locked.
 func _dock_names() -> Array:
 	var out: Array = []
-	var fams: Dictionary = main.build_mode.dock._fam_kinds
-	for f in fams:
-		var top: Array = fams[f][fams[f].size() - 1]
-		if int(top[1]) >= 6:
-			var n := LevelsAtlas.wanted(Levels.family(String(top[0])), int(top[1]), String(top[0]))
+	var dock = main.build_mode.dock
+	for f in dock._fam_kinds:
+		var l := int(dock._pick_lv[f])
+		if l >= 6:
+			var kind := String(dock._fam_pick[f])
+			var n := LevelsAtlas.wanted(Levels.family(kind), l, kind)
 			if not out.has(n):
 				out.append(n)
 	out.sort()
@@ -292,11 +294,10 @@ func _dock_names() -> Array:
 
 func early_loading() -> void:
 	check(_ready_names(6) == 0, "before the card", "no L6 picture loaded", "%d of %d" % [_ready_names(6), KINDS.size()])
-	# The Build dock, as it is built (before it knows any lock), shows every family at its top level and asks for that
-	# icon (ui/build_dock.gd, the end of its level strips): those pictures are in the sheet in every world.
+	# L6 and L7 are locked here, so neither the Build dock nor the early loading may have asked for one.
 	var before := _tall_names()
 	var dock := _dock_names()
-	check(before == dock, "before the card", "no L6 / L7 picture but the Build dock's icons", "sheet %s, dock %s" % [str(before), str(dock)])
+	check(before.is_empty() and dock.is_empty(), "before the card", "no L6 / L7 picture in the sheet or shown by the Build dock", "sheet %s, dock %s" % [str(before), str(dock)])
 	c.tech.current = "skyscrapers"
 	var t0 := Time.get_ticks_msec()
 	await _frames(8)
