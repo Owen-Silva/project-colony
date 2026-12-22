@@ -474,7 +474,8 @@ func apply(sim, pid: int, cmd: Dictionary) -> void:
 					sim.event("Your agreement with %s will end on its date." % Trade.civ_name(sim, cid), pid)
 				else:
 					_close(d, "declined", "")
-					_tell(sim, cid, pid, "You turned down the offer from %s." % Trade.civ_name(sim, cid))
+					_tell(sim, cid, pid, ("You took back your offer to %s." if int(d.by) == 0 else
+						"You turned down the offer from %s.") % Trade.civ_name(sim, cid))
 			"break":
 				_break(sim, d, int(c.term), "")
 	_after(sim, t)
