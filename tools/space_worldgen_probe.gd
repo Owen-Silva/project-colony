@@ -3,6 +3,8 @@ extends SceneTree
 ##   godot --headless --path . -s tools/space_worldgen_probe.gd -- sheet|land|bench [args]
 ## sheet: 12 planets as plain colour maps, one pixel per chunk (space_out/planets.png, legend in the log).
 ## land [first system count]: a start spot on every landable body of a few galaxies ("SPACELAND" lines).
+## fair [first system count] [old]: the away planets' landing (sim/space/landing.gd) on the same bodies, checked with
+##   this file's own walk; with "old" also the home planet's rule on each ("SPACEFAIR" lines).
 ## bench: chunk time. Runs in an older tree too (no settings there); cloud_space_worldgen.sh compares the two.
 
 const Defs = preload("res://sim/defs.gd")
@@ -22,8 +24,9 @@ func _init() -> void:
 	match a[0] if a.size() > 0 else "":
 		"sheet": _sheet()
 		"land": _land(int(a[1]) if a.size() > 1 else 14)
+		"fair": _fair(int(a[1]) if a.size() > 1 else 14, a.has("old"))
 		"bench": _bench()
-		_: print("sheet, land or bench")
+		_: print("sheet, land, fair or bench")
 	quit()
 
 static func make(biomes: Array, o: Dictionary = {}) -> Dictionary:
@@ -178,14 +181,12 @@ func _land(systems: int) -> void:
 				if found.x < 0:
 					k[1] += 1
 					fails.append("%d:%d" % [gs, id])
-				# what today's landing rule (Sim._ocean_landing) does here: harsh-only planets never pass its biome test
+				# what the game's landing rule (Sim._ocean_landing) does here
 				var mild := false
 				for bi in b.params.biomes:
 					mild = mild or not Biomes.LAND_HARSH.has(bi)
-				var gm := "not run (harsh biomes only)"
-				if mild:
-					var l: Vector2i = s._ocean_landing(st.x, st.y, false)
-					gm = _spot(s, l.x, l.y)
+				var l: Vector2i = s._ocean_landing(st.x, st.y, false)
+				var gm := _spot(s, l.x, l.y)
 				if gm != "":
 					k[2] += 1
 					game_bad.append("%d:%d %s" % [gs, id, gm])
@@ -200,6 +201,114 @@ func _land(systems: int) -> void:
 		print("SPACELAND KIND %s: %d bodies, %d without a spot, %d where the game rule misses (%d harsh only)" % [kt, kinds[kt][0], kinds[kt][1], kinds[kt][2], kinds[kt][3]])
 	print("SPACELAND SUMMARY %d landable bodies, %d without a start spot (%.1f%%) %s | farthest %d tiles | game landing rule misses on %d (%.1f%%)" % [
 		n, fails.size(), 100.0 * fails.size() / n, fails, worst, game_bad.size(), 100.0 * game_bad.size() / n])
+
+# --- the landing rule on away planets ----------------------------------------------------------------------------
+
+## The home planet's landing rule (Sim._ocean_landing, a first landing with no chosen spot) run on any planet.
+static func home_rule(s, sx: int, sy: int) -> Vector2i:
+	var g = s.world.gen
+	var fb := Vector2i(-1, -1)
+	for st in g.coast_starts(sx, sy, 6, 900, 1280, 3):
+		var c: Vector2i = s.find_landing(st.x, st.y)
+		var lab: int = g.land_label(c.x, c.y)
+		if lab < 0 or lab != g.land_label(st.x, st.y) or not s._land_ring_same(g, c, lab):
+			continue
+		if fb.x < 0:
+			fb = c
+		var cd: int = g.coast_dist(c.x, c.y, 7)
+		if cd >= 0 and cd <= s.OCEAN_COAST_MAX:
+			return c
+	return fb if fb.x >= 0 else s.find_landing(sx, sy)
+
+## What a landing at p lacks: [musts, shoulds], checked with this file's walk (not the rule's own).
+func _lacks(s, p: Vector2i) -> Array:
+	var w = s.world
+	if p.x < 0:
+		return [["spot"], []]
+	var must := []
+	for k in 25:
+		if not w.passable(p.x + k % 5 - 2, p.y + k / 5 - 2):
+			must.append("clear 5x5")
+			break
+	var lab: int = w.gen.land_label(p.x, p.y)
+	if lab < 0 or not s._land_ring_same(w.gen, p, lab):
+		must.append("one land")
+	var a := _walk(w, p.x, p.y)
+	if a[0] < Defs.LANDING_MIN_AREA:
+		must.append("room")
+	var should := []
+	if a[1] < 0 or a[1] > WALK_WATER:
+		should.append("water")
+	if _wood(w, p.x, p.y) < Defs.LANDING_FOREST_MIN:
+		should.append("wood")
+	return [must, should]
+
+func _fair(systems: int, old: bool) -> void:
+	var Landing = load("res://sim/space/landing.gd")
+	var tot := {}                 # "old water" / "new wood" / ... -> bodies
+	var kinds := {}               # kind -> [bodies, old misses, new must misses, new should misses]
+	var times := []
+	var looked := 0
+	var home_like := 0
+	var spots := ""
+	for gs in [1, 777, 4242]:
+		var gal := Galaxy.new(gs, 100)
+		for sys in range(1, systems + 1):
+			for id in gal.body_ids(sys):
+				var b: Dictionary = gal.body(id)
+				if not b.landable:
+					continue
+				var s = Sim.new()
+				s.world = World.new.callv([b.seed, 2, PackedByteArray(), b.params])
+				var st: Vector2i = Player.land_point(b.seed, 0, s.world.gen)
+				var t0 := Time.get_ticks_usec()
+				var f: Dictionary = Landing.find(s.world, st.x, st.y)
+				var ms := (Time.get_ticks_usec() - t0) / 1000
+				var p: Vector2i = f.spot
+				var bad := _lacks(s, p)
+				var r: Dictionary = Landing.report(s, p.x, p.y, null)
+				if s._ocean_landing(st.x, st.y, false) != p or not Landing.is_away(s.world.gen):
+					home_like += 1
+				var kt: String = Galaxy.KIND_TEXT[b.kind]
+				var k: Array = kinds.get(kt, [0, 0, 0, 0])
+				k[0] += 1
+				k[2] += 0 if bad[0].is_empty() else 1
+				k[3] += 0 if bad[1].is_empty() else 1
+				for m in bad[0] + bad[1]:
+					tot["new " + m] = tot.get("new " + m, 0) + 1
+				if not r.ok:
+					tot["new report says no"] = tot.get("new report says no", 0) + 1
+				if f.harsh > f.mildest:
+					tot["new not the mildest"] = tot.get("new not the mildest", 0) + 1
+				var ot := ""
+				if old:
+					var mild := false
+					for bi in b.params.biomes:
+						mild = mild or not Biomes.LAND_HARSH.has(bi)
+					var ob := [["not run (harsh biomes only)"], []]
+					var oh := -1
+					if mild:
+						t0 = Time.get_ticks_usec()
+						var l := home_rule(s, st.x, st.y)
+						ob = _lacks(s, l)
+						oh = Landing.harshness(s.world.gen, l.x, l.y)
+					for m in ob[0] + ob[1]:
+						tot["old " + m] = tot.get("old " + m, 0) + 1
+					k[1] += 0 if (ob[0] + ob[1]).is_empty() else 1
+					ot = " | old lacks %s harsh %d" % [ob[0] + ob[1], oh]
+				kinds[kt] = k
+				times.append(ms)
+				looked = maxi(looked, f.looked)
+				spots += "%d:%d %d %d;" % [gs, id, p.x, p.y]
+				print("SPACEFAIR %d:%d %s set %s w%d m%d s%d | %s water %d wood %d harsh %d mildest %d | lacks %s %s%s | looked %d, %d ms | %s" % [
+					gs, id, kt, Params.biome_text(b.params), b.params.warmth, b.params.moist, b.params.water, p, f.water, f.wood,
+					f.harsh, f.mildest, bad[0], bad[1], ot, f.looked, ms, r.why])
+	for kt in kinds:
+		print("SPACEFAIR KIND %s: %d bodies, old rule misses %d, new misses a must on %d, a should on %d" % ([kt] + kinds[kt]))
+	times.sort()
+	print("SPACEFAIR TOTALS %s" % [tot])
+	print("SPACEFAIR SUMMARY %d bodies | find: worst %d ms, median %d ms, most tiles looked at %d | game not using it on %d | spots %s" % [
+		times.size(), times[-1], times[times.size() / 2], looked, home_like, spots.md5_text()])
 
 # --- chunk time ------------------------------------------------------------------------------------------------
 
