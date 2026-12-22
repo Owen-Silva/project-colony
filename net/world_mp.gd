@@ -1,6 +1,7 @@
 extends RefCounted
 ## MP-NET: the host's private record of one multiplayer world, user://worlds/<id>/mp.json (never in world.json, never
-## sent to anyone): the invite code, which player key owns which colony (sha256(key) -> pid), and the banned keys.
+## sent to anyone): the invite code, which player owns which colony (PlayerId's id -> pid; "id1-<sha256 hex>", or a bare
+## "<sha256 hex>" of an old key: see "Old keys"), and who is banned.
 ## {"code": "ABCD-EFGH", "players": {"<sha256 hex>": pid}, "banned": ["<sha256 hex>"], "created": unix seconds,
 ##  "claims": {"<pid>": {"code": "ABCD-EFGH", "expires": unix seconds}}, "moved": ["<sha256 hex>"], "settings": {"pvp": true}}
 ## Claims (move a colony to a new PC): the host makes a one-time claim code for one colony; a hello carrying it binds
@@ -15,8 +16,11 @@ extends RefCounted
 ## "players"; "linked": {"<sha256 hex>": unix seconds it was linked} names the added ones (the colony's original key
 ## is the one not in it); "links": {"<pid>": {"code", "expires"}} are pending link codes (same format, CLAIM_TTL and
 ## one use as claims). Both are saved ONLY when non-empty, so a world that never linked keeps the old file shape.
+## "old_off": true (saved only then): old keys no longer work here (lane net-key).
 ## The first time a world is hosted after MP-NET, the old name locks (user://mp/players_<world>.json,
 ## {"<sha256 hex>": {"name": String}}) are moved in: a lock whose name matches a colony's player name keeps that colony.
+
+const PlayerId = preload("res://net/player_id.gd")
 
 var path := ""
 var code := ""
@@ -37,6 +41,8 @@ const SETTINGS_DEFAULT := {"pvp": true}
 static func defaults() -> Dictionary:
 	return SETTINGS_DEFAULT.duplicate(true)
 
+var old_off := false       # lane net-key: the admin switched old keys off (see "Old keys")
+
 static func path_for(world_id: String) -> String:
 	return "user://worlds/%s/mp.json" % world_id
 
@@ -50,6 +56,7 @@ static func world_id_from_legacy(p: String) -> String:
 		return f.substr(8, f.length() - 13)
 	return ""
 
+## (An old key's entry: from before lane net-key. Players are known by PlayerId's ids now.)
 static func key_hash(key: String) -> String:
 	return key.sha256_text()
 
@@ -64,6 +71,7 @@ func open(p_path: String, legacy := "", names: Array = []) -> bool:
 	moved = []
 	linked = {}
 	links = {}
+	old_off = false
 	settings = defaults()
 	if path != "" and FileAccess.file_exists(path):
 		var d = JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -89,6 +97,7 @@ func open(p_path: String, legacy := "", names: Array = []) -> bool:
 			if typeof(mv) == TYPE_ARRAY:
 				for k in mv:
 					moved.append(String(k))
+			old_off = d.get("old_off") is bool and d.old_off   # (absent: old keys still work)
 			_load_settings(d.get("settings", {}))
 			return false
 	created = int(Time.get_unix_time_from_system())
@@ -137,6 +146,8 @@ func save() -> void:
 			d["linked"] = linked
 		if not links.is_empty():
 			d["links"] = _wire(links)
+		if old_off:
+			d["old_off"] = true
 		f.store_string(JSON.stringify(d, "\t"))
 		var wrote := f.get_error() == OK
 		f.close()
@@ -335,3 +346,43 @@ func code_taken(norm_code: String) -> bool:
 		if String(links[pid].code).replace("-", "") == norm_code:
 			return true
 	return false
+
+# --- Old keys (lane net-key) ----------------------------------------------------------------------------------------
+# An entry without PlayerId.ID_PREFIX is the hash of an old secret key. Its player proves it once, together with their
+# new id, and the entry becomes that id's.
+
+static func is_old(kh: String) -> bool:
+	return not kh.begins_with(PlayerId.ID_PREFIX)
+
+## The old entry `proof` (PlayerId.old_proof over `text`) belongs to: a banned one first, then owners, then moved ones.
+## "" = none here.
+func old_entry(text: String, proof: String) -> String:
+	for list in [banned, players.keys(), moved]:
+		for k in list:
+			if String(k) != "" and is_old(String(k)) and PlayerId.old_proof(String(k), text) == proof:
+				return String(k)
+	return ""
+
+## The player of the old entry `from` is `kh` from now on: same colony, still its own PC or a linked one.
+func carry(from: String, kh: String) -> void:
+	players[kh] = players[from]
+	players.erase(from)
+	if linked.has(from):
+		linked[kh] = linked[from]
+		linked.erase(from)
+	moved.erase(kh)
+	save()
+
+## The colonies with a PC that still has to move off its old key.
+func old_pids() -> Array:
+	var out: Array = []
+	for k in players:
+		if is_old(String(k)) and not out.has(int(players[k])):
+			out.append(int(players[k]))
+	out.sort()
+	return out
+
+func set_old_off(off: bool) -> void:
+	if old_off != off:
+		old_off = off
+		save()
