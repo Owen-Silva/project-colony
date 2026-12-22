@@ -24,7 +24,7 @@ const SERVICE_SLACK_BP := 1000
 const SHORT_HIRE_BP := 300           # sold out and the market is this short: grow faster
 const NEW_FIRM_DAYS := 3
 const GRACE_HOLD_D := 3              # v0.2.4 merge-cd: grace held this much longer while a charter firm's expansion runs
-const TAPER_PER_DAY := 1             # merge-cd: after its grace a charter firm above its posts lets this many go a day
+const TAPER_PER_DAY := 1             # merge-cd: after its grace a charter firm above its posts lets at least this many go a day (taper)
 const NEW_FIRM_RUN_BP := 6000        # a new firm with no sales yet runs at >= 60 % of capacity
 const SHUTDOWN_TOL_BP := 1000        # price below unit cost by more than 10 % ...
 const SHUTDOWN_RUN_BP := 5000        # ... halves the output plan
@@ -905,8 +905,8 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 	# even above its level's posts; the player's own jobs order still rules.
 	var hold: bool = oj < 0 and e.h < grace_h + GRACE_HOLD_D * DE.HOURS_PER_DAY and in_grace(e.h, fid)
 	# After the grace (merge-cd, Owen: no layoff wave at the charter) a charter firm still above what it now plans
-	# keeps its people too, but for TAPER_PER_DAY a day at its own daily review (the class with the most to shed,
-	# lowest class first on a tie): it comes down to its level's posts over days, never all at once.
+	# keeps its people too, but for taper() a day at its own daily review (the class with the most to shed, lowest
+	# class first on a tie): it comes down to its level's posts over days, never all at once.
 	var cut_c := -1
 	if not hold and oj < 0 and grace_h >= 0 and _charter(fid):
 		var most := 0
@@ -921,7 +921,7 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 	for c in DE.WORK_CLS:
 		var i := fid * DE.CLS_COUNT + c
 		if hold:
-			split[c] = maxi(split[c], workers_c[i] - (TAPER_PER_DAY if c == cut_c else 0))
+			split[c] = maxi(split[c], workers_c[i] - (taper(w_now) if c == cut_c else 0))
 		if split[c] != want_c[i] or absi(wages[c] - wage_c[i]) * 100 > wage_c[i]:
 			want_c[i] = split[c]
 			wage_c[i] = wages[c]
@@ -1436,6 +1436,12 @@ func _staff(fid: int) -> int:
 	for c in DE.WORK_CLS:
 		w += workers_c[fid * DE.CLS_COUNT + c]
 	return w
+
+## People a charter firm of w workers lets go a day after its grace: a tenth of them, as any firm that sheds staff, and
+## at least TAPER_PER_DAY. One a day whatever the size (before lane econ-levels) was right for a family's ten; a works of
+## 62 people on 8 posts paid 54 of them to stand idle on borrowed money until it failed, and all 62 lost their jobs at once.
+static func taper(w: int) -> int:
+	return maxi(TAPER_PER_DAY, w * FIRE_STEP_BP / DE.BP)
 
 ## Is fid one of the charter's family firms (the same firm, not a later one on its reused fid)?
 func _charter(fid: int) -> bool:

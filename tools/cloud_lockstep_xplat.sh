@@ -162,6 +162,13 @@
 #   (end hash 771501273, pop 37), army = end hash 2816847680 at tick 9000, transport town seed 14 (28 cmds, end hash
 #   4117746694). Command streams identical, only hashes moved; survival fixture_11 and pvp on/off replayed ok
 #   unchanged; recorder_match diff=0 on all, script errors 0)
+#   Re-recorded 12-22 on lane/econ-levels cda7a875c (run 20261222-090120-4280be), cit_town only: after the charter,
+#   crew whose food crate has no berries left near it look round their own home (host_colony.gd _crew_food_home).
+#   Proof it was only that commit: its parent 63e95fe3e replays the old file ok on Linux and Windows (runs
+#   20261222-082733-6339a1, 20261222-082749-d58feb), cda7a875c gives the new hash on both (20261222-085429-5bc747,
+#   20261222-085445-6ed534). START=cit_town seed 11 60 min = fixture_cit_town_11 (end hash 3832949689, pop 37).
+#   Command stream identical, only hashes moved, from the first sample after the charter; survival, town, army and
+#   transport replayed ok unchanged; recorder_match diff=0, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)

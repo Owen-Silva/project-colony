@@ -24,7 +24,7 @@ const SOV_OFF_DAYS := 3              # fiscal crisis over after 3 days with noth
 const PRICE_BIG_BP := 1500           # price moves this big rank with policy news
 const LAYOFF_BIG_BP := 500           # so do layoffs of 5 % of a class's workforce
 const FOOD_WARN_DAYS := 4            # FOOD_LOW: the meals in the public store last this many days or fewer at the rate ...
-const FOOD_FALL_DAYS := 2            # ... they fell over the last 2 days
+const FOOD_FALL_DAYS := 2            # ... they fell over the last 2 days (a new charter's first look: over the one day it has)
 const FOOD_OK_MEALS := 2             # said again only after the store stopped falling with 2 meals a person in it
 
 const CAUSE_WORDS := ["no single cause", "demand rose", "demand fell", "supply ran short", "too much supply",
@@ -182,14 +182,16 @@ func _food_watch(e) -> void:
 	for r in Defs.MEAL_VALUE.size():
 		if int(Defs.MEAL_VALUE[r]) > 0:
 			have += int(hst.econ_stock(r)) * int(Defs.MEAL_VALUE[r])
-	if food_r.size() >= FOOD_FALL_DAYS:
-		var fall: int = (food_r[0] - have) / FOOD_FALL_DAYS
+	if not food_r.is_empty():
+		# A town that signs with a small store has 2-3 days: waiting for a second day's rate used one of them up.
+		var fall: int = (food_r[0] - have) / food_r.size()
 		if food_low == 0 and fall > 0 and have <= fall * FOOD_WARN_DAYS:
 			food_low = 1
 			self.log(DE.NewsKind.FOOD_LOW, 0, DE.Cause.SHORTAGE, 0, have, fall)
 		elif food_low != 0 and fall <= 0 and hst.has_method("population") and have >= int(hst.population()) * FOOD_OK_MEALS:
 			food_low = 0
-		food_r.remove_at(0)
+		if food_r.size() >= FOOD_FALL_DAYS:
+			food_r.remove_at(0)
 	food_r.append(have)
 
 func to_dict() -> Dictionary:
