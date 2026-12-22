@@ -82,6 +82,7 @@ const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color
 const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cache looks for newly used-up deposits
 const Explore = preload("res://sim/explore.gd")
 const CivMarks = preload("res://game/civ_marks.gd")
+const CivHosts = preload("res://game/civ_hosts.gd")
 const MeView = preload("res://game/me_view.gd")
 const Levels = preload("res://sim/levels.gd")       # v024-simp 6a: the placement ghost at the held level's size
 const MapSun = preload("res://game/map_sun.gd")   # lane sun-l5: the terminator + weather washes over the map
@@ -2474,6 +2475,9 @@ func _update_civ_tip() -> void:
 		_civ_tip_sid = sid
 		_civ_tip_seen = int(m.get("seen", -2))
 		_civ_tip_label.text = CivMarks.note(sim, m) if sid >= 0 else ""
+		if sid >= 0 and m.known and not m.ruins:      # war-l2: how many of that nation could fight
+			var fit := CivHosts.strength_line(sim, me, int(m.civ))
+			_civ_tip_label.text += "\n" + fit if fit != "" else ""
 		_civ_tip_box.reset_size()
 		_civ_tip_at = Vector2.INF
 	var show := sid >= 0

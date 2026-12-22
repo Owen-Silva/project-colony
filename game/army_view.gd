@@ -34,6 +34,17 @@ const DefencesSim = preload("res://sim/army/defences.gd")   # v023-outart: TRAP_
 const Raids = preload("res://sim/army/raids.gd")
 const ART = preload("res://game/art/army_art.gd")
 const MeView = preload("res://game/me_view.gd")
+const CivHosts = preload("res://game/civ_hosts.gd")   # war-l2: a civ's soldiers on their way to a player (read only)
+const CivWar = preload("res://sim/civs/civ_war.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const LettersUI = preload("res://ui/letters/letters_ui.gd")   # hud_rects_of: what the HUD covers (read only)
+
+## war-l2: the alarm over the night's dark (as the name plates), under the HUD.
+class Cues extends Node2D:
+	var av
+	func _draw() -> void:
+		av._draw_cues(self)
 
 const TPX := Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -55,6 +66,9 @@ const MAX_DEAD := 48
 const DEAD_HOLD_MS := 2600.0
 const DEAD_FADE_MS := 1400.0
 const MARCH_FIGS := 9              # figures drawn for a raid column on the march (closed-form: no unit rows yet)
+const HOST_FIGS := 16              # war-l2: figures drawn for a civ's column (a host is up to 60; one figure per ~4)
+const HOST_PV := "civ_hosts"       # war-l2: our torch light in colony_view.port_views (as SHIP_PV)
+const MAX_TORCH := 24
 const WCH := 16                    # wall row items: one per tile row per 16-tile span
 const BAND_PX := 512.0             # wrap copies / camp + wall anchors are re-placed when the camera changes band
 const SHOT_N := 9                  # floats per shot: x0 y0 x1 y1 t0 travel kind hit seed
@@ -70,6 +84,7 @@ const BAR_OWN := Color(0.42, 0.86, 0.36)
 const BAR_LOW := Color(0.98, 0.78, 0.22)
 const BAR_FOE := Color(0.95, 0.22, 0.16)
 const RAID_RED := Color(0.96, 0.20, 0.14)
+const CUE_TEXT := Color(1.0, 0.74, 0.64)          # the alarm's words: RAID_RED is too dark to read over grass
 const ARROW_COL := Color(0.30, 0.20, 0.12)
 const TRACER := Color(1.0, 0.92, 0.55)
 const ZAP_COL := Color(0.62, 0.86, 1.0)
@@ -252,6 +267,24 @@ var _mci: Array[RID] = []          # march figure items: shadow (no material)
 var _mcs: Array[RID] = []          # march figure sprite children (team shader)
 var _mkey := PackedInt32Array()
 var _mvis := PackedByteArray()
+var _mbase := PackedByteArray()    # ground under the figure: 0 shadow, 1 big shadow (cart), 2 ripple (wading)
+var _fign := 0                     # figures placed this frame (raids first, then civ hosts)
+
+# war-l2: a civ's soldiers (sim.civ_war through civ_hosts.gd). One Dictionary per trip, rebuilt when the sim's rows
+# change and twice a second (the alarm follows the squads); nothing at all while no civ has called up soldiers.
+var _hosts: Array = []
+var _hsig := 0
+var _hscan := 0.0
+var _hci: Array[RID] = []          # one tent-camp item per host slot
+var _hdraw := PackedInt32Array()   # what is drawn in it (tents * 32 + faction), -1 = hidden
+var _k_cart := 0
+var _tci: Array[RID] = []          # torch flames in the glow layer
+var _tcn := 0
+var _tanch: Array[Node2D] = []     # torch light anchors in the glow layer
+var _tlit := 0
+var _flame := PackedVector2Array()
+var _flame_in := PackedVector2Array()
+var _halo := PackedVector2Array()
 
 # Prebuilt shapes (built once; drawing never allocates).
 var _shadow := PackedVector2Array()
@@ -266,7 +299,12 @@ var _c_sel := PackedColorArray()
 var _pennant := PackedVector2Array()
 var _tri := PackedVector2Array()
 var _chev := PackedVector2Array()
-var _font: Font = null
+var _cues: Cues = null             # war-l2: ring, chevrons, arrow and words of the alarm (made for the first party)
+var _cue_layer: CanvasLayer = null
+var _cue_hud: Array = []           # screen boxes (Rect2) the arrow and its words keep off: HUD, minimap, waypoint pins
+var _cue_taken := 0                # how many of them are the HUD's (the rest: this frame's own arrows)
+var _cue_scan := -1e9
+var cue_usec := 0                  # what the alarm's last drawing took (tools/qa/warview_qa.gd)
 
 func _ready() -> void:
 	_shadow = _ellipse(9.0, 3.5, 14)
@@ -294,7 +332,6 @@ func _ready() -> void:
 		_shots[i * SHOT_N + 6] = -1.0
 	_dwx.resize(MAX_DEAD); _dwy.resize(MAX_DEAD); _dt.resize(MAX_DEAD)
 	_dt.fill(-1.0)
-	_font = ThemeDB.fallback_font
 	_epoch = Time.get_ticks_msec()
 	_k_gun = ART.sprite_index("gun_turret")
 	_k_arc = ART.sprite_index("arc_turret")
@@ -302,6 +339,10 @@ func _ready() -> void:
 	_k_archer = ART.sprite_index("bandit_archer")
 	_k_sapper = ART.sprite_index("bandit_sapper")
 	_k_boss = ART.sprite_index("bandit_boss")
+	_k_cart = ART.sprite_index("arms_cart")
+	_flame = PackedVector2Array([Vector2(-2.5, 0), Vector2(-2, -4), Vector2(0.5, -9), Vector2(2.5, -4), Vector2(2.5, 0)])
+	_flame_in = PackedVector2Array([Vector2(-1.2, 0), Vector2(0, -5), Vector2(1.2, 0)])
+	_halo = _ellipse(9.0, 9.0, 14)
 	_shipk.resize(AD.UNITS.size())
 	for k in AD.UNITS.size():
 		var sid := String(AD.UNITS[k].id)
@@ -359,6 +400,10 @@ func reset() -> void:
 	for i in _mci.size():
 		RenderingServer.canvas_item_set_visible(_mci[i], false)
 		_mvis[i] = 0
+	_hosts = []
+	_hsig = 0
+	_hosts_hide(0)
+	_torch_end(0)
 	_tr.resize(0); _trk.resize(0)
 	for i in _trci.size():
 		RenderingServer.canvas_item_clear(_trci[i])
@@ -459,7 +504,10 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	var nraid: int = raids.raid_count() if raids != null else 0
 	var nturret: int = defs.t_key.size() if defs != null else 0
 	var ntrap: int = defs.r_key.size() if defs != null else 0
-	if int(army.n) == 0 and wsig == 0 and ncamp == 0 and nraid == 0 and nturret == 0 and ntrap == 0 and not _busy:
+	var hsig := 0                         # war-l2: 0 = no civ has called up soldiers (almost always)
+	if sim.civ_war != null and not sim.civ_war.rows.is_empty():
+		hsig = CivHosts.sig(sim)
+	if int(army.n) == 0 and wsig == 0 and ncamp == 0 and nraid == 0 and nturret == 0 and ntrap == 0 and hsig == 0 and not _busy:
 		last_usec = Time.get_ticks_usec() - t_us
 		return
 	_frame += 1
@@ -485,6 +533,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 		_mat_rid = ART.material().get_rid()
 	var rel = sim.relations
 	var rk: int = rel.matrix_key(sim.tick) if rel != null else 0   # O(players), no allocation
+	if sim.diplo != null and int(sim.diplo.wars) != 0:             # war-l2: at war with a civ = its soldiers are foes
+		rk ^= int(sim.diplo.wars) * 0x9E3779B1
 	if _tint_me != me * 16 + nplay or rk != _rel_key:
 		_rel_key = rk
 		_build_tints(nplay)
@@ -518,13 +568,27 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 		_trap_pass(defs, ntrap, replace)
 	if ncamp > 0:
 		_camp_pass(raids, ncamp, ex, replace)
-	if nraid > 0 or _rn > 0:
-		_raid_pass(raids, army, nraid, ex)
-	var drew: bool = _nbar > 0 or _nmark > 0 or _slive > 0 or _rn > 0 or _nbub > 0
+	if nraid > 0 or _rn > 0 or hsig != 0 or _hsig != 0:
+		_fign = 0
+		if nraid > 0 or _rn > 0:
+			_raid_pass(raids, army, nraid, ex)
+		if hsig != 0 or _hsig != 0:
+			_host_pass(army, hsig, ex, replace)
+		for i in range(_fign, _mci.size()):
+			if _mvis[i] != 0:
+				_mvis[i] = 0
+				RenderingServer.canvas_item_set_visible(_mci[i], false)
+	var drew: bool = _nbar > 0 or _nmark > 0 or _slive > 0 or _nbub > 0
 	if drew or _drew:
 		queue_redraw()
 	_drew = drew
-	_busy = drew or int(army.n) > 0 or _dlive > 0 or _pn > 0 or ncamp > 0 or nraid > 0 or nturret > 0 or ntrap > 0 or _trn > 0
+	var cue := _rn > 0
+	for h: Dictionary in _hosts:
+		cue = cue or h.st != CivWar.St.MUSTER
+	if cue or (_cue_layer != null and _cue_layer.visible):
+		_cue_show(cue)
+	_busy = drew or cue or int(army.n) > 0 or _dlive > 0 or _pn > 0 or ncamp > 0 or nraid > 0 or nturret > 0 or ntrap > 0 or _trn > 0 \
+		or _hsig != 0
 	last_usec = Time.get_ticks_usec() - t_us
 	worst_usec = maxi(worst_usec, last_usec)
 
@@ -543,12 +607,16 @@ func _build_tints(nplay: int) -> void:
 			c = ART.team_tint(-1)
 		elif f == AD.Faction.BEAST:
 			c = BEAST_TINT
+		elif AD.civ_of(f) >= 0 and sim.civs != null and sim.civs.civs.has(AD.civ_of(f)):
+			c = CivHosts.color(sim, AD.civ_of(f))      # war-l2: a civ's soldiers wear its own colour, as its towns do
 		else:
 			c = Color.from_hsv(fposmod(0.07 + 0.137 * float(f), 1.0), 0.42, 0.72)
 		_tints[f] = c
 		# Another player's soldiers ring red only while the two of us are at war (relations.hostile = the sim's
 		# own targeting table; non-player factions keep AD.hostile).
 		_host[f] = 1 if (rel.hostile(f, _myfac, t) if rel != null else AD.hostile(f, _myfac)) else 0
+		if AD.civ_of(f) >= 0 and sim.diplo != null and sim.diplo.war(f, _myfac):
+			_host[f] = 1
 	for i in _rows:
 		_key[i] = -1
 		_ring[i] = -1
@@ -604,6 +672,11 @@ func _exit_tree() -> void:
 		RenderingServer.free_rid(r)
 	for r in _sgi:
 		RenderingServer.free_rid(r)
+	for r in _hci:
+		RenderingServer.free_rid(r)
+	for r in _tci:
+		RenderingServer.free_rid(r)
+	_hci.clear(); _tci.clear()
 	_sgi.clear()
 	_sgn = 0
 	_ci.clear(); _cs.clear(); _dci.clear(); _dcs.clear(); _wci.clear(); _cci.clear(); _mci.clear(); _mcs.clear()
@@ -1549,26 +1622,32 @@ func _draw_camp(it: RID, razed: bool) -> void:
 		return
 	var hide := Color(0.48, 0.30, 0.20)
 	var hide_dk := Color(0.32, 0.19, 0.13)
-	var tents := [Vector2(-24, -26), Vector2(20, -30), Vector2(-4, -6)]
-	for i in tents.size():
-		var b: Vector2 = tents[i]
-		RenderingServer.canvas_item_add_polygon(it, _ellipse_at(b + Vector2(0, 1), 12.0, 3.5, 10), _c_shadow)
-		RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(-12, 0), b + Vector2(0, -18), b + Vector2(0, 0)]), PackedColorArray([hide_dk]))
-		RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(0, -18), b + Vector2(12, 0), b + Vector2(0, 0)]), PackedColorArray([hide]))
-		RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(-3, 0), b + Vector2(0, -8), b + Vector2(3, 0)]), PackedColorArray([Color(0.10, 0.07, 0.06)]))
-		RenderingServer.canvas_item_add_line(it, b + Vector2(0, -18), b + Vector2(-3, -22), hide_dk, 1.0)
-		RenderingServer.canvas_item_add_line(it, b + Vector2(0, -18), b + Vector2(3, -22), hide_dk, 1.0)
-	# fire: stones, logs, flames (static; the banner carries the colour)
-	var fp := Vector2(6, -16)
+	for b: Vector2 in [Vector2(-24, -26), Vector2(20, -30), Vector2(-4, -6)]:
+		_camp_tent(it, b, hide, hide_dk)
+	_camp_fire(it, Vector2(6, -16))
+	# war banner: tall pole, red cloth with a black notch, team-less (bandits)
+	var pole := Vector2(30, -10)
+	_camp_banner(it, pole, ART.NEUTRAL_TINT.lightened(0.15))
+	RenderingServer.canvas_item_add_polygon(it, _ellipse_at(pole + Vector2(6, -36), 2.5, 2.5, 8), PackedColorArray([Color(0.08, 0.05, 0.06)]))
+
+func _camp_tent(it: RID, b: Vector2, hide: Color, hide_dk: Color) -> void:
+	RenderingServer.canvas_item_add_polygon(it, _ellipse_at(b + Vector2(0, 1), 12.0, 3.5, 10), _c_shadow)
+	RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(-12, 0), b + Vector2(0, -18), b + Vector2(0, 0)]), PackedColorArray([hide_dk]))
+	RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(0, -18), b + Vector2(12, 0), b + Vector2(0, 0)]), PackedColorArray([hide]))
+	RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(-3, 0), b + Vector2(0, -8), b + Vector2(3, 0)]), PackedColorArray([Color(0.10, 0.07, 0.06)]))
+	RenderingServer.canvas_item_add_line(it, b + Vector2(0, -18), b + Vector2(-3, -22), hide_dk, 1.0)
+	RenderingServer.canvas_item_add_line(it, b + Vector2(0, -18), b + Vector2(3, -22), hide_dk, 1.0)
+
+## Fire: stones, logs, flames (static; the banner carries the colour).
+func _camp_fire(it: RID, fp: Vector2) -> void:
 	RenderingServer.canvas_item_add_polygon(it, _ellipse_at(fp, 6.0, 2.5, 10), PackedColorArray([Color(0.35, 0.33, 0.32)]))
 	RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([fp + Vector2(-4, 0), fp + Vector2(0, -9), fp + Vector2(4, 0)]), PackedColorArray([Color(0.98, 0.55, 0.15)]))
 	RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([fp + Vector2(-2, 0), fp + Vector2(0, -5), fp + Vector2(2, 0)]), PackedColorArray([Color(1.0, 0.88, 0.45)]))
-	# war banner: tall pole, red cloth with a black notch, team-less (bandits)
-	var pole := Vector2(30, -10)
+
+func _camp_banner(it: RID, pole: Vector2, cloth: Color) -> void:
 	RenderingServer.canvas_item_add_line(it, pole, pole + Vector2(0, -44), Color(0.20, 0.13, 0.08), 2.0)
 	RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([pole + Vector2(1, -44), pole + Vector2(16, -40), pole + Vector2(10, -35), pole + Vector2(16, -30), pole + Vector2(1, -28)]),
-		PackedColorArray([ART.NEUTRAL_TINT.lightened(0.15)]))
-	RenderingServer.canvas_item_add_polygon(it, _ellipse_at(pole + Vector2(6, -36), 2.5, 2.5, 8), PackedColorArray([Color(0.08, 0.05, 0.06)]))
+		PackedColorArray([cloth]))
 
 static func _ellipse_at(c: Vector2, rx: float, ry: float, n: int) -> PackedVector2Array:
 	var out := PackedVector2Array()
@@ -1586,7 +1665,6 @@ func _raid_pass(raids, army, nraid: int, ex) -> void:
 		_rscan = _ms
 		_raid_cache(raids, army, nraid)
 	var tick: int = sim.tick
-	var fig := 0
 	for r in _rn:
 		var b := r * RN
 		var st := _raid[b + 1]
@@ -1613,18 +1691,14 @@ func _raid_pass(raids, army, nraid: int, ex) -> void:
 				var off := float(i / 2) * 15.0 + float(i % 2) * 7.0
 				var perp := Vector2(-dir.y, dir.x) * (5.0 if i % 2 == 0 else -5.0)
 				var p := Vector2(hx, hy) - dir * off + perp
-				_march_fig(fig, p, _rkinds[r * MARCH_FIGS + i], side, seen, i)
-				fig += 1
+				_march_fig(_fign, p, _rkinds[r * MARCH_FIGS + i], side, seen, i)
+				_fign += 1
 		else:
 			hx = float(_raid[b + 10])
 			hy = float(_raid[b + 11])
 		_raid[b + 10] = int(hx)
 		_raid[b + 11] = int(hy)
 		_raid[b + 12] = 1 if ex == null or ex.is_live(int(floorf(hx / TPX)), int(floorf(hy / TPX))) else 0
-	for i in range(fig, _mci.size()):
-		if _mvis[i] != 0:
-			_mvis[i] = 0
-			RenderingServer.canvas_item_set_visible(_mci[i], false)
 	# labels: once a second (strings allocate)
 	for r in _rn:
 		var b2 := r * RN
@@ -1707,7 +1781,10 @@ func _raid_cache(raids, army, nraid: int) -> void:
 		_rsec[_rn] = -2
 		_rn += 1
 
-func _march_fig(i: int, p: Vector2, k: int, side: int, seen: bool, n: int) -> void:
+## One pooled figure at world point p: sprite kind k in faction `fac`'s colour. Raiders and marching soldiers walk; `anim`
+## + `fi` pose a drilling one. In water it is drawn to the waist (a cart whole), as the swimming units are.
+func _march_fig(i: int, p: Vector2, k: int, side: int, seen: bool, n: int, fac: int = AD.Faction.BANDIT,
+		anim: int = ART.Anim.WALK, fi: int = -1) -> void:
 	while _mci.size() <= i:
 		var ci := RenderingServer.canvas_item_create()
 		RenderingServer.canvas_item_set_parent(ci, ysort.get_canvas_item())
@@ -1720,6 +1797,7 @@ func _march_fig(i: int, p: Vector2, k: int, side: int, seen: bool, n: int) -> vo
 		_mcs.append(cs)
 		_mkey.append(-1)
 		_mvis.append(0)
+		_mbase.append(0)
 	var lx := _near_x(p.x) - _origin.x
 	var ly := p.y - _origin.y
 	var on := seen and lx >= _vx0 and lx <= _vx1 and ly >= _vy0 and ly <= _vy1
@@ -1733,15 +1811,343 @@ func _march_fig(i: int, p: Vector2, k: int, side: int, seen: bool, n: int) -> vo
 		_mvis[i] = 1
 		RenderingServer.canvas_item_set_visible(it, true)
 	RenderingServer.canvas_item_set_transform(it, Transform2D(0.0, Vector2(lx, ly)))
-	var fi := int(_ms * 0.008) + n * 3
-	var col: int = ART.ANIM_START[ART.Anim.WALK] + posmod(fi, ART.ANIM_COUNT[ART.Anim.WALK])
-	var key := (k * 16 + col) * 2 + (1 if side < 0 else 0)
+	if fi < 0:
+		fi = int(_ms * 0.008) + n * 3
+	var base := 1 if ART.is_vehicle(k) else 0
+	var wade: bool = base == 0 and sim.world.terrain_peek(int(floorf(p.x / TPX)), int(floorf(p.y / TPX))) == Defs.Terrain.WATER
+	if wade:
+		base = 2
+	if base != _mbase[i]:
+		_mbase[i] = base
+		RenderingServer.canvas_item_clear(it)
+		if base == 2:
+			RenderingServer.canvas_item_add_polyline(it, _ripple, PackedColorArray([RIPPLE_COL]), 1.25)
+		else:
+			RenderingServer.canvas_item_add_polygon(it, _shadow_big if base == 1 else _shadow, _c_shadow)
+	var col: int = ART.ANIM_START[anim] + posmod(fi, ART.ANIM_COUNT[anim])
+	var key := (((k * 16 + col) * 2 + (1 if side < 0 else 0)) * 32 + fac) * 2 + (1 if wade else 0)
 	if key != _mkey[i]:
 		_mkey[i] = key
 		var its := _mcs[i]
 		RenderingServer.canvas_item_clear(its)
-		RenderingServer.canvas_item_add_texture_rect_region(its, ART.dest_rect(k),
-			_tex_rid, ART.frame_rect(k, ART.Anim.WALK, fi, side), _tints[AD.Faction.BANDIT])
+		var src := ART.frame_rect(k, anim, fi, side)
+		var dst := ART.dest_rect(k)
+		if wade:
+			var org := ART.sprite_origin(k)
+			src.size.y = org.y - WAIST_PX
+			dst = Rect2(Vector2(-org.x, -src.size.y), src.size)
+		RenderingServer.canvas_item_add_texture_rect_region(its, dst, _tex_rid, src, _tints[fac])
+
+# ---------------------------------------------------------------- a civ's soldiers (war-l2)
+
+## MUSTER: tents and drilling soldiers beside their town. MARCH / HOME: a column on the road town -> edge of the target
+## colony. HERE / LEAVE: real unit rows (_unit_pass draws them), so only the alarm is ours. All read from sim.civ_war.
+func _host_pass(army, hsig: int, ex, replace: bool) -> void:
+	var fresh := hsig != _hsig or _ms - _hscan > 500.0
+	if fresh:
+		_hsig = hsig
+		_hscan = _ms
+		_host_cache(army)
+	var tick: int = sim.tick
+	var now := float(tick) - 1.0 + _alpha
+	var dk := 0.0
+	var nt = main.get("night")
+	if nt != null:
+		dk = smoothstep(0.05, 0.5, float(nt.get("darkness")))
+	var torch := 0
+	_tlit = 0
+	if dk > 0.001:
+		_sg_root.transform = ysort.get_global_transform()
+	for i in _hosts.size():
+		var h: Dictionary = _hosts[i]
+		var st: int = h.st
+		if st == CivWar.St.MUSTER:
+			torch = _host_camp(i, h, ex, fresh or replace, dk, torch)
+			continue
+		if st == CivWar.St.MARCH or st == CivWar.St.HOME:
+			torch = _host_column(h, ex, now, dk, torch)
+		var tx := int(floorf(h.hx / TPX))
+		var ty := int(floorf(h.hy / TPX))
+		h.seen = ex == null or ex.is_live(tx, ty)
+		var secs := -1                     # labels: once a second (strings allocate)
+		if st == CivWar.St.MARCH or st == CivWar.St.HOME:
+			secs = maxi(0, (int(h.arrive) - tick) / AD.TPS)
+		if secs != h.sec:
+			h.sec = secs
+			match st:
+				CivWar.St.MARCH: h.label = "%s  %d:%02d" % [h.name, secs / 60, secs % 60]
+				CivWar.St.HOME: h.label = "%s  home in %d:%02d" % [h.name, secs / 60, secs % 60]
+				_: h.label = "%s attacks!" % h.name
+	_torch_end(torch)
+
+func _host_cache(army) -> void:
+	var out: Array = []
+	for info: Dictionary in CivHosts.trips(sim):
+		var cid := int(info.civ)
+		var st := int(info.state)
+		var from: Array = info.from
+		var edge: Array = info.edge
+		var tgt: Array = info.target
+		var fac := AD.Faction.CIV_FIRST + cid
+		var h := {"cid": cid, "st": st, "launch": int(info.launch), "since": int(info.since), "arrive": int(info.arrive),
+			"walk": CivHosts.full_walk(info), "fx": int(from[0]), "fy": int(from[1]),
+			"dx": Defs.wrap_dx(int(edge[0]), int(from[0])), "dy": int(edge[1]) - int(from[1]),
+			"tx": int(tgt[0]), "ty": int(tgt[1]), "n": int(info.soldiers), "mine": int(info.pid) == me, "fac": fac,
+			"cart": not info.loot.is_empty(), "name": CivHosts.title(sim, me, cid), "label": "", "sec": -2,
+			"hx": float(int(edge[0]) * TPX + TPX / 2), "hy": float(int(edge[1]) * TPX + TPX / 2), "seen": false,
+			"kinds": PackedInt32Array(), "camp": Vector2i(-1, -1)}
+		for o: Dictionary in _hosts:           # the same trip in the same state: keep what costs something to work out
+			if o.cid == cid and o.st == st and o.launch == h.launch and o.name == h.name:
+				h.label = o.label
+				h.sec = o.sec
+				h.camp = o.camp
+		var total := 0
+		for id in info.kinds:
+			total += int(info.kinds[id])
+		var seq := PackedInt32Array()
+		for id in info.kinds:
+			var k := ART.sprite_index(String(id))
+			for j in int(info.kinds[id]):
+				seq.append(k)
+		var figs := mini(HOST_FIGS, int(info.soldiers))
+		for j in figs:
+			h.kinds.append(seq[j * total / figs] if total > 0 else _k_thug)
+		if st == CivWar.St.MUSTER and h.camp.x < 0:
+			h.camp = _camp_spot(cid, Vector2i(h.fx, h.fy), Vector2i(h.tx, h.ty))
+		elif st == CivWar.St.HERE or st == CivWar.St.LEAVE:
+			_host_at_squads(h, army, info.squads)
+		out.append(h)
+	_hosts = out
+	_hosts_hide(0 if out.is_empty() else out.size())
+	for i in mini(out.size(), _hdraw.size()):
+		if out[i].st != CivWar.St.MUSTER and _hdraw[i] >= 0:
+			_hdraw[i] = -1
+			RenderingServer.canvas_item_set_visible(_hci[i], false)
+
+## The alarm at the town follows the party: its squad leaders' mean position (as a raid's).
+func _host_at_squads(h: Dictionary, army, squads: Array) -> void:
+	var sx := 0.0
+	var sy := 0.0
+	var cnt := 0
+	var ax0 := 0.0
+	for sq: int in squads:
+		var u: int = army.squads.leader[sq] if sq >= 0 and sq < army.squads.leader.size() else -1
+		if u < 0 or u >= int(army.n) or int(army.state[u]) == AD.St.FREE:
+			continue
+		var ux := float(army.x[u]) * INV_SUB
+		if cnt == 0:
+			ax0 = ux
+		sx += ux + WPX * roundf((ax0 - ux) / WPX)
+		sy += float(army.y[u]) * INV_SUB
+		cnt += 1
+	if cnt > 0:
+		h.hx = sx / cnt
+		h.hy = sy / cnt
+
+func _hosts_hide(from: int) -> void:
+	for i in range(from, _hci.size()):
+		if _hdraw[i] >= 0:
+			_hdraw[i] = -1
+			RenderingServer.canvas_item_set_visible(_hci[i], false)
+
+## Free ground for the tents: just outside the town, on the side the soldiers will leave by, else round it.
+func _camp_spot(cid: int, town: Vector2i, goal: Vector2i) -> Vector2i:
+	var r := 10
+	for sid in sim.civs.settlements_in_rect(town.x - 1, town.y - 1, 3, 3):
+		var s: Dictionary = sim.civs.sets[sid]
+		if int(s.civ) == cid:
+			r = int(s.r)
+	var a0 := Vector2(Defs.wrap_dx(goal.x, town.x), goal.y - town.y).angle()
+	var best := town + Vector2i(r + 3, 0)
+	var least := 999
+	for ring in 3:
+		for turn: int in [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6]:
+			var v := Vector2.from_angle(a0 + float(turn) * PI / 6.0) * float(r + 3 + ring * 3)
+			var c := Vector2i(posmod(town.x + roundi(v.x), Defs.WORLD_W), town.y + roundi(v.y))
+			var bad := 0
+			for y in range(-3, 4):
+				for x in range(-3, 4):
+					var tt: int = sim.world.terrain_peek(c.x + x, c.y + y)
+					if not Defs.is_passable(tt):
+						bad += 4
+					elif tt == Defs.Terrain.FOREST or tt == Defs.Terrain.BOULDER or tt == Defs.Terrain.ROCK or sim.world.blocked.has(Defs.tkey(c.x + x, c.y + y)):
+						bad += 1
+			if bad < least:
+				least = bad
+				best = c
+				if bad == 0:
+					return best
+	return best
+
+static func camp_tents(soldiers: int) -> int:
+	return clampi(2 + soldiers / 9, 2, 8)
+
+static func camp_drillers(soldiers: int) -> int:
+	return clampi(soldiers / 4, mini(soldiers, 3), 15)
+
+func _host_camp(i: int, h: Dictionary, ex, place: bool, dk: float, torch: int) -> int:
+	while _hci.size() <= i:
+		var ci := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(ci, ysort.get_canvas_item())
+		RenderingServer.canvas_item_set_visible(ci, false)
+		_hci.append(ci)
+		_hdraw.append(-1)
+		place = true
+	var c: Vector2i = h.camp
+	var known: bool = ex == null or ex.tile_state(c.x, c.y) > 0
+	var want := camp_tents(h.n) * 32 + int(h.fac) if known else -1
+	var it := _hci[i]
+	if want != _hdraw[i]:
+		if want >= 0:
+			RenderingServer.canvas_item_clear(it)
+			_draw_muster(it, want / 32, _tints[h.fac])
+			place = true
+		_hdraw[i] = want
+		RenderingServer.canvas_item_set_visible(it, want >= 0)
+	if want < 0:
+		return torch
+	var wx := float(c.x * TPX + TPX / 2)
+	var wy := float(c.y * TPX + TPX / 2)
+	var lx := _near_x(wx) - _origin.x
+	var ly := wy - _origin.y
+	if place:
+		RenderingServer.canvas_item_set_transform(it, Transform2D(0.0, Vector2(lx, ly)))
+	if lx < _vx0 - 120.0 or lx > _vx1 + 120.0 or ly < _vy0 - 120.0 or ly > _vy1 + 120.0:
+		return torch
+	# drill in front of the tents: ranks of five strike together on the sergeant's beat, one rank after the other
+	var n := mini(camp_drillers(h.n), h.kinds.size())
+	for j in n:
+		var rank := j / 5
+		var inrank := mini(5, n - rank * 5)
+		var p := Vector2(wx + (float(j % 5) - float(inrank - 1) * 0.5) * 24.0 - 8.0, wy + 32.0 + float(rank) * 25.0)
+		var beat := fposmod(_ms * 0.001 - float(rank) * 0.35, 2.2)
+		var k: int = h.kinds[j * h.kinds.size() / n]
+		if beat < 0.42:
+			_march_fig(_fign, p, k, 1, true, j, h.fac, ART.Anim.ATTACK, mini(int(beat * 10.0), 2))
+		else:
+			_march_fig(_fign, p, k, 1, true, j, h.fac, ART.Anim.IDLE, int(_ms * 0.003) + rank)
+		_fign += 1
+	if n >= 3:
+		_march_fig(_fign, Vector2(wx + 76.0, wy + 44.0), h.kinds[0], -1, true, 0, h.fac, ART.Anim.IDLE, int(_ms * 0.002))
+		_fign += 1
+	if dk > 0.001:
+		torch = _torch(torch, Vector2(lx + 2.0, ly - 9.0), dk, 1.5)
+		_torch_light(Vector2(lx, ly - 12.0), 5.5, 1.0)
+		if n >= 3:                       # they drill by the light of the leader's torch
+			torch = _torch(torch, Vector2(lx + 68.0, ly + 20.0), dk, 1.0)
+			_torch_light(Vector2(lx, ly + 48.0), 4.5, 0.9)
+	return torch
+
+## The tents of a civ's soldiers: linen with a band in the civ's colour, a fire, the civ's banner. Origin = the front edge.
+func _draw_muster(it: RID, tents: int, col: Color) -> void:
+	RenderingServer.canvas_item_add_polygon(it, _ellipse_at(Vector2(0, -14), 34.0 + 5.0 * tents, 20.0, 24),
+		PackedColorArray([Color(0.36, 0.28, 0.17, 0.32)]))
+	var linen := Color(0.90, 0.85, 0.72).lerp(col, 0.12)
+	var shade := linen.darkened(0.30)
+	var back := (tents + 1) / 2
+	for i in tents:
+		var row := 0 if i < back else 1
+		var cnt := back if row == 0 else tents - back
+		var j := i if row == 0 else i - back
+		var x := (float(j) - float(cnt - 1) * 0.5) * 28.0 - (0.0 if row == 0 else 6.0)
+		if row == 1 and absf(x) < 13.0:
+			x += -15.0 if x < 0.0 else 15.0      # room for the fire
+		var b := Vector2(x, -28.0 if row == 0 else -5.0)
+		_camp_tent(it, b, linen, shade)
+		# the colour: a band over both sides of the roof and a small streamer
+		RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(-9, -4.5), b + Vector2(-6, -9), b + Vector2(0, -9), b + Vector2(0, -4.5)]),
+			PackedColorArray([col.darkened(0.25)]))
+		RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(0, -9), b + Vector2(6, -9), b + Vector2(9, -4.5), b + Vector2(0, -4.5)]),
+			PackedColorArray([col]))
+		RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(-3, 0), b + Vector2(0, -8), b + Vector2(3, 0)]), PackedColorArray([Color(0.16, 0.11, 0.09)]))
+	_camp_fire(it, Vector2(2, -9))
+	_camp_banner(it, Vector2(-20.0 - 8.0 * back, -12), col)
+
+func _host_column(h: Dictionary, ex, now: float, dk: float, torch: int) -> int:
+	var f := CivHosts.along(h.st, h.launch, h.since, h.arrive, h.walk, now)
+	h.hx = (float(h.fx) + float(h.dx) * f) * TPX + TPX * 0.5
+	h.hy = (float(h.fy) + float(h.dy) * f) * TPX + TPX * 0.5
+	var lx := _near_x(h.hx) - _origin.x
+	var ly: float = h.hy - _origin.y
+	if lx < _vx0 - 200.0 or lx > _vx1 + 200.0 or ly < _vy0 - 200.0 or ly > _vy1 + 200.0:
+		return torch                       # the whole column is off screen: no figure to place
+	var dir := Vector2(h.dx, h.dy).normalized()
+	if h.st == CivWar.St.HOME:
+		dir = -dir
+	if dir == Vector2.ZERO:
+		dir = Vector2.RIGHT
+	var side := 1 if dir.x >= 0.0 else -1
+	var perp := Vector2(-dir.y, dir.x)
+	var n: int = h.kinds.size()
+	var lit := 0
+	for i in n + (1 if h.cart else 0):
+		var cart := i == n
+		var p := Vector2(h.hx, h.hy)
+		if cart:
+			p -= dir * (float((n + 1) / 2) * 19.0 + 24.0)
+		else:
+			p += perp * (7.0 if i % 2 == 0 else -7.0) - dir * (float(i / 2) * 19.0 + float(i % 2) * 9.0)
+		var seen: bool = ex == null or ex.is_live(int(floorf(p.x / TPX)), int(floorf(p.y / TPX)))
+		_march_fig(_fign, p, _k_cart if cart else h.kinds[i], side, seen, i, h.fac)
+		_fign += 1
+		if seen and dk > 0.001 and (i % 4 == 0 or cart):   # every fourth carries a torch at night
+			var lp := Vector2(_near_x(p.x) - _origin.x, p.y - _origin.y)
+			torch = _torch(torch, lp + Vector2(7.0 * side, -24.0), dk, 1.0)
+			if lit < 2 and i % 8 == 0:
+				lit += 1
+				_torch_light(lp - dir * 20.0, 4.5, 0.9)
+	return torch
+
+## A torch flame in the glow layer (over the night, as the ships' lamps), flickering. `at` = local px.
+func _torch(i: int, at: Vector2, dk: float, size: float) -> int:
+	if i >= MAX_TORCH:
+		return i
+	if i == _tci.size():
+		var it := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(it, _sg_root.get_canvas_item())
+		RenderingServer.canvas_item_add_polygon(it, _halo, PackedColorArray([Color(1.0, 0.62, 0.22, 0.16)]))
+		RenderingServer.canvas_item_add_polygon(it, _flame, PackedColorArray([Color(0.98, 0.55, 0.15)]))
+		RenderingServer.canvas_item_add_polygon(it, _flame_in, PackedColorArray([Color(1.0, 0.90, 0.50)]))
+		_tci.append(it)
+	var fl := 1.0 + 0.12 * sin(_ms * 0.013 + float(i) * 2.1)
+	RenderingServer.canvas_item_set_transform(_tci[i], Transform2D(0.0, Vector2(size, size * fl), 0.0, at))
+	RenderingServer.canvas_item_set_modulate(_tci[i], Color(1, 1, 1, dk))
+	if i >= _tcn:
+		RenderingServer.canvas_item_set_visible(_tci[i], true)
+	return i + 1
+
+func _torch_light(at: Vector2, radius: float, strength: float) -> void:
+	if _tlit == _tanch.size():
+		var an := Node2D.new()
+		an.set_meta(&"lamp", [an, Vector2.ZERO, radius, strength])
+		_sg_root.add_child(an)
+		_tanch.append(an)
+	_tanch[_tlit].position = at
+	var l: Array = _tanch[_tlit].get_meta(&"lamp")
+	l[2] = radius
+	l[3] = strength
+	_tlit += 1
+
+var _tlit_was := 0
+func _torch_end(n: int) -> void:
+	for j in range(n, _tcn):
+		RenderingServer.canvas_item_set_visible(_tci[j], false)
+	_tcn = n
+	if n == 0:
+		_tlit = 0
+	if _tlit == _tlit_was:
+		return
+	_tlit_was = _tlit
+	var cv = main.get("colony_view") if main != null else null
+	var pv = cv.get("port_views") if cv != null else null
+	if pv is Dictionary:
+		if _tlit == 0:
+			pv.erase(HOST_PV)
+		else:
+			var lamps := []
+			for j in _tlit:
+				lamps.append(_tanch[j].get_meta(&"lamp"))
+			pv[HOST_PV] = {"glows": [], "lamps": lamps}
 
 # ---------------------------------------------------------------- overlay (above the world)
 
@@ -1854,58 +2260,160 @@ func _draw() -> void:
 		var foe := f >= 0 and f < _host.size() and _host[f] == 1
 		draw_line(p3, p3 + Vector2(0, -12), Color(0.16, 0.11, 0.08), 1.5)
 		draw_set_transform(p3 + Vector2(0.5, -12))
-		draw_colored_polygon(_pennant, RAID_RED if foe else tint.lightened(0.1))
+		draw_colored_polygon(_pennant, RAID_RED if foe and AD.civ_of(f) < 0 else tint.lightened(0.1))   # war-l2: a civ's own
 		if foe:
 			draw_rect(Rect2(Vector2(2, 2), Vector2(3, 3)), Color(0.08, 0.05, 0.06))
 		draw_set_transform(Vector2.ZERO)
-	# raid cue: pulsing ring + chevrons at the party, an arrow at the screen edge when it is off screen
-	if _rn > 0:
-		var c0 := Vector2(_cam_ux - ox, _cam_y - oy)
-		var half := Vector2((_vx1 - _vx0 - VIEW_PAD * 2.0) * 0.5, (_vy1 - _vy0 - VIEW_PAD * 2.0 - 40.0) * 0.5)
-		var pulse2 := 0.55 + 0.45 * sin(_ms * 0.008)
-		for r in _rn:
-			var b4 := r * RN
-			var mine := _raid[b4 + 9] == 1
-			var hp4 := Vector2(_near_x(float(_raid[b4 + 10])) - ox, float(_raid[b4 + 11]) - oy)
-			var tgt := Vector2(_near_x(float(_raid[b4 + 13] * TPX + TPX / 2)) - ox, float(_raid[b4 + 14] * TPX + TPX / 2) - oy)
-			var d := hp4 - c0
-			var inside := absf(d.x) < half.x and absf(d.y) < half.y
-			if inside and (mine or _raid[b4 + 12] == 1):
-				draw_arc(hp4, 22.0 + 4.0 * pulse2, 0.0, TAU, 28, Color(RAID_RED, 0.35 + 0.4 * pulse2), 2.0)
-				if mine:
-					var dir := tgt - hp4
-					if dir.length() < 8.0:
-						dir = Vector2.RIGHT
-					var ang := dir.angle()
-					for k2 in 3:
-						var q := hp4 + Vector2.from_angle(ang) * (34.0 + 16.0 * k2)
-						var aa := clampf(pulse2 - 0.25 * k2 + 0.3, 0.15, 1.0)
-						draw_set_transform(q, ang, Vector2.ONE)
-						draw_colored_polygon(_chev, Color(RAID_RED, aa))
-						draw_set_transform(Vector2.ZERO)
-				_label(hp4 + Vector2(0, -44.0), _rlabel[r], RAID_RED, 1.0)
-			elif mine:
-				var m := 30.0 * _upp
-				var hx := maxf(1.0, half.x - m)
-				var hy := maxf(1.0, half.y - m)
-				var s := minf(hx / maxf(absf(d.x), 0.001), hy / maxf(absf(d.y), 0.001))
-				var ep := c0 + d * s
-				var ang2 := d.angle()
-				draw_set_transform(ep, ang2, Vector2(_upp, _upp) * (1.6 + 0.25 * pulse2))
-				draw_colored_polygon(_tri, Color(0.08, 0.04, 0.05, 0.7))
-				draw_set_transform(ep, ang2, Vector2(_upp, _upp) * (1.3 + 0.25 * pulse2))
-				draw_colored_polygon(_tri, RAID_RED)
-				draw_set_transform(Vector2.ZERO)
-				var lab := ep - d.normalized() * 26.0 * _upp
-				_label(lab + Vector2(0, 4.0 * _upp), _rlabel[r], RAID_RED, _upp)
 
-func _label(p: Vector2, text: String, col: Color, sc: float) -> void:
-	if _font == null or text == "":
-		return
-	draw_set_transform(p, 0.0, Vector2(sc, sc))
-	draw_string_outline(_font, Vector2(-40, 0), text, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 11, 4, Color(0.06, 0.03, 0.04, 0.9))
-	draw_string(_font, Vector2(-40, 0), text, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 11, col)
-	draw_set_transform(Vector2.ZERO)
+# ---------------------------------------------------------------- the alarm (over the night, under the HUD)
+func _cue_show(on: bool) -> void:
+	if _cues == null:
+		_cue_layer = CanvasLayer.new()
+		_cue_layer.name = "ArmyAlarm"
+		_cue_layer.layer = 2
+		_cue_layer.follow_viewport_enabled = true
+		add_child(_cue_layer)
+		_cues = Cues.new()
+		_cues.av = self
+		_cue_layer.add_child(_cues)
+	on = on and is_visible_in_tree()                 # a CanvasLayer does not inherit the world's visibility
+	if _cue_layer.visible != on:
+		_cue_layer.visible = on
+	if on:
+		_cues.transform = get_global_transform()
+		_cues.queue_redraw()
+
+## A raid's party, or a civ's soldiers coming or here: a pulsing ring and chevrons, an arrow at the screen edge when it
+## is out of sight. A civ's soldiers going home = their name only.
+func _draw_cues(ci: CanvasItem) -> void:
+	var t_us := Time.get_ticks_usec()
+	if _ms - _cue_scan > 250.0:
+		_cue_scan = _ms
+		_cue_hud = LettersUI.hud_rects_of(main)
+		var mm = main.get("minimap") if main != null else null
+		if mm is Control and mm.is_visible_in_tree():
+			_cue_hud.append(mm.get_global_rect())
+		var hud = main.get("hud") if main != null else null
+		if hud != null and hud.has_method("session_line_avoid"):
+			_cue_hud.append_array(hud.session_line_avoid())
+		var wp = main.get("wp_markers") if main != null else null
+		if wp != null:
+			_cue_hud.append_array(wp.mark_rects())
+		_cue_taken = _cue_hud.size()
+	_cue_hud.resize(_cue_taken)
+	for r in _rn:
+		var b := r * RN
+		_cue(ci, float(_raid[b + 10]), float(_raid[b + 11]), _raid[b + 13], _raid[b + 14], _raid[b + 9] == 1,
+			_raid[b + 12] == 1, _rlabel[r], float(_raid[b + 14] * TPX) - float(_raid[b + 11]) > 64.0)
+	for h: Dictionary in _hosts:
+		if h.st == CivWar.St.MARCH or h.st == CivWar.St.HERE:
+			_cue(ci, h.hx, h.hy, h.tx, h.ty, h.mine, h.seen, h.label, h.st == CivWar.St.MARCH and h.dy > 0)
+		elif h.st == CivWar.St.HOME and h.seen:
+			var at := _cue_screen(h.hx, h.hy)
+			if Rect2(Vector2.ZERO, get_viewport_rect().size).has_point(at):
+				var box := _cue_by(at, h.label, h.dy < 0)
+				if box.has_area():
+					_cue_words(ci, box, h.label, _tints[h.fac].lerp(Color.WHITE, 0.7))
+	cue_usec = Time.get_ticks_usec() - t_us
+
+func _cue_screen(wx: float, wy: float) -> Vector2:
+	return Vector2(_near_x(wx) - _cam_ux, wy - _cam_y) / _upp + get_viewport_rect().size * 0.5
+
+func _cue_local(scr: Vector2) -> Vector2:
+	return (scr - get_viewport_rect().size * 0.5) * _upp + Vector2(_cam_ux, _cam_y) - _origin
+
+## The box of the words by a party's head at screen point `scr`: over it, or under it when the column behind it is above
+## (`below`); on the other side when a panel is there. Empty = no room. Later words keep off it.
+func _cue_by(scr: Vector2, label: String, below: bool) -> Rect2:
+	var over := _cue_box(scr - Vector2(0.0, 44.0 / _upp), label)
+	var under := _cue_box(scr + Vector2(0.0, 30.0 / _upp + 9.0 * GameTheme.ui_scale), label)
+	for box: Rect2 in ([under, over] if below else [over, under]):
+		if _cue_free(box):
+			_cue_hud.append(box)
+			return box
+	return Rect2()
+
+## The alarm for a party at (wx, wy) world px heading for tile (tx, ty): `mine` = it comes for me, `below` = its words go
+## under the ring.
+func _cue(ci: CanvasItem, wx: float, wy: float, tx: int, ty: int, mine: bool, seen: bool, label: String, below: bool) -> void:
+	var view := get_viewport_rect().size
+	var pulse2 := 0.55 + 0.45 * sin(_ms * 0.008)
+	var scr := _cue_screen(wx, wy)
+	var shown := (mine or seen) and Rect2(Vector2.ZERO, view).has_point(scr)
+	if shown:
+		var hp4 := _cue_local(scr)
+		ci.draw_arc(hp4, 22.0 + 4.0 * pulse2, 0.0, TAU, 28, Color(RAID_RED, 0.35 + 0.4 * pulse2), 2.0)
+		if mine:
+			var dir := Vector2(_near_x(float(tx * TPX + TPX / 2)), float(ty * TPX + TPX / 2)) - _origin - hp4
+			if dir.length() < 8.0:
+				dir = Vector2.RIGHT
+			var ang := dir.angle()
+			for k2 in 3:
+				var q := hp4 + Vector2.from_angle(ang) * (34.0 + 16.0 * k2)
+				ci.draw_set_transform(q, ang, Vector2.ONE)
+				ci.draw_colored_polygon(_chev, Color(RAID_RED, clampf(pulse2 - 0.25 * k2 + 0.3, 0.15, 1.0)))
+			ci.draw_set_transform(Vector2.ZERO)
+	if shown and _cue_free(Rect2(scr, Vector2.ZERO).grow(4.0)):
+		var box := _cue_by(scr, label, below)
+		if box.has_area():
+			_cue_words(ci, box, label, CUE_TEXT)
+			return
+	if mine:
+		_cue_arrow(ci, scr - view * 0.5, label, pulse2)
+
+## The screen point of the arrow for a party `d` screen px from the middle, and the box of its words on the inner side: as
+## far out as it goes without covering (or hiding under) a panel.
+func _cue_spot(d: Vector2, label: String) -> Array:
+	var k := float(GameTheme.ui_scale)
+	var mid := get_viewport_rect().size * 0.5
+	var dn := d.normalized() if d.length() > 1.0 else Vector2.DOWN
+	var s := minf((mid.x - 12.0 * k) / maxf(absf(dn.x), 0.001), (mid.y - 12.0 * k) / maxf(absf(dn.y), 0.001))
+	var sz := _cue_box(mid, label).size
+	var back := dn * (14.0 * k + absf(dn.x) * sz.x * 0.5 + absf(dn.y) * sz.y * 0.5)
+	while true:
+		var ep := mid + dn * s
+		var box := _cue_box(ep - back + Vector2(0.0, sz.y * 0.5), label)
+		if s < 60.0 * k or (_cue_free(Rect2(ep, Vector2.ZERO).grow(10.0 * k)) and _cue_free(box)):
+			return [ep, box]
+		s -= 6.0 * k
+	return []
+
+func _cue_arrow(ci: CanvasItem, d: Vector2, label: String, pulse2: float) -> void:
+	var k := float(GameTheme.ui_scale)
+	var spot := _cue_spot(d, label)
+	var ep: Vector2 = spot[0]
+	var box: Rect2 = spot[1]
+	var dn := d.normalized() if d.length() > 1.0 else Vector2.DOWN
+	_cue_hud.append(Rect2(ep, Vector2.ZERO).grow(10.0 * k))
+	_cue_hud.append(box)
+	var at := _cue_local(ep)
+	var sc := _upp * k * (0.85 + 0.12 * pulse2)
+	ci.draw_set_transform(at, dn.angle(), Vector2(sc, sc) * 1.35)
+	ci.draw_colored_polygon(_tri, Color(0.08, 0.04, 0.05, 0.8))
+	ci.draw_set_transform(at, dn.angle(), Vector2(sc, sc))
+	ci.draw_colored_polygon(_tri, RAID_RED)
+	ci.draw_set_transform(Vector2.ZERO)
+	_cue_words(ci, box, label, CUE_TEXT)
+
+func _cue_free(box: Rect2) -> bool:
+	for r: Rect2 in _cue_hud:
+		if r.intersects(box):
+			return false
+	return true
+
+## The words' screen box: centred on at.x, standing on at.y, whole on the screen.
+func _cue_box(at: Vector2, text: String) -> Rect2:
+	var k := GameTheme.ui_scale
+	var view := get_viewport_rect().size
+	var sz := Vector2(PixelFont.get_font_outlined().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, PixelFont.size_for(k)).x, 9.0 * k)
+	var p := Vector2(at.x - sz.x * 0.5, at.y - sz.y)
+	return Rect2(p.clamp(Vector2(4 * k, 4 * k), (view - sz - Vector2(4 * k, 4 * k)).max(Vector2(4 * k, 4 * k))).round(), sz)
+
+func _cue_words(ci: CanvasItem, box: Rect2, text: String, col: Color) -> void:
+	var k := GameTheme.ui_scale
+	ci.draw_set_transform(_cue_local(box.position + Vector2(0.0, PixelFont.ASCENT * k)), 0.0, Vector2(_upp, _upp))
+	ci.draw_string(PixelFont.get_font_outlined(), Vector2.ZERO, text, HORIZONTAL_ALIGNMENT_LEFT, -1, PixelFont.size_for(k), col)
+	ci.draw_set_transform(Vector2.ZERO)
 
 func _draw_spark(p: Vector2, age: float, col: Color, size: float) -> void:
 	var k := clampf(age / 200.0, 0.0, 1.0)
