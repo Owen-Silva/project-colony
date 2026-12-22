@@ -4,6 +4,7 @@
   world_facts.py compare <before> <after>     exit 0 when day, hero position and every building (id, kind, place,
                                               finished or not) are equal and the world did not go back in time;
                                               prints FACTS SAME ... or one FACTS DIFF line per difference (exit 1)
+  world_facts.py compare-nohero <before> <after>   the same without the hero position, for a save a server wrote
 """
 import collections
 import json
@@ -37,11 +38,12 @@ def main(argv):
     if len(argv) == 3 and argv[1] == "show":
         print("FACTS " + line(load(argv[2])))
         return 0
-    if len(argv) != 4 or argv[1] != "compare":
+    if len(argv) != 4 or argv[1] not in ("compare", "compare-nohero"):
         print(__doc__)
         return 2
     a, b = load(argv[2]), load(argv[3])
-    diffs = ["%s: %s -> %s" % (k, a[k], b[k]) for k in ("day", "hero") if a[k] != b[k]]
+    keys = ("day", "hero") if argv[1] == "compare" else ("day",)
+    diffs = ["%s: %s -> %s" % (k, a[k], b[k]) for k in keys if a[k] != b[k]]
     if not a["buildings"]:
         diffs.append("the first save has no buildings: nothing to compare")
     for i in sorted(set(a["buildings"]) | set(b["buildings"])):
@@ -54,7 +56,8 @@ def main(argv):
         print("FACTS DIFF " + d)
     if diffs:
         return 1
-    print("FACTS SAME %s; %d ticks later" % (line(a), b["tick"] - a["tick"]))
+    print("FACTS SAME%s %s; %d ticks later" % (
+        "" if "hero" in keys else " (hero not compared)", line(a), b["tick"] - a["tick"]))
     return 0
 
 

@@ -9,11 +9,13 @@
 #      fails, it retries after 60 s), "Continue" is clicked so the world is OPEN, the rule goes away, the update
 #      starts by itself with the world open (--update-auto = the Update button's start_update). It must save first.
 #      Then "Continue" is clicked in the relaunched TO game and its window closed, which saves again.
-# Equal every time: day, hero position, every building (tools/world_facts.py compare).
+# Equal every time: day and every building; in B also the hero position (tools/world_facts.py). A server puts a player
+# who joins back at home on purpose (sim.gd set_present), so A cannot test the hero. B therefore opens the made world
+# itself, where the hero stands away from home.
 # WAY=server runs A only. CLICK=x,y = the Continue button on the runner's screen (look at build/uw_b_title.png).
 # Prints "UPDATEWORLD OK <n> checks" or "UPDATEWORLD BAD <failed>/<n>"; "RATE LIMITED, not a verdict" + exit 75 = GitHub
 # refused the API call, run it again later. After a new release: FROM=<the one before> TO=<the new one>.
-# cloudtest --committed --os windows --timeout 45 --artifacts "build/uw_*" -- "FROM=v0.2.8 TO=v0.2.9 bash tools/cloud_updater_world_win.sh"
+# cloudtest --committed --os windows --timeout 45 --artifacts "build/uw_*" -- "FROM=v0.2.8 TO=v0.2.9 CLICK=870,718 bash tools/cloud_updater_world_win.sh"
 set -u
 FROM=${FROM:?FROM=vX.Y.Z (the published build that updates itself)}
 TO=${TO:?TO=vX.Y.Z (must be the latest release)}
@@ -49,8 +51,8 @@ ID=$(sed -nE 's/^MAKE WORLD OK id=([^ ]+) .*/\1/p' build/uw_make.txt)
 W="$(worlds udA)/$ID"
 [ -f "$W/world.json" ] || stop "the save is not where the game keeps it: $W"
 keep() { cp "$1/world.json" "build/uw_$2.json"; echo "$2: $(python tools/world_facts.py show "build/uw_$2.json")"; }
-same() {   # $1 = label, $2 / $3 = kept saves
-	python tools/world_facts.py compare "build/uw_$2.json" "build/uw_$3.json" >build/uw_cmp.txt 2>&1
+same() {   # $1 = label, $2 / $3 = kept saves, $4 = compare (default) or compare-nohero
+	python tools/world_facts.py "${4:-compare}" "build/uw_$2.json" "build/uw_$3.json" >build/uw_cmp.txt 2>&1
 	local rc=$?
 	tr -d '\r' <build/uw_cmp.txt | sed 's/^/   /' | head -20
 	check "$1" "$rc"
@@ -84,11 +86,11 @@ updated() {   # $1 = exe path, $2 = log of the old run: installed, on disk, rela
 }
 
 echo "== A. server way"
+rm -rf build/udB; cp -r build/udA build/udB   # B gets the made world, before a server moves its hero home
 mkdir -p build/runA; cp build/from.exe build/runA/ProjectColony.exe
 serve build/runA/ProjectColony.exe "$FROM" A_old 41791
 keep "$W" A_old
-same "A: $FROM loaded and saved the made world unchanged" made A_old
-rm -rf build/udB; cp -r build/udA build/udB
+same "A: $FROM loaded and saved the made world: same day and buildings" made A_old compare-nohero
 files() { (cd "$W" && sha256sum *.json | sort -k2); }
 files >build/uw_A_files0.txt
 timeout 420 build/runA/ProjectColony.exe --headless --update-auto --log-file "$(winpath build/uw_A_update.log)" >build/uw_A_update.out 2>&1
@@ -103,7 +105,7 @@ files >build/uw_A_files1.txt
 check "A: the update and the first $TO start left every save file as it was" "$(cmp -s build/uw_A_files0.txt build/uw_A_files1.txt; echo $?)"
 serve build/runA/ProjectColony.exe "$TO" A_new 41792
 keep "$W" A_new
-same "A: $TO has the same day, hero position and buildings" A_old A_new
+same "A: $TO has the same day and buildings" A_old A_new compare-nohero
 
 if [ "$WAY" != server ]; then
 	echo "== B. player's way, world open while it updates"
@@ -150,8 +152,8 @@ P
 	updated build/runB/ProjectColony.exe $LB "B:"
 	check "B: the open world was saved before the update" "$(haslog $LB "UPDATER: saved world before update (ok)")"
 	keep "$W" B_old
-	same "B: the save made by the update matches the world that was opened" A_old B_old
-	check "B: that save is newer (the world really ran)" "$(cmp -s build/uw_A_old.json build/uw_B_old.json; [ $? = 1 ]; echo $?)"
+	same "B: the save made by the update matches the world that was opened, hero position too" made B_old
+	check "B: that save is newer (the world really ran)" "$(cmp -s build/uw_made.json build/uw_B_old.json; [ $? = 1 ]; echo $?)"
 	sleep 20
 	shot b_new_title
 	[ -n "$CLICK" ] && ps click -x "${CLICK%,*}" -y "${CLICK#*,}"
