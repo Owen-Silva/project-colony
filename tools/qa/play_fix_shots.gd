@@ -67,6 +67,7 @@ func _run() -> void:
 	await _crew()
 	await _tech()
 	await _toast()
+	await _knocked_out()
 	print("PF SUMMARY %d ok=%d fail=%d" % [size.y, _ok, _fail])
 	quit()
 
@@ -262,3 +263,28 @@ func _toast() -> void:
 	for q in marks:
 		_row(not r.intersects(q), "the toast %s is clear of the marker %s" % [r, q])
 	await _shot("toast")
+
+## A squad and a knocked-out hero: the squad's chip stands above the countdown, not on it.
+func _knocked_out() -> void:
+	var s = main.sim
+	var c = s.colony
+	var AS = load("res://tests/test_army_screen.gd")
+	var kind: String = load("res://sim/army/barracks.gd").KIND
+	for i in Defs.RES_COUNT:
+		c.stock[i] = 5000
+	c.add_colonists(10)
+	var p: Vector2i = AS._spot(c, kind)
+	var id: int = c.place(kind, p.x, p.y) if p.x >= 0 else 0
+	if id <= 0:
+		_row(false, "knock-out: no barracks was placed")
+		return
+	c.complete(c.building(id))
+	main._enqueue_ui_command(load("res://sim/commands.gd").recruit(0, id, "militia", 3))
+	await qa.wait(1.5)
+	s.hero_down = Defs.HERO_RESPAWN_TICKS
+	await qa.wait(1.0)
+	var ko: Rect2 = _rect(main.hud_survival.ko_label)
+	var strip: Rect2 = _rect(main.squad_chips._row)
+	_row(main.hud_survival.ko_label.is_visible_in_tree() and main.squad_chips.root.visible, "knock-out: the countdown and the squad's chip show")
+	_row(not strip.intersects(ko), "knock-out: the chip %s is off the countdown %s" % [strip, ko])
+	await _shot("knocked_out")

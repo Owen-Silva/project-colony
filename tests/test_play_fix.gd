@@ -422,3 +422,40 @@ func _every_card(t, ts, tech, what: String) -> void:
 		t.check(at != null and not places.has(at), "%s: %s has its own place (%s)" % [what, n.id, at])
 		places[at] = n.id
 	t.check(ts.cards.size() == tech.nodes().size(), "%s: %d cards for %d nodes" % [what, ts.cards.size(), tech.nodes().size()])
+
+## A squad's chip sat on "Knocked out: back at base in N s": while the hero is down the strip stands above that line.
+func scene_test_squad_chips_keep_off_knock_out(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var AS = load("res://tests/test_army_screen.gd")
+	var B = load("res://sim/army/barracks.gd")
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		var s = m.sim
+		var c = s.colony
+		for i in Defs.RES_COUNT:
+			c.stock[i] = 5000
+		c.add_colonists(10)
+		var p: Vector2i = AS._spot(c, B.KIND)
+		var id: int = c.place(B.KIND, p.x, p.y) if p.x >= 0 else 0
+		t.check(id > 0, "%s: a barracks was placed" % vp)
+		if id <= 0:
+			_drop(m, keep)
+			continue
+		c.complete(c.building(id))
+		AS._apply_now(s, [load("res://sim/commands.gd").recruit(0, id, "militia", 3)])
+		for i in 5:
+			s.step()
+		var ko: Label = m.hud_survival.ko_label
+		t.check(m.squad_chips.above.has(ko), "%s: main hands the countdown to the chips" % vp)
+		s.hero_down = Defs.HERO_RESPAWN_TICKS
+		m.hud_survival.refresh(s)
+		for i in 3:
+			_sort(m.hud_colony.root)
+			_sort(m.hud_survival.root)
+		m.squad_chips.refresh()
+		_sort(m.squad_chips.root)
+		var strip: Rect2 = m.squad_chips._row.get_global_rect()
+		t.check(ko.is_visible_in_tree() and ko.text.begins_with("Knocked out"), "%s: the countdown shows (%s)" % [vp, ko.text])
+		t.check(m.squad_chips.root.visible and strip.has_area(), "%s: the squad's chip shows (%s)" % [vp, strip])
+		t.check(strip.end.y <= ko.get_global_rect().position.y, "%s: the chip %s stands above the countdown %s" % [vp, strip, ko.get_global_rect()])
+		_drop(m, keep)
