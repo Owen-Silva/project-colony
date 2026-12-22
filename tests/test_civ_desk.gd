@@ -207,7 +207,7 @@ static func _walk(t, s, c: Seat, who: String) -> void:
 		_calm(s, c, cid)
 		d = _theirs(s, c, cid, k, other)
 		_same(t, s, c, what + " offered")
-		t.check(_row(c, cid).find_child("Line", true, false).text == "They wait for your answer", what + ": the row says they wait")
+		t.check(_row(c, cid).find_child("Line", true, false).text == "They want an answer", what + ": the row says they wait")
 		_press(t, c, "Sign", c.card(d.id))
 		t.check(String(d.state) == "signed", "%s: I signed (%s)" % [what, d.state])
 		_same(t, s, c, what + " signed by me")

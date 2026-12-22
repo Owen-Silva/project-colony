@@ -52,10 +52,10 @@ static func row_line(sim, me: int, cid: int) -> Array:
 		return ["War in %s" % span(int(s.war_in)), 2]
 	var o: Dictionary = s.open
 	if not o.is_empty():
-		return ["They wait for your answer", 1] if String(o.state) == "offered" else ["Your offer is with them", 0]
+		return ["They want an answer", 1] if String(o.state) == "offered" else ["Your offer is with them", 0]
 	for d in s.signed:
 		if soon(sim, d):
-			return ["An agreement ends in %s" % span(Diplo.left(d, int(sim.tick))), 2]
+			return ["Ends soon: %s" % PlayersPanel.hours(Diplo.left(d, int(sim.tick))), 2]
 	if bool(s.embargo):
 		return ["They stopped trading", 2]
 	var n: int = (s.signed as Array).size()
