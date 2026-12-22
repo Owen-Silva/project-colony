@@ -62,7 +62,7 @@ const E_ARMS := "transport planes carry no weapons"
 const E_NOBASE := "no airport of yours there"
 const E_HOMELESS := "its home airport is gone"
 const E_POINT := "no point given"
-const E_SHAKEN := "a %s is too badly hit to fly a sortie (base or home only)"   # navy-n10 h: morale under WAVER
+const E_SHAKEN := "a %s is too badly hit (base or home only). Refuelling won't fix it. Only an engineer next to it can repair it"
 
 ## Planes are flown by this file once based (see the header).
 static func based(a, u: int) -> bool:

@@ -839,6 +839,7 @@ func test_air_morale_breaks_off(t) -> void:
 	t.check(int(a.vwp[u]) == 0 and not a._aloft(u), "landed")
 	var e := fly(s, sq, "go", h.x + 60, h.y + 20)
 	t.check(e == Air.E_SHAKEN % "fighter", "grounded: a sortie refused: '%s'" % e)
+	t.check(e.contains("Refuelling won't fix it") and e.contains("engineer next to it"), "how to repair the plane: '%s'" % e)
 	t.check(fly(s, sq, "home", 0, 0) == "", "home is never refused")
 	a.hp[u] = a.hpmax[u]                      # mended
 	a.fuel[u] = a.fuelmax[u]                  # and refuelled (the supply cadence's job; not under test here)
