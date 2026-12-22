@@ -699,6 +699,44 @@ func _storm_due_tick(s, hx: int, hy: int, from: int) -> int:
 			return s.tick
 	return -1
 
+func test_weather_walking_after_load(t) -> void:
+	for live in [false, true]:
+		var s = Sim.new()
+		if live:
+			s = _wx_world(Defs.Difficulty.HARD)
+			# The forced snow ends at the next refresh, just as the save is loaded.
+			Weather.force(s, Weather.SNOW, s.colony.home.x, s.colony.home.y, WD.REFRESH, 3)
+		else:
+			s.new_game(SEED)
+			s.sun_on = true
+			s.day_time = posmod(Defs.NIGHT_START - Sim.Sun.offset(s.colony.home.x), Defs.DAY_TICKS)
+			s.debug_storm(300)
+		for i in WD.REFRESH - 1:
+			s.step()
+		var c = s.colony
+		var old: Dictionary = s.to_dict()
+		old.erase("colony_weather")
+		var legacy = Sim.new()
+		legacy.from_dict(old)
+		t.check(_same_fields(c, legacy.colony), "older saves recover the current storm, live %s" % live)
+		s.step()
+		t.check(c.move_pct < 100 and c.storm_now and c.night_call and c.cold_now, "storm and cold at home, live %s" % live)
+		s.move_dx = 1
+		var x: int = s.hero_x
+		var copy = Sim.new()
+		var err: String = SaveSystem.from_json(SaveSystem.to_json(s, 1), copy)
+		t.check(err == "", "walking save loads: %s" % err)
+		if err != "":
+			return
+		t.check(_same_fields(c, copy.colony), "last step's colony fields restored, live %s" % live)
+		for i in range(1, 61):
+			s.step()
+			copy.step()
+			if i == 1:
+				t.check(s.hero_x != x, "hero walks on the first step")
+			if i in [1, 2, 60]:
+				t.check(s.state_hash() == copy.state_hash(), "walking after load, live %s, step %d" % [live, i])
+
 func _same_fields(a, b) -> bool:
 	return a.night_call == b.night_call and a.cold_now == b.cold_now and a.storm_now == b.storm_now and a.move_pct == b.move_pct \
 		and a.wx_cell == b.wx_cell and a.wx_season == b.wx_season and a.crop_pct == b.crop_pct and a.grace_pct == b.grace_pct \

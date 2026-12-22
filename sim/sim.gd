@@ -1891,15 +1891,11 @@ func _wx_save() -> Dictionary:
 
 ## from_dict, after every colony: the switch, the counters, the table at the save's tick, and each colony's weather
 ## fields (so a joiner's first tick reads what the host's does).
-func _wx_load(w) -> void:
-	weather_on = false
-	wx_pending = false
-	wx_since = 0
-	wx_cal = 0
+func _wx_load(w, fields) -> void:
 	wx_force = PackedInt32Array()
 	wxs = null
 	if typeof(w) != TYPE_DICTIONARY:
-		return
+		w = {}
 	weather_on = bool(w.get("on", false))
 	wx_pending = bool(w.get("pending", false))
 	wx_since = int(w.get("since", 0))
@@ -1916,12 +1912,30 @@ func _wx_load(w) -> void:
 				cs[i].rain_s = int(cols[i][1])
 	if weather_on:
 		Weather.refresh(self)
-		for c in cs:
+	for i in cs.size():
+		var c = cs[i]
+		var last = fields[i] if typeof(fields) == TYPE_ARRAY and i < fields.size() else null
+		if typeof(last) == TYPE_ARRAY and last.size() == 4:
+			c.wx_cell = int(last[0])
+			c.storm_now = bool(last[1])
+			c.night_call = bool(last[2])
+			c.cold_now = bool(last[3])
+		elif tick > 0:   # Older saves have only the clock and weather.
+			var lt := local_time_at(c.home.x)
+			c.night_call = _shelter_at(lt)
+			c.cold_now = lt >= Defs.NIGHT_START and not (sun_on and _sun_cold_held(c.pid, lt))
+			if weather_on:
+				Weather.apply_colony(self, c, c.night_call, c.cold_now)
+				continue
+			c.storm_now = storm_t > 0
+		if weather_on:
 			c.wx_on = true
-			c.wx_cell = Weather.cell_at(self, c.home.x, c.home.y)
+			c.move_pct = Weather.move_pct_b(c.wx_cell)
 			c.wx_season = Weather.season_at(int(day), c.home.y)
 			c.grace_pct = Weather.grace_pct(c)
 			c.crop_pct = Weather.crop_pct(c)
+		else:
+			c.move_pct = Defs.STORM_SPEED_PCT if c.storm_now else 100
 
 ## "/weather ..." once live weather is on (or "/weather on" before): a forced system over the acting hero.
 func _wx_cheat(arg: String, a1) -> void:
@@ -3084,6 +3098,11 @@ func to_dict() -> Dictionary:
 		d["sun"] = [sun_on, sun_pending, sun_since]   # lane sun-l1 (optional key: absent = the shared clock; save v8)
 	if weather_on or wx_pending:
 		d["wx"] = _wx_save()   # lane sun-l3 (optional key: absent = the old storm; save v9)
+	# Commands and heroes read the last step's fields. The clock or weather may already have changed.
+	var fields := []
+	for c in _wx_cols():
+		fields.append([c.wx_cell, c.storm_now, c.night_call, c.cold_now])
+	d["colony_weather"] = fields
 	return d
 
 ## A player's identity (the "players" save entries).
@@ -3250,7 +3269,7 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("transport")) == TYPE_DICTIONARY:   # v0.2.3 transport (API.md 1): after every colony
 		transport = Transport.new()
 		transport.from_dict(self, d["transport"])
-	_wx_load(d.get("wx"))   # lane sun-l3: after every colony (their counters and weather fields)
+	_wx_load(d.get("wx"), d.get("colony_weather"))   # after every colony
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 

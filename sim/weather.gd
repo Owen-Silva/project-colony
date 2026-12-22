@@ -750,7 +750,7 @@ static func crop_ticks(c) -> int:
 	var p := crop_pct(c)
 	return Defs.CROP_GROW_TICKS if p == 100 else Defs.CROP_GROW_TICKS * 100 / p
 
-## Colonist cold grace percent (Hard: x70 % in winter or in snow).
+## Colonist cold grace percent (Hard: x85 % in winter or in snow).
 static func grace_pct(c) -> int:
 	if not c.wx_on:
 		return 100
