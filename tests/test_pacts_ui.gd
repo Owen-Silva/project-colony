@@ -462,6 +462,12 @@ func scene_test_pacts_ui_list_fits(t) -> void:
 					t.check(_line(p, o) == _want(s, me, o) and _btns(p, o).size() >= 1, "%s: '%s' %s" % [state, _line(p, o), _btns(p, o)])
 					for i in n:
 						t.check(p.buttons.has("letter_%d" % i) == (i != me), "%s: Write letter on every row but mine (%d)" % [state, i])
+				# the name columns themselves are wide enough: not only thanks to a long status line widening the panel
+				for i in n:
+					for col: String in ["Name", "Civ"]:
+						var l: Label = p.rows[i].get_node(col)
+						t.check(l.get_combined_minimum_size().x >= (PlayersPanel.text_art(l) - 1.0) * GameTheme.ui_scale,
+							"%s, %d players: '%s' needs %.0f art px, its column has %.0f px" % [vp, n, l.text, PlayersPanel.text_art(l) - 1.0, l.get_combined_minimum_size().x])
 				if me == 0:
 					p.buttons["ban_1"].pressed.emit()
 					PE._layout(p.root)

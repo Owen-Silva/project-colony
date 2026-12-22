@@ -1,6 +1,6 @@
 extends SceneTree
 ## Trade deals in a six-player game, scripted (lane civs-b1): the same digest on every OS. 0 offers 1 goods for goods
-## and it goes through; 2 offers 3 and 3 counters with a map share, which 2 accepts; 4 and 5 trade and a soldier robs
+## and it goes through; 2 offers 3 and 3 counters with a map share, which 2 accepts; 4 and 1 trade and a soldier robs
 ## 4's courier; later 0's offer is taken back and accepted in the same tick, and 1's is declined. Every 500 ticks the
 ## state hash goes into the digest. Four copies go through save and load (offers on the road, the first tick an offer
 ## waits, goods on the road, late) and must keep the same hashes to the end.
@@ -19,9 +19,10 @@ const Explore = preload("res://sim/explore.gd")
 const TL = preload("res://tests/test_letters.gd")
 
 const SEED := 6262
-const TICKS := 24000
+const TICKS := 30000
 const EVERY := 500
 const LATE := 14000
+const PAIRS := [[0, 1], [2, 3], [4, 1]]      # who trades (4 and 5 live 1800 tiles apart: a day and a half on foot)
 
 var why: PackedStringArray = []
 
@@ -39,7 +40,7 @@ static func _drive(s) -> void:
 	if t == 300:
 		_send(s, Commands.deal_offer(t, 1, "logs", 10, "stone", 8, 0, 0, _way(s, 0, 1)), 0)
 		_send(s, Commands.deal_offer(t, 3, "logs", 4, "stone", 20, 0, 0, _way(s, 2, 3)), 2)
-		_send(s, Commands.deal_offer(t, 5, "logs", 6, "stone", 5, 0, 1, _way(s, 4, 5)), 4)
+		_send(s, Commands.deal_offer(t, 1, "logs", 6, "stone", 5, 0, 1, _way(s, 4, 1)), 4)
 	if t == LATE:
 		_send(s, Commands.deal_offer(t, 1, "logs", 1, "", 0, 0, 0, _way(s, 0, 1)), 0)
 		_send(s, Commands.deal_offer(t, 0, "", 0, "logs", 2, 1, 0, _way(s, 1, 0)), 1)
@@ -61,7 +62,7 @@ static func _drive(s) -> void:
 		else:
 			if a == 4:
 				var h: Vector2i = s.players[4].colony.home
-				_send(s, CA.army_spawn(t, "militia", AD.player_faction(5), posmod(h.x + 40, Defs.WORLD_W), h.y, 3), -1)
+				_send(s, CA.army_spawn(t, "militia", AD.player_faction(b), posmod(h.x + 40, Defs.WORLD_W), h.y, 3), -1)
 			_send(s, Commands.deal_accept(t, id, _way(s, b, a)), b)
 
 static func _dry(s, a: int, b: int) -> void:
@@ -102,10 +103,11 @@ func _initialize() -> void:
 	for i in 6:
 		s.players[i].colony.deposit_goods(Defs.Res.LOGS, 40)
 		s.players[i].colony.deposit_goods(Defs.Res.STONE, 40)
-	for i in 3:
-		_dry(s, i * 2, i * 2 + 1)
-		print("DEALS pair %d-%d homes=%s %s tiles=%d" % [i * 2, i * 2 + 1, s.players[i * 2].colony.home, s.players[i * 2 + 1].colony.home,
-			TL._walk(s.players[i * 2].colony.home, s.players[i * 2 + 1].colony.home).size()])
+	for pr in PAIRS:
+		_dry(s, pr[0], pr[1])
+		var ha: Vector2i = s.players[pr[0]].colony.home
+		var hb: Vector2i = s.players[pr[1]].colony.home
+		print("DEALS pair %d-%d homes=%s %s tiles=%d" % [pr[0], pr[1], ha, hb, TL._walk(ha, hb).size()])
 	var copies: Array = []
 	var stages := {}
 	var digest: Array = []
@@ -124,6 +126,9 @@ func _initialize() -> void:
 				if said.get(int(d.id), "") != st:
 					said[int(d.id)] = st
 					print("DEALS tick=%d deal=%d %s" % [s.tick, int(d.id), st])
+					if st == "waiting":           # why an answer would be refused goes in the log
+						var acc := Commands.deal_accept(s.tick, int(d.id), _way(s, int(d.parties[1].pid), int(d.parties[0].pid)))
+						print("DEALS tick=%d deal=%d accept now: \"%s\"" % [s.tick, int(d.id), s.deals.answer_refusal(s, int(d.parties[1].pid), acc)])
 					if st in ["sent", "waiting", "agreed"] and not stages.has(st):
 						save = st
 					if int(d.prev) == 2 and st == "agreed":

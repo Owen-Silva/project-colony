@@ -12,7 +12,7 @@ const Rel = preload("res://sim/army/relations.gd")
 const Defs = preload("res://sim/defs.gd")
 const TU = preload("res://tests/test_pacts_ui.gd")
 const NAMES := ["Owen", "Mia", "Leo", "Alexandrina Wolf", "Kai", "Maximiliano Wu"]
-const CIVS := ["Riverfolk", "Stonehold", "Ashen Clans", "Northwatch Frontier", "Emberfall", "Tidewater"]
+const CIVS := ["Riverfolk", "Stonehold", "Ashen Clans", "Northwatch Realm", "Emberfall", "Tidewater"]
 
 class Ls extends RefCounted:
 	var sim = null
