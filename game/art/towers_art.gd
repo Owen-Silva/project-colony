@@ -1159,9 +1159,6 @@ static func _ore(im: Image, cx: int, foot: int, rx: int, ry: int, seed: int) -> 
 
 static func _belt(im: Image, x0: int, y0: int, x1: int, y1: int, ramp: Array, seed: int) -> void:
 	var b := B._lay(im)
-	for i in 3:
-		var f := float(i + 1) / 4.0
-		Px.rect(b, roundi(lerpf(float(x0), float(x1), f)), roundi(lerpf(float(y0), float(y1), f)), 2, y1 - roundi(lerpf(float(y0), float(y1), f)), ramp[1])
 	Px.line(b, x0, y0, x1, y1, ramp[2], 5)
 	Px.line(b, x0, y0 - 1, x1, y1 - 1, P.INK_SOFT, 2)
 	for i in 7:
