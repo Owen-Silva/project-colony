@@ -460,10 +460,16 @@ static func kind_index(id: String) -> int:
 			_kind_index[UNITS[i].id] = i
 	return int(_kind_index.get(id, -1))
 
-## True when factions a and b fight each other. Two player factions never do (until stage 6 war); stage 6
-## diplomacy replaces this table.
+## True when factions a and b fight each other by default. Bandits and beasts fight everybody. Players and civilizations
+## start at peace with each other: a war between two players is relations.gd's, one with a civ is diplo.gd's (civs-c1).
 static func hostile(a: int, b: int) -> bool:
-	return a != b and not (is_player(a) and is_player(b))
+	return a != b and not ((is_player(a) or civ_of(a) >= 0) and (is_player(b) or civ_of(b) >= 0))
+
+const CIVS_MAX := 10                 # civ ids 0..9 = factions CIV_FIRST + id
+
+## The civ id (0..CIVS_MAX - 1) owning faction f, -1 for any other faction.
+static func civ_of(f: int) -> int:
+	return f - Faction.CIV_FIRST if f >= Faction.CIV_FIRST and f < Faction.CIV_FIRST + CIVS_MAX else -1
 
 ## True for a player's faction: PLAYER (pid 0) or PLAYER_FAC_BASE + pid - 1 for pids 1..5.
 static func is_player(f: int) -> bool:

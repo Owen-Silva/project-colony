@@ -77,7 +77,9 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 10                   # 10: the PLAYER command "deal" (civs-b1, MP_CONTRACT "Deals")
+const PROTO := 12                   # 12: the PLAYER command "diplo" (civs-c1, MP_CONTRACT "Civ diplomacy")
+									# 11: taken by the net-key lane
+									# 10: the PLAYER command "deal" (civs-b1, MP_CONTRACT "Deals")
 									# 9: the PLAYER command "pact" (pacts-a1, MP_CONTRACT "Pacts")
 									# 8: the sleep_ready command is retired (lane sun-l2, MP_CONTRACT "Sun"): a PROTO 7
 									#    peer is refused at hello
