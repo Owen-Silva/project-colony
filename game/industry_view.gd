@@ -33,9 +33,9 @@ const CELL := 1024.0                # wire region size (px): one CanvasItem per 
 const CULL_MARGIN := 160.0          # px around the view where FX stay shown
 const GEN_STACK := Vector2(16, -92) # coal_generator stack-top centre from its origin (industry.gd stack cap)
 const SMELTER_STACK := Vector2(0, -93)
-## The furnace top of the smelter art at each higher level (works_art.gd / levels_art.gd works_sig), from the origin.
+## The furnace top of the smelter art at each higher level (works_art.gd / towers_art.gd), from the origin.
 const SMELTER_STACKS := {2: Vector2(36, -74), 3: Vector2(38, -90), 4: Vector2(-26, -112), 5: Vector2(38, -106),
-	6: Vector2(33, -93), 7: Vector2(-30, -120)}
+	6: Vector2(38, -112), 7: Vector2(-30, -120)}
 const CHAR := Color(0.62, 0.52, 0.48)   # a burning building darkens toward this
 ## Flame / smoke spots (art px from the building origin) by footprint size 1..3; x / y scale with w / h.
 const FIRE_SPOTS := [
