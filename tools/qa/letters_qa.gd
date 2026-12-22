@@ -369,7 +369,7 @@ func send_and_take(wd, cn: String, to: int, mode: int, res: String, n: int) -> i
 	var l0: int = s.letters.letters.size()
 	await click(wd.send_btn)
 	for f in 2400:
-		if not wd.is_open() or wd.route_error != "":
+		if (not wd.is_open() and wd.job == null) or wd.route_error != "":   # it closes at once; the road is found behind it
 			break
 		await process_frame
 	if not ok("%s_sent_closed" % cn, not wd.is_open(), "open=%s route_error '%s'" % [wd.is_open(), wd.route_error]):

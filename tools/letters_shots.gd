@@ -69,6 +69,8 @@ class FakeSim extends RefCounted:
 	var tick := 30 * 60 * 25
 	var players: Array = []
 	var letters = null
+	func player(pid: int):
+		return players[pid] if pid >= 0 and pid < players.size() else null
 
 ## A road search that never ends: holds the "Finding a road..." state for the shot.
 class StuckJob extends RefCounted:
