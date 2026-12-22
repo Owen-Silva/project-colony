@@ -329,9 +329,46 @@ turn's tick by the lockstep). Single player has no session and sends nothing (th
     an old save, adopted only when `HostColony.adopt_old_saves` (the game) and not sandbox/chartered. A one-player
     save is byte-equal to main's.
 
+### Who a player is (lane net-key, 2026-12-21, PROTO 11)
+
+A player is an RSA-2048 key made on their PC (`net/player_id.gd`: `user://player_id.key`, `player_id_N.key` with
+`--profile=N`). The private half never leaves the PC and is never logged. The **id** is `"id1-" + sha256(public key
+text)`; it is public. Everything below that says "key" or "key hash" for a player in `mp.json` means this id.
+
+- **Wire:** `hello {proto, ver, code, pub[, claim]}` -> `prove {nonce}` -> `proof {addr, sig[, old]}` -> `who`.
+  - `nonce`: 32 random bytes as 64 hex characters, new for each connection, used up by the first `proof`.
+  - `addr`: the address the player dialled, as `PlayerId.address_of` writes it (`play.example.org`, `127.0.0.1:47123`).
+  - `sig`: 512 hex characters, RSA PKCS#1 v1.5 with SHA-256 over
+    `"colony-join-1\n" + nonce + "\n" + id + "\n" + addr`.
+- **Order on the host:** the version (before anything about the key is read), the form of `pub`, then a nonce. Nothing
+  about colonies, codes, bans or the admin is looked up before the signature is checked, and what the host says until
+  then is the same for everyone. The state between is `proving`: it shares the `hello` time-out (10 s from connecting),
+  the 4096-byte size cap and the waiting room. Any other message there, a second hello or an early proof hangs up.
+- **Addresses:** `Session.own_addresses` (`--address=A[,B]` in game/server_main.gd, `address` in the host kit's
+  host.json). A proof for another address is refused (`WRONG_ADDRESS`): a bad host that passes on this server's nonce
+  gets a signature for the bad host's address. This PC's own addresses always count. Another PC's address in the home
+  network does not: that PC could pass a proof on. None set = every address is taken, with one warning at the start.
+- **Old keys** (`user://player_key.txt`; `mp.json` has `sha256(key)`, without the prefix). `old` =
+  `HMAC-SHA256(key = the old hash's hex text, text = the signed text)`, sent only by a player who has such a file. The
+  host tries it on the old entries of `mp.json` (`WorldMp.old_entry`). A match that is banned keeps the player out.
+  Otherwise, if the new id has no colony yet, the entry is renamed to the new id once (`WorldMp.carry`; own key or
+  linked PC, time kept) and the old one is gone.
+  - `Session.old_keys()` = `{on, pids}`: which colonies still have an old entry. `set_old_keys(on)`, admin op
+    `old_keys` with id `"on"` / `"off"`, or `--old-keys=on|off`. Off is `"old_off": true` in `mp.json` (written only when off): the player reads
+    `OLD_KEY_OFF` and needs a claim code.
+- **The key file** is made once, on a worker thread (0.3 to 1.3 s), written under another name and moved into place. A
+  damaged one is kept as `player_id.key.bad-<unix time>`, a new one is made, and for 30 days the player is told to ask
+  the host for a claim code wherever a server does not know them. A file that is there but can not be read is an error,
+  never a new player.
+- **What this does not stop:** whoever saw an old key, or its hash in an `mp.json`, can move that colony first while old
+  keys are on; two hosts can see that the same id plays on both; invite, claim and link codes go to whichever host was
+  dialled; a banned player with the invite code can come back with a new key; with no address set, a join can be passed on.
+- A world opened again by an older version does not know the players who have moved.
+- **Tests:** `tests/test_player_id.gd`, `tests/test_net_key.gd`.
+
 ### Move a colony to a new PC: claim codes (lane mp-claim, 2026-12-09)
 
-A colony belongs to one player key (`user://player_key.txt`; the host keeps `sha256(key) -> pid` in
+A colony belongs to one player key ("Who a player is" above; the host keeps `id -> pid` in
 `user://worlds/<id>/mp.json`). A friend on a new PC, or one who lost the key file, gets the colony back only through
 the host. Ownership data only: the sim, pids, `Lockstep.state_hash` and `PROTO` (3 at the time; 4 since lane ping-list) are unchanged.
 
@@ -344,9 +381,9 @@ the host. Ownership data only: the sim, pids, `Lockstep.state_hash` and `PROTO` 
   The host sends the code to the friend privately; it is never in any message the session sends.
 - **Joiner:** Join page > "Claim code" (optional) -> `start_join(url, code, name, civ, claim)` (8 characters after
   `normalize_code` or empty, else "A claim code has 8 letters and numbers."). The hello is
-  `{t: "hello", proto, ver, code, key, claim}`; `claim` is present only when non-empty. No invite code is needed with a
+  `{t: "hello", proto, ver, code, pub, claim}`; `claim` is present only when non-empty. No invite code is needed with a
   claim: the claim code is the stronger, one-colony secret.
-- **Host `_hello` order:** version, key length, banned key, the host's own key, then with a claim:
+- **Host `_admit` order (after the proof):** banned key, the host's own key, then with a claim:
   1. expired -> "That claim code has expired. Ask the host for a new one."
   2. unknown, used, cancelled, pid 0 or an unlanded pid -> "Wrong claim code. Check it, or ask the host for a new one
      (each code works once)."
@@ -444,8 +481,8 @@ only when the world runs as a server. The sim, pids and `Lockstep.state_hash` ar
   - the key owns another landed colony: TAKEN;
   - otherwise the key is ADDED to the colony (`WorldMp.take_link`), and the welcome carries `code`.
   On a normal host, a key mapped to pid 0 by a link is refused with the same host-colony line.
-- **Linked PCs:** `linked_pcs(pid)` = `[{id, added, linked, online}]`. id is the first 8 hex characters of the key
-  HASH (never the key). added is the unix time it was linked (0 = the colony's own PC). The own PC comes first, then
+- **Linked PCs:** `linked_pcs(pid)` = `[{id, added, linked, online}]`. id is the first 8 hex characters
+  after the `id1-` of the PC's id (of the hash, for an old key). added is the unix time it was linked (0 = the colony's own PC). The own PC comes first, then
   linked PCs by time. `unlink(pid, id)` forgets a linked key and drops it if it is playing ("This PC was unlinked
   from its colony."). Errors: "Only a linked PC can be removed." and "That PC is not linked to this colony.".
   ban bans every key of the colony. Move to new PC (`take_claim`) drops every older key, linked ones too.
@@ -753,7 +790,7 @@ The host drops a connected player it hears nothing from, so a dead line never fr
 
 - Silence counts from the last packet the host has READ. `_poll_host` reads every waiting packet before it judges, so
   what a player sent while the host itself was busy (its own join round trip, a long frame) is a word, not silence.
-- `hello`: `HELLO_TIMEOUT_MS` (10 s) from connecting. `naming`: `NAMING_TIMEOUT_MS` (5 min; a person typing).
+- `hello` and `proving`: `HELLO_TIMEOUT_MS` (10 s) from connecting, both together. `naming`: `NAMING_TIMEOUT_MS` (5 min; a person typing).
 - **Loading a world: `LOAD_MS` (120 s)** from the later of its last word and the load's start, never the 10 s rule:
   - a joiner from its welcome on (waiting for its join turn, then the world arrives, loads and its view is built: it
     says nothing until then);
