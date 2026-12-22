@@ -1,0 +1,224 @@
+extends SceneTree
+## Planets through the world generator (sim/world_gen.gd with sim/space/planet_params.gd settings), headless:
+##   godot --headless --path . -s tools/space_worldgen_probe.gd -- sheet|land|bench [args]
+## sheet: 12 planets as plain colour maps, one pixel per chunk (space_out/planets.png, legend in the log).
+## land [first system count]: a start spot on every landable body of a few galaxies ("SPACELAND" lines).
+## bench: chunk time. Runs in an older tree too (no settings there); cloud_space_worldgen.sh compares the two.
+
+const Defs = preload("res://sim/defs.gd")
+const WorldGen = preload("res://sim/world_gen.gd")
+const World = preload("res://sim/world.gd")
+const Sim = preload("res://sim/sim.gd")
+const Player = preload("res://sim/player.gd")
+const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Params = preload("res://sim/space/planet_params.gd")
+const Galaxy = preload("res://sim/space/galaxy.gd")
+const T = Defs.Terrain
+const B = Biomes.B
+const SET := [B.TEMPERATE, B.TAIGA, B.DESERT, B.JUNGLE, B.SWAMP, B.TUNDRA]
+
+func _init() -> void:
+	var a := OS.get_cmdline_user_args()
+	match a[0] if a.size() > 0 else "":
+		"sheet": _sheet()
+		"land": _land(int(a[1]) if a.size() > 1 else 14)
+		"bench": _bench()
+		_: print("sheet, land or bench")
+	quit()
+
+static func make(biomes: Array, o: Dictionary = {}) -> Dictionary:
+	var p := Params.neutral(PackedByteArray(biomes))
+	for k in o:
+		p[k] = o[k]
+	return p
+
+# --- contact sheet ---------------------------------------------------------------------------------------------
+
+const COL := {T.ROCK: 0x8a8378, T.SAND: 0xe2d29a, T.WATER: 0x3a78b8, T.MOUNTAIN: 0x5b5550, T.ICE: 0xf2f7fb}
+
+func _sheet() -> void:
+	var g := Galaxy.new(777, 100)
+	var rows := [["home settings", 77, make(SET)], ["warmth +2", 77, make(SET, {"warmth": 2})],
+		["warmth -2", 77, make(SET, {"warmth": -2})], ["dry", 77, make(SET, {"moist": -1})],
+		["wet", 77, make(SET, {"moist": 1})], ["little water", 77, make(SET, {"water": -1})],
+		["a lot of water", 77, make(SET, {"water": 1})], ["wet, watery, dense", 77, make(SET, {"moist": 1, "water": 1, "flora": 6})]]
+	for want in [Galaxy.Kind.MIXED, Galaxy.Kind.OCEAN, Galaxy.Kind.LAVA, Galaxy.Kind.ICE]:
+		for sys in range(1, 100):
+			var hit := false
+			for id in g.body_ids(sys):
+				var b: Dictionary = g.body(id)
+				if b.kind == want and not Params.is_neutral(b.params):
+					rows.append(["galaxy body %d, %s" % [id, Galaxy.KIND_TEXT[want]], b.seed, b.params])
+					hit = true
+					break
+			if hit:
+				break
+	var pw := Defs.WORLD_WIDTH_CHUNKS
+	var ph := Defs.WORLD_HEIGHT_CHUNKS
+	var out := Image.create(3 * pw + 20, 4 * ph + 30, false, Image.FORMAT_RGB8)
+	for i in rows.size():
+		var gen := WorldGen.new(rows[i][1], 2, PackedByteArray(), rows[i][2])
+		var tc := PackedInt32Array()
+		tc.resize(Defs.TERRAIN_COUNT)
+		for y in ph:
+			for x in pw:
+				var t := gen.terrain_at(x * 32 + 16, y * 32 + 16)
+				tc[t] += 1
+				var c := Color.hex((COL.get(t, 0) << 8) | 255)
+				if not COL.has(t):
+					c = Color.hex((Biomes.map_rgb(gen.biome_at(x * 32 + 16, y * 32 + 16)) << 8) | 255)
+					if t == T.FOREST:
+						c = c.darkened(0.35)
+				out.set_pixel((i % 3) * (pw + 10) + x, (i / 3) * (ph + 10) + y, c)
+		var n := pw * ph
+		print("SPACESHEET row %d col %d: %s | %s | water %d%% forest %d%% sand %d%% ice %d%%" % [i / 3 + 1, i % 3 + 1, rows[i][0],
+			", ".join(Params.lines(rows[i][2]).slice(0, 7).map(func(l): return "%s %s" % l)),
+			100 * tc[T.WATER] / n, 100 * tc[T.FOREST] / n, 100 * tc[T.SAND] / n, 100 * tc[T.ICE] / n])
+	DirAccess.make_dir_recursive_absolute("res://space_out")
+	print("SPACESHEET saved %s" % error_string(out.save_png("res://space_out/planets.png")))
+
+# --- start spots -----------------------------------------------------------------------------------------------
+
+const WALK_WATER := 64        # steps from the spot to the water's edge
+const FLOOD := 9000
+const NEAR := 24              # candidate rings of 16 tiles round a start point
+
+## [area reached, steps to water or -1] on foot from (x, y).
+func _walk(w, x: int, y: int) -> Array:
+	var seen := {Defs.tkey(x, y): true}
+	var q := [Vector3i(x, y, 0)]
+	var i := 0
+	var wet := -1
+	while i < q.size() and q.size() < FLOOD:
+		var p: Vector3i = q[i]
+		i += 1
+		if wet >= 0 and q.size() >= Defs.LANDING_MIN_AREA:
+			break
+		for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var nx := posmod(p.x + o.x, Defs.WORLD_W)
+			var ny: int = p.y + o.y
+			if ny < 0 or ny >= Defs.WORLD_H or seen.has(Defs.tkey(nx, ny)):
+				continue
+			seen[Defs.tkey(nx, ny)] = true
+			var t: int = w.tile(nx, ny)
+			if t == T.WATER:
+				if wet < 0:
+					wet = p.z
+			elif Defs.PASSABLE[t]:
+				q.append(Vector3i(nx, ny, p.z + 1))
+	return [q.size(), wet]
+
+func _wood(w, x: int, y: int) -> int:
+	var r: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
+	var n := 0
+	for oy in range(-r, r + 1):
+		for ox in range(-r, r + 1):
+			if w.tile(posmod(x + ox, Defs.WORLD_W), clampi(y + oy, 0, Defs.WORLD_H - 1)) == T.FOREST:
+				n += 1
+	return n
+
+## "" when the tile is a start spot (clear 3 x 3, wood, room, water), else what is missing first.
+func _spot(s, x: int, y: int) -> String:
+	if not s._clear3(x, y):
+		return "clear ground"
+	if _wood(s.world, x, y) < Defs.LANDING_FOREST_MIN:
+		return "wood"
+	var a := _walk(s.world, x, y)
+	if a[0] < Defs.LANDING_MIN_AREA:
+		return "room"
+	return "" if a[1] >= 0 and a[1] <= WALK_WATER else "water"
+
+func _land(systems: int) -> void:
+	var n := 0
+	var fails := []
+	var game_bad := []
+	var kinds := {}
+	var worst := 0
+	var missing := {}
+	for gs in [1, 777, 4242]:
+		var gal := Galaxy.new(gs, 100)
+		for sys in range(1, systems + 1):
+			for id in gal.body_ids(sys):
+				var b: Dictionary = gal.body(id)
+				if not b.landable:
+					continue
+				n += 1
+				var t0 := Time.get_ticks_msec()
+				var s = Sim.new()
+				s.world = World.new(b.seed, 2, PackedByteArray(), b.params)
+				var g = s.world.gen
+				var st: Vector2i = Player.land_point(b.seed, 0, g)
+				var starts: Array = [st]
+				starts.append_array(g.coast_starts(st.x, st.y, 6, 900, 1280, 3))
+				var found := Vector2i(-1, -1)
+				var ring := 0
+				var why := {}
+				for r in NEAR + 1:
+					for c in starts:
+						for oy in range(-r, r + 1):
+							for ox in range(-r, r + 1, 1 if r == 0 or absi(oy) == r else 2 * r):
+								var x := posmod(c.x + ox * 16, Defs.WORLD_W)
+								var y: int = clampi(c.y + oy * 16, 2, Defs.WORLD_H - 3)
+								var m := _spot(s, x, y)
+								if m == "":
+									found = Vector2i(x, y)
+									break
+								why[m] = why.get(m, 0) + 1
+							if found.x >= 0:
+								break
+						if found.x >= 0:
+							break
+					if found.x >= 0:
+						ring = r
+						break
+				var kt: String = Galaxy.KIND_TEXT[b.kind]
+				var k: Array = kinds.get(kt, [0, 0, 0, 0])
+				k[0] += 1
+				worst = maxi(worst, ring * 16)
+				if found.x < 0:
+					k[1] += 1
+					fails.append("%d:%d" % [gs, id])
+				# what today's landing rule (Sim._ocean_landing) does here: harsh-only planets never pass its biome test
+				var mild := false
+				for bi in b.params.biomes:
+					mild = mild or not Biomes.LAND_HARSH.has(bi)
+				var gm := "not run (harsh biomes only)"
+				if mild:
+					var l: Vector2i = s._ocean_landing(st.x, st.y, false)
+					gm = _spot(s, l.x, l.y)
+				if gm != "":
+					k[2] += 1
+					game_bad.append("%d:%d %s" % [gs, id, gm])
+				if not mild:
+					k[3] += 1
+				kinds[kt] = k
+				print("SPACELAND %d:%d %s set %s w%d m%d s%d | %s | game rule: %s | %d ms" % [gs, id, kt, Params.biome_text(b.params),
+					b.params.warmth, b.params.moist, b.params.water,
+					"spot %d tiles from the start" % (ring * 16) if found.x >= 0 else "NO SPOT %s" % [why],
+					"ok" if gm == "" else "lacks " + gm, Time.get_ticks_msec() - t0])
+	for kt in kinds:
+		print("SPACELAND KIND %s: %d bodies, %d without a spot, %d where the game rule misses (%d harsh only)" % [kt, kinds[kt][0], kinds[kt][1], kinds[kt][2], kinds[kt][3]])
+	print("SPACELAND SUMMARY %d landable bodies, %d without a start spot (%.1f%%) %s | farthest %d tiles | game landing rule misses on %d (%.1f%%)" % [
+		n, fails.size(), 100.0 * fails.size() / n, fails, worst, game_bad.size(), 100.0 * game_bad.size() / n])
+
+# --- chunk time ------------------------------------------------------------------------------------------------
+
+func _bench() -> void:
+	var sets := [["wide", PackedByteArray([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])], ["six", PackedByteArray(SET)]]
+	var rows := []
+	for q in sets:
+		rows.append(["plain-" + q[0], WorldGen.new(77, 2, q[1])])
+	if WorldGen.new(1, 2).get("params") != null:
+		for q in [["warmwet", {"warmth": 1, "moist": 1}], ["watery", {"water": 1, "flora": 4}], ["drycold", {"warmth": -1, "moist": -1, "water": -1, "flora": 6}]]:
+			rows.append(["set-" + q[0], WorldGen.new.callv([77, 2, PackedByteArray(), make(SET, q[1])])])
+	var chunks := []
+	for i in 160:
+		chunks.append(Vector2i((i * 37 + 101) % Defs.WORLD_WIDTH_CHUNKS, 20 + (i * 53 + 7) % (Defs.WORLD_HEIGHT_CHUNKS - 40)))
+	for row in rows:
+		var best := 1 << 60
+		for r in 6:
+			var t0 := Time.get_ticks_usec()
+			for v in chunks:
+				row[1].generate_chunk2(v.x, v.y)
+			best = mini(best, Time.get_ticks_usec() - t0)
+		print("SPACEBENCH %s %.4f" % [row[0], best / 1000.0 / chunks.size()])
