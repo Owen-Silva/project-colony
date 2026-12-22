@@ -458,8 +458,6 @@ func _rows() -> void:
 			line = line.get_slice(", ", 0)       # an offer shows as the number beside the name
 		now.append([p, _name(p), LettersView.color_of(sim, p, roster_fn.call()), "Online" if bool(info.get("online", false)) else "Away", line, tone, waiting(p), p == pid])
 	if now == _rows_seen:
-		for p in rows:                # a click on the row that is chosen already turned its light off
-			rows[p].set_pressed_no_signal(p == pid)
 		return
 	_rows_seen = now
 	row_builds += 1
