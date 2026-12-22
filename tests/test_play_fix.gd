@@ -65,9 +65,12 @@ func scene_test_goal_cards_stay_beside_f_slot(t) -> void:
 		g.refresh()
 		t.check(not m.hud_survival.help_rect().intersects(g.placed), "%s: nothing over the Controls card" % vp)
 		m.hud_survival.close_help()
-		g.refresh()
-		g.refresh()
-		t.check(g.shown == "strip" and g.form == "", "%s: the Controls card closed: the full cards (%s %s)" % [vp, g.shown, g.form])
+		for i in 4:                             # what the next frames do: the HUD settles, then the cards look again
+			_sort(m.hud_survival.root)
+			g.refresh()
+			_sort(g.root)
+		t.check(g.shown == "strip" and g.form == "", "%s: the Controls card closed: the full cards (%s %s, full %s, clock card %s)" % [
+			vp, g.shown, g.form, g._full_size, m.hud_survival.card_rect()])
 		_drop(m, keep)
 
 # --- 2: the host's invite line and the Build picker ---
@@ -364,9 +367,13 @@ func scene_test_people_window_fits(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for vp: Vector2i in SIZES:
 		GameTheme.ui_scale = GameTheme.scale_for(Vector2(vp))
+		var sv := SubViewport.new()
+		sv.size = vp
+		t.root.add_child(sv)
 		var p = load("res://ui/people_screen.gd").new()
-		t.root.add_child(p)
-		GameTheme.apply(p.root)
+		sv.add_child(p)
+		for sc in p.find_children("ThemeScaler", "", true, false):
+			sc._check()                         # the words at this window's size, not the test window's
 		GameTheme.ui_scale = GameTheme.scale_for(Vector2(vp))
 		var head := "12 hired, 3 openings. 20 with School, 4 with a degree.   Houses: 2 for sale · 1 for rent"
 		var tail := "\nGoing wage (meals/day): Farming 5"
@@ -378,8 +385,8 @@ func scene_test_people_window_fits(t) -> void:
 		var w: float = p.jobs_label.get_combined_minimum_size().x
 		t.check(w <= p.PANEL_ART.x * GameTheme.ui_scale, "%s: the summary fits the window (%s)" % [vp, w])
 		t.check(p._fit_summary("1 hired.   Storage: 0 for rent") == "1 hired.   Storage: 0 for rent", "%s: a short one stays on one line" % vp)
-		t.check(p.why_box.get_parent().custom_minimum_size.y == small + 10.0 * GameTheme.ui_scale, "%s: the Why list gives up one line only then" % vp)
-		p.queue_free()
+		t.check(p.why_box.get_parent().custom_minimum_size.y == small + 12.0 * GameTheme.ui_scale, "%s: the Why list gives up one line only then" % vp)
+		sv.queue_free()
 	GameTheme.ui_scale = keep
 
 ## Every node the rules list has a card text (the navy rows had none: a script error each time the tree opened).

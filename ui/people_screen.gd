@@ -415,7 +415,7 @@ func _fit_summary(js: String) -> String:
 	var font := jobs_label.get_theme_font(&"font")
 	var fs := jobs_label.get_theme_font_size(&"font_size")
 	var wide := font.get_string_size(js.get_slice("\n", 0), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > w
-	GameTheme.set_min(why_box.get_parent(), Vector2(0, WHY_ART_H - (10 if wide else 0)))
+	GameTheme.set_min(why_box.get_parent(), Vector2(0, WHY_ART_H - (12 if wide else 0)))   # a line, and the art px that touched the menu bar
 	return js.replace("   Storage:", "\nStorage:") if wide else js
 
 ## Lane v021-uipolish: the card's Work row, UiApi.family_work's lines with member_line's pupil fix ("" with jobs off).
