@@ -4533,7 +4533,7 @@ func econ_upgrade_end(cell: int, done: bool) -> void:
 	var at := Levels.lv(b)
 	if _econ_level(b, to):
 		var bd := Levels.beds(String(b.kind), to)
-		_event("The %s is now a %s%s." % [Levels.level_name(kind, at).to_lower(), Levels.level_name(String(b.kind), to).to_lower(),
+		_event("The %s is now %s%s." % [Levels.level_name(kind, at).to_lower(), Levels.a_name(String(b.kind), to),
 			"" if bd <= 0 else " (%d beds)" % bd])
 
 ## The firm on `cell` closed or its homes stood empty: the building goes dark (no workers), the lot stays claimed.

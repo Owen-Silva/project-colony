@@ -415,3 +415,16 @@ func test_levels_view_level_icon(t) -> void:
 	var tex: Texture2D = Inv.level_icon("woodcutter", 3)
 	t.check(tex != null and tex != Inv.icon("woodcutter") and tex == s.tex(want), "woodcutter L3 icon = its level sprite, not the L1 icon")
 	t.check(Inv.level_icon("stone_house", 2) == Inv.icon("stone_house"), "stone house at its own base: its icon")
+
+## The article follows the name: every building at every level.
+func test_level_names_take_the_right_article(t) -> void:
+	t.eq(Levels.a_name("research", 5), "a university", "university takes a")
+	var seen := {}
+	for kind: String in Defs.BUILDINGS:
+		for l in range(1, 8):
+			var s := Levels.a_name(kind, l)
+			seen[s] = true
+			var word := s.get_slice(" ", 1)
+			var an := word.left(1) in ["a", "e", "i", "o", "u"] and word != "university"
+			t.check(s.begins_with("an " if an else "a "), "%s level %d: %s" % [kind, l, s])
+	t.check(seen.has("an apartment block") and seen.has("a wood house"), "both articles are used")

@@ -375,6 +375,11 @@ static func level_name(kind: String, level: int) -> String:
 		return String(Defs.row_lv(kind).get("name", kind))
 	return String(NAMES[fam][level]) if NAMES.has(fam) else ""
 
+## A level's name in a sentence, with its article: "a stone house", "an apartment block", "a university".
+static func a_name(kind: String, l: int) -> String:
+	var s := level_name(kind, l).to_lower()
+	return ("an " if s.left(1) in ["a", "e", "i", "o", "u"] and not s.begins_with("uni") else "a ") + s
+
 static func workers(kind: String, level: int) -> int:
 	if not valid_level(kind, level) or level < 1:
 		return 0
@@ -717,7 +722,7 @@ static func apply_upgrade(c, cmd: Dictionary) -> String:
 	while i < list.size() and int(list[i]) < int(b.id):
 		i += 1
 	list.insert(i, int(b.id))
-	c._event("Upgrading the %s to a %s." % [level_name(kind, at).to_lower(), level_name(kind, to).to_lower()])
+	c._event("Upgrading the %s to %s." % [level_name(kind, at).to_lower(), a_name(kind, to)])
 	if c.sandbox and c.instant_build:
 		finish_upgrade(c, b)
 	return ""
@@ -783,7 +788,7 @@ static func finish_upgrade(c, b) -> void:
 	if nk != kind and c.cit != null:
 		c.cit.on_building_rekind(int(b.id))
 	var bd := beds(nk, to)
-	c._event("The %s is now a %s%s." % [level_name(kind, at).to_lower(), level_name(nk, to).to_lower(),
+	c._event("The %s is now %s%s." % [level_name(kind, at).to_lower(), a_name(nk, to),
 		"" if bd <= 0 else " (%d beds)" % bd])
 
 ## Idle colonist `a` after the colony's own sites (doc 3.5): supply an upgrade step from storage, else build one whose
