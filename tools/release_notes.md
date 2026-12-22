@@ -7,6 +7,7 @@
 
 **What was wrong**
 - In v0.2.8 and v0.2.9 the Research screen left out its three newest topics: **Naval yards**, **Heavy shipbuilding** and **Radar and AA**. You couldn't research them, so you couldn't get warships, warplanes, coastal guns, AA guns or radar posts in a normal world.
+- The Build menu also left out the **coastal gun**, the **AA gun** and the **radar post**. They are now under Defence, and each says which research it needs.
 
 **What works now**
 - All three topics have their card on the Research screen (**R**):

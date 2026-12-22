@@ -107,13 +107,30 @@ func _grant_reqs(id: String) -> void:
 			elif CARDS.has(String(q)):
 				_grant_reqs(String(q))
 
-## Goods for the huts and mouths, as if the town made them.
+## Goods for the huts and mouths, as if the town made them. Counted in the PUBLIC share: the crew works from that,
+## not from what the families hold.
 func _supply() -> void:
 	for g in [[R.PLANKS, 60], [R.CLOTH, 40], [R.BREAD, 60]]:
-		var short: int = int(g[1]) - int(c.stock[g[0]])
-		if short > 0:
-			OP._room(c, g[0], short)
-			c.deposit_goods(g[0], short)
+		var have: int = c.cit.public_stock(g[0]) if c.cit != null else int(c.stock[g[0]])
+		if have < int(g[1]):
+			c.deposit_goods(g[0], int(g[1]) - have)
+
+## The test helpers write c.stock directly; book the difference to the public share, so the stock the player sees is
+## the stock the colony can use.
+func _book() -> void:
+	if c.cit == null:
+		return
+	for r in Defs.RES_COUNT:
+		var sum: int = c.cit.public_stock(r)
+		for f in c.cit.hh.ids():
+			sum += c.cit.hh.claim(f, r)
+		if int(c.stock[r]) > sum:
+			c.cit.deposit(0, r, int(c.stock[r]) - sum)
+		elif int(c.stock[r]) < sum:
+			c.cit.take(0, r, sum - int(c.stock[r]))
+	var bad: String = c.cit.check_ledger()
+	if bad != "":
+		row("INFO", "setup", "ledger", bad)
 
 ## A works crew as a player sets it (Government -> crew places), filled with housed grown-ups who have no job.
 func _hire() -> void:
@@ -130,7 +147,7 @@ func _hire() -> void:
 
 ## Why research stands still, for a FAIL row.
 func _hut_state() -> String:
-	var o := "planks %d cloth %d room %d crew %d/%d" % [c.stock[R.PLANKS], c.stock[R.CLOTH], c.room_for(R.PLANKS),
+	var o := "public planks %d; planks %d cloth %d room %d crew %d/%d" % [c.cit.public_stock(R.PLANKS) if c.cit != null else -1, c.stock[R.PLANKS], c.stock[R.CLOTH], c.room_for(R.PLANKS),
 		c.cit.crew_ids().size() if c.cit != null else -1, int(c.cit.gov.crew_slots) if c.cit != null else -1]
 	for b in c.buildings:
 		if String(b.kind) == "research_hut":
@@ -171,6 +188,7 @@ func build_world() -> bool:
 	NC._stock_arms(c)
 	NC._home_fuel(c, 80)
 	Outposts.store_add(c, ob, R.FUEL, 80)
+	_book()
 	_supply()
 	row("INFO", "setup", "world", "seed=%d citizens=%s jobs_on=%s sandbox=%s huts=%d colonists=%d" % [SEED, c.cit != null,
 		c.tech.jobs_on, s.get("sandbox"), huts, c.agents.size()])
@@ -282,6 +300,7 @@ func _find(name: String):
 func recruit(cls: String, port: int, where: String) -> void:
 	var before := rows_of(cls)
 	NC._home_fuel(c, 60)
+	_book()
 	if not main.army_screen.is_open():
 		await qa.tap(KEY_1 + main.menus.slot_of("army"))
 		await settle()
@@ -328,6 +347,10 @@ func recruit(cls: String, port: int, where: String) -> void:
 # --- Build --------------------------------------------------------------------------------------------------------
 
 func place(kind: String, near: Vector2i) -> void:
+	for i in Defs.RES_COUNT:      # its price, as if the town made the goods
+		var price := int(Defs.BUILDINGS_ARMY[kind].cost[i])
+		if price > 0:
+			c.deposit_goods(i, price)
 	var bm = main.build_mode
 	if not bm.active:
 		await qa.tap(KEY_1 + main.menus.slot_of("build"))
@@ -380,6 +403,7 @@ func place(kind: String, near: Vector2i) -> void:
 
 func _run() -> void:
 	qa = QaLib.new(self, out)
+	qa.main = main
 	await qa.frames(30)
 	if not build_world():
 		_finish()
