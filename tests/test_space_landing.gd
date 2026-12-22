@@ -162,6 +162,12 @@ func test_space_landing_report(t) -> void:
 		var m := Landing._walk(w, x, y, Defs.LANDING_MIN_AREA)
 		if m.x >= Defs.LANDING_MIN_AREA and m.y < 0:
 			dry = Landing.report(s, x, y, s.players[0])
+			# the same tile, had the whole planet no water in reach
+			for key in Landing._water_known:
+				Landing._water_known[key] = false
+			var none: Dictionary = Landing.report(s, x, y, s.players[0])
+			Landing._water_known.clear()
+			t.check(none.ok and none.why.ends_with("the first ship must bring it."), "a planet without water: %s" % none)
 			break
 	t.check(dry.is_empty() or (not dry.ok and dry.water == -1 and dry.why == "There is no water within a walk of 64 tiles."), "no water: %s" % dry)
 	t.check(not dry.is_empty(), "the test found a dry tile")

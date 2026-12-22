@@ -304,7 +304,8 @@ func _fair(systems: int, old: bool) -> void:
 					gs, id, kt, Params.biome_text(b.params), b.params.warmth, b.params.moist, b.params.water, p, f.water, f.wood,
 					f.harsh, f.mildest, bad[0], bad[1], ot, f.looked, ms, r.why])
 	for kt in kinds:
-		print("SPACEFAIR KIND %s: %d bodies, old rule misses %d, new misses a must on %d, a should on %d" % ([kt] + kinds[kt]))
+		print("SPACEFAIR KIND %s: %d bodies, old rule misses %s, new misses a must on %d, a should on %d" % [
+			kt, kinds[kt][0], str(kinds[kt][1]) if old else "(not run)", kinds[kt][2], kinds[kt][3]])
 	times.sort()
 	print("SPACEFAIR TOTALS %s" % [tot])
 	print("SPACEFAIR SUMMARY %d bodies | find: worst %d ms, median %d ms, most tiles looked at %d | game not using it on %d | spots %s" % [
