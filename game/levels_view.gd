@@ -59,6 +59,7 @@ var _ahead_i := 0
 const AHEAD_REST := 500        # ms between two rounds (a card started or finished: the next round starts at once)
 var _ahead_until := 0         # Time.get_ticks_msec() the rest ends at
 var _ahead_mine: Array = []   # ahead_levels() of my tech in this round
+var _ahead_kinds := {}        # kinds of mine asked for in this round: a second building of a kind asks for nothing new
 const HINT_LV := 6            # my first tower at this level explains the cut-away view, once ever
 const HINT_KEY := "tall_towers"   # its key in the [hints] part of the UI preferences file (ui/ui_prefs.gd keeps keys it does not know)
 const HINT_TITLE := "Your first tall tower"
@@ -105,6 +106,7 @@ func reset() -> void:
 	_ahead_i = 0
 	_ahead_until = 0
 	_ahead_mine = []
+	_ahead_kinds.clear()
 	_hint_sim = null
 
 ## Before the building pass: adopt finished level sprites, start the next build (never blocks).
@@ -157,6 +159,7 @@ func _look_ahead() -> void:
 	var lvs: Array = ahead_levels(my_col.tech) if my_col != null else []
 	if lvs != _ahead_mine:
 		_ahead_mine = lvs
+		_ahead_kinds.clear()
 		_ahead_pid = 0
 		_ahead_i = 0
 		_ahead_until = 0
@@ -166,6 +169,7 @@ func _look_ahead() -> void:
 		_ahead_pid = 0
 		_ahead_i = 0
 		_ahead_until = Time.get_ticks_msec() + AHEAD_REST
+		_ahead_kinds.clear()
 		return
 	var pid := _ahead_pid
 	var col = sim.players[pid].colony if mp else sim.colony
@@ -181,6 +185,9 @@ func _look_ahead() -> void:
 		if not Levels.has_levels(kind):
 			continue
 		if pid == me:
+			if _ahead_kinds.has(kind):
+				continue
+			_ahead_kinds[kind] = true
 			for l: int in lvs:
 				if l <= Levels.max_level(kind):
 					_ask(kind, l)
