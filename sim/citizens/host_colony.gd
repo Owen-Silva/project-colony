@@ -11,6 +11,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const Citizens = preload("res://sim/citizens/citizens.gd")
 const Families = preload("res://sim/families.gd")
 const Automation = preload("res://sim/automation.gd")
+const Weather = preload("res://sim/weather.gd")   # lane sun-l3: this colony's storm (works_late)
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: a public building's workers at its level
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # v0.2.4 LV-CIT: desirability for the upgrade trigger
@@ -1745,7 +1746,11 @@ func works_late(a: Dictionary) -> bool:
 		return false
 	if String(a.task.get("k", "")) == "shelter":
 		return false
-	if sim.storm_t > 0 or sim.storm_next - sim.tick <= Defs.STORM_CALL:
+	if sim.weather_on:   # lane sun-l3: the storm over this colony's home (0 = here), not the old world-wide clock
+		var due := Weather.storm_eta(sim, int(c.home.x), int(c.home.y))
+		if c.storm_now or (due >= 0 and due <= Defs.STORM_CALL):
+			return false
+	elif sim.storm_t > 0 or sim.storm_next - sim.tick <= Defs.STORM_CALL:
 		return false
 	if _lit_tick != int(sim.tick):
 		_lit_tick = int(sim.tick)
