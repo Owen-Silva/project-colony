@@ -528,7 +528,7 @@ func _add_screens() -> void:
 	GameMenuBar.fit_above(tech_screen.root)
 	GameMenuBar.fit_above(trade_screen.root)   # lane trade
 	# The speed/zoom badge (hud, layer 10) drew over these screens (layer 8): it hides while one is open.
-	for scr in [inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen] + ([civ_desk] if civ_desk != null else []):   # lane econui, lane trade, civs-c2
+	for scr in [inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen]:   # lane econui, lane trade
 		var r: Control = scr.root
 		r.visibility_changed.connect(func(): hud.status_off("screen%d" % r.get_instance_id(), r.visible))
 	_army_ui_init()   # army-ui
