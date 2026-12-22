@@ -41,6 +41,18 @@ func _init() -> void:
 static func _pc(a: int, b: int) -> int:
 	return a * 100 / b if b != 0 else 0
 
+## What a firm holds: each input (in stock, unmet demand of its market in %), its own goods, sales a day, plan.
+static func _stock_line(e, fid: int) -> String:
+	var fm = e.firms
+	var si: int = fm.kind[fid]
+	var s := ""
+	for k in int(fm.s_nin[si]):
+		var g: int = fm.s_in_g[si * DE.MAX_INPUTS + k]
+		s += "in%d=%d(short%d%%) " % [k, int(fm.inv_in[fid * DE.MAX_INPUTS + k]), int(e.market.short_bp[g]) / 100]
+	var o: int = fm.s_g[si]
+	return s + "out=%d S=%d plan=%d short%d%% lq=%d" % [int(fm.last_off[fid]) + int(fm.inv_out[fid]), int(fm.sales_ema[fid]),
+		int(fm.rate_mu[fid]) * DE.HOURS_PER_DAY / 1000, int(e.market.short_bp[o]) / 100, int(fm.loss_q[fid])]
+
 static func _staff_of(e, fid: int) -> int:
 	var w = 0
 	for c in DE.WORK_CLS:
@@ -142,8 +154,8 @@ func _run(seed: int) -> void:
 			for key in born:
 				if born[key][2] and not dead.has(key):
 					var cf = int(String(key).get_slice(":", 0))
-					ch.append("%s L%d %d/%d cash=%dk loan=%dk" % [born[key][1], int(fm.level[cf]), _staff_of(e, cf), fm.jobs_at(fm.kind[cf], int(fm.level[cf])),
-						e.ledger.bal(DE.ACC_FIRM + cf) / 1000, e.ledger.loan(DE.ACC_FIRM + cf) / 1000])
+					ch.append("%s L%d %d/%d cash=%dk loan=%dk %s" % [born[key][1], int(fm.level[cf]), _staff_of(e, cf), fm.jobs_at(fm.kind[cf], int(fm.level[cf])),
+						e.ledger.bal(DE.ACC_FIRM + cf) / 1000, e.ledger.loan(DE.ACC_FIRM + cf) / 1000, _stock_line(e, cf)])
 			print("CH seed=%d day=%d %s" % [seed, d + 1, " | ".join(ch)])
 	var g_n = 0
 	var g_dead = 0
