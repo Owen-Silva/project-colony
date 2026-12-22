@@ -12,7 +12,8 @@ extends "res://sim/econ/econ_module.gd"
 ## A rate is "units of our currency per unit of theirs" in bp (10000 = par).
 
 # --- tunables (move to defs_econ)
-const MAX_CUR := 8                 # registry slots (= the ledger's ACC_FX + k accounts)
+const MAX_CUR := 16                # registry slots (a world has up to 10 civilisations)
+const FX_ACCS := 8                 # the first 8 settle through ACC_FX + k, any more through ACC_FOREIGN
 const STEP_BP := 100               # a rate moves at most 1 %/day
 const K_REAL := 10000              # 100 bp of real-rate gap moves the target 1 %
 const REAL_MAX := 3000             # the real-rate term moves the target at most +-30 %
@@ -29,13 +30,21 @@ var cpi_them := PackedInt64Array() # their CPI now (their macro-lite feeds it)
 var pol_them := PackedInt64Array() # their policy rate, bp
 var inf_them := PackedInt64Array() # their inflation, bp/yr
 
+## AI civilisations' currencies (civ_money.gd fills these): "" / 0 for any other currency; saved only when there is one.
+var owner: Array = []              # String: whose money it is
+var fast := PackedInt64Array()     # their daily output, short average
+var slow := PackedInt64Array()     # the same, long average
+var dead := PackedInt64Array()     # 1 = the civilisation fell: the rate stands still
+const _CIV := ["fast", "slow", "dead"]
+
 const _ARR := ["rate", "base", "c0_us", "c0_them", "cpi_them", "pol_them", "inf_them"]
 
 func reset() -> void:
 	ids = []
 	names = []
 	syms = []
-	for f in _ARR:
+	owner = []
+	for f in _ARR + _CIV:
 		set(f, PackedInt64Array())
 
 ## Units of our currency per unit of `other`, in bp (10000 = par). Unknown currency: par.
@@ -72,7 +81,16 @@ func register(id: String, p_name: String, p_symbol: String, rate0_bp: int, cpi: 
 	cpi_them.append(cpi)
 	pol_them.append(pol_bp)
 	inf_them.append(infl_bp)
+	owner.append("")
+	fast.append(0)
+	slow.append(0)
+	dead.append(0)
 	return ""
+
+## The ledger account that settles currency `id`.
+func account(id: String) -> int:
+	var i := ids.find(id)
+	return DE.ACC_FX + i if i >= 0 and i < FX_ACCS else DE.ACC_FOREIGN
 
 ## Stage 6: the other civilisation's macro-lite reports its price level, policy rate and inflation (daily).
 func set_macro(id: String, cpi: int, pol_bp: int, infl_bp: int) -> String:
@@ -101,12 +119,16 @@ func target_bp(i: int) -> int:
 ## Slot 7 at day end: every rate takes one bounded step toward its target. Nothing registered at stage 4.
 func day(_d: int) -> void:
 	for i in ids.size():
+		if dead[i] == 1:
+			continue
 		rate[i] = maxi(RATE_MIN, F.step_toward(rate[i], target_bp(i), STEP_BP))
 
 func to_dict() -> Dictionary:
 	var d := {"ids": ids.duplicate(), "names": names.duplicate(), "syms": syms.duplicate()}
 	for f in _ARR:
 		d[f] = F.unpack(get(f))
+	if owner.any(func(o): return o != ""):
+		d["civ"] = {"owner": owner.duplicate(), "fast": F.unpack(fast), "slow": F.unpack(slow), "dead": F.unpack(dead)}
 	return d
 
 func from_dict(d: Dictionary) -> void:
@@ -119,9 +141,19 @@ func from_dict(d: Dictionary) -> void:
 		syms.append(String(v))
 	for f in _ARR:
 		set(f, F.pack(d.get(f, []), ids.size()))
+	var x: Dictionary = d.get("civ", {})
+	var ow: Array = x.get("owner", [])
+	for i in ids.size():
+		owner.append(String(ow[i]) if i < ow.size() else "")
+	for f in _CIV:
+		set(f, F.pack(x.get(f, []), ids.size()))
 
 func snapshot_part() -> Dictionary:
 	var rows: Array = []
 	for i in ids.size():
-		rows.append({"id": ids[i], "name": names[i], "symbol": syms[i], "rate_bp": rate[i], "target_bp": target_bp(i)})
+		var row := {"id": ids[i], "name": names[i], "symbol": syms[i], "rate_bp": rate[i], "target_bp": target_bp(i)}
+		if owner[i] != "":
+			row["owner"] = owner[i]
+			row["dead"] = dead[i] == 1
+		rows.append(row)
 	return {"rates": rows}

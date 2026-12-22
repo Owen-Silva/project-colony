@@ -240,6 +240,23 @@ func prices(id: int) -> Dictionary:
 		return {}
 	return {"food": int(s.prices.food), "goods": int(s.prices.goods), "money": bool(s.money)}
 
+## Read-only: one civ's daily numbers for the money markets (sim/econ/civ_money.gd). Milli-units a day; the harvest
+## is corrected for the season of the civ's last step, so a normal winter does not read as a crash. {} = unknown.
+func macro(id: int) -> Dictionary:
+	if life == null or not civs.has(id) or not life.civ.has(id):
+		return {}
+	var c = life.civ[id]
+	var season: int = life.LC.season_of(now())
+	var last: int = life.LC.season_of(maxi(0, int(c.next) - life.LC.DAY_TICKS))
+	var food: int = int(c.prod) * 95 / int(CD.SEASON_FOOD_PCT[last])     # 95 = the four seasons' mean
+	var goods: int = int(c.gprod)
+	if food == 0 and goods == 0 and c.alive:
+		food = int(c.need)
+		goods = int(c.gneed)
+	return {"name": String(civs[id].name), "alive": bool(c.alive), "tech": int(c.tech), "pop": int(life.pop_of(id)),
+		"stab": int(c.stab), "wealth": int(c.wealth), "need": int(c.need), "food_out": food, "goods_out": goods,
+		"food_price": int(life.price_of(c, life.FOOD, season)), "goods_price": int(life.price_of(c, life.GOODS, season))}
+
 func news(n: int = 10) -> Array:
 	var out: Array = []
 	if life == null:

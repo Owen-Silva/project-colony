@@ -16,6 +16,8 @@ const NAME_LEN_MIN := 4
 const NAME_LEN_MAX := 12
 const NAME_TRIES := 16
 const FALLBACK_NAME := "Marek"
+const CIV_SALT := 7001             # hash salt of the civilisations' currencies
+const CIV_TRIES := 64
 
 var cur_name := ""
 var cur_symbol := ""
@@ -47,6 +49,28 @@ func _build(seed: int, attempt: int) -> String:
 		w += String(VOWELS[F.hash3(seed, k0 + 2 + 2 * i, DE.NS_CURRENCY) % VOWELS.size()])
 	w += String(CODAS[F.hash3(seed, k0 + 15, DE.NS_CURRENCY) % CODAS.size()])
 	return w.substr(0, 1).to_upper() + w.substr(1)
+
+## An AI civilisation's money, [name, symbol]: a pure function of the WORLD seed and the civ id, so every player reads
+## the same names in whatever order they meet. `ids` = every civ id of the world, ascending: names are handed out in
+## that order and none repeats an earlier one or the player's own. [] = no such civ.
+func civ_money(p_seed: int, ids: Array, cid: int) -> Array:
+	var used := {cur_name.to_lower(): true}
+	var used_sym := {cur_symbol: true}
+	for id in ids:
+		var s2 := F.hash3(p_seed, CIV_SALT + int(id), DE.NS_CURRENCY)
+		var nm := ""
+		var sm := ""
+		for attempt in CIV_TRIES:
+			nm = _build(s2, attempt)
+			sm = _symbol(nm)
+			if nm.length() >= NAME_LEN_MIN and nm.length() <= NAME_LEN_MAX and not used.has(nm.to_lower()) \
+					and not used_sym.has(sm):
+				break
+		used[nm.to_lower()] = true
+		used_sym[sm] = true
+		if int(id) == cid:
+			return [nm, sm]
+	return []
 
 ## First letter + the next two consonants (then any letters) of the name, upper case: "Darimon" -> "DRM".
 static func _symbol(n: String) -> String:

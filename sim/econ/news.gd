@@ -14,6 +14,7 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const Defs = preload("res://sim/defs.gd")
 const Firms = preload("res://sim/econ/firms.gd")
 const Growth = preload("res://sim/levels_growth.gd")
+const CivMoney = preload("res://sim/econ/civ_money.gd")
 
 # --- tunables (move to defs_econ)
 const HEADLINE_WINDOW_H := 72        # headlines rank by importance among the last 3 days, then by recency
@@ -271,6 +272,14 @@ func text_of(rec: Dictionary) -> String:
 			t = ("%s closed its doors for now: %s." if b == 1 else "%s reopened: %s.") % [_firm(s), c]
 		DE.NewsKind.FIRM_DISTRESS:
 			t = "%s is in trouble: %s in the red, %s of loans; %s." % [_firm(s), _money(absi(a)), _money(b), c]
+		DE.NewsKind.FIRM_BANKRUPT when s >= CivMoney.BASE:
+			t = "%s has fallen. Its %s on our exchange %s gone and the shares are worth nothing%s." % [_abroad(s, "owner"),
+				"company" if a == 1 else "%d companies" % a, "is" if a == 1 else "are",
+				" (the state held %d)" % b if b > 0 else ""]
+		DE.NewsKind.LISTING when s >= CivMoney.BASE:
+			t = "%s of %s joined our exchange." % [_firm(s), _abroad(s, "owner")] if b > 0 else \
+				"We now trade the money of %s, the %s, and shares of %s." % [_abroad(s, "owner"), _abroad(s, "money"),
+				"one of its companies" if a == 1 else "%d of its companies" % a]
 		DE.NewsKind.FIRM_BANKRUPT:
 			t = "%s went bankrupt: %s; %d jobs lost." % [_firm(s), c, b]
 		DE.NewsKind.HIRE:
@@ -482,8 +491,19 @@ static func _cls_as(c: int, n: int) -> String:
 		return w
 	return ("an " if "aeiou".contains(w.left(1)) else "a ") + w
 
+## A company abroad: its civilisation ("owner") or that civilisation's currency ("money").
+func _abroad(fid: int, what: String) -> String:
+	var e = econ()
+	var row: Dictionary = e.exchange.foreign_row(fid) if e != null else {}
+	if what == "owner":
+		return String(row.get("owner", "A civilization"))
+	var k: int = e.fx.ids.find(String(row.get("cur", ""))) if e != null else -1
+	return String(e.fx.names[k]) if k >= 0 else "money"
+
 func _firm(fid: int) -> String:
 	var e = econ()
+	if e != null and fid >= CivMoney.BASE:
+		return String(e.exchange.foreign_row(fid).get("name", "A company abroad"))
 	return String(e.firms.name_of(fid)) if e != null and fid >= 0 else "A company"
 
 func _sector(si: int) -> String:
