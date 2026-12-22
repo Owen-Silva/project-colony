@@ -105,5 +105,11 @@ done
 if [ -n "$CUT" ]; then
 	THREADS=4 bash tools/trailer/cut.sh $OUT $OUT/captions $OUT/cut.mp4 || BAD=1
 	look_sheet $OUT/cut.mp4 $OUT/look/cut_%d.jpg 9 2>/dev/null || true
+	mkdir -p $OUT/frames                                      # 12 evenly spread frames, for the page the cuts are shown on
+	D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 $OUT/cut.mp4)
+	for k in 01 02 03 04 05 06 07 08 09 10 11 12; do
+		ffmpeg -nostdin -loglevel error -y -ss "$(awk -v d="$D" -v k="$k" 'BEGIN{printf "%.3f", d * (k - 0.5) / 12}')" -i $OUT/cut.mp4 -frames:v 1 -vf "scale=960:-2:flags=lanczos" -q:v 2 $OUT/frames/$k.jpg
+	done
+	echo "TRAILER: cut.mp4 seconds=$D sound $(ffmpeg -nostdin -i $OUT/cut.mp4 -af volumedetect -vn -f null - 2>&1 | grep -oE "(mean|max)_volume: [-0-9.]+ dB" | tr '\n' ' ') frames=$(ls $OUT/frames | wc -l)"
 fi
 [ "$BAD" = 0 ] && echo "TRAILER OK" || { echo "TRAILER BAD"; exit 1; }
