@@ -75,6 +75,8 @@ const BAR_OWN := Color(0.42, 0.86, 0.36)
 const BAR_LOW := Color(0.98, 0.78, 0.22)
 const BAR_FOE := Color(0.95, 0.22, 0.16)
 const RAID_RED := Color(0.96, 0.20, 0.14)
+const CUE_FS := 17                                # the words beside the arrow at the screen edge: read at a glance
+const CUE_TEXT := Color(1.0, 0.72, 0.62)          # RAID_RED is too dark for words over grass
 const ARROW_COL := Color(0.30, 0.20, 0.12)
 const TRACER := Color(1.0, 0.92, 0.55)
 const ZAP_COL := Color(0.62, 0.86, 1.0)
@@ -2292,18 +2294,19 @@ func _cue(wx: float, wy: float, tx: int, ty: int, mine: bool, seen: bool, label:
 		draw_set_transform(ep, ang2, Vector2(_upp, _upp) * (1.3 + 0.25 * pulse2))
 		draw_colored_polygon(_tri, RAID_RED)
 		draw_set_transform(Vector2.ZERO)
-		var lab := ep - d.normalized() * 26.0 * _upp
-		if width > 80.0 and _font != null:       # a long name stays on the screen beside a left / right arrow
-			var tw := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x * 0.5 * _upp
-			lab.x = clampf(lab.x, c0.x - half.x + tw + 34.0 * _upp, c0.x + half.x - tw - 34.0 * _upp)
-		_label(lab + Vector2(0, 4.0 * _upp), label, RAID_RED, _upp, width)
+		if _font != null:       # on the inner side of the arrow, clear of it, and always whole on the screen
+			var tw := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, CUE_FS).x * 0.5
+			var dn := d.normalized()
+			var lab := ep - dn * (26.0 + absf(dn.x) * tw + absf(dn.y) * 6.0) * _upp
+			lab.x = clampf(lab.x, c0.x - half.x + (tw + 8.0) * _upp, c0.x + half.x - (tw + 8.0) * _upp)
+			_label(lab + Vector2(0, 6.0 * _upp), label, CUE_TEXT, _upp, width * CUE_FS / 11.0, CUE_FS)
 
-func _label(p: Vector2, text: String, col: Color, sc: float, w: float = 80.0) -> void:
+func _label(p: Vector2, text: String, col: Color, sc: float, w: float = 80.0, fs: int = 11) -> void:
 	if _font == null or text == "":
 		return
 	draw_set_transform(p, 0.0, Vector2(sc, sc))
-	draw_string_outline(_font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_CENTER, w, 11, 4, Color(0.06, 0.03, 0.04, 0.9))
-	draw_string(_font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_CENTER, w, 11, col)
+	draw_string_outline(_font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_CENTER, w, fs, 4 + (fs - 11) / 3, Color(0.06, 0.03, 0.04, 0.9))
+	draw_string(_font, Vector2(-w * 0.5, 0), text, HORIZONTAL_ALIGNMENT_CENTER, w, fs, col)
 	draw_set_transform(Vector2.ZERO)
 
 func _draw_spark(p: Vector2, age: float, col: Color, size: float) -> void:

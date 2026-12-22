@@ -97,10 +97,11 @@ func _hero_to(x: int, y: int, off := 0) -> void:
 		for oy in range(-r, r + 1):
 			for ox in range(-r, r + 1):
 				if maxi(absi(ox), absi(oy)) == r and y + oy > 2 and y + oy < Defs.WORLD_H - 2 and c.world.passable(posmod(x + ox, Defs.WORLD_W), y + oy):
-					var h = s.players[int(main.me)].hero
-					h.x = posmod(x + ox, Defs.WORLD_W) * AD.SUB + AD.SUB / 2
-					h.y = (y + oy) * AD.SUB + AD.SUB / 2
-					h.hp = maxi(h.hp, 100)
+					s.hero_x = posmod(x + ox, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2   # the acting hero lives on the sim
+					s.hero_y = (y + oy) * Defs.SUB + Defs.SUB / 2
+					s.prev_x = s.hero_x
+					s.prev_y = s.hero_y
+					s.players[int(main.me)].explore.reveal_now(s)
 					print("WARVIEW hero at %d,%d for %d,%d" % [posmod(x + ox, Defs.WORLD_W), y + oy, x, y])
 					return
 
@@ -159,13 +160,16 @@ func _run() -> void:
 		quit(3)
 		return
 	s.players[0].trade.meet(s, cid, "explored")
-	for i in Defs.RES_COUNT:
-		s.colony.stock[i] = maxi(int(s.colony.stock[i]), 400)
+	for i in Defs.RES_COUNT:                      # something to take, but no STORAGE FULL banner over the picture
+		s.colony.stock[i] = maxi(4, s.colony.capacity() * 5 / 10 / Defs.RES_COUNT)
+	s.difficulty = Defs.Difficulty.HARD           # the biggest host (60) is what the pictures and the cost are about
 	s.tick = Raids.PROTECTION_TICKS + 5 * DAY
 	s.civs.advance_to(s.tick, s.colony)
 	s.raids.set_colony(0, s.colony.home.x, s.colony.home.y, 100, 0, 0, false)
 	s.raids._next_event = 1 << 50
 	TW._rich(s, cid)
+	s.civs.life.civ[cid].ad = 2500000
+	s.civs.life.civ[cid].tech = maxi(s.civs.life.civ[cid].tech, 2)
 	print("WARVIEW civ %d '%s' of seed %d, home %s, unlocked %s" % [cid, s.players[0].trade.civ_name(s, cid), s.seed, s.colony.home,
 		main.menus.is_unlocked(main.menus.slot_of("army"))])
 	TW._anger(s, cid)
