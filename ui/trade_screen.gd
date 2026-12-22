@@ -442,8 +442,9 @@ func _build_civ_cards(ids: Array) -> void:
 		v.add_child(top)
 		var nm := _label(top, "", HEADING)
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nm.clip_text = true
+		nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART      # a long name takes a second line, never cut
 		var tag := _label(top, "", DIM)
+		tag.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		var mood := _wrap(v, "")
 		var where := _wrap(v, "", DIM)
 		var prices := _wrap(v, "")
