@@ -57,6 +57,10 @@ func _settle(m, more: Array = []) -> void:
 		m.hud_colony._place_panel()
 		m.hud._place_toast()
 
+## Fills the colony's storage, so the STORAGE FULL banner stands under the resource box.
+static func _fill(c) -> void:
+	c.stock[Defs.Res.WOOD] += c.capacity() + 50
+
 static func _inside(r: Rect2, vp: Vector2i) -> bool:
 	return r.has_area() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(r)
 
@@ -135,6 +139,30 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 				plain = m.hud_survival.card_rect().size.y
 			else:
 				t.check(m.hud_survival.card_rect().size.y > plain, "%s: the storm warning makes the card taller" % vp)
+		# the storage is full too: the desk covers the banner whole or leaves it whole, short news stands off the desk
+		_fill(m.sim.colony)
+		for storm in [false, true]:
+			m.sim.storm_t = 0
+			m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if storm else Defs.STORM_WARN * 4)
+			for msg in [SHORT, LONG]:
+				m.hud.toast(msg)
+				_settle(m, [desk.root])
+				desk._process(0.016)
+				_sort(desk.root)
+				m.hud._place_toast()
+				var tag := "%s full, storm %s, %s news" % [vp, storm, "short" if msg == SHORT else "long"]
+				var bn: Rect2 = m.hud_survival.banner_rect()
+				var dr: Rect2 = desk.panel.get_global_rect()
+				var tr: Rect2 = m.hud.toast_box.get_global_rect()
+				print("SAY ui-left desk %s: desk %s card %s banner %s news %s over %s" % [tag, dr, m.hud_survival.card_rect(), bn, tr, m.hud.toast_over])
+				t.check(bn.has_area() and _inside(dr, vp), "%s: the banner is up %s, desk %s" % [tag, bn, dr])
+				t.check(dr.encloses(bn) or not dr.intersects(bn), "%s: the desk %s cuts the banner %s" % [tag, dr, bn])
+				t.check(not dr.intersects(m.hud_survival.card_rect()), "%s: the desk %s and the clock card" % [tag, dr])
+				t.check(_inside(tr, vp) and not tr.intersects(m.hud_survival.card_rect()), "%s: the news %s and the clock card" % [tag, tr])
+				if msg == SHORT:
+					t.check(not m.hud.toast_over and not tr.intersects(dr) and not tr.intersects(bn), "%s: short news %s covers nothing (desk %s, banner %s)" % [tag, tr, dr, bn])
+				else:
+					t.check(dr.encloses(tr) or not dr.intersects(tr), "%s: the news %s is half behind the desk %s" % [tag, tr, dr])
 		desk.close()
 		m.hud.toast(SHORT)
 		_settle(m)
@@ -147,7 +175,8 @@ static func _layer(n: Node) -> int:
 		n = n.get_parent()
 	return (n as CanvasLayer).layer if n != null else 0
 
-## The M map with a squad and a building panel open: the ARMY panel stands beside the building panel, not under it.
+## The M map with a squad and a building panel open: the ARMY panel stands under the building panel when it fits there,
+## else beside it, and never on the resource box, the STORAGE FULL banner or the map's key card.
 func scene_test_ui_left_army_panel_beside_building_panel(t) -> void:
 	for vp: Vector2i in SIZES:
 		var rig: Array = MC.new()._rig(t, 2)
@@ -163,20 +192,38 @@ func scene_test_ui_left_army_panel_beside_building_panel(t) -> void:
 		t.check(amp.visible and alone.has_area(), "%s: the ARMY panel is up" % vp)
 		t.check(absf(alone.end.x - (vp.x - 6.0 * GameTheme.ui_scale)) <= 1.0, "%s: alone it stands at the right edge %s" % [vp, alone])
 		var b: Dictionary = MC._barracks(rig)
-		m.hud_colony.show_building(rig[1], int(b.id))
-		_settle(m)
-		m.hud_colony.show_building(rig[1], int(b.id))
-		m.hud_colony._place_panel()
-		amp.refresh()
-		var bp: Rect2 = m.hud_colony.panel.get_global_rect()
-		var ar := Rect2(amp.global_position, amp.size)
-		print("SAY ui-left army %s: building panel %s army alone %s beside %s" % [vp, bp, alone, ar])
-		t.check(m.hud_colony.panel.visible and bp.has_area(), "%s: the building panel is open" % vp)
-		t.check(alone.intersects(bp), "%s: they want the same place" % vp)
-		t.check(not ar.intersects(bp) and _inside(ar, vp), "%s: ARMY %s and the building panel %s" % [vp, ar, bp])
-		# a click still lands on the row it shows: every hit box is inside the moved panel
-		for h in amp._hits:
-			t.check(Rect2(Vector2.ZERO, amp.size).grow(1).encloses(h[0]), "%s: hit box %s outside the panel" % [vp, h])
+		var box: Control = m.hud_colony.panel
+		var least := box.custom_minimum_size
+		for full in [false, true]:
+			if full:
+				_fill(rig[1].colony)
+			for tall in [false, true]:   # tall: a building panel that leaves no room under it
+				box.custom_minimum_size = Vector2(least.x, vp.y * 0.72) if tall else least
+				m.hud_colony.show_building(rig[1], int(b.id))
+				_settle(m)
+				m.hud_colony.show_building(rig[1], int(b.id))
+				m.hud_colony._place_panel()
+				amp.refresh()
+				var tag := "%s full %s tall %s" % [vp, full, tall]
+				var bp: Rect2 = box.get_global_rect()
+				var ar := Rect2(amp.global_position, amp.size)
+				var res: Rect2 = m.hud_colony.top_rect()
+				var bn: Rect2 = m.hud_survival.banner_rect()
+				var keys = m.map_view.find_child("MapKeys", true, false)
+				print("SAY ui-left army %s: building %s alone %s now %s resources %s banner %s" % [tag, bp, alone, ar, res, bn])
+				t.check(box.visible and bp.has_area(), "%s: the building panel is open" % tag)
+				t.check(alone.intersects(bp), "%s: they want the same place" % tag)
+				t.check(not ar.intersects(bp) and _inside(ar, vp), "%s: ARMY %s and the building panel %s" % [tag, ar, bp])
+				t.check(res.has_area() and not ar.intersects(res), "%s: ARMY %s and the resource box %s" % [tag, ar, res])
+				t.check(bn.has_area() == full and not ar.intersects(bn), "%s: ARMY %s and the banner %s" % [tag, ar, bn])
+				if keys is Control and keys.is_visible_in_tree():
+					t.check(not ar.intersects(keys.get_global_rect()), "%s: ARMY %s and the key card %s" % [tag, ar, keys.get_global_rect()])
+				if tall:
+					t.check(ar.end.x <= bp.position.x, "%s: no room below: ARMY %s stands left of %s" % [tag, ar, bp])
+				# a click still lands on the row it shows: every hit box is inside the moved panel
+				for h in amp._hits:
+					t.check(Rect2(Vector2.ZERO, amp.size).grow(1).encloses(h[0]), "%s: hit box %s outside the panel" % [tag, h])
+		box.custom_minimum_size = least
 		m.hud_colony.panel.visible = false
 		_settle(m)
 		m.hud_colony.panel.visible = false

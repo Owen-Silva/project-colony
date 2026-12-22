@@ -70,6 +70,12 @@ func storm(on: bool) -> void:
 	s.storm_t = 0
 	s.storm_next = s.tick + (Defs.STORM_WARN / 2 if on else Defs.STORM_WARN * 4)
 
+## Fills the storage; returns the wood there was.
+func fill() -> int:
+	var had: int = s.colony.stock[Defs.Res.WOOD]
+	s.colony.stock[Defs.Res.WOOD] += s.colony.capacity() + 50
+	return had
+
 func _run() -> void:
 	qa = QaLib.new(self, out)
 	qa.main = main
@@ -147,6 +153,16 @@ func step_desk() -> void:
 			on_screen("desk, %s" % nm, dr)
 			await shot("desk_%s" % nm)
 	storm(false)
+	var had: int = fill()
+	for msg in ["3 buildings finished", NEWS]:
+		main.hud.toast(msg)
+		await qa.wait(0.4)
+		await qa.frames(4)
+		var dr: Rect2 = desk.panel.get_global_rect()
+		var bn: Rect2 = main.hud_survival.banner_rect()
+		ok("the desk covers the storage banner whole or not at all", bn.has_area() and (dr.encloses(bn) or not dr.intersects(bn)), "%s, desk %s" % [bn, dr])
+		await shot("desk_full%s" % ("_long" if msg == NEWS else "_short"))
+	s.colony.stock[Defs.Res.WOOD] = had
 	await qa.tap(KEY_ESCAPE)
 	await settle()
 
@@ -171,7 +187,15 @@ func step_map() -> void:
 	if ok("a click on the barracks opens its panel", main.hud_colony.panel.is_visible_in_tree(), main.selected_id):
 		ok("ARMY panel is up", amp.is_visible_in_tree(), ar)
 		apart("ARMY panel and building panel", ar, bp)
+		apart("ARMY panel and resource box", ar, main.hud_colony.top_rect())
 	await shot("map_army_and_building")
+	var had: int = fill()
+	await settle()
+	ar = Rect2(amp.global_position, amp.size)
+	apart("ARMY panel and the storage banner", ar, main.hud_survival.banner_rect())
+	apart("ARMY panel and building panel, storage full", ar, main.hud_colony.panel.get_global_rect())
+	await shot("map_army_and_building_full")
+	c.stock[Defs.Res.WOOD] = had
 	main.deselect()
 	main.mouse_override = Vector2(4, 4)
 	await qa.tap(KEY_M)
