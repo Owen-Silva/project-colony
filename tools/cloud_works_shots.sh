@@ -18,6 +18,10 @@ if [ -n "${BASE:-}" ]; then
 fi
 for t in ${ONLY:-}; do
 	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY="$t" timeout --signal=KILL 12m "$G" --headless --path . -s tests/run_tests.gd 2>&1 \
-		| grep -aE "summary: |^WORKS |FAIL|SCRIPT ERROR|Parse Error" | head -40 | sed "s/^/[$t] /"
+		| grep -aE -A3 "[0-9]+ passed, [0-9]+ failed|script errors|^WORKS |FAIL|SCRIPT ERROR|Parse Error" | head -140 | sed "s/^/[$t] /"
+done
+for t in ${ONLY_BASE:-}; do          # the same test file on BASE's code: is a failure older than this lane?
+	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY="$t" timeout --signal=KILL 12m "$G" --headless --path /tmp/works_base -s tests/run_tests.gd 2>&1 \
+		| grep -aE -A3 "[0-9]+ passed, [0-9]+ failed|script errors|FAIL|SCRIPT ERROR|Parse Error" | head -40 | sed "s/^/[before $t] /"
 done
 echo "WORKS SHOTS done"
