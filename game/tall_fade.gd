@@ -2,10 +2,12 @@ extends Node2D
 ## LV-E (v0.2.4 building levels): tall buildings never hide what matters (research section 6). A level sprite is
 ## "tall" when its art rises more than TALL px above its lot's back edge (game/art/levels_atlas.gd `tall`).
 ##
-## Fade: a tall building with a fade point behind it (the hero, the 8 colonists nearest the screen centre at >= 1x,
-## the cursor's tile, the placement ghost, the area being dragged, and `extra`) turns see-through in an oval around
-## that point (game/art/tall_fade.gdshader). Only fading buildings carry a material: STEPS shared ShaderMaterials,
-## one per fade amount, eased over EASE s by swapping the material, so every other sprite keeps batching.
+## Fade: a tall building with a fade point behind it (the hero, the cursor's tile, the
+## placement ghost, the area being dragged, `extra`, and at >= 1x the `people` colonists nearest the screen centre that
+## a tower hides) turns see-through in an oval around that point (game/art/tall_fade.gdshader). The shader takes
+## MAX_PTS points, so people go last and only into the free places: a crowd never costs the cursor, the ghost or a
+## selection its hole (towers-t3). Only fading buildings carry a material: STEPS shared ShaderMaterials, one per fade
+## amount, eased over EASE s by swapping the material, so every other sprite keeps batching.
 ## Cut-away: every tall building is drawn cut down to TALL px above its lot's back edge, with a lid on the cut, so
 ## the streets between towers show. It is on by itself while a building is being placed or an area dragged. The
 ## manual toggle is toggle_cut() / set_cut(on): command mode's U key and its "Cut-away U" button
@@ -21,12 +23,15 @@ const STEPS := 4
 const EASE := 0.15            # s from clear to fully faded
 const MAX_PTS := 16
 const TALL := 48              # art px above the lot's back edge; taller = tall (fades, is cut)
-const PEOPLE := 8             # colonists nearest the screen centre that fade towers (>= 1x zoom)
+const PEOPLE := 8             # hidden colonists nearest the screen centre that fade towers (>= 1x zoom)
+const PEOPLE_LOOK := 48       # colonists nearest the centre looked at for that (bounds the frame's work in a crowd)
 const PEOPLE_RANGE := 420.0   # px from the screen centre
 const LID := 8                # lid depth px (the cut's top face)
 
 var mats: Array = []          # STEPS ShaderMaterials, amount (i + 1) / STEPS
 var extra: Array = []         # more fade points (canvas px Vector4: centre x, foot y, radius x, radius y), e.g. selection
+var stand_ins: Array = []     # more people-sized points, only from the bench (game/main.gd rewrites extra every frame)
+var people := PEOPLE          # colonists that may take a fade point (the bench tries others)
 var enabled := true           # false: no fade, no cut (before/after shots)
 var cut_on := false           # the cut-away view, toggled by hand
 var cut_auto := false         # on by itself while placing / dragging an area
@@ -35,6 +40,7 @@ var fading := 0               # tall buildings with a material this frame (tests
 var cut_count := 0            # tall buildings drawn cut (tests, bench)
 var _f := {}                  # building id -> fade amount 0..1
 var _last := PackedVector4Array()
+var _lids := {}               # "sprite@cut row" -> Vector2i(first, last solid px there): a town of towers cuts without a pixel scan each
 
 func _init() -> void:
 	for i in STEPS:
@@ -61,10 +67,12 @@ func set_cut(on: bool) -> void:
 	cut_on = on
 
 
+## The running game (game/main.gd), null in tests that only have a view.
+func main_scene():
+	return get_tree().current_scene if is_inside_tree() else null
+
 func _command():
-	if not is_inside_tree():
-		return null
-	var m = get_tree().current_scene
+	var m = main_scene()
 	return m.command if m != null and "command" in m else null
 
 ## Once a frame (game/levels_view.gd end()): lv = the view's TALL level entries (id -> entry; e.box = the sprite round
@@ -78,7 +86,7 @@ func update(delta: float, lv: Dictionary, view) -> void:
 		cut_count = 0
 		return
 	if not cut and enabled:
-		_gather(view, cmd)
+		_gather(view, cmd, lv)
 	else:
 		pts.resize(0)
 	_push()
@@ -126,31 +134,14 @@ func update(delta: float, lv: Dictionary, view) -> void:
 		if m != null:
 			fading += 1
 
-## The fade points this frame (canvas px): hero, colonists near the screen centre, cursor tile, ghost, area, extra.
-func _gather(view, cmd) -> void:
+## The fade points this frame (canvas px): hero, cursor tile, ghost, area, extra, then hidden colonists in what is left.
+func _gather(view, cmd, lv: Dictionary) -> void:
 	var out: Array = []
 	var h: Node2D = view.hero_node
 	if h != null and h.visible and h.is_inside_tree():
 		out.append(Vector4(h.global_position.x, h.global_position.y, 11.0, 15.0))
 	var vp := get_viewport()
 	if vp != null:
-		var inv := get_canvas_transform().affine_inverse()
-		var cc: Vector2 = inv * (vp.get_visible_rect().size * 0.5)
-		if float(view.zoom) >= 1.0:
-			var near: Array = []
-			var r2 := PEOPLE_RANGE * PEOPLE_RANGE
-			for id in view._ags:
-				var n: Node2D = view._ags[id].n
-				if n == null or not n.visible:
-					continue
-				var d := n.global_position.distance_squared_to(cc)
-				if d < r2:
-					near.append([d, n.global_position])
-			if near.size() > PEOPLE:
-				near.sort_custom(func(a, b): return a[0] < b[0])
-				near.resize(PEOPLE)
-			for e in near:
-				out.append(Vector4(e[1].x, e[1].y, 10.0, 13.0))
 		var mp := get_global_mouse_position()
 		if vp.get_visible_rect().has_point(vp.get_mouse_position()):
 			var lp: Vector2 = view.to_local(mp)
@@ -172,10 +163,50 @@ func _gather(view, cmd) -> void:
 		out.append(Vector4(p0.x + sz.x * 0.5, p0.y + sz.y, sz.x * 0.5, sz.y * 0.5))
 	for p in extra:
 		out.append(p)
+	for p in stand_ins:
+		out.append(p)
+	if vp != null and float(view.zoom) >= 1.0:
+		_people(view, lv, get_canvas_transform().affine_inverse() * (vp.get_visible_rect().size * 0.5), out)
 	pts.resize(mini(out.size(), MAX_PTS))
 	for i in pts.size():
 		var v: Vector4 = out[i]
 		pts[i] = Vector4(roundf(v.x), roundf(v.y), v.z, v.w)
+
+## Colonists a tower hides, nearest the screen centre cc first, at most `people` and only while places are left. One in
+## the open takes none: the next hidden one gets it.
+func _people(view, lv: Dictionary, cc: Vector2, out: Array) -> void:
+	var room := mini(people, MAX_PTS - out.size())
+	if room <= 0:
+		return
+	var span := Rect2(cc, Vector2.ZERO).grow(PEOPLE_RANGE)
+	var boxes: Array[Rect2] = []
+	for id in lv:
+		var gb: Rect2 = lv[id].gbox
+		if gb.intersects(span):
+			boxes.append(gb)
+	if boxes.is_empty():
+		return
+	var near: Array = []
+	var r2 := PEOPLE_RANGE * PEOPLE_RANGE
+	for id in view._ags:
+		var n: Node2D = view._ags[id].n
+		if n == null or not n.visible:
+			continue
+		var p := n.global_position
+		var d := p.distance_squared_to(cc)
+		if d < r2:
+			near.append([d, p])
+	near.sort()
+	for i in mini(near.size(), PEOPLE_LOOK):
+		var p: Vector2 = near[i][1]
+		var body := Rect2(p.x - 10.0, p.y - 26.0, 20.0, 26.0)
+		for gb in boxes:
+			if body.intersects(gb) and p.y < gb.end.y - 3.0:   # the sprite ends 2 px under its foot
+				out.append(Vector4(p.x, p.y, 10.0, 13.0))
+				room -= 1
+				break
+		if room <= 0:
+			return
 
 func _push() -> void:
 	if pts == _last:
@@ -215,13 +246,17 @@ func _cut(view, e: Dictionary, s: Sprite2D, cut: bool) -> void:
 	s.region_enabled = true
 	s.region_rect = Rect2(0, top, im.get_width(), im.get_height() - top)
 	s.offset = Vector2(-o.x, -o.y + top)
-	var x0 := -1
-	var x1 := -1
-	for x in im.get_width():
-		if im.get_pixel(x, top).a > 0.5:
-			if x0 < 0:
-				x0 = x
-			x1 = x
+	var ck := "%s@%d" % [key, top]
+	if not _lids.has(ck):
+		var span := Vector2i(-1, -1)
+		for x in im.get_width():
+			if im.get_pixel(x, top).a > 0.5:
+				if span.x < 0:
+					span.x = x
+				span.y = x
+		_lids[ck] = span
+	var x0: int = _lids[ck].x
+	var x1: int = _lids[ck].y
 	if x0 >= 0:
 		var lid := Lid.new()
 		lid.name = "Lid"

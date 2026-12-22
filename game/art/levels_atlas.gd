@@ -34,6 +34,7 @@ var failed := {}              # names with no image (never asked again)
 var adopted := 0              # sprites adopted so far (tests, bench)
 var ms := {"draw": 0.0, "pack": 0.0, "adopt": 0.0, "rebase": 0.0}
 var _want := {}               # name -> true: asked for, not in the atlas yet
+var near := {}                # name -> px from the screen (0 = on it): when more wait than one job takes, nearest go first
 var _drawn := {}              # name -> Image drawn by a job whose pack went stale (re-packed without redrawing)
 var _imgs := {}               # adopted name -> Image
 var _band := {}               # adopted name -> Rect2i relative to the band top
@@ -72,12 +73,28 @@ static func wanted(fam: String, l: int, kind: String) -> String:
 func is_ready(name: String) -> bool:
 	return art.has(name)
 
+## Not one the worker is drawing now: asked for again meanwhile, it would be drawn and packed twice.
 func request(name: String) -> void:
-	if not art.has(name) and not failed.has(name):
+	if not art.has(name) and not failed.has(name) and not _job.get("names", []).has(name):
 		_want[name] = true
 
 func busy() -> bool:
 	return _task >= 0 or not _want.is_empty()
+
+## More sprites wait than the next job takes: who goes first matters (game/levels_view.gd begin() fills `near`).
+func crowded() -> bool:
+	return _want.size() > BATCH and (_task < 0 or WorkerThreadPool.is_task_completed(_task))
+
+## The next job's sprites: nearest the screen first (names not in `near` last), then by name.
+func next_names() -> Array:
+	var names: Array = _want.keys()
+	names.sort()
+	if names.size() > BATCH and not near.is_empty():
+		names.sort_custom(func(a, b):
+			var da: float = near.get(a, INF)
+			var db: float = near.get(b, INF)
+			return da < db if da != db else a < b)
+	return names.slice(0, BATCH)
 
 ## Main thread, once a frame: adopt a finished job, start the next one. Never blocks on an unfinished task.
 func pump() -> void:
@@ -87,9 +104,7 @@ func pump() -> void:
 		_finish()
 	if _want.is_empty() or _stripped != null:
 		return
-	var names: Array = _want.keys()
-	names.sort()
-	names = names.slice(0, BATCH)
+	var names := next_names()
 	for n in names:
 		_want.erase(n)
 	_job = _plan_job(names)
