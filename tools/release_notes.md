@@ -1,25 +1,22 @@
-**New in v0.2.9: a livelier world and cleaner screens**
+**New in v0.2.10: you can now research the navy and air force**
 
-**Get v0.2.9**
-- **On v0.2.5 to v0.2.8: press Update in the game.** It downloads and installs v0.2.9 and keeps your saves.
-- **On v0.2.4 or older: download v0.2.9 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions can't update themselves; from v0.2.5 on, the game does.
-- **Your saves carry over.** Everyone needs v0.2.9 to play together: v0.2.8 and v0.2.9 can't join each other's worlds.
+**Get v0.2.10**
+- **On v0.2.5 to v0.2.9: press Update in the game.** It downloads and installs v0.2.10 and keeps your saves.
+- **On v0.2.4 or older: download v0.2.10 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions can't update themselves; from v0.2.5 on, the game does.
+- **Your saves carry over.** Everyone needs v0.2.10 to play together: v0.2.9 and v0.2.10 can't join each other's worlds.
 
-**The world comes alive**
-- **Dawn mist.** From the last minute of the night until mid-morning, mist lies over water, shores and low open ground. It sits under the town, so roofs, trees and cranes rise out of it. There's none in a storm, and none over land you haven't explored yet.
-- **Birds.** By day, small V flocks of gulls cross the sky with their shadows on the ground below. They stay grounded at night and in heavy weather (downpours, blizzards, sandstorms, ashfall and grass fires).
-- **Campfire smoke.** Smoke rises from your campfires and widens as it climbs. It starts clear of the flame and fades in, so the fire and its sparks stay bright.
+**What was wrong**
+- In v0.2.8 and v0.2.9 the Research screen left out its three newest topics: **Naval yards**, **Heavy shipbuilding** and **Radar and AA**. You couldn't research them, so you couldn't get warships, warplanes, coastal guns, AA guns or radar posts in a normal world.
 
-**Menus and screens**
-- **The Army screen's Recruit tab fits without a scroll bar** (1280x720 up to 2560x1440): a class's kit sits on its heading line, the training time on the Training heading, and trainees line up five to a row. The unit icons are bigger, with more room between rows and buttons, and the grey text is darker and easier to read.
-- **Nothing covers an open panel.** The night Sleep (Z) card waits while a full screen such as the Army screen is open. A colonist's thought card steps aside from open panels and the bars along the edges. The "Board at Dock 1" box stands beside the open Dock panel instead of on it, and the Dock panel's "Locked: ..." line no longer runs over the line below.
-- **Build menu:** the building cards keep a gap from the list's scroll bar, and their text fits.
-- **Sheltered line:** the red "Sheltered ..." warning keeps to two lines (the count first); hover it for the whole text.
-- **Overview:** the GDP chart only plots full-year figures, so it never shows a number while the GDP tile still says Not yet.
-- **Easier to read:** darker grey lines on the People screen, and the COMMAND card's title always in the dark title ink.
-- **Menu bar tooltips** say in one short line what each screen does (for example, Army: "Recruit soldiers; squads, raids, defences and arms").
+**What works now**
+- All three topics have their card on the Research screen (**R**):
+  - **Naval yards** (after Boatbuilding, Steelmaking and Combustion): patrol boats, landing craft and the coastal gun.
+  - **Heavy shipbuilding** (after Naval yards, Seafaring and Explosives): destroyers.
+  - **Radar and AA** (after Aviation and Power): scout planes, fighters, bombers, air transports, the AA gun and the radar post.
+- Nothing else changed.
 
 **Earlier**
+- v0.2.9: dawn mist, gulls and campfire smoke, an Army screen Recruit tab that fits without a scroll bar, and cards that no longer cover open panels.
 - v0.2.8: a navy and an air force (warships, landing craft and warplanes, three new research topics, AA guns, coastal guns and radar), ship and plane parts on the Arms tab, and a fix for the Vehicle factory stalling on APCs.
 - v0.2.7: a fix for long games that slowed down sharply (a colonist stuck on an outpost it couldn't walk to).
 - v0.2.6: a "Loading world..." cover instead of plain grass while a world loads, and a new look for homes, town buildings, industry, outposts, ground, water, other civilizations and ports.
@@ -37,7 +34,7 @@
 - v0.1.5: sleep through the night (**Z**), an off-hand slot for the building you held before (**F**), delete waypoints plus a Home marker back to your landing site, your coordinates after researching **Surveying**, and smoother mornings with no stutter at dawn.
 - Music: calm songs play now and then while you build, with quiet gaps between them.
 
-**Project Colony v0.2.9, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
+**Project Colony v0.2.10, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
 
 **How to play on Windows**
 1. Download **ProjectColony-windows.zip** below and unzip it anywhere.
@@ -53,7 +50,7 @@
 
 This is an early build: expect bugs and missing features. Not meant for children under 13.
 
-Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.9-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.9-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
+Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.10-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.10-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
 
 **Music credits** (thank you!): 'Solace' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au; 'Meadow Thoughts' by écrivain (CC0, https://opengameart.org/content/meadow-thoughts); 'November Snow' by The Cynic Project (CC0, pixelsphere.org / cynicmusic.com); 'Underwater Theme' by Cleyton RX (CC0, https://opengameart.org/content/underwater-theme).
 
