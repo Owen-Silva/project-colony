@@ -103,9 +103,9 @@ const RAIN_HIT_BP := [0, 0, 0, 1500]
 const FOG_SIGHT_PCT := 60
 const FOG_HIT_BP := 500
 const SAND_SIGHT_PCT := 70
-## Snow (Hard): cold by day inside a SNOW system; winter or snow: colonist cold grace x70 %.
+## Snow (Hard): cold by day inside a SNOW system; winter or snow: colonist cold grace x85 %.
 const SNOW_COLD := [false, false, true]
-const GRACE_PCT := [100, 100, 70]               # [P, C, H] in winter or in snow
+const GRACE_PCT := [100, 100, 85]               # [P, C, H] in winter or in snow
 ## Gale (Hard): wind power, fire spread to the downwind neighbour.
 const GALE_ON := [false, false, true]
 const GALE_WIND_PCT := [100, 150, 150, 200]     # by level
