@@ -27,6 +27,7 @@ const CivicJobsArt = preload("res://game/art/recipes/civic_jobs.gd")   # lane v0
 const TBA = preload("res://game/art/transport_building_art.gd")   # v0.2.3 transport: port art per water side, flags, lights
 const HeroPredict = preload("res://game/hero_predict.gd")   # lane v021-mp-lag: MY hero drawn ahead of the input delay
 const Lockstep = preload("res://net/lockstep.gd")
+const Weather = preload("res://sim/weather.gd")
 const Tech = preload("res://sim/tech.gd")   # v023-art-civ: the town's homes + public buildings age with the era
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 wire: the ghost of a building held at a level
 const LevelsLadder = preload("res://game/art/levels_ladder.gd")
@@ -1084,9 +1085,13 @@ func _update_ambient(delta: float) -> void:
 		ambient.add_butterflies(Vector2(40, -30), 2)
 		ambient.add_butterflies(Vector2(-90, 50), 2)
 	ambient.position = (_amb_anchor - origin).round()
-	ambient.night = sim.is_night() or sim.storm_t > 0
-	ambient.day_frac = float(sim.day_time) / Defs.DAY_TICKS   # lane look-lk6: the dawn mist follows the clock
-	ambient.storm = sim.storm_t > 0
+	# The sun and the weather where the camera looks (sun and weather off: the shared clock and storm, as before).
+	var cam_tx := floori(cam_ux / TPX)
+	var stormy: bool = sim.storm_t > 0 or (sim.weather_on
+		and Weather.stormy(Weather.cell_at(sim, cam_tx, floori((hero_pos.y + origin.y) / TPX))))
+	ambient.night = sim.is_night_at(cam_tx) or stormy
+	ambient.day_frac = float(sim.local_time_at(cam_tx)) / Defs.DAY_TICKS   # lane look-lk6: the dawn mist follows the clock
+	ambient.storm = stormy
 	_amb_t -= delta
 	if _amb_t > 0.0:
 		return
