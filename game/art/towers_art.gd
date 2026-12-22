@@ -24,7 +24,7 @@ const VIOLET := [Color("#1f1a48"), Color("#35307c"), Color("#5148a8"), Color("#7
 const LIT = P.LIT
 const LIT_HI = P.LIT_HI
 
-const DRAWN := {"works": [6, 7], "farm": [6], "storage": [6], "power": [6, 7], "research": [6, 7], "ranch": [6, 7]}
+const DRAWN := {"works": [6, 7], "farm": [6], "storage": [6], "power": [6, 7], "research": [6, 7], "ranch": [6, 7], "mine": [6, 7]}
 
 static func drawn(fam: String, l: int) -> bool:
 	return (DRAWN.get(fam, []) as Array).has(l)
@@ -41,6 +41,8 @@ static func image(fam: String, l: int, kind: String, seed: int, acc: Array) -> I
 		"research_7": return _research7(seed)
 		"ranch_6": return _ranch6(seed)
 		"ranch_7": return _ranch7(seed)
+		"mine_6": return _mine6(seed)
+		"mine_7": return _mine7(seed)
 	return null
 
 # ---------- shared parts ----------
@@ -1108,4 +1110,140 @@ static func _ranch7(seed: int) -> Image:
 	_violet(im, 18, fb - 27 * 5 - 20, 68, 21, 11, 40, seed + 7, [])
 	for f in 5:
 		_pasture(im, 12 - f * 2, fb - 27 * (5 - f), 80 + f * 4, f, seed, CERAMIC, VIOLET)
+	return im
+
+# ---------- mine ----------
+
+## A headframe: two raked legs, cross bracing and the winding wheel(s) at the top.
+static func _winder(im: Image, cx: int, foot: int, top: int, spread: int, r: float, twin: bool, ramp: Array) -> void:
+	var t := B._lay(im)
+	Px.line(t, cx + 2, top, cx + spread + 14, foot, ramp[1], 4)         # the raking back leg
+	for sx: int in [-1, 1]:
+		Px.line(t, cx + sx * spread, foot, cx + sx * 7, top, ramp[4 if sx < 0 else 2], 4)
+		Px.line(t, cx + sx * spread + 2, foot, cx + sx * 7 + 2, top, ramp[2 if sx < 0 else 1], 2)
+	var n := (foot - top) / 18
+	for k in n:
+		var a := float(k) / float(n)
+		var b := float(k + 1) / float(n)
+		var ya := roundi(lerpf(float(top), float(foot), a))
+		var yb := roundi(lerpf(float(top), float(foot), b))
+		var ha := roundi(lerpf(7.0, float(spread), a))
+		var hb := roundi(lerpf(7.0, float(spread), b))
+		Px.line(t, cx - ha, ya, cx + hb, yb, ramp[2])
+		Px.line(t, cx + ha, ya, cx - hb, yb, ramp[2])
+		Px.rect(t, cx - hb, yb, hb * 2, 2, ramp[3])
+	B._box(t, cx - 12, top + int(r), 24, 4, ramp[4], ramp[3], ramp[1])
+	B._stamp(im, t)
+	for k in (2 if twin else 1):
+		var wx := cx + (k * 2 - 1) * int(r) if twin else cx
+		var wh := B._lay(im)
+		Px.ellipse(wh, float(wx), float(top), r, r, P.CLOTH_RED[2])
+		Px.ellipse(wh, wx - 1.0, top - 1.0, r - 1.5, r - 1.5, P.CLOTH_RED[3])
+		Px.ellipse(wh, float(wx), float(top), r - 3.0, r - 3.0, P.INK_SOFT)
+		for a in 4:
+			var g := float(a) * PI / 4.0
+			Px.line(wh, wx - roundi(cos(g) * (r - 3.0)), top - roundi(sin(g) * (r - 3.0)), wx + roundi(cos(g) * (r - 3.0)), top + roundi(sin(g) * (r - 3.0)), METAL[3])
+		Px.ellipse(wh, float(wx), float(top), 2.5, 2.5, METAL[4])
+		B._stamp(im, wh)
+
+## A heap of ore with bright lumps in it.
+static func _ore(im: Image, cx: int, foot: int, rx: int, ry: int, seed: int) -> void:
+	var o := B._lay(im)
+	LA._hump(o, cx, foot, float(rx), ry, P.STONE)
+	for i in rx:
+		var x := cx - rx + 3 + Px.hash3(i, seed, 51) % maxi(1, rx * 2 - 6)
+		var y := foot - 2 - Px.hash3(i, seed, 52) % maxi(1, ry - 3)
+		if o.get_pixel(x, y).a > 0.5:
+			Px.rect(o, x, y, 2, 2, [P.STONE[4], P.STONE[1], P.BRASS[2]][i % 3])
+	B._stamp(im, o)
+
+static func _belt(im: Image, x0: int, y0: int, x1: int, y1: int, ramp: Array, seed: int) -> void:
+	var b := B._lay(im)
+	for i in 3:
+		var f := float(i + 1) / 4.0
+		Px.rect(b, roundi(lerpf(float(x0), float(x1), f)), roundi(lerpf(float(y0), float(y1), f)), 2, y1 - roundi(lerpf(float(y0), float(y1), f)), ramp[1])
+	Px.line(b, x0, y0, x1, y1, ramp[2], 5)
+	Px.line(b, x0, y0 - 1, x1, y1 - 1, P.INK_SOFT, 2)
+	for i in 7:
+		var f := float(i) / 7.0
+		Px.rect(b, roundi(lerpf(float(x0), float(x1), f)), roundi(lerpf(float(y0), float(y1), f)) - 3, 3, 3, P.STONE[3] if i % 3 else P.BRASS[2])
+	B._stamp(im, b)
+
+static func _mine6(seed: int) -> Image:
+	var by := 142
+	var im := LA._cv(by)
+	var fb := by - 10
+	WA._apron(im, by, fb, P.GRAVEL, seed)
+	_winder(im, 36, fb - 30, 16, 24, 14.0, false, METAL)
+	Px.rect(im, 35, 0, 2, 3, P.BEACON)
+	var bk := B._lay(im)                         # the ore bunker on its legs
+	LA._legs(bk, 78, 97, fb - 22, fb, METAL)
+	B._box(bk, 76, fb - 62, 24, 34, METAL[4], METAL[3], METAL[1])
+	Px.poly(bk, B._pv([76, fb - 28, 100, fb - 28, 92, fb - 18, 84, fb - 18]), METAL[2])
+	for k in range(fb - 56, fb - 28, 8):
+		Px.rect(bk, 77, k, 22, 1, METAL[1])
+	Px.rect(bk, 76, fb - 48, 24, 5, P.WHEAT[2])
+	B._stamp(im, bk)
+	_belt(im, 60, fb - 26, 84, fb - 62, METAL, seed)
+	var h := B._lay(im)
+	LA._deck(h, 5, fb - 52, 66, 13, METAL, CONCRETE, seed + 3)
+	_wall(h, 5, fb - 40, 66, 40, GLASS, 8, 9, 34, seed + 31, 4)
+	for k: int in [5, 26, 47, 68]:
+		Px.rect(h, k, fb - 40, 3, 40, METAL[3])
+		Px.rect(h, k + 2, fb - 40, 1, 40, METAL[1])
+	_band(h, 5, fb - 40, 66, 4, METAL)
+	_band(h, 5, fb - 36, 66, 3, P.WHEAT + [P.WHEAT[3]])
+	B._stamp(im, h)
+	_adit(im, 38, fb, METAL)
+	_ore(im, 87, by - 1, 14, 13, seed)
+	return im
+
+## The way in: a lit mouth, rails and a loaded cart.
+static func _adit(im: Image, cx: int, foot: int, ramp: Array) -> void:
+	var a := B._lay(im)
+	B._box(a, cx - 13, foot - 26, 26, 26, ramp[4], ramp[3], ramp[1])
+	Px.rect(a, cx - 10, foot - 22, 20, 22, P.INK_SOFT)
+	Px.rect(a, cx - 10, foot - 22, 20, 3, LIT_HI)
+	Px.rect(a, cx - 8, foot - 19, 16, 3, LIT)
+	B._stamp(im, a)
+	Px.rect(im, cx - 6, foot - 1, 1, 9, METAL[1])
+	Px.rect(im, cx + 5, foot - 1, 1, 9, METAL[1])
+	for k in range(foot, foot + 8, 3):
+		Px.rect(im, cx - 8, k, 16, 1, P.WOOD[1])
+	var c := B._lay(im)
+	Px.shaded_ellipse(c, float(cx), float(foot - 7), 6.0, 4.0, P.STONE, 2, 4)
+	Px.rect(c, cx - 2, foot - 11, 2, 2, P.BRASS[3])
+	B._box(c, cx - 7, foot - 7, 14, 8, P.ROOF[3], P.ROOF[2], P.ROOF[1])
+	Px.rect(c, cx - 5, foot + 1, 3, 2, P.INK_SOFT)
+	Px.rect(c, cx + 2, foot + 1, 3, 2, P.INK_SOFT)
+	B._stamp(im, c)
+
+static func _mine7(seed: int) -> Image:
+	var by := 156
+	var im := LA._cv(by)
+	var fb := by - 8
+	WA._apron(im, by, fb, CERAMIC, seed)
+	var ms := B._lay(im)
+	Px.rect(ms, 43, 1, 2, 16, CERAMIC[3])
+	B._stamp(im, ms)
+	Px.rect(im, 43, 0, 2, 3, P.BEACON)
+	_winder(im, 44, fb - 44, 17, 32, 13.0, true, CERAMIC)
+	var bk := B._lay(im)                         # two ceramic ore silos
+	for k in 2:
+		LA._cyl(bk, 77 + k * 12, fb - 88 + k * 14, 11, 88 - k * 14, CERAMIC)
+		LA._hump(bk, 82 + k * 12, fb - 87 + k * 14, 5.5, 5, VIOLET)
+		Px.rect(bk, 77 + k * 12, fb - 74 + k * 14, 11, 3, P.WHEAT[2])
+	B._stamp(im, bk)
+	_belt(im, 58, fb - 44, 80, fb - 84, CERAMIC, seed)
+	_ledge(im, 3, 78, fb - 50, seed + 2, [8, 14, 68, 74])
+	_violet(im, 5, fb - 46, 71, 46, 12, 34, seed + 5, P.WHEAT)
+	var bay := B._lay(im)
+	LA._face(bay, 74, fb - 34, 27, 34, CERAMIC, 3)
+	Px.rect(bay, 74, fb - 34, 27, 3, P.WHEAT[2])
+	Px.rect(bay, 78, fb - 25, 19, 25, VIOLET[1])
+	Px.rect(bay, 78, fb - 25, 19, 3, LIT_HI)
+	Px.rect(bay, 78, fb - 22, 19, 4, LIT)
+	B._stamp(im, bay)
+	_ore(im, 88, by - 1, 12, 16, seed)
+	_adit(im, 40, fb, CERAMIC)
 	return im
