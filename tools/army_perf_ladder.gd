@@ -140,6 +140,8 @@ func _host(ticks: int, colony: String) -> void:
 			s.diplo._after(s, s.tick)
 			s.civs.life.civ[cid].ad = 900000
 			s.civs.life.civ[cid].goods = 900000
+			s.civs.life.civ[cid].food = 60000000   # (a hungry civ calls its host home)
+			s.civs.life.civ[cid].short = 0
 			var h: Vector2i = s.colony.home
 			var r := {}
 			for k in cw.K_INT:
@@ -170,6 +172,10 @@ func _host(ticks: int, colony: String) -> void:
 			var us := (Time.get_ticks_usec() - t0) / maxi(1, ticks)
 			best[civ] = mini(best[civ], us)
 			ends[civ] = ta.live
+			if civ == 1 and round_ == 0:
+				var i: Dictionary = cw.host_info(cid)
+				print("CIVHOST host state=%d soldiers=%d lost=%d hungry=%d war=%d news=%s" % [i.state, i.soldiers, i.lost,
+					s.civs.life.civ[cid].short, w[5], s.players[0].trade.news.slice(-3).map(func(e): return e.text)])
 			print("CIVHOST round=%d %s units=60 live_end=%d tick_mean=%dus" % [round_, "civ" if civ == 1 else "bandits", ta.live, us])
 			if round_ == 0 and civ == 1:   # ten hosts on the road
 				for k in 10:
