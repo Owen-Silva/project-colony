@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Planets through the world generator, on a cloud runner (headless; tools/space_worldgen_probe.gd). Parts by name:
 # sheet = 12 planet maps (space_out/planets.png), land = start spots on 200+ bodies, bench = chunk time of BASE_SHA and
-# this commit, alternating on the same machine (SPACEBENCH RESULT lines: neutral within 3%, settings within 10%).
+# this commit, alternating on the same machine (SPACEBENCH RESULT lines: neutral within 3%,
+# settings within 10% on the same ground = the "land:" lines; the "mix:" lines also move when a planet has more land).
 # cloudtest --committed --fetch-depth 0 --timeout 60 --artifacts "space_out/**" -- "bash tools/qa/cloud_space_worldgen.sh sheet land bench"
 set -u
 mkdir -p space_out ../godot_dl
@@ -34,7 +35,7 @@ for l in open("space_out/bench.log"):
         d[f[0], f[2]].append(float(f[3]))
 for (side, k), v in sorted(d.items()):
     if side == "head":
-        b = d["base", k if ("base", k) in d else "plain-six"]
+        b = d["base", k if ("base", k) in d else k.split(":")[0] + ":plain-six"]
         print("SPACEBENCH RESULT %s: best %.4f ms vs base %.4f = %+.1f%% | median %+.1f%%" % (k, min(v), min(b),
               100 * (min(v) / min(b) - 1), 100 * (statistics.median(v) / statistics.median(b) - 1)))
 EOF

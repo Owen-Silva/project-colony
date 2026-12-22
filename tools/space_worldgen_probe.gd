@@ -57,12 +57,12 @@ func _sheet() -> void:
 	var ph := Defs.WORLD_HEIGHT_CHUNKS
 	var out := Image.create(3 * pw + 20, 4 * ph + 30, false, Image.FORMAT_RGB8)
 	for i in rows.size():
-		var gen := WorldGen.new(rows[i][1], 2, PackedByteArray(), rows[i][2])
+		var gen = WorldGen.new.callv([rows[i][1], 2, PackedByteArray(), rows[i][2]])
 		var tc := PackedInt32Array()
 		tc.resize(Defs.TERRAIN_COUNT)
 		for y in ph:
 			for x in pw:
-				var t := gen.terrain_at(x * 32 + 16, y * 32 + 16)
+				var t: int = gen.terrain_at(x * 32 + 16, y * 32 + 16)
 				tc[t] += 1
 				var c := Color.hex((COL.get(t, 0) << 8) | 255)
 				if not COL.has(t):
@@ -145,7 +145,7 @@ func _land(systems: int) -> void:
 				n += 1
 				var t0 := Time.get_ticks_msec()
 				var s = Sim.new()
-				s.world = World.new(b.seed, 2, PackedByteArray(), b.params)
+				s.world = World.new.callv([b.seed, 2, PackedByteArray(), b.params])
 				var g = s.world.gen
 				var st: Vector2i = Player.land_point(b.seed, 0, g)
 				var starts: Array = [st]
@@ -214,11 +214,27 @@ func _bench() -> void:
 	var chunks := []
 	for i in 160:
 		chunks.append(Vector2i((i * 37 + 101) % Defs.WORLD_WIDTH_CHUNKS, 20 + (i * 53 + 7) % (Defs.WORLD_HEIGHT_CHUNKS - 40)))
-	for row in rows:
-		var best := 1 << 60
-		for r in 6:
-			var t0 := Time.get_ticks_usec()
-			for v in chunks:
-				row[1].generate_chunk2(v.x, v.y)
-			best = mini(best, Time.get_ticks_usec() - t0)
-		print("SPACEBENCH %s %.4f" % [row[0], best / 1000.0 / chunks.size()])
+	# "land": chunks that are inland at every water setting (8000 = OC_WATER_STEP), so all rows generate the same ground.
+	# "mix": anywhere on the planet; a world with less water has more land chunks, which cost more than sea in any world.
+	var land := []
+	var k := 0
+	while land.size() < 160 and k < 20000:
+		var v := Vector2i((k * 37 + 101) % Defs.WORLD_WIDTH_CHUNKS, 20 + (k * 53 + 7) % (Defs.WORLD_HEIGHT_CHUNKS - 40))
+		k += 1
+		var i: int = v.x * Defs.CHUNK_SIZE / WorldGen.OC_G
+		var j: int = v.y * Defs.CHUNK_SIZE / WorldGen.OC_G
+		var lo := 1 << 30
+		for o in 4:
+			lo = mini(lo, rows[0][1]._onode(i + (o & 1), j + (o >> 1)))
+		if lo >= WorldGen.OC_CORE + 8000:
+			land.append(v)
+	print("SPACEBENCH-CHUNKS mix %d land %d" % [chunks.size(), land.size()])
+	for part in [["mix", chunks], ["land", land]]:
+		for row in rows:
+			var best := 1 << 60
+			for r in 6:
+				var t0 := Time.get_ticks_usec()
+				for v in part[1]:
+					row[1].generate_chunk2(v.x, v.y)
+				best = mini(best, Time.get_ticks_usec() - t0)
+			print("SPACEBENCH %s:%s %.4f" % [part[0], row[0], best / 1000.0 / maxi(1, part[1].size())])
