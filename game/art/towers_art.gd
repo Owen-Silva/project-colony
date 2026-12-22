@@ -1,10 +1,10 @@
 extends RefCounted
 ## Levels 6 and 7 of the building ladder, drawn by hand (briefs/towers-t2.md): each family has a top of its own, so a
 ## downtown tells the works from the farm at half zoom. L6 = blue curtain glass and steel; L7 = white ceramic ribs,
-## violet glass and gardens. Homes L6/L7, the farm spire and the storage hub stay in levels_art.gd.
+## violet glass and gardens. Homes L6/L7 stay in levels_art.gd.
 ##   works    a wide glass block, steam pipes up its side into the kind's own plant, stacks and a big product sign on top
-##   farm     stepped tray floors of crops under an arched greenhouse
-##   storage  a squat rack hall with three big doors and a crane on the roof
+##   farm     stepped tray floors of crops under an arched greenhouse; then a pointed garden spire
+##   storage  a squat rack hall with three big doors and a crane on the roof; then a drone hub under a round deck
 ## Same canvas, light (top left) and keyed night glass as levels_art.gd. Images come back without the outer outline and
 ## with spare rows on top; LevelsLadder.image_for() finishes them.
 
@@ -24,7 +24,7 @@ const VIOLET := [Color("#1f1a48"), Color("#35307c"), Color("#5148a8"), Color("#7
 const LIT = P.LIT
 const LIT_HI = P.LIT_HI
 
-const DRAWN := {"works": [6, 7], "farm": [6, 7], "storage": [6], "power": [6, 7], "research": [6, 7], "ranch": [6, 7], "mine": [6, 7]}
+const DRAWN := {"works": [6, 7], "farm": [6, 7], "storage": [6, 7], "power": [6, 7], "research": [6, 7], "ranch": [6, 7], "mine": [6, 7]}
 
 static func drawn(fam: String, l: int) -> bool:
 	return (DRAWN.get(fam, []) as Array).has(l)
@@ -35,6 +35,7 @@ static func image(fam: String, l: int, kind: String, seed: int, acc: Array) -> I
 		"farm_6": return _farm6(seed)
 		"farm_7": return _farm7(seed)
 		"storage_6": return _storage6(seed)
+		"storage_7": return _storage7(seed)
 		"works_7": return _works7(kind, seed, acc)
 		"power_6": return _power6(seed)
 		"power_7": return _power7(seed)
@@ -642,6 +643,126 @@ static func _storage6(seed: int) -> Image:
 		_dock_door(im, 9 + i * 29, fb, 25, 34, i, seed)
 	_truck(im, 41, by - 1)
 	return im
+
+## The drone hub: two stacked rack blocks in a white frame, containers behind violet glass, a glass lift up the middle,
+## drone decks on both sides and a round landing deck on top.
+static func _storage7(seed: int) -> Image:
+	var by := 274
+	var im := LA._cv(by)
+	var fb := by - 8
+	WA._apron(im, by, fb, CERAMIC, seed)
+	var pod := fb - 42                           # top of the podium, of the wide block, of the narrow one
+	var low := pod - 100
+	var up := low - 66
+	_hub_deck(im, up - 6, seed)
+	_hub_block(im, 19, up, 66, 4, seed + 1)
+	_drone_deck(im, 1, 20, low - 20, P.CLOTH_RED)
+	_drone_deck(im, 84, 103, low - 38, P.WHEAT)
+	_ledge(im, 5, 99, low - 3, seed + 2, [10, 92, 99])
+	_hub_block(im, 8, low + 4, 88, 6, seed + 3)
+	_ledge(im, 2, 102, pod - 3, seed + 4, [7, 18, 86, 97])
+	var lf := B._lay(im)                         # the lift: a glass shaft and its lit car with a crate
+	Px.rect(lf, 46, up + 2, 12, pod - up - 4, GLASS[3])
+	Px.rect(lf, 48, up + 2, 3, pod - up - 4, GLASS[4])
+	Px.rect(lf, 46, up + 2, 2, pod - up - 4, CERAMIC[4])
+	Px.rect(lf, 56, up + 2, 2, pod - up - 4, CERAMIC[2])
+	for y in range(up + 10, pod - 6, 16):
+		Px.rect(lf, 48, y, 8, 1, GLASS[2])
+	Px.rect(lf, 47, low + 40, 10, 13, LIT)
+	Px.rect(lf, 47, low + 40, 10, 1, LIT_HI)
+	Px.rect(lf, 49, low + 46, 6, 6, P.CLOTH_TEAL[2])
+	Px.rect(lf, 49, low + 46, 6, 1, P.CLOTH_TEAL[3])
+	Px.rect(lf, 46, low + 52, 12, 2, CERAMIC[4])
+	B._stamp(im, lf)
+	var m := B._lay(im)                          # the podium: three doors, the middle one open
+	LA._face(m, 5, pod + 4, 94, fb - pod - 4, CERAMIC, 3)
+	_band(m, 5, pod + 4, 94, 3, VIOLET)
+	B._stamp(im, m)
+	for i in 3:
+		_dock_door(im, 9 + i * 29, fb, 25, 30, i, seed)
+	_truck(im, 41, by - 1)
+	return im
+
+## One block of the hub: rows of 16 px, each bay a container on a white shelf behind violet glass; some bays are lit.
+static func _hub_block(im: Image, x: int, y: int, w: int, rows: int, seed: int) -> void:
+	var t := B._lay(im)
+	var h := rows * 16
+	Px.rect(t, x, y, w, h, VIOLET[2])
+	var n := (w - 4) / 14
+	var x0 := x + (w - n * 14) / 2
+	for j in rows:
+		for i in n:
+			var bx := x0 + i * 14
+			var yy := y + j * 16
+			var lit := LA._lit(seed, 68, i, j, 26)
+			Px.rect(t, bx + 1, yy, 12, 14, LIT if lit else VIOLET[3])
+			Px.rect(t, bx + 1, yy, 12, 1, LIT_HI if lit else VIOLET[4])
+			if not lit:
+				Px.rect(t, bx + 1, yy, 3, 6, VIOLET[4])
+			var c: Array = RACK[Px.hash3(i, j, seed + 6) % RACK.size()]
+			var ch := 7 + Px.hash3(i, j, seed + 7) % 4
+			if Px.hash3(i, j, seed + 8) % 7 > 0:     # a container with a lit top edge and two seams
+				Px.rect(t, bx + 2, yy + 14 - ch, 10, ch, c[2])
+				Px.rect(t, bx + 2, yy + 14 - ch, 10, 1, c[3])
+				Px.rect(t, bx + 5, yy + 15 - ch, 1, ch - 1, c[1])
+				Px.rect(t, bx + 8, yy + 15 - ch, 1, ch - 1, c[1])
+				Px.rect(t, bx + 11, yy + 14 - ch, 1, ch, c[1])
+			Px.rect(t, bx, yy, 1, 16, CERAMIC[3])
+		Px.rect(t, x, y + j * 16 + 14, w, 2, CERAMIC[3])
+		Px.rect(t, x, y + j * 16 + 14, w, 1, CERAMIC[4])
+	Px.rect(t, x, y, 4, h, CERAMIC[4])
+	Px.rect(t, x + w - 4, y, 4, h, CERAMIC[2])
+	B._stamp(im, t)
+
+## A deck held out from the wall on a strut, with a parked drone. y = its floor.
+static func _drone_deck(im: Image, x0: int, x1: int, y: int, crate: Array) -> void:
+	var d := B._lay(im)
+	var wall := x1 if x0 < 52 else x0
+	var out := x0 + 6 if x0 < 52 else x1 - 6
+	Px.line(d, out, y + 3, wall, y + 11, CERAMIC[2], 2)
+	Px.rect(d, x0, y, x1 - x0, 4, CERAMIC[3])
+	Px.rect(d, x0, y, x1 - x0, 1, P.WHITE)
+	Px.rect(d, x0, y + 3, x1 - x0, 1, CERAMIC[1])
+	B._stamp(im, d)
+	Px.rect(im, x0 + 1, y + 2, x1 - x0 - 2, 1, P.NEON_MID)
+	_container(im, (x0 + x1) / 2 - 6, y - 1, 12, 7, crate)
+	LA._drone(im, clampi((x0 + x1) / 2, 11, 92), y - 13, [])
+
+## The round landing deck: a white saucer on a flared neck, a control cab, two pads and drones coming and going.
+static func _hub_deck(im: Image, y: int, _seed: int) -> void:
+	var n := B._lay(im)
+	Px.poly(n, B._pv([22, y + 2, 82, y + 2, 74, y + 12, 30, y + 12]), CERAMIC[2])
+	Px.poly(n, B._pv([22, y + 2, 46, y + 2, 46, y + 12, 30, y + 12]), CERAMIC[3])
+	B._stamp(im, n)
+	var d := B._lay(im)
+	Px.ellipse(d, 52.0, y - 1.0, 48.0, 8.0, CERAMIC[1])
+	Px.ellipse(d, 52.0, y - 3.0, 48.0, 8.0, CERAMIC[3])
+	Px.ellipse(d, 52.0, y - 5.0, 48.0, 8.0, P.WHITE)
+	Px.ellipse(d, 52.0, y - 5.0, 45.0, 6.5, CERAMIC[2])
+	for cx: int in [24, 81]:                     # two pads with a cyan ring
+		Px.ellipse(d, float(cx), y - 5.0, 14.0, 4.0, P.NEON_MID)
+		Px.ellipse(d, float(cx), y - 5.0, 12.0, 3.0, VIOLET[2])
+	B._stamp(im, d)
+	var c := B._lay(im)                          # the cab: a glass ring under a white cap
+	Px.rect(c, 42, y - 26, 20, 21, CERAMIC[3])
+	Px.rect(c, 42, y - 26, 6, 21, CERAMIC[4])
+	Px.rect(c, 57, y - 26, 5, 21, CERAMIC[2])
+	Px.rect(c, 49, y - 14, 6, 9, VIOLET[1])
+	B._stamp(im, c)
+	var g := B._lay(im)
+	Px.rect(g, 38, y - 28, 28, 8, VIOLET[3])
+	Px.rect(g, 38, y - 28, 9, 8, VIOLET[4])
+	Px.rect(g, 48, y - 26, 8, 6, LIT)
+	Px.rect(g, 48, y - 26, 8, 1, LIT_HI)
+	Px.rect(g, 36, y - 31, 32, 3, CERAMIC[3])
+	Px.rect(g, 36, y - 31, 32, 1, P.WHITE)
+	Px.rect(g, 36, y - 20, 32, 2, CERAMIC[2])
+	B._stamp(im, g)
+	Px.rect(im, 51, y - 41, 2, 10, METAL[1])
+	Px.rect(im, 51, y - 43, 2, 3, P.BEACON)
+	_container(im, 17, y - 5, 14, 8, P.CLOTH_TEAL)
+	LA._drone(im, 24, y - 18, [])
+	LA._drone(im, 82, y - 30, P.WHEAT)
 
 static func _container(im: Image, x: int, foot: int, w: int, h: int, ramp: Array) -> void:
 	var c := B._lay(im)
