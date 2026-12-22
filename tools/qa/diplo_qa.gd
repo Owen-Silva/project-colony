@@ -26,7 +26,7 @@ func shot(name: String) -> String:
 	if tb.is_visible_in_tree():
 		var tr := tb.get_global_rect()
 		ok("toast_fits_%s" % name, view().grow(0.5).encloses(tr) and not (desk.is_open() and tr.intersects(desk.panel.get_global_rect())), "%s at %s" % [main.hud._toast, tr])
-	if desk.is_open() and desk.tab == "players" and desk.rows.has(desk.pid):
+	if desk.is_open() and desk.get("tab") == "players" and desk.rows.has(desk.pid):
 		ok("row_marked_%s" % name, desk.rows[desk.pid].button_pressed, "the open thread's player is not marked on the left")
 	var img: Image = root.get_texture().get_image()
 	var p := out.path_join("diplo_%s_%s.png" % [name, tag])
