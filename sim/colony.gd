@@ -1872,7 +1872,7 @@ func _tick_growth() -> void:
 	var before := agents.size()
 	add_colonists(1)
 	if agents.size() > before:
-		_event("A new settler has arrived. Population %d." % agents.size())
+		_event("A new settler has arrived. Population %d." % population())
 
 ## Once a second per finished ranch: breeding (a lamb per BREED_SECONDS per pair, up to the pen
 ## size) and wool growth (a fleece per WOOL_GROW_SECONDS per sheep, up to FLEECE_CAP). Integer
