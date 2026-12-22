@@ -424,7 +424,7 @@ func _go_home(r: Dictionary, t: int, walk: int) -> void:
 
 func _arrive(sim, r: Dictionary, t: int) -> void:
 	var army = sim.army
-	var fac := AD.CIV_FIRST + int(r.cid)
+	var fac := AD.Faction.CIV_FIRST + int(r.cid)
 	var at: Vector2i = sim._raid_spawn_tile(int(r.ex), int(r.ey))
 	var sq := -1
 	var k := 0
@@ -469,14 +469,14 @@ func _arrive(sim, r: Dictionary, t: int) -> void:
 
 func _orders(sim, r: Dictionary, op: int, x: int, y: int) -> void:
 	for sq in r.squads:
-		if sim.army.squads.is_live(sq) and sim.army.squads.faction[sq] == AD.CIV_FIRST + int(r.cid):
+		if sim.army.squads.is_live(sq) and sim.army.squads.faction[sq] == AD.Faction.CIV_FIRST + int(r.cid):
 			sim.army.set_order(sq, op, x, y)
 
 ## The host's unit rows, ids ascending (a civ has one host, so its faction is the host).
 func _units(sim, r: Dictionary) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	var army = sim.army
-	var fac := AD.CIV_FIRST + int(r.cid)
+	var fac := AD.Faction.CIV_FIRST + int(r.cid)
 	for u in army.n:
 		if army.faction[u] == fac and army.state[u] != AD.St.FREE:
 			out.append(u)

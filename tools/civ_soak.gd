@@ -13,6 +13,7 @@ extends SceneTree
 ## second counter and every idea of theirs, and on day 40 breaks all it signed with two civs.
 
 const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
 const LC = preload("res://sim/civs/life_constants.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -140,8 +141,135 @@ func _diplo(days: int, seeds: Array) -> void:
 	print("SOAK ok" if bad.is_empty() else "SOAK BAD: %s" % "; ".join(bad))
 	quit(0 if bad.is_empty() else 1)
 
+## --war=DAYS (lane war-l1): a player who signs and breaks an alliance with every civ within reach (three words broken on
+## day 5, again on day 15 and 25), and from day 40 on tries to buy peace. Real soldiers: the whole sim steps while a host
+## is at the town. Every second seed keeps 12 swordsmen at home. The same days run once more without the broken words, to
+## see which civs would have fallen anyway.
+func _war(days: int, seeds: Array) -> void:
+	var bad: Array = []
+	print("WAR seed | in reach | at war | hosts sent, arrived | soldiers out, lost | goods taken | peace signed | wars left | fallen (without war)")
+	for k in seeds.size():
+		var a := _war_run(days, int(seeds[k]), true, k % 2 == 1)
+		var b := _war_run(days, int(seeds[k]), false, false)
+		print("WAR %4d | %d | %d | %d, %d | %d, %d | %d | %d | %d | %s (%s)" % [seeds[k], a.reach, a.warred, a.sent, a.came, a.out,
+			a.lost, a.took, a.signed, a.left, a.fallen, b.fallen])
+		for l in a.log:
+			print("    " + l)
+		if a.warred > 0 and a.sent == 0:
+			bad.append("seed %d: war but no host" % seeds[k])
+		if a.left > 0:
+			bad.append("seed %d: %d wars could not be ended" % [seeds[k], a.left])
+		for cid in a.fallen:
+			if not b.fallen.has(cid):
+				bad.append("seed %d: civ %d fell only with the war" % [seeds[k], cid])
+		if a.wrong != "":
+			bad.append("seed %d: %s" % [seeds[k], a.wrong])
+	print("SOAK ok" if bad.is_empty() else "SOAK BAD: %s" % "; ".join(bad))
+	quit(0 if bad.is_empty() else 1)
+
+func _war_run(days: int, seed: int, angry: bool, guards: bool) -> Dictionary:
+	var s = Sim.new()
+	s.new_game(seed)
+	s.diplo = Diplo.new()
+	s.diplo.opened = 1
+	var cw = s.civ_war
+	var life = s.civs.life
+	var col = s.colony
+	s.raids.set_colony(0, col.home.x, col.home.y, 100, 0, 0, false)
+	s.raids._next_event = 1 << 50      # no bandits: the civs' own soldiers are measured
+	var reach: Array = []
+	for cid in s.civs.civ_ids():
+		s.players[0].trade.meet(s, cid, "soak")
+		if cw._reachable(s, cid, 0):
+			reach.append(cid)
+	var out := {"reach": reach.size(), "warred": 0, "sent": 0, "came": 0, "out": 0, "lost": 0, "took": 0, "signed": 0,
+		"left": 0, "fallen": [], "log": [], "wrong": ""}
+	var was := {}
+	var war := {}
+	var lost := {}
+	var end: int = days * LC.DAY_TICKS
+	var day := -1
+	while s.tick < end:
+		if LC.day_of(s.tick) != day:
+			day = LC.day_of(s.tick)
+			for r in [0, 1, 2]:
+				col.stock[r] = maxi(int(col.stock[r]), 200)
+			if angry and day in [5, 15, 25]:
+				for cid in reach:
+					if life.alive(cid):
+						for i in 3:
+							var d: Dictionary = s.diplo._write(cid, 0, 1, "offered", s.tick, s.tick + LC.DAY_TICKS, [[Diplo.ALLY, 0, 0, -1]], 0, 0, "", {})
+							s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(d.id)))
+							s.diplo.apply(s, 0, Commands.diplo_break(s.tick, int(d.id)))
+			if angry and day >= 40:
+				for cid in reach:
+					if not s.diplo.war(0, 3 + cid) or not life.alive(cid):
+						continue
+					var d: Dictionary = s.diplo.open_paper(cid, 0)
+					if d.is_empty():
+						var c := Commands.diplo_offer(s.tick, cid, [{"k": "peace"}, {"k": "tribute", "s": 0, "n": 10, "r": "logs"}], 5, 0)
+						if Diplo.offer_refusal(s, 0, c) == "":
+							s.diplo.apply(s, 0, c)
+					elif String(d.state) == "offered":
+						s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(d.id)))
+						out.signed += 1 if String(d.state) == "signed" else 0
+		var here := false
+		for cid in cw.rows:
+			here = here or int(cw.rows[cid].state) in [3, 4]
+		if here:
+			s.step()
+		else:
+			var nt: int = (s.tick / 30 + 1) * 30
+			while s.diplo.next_due <= nt:
+				s.tick = maxi(s.tick, s.diplo.next_due)
+				s.diplo.step(s)
+			s.tick = nt
+			s.civs.advance_to(nt, col)
+			if cw.due(s):
+				cw.step(s)
+		for cid in reach:
+			if s.diplo.war(0, 3 + cid):
+				war[cid] = true
+			var i: Dictionary = cw.host_info(cid)
+			var st: int = int(i.state) if not i.is_empty() else -1
+			var c = life.civ[cid]
+			if c.alive and c.away != (int(i.soldiers) if st >= 0 else 0) * 1000:
+				out.wrong = "civ %d has %d away in state %d" % [cid, c.away, st]
+			if st == int(was.get(cid, -1)):
+				continue
+			if st == 1:
+				lost[cid] = 0
+			elif st == 2:
+				out.sent += 1
+				out.out += int(i.soldiers)
+				out.log.append("day %d civ %d sends %d %s" % [day, cid, i.soldiers, i.kinds])
+			elif st == 3:
+				out.came += 1
+				if guards:
+					var sq: int = s.army.squads.create(0)
+					s.army.squads.stance[sq] = 2
+					for n in 12:
+						s.army.spawn("swordsman", 0, posmod(col.home.x + n % 4, Defs.WORLD_W) * 256 + 128, (col.home.y + n / 4) * 256 + 128, sq)
+			elif st == 5 or st == 6:
+				if int(was.get(cid, -1)) in [3, 4]:
+					var took := 0
+					for r in i.loot:
+						took += int(i.loot[r])
+					out.took += took
+					out.lost += int(i.lost)
+					out.log.append("day %d civ %d leaves: %d alive, %d lost, %d goods" % [day, cid, i.soldiers, i.lost, took])
+			was[cid] = st
+	out.warred = war.size()
+	for cid in s.civs.civ_ids():
+		if not life.alive(cid):
+			out.fallen.append(cid)
+		elif reach.has(cid) and s.diplo.war(0, 3 + cid):
+			out.left += 1
+	return out
+
 func _init() -> void:
 	var diplo_days := 0
+	var war_days := 0
 	var years := 5
 	var seeds: Array = [77, 4242, 9001]
 	var fam_on := true
@@ -157,6 +285,11 @@ func _init() -> void:
 			pull = a.substr(7).to_int()
 		elif a.begins_with("--diplo="):
 			diplo_days = a.substr(8).to_int()
+		elif a.begins_with("--war="):
+			war_days = a.substr(6).to_int()
+	if war_days > 0:
+		_war(war_days, seeds)
+		return
 	if diplo_days > 0:
 		_diplo(diplo_days, seeds)
 		return
