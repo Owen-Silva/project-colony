@@ -7,6 +7,7 @@
 set -e
 CLIPS=$1; CAPS=$2; OUT=$3; LIST=${4:-tools/trailer/cut.txt}
 CRF=${CRF:-17}; SFX_DB=${SFX_DB:-12}; MUSIC=${MUSIC-}; MUSIC_DB=${MUSIC_DB:--4}
+C709="-colorspace bt709 -color_primaries bt709 -color_trc bt709"
 TMP=$(mktemp -d); : > "$TMP/join.txt"; n=0
 while read -r clip from len cap fin fout; do
 	case "$clip" in ''|\#*) continue;; esac
@@ -32,9 +33,9 @@ D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$TMP/all.mkv")
 if [ -n "$MUSIC" ]; then
 	ffmpeg -nostdin -v error -y -i "$TMP/all.mkv" -stream_loop -1 -i "$MUSIC" -filter_complex \
 		"[1:a]volume=${MUSIC_DB}dB,afade=t=in:d=1.5,afade=t=out:st=$(awk "BEGIN{print $D-3}"):d=3[m];[0:a][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.9[a]" \
-		-map 0:v -map '[a]' -c:v libx264 -preset slow -crf "$CRF" -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart -t "$D" "$OUT"
+		-map 0:v -map '[a]' -c:v libx264 -preset slow -crf "$CRF" -pix_fmt yuv420p $C709 -c:a aac -b:a 192k -movflags +faststart -t "$D" "$OUT"
 else
-	ffmpeg -nostdin -v error -y -i "$TMP/all.mkv" -c:v libx264 -preset slow -crf "$CRF" -pix_fmt yuv420p -af alimiter=limit=0.9 \
+	ffmpeg -nostdin -v error -y -i "$TMP/all.mkv" -c:v libx264 -preset slow -crf "$CRF" -pix_fmt yuv420p $C709 -af alimiter=limit=0.9 \
 		-c:a aac -b:a 192k -movflags +faststart "$OUT"
 fi
 rm -rf "$TMP"
