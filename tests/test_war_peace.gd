@@ -34,6 +34,7 @@ func test_peace_take_back_words(t) -> void:
 		t.check(String(d.state) == "declined", "closed: %s" % d)
 		t.check(TW._news(s, "You took back your offer to ", 0) == 1, "my own offer is taken back, said once")
 		t.check(TW._news(s, "You turned down the offer from ", 0) == by, "only theirs is turned down")
+		t.check(s.event_to.back() == 0 and s.events.back() == s.players[0].trade.news.back().text, "the same words go to the player")
 
 ## A civ that falls while its soldiers are at your town: nothing they took is lost.
 func test_peace_fallen_civ_loot(t) -> void:
@@ -295,6 +296,9 @@ func scene_test_peace_surrender_button(t) -> void:
 	TD._show(t, c, cid)
 	t.check(not c.find("OfferSurrender").visible, "no war: nothing to surrender")
 	t.check(TW._go(t, s, s.tick + 12 * DAY, cid, St.MARCH), "at war, a host on the road")
+	c.tick()
+	var card := c.card(int(s.civ_war.rows[cid].paper))
+	t.check(card != null and c.text("By", card) == "Expired terms from " + CW.name_of(s, cid), "the demand has run out")
 	for i in 2:
 		c.tick()
 		var want: Array = s.diplo.surrender_terms(s, cid, 0)
