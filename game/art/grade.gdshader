@@ -189,7 +189,7 @@ void fragment() {
 		p.x += p.y * wind_tilt;
 		float colx = floor(p.x / 7.0);
 		float h = hash(vec2(colx, 3.0));
-		float y = p.y - TIME * (950.0 + h * 450.0) / rain_scale + h * 997.0;   // lane sun-l5: was +TIME (the streaks rose)
+		float y = p.y - TIME * (950.0 + h * 450.0) / rain_scale - h * 997.0;   // lane sun-l5: was +TIME (the streaks rose); both terms fall, or the columns line up in rows at TIME ~2 s
 		float on = step(0.55, hash(vec2(colx, floor(y / 70.0))));
 		float streak = on * step(0.8, fract(y / 70.0)) * step(fract(p.x / 7.0), 0.16);
 		g = mix(g, vec3(0.80, 0.86, 0.96), streak * 0.45 * rain);
