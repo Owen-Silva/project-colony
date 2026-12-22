@@ -22,7 +22,7 @@ const CERAMIC = P.CERAMIC
 const LIT = P.LIT
 const LIT_HI = P.LIT_HI
 
-const DRAWN := {"works": [6]}
+const DRAWN := {"works": [6], "farm": [6]}
 
 static func drawn(fam: String, l: int) -> bool:
 	return (DRAWN.get(fam, []) as Array).has(l)
@@ -30,6 +30,7 @@ static func drawn(fam: String, l: int) -> bool:
 static func image(fam: String, l: int, kind: String, seed: int, acc: Array) -> Image:
 	match "%s_%d" % [fam, l]:
 		"works_6": return _works6(kind, seed, acc)
+		"farm_6": return _farm6(seed)
 	return null
 
 # ---------- shared parts ----------
@@ -292,3 +293,155 @@ static func _roller(im: Image, x: int, foot: int, w: int, h: int) -> void:
 	for k in range(x + 1, x + w - 1, 4):
 		Px.rect(b, k, foot - 4, 2, 2, P.INK_SOFT)
 	B._stamp(im, b)
+
+# ---------- farm ----------
+
+## Tray floors that step in as they climb, a different crop on each, and a greenhouse vault on top.
+static func _farm6(seed: int) -> Image:
+	var by := 203
+	var im := LA._cv(by)
+	var fb := by - 10
+	WA._apron(im, by, fb, CONCRETE, seed)
+	var r := Px.rng(seed, 606)
+	var y0 := fb - 28                          # the top of the market hall
+	var top := y0 - 8 * 14
+	# the vault
+	var g := B._lay(im)
+	_vault(g, 52, top + 2, 27, 42, seed)
+	B._stamp(im, g)
+	var fin := B._lay(im)
+	Px.rect(fin, 51, top - 48, 2, 9, METAL[3])
+	Px.ellipse(fin, 52.0, float(top - 48), 2.5, 2.5, METAL[4])
+	B._stamp(im, fin)
+	# the water tank beside it
+	var tk := B._lay(im)
+	LA._legs(tk, 82, 88, top - 2, top + 13, METAL)
+	LA._cyl(tk, 80, top - 14, 12, 14, METAL)
+	LA._hump(tk, 86, top - 13, 6.0, 5, METAL)
+	Px.rect(tk, 80, top - 8, 12, 2, P.WATER[3])
+	for i in 8:
+		var f := 7 - i                         # 0 = the lowest floor, drawn last
+		var hw := 45 - f * 2
+		if f == 6:
+			B._stamp(im, tk)
+		_tray(im, 52 - hw, y0 - (f + 1) * 14, hw * 2, f, seed, r)
+	# two downpipes
+	var dp := B._lay(im)
+	Px.rect(dp, 5, y0 - 6, 2, 34, METAL[3])
+	Px.rect(dp, 97, y0 - 6, 2, 34, METAL[1])
+	B._stamp(im, dp)
+	# the market hall
+	var m := B._lay(im)
+	LA._face(m, 8, y0, 88, 28, CONCRETE, 3)
+	_band(m, 7, y0, 90, 4, METAL)
+	Px.rect(m, 8, fb - 2, 88, 2, CONCRETE[1])
+	B._stamp(im, m)
+	for k in 4:
+		var x := 11 + k * 21
+		if k == 1:
+			var dr := B._lay(im)
+			Px.rect(dr, x, y0 + 8, 19, 20, METAL[1])
+			Px.rect(dr, x + 1, y0 + 9, 8, 19, LIT)
+			Px.rect(dr, x + 10, y0 + 9, 8, 19, LIT)
+			Px.rect(dr, x + 1, y0 + 9, 17, 2, LIT_HI)
+			Px.rect(dr, x + 9, y0 + 9, 1, 19, METAL[1])
+			B._stamp(im, dr)
+		else:
+			var st := B._lay(im)
+			Px.rect(st, x, y0 + 10, 19, 12, GLASS[1])
+			Px.rect(st, x + 1, y0 + 14, 17, 5, LIT)
+			B._stamp(im, st)
+			LA._veg_crate(im, x + 1, y0 + 19, 17, 8, r, [[P.BERRY[2]], [P.LEAF[3]], [P.WHEAT[2]], [P.ROOF[3]]][k])
+		var aw := B._lay(im)                   # striped awnings
+		for s in 5:
+			Px.rect(aw, x - 1 + s * 4, y0 + 6, 5 if s == 4 else 4, 6, P.LEAF[3] if s % 2 == 0 else P.WHITE)
+			Px.rect(aw, x - 1 + s * 4, y0 + 11, 5 if s == 4 else 4, 1, P.LEAF[2] if s % 2 == 0 else P.WOOL[1])
+		B._stamp(im, aw)
+	for k in 3:
+		LA._veg_crate(im, 14 + k * 13, by - 9, 11, 8, r, [[P.BERRY[2]], [P.WHEAT[2]], [P.LEAF[3]]][k])
+	LA._tree(im, 88, by - 2, 6)
+	return im
+
+## One tray floor, 14 px: glass behind, a row of crop, the steel planter in front.
+static func _tray(im: Image, x: int, y: int, w: int, f: int, seed: int, r: RandomNumberGenerator) -> void:
+	var t := B._lay(im)
+	Px.rect(t, x + 3, y, w - 6, 10, GLASS[1])
+	for i in (w - 8) / 7:
+		var px := x + 4 + i * 7
+		if LA._lit(seed, 66, i, f, 34):
+			Px.rect(t, px, y + 1, 6, 8, LIT)
+			Px.rect(t, px, y + 1, 6, 1, LIT_HI)
+		else:
+			Px.rect(t, px, y + 1, 6, 8, GLASS[2])
+			Px.rect(t, px, y + 1, 3, 3, GLASS[3])
+	_crop(t, x + 1, y + 9, w - 2, f, seed)
+	Px.rect(t, x, y + 9, w, 5, METAL[3])
+	Px.rect(t, x, y + 9, w, 1, METAL[4])
+	Px.rect(t, x, y + 12, w, 2, METAL[1])
+	Px.rect(t, x + w - 3, y + 9, 3, 4, METAL[2])
+	for k in range(x + 9, x + w - 4, 12):
+		Px.rect(t, k, y + 10, 1, 2, METAL[2])
+	B._stamp(im, t)
+
+## A row of crop standing on row foot - 1: six kinds, one per floor.
+static func _crop(t: Image, x: int, foot: int, w: int, f: int, seed: int) -> void:
+	match f % 6:
+		0, 4:                                      # lettuces
+			for k in range(x + 2, x + w - 3, 7):
+				Px.shaded_ellipse(t, k + 2.5, foot - 2.0, 3.6, 3.2, P.LEAF, 2, 4)
+		1:                                         # tomatoes on canes
+			for k in range(x + 1, x + w - 4, 6):
+				Px.shaded_ellipse(t, k + 2.0, foot - 3.5, 3.2, 4.4, P.LEAF, 1, 3)
+				Px.rect(t, k + 1, foot - 5, 2, 2, P.CLOTH_RED[2])
+				Px.rect(t, k + 3, foot - 3, 2, 2, P.CLOTH_RED[3])
+		2:                                         # wheat
+			Px.rect(t, x, foot - 5, w, 5, P.WHEAT[1])
+			for k in w:
+				var h := 5 + Px.hash3(k, seed, 662) % 4
+				if k % 2 == 0:
+					Px.rect(t, x + k, foot - h, 1, h, P.WHEAT[2])
+					Px.rect(t, x + k, foot - h, 1, 3, P.WHEAT[3])
+		3:                                         # strawberries hanging over the edge
+			for k in range(x + 1, x + w - 4, 5):
+				Px.shaded_ellipse(t, k + 2.0, foot - 1.5, 3.0, 2.6, P.LEAF, 2, 4)
+				Px.rect(t, k + 1, foot - 1, 2, 2, P.BERRY[2])
+		_:                                         # tall maize
+			for k in range(x + 1, x + w - 2, 4):
+				Px.rect(t, k + 1, foot - 8, 1, 8, P.LEAF[2])
+				Px.rect(t, k, foot - 6, 1, 3, P.LEAF[3])
+				Px.rect(t, k + 2, foot - 7, 1, 4, P.LEAF[4])
+				if k % 8 < 4:
+					Px.rect(t, k + 1, foot - 5, 2, 3, P.WHEAT[3])
+
+## A half-round greenhouse, hw px to each side, h px tall, its foot row at foot: panes, ribs, green inside.
+static func _vault(g: Image, cx: int, foot: int, hw: int, h: int, seed: int) -> void:
+	var wall := h - hw + 4                      # straight sides, then the arch
+	for k in h:
+		var yy := foot - 1 - k
+		var half := hw
+		if k > wall:
+			var f := float(k - wall) / float(h - wall)
+			half = roundi(sqrt(maxf(0.0, 1.0 - f * f)) * hw)
+		if half < 1:
+			continue
+		Px.rect(g, cx - half, yy, half * 2, 1, GLASS[3])
+		Px.rect(g, cx - half, yy, maxi(1, half / 3), 1, GLASS[4])
+		Px.rect(g, cx + half * 2 / 3, yy, half - half * 2 / 3, 1, GLASS[2])
+	Px.rect(g, cx - hw + 3, foot - 9, hw * 2 - 6, 2, P.GROW)
+	for i in 5:                                 # small trees and vines behind the panes
+		var tx := cx - hw + 7 + i * 10
+		Px.shaded_ellipse(g, float(tx), foot - 12.0 - (i % 2) * 5, 5.0, 6.0, P.LEAF, 1, 4)
+	Px.rect(g, cx - hw, foot - 5, hw * 2, 3, P.LEAF[2])
+	for i in range(cx - hw + 2, cx + hw - 2, 4):
+		Px.rect(g, i, foot - 7, 2, 3, P.LEAF[3])
+	for n in range(-2, 3):                      # ribs fan to the crown
+		var bx := cx + n * (hw * 2 / 5)
+		Px.rect(g, bx, foot - wall, 1, wall, METAL[4])
+		var last := bx
+		for k in range(wall, h):
+			var f := float(k - wall) / float(h - wall)
+			var x := cx + roundi(sqrt(maxf(0.0, 1.0 - f * f)) * n * hw * 2.0 / 5.0)
+			Px.rect(g, mini(x, last), foot - 1 - k, absi(x - last) + 1, 1, METAL[4])
+			last = x
+	Px.rect(g, cx - hw, foot - wall, hw * 2, 1, METAL[4])
+	Px.rect(g, cx - hw, foot - 2, hw * 2, 2, METAL[2])
