@@ -511,13 +511,30 @@ func test_peace_two_wars_both_sign(t) -> void:
 		t.check(int(o.offer[0]) > 0 and int(o.offer[1]) > 0, "weak %s: both are offered peace: %s" % [weak, o])
 		t.check(int(o.over[0]) > 0 and int(o.over[1]) > 0, "weak %s: both wars end: %s" % [weak, o])
 
-## One never answers: the other still gets his offer, and nobody is at war for ever.
+## One never answers anything: nobody is at war for ever. A civ that can march goes on against the silent one for about
+## as long as it would against him alone, and the other is offered peace all the same. A civ too weak to march stays on
+## the silent one (civ_war _scan), so the other hears nothing, but both quarrels cool down and end on the same day.
 func test_peace_two_wars_one_silent(t) -> void:
 	for weak in [false, true]:
 		for silent in 2:
 			var w := _two_wars(t)
 			if w[0] == null:
 				return
-			var o := _run_wars(t, w[0], w[1], 90, [1 - silent], weak)
-			t.check(int(o.offer[1 - silent]) > 0, "weak %s, player %d silent: the other is offered peace: %s" % [weak, silent, o])
-			t.check(int(o.over[0]) > 0 and int(o.over[1]) > 0, "weak %s, player %d silent: both wars end: %s" % [weak, silent, o])
+			var tag := "weak %s, player %d silent" % [weak, silent]
+			var o := _run_wars(t, w[0], w[1], 400, [1 - silent], weak)
+			t.check(int(o.over[0]) > 0 and int(o.over[1]) > 0, "%s: both wars end: %s" % [tag, o])
+			t.check(int(o.offer[silent]) > 0, "%s: he was offered peace himself: %s" % [tag, o])
+			if not weak:
+				t.check(int(o.offer[1 - silent]) > 0 and int(o.over[1 - silent]) < int(o.over[silent]), "%s: the other is offered peace and is out first: %s" % [tag, o])
+
+## The same silence with nobody else in it: that war ends by itself too.
+func test_peace_one_war_silent(t) -> void:
+	var w := _two_wars(t)
+	if w[0] == null:
+		return
+	var r: Array = w[0].diplo.rows[int(w[1]) * 8 + 1]
+	r[Diplo.WAR] = 0
+	r[Diplo.GRUDGE] = 0
+	r[Diplo.ST] = 0
+	var o := _run_wars(t, w[0], w[1], 400, [], false)
+	t.check(int(o.offer[0]) > 0 and int(o.over[0]) > 0, "alone and silent: offered peace, and the war ends: %s" % o)
