@@ -43,6 +43,8 @@ if [ "$RC" = "137" ] || [ "$RC" = "124" ]; then
 	tail -5 "$LOG"
 fi
 grep -E "^(FAIL|SKIP)|SCRIPT ERROR" "$LOG" | head -60
+echo "slowest test files (ms):"
+grep -E "^file ms: " "$LOG" | sed 's/^file ms: //' | sort -k2,2nr | head -10 | sed 's/^/  /'
 SUMMARY=$(grep -E "^[0-9]+ passed, [0-9]+ failed" "$LOG" | tail -1)
 ERRS=$(grep -c "SCRIPT ERROR" "$LOG")
 echo "summary: ${SUMMARY:-<missing>}"

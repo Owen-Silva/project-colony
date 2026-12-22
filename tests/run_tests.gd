@@ -227,6 +227,8 @@ func _process(_delta: float) -> bool:
 func _summary() -> void:
 	var n := _errs.count
 	_summary_errs = n
+	for f in _file_ms:
+		print("file ms: %s %d" % [f, _file_ms[f]])
 	print("%d passed, %d failed" % [passed, failed])
 	print("script errors: %d" % n)
 	_print_errors(0)
@@ -253,6 +255,7 @@ func _print_errors(from: int) -> void:
 ## shown); a file with no test_*/scene_test_* methods counts as one failure "<file>:EMPTY". Either way
 ## the remaining files still run. Script errors inside a test are caught by the ErrorCounter.
 var _file_objs := {}
+var _file_ms := {}  # test file -> ms spent loading it and in all its tests ("file ms:" lines before the summary)
 func _run_files(prefix: String) -> void:
 	for f in _test_files():
 		_run_file(f, prefix)
@@ -268,8 +271,10 @@ func _test_files() -> Array:
 
 ## Runs the `prefix` methods of one lane file (loaded once, on first use).
 func _run_file(f: String, prefix: String) -> void:
+	var f0 := Time.get_ticks_msec()
 	if not _file_objs.has(f):
 		_file_objs[f] = _load_file(f)
+		_file_ms[f] = Time.get_ticks_msec() - f0
 	var obj = _file_objs[f]
 	if obj == null:
 		return  # already counted once as <file>:LOAD or <file>:EMPTY
@@ -281,14 +286,17 @@ func _run_file(f: String, prefix: String) -> void:
 		_beat()
 		_test_failed = false
 		var e0 := _errs.count
+		var t0 := Time.get_ticks_msec()
 		obj.call(name, self)
+		var ms := Time.get_ticks_msec() - t0
+		_file_ms[f] += ms
 		if _errs.count > e0:
 			check(false, "%d engine/script error(s) during the test" % (_errs.count - e0))
 		if _test_failed:
 			failed += 1
 		else:
 			passed += 1
-		print(("FAIL " if _test_failed else "PASS ") + _cur)
+		print(("FAIL " if _test_failed else "PASS ") + _cur + "  (%d ms)" % ms)
 
 ## Loads and instantiates one lane file. Never calls into an invalid script (an invalid call there
 ## would abort _run_files and silently drop every later file). Returns null after counting a failure.
