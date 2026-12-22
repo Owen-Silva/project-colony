@@ -602,7 +602,7 @@ func _build_civ_column(mid: Control) -> void:
 	var left := VBoxContainer.new()
 	GameTheme.set_sep(left, 2)
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	GameTheme.set_min(left, Vector2(120, 0))
+	GameTheme.set_min(left, Vector2(118, 0))       # 120 made the panel 1 art px wider than the canvas
 	mid.add_child(left)
 	_civ_col = left
 	civ_head = _label(left, "Civilizations", HEADING)
