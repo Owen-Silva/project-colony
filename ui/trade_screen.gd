@@ -484,8 +484,8 @@ func _fill_civ_cards(s) -> void:
 		(p.orow as Control).visible = alive
 		(p.wrow as Control).visible = alive
 		if alive:
-			_set_icons(p, "o", p.offers, d.get("offers", []), "nothing spare")
-			_set_icons(p, "w", p.wants, d.get("wants", []), "nothing short")
+			_set_icons(p, "o", p.offers, d.get("offers", []), "none spare")
+			_set_icons(p, "w", p.wants, d.get("wants", []), "none short")
 
 ## Icons for `list` (resource indices) in `flow`, rebuilt only when the list changed.
 func _set_icons(p: Dictionary, key: String, flow: Control, list: Array, none: String) -> void:
@@ -602,7 +602,7 @@ func _build_civ_column(mid: Control) -> void:
 	var left := VBoxContainer.new()
 	GameTheme.set_sep(left, 2)
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	GameTheme.set_min(left, Vector2(118, 0))       # 120 made the panel 1 art px wider than the canvas
+	GameTheme.set_min(left, Vector2(120, 0))
 	mid.add_child(left)
 	_civ_col = left
 	civ_head = _label(left, "Civilizations", HEADING)
