@@ -3,6 +3,8 @@ extends SceneTree
 ## tests/test_balance.gd plays WXBAL_DAYS game days (default 20) on one seed and difficulty, with the sun and the weather
 ## off or on from the first tick; one "WXBAL ..." line per run (tools/cloud_wx_balance.sh runs the matrix and compares).
 ## env: WXBAL_SEED  WXBAL_DIFF 0 Peaceful, 1 Chill, 2 Hard  WXBAL_CFG off | sun | wx | both  WXBAL_DAYS
+##   or drought | snow | storm: sun + weather on, and that weather (level 3) held over home WXBAL_HELD days (default 6)
+##   from day 5 on; the 20 natural days at these homes hold no drought and no snow, so this is the only look at both.
 ## Fields: deaths (and by cause; "a night stalker" = the night attacks), hungry_s = seconds with a missed meal on the books, food_min =
 ## fewest meals in store after day 2, out = everything the colony produced, by resource below; shelter_s = seconds under a shelter call, weather_s = seconds of it by day;
 ## sky = share of the time each kind of weather (level 3 = storm) stood over home.
@@ -28,6 +30,8 @@ class P extends TB.Player:
 	var pops: Array = []
 	var foods: Array = []
 	var last_events: Array = []
+	var hold := -1            # Weather kind held over home, -1 = natural weather only
+	var hold_days := 6
 
 	func _init(sd: int, diff: int) -> void:
 		super(sd, diff)
@@ -53,6 +57,8 @@ class P extends TB.Player:
 		shelter += int(c.night_call)
 		if s.tick % 30 != 0:
 			return
+		if hold >= 0 and s.tick == Defs.DAY_TICKS * 5:
+			Weather.force(s, hold, c.home.x, c.home.y, Defs.DAY_TICKS * hold_days, WD.STORM_LEVEL)
 		var nt: bool = s.is_night()
 		if c.night_call and not nt:
 			shelter_day += 30
@@ -75,9 +81,12 @@ func _init() -> void:
 	var diff := _env("WXBAL_DIFF", 1)
 	var days := _env("WXBAL_DAYS", 20)
 	var cfg := OS.get_environment("WXBAL_CFG")
-	Sim.sun_new_worlds = cfg == "sun" or cfg == "both"
-	Sim.weather_new_worlds = cfg == "wx" or cfg == "both"
+	var held: int = {"drought": Weather.HEAT, "snow": Weather.SNOW, "storm": Weather.RAIN}.get(cfg, -1)
+	Sim.sun_new_worlds = cfg == "sun" or cfg == "both" or held >= 0
+	Sim.weather_new_worlds = cfg == "wx" or cfg == "both" or held >= 0
 	var p := P.new(sd, diff)
+	p.hold = held
+	p.hold_days = _env("WXBAL_HELD", 6)
 	if p.s.sun_on != Sim.sun_new_worlds or p.s.weather_on != Sim.weather_new_worlds:
 		print("WXBAL BAD seed=%d the flags did not reach the world" % sd)
 		quit(1)
