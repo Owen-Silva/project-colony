@@ -73,15 +73,20 @@ timeouts = sum(t.count("timed out") for t in ST.values())
 
 # --- windows: turn gaps and tick time ---
 WIN = re.compile(r"^SOAK win role=(\w+) t=(\d+) turn=(\d+) tick=(\d+) day=([\d.]+) players=(\d+) online=(\d+) turns=(\d+) "
-                 r"maxgap_ms=(\d+) tick_avg_us=(\d+) tick_max_us=(\d+) desyncs=(\d+) mem_mb=([\d.]+) objs=(\d+) pop=(\d+) bld=(\d+) sleeping=(\w+)(?: army=(\d+)/(\d+))?", re.M)
+                 r"maxgap_ms=(\d+) tick_avg_us=(\d+) tick_max_us=(\d+) desyncs=(\d+) mem_mb=([\d.]+) objs=(\d+) pop=(\d+) bld=(\d+)(?: army=(\d+)/(\d+))?", re.M)
 rows = []
 for p, t in CT.items():
     for m in WIN.finditer(t):
         rows.append([os.path.basename(p)] + list(m.groups()))
 cols = ["log", "role", "t", "turn", "tick", "day", "players", "online", "turns", "maxgap_ms", "tick_avg_us", "tick_max_us",
-        "desyncs", "mem_mb", "objs", "pop", "bld", "sleeping", "army_mine", "army_all"]
+        "desyncs", "mem_mb", "objs", "pop", "bld", "army_mine", "army_all"]
 with open(os.path.join(out, "clients.csv"), "w", newline="") as f:
     w = csv.writer(f); w.writerow(cols); w.writerows(rows)
+# The window line lost a field once and nothing matched: the soak then printed turns=0, gap 0 and tick "-" and no check
+# on them could fail. A line this script cannot read is a failure of the reading, never a zero.
+n_win = sum(len(re.findall(r"^SOAK win ", t, re.M)) for t in CT.values())
+if n_win == 0 or len(rows) < n_win * 0.98:
+    fails.append("turn and tick readings missing: %d of %d SOAK win lines could be read" % (len(rows), n_win))
 ev = [(int(r.split(",", 1)[0]), r.split(",", 1)[1]) for r in read(os.path.join(out, "events.csv")).splitlines()[1:] if "," in r]
 restart_t = [t for t, e in ev if re.match(r"server \d+ exited", e)]
 frozen_t = [t for t, e in ev if "SIGSTOP" in e]     # p3's own frozen window is not a server stall
@@ -166,24 +171,20 @@ print("SOAK save folder: %d KB -> %d KB (%s files at the end)" % (save0, save1, 
 
 # --- features exercised ---
 allev = "\n".join(CT.values())
-sleeps = len(re.findall(r"^SOAK ev role=p0 .* sleeping=true", allev, re.M))
-votes = len(re.findall(r" sleep vote day=", allev))
 letters = len(re.findall(r" letter n=\d+", allev))
 outposts = len(re.findall(r" outpost try=\d+ placed", allev))
 out_why = re.findall(r" outpost try=\d+ not placed: (.*)$", allev, re.M)
 army = len(re.findall(r" army engage squads=", allev))
 spawned = re.findall(r" army spawned for (\d+) colonies", allev)
-print("SOAK features: nights slept %d (votes %d), letters %d, outposts placed %d (refusals: %s), army spawned %s, engage orders %d, server time-outs %d" % (
-    sleeps, votes, letters, outposts, "; ".join(sorted(set(out_why)))[:200] or "-", spawned or "-", army, timeouts))
-p0army = [int(r[19]) for r in rows if r[1] == "p0" and r[19] is not None]
+print("SOAK features: letters %d, outposts placed %d (refusals: %s), army spawned %s, engage orders %d, server time-outs %d" % (
+    letters, outposts, "; ".join(sorted(set(out_why)))[:200] or "-", spawned or "-", army, timeouts))
+p0army = [int(r[18]) for r in rows if r[1] == "p0" and r[18] is not None]
 if p0army:
     print("SOAK army units in the world (p0 view): first %d, most %d, last %d" % (p0army[0], max(p0army), p0army[-1]))
-if sleeps == 0:
-    warns.append("no night was slept through")
-line = "min=%d turns=%d days=%.1f servers=%d attaches=%d cps=%d hash_diff=%d desync=%d errors=%d gap_ms=join:%d/restart:%d/freeze:%d/steady:%d srv_rss_mb=%s p0_rss_mb=%s save_kb=%d->%d tick_us=%s sleeps=%d letters=%d outposts=%d engage=%d" % (
+line = "min=%d turns=%d days=%.1f servers=%d attaches=%d cps=%d hash_diff=%d desync=%d errors=%d gap_ms=join:%d/restart:%d/freeze:%d/steady:%d srv_rss_mb=%s p0_rss_mb=%s save_kb=%d->%d tick_us=%s letters=%d outposts=%d engage=%d" % (
     E // 60, turns, days, nsrv, len(joins_t), len(multi), len(diff), desync, nerr, gap_join, gap_restart, gap_freeze, gap_steady,
     ",".join("%d->%d" % (s[1], s[3]) for s in srv_rss) or "-", "%d->%d" % (p0rss[2], p0rss[3]) if p0rss else "-",
-    save0, save1, fmt(tk), sleeps, letters, outposts, army)
+    save0, save1, fmt(tk), letters, outposts, army)
 # --- lane navy-n12: ships, planes, freight, PvP (only when a client ran the navy driver) ---
 if " NAVY " in allev:
     cnt_last = {}
@@ -281,9 +282,9 @@ if " NAVY " in allev:
     reasons = sorted(set(re.findall(r" NAVY ev role=\w+ refused (\S+): (.*)$", allev, re.M)))
     for tg, why in reasons[:20]:
         print("NAVY why %s: %s" % (tg, why[:160]))
-    # tick time per window (p0) next to the fs-soak long1 baseline
+    # tick time per window (p0)
     p0tk = [(int(r[2]), int(r[10])) for r in rows if r[1] == "p0"]
-    print("NAVY tick_avg_us p0 per window (t:us): %s | fs-soak long1 baseline p0 1975 -> 4617 us" % (
+    print("NAVY tick_avg_us p0 per window (t:us): %s" % (
         " ".join("%d:%d" % x for x in p0tk[:: max(1, len(p0tk) // 30)]) or "-"))
     zero = [k for k, v in nav.items() if v <= 0]
     nline = " ".join("%s=%d" % (k, v) for k, v in nav.items())
