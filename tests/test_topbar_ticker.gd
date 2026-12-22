@@ -166,6 +166,12 @@ func scene_test_topbar_hover_pauses(t) -> void:
 	t.check(hud.tick_renders == r0, "strip re-rendered while only scrolling (%d -> %d)" % [r0, hud.tick_renders])
 	hud._tick_row.mouse_entered.emit()
 	t.check(hud.tick_paused(), "hover did not pause")
+	t.check(v.at_rest() and v.off == v.stops[v.stop_i], "hover starts on a whole good")
+	var width: float = hud._tick_slot.size.x
+	hud._tick_slot.size.x = v.stops[1] + 1.0
+	t.check(v.shown_w == v.stops[1] - v.gap, "a narrower slot leaves out the partial second good")
+	hud._tick_slot.size.x = width
+	t.check(v.shown_w > v.stops[1] and v.shown_w <= width, "whole goods fill the wider slot again")
 	var o1: float = v.off
 	for i in 10:
 		hud._process(0.05)
