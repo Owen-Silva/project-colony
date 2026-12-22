@@ -232,17 +232,22 @@ func _finding() -> void:
 	wd.send()
 
 func _gift_only() -> void:
-	_ui.mailbox.close()
+	_ui.desk.close()
 	_add(2, 0, "", 20, "delivered", false, "food", 12, 12)
 	_ui._check()
-	_ui.toggle_mailbox()
+	_mailbox()
 
 func _to_inbox() -> void:
 	_ui.write_dialog.close()
-	_ui.toggle_mailbox()
+	_mailbox()
+
+## civs-b2: the mailbox is the desk's Letters tab.
+func _mailbox() -> void:
+	_ui.open_deals(-1)
+	_ui.desk.tab_letters.pressed.emit()
 
 func _arrive() -> void:
-	_ui.mailbox.close()
+	_ui.desk.close()
 	_add(2, 0, "Can you spare iron? We found ore but have no smith yet.", 1)
 	_ui._check()
 

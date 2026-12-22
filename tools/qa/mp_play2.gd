@@ -71,11 +71,14 @@ func _host_letter(to_pid: int) -> void:
 		return
 	await qa.click(b)
 	await qa.frames(4)
-	var mb_open: bool = lui.mailbox.is_open()
-	check("a click on Letters opens the mailbox", "open", str(mb_open), mb_open)
-	if not mb_open:
+	var dk_open: bool = lui.desk.is_open()
+	check("a click on Letters opens the Diplomacy desk", "open", str(dk_open), dk_open)
+	if not dk_open:
 		b.pressed.emit()
 		await qa.frames(4)
+	await qa.click(lui.desk.tab_letters)     # civs-b2: the mailbox is the desk's Letters tab
+	await qa.frames(4)
+	check("the desk's Letters tab shows the mailbox", "open", str(lui.mailbox.is_open()), lui.mailbox.is_open())
 	await shot("p2_host_mailbox")
 	var wb = lui.mailbox.find_child("Write", true, false)
 	check("mailbox has a usable Write button", "visible + enabled",
@@ -226,6 +229,8 @@ func _p2_late() -> void:
 	if b != null:
 		await qa.click(b)
 		await qa.frames(6)
+		await qa.click(lui.desk.tab_letters)
+		await qa.frames(4)
 		await shot("p2_late_mailbox")
 		note("late mailbox texts: %s" % str(_texts_under(lui.mailbox)).left(400))
 		await clear_ui()

@@ -224,7 +224,7 @@ func _process(_dt: float) -> void:
 ## The per-frame check: an int compare unless sim.letters moved.
 func _check() -> void:
 	var s = _sim()
-	if s != null and int(s.tick) >= _pact_at:      # civs-b2: peace and alliance changes for the desk's threads
+	if s != null and (int(s.tick) >= _pact_at or int(s.tick) < _pact_at - PactLog.EVERY):   # civs-b2: peace and alliance changes for the desk (the second half: another world, earlier in time)
 		_pact_at = int(s.tick) + PactLog.EVERY
 		pact_log.sample(s, _me(), func(pid): return LettersView.name_of(_sim(), pid, roster()))
 	var lt = LettersView.letters_of(s)
