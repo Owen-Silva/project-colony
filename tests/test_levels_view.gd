@@ -416,8 +416,8 @@ func test_levels_view_level_icon(t) -> void:
 	t.check(tex != null and tex != Inv.icon("woodcutter") and tex == s.tex(want), "woodcutter L3 icon = its level sprite, not the L1 icon")
 	t.check(Inv.level_icon("stone_house", 2) == Inv.icon("stone_house"), "stone house at its own base: its icon")
 
-## Lane ui-left 18: a dock made for a new game asks the lazy atlas for no level it can't show: every level above the
-## base is locked, so its art stays undrawn (the picker used to ask for each family's top level at once, tall towers too).
+## Lane ui-left 18: a dock made for a new game asks the lazy atlas for no locked level's art, so that stays undrawn (the
+## picker used to ask for each family's top level at once, tall towers too). What it may ask for: the row it shows.
 func test_levels_view_new_game_asks_for_no_locked_art(t) -> void:
 	var Inv = load("res://ui/inventory.gd")
 	var Art = load("res://game/art/art.gd")
@@ -436,7 +436,16 @@ func test_levels_view_new_game_asks_for_no_locked_art(t) -> void:
 	t.root.add_child(dock)
 	dock.refresh(s)
 	t.check(not dock._fam_kinds.is_empty(), "the dock has level pickers")
-	t.check(aset.levels._want.is_empty(), "a new game's dock asks for no level art: %s" % [aset.levels._want.keys()])
+	t.check(not dock._chip_lock.is_empty(), "a new game has locked levels")
+	var shown := {}
+	for fam in dock._fam_kinds:
+		var kid := String(dock._fam_pick[fam])
+		var lv := int(dock._pick_lv[fam])
+		var open: bool = lv == Levels.base_level(kid) or Levels.place_level_error(s.colony, kid, lv) == ""
+		if open:
+			shown[load("res://game/art/levels_ladder.gd").sprite_name(Levels.look({"kind": kid, "lv": lv}), kid)] = true
+	for n in aset.levels._want:
+		t.check(shown.has(n), "a new game's dock asks for a locked level's art: %s" % n)
 	aset.levels._want.clear()
 	for l in range(7, 1, -1):
 		Inv.level_icon("woodcutter", l)

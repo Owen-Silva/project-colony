@@ -176,7 +176,7 @@ func scene_test_ui_left_army_panel_beside_building_panel(t) -> void:
 		t.check(not ar.intersects(bp) and _inside(ar, vp), "%s: ARMY %s and the building panel %s" % [vp, ar, bp])
 		# a click still lands on the row it shows: every hit box is inside the moved panel
 		for h in amp._hits:
-			t.check(Rect2(Vector2.ZERO, amp.size).grow(1).encloses(h[1] if h is Array else h.rect), "%s: hit box %s outside the panel" % [vp, h])
+			t.check(Rect2(Vector2.ZERO, amp.size).grow(1).encloses(h[0]), "%s: hit box %s outside the panel" % [vp, h])
 		m.hud_colony.panel.visible = false
 		_settle(m)
 		m.hud_colony.panel.visible = false
