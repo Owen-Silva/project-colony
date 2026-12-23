@@ -28,6 +28,7 @@ $r = Kit @('-Status'); Check 'status before any setup says so' ($r.Out -match 'N
 $h = Start-Kit; [void]$h.Handle
 Check 'starts and shows the invite code' (Wait-Lines $up 1 120) (Get-Content $HostLog -Raw -ErrorAction SilentlyContinue)
 $r = Kit @('-Status'); Check 'status: running, code, not at boot' ($r.Out -match 'RUNNING since' -and $r.Out -match 'Invite code: \S+' -and $r.Out -match 'Starts with Windows: no') $r.Out
+Check 'status: when it was last saved, no word about a disk with room' ($r.Out -match 'Last saved: \d{4}-' -and $r.Out -notmatch 'almost full') $r.Out
 $r = Kit @('-Unattended'); Check 'a second start leaves the first alone' ($r.Code -eq 0 -and $r.Out -match 'already being kept running' -and @(Server).Count -eq 1) $r.Out
 $r = Kit @('-Restore', '-Backup', 'latest', '-Unattended'); Check 'no restore while it runs' ($r.Code -eq 1 -and $r.Out -match 'Stop it first') $r.Out
 $old = (Server).Id; Stop-Process -Id $old -Force; $t = Get-Date
@@ -86,6 +87,12 @@ Check 'a failed save: Stop says NOT saved' ($r.Code -eq 1 -and $r.Out -match 'NO
 Check 'and so does the window that kept it running' ($ended -and (Get-Content $HostLog -Tail 1) -match 'NOT saved') (Get-Content $HostLog -Tail 3 | Out-String)
 $n = Lines $up; $h = Start-Kit; [void]$h.Handle; [void](Wait-Lines $up ($n + 1) 120)
 $r = Kit @('-Stop'); [void]$h.WaitForExit(15000); Check 'the next stop saves again' ($r.Code -eq 0 -and $r.Out -match 'The world is saved') $r.Out
+
+# A disk with hardly any room: the same script, but it calls everything under 100 TB almost full.
+$src = [IO.File]::ReadAllText($Ps); [IO.File]::WriteAllText($Ps, ($src -replace '\$LowDisk = 200 ', '$LowDisk = 100000000 '))
+$n = Lines $up; $h = Start-Kit; [void]$h.Handle; [void](Wait-Lines $up ($n + 1) 120); Start-Sleep 12
+$r = Kit @('-Status'); Check 'an almost full disk: Status and the window say so, once' ($r.Out -match 'almost full: \d+ MB left' -and (Lines 'almost full') -eq 1) $r.Out
+[void](Kit @('-Stop')); [void]$h.WaitForExit(15000); [IO.File]::WriteAllText($Ps, $src)
 Get-Content $HostLog | ForEach-Object { Write-Host "  | $_" }
 if ($script:fail) { Write-Host "HOST KIT BAD pass=$($script:pass) fail=$($script:fail)"; exit 1 }
 Write-Host "HOST KIT OK pass=$($script:pass) fail=0"

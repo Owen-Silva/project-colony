@@ -59,7 +59,7 @@ The game goes to its own online address. A friend of another host starts it with
 |---|---|
 | Start it | Start Server.cmd |
 | Save and stop it | Stop Server.cmd |
-| See if it runs, the code, the backups | Status.cmd |
+| See if it runs, the code, the last save, the backups | Status.cmd |
 | Run another world | Stop Server.cmd, then Change Game Or World.cmd |
 
 Always stop it with Stop Server.cmd, or **Stop server & Leave** in the game's pause menu. Closing its window
