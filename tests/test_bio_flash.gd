@@ -10,6 +10,7 @@ extends RefCounted
 
 const Bake = preload("res://game/art/biome_bake.gd")
 const LandingCover = preload("res://game/landing_cover.gd")
+const Defs = preload("res://sim/defs.gd")
 const SEED_A := 77
 const SEED_B := 424242
 
@@ -53,6 +54,57 @@ static func _until_swap(t, m) -> Array:
 			OS.delay_msec(5)
 	return [frames, bare]
 
+## Chunks on the screen without their ground or without their finished objects (counted here, not by the renderer).
+static func _bare(m) -> int:
+	var r = m.chunks
+	var v: Vector2 = m.get_viewport_rect().size / m.zoom
+	var a := (Vector2(m.cam_x, m.cam_y) - v * 0.5) / float(Defs.CHUNK_SIZE * Defs.TILE_PX)
+	var b := (Vector2(m.cam_x, m.cam_y) + v * 0.5) / float(Defs.CHUNK_SIZE * Defs.TILE_PX)
+	var n := 0
+	for y in range(maxi(floori(a.y), 0), mini(floori(b.y), Defs.WORLD_HEIGHT_CHUNKS - 1) + 1):
+		for x in range(floori(a.x), floori(b.x) + 1):
+			var k := Vector2i(x, y)
+			n += int(not r._live.has(k) or r._stale.has(k) or not r.objects._live[k].ready or r.objects._jobs.has(k))
+	return n
+
+## Run frames until the cover starts to fade. Returns [frames, frames not covered with a chunk that is not ready].
+static func _until_down(m, c) -> Array:
+	var bad := 0
+	for i in 600:
+		_frame(m)
+		if c == null or not is_instance_valid(c) or not c.covering():
+			return [i + 1, bad + int(_bare(m) > 0)]
+	return [600, bad + 1]
+
+## Lane join-hitch: she joins, leaves and joins again: the planet is baked already, so nothing covered the bare ground
+## while its trees came in chunk by chunk.
+func scene_test_bio_flash_second_join_is_covered(t) -> void:
+	var m = _main(t, "again")
+	Bake.reset()
+	m._attach(m.new_sim(SEED_B, 0, -1, 2), true)
+	_until_swap(t, m)
+	_until_down(m, m.chunks.cover)
+	for i in 30:
+		_frame(m, 0.05)
+	t.check(_covers(m).is_empty(), "first join done, no cover left")
+	m._attach(m.new_sim(SEED_B, 0, -1, 2), true)
+	t.check(not m.chunks.bake_pending(), "the planet is baked already")
+	var bare := 0
+	var most := 0
+	for i in 600:
+		_frame(m)
+		var c = m.chunks.cover
+		var n := _bare(m)
+		if c == null or not is_instance_valid(c) or not c.covering():
+			bare += int(n > 0)
+			most = maxi(most, n)
+			if n == 0:
+				break
+	t.check(bare == 0, "second join: %d frames showed a screen without its trees (at most %d chunks)" % [bare, most])
+	t.check(m.chunks.cover == null and _bare(m) == 0, "the cover went once the trees stood")
+	m.queue_free()
+	Bake.reset()
+
 func scene_test_bio_flash_gen2_cover_until_swap(t) -> void:
 	var m = _main(t, "gen2")
 	Bake.reset()
@@ -85,8 +137,12 @@ func scene_test_bio_flash_gen2_cover_until_swap(t) -> void:
 	t.check(not r.bake_pending() and not r.planet.gen1, "the bake swapped in (%d frames, %.0f ms)" % [fb[0], r.landing_wait_ms])
 	t.check(fb[1] == 0, "every frame before the swap was covered (%d of %d bare)" % [fb[1], fb[0]])
 	t.check(m.sim.tick > tick0 or fb[0] == 0, "the sim kept ticking under the cover (%d -> %d)" % [tick0, m.sim.tick])
-	t.check(r.cover == null and is_instance_valid(c) and c.fading, "the swap frame starts the fade")
-	t.check(c.bg.modulate.a < 1.0, "the fade is under way on the swap frame (alpha %.2f)" % c.bg.modulate.a)
+	# lane join-hitch: the swap frame still shows the plains trees, so the cover stays until the screen has its own.
+	t.check(r.cover == c and c.covering() and is_equal_approx(c.bg.modulate.a, 1.0), "the swap frame is still covered")
+	var held: Array = _until_down(m, c)
+	t.check(held[1] == 0, "no uncovered frame with old or missing trees (%d of %d)" % [held[1], held[0]])
+	t.check(r.cover == null and is_instance_valid(c) and c.fading and _bare(m) == 0, "the complete screen starts the fade (%d chunks not ready)" % _bare(m))
+	t.check(c.bg.modulate.a < 1.0, "the fade is under way on that frame (alpha %.2f)" % c.bg.modulate.a)
 	var n := 0
 	while is_instance_valid(c) and not c.is_queued_for_deletion() and n < 60:
 		m._process(0.016)

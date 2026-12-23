@@ -584,10 +584,10 @@ static func _trees_avg(names: Array) -> Color:
 	_pal_avg[key] = c
 	return c
 
-## New world (new game / load): drop every cached region.
-func reset(p_sim) -> void:
+## New world (new game / load): drop every cached region. keep: the same world loaded again (Regions.reset).
+func reset(p_sim, keep := false) -> void:
 	sim = p_sim
-	regions.reset(p_sim)
+	regions.reset(p_sim, keep)
 
 func open(p_sim, center_x: float, center_y: float) -> void:
 	if p_sim != sim:
@@ -1148,6 +1148,7 @@ class Regions extends RefCounted:
 	var fog_log = null         # world fog (lane world-fog2): {} -> chunk key: mask of explored cells changed since
 	                           # its last read (bit = cy * 8 + cx; -1 = the whole chunk). null = off
 	var _fog_touched := {}
+	var _drawn_me := 0         # whose view the drawn regions show (reset)
 	var _cell_buf := PackedByteArray()
 	var _cell_img := Image.create_empty(Explore.CPC, Explore.CPC, false, Image.FORMAT_RG8)
 	static var _flat: Array = []   # 1x1 RG8 fog textures by draw kind (fog_flat)
@@ -1260,27 +1261,48 @@ class Regions extends RefCounted:
 					queued[ck] = true
 					pending.push_front(ck)
 
-	func reset(p_sim) -> void:
+	## keep (a re-attach after a join: the same world, loaded again): the drawn regions stay up, so the minimap never goes
+	## blank. Every chunk is stamped again from the new World (_build_some, nearest first) and only fog cells that differ
+	## are painted again. Regions drawn for somebody else (`me` changed) are dropped all the same.
+	func reset(p_sim, keep := false) -> void:
+		keep = keep and sim != null and p_sim != null and me == _drawn_me
+		_drawn_me = me
 		sim = p_sim
 		ex = p_sim.get("explore") if p_sim != null else null
 		if ex != null and _mp(p_sim):     # MP-VIEW: my fog (N=1: the sim's explore, as before)
 			ex = MeView.explore(p_sim, me)
-		for reg: Array in regions.values():
-			if reg[9] != null:
-				reg[9].clear_surfaces()
-				_spare_meshes.append(reg[9])
-		regions.clear()
+		if not keep:
+			for reg: Array in regions.values():
+				if reg[9] != null:
+					reg[9].clear_surfaces()
+					_spare_meshes.append(reg[9])
+			regions.clear()
+			dep_marks.clear()
+			fog_updates = 0
 		built.clear()
 		pending.clear()
 		queued.clear()
 		explored_seen = -1
 		spent.clear()
-		dep_marks.clear()
-		fog_updates = 0
 		resets += 1
 		if ex != null:              # a fresh cache: every region's fog is built from the explore state
 			ex.fog_dirty.clear()
 			ex.view_chunks.clear()
+			if keep:
+				_fog_differs()
+
+	## Marks (explore.fog_dirty) the chunks of the kept regions whose fog is not the one drawn.
+	func _fog_differs() -> void:
+		var n := CHUNKS_PER_REGION
+		for rk: Vector2i in regions:
+			var g: PackedInt64Array = regions[rk][6]
+			for y in n:
+				var row := (rk.y * n + y) * Defs.WORLD_WIDTH_CHUNKS + rk.x * n
+				for x in n:
+					var bits: Array = ex.chunk_bits(row + x)
+					var gi := 2 * ((y + 1) * FOG_ST_W + x + 1)
+					if g[gi] != bits[0] or g[gi + 1] != bits[1]:
+						ex.fog_dirty[row + x] = true
 
 	## Queue newly explored / edited chunks (nearest tile (cx, cy) first), blit some of them within
 	## budget_usec (at least one chunk), and repaint the fog cells that changed (sim.explore.fog_dirty).

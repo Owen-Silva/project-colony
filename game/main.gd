@@ -1835,7 +1835,7 @@ func _attach(s, mp := false, keep := false) -> void:
 	_att_mark("chunks.setup")
 	if keep:
 		_repoint_view()
-		map_view.reset(s)
+		map_view.reset(s, true)
 		_att_mark("map")
 		_setup_minimap()
 		_att_mark("minimap")
@@ -1849,6 +1849,8 @@ func _attach(s, mp := false, keep := false) -> void:
 	close_map()
 	map_view.reset(s)
 	_setup_minimap()
+	if mp:
+		chunks.cover_landing()   # lane join-hitch: a friend who joins again sees no bare ground
 	# A save keeps the intents that were held when it was written (move, attack, gather): drop every
 	# held input and stop them at the loaded tick, or the hero walks and swings on with no key down.
 	_held.clear()
