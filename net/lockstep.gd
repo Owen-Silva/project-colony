@@ -85,7 +85,10 @@ const KEEP_RECS := 4              # windows of slice records kept (the desync re
 const RESYNC_MAX := 3             # reloads of one player within RESYNC_SPAN turns; the next desync drops them instead
 const RESYNC_SPAN := TURN_HZ * 300   # 5 minutes
 const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
-const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue"]
+# Always all of them, in this order: a world without a deal, a paper or a pact has the slice too (hash 0), so the list
+# never depends on who made one first.
+const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue", "w:deals", "w:diplo",
+	"w:relations"]
 
 var sim
 var is_host := false
@@ -466,6 +469,9 @@ func _build_bundle() -> String:
 			var scope := Commands.scope_of(String(cmd.get("type", "")))
 			if scope == Commands.PLAYER:
 				var t := String(cmd.get("type", ""))
+				if _malformed(cmd):   # rel-fix-net 2: never sent on, and its sender is told
+					letter_dropped.emit(pid_of_slot(s), "bad")
+					continue
 				if t == "letter" or t == "letter_read":   # lane letters-net: the host's gate (letter_gate)
 					var ok := letter_gate(pid_of_slot(s), cmd, u)
 					if not ok.is_empty():
@@ -721,6 +727,17 @@ func deal_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
 ## Host gate for a client's "diplo" command (civs-c1): rebuilt from its known keys; offers and counters spend a letter
 ## credit (the same bucket), answers pass free.
 const Diplo = preload("res://sim/civs/diplo.gd")
+
+## Is a field of this command missing, of the wrong type or out of range? (rel-fix-net 2; the sim asks the same again)
+const CmdCheck = preload("res://sim/cmd_check.gd")
+
+static func _malformed(cmd: Dictionary) -> bool:
+	match String(cmd.get("type", "")):
+		"deal":
+			return Deals.read(cmd).is_empty()
+		"diplo":
+			return Diplo.read(cmd).is_empty()
+	return CmdCheck.refusal(cmd) != ""
 
 func diplo_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
 	if pid < 0:
@@ -1092,6 +1109,14 @@ static func slice_hash(s, nm: String) -> int:
 			return JSON.stringify(s.civs.to_save(), "", true).hash() if s.civs != null else 0
 		"w:queue":
 			return JSON.stringify(s._queue, "", true).hash()
+		# rel-fix-net 5: the same words, under the same conditions, as Sim.state_array() (0 = nothing there).
+		"w:deals":
+			return hash(s.deals.canonical()) if s.deals != null and s.deals.has_state() else 0
+		"w:diplo":
+			return hash(s.diplo.canonical()) if s.diplo != null and s.diplo.has_state() else 0
+		"w:relations":                 # pacts, and who fought whom once a fight between players was recorded
+			var rc: PackedInt32Array = s.relations.canonical() if s.relations != null else PackedInt32Array()
+			return hash(rc) if not rc.is_empty() else 0
 	var parts := nm.substr(1).split(":")
 	var pid := int(parts[0])
 	if pid < 0 or pid >= s.players.size():
@@ -1168,6 +1193,9 @@ func part_name(nm: String) -> String:
 		"w:army": return "the world (armies)"
 		"w:civs": return "the world (other civilizations)"
 		"w:queue": return "the world (command queue)"
+		"w:deals": return "the world (deals between players)"
+		"w:diplo": return "the world (agreements with other civilizations)"
+		"w:relations": return "the world (pacts and fights between players)"
 	var parts := nm.substr(1).split(":")
 	if nm.begins_with("p"):
 		return "%s hero and map" % _owner(int(parts[0]))

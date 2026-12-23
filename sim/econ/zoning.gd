@@ -37,9 +37,15 @@ func paint(x: int, y: int, x2: int, y2: int, z: int) -> void:
 func zone_at(x: int, y: int) -> int:
 	return int(_zone.get(Defs.tkey(x, y), DE.Z_NONE))
 
+## The rows of the box above or below the world are cut off (x wraps, y does not): nothing is there to paint, and they
+## must not count against the limit.
 func paint_district(x: int, y: int, x2: int, y2: int, on: bool) -> String:
+	var top := maxi(mini(y, y2), 0)
+	var bottom := mini(maxi(y, y2), Defs.WORLD_H - 1)
+	if top > bottom:
+		return "That area is outside the world."
 	var added := {}
-	for ty in range(mini(y, y2), maxi(y, y2) + 1):
+	for ty in range(top, bottom + 1):
 		for tx in range(mini(x, x2), maxi(x, x2) + 1):
 			var k := Defs.tkey(tx, ty)
 			if not on:
@@ -98,7 +104,8 @@ func from_dict(d: Dictionary) -> void:
 	for k in d.get("district", []):
 		if _district.size() >= DE.DISTRICT_MAX:
 			break
-		_district[int(k)] = 1
+		if int(k) >= 0 and int(k) < Defs.WORLD_W * Defs.WORLD_H:
+			_district[int(k)] = 1
 
 func snapshot_part() -> Dictionary:
 	if _dirty:

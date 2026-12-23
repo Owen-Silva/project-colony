@@ -464,13 +464,13 @@ static func state(c, b: Dictionary) -> Dictionary:
 		rows.append(["Power (%d more)" % int(Growth.power_look(c, b, to).add), false])   # nor beside the power warning
 	if e == Levels.NO_DISTRICT:      # said once: the red line below says it, with the paint button
 		rows = rows.filter(func(q) -> bool: return String(q[0]) != IN_DISTRICT)
-	var needs := needs_line(rows, e == Levels.NO_DISTRICT)
+	var needs := "" if firm else needs_line(rows, e == Levels.NO_DISTRICT)   # rel-fix-net 3: the company sees to its own
 	if needs != "":
 		lines.append(needs)
 	if firm:
 		var fd := Growth.desirability(c, b)
 		lines.append("The company upgrades it when it pays. Land value %d of %d" % [int(fd.score), int(fd.need)])
-		if String(fd.block) != "" and not (e == Levels.NO_DISTRICT and String(fd.block) == "no_district"):   # said once, below
+		if String(fd.block) != "":
 			lines.append("Held back: " + held_text(c, b, fd))
 			out.paint = String(fd.block) == "no_district" and DistrictLayer.open_for(c)
 	out.button = "Upgrade to level %d" % to

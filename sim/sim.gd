@@ -29,6 +29,7 @@ const Families = preload("res://sim/families.gd")   # lane families
 const Sandbox = preload("res://sim/sandbox.gd")     # lane sandbox: unlimited stock, all unlocked, instant build, developed town
 const Trade = preload("res://sim/trade.gd")   # lane trade: contact, caravans, automatic barter (coin from stage 4)
 const CitHost = preload("res://sim/citizens/host_colony.gd")   # citizens phase 1 (lane cit1): off unless switched on
+const CmdCheck = preload("res://sim/cmd_check.gd")   # rel-fix-net 2: fields of upgrade / place / pact / district
 const Commands = preload("res://sim/commands.gd")   # MP-CORE: Commands.scope_of (by / scope routing in _apply)
 const Player = preload("res://sim/player.gd")       # MP-CORE (net/MP_CONTRACT.md 1): one player's seat
 const Sun = preload("res://sim/sun.gd")   # lane sun-l1: the real sun (local time of day by longitude; sun_on)
@@ -1049,6 +1050,10 @@ func _own_squads(cmd: Dictionary, ty: String, by: int) -> Dictionary:
 
 ## The command's effect, run as the acting player (the compat names are that player's).
 func _run(ty: String, cmd: Dictionary) -> void:
+	var bad := CmdCheck.refusal(cmd)   # rel-fix-net 2: a field missing, of the wrong type or out of range: nothing runs
+	if bad != "":
+		event(bad, _acting)
+		return
 	if ty.begins_with("cit_"):      # citizens (lane cit1, CITIZENS_CONTRACT 2): the families' government commands
 		var why_c: String = colony.cit.apply_command(cmd) if colony.cit != null else "Citizens are off in this world."
 		if why_c != "": event(why_c, _acting)
@@ -2461,7 +2466,14 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 		e = _land_error(x, y, s)
 		if e != "":
 			return e
-	if _hero_on(hero_x, hero_y, x, y, s):
+	return hero_block(x, y, s)
+
+## "" if no hero in the world stands on the footprint s at (x, y) or would be walled in by it, else the reason. Used by
+## a placement and by a lot that grows (Levels.grow_error; there the acting player may be away: his hero isn't there).
+func hero_block(x: int, y: int, s: Vector2i) -> String:
+	var multi := players.size() > 1
+	var here: bool = _act == null or _act.present
+	if here and _hero_on(hero_x, hero_y, x, y, s):
 		return "the hero is standing there"
 	if multi:
 		for p in players:
@@ -2469,7 +2481,7 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 				return "%s's hero is standing there" % _who(p)
 	# QA-1: never close the last way out round the hero.
 	var foot := {}
-	if _walls_in(hero_tile(), x, y, s, foot):
+	if here and _walls_in(hero_tile(), x, y, s, foot):
 		return "that would wall the hero in"
 	if multi:
 		for p in players:

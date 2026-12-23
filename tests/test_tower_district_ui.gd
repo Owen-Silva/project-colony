@@ -56,7 +56,7 @@ func test_district_panel_button_rule(t) -> void:
 		b[own] = 1
 		var st := LevelsPanel.state(c, b)
 		var all := "\n".join(st.lines) + "\n" + String(st.why)
-		t.check(st.paint and all.contains(("Held back: " if own == "own" else "Can't upgrade: ") + Levels.NO_DISTRICT)
+		t.check(st.paint and all.contains("Held back: " + Levels.NO_DISTRICT)
 			and all.count(Levels.NO_DISTRICT) == 1, "%s: held back by the district, said once, so the button is there (%s)" % [own, st])
 		c.tech.done.erase("arcologies")
 		t.check(not LevelsPanel.state(c, b).paint, "%s: level 7 not researched is another reason: no button" % own)

@@ -553,7 +553,7 @@ func from_dict(d: Dictionary) -> void:
 	basket = F.pack(d.get("basket", []), DE.G)
 	bp0 = F.pack(d.get("bp0", []), DE.G)
 	cpx = F.pack(d.get("cpx", []), DE.G)
-	cpx_r = F.pack(d.get("cpx_r", []), R * DE.G)
+	cpx_r = _days_rewidth(d.get("cpx_r", []))
 	cpi_base = int(d.get("cpi_base", DE.INDEX_BASE))
 	basket_acc = F.pack(d.get("basket_acc", []), DE.G)
 	wage0 = F.pack(d.get("wage0", []), DE.WORK_CLS)
@@ -564,6 +564,19 @@ func from_dict(d: Dictionary) -> void:
 	u_prev = int(d.get("u_prev", 0))
 	day_r = F.pack(d.get("day_r", []), R * DAY_KEYS.size())
 	day_n = clampi(int(d.get("day_n", 0)), 0, R)
+
+## The ring of daily prices, R rows of one price per good: a save from before the newer goods has narrower rows, so each
+## goes to its own day (a good it did not know: 0, "no price seen yet").
+static func _days_rewidth(a) -> PackedInt64Array:
+	var src := F.pack(a)
+	var ow: int = src.size() / R
+	if src.size() != ow * R or ow >= DE.G:
+		return F.pack(src, R * DE.G)
+	var out := F.zeros(R * DE.G)
+	for day in R:
+		for g in ow:
+			out[day * DE.G + g] = src[day * ow + g]
+	return out
 
 func snapshot_part() -> Dictionary:
 	var ext := {}

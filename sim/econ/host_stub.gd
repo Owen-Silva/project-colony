@@ -98,6 +98,10 @@ class StubColony extends RefCounted:
 		if done:
 			lots[cell].lv = to
 
+	var waits := {}       # cell -> true: a hero stands on that lot (ColonySim.lot_waits)
+	func lot_waits(cell: int) -> bool:
+		return waits.has(cell)
+
 	func econ_abandon(cell: int, _cause: int) -> void:
 		if lots.has(cell):
 			lots[cell].ab = tick
