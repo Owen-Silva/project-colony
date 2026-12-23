@@ -7,6 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const DevCity = preload("res://tests/test_dev_city.gd")
 const TW = preload("res://tests/test_civ_war.gd")
 const TD = preload("res://tests/test_civ_desk.gd")
 const CW = preload("res://ui/diplo/civ_words.gd")
@@ -222,6 +223,10 @@ static func _inside(s, squads: Array, q: Array, m: int) -> int:
 					n += 1
 	return n
 
+## What is not the same in two worlds (for the message of a failed check).
+static func _unlike(a, b) -> String:
+	return str(DevCity._diff_keys(JSON.parse_string(JSON.stringify(a.to_dict())), JSON.parse_string(JSON.stringify(b.to_dict())))).left(300)
+
 static func _box(s, lay: Dictionary) -> Dictionary:
 	var out := {}
 	for dy in range(-8, int(lay.rect[3]) + 8):
@@ -324,9 +329,12 @@ func test_breach(t) -> void:
 	_steps(s, 1)
 	_steps(b, 1)
 	t.check(s.world.passable(hole[0], hole[1]) and TW._news(s, "There is a gap in the wall of ") == 1, "a gap")
+	var goal := hole[0] - 8       # (well inside: at a goal next to the wall half of a squad stands outside it)
+	while not s.world.passable(goal, hole[1]):
+		goal -= 1
 	for sq in mine:
-		s.army.set_order(sq, AD.Op.MOVE, hole[0] - 3, hole[1])
-		b.army.set_order(sq, AD.Op.MOVE, hole[0] - 3, hole[1])
+		s.army.set_order(sq, AD.Op.MOVE, goal, hole[1])
+		b.army.set_order(sq, AD.Op.MOVE, goal, hole[1])
 	var through := {}
 	var bad := -1
 	for i in 1500:
@@ -340,7 +348,7 @@ func test_breach(t) -> void:
 		if i == 150:
 			_steps(b, 151)
 			t.check(b.state_hash() == s.state_hash(), "loaded with a hurt wall: the same fight")
-	t.check(bad < 0 and through.size() >= 6, "they go in through the gap: %d did" % through.size())
+	t.check(bad < 0 and through.size() >= 6, "they go in through the gap: %d did, %d are in the town" % [through.size(), _inside(s, mine, q, -1)])
 	_gone(s, mine)
 	_steps(s, TownFight.LEAVE_TICKS + 60)
 	t.check(s.town_fight.rows.is_empty() and s.town_fight.has_state(), "over, the gap is remembered")
@@ -356,8 +364,10 @@ func test_whoever_looked(t) -> void:
 	var a = w[0]
 	if a == null:
 		return
+	_steps(a, 30)
 	var b = _copy(a)
 	var c = _copy(a)
+	t.check(a.state_hash() == b.state_hash(), "loaded the same: %s" % _unlike(a, b))
 	for i in 3:
 		var s = [a, b, c][i]
 		_troops(s, 24, w[3], w[4])
@@ -371,7 +381,86 @@ func test_whoever_looked(t) -> void:
 		a.step()
 		b.step()
 		c.step()
-	t.check(a.town_fight.fighting(w[2]) and a.state_hash() == b.state_hash() and a.state_hash() == c.state_hash(), "the same fight whoever looked first")
+	t.check(a.town_fight.fighting(w[2]) and a.state_hash() == b.state_hash() and a.state_hash() == c.state_hash(), "the same fight whoever looked first: %s, %s" % [_unlike(a, b), _unlike(a, c)])
+
+## A house falls to a squad sent against it, and only that one; everybody hears of it; it is built up again.
+func test_house_falls(t) -> void:
+	var w := _walled(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	s.difficulty = Defs.Difficulty.HARD
+	var lay: Dictionary = s.civs.layout(sid)
+	var mine := _troops(s, 24, w[3], w[4])
+	_steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid):
+		t.check(false, "a fight")
+		return
+	_defenders_gone(s, sid)
+	var at := -1                    # the house nearest to them
+	for i in lay.buildings.size():
+		if lay.buildings[i][0] == "house" and s.world.blocked.has(Defs.tkey(lay.buildings[i][1], lay.buildings[i][2])):
+			if at < 0 or TownFight._house_dist(lay.buildings[i], w[3], w[4]) < TownFight._house_dist(lay.buildings[at], w[3], w[4]):
+				at = i
+	t.check(at >= 0, "a house")
+	if at < 0:
+		return
+	var h: Array = lay.buildings[at]
+	var top := Defs.tkey(h[1], h[2])
+	t.check(TownFight._aimed(lay, Vector2i(h[1], h[2])) == at and TownFight._house_dist(h, h[1] + 4, h[2]) == 2 and TownFight._house_dist(h, h[1] - 3, h[2] + 1) == 3
+		and TownFight._house_dist(h, h[1] + 1, h[2] + 1) == 0, "which house is meant")
+	var chill = _copy(s)
+	chill.difficulty = Defs.Difficulty.CHILL
+	var walk = _copy(s)
+	for q in mine:
+		s.army.set_order(q, AD.Op.ENGAGE, h[1], h[2])
+		chill.army.set_order(q, AD.Op.ENGAGE, h[1], h[2])
+		walk.army.set_order(q, AD.Op.MOVE, h[1], h[2])
+	var was := {}
+	var b = null
+	var n := 0
+	while not s.town_fight.solid.fell(sid, top) and n < 4000:
+		if s.tick % 30 == 29:
+			for c in s.civs.civ_ids():
+				was[c] = s.diplo.standing(c, 0)
+		s.step()
+		if b != null:
+			b.step()
+		n += 1
+		if b == null and s.town_fight.solid.dmg.has(sid):
+			b = _copy(s)
+	t.check(s.town_fight.solid.fell(sid, top), "it falls after %d ticks" % n)
+	t.check(b != null and b.state_hash() == s.state_hash(), "saved half down: it falls the same")
+	t.check(s.world.passable(h[1], h[2]) and s.world.passable(h[1] + 2, h[2] + 1), "one can walk where it stood")
+	t.check(TW._news(s, "Soldiers tore down a house in ") == 1, "everybody hears of it")
+	for c in was:
+		var less: int = Diplo.HOME_HIT if c == cid else Diplo.HOME_WORD
+		t.check(int(s.diplo.standing(c, 0)) == maxi(-100, int(was[c]) - less), "civ %d: %d was %d" % [c, s.diplo.standing(c, 0), was[c]])
+	_steps(s, 600)
+	var houses := 0
+	for o in lay.buildings:
+		houses += int(s.town_fight.solid.dmg[sid].has(Defs.tkey(o[1], o[2])))
+	t.check(houses == 1, "they do not go on to the next house by themselves (%d hurt)" % houses)
+	_steps(chill, n + 60)
+	_steps(walk, n + 60)
+	t.check(not chill.town_fight.solid.fell(sid, top) and not chill.town_fight.solid.dmg.get(sid, {}).has(top) and not chill.world.passable(h[1], h[2]), "Chill: nobody's home is broken")
+	t.check(TW._news(chill, "Nobody's home is broken in a Chill world.") == 0 and str(chill.events).contains("Nobody's home is broken in a Chill world."), "and they say so")
+	t.check(not walk.town_fight.solid.dmg.get(sid, {}).has(top), "soldiers who only walk by break nothing")
+	_gone(s, mine)
+	_steps(s, TownFight.LEAVE_TICKS + 60)
+	t.check(s.town_fight.rows.is_empty() and s.town_fight.solid.fell(sid, top), "over, the house is still down")
+	var left: int = s.town_fight.solid.dmg[sid][top][0]
+	_steps(s, TownFight.REPAIR_TICKS)
+	t.check(s.town_fight.solid.dmg.has(sid) and int(s.town_fight.solid.dmg[sid][top][0]) == left - 10000, "they work on it: %s was %d" % [s.town_fight.solid.dmg.get(sid, {}).get(top), left])
+	n = 0
+	while s.town_fight.solid.dmg.has(sid) and n < 100:
+		s.town_fight._repair()
+		n += 1
+		if n == 25:
+			t.check(not s.town_fight.solid.fell(sid, top), "it stands again")
+	t.check(n > 25 and n < 41 and not s.town_fight.solid.dmg.has(sid), "all as new in four days (%d)" % n)
 
 func test_declare_war(t) -> void:
 	var w := TW._world(t)

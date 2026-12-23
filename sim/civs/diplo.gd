@@ -89,6 +89,8 @@ const MAP_PAD_DAY := 8                # ... and an ongoing share grows with what
 const MAP_PAD_GROW := 120
 
 const DECLARE_HIT := 30                # declaring war (war-l4): what it costs with that civ ...
+const HOME_HIT := 3                    # a house torn down in a fight for a town: what it costs with that civ ...
+const HOME_WORD := 2                   # ... and with every other civ you know
 const DECLARE_WORD := 10               # ... with every other civ you know, at once ...
 const DECLARE_HEARD := 20              # ... and how long they talk about it (word, a point a day)
 const HOST_HERE := 3                  # civ_war.gd St.HERE (that file preloads this one)
@@ -551,6 +553,16 @@ func _declare(sim, cid: int, pid: int, t: int) -> void:
 	decl[cid * 8 + pid] = t + DAY
 	_tell(sim, cid, pid, "You declared war on %s. It starts in a day." % Trade.civ_name(sim, cid))
 	_act_on_grudge(sim, cid, pid, w)
+
+## Soldiers of `pid` tore down a house in a town of `cid` (town_fight.gd): everybody he knows thinks less of him.
+func home_broken(sim, cid: int, pid: int) -> void:
+	var p = sim.player(pid)
+	if p == null or p.trade == null:
+		return
+	for k in sim.civs.civ_ids():
+		if p.trade.is_met(k) and sim.civs.life.alive(k):
+			var w := _row(sim, k, pid)
+			w[ST] = clampi(standing_of(sim, k, pid) - (HOME_HIT if k == cid else HOME_WORD), -100, 100)
 
 ## The day of notice is over.
 func _declared(sim, t: int) -> void:

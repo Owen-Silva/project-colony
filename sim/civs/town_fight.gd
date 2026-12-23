@@ -7,6 +7,11 @@ extends RefCounted
 ## last of those soldiers has left, or at once on peace, everybody goes home and the town is as it was.
 ## Soldiers of a player who is offline or under a shield open nothing and end it: they do no harm and take none.
 ##
+## What is broken: walls by the army's own rules (town_solid.gd TownWalls), houses by the rule for a colony's buildings
+## (sim.gd _rel_siege: standing men near it, no defender near them), but only the one house a squad was sent to ATTACK,
+## so nobody burns a street down by standing in it. In a Chill world no house takes harm. The town builds it all up
+## again in a few days. The people are indoors all the while: nobody can aim at them.
+##
 ## Lockstep: no dice, no floats, settlements by id. `rows` is saved and hashed only while there is something in it.
 ## Looked at every PASS_TICKS, before civ_war.gd (both make squads of the civ's faction and squad ids are used again,
 ## so the squads that died out must leave these rows before anybody can make a new one).
@@ -16,6 +21,8 @@ const AD = preload("res://sim/army/army_defs.gd")
 const CivWar = preload("res://sim/civs/civ_war.gd")
 const Trade = preload("res://sim/trade.gd")
 const TownSolid = preload("res://sim/civs/town_solid.gd")
+const Raids = preload("res://sim/army/raids.gd")
+const Relations = preload("res://sim/army/relations.gd")
 
 const DAY := Defs.DAY_TICKS
 const PASS_TICKS := 30
@@ -24,9 +31,14 @@ const WARM_TILES := 60          # ... and this much further out its plan is made
 const LEAVE_TICKS := 1800       # a minute with nobody there and it is over
 const GARR_CAP := 160           # the most defenders on the map in one town
 const SPOT_RINGS := 14          # how far round his post a defender may step out
+const HOUSE_HP := {"hut": 100, "house": 200, "hall": 600, "store": 200, "work": 300, "temple": 500, "tower": 400}
+const HOUSE_WORD := {"hut": "a hut", "house": "a house", "hall": "the great hall", "store": "a storehouse",
+	"work": "a workshop", "temple": "the temple", "tower": "a tower"}
+const REPAIR_TICKS := 1800      # this often ...
+const REPAIR_PART := 20         # ... a town puts back this part (1 / n) of what is broken: half a house a day
 
 const K_INT := ["sid", "civ", "pid", "since", "near", "n", "nf", "tech", "size", "men", "out", "rally",
-	"chg", "gap"]                      # tick the walls last changed, and whether everybody has heard of a breach
+	"chg", "gap"]                      # tick the walls last changed; heard of: 1 a gap in the wall, 2 homes are safe
 const K_ARR := ["squads", "posts", "goals"]   # posts: x, y of every squad of `squads`; goals: town_solid.gd plan()
 
 var rows := {}              # settlement id -> row (Dictionary of K_INT and K_ARR)
@@ -64,7 +76,8 @@ static func _dist(ax: int, ay: int, bx: int, by: int) -> int:
 # --- Time --------------------------------------------------------------------------------------
 
 func due(sim) -> bool:
-	return sim.tick % PASS_TICKS == 0 and (not rows.is_empty() or (sim.diplo != null and sim.diplo.wars != 0))
+	return sim.tick % PASS_TICKS == 0 and (not rows.is_empty() or (sim.diplo != null and sim.diplo.wars != 0)
+		or (sim.tick % REPAIR_TICKS == 0 and not solid.dmg.is_empty()))
 
 func step(sim) -> void:
 	var t: int = sim.tick
@@ -74,6 +87,8 @@ func step(sim) -> void:
 	for sid in _sids():
 		_row_step(sim, rows[sid], foes, t)
 	_look(sim, foes, t)
+	if t % REPAIR_TICKS == 0:
+		_repair()
 	for sid in _sids():
 		solid.plan(sim, rows[sid])
 	solid.index(rows, _sids())
@@ -180,6 +195,7 @@ func _row_step(sim, r: Dictionary, foes: Array, t: int) -> void:
 		_close(sim, r)
 		return
 	_hold(sim, r, foes)
+	_siege(sim, r, foes)
 
 func _close(sim, r: Dictionary) -> void:
 	_send_home(sim, r)
@@ -221,10 +237,76 @@ func breached(sim) -> bool:
 	for sid in got:
 		var r: Dictionary = rows[sid]
 		_changed(r, sim.tick)
-		if int(r.gap) == 0:
-			r.gap = 1
+		if int(r.gap) & 1 == 0:
+			r.gap = int(r.gap) | 1
 			_tell(sim, r, "There is a gap in the wall of %s." % civs.sets[sid].name)
 	return not got.is_empty()
+
+# --- The houses ----------------------------------------------------------------------------------
+
+## Tiles from (x, y) to house h of a plan (0 = in it).
+static func _house_dist(h: Array, x: int, y: int) -> int:
+	var sz: Vector2i = TownSolid.CD.ROLE_SIZE[h[0]]
+	var dx := Defs.wrap_dx(x, int(h[1]))
+	var dy := y - int(h[2])
+	return maxi(maxi(-dx, dx - sz.x + 1), maxi(maxi(-dy, dy - sz.y + 1), 0))
+
+## The house a squad was sent to attack, -1 = none: its order (or where the order ended) lies in the house or right
+## beside it. A house that has fallen still counts, so nobody goes on to the next one by himself.
+static func _aimed(lay: Dictionary, g: Vector2i) -> int:
+	var near := -1
+	if g.x < 0 or not _in_box(lay.rect, g.x, g.y, 1):
+		return -1
+	for i in lay.buildings.size():
+		var d := _house_dist(lay.buildings[i], g.x, g.y)
+		if d == 0:
+			return i
+		if d == 1 and near < 0:
+			near = i
+	return near
+
+## Squads at the house they were sent against tear it down (the numbers of sim.gd _rel_siege, once a pass).
+func _siege(sim, r: Dictionary, foes: Array) -> void:
+	var army = sim.army
+	var S = army.squads
+	var sid := int(r.sid)
+	var lay: Dictionary = civs.layout(sid)
+	var reach := Raids.LOOT_REACH_TILES
+	for f in foes:
+		var sq := int(f[3])
+		if f[0] < 0 or S.op[sq] != AD.Op.ENGAGE or not _in_box(lay.rect, f[1], f[2], reach) or not _at_war(sim, int(r.civ), f[0]):
+			continue
+		var i := _aimed(lay, TownSolid._goal(S, sq))
+		if i < 0 or _house_dist(lay.buildings[i], f[1], f[2]) > reach or solid.fell(sid, Defs.tkey(lay.buildings[i][1], lay.buildings[i][2])):
+			continue
+		if sim._rel_guarded(AD.Faction.CIV_FIRST + int(r.civ), Vector2i(f[1], f[2]), reach):
+			continue
+		if sim.difficulty != Defs.Difficulty.HARD:
+			if int(r.gap) & 2 == 0:
+				r.gap = int(r.gap) | 2
+				sim.event("Nobody's home is broken in a %s world. Your soldiers leave it standing." % Defs.DIFFICULTY_NAMES[sim.difficulty], f[0])
+			continue
+		var men := 0
+		for u in S.members[sq]:
+			men += int(army.state[u] != AD.St.DOWNED)
+		var role: String = lay.buildings[i][0]
+		if men > 0 and solid.hit_house(sim, sid, lay, i, men * Relations.BLD_DMG_PER_MAN * 1000, int(HOUSE_HP.get(role, 200)) * 1000):
+			_changed(r, sim.tick)
+			sim._walls_view()
+			sim.diplo.home_broken(sim, int(r.civ), f[0])
+			_tell(sim, r, "Soldiers tore down %s in %s." % [HOUSE_WORD.get(role, "a house"), civs.sets[sid].name])
+
+## Towns with no fight build up again what was broken; nobody does where the people are gone.
+func _repair() -> void:
+	var ks: Array = solid.dmg.keys()
+	ks.sort()
+	for sid in ks:
+		if rows.has(sid):
+			continue
+		if civs.life.alive(int(civs.sets[sid].civ)):
+			solid.mend(sid, REPAIR_PART)
+		else:
+			solid.dmg.erase(sid)
 
 # --- The garrison ------------------------------------------------------------------------------
 

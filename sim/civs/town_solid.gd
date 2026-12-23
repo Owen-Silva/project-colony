@@ -191,6 +191,35 @@ func hurt(k: int, milli: int, most: int, gone: bool) -> void:
 	var was: int = dmg[sid][k][0] if dmg[sid].has(k) else 0
 	dmg[sid][k] = [2 * most if gone else was + milli, most]
 
+## House `i` took `milli` damage of the `most` it can take. True = it fell: one can walk where it stood.
+func hit_house(sim, sid: int, lay: Dictionary, i: int, milli: int, most: int) -> bool:
+	var top := Defs.tkey(lay.buildings[i][1], lay.buildings[i][2])
+	if not dmg.has(sid):
+		dmg[sid] = {}
+	var was: int = dmg[sid][top][0] if dmg[sid].has(top) else 0
+	var gone := was + milli >= most
+	dmg[sid][top] = [2 * most if gone else was + milli, most]
+	if gone:
+		var h: Dictionary = boxes[sid].house
+		for k in h.keys():
+			if int(h[k]) == i:
+				_open_tile(sim, sid, k)
+	return gone
+
+## Whether the thing at tile key k of a town is broken (houses go by their top left tile).
+func fell(sid: int, k: int) -> bool:
+	return dmg.has(sid) and _down(dmg[sid], k)
+
+## The town puts back one `part`th of everything that is broken.
+func mend(sid: int, part: int) -> void:
+	var d: Dictionary = dmg[sid]
+	for k in d.keys():
+		d[k][0] = int(d[k][0]) - maxi(1, int(d[k][1]) / part)
+		if int(d[k][0]) <= 0:
+			d.erase(k)
+	if d.is_empty():
+		dmg.erase(sid)
+
 ## The wall pieces broken since the last look, as {settlement id: [tile keys]}; their tiles are open now.
 func breached(sim) -> Dictionary:
 	var out := {}
