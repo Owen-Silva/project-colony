@@ -574,6 +574,9 @@ func _reset_view() -> void:
 	_seen_x = hx
 	_ux = hx
 	laps = 0
+	_hand_lv.clear()       # lane fix-1222: a level picked in one world may be locked in the next
+	if build_mode != null and build_mode.dock != null:
+		build_mode.dock.reset_picks()
 	chunks.clear()
 	colony_view.reset()
 	bridge_layer.reset()   # v0.2.2

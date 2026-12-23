@@ -280,6 +280,16 @@ func _make_level_picker() -> void:
 		_pick_lv[fam] = int(ks[0][1])
 		_show_family(String(fam))
 
+## Lane fix-1222: another world: forget the levels picked and the locks. The next refresh works both out from that world.
+func reset_picks() -> void:
+	_fam_chosen.clear()
+	_chip_lock.clear()
+	_tech_n = -1
+	for fam in _fam_kinds:
+		_fam_pick[fam] = String(_fam_kinds[fam][0][0])
+		_pick_lv[fam] = int(_fam_kinds[fam][0][1])
+		_show_family(String(fam))
+
 static func _level_title(kind: String, l: int) -> String:
 	var nm := Levels.level_name(kind, l)
 	return nm if nm != "" else String(Defs.bdef(kind).get("name", kind))
