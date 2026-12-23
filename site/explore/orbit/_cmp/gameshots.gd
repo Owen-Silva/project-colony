@@ -103,7 +103,7 @@ func _street() -> Array:
 		var id: int = c.place("house", x, at.y + 1)
 		c.debug_complete(id)
 		var b = c.building(id)
-		var e := _raise(c, b, i + 1) if b != null else "not placed: " + c.placement_error("house", x, at.y + 1)
+		var e: String = _raise(c, b, i + 1) if b != null else "not placed: " + c.placement_error("house", x, at.y + 1)
 		if b != null:
 			print("SITESHOT home %d: %s L%d at %d,%d %dx%d %s" % [i, Lv.level_name(String(b.kind), Lv.lv(b)), Lv.lv(b), b.x, b.y, b.w, b.h, e])
 		else:
