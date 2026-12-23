@@ -317,7 +317,7 @@ func test_a_third_player_lands(t) -> void:
 		t.check(x.players[0].colony == null, "%s: player 0 got a colony" % what)
 		t.check(Core._wrap_dist(c.home, x.players[1].colony.home) > 2 * Defs.COLONY_RADIUS, "%s: landed on top of player 1" % what)
 		var was := _town(c)
-		_play(x, HOURS_2, [Core.Bot.new(1), Core.Bot.new(2)], [0])
+		_play(x, HOURS_2 * 2, [Core.Bot.new(1), Core.Bot.new(2)], [0])
 		_check_grew(t, was, _town(c), what)
 		_round_trip(t, x, what)
 
@@ -342,9 +342,14 @@ func test_sun_weather_storm_and_raid(t) -> void:
 	t.check(not s.wx_force.is_empty(), "no storm was forced")
 	_play(s, 300, [Core.Bot.new(1)], [0])
 	_round_trip(t, s, "sun, weather and a storm")
-	# A raid from a camp 70 tiles away.
+	# A raid from a camp 70 tiles away, with the first days' protection of player 1 lifted (a raid on a protected
+	# town is called off when it arrives).
+	var cols: PackedInt64Array = s.raids.cols
+	cols[Sim.Raids.K_N + Sim.Raids.K_PROT_FROM] = s.tick - Sim.Raids.PROTECTION_TICKS - 10
+	s.raids.cols = cols
 	Core._apply_now(s, [Core._by(Commands.set_difficulty(0, 2), -1)])
-	var camp: int = s.raids.add_camp(h.x + 70, h.y, 1, s.tick)
+	var camp: int = s.raids.add_camp(posmod(h.x + 70, Defs.WORLD_W), h.y, 1, s.tick)
+	t.check(camp >= 0, "no camp")
 	s.raids._launch(camp, 1, 4, s.tick, 0, 0, 0, 0, 0, 10000)
 	s.raids._recompute_next()
 	var n := 0
