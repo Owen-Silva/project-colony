@@ -52,6 +52,8 @@ var _readers := {}       # planet id -> a worker reading a sleeping planet, or m
 var _orders: Array = []  # ship orders waiting for the next step or apply_due. A planet that wakes at the end of a step hands
                          # over the ones it held, so between turns there can be some: saved and hashed, like Sim._queue
 var _looks := {}         # planet id -> this machine's own copy for the landing map: a step never reads it
+var _afar_of := PackedInt64Array()   # what _sync_afar last went by, and _share_research: derived, never saved or hashed
+var _known_of := PackedInt64Array()
 var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
 var _gal = null          # the galaxy, made from home's seed when first asked for: derived, never saved or hashed
 
@@ -220,6 +222,15 @@ func _catch_up_rules(s) -> void:
 
 ## Each planet knows which players are in the game but not on it: their towns there take orders (Sim.afar).
 func _sync_afar() -> void:
+	var hard: bool = home.difficulty == Defs.Difficulty.HARD
+	var now := PackedInt64Array()           # who is where and which planets there are: the same as last time = nothing to do
+	for pid in home.players.size():
+		now.append(where(pid) * 2 + int(online(pid)))
+	for id: int in ids:
+		now.append(bodies[id].get_instance_id())
+	if now == _afar_of and not hard:
+		return
+	_afar_of = PackedInt64Array() if hard else now
 	for id: int in ids:
 		var m := {}
 		for pid in home.players.size():
@@ -227,7 +238,7 @@ func _sync_afar() -> void:
 				m[pid] = true
 		bodies[id].afar = m
 		bodies[id].kept = {}
-	if home.difficulty != Defs.Difficulty.HARD or not has_space():
+	if not hard or not has_space():
 		return
 	for pid in home.players.size():         # Hard: nobody is defeated while a town of his lives on another planet
 		var towns: Array = planets_of(pid).filter(func(id): return population(pid, id) > 0)
@@ -238,6 +249,8 @@ func _sync_afar() -> void:
 ## Hard: his town there is dead, the wait after his knock-out is over, and a town of his lives on another planet: that is
 ## where he gets up. Home first.
 func _bring_back() -> void:
+	if ids.all(func(id): return bodies[id].homeward.is_empty()):
+		return
 	var moved := false
 	for id: int in ids.duplicate():
 		var s = bodies[id]
@@ -261,6 +274,15 @@ func _bring_back() -> void:
 
 ## What one of a player's awake towns has researched, all of them know, on the same tick.
 func _share_research() -> void:
+	var now := PackedInt64Array()
+	for id: int in ids:
+		for p in bodies[id].players:
+			if p.colony != null:
+				now.append(p.colony.tech.get_instance_id())
+				now.append(p.colony.tech.done.size())
+	if now == _known_of:
+		return
+	_known_of = now
 	for pid in home.players.size():
 		var towns: Array = []
 		var seen: Array = []
@@ -515,6 +537,8 @@ func from_dict(d: Dictionary) -> void:
 	away = {}
 	fleet = Ships.new()
 	_known = {}
+	_known_of = PackedInt64Array()
+	_afar_of = PackedInt64Array()
 	_orders = []
 	_looks = {}
 	naps = {}

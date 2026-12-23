@@ -1511,6 +1511,7 @@ func _step_multi() -> void:
 		prof[1] = Time.get_ticks_usec() - pt
 		pt += prof[1]
 	for p in players:
+		if p.colony == null and not p.present and not p.orders._scanning: continue   # SPACE: not here, no town here: nothing to do
 		if p != _act: _enter_player(p)
 		orders.scan_more(self)      # lane integ3: big new work areas list their tiles over a few ticks
 		if p.present:               # present heroes only (an offline hero is out of the world)
@@ -1535,11 +1536,12 @@ func _step_multi() -> void:
 	var hi := players.size() - 1
 	while hi >= 0:
 		var hp = players[hi]
+		hi -= 1
+		if hp.colony == null and not hp.present: continue   # SPACE
 		if hp != _act: _enter_player(hp)
 		_night_warnings()
 		if hp.present:
 			_tick_hero_health()
-		hi -= 1
 	if sun_on:
 		_sun_colony_fields()   # lane sun-l1: each colony's dusk call and cold from its own home's local time
 	else:
@@ -1612,9 +1614,10 @@ func _step_multi() -> void:
 	var ei := players.size() - 1
 	while ei >= 0:
 		var ep = players[ei]
+		ei -= 1
+		if ep.colony == null and not ep.present and ep.explore.blind(self): continue   # SPACE
 		if ep != _act: _enter_player(ep)
 		explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
-		ei -= 1
 	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
 		if _acting != 0: _leave_player()
 		else: _flush_hero()

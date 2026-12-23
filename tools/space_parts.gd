@@ -162,6 +162,10 @@ func _show(c: String, u, to: int, s: Dictionary, n: float, bare: int) -> void:
 			people += p.colony.population() if p.colony != null else 0
 		print("SPB sim case=%s who=%s people=%d whole=%s cmds=%s creatures=%s hero=%s clock=%s army=%s colony=%s rest=%s" % (
 			[c, who, people, f.call(s[who][8])] + s[who].slice(0, 7).map(f)))
+		var t := Time.get_ticks_usec()
+		for i in 300:
+			w.creatures.step(w)
+		print("SPB creatures case=%s who=%s animals=%d step=%.1f" % [c, who, w.creatures.list.size(), (Time.get_ticks_usec() - t) / 300.0])
 	print("SPB town case=%s second=%s tick_s3=%s agents=%s whole=%s cit=%s think=%s" % ([c] + s.town.map(f)))
 
 func _zero(n: int) -> Array:
