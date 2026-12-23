@@ -44,6 +44,9 @@ var banner: PanelContainer
 var banner_label: Label
 var help: PanelContainer         # controls card (GamePanel), left side, shown for HELP_SECONDS
 var game_over_panel: PanelContainer
+var game_over_load: Button        # "Load last save" (not for a guest)
+var game_over_title: Button       # "Back to title"
+var game_over_guest: Label        # a guest's line instead of the load button
 var planet_label: Label
 var _coords_text := ""            # lane v021-topbar: the last line set, shown only while coords_shown
 var coords_shown := false
@@ -90,7 +93,7 @@ const _HELP_TOP := "MOVE\n" \
 	+ "MENUS\n" \
 	+ "1 Build  2 Command mode (V)\n" \
 	+ "U cut-away (Command mode)\n" \
-	+ "3 Map (M)  4 People\n" \
+	+ "3 Map (M)  4 People  L Diplomacy\n" \
 	+ "Tab People, MP: hold = list\n"
 const _HELP_BOTTOM := "7 Trade  8 Army  9 More\n" \
 	+ "T or / console  Esc menu\n" \
@@ -105,11 +108,23 @@ const _HELP_BOTTOM := "7 Trade  8 Army  9 More\n" \
 const HELP_SLOT6 := "5 Tech (R)  6 Economy (G)\n"
 const HELP_SLOT6_CIT := "5 Tech (R)  6 Government (G)\nY the Economy window\n"
 const HELP_SLOT6_ANY := "5 Tech (R)  6 Economy (G)\n(citizens: 6 / G Government,\nY the Economy window)\n"
-const HELP_TEXT := _HELP_TOP + HELP_SLOT6_ANY + _HELP_BOTTOM
+const HELP_L_ANY := "(multiplayer: L Letters)\n"
+const HELP_TEXT := _HELP_TOP + HELP_L_ANY + HELP_SLOT6_ANY + _HELP_BOTTOM
 
-## The full list for one world type (the card's text): slot 6 named as the bar names it there.
-static func help_text(citizens: bool) -> String:
-	return _HELP_TOP + (HELP_SLOT6_CIT if citizens else HELP_SLOT6) + _HELP_BOTTOM
+## The full list for one world type (the card's text): slot 6 named as the bar names it there. `multi`: a shared world,
+## where L opens the letters (game/main.gd KEY_L).
+static func help_text(citizens: bool, multi := false) -> String:
+	return _key_l(_HELP_TOP + (HELP_SLOT6_CIT if citizens else HELP_SLOT6) + _HELP_BOTTOM, multi)
+
+static func _key_l(txt: String, multi: bool) -> String:
+	return txt.replace("L Diplomacy", "L Letters") if multi else txt
+
+## Is this a shared world? (a live session: read when a card opens, never per frame)
+static func in_multi() -> bool:
+	return Contract.session() != null
+
+func _card_text() -> String:
+	return help_text(citizens, in_multi()) if help_full else _key_l(STARTER_TEXT, in_multi())
 
 ## qa-1210: a new world's card is a short starter (the 26-line list was a wall on the first screen); its "More keys"
 ## button opens the full HELP_TEXT in place.
@@ -117,6 +132,7 @@ const STARTER_TEXT := "WASD move  Ctrl sprint
 " 	+ "Left click (hold): gather, attack
 " 	+ "E Build, left click to place
 " 	+ "1-9 open the menus on the bar
+" 	+ "L Diplomacy
 " 	+ "F4 ask the helper"
 const HELP_SECONDS := 45.0
 ## v0.1.5: the clock card's text column is at most this wide (art px) or its widest fixed line (clock, planet,
@@ -489,15 +505,31 @@ func _build_game_over() -> void:
 	b1.theme_type_variation = &"GameButton"
 	b1.pressed.connect(func(): load_last_pressed.emit())
 	v.add_child(b1)
+	game_over_load = b1
+	game_over_guest = _label(v, 14)
+	game_over_guest.text = "This world lives with its host."
+	game_over_guest.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	game_over_guest.visible = false
 	var b2 := Button.new()
 	b2.text = "Back to title"
 	b2.focus_mode = Control.FOCUS_NONE
 	b2.theme_type_variation = &"GameButton"
 	b2.pressed.connect(func(): title_pressed.emit())
 	v.add_child(b2)
+	game_over_title = b2
 	game_over_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 	game_over_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	game_over_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+
+## The card as it opens. A guest has no save of this world (the host owns it), so "Load last save" would open some
+## other world of his own: he gets the line about the host instead.
+func _open_game_over() -> void:
+	var guest: bool = not Contract.is_host()
+	if game_over_load.visible == guest:
+		game_over_load.visible = not guest
+		game_over_guest.visible = guest
+		game_over_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	game_over_panel.visible = true
 
 ## "Day 2  14:30": the day part maps to 06:00-20:00, the night to 20:00-06:00. The time is the citizens town log's
 ## own (sim/citizens/defs_cit.gd clock_text), so the log and this clock never disagree (QA 12-10).
@@ -641,7 +673,7 @@ func show_help(seconds := HELP_SECONDS) -> void:
 ## world-start card stops its timer: it stays until closed, like More > Controls.
 func set_help_full(full: bool) -> void:
 	help_full = full
-	help_label.text = help_text(citizens) if full else STARTER_TEXT
+	help_label.text = _card_text()
 	help_more.text = "Fewer keys" if full else "More keys"
 	help_more.tooltip_text = "Back to the short list" if full else "Show every control"
 	if full:
@@ -661,7 +693,7 @@ func set_citizens(on: bool) -> void:
 		return
 	citizens = on
 	if help_full:
-		help_label.text = help_text(citizens)
+		help_label.text = _card_text()
 		_place_help()
 
 ## Hides the card. True if it was up on screen (so Esc stops there).
@@ -786,7 +818,11 @@ func refresh(sim) -> void:
 	_warn_storage(c)
 	if help.visible and _bar_rect() != _help_bar:   # the bar re-laid out (chips came, a row widened): re-place the card
 		_place_help()
-	game_over_panel.visible = Contract.defeated(sim)
+	var lost: bool = Contract.defeated(sim)
+	if lost and not game_over_panel.visible:
+		_open_game_over()
+	elif not lost:
+		game_over_panel.visible = false
 	(hp_bar as ProgressBar).value = Contract.hero_hp(sim)
 	_update_breath(sim)
 	clock_bar.queue_redraw()
