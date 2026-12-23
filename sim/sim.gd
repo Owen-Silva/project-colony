@@ -44,6 +44,7 @@ const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transpo
 const Landing = preload("res://sim/space/landing.gd")   # SPACE: the first landing on an away planet, landing_report
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
 const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transport: reason codes and their text
+const OldFirms = preload("res://sim/econ/old_firms.gd")   # lane old-lvl: companies of saves from before building levels
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B: building upgrades (upgrade / upgrade_cancel)
 ## v0.2.3 transport: hero_guard while the hero rides a vessel (set by the hero_board sim event, cleared by hero_land).
 ## The hero block (move, gather, attack, the guard countdown) is skipped at or above it, and hurt_hero / creatures
@@ -3299,6 +3300,8 @@ func from_dict(d: Dictionary) -> void:
 		transport = Transport.new()
 		transport.from_dict(self, d["transport"])
 	_wx_load(d.get("wx"), d.get("colony_weather"))   # after every colony
+	for p in players:
+		OldFirms.seat(p.colony)   # lane old-lvl: a save from before building levels, once (needs every lot and wall)
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 
