@@ -2061,7 +2061,7 @@ func autosave() -> void:
 func _enq(cmd: Dictionary) -> void:
 	if me != 0 and sim.net_out == null and Commands.scope_of(String(cmd.get("type", ""))) == Commands.PLAYER:
 		cmd["by"] = me
-	if sim != uni.home:   # SPACE: an away world's command carries its body
+	if uni.has_space() or String(cmd.get("type", "")) in uni.SHIP_ORDERS:   # SPACE: ship orders and away worlds go through the Universe
 		uni.send(space_ui.view.body(), cmd)
 		return
 	sim.enqueue(cmd)
