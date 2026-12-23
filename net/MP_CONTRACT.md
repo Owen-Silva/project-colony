@@ -1023,7 +1023,7 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
   planet, so every machine checks the road when it wakes. The ban check on a deal's answer needs the planet awake: a banned
   player's old offer on a sleeping planet can still be answered.
 - **Join and resync:** the snapshot is the whole save: planets, ships, sleeping planets with the orders that wait.
-- **Hash:** `uni.space_hash()` and every planet's; a mismatch names the planet and the part (`2:army`, `w:space`).
+- **Hash:** `uni.space_hash()` and every planet's; a mismatch names the planet and the part (`b<id>/<part>` for a planet away, `w:space`).
 - **Save:** `sim.space`, only once a rocket was loaded or a planet away exists; then save version 10, which older games refuse. A world
   without it saves and hashes exactly as before.
 - **Proof:** `tests/test_space_wire.gd`, `test_space_flights.gd`, `test_space_rest.gd`, `test_space_net.gd`.
