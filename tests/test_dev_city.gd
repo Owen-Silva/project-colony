@@ -17,7 +17,7 @@ const UiPrefs = preload("res://ui/ui_prefs.gd")
 const SEED := 4242
 const CREATE_BUDGET_MS := 15000     # the brief's bar for creation on the cloud runner
 
-const MACHINE_MS := 150             # _machine_ms() on the usual cloud runner
+const MACHINE_MS := 60              # _machine_ms() on the usual cloud runner (57 measured 2026-12-23)
 
 static var _a = null                # the city built once for the pure tests (built on first use)
 static var _ar: Dictionary = {}
