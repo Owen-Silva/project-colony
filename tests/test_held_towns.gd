@@ -368,31 +368,39 @@ func test_rising(t) -> void:
 
 ## Too few soldiers lose the town, as many as the panel asks for keep it.
 func test_rising_strength(t) -> void:
-	for n in [1, 3, 6, 9]:
+	for e in [[36, 2], [36, 4], [36, 6], [48, 3], [48, 5], [48, 6], [60, 3], [60, 6], [60, 7]]:
 		var w := _fallen(t, 1)
-		var s = w[0]
-		if s == null:
+		if w[0] == null:
 			return
-		var sid: int = w[2]
-		_do(s, "keep", sid)
-		var r: Dictionary = s.held_towns.rows[sid]
-		r.unrest = 1000
-		r.food = 50000000
-		r.ad = 60000
-		TF._gone(s, w[3])
-		TF._steps(s, 30)
-		var mine := TF._troops(s, n, w[4][0], w[4][1])
-		var need: int = Held.need_of(r)
-		var t0: int = s.tick
-		s.held_towns._rise(s, r, n, s.tick)
-		var men: int = s.town_fight.rows[sid].men
-		var left := men
-		while s.held_towns.rows.has(sid) and int(r.rise) != 0 and s.tick < t0 + 9000:
-			s.step()
-			if s.town_fight.rows.has(sid):
-				left = s.town_fight.rows[sid].men
-		print("SAY rising: %d guards of %d needed, %d rebels: %s after %d ticks, %d rebels and %d guards left" % [n, need, men,
-			"open" if s.held_towns.rows.has(sid) and int(r.rise) != 0 else ("kept" if s.held_towns.rows.has(sid) else "lost"), s.tick - t0, left, TF._inside(s, mine, s.civs.layout(sid).rect, 40)])
+		var o := _rising(w, e[0], e[1])
+		print("SAY rising: %s" % [o])
+
+## The town of _fallen with `ad` grown-ups rises against n guards on its plaza.
+static func _rising(w: Array, ad: int, n: int) -> Dictionary:
+	var s = w[0]
+	var sid: int = w[2]
+	_do(s, "keep", sid)
+	var r: Dictionary = s.held_towns.rows[sid]
+	r.unrest = 1000
+	r.food = 50000000
+	r.ad = ad * 1000
+	TF._gone(s, w[3])
+	TF._steps(s, 30)
+	var mine := TF._troops(s, n, w[4][0], w[4][1])
+	var need: int = Held.need_of(r)
+	var t0: int = s.tick
+	s.held_towns._rise(s, r, n, s.tick)
+	var men: int = s.town_fight.rows[sid].men
+	var left := men
+	var broke := -1
+	while s.held_towns.rows.has(sid) and int(r.rise) != 0 and s.tick < t0 + 9000:
+		s.step()
+		if s.town_fight.rows.has(sid):
+			left = s.town_fight.rows[sid].men
+		if broke < 0 and int(r.lost) > 0:
+			broke = s.tick - t0
+	return {"guards": n, "need": need, "rebels": men, "kept": s.held_towns.rows.has(sid) and int(r.rise) == 0, "ticks": s.tick - t0,
+		"rebels_left": left, "guards_left": TF._inside(s, mine, s.civs.layout(sid).rect, 60), "broke": broke}
 
 func test_back_and_restart(t) -> void:
 	var w := _fallen(t, 1)
