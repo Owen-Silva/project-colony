@@ -149,11 +149,11 @@ static func wrap_note(text: String, art_w: int = NOTE_W) -> String:
 	return "\n".join(out)
 
 ## Words a note's label. note_text() gives the words back unbroken. True when they changed.
-static func set_note(l: Label, text: String) -> bool:
+static func set_note(l: Label, text: String, art_w: int = NOTE_W) -> bool:
 	if note_text(l) == text and (l.text != "" or text == ""):
 		return false
 	l.set_meta(&"note", text)
-	l.text = wrap_note(text)
+	l.text = wrap_note(text, art_w)
 	return true
 
 static func note_text(l: Label) -> String:
