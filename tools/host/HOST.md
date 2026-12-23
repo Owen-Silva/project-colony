@@ -25,6 +25,9 @@ It takes about 10 minutes to set up.
 
 If the game crashes, the server starts again by itself in a few seconds.
 
+Closed the window by mistake? The server keeps running, but nothing starts it again after
+a crash and the PC may go to sleep. Double-click **Start Server.cmd** again: it finds the running server and looks after it.
+
 ## Let friends reach it
 
 The server only listens on its own PC. A free Cloudflare Tunnel carries friends to it; nothing on your router changes.
