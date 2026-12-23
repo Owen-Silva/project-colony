@@ -6,11 +6,12 @@ extends RefCounted
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
+const Commands = preload("res://sim/commands.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const BuildDock = preload("res://ui/build_dock.gd")
 
 const SEED := 4242
-const IDS := ["smelter", "barracks", "coastal_gun", "road", "bridge_stone", "outpost", "dock"]
+const IDS := ["smelter", "bunker", "coastal_gun", "road", "bridge_stone", "outpost", "dock"]
 
 static func _two():
 	var s = Sim.new()
@@ -104,3 +105,40 @@ func scene_test_hot_unlock_other_world_same_count(t) -> void:
 	Contract.me_override = -1
 	dock.queue_free()
 	inv.queue_free()
+
+## The sim side: player 1's research (his own orders, his own points) finishes in his colony, the notice goes to him
+## only, he can place what it opens and player 0 can't, and a save keeps each player's research apart.
+func test_hot_unlock_sim_side_is_per_player(t) -> void:
+	var s = _two()
+	for id: String in ["mining", "smelting"]:
+		var q := Commands.research_queue(s.tick, id)
+		q["by"] = 1
+		s.enqueue(q)
+	s.apply_due()
+	t.check(_tech(s, 1).current == "mining" and _tech(s, 0).current == "", "player 1's order starts his research only")
+	s.events.clear()
+	s.event_to.clear()
+	s.enqueue(Commands.cheat(s.tick, "research", [60], 1))
+	s.apply_due()
+	t.check(_tech(s, 1).unlocked("smelting") and not _tech(s, 0).unlocked("smelting"), "smelting is done for player 1 only")
+	var n := 0
+	for i in s.events.size():
+		if String(s.events[i]).begins_with("Research complete"):
+			n += 1
+			t.check(int(s.event_to[i]) == 1, "'%s' goes to player %d" % [s.events[i], int(s.event_to[i])])
+	t.check(n == 2, "two notices, got %d" % n)
+	var home: Vector2i = s.players[1].colony.home
+	var spots := 0
+	for dy in range(-10, 11):
+		for dx in range(-10, 11):
+			if s.placement_error_for("smelter", home.x + dx, home.y + dy, 1) == "":
+				spots += 1
+	t.check(spots > 0, "player 1 can place a smelter near his home")
+	var l = Sim.new()
+	l.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+	t.check(l.players.size() == 2 and _tech(l, 1).unlocked("smelting") and not _tech(l, 0).unlocked("smelting"), "a save keeps it")
+	Contract.me_override = 1
+	t.check(Contract.is_unlocked(l, "smelter"), "loaded: open for player 1")
+	Contract.me_override = 0
+	t.check(not Contract.is_unlocked(l, "smelter"), "loaded: locked for player 0")
+	Contract.me_override = -1
