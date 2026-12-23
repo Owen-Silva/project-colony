@@ -21,6 +21,8 @@ const K := 1000                 # the books count in thousandths
 const V := 1                    # version of the books' own shape
 const KEEP := 4                 # sunrises the diary keeps: 3 full days
 const MEALS_A_DAY := 5          # Colony: an adult eats every EAT_INTERVAL (a fifth of a day)
+const MOOD_HIT := 8             # approval each family loses for a whole day without enough food...
+const MOOD_FLOOR := 20          # ...never below this: nobody leaves or dies while the colony sleeps
 
 ## Why this planet cannot be put in books yet ("" = it can). Its money moves in the hourly steps of the companies, the
 ## market, the bank and the taxes, and each step depends on the one before: a daily total cannot give back the same
