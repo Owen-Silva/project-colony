@@ -31,7 +31,7 @@ const SCAN_TICKS := 300         # new quarrels are looked for this often
 
 ## WAIT = at war, at home (busy player, shield, too weak); REST = back home, not again for REST_DAYS.
 enum St { WAIT, MUSTER, MARCH, HERE, LEAVE, HOME, REST }
-enum Aim { DEMAND, RAID, OUTPOST, SIEGE }
+enum Aim { DEMAND, RAID, OUTPOST, SIEGE, RETAKE }
 
 const SHARE_BP := [600, 800, 1000, 1200, 1500]   # of the adults, by tech 0..4 (at full stability; 0 stability = half)
 const MARCH_NUM := 2            # two thirds may march, one third always guards home

@@ -1215,6 +1215,7 @@ static func host_when(info: Dictionary, t: int) -> String:
 			return "Armed and ready to march"
 		CivWar.St.MARCH: return "On the march, arrives in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
 		CivWar.St.HERE: return "Attacking now"
+		CivWar.St.LEAVE when int(info.aim) == CivWar.Aim.RETAKE: return "Leaving the town"
 		CivWar.St.LEAVE: return "Leaving your outpost" if int(info.aim) == CivWar.Aim.OUTPOST else "Leaving your colony"
 	return "On the way home, back in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
 

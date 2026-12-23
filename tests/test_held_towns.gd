@@ -203,7 +203,7 @@ func test_day(t) -> void:
 			r.ch = 0
 		_do(s, "tax", sid, e[1])
 		if e[2]:
-			var season := s.tick
+			var season: int = s.tick
 			while Held.CD.SEASON_FOOD_PCT[Held.LC.season_of(s.tick)] > 90:
 				s.tick += DAY
 			_day(s, sid, e[0])
@@ -357,3 +357,89 @@ func test_back_and_restart(t) -> void:
 	_same(t, s, "given back")
 	b.held_towns.on_restart(b, 0)
 	t.check(b.civs.civs[cid].settlements == was and not b.held_towns.has_state(), "he starts over: his towns go home")
+
+static func _town_term(sid: int) -> Dictionary:
+	return {"k": "town", "s": 0, "n": sid, "res": ""}
+
+func test_town_on_the_peace_paper(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	var peace := {"k": "peace", "s": 0, "n": 0, "res": ""}
+	var offer := Commands.diplo_offer(s.tick, cid, [peace, _town_term(sid)], 0, 0)
+	t.check(Diplo.offer_refusal(s, 0, offer) == "You can not give them that town now.", "not his yet: %s" % Diplo.offer_refusal(s, 0, offer))
+	_do(s, "keep", sid)
+	var r: Dictionary = s.held_towns.rows[sid]
+	t.check(Diplo.offer_refusal(s, 0, offer) == "", "now it is: %s" % Diplo.offer_refusal(s, 0, offer))
+	t.check(Diplo.offer_refusal(s, 0, Commands.diplo_offer(s.tick, cid, [peace, _town_term(sid), _town_term(sid)], 0, 0)) != "", "once a paper")
+	r.rise = 1
+	t.check(Diplo.offer_refusal(s, 0, offer) != "", "not while its people fight")
+	r.rise = 0
+	var q: Array = Diplo._read_term(_town_term(sid))
+	t.check(Diplo.term_text(s, q, "X") == "you give %s back to X" % s.civs.sets[sid].name, Diplo.term_text(s, q, "X"))
+	t.check(Diplo._read_term({"k": "town", "s": 1, "n": sid})[1] == 0, "only he gives")
+	var row: Array = s.diplo._row(s, cid, 0)
+	var v: int = s.diplo.worth_of(s, cid, 0, q, row)
+	t.check(v > Held.WORTH and v <= Held.WORTH_MOST, "worth %d to them" % v)
+	var terms := [Diplo._read_term(peace), q]
+	var d: Dictionary = s.diplo._write(cid, 0, 0, "offered", s.tick, s.tick + DAY, terms, 0, 0, "", {})
+	var yes := Commands.diplo_accept(s.tick, int(d.id))
+	t.check(Diplo.answer_refusal(s, 0, yes) == "", "he may sign: %s" % Diplo.answer_refusal(s, 0, yes))
+	var b = _same(t, s, "a town on the paper")
+	b.held_towns.give_back(b, sid)
+	t.check(Diplo.answer_refusal(b, 0, yes) == Diplo.reason_text("town"), "the town is gone: %s" % Diplo.answer_refusal(b, 0, yes))
+	t.check(b.diplo.judge(b, cid, 0, [q], 0, 0).act == "decline", "and they want none of it")
+	var st := _st(s, cid)
+	s.diplo._sign(s, d, s.tick)
+	t.check(not s.held_towns.rows.has(sid) and s.civs.civs[cid].settlements.has(sid), "signed: it is theirs")
+	t.check(int(row[Diplo.WAR]) == 0 and _st(s, cid) == st + 3 + Held.BACK_GAIN, "peace, and %d for the town: %d, was %d" % [Held.BACK_GAIN, _st(s, cid), st])
+	_same(t, s, "after the peace")
+
+func test_they_take_it_back(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	_do(s, "keep", sid)
+	for u in s.army.n:
+		if s.army.is_live(u) and s.army.faction[u] == AD.player_faction(0):
+			s.army.kill(u)
+	TW._rich(s, cid)
+	TW._anger(s, cid)
+	t.check(TW._go(t, s, s.tick + 6 * DAY, cid, CivWar.St.MUSTER), "they arm (state %d)" % TW._state(s, cid))
+	if TW._state(s, cid) != CivWar.St.MUSTER:
+		return
+	var r: Dictionary = s.civ_war.rows[cid]
+	t.check(int(r.aim) == CivWar.Aim.RETAKE and s.held_towns.target(r) == sid, "for the town: aim %d" % r.aim)
+	t.check(TW._news(s, "They come to take back the town you hold.") == 1, "and say so a day before")
+	var h: Dictionary = s.held_towns.rows[sid]
+	var at := Vector2i(int(r.tx), int(r.ty))
+	var b = _same(t, s, "they arm")
+	# One pass of theirs at a time.
+	var bh: Dictionary = b.held_towns.rows[sid]
+	var br: Dictionary = b.civ_war.rows[cid]
+	t.check(not b.held_towns.retake(b, br, at) and int(bh.foe) == 30 and TW._news(b, "within 60 seconds to keep it") == 1, "they stand in it, he is told")
+	TF._troops(b, 1, at.x, at.y)
+	t.check(not b.held_towns.retake(b, br, at) and int(bh.foe) == 0, "one soldier of his stops it")
+	b.players[0].present = false
+	t.check(b.civ_war.siege.here(b, b.civ_war, br, at, 5) and b.held_towns.rows.has(sid), "he is away: they leave")
+	b.held_towns.give_back(b, sid)
+	b.civ_war.siege.launch(b, b.civ_war, br)
+	t.check(int(br.aim) == CivWar.Aim.RAID, "it is theirs already: they come for goods")
+	# The whole way.
+	t.check(TW._go(t, s, s.tick + 12 * DAY, cid, CivWar.St.HERE), "they are there (state %d)" % TW._state(s, cid))
+	var saved := false
+	while s.held_towns.rows.has(sid) and TW._state(s, cid) == CivWar.St.HERE:
+		s.step()
+		if not saved and int(h.foe) > 300:
+			saved = true
+			_same(t, s, "they stand in it")
+	t.check(saved and not s.held_towns.rows.has(sid) and s.civs.civs[cid].settlements.has(sid), "a minute with nobody of his there and it is theirs")
+	t.check(TW._news(s, "belongs to %s again" % Trade.civ_name(s, cid)) == 1, "he is told once")
+	TF._steps(s, 60)
+	t.check(TW._state(s, cid) == CivWar.St.LEAVE, "and they go home (state %d)" % TW._state(s, cid))

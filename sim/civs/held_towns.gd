@@ -47,6 +47,10 @@ const RISE_PCT := 25                # of the grown-ups take up arms
 const RISE_LOST_TICKS := 1800       # a minute without a soldier of his in the town and it is lost
 const RISE_MOST_TICKS := DAY        # so long they fight at most; then the people have won
 
+const RETAKE_TICKS := 1800          # their soldiers stand in it a minute, and none of his: it is theirs again
+const WORTH := 20                   # what a town given back is worth on a paper, in points of standing ...
+const WORTH_MOST := 60              # ... and with all their people in it
+
 const LOOT_HIT := 20                # standing with the civ; a quarter of it with everybody else who knows him
 const KEEP_HIT := 30
 const KEEP_CAPITAL_HIT := 45
@@ -55,9 +59,9 @@ const HEARD_PART := 4
 
 # ch, ad, el, food, goods, peak: as in civ_life.gd CS (x1000). cap: 1 = it was the civ's seat. warn: 1 = he was told that
 # they will rise. rise: tick the rising began, 0 = none. lost: how long nobody of his was there. tf, tg: tax not yet a
-# whole unit.
+# whole unit. foe: how long soldiers of its old civ stand in it with none of his.
 const K_INT := ["sid", "pid", "civ", "cap", "ch", "ad", "el", "food", "goods", "peak", "tech", "unrest", "tax", "since",
-	"clock", "days", "broken", "hungry", "warn", "rise", "lost", "tf", "tg", "told"]
+	"clock", "days", "broken", "hungry", "warn", "rise", "lost", "tf", "tg", "told", "foe"]
 const K_ARR := ["due", "last"]      # [resource, n, ...]: tax that found no room yet; the tax of the last day
 const K_ASK := ["sid", "pid", "civ", "until", "loot", "broken"]
 
@@ -201,6 +205,83 @@ static func _bag(sim, a: Dictionary) -> Variant:
 		if int(b.sid) == int(a.sid) and int(b.pid) == int(a.pid) and b.got.is_empty():
 			return b
 	return null
+
+# --- Giving it back on a paper (diplo.gd TOWN) -------------------------------------------------
+
+func can_give(pid: int, cid: int, sid: int) -> bool:
+	var r = rows.get(sid)
+	return r != null and int(r.pid) == pid and int(r.civ) == cid and int(r.rise) == 0
+
+func worth(sid: int) -> int:
+	var r = rows.get(sid)
+	if r == null:
+		return 0
+	var n := people(r)
+	return WORTH + (WORTH_MOST - WORTH) * n / maxi(1, n + civs.life.pop_of(int(r.civ)))
+
+# --- Its old civ marches on it (civ_siege.gd RETAKE; the host is civ_war.gd's) ---------------------
+
+## A host was raised against r.pid: if he holds a town of theirs they can walk to, they go there, the nearest first.
+func aim_at(sim, war, r: Dictionary) -> bool:
+	if rows.is_empty():
+		return false
+	var c = war._cs(int(r.cid))
+	var g = sim.world.gen
+	var best := -1
+	var bd := 1 << 30
+	for sid in towns_of(int(r.pid)):
+		if not can_give(int(r.pid), int(r.cid), sid):
+			continue
+		var s: Dictionary = civs.sets[sid]
+		var d := _dist(c.x, c.y, int(s.x), int(s.y))
+		if d < bd and (g.gen_ver < 2 or g.land_label(posmod(int(s.x), Defs.WORLD_W), int(s.y)) == g.land_label(posmod(c.x, Defs.WORLD_W), c.y)):
+			best = sid
+			bd = d
+	if best < 0:
+		return false
+	var at := _mid(sim, best)
+	var e: Vector2i = war._edge_to(sim, int(r.cid), at)
+	if e.x < 0:
+		return false
+	r.aim = CivWar.Aim.RETAKE
+	r.tx = at.x
+	r.ty = at.y
+	r.ex = e.x
+	r.ey = e.y
+	r.arrive_tick = int(r.launch_tick) + war._walk(c, at)
+	return true
+
+func _mid(sim, sid: int) -> Vector2i:
+	var z: Array = civs.layout(sid, sim.tick).plaza
+	return Vector2i(posmod(int(z[0]) + int(z[2]) / 2, Defs.WORLD_W), int(z[1]) + int(z[3]) / 2)
+
+## The town host r goes for, while it is still his (-1 = no more).
+func target(r: Dictionary) -> int:
+	for sid in towns_of(int(r.pid)):
+		var s: Dictionary = civs.sets[sid]
+		if int(rows[sid].civ) == int(r.cid) and _dist(int(r.tx), int(r.ty), int(s.x), int(s.y)) <= int(s.r):
+			return sid
+	return -1
+
+## One pass of their host at his place, its first soldier at `at`. True = nothing (more) to do here.
+func retake(sim, r: Dictionary, at: Vector2i) -> bool:
+	var sid := target(r)
+	if sid < 0:
+		return true
+	var h: Dictionary = rows[sid]
+	var s: Dictionary = civs.sets[sid]
+	if int(h.rise) != 0 or _dist(at.x, at.y, int(s.x), int(s.y)) > int(s.r) or _soldiers(sim, int(h.pid), sid) > 0:
+		h.foe = 0
+		return false
+	if int(h.foe) == 0:
+		_tell(sim, int(h.civ), int(h.pid), "Soldiers of %s stand in %s. Send soldiers there within 60 seconds to keep it." % [
+			Trade.civ_name(sim, int(h.civ)), _town(sid)])
+	h.foe = int(h.foe) + PASS_TICKS
+	if int(h.foe) <= RETAKE_TICKS:
+		return false
+	give_back(sim, sid)
+	sim.civ_war.siege.done[int(r.cid)] = 1
+	return true
 
 # --- Commands ----------------------------------------------------------------------------------
 
@@ -406,6 +487,8 @@ func step(sim) -> void:
 	var men = null
 	for sid in _sorted(rows):
 		var r: Dictionary = rows[sid]
+		if int(r.foe) != 0 and not sim.civ_war.siege._at_work(sim.civ_war, int(r.civ)):
+			r.foe = 0
 		if int(r.rise) != 0 or not CivWar._open(sim, int(r.pid)):
 			continue
 		r.clock = int(r.clock) + PASS_TICKS
@@ -555,7 +638,7 @@ func rise_step(sim, f: Dictionary, foes: Array, t: int) -> void:
 	fight._cornered(sim, f, foes)
 	var s: Dictionary = civs.sets[sid]
 	var at := [int(s.x), int(s.y)]
-	var reach := int(s.r) + fight.TOUCH_TILES
+	var reach: int = int(s.r) + fight.TOUCH_TILES
 	if not fight._guarded(sim.army, AD.Faction.CIV_FIRST + int(r.civ), at, reach):
 		fight._close(sim, f)
 		r.rise = 0

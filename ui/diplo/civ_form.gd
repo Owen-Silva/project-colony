@@ -15,11 +15,11 @@ const Words = preload("res://ui/diplo/deal_words.gd")
 const CW = preload("res://ui/diplo/civ_words.gd")
 
 const TEXT_ART := 326.0
-const LABELS := ["Better prices", "Duty on goods", "Stop trade", "Map", "Peace", "Alliance", "Tribute"]     # by kind
+const LABELS := ["Better prices", "Duty on goods", "Stop trade", "Map", "Peace", "Alliance", "Tribute", "Give a town back"]     # by kind
 const SIDES := [["You give", "They give"], ["You take", "They take"], ["You stop", "They stop"], ["You share", "They share"],
-	["Both", "Both"], ["Both", "Both"], ["You pay", "They pay"]]
+	["Both", "Both"], ["Both", "Both"], ["You pay", "They pay"], ["You give", "You give"]]
 const ROWS_ART := 99            # the terms scroll above this height, so Send never leaves the desk
-const FIRST_N := [10, 0, 0, 0, 0, 0, 10]
+const FIRST_N := [10, 0, 0, 0, 0, 0, 10, 0]
 
 signal done                   # sent, or Back
 
@@ -185,7 +185,7 @@ func submit() -> void:
 func add_term() -> void:
 	if terms.size() < Diplo.MAX_TERMS:
 		for k in Diplo.KINDS.size():
-			for s in ([1] if k in [Diplo.PEACE, Diplo.ALLY] else [1, 0]):
+			for s in ([1] if k in [Diplo.PEACE, Diplo.ALLY, Diplo.TOWN] else [1, 0]):
 				var q := _fresh(k, s)
 				if q.is_empty() or terms.any(func(e): return e.k == q.k and int(e.s) == int(q.s)):
 					continue
@@ -203,12 +203,20 @@ func add_term() -> void:
 func targets() -> Array:
 	return CW.met(sim, me).filter(func(c): return c != cid)
 
+## Towns of this civ I hold: the ones I can give back.
+func towns() -> Array:
+	return sim.held_towns.towns_of(me).filter(func(sid): return sim.held_towns.can_give(me, cid, sid)) if sim.held_towns != null else []
+
 func _fresh(k: int, s: int) -> Dictionary:
-	var q := {"k": Diplo.KINDS[k], "s": 0 if k in [Diplo.PEACE, Diplo.ALLY] else s, "n": FIRST_N[k], "res": ""}
+	var q := {"k": Diplo.KINDS[k], "s": 0 if k in [Diplo.PEACE, Diplo.ALLY, Diplo.TOWN] else s, "n": FIRST_N[k], "res": ""}
 	if k == Diplo.EMBARGO:
 		if targets().is_empty():
 			return {}
 		q.n = targets()[0]
+	elif k == Diplo.TOWN:
+		if towns().is_empty():
+			return {}
+		q.n = towns()[0]
 	elif k == Diplo.TRIBUTE:
 		q.res = Diplo.PAY[0]
 	return q
@@ -249,6 +257,7 @@ func _term_row(i: int) -> void:
 	for j in Diplo.KINDS.size():
 		kp.add_item(LABELS[j])
 	kp.set_item_disabled(Diplo.EMBARGO, targets().is_empty())
+	kp.set_item_disabled(Diplo.TOWN, towns().is_empty())
 	kp.select(k)
 	kp.item_selected.connect(func(j):
 		terms[i] = _fresh(j, int(q.s))
@@ -305,7 +314,17 @@ func _term_row(i: int) -> void:
 		tp.item_selected.connect(func(j):
 			q.n = ids[j]
 			refresh())
-	if k != Diplo.EMBARGO:
+	elif k == Diplo.TOWN:
+		var np := _option(h, "Town", 112)
+		np.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var held := towns()
+		for sid in held:
+			np.add_item(String(sim.civs.sets[sid].name))
+		np.select(held.find(int(q.n)))
+		np.item_selected.connect(func(j):
+			q.n = held[j]
+			refresh())
+	if k != Diplo.EMBARGO and k != Diplo.TOWN:
 		EUI.spacer(h)
 	var x := EUI.button(h, "X")
 	x.name = "Remove"

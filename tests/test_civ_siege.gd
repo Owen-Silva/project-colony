@@ -74,7 +74,7 @@ static func _soldier(s, at: Vector2i) -> int:
 	return s.army.spawn("militia", AD.player_faction(0), at.x * AD.SUB, at.y * AD.SUB)
 
 func test_siege_constants(t) -> void:
-	t.check(CivSiege.RAID == Aim.RAID and CivSiege.OUTPOST == Aim.OUTPOST and CivSiege.SIEGE == Aim.SIEGE, "aims")
+	t.check(CivSiege.RAID == Aim.RAID and CivSiege.OUTPOST == Aim.OUTPOST and CivSiege.SIEGE == Aim.SIEGE and CivSiege.RETAKE == Aim.RETAKE, "aims")
 	t.check(CivSiege.HERE == St.HERE and CivSiege.PASS_TICKS == CivWar.PASS_TICKS and CivSiege.HOLD_TICKS == 1800, "state, pass, 60 seconds")
 
 func test_siege_aim_outpost(t) -> void:

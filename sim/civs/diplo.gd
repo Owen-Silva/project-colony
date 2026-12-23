@@ -32,13 +32,13 @@ const Trade = preload("res://sim/trade.gd")
 const Explore = preload("res://sim/explore.gd")
 
 const OPS := ["offer", "counter", "accept", "decline", "break", "war"]
-const KINDS := ["trade", "tariff", "embargo", "map", "peace", "ally", "tribute"]
-enum { TRADE, TARIFF, EMBARGO, MAP, PEACE, ALLY, TRIBUTE }
+const KINDS := ["trade", "tariff", "embargo", "map", "peace", "ally", "tribute", "town"]
+enum { TRADE, TARIFF, EMBARGO, MAP, PEACE, ALLY, TRIBUTE, TOWN }     # TOWN: you give back a town of theirs you hold (n = settlement id)
 ## What a tribute may be paid in (the goods couriers carry between players).
 const PAY := ["logs", "stone", "food", "wheat", "wool", "meat", "bread", "coal", "iron_ore"]
 const STATES := ["waiting", "offered", "signed", "countered", "declined", "lapsed", "ended", "broken", "done"]
 ## Why a civ answered as it did, or why a paper ended. "" = no reason.
-const REASONS := ["", "ok", "trust", "little", "anger", "war", "cant", "long", "more", "gone", "unpaid", "over"]
+const REASONS := ["", "ok", "trust", "little", "anger", "war", "cant", "long", "more", "gone", "unpaid", "over", "town"]
 
 const DAY := Defs.DAY_TICKS
 const FAR := 1 << 62
@@ -57,7 +57,7 @@ const TRIBUTE_MAX := 40               # units a civ day
 
 const DRIFT := 2                      # points a civ day
 const TRADE_DAYS := 10
-const WEIGHT := [8, 6, 10, 5, 25, 35, 12]            # breaking a term, by kind
+const WEIGHT := [8, 6, 10, 5, 25, 35, 12, 0]            # breaking a term, by kind
 const TEMPER_PCT := [80, 100, 130]                   # easygoing, fair, proud
 const TEMPERS := ["easygoing", "fair", "proud"]
 const TEMPER_ASK := [0, 2, 5]                        # what an offer must be worth to it
@@ -172,6 +172,9 @@ static func _read_term(e) -> Array:
 			hi = TRADE_PCT_MAX
 		TARIFF: hi = TARIFF_MAX
 		EMBARGO: hi = 63
+		TOWN:
+			hi = 65535
+			s = 0
 		MAP: hi = 1
 		TRIBUTE:
 			lo = 1
@@ -240,7 +243,8 @@ static func reason_text(code: String) -> String:
 		"little": "It is not worth it to them.", "anger": "They are too angry with you.",
 		"war": "You are at war. Offer peace first.", "cant": "They do not have that to give.",
 		"long": "They want an end date that comes sooner.", "more": "They want more for it.",
-		"gone": "They are gone.", "unpaid": "The tribute was not paid.", "over": "It reached its end date."}.get(code, "")
+		"gone": "They are gone.", "unpaid": "The tribute was not paid.", "over": "It reached its end date.",
+		"town": "That town is not yours to give any more."}.get(code, "")
 
 ## 0 easygoing, 1 fair, 2 proud. Fixed for a civ's whole life (from where its capital stands).
 static func temper(sim, cid: int) -> int:
@@ -325,9 +329,9 @@ func break_cost(sim, d: Dictionary, i := -1) -> int:
 		rest = 50 + 50 * left(d, sim.tick) / maxi(1, int(d.until) - int(d.start))
 	return sum * int(TEMPER_PCT[temper(sim, cid)]) / 100 * size / 100 * mini(100, rest) / 100
 
-## A one-time map copy is over the moment it is handed over.
+## A one-time map copy and a town are over the moment they are handed over.
 static func _spent(q: Array) -> bool:
-	return int(q[0]) == MAP and int(q[2]) == 0
+	return int(q[0]) == TOWN or (int(q[0]) == MAP and int(q[2]) == 0)
 
 ## Why player pid can't send this offer ("" = they can). cmd as built by Commands.diplo_offer / diplo_counter.
 static func offer_refusal(sim, pid: int, cmd: Dictionary) -> String:
@@ -355,12 +359,14 @@ static func offer_refusal(sim, pid: int, cmd: Dictionary) -> String:
 	var seen := {}
 	for e in c.terms:
 		var q := _read_term(e)
-		var key := "%d %d %d" % [q[0], q[1], q[2] if q[0] == EMBARGO else q[3]]
+		var key := "%d %d %d" % [q[0], q[1], q[2] if q[0] == EMBARGO or q[0] == TOWN else q[3]]
 		if seen.has(key):
 			return "The same term is in there twice."
 		seen[key] = true
 		if int(q[0]) == EMBARGO and (int(q[2]) == cid or not p.trade.is_met(int(q[2]))):
 			return "Pick another civilization you have met."
+		if int(q[0]) == TOWN and not sim.held_towns.can_give(pid, cid, int(q[2])):
+			return "You can not give them that town now."
 		if dip != null and dip._has_term(cid, pid, q):
 			return "You already have that agreement with " + nm + "."
 	if seen.has("%d 0 -1" % PEACE) and seen.has("%d 0 -1" % ALLY):
@@ -375,7 +381,12 @@ static func answer_refusal(sim, pid: int, cmd: Dictionary) -> String:
 		return "That offer is no longer open."
 	match String(c.op):
 		"accept":
-			return "" if String(d.state) == "offered" else "That offer is no longer open."
+			if String(d.state) != "offered":
+				return "That offer is no longer open."
+			for q in d.terms:
+				if int(q[0]) == TOWN and not sim.held_towns.can_give(pid, int(d.civ), int(q[2])):
+					return reason_text("town")
+			return ""
 		"decline":
 			return "" if is_open(d) or (String(d.state) == "signed" and int(d.renew) == 1) else "That offer is no longer open."
 		"break":
@@ -682,6 +693,9 @@ func _sign(sim, d: Dictionary, t: int) -> void:
 		match int(q[0]):
 			MAP:
 				_map(sim, d, q, t)
+			TOWN:
+				if sim.held_towns.can_give(pid, cid, int(q[2])):
+					sim.held_towns.give_back(sim, int(q[2]), pid)
 			PEACE, ALLY:
 				if int(w[WAR]) == 1 or int(w[WARN]) > 0 or decl.has(cid * 8 + pid):
 					truce[cid * 8 + pid] = t + TRUCE_DAYS * DAY
@@ -971,7 +985,7 @@ func judge(sim, cid: int, pid: int, terms: Array, days: int, rounds: int) -> Dic
 	var gift := false
 	for q in terms:
 		peace = peace or int(q[0]) == PEACE
-		gift = gift or int(q[0]) == TRIBUTE and int(q[1]) == 0
+		gift = gift or int(q[0]) == TOWN or int(q[0]) == TRIBUTE and int(q[1]) == 0
 	if int(w[WAR]) == 1 and not peace:
 		out.why = "war"
 		return out
@@ -991,6 +1005,8 @@ func judge(sim, cid: int, pid: int, terms: Array, days: int, rounds: int) -> Dic
 			no = "trust"
 		elif int(q[0]) == TRIBUTE and int(q[1]) == 1 and not _can_pay(sim, cid, pid, q):
 			no = "cant"
+		elif int(q[0]) == TOWN and not sim.held_towns.can_give(pid, cid, int(q[2])):
+			no = "town"
 		if no != "":
 			why = no if why == "" else why
 			continue
@@ -1133,6 +1149,8 @@ func worth_of(sim, cid: int, pid: int, q: Array, w: Array) -> int:
 			return _peace_worth(size)
 		ALLY:
 			return 8 if size >= 120 else (2 if size >= 25 else -6)
+		TOWN:
+			return sim.held_towns.worth(int(q[2]))
 		TRIBUTE:
 			var r := _res(q)
 			var pts := clampi(n * int(Trade.CENTS[r]) / 60, 1, 30)
@@ -1259,6 +1277,8 @@ static func term_text(sim, q: Array, nm: String) -> String:
 			return "neither attacks the other"
 		ALLY:
 			return "an alliance"
+		TOWN:
+			return "you give %s back to %s" % [String(sim.civs.sets[n].name) if sim.civs != null and sim.civs.sets.has(n) else "the town", nm]
 		TRIBUTE:
 			return "%s %d %s a day" % ["you pay" if you else nm + " pays you", n, Defs.RES_NAMES[_res(q)]]
 	return ""
