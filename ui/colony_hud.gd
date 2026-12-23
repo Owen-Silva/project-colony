@@ -1072,12 +1072,12 @@ static func day_parts(c) -> PackedInt32Array:
 		if not Orders.can_work(a, c):
 			kids += 1                            # children (as idle_count)
 			continue
+		if a.get("down", 0):
+			hurt += 1
+			continue
 		var tk := String(a.task.get("k", ""))
-		if tk == "shelter":                      # night, a storm or a wound: gone inside (Colony._tick_agent)
-			if a.get("down", 0):
-				hurt += 1
-			else:
-				bed += 1
+		if tk == "shelter":                      # night or a storm: gone inside (Colony._tick_agent)
+			bed += 1
 			continue
 		var o = ord.by_agent.get(int(a.id)) if ord != null else null
 		if o != null:

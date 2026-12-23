@@ -288,3 +288,32 @@ func test_people_line_says_who_sleeps_and_who_is_a_child(t) -> void:
 	c.agents = _folk(12, bed) + _folk(14, {"age": 1}) + _folk(11, {"b": 0, "job": 0}) + _folk(12, {"b": 0, "gov": 1})
 	line = H.colonists_text(c, H.idle_parts(c))
 	t.check(line == "People 49 (12 unassigned, 11 resting, 12 asleep,\n14 children)", "too wide: two lines: '%s'" % line)
+
+# --- 5. The health bar's words and the hurt line ---
+
+func test_hurt_colonists_in_words(t) -> void:
+	var S = load("res://ui/survival_hud.gd")
+	t.check(S.hurt_text(1) == "1 colonist is hurt", S.hurt_text(1))
+	t.check(S.hurt_text(3) == "3 colonists are hurt", S.hurt_text(3))
+
+func scene_test_health_words_keep_off_the_heart(t) -> void:
+	for sz in SIZES:
+		var keep: int = GameTheme.ui_scale
+		var main = _main_at(t, sz)
+		await t.process_frame
+		var hs = main.hud_survival
+		main.sim.players[0].hero.hp = Defs.HERO_HP
+		for cold in [0, 90]:
+			main.sim.players[0].hero.cold = cold
+			hs.refresh(main.sim)
+			await t.process_frame
+			var l: Label = hs.hp_label
+			t.check(l.text == ("Cold! %d/%d" if cold > 0 else "Health %d/%d") % [Defs.HERO_HP, Defs.HERO_HP], "%s: '%s'" % [sz, l.text])
+			var f := l.get_theme_font(&"font")
+			var w := f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+			var box := l.get_global_rect()
+			var left := box.get_center().x - w * 0.5
+			var heart: float = hs.hp_bar.get_global_rect().position.x + 18.0 * GameTheme.ui_scale
+			t.check(left >= heart, "%s cold %d: the words start at %.0f, the heart ends at %.0f" % [sz, cold, left, heart])
+			t.check(left + w <= hs.hp_bar.get_global_rect().end.x, "%s cold %d: and end inside the bar" % [sz, cold])
+		_drop(main, keep)
