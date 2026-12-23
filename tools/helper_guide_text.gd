@@ -942,7 +942,6 @@ const Pad = preload("res://sim/space/pad.gd")               # space: the rocket'
 const SpaceShip = preload("res://sim/space/ship.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const LoadScreen = preload("res://ui/load_screen.gd")
-const Rest = preload("res://sim/space/rest.gd")
 const AwayCard = preload("res://ui/away_card.gd")
 
 static func _amounts(goods: Array) -> String:
