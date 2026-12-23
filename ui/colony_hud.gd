@@ -203,7 +203,8 @@ class TickerView extends Control:
 	var _fade_set := Vector2(-1, -1)     # (width, fade) last sent to the shader
 	# v023-topbar (lead QA at 1280 with every good at 10k: ".0k  9,999" — the first good cut at the left edge): a
 	# scrolling strip moves one good at a time and rests between moves with a good flush at the left edge, drawing
-	# only the goods that fit whole. Moving, it draws the whole window with the soft edges as before.
+	# only the goods that fit whole. Lane nits-1224 (look-1223 #24: half a good at both ends while it moved): moving, it
+	# draws only the whole goods too.
 	var stops := PackedFloat32Array()    # px: each good's left edge in the strip (ascending; loop_w closes the loop)
 	var gap := 0.0                       # px between goods (the strip's separation)
 	var stop_i := 0                      # the stop `off` last rested on (or is moving away from)
@@ -221,29 +222,41 @@ class TickerView extends Control:
 		stop_i = clampi(i, 0, maxi(0, stops.size() - 1))
 		off = stops[stop_i] if not stops.is_empty() else 0.0
 		hold = sec
+		var w := whole_span().y
+		shown_w = w if w > 0.0 else size.x
+		queue_redraw()
+	## The part of the window (px from its left edge: from, to) that holds the goods wholly inside it at this scroll
+	## offset. (0, 0) = none fits whole (a window narrower than one good).
+	func whole_span() -> Vector2:
 		var n := stops.size()
-		var w := 0.0
+		var o := floorf(off)
+		var i := 0                         # the first good that starts at or after the window's left edge
+		while i < n and stops[i] < o:
+			i += 1
+		var span := Vector2.ZERO
 		for j in n:
-			var k := (stop_i + j) % n
-			var s := stops[k] - off
+			var k := (i + j) % n
+			var s := stops[k] - o
 			if s < 0.0:
 				s += loop_w
 			var e := s + (stops[k + 1] if k + 1 < n else loop_w) - stops[k] - gap
 			if e > size.x:
 				break
-			w = e
-		shown_w = w if w > 0.0 else size.x
-		queue_redraw()
-	## v021-fixup (Owen QA: "the strip clips the first good's count at its left edge"): a scrolling strip fades out
-	## over fade_px at both ends instead of cutting a number in half. Static strips (and a strip at rest) get no fade.
-	func _sync_fade() -> void:
-		var want := Vector2(size.x, fade_px if scrolls() and hold <= 0.0 else 0.0)
+			if j == 0:
+				span.x = s
+			span.y = e
+		return span
+	## v021-fixup (Owen QA: "the strip clips the first good's count at its left edge"): soft edges over fade_px, only
+	## while the window is too narrow for even one whole good: whole goods have no cut edge to soften.
+	func _sync_fade(cut: bool) -> void:
+		var want := Vector2(size.x, fade_px if cut else 0.0)
 		if want != _fade_set and material is ShaderMaterial:
 			_fade_set = want
 			(material as ShaderMaterial).set_shader_parameter(&"width", want.x)
 			(material as ShaderMaterial).set_shader_parameter(&"fade", want.y)
 	func _draw() -> void:
-		_sync_fade()
+		var span := whole_span() if scrolls() else Vector2(0.0, size.x)
+		_sync_fade(span.y <= 0.0)
 		if tex == null or content_w <= 0.0:
 			return
 		var h := minf(tex_h, size.y)
@@ -252,13 +265,15 @@ class TickerView extends Control:
 			var x := floorf((size.x - content_w) / 2.0)
 			draw_texture_rect_region(tex, Rect2(x, y, content_w, h), Rect2(0, 0, content_w, h))
 			return
-		var o := floorf(off)
-		var win := minf(shown_w, size.x) if hold > 0.0 and shown_w > 0.0 else size.x
+		if span.y <= 0.0:
+			span.y = size.x
+		var o := fmod(floorf(off) + span.x, loop_w)
+		var win := span.y - span.x
 		var first := minf(loop_w - o, win)
-		draw_texture_rect_region(tex, Rect2(0, y, first, h), Rect2(o, 0, first, h))
+		draw_texture_rect_region(tex, Rect2(span.x, y, first, h), Rect2(o, 0, first, h))
 		if first < win:
 			var rest := win - first
-			draw_texture_rect_region(tex, Rect2(first, y, rest, h), Rect2(0, 0, rest, h))
+			draw_texture_rect_region(tex, Rect2(span.x + first, y, rest, h), Rect2(0, 0, rest, h))
 
 ## A share price's mark since yesterday's close: a small up (green) or down (red) triangle, a dash when flat.
 class Arrow extends Control:
@@ -931,7 +946,7 @@ func _process_ticker(delta: float) -> void:
 		if v.hold > 0.0:
 			return
 		v.hold = 0.0
-		v.queue_redraw()                 # moving again: the whole window, soft edges back on
+		v.queue_redraw()                 # moving again
 	var nxt := v.off + TICK_SPEED_MOVE * GameTheme.ui_scale * delta
 	if not v.stops.is_empty() and nxt >= v.next_stop():
 		v.rest_at((v.stop_i + 1) % v.stops.size(), TICK_HOLD)
