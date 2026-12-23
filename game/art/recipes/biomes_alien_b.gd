@@ -386,7 +386,7 @@ const SSHORE := [Color("#a07a78"), Color("#cca79c"), Color("#dabcaf"), Color("#e
 const SHIGH := [Color("#8b8794"), Color("#bcb9c3"), Color("#cfccd4"), Color("#dfdde3"), Color("#f5f3f7")]
 const SGYP := [Color("#7d7066"), Color("#a89a8a"), Color("#bbae9c"), Color("#cabfae"), Color("#e6ddcd")]
 const SBRINE := [Color("#7c3a5c"), Color("#a65479"), Color("#ba6a8b"), Color("#d08aa2"), Color("#e8b2bf"), Color("#fbe2e2")]
-const SPIL := [Color("#655f73"), Color("#9790a5"), Color("#c3bdcb"), Color("#e3dfe7"), Color("#fdfcfb")]
+const SPIL := [Color("#574b62"), Color("#8b7c96"), Color("#bdb0c2"), Color("#e2d9e2"), Color("#fdfbf8")]
 const SWOOD := [Color("#41363c"), Color("#6e5d5b"), Color("#9c897e"), Color("#c6b5a3"), Color("#e9ddca")]
 const SWORT := [Color("#5d2536"), Color("#973f4b"), Color("#cb6c68"), Color("#f0a592")]
 const SLEAF := [Color("#3c4634"), Color("#64734a"), Color("#929f62"), Color("#c3ca88")]
@@ -514,24 +514,31 @@ static func _sa_snag(v: int, sd: int) -> Dictionary:
 	c.blend_rect(H, Rect2i(0, 0, 88, 92), Vector2i.ZERO)
 	return Kit.fin(c, Vector2i(44, 81), Kit.SWAY, 0, [12.0, 5.0, 3.0, 0.5])
 
-## One lumpy pillar grown by drips: swollen rings, a lit left flank, a round cap.
+## One salt spire, built drip on drip: a broad foot, a narrow tip, sleeves whose torn hems shade the one below, runs
+## down its face, a lit left flank and a deep right one.
 static func _sa_pillar(c: Image, x: float, gy: float, h: float, hw: float, sd: int) -> void:
 	var L := Px.img(c.get_width(), c.get_height())
+	var sl := 11.0 + 5.0 * Px.rand01(sd, 1, 2)
+	var tipx := (Px.rand01(sd, 3, 2) - 0.5) * 5.0
 	for y in range(int(gy - h), int(gy) + 1):
-		var f := clampf((gy - y) / h, 0.0, 1.0)
-		var k := (gy - y) / 14.0 + Px.rand01(sd, 1, 2)
-		var bulge := absf(sin(k * PI))
-		var w := hw * (1.12 - 0.42 * f) * (0.88 + 0.14 * bulge)
-		if f > 0.9:
-			w *= sqrt(maxf(1.0 - pow((f - 0.9) / 0.1, 2.0), 0.05))
-		for px in range(floori(x - w), ceili(x + w)):
-			var u := (px + 0.5 - x) / w
+		var up := gy - y
+		var f := clampf(up / h, 0.0, 1.0)
+		var body := hw * (1.12 - 0.86 * pow(f, 0.9))
+		var xc := x + tipx * f * f
+		for px in range(floori(xc - body - 2.0), ceili(xc + body + 2.0)):
+			var tear := float(Px.hash3(px / 2, 5, sd) % 5)               # how far the hem hangs here
+			var k := (up + tear) / sl
+			var g := k - floorf(k)                                        # 0 = the sleeve's hem, 1 = its top
+			var w := body + (1.3 * (1.0 - g) if k >= 1.0 else 0.6)
+			var u := (px + 0.5 - xc) / maxf(w, 0.6)
 			if absf(u) > 1.0:
 				continue
-			var i := 4 if u < -0.35 else (3 if u < 0.15 else (2 if u < 0.62 else 1))
-			if bulge < 0.17:
+			var i := 4 if u < -0.38 else (3 if u < 0.08 else (2 if u < 0.56 else 1))
+			if g > 0.86 and k < h / sl - 0.6:                          # in the shade of the hem above
 				i -= 1
-			if gy - y < 3:
+			elif u > -0.3 and posmod(px + sd, 4) == 0 and g < 0.7:     # a run
+				i -= 1
+			if up < 3:
 				i -= 1
 			L.set_pixel(px, y, SPIL[clampi(i, 0, 4)])
 	Kit.on(c, L, P.INK_SOFT)
