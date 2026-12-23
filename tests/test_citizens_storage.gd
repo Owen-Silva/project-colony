@@ -103,6 +103,25 @@ func test_storage_family_store_registered_and_listed(t) -> void:
 	var r0: int = st.rate_of(sb)
 	t.check(r0 > 0 and r0 == PrivStore.build_rate(cit), "default rent = build price / room / 30 (%d milli-vp)" % r0)
 
+## A store that grew has the bigger room for rent from the next day on, at the same price for a unit.
+func test_storage_grown_store_rents_its_new_room(t) -> void:
+	var col := _colony(43, true)
+	var host = col[0]
+	var cit = col[1]
+	var sb: int = _market(host, cit)[2]
+	var st = cit.hh.stores
+	var base0: int = st.base[st._find(sb)]
+	host._b[sb]["store"] = 900
+	st._daily(cit, int(host.cit_day()) + 1)
+	t.check(st.cap_of(sb) == 900, "the grown store's room is 900 (%d)" % st.cap_of(sb))
+	t.check(st.free_of(cit, sb) == 900 - st.used_of(cit, sb), "all of it can be rented (%d)" % st.free_of(cit, sb))
+	t.check(st.base[st._find(sb)] == base0, "a unit costs what it did")
+	var q: Vector2i = host.free_spot("storage", host.cit_center())
+	var big: int = host.place_done("storage", q.x, q.y, 0)
+	host._b[big]["store"] = 1200
+	t.check(st.list_public(cit, big, true) == "" and st.cap_of(big) == 1200, "a grown store is listed with its own room (%d)" % st.cap_of(big))
+	t.check(st.rate_of(big) == PrivStore.build_rate(cit), "at the kind's rent for a unit")
+
 func test_storage_rent_pays_owner_daily(t) -> void:
 	var col := _colony(42, true)
 	var host = col[0]

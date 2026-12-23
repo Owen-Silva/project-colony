@@ -339,6 +339,7 @@ func _daily(c, d: int) -> void:
 			_lremove(k)
 		k -= 1
 	for j in bid.size():
+		cap[j] = maxi(1, c.host.cit_store_room(bid[j]))   # a level up or Big storage since yesterday
 		if mode[j] != 1:
 			idle[j] = 0
 			continue
@@ -565,6 +566,9 @@ func _pay(c, ch, h: int, to: int, vp: int) -> bool:
 
 # === Records ========================================================================================================
 
+## A store's room is its building's own, at its level (cit_store_room). The first rent for a unit is the kind's price
+## over the kind's room, both as first built: price and room grow by about the same factor each level (Levels.GROW,
+## Levels.STORE), so a unit costs a renter about the same at every level.
 func _add(c, b: int, h: int, kind: String) -> void:
 	var st: int = maxi(1, int(Defs.bdef(kind).get("store", 1)))
 	var r0: int = maxi(1, Housing.price_for(c, kind) * MILLI / st / RENT_DIV)
@@ -572,7 +576,7 @@ func _add(c, b: int, h: int, kind: String) -> void:
 	var i: int = bid.bsearch(b)
 	bid.insert(i, b)
 	owner.insert(i, h)
-	cap.insert(i, st)
+	cap.insert(i, maxi(1, c.host.cit_store_room(b)))
 	mode.insert(i, 0)
 	rate.insert(i, r0)
 	base.insert(i, r0)

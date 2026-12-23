@@ -2237,6 +2237,11 @@ func cit_building_pos(bid: int) -> Dictionary:
 		return {}
 	return {"kind": b.kind, "x": int(b.x), "y": int(b.y), "done": bool(b.done)}
 
+## The room of finished store `bid`: its level's own and Big storage, the same answer as the colony's capacity.
+func cit_store_room(bid: int) -> int:
+	var b = c.building(bid)
+	return 0 if b == null else int(c.capacity_of(b))
+
 func cit_terrain(x: int, y: int) -> int:
 	return int(c.world.tile(posmod(x, Defs.WORLD_W), y))
 

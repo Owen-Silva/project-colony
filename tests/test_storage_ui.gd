@@ -114,6 +114,36 @@ func scene_test_storage_rent_button(t) -> void:
 	t.check(rec == null or rec.rsign == null, "the sign came down")
 	m.free()
 
+## Wave 2b: the room for rent is the building's own, at its level and with Big storage, not the kind's level 1 room.
+func scene_test_storage_rent_room_follows_the_level(t) -> void:
+	var m = _new_main(t, true)
+	var s = m.sim
+	var c = s.colony
+	var sb := _building(m, "storage")
+	t.check(sb > 0, "a public storage (%d)" % sb)
+	if sb <= 0:
+		m.free()
+		return
+	var b = c.building(sb)
+	var room1: int = c.capacity_of(b)
+	b["lv"] = 3
+	var room3: int = c.capacity_of(b)
+	t.check(room3 > room1, "level 3 holds more (%d, %d)" % [room1, room3])
+	_refresh(m, sb)
+	m.hud_colony.rent_store.pressed.emit()
+	_steps(m, 2)
+	var st = c.cit.hh.stores
+	t.check(st != null and st.listed(sb) and st.cap_of(sb) == room3, "listed with the level 3 room (%d, wanted %d)" % [
+		st.cap_of(sb) if st != null else -1, room3])
+	if st != null:
+		b["lv"] = 4
+		c.tech.unlock("big_storage")
+		var room4: int = c.capacity_of(b)
+		st._daily(c.cit, st.day + 1)
+		t.check(room4 > room3 and st.cap_of(sb) == room4, "the next day the level 4 room with Big storage (%d, wanted %d)" % [st.cap_of(sb), room4])
+		t.check(UiApi.store_text(s, sb).contains(" of %d used" % room4), "the panel says so ('%s')" % UiApi.store_text(s, sb))
+	m.free()
+
 func scene_test_storage_rent_jobs_off(t) -> void:
 	var m = _new_main(t, false)
 	var s = m.sim
