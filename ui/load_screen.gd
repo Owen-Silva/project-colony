@@ -307,7 +307,7 @@ static func _count(p: Dictionary) -> int:
 
 ## A new base has nothing but its first crate.
 static func base_store() -> int:
-	return int(Defs.def("crate").store)
+	return int(Defs.bdef("crate").store)
 
 ## How many of these goods it takes in: like sim/colony.gd room_for(), some of the crate is kept for food.
 static func base_takes(p: Dictionary) -> int:

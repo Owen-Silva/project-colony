@@ -12,6 +12,8 @@ bad=0
 timeout 300 $G --headless --path . -s tools/qa/space_parse.gd > parse.log 2>&1
 grep -aE "PARSE|Parse Error|Compile Error" parse.log | head -40
 grep -aA2 "Parse Error" parse.log | grep -a "at:" | sort | uniq -c | head -30
+grep -q "PARSE GATE OK" parse.log || { echo "FLIGHT GATE BAD (a script does not load)"; exit 1; }
+[ "${PARSE_ONLY:-0}" = 1 ] && exit 0
 for R in ${FLY_RES:-1280x720 1920x1080}; do
 	mkdir -p shots/$R
 	echo "== $R space_flight_qa"
