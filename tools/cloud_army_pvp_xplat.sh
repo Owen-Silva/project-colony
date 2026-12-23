@@ -29,6 +29,9 @@
 #     PVP XPLAT ok os=linux.
 #     Re-recorded 12-21 on lane/lv-port c1e4dfa9 (levels merged onto main ac6a368d; run 20261221-195334-26c784):
 #     on = 1887698858, off = 3341789842, tick 57000, recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
+#     Re-recorded 12-23 on lane/join-5b a72cba77d (run 20261223-202402-5bac57), "on" only: 2 of 63 rows, first tick
+#     38700, only the players' part (36d39fe5d: a hero is left alone for 30 s after a knock-out). The end hash and
+#     "off" are the old ones; recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
 # Linux:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Windows: cloudtest --committed --os windows --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Record:  cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_army_pvp_xplat.sh"
