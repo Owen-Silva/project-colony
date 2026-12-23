@@ -371,7 +371,10 @@ func _chunks_in_view() -> Array:
 	out.sort_custom(func(p, q): return Vector2(p).distance_squared_to(mid) < Vector2(q).distance_squared_to(mid))
 	return out
 
+## Only an open window looks for places: Godot runs this for a window that was never opened too, and that one has no search.
 func _process(_delta: float) -> void:
+	if not _open:
+		return
 	_look_on()
 	if _world == null:
 		return
