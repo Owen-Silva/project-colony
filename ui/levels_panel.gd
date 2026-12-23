@@ -302,6 +302,15 @@ static func delivered_line(b: Dictionary) -> String:
 	for r in mini(need.size(), Defs.RES_COUNT):
 		if int(need[r]) > 0:
 			parts.append("%d/%d %s" % [int(dl[r]) if r < dl.size() else 0, int(need[r]), Defs.RES_NAMES[r]])
+## "35 more steel, 28 more bricks": what the town is still short of for the step; "" = every good is in storage.
+static func missing_line(c, cost: Array) -> String:
+	var parts: Array = []
+	for r in mini(cost.size(), Defs.RES_COUNT):
+		var gap: int = int(cost[r]) - _have(c, r)
+		if gap > 0:
+			parts.append("%d more %s" % [gap, Defs.RES_NAMES[r]])
+	return ", ".join(parts)
+
 	return ", ".join(parts)
 
 ## Work done on the step, 0..100 (up_prog is x100 of step_work).
@@ -421,7 +430,11 @@ static func state(c, b: Dictionary) -> Dictionary:
 	if s.x != int(b.w) or s.y != int(b.h):
 		lines.append("Size %dx%d -> %dx%d" % [int(b.w), int(b.h), s.x, s.y])
 	lines.append("Costs: " + cost_line(c, kind, to))
-	var needs := needs_line(checklist(c, b, to))
+	var rows := checklist(c, b, to)
+	var short := missing_line(c, Levels.step_cost(kind, to))
+	if short != "":
+		rows.append([short, false])   # panel-1222: never "all ready" beside "35 steel (have 0)"
+	var needs := needs_line(rows)
 	if needs != "":
 		lines.append(needs)
 	if firm:
@@ -443,6 +456,8 @@ static func power_warning(c, b: Dictionary, to: int) -> String:
 	if bool(look.ok):
 		return ""
 	if not bool(look.grid):
+		if short != "":
+			lines.append("You can start now. The work waits for the missing goods.")
 		return "Power: level %d needs %d more, and no power pole reaches it." % [to, int(look.add)]
 	return "Power: level %d needs %d more, the grid has %d to spare. Everything on it would slow down." % [to, int(look.add),
 		maxi(0, int(look.spare))]
