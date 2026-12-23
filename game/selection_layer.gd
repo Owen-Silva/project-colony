@@ -294,6 +294,13 @@ func setup(m) -> void:
 func _col():
 	return MeView.colony(sim, me) if MeView.is_mp(sim) else sim.colony
 
+const NONE := []
+
+## My people; nobody when I have no colony in this world.
+func _agents() -> Array:
+	var c = _col()
+	return c.agents if c != null else NONE
+
 func _ord():
 	return MeView.orders(sim, me) if MeView.is_mp(sim) else sim.orders
 
@@ -318,7 +325,7 @@ func ids() -> Array:
 	if sim == null:
 		return out
 	var col = _col()
-	for a in col.agents:
+	for a in _agents():
 		if selected.has(a.id) and Orders.can_order(a, col):
 			out.append(int(a.id))
 	return out
@@ -330,7 +337,7 @@ func colonist_at(sp: Vector2) -> int:
 	var best := 0
 	var best_d := INF
 	var z: float = main.zoom
-	for a in _col().agents:
+	for a in _agents():
 		if a.inside:
 			continue
 		var s := _to_screen(main.colony_view._lerp_pos(a))
@@ -443,7 +450,8 @@ func _left_press(sp: Vector2, shift: bool) -> bool:
 	var gather_here: bool = Defs.GATHER.has(sim.world.tile(t.x, t.y)) and in_reach
 	var hold_acts := gather_here
 	if bid != 0:
-		var b = _col().building(bid)
+		var mc = _col()
+		var b = mc.building(bid) if mc != null else null
 		hold_acts = b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and main._dist(bt) <= main.BREAK_REACH
 	var id := colonist_at(sp) if (shift or not hold_acts) else 0
 	if id != 0:
@@ -476,7 +484,8 @@ func _cmd_left(sp: Vector2, shift: bool) -> bool:
 func selectable(id: int) -> bool:
 	if sim == null or not ViewApi.on(sim):
 		return true
-	var a = _col().agent(id)
+	var mc = _col()
+	var a = mc.agent(id) if mc != null else null
 	return a != null and ViewApi.is_crew(a)
 
 func _toggle(id: int, shift: bool) -> void:
@@ -531,7 +540,7 @@ func _select_box(p0: Vector2, p1: Vector2, add: bool) -> void:
 	if not add:
 		selected.clear()
 	var cit := ViewApi.on(sim)
-	for a in _col().agents:
+	for a in _agents():
 		if a.inside:
 			continue
 		if cit and not ViewApi.is_crew(a):
@@ -663,7 +672,7 @@ func _process(delta: float) -> void:
 	var orders = _ord()
 	_alive.clear()
 	if not selected.is_empty() or not orders.by_agent.is_empty() or _menu_area != 0:
-		for a in _col().agents:
+		for a in _agents():
 			_alive[int(a.id)] = a
 		for id in selected.keys():
 			if not _alive.has(id):
@@ -745,7 +754,7 @@ func _update_views(away: bool) -> void:
 	var orders = _ord()
 	if _now >= _workers_t:
 		_workers_t = _now + WORKERS_S
-		_workers = orders.workers_by_area(_col())
+		_workers = orders.workers_by_area(_col()) if _col() != null else {}
 		_look_dirty = true
 	var z: float = main.zoom
 	if z != _zoom_seen:

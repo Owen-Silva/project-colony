@@ -155,7 +155,7 @@ static func can_sleep(sim) -> bool:
 		return false             # MP-VIEW: no local fast-forward in a shared world (MP_BLOCKED)
 	if sim == null or sim.game_over or sim.hero_down > 0 or not sim.is_night():
 		return false
-	for a in sim.colony.agents:
+	for a in (sim.colony.agents if sim.colony != null else []):
 		if not a.inside:
 			return false
 	return sim.hero_near_shelter()
@@ -170,7 +170,7 @@ static func wake_reason(sim, hp0: int) -> String:
 		return "Woke up: you were hurt!"
 	if not sim.hero_near_shelter():
 		return "Woke up: you left the shelter."
-	for a in sim.colony.agents:
+	for a in (sim.colony.agents if sim.colony != null else []):
 		if not a.inside:
 			return "Woke up: someone went outside."
 	return ""
@@ -273,7 +273,7 @@ func _quick_reason(sim) -> String:
 		return "Good morning."
 	if sim.hero_down > 0 or sim.hero_hp < _hp0:
 		return "Woke up: you were hurt!"
-	for a in sim.colony.agents:
+	for a in (sim.colony.agents if sim.colony != null else []):
 		if not a.inside:
 			return "Woke up: someone went outside."
 	return ""
@@ -311,7 +311,7 @@ func _show_progress() -> void:
 	var sim = main.sim
 	if sim == null or not sim.is_night():
 		return
-	var p: int = clampi((sim.local_time_at(sim.colony.home.x) - Defs.NIGHT_START) * 100 / maxi(1, Defs.DAY_TICKS - Defs.NIGHT_START), 0, 99)
+	var p: int = clampi((sim.local_time_at(sim.colony.home.x if sim.colony != null else sim.hero_tile().x) - Defs.NIGHT_START) * 100 / maxi(1, Defs.DAY_TICKS - Defs.NIGHT_START), 0, 99)
 	if p != _pct:
 		_pct = p
 		_asleep_label.text = "Sleeping until dawn... %d%%" % p

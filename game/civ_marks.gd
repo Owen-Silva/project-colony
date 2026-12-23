@@ -217,7 +217,7 @@ static func seen_text(sim, tick: int) -> String:
 	var now := (int(sim.day) - 1) * Defs.DAY_TICKS + int(sim.day_time)
 	var a := maxi(0, now - (int(sim.tick) - tick))
 	if sim.sun_on:
-		return load("res://ui/survival_hud.gd").clock_then(sim, a / Defs.DAY_TICKS + 1, a % Defs.DAY_TICKS, int(Contract.colony(sim).home.x))
+		return load("res://ui/survival_hud.gd").clock_then(sim, a / Defs.DAY_TICKS + 1, a % Defs.DAY_TICKS, Contract.clock_x(sim))
 	return clock_text(a / Defs.DAY_TICKS + 1, a % Defs.DAY_TICKS)
 
 static func clock_text(day: int, t: int) -> String:

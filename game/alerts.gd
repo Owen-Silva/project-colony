@@ -93,7 +93,7 @@ func _settings():
 
 ## One poll: prime on a new sim, else diff and raise at most one toast + one chime.
 func poll() -> void:
-	if main == null or main.sim == null or main.sim.colony == null:
+	if main == null or main.sim == null:
 		return
 	if ("playing" in main and not main.playing) or _over(main.sim):
 		return
@@ -101,6 +101,9 @@ func poll() -> void:
 		return
 	var s = main.sim
 	var c = _col(s)
+	if c == null:                            # lane space2: no colony of mine: nothing of mine to tell; prime when I get one
+		_sim = null
+		return
 	if goal_ui == null and main is Node and main.has_method("_modal") and main.is_inside_tree():
 		goal_ui = load("res://ui/goal_cards.gd").attach(main)   # lane goal-cards: the card strip + checklist
 	if s != _sim or bool(c.sandbox) != _sandbox or (me != _me_seen and MeView.is_mp(s)):

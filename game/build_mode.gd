@@ -206,7 +206,8 @@ func cancel_site_at(sp: Vector2) -> bool:
 	var bid: int = main.building_at(main.screen_to_tile(sp))
 	if bid == 0:
 		return false
-	var b = my_colony().building(bid)
+	var mc = my_colony()
+	var b = mc.building(bid) if mc != null else null
 	if b == null and MeView.is_mp(main.sim):
 		main.hud.toast("That site is not yours")   # MP-VIEW: another colony's building (no cancel for others)
 		return false
@@ -285,10 +286,11 @@ func _draw_key() -> String:
 	var k := "%d,%d,%s,%s,%s,%s,%s" % [tl.x, tl.y, main.zoom, main.build_kind, _row_on, _row_from, _row_to]
 	if main.build_kind == Outposts.KIND:          # v0.2.3: the claim ring follows the ghost
 		k += ",%s,%s,%s" % [main.ghost_tile, main.ghost_ok, main.colony_view.ghost_kind]
-	return k + ",%d" % Outposts.claims_of(my_colony()).size()
+	var mc = my_colony()
+	return k + ",%d" % (Outposts.claims_of(mc).size() if mc != null else 0)
 
 func _draw_preview() -> void:
-	if not active or main.sim == null:
+	if not active or main.sim == null or my_colony() == null:
 		return
 	var cv = main.colony_view
 	var z: float = main.zoom
@@ -320,7 +322,7 @@ func _draw_preview() -> void:
 func _collect_spots() -> void:
 	_hl.clear()
 	var kind: String = main.build_kind
-	if active and main.sim != null and kind != "" and Defs.has_kind(kind) and Defs.bdef(kind).get("deposit", false):
+	if active and main.sim != null and my_colony() != null and kind != "" and Defs.has_kind(kind) and Defs.bdef(kind).get("deposit", false):
 		var c = my_colony()
 		var vs: Vector2 = main.get_viewport().get_visible_rect().size
 		var tl: Vector2i = main.screen_to_tile(Vector2.ZERO)

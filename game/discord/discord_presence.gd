@@ -47,7 +47,12 @@ func _notification(what: int) -> void:
 static func details_text(playing: bool, day: int, colonists: int) -> String:
 	if not playing:
 		return "In the menus"
+	if colonists < 0:
+		return "Day %d" % day        # no colony on this world
 	return "Day %d · %d colonist%s" % [day, colonists, "" if colonists == 1 else "s"]
+
+static func _pop(c) -> int:
+	return int(c.population()) if c != null else -1
 
 static func activity(details: String, start_s: int) -> Dictionary:
 	return {
@@ -88,7 +93,7 @@ func desired(main: Node) -> Variant:
 		# MP-VIEW: MY colony's numbers, plus who I am playing with. Single player keeps the line below.
 		var mv = main.get("me")
 		var me: int = int(mv) if mv != null else 0
-		var a := activity(details_text(true, int(sim.day), int(MeView.colony(sim, me).population())), _world_start_s)
+		var a := activity(details_text(true, int(sim.day), _pop(MeView.colony(sim, me))), _world_start_s)
 		a["state"] = friends_text(friends_present(sim, me))
 		return a
-	return activity(details_text(true, int(sim.day), int(sim.colony.population())), _world_start_s)
+	return activity(details_text(true, int(sim.day), _pop(sim.colony)), _world_start_s)

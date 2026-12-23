@@ -145,7 +145,7 @@ func _player():
 	return MeView.player(s, me) if MeView.is_mp(s) else s.players[0]
 
 func _hidden_now() -> bool:
-	if main == null or main.sim == null or main.sim.colony == null:
+	if main == null or main.sim == null or _player().colony == null:
 		return true
 	if "hud_hidden" in main and bool(main.hud_hidden):
 		return true                              # F1 hides the HUD: the cards and checklist go with it (clean shots)

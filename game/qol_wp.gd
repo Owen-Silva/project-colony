@@ -78,7 +78,8 @@ static func my_pid(m) -> int:
 func _coords(m, s) -> void:
 	var mp: bool = MeView.is_mp(s)
 	var me := my_pid(m) if mp else 0
-	var on: bool = (MeView.colony(s, me) if mp else s.colony).tech.unlocked(SURVEY)
+	var c = MeView.colony(s, me) if mp else s.colony
+	var on: bool = c != null and c.tech.unlocked(SURVEY)
 	if not on:
 		if _on:
 			_on = false

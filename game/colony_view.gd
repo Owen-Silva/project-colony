@@ -314,7 +314,7 @@ func update_sprites(delta: float) -> void:
 						_update_agent(a)
 					else:
 						_fog_agent(a)
-	else:
+	elif c != null:
 		for a in c.agents:
 			_update_agent(a)
 	for id in _ags.keys():

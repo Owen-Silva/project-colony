@@ -67,6 +67,17 @@ static func player(sim):
 static func colony(sim):
 	return sim.colony if me(sim) == 0 else sim.players[me(sim)].colony
 
+## The one line a screen about "my colony" shows a player who has none on this world (its buttons are hidden).
+const NO_COLONY := "You have no colony on this world yet"
+
+static func has_colony(sim) -> bool:
+	return sim != null and colony(sim) != null
+
+## The tile column my clock runs on: my colony's home, or where my hero stands when I have no colony.
+static func clock_x(sim) -> int:
+	var c = colony(sim)
+	return int(c.home.x) if c != null else hero_tile(sim).x
+
 static func explore(sim):
 	return sim.explore if me(sim) == 0 else sim.players[me(sim)].explore
 
