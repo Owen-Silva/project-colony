@@ -4,6 +4,7 @@ extends RefCounted
 
 const Rig = preload("res://tests/net_rig.gd")
 const Session = preload("res://net/session.gd")
+const Commands = preload("res://sim/commands.gd")
 
 const SAM := "admin-sam-key-0123456789abcdef"
 const SAM2 := "admin-sam-new-key-0123456789ab"
@@ -53,6 +54,11 @@ func test_net_admin_ban_sends_towns_home(t) -> void:
 	var bob = r.join(BOB, "Bob")
 	t.check(r.inside(sam) and r.inside(bob) and r.turns(20), "Sam and Bob are in")
 	var home := func(): return r.h.ls._sys.filter(func(c): return String(c.get("type", "")) == "towns_home").map(func(c): return int(c.pid))
+	var asked: Array = []
+	r.h.ls.request.connect(func(_slot, _pid, c): asked.append(String(c.type)))
+	bob.ls.local_command(Commands.towns_home(0, sam.my_pid))
+	bob.ls.local_command(Commands.set_paused(0, true))
+	t.check(r.turns(30) and asked == ["pause"], "a client that sends it is dropped, not asked about: %s" % [asked])
 	t.check(r.h.ban(0) != "" and r.h.ban(9) != "" and home.call().is_empty(), "nobody banned, nothing sent: %s" % [home.call()])
 	t.check(r.h.kick(bob.my_pid) == "" and home.call().is_empty(), "a kick sends nothing: %s" % [home.call()])
 	t.check(r.h.ban(sam.my_pid) == "" and home.call() == [sam.my_pid], "a ban sends Sam's towns home: %s" % [home.call()])

@@ -215,7 +215,7 @@ const SCOPE := {
 	"ship_board": PLAYER,   # navy-n14 (PROTO 7: unreleased, joins the navy set)
 	"upgrade": PLAYER, "upgrade_cancel": PLAYER,   # v0.2.4 building levels (sim.gd -> sim/levels.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
-	"towns_home": WORLD,   # war-l6: the host banned a player (net/session.gd ban)
+	"towns_home": SYS,   # war-l6: the host banned a player (net/session.gd ban); a client can't even ask for it
 	"deal": PLAYER,   # civs-b1 (PROTO 10, sim/deals.gd)
 	"diplo": PLAYER,  # civs-c1 (PROTO 12, sim/civs/diplo.gd)
 	"held_town": PLAYER,   # war-l6 (sim/civs/held_towns.gd)
@@ -315,7 +315,7 @@ static func diplo_war(tick: int, civ: int) -> Dictionary:
 static func held_town(tick: int, op: String, sid: int, v := 0) -> Dictionary:
 	return {"type": "held_town", "tick": tick, "op": op, "sid": sid, "v": v}
 
-## WORLD (war-l6): player pid was banned, so every town he holds goes back to its people. His colony stays as it is.
+## SYS (war-l6): player pid was banned, so every town he holds goes back to its people. His colony stays as it is.
 static func towns_home(tick: int, pid: int) -> Dictionary:
 	return {"type": "towns_home", "tick": tick, "pid": pid}
 

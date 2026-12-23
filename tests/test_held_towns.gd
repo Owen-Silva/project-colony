@@ -516,7 +516,7 @@ func test_a_banned_player(t) -> void:
 	s.held_towns.rows[sid].pid = 1
 	var bob = s.players[1].colony
 	var had := [bob.population(), bob.buildings.size(), Array(bob.stock)]
-	t.check(Commands.SCOPE.get("towns_home", "") == Commands.WORLD, "the host's command")
+	t.check(Commands.SCOPE.get("towns_home", "") == Commands.SYS, "the host's command alone")
 	var c := {"type": "towns_home", "tick": 0, "pid": 1}
 	for e in [[1, 1], [2, 1], [-1, 0], [-1, 7], [-1, -1]]:
 		c.by = e[0]
