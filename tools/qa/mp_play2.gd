@@ -242,6 +242,7 @@ func _p2_late() -> void:
 	await _late_deal()
 	flag("late_done", "ok" if got else "not delivered")
 	await _late_pact()
+	await _late_neighbour()
 	await wait_flag("end", 600.0)
 
 # --- civs-b2: one deal between two real games, all of it on the Diplomacy desk -------------------------------------
@@ -426,3 +427,34 @@ func _late_pact() -> void:
 	await _pact_page(other, "p2_late_broken")
 	await clear_ui()
 	flag("pact_done", "yes")
+
+# --- play-1223: can two friends build next to each other? Read only: where the second friend may put a house ----------
+
+func _late_neighbour() -> void:
+	var me := my_pid()
+	var other := 0 if me != 0 else 1
+	var a: Vector2i = main.sim.players[me].colony.home
+	var b: Vector2i = main.sim.players[other].colony.home
+	note("towns: mine %s, the host's %s, %d tiles apart" % [a, b, Defs.tile_dist(a, b)])
+	for kind in ["house", "outpost"]:
+		var why := {}
+		var near := -1
+		var at := Vector2i(-1, -1)
+		for r in range(4, 100, 3):
+			for i in 16:
+				var t := b + Vector2i(Vector2.from_angle(TAU * i / 16.0) * float(r))
+				t.x = posmod(t.x, Defs.WORLD_W)
+				var e: String = main.sim.placement_error_for(kind, t.x, t.y, me)
+				if e == "":
+					near = r
+					at = t
+					break
+				why[e] = int(why.get(e, 0)) + 1
+			if near >= 0:
+				break
+			await qa.frames(1)
+		note("nearest %s I may place by the host's town: %d tiles at %s; refusals on the way %s" % [kind, near, at, why])
+	await qa.tap(KEY_M)
+	await qa.wait(1.5)
+	await shot("p2_late_map")
+	await clear_ui()
