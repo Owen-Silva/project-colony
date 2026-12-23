@@ -54,10 +54,18 @@ static func target_reached(c, b: Dictionary) -> bool:
 	var r := output_res(c, b)
 	return r >= 0 and int(c.stock[r]) >= t
 
-## Input buffer size haulers fill to: the restock rule, else the recipe's cap.
+## Input buffer size haulers fill to: the restock rule (never less than one batch takes: rel-fix, a workshop that may
+## not hold a batch never works again), else the recipe's cap.
 static func in_cap(b: Dictionary) -> int:
 	var n := int(b.get("restock", 0))
-	return n if n > 0 else auto_cap(b)
+	return maxi(n, batch_need(b)) if n > 0 else auto_cap(b)
+
+## The most of any one input a single batch takes at the building's level: the least a "Keep" rule can mean.
+static func batch_need(b: Dictionary) -> int:
+	var n := 0
+	for e in inputs(b):
+		n = maxi(n, int(e[1]))
+	return n * Levels.batch_of(Levels.row(b))
 
 ## The same without a restock rule: the recipe's cap at the building's own level (the panel's "auto N").
 static func auto_cap(b: Dictionary) -> int:

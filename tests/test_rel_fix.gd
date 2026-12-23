@@ -5,6 +5,10 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
+const Automation = preload("res://sim/automation.gd")
+const AutoPanel = preload("res://ui/automation_panel.gd")
+const LevelNums = preload("res://tests/test_level_nums.gd")
+const Stage3 = preload("res://tests/test_stage3_sim.gd")
 const Power = preload("res://sim/power.gd")
 const Sim = preload("res://sim/sim.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
@@ -103,3 +107,63 @@ func test_rel_fix_economy_leaves_a_public_building_alone(t) -> void:
 	t.check(int(b.get("eup", 0)) == 2, "the company's own farm still grows")
 	c.econ_abandon(cell, 0)
 	t.check(b.has("ab") and not b.has("eup"), "the company's own farm still goes dark")
+
+# --- 5: a Keep rule below one batch -----------------------------------------------------------------------------------
+
+## Keep 1 on a machine shop (two iron a part): the haulers bring a batch, also when the iron comes one at a time.
+func test_rel_fix_keep_rule_never_below_a_batch(t) -> void:
+	var f = Stage3.new()
+	var s = f._sim(0, ["logistics", "machining"])
+	var c = s.colony
+	var id: int = f._build(t, s, "machine_shop")
+	var b = c.building(id)
+	if b == null:
+		t.check(false, "setup: no machine shop")
+		return
+	t.check(Automation.batch_need(b) == 2, "a part takes two iron (%d)" % Automation.batch_need(b))
+	t.check(Automation.set_rule(c, id, "restock", 1) == "", "the rule is set")
+	t.check(Automation.in_cap(b) == 2, "one batch is kept, not %d" % Automation.in_cap(b))
+	b.erase("restock")
+	t.check(Automation.in_cap(b) == Automation.auto_cap(b), "without a rule nothing changes")
+	b.restock = 7
+	t.check(Automation.in_cap(b) == 7, "a rule above a batch is kept as it is")
+	b.restock = 1
+	b.inp[R.IRON] = 1
+	b.inp_inc[R.IRON] = 0
+	c.stock[R.IRON] = maxi(int(c.stock[R.IRON]), 5)
+	c.stock_reserved[R.IRON] = 0
+	var a = c.agents[0]
+	c._release(a)
+	t.check(c._haul_in(a, b, R.IRON) and int(b.inp_inc[R.IRON]) == 1, "the second iron is fetched")
+	t.check(not c._haul_in(a, b, R.IRON), "and then no more")
+
+## The real buttons on a level 6 sawmill: minus never shows less than one batch, then auto; what it shows is kept.
+func scene_test_rel_fix_keep_buttons(t) -> void:
+	var s = LevelNums.new()._town()[0]
+	var c = s.colony
+	c.tech.unlock_all()
+	var b = LevelNums.new()._grown(s, "sawmill", 6)
+	if b == null:
+		t.check(false, "setup: no level 6 sawmill")
+		return
+	var least: int = Automation.batch_need(b)
+	t.check(least > AutoPanel.RESTOCK_STEP, "a batch is more than one press (%d)" % least)
+	var ap = AutoPanel.new()
+	t.root.add_child(ap)
+	ap.show_building(s, int(b.id))
+	var value: Label = ap.values.restock
+	b.restock = 1                    # an older rule
+	ap.refresh(s)
+	t.check(value.text == str(Automation.in_cap(b)) and value.text == str(least), "an older rule of 1 reads %s" % value.text)
+	ap.minus.restock.pressed.emit()
+	t.check(value.text.begins_with("auto"), "minus from there is auto: %s" % value.text)
+	var low := 1 << 30
+	for i in 300:
+		ap.minus.restock.pressed.emit()
+		if value.text.begins_with("auto"):
+			break
+		t.check(Automation.set_rule(c, int(b.id), "restock", int(value.text)) == "" and str(Automation.in_cap(b)) == value.text,
+			"shown %s, kept %d" % [value.text, Automation.in_cap(b)])
+		low = mini(low, int(value.text))
+	t.check(low == least, "the lowest it shows is one batch: %d of %d" % [low, least])
+	ap.queue_free()

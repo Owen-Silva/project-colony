@@ -126,7 +126,8 @@ static func lock_text(sim, rule: String) -> String:
 	return "Research %s" % Contract.colony(sim).tech.name_of(Automation.RULE_TECH[rule])
 
 ## Next value after a +/- step (dir = +1 / -1) from `cur` (0 = off / default).
-static func stepped(rule: String, cur: int, dir: int, big: bool, default_cap: int = 8, load: int = 1) -> int:
+## `least` = one batch: a Keep rule is never less (Automation.in_cap); a step down from there is auto again.
+static func stepped(rule: String, cur: int, dir: int, big: bool, default_cap: int = 8, load: int = 1, least: int = 0) -> int:
 	var st := (TARGET_STEP if rule == "target" else RESTOCK_STEP) * (BIG if big else 1)
 	var mx := Defs.TARGET_MAX if rule == "target" else Defs.RESTOCK_MAX * load   # a grown building holds more (Automation.set_rule)
 	var base := cur
@@ -137,6 +138,8 @@ static func stepped(rule: String, cur: int, dir: int, big: bool, default_cap: in
 		v = base - st
 	if dir > 0 and rule == "target" and cur <= 0:
 		v = st
+	if rule == "restock" and v < least:
+		v = 0 if dir < 0 and cur > 0 and cur <= least else least
 	return clampi(v, 0, mx)
 
 # --- Public API ---------------------------------------------------------------------------------------
@@ -189,7 +192,7 @@ func refresh(sim) -> void:
 	(values.target as Label).text = "off" if tv <= 0 else str(tv)
 	minus.target.disabled = minus.target.disabled or tv <= 0
 	# restock
-	var rv := _shown("restock", int(b.get("restock", 0)))
+	var rv := _keep(b)
 	keep_unit.text = keep_word(b)
 	rows.restock.tooltip_text = "Haulers keep this many %s here (auto = the building's default)" % (
 		"of each input" if keep_unit.text == "each" else keep_unit.text)
@@ -241,8 +244,8 @@ func step(rule: String, dir: int, big: bool = false) -> void:
 	var b = building()
 	if b == null or _private(b) or rule_state(_sim, b, rule) != "":
 		return
-	var cur := _shown(rule, int(b.get(rule, 0)))
-	var v := stepped(rule, cur, dir, big, _default_cap(b), Automation.load_of(b))
+	var cur := _keep(b) if rule == "restock" else _shown(rule, int(b.get(rule, 0)))
+	var v := stepped(rule, cur, dir, big, _default_cap(b), Automation.load_of(b), Automation.batch_need(b))
 	if v == cur:
 		return
 	_pending[rule] = [v, int(_sim.tick) + PENDING_TICKS]
@@ -287,6 +290,11 @@ func _shown(rule: String, sim_value: int) -> int:
 ## UI policy (see PRIVATE_NOTE); the sim would take them, but its auto staffing skips every economy building.
 static func _private(b: Dictionary) -> bool:
 	return OwnershipView.owner_kind(b) != OwnershipView.PUBLIC
+
+## The Keep rule as haulers follow it (0 = auto): never less than one batch.
+func _keep(b: Dictionary) -> int:
+	var v := _shown("restock", int(b.get("restock", 0)))
+	return maxi(v, Automation.batch_need(b)) if v > 0 else 0
 
 func _default_cap(b: Dictionary) -> int:
 	return Automation.auto_cap(b)

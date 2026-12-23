@@ -2842,8 +2842,8 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 	if cit_host != null:
 		avail = mini(avail, cit_host.avail_for(b, r))   # citizens: recipe input from the owner's share
 	var n := mini(Levels.trip(b), mini(space, avail))
-	if n <= 0 or (space < 2 and b.inp[r] > 0):
-		return false
+	if n <= 0 or (space < 2 and b.inp[r] > 0 and int(b.inp[r]) + int(b.inp_inc[r]) >= Automation.batch_need(b)):
+		return false                       # rel-fix: the last one a batch is short of is never too small a carry
 	stock_reserved[r] += n
 	b.inp_inc[r] += n
 	a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": r, "n": n}
