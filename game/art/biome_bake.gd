@@ -613,6 +613,7 @@ static func slot_species(set, key: String, base: Dictionary, idx: Dictionary = {
 	var pre := "bio/%s/" % key
 	var out := {"tree": [], "boulder": [], "tuft": [], "flower": []}
 	var bush := ["", ""]
+	var stump: Array = []
 	for n: String in idx.bio.get(key, []):
 		if not n.begins_with(pre) or n.contains("#") or n.get_file().contains("."):
 			continue
@@ -625,6 +626,9 @@ static func slot_species(set, key: String, base: Dictionary, idx: Dictionary = {
 			continue
 		var w := species_word(n, key)
 		var ws := species_word(n, key, true)
+		if w == "stump" and WOODS.has(key):       # only a strange wood has its own: an Earth recipe's stump stays unused
+			stump.append(n)
+			continue
 		if w in TREE_WORDS or ws in TREE_WORDS:
 			out.tree.append(n)
 		elif w in BOULDER_WORDS or ws in BOULDER_WORDS:
@@ -637,7 +641,8 @@ static func slot_species(set, key: String, base: Dictionary, idx: Dictionary = {
 		(out[c] as Array).sort()
 		if (out[c] as Array).is_empty():
 			out[c] = base[c]
-	out["stump"] = base["stump"]
+	stump.sort()
+	out["stump"] = base["stump"] if stump.is_empty() else stump
 	out["bush"] = bush if bush[0] != "" and bush[1] != "" else base["bush"]
 	var wood := wood_classes(key, out.tree)
 	if not wood.is_empty():

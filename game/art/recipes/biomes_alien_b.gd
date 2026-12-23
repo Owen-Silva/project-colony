@@ -145,6 +145,8 @@ static func _build_rust(s, seed: int) -> void:
 		Kit.add(s, w + "boulder%d" % v, _ru_boulder(v, seed + 17200 + v * 7))
 		Kit.add(s, w + "tuft%d" % v, _ru_tuft(v))
 		Kit.add(s, w + "flower%d" % v, _ru_flower(v))
+	for v in 2:
+		Kit.add(s, w + "stump/%d" % v, _ru_stump(v, seed + 17240 + v * 7))
 	Kit.add(s, w + "bush/berries", _ru_bush(seed + 17300, true))
 	Kit.add(s, w + "bush/picked", _ru_bush(seed + 17300, false))
 
@@ -291,6 +293,14 @@ static func _ru_pipe_low(sd: int) -> Dictionary:
 	_ru_pipe(c, 23.0, 32.0, 9.0, 5.0, sd + 1)
 	_ru_pipe(c, 31.0, 35.0, 5.0, 4.4, sd + 2)
 	return Kit.fin(c, Vector2i(30, 34), Kit.SWAY, 0, [13.0, 5.5, 2.0, 0.5])
+
+## What is left of a felled one: an open pipe end; the second with a flake of its wall beside it.
+static func _ru_stump(v: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 44)
+	_ru_pipe(c, 22.0, 32.0, 8.0 - v * 2.0, 6.4 + v * 0.6, sd)
+	if v == 1:
+		Kit.rock(c, 33.0, 33.0, 3.6, 2.6, sd + 1, RSLAG)
+	return Kit.fin(c, Vector2i(22, 32), 0, 0, [9.5, 4.0, 1.5, 0.5])
 
 ## Organ pipes: three hollow stalks from one foot: tall, half as tall, a stump.
 static func _ru_pipes(v: int, sd: int) -> Dictionary:
@@ -454,6 +464,8 @@ static func _build_salt(s, seed: int) -> void:
 		Kit.add(s, w + "boulder%d" % v, _sa_boulder(v, seed + 18200 + v * 7))
 		Kit.add(s, w + "tuft%d" % v, _sa_tuft(v))
 		Kit.add(s, w + "flower%d" % v, _sa_flower(v))
+	for v in 2:
+		Kit.add(s, w + "stump/%d" % v, _sa_stump(v, seed + 18240 + v * 7))
 	Kit.add(s, w + "bush/berries", _sa_bush(seed + 18300, true))
 	Kit.add(s, w + "bush/picked", _sa_bush(seed + 18300, false))
 
@@ -600,6 +612,14 @@ static func _sa_pillars(v: int, sd: int) -> Dictionary:
 		_sa_pillar(c, 40.0 + a[i][0], gy + a[i][1], a[i][2], a[i][3], sd + i)
 	Kit.dusk(c, int(gy) - 20, [SPIL])
 	return Kit.fin(c, Vector2i(40, 81), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
+
+## What is left of a felled one: a salt foot broken off flat; the second with a cube beside it.
+static func _sa_stump(v: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 44)
+	Kit.stub(c, 22.0, 32, 7.0 + v * 0.6, 8 - v, SPIL, [SPIL[4], SPIL[3], SPIL[2]], sd)
+	if v == 1:
+		_sa_cube(c, 31, 29, 4)
+	return Kit.fin(c, Vector2i(22, 32), 0, 0, [9.5, 4.0, 1.5, 0.5])
 
 static func _sa_boulder(v: int, sd: int) -> Dictionary:
 	var c := Px.img(60, 46)
@@ -757,6 +777,8 @@ static func _build_barren(s, seed: int) -> void:
 		Kit.add(s, w + "boulder%d" % v, _ba_boulder(v, seed + 26200 + v * 7))
 		Kit.add(s, w + "tuft%d" % v, _ba_pebbles(v, seed + 26220 + v * 7))
 		Kit.add(s, w + "flower%d" % v, _ba_crater(v))
+	for v in 2:
+		Kit.add(s, w + "stump/%d" % v, _ba_stump(v, seed + 26240 + v * 7))
 	Kit.add(s, w + "bush/berries", _ba_nest(seed + 26300, true))
 	Kit.add(s, w + "bush/picked", _ba_nest(seed + 26300, false))
 
@@ -891,6 +913,16 @@ static func _ba_slab_low(v: int, sd: int) -> Dictionary:
 	_ba_bed(c, 30.0 - 2 * s, 33.0, 12.5, 14.0, 2.0 * s, sd)
 	Kit.rubble(c, 30.0, 34.0, [[12.0 * s, 0.0, 4.5, 3.4], [-12.0 * s, 1.0, 3.0, 2.4]], sd + 9, BSTONE)
 	return Kit.fin(c, Vector2i(30, 34), Kit.SWAY, 0, [13.0, 5.5, 2.0, 0.5])
+
+## What is left of a felled one: one low bed of the slab, or a stub of the spire, in its chips.
+static func _ba_stump(v: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 44)
+	if v == 0:
+		_ba_bed(c, 22.0, 32.0, 8.5, 9.0, 1.5, sd)
+	else:
+		Kit.crag(c, 22.0, 32.0, 7.6, 10.0, sd, BSTONE, 0.8)
+	Kit.rubble(c, 22.0, 33.0, [[10.0 - v * 20.0, 0.0, 3.2, 2.6]], sd + 1, BSTONE)
+	return Kit.fin(c, Vector2i(22, 32), 0, 0, [10.0, 4.2, 1.5, 0.5])
 
 static func _ba_boulder(v: int, sd: int) -> Dictionary:
 	var c := Px.img(60, 44)

@@ -288,7 +288,7 @@ func test_alien_planet_species(t) -> void:
 			var row: int = p.row_of[b]
 			t.check(row > 0 and p.baked[row], "%s: no baked row" % k)
 			var sp: Dictionary = p.species[row]
-			for c: String in ["tree", "boulder", "tuft", "flower", "bush"]:
+			for c: String in ["tree", "boulder", "stump", "tuft", "flower", "bush"]:
 				t.check(not (sp[c] as Array).is_empty(), "%s: no %s" % [k, c])
 				for n: String in sp[c]:
 					t.check(n.begins_with("bio/%s/" % k), "%s: %s is drawn as %s" % [k, c, n])

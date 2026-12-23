@@ -448,6 +448,28 @@ static func stalk(c: Image, cx: float, y0: float, gy: int, w_top: float, w_bot: 
 			Px.put(L, x, y, tone(ramp, i))
 	on(c, L, P.INK_SOFT)
 
+## What a felled thing leaves: a short round foot (half width hw, h high) that spreads at the ground, and its cut face
+## seen from above: `face` = [rim, inner, heart]. The house stump's size (plants.gd). ramp: 5 tones.
+static func stub(c: Image, cx: float, gy: int, hw: float, h: int, ramp: Array, face: Array, sd: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var top := gy - h
+	for y in range(top, gy + 1):
+		var t := float(y - top) / h
+		var w := hw + t * t * t * 2.6
+		for x in range(floori(cx - w), ceili(cx + w)):
+			var u := (x + 0.5 - cx) / w
+			if absf(u) > 1.0:
+				continue
+			var i := 3 if u < -0.45 else (2 if u < 0.3 else 1)
+			if Px.hash3(x, 1, sd) % 4 == 0 and absf(u) < 0.8:
+				i -= 1
+			L.set_pixel(x, y, tone(ramp, i - int(y >= gy - 1)))
+	var ry := hw * 0.5
+	Px.ellipse(L, cx, top + 0.5, hw, ry + 0.5, face[0])
+	Px.ellipse(L, cx + 0.3, top + 0.8, hw - 1.2, ry - 0.5, face[1])
+	Px.ellipse(L, cx + 0.5, top + 0.9, hw * 0.42, ry * 0.42, face[2])
+	on(c, L, P.INK_SOFT)
+
 ## Pixel-map sprite: rows of characters into `pal`; foot = bottom row centre (+ dx).
 static func stamp(rows: Array, pal: Dictionary, side: int = 0, dx: int = 0, foot_up: int = 0) -> Dictionary:
 	var w := 0
