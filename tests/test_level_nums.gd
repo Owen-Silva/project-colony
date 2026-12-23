@@ -250,3 +250,22 @@ func test_level_nums_siege_hp_by_level(t) -> void:
 		last = hp
 	_eq(t, Sim._bld_hp({"kind": "warehouse"}), Relations.building_hp("warehouse"), "a warehouse as before")
 	t.check(Sim._bld_hp({"kind": "warehouse", "lv": 4}) > Relations.building_hp("warehouse"), "a level 4 one is tougher")
+
+func test_level_nums_names_by_level(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	var c = s.colony
+	c.tech.unlock_all()
+	_eq(t, Levels.name_of({"kind": "warehouse"}), "Warehouse", "no level key: the kind's name")
+	_eq(t, Levels.name_of({"kind": "warehouse", "lv": 4}), "Distribution centre", "level 4")
+	var big = _grown(s, "warehouse", 2)
+	var b = _grown(s, "sawmill", 4)
+	t.check(big != null and b != null, "a warehouse and a sawmill")
+	if big == null or b == null:
+		return
+	_eq(t, c.deconstruct(int(b.id)), "", "the level 4 sawmill comes down")
+	var last := ""
+	for e in s.events:
+		if str(e).contains(" removed: "):
+			last = str(e)
+	t.check(last.contains("Plank factory removed"), "the news says its own name: '%s'" % last)

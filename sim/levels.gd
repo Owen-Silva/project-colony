@@ -465,6 +465,10 @@ static func burns(b: Dictionary) -> bool:
 static func cost_of(b: Dictionary) -> Array:
 	return cost(String(b.kind), int(b.lv)) if b.has("lv") else Defs.cost_of(b)
 
+## Building `b`'s name at its own level ("Brick depot"); without "lv" its kind's.
+static func name_of(b: Dictionary) -> String:
+	return String(row(b).get("name", b.kind))
+
 ## The art key for a level: "homes_5", "works_4:sawmill" (the drawer adds the kind's sign / emblem).
 static func look(b: Dictionary) -> String:
 	var kind := String(b.get("kind", ""))

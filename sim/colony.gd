@@ -1781,7 +1781,7 @@ func deconstruct(id: int) -> String:
 		var put := deposit(r, back[r])
 		got += put
 		lost += back[r] - put
-	_event("%s removed: %d goods back in storage%s." % [def(b.kind).name, got,
+	_event("%s removed: %d goods back in storage%s." % [Levels.name_of(b), got,
 		"" if lost == 0 else " (%d lost: storage full)" % lost])
 	return ""
 
@@ -2825,7 +2825,7 @@ func _check_exhausted(b: Dictionary) -> void:
 	if int(b.get("dry", 0)) != 0 or _gather_tiles_at(b) > 0:
 		return
 	var what: String = GATHER_WORDS.get(b.kind, "resources")
-	var nm := String(def(b.kind).name).to_lower()
+	var nm := Levels.name_of(b).to_lower()
 	if gather_count(b.kind, b.x, b.y, false) > 0:
 		b["dry"] = 2              # simfix4: there is some left in range, but colonists can't walk to any of it
 		_event("Colonists can't reach any more %s around the %s: build a new one elsewhere." % [what, nm])

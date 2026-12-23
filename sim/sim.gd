@@ -2661,7 +2661,7 @@ func _use_storage(storage_id: int):
 		event("That isn't a finished storage building.", _acting)
 		return null
 	if colony.dist_to_building(hero_tile(), b) > Defs.HERO_USE_REACH:
-		event("Too far away: walk up to the %s." % Defs.bdef(b.kind).name.to_lower(), _acting)
+		event("Too far away: walk up to the %s." % Levels.name_of(b).to_lower(), _acting)
 		return null
 	return b
 
@@ -4037,7 +4037,7 @@ func _rel_siege_fall(att: int, pv, b: Dictionary) -> void:
 	var c = pv.colony
 	var vic: int = pv.pid
 	var bid: int = int(b.id)
-	var what := String(Defs.bdef(b.kind).name).to_lower()
+	var what := Levels.name_of(b).to_lower()
 	relations.clear_bld(vic, bid)
 	c._release_all_for(bid)
 	if b.kind == "ranch":
@@ -4328,7 +4328,7 @@ func _enc_anchors(c, pid: int, skip: int) -> Dictionary:
 					if rk != skip and (door < 0 or rk < door):
 						door = rk
 		if door >= 0 and not out.has(door):
-			out[door] = str(Defs.bdef(str(b.kind)).get("name", b.kind)).to_lower()
+			out[door] = Levels.name_of(b).to_lower()
 	var h := hero_tile_for(pid)
 	if h.y >= 0 and h.y < Defs.WORLD_H and world.passable(h.x, h.y):
 		var hk: int = Defs.tkey(h.x, h.y)
