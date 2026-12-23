@@ -47,6 +47,7 @@ var rows := {}                       # id -> row (PanelContainer)
 var scroll: ScrollContainer
 var _clock_shift := 0
 var _old_page := 0.0
+var _shift_frame := 0      # the frame _clock_shift was set in: the containers sort in that frame, later it is stale
 var list: VBoxContainer
 var pad: MarginContainer             # round the list: keeps the cards SCROLL_GAP clear of the scroll bar (_gutter)
 var _costs := {}                     # id -> cost Label
@@ -147,7 +148,7 @@ func _init() -> void:
 func follow_clock(dy: int) -> void:
 	_clock_shift = 0
 	var bar := scroll.get_v_scroll_bar()
-	if dy == 0 or bar.value + bar.page >= bar.max_value:
+	if dy == 0 or bar.max_value <= bar.page:   # nothing scrolls: the whole list is in view and moves with the dock
 		return
 	if dy < 0:
 		# Scroll up before the larger page clamps the value near the end.
@@ -156,8 +157,11 @@ func follow_clock(dy: int) -> void:
 		# The extra room to scroll down only exists once the page shrinks.
 		_old_page = bar.page
 		_clock_shift = dy
+		_shift_frame = Engine.get_process_frames()
 
 func _scroll_range_changed() -> void:
+	if _clock_shift > 0 and Engine.get_process_frames() > _shift_frame + 1:
+		_clock_shift = 0   # the page never got shorter for the clock: a later size change is not its business
 	if _clock_shift > 0 and scroll.get_v_scroll_bar().page < _old_page:
 		scroll.scroll_vertical += _clock_shift
 		_clock_shift = 0
@@ -504,7 +508,7 @@ func set_hand(kind: String, lv := -1) -> void:
 ## Locks (on open and when research finishes), affordability (every call: the stock changes any time) and the row
 ## margins for the current ui scale. A row's controls are touched only when its lock / short state changes.
 func refresh(sim) -> void:
-	var n := Inventory._tech_count(sim) if sim != null else -1
+	var n := Inventory._tech_key(sim) if sim != null else -1
 	var all := false
 	var on := UiApi.on(sim)
 	if on != _cit_on:                    # citizens on/off for this sim changed: note, tags, every tooltip
