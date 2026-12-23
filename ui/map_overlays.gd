@@ -153,7 +153,7 @@ func _sync_district() -> void:
 		if not on:
 			return
 		district = DistrictLayer.new()
-		district.line_px = 1.5
+		district.line_px = 2.0
 		district.show_behind_parent = true      # the pins and markers stay on top
 		district.colony_of = func(): return MeView.colony(sim, me)
 		district.place_of = func(t: Vector2i) -> Array:

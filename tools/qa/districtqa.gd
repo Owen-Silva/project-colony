@@ -363,14 +363,27 @@ func panel() -> void:
 	s.paused = false
 
 func big_map() -> void:
+	await qa.cmd_set(true)                    # a district big enough to judge on the map: a real drag, zoomed out
+	await qa.wheel(vp() * 0.5, false, 6)
+	await qa.wait(0.6)
+	await qa.click(tool_button())
+	var px: float = main.zoom * Defs.TILE_PX
+	var from := ground(vp() * 0.5 - Vector2(22, 24) * px)
+	var want := painted().duplicate()
+	want.merge(await drag(from, ground(from + Vector2(44, 38) * px)))
+	check(same(want) and want.size() > 1000, "a big box for the map", "painted", "%d painted, %d wanted" % [painted().size(), want.size()])
+	await qa.cmd_set(false)
 	await qa.tap(KEY_M)
 	await qa.wait(1.0)
 	var d = main.army_overlay.district
 	check(main.map_view.visible and d != null and d.is_visible_in_tree(), "M with a district painted", "the tint is on the map", str(d != null and d.is_visible_in_tree()))
 	day()
 	await shot("map_day")
-	await qa.wheel(vp() * 0.5, true, 4)
+	for i in 2:                               # one step past the closest leaves the map for the world
+		if not main.map_view.at_closest_zoom():
+			await qa.wheel(vp() * 0.5, true, 1)
 	await qa.wait(0.4)
+	check(main.map_view.visible and d.is_visible_in_tree(), "zoom the map in", "still the map, with the tint", "map %s, %.1f px a tile" % [main.map_view.visible, main.map_view.ppt])
 	await shot("map_close_day")
 	night()
 	await qa.wait(1.0)
