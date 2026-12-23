@@ -109,9 +109,15 @@ func _land(u, pad: int, id: int, at: Vector2i, ahead: bool) -> float:
 	F._do(u, Commands.space_load(0, pad, {"hero": true, "people": F._people(u, 2), "goods": [[Defs.Res.BREAD, 60]]}))
 	F._do(u, Commands.space_launch(0, pad, id, at.x, at.y))
 	if u.fleet.rows.is_empty():
-		print("SPL BAD planet=%d: no launch: '%s'" % [id, u.why_launch(0, pad, id)])
+		print("SPL BAD planet=%d: nothing loaded: '%s'" % [id, u.why_launch(0, pad, id)])
 		return -1.0
-	u.fleet.rows[0].t1 = u.tick + 150
+	var r: Dictionary = u.fleet.rows[0]
+	if int(r.to) != id:                          # too far for this rocket: the bench sends it all the same
+		print("SPL planet=%d: '%s', sent anyway" % [id, u.why_launch(0, pad, id)])
+		u.fleet.launch(int(r.id), id, u.tick, 150)
+		r = u.fleet.ship(int(r.id))
+		r.at = [at.x, at.y]
+	r.t1 = u.tick + 150
 	var worst := [0, 0, 0]                       # the flight, the landing turn, after
 	for i in 260:
 		var had: bool = u.bodies.has(id)
