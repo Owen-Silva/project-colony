@@ -201,3 +201,59 @@ func test_firm_grow_own_crew_save_and_copies(t) -> void:
 	_hours(b, 4 * H)
 	t.check(a[0].state_hash() == b[0].state_hash(), "and 4 days on (%d / %d)" % [a[0].state_hash(), b[0].state_hash()])
 	t.check(b[0].check_invariants().is_empty(), "invariants: %s" % str(b[0].check_invariants()))
+
+# --- The subsidy in an upgrade's expected return ------------------------------------------------------------------------
+
+## A chartered town, one working company made ready to grow: [sim, fid, its good].
+static func _ready_firm(seed: int) -> Array:
+	var s = CW._town(seed, true)
+	var e = s.colony.econ
+	e.firms.grace_h = -1000000      # past the charter's grace: nobody grows just for having too many people
+	for row in _works(s.colony):
+		var fid: int = row[1]
+		var g: int = e.firms.s_g[e.firms.kind[fid]]
+		if g < 0 or int(e.firms.proj[fid]) >= 0 or int(e.firms.level[fid]) != 1:
+			continue
+		e.firms.age_d[fid] = 30
+		e.firms.util_ema[fid] = DE.BP
+		e.firms.profit_ema[fid] = 1000
+		return [s, fid, g]
+	return [s, -1, -1]
+
+## Run the scan as the quarter does and say whether firm fid is among its candidates.
+static func _scanned(e, fid: int) -> bool:
+	e.entry._left = PackedInt64Array()
+	e.entry._left.resize(DE.SECTORS.size())
+	e.entry._left.fill(1000)
+	e.entry._prod_n = PackedInt64Array()
+	e.entry._prod_n.resize(DE.SECTORS.size())
+	e.entry._pool = 0
+	e.entry._exp_scan(e)
+	for i in range(0, e.entry._cand.size(), 2):
+		if int(e.entry._cand[i]) == fid:
+			return true
+	return false
+
+func test_firm_grow_subsidy_counts_in_the_return(t) -> void:
+	var r := _ready_firm(43)
+	var e = r[0].colony.econ
+	var fid: int = r[1]
+	t.check(fid >= 0, "a company to look at")
+	if fid < 0:
+		return
+	var g: int = r[2]
+	var fm = e.firms
+	fm.dir_kind[fid] = 0
+	e.market.short_bp[g] = 5000
+	e.market.prices[g] = int(fm.vc_unit[fid])      # it sells at cost: nothing earned without help
+	e.ledger.transfer(DE.ACC_GOV, DE.ACC_FIRM + fid, 20000000, DE.Tag.SUBSIDY, DE.Cause.POLICY)
+	t.check(not _scanned(e, fid), "at cost, no subsidy: no upgrade")
+	e.gov.subsidy[g] = 0
+	t.check(e.entry._subs(e)[g] == 0, "0 bp adds nothing")
+	e.gov.subsidy[g] = DE.SUBSIDY_MAX_BP
+	_scanned(e, fid)
+	var w: String = e.entry.why_not(e, fid)
+	t.check(w != "low_return" and w != "no_demand", "the subsidy makes it worth it: next asks '%s'" % w)
+	e.gov.arrears_on = 1
+	t.check(e.entry._subs(e)[g] == 0, "a town that has stopped paying subsidies is not counted on")
+	e.gov.arrears_on = 0
