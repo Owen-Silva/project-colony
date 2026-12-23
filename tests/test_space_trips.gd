@@ -23,6 +23,7 @@ const TRIPS := 1000
 const ROUNDS := 30000
 const SILLY := 8                       # one turn in so many gives an order without looking first: most of those are refused
 const STAYS := 40                      # rounds a friend's machine is compared before it goes on alone
+const CLOSE := 12                      # and so many of them after every single step, so a fault names the one that made it
 
 var t
 var ms: Array = []                     # the machines: the host, and a friend who has joined
@@ -36,6 +37,7 @@ var known := {}                        # {count, hash} of ms[0], empty after any
 var whys := {}                         # {order: {why it was refused: how often}}
 var asleep_sum := {}                   # {hash of the text: its count}
 var spots: Array = []                  # places on the other planet for a first landing
+var lately: Array = []                 # what happened since the machines were last found equal
 
 # --- Counting --------------------------------------------------------------------------------------------------------
 
@@ -45,6 +47,12 @@ func _did(what: String, k := 1) -> void:
 func _wrong(why: String) -> void:
 	bad += 1
 	t.check(false, "trip %d, tick %d: %s" % [int(n.get("trips", 0)), ms[0].tick, why])
+	if bad == 1:                        # the first one, in full: the test stops here
+		var u = ms[0]
+		print("SPACEWIRE FAULT players at %s, online %s; awake %s, asleep %s" % [range(u.home.players.size()).map(u.where),
+			range(u.home.players.size()).map(u.online), u.ids, Rest.nap_ids(u)])
+		for r: Dictionary in u.fleet.rows:
+			print("SPACEWIRE FAULT ship %s" % JSON.stringify(r).left(300))
 
 ## Everybody and everything: the planets awake, the one asleep, and aboard. Heroes are looked at by _heroes: one whose
 ## player is offline stands nowhere.
@@ -80,9 +88,49 @@ func _heroes(what: String) -> void:
 func _same(what: String) -> void:
 	for k in range(1, ms.size()):
 		if F._hash(ms[k]) != F._hash(ms[0]):
-			_wrong("%s: the friend's machine has another world" % what)
+			_wrong("%s: the friend's machine has another world: %s" % [what, _changed(_parts(ms[0]), _parts(ms[k]))])
+			print("SPACEWIRE FAULT since they were equal: %s" % ", ".join(lately))
+			for l: String in _apart(ms[0], ms[k]):
+				print("SPACEWIRE FAULT host | friend  %s" % l)
 			ms.resize(1)
 			return
+	lately = []
+
+## After one step on every machine: the friend's is looked at each time while he is new.
+func _step_done(what: String) -> void:
+	if ms.size() < 2:
+		return
+	lately.append(what)
+	if friend < CLOSE:
+		_same(what)
+
+## Where two worlds differ, by the names in their saves, then by the place in the hashed state (what no save has).
+static func _apart(a, b) -> Array:
+	var out: Array = []
+	_differ(a.to_dict(), b.to_dict(), "save", out, 24)
+	var by_hash: Array = []
+	_differ(a.canonical(), b.canonical(), "space", by_hash, 8)
+	for id: int in a.ids:
+		if b.bodies.has(id):
+			_differ(a.bodies[id].state_array(), b.bodies[id].state_array(), "planet %d" % id, by_hash, 24)
+	return out + by_hash
+
+static func _differ(a, b, at: String, out: Array, most: int) -> void:
+	if out.size() >= most or typeof(a) == typeof(b) and a == b:
+		return
+	if a is Array and b is Array:
+		if a.size() != b.size():
+			out.append("%s: %d | %d entries" % [at, a.size(), b.size()])
+		for i in mini(a.size(), b.size()):
+			_differ(a[i], b[i], "%s/%d" % [at, i], out, most)
+	elif a is Dictionary and b is Dictionary:
+		for k in a:
+			_differ(a[k], b.get(k), "%s/%s" % [at, k], out, most)
+		for k in b:
+			if not a.has(k):
+				_differ(null, b[k], "%s/%s" % [at, k], out, most)
+	else:
+		out.append("%s: %s | %s" % [at, str(a).left(120), str(b).left(120)])
 
 func _known() -> Dictionary:
 	if known.is_empty():
@@ -125,6 +173,7 @@ func _act(op: String, what: Callable, gone := {}) -> bool:
 				_wrong("%s: books of planet %d: %s" % [op, id, b])
 	_did(op if was.hash != now.hash else op + " refused")
 	dig = ShipTest._mix(ShipTest._mix(dig, op.hash()), int(now.count.get("people", 0)) * 1000 + u.fleet.rows.size())
+	_step_done(op)
 	return was.hash != now.hash
 
 ## An order as a player gives it. For a planet asleep it waits there, and the planet wakes for it.
@@ -240,6 +289,7 @@ func _wake(id: int) -> void:
 		_wrong("woken after %d ticks: %s" % [slept, str(d.slice(0, 8))])
 	_heroes("wake")
 	_did("wakes")
+	_step_done("wake")
 
 static func _things(d: Dictionary) -> Dictionary:
 	var out := {}
@@ -256,6 +306,7 @@ func _edit(what: Callable) -> void:
 	for m in ms:
 		what.call(m)
 	known = {}
+	_step_done("edit in line %d" % int(get_stack()[1].line) if get_stack().size() > 1 else "edit")
 
 func _steps(k: int) -> void:
 	if k <= 0:
@@ -275,6 +326,7 @@ func _steps(k: int) -> void:
 		if was.has(int(r.id)) and int(r.ph) == Ships.Ph.WAY and JSON.stringify(r.load) != was[int(r.id)]:
 			_wrong("the load of ship %d changed on the way" % int(r.id))
 	_heroes("%d ticks" % k)
+	_step_done("%d ticks" % k)
 
 static func _free(s, c, w: int, h: int) -> Vector2i:
 	for r in range(5, 40):
@@ -365,8 +417,7 @@ func _come_and_go() -> void:
 		_act("joins", func(m): _tell(m, Commands.player_online(0, pid)))
 	if ms.size() > 1:
 		friend += 1
-		if friend % 10 == 0:
-			_same("%d rounds together" % friend)
+		_same("%d rounds together" % friend)
 		if friend >= STAYS and ms.size() > 1:
 			ms = [ms[1]]                # the host leaves for good: the world goes on from what the friend has
 			known = {}
@@ -456,6 +507,7 @@ func _room_again() -> void:
 			if not was[2].has(int(a.id)):
 				c._kill(a, "a test")
 	known = {}
+	_step_done("room again")
 
 func _arrive(r: Dictionary) -> void:
 	var u = ms[0]
@@ -585,7 +637,7 @@ func test_trips_a_thousand_with_three_players(p_t) -> void:
 		t.check(Pad.of(u.home, pid).size() == 1, "player %d has a launch pad" % pid)
 		_fill(u, u.HOME, pid)
 	var rounds := 0
-	while int(n.get("trips", 0)) < TRIPS and rounds < ROUNDS and bad < 5:
+	while int(n.get("trips", 0)) < TRIPS and rounds < ROUNDS and bad == 0:
 		rounds += 1
 		_steps(rng.randi_range(0, 10) if rng.randi_range(0, 199) > 0 else 600)
 		_supply()
@@ -599,8 +651,9 @@ func test_trips_a_thousand_with_three_players(p_t) -> void:
 				range(PLAYERS).map(func(p): return [ms[0].population(p, ms[0].HOME), ms[0].population(p, to)]),
 				ms[0].fleet.rows.map(func(q): return [int(q.pid), int(q.ph), int(q.from), (q.load as Dictionary).size()])])
 	_same("at the end")
-	_steps(2000)
-	_same("2000 ticks later")
+	if bad == 0:
+		_steps(2000)
+		_same("2000 ticks later")
 	u = ms[0]
 	for id: int in u.ids:
 		t.check(Census.books(u.bodies[id]) == "", "books of planet %d: %s" % [id, Census.books(u.bodies[id])])
