@@ -1,0 +1,463 @@
+extends CanvasLayer
+## Where to land: up to five good places on the left, the ground round the picked one on the right. A click in the list
+## or on the ground picks a tile; the line under the ground says whether a ship may land there, and why not.
+##   open({"to": body, "planet": its name, "ship": ship id (0 = still on the pad), "at": the tile picked before
+##         (Vector2i(-1, -1) = none)}, world, spots, explore, check, mine)
+##   world    sim/world.gd of that planet: read only (the owner's own copy while nobody is there)
+##   spots    Universe.good_spots(): at most five tiles, best first
+##   explore  my sim/explore.gd there, or null: only what somebody has seen is shown, plus the ground round the spots
+##   check    (x, y) -> "" or the reason why not (Universe.landing)
+##   mine     the middles of my towns there (Vector2i)
+## Nothing here changes the world. The ground is drawn from the map's own palette, one chunk of tiles per step.
+
+const Defs = preload("res://sim/defs.gd")
+const Landing = preload("res://sim/space/landing.gd")
+const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const MapView = preload("res://game/map_view.gd")
+const GT = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
+const Inventory = preload("res://ui/inventory.gd")
+const Art = preload("res://ui/space_map_art.gd")
+const P = preload("res://game/art/palette.gd")
+
+signal chosen(body: int, spot: Vector2i, line: String, ship: int)
+signal closed
+
+const VIEW := Vector2i(330, 214)      # the ground's size, art px
+const TILE := 3                       # art px per tile
+const LIST_W := 178
+const SEEN_R := 26                    # tiles shown round a suggested place
+const N := Defs.CHUNK_SIZE
+const BUDGET_USEC := 3000             # a frame's share for drawing ground
+const FOG := Color("#8d7a62")
+const RED := Color(0.62, 0.12, 0.08)
+const GREEN := Color(0.12, 0.36, 0.14)
+const HAND := Vector2i(-1, -1)
+
+var root: Control
+var panel: PanelContainer
+var title: Label
+var list: VBoxContainer
+var none_lbl: Label
+var ground: Control
+var line_lbl: Label
+var ok_btn: Button
+var close_btn: Button
+
+var spot := HAND                      # the picked tile
+var why := ""                         # "" = a ship may land on `spot`
+var spots: Array = []
+var lines: Array = []                 # one plain line per spot ("" = not looked at yet)
+var centre := Vector2.ZERO            # the tile in the middle of the view
+
+var _to := -1
+var _ship := 0
+var _world = null
+var _explore = null
+var _check := Callable()
+var _mine: Array = []
+var _open := false
+var _tex := {}                        # Vector2i chunk (x unwrapped) -> ImageTexture
+var _press := Vector2.INF
+var _dragged := false
+var _rows: Array[Button] = []
+
+func _init() -> void:
+	layer = 9                                   # over the travel map
+	name = "LandingPicker"
+	root = Control.new()
+	root.name = "LandingRoot"
+	GT.apply(root).rescaled.connect(func(_s): _fit())
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.5)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.name = "LandingPanel"
+	panel.theme_type_variation = &"GamePanel"
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	GT.set_sep(col, 5)
+	panel.add_child(col)
+	var top := HBoxContainer.new()
+	GT.set_sep(top, 6)
+	col.add_child(top)
+	title = _label(top, "LandingTitle")
+	title.theme_type_variation = &"PanelTitle"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	close_btn = _button(top, "Back", "LandingBack")
+	close_btn.pressed.connect(close)
+	var mid := HBoxContainer.new()
+	GT.set_sep(mid, 6)
+	col.add_child(mid)
+	var side := VBoxContainer.new()
+	GT.set_min(side, Vector2(LIST_W, 0))
+	GT.set_sep(side, 4)
+	mid.add_child(side)
+	var head := _label(side, "LandingHead")
+	head.text = "Good places"
+	head.add_theme_color_override("font_color", Inventory.HEADING)
+	none_lbl = _label(side, "NoPlaces")
+	_wrap(none_lbl, LIST_W)
+	none_lbl.text = "No good place was found from here. Click on the ground to pick one yourself."
+	list = VBoxContainer.new()
+	list.name = "PlaceList"
+	GT.set_sep(list, 4)
+	side.add_child(list)
+	ground = Control.new()
+	ground.name = "Ground"
+	ground.clip_contents = true
+	ground.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ground.mouse_filter = Control.MOUSE_FILTER_STOP
+	ground.mouse_default_cursor_shape = Control.CURSOR_CROSS
+	GT.set_min(ground, Vector2(VIEW))
+	ground.draw.connect(_draw_ground)
+	ground.gui_input.connect(_ground_input)
+	mid.add_child(ground)
+	line_lbl = _label(col, "LandingLine")
+	_wrap(line_lbl, VIEW.x)
+	var foot := HBoxContainer.new()
+	GT.set_sep(foot, 6)
+	col.add_child(foot)
+	ok_btn = _button(foot, "", "LandHere")
+	GT.set_font(ok_btn, 2)
+	GT.set_min(ok_btn, Vector2(150, 22))
+	ok_btn.pressed.connect(_choose)
+	var tip := _label(foot, "LandingHint")
+	tip.text = "Click: pick a tile   Drag: move the view   Esc: back"
+	tip.modulate = Color(1, 1, 1, 0.75)
+	root.visible = false
+	set_process(false)
+
+func _label(parent: Control, nm: String) -> Label:
+	var l := Label.new()
+	l.name = nm
+	GT.set_font(l, 1)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+func _wrap(l: Label, w: int) -> void:
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GT.set_min(l, Vector2(w, 0))
+
+func _button(parent: Control, text: String, nm: String) -> Button:
+	var b := Button.new()
+	b.name = nm
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.theme_type_variation = &"GameButton"
+	GT.set_font(b, 1)
+	parent.add_child(b)
+	return b
+
+func _fit() -> void:
+	if root == null or not root.is_inside_tree():
+		return
+	root.offset_bottom = -GameMenuBar.reserve_px(root.get_viewport().get_visible_rect().size)
+	ground.queue_redraw()
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(_fit)
+	_fit()
+
+# ---------------------------------------------------------------- opening
+
+func is_open() -> bool:
+	return _open
+
+func open(what: Dictionary, world, places: Array, explore, check: Callable, mine: Array) -> void:
+	_to = int(what.to)
+	_ship = int(what.get("ship", 0))
+	_world = world
+	_explore = explore
+	_check = check
+	_mine = mine
+	spots = places.duplicate()
+	lines = []
+	lines.resize(spots.size())
+	lines.fill("")
+	_tex = {}
+	_press = Vector2.INF
+	_open = true
+	title.text = "Pick a place to land on %s" % String(what.planet)
+	ok_btn.text = "Land here" if _ship > 0 else "Choose this place"
+	none_lbl.visible = spots.is_empty()
+	_make_rows()
+	var at: Vector2i = what.get("at", HAND)
+	if at == HAND and not spots.is_empty():
+		at = spots[0]
+	spot = HAND
+	centre = Vector2(at if at != HAND else (_mine[0] if not _mine.is_empty() else Vector2i(Defs.WORLD_W / 2, Defs.WORLD_H / 2)))
+	root.visible = true
+	_fit()
+	pick(at)
+	set_process(true)
+
+func close() -> void:
+	if not _open:
+		return
+	_open = false
+	set_process(false)
+	root.visible = false
+	_world = null
+	_explore = null
+	_check = Callable()
+	_tex = {}
+	closed.emit()
+
+func _make_rows() -> void:
+	while _rows.size() < spots.size():
+		var i := _rows.size()
+		var b := _button(list, "", "Place%d" % (i + 1))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		GT.set_min(b, Vector2(LIST_W, 30))
+		b.toggle_mode = true
+		b.pressed.connect(func():
+			centre = Vector2(spots[i])
+			pick(spots[i]))
+		_rows.append(b)
+	for i in _rows.size():
+		_rows[i].visible = i < spots.size()
+		if i < spots.size():
+			_rows[i].text = "%d. Looking..." % (i + 1)
+
+# ---------------------------------------------------------------- picking
+
+## Picks a tile and says at once whether a ship may land there. (-1, -1) = nothing picked.
+func pick(at: Vector2i) -> void:
+	spot = at if at == HAND else Vector2i(posmod(at.x, Defs.WORLD_W), at.y)
+	why = "Pick a place to land."
+	if spot != HAND:
+		why = "Nobody has seen this ground yet. Pick a place you can see." if not shown(spot.x, spot.y) else String(_check.call(spot.x, spot.y))
+	_say()
+	ground.queue_redraw()
+
+func _say() -> void:
+	var i := spots.find(spot)
+	var t := why
+	if why == "":
+		t = "A ship can land here." + ("" if i < 0 or lines[i] == "" else " " + String(lines[i]))
+	if line_lbl.text != t:
+		line_lbl.text = t
+	line_lbl.add_theme_color_override("font_color", GREEN if why == "" else RED)
+	ok_btn.disabled = why != ""
+	ok_btn.tooltip_text = why
+	for k in spots.size():
+		_rows[k].set_pressed_no_signal(k == i)
+
+func _choose() -> void:
+	if spot == HAND or why != "":
+		return
+	why = String(_check.call(spot.x, spot.y))     # somebody may have built there meanwhile
+	if why != "":
+		_say()
+		return
+	var i := spots.find(spot)
+	var words: String = "place %d. %s" % [i + 1, lines[i]] if i >= 0 else "a place you picked yourself."
+	chosen.emit(_to, spot, words.strip_edges(), _ship)
+	close()
+
+## One plain line about a place: water, wood, how hard the land is, my town nearby.
+static func place_line(world, at: Vector2i, towns: Array = []) -> String:
+	var parts: Array = []
+	var w: Vector3i = Landing._walk(world, at.x, at.y, Landing.ROOM)
+	if w.y < 0:
+		parts.append("no water in reach")
+	elif w.y <= 16:
+		parts.append("water near")
+	else:
+		parts.append("water %d steps away" % w.y)
+	parts.append("wood near" if Landing._wood(world, at.x, at.y) >= Landing.WOOD else "few trees")
+	if Biomes.COLD_GRACE.has(world.biome(at.x, at.y)):
+		parts.append("cold nights")
+	elif world.gen_ver >= 2 and Landing.harshness(world.gen, at.x, at.y) >= Landing.HARSH_FROM:
+		parts.append("harsh land")
+	for t: Vector2i in towns:
+		if tile_dist(at, t) <= 96:
+			parts.append("close to your town")
+			break
+	var s := ", ".join(parts)
+	return s.left(1).to_upper() + s.substr(1) + "."
+
+static func tile_dist(a: Vector2i, b: Vector2i) -> int:
+	var dx := absi(a.x - b.x) % Defs.WORLD_W
+	return maxi(mini(dx, Defs.WORLD_W - dx), absi(a.y - b.y))
+
+# ---------------------------------------------------------------- the ground
+
+## May tile (x, y) be shown: somebody of mine has seen it, or it lies round a suggested place.
+func shown(x: int, y: int) -> bool:
+	if y < 0 or y >= Defs.WORLD_H:
+		return false
+	for s: Vector2i in spots:
+		var dx := posmod(x - s.x + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
+		var dy := y - s.y
+		if dx * dx + dy * dy <= SEEN_R * SEEN_R:
+			return true
+	return _explore != null and _explore.explored(posmod(x, Defs.WORLD_W), y)
+
+func _k() -> float:
+	return float(GT.ui_scale(ground))
+
+## Tile -> art px in the view, the tile's top left corner.
+func _art(t: Vector2) -> Vector2:
+	return ((t - centre) * TILE + Vector2(VIEW) * 0.5).floor()
+
+## Screen px in the view -> the tile there.
+func tile_at(p: Vector2) -> Vector2i:
+	return Vector2i(((p / _k() - Vector2(VIEW) * 0.5) / TILE + centre).floor())
+
+## Where a tile's middle is on the screen (the qa clicks there).
+func screen_pos(t: Vector2i) -> Vector2:
+	var d := Vector2(t) - centre
+	d.x = fposmod(d.x + Defs.WORLD_W * 0.5, Defs.WORLD_W) - Defs.WORLD_W * 0.5
+	return ground.global_position + ((d + Vector2(0.5, 0.5)) * TILE + Vector2(VIEW) * 0.5) * _k()
+
+func _chunks_in_view() -> Array:
+	var half := Vector2(VIEW) * 0.5 / TILE
+	var a := Vector2i(((centre - half) / N).floor())
+	var b := Vector2i(((centre + half) / N).floor())
+	var out: Array = []
+	for cy in range(a.y, b.y + 1):
+		for cx in range(a.x, b.x + 1):
+			out.append(Vector2i(cx, cy))
+	var mid := centre / N - Vector2(0.5, 0.5)
+	out.sort_custom(func(p, q): return Vector2(p).distance_squared_to(mid) < Vector2(q).distance_squared_to(mid))
+	return out
+
+func _process(_delta: float) -> void:
+	if _world == null:
+		return
+	var t0 := Time.get_ticks_usec()
+	for c: Vector2i in _chunks_in_view():
+		if _tex.has(c):
+			continue
+		_tex[c] = _chunk(c)
+		ground.queue_redraw()
+		if Time.get_ticks_usec() - t0 > BUDGET_USEC:
+			return
+	var i := lines.find("")
+	if i >= 0:
+		lines[i] = place_line(_world, spots[i], _mine)
+		_rows[i].text = "%d. %s" % [i + 1, lines[i]]
+		_say()
+
+## One chunk of ground as a picture, one px per tile: the map's colours where it may be shown, fog elsewhere.
+func _chunk(c: Vector2i) -> ImageTexture:
+	var im := Image.create_empty(N, N, false, Image.FORMAT_RGB8)
+	im.fill(FOG)
+	var pal: Image = null
+	for y in N:
+		for x in N:
+			var tx := c.x * N + x
+			var ty := c.y * N + y
+			if not shown(tx, ty):
+				continue
+			if pal == null:
+				MapView.palette_texture()
+				pal = MapView._palette_img
+			var wx := posmod(tx, Defs.WORLD_W)
+			im.set_pixel(x, y, pal.get_pixel(_world.tile(wx, ty), clampi(_world.biome(wx, ty), 0, MapView.PAL_ROWS - 1)))
+	return ImageTexture.create_from_image(im)
+
+func _draw_ground() -> void:
+	var k := _k()
+	ground.draw_rect(Rect2(Vector2.ZERO, ground.size), FOG)
+	if _world == null:
+		return
+	ground.draw_set_transform(Vector2.ZERO, 0.0, Vector2(k, k))
+	for c: Vector2i in _tex:
+		ground.draw_texture_rect(_tex[c], Rect2(_art(Vector2(c * N)), Vector2(N, N) * TILE), false)
+	for t: Vector2i in _mine:
+		var tex := Art.house()
+		ground.draw_texture(tex, _near(t) - Vector2(4, 4))
+	for i in spots.size():
+		if spots[i] != spot:
+			_pin(_near(spots[i]), str(i + 1), P.PARCHMENT[3], P.INK)
+	if spot != HAND:
+		_mark(_near(spot), Color("#e8ffd0") if why == "" else Color("#ff8a86"))
+		var i := spots.find(spot)
+		if i >= 0:
+			_pin(_near(spot) - Vector2(0, 16), str(i + 1), P.BRASS[3], P.INK)
+	ground.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	for i in spots.size():
+		var at := _near(spots[i]) - (Vector2(0, 16) if spots[i] == spot else Vector2.ZERO)
+		var s := str(i + 1)
+		ground.draw_string(PixelFont.get_font(), ((at + Vector2(-PixelFont.text_width(s) * 0.5, -PixelFont.SIZE * 0.5 + PixelFont.ASCENT)).floor()) * k,
+			s, HORIZONTAL_ALIGNMENT_LEFT, -1, PixelFont.size_for(int(k)), P.INK)
+
+## The middle of a tile in the view, the short way round the planet.
+func _near(t: Vector2i) -> Vector2:
+	var x := centre.x + fposmod(t.x - centre.x + Defs.WORLD_W * 0.5, Defs.WORLD_W) - Defs.WORLD_W * 0.5
+	return _art(Vector2(x, t.y)) + Vector2(1, 1)
+
+func _pin(at: Vector2, _s: String, back: Color, edge: Color) -> void:
+	ground.draw_rect(Rect2(at - Vector2(6, 6), Vector2(12, 12)), edge)
+	ground.draw_rect(Rect2(at - Vector2(5, 5), Vector2(10, 10)), back)
+
+## The five by five tiles a landing needs: brackets with an ink edge, so they read on any ground.
+func _mark(at: Vector2, col: Color) -> void:
+	var r := Rect2(at - Vector2(1, 1) - Vector2(2, 2) * TILE, Vector2(5, 5) * TILE).grow(1)
+	ground.draw_rect(Rect2(r.position, r.size), Color(col, 0.28))
+	for pass_i in 2:
+		var w := 3.0 if pass_i == 0 else 1.0
+		var g := 1.0 if pass_i == 0 else 0.0
+		var c: Color = P.INK if pass_i == 0 else col
+		var len := 6.0
+		for sx in [0, 1]:
+			for sy in [0, 1]:
+				var p := Vector2(r.position.x if sx == 0 else r.end.x - 1, r.position.y if sy == 0 else r.end.y - 1)
+				var dx := len if sx == 0 else -len
+				var dy := len if sy == 0 else -len
+				ground.draw_rect(Rect2(p + Vector2(minf(0, dx) - g, -g), Vector2(absf(dx) + 1, w)), c)
+				ground.draw_rect(Rect2(p + Vector2(-g, minf(0, dy) - g), Vector2(w, absf(dy) + 1)), c)
+
+func _ground_input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion and _press != Vector2.INF:
+		if _dragged or e.position.distance_to(_press) > 3.0 * _k():
+			_dragged = true
+			centre -= e.relative / _k() / TILE
+			centre.x = fposmod(centre.x, Defs.WORLD_W)
+			centre.y = clampf(centre.y, 0.0, Defs.WORLD_H - 1.0)
+			_forget_far()
+			ground.queue_redraw()
+	elif e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+		ground.accept_event()
+		if e.pressed:
+			_press = e.position
+			_dragged = false
+		elif _press != Vector2.INF:
+			_press = Vector2.INF
+			if not _dragged:
+				pick(tile_at(e.position))
+
+## Dragging far must not keep every chunk ever seen.
+func _forget_far() -> void:
+	if _tex.size() < 160:
+		return
+	var keep := {}
+	for c in _chunks_in_view():
+		if _tex.has(c):
+			keep[c] = _tex[c]
+	_tex = keep
+
+## Esc and right-click go back, before the map under this screen sees them.
+func _input(event: InputEvent) -> void:
+	if not _open:
+		return
+	var esc: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
+	var right: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT
+	if esc or right:
+		get_viewport().set_input_as_handled()
+		close()

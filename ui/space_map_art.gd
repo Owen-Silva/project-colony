@@ -188,6 +188,20 @@ static func dot(star: int, r: int) -> Texture2D:
 					break
 	return _keep(key, im)
 
+## A little rocket: a ship on its way (9 x 13, white body, red nose and fins, a flame).
+static func rocket() -> Texture2D:
+	if _cache.has("rocket"):
+		return _cache["rocket"]
+	var rows := ["....#....", "...#r#...", "..#rrr#..", "..#www#..", "..#wbw#..", "..#www#..", ".##www##.", "#r#www#r#", "#r#www#r#",
+		"#########", "...yyy...", "...yyy...", "....y...."]
+	var ink := {"#": P.INK, "r": P.HEALTH[2], "w": P.WHITE, "b": P.WATER[2], "y": P.BRASS[3]}
+	var im := Image.create_empty(9, rows.size(), false, Image.FORMAT_RGBA8)
+	for y in rows.size():
+		for x in 9:
+			if ink.has(rows[y][x]):
+				im.set_pixel(x, y, ink[rows[y][x]])
+	return _keep("rocket", im)
+
 ## A little house: the home mark (7 x 7, amber with an ink edge).
 static func house() -> Texture2D:
 	if _cache.has("house"):
