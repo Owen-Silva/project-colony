@@ -153,7 +153,7 @@ func refresh() -> void:
 	else:
 		_watched = 0
 		flight.landed()
-	flight.show_flight(main.uni, mine, not main._modal() and not main.map_view.visible, ShipView.UP_S, _watched == 2)
+	flight.show_flight(main.uni, mine, not main._modal() and not main.map_view.visible, ShipView.LOOK_AWAY_S, _watched == 2)
 
 ## My hero flies: my eyes are at the pad when it starts, and where it comes down when it lands (a planet nobody is awake on
 ## has no ground to look at yet: ui/flight_screen.gd stays until he stands there).
@@ -163,16 +163,25 @@ func _watch(r: Dictionary) -> void:
 	var uni = main.uni
 	if _watched == 0:
 		_watched = 1
+		_pad_away()
 		if int(r["from"]) == here() and uni.tick - int(r.start) < 60:
 			var from: Vector2i = ships.tile_of(r)
 			if from.x >= 0 and not _in_sight(from):
 				view.look_at(from)
-	elif _watched == 1 and int(r.end) - int(uni.tick) <= (ShipView.DOWN_S + 1.0) * 30 and uni.bodies.has(int(r.to)):
+	elif _watched == 1 and int(r.end) - int(uni.tick) <= ShipView.TURN_S * Defs.TICK_RATE and uni.bodies.has(int(r.to)):
 		var at: Vector2i = r.at if r.at.x >= 0 else Manifest.pad_at(uni.bodies[int(r.to)], main.me)
 		if at.x >= 0:
 			_watched = 2
 			close()
+			flight.arrive()               # the sky goes dark, and the ground comes up out of it
 			view.watch(int(r.to), at)
+
+## A ship takes off: the panels about it have nothing left to say, and they would stand before it.
+func _pad_away() -> void:
+	card.close()
+	var b = main.my_building(main.selected_id) if main.selected_id != 0 else null
+	if b != null and b.kind == Pad.KIND:
+		main.deselect()
 
 func _in_sight(t: Vector2i) -> bool:
 	var vs: Vector2 = main.get_viewport().get_visible_rect().size
@@ -287,6 +296,8 @@ func _flight(what: String, pad: int) -> void:
 				return
 			main._enqueue_ui_command(Commands.space_launch(main.sim.tick, pad, int(pick.to), pick.spot.x, pick.spot.y))
 			picks.erase(_key(pad))
+			view.sent(int(_ship(pad).id))
+			_pad_away()
 
 # ---------------------------------------------------------------- the travel map
 

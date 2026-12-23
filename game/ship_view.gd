@@ -19,7 +19,11 @@ const DOWN_S := 6.0                    # the last seconds of a flight, coming do
 const SMOKE_S := 2.0                   # smoke left over after a landing
 const GONE_S := 2.5                    # a used up rocket stands this long, then it is taken away
 const PULL := 60.0                     # px per second squared, half of the climb
-const FADE_AT := 900.0                 # px up: it starts to fade, gone 600 px higher
+const FADE_AT := 550.0                 # px up: it starts to fade
+const FADE_PX := 400.0                 # and is gone this much higher, 5.5 seconds after the start
+const LOOK_AWAY_S := 6.0               # a launch is over for my eyes: the camera rests, the flight screen opens
+const TURN_S := 4.5                    # so long before a landing my eyes turn to the place
+const FLY_Z := 3                       # in the air: over the fog and the selection (= game/army_view.gd's planes)
 const ENGINE := Vector2(0, -8)
 const TO_PAD := Vector2(0, 55)         # from the rocket's foot to the foot of the pad under it: smoke counts from there
 
@@ -219,6 +223,23 @@ func _free(id: int) -> void:
 func _secs(t0: int) -> float:
 	return (int(main.uni.tick) - t0 - 1 + float(main.colony_view.alpha)) / float(Defs.TICK_RATE)
 
+## How high it is over its place, px.
+static func _rise(mode: int, t: float) -> float:
+	var s := maxf(t - FIRE_S, 0.0) if mode == UP else (minf(t, 0.0) if mode == DOWN else 0.0)
+	return PULL * s * s
+
+## For the camera (game/planet_view.gd ride()): {} = this ship does not start or land here, else {"up", "t" = seconds since
+## the start or the landing, "at" = the middle of the standing rocket in world px, "rise"}.
+func ride_spot(id: int) -> Dictionary:
+	var r: Dictionary = _v.get(id, {})
+	if r.is_empty() or not int(r.mode) in [UP, DOWN]:
+		return {}
+	var p: Dictionary = r.p
+	var foot := Vector2(p.at.x + 0.5, p.at.y + 1) * TPX if p.pad.is_empty() \
+		else Vector2(p.pad.x + p.pad.w * 0.5, p.pad.y + p.pad.h) * TPX + Vector2(0, -56)
+	var t := _secs(r.t0)
+	return {"up": r.mode == UP, "t": t, "at": foot - Vector2(0, SpaceArt.ROCKET_H * 0.5), "rise": _rise(r.mode, t)}
+
 func _foot(p: Dictionary) -> Vector2:
 	var cv = main.colony_view
 	if not p.pad.is_empty():
@@ -246,14 +267,14 @@ func _move(id: int) -> void:
 			if t < FIRE_S:
 				smoke = "pad.start"
 			else:
-				rise = PULL * (t - FIRE_S) * (t - FIRE_S)
+				rise = _rise(UP, t)
 				smoke = "pad.launch"
 				haze = clampf((UP_S - t) / 3.5, 0.0, 1.0)
 			fire = t >= 0.4
 			_puffs(r, base, rise, t)
 			_hear(r, foot, t >= 0.0 and t < 1.0)
 		DOWN:
-			rise = PULL * minf(t, 0.0) * minf(t, 0.0)
+			rise = _rise(DOWN, t)
 			fire = t < 0.0
 			if t >= 0.0:
 				r.landed = true
@@ -270,12 +291,16 @@ func _move(id: int) -> void:
 				smoke = "pad.start"
 				haze = 0.7 * alpha
 	if rise > FADE_AT:
-		alpha *= clampf(1.0 - (rise - FADE_AT) / 600.0, 0.0, 1.0)
+		alpha *= clampf(1.0 - (rise - FADE_AT) / FADE_PX, 0.0, 1.0)
 	var frame := int(main.uni.tick) / 3 % 4
 	if r.n.position != foot:
 		r.n.position = foot
 	var at := base + Vector2(0, -roundf(rise))
 	r.m.position = at
+	var z := FLY_Z if rise > 60.0 else 0
+	if r.rocket.z_index != z:
+		for n: CanvasItem in [r.rocket, r.flame, r.trail]:
+			n.z_index = z
 	r.rocket.position = at
 	r.rocket.modulate.a = alpha
 	var slide := Vector2(SpaceArt.shadow_slide(int(rise)))

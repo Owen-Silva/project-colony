@@ -740,6 +740,11 @@ func _process(delta: float) -> void:
 			space_ui.view.follow(cp)
 	elif landing_laws != null:   # lane land-card: the landed camp sits beside the docked Landing laws card (view only)
 		var ls: Vector2 = landing_laws.camera_shift(delta, zoom, Vector2(px, py)); px += ls.x; py += ls.y
+	var ride := Vector2.ZERO
+	if space_ui != null and fcam == null:   # SPACE: along with a ship of mine that starts or lands (view only)
+		ride = space_ui.view.ride(Vector2(px, py), delta)
+		px += ride.x
+		py += ride.y
 
 	# Floating origin: keep node coordinates small (float32) however far the hero walks.
 	if absf(px - chunks.origin_x) > ORIGIN_SHIFT_PX or absf(py - chunks.origin_y) > ORIGIN_SHIFT_PX:
@@ -781,6 +786,8 @@ func _process(delta: float) -> void:
 	colony_view.hero_out = away
 	if fcam != null:   # lane command / buildmode: the hero is drawn where it stands
 		colony_view.hero_pos = fcam.hero_local(render_px)
+	elif ride != Vector2.ZERO:
+		colony_view.hero_pos = Vector2(colony_view.near_x(render_px.x), render_px.y) - colony_view.origin
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
 	if world_on:

@@ -13,6 +13,8 @@ const Contract = preload("res://ui/contract.gd")
 const MeView = preload("res://game/me_view.gd")
 const Commands = preload("res://sim/commands.gd")
 const Art = preload("res://ui/space_map_art.gd")
+const ShipView = preload("res://game/ship_view.gd")
+const SpaceArt = preload("res://game/art/space_art.gd")
 const WORLD_PX := float(Defs.WORLD_W * Defs.TILE_PX)
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const NOWHERE := -999
@@ -20,6 +22,10 @@ const PAN_SPEED := 1.1                # game/command_mode.gd's: viewport heights
 const PAN_FAST := 2.5
 const PAN_SMOOTH := 16.0
 const STAY_EVERY := 60.0              # seconds between two words to the planet I look at from afar
+const RIDE_K := 5.0                   # how fast the camera catches up with a ship, per second
+const RIDE_UP_S := ShipView.LOOK_AWAY_S + 0.5   # a moment longer than it takes until the flight screen opens
+const CUT_MS := 600
+const RIDE_DOWN_S := 1.8              # the camera stays with a ship that has landed so long
 const BUTTON_H := 14                  # art px, right under the minimap
 const ICON_R := 4
 
@@ -36,6 +42,14 @@ var _where := NOWHERE                 # Universe.where(me) at the last step
 var _eyes := {}                       # body id -> Vector2: where I last looked there
 var _vx := 0.0
 var _vy := 0.0
+var _moves := false                   # I steer the camera with the keys right now
+var _aboard := 0                      # the ship my hero is on, or was on until he landed just now
+var _sent := 0                        # the ship I sent off with my own Launch button
+var _ride := 0                        # the ship the camera goes along with, 0 = none
+var _off := {}                        # ship id -> true: I moved, the camera is mine for the rest of this flight
+var _shift := Vector2.ZERO            # how far the camera is from where it would be without a ship, world px
+var _err := Vector2.ZERO              # and how much of it still has to be caught up
+var _cut_ms := -CUT_MS                # when another place came on the screen: the camera is there at once, no glide
 var _shown := -1                      # what the button says: body, next body, ui scale
 var _next := -1
 var _scale := 0
@@ -62,6 +76,10 @@ func reset() -> void:
 	_eyes.clear()
 	_vx = 0.0
 	_vy = 0.0
+	_aboard = 0
+	_sent = 0
+	_off.clear()
+	_let_go()
 	button.visible = false
 
 # ---------------------------------------------------------------- where I look
@@ -76,6 +94,9 @@ func step(delta: float) -> void:
 	if main.sim == null or not main.playing:
 		return
 	var at: int = main.uni.where(main.me)
+	_moves = false
+	if at < 0:
+		_aboard = -at
 	if at == 0 and _where == 0 and not afar and not main.uni.has_away() and _called < 0:
 		return                            # one planet, my hero on it
 	_wake(delta)
@@ -122,6 +143,7 @@ func _pan(delta: float) -> void:
 		w.x = int(main._key(KEY_D) or main._key(KEY_RIGHT)) - int(main._key(KEY_A) or main._key(KEY_LEFT))
 		w.y = int(main._key(KEY_S) or main._key(KEY_DOWN)) - int(main._key(KEY_W) or main._key(KEY_UP))
 	var vs: Vector2 = main.get_viewport().get_visible_rect().size
+	_moves = w != Vector2.ZERO
 	if w != Vector2.ZERO:
 		w = w.normalized() * PAN_SPEED * vs.y * (PAN_FAST if main._key(KEY_SHIFT) else 1.0)
 	var k := 1.0 - exp(-delta * PAN_SMOOTH)
@@ -145,10 +167,81 @@ func _pan(delta: float) -> void:
 func follow(cp: Vector2) -> void:
 	_look(cp)
 
+# ---------------------------------------------------------------- along with a ship
+
+## I pressed Launch: my eyes go up with this ship, also when my hero stays here.
+func sent(ship: int) -> void:
+	_sent = ship
+
+## Called by main every frame with the middle of the picture (world px): how far it moves so that a ship of mine that
+## starts or lands stands in the free part of the window, between the top bar and the bottom bar. When I move, the camera is
+## mine again. View only.
+func ride(base: Vector2, delta: float) -> Vector2:
+	if _aboard == 0 and _sent == 0 and _shift == Vector2.ZERO:
+		return Vector2.ZERO               # no ship of mine goes anywhere
+	var id := _aboard if _aboard != 0 else _sent
+	var s: Dictionary = main.space_ui.ships.ride_spot(id)
+	var sky: bool = main.space_ui.flight.is_open()
+	var on: bool = not sky and not s.is_empty() and s.t < (RIDE_UP_S if s.up else RIDE_DOWN_S) and (s.up or id == _aboard)
+	if id == _aboard and _where >= 0 and not (on and not s.up):
+		_aboard = 0                       # he is down and has seen it
+	if id == _sent and (id == _aboard or (not s.is_empty() and s.t >= RIDE_UP_S)):
+		_sent = 0
+	if s.is_empty() or (s.up and s.t < 0.5):
+		_off.erase(id)
+	if (_ride != 0 or on) and (_moves or main._sent_move != Vector2i.ZERO):
+		_off[id] = true
+		if _ride != 0 and afar:
+			_look(base + _shift)          # I go on from what I see
+			_let_go()
+			return _look_shift(base)
+	var cut := Time.get_ticks_msec() - _cut_ms < CUT_MS
+	if on and not _off.has(id):
+		var want := _ride_shift(s, base)
+		if _ride != id:
+			_err = Vector2.ZERO if cut else _shift - want
+			_ride = id
+			var vs: Vector2 = main.get_viewport().get_visible_rect().size / float(main.zoom)
+			if absf(_err.x) > vs.x or absf(_err.y) > vs.y:
+				_err = Vector2.ZERO
+		_err *= exp(-delta * RIDE_K)
+		_shift = want + _err
+	elif _shift != Vector2.ZERO:
+		_ride = 0
+		_shift *= exp(-delta * RIDE_K)
+		if cut or sky or _shift.length() * float(main.zoom) < 0.5:
+			_let_go()
+	return _shift
+
+func _let_go() -> void:
+	_ride = 0
+	_shift = Vector2.ZERO
+	_err = Vector2.ZERO
+
+func _look_shift(base: Vector2) -> Vector2:
+	return Vector2(wrapf(eye_x - base.x, -WORLD_PX * 0.5, WORLD_PX * 0.5), eye_y - base.y)
+
+## The middle of the picture that puts the ship in the middle of the free part. Going up the camera climbs with it; for a
+## landing it stands still over the place, and the ship comes in from above.
+func _ride_shift(s: Dictionary, base: Vector2) -> Vector2:
+	var z := float(main.zoom)
+	var vs: Vector2 = main.get_viewport().get_visible_rect().size
+	var bar: Rect2 = main.hud_colony.top_rect()
+	var foot: Rect2 = main.hud_colony.bottom_rect()
+	var top := bar.end.y if bar.size.y > 0.0 else 0.0
+	var low := foot.position.y if foot.size.y > 0.0 else vs.y
+	var y := maxf((top + low) * 0.5, top + (SpaceArt.ROCKET_H * 0.5 + 4.0) * z)   # a window too low for it all: its nose shows
+	var at: Vector2 = s.at - Vector2(0, s.rise if s.up else 0.0)
+	var cam := at.y - (y - vs.y * 0.5) / z
+	cam = maxf(cam, minf(base.y, vs.y * 0.5 / z))
+	return Vector2(wrapf(at.x - base.x, -WORLD_PX * 0.5, WORLD_PX * 0.5), cam - base.y)
+
 ## main.show_body is about to show planet `id` instead of `from`: keep where I looked, and look at my town there.
 func turned(from: int, id: int) -> void:
 	_seen = id
 	_called = -1
+	_cut_ms = Time.get_ticks_msec()
+	_let_go()
 	if from >= 0:
 		_eyes[from] = main.render_px
 	afar = _where != id
@@ -231,6 +324,7 @@ func show_at(id: int, t: Vector2i) -> void:
 ## The same without a word: a ship is about to land there.
 func watch(id: int, t: Vector2i) -> void:
 	_eyes[id] = (Vector2(t) + Vector2(0.5, 0.5)) * Defs.TILE_PX
+	_cut_ms = Time.get_ticks_msec()
 	if id == body():
 		look_at(t)
 	else:

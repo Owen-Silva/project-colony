@@ -168,6 +168,9 @@ func close() -> void:
 func arrive() -> void:
 	root.visible = false
 	card.visible = false
+	_dark()
+
+func _dark() -> void:
 	veil.visible = true
 	veil.modulate.a = 1.0
 
@@ -180,6 +183,7 @@ func reset() -> void:
 	veil.visible = false
 
 ## 4 times a second: `r` = the ship my hero is on ({} = on none), `free` = nothing else is open, the big look may come.
+## Until `wait_s` seconds after the start and from the turn to the landing place on, the ship itself is the thing to see.
 func show_flight(uni, r: Dictionary, free: bool, wait_s: float, landing := false) -> void:
 	ship = r
 	if r.is_empty() or not int(r.phase) in [1, 2]:
@@ -198,10 +202,12 @@ func show_flight(uni, r: Dictionary, free: bool, wait_s: float, landing := false
 	_write(card_time, "" if there else t)
 	pick_btn.visible = there
 	card_pick.visible = there
-	if int(r.id) != _shown and free and not landing and (there or int(uni.tick) - int(r.start) >= int(wait_s * 30.0)):
+	var starts := not there and int(uni.tick) - int(r.start) < int(wait_s * 30.0)
+	if int(r.id) != _shown and free and not landing and not starts:
 		_shown = int(r.id)
 		open()
-	card.visible = not root.visible and not (int(r.phase) == 1 and (landing or left == 0))
+		_dark()                          # the ground goes dark and the stars come out
+	card.visible = not root.visible and not starts and not (int(r.phase) == 1 and (landing or left == 0))
 	if card.visible:
 		_place()
 		card_strip.queue_redraw()
