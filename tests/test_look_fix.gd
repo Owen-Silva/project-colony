@@ -95,3 +95,64 @@ func test_g2_a_change_that_reads_as_zero(t) -> void:
 	var up: Array = ov._chg_pts({"k": [500, 620]}, "k")
 	t.check(int(up[0]) == 120 and String(up[1]) == "+1.2 pts", "a real rise still shows: %s" % [up])
 	_drop(t, s)
+
+# --- 3. Where messages stand ---------------------------------------------------------------------------------------
+
+const LONG := "The town has a charter: the economy feeds people now. Set the unemployment benefit in Economy, Taxes & levers, instead of rations."
+
+func scene_test_g3_messages_leave_titles_tabs_and_bars_free(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(393, 852)]:
+		var m = help._main_at(t, vp)
+		var k := float(GameTheme.ui_scale)
+		var view := Rect2(Vector2.ZERO, Vector2(vp))
+		for w in help._windows(m):
+			if vp.x < 480 and w[0] != "Government":
+				continue
+			var scr = w[1]
+			(w[2] as Callable).call()
+			m.hud.toast(LONG)
+			help._settle(m, scr)
+			var tr: Rect2 = m.hud.toast_box.get_global_rect()
+			print("SAY g3 %s %s: toast %s over %s" % [vp, w[0], tr, m.hud.toast_over])
+			t.check(m.hud.toast_box.visible and view.encloses(tr), "%s %s: the message is on screen %s" % [vp, w[0], tr])
+			var off: Array = []
+			if w[0] == "Government":
+				off = [scr.tabs, scr.title, scr.econ_header_button]
+			elif w[0] == "Economy":
+				off = [scr.tabs, scr.title, scr.date_label]
+			for c: Control in off:
+				if c.is_visible_in_tree():
+					t.check(not tr.intersects(c.get_global_rect()), "%s %s: the message %s hides %s %s" % [vp, w[0], tr, c.name, c.get_global_rect()])
+			for x: Button in scr.panel.find_children("*", "Button", true, false):
+				if x.is_visible_in_tree() and (x.name.to_lower().contains("close") or x.text.to_lower() in ["x", "close"]):
+					t.check(not tr.intersects(x.get_global_rect()), "%s %s: the message %s hides the close button %s" % [vp, w[0], tr, x.get_global_rect()])
+			scr.close()
+		# no window: off the bars at the top and the Health and Pack bars, and never a bar right across the game
+		for card in [false, true]:
+			var bid := 0
+			if card:                                     # a building panel on the right, as when Add crew is pressed
+				for b in m.sim.colony.buildings:
+					bid = int(b.id)
+					break
+				if bid > 0:
+					m.hud_colony.show_building(m.sim, bid)
+			m.hud.toast(LONG)
+			help._settle(m, m.cit_ui.gov)
+			var r: Rect2 = m.hud.toast_box.get_global_rect()
+			print("SAY g3 %s no window, panel %s: toast %s" % [vp, card and bid > 0, r])
+			t.check(view.encloses(r), "%s: on screen %s" % [vp, r])
+			t.check(r.size.x <= 330.0 * k, "%s: a sensible width, %s" % [vp, r])
+			if vp.x >= 480:
+				for o: Rect2 in m.hud_colony.bottom_rects():
+					t.check(not r.intersects(o), "%s: the message %s keeps off Health and Pack %s" % [vp, r, o])
+			t.check(not r.intersects(m.hud_colony.top_rect()), "%s: and the resource bar" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+func test_g3_no_pay_words(t) -> void:
+	var BC = load("res://ui/bldg_crew.gd")
+	for w: String in [BC.JOINS_NO_PAY, BC.NO_HIRE_PAY]:
+		t.check(not w.contains("0 meals") and w.contains("pay") and w.contains("Government (G)"), "no pay, said plainly: '%s'" % w)
