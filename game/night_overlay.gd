@@ -50,6 +50,9 @@ const LIT := {
 const FIRE_LIGHT := [2.0, 0.95, 0.16]
 const FLASH_ALPHA := 0.45           # lightning: white over the whole screen at the strike, fading fast
 const MAX_WINDOWS := 24
+const TILES_X := 16                 # grade.gdshader's night tiles (the same numbers there, tests/test_night_tiles.gd)
+const TILES_Y := 9
+const PLAIN_LIGHTS := 8             # up to this many lights and no lit window (by day): no tiles, a plain loop is faster
 ## Past MAX_WINDOWS (a dense district) a box further out joins the kept box it grows least, if that adds at most
 ## WINDOW_JOIN times its own area (row and column neighbours; a far or diagonal one stays dark). See _join.
 const WINDOW_JOIN := 4.0
@@ -85,6 +88,9 @@ var _port_found: Array[Vector4] = []   # pooled: the port lamps in view this fra
 var _ship_found: Array[Vector4] = []   # pooled: the ships' lamps in view (LK7: own budget)
 var _port_centre := Vector2.ZERO       # the screen centre _nearer_centre sorts by
 var _flash: ColorRect
+var _spans := PackedInt32Array()       # the tiles each light and box reaches, as last sent (_send_tiles)
+var _tiles_on := -1                    # tiles_on as last sent
+var tile_sends := 0                    # times the night tiles were sent (debug/tests)
 
 func setup(_world_root: Node2D, _mode: String = "") -> void:
 	layer = 1
@@ -205,10 +211,7 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	mat.set_shader_parameter("windows", wa)
 	mat.set_shader_parameter("window_count", wins.size())
 	var reach := 4.0 * float(main.zoom)
-	var wb := Vector4(INF, INF, -INF, -INF)
-	for w: Vector4 in wins:
-		wb = Vector4(minf(wb.x, w.x - reach), minf(wb.y, w.y - reach), maxf(wb.z, w.z + reach), maxf(wb.w, w.w + reach))
-	mat.set_shader_parameter("win_bounds", wb if not wins.is_empty() else Vector4.ZERO)
+	_send_tiles(lights, wins, reach, vs)
 	mat.set_shader_parameter("win_tol", 0.07 if main.zoom >= 1.0 else 0.12)
 	mat.set_shader_parameter("win_px", float(main.zoom))
 	var lv = main.colony_view.levels_view if main.colony_view != null and "levels_view" in main.colony_view else null
@@ -235,6 +238,61 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	if weather.edge_amt > 0.0:
 		mat.set_shader_parameter("edge_dir", weather.edge_dir)
 	mat.set_shader_parameter("rain_scale", maxf(1.0, floorf(vs.y / 720.0 * 2.0) / 2.0))
+
+## Tells the shader which lights and boxes reach which tile, only when that changed: a flickering light nearly always
+## reaches the same tiles, so a still camera sends nothing.
+func _send_tiles(lights: Array, wins: Array, reach: float, vs: Vector2) -> void:
+	var on := 1 if not wins.is_empty() or lights.size() > PLAIN_LIGHTS else 0
+	if on != _tiles_on:
+		_tiles_on = on
+		mat.set_shader_parameter("tiles_on", on)
+	if on == 0:
+		return
+	var sp := tile_spans(lights, wins, reach, vs)
+	if sp == _spans and tile_sends > 0:
+		return
+	_spans = sp
+	tile_sends += 1
+	mat.set_shader_parameter("tile_mask", tile_masks(sp))
+
+## The first and last tile column and row each light, then each box, can reach (x0, y0, x1, y1; x1 < x0 = none),
+## and last how many of them are lights.
+## 1 px of slack each way: rounding can only add a tile, never lose one.
+static func tile_spans(lights: Array, wins: Array, reach: float, vs: Vector2) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize((lights.size() + wins.size()) * 4 + 1)
+	out[out.size() - 1] = lights.size()
+	var kx := TILES_X / maxf(vs.x, 1.0)
+	var ky := TILES_Y / maxf(vs.y, 1.0)
+	var j := 0
+	for l: Vector4 in lights:
+		var r := l.z + 1.0
+		out[j] = maxi(floori((l.x - r) * kx), 0)
+		out[j + 1] = maxi(floori((l.y - r) * ky), 0)
+		out[j + 2] = mini(floori((l.x + r) * kx), TILES_X - 1)
+		out[j + 3] = mini(floori((l.y + r) * ky), TILES_Y - 1)
+		j += 4
+	var g := reach + 1.0
+	for w: Vector4 in wins:
+		out[j] = maxi(floori((w.x - g) * kx), 0)
+		out[j + 1] = maxi(floori((w.y - g) * ky), 0)
+		out[j + 2] = mini(floori((w.z + g) * kx), TILES_X - 1)
+		out[j + 3] = mini(floori((w.w + g) * ky), TILES_Y - 1)
+		j += 4
+	return out
+
+## tile_spans as the shader's tile_mask: two ints a tile, a bit per light and a bit per box.
+static func tile_masks(spans: PackedInt32Array) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(TILES_X * TILES_Y * 2)
+	var n_lights := spans[spans.size() - 1]
+	for i in spans.size() / 4:
+		var k := 0 if i < n_lights else 1
+		var bit := 1 << (i - n_lights * k)
+		for y in range(spans[i * 4 + 1], spans[i * 4 + 3] + 1):
+			for x in range(spans[i * 4], spans[i * 4 + 2] + 1):
+				out[(y * TILES_X + x) * 2 + k] |= bit
+	return out
 
 ## Window-glass boxes of lit buildings in viewport px (x0, y0, x1, y1), on screen, nearest the centre
 ## first, at most MAX_WINDOWS (more on screen: _join). Glass is lit only while it's dark (the shader also
