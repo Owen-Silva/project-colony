@@ -37,6 +37,7 @@ const Letters = preload("res://sim/letters.gd")   # lane letters: letters and co
 const Deals = preload("res://sim/deals.gd")   # civs-b1
 const Diplo = preload("res://sim/civs/diplo.gd")   # civs-c1
 const CivWar = preload("res://sim/civs/civ_war.gd")   # war-l1
+const TownFight = preload("res://sim/civs/town_fight.gd")   # war-l4
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
 const Landing = preload("res://sim/space/landing.gd")   # SPACE: the first landing on an away planet, landing_report
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
@@ -210,6 +211,7 @@ var families:               # lane families (sim/families.gd): ages, births, mig
 		if _act != null: _act.families = v
 var diplo = null            # civs-c1 (sim/civs/diplo.gd): agreements with civs; null until the first "diplo" command
 var civ_war = null          # war-l1 (sim/civs/civ_war.gd): civs that march on a player; always there, saved and hashed only with rows
+var town_fight = null       # war-l4 (sim/civs/town_fight.gd): player soldiers in a civ's town; the same rule
 var _dip_key := 0           # diplo.wars the army tables were built for (derived, with _rel_key)
 var trade:                  # lane trade (sim/trade.gd): met civs, caravans, deals; optional "trade" key, hashed when it has state
 	set(v):
@@ -548,6 +550,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	civs = Civs.new()                                   # lane civs: placed from the seed, far from the landing
 	civs.setup_new(seed, world, colony.home, self)
 	civ_war.bind(civs, difficulty)   # war-l1
+	town_fight.bind(civs)   # war-l4
 	colony.civs = civs
 	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
 	families = Families.new().setup(self)   # lane families
@@ -564,6 +567,7 @@ func _reset_survival() -> void:
 	diplo = null
 	_dip_key = 0
 	civ_war = CivWar.new()
+	town_fight = TownFight.new()
 	transport = null   # v0.2.3 transport (API.md 1)
 	day_time = Defs.START_DAY_TIME
 	day = 1
@@ -1408,6 +1412,8 @@ func _step_multi() -> void:
 		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
+	if town_fight.due(self):
+		town_fight.step(self)   # war-l4: before civ_war (squad ids are used again)
 	if civ_war.due(self):
 		civ_war.step(self)   # war-l1: civs that march (nothing before a player's first dealings with one)
 	if tick % 30 == 0 and relations != null and relations.active():
@@ -1561,6 +1567,8 @@ func step() -> void:
 		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
+	if town_fight.due(self):
+		town_fight.step(self)   # war-l4: before civ_war (squad ids are used again)
 	if civ_war.due(self):
 		civ_war.step(self)   # war-l1: civs that march (nothing before a player's first dealings with one)
 	if tick % 30 == 0 and relations != null and relations.active():
@@ -2941,6 +2949,8 @@ func state_array() -> Array:
 		a.append(diplo.canonical())   # civs-c1: the same
 	if civ_war != null and civ_war.has_state():
 		a.append(civ_war.canonical())   # war-l1: only while a civ is at war with a colony
+	if town_fight != null and town_fight.has_state():
+		a.append(town_fight.canonical())   # war-l4: only once soldiers fought in a town
 	if transport != null and transport.has_state():
 		a.append(transport.canonical())   # v0.2.3 transport: only once a port exists (older hashes unchanged)
 	if sun_on or sun_pending:
@@ -3092,6 +3102,8 @@ func to_dict() -> Dictionary:
 		d["diplo"] = diplo.to_dict()   # civs-c1 (optional key)
 	if civ_war != null and civ_war.has_state():
 		d["civ_war"] = civ_war.to_dict()   # war-l1 (optional key)
+	if town_fight != null and town_fight.has_state():
+		d["town_fight"] = town_fight.to_dict()   # war-l4 (optional key)
 	if transport != null and transport.has_state():
 		d["transport"] = transport.to_dict()   # v0.2.3 transport (optional key: absent = no port ever)
 	if sun_on or sun_pending:
@@ -3240,6 +3252,7 @@ func from_dict(d: Dictionary) -> void:
 		civs.setup_old_save(seed, world, colony.home, explored, [colony.home, hero_tile()], self)   # SWITCH-OVER (lane mapfog): pass sim/explore.gd's explored set instead of `explored`
 	colony.civs = civs
 	civ_war.bind(civs, difficulty)   # war-l1
+	town_fight.bind(civs)   # war-l4
 	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
 	families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages
 	trade = Trade.new().setup(self, d.get("trade"))   # lane trade: older saves = nobody met yet
@@ -3266,6 +3279,8 @@ func from_dict(d: Dictionary) -> void:
 		if diplo.wars != 0 and relations != null: _rel_sync()
 	if typeof(d.get("civ_war")) == TYPE_DICTIONARY:   # war-l1 (after civs)
 		civ_war.from_dict(d["civ_war"])
+	if typeof(d.get("town_fight")) == TYPE_DICTIONARY:   # war-l4 (after civs)
+		town_fight.from_dict(d["town_fight"])
 	if typeof(d.get("transport")) == TYPE_DICTIONARY:   # v0.2.3 transport (API.md 1): after every colony
 		transport = Transport.new()
 		transport.from_dict(self, d["transport"])
