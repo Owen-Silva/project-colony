@@ -212,6 +212,7 @@ var _coming = null                  # client: that world being loaded: {box, th,
 var _host_wait: Array = []          # client: names the host says it waits for
 var _quiet := 0                     # srv-fin: client in a world: ms without a word from the host (_watch_host)
 var _quiet_at := -1                 # ... and when it was last counted (_ms(); -1 = not yet)
+var _loaded_u := -1               # client: my world of this turn stands; the host hears it at my next frame (load_done)
 var _host_loads := false            # ... the host re-loads its world at a round trip: LOAD_MS until its next word
 var line_now := ""                  # what the line at the top of the screen says (kept without a window too)
 var _waiting_sent: Array = []       # host: last "wait" broadcast
@@ -327,6 +328,7 @@ func _reloaded(s) -> void:
 		return
 	var t0 := Time.get_ticks_msec()
 	attached.emit(s, false)
+	_loaded_u = ls.turn
 	var ms := Time.get_ticks_msec() - t0
 	if ms >= 200:
 		_log("re-attached the world at turn %d in %d ms" % [ls.turn, ms])
@@ -342,6 +344,9 @@ func tick(delta: float) -> void:
 	if role == "host":
 		_poll_host()
 	elif role == "client":
+		if _loaded_u >= 0:   # the frame that built the view is over, its first picture too
+			_send_client({"t": "loaded", "u": _loaded_u})
+			_loaded_u = -1
 		_poll_client()
 		if _coming != null:
 			_coming_run()
@@ -355,6 +360,7 @@ func tick(delta: float) -> void:
 		_say("")
 		_log("my colony landed at turn %d" % ls.turn)
 		attached.emit(ls.sim, true)
+		_loaded_u = ls.turn
 	if ls.sim != null:
 		var lt = ls.sim.get("letters")   # lane letters-net: null until the first letter (zero cost without letters)
 		if lt != null and not (lt.news as Array).is_empty():
@@ -544,11 +550,13 @@ func _poll_host() -> void:
 				break
 			if typeof(m) != TYPE_DICTIONARY:
 				continue
+			if _str(m.get("t")) == "loaded":   # (kept: a fast player can be done before this host is, _loading)
+				p["loaded_u"] = maxi(int(p.get("loaded_u", -1)), _num(m.get("u")))
 			if int(p.get("load_ms", 0)) > 0 and load_done(int(p.get("load_u", 0)), m):
 				p["load_ms"] = 0
 				if ls.last_stall_ms > 0:
 					p["loaded_during"] = ls.turn   # this wait includes loading
-				_log("%s has loaded the world (checkpoint %d)" % [String(p.name), int(m.get("u", -1))])
+				_log("%s has loaded the world (turn %d, by its %s)" % [String(p.name), int(m.get("u", -1)), _str(m.get("t"))])
 			_host_msg(id, m, pkt.size(), gap)
 			if not _peers.has(id):   # dropped (kicked, refused names twice...): peer ids are never reused
 				break
@@ -958,7 +966,8 @@ func _count(state: String) -> int:
 ## gets KICK_AFTER_MS from its refusal to take the close. A player loading a world may be silent for LOAD_MS from the
 ## later of its last word and the load's start: a joiner from its welcome on (it says nothing until its world is
 ## loaded and its view built), and every player at a join's or resync's round trip (every machine re-loads its world
-## then) until the host has a checkpoint hash of a turn at or after it (load_done). Otherwise KICK_AFTER_MS.
+## then) until it says "loaded" or the host has a checkpoint hash, of a turn at or after it (load_done). Otherwise
+## KICK_AFTER_MS.
 static func peer_late(p: Dictionary, now: int) -> bool:
 	var seen := int(p.get("seen", 0))
 	match String(p.get("state", "")):
@@ -973,14 +982,17 @@ static func peer_late(p: Dictionary, now: int) -> bool:
 		return now - maxi(seen, load_ms) > LOAD_MS
 	return now - seen > KICK_AFTER_MS
 
-## v021-drop: does this message show the peer is past the world load that began at turn `load_u`? Only a checkpoint
-## hash of turn load_u or later does: inputs are sent `delay` turns ahead, so they can predate the load.
+## v021-drop: does this message show the peer is past the world load that began at turn `load_u`? Only its "loaded"
+## (lane join-hitch: the first frame after its view was built) or a checkpoint hash (up to 6 s later; an older game says
+## nothing else) of turn load_u or later does: inputs are sent `delay` turns ahead, so they can predate the load.
 static func load_done(load_u: int, m: Dictionary) -> bool:
-	return _str(m.get("t")) == "hash" and (m.get("u") is float or m.get("u") is int) and _num(m.u) >= load_u
+	return _str(m.get("t")) in ["loaded", "hash"] and (m.get("u") is float or m.get("u") is int) and _num(m.u) >= load_u
 
 ## Host: this player loads a world now (a joiner's from its welcome, everyone's at a round trip): peer_late gives it
 ## LOAD_MS until load_done. `u` = the load's turn (a joiner: its join turn comes with the world, _send_snapshot).
 func _loading(p: Dictionary, u: int) -> void:
+	if int(p.get("loaded_u", -1)) >= u:   # it was faster than this host: its load is over already
+		return
 	p["load_ms"] = Time.get_ticks_msec()
 	p["load_u"] = u
 
@@ -2071,6 +2083,7 @@ func _snap_in(s) -> void:
 	_say("")
 	var t1 := Time.get_ticks_msec()
 	attached.emit(s, true)
+	_loaded_u = ls.turn
 	_log("the world view was built in %d ms" % (Time.get_ticks_msec() - t1))
 
 func _send_client(m: Dictionary) -> void:
@@ -2280,6 +2293,7 @@ func close() -> void:
 	my_ping = -1
 	_quiet = 0
 	_quiet_at = -1
+	_loaded_u = -1
 	_host_loads = false
 	_admin = false
 	_srv = false
