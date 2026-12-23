@@ -8,9 +8,9 @@ grep -c "Parse Error" jh_out/import.log
 for x in $TESTS; do
 	echo "== $x"
 	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$x timeout 1200 $G --headless --path . -s tests/run_tests.gd 2>&1 \
-		| grep -aE "^FAIL|passed,|script errors|SCRIPT ERROR|Parse Error|^  error|^  \[|^   at" | head -40
+		| grep -aE "^FAIL|passed,|script errors|SCRIPT ERROR|Parse Error|Error calling method|^  error|^  \[|^   at" | head -40
 done
 for m in ${MULTI:-}; do   # friends joining in the middle of things: MULTI="spread frame mixed"
-	timeout 1800 $G --headless --path . -s res://tools/qa/join_multi.gd -- mode=$m 2>&1 | grep -aE "^JM |^join_multi|SCRIPT ERROR|Parse Error|^   at" | head -60
+	timeout 1800 $G --headless --path . -s res://tools/qa/join_multi.gd -- mode=$m 2>&1 | grep -aE "^JM |^join_multi|SCRIPT ERROR|Parse Error|Error calling method|^   at" | head -60
 done
 echo "jh_tests DONE"
