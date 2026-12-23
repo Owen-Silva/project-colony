@@ -217,7 +217,7 @@ func _target(c, ids: Array, x: int, y: int) -> void:
 				walkers.append(id)
 		if not walkers.is_empty():
 			if cap > 0:
-				c._event("No free job at the %s" % String(c.def(b.kind).get("name", b.kind)).to_lower())
+				c._event("No free job at the %s" % Levels.name_of(b).to_lower())
 			var spots := _ring_spots(c, b, walkers.size())
 			for i in walkers.size():
 				_assign(c, walkers[i], {"k": "walk", "spot": spots[i]})

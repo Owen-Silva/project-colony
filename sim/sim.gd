@@ -44,6 +44,7 @@ const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transpo
 const Landing = preload("res://sim/space/landing.gd")   # SPACE: the first landing on an away planet, landing_report
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
 const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transport: reason codes and their text
+const OldFirms = preload("res://sim/econ/old_firms.gd")   # lane old-lvl: companies of saves from before building levels
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B: building upgrades (upgrade / upgrade_cancel)
 ## v0.2.3 transport: hero_guard while the hero rides a vessel (set by the hero_board sim event, cleared by hero_land).
 ## The hero block (move, gather, attack, the guard countdown) is skipped at or above it, and hurt_hero / creatures
@@ -2683,7 +2684,7 @@ func _use_storage(storage_id: int):
 		event("That isn't a finished storage building.", _acting)
 		return null
 	if colony.dist_to_building(hero_tile(), b) > Defs.HERO_USE_REACH:
-		event("Too far away: walk up to the %s." % Defs.bdef(b.kind).name.to_lower(), _acting)
+		event("Too far away: walk up to the %s." % Levels.name_of(b).to_lower(), _acting)
 		return null
 	return b
 
@@ -2887,7 +2888,7 @@ func _cheat(name: String, args: Array) -> void:
 				var best_d := 1 << 30
 				for b in colony.buildings:
 					var dd := Defs.tile_dist(hero_tile(), colony.center(b))
-					if b.done and Defs.burns(b.kind) and int(b.get("fire", 0)) == 0 and dd < best_d:
+					if b.done and Hazards.can_burn(b) and int(b.get("fire", 0)) == 0 and dd < best_d:
 						target = b
 						best_d = dd
 			if target == null or not Hazards.ignite(colony, target):
@@ -3299,6 +3300,8 @@ func from_dict(d: Dictionary) -> void:
 		transport = Transport.new()
 		transport.from_dict(self, d["transport"])
 	_wx_load(d.get("wx"), d.get("colony_weather"))   # after every colony
+	for p in players:
+		OldFirms.seat(p.colony)   # lane old-lvl: a save from before building levels, once (needs every lot and wall)
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 
@@ -3348,7 +3351,7 @@ func _raids_event() -> void:
 static func _raid_wealth(c) -> int:
 	var w := 0
 	for b in c.buildings:
-		for v in Defs.bdef(b.kind).get("cost", []):
+		for v in (Levels.cost_of(b) if b.has("lv") else Defs.bdef(b.kind).get("cost", [])):   # level-nums: its own level's
 			w += int(v)
 	return c.stock_total() + w / 2
 
@@ -4043,9 +4046,11 @@ func _rel_siege() -> void:
 
 ## The nearest building of colony c (the crate, buildings[0], excepted) within `reach` tiles of `at` (footprint,
 ## Chebyshev; the first in building order on a tie), or null.
-## A building's hit points: a bridge's grow with its span (Bridges.hp_of), the rest by kind.
+## A building's hit points: a bridge's grow with its span (Bridges.hp_of), the rest by kind and level.
 static func _bld_hp(b: Dictionary) -> int:
-	return Bridges.hp_of(b) if b.has("ax") else Relations.building_hp(String(b.kind))
+	if b.has("ax"):
+		return Bridges.hp_of(b)
+	return Relations.building_hp(String(b.kind), Levels.cost_of(b) if b.has("lv") else [])
 
 static func _rel_siege_target(c, at: Vector2i, reach: int):
 	var best = null
@@ -4066,7 +4071,7 @@ func _rel_siege_fall(att: int, pv, b: Dictionary) -> void:
 	var c = pv.colony
 	var vic: int = pv.pid
 	var bid: int = int(b.id)
-	var what := String(Defs.bdef(b.kind).name).to_lower()
+	var what := Levels.name_of(b).to_lower()
 	relations.clear_bld(vic, bid)
 	c._release_all_for(bid)
 	if b.kind == "ranch":
@@ -4360,7 +4365,7 @@ func _enc_anchors(c, pid: int, skip: int) -> Dictionary:
 					if rk != skip and (door < 0 or rk < door):
 						door = rk
 		if door >= 0 and not out.has(door):
-			out[door] = str(Defs.bdef(str(b.kind)).get("name", b.kind)).to_lower()
+			out[door] = Levels.name_of(b).to_lower()
 	var h := hero_tile_for(pid)
 	if h.y >= 0 and h.y < Defs.WORLD_H and world.passable(h.x, h.y):
 		var hk: int = Defs.tkey(h.x, h.y)

@@ -870,6 +870,10 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 		var le := Levels.place_level_error(self, kind, lv)
 		if le != "":
 			return le
+		if Levels.needs_district(kind, lv):     # the upgrade's own rule: no way round it by placing at level 7
+			var ls := Levels.size(kind, lv)
+			if not Levels.in_district(self, x, y, ls.x, ls.y):
+				return Levels.NO_DISTRICT
 	if Defs.BUILDINGS_ARMY.has(kind):       # army wave 1 (H14): pieces go through the wall tool; tech locks
 		if Defs.is_army_piece(kind):
 			return "placed with the wall tool"
@@ -1795,7 +1799,7 @@ func deconstruct(id: int) -> String:
 		Levels.cancel_upgrade(self, b)   # v0.2.4 LV-B: the step's goods go back first, then the old lot comes down
 	_release_all_for(id)
 	var back := Defs.zeros()
-	var cost: Array = Defs.cost_of(b)
+	var cost: Array = Levels.cost_of(b)   # level-nums: what was paid up to its own level
 	var pct: int = 0 if int(b.get("eo", 0)) > 0 else Defs.DECONSTRUCT_REFUND_PCT   # (a closed company's: the state never paid for it)
 	for r in Defs.RES_COUNT:
 		back[r] = int(cost[r]) * pct / 100 + b.out[r] + b.inp[r]
@@ -1808,7 +1812,7 @@ func deconstruct(id: int) -> String:
 		var put := deposit(r, back[r])
 		got += put
 		lost += back[r] - put
-	_event("%s removed: %d goods back in storage%s." % [def(b.kind).name, got,
+	_event("%s removed: %d goods back in storage%s." % [Levels.name_of(b), got,
 		"" if lost == 0 else " (%d lost: storage full)" % lost])
 	return ""
 
@@ -2852,7 +2856,7 @@ func _check_exhausted(b: Dictionary) -> void:
 	if int(b.get("dry", 0)) != 0 or _gather_tiles_at(b) > 0:
 		return
 	var what: String = GATHER_WORDS.get(b.kind, "resources")
-	var nm := String(def(b.kind).name).to_lower()
+	var nm := Levels.name_of(b).to_lower()
 	if gather_count(b.kind, b.x, b.y, false) > 0:
 		b["dry"] = 2              # simfix4: there is some left in range, but colonists can't walk to any of it
 		_event("Colonists can't reach any more %s around the %s: build a new one elsewhere." % [what, nm])
@@ -4612,8 +4616,10 @@ func _econ_level(b: Dictionary, to: int, at: Vector2i = Vector2i(-1, -1)) -> boo
 	_bld_epoch += 1   # v024-carry: fs-perf-2's _refuge housing list rebuilds (beds / lot change with the level)
 	_cap_memo = -1
 	_ss_memo = -1
-	if String(b.kind) != kind and cit != null:
-		cit.on_building_rekind(int(b.id))
+	if cit != null:
+		if String(b.kind) != kind:
+			cit.on_building_rekind(int(b.id))
+		cit.on_building_level(int(b.id))
 	return true
 
 ## An econ expansion of the building on `cell` to level `to` was posted: scaffolding ("eup") goes up.

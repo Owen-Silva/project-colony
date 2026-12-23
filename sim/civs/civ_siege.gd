@@ -15,6 +15,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Raids = preload("res://sim/army/raids.gd")
 const Relations = preload("res://sim/army/relations.gd")
 const Outp = preload("res://sim/outposts.gd")
+const Levels = preload("res://sim/levels.gd")
 
 const RAID := 1                 # = CivWar.Aim (civ_war.gd preloads this file; test_civ_siege.gd holds the two together)
 const OUTPOST := 2
@@ -204,7 +205,7 @@ func _break(sim, war, r: Dictionary, at: Vector2i, standing: int) -> bool:
 	if sim.relations.add_bld_damage(pid, int(b.id), standing * Relations.BLD_DMG_PER_MAN) < sim._bld_hp(b):
 		return false
 	_fall(sim, col, pid, b)
-	_tell(sim, cid, pid, "Soldiers of %s destroyed your %s." % [war._name(sim, r), String(Defs.bdef(b.kind).name).to_lower()])
+	_tell(sim, cid, pid, "Soldiers of %s destroyed your %s." % [war._name(sim, r), Levels.name_of(b).to_lower()])
 	done[cid] = int(done.get(cid, 0)) + 1
 	return int(done[cid]) >= SIEGE_FALLS or _next(sim, col, at) == null
 

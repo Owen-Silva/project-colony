@@ -7,6 +7,7 @@ extends RefCounted
 ## still phase 3. Integer only.
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 
 var laws: Dictionary = DC.LAW_DEFAULTS.duplicate()
@@ -324,7 +325,7 @@ func _stump_plot(c, hid: int) -> Rect2i:
 	var b: Dictionary = c.host.cit_building_pos(hb)
 	if b.is_empty():
 		return Rect2i()
-	var sz: Vector2i = Defs.bdef(str(b.kind)).size
+	var sz: Vector2i = Levels.size(str(b.kind), int(b.lv)) if b.has("lv") else Defs.bdef(str(b.kind)).size   # the grown lot
 	var r := DC.PET_STUMPS_R
 	return Rect2i(int(b.x) - r, int(b.y) - r, sz.x + 2 * r, sz.y + 2 * r)
 

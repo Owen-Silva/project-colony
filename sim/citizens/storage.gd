@@ -42,7 +42,7 @@ const NEAR_EXTRA := 16        # haulers: an own / rented store up to 16 tiles fu
 # Stores, ascending bid.
 var bid := PackedInt32Array()
 var owner := PackedInt32Array()    # household id; 0 = public (listed by Owen; rent goes to the public stockpile)
-var cap := PackedInt32Array()      # goods it holds (Defs store)
+var cap := PackedInt32Array()      # goods it holds at its own level (level-nums: on_level keeps it right)
 var mode := PackedInt32Array()     # 1 = listed for rent
 var rate := PackedInt32Array()     # milli-vp per unit-day now
 var base := PackedInt32Array()     # its default rate
@@ -570,8 +570,8 @@ func _pay(c, ch, h: int, to: int, vp: int) -> bool:
 ## over the kind's room, both as first built: price and room grow by about the same factor each level (Levels.GROW,
 ## Levels.STORE), so a unit costs a renter about the same at every level.
 func _add(c, b: int, h: int, kind: String) -> void:
-	var st: int = maxi(1, int(Defs.bdef(kind).get("store", 1)))
-	var r0: int = maxi(1, Housing.price_for(c, kind) * MILLI / st / RENT_DIV)
+	var kst: int = maxi(1, int(Defs.bdef(kind).get("store", 1)))
+	var r0: int = maxi(1, Housing.price_for(c, kind) * MILLI / kst / RENT_DIV)
 	var p: Dictionary = c.host.cit_building_pos(b)
 	var i: int = bid.bsearch(b)
 	bid.insert(i, b)
@@ -584,6 +584,13 @@ func _add(c, b: int, h: int, kind: String) -> void:
 	sx.insert(i, int(p.get("x", 0)))
 	sy.insert(i, int(p.get("y", 0)))
 	_pref_dirty = true
+
+## Lane level-nums: store b changed level: its new room (cit_store_room) is there to let in the same step, not first
+## at the next day's _daily. The rent per unit stays, so no running lease gets dearer overnight.
+func on_level(c, b: int) -> void:
+	var i := _find(b)
+	if i >= 0:
+		cap[i] = maxi(1, c.host.cit_store_room(b))
 
 func _remove(i: int) -> void:
 	bid.remove_at(i)

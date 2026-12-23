@@ -285,7 +285,7 @@ static func stats(kind: String, level: int) -> Dictionary:
 		out["Uses power"] = str(u)
 	return out
 
-## "Beds 12 -> 24" lines from level `at` to `to`.
+## "Beds 12 -> 24" lines from level `at` to `to`: only what changes ("Workers 4 -> 4" says nothing).
 static func stat_lines(kind: String, at: int, to: int) -> Array:
 	var a := stats(kind, at)
 	var n := stats(kind, to)
@@ -295,7 +295,8 @@ static func stat_lines(kind: String, at: int, to: int) -> Array:
 		if not keys.has(k):
 			keys.append(k)
 	for k in keys:
-		out.append("%s %s -> %s" % [k, String(a.get(k, "0")), String(n.get(k, "0"))])
+		if String(a.get(k, "0")) != String(n.get(k, "0")):
+			out.append("%s %s -> %s" % [k, String(a.get(k, "0")), String(n.get(k, "0"))])
 	return out
 
 static func _have(c, r: int) -> int:
@@ -355,7 +356,7 @@ static func checklist(c, b: Dictionary, to: int) -> Array:
 	if s.x != int(b.w) or s.y != int(b.h):
 		out.append(["Room to grow to %dx%d" % [s.x, s.y], Levels.grow_anchor(c, b, to).x >= 0])
 	if Levels.needs_district(kind, to):
-		out.append(["Inside a tower district", Levels.in_district(c, int(b.x), int(b.y), int(b.w), int(b.h))])
+		out.append([IN_DISTRICT, Levels.in_district(c, int(b.x), int(b.y), int(b.w), int(b.h))])
 	return out
 
 ## Lane v024-simp: "40 stone (have 12), 600 work". No "about N days": the step's pace is the builders' work
@@ -365,15 +366,17 @@ static func cost_line(c, kind: String, to: int) -> String:
 	var wk := "%d work" % Levels.step_work(kind, to)
 	return wk if g == "free" else g + ", " + wk
 
+const IN_DISTRICT := "Inside a tower district"
 const TICK := "\u2713"     # drawn by ui/theme/pixel_font.gd EXTRA
 const CROSS := "\u2717"
 
 ## The checklist folded into one line: "What it needs: ✓ all ready" when every row is met, else every row with a tick
-## or a cross ("What it needs: ✓ Stone house unlocked, ✗ Room to grow to 3x3"); "" with no rows.
-static func needs_line(rows: Array) -> String:
+## or a cross ("What it needs: ✓ Stone house unlocked, ✗ Room to grow to 3x3"); "" with no rows. `more` = a need that is
+## not met is said elsewhere, so it is never "all ready".
+static func needs_line(rows: Array, more := false) -> String:
 	if rows.is_empty():
 		return ""
-	var met := true
+	var met := not more
 	var parts: Array = []
 	for row in rows:
 		met = met and bool(row[1])
@@ -459,7 +462,9 @@ static func state(c, b: Dictionary) -> Dictionary:
 	var warn := power_warning(c, b, to)
 	if warn != "":
 		rows.append(["Power (%d more)" % int(Growth.power_look(c, b, to).add), false])   # nor beside the power warning
-	var needs := needs_line(rows)
+	if e == Levels.NO_DISTRICT:      # said once: the red line below says it, with the paint button
+		rows = rows.filter(func(q) -> bool: return String(q[0]) != IN_DISTRICT)
+	var needs := needs_line(rows, e == Levels.NO_DISTRICT)
 	if needs != "":
 		lines.append(needs)
 	if firm:

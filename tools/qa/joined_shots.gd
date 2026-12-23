@@ -53,8 +53,11 @@ func _shut() -> void:
 		main.landing_laws.close()
 	main.hud_survival.close_help()
 
-## The "Loading world..." cover (game/prewarm.gd) is over the screen: it eats clicks and hides the picture.
+## A "Loading world..." cover is over the screen: the start one (game/prewarm.gd) or the one of a new planet's art
+## (game/landing_cover.gd, up until the art is baked). Both look the same and hide the picture.
 func _covered() -> bool:
+	if main.chunks != null and is_instance_valid(main.chunks.cover) and not main.chunks.cover.is_queued_for_deletion():
+		return true
 	for n in main.get_children():
 		if n.get_script() == Prewarm and is_instance_valid(n.cover):
 			return true
