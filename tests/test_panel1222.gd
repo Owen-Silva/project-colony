@@ -244,6 +244,46 @@ func scene_test_panel1222_buttons_stay_on_screen(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## A coal plant's panel from short to far too tall, a line at a time, with one to four red lines: it stays on the screen
+## and stands still. At 1366x768 it once flipped between two widths and grew 18 px past the bottom.
+func scene_test_panel1222_every_height_stands_still(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var hud = HUD.new()
+	for vp: Vector2i in HUD.SIZES:
+		var m = hud._main_at(t, vp)
+		hud._rich(m)
+		var c = m.sim.colony
+		var hc = m.hud_colony
+		var h: Vector2i = m.sim.hero_tile()
+		var bad: Array = []
+		for kind: String in ["coal_generator", "sawmill", "stone_house"]:
+			var b: Dictionary = c._new_building(kind, posmod(h.x + 20, Defs.WORLD_W), h.y + 40)
+			b.done = true
+			b.lv = 4
+			c._add_building(b)
+			hc.levels.unfold[Levels.family(kind)] = true
+			m.select_building(int(b.id))
+			hc.show_building(m.sim, int(b.id))
+			var info: String = hc._info.text
+			for red in 4:
+				for n in 24:
+					hc._alert.visible = true
+					hc._alert.text = "No worker can walk to it from here. ".repeat(red + 1)
+					hc._info.text = info + "\nOne more line.".repeat(n)
+					hud._settle(m)
+					var was: Rect2 = hc.panel.get_global_rect()
+					hud._settle(m)
+					var now: Rect2 = hc.panel.get_global_rect()
+					if was != now or not Rect2(Vector2.ZERO, Vector2(vp)).encloses(now):
+						bad.append("%s red %d lines %d: %s then %s" % [kind, red + 1, n, was, now])
+			m.deselect()
+			c.buildings.erase(b)
+			c._by_id.erase(int(b.id))
+		print("  panel1222 heights %s: %d of 288 bad" % [vp, bad.size()])
+		t.check(bad.is_empty(), "%s: %d panels off the screen or moving: %s" % [vp, bad.size(), str(bad.slice(0, 4))])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 static func _levels_of(kind: String) -> Array:
 	if not Levels.has_levels(kind):
 		return [-1]
