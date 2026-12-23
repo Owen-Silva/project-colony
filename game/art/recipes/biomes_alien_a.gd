@@ -90,13 +90,13 @@ static func panels() -> Array:
 
 # ==================================================================================================
 # FUNGAL: a floor of mycelium felt under stands of parasols, bells and bracketed snags. Dusty mauve
-# ground, cream and rose caps, ochre gills, tan woody stalks. No glow, no neon.
+# ground, buff and plum caps, ochre gills, tan woody stalks. No glow, no neon.
 # ==================================================================================================
 
-const FCAP := [Color("#5e4c5a"), Color("#957c78"), Color("#c6ab95"), Color("#e6d0b2"), Color("#f7ead0")]
-const FROSE := [Color("#4a243e"), Color("#763a52"), Color("#a5586c"), Color("#cb8086"), Color("#eab6ac")]
+const FCAP := [Color("#574450"), Color("#8c7069"), Color("#b99981"), Color("#dabd9d"), Color("#f2e0c0")]
+const FROSE := [Color("#3f1f3a"), Color("#65314f"), Color("#8c4a64"), Color("#b37380"), Color("#d9a7a2")]
 const FGILL := [Color("#59352f"), Color("#8c5a40"), Color("#bd8952"), Color("#dfb679")]
-const FBRACK := [Color("#4e2c2c"), Color("#844a36"), Color("#b87440"), Color("#dea058"), Color("#f4d28c")]
+const FBRACK := [Color("#49292b"), Color("#743f33"), Color("#a16540"), Color("#c98e56"), Color("#e9c68c")]
 const FTHREAD := [Color("#705c7e"), Color("#9e89aa"), Color("#cdbed2"), Color("#f1e8ee")]
 const FSTALK := [Color("#412c34"), Color("#6e4e4a"), Color("#9a755e"), Color("#c6a27d"), Color("#e8cfa8")]
 const FMAT := [Color("#4a3450"), Color("#6c4c72"), Color("#866290"), Color("#a07ca4"), Color("#c8aac2")]
@@ -174,18 +174,28 @@ static func _fg_loam(seed: int) -> Image:
 			Kit.wput(m, x, y, r[1]); Kit.wput(m, x + 1, y, r[0]))
 	return im
 
-## High ground: overlapping stone brackets seen from above, each with a pale lip and shade under it.
+## High ground: pale stone with a net of mycelium grown over it. The threads wander, fade out and come back; a few
+## button caps sit between them.
 static func _fg_shelf(seed: int) -> Image:
 	var r := FSHELF
-	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.1, 0.5, 0.89], 16.0, 0.15)
-	for p: Vector2i in Kit.spread(seed + 3, 13.0):
-		var rx := 6 + Px.hash3(p.x, p.y, seed) % 4
-		for i in range(-rx, rx + 1):
-			var yy := p.y + int(3.4 * sqrt(maxf(1.0 - float(i * i) / (rx * rx), 0.0)))
-			Kit.wput(im, p.x + i, yy, r[4] if i < rx / 2 else r[3])
-			Kit.wput(im, p.x + i, yy + 1, r[1])
-			if absi(i) < rx - 2:
-				Kit.wput(im, p.x + i, yy + 2, r[1] if i % 3 else r[0])
+	var im := Kit.soft(seed, [r[1], r[2], r[2], r[3]], [0.14, 0.5, 0.86], 5, 10)
+	var ed: PackedFloat32Array = Kit.cells(Kit.spread(seed + 3, 15.0), 1.5)[1]
+	for y in 64:
+		for x in 64:
+			var bare := Kit.wide(x, y, seed + 9, 5, 8)
+			if bare < 0.44:
+				continue
+			var wx := posmod(x + roundi(2.6 * sin(y * TAU * 3.0 / 64.0)), 64)
+			var wy := y + roundi(2.0 * sin(x * TAU * 4.0 / 64.0))
+			if ed[posmod(wy, 64) * 64 + wx] < 0.9:
+				im.set_pixel(x, y, r[4] if bare > 0.74 else r[3])
+			elif ed[posmod(wy - 1, 64) * 64 + wx] < 0.9:
+				im.set_pixel(x, y, r[1])
+	for p: Vector2i in Kit.spread(seed + 7, 18.0):
+		var w := 2 + Px.hash3(p.x, p.y, seed) % 2
+		for i in w:
+			Kit.wput(im, p.x + i, p.y, r[4]); Kit.wput(im, p.x + i, p.y + 1, r[3] if i < w - 1 else r[1])
+			Kit.wput(im, p.x + i, p.y + 2, r[0] if i else r[1])
 	return im
 
 ## Rot hollow: black wet mud, bubbles, a dull film of light.
@@ -435,7 +445,7 @@ static func _fungal_ramps() -> Dictionary:
 	return {
 		"fixed": [FSTALK, P.BERRY],
 		"foliage": [
-			{"name": "cream and rose", "FCAP": FCAP, "FROSE": FROSE, "FGILL": FGILL, "FBRACK": FBRACK, "FTHREAD": FTHREAD},
+			{"name": "buff and plum", "FCAP": FCAP, "FROSE": FROSE, "FGILL": FGILL, "FBRACK": FBRACK, "FTHREAD": FTHREAD},
 			{"name": "honey and rust", "FCAP": Kit.hex("60443a 9a6a42 cc974e e8c06e f8e2a4"),
 				"FROSE": Kit.hex("4a2420 7a3a2a ab5a38 d18350 edb880"), "FGILL": Kit.hex("50403e 827064 b2a088 d8cab0"),
 				"FBRACK": Kit.hex("4a2a3a 7c4456 aa6876 d0929a ecc4c0"), "FTHREAD": Kit.hex("7a6470 a89298 d6c6c2 f6eee4")},
