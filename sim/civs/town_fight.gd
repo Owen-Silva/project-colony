@@ -83,6 +83,17 @@ func seconds_left(sid: int) -> int:
 		return -1
 	return (HOLD_TICKS + PASS_TICKS - int(rows[sid].hold)) / Defs.TICK_RATE
 
+## The player with the most soldiers on the plaza now, -1 = nobody stands there (the view's line over it).
+func holder(sim, sid: int) -> int:
+	return _most(sim, _on_plaza(sim, rows[sid], civs.layout(sid))) if rows.has(sid) else -1
+
+static func _most(sim, men: Dictionary) -> int:
+	var win := -1
+	for pid in sim.players.size():
+		if men.has(pid) and (win < 0 or men[pid].size() > men[win].size()):
+			win = pid
+	return win
+
 func _sids() -> Array:
 	var ks: Array = rows.keys()
 	ks.sort()
@@ -379,10 +390,7 @@ func _on_plaza(sim, r: Dictionary, lay: Dictionary) -> Dictionary:
 func _fall(sim, r: Dictionary, lay: Dictionary, men: Dictionary, t: int) -> void:
 	var sid := int(r.sid)
 	var cid := int(r.civ)
-	var win := -1
-	for pid in sim.players.size():
-		if men.has(pid) and (win < 0 or men[pid].size() > men[win].size()):
-			win = pid
+	var win := _most(sim, men)
 	r.won = 1
 	r.hold = 0
 	r.pid = win

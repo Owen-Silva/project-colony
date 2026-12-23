@@ -659,3 +659,142 @@ func scene_test_declare_button(t) -> void:
 	TD._show(t, c, q[1])
 	t.check(not c.find("DeclareWar").visible, "no such button in a Peaceful world")
 	c.host.queue_free()
+
+const CivLayer = preload("res://game/civ_layer.gd")
+const TV = preload("res://tests/test_civs_view.gd")
+
+## Is a wall tile drawn with this derelict sprite?
+static func _wall_drawn(v, layer, tw, w: Array, what: String) -> bool:
+	var sp: Dictionary = v._dsprites(tw).get(what, {})
+	if sp.is_empty():
+		return false
+	var l: Vector2i = layer._local(tw, int(w[0]), int(w[1]))
+	for d in v._standing(tw):
+		if d[0] == Rect2(sp.rect) and bool(d[2]) and absf((d[1] as Rect2).get_center().x - (l.x + 0.5) * Defs.TILE_PX) < Defs.TILE_PX \
+				and absf((d[1] as Rect2).end.y - (l.y + 1) * Defs.TILE_PX) < Defs.TILE_PX:
+			return true
+	return false
+
+static func _out(tw) -> int:
+	var n := 0
+	for w in tw.walkers:
+		n += int(w.spr.visible)
+	return n
+
+## The view of a fight: broken houses and walls look broken and are mended again, the people run indoors and come out
+## when it is over, health bars, and the line over the plaza says what the sim says. The view changes nothing in the sim.
+func scene_test_fight_seen(t) -> void:
+	var w := _walled(t)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	s.difficulty = Defs.Difficulty.HARD
+	var lay: Dictionary = s.civs.layout(sid)
+	var mid := TownFight._plaza_mid(lay)
+	var v = TV.new()
+	var m: Array = v._make(t, s)
+	var layer = m[0]
+	v._go(layer, mid[0], mid[1])
+	layer.flush()
+	var tw = layer._towns.get(sid)
+	t.check(tw != null and tw.state == CivLayer.S_LIVE and tw.hurt == 0 and tw.dkey == -1, "the town stands, nothing broken")
+	if tw == null or tw.state != CivLayer.S_LIVE:
+		m[2].free()
+		return
+	var view: Vector2 = layer.get_viewport().get_visible_rect().size
+	var n := 0
+	while _out(tw) == 0 and n < 400:
+		v._go(layer, mid[0], mid[1], 1, 0.1)
+		n += 1
+	var strolling := _out(tw)
+	t.check(strolling > 0, "people in the streets (%d of %d)" % [strolling, tw.walkers.size()])
+	t.check(layer.fight_text() == "" and not layer._fights and layer._bars == null, "no fight, no line")
+	var mine := _troops(s, 24, mid[0], mid[1])
+	_steps(s, 30 - s.tick % 30 + 1)
+	t.check(s.town_fight.fighting(sid), "a fight")
+	if not s.town_fight.fighting(sid):
+		m[2].free()
+		return
+	_defenders_gone(s, sid)
+	_steps(s, 60)
+	var walls: Array = []
+	for q in lay.walls:
+		if String(q[2]) in ["h", "v"] and walls.size() < 2 and (walls.is_empty() or absi(Defs.wrap_dx(int(q[0]), int(walls[0][0]))) + absi(int(q[1]) - int(walls[0][1])) > 6):
+			walls.append(q)
+	var houses: Array = []
+	for b in lay.buildings:
+		if b[0] == "house" and houses.size() < 2:
+			houses.append(b)
+	t.check(walls.size() == 2 and houses.size() == 2, "two walls and two houses to hurt")
+	if walls.size() < 2 or houses.size() < 2:
+		m[2].free()
+		return
+	var hurt := {}
+	hurt[Defs.tkey(houses[0][1], houses[0][2])] = [100, 100]
+	hurt[Defs.tkey(houses[1][1], houses[1][2])] = [60, 100]
+	hurt[Defs.tkey(walls[0][0], walls[0][1])] = [100, 100]
+	hurt[Defs.tkey(walls[1][0], walls[1][1])] = [50, 100]
+	s.town_fight.solid.dmg[sid] = hurt
+	var hash0: int = s.state_hash()
+	v._go(layer, mid[0], mid[1], 1, CivLayer.REFRESH_S)
+	t.check(tw.fight and _out(tw) > 0, "they run home, not vanish (%d still out)" % _out(tw))
+	layer.flush()
+	v._go(layer, mid[0], mid[1], 200, 0.1)
+	layer.flush()
+	t.check(tw.walkers.size() > 0 and _out(tw) == 0, "everybody indoors (%d out)" % _out(tw))
+	t.check(tw.hurt != 0 and tw.state == CivLayer.S_LIVE and tw.job == null, "built anew with what is broken")
+	var draws: Array = v._standing(tw)
+	t.check(v._ruin_drawn(layer, tw, draws, houses[0], int(lay.tech)) != "", "the broken house is a ruin")
+	t.check(v._ruin_drawn(layer, tw, draws, houses[1], int(lay.tech)) == "", "the damaged one stands")
+	t.check(_wall_drawn(v, layer, tw, walls[0], "wall/%d/rubble" % lay.wall_kind), "the broken wall is a heap")
+	t.check(_wall_drawn(v, layer, tw, walls[1], "wall/%d/%sr" % [lay.wall_kind, walls[1][2]]), "the half broken one looks broken")
+	var bars: Array = layer._bars.items
+	t.check(bars.size() == 2 and is_equal_approx(minf(bars[0][3], bars[1][3]), 0.4) and is_equal_approx(maxf(bars[0][3], bars[1][3]), 0.5), "health bars over what still stands: %s" % [bars])
+	# the line, with the plaza in the middle of the screen
+	m[2].position = (view * 0.5 - (layer._anchor(tw) + layer._fight_px)).round()
+	v._go(layer, mid[0], mid[1], 2, CivLayer.REFRESH_S)
+	var left: int = s.town_fight.seconds_left(sid)
+	t.check(left == 59 and s.town_fight.holder(s, sid) == 0 and layer.fight_text() == "Ours in 59 s", "'%s', the sim says %d" % [layer.fight_text(), left])
+	var box: Rect2 = layer._fight_box.get_global_rect()
+	t.check(absf(box.get_center().x - view.x * 0.5) <= 2.0 and box.end.y <= view.y * 0.5 + 2.0, "over the plaza: %s" % box)
+	t.check(s.state_hash() == hash0, "looking changes nothing")
+	(m[2] as Node2D).visible = false
+	layer._process(0.016)
+	t.check(layer.fight_text() == "", "not over the map")
+	(m[2] as Node2D).visible = true
+	_steps(s, 300)
+	v._go(layer, mid[0], mid[1], 1, CivLayer.REFRESH_S)
+	left = s.town_fight.seconds_left(sid)
+	t.check(left > 0 and left < 59 and layer.fight_text() == "Ours in %d s" % left, "counts down: '%s'" % layer.fight_text())
+	m[2].position += Vector2(view.x, 0)
+	v._go(layer, mid[0], mid[1], 1, CivLayer.REFRESH_S)
+	t.check(layer.fight_text() == "", "plaza off the screen: no line")
+	m[2].position -= Vector2(view.x, 0)
+	for sq in mine:                                  # off the plaza: what to do is said
+		s.army.set_order(sq, AD.Op.MOVE, posmod(mid[0] + 20, Defs.WORLD_W), mid[1])
+	n = 0
+	while int(s.town_fight.rows[sid].hold) > 0 and n < 900:
+		s.step()
+		n += 1
+	v._go(layer, mid[0], mid[1], 1, CivLayer.REFRESH_S)
+	t.check(layer.fight_text() == "Hold this plaza to take the town", "nobody on it: '%s'" % layer.fight_text())
+	# mended, and the fight over
+	s.town_fight.solid.dmg.erase(sid)
+	_gone(s, mine)
+	n = 0
+	while s.town_fight.fighting(sid) and n < 3000:
+		s.step()
+		n += 1
+	t.check(not s.town_fight.fighting(sid), "over after %d ticks" % n)
+	v._go(layer, mid[0], mid[1], 2, CivLayer.REFRESH_S)
+	layer.flush()
+	t.check(tw.hurt == 0 and v._ruin_drawn(layer, tw, v._standing(tw), houses[0], int(lay.tech)) == "", "whole again")
+	n = 0
+	while _out(tw) == 0 and n < 400:
+		v._go(layer, mid[0], mid[1], 1, 0.1)
+		n += 1
+	t.check(_out(tw) > 0 and not tw.fight, "the people come out again")
+	v._go(layer, mid[0], mid[1], 2, CivLayer.REFRESH_S)
+	t.check(layer.fight_text() == "" and not layer._fights and layer._bars.items.is_empty(), "nothing left of it")
+	m[2].free()
