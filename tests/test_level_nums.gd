@@ -9,6 +9,7 @@ const Citizens = preload("res://sim/citizens/citizens.gd")
 const Sim = preload("res://sim/sim.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Relations = preload("res://sim/army/relations.gd")
 const TS = preload("res://tests/test_citizens_storage.gd")
 
 const STONE := Defs.Res.STONE
@@ -235,3 +236,17 @@ func test_level_nums_raid_wealth_by_level(t) -> void:
 	for r in Defs.RES_COUNT:
 		more += int(Levels.cost("sawmill", 3)[r]) - int(Defs.bdef("sawmill").cost[r])
 	t.check(more > 0 and absi(w3 - w1 - more / 2) <= 1, "bandits see half of what level 3 cost (%d to %d, %d more goods)" % [w1, w3, more])
+
+func test_level_nums_siege_hp_by_level(t) -> void:
+	var last: int = Sim._bld_hp({"kind": "sawmill"})
+	_eq(t, last, Relations.building_hp("sawmill"), "level 1 as before")
+	for lv in [2, 3, 4, 5]:
+		var hp: int = Sim._bld_hp({"kind": "sawmill", "lv": lv})
+		var n := 0
+		for v in Levels.cost("sawmill", lv):
+			n += int(v)
+		_eq(t, hp, maxi(Relations.BLD_HP_MIN, n * Relations.BLD_HP_PER_COST), "level %d hit points" % lv)
+		t.check(hp > last, "more than the level below (%d, %d)" % [hp, last])
+		last = hp
+	_eq(t, Sim._bld_hp({"kind": "warehouse"}), Relations.building_hp("warehouse"), "a warehouse as before")
+	t.check(Sim._bld_hp({"kind": "warehouse", "lv": 4}) > Relations.building_hp("warehouse"), "a level 4 one is tougher")

@@ -4012,9 +4012,11 @@ func _rel_siege() -> void:
 
 ## The nearest building of colony c (the crate, buildings[0], excepted) within `reach` tiles of `at` (footprint,
 ## Chebyshev; the first in building order on a tie), or null.
-## A building's hit points: a bridge's grow with its span (Bridges.hp_of), the rest by kind.
+## A building's hit points: a bridge's grow with its span (Bridges.hp_of), the rest by kind and level.
 static func _bld_hp(b: Dictionary) -> int:
-	return Bridges.hp_of(b) if b.has("ax") else Relations.building_hp(String(b.kind))
+	if b.has("ax"):
+		return Bridges.hp_of(b)
+	return Relations.building_hp(String(b.kind), Levels.cost_of(b) if b.has("lv") else [])
 
 static func _rel_siege_target(c, at: Vector2i, reach: int):
 	var best = null
