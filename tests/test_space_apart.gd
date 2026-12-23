@@ -8,6 +8,7 @@ const Universe = preload("res://sim/space/universe.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
+const Raids = preload("res://sim/army/raids.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const PadTest = preload("res://tests/test_space_pad.gd")
 const F = preload("res://tests/test_space_flights.gd")
@@ -51,6 +52,21 @@ static func _sam_lands(t, u, to: int) -> int:
 	F._arrive(u, id)
 	t.check(why == "" and no == "" and u.population(1, to) == 2, "setup: Sam's two have a town there (%s, %s, %d)" % [why, no, u.population(1, to)])
 	return id
+
+## The test world is Peaceful: from now on towns may fight, without the day of notice.
+static func _fights(u) -> void:
+	for id in u.ids:
+		u.bodies[id].difficulty = Defs.Difficulty.CHILL
+		u.bodies[id]._set_difficulty(Defs.Difficulty.CHILL)
+		u.bodies[id].relations.armed_at = 0
+
+## What the raids know of every town, but for its wealth and defence: those are read anew at each of their events.
+static func _raid_rows(s) -> Array:
+	var out: Array = Array(s.raids.cols)
+	for i in out.size():
+		if [Raids.K_WEALTH, Raids.K_DEF, Raids.K_WALLS].has(i % Raids.K_N):
+			out[i] = 0
+	return out
 
 # --- The tests -------------------------------------------------------------------------------------------------------
 
@@ -101,7 +117,7 @@ func test_apart_a_late_town_keeps_its_protection(t) -> void:
 	var v = _again(t, u, "a late town")
 	var w = v.bodies[to]
 	t.check(left > 0 and w.relations.protected_left(1, w.tick) == left, "protected for %d more ticks, after a load %d" % [left, w.relations.protected_left(1, w.tick)])
-	t.check(w.raids.cols == s.raids.cols, "raids count from the same tick")
+	t.check(_raid_rows(w) == _raid_rows(s), "raids count from the same tick: %s, %s" % [_raid_rows(s), _raid_rows(w)])
 	var d: Dictionary = u.home.to_dict()
 	t.check(not d.has("founded") and not d.players.any(func(e): return e.has("founded")), "a town that never came by ship saves nothing new")
 
@@ -111,6 +127,7 @@ func test_apart_a_town_founded_for_a_player_who_left(t) -> void:
 		var u = g[0]
 		var to: int = g[1]
 		var s = u.bodies[to]
+		_fights(u)
 		Z._steps(u, 5)
 		if not on:
 			T._says(u, false, 1)
@@ -121,7 +138,7 @@ func test_apart_a_town_founded_for_a_player_who_left(t) -> void:
 		t.check(r.pair_war(0, 1, s.tick) == on and r.pair_war(1, 0, s.tick) == on, "online %s: an attack goes through only then, both ways" % on)
 		t.check(s.raids.colony_offline_reduced(1, s.tick) != on, "online %s: raids know it too" % on)
 		var v = _again(t, u, "a town of a player who is online %s" % on)
-		t.check(v.bodies[to].raids.cols == s.raids.cols and v.bodies[to].relations.shielded(1, s.tick) != on, "the shelter is in the save")
+		t.check(_raid_rows(v.bodies[to]) == _raid_rows(s) and v.bodies[to].relations.shielded(1, s.tick) != on, "the shelter is in the save")
 		if not on:
 			T._says(u, true, 1)
 			var back: int = s.relations.RETURN_WINDOW_TICKS
@@ -157,6 +174,7 @@ func test_apart_a_war_is_not_lost_in_sleep(t) -> void:
 	var g := Z._away()
 	var u = g[0]
 	var to: int = g[1]
+	_fights(u)
 	_sam_lands(t, u, to)
 	var s = u.bodies[to]
 	if u.population(1, to) < 1:
@@ -164,7 +182,7 @@ func test_apart_a_war_is_not_lost_in_sleep(t) -> void:
 	T._says(u, false, 1)
 	s.relations.shelter(1, s.tick)
 	T._says(u, false, 0)
-	u.awake_rows[to].stay = 0
+	Rest._row(u, to).stay = 0
 	t.check(s.relations.war(s.tick) and s.relations.shielded(1, s.tick), "setup: a war, and Sam is sheltered for now")
 	for i in 10:
 		if not u.asleep(to):
@@ -177,7 +195,7 @@ func test_apart_a_war_is_not_lost_in_sleep(t) -> void:
 	Z._steps(u, Rest.LOOK + Rest.CALL + 2)
 	t.check(u.awake(to), "Sam is back: the planet wakes for the war")
 	if u.awake(to):
-		u.awake_rows[to].stay = 0
+		Rest._row(u, to).stay = 0
 		Z._steps(u, 3 * Rest.LOOK)
 		t.check(u.awake(to) and Rest.why_awake(u, to) == "a war", "and stays awake")
 
