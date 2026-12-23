@@ -3382,6 +3382,7 @@ func _army_ui_init() -> void:
 	add_child(army_screen)
 	army_screen.command.connect(_enqueue_ui_command)
 	army_screen.place.connect(_army_ui_place)
+	army_screen.make_peace.connect(_army_ui_peace)
 	army_screen.select_squads.connect(func(ids: Array): squad_chips.set_selection(ids))
 	army_screen.root.visibility_changed.connect(func(): hud.status_off("army_screen", army_screen.root.visible))
 	squad_chips = preload("res://ui/squad_chips.gd").new()
@@ -3437,6 +3438,12 @@ func _army_ui_changed(ids: PackedInt32Array) -> void:
 	if not ids.is_empty() and selection != null:
 		selection.clear()
 	army_screen.set_selected(Array(ids))
+
+## The Raids tab's "Make peace": the desk at that civilization, with the offer of peace filled in.
+func _army_ui_peace(cid: int) -> void:
+	army_screen.close()
+	open_diplomacy(cid)
+	preload("res://ui/diplo/peace_letter.gd").open(civ_desk if net == null else (letters_ui.desk if letters_ui != null else null), cid)
 
 func _army_ui_look(tx: float, ty: float) -> void:
 	if map_view.visible:
