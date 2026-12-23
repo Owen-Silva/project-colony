@@ -26,6 +26,7 @@ const F = preload("res://tests/test_space_flights.gd")
 const SAMPLE := 300
 const STAY := 1200                 # turns a stays on the other planet
 const TOO_LONG := 9000             # turns one step of a may take
+const CUE_MIN := 12                # minutes c waits for the first ship to leave
 
 var opts := {"role": "b", "port": "41771", "code": "", "out": "space_out", "turns": "36000"}
 var ses
@@ -120,6 +121,10 @@ func _process(_delta: float) -> bool:
 	if ses == null:
 		if opts.role == "c" and FileAccess.file_exists(String(opts.out) + "/inflight.txt"):
 			_join()
+		elif opts.role == "c" and Time.get_ticks_msec() - started > CUE_MIN * 60 * 1000:
+			_fail("no cue: the first ship did not leave in %d minutes" % CUE_MIN)
+			_finish()
+			return done
 		elif back_at > 0 and Time.get_ticks_msec() > back_at:
 			back_at = 0
 			_join()
@@ -131,7 +136,8 @@ func _process(_delta: float) -> bool:
 
 func _frame() -> void:
 	var ls = ses.ls
-	if ls.uni != null and ls.sim != null and ls.ready() and bot != null and ls.turn != acted:
+	# Not ls.ready(): a turn arrives and is played inside one ses.tick(), so between two ticks the next one is never there.
+	if ls.uni != null and ls.sim != null and ls.stopped == "" and not ls.awaiting_world() and bot != null and ls.turn != acted:
 		acted = ls.turn
 		if opts.role != "a" or ls.uni.where(0) == 0:
 			bot.act(ls.sim, ls.turn)
@@ -184,7 +190,7 @@ func _fly(u, turn: int) -> void:
 				if pads.is_empty():
 					_go("idle", "no rocket left")
 					return
-				u.send(0, Commands.space_load(u.tick, pads[0], {"hero": true, "people": F._people(u, 4), "goods": [[Defs.Res.BREAD, 30]]}))
+				u.send(0, Commands.space_load(u.tick, pads[0], {"hero": true, "people": F._people(u, clampi(u.home.player(0).colony.agents.size() - 2, 0, 4)), "goods": [[Defs.Res.BREAD, 30]]}))
 		"launch":
 			var r: Dictionary = u.ship(ship)
 			if r.get("phase_name") == "on the way":

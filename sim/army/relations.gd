@@ -275,6 +275,12 @@ func set_presence(pid: int, online: bool, t: int) -> void:
 		cols[o + K_ONLINE] = 0
 		cols[o + K_OFF_SINCE] = t
 
+## SPACE: a town founded at t for a player who is out of the game: sheltered at once, as if he had left long ago.
+func shelter(pid: int, t: int) -> void:
+	if _ok(pid):
+		cols[pid * K_N + K_ONLINE] = 0
+		cols[pid * K_N + K_OFF_SINCE] = t - OFFLINE_GRACE_TICKS
+
 # --- Queries (O(1), no allocation) ------------------------------------------------------------------------------
 
 func active() -> bool:
@@ -334,14 +340,19 @@ func hostile(fa: int, fb: int, t: int) -> bool:
 		return AD.hostile(fa, fb)
 	return pair_war(a, b, t)
 
-## Players a and b fight at t: war on, no pact, different live colonies, neither shielded. (Protection is one-way and is
-## checked at damage time: a protected colony's soldiers may still fight, which ends its protection.)
+## Players a and b fight at t: at odds and neither shielded. (Protection is one-way and is checked at damage time: a
+## protected colony's soldiers may still fight, which ends its protection.)
 func pair_war(a: int, b: int, t: int) -> bool:
+	return at_odds(a, b, t) and not shielded(a, t) and not shielded(b, t)
+
+## Is there a war between a and b at t, whether or not a shield holds it back at this moment: war on, no pact, different
+## live colonies.
+func at_odds(a: int, b: int, t: int) -> bool:
 	if a == b or not war(t):
 		return false
 	if _pact_bits != 0 and pact_of(a, b) != 0:
 		return false
-	return live(a) and live(b) and not shielded(a, t) and not shielded(b, t)
+	return live(a) and live(b)
 
 ## Can player a's units damage player b's units/buildings at tick t? Pure: no state change. Use pvp_hit() at
 ## damage application (it also ends a's protection).

@@ -1141,13 +1141,13 @@ func rebuild(regs: Array, t_last: int) -> void:
 	run_until(t_last)
 	replay = false
 
-## Presence after rebuild(), copied from relations' saved slot (its -NEVER "unset" maps to -1 here).
+## Presence after rebuild(), copied from relations' saved slot (-1 while online).
 func restore_presence(pid: int, online: bool, off_since: int, back_until: int, t: int) -> void:
 	if pid < 0 or pid >= PLAYERS or cols[pid * K_N + K_ON] == 0:
 		return
 	var o := pid * K_N
 	cols[o + K_ONLINE] = 1 if online else 0
-	cols[o + K_OFF_SINCE] = -1 if online or off_since < 0 else off_since
+	cols[o + K_OFF_SINCE] = -1 if online else off_since   # (below 0 on a planet younger than the grace)
 	cols[o + K_BACK_UNTIL] = back_until if back_until > t else -1
 
 static func _ints(a, stride: int) -> PackedInt64Array:

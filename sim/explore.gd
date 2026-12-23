@@ -218,6 +218,11 @@ func step(sim) -> void:
 	if not _before.is_empty():
 		_settle(sim.world)
 
+## SPACE: he sees nothing here and nothing is left to put away: step() would do nothing for a player without a colony.
+func blind(sim) -> bool:
+	return not hero_on and hero_src.x < 0 and src_a.is_empty() and src_b.is_empty() and src_c.is_empty() and src_k.is_empty() \
+			and _before.is_empty() and sim.army.n == 0 and (sim.letters == null or sim.letters.couriers.is_empty())
+
 ## Every source registered at its current cell now (new game, teleport, load).
 func reveal_now(sim) -> void:
 	_sync_hero(sim)
