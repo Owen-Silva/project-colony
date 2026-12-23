@@ -100,11 +100,16 @@ func _dock() -> void:
 		await qa.wait(0.5)
 		var was := scroll.scroll_vertical
 		ok("%s: the wheel took the list there" % at, (at == "top" and was == 0) or (at == "middle" and was > 0 and was < last) or (at == "end" and was == last), "%d of %d" % [was, last])
-		var row: Control
+		var row: Control                # the row that shows most (one with a level strip can be taller than half the view)
+		var most := 0.0
 		for ch in dock.list.get_children():
-			if ch is PanelContainer and ch.visible and scroll.get_global_rect().encloses(ch.get_global_rect()):
-				row = ch
-		if not ok("%s: a whole row in view" % at, row != null, row):
+			if ch is PanelContainer and ch.visible:
+				var seen: float = scroll.get_global_rect().intersection(ch.get_global_rect()).size.y
+				if seen > most:
+					most = seen
+					row = ch
+		if not ok("%s: a row in view" % at, row != null, "%s, %s px of it" % [row, most]):
+			await shot("%s_calm" % at)
 			continue
 		var y := row.global_position.y
 		var top: float = dock.global_position.y
@@ -125,13 +130,16 @@ func _companies() -> void:
 	var scr = main.econ_screen
 	if not ok("G opens the Economy screen", scr.is_open(), scr.is_open()):
 		return
-	await qa.click(qa.button("Business", scr.tabs, true))
+	scr.use_fake(Fake.make("big"))         # many companies with debts and every kind of owner; a small town has no such tab
+	scr.refresh_current()
 	await qa.wait(0.5)
-	ok("the Business tab shows", scr.pages.business.is_visible_in_tree(), scr.pages.business.row_btns.size())
-	await shot("companies_town")
+	var tab: Button = qa.button("Businesses", scr.tabs)
+	if not ok("the Businesses tab is there", tab != null, tab):
+		return
+	await qa.click(tab)
+	await qa.wait(0.5)
+	ok("a click on it shows the company list", scr.pages.business.is_visible_in_tree() and scr.pages.business.row_btns.size() > 5,
+		"%d rows" % scr.pages.business.row_btns.size())
 	for st in [true, false]:
 		await storm(st)
-		scr.use_fake(Fake.make("big"))     # many companies with debts and every kind of owner
-		scr.refresh_current()
-		await qa.wait(0.5)
 		await shot("companies_big%s" % ("_storm" if st else ""))
