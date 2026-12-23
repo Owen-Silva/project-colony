@@ -1,0 +1,159 @@
+extends RefCounted
+## Lane level-nums: an upgraded building uses its own level's numbers. A rented store's room follows its level (family
+## upgrade, company expansion, a store registered after it grew, a save from before the fix), the save round trip keeps
+## the hash, and a renter's goods stay its own when the store gets smaller or burns. Auto-discovered.
+
+const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
+const Citizens = preload("res://sim/citizens/citizens.gd")
+const Sim = preload("res://sim/sim.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const TS = preload("res://tests/test_citizens_storage.gd")
+
+const STONE := Defs.Res.STONE
+
+func _eq(t, got, want, msg: String) -> void:
+	t.check(got == want, "%s: got %s, want %s" % [msg, got, want])
+
+## The storage fixture with family B renting in A's store: [host, cit, store id, A, B].
+func _let(ts) -> Array:
+	var col: Array = ts._colony(45, true)
+	var m: Array = ts._market(col[0], col[1])
+	var st = col[1].hh.st()
+	st._rent(col[1], ts._snap(col[1], m[1]), m[1], int(col[0].cit_day()), 0)
+	ts._done(col[1])
+	return [col[0], col[1], m[2], m[0], m[1]]
+
+func test_level_nums_store_room_by_level(t) -> void:
+	var ts = TS.new()
+	var f := _let(ts)
+	var host = f[0]
+	var cit = f[1]
+	var b: int = f[2]
+	var st = cit.hh.st()
+	var let0: int = st.let_of(b)
+	t.check(let0 > 0, "family B rents room (%d)" % let0)
+	_eq(t, st.cap[st._find(b)], 300, "a level 1 store has 300 room")
+	var rate0: int = st.rate_of(b)
+	for step in [["warehouse", 2, 800], ["warehouse", 3, 2000], ["warehouse", 4, 5000], ["warehouse", 5, 12000]]:
+		host._b[b]["kind"] = step[0]
+		if int(step[1]) > 2:
+			host._b[b]["lv"] = step[1]
+		cit.on_building_rekind(b)
+		cit.on_building_level(b)
+		_eq(t, st.cap[st._find(b)], step[2], "level %d room" % step[1])
+	_eq(t, st.free_of(cit, b), 12000 - st.used_of(cit, b), "the new room is free to let")
+	_eq(t, st.let_of(b), let0, "the lease is untouched by the upgrade")
+	_eq(t, st.rate_of(b), rate0, "so is its rent per unit")
+	# a store that joins the registry after it grew
+	var i: int = st._find(b)
+	st._remove(i)
+	st._add(cit, b, f[3], "warehouse")
+	_eq(t, st.cap[st._find(b)], 12000, "registered at level 5 with level 5 room")
+
+func test_level_nums_old_save_room(t) -> void:
+	var ts = TS.new()
+	var f := _let(ts)
+	var host = f[0]
+	var cit = f[1]
+	var b: int = f[2]
+	host._b[b]["kind"] = "warehouse"
+	host._b[b]["lv"] = 3
+	cit.on_building_rekind(b)
+	cit.on_building_level(b)
+	var h0: String = ts._hash(cit)
+	var d: Dictionary = JSON.parse_string(JSON.stringify(cit.to_save()))
+	var c2 = Citizens.new()
+	c2.setup(host, 45, 1, d)
+	t.check(ts._hash(c2) == h0, "a new save round trip keeps the hash")
+	var old: Dictionary = d.duplicate(true)
+	old["hh"]["stores"].erase("lv_room")
+	for k in old["hh"]["stores"]["cap"].size():
+		old["hh"]["stores"]["cap"][k] = 300
+	var c3 = Citizens.new()
+	c3.setup(host, 45, 1, old)
+	_eq(t, c3.hh.stores.cap[c3.hh.stores._find(b)], 2000, "an old save's level 3 store gets its room at load")
+	t.check(ts._hash(c3) == h0, "and is the same world as the new save")
+	# a save that has the mark is taken as it is (set once, never again)
+	var kept: Dictionary = d.duplicate(true)
+	kept["hh"]["stores"]["cap"][0] = 1234
+	var c4 = Citizens.new()
+	c4.setup(host, 45, 1, kept)
+	_eq(t, c4.hh.stores.cap[0], 1234, "a marked save is not worked out again")
+
+func test_level_nums_goods_safe_when_smaller_or_burnt(t) -> void:
+	var ts = TS.new()
+	var f := _let(ts)
+	var host = f[0]
+	var cit = f[1]
+	var b: int = f[2]
+	var rb: int = f[4]
+	var st = cit.hh.st()
+	var i: int = st._find(b)
+	var goods: int = cit.held(rb, STONE)
+	var stock: int = ts._stock(host)
+	host._b[b]["kind"] = "warehouse"
+	host._b[b]["lv"] = 3
+	cit.on_building_level(b)
+	st.l_units[st._lfind(b, rb)] = 1000         # more than level 1 or 2 holds
+	host._b[b].erase("lv")
+	cit.on_building_level(b)
+	_eq(t, st.cap[i], 800, "level taken away: level 2 room")
+	_eq(t, st.let_of(b), 800, "no more is let out than fits")
+	_eq(t, cit.held(rb, STONE), goods, "the renter keeps every good")
+	_eq(t, ts._stock(host), stock, "and nothing left the stockpile")
+	host._b.erase(b)
+	cit.on_building_removed(b)
+	st._daily(cit, int(host.cit_day()) + 1)
+	t.check(st._find(b) < 0 and st._lfind(b, rb) < 0, "burnt: the store and its lease are gone")
+	_eq(t, cit.held(rb, STONE), goods, "the renter still keeps every good")
+	t.check(cit.check_ledger() == "", "ledger balanced: %s" % cit.check_ledger())
+
+## A real town: [sim, a finished public storage listed for rent] (0 = no site).
+func _town() -> Array:
+	Sim.citizens_new_worlds = true
+	HostColony.jobs_new_worlds = true
+	var s = Sim.new()
+	s.new_game(4242)
+	Sim.citizens_new_worlds = false
+	HostColony.jobs_new_worlds = false
+	if not s.colony.cit.jobs_on:
+		HostColony.jobs_after_load(s, true)
+	var h: Vector2i = s.hero_tile()
+	for dx in range(-14, 15):
+		for dy in range(-14, 15):
+			var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+			if Defs.tile_dist(p, h) >= 3 and s.colony.placement_error("storage", p.x, p.y) == "":
+				var id: int = s.colony.place_for("storage", p.x, p.y, 0)
+				if id > 0:
+					s.colony.debug_complete(id)
+					return [s, id]
+	return [s, 0]
+
+func test_level_nums_real_upgrade_and_expansion(t) -> void:
+	var w := _town()
+	var s = w[0]
+	var id: int = w[1]
+	t.check(id > 0, "a public storage (%d)" % id)
+	if id <= 0:
+		return
+	var c = s.colony
+	_eq(t, c.cit.hh.st().list_public(c.cit, id, true), "", "listed for rent")
+	var st = c.cit.hh.stores
+	var b: Dictionary = c.building(id)
+	b["up"] = 2
+	Levels.finish_upgrade(c, b)
+	_eq(t, String(b.kind), "warehouse", "level 2 is a warehouse")
+	_eq(t, st.cap[st._find(id)], 800, "the builders' upgrade to level 2 gives 800 room")
+	b["up"] = 3
+	Levels.finish_upgrade(c, b)
+	_eq(t, st.cap[st._find(id)], 2000, "and to level 3 gives 2000 (same kind)")
+	if c._econ_level(b, 4):
+		_eq(t, st.cap[st._find(id)], 5000, "a company expansion to level 4 gives 5000")
+	else:
+		t.check(int(b.w) != 3, "no room to grow (the lot is %d wide)" % int(b.w))
+	var s2 = Sim.new()
+	s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+	var st2 = s2.colony.cit.hh.stores
+	_eq(t, st2.cap[st2._find(id)], st.cap[st._find(id)], "the room comes back from the save")
+	t.check(JSON.stringify(s2.colony.cit.canonical()) == JSON.stringify(c.cit.canonical()), "same families after the load")

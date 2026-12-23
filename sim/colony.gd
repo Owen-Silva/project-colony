@@ -4579,8 +4579,10 @@ func _econ_level(b: Dictionary, to: int, at: Vector2i = Vector2i(-1, -1)) -> boo
 	_bld_epoch += 1   # v024-carry: fs-perf-2's _refuge housing list rebuilds (beds / lot change with the level)
 	_cap_memo = -1
 	_ss_memo = -1
-	if String(b.kind) != kind and cit != null:
-		cit.on_building_rekind(int(b.id))
+	if cit != null:
+		if String(b.kind) != kind:
+			cit.on_building_rekind(int(b.id))
+		cit.on_building_level(int(b.id))
 	return true
 
 ## An econ expansion of the building on `cell` to level `to` was posted: scaffolding ("eup") goes up.

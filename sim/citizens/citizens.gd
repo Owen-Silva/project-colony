@@ -120,6 +120,8 @@ func setup(p_host, p_seed: int, p_difficulty: int, saved: Dictionary = {}) -> vo
 	if not saved.is_empty():
 		from_save(saved)
 	_rebuild_index()
+	if hh.stores != null:
+		hh.stores.fix_old_rooms(self)   # level-nums: once, for a save from before the room followed the level
 
 ## Lane cit-bal: an old world switches to citizens at load (host_colony.adopt, plan section 6 "Old saves"). groups =
 ## one Array of agent ids per household, homes[i] = its home building (0 = none; it becomes theirs), crew = agents who
@@ -1442,6 +1444,11 @@ func on_building_done(bid: int) -> void:
 func on_building_rekind(bid: int) -> void:
 	_unindex(bid)
 	_index(bid)
+
+## Lane level-nums: building `bid` is at a new level now (same kind or not, after on_building_rekind).
+func on_building_level(bid: int) -> void:
+	if hh.stores != null:
+		hh.stores.on_level(self, bid)
 
 func on_building_removed(bid: int) -> void:
 	var own: int = _bown[bid] - 1 if bid > 0 and bid < _bown.size() and _bown[bid] > 0 else 0

@@ -17,6 +17,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Housing = preload("res://sim/citizens/housing.gd")
+const Levels = preload("res://sim/levels.gd")
 
 const RES := DC.RES
 const KIND := "storage"       # what a family builds for its own goods
@@ -42,7 +43,7 @@ const NEAR_EXTRA := 16        # haulers: an own / rented store up to 16 tiles fu
 # Stores, ascending bid.
 var bid := PackedInt32Array()
 var owner := PackedInt32Array()    # household id; 0 = public (listed by Owen; rent goes to the public stockpile)
-var cap := PackedInt32Array()      # goods it holds (Defs store)
+var cap := PackedInt32Array()      # goods it holds at its own level (level-nums: on_level keeps it right)
 var mode := PackedInt32Array()     # 1 = listed for rent
 var rate := PackedInt32Array()     # milli-vp per unit-day now
 var base := PackedInt32Array()     # its default rate
@@ -50,6 +51,7 @@ var idle := PackedInt32Array()     # days listed in a row with no renter
 var sx := PackedInt32Array()
 var sy := PackedInt32Array()
 var day := 0                       # last game day the pricing pass ran
+var lv_room := true                # cap follows the building's level; false only while an older save loads
 
 # Leases, ascending (bid, hid).
 var l_bid := PackedInt32Array()
@@ -566,8 +568,9 @@ func _pay(c, ch, h: int, to: int, vp: int) -> bool:
 # === Records ========================================================================================================
 
 func _add(c, b: int, h: int, kind: String) -> void:
-	var st: int = maxi(1, int(Defs.bdef(kind).get("store", 1)))
-	var r0: int = maxi(1, Housing.price_for(c, kind) * MILLI / st / RENT_DIV)
+	var kst: int = maxi(1, int(Defs.bdef(kind).get("store", 1)))
+	var r0: int = maxi(1, Housing.price_for(c, kind) * MILLI / kst / RENT_DIV)
+	var st: int = room_at(c, b, kst)
 	var p: Dictionary = c.host.cit_building_pos(b)
 	var i: int = bid.bsearch(b)
 	bid.insert(i, b)
@@ -580,6 +583,41 @@ func _add(c, b: int, h: int, kind: String) -> void:
 	sx.insert(i, int(p.get("x", 0)))
 	sy.insert(i, int(p.get("y", 0)))
 	_pref_dirty = true
+
+## Goods building b holds at its own level (`other` when there is no such store).
+static func room_at(c, b: int, other: int) -> int:
+	var bd: Dictionary = c.host.cit_building(b)
+	var kind: String = str(bd.get("kind", ""))
+	return maxi(1, int(Levels.def_at(kind, Levels.lv(bd)).get("store", 1))) if _is_store_kind(kind) else other
+
+## Lane level-nums: store b changed level. Its room to let becomes its own level's; the rent per unit stays, so no
+## running lease gets dearer overnight (demand moves it from there, _daily). With less room than is let out (a level
+## taken away) the highest family's lease shrinks first; its goods stay its own, in the public stockpile.
+func on_level(c, b: int) -> void:
+	var i := _find(b)
+	if i < 0:
+		return
+	cap[i] = room_at(c, b, cap[i])
+	var over: int = let_of(b) - cap[i]
+	var k := l_bid.size() - 1
+	while k >= 0 and over > 0:
+		if l_bid[k] == b:
+			var g: int = mini(over, l_units[k])
+			l_units[k] -= g
+			over -= g
+			if c.hh.is_alive(l_hid[k]):
+				c.note(l_hid[k], "lost room for %d goods in %s store: it got smaller" % [g, _owner_words(c, owner[i])])
+			if l_units[k] <= 0:
+				_lremove(k)
+		k -= 1
+
+## Once after loading a save from before `lv_room` (its upgraded stores still count their first room).
+func fix_old_rooms(c) -> void:
+	if lv_room:
+		return
+	lv_room = true
+	for i in bid.size():
+		on_level(c, bid[i])
 
 func _remove(i: int) -> void:
 	bid.remove_at(i)
@@ -630,7 +668,7 @@ func to_save() -> Dictionary:
 		"base": Array(base), "idle": Array(idle), "sx": Array(sx), "sy": Array(sy), "day": day,
 		"l_bid": Array(l_bid), "l_hid": Array(l_hid), "l_units": Array(l_units), "l_paid": Array(l_paid),
 		"l_missed": Array(l_missed), "l_notice": Array(l_notice), "l_carry": Array(l_carry),
-		"n": [n_built, n_leases, n_ended, paid_vp]}
+		"n": [n_built, n_leases, n_ended, paid_vp], "lv_room": 1}   # level-nums: missing = an older save, see fix_old_rooms
 
 func from_save(d: Dictionary) -> void:
 	bid = Housing._i32(d.get("bid", []))
@@ -643,6 +681,7 @@ func from_save(d: Dictionary) -> void:
 	sx = Housing._i32(d.get("sx", []))
 	sy = Housing._i32(d.get("sy", []))
 	day = int(d.get("day", 0))
+	lv_room = int(d.get("lv_room", 0)) == 1
 	l_bid = Housing._i32(d.get("l_bid", []))
 	l_hid = Housing._i32(d.get("l_hid", []))
 	l_units = Housing._i32(d.get("l_units", []))

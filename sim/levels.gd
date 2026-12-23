@@ -785,8 +785,10 @@ static func finish_upgrade(c, b) -> void:
 		b.field = c._pick_field(b)
 	if c.port_host != null and c.port_host.transport != null and Defs.bdef(nk).has("store"):
 		c.port_host.ports_restock(c)   # v0.2.3 transport: more room changes what ports may hold
-	if nk != kind and c.cit != null:
-		c.cit.on_building_rekind(int(b.id))
+	if c.cit != null:
+		if nk != kind:
+			c.cit.on_building_rekind(int(b.id))
+		c.cit.on_building_level(int(b.id))   # level-nums: a rented store's room grows with it
 	var bd := beds(nk, to)
 	c._event("The %s is now %s%s." % [level_name(kind, at).to_lower(), a_name(nk, to),
 		"" if bd <= 0 else " (%d beds)" % bd])
