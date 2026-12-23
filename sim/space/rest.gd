@@ -190,7 +190,7 @@ static func at_war(s) -> Array:
 	if s.relations != null:
 		for a in s.players.size():
 			for b in a:
-				if _town(s, a) != null and _town(s, b) != null and s.relations.pair_war(a, b, s.tick):
+				if _town(s, a) != null and _town(s, b) != null and s.relations.at_odds(a, b, s.tick):   # (a shield ends while it sleeps)
 					seen[a] = true
 					seen[b] = true
 	var out: Array = seen.keys()

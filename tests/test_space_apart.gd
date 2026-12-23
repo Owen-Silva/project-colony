@@ -135,3 +135,29 @@ func test_apart_a_pad_keeps_the_way_home(t) -> void:
 		F._arrive(u, int(u.fleet.next_id) - 1)
 		t.check(F._here(u, 0) == [0] and u.fleet.rows.is_empty() and not s.player(0).colony.building(pad).has("rk"),
 			"home on that fuel once: here %s, ships %d" % [F._here(u, 0), u.fleet.rows.size()])
+
+func test_apart_a_war_is_not_lost_in_sleep(t) -> void:
+	var g := Z._away()
+	var u = g[0]
+	var to: int = g[1]
+	_sam_lands(t, u, to)
+	var s = u.bodies[to]
+	T._says(u, false, 1)
+	s.relations.shelter(1, s.tick)
+	T._says(u, false, 0)
+	u.awake_rows[to].stay = 0
+	t.check(s.relations.war(s.tick) and s.relations.shielded(1, s.tick), "setup: a war, and Sam is sheltered for now")
+	for i in 10:
+		if not u.asleep(to):
+			Z._steps(u, Rest.LOOK)
+	t.check(u.asleep(to), "setup: nobody is in the game, it sleeps ('%s')" % (Rest.why_awake(u, to) if u.bodies.has(to) else ""))
+	if not u.asleep(to):
+		return
+	t.check(u.naps[to].war == [0, 1], "the war is written down: %s" % [u.naps[to].war])
+	T._says(u, true, 1)
+	Z._steps(u, Rest.LOOK + Rest.CALL + 2)
+	t.check(u.awake(to), "Sam is back: the planet wakes for the war")
+	if u.awake(to):
+		u.awake_rows[to].stay = 0
+		Z._steps(u, 3 * Rest.LOOK)
+		t.check(u.awake(to) and Rest.why_awake(u, to) == "a war", "and stays awake")
