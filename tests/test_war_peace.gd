@@ -562,3 +562,95 @@ func test_peace_one_war_silent(t) -> void:
 	r[Diplo.ST] = 0
 	var o := _run_wars(t, w[0], w[1], 400, [], false)
 	t.check(int(o.offer[0]) > 0 and int(o.over[0]) > 0, "alone and silent: offered peace, and the war ends: %s" % o)
+
+# --- Peace is not free (war-l5) -------------------------------------------------------------------------------------------
+
+## A host on the road, turned back by a paper: [sim, civ id, paper].
+static func _bought(t, terms: Array) -> Array:
+	var w := TW._world(t)
+	var s = w[0]
+	if s == null:
+		return [null, -1, {}]
+	TW._anger(s, w[1])
+	t.check(TW._go(t, s, s.tick + 12 * DAY, w[1], St.MARCH), "a host is on the road")
+	var d: Dictionary = s.diplo._write(w[1], 0, 1, "offered", s.tick, s.tick + DAY, terms, 10, 0, "", {})
+	s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(d.id)))
+	t.check(String(d.state) == "signed" and int(s.diplo.rows[int(w[1]) * 8][Diplo.WAR]) == 0, "peace is signed")
+	return [s, w[1], d]
+
+## Peace for a tribute, then only the tribute is broken, or never paid: the peace goes with it. A warning, a day, then war.
+func test_peace_broken_price(t) -> void:
+	var coal := Diplo.PAY.find("coal")
+	for how in ["at once", "later", "unpaid"]:
+		var b := _bought(t, [[Diplo.PEACE, 0, 0, -1], [Diplo.TRIBUTE, 0, 5, coal]])
+		var s = b[0]
+		if s == null:
+			return
+		var cid: int = b[1]
+		var d: Dictionary = b[2]
+		var row: Array = s.diplo.rows[cid * 8]
+		s.colony.stock[Diplo._res([Diplo.TRIBUTE, 0, 1, coal])] = 0 if how == "unpaid" else 500
+		if how == "later":
+			TW._go(t, s, s.tick + DAY + DAY / 2)
+		if how == "unpaid":
+			TW._go(t, s, s.tick + DAY)
+			t.check(TW._news(s, "Miss it again and the agreement is broken, and the peace with it.") == 1, "told what a second miss does")
+			while s.tick < int(d.start) + 3 * DAY and String(d.state) == "signed":
+				TW._go(t, s, s.tick + 30)
+		else:
+			var cost: int = s.diplo.break_cost(s, d, 1)
+			t.check(cost == s.diplo.break_cost(s, d), "%s: dropping the price costs as much as dropping it all" % how)
+			s.diplo.apply(s, 0, Commands.diplo_break(s.tick, int(d.id), 1))
+		var from: int = s.tick
+		t.check(String(d.state) == "broken" and not s.diplo.at_peace(cid, 0) and s.diplo.truce.is_empty(), "%s: the peace is over: %s %s" % [how, d, s.diplo.truce])
+		t.check(int(row[Diplo.WARN]) > 0 and int(row[Diplo.WAR]) == 0 and TW._news(s, "The peace is over.") == 1, "%s: a warning, not war: %s" % [how, row])
+		while s.tick < from + DAY - 60:
+			TW._go(t, s, s.tick + 60)
+			if int(row[Diplo.WAR]) != 0 or TW._state(s, cid) in [St.MARCH, St.HERE]:
+				t.check(false, "%s: at war or on the road %d ticks after it" % [how, s.tick - from])
+				return
+		TW._rich(s, cid)
+		t.check(TW._go(t, s, from + 10 * DAY, cid, St.MARCH) and int(row[Diplo.WAR]) == 1, "%s: they come after all (state %d, %s)" % [how, TW._state(s, cid), row])
+		t.check(int(s.civ_war.rows[cid].launch_tick) >= from + DAY, "%s: a whole day later" % how)
+
+## Which part takes the whole paper with it.
+func test_peace_bundles(t) -> void:
+	var peace := [Diplo.PEACE, 0, 0, -1]
+	var ally := [Diplo.ALLY, 0, 0, -1]
+	var pay := [Diplo.TRIBUTE, 0, 5, 0]
+	var get := [Diplo.TRIBUTE, 1, 5, 0]
+	var duty := [Diplo.TARIFF, 0, 0, -1]
+	var cheap := [Diplo.TRADE, 1, 10, -1]
+	var map := [Diplo.MAP, 1, 0, -1]
+	for e in [[[peace, pay], 1, true, true], [[peace, pay], 0, false, true], [[ally, pay], 1, true, true], [[pay, cheap], 0, true, false],
+			[[pay, cheap], 1, false, false], [[peace, get], 0, true, true], [[peace, get], 1, false, false], [[peace, duty], 1, true, true],
+			[[pay, duty], 0, false, false], [[pay, map], 0, false, false], [[peace, ally], 1, false, false], [[pay], 0, true, false], [[peace, pay], -1, true, true]]:
+		var d := {"terms": e[0]}
+		t.check(Diplo.breaks_all(d, e[1]) == e[2] and Diplo.ends_peace(d, e[1]) == e[3], "%s part %d" % [e[0], e[1]])
+
+## The desk says it before the button is pressed a second time, and the real button does what it said.
+func scene_test_peace_broken_price_desk(t) -> void:
+	var b := _bought(t, [[Diplo.PEACE, 0, 0, -1], [Diplo.TRIBUTE, 0, 5, Diplo.PAY.find("coal")]])
+	var s = b[0]
+	if s == null:
+		return
+	var cid: int = b[1]
+	var d: Dictionary = b[2]
+	var c := TD._solo(t, s)
+	TD._show(t, c, cid)
+	c.tick()
+	var term = func(): return c.find("Term_1", c.card(int(d.id)))
+	var cost: int = s.diplo.break_cost(s, d)
+	t.check(c.text("TermCost", term.call()) == "costs %d" % cost, "the part shows the whole price: '%s'" % c.text("TermCost", term.call()))
+	TD._press(t, c, "BreakTerm", term.call())
+	c.tick()
+	var said := c.text("Cost", c.card(int(d.id)))
+	t.check(said.contains("breaks all of it") and said.contains(" %d standing" % cost) and said.contains("ends the peace"), "said first: '%s'" % said)
+	t.check(String(d.state) == "signed", "nothing is broken yet")
+	var st := Diplo.standing_of(s, cid, 0)
+	TD._press(t, c, "BreakTerm", term.call())
+	c.tick()
+	t.check(String(d.state) == "broken" and not s.diplo.at_peace(cid, 0), "broken whole: %s" % d)
+	t.check(Diplo.standing_of(s, cid, 0) == maxi(-100, st - cost), "for what it said: %d - %d = %d" % [st, cost, Diplo.standing_of(s, cid, 0)])
+	TD._same(t, s, c, "after the break")
+	c.host.queue_free()

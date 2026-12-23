@@ -173,4 +173,10 @@ static func state_line(sim, d: Dictionary) -> Array:
 ## What breaking costs, before anything is pressed. i = one term, -1 = all of it.
 static func cost_text(sim, d: Dictionary, i := -1) -> String:
 	var c: int = engine(sim).break_cost(sim, d, i)
-	return "Breaking %s costs %d standing with %s." % ["it" if i < 0 else "this part", c, name_of(sim, int(d.civ))]
+	var nm := name_of(sim, int(d.civ))
+	var s := "Breaking %s costs %d standing with %s." % ["it" if i < 0 else "this part", c, nm]
+	if i >= 0 and Diplo.breaks_all(d, i):
+		s = "Breaking this part breaks all of it. That costs %d standing with %s." % [c, nm]
+	if Diplo.ends_peace(d, i) and engine(sim).papers_of(int(d.pid), "signed", int(d.civ)).filter(Diplo._keeps_peace).size() < 2:
+		s += " It ends the peace too. If they are still angry, they can go to war a day after they warn you."
+	return s
