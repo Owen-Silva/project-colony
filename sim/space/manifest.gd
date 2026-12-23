@@ -30,6 +30,7 @@ const ColonyArmy = preload("res://sim/colony_army.gd")
 const B = preload("res://sim/army/barracks.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Landing = preload("res://sim/space/landing.gd")
+const Pad = preload("res://sim/space/pad.gd")
 
 const MAX_PEOPLE := 8
 const MAX_SOLDIERS := B.SQUAD_SIZE
@@ -56,6 +57,8 @@ const E_SOLDIERS := "The ship has room for %d soldiers."
 const E_GOODS := "There is not that much %s free in storage."
 const E_GOODS_MAX := "The ship has room for %d goods."
 const E_BAD := "That can't be loaded."
+const E_NOT_YOURS := "That ship is not yours."
+const E_ELSEWHERE := "That ship is not on this planet."
 
 const E_EMPTY := "The ship is empty."
 const E_PICK := "Pick a place to land."
@@ -94,7 +97,7 @@ static func lift(sim, pid: int, want: Dictionary, load_: Dictionary) -> String:
 		return E_PLAYER
 	sim._flush_hero()
 	var c = p.colony
-	var hero: bool = bool(want.get("hero", false))
+	var hero: bool = want.get("hero") is bool and want.hero
 	var ids := _ids(want.get("people", []))
 	var sqs := _ids(want.get("squads", []))
 	var goods := _goods(want.get("goods", []))
@@ -138,13 +141,19 @@ static func _list(load_: Dictionary, key: String) -> Array:
 		load_[key] = []
 	return load_[key]
 
+## A number out of a player's command, -1 when it is no whole number (a Vector2, a packed list or an object is none).
+static func _num(v) -> int:
+	if typeof(v) == TYPE_FLOAT and v == int(v):   # off the wire
+		return int(v)
+	return v if typeof(v) == TYPE_INT else -1
+
 ## Ids, ascending, once each; [-1] when it is no list of ids.
 static func _ids(v) -> Array:
 	if not (v is Array or v is PackedInt32Array):
 		return [-1]
 	var out: Array = []
 	for e in v:
-		if not (e is int or e is float) or int(e) < 0:
+		if _num(e) < 0:
 			return [-1]
 		if not out.has(int(e)):
 			out.append(int(e))
@@ -157,7 +166,7 @@ static func _goods(v) -> Array:
 	if not v is Array:
 		return [[-1, 0]]
 	for g in v:
-		if not g is Array or g.size() != 2 or int(g[0]) < 0 or int(g[0]) >= Defs.RES_COUNT or int(g[1]) < 0 \
+		if not g is Array or g.size() != 2 or _num(g[0]) < 0 or int(g[0]) >= Defs.RES_COUNT or _num(g[1]) < 0 \
 				or int(g[1]) > MAX_GOODS:
 			return [[-1, 0]]
 		if int(g[1]) > 0:
@@ -333,17 +342,40 @@ static func _lift_squad(sim, c, s: int) -> Dictionary:
 
 # --- Onto the planet ---------------------------------------------------------------------------------------------------
 
-## The player's own landing pad with room for a ship, as the tile the ship stands on; (-1, -1) = none. The pad building
-## answers here once it exists (W3).
-static func pad_at(_sim, _pid: int) -> Vector2i:
+## What put() may take for granted (`how`, added up): the ship comes down on the player's own pad or stands there already;
+## the town's cap was checked before the flight; nobody is told that a ship has landed.
+const SURE := 1
+const ROOM := 2
+const QUIET := 4
+
+## The player's own landing pad with room for a ship, as the tile the ship stands on; (-1, -1) = none.
+static func pad_at(sim, pid: int) -> Vector2i:
+	for id: int in Pad.of(sim, pid):
+		var b: Dictionary = sim.player(pid).colony.building(id)
+		if Pad.can_put(sim, b) == "":
+			return middle(b)
 	return Vector2i(-1, -1)
+
+## The middle tile of a building.
+static func middle(b: Dictionary) -> Vector2i:
+	var sz: Vector2i = Defs.bdef(b.kind).size
+	return Vector2i(posmod(int(b.x) + sz.x / 2, Defs.WORLD_W), int(b.y) + sz.y / 2)
+
+## The player's own finished pad that covers this tile, 0 = none.
+static func pad_under(sim, pid: int, at: Vector2i) -> int:
+	for id: int in Pad.of(sim, pid):
+		var b: Dictionary = sim.player(pid).colony.building(id)
+		var sz: Vector2i = Defs.bdef(b.kind).size
+		if posmod(at.x - int(b.x), Defs.WORLD_W) < sz.x and at.y >= int(b.y) and at.y < int(b.y) + sz.y:
+			return id
+	return 0
 
 ## The tile a ship really lands on: the chosen one, else the pad; (-1, -1) = none.
 static func spot_for(sim, pid: int, at: Vector2i) -> Vector2i:
 	return Vector2i(posmod(at.x, Defs.WORLD_W), at.y) if at.x >= 0 else pad_at(sim, pid)
 
 ## Would put() land this load here? Read only: "" or why not.
-static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1)) -> String:
+static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), how := 0) -> String:
 	if load_.is_empty():
 		return E_EMPTY
 	var p = sim.player(pid)
@@ -355,7 +387,7 @@ static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1)) 
 	if spot.x < 0:
 		return E_PICK
 	var pad := pad_at(sim, pid)
-	if pad.x < 0 or spot != pad:
+	if how & SURE == 0 and (pad.x < 0 or spot != pad):
 		var rep: Dictionary = Landing.report(sim, spot.x, spot.y, p)
 		if not rep.ok:
 			return String(rep.why)
@@ -370,15 +402,17 @@ static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1)) 
 		return ""
 	# A town that filled up while they were gone still takes one ship's people (200 -> at most 220): else a crew, and the
 	# hero with it, would hang over its own home for good. Over the cap it refuses, so ships can't grow a town past that.
-	if (not people.is_empty() or load_.has("squads")) and c.population() > Defs.POP_MAX:
+	if how & ROOM == 0 and (not people.is_empty() or load_.has("squads")) and c.population() > Defs.POP_MAX:
 		return E_POP
+	if how & SURE != 0:
+		return ""
 	if maxi(absi(Defs.wrap_dx(spot.x, c.home.x)), absi(spot.y - c.home.y)) > NEAR:
 		return E_FAR % NEAR
 	return "" if c.crate_reach(spot, NEAR) else E_CUT
 
 ## The clear ground nearest to the player's crate where put() would land this load, (-1, -1) = none (or no town there).
 ## Read only. For a ship whose player picked nothing, and for the "land at my town" button.
-static func near_town(sim, pid: int, load_: Dictionary) -> Vector2i:
+static func near_town(sim, pid: int, load_: Dictionary, how := 0) -> Vector2i:
 	var p = sim.player(pid)
 	if p == null or p.colony == null:
 		return Vector2i(-1, -1)
@@ -390,7 +424,7 @@ static func near_town(sim, pid: int, load_: Dictionary) -> Vector2i:
 				var k := Vector2i(q.x >> 2, q.y >> 2)
 				if no.has(k) or not Landing._clear5(sim.world, q.x, q.y):
 					continue
-				var why := put_error(sim, pid, load_, q)
+				var why := put_error(sim, pid, load_, q, how)
 				if why == "":
 					return q
 				if why in [E_EMPTY, E_THERE, E_POP]:      # no tile would help
@@ -402,8 +436,8 @@ static func near_town(sim, pid: int, load_: Dictionary) -> Vector2i:
 ## there: a crate and what the ship carried, no gifts. A hero alone just stands there. "" or why not. Goods the
 ## stores have no room for stay in `load_`; otherwise it is {} afterwards. `who` {name, civ, color}: a player this
 ## planet has never seen, when his hero is not aboard.
-static func put(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), who := {}) -> String:
-	var why := put_error(sim, pid, load_, at)
+static func put(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), who := {}, how := 0) -> String:
+	var why := put_error(sim, pid, load_, at, how)
 	if why != "":
 		return why
 	var spot := spot_for(sim, pid, at)
@@ -417,7 +451,7 @@ static func put(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), who :=
 	if town and p.colony == null:
 		_found(sim, p, spot)
 	if not hero.is_empty():
-		_put_hero(sim, p, hero, spot)
+		_put_hero(sim, p, hero, spot if p.colony == null else _tiles(p.colony, spot, 1)[0])
 		load_.erase("hero")
 	if town:
 		var c = p.colony
@@ -433,7 +467,8 @@ static func put(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), who :=
 			i = _put_squad(sim, c, pid, s, tiles, i, fam)
 		load_.erase("squads")
 		unload(sim, pid, load_)
-	sim.event("Your ship has landed.", pid)
+	if how & QUIET == 0:
+		sim.event("Your ship has landed.", pid)
 	return ""
 
 ## Goods left aboard a landed ship go into the stores as far as they fit. Returns how many moved.
@@ -512,7 +547,7 @@ static func _tiles(c, spot: Vector2i, n: int) -> Array:
 		var q := Vector2i(posmod(spot.x + off.x, Defs.WORLD_W), spot.y + off.y)
 		if c.world.passable(q.x, q.y) and c.crate_reach(q, NEAR):
 			out.append(q)
-	return out if not out.is_empty() else [spot]
+	return out if not out.is_empty() else [spot if c.world.passable(spot.x, spot.y) else c.home]
 
 ## A colonist steps off the ship: a new id, everything else as it was. In colony.agents and in a household.
 static func _arrive(sim, c, e: Dictionary, tile: Vector2i, fam: Dictionary) -> Dictionary:
@@ -579,24 +614,37 @@ static func _put_squad(sim, c, pid: int, s: Dictionary, tiles: Array, i: int, fa
 # --- With a ship row ---------------------------------------------------------------------------------------------------
 # What the universe calls: the row's phase and its load change together. `ships` is a sim/space/ship.gd object.
 
-## Load what `want` lists into ship id, standing on the planet `sim`. "" or why not.
-static func load_ship(ships, id: int, sim, want: Dictionary) -> String:
+## Is ship id player pid's, and does it stand on (or fly to) planet `body`? -1 = the caller has looked. "" or why not.
+static func ship_error(ships, id: int, pid: int, body: int) -> String:
 	var r: Dictionary = ships.ship(id)
 	if r.is_empty():
 		return ships.E_NO_SHIP
+	if pid >= 0 and int(r.pid) != pid:
+		return E_NOT_YOURS
+	if body >= 0 and body != int(r.from if int(r.ph) == ships.Ph.LOADING else r.to):
+		return E_ELSEWHERE
+	return ""
+
+## Load what `want` lists into ship id, standing on the planet `sim`. "" or why not.
+static func load_ship(ships, id: int, sim, want: Dictionary, pid := -1, body := -1) -> String:
+	var no := ship_error(ships, id, pid, body)
+	if no != "":
+		return no
+	var r: Dictionary = ships.ship(id)
 	if int(r.ph) != ships.Ph.LOADING:
 		return ships.E_NOT_LOADING
 	return lift(sim, int(r.pid), want, r.load)
 
 ## Ship id is over the planet `sim`: land it at its chosen tile, else on the player's pad. "" or why not.
-static func land_ship(ships, id: int, sim, now: int, who := {}) -> String:
+static func land_ship(ships, id: int, sim, now: int, who := {}, body := -1, how := 0) -> String:
+	var no := ship_error(ships, id, -1, body)
+	if no != "":
+		return no
 	var r: Dictionary = ships.ship(id)
-	if r.is_empty():
-		return ships.E_NO_SHIP
 	var ph: int = ships.phase(r, now)
 	if ph != ships.Ph.WAITING:
 		return ships.E_NOT_LEFT if ph == ships.Ph.LOADING else (ships.E_FLYING if ph == ships.Ph.WAY else ships.E_OVER)
-	var why := put(sim, int(r.pid), r.load, ships.spot(r), who)
+	var why := put(sim, int(r.pid), r.load, ships.spot(r), who, how)
 	if why == "":
 		r.ph = ships.Ph.LANDED
 	return why
@@ -644,6 +692,8 @@ static func lose(home_sim, pid: int, load_: Dictionary) -> String:
 		home_sim.set_present(pid, true)
 		var was: int = home_sim._acting
 		home_sim._enter_player(p)
+		if p.colony == null:                # no town anywhere: where his game would start
+			home_sim._place_visitor(Player.land_point(home_sim.seed, 0, home_sim.world.gen))
 		home_sim._respawn()
 		home_sim._enter_player(home_sim.players[was])
 		home_sim._flush_hero()

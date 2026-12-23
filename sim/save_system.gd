@@ -122,7 +122,9 @@ static func _space_problem(sp) -> String:
 		return "bad ships in the save"
 	for r in _list(f, "rows"):
 		if typeof(r) != TYPE_DICTIONARY or typeof(r.get("load")) != TYPE_DICTIONARY \
-				or not ["id", "pid", "kind", "from", "to", "t0", "t1", "ph"].all(func(k): return _whole(r.get(k))):
+				or not ["id", "pid", "kind", "from", "to", "t0", "t1", "ph"].all(func(k): return _whole(r.get(k))) \
+				or not _whole(r.get("pad", 0)) or not _whole(r.get("fuel", 0)) or r.pid < 0 or r.pid >= MAX_PID \
+				or typeof(r.get("name", "")) != TYPE_STRING or not (_list(r, "at").size() in [0, 2]) or not _list(r, "at").all(_whole):
 			return "bad ships in the save"
 	return ""
 

@@ -45,6 +45,13 @@ static func why(sim, b: Dictionary) -> String:
 
 ## The rocket leaves the pad. "" = gone, else the reason.
 static func take(sim, b: Dictionary) -> String:
+	var e := ready(sim, b)
+	if e == "":
+		b.erase("rk")
+	return e
+
+## May the rocket on this pad take a crew and go? "" = yes, else the reason.
+static func ready(sim, b: Dictionary) -> String:
 	var e := _pad_error(sim, b)
 	if e != "":
 		return e
@@ -55,7 +62,6 @@ static func take(sim, b: Dictionary) -> String:
 			return "The rocket is not built yet."
 		FILLING:
 			return "The rocket is not full of fuel yet."
-	b.erase("rk")
 	return ""
 
 ## May a rocket come down on this pad? "" = yes, else the reason.

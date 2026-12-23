@@ -1,0 +1,211 @@
+extends RefCounted
+## Lane space-wire: loading, launching, flying and landing through the orders players give (sim/space/flights.gd), with
+## nobody and nothing lost or doubled on the way. Findings 6 and 7 of rev-1222-space have a test each.
+
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Universe = preload("res://sim/space/universe.gd")
+const Flights = preload("res://sim/space/flights.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const Census = preload("res://sim/space/census.gd")
+const Pad = preload("res://sim/space/pad.gd")
+const PadTest = preload("res://tests/test_space_pad.gd")
+
+# --- Helpers ---------------------------------------------------------------------------------------------------------
+
+## Home with a full rocket on player 0's pad, and Sam (player 1) in a town of his own. -> [universe, pad id, planet]
+static func _game() -> Array:
+	var u = Universe.around(PadTest._town(0))
+	u.home.add_player("Sam", "", 1)
+	u.home.colony.stock[Defs.Res.BREAD] = 300
+	return [u, _rocket(u), u.target()]
+
+static func _rocket(u) -> int:
+	var b := PadTest._pad(u.home)
+	b["rk"] = {"s": Pad.STEPS.size(), "n": 0}
+	return int(b.id)
+
+static func _people(u, n: int) -> Array:
+	var c = u.home.player(0).colony
+	var out: Array = []
+	for a in c.agents:
+		if out.size() < n and Manifest._people_error(c, [int(a.id)], {}) == "" and Manifest.Families.can_work(a):
+			out.append(int(a.id))
+	return out
+
+## One order with the clock standing still.
+static func _do(u, cmd: Dictionary, by := 0, body := 0) -> void:
+	cmd["by"] = by
+	if body != 0:
+		cmd["body"] = body
+	u.enqueue_net(cmd)
+	u.apply_due()
+
+static func _count(u) -> Dictionary:
+	var d := {}
+	for id in u.ids:
+		d = Census.add(d, Census.of_sim(u.bodies[id]))
+	for r in u.fleet.rows:
+		d = Census.add(d, Census.of_load(r.load))
+	return d
+
+static func _hash(u) -> String:
+	return str([u.space_hash()] + u.ids.map(func(id): return u.bodies[id].state_hash()))
+
+static func _here(u, pid: int) -> Array:
+	return u.ids.filter(func(id): return u.bodies[id].player(pid) != null and u.bodies[id].players[pid].present)
+
+## The ship is over its planet now.
+static func _arrive(u, id: int) -> void:
+	u.fleet.ship(id).t1 = u.tick
+	Flights.fly(u)
+	u._sync_afar()
+
+# --- The tests -------------------------------------------------------------------------------------------------------
+
+func test_flights_there_and_back(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var to: int = g[2]
+	var was := _count(u)
+	var ids := _people(u, 2)
+	t.check(ids.size() == 2 and to > 0, "two people can go")
+	_do(u, Commands.space_load(0, g[1], {"hero": true, "people": ids, "goods": [[Defs.Res.BREAD, 40]]}))
+	t.check(u.fleet.rows.size() == 1 and _here(u, 0) == [] and u.where(0) == -1 and u.online(0), "all aboard, the hero stands nowhere")
+	t.check(Census.diff(was, _count(u)).is_empty(), "loaded: %s" % [Census.diff(was, _count(u))])
+	_do(u, Commands.space_unload(0, g[1]))
+	t.check(u.fleet.rows.is_empty() and _here(u, 0) == [0] and u.where(0) == 0, "out again, the rocket stays")
+	t.check(Census.diff(was, _count(u)).is_empty(), "unloaded: %s" % [Census.diff(was, _count(u))])
+	ids = _people(u, 2)
+	_do(u, Commands.space_load(0, g[1], {"hero": true, "people": ids, "goods": [[Defs.Res.BREAD, 40]]}))
+	var spots: Array = u.good_spots(to, 0)
+	t.check(not spots.is_empty() and u.landing(to, spots[0].x, spots[0].y) == "", "there is a good place to land")
+	t.check(u.why_launch(0, g[1], to) == "", "it may go: %s" % u.why_launch(0, g[1], to))
+	_do(u, Commands.space_launch(0, g[1], to, spots[0].x, spots[0].y))
+	var r: Dictionary = u.ship(2)
+	t.check(not r.is_empty() and r.phase_name == "on the way" and r.end - r.start == u.trip_ticks(0, to), "on its way")
+	t.check(not PadTest._pad(u.home).has("rk") and not u.bodies.has(to), "the pad is empty, the planet still nobody's")
+	_do(u, Commands.space_name(0, 2, "  Moon\nBird  "))
+	t.check(u.ship(2).name == "Moon Bird", "the ship has a name")
+	_arrive(u, 2)
+	t.check(u.bodies.has(to) and _here(u, 0) == [to] and u.where(0) == to and u.population(0, to) == 2, "landed, a town of two")
+	t.check(Census.diff(was, _count(u)).is_empty(), "landed: %s" % [Census.diff(was, _count(u))])
+	for i in 40:
+		u.step()
+	was = _count(u)
+	_do(u, Commands.space_load(0, -2, {"hero": true}), 0, to)
+	_do(u, Commands.space_launch(0, -2, 0), 0, to)
+	t.check(u.ship(2).get("phase_name") == "on the way" and _here(u, 0) == [], "the same ship flies home once")
+	_arrive(u, 2)
+	t.check(_here(u, 0) == [0] and u.where(0) == 0 and u.fleet.rows.is_empty(), "home, on his own pad")
+	t.check(Pad.state(PadTest._pad(u.home)) == Pad.FILLING, "the rocket stands there with an empty tank")
+	t.check(Census.diff(was, _count(u)).is_empty(), "back: %s" % [Census.diff(was, _count(u))])
+
+func test_flights_badly_shaped_orders(t) -> void:
+	var g := _game()
+	var u = g[0]
+	_do(u, Commands.space_load(0, g[1], {"goods": [[Defs.Res.BREAD, 10]]}))
+	var h := _hash(u)
+	var n := 0
+	for bad in [Vector2(1, 2), PackedInt32Array([1]), RefCounted.new(), "1", null, 1.5, [1], {}, true]:
+		for cmd in [{"type": "space_load", "pad": g[1], "want": {"people": [bad]}}, {"type": "space_load", "pad": g[1], "want": {"goods": [[bad, 1]]}},
+				{"type": "space_load", "pad": g[1], "want": {"goods": [[1, bad]]}}, {"type": "space_load", "pad": bad, "want": {"hero": true}},
+				{"type": "space_unload", "pad": bad}, {"type": "space_launch", "pad": g[1], "to": bad}, {"type": "space_launch", "pad": bad, "to": g[2]},
+				{"type": "space_launch", "pad": g[1], "to": g[2], "x": bad, "y": 3}, {"type": "space_land", "ship": bad, "x": 1, "y": 1},
+				{"type": "space_land", "ship": 1, "x": 1, "y": bad}, {"type": "space_name", "ship": bad, "name": "A"}]:
+			_do(u, cmd)
+			n += 1
+		if not bad is String:
+			_do(u, {"type": "space_name", "ship": 1, "name": bad})
+		if not bad is Dictionary:
+			_do(u, {"type": "space_load", "pad": g[1], "want": bad})
+	t.check(_hash(u) == h, "%d orders with something odd in them change nothing" % n)
+
+## Finding 6: only the owner, only where the ship is.
+func test_flights_only_the_owner(t) -> void:
+	var g := _game()
+	var u = g[0]
+	_do(u, Commands.space_load(0, g[1], {"goods": [[Defs.Res.BREAD, 10]]}), 1)
+	t.check(u.fleet.rows.is_empty(), "Sam can't load another player's rocket")
+	_do(u, Commands.space_load(0, g[1], {"hero": true}))
+	var h := _hash(u)
+	_do(u, Commands.space_load(0, g[1], {"hero": true}), 1)
+	_do(u, Commands.space_unload(0, g[1]), 1)
+	_do(u, Commands.space_launch(0, g[1], g[2]), 1)
+	_do(u, Commands.space_name(0, 1, "Mine"), 1)
+	_do(u, Commands.space_launch(0, g[1], g[2]), 7)
+	t.check(_hash(u) == h, "nor fly, empty or name it")
+	t.check(Manifest.load_ship(u.fleet, 1, u.home, {"hero": true}, 1, 0) == Manifest.E_NOT_YOURS, "the pieces ask whose it is")
+	t.check(Manifest.load_ship(u.fleet, 1, u.home, {"goods": [[Defs.Res.BREAD, 1]]}, 0, g[2]) == Manifest.E_ELSEWHERE, "and where it is")
+	_do(u, Commands.space_launch(0, g[1], g[2]))
+	h = _hash(u)
+	_do(u, Commands.space_land(0, 1, 100, 100), 1)
+	t.check(_hash(u) == h and u.fleet.ship(1).at == [], "nor pick where it lands")
+	u.fleet.ship(1).t1 = u.tick
+	t.check(Manifest.land_ship(u.fleet, 1, u.home, u.tick, {}, 0) == Manifest.E_ELSEWHERE, "a ship lands only where it flew to")
+
+## Finding 7: the hero of a player with no town anywhere comes back too.
+func test_flights_lost_ship(t) -> void:
+	var g := _game()
+	var u = g[0]
+	_do(u, Commands.space_load(0, g[1], {"hero": true, "goods": [[Defs.Res.BREAD, 10]]}))
+	_do(u, Commands.space_launch(0, g[1], g[2]))
+	t.check(Flights.lose(u, 1) == "" and _here(u, 0) == [0] and u.where(0) == 0 and u.fleet.rows.is_empty(), "back at his town, the bread is gone")
+	var p = u.home.add_visitor("Kim", "", 2, u.home.colony.home)
+	u.home.set_present(p.pid, false)
+	var id: int = u.fleet.add(p.pid, 0, 0, u.tick)
+	u.fleet.ship(id).load = {"hero": {"name": "Kim", "civ": "", "color": 2, "hp": 5, "cold": 0, "air": 0, "pack": []}}
+	u.away[p.pid] = [-id, 1]
+	u.fleet.launch(id, g[2], u.tick, 0)
+	var why := Flights.lose(u, id)
+	t.check(why == "" and _here(u, p.pid) == [0] and u.where(p.pid) == 0 and u.fleet.rows.is_empty(), "no town: back where a game starts (%s)" % why)
+
+func test_flights_rocket_gone_under_the_crew(t) -> void:
+	var g := _game()
+	var u = g[0]
+	_do(u, Commands.space_load(0, g[1], {"hero": true, "people": _people(u, 1), "goods": [[Defs.Res.BREAD, 10]]}))
+	var was := _count(u)
+	PadTest._pad(u.home).erase("rk")
+	Flights.fly(u)
+	t.check(_here(u, 0) == [0] and u.where(0) == 0 and u.fleet.rows.is_empty(), "everyone got out")
+	t.check(Census.diff(was, _count(u)).is_empty(), "with all they had: %s" % [Census.diff(was, _count(u))])
+
+func test_flights_refused_with_a_reason(t) -> void:
+	var g := _game()
+	var u = g[0]
+	t.check(u.why_launch(0, g[1], g[2]) == Flights.E_LOAD_FIRST, "an empty ship stays")
+	_do(u, Commands.space_load(0, g[1], {"goods": [[Defs.Res.BREAD, 10]]}))
+	t.check(u.why_launch(0, g[1], g[2]) == Manifest.E_FOUND, "goods alone start no town")
+	t.check(u.why_launch(0, g[1], 0) != "" and u.why_launch(0, g[1], g[2] + 1) == Flights.E_TOO_FAR, "only the one planet")
+	t.check(u.why_launch(0, g[1] + 99999, g[2]) == Flights.E_PAD_GONE and u.why_launch(1, g[1], g[2]) != "", "his own pad")
+	_do(u, Commands.space_load(0, g[1], {"people": _people(u, 1)}))
+	t.check(u.why_launch(0, g[1], g[2]) == "", "with somebody who can work it may go")
+	for i in u.AWAY_PER_WORLD:
+		u.fleet.launch(u.fleet.add(1, 0, 0, 0), 5000 + i, 0, 0)
+	t.check(u.why_launch(0, g[1], g[2]) == Flights.E_WORLD_CAP, "too many planets")
+	u.fleet.rows = u.fleet.rows.slice(0, 1)
+	u.fleet.launch(u.fleet.add(0, 0, 0, 0), 5000, 0, 0)
+	t.check(u.why_launch(0, g[1], g[2]).begins_with("You can run one town"), "one town away from home each")
+
+func test_flights_saved_on_the_way_and_offline(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var at: Vector2i = u.good_spots(g[2], 0)[0]
+	_do(u, Commands.space_load(0, g[1], {"hero": true, "people": _people(u, 2)}))
+	_do(u, Commands.space_launch(0, g[1], g[2], at.x, at.y))
+	u.fleet.ship(1).t1 = u.tick + 20
+	u.enqueue_net(Commands.player_offline(0, 0))
+	for i in 10:
+		u.step()
+	var v = Universe.new()
+	var why := SaveSystem.from_json(SaveSystem.to_json(u, 1), v)
+	t.check(why == "" and _hash(v) == _hash(u), "saved on the way (%s)" % why)
+	for i in 30:
+		u.step()
+		v.step()
+	t.check(_hash(v) == _hash(u) and u.population(0, g[2]) == 2, "both landed it alike, also with the look copy of only one")
+	t.check(_here(u, 0) == [] and u.where(0) == g[2] and not u.online(0), "its player is away: nobody sees him")
+	u.enqueue_net(Commands.player_online(0, 0))
+	u.step()
+	t.check(_here(u, 0) == [g[2]], "he comes back on the planet he flew to")
