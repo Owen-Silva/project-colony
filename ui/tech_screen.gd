@@ -413,7 +413,7 @@ static func _node(id: String) -> Dictionary:
 	var i := _index(id)
 	if i >= 0:
 		return Tech.NODES[i]
-	for n in Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.LEVELS_NODES:
+	for n in Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.LEVELS_NODES + Tech.SPACE_NODES:
 		if n.id == id:
 			return n
 	return {}
