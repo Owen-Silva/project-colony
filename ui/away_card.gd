@@ -10,6 +10,7 @@ const EUI = preload("res://ui/econ/econ_ui.gd")
 const WRAP := 190                     # art px
 const COLS := 3                       # goods beside each other
 const MOST := 6                       # goods on the card; the rest are one line
+const MIN_DAYS := 1                  # game days of sleep before the card comes at all
 const JUST := 300                     # ticks: a wake that new when I come into the world still gets its card
 
 signal show_pressed(body: int)
@@ -108,7 +109,7 @@ func look(news: Array, tick: int, free: bool, here: int) -> void:
 		if int(r.tick) <= int(_seen.get(int(r.body), _first - JUST)):
 			continue
 		_seen[int(r.body)] = int(r.tick)
-		if int(r.days) >= 1:
+		if int(r.days) >= MIN_DAYS:
 			_show(r, here)
 			return
 

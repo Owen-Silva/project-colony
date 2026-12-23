@@ -122,6 +122,7 @@ static func build() -> String:
 		_economy(),
 		_trade_civs(),
 		_army(),
+		_first_trip(),
 		_why(),
 		_sandbox_saves(),
 		_multiplayer(),
@@ -937,6 +938,49 @@ static func _planes() -> String:
 		", ".join(names), tech, int(DT.PORT_BERTHS[DT.P_AIRPORT]), int(DT.PORT_BERTHS[DT.P_AIRPORT])]
 
 ## navy-n13 (N14): ship and plane parts, and landing craft boarding.
+const Pad = preload("res://sim/space/pad.gd")               # space: the rocket's steps and their goods
+const SpaceShip = preload("res://sim/space/ship.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const LoadScreen = preload("res://ui/load_screen.gd")
+const Rest = preload("res://sim/space/rest.gd")
+const AwayCard = preload("res://ui/away_card.gd")
+
+static func _amounts(goods: Array) -> String:
+	var out: Array = []
+	for g in goods:
+		out.append("%d %s" % [int(g[1]), res_name(int(g[0]))])
+	return ", ".join(out)
+
+static func _first_trip() -> String:
+	var out: Array = ["## Your first trip (space age)", ""]
+	var pad := Defs.bdef(Pad.KIND)
+	var cost: Array = []
+	for r in mini((pad.cost as Array).size(), Defs.RES_COUNT):
+		if int(pad.cost[r]) > 0:
+			cost.append([r, int(pad.cost[r])])
+	out.append("- What you need: the %s research and a %s (%dx%d, costs %s). Research of the space age is not open in a normal game yet; a sandbox has it all." % [
+		_tech_name(Pad.TECH), String(pad.name), pad.size.x, pad.size.y, _amounts(cost)])
+	var steps: Array = []
+	for st in Pad.STEPS:
+		var goods: Array = []
+		for g in st["in"]:
+			goods.append([int(g[0]), int(g[1]) * int(st.n)])
+		steps.append("%s (%s)" % [String(st.name).to_lower(), _amounts(goods)])
+	out.append("- 1. Build the rocket: click the pad and press \"Build a rocket\". Workers of the pad put it together in this order: %s. \"Stop building\" takes it down again; goods already built in are lost." % ", ".join(steps))
+	out.append("- 2. Load it: when the rocket is ready the pad shows \"Load\", \"Where to\" and \"Launch\". On Load you choose if your hero goes, how many settlers go (0 to %d) and which goods (up to %d in all). \"Pack for a new base\" fills in a good first load in one press: %d settlers, %s and %d food. A first base needs at least 1 grown settler, and nobody there has any goods yet." % [
+		Manifest.MAX_PEOPLE, Manifest.MAX_GOODS, LoadScreen.BASE_PEOPLE, _amounts(LoadScreen.BASE_GOODS), LoadScreen.BASE_FOOD])
+	out.append("- 3. Say where to: \"Where to\" opens the space map. A planet you can't fly to says \"Not reachable yet\". On the planet's map pick one of the suggested places or click a spot you like; a spot that won't do says why. A later ship to the same town must land within %d tiles of its crate, or on a free launch pad." % Manifest.NEAR)
+	out.append("- 4. Launch: a button that can't be pressed says why. The flight takes %d to %d minutes, longer to planets further out. Your towns go on meanwhile. With your hero aboard you see the flight; \"Look after my towns\" takes you back to them until you land." % [
+		SpaceShip.TRIP_MIN / (60 * Defs.TICK_RATE), SpaceShip.TRIP_MAX / (60 * Defs.TICK_RATE)])
+	out.append("- 5. Land: the ship comes down on the place you picked, and the first landing starts a new town with a crate there. If the place is taken by then, the ship waits above the planet until you pick another one.")
+	out.append("- Going home: the ship has fuel for one flight home. Click the ship to load it and launch it again.")
+	out.append("- Two planets: once you have two, a button with the planet's name stands by the minimap and changes which one you see. Your hero is on one planet at a time, so things only the hero can do say where the hero is.")
+	out.append("- A town on a planet nobody is on or looks at goes to sleep. When it wakes, what it made and used up in that time is worked out at once. After %s or more a card called \"While you were away\" lists it." % _days(AwayCard.MIN_DAYS))
+	return lines(out)
+
+static func _days(n: int) -> String:
+	return "1 game day" if n == 1 else "%d game days" % n
+
 static func _parts_and_landing() -> String:
 	return "- Ship and plane parts: warships and planes are built from parts. Order them on the Arms tab like weapons: the Vehicle factory makes hull sections, marine engines, airframes and aero engines, the Arms factory naval guns and bomb racks; each ship or plane recruited takes its parts from the armoury. Landing craft carry troops and vehicles (%d places): with the landing craft's squad selected on the map, Load on the Navy panel takes aboard your idle squads within %d tiles of it, for example at the dock where it was built (whole squads; heavy tanks and SP guns are too big), and the panel shows \"Aboard: n of %d\". Unload then lands them on a dry beach." % [
 		_landing_places(), Ship.BOARD_R, _landing_places()]
