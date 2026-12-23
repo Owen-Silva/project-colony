@@ -270,6 +270,8 @@ func test_thousand_trips(t) -> void:
 				bad += 1
 				t.check(false, "round %d: the ships changed in a save" % rounds)
 			sh = q
+		var sums := {}                  # the count, and each planet's hash, carried from one step to the next
+		var h: Array = [0, 0]           # 0 = not known: something was done to that planet
 		for id in sh.rows.map(func(r): return int(r.id)):
 			var r: Dictionary = sh.ship(id)
 			var ph: int = sh.phase(r, now)
@@ -277,9 +279,13 @@ func test_thousand_trips(t) -> void:
 				copied[ph] = 1
 				n.copies += 1
 				sims = _run_copies(t, sims, sh, "phase " + Ship.PH_NAME[ph])
-			var before := _all(sims, sh)
+				sums = {}
+				h = [0, 0]
+			var before: Dictionary = _all(sims, sh) if sums.is_empty() else sums
 			var gone := {}
-			var h := [_hash(sims[0]), _hash(sims[1])]
+			for i in 2:
+				if h[i] == 0:
+					h[i] = _hash(sims[i])
 			var held := JSON.stringify(sh.to_dict())
 			var why := ""
 			var op := ""
@@ -336,11 +342,14 @@ func test_thousand_trips(t) -> void:
 				Ship.Ph.LOST:
 					op = "drop"
 					t.check(sh.drop(id), "a lost ship could not be dropped")
-			var after := Census.add(_all(sims, sh), gone)
+			sums = _all(sims, sh)
+			var after := Census.add(sums, gone)
 			var d := Census.diff(before, after)
 			if not d.is_empty():
 				bad += 1
 				t.check(false, "round %d ship %d %s ('%s'): %s" % [rounds, id, op, why, str(d.slice(0, 8))])
+			if why == "" and op in ["lift", "land", "lose", "unload"]:
+				h = [0, 0]
 			if why != "":
 				why_n[why] = int(why_n.get(why, 0)) + 1
 				if _hash(sims[0]) != h[0] or _hash(sims[1]) != h[1] or JSON.stringify(sh.to_dict()) != held:

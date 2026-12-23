@@ -353,7 +353,7 @@ static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1)) 
 		return E_PICK
 	var pad := pad_at(sim, pid)
 	if pad.x < 0 or spot != pad:
-		var rep: Dictionary = Landing.report(sim, spot.x, spot.y, pid)
+		var rep: Dictionary = Landing.report(sim, spot.x, spot.y, p)
 		if not rep.ok:
 			return String(rep.why)
 	var c = p.colony if p != null else null
