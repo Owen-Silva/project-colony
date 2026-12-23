@@ -8,6 +8,8 @@ extends RefCounted
 ##   warmth  -2..2      moist   -1..1      water  -1..1      mods  Biomes.Mod bit fields
 
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Defs = preload("res://sim/defs.gd")
+const WD = preload("res://sim/weather_defs.gd")
 const B = Biomes.B
 const Mod = Biomes.Mod
 
@@ -23,13 +25,14 @@ const WARMTH_TEXT := ["Freezing", "Cold", "Mild", "Warm", "Scorching"]
 const MOIST_TEXT := ["Dry", "Average", "Wet"]
 const WATER_TEXT := ["Little", "Average", "A lot"]
 const MOD_LABEL := ["Day", "Sun", "In the sky", "Gravity", "Air", "Weather", "Deposits", "Spin"]
+## What each setting DOES, in the numbers of planet_rules.gd (tests/test_planet_rules.gd holds the two together).
 const MOD_TEXT := [
 	["Normal length", "Short", "Long"],
 	["One sun", "Twin suns", "Red sun"],
 	["No moons", "A moon or two", "Many moons", "Rings"],
-	["Normal", "Low", "High"],
-	["Breathable", "Thin", "Toxic"],
-	["Changeable", "Calm", "Stormy"],
+	["Normal", "Low: everyone walks faster", "High: everyone walks slower"],
+	["Good to breathe", "Thin: work outside is slower", "Toxic: keep near your buildings"],
+	["Changing", "Calm: few storms", "Stormy: lots of storms"],
 	["Normal", "Poor", "Rich"],
 	["Turns normally", "One side always lit"],
 ]
@@ -92,18 +95,25 @@ static func biome_text(p: Dictionary) -> String:
 		out.append(Biomes.name_of(b))
 	return ", ".join(out) if not out.is_empty() else "No surface"
 
-## One [label, text] line per field (mods: one per modifier), in Biomes.PARAMS_FIELDS order.
-static func lines(p: Dictionary) -> Array:
-	var bare: bool = p.biomes.is_empty() or (p.biomes.size() == 1 and p.biomes[0] == B.BARREN)
+## One [label, text] line for everything that is true when you stand there, and nothing else (lane planet-rules).
+## Never Day and Spin: every planet has home's day. Weather, Sun and In the sky only where live weather or the real sun
+## is on (off for new worlds). Gravity and Air only where there is ground to stand on.
+static func lines(p: Dictionary, weather := WD.WEATHER_NEW_WORLDS, sun := Defs.SUN_NEW_WORLDS) -> Array:
+	var ground: bool = not p.biomes.is_empty()
+	var bare: bool = not ground or (p.biomes.size() == 1 and p.biomes[0] == B.BARREN)
 	var out := [
 		["Biomes" if p.biomes.size() != 1 else "Biome", biome_text(p)],
 		["Colours", "None" if bare else FOLIAGE_TEXT[p.pal[0] & 3]],
 		["Sky", SKY_TEXT[p.sky]],
-		["Plants", "None" if bare else MIX_TEXT[flora_mix(p.flora)] + DENSITY_TEXT[flora_density(p.flora)]],
+		["Plants", "None" if not ground else "Hardly any" if bare else MIX_TEXT[flora_mix(p.flora)] + DENSITY_TEXT[flora_density(p.flora)]],
 		["Warmth", WARMTH_TEXT[p.warmth + 2]],
 		["Rain", MOIST_TEXT[p.moist + 1]],
 		["Open water", WATER_TEXT[p.water + 1]],
 	]
+	var told := {Mod.SUNS: sun, Mod.MOONS: sun, Mod.GRAVITY: ground, Mod.AIR: ground, Mod.WEATHER: weather and ground,
+		Mod.DEPOSITS: true}
 	for f in MOD_TEXT.size():
+		if not told.get(f, false):
+			continue
 		out.append([MOD_LABEL[f], MOD_TEXT[f][Biomes.mod_get(p.mods, f)]])
 	return out

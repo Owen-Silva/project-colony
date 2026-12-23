@@ -36,7 +36,7 @@ const TOXIC_REFILL := 800                   # near them it is all back in about 
 const TOXIC_WARN := 30 * Defs.TICK_RATE     # ticks left when he is told
 const TOXIC_HURT_EVERY := 64                # with no breath left: TOXIC_HURT hp about every 2 s (whole TOXIC_EVERYs)
 const TOXIC_HURT := 2
-const TOXIC_MSG := "The air here is toxic! You have 30 seconds left. Go back to your buildings or your ship."
+const TOXIC_MSG := "The air here is toxic! You have 30 seconds left. Go back to your buildings or your ship. Your people have masks."
 const AIR_SAFE_R := 6
 
 var gravity := PLAIN

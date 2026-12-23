@@ -357,3 +357,44 @@ func test_planet_rules_weather_off(t) -> void:
 			s.step()
 		h.append([s.storm_t, s.storm_next, s.rng.state if "state" in s.rng else 0])
 	t.check(h[0] == h[1] and h[0] == h[2], "with weather off all three are the same (%s)" % [h])
+
+# --- The card --------------------------------------------------------------------------------------------------------
+
+static func _card(p: Dictionary, weather := false, sun := false) -> Dictionary:
+	var out := {}
+	for l in Params.lines(p, weather, sun):
+		out[l[0]] = l[1]
+	return out
+
+## The words on the card say what the numbers do: a word for each setting that changes something, none where nothing does.
+func test_planet_rules_card_words(t) -> void:
+	var p := Params.neutral(PackedByteArray([Biomes.B.TEMPERATE]))
+	var words := {"Gravity": {}, "Air": {}, "Weather": {}}
+	for v in 3:
+		p.mods = _mods(v, v, v)
+		var c := _card(p, true)
+		var r = PlanetRules.of_mods(p.mods)
+		for k: String in words:
+			words[k][v] = c[k]
+		t.check(c.Gravity.contains("faster") == (r.walk_pct > 100) and c.Gravity.contains("slower") == (r.walk_pct < 100),
+			"gravity %d: \"%s\" is %d%%" % [v, c.Gravity, r.walk_pct])
+		t.check(c.Air.contains("slower") == (r.work_pct < 100 and r.air == PlanetRules.THIN)
+			and c.Air.contains("near your buildings") == (r.air == PlanetRules.TOXIC), "air %d: \"%s\"" % [v, c.Air])
+		t.check(c.Weather.contains("few") == (r.storm_pct < 100) and c.Weather.contains("lots") == (r.storm_pct > 100),
+			"weather %d: \"%s\" is %d%%" % [v, c.Weather, r.storm_pct])
+	print("PLANETRULES card %s" % [words])
+
+func test_planet_rules_card_only_true_lines(t) -> void:
+	var p := Params.neutral(PackedByteArray([Biomes.B.TEMPERATE]))
+	p.mods = 0
+	for f in Biomes.MOD_SHIFT.size():
+		p.mods = Biomes.mod_set(p.mods, f, 1)
+	var c := _card(p)
+	t.check(not (c.has("Day") or c.has("Spin") or c.has("Weather") or c.has("Sun") or c.has("In the sky")),
+		"nothing that is not so in a new world (%s)" % [c.keys()])
+	c = _card(p, true, true)
+	t.check(c.has("Weather") and c.has("Sun") and c.has("In the sky") and not c.has("Day") and not c.has("Spin"),
+		"weather and sky once they are on (%s)" % [c.keys()])
+	t.check(_card(Params.neutral(PackedByteArray([Biomes.B.BARREN]))).Plants == "Hardly any", "a barren world has a few trees")
+	c = _card(Params.neutral(PackedByteArray()))
+	t.check(c.Plants == "None" and not c.has("Gravity") and not c.has("Air"), "no ground: nothing about standing on it")
