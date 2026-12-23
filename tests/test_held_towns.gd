@@ -7,6 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const ArmyScreen = preload("res://ui/army_screen.gd")
 const CmdCheck = preload("res://sim/cmd_check.gd")
 const Held = preload("res://sim/civs/held_towns.gd")
 const Trade = preload("res://sim/trade.gd")
@@ -774,7 +775,9 @@ func test_they_take_it_back(t) -> void:
 		return
 	var r: Dictionary = s.civ_war.rows[cid]
 	t.check(int(r.aim) == CivWar.Aim.RETAKE and s.held_towns.target(r) == sid, "for the town: aim %d" % r.aim)
-	t.check(TW._news(s, "They come to take back the town you hold.") == 1, "and say so a day before")
+	var said := "They come to take back %s." % s.civs.sets[sid].name
+	t.check(TW._news(s, said) == 1 and TW._news(s, "the town you hold") == 0, "and say so a day before, with its name")
+	t.check(ArmyScreen.host_want(s.civ_war.host_info(cid), s).begins_with(said), "the army screen too: %s" % ArmyScreen.host_want(s.civ_war.host_info(cid), s))
 	var h: Dictionary = s.held_towns.rows[sid]
 	var at := Vector2i(int(r.tx), int(r.ty))
 	var b = _same(t, s, "they arm")

@@ -61,24 +61,24 @@ func choose(sim, war, r: Dictionary) -> void:
 	r.arrive_tick = int(r.launch_tick) + war._walk(c, at)
 
 ## What they come for, said with the warning ("" = goods, as ever).
-static func want(aim: int) -> String:
+static func want(aim: int, town := "the town you hold") -> String:
 	if aim == OUTPOST:
 		return "They come to take your outpost and all that is in its store."
 	if aim == SIEGE:
 		return "They come to break your walls and buildings."
 	if aim == RETAKE:
-		return "They come to take back the town you hold."
+		return "They come to take back %s." % town
 	return ""
 
 func warn(sim, r: Dictionary) -> void:
-	var w := want(int(r.aim))
+	var w := want(int(r.aim), sim.held_towns.target_town(r)) if int(r.aim) == RETAKE else want(int(r.aim))
 	if w != "":
 		_tell(sim, int(r.cid), int(r.pid), w)
 
 ## News lines of a host that never comes near the town.
-static func words(r: Dictionary, text: String) -> String:
+static func words(sim, r: Dictionary, text: String) -> String:
 	if int(r.aim) == RETAKE:
-		return text.replace("your colony", "the town you hold")
+		return text.replace("your colony", sim.held_towns.target_town(r))
 	return text.replace("your colony", "your outpost") if int(r.aim) == OUTPOST else text
 
 ## They leave now: sets the aim of the trip (a plan that no longer holds turns into a raid) and returns where they go.

@@ -1242,7 +1242,7 @@ func _host_row(info: Dictionary) -> void:
 			kinds.append(kind_count(int(info.kinds[k]), String(k)))
 	if not kinds.is_empty():
 		_wrap(col, ", ".join(kinds), DIM).name = "Kinds"
-	_wrap(col, host_want(info), DIM).name = "Want"
+	_wrap(col, host_want(info, sim), DIM).name = "Want"
 	if coming and CivHosts.is_met(sim, me, cid):       # nobody can write to a civilization they have not met
 		var pb := _small_button(row, "Make peace", Vector2(64, 16))
 		pb.name = "MakePeace"
@@ -1273,7 +1273,7 @@ static func host_when(info: Dictionary, t: int) -> String:
 		CivWar.St.LEAVE: return "Leaving your outpost" if int(info.aim) == CivWar.Aim.OUTPOST else "Leaving your colony"
 	return "On the way home, back in %s" % CivWar._march_time(int(info.arrive) - t)
 
-static func host_want(info: Dictionary) -> String:
+static func host_want(info: Dictionary, sim = null) -> String:
 	var st := int(info.state)
 	if st == CivWar.St.LEAVE or st == CivWar.St.HOME:
 		var got := PackedStringArray()
@@ -1283,6 +1283,8 @@ static func host_want(info: Dictionary) -> String:
 				got.append("%d %s" % [int(info.loot[r]), Defs.RES_NAMES[i] if i >= 0 and i < Defs.RES_NAMES.size() else str(r)])
 		return "They carry off %s." % ", ".join(got) if not got.is_empty() else "They carry nothing off."
 	var want := CivWar.CivSiege.want(int(info.aim))
+	if int(info.aim) == CivWar.Aim.RETAKE and sim != null:   # (which of his towns)
+		want = CivWar.CivSiege.want(int(info.aim), sim.held_towns.target_town({"cid": int(info.civ), "pid": int(info.pid), "tx": int(info.target[0]), "ty": int(info.target[1])}))
 	if want != "":
 		return want + " Make peace with them and they turn back."
 	if int(info.aim) == CivWar.Aim.DEMAND:

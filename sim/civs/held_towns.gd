@@ -327,6 +327,11 @@ func target(r: Dictionary) -> int:
 			return sid
 	return -1
 
+## Its name, for the news and the army screen.
+func target_town(r: Dictionary) -> String:
+	var sid := target(r)
+	return _town(sid) if sid >= 0 else "the town you hold"
+
 ## One pass of their host at his place. True = nothing (more) to do here.
 func retake(sim, r: Dictionary) -> bool:
 	var sid := target(r)

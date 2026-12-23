@@ -302,7 +302,7 @@ func _edge_to(sim, cid: int, h: Vector2i) -> Vector2i:
 	return Vector2i(-1, -1)
 
 func _tell(sim, r: Dictionary, text: String) -> void:
-	sim.diplo._tell(sim, int(r.cid), int(r.pid), CivSiege.words(r, text))   # (only to a player who has met them)
+	sim.diplo._tell(sim, int(r.cid), int(r.pid), CivSiege.words(sim, r, text))   # (only to a player who has met them)
 
 func _name(sim, r: Dictionary) -> String:
 	return Trade.civ_name(sim, int(r.cid))
