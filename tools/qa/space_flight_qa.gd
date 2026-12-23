@@ -12,6 +12,8 @@ const Rig = preload("res://tools/qa/space_rig.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
 const SpaceMap = preload("res://ui/space_map.gd")
 const Inventory = preload("res://ui/inventory.gd")
+const SpaceArt = preload("res://game/art/space_art.gd")
+const LoadScreen = preload("res://ui/load_screen.gd")
 
 var main
 var qa
@@ -131,10 +133,17 @@ func _load(s) -> void:
 	await _press("CrewMinus")
 	check("minus lets him stay", _words("CrewLine") == "Settlers: 0 of %d" % Manifest.MAX_PEOPLE, _words("CrewLine"))
 	await _press("PackBase")
-	var plan: Dictionary = ls.plan.duplicate(true)
-	check("the new base has settlers and goods", int(plan.people) > 0 and not (plan.goods as Dictionary).is_empty(), str(plan))
+	check("what the game packs fits into a new base", LoadScreen.over_line(ls.plan) == "" and _words("LoadNote").begins_with("On the ship"), "%s '%s'" % [ls.plan, _words("LoadNote")])
 	_fits("packed", ls, ls.panel)
 	await qa.shot("3-load-packed")
+	for i in 5:
+		await _press("LoadMore10_stone")
+	var over: int = LoadScreen._count(ls.plan) - LoadScreen.base_store()
+	check("more than the new base can hold is said in red", over > 0 and _words("LoadNote").contains("%d will wait on the ship" % over), "%d '%s'" % [over, _words("LoadNote")])
+	var plan: Dictionary = ls.plan.duplicate(true)
+	check("the new base has settlers and goods", int(plan.people) > 0 and not (plan.goods as Dictionary).is_empty(), str(plan))
+	_fits("too much", ls, ls.panel)
+	await qa.shot("3-load-too-much")
 	var g: int = (plan.goods as Dictionary).keys()[0]
 	var stays: int = Manifest.free_goods(s.colony, g) - int(plan.goods[g])
 	check("the line says how much stays in storage", _words("Have_%s" % Defs.RES_IDS[g]).contains(str(stays)), "%s / %d" % [_words("Have_%s" % Defs.RES_IDS[g]), stays])
@@ -246,11 +255,79 @@ func _secs(since: int) -> float:
 	return (uni.tick - since) / 30.0
 
 func _launch_shots(when: String) -> void:
+	var id := int(_ship().id)
 	var t0 := int(_ship().start)
+	_rec_on()
 	for at in [0.9, 2.2, 3.4, 4.8]:
 		await qa.until(func(): return _secs(t0) >= at, 8.0)
-		await qa.shot("13-launch-%s-%d" % [when, int(at * 10)])
-	print("FLYQA note launch frame ms %.1f" % (Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0))
+		_in_view("%s launch at %.1f s" % [when, at], id)
+		if at < 1.0:
+			check("the panels about the ship are gone", main.selected_id == 0 and not main.space_ui.card.is_open() \
+				and not main.hud_colony.pad_row.is_visible_in_tree())
+		await _rec_shot("13-launch-%s-%d" % [when, int(at * 10)])
+	_rec_off("%s launch" % when, 100.0)
+
+# ---------------------------------------------------------------- the time of a frame
+
+var _rec: Array = []                  # [ms, tick, shown body, scripts' part in ms] of every frame
+var _rec_last := 0
+var _rec_skip := 0
+var _idle_ms := 0.0                   # the longest frame while nothing happens on this machine
+
+func _rec_on() -> void:
+	_rec.clear()
+	_rec_last = 0
+	process_frame.connect(_rec_frame)
+
+func _rec_frame() -> void:
+	var now := Time.get_ticks_usec()
+	if _rec_skip > 0:
+		_rec_skip -= 1
+		_rec_last = 0
+		return
+	if _rec_last > 0:
+		_rec.append([(now - _rec_last) / 1000.0, uni.tick, main.space_ui.here(), Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
+	_rec_last = now
+
+## Writing the picture takes longer than any frame of the game: this frame and the few after it (the clock catches up)
+## don't count.
+func _rec_shot(name: String) -> void:
+	_rec_skip = 1000
+	await qa.shot(name)
+	_rec_skip = 5
+
+func _rec_off(what: String, most := 0.0) -> float:
+	process_frame.disconnect(_rec_frame)
+	_rec_skip = 0
+	if _rec.is_empty():
+		return 0.0
+	var all: Array = _rec.map(func(r): return r[0])
+	all.sort()
+	var by := _rec.duplicate()
+	by.sort_custom(func(a, b): return a[0] > b[0])
+	var top: float = all[-1]
+	print("FLYQA note frames of the %s: %d, middle %.1f ms, longest %s" % [what, all.size(), all[all.size() / 2],
+		", ".join(by.slice(0, 5).map(func(r): return "%.0f ms (tick %d, planet %d, scripts %.0f)" % r))])
+	if most > 0.0:
+		check("no frame of the %s takes over %d ms" % [what, int(maxf(most, _idle_ms * 1.5))], top <= maxf(most, _idle_ms * 1.5), "%.1f, idle %.1f" % [top, _idle_ms])
+	return top
+
+## The whole ship stands between the top bar and the bottom bar.
+func _in_view(what: String, id: int) -> void:
+	var s: Dictionary = main.space_ui.ships.ride_spot(id)
+	if not check(what + ": I see the ship", not s.is_empty() and not main.space_ui.flight.is_open() and main.space_ui.view.riding(), "%s %s" % [s, main.space_ui.view.riding()]):
+		return
+	var vs: Vector2 = main.get_viewport().get_visible_rect().size
+	var z := float(main.zoom)
+	var d: Vector2 = s.at - Vector2(0, s.rise) - main.camera.position - Vector2(main.chunks.origin_x, main.chunks.origin_y)
+	d.x = wrapf(d.x, -Defs.WORLD_W * 8.0, Defs.WORLD_W * 8.0)
+	var h := SpaceArt.ROCKET_H * z
+	var box := Rect2(vs * 0.5 + d * z - Vector2(20 * z, h * 0.5), Vector2(40 * z, h))
+	var top: float = main.hud_colony.top_rect().end.y
+	var low: float = main.hud_colony.bottom_rect().position.y
+	check(what + ": the ship is under the top bar", box.position.y >= top - 2.0 and box.position.x >= 0.0 and box.end.x <= vs.x, "%s, bar to %.0f, zoom %s" % [box, top, z])
+	check(what + ": and over the bottom bar", box.end.y <= low + 2.0 or h > low - top - 8.0 * z, "%s, bar from %.0f" % [box, low])
+	check(what + ": no pin and no red box on it", not main.wp_markers.canvas.visible and not main.hud_survival.banner.is_visible_in_tree())
 
 ## Turn the clock of my ship: `p` of a trip of 3 minutes is behind it.
 func _at(p: float) -> void:
@@ -263,6 +340,9 @@ func _aboard(first: bool) -> void:
 	check("my hero is aboard", uni.where(main.me) < 0, str(uni.where(main.me)))
 	await qa.until(func(): return fl.is_open(), 14.0)
 	check("the flight opens by itself after the launch", fl.is_open())
+	await qa.wait(0.3)
+	check("only the sky shows: no bars, no pins, no red box", not main.hud_colony.visible and not main.hud_survival.visible and not main.wp_markers.canvas.visible,
+		"%s %s %s" % [main.hud_colony.visible, main.hud_survival.visible, main.wp_markers.canvas.visible])
 	var win := Rect2(Vector2.ZERO, Vector2(root.size))
 	check("its panel is on the screen", win.encloses(QA.rect_of(qa.node("FlightPanel"))), str(QA.rect_of(qa.node("FlightPanel"))))
 	for p in [0.05, 0.5, 0.93]:
@@ -298,20 +378,33 @@ func _land(when: String, first: bool) -> void:
 	var r: Dictionary = uni.fleet.ship(int(_ship().id))
 	r.t1 = uni.tick + 9 * 30
 	var t1 := int(r.t1)
+	var id := int(r.id)
+	var waits := maxi(0, LoadScreen._count(main.space_ui._cargo(_ship())) - LoadScreen.base_takes(main.space_ui._cargo(_ship())))
+	_rec_on()
 	if first:
 		await qa.until(func(): return uni.where(main.me) == to, 14.0)
 		await qa.frames(3)
-		await qa.shot("18-land-%s-veil" % when)
+		await _rec_shot("18-land-%s-veil" % when)
 	else:
-		for at in [-4.0, -2.2, -1.1, -0.3]:
+		for at in [-3.4, -2.2, -1.1, -0.3]:
 			await qa.until(func(): return _secs(t1) >= at, 12.0)
-			await qa.shot("18-land-%s-%d" % [when, int(-at * 10)])
+			if at == -0.3:
+				_in_view("%s landing" % when, id)
+			await _rec_shot("18-land-%s-%d" % [when, int(-at * 10)])
 		check("my eyes went to where it lands", main.space_ui.here() == to, str(main.space_ui.here()))
 	await qa.until(func(): return _secs(t1) >= 0.7, 12.0)
-	await qa.shot("18-land-%s-smoke" % when)
+	if first:                            # the ship that came home is empty and gone at once
+		_in_view("%s landing" % when, id)
+	await _rec_shot("18-land-%s-smoke" % when)
+	if first and waits > 0:
+		check("the loading screen's number was right", LoadScreen._count(main.space_ui._cargo(_ship())) == waits, "%d / %s" % [waits, _ship()])
+		check("one friendly line about what waits on the ship", await qa.until(func(): return main.hud.toast_text().contains("%d goods wait on the ship" % waits), 5.0), "%d '%s'" % [waits, main.hud.toast_text()])
+		await _rec_shot("18-land-%s-full" % when)
+		check("and no red box", not main.hud_survival.banner.visible)
 	check("my hero is down", uni.where(main.me) == to, "%d %s" % [uni.where(main.me), _ship()])
 	check("I see the planet he is on", main.space_ui.here() == to and main.sim == uni.bodies.get(to), str(main.space_ui.here()))
 	await qa.until(func(): return _secs(t1) >= 3.5, 12.0)
+	_rec_off("%s landing" % when)
 	await qa.shot("19-landed-%s" % when)
 
 func _back() -> void:
@@ -576,6 +669,9 @@ func _run() -> void:
 	s.paused = false
 	await qa.wait(1.5)
 	await _fade(s)
+	_rec_on()
+	await qa.wait(3.0)
+	_idle_ms = _rec_off("quiet town")
 	await _load(s)
 	await _choose(s)
 	await _launch(s)

@@ -18,7 +18,7 @@ for R in ${FLY_RES:-1280x720 1920x1080}; do
 	timeout 1300 $G --path . --resolution $R --rendering-driver opengl3 -s tools/qa/space_flight_qa.gd \
 		--no-title -- --out=shots/$R > fly_$R.log 2>&1
 	echo "exit $?"
-	grep -aE "FLYQA|SCRIPT ERROR|Parse Error|ERROR:" fly_$R.log | head -90
+	grep -aE "FLYQA|SCRIPT ERROR|Parse Error|ERROR:" fly_$R.log | head -170
 	grep -q "FLYQA GATE OK" fly_$R.log || bad=1
 	grep -q "SCRIPT ERROR" fly_$R.log && bad=1
 done
