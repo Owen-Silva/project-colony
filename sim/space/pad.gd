@@ -129,17 +129,29 @@ static func _stop(c, b: Dictionary) -> String:
 			return "There is no rocket on this pad."
 		FILLING, READY:
 			return "The rocket is already built."
+	var left := _hand_back(c, b, 0)
+	c._event("Rocket stopped. Unused goods went back to storage%s." % ("" if left == 0
+		else ", %d wait on the pad (storage full)" % left))
+	return ""
+
+## A ship that landed here leaves on its own fuel: what the crew has pumped so far goes back to storage.
+static func leave(c, b: Dictionary) -> void:
+	var left := _hand_back(c, b, fuel_in(b))
+	if left > 0:
+		c._event("Storage is full. Goods wait on the launch pad: %d." % left)
+
+## The pad is empty again and its crew lets go of it; its goods and `tank` fuel go to storage. -> how many had no room
+static func _hand_back(c, b: Dictionary, tank: int) -> int:
 	c._release_all_for(int(b.id))                  # bundles in hand go back to b.inp, carried goods to storage
 	b.erase("rk")
+	b.inp[R.FUEL] += tank
 	var left := 0
 	for r in Defs.RES_COUNT:
 		var n := int(b.inp[r])
 		if n > 0:
 			b.inp[r] = n - int(c.deposit(r, n))   # storage full: the rest waits on the pad for the next rocket
 			left += int(b.inp[r])
-	c._event("Rocket stopped. Unused goods went back to storage%s." % ("" if left == 0
-		else ", %d wait on the pad (storage full)" % left))
-	return ""
+	return left
 
 # --- The crew (colony.gd _think_worker, industry.gd craft tasks) ------------------------------------------------------------
 

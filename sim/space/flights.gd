@@ -323,7 +323,7 @@ static func _launch(u, pid: int, body: int, pad: int, to: int, x: int, y: int) -
 	if pad > 0:
 		var b: Dictionary = u.bodies[body].player(pid).colony.building(pad)
 		if int(r.get("fuel", 0)) > 0:
-			b.erase("rk")                    # on its own fuel, however far the pad is with filling it up
+			Pad.leave(u.bodies[body].player(pid).colony, b)   # on its own fuel, however far the pad is with filling it up
 		else:
 			Pad.take(u.bodies[body], b)
 	u.fleet.launch(int(r.id), to, u.tick, Ships.trip_ticks(u.gal(), body, to))

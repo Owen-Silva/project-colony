@@ -285,3 +285,55 @@ func test_held_a_town_gives_air(t) -> void:
 static func _stand(s, p: Vector2i) -> void:
 	s.hero_x = posmod(p.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
 	s.hero_y = p.y * Defs.SUB + Defs.SUB / 2
+
+# --- Ships and a planet that sleeps (rev-wire-2) ---------------------------------------------------------------------------
+
+## A ship lands on his pad away from home, the crew starts to fill it, and it leaves on its own fuel: what they pumped
+## goes back to storage, or waits on the pad when storage is full.
+func test_held_pumped_fuel_comes_back(t) -> void:
+	var fuel: int = Defs.Res.FUEL
+	for full: bool in [false, true]:
+		var how := "storage full" if full else "room in storage"
+		var g := Z._away(true)
+		var u = g[0]
+		var to: int = g[1]
+		var s = u.bodies[to]
+		var c = s.player(0).colony
+		var p: Vector2i = F.PadTest._spot(s, 5, 5)
+		t.check(p.x >= 0 and s.colony == c, "setup: room for a pad")
+		if p.x < 0:
+			return
+		var b: Dictionary = F.PadTest._add(s, "launch_pad", p.x, p.y)
+		var q: Vector2i = F.PadTest._spot(s, 4, 4)
+		if q.x >= 0:
+			F.PadTest._add(s, "warehouse", q.x, q.y)
+		var pad: int = F._rocket(u)
+		F._do(u, Commands.space_load(0, pad, {"people": F._people(u, 1)}))
+		F._do(u, Commands.space_launch(0, pad, to))
+		var id: int = u.fleet.rows[-1].id
+		F._arrive(u, id)
+		var r: Dictionary = u.fleet.ship(id)
+		t.check(int(r.get("pad", 0)) == int(b.id) and int(r.get("fuel", 0)) == 1 and F.Pad.state(b) == F.Pad.FILLING, "it stands on his pad there: %s" % [r])
+		if F.Pad.state(b) != F.Pad.FILLING:
+			return
+		b.rk.n = 3
+		t.check(int(c.deposit(fuel, 10)) == 10 and c.agents.size() >= 2, "setup: fuel and a crew")
+		b.inp[fuel] = 5
+		c.agents[0].task = {"k": "craft", "s": "go", "b": int(b.id)}
+		F.Pad.arrive(c, c.agents[0], b)
+		t.check(int(b.inp[fuel]) == 0 and F.Pad._fetch(c, c.agents[1], b, fuel, 5), "one pumps, one fetches")
+		if full:
+			c.deposit(Defs.Res.LOGS, 1000000)
+		else:
+			t.check(int(c.capacity()) - int(c.stock_total()) >= 20, "setup: room for 20 fuel")
+		var before: int = F.PadTest._held(s, fuel) + F.PadTest._inside(b, fuel)
+		t.check(before == 30, "30 fuel in all (%d)" % before)
+		F._do(u, Commands.space_load(0, int(b.id), {"hero": true}), 0, to)
+		F._do(u, Commands.space_launch(0, int(b.id), 0), 0, to)
+		t.check(u.ship(id).get("phase_name") == "on the way" and not b.has("rk"), "it left (%s)" % how)
+		t.check(F.PadTest._held(s, fuel) == before, "no fuel is lost, %s: %d of %d" % [how, F.PadTest._held(s, fuel), before])
+		t.check(int(b.inp[fuel]) == (20 if full else 0), "on the pad, %s: %d" % [how, int(b.inp[fuel])])
+		t.check(int(c.stock_reserved[fuel]) == 0 and int(b.inp_inc[fuel]) == 0, "nothing is promised any more (%s)" % how)
+		t.check(not c.agents.any(func(a): return int(a.task.get("b", 0)) == int(b.id) or int(a.task.get("to", 0)) == int(b.id)), "the crew let go of it (%s)" % how)
+		var two := Z._reload(u)
+		t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "saved like that (%s) %s" % [how, two[0]])
