@@ -44,9 +44,7 @@ const LOAN_SHARE_BP := 7000
 const MAX_ENTRIES := 8
 const MAX_PER_SECTOR := 2
 const MAX_EXPANSIONS := 8
-const BUILD_GOODS := ["planks", "cut_stone", "iron", "steel", "bricks", "concrete", "glass"]   # what building sites use up
 const DEPOSIT_MAX_FIRMS := 4
-const DEPOSIT_PEOPLE := 125          # one deposit company of a kind per 125 people of the town, never fewer than the 4 above
 const EXP_UTIL_BP := 8000
 const EXP_SHORT_BP := 300
 const RECAP_SHORT_BP := 2000         # owners refinance a producer in distress whose good is >= 20 % short ...
@@ -538,10 +536,6 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 	if steal and price * DE.BP <= vc * STEAL_BP:
 		return PackedInt64Array()
 	var top_new: int = _host_lv_max(e, si)
-	# Lane build-mats: a maker of a building material the town is short of starts small: a big one would wait for the
-	# very planks and stone it is there to make.
-	if m.short_bp[g] >= SHORT_SEEN_BP and DE.GOOD_IDS[g] in BUILD_GOODS:
-		top_new = 1
 	for lvl in range(LEVEL_MAX_NEW, 0, -1):
 		if lvl > top_new:
 			continue
@@ -598,7 +592,7 @@ func _site(e, si: int, makers: int) -> int:
 				if k >= 0 and not e.zoning.is_claimed(k) and (best < 0 or k < best):
 					best = k
 			return best if best >= 0 else -2
-		if makers >= maxi(DEPOSIT_MAX_FIRMS, e.households.pop_total() / DEPOSIT_PEOPLE):
+		if makers >= DEPOSIT_MAX_FIRMS:
 			return -2
 	return e.zoning.pick_site(si)
 

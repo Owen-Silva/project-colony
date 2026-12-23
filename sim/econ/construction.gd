@@ -9,7 +9,7 @@ extends "res://sim/econ/econ_module.gd"
 ##
 ## BOOTSTRAP (no builder firm yet). The charter town has no private firms at all, so nobody sells "constr". While the
 ## colony has no ACTIVE builder firm, a founding project (owner = a BUILDING firm) is built by the firm's own in-house
-## crew: post() calls firms.set_crew(fid, n, crew_now) with n = ceil(work_h / (CREW_DAYS x CREW_H_PER_DAY)) capped at CREW_MAX;
+## crew: post() calls firms.set_crew(fid, n) with n = ceil(work_h / (CREW_DAYS x CREW_H_PER_DAY)) capped at CREW_MAX;
 ## the crew are ordinary hires (labour board, builder class mix) that the firm pays in its daily slice (the wages are
 ## capex). Each crew worker adds CREW_H_PER_DAY builder-hours a day. The first builder firm builds itself the same way.
 ## A project that started with a crew keeps it to the end; once a builder firm is ACTIVE, new projects buy constr.
@@ -38,8 +38,6 @@ const MAKE_DO_H := 24
 const STALL_D := 8                  # no progress for 8 days while the payer cannot pay: given up (CREDIT_TIGHT)
 const QUEUE_D := 60                  # no progress for 60 days while it can (waiting for builders / materials): SHORTAGE
 const KEEP_DONE_H := 72              # finished / cancelled projects stay visible for status() this long
-const MAT_AHEAD_D := 2               # a site asks for the materials its people use up in the next days, not for all at once ...
-const MAT_SMALL := 10                # ... and for all of a good once no more than this is missing
 const MAT_HEADSTART_BP := 1000       # site work up to 10 % can start before any material arrives
 ## Material mix by zone (value shares, bp).
 const MAT_SPLIT := [[], [["planks", 6000], ["cut_stone", 4000]], [["planks", 6000], ["cut_stone", 4000]],
@@ -154,7 +152,7 @@ func post(owner_acct: int, kind: String, cell: int, work_hours: int, materials: 
 				n = clampi(work_hours * int(e.firms.s_jobs[_si_builder]) / maxi(1, bh), 1, CREW_MAX)
 			p["crew"] = n
 			if bool(p.approved):
-				e.firms.set_crew(fid, n, crew_now(pid))   # else hired when the permit comes (approve)
+				e.firms.set_crew(fid, n)   # else hired when the permit comes (approve)
 	return pid
 
 ## No permit needed: the state's own builds, or no planning minister in office (the town approves everything).
@@ -172,22 +170,6 @@ func crew_backlog_h() -> int:
 		if _live(p) and int(p.crew) > 0:
 			t += maxi(0, int(p.work_h) - int(p.done_mh) / 1000)
 	return t
-
-## Crew that does h builder-hours in d days.
-static func _crew_size(h: int, d: int) -> int:
-	return clampi((maxi(1, h) + d * CREW_H_PER_DAY - 1) / (d * CREW_H_PER_DAY), 1, CREW_MAX)
-
-## Lane build-mats: people of its own crew project pid has work for now: enough to do in MAT_AHEAD_D days what the
-## materials on site allow, at most its crew; 0 while nothing is on site or what is there is used up.
-func crew_now(pid: int) -> int:
-	var p = _find(pid) if pid >= 0 else null
-	if p == null or not _live(p) or int(p.crew) <= 0:
-		return 0
-	var frac: int = _mat_frac(p)
-	if frac <= 0:
-		return 0
-	var room: int = int(p.work_h) * 1000 * maxi(frac, MAT_HEADSTART_BP) / DE.BP - int(p.done_mh)
-	return mini(int(p.crew), _crew_size((room + 999) / 1000, MAT_AHEAD_D)) if room > 0 else 0
 
 ## Builder-hours still to do on approved live projects that buy them (no in-house crew): the builders' order book.
 func queue_h() -> int:
@@ -223,7 +205,7 @@ func approve(pid: int, yes: bool, cause: int = DE.Cause.PLAYER) -> void:
 			p.last_h = e.h
 			var own := int(p.owner)
 			if int(p.crew) > 0 and own >= DE.ACC_FIRM:
-				e.firms.set_crew(own - DE.ACC_FIRM, int(p.crew), crew_now(pid))
+				e.firms.set_crew(own - DE.ACC_FIRM, int(p.crew))
 		_dirty = true
 	else:
 		cancel(pid, cause)
@@ -601,13 +583,12 @@ func _take_fills(e, h: int) -> void:
 			if capex > 0 and py >= DE.ACC_FIRM:
 				e.firms.note_capex(py - DE.ACC_FIRM, capex)
 
-## Materials: bid what is missing and used soon (_soon_bp); a material the colony cannot supply at all is made do with builder-hours.
+## Materials: bid what is missing; a material the colony cannot supply at all is made do with builder-hours.
 ## Returns true when a bid went out.
 func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 	var m = e.market
 	var pc: int = maxi(1, m.prices[_cg])
 	var bid := false
-	var soon: int = _soon_bp(p)
 	for mt in p.mats:
 		var g: int = int(mt[0])
 		var miss: int = int(mt[1]) - int(mt[2])
@@ -627,26 +608,12 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 				var n: int = clampi((left_h + CREW_DAYS * CREW_H_PER_DAY - 1) / (CREW_DAYS * CREW_H_PER_DAY), 1, CREW_MAX)
 				if n > int(p.crew):
 					p.crew = n
-					e.firms.set_crew(own - DE.ACC_FIRM, n, crew_now(int(p.pid)))
+					e.firms.set_crew(own - DE.ACC_FIRM, n)
 			continue
-		var ask := miss
-		if miss > MAT_SMALL:
-			ask = mini(miss, (int(mt[1]) * soon + DE.BP - 1) / DE.BP - int(mt[2]))
-			if ask <= 0:
-				continue
-		m.bid(py, g, ask, DE.CAT_CONSTRUCTION)
-		mt[3] = ask
+		m.bid(py, g, miss, DE.CAT_CONSTRUCTION)
+		mt[3] = miss
 		bid = true
 	return bid
-
-## Lane build-mats: share of its materials project p has used up MAT_AHEAD_D days from now, at the pace of its crew (a
-## site worked by builders: of the crew that would do it in CREW_DAYS). In a shortage a big new site does not take the
-## planks a nearly finished one is waiting for.
-func _soon_bp(p: Dictionary) -> int:
-	var all: int = int(p.work_h) * 1000
-	var crew: int = int(p.crew) if int(p.crew) > 0 else _crew_size(int(p.work_h), CREW_DAYS)
-	var soon: int = int(p.done_mh) + crew * CREW_H_PER_DAY * MAT_AHEAD_D * 1000
-	return DE.BP if soon >= all else (soon * DE.BP + all - 1) / all
 
 ## Units per hour the colony's producing firms plan to make of good g (0 = nobody makes it now).
 func _made_rate_h(e, g: int) -> int:
