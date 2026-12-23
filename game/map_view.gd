@@ -342,7 +342,8 @@ static var _palette_img: Image
 static var _pal_planet = null                   # the BiomeBake planet the palette rows follow (null: fallbacks)
 static var _pal_todo: Array = []                # biome ids whose rows wait for their baked looks
 static var _pal_work: Array = []                # [biome, next kind, colours so far] of the row being measured
-static var _pal_avg := {}                       # ground image instance id / tree list -> mean Color
+static var _pal_drawn := PackedByteArray()      # biome id -> the palette value its row was last painted for (PlanetParams.pal)
+static var _pal_avg := {}                       # ground image instance id / tree image ids -> mean Color
 
 ## A ShaderMaterial for the fog passes (map.gdshader mode 1), colours from the art palette.
 static func make_fog_material() -> ShaderMaterial:
@@ -407,14 +408,19 @@ static func palette_texture() -> ImageTexture:
 	return _palette_tex
 
 ## Terrain id -> colour (MAP_COLORS.size() entries) for biome b before its looks are baked: row 0's colours with
-## the biome's kinds tinted by its MAP_RGB (TEMPERATE, BARREN and unknown ids: MAP_COLORS).
-static func palette_row_fallback(b: int) -> Array:
+## the biome's kinds tinted by its MAP_RGB (TEMPERATE, BARREN and unknown ids: MAP_COLORS). pal (planet-look): the
+## planet's palette value for the biome; each kind shifts the way the recipe's colours do (BiomeBake.map_tints).
+static func palette_row_fallback(b: int, pal: int = 0) -> Array:
 	var out: Array = MAP_COLORS.duplicate()
 	if b <= 0 or b >= Biomes.COUNT:
 		return out
 	var c := Color.hex((Biomes.map_rgb(b) << 8) | 0xff)
 	var by_kind := [c, c.darkened(0.38).lerp(P.LEAF[1], 0.2), P.STONE[2].lerp(c, 0.25), P.SAND[2].lerp(c, 0.3),
 		P.WATER[2].lerp(c, 0.12), P.MOUNTAIN[2].lerp(c, 0.2), P.ICE[2], c]
+	if pal != 0:
+		var by := BiomeBake.map_tints(b, pal)
+		for k in by_kind.size():
+			by_kind[k] = BiomeBake.shifted(by_kind[k], by[k])
 	return _row_from_kinds(by_kind)
 
 ## A palette row from one colour per Biomes.Kind: the kind terrains take their kind's colour; the objects on open
@@ -444,7 +450,8 @@ static func _palette_row(b: int, cols: Array) -> void:
 ## Follow the planet's baked looks (main thread; the map and the minimap call it before Regions.update). A new
 ## planet resets every row to its fallback and queues its biome rows; then each call measures at most
 ## PAL_STEPS_PER_FRAME ground layers / tree lists (cached by image) and uploads a row once it is complete. A biome
-## whose material row was not baked draws row 0's looks in the world, so its map row is MAP_COLORS too.
+## whose material row was not baked draws row 0's looks in the world, so its map row is MAP_COLORS too. A biome in
+## another palette than its row was painted in (planet-look) gets the shifted fallback at once, not the last planet's.
 static func refresh_palette() -> void:
 	palette_texture()
 	var p = BiomeBake.current()
@@ -453,16 +460,24 @@ static func refresh_palette() -> void:
 		_pal_todo.clear()
 		_pal_work = []
 		var dirty := false
+		if _pal_drawn.is_empty():
+			_pal_drawn.resize(PAL_ROWS)
 		for b in PAL_ROWS:
 			var row: int = p.row_of[b] if p != null and not p.gen1 and b < 256 else 0
 			if row > 0 and row < p.baked.size():
+				var pv: int = p.row_pal[row]
 				if p.baked[row]:
 					_pal_todo.append(b)
+					if pv != _pal_drawn[b]:
+						_palette_row(b, palette_row_fallback(b, pv))
+						dirty = true
 				else:
 					_palette_row(b, MAP_COLORS)
 					dirty = true
+				_pal_drawn[b] = pv
 			else:
 				_palette_row(b, palette_row_fallback(b))
+				_pal_drawn[b] = 0
 				dirty = true
 		if dirty:
 			_palette_tex.update(_palette_img)
@@ -477,7 +492,7 @@ static func refresh_palette() -> void:
 		var mt: int = p.mat(row, TM.KIND_REP[k])
 		var ground: Color = _layer_avg(p.rows[mt][0] if mt < p.rows.size() else "")
 		if ground.a <= 0.0:
-			ground = palette_row_fallback(b)[TM.KIND_REP[k]]
+			ground = palette_row_fallback(b, p.row_pal[row])[TM.KIND_REP[k]]
 		if k == Biomes.Kind.FOREST:                           # trees stand on the forest ground: the trees' colour
 			var tree := _trees_avg(p.species[row].get("tree", []) if row < p.species.size() else [])
 			if tree.a > 0.0:
@@ -527,14 +542,22 @@ static func _sum(a: PackedFloat32Array) -> float:
 		t += v
 	return t
 
-## Mean colour of the opaque pixels of up to 3 tree sprites (~1k samples each), cached by the list; alpha 0 = none.
+## Mean colour of the opaque pixels of up to 3 tree sprites (~1k samples each), cached by the images (two
+## planets draw the same names in different palettes); alpha 0 = none.
 static func _trees_avg(names: Array) -> Color:
 	if names.is_empty():
 		return Color(0, 0, 0, 0)
-	var key := ",".join(PackedStringArray(names.slice(0, 3)))
+	var set = Art.get_set()
+	var ims: Array = []
+	var key := ""
+	for nm in names.slice(0, 3):
+		var im = set.images.get(nm)
+		if im == null:
+			im = set.images.get(String(nm) + "#0")
+		ims.append(im)
+		key += "%d," % (im.get_instance_id() if im is Image else 0)
 	if _pal_avg.has(key):
 		return _pal_avg[key]
-	var set = Art.get_set()
 	# The canopy reads by its dominant hue (an autumn wood is red-orange in the world, but a plain RGB mean of
 	# its red, orange and green trees is mud brown): sum the sampled pixels into 12 hue buckets weighted by
 	# saturation squared (vivid leaves over shade), take the heaviest bucket's mean colour, leaning it a tenth toward
@@ -543,10 +566,7 @@ static func _trees_avg(names: Array) -> Color:
 	var bg := PackedFloat32Array(); bg.resize(12)
 	var bb := PackedFloat32Array(); bb.resize(12)
 	var bw := PackedFloat32Array(); bw.resize(12)
-	for nm in names.slice(0, 3):
-		var im = set.images.get(nm)
-		if im == null:
-			im = set.images.get(String(nm) + "#0")
+	for im in ims:
 		if not (im is Image) or (im as Image).is_compressed():
 			continue
 		var d: Image = im
