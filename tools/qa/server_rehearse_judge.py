@@ -115,7 +115,7 @@ def rss(ph, r, lo, hi):
     return [int(m["rss_kb"] or 0) / 1024.0 for m in met if int(m["phase"]) == ph and m["proc"] == r and lo <= int(m["t"]) <= hi]
 
 print("REHEARSE by age (tick = one player's PC per turn, server cpu = share of one core, rss MB):")
-print("  phase  days    wall_min  pop  bld  tick_ms med/worst30s/max  gap_ms med/max  srv_cpu%  srv_rss  friend_rss  save_KB  join_s med/max (n)  turns/s")
+print("  phase  days    wall_min  pop  bld  tick_ms med/worst30s/max  gap_ms med/max  srv_cpu%  srv_rss  friend_rss  save_KB folder_KB  join_s med/max (n)  turns/s")
 for ph in phases:
     n = int(ph["phase"])
     mine = [w for w in own if w["ph"] == n]
@@ -128,12 +128,12 @@ for ph in phases:
         if ww:
             lo, hi = ww[0]["t"] - 30, ww[-1]["t"]
             j = [x[4] for x in joins if x[1] == n and b * BUCKET <= x[0] < (b + 1) * BUCKET]
-            sv = [int(s["save_bytes"]) / 1024.0 for s in sav if lo <= int(s["t"]) <= hi]
+            sv = [(int(s["world_json"]) / 1024.0, int(s["save_bytes"]) / 1024.0) for s in sav if lo <= int(s["t"]) <= hi] or [(0, 0)]
             others = [w["gap"] for w in wins if w["ph"] == n and lo <= w["t"] <= hi]
-            print("  %d %-8s %3d-%-3d %5.0f %6d %4d   %6.2f %6.2f %6.1f   %6d %6d   %5.1f   %6.0f   %6.0f   %6.0f   %5.1f %5.1f (%d)   %.1f" % (
+            print("  %d %-8s %3d-%-3d %5.0f %6d %4d   %6.2f %6.2f %6.1f   %6d %6d   %5.1f   %6.0f   %6.0f   %6.0f  %6.0f   %5.1f %5.1f (%d)   %.1f" % (
                 n, ph["ref"], b * BUCKET, (b + 1) * BUCKET, (hi - lo) / 60.0, ww[-1]["pop"], ww[-1]["bld"], med([w["avg"] for w in ww]),
                 max(w["avg"] for w in ww), max(w["mx"] for w in ww), med(others), max(others), med(cpu_ms_per_s(n, "srv", lo, hi)) / 10.0,
-                med(rss(n, "srv", lo, hi)), med(rss(n, "p0", lo, hi)), med(sv), med(j), max(j or [0]), len(j),
+                med(rss(n, "srv", lo, hi)), med(rss(n, "p0", lo, hi)), sv[-1][0], sv[-1][1], med(j), max(j or [0]), len(j),
                 sum(w["turns"] for w in ww) / max(1.0, hi - lo)))
         b += 1
     if int(ph["server_exit"]) != 0:
