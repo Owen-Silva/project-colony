@@ -18,6 +18,7 @@ const CitFood = preload("res://tests/test_cit_food.gd")
 const JobsUi = preload("res://tests/test_jobs_ui.gd")
 const CitCharter = preload("res://tests/test_citizens_charter.gd")
 const TC = preload("res://tests/test_charter.gd")
+const Charter = preload("res://sim/charter.gd")
 
 const FIRM := 48 + 1                 # a company's account (DE.ACC_FIRM + its number)
 const STATE := 0                     # DE.ACC_GOV
@@ -200,7 +201,7 @@ func scene_test_owner_panel_company_name(t) -> void:
 	HostColony.jobs_new_worlds = false
 	m._attach(s)
 	var c = s.colony
-	t.check(TC._hall(s) != 0, "a Town Hall")
+	t.check(Charter.hall_done(c) or TC._hall(s) != 0, "a Town Hall")     # the start town may come with one
 	TC._send(s, CE.charter(s.tick))
 	t.check(c.econ != null, "chartered")
 	if c.econ == null:

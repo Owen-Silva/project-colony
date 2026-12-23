@@ -224,14 +224,25 @@ func _run() -> void:
 	case_id = "marks"
 	main.mouse_override = Vector2(4, 4)
 	main.open_command()
-	for k in ["company", "closed", "state"]:
-		var mb = c.building(int(ids[k]))
+	main.toggle_owners()                   # the Owners view (O): every building flies its mark
+	var marks := {"public": "StandardPin", "family": "CrestPin", "company": "VacantPin", "closed": "VacantPin",
+		"state": "StandardPin"}
+	for k in marks:
+		var mb = c.building(int(ids[k])) if int(ids[k]) != 0 else null
+		if mb == null:
+			row("FAIL", "mark " + k, "one stands", "none")
+			continue
 		await settle()                     # the enter / last zoom tween is over
 		main._set_zoom(2.0)
 		main.command._cx = (int(mb.x) + int(mb.w) / 2.0) * Defs.TILE_PX
-		main.command._cy = (int(mb.y) + int(mb.h) / 2.0) * Defs.TILE_PX
+		main.command._cy = (int(mb.y) + int(mb.h) / 2.0) * Defs.TILE_PX - root.get_visible_rect().size.y * 0.13 / 2.0   # below the top banners
 		await settle()
 		await shot(k)
+		var rec = main.selection.cit_view._builds.get(int(mb.id))
+		var got := "none"
+		if rec != null and rec.pin != null:
+			got = String(rec.pin.name)
+		check(got == marks[k], "mark " + k, marks[k], got)
 	print("OWNERQA SUMMARY res=%s pass=%d fail=%d skip=%d errors=%d shots=%d" % [tag, counts.PASS, counts.FAIL,
 		counts.SKIP, errs.count, nshot])
 	quit(0 if counts.FAIL == 0 and errs.count == 0 else 1)
