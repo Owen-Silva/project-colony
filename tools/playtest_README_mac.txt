@@ -1,4 +1,4 @@
-PROJECT COLONY v0.2.11 - early playtest build (Mac)
+PROJECT COLONY v0.3.0 - early playtest build (Mac)
 ==================================================
 
 This is an early test version. Expect bugs, rough edges and missing
@@ -69,7 +69,8 @@ MAIN CONTROLS
   Control + scroll     zoom (the Control key, not Command)
   F1                   hide the HUD    F2  screenshot
                        (on a Mac keyboard hold fn for F1, F2 and F4)
-  L                    letters to other players (multiplayer)
+  L                    diplomacy: civilizations, and letters and deals
+                       with other players (multiplayer)
   F4                   ask the helper how the game works
   Esc                  close menus / pause menu (Save & Quit is there)
 The full list is in the game: press 9 (More), then Controls.

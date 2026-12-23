@@ -1,19 +1,44 @@
-**New in v0.2.11: your own research now unlocks your buildings in multiplayer**
+**New in v0.3.0: buildings that grow, and civilizations you can deal with or fight**
 
-**Get v0.2.11**
-- **On v0.2.5 to v0.2.10: press Update in the game.** It downloads and installs v0.2.11 and keeps your saves.
-- **On v0.2.4 or older: download v0.2.11 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions can't update themselves; from v0.2.5 on, the game does.
-- **Your saves carry over.** Everyone needs v0.2.11 to play together, and so does the person or server hosting the world: v0.2.10 and v0.2.11 can't join each other's worlds.
+**Get v0.3.0**
+- **On v0.2.5 to v0.2.11: press Update in the game.** It downloads and installs v0.3.0 and keeps your saves.
+- **On v0.2.4 or older: download v0.3.0 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions can't update themselves; from v0.2.5 on, the game does.
+- **Your saves carry over.** Everyone needs v0.3.0 to play together, and so does the person or server hosting the world: v0.2.11 and v0.3.0 can't join each other's worlds.
 
-**What was wrong**
-- In a shared world, the build menu looked at the first player's research instead of yours. If you finished a topic yourself, its buildings could stay locked.
-- It worked the other way too: a building could look unlocked because the first player had researched it, not you.
+**Buildings that grow**
+- Click a building and press **Upgrade** in its panel. The panel says what the next level gives, what it costs and what is still missing.
+- Homes, storage, farms, ranches, mines, research, factories and coal power go up to level 5. A home goes from Shelter to Wood house, Stone house, Brick townhouse, Apartment block and High-rise. The woodcutter and quarry stop at level 4, the forager at 3 and the wind turbine at 2.
+- **Level 3** needs the Brickmaking research, and mostly bricks and iron. Bricks come from the new Kiln.
+- **Level 4** needs the town charter and the Reinforced concrete research, and concrete, steel and bricks. Concrete comes from the new Cement works.
+- **Level 5** needs the High-rise construction research, and concrete, steel and glass. Glass comes from the new Glassworks.
+- Families and companies upgrade their own buildings when the town does well. You upgrade the public ones.
+- **In a world you already have:** nothing to switch on. Your buildings keep the level they have, the new topics are on the Research screen (**R**), and Upgrade is in the building's panel.
+- Levels 6 and 7 are only open in Sandbox worlds for now.
 
-**What works now**
-- The build menu follows your own research. Anything you've already researched is open as soon as you join on v0.2.11, with nothing to research again.
-- Switching to another world no longer shows the last world's locks.
+**Your town**
+- Once you have the town charter, the news warns you when the food store is down to a few days.
+- A building's panel says who owns it: the town, a family or a company, by name.
+
+**Civilizations**
+- The new Diplomacy screen (**L**) is where you deal with civilizations you've met: trade deals, duties, map sharing, peace, alliances and tribute. They answer, bargain, and sometimes write to you first.
+- Break your word and they can get angry enough to march on your town. You get a day's warning. In a Peaceful world nobody marches.
+- You can declare war too. It starts a day later. Hold the middle of their town for a minute with no defender near and it falls: they offer peace and a tribute, and your soldiers carry home what they can.
+- Once your stock exchange is open, it also shows civilizations you've met: what their money is worth, and their companies, whose shares you can buy and sell.
+
+**With friends**
+- Trade deals, map sharing, peace and alliances between players, on the same Diplomacy screen (**L**).
+- A setup kit for running your own server on a Windows PC: start, stop, status, start with Windows, and going back to a backup by its date. It isn't in the game's zip: download **Source code (zip)** below, open **tools**, then **host**, and read HOST.md.
+- A server backs up its world every 30 minutes while people play.
+- When the line drops, the game says who it is waiting for, and why you left the world.
+
+**Fixed**
+- Placing a building does something again when an animal stands under the mouse.
+- After a knock-out, night stalkers leave you alone for 30 seconds, so you don't go down again and again.
+- Save files of long worlds no longer keep growing with every delivery, and are about half the size.
+- Cut-off words on many screens.
 
 **Earlier**
+- v0.2.11: the build menu follows your own research in a shared world, not the first player's.
 - v0.2.10: the Research screen shows Naval yards, Heavy shipbuilding and Radar and AA, so you can research the navy and air force; the coastal gun, AA gun and radar post are in the Build menu; fewer birds.
 - v0.2.9: dawn mist, gulls and campfire smoke, an Army screen Recruit tab that fits without a scroll bar, and cards that no longer cover open panels.
 - v0.2.8: a navy and an air force (warships, landing craft and warplanes, three new research topics, AA guns, coastal guns and radar), ship and plane parts on the Arms tab, and a fix for the Vehicle factory stalling on APCs.
@@ -33,7 +58,7 @@
 - v0.1.5: sleep through the night (**Z**), an off-hand slot for the building you held before (**F**), delete waypoints plus a Home marker back to your landing site, your coordinates after researching **Surveying**, and smoother mornings with no stutter at dawn.
 - Music: calm songs play now and then while you build, with quiet gaps between them.
 
-**Project Colony v0.2.11, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
+**Project Colony v0.3.0, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
 
 **How to play on Windows**
 1. Download **ProjectColony-windows.zip** below and unzip it anywhere.
@@ -49,7 +74,7 @@
 
 This is an early build: expect bugs and missing features. Not meant for children under 13.
 
-Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.11-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.11-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
+Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.3.0-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.3.0-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
 
 **Music credits** (thank you!): 'Solace' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au; 'Meadow Thoughts' by écrivain (CC0, https://opengameart.org/content/meadow-thoughts); 'November Snow' by The Cynic Project (CC0, pixelsphere.org / cynicmusic.com); 'Underwater Theme' by Cleyton RX (CC0, https://opengameart.org/content/underwater-theme).
 

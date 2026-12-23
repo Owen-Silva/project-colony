@@ -1,4 +1,4 @@
-PROJECT COLONY v0.2.11 - early playtest build (Windows, 22 December 2026)
+PROJECT COLONY v0.3.0 - early playtest build (Windows, 23 December 2026)
 ========================================================================
 
 This is an early test version. Expect bugs, rough edges and missing
@@ -52,7 +52,8 @@ MAIN CONTROLS
   P                    pause      - and =   game speed
   Ctrl + mouse wheel   zoom
   F1                   hide the HUD    F2  screenshot
-  L                    letters to other players (multiplayer)
+  L                    diplomacy: civilizations, and letters and deals
+                       with other players (multiplayer)
   F4                   ask the helper how the game works
   Esc                  close menus / pause menu (Save & Quit is there)
 The full list is in the game: press 9 (More), then Controls.
