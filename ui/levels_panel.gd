@@ -74,6 +74,7 @@ var why: Label
 var warn: Label                      # the step may start, but the grid cannot carry it yet (the button stays on)
 var up_btn: Button
 var cancel_btn: Button
+var acts: VBoxContainer               # why, warn and the two buttons: colony_hud puts it below its scrolling middle part
 var _sent_until := -1
 var _sim
 
@@ -89,20 +90,24 @@ func _init() -> void:
 	info.name = "LevelInfo"
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(info, Vector2(WRAP, 0))
-	why = _label("")
+	acts = VBoxContainer.new()
+	acts.name = "LevelActs"
+	GameTheme.set_sep(acts, 2)
+	add_child(acts)
+	why = _label("", acts)
 	why.name = "LevelWhy"
 	why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	why.add_theme_color_override("font_color", WHY_RED)
 	GameTheme.set_min(why, Vector2(WRAP, 0))
-	warn = _label("")
+	warn = _label("", acts)
 	warn.name = "LevelWarn"
 	warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	warn.add_theme_color_override("font_color", WHY_RED)
 	GameTheme.set_min(warn, Vector2(WRAP, 0))
-	up_btn = _button("Upgrade")
+	up_btn = _button("Upgrade", acts)
 	up_btn.name = "LevelUpgrade"
 	up_btn.pressed.connect(press_upgrade)
-	cancel_btn = _button("Cancel upgrade")
+	cancel_btn = _button("Cancel upgrade", acts)
 	cancel_btn.name = "LevelCancel"
 	cancel_btn.pressed.connect(press_cancel)
 	badge = Button.new()
@@ -142,21 +147,21 @@ func press_badge() -> void:
 	unfold[Levels.family(String(b.kind))] = not is_open(String(b.kind))
 	refresh(_sim)
 
-func _label(text: String) -> Label:
+func _label(text: String, into: Control = self) -> Label:
 	var l := Label.new()
 	l.text = text
 	GameTheme.set_font(l, 1)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(l)
+	into.add_child(l)
 	return l
 
-func _button(text: String) -> Button:
+func _button(text: String, into: Control = self) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
 	b.theme_type_variation = &"GameButton"
 	GameTheme.set_font(b, 1)
-	add_child(b)
+	into.add_child(b)
 	return b
 
 ## A fresh open (another building, or the panel reopened): forgets a press still in flight.
@@ -193,6 +198,8 @@ func refresh(sim) -> void:
 	var open: bool = on and is_open(String(b.kind))
 	if visible != open:
 		visible = open
+	if not open:
+		acts.visible = false
 	if not on:
 		return
 	_put_text(badge, badge_text(b, not open))
@@ -219,6 +226,7 @@ func refresh(sim) -> void:
 	if cancel_btn.visible:
 		_put_text(cancel_btn, "Cancelling..." if pending else "Cancel upgrade (goods come back)")
 		cancel_btn.disabled = pending
+	acts.visible = why.visible or warn.visible or up_btn.visible or cancel_btn.visible
 
 var _last_mode := ""
 
@@ -294,14 +302,6 @@ static func goods_line(c, cost: Array) -> String:
 			parts.append("%s (have %d)" % [Contract.amount(int(cost[r]), r), _have(c, r)])
 	return "free" if parts.is_empty() else ", ".join(parts)
 
-## "12/40 bricks" for each good of a step under way.
-static func delivered_line(b: Dictionary) -> String:
-	var need := Levels.step_cost(String(b.kind), int(b.up))
-	var dl: Array = b.get("up_dl", [])
-	var parts: Array = []
-	for r in mini(need.size(), Defs.RES_COUNT):
-		if int(need[r]) > 0:
-			parts.append("%d/%d %s" % [int(dl[r]) if r < dl.size() else 0, int(need[r]), Defs.RES_NAMES[r]])
 ## "35 more steel, 28 more bricks": what the town is still short of for the step; "" = every good is in storage.
 static func missing_line(c, cost: Array) -> String:
 	var parts: Array = []
@@ -311,6 +311,14 @@ static func missing_line(c, cost: Array) -> String:
 			parts.append("%d more %s" % [gap, Defs.RES_NAMES[r]])
 	return ", ".join(parts)
 
+## "12/40 bricks" for each good of a step under way.
+static func delivered_line(b: Dictionary) -> String:
+	var need := Levels.step_cost(String(b.kind), int(b.up))
+	var dl: Array = b.get("up_dl", [])
+	var parts: Array = []
+	for r in mini(need.size(), Defs.RES_COUNT):
+		if int(need[r]) > 0:
+			parts.append("%d/%d %s" % [int(dl[r]) if r < dl.size() else 0, int(need[r]), Defs.RES_NAMES[r]])
 	return ", ".join(parts)
 
 ## Work done on the step, 0..100 (up_prog is x100 of step_work).
@@ -448,6 +456,8 @@ static func state(c, b: Dictionary) -> Dictionary:
 		out.why = "Can't upgrade: " + e
 	else:
 		out.warn = power_warning(c, b, to)
+		if short != "":
+			lines.append("You can start now. The work waits for the missing goods.")
 	return out
 
 ## The Upgrade button's warning, "" = the grid covers the step: "Power: level 4 needs 5 more, the grid has 2 to spare."
@@ -456,8 +466,6 @@ static func power_warning(c, b: Dictionary, to: int) -> String:
 	if bool(look.ok):
 		return ""
 	if not bool(look.grid):
-		if short != "":
-			lines.append("You can start now. The work waits for the missing goods.")
 		return "Power: level %d needs %d more, and no power pole reaches it." % [to, int(look.add)]
 	return "Power: level %d needs %d more, the grid has %d to spare. Everything on it would slow down." % [to, int(look.add),
 		maxi(0, int(look.spare))]
