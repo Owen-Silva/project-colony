@@ -129,27 +129,79 @@ func test_away_on_open_ground(t) -> void:
 	t.check(_hp(s, mine) < a or _hp(s, [them]) < c, "he is back: they fight")
 	t.check(b.state_hash() == s.state_hash(), "and so do they in a loaded game")
 
-## The same under a shield, which ends by itself: the war goes on without a new word from anybody.
+## A loaded copy that has the same shields and the same army tables. (The bandits stay switched off in it, as in the
+## test world: a load works out their next day by itself.)
+static func _load(t, s, what: String):
+	var b = TF._copy(s)
+	b.raids._next_event = s.raids._next_event
+	for p in s.players:
+		t.check(b.raids.colony_shielded(p.pid, b.tick) == s.raids.colony_shielded(p.pid, s.tick), "%s: the shield of %d is loaded" % [what, p.pid])
+		if p.present:   # (when it ends)
+			for k in [Raids.K_PROT_FROM, Raids.K_BACK_UNTIL]:
+				var o: int = p.pid * Raids.K_N + k
+				t.check(b.raids.cols[o] == s.raids.cols[o], "%s: shield field %d of %d is %d, saved %d" % [what, k, p.pid, b.raids.cols[o], s.raids.cols[o]])
+	t.check(b.army.HOS == s.army.HOS and b.army.HOSM == s.army.HOSM, what + ": the same enemies")
+	return b
+
+## Both go n ticks. Says at which tick they part and in which parts of the state.
+static func _both(t, s, b, n: int, what: String) -> bool:
+	for i in n:
+		s.step()
+		b.step()
+		if (i % 10 == 9 or i == n - 1) and b.state_hash() != s.state_hash():
+			var x: Array = s.state_array()
+			var y: Array = b.state_array()
+			var parts: Array = []
+			for k in mini(x.size(), y.size()):
+				if hash(x[k]) != hash(y[k]):
+					parts.append(k)
+			t.check(false, "%s: apart at tick %d in parts %s (of %d and %d)" % [what, s.tick, parts, x.size(), y.size()])
+			return false
+	return true
+
+## The same under a shield, which ends by itself: the war goes on without a new word from anybody. The shield is the
+## one a defeated colony gets (reprotect), so it is in the save.
 func test_shielded_on_open_ground(t) -> void:
 	var w := TF._siege(t)
 	var s = w[0]
 	if s == null:
 		return
+	s.raids.reprotect(0, s.tick + 302 - Raids.PROTECTION_TICKS)   # (it ends in 302 ticks)
+	_under_a_shield(t, s, w, 0, 302)
+
+## A friend's new colony has its shield from the day it landed, which a load works out from that day.
+func test_new_colony_on_open_ground(t) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null:
+		return
+	var pl = s.add_player("Sam", "Free Folk", 1)
+	t.check(pl != null, "a second player")
+	if pl == null:
+		return
+	pl.trade.meet(s, w[1], "test")
+	TF._war(s, w[1], 1)
+	var end: int = pl.joined + Raids.PROTECTION_TICKS
+	t.check(s.tick < end - 302, "at war before the shield ends (%d, %d)" % [s.tick, end])
+	s.tick = end - 302
+	s.civs.advance_to(s.tick, s.colony)
+	_under_a_shield(t, s, w, 1, 302)
+
+## Player pid is at war and his shield ends in `left` ticks.
+func _under_a_shield(t, s, w: Array, pid: int, left: int) -> void:
 	var x: int = w[3] + 60
-	s.raids.cols[Raids.K_PROT_FROM] = s.tick + 302 - Raids.PROTECTION_TICKS   # (player 0's; it ends in 302 ticks)
-	var mine := TF._troops(s, 6, x, w[4])
+	var mine := TF._troops(s, 6, x, w[4], pid)
 	TF._steps(s, 1)
 	var them := _host(s, w[1], x + 3, w[4])
 	var a := _hp(s, mine)
 	var c := _hp(s, [them])
-	var b = TF._copy(s)
-	TF._steps(s, 300)
-	t.check(s.raids.colony_shielded(0, s.tick) and s.diplo.wars != 0, "at war, the last tick of the shield")
+	var b = _load(t, s, "under the shield")
+	if not _both(t, s, b, left - 2, "under the shield"):
+		return
+	t.check(s.raids.colony_shielded(pid, s.tick) and s.diplo.wars_of(pid) != 0, "at war, the last tick of the shield")
 	t.check(_hp(s, mine) == a and _hp(s, [them]) == c, "nobody is hurt (%d of %d, %d of %d)" % [_hp(s, mine), a, _hp(s, [them]), c])
-	TF._steps(s, 300)
-	TF._steps(b, 600)
-	t.check(not s.raids.colony_shielded(0, s.tick) and (_hp(s, mine) < a or _hp(s, [them]) < c), "the shield is over: they fight")
-	t.check(b.state_hash() == s.state_hash(), "a game loaded under the shield goes on the same")
+	_both(t, s, b, 300, "after the shield")
+	t.check(not s.raids.colony_shielded(pid, s.tick) and (_hp(s, mine) < a or _hp(s, [them]) < c), "the shield is over: they fight")
 
 func test_away_in_a_siege(t) -> void:
 	var w := TF._siege(t)
