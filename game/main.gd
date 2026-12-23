@@ -1831,7 +1831,7 @@ func _attach(s, mp := false, keep := false) -> void:
 	trade_screen.sim = s   # lane trade
 	_army_ui_attach(s, keep)   # army-ui
 	_att_mark("clock+army")
-	chunks.setup(sim.world)
+	chunks.setup(sim.world, keep)
 	_att_mark("chunks.setup")
 	if keep:
 		_repoint_view()
@@ -1889,11 +1889,10 @@ func _att_mark(step: String) -> void:
 	_att_steps.append("%s %d" % [step, (now - _att_us) / 1000])
 	_att_us = now
 
-## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame)
+## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame;
+## the ground stays up and is made again a few chunks per frame: chunk_renderer.setup)
 ## but keep the camera: the unwrapped x, laps and the floating origin carry on (the re-loaded hero stands where it was).
 func _repoint_view() -> void:
-	chunks.clear()
-	_att_mark("chunks.clear")
 	colony_view.reset()
 	_att_mark("colony_view")
 	civ_layer.reset()

@@ -52,6 +52,7 @@ var cover = null               # lane bio-flash: game/landing_cover.gd while a l
 var _slot_cache := {}          # chunk key -> its one biome's material row, or -1 when mixed (biomes never change)
 var _live := {}                # Vector2i(ucx, cy) -> Sprite2D
 var _pool: Array = []
+var _stale := {}               # live chunks still showing the World setup(.., keep) replaced (see _refill)
 var worst_build_ms := 0.0      # gen + encode + upload (+ objects), main thread
 var worst_gen_ms := 0.0        # terrain generation only
 var built_total := 0
@@ -186,8 +187,18 @@ var _dep_names: Array = []     # [kind][variant] -> sprite name (IndustryDraw.de
 var ground_draw_usec := 0      # time spent in Ground _draw callbacks (bench)
 var road_draw_usec := 0        # the road part of it
 
-func setup(p_world) -> void:
+## keep (a re-attach after a join: the same world, loaded again): the drawn chunks stay up as they are and are made
+## again from the new World a few per frame (update_view, within budget_usec), so nothing blinks and no frame pays for
+## all of them. When they were drawn for somebody else (`me` changed) they are dropped instead.
+func setup(p_world, keep := false) -> void:
 	if world != p_world:
+		if keep:
+			if world != null and _colony_world == world:
+				for k: Vector2i in _live:
+					_stale[k] = true
+			else:
+				clear()
+			_fog_all = false                      # every kept chunk is made again anyway
 		# Lane v021-drop: never wait here for a running chunk task. It is low priority, so on a busy PC it can sit
 		# in the WorkerThreadPool queue behind a just-joined game's warm-up work (biome bake, army/civ art, road
 		# paving); waiting for it froze an MP guest's re-attach (the round trip at a join or resync) for 17-45 s and
@@ -420,6 +431,8 @@ func refresh_dirty() -> void:
 		_mp_roads_n = -1
 		_roads()
 	for k: Vector2i in _live.keys():
+		if _stale.has(k):
+			continue                               # made again as a whole soon
 		var hit := false
 		var own := false
 		for dy in range(-1, 2):
@@ -458,17 +471,23 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 	for k in _live.keys():
 		if k.x < x0 - 1 or k.x > x1 + 1 or k.y < y0 - 1 or k.y > y1 + 1:
 			_release(k)
-	# Collect missing chunks, nearest first.
+	for k: Vector2i in _stale.keys():
+		if not _on_screen(k, center_x, center_y, half):
+			_release(k)                            # not seen: built anew like any missing chunk
+	# Collect missing chunks, nearest first, then the kept ones to make again.
 	var missing: Array = []
 	var ccx := center_x / CHUNK_PX
 	var ccy := center_y / CHUNK_PX
 	for cy in range(y0, y1 + 1):
 		for cx in range(x0, x1 + 1):
 			var k := Vector2i(cx, cy)
-			if not _live.has(k):
+			if not _live.has(k) or _stale.has(k):
 				missing.append(k)
 	if not missing.is_empty():
 		missing.sort_custom(func(a, b):
+			var sa := _stale.has(a)
+			if sa != _stale.has(b):
+				return not sa
 			return Vector2(a.x + 0.5 - ccx, a.y + 0.5 - ccy).length_squared() < Vector2(b.x + 0.5 - ccx, b.y + 0.5 - ccy).length_squared())
 		var start := Time.get_ticks_usec()
 		for k in missing:
@@ -481,6 +500,8 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 				var t0 := Time.get_ticks_usec()
 				world.get_chunk(gen.x, gen.y)
 				worst_gen_ms = maxf(worst_gen_ms, (Time.get_ticks_usec() - t0) / 1000.0)
+			elif _stale.has(k):
+				_refill(k)
 			else:
 				_build(k)
 			if Time.get_ticks_usec() - start >= budget_usec:
@@ -969,6 +990,8 @@ func _fog_bind() -> void:
 	_fog_wait = 0
 	if had:
 		for k: Vector2i in _live:
+			if _stale.has(k):
+				continue                           # a re-attach: update_view makes it again
 			_fill(k, _live[k])
 			if objects != null:
 				objects.rebuild(k)
@@ -1025,6 +1048,14 @@ func _build(k: Vector2i) -> void:
 	build_ms_total += ms
 	worst_build_ms = maxf(worst_build_ms, ms)
 
+## A chunk kept by setup(.., keep): the same as _build on the sprite it has. Its objects stay up until the new ones are ready.
+func _refill(k: Vector2i) -> void:
+	_stale.erase(k)
+	_fill(k, _live[k])
+	_ground_refresh(k, _live[k], true)
+	if objects != null:
+		objects.build(k)
+
 func _rebuild_terrain(k: Vector2i) -> void:
 	_fill(k, _live[k])
 
@@ -1041,6 +1072,7 @@ func _fill(k: Vector2i, spr: Sprite2D) -> void:
 func _release(k: Vector2i) -> void:
 	var spr: Sprite2D = _live[k]
 	_live.erase(k)
+	_stale.erase(k)
 	spr.visible = false
 	_pool.append(spr)
 	_far_dirty_chunk(k)
@@ -1077,7 +1109,8 @@ func _find_colony() -> void:
 	if was_mp or _pn > 1:                         # MP: my colony / the road set changed under drawn chunks
 		_fog_bind()
 		for k: Vector2i in _live:
-			_ground_refresh(k, _live[k], true)
+			if not _stale.has(k):
+				_ground_refresh(k, _live[k], true)
 
 ## The roads to draw: my colony's at N=1 (same dict as before); in MP every colony's, merged into one dict
 ## that is refilled only when a colony's road count changes (or refresh_dirty marks it stale).
@@ -1169,6 +1202,8 @@ func _road_fog_step() -> void:
 		return
 	_road_idx_n = -1
 	for k: Vector2i in _live:
+		if _stale.has(k):
+			continue
 		var own := _road_hit.has(world.chunk_key(k.x, k.y))
 		var hit := own
 		if not own:
@@ -1210,6 +1245,8 @@ func _terrain_fog_step() -> void:
 		if hid != 0 and Explore._mask(_fog_ex.masks.get(ck, 0)) & hid != 0:
 			_fog_hit[ck] = true
 	for k: Vector2i in _live:
+		if _stale.has(k):
+			continue
 		var spr: Sprite2D = _live[k]
 		var own := _fog_hit.has(world.chunk_key(k.x, k.y))
 		var hit := own
@@ -1247,6 +1284,8 @@ func _check_ground() -> void:
 	if not blocked_changed and fresh.is_empty():
 		return
 	for k: Vector2i in _live:
+		if _stale.has(k):
+			continue
 		var g: Ground = _live[k].get_child(0)
 		if g.dep_ids.is_empty():
 			continue
