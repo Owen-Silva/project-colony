@@ -5,13 +5,13 @@ extends SceneTree
 ## set_<day|night>_<zoom>.png   every piece on the four grounds (home grass, cold, red dry, barren grey)
 ## pad_<day|night>.png          the pad while it is built, empty, loaded, fuelling, starting, lifting off
 ## close_*.png / people_*.png   the pieces at 3x, the walks at 4x
-## town_<day|night>.png         beside buildings of the home town
+## town_*.png / beside_*.png    beside the approved level 3 to 7 buildings of the home town
 ## frames.png                   the raw frames of everything that moves
 ## Prints the drawing cost per piece and "SHOTS wrote N (k fails)".
 
 const Space = preload("res://game/art/space_art.gd")
 const Art = preload("res://game/art/art.gd")
-const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
+const LevelArt = preload("res://game/art/levels_art.gd")
 const Grade = preload("res://game/art/grade.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
@@ -24,6 +24,7 @@ var only: PackedStringArray = []
 var wrote := 0
 var fails := 0
 var grounds := {}
+var mips := false
 
 class Floor extends Node2D:
 	var tex: Texture2D
@@ -65,7 +66,7 @@ func _run() -> void:
 		_save(await _shot([["drill.ice0", Vector2(65, 150)], ["drill.ore2", Vector2(190, 150)], ["landpad", Vector2(310, 130)]], Vector2i(400, 170), "red", false, 3.0), "close_drill")
 	if _want("people"):
 		for night in [false, true]:
-			_save(await _shot(_people(), Vector2i(300, 190), "cold", night, 4.0), "people_" + ("night" if night else "day"))
+			_save(await _shot(_people(), Vector2i(400, 200), "cold", night, 3.0), "people_" + ("night" if night else "day"))
 	if _want("town"):
 		await _town()
 	if _want("frames"):
@@ -148,61 +149,58 @@ func _pad_items() -> Array:
 			out.append(["pad.start2", f])
 	return out
 
+## Every frame of the walk: one row per direction, settler left, hero right, standing still last.
 func _people() -> Array:
 	var out: Array = []
-	var y := 45.0
-	for who in ["settler", "hero"]:
-		for pair in [["e", "s"], ["w", "n"]]:
-			var x := 20.0
-			for d: String in pair:
-				for i in 3:
-					out.append(["suit.%s.%s%d" % [who, d, i * 2], Vector2(x, y)])
-					x += 38.0
-				out.append(["suit.%s.%s.stand" % [who, d], Vector2(x, y)])
-				x += 38.0
-			y += 44.0
+	for r in 4:
+		var x := 20.0
+		for who in ["settler", "hero"]:
+			for i in 6:
+				out.append(["suit.%s.%s%d" % [who, WALK_DIRS[r], i], Vector2(x, 46 + r * 48)])
+				x += 27.0
+			out.append(["suit.%s.%s.stand" % [who, WALK_DIRS[r]], Vector2(x + 2, 46 + r * 48)])
+			x += 34.0
 	return out
 
+## Beside the approved buildings of the home town (levels_art.gd, levels 3 to 7) and its people.
 func _town() -> void:
-	var art = Art.build(Art.ART_SEED, true)
-	var la := LevelsAtlas.new(art)
-	art.levels = la
 	var row: Array = []
-	for q in [["homes", 1], ["homes", 2], ["homes", 3], ["works", 2], ["works", 3], ["works", 4]]:
-		for kind in ["shelter", "house", "sawmill", "forge", "storage", "bakery", "quarry"]:
-			var n := LevelsAtlas.wanted(q[0], q[1], kind)
-			if n != "" and not row.has(n):
-				la.request(n)
-				row.append(n)
-				break
-	la.flush()
-	print("SHOTS art town ", row)
+	var x := 60.0
+	for q in [["home", 3], ["home", 4], ["workshop", 4], ["storage", 4], ["farm", 4], ["home", 5], ["home", 6]]:
+		var im := LevelArt.image(q[0], q[1])
+		row.append([im, LevelArt.origin(im), LevelArt.shadow(im), LevelArt.origin(im), Vector2(x, 330)])
+		x += 118.0
+	var art = Art.build(Art.ART_SEED, true)
+	var items: Array = [["pad", Vector2(110, 690)], ["pad.arms", Vector2(110, 690)], ["rocket", Vector2(110, 635)],
+		["home.a", Vector2(270, 690)], ["home.b", Vector2(370, 690)], ["store", Vector2(480, 690)], ["greenhouse", Vector2(600, 690)],
+		["drill.ice1", Vector2(722, 690)], ["lander", Vector2(830, 690)],
+		["suit.settler.s.stand", Vector2(425, 712)], ["suit.hero.e2", Vector2(320, 712)], ["suit.settler.e0", Vector2(545, 712)]]
 	for night in [false, true]:
-		var items: Array = [["pad", Vector2(110, 345)], ["pad.arms", Vector2(110, 345)], ["rocket", Vector2(110, 290)],
-			["home.a", Vector2(290, 330)], ["home.b", Vector2(390, 330)], ["store", Vector2(505, 330)], ["greenhouse", Vector2(630, 330)],
-			["suit.settler.s.stand", Vector2(230, 350)], ["suit.hero.e2", Vector2(440, 350)]]
 		var extra: Array = []
-		var x := 270.0
-		for n: String in row:
-			if art.has(n):
-				var s: Sprite2D = art.make_sprite(n)
-				s.position = Vector2(x, 170)
-				extra.append(s)
-				x += 116.0
+		x = 225.0
 		for who in ["colonist/idle", "hero/idle"]:
 			if art.has(who):
-				var s = art.make_sprite(who)
-				s.position = Vector2(700 + 40 * extra.size() % 80 + x * 0.0, 350)
-				extra.append(s)
-		_save(await _shot(items, Vector2i(980, 380), "grass", night, 1.0, extra), "town_" + ("night" if night else "day"))
+				var sp = art.make_sprite(who)
+				sp.position = Vector2(x, 712)
+				extra.append(sp)
+				x += 450.0
+		_save(await _shot(items, Vector2i(880, 730), "grass", night, 1.0, extra, row), "town_" + ("night" if night else "day"))
+	var three: Array = [row[1], row[2], row[5]]
+	for i in 3:
+		three[i] = three[i].duplicate()
+		three[i][4] = Vector2(265 + i * 112, 330)
+	_save(await _shot([["pad", Vector2(105, 345)], ["pad.arms", Vector2(105, 345)], ["rocket", Vector2(105, 290)]], Vector2i(560, 360), "grass", false, 2.0, [], three), "beside_day")
+	_save(await _shot([["pad", Vector2(105, 345)], ["pad.arms", Vector2(105, 345)], ["rocket", Vector2(105, 290)]], Vector2i(560, 360), "grass", true, 2.0, [], three), "beside_night")
 
 ## One picture: [[piece, foot], ...] on a ground; shadows first, then the pieces in list order.
-func _shot(items: Array, size: Vector2i, ground: String, night: bool, zoom: float, extra: Array = []) -> Image:
+func _shot(items: Array, size: Vector2i, ground: String, night: bool, zoom: float, extra: Array = [], given: Array = []) -> Image:
 	var sv := SubViewport.new()
 	sv.size = Vector2i(Vector2(size) * zoom)
 	sv.transparent_bg = false
 	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	sv.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	mips = zoom < 1.0                                 # as in the game (main.gd): nearest from 1x up, mipmaps below
+	sv.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if mips \
+		else Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
 	sv.snap_2d_transforms_to_pixel = true
 	sv.canvas_transform = Transform2D(0.0, Vector2(zoom, zoom), 0.0, Vector2.ZERO)
 	root.add_child(sv)
@@ -211,6 +209,10 @@ func _shot(items: Array, size: Vector2i, ground: String, night: bool, zoom: floa
 	fl.size = Vector2(size)
 	fl.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	sv.add_child(fl)
+	for q: Array in given:
+		_sprite(sv, _tex(q[2]), q[3], q[4])
+	for q: Array in given:
+		_sprite(sv, _tex(q[0]), q[1], q[4])
 	var on_pad := {}
 	for it: Array in items:
 		on_pad[it[0]] = true
@@ -219,9 +221,9 @@ func _shot(items: Array, size: Vector2i, ground: String, night: bool, zoom: floa
 		if String(it[0]).begins_with("suit."):
 			var e := Px.img(24, 10)
 			Px.ground_shadow(e, 12.0, 5.0, 9.0, 3.5)
-			_sprite(sv, ImageTexture.create_from_image(e), Vector2i(12, 5), it[1])
+			_sprite(sv, _tex(e), Vector2i(12, 5), it[1])
 		elif not sh.is_empty() and not (String(it[0]) == "rocket" and on_pad.has("pad")) and not (String(it[0]) == "rocket.down" and on_pad.has("flame.down1")):
-			_sprite(sv, ImageTexture.create_from_image(sh["im"]), sh["o"], it[1])
+			_sprite(sv, _tex(sh["im"]), sh["o"], it[1])
 	var g: Node = null
 	if night:
 		g = Grade.new()
@@ -237,8 +239,8 @@ func _shot(items: Array, size: Vector2i, ground: String, night: bool, zoom: floa
 			continue
 		if String(it[0]) == "rocket" and on_pad.has("pad"):   # its shadow falls on the pad too
 			var rs := Space.shadow("rocket")
-			_sprite(sv, ImageTexture.create_from_image(rs["im"]), rs["o"], it[1])
-		var s := _sprite(sv, Space.tex(it[0]), Space.origin(it[0]), it[1])
+			_sprite(sv, _tex(rs["im"]), rs["o"], it[1])
+		var s := _sprite(sv, _tex(Space.image(it[0])), Space.origin(it[0]), it[1])
 		if g != null:
 			for l: Array in Space.lights(it[0]):
 				var m := Node2D.new()
@@ -257,6 +259,12 @@ func _shot(items: Array, size: Vector2i, ground: String, night: bool, zoom: floa
 	sv.queue_free()
 	await process_frame
 	return im
+
+func _tex(im: Image) -> ImageTexture:
+	if mips:
+		im = im.duplicate()
+		im.generate_mipmaps()
+	return ImageTexture.create_from_image(im)
 
 func _sprite(to: Node, tex: Texture2D, o: Vector2i, at: Vector2) -> Sprite2D:
 	var s := Sprite2D.new()
