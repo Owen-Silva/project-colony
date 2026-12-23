@@ -69,7 +69,10 @@ func test_the_diary_keeps_the_last_sunrises(t) -> void:
 		t.check(int(rows[3][0]) == s.day and int(rows[0][0]) == s.day - 3, "one row a day, the newest last")
 		t.check(int(rows[3][2 + Defs.Res.FOOD]) == seen[5], "a row is the stock at that sunrise")
 		var b: Dictionary = Books.open(s, diary)
-		t.check(int(b.towns[0].rate[Defs.Res.FOOD]) == (seen[5] - seen[2]) * Books.K / 3, "the books' rate is the average of those days")
+		var logs: int = Defs.Res.LOGS
+		var net: int = int(rows[3][2 + logs]) - int(rows[0][2 + logs])
+		var made: int = int(rows[3][2 + Defs.RES_COUNT + logs]) - int(rows[0][2 + Defs.RES_COUNT + logs])
+		t.check(int(b.towns[0].use[logs]) == maxi(0, made - net) * Books.K / 3, "what is used up a day is the average of those days")
 	var d2 = Books.Diary.new()
 	d2.from_save(JSON.parse_string(JSON.stringify(diary.to_save())))
 	t.check(d2.canonical() == diary.canonical(), "the diary saves and loads")
@@ -122,8 +125,13 @@ func test_the_calendar_moves_without_anything_firing_twice(t) -> void:
 		var day: int = b.day
 		b.day -= 3
 		Books.shift_days(b.colony.cit, -3)
-		var same: bool = a.state_hash() == b.state_hash()
-		var where := "" if same else _differs(a.to_dict(), b.to_dict(), "sim")
+		# The families' notes are text with the day written in ("Day 6 05:24 ..."), so they differ by design.
+		var da: Dictionary = a.to_dict()
+		var db: Dictionary = b.to_dict()
+		da.citizens.hh.erase("reasons")
+		db.citizens.hh.erase("reasons")
+		var where := _differs(da, db, "sim")
+		var same := where == ""
 		b.day = day
 		Books.shift_days(b.colony.cit, 3)
 		t.check(same, "%d ticks awake: nothing fired early, late or twice%s" % [(k + 1) * 500, "" if same else ": " + where])
@@ -165,25 +173,30 @@ func test_wake_after_days_plays_and_saves(t) -> void:
 ## The rules of one day, on books written by hand.
 func test_a_day_in_the_books(t) -> void:
 	var K: int = Books.K
-	var town := {"pid": 0, "still": 0, "stock": Books._zeros(), "rate": Books._zeros(), "cap": 100 * K, "room": 20 * K,
-		"beds": 12 * K, "pop": 10 * K, "pop0": 10 * K, "pop_avg": 10 * K, "grow": 1 * K, "hungry": 0}
+	var town := {"pid": 0, "still": 0, "stock": Books._zeros(), "make": Books._zeros(), "use": Books._zeros(), "cap": 100 * K,
+		"room": 20 * K, "beds": 12 * K, "pop": 10 * K, "pop0": 10 * K, "eat": 5 * K, "grow": 1 * K, "hungry": 0}
 	var F: int = Defs.Res.FOOD
 	var L: int = Defs.Res.LOGS
-	town.stock[F] = 30 * K
-	town.stock[L] = 40 * K
-	town.rate[F] = -10 * K
-	town.rate[L] = 50 * K
+	town.stock[F] = 80 * K
+	town.stock[L] = 5 * K
+	town.make[L] = 40 * K
+	town.use[L] = 10 * K
 	var bk := {"v": 1, "ticks": 0, "towns": [town]}
 	Books.day(bk)
-	t.check(int(town.stock[F]) == 20 * K and int(town.stock[L]) == 80 * K, "logs stop at the storage with the food room kept")
+	t.check(int(town.stock[F]) == 30 * K and int(town.stock[L]) == 40 * K, "ten people eat fifty meals, the logs come in")
 	t.check(int(town.pop) == 11 * K, "one settler came")
 	Books.day(bk)
-	t.check(int(town.stock[F]) == 5 * K and int(town.pop) == 12 * K, "the newcomer eats five meals a day")
+	t.check(int(town.stock[F]) == 0 and int(town.pop) == 11 * K and int(town.hungry) == Defs.DAY_TICKS, "no food: nobody comes, the day counts as hungry")
+	town.make[F] = 60 * K
+	town.stock[F] = 60 * K
+	town.stock[L] = 90 * K
 	Books.day(bk)
-	t.check(int(town.stock[F]) == 0 and int(town.pop) == 12 * K and int(town.hungry) == Defs.DAY_TICKS, "no food: nobody comes, the day counts as hungry")
-	town.stock[F] = 90 * K
-	Books.day(bk)
+	t.check(int(town.stock[L]) == 80 * K, "goods stop at the storage with the food room kept")
+	t.check(int(town.stock[F]) == 20 * K and int(town.pop) == 12 * K, "and the food fills its room")
+	for i in 5:
+		Books.day(bk)
 	t.check(int(town.pop) == 12 * K, "no more people than beds")
+	t.check(int(town.stock[F]) + int(town.stock[L]) == 100 * K, "a full town stays full")
 
 func test_200_sleeps_keep_the_memory_flat(t) -> void:
 	Sim.citizens_new_worlds = true

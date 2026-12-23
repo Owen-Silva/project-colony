@@ -5,16 +5,17 @@ extends SceneTree
 ## (compare Linux with Windows).
 ##   Godot --headless --path . -s tools/space_books_probe.gd -- seed=1 size=first|sixty|late [warm=5] [days=10]
 ## first: a citizens landing left to itself. sixty: the citizens town of 60 people with 8 more farms. late: a plain town
-## of 150 with 26 farms. Both live off their own work: the developer town's full stores are taken away first.
+## of 150 with up to 40 farms (as many as find a place). Both live off their own work: the developer town's full stores are taken away first.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Books = preload("res://sim/space/books.gd")
 const Charter = preload("res://tests/test_citizens_charter.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
 const Big = preload("res://tools/bigtown_bench.gd")
 
-var opt := {"seed": 1, "size": "first", "warm": 5, "days": 10}
+var opt := {"seed": 1, "size": "first", "warm": 5, "days": 10, "raw": 0}
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -50,7 +51,13 @@ func _build():
 				c.cit_host.added(a, founder if k % 2 == 1 else 0, true)
 				founder = int(a.id)
 				k += 1
-			# The developer town's 10,000 of everything goes; farms enough to feed 60 (a farm feeds about 6).
+			# Two days with full stores so that the families finish their homes (SB_ARGS raw=1: not), then the developer
+			# town's 10,000 of everything goes; farms enough to feed 60 (a farm feeds about 6).
+			if int(opt.raw) == 0:
+				for i in 2 * Defs.DAY_TICKS:
+					if i % 3000 == 0:
+						Sandbox.top_up(s)
+					s.step()
 			_live_off(c, 8, 2, {Defs.Res.LOGS: 300, Defs.Res.STONE: 200, Defs.Res.PLANKS: 100, Defs.Res.FOOD: 700,
 				Defs.Res.WHEAT: 40, Defs.Res.WOOL: 30, Defs.Res.CLOTH: 30, Defs.Res.CUT_STONE: 40, Defs.Res.COAL: 40})
 		"late":
@@ -59,7 +66,7 @@ func _build():
 			s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
 			s.step()
 			Big._build_town(s.colony, 150)
-			_live_off(s.colony, 16, 12, {Defs.Res.LOGS: 500, Defs.Res.STONE: 250, Defs.Res.FOOD: 1400})
+			_live_off(s.colony, 30, 12, {Defs.Res.LOGS: 500, Defs.Res.STONE: 250, Defs.Res.FOOD: 1400})
 	return s
 
 ## More farms and storage, and only `keep` of each good in store: a town that lives off its own work.

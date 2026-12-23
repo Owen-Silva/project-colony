@@ -67,32 +67,83 @@ static func _town_of(books: Dictionary, pid: int) -> Dictionary:
 	return {}
 
 static func _open_town(c, rows: Array, last: Dictionary) -> Dictionary:
-	var pop: int = c.population()
-	var rate := _zeros()
-	var grow := 0
-	var pop_avg := pop * K
-	if rows.size() >= 2:
-		var a: Array = rows[0]
-		var b: Array = rows[rows.size() - 1]
-		var days: int = maxi(1, int(b[0]) - int(a[0]))
-		for r in Defs.RES_COUNT:
-			rate[r] = (int(b[2 + r]) - int(a[2 + r])) * K / days
-		grow = maxi(0, (int(b[1]) - int(a[1])) * K / days)
-		var sum := 0
-		for row in rows:
-			sum += int(row[1])
-		pop_avg = sum * K / rows.size()
-	elif not last.is_empty():
-		for r in Defs.RES_COUNT:
-			rate[r] = int(last.rate[r])
-		grow = int(last.grow)
-		pop_avg = int(last.pop_avg)
 	var stock: Array = []
 	for r in Defs.RES_COUNT:
 		stock.append(int(c.stock[r]) * K)
-	return {"pid": int(c.pid), "still": 1 if _chartered(c) else 0, "stock": stock, "rate": rate,
-		"cap": int(c.capacity()) * K, "room": int(c.food_room()) * K, "beds": int(c.housing_capacity()) * K,
-		"pop": pop * K, "pop0": pop * K, "pop_avg": pop_avg, "grow": grow, "hungry": 0}
+	var t := {"pid": int(c.pid), "still": 1 if _chartered(c) else 0, "stock": stock, "make": _zeros(), "use": _zeros(),
+		"cap": int(c.capacity()) * K, "room": int(c.food_room()) * K, "beds": _beds_for(c) * K,
+		"pop": int(c.population()) * K, "pop0": int(c.population()) * K, "eat": 0, "grow": 0, "hungry": 0}
+	if rows.size() >= 2:
+		_rates(t, rows)
+	elif not last.is_empty():
+		t.make = (last.make as Array).duplicate()
+		t.use = (last.use as Array).duplicate()
+		t.eat = int(last.eat)
+		t.grow = int(last.grow)
+	return t
+
+## How many people the town has a bed for: the game's own rule for letting a settler in (Colony.growth_rate).
+static func _beds_for(c) -> int:
+	var pop: int = c.population()
+	var spare: int = maxi(0, int(c.housing_capacity()) - pop)
+	if c.cit != null and (int(c.cit.idle_mode) & 256) != 0:
+		if (int(c.cit.idle_mode) & 4096) != 0:
+			spare = mini(spare, maxi(0, int(c.cit_host.newcomer_beds())))
+		elif int(c.cit_host.rough_sleepers()) > 0:
+			spare = 0
+	return pop + spare
+
+## What the town makes, uses and eats in a day, from its last full days. A town whose stores were full made only what
+## there was room for, so there its best day counts as what it can make.
+static func _rates(t: Dictionary, rows: Array) -> void:
+	var a: Array = rows[0]
+	var b: Array = rows[rows.size() - 1]
+	var days: int = maxi(1, int(b[0]) - int(a[0]))
+	var made := 2 + Defs.RES_COUNT
+	var cap: int = int(t.cap) / K
+	var room: int = int(t.room) / K
+	var people := 0
+	var short := false
+	var goods_full := false
+	var food_full := false
+	for row in rows:
+		var all := 0
+		var food := 0
+		var meals := 0
+		for r in Defs.RES_COUNT:
+			all += int(row[2 + r])
+			if int(Defs.MEAL_VALUE[r]) > 0:
+				food += int(row[2 + r])
+				meals += int(row[2 + r]) * int(Defs.MEAL_VALUE[r])
+		people += int(row[1])
+		short = short or meals < int(row[1])
+		food_full = food_full or all * 10 >= cap * 9
+		goods_full = goods_full or all * 10 >= cap * 9 or (all - food) * 10 >= (cap - room) * 9
+	var best := [0, 0]               # the best day: goods, food
+	var sum := [0, 0]
+	for i in range(1, rows.size()):
+		var got := [0, 0]
+		for r in Defs.RES_COUNT:
+			got[1 if int(Defs.MEAL_VALUE[r]) > 0 else 0] += maxi(0, int(rows[i][made + r]) - int(rows[i - 1][made + r]))
+		var gap: int = maxi(1, int(rows[i][0]) - int(rows[i - 1][0]))
+		for k in 2:
+			best[k] = maxi(best[k], got[k] / gap)
+			sum[k] += got[k]
+	for r in Defs.RES_COUNT:
+		var k := 1 if int(Defs.MEAL_VALUE[r]) > 0 else 0
+		var m: int = maxi(0, int(b[made + r]) - int(a[made + r]))
+		t.use[r] = maxi(0, m - int(b[2 + r]) + int(a[2 + r])) * K / days
+		t.make[r] = m * K / days
+		if m > 0 and (food_full if k == 1 else goods_full):
+			t.make[r] = maxi(int(t.make[r]), m * int(best[k]) * K / int(sum[k]))
+	for r in Defs.RES_COUNT:
+		if int(Defs.MEAL_VALUE[r]) > 0:
+			t.eat = int(t.eat) + int(t.use[r]) * int(Defs.MEAL_VALUE[r])
+			t.use[r] = 0
+	t.eat = int(t.eat) * rows.size() / maxi(1, people)      # meals a head
+	if short:
+		t.eat = maxi(int(t.eat), MEALS_A_DAY * K)            # they went hungry: they would eat more than they got
+	t.grow = maxi(0, (int(b[1]) - int(a[1])) * K / days)
 
 static func _zeros() -> Array:
 	var out: Array = []
@@ -120,48 +171,71 @@ static func _step(books: Dictionary, ticks: int) -> void:
 
 static func _step_town(t: Dictionary, ticks: int) -> void:
 	var stock: Array = t.stock
-	var rate: Array = t.rate
-	var miss := maxi(0, (int(t.pop) - int(t.pop_avg)) * MEALS_A_DAY * ticks / Defs.DAY_TICKS)   # meals of those who came since
+	var make: Array = []
+	for r in Defs.RES_COUNT:
+		make.append(int(t.make[r]) * ticks / Defs.DAY_TICKS)
+	for rc in _recipes():                                  # no more bread than there is flour
+		make[rc[1]] = mini(int(make[rc[1]]), int(stock[rc[0]]) * int(rc[3]) / int(rc[2]))
 	var total := 0
 	var food := 0
 	var up := 0
 	var up_food := 0
 	for r in Defs.RES_COUNT:
-		var d: int = int(rate[r]) * ticks / Defs.DAY_TICKS
-		var meal := int(Defs.MEAL_VALUE[r])
-		if d < 0:
-			var left: int = int(stock[r]) + d
-			if left < 0:
-				miss += -left * meal      # what this food can no longer give comes out of the others
-				left = 0
-			stock[r] = left
-		elif meal > 0:
-			up_food += d
+		stock[r] = maxi(0, int(stock[r]) - int(t.use[r]) * ticks / Defs.DAY_TICKS)
+		if int(Defs.MEAL_VALUE[r]) > 0:
+			up_food += int(make[r])
 		else:
-			up += d
+			up += int(make[r])
+	var meals: int = int(t.pop) * int(t.eat) / K * ticks / Defs.DAY_TICKS
+	var owed := _eat(stock, meals)
+	for r in Defs.RES_COUNT:
 		total += int(stock[r])
-		if meal > 0:
+		if int(Defs.MEAL_VALUE[r]) > 0:
 			food += int(stock[r])
-	# Storage: the game keeps the food room free of everything else.
+	# Storage: the game keeps the food room free of everything else, and hands with no room for goods bring in food.
 	var free := maxi(0, int(t.cap) - total)
 	var may := mini(up, maxi(0, free - maxi(0, int(t.room) - food)))
-	var may_food := mini(up_food, free - may)
+	var may_food := mini(up_food + up - may, maxi(free - may, mini(owed, up_food)))
+	var given := 0
 	for r in Defs.RES_COUNT:
-		var d: int = int(rate[r]) * ticks / Defs.DAY_TICKS
-		if d > 0:
-			stock[r] = int(stock[r]) + (d * may_food / up_food if int(Defs.MEAL_VALUE[r]) > 0 else d * may / up)
-	for r in Defs.FOOD_EAT_ORDER:
-		if miss <= 0:
-			break
-		var meal := int(Defs.MEAL_VALUE[r])
-		var n := mini(int(stock[r]), (miss + meal - 1) / meal)
-		stock[r] = int(stock[r]) - n
-		miss -= n * meal
-	if miss > 0:
+		if int(make[r]) <= 0:
+			continue
+		if int(Defs.MEAL_VALUE[r]) > 0:
+			var n: int = int(make[r]) * may_food / up_food
+			stock[r] = int(stock[r]) + n
+			given += n
+		else:
+			stock[r] = int(stock[r]) + int(make[r]) * may / up
+	if up_food == 0:
+		stock[Defs.Res.FOOD] = int(stock[Defs.Res.FOOD]) + may_food - given
+	owed = _eat(stock, owed)
+	if owed * 20 > meals:
 		t.hungry = int(t.hungry) + ticks          # no food left: nobody comes, the mood drops, nobody dies
 		return
 	var top := maxi(int(t.pop), mini(int(t.beds), Defs.POP_MAX * K))
 	t.pop = mini(top, int(t.pop) + int(t.grow) * ticks / Defs.DAY_TICKS)
+
+## Takes this many (thousandths of) meals out of the stores in the order the people eat. Returns what is missing.
+static func _eat(stock: Array, meals: int) -> int:
+	for r in Defs.FOOD_EAT_ORDER:
+		if meals <= 0:
+			break
+		var meal := int(Defs.MEAL_VALUE[r])
+		var n := mini(int(stock[r]), (meals + meal - 1) / meal)
+		stock[r] = int(stock[r]) - n
+		meals -= n * meal
+	return maxi(0, meals)
+
+## [in, out, how many in, how many out] of every workshop that turns one good into another, by building name.
+static func _recipes() -> Array:
+	var kinds: Array = Defs.BUILDINGS.keys()
+	kinds.sort()
+	var out: Array = []
+	for k in kinds:
+		var d: Dictionary = Defs.BUILDINGS[k]
+		if d.has("recipe"):
+			out.append([int(d.recipe["in"]), int(d.recipe.out), int(d.recipe.in_n), int(d.recipe.out_n)])
+	return out
 
 # --- Waking --------------------------------------------------------------------------------------------------------
 
@@ -365,7 +439,7 @@ static func books_hash(books: Dictionary) -> int:
 ## one. It is not part of the Sim's save or hash. Whoever holds it saves and hashes it (a joiner needs the same rows).
 class Diary extends RefCounted:
 	var _day := -1
-	var _rows := {}      # pid -> [[day, people, stock of each good...], ...], oldest first
+	var _rows := {}      # pid -> [[day, people, stock of each good..., made so far of each good...], ...], oldest first
 
 	## Call after each step. One compare on every tick that is not a sunrise.
 	func note(sim) -> void:
@@ -382,6 +456,8 @@ class Diary extends RefCounted:
 			var row: Array = [_day, int(c.population())]
 			for r in Defs.RES_COUNT:
 				row.append(int(c.stock[r]))
+			for r in Defs.RES_COUNT:
+				row.append(int(c.produced[r]))
 			var list: Array = _rows.get(int(c.pid), [])
 			list.append(row)
 			if list.size() > KEEP:
