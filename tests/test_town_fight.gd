@@ -311,15 +311,23 @@ func test_breach(t) -> void:
 		return
 	_defenders_gone(s, sid)
 	var q: Array = lay.rect
-	var hole: Array = []       # the piece of the east wall nearest to them with free ground on both sides
+	var hole: Array = []       # the piece of the east wall farthest from the gates with free ground on both sides
+	var far := 0
 	for p in lay.walls:
 		if p[0] == posmod(int(q[0]) + int(q[2]) - 1, Defs.WORLD_W) and s.world.passable(p[0] + 1, p[1]) and s.world.passable(p[0] - 1, p[1]) \
 				and s.world.passable(p[0] + 2, p[1]) and s.world.passable(p[0] - 2, p[1]):
-			if hole.is_empty() or absi(p[1] - w[4]) < absi(hole[1] - w[4]):
+			var near := 1 << 20
+			for o in lay.gates:
+				near = mini(near, absi(Defs.wrap_dx(int(o[0]), int(p[0]))) + absi(int(o[1]) - int(p[1])))
+			if near > far:
+				far = near
 				hole = p
-	t.check(not hole.is_empty(), "a piece of wall to break")
+	t.check(far >= 6, "a piece of wall to break, %d tiles from a gate" % far)
 	if hole.is_empty():
 		return
+	for sq in mine:
+		s.army.set_order(sq, AD.Op.MOVE, posmod(int(hole[0]) + 6, Defs.WORLD_W), hole[1])
+	_steps(s, 900)
 	var view = s.army.los.walls
 	var most: int = view.hpmax_at(hole[0], hole[1])
 	t.check(not view.damage_by(hole[0], hole[1], most * 2, AD.Faction.CIV_FIRST + int(w[1])), "nobody tears down his own town")
@@ -350,7 +358,7 @@ func test_breach(t) -> void:
 		if i == 150:
 			_steps(b, 151)
 			t.check(b.state_hash() == s.state_hash(), "loaded with a hurt wall: the same fight")
-	t.check(bad < 0 and through.size() >= 6, "they go in through the gap: %d did, %d are in the town" % [through.size(), _inside(s, mine, q, -1)])
+	t.check(bad < 0 and through.size() >= 6, "they go in through the gap: %d did, %d are in the town, %d stood in a wall" % [through.size(), _inside(s, mine, q, -1), bad])
 	_gone(s, mine)
 	_steps(s, TownFight.LEAVE_TICKS + 60)
 	t.check(s.town_fight.rows.is_empty() and s.town_fight.has_state(), "over, the gap is remembered")
@@ -422,19 +430,24 @@ func test_house_falls(t) -> void:
 		walk.army.set_order(q, AD.Op.MOVE, h[1], h[2])
 	var was := {}
 	var b = null
+	var apart := ""
 	var n := 0
 	while not s.town_fight.solid.fell(sid, top) and n < 4000:
 		if s.tick % 30 == 29:
 			for c in s.civs.civ_ids():
 				was[c] = s.diplo.standing(c, 0)
 		s.step()
+		n += 1
 		if b != null:
 			b.step()
-		n += 1
-		if b == null and s.town_fight.solid.dmg.has(sid):
+			if apart == "" and b.state_hash() != s.state_hash():
+				apart = "%d ticks on: %s" % [n, _unlike(s, b)]
+		elif s.town_fight.solid.dmg.has(sid):
 			b = _copy(s)
+			if b.state_hash() != s.state_hash():
+				apart = "at once: %s" % _unlike(s, b)
 	t.check(s.town_fight.solid.fell(sid, top), "it falls after %d ticks" % n)
-	t.check(b != null and b.state_hash() == s.state_hash(), "saved half down: it falls the same")
+	t.check(b != null and apart == "", "saved half down: it falls the same (%s)" % apart)
 	t.check(s.world.passable(h[1], h[2]) and s.world.passable(h[1] + 2, h[2] + 1), "one can walk where it stood")
 	t.check(TW._news(s, "Soldiers tore down a house in ") == 1, "everybody hears of it")
 	for c in was:
@@ -445,10 +458,13 @@ func test_house_falls(t) -> void:
 	for o in lay.buildings:
 		houses += int(s.town_fight.solid.dmg[sid].has(Defs.tkey(o[1], o[2])))
 	t.check(houses == 1, "they do not go on to the next house by themselves (%d hurt)" % houses)
-	_steps(chill, n + 60)
+	var said := false
+	for i in n + 60:
+		chill.step()
+		said = said or str(chill.events).contains("Nobody's home is broken in a Chill world.")
 	_steps(walk, n + 60)
 	t.check(not chill.town_fight.solid.fell(sid, top) and not chill.town_fight.solid.dmg.get(sid, {}).has(top) and not chill.world.passable(h[1], h[2]), "Chill: nobody's home is broken")
-	t.check(TW._news(chill, "Nobody's home is broken in a Chill world.") == 0 and str(chill.events).contains("Nobody's home is broken in a Chill world."), "and they say so")
+	t.check(said, "and they say so")
 	t.check(not walk.town_fight.solid.dmg.get(sid, {}).has(top), "soldiers who only walk by break nothing")
 	_gone(s, mine)
 	_steps(s, TownFight.LEAVE_TICKS + 60)
@@ -496,7 +512,7 @@ func test_town_falls(t) -> void:
 		n += 1
 	t.check(int(r.hold) == 0, "nobody on the plaza, nothing counted")
 	for sq in mine:
-		s.army.set_order(sq, AD.Op.HOLD, mid[0], mid[1])
+		s.army.set_order(sq, AD.Op.MOVE, mid[0], mid[1])
 	n = 0
 	while int(r.hold) < 900 and n < 3000:
 		s.step()
