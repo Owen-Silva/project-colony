@@ -267,6 +267,11 @@ func scene_test_g5_no_half_rows(t) -> void:
 		_layout(s.panel, WR)
 		var sc: ScrollContainer = pg.lever_scroll
 		var list: Container = sc.get_child(0)
+		# the brass "Run by" frame is drawn 2 art px past its box: the words under it start lower than that
+		var brass: Control = pg.locks["tax"].row
+		var under: Control = pg.tax_pending.get_parent()
+		var air := under.get_global_rect().position.y - brass.get_global_rect().end.y
+		t.check(brass.visible and air >= 2 * k, "scale %d: 'Income tax by class' starts %d px under the brass line, needs %d" % [k, air, 2 * k])
 		var max_v := sc.get_v_scroll_bar().max_value - sc.size.y
 		t.check(max_v > 20.0, "scale %d: the levers scroll (%d px)" % [k, max_v])
 		for at: int in [0, 7, 19, 41]:

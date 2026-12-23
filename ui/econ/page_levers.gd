@@ -133,6 +133,10 @@ func _build_taxes(outer: VBoxContainer) -> void:
 	var caps := EUI.hover_label(h, "caps 60/50/30/5%", "Highest rates: income 60%, profit 50%, sales 30%, land 5%.")
 	caps.add_theme_color_override(&"font_color", EUI.MUTED)
 	_lock_row(col, h, "tax", "econ_set_tax")
+	var air := Control.new()     # the brass frame is drawn 2 art px past its box: it covered the top of the next line
+	air.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(air, Vector2(0, 2))
+	col.add_child(air)
 	var sub := EUI.hbox(col, 3)
 	var inc := EUI.hover_label(sub, "Income tax by class", "Each class pays a share of its income: wages, or for owners "
 		+ "profits, dividends and rent.")
