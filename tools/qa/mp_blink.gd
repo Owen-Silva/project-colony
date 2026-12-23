@@ -65,32 +65,33 @@ func _mini_cells() -> Dictionary:
 				d[y * CX + x] = true
 	return d
 
-## How long the loading picture stayed, the longest frame under it, and what was still to come when it began to fade.
+## How long the loading picture stayed (the last time it was up), the longest frame under it, and what was still to come
+## when it began to fade. The renderer's own times tell the making of the art apart from the wait for trees and colours.
 func _cover_note(name: String) -> void:
-	var a := -1
-	var gap := 0
-	var gone := -1
-	var art := -1                    # the first frame under it with the planet's art made: from here it hides plain ground
+	var z := -1                      # the last frame it was fully up
 	for i in frames.size():
-		if a < 0 and frames[i][4] > 0:
-			a = i
-		if a < 0:
-			continue
-		if art < 0 and not frames[i][7]:
-			art = i
-		if frames[i][4] != 1:
-			gone = i
-			break
-		if i > a:
-			gap = maxi(gap, int(frames[i][0]) - int(frames[i - 1][0]))
-	if a < 0:
-		note("COVER %s: none" % name)
+		if frames[i][4] == 1:
+			z = i
+	if z < 0:
+		var fades := frames.filter(func(f): return f[4] == 2).size()
+		note("COVER %s: %s" % [name, "none" if fades == 0 else "only seen fading, %d frames" % fades])
 		return
-	if gone < 0:
+	if z == frames.size() - 1:
 		note("COVER %s: still up at the end" % name)
 		return
-	note("COVER %s: up %d ms, %d frames, longest %d ms, %d ms of it after the art was made; when it went %d object chunks and %d map colours were waiting" % [
-			name, int(frames[gone][0]) - int(frames[a][0]), gone - a, gap, int(frames[gone][0]) - int(frames[art][0]), frames[gone][5], frames[gone][6]])
+	var a := z
+	while a > 0 and frames[a - 1][4] == 1:
+		a -= 1
+	var gone := z + 1
+	var gap := 0
+	var art := gone                  # the first frame under it with the planet's art made: from here it hides plain ground
+	for i in range(gone - 1, a - 1, -1):
+		gap = maxi(gap, int(frames[i + 1][0]) - int(frames[i][0]))
+		if art == i + 1 and not frames[i][7]:
+			art = i
+	note("COVER %s: up %d ms, %d frames, longest %d ms, %d ms of it after the art was made; the art took %.0f ms, its swap %.0f ms; when it went %d object chunks and %d map colours were waiting" % [
+			name, int(frames[gone][0]) - int(frames[a][0]), gone - a, gap, int(frames[gone][0]) - int(frames[art][0]),
+			main.chunks.landing_wait_ms, main.chunks.landing_swap_ms, frames[gone][5], frames[gone][6]])
 
 static func _gap(a: Vector3, b: Vector3) -> float:
 	var d := (a - b).abs()
