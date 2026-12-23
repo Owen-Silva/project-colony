@@ -1,0 +1,192 @@
+extends RefCounted
+## Lane look-pure: looking at a panel can never change what the simulation decides. In multiplayer every computer runs
+## the same steps but shows other panels, so an answer a panel read leaves behind must never be used by a step
+## (sim/look.gd). The base before the lane fails test_store_limit_*: a woodcutter's card read between two steps told
+## the next step "storage full, stop" although a new site had just asked for logs.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Automation = preload("res://sim/automation.gd")
+const Reads = preload("res://tests/look_reads.gd")
+const Town = preload("res://tests/look_town.gd")
+
+const SEED := 41
+const LOGS := Defs.Res.LOGS
+const FULL := 200            # host_colony PUB_KEEP
+
+var _keep: Array = []
+var _look = load("res://sim/look.gd") if ResourceLoader.exists("res://sim/look.gd") else null   # absent on the base
+
+func _world():
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	_keep.append(s)
+	s.new_game(SEED)
+	Sim.citizens_new_worlds = false
+	for i in 3:
+		s.step()
+	return s
+
+func _spot(s, kind: String) -> Vector2i:
+	var h: Vector2i = s.colony.home
+	for r in range(4, 40):
+		for dy in range(-r, r + 1):
+			for dx in [-r, r]:
+				var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if s.colony.placement_error(kind, p.x, p.y) == "":
+					return p
+	return Vector2i(-1, -1)
+
+func _build(s, kind: String) -> int:
+	var p := _spot(s, kind)
+	if p.x < 0:
+		return 0
+	var id: int = s.colony.place(kind, p.x, p.y)
+	if id > 0:
+		s.colony.debug_complete(id)
+	return id
+
+## What a step would be told now.
+func _in_step(s, id: int) -> bool:
+	if _look != null:
+		_look.on = _look.STEP
+	var r: bool = Automation.target_reached(s.colony, s.colony.building(id))
+	if _look != null:
+		_look.on = _look.LOOK
+	return r
+
+## The town stands exactly at the line where its public woodcutter stops; a site that needs logs is placed next.
+func test_store_limit_read_before_a_site_is_placed(t) -> void:
+	var a = _world()
+	var b = _world()
+	var ia := _build(a, "woodcutter")
+	var ib := _build(b, "woodcutter")
+	t.check(ia > 0 and ia == ib, "a woodcutter in both towns (%d, %d)" % [ia, ib])
+	if ia <= 0 or ia != ib:
+		return
+	for s in [a, b]:
+		s.step()
+		s.colony.cit.pub[LOGS] = FULL
+	var at := _spot(a, "storage")
+	var seen: bool = Automation.target_reached(a.colony, a.colony.building(ia))      # the card, between two steps
+	t.check(seen, "the town stands at its line: the card says the woodcutter rests")
+	for s in [a, b]:
+		s.enqueue(Commands.place(s.tick, "storage", at.x, at.y))
+		s.apply_due()
+	var da := _in_step(a, ia)
+	var db := _in_step(b, ib)
+	t.check(not db, "nobody looked: the new site needs logs, the woodcutter works")
+	t.check(da == db, "somebody looked: the same step decides the same (looked %s, not looked %s)" % [da, db])
+	t.check(a.state_hash() == b.state_hash(), "same world")
+
+## The same through real steps: a site placed and cancelled again and again at the line, the card open in one town.
+func test_store_limit_through_steps(t) -> void:
+	var sims := [_world(), _world()]
+	var ids: Array = []
+	for s in sims:
+		ids.append(_build(s, "woodcutter"))
+		s.enqueue(Commands.set_workers(s.tick, ids[-1], 2))
+	var at := _spot(sims[0], "storage")
+	for i in 200:
+		for s in sims:
+			s.step()
+	var bad := -1
+	for i in 400:
+		for s in sims:
+			s.colony.cit.pub[LOGS] = FULL
+		Automation.target_reached(sims[0].colony, sims[0].colony.building(ids[0]))
+		for s in sims:
+			if i % 2 == 0:
+				s.enqueue(Commands.place(s.tick, "storage", at.x, at.y))
+			else:
+				var b: Dictionary = s.colony.buildings[-1]
+				if not bool(b.done):
+					s.enqueue(Commands.cancel(s.tick, int(b.id)))
+			s.step()
+		if sims[0].state_hash() != sims[1].state_hash():
+			bad = i
+			break
+	t.check(bad < 0, "worlds differ after %d steps" % bad)
+
+## Every per-tick answer (a var *_tick2) keeps the step's stamp and the reads' stamp apart.
+func test_reads_never_stamp_the_steps_answers(t) -> void:
+	var s = _world()
+	_build(s, "woodcutter")
+	_build(s, "campfire")
+	_build(s, "shelter")
+	var rd = Reads.new()
+	for i in 24:
+		s.step()
+		rd.look(s, 0, i)
+	var read := 0
+	var kept := 0
+	for o in [s.colony, s.colony.cit_host, s.colony.get("arms_market")]:
+		if o == null:
+			continue
+		for p in o.get_property_list():
+			var name := String(p.name)
+			if name.ends_with("_tick2"):
+				var v: PackedInt64Array = o.get(name)
+				kept += 1
+				t.check(v[0] < s.tick, "%s: a read stamped the coming step (%d at tick %d)" % [name, v[0], s.tick])
+				read += 1 if v[1] == s.tick else 0
+	t.check(kept >= 8, "the per-tick answers have two slots (%d found)" % kept)
+	t.check(read >= 4, "the reads did fill their own slots (%d of %d)" % [read, kept])
+	t.check(_look != null and _look.on == _look.LOOK, "outside a step the reads' slot is in use")
+
+## The want list of the arms market: read, then changed by a command, then asked by the step.
+func test_arms_want_list(t) -> void:
+	var s = _world()
+	var m = s.colony.get("arms_market")
+	t.check(m != null, "the town has an arms market")
+	if m == null:
+		return
+	m.want_list()
+	t.check(m._want_tick2[0] != m._want_tick2[1], "the read left the step's want list alone")
+	_look.on = _look.STEP
+	var step_list: PackedInt32Array = m.want_list()
+	_look.on = _look.LOOK
+	t.check(step_list == m.want_list(), "both lists say the same when nothing changed")
+
+## An army's sight cache follows the ground after the world let its chunks go.
+func test_army_sight_follows_the_ground(t) -> void:
+	var s = _world()
+	var h: Vector2i = s.colony.home
+	var x := h.x + 6
+	var y := h.y + 6
+	var was: int = s.army.los.tile(x, y)
+	var now := Defs.Terrain.SAND if was != Defs.Terrain.SAND else Defs.Terrain.GRASS
+	s.world.drop_chunks()
+	s.world.tile(x, y)
+	s.world.set_tile(x, y, now)
+	t.check(s.army.los.tile(x, y) == now, "sight says %d, the ground is %d" % [s.army.los.tile(x, y), now])
+
+func _town(t, name: String, old_slots: bool, ticks: int):
+	var w = Town.new()
+	_keep.append(w)
+	var why: String = w.make(4242, 24, false)
+	t.check(why == "", "the town: " + why)
+	if why != "":
+		return null
+	w.old_slots = old_slots
+	var t0 := Time.get_ticks_msec()
+	w.run(ticks, 25)
+	print("LOOKPURE %s: %d ticks %d ms, step %.2f ms, look %.2f ms, %d reads, differ at %d" % [name, ticks,
+		Time.get_ticks_msec() - t0, w.step_usec / 1000.0 / ticks, w.reads.usec / 1000.0 / ticks, w.reads.calls.size(), w.bad_at])
+	return w
+
+## The grown town (chartered, officials, companies, levels, armies, two players) twice, the same commands, every panel
+## read between every two steps in one of them. Days of it: tools/look_pure_long.gd.
+func test_a_town_with_every_panel_open(t) -> void:
+	var w = _town(t, "every panel open", false, 1500)
+	if w == null:
+		return
+	t.check(w.bad_at < 0, "the looked at world differs after tick %d: %s" % [w.bad_at, "; ".join(w.bad_what)])
+	t.check(w.reads.missing.is_empty(), "reads that no longer exist: %s" % str(w.reads.missing.keys()))
+	for g in w.reads.started:
+		t.check(w.reads.started[g] == w.reads.ended.get(g, 0), "%s broke off (%d of %d finished)" % [g,
+			w.reads.ended.get(g, 0), w.reads.started[g]])
+	print("LOOKPURE sent %s | landed %s | missed %s" % [w.sent, w.changed, w.info.get("missed")])
+	for ty in ["place", "cancel", "upgrade", "upgrade_cancel", "research_set", "econ_set_tax", "army_order", "deal"]:
+		t.check(int(w.changed.get(ty, 0)) > 0, "the script's %s did something" % ty)
