@@ -1,0 +1,85 @@
+extends SceneTree
+## Lane war-l7: which civs would come by sea in real worlds, and whether a beach and a way to it are found.
+## godot --headless --path . -s tools/sea_probe.gd -- --seeds=77,4242,9001 ; read the "SEA PROBE" lines.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const CivWar = preload("res://sim/civs/civ_war.gd")
+const Landing = preload("res://sim/civs/civ_landing.gd")
+const Ships = preload("res://sim/army/ship.gd")
+
+func _initialize() -> void:
+	var seeds := [77, 4242, 9001, 5, 11, 1, 2, 3]
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--seeds="):
+			seeds = Array(a.substr(8).split(",")).map(func(x): return int(x))
+	for sd in seeds:
+		_one(sd)
+	quit()
+
+func _q() -> Dictionary:
+	var q := {}
+	for k in Landing.K_INT:
+		q[k] = 0
+	for k in Landing.K_ARR:
+		q[k] = []
+	return q
+
+func _one(sd: int) -> void:
+	var s = Sim.new()
+	s.new_game(sd)
+	var g = s.world.gen
+	var h: Vector2i = s.colony.home
+	var hl: int = g.land_label(h.x, h.y)
+	print("SEA PROBE seed %d home %s land %d gen %d" % [sd, h, hl, g.gen_ver])
+	print("SEA PROBE   home sides: %s" % [_sides(s, h)])
+	for cid in s.civs.civ_ids():
+		var c = s.civs.life.civ[cid]
+		var x := posmod(c.x, Defs.WORLD_W)
+		var far := CivWar._dist(c.x, c.y, h.x, h.y)
+		print("SEA PROBE   civ %d at %d,%d land %d tech %d away %d%s" % [cid, x, c.y, g.land_label(x, c.y), c.tech, far,
+			" IN REACH" if far <= CivWar.REACH_TILES else ""])
+	# towns a player could have: every dry 128 grid point, its nearest civ on other land
+	var cnt := {"dry": 0, "sea_civ": 0, "beach": 0, "route": 0}
+	var why := {}
+	for y in range(256, Defs.WORLD_H - 256, 128):
+		for x in range(0, Defs.WORLD_W, 128):
+			var lab: int = g.land_label(x, y)
+			if lab < 0 or not Landing._dry(s, x, y):
+				continue
+			cnt.dry += 1
+			var ok := false
+			for cid in s.civs.civ_ids():
+				var c = s.civs.life.civ[cid]
+				var cl: int = g.land_label(posmod(c.x, Defs.WORLD_W), c.y)
+				ok = ok or (cl >= 0 and cl != lab and CivWar._dist(c.x, c.y, x, y) <= CivWar.REACH_TILES)
+			if not ok:
+				continue
+			cnt.sea_civ += 1
+			if cnt.sea_civ % 8 != 1:
+				continue
+			for k: String in _sides(s, Vector2i(x, y)):
+				why[k] = int(why.get(k, 0)) + 1
+	print("SEA PROBE   grid %s, sides of every 8th: %s" % [cnt, why])
+
+## What each side of a town gives: none / nosea (no open sea beyond) / plan<code> / back / ok.
+func _sides(s, h: Vector2i) -> Array:
+	var l := Landing.new()
+	var out := []
+	for d in Landing.DIRS:
+		var b: Array = l._beach(s, h, d)
+		if b.is_empty():
+			out.append("none")
+			continue
+		if l._route(s, _q(), b, d):
+			out.append("ok")
+			continue
+		var r := "nosea"
+		for far in Landing.OFFSHORE:
+			var p := Vector2i(posmod(int(b[2]) + int(d[0]) * int(far) / 4, Defs.WORLD_W), int(b[3]) + int(d[1]) * int(far) / 4)
+			if Landing.open_water(s, p.x, p.y) and s.world.gen.is_ocean(p.x, p.y):
+				var pl: Dictionary = Ships.plan(s.world, p, [Vector2i(int(b[2]), int(b[3]))])
+				r = "plan%d" % int(pl.code) if int(pl.code) != Ships.P_OK else "back"
+				break
+		out.append(r)
+	return out
