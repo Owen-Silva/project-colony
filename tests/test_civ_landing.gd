@@ -246,7 +246,8 @@ func test_sea_no_siege(t) -> void:
 			if b == null:
 				return
 		TW._anger(s, cid)
-		if how == "siege":
+		if how == "siege":   # (once the quarrel is on: before that nothing is remembered)
+			t.check(TW._go(t, s, s.tick + 4 * DAY, cid, St.WAIT), "the quarrel is on")
 			s.civ_war.siege.failed[cid * 8] = 1
 		if not TW._go(t, s, s.tick + 16 * DAY, cid, St.MUSTER):
 			t.check(false, "%s: never arms" % how)
@@ -482,7 +483,7 @@ func test_sea_no_way_in(t) -> void:
 	var cid: int = w[1]
 	var c = s.civs.life.civ[cid]
 	var land = s.civ_war.sea
-	var r := {"cid": cid, "pid": 0}
+	var r := {"cid": cid, "pid": 0, "aim": CivWar.Aim.DEMAND}
 	var dry := Vector2i(-1, -1)       # a town far from any sea
 	for j in range(8, Defs.WORLD_H / 64 - 8):
 		for i in Defs.WORLD_W / 64:
