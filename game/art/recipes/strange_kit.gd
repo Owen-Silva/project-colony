@@ -367,6 +367,26 @@ static func limb(im: Image, a: Vector2, b: Vector2, wa: float, wb: float, bow: f
 				Px.put(im, x, y, ramp[3] if u < -0.35 else (ramp[2] if u < 0.35 else ramp[1]))
 	return b
 
+## Tapered limb along the bent line a -> m -> b (a quadratic curve; half widths wa -> wb, `fat` px thicker half way),
+## with 5 tones: a lit left edge, a deep right one. `dark` sinks every tone (a limb at the back).
+static func bend(im: Image, a: Vector2, m: Vector2, b: Vector2, wa: float, wb: float, ramp: Array, fat: float = 0.0,
+		dark: int = 0) -> void:
+	var n := maxi(int((a.distance_to(m) + m.distance_to(b)) * 1.3), 2)
+	for i in n + 1:
+		var t := float(i) / n
+		var p := a.lerp(m, t).lerp(m.lerp(b, t), t)
+		var w := lerpf(wa, wb, t) + fat * sin(t * PI)
+		var r := ceili(w)
+		for y in range(floori(p.y - r), ceili(p.y + r) + 1):
+			for x in range(floori(p.x - r), ceili(p.x + r) + 1):
+				var dx := x + 0.5 - p.x
+				var dy := y + 0.5 - p.y
+				if dx * dx + dy * dy > maxf(w * w, 0.45):
+					continue
+				var u := (dx * 0.9 + dy * 0.42) / maxf(w, 0.6)
+				var k := 4 if u < -0.62 else (3 if u < 0.05 else (2 if u < 0.56 else 1))
+				Px.put(im, x, y, ramp[maxi(k - dark, 0)])
+
 ## Mushroom cap seen a little from above: gills under the rim, then a shaded dome with a scalloped rim.
 ## ramp: 5 tones, gill: 4 tones. `spots`: pale warts (rows of [u, v, r]).
 static func cap(c: Image, cx: float, cy: float, hw: float, hh: float, ramp: Array, gill: Array, sd: int,
