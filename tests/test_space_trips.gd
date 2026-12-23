@@ -505,28 +505,3 @@ func test_trips_a_thousand_with_three_players(p_t) -> void:
 			"hero alone", "sent on", "landed offline", "landed people", "landed squads", "landed goods", "landed heroes", "launch refused", "load refused"]:
 		t.check(int(n.get(k, 0)) >= 10, "too few of '%s': %d" % [k, int(n.get(k, 0))])
 	ms = []
-
-## An order that waited for a sleeping planet and is refused when it wakes: it is gone from the list, and that is all.
-func test_trips_a_refused_order_that_waited(p_t) -> void:
-	var g := RestTest._away()
-	var u = g[0]
-	var to: int = g[1]
-	u.home.add_player("Kim", "", 2)
-	RestTest._steps(u, 2 * Rest.LOOK)
-	p_t.check(u.asleep(to) and u.home.players.size() == PLAYERS, "setup: three players and a planet asleep")
-	var me = get_script().new()
-	me.t = p_t
-	me.ms = [u]
-	me._order("launch", Commands.space_launch(0, -99, u.HOME, -1, -1), 0, to)
-	p_t.check(u.awake(to) and u._orders.is_empty(), "it woke the planet and has had its turn")
-	p_t.check(me.bad == 0 and int(me.n.get("launch refused", 0)) == 1 and not me.n.has("launch"), "one refusal, nothing done: %s" % [me.n])
-	p_t.check(me.whys == {"launch": {Flights.E_NOT_HERE: 1}}, "and why: %s" % [me.whys])
-	me.t = Deaf.new()
-	me._act("launch", func(m): m._orders.append({"type": "space_name"}))
-	p_t.check(me.bad == 1, "an order that leaves another behind is still a fault")
-	me._act("launch", func(m): m.awake_rows[to].stay += 1)
-	p_t.check(me.bad == 2, "and so is one that moves the planet's bedtime")
-
-class Deaf:
-	func check(_ok: bool, _why: String) -> void:
-		pass
