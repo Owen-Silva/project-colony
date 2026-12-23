@@ -731,9 +731,14 @@ func _compute_layout() -> void:
 	for id in layout:
 		grid_size = Vector2i(maxi(grid_size.x, layout[id].x + 1), maxi(grid_size.y, layout[id].y + 1))
 
+## A card with no hover box: the same words stand under the tree, and one long line lay over the other cards.
+class Card extends Button:
+	func _get_tooltip(_at: Vector2) -> String:
+		return ""
+
 func _make_card(id: String) -> Button:
 	var n: Dictionary = _node(id)
-	var b := Button.new()
+	var b := Card.new()
 	b.name = "Card_" + id
 	b.theme_type_variation = &"GameButton"
 	b.toggle_mode = true
