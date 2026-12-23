@@ -37,6 +37,9 @@ static func set_jobs(t: int, bldg: int, n: int) -> Dictionary:
 static func zone_paint(t: int, x: int, y: int, x2: int, y2: int, z: int) -> Dictionary:
 	return {"type": "econ_zone_paint", "tick": t, "x": x, "y": y, "x2": x2, "y2": y2, "z": z}
 
+static func district_paint(t: int, x: int, y: int, x2: int, y2: int, on: bool) -> Dictionary:
+	return {"type": "econ_district_paint", "tick": t, "x": x, "y": y, "x2": x2, "y2": y2, "on": on}
+
 static func approve_project(t: int, pid: int, yes: bool) -> Dictionary:
 	return {"type": "econ_approve_project", "tick": t, "pid": pid, "yes": yes}
 
@@ -139,7 +142,8 @@ const TYPES := ["econ_charter", "econ_set_tax", "econ_set_rate", "econ_set_rate_
 	"econ_set_school", "econ_hand_back",   # v021-edminister: appended (record / news keep the older indices)
 	"econ_gov_borrow", "econ_gov_repay",   # v021-govborrow: appended
 	"econ_set_state_firm",   # v021-statefirm: appended
-	"econ_set_freight_cap", "econ_freight_cover", "econ_freight_nationalize", "econ_freight_privatize"]   # v023 freight
+	"econ_set_freight_cap", "econ_freight_cover", "econ_freight_nationalize", "econ_freight_privatize",   # v023 freight
+	"econ_district_paint"]
 const STATE_PAY_MIN := 9000     # = firms WAGE_MULT_MIN: the range a firm's own wage rule moves in
 const STATE_PAY_MAX := 20000    # = firms WAGE_MULT_MAX
 const STATE_PAY_STEP := 500     # 5 % of the market wage
@@ -204,15 +208,18 @@ static func validate(c: Dictionary) -> String:
 		"econ_set_jobs":
 			if not _range(c, "bldg", 0, 1 << 40) or not _range(c, "n", 0, 1 << 30):
 				return "Bad jobs."
-		"econ_zone_paint":
+		"econ_zone_paint", "econ_district_paint":
 			for k in ["x", "y", "x2", "y2"]:
 				if not _int(c, k):
 					return "Bad area."
-			if not _range(c, "z", 0, DE.Z_COUNT - 1):
+			if ty == "econ_zone_paint" and not _range(c, "z", 0, DE.Z_COUNT - 1):
 				return "Unknown zone."
-			var area: int = (absi(int(c.x2) - int(c.x)) + 1) * (absi(int(c.y2) - int(c.y)) + 1)
-			if area > DE.ZONE_PAINT_MAX:
-				return "That area is too big to zone at once."
+			if ty == "econ_district_paint" and not _bool(c, "on"):
+				return "Choose whether to paint or erase."
+			var dx := maxi(int(c.x), int(c.x2)) - mini(int(c.x), int(c.x2))
+			var dy := maxi(int(c.y), int(c.y2)) - mini(int(c.y), int(c.y2))
+			if dx < 0 or dy < 0 or dx >= DE.ZONE_PAINT_MAX or dy >= DE.ZONE_PAINT_MAX or (dx + 1) * (dy + 1) > DE.ZONE_PAINT_MAX:
+				return "That area is too big to %s at once." % ("zone" if ty == "econ_zone_paint" else "paint")
 		"econ_approve_project":
 			if not _range(c, "pid", 0, 1 << 40) or not _bool(c, "yes"):
 				return "Bad project."

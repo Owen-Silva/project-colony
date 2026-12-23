@@ -197,22 +197,27 @@ func scene_test_map_click_ring_and_open_ground(t) -> void:
 	m.squad_chips.select_only(sq)
 	_click(rig, at)
 	t.check(m.selected_id == int(b.id) and not m.squad_chips.has_selection(), "inside the ring the building opens (%s)" % _state(rig))
-	# Open ground: 14 px round a soldier, as before.
+	# Open ground: only a click on the soldier (map-1222; it was 14 px round him).
 	_clear(rig)
 	var far := _mid(b) + Vector2(60, 0)
-	_click(rig, _scr(rig, far) + Vector2(13, 0))
-	t.check(m.squad_chips.selected == PackedInt32Array([other]), "open ground, 13 px from a soldier: his squad (%s)" % _state(rig))
+	_click(rig, _scr(rig, far) + Vector2(5, 0))
+	t.check(m.squad_chips.selected == PackedInt32Array([other]), "open ground, 5 px from a soldier: his squad (%s)" % _state(rig))
 	_clear(rig)
-	_click(rig, _scr(rig, far) + Vector2(16, 0))
-	t.check(not m.squad_chips.has_selection() and m.selected_id == 0, "16 px: nothing (%s)" % _state(rig))
+	_click(rig, _scr(rig, far) + Vector2(9, 0))
+	t.check(not m.squad_chips.has_selection() and m.selected_id == 0, "9 px beside him: nothing (%s)" % _state(rig))
 	# Right-click on a foreign soldier beside my building still attacks him.
 	var got: Array = []
 	m.army_overlay.command.connect(func(c): got.append(c))
-	var fp := _mid(b) + Vector2(3, 0)
+	var fp := _mid(b) + Vector2(1.5, 0)
 	var foe: int = rig[1].army.spawn("militia", AD.Faction.BANDIT, posmod(roundi(fp.x * Defs.SUB), Defs.WORLD_W_SUB), roundi(fp.y * Defs.SUB))
 	m.squad_chips.select_only(other)
 	_click(rig, at, false, MOUSE_BUTTON_RIGHT)
 	t.check(got.size() == 1 and int(got[0].get("target", -1)) == foe, "right-click beside my building: attack him (%s)" % [got])
+	# map-1222: a right-click beside him goes where the player pointed, not to him.
+	got.clear()
+	m.squad_chips.select_only(other)
+	_click(rig, _scr(rig, fp) + Vector2(10, 0), false, MOUSE_BUTTON_RIGHT)
+	t.check(got.size() == 1 and String(got[0].get("op", "")) == "move", "right-click 10 px beside him: walk there (%s)" % [got])
 	_done(rig)
 
 ## Zoomed in on the world nothing changes: a soldier on a building is picked.
@@ -233,6 +238,13 @@ func scene_test_map_click_world_view_unchanged(t) -> void:
 	e.pressed = true
 	e.position = ov.to_screen(_mid(b).x, _mid(b).y)
 	t.check(ov.world_input(e) and m.squad_chips.selected == PackedInt32Array([int(mine[0])]), "world view: the soldier on it is picked (%s)" % _state(rig))
+	# map-1222: his head and shoulders are him; the ground beside his feet is not.
+	m.squad_chips.clear()
+	m.deselect()
+	var feet: Vector2 = e.position
+	var ppt: float = ov._px_per_tile()
+	t.check(ov.unit_at(feet + Vector2(0, -0.6 * ppt), true) >= 0, "world view: a click on his head picks him")
+	t.check(ov.unit_at(feet + Vector2(maxf(7.0, 0.42 * ppt), 0), true) < 0, "world view: a click beside him does not (%s px a tile)" % ppt)
 	_done(rig)
 
 ## The click at `at` opened a building whose drawn box is under it (at 0.5 px a tile the 5 px boxes overlap).

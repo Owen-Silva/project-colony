@@ -7,8 +7,11 @@ It takes about 10 minutes to set up.
 
 - A Windows 10 or 11 PC that stays on and online. While the server runs, Windows will not put the PC to sleep by
   itself. On a laptop, closing the lid still does: set "closing the lid" to "Do nothing" in Power Options.
-- The game, the same version your friends have.
-- This `host` folder, copied anywhere on that PC (Documents is fine).
+- The game, the same version your friends have, **newer than v0.2.11**. With v0.2.11 or older, Stop Server, Restore
+  Backup and the address do not work.
+- This `host` folder, copied anywhere on that PC (Documents is fine). It is not in the game's zip. Open the game's
+  releases page, and under the version you play download **Source code (zip)**. The folder is in it, under `tools`.
+  Right-click the zip first, Properties, tick **Unblock**, OK, then unzip it. Else Windows asks about every file.
 
 ## Set up (once)
 
@@ -16,7 +19,7 @@ It takes about 10 minutes to set up.
 2. Double-click **Start Server.cmd**. The first time it asks for the game file (drag `ProjectColony.exe` onto the
    window), which world to run, and the address friends join through: the public hostname of your tunnel, like
    `play.example.org`. No tunnel yet? Press Enter, and set it later with **Change Game Or World.cmd**.
-3. Wait for `The server is up. Invite code: XXXX-XXXX`. That is it. Leave the window open.
+3. Wait for `The server is up. Invite code: XXXX-XXXX`. That is it. Leave the window open: closing it stops the server.
 4. Optional: double-click **Start With Windows.cmd** and say yes. From the next restart the server starts by itself about
    half a minute after the PC turns on, even before anyone signs in. No window shows then: use **Status.cmd**.
 
@@ -47,6 +50,9 @@ the server only gets the public half and a signature.
 You join your own server the same way everyone does, or with **Join the Server** on the world. On the PC that hosts, you
 are the admin and need no code.
 
+The game goes to its own online address. A friend of another host starts it with that host's address instead:
+`ProjectColony.exe -- --mp-url=wss://<address>`.
+
 ## Start, stop, check
 
 | I want to | Double-click |
@@ -56,7 +62,9 @@ are the admin and need no code.
 | See if it runs, the code, the backups | Status.cmd |
 | Run another world | Stop Server.cmd, then Change Game Or World.cmd |
 
-Always stop it with Stop Server.cmd, or Stop server in the game's pause menu. Pulling the plug can lose up to 3 minutes.
+Always stop it with Stop Server.cmd, or **Stop server & Leave** in the game's pause menu. Closing its window
+or pulling the plug also ends it, but without saving: up to 3 minutes are lost. Double-click **Start Server.cmd** and it
+goes on from the last save.
 
 ## Go back to a backup
 
@@ -68,6 +76,7 @@ The server makes a backup every 30 minutes while people play. It keeps the newes
 3. **Start Server.cmd**
 
 A friend who first joined after that backup was made is new to it: they type the invite code again and land a new colony.
+A restore keeps the invite code you use now. Everyone banned now stays banned, and nobody else is.
 The world as it was before the restore is kept as a backup too, so you can undo it.
 Backups are on the same PC. Once in a while copy the world's folder to a USB stick: press Win+R, paste
 `%APPDATA%\Godot\app_userdata\Project Colony\worlds`, press Enter.

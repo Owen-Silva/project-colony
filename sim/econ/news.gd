@@ -34,7 +34,8 @@ const CAUSE_WORDS := ["no single cause", "demand rose", "demand fell", "supply r
 	"the town charter", "a government contract", "earnings", "a change of control", "power shortages", "migration",
 	"your decision", "people living off the land", "an official's decision", "corruption",
 	"market mood", "a budget deficit",
-	"no road", "no power", "too few services", "low land value", "crowding", "no tenants", "decay"]
+	"no road", "no power", "too few services", "low land value", "crowding", "no tenants", "decay",
+	"it is not in a tower district"]
 const CLS_WORDS := ["labourers", "skilled workers", "professionals", "owners"]
 ## Lane ui-follow: the one-person words, so a count of 1 reads "1 skilled worker", not "1 skilled workers".
 const CLS_ONE := ["labourer", "skilled worker", "professional", "owner"]

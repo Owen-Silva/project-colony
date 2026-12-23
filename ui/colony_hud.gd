@@ -31,6 +31,8 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")  # lane cit-ui2: the citiz
 const EconUi = preload("res://ui/econ/econ_ui.gd")   # lane v021-topbar: short numbers, share prices
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: the public brass for the counts
+const OwnView = preload("res://game/ownership_view.gd")     # lane owner-panel: who owns a building
+const BusinessPage = preload("res://ui/econ/page_business.gd")   # lane owner-panel: its staff words
 const AutomationPanel = preload("res://ui/automation_panel.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")     # v0.2.4 LV-D: level, next level, Upgrade / Cancel
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
@@ -46,6 +48,7 @@ const Bridges = preload("res://sim/bridges.gd")               # v0.2.2: a bridge
 const Commands = preload("res://sim/commands.gd")
 const CrewSail = preload("res://sim/crew_sail.gd")           # v0.2.3 crew boats: how crews reach an island claim
 const DTr = preload("res://sim/transport/defs_transport.gd")
+const ColonySim = preload("res://sim/colony.gd")             # lane fix-1222: company_keeps
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 ## Lane fs-rc (3b): plus a firm building's state in a chartered town (fs-fix-econ #4, HostColony.FIRM_WHY + "firm
 ## resting"; tests/test_fs_rc.gd keeps the two lists in step).
@@ -681,8 +684,9 @@ func _refresh_people(sim, c) -> bool:
 		if res_label.tooltip_text != tip:
 			res_label.tooltip_text = tip
 	else:
-		var ip := idle_parts(c)                # every refresh, as before (one walk of the agents, no allocation)
-		var t := status_text(c, ip)
+		var day := day_parts(c)                # every refresh, as before (one walk of the agents)
+		var ip := Vector2i(day[0], day[1])
+		var t := status_text(c, ip, "", day)
 		_warn(res_label, SurvivalHud.goods_room(c) <= 0)
 		if res_label.text != t:
 			fit = res_label.text.length() != t.length() or fit
@@ -1050,16 +1054,33 @@ static func cit_text(sim, compact := false) -> String:
 ## unassigned, resting) where unassigned = works crew with no job and nothing to do (the crew roster's "Idle": the
 ## only people Add crew can place) + anyone holding after your order; resting = family members on Job.NONE, or on a
 ## family job with no building, no task and no area (lane fs-fix-ui item 4: they stood idle under "all working").
-## Read-only: one walk of c.agents (as orders.idle_count), no allocation.
 static func idle_parts(c) -> Vector2i:
+	var p := day_parts(c)
+	return Vector2i(p[0], p[1])
+
+## playfix-1222: idle_parts and everybody else who is not working (they stood under "all working"), each person in one
+## group: [unassigned, resting, asleep (or in shelter from a storm), hurt, children]. Citizens off: [idle, -1, 0, 0, 0].
+## Read-only: one walk of c.agents (as orders.idle_count).
+static func day_parts(c) -> PackedInt32Array:
 	var ord = c.orders
 	if not ("cit_host" in c) or c.cit_host == null:
-		return Vector2i(ord.idle_count(c) if ord != null else c.idle_count(), -1)
+		return PackedInt32Array([ord.idle_count(c) if ord != null else c.idle_count(), -1, 0, 0, 0])
 	var unas := 0
 	var rest := 0
+	var bed := 0
+	var hurt := 0
+	var kids := 0
 	for a in c.agents:
+		if a.get("down", 0):
+			hurt += 1                            # a hurt child too: the same number as "3 colonists are hurt"
+			continue
 		if not Orders.can_work(a, c):
-			continue                             # children (as idle_count)
+			kids += 1                            # children (as idle_count)
+			continue
+		var tk := String(a.task.get("k", ""))
+		if tk == "shelter":                      # night or a storm: gone inside (Colony._tick_agent)
+			bed += 1
+			continue
 		var o = ord.by_agent.get(int(a.id)) if ord != null else null
 		if o != null:
 			if String(o.k) == "hold":
@@ -1067,26 +1088,36 @@ static func idle_parts(c) -> Vector2i:
 			continue
 		if int(a.b) != 0:
 			continue
-		var taskless: bool = String(a.task.get("k", "")) == "" and int(a.task.get("ar", 0)) == 0
+		var taskless: bool = tk == "" and int(a.task.get("ar", 0)) == 0
 		if int(a.get("gov", 0)) == 1:
 			if taskless:
 				unas += 1
 		elif int(a.get("job", 0)) == DC.Job.NONE or taskless:
 			rest += 1                            # lane fs-fix-ui (item 4): a family job with nothing to do is not work
-	return Vector2i(unas, rest)
+	return PackedInt32Array([unas, rest, bed, hurt, kids])
 
-## The status line's colonist part: "People 20 (14 idle)" (citizens off), "People 20 (2 unassigned, 8 resting)", zero parts left out, "(all working)" when both are 0.
+## The status line's colonist part: "People 20 (14 idle)" (citizens off), "People 20 (2 unassigned, 8 resting)",
+## "People 20 (16 asleep, 4 children)": zero parts left out, "(all working)" when nobody is left. `day` = day_parts(c)
+## when the caller has it.
 ## Lane simp-a (review item 6): "People", the one population word; the Economy's People plaque reads the same count
 ## (ui/econ/econ_ui.gd people_count).
-static func colonists_text(c, ip: Vector2i) -> String:
+static func colonists_text(c, ip: Vector2i, day := PackedInt32Array()) -> String:
 	if ip.y < 0:
 		return "People %d (%d idle)" % [c.population(), ip.x]
+	if day.size() < 5:
+		day = day_parts(c)
+	var words := ["%d unassigned" % ip.x, "%d resting" % ip.y,
+		("%d in shelter" if "storm_now" in c and c.storm_now else "%d asleep") % day[2], "%d hurt" % day[3],
+		"%d child%s" % [day[4], "" if day[4] == 1 else "ren"]]
+	var n := [ip.x, ip.y, day[2], day[3], day[4]]
 	var parts: Array = []
-	if ip.x > 0:
-		parts.append("%d unassigned" % ip.x)
-	if ip.y > 0:
-		parts.append("%d resting" % ip.y)
-	return "People %d (%s)" % [c.population(), "all working" if parts.is_empty() else ", ".join(parts)]
+	for i in n.size():
+		if n[i] > 0:
+			parts.append(words[i])
+	var out := "People %d (%s)" % [c.population(), "all working" if parts.is_empty() else ", ".join(parts)]
+	if out.length() > PEOPLE_LINE:               # too wide for the bar: the last group on a line of its own
+		out = out.left(out.rfind(", ") + 1) + "\n" + out.substr(out.rfind(", ") + 2)
+	return out
 
 ## Lane ui-follow: the Colonists line's hover stays off while a full screen is up (a bar menu, the overview, the map,
 ## the pause menu): it hung over People / Government when the screen opened under a still mouse. Opening one hides
@@ -1128,8 +1159,9 @@ static func idle_tip(ip: Vector2i) -> String:
 			+ " give them a job with + on a building.") % ip.x
 	return ("Unassigned: %d. Crew with no job, or waiting where you sent them. Add crew on a public building sends"
 		+ " the nearest crew member you haven't sent somewhere (or hires one more).\nResting: %d. Family members whose"
-		+ " family has no work for them right now; their family's review sets them to work (People, 4).\nEveryone"
-		+ " else is working: at a building, gathering or building for their family, or in the crew.") % [ip.x, ip.y]
+		+ " family has no work for them right now; their family's review sets them to work (People, 4).\nAt night"
+		+ " and in a storm they go inside. Children do not work.\nEveryone else is"
+		+ " working: at a building, gathering or building for their family, or in the crew.") % [ip.x, ip.y]
 
 ## Lane v021-J4 (plan F2), wage jobs on: "124 people: 61 working · 18 at school · 9 looking for work · 36 home/kids"
 ## (UiApi.people_parts; the four parts sum to the people). `compact` (lane v021-topbar: the top bar's people row):
@@ -1173,10 +1205,10 @@ func _people_text(sim, _c) -> String:
 
 ## `who` (lane v021-J4): the people chip in place of the Colonists part (wage jobs on; "" = the Colonists part).
 ## Lane v021-topbar: two lines (colonists / storage + alerts) so it fits the slim bar.
-static func status_text(c, ip := Vector2i(-1, -1), who := "") -> String:
+static func status_text(c, ip := Vector2i(-1, -1), who := "", day := PackedInt32Array()) -> String:
 	if who == "" and ip == Vector2i(-1, -1):
 		ip = idle_parts(c)
-	var t := "%s\nStorage %d/%d" % [who if who != "" else colonists_text(c, ip), c.stock_total(), c.capacity()]
+	var t := "%s\nStorage %d/%d" % [who if who != "" else colonists_text(c, ip, day), c.stock_total(), c.capacity()]
 	var room := SurvivalHud.goods_room(c)      # lane play-fix: the banner's own rule, and the count adds up
 	var word := SurvivalHud.storage_word(c, room)
 	if word == "FULL":
@@ -1374,6 +1406,15 @@ func status_spot() -> Vector2:
 		return Vector2(-1, -1)
 	return Vector2(root.size.x - GameTheme.px(4), _badge_y())
 
+## words-1222: the badge's right edge for main (-1 = closed): the right column, or left of the panel when a tall one
+## reaches the badge's line ("Speed 3x Zoom 1x" was printed over its title and close button).
+func badge_right() -> float:
+	var x := status_spot().x
+	if x < 0.0:
+		return x
+	var pr := panel.get_global_rect()
+	return pr.position.x - 4.0 * _view_k() if pr.intersects(badge_rect()) else x
+
 ## Top of the badge's line as main passes it to hud.set_status_below (the label sits 2 art px lower).
 func _badge_y() -> float:
 	if _extra != null and _extra.is_visible_in_tree():
@@ -1412,6 +1453,10 @@ func bottom_rects() -> Array:
 	var out: Array = [_hotbar_col.get_global_rect(), pr, Rect2(Vector2(2.0 * cx - pr.end.x, pr.position.y), pr.size)]
 	if menu_bar.recent_box.is_visible_in_tree():
 		out.append(menu_bar.recent_box.get_global_rect())
+	var p := get_parent()
+	var sv = p.get("hud_survival") if p != null else null
+	if sv != null and is_instance_valid(sv) and sv.get("breath_bar") is Control and sv.breath_bar.is_visible_in_tree():
+		out.append(sv.breath_bar.get_global_rect())      # playfix-1222: it lay under the goal cards at 1280x720: drowning, unseen
 	return out
 
 func menu_bar_rect() -> Rect2:
@@ -1466,7 +1511,10 @@ func show_building(sim, id: int) -> void:
 		if more != "":
 			_info.text += ("\n" if _info.text != "" else "") + more
 	else:
-		_info.text = preload("res://game/ownership_view.gd").with_own_line(sim, b, _info.text)
+		_info.text = OwnView.with_own_line(sim, b, _info.text)
+	var staff := company_staff_line(sim, b)
+	if staff != "":
+		_info.text += ("\n" if _info.text != "" else "") + staff
 	_show_badge(sim, b, jobs)
 	_show_rent(sim, b, jobs)
 	var al := alert_line(sim, b)
@@ -1483,16 +1531,22 @@ func show_building(sim, id: int) -> void:
 	var cap := int(d.cap)
 	var cit_on := UiApi.on(sim)          # lane bldg-crew: citizens on = who works here, Add crew and Move instead
 	var held: bool = b.has("held")       # war-l5: civ soldiers have it: no workers, no removing
-	_workers_row.visible = b.done and cap > 0 and not cit_on and not arms_shop and not held
+	# lane owner-panel: the sim refuses every staffing order for an economy building, so no staffing controls there
+	var staffed: bool = b.done and cap > 0 and not arms_shop and not held and not OwnView.is_econ(OwnView.owner_kind(b))
+	_workers_row.visible = staffed and not cit_on
 	_workers_label.text = " %d / %d " % [b.workers, cap]
-	_show_crew(sim, b, b.done and cap > 0 and cit_on and not arms_shop and not held)
-	var kept := family_keeps(sim, b)      # lane v021-uipolish: a family's own building can't be removed (jobs on)
+	_show_crew(sim, b, staffed and cit_on)
+	var kept := keeps_toast(sim, b) != ""   # lane v021-uipolish: a family's own building can't be removed (jobs on), nor a company's
 	_cancel.visible = not b.done and not kept
 	_hint.visible = (bool(d.get("buildable", true)) or Defs.is_bridge(String(b.kind))) and not kept \
 		and not charter.busy() and _hand == "" and not held   # lane ui-words: not under "Sign it"; with a building in hand a click places
 	_upgrade_sim = sim
 	_show_upgrade(c, b)
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
+	if b.done and int(b.get("eo", 0)) > 0:
+		# lane fix-1222: a closed company's. Its own line on this panel already says "with no refund": once is enough.
+		_hint.text = "Hold left click to remove" if OwnView.owner_kind(b) == OwnView.COMPANY_CLOSED \
+			else "Hold left click to remove (no refund: a company built it)"
 	if b.done and Charter.locked_in(c, b):
 		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
@@ -1531,16 +1585,20 @@ func _show_badge(sim, b: Dictionary, on: bool) -> void:
 		if _badge != null and _badge.visible:
 			_badge.visible = false
 		return
-	var k := preload("res://game/ownership_view.gd").code(sim, b)
-	var t := badge_text(k, String(b.kind))
-	var key := "%s|%s" % [k < 0, t]
+	var k := OwnView.code(sim, b)
+	var t := OwnView.own_line(sim, b) if OwnView.is_econ(k) else badge_text(k, String(b.kind))
+	var pub := OwnView.is_public(k)
+	var key := "%s|%s" % [pub, t]
 	if key != _badge_key:
 		_badge_key = key
 		if _badge != null:
 			_badge.queue_free()
-		_badge = Inventory.own_key(k < 0, t)
+		_badge = Inventory.own_key(pub, t)
 		_badge.name = "OwnBadge"
 		var w: Label = _badge.get_node("Word")
+		if not pub and k < 0:                          # a company has no crest: no chip, plain words
+			_badge.get_child(0).visible = false
+			w.add_theme_color_override("font_color", preload("res://game/art/own_marks.gd").COMPANY_TEXT)
 		w.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		GameTheme.set_min(w, Vector2(PANEL_WRAP - 16, 0))
@@ -1557,11 +1615,30 @@ func _show_badge(sim, b: Dictionary, on: bool) -> void:
 static func family_keeps(sim, b) -> bool:
 	if b == null or not UiApi.jobs_on(sim):
 		return false
-	return preload("res://game/ownership_view.gd").code(sim, b) > 0
+	return OwnView.code(sim, b) > 0
 
 const FAMILY_KEEPS_TOAST := "A family owns that: the government can't remove it"
+const COMPANY_KEEPS_TOAST := "A company owns that: the government can't remove it"
 
-## The badge's words for ownership code k (OwnershipView.code: -1 public, 0 a gone family, else the family's number).
+## Lane fix-1222: why the player can't remove or cancel b: a living family's, or a working company's (the sim's own rule,
+## Colony.company_keeps). "" = they can.
+static func keeps_toast(sim, b) -> String:
+	if family_keeps(sim, b):
+		return FAMILY_KEEPS_TOAST
+	return COMPANY_KEEPS_TOAST if ColonySim.company_keeps(b) else ""
+
+## Lane owner-panel: a working company's own staff and pay in b, in the Businesses page's words and numbers. "" = not a
+## company's building, or its staff work somewhere else.
+static func company_staff_line(sim, b: Dictionary) -> String:
+	if not b.done or OwnView.owner_kind(b) != OwnView.COMPANY:
+		return ""
+	var f := OwnView.company(sim, b)
+	if f.is_empty() or not bool(f.here) or (int(f.workers) == 0 and int(f.posts) == 0):
+		return ""                                      # "Staff 0 of 0 posts" says nothing
+	return "%s. Pay: %s a day each." % [BusinessPage.staff_words(int(f.workers), int(f.posts)), f.wage]
+
+## The badge's words for ownership code k (OwnershipView.code): public, a gone family or a family. The economy's
+## buildings use OwnershipView.own_line.
 static func badge_text(k: int, kind: String) -> String:
 	if k == 0:
 		return "Private: its family is gone\nGovernment can't use it"
@@ -1626,10 +1703,7 @@ static func _rname(r: int) -> String:
 
 ## "n name" with the singular for one ("1 part", "1 log", "2 parts"); mass nouns (stone, iron) stay as they are.
 static func _nres(n: int, r: int) -> String:
-	var nm := _rname(r)
-	return "%d %s" % [n, SINGULAR.get(nm, nm) if n == 1 else nm]
-
-const SINGULAR := {"logs": "log", "planks": "plank", "parts": "part"}
+	return Defs.amount(n, r)
 
 ## The building panel's info lines, driven by the building's data: each BUILDINGS key that a
 ## kind has adds its section (store, beds, gather, recipe, pen), so a new kind needs no UI code.
@@ -1752,6 +1826,20 @@ static func held_lines(sim, c, b: Dictionary) -> Array:
 		lines.append("Winning it back: %d of 60 seconds" % s)
 	return lines
 
+## words-1222: a family's own site waits because the family has none of a good it still needs (families do not get
+## goods out of the town's store): "This family is saving up for planks (0 of 30)." "" = that is not why.
+static func family_saving_line(sim, b: Dictionary) -> String:
+	var cit = UiApi.cit(sim)
+	var own := int(b.get("own", 0))
+	if cit == null or own <= 0 or cit.chartered or b.done:
+		return ""
+	var cost: Array = Defs.cost_of(b)
+	var parts := PackedStringArray()
+	for r in mini(cost.size(), Defs.RES_COUNT):
+		if int(cost[r]) > int(b.delivered[r]) + int(b.incoming[r]) and int(cit.held(own, r)) <= 0:
+			parts.append("%s (%d of %d)" % [_rname(r), int(b.delivered[r]), int(cost[r])])
+	return "This family is saving up for %s." % " and ".join(parts) if not parts.is_empty() else ""
+
 static func building_lines(sim, b: Dictionary) -> Array:
 	var c = Contract.colony(sim)
 	var d: Dictionary = Defs.bdef(b.kind)
@@ -1763,7 +1851,8 @@ static func building_lines(sim, b: Dictionary) -> Array:
 				parts.append("%d/%d %s" % [b.delivered[r], Defs.cost_of(b)[r], _rname(r)])
 		lines.append("Materials: " + (", ".join(parts) if not parts.is_empty() else "none needed"))
 		lines.append("Built: %d%%" % int(100.0 * b.progress / maxi(1, Defs.build_of(b) * 100)))
-		lines.append("Idle colonists haul and build.")
+		var saving := family_saving_line(sim, b)
+		lines.append(saving if saving != "" else "Idle colonists haul and build.")
 		if b.has("was"):
 			lines.append("Upgrading the %s: it stays open until this is done." % String(Defs.bdef(String(b.was)).name).to_lower())
 		var cs0 := crew_sail_line(c, b)   # v0.2.3 crew boats: an island site's builders sail
@@ -1923,9 +2012,8 @@ func set_tip(text: String, at: Vector2, ok: bool) -> void:
 	_tip_box.visible = text != ""
 	if text == "":
 		return
-	if tip.text != text:
-		tip.text = text
-		_tip_box.reset_size()
+	GameTheme.set_note(tip, text)             # long lines broken, words unchanged: note_text(tip)
+	GameTheme.fit_note(_tip_box)
 	var col := Color(0.2, 0.42, 0.12) if ok else WARN
 	if not tip.has_theme_color_override("font_color") or tip.get_theme_color("font_color") != col:
 		tip.add_theme_color_override("font_color", col)

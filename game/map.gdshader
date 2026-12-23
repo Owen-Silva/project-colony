@@ -30,12 +30,31 @@ uniform vec4 faded : source_color = vec4(0.851, 0.788, 0.651, 0.46);      // rem
 
 uniform vec2 block0 = vec2(0.0);     // round(origin * ppt / px): index of the dither block at local (0, 0)
 
+// lane draw-speed: the sun and the weather of the open map (game/map_sun.gd sets these; everything off by default, so
+// the minimap and the world fog draw as they always did). They were two full screen blends over the finished map. The
+// layers under them are plain mixes, so the same wash and tint on every layer gives the same picture.
+uniform int env = 0;                 // bit 1 = the sun reads its LUT, bit 2 = weather in view, bit 4 = the sun is a straight line
+uniform sampler2D sun_lut : filter_linear, repeat_enable;     // the day as 256 colours
+uniform vec2 sun_x = vec2(0.0);      // day phase at canvas x 0, phase per canvas px
+uniform vec3 sun_c = vec3(1.0);      // bit 4: the tint at canvas x 0 ...
+uniform vec3 sun_d = vec3(0.0);      // ... and its change per canvas px
+uniform sampler2D wx_tex : filter_linear, repeat_enable;      // the weather table's washes, one texel per cell
+uniform vec4 wx_uv = vec4(0.0);      // weather uv at canvas (0, 0), uv per canvas px
+
 varying vec2 wpos;
 varying vec2 lpos;                   // local px (small numbers: exact enough for the block grid)
+varying vec3 v_sun;                  // the tint (bit 4), or the day phase in x (bit 1)
+varying vec2 v_wx;
 
 void vertex() {
 	wpos = origin + VERTEX / ppt;
 	lpos = VERTEX;
+	if (env != 0) {
+		// canvas px: the ore meshes come with their own transform, so VERTEX alone is not a screen place
+		vec2 cp = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
+		v_sun = (env & 4) != 0 ? sun_c + sun_d * cp.x : vec3(sun_x.x + sun_x.y * cp.x);
+		v_wx = wx_uv.xy + wx_uv.zw * cp;
+	}
 }
 
 uint hash_fin(uint h) {
@@ -246,6 +265,19 @@ void fragment() {
 				discard;
 			}
 			COLOR = vec4(faded.rgb, a);
+		}
+	}
+	if (env != 0 && COLOR.a > 0.0) {
+		COLOR.rgb = min(COLOR.rgb, vec3(1.0));     // bright ground can pass white: cut it first, as the screen did before the tint
+		if ((env & 2) != 0) {
+			// east to west the world repeats; north and south of it there is nothing to blend with
+			vec4 w = textureLod(wx_tex, vec2(v_wx.x, clamp(v_wx.y, 0.0125, 0.9875)), 0.0);   // half a cell of 40
+			COLOR.rgb = mix(COLOR.rgb, w.rgb, w.a);
+		}
+		if ((env & 4) != 0) {
+			COLOR.rgb *= v_sun;
+		} else if ((env & 1) != 0) {
+			COLOR.rgb *= textureLod(sun_lut, vec2(v_sun.x, 0.5), 0.0).rgb;
 		}
 	}
 	COLOR.a *= fade;

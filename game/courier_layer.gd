@@ -186,7 +186,6 @@ var _hover_layer: CanvasLayer
 var _hover_box: PanelContainer
 var _hover_label: Label
 var _hover_id := -1
-var _hover_at := Vector2.INF
 var _k_body := PackedStringArray()   # texture names by e * FRAMES + f (no string formatting per walk frame)
 var _k_tabard := PackedStringArray()
 var _k_bundle := PackedStringArray()
@@ -650,31 +649,18 @@ func _update_hover() -> void:
 		var key := int(c.leg) * 4 + (2 if bool(c.get("lost", false)) else 0) + (1 if int(c.get("n", 0)) > 0 else 0) + me * 8
 		if id != _hover_id or key != hit.hkey:
 			hit.hkey = key
-			_hover_label.text = "\n".join(hover_lines(sim, c, me))
-			_hover_box.reset_size()
-			_hover_at = Vector2.INF
+			GameTheme.set_note(_hover_label, "\n".join(hover_lines(sim, c, me)))
 	_hover_id = id
 	var on := id >= 0
 	if _hover_layer.visible != on:
 		_hover_layer.visible = on
-	if on and scr != _hover_at:
-		_hover_at = scr
+	if on:
 		var view: Vector2 = vp.get_visible_rect().size if vp != null else Vector2(1e6, 1e6)   # no viewport (headless tests)
-		_hover_box.position = _hover_pos(scr, _hover_box.size, view)
-
-## Above-right of the cursor, below it near the top, kept on screen (civ_layer's hover note placement).
-static func _hover_pos(at: Vector2, sz: Vector2, view: Vector2) -> Vector2:
-	var m := GameTheme.px(2)
-	var p := at + Vector2(GameTheme.px(9), -sz.y - GameTheme.px(5))
-	if p.y < m:
-		p.y = at.y + GameTheme.px(12)
-	p.x = clampf(p.x, m, maxf(m, view.x - sz.x - m))
-	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
-	return p.round()
+		GameTheme.place_note(_hover_box, scr, view)
 
 ## The card shown now ("" when hidden). Tests / tools.
 func hover_text() -> String:
-	return _hover_label.text if hover_shown() else ""
+	return GameTheme.note_text(_hover_label) if hover_shown() else ""
 
 func hover_shown() -> bool:
 	return _hover_layer != null and _hover_layer.visible and _hover_id >= 0

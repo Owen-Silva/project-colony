@@ -295,7 +295,6 @@ var _hover_label: Label
 var _hover_sid := -1             # settlement under the mouse (-1 none)
 var _hover_tile := Vector2i(1 << 30, 0)
 var _hover_t := 99.0             # s since the text was last asked
-var _hover_at := Vector2.INF     # last screen point the note was placed for
 var _fight_layer: CanvasLayer    # lane war-l4: the line over the plaza of a town that is fought over
 var _fight_box: PanelContainer
 var _fight_label: Label
@@ -1793,30 +1792,16 @@ func _update_hover(delta: float) -> void:
 			var line := ""
 			if sid >= 0:
 				line = Contract.hide_unmet(sim, String(sim.civs.settlement(sid).get("line", "")))
-			if line != _hover_label.text:
-				_hover_label.text = line
-				_hover_box.reset_size()
-				_hover_at = Vector2.INF
+			GameTheme.set_note(_hover_label, line)
 	var show := _hover_sid >= 0 and _hover_label.text != ""
 	if _hover_layer.visible != show:
 		_hover_layer.visible = show
-	if show and scr != _hover_at:
-		_hover_at = scr
-		_hover_box.position = _hover_pos(scr, _hover_box.size, vp.get_visible_rect().size)
-
-## Above-right of the cursor (the HUD's placement tip sits below-right), below it near the top, on screen.
-static func _hover_pos(at: Vector2, sz: Vector2, view: Vector2) -> Vector2:
-	var m := GameTheme.px(2)
-	var p := at + Vector2(GameTheme.px(9), -sz.y - GameTheme.px(5))
-	if p.y < m:
-		p.y = at.y + GameTheme.px(12)
-	p.x = clampf(p.x, m, maxf(m, view.x - sz.x - m))
-	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
-	return p.round()
+	if show:
+		GameTheme.place_note(_hover_box, scr, vp.get_visible_rect().size)
 
 ## The line shown now ("" when hidden). Tests / tools.
 func hover_text() -> String:
-	return _hover_label.text if hover_shown() else ""
+	return GameTheme.note_text(_hover_label) if hover_shown() else ""
 
 func hover_shown() -> bool:
 	return _hover_layer != null and _hover_layer.visible and _hover_sid >= 0

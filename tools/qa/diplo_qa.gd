@@ -281,6 +281,24 @@ func _run() -> void:
 	ok("peace", s.relations.pact_of(0, 1) == Rel.PACT_PEACE and txt("HeadState") == "Peace", txt("HeadState"))
 	await scroll_end()
 	await shot("peace")
+	# 5b. playfix-1222: with the desk closed, Sam offers an alliance: a toast names it and the Letters badge counts it
+	desk.close()
+	await _frames(3)
+	var unread_was: int = lui.button.unread
+	sam(Commands.pact(int(s.tick), 0, "offer", "ally"))
+	run_ticks(70)
+	await _frames(6)
+	ok("offer_told", lui.last_toast == "Sam offers you an alliance (L to read)" and main.hud.toast_box.is_visible_in_tree(), "'%s'" % lui.last_toast)
+	ok("offer_badge", lui.button.unread == unread_was + 1 and lui.button.badge.is_visible_in_tree(), "%d, was %d" % [lui.button.unread, unread_was])
+	await shot("friend_offer_toast")
+	await hit("letters_button_again", lui.button)
+	await _frames(3)
+	if desk.pid != 1:
+		await hit("sam_row", desk.rows.get(1))
+	await wait_way()
+	ok("offer_seen", desk.is_open() and desk.pid == 1 and lui.button.unread == unread_was, "pid %d, %d unread, was %d" % [desk.pid, lui.button.unread, unread_was])
+	await scroll_end()
+	await shot("friend_offer_open")
 	# 6. a long thread
 	for i in 26:
 		sam(Commands.letter(int(s.tick), 0, "Letter %d. The mill is up and we have more bread than we can eat, so say if you want some." % (i + 1), "", 0, way))

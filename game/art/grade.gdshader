@@ -23,7 +23,13 @@ uniform float rain_scale = 1.0;     // streak size (ui scale: 1 at 720p)
 // front of a window (a canopy, a colonist) has other colours and stays dark, so occlusion is exact.
 uniform int window_count = 0;
 uniform vec4 windows[24];
-uniform vec4 win_bounds = vec4(0.0);   // union of the boxes (+ halo reach): one test skips the loop for most pixels
+// Night tiles (game/night_overlay.gd tile_masks): the view is cut into TILES_X x TILES_Y tiles, and each has one bit per light
+// (x) and per window box (y) that can reach it, so a pixel only looks at those. A bit too many costs time, never the picture:
+// the tests below still decide. tiles_on 0 (by day, and the art sample): every light and every box, one after the other.
+const int TILES_X = 16;
+const int TILES_Y = 9;
+uniform int tiles_on = 0;
+uniform ivec2 tile_mask[144];       // TILES_X * TILES_Y, row by row
 uniform vec4 win_key0 : source_color = vec4(0.949, 0.525, 0.180, 1.0);
 uniform vec4 win_key1 : source_color = vec4(1.0, 0.788, 0.290, 1.0);
 uniform vec4 win_key2 : source_color = vec4(1.0, 0.953, 0.722, 1.0);
@@ -37,7 +43,7 @@ uniform int keyed_on = 0;
 uniform vec3 keys[6];
 uniform float key_exact = 1.0;      // 1: exact colour match (>= 1x zoom); 0: chroma + luma window (below 1x)
 // Precomputed by grade.gd set_keys(): each key's chroma (k / luma) and luma, and the brightest-channel floor under
-// which no key can match in either mode (a pixel below it skips the key loop: most of the screen at night).
+// which no key can match in either mode.
 uniform vec3 key_ch[6];
 uniform float key_l[6];
 uniform float key_floor_x = 0.0;    // exact mode
@@ -61,9 +67,15 @@ uniform vec4 fog_col : source_color = vec4(0.86, 0.88, 0.90, 1.0);
 uniform vec2 edge_dir = vec2(0.0);  // screen direction of the edge a storm is coming from (unit)
 uniform float edge_amt = 0.0;       // 0..1 how much haze builds on that edge
 varying vec2 v_px;
+varying flat vec2 win_dir[8];
 
 void vertex() {
 	v_px = VERTEX;
+	// Keep the original angle rounding for nearest screen taps.
+	for (int k = 0; k < 8; k++) {
+		float ang = float(k) * 0.785398;
+		win_dir[k] = vec2(cos(ang), sin(ang));
+	}
 }
 
 // 0..1: how much a raw world colour looks like lit window glass (FIRE[2..4], any brightness >= ~0.4).
@@ -74,40 +86,47 @@ float glass(vec3 c) {
 	return (1.0 - smoothstep(win_tol * 0.6, win_tol, d)) * smoothstep(0.30, 0.55, c.r);
 }
 
+// Each split clears the full match radius of both sides (test_key_mask.gd).
+// KEYED order: glass, highlight, neon, bright neon, grow light, beacon.
+int rgb_key(vec3 c) {
+	return c.g < 0.68 ? (c.g < 0.49 ? 5 : 4) :
+		(c.g < 0.85 ? 0 : (c.r < 0.60 ? 2 : (c.r < 0.91 ? 3 : 1)));
+}
+
+int chroma_key(vec3 c) {
+	return c.b < 0.726 ? (c.r < 1.46 ? 0 : 5) :
+		(c.b < 0.93 ? 1 : (c.r < 0.68 ? 2 : (c.r < 1.12 ? 3 : 4)));
+}
+
 // 0..1: how much c is one of the KEYED colours; kc = that key.
-float keyed(vec3 c, out vec3 kc) {
+float keyed(vec3 c, float lc, out vec3 kc) {
 	kc = vec3(0.0);
 	float mx = max(c.r, max(c.g, c.b));
 	if (key_exact > 0.5) {
 		if (mx < key_floor_x) {
 			return 0.0;
 		}
-		for (int i = 0; i < 6; i++) {
-			if (distance(c, keys[i]) < 0.025) {
-				kc = keys[i];
-				return 1.0;
-			}
-		}
-		return 0.0;
+		kc = keys[rgb_key(c)];
+		return distance(c, kc) < 0.025 ? 1.0 : 0.0;
 	}
 	if (mx < key_floor_s) {
 		return 0.0;
 	}
-	float lc = dot(c, vec3(0.299, 0.587, 0.114));
 	vec3 cc = c / max(lc, 0.05);
-	float best = 0.0;
-	for (int i = 0; i < 6; i++) {
-		float dl = abs(lc - key_l[i]);
-		if (dl >= 0.18) {
-			continue;
-		}
-		float m = (1.0 - smoothstep(0.05, 0.09, distance(cc, key_ch[i]))) * (1.0 - smoothstep(0.10, 0.18, dl));
-		if (m > best) {
-			best = m;
-			kc = keys[i];
-		}
-	}
-	return best;
+	int i = chroma_key(cc);
+	kc = keys[i];
+	float dl = abs(lc - key_l[i]);
+	return (1.0 - smoothstep(0.05, 0.09, distance(cc, key_ch[i]))) * (1.0 - smoothstep(0.10, 0.18, dl));
+}
+
+// Bits 0 .. n - 1 set (n = 32: all of them).
+int all_bits(int n) {
+	return n > 31 ? -1 : (1 << n) - 1;
+}
+
+// Which bit is set in b (one bit only, 0 .. 31): read from the float's exponent, exact for a power of two.
+int bit_index(int b) {
+	return ((floatBitsToInt(float(b)) >> 23) & 255) - 127;
 }
 
 float hash(vec2 p) {
@@ -194,44 +213,63 @@ void fragment() {
 	g *= tn;
 	// point lights
 	float lit = 0.0;
-	for (int i = 0; i < 32; i++) {
-		if (i >= light_count) break;
-		vec4 L = lights[i];
-		float d = length(v_px - L.xy) / L.z;
-		float a = clamp(1.0 - d, 0.0, 1.0);
-		lit += a * a * L.w;
+	ivec2 near = ivec2(0);              // the lights and boxes that can reach this pixel's tile
+	if (tiles_on > 0) {
+		ivec2 tl = clamp(ivec2(v_px / view_size * vec2(float(TILES_X), float(TILES_Y))), ivec2(0), ivec2(TILES_X - 1, TILES_Y - 1));
+		near = tile_mask[tl.y * TILES_X + tl.x];
+		for (int m = near.x; m != 0; m &= m - 1) {      // lowest bit first: the same order, so the same sum
+			vec4 L = lights[bit_index(m & -m)];
+			float d = length(v_px - L.xy) / L.z;
+			float a = clamp(1.0 - d, 0.0, 1.0);
+			lit += a * a * L.w;
+		}
+	} else {
+		for (int i = 0; i < 32; i++) {
+			if (i >= light_count) break;
+			vec4 L = lights[i];
+			float d = length(v_px - L.xy) / L.z;
+			float a = clamp(1.0 - d, 0.0, 1.0);
+			lit += a * a * L.w;
+		}
 	}
 	lit = clamp(lit, 0.0, 1.0);
 	float emis = 0.0;
 	float halo = 0.0;
-	if (window_count > 0 && v_px.x >= win_bounds.x && v_px.y >= win_bounds.y && v_px.x < win_bounds.z && v_px.y < win_bounds.w) {
+	bool glow = dark >= 0.006;
+	bool boxed = false;                 // inside a box or its halo reach (which box does not matter)
+	if (glow && window_count > 0) {
+		if (tiles_on == 0) near.y = all_bits(window_count);
 		float reach = 4.0 * win_px;
-		for (int i = 0; i < 24; i++) {
-			if (i >= window_count) break;
-			vec4 W = windows[i];
+		for (int m = near.y; m != 0; m &= m - 1) {
+			vec4 W = windows[bit_index(m & -m)];
 			if (v_px.x >= W.x - reach && v_px.y >= W.y - reach && v_px.x < W.z + reach && v_px.y < W.w + reach) {
-				emis = glass(c);
-				if (emis < 0.5) {
-					// soft glow spilling round the glass: 8 taps at 2 and 4 art px
-					float n = 0.0;
-					for (int k = 0; k < 8; k++) {
-						float ang = float(k) * 0.785398;
-						float r = (k % 2 == 0 ? 2.0 : 4.0) * win_px;
-						vec2 o = vec2(cos(ang), sin(ang)) * r;
-						n += glass(texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb) * (k % 2 == 0 ? 1.0 : 0.6);
-					}
-					halo = clamp(n / 4.0, 0.0, 1.0);
-				}
+				boxed = true;
 				break;
 			}
 		}
 	}
+	if (boxed) {
+		emis = glass(c);
+		if (emis < 0.5) {
+			// soft glow spilling round the glass: 8 taps at 2 and 4 art px
+			float n = 0.0;
+			for (int k = 0; k < 8; k++) {
+				float r = (k % 2 == 0 ? 2.0 : 4.0) * win_px;
+				vec2 o = win_dir[k] * r;
+				n += glass(texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb) * (k % 2 == 0 ? 1.0 : 0.6);
+			}
+			halo = clamp(n / 4.0, 0.0, 1.0);
+		}
+	}
 	float kem = 0.0;
 	vec3 khalo = vec3(0.0);
-	float kz = keyed_on > 0 ? textureLod(key_mask, (v_px - key_org) * key_inv, 0.0).r : 0.0;
+	float kz = 0.0;
+	if (glow && keyed_on > 0) {
+		kz = textureLod(key_mask, (v_px - key_org) * key_inv, 0.0).r;
+	}
 	if (kz > 0.25) {
 		vec3 kc;
-		kem = kz > 0.75 ? keyed(c, kc) : 0.0;
+		kem = kz > 0.75 ? keyed(c, l, kc) : 0.0;
 		// below 0.5x the halo's reach (2 art px) is under one screen px: the mip-blended pixel is its own glow, skip the taps
 		if (kem < 0.5 && win_px >= 0.5) {
 			float r = 2.0 * win_px;
@@ -242,7 +280,8 @@ void fragment() {
 					continue;
 				}
 				vec3 nk;
-				float m = keyed(texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb, nk);
+				vec3 tap = texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb;
+				float m = keyed(tap, dot(tap, vec3(0.299, 0.587, 0.114)), nk);
 				n += m;
 				khalo += nk * m;
 			}
@@ -250,12 +289,6 @@ void fragment() {
 		}
 	}
 	// night: darker, bluer, less saturated; lights cut through the dark; window glass glows through it
-	if (dark < 0.006) {   // wave-b: the day side of a view the dusk line crosses (sun_edge): nothing glows there
-		emis = 0.0;
-		halo = 0.0;
-		kem = 0.0;
-		khalo = vec3(0.0);
-	}
 	float dk = dark * (1.0 - 0.92 * lit) * (1.0 - max(emis, kem)) * (1.0 - 0.45 * max(halo, length(khalo) * 0.6));
 	float gl = dot(g, vec3(0.299, 0.587, 0.114));
 	vec3 night = mix(vec3(gl), g, 0.5) * night_col.rgb * 1.25;

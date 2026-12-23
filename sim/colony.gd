@@ -514,6 +514,13 @@ func capacity() -> int:
 		_cap_memo_crate = int(cit_host.crate_store) if on else 0
 	return c
 
+## What building b adds to capacity() (the same sums as its walk): its level's own store, Big storage and a pantry.
+func capacity_of(b: Dictionary) -> int:
+	if not b.done:
+		return 0
+	var n: int = int(Levels.row(b).get("store", 0)) if b.has("lv") else _store_of(b.kind)
+	return n + Industry.store_bonus(self, b) + (int(DefsCit.PANTRY.get(b.kind, 0)) if cit_host != null else 0)
+
 ## Lane dawn: a kind's "store" from Defs (kinds and their defs never change at run time; read by capacity()).
 static var _store_kind := {}
 
@@ -904,9 +911,21 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 	if kind == "farm" and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind}).is_empty():
 		return "no soil for fields here"
 	if remote:
-		return Outp.site_reach_error(self, kind, x, y, s)   # v0.2.3 outposts: reach rule for a site in a claim
+		var re: String = Outp.site_reach_error(self, kind, x, y, s)   # v0.2.3 outposts: reach rule for a site in a claim
+		return outpost_short() if re == "" and is_op else re
 	if _enclosed(posmod(x, Defs.WORLD_W), y, s) or _cut_off(posmod(x, Defs.WORLD_W), y, s):
 		return "colonists can't reach it"
+	return ""
+
+## words-1222: an outpost is far away, so it is not started while the town's store has none at all of a good it costs
+## (a part of it is enough to start): "no stone, an outpost needs 20" ("" = fine). Sim state only, so every machine agrees.
+func outpost_short() -> String:
+	if sandbox:
+		return ""
+	var cost: Array = Defs.bdef(Outp.KIND).cost
+	for r in cost.size():
+		if int(cost[r]) > 0 and int(stock[r] if cit_host == null else cit_host.cit.held(0, r)) <= 0:
+			return "no %s, an outpost needs %d" % [Defs.RES_NAMES[r], int(cost[r])]
 	return ""
 
 # --- v0.2.3 transport (sim/transport/API.md 2, 6) ----------------------------------------------------------------
@@ -1667,14 +1686,24 @@ func family_keeps(b) -> bool:
 	var own := int(b.get("own", 0))
 	return own > 0 and cit.hh.is_alive(own) and int(cit.hh.crest[own]) > 0
 
+## Lane fix-1222: the same for a company: a building it paid for (or took over: "eo") is its own while the company is
+## there. Once it closed ("ab") the state may clear it away, for the goods inside and no share of the building cost.
+## ("eo" 0 is the state itself: a public work it ordered and paid for is removed as any public building.)
+const COMPANY_KEEPS_REASON := "a company owns it"
+static func company_keeps(b) -> bool:
+	return b != null and int(b.get("eo", 0)) > 0 and not b.has("ab")
+
 ## Cancels a construction site: everything delivered or on its way comes back to the stockpile.
-## Refused (false) for a site a living family owns with jobs on (family_keeps).
+## Refused (false) for a site a living family owns with jobs on (family_keeps), or a company (company_keeps).
 func cancel(id: int) -> bool:
 	var b = building(id)
 	if b == null or b.done:
 		return false
 	if family_keeps(b):
 		_event("Can't cancel that: %s." % FAMILY_KEEPS_REASON)
+		return false
+	if company_keeps(b):
+		_event("Can't cancel that: %s." % COMPANY_KEEPS_REASON)
 		return false
 	var oe: String = Outp.removal_error(self, b)   # v0.2.3 outposts rule 8: not while buildings stand in its claim
 	if oe != "":
@@ -1715,8 +1744,8 @@ func _release_all_for(id: int) -> void:
 
 ## Deconstruct (stage 2): a site is cancelled (full refund of what was delivered); a finished
 ## building is removed and DECONSTRUCT_REFUND_PCT of its cost plus the goods in its buffers go
-## back into storage, as much as fits (the rest is lost; the event says so). Penned sheep go
-## back to the wild. The crate can't be removed, nor a storage building whose capacity is
+## back into storage, as much as fits (the rest is lost; the event says so); a closed company's building gives only the
+## goods in it. Penned sheep go back to the wild. The crate can't be removed, nor a storage building whose capacity is
 ## holding goods. Returns "" or the reason it was refused.
 func deconstruct(id: int) -> String:
 	var b = building(id)
@@ -1728,6 +1757,8 @@ func deconstruct(id: int) -> String:
 		return Charter.LOCKED_REASON   # lane charter2: the chartered Town Hall stays
 	if family_keeps(b):
 		return FAMILY_KEEPS_REASON     # lane v021-simfollow: a living family's building or site is theirs (jobs on)
+	if company_keeps(b):
+		return COMPANY_KEEPS_REASON
 	var oe: String = Outp.removal_error(self, b)   # v0.2.3 outposts rule 8: not while buildings stand in its claim
 	if oe != "":
 		return oe
@@ -1741,7 +1772,8 @@ func deconstruct(id: int) -> String:
 		var inside := _slots_used(id)
 		if inside > 0:
 			return "%d colonist%s sheltering in it; wait for daylight" % [inside, " is" if inside == 1 else "s are"]
-	var store := int(def(b.kind).get("store", 0))
+	# Lane fix-1222: its real room (a level 4 depot holds far more than its kind's first size). Homes: as before, no test.
+	var store := capacity_of(b) if Levels.family(b.kind) == "storage" or _store_of(b.kind) > 0 else 0
 	if store > 0 and stock_total() + storage_incoming > capacity() - store:
 		return "the goods inside wouldn't fit anywhere else"
 	if b.has("up"):
@@ -1749,8 +1781,9 @@ func deconstruct(id: int) -> String:
 	_release_all_for(id)
 	var back := Defs.zeros()
 	var cost: Array = Defs.cost_of(b)
+	var pct: int = 0 if int(b.get("eo", 0)) > 0 else Defs.DECONSTRUCT_REFUND_PCT   # (a closed company's: the state never paid for it)
 	for r in Defs.RES_COUNT:
-		back[r] = int(cost[r]) * Defs.DECONSTRUCT_REFUND_PCT / 100 + b.out[r] + b.inp[r]
+		back[r] = int(cost[r]) * pct / 100 + b.out[r] + b.inp[r]
 	if b.kind == "ranch":
 		_free_sheep(b, int(b.get("herd", 0)))
 	_remove_building(b)

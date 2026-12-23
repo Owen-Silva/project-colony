@@ -101,8 +101,8 @@ func scene_test_lk5b_board_box_never_covers_the_dock_panel(t) -> void:
 
 # --- 2. Automation "Locked: ..." line ----------------------------------------------------------------------------
 
-const LOCK_TEXTS := ["Locked: research Work orders and Logistics to set these",
-	"Locked: research Work orders, Logistics and Machine shop priorities to set these"]
+const LOCK_TEXTS := ["Locked: research Work orders and Logistics for more rules",
+	"Locked: research Work orders, Logistics and Machine shop priorities for more rules"]
 
 static func _sort_tree(n: Node) -> void:
 	if n is Container:

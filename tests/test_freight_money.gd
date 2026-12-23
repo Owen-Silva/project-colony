@@ -61,7 +61,7 @@ func test_freight_money_tables_match_transport(t) -> void:
 		t.check(int(DE.FV_SLOTS[i]) == DT.slot_cap(kinds[i]), "%s slots match transport" % DE.FV_IDS[i])
 		t.check(int(DE.FV_CREW[i]) == DT.crew_of(kinds[i]), "%s crew match transport" % DE.FV_IDS[i])
 		t.check(int(DE.FV_FUEL_TILES[i]) == int(DT.vdef(kinds[i]).fuel_tiles), "%s fuel rate matches transport" % DE.FV_IDS[i])
-	t.check(CE.TYPES.size() >= 4 and CE.TYPES[CE.TYPES.size() - 1] == "econ_freight_privatize", "freight commands appended last")
+	t.check(CE.TYPES.find("econ_freight_privatize") == 32, "freight commands keep their saved indices")
 	t.check(DE.ROLES[DE.ROLE_IDS.find("transport")].cmds.has("econ_set_freight_cap"), "the Transport minister owns the cap")
 
 func test_freight_money_pristine_world_saves_unchanged(t) -> void:

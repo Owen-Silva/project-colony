@@ -85,7 +85,7 @@ const CivMarks = preload("res://game/civ_marks.gd")
 const CivHosts = preload("res://game/civ_hosts.gd")
 const MeView = preload("res://game/me_view.gd")
 const Levels = preload("res://sim/levels.gd")       # v024-simp 6a: the placement ghost at the held level's size
-const MapSun = preload("res://game/map_sun.gd")   # lane sun-l5: the terminator + weather washes over the map
+const MapSun = preload("res://game/map_sun.gd")   # lane sun-l5: the terminator + weather washes on the map
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): land borders on the map
 const CourierLayer = preload("res://game/courier_layer.gd")   # letters: CourierLayer.letters_of(sim) (sim.letters, or a test override)
 var _bm_script: GDScript = null           # game/build_mode.gd, cached on first outpost ghost (claim_centre / outpost_r)
@@ -130,7 +130,7 @@ var _terrain: Control
 var _overlay: Control
 var _fogbg: Control
 var _fog: Control
-var _sun: Control             # lane sun-l5 (game/map_sun.gd)
+var _sun: MapSun              # lane sun-l5 (game/map_sun.gd): feeds the sun and the weather to the map's materials
 var _fog_mat: ShaderMaterial
 var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _hint: Label                    # first label of the key list (MapKeys)
@@ -203,6 +203,7 @@ func _ready() -> void:
 	_fog.draw.connect(_draw_fog)
 	add_child(_fog)
 	_sun = MapSun.new()
+	_sun.setup([mat, _fog_mat])
 	add_child(_sun)
 	_overlay = Control.new()
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -710,7 +711,7 @@ func update_frame(_delta: float) -> void:
 	set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, float(maxi(1, GameTheme.scale_for(size) - 1)))
 	_fogbg.queue_redraw()
 	_fog.queue_redraw()
-	_sun.update(sim, mcx, mcy, ppt, size, _delta)
+	_sun.update(sim, mcx, mcy, ppt, size, _delta, _terrain.get_global_transform())
 	if power_overlay and _power_legend != null and sim != null and "power" in (MeView.colony(sim, me) if is_mp(sim) else sim.colony):
 		var src := PowerOverlay.summary(sim, me)
 		if src != _legend_src:
@@ -878,7 +879,7 @@ func _update_wp_list() -> void:
 		var d := roundi(Explore.wp_offset(hx, hy, wps[i]).length())
 		if d != _row_dist[i]:
 			_row_dist[i] = d
-			(_row_parts[i][3] as Label).text = "%d t" % d
+			(_row_parts[i][3] as Label).text = ("%d tile" if d == 1 else "%d tiles") % d
 
 func _sync_rows(wps: Array) -> void:
 	var n := wps.size()
@@ -1876,15 +1877,15 @@ static var _ICON_NAMES := {}
 ## The map's key list (MapKeys card): key, action.
 const MAP_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Click", "place / open"], ["Shift-click", "pick a squad"],
 	["Right-click", "drop / waypoint"], ["B", "new waypoint"], ["C / H", "colony / hero"],
-	["P", "power overlay"], ["M, Esc", "close the map"], SQUAD_NOTE]
-## v021-simp-names: the squad order letters (G move, F attack, E scout, B block, H hold, X home) only work here, with
-## the map open (in the world view the same keys are E build, G economy, F off-hand...). Last row of both cards.
-const SQUAD_NOTE := ["G F E B H X", "squads: map only"]
+	["P", "power overlay"], ["M, Esc", "close the map"], FAMILY_NOTE]
+## map-1222: the white chips on building sites (citizen_view tags), named once. Last row of both cards. It was a row
+## "G F E B H X, squads: map only", which gave B and H twice in one list; ARMY_KEYS says what those letters do.
+const FAMILY_NOTE := ["Chip 3", "Family 3's site"]
 ## v0.2.1 fix: the same card while squads are picked (map_overlays.map_key: B / H / ... are then the army's tools, not
 ## new waypoint / hero). Same row count as MAP_KEYS, so the labels only change text.
 const ARMY_KEYS := [["WASD, drag", "pan; wheel zoom"], ["Right-click", "order the squads"], ["Shift-click", "add a squad"],
 	["G / F / E", "move / attack / scout"], ["B / R", "blockade / patrol"], ["H / X", "hold / retreat"],
-	["Ctrl+A", "all my squads"], ["Planes", "AIR panel orders"], ["M, Esc", "close the map"], SQUAD_NOTE]
+	["Ctrl+A", "all my squads"], ["Planes", "AIR panel orders"], ["M, Esc", "close the map"], FAMILY_NOTE]
 const KEY_COL: Color = P.WOOD[1]        # the key column: warm wood brown on parchment (actions = UI_TEXT)
 const HERO_MIN_PX := 9.0    # half-size floor of the hero diamond (px)
 const HERO_HALO_PX := 3.0   # light rim around it
@@ -2455,7 +2456,6 @@ var _civ_tip_ui: Control
 var _civ_tip_box: PanelContainer
 var _civ_tip_label: Label
 var _civ_tip_sid := -1
-var _civ_tip_at := Vector2.INF
 var _civ_tip_seen := -2             # the mark's seen tick the text was made from
 
 ## The civ layer's hover note look: GameTooltip parchment + the pixel font, above everything on the map.
@@ -2487,21 +2487,18 @@ func _update_civ_tip() -> void:
 	if sid != _civ_tip_sid or (sid >= 0 and int(m.seen) != _civ_tip_seen):
 		_civ_tip_sid = sid
 		_civ_tip_seen = int(m.get("seen", -2))
-		_civ_tip_label.text = CivMarks.note(sim, m) if sid >= 0 else ""
+		var line: String = CivMarks.note(sim, m) if sid >= 0 else ""
 		if sid >= 0 and m.known and not m.ruins:      # war-l2: how many of that nation could fight
 			var fit := CivHosts.strength_line(sim, me, int(m.civ))
-			_civ_tip_label.text += "\n" + fit if fit != "" else ""
-		_civ_tip_box.reset_size()
-		_civ_tip_at = Vector2.INF
+			line += "\n" + fit if fit != "" else ""
+		GameTheme.set_note(_civ_tip_label, line)
 	var show := sid >= 0
 	if _civ_tip_box.visible != show:
 		_civ_tip_box.visible = show
-	if show and sp != _civ_tip_at:
-		_civ_tip_at = sp
-		_civ_tip_box.position = CivLayer._hover_pos(sp, _civ_tip_box.size, get_viewport_rect().size)
+	if show:
+		GameTheme.place_note(_civ_tip_box, sp, get_viewport_rect().size)
 
 ## The note shown now ("" when none). Tests / tools.
 func civ_tip_text() -> String:
-	return _civ_tip_label.text if _civ_tip_box != null and _civ_tip_box.visible else ""
+	return GameTheme.note_text(_civ_tip_label) if _civ_tip_box != null and _civ_tip_box.visible else ""
 
-const CivLayer = preload("res://game/civ_layer.gd")

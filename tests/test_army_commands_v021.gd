@@ -513,9 +513,9 @@ func test_cmd21_raid_loots_arms(t) -> void:
 		for i in Defs.RES_COUNT:
 			c.stock[i] = 0   # nothing else to carry: the bandits' whole carry is free for arms
 		s.step()
-		said = said or _has_event(s, "arms.")
+		said = said or (_has_event(s, "arms.") and _has_event(s, "Bandits from the camp in the "))
 	t.check(s.raids.raid_state(rid) == Raids.RS_LEAVING, "the party robbed and turned back")
 	var left: int = c.arms.total(A.SPEAR)
 	t.check(left < 200, "the raid carried off arms (%d of 200 left)" % left)
-	t.check(said, "\"Bandits carried off N arms.\" event")
+	t.check(said, "\"Bandits from the camp in the <way> carried off N arms.\" event")
 	t.check(s.raids.raid_loot(rid) >= 200 - left, "the arms count as the raid's loot")

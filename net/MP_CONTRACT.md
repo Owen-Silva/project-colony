@@ -807,7 +807,15 @@ The host drops a connected player it hears nothing from, so a dead line never fr
   get the usual "<name> lost connection" line, and the guest is refused with
   "Timed out: the host heard nothing from your game for N seconds. Join again to carry on." (`T_TIMED_OUT_GUEST`, a
   `refuse` message plus a 4001 close carrying it, so `close_why` shows it even if the close overtakes the message).
-- A closed socket (the game quit or crashed) is "left" at once, as before. The client side has no silence timer.
+- A closed socket (the game quit or crashed) is "left" at once, as before.
+- **The client has a silence timer of its own** (`Session._watch_host`, lane srv-fin, 2026-12-22; tests/test_mp_quiet.gd).
+  A host in a world is never quiet on purpose: it sends a bundle every turn, paused or not, and a `ping` every 2 s.
+  Nothing at all for `QUIET_NOTE_MS` (4 s): the line at the top says "Waiting for the server..." ("the host" in a
+  friend's game), whoever the host was waiting for when it last spoke. `QUIET_END_MS` (20 s): the client closes the
+  connection and ends with the usual "Lost connection to the server. It may have closed, or the network dropped."
+  20 s and not 10: a host playing in his own game may freeze for seconds while it saves. Not counted before the
+  client is in the world (joining, naming, downloading) nor while it waits for the host's world (out of step); after
+  a round trip's re-load the host gets `LOAD_MS` until its next word. A long frame of the client's own counts 250 ms.
 - **The round trip itself must not stall the game.** Re-attaching the view to the round trip's new World never waits
   on the main thread for background work: `ChunkRenderer.setup` marks a still-running chunk-gen task stale (dropped
   when it finishes) instead of waiting for it. That low-priority task could sit behind a just-joined game's warm-up

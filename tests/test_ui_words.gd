@@ -421,6 +421,39 @@ func scene_test_ui_words_companies_number_is_the_list(t) -> void:
 	t.root.remove_child(scr)
 	scr.free()
 
+## The Debt number and the owner's name are two words: a gap between them, the columns under their headers as before,
+## and every owner text whole.
+func scene_test_ui_words_owner_stands_clear_of_debt(t) -> void:
+	var Fake = load("res://tools/econ_ui_fake.gd")
+	var Page = load("res://ui/econ/page_business.gd")
+	var scr = EconScreen.new()
+	t.root.add_child(scr)
+	scr.use_fake(Fake.make("big"))
+	scr.open(null)
+	scr.show_page("business")
+	scr.refresh_current()
+	var k: int = load("res://ui/game_theme.gd").ui_scale
+	var seen := 0
+	for b in scr.pages.business.rows_box.get_children():
+		if not String(b.name).begins_with("Firm_") or b.is_queued_for_deletion():
+			continue
+		seen += 1
+		var h: HBoxContainer = b.get_child(0)
+		var wide := (h.get_child_count() - 1) * int(Page.COL_SEP) * k
+		for cell in h.get_children():
+			wide += int(cell.custom_minimum_size.x)
+		t.check(wide == int(Page.ROW_W) * k, "%s: the row is %d px wide, the header %d" % [b.name, wide, int(Page.ROW_W) * k])
+		var n := h.get_child_count()
+		var gap: Control = h.get_child(n - 2)
+		t.check(gap.name == &"OwnerGap" and int(gap.custom_minimum_size.x) + 2 * int(Page.COL_SEP) * k >= 8 * k, "%s: a gap before the owner" % b.name)
+		var own: Label = h.get_child(n - 1)
+		for said in [own.text, "Private", "Listed", "State", "Gov 12.5%"]:
+			var need: float = own.get_theme_font(&"font").get_string_size(said, HORIZONTAL_ALIGNMENT_LEFT, -1, own.get_theme_font_size(&"font_size")).x
+			t.check(need <= own.custom_minimum_size.x, "%s: '%s' needs %.0f px of %.0f" % [b.name, said, need, own.custom_minimum_size.x])
+	t.check(seen > 0, "%d companies listed" % seen)
+	t.root.remove_child(scr)
+	scr.free()
+
 # --- 7: a civilization has no name on any screen before I have met it ------------------------------------------
 
 const WV = preload("res://tests/test_worldview.gd")

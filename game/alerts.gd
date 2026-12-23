@@ -326,7 +326,7 @@ func _trade(s, items: Array) -> void:
 	var deals: Array = tr.deals
 	if d == 1 and not deals.is_empty():
 		var last: Dictionary = deals[deals.size() - 1]
-		items.append(["trade", "Caravan from %s: %s." % [Contract.civ_title(s, int(last.civ), tr), tr.deal_text(last)]])
+		items.append(["trade", "Caravan from %s: %s." % [Contract.civ_title(s, int(last.civ), tr), Defs.one_words(tr.deal_text(last))]])
 	else:
 		items.append(["trade", "%d trade deals done" % d])
 

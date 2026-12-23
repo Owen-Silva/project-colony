@@ -293,6 +293,7 @@ func _run() -> void:
 		await _arrow_clear("alarm_far")
 		await _shot("alarm_far")
 	await _raids_tab("marching", "On the march, arrives in")
+	await _peace()
 	# they arrive
 	check(TW._go(self, s, s.tick + 5 * DAY, cid, St.HERE), "they arrive")
 	h = _host()
@@ -307,6 +308,9 @@ func _run() -> void:
 		_seen("arrival", false, false)
 		await _arrow_clear("arrival", false)
 		await _shot("arrival")
+	await _raids_tab("attacking", "Attacking now")
+	s.paused = true                               # they stay a few game minutes only: hold the clock for these pictures
+	await _banner()
 	var far := _units()                           # and with the soldiers out of the picture, below it: the arrow keeps off the bars
 	_hero_to(far.x, maxi(3, far.y - 40), 0)
 	await _wait(2.0)
@@ -314,7 +318,7 @@ func _run() -> void:
 		await _size(z)
 		await _arrow_clear("alarm_below")
 		await _shot("alarm_below")
-	await _raids_tab("attacking", "Attacking now")
+	s.paused = false
 	# home again
 	check(TW._go(self, s, s.tick + 5 * DAY, cid, St.HOME), "they go home")
 	h = _host()
@@ -343,9 +347,83 @@ func _run() -> void:
 	_dry()
 	await _wait(2.0)
 	await _shot("bandit_camp")
+	await _map_keys()
 	check(errs.count == 0, "%d errors printed" % errs.count)
 	print("WARVIEW SUMMARY checks=%d fail=%d shots=%d" % [checks, fails, nshot])
 	quit(0 if fails == 0 else 1)
+
+## map-1222 row 23: the card that says whose army is here, and its Show button (seen from my town, soldiers far off).
+func _banner() -> void:
+	for z in SIZES:
+		await _size(z)
+		main.command.leave(true)
+		_hero_to(s.colony.home.x, s.colony.home.y, 1)
+		main.hud.toast("Bandits from the camp in the north-east carried off 40 goods.")
+		await _wait(1.0)
+		var box = main.hud.army_banner
+		check(box.visible and box.col.get_child_count() == 1, "the army's card is up")
+		if not box.visible:
+			continue
+		var h := _host()
+		var txt: String = box.col.get_child(0).get_node("Words").text
+		check(txt == "%s's army is here: %d soldier%s" % [s.players[0].trade.civ_name(s, cid), int(h.soldiers), "" if int(h.soldiers) == 1 else "s"], "it says '%s'" % txt)
+		var r: Rect2 = box.get_global_rect()
+		check(root.get_visible_rect().encloses(r), "the card is on the screen %s" % r)
+		check(not main.hud.toast_box.visible or not main.hud.toast_box.get_global_rect().intersects(r), "the bandits' news stands beside it")
+		await _arrow_clear("army_here", false)     # no arrow once they are in the picture
+		await _shot("army_here")
+		await _click(box.col.get_child(0).get_node("Show"))
+		await _wait(1.0)
+		var at: Vector2i = box.spot(s, _host())
+		var sp: Vector2 = main.tile_to_screen(at)
+		check(main.command.active and root.get_visible_rect().has_point(sp), "Show: the soldiers are in the picture (%s)" % sp)
+		await _shot("army_shown")
+		main.command.leave(true)
+		await _wait(0.3)
+
+## map-1222 row 24: Raids tab -> Make peace -> the letter, with the real buttons (not sent: the war goes on).
+func _peace() -> void:
+	for z in SIZES:
+		await _size(z)
+		await _click(main.menu_bar.slots[main.menus.slot_of("army")])
+		await _wait(0.4)
+		await _click(main.army_screen.tab_buttons[ArmyScreen.T_RAIDS])
+		await _wait(0.5)
+		var b = main.army_screen.body.find_child("MakePeace", true, false)
+		check(b != null, "a Make peace button")
+		if b == null:
+			return
+		await _click(b)
+		await _wait(0.6)
+		var desk = main.civ_desk
+		var ok: bool = desk != null and desk.is_open() and desk.civs.cid == cid and desk.civs.form.is_open()
+		check(ok, "the letter to them is open")
+		if not ok:
+			return
+		check(desk.civs.form.terms.size() == 1 and String(desk.civs.form.terms[0].k) == "peace" and not desk.civs.form.send_btn.disabled, "it offers peace, Send is ready: %s" % [desk.civs.form.terms])
+		await _shot("peace_letter")
+		desk.close()
+		await _wait(0.3)
+
+## map-1222 rows 17 + 21: the map's key list and waypoint rows; the crew bar's words.
+func _map_keys() -> void:
+	s.enqueue(Commands.waypoint_add(s.tick, posmod(s.colony.home.x + 42, Defs.WORLD_W), s.colony.home.y, "Iron hill", 1))
+	await _wait(0.5)
+	for z in SIZES:
+		await _size(z)
+		main.open_map()
+		await _wait(0.8)
+		await _shot("map_keys")
+		main.close_map()
+		main.command.centre_on(Vector2(s.colony.home.x, s.colony.home.y) * Defs.TILE_PX)
+		await _wait(0.6)
+		await _shot("crew_bar")
+		main.command._set_compact(true)           # what a crowded top line gets: icon, key, one word
+		await _wait(0.1)
+		check(main.command._compact, "the short crew bar")
+		await _shot("crew_bar_short")
+		main.command.leave(true)
+		await _wait(0.3)
 
 ## What the column costs a frame: the same army view, same camera, with the host on the road and with nobody.
 func _perf(h: Dictionary) -> void:

@@ -186,7 +186,7 @@ func slot6_name() -> String:
 	return String(main.menus.entry(main.menus.slot_of("economy")).get("name", ""))
 
 func hint_text() -> String:
-	return String(main.menu_bar.hint_label.text) if main.menu_bar.hint_box.visible else ""
+	return String(main.menu_bar.hint_label.text).replace("\n", " ") if main.menu_bar.hint_box.visible else ""
 
 func toast_text() -> String:
 	return String(main.hud._toast_label.text) if main.hud.toast_box.visible else ""
@@ -301,7 +301,7 @@ func survival_pass() -> void:
 	var last := ""
 	if mv.visible and mv._key_labels.size() >= 2:
 		last = "%s | %s" % [mv._key_labels[-2].text, mv._key_labels[-1].text]
-	check(mv.visible and last == "G F E B H X | squads: map only", W + ": map key card ends with the squad-letters note", last)
+	check(mv.visible and last == "Chip 3 | Family 3's site", W + ": map key card ends with what the family chips are", last)
 	if kp != null:
 		var kb := layout_bad(kp, kp)
 		check(kb == "" and root.get_visible_rect().encloses(srect(kp)), W + ": map key card fits", kb + " " + str(srect(kp)))

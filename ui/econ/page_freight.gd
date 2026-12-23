@@ -321,7 +321,7 @@ func _update_lock() -> void:
 	var r := int(row.get("role", -1))
 	lock_role = String(row.get("id", DE.ROLE_IDS[r] if r >= 0 and r < DE.ROLE_COUNT else ""))
 	var role_name := String(row.get("name", EUI.role_name(r)))
-	var style := String(off.get("style", ""))
+	var style := EUI.style_text(String(off.get("style", "")))
 	var t := "Run by %s, %s%s" % [String(off.get("name", "an official")), role_name, (" (%s)" % style) if style != "" else ""]
 	var mine: Array = []
 	for h in row.get("held", []):
@@ -468,7 +468,7 @@ func _update_lines(fr: Dictionary) -> void:
 		var b: Button = d.btn
 		b.name = "Sell_%d" % int(d.id)
 		b.visible = co < 0 and on
-		b.tooltip_text = "Privatise: a family buys this line at its book value and runs it as a new carrier company."
+		b.tooltip_text = "Sell this line: a family buys it at its book value and runs it as a new carrier company."
 	_head_cols(ln_head, not lines.is_empty())
 	ln_empty.visible = lines.is_empty()
 

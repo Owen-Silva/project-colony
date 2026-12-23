@@ -631,6 +631,12 @@ func _fr_post(a: Dictionary) -> bool:
 
 # --- Staffing public buildings (lane cit-crew2) -------------------------------------------------------------------
 
+## Lane fix-1222: building b is the state's to staff: no family's ("own") and no company's ("eo", kept by an abandoned one
+## until it is let again or pulled down). Colony.set_workers refuses the others, so a staffing pass that picked one
+## saw no change and stopped, and every newer public building stayed empty.
+static func _state_staffs(b: Dictionary) -> bool:
+	return int(b.get("own", 0)) == 0 and not b.has("eo")
+
 ## Owen's + / - on a public building (the cit_staff command): the count is his from now on (the auto fill keeps to
 ## it); at the cap the building is back on auto. A family's building, a site or a gone building: refused with why.
 func staff(bid: int, n: int) -> String:
@@ -642,6 +648,8 @@ func staff(bid: int, n: int) -> String:
 		return "%s is not finished yet." % Defs.bdef(b.kind).name
 	if int(b.get("own", 0)) != 0:
 		return "A family staffs its own %s." % Defs.bdef(b.kind).name
+	if b.has("eo"):
+		return "A company staffs its own %s." % Defs.bdef(b.kind).name
 	var cap := int(Levels.row(b).cap)
 	var want := clampi(n, 0, cap)
 	if want >= cap:
@@ -743,7 +751,7 @@ func _staff_step(tick: int) -> void:
 		guard += 1
 		var pick = null
 		for b in col.buildings:          # fewest workers first, then the older building (ascending id)
-			if not b.done or int(b.get("own", 0)) != 0:
+			if not b.done or not _state_staffs(b):
 				continue
 			var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
 			if int(b.workers) >= want or not Automation._can_work(col, b) or pub_stocked(b, 3):
@@ -802,7 +810,7 @@ func _crew_auto() -> void:
 		if a != null and _free_crew(a):
 			return                       # someone on the crew has no job yet
 	for b in col.buildings:
-		if not b.done or int(b.get("own", 0)) != 0:
+		if not b.done or not _state_staffs(b):
 			continue
 		var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
 		if int(b.workers) < want and Automation._can_work(col, b) and not pub_stocked(b, 3):
@@ -872,7 +880,7 @@ func bank_places() -> int:
 		if not b.done:
 			site = true
 			continue
-		if Automation._can_work(col, b) and not pub_stocked(b, 3):
+		if _state_staffs(b) and Automation._can_work(col, b) and not pub_stocked(b, 3):
 			jobs += int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
 	if site:
 		jobs += DC.ADOPT_CREW_SPARE
@@ -890,7 +898,7 @@ func pub_staff_jobs() -> int:
 	_psj_tick = t
 	_psj = 0
 	for b in c.buildings:
-		if int(b.get("own", 0)) != 0 or not b.done:
+		if not _state_staffs(b) or not b.done:
 			continue
 		var cap := int(Defs.bdef(b.kind).get("cap", 0))
 		if cap > 0:
@@ -903,7 +911,7 @@ func pub_staff_jobs() -> int:
 func pub_staff_rows() -> Array:
 	var out: Array = []
 	for b in c.buildings:
-		if int(b.get("own", 0)) != 0 or not b.done:
+		if not _state_staffs(b) or not b.done:
 			continue
 		var d := Defs.bdef(b.kind)
 		var cap := int(d.get("cap", 0))
@@ -923,7 +931,7 @@ func pub_staff_rows() -> Array:
 ## (GovScreen.pub_why_face, 212 art px at 1280x720 and 1920x1080); the rest is on its hover.
 func pub_staff_why(bid: int) -> String:
 	var b = c.building(bid)
-	if b == null or not b.done or int(b.get("own", 0)) != 0:
+	if b == null or not b.done or not _state_staffs(b):
 		return ""
 	var d := Defs.bdef(b.kind)
 	var cap := int(d.get("cap", 0))
@@ -988,7 +996,7 @@ func crew_qual_gaps() -> Array:
 			free.append(int(aid))
 	var bs: Array = []
 	for b in c.buildings:
-		if b.done and int(b.get("own", 0)) == 0:
+		if b.done and _state_staffs(b):
 			bs.append(b)
 	bs.sort_custom(func(x, y) -> bool: return int(x.id) < int(y.id))
 	for b in bs:
@@ -1081,7 +1089,7 @@ func _food_pick(paying: bool = false):
 	var col = c
 	var pick = null
 	for b in col.buildings:
-		if not b.done or int(b.get("own", 0)) != 0 or not FOOD_KINDS.has(String(b.kind)):
+		if not b.done or not _state_staffs(b) or not FOOD_KINDS.has(String(b.kind)):
 			continue
 		var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
 		if int(b.workers) >= want or (paying and not _food_pays(b)) or not Automation._can_work(col, b):
@@ -1102,7 +1110,7 @@ func _food_pays(b) -> bool:
 func _food_crew() -> int:
 	var n := 0
 	for b in c.buildings:
-		if b.done and int(b.workers) > 0 and int(b.get("own", 0)) == 0 and FOOD_KINDS.has(String(b.kind)) and _food_pays(b):
+		if b.done and int(b.workers) > 0 and _state_staffs(b) and FOOD_KINDS.has(String(b.kind)) and _food_pays(b):
 			n += int(b.workers)
 	return mini(n, cit.crew_ids().size())
 
@@ -1128,7 +1136,7 @@ func _busiest(skip_food: bool):
 	var most = null
 	var most_n := 0
 	for b in c.buildings:
-		if b.done and int(b.get("own", 0)) == 0 and int(b.workers) > 0:
+		if b.done and _state_staffs(b) and int(b.workers) > 0:
 			if skip_food and FOOD_KINDS.has(String(b.kind)):
 				continue
 			var n := int(b.workers) - _pinned_at(int(b.id))
@@ -1203,6 +1211,8 @@ func cit_set_post(aid: int, bid: int, any_fit := false, dry := false) -> String:
 		return "%s is not finished yet." % nm
 	if int(b.get("own", 0)) != 0:
 		return "A family staffs its own %s." % nm
+	if b.has("eo"):
+		return "A company staffs its own %s." % nm
 	if c.cit_jobs and not any_fit and int(a.b) != bid and not _post_ok(aid, String(b.kind)):
 		return qual_why(String(b.kind))   # v0.2.1 jobs
 	var cap := int(Defs.bdef(b.kind).cap)
@@ -1260,7 +1270,7 @@ func _prune_pins() -> void:
 		var a = _agent(int(aid))
 		var b = c.building(int(pins[aid]))
 		if a == null or int(a.get("gov", 0)) != 1 or int(a.b) != int(pins[aid]) or b == null or not b.done \
-				or int(b.get("own", 0)) != 0:
+				or not _state_staffs(b):
 			pins.erase(aid)
 
 func _stop_order(a: Dictionary) -> void:
@@ -1363,7 +1373,7 @@ static func may_site(a: Dictionary, b: Dictionary) -> bool:
 ## families staff their own buildings through their reviews. v0.2.1 jobs (lane v021-J2): with jobs on, only a crew
 ## member who qualifies for the kind (DefsCit.QUAL_OF_KIND: skill level and / or credential).
 func may_staff(a: Dictionary, b: Dictionary) -> bool:
-	if int(b.get("own", 0)) != 0 or int(a.get("gov", 0)) != 1:
+	if not _state_staffs(b) or int(a.get("gov", 0)) != 1:
 		return false
 	return not c.cit_jobs or _post_ok(int(a.id), String(b.kind))
 
@@ -1893,7 +1903,7 @@ static func idle_capped(col) -> bool:
 func _take_post(a: Dictionary) -> bool:
 	for bid in posts.keys():
 		var b = c.building(int(bid))
-		if b == null or not b.done or int(b.get("own", 0)) != 0 or int(b.workers) >= int(Defs.bdef(b.kind).cap):
+		if b == null or not b.done or not _state_staffs(b) or int(b.workers) >= int(Defs.bdef(b.kind).cap):
 			posts.erase(bid)
 			continue
 		posts[bid] = int(posts[bid]) - 1
@@ -1906,7 +1916,7 @@ func _take_post(a: Dictionary) -> bool:
 	return false
 
 func _post_left(b) -> void:
-	if b != null and b.done and int(b.get("own", 0)) == 0:
+	if b != null and b.done and _state_staffs(b):
 		posts[int(b.id)] = int(posts.get(int(b.id), 0)) + 1
 
 func _public_site_open() -> bool:

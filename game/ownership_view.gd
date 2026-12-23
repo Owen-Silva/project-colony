@@ -22,6 +22,9 @@ const OwnMarks = preload("res://game/art/own_marks.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const MeView = preload("res://game/me_view.gd")
+const Contract = preload("res://ui/contract.gd")
+const EconUi = preload("res://ui/econ/econ_ui.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 const TPX := Defs.TILE_PX
 
 const MARK_C := 1.0                         # world marks: scale k = clamp(MARK_C / zoom, 1, MARK_KMAX[size])
@@ -44,10 +47,80 @@ var _cull := Rect2()
 
 # --- Words (static: the tooltip, the colony HUD and tests share them) ----------------------------------------------
 
-## -1 public; n > 0 the owning family's crest; 0 private but its family is gone (household dissolved).
+## Lane owner-panel: who owns a building is decided here and nowhere else. Codes (-2 is citizen_view's "plain" tip):
+const PUBLIC := -1            # the government's, its works crew staffs it
+const COMPANY := -3           # a working company's ("eo" > 0)
+const COMPANY_CLOSED := -4    # its company closed: it stands empty ("ab")
+const STATE_WORK := -5        # the state ordered it through the economy ("eo" 0): the government's, but no crew can staff it
+const FAMILY := 0             # owner_kind only: some family's, living or gone (code says which)
+
+## Whose building b is, from b alone: PUBLIC, FAMILY, COMPANY, COMPANY_CLOSED or STATE_WORK. A family's comes first
+## (a company never takes one over: Colony.econ_upgrade_begin).
+static func owner_kind(b: Dictionary) -> int:
+	if int(b.get("own", 0)) != 0:
+		return FAMILY
+	if not b.has("eo"):
+		return PUBLIC
+	if int(b.eo) <= 0:
+		return STATE_WORK
+	return COMPANY_CLOSED if b.has("ab") else COMPANY
+
+## owner_kind, with a family's as its number: n > 0 the owning family's crest; 0 private but its family is gone.
 static func code(sim, b: Dictionary) -> int:
-	var own := int(b.get("own", 0))
-	return -1 if own == 0 else ViewApi.crest(sim, own)
+	var k := owner_kind(b)
+	return ViewApi.crest(_mine(sim), int(b.own)) if k == FAMILY else k
+
+## The economy put this one up (code or owner_kind): the sim refuses every staffing order there.
+static func is_econ(k: int) -> bool:
+	return k <= COMPANY
+
+## The government's own (code or owner_kind): it wears the public marks.
+static func is_public(k: int) -> bool:
+	return k == PUBLIC or k == STATE_WORK
+
+## Friends' games: a sim whose .colony is the one this player belongs to (families are numbered per colony).
+class Mine:
+	var colony
+static var _my: Mine
+static func _mine(sim):
+	if sim == null or Contract.me(sim) == 0:
+		return sim
+	if _my == null:
+		_my = Mine.new()
+	_my.colony = Contract.colony(sim)
+	return _my
+
+## The company that owns (or owned) b, as the Businesses page has it: {name, here, workers, posts, wage (one worker's day
+## pay, as text)}; here = its staff work in b (a company works at one place). {} = not a company's, or it can't be told
+## for sure. A closed company leaves the books within about a day and its number goes to the next one, which needs days
+## to build: past CLOSED_NAME_DAYS the name could be another company's.
+const CLOSED_NAME_DAYS := 2
+static func company(sim, b: Dictionary) -> Dictionary:
+	var k := owner_kind(b)
+	if k != COMPANY and k != COMPANY_CLOSED:
+		return {}
+	var c = _mine(sim).colony if sim != null else null
+	if c == null or c.get("econ") == null:
+		return {}
+	var fid := int(b.eo) - DE.ACC_FIRM
+	var snap: Dictionary = c.econ.snapshot()
+	if fid < 0 or EconUi.firm_row(snap, fid) < 0:
+		return {}
+	var closing: bool = EconUi.firm_col(snap, fid, "status") == DE.FS_LIQUIDATING
+	if closing != (k == COMPANY_CLOSED) or (closing and int(c.tick) / Defs.DAY_TICKS - int(b.ab) > CLOSED_NAME_DAYS):
+		return {}
+	var at = c.econ_building_at(c.econ.firms.site(fid))
+	return {"name": EconUi.firm_name(snap, fid), "here": at != null and int(at.id) == int(b.id),
+		"workers": EconUi.firm_col(snap, fid, "workers"), "posts": EconUi.firm_col(snap, fid, "want"),
+		"wage": EconUi.money(snap, EconUi.firm_col(snap, fid, "wage"))}
+
+## The owner line of the economy's building code k; name "" = not known.
+static func econ_line(k: int, name_: String) -> String:
+	if k == STATE_WORK:
+		return OwnMarks.STATE_WORK_LINE
+	if k == COMPANY:
+		return OwnMarks.COMPANY_LINE % name_ if name_ != "" else OwnMarks.COMPANY_LINE_NO_NAME
+	return OwnMarks.CLOSED_LINE % name_ if name_ != "" else OwnMarks.CLOSED_LINE_NO_NAME
 
 ## The ownership line. A private thing says whose it is in both modes (v0.2.1 arms2: with citizens off a family
 ## arms shop's owner id is its family number, ViewApi.crest). The public line only with citizens on: with them off
@@ -56,8 +129,10 @@ static func own_line(sim, b) -> String:
 	if b == null:
 		return ""
 	var k := code(sim, b)
-	if k < 0:
-		if ViewApi.cit(sim) == null:
+	if is_econ(k):
+		return econ_line(k, String(company(sim, b).get("name", "")))
+	if k == PUBLIC:
+		if ViewApi.cit(_mine(sim)) == null:
 			return ""
 		# lane simp-b (review: the Storage panel said "Your works crew work here" with no crew controls): a finished
 		# building with no jobs (storage, warehouse, crate: cap 0, so no crew section) drops the crew sentence
@@ -65,15 +140,20 @@ static func own_line(sim, b) -> String:
 		if not d.is_empty() and int(d.get("cap", 0)) == 0 and bool(b.get("done", true)):
 			return OwnMarks.PUBLIC_LINE_NO_JOBS
 		return OwnMarks.PUBLIC_LINE
+	if k > 0 and b is Dictionary and not bool(b.get("done", true)):
+		return OwnMarks.SITE_LINE % k        # map-1222: a site says who is building it
 	return OwnMarks.PRIVATE_GONE_LINE if k == 0 else OwnMarks.PRIVATE_LINE % k
 
 ## Why the works crew can't work a thing ("" when it is public or citizens are off).
 static func crew_line(sim, b) -> String:
-	if b == null or ViewApi.cit(sim) == null:
+	if b == null or ViewApi.cit(_mine(sim)) == null:
 		return ""
 	var k := code(sim, b)
-	if k < 0:
-		return ""
+	match k:
+		PUBLIC: return ""
+		COMPANY: return OwnMarks.CREW_NO_COMPANY_LINE
+		COMPANY_CLOSED: return OwnMarks.CREW_NO_CLOSED_LINE
+		STATE_WORK: return OwnMarks.CREW_NO_STATE_WORK_LINE
 	return OwnMarks.CREW_NO_GONE_LINE if k == 0 else OwnMarks.CREW_NO_LINE % k
 
 ## text with the ownership line on top (own_line: a private thing in both modes, a public one with citizens on only).
@@ -161,7 +241,7 @@ func sync(sim) -> void:
 		items[i + 3] = h
 		n += 1
 		sum = posmod(sum * 31 + int(b.id), 1000000007)
-		sum = posmod(sum * 31 + k + 2, 1000000007)
+		sum = posmod(sum * 31 + k + 6, 1000000007)
 		sum = posmod(sum * 31 + int(b.x) * 7 + int(b.y) * 13 + w * 3 + h + (1 if b.done else 0) * 97, 1000000007)
 		sum = posmod(sum * 31 + (e.s.get_instance_id() & 0xFFFFFF), 1000000007)   # a rebuilt sprite: draw again
 	if items.size() != n * STRIDE:
@@ -218,16 +298,16 @@ func _draw() -> void:
 		var u := n if side_s >= 12.0 * n else 1                # small on screen: the thinnest line
 		var t := u * px
 		var k := items[i + 1]
-		if k >= 0:
+		if not is_public(k):
 			_hatch(hatch, r.grow(-t), 6.0 * t)
 		frames.append([r, k, t, side_s])
 	if not hatch.is_empty():
 		draw_multiline(hatch, Color(P.INK, HATCH_A), n * px)
 	for f in frames:
-		if int(f[1]) < 0:
+		if is_public(int(f[1])):
 			_public(f[0], f[2], f[3])
 		else:
-			_private(f[0], int(f[1]), f[2], f[3])
+			_private(f[0], maxi(int(f[1]), 0), f[2], f[3])   # a company's: the plain grey frame, no family's colour
 
 ## Diagonal hatch segments (x + y = c, every step art px) clipped to r.
 func _hatch(out: PackedVector2Array, r: Rect2, step: float) -> void:

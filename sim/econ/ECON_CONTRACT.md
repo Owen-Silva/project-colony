@@ -454,6 +454,7 @@ ranges ("" = OK); `CE.normalize(cmd)` recasts int fields after JSON (so L1b need
 | `econ_set_pub_wage` | `cls` 0..2, `n` mills/day | 0..DE.MAX_DAILY_MONEY | `gov.set_pub_wage` |
 | `econ_set_jobs` | `bldg` id, `n` jobs | n >= 0 | `gov.set_jobs` |
 | `econ_zone_paint` | `x, y, x2, y2` tiles, `z` DE.Z_* | z valid, area <= DE.ZONE_PAINT_MAX | `zoning.paint` |
+| `econ_district_paint` | `x, y, x2, y2` tiles, `on` bool | area <= DE.ZONE_PAINT_MAX, painting needs level 6 and at most DE.DISTRICT_MAX tiles in total | `zoning.paint_district` |
 | `econ_approve_project` | `pid`, `yes` bool | pid >= 0 | `construction.approve` |
 | `econ_post_contract` | `spec` Dictionary (L4 defines keys; must have `kind`, `budget` mills) | spec is a Dictionary with both | `contracts.post` |
 | `econ_award` | `cid`, `fid` | both >= 0 | `contracts.award` |
