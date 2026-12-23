@@ -218,7 +218,8 @@ func order(buyer_acct: int, g: int, qty: int, cat: int) -> int:
 	return got[0]
 
 ## Queue a B2B bid (firm inputs, construction, government, export) for the next clear_b2b_hour (slot 2). build-mats-2:
-## first = served before the bids that are not (its queued category carries BID_FIRST).
+## first = served before the bids that are not (its queued category carries BID_FIRST; a save keeps plain categories and
+## lists those bids in "bqf", so a build from before this rule reads the queue as it always did).
 const BID_FIRST := 8
 func bid(buyer_acct: int, g: int, qty: int, cat: int, first: bool = false) -> void:
 	if g >= 0 and g < DE.G and qty > 0 and g != DE.FREIGHT:
@@ -678,14 +679,23 @@ func to_dict() -> Dictionary:
 	for i in fl.size():
 		if fl[i] != 0:
 			fills.append_array([i / DE.G, i % DE.G, fl[i]])
-	return {"price": F.unpack(prices), "ref_cost": F.unpack(ref_cost), "short_bp": F.unpack(short_bp),
+	var bids: Array = F.unpack(bq)
+	var firsts: Array = []
+	for i in range(3, bids.size(), 4):
+		if int(bids[i]) >= BID_FIRST:
+			bids[i] = int(bids[i]) - BID_FIRST
+			firsts.append(i / 4)
+	var d := {"price": F.unpack(prices), "ref_cost": F.unpack(ref_cost), "short_bp": F.unpack(short_bp),
 		"sales_ema": F.unpack(sales_ema), "supply_ema": F.unpack(supply_ema), "dem_cat": F.unpack(dem_cat),
 		"sold_d": F.unpack(sold_d), "ordered_d": F.unpack(ordered_d), "added_d": F.unpack(added_d),
 		"hh_d": F.unpack(hh_d), "dcat_d": F.unpack(dcat_d), "sold_pd": F.unpack(sold_pd), "hh_pd": F.unpack(hh_pd),
 		"val_pd": F.unpack(val_pd), "val_d": F.unpack(val_d), "drift": F.unpack(drift_bp), "cause": F.unpack(cause),
 		"move": F.unpack(move_bp), "retail_bp": retail_bp, "ph": F.unpack(ph), "ph_head": ph_head, "ph_n": ph_n,
-		"off": off, "bq": F.unpack(bq), "fl": fills, "terms": F.unpack(terms), "a_lab": F.unpack(anchor_lab),
+		"off": off, "bq": bids, "fl": fills, "terms": F.unpack(terms), "a_lab": F.unpack(anchor_lab),
 		"a_mat": F.unpack(anchor_mat), "idle": F.unpack(idle_bp), "fc": freight_cost}
+	if not firsts.is_empty():
+		d["bqf"] = firsts
+	return d
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -723,6 +733,9 @@ func from_dict(d: Dictionary) -> void:
 		_consign(int(off[i + 1]), int(off[i]), int(off[i + 2]))
 	added_d = F.pack(d.get("added_d", []), DE.G)
 	bq = F.pack(d.get("bq", []))
+	for k in d.get("bqf", []):
+		if int(k) >= 0 and int(k) * 4 + 3 < bq.size():
+			bq[int(k) * 4 + 3] += BID_FIRST
 	var fills: Array = d.get("fl", [])
 	for i in range(0, fills.size() - 2, 3):
 		_fill(int(fills[i]), int(fills[i + 1]), int(fills[i + 2]))

@@ -100,6 +100,12 @@ static func _hours_asked(e, ps: Array, offer: int, short: int) -> Array:
 static func _cleared(e, ps: Array, n: int) -> Array:
 	var con = e.construction
 	var pl := DE.good("planks")
+	var bq: PackedInt64Array = e.market.bq
+	var hours := PackedInt64Array()
+	for i in range(0, bq.size(), 4):         # a site whose turn it was has bid for its planks already
+		if int(bq[i]) != pl:
+			hours.append_array(bq.slice(i, i + 4))
+	e.market.bq = hours
 	for p in ps:
 		con._materials(e, p, int(p.owner), e.h)
 	_offer(e, pl, n)
@@ -142,6 +148,22 @@ func test_build_mats_2_no_site_starves(t) -> void:
 	t.check(ask == [one / 4, one, one / 4], "a bakery's site that waited 3 days is first too (%s)" % str(ask))
 	var got := _cleared(e, ps, 100)
 	t.check(got[0] == [0, 50, 50], "and shares the planks with the sawmill's (%s)" % str(got[0]))
+
+## A save keeps the plain categories (a build from before the rule counts demand by them) and lists the first bids apart.
+func test_build_mats_2_saved_bids_keep_their_category(t) -> void:
+	var r := _sites(35, ["bakery", "sawmill"])
+	var e = r[0]
+	_hours_asked(e, r[2], 21, 6000)
+	var d: Dictionary = e.market.to_dict()
+	var plain := 0
+	for i in range(3, (d.bq as Array).size(), 4):
+		plain += int(int(d.bq[i]) >= 0 and int(d.bq[i]) < DE.CAT_COUNT)
+	t.check(plain > 0 and plain * 4 == (d.bq as Array).size(), "every saved bid has a plain category (%s)" % str(d.bq))
+	t.check(not (d.get("bqf", []) as Array).is_empty(), "the sawmill's bids are listed as first")
+	var b = EL.new()._reload(e)
+	t.check(b.market.bq == e.market.bq, "loaded, the queue is what it was (%s, %s)" % [str(b.market.bq), str(e.market.bq)])
+	_hours_asked(e, r[2], 21, 2000)
+	t.check(not e.market.to_dict().has("bqf"), "nothing goes first: the save has no new field")
 
 ## One hour of a town kept short of building materials.
 static func _short_hour(e, host, i: int) -> void:
