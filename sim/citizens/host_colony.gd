@@ -15,6 +15,7 @@ const Weather = preload("res://sim/weather.gd")   # lane sun-l3: this colony's s
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: a public building's workers at its level
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # v0.2.4 LV-CIT: desirability for the upgrade trigger
+const Look = preload("res://sim/look.gd")   # lane look-pure: a step and a panel keep separate per-tick answers
 const ECON_SCALE := 5            # = Colony.ECON_SCALE (contract rule 5: colony.gd is not preloaded here)
 
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
@@ -79,19 +80,71 @@ const FOOD_PAYS_X := 2
 const NO_CREW := "No free crew. Hire more in Government (G); the job fills when one is free."
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
 var _commons_far := {}            # derived (lane cit-idle3, bit 128): the same at COMMONS_FAR_RADIUS (never saved)
-var _lit_tick := -1               # derived (lane gov-laws): the sim tick _lit was built for (never saved)
-var _lit := {}                    # derived: finished building id -> true within warmth of a finished campfire
-var _need_tick := -1              # derived (lane cit-idle2): the sim tick _need was counted for (never saved)
-var _need := {}                   # derived: own * RES_COUNT + res -> what that owner's open sites still need of it
-var _short_tick := -1             # derived (lane cit-idle2): the sim tick _short was judged for (never saved)
-var _short := false              # derived: pub_food_short() at _short_tick
-var _bank_tick := -1              # derived (lane cit-idle4): the sim tick _bank was judged for (never saved)
-var _bank := 0                    # derived: bank_places() at _bank_tick
-var _psj_tick := -1               # derived (lane v021-crewwage): the sim tick _psj was counted for (never saved)
-var _psj := 0                     # derived: pub_staff_jobs() at _psj_tick
-var _room_tick := -1              # derived (lane cit-idle4 bit 32768): the sim tick _room was judged for (never saved)
-var _room := false                # derived: hand_food_room() at _room_tick
-var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
+## derived (lane gov-laws): the sim tick _lit was built for (never saved)
+var _lit_tick2 := PackedInt64Array([-1, -1])
+var _lit_tick: int:
+	get: return _lit_tick2[Look.on]
+	set(v): Look.put(_lit_tick2, v)
+## derived: finished building id -> true within warmth of a finished campfire
+var _lit2 := [{}, {}]
+var _lit: Dictionary:
+	get: return _lit2[Look.on]
+	set(v): _lit2[Look.on] = v
+## derived (lane cit-idle2): the sim tick _need was counted for (never saved)
+var _need_tick2 := PackedInt64Array([-1, -1])
+var _need_tick: int:
+	get: return _need_tick2[Look.on]
+	set(v): Look.put(_need_tick2, v)
+## derived: own * RES_COUNT + res -> what that owner's open sites still need of it
+var _need2 := [{}, {}]
+var _need: Dictionary:
+	get: return _need2[Look.on]
+	set(v): _need2[Look.on] = v
+## derived (lane cit-idle2): the sim tick _short was judged for (never saved)
+var _short_tick2 := PackedInt64Array([-1, -1])
+var _short_tick: int:
+	get: return _short_tick2[Look.on]
+	set(v): Look.put(_short_tick2, v)
+## derived: pub_food_short() at _short_tick
+var _short2 := [false, false]
+var _short: bool:
+	get: return _short2[Look.on]
+	set(v): _short2[Look.on] = v
+## derived (lane cit-idle4): the sim tick _bank was judged for (never saved)
+var _bank_tick2 := PackedInt64Array([-1, -1])
+var _bank_tick: int:
+	get: return _bank_tick2[Look.on]
+	set(v): Look.put(_bank_tick2, v)
+## derived: bank_places() at _bank_tick
+var _bank2 := [0, 0]
+var _bank: int:
+	get: return _bank2[Look.on]
+	set(v): _bank2[Look.on] = v
+## derived (lane v021-crewwage): the sim tick _psj was counted for (never saved)
+var _psj_tick2 := PackedInt64Array([-1, -1])
+var _psj_tick: int:
+	get: return _psj_tick2[Look.on]
+	set(v): Look.put(_psj_tick2, v)
+## derived: pub_staff_jobs() at _psj_tick
+var _psj2 := [0, 0]
+var _psj: int:
+	get: return _psj2[Look.on]
+	set(v): _psj2[Look.on] = v
+## derived (lane cit-idle4 bit 32768): the sim tick _room was judged for (never saved)
+var _room_tick2 := PackedInt64Array([-1, -1])
+var _room_tick: int:
+	get: return _room_tick2[Look.on]
+	set(v): Look.put(_room_tick2, v)
+## derived: hand_food_room() at _room_tick
+var _room2 := [false, false]
+var _room: bool:
+	get: return _room2[Look.on]
+	set(v): _room2[Look.on] = v
+## derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
+var _ok_at2 := [[], []]
+var _ok_at: Array:
+	get: return _ok_at2[Look.on]
+	set(v): _ok_at2[Look.on] = v
 # derived (lane charter-perf; never saved): the firm sync cache (_firm_sync / _firm_rows). Per handover row: building
 # id, owner household, ceil(firm workers / ECON_SCALE), the kind the cap was read for ("" = not yet) and min(cap, that).
 var _fs_econ = null
@@ -102,7 +155,11 @@ var _fs_need := PackedInt64Array()
 var _fs_want := PackedInt64Array()
 var _fs_kind: Array = []
 var _fs_set := {}                  # lane fs-econ-4 #4: the handover firms' building ids (derived from _fs_bid, never saved)
-var _fr_tick := -1                 # lane fs-econ-4 #4: the sim tick firm_rests last checked the cache for (never saved)
+## lane fs-econ-4 #4: the sim tick firm_rests last checked the cache for (never saved)
+var _fr_tick2 := PackedInt64Array([-1, -1])
+var _fr_tick: int:
+	get: return _fr_tick2[Look.on]
+	set(v): Look.put(_fr_tick2, v)
 var _bf_key := -1                  # lane fs-fix-econ #1: tech.done.size() _bf was built for (derived, never saved)
 var _bf := PackedInt64Array()      # derived: per resource, the most one unlocked building costs of it
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
@@ -212,8 +269,16 @@ var _jobs_new := false             # this world is landing new with jobs (land_t
 ## A STUDY student sits this many ticks at a time at the school; each sit counts STUDY_SIT / DC.WORK_DAY_DIV attended
 ## (the work-day unit, defs_cit WORK_DAY; cit_take_worked).
 const STUDY_SIT := 60
-var _eng_tick := -1                # derived: the colony tick _eng was answered for (never saved)
-var _eng := {}                     # derived: bid -> a CRED_ENG hand works there this tick (lead engineer)
+## derived: the colony tick _eng was answered for (never saved)
+var _eng_tick2 := PackedInt64Array([-1, -1])
+var _eng_tick: int:
+	get: return _eng_tick2[Look.on]
+	set(v): Look.put(_eng_tick2, v)
+## derived: bid -> a CRED_ENG hand works there this tick (lead engineer)
+var _eng2 := [{}, {}]
+var _eng: Dictionary:
+	get: return _eng2[Look.on]
+	set(v): _eng2[Look.on] = v
 var _aidx := {}                    # derived (lane v021-citperf): agent id -> its last index in c.agents (never saved)
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
