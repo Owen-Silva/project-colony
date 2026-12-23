@@ -36,6 +36,7 @@ const BEACH_MIN := 8                # tiles from the town to the beach
 const BEACH_MAX := 240             # (generated homes stand up to 400 tiles inland: half a day of walking is the limit)
 const BEACH_STEP := 4               # the line from the town to the sea is looked at every so many tiles
 const WET_MAX := 24                 # tiles of lake, river or rock on that line at most: they have to walk it
+const WADE_MAX := 4                 # widest river on that line: 4 tiles take the slowest men one whole breath, wider hurts them
 const SIDES_A_SCAN := 4             # sides of the town looked at in one tick
 const OFFSHORE := [60, 48, 36, 24, 16]   # tiles beyond the beach where the craft come onto the map: the first that is open sea
 const LAND_TICKS := 3600            # on the water this long without a landing (or without getting away): enough
@@ -166,9 +167,19 @@ func _beach(sim, home: Vector2i, d: Array) -> Array:
 			return _shore(sim, home, d, i)
 		if not _dry(sim, x, y):
 			wet += BEACH_STEP
-			if wet > WET_MAX:
+			if wet > WET_MAX or _wide(sim, home, d, i):
 				return []
 	return []
+
+## Is step i of the line in water wider than WADE_MAX? (A river that fits between two looks is narrower than that.)
+func _wide(sim, home: Vector2i, d: Array, i: int) -> bool:
+	var run := 0
+	for way in [1, -1]:
+		var k := i if way == 1 else i - 1
+		while run <= WADE_MAX and _water(sim, posmod(home.x + int(d[0]) * k / 4, Defs.WORLD_W), home.y + int(d[1]) * k / 4):
+			run += 1
+			k += way
+	return run > WADE_MAX
 
 ## The sea was met i tiles out: the free dry tile just before it with open sea beside it.
 func _shore(sim, home: Vector2i, d: Array, i: int) -> Array:

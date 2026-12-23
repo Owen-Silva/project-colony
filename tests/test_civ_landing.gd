@@ -106,8 +106,8 @@ static func _angry(t, stop: int, bandits := false) -> Array:
 	return w
 
 ## Steps the sim until the trip is in phase `ph` (or `n` ticks went by). Every man who gets off a craft stands on dry
-## land that tick, and nobody stays in water later: he may wade a few tiles on his way (the army's own rule), 200 ticks
-## at most.
+## land that tick, and nobody stays in water later: he may swim a river on his way, WADE_MAX tiles and one more beside
+## the line. Measured: the slowest men take about 78 ticks a tile, 314 ticks for 4 tiles.
 static func _to(t, s, cid: int, ph: int, n := 24000) -> bool:
 	var wet := {}
 	var aboard := {}
@@ -130,7 +130,7 @@ static func _to(t, s, cid: int, ph: int, n := 24000) -> bool:
 				var y: int = s.army.y[u] / AD.SUB
 				if not s.army.ships.riding.has(u) and s.world.terrain_peek(x, y) == Defs.Terrain.WATER:
 					wet[u] = int(wet.get(u, 0)) + 1
-					if int(wet[u]) > 20:
+					if int(wet[u]) > (Landing.WADE_MAX + 1) * 8:
 						t.check(false, "soldier %d stays in water at %d, %d in phase %d" % [u, x, y, _ph(s, cid)])
 						return false
 				else:
@@ -378,6 +378,29 @@ func test_sea_no_way_in(t) -> void:
 	land.rows[cid] = q
 	land._looked = -1
 	t.check(land.landing(s, r, c, _home, s.tick) == Vector2i(-1, -1) and TW._news(s, "no open water leads to a beach") == 1, "a beach without a way in")
+
+## A river the soldiers can swim on one breath is no hindrance, a wider one is.
+func test_sea_wide_river(t) -> void:
+	var w := _island(t)
+	var s = w[0]
+	if s == null:
+		return
+	var d := []
+	for e in Landing.DIRS:
+		if d.is_empty() and int(e[0]) * int(e[1]) == 0 and not s.civ_war.sea._beach(s, _home, e).is_empty():
+			d = e
+	t.check(not d.is_empty(), "a straight side with a beach")
+	if d.is_empty():
+		return
+	var b: Array = s.civ_war.sea._beach(s, _home, d)
+	for wide in [Landing.WADE_MAX, Landing.WADE_MAX + 1]:
+		for at in 4:                       # wherever it lies between two looks
+			var q = _island(t)[0]
+			for k in range(10, 30):
+				var on: bool = k >= 14 + at and k < 14 + at + wide
+				q.world.set_tile(posmod(_home.x + int(d[0]) / 4 * k, Defs.WORLD_W), _home.y + int(d[1]) / 4 * k, Defs.Terrain.WATER if on else Defs.Terrain.GRASS)
+			var got: Array = q.civ_war.sea._beach(q, _home, d)
+			t.check(got == b if wide == Landing.WADE_MAX else got.is_empty(), "%d wide at %d: %s" % [wide, at, got])
 
 func test_sea_one_search_a_tick(t) -> void:
 	var w := _island(t)
