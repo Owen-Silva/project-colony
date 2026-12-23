@@ -535,9 +535,10 @@ func scene_test_citizen_view_public_private_marks(t) -> void:
 	# words: tooltip and the colony HUD lead with who owns it
 	var hp := _hover_bld(m, cv, pb)
 	var hf := _hover_bld(m, cv, fb)
+	var fam_line: String = (OwnMarks.PRIVATE_LINE if bool(fb.done) else OwnMarks.SITE_LINE) % cr   # map-1222: a site says who builds it
 	t.check(String(hp.get("text", "")).begins_with(OwnMarks.PUBLIC_LINE_NO_JOBS) and int(hp.get("own", 0)) == -1,
 		"public hover leads with the public line:\n%s" % hp.get("text", ""))
-	t.check(String(hf.get("text", "")).begins_with(OwnMarks.PRIVATE_LINE % cr) and int(hf.get("own", 0)) == cr,
+	t.check(String(hf.get("text", "")).begins_with(fam_line) and int(hf.get("own", 0)) == cr,
 		"family hover leads with the private line:\n%s" % hf.get("text", ""))
 	t.check(not String(hf.get("text", "")).contains("can't work here"), "no crew line with nobody selected")
 	cv._show_tip(String(hp.text), Vector2(200, 200), String(hp.what), int(hp.own))
@@ -557,7 +558,7 @@ func scene_test_citizen_view_public_private_marks(t) -> void:
 	m.hud_colony.show_building(s, pub)
 	t.check(String(m.hud_colony._info.text).begins_with(OwnMarks.PUBLIC_LINE_NO_JOBS), "colony HUD leads with the public line:\n%s" % m.hud_colony._info.text)
 	m.hud_colony.show_building(s, priv)
-	t.check(String(m.hud_colony._info.text).begins_with(OwnMarks.PRIVATE_LINE % cr), "colony HUD leads with the family line:\n%s" % m.hud_colony._info.text)
+	t.check(String(m.hud_colony._info.text).begins_with(fam_line), "colony HUD leads with the family line:\n%s" % m.hud_colony._info.text)
 	m.command.leave(true)
 	cv._process(0.016)
 	t.check(not ov.visible, "frames go with command mode")
