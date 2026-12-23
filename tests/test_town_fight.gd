@@ -586,7 +586,7 @@ func test_house_falls(t) -> void:
 	var said := false
 	for i in n + 60:
 		chill.step()
-		said = said or str(chill.events).contains("Nobody's home is broken in a Chill world.")
+		said = said or chill.events.any(func(e): return String(e).contains("Nobody's home is broken in a Chill world."))
 	_steps(walk, n + 60)
 	t.check(not chill.town_fight.solid.fell(sid, top) and not chill.town_fight.solid.dmg.get(sid, {}).has(top) and not chill.world.passable(h[1], h[2]), "Chill: nobody's home is broken")
 	t.check(said, "and they say so")

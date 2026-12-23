@@ -83,6 +83,15 @@ func _look_at_all(s) -> void:
 	s.civ_war.strength_of(cid)
 	s.town_fight.seconds_left(sid)
 
+## Where everybody is, for whoever reads the log.
+func _say(s, r: Dictionary) -> void:
+	var S = s.army.squads
+	var at: Array = []
+	for sq in _ours(s):
+		var u: int = S.members[sq][0]
+		at.append([S.size(sq), S.op[sq], TownSolid._goal(S, sq), s.army.x[u] / AD.SUB, s.army.y[u] / AD.SUB, s.army.state[u], s.army.brk[u]])
+	print("TOWN tick=%d fight=%s defenders=%s hold=%s ours=%s" % [s.tick, not r.is_empty(), r.get("men", 0), r.get("hold", 0), at])
+
 func _load(s, what: String):
 	var q = Sim.new()
 	var err: String = SaveSystem.from_json(SaveSystem.to_json(s, 1), q)
@@ -149,6 +158,8 @@ func _initialize() -> void:
 			names.append(mark)
 			copies.append(_load(s, mark))
 			print("TOWN tick=%d men=%s bags=%s" % [s.tick, r.get("men", -1), s.town_fight.bags.size()])
+		if s.tick > t1 and s.tick % 1500 == 0:
+			_say(s, r)
 		if s.tick % EVERY == 0:
 			var hv: int = s.state_hash()
 			digest.append(hv)
