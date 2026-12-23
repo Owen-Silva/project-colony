@@ -555,7 +555,7 @@ func _build_bundle() -> String:
 ## the host after it arrives), also bounded by WS_BUFFER. Snapshots are cut into Session.CHUNK parts; bundles are not.
 ## tests/test_letters_net.gd measures these numbers.
 
-signal letter_dropped(pid: int, why: String)   # host: a letter was dropped: "slow" (rate limit) or "route" (land_ok); a deal: also "banned"
+signal letter_dropped(pid: int, why: String)   # host: a letter was dropped: "slow" (rate limit) or "route" (land_ok); a deal: also "banned", "asleep"
 
 const Letters = preload("res://sim/letters.gd")
 const LETTER_BURST := 3                  # letters a colony may send at once...
@@ -587,6 +587,9 @@ func _gate(t: String, pid: int, cmd: Dictionary, u: int) -> Dictionary:
 		on = uni.bodies.get(body)
 		cmd = cmd.duplicate()
 		cmd.erase("body")
+	if t == "deal" and body != 0 and on == null and cmd.get("op") is String and cmd.op in ["counter", "accept"]:
+		letter_dropped.emit(pid, "asleep")   # (nobody can look up here whose deal it is, so a ban could not stop it)
+		return {}
 	var ok := {}
 	match t:
 		"deal": ok = deal_gate(pid, cmd, u, on)

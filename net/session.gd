@@ -1908,6 +1908,8 @@ func _poll_client() -> void:
 					_sys_add("route", T_ROUTE)
 				elif why_no == "banned":   # civs-b1
 					_sys_add("route", T_DEAL_BANNED)
+				elif why_no == "asleep":
+					_sys_add("route", T_DEAL_ASLEEP)
 				elif why_no == "bad":   # rel-fix-net 2
 					_sys_add("bad", T_BAD_CMD)
 			"admin_result":
@@ -2149,6 +2151,7 @@ const T_SLOW := "Slow down: one letter every 10 seconds."   # == Lockstep.LETTER
 const T_ROUTE := "That road crosses water or a building."   # the host's land check dropped my letter
 const T_BAD_CMD := "The host could not read your order, so nothing happened."   # Lockstep._malformed dropped it
 const T_DEAL_BANNED := "That player is banned, so you can't make a deal with them."   # civs-b1
+const T_DEAL_ASLEEP := "That town is resting. Wake it before you answer the deal."
 const T_JOINED := "%s joined"
 const T_YOU_JOINED := "You joined"
 const T_LEFT := "%s left"
@@ -2207,7 +2210,7 @@ func _sys_who(pid: int, kind: String, why: String, name: String, color: int) -> 
 ## connection). "slow" notes are throttled (SLOW_NOTE_MS); "route" drops already spent a letter credit, so the rate
 ## limit bounds them.
 func _on_letter_dropped(pid: int, why: String) -> void:
-	if not (why in ["slow", "route", "banned", "bad"]) or pid < 0:
+	if not (why in ["slow", "route", "banned", "asleep", "bad"]) or pid < 0:
 		return
 	if why == "slow" or why == "bad":   # (each its own clock: a slow note never hides a bad one)
 		var now := _ms()
@@ -2221,7 +2224,7 @@ func _on_letter_dropped(pid: int, why: String) -> void:
 		elif why == "bad":
 			_sys_add("bad", T_BAD_CMD)
 		else:
-			_sys_add("route", T_DEAL_BANNED if why == "banned" else T_ROUTE)
+			_sys_add("route", T_DEAL_BANNED if why == "banned" else T_DEAL_ASLEEP if why == "asleep" else T_ROUTE)
 		return
 	for id in _peers:
 		if _peers[id].state == "active" and int(_peers[id].pid) == pid:

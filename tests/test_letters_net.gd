@@ -388,6 +388,13 @@ func test_letters_net_sys_lines_and_slow_note(t) -> void:
 	s.ls.letter_dropped.emit(0, "route")
 	t.check(s.sys_lines.size() == n0 + 1 and s.sys_lines[-1].kind == "route" and s.sys_lines[-1].text == Session.T_ROUTE
 		and int(s.sys_lines[-1].pid) == -1, "the host player's own route line: %s" % [s.sys_lines[-1]])
+	# A deal answered from a town that sleeps (rev-wire-2): the sender is told.
+	q1 = s._peers[1].q.size()
+	s.ls.letter_dropped.emit(1, "asleep")
+	t.check(s._peers[1].q.size() == q1 + 1 and JSON.parse_string(String(s._peers[1].q[-1])) == {"t": "letter_no", "why": "asleep"},
+		"Sam's PC gets letter_no asleep")
+	s.ls.letter_dropped.emit(0, "asleep")
+	t.check(s.sys_lines[-1].text == Session.T_DEAL_ASLEEP, "the host player's own line: %s" % [s.sys_lines[-1]])
 	for i in Session.SYS_KEEP + 10:
 		s._sys_add("slow", "n%d" % i)
 	t.check(s.sys_lines.size() == Session.SYS_KEEP and s.sys_lines[0].text == "n10" and s.sys_lines[-1].text == "n%d" % (Session.SYS_KEEP + 9),

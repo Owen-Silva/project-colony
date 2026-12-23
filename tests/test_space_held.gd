@@ -337,3 +337,24 @@ func test_held_pumped_fuel_comes_back(t) -> void:
 		t.check(not c.agents.any(func(a): return int(a.task.get("b", 0)) == int(b.id) or int(a.task.get("to", 0)) == int(b.id)), "the crew let go of it (%s)" % how)
 		var two := Z._reload(u)
 		t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "saved like that (%s) %s" % [how, two[0]])
+
+## A deal answered from a sleeping town: the host can't look up whose deal it is there, so a banned player's deal could be
+## taken. It is refused with a word; saying no stays free.
+func test_held_a_deal_is_not_taken_asleep(t) -> void:
+	var g := Z._away()
+	var u = g[0]
+	var to: int = g[1]
+	t.check(_until(u, to, false), "it sleeps: '%s'" % _why(u, to))
+	var ls = F.ShipTest.Lockstep.new()
+	ls.uni = u
+	ls.sim = u.home
+	ls.deal_bar = func(_p): return true
+	var dropped: Array = []
+	ls.letter_dropped.connect(func(p, w): dropped.append([p, w]))
+	var yes := Commands.deal_accept(5, 1)
+	yes["body"] = to
+	t.check(ls._gate("deal", 0, yes, 100).is_empty() and dropped == [[0, "asleep"]], "not taken, and he is told: %s" % [dropped])
+	var no := Commands.deal_decline(5, 1)
+	no["body"] = to
+	var ok: Dictionary = ls._gate("deal", 0, no, 100)
+	t.check(ok.get("op") == "decline" and int(ok.get("body", -1)) == to and dropped.size() == 1, "a no goes through: %s" % [ok])
