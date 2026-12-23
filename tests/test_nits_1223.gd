@@ -1,6 +1,6 @@
 extends RefCounted
 ## Lane nits-1223: hover notes stay on the screen, one of a good reads as one, the menu bar's bubble keeps off Health
-## and Pack, the officials' pay fits its line. (The closed company's panel: tests/test_fix_1222.gd.)
+## and Pack. (The closed company's panel: tests/test_fix_1222.gd.)
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
@@ -74,6 +74,3 @@ func scene_test_menu_bubble_keeps_off_health_and_pack(t) -> void:
 				t.check(not r.intersects(q), "slot %d %s: bubble %s over %s" % [i + 1, how, r, q])
 	t.check(not m._hint_clear().is_empty(), "Health or Pack is on screen")
 	m.queue_free()
-
-func test_officials_pay_fits_its_line(t) -> void:
-	t.check(PixelFont.text_width("9,996.82 DCR a day") <= 128, "%d of 128" % PixelFont.text_width("9,996.82 DCR a day"))

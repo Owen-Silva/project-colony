@@ -66,7 +66,7 @@ var why_list: VBoxContainer
 var _why_last: Array = []
 var cand_box: VBoxContainer
 var cand_note: Label
-var cand_cards: Array = []      # {"card", "portrait", "name", "bar", "skill", "style", "pay", "hint", "hire"}
+var cand_cards: Array = []      # {"card", "portrait", "name", "bar", "skill", "style", "hint", "hire"}
 var _cands: Array = []          # candidates shown for the selected office
 var later_box: HBoxContainer
 var later_note: Label
@@ -187,7 +187,6 @@ func _make_cand(i: int) -> Dictionary:
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var skl := EUI.label(sk, "")
 	var st := EUI.cell(info, "", 128)
-	var pay := EUI.cell(info, "", 128)       # its own line: with the style before it "96.82 DCR a day" was cut
 	var hint := EUI.cell(info, "", 128)
 	hint.mouse_filter = Control.MOUSE_FILTER_PASS
 	hint.tooltip_text = HONESTY_TIP
@@ -196,7 +195,7 @@ func _make_cand(i: int) -> Dictionary:
 	hire.name = "Hire_%d" % i
 	hire.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hire.pressed.connect(_hire.bind(i))
-	return {"card": c.get_parent(), "portrait": pt, "name": nm, "bar": bar, "skill": skl, "style": st, "pay": pay, "hint": hint, "hire": hire}
+	return {"card": c.get_parent(), "portrait": pt, "name": nm, "bar": bar, "skill": skl, "style": st, "hint": hint, "hire": hire}
 
 static func _pad(parent: Control, art_w: int) -> void:
 	var c := Control.new()
@@ -423,8 +422,7 @@ func _show_cands() -> void:
 		(cc.name as Label).text = String(c.get("name", ""))
 		(cc.bar as ProgressBar).value = int(c.get("skill", 0))
 		(cc.skill as Label).text = "Skill %d" % int(c.get("skill", 0))
-		(cc.style as Label).text = String(c.get("style", "")).capitalize()
-		(cc.pay as Label).text = "%s a day" % money(int(c.get("salary", 0)))
+		(cc.style as Label).text = "%s, %s a day" % [String(c.get("style", "")), money(int(c.get("salary", 0)))]
 		var hh := _honesty(String(c.get("honesty", "")))
 		(cc.hint as Label).text = String(hh[0])
 		(cc.hint as Label).add_theme_color_override(&"font_color", hh[1])

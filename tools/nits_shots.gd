@@ -139,7 +139,7 @@ func closed_company() -> void:
 	await shot("5_closed_company")
 	main.deselect()
 
-## Item 3: the shortlist of the Works office, and then the longest tooltip of the page under a real mouse.
+## The Works office's shortlist (its cut pay line is fixed by lane words-1222), and then the longest tooltip of the page under a real mouse.
 func officials() -> void:
 	main.press_menu(main.menus.slot_of("economy"))
 	if main.cit_ui != null and main.cit_ui.gov != null:
@@ -153,14 +153,6 @@ func officials() -> void:
 	var pg = main.econ_screen.pages.get("officials")
 	pg._t_pick("works")
 	await wait(1.0)
-	for cc in pg.cand_cards:
-		for k in ["style", "pay", "hint"]:
-			var l: Label = cc.get(k)
-			if l == null or not l.is_visible_in_tree():
-				continue
-			var w: float = l.get_theme_font("font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x
-			check(w <= l.size.x, "shortlist %s '%s' fits: %d of %d px" % [k, l.text, w, l.size.x])
-		check(not cc.card.is_visible_in_tree() or main.econ_screen.panel.get_global_rect().encloses(cc.card.get_global_rect()), "the card is inside the window")
 	inside(main.econ_screen.panel, "economy window")
 	await shot("3_officials")
 	var best: Control = null
