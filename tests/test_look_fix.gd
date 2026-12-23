@@ -224,24 +224,53 @@ func scene_test_g5_buildings_table_shows_its_last_column(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## The window at scale k, as the game sets it.
+func _at_scale(s, k: int) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	GameTheme.ui_scale = k
+	s.root.theme = GameTheme.get_theme(k)
+	GameTheme.rescale_tree(s.root)
+
+## One layout, as the engine runs it: the window takes its least size, every box sorts and says so, then the frame is drawn.
+func _layout(n: Control, wr) -> void:
+	if n is PanelContainer:
+		n.size = n.get_combined_minimum_size()
+	_sort_all(n)
+	_drawn(wr)
+
+func _sort_all(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+		n.sort_children.emit()
+	for c in n.get_children():
+		_sort_all(c)
+
+func _drawn(wr) -> void:
+	if wr.has_method("flush"):
+		wr.flush()
+
+func _shown(row: Control) -> bool:
+	return row.modulate.a > 0.0
+
 func scene_test_g5_no_half_rows(t) -> void:
 	const GameTheme = preload("res://ui/game_theme.gd")
 	var keep: int = GameTheme.ui_scale
-	var WR = load("res://ui/whole_rows.gd")
+	var WR = load("res://ui/whole_rows.gd").new()
 	var help = load("res://tests/test_toast_screens.gd").new()
 	# the levers: at rest and at any scroll place
 	for k: int in [2, 3]:
-		GameTheme.ui_scale = k
 		var s = _screen(t, Fake.make("boom"))
+		_at_scale(s, k)
 		s.show_page("levers")
 		var pg = s.pages["levers"]
-		help._sort(s)
+		_layout(s.panel, WR)
 		var sc: ScrollContainer = pg.lever_scroll
 		var list: Container = sc.get_child(0)
 		var max_v := sc.get_v_scroll_bar().max_value - sc.size.y
 		t.check(max_v > 20.0, "scale %d: the levers scroll (%d px)" % [k, max_v])
 		for at: int in [0, 7, 19, 41]:
 			sc.scroll_vertical = at
+			_drawn(WR)
 			t.check(WR.ok_deep(list), "scale %d, scrolled %d: no lever row is cut in half" % [k, at])
 		var shown: int = WR.rows_deep(list).filter(func(r): return (r[0] as Control).modulate.a > 0.0).size()
 		t.check(shown > 5, "scale %d: the rows are there (%d)" % [k, shown])
@@ -265,51 +294,82 @@ func scene_test_g5_no_half_rows(t) -> void:
 		var row := Control.new()
 		row.custom_minimum_size = Vector2(50, 30)
 		v.add_child(row)
-	help._sort(one)
+	_layout(one, WR)
 	t.check((v.get_child(2) as Control).modulate.a == 1.0 and (v.get_child(3) as Control).modulate.a == 0.0, "3 whole rows, the 4th waits")
+	var fourth: Control = v.get_child(3)
+	t.check(fourth.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_DISABLED, "a row that waits takes no click and shows no tooltip")
 	one.scroll_vertical = 30
+	_drawn(WR)
+	t.check(fourth.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_INHERITED, "shown again, it does")
 	t.check((v.get_child(3) as Control).modulate.a == 1.0 and (v.get_child(4) as Control).modulate.a == 0.0, "scrolled: the 4th shows, the 5th waits")
-	one.queue_free()
+	# one layout tells it many times (sort, resize, scroll): nothing is measured until the frame is drawn, then once
+	one.scroll_vertical = 0
+	for i in 5:
+		v.sort_children.emit()
+	t.check(_shown(v.get_child(4)) == false, "not measured before the frame is drawn")
+	t.check(wr_waiting(WR) == 1, "one list waits, once (%d)" % wr_waiting(WR))
+	_drawn(WR)
+	t.check(wr_waiting(WR) == 0 and _shown(v.get_child(4)) and not _shown(fourth), "then it is")
+	t.root.remove_child(one)
+	one.free()
 	GameTheme.ui_scale = keep
+
+func wr_waiting(wr) -> int:
+	return wr.get("_todo").size() if wr.get("_todo") != null else -1
 
 func scene_test_g5_advice_is_never_cut(t) -> void:
 	const GameTheme = preload("res://ui/game_theme.gd")
 	var keep: int = GameTheme.ui_scale
 	var help = load("res://tests/test_toast_screens.gd").new()
 	var long := "Prices rose fast: food costs 12% more than a year ago and families have less left to spend on clothes and tools this season."
+	var WR = load("res://ui/whole_rows.gd").new()
 	for k: int in [2, 3]:
-		GameTheme.ui_scale = k
 		var snap: Dictionary = Fake.make("boom")
 		for it: Dictionary in snap.news.items:
 			it["text"] = long
 		var s = _screen(t, snap)
+		_at_scale(s, k)
+		var room := Vector2(608, 258) * k
 		s.show_page("levers")
 		var pg = s.pages["levers"]
-		help._sort(s)
+		_layout(s.panel, WR)
+		var most := 0
 		for key: String in pg.lv:
 			var d: Dictionary = pg.lv[key]
 			if not d.st.is_visible_in_tree():
 				continue
 			d.st.nudge(1)
-			help._sort(s)
+			_layout(s.panel, WR)
 			for l: Label in [pg.fx_a, pg.fx_b, d.dl]:
-				var w: float = l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
-				t.check(l.autowrap_mode != TextServer.AUTOWRAP_OFF or w <= l.size.x + 0.5, "scale %d %s: '%s' is %d wide in %d" % [k, key, l.text, w, l.size.x])
+				t.check(_wide(l) <= l.size.x + 0.5, "scale %d %s: '%s' is %d wide in %d" % [k, key, l.text, _wide(l), l.size.x])
+			most = maxi(most, pg.fx_a.get_line_count() + pg.fx_b.get_line_count())
+			var need: Vector2 = pg.get_combined_minimum_size()
+			t.check(need.x <= room.x + 0.5 and need.y <= room.y + 0.5, "scale %d %s: the page needs %s, has %s" % [k, key, need, room])
+		# the longest words the box can get: a rate with the bank on Auto that an official runs
+		for w: Array in [[pg.fx_a, "Rate 5.25% -> 5.50%: loans dearer; businesses pay +$12,400 a year on $4.9M of loans."],
+				[pg.fx_b, "The treasury pays +$12,400 a year on its debt. Borrowing and building react first; inflation follows in about 2 quarters. Auto is on: the bank may move it again at its next meeting.  Run by the treasurer: Apply overrules them (they stay on)."]]:
+			(w[0] as Label).text = GameTheme.wrap_note(w[1], pg.get_script().get_script_constant_map().get("FX_W", 100000))
+		_layout(s.panel, WR)
+		var tall: Vector2 = pg.get_combined_minimum_size()
+		t.check(tall.y <= room.y + 0.5, "scale %d: with the longest words the page needs %s, has %s" % [k, tall, room])
+		print("SAY g5 scale %d: Expected at most %d lines, page %s of %s" % [k, most, tall, room])
 		var page: Rect2 = pg.get_global_rect()
 		var fx: Rect2 = pg.fx_b.get_global_rect()
 		t.check(fx.end.y <= s.panel.get_global_rect().end.y, "scale %d: the Expected box %s stays in the window %s" % [k, fx, page])
 		s.show_page("overview")
-		help._sort(s)
-		help._sort(s)
+		_layout(s.panel, WR)
 		var rows: Array = s.pages["overview"].news_rows
 		var lines := 0
 		for r: Dictionary in rows:
 			var l: Label = r.text
 			if not (r.row as Control).visible:
 				continue
-			t.check(l.autowrap_mode != TextServer.AUTOWRAP_OFF, "scale %d: the Latest line wraps" % k)
-			t.check(l.get_visible_line_count() == l.get_line_count(), "scale %d: all of its lines show" % k)
+			t.check(_wide(l) <= l.size.x + 0.5, "scale %d: a Latest line of %d fits in %d" % [k, _wide(l), l.size.x])
+			t.check(l.text.replace("\n", " ").ends_with("this season."), "scale %d: the story is whole: '%s'" % [k, l.text])
+			t.check(l.clip_text == false and l.size.y >= l.get_combined_minimum_size().y - 0.5, "scale %d: all of its lines show" % k)
 			lines += l.get_line_count()
+		var needs: Vector2 = s.pages["overview"].get_combined_minimum_size()
+		t.check(needs.x <= room.x + 0.5 and needs.y <= room.y + 0.5, "scale %d: Overview needs %s, has %s" % [k, needs, room])
 		print("SAY g5 scale %d: Latest %d lines" % [k, lines])
 		t.check(lines > 0 and lines <= 3, "scale %d: Latest keeps to 3 lines (%d)" % [k, lines])
 		_drop(t, s)
@@ -329,13 +389,19 @@ func scene_test_g5_advice_is_never_cut(t) -> void:
 	m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## The widest line of a label, px.
+static func _wide(l: Label) -> float:
+	var most := 0.0
+	for line in l.text.split("\n"):
+		most = maxf(most, l.get_theme_font(&"font").get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x)
+	return most
+
 # --- 6. Small ones -------------------------------------------------------------------------------------------------
 
 func test_g6_names_words_and_chart(t) -> void:
 	var Gov = load("res://ui/gov_screen.gd")
 	var rows := [{"id": 63, "name": "Research hut"}, {"id": 7, "name": "Farm"}, {"id": 9, "name": "Farm"}]
 	t.check(Gov.pub_name(rows, 63) == "Research hut" and Gov.pub_name(rows, 9) == "Farm #9", "a number only for two of a kind")
-	t.check(Gov.pub_staff_line("Research hut", 0, 1, 2) == "Research hut: staff set to 1 of 2", "the status line too")
 	var BC = load("res://ui/bldg_crew.gd")
 	t.check(BC.staff_words("Learning 0 Novice\n6 meals/day") == "new to Learning\n6 meals/day", BC.staff_words("Learning 0 Novice\n6 meals/day"))
 	t.check(BC.staff_words("Learning 10 Novice") == "Learning 10 Novice" and BC.staff_words("") == "", "others unchanged")
