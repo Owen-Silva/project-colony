@@ -156,9 +156,9 @@ static func catalog_all() -> Array:
 		"desc": "Paved tiles: everyone walks faster on them. 1 stone a tile (cut stone when out), refunded when removed."})
 	return out
 
-## The tech node `id` still needs ("" = unlocked, or not a stage 3 item).
+## The tech node `id` still needs in MY colony ("" = unlocked, or not a stage 3 item).
 static func unlock_node(sim, id: String) -> String:
-	var tech = sim.colony.tech if sim != null and sim.colony != null else null
+	var tech = _tech_of(sim)   # MY colony's research: sim.colony is always player 0's
 	if id == ROAD:
 		return "" if tech != null and tech.rule_unlocked("roads") else _rule_node("roads")
 	if not Defs.is_s3_kind(id) and not Defs.is_modern_kind(id) and not Defs.BUILDINGS_ARMY.has(id) \
