@@ -371,14 +371,21 @@ func test_diplo_war_tables_shield_ends(t) -> void:
 	for i in 3:
 		var d := _signed(s, cid, [{"k": "ally"}], 0)
 		_do(s, 0, Commands.diplo_break(s.tick, int(d.id)))
-	_run(s, int(s.diplo.rows[cid * 8][Diplo.WARN]) + DAY - 1)
+	_run(s, s.tick + DAY)                # (the warning comes with the civ's next day, the war a day after it)
+	var warn := int(s.diplo.rows[cid * 8][Diplo.WARN])
+	t.check(warn > 0 and s.diplo.wars == 0, "warned at %d" % warn)
+	_run(s, warn + DAY - 1)
 	for i in 3:
 		_step_and_join(t, s)
-	t.check(s.diplo.war(0, f) and s.raids.colony_shielded(0, s.tick) and s.army.HOS[f] == 0, "war, but the shield holds")
+	t.check(s.diplo.war(0, f), "war (tick %d, warned at %d)" % [s.tick, warn])
+	t.check(s.raids.colony_shielded(0, s.tick), "still shielded at %d" % s.tick)
+	t.check(s.army.HOS[f] == 0, "the army is out of it")
+	t.check(s.tick <= Raids.PROTECTION_TICKS - 3, "some of the shield is left at %d" % s.tick)
 	_run(s, Raids.PROTECTION_TICKS - 3)
 	for i in 6:
 		_step_and_join(t, s)
 		t.check(s.army.HOS[f] == int(s.tick >= Raids.PROTECTION_TICKS), "tick %d: in the war is %d" % [s.tick, s.army.HOS[f]])
+	t.check(s.diplo.war(0, f), "the same war, nobody declared it again")
 
 static func _step_and_join(t, s) -> void:
 	s.step()
