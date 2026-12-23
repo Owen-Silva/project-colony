@@ -21,7 +21,9 @@ const Ships = preload("res://sim/space/ship.gd")
 const LoadScreen = preload("res://ui/load_screen.gd")
 
 const WHY_RED := Color(0.62, 0.12, 0.08)
-const WIDE := 274                    # art px: fits a screen 320 wide
+const INNER := 278                   # art px inside a box: with its frames the panel is 312, the narrowest screen is 320
+const WIDE := 292                    # the same inside the panel
+const SMALL_PAD := 3                 # beside the words of a small button (GameButton has 8)
 const FIT_MARGIN := 4
 const MIN_LIST := 36
 const FIRST := 50                    # what a good starts with on the list
@@ -66,13 +68,16 @@ var _uni = null
 var _me := 0
 var _open := false
 var _fit_key := ""
+var _small: Array = []               # the buttons of the list's rows
 
 func _init() -> void:
 	layer = 8
 	name = "RouteScreen"
 	root = Control.new()
 	root.name = "RouteRoot"
-	GT.apply(root).rescaled.connect(func(_s): _fit())
+	GT.apply(root).rescaled.connect(func(_s):
+		_small_look()
+		_fit())
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(root)
@@ -97,6 +102,7 @@ func _init() -> void:
 	col.add_child(top)
 	title = _label(top, "Cargo route", "RouteTitle", 2)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_trim(title)
 	_label(top, "Esc to close", "RouteEsc").modulate = Color(1, 1, 1, 0.7)
 	state_lbl = _label(col, "", "RouteState")
 	state_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -146,6 +152,7 @@ func _trip(v: VBoxContainer) -> void:
 	to_btn = _button(g, "", "RouteTo")
 	to_btn.pressed.connect(_next_pad.bind("b"))
 	for b: Button in [from_btn, to_btn]:
+		_trim(b)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_head(g, "Leaves")
 	var h := HBoxContainer.new()
@@ -166,6 +173,7 @@ func _goods(v: VBoxContainer) -> void:
 	for i in 2:
 		var b := _button(h, "", ["RouteOut", "RouteBack"][i])
 		b.toggle_mode = true
+		_trim(b)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func():
 			side = i
@@ -178,21 +186,24 @@ func _goods(v: VBoxContainer) -> void:
 	head = HBoxContainer.new()
 	GT.set_sep(head, 2)
 	v.add_child(head)
-	for e in [["", 66], ["Carry", 104], ["Keep in town", 72]]:
+	for e in [["", 0], ["Carry", 104], ["Keep in town", 63], ["", 20]]:   # over the columns of _row()
 		var l := _label(head, e[0], "RouteHead" + String(e[0]).replace(" ", ""))
 		GT.set_min(l, Vector2(e[1], 0))
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.modulate = Color(1, 1, 1, 0.75)
+	(head.get_child(0) as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	empty_lbl = _label(v, "", "RouteEmpty")
 	scroll = ScrollContainer.new()
 	scroll.name = "RouteScroll"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	GT.set_min(scroll, Vector2(WIDE - 8, 0))
+	GT.set_min(scroll, Vector2(INNER, 0))
 	v.add_child(scroll)
 	var both := VBoxContainer.new()
 	GT.set_sep(both, 0)
 	var beside := HBoxContainer.new()    # the scroll bar stands beside the last buttons, not on them
 	GT.set_sep(beside, 0)
+	beside.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	both.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	beside.add_child(both)
 	var bar_room := Control.new()
 	GT.set_min(bar_room, Vector2(Inventory.SCROLLBAR_W + 1, 0))
@@ -226,6 +237,8 @@ func _row(i: int) -> void:
 	var w := {"icon": _icon(list), "btns": []}
 	w["name"] = _label(list, "", "RouteName_%d" % i)
 	GT.set_min(w.name, Vector2(50, 0))
+	w.name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_trim(w.name)
 	for s: int in STEPS:
 		if s == 1:
 			w["n"] = _number("RouteTake_%d" % i, 20)
@@ -233,6 +246,7 @@ func _row(i: int) -> void:
 		GT.set_min(b, Vector2(19 if absi(s) == 10 else 14, 15))
 		b.pressed.connect(_amount.bind(i, s))
 		w.btns.append(b)
+		_small.append(b)
 	var h := HBoxContainer.new()
 	GT.set_sep(h, 2)
 	list.add_child(h)
@@ -243,10 +257,12 @@ func _row(i: int) -> void:
 	w.more.pressed.connect(_keep.bind(i, KEEP_STEP))
 	for b: Button in [w.less, w.more]:
 		GT.set_min(b, Vector2(14, 15))
+		_small.append(b)
 	var x := _button(list, "x", "RouteOff_%d" % i)
 	x.tooltip_text = "Take it off the list."
 	GT.set_min(x, Vector2(14, 15))
 	x.pressed.connect(_drop.bind(i))
+	_small.append(x)
 	w["cells"] = list.get_children().slice(first)
 	rows.append(w)
 
@@ -288,6 +304,35 @@ func _button(parent: Control, text: String, nm: String) -> Button:
 	GT.set_font(b, 1)
 	parent.add_child(b)
 	return b
+
+## Words that can be long (names of ships and planets) end in "..." and never make the panel wider; _name_tip() has them whole.
+static func _trim(c: Control) -> void:
+	c.clip_text = true
+	c.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	if c is Label:
+		c.mouse_filter = Control.MOUSE_FILTER_PASS
+
+static func trimmed(c: Control) -> bool:
+	var font := c.get_theme_font(&"font")
+	var wide := font.get_string_size(c.text, HORIZONTAL_ALIGNMENT_LEFT, -1, c.get_theme_font_size(&"font_size")).x
+	return wide > c.size.x - c.get_theme_stylebox(&"normal").get_minimum_size().x + 0.5
+
+## The hover text of trimmed words: all of them, then `why` the button is off.
+static func _name_tip(c: Control, why := "") -> void:
+	var tip := why
+	if trimmed(c):
+		tip = c.text if why == "" else c.text + "\n" + why
+	if c.tooltip_text != tip:
+		c.tooltip_text = tip
+
+## The rows' buttons in the theme's look with less room beside the words, at every scale.
+func _small_look() -> void:
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		var sb: StyleBox = root.theme.get_stylebox(st, &"GameButton").duplicate()
+		sb.content_margin_left = GT.px(SMALL_PAD)
+		sb.content_margin_right = GT.px(SMALL_PAD)
+		for b: Button in _small:
+			b.add_theme_stylebox_override(st, sb)
 
 static func _good(r: int) -> String:
 	return String(Defs.RES_NAMES[r]).capitalize()
@@ -456,22 +501,24 @@ func refresh(uni) -> void:
 	var on: bool = int(has.get("on", 0)) == 1
 	var there: String = uni.body_name(uni.target()) if uni.target() >= 0 else "?"
 	_text(title, "Cargo route" if ship <= 0 else "Cargo route: %s" % Routes.ship_name(row()))
+	_name_tip(title)
 	var st: Array = Routes.state(uni, row()) if not has.is_empty() else ["No route yet.", Routes.CALM, []]
 	_text(state_lbl, String(st[0]))
 	state_lbl.add_theme_color_override("font_color", WHY_RED if st[1] == Routes.STUCK else Inventory.HEADING)
 	var home := _home_pads()
 	_text(from_btn, "%s: %s" % [uni.body_name(uni.HOME), pad_name(home, int(plan.a))])
 	var here := _stands_on()
-	_off(from_btn, E_STANDS if here > 0 and here == int(plan.a) else E_ONE_PAD if home.size() < 2 and home.has(int(plan.a)) else "")
+	_off_named(from_btn, E_STANDS if here > 0 and here == int(plan.a) else E_ONE_PAD if home.size() < 2 and home.has(int(plan.a)) else "")
 	var away := _away_pads()
 	_text(to_btn, "%s: %s" % [there, ANY if int(plan.b) == 0 else pad_name(away.slice(1), int(plan.b)) if uni.bodies.has(uni.target()) else "Your launch pad"])
-	_off(to_btn, "" if away.size() > 1 or int(plan.b) != 0 else "You have no launch pad there.")
+	_off_named(to_btn, "" if away.size() > 1 or int(plan.b) != 0 else "You have no launch pad there.")
 	_text(days_lbl, days_line(int(plan.days)))
 	_off(days_less, "" if int(plan.days) > 0 else "It leaves as soon as it can.")
 	_off(days_more, "" if int(plan.days) < Routes.DAYS_MAX else "That is the longest wait.")
 	_text(tabs[0], "Take to %s" % there)
 	_text(tabs[1], "Bring home")
 	for i in 2:
+		_name_tip(tabs[i])
 		if tabs[i].button_pressed != (side == i):
 			tabs[i].set_pressed_no_signal(side == i)
 	_list()
@@ -506,6 +553,7 @@ func _list() -> void:
 			w.icon.set_meta("good", int(e[0]))
 			w.icon.texture = Inventory.good_icon(int(e[0]))
 		_text(w.name, _good(int(e[0])))
+		_name_tip(w.name)
 		_text(w.n, str(int(e[1])))
 		_text(w.keep, str(int(e[2])))
 		for k in STEPS.size():
@@ -557,6 +605,11 @@ static func _off(b: Button, why: String) -> void:
 	if b.tooltip_text != why:
 		b.tooltip_text = why
 
+static func _off_named(b: Button, why: String) -> void:
+	if b.disabled != (why != ""):
+		b.disabled = why != ""
+	_name_tip(b, why)
+
 ## The whole list when it fits above the menu bar, else what is left of the screen, and it scrolls.
 func _fit() -> void:
 	if not root.is_inside_tree() or not _open:
@@ -572,5 +625,5 @@ func _fit() -> void:
 	var reserve := GameMenuBar.reserve_px(vp)
 	root.offset_bottom = -reserve
 	var h := floorf(clampf(vp.y - reserve - 2.0 * FIT_MARGIN * k - other, minf(want, MIN_LIST * k), want))
-	scroll.custom_minimum_size = Vector2((WIDE - 8) * k, h)
+	scroll.custom_minimum_size = Vector2(INNER * k, h)
 	scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
