@@ -359,3 +359,79 @@ func scene_test_working_rules_stand_above_the_locked_line(t) -> void:
 		t.check(ap.rows[rule].get_index() < ap.lock_summary.get_index(), "%s stands above the Locked line" % rule)
 	t.check(ap.lock_summary.get_index() == ap.get_child_count() - 1, "the Locked line comes last")
 	ap.queue_free()
+
+# --- Goal cards fold by themselves after day 2, once per world ---
+
+class FirstCards extends "res://ui/goal_cards.gd":
+	func _first_rows(_c) -> Array:
+		return [["Set a tax rate: Government (G), Taxes & levers", false], ["Hire a works crew: Government (G), Works crew", false]]
+
+func _fold_main(t, vp: Vector2i, world: String):
+	var m = _main_at(t, vp)
+	var p = load("res://ui/ui_prefs.gd").new()
+	p.path = t.tmp_dir + "playfix_1222_prefs.cfg"
+	p.load_cfg()
+	m.prefs = p
+	m.world_id = world
+	m.hud_survival.close_help()
+	return m
+
+static func _again(g) -> void:
+	for i in 2:
+		g.refresh()
+		_sort(g.root)
+
+func scene_test_goal_cards_fold_after_day_two(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var w := "fold_%d" % vp.x
+		var m = _fold_main(t, vp, w)
+		var g = _goals(m)
+		for day in [1, 2]:
+			m.sim.day = day
+			_again(g)
+			t.check(g.shown == "strip", "%s day %d: the cards show (%s)" % [vp, day, g.shown])
+		m.sim.day = 3
+		_again(g)
+		t.check(g.shown == "wait" and g.wait_btn.is_visible_in_tree() and not g.col.visible, "%s day 3: folded to the Goals button (%s)" % [vp, g.shown])
+		m.sim.day = 5
+		_again(g)
+		t.check(g.shown == "wait", "%s day 5: still folded (%s)" % [vp, g.shown])
+		g.wait_btn.pressed.emit()
+		_again(g)
+		t.check(g.shown == "strip" and g.offered.size() == 3, "%s: pressing Goals opens the cards (%s)" % [vp, g.shown])
+		m.sim.day = 9
+		_again(g)
+		t.check(g.shown == "strip", "%s: opened once, they never fold by themselves again (%s)" % [vp, g.shown])
+		_drop(m, keep)
+		m = _fold_main(t, vp, w)
+		g = _goals(m)
+		m.sim.day = 9
+		_again(g)
+		t.check(g.shown == "strip", "%s: also after the world is loaded again (%s)" % [vp, g.shown])
+		m.world_id = w + "_other"
+		_again(g)
+		t.check(g.shown == "wait", "%s: another world folds its own cards (%s)" % [vp, g.shown])
+		_drop(m, keep)
+
+## With "Your first steps" up, that card stays and the Goals button stands under it.
+func scene_test_folded_goals_under_the_first_steps(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _fold_main(t, vp, "first_%d" % vp.x)
+		var g := FirstCards.new()
+		g.main = m
+		g.auto_refresh = false
+		m.add_child(g)
+		for sc in g.root.find_children("ThemeScaler", "", true, false):
+			sc._check()
+		m.sim.day = 3
+		_again(g)
+		var b = g.col.find_child("GoalsUnder", true, false)
+		t.check(g.shown == "first" and b != null and b.is_visible_in_tree(), "%s: first steps with the Goals button (%s)" % [vp, g.shown])
+		if b != null:
+			t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(b.get_global_rect()), "%s: the button is on screen: %s" % [vp, b.get_global_rect()])
+			b.pressed.emit()
+			var opened: String = g.shown
+			t.check(opened in ["strip", "panel"] and g.offered.size() == 3, "%s: pressing it shows the cards (%s)" % [vp, opened])
+		_drop(m, keep)
