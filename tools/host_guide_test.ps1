@@ -38,8 +38,11 @@ function Friend([string]$src, [int]$who, [string]$code, [string[]]$more = @()) {
     $a = @('--headless', '--path', $src, '-s', 'tools/server_join_check.gd', '--', '--join', '--port=41730', '--timeout=90', "--name=Friend$who") + $more
     if ($who) { $a += "--profile=$who" }
     if ($code) { $a += "--code=$code" }
-    $was = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $t = (& $Godot @a 2>&1 | Out-String); $ErrorActionPreference = $was
+    $script:n++; $o = Join-Path $Out ("friend{0}.txt" -f $script:n)
+    $p = Start-Process $Godot -ArgumentList $a -PassThru -WindowStyle Hidden -RedirectStandardOutput $o -RedirectStandardError "$o.err"
+    [void]$p.Handle
+    if (-not $p.WaitForExit(150000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; return 'CHECK BAD still running after 150 s' }
+    $t = [string](Get-Content $o -Raw)
     return (($t -split "`r?`n" | Where-Object { $_ -match '^CHECK' }) -join "`n")
 }
 function PidOf([string]$t) { if ($t -match 'CHECK IN pid=(\d+)') { return [int]$Matches[1] } return -1 }
@@ -79,6 +82,7 @@ $w = Open-Cmd 'Start Server.cmd' @(('"{0}"' -f $Exe), '1', '')
 $up = Wait-Screen $w 'The server is up\. Invite code: \S+' 180
 Step "$Tag Start Server: asks, starts, shows the code" $up (Screen $w)
 if (-not $up) { Get-ChildItem (Join-Path $Kit 'logs') | ForEach-Object { Note "$($_.Name): $((Get-Content $_.FullName -Tail 3) -join ' / ')" } }
+if (-not $up) { Stop-Any; Write-Host 'HOST GUIDE BAD the server never came up, nothing more to try'; exit 1 }
 Step "$Tag Status: RUNNING and the code" (($s = Click 'Status.cmd') -match 'RUNNING since' -and $s -match 'Invite code: \S+') $s
 $r = Friend $OldRepo 1 (Code $Id); $ana = PidOf $r; Step "$Tag a friend joins with the code" ($ana -gt 0) $r
 $r = Friend $OldRepo 2 (Code $Id); $ben = PidOf $r; Step "$Tag a second friend too" ($ben -gt 0 -and $ben -ne $ana) $r
