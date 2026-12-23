@@ -66,11 +66,14 @@ func _one(sd: int) -> void:
 				continue
 			cnt.looked += 1
 			_time(s, by, Vector2i(x, y))
+			_beside(s, Vector2i(x, y))
 			var sd16 := _sides(s, Vector2i(x, y))
 			cnt.with_a_way += int(sd16.has("ok"))
 			for k: String in sd16:
 				why[k] = int(why.get(k, 0)) + 1
 	print("SEA PROBE   ms a call: %d calls, worst %.1f %s, over 15 ms: %d, no beach this side at all worst %.1f" % [_calls, _worst / 1000.0, _at, _over, _none / 1000.0])
+	print("SEA PROBE   sides with a beach %d, no way from its first water tile %d, a way from another one %d; worst ms of the others %.1f, of beach and first %.1f" % [
+		_bs[0], _bs[1], _bs[2], _bs[3] / 1000.0, _bs[4] / 1000.0])
 	print("SEA PROBE   grid %s, sides of every 40th: %s" % [cnt, why])
 
 var _calls := 0
@@ -100,6 +103,32 @@ func _time(s, by: Array, h: Vector2i) -> void:
 		if b.x != -2:
 			break
 	l.rows.clear()
+
+var _bs := [0, 0, 0, 0, 0]
+
+## Would another water tile beside the same beach tile have a way in where the first has none, and what does that cost?
+func _beside(s, h: Vector2i) -> void:
+	var l := Landing.new()
+	for d in Landing.DIRS:
+		var t0 := Time.get_ticks_usec()
+		var b: Array = l._beach(s, h, d)
+		if b.is_empty():
+			continue
+		_bs[0] += 1
+		var ok: bool = l._route(s, _q(), b, d)
+		var t1 := Time.get_ticks_usec()
+		_bs[4] = maxi(_bs[4], t1 - t0)
+		if ok:
+			continue
+		_bs[1] += 1
+		for n in [[1, 0], [-1, 0], [0, 1], [0, -1]]:
+			var wx := posmod(int(b[0]) + int(n[0]), Defs.WORLD_W)
+			var wy: int = int(b[1]) + int(n[1])
+			if (wx != int(b[2]) or wy != int(b[3])) and s.world.gen.is_ocean(wx, wy) and Landing.open_water(s, wx, wy) \
+					and l._route(s, _q(), [b[0], b[1], wx, wy], d):
+				_bs[2] += 1
+				break
+		_bs[3] = maxi(_bs[3], Time.get_ticks_usec() - t1)
 
 ## What each side of a town gives: none / nosea (no open sea beyond) / plan<code> / back / ok.
 func _sides(s, h: Vector2i) -> Array:
