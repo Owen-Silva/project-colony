@@ -251,67 +251,139 @@ static func make_shadow(b: String) -> Dictionary:
 	if tiles(b) == Vector2i.ZERO:
 		return {}
 	var o := origin(b)
+	var x := float(o.x)
+	var f := float(o.y)
+	var tall: int = o.y if tiles(b).x < 5 else 200
+	var sh := Px.img(int(PIECES[b][2].x) * 2 + tall * 3 / 10 + 12, o.y + tall / 10 + 12)
 	match b:
 		"pad.b1", "pad.b2", "pad.b3", "pad":
-			var sh := Px.img(PAD_SIZE.x + 40, PAD_SIZE.y + 14)
-			_sweep(sh, 14, 170, 290, 130, 10 if b == "pad.b1" else 26, false)
-			if b == "pad" or b == "pad.b3":
-				_sweep(sh, 140, 166, 196, 12, 52, false)
-			return {"im": sh, "o": o}
+			for z in range(0, 8 if b == "pad.b1" else 22):
+				_sh_slab(sh, Rect2i(12, 134, 160, 156), 22, z)
+			if b != "pad.b1":
+				_pad_falls(sh, b == "pad")
 		"rocket", "rocket.down":
-			return _cast(image(b) if _images.has(b) else make(b), o, 9)
+			for q: Array in [[-54, -2, 8], [54, -2, 8], [0, 0, 7]]:       # three shoes, then the fins up to the hull
+				_sh_disc(sh, x + q[0], f + q[1] - 1.0, q[2], 3.0, 0)
+				_sh_rod(sh, Vector2(x + q[0], f + q[1] - 2.0), 0, Vector2(x + q[0] * 0.7, f - 4.0), 22, 5)
+			_sh_solid(sh, make("rocket"), o, 22, 0.34, 9.0, 6)
 		"lander", "lander.open", "lander.unload":
-			return _cast(make("lander"), o, 20)
+			for q: Array in [[-34, -2, 8], [34, -2, 8], [-28, -14, 5], [28, -14, 5]]:
+				_sh_disc(sh, x + q[0], f + q[1], q[2], 3.5 if q[2] == 8 else 2.5, 0)
+				_sh_rod(sh, Vector2(x + q[0], f + q[1]), 0, Vector2(x + q[0] * 0.7, f - 10.0), 36, 4)
+			for z in range(18, 62):
+				_sh_disc(sh, x, f - 10.0, 27.0, 11.0, z)
+			for z in range(62, 88):
+				var t := (z - 62) / 26.0
+				_sh_disc(sh, x, f - 10.0, 22.0 * sqrt(1.0 - t * t) + 1.0, 9.0 * sqrt(1.0 - t * t) + 1.0, z)
 		"kit":
-			return _cast(make(b), o, 14)
+			_sh_box(sh, 6, 70, o.y + 1, 26, 0, 46)
 		"landpad":
-			var lp := Px.img(140, 116)
-			_sweep(lp, 9, 103, 100, 78, 14, false)
-			return {"im": lp, "o": o}
-	return _cast(make(b + "0" if int(PIECES[b][1]) > 0 else b), o, 30 if tiles(b).x == 3 else 24)
+			for z in 8:
+				_sh_slab(sh, Rect2i(9, 22, 94, 78), 14, z)
+		"home.a":
+			_sh_box(sh, 14, 76, o.y + 1, 44, 0, 44)
+			_sh_box(sh, 22, 68, o.y - 6, 30, 44, 60)
+			_sh_disc(sh, 14.0, f - 14.0, 8.0, 5.0, 0)
+			_sh_box(sh, 45, 71, o.y + 2, 10, 0, 30)
+		"home.b":
+			_sh_dome(sh, x, f + 1.0, 33.0, 16.0, 14, 62)
+			_sh_box(sh, 29, 55, o.y + 2, 10, 0, 28)
+		"greenhouse":
+			_sh_dome(sh, x, f + 1.0, 49.0, 24.0, 14, 84)
+			_sh_box(sh, 43, 69, o.y + 2, 10, 0, 28)
+		"drill.ice", "drill.ore":
+			_sh_disc(sh, 60.0, f - 20.0, 35.0, 16.0, 0)
+			_sh_disc(sh, 60.0, f - 20.0, 35.0, 16.0, 3)
+			for q: Array in [[-32, -11], [32, -11], [-20, -32], [20, -32]]:
+				_sh_rod(sh, Vector2(60.0 + q[0], f + q[1]), 0, Vector2(60.0, f - 20.0), 114, 4)
+			for z in range(66, 90):
+				_sh_disc(sh, 60.0, f - 20.0, 11.0, 5.0, z)
+			_sh_box(sh, 2, 38, o.y + 1, 22, 0, 34)
+			for z in 18:
+				_sh_disc(sh, 93.0, f - 6.0, 18.0 - z * 0.8, 7.0 - z * 0.3, z)
+		"store":
+			var u := image(b).get_used_rect() if _images.has(b) else make(b).get_used_rect()
+			_sh_box(sh, u.position.x + 6, u.end.x - 2, o.y + 1, 40, 0, 40)
+			_sh_box(sh, u.position.x + 16, u.end.x - 14, o.y - 4, 34, 40, 62)
+	return {"im": sh, "o": o}
 
 # --- Shadows ---------------------------------------------------------------------------------------------
+# Light from the top left: a thing z px over the ground throws its shadow z * 0.3 to the right and z * 0.1 down,
+# the same slope as the levels' shadows. fill_rect sets the tone, so parts that overlap never get darker.
 
-## The ground strip x0..x1 (`depth` rows up from `foot`) swept to the lower right by an object h px tall.
-## `onto` = darken what is already painted (a shadow falling on the pad); else fill an empty shadow picture.
-static func _sweep(im: Image, x0: int, x1: int, foot: int, depth: int, h: int, onto: bool) -> void:
-	var dx := mini(h * 3 / 10, 110)
-	var dy := maxi(dx / 3, 1)
-	var c := P.SHADOW
-	for y in range(maxi(foot - depth, 0), mini(foot + dy + 1, im.get_height())):
-		var a := clampf(float(y - foot) / float(dy), 0.0, 1.0)
-		var b := clampf(float(y - foot + depth) / float(dy), 0.0, 1.0)
-		var xa := maxi(x0 + roundi(a * dx), 0)
-		var xb := mini(x1 + roundi(b * dx), im.get_width())
-		if not onto:
-			if xb > xa:
-				im.fill_rect(Rect2i(xa, y, xb - xa, 1), Color(c.r, c.g, c.b, c.a * 0.85))
-			continue
-		for x in range(xa, xb):
-			var q := im.get_pixel(x, y)
-			if q.a > 0.5:
-				im.set_pixel(x, y, Color(lerpf(q.r, c.r, c.a), lerpf(q.g, c.g, c.a), lerpf(q.b, c.b, c.a), 1.0))
+static func _sh_c() -> Color:
+	return Color(P.SHADOW.r, P.SHADOW.g, P.SHADOW.b, P.SHADOW.a * 0.85)
 
-## The picture's own outline laid on the ground: each row of the sprite is pushed right and down by its height.
-static func _cast(im: Image, o: Vector2i, depth: int) -> Dictionary:
+static func _sh_disc(sh: Image, x: float, y: float, rx: float, ry: float, z: float) -> void:
+	var c := _sh_c()
+	var cx := x + z * 0.3
+	var cy := y + z * 0.1
+	for yy in range(floori(cy - ry), ceili(cy + ry) + 1):
+		var e := (yy + 0.5 - cy) / ry
+		if absf(e) < 1.0:
+			var hw := rx * sqrt(1.0 - e * e)
+			sh.fill_rect(Rect2i(roundi(cx - hw), yy, maxi(roundi(hw * 2.0), 1), 1), c)
+
+static func _sh_box(sh: Image, x0: int, x1: int, foot: int, depth: int, z0: int, z1: int) -> void:
+	for z in range(z0, z1 + 1):
+		sh.fill_rect(Rect2i(x0 + roundi(z * 0.3), foot - depth + roundi(z * 0.1), x1 - x0, depth), _sh_c())
+
+static func _sh_slab(sh: Image, r: Rect2i, ch: int, z: int) -> void:
+	for y in range(r.position.y, r.end.y):
+		var d := maxi(ch - mini(y - r.position.y, r.end.y - 1 - y), 0)
+		sh.fill_rect(Rect2i(r.position.x + d + roundi(z * 0.3), y + roundi(z * 0.1), r.size.x - 2 * d, 1), _sh_c())
+
+## A post or leg from ground point a at height za to b at height zb.
+static func _sh_rod(sh: Image, a: Vector2, za: float, b: Vector2, zb: float, w: int) -> void:
+	var p := a + Vector2(za * 0.3, za * 0.1)
+	var q := b + Vector2(zb * 0.3, zb * 0.1)
+	var n := maxi(int(p.distance_to(q)), 1)
+	for k in n + 1:
+		var m := p.lerp(q, float(k) / n)
+		sh.fill_rect(Rect2i(roundi(m.x - w * 0.5), roundi(m.y - 1.0), w, 3), _sh_c())
+
+## A round house: a ring `wall` high, then a dome up to `h`, on a disc whose front edge is at `foot`.
+static func _sh_dome(sh: Image, x: float, foot: float, rx: float, ry: float, wall: int, h: int) -> void:
+	for z in h:
+		var t := maxf(0.0, float(z - wall) / float(h - wall))
+		var k := sqrt(maxf(0.0, 1.0 - t * t))
+		_sh_disc(sh, x, foot - ry, rx * k + 0.6, ry * k + 0.6, z)
+
+## Any round body, its width read off the picture row by row from height z0 up.
+static func _sh_solid(sh: Image, im: Image, o: Vector2i, z0: int, squash: float, cap: float, back: int) -> void:
 	var u := im.get_used_rect()
-	var h := maxi(o.y - u.position.y, 1)
-	var dx := mini(h * 3 / 10, 110)
-	var dy := maxi(dx / 3, 1)
-	var sh := Px.img(im.get_width() + dx + 4, o.y + dy + 8)
-	var c := Color(P.SHADOW.r, P.SHADOW.g, P.SHADOW.b, P.SHADOW.a * 0.85)
-	for y in range(u.position.y, o.y + 1):
+	for z in range(z0, o.y - u.position.y):
 		var x0 := u.position.x
 		var x1 := u.end.x - 1
-		while x0 < x1 and im.get_pixel(x0, y).a < 0.5:
+		while x0 < x1 and im.get_pixel(x0, o.y - z).a < 0.5:
 			x0 += 1
-		while x1 > x0 and im.get_pixel(x1, y).a < 0.5:
+		while x1 > x0 and im.get_pixel(x1, o.y - z).a < 0.5:
 			x1 -= 1
-		if x1 <= x0:
-			continue
-		var k := float(o.y - y) / float(h)
-		sh.fill_rect(Rect2i(x0 + roundi(k * dx), o.y - depth + roundi(k * dy), x1 - x0 + 1, depth + 4), c)
-	return {"im": sh, "o": o}
+		var hw := (x1 - x0 + 1) * 0.5
+		_sh_disc(sh, x0 + hw, o.y - back, hw, clampf(hw * squash, 1.0, cap), z)
+
+## A shadow falling on something already painted.
+static func _sh_onto(im: Image, sh: Image) -> void:
+	var c := P.SHADOW
+	for y in mini(im.get_height(), sh.get_height()):
+		for x in mini(im.get_width(), sh.get_width()):
+			if sh.get_pixel(x, y).a > 0.0:
+				var q := im.get_pixel(x, y)
+				if q.a > 0.5:
+					im.set_pixel(x, y, Color(lerpf(q.r, c.r, c.a), lerpf(q.g, c.g, c.a), lerpf(q.b, c.b, c.a), 1.0))
+
+## What stands on the pad: tower, ball tank, tall tank.
+static func _pad_falls(sh: Image, done: bool) -> void:
+	_sh_box(sh, 16 if done else 18, 60 if done else 56, 197, 16, 0, 28 if done else 8)
+	_sh_box(sh, 20, 54, 195, 12, 0, 150 if done else 90)
+	for lx: int in [143, 161]:
+		_sh_rod(sh, Vector2(lx, 195.0), 0, Vector2(lx, 192.0), 20, 3)
+	for z in range(10, 42):
+		var e := (z - 26) / 16.0
+		_sh_disc(sh, 152.0, 192.0, 16.0 * sqrt(maxf(0.04, 1.0 - e * e)), 7.0 * sqrt(maxf(0.04, 1.0 - e * e)), z)
+	if done:
+		for z in 46:
+			_sh_disc(sh, 124.0, 178.0, 9.0, 4.0, z)
 
 # --- Shapes ----------------------------------------------------------------------------------------------
 
@@ -599,53 +671,61 @@ static func _flames(i: int, up: bool) -> Image:
 	_tongue(im, o.x, o.y - 6, 14.0 if up else 13.0, (100 if up else 54) + int(jig[i]), i, 9)
 	return im
 
-## Puffs [x, y, r, hot] drawn back to front: three flat tones each, a soft rim; hot ones glow underneath.
+## Smoke puffs [x, y, r, heat] back to front: a shaded ball in four flat tones, lit from the top left. heat 1 = fire
+## still under it (KEYED, shines at night), 2 = warm, 0 = cold.
 static func _cloud(im: Image, puffs: Array) -> void:
-	puffs.sort_custom(func(a, b): return a[1] + a[2] < b[1] + b[2])
+	puffs.sort_custom(func(a, b): return a[1] + a[2] * 0.5 < b[1] + b[2] * 0.5)
 	for q: Array in puffs:
-		var x: float = q[0]
-		var y: float = q[1]
 		var r: float = q[2]
-		if r < 1.5:
+		if r < 2.0:
 			continue
-		var hot: bool = q[3]
-		Px.ellipse(im, x, y, r + 1.0, r * 0.92 + 1.0, P.WOOL[0])
-		Px.ellipse(im, x, y, r, r * 0.92, P.LIT if hot else P.WOOL[1])
-		Px.ellipse(im, x - r * 0.1, y - r * 0.16, r * 0.86, r * 0.74, P.CLOTH_CREAM[2] if hot else P.WOOL[2])
-		Px.ellipse(im, x - r * 0.26, y - r * 0.34, r * 0.5, r * 0.4, P.WOOL[3])
+		var x := roundf(q[0])
+		var y := roundf(q[1])
+		var heat: int = q[3]
+		Px.ellipse(im, x, y, r + 1.0, r * 0.94 + 1.0, P.WOOL[0] if heat == 0 else P.CLOTH_CREAM[0])
+		Px.ellipse(im, x, y, r, r * 0.94, [P.WOOL[1], P.LIT, P.CLOTH_CREAM[1]][heat])
+		Px.ellipse(im, x - r * 0.12, y - r * 0.2, r * 0.86, r * 0.74, [P.WOOL[2], P.CLOTH_CREAM[2], P.CLOTH_CREAM[2]][heat])
+		Px.ellipse(im, x - r * 0.24, y - r * 0.34, r * 0.6, r * 0.5, P.WOOL[3] if heat == 0 else P.CLOTH_CREAM[3])
 
-## Smoke rolling out over the pad. start0..3 = it builds up; launch0..3 = a loop at full thrust.
+## Smoke rolling out over the pad. start0..3 = it builds up; launch0..3 = a loop at full thrust: every puff is born in
+## the fire under the engines, rolls outwards, swells, climbs and thins out at the edge.
 static func _blast(i: int, full: bool) -> Image:
 	var im := Px.img(320, 208)
 	var o := origin("pad.launch")
-	var c := Vector2(o.x, o.y - 48)
-	var g: float = 1.0 if full else [0.16, 0.36, 0.6, 0.84][i]
+	var c := Vector2(o.x, o.y - 56)
+	var g: float = 1.0 if full else [0.3, 0.5, 0.72, 0.9][i]
+	var fire := B._lay(im)                            # the fire on the table, seen between the puffs
+	Px.ellipse(fire, c.x, c.y, 50.0 * g, 15.0 * g, P.FIRE[2])
+	Px.ellipse(fire, c.x, c.y, 44.0 * g, 12.0 * g, P.LIT)
+	Px.ellipse(fire, c.x, c.y, 26.0 * g, 7.0 * g, P.LIT_HI)
+	im.blend_rect(fire, Rect2i(0, 0, 320, 208), Vector2i.ZERO)
 	var puffs: Array = []
-	for k in 40:
+	for k in 42:
 		var side := -1.0 if k % 2 == 0 else 1.0
-		var ph := Px.rand01(k, 5, 41)
-		if full:
-			ph = fposmod(ph + i * 0.25, 1.0)
-		var out := (14.0 + 112.0 * ph) * g
-		var lane := Px.rand01(k, 6, 42)
-		var y := c.y + 26.0 - 44.0 * lane * (0.4 + 0.6 * ph) - 14.0 * ph * g
-		var r := (7.0 + 13.0 * Px.rand01(k, 7, 43)) * sin(PI * minf(0.96, 0.24 + 0.72 * ph)) * (0.45 + 0.55 * g)
-		puffs.append([c.x + side * out, y, r, ph < 0.3 and g > 0.3])
-	for k in 9:                                       # out of the trench at the front
+		var row := (k / 2) % 3                        # 0 behind the table, 1 beside it, 2 in front
+		var ph := fposmod((k / 6) / 7.0 + Px.rand01(k, 5, 41) * 0.08 + (i * 0.25 if full else i * 0.06), 1.0)
+		var d := pow(ph, 0.8)
+		var x := (24.0 + 104.0 * d - 14.0 * absf(row - 1.0) * d) * (0.35 + 0.65 * g)
+		var swell := sin(PI * clampf(0.22 + 0.66 * ph, 0.0, 1.0))
+		var y := c.y + (row - 1) * (10.0 + 10.0 * d) - 34.0 * swell * Px.rand01(k, 6, 42) * g
+		var r := (8.0 + 9.0 * swell + 9.0 * Px.rand01(k, 7, 43)) * swell * (0.35 + 0.65 * g)
+		puffs.append([c.x + side * x, y, r, 1 if ph < 0.16 else (2 if ph < 0.34 else 0)])
+	for k in 9:                                       # and out along the trench at the front
 		var ph := fposmod(k / 9.0 + (i * 0.25 if full else 0.0), 1.0)
-		var sx := (Px.rand01(k, 8, 44) - 0.5) * 46.0 * (0.3 + ph)
-		puffs.append([c.x + sx, c.y + 34.0 + 22.0 * ph * g, (6.0 + 7.0 * Px.rand01(k, 9, 45)) * g * sin(PI * minf(0.95, 0.3 + 0.65 * ph)), ph < 0.45])
+		var sx := (Px.rand01(k, 8, 44) - 0.5) * (22.0 + 44.0 * ph)
+		puffs.append([c.x + sx, c.y + 22.0 + 34.0 * ph * g, (9.0 + 7.0 * Px.rand01(k, 9, 45)) * g * sin(PI * (0.3 + 0.56 * ph)),
+			1 if ph < 0.4 else (2 if ph < 0.7 else 0)])
 	_cloud(im, puffs)
 	return im
 
+## A puff left hanging in the air behind the rocket: born hot, swells, then breaks up.
 static func _trail(i: int) -> Image:
 	var im := Px.img(64, 64)
-	var puffs: Array = []
-	var g: float = [0.55, 0.85, 1.0, 0.8][i]
-	for k in 7:
-		var a := k * TAU / 7.0 + 0.4
-		var d := (4.0 + 5.0 * i) * (0.5 + 0.5 * Px.rand01(k, 3, 51))
-		puffs.append([32.0 + cos(a) * d * 1.2, 32.0 + sin(a) * d * 0.8, (7.0 + 5.0 * Px.rand01(k, 4, 52)) * g * (1.0 - 0.18 * i), i == 0])
+	var puffs: Array = [[32.0, 32.0, [9.0, 13.0, 13.0, 8.0][i], [1, 2, 0, 0][i]]]
+	for k in 6:
+		var a := k * TAU / 6.0 + 0.4
+		var d: float = [5.0, 9.0, 13.0, 16.0][i] * (0.75 + 0.25 * Px.rand01(k, 3, 51))
+		puffs.append([32.0 + cos(a) * d * 1.2, 32.0 + sin(a) * d * 0.8, (6.0 + 4.0 * Px.rand01(k, 4, 52)) * [0.8, 1.0, 0.9, 0.55][i], [2, 2, 0, 0][i]])
 	_cloud(im, puffs)
 	return im
 
@@ -698,11 +778,9 @@ static func _pad(stage: int) -> Image:
 		var rs := B._lay(im)
 		B._box(rs, q.x - 9, q.y - 3, 18, 7, P.BRASS[4], P.BRASS[3], P.BRASS[1])
 		B._stamp(im, rs)
-	var sh_h := 130 if stage == 4 else 80
-	_sweep(im, 20, 56, 197, 14, sh_h, true)
-	_sweep(im, 138, 166, 196, 12, 48, true)
-	if stage == 4:
-		_sweep(im, 114, 134, 180, 10, 46, true)
+	var falls := Px.img(PAD_SIZE.x, PAD_SIZE.y)
+	_pad_falls(falls, stage == 4)
+	_sh_onto(im, falls)
 	_pad_tanks(im, stage == 4)
 	_pad_tower(im, 6 if stage == 4 else 3, stage == 4)
 	if stage == 4:
@@ -767,7 +845,19 @@ static func _pad_tower(im: Image, floors: int, done: bool) -> void:
 		if done and f < floors:
 			Px.rect(im, x - 3, top + f * fh + 3, 2, 2, P.LIT)
 			Px.put(im, x - 3, top + f * fh + 3, P.LIT_HI)
-	if done:                                          # the house at its foot: brick, cream, red tiles, a teal door
+	if not done:                                      # its feet on a concrete block
+		var ft := B._lay(im)
+		Px.rect(ft, x, base + 2, w, 16, STEEL[0])
+		Px.line(ft, x + 3, base + 2, x + w - 4, base + 17, P.ROOF[2], 2)
+		Px.line(ft, x + w - 4, base + 2, x + 3, base + 17, P.ROOF[1], 2)
+		Px.rect(ft, x, base + 2, 4, 16, P.ROOF[3])
+		Px.rect(ft, x, base + 2, 1, 16, P.ROOF[4])
+		Px.rect(ft, x + w - 4, base + 2, 4, 16, P.ROOF[2])
+		B._stamp(im, ft)
+		var bk := B._lay(im)
+		B._box(bk, x - 6, base + 16, w + 12, 8, P.CONCRETE[4], P.CONCRETE[3], P.CONCRETE[1])
+		B._stamp(im, bk)
+	else:                                             # the house at its foot: brick, cream, red tiles, a teal door
 		var h := B._lay(im)
 		Px.rect(h, 17, base - 2, 42, 26, P.LIMEWASH[2])
 		Px.rect(h, 17, base - 2, 2, 26, P.LIMEWASH[3])
@@ -885,7 +975,9 @@ static func _pad_pour(im: Image) -> Image:            # stage 2: half the plate 
 	Px.ellipse(im, PAD_C.x, PAD_C.y, 40.0, 20.0, P.CONCRETE[4])
 	Px.ellipse(im, PAD_C.x, PAD_C.y, 38.0, 18.5, P.DIRT[0])
 	Px.ellipse(im, PAD_C.x, PAD_C.y + 3.0, 34.0, 14.0, P.DIRT[1])
-	_sweep(im, 20, 52, 197, 12, 50, true)
+	var falls := Px.img(PAD_SIZE.x, PAD_SIZE.y)
+	_sh_box(falls, 20, 52, 197, 12, 0, 50)
+	_sh_onto(im, falls)
 	_pad_tower(im, 1, false)
 	var wb := B._lay(im)                              # wooden forms along the front
 	for k in 4:
@@ -1428,8 +1520,10 @@ static func _stamp_below(im: Image, l: Image, y0: int) -> void:
 
 # --- People in suits -------------------------------------------------------------------------------------
 
-const LIFT_L := [0, 1, 2, 0, 0, 0]
-const LIFT_R := [0, 0, 0, 0, 1, 2]
+const LIFT_L := [0, 2, 3, 0, 0, 0]
+const LIFT_R := [0, 0, 0, 0, 2, 3]
+const STEP := [[4, 0], [2, 0], [-1, 0], [-4, 1], [-2, 3], [2, 3]]   # the near boot [forward, up]; the far one is 3 frames off
+const UP := -2                               # suits stand higher on their boots than bare colonists
 
 ## Frame i of the walk (i < 0 = standing still). "e" faces right, "w" is "e" turned over, "s" to us, "n" away.
 static func _suit(hero: bool, dir: String, i: int) -> Image:
@@ -1450,8 +1544,8 @@ static func _limb(im: Image, a: Vector2, b: Vector2, glove: Color, dark: bool) -
 
 static func _boot_leg(im: Image, x: int, bottom: int, trim: Array, dark: bool) -> void:
 	var l := Px.img(48, 48)
-	Px.rect(l, x, 35, 5, bottom - 36, P.CLOTH_CREAM[1 if dark else 2])
-	Px.rect(l, x, 35, 1, bottom - 36, P.CLOTH_CREAM[2 if dark else 3])
+	Px.rect(l, x, 33, 5, bottom - 34, P.CLOTH_CREAM[1 if dark else 2])
+	Px.rect(l, x, 33, 1, bottom - 34, P.CLOTH_CREAM[2 if dark else 3])
 	Px.rect(l, x, bottom - 3, 6, 4, trim[0 if dark else 1])
 	Px.rect(l, x, bottom - 3, 5, 1, trim[1 if dark else 2])
 	People._layer_on(im, l, P.INK)
@@ -1547,14 +1641,16 @@ static func _suit_side(hero: bool, i: int) -> Image:
 	var im := Px.img(48, 48)
 	var q: Dictionary = People._walk_pose(i) if i >= 0 else {"fl": [0, 0], "bl": [0, 0], "by": 0, "hb": 0, "fh": Vector2(6, 2), "bh": Vector2(-7, 2)}
 	var trim: Array = P.CLOTH_RED if hero else P.CLOTH_TEAL
-	var by: int = q["by"]
+	var by: int = int(q["by"]) + UP
 	var hy := by + int(q["hb"])
+	var near: Array = STEP[i] if i >= 0 else [0, 0]
+	var far: Array = STEP[(i + 3) % 6] if i >= 0 else [0, 0]
 	if hero:
 		People._cape(im, 24.0, 33.0 + by, [0, 1, 2, 2, 1, 0][maxi(i, 0)])
 	_limb(im, Vector2(20, 30 + by), Vector2(24, 33 + by) + (q["bh"] as Vector2), trim[1], true)
 	_pack(im, Rect2i(11, 25 + by, 8, 12), trim)
-	_boot_leg(im, 19 + int(q["bl"][0]), 41 - int(q["bl"][1]), trim, true)
-	_boot_leg(im, 24 + int(q["fl"][0]), 41 - int(q["fl"][1]), trim, false)
+	_boot_leg(im, 19 + int(far[0]), 41 - int(far[1]), trim, true)
+	_boot_leg(im, 23 + int(near[0]), 41 - int(near[1]), trim, false)
 	_body(im, by, trim, false)
 	_helmet(im, People._head_colonist(false), 14, 10 + hy, hero, "e")
 	_limb(im, Vector2(26, 31 + by), Vector2(24, 34 + by) + (q["fh"] as Vector2), trim[2], false)
@@ -1564,7 +1660,7 @@ static func _suit_side(hero: bool, i: int) -> Image:
 static func _suit_front(hero: bool, i: int, back: bool) -> Image:
 	var im := Px.img(48, 48)
 	var trim: Array = P.CLOTH_RED if hero else P.CLOTH_TEAL
-	var by: int = People.WALK_BY[i] if i >= 0 else 0
+	var by: int = (int(People.WALK_BY[i]) if i >= 0 else 0) + UP
 	var hy: int = by + (int(People.WALK_HB[i]) if i >= 0 else 0)
 	var sw: int = People.WALK_SW[i] if i >= 0 else 0
 	if not back:
