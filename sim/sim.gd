@@ -215,7 +215,7 @@ var families:               # lane families (sim/families.gd): ages, births, mig
 var diplo = null            # civs-c1 (sim/civs/diplo.gd): agreements with civs; null until the first "diplo" command
 var civ_war = null          # war-l1 (sim/civs/civ_war.gd): civs that march on a player; always there, saved and hashed only with rows
 var town_fight = null       # war-l4 (sim/civs/town_fight.gd): player soldiers in a civ's town; the same rule
-var _dip_key := 0           # diplo.wars the army tables were built for (derived, with _rel_key)
+var _dip_key := 0           # wars_on() the army tables were built for (derived, with _rel_key)
 var trade:                  # lane trade (sim/trade.gd): met civs, caravans, deals; optional "trade" key, hashed when it has state
 	set(v):
 		trade = v
@@ -1406,7 +1406,7 @@ func _step_multi() -> void:
 	if tick >= ne:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
 	_flush_hero()       # creatures may have hurt player 0's hero
-	if relations != null and (relations.active() or _rel_key > 0 or (diplo != null and diplo.wars != _dip_key)):
+	if relations != null and (relations.active() or _rel_key > 0 or _dip_moved()):
 		if not relations.pacts.is_empty(): relations.pact_step(self)   # pacts-a1: offers and notices that end now
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	var live: int = army.live
@@ -1490,11 +1490,11 @@ func _step_multi() -> void:
 	if deals != null and tick >= deals.next_due: deals.step(self)   # civs-b1: offers run out
 	if diplo != null and tick >= diplo.next_due:   # civs-c1: answers, end dates, civ days
 		diplo.step(self)
-		if diplo.wars != _dip_key and relations != null: _rel_sync()   # join-3: now, as a joiner's load does (heroes act before the next sync)
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
 		if not transport._sim_ev.is_empty(): _transport_events()
 	tick += 1
+	if relations != null and _dip_moved(): _rel_sync()   # join-3: now, as a joiner's load does (heroes act before the next sync)
 
 ## One tick. Everything it runs uses a step's own cached answers, never one a panel left behind (sim/look.gd).
 func step() -> void:
@@ -1568,7 +1568,7 @@ func _step() -> void:
 	var ne: int = raids._next_event   # wire-c: typed locals for the untyped raids / army reads (none-rung cost)
 	if tick >= ne:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
-	if diplo != null and diplo.wars != _dip_key and relations != null:
+	if relations != null and _dip_moved():
 		_rel_sync()   # war-l1: alone too, a civ at war is an enemy to soldiers and turrets
 	var live: int = army.live
 	if live != 0:
@@ -1632,11 +1632,11 @@ func _step() -> void:
 	if deals != null and tick >= deals.next_due: deals.step(self)   # civs-b1
 	if diplo != null and tick >= diplo.next_due:   # civs-c1
 		diplo.step(self)
-		if diplo.wars != _dip_key and relations != null: _rel_sync()   # join-3: now, as a joiner's load does (heroes act before the next sync)
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
 		if not transport._sim_ev.is_empty(): _transport_events()
 	tick += 1
+	if relations != null and _dip_moved(): _rel_sync()   # join-3: now, as a joiner's load does (heroes act before the next sync)
 
 # --- Day / night and weather ---------------------------------------------------------
 
@@ -3302,7 +3302,7 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("diplo")) == TYPE_DICTIONARY:   # civs-c1 (after players, civs and relations)
 		diplo = Diplo.new()
 		diplo.from_dict(self, d["diplo"])
-		if diplo.wars != 0 and relations != null: _rel_sync()
+		if _wars_on() != 0 and relations != null: _rel_sync()
 	if typeof(d.get("civ_war")) == TYPE_DICTIONARY:   # war-l1 (after civs)
 		civ_war.from_dict(d["civ_war"])
 	if typeof(d.get("town_fight")) == TYPE_DICTIONARY:   # war-l4 (after civs)
@@ -3549,7 +3549,7 @@ static func _walls_used(w) -> bool:
 ## tables) rebuilds the same ones on its first sync.
 func _rel_sync() -> void:
 	var k: int = relations.matrix_key(tick)
-	var dk: int = diplo.wars if diplo != null else 0   # civs-c1: wars with civs lie over the same tables
+	var dk: int = _wars_on()   # civs-c1: wars with civs lie over the same tables
 	if k == _rel_key and dk == _dip_key:
 		return
 	_rel_key = k
@@ -3565,7 +3565,7 @@ func _rel_sync() -> void:
 		hosm.resize(n)
 		for a in n:
 			for b in n:
-				var dw: bool = dk != 0 and diplo.war(a, b)
+				var dw: bool = dk != 0 and diplo.at_war(dk, a, b)
 				if dw or relations.hostile(a, b, tick):
 					hos[a * n + b] = 1
 				if dw or (b != a and relations.may_target(a, b, tick)):
@@ -3586,6 +3586,21 @@ func _rel_sync() -> void:
 			p.colony.walls.shield_mask = m
 			p.colony.walls.friend_mask = relations.pact_mask(p.pid, 2)   # pacts-a1: open gates let allies through
 			p.colony.walls.shut_mask = relations.pact_mask(p.pid, 1)     # and stay shut to a peace partner
+
+## The wars with civs that are fought now: diplo.wars without those of a player who is away or shielded. Nobody harms his
+## people then and they harm nobody, on open ground as in a town (town_fight.gd). A pure function of the save.
+func _wars_on() -> int:
+	if diplo == null or diplo.wars == 0:
+		return 0
+	var out: int = diplo.wars
+	for p in players:
+		var his: int = diplo.wars_of(p.pid)
+		if his != 0 and not CivWar._open(self, p.pid):
+			out &= ~his
+	return out
+
+func _dip_moved() -> bool:
+	return diplo != null and (diplo.wars != 0 or _dip_key != 0) and _wars_on() != _dip_key
 
 ## Hash words of raids, relations and every used walls layer, each only when it has state (peace hashes unchanged).
 func _war_state() -> Array:

@@ -132,8 +132,8 @@ func step(sim) -> void:
 		solid.plan(sim, rows[sid])
 	solid.index(rows, _sids())
 
-## Every live player squad as [pid, leader's tile x, y, squad], squad id order; soldiers of a player who is away or
-## shielded come as pid -1 - pid.
+## Every player squad with somebody on his feet as [pid, leader's tile x, y, squad], squad id order (the leader is down:
+## the first who stands); soldiers of a player who is away or shielded come as pid -1 - pid.
 func _foes(sim) -> Array:
 	var out: Array = []
 	var S = sim.army.squads
@@ -145,8 +145,14 @@ func _foes(sim) -> Array:
 		if not open.has(pid):
 			open[pid] = CivWar._open(sim, pid)
 		var ld: int = S.leader[sq]
-		if ld < 0:
-			ld = S.members[sq][0]
+		if ld < 0 or sim.army.state[ld] == AD.St.DOWNED:
+			ld = -1
+			for u in S.members[sq]:
+				if sim.army.state[u] != AD.St.DOWNED:
+					ld = u
+					break
+			if ld < 0:
+				continue           # (nobody of them is on his feet)
 		out.append([pid if open[pid] else -1 - pid, sim.army.x[ld] / AD.SUB, sim.army.y[ld] / AD.SUB, sq])
 	return out
 
@@ -404,11 +410,27 @@ func _plaza(sim, r: Dictionary, t: int) -> void:
 ## A soldier of faction f within `reach` tiles of c. One who runs for his life or has lost his nerve holds nothing (he
 ## never comes out again by himself: one such man behind a house would keep the town for ever).
 static func _guarded(army, f: int, c: Array, reach: int) -> bool:
-	for u in army.n:
-		if army.is_live(u) and int(army.faction[u]) == f and army.state[u] != AD.St.DOWNED and army.state[u] != AD.St.ROUT and not army._wavers(u) \
-				and _dist(army.x[u] / AD.SUB, army.y[u] / AD.SUB, c[0], c[1]) <= reach:
+	var sp = army.spatial        # (the army's index of who is near: only this faction, only the cells within reach)
+	if f >= 0 and f < sp.fcount.size() and sp.fcount[f] > 0:
+		var x0: int = ((int(c[0]) - reach) * AD.SUB) >> sp.fshift
+		var x1: int = ((int(c[0]) + reach + 1) * AD.SUB - 1) >> sp.fshift
+		var y0: int = ((int(c[1]) - reach) * AD.SUB) >> sp.fshift
+		var y1: int = ((int(c[1]) + reach + 1) * AD.SUB - 1) >> sp.fshift
+		for cy in range(y0, y1 + 1):
+			for cx in range(x0, x1 + 1):
+				var u: int = sp.fhead[(f << sp.fbits) | ((cy & sp.fmask) << sp.bits) | (cx & sp.fmask)]
+				while u >= 0:
+					if _guards(army, u, f, c, reach):
+						return true
+					u = sp.fnxt[u]
+	for u in army.ships.riding:  # (who rides a craft is in no cell)
+		if _guards(army, u, f, c, reach):
 			return true
 	return false
+
+static func _guards(army, u: int, f: int, c: Array, reach: int) -> bool:
+	return army.is_live(u) and int(army.faction[u]) == f and army.state[u] != AD.St.DOWNED and army.state[u] != AD.St.ROUT \
+			and not army._wavers(u) and _dist(army.x[u] / AD.SUB, army.y[u] / AD.SUB, c[0], c[1]) <= reach
 
 ## Standing soldiers on the plaza of players at war with the civ who are really there: pid -> unit rows, ascending.
 func _on_plaza(sim, r: Dictionary, lay: Dictionary) -> Dictionary:

@@ -216,13 +216,22 @@ static func standing_of(sim, cid: int, pid: int) -> int:
 
 ## At war (faction ids, either order). Civ against civ: never in this version.
 func war(fa: int, fb: int) -> bool:
-	if wars == 0:
-		return false
+	return wars != 0 and at_war(wars, fa, fb)
+
+## The same in a set of war bits (sim.gd _wars_on: only those that are fought now).
+static func at_war(bits: int, fa: int, fb: int) -> bool:
 	var a := AD.civ_of(fa)
 	var b := AD.civ_of(fb)
 	var p := AD.faction_pid(fb if a >= 0 else fa)
 	var c := a if a >= 0 else b
-	return c >= 0 and p >= 0 and wars & _bit(c, p) != 0
+	return c >= 0 and p >= 0 and bits & _bit(c, p) != 0
+
+## The bits of a player's wars.
+func wars_of(pid: int) -> int:
+	var out := 0
+	for cid in AD.CIVS_MAX:
+		out |= wars & _bit(cid, pid)
+	return out
 
 static func _bit(cid: int, pid: int) -> int:
 	return 1 << (cid * 6 + pid)
@@ -339,7 +348,7 @@ static func offer_refusal(sim, pid: int, cmd: Dictionary) -> String:
 	var cid := int(c.get("civ", -1))
 	if c.op == "counter":
 		old = dip.paper(int(c.id)) if dip != null else {}
-		if old.is_empty() or int(old.pid) != pid or String(old.state) != "offered":
+		if old.is_empty() or int(old.pid) != pid or String(old.state) != "offered" or _over(sim, old):
 			return "That offer is no longer open."
 		cid = int(old.civ)
 	var p = sim.player(pid)
@@ -367,11 +376,15 @@ static func offer_refusal(sim, pid: int, cmd: Dictionary) -> String:
 		return "An alliance already includes peace."
 	return ""
 
+## A civ's offer in its last tick: step() ends it later in this one.
+static func _over(sim, d: Dictionary) -> bool:
+	return String(d.state) == "offered" and int(sim.tick) >= int(d.at)
+
 ## The same for accept / decline / break.
 static func answer_refusal(sim, pid: int, cmd: Dictionary) -> String:
 	var c := read(cmd)
 	var d: Dictionary = sim.diplo.paper(int(c.get("id", 0))) if sim.diplo != null and not c.is_empty() else {}
-	if d.is_empty() or int(d.pid) != pid:
+	if d.is_empty() or int(d.pid) != pid or _over(sim, d):
 		return "That offer is no longer open."
 	match String(c.op):
 		"accept":

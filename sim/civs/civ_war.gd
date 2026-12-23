@@ -622,9 +622,11 @@ func _arrive(sim, r: Dictionary, t: int) -> void:
 		return
 	_tell(sim, r, "Soldiers of %s are at your colony (%d of them)." % [_name(sim, r), here])
 
+## (The number of a squad that died out can be a town's garrison by now: that one is not the host's.)
 func _orders(sim, r: Dictionary, op: int, x: int, y: int) -> void:
+	var garr: Dictionary = sim.town_fight.squads_of(int(r.cid))
 	for sq in r.squads:
-		if sim.army.squads.is_live(sq) and sim.army.squads.faction[sq] == AD.Faction.CIV_FIRST + int(r.cid):
+		if not garr.has(int(sq)) and sim.army.squads.is_live(sq) and sim.army.squads.faction[sq] == AD.Faction.CIV_FIRST + int(r.cid):
 			sim.army.set_order(sq, op, x, y)
 
 ## The host's soldiers, ids ascending (a civ has one host, so its faction is the host, less the garrisons of its
@@ -693,7 +695,7 @@ func _step_here(sim, r: Dictionary, c, over: bool, t: int) -> void:
 	var lx: int = army.x[lead] / AD.SUB
 	var ly: int = army.y[lead] / AD.SUB
 	if int(r.state) == St.HERE:
-		var shut: bool = _colony(sim, pid) == null or sim.raids.colony_shielded(pid, t)
+		var shut: bool = not _open(sim, pid)     # (at once when he leaves, as on the march)
 		var work := int(r.aim) > Aim.RAID
 		var near := not work and _dist(lx, ly, int(r.tx), int(r.ty)) <= Raids.LOOT_REACH_TILES
 		var ready: bool = work and not over and not shut and siege.here(sim, self, r, Vector2i(lx, ly), standing)
@@ -702,7 +704,7 @@ func _step_here(sim, r: Dictionary, c, over: bool, t: int) -> void:
 		var got := 0
 		if near and not over and not shut:
 			got = _rob(sim, r, standing * Raids.CARRY_PER_UNIT)
-		var did: int = siege.leave(sim, r, got, over or not _open(sim, pid) or c.short > 0)
+		var did: int = siege.leave(sim, r, got, over or shut or c.short > 0)
 		r.state = St.LEAVE
 		r.since = t
 		_orders(sim, r, AD.Op.RETREAT, int(r.ex), int(r.ey))

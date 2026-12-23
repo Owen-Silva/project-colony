@@ -430,7 +430,7 @@ func _step_in(sim, r: Dictionary, q: Dictionary, over: bool, t: int) -> void:
 	var war = sim.civ_war
 	var army = sim.army
 	var cid := int(r.cid)
-	var shut: bool = war._colony(sim, int(r.pid)) == null or sim.raids.colony_shielded(int(r.pid), t)
+	var shut: bool = not war._open(sim, int(r.pid))     # (at once when he leaves, as on the march)
 	if over:
 		_turn(sim, r, q, t, "The landing craft of %s have turned round: the quarrel is over.")
 		return
@@ -488,9 +488,13 @@ func _step_board(sim, r: Dictionary, q: Dictionary, up: Dictionary, standing: in
 	var far: int = war._dist(int(r.ex), int(r.ey), int(r.tx), int(r.ty))
 	var late := t >= int(q.since) + maxi(Raids.LEAVE_TICKS, far * 2 * Raids.MARCH_TICKS_PER_TILE)
 	var room := 0
+	var coming := false     # a craft with free places is still on its way in: it takes people when its own are off
 	for sq in q.craft:
 		var u := _boat(sim, cid, int(sq))
-		if u < 0 or army.ships.route.has(u):
+		if u < 0:
+			continue
+		if army.ships.route.has(u):
+			coming = coming or army.held_places(u) < int(AD.UNITS[army.kind[u]].carry)
 			continue
 		for s in r.squads:
 			army.board(u, int(s), BOARD_R)
@@ -507,7 +511,7 @@ func _step_board(sim, r: Dictionary, q: Dictionary, up: Dictionary, standing: in
 		else:
 			_strand(sim, r, left, over)
 		return
-	if left.is_empty() or room <= 0 or late:
+	if left.is_empty() or (room <= 0 and not coming) or late:
 		_strand(sim, r, left, over)
 		_away(sim, q, t)
 

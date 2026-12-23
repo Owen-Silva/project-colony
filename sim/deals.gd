@@ -430,6 +430,9 @@ func _plan_answer(sim, pid: int, c: Dictionary) -> Dictionary:
 	if not is_open(d):
 		out.why = _closed_text(sim, d, pid)
 		return out
+	if String(d.state) == "waiting" and int(sim.tick) >= int(d.until):    # (its last tick: step() ends it later in this one)
+		out.why = "That offer has run out."
+		return out
 	out.d = d
 	if op == "decline" or op == "withdraw":
 		return out

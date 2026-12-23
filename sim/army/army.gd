@@ -1667,6 +1667,11 @@ func _act(u: int, dt: int) -> void:
 		if v < 0 or state[v] == AD.St.FREE:
 			stand[u] = 0
 			return
+		if HOS[faction[u] * AD.FACTION_MAX + faction[v]] == 0:
+			release_target(u)     # the war is off since his last think (a player left, a shield, a peace): no blow more
+			stuck[u] = 0
+			stand[u] = 0
+			return
 		var wav := morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0     # _wavers(u), inline
 		if brk[u] >= 0:
 			if wav:
@@ -1781,6 +1786,10 @@ func _los_now(u: int, v: int) -> bool:
 func _act_hero(u: int, dt: int, pid: int) -> void:
 	if sim == null or pid >= sim.players.size():
 		target[u] = -1
+		return
+	if HOS[faction[u] * AD.FACTION_MAX + (0 if pid == 0 else AD.PLAYER_FAC_BASE + pid - 1)] == 0:     # (as in _act)
+		target[u] = -1
+		stand[u] = 0
 		return
 	var h = sim.players[pid].hero
 	var hx: int = h.x
