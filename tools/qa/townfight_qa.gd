@@ -61,6 +61,7 @@ func _ticks(n: int, until := Callable()) -> int:
 				if s.army.squads.is_live(sq):
 					for u in s.army.squads.members[sq]:
 						s.army.hp[u] = s.army.hpmax[u]
+						s.army.morale[u] = AD.MORALE_MAX   # (healed men who ran would stand and be hit for ever)
 			_guard()
 			s.day_time = NOON
 			await process_frame
@@ -216,7 +217,7 @@ func _storm() -> void:
 	check(main.civ_layer.fight_text() == "", "no line")
 	await _both("town_before")
 	# the garrison comes out
-	mine = TT._troops(s, 48, at.x, at.y)
+	mine = TT._troops(s, 96, at.x, at.y)
 	await _ticks(90)
 	check(tf.fighting(sid), "soldiers near: a fight")
 	if not tf.fighting(sid):
@@ -279,7 +280,12 @@ func _storm() -> void:
 	print("WARVIEW defenders at the plaza: %d of %d" % [_garrison_near(mid[0], mid[1], 10), r.men])
 	await _both("plaza_fight")
 	t0 = s.tick
-	await _ticks(9000, func(): return tf.seconds_left(sid) >= 0 and tf.seconds_left(sid) <= 45)
+	for i in 30:   # a player sends them on when they have stopped
+		await _ticks(300, func(): return tf.seconds_left(sid) >= 0 and tf.seconds_left(sid) <= 45)
+		if tf.seconds_left(sid) >= 0 and tf.seconds_left(sid) <= 45:
+			break
+		if tf.seconds_left(sid) < 0:
+			_order("engage", mid[0], mid[1])
 	print("WARVIEW %d ticks of fighting for the plaza, defenders %d" % [s.tick - t0, r.men])
 	s.paused = true
 	await _wait(1.0)

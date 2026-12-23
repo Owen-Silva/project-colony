@@ -666,8 +666,8 @@ func test_town_falls(t) -> void:
 		return
 	t.check(b.state_hash() == s.state_hash(), "saved half way: it falls the same%s" % _unlike(s, b))
 	t.check(TW._news(s, "%s has fallen." % town) == 1 and s.town_fight.seconds_left(sid) == -1, "everybody hears of it")
-	var os: Array = s.diplo.papers.filter(func(d): return int(d.civ) == cid and int(d.by) == 1)
-	t.check(os.size() == 1 and os[0].terms.size() == 2 and int(os[0].terms[1][0]) == Diplo.TRIBUTE, "peace and a tribute at once: %s" % [os])
+	var os: Array = s.diplo.papers.filter(func(d): return int(d.civ) == cid and int(d.by) == 1 and String(d.state) == "offered")   # (not the demand it had open)
+	t.check(os.size() == 1 and os[0].terms.size() == 2 and int(os[0].terms[1][0]) == Diplo.TRIBUTE and int(os[0].terms[1][1]) == 1, "peace and a tribute at once: %s" % [os])
 	_people(t, s, cid, "after the fall")
 	t.check(s.town_fight.bags.size() == 1, "loot")
 	if s.town_fight.bags.is_empty():

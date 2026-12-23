@@ -443,7 +443,7 @@ func test_peace_capital_bare_demand(t) -> void:
 	var d: Dictionary = s.diplo.open_paper(cid, 0)
 	t.check(String(ask.state) == "lapsed" and s.civ_war.demand_of(s, cid, 0).is_empty(), "not any more: %s" % ask)
 	t.check(int(d.get("by", 0)) == 1 and d.terms.size() == 2 and int(d.terms[1][0]) == Diplo.TRIBUTE and int(d.terms[1][1]) == 1, "peace and a tribute: %s" % d)
-	s.enqueue(Commands.diplo_accept(s.tick, int(d.id)))
+	s.diplo.apply(s, 0, Commands.diplo_accept(s.tick, int(d.id)))
 	TW._go(t, s, s.tick + 60)
 	t.check(String(d.state) == "signed" and TW._state(s, cid) == St.WAIT and TW._news(s, "Nobody marches") == 1, "signed: they stay home (state %d)" % TW._state(s, cid))
 
