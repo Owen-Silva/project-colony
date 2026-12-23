@@ -8,7 +8,7 @@ One line per test file: CLEAN <file> ok|BAD, then one each: FINDING <n> caught|M
 import os, re, subprocess, sys
 
 U, S, M, R, B = "sim/space/universe.gd", "sim/sim.gd", "sim/space/manifest.gd", "sim/space/rest.gd", "sim/space/books.gd"
-W, F, Z, T, A = "test_space_wire", "test_space_flights", "test_space_rest", "test_space_town", "test_space_apart"
+W, F, Z, T, A, H = "test_space_wire", "test_space_flights", "test_space_rest", "test_space_town", "test_space_apart", "test_space_ahead"
 FL, RL, RA, SH = "sim/space/flights.gd", "sim/army/relations.gd", "sim/army/raids.gd", "sim/space/ship.gd"
 OLD = [
     ("1", "coming online stands the hero up wherever the word arrives", U, 'if ty == "player_online" and where(pid) != id:', "if false:", W, "test_spacewire_a_hero_is_in_one_place"),
@@ -40,6 +40,8 @@ OLD = [
     ("r8", "waiting ships are put in order every turn", SH, "if _seen != rows:", "if true:", A, "test_apart_waiting_ships_are_put_in_order_once"),
     ("r9", "places on another player's land are shown", U, "and Landing.report(s, at.x, at.y, p).ok:", "and true:", A, "test_apart_the_places_shown_are_free"),
     ("r8 stale", "a change deep in a ship is not in the hash", SH, "if _seen != rows:", "if _seen.size() != rows.size():", A, "test_apart_waiting_ships_are_put_in_order_once"),
+    ("r10", "the worker makes another planet than the landing turn does", U, "var from := int(b.seed)", "var from := int(b.seed) + 1", H, "test_ahead_the_same_with_and_without_the_worker"),
+    ("r11", "a planet does not hear that a player left the game", U, "now.append(where(pid) * 2 + int(online(pid)))", "now.append(where(pid) * 2)", A, "test_apart_a_town_founded_for_a_player_who_left"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
