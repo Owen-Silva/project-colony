@@ -7,6 +7,7 @@ const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
 const Commands = preload("res://sim/commands.gd")
+const Industry = preload("res://sim/industry.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const BuildDock = preload("res://ui/build_dock.gd")
 
@@ -118,8 +119,17 @@ func test_hot_unlock_sim_side_is_per_player(t) -> void:
 	t.check(_tech(s, 1).current == "mining" and _tech(s, 0).current == "", "player 1's order starts his research only")
 	s.events.clear()
 	s.event_to.clear()
-	s.enqueue(Commands.cheat(s.tick, "research", [60], 1))
-	s.apply_due()
+	var c = s.players[1].colony
+	var b: Dictionary = c._new_building("research_hut", c.home.x + 6, c.home.y + 6)
+	c._add_building(b)
+	b.done = true
+	for i in 200:                          # his people's real work cycles, until both projects are done
+		if _tech(s, 1).current == "":
+			break
+		var a: Dictionary = c.agents[0]
+		c._release(a)
+		a.task = {"k": "craft", "s": "go", "b": b.id, "w": true}
+		Industry.finish_craft(c, a)
 	t.check(_tech(s, 1).unlocked("smelting") and not _tech(s, 0).unlocked("smelting"), "smelting is done for player 1 only")
 	var n := 0
 	for i in s.events.size():
