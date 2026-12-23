@@ -7,12 +7,10 @@ extends SceneTree
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
-const Sandbox = preload("res://sim/sandbox.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080)]
 
 var main
 var out := "shots"
-var town                             # a chartered town, five economy days on
 var _q: Array = []                  # [wait seconds, Callable] run in order
 var _t := 0.0
 var _pass := 0
@@ -24,17 +22,15 @@ func _initialize() -> void:
 		if a.begins_with("--out="):
 			out = a.substr(6)
 	DirAccess.make_dir_recursive_absolute(out)
-	town = Sim.new()
-	town.new_game(7)
-	Sandbox.setup_new(town, "town", true)
-	for i in 5 * 24:
-		town.colony.econ.hour(town)
 	Sim.citizens_new_worlds = true
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	_q.append([3.0, _boot])
 	for sz: Vector2i in SIZES:
 		_steps(sz)
+	_q.append([0.2, _charter])
+	for sz: Vector2i in SIZES:
+		_econ_steps(sz)
 	_q.append([0.2, func(): print("WD SUMMARY pass=%d fail=%d" % [_pass, _fail])])
 
 func _process(d: float) -> bool:
@@ -105,9 +101,30 @@ func _steps(sz: Vector2i) -> void:
 	_q.append([0.1, func(): main.select_building(_family)])
 	_q.append([0.6, func(): _shot("family_" + h); main.hud_colony.panel.custom_minimum_size.y = sz.y * 0.8])
 	_q.append([0.8, func(): _shot("tall_" + h); _tall_ok(h); main.hud_colony.panel.custom_minimum_size.y = 0; main.deselect()])
-	_q.append([0.3, func(): main.econ_screen.open(town); main.econ_screen.show_page("overview"); main.hud.toast("The new farm has nobody to work in it yet")])
+
+## The town signs its charter (the real buttons) and five economy days pass.
+func _charter() -> void:
+	var c = main.sim.colony
+	var hid := _site("town_hall", 0)
+	c.building(hid).done = true
+	c.tech.unlock("civics")
+	main.select_building(hid)
+	main.hud_colony.charter.press_sign()
+	main.hud_colony.charter.press_confirm()
+	for i in 3:
+		main.sim.step()
+	main.deselect()
+	for i in 5 * 24:
+		c.econ.hour(main.sim)
+	_ok(c.econ != null and c.econ.chartered(), "the town is chartered")
+
+func _econ_steps(sz: Vector2i) -> void:
+	var h := str(sz.y)
+	_q.append([0.2, func(): root.get_window().size = sz])
+	_q.append([0.5, func(): main.econ_screen.open(main.sim); main.econ_screen.show_page("overview"); main.hud.toast("The new farm has nobody to work in it yet")])
 	_q.append([0.8, func(): _shot("overview_" + h); _toast_ok(h, "overview"); main.econ_screen.show_page("officials"); main.econ_screen.show_toast("Ironworks Company went bankrupt: 40 workers out of a job")])
-	_q.append([0.8, func(): _shot("officials_" + h); _toast_ok(h, "officials"); main.econ_screen.close()])
+	_q.append([0.8, func(): _shot("officials_" + h); _toast_ok(h, "officials"); main.econ_screen.toast.visible = false; main.econ_screen.show_page("business")])
+	_q.append([0.8, func(): _shot("business_" + h); main.econ_screen.close()])
 
 func _tall_ok(h: String) -> void:
 	var a: Rect2 = main.hud.status_label.get_global_rect()
@@ -116,6 +133,7 @@ func _tall_ok(h: String) -> void:
 
 func _toast_ok(h: String, page: String) -> void:
 	var tabs: Rect2 = main.econ_screen.tabs.get_global_rect()
+	_ok(main.econ_screen.tabs.is_visible_in_tree(), "%s %s: the tabs show" % [h, page])
 	for box: Control in [main.hud.toast_box, main.econ_screen.toast]:
 		if box.is_visible_in_tree():
 			_ok(not box.get_global_rect().intersects(tabs), "%s %s: the message %s keeps off the tabs %s" % [h, page, box.get_global_rect(), tabs])

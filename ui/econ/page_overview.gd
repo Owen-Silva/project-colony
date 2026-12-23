@@ -507,7 +507,7 @@ static func gdp_card(s: Dictionary, from := 0) -> Array:
 	var gdp := int(ind.get("gdp_y", 0))
 	var g := int(ind.get("gdp_growth_bp", 0))
 	var closed := int((s.get("stats", {}) as Dictionary).get("days", 0))
-	var subs := ["from day %d" % from, "day %d" % from] if from > 0 else ["%d of %d days" % [closed, DE.YEAR_DAYS], "soon"]
+	var subs := ["from day %d" % from, "by day %d" % from, "day %d" % from] if from > 0 else ["%d of %d days" % [closed, DE.YEAR_DAYS], "soon"]
 	var when := (" It shows from Day %d." % from) if from > 0 else ""
 	if closed <= 0:
 		return [GDP_WAIT_SHORT, subs, [],

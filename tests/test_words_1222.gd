@@ -23,6 +23,8 @@ static func _town(cit := false):
 	Sim.citizens_new_worlds = cit
 	s.new_game(SEED)
 	Sim.citizens_new_worlds = false
+	if cit:
+		s.step()     # the families arrive with the first tick
 	return s
 
 ## Goods r of the town: its own share with citizens, and the stock itself.
@@ -244,7 +246,7 @@ func test_gdp_tile_says_its_first_day(t) -> void:
 	t.check(Ov.gdp_day(w, s) == 7 + DE.YEAR_DAYS - 5, "mid day: day %d" % Ov.gdp_day(w, s))
 	var c: Array = Ov.gdp_card(s, 14)
 	t.check(String(c[0]) == "Not yet" and String(c[1][0]) == "from day 14" and String(c[3]).contains("from Day 14"), "%s" % [c])
-	t.check(Ov.fit_sub("Not yet", c[1]) == "from day 14", "it fits beside the value: '%s'" % Ov.fit_sub("Not yet", c[1]))
+	t.check(Ov.fit_sub("Not yet", c[1]).ends_with("day 14"), "it fits beside the value: '%s'" % Ov.fit_sub("Not yet", c[1]))
 
 func test_official_styles_in_plain_words(t) -> void:
 	var OF = load("res://sim/econ/officials.gd")
