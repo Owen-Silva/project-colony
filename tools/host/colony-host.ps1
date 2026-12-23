@@ -240,7 +240,7 @@ function Stop-Host {
     Write-Host 'Asking the server to save and stop...'
     if ($p.WaitForExit(60000)) { Write-Host 'Stopped. The world is saved.'; return 0 }
     Write-Host 'It has not stopped after a minute, and it is still running.'
-    Write-Host 'Is the game v0.2.10 or older? That one can only be stopped in the game: join the server, press Esc, Stop server & Leave.'
+    Write-Host 'Is the game v0.2.11 or older? That one can only be stopped in the game: join the server, press Esc, Stop server & Leave.'
     Write-Host 'If not, look at the newest file in the logs folder.'
     return 1
 }

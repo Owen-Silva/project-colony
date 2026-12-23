@@ -7,7 +7,7 @@ It takes about 10 minutes to set up.
 
 - A Windows 10 or 11 PC that stays on and online. While the server runs, Windows will not put the PC to sleep by
   itself. On a laptop, closing the lid still does: set "closing the lid" to "Do nothing" in Power Options.
-- The game, the same version your friends have, **newer than v0.2.10**. With v0.2.10 or older, Stop Server, Restore
+- The game, the same version your friends have, **newer than v0.2.11**. With v0.2.11 or older, Stop Server, Restore
   Backup and the address do not work.
 - This `host` folder, copied anywhere on that PC (Documents is fine). It is not in the game's zip. Open the game's
   releases page, and under the version you play download **Source code (zip)**. The folder is in it, under `tools`.
