@@ -78,8 +78,9 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 16                   # 16: a civ's host can come by sea (lane war-l7, saved key "sea" in civ_war) and 30 calm seconds after
-									#    a knock-out (lane playfix-1222): the same turns give other results on 15
+const PROTO := 16                   # 16: a civ's host can come by sea (lane war-l7, saved key "sea" in civ_war), 30 calm seconds after
+									#    a knock-out (lane playfix-1222), and war at a civ's town (lane war-l4: command diplo_war, saved
+									#    keys "town_fight" and "decl" in diplo): the same turns give other results on 15
 									# 15: tower districts (command econ_district_paint, saved key "district" in zoning) and a subsidy
 									#    counts for growth at every level (lane join-5): the same turns give other results on 14
 									# 14: joined business rules, storm tuning and sim fixes change lockstep results

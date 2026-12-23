@@ -94,6 +94,7 @@ var fc := PackedInt32Array()     # facing of the current formation (0..7)
 var qfac := PackedInt32Array()   # squad faction when queued (-1); a mismatch means the id was reused
 var sn := PackedInt32Array()     # member count the slot cache was built for, -1 none
 var sl := PackedInt32Array()     # cap * NMAX slot index per member index
+var one_point := false           # war-l4 (sim.gd, for one command): the squads all go for the point itself, not side by side
 var any_queued := false          # some order was pushed since creation / load (sticky; derived, never saved)
 var posted := false              # some post was set since creation / load (sticky; derived; army.gd from_dict sets it)
 # blockades (derived from the saved queues, never saved or hashed; rebuilt at the end of tick() when dirty):
@@ -278,7 +279,7 @@ func apply_order(army, cmd: Dictionary, by: int) -> String:
 			if c.x >= 0 and army.los.max_water_run(c.x / SUB, c.y / SUB, x, y, Defs.SWIM_RUN_MAX) > Defs.SWIM_RUN_MAX:
 				return "too much water to swim (bridges come later)"
 	var gap := 0
-	if MULTI_SPREAD and _ids.size() > 1 and x >= 0 and kind != Kind.PATROL:
+	if MULTI_SPREAD and _ids.size() > 1 and x >= 0 and kind != Kind.PATROL and not one_point:
 		for sq in _ids:
 			var w: int = Formations.width(S.form[sq], S.members[sq].size()) * int(AD.FORMS[S.form[sq]].spacing)
 			gap = maxi(gap, w + 2)

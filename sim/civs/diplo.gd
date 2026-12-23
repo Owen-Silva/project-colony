@@ -31,7 +31,7 @@ const CD = preload("res://sim/civs/civ_defs.gd")
 const Trade = preload("res://sim/trade.gd")
 const Explore = preload("res://sim/explore.gd")
 
-const OPS := ["offer", "counter", "accept", "decline", "break"]
+const OPS := ["offer", "counter", "accept", "decline", "break", "war"]
 const KINDS := ["trade", "tariff", "embargo", "map", "peace", "ally", "tribute"]
 enum { TRADE, TARIFF, EMBARGO, MAP, PEACE, ALLY, TRIBUTE }
 ## What a tribute may be paid in (the goods couriers carry between players).
@@ -88,6 +88,11 @@ const MAP_PAD_TECH := 16              # ... more per tech tier
 const MAP_PAD_DAY := 8                # ... and an ongoing share grows with what they explore, up to
 const MAP_PAD_GROW := 120
 
+const DECLARE_HIT := 30                # declaring war (war-l4): what it costs with that civ ...
+const HOME_HIT := 3                    # a house torn down in a fight for a town: what it costs with that civ ...
+const HOME_WORD := 2                   # ... and with every other civ you know
+const DECLARE_WORD := 10               # ... with every other civ you know, at once ...
+const DECLARE_HEARD := 20              # ... and how long they talk about it (word, a point a day)
 const HOST_HERE := 3                  # civ_war.gd St.HERE (that file preloads this one)
 
 # --- State (saved, hashed) ---------------------------------------------------------------------
@@ -99,6 +104,7 @@ enum { ST, GRUDGE, DUTY, EMB, WARN, WAR, MAPT, MISS, IDEA, ROW_N }
 var word: Array = [0, 0, 0, 0, 0, 0, 0, 0]           # per pid: broken word every civ has heard of
 var truce := {}                       # civ * 8 + pid -> the tick this peace stops holding by itself (saved and hashed only when
 									  #   there is one)
+var decl := {}                        # civ * 8 + pid -> the tick the war this player declared starts (war-l4; as truce: only when used)
 var opened := 0                       # bit per pid: has sent a valid command
 
 # --- Derived (never saved) ---------------------------------------------------------------------
@@ -114,7 +120,7 @@ static func read(cmd: Dictionary) -> Dictionary:
 	if typeof(op) != TYPE_STRING or not OPS.has(op):
 		return {}
 	var c := {"type": "diplo", "op": op}
-	if op == "offer":
+	if op == "offer" or op == "war":
 		if not _int_in(cmd.get("civ"), 0, 63):
 			return {}
 		c["civ"] = int(cmd["civ"])
@@ -271,6 +277,7 @@ func summary(sim, cid: int, pid: int) -> Dictionary:
 	return {"civ": cid, "standing": st, "word": standing_word(st), "temper": TEMPERS[temper(sim, cid)], "grudge": int(w[GRUDGE]),
 		"duty": duty_of(cid, pid), "embargo": int(w[EMB]) == 1, "war": int(w[WAR]) == 1,
 		"war_in": maxi(0, int(w[WARN]) + DAY - int(sim.tick)) if int(w[WARN]) > 0 and int(w[WAR]) == 0 else 0,
+		"war_mine": maxi(1, int(decl[cid * 8 + pid]) - int(sim.tick)) if decl.has(cid * 8 + pid) else 0,
 		"open": open_paper(cid, pid), "signed": papers_of(pid, "signed", cid)}
 
 ## Ticks until the answer (an open paper) or the end (a signed one), -1 = no end date.
@@ -462,13 +469,16 @@ func apply(sim, pid: int, cmd: Dictionary) -> void:
 	if c.is_empty():
 		return
 	var op := String(c.op)
-	var no := offer_refusal(sim, pid, c) if op == "offer" or op == "counter" else answer_refusal(sim, pid, c)
+	var no := declare_refusal(sim, pid, int(c.civ)) if op == "war" else (
+		offer_refusal(sim, pid, c) if op == "offer" or op == "counter" else answer_refusal(sim, pid, c))
 	if no != "":
 		sim.event(no, pid)
 		return
 	var t: int = sim.tick
 	opened |= 1 << pid
-	if op == "offer" or op == "counter":
+	if op == "war":
+		_declare(sim, int(c.civ), pid, t)
+	elif op == "offer" or op == "counter":
 		var ts: Array = []
 		for e in c.terms:
 			ts.append(_read_term(e))
@@ -494,6 +504,80 @@ func apply(sim, pid: int, cmd: Dictionary) -> void:
 			"break":
 				_break(sim, d, int(c.term), "")
 	_after(sim, t)
+
+## Why this player can't declare war on this civ now ("" = he can). The desk shows it.
+static func declare_refusal(sim, pid: int, cid: int) -> String:
+	var p = sim.player(pid)
+	if p == null or p.colony == null or p.trade == null:
+		return "You have no colony."
+	if int(sim.difficulty) == Defs.Difficulty.PEACEFUL:
+		return "There are no wars in a Peaceful world."
+	if sim.civs == null or not sim.civs.civs.has(cid) or not p.trade.is_met(cid):
+		return "You have not met them yet."
+	var nm: String = Trade.civ_name(sim, cid)
+	if not sim.civs.life.alive(cid):
+		return nm + " is gone."
+	var dip = sim.diplo
+	if dip == null:
+		return ""
+	var w: Array = dip.rows.get(cid * 8 + pid, _new_row(0))
+	if int(w[WAR]) == 1:
+		return "You are at war with %s already." % nm
+	if int(w[WARN]) > 0 or dip.decl.has(cid * 8 + pid):
+		return "A war with %s is about to start already." % nm
+	if dip.at_peace(cid, pid):
+		return "You signed peace with %s. End that agreement first." % nm
+	if int(dip.truce.get(cid * 8 + pid, 0)) > int(sim.tick):
+		return "Your last war with %s just ended. You can start a new one in %d days." % [nm,
+			(int(dip.truce[cid * 8 + pid]) - int(sim.tick) + DAY - 1) / DAY]
+	return ""
+
+## What declaring war on cid costs with everybody you know: [[civ, standing now, standing after], ...], cid first.
+static func declare_cost(sim, pid: int, cid: int) -> Array:
+	var out: Array = []
+	var p = sim.player(pid)
+	if p == null or p.trade == null or sim.civs == null:
+		return out
+	for k in [cid] + sim.civs.civ_ids().filter(func(e): return e != cid):
+		if p.trade.is_met(k) and sim.civs.life.alive(k):
+			var now := standing_of(sim, k, pid)
+			out.append([k, now, clampi(now - (DECLARE_HIT if k == cid else DECLARE_WORD), -100, 100)])
+	return out
+
+func _declare(sim, cid: int, pid: int, t: int) -> void:
+	for e in declare_cost(sim, pid, cid):
+		_row(sim, int(e[0]), pid)[ST] = int(e[2])
+	word[pid] = mini(100, int(word[pid]) + DECLARE_HEARD)
+	var w := _row(sim, cid, pid)
+	w[GRUDGE] = maxi(int(w[GRUDGE]), WAR_AT)
+	decl[cid * 8 + pid] = t + DAY
+	_tell(sim, cid, pid, "You declared war on %s. It starts in a day." % Trade.civ_name(sim, cid))
+	_act_on_grudge(sim, cid, pid, w)
+
+## Soldiers of `pid` tore down a house in a town of `cid` (town_fight.gd): everybody he knows thinks less of him.
+func home_broken(sim, cid: int, pid: int) -> void:
+	var p = sim.player(pid)
+	if p == null or p.trade == null:
+		return
+	for k in sim.civs.civ_ids():
+		if p.trade.is_met(k) and sim.civs.life.alive(k):
+			var w := _row(sim, k, pid)
+			w[ST] = clampi(standing_of(sim, k, pid) - (HOME_HIT if k == cid else HOME_WORD), -100, 100)
+
+## The day of notice is over.
+func _declared(sim, t: int) -> void:
+	for key in _decl_keys():
+		if t < int(decl[key]):
+			continue
+		decl.erase(key)
+		var cid: int = key / 8
+		if sim.civs == null or not sim.civs.life.alive(cid):
+			continue
+		var w := _row(sim, cid, key % 8)
+		w[WAR] = 1
+		w[WARN] = 0
+		w[GRUDGE] = maxi(int(w[GRUDGE]), WAR_AT)
+		_tell(sim, cid, key % 8, "You are at war with %s now. Your soldiers may attack their town." % Trade.civ_name(sim, cid))
 
 ## A new paper, linked behind `old` when it answers one.
 func _write(cid: int, pid: int, by: int, state: String, t: int, at: int, ts: Array, days: int, renew: int, why: String, old: Dictionary) -> Dictionary:
@@ -554,8 +638,10 @@ func _sign(sim, d: Dictionary, t: int) -> void:
 			MAP:
 				_map(sim, d, q, t)
 			PEACE, ALLY:
-				if int(w[WAR]) == 1 or int(w[WARN]) > 0:
+				if int(w[WAR]) == 1 or int(w[WARN]) > 0 or decl.has(cid * 8 + pid):
 					truce[cid * 8 + pid] = t + TRUCE_DAYS * DAY
+				if decl.erase(cid * 8 + pid):
+					_tell(sim, cid, pid, "The war you declared on %s is called off." % nm)
 				w[WARN] = 0
 				w[GRUDGE] = mini(int(w[GRUDGE]), PEACE_GRUDGE)
 				if int(w[WAR]) == 1:
@@ -672,6 +758,8 @@ static func _next_day(cid: int, t: int) -> int:
 ## sim.step when tick >= next_due.
 func step(sim) -> void:
 	var t: int = sim.tick
+	if not decl.is_empty():
+		_declared(sim, t)
 	for d in papers.duplicate():
 		match String(d.state):
 			"waiting":
@@ -735,6 +823,7 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 		w[EMB] = 0
 		w[DUTY] = 0
 		truce.erase(cid * 8 + pid)
+		decl.erase(cid * 8 + pid)
 		return
 	for d in papers.duplicate():
 		if int(d.civ) == cid and int(d.pid) == pid and String(d.state) == "signed" and int(d.start) < t:
@@ -763,7 +852,7 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 			w[WARN] = 0
 			w[WAR] = 1
 			_tell(sim, cid, pid, "%s declared war on you. You broke your word to them." % nm)
-	elif int(w[GRUDGE]) >= WAR_AT and int(w[ST]) <= WAR_STANDING and not calm:
+	elif int(w[GRUDGE]) >= WAR_AT and int(w[ST]) <= WAR_STANDING and not calm and not decl.has(cid * 8 + pid):
 		w[WARN] = t
 		_tell(sim, cid, pid, "%s warns you: make it right within a day, or it is war." % nm)
 	if int(w[WAR]) == 1 and sim.civ_war != null:
@@ -771,7 +860,8 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 		if tired >= WEARY_ASKS and t - int(w[IDEA]) >= PEACE_AGAIN_DAYS * DAY and open_paper(cid, pid).is_empty():
 			var h: Dictionary = sim.civ_war.host_info(cid)
 			_ask_peace(sim, cid, pid, w, t, int(h.out) > 0 and int(h.lost) * 2 >= int(h.out))
-	if t - int(w[IDEA]) >= IDEA_DAYS * DAY and int(w[WAR]) == 0 and int(w[WARN]) == 0 and open_paper(cid, pid).is_empty():
+	if t - int(w[IDEA]) >= IDEA_DAYS * DAY and int(w[WAR]) == 0 and int(w[WARN]) == 0 and open_paper(cid, pid).is_empty() \
+			and not decl.has(cid * 8 + pid):
 		var idea := _idea(sim, cid, pid, w)
 		if not idea.is_empty():
 			w[IDEA] = t
@@ -1080,13 +1170,17 @@ func _pay_term(sim, cid: int, pid: int, n: int) -> Array:
 			best = q
 	return best
 
-## HOOK, not called yet (tests/test_war_peace.gd checks that). For the lane that lets players fight in a civ's towns:
-## call it once when the last soldier in the civ's capital is gone. The civ offers peace and a tribute at once to every
-## player it is at war with.
+## town_fight.gd calls it once when a town of the civ falls. The civ offers peace and a tribute at once to every player
+## it is at war with, in the place of a "pay this, or we march" (its soldiers still leave if he doesn't sign).
 func capital_bare(sim, cid: int, t: int) -> void:
 	for pid in sim.players.size():
 		var w = rows.get(cid * 8 + pid)
-		if w != null and int(w[WAR]) == 1 and open_paper(cid, pid).is_empty():
+		if w == null or int(w[WAR]) == 0:
+			continue
+		var ask: Dictionary = sim.civ_war.demand_of(sim, cid, pid) if sim.civ_war != null else {}
+		if not ask.is_empty():
+			_close(ask, "lapsed", "")
+		if open_paper(cid, pid).is_empty():
 			_ask_peace(sim, cid, pid, w, t, true)
 	_after(sim, t)
 
@@ -1129,6 +1223,11 @@ func _keys() -> Array:
 	k.sort()
 	return k
 
+func _decl_keys() -> Array:
+	var k := decl.keys()
+	k.sort()
+	return k
+
 func _truce_keys() -> Array:
 	var k := truce.keys()
 	k.sort()
@@ -1141,6 +1240,7 @@ func on_restart(sim, pid: int) -> void:
 		if key % 8 == pid:
 			rows.erase(key)
 			truce.erase(key)
+			decl.erase(key)
 	word[pid] = 0
 	opened &= ~(1 << pid)
 	_after(sim, sim.tick)
@@ -1162,6 +1262,8 @@ func _after(sim, t: int) -> void:
 		for cid in sim.civs.civ_ids():
 			next_due = mini(next_due, _next_day(cid, t))
 		next_due = mini(next_due, t + posmod(-t, DAY))
+	for key in decl:
+		next_due = mini(next_due, int(decl[key]))
 	next_due = maxi(next_due, t)
 	if sim.civs != null and sim.civs.life != null:
 		sim.civs.life.bans = _bans()
@@ -1206,6 +1308,10 @@ func canonical() -> Array:
 		a.append("truce")
 		for key in _truce_keys():
 			a.append_array([key, int(truce[key])])
+	if not decl.is_empty():
+		a.append("decl")
+		for key in _decl_keys():
+			a.append_array([key, int(decl[key])])
 	return a
 
 func to_dict() -> Dictionary:
@@ -1221,12 +1327,15 @@ func to_dict() -> Dictionary:
 	var o := {"next_id": next_id, "opened": opened, "word": word.duplicate(), "papers": ps, "rows": rs}
 	if not truce.is_empty():
 		o["truce"] = _truce_keys().map(func(k): return [k, int(truce[k])])
+	if not decl.is_empty():
+		o["decl"] = _decl_keys().map(func(k): return [k, int(decl[k])])
 	return o
 
 func from_dict(sim, d: Dictionary) -> void:
 	papers.clear()
 	rows.clear()
 	truce.clear()
+	decl.clear()
 	next_id = int(d.get("next_id", 1))
 	opened = int(d.get("opened", 0))
 	var ws: Array = d.get("word", [])
@@ -1247,4 +1356,6 @@ func from_dict(sim, d: Dictionary) -> void:
 		rows[int(r[0])] = w
 	for e in d.get("truce", []):
 		truce[int(e[0])] = int(e[1])
+	for e in d.get("decl", []):
+		decl[int(e[0])] = int(e[1])
 	_after(sim, sim.tick)

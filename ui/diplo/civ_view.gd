@@ -8,6 +8,7 @@ extends RefCounted
 
 const Commands = preload("res://sim/commands.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
@@ -39,6 +40,11 @@ var letters: Label
 var why: Label
 var offer_btn: Button
 var surrender_btn: Button
+var declare_btn: Button
+var ask_card: Control         # "Declare war" was pressed once: what it costs, and yes or no
+var ask_text: Label
+var ask_yes: Button
+var asking := false
 var form: CivForm
 
 var send: Callable
@@ -97,6 +103,19 @@ func _init(parent: Control) -> void:
 	why.name = "CivWhy"
 	letters = _muted(Words.wrap(part, T_LETTERS, TEXT_ART))
 	letters.name = "NoReply"
+	var ac := EUI.card(part)
+	ask_card = ac.get_parent()
+	ask_card.name = "DeclareCard"
+	ask_card.visible = false
+	ask_text = Words.wrap(ac, "", TEXT_ART)
+	ask_text.name = "DeclareText"
+	var yn := EUI.hbox(ac, 3)
+	ask_yes = EUI.button(yn, "Yes, declare war", 17)
+	ask_yes.name = "DeclareYes"
+	ask_yes.pressed.connect(_declare)
+	var stay := EUI.button(yn, "No, stay at peace", 17)
+	stay.name = "DeclareNo"
+	stay.pressed.connect(func(): _set_asking(false))
 	var btns := EUI.hbox(part, 3)
 	offer_btn = EUI.button(btns, "Offer an agreement", 17)
 	offer_btn.name = "OfferAgreement"
@@ -104,6 +123,9 @@ func _init(parent: Control) -> void:
 	surrender_btn = EUI.button(btns, "Offer to surrender", 17)
 	surrender_btn.name = "OfferSurrender"
 	surrender_btn.pressed.connect(open_surrender)
+	declare_btn = EUI.button(btns, "Declare war", 17)
+	declare_btn.name = "DeclareWar"
+	declare_btn.pressed.connect(func(): _set_asking(true))
 	form = CivForm.new(right)
 	form.send = func(cmd):
 		_rest[0] = Time.get_ticks_msec()
@@ -129,6 +151,7 @@ func open(p_sim, p_me: int, p_multi: bool) -> void:
 
 func close() -> void:
 	form.close()
+	asking = false
 	box.visible = false
 	EUI.clear(list)
 	forget()
@@ -147,6 +170,7 @@ func select(c: int) -> void:
 		return
 	cid = c
 	_ask = []
+	asking = false
 	form.close()
 	_seen = []
 	refresh()
@@ -306,8 +330,28 @@ func _head() -> void:
 	surrender_btn.disabled = mine or _resting(0)
 	if surrender_btn.visible and mine:
 		no += " Take yours back to offer something else."
+	var s: Dictionary = CW.engine(sim).summary(sim, cid, me)
+	declare_btn.visible = on and int(sim.difficulty) != Defs.Difficulty.PEACEFUL and not bool(s.get("war", false)) \
+		and int(s.get("war_in", 0)) == 0 and int(s.get("war_mine", 0)) == 0
+	asking = asking and declare_btn.visible
+	declare_btn.disabled = asking or _resting(-1)
+	ask_card.visible = asking
+	if asking:
+		var stop := Diplo.declare_refusal(sim, me, cid)
+		ask_text.text = CW.declare_text(sim, me, cid) if stop == "" else stop
+		ask_yes.disabled = stop != "" or _resting(-1)
 	why.text = no
 	why.visible = no != ""
+
+func _set_asking(on: bool) -> void:
+	asking = on
+	again = true
+
+func _declare() -> void:
+	if Diplo.declare_refusal(sim, me, cid) == "":
+		_rest[-1] = Time.get_ticks_msec()
+		send.call(Commands.diplo_war(int(sim.tick), cid))
+	_set_asking(false)
 
 func _heading(text: String) -> void:
 	_muted(EUI.note(list, text)).name = "Part_" + text.get_slice(" ", 0)

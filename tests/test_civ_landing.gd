@@ -12,6 +12,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const TW = preload("res://tests/test_civ_war.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const TF = preload("res://tests/test_town_fight.gd")
 const DAY := Defs.DAY_TICKS
 const St = CivWar.St
 const Ph = Landing.Ph
@@ -225,6 +226,54 @@ func test_sea_whole_trip(t) -> void:
 	t.check(TW._state(s, cid) == St.HOME and TW._go(t, s, s.tick + 200, cid, St.REST), "gets home")
 	t.check(c.away == 0 and absi(c.ad - ad - n * 1000) < 1000, "%d back to work (adults %d, then %d)" % [n, ad, c.ad])
 	t.check(_q(s, cid).is_empty(), "trip forgotten: %s" % _q(s, cid))
+
+## The garrison of the civ's town wears the same faction as its host: it never boards, and nobody gives it up either.
+func test_sea_leaves_the_garrison(t) -> void:
+	var w := _angry(t, St.MARCH)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var fac: int = AD.Faction.CIV_FIRST + cid
+	t.check(s.diplo.war(AD.player_faction(0), fac), "at war")
+	var sid: int = s.civs.civs[cid].settlements[0]
+	var c: Dictionary = s.civs.sets[sid]
+	var n := int(s.civ_war.rows[cid].soldiers)
+	var mine := TF._troops(s, 24, posmod(int(c.x) + int(c.r) + 12, Defs.WORLD_W), int(c.y))
+	TF._steps(s, 60)
+	TF._gone(s, mine)
+	TF._steps(s, 60)
+	t.check(s.town_fight.fighting(sid), "the town has a garrison")
+	if not s.town_fight.fighting(sid):
+		return
+	var men := int(s.town_fight.rows[sid].men)
+	t.check(men > 0 and int(s.civ_war.rows[cid].soldiers) == n, "%d defenders, %d in the host" % [men, n])
+	s.civ_war.rows[cid].arrive_tick = s.tick + 30
+	for i in 120:
+		if TW._state(s, cid) == St.HERE:
+			break
+		s.step()
+	t.check(_ph(s, cid) == Ph.IN and s.army.ships.riding.size() == n and int(s.civ_war.rows[cid].soldiers) == n, "only the host sails: %d of %d" % [s.army.ships.riding.size(), n])
+	for ph in [Ph.ASHORE, Ph.BOARD, Ph.OUT]:
+		var there := false
+		for i in 60:
+			s.town_fight.rows[sid].near = s.tick     # (somebody is still at the gates)
+			there = _to(t, s, cid, ph, 600)
+			if there:
+				break
+		t.check(there, "phase %d (is %d)" % [ph, _ph(s, cid)])
+		if not there:
+			return
+		var stand := 0
+		for sq in s.town_fight.rows[sid].squads:
+			for u in s.army.squads.members[sq]:
+				stand += 1
+				if s.army.ships.riding.has(u) or s.civ_war._units(s, s.civ_war.rows[cid]).has(u):
+					t.check(false, "defender %d counts as one of the host" % u)
+					return
+		t.check(stand == men and int(s.town_fight.rows[sid].men) == men, "phase %d: %d of %d defenders are there" % [ph, stand, men])
+		TF._people(t, s, cid, "phase %d" % ph)
+	t.check(TW._news(s, "had no craft") == 0, "nobody was given up")
 
 func test_sea_sunk(t) -> void:
 	var w := _angry(t, St.HERE)
