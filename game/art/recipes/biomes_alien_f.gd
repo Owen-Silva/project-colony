@@ -1,8 +1,10 @@
 extends RefCounted
-## Strange biomes, sixth part: GLOAM (16). BIOMES_CONTRACT.md section 8 interface (grounds, variants,
+## Strange biomes, sixth part: GLOAM (16) and CAUSTIC (21). BIOMES_CONTRACT.md section 8 interface (grounds, variants,
 ## build_variant, build, panels), discovered by game/art/biome_bake.gd by its file name.
 ## GLOAM is a forest so deep that its plants carry lamps: parasol trees with lantern fruit under the rim, stems that
 ## hold one great lantern out over the path. The light is amber and small; the ground stays dim and blue.
+## CAUSTIC is a fen that eats wood: drowned grey snags with a sulphur line where the water stood, old man's moss on what
+## is left of their arms, and pitcher plants, the only thing that likes it here.
 ## Size classes are the home trees' (plants.gd: 33 to 48 px wide, 62 to 75 px tall).
 ## Colours: each belongs to one ramp of one channel (or "fixed"), so a palette pick recolours exactly.
 
@@ -13,9 +15,9 @@ const Terrain = preload("res://game/art/recipes/terrain.gd")
 const Kit = preload("res://game/art/recipes/strange_kit.gd")
 const ArtSet = preload("res://game/art/art_set.gd")
 
-const BIOMES := ["gloam"]
+const BIOMES := ["gloam", "caustic"]
 const CHANNELS := ["foliage", "ground", "water"]
-const IDS := {16: "gloam"}
+const IDS := {16: "gloam", 21: "caustic"}
 enum { K_OPEN, K_FOREST, K_ROCK, K_SHORE, K_WATER, K_HIGH, K_ICE, K_SPARE }
 
 static func key(b: int) -> String:
@@ -25,12 +27,16 @@ static func grounds(b: int) -> Dictionary:
 	match key(b):
 		"gloam":
 			return _gloam_grounds()
+		"caustic":
+			return _caustic_grounds()
 	return {}
 
 static func ramps(biome: String) -> Dictionary:
 	match biome:
 		"gloam":
 			return _gloam_ramps()
+		"caustic":
+			return _caustic_ramps()
 	return {}
 
 static func variant_count(biome: String, channel: String) -> int:
@@ -78,9 +84,11 @@ static func _build_one(s, seed: int, biome: String) -> void:
 	match biome:
 		"gloam":
 			_build_gloam(s, seed)
+		"caustic":
+			_build_caustic(s, seed)
 
 static func panels() -> Array:
-	return [_gloam_panel()]
+	return [_gloam_panel(), _caustic_panel()]
 
 # ==================================================================================================
 # GLOAM: a forest so deep that its plants carry their own lamps. Parasol trees with lantern fruit under the rim.
@@ -293,7 +301,7 @@ static func _gl_lamp(v: int, sd: int) -> Dictionary:
 	return _gl_fin(c, Vector2i(47, 93), src, 6.4 if v < 3 else 4.0, [11.0 if v < 3 else 7.0, 4.2, 2.0, 0.5])
 
 ## One broad leaf reaching out and drooping, `d` = -1 left, 1 right.
-static func _gl_leaf(c: Image, x: float, y: float, d: float, n: float) -> void:
+static func _gl_leaf(c: Image, x: float, y: float, d: float, n: float, ramp: Array = LLEAF) -> void:
 	var L := Px.img(c.get_width(), c.get_height())
 	for i in int(n) + 1:
 		var f := i / n
@@ -301,7 +309,7 @@ static func _gl_leaf(c: Image, x: float, y: float, d: float, n: float) -> void:
 		var cy := y - sin(f * 2.3) * n * 0.55
 		var w := sin(minf(f * 1.15 + 0.12, 1.0) * PI) * n * 0.2 + 0.8
 		for py in range(floori(cy - w), ceili(cy + w)):
-			Px.put(L, px, py, LLEAF[(3 if d < 0.0 else 2) if py < cy else 1])
+			Px.put(L, px, py, ramp[(3 if d < 0.0 else 2) if py < cy else 1])
 	Kit.on(c, L, P.INK_SOFT)
 
 ## Rare: a veil tree. A round crown whose shoots hang to the ground like a curtain, buds of light caught in it.
@@ -444,5 +452,359 @@ static func _gloam_ramps() -> Dictionary:
 			{"name": "night blue", "LPOOL": LPOOL},
 			{"name": "wine dark", "LPOOL": Kit.hex("260e2a 3a1a40 502856 744a78 aa88a8 e8dae2")},
 			{"name": "pine dark", "LPOOL": Kit.hex("0a2626 123a38 1a4e4a 367268 7ca898 d8eadc")},
+		],
+	}
+
+# ==================================================================================================
+# CAUSTIC: a fen that eats wood. Grey snags, one yellow tide line round everything that stands in it, pitcher plants.
+# ==================================================================================================
+
+const QMUD := [Color("#5e6436"), Color("#808650"), Color("#8a9058"), Color("#969b62"), Color("#b8bb8e")]
+const QFEN := [Color("#30331f"), Color("#454928"), Color("#4f5330"), Color("#5b5f39"), Color("#82845a")]
+const QROCK := [Color("#3a3228"), Color("#5a5040"), Color("#665c4a"), Color("#746a56"), Color("#a0967e")]
+const QCHALK := [Color("#a49e84"), Color("#cac4aa"), Color("#d3ceb6"), Color("#dcd8c4"), Color("#f0eee0")]
+const QPOOL := [Color("#5a4a12"), Color("#887222"), Color("#a08a30"), Color("#c0a848"), Color("#dcca7c"), Color("#f4ecc4")]
+const QHIGH := [Color("#60664c"), Color("#848a68"), Color("#8f9572"), Color("#9ba17e"), Color("#bcc09e")]
+const QSPARE := [Color("#48443a"), Color("#666252"), Color("#726e5c"), Color("#807c68"), Color("#a6a28c")]
+const QSTONE := [Color("#3a3c3a"), Color("#5c605a"), Color("#84887e"), Color("#aeb0a4"), Color("#dadace")]
+const QWOOD := [Color("#38302e"), Color("#605650"), Color("#8a7e74"), Color("#b0a598"), Color("#d8d0c2")]
+const QMOSS := [Color("#2c361e"), Color("#48562a"), Color("#6a7a38"), Color("#929e4c"), Color("#babf72")]
+const QJUG := [Color("#464c22"), Color("#6e7630"), Color("#929842"), Color("#b6b25a"), Color("#d8d08c")]
+const QLIP := [Color("#44161e"), Color("#842c36"), Color("#ba5c4e")]
+const QREED := [Color("#3a4022"), Color("#60662e"), Color("#8e903e"), Color("#c2be6c")]
+const QTIDE := [Color("#a0781a"), Color("#d2a82e"), Color("#eed266")]
+
+static func _caustic_grounds() -> Dictionary:
+	return {
+		K_OPEN: ["caustic_mud", 6.0, 5.0, 4.0, QMUD[0]],
+		K_FOREST: ["caustic_fen", 7.0, 5.0, 5.0, QFEN[0]],
+		K_ROCK: ["caustic_rock", 3.0, 4.0, 3.0, QROCK[0]],
+		K_SHORE: ["caustic_chalk", 2.0, 3.0, 2.0, QCHALK[0]],
+		K_WATER: ["caustic_pool", 0.0, 0.0, 0.0, QPOOL[0]],
+		K_HIGH: ["caustic_sedge", 9.0, 5.0, 4.0, QHIGH[0]],
+		K_SPARE: ["caustic_silt", 4.0, 3.0, 3.0, QSPARE[0]],
+	}
+
+static func _build_caustic(s, seed: int) -> void:
+	s.add_ground("caustic_mud", _cs_mud(seed + 21001, QMUD, 18.0, true))
+	s.add_ground("caustic_fen", _cs_mud(seed + 21002, QFEN, 15.0, false))
+	s.add_ground("caustic_rock", Kit.g_rock(seed + 21003, QROCK))
+	s.add_ground("caustic_chalk", Kit.g_sand(seed + 21004, QCHALK, 0.2, 0.5))
+	s.add_ground("caustic_pool", Kit.g_water(seed + 21005, QPOOL, 0.2))
+	s.add_ground("caustic_sedge", _gl_litter(seed + 21006, QHIGH, 15.0, 0.0))
+	s.add_ground("caustic_silt", Kit.g_sand(seed + 21007, QSPARE, 0.3, 0.6))
+	s.add_ground("caustic_cliff", Kit.g_strata(seed + 21008, QSTONE, [[10, 3], [5, 1], [13, 2], [8, 3], [4, 1], [14, 2], [10, 2]]))
+	var w := "bio/caustic/"
+	for v in 3:
+		Kit.add(s, w + "tree_snag%d" % v, _cs_snag(v, seed + 21100 + v * 7))
+		Kit.add(s, w + "tree_pitcher%d" % v, _cs_pitcher(v, seed + 21130 + v * 7))
+	for v in 2:
+		Kit.add(s, w + "tree_snag_low%d" % v, _cs_snag_low(v, seed + 21150 + v * 7))
+		Kit.add(s, w + "tree_stilt%d" % v, _cs_stilt(v, seed + 21160 + v * 7))
+		Kit.add(s, w + "stump%d" % v, _cs_stump(v, seed + 21170 + v * 7))
+	Kit.add(s, w + "tree_pitcher_low0", _cs_pitcher(3, seed + 21180))
+	for v in 3:
+		Kit.add(s, w + "boulder%d" % v, _cs_boulder(v, seed + 21200 + v * 7))
+		Kit.add(s, w + "tuft%d" % v, Kit.stamp(QTUFTS[v], {"h": QREED[3], "l": QREED[2], "m": QREED[1], "d": QREED[0]}, Kit.SWAY))
+		Kit.add(s, w + "flower%d" % v, _cs_flower(v))
+	Kit.add(s, w + "bush/berries", _cs_bush(seed + 21300, true))
+	Kit.add(s, w + "bush/picked", _cs_bush(seed + 21300, false))
+
+# --- Caustic grounds ---
+
+## Mud with quiet drifts. `crust`: thin plates of dried chalk lie on it in twos and threes; else sunk twigs and bubbles.
+static func _cs_mud(seed: int, r: Array, gap: float, crust: bool) -> Image:
+	var im := Kit.soft(seed, [r[1], r[2], r[2], r[3]], [0.16, 0.5, 0.84], 3, 6)
+	var bits := [[".344.", "33343", ".111."], [".34", "333", "11."], ["343.", ".333", "..11"]] if crust \
+		else [["3...", ".33.", "..13"], [".3.", "3.1", ".1."], ["33", "11"]]
+	for p: Vector2i in Kit.spread(seed + 5, gap):
+		var h := Px.hash3(p.x, p.y, seed)
+		for i in 1 + (h >> 4) % 2:
+			var rows: Array = bits[(h >> (i * 2)) % 3]
+			for y in rows.size():
+				var row: String = rows[y]
+				for x in row.length():
+					if row[x] != ".":
+						Kit.wput(im, p.x + x + i * 6, p.y + y + i * 3, r[int(row[x])])
+	return im
+
+# --- Caustic sprites ---
+
+## The tide line: a crust of sulphur round whatever stands there, at row `y`, two or three px thick and uneven.
+static func _cs_tide(c: Image, y: int, sd: int) -> void:
+	for x in c.get_width():
+		var y0 := y + int(Px.noise(x, 3.0, sd, 3.0) * 3.0) - 1
+		var n := 3 + Px.hash3(x / 2, 5, sd) % 2
+		for i in n:
+			Px.tint(c, x, y0 + i, QTIDE[2 if i == 0 and x < c.get_width() / 2 else (1 if i < n - 1 else 0)])
+
+## An arm of a snag: two straight lengths with an elbow, a bare twig, and old man's moss hanging off it.
+## `beards`: [how far along 0..1, half width, length].
+static func _cs_arm(c: Image, a: Vector2, m: Vector2, b: Vector2, w: float, beards: Array, sd: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	Kit.bend(L, a, (a + m) * 0.5, m, w, w * 0.75, QWOOD)
+	Kit.bend(L, m, (m + b) * 0.5, b, w * 0.75, 0.6, QWOOD)
+	var o := (m - a).normalized()
+	Kit.bend(L, m, m + o * 3.0, m + o * 6.0 + Vector2(0, 1.0), w * 0.6, 0.5, QWOOD)
+	Kit.on(c, L, P.INK_SOFT)
+	for i in beards.size():
+		var q: Array = beards[i]
+		var p := a.lerp(m, q[0] * 2.0) if q[0] < 0.5 else m.lerp(b, q[0] * 2.0 - 1.0)
+		_cs_beard(c, p.x, p.y, q[1], q[2], sd + i * 5)
+
+## One hank of moss: thin strands that come together in a point.
+static func _cs_beard(c: Image, x: float, y: float, w: float, n: float, sd: int) -> void:
+	var M := Px.img(c.get_width(), c.get_height())
+	for i in range(-1, int(n)):
+		var f := maxf(i, 0) / n
+		var hw := w * (1.0 - f * f * 0.9) + 0.4
+		var cx := x + sin(i * 0.45 + sd) * 0.7
+		for px in range(roundi(cx - hw), roundi(cx + hw)):
+			if n - i < 5.0 * Px.rand01(px, 1, sd):
+				continue
+			var t := 3.4 - f * 2.0 - (px - cx) / (hw + 0.5) * 0.8 + (0.4 if posmod(px, 2) == 0 else -0.4)
+			Px.put(M, px, int(y) + i, QMOSS[clampi(roundi(t), 0, 4)])
+	Kit.on(c, M, P.INK_SOFT)
+
+## Trunk of a snag: a wide ridged foot like a swamp cypress, a torn top, splits in the bark.
+static func _cs_trunk(c: Image, x: float, gy: float, h: float, lean: float, w: float, sd: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	for py in range(int(gy - h - 8), int(gy) + 1):
+		var k := gy - py
+		var f := k / h
+		var hw := lerpf(w, w * 0.6, minf(f, 1.0)) + w * 1.3 * exp(-k / 5.5)
+		var cx := x + lean * f + sin(f * 5.0 + sd) * 0.8
+		for px in range(roundi(cx - hw), roundi(cx + hw)):
+			var u := (px + 0.5 - cx) / hw
+			if k > h - 2.0 + 8.0 * maxf(0.0, 1.0 - absf(u + 0.25) * 1.5) - 4.0 * Px.rand01(px, 2, sd):
+				continue                                                       # torn off, one long splinter left standing
+			if k < 2.6 * absf(sin((u + 1.0) * PI * 1.5)) - 0.6:
+				continue                                                       # the toes
+			var t := 2.6 - u * 1.4
+			if k < 20.0 and fposmod((u + 1.0) * 1.5 + 0.12, 1.0) < 0.24:
+				t -= 1.1
+			var g := Px.noise(px * 1.7, py * 0.28, sd, 2.4)
+			t += -1.2 if g > 0.7 else (0.7 if g < 0.28 else 0.0)
+			Px.put(L, px, py, QWOOD[clampi(roundi(t), 0, 4)])
+	Kit.on(c, L, P.INK_SOFT)
+
+## Lead kind: the snag.
+static func _cs_snag(v: int, sd: int) -> Dictionary:
+	var c := Px.img(96, 104)
+	var gy := 92.0
+	match v:
+		0:
+			_cs_arm(c, Vector2(48, gy - 38), Vector2(58, gy - 43), Vector2(65, gy - 52), 2.4, [[0.42, 2.4, 19.0], [0.78, 1.8, 13.0]], sd + 1)
+			_cs_trunk(c, 48.0, gy, 57.0, -2.0, 5.4, sd)
+			_cs_arm(c, Vector2(46, gy - 47), Vector2(36, gy - 50), Vector2(28, gy - 47), 2.4, [[0.36, 2.2, 15.0], [0.8, 2.4, 22.0]], sd + 2)
+		1:
+			_cs_arm(c, Vector2(50, gy - 33), Vector2(39, gy - 39), Vector2(30, gy - 37), 2.6, [[0.4, 2.0, 13.0], [0.76, 2.6, 20.0]], sd + 1)
+			_cs_trunk(c, 47.0, gy, 50.0, 5.0, 5.8, sd)
+			_cs_arm(c, Vector2(52, gy - 40), Vector2(62, gy - 43), Vector2(68, gy - 51), 2.2, [[0.5, 2.3, 18.0]], sd + 2)
+		2:
+			_cs_trunk(c, 47.0, gy, 40.0, 7.0, 5.6, sd + 3)
+			_cs_arm(c, Vector2(48, gy - 26), Vector2(42, gy - 42), Vector2(38, gy - 63), 3.6, [], sd + 1)
+			_cs_arm(c, Vector2(42, gy - 42), Vector2(33, gy - 45), Vector2(27, gy - 42), 2.0, [[0.7, 2.3, 21.0]], sd + 2)
+			_cs_arm(c, Vector2(53, gy - 33), Vector2(62, gy - 38), Vector2(68, gy - 46), 2.2, [[0.38, 2.4, 17.0], [0.8, 1.7, 11.0]], sd + 3)
+	Kit.dusk(c, int(gy) - 7, [QWOOD, QMOSS], 2)
+	_cs_tide(c, int(gy) - 12, sd)
+	return Kit.fin(c, Vector2i(48, 93), Kit.SWAY, 0, [15.0, 5.0, 2.0, 0.5])
+
+## Knee high: what the fen left of one.
+static func _cs_snag_low(v: int, sd: int) -> Dictionary:
+	var c := Px.img(64, 60)
+	var gy := 48.0
+	_cs_trunk(c, 32.0, gy, 17.0 if v == 0 else 13.0, -2.0 if v == 0 else 3.0, 4.6 if v == 0 else 5.2, sd)
+	Kit.dusk(c, int(gy) - 4, [QWOOD], 2)
+	_cs_tide(c, int(gy) - 8, sd)
+	return Kit.fin(c, Vector2i(32, 49), Kit.SWAY, 0, [11.0, 4.0, 1.5, 0.5])
+
+## One pitcher: a leaf rolled into a jug `h` tall and `w` wide each way, a red lip, a lid held over the mouth. `d` = lean.
+static func _cs_jug(c: Image, x: float, gy: float, h: float, w: float, d: float, sd: int) -> void:
+	var top := gy - h
+	var mx := x + d * h * 0.16
+	var lid := Px.img(c.get_width(), c.get_height())
+	var lx := mx + d * w * 0.55
+	var ly := top - w * 1.05
+	for py in range(int(ly - w * 1.3), int(top + 1)):                     # the lid: a leaf held up over the mouth, on a strap
+		for px in range(int(lx - w * 1.6), int(lx + w * 1.6)):
+			var u := (px + 0.5 - lx) / (w * 1.15)
+			var q := (py + 0.5 - ly - u * d * w * 0.5) / (w * (0.62 - 0.12 * u * d))
+			if u * u + q * q < 1.0:
+				var t := 3.2 - u * 0.7 - q * 1.1
+				Px.put(lid, px, py, QLIP[1] if absf(q - 0.15) < 0.12 and absf(u) < 0.7 else QJUG[clampi(roundi(t), 1, 4)])
+			elif py > ly and absf(px + 0.5 - mx - d * w * 0.5) < 1.6:
+				Px.put(lid, px, py, QJUG[1])
+	Kit.on(c, lid, P.INK_SOFT)
+	var L := Px.img(c.get_width(), c.get_height())
+	for py in range(int(top), int(gy) + 1):
+		var f := (py - top) / h
+		var hw := w * (lerpf(0.86, 0.66, smoothstep(0.0, 0.2, f)) if f < 0.2 else (lerpf(0.66, 1.1, smoothstep(0.2, 0.66, f)) if f < 0.66 else lerpf(1.1, 0.45, smoothstep(0.66, 1.06, f))))
+		var cx := mx + (x - mx) * sin(f * PI * 0.5)
+		for px in range(floori(cx - hw), ceili(cx + hw)):
+			var u := (px + 0.5 - cx) / maxf(hw, 1.0)
+			var t := 3.0 - u * 1.4 - f * 0.9
+			if Px.noise(px * 1.4, py * 0.6, sd, 3.0) > 0.66:
+				t += 0.6
+			var col: Color = QJUG[clampi(roundi(t), 0, 4)]
+			var a := asin(clampf(u, -1.0, 1.0)) / PI * 5.0
+			if f < 0.5 - 0.26 * Px.rand01(int(floorf(a) + 9.0), 1, sd) and absf(fposmod(a, 1.0) - 0.5) < 0.16:
+				col = QLIP[1 if u < 0.3 else 0]                                # veins run down from the lip
+			Px.put(L, px, py, col)
+	Px.ellipse(L, mx, top + 0.5, w * 0.98, w * 0.4 + 1.0, QLIP[1])
+	for px in range(int(mx - w), int(mx + 1)):
+		Px.tint(L, px, int(top - w * 0.3 * sqrt(maxf(1.0 - pow((px - mx) / w, 2.0), 0.0))) , QLIP[2])
+		Px.tint(L, px, int(top + 1 + w * 0.36 * sqrt(maxf(1.0 - pow((px - mx) / w, 2.0), 0.0))), QLIP[2])
+	Px.ellipse(L, mx + 0.4, top + 0.4, w * 0.66, w * 0.2 + 0.4, QLIP[0])
+	Kit.on(c, L, P.INK_SOFT)
+
+## Second kind, in clumps: pitcher plants as tall as a house. 3 is the knee-high one.
+static func _cs_pitcher(v: int, sd: int) -> Dictionary:
+	var c := Px.img(96, 104)
+	var gy := 92.0
+	match v:
+		0:
+			_cs_jug(c, 58.0, gy - 2, 27.0, 5.5, 1.0, sd + 5)
+			_cs_jug(c, 45.0, gy, 47.0, 9.0, -0.6, sd)
+		1:
+			_cs_jug(c, 38.0, gy - 3, 36.0, 6.5, -1.0, sd + 5)
+			_cs_jug(c, 52.0, gy, 43.0, 9.0, 0.7, sd)
+		2:
+			_cs_jug(c, 48.0, gy - 4, 53.0, 7.5, 0.4, sd)
+			_cs_jug(c, 37.0, gy - 1, 25.0, 5.0, -1.0, sd + 3)
+			_cs_jug(c, 60.0, gy, 32.0, 6.0, 1.0, sd + 5)
+		3:
+			_cs_jug(c, 45.0, gy, 17.0, 4.8, -0.7, sd)
+			_cs_jug(c, 55.0, gy, 12.0, 3.8, 1.0, sd + 2)
+	for q in [[-1, 11.0], [1, 11.0]] if v < 3 else [[-1, 6.0], [1, 6.0]]:
+		_gl_leaf(c, 48.0 + q[0] * 3.0, gy, q[0], q[1], QMOSS)
+	Kit.dusk(c, int(gy) - 8 if v < 3 else int(gy) - 3, [QJUG, QMOSS], 2)
+	return Kit.fin(c, Vector2i(48, 93), Kit.SWAY, 0, [13.0 if v < 3 else 8.0, 4.6, 2.0, 0.5])
+
+## Leaves in a round clump, ragged at the rim, lit from the upper left.
+static func _cs_clump(c: Image, x: float, y: float, rx: float, ry: float, sd: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	for py in range(int(y - ry - 1), int(y + ry + 2)):
+		for px in range(int(x - rx - 1), int(x + rx + 2)):
+			var nx := (px + 0.5 - x) / rx
+			var ny := (py + 0.5 - y) / ry
+			var r := 1.0 - 0.3 * Px.noise(px, py, sd, 2.6)
+			if nx * nx + ny * ny < r * r:
+				var t := 2.3 - nx * 0.9 - ny * 1.3 + (Px.noise(px + 40, py, sd, 2.4) - 0.5) * 2.4
+				Px.put(L, px, py, QMOSS[clampi(roundi(t), 0, 4)])
+	Kit.on(c, L, P.INK_SOFT)
+
+## Rare: the one tree that beat the fen. It stands on stilts, crown and trunk well above the tide line.
+static func _cs_stilt(v: int, sd: int) -> Dictionary:
+	var c := Px.img(96, 104)
+	var gy := 92.0
+	var s := 1.0 if v == 0 else -1.0
+	var hub := Vector2(48, gy - 27)
+	for q in [[-9.0, -4.0], [8.0, -4.0], [-16.0, -1.0], [15.0, -1.0], [3.0, 0.0]]:
+		var L := Px.img(96, 104)
+		Kit.bend(L, hub, Vector2(48 + q[0] * 0.95, gy - 23), Vector2(48 + q[0], gy + q[1]), 2.4, 1.5, QWOOD)
+		Kit.on(c, L, P.INK_SOFT)
+	var T := Px.img(96, 104)
+	Kit.bend(T, hub + Vector2(0, 3), hub + Vector2(-3 * s, -8), hub + Vector2(2 * s, -20), 3.6, 2.4, QWOOD)
+	Kit.on(c, T, P.INK_SOFT)
+	_cs_clump(c, 48 + 9 * s, gy - 49, 10.0, 7.5, sd + 1)
+	_cs_clump(c, 48 - 9 * s, gy - 51, 11.0, 8.0, sd + 2)
+	_cs_clump(c, 48 + 1 * s, gy - 58, 12.0, 9.5, sd + 3)
+	Kit.dusk(c, int(gy) - 6, [QWOOD], 2)
+	_cs_tide(c, int(gy) - 11, sd)
+	return Kit.fin(c, Vector2i(48, 93), Kit.SWAY, 0, [17.0, 5.4, 1.0, 0.5])
+
+static func _cs_stump(v: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 40)
+	Kit.stub(c, 24.0, 28, 6.0 if v == 0 else 5.0, 6 if v == 0 else 5, QWOOD, [QWOOD[4], QWOOD[3], QWOOD[2]], sd)
+	for x in range(14, 36):                                              # the tide line again, thin, on its bark only
+		for y in range(25, 27):
+			if Kit.idx(QWOOD, c.get_pixel(x, y)) in [0, 1, 2]:
+				Px.tint(c, x, y, QTIDE[1 if y == 25 else 0])
+	return Kit.fin(c, Vector2i(24, 29), 0, 0, [9.0, 4.0, 1.0, 0.0])
+
+static func _cs_boulder(v: int, sd: int) -> Dictionary:
+	var c := Px.img(64, 60)
+	var gy := 48.0
+	match v:
+		0:
+			Kit.rock(c, 32.0, gy, 14.0, 9.0, sd + 2, QSTONE, P.INK_SOFT)
+		1:
+			Kit.rock(c, 38.0, gy - 1, 9.0, 8.0, sd, QSTONE, P.INK_SOFT)
+			Kit.rock(c, 26.0, gy, 7.5, 5.5, sd + 1, QSTONE, P.INK_SOFT)
+		2:
+			Kit.rock(c, 28.0, gy - 1, 9.0, 10.5, sd + 4, QSTONE, P.INK_SOFT)
+			Kit.rock(c, 38.0, gy, 8.0, 7.0, sd + 9, QSTONE, P.INK_SOFT)
+	_cs_tide(c, int(gy) - 5, sd)
+	return Kit.fin(c, Vector2i(32, 48), 0, 0, [12.0, 4.8, 2.0, 0.0])
+
+const QTUFTS := [
+	["..h....h..", "..l.h..l..", ".hl.l.hl..", ".ll.l.lm.h", "..mlm.m.l.", "..mmdmmm..", "...ddmd..."],
+	["...h...", ".h.l.h.", ".l.l.l.", "..mlm..", "..mdm..", "..ddd.."],
+	[".h...h..", ".l.h.l..", ".l.l.lh.", "..mmlm..", "..mdmm..", "...dd..."],
+]
+
+## Flat: sundews, red drops on short stalks; the last is a lump of sulphur.
+static func _cs_flower(v: int) -> Dictionary:
+	var c := Px.img(26, 24)
+	var g := {"r": QLIP[2], "k": QLIP[1], "l": QREED[2], "m": QREED[1], "d": QREED[0], "3": QTIDE[2], "2": QTIDE[1], "1": QTIDE[0]}
+	match v:
+		0:
+			Plants._stamp(c, 5, 4, ["..r...r..", "r.k.r.k.r", "k.l.k.l.k", ".l.mlm.l.", "..mmdmm..", "...ddd..."], g)
+		1:
+			Plants._stamp(c, 6, 5, [".r..r..", ".k.rk.r", "r.lkl.k", "k.mlml.", ".mmdmd.", "..ddd.."], g)
+		2:
+			Plants._stamp(c, 6, 7, ["...33...", ".33322..", "33222233", ".1111221"], g)
+	return Kit.fin(c, Vector2i(11, c.get_used_rect().end.y), 0)
+
+## Food: a low round bush, the only soft thing here.
+static func _cs_bush(sd: int, ripe: bool) -> Dictionary:
+	var c := Px.img(56, 48)
+	_cs_clump(c, 18.0, 27.0, 10.0, 8.0, sd)
+	_cs_clump(c, 37.0, 27.0, 10.0, 8.0, sd + 3)
+	_cs_clump(c, 27.0, 25.0, 12.0, 10.5, sd + 6)
+	if ripe:
+		for q in [[-10, -9], [-3, -14], [5, -12], [11, -9], [-13, -5], [0, -8], [-6, -4], [6, -5], [13, -5]]:
+			Kit.berry(c, 27 + q[0], 34 + q[1])
+	return Kit.fin(c, Vector2i(27, 35), 0, 0, [13.0, 5.0, 2.0, 0.0])
+
+static func _caustic_panel() -> Dictionary:
+	var gr := _caustic_grounds()
+	var w := "bio/caustic/"
+	return Kit.panel("caustic", "Caustic fen", "strange planet", {".": gr[K_OPEN], "f": gr[K_FOREST], "r": gr[K_ROCK],
+			"s": gr[K_SHORE], "~": gr[K_WATER], "^": gr[K_HIGH], "i": gr[K_WATER], "b": gr[K_SPARE]},
+		{"tree": [w + "tree_snag0", w + "tree_snag1", w + "tree_snag2", w + "tree_snag_low0", w + "tree_snag_low1",
+			w + "tree_pitcher0", w + "tree_pitcher1", w + "tree_pitcher2", w + "tree_pitcher_low0", w + "tree_stilt0", w + "tree_stilt1"],
+			"boulder": [w + "boulder0", w + "boulder1", w + "boulder2"],
+			"tuft": [w + "tuft0", w + "tuft1", w + "tuft2"], "flower": [w + "flower0", w + "flower1", w + "flower2"],
+			"bush": [w + "bush/berries"]},
+		{"cliff": "caustic_cliff", "nomirror": ["cliff", "farmland", "caustic_cliff"], "cliff_top": QHIGH[4],
+			"shallow": QPOOL[4], "foam": QPOOL[5]}, 21500)
+
+static func _caustic_ramps() -> Dictionary:
+	return {
+		"fixed": [P.BERRY, QWOOD],
+		"foliage": [
+			{"name": "olive", "QMOSS": QMOSS, "QJUG": QJUG, "QLIP": QLIP, "QREED": QREED},
+			{"name": "heather", "QMOSS": Kit.hex("3a2432 5e3c50 885c72 b08696 d2b0b4"), "QJUG": Kit.hex("5e3428 965a3c c48a58 e4b886 f6e0c0"),
+				"QLIP": Kit.hex("2a1a4a 4e3480 8a68b0"), "QREED": Kit.hex("46323a 745460 a28088 d0b2ae")},
+			{"name": "pond green", "QMOSS": Kit.hex("1a3630 2c584a 4a7e68 78a68a acccac"), "QJUG": Kit.hex("28503c 488060 78ac84 aed0a8 dcecd0"),
+				"QLIP": Kit.hex("4a2a10 925218 d08c3c"), "QREED": Kit.hex("264238 446c56 749a7a aac8a2")},
+		],
+		"ground": [
+			{"name": "mustard mud", "QMUD": QMUD, "QFEN": QFEN, "QROCK": QROCK, "QCHALK": QCHALK, "QHIGH": QHIGH, "QSPARE": QSPARE, "QSTONE": QSTONE},
+			{"name": "clay", "QMUD": Kit.hex("7a5a42 9e7a5c a88464 b2906e d0b698"), "QFEN": Kit.hex("3c2a26 563e36 604840 6c544a 92786a"),
+				"QROCK": Kit.hex("30323a 4c505a 585c66 666a74 9296a0"), "QCHALK": Kit.hex("a89690 cebcb4 d6c8c0 e0d4cc f4ece6"),
+				"QHIGH": Kit.hex("6e6044 948460 9e8f6a aa9b76 cabe9c"), "QSPARE": Kit.hex("443c3c 625858 6e6464 7c7272 a29898"),
+				"QSTONE": Kit.hex("423634 685852 927e76 baa89e e4d6cc")},
+			{"name": "grey silt", "QMUD": Kit.hex("565e5e 768080 808a8a 8c9696 b2baba"), "QFEN": Kit.hex("26302f 384644 42504e 4e5c5a 748280"),
+				"QROCK": Kit.hex("362e34 544a52 60565e 6e646c 9a9098"), "QCHALK": Kit.hex("969a9c bcc0c2 c6caca d0d4d4 e8ecec"),
+				"QHIGH": Kit.hex("4e6660 6c8a80 78958a 84a096 a8c2b6"), "QSPARE": Kit.hex("3c4246 5a6066 666c72 747a80 9aa0a6"),
+				"QSTONE": Kit.hex("2e3642 4e5868 78828e a4acb4 d2d8dc")},
+		],
+		"water": [
+			{"name": "still yellow", "QPOOL": QPOOL, "QTIDE": QTIDE},
+			{"name": "rust", "QPOOL": Kit.hex("4a1e10 6e3018 864020 aa6238 d29c74 f2dcc4"), "QTIDE": Kit.hex("8a3a1c c0643a e4a07a")},
+			{"name": "milk green", "QPOOL": Kit.hex("1e4a40 326a5c 427e6e 68a490 a4ccba e0f0e6"), "QTIDE": Kit.hex("4a8a76 8cc0a8 cae6d4")},
 		],
 	}
