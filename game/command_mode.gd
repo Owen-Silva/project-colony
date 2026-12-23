@@ -102,6 +102,8 @@ var _compact := false
 var _full_text := {}               # kind -> "Chop Z"
 var _key_text := {}                # kind -> "Z"
 const WORD_H := 9                  # map-1222: art px the one-word line adds under the compact card's icon + key
+const WORDS_MIN_W := 480           # ... in a window at least this wide (art px); a phone-narrow one keeps the letters alone
+var _words := false                # the word line is up
 var _place_sig: Array = []         # what the placement last read (re-placed only when it changes)
 var _mouse_in := false           # the mouse moved inside the window since entering (edge scroll is armed)
 
@@ -750,13 +752,13 @@ func _sync_words() -> void:
 	for kind in buttons:
 		var b: Button = buttons[kind]
 		var l: Label = b.get_node("Word")
-		l.visible = _compact
+		l.visible = _words
 		l.offset_top = -(WORD_H + 5) * k
 		l.offset_bottom = -3 * k
 		for st: StringName in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
 			var s: StyleBox = b.get_theme_stylebox(st)
 			if s != null and s.has_meta(&"foot"):
-				s.content_margin_bottom = float(s.get_meta(&"foot")) + (WORD_H * k if _compact else 0)
+				s.content_margin_bottom = float(s.get_meta(&"foot")) + (WORD_H * k if _words else 0)
 
 ## The tall fade's cut-away (game/tall_fade.gd), or null before the world view exists.
 func cut_fade():
@@ -897,15 +899,17 @@ static func _free_x(blocks: Array, top: float, size: Vector2, view_w: float, mar
 
 ## Full names ("Chop Z") or icon + key ("Z"; the name is in the button's tooltip). The card is re-sized either way.
 func _set_compact(on: bool) -> void:
-	if on != _compact:
+	var words := on and card.get_viewport_rect().size.x >= WORDS_MIN_W * GameTheme.ui_scale
+	if on != _compact or words != _words:
 		_compact = on
+		_words = words
 		if _title != null:
 			_title.visible = not on
 		for kind in buttons:
 			var b: Button = buttons[kind]
 			b.text = String(_key_text.get(kind, "")) if on else String(_full_text.get(kind, b.text))
 			var w := PixelFont.text_width(b.text) + 26
-			if on:
+			if words:
 				w = maxi(w, PixelFont.text_width(b.get_node("Word").text) + 12)
 			GameTheme.set_min(b, Vector2(w, 0))
 		_sync_words()
