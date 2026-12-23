@@ -443,3 +443,114 @@ func test_firm_grow_state_paid_level_is_the_companys(t) -> void:
 		a[0].step()
 		s2.step()
 	t.check(s2.state_hash() == a[0].state_hash(), "and 200 ticks on")
+
+# --- firm-grow-2: the lot, the start hour, the panel's answer ----------------------------------------------------------
+
+const FOREIGN := 987654              # a building id nobody has
+
+## A company in a level 1 building that needs a bigger lot for level 2, has the room and passes every rule:
+## [sim, fid, building].
+static func _growing_firm(seed: int) -> Array:
+	var s = CW._town(seed, true)
+	var c = s.colony
+	var e = c.econ
+	var fm = e.firms
+	fm.grace_h = -1000000
+	c.instant_build = false
+	for row in _works(c):
+		var b: Dictionary = row[0]
+		var fid: int = row[1]
+		var g: int = fm.s_g[fm.kind[fid]]
+		if g < 0 or int(fm.proj[fid]) >= 0 or int(fm.level[fid]) != 1 or LG.Levels.lv(b) != 1:
+			continue
+		if LG.Levels.size(String(b.kind), 2) == Vector2i(int(b.w), int(b.h)) or LG.Levels.grow_anchor(c, b, 2).x < 0:
+			continue
+		fm.age_d[fid] = 30
+		fm.util_ema[fid] = DE.BP
+		fm.profit_ema[fid] = 1000
+		_staffed(fm, fid, fm.jobs_at(fm.kind[fid], 1))
+		e.market.short_bp[g] = DE.BP
+		var d: Dictionary = LG.desirability(c, b)
+		if String(d.block) != "" or int(d.score) < int(d.need):
+			continue
+		EL.new()._fund(e, fid, e.construction.expansion_cost(String(DE.SECTORS[fm.kind[fid]].kind), 1, 2) * 3 + fm.reserve(fid))
+		return [s, fid, b]
+	return [s, -1, null]
+
+## Build up (or clear again) every free tile round b.
+static func _box(c, b: Dictionary, on: bool) -> void:
+	for y in range(int(b.y) - 1, int(b.y) + int(b.h) + 1):
+		for x in range(int(b.x) - 1, int(b.x) + int(b.w) + 1):
+			var k := LG.Defs.tkey(x, y)
+			if on and not c.world.blocked.has(k):
+				c.world.blocked[k] = FOREIGN
+			elif not on and int(c.world.blocked.get(k, 0)) == FOREIGN:
+				c.world.blocked.erase(k)
+
+## The scan picked firm fid; its start hour comes.
+static func _start_hour(s, fid: int) -> void:
+	var e = s.colony.econ
+	e.entry._left = PackedInt64Array()
+	e.entry._left.resize(DE.SECTORS.size())
+	e.entry._cand = PackedInt64Array([fid, e.firms.serial_of(fid)])
+	e.entry._ci = 0
+	e.entry._done = 0
+	e.sim = s          # as in a step: the economy reaches the town's buildings
+	e.entry._exp_run(e)
+	e.sim = null
+	e.entry._left = PackedInt64Array()
+
+## A building with no room for the bigger lot: its company pays nothing and starts nothing, and the panel says why.
+func test_firm_grow_no_room_nothing_paid(t) -> void:
+	var P = load("res://ui/levels_panel.gd")
+	var r := _growing_firm(43)
+	t.check(r[2] != null, "a company that may grow")
+	if r[2] == null:
+		return
+	var s = r[0]
+	var e = s.colony.econ
+	var fid: int = r[1]
+	var cash: int = e.ledger.bal(DE.ACC_FIRM + fid)
+	var jobs: int = e.construction.projects.size()
+	_box(s.colony, r[2], true)
+	e.sim = s
+	var why: String = e.entry.why_not(e, fid)
+	var line: String = P.company_wait(s.colony, r[2], LG.desirability(s.colony, r[2]))
+	e.sim = null
+	t.check(why == "no_room", "the rule: '%s'" % why)
+	t.check(line == "there is no room around it for a bigger building", "the panel: '%s'" % line)
+	_start_hour(s, fid)
+	t.check(int(e.firms.proj[fid]) < 0 and not r[2].has("eup"), "nothing starts: project %d" % int(e.firms.proj[fid]))
+	t.check(e.ledger.bal(DE.ACC_FIRM + fid) == cash and e.construction.projects.size() == jobs, "nothing is paid or borrowed")
+	_box(s.colony, r[2], false)
+	_start_hour(s, fid)
+	t.check(int(e.firms.proj[fid]) >= 0 and int(r[2].get("eup", 0)) == 2, "with room it starts: project %d" % int(e.firms.proj[fid]))
+
+## The room went while the company was building: the building stays, so its company stays at its level too.
+func test_firm_grow_room_lost_half_way(t) -> void:
+	var r := _growing_firm(43)
+	t.check(r[2] != null, "a company that may grow")
+	if r[2] == null:
+		return
+	var s = r[0]
+	var b: Dictionary = r[2]
+	var e = s.colony.econ
+	var fm = e.firms
+	var fid: int = r[1]
+	for room in [false, true]:
+		_start_hour(s, fid)
+		var pid: int = fm.proj[fid]
+		t.check(pid >= 0 and int(b.get("eup", 0)) == 2, "it starts: project %d" % pid)
+		if pid < 0:
+			return
+		var p: Dictionary = e.construction._find(pid)
+		if not room:
+			_box(s.colony, b, true)
+		e.sim = s
+		e.construction._finish(e, p, e.h)
+		e.sim = null
+		_box(s.colony, b, false)
+		var lv := 2 if room else 1
+		t.check(LG.Levels.lv(b) == lv and int(fm.level[fid]) == lv, "room %s: building level %d, company level %d" % [room, LG.Levels.lv(b), int(fm.level[fid])])
+		t.check(int(fm.proj[fid]) < 0 and not b.has("eup") and fm.status[fid] == DE.FS_ACTIVE, "and it is free to try again")
+		t.check(String(p.state) == ("done" if room else "cancelled"), "the job: %s" % p.state)

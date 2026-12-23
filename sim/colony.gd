@@ -4592,21 +4592,34 @@ func econ_upgrade_begin(cell: int, owner_acct: int, to: int) -> void:
 	if owner_acct > 0 and int(b.get("own", 0)) == 0:
 		b.eo = owner_acct      # (a citizens family's building, grown by its charter firm, stays the family's: no "eo")
 
+## firm-grow-2: can the building on `cell` stand at level `to`? A step that needs a bigger lot needs free ground round
+## it; true too when there is nothing to grow. Reads only (Levels.grow_anchor).
+func econ_lot_fits(cell: int, to: int) -> bool:
+	var b = econ_building_at(cell)
+	if b == null or not Levels.valid_level(String(b.kind), to) or to <= Levels.lv(b):
+		return true
+	var s := Levels.size(String(b.kind), to)
+	return (s.x == int(b.w) and s.y == int(b.h)) or Levels.grow_anchor(self, b, to).x >= 0
+
 ## The expansion on `cell` ended: done -> the building is its new level (the lot grows if it must); else it stays.
-func econ_upgrade_end(cell: int, done: bool) -> void:
+## False: it was done, but the ground round it was built up meanwhile, so the building stays as it is.
+func econ_upgrade_end(cell: int, done: bool) -> bool:
 	var b = econ_building_at(cell)
 	if b == null or not b.has("eup"):
-		return
+		return true
 	var to := int(b.eup)
 	b.erase("eup")
 	if not done or to <= Levels.lv(b):      # firm-grow: a building the state raised meanwhile never goes down
-		return
+		return true
 	var kind := String(b.kind)
 	var at := Levels.lv(b)
-	if _econ_level(b, to):
-		var bd := Levels.beds(String(b.kind), to)
-		_event("The %s is now %s%s." % [Levels.level_name(kind, at).to_lower(), Levels.a_name(String(b.kind), to),
-			"" if bd <= 0 else " (%d beds)" % bd])
+	if not _econ_level(b, to):
+		_event("The %s could not get bigger: there is no room around it." % Levels.level_name(kind, at).to_lower())
+		return false
+	var bd := Levels.beds(String(b.kind), to)
+	_event("The %s is now %s%s." % [Levels.level_name(kind, at).to_lower(), Levels.a_name(String(b.kind), to),
+		"" if bd <= 0 else " (%d beds)" % bd])
+	return true
 
 ## firm-grow: the state paid b's step to level `to`: the company working in it goes to that level too.
 func company_level_up(b: Dictionary, to: int) -> void:

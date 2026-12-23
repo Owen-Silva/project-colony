@@ -94,6 +94,8 @@ static func company_wait(c, b: Dictionary, d: Dictionary) -> String:
 		"low_land_value":
 			var hp := Growth.help_text(Growth.help_mask(kind, d.parts), good)
 			return "its land value is too low." + ((" " + hp) if hp != "" else "")
+		"no_room":
+			return "there is no room around it for a bigger building"
 	return ""
 
 ## 12345 -> "12,345".

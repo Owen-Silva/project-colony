@@ -665,9 +665,12 @@ func _host_lv_max(e, si: int) -> int:
 		return top
 	return clampi(int(ho.econ_level_max(lk)), 1, top)
 
+## _grow_gate's "no" for a building without room for the bigger lot. Below 0 = no news story (the panel says it).
+const NO_ROOM := -2
+
 ## v0.2.4 LV-C: may firm fid's building grow lv -> lv + 1? 0 = yes; -1 = no, quietly (research has not unlocked the
-## level, or the building is burning / locked); else the cause the news gives (no road, no power, few services, or a
-## lot whose desirability is under the level's need: low land value).
+## level, or the building is burning / locked), NO_ROOM the same; else the cause the news gives (no road, no power, few
+## services, or a lot whose desirability is under the level's need: low land value).
 func _grow_gate(e, fid: int, si: int, lv: int) -> int:
 	if lv + 1 > _host_lv_max(e, si):
 		return -1
@@ -691,6 +694,8 @@ func _grow_gate(e, fid: int, si: int, lv: int) -> int:
 			return -1
 	if int(d.get("score", 0)) < int(d.get("need", 0)):
 		return DE.Cause.LOW_LAND_VALUE
+	if ho.has_method("econ_lot_fits") and not ho.econ_lot_fits(cell, lv + 1):    # last: it walks the ground round the lot
+		return NO_ROOM
 	return 0
 
 ## The news of a firm held back at level lv: a = b = lv. Short of services: a = -(mask of the kinds it misses,
@@ -844,6 +849,8 @@ func why_not(e, fid: int) -> String:
 	if si == fm._house_si() and not fm.crowded(fid):
 		return "beds_free"
 	var gz := _grow_gate(e, fid, si, lv)
+	if gz == NO_ROOM:
+		return "no_room"
 	return "" if gz == 0 else ("locked" if gz < 0 else String(DE.CAUSE_IDS[gz]))
 
 ## Stage 4: up to EXP_PER_HOUR candidates an hour, best first, MAX_EXPANSIONS a quarter. A candidate that is no longer
