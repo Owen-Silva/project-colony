@@ -81,6 +81,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: cbb1e4b8ca645038f2d727ecb94af3f47c4ef2b5
           persist-credentials: false
 
       - name: Export and smoke test (tools/cloud_export_smoke_win.sh)
@@ -138,7 +139,7 @@ jobs:
 
   macos:
     needs: tag
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
     permissions:
       contents: read
@@ -148,6 +149,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: cbb1e4b8ca645038f2d727ecb94af3f47c4ef2b5
           persist-credentials: false
 
       - name: Export and smoke test (tools/cloud_export_smoke_mac.sh)
