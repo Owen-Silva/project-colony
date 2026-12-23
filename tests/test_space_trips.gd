@@ -32,6 +32,7 @@ var dig := 1
 var friend := 0                        # rounds since he joined
 var crowd := []                        # [planet, player, who lived there] while a town is over the cap for a test
 var known := {}                        # {count, hash} of ms[0], empty after anything but _act
+var whys := {}                         # {order: {why it was refused: how often}}
 var asleep_sum := {}                   # {hash of the text: its count}
 var spots: Array = []                  # places on the other planet for a first landing
 
@@ -84,8 +85,20 @@ func _same(what: String) -> void:
 
 func _known() -> Dictionary:
 	if known.is_empty():
-		known = {"count": _count(ms[0]), "hash": F._hash(ms[0])}
+		known = {"count": _count(ms[0]), "hash": _parts(ms[0])}
 	return known
+
+## The hash by parts: who is away, the ships, orders that wait for their turn, who sleeps, then every planet awake.
+static func _parts(u) -> Dictionary:
+	var c: Array = u.canonical()
+	var out := {"who is away": hash(c[0]), "the ships": hash(c[1]), "orders that wait": hash(c[2]), "who sleeps": hash(c[3])}
+	for id: int in u.ids:
+		out["planet %d" % id] = u.bodies[id].state_hash()
+	return out
+
+static func _changed(a: Dictionary, b: Dictionary) -> String:
+	var all: Array = a.keys() + b.keys().filter(func(k): return not a.has(k))
+	return ", ".join(all.filter(func(k): return a.get(k) != b.get(k)))
 
 ## One thing happens on every machine with the clock standing still. `gone` = what is meant to be lost with it.
 ## -> true when it changed anything.
@@ -103,7 +116,7 @@ func _act(op: String, what: Callable, gone := {}) -> bool:
 	_heroes(op)
 	var moved: bool = JSON.stringify(u.fleet.to_dict()) != rows
 	if was.hash != now.hash and not moved and op in ["load", "unload", "launch", "sent on", "land", "name"]:
-		_wrong("%s was refused and still changed the world" % op)
+		_wrong("%s was refused and still changed the world: %s" % [op, _changed(was.hash, now.hash)])
 	if moved:
 		for id: int in u.ids:
 			var b := Census.books(u.bodies[id])
@@ -116,12 +129,36 @@ func _act(op: String, what: Callable, gone := {}) -> bool:
 ## An order as a player gives it. For a planet asleep it waits there, and the planet wakes for it.
 func _order(op: String, cmd: Dictionary, pid: int, body: int) -> bool:
 	if not ms[0].asleep(body):
+		_ask_first(op, cmd, pid, body)
 		return _act(op, func(m): F._do(m, cmd.duplicate(true), pid, body))
 	_act("order that waits", func(m): F._do(m, cmd.duplicate(true), pid, body))
 	if (ms[0].naps[body].held as Array).is_empty():
 		return false
 	_wake(body)
+	# The planet handed the order over: it is on the list now and leaves it with its turn, refused or not. So the world
+	# before it is compared as if the list were empty, or every refusal would look like a change.
+	if ms[0]._orders.size() != 1:
+		_wrong("%d orders wait after the planet woke for one" % ms[0]._orders.size())
+	_known().hash["orders that wait"] = hash(Rest.texts([]))
+	_ask_first(op, cmd, pid, body)
 	return _act(op, func(m): m.apply_due())
+
+## Why a launch will be refused, counted. The question is put to one machine only: if it wrote anything, _same would tell.
+func _ask_first(op: String, cmd: Dictionary, pid: int, body: int) -> void:
+	if not op in ["launch", "sent on"]:
+		return
+	var u = ms[0]
+	var pad := int(cmd.pad)
+	var why := Flights.launch_error(u, pid, body, pad, int(cmd.to))
+	if why == "" and (int(cmd.x) != -1 or int(cmd.y) != -1):
+		var r := Flights.waiting(u, pid, pad)
+		if r.is_empty():
+			r = Flights.standing(u, pid, body, pad)
+		why = Flights.place_error(u, pid, int(cmd.to), r.load, int(cmd.x), int(cmd.y))
+	if why != "":
+		if not whys.has(op):
+			whys[op] = {}
+		whys[op][why] = int(whys[op].get(why, 0)) + 1
 
 ## The planet wakes: it has what it had, and what its towns did meanwhile as the news tell it.
 func _wake(id: int) -> void:
@@ -442,6 +479,11 @@ func test_trips_a_thousand_with_three_players(p_t) -> void:
 		_nights(to)
 		_room_again()
 		_turn(rng.randi_range(0, PLAYERS - 1), to)
+		if rounds % 3000 == 0:
+			print("SPACEWIRE TRIPS round %d: %d trips, %d launches, %d refused, %d sent on; towns %s; ships %s" % [rounds,
+				int(n.get("trips", 0)), int(n.get("launch", 0)), int(n.get("launch refused", 0)), int(n.get("sent on", 0)),
+				range(PLAYERS).map(func(p): return [ms[0].population(p, ms[0].HOME), ms[0].population(p, to)]),
+				ms[0].fleet.rows.map(func(q): return [int(q.pid), int(q.ph), int(q.from), (q.load as Dictionary).size()])])
 	_same("at the end")
 	_steps(2000)
 	_same("2000 ticks later")
@@ -452,7 +494,11 @@ func test_trips_a_thousand_with_three_players(p_t) -> void:
 	var names: Array = n.keys()
 	names.sort()
 	print("SPACEWIRE TRIPS rounds=%d tick=%d %d ms" % [rounds, u.tick, Time.get_ticks_msec() - ms0])
-	print("SPACEWIRE TRIPS %s" % ", ".join(names.map(func(k): return "%s %d" % [k, int(n[k])])))
+	for i in range(0, names.size(), 14):
+		print("SPACEWIRE TRIPS %s" % ", ".join(names.slice(i, i + 14).map(func(k): return "%s %d" % [k, int(n[k])])))
+	for op: String in whys:
+		for why: String in whys[op]:
+			print("SPACEWIRE TRIPS %s refused %d: %s" % [op, whys[op][why], why])
 	print("SPACEWIRE TRIPS digest=%d lost or doubled=%d" % [dig, bad])
 	t.check(int(n.get("trips", 0)) >= TRIPS, "only %d trips" % int(n.get("trips", 0)))
 	for k: String in ["sleeps", "wakes", "machines joined", "hosts changed", "lost", "rocket gone", "leaves in the ship", "joins in the ship",

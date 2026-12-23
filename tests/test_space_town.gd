@@ -75,8 +75,12 @@ func test_town_a_march_turns_back_when_he_goes_offline(t) -> void:
 	var u = g[0]
 	var s = u.home
 	_leave(u, 0)
+	var there := int(s.civ_war.rows[g[1]].arrive_tick)
+	W._go(t, s, there - 1000)       # just before they arrive: the bandits' own shield for who is offline comes minutes later
+	t.check(W._state(s, g[1]) == St.MARCH and s.tick < there, "setup: still on the way (state %d)" % W._state(s, g[1]))
 	_says(u, false, 0)
 	t.check(not s.online(0) and not u.online(0) and u.where(0) < 0, "setup: he left the game while in space")
+	t.check(not s.raids.colony_shielded(0, there), "setup: no other shield covers him when they arrive")
 	var came := false
 	var until: int = s.tick + 12 * DAY
 	while s.tick < until and W._state(s, g[1]) in [St.MARCH, St.HERE]:

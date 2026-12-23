@@ -42,6 +42,7 @@ OLD = [
     ("r8 stale", "a change deep in a ship is not in the hash", SH, "if _seen != rows:", "if _seen.size() != rows.size():", A, "test_apart_waiting_ships_are_put_in_order_once"),
     ("r10", "the worker makes another planet than the landing turn does", U, "var from := int(b.seed)", "var from := int(b.seed) + 1", H, "test_ahead_the_same_with_and_without_the_worker"),
     ("r11", "a planet does not hear that a player left the game", U, "now.append(where(pid) * 2 + int(online(pid)))", "now.append(where(pid) * 2)", A, "test_apart_a_town_founded_for_a_player_who_left"),
+    ("t1", "the trips test calls every refused order that waited a change", "tests/test_space_trips.gd", '_known().hash["orders that wait"] = hash(Rest.texts([]))', "pass", "test_space_tripcheck", "test_tripcheck_a_refused_order_that_waited"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
