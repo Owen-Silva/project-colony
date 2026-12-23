@@ -273,6 +273,10 @@ func cover_landing() -> void:
 		_cover_up()
 		_cover_hold()
 
+## The landing cover is up only for the work on this screen (the planet's art is in).
+func cover_waits() -> bool:
+	return _hold_t0 > 0
+
 func _hold_step(cx: float, cy: float, half: Vector2) -> void:
 	if Time.get_ticks_msec() - _hold_t0 < HOLD_MS:
 		var x1 := floori((cx + half.x) / CHUNK_PX)

@@ -445,7 +445,10 @@ static func _palette_row(b: int, cols: Array) -> void:
 ## planet resets every row to its fallback and queues its biome rows; then each call measures at most
 ## PAL_STEPS_PER_FRAME ground layers / tree lists (cached by image) and uploads a row once it is complete. A biome
 ## whose material row was not baked draws row 0's looks in the world, so its map row is MAP_COLORS too.
-static func refresh_palette() -> void:
+## budget_usec > 0 (under the landing cover): more steps, for about that long. One a frame shows a joiner the fallback
+## colours (an orange autumn plain) for a second and more after the cover is gone.
+static func refresh_palette(budget_usec := 0) -> void:
+	var t0 := Time.get_ticks_usec()
 	palette_texture()
 	var p = BiomeBake.current()
 	if p != _pal_planet:
@@ -467,7 +470,7 @@ static func refresh_palette() -> void:
 		if dirty:
 			_palette_tex.update(_palette_img)
 	var steps := 0
-	while steps < PAL_STEPS_PER_FRAME and (not _pal_todo.is_empty() or not _pal_work.is_empty()):
+	while (steps < PAL_STEPS_PER_FRAME or Time.get_ticks_usec() - t0 < budget_usec) and (not _pal_todo.is_empty() or not _pal_work.is_empty()):
 		if _pal_work.is_empty():
 			_pal_work = [_pal_todo.pop_front(), 0, []]          # biome, next Biomes.Kind, colour per kind
 		var b: int = _pal_work[0]
@@ -1291,18 +1294,21 @@ class Regions extends RefCounted:
 			if keep:
 				_fog_differs()
 
-	## Marks (explore.fog_dirty) the chunks of the kept regions whose fog is not the one drawn.
+	## Marks (explore.fog_dirty) the chunks of the kept regions, and of the ring round them, whose fog is not the one drawn.
 	func _fog_differs() -> void:
 		var n := CHUNKS_PER_REGION
 		for rk: Vector2i in regions:
 			var g: PackedInt64Array = regions[rk][6]
-			for y in n:
-				var row := (rk.y * n + y) * Defs.WORLD_WIDTH_CHUNKS + rk.x * n
-				for x in n:
-					var bits: Array = ex.chunk_bits(row + x)
+			for y in range(-1, n + 1):
+				var cy := rk.y * n + y
+				if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
+					continue
+				for x in range(-1, n + 1):
+					var ck := cy * Defs.WORLD_WIDTH_CHUNKS + posmod(rk.x * n + x, Defs.WORLD_WIDTH_CHUNKS)
+					var bits: Array = ex.chunk_bits(ck)
 					var gi := 2 * ((y + 1) * FOG_ST_W + x + 1)
 					if g[gi] != bits[0] or g[gi + 1] != bits[1]:
-						ex.fog_dirty[row + x] = true
+						ex.fog_dirty[ck] = true
 
 	## Queue newly explored / edited chunks (nearest tile (cx, cy) first), blit some of them within
 	## budget_usec (at least one chunk), and repaint the fog cells that changed (sim.explore.fog_dirty).
