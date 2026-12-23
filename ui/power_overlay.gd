@@ -35,6 +35,8 @@ static func net_color(net: Dictionary) -> Color:
 static func flags(sim, me: int = -1) -> Array:
 	var c = _colony(sim, me)
 	var out: Array = []
+	if c == null:
+		return out
 	for b in c.buildings:
 		if not b.done or not Power.is_consumer(b):
 			continue
@@ -54,6 +56,8 @@ static func flags(sim, me: int = -1) -> Array:
 ## One-line summary for the map's legend chip.
 static func summary(sim, me: int = -1) -> String:
 	var c = _colony(sim, me)
+	if c == null:
+		return "POWER  " + Contract.NO_COLONY
 	var sup := 0
 	var dem := 0
 	for n in c.power.networks:
@@ -81,6 +85,8 @@ static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, f
 	var c = _colony(sim, me)
 	var ppt: float = v.ppt
 	o.draw_rect(Rect2(Vector2.ZERO, view_size), DIM)
+	if c == null:
+		return
 	var colour := {}                      # network id -> Color
 	for n in c.power.networks:
 		colour[int(n.id)] = net_color(n)

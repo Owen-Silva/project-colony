@@ -172,7 +172,7 @@ static func first_open(c) -> bool:
 func refresh(sim) -> void:
 	_sim = sim
 	var c = Contract.colony(sim)
-	var b = c.building(building_id)
+	var b = c.building(building_id) if c != null else null
 	var on: bool = b != null and String(b.kind) == Charter.KIND and bool(b.done)
 	if visible != on:
 		visible = on

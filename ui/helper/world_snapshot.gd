@@ -220,6 +220,7 @@ func colony(ctx: Dictionary) -> Dictionary:
 	var c = _my_colony(sim, me)
 	var lines: Array = ["== My colony =="]
 	if c == null:
+		lines.append(Contract.NO_COLONY + ".")
 		return {"lines": lines, "prio": 1}
 	var cit_mine: bool = UiApi.on(sim) and Contract.me(sim) == me   # UiApi reads Contract's pid: only when it's mine
 	# Hero
