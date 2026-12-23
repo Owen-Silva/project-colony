@@ -3,6 +3,7 @@ extends RefCounted
 ## Never touches nodes, Input, or wall-clock time. Only Commands change it.
 
 const Defs = preload("res://sim/defs.gd")
+const Look = preload("res://sim/look.gd")   # lane look-pure
 const World = preload("res://sim/world.gd")
 const Colony = preload("res://sim/colony.gd")
 const Creatures = preload("res://sim/creatures.gd")
@@ -977,6 +978,8 @@ func pending_count() -> int:
 func apply_due() -> void:
 	if _queue.is_empty():
 		return
+	var was := Look.on   # lane look-pure: a command decides, also when it runs between two steps (paused, lockstep)
+	Look.on = Look.STEP
 	var keep: Array = []
 	var worst := -1
 	for cmd in _queue:
@@ -989,6 +992,7 @@ func apply_due() -> void:
 		else:
 			keep.append(cmd)
 	_queue = keep
+	Look.on = was
 
 ## MP-CORE (net/MP_CONTRACT.md 3): route by `by` and the type's scope, then run the command as its player.
 ## `by` absent = player 0, every scope (single player, tests, replays: today exactly); >= 0 = the sender's pid,
@@ -1487,11 +1491,18 @@ func _step_multi() -> void:
 		if not transport._sim_ev.is_empty(): _transport_events()
 	tick += 1
 
+## One tick. Everything it runs uses a step's own cached answers, never one a panel left behind (sim/look.gd).
+func step() -> void:
+	var was := Look.on
+	Look.on = Look.STEP
+	_step()
+	Look.on = was
+
 ## One player (MP-CORE perf): today's single-player tick, phase for phase and draw for draw, with no player loops and
 ## no switching (players[0] acts throughout). The Hero gets the compat values only where something may read it:
 ## before army.tick when it has units and before civs.step when it is due; between ticks it is brought current by
 ## whatever reads it (player_state, _player_dict, a switch to another player: add_player).
-func step() -> void:
+func _step() -> void:
 	if not joining.is_empty():
 		_join_step()   # JOINSPREAD: before this tick's commands (a join's first step ran in its own command)
 	if players.size() != 1:
