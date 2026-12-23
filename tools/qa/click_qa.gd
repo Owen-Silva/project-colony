@@ -430,6 +430,7 @@ func _award() -> void:
 ## animal walking at the pointer. Placed = a storage site at the green ghost's tile within 2 s.
 func _place_hand() -> void:
 	s.paused = false
+	var there := 0
 	for i in 36:
 		if s.hero_down > 0:
 			print("CLICKQA note: hero down, stopped at try %d" % i)
@@ -456,7 +457,13 @@ func _place_hand() -> void:
 		var cr = null
 		if i % 3 > 0:
 			cr = s.creatures.spawn(Defs.Creature.GRAZER, at)
+			var sz: Vector2i = main.hand_size()   # its body at the pointer: the middle of the footprint, feet 10 px lower
+			cr.x = posmod(at.x * Defs.SUB + sz.x * Defs.SUB / 2, Defs.WORLD_W * Defs.SUB)
+			cr.y = at.y * Defs.SUB + sz.y * Defs.SUB / 2 + 10 * Defs.SUB / Defs.TILE_PX
+			cr.px = cr.x
+			cr.py = cr.y
 			await qa.frames(2)
+			there += int(main.creature_at(pos) == int(cr.id))
 		var g := "ghost_ok %s at %s want %s, animal %d, under %s" % [main.ghost_ok, main.ghost_tile, at, main.creature_at(pos), qa.ui_at(pos)]
 		await qa.click(pos)
 		var site = [null]
@@ -474,6 +481,8 @@ func _place_hand() -> void:
 			s.creatures.list.erase(cr)
 		main.set_hand("")
 		await qa.frames(3)
+	print("CLICKQA place: the animal was at the pointer on %d tries" % there)
+	_count("place_setup", there >= 20, "the animal was at the pointer on only %d tries (driver)" % there)
 	s.paused = true
 
 func _place_spot(i: int) -> Vector2i:
