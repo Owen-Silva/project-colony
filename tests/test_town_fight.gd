@@ -741,6 +741,8 @@ func test_house_falls(t) -> void:
 		while k < 2400 and not o.town_fight.solid.dmg.get(sid, {}).has(top):
 			B.morale[e] = nerve
 			B.hp[e] = 1000000
+			B.x[e] = by.x * AD.SUB   # (his squad has the number of one of the dead garrison's: the town sends it about)
+			B.y[e] = by.y * AD.SUB
 			o.step()
 			k += 1
 		t.check(by.x >= 0 and B.is_live(e) and o.town_fight.solid.dmg.get(sid, {}).has(top) == (nerve < AD.WAVER),
