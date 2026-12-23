@@ -2273,8 +2273,9 @@ func _left_press(sp: Vector2) -> void:
 	if bid != 0:
 		var b = my_colony().building(bid)
 		if b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and _dist(t) <= BREAK_REACH:
-			if ColonyHud.family_keeps(sim, b):   # lane v021-uipolish: a family's own building (jobs on) stays
-				hud.toast(ColonyHud.FAMILY_KEEPS_TOAST)
+			var keeps := ColonyHud.keeps_toast(sim, b)   # lane v021-uipolish: a family's own building (jobs on) stays, a company's too
+			if keeps != "":
+				hud.toast(keeps)
 				return
 			_left_mode = "decon"
 			_decon_id = bid
@@ -2623,8 +2624,9 @@ func deselect() -> void:
 
 func request_cancel_selected() -> void:
 	if selected_id != 0:
-		if ColonyHud.family_keeps(sim, my_colony().building(selected_id)):   # lane v021-uipolish
-			hud.toast(ColonyHud.FAMILY_KEEPS_TOAST)
+		var keeps := ColonyHud.keeps_toast(sim, my_colony().building(selected_id))   # lane v021-uipolish
+		if keeps != "":
+			hud.toast(keeps)
 			return
 		_enq(Commands.cancel(sim.tick, selected_id))
 		ui_sound("ui_cancel")
