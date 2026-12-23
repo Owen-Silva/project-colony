@@ -706,7 +706,8 @@ func _process(delta: float) -> void:
 	_update_left(delta)
 	_send_attack_intent()
 	# Title / game-over screen; lane landing-laws: the Landing laws card (only the landing tick runs before it).
-	var frozen: bool = title.visible or my_defeated() or (landing_laws != null and landing_laws.is_open())
+	var card_up: bool = title.visible or (landing_laws != null and landing_laws.is_open())
+	var frozen: bool = card_up or my_defeated()
 	var _p_sim := Time.get_ticks_usec()
 	var alpha: float = net.alpha if net != null and net.ls.sim != null else (1.0 if frozen else sleep.advance(clock, delta))   # lane lockstep: turns run in net/session.gd; lane qol: asleep = the same ticks, faster
 	prof["sim"] = prof.get("sim", 0) + Time.get_ticks_usec() - _p_sim
@@ -833,7 +834,7 @@ func _process(delta: float) -> void:
 	hud.set_status_right(hud_colony.badge_right())   # words-1222: left of a tall panel, never over its title
 	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
 
-	if playing and not frozen and not bench_on:
+	if playing and not card_up and not bench_on and not lost_alone():   # v030-clicks 12: a lost host still autosaves his friends' world
 		_autosave_t += delta
 		if _autosave_t >= AUTOSAVE_SECONDS:
 			autosave()
@@ -958,7 +959,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_held.clear()
 		_left_released()
-	elif what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not bench_on and sim != null and not my_defeated():
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not bench_on and sim != null and not lost_alone():
 		autosave()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_leave_on_close()   # lane sm2-lock
@@ -1793,6 +1794,12 @@ func my_defeated() -> bool:
 		return false
 	return sim.game_over if me == 0 else bool(MeView.player(sim, me).defeated)
 
+## v030-clicks 12: my colony is lost and nobody else lives in this world. Only then do the autosave, the save on closing
+## the window and Save & Quit skip: a lost world never overwrites the last good save, but a lost HOST must keep saving
+## the world his friends still play in (nobody else can: a guest never saves it).
+func lost_alone() -> bool:
+	return my_defeated() and sim.players.size() < 2
+
 func my_hero_tile() -> Vector2i:
 	return sim.hero_tile() if me == 0 else sim.hero_tile_for(me)
 
@@ -1927,7 +1934,7 @@ func load_latest() -> void:
 func quit_to_title() -> void:
 	if _menu_paused:
 		sim.paused = false          # the Esc menu's pause is not game state: never save it (QA-2: worlds loaded frozen)
-	if playing and not my_defeated():
+	if playing and not lost_alone():
 		_autosave_t = 0.0
 		var err := save_world()
 		if err != "" and Time.get_ticks_msec() - _quit_fail_ms > QUIT_RETRY_MS:
