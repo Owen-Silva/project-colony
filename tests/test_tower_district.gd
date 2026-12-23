@@ -86,6 +86,22 @@ func test_tower_district_steps(t) -> void:
 	t.check(LG.desirability(c, _building("farm", 6)).block == "no_district", "district before road")
 	for kind in ["warehouse", "coal_generator", "research_hut"]:
 		t.check(Levels.can_upgrade(c, _building(kind, 6), 7) == "", "public upgrade anywhere: %s" % kind)
+	for kind in ["farm", "ranch", "mill", "steel_mill"]:       # factories and farms: the same rule, whoever owns or pays
+		for own in [0, 7]:
+			var b := _building(kind, 6)
+			b["own"] = own
+			c.econ.zoning.reset()
+			t.check(Levels.can_upgrade(c, b, 7, own) == "only homes can reach level 7 outside a tower district",
+				"%s of owner %d outside a district: '%s'" % [kind, own, Levels.can_upgrade(c, b, 7, own)])
+			c.econ.zoning.paint_district(11, 11, 11, 11, true)
+			t.check(Levels.can_upgrade(c, b, 7, own) == "", "%s of owner %d inside one: '%s'" % [kind, own, Levels.can_upgrade(c, b, 7, own)])
+	c.econ.zoning.reset()
+	t.check(Levels.can_upgrade(c, _building("mill", 5), 6) == "", "level 6 needs no district")
+	t.check(Levels.can_upgrade(c, _building("stone_house", 6), 7) == "", "a home needs none for level 7")
+	var need: Array = Levels.FAMILY.keys().filter(func(k) -> bool: return Levels.needs_district(k, 7))
+	need.sort()
+	t.check(need == ["alloy_foundry", "bakery", "cement_works", "electronics_plant", "farm", "glassworks", "kiln",
+		"machine_shop", "mason", "mill", "ranch", "sawmill", "smelter", "steel_mill", "weaver"], "the refused kinds: %s" % str(need))
 	c.tech.done.erase("arcologies")
 	t.check(LG.desirability(c, _building("farm", 6)).block == "locked", "research before district")
 

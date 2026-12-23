@@ -18,6 +18,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Charter = preload("res://sim/charter.gd")
+const Levels = preload("res://sim/levels.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const EconScreen = preload("res://ui/econ/econ_screen.gd")
 const R = Defs.Res
@@ -70,7 +71,7 @@ func charter_pre() -> void:
 	for a in c.agents:
 		if int(a.b) != 0:
 			working += 1
-	pre = {"goods": goods, "stock": Array(c.stock).duplicate(), "held": _held(c), "pop": c.population(), "working": working,
+	pre = {"goods": goods, "stock": Array(c.stock).duplicate(), "held": held(c), "cycles": in_cycles(c), "ups": upgrades(c), "pop": c.population(), "working": working,
 		"households": (x.get("households", []) as Array).size(), "pub": Array(x.get("public_stock", [])),
 		"game_min": qa.game_min(), "tick": int(_main().sim.tick)}
 	var gl := []
@@ -137,20 +138,24 @@ func charter_post() -> void:
 		check("charter_claims_folded", left == 0, "families' claims folded into the store (0 left)", "%d units still claimed" % left)
 	# 2 nothing lost from the store. The charter command applies INPUT_DELAY lockstep turns after the click and the town
 	# keeps working meanwhile: builders and haulers carry store goods to sites and workshop inputs (fs-sim seed 7: logs
-	# 444 -> 439 over 29 ticks). So judge the town's whole holding (store + in hand + at sites + workshop in/out, _held),
-	# which only a recipe cycle or a meal can lower in that window: allowed 2 + one cycle's input per workshop using the
-	# good. A loss at signing itself (the store or the families' share dropped) still fails.
+	# 444 -> 439 over 29 ticks). So judge the town's whole holding (held: store, hands, sites, upgrade steps, workshops
+	# and the goods a running cycle has taken). In that window it is lowered only by a meal or two (the 2), by a cycle
+	# that finishes (its goods are now the product) and by an upgrade that finishes (its goods are now the building):
+	# the last two are counted, not guessed. A loss at signing itself (the store or the families' share) still fails.
 	var lost := []
 	var moved := []
 	var st0: Array = pre.get("stock", [])
 	var h0: Array = pre.get("held", [])
-	var h1: Array = _held(c)
+	var h1: Array = held(c)
+	var spent: Array = upgrades_done(c, pre.get("ups", {}))
+	var cyc: Array = cycles_may_finish(c, pre.get("cycles", []), int(m.sim.tick) - int(pre.get("tick", 0)))
 	for r in mini(st0.size(), Defs.RES_COUNT):
 		var ds := int(c.stock[r]) - int(st0[r])
 		if r < h0.size():
 			var dh := int(h1[r]) - int(h0[r])
-			if dh < -(2 + _cycle_use(c, r)):
-				lost.append("%s %d->%d (store %d->%d)" % [Defs.RES_NAMES[r], int(h0[r]), int(h1[r]), int(st0[r]), int(c.stock[r])])
+			if dh < -(2 + int(cyc[r]) + int(spent[r])):
+				lost.append("%s %d->%d (store %d->%d, cycles %d, upgrades %d)" % [Defs.RES_NAMES[r], int(h0[r]), int(h1[r]), int(st0[r]), int(c.stock[r]),
+					int(cyc[r]), int(spent[r])])
 			elif ds < -2:
 				moved.append("%s store %d->%d, town %d->%d" % [Defs.RES_NAMES[r], int(st0[r]), int(c.stock[r]), int(h0[r]), int(h1[r])])
 		elif ds < -2:
@@ -194,31 +199,91 @@ func charter_post() -> void:
 
 ## The town's holding of each resource: store + carried by colonists + delivered to buildings and sites + workshop
 ## inputs and outputs. Hauling only moves goods between these.
-func _held(c) -> Array:
-	var h: Array = Array(c.stock).duplicate()
+static func held(c) -> Array:
+	var h: Array = in_cycles(c)
+	_add(h, c.stock)
 	for a in c.agents:
 		var r := int(a.get("carry", -1))
 		if r >= 0 and r < h.size():
 			h[r] += int(a.get("amt", 0))
 	for b in c.buildings:
-		for k in ["delivered", "inp", "out"]:
-			var v = b.get(k)
-			if v == null:
-				continue
-			for r in mini(h.size(), v.size()):
-				h[r] += int(v[r])
+		for k in ["delivered", "inp", "out", "up_dl"]:
+			if b.get(k) != null:
+				_add(h, b[k])
 	return h
 
-## One recipe cycle's input of r per finished workshop that uses it (what a cycle started in the click->apply window eats).
-func _cycle_use(c, r: int) -> int:
-	var n := 0
-	for b in c.buildings:
-		if not b.get("done", false):
+static func _add(h: Array, v) -> void:
+	for r in mini(h.size(), v.size()):
+		h[r] += int(v[r])
+
+## One cycle's goods of a workshop row ([[r, n], ...]): the recipe, the menu row `rc`, or the single craft (with its
+## optional goods). The batch is the caller's.
+static func _cycle_ins(kind: String, rc: int, opt: bool) -> Array:
+	var d: Dictionary = Defs.bdef(kind)
+	if rc >= 0:
+		return d.crafts[rc]["in"] if d.has("crafts") and rc < d.crafts.size() else []
+	if d.has("recipe"):
+		return [[int(d.recipe["in"]), int(d.recipe.in_n)]]
+	if d.has("craft"):
+		return d.craft.get("ins", []) + (d.craft.get("opt", []) if opt else [])
+	return []
+
+## Goods taken from the workshops' inputs by the cycles running now, per resource.
+static func in_cycles(c) -> Array:
+	var h: Array = Defs.zeros()
+	for a in c.agents:
+		var t: Dictionary = a.get("task", {})
+		if not t.get("w", false) or not String(t.get("k", "")) in ["mill", "craft"]:
 			continue
-		var rc = c.def(String(b.kind)).get("recipe")
-		if typeof(rc) == TYPE_DICTIONARY and int(rc.get("in", -1)) == r:
-			n += int(rc.get("in_n", 0))
-	return n
+		var b = c.building(int(t.b))
+		if b != null:
+			for e in _cycle_ins(String(b.kind), int(t.get("rc", -1)), bool(t.get("opt", false))):
+				h[int(e[0])] += int(e[1]) * int(t.get("bt", 1))
+	return h
+
+## The most a finished cycle can have used up `ticks` after `running` (in_cycles then): those cycles, and per worker
+## the cycles short enough to start and finish inside the window (none in the usual 30 to 40 ticks).
+static func cycles_may_finish(c, running: Array, ticks: int) -> Array:
+	var h: Array = Defs.zeros()
+	_add(h, running)
+	for a in c.agents:
+		var b = c.building(int(a.get("b", 0)))
+		if b == null or not b.get("done", false):
+			continue
+		var d: Dictionary = Defs.bdef(String(b.kind))
+		var lvd: Dictionary = Levels.row(b)
+		var rows := []            # [ticks, goods]
+		if Array(d.get("crafts", [])).size() > 0:
+			for i in d.crafts.size():
+				rows.append([int(d.crafts[i].ticks), _cycle_ins(String(b.kind), i, false)])
+		else:
+			var one: Dictionary = d.get("recipe", d.get("craft", {}))
+			if not one.is_empty():
+				rows.append([int(one.ticks) * 100 / Levels.speed_of(lvd), _cycle_ins(String(b.kind), -1, true)])
+		var most: Array = Defs.zeros()
+		for row in rows:
+			var times: int = ticks / maxi(1, int(row[0]))
+			for e in row[1]:
+				most[int(e[0])] = maxi(int(most[int(e[0])]), int(e[1]) * times * Levels.batch_of(lvd))
+		_add(h, most)
+	return h
+
+## Upgrades under way: building id -> the level it goes to.
+static func upgrades(c) -> Dictionary:
+	var u := {}
+	for b in c.buildings:
+		if b.has("up"):
+			u[int(b.id)] = [String(b.kind), int(b.up)]
+	return u
+
+## Goods of the upgrades in `was` that have finished since: they are part of the building now.
+static func upgrades_done(c, was: Dictionary) -> Array:
+	var h: Array = Defs.zeros()
+	for id in was:
+		var b = c.building(int(id))
+		if b != null and not b.has("up") and Levels.lv(b) == int(was[id][1]):
+			_add(h, Levels.step_cost(String(was[id][0]), int(was[id][1])))
+	return h
 
 func tick() -> void:
 	var m = _main()

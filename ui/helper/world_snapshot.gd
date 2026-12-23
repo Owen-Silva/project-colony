@@ -21,6 +21,7 @@ extends RefCounted
 ## hand-made context (see context()).
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")   # lane panel-1222: crew_max, a building's places at its level
 const MeView = preload("res://game/me_view.gd")
 const Contract = preload("res://ui/contract.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
@@ -415,7 +416,7 @@ func on_screen(ctx: Dictionary) -> Dictionary:
 		if not bool(sb.done):
 			head += ", under construction %d%%" % int(100.0 * int(sb.progress) / maxi(1, int(d.get("build", 0)) * 100))
 		else:
-			head += ", workers %d/%d" % [int(sb.workers), int(d.get("cap", 0))]
+			head += ", workers %d/%d" % [int(sb.workers), Levels.crew_max(sb)]
 		var stx := String(c.building_status(sb))
 		if stx != "":
 			head += ", status: " + stx
@@ -775,7 +776,7 @@ static func _problems(c, b, deep: bool) -> String:
 		p.append("ON FIRE")
 	if not bool(b.done):
 		p.append("unfinished (%d%% built)" % int(100.0 * int(b.progress) / maxi(1, int(d.get("build", 0)) * 100)))
-	var cap := int(d.get("cap", 0))
+	var cap := Levels.crew_max(b)
 	if bool(b.done) and cap > 0:
 		if int(b.workers) == 0:
 			p.append("no workers (0/%d)" % cap)

@@ -5,6 +5,7 @@ extends RefCounted
 ## `sim` may be null or a world with citizens off: then on() is false and every read returns an empty value.
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")   # lane panel-1222: crew_max, a building's places at its level
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony / orders (player 0 in single player: the old reads)
 
@@ -221,7 +222,7 @@ static func where(sim, a) -> Dictionary:
 		w.job = String(jb.kind)
 		w.jid = int(jb.id)
 		w.n = int(jb.workers)
-		w.cap = int(Defs.bdef(jb.kind).get("cap", 0))
+		w.cap = Levels.crew_max(jb)
 		w.pinned = col.cit_host != null and col.cit_host.pin_of(int(a.id)) == int(jb.id)
 	var ord = my_orders(sim)
 	var o: Dictionary = ord.get_order(int(a.id)) if ord != null else {}
@@ -348,7 +349,7 @@ static func post_options(sim, aid: int) -> Dictionary:
 	for b in col.buildings:
 		if b == null or not b.done or int(b.get("own", 0)) != 0 or b.has("eo"):   # (a company staffs its own)
 			continue
-		var cap := int(Defs.bdef(b.kind).get("cap", 0))
+		var cap := Levels.crew_max(b)
 		if cap <= 0:
 			continue
 		# Lane v021-govfix: the same qualification test cit_set_post refuses with (jobs-on worlds), so the picker can

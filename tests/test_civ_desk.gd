@@ -368,7 +368,7 @@ func scene_test_answers_costs_and_warnings(t) -> void:
 	_break(t, s, c, cid, e, "their counter broken")
 	# one part of two, and the renew switch
 	_calm(s, c, cid)
-	var g: Dictionary = TC._signed(s, cid, [{"k": "peace"}, {"k": "tariff", "s": 0, "n": 0}], 20, 1)
+	var g: Dictionary = TC._signed(s, cid, [{"k": "peace"}, {"k": "tariff", "s": 1, "n": 0}], 20, 1)
 	c.tick()
 	var card := c.card(g.id)
 	for i in 2:

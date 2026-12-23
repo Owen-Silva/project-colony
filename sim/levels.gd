@@ -29,6 +29,11 @@ const FAMILY := {
 	"wind_turbine": "wind",
 }
 
+## The families that reach level 7 only inside a tower district, whoever owns the building or pays for the step: every
+## factory kind, farms and ranches. Homes, storage, mines, research and power do not need one for an upgrade.
+const DISTRICT_FAMILIES := ["works", "farm", "ranch"]
+const NO_DISTRICT := "only homes can reach level 7 outside a tower district"
+
 ## The cost shell each family scales from L2 (doc 2.1). Commerce has no kinds yet; it uses the works shell.
 const SHELL := {
 	"homes": "homes", "storage": "storage", "works": "works", "research": "works", "power": "works",
@@ -391,6 +396,11 @@ static func workers(kind: String, level: int) -> int:
 	var cap1 := int(Defs.row_lv(kind).get("cap", 0))
 	return int(WORKERS[level]) * cap1 / 2
 
+## How many can work in a placed building: the one answer for the sim and every panel (panel-1222: about 15 places read
+## the kind's level 1 number, so a public building kept its old crew after the player paid for "Workers 3 -> 4").
+static func crew_max(b: Dictionary) -> int:
+	return int(row(b).get("cap", 0))
+
 static func beds(kind: String, level: int) -> int:
 	return int(BEDS[level]) if family(kind) == "homes" and valid_level(kind, level) else 0
 
@@ -583,6 +593,16 @@ static func next_level(kind: String, level: int) -> Dictionary:
 # step is done (doc 3.4); the kind / "lv" switch at the finish. Cancelling gives back exactly up_dl and the old lot.
 # The colony lists upgrading ids in `_upg` (sorted, derived from the saved "up" keys on load).
 
+## Does `kind` need a tower district for the step to level `to`?
+static func needs_district(kind: String, to: int) -> bool:
+	return to == 7 and DISTRICT_FAMILIES.has(family(kind))
+
+## Is the middle of a w x h lot at (x, y) inside a painted tower district? No economy: nothing is painted.
+static func in_district(c, x: int, y: int, w: int, h: int) -> bool:
+	var econ = c.get("econ") if c != null else null
+	var zoning = econ.get("zoning") if econ != null else null
+	return zoning is Object and zoning.has_method("in_district") and zoning.in_district(x + w / 2, y + h / 2)
+
 ## "" if `payer` (0 = the government, else a household) may start b's step up to level `to`, else the reason shown
 ## (doc 3.3 order). Homes and storage change kind on the way (shelter -> house -> stone house, storage -> warehouse);
 ## that kind must be unlocked too.
@@ -612,6 +632,8 @@ static func can_upgrade(c, b, to: int, payer: int = 0) -> String:
 	var fk := _family_kind(family(kind), to)
 	if fk != "" and fk != kind and c.get("tech") != null and not c.tech.kind_unlocked(fk):
 		return "%s is still locked" % String(Defs.bdef(fk).get("name", fk))
+	if needs_district(kind, to) and not in_district(c, int(b.x), int(b.y), int(b.w), int(b.h)):
+		return NO_DISTRICT
 	var s := size(kind, to)
 	if (s.x != int(b.w) or s.y != int(b.h)) and grow_anchor(c, b, to).x < 0:
 		return "no room to grow to %dx%d: %s" % [s.x, s.y, grow_error(c, b, int(b.x), int(b.y), s)]
@@ -807,7 +829,7 @@ static func think_upgrade(c, a: Dictionary, cit_on: bool) -> bool:
 				continue
 			var avail: int = int(c.stock[r]) - int(c.stock_reserved[r])
 			if cit_on:
-				avail = mini(avail, c.cit_host.avail_for(b, r))
+				avail = mini(avail, c.cit_host.avail_up(b, r))
 			if avail > 0:
 				var n := mini(Defs.CARRY_MAX * maxi(1, int(LOAD[clampi(int(b.up), 1, MAX_LV)])), mini(rem, avail))   # LV-B2: x LOAD[to]
 				c.stock_reserved[r] += n

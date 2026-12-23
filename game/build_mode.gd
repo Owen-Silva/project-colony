@@ -35,6 +35,8 @@ const REFRESH_S := 0.5           # dock lock states / highlight redraw at least 
 
 var dock                         # ui/build_dock.gd
 var _dock_card := Rect2()         # ui-left 3: the clock card's rect then (it grows a line: "Night soon", a storm)
+var _aim_at := Vector2.INF        # lane click-1222: the pointer the dock waits for, and how long it has rested (_aiming)
+var _aim_s := 0.0
 var _dock_bar := Rect2()          # lane v023-phonebanner: the resource bar's rect the dock was last laid out against
 var _place_press := false        # a left press with a building in hand: released without a drag = place
 var _row_on := false             # a road row being dragged
@@ -168,7 +170,11 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 			_drawn_key = ""
 			dock.refresh(main.sim)
 			if _bar_rect() != _dock_bar or _clock_rect() != _dock_card:   # lane v023-phonebanner: the bar re-fit after a resize (it moves under the card)
-				_layout_dock(true)
+				if _aiming():
+					_aim_s += REFRESH_S
+				else:
+					_layout_dock(true)
+					_aim_at = Vector2.INF
 		var key := _draw_key()
 		if key != _drawn_key:
 			_drawn_key = key
@@ -401,6 +407,21 @@ func _clock_rect() -> Rect2:
 	var hs = main.get("hud_survival")
 	var pc = hs.get("_card") if hs != null else null
 	return pc.get_global_rect() if pc is Control and pc.is_visible_in_tree() else Rect2()
+
+## Lane click-1222: true while moving the dock to the clock card's new end would pull a chip or a row away from under
+## the pointer, so a click aimed at it would hit its neighbour or nothing. The dock then waits: it moves at the next
+## refresh after the pointer leaves, or once it has rested for AIM_S (a phone's last tap stays where it was).
+## Rows stay under the pointer when the dock moves down (dock.follow_clock), so only the part above them waits then.
+const AIM_S := 6.0
+func _aiming() -> bool:
+	var card := _clock_rect()
+	var p: Vector2 = main._mouse_pos()
+	if card.position != _dock_card.position or card.size.y == _dock_card.size.y or not over_ui(p):
+		return false
+	if p != _aim_at:
+		_aim_at = p
+		_aim_s = 0.0
+	return _aim_s < AIM_S and (card.end.y < _dock_card.end.y or p.y < dock.scroll.get_global_rect().position.y)
 
 ## The dock: left edge, below the planet card, down to just above the menu bar's reserve (never over the bar).
 func _layout() -> void:

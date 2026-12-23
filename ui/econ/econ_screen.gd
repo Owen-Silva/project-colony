@@ -288,7 +288,9 @@ func _process(delta: float) -> void:
 	if not _open:
 		return
 	_since += delta
-	if _since >= POLL_S:
+	# Lane click-1222: new figures remake a page's rows, and a button that is remade while it is held down loses the
+	# click (it acts on release). So they wait for the button to come up.
+	if _since >= POLL_S and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_since = 0.0
 		_poll()
 		if phone and _page_too_wide():

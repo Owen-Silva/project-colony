@@ -297,8 +297,8 @@ func test_diplo_tribute(t) -> void:
 	_run(s, s.tick + DAY)
 	t.check(_news(s, "could not pay") == 1 and d.terms.size() == 2, "one miss is a warning")
 	_run(s, s.tick + DAY)
-	t.check(d.terms.size() == 1 and String(d.state) == "signed" and _news(s, "did not pay") == 1, "two break that term")
-	t.check(int(s.diplo.rows[cid * 8][Diplo.GRUDGE]) > 0 and s.diplo.at_peace(cid, 0), "the rest stays in force")
+	t.check(String(d.state) == "broken" and _news(s, "did not pay") == 1, "two break the paper: the tribute was the price of the peace")
+	t.check(int(s.diplo.rows[cid * 8][Diplo.GRUDGE]) > 0 and not s.diplo.at_peace(cid, 0), "and the peace is over")
 
 func test_diplo_civ_writes_first(t) -> void:
 	var s = _world()

@@ -86,6 +86,9 @@ func _town(s, at: Vector2i) -> Vector2i:
 		var b = c.building(id)
 		var to := 5 + (n + n / kinds.size()) % 3
 		while Lv.lv(b) < to:
+			if Lv.needs_district(String(b.kind), Lv.lv(b) + 1):
+				b.lv = Lv.lv(b) + 1       # picture hook: the level 7 rule (a tower district) is not what this shows
+				continue
 			var e: String = Lv.apply_upgrade(c, Cmd.upgrade(s.tick, id, Lv.lv(b) + 1))
 			if e != "":
 				refused[e] = int(refused.get(e, 0)) + 1

@@ -27,6 +27,7 @@ const ALLOWED := {               # rule 4: gatherers, ports, roads and bridges
 }
 
 const E_TOO_FAR := "too far from the colony"
+const E_HELD := "soldiers of a civilization hold that outpost; win it back first"   # war-l5
 const E_KIND := "only gatherers, ports and roads can go on an outpost's land"
 const E_UNEXPLORED := "not explored yet"
 const E_HOME := "an outpost goes outside your home land"
@@ -65,7 +66,7 @@ static func _hit(a: PackedInt32Array, t: Vector2i) -> int:
 static func _entry(col, a: PackedInt32Array, i: int) -> Dictionary:
 	var b = col.building(a[i + 3])
 	return {"pid": int(col.pid), "bid": a[i + 3], "c": Vector2i(a[i], a[i + 1]), "r": a[i + 2],
-		"done": b != null and bool(b.done)}
+		"done": b != null and bool(b.done) and not b.has("held")}
 
 static func _home_hit(col, t: Vector2i) -> bool:
 	return Defs.tile_dist(Vector2i(posmod(t.x, Defs.WORLD_W), t.y), col.home) <= Defs.COLONY_RADIUS
@@ -223,6 +224,9 @@ static func claim_tile_error(col, kind: String, tx: int, ty: int) -> String:
 		return E_TOO_FAR
 	if not allowed_in_claim(kind):
 		return E_KIND
+	var ob = col.building(outpost_at(col, Vector2i(posmod(tx, Defs.WORLD_W), ty)))
+	if ob != null and ob.has("held"):
+		return E_HELD
 	return ""
 
 ## Colony.placement_error for a site outside the home square (in a claim, or the outpost itself): the reach test that
@@ -249,6 +253,8 @@ static func site_reach_error(col, kind: String, x: int, y: int, s: Vector2i) -> 
 static func removal_error(col, b: Dictionary) -> String:
 	if String(b.kind) != KIND:
 		return ""
+	if b.has("held"):
+		return E_HELD
 	var c := Vector2i(posmod(int(b.x) + int(b.w) / 2, Defs.WORLD_W), int(b.y) + int(b.h) / 2)
 	var r := Defs.OUTPOST_R
 	var n := 0
@@ -309,9 +315,10 @@ static func in_land(col, t: Vector2i) -> bool:
 
 # --- Helpers --------------------------------------------------------------------------------------------------------
 
+## The outpost row whose store may be used: null for one that civ soldiers hold ("held" = civ id + 1, sim/civs/civ_siege.gd).
 static func _op(col, bid: int):
 	var b = col.building(bid)
-	return b if b != null and String(b.kind) == KIND else null
+	return b if b != null and String(b.kind) == KIND and not b.has("held") else null
 
 static func _total(b: Dictionary) -> int:
 	var n := 0

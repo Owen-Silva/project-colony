@@ -116,8 +116,9 @@ static func war_text(sim, me: int, cid: int) -> String:
 	var ask := demand_of(sim, cid, me)
 	if not ask.is_empty():
 		var h: Dictionary = sim.civ_war.host_info(cid)
-		return "%s is arming %d soldiers against you. They leave in %s. Sign the demand below before then and they stay home.%s" % [nm,
-			int(h.soldiers), Contract.game_span(maxi(1, int(ask.at) - int(sim.tick))),
+		var want: String = sim.civ_war.siege.want(int(h.aim))
+		return "%s is arming %d soldiers against you. %sThey leave in %s. Sign the demand below before then and they stay home.%s" % [nm,
+			int(h.soldiers), want + " " if want != "" else "", Contract.game_span(maxi(1, int(ask.at) - int(sim.tick))),
 			(" They come by sea and mean to land %s." % sim.civ_war.sea.where(cid, Vector2i(int(h.target[0]), int(h.target[1])))) if h.has("sea") else ""]
 	if bool(s.war):
 		return "%s is at war with you. It ends when you both sign peace, or once their anger has cooled." % nm
@@ -189,4 +190,10 @@ static func state_line(sim, d: Dictionary) -> Array:
 ## What breaking costs, before anything is pressed. i = one term, -1 = all of it.
 static func cost_text(sim, d: Dictionary, i := -1) -> String:
 	var c: int = engine(sim).break_cost(sim, d, i)
-	return "Breaking %s costs %d standing with %s." % ["it" if i < 0 else "this part", c, name_of(sim, int(d.civ))]
+	var nm := name_of(sim, int(d.civ))
+	var s := "Breaking %s costs %d standing with %s." % ["it" if i < 0 else "this part", c, nm]
+	if i >= 0 and Diplo.breaks_all(d, i):
+		s = "Breaking this part breaks all of it. That costs %d standing with %s." % [c, nm]
+	if Diplo.ends_peace(d, i) and engine(sim).papers_of(int(d.pid), "signed", int(d.civ)).filter(Diplo._keeps_peace).size() < 2:
+		s += " It ends the peace too. If they are still angry, they can go to war a day after they warn you."
+	return s

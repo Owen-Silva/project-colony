@@ -416,7 +416,7 @@ func step(sim, r: Dictionary, up: Dictionary, standing: int, over: bool, t: int)
 			return false
 		_step_in(sim, r, q, over, t)
 		return true
-	war._drop_loot(sim, r, standing * Raids.CARRY_PER_UNIT)
+	war._drop_loot(sim, r, standing * Raids.CARRY_PER_UNIT, war._fell_at(sim, r))
 	if int(q.ph) == Ph.ASHORE:
 		q.ph = Ph.BOARD
 		q.since = t

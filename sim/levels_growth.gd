@@ -71,9 +71,7 @@ static func _econ(colony):
 	return colony.get("econ") if colony != null and colony is Object else null
 
 static func _in_district(colony, x: int, y: int, w: int, h: int) -> bool:
-	var econ = _econ(colony)
-	var zoning = econ.get("zoning") if econ != null else null
-	return zoning is Object and zoning.has_method("in_district") and zoning.in_district(x + w / 2, y + h / 2)
+	return Levels.in_district(colony, x, y, w, h)
 
 ## LAND parts of a w x h lot at (x, y) (doc 4.2). The land field is read at the lot's centre tile.
 static func _land_parts(colony, kind: String, x: int, y: int, w: int, h: int) -> Array:
