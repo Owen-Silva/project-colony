@@ -234,7 +234,7 @@ static func tick(c) -> void:
 static func _steal_for(c, b: Dictionary) -> void:
 	for i in range(c.buildings.size() - 1, -1, -1):
 		var o: Dictionary = c.buildings[i]
-		if o.done and o.workers > 0 and prio(o) == 0:
+		if o.done and o.workers > 0 and prio(o) == 0 and not o.has("eo"):
 			c.set_workers(o.id, o.workers - 1)
 			c.set_workers(b.id, b.workers + 1)
 			return
@@ -244,6 +244,8 @@ static func _can_work(c, b: Dictionary) -> bool:
 		return false
 	if c.cit != null and int(b.get("own", 0)) != 0:
 		return false             # citizens (lane cit1): auto-fill fills public jobs only; families staff their own
+	if b.has("eo"):
+		return false             # lane fix-1222: a company staffs its own (Colony.set_workers refuses it)
 	var d := Defs.bdef(b.kind)
 	if d.has("gather") and c.gather_tiles(b.kind, b.x, b.y) == 0:
 		return false
