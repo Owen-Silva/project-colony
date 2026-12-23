@@ -24,7 +24,7 @@ static func _hard(s) -> void:
 	s._set_difficulty(Defs.Difficulty.HARD)
 
 ## A finished outpost with 30 logs in its store, `off` tiles from the town of `cid`, on its land.
-static func _post(s, cid: int, off: int):
+static func _post(s, cid: int, off: int) -> Variant:
 	var c = s.civs.life.civ[cid]
 	var g = s.world.gen
 	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:

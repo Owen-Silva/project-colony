@@ -89,7 +89,7 @@ func launch(sim, war, r: Dictionary) -> Vector2i:
 	return col.home
 
 ## The finished outpost nearest to the civ's land, if its own land lies in or beside that (the first built on a tie).
-func _outpost_near(sim, cid: int, col, town: Vector2i):
+func _outpost_near(sim, cid: int, col, town: Vector2i) -> Variant:
 	var best = null
 	var bd := BESIDE + 1
 	var g = sim.world.gen
@@ -123,7 +123,7 @@ static func _mid(b: Dictionary) -> Vector2i:
 	return Vector2i(posmod(int(b.x) + int(b.w) / 2, Defs.WORLD_W), int(b.y) + int(b.h) / 2)
 
 ## The outpost this host goes for, while it still stands and is still his.
-static func _post(col, r: Dictionary):
+static func _post(col, r: Dictionary) -> Variant:
 	if col == null:
 		return null
 	for b in col.buildings:
@@ -145,9 +145,10 @@ func _hold(sim, war, r: Dictionary, at: Vector2i) -> bool:
 	var cid := int(r.cid)
 	var pid := int(r.pid)
 	var col = war._colony(sim, pid)
-	var b = _post(col, r)
-	if b == null:
+	var found = _post(col, r)
+	if found == null:
 		return true
+	var b: Dictionary = found
 	var goal := _mid(b)
 	var key := int(b.id) * 8 + pid
 	var p: Array = posts.get(key, [cid, 0, 0])
@@ -180,9 +181,10 @@ func _break(sim, war, r: Dictionary, at: Vector2i, standing: int) -> bool:
 	var cid := int(r.cid)
 	var pid := int(r.pid)
 	var col = war._colony(sim, pid)
-	var b = _next(sim, col, at)
-	if b == null:
+	var found = _next(sim, col, at)
+	if found == null:
 		return true
+	var b: Dictionary = found
 	var goal := _mid(b)
 	if int(r.tx) != goal.x or int(r.ty) != goal.y:
 		r.tx = goal.x
@@ -198,7 +200,7 @@ func _break(sim, war, r: Dictionary, at: Vector2i, standing: int) -> bool:
 	return int(done[cid]) >= SIEGE_FALLS or _next(sim, col, at) == null
 
 ## The building at home nearest to them that they can walk to (the crate, buildings[0], excepted), or null.
-static func _next(sim, col, at: Vector2i):
+static func _next(sim, col, at: Vector2i) -> Variant:
 	var best = null
 	var bd := 1 << 30
 	var g = sim.world.gen
