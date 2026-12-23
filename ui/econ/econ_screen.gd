@@ -498,7 +498,9 @@ func _place_toast() -> void:
 			toast_label.custom_minimum_size.x = floorf(room - (ts.x - toast_label.get_combined_minimum_size().x))
 			toast_label.size = Vector2(toast_label.custom_minimum_size.x, 0.0)
 			toast.reset_size()
-			ts = toast.size
+			# the label counts its lines a frame later: its height now, from the font
+			ts = Vector2(toast.size.x, ts.y + float(_toast_lines() - 1) * float(toast_label.get_line_height()
+				+ toast_label.get_theme_constant(&"line_spacing")))
 		var spot := toast_spot(view, ts)
 		if spot.x >= 0.0:
 			x = spot.x
@@ -511,6 +513,12 @@ func _place_toast() -> void:
 			var tab_row: Control = tabs_grid if tabs_grid.visible else tabs
 			y = tabs_top + tab_row.get_combined_minimum_size().y + float(GameTheme.px(1))
 	toast.position = Vector2(clampf(x, 0.0, maxf(view.x - ts.x, 0.0)), maxf(y, 0.0))
+
+func _toast_lines() -> int:
+	var font := toast_label.get_theme_font(&"font")
+	var fs := toast_label.get_theme_font_size(&"font_size")
+	return maxi(1, roundi(font.get_multiline_string_size(toast_label.text, HORIZONTAL_ALIGNMENT_LEFT,
+		toast_label.custom_minimum_size.x, fs).y / maxf(1.0, font.get_height(fs))))
 
 ## words-1222: where a message covers nothing while this window is open: the gap on the title row between the date and
 ## the close hint. toast_room = its width (0 = none: closed, or the phone layout); the game HUD's toast asks too.

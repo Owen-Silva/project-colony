@@ -79,6 +79,14 @@ func scene_test_toast_never_covers_an_open_screen(t) -> void:
 				for c: Control in [scr.tabs, scr.title, scr.date_label, scr._hint]:
 					t.check(c.get_global_rect().has_area() and not toast.intersects(c.get_global_rect()),
 						"%s %s: toast %s covers %s %s" % [vp, nm, toast, c.name, c.get_global_rect()])
+				# the window's own message, too long for one line: wraps in the gap, off the tabs from its first frame
+				m.hud.toast("")
+				scr.show_toast("Ironworks Company went bankrupt: 40 workers out of a job")
+				_settle(m, scr)
+				var own := Rect2(scr.toast.position, scr.toast.size)
+				t.check(scr.toast.visible and own.has_area() and not own.intersects(scr.tabs.get_global_rect()),
+					"%s %s: its own message %s covers the tabs %s" % [vp, nm, own, scr.tabs.get_global_rect()])
+				scr.toast.visible = false
 				t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(toast), "%s %s: toast %s off screen" % [vp, nm, toast])
 				scr.close()
 				continue

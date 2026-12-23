@@ -124,7 +124,8 @@ func _econ_steps(sz: Vector2i) -> void:
 	_q.append([0.5, func(): main.econ_screen.open(main.sim); main.econ_screen.show_page("overview"); main.hud.toast("The new farm has nobody to work in it yet")])
 	_q.append([0.8, func(): _shot("overview_" + h); _toast_ok(h, "overview"); main.econ_screen.show_page("officials"); main.econ_screen.show_toast("Ironworks Company went bankrupt: 40 workers out of a job")])
 	_q.append([0.8, func(): _shot("officials_" + h); _toast_ok(h, "officials"); main.econ_screen.toast.visible = false; main.econ_screen.show_page("business")])
-	_q.append([0.8, func(): _shot("business_" + h); main.econ_screen.close()])
+	_q.append([0.8, func(): _shot("business_" + h); main.hud.toast("The outpost needs 20 stone and the town store holds 0. Build a quarry on grey rock first.")])
+	_q.append([0.8, func(): _shot("long_" + h); _toast_ok(h, "long message"); main.econ_screen.close(); main.hud.toast("")])
 
 func _tall_ok(h: String) -> void:
 	var a: Rect2 = main.hud.status_label.get_global_rect()
