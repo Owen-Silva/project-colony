@@ -202,8 +202,7 @@ func scene_test_ui_left_command_goals_and_tower_hint(t) -> void:
 		var cmd: Rect2 = m.command.card.get_global_rect()
 		goals.refresh()
 		t.check(goals.shown == "wait" and goals.placed.has_area(), "%s: Goals button visible" % vp)
-		t.check(goals.placed.end.x > cmd.position.x and goals.placed.position.y >= cmd.end.y + 3 * k,
-			"%s: Goals %s clears COMMAND %s" % [vp, goals.placed, cmd])
+		t.check(cmd.has_area() and not goals.placed.intersects(cmd), "%s: Goals %s clear of COMMAND %s" % [vp, goals.placed, cmd])
 		m.hud.notice(towers.HINT_TITLE, towers.HINT_LINE, Color.TRANSPARENT, 14000)
 		var hint: Rect2 = m.hud.notice_box.get_global_rect()
 		t.check(m.hud.notice_box.visible and _inside(hint, vp) and not hint.intersects(cmd) and not hint.intersects(goals.placed),
@@ -213,6 +212,27 @@ func scene_test_ui_left_command_goals_and_tower_hint(t) -> void:
 		t.check(tip.layer > goals.layer, "%s: citizen hover above goal cards" % vp)
 		goals._show("panel")
 		t.check(tip.layer < goals.layer, "%s: modal choice stays above the hover" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## In a phone-shaped window the COMMAND card reaches over the left column: the Goals button starts below it.
+func scene_test_ui_left_goals_below_command_in_a_narrow_window(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 568)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		m.get_node("Alerts").poll()
+		var goals = m.get_node("GoalCards")
+		m.command.enter()
+		_scaled(m)
+		_settle(m, [goals.root])
+		m.command._place_card()
+		var cmd: Rect2 = m.command.card.get_global_rect()
+		goals.refresh()
+		print("SAY ui-left narrow %s: Goals %s %s, COMMAND %s" % [vp, goals.shown, goals.placed, cmd])
+		t.check(goals.shown == "wait" and goals.placed.has_area(), "%s: Goals button visible" % vp)
+		t.check(goals._cols_meet(cmd, goals.placed), "%s: the columns meet: Goals %s, COMMAND %s" % [vp, goals.placed, cmd])
+		t.check(goals.placed.position.y >= cmd.end.y + 3 * GameTheme.ui_scale, "%s: Goals %s below COMMAND %s" % [vp, goals.placed, cmd])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
