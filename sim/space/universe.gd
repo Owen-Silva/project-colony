@@ -33,7 +33,7 @@ const Commands = preload("res://sim/commands.gd")
 
 const HOME := 0
 const HOME_ONLY := ["pause", "speed"]
-const EVERYWHERE := ["player_online", "player_offline", "player_names", "difficulty", "pvp"]   # each awake planet takes these
+const EVERYWHERE := ["player_online", "player_offline", "player_names", "difficulty", "pvp", "towns_home"]   # each awake planet takes these
 const PAD_ORDERS := ["space_load", "space_unload", "space_launch"]   # those of them that need their planet awake
 const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name"]   # not one planet's: flights.gd
 const AWAY_PER_PLAYER := 1   # awake towns away from home one player may have
@@ -459,6 +459,8 @@ func _tell_all(cmd: Dictionary) -> void:
 		away[pid][1] = 1 if ty == "player_online" else 0
 		if ty == "player_online" and naps.has(where(pid)):
 			Rest.wake(self, where(pid))
+	if ty == "towns_home":
+		Rest.towns_home(self, pid)
 	for id: int in ids:
 		var c := _bare(cmd).duplicate()
 		if ty == "player_online" and where(pid) != id:

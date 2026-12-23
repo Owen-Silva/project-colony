@@ -8,9 +8,10 @@ extends RefCounted
 ## (universe.gd): when he uses another planet, or too many are awake, the one at war gives way. A sleeping planet's own tick
 ## stands still, so the war waits there as it was and nothing of it is lost; it goes on when there is room, or he is back.
 ##
-##   u.naps   id -> {text, hash, books, sum, since, wake, held, war}: a planet asleep. since, wake: the game's ticks (wake
+##   u.naps   id -> {text, hash, books, sum, since, wake, held, war, home}: a planet asleep. since, wake: the game's ticks (wake
 ##            -1 = nobody called), held: orders waiting for it, sum: Books.books_hash of the books, made again when they
-##            move, war: the players whose towns were in a war there when it fell asleep, in the game or not
+##            move, war: the players whose towns were in a war there when it fell asleep, in the game or not,
+##            home: the players banned since then, whose held towns go home when it wakes (saved only if there are any)
 ##   u.awake_rows  id -> {stay, diary, last, sum}: beside a planet awake. stay: awake at least until this tick, diary: its
 ##            sunrises for the next books, last: its books from the sleep before
 
@@ -261,7 +262,7 @@ static func put_to_sleep(u, id: int) -> void:
 	s.net_out = null
 	var got: Dictionary = Books.sleep(s, w.diary, w.last)
 	u.naps[id] = {"text": got.text, "hash": int(got.hash), "books": got.books, "sum": Books.books_hash(got.books),
-		"since": u.tick, "wake": -1, "held": [], "war": at_war(s)}
+		"since": u.tick, "wake": -1, "held": [], "war": at_war(s), "home": []}
 	u.awake_rows.erase(id)
 	u.take_body(id)
 
@@ -284,6 +285,8 @@ static func wake(u, id: int) -> String:
 	u.naps.erase(id)
 	u.add_body(id, got.sim)
 	u.join_in(id)
+	for pid: int in n.home:
+		got.sim.held_towns.on_restart(got.sim, pid)
 	var w := _row(u, id)
 	w.last = n.books
 	w.stay = u.tick + (STAY if not (n.held as Array).is_empty() else 0 if for_war(u, id, n) else SOON)   # a war gives way at once
@@ -292,6 +295,16 @@ static func wake(u, id: int) -> String:
 		if _road_ok(u, got.sim, cmd):
 			u.enqueue_net(cmd)
 	return ""
+
+## The host banned `pid`: his held towns on the planets that sleep go home when those wake. Nobody wakes for it.
+static func towns_home(u, pid: int) -> void:
+	if pid <= 0 or pid >= u.home.players.size():
+		return
+	for id: int in nap_ids(u):
+		var l: Array = u.naps[id].home
+		if not l.has(pid):
+			l.append(pid)
+			l.sort()
 
 ## Is nothing but a war waking this planet?
 static func for_war(u, id: int, n: Dictionary) -> bool:
@@ -378,7 +391,7 @@ static func canonical(u) -> Array:
 	var out: Array = []
 	for id: int in nap_ids(u):
 		var n: Dictionary = u.naps[id]
-		out.append([id, n.hash, n.sum, n.since, n.wake, texts(n.held), n.war])
+		out.append([id, n.hash, n.sum, n.since, n.wake, texts(n.held), n.war] + ([n.home] if not n.home.is_empty() else []))
 	var ids: Array = u.awake_rows.keys()
 	ids.sort()
 	for id: int in ids:
@@ -391,6 +404,9 @@ static func to_save(u, sp: Dictionary) -> void:
 		sp["naps"] = nap_ids(u).map(func(id): return [id, {"text": u.naps[id].text, "hash": u.naps[id].hash,
 			"books": u.naps[id].books.duplicate(true), "since": u.naps[id].since, "wake": u.naps[id].wake,
 			"held": u.naps[id].held.duplicate(true), "war": u.naps[id].war.duplicate()}])
+		for e: Array in sp["naps"]:
+			if not u.naps[e[0]].home.is_empty():
+				e[1]["home"] = u.naps[e[0]].home.duplicate()
 	if not u.awake_rows.is_empty():
 		var ids: Array = u.awake_rows.keys()
 		ids.sort()
@@ -416,7 +432,7 @@ static func from_save(u, sp: Dictionary) -> void:
 		var books: Dictionary = Books.from_save(e[1].books)
 		u.naps[int(e[0])] = {"text": String(e[1].text), "hash": int(e[1].hash), "books": books, "sum": Books.books_hash(books),
 			"since": int(e[1].since), "wake": int(e[1].wake), "held": _ints(e[1].held),
-			"war": _ints(e[1].get("war", []))}
+			"war": _ints(e[1].get("war", [])), "home": _ints(e[1].get("home", []))}
 	for e: Array in sp.get("beside", []):
 		var w := _row(u, int(e[0]))
 		w.stay = int(e[1].stay)
@@ -466,7 +482,8 @@ static func problem(sp: Dictionary, most: int) -> String:
 		last = int(e[0])
 		var n: Dictionary = e[1]
 		if typeof(n.get("text")) != TYPE_STRING or not ["hash", "since", "wake"].all(func(k): return _whole(n.get(k))) \
-				or not _orders_ok(n.get("held"), HELD_MAX) or not _books(n.get("books"), false) or not _pids_ok(n.get("war", [])):
+				or not _orders_ok(n.get("held"), HELD_MAX) or not _books(n.get("books"), false) or not _pids_ok(n.get("war", [])) \
+				or not _pids_ok(n.get("home", [])):
 			return BAD
 		var why := String(Books.read(n.text).why)
 		if why != "":
