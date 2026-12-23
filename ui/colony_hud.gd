@@ -1231,7 +1231,7 @@ func _people_text(sim, _c) -> String:
 static func status_text(c, ip := Vector2i(-1, -1), who := "", day := PackedInt32Array()) -> String:
 	if who == "" and ip == Vector2i(-1, -1):
 		ip = idle_parts(c)
-	var t := "%s\nStorage %d/%d" % [who if who != "" else colonists_text(c, ip, day), c.stock_total(), c.capacity()]
+	var t := "%s\nStorage %s/%s" % [who if who != "" else colonists_text(c, ip, day), EconUi.short(c.stock_total()), EconUi.short(c.capacity())]
 	var room := SurvivalHud.goods_room(c)      # lane play-fix: the banner's own rule, and the count adds up
 	var word := SurvivalHud.storage_word(c, room)
 	if word == "FULL":
@@ -1944,7 +1944,7 @@ static func building_lines(sim, b: Dictionary) -> Array:
 		lines.append_array(bridge_lines(sim, b))
 		return lines
 	if d.has("store"):
-		lines.append("Holds %d goods. Colony storage: %d/%d%s" % [int(d.store), c.stock_total(), c.capacity(),
+		lines.append("Holds %d goods. Colony storage: %s/%s%s" % [int(d.store), EconUi.short(c.stock_total()), EconUi.short(c.capacity()),
 			"  FULL" if c.storage_free() <= 0 else ""])
 	if d.has("beds"):
 		var beds := int(d.beds)

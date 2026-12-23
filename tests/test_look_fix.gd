@@ -196,6 +196,28 @@ func scene_test_g4_storage_box_holds_its_button(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## Lane nits-2: a store building's own line and the plain status line say it as the top bar does ("215.4k", not "215382").
+func test_g4_storage_line_is_short(t) -> void:
+	const Defs = preload("res://sim/defs.gd")
+	const ColonyHud = preload("res://ui/colony_hud.gd")
+	var s = load("res://sim/sim.gd").new()
+	s.new_game(4242)
+	var c = s.colony
+	var b := {}
+	for q in c.buildings:
+		if Defs.BUILDINGS[q.kind].has("store"):
+			b = q
+			break
+	t.check(not b.is_empty(), "the colony has a store building")
+	if b.is_empty():
+		return
+	for n: int in [0, 215000]:
+		c.stock[Defs.Res.LOGS] += n
+		var want := "%s/%s" % [EUI.short(c.stock_total()), EUI.short(c.capacity())]
+		var row: String = "\n".join(ColonyHud.building_lines(s, b))
+		t.check(row.contains("Colony storage: " + want), "the building says %s: %s" % [want, row])
+		t.check(ColonyHud.status_text(c).contains("Storage " + want), "the status line says %s: %s" % [want, ColonyHud.status_text(c)])
+
 # --- 5. Cut text ---------------------------------------------------------------------------------------------------
 
 func scene_test_g5_buildings_table_shows_its_last_column(t) -> void:
