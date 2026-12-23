@@ -11,7 +11,7 @@ bash tools/godot_import.sh "$G" . || exit 1
 if [ -n "${UNIT:-}" ]; then
 	for T in ${ONLY:?the test files, space separated}; do   # the runner takes one name (part) at a time
 		echo "--- $T"
-		COLONY_TEST_ONLY=$T $G --headless --path . -s tests/run_tests.gd 2>&1 | grep -aE "FAIL|summary|SCRIPT ERROR|Parse Error|at: |^ +\[" | head -60
+		COLONY_TEST_ONLY=$T $G --headless --path . -s tests/run_tests.gd 2>&1 | grep -aE "FAIL|[0-9]+ passed, [0-9]+ failed|SCRIPT ERROR|Parse Error|at: |^ +\[" | head -60
 	done
 fi
 $G --headless --path . -s tools/alien_proof.gd -- --cost 2>&1 | grep -aE "ALIEN|SCRIPT ERROR|Parse Error|at: "
