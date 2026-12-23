@@ -3672,6 +3672,8 @@ func _arms_tick() -> void:
 func _on_army_dead(u: int, fac: int, cause: String) -> void:
 	if not defences.g_u.is_empty():
 		defences.garrison_remove(u)   # wire-b8 (H3): at once, before the row frees, so a reused id is never garrisoned
+	if town_fight != null and not town_fight.bags.is_empty():
+		town_fight.on_dead(u)   # war-l4: the same for who carries loot
 	if fac == AD.Faction.BANDIT:
 		var sq: int = army.squad[u]
 		if not raids.garr.is_empty() and sq >= 0:

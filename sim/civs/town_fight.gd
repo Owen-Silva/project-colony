@@ -487,6 +487,11 @@ static func _words(loot: Array) -> String:
 
 ## Loot on its way, once a pass: the dead let go of theirs (the civ gets it back), whoever is home hands over his part.
 ## What finds no room in storage stays with the soldiers until there is some.
+## A soldier died (sim.gd, at once): the next recruit may get his row, and never carried anything. The next pass counts.
+func on_dead(u: int) -> void:
+	for b in bags:
+		b.us.erase(u)
+
 func _carry(sim) -> void:
 	var left: Array = []
 	for b in bags:

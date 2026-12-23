@@ -635,6 +635,16 @@ func test_town_falls(t) -> void:
 	t.check(kept == sum or (TW._news(s, "Your dead left %d stolen goods behind." % (sum - kept)) == 1 and c.goods + c.food > goods), "the rest is the civ's again")
 	b = _copy(s)
 	t.check(b.state_hash() == s.state_hash() and str(b.town_fight.bags) == str(s.town_fight.bags), "loot on its way is saved%s" % _unlike(s, b))
+	# One more dies, and the next soldiers trained at home get his row: they never carried anything.
+	var dead: int = bag.us[0]
+	s.army.kill(dead)
+	var fresh := _troops(s, s.army.free_ids.size(), s.colony.home.x, s.colony.home.y)
+	t.check(s.army.is_live(dead) and s.army.faction[dead] == AD.player_faction(0), "his row is a new soldier's")
+	_steps(s, 30)
+	kept = mini(kept, 11 * Raids.CARRY_PER_UNIT)
+	t.check(bag.us.size() == 11 and not bag.us.has(dead) and bag.got.is_empty() and TownFight._sum(bag.loot) == kept,
+		"the new one brings nothing home: %d carry %d, %s" % [bag.us.size(), TownFight._sum(bag.loot), bag.got])
+	_gone(s, fresh)
 	var p = s.player(0)
 	var col = p.colony
 	p.colony = null
