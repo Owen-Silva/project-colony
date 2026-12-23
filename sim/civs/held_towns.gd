@@ -430,6 +430,7 @@ func give_back(sim, sid: int, by: int = -1) -> void:
 	var c = civs.life.civ[cid]
 	if sim.town_fight.rows.has(sid):
 		sim.town_fight._close(sim, sim.town_fight.rows[sid])
+	_bring(sim, r)
 	rows.erase(sid)
 	var l: Array = civs.civs[cid].settlements
 	l.append(sid)
@@ -460,6 +461,8 @@ func give_back(sim, sid: int, by: int = -1) -> void:
 		_tell(sim, cid, by, "You gave %s back to %s. People think better of you." % [_town(sid), Trade.civ_name(sim, cid)])
 	elif sim.player(pid) != null:
 		_tell(sim, cid, pid, "%s belongs to %s again." % [_town(sid), Trade.civ_name(sim, cid)])
+	if not r.due.is_empty():
+		_tell(sim, cid, pid, "%s you had not collected stayed in %s." % [sim.town_fight._words(r.due), _town(sid)])
 
 ## The player starts over or is gone for good: his towns go home, and nobody holds it for or against him.
 func on_restart(sim, pid: int) -> void:
@@ -583,19 +586,26 @@ func _tax(sim, r: Dictionary, t: int) -> void:
 		_add(r.due, got[i], got[i + 1])
 	_deliver(sim, r)
 
-## Into his storage, as trade goods come in. What finds no room waits in the town and he is told once.
-func _deliver(sim, r: Dictionary) -> void:
-	var col = sim.player(int(r.pid)).colony
-	if col == null:
-		return
+## Into his storage, as trade goods come in: what there is room for. The rest stays in r.due; returns how much.
+func _bring(sim, r: Dictionary) -> int:
+	var p = sim.player(int(r.pid))
 	var left: Array = []
 	var stuck := 0
 	for i in range(0, r.due.size(), 2):
-		var n: int = r.due[i + 1] - col.deposit_goods(r.due[i], r.due[i + 1])
+		var n: int = r.due[i + 1]
+		if p != null and p.colony != null:
+			n -= p.colony.deposit_goods(r.due[i], n)
 		if n > 0:
 			left.append_array([r.due[i], n])
 			stuck += n
 	r.due = left
+	return stuck
+
+## The tax of the day. What finds no room waits in the town and he is told once.
+func _deliver(sim, r: Dictionary) -> void:
+	if sim.player(int(r.pid)).colony == null:
+		return
+	var stuck := _bring(sim, r)
 	if stuck == 0:
 		r.told = 0
 	elif int(r.told) == 0:
