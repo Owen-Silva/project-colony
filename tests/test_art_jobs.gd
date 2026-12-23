@@ -6,6 +6,7 @@ const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const CJ = preload("res://game/art/recipes/civic_jobs.gd")
 const HM = preload("res://game/art/recipes/housing_marks.gd")
+const Icons = preload("res://game/art/recipes/icons.gd")
 const ArtSet = preload("res://game/art/art_set.gd")
 
 const SEED := 20261205   # game/art/art.gd ART_SEED
@@ -23,6 +24,7 @@ static func _art():
 		var t0 := Time.get_ticks_msec()
 		_set = ArtSet.new()
 		CJ.build(_set, SEED)
+		Icons.build(_set, SEED)
 		print("    art jobs: 3 buildings + icons built in %d ms" % (Time.get_ticks_msec() - t0))
 	return _set
 
