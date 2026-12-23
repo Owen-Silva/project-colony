@@ -614,25 +614,6 @@ func _post_crew(e, fid: int, cnt: int, force: bool) -> void:
 			wage_c[i] = wage
 			e.labor.post(acct, c, split[c], wage, DE.Cause.DEMAND_UP)
 
-## Lane firm-grow: people of a working firm its production does not need today (its plan, rate_mu, at one worker's
-## output): the ones free to build its own upgrade. Production always comes first.
-func crew_hands(fid: int) -> int:
-	if fid < 0 or fid >= n or (status[fid] != DE.FS_ACTIVE and status[fid] != DE.FS_DISTRESS):
-		return 0
-	var upw := maxi(1, _upw(fid, kind[fid]))
-	return maxi(0, _staff(fid) - (rate_mu[fid] * DE.HOURS_PER_DAY + upw - 1) / upw)
-
-## Posts fid offers now, every class (its upgrade's own crew included).
-func posts_wanted(fid: int) -> int:
-	var w := 0
-	for c in DE.WORK_CLS:
-		w += want_c[fid * DE.CLS_COUNT + c]
-	return w
-
-## The people of fid building its upgrade today: those free, at most what the site can use (0: no crew of its own).
-func _building_now(e, fid: int) -> int:
-	return mini(crew_hands(fid), e.construction.hands_wanted(proj[fid])) if proj[fid] >= 0 else 0
-
 ## Milli-units one worker makes per day now (trait, technology, shock losses).
 func _upw(fid: int, si: int) -> int:
 	return s_upd[si] * trait_eff[fid] / 10 * tech_bp[fid] / DE.BP * (DE.BP - loss_bp[fid]) / DE.BP
@@ -675,9 +656,6 @@ func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
 		e.bank.lend_to(acct, payroll * RESERVE_DAYS - lg.bal(acct), DE.Cause.WAGE_COST)
 	var paid := _pay(e, acct, pr, DE.Cause.NONE)
 	var short := paid < payroll
-	var bld := _building_now(e, fid)
-	if bld > 0:
-		note_capex(fid, paid * bld / maxi(1, pr[1]))   # lane firm-grow: the pay of its people on its upgrade is capital, not a loss
 	refused_d[fid] = refused_d[fid] + 1 if short else 0
 	pay_d[fid] = payroll
 	# 4 interest (may overdraw: distress below)
@@ -880,12 +858,11 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 	for c in DE.WORK_CLS:
 		w_now += workers_c[fid * DE.CLS_COUNT + c]
 		w_want += want_c[fid * DE.CLS_COUNT + c]
-	var w_prod: int = w_now - _building_now(e, fid)   # lane firm-grow: the hiring steps count the people who make goods
 	var tgt: int = (want + upw - 1) / upw
-	var up: int = maxi(2, w_prod * HIRE_STEP_BP / DE.BP)
+	var up: int = maxi(2, w_now * HIRE_STEP_BP / DE.BP)
 	if age_d[fid] <= NEW_FIRM_DAYS:
 		up = maxi(up, jmax * NEW_FIRM_RUN_BP / DE.BP)
-	tgt = clampi(tgt, maxi(0, w_prod - maxi(1, w_prod * FIRE_STEP_BP / DE.BP)), w_prod + up)
+	tgt = clampi(tgt, maxi(0, w_now - maxi(1, w_now * FIRE_STEP_BP / DE.BP)), w_now + up)
 	# Wage rule (model 4.3); the player's pay order replaces it and leaves the board's own level for Auto to resume.
 	var wm: int = wage_mult[fid]
 	var op := state_pay(fid)
@@ -904,13 +881,13 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 	for c in DE.WORK_CLS:
 		wages[c] = maxi(ctx[c] * wm / DE.BP, ctx[3])
 		wmix += s_cls[si * DE.WORK_CLS + c] * wages[c] / DE.BP
-	if tgt > w_prod:
+	if tgt > w_now:
 		var need: int = tgt * wmix * 2
 		var budget: int = lg.bal(acct)
 		if budget < need:
 			budget += e.bank.credit_limit(acct)
 		if budget < need:
-			tgt = maxi(w_prod, budget / maxi(1, 2 * wmix))
+			tgt = maxi(w_now, budget / maxi(1, 2 * wmix))
 			why = DE.Cause.CREDIT_TIGHT
 	if ctl and dir_kind[fid] == DIR_JOBS:
 		tgt = maxi(tgt, dir_arg[fid])
@@ -920,12 +897,6 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 	if wind:
 		tgt = 0
 		why = diagnose(fid)
-	elif oj < 0 and proj[fid] >= 0 and status[fid] == DE.FS_ACTIVE:
-		# Lane firm-grow: and the people its own upgrade can use now, paid from the cash it has (no loan for them).
-		# Under the player's jobs order only the people it does not need build.
-		var hw: int = e.construction.hands_wanted(proj[fid])
-		if hw > 0:
-			tgt += clampi(maxi(0, lg.bal(acct)) / maxi(1, 2 * wmix) - tgt, 0, hw)
 	var wts := PackedInt64Array()
 	for c in DE.WORK_CLS:
 		wts.append(s_cls[si * DE.WORK_CLS + c])

@@ -1,7 +1,6 @@
 extends RefCounted
 ## Lane firm-grow: companies grow after the charter. A company is busy by its own posts, not by the people shown on
-## the map; while the town has no builder company its own people put its next level up; a subsidy counts in what an
-## upgrade is expected to earn.
+## the map, and a subsidy counts in what an upgrade is expected to earn.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
 const LG = preload("res://sim/levels_growth.gd")
@@ -94,113 +93,21 @@ func test_firm_grow_nothing_before_the_charter(t) -> void:
 		seen += 1
 	t.check(seen > 0, "workplaces looked at before the charter: %d" % seen)
 
-# --- Its own crew while the town has no builder ------------------------------------------------------------------------
+# --- Save and copies ---------------------------------------------------------------------------------------------------
 
-const H := DE.HOURS_PER_DAY
-
-## A town of the economy with one upgrade begun and no builder at work: [econ, host, fid, project].
-static func _upgrade(seed: int) -> Array:
-	var r: Array = EL.new()._expanding(seed)
-	var e = r[0]
-	for f in e.firms.n:
-		if e.firms.kind[f] == DE.sector("builder") and e.firms.status[f] == DE.FS_ACTIVE:
-			e.firms.status[f] = DE.FS_BUILDING
-	e.firms._dirty = true
-	return [e, r[1], r[2], e.construction._find(e.firms.proj[int(r[2])])]
-
-static func _hours(r: Array, n: int) -> void:
-	for i in n:
-		r[0].hour(r[1])
-
-static func _supply(e, p: Dictionary, bp: int) -> void:
-	for mt in p.mats:
-		mt[2] = int(mt[1]) * bp / DE.BP
-	p.materials_bp = e.construction._mat_calc(p)
-
-func test_firm_grow_own_crew(t) -> void:
-	var r := _upgrade(9)
-	var e = r[0]
-	var fm = e.firms
-	var fid: int = r[2]
-	var p: Dictionary = r[3]
-	t.check(p.has("x") and int(p.crew) == 0, "an upgrade starts with no crew")
-	e.construction._own_crews(e)
-	var n: int = p.crew
-	t.check(n > 0 and int(p.contractor) < 0, "no builder in the town: its owner's crew of %d" % n)
-	# Materials cap the work: none on site, a tenth of it at most.
-	_supply(e, p, 0)
-	var some: int = e.construction.hands_wanted(int(p.pid))
-	t.check(some > 0 and some <= n, "it can start before materials come: %d of %d" % [some, n])
-	p.done_mh = int(p.work_h) * 100
-	t.check(e.construction.hands_wanted(int(p.pid)) == 0, "then it waits for materials and hires nobody")
-	_staffed(fm, fid, 50)
-	e.construction.work_hour(int(p.last_h) + 1)      # soon: a week later the project is given up as stalled
-	t.check(int(p.done_mh) == int(p.work_h) * 100 and e.construction._live(p), "no work past the materials on site, whoever is there")
-	_supply(e, p, 5000)
-	t.check(e.construction.hands_wanted(int(p.pid)) > 0, "half the materials: work again")
-	# Production first: only the people its plan does not need.
-	var need: int = (fm.rate_mu[fid] * H + fm._upw(fid, fm.kind[fid]) - 1) / fm._upw(fid, fm.kind[fid])
-	_staffed(fm, fid, need)
-	t.check(fm.crew_hands(fid) == 0, "%d people, all needed for its work: none builds" % need)
-	_staffed(fm, fid, need + 3)
-	t.check(fm.crew_hands(fid) == 3, "3 more than it needs: 3 build")
-
-func test_firm_grow_own_crew_builds_and_is_paid(t) -> void:
-	var r := _upgrade(9)
-	var e = r[0]
-	var fm = e.firms
-	var fid: int = r[2]
-	var p: Dictionary = r[3]
-	var before := 0
-	var most := 0
-	var wages := 0
-	var over := false
-	for d in 60:
-		_hours(r, H)
-		if fm.proj[fid] < 0:
-			break
-		if int(p.crew) > 0:
-			most = maxi(most, fm._staff(fid))
-			wages = maxi(wages, fm.pay_d[fid])
-			before = maxi(before, int(p.done_mh))
-		over = over or int(p.done_mh) > int(p.work_h) * 1000 * maxi(int(p.materials_bp), e.construction.MAT_HEADSTART_BP) / DE.BP
-	print("  firm-grow: crew %d, staff up to %d, pay up to %d, work %d of %d, project %s, level %d" % [p.crew, most, wages,
-		int(p.done_mh) / 1000, p.work_h, p.state, fm.level[fid]])
-	t.check(before > 0, "its own people built: %d" % before)
-	t.check(most > fm.jobs_at(fm.kind[fid], 1) and wages > 0, "it hired for it (%d people) and paid them (%d a day)" % [most, wages])
-	t.check(not over, "never more work than the materials on site allow")
-	t.check(e.check_invariants().is_empty(), "invariants: %s" % str(e.check_invariants()))
-
-func test_firm_grow_a_builder_takes_new_upgrades(t) -> void:
-	var r := _upgrade(10)
-	var e = r[0]
-	var fm = e.firms
-	var p: Dictionary = r[3]
-	e.construction._own_crews(e)
-	t.check(int(p.crew) > 0, "its own crew at first")
-	var fb: int = fm.create("builder", 41, DE.ACC_HH + DE.Cls.OWN)
-	fm.activate(fb, 1)
-	t.check(fm.active_in(DE.sector("builder")) == 1, "a builder company works in the town")
-	p.done_mh = 5000
-	e.construction._own_crews(e)
-	t.check(int(p.crew) > 0, "an upgrade it has begun: it finishes it")
-	p.done_mh = 0
-	e.construction._own_crews(e)
-	t.check(int(p.crew) == 0, "one nobody began goes to the builder company")
-	e.construction._own_crews(e)
-	t.check(int(p.crew) == 0, "and stays there")
-
-func test_firm_grow_own_crew_save_and_copies(t) -> void:
-	var a := _upgrade(12)
-	var b := _upgrade(12)
-	_hours(a, 3 * H + 5)
-	_hours(b, 3 * H + 5)
-	t.check(int((a[3] as Dictionary).crew) > 0, "mid-upgrade with its own crew")
+func test_firm_grow_save_and_copies(t) -> void:
+	var a: Array = EL.new()._expanding(12)
+	var b: Array = EL.new()._expanding(12)
+	for i in 3 * DE.HOURS_PER_DAY + 5:
+		a[0].hour(a[1])
+		b[0].hour(b[1])
+	t.check(a[0].firms.proj[int(a[2])] >= 0, "in the middle of an upgrade")
 	t.check(a[0].state_hash() == b[0].state_hash(), "two copies, one hash")
 	b[0] = EL.new()._reload(b[0])
 	t.check(a[0].state_hash() == b[0].state_hash(), "a save in the middle: the same hash")
-	_hours(a, 4 * H)
-	_hours(b, 4 * H)
+	for i in 4 * DE.HOURS_PER_DAY:
+		a[0].hour(a[1])
+		b[0].hour(b[1])
 	t.check(a[0].state_hash() == b[0].state_hash(), "and 4 days on (%d / %d)" % [a[0].state_hash(), b[0].state_hash()])
 	t.check(b[0].check_invariants().is_empty(), "invariants: %s" % str(b[0].check_invariants()))
 
