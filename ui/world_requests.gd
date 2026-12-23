@@ -7,8 +7,14 @@ extends CanvasLayer
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const Defs = preload("res://sim/defs.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 const POLL := 0.25          # seconds between looks at the session
 const NOTE_MS := 5000       # how long the server's "could not" line stays
+# A request is what another player's PC sent: any type, any length. The card shows it short, on its own lines, and never fails on it.
+const MAX_TEXT := 80        # letters of a cheat's line, and of one word in it
+const MAX_NAME := 24        # letters of a player's name
+const MAX_ARGS := 4         # words after a cheat's name
+const FOLD := 48            # letters on one line of the card
 
 var main: Node
 var root: Control
@@ -93,7 +99,7 @@ func _row(net, a: Dictionary) -> Control:
 	var row := HBoxContainer.new()
 	GameTheme.set_sep(row, 6)
 	var l := Label.new()
-	l.text = "%s asks to %s" % [_name(net, int(a.pid)), words(a.cmd)]
+	l.text = _fold("%s asks to %s%s" % [_name(net, int(a.pid)), words(a.cmd), _for_whom(net, int(a.pid), a.cmd)])
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(l)
 	var yes := Button.new()
@@ -126,28 +132,94 @@ func _on_note(why: String) -> void:
 
 func _name(net, pid: int) -> String:
 	for r in net.players_info():
-		if int(r.get("pid", -2)) == pid and String(r.get("name", "")) != "":
-			return String(r.name)
+		if int(r.get("pid", -2)) == pid:
+			var nm := _text(r.get("name", ""), MAX_NAME)
+			if nm != "" and nm != "?":
+				return nm
 	return "Colony %d" % pid
 
-## A WORLD command in plain words, after "<name> asks to".
+## " for Sam's colony" when the request changes another colony than the asker's own ("" otherwise). A cheat with no
+## colony on it is for the first one (sim.gd "cheat").
+func _for_whom(net, asker: int, cmd: Dictionary) -> String:
+	var kind = cmd.get("type", "")
+	if not (kind is String):
+		return ""
+	var to := asker
+	if kind == "cheat":
+		var p = cmd.get("pid", 0)
+		if not _is_num(p):
+			return " for colony ?"
+		to = int(p)
+	elif kind == "army_spawn":
+		var f = cmd.get("faction", null)
+		if not _is_num(f) or not AD.is_player(int(f)):
+			return ""
+		to = AD.faction_pid(int(f))
+	return "" if to == asker else " for %s's colony" % _name(net, to)
+
+static func _is_num(v) -> bool:
+	return v is int or (v is float and is_finite(v))
+
+## A sent value as short text on one line: a whole number without its ".0", anything that is not text or a number "?".
+static func _text(v, most: int) -> String:
+	if v is bool:
+		return str(v)
+	if _is_num(v):
+		return str(int(v)) if v == floorf(v) else str(v)
+	if not (v is String or v is StringName):
+		return "?"
+	var raw := String(v).substr(0, most * 4)
+	var out := ""
+	for i in raw.length():
+		var c := raw.unicode_at(i)
+		var bad := c < 32 or (c >= 127 and c < 160) or (c >= 0x2028 and c <= 0x202E)   # line breaks, tabs, text direction marks
+		out += " " if bad else raw[i]
+	return _cut(out.strip_edges(), most)
+
+static func _cut(s: String, most: int) -> String:
+	return s if s.length() <= most else s.substr(0, most - 3).strip_edges() + "..."
+
+## The card's line over as many short lines as it needs, broken at a space where there is one.
+static func _fold(s: String) -> String:
+	var out := PackedStringArray()
+	while s.length() > FOLD:
+		var at := s.rfind(" ", FOLD)
+		if at < FOLD / 2:
+			at = FOLD
+		out.append(s.substr(0, at))
+		s = s.substr(at).strip_edges()
+	out.append(s)
+	return "\n".join(out)
+
+## A WORLD command in plain words, after "<name> asks to". One line, never longer than a cheat's MAX_TEXT and its frame.
 static func words(cmd: Dictionary) -> String:
-	var kind := String(cmd.get("type", ""))
+	var kind := _text(cmd.get("type", ""), MAX_NAME)
 	match kind:
 		"pause":
-			return "pause the world" if bool(cmd.get("on", false)) else "resume the world"
+			var on = cmd.get("on", false)
+			if not (on is bool or _is_num(on)):
+				return "pause or resume the world (?)"
+			return "pause the world" if bool(on) else "resume the world"
 		"speed":
-			return "set the world speed to %dx" % int(cmd.get("value", 1))
+			var v = cmd.get("value", 1)
+			return "set the world speed to %s" % ("%dx" % int(v) if _is_num(v) else "?")
 		"difficulty":
-			var d := int(cmd.get("value", -1))
+			var dv = cmd.get("value", -1)
+			if not _is_num(dv):
+				return "set the difficulty to ?"
+			var d := int(dv)
 			return "set the difficulty to %s" % (Defs.DIFFICULTY_NAMES[d] if d >= 0 and d < Defs.DIFFICULTY_NAMES.size() else str(d))
 		"cheat":
-			var line := String(cmd.get("name", ""))
+			var line := _text(cmd.get("name", ""), MAX_TEXT)
 			var args = cmd.get("args", [])
 			if args is Array:
-				for x in args:
-					line += " " + (str(int(x)) if (x is float and x == floorf(x)) else str(x))
-			return "use the cheat \"%s\"" % line.strip_edges()
+				for i in mini((args as Array).size(), MAX_ARGS):
+					line += " " + _text(args[i], MAX_TEXT)
+				if (args as Array).size() > MAX_ARGS:
+					line += " ..."
+			else:
+				line += " " + _text(args, MAX_TEXT)   # (the sim takes a lone value as the one argument)
+			return "use the cheat \"%s\"" % _cut(line.strip_edges(), MAX_TEXT)
 		"army_spawn":
 			return "spawn an army"
 	return "change the world (%s)" % kind
