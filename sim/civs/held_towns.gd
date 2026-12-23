@@ -455,6 +455,7 @@ func give_back(sim, sid: int, by: int = -1) -> void:
 		civs.life._event(c, sim.tick, "growth", "%s is back: the people of %s are free" % [c.name, _town(sid)])
 	_mask(sim)
 	if by >= 0:
+		sim.town_fight.fallen[sid] = sim.tick   # (his soldiers still stand on the plaza: they do not take it again at once)
 		_judged(sim, cid, by, BACK_GAIN)
 		_tell(sim, cid, by, "You gave %s back to %s. People think better of you." % [_town(sid), Trade.civ_name(sim, cid)])
 	elif sim.player(pid) != null:

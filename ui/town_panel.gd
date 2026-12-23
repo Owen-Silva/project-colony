@@ -297,7 +297,11 @@ func _build_panel(f: Dictionary) -> void:
 	bar.max_value = HT.UNREST_MAX
 	bar.value = f.unrest
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	bar.self_modulate = unrest_color(f.unrest)
+	var fill := StyleBoxFlat.new()   # (the theme's own fill is one colour, and tinted it is too dark to read)
+	fill.bg_color = unrest_color(f.unrest).lightened(0.3)
+	fill.border_color = GameTheme.INK
+	fill.set_border_width_all(int(GameTheme.px(1)))
+	bar.add_theme_stylebox_override(&"fill", fill)
 	bar.tooltip_text = "How close the people are to a rising: %d of %d" % [f.unrest, HT.UNREST_MAX]
 	if f.rise:
 		_wrap(body, "TownNews", "The people are fighting you! Win, or the town is lost.", WARN)

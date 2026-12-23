@@ -414,6 +414,9 @@ func test_back_and_restart(t) -> void:
 	for e in others:
 		t.check(_st(s, e[0]) == int(e[2]), "%s heard" % [e])
 	_same(t, s, "given back")
+	TF._steps(s, TownFight.HOLD_TICKS + 300)
+	t.check(not s.held_towns.has_state() and TF._inside(s, w[3], s.civs.layout(sid).rect, 10) > 0,
+		"his soldiers are still there and do not take it a second time")
 	b.held_towns.on_restart(b, 0)
 	t.check(b.civs.civs[cid].settlements == was and not b.held_towns.has_state(), "he starts over: his towns go home")
 
