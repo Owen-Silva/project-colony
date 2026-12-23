@@ -429,6 +429,40 @@ func test_sea_one_search_a_tick(t) -> void:
 		tk += 300
 	t.check(at.x >= 0 and war.sea.has(cid), "found after %d looks" % looks)
 
+## The far part, for seas of every width round the civ's town: on foot to the first ocean on the line, then by craft.
+## (The town of the other tests lies across a bay: its crossing is only two tiles long before the craft are seen.)
+func test_sea_march_then_sail(t) -> void:
+	var w := _island(t)
+	var s = w[0]
+	if s == null:
+		return
+	var g = s.world.gen
+	var c = s.civs.life.civ[w[1]]
+	var seen := 0
+	var longest := 0
+	for d in Landing.DIRS:
+		for far in [2000, 1200, 600]:
+			var p := Vector2i(posmod(c.x + d[0] * far / 4, Defs.WORLD_W), c.y + d[1] * far / 4)
+			if p.y < 8 or p.y >= Defs.WORLD_H - 8 or not g.is_ocean(p.x, p.y):
+				continue
+			var q := _row()
+			q.sx = p.x
+			q.sy = p.y
+			s.civ_war.sea._legs(s, q, c)
+			seen += 1
+			var n := maxi(absi(Defs.wrap_dx(p.x, c.x)), absi(p.y - c.y))
+			var on_foot := int(q.walk) / Raids.MARCH_TICKS_PER_TILE
+			var by_craft := int(q.sail) / Landing.SAIL_TICKS_PER_TILE
+			longest = maxi(longest, by_craft)
+			t.check(on_foot + by_craft == n, "every tile once: %d + %d of %d" % [on_foot, by_craft, n])
+			t.check(by_craft == 0 or g.is_ocean(int(q.cx), int(q.cy)), "they get into the craft at sea: %d, %d" % [q.cx, q.cy])
+			for i in range(0, on_foot, 8):
+				if g.is_ocean(posmod(c.x + Defs.wrap_dx(p.x, c.x) * i / n, Defs.WORLD_W), c.y + (p.y - c.y) * i / n):
+					t.check(false, "they walk on the sea on the way to %s" % p)
+					break
+	print("SAY far crossings %d, the longest %d tiles by craft" % [seen, longest])
+	t.check(seen >= 3 and longest >= 200, "%d crossings, the longest %d tiles" % [seen, longest])
+
 func test_sea_not_in_other_worlds(t) -> void:
 	var w := TW._world(t)
 	var s = w[0]
