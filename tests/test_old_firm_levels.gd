@@ -15,11 +15,13 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const F = preload("res://sim/econ/fixed.gd")
 const Levels = preload("res://sim/levels.gd")
+const LevelsGrowth = preload("res://sim/levels_growth.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
 const TEL = preload("res://tests/test_econ_levels.gd")
 
 const HOUR := 750
 const DAYS := 3
+const PAID := 5000             # the state pays the sitting company half its price: land worth enough for level 2
 const BUSY := 100000000        # sales a day that keep every post wanted (no layoffs for want of customers)
 
 static var _made: Dictionary = {}
@@ -55,6 +57,11 @@ static func _town() -> Dictionary:
 		if b == null or si < 0 or not Levels.has_levels(lk):
 			continue
 		var cell := Defs.tkey(int(b.x), int(b.y))
+		# This far from the centre a building is worth 18 or 19 of the 30 level 2 asks. A subsidy on what it makes does it.
+		var g := DE.good_of_res(LevelsGrowth._out_res(String(b.kind)))
+		var paid := int(e.gov.subsidy[g]) if g >= 0 else 0
+		if g >= 0 and out.sit < 0:
+			e.gov.subsidy[g] = PAID
 		var ds: Dictionary = c.econ_desirability(cell, lk, 2)
 		var ok: bool = Levels.lv(b) == 1 and int(fm.level[fid]) == 1 and int(fm.proj[fid]) < 0 and c.econ_level_max(lk) >= 2 \
 			and String(ds.block) == "" and int(ds.score) >= int(ds.need) and Levels.grow_anchor(c, b, 2).x >= 0
@@ -64,6 +71,8 @@ static func _town() -> Dictionary:
 		if ok and out.sit < 0 and String(DE.SECTORS[si].kind) != "housing":
 			out.sit = fid
 			out.bid = int(b.id)
+		elif g >= 0 and out.sit < 0:
+			e.gov.subsidy[g] = paid
 	out.shop = int(fm.create("shop", -1, DE.ACC_HH + DE.Cls.OWN))
 	if out.shop >= 0:
 		fm.activate(out.shop, 1)
