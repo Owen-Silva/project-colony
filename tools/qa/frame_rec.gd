@@ -88,6 +88,8 @@ func _frame() -> void:
 				text += " (net %.0f, scripts %.0f, late %.0f, after %.0f)" % [net, rest - _draw / 1000.0 - net - late - after, late, after]
 			if _sky != main.space_ui.flight.is_open():
 				text += ", the sky %s" % ("goes" if _sky else "opens")
+			if main.uni._readers.values().any(func(rd): return not rd.done()):
+				text += ", a worker makes a planet"
 			if int(main._att_us) != _turn:
 				text += ", turn (%s), paint %s, swap %.0f" % [", ".join(PackedStringArray(main._att_steps)),
 					Bake.current().ms if Bake.current() != null else {}, main.chunks.landing_swap_ms]
