@@ -1195,8 +1195,10 @@ func _place_notice(box: Control = notice_box) -> void:
 		if not moved:
 			break
 	if pos.y + sz.y > minf(bars.y, bars.z if bars.z >= 0.0 else view.y) - 2 * k:
-		box.visible = false
-		return
+		if box == notice_box:
+			box.visible = false
+			return
+		pos.y = maxf(bars.x, 0.0) + 4 * k      # an alarm is never dropped for want of room: it lies over the cards
 	box.position = pos
 	box.size = sz
 

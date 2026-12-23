@@ -11,8 +11,15 @@ const RaidWords = preload("res://sim/army/raid_words.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const TW = preload("res://tests/test_civ_war.gd")
 const TCV = preload("res://tests/test_citizen_view.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const St = CivWar.St
 const DAY := Defs.DAY_TICKS
+
+var _keep := 1
+
+func _done(m) -> void:
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = _keep
 
 func _main(t, s, dir: String):
 	var m = load("res://game/main.gd").new()
@@ -20,7 +27,13 @@ func _main(t, s, dir: String):
 	var at: String = TCV._tmp(t) + "army_arrives_" + dir + "/"
 	m.save_dir = at + "saves/"
 	m.worlds_dir = at + "worlds/"
-	t.root.add_child(m)
+	var sv := SubViewport.new()               # the smallest window the game is made for
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	sv.add_child(m)
+	_keep = GameTheme.ui_scale
+	for sc in m.find_children("ThemeScaler", "", true, false):
+		sc._check()
 	m.quick_path = m.save_dir + "quick.json"
 	m._attach(s)
 	m._process(0.016)
@@ -48,13 +61,14 @@ func scene_test_army_arrives_banner(t) -> void:
 	t.check(not box.visible, "on the road: no card yet")
 	t.check(TW._go(t, s, s.tick + 6 * DAY, cid, St.HERE), "they are here")
 	box._process(1.0)
-	t.check(box.visible, "here: the card is up")
+	t.check(box.visible, "here: the card is up (screens off %s, open %s, menu %s, card %s)" % [m.hud._status_off, m.hud.open_screen_rects(), m.hud.menu_open(), box.get_combined_minimum_size()])
+	t.check(Rect2(0, 0, 1280, 720).encloses(box.get_global_rect()), "on the screen: %s" % box.get_global_rect())
 	var h: Dictionary = s.civ_war.host_info(cid)
 	var nm: String = s.players[0].trade.civ_name(s, cid)
 	var row = box.col.get_child(0) if box.col.get_child_count() > 0 else null
 	t.check(row != null and box.col.get_child_count() == 1, "one row for one army")
 	if row == null:
-		m.queue_free()
+		_done(m)
 		return
 	var n := int(h.soldiers)
 	var text: String = row.get_node("Words").text
@@ -87,7 +101,7 @@ func scene_test_army_arrives_banner(t) -> void:
 	t.check(TW._go(t, s, s.tick + 6 * DAY, cid, St.HOME), "they go home")
 	box._process(1.0)
 	t.check(not box.visible, "gone: no card")
-	m.queue_free()
+	_done(m)
 
 func scene_test_army_arrives_make_peace(t) -> void:
 	var w := TW._world(t)
@@ -103,14 +117,14 @@ func scene_test_army_arrives_make_peace(t) -> void:
 	var row = m.army_screen.body.find_child("Host_%d" % cid, true, false)
 	t.check(row != null, "a row for them")
 	if row == null:
-		m.queue_free()
+		_done(m)
 		return
 	_press(t, row.find_child("MakePeace", true, false), "Make peace")
 	t.check(not m.army_screen.is_open(), "the Army screen makes room")
 	var desk = m.civ_desk
 	t.check(desk != null and desk.is_open() and desk.civs.cid == cid, "the desk is open at them")
 	if desk == null:
-		m.queue_free()
+		_done(m)
 		return
 	var form = desk.civs.form
 	t.check(form.is_open() and form.box.is_visible_in_tree(), "the letter is open")
@@ -128,7 +142,7 @@ func scene_test_army_arrives_make_peace(t) -> void:
 	m.army_screen.show_tab(ArmyScreen.T_RAIDS)
 	row = m.army_screen.body.find_child("Host_%d" % cid, true, false)
 	t.check(row == null or row.find_child("MakePeace", true, false) == null, "not met: no button")
-	m.queue_free()
+	_done(m)
 
 ## The compass word is the Raids tab's, everywhere and over the seam, and the line reads as a sentence.
 func test_army_arrives_camp_words(t) -> void:
