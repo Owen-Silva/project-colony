@@ -1,0 +1,620 @@
+extends RefCounted
+## Drawing kit of the strange (non-Earth) biome recipes: biomes_alien_a.gd (FUNGAL, CRYSTAL) and
+## biomes_alien_b.gd (RUST, SALT, BARREN). Not a recipe itself: the name begins with neither "biomes_" nor
+## "alien_", so biome_bake.gd never lists it.
+## Two halves: the palette machinery (biomes_cold.gd's rules: draw at variant 0, then recolour exact rgb24
+## colours from a channel's v0 ramps to the picked variant's), and the shapes the five biomes share (prisms,
+## crags, limbs, caps, 64 px wrapping grounds). House style: light from the top left, 4 to 6 flat tones per
+## material, one INK outline. Pure functions, no statics: the bake runs them on worker threads.
+
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
+const Plants = preload("res://game/art/recipes/plants.gd")
+const Terrain = preload("res://game/art/recipes/terrain.gd")
+const Chars = preload("res://game/art/recipes/characters.gd")
+
+const N := 64
+const SWAY := Plants.SWAY_M
+const CLEAR := Color(0, 0, 0, 0)
+const CHANNELS := ["foliage", "ground", "water"]
+
+# --- Palette machinery ----------------------------------------------------------------------------
+
+## The rgb bytes Image.set_pixel stores for c (it truncates; Color.r8 rounds).
+static func rgb24(c: Color) -> int:
+	var im := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	im.set_pixel(0, 0, Color(c.r, c.g, c.b, 1.0))
+	var d := im.get_data()
+	return (d[0] << 16) | (d[1] << 8) | d[2]
+
+static func hex(s: String) -> Array:
+	var out: Array = []
+	for h in s.split(" "):
+		out.append(Color("#" + h))
+	return out
+
+static func pal_dict(pal: int) -> Dictionary:
+	return {"foliage": pal & 3, "ground": (pal >> 2) & 3, "water": (pal >> 4) & 3}
+
+## rgb24 -> Color for one palette pick over a biome's ramps (an index past a channel's count keeps v0).
+static func variant_map(r: Dictionary, pal: Dictionary) -> Dictionary:
+	var out := {}
+	for ch: String in CHANNELS:
+		var vs: Array = r.get(ch, [])
+		var v: int = pal.get(ch, 0)
+		if v <= 0 or v >= vs.size():
+			continue
+		var base: Dictionary = vs[0]
+		var alt: Dictionary = vs[v]
+		for k: String in base:
+			if k == "name" or not alt.has(k):
+				continue
+			var a: Array = base[k]
+			var b: Array = alt[k]
+			for i in mini(a.size(), b.size()):
+				out[rgb24(a[i])] = b[i]
+	return out
+
+## A recoloured copy (alpha kept; colours not in the map kept).
+static func recolour(im: Image, map: Dictionary) -> Image:
+	var c := im.duplicate() as Image
+	if map.is_empty():
+		return c
+	if c.get_format() != Image.FORMAT_RGBA8:
+		c.convert(Image.FORMAT_RGBA8)
+	var to := {}
+	for k: int in map:
+		to[k] = rgb24(map[k])
+	var d := c.get_data()
+	for i in range(0, d.size(), 4):
+		if d[i + 3] == 0:
+			continue
+		var k := (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]
+		if to.has(k):
+			var t: int = to[k]
+			d[i] = (t >> 16) & 0xff
+			d[i + 1] = (t >> 8) & 0xff
+			d[i + 2] = t & 0xff
+	return Image.create_from_data(c.get_width(), c.get_height(), false, Image.FORMAT_RGBA8, d)
+
+## Every colour (rgb24 -> true) a biome may draw at variant 0.
+static func palette(r: Dictionary) -> Dictionary:
+	var all: Array = [P.INK, P.INK_SOFT, P.WHITE, P.SHADOW]
+	for e in r.get("fixed", []):
+		if e is Color:
+			all.append(e)
+		else:
+			all.append_array(e)
+	for ch: String in CHANNELS:
+		var vs: Array = r.get(ch, [])
+		if vs.is_empty():
+			continue
+		for k: String in vs[0]:
+			if k != "name":
+				all.append_array(vs[0][k])
+	var out := {}
+	for c: Color in all:
+		out[rgb24(c)] = true
+	return out
+
+static func owns(biome: String, name: String) -> bool:
+	return name.begins_with("bio/%s/" % biome) or name.begins_with("ground/%s_" % biome) or name.begins_with(biome + "_")
+
+## Copy a freshly built set `t` (one biome only) into s, recoloured.
+static func pour(s, t, map: Dictionary) -> void:
+	for i in t.ground_names.size():
+		s.add_ground(t.ground_names[i], recolour(t.ground_images[i], map))
+	for n: String in t.images:
+		if not n.contains("#") and not n.begins_with("ground/"):
+			s.add(n, recolour(t.images[n], map), t.origins[n])
+
+# --- Sprites: finishing ---------------------------------------------------------------------------
+
+## Add a {"img", "origin"} sprite; "sh": [rx, ry, dx, dy] also bakes "<name>.shadow".
+static func add(s, name: String, t: Dictionary) -> void:
+	s.add(name, t["img"], t["origin"])
+	if t.has("sh"):
+		var a: Array = t["sh"]
+		var sh := Plants._shadow_sprite(a[0], a[1], a[2], a[3])
+		s.add(name + ".shadow", sh["img"], sh["origin"])
+
+## Crop, outline once with INK (+ `side` clear px left/right for sway, `pad` all round for a glow).
+static func fin(c: Image, foot: Vector2i, side: int = 0, pad: int = 0, sh: Array = []) -> Dictionary:
+	var u := c.get_used_rect()
+	var mx := 1 + side + pad
+	var my := 1 + pad
+	var im := Px.img(u.size.x + mx * 2, u.size.y + my * 2)
+	im.blit_rect(c, u, Vector2i(mx, my))
+	Plants._outline(im)
+	var out := {"img": im, "origin": foot - u.position + Vector2i(mx, my)}
+	if not sh.is_empty():
+		out["sh"] = sh
+	return out
+
+## Put a part in front of what is drawn, with a 1 px seam between them.
+static func on(c: Image, part: Image, seam: Color) -> void:
+	Chars._layer_on(c, part, seam)
+
+## Which ramp tone a drawn pixel is (-1 = none); an image stores bytes, so an exact compare can miss.
+static func idx(ramp: Array, c: Color) -> int:
+	for i in ramp.size():
+		var r: Color = ramp[i]
+		if absf(r.r - c.r) + absf(r.g - c.g) + absf(r.b - c.b) < 0.013:
+			return i
+	return -1
+
+static func tone(ramp: Array, i: int) -> Color:
+	return ramp[clampi(i, 0, ramp.size() - 1)]
+
+## Stepped glow: empty pixels within r1 px of a source get c at a1, within r2 at a2. Two crisp rings.
+static func halo(im: Image, src: Array, c: Color, a1: float, a2: float, r1: float = 2.3, r2: float = 3.3) -> void:
+	var w := im.get_width()
+	var h := im.get_height()
+	var best := {}
+	var R := ceili(r2)
+	for p: Vector2i in src:
+		for dy in range(-R, R + 1):
+			for dx in range(-R, R + 1):
+				var q := p + Vector2i(dx, dy)
+				if q.x < 0 or q.y < 0 or q.x >= w or q.y >= h:
+					continue
+				var d := sqrt(float(dx * dx + dy * dy))
+				if d <= r2 and d < best.get(q, 99.0):
+					best[q] = d
+	for q: Vector2i in best:
+		if im.get_pixelv(q).a < 0.01:
+			im.set_pixelv(q, Color(c, a1 if best[q] <= r1 else a2))
+
+# --- Sprites: shapes ------------------------------------------------------------------------------
+
+## A faceted prism from `foot`, `ln` px long, half width w, leaning `ang` radians from upright (+ = right).
+## Three long faces (lit, mid, shaded) and a cut tip; hair-thin inner cracks and one white glint.
+## ramp: 6 tones, dark -> light. The bottom 3 px sink one tone (the foot sits in the ground).
+static func prism(c: Image, foot: Vector2, ln: float, w: float, ang: float, ramp: Array, sd: int, glint: bool = true) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var u := Vector2(sin(ang), -cos(ang))
+	var v := Vector2(cos(ang), sin(ang))
+	var sh := maxf(1.0 - w * 1.5 / ln, 0.55)               # shoulder height
+	var tipx := (Px.rand01(sd, 1, 3) - 0.6) * 0.5            # the tip sits a little off the axis
+	var a := -0.34
+	var b := 0.42
+	var at := func(side: float, up: float) -> Vector2: return foot + v * (side * w) + u * (up * ln)
+	var tip: Vector2 = at.call(tipx, 1.0)
+	var s0: Vector2 = at.call(-1.0, sh - 0.03)
+	var s1: Vector2 = at.call(a, sh - 0.09)
+	var s2: Vector2 = at.call(b, sh - 0.07)
+	var s3: Vector2 = at.call(1.0, sh + 0.02)
+	var f0: Vector2 = at.call(-1.0, 0.0)
+	var f1: Vector2 = at.call(a, -0.02)
+	var f2: Vector2 = at.call(b, -0.02)
+	var f3: Vector2 = at.call(1.0, 0.0)
+	# whole silhouette first, so the faces can never leave a hole between them
+	Px.poly(L, PackedVector2Array([f0, s0, tip, s3, f3]), ramp[2])
+	Px.poly(L, PackedVector2Array([f0, s0, s1, f1]), ramp[4])
+	Px.poly(L, PackedVector2Array([f1, s1, s2, f2]), ramp[3])
+	Px.poly(L, PackedVector2Array([f2, s2, s3, f3]), ramp[1])
+	Px.poly(L, PackedVector2Array([s0, tip, s1]), ramp[5])
+	Px.poly(L, PackedVector2Array([s1, tip, s2]), ramp[4])
+	Px.poly(L, PackedVector2Array([s2, tip, s3]), ramp[2])
+	# inner cracks: short diagonal hairs on the lit and the mid face
+	var nc := maxi(1, int(ln / 14.0))
+	for i in nc:
+		var up := 0.15 + 0.6 * (i + Px.rand01(sd, i, 5) * 0.7) / nc
+		var p: Vector2 = at.call(lerpf(-0.75, -0.45, Px.rand01(sd, i, 6)), up)
+		var q := p + (v * w * 0.55 + u * 2.6)
+		_tline(L, p, q, ramp[5])
+		var p2: Vector2 = at.call(0.0, up + 0.1)
+		_tline(L, p2, p2 + (v * w * 0.4 - u * 2.0), ramp[2])
+	var used := L.get_used_rect()
+	for y in range(maxi(int(foot.y) - 2, used.position.y), used.end.y):
+		for x in range(used.position.x, used.end.x):
+			var col := L.get_pixel(x, y)
+			if col.a > 0.5:
+				var i := idx(ramp, col)
+				if i > 0 and (y > int(foot.y) - 1 or Px.bayer(x, y) < 0.5):
+					L.set_pixel(x, y, ramp[i - 1])
+	if glint and ln > 14.0:
+		var g: Vector2 = at.call(-0.72, sh - 0.16)
+		Px.tint(L, int(g.x), int(g.y), P.WHITE)
+		Px.tint(L, int(g.x), int(g.y) + 1, P.WHITE)
+		if w > 5.0:
+			Px.tint(L, int(g.x), int(g.y) + 2, P.WHITE)
+			Px.tint(L, int(g.x) + 1, int(g.y) - 1, P.WHITE)
+	on(c, L, ramp[0])
+
+## A line that only touches opaque pixels.
+static func _tline(im: Image, a: Vector2, b: Vector2, c: Color) -> void:
+	var n := maxi(int(maxf(absf(b.x - a.x), absf(b.y - a.y))), 1)
+	for i in n + 1:
+		var p := a.lerp(b, float(i) / n)
+		Px.tint(im, floori(p.x), floori(p.y), c)
+
+## Tall faceted rock: foot centre (cx, gy), half width hw at the base, height h, top half width hw * taper.
+## Voronoi facets, one flat tone each (left and top faces lit), a lit top-left rim, a crack, a sunk foot.
+## `band` > 0: rock layers, every band px a darker course (rust pillars). ramp: 5 tones.
+static func crag(c: Image, cx: float, gy: float, hw: float, h: float, sd: int, ramp: Array, taper: float = 0.55,
+		lean: float = 0.0, band: float = 0.0, seam: Color = CLEAR) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var rows := maxi(2, roundi(h / (hw * 0.95)))
+	var sx := PackedFloat32Array()
+	var sy := PackedFloat32Array()
+	var st := PackedFloat32Array()
+	for r in rows + 1:
+		for k in 3:
+			var su := -0.72 + 0.72 * k + (Px.rand01(sd, r * 3 + k, 1) - 0.5) * 0.5
+			var sv := (r + 0.5 * (k % 2) + (Px.rand01(sd, r * 3 + k, 2) - 0.5) * 0.5) / rows
+			sx.append(su)
+			sy.append(sv * h / hw)
+			var t := 2.0 - su * 1.25 + (sv - 0.45) * 1.7 + (Px.rand01(sd, r * 3 + k, 4) - 0.5) * 0.9
+			st.append(t)
+	var top := gy - h
+	for y in range(maxi(floori(top) - 1, 0), mini(int(gy) + 1, L.get_height())):
+		var f := clampf((gy - y - 0.5) / h, 0.0, 1.0)
+		var w := hw * lerpf(1.0, taper, pow(f, 0.8))
+		w *= 0.93 + 0.14 * Px.noise(3.5, y, sd + 7, 5.0)                      # stepped flanks
+		if f > 0.8:                                                             # a blunt rounded top
+			w *= sqrt(maxf(1.0 - pow((f - 0.8) / 0.2, 2.0) * 0.86, 0.0))
+		var xc := cx + lean * f * f
+		var wl := w * (0.95 + 0.12 * Px.noise(y, 9.5, sd + 8, 6.0))
+		for x in range(maxi(floori(xc - wl), 0), mini(ceili(xc + w), L.get_width())):
+			var d := x + 0.5 - xc
+			if d < -wl or d > w:
+				continue
+			var pu := d / hw
+			var pv := f * h / hw
+			var bi := 0
+			var bd := 1e9
+			for i in sx.size():
+				var e := (sx[i] - pu) * (sx[i] - pu) + (sy[i] - pv) * (sy[i] - pv)
+				if e < bd:
+					bd = e
+					bi = i
+			var t := st[bi]
+			if band > 0.0:
+				var bb := (gy - y) / band + 0.35 * Px.noise(x, y, sd + 9, 7.0)
+				if posmod(int(bb), 2) == 1:
+					t -= 0.9
+			if gy - y < 2.5:
+				t -= 1.0
+			L.set_pixel(x, y, tone(ramp, floori(t)))
+	Px.edge_light(L, ramp[4], CLEAR)
+	# a crack from high on the shaded side
+	var kx := cx + lean * 0.4 + hw * 0.12
+	var ky := gy - h * 0.72
+	for i in int(h * 0.3):
+		Px.tint(L, int(kx), int(ky) + i, ramp[0] if i % 4 != 3 else ramp[1])
+		kx += (Px.rand01(sd, i, 12) - 0.42) * 1.3
+	on(c, L, seam if seam.a > 0.0 else ramp[0])
+
+## Low boulder: the house rock (plants.gd) in any 5-tone ramp, as its own layer.
+static func rock(c: Image, cx: float, gy: float, rx: float, ry: float, sd: int, ramp: Array, seam: Color = CLEAR) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var cy := gy - ry * 0.8
+	var l := Px.LIGHT.normalized()
+	var base := [[0.0, -0.62], [-0.55, -0.28], [0.5, -0.34], [-0.78, 0.32], [0.02, 0.22], [0.72, 0.3], [-0.3, 0.78], [0.38, 0.8]]
+	var seeds: Array[Vector2] = []
+	var tones: Array[float] = []
+	for i in base.size():
+		var sp := Vector2(base[i][0] + (Px.rand01(sd, i, 1) - 0.5) * 0.3, base[i][1] + (Px.rand01(sd, i, 2) - 0.5) * 0.3)
+		seeds.append(sp)
+		var n := Vector3(sp.x, sp.y * 1.1, sqrt(maxf(0.08, 1.0 - sp.length_squared())) + 0.2).normalized()
+		tones.append(clampf((n.dot(l) + 0.2) / 1.1, 0.0, 0.999) * 4.0 + 0.5)
+	for y in range(maxi(floori(cy - ry) - 2, 0), mini(int(gy) + 1, L.get_height())):
+		for x in range(maxi(floori(cx - rx) - 2, 0), mini(ceili(cx + rx) + 2, L.get_width())):
+			var nx := (x + 0.5 - cx) / rx
+			var ny := (y + 0.5 - cy) / ry
+			var a := atan2(ny, nx)
+			var rr := 1.0 - 0.16 * Px.noise(cos(a) * 2.2 + 9.0, sin(a) * 2.2 + 9.0, sd, 1.0)
+			if nx * nx + ny * ny > rr * rr or y + 0.5 > gy:
+				continue
+			var p := Vector2(nx, ny)
+			var best := 0
+			var bd := 1e9
+			for i in seeds.size():
+				var d := p.distance_squared_to(seeds[i])
+				if d < bd:
+					bd = d
+					best = i
+			var t: float = tones[best]
+			if gy - (y + 0.5) < 2.0:
+				t -= 1.0
+			L.set_pixel(x, y, tone(ramp, floori(t)))
+	Px.edge_light(L, ramp[4], CLEAR)
+	on(c, L, seam if seam.a > 0.0 else ramp[0])
+
+## Round-shouldered lump lit from the top left (salt domes, puffballs): shaded_ellipse as its own layer.
+static func dome(c: Image, cx: float, cy: float, rx: float, ry: float, ramp: Array, seam: Color, lo: int = 0) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	Px.shaded_ellipse(L, cx, cy, rx, ry, ramp, lo, ramp.size() - 1, true)
+	on(c, L, seam)
+
+## Tapered limb from a to b (half widths wa -> wb), sagging sideways by `bow` px: lit on its left / upper
+## side. Returns the end point. ramp: 4+ tones (uses 1..3).
+static func limb(im: Image, a: Vector2, b: Vector2, wa: float, wb: float, bow: float, ramp: Array) -> Vector2:
+	var n := maxi(int(a.distance_to(b) * 1.6), 2)
+	var side := (b - a).normalized().orthogonal()
+	for i in n + 1:
+		var t := float(i) / n
+		var p := a.lerp(b, t) + side * (sin(t * PI) * bow)
+		var w := lerpf(wa, wb, t)
+		var r := ceili(w)
+		for y in range(floori(p.y - r), ceili(p.y + r) + 1):
+			for x in range(floori(p.x - r), ceili(p.x + r) + 1):
+				var dx := x + 0.5 - p.x
+				var dy := y + 0.5 - p.y
+				if dx * dx + dy * dy > maxf(w * w, 0.45):
+					continue
+				var u := (dx * 0.85 + dy * 0.5) / maxf(w, 0.6)
+				Px.put(im, x, y, ramp[3] if u < -0.35 else (ramp[2] if u < 0.35 else ramp[1]))
+	return b
+
+## Mushroom cap seen a little from above: gills under the rim, then a shaded dome with a scalloped rim.
+## ramp: 5 tones, gill: 4 tones. `spots`: pale warts (rows of [u, v, r]).
+static func cap(c: Image, cx: float, cy: float, hw: float, hh: float, ramp: Array, gill: Array, sd: int,
+		spots: Array = [], wart: Array = []) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var dh := hh * 0.40
+	var l := Px.LIGHT.normalized()
+	# gill cone: rays from the stalk, lit on the left, dark toward the middle
+	var gx := hw * 0.88
+	var gy := dh * 1.30
+	var gc := cy + dh * 0.62
+	for y in range(floori(gc), ceili(gc + gy) + 1):
+		for x in range(floori(cx - gx), ceili(cx + gx) + 1):
+			var nx := (x + 0.5 - cx) / gx
+			var ny := (y + 0.5 - gc) / gy
+			var r2 := nx * nx + ny * ny
+			if r2 > 1.0:
+				continue
+			var ray := posmod(roundi(nx * gx * (0.55 + 0.45 * absf(nx))), 3)
+			var i := 2 if ray != 0 else 1
+			if nx < -0.35 and ray == 1:
+				i = 3
+			if r2 > 0.80 or absf(nx) < 0.28:
+				i -= 1
+			L.set_pixel(x, y, tone(gill, i))
+	var lob := maxi(5, roundi(hw / 3.2))
+	var ph := Px.rand01(sd, 2, 2)
+	for y in range(floori(cy - hh), ceili(cy + dh) + 1):
+		for x in range(floori(cx - hw), ceili(cx + hw) + 1):
+			var nx := (x + 0.5 - cx) / hw
+			var ny := (y + 0.5 - cy) / (hh if y + 0.5 < cy else dh)
+			var r2 := nx * nx + ny * ny
+			var lim := 1.0
+			if ny > 0.0:
+				var fr := fposmod(nx * lob * 0.5 + ph, 1.0)
+				lim = 1.0 - 0.13 * pow(absf(fr * 2.0 - 1.0), 2.0)
+			if r2 > lim * lim:
+				continue
+			var n := Vector3(nx, ny * 0.8 - 0.15, sqrt(maxf(1.0 - r2, 0.0)) + 0.3).normalized()
+			var t := clampf((n.dot(l) + 0.12) / 1.12, 0.0, 0.999) * 5.0
+			if ny > 0.25 and r2 > lim * lim * 0.72:
+				t -= 1.0                                                   # the lip turns away from the sky
+			L.set_pixel(x, y, Plants._pick(ramp, t, x, y, 0.12))
+	for s in spots:
+		var px: float = cx + float(s[0]) * hw
+		var py: float = cy + float(s[1]) * hh
+		var r: float = s[2]
+		for y in range(floori(py - r), ceili(py + r) + 1):
+			for x in range(floori(px - r), ceili(px + r) + 1):
+				var ex := (x + 0.5 - px) / r
+				var ey := (y + 0.5 - py) / (r * 0.72)
+				if ex * ex + ey * ey > 1.0:
+					continue
+				Px.tint(L, x, y, wart[2] if ey < 0.0 or ex < -0.2 else wart[1])
+		Px.tint(L, int(px), int(py + r * 0.72) + 1, ramp[1])
+	on(c, L, P.INK_SOFT)
+
+## Fibrous stalk from y0 (hidden under the cap) down to gy: lit left, long wood grain, shade under the cap,
+## a swollen foot. ramp: 5 tones.
+static func stalk(c: Image, cx: float, y0: float, gy: int, w_top: float, w_bot: float, lean: float, sd: int,
+		shade_to: float, ramp: Array) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	for y in range(int(y0), gy + 1):
+		var t := float(y - y0) / maxf(gy - y0, 1.0)
+		var hw := lerpf(w_top, w_bot, t * t * t) * 0.5
+		if gy - y < 5:
+			hw += 1.6 * sin(clampf((gy - y + 1.0) / 5.0, 0.0, 1.0) * PI)
+		var xc := cx + lean * (1.0 - t) * (1.0 - t)
+		for x in range(floori(xc - hw), ceili(xc + hw)):
+			var u := (x + 0.5 - xc) / hw
+			var i := 4 if u < -0.62 else (3 if u < -0.1 else (2 if u < 0.5 else 1))
+			var g := Px.hash3(x - int(lean * (1.0 - t)), (y + Px.hash3(x, 1, sd) % 9) / 9, sd) % 5
+			if g == 0 and absf(u) < 0.8:
+				i -= 1
+			if y < shade_to:
+				i -= 2 if y < shade_to - 2.0 else 1
+			if y >= gy - 1:
+				i -= 1
+			Px.put(L, x, y, tone(ramp, i))
+	on(c, L, P.INK_SOFT)
+
+## Pixel-map sprite: rows of characters into `pal`; foot = bottom row centre (+ dx).
+static func stamp(rows: Array, pal: Dictionary, side: int = 0, dx: int = 0, foot_up: int = 0) -> Dictionary:
+	var w := 0
+	for r: String in rows:
+		w = maxi(w, r.length())
+	var c := Px.img(w + 4, rows.size() + 4)
+	Plants._stamp(c, 2, 2, rows, pal)
+	return fin(c, Vector2i(2 + w / 2 + dx, 1 + rows.size() - foot_up), side)
+
+# --- Grounds (64 x 64, tile on every side) --------------------------------------------------------
+
+static func wput(im: Image, x: int, y: int, c: Color) -> void:
+	im.set_pixel(posmod(x, N), posmod(y, N), c)
+
+## Even spread of points over the wrapping cell (blue noise): no clumps, so no landmark repeats every 64 px.
+static func spread(seed: int, r: float, tries: int = 1500) -> Array:
+	var mask := PackedByteArray()
+	mask.resize(N * N)
+	mask.fill(0)
+	var pts: Array = []
+	var ri := ceili(r)
+	for i in tries:
+		var h := Px.hash3(i, 0, seed)
+		var p := Vector2i(h % N, (h >> 8) % N)
+		if mask[p.y * N + p.x] != 0:
+			continue
+		pts.append(p)
+		for dy in range(-ri, ri + 1):
+			for dx in range(-ri, ri + 1):
+				if dx * dx + dy * dy < r * r:
+					mask[posmod(p.y + dy, N) * N + posmod(p.x + dx, N)] = 1
+	return pts
+
+## Wrapped Voronoi cells of `pts`: [cell id per pixel, distance to the border per pixel (second - first)].
+static func cells(pts: Array, squash: float = 1.0) -> Array:
+	var id := PackedInt32Array()
+	var edge := PackedFloat32Array()
+	id.resize(N * N)
+	edge.resize(N * N)
+	var n := pts.size()
+	var ax := PackedFloat32Array()
+	var ay := PackedFloat32Array()
+	for p in pts:
+		ax.append(p.x)
+		ay.append(p.y)
+	for y in N:
+		for x in N:
+			var d1 := 1e9
+			var d2 := 1e9
+			var b := 0
+			for i in n:
+				var dx := absf(x - ax[i])
+				if dx > 32.0:
+					dx = 64.0 - dx
+				var dy := absf(y - ay[i])
+				if dy > 32.0:
+					dy = 64.0 - dy
+				dy *= squash
+				var d := dx * dx + dy * dy
+				if d < d1:
+					d2 = d1
+					d1 = d
+					b = i
+				elif d < d2:
+					d2 = d
+			id[y * N + x] = b
+			edge[y * N + x] = sqrt(d2) - sqrt(d1)
+	return [id, edge]
+
+## Loose sand or grit: soft patches, wind ripples (a lit stroke over a dark one), a few dark grains.
+static func g_sand(seed: int, r: Array, ripple: float = 0.55, grain: float = 0.4) -> Image:
+	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.8], 13.0, 0.2)
+	Terrain._scatter(im, seed, 9, ripple, func(m: Image, x: int, y: int, h: int) -> void:
+		for i in 3 + h % 3:
+			var oy := 0 if i % 3 else -1
+			wput(m, x + i, y + oy, r[3]); wput(m, x + i, y + oy + 1, r[1]))
+	Terrain._scatter(im, seed + 5, 8, grain, func(m: Image, x: int, y: int, h: int) -> void:
+		wput(m, x, y, r[1] if h % 3 else r[4]))
+	return im
+
+## Bare rock: wide flat plates split by a few cracks (dark seam, lit lip), and loose stones.
+static func g_rock(seed: int, r: Array, crack: float = 0.028, stones: float = 0.4) -> Image:
+	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.16, 0.5, 0.82], 13.0, 0.25)
+	for y in N:
+		for x in N:
+			var v := absf(Px.noise(x, y, seed + 11, 16.0, N) - 0.5)
+			if v < crack:
+				im.set_pixel(x, y, r[0])
+				im.set_pixel(x, posmod(y - 1, N), r[3])
+			elif v < crack * 1.9:
+				im.set_pixel(x, y, r[1])
+	Terrain._scatter(im, seed + 3, 12, stones, func(m: Image, x: int, y: int, h: int) -> void:
+		var w := 2 + h % 2
+		for i in w:
+			wput(m, x + i, y, r[4]); wput(m, x + i, y + 1, r[3] if i < w - 1 else r[2])
+			wput(m, x + i, y + 2, r[1]); wput(m, x + i + 1, y + 3, r[0] if i > 0 else r[1]))
+	return im
+
+## Calm liquid body: one tone with broad lighter patches and a few short dashes (the shader moves the rest).
+static func g_water(seed: int, r: Array, dash: float = 0.3) -> Image:
+	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.16, 0.5, 0.86], 21.0, 0.15)
+	Terrain._scatter(im, seed + 2, 14, dash, func(m: Image, x: int, y: int, h: int) -> void:
+		for i in 3 + h % 3:
+			wput(m, x + i, y, r[3]))
+	return im
+
+## Rock face for the cliff wall: columns of slabs (terrain.gd _cliff) in any 5-tone ramp. `wide` = column px.
+static func g_cliff(seed: int, m: Array, wide: int = 5, tall: int = 9) -> Image:
+	var im := Px.img(N, N)
+	im.fill(m[0])
+	var x := 0
+	var col := 0
+	while x < N:
+		var w := wide + Px.hash3(col, 0, seed) % 6
+		if x + w > N - 4:
+			w = N - x
+		var y := -(Px.hash3(col, 1, seed) % 14)
+		var first := y
+		var k := 0
+		while y < first + N:
+			var sh := tall + Px.hash3(col, k + 2, seed) % 12
+			if y + sh > first + N - 5:
+				sh = first + N - y
+			for yy in range(y + 1, y + sh):
+				for xx in range(x + 1, x + w):
+					var lx := xx - x
+					var ly := yy - y
+					if (lx == 1 or lx == w - 1) and (ly == 1 or ly == sh - 1):
+						continue
+					var t: Color = m[2]
+					if ly == 1 or lx == 1: t = m[3]
+					if lx == 1 and ly < 4: t = m[4]
+					if lx >= w - 2 or ly >= sh - 2: t = m[1]
+					wput(im, xx, yy, t)
+			y += sh
+			k += 1
+		x += w
+		col += 1
+	return im
+
+# --- The biome panel (biomes_sample.gd's region format; ids match the biome key) -------------------
+
+const Hub = preload("res://game/art/recipes/biomes_sample.gd")
+
+## One landscape in the hub's 32 x 36 tile format, the same layout for each strange biome so they compare:
+## a ridge along the north, stands of "trees" in blocks, open ground with tufts, flowers and boulders, a lake
+## in the south-east, the spare ground in the west, outcrops of rock. g: char -> grounds row for . f r s ~ ^ i b;
+## names: {"tree", "boulder", "tuft", "flower", "bush"} -> sprite names; looks: shallow, foam, cliff, ...
+static func panel(id: String, title: String, tag: String, g: Dictionary, names: Dictionary, looks: Dictionary,
+		sd: int) -> Dictionary:
+	var m := Hub.grid(".")
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			var n := Px.noise(x, y, sd + 1, 4.0)
+			if y < 3 + int(n * 3.0) + int(3.0 * clampf((10.0 - x) / 6.0, 0.0, 1.0)):
+				Hub.put(m, x, y, "^")
+	for c in [[6.0, 13.0, 5.5, 3.6], [21.5, 11.5, 6.5, 3.4], [6.0, 28.5, 4.5, 4.2], [18.0, 33.5, 6.0, 2.4], [29.0, 15.5, 3.0, 3.0]]:
+		Hub.blob(m, c[0], c[1], c[2], c[3], "f", sd + 2, 0.4, ".")
+	Hub.blob(m, 14.0, 7.6, 3.2, 1.6, "r", sd + 3, 0.35, "f.")
+	Hub.blob(m, 27.5, 6.4, 2.6, 1.6, "r", sd + 4, 0.35, "f.")
+	Hub.blob(m, 24.5, 25.0, 8.2, 6.4, "s", sd + 5, 0.2, "f.")
+	Hub.blob(m, 24.5, 25.0, 7.0, 5.2, "~", sd + 6, 0.2, "s")
+	Hub.blob(m, 27.5, 21.4, 2.6, 1.2, "i", sd + 7, 0.3, "~")
+	Hub.blob(m, 3.5, 21.5, 3.2, 2.2, "b", sd + 8, 0.35, "f.")
+	Hub.stamp(m, 11, 13, [
+		"ffffffffff",
+		"fffff.ffff",
+		"fff.....ff",
+		"ff........",
+		"f.........",
+		"..........",
+		"........ss",
+		".......ss~",
+		"......ss~~",
+		".....ss~~~",
+		"....ss~~~~",
+	])
+	var o: Array = []
+	var none := Rect2i(0, 0, 0, 0)
+	Hub.scatter(m, "f", names["tree"], 0.72, sd + 11, o, true, none, 26, 6)
+	Hub.scatter(m, ".", names["tuft"], 0.16, sd + 12, o, true, none, 24, 9)
+	Hub.scatter(m, ".f", names["flower"], 0.09, sd + 13, o, false, none, 20, 9)
+	Hub.scatter(m, ".r", names["boulder"], 0.045, sd + 14, o, false, none, 26, 4)
+	Hub.scatter(m, ".", names["bush"], 0.03, sd + 15, o, true, none, 26, 3)
+	Hub.scatter(m, ".", names["tree"], 0.02, sd + 16, o, true, none, 26, 5)
+	var out := {"id": id, "title": title, "tag": tag, "grounds": g, "water": "~", "mountain": "^",
+		"map": Hub.rows(m), "objects": o, "over": []}
+	out.merge(looks)
+	return out
