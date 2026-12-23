@@ -2,6 +2,7 @@ extends SceneTree
 ## Lane firm-grow: why companies do or do not grow, company by company, in the town of tools/subsidy_ab.gd (same world, same
 ## seeds). Read only: it steps the town and prints. Days --at (default 3,9,12,18,24,30,36), space separated key=value:
 ##   FIRM = one company that is not a home   TOWN = the town   and as they happen:
+##   FOOD = what the people need, buy and have to eat, and per meal good what is made, bought, on offer and its price
 ##   SCAN = the quarterly upgrade check, how many companies each rule refused (homes counted apart)
 ##   UP = an upgrade began / done / dropped   BANK = a bankruptcy, its cause and the company the day before
 ##   godot --headless --path . -s tools/firm_probe.gd -- --seed=1 --bp=0 --days=36 [--families=60]
@@ -61,6 +62,7 @@ func _initialize() -> void:
 		_day(e, d)
 		if d in AT or d == int(cfg.days):
 			_town(c, e, d)
+			print("FOOD seed=%d bp=%d day=%d %s" % [cfg.seed, cfg.bp, d, _food(c, e)])
 			for f in int(e.firms.n):
 				if _maker(e, f):
 					print("FIRM seed=%d bp=%d day=%d %s" % [cfg.seed, cfg.bp, d, _firm(c, e, f)])
@@ -219,3 +221,42 @@ func _town(c, e, d: int) -> void:
 		fm.active_in(e.construction._si_builder), e.construction.queue_h(), e.construction.capacity_h(),
 		e.market.short_bp[e.construction._cg], str(pr).replace(" ", ""), pub, pubw, lf - emp, lf, e.indicator(DE.Ind.U_BP), broke,
 		e.indicator(DE.Ind.GDP_Y) / 1000, e.indicator(DE.Ind.TREASURY) / 1000, e.indicator(DE.Ind.CPI), e.indicator(DE.Ind.POP), str(ww).replace(" ", "").replace("\"", ""), missed, hungry, c.agents.size(), str(fed).replace(" ", "")])
+
+## Meals a day in the economy's units (3 per head): need, what the budget would buy at the cheapest meal's price, bought;
+## the families' own store and the town's (host meals), then per good: companies, posts filled/posts, made, bought and
+## asked for a day (averages), units on offer, price and unit cost (the cheapest maker's).
+func _food(c, e) -> String:
+	var m = e.market
+	var fm = e.firms
+	var hh = e.households
+	var need := 0
+	var money := 0
+	for k in DE.CLS_COUNT:
+		need += int(hh.pop_c[k]) * int(DE.NEEDS[0].per_cap_mu) / 1000
+		money += int(hh.budget_d[k])
+	var stock := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		stock += int(c.stock[r]) * int(Defs.MEAL_VALUE[r])
+	var pan = c.econ_pantry()
+	var t := ""
+	var cheap := 1 << 40
+	var bought := 0
+	for i in hh._meal_g.size():
+		var g: int = hh._meal_g[i]
+		var mv: int = hh._meal_v[i]
+		cheap = mini(cheap, int(m.prices[g]) / mv)
+		bought += int(m.sales_ema[g]) * mv
+		var n := 0
+		var at := 0
+		var posts := 0
+		var vc := 0
+		for f in int(fm.n):
+			if int(fm.status[f]) == DE.FS_ACTIVE and int(fm.s_g[fm.kind[f]]) == g:
+				n += 1
+				at += fm._staff(f)
+				posts += fm.jobs_at(int(fm.kind[f]), int(fm.level[f]))
+				vc = int(fm.vc_unit[f]) if vc == 0 else mini(vc, int(fm.vc_unit[f]))
+		t += " %s(x%d)=[firms:%d,staff:%d/%d,made:%d,sold:%d,asked:%d,offer:%d,price:%d,cost:%d]" % [DE.GOOD_IDS[g], mv, n, at, posts,
+			m.supply_ema[g], m.sales_ema[g], m.dem_cat[g * DE.CAT_COUNT + DE.CAT_HOUSEHOLD], m.supply(g), m.prices[g], vc]
+	return "need=%d affordable=%d bought=%d home_gap=%d town_store=%d%s" % [need, money / maxi(1, cheap), bought,
+		int(pan.pantry_gap()) if pan != null else -1, stock, t]
