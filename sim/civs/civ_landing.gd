@@ -5,7 +5,7 @@ extends RefCounted
 ## its soldiers. On the same landmass everybody walks and nothing in here runs. The states of the war row stay what they
 ## are on foot (MUSTER, MARCH, HERE, LEAVE, HOME); this file keeps one extra row a civ with the trip:
 ##   SEEK   looking for a beach: at most one ship route search a tick in the whole world and none while a fight is on.
-##          One side of the town is tried a scan, the civ's own side first, so a civ may need a few scans to find a way.
+##          A few sides of the town are looked at a scan, the civ's own side first, so it takes some scans to find a way.
 ##   TRIP   arming, marching to its own coast and sailing: arithmetic only (walk + sail ticks), nobody is on the map
 ##   IN     real landing craft with the soldiers in them run in from open water (a craft a squad)
 ##   ASHORE the host fights and robs as one that walked; the beach is its way out
@@ -17,6 +17,7 @@ extends RefCounted
 ##    ashore). The dead are counted once, by civ_war._settle.
 ##  * STRANDED: soldiers without a place in a craft when the others sail give themselves up. They are lost to their civ
 ##    and what they carried goes back into the stores. If the quarrel is over their people fetch them home instead.
+##  * A town whose sea is more than BEACH_MAX tiles off is safe from the sea.
 ##  * Peace, or a shield over the town, while the craft are on the water: they turn round.
 ##  * The crew belongs to the craft (as in every other craft); only the soldiers are counted people.
 ## Saved as civ_war["sea"] and hashed only while there is a row.
@@ -33,7 +34,10 @@ const SEA_TECH := 3
 const CRAFT := "landing_craft"
 const SAIL_TICKS_PER_TILE := 15     # a landing craft is twice as fast as a man on foot
 const BEACH_MIN := 8                # tiles from the town to the beach
-const BEACH_MAX := 90
+const BEACH_MAX := 240             # (generated homes stand up to 400 tiles inland: half a day of walking is the limit)
+const BEACH_STEP := 4               # the line from the town to the sea is looked at every so many tiles
+const WET_MAX := 24                 # tiles of lake, river or rock on that line at most: they have to walk it
+const SIDES_A_SCAN := 4             # sides of the town looked at in one tick
 const OFFSHORE := [60, 48, 36, 24, 16]   # tiles beyond the beach where the craft come onto the map: the first that is open sea
 const LAND_TICKS := 3600            # on the water this long without a landing (or without getting away): enough
 const BOARD_R := 12                 # they find their own craft from this far on the beach
@@ -83,8 +87,12 @@ func landing(sim, r: Dictionary, c, home: Vector2i, t: int) -> Vector2i:
 		q.ph = Ph.SEEK
 		q.next = 0
 		q.men = 0        # (while seeking: 1 = a beach was seen, only the way to it failed)
+	_looked = t
 	var first := _dir_to(home, c.x, c.y)
-	for i in range(int(q.next), DIRS.size()):
+	var from := int(q.next)
+	for i in range(from, DIRS.size()):
+		if i >= from + SIDES_A_SCAN:
+			return Vector2i(-2, -2)
 		q.next = i + 1
 		# the civ's own side, then one step left, one right, two left, ...
 		var d: Array = DIRS[posmod(first + ((i + 1) / 2 if i % 2 == 1 else -(i / 2)), DIRS.size())]
@@ -92,7 +100,6 @@ func landing(sim, r: Dictionary, c, home: Vector2i, t: int) -> Vector2i:
 		if w.is_empty():
 			continue
 		q.men = 1
-		_looked = t
 		if not _route(sim, q, w, d):
 			return Vector2i(-2, -2)
 		q.ph = Ph.TRIP
@@ -142,29 +149,36 @@ static func open_water(sim, x: int, y: int) -> bool:
 static func _dry(sim, x: int, y: int) -> bool:
 	return y > 0 and y < Defs.WORLD_H - 1 and Defs.is_passable(sim.world.terrain_peek(posmod(x, Defs.WORLD_W), y))
 
-## From the town outward to the sea: [beach x, y, water x, y] or [] (no sea this way, or no walk from there to the town).
+## From the town outward to the first sea: [beach x, y, water x, y] or [] (no sea this way, or no walk from there to the
+## town). Everything before the first ocean tile is the town's own landmass, also the wide coast strip that has no label.
 func _beach(sim, home: Vector2i, d: Array) -> Array:
 	var g = sim.world.gen
-	var land: int = g.land_label(home.x, home.y)
-	var walk := true            # dry all the way from a tile proven to be the town's own land
-	for i in range(1, BEACH_MAX + 1):
+	var wet := 0
+	for i in range(BEACH_STEP, BEACH_MAX + 1, BEACH_STEP):
 		var x := posmod(home.x + int(d[0]) * i / 4, Defs.WORLD_W)
 		var y := home.y + int(d[1]) * i / 4
 		if y <= 0 or y >= Defs.WORLD_H - 1:
 			return []
+		# (cont_c is cheap; is_ocean is not, and this far above the sea line it is never true)
+		if g.cont_c(x, y) < g.OC_SEA + g.OC_EK and g.is_ocean(x, y):
+			return _shore(sim, home, d, i)
 		if not _dry(sim, x, y):
-			walk = false
-			if _water(sim, x, y) and g.is_ocean(x, y) and i > BEACH_MIN + 8:
-				return []           # out at sea
-			continue
-		if not walk:
-			walk = g.land_label(x, y) == land
-		if not walk or i < BEACH_MIN or sim.world.blocked.has(Defs.tkey(x, y)):
+			wet += BEACH_STEP
+			if wet > WET_MAX:
+				return []
+	return []
+
+## The sea was met i tiles out: the free dry tile just before it with open sea beside it.
+func _shore(sim, home: Vector2i, d: Array, i: int) -> Array:
+	for k in range(maxi(BEACH_MIN, i - BEACH_STEP), i):
+		var x := posmod(home.x + int(d[0]) * k / 4, Defs.WORLD_W)
+		var y := home.y + int(d[1]) * k / 4
+		if not _dry(sim, x, y) or sim.world.blocked.has(Defs.tkey(x, y)):
 			continue
 		for n in [[1, 0], [-1, 0], [0, 1], [0, -1]]:
 			var wx := posmod(x + int(n[0]), Defs.WORLD_W)
 			var wy: int = y + int(n[1])
-			if _water(sim, wx, wy) and g.is_ocean(wx, wy) and open_water(sim, wx, wy):
+			if sim.world.gen.is_ocean(wx, wy) and open_water(sim, wx, wy):
 				return [x, y, wx, wy]
 	return []
 
@@ -402,7 +416,8 @@ func _step_in(sim, r: Dictionary, q: Dictionary, over: bool, t: int) -> void:
 			stopped += 1
 	if full == 0:
 		q.ph = Ph.ASHORE
-		r.since = t
+		# their time on site starts where a host on foot steps onto the map; the longer walk from the beach is extra
+		r.since = t + maxi(0, war._dist(int(q.bx), int(q.by), int(r.tx), int(r.ty)) - Raids.APPROACH_TILES) * Raids.MARCH_TICKS_PER_TILE
 		war._orders(sim, r, AD.Op.MOVE, int(r.tx), int(r.ty))
 		war._tell(sim, r, "%d soldiers of %s have landed %s." % [int(r.soldiers), war._name(sim, r), where(cid, Vector2i(int(r.tx), int(r.ty)))])
 	elif stopped == full or t >= int(q.since) + LAND_TICKS:

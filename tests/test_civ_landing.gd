@@ -70,7 +70,7 @@ static func _find(s, c) -> bool:
 				if p.y < 200 or p.y > Defs.WORLD_H - 200:
 					continue
 				var lab: int = g.land_label(p.x, p.y)
-				if lab < 0 or lab == own or not Landing._dry(s, p.x, p.y):
+				if lab < 0 or lab == own or g.coast_dist(p.x, p.y, 4) < 0 or not Landing._dry(s, p.x, p.y):
 					continue
 				for d in Landing.DIRS:
 					var b: Array = l._beach(s, p, d)
@@ -323,6 +323,16 @@ func test_sea_save_load(t) -> void:
 		l.from_dict([o], s.civ_war.rows)
 		t.check(l.rows.has(cid) == (bad[0] == "ph" and int(bad[1]) == Ph.TRIP), "a row with %s" % [bad])
 
+## What the civ finds after all its scans.
+static func _look(s, r: Dictionary, c, h: Vector2i) -> Vector2i:
+	var at := Vector2i(-2, -2)
+	for i in Landing.DIRS.size() + 1:
+		s.civ_war.sea._looked = -1
+		at = s.civ_war.sea.landing(s, r, c, h, s.tick)
+		if at.x != -2:
+			break
+	return at
+
 func test_sea_no_way_in(t) -> void:
 	var w := _island(t)
 	var s = w[0]
@@ -335,25 +345,19 @@ func test_sea_no_way_in(t) -> void:
 	var dry := Vector2i(-1, -1)       # a town far from any sea
 	for j in range(8, Defs.WORLD_H / 64 - 8):
 		for i in Defs.WORLD_W / 64:
-			if dry.x >= 0:
-				break
-			var p := Vector2i(i * 64, j * 64)
-			var all := true
-			for d in Landing.DIRS:
-				for k in [0, 8, 16, 24]:
-					all = all and s.world.gen.land_label(posmod(p.x + int(d[0]) * k, Defs.WORLD_W), p.y + int(d[1]) * k) >= 0
-			if all:
-				dry = p
+			if dry.x < 0 and s.world.gen.land_label(i * 64, j * 64) >= 0 and s.world.gen.coast_dist(i * 64, j * 64, 7) < 0:
+				dry = Vector2i(i * 64, j * 64)
 	t.check(dry.x >= 0, "a town inland")
-	t.check(land.landing(s, r, c, dry, s.tick) == Vector2i(-1, -1), "no beach, no trip")
+	t.check(_look(s, r, c, dry) == Vector2i(-1, -1), "no beach, no trip")
 	t.check(TW._news(s, "there is no beach near your town") == 1 and not land.has(cid), "one line why")
-	t.check(land.landing(s, r, c, dry, s.tick + 300) == Vector2i(-1, -1) and TW._news(s, "there is no beach near your town") == 1, "said once")
+	t.check(_look(s, r, c, dry) == Vector2i(-1, -1) and TW._news(s, "there is no beach near your town") == 1, "said once")
 	land.rows.clear()
 	var q := _row()
 	q.ph = Ph.SEEK
 	q.next = Landing.DIRS.size()
 	q.men = 1
 	land.rows[cid] = q
+	land._looked = -1
 	t.check(land.landing(s, r, c, _home, s.tick) == Vector2i(-1, -1) and TW._news(s, "no open water leads to a beach") == 1, "a beach without a way in")
 
 func test_sea_one_search_a_tick(t) -> void:
