@@ -45,6 +45,7 @@ const MAX_ENTRIES := 8
 const MAX_PER_SECTOR := 2
 const MAX_EXPANSIONS := 8
 const DEPOSIT_MAX_FIRMS := 4
+const DEPOSIT_PEOPLE := 125          # one deposit company of a kind per 125 people of the town, never fewer than the 4 above
 const EXP_UTIL_BP := 8000
 const EXP_SHORT_BP := 300
 const RECAP_SHORT_BP := 2000         # owners refinance a producer in distress whose good is >= 20 % short ...
@@ -597,7 +598,7 @@ func _site(e, si: int, makers: int) -> int:
 				if k >= 0 and not e.zoning.is_claimed(k) and (best < 0 or k < best):
 					best = k
 			return best if best >= 0 else -2
-		if makers >= DEPOSIT_MAX_FIRMS:
+		if makers >= maxi(DEPOSIT_MAX_FIRMS, e.households.pop_total() / DEPOSIT_PEOPLE):
 			return -2
 	return e.zoning.pick_site(si)
 
