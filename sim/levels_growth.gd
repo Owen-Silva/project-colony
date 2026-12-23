@@ -12,7 +12,7 @@ extends RefCounted
 ##   producers their output on the families' shortage list ("short_output" 30) or crews >= 90 % ("busy" 15, else
 ##   "idle"). After the charter the city: homes >= 95 % full 30, >= 90 % 15; producers short_bp >= 2500 30, else busy.
 ## - LEVER: before the charter the shelter grant (+10 homes) and a bounty on the output (+20); after it the subsidy on
-##   the output (up to +15) and the land tax (down to -15).
+##   the output (up to +15). The land tax (down to -15, doc 4.2) is not counted yet.
 ## Every read is guarded (colony.get, has_method), so a colony without citizens or econ keeps the LV-A numbers.
 
 const Defs = preload("res://sim/defs.gd")
@@ -38,10 +38,7 @@ const SHORT_BP_HIGH := 2500       # econ market short_bp at or above = "short_ou
 const LEVER_GRANT := 10           # shelter grant on (homes)
 const LEVER_BOUNTY := 20          # an open bounty on the building's output
 const LEVER_SUBSIDY := 15         # at the econ subsidy cap (SUBSIDY_MAX_BP)
-const LEVER_LAND_TAX := 15        # at the land tax cap (TAX_CAP_BP land)
 const SUBSIDY_MAX_BP := 5000      # sim/econ/defs_econ.gd SUBSIDY_MAX_BP
-const LAND_TAX_MAX_BP := 500      # sim/econ/defs_econ.gd TAX_CAP_BP[3]
-const LAND_TAX_I := 3             # DE.TAX_WHICH index of the land tax
 ## DIFFERENT services covering a home or commerce building a level needs (index = level): three wells count once.
 const SVC_NEED := [0, 0, 0, 0, 1, 2, 3, 4]
 ## The kinds that count as services (each has a Defs "svc" radius). The order is the bit order of a news record's
@@ -176,7 +173,7 @@ static func _demand_parts(colony, kind: String, b: Dictionary) -> Array:
 	return [["idle", 0]]
 
 ## LEVER parts (doc 4.2): Owen's levers.
-static func _lever_parts(colony, kind: String, tower: bool) -> Array:
+static func _lever_parts(colony, kind: String) -> Array:
 	var cit = _cit(colony)
 	var homes := Levels.family(kind) == "homes"
 	var out := [] if homes else [_out_res(kind)]
@@ -192,11 +189,9 @@ static func _lever_parts(colony, kind: String, tower: bool) -> Array:
 					return [["grant", LEVER_BOUNTY]]
 		return []
 	var econ = _econ(colony)
-	var gv = econ.get("government") if econ != null else null
-	var tx = gv.get("tax") if gv != null else null
-	# The charter stores subsidies on gov. Keep earlier scores and land tax unchanged.
-	if tower and gv == null and econ != null:
-		gv = econ.get("gov")
+	# One rule for every level (lane join-5): this used to read econ.government, which does not exist, so no subsidy ever
+	# counted. The land tax was read there too and still does not count: every city starts with one, so that is tuning.
+	var gv = econ.get("gov") if econ != null else null
 	if gv == null:
 		return []
 	var parts := []
@@ -205,15 +200,13 @@ static func _lever_parts(colony, kind: String, tower: bool) -> Array:
 		var g := DE.good_of_res(int(out[0]))
 		if sub != null and g >= 0 and g < sub.size() and int(sub[g]) > 0:
 			parts.append(["subsidy", mini(LEVER_SUBSIDY, int(sub[g]) * LEVER_SUBSIDY / SUBSIDY_MAX_BP)])
-	if tx != null and tx.size() > LAND_TAX_I and int(tx[LAND_TAX_I]) > 0:
-		parts.append(["land_tax", -mini(LEVER_LAND_TAX, int(tx[LAND_TAX_I]) * LEVER_LAND_TAX / LAND_TAX_MAX_BP)])
 	return parts
 
 static func _parts(colony, kind: String, x: int, y: int, w: int, h: int, b: Dictionary, to: int, district: bool) -> Array:
 	var parts := _land_parts(colony, kind, x, y, w, h)
 	parts.append_array(_demand_parts(colony, kind, b))
 	var tower := (to == 6 or to == 7) and not _homes_like(kind)
-	parts.append_array(_lever_parts(colony, kind, tower))
+	parts.append_array(_lever_parts(colony, kind))
 	if tower and district:
 		parts.append(["district", 20])
 	return _sort_parts(parts)
