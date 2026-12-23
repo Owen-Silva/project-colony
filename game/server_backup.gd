@@ -144,7 +144,8 @@ static func restore(world_dir: String, name: String, now: int) -> Dictionary:
 	return {"name": name, "kept": kept, "error": ""}
 
 ## Lane fix-1222: a restore turns back the world, not who may come in. The mp.json just put back gets the invite code of the
-## one it replaced (`was`), and everyone banned in either stays banned. False = it could not be written.
+## one it replaced (`was`), and its ban list exactly: everyone banned now stays banned, and nobody else is (a friend forgiven
+## since the backup stays forgiven). With no ban list there, the backup's stays. False = it could not be written.
 static func _keep_door(path: String, was: Dictionary) -> bool:
 	if was.is_empty():
 		return true
@@ -152,9 +153,8 @@ static func _keep_door(path: String, was: Dictionary) -> bool:
 	if was.get("code") is String and was.code != "":
 		d["code"] = was.code
 	var banned: Array = d.banned if d.get("banned") is Array else []
-	for k in (was.banned if was.get("banned") is Array else []):
-		if k is String and not banned.has(k):
-			banned.append(k)
+	if was.get("banned") is Array:
+		banned = was.banned.filter(func(k): return k is String)
 	d["banned"] = banned
 	var tmp := path + ".new"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)

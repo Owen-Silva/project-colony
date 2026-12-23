@@ -119,8 +119,8 @@ func test_server_backup_repair(t) -> void:
 	t.check(FileAccess.get_file_as_string(dir + "mp.json").contains("OLD"), "no good copy of the last save: the newest backup's")
 	WorldStore._remove_tree(dir.trim_suffix("/"))
 
-## Lane fix-1222: a restore turns back the world, not who may come in: today's invite code stays, and everyone banned now
-## or then. A current mp.json that can't be read does not stop it: the backup's goes back as it was.
+## Lane fix-1222: a restore turns back the world, not who may come in: today's invite code and ban list stay exactly as they
+## are. A current mp.json that can't be read does not stop it: the backup's goes back as it was.
 func test_server_backup_restore_keeps_bans_and_code(t) -> void:
 	var dir: String = App._tmp(t) + "server_backup_bans/"
 	var store = WorldStore.new(dir + "worlds/")
@@ -134,14 +134,14 @@ func test_server_backup_restore_keeps_bans_and_code(t) -> void:
 	var now := _at("2026-12-27T18:00:00")
 	var made := Backup.make(wd, now)
 	t.check(made.error == "" and made.name != "", "a backup ('%s')" % made.error)
-	for cur in ["{\"code\":\"NEWCODE\",\"banned\":[\"b2\",\"b3\"],\"players\":{}}", "{\"code\":\"NEWCODE\",\"banned\":\"x\"}"]:
+	for c in [["[\"b2\",7,\"b3\"]", ["b2", "b3"]], ["[]", []], ["\"x\"", ["b1", "b2"]]]:   # b1 was forgiven after the backup; no list: the backup's
+		var cur: String = "{\"code\":\"NEWCODE\",\"banned\":%s,\"players\":{}}" % c[0]
 		_put(wd + "mp.json", cur)
 		now += 60
 		var r := Backup.restore(wd, String(made.name), now)
 		var d = JSON.parse_string(FileAccess.get_file_as_string(wd + "mp.json"))
-		var want := ["b1", "b2", "b3"] if cur.contains("b3") else ["b1", "b2"]
-		t.check(r.error == "" and d is Dictionary and d.get("code") == "NEWCODE" and d.get("banned") == want,
-			"today's code and both ban lists (%s)" % [d])
+		t.check(r.error == "" and d is Dictionary and d.get("code") == "NEWCODE" and d.get("banned") == c[1],
+			"today's code and today's ban list %s (%s)" % [c[0], d])
 		t.check(d is Dictionary and d.get("players") == {"k": {"name": "Ann"}}, "the backup's players")
 	for cur in ["", "not json", "{\"code\":", "[1]", "{\"code\": nonsense}"]:
 		_put(wd + "mp.json", cur)
