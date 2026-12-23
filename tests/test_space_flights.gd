@@ -234,6 +234,7 @@ static func _over_home(size: int, hero := true) -> Array:
 	var g := _game()
 	var u = g[0]
 	var to: int = g[2]
+	ShipTest._grow(u.home, 0, 3)      # a new town has five people, and the last grown one may not leave
 	_do(u, Commands.space_load(0, g[1], {"hero": true, "people": _people(u, 5), "goods": [[Defs.Res.BREAD, 40]]}))
 	var spot: Vector2i = u.good_spots(to, 0)[0]
 	_do(u, Commands.space_launch(0, g[1], to, spot.x, spot.y))

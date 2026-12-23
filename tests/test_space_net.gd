@@ -14,6 +14,7 @@ const Rest = preload("res://sim/space/rest.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
 const F = preload("res://tests/test_space_flights.gd")
+const PadTest = preload("res://tests/test_space_pad.gd")
 const R = preload("res://tests/test_space_rest.gd")
 
 ## A host and its friends in one process, every message as text. Slot n of `cls` is a client's Lockstep, or null while his
@@ -186,7 +187,7 @@ func test_spacenet_join_at_every_moment(t) -> void:
 	n.poke(func(w): w.fleet.rows[0].t1 = w.tick + 1)
 	n.run(4)
 	t.check(F._here(n.host.uni, 0) == [0], "home again")
-	t.check(n.run(200, func(w): return w.asleep(to)), "his town sleeps: %s" % Rest.why_awake(n.host.uni, to))
+	t.check(n.run(200, func(w): return w.asleep(to)), "his town sleeps: %s" % (Rest.why_awake(n.host.uni, to) if n.host.uni.awake(to) else ""))
 	_back(t, n, "asleep")
 	n.host.uni.send(to, Commands.auto_assign(0, false))
 	n.run(20, func(w): return not w.naps[to].held.is_empty())
@@ -301,7 +302,10 @@ func test_spacenet_the_gates_look_at_the_right_planet(t) -> void:
 	var s = u.bodies[to]
 	var home: Vector2i = s.player(0).colony.home
 	var good := _way(s.world, home, 4)
-	var wall := "6".repeat(900)          # north past the edge of the map: no world has to be made to see that
+	# Through a warehouse: that is no road on any machine. (Land that is not loaded is trusted, also right after waking.)
+	var d := int(good.substr(0, 1)) if good != "" else 0
+	PadTest._add(s, "warehouse", home.x + 9 * CourierRoute.DIR_X[d] - 1, home.y + 9 * CourierRoute.DIR_Y[d] - 1)
+	var wall := str(d).repeat(14)
 	t.check(good != "" and CourierRoute.land_ok(s.world, home, wall) != "", "setup: a way that is open and one that is not")
 	if good == "":
 		return
@@ -315,7 +319,7 @@ func test_spacenet_the_gates_look_at_the_right_planet(t) -> void:
 		var ok: Dictionary = send.call(type, good, float(to))
 		t.check(ok.get("body") is int and ok.get("body") == to and ok.get("route") == good, "%s: through, still for that planet: %s" % [type, ok])
 		lost.clear()
-		t.check(send.call(type, wall, to).is_empty() and lost == [[0, "route"]], "%s: a way off the map is dropped: %s" % [type, lost])
+		t.check(send.call(type, wall, to).is_empty() and lost == [[0, "route"]], "%s: a way through a house is dropped: %s" % [type, lost])
 		for odd in [999, -1, "1", [to], null, 1.5, {}, true]:
 			var c := Commands.letter(0, 1, "hi", "", 0, good)
 			c["body"] = odd
