@@ -291,7 +291,7 @@ func _rules(n: int, k: int) -> Dictionary:
 	var id := int(bs[(k * 5) % bs.size()].id)
 	match k % 3:
 		0: return Commands.set_target(n, id, 20 + (k * 10) % 200)
-		1: return Commands.set_priority(n, id, k % 3)
+		1: return Commands.set_priority(n, id, (k / 3) % 3)   # k % 3 is always 1 here, the default: it changed nothing
 	return Commands.set_restock(n, id, 10 + k % 40)
 
 func _arms(n: int, k: int) -> Dictionary:

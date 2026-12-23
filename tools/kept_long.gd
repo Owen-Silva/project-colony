@@ -16,9 +16,11 @@ const Rel = preload("res://sim/army/relations.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
+const Levels = preload("res://sim/levels.gd")
 
 const CHUNK := 100
 const HARD_FROM := 6000        # fires burn a building down on Hard only
+const UP_AFTER := 1500         # an upgrade that stood this long is finished here (the script keeps the store too low for its goods)
 
 var w = Town.new()
 var lit := {}                  # building id -> true: set on fire here
@@ -30,6 +32,7 @@ var upgraded := 0
 var removed := 0
 var _bust := -1                # the tick a firm went bankrupt here
 var _known := [{}, {}]         # pid -> {id: [done, kind, lv]} as last seen
+var _ups := {}                 # building id -> the tick its upgrade was first seen
 var _target := 0               # the campfire player 0's soldiers stand at
 var _post := Vector2i.ZERO
 
@@ -59,6 +62,7 @@ func _init() -> void:
 			_bankrupt()
 		if hard and sieged < 2:
 			_siege(done)
+		_finish_upgrades()
 		w.run(CHUNK, 25)
 		done += CHUNK
 		_count()
@@ -97,8 +101,22 @@ func _ignite() -> void:
 			lit[id] = true
 			n += 1
 
+## An upgrade of player 0 that has stood UP_AFTER steps gets all its work at once: the builders' own function.
+func _finish_upgrades() -> void:
+	var c = w.looked.players[0].colony
+	var now := {}
+	for id in c._upg.duplicate():
+		now[id] = int(_ups.get(id, c.tick))
+		if c.tick - int(now[id]) >= UP_AFTER:
+			for s in [w.plain, w.looked]:
+				var cc = s.players[0].colony
+				var b = cc.building(int(id))
+				Levels.work_upgrade(cc, b, Levels.step_work(String(b.kind), int(b.up)) * 100)
+			now.erase(id)
+	_ups = now
+
 ## A working firm goes bankrupt (its building stands empty), 600 steps later the empty building is pulled down: the
-## economy's own two functions, called early.
+## economy's own two functions, called early. No firm has a building on the map yet: one gets a house first.
 func _bankrupt() -> void:
 	var f = w.looked.players[0].colony.econ.firms if w.looked.players[0].colony.econ != null else null
 	if f == null:
@@ -111,8 +129,12 @@ func _bankrupt() -> void:
 					var e = s.players[0].colony.econ
 					e.firms._bankrupt(e, fid, DE.Cause.VACANT)
 				_bust = w.looked.tick
+				print("KEPT firm %d bankrupt at tick %d" % [fid, _bust])
 				return
-	elif w.looked.tick - _bust >= 600 and not f.vacant.is_empty():
+		_give_firm_a_house(f)
+	elif w.looked.tick - _bust >= 600 and f.vacant.is_empty():
+		_bust = -1                 # somebody took the empty building: the next firm
+	elif w.looked.tick - _bust >= 600:
 		var had: int = w.looked.players[0].colony.buildings.size()
 		for s in [w.plain, w.looked]:
 			var e = s.players[0].colony.econ
@@ -120,6 +142,26 @@ func _bankrupt() -> void:
 		if w.looked.players[0].colony.buildings.size() < had:
 			razed += 1
 		_bust = -1
+
+func _give_firm_a_house(f) -> void:
+	var fid: int = f.status.find(DE.FS_ACTIVE)
+	if fid < 0:
+		print("KEPT no active firm among %d" % f.status.size())
+		return
+	var c = w.looked.players[0].colony
+	for r in range(5, 40, 3):
+		for i in 2 * r + 1:
+			for y in [c.home.y - r, c.home.y + r]:
+				var x := posmod(c.home.x + i - r, Defs.WORLD_W)
+				if c.placement_error("house", x, y) != "":
+					continue
+				var ids: Array = []
+				for s in [w.plain, w.looked]:
+					var cc = s.players[0].colony
+					ids.append(cc.econ_place("house", Defs.tkey(x, y), DE.ACC_FIRM + fid, 1))
+					cc.econ.firms.cell[fid] = Defs.tkey(x, y)
+				print("KEPT firm %d gets house %s at (%d, %d)" % [fid, ids, x, y])
+				return
 
 ## Twelve militia of player 0 on guard at a new campfire of player 1, away from its own soldiers, protection over.
 func _siege(done: int) -> void:
@@ -142,6 +184,7 @@ func _siege(done: int) -> void:
 							if ids[0] > 0 and ids[0] == ids[1]:
 								_target = ids[0]
 								_post = Vector2i(x, y)
+								_known[1][_target] = [true, "campfire", 1]   # it can fall before the next _count()
 							break
 		if _target == 0 or c.building(_target) == null:
 			return
