@@ -431,6 +431,9 @@ static func unload(sim, pid: int, load_: Dictionary) -> int:
 ## brought them). Citizens: the party counts as landed, so none comes on the next step.
 static func _found(sim, p, spot: Vector2i) -> void:
 	var here: bool = p.present
+	var map = p.explore                     # what he has seen here and his waypoints: a founding would start them anew
+	sim._flush_hero()
+	var at := [p.hero.x, p.hero.y, p.hero.prev_x, p.hero.prev_y]
 	sim._found_colony(p, spot)
 	var c = p.colony
 	if c.cit_host != null:
@@ -438,7 +441,20 @@ static func _found(sim, p, spot: Vector2i) -> void:
 	else:
 		c.agents.clear()
 		c.stock.fill(0)
-	p.explore.hero_on = here
+	var was: int = sim._acting
+	sim._enter_player(p)
+	if here:                                # he is walking about on this planet: he stays where he is
+		sim.hero_x = at[0]
+		sim.hero_y = at[1]
+		sim.prev_x = at[2]
+		sim.prev_y = at[3]
+	if map != null:
+		sim.explore = map
+		sim.explored = map.masks
+	sim.explore.hero_on = here
+	sim._reveal()
+	sim.explore.sync_home(sim)
+	sim._enter_player(sim.players[was])
 	if sim.relations != null:
 		sim.relations.colony_founded(p.pid, sim.tick)
 	if sim.raids != null:

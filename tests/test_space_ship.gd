@@ -73,11 +73,11 @@ static func _grow(s, pid: int, n: int) -> void:
 			c.cit_host.added(a, 0)
 
 ## A squad of n foot soldiers out of the town's grown colonists, as ColonyArmy.recruit makes them. -1 = none.
-static func _squad(s, pid: int, cls: int, n: int, left: int, kit: Array) -> int:
+static func _squad(s, pid: int, cls: int, n: int, left: int, kit: Array, skip: Array = []) -> int:
 	var c = s.player(pid).colony
 	var picks: Array = []
 	for a in c.agents:
-		if picks.size() < n and Manifest._people_error(c, [int(a.id)], {}) == "" and int(a.get("ls", 0)) != 1:
+		if picks.size() < n and not skip.has(int(a.id)) and Manifest._people_error(c, [int(a.id)], {}) == "" and int(a.get("ls", 0)) != 1:
 			picks.append(a)
 	if picks.size() < n or c.agents.size() < n + 4:
 		return -1
@@ -97,9 +97,12 @@ static func _squad(s, pid: int, cls: int, n: int, left: int, kit: Array) -> int:
 static func _place(s, pid: int, load_: Dictionary, rng: RandomNumberGenerator) -> Vector2i:
 	var p = s.player(pid)
 	if p == null or p.colony == null:
-		var q := Vector2i(rng.randi_range(0, Defs.WORLD_W - 1), Defs.WORLD_H / 2 + rng.randi_range(-60, 60))
-		q = s.find_landing(q.x, q.y)
-		return q if Manifest.put_error(s, pid, load_, q) == "" else Vector2i(-1, -1)
+		for i in 12:                          # Sim.find_landing asks for less than Landing.report (no water in reach)
+			var q := Vector2i(rng.randi_range(0, Defs.WORLD_W - 1), Defs.WORLD_H / 2 + rng.randi_range(-60, 60))
+			q = s.find_landing(q.x, q.y)
+			if Manifest.put_error(s, pid, load_, q) == "":
+				return q
+		return Vector2i(-1, -1)
 	for i in 60:
 		var h: Vector2i = p.colony.home
 		var q := Vector2i(posmod(h.x + rng.randi_range(-38, 38), Defs.WORLD_W), h.y + rng.randi_range(-38, 38))
@@ -107,8 +110,8 @@ static func _place(s, pid: int, load_: Dictionary, rng: RandomNumberGenerator) -
 			return q
 	return Vector2i(-1, -1)
 
-static func _all(sims: Array, sh) -> Dictionary:
-	var d := Census.add(Census.of_sim(sims[0]), Census.of_sim(sims[1]))
+static func _all(sums: Array, sh) -> Dictionary:
+	var d := Census.add(sums[0], sums[1])
 	for r in sh.rows:
 		d = Census.add(d, Census.of_load(r.load))
 	return d
@@ -186,6 +189,22 @@ func test_refusals_and_founding(t) -> void:
 		t.check(Manifest.lift(a, 1, {"hero": true}, l1) == "", nm + ": player 1 leaves")
 		t.check(Manifest.put(b, 1, l1, b.find_landing(900, Defs.WORLD_H / 2)) == "", nm + ": player 1 lands")
 		t.check(b.players.size() == 2 and b.player(1).present and b.player(1).colony == null and b.player(1).name == "Sam", nm + ": a visitor")
+		# he looks around, then his people come after him: he stays where he stands and keeps his map
+		b._flush_hero()
+		var v = b.player(1)
+		v.explore.waypoints.append({"id": v.explore.wp_next, "name": "Camp", "color": 1, "x": int(v.hero.x) / Defs.SUB,
+			"y": int(v.hero.y) / Defs.SUB, "hidden": false, "auto": ""})
+		v.explore.wp_next += 1
+		var seen0: int = v.explore.masks.size()
+		var wps: int = v.explore.waypoints.size()
+		var stood := [v.hero.x, v.hero.y]
+		var l3 := {}
+		t.check(Manifest.lift(a, 0, {"hero": false, "people": [int(c.agents[0].id)]}, l3) == "", nm + ": one more leaves")
+		var why3 := Manifest.put(b, 1, l3, _place(b, 1, l3, rng))
+		b._flush_hero()
+		t.check(why3 == "" and v.colony != null and v.colony.agents.size() == 1, "%s: his town: '%s'" % [nm, why3])
+		t.check([v.hero.x, v.hero.y] == stood and v.explore.masks.size() >= seen0 and v.explore.waypoints.size() == wps + 1,
+			nm + ": a founding moved the hero or lost his map")
 		# lost with the hero aboard
 		t.check(Manifest.lift(b, 0, {"hero": true, "people": [int(cb.agents[0].id)]}, l1) == "", nm + ": back")
 		t.check(Manifest.lose(a, 0, l1) == "" and l1.is_empty() and a.player(0).present, nm + ": the hero lives")
@@ -213,13 +232,15 @@ func test_families_and_squads(t) -> void:
 		fam = [first, int(x.id)]
 	fam = fam.slice(0, 5)
 	c.families.pregnant.append([int(a.tick) + 5000, 0, int(fam[0])])
-	var sq := _squad(a, 0, 1, 4, 700, [0, 1])
+	var sq := _squad(a, 0, 1, 4, 700, [0, 1], fam)
 	t.check(sq >= 0, "a squad")
 	var sums := Census.add(Census.of_sim(a), Census.of_sim(b))
 	var load_ := {}
-	t.check(Manifest.lift(a, 0, {"people": fam, "squads": [sq]}, load_) == "", "the family and the squad board")
+	var why := Manifest.lift(a, 0, {"people": fam, "squads": [sq]}, load_)
+	t.check(why == "", "the family %s and the squad board: '%s'" % [str(fam), why])
 	var spot: Vector2i = b.find_landing(1500, Defs.WORLD_H / 2)
-	t.check(Manifest.put(b, 0, load_, spot, {"name": "x", "civ": "y", "color": 0}) == "", "they land without the hero")
+	why = Manifest.put(b, 0, load_, spot, {"name": "x", "civ": "y", "color": 0})
+	t.check(why == "", "they land without the hero: '%s'" % why)
 	var d := Census.diff(sums, Census.add(Census.of_sim(a), Census.of_sim(b)))
 	t.check(d.is_empty(), "family and squad: %s" % str(d))
 	var cb = b.player(0).colony
@@ -270,8 +291,8 @@ func test_thousand_trips(t) -> void:
 				bad += 1
 				t.check(false, "round %d: the ships changed in a save" % rounds)
 			sh = q
-		var sums := {}                  # the count, and each planet's hash, carried from one step to the next
-		var h: Array = [0, 0]           # 0 = not known: something was done to that planet
+		var sums: Array = [{}, {}]      # each planet's count and hash, taken again after a step that was given the planet
+		var h: Array = [0, 0]           # 0 = not known
 		for id in sh.rows.map(func(r): return int(r.id)):
 			var r: Dictionary = sh.ship(id)
 			var ph: int = sh.phase(r, now)
@@ -279,13 +300,14 @@ func test_thousand_trips(t) -> void:
 				copied[ph] = 1
 				n.copies += 1
 				sims = _run_copies(t, sims, sh, "phase " + Ship.PH_NAME[ph])
-				sums = {}
+				sums = [{}, {}]
 				h = [0, 0]
-			var before: Dictionary = _all(sims, sh) if sums.is_empty() else sums
-			var gone := {}
 			for i in 2:
 				if h[i] == 0:
 					h[i] = _hash(sims[i])
+					sums[i] = Census.of_sim(sims[i])
+			var before := _all(sums, sh)
+			var gone := {}
 			var held := JSON.stringify(sh.to_dict())
 			var why := ""
 			var op := ""
@@ -342,20 +364,26 @@ func test_thousand_trips(t) -> void:
 				Ship.Ph.LOST:
 					op = "drop"
 					t.check(sh.drop(id), "a lost ship could not be dropped")
-			sums = _all(sims, sh)
-			var after := Census.add(sums, gone)
+			if op in ["lift", "land", "lose", "unload"]:      # the other steps are never given a planet
+				for i in 2:
+					var now_h := _hash(sims[i])
+					if now_h != h[i]:
+						if why != "":
+							bad += 1
+							t.check(false, "round %d: refused %s changed planet %d: %s" % [rounds, op, i, why])
+						h[i] = now_h
+						sums[i] = Census.of_sim(sims[i])
+			var after := Census.add(_all(sums, sh), gone)
 			var d := Census.diff(before, after)
 			if not d.is_empty():
 				bad += 1
 				t.check(false, "round %d ship %d %s ('%s'): %s" % [rounds, id, op, why, str(d.slice(0, 8))])
-			if why == "" and op in ["lift", "land", "lose", "unload"]:
-				h = [0, 0]
 			if why != "":
 				why_n[why] = int(why_n.get(why, 0)) + 1
-				if _hash(sims[0]) != h[0] or _hash(sims[1]) != h[1] or JSON.stringify(sh.to_dict()) != held:
+				if JSON.stringify(sh.to_dict()) != held:
 					bad += 1
-					t.check(false, "round %d: refused %s changed something: %s" % [rounds, op, why])
-			if op in ["lift", "land", "lose", "unload"]:
+					t.check(false, "round %d: refused %s changed the ships: %s" % [rounds, op, why])
+			if why == "" and op in ["lift", "land", "lose", "unload"]:
 				for s in sims:
 					var bk := Census.books(s)
 					if bk != "":
@@ -387,12 +415,36 @@ static func _home_of(sims: Array, pid: int, from: int) -> int:
 			return b
 	return HOME
 
+## What differs in the players of two Sims, in words short enough for a log line.
+static func _unlike(a, b) -> String:
+	var out: Array = []
+	for pid in mini(a.players.size(), b.players.size()):
+		var x: Array = a.player_state(pid, false)
+		var y: Array = b.player_state(pid, false)
+		if x.size() != y.size():
+			out.append("p%d has %d parts, the copy %d" % [pid, x.size(), y.size()])
+		for i in mini(x.size(), y.size()):
+			if str(x[i]) == str(y[i]):
+				continue
+			if x[i] is Array and y[i] is Array:
+				for j in maxi(x[i].size(), y[i].size()):
+					var u := str(x[i][j]) if j < x[i].size() else "nothing"
+					var v := str(y[i][j]) if j < y[i].size() else "nothing"
+					if u != v:
+						var k := 0
+						while k < mini(u.length(), v.length()) and u[k] == v[k]:
+							k += 1
+						out.append("p%d part %d.%d at %d: %s | %s" % [pid, i, j, k, u.substr(maxi(0, k - 40), 110), v.substr(maxi(0, k - 40), 110)])
+			else:
+				out.append("p%d part %d: %s | %s" % [pid, i, str(x[i]).left(80), str(y[i]).left(80)])
+	return str(out.slice(0, 5))
+
 ## Everything saved and loaded: the same hash now and after COPY_ON ticks. The copies carry on as the worlds.
 static func _run_copies(t, sims: Array, sh, what: String) -> Array:
 	var out: Array = []
 	for i in 2:
 		var q = _copy(t, sims[i], what)
-		t.check(_hash(q) == _hash(sims[i]), "%s, planet %d: the copy differs at once" % [what, i])
+		t.check(_hash(q) == _hash(sims[i]), "%s, planet %d: the copy differs at once: %s" % [what, i, _unlike(sims[i], q)])
 		_step(q, COPY_ON)
 		_step(sims[i], COPY_ON)
 		var diff: Array = []
@@ -490,7 +542,9 @@ func test_full_ship_late_game(t) -> void:
 	var why := Manifest.lift(a, 0, {"hero": true, "people": ids, "squads": [sq], "goods": goods}, load_)
 	var t1 := Time.get_ticks_usec()
 	t.check(why == "" and left == 0, "a full ship: '%s', %d goods short" % [why, left])
-	var spot: Vector2i = b.find_landing(700, Defs.WORLD_H / 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var spot := _place(b, 0, load_, rng)
 	var t2 := Time.get_ticks_usec()
 	why = Manifest.put(b, 0, load_, spot)
 	var t3 := Time.get_ticks_usec()
@@ -503,8 +557,6 @@ func test_full_ship_late_game(t) -> void:
 	var back: Array = cb.agents.map(func(x): return int(x.id)).slice(1)
 	var sq2: Array = [] if cb.mil == null else [int(b.army.squad[cb.mil.sol.keys()[0]])]
 	t.check(Manifest.lift(b, 0, {"hero": true, "people": back, "squads": sq2}, l2) == "", "back aboard")
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 3
 	var at := _place(a, 0, l2, rng)
 	var t4 := Time.get_ticks_usec()
 	why = Manifest.put(a, 0, l2, at)
