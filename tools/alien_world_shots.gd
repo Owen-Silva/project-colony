@@ -14,6 +14,7 @@ const World = preload("res://sim/world.gd")
 const Params = preload("res://sim/space/planet_params.gd")
 const Landing = preload("res://sim/space/landing.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
+const Bake = preload("res://game/art/biome_bake.gd")
 const NOON := Defs.DAY_TICKS * 3 / 10
 const NIGHT := Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2
 
@@ -64,6 +65,17 @@ func _planet(b: int):
 	Sandbox.setup_new(r, "town", true)
 	return r
 
+## --pal: the view still asks for the neutral colours of every planet (chunk_renderer.gd _sync_planet), so the colour
+## variant is baked here first and left as the current planet under the neutral key: the landing then takes it as is.
+func _tint(world) -> void:
+	var slots: PackedByteArray = world.biome_set()
+	var pv := PackedByteArray()
+	pv.resize(slots.size())
+	pv.fill(pal)
+	var p = Bake.planet(slots, pv)
+	p.pal.fill(0)
+	print("ALIENWORLD colours %s: rows %s" % [pv.hex_encode(), p.row_pal.hex_encode()])
+
 func _process(d: float) -> bool:
 	if main != null and main.sim != null:
 		main.sim.day_time = _hold
@@ -73,7 +85,10 @@ func _process(d: float) -> bool:
 		return true
 	if not _q.is_empty() and _land == null and _pre < 0 and _t + d >= _wait and _q[0].has("planet"):
 		var b: int = _q.pop_front()["planet"]
-		main._attach(_planet(b))
+		var land = _planet(b)
+		if pal:
+			_tint(land.world)
+		main._attach(land)
 		_land = {"seed": world_seed, "mode": "async", "start": 0.0, "n": 0, "worst": 0.0, "first": 0.0, "tail": false}
 		var sp := _spots(main.sim, b)
 		for i in range(sp.size() - 1, -1, -1):

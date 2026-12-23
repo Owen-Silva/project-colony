@@ -564,7 +564,7 @@ static func _cs_curtain(c: Image, a: Vector2, m: Vector2, b: Vector2, moss: Arra
 		var st := (px - x0) / 3
 		var n: float = moss[2] * (0.42 + 0.58 * absf(sin((f * 1.7 + 0.2) * PI))) - 3.0 * Px.rand01(st, 1, sd) - absf(posmod(px - x0, 3) - 1)
 		for i in int(maxf(n, 2.0)):
-			var t := 3.1 - 2.0 * i / moss[2] - f * 0.5 + [0.5, 0.0, -0.8][posmod(px - x0, 3)]
+			var t: float = 3.1 - 2.0 * i / moss[2] - f * 0.5 + [0.5, 0.0, -0.8][posmod(px - x0, 3)]
 			Px.put(M, px, int(top) + i, QMOSS[clampi(roundi(t), 0, 4)])
 	Kit.on(c, M, P.INK_SOFT)
 
