@@ -8,11 +8,12 @@ git fetch -q --depth=1 origin "$B" 2>/dev/null
 git worktree add -f /tmp/base "$B" >/dev/null 2>&1 || { echo "NO BASE"; exit 1; }
 T="test_playfix_1222 test_war_view test_pacts_ui test_diplo_screen"
 for t in $T; do cp tests/$t.gd /tmp/base/tests/$t.gd; done
+sed -i -e "s/Defs.HERO_RESPAWN_CALM/900/g" /tmp/base/tests/test_playfix_1222.gd     # a constant the old code has no name for
 for d in /tmp/base "$PWD"; do
 	(cd "$d" && $G --headless --path . --import >/dev/null 2>&1
 	for t in $T; do
 		echo "== $d $t"
-		COLONY_TEST_ONLY=$t timeout 900 $G --headless --path . -s tests/run_tests.gd 2>&1 | grep -E "FAIL|passed|SUMMARY|SCRIPT ERROR|Invalid" | cut -c1-170 | tail -${LINES_MAX:-22}
+		COLONY_TEST_ONLY=$t timeout 900 $G --headless --path . -s tests/run_tests.gd 2>&1 | grep -vE "^(PASS|ok)|^ *$" | cut -c1-190 | tail -${LINES_MAX:-45}
 	done)
 done
 echo "BEFORE DONE"

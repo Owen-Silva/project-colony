@@ -347,7 +347,7 @@ func scene_test_list_row_says_at_peace(t) -> void:
 # --- 8. What works stands above the "Locked" line ---
 
 func scene_test_working_rules_stand_above_the_locked_line(t) -> void:
-	var s = _sim(Defs.Difficulty.NORMAL)
+	var s = _sim(Defs.Difficulty.CHILL)
 	var sm: Dictionary = load("res://tests/test_s3view_ui.gd").new()._building(s, "smelter", s.hero_tile().x + 6, s.hero_tile().y + 6)
 	s.colony.tech.unlock("work_orders")
 	var ap = load("res://ui/automation_panel.gd").new()
