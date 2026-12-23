@@ -107,7 +107,7 @@ func _step_done(what: String) -> void:
 ## Where two worlds differ, by the names in their saves, then by the place in the hashed state (what no save has).
 static func _apart(a, b) -> Array:
 	var out: Array = []
-	_differ(a.to_dict(), b.to_dict(), "save", out, 24)
+	_differ(JSON.parse_string(JSON.stringify(a.to_dict())), JSON.parse_string(JSON.stringify(b.to_dict())), "save", out, 24)
 	var by_hash: Array = []
 	_differ(a.canonical(), b.canonical(), "space", by_hash, 8)
 	for id: int in a.ids:
@@ -155,11 +155,23 @@ func _act(op: String, what: Callable, gone := {}) -> bool:
 	var u = ms[0]
 	var was := _known()
 	var rows := JSON.stringify(u.fleet.to_dict())
+	var slept := {}
+	for id: int in Rest.nap_ids(u):
+		slept[id] = u.tick - int(u.naps[id].since)
 	for m in ms:
 		what.call(m)
 	known = {}
 	var now := _known()
-	var d := Census.diff(was.count, Census.add(now.count, gone))
+	var before: Dictionary = was.count
+	var after := Census.add(now.count, gone)
+	var woke: Array = slept.keys().filter(u.awake)
+	for id: int in woke:                # his hero stands on it, or a ship is there: what its towns did asleep is booked with it
+		before = Census.add(before, _news_of(id, slept[id]))
+		_did("wakes in a step")
+	if not woke.is_empty():
+		before = _things(before)
+		after = _things(after)
+	var d := Census.diff(before, after)
 	if not d.is_empty():
 		_wrong("%s: %s" % [op, str(d.slice(0, 8))])
 	_heroes(op)
@@ -275,6 +287,16 @@ func _wake(id: int) -> void:
 	if u.asleep(id):
 		_wrong("it does not wake")
 		return
+	var d := Census.diff(_things(Census.add(was, _news_of(id, slept))), _things(_known().count))
+	if not d.is_empty():
+		_wrong("woken after %d ticks: %s" % [slept, str(d.slice(0, 8))])
+	_heroes("wake")
+	_did("wakes")
+	_step_done("wake")
+
+## What the towns of planet `id`, awake since this tick, did in their sleep as the news tell it: goods and people, more or less.
+func _news_of(id: int, slept: int) -> Dictionary:
+	var u = ms[0]
 	var more := {}
 	for pid in PLAYERS:
 		var e: Dictionary = (u.told.get(pid, {}) as Dictionary).get(id, {})
@@ -284,12 +306,7 @@ func _wake(id: int) -> void:
 				_did("goods in the news")
 			Census._n(more, "people", int(e.came) + int(e.born))
 			_did("people in the news", int(e.came) + int(e.born))
-	var d := Census.diff(_things(Census.add(was, more)), _things(_known().count))
-	if not d.is_empty():
-		_wrong("woken after %d ticks: %s" % [slept, str(d.slice(0, 8))])
-	_heroes("wake")
-	_did("wakes")
-	_step_done("wake")
+	return more
 
 static func _things(d: Dictionary) -> Dictionary:
 	var out := {}
