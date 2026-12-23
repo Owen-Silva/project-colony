@@ -219,7 +219,7 @@ func test_levels_tech_off_by_default(t) -> void:
 	t.check(on.available("brickmaking") and on.set_current("brickmaking") == "", "brickmaking researchable once on")
 	on.unlock("brickmaking")
 	t.check(on.kind_unlocked("kiln") and on.level_unlocked(3) and not on.level_unlocked(4), "kiln and L3 open")
-	t.check(not on.available("cement") and on.set_current("cement") == "needs stage 4", "cement waits for the charter: %s" % on.set_current("cement"))
+	t.check(not on.available("cement") and on.set_current("cement") == "needs the town charter (Town Hall)", "cement waits for the charter: %s" % on.set_current("cement"))
 	on.chartered = true
 	t.check(on.available("cement"), "cement open once chartered")
 	t.check(on.stage_open(4) and not on.stage_open(5) and not on.stage_open(6) and not on.stage_open(8), "stages 5-8 closed")

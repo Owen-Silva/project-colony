@@ -287,6 +287,10 @@ func stage_open(stage: int) -> bool:
 		return false
 	return stage != 4 or chartered
 
+## Why a stage that is not open is shut, for the player (rel-fix: stage 4 is the town charter).
+static func stage_need(stage: int) -> String:
+	return "needs the town charter (Town Hall)" if stage == 4 else "needs stage %d" % stage
+
 ## L0-L2 always; L3+ once the LEVELS_NODES node with that level is researched (needs levels_on).
 func level_unlocked(lv: int) -> bool:
 	if lv <= 2:
@@ -508,7 +512,7 @@ func _refuse(id: String) -> String:
 	if done.has(id):
 		return "already researched"
 	if not _stage_ok(id):
-		return "needs stage %d" % node_stage(id)
+		return stage_need(node_stage(id))
 	return ""
 
 ## First prereq of id that isn't researched ("" = none).

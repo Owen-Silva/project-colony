@@ -445,3 +445,19 @@ func scene_test_rel_fix_currency_without_a_company(t) -> void:
 		"the marked row and the card (%s) still belong together" % pg.d_name.text)
 	t.root.remove_child(a[0])
 	a[0].free()
+
+# --- 9: stage 4 is the town charter -----------------------------------------------------------------------------------
+
+## The two places that say why a stage 4 thing waits name what the player must do.
+func test_rel_fix_stage_four_names_the_charter(t) -> void:
+	var s = Charter._sim()
+	var c = s.colony
+	for n in c.tech.nodes():
+		if c.tech.node_stage(String(n.id)) <= 3:
+			c.tech.unlock(String(n.id))
+	var said := "needs the town charter (Town Hall)"
+	t.check(Levels.level_unlocked(c, "woodcutter", 4) == said, "a level 4 building: '%s'" % Levels.level_unlocked(c, "woodcutter", 4))
+	t.check(c.tech.set_current("cement") == said, "research: '%s'" % c.tech.set_current("cement"))
+	t.check(Levels.level_unlocked(c, "woodcutter", 6).begins_with("needs "), "later stages: '%s'" % Levels.level_unlocked(c, "woodcutter", 6))
+	c.tech.chartered = true
+	t.check(Levels.level_unlocked(c, "woodcutter", 4) != said and c.tech.set_current("cement") == "", "signed: no longer the reason")
