@@ -331,7 +331,7 @@ func test_rising(t) -> void:
 	if not s.town_fight.fighting(sid):
 		return
 	var f: Dictionary = s.town_fight.rows[sid]
-	t.check(int(f.men) == 15 and int(r.ad) == ad - 15000, "a quarter of the grown-ups fight: %d" % f.men)
+	t.check(int(f.men) == ad * Held.RISE_PCT / 100000 and int(f.men) == 9 and int(r.ad) == ad - 9000, "9 of 60 grown-ups fight: %d" % f.men)
 	t.check(s.held_towns.wars != 0 and s._dip_key == s.held_towns.wars, "enemies now")
 	b = _same(t, s, "the rising")
 	_same(t, b, "twice")
@@ -373,7 +373,6 @@ func test_rising_strength(t) -> void:
 		if w[0] == null:
 			return
 		var o := _rising(w, e[0], e[1])
-		print("SAY rising: %s" % [o])
 		if e[2] != null:   # (half of them: it can go either way)
 			t.check(o.kept == e[2], "%s" % [o])
 
