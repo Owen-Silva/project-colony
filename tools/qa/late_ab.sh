@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # lane late-fast: the late world before and after, on ONE runner (cloud only). The probe itself is lane/late-prof's.
-# Base and tip each play the same long world (side by side); their saves must be the same bytes. Then the base's saves
+# Base and tip each play the same long world (side by side); their saves must be the same (save_same.py: all but the clock). Then the base's saves
 # are replayed by both, one after the other and twice in turn, plain (step time) and once with function times.
 # Env: BASE PROBE (commits), LP_FAM LP_DAYS LP_WALL LP_SAMPLES WINS ("d15:9000 ...") . Needs full git history.
 set -u
 R=$PWD
+PY=$(command -v python3 || command -v python)
+"$PY" tools/qa/save_same.py --selftest || exit 1
 G=$R/$(ls Godot_v4.7.2-stable_linux.x86_64)
 BASE=${BASE:-4d501f9ce}; PROBE=${PROBE:-749cb8930}
 O=$R/lp_out; mkdir -p "$O/base" "$O/tip"
@@ -34,7 +36,7 @@ for w in $WINS; do
 	s=save_${w%:*}.json
 	if [ ! -s "$O/base/$s" ] || [ ! -s "$O/tip/$s" ]; then echo "NO SAVE $s"; bad=$((bad + 1)); continue; fi
 	n=$((n + 1))
-	if cmp -s "$O/base/$s" "$O/tip/$s"; then echo "SAVE $s same bytes, $(stat -c%s "$O/base/$s") long"; else echo "SAVE $s DIFFERS"; bad=$((bad + 1)); fi
+	if why=$("$PY" "$R/tools/qa/save_same.py" "$O/base/$s" "$O/tip/$s" 2>&1); then echo "SAVE $s $why, $(stat -c%s "$O/base/$s") long"; else echo "SAVE $s $why"; bad=$((bad + 1)); fi
 done
 for round in 1 2; do
 	for w in $WINS; do
