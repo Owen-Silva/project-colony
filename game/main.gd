@@ -1977,6 +1977,7 @@ func show_body(id: int) -> void:
 	_army_ui_attach(s, false)
 	chunks.setup(s.world)
 	space_ui.view.turned(from, id)
+	hud_survival.set_planet(planet_name if id == uni.HOME else uni.body_name(id))   # the name over the day, top left
 	_fresh_view(s)
 	_show_now()
 
