@@ -554,9 +554,10 @@ static func g_ledge(im: Image, p: Vector2i, sd: int, r: Array) -> void:
 		for i in 5:
 			wput(im, p.x + n - 2 + i / 2, y + 1 + i, r[1])
 
-## Bare rock: wide flat faces, a few low ledges, a loose stone here and there.
+## Bare rock floor: many small flat drifts of tone (one big pale one would show up once in every 64 px), low ledges,
+## a few loose stones.
 static func g_rock(seed: int, r: Array, ledge: float = 21.0, stones: float = 0.14) -> Image:
-	var im := soft(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.76])
+	var im := soft(seed, [r[1], r[2], r[2], r[3]], [0.24, 0.5, 0.79], 5, 11)
 	for p: Vector2i in spread(seed + 11, ledge):
 		g_ledge(im, p, seed + 13, r)
 	Terrain._scatter(im, seed + 3, 12, stones, func(m: Image, x: int, y: int, h: int) -> void:
@@ -712,23 +713,20 @@ static func g_plates(seed: int, r: Array, size: float, squash: float = 1.35, joi
 			im.set_pixel(x, y, c)
 	return im
 
-## Worn bedrock for high ground: broad flat plates one tone apart, whose joints silt up and come back.
+## Worn bedrock for high ground: one calm tone with small drifts. The joints between its plates show for a stretch
+## (a dark hair, a lit lip under it) and silt up again, so no plate stands out and nothing repeats at a glance.
 static func g_shelf(seed: int, r: Array, size: float, squash: float = 1.8) -> Image:
-	var im := Px.img(N, N)
-	var ce := cells(spread(seed, size), squash)
-	var id: PackedInt32Array = ce[0]
-	var ed: PackedFloat32Array = ce[1]
+	var im := soft(seed + 21, [r[1], r[2], r[2], r[3]], [0.16, 0.5, 0.83], 5, 10)
+	var ed: PackedFloat32Array = cells(spread(seed, size), squash)[1]
 	for y in N:
 		for x in N:
-			var i := y * N + x
-			var t := 3 if Px.hash3(id[i], 7, seed) % 4 == 0 else 2
-			var bare := wide(x, y, seed + 3, 4, 7)
-			if bare > 0.45:
-				if ed[i] < 0.9:
-					t = 0 if bare > 0.72 else 1
-				elif ed[posmod(y - 1, N) * N + x] < 0.9:
-					t = 3 if t == 2 else 4
-			im.set_pixel(x, y, r[t])
+			var bare := wide(x, y, seed + 3, 5, 9)
+			if bare < 0.46:
+				continue
+			if ed[y * N + x] < 0.9:
+				im.set_pixel(x, y, r[0] if bare > 0.76 else r[1])
+			elif ed[posmod(y - 1, N) * N + x] < 0.9:
+				im.set_pixel(x, y, r[3])
 	for p: Vector2i in spread(seed + 7, 17.0):
 		wput(im, p.x, p.y, r[4]); wput(im, p.x + 1, p.y + 1, r[1])
 	return im
