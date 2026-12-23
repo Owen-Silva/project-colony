@@ -257,11 +257,11 @@ static func _am_weep_low(v: int, sd: int) -> Dictionary:
 	var s := 1.0 if v == 0 else -1.0
 	var gy := 40.0
 	var L := Px.img(64, 50)
-	Kit.limb(L, Vector2(32 - 3 * s, gy), Vector2(32 + 2 * s, gy - 18), 2.0, 1.3, 3.0 * s, ABARK)
+	Kit.limb(L, Vector2(32 - 3 * s, gy), Vector2(32 + 2 * s, gy - 15), 2.0, 1.3, 3.0 * s, ABARK)
 	Kit.on(c, L, P.INK_SOFT)
-	_am_drop(c, 32 + 11 * s, gy - 17, 2.8, 13.0)
-	_am_crown(c, 32 + 8 * s, gy - 18, 7.0, 5.0, 3.0, sd)
-	_am_crown(c, 32 - 3 * s, gy - 21, 9.0, 6.0, 4.0, sd + 3)
+	_am_drop(c, 32 + 11 * s, gy - 14, 2.6, 11.0)
+	_am_crown(c, 32 + 8 * s, gy - 15, 7.0, 4.6, 3.0, sd)
+	_am_crown(c, 32 - 3 * s, gy - 18, 9.0, 5.6, 4.0, sd + 3)
 	return Kit.fin(c, Vector2i(32, 41), Kit.SWAY, 0, [11.0, 4.5, 2.0, 0.5])
 
 const ABEETLE := ["..#.#..", "...#...", "#.###.#", ".#####.", "#.###.#", ".#####.", "#..#..#"]
@@ -400,7 +400,7 @@ static func _am_flower(v: int) -> Dictionary:
 			Plants._stamp(c, 6, 4, ["..e...", ".ewc..", ".ecb.e", "l.d.ew", ".lm.cb", "..m.d.", "..dm.."], g)
 		2:
 			Plants._stamp(c, 5, 6, ["..bcccb..", ".bcewecb.", "bcewcccb.", ".bccccbbb", "...bb.bcb"], g)
-	return Kit.fin(c, Vector2i(11, 12), 0)
+	return Kit.fin(c, Vector2i(11, c.get_used_rect().end.y), 0)
 
 ## Food: a low round bush with small leaves.
 static func _am_bush(sd: int, ripe: bool) -> Dictionary:
@@ -496,6 +496,7 @@ static func _build_titan(s, seed: int) -> void:
 		Kit.add(s, w + "tree_dock%d" % v, _ti_dock(v, seed + 23130 + v * 7))
 	for v in 2:
 		Kit.add(s, w + "tree_blade_low%d" % v, _ti_sprouts(v, seed + 23150 + v * 7))
+		Kit.add(s, w + "tree_dock_low%d" % v, _ti_dock_low(v))
 		Kit.add(s, w + "tree_bloom%d" % v, _ti_bloom(v, seed + 23160 + v * 7))
 		Kit.add(s, w + "stump%d" % v, _ti_stump(v))
 	for v in 3:
@@ -598,8 +599,8 @@ static func _ti_sprouts(v: int, sd: int) -> Dictionary:
 	var c := Px.img(64, 56)
 	var o := Vector2(32, 44)
 	if v == 0:
-		_ti_blade(c, o + Vector2(5, 0), o + Vector2(6, -22), o + Vector2(14, -20), 1.4, 1)
-		_ti_blade(c, o + Vector2(3, 0), o + Vector2(3, -28), o + Vector2(-3, -26), 1.6, 0)
+		_ti_blade(c, o + Vector2(5, 0), o + Vector2(6, -20), o + Vector2(14, -18), 1.4, 1)
+		_ti_blade(c, o + Vector2(3, 0), o + Vector2(3, -25), o + Vector2(-3, -23), 1.6, 0)
 		_ti_blade(c, o + Vector2(7, 1), o + Vector2(11, -12), o + Vector2(16, -9), 1.3, 0)
 		var L := Px.img(64, 56)
 		Px.shaded_ellipse(L, 24.0, 38.0, 6.0, 7.0, [TSEED[0], TSEED[0], TSEED[1], TSEED[2]])
@@ -610,14 +611,14 @@ static func _ti_sprouts(v: int, sd: int) -> Dictionary:
 		Px.rect(L, 23, 26, 2, 3, TEARTH[1])
 		Kit.on(c, L, P.INK_SOFT)
 	else:
-		for q in [[-3, -9, 27.0, 1], [4, 9, 21.0, 0], [0, -1, 31.0, 0]]:
+		for q in [[-3, -10, 17.0, 1], [4, 9, 13.0, 0], [0, -1, 21.0, 0]]:
 			var L := Px.img(64, 56)
 			var tip: Vector2 = o + Vector2(q[1], -q[2])
 			Kit.bend(L, o + Vector2(q[0], 0), o + Vector2(q[0], -q[2] * 0.7), tip, 1.8, 1.3, TBLADE, 0.0, q[3])
 			for i in 30:                                     # the curl
 				var a := i * 0.33
-				var rr := 5.0 - i * 0.15
-				Px.ellipse(L, tip.x + 3.6 - cos(a) * rr, tip.y + 0.5 - sin(a) * rr, 1.2, 1.2, TBLADE[(4 if i % 3 == 0 else 3) - q[3]] if sin(a) > -0.2 else TBLADE[2 - q[3]])
+				var rr := 4.4 - i * 0.13
+				Px.ellipse(L, tip.x + 3.2 - cos(a) * rr, tip.y + 0.5 - sin(a) * rr, 1.2, 1.2, TBLADE[(4 if i % 3 == 0 else 3) - q[3]] if sin(a) > -0.2 else TBLADE[2 - q[3]])
 			Kit.on(c, L, P.INK_SOFT)
 	Kit.dusk(c, 36, [TBLADE], 2)
 	return Kit.fin(c, Vector2i(32, 45), Kit.SWAY, 0, [12.0, 4.5, 2.0, 0.5])
@@ -679,6 +680,16 @@ static func _ti_dock(v: int, sd: int) -> Dictionary:
 		_ti_paddle(c, o + Vector2(q[0], q[1]), o + Vector2(q[2], q[3]), o + Vector2(q[4], q[5]), q[6], q[7], q[8])
 	Kit.dusk(c, 74, [TSTEM, TDOCK], 2)
 	return Kit.fin(c, Vector2i(50, 87), Kit.SWAY, 0, [14.0, 5.5, 3.0, 0.5])
+
+## Knee high: a young dock, leaves only.
+static func _ti_dock_low(v: int) -> Dictionary:
+	var c := Px.img(64, 50)
+	var o := Vector2(32, 39)
+	var s := 1.0 if v == 0 else -1.0
+	for q in [[-2, -1, -7, -23, -10, -24, 4.0, 1], [3, 0, 10, -17, 15, -11, 4.0, 0], [-3, 1, -10, -15, -15, -7, 4.0, 0], [1, 0, 3, -21, 6, -24, 4.2, 0]]:
+		_ti_paddle(c, o + Vector2(q[0] * s, q[1]), o + Vector2(q[2] * s, q[3]), o + Vector2(q[4] * s, q[5]), q[6], 0.2, q[7])
+	Kit.dusk(c, 33, [TSTEM, TDOCK], 2)
+	return Kit.fin(c, Vector2i(32, 40), Kit.SWAY, 0, [11.0, 4.5, 2.0, 0.5])
 
 ## The rare one: a single flower as tall as a house. 0 open and pink, 1 gone to a ball of down.
 static func _ti_bloom(v: int, sd: int) -> Dictionary:
@@ -788,7 +799,7 @@ static func _ti_flower(v: int) -> Dictionary:
 		2:
 			Plants._stamp(c, 5, 4, ["...hh...", "..hllm..", "..lllm..", ".hhmmhl.", "hlllllmd", "llmdmmmd", ".md.s.d.", "....s..."],
 				{"h": TDOCK[4], "l": TDOCK[3], "m": TDOCK[2], "d": TDOCK[1], "s": TSTEM[1]})
-	return Kit.fin(c, Vector2i(9, 12), 0)
+	return Kit.fin(c, Vector2i(9, c.get_used_rect().end.y), 0)
 
 ## Food: a low rosette of leaves, berries as big as fists held over it.
 static func _ti_bush(_sd: int, ripe: bool) -> Dictionary:

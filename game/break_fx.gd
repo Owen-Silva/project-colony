@@ -804,8 +804,8 @@ func owns_tree(tile: Vector2i) -> bool:
 ## is the pine; a biome tree (bio/<key>/<species><n>...) by its species word. Cached per sprite name.
 const NEEDLE_WORDS := ["pine", "spruce", "fir", "larch", "juniper", "cypress"]
 const BARE_WORDS := ["cactus", "charred"]
-## Biomes whose trees are mushrooms, crystals, iron, salt or stone: nothing green falls off them.
-const BARE_BIOMES := ["fungal", "crystal", "rust", "salt", "barren"]
+## Biomes whose trees are mushrooms, crystals, iron, salt, bone, coral or stone: nothing green falls off them.
+const BARE_BIOMES := ["fungal", "crystal", "rust", "salt", "barren", "bone", "coral"]
 var _leaf_of := {}
 func _leaves(name: String) -> int:
 	var v = _leaf_of.get(name)

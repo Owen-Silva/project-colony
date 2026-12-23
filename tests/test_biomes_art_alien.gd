@@ -391,7 +391,7 @@ func test_alien_stone_and_leaves(t) -> void:
 	var fx = BreakFx.new()
 	fx.S_LEAF = 1
 	fx.S_NEEDLE = 2
-	for W in [A, B2]:                 # bone and coral join BARE_BIOMES in break_fx.gd; amber and titan have real leaves
+	for W in [A, B2, C2]:             # amber and titan have real leaves to shed
 		var s = _build(W)
 		for n: String in s.images:
 			if n.contains("/tree_") and not n.ends_with(".shadow"):

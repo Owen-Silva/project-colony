@@ -93,7 +93,7 @@ static func panels() -> Array:
 # ==================================================================================================
 
 const OCHALK := [Color("#9a8a6a"), Color("#c6b893"), Color("#d2c6a5"), Color("#dcd1b3"), Color("#f0e8cf")]
-const OLOAM := [Color("#5e4c3c"), Color("#8a7355"), Color("#998161"), Color("#a78f6d"), Color("#cbb68f")]
+const OLOAM := [Color("#463c3e"), Color("#665a57"), Color("#726461"), Color("#7e6f6a"), Color("#988879")]
 const OROCK := [Color("#3c3440"), Color("#62566a"), Color("#786a78"), Color("#90828a"), Color("#b8aca8")]
 const OSAND := [Color("#a67c50"), Color("#c89c66"), Color("#d5ab74"), Color("#dfba86"), Color("#efd6a8")]
 const OPOOL := [Color("#1b3440"), Color("#28505c"), Color("#356672"), Color("#4c8286"), Color("#86b0a8"), Color("#cce0d0")]
@@ -358,20 +358,20 @@ static func _bo_pad(c: Image, x: float, y: float, hw: float, hh: float, sd: int)
 			Px.put(L, px, py, OSAGE[clampi(roundi(t), 0, 3)])
 	Kit.on(c, L, P.INK_SOFT)
 
-## What is left of a rib that was cut: a short pale stub with a dark hollow, earth round it.
+## What is left of a rib that was cut: a short stub with a hollow, earth round it. A tone below the ribs, because a
+## felled wood shows one on every tile.
 static func _bo_stump(v: int) -> Dictionary:
 	var c := Px.img(48, 32)
 	var hw := 5.5 if v == 0 else 4.6
-	for y in range(16, 26):
+	for y in range(18, 26):
 		for x in range(floori(24 - hw), ceili(24 + hw)):
 			var u := (x + 0.5 - 24) / hw
-			Px.put(c, x, y, OBONE[3] if u < -0.45 else (OBONE[2] if u < 0.3 else OBONE[1]))
-	Px.ellipse(c, 24.0, 16.0, hw, 2.7, OBONE[4])
-	Px.ellipse(c, 24.3, 16.2, hw - 2.0, 1.4, OBONE[1])
-	Px.put(c, 24, 16, OBONE[0]); Px.put(c, 25, 16, OBONE[0])
+			Px.put(c, x, y, OBONE[2] if u < 0.1 else OBONE[1])
+	Px.ellipse(c, 24.0, 18.0, hw, 2.7, OBONE[3])
+	Px.ellipse(c, 24.3, 18.2, hw - 2.0, 1.4, OBONE[1])
 	_bo_heap(c, 24.0, 26.0, 9.0, 60 + v)
 	if v == 1:
-		Px.rect(c, 32, 22, 5, 2, OBONE[3]); Px.rect(c, 33, 24, 5, 1, OBONE[1])       # a chip beside it
+		Px.rect(c, 32, 23, 4, 1, OBONE[2]); Px.rect(c, 33, 24, 4, 1, OBONE[1])       # a chip beside it
 	return Kit.fin(c, Vector2i(24, 25), 0, 0, [9.0, 4.0, 1.5, 0.0])
 
 static func _bo_boulder(v: int, sd: int) -> Dictionary:
@@ -419,7 +419,7 @@ static func _bo_flower(v: int) -> Dictionary:
 			Plants._stamp(c, 5, 5, ["..h...s..", ".hlh.sts.", "s.h.s.h..", ".sts.hlh.", "..t...h.."], g)
 		2:
 			Plants._stamp(c, 5, 6, ["bw.......", ".wbn..wb.", "..nbw.bn.", "....n.n..", "..wb.....", "...n....."], g)
-	return Kit.fin(c, Vector2i(11, 12), 0)
+	return Kit.fin(c, Vector2i(11, c.get_used_rect().end.y), 0)
 
 ## Food: a cushion of sage with pale thorns; the berries sit in the green.
 static func _bo_bush(sd: int, ripe: bool) -> Dictionary:
@@ -464,10 +464,10 @@ static func _bone_ramps() -> Dictionary:
 		],
 		"ground": [
 			{"name": "chalk", "OCHALK": OCHALK, "OLOAM": OLOAM, "OROCK": OROCK, "OSAND": OSAND, "OHIGH": OHIGH, "OASH": OASH},
-			{"name": "red earth", "OCHALK": Kit.hex("9c6e54 c69a7c d2a888 dcb496 f0d6ba"), "OLOAM": Kit.hex("5a3630 875444 965f4c a46c57 c89478"),
+			{"name": "red earth", "OCHALK": Kit.hex("9c6e54 c69a7c d2a888 dcb496 f0d6ba"), "OLOAM": Kit.hex("442e32 64443f 704d47 7c564e 98705f"),
 				"OROCK": Kit.hex("3a2c38 5e4a56 745c66 8c747a b49e9e"), "OSAND": Kit.hex("a87848 ce9e60 dbb072 e5c087 f4dcac"),
 				"OHIGH": Kit.hex("5e3c3c 8c5e58 9c6c64 aa7a70 cca296"), "OASH": Kit.hex("48363a 6c5454 7a605e 886c68 aa8e86")},
-			{"name": "grey dust", "OCHALK": Kit.hex("7c7a74 a8a69c b6b4aa c2c0b6 dedcd0"), "OLOAM": Kit.hex("48443c 6e685a 7c7666 8a8472 aea690"),
+			{"name": "grey dust", "OCHALK": Kit.hex("7c7a74 a8a69c b6b4aa c2c0b6 dedcd0"), "OLOAM": Kit.hex("393a3e 55565a 606164 6c6d6e 868680"),
 				"OROCK": Kit.hex("2e343e 4e5866 626c78 7a848e a2acb0"), "OSAND": Kit.hex("8e8266 b0a482 beb290 cabf9e e0d8ba"),
 				"OHIGH": Kit.hex("5c5a60 88868c 96949a a4a2a8 c6c4c8"), "OASH": Kit.hex("3c3a3a 5e5a58 6a6664 787270 989290")},
 		],
@@ -679,7 +679,7 @@ static func _co_tubes(v: int) -> Dictionary:
 		[[4, -4, 48.0, 6.0, 3.8, 1], [-4, -3, 59.0, -5.0, 4.4, 0], [9, -1, 31.0, 9.0, 3.8, 0], [-9, 1, 25.0, -9.0, 3.9, 0]],
 		[[-4, -4, 45.0, -8.0, 3.8, 1], [4, -3, 60.0, 4.0, 4.4, 0], [10, 0, 24.0, 8.0, 3.8, 0], [-8, 0, 30.0, -9.0, 4.0, 0], [1, 1, 17.0, -1.0, 3.6, 0]],
 		[[0, -4, 57.0, 2.0, 4.4, 0], [8, -2, 41.0, 9.0, 4.0, 0], [-8, -2, 36.0, -9.0, 4.0, 0], [3, 1, 20.0, 3.0, 3.8, 0]],
-		[[4, -2, 20.0, 3.0, 4.2, 0], [-7, -1, 15.0, -3.0, 4.0, 0], [12, 0, 11.0, 3.0, 3.8, 0]],
+		[[4, -2, 17.0, 3.0, 4.2, 0], [-7, -1, 13.0, -3.0, 4.0, 0], [12, 0, 10.0, 3.0, 3.8, 0]],
 	][v]
 	for q in at:
 		_co_tube(c, 48.0 + q[0], gy + q[1], q[2], q[3], q[4], q[5])
@@ -768,7 +768,7 @@ static func _co_flower(v: int) -> Dictionary:
 			Plants._stamp(c, 6, 5, [".WwWw..", "WnwnwW.", "wnwnwnk", ".wnwnk.", "..wwk..", ".wwnnk."], g)
 		2:
 			Plants._stamp(c, 6, 6, [".WWWw.", "WwnwwW", "wnwnwn", "Wwnwwk", ".wnkk."], g)
-	return Kit.fin(c, Vector2i(11, 12), 0)
+	return Kit.fin(c, Vector2i(11, c.get_used_rect().end.y), 0)
 
 ## Food: a bunch of broad sea leaves with berries on them.
 static func _co_bush(sd: int, ripe: bool) -> Dictionary:
