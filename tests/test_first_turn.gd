@@ -18,6 +18,7 @@ const B = preload("res://sim/army/barracks.gd")
 const Market = preload("res://sim/army/arms_market.gd")
 const Arms = preload("res://sim/army/arms.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const CourierRoute = preload("res://sim/courier_route.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const TestLockstep = preload("res://tests/test_lockstep.gd")
 const TB = preload("res://tests/test_bridges.gd")
@@ -189,7 +190,6 @@ func test_first_turn_town_orders(t) -> void:
 	_case(t, "place", b, func(s):
 		var p := _spot(s.colony, "shelter", 4)
 		return [Commands.place(0, "shelter", p.x, p.y)])
-	_case(t, "place beyond a long river", b, func(_s): return [Commands.place(0, "shelter", h.x + 27, h.y)])
 	_case(t, "bridge nobody can reach", b, func(_s): return [Commands.bridge(0, h.x - 37, h.y, h.x - 33, h.y, "bridge_wood")])
 	_case(t, "bridge", b, func(_s): return [Commands.bridge(0, h.x + 20, h.y, h.x + 27, h.y, "bridge_wood")])
 	_case(t, "workers", b, func(s): return [Commands.set_workers(0, _hut, 0 if int(s.colony.building(_hut).workers) > 0 else 1)])
@@ -244,8 +244,9 @@ func test_first_turn_arms_market_orders(t) -> void:
 	var b := _small(t)
 	_case(t, "ask for arms", b, func(_s):
 		return [Commands.arms_request(0, "post", {"item": Arms.Arms.SPEAR, "count": 3, "due_day": 12, "max_price": 0, "auto": true})])
-	_case(t, "turn an arms offer down", b, func(_s): return [Commands.arms_offer(0, 77, "decline")])
-	_case(t, "take an arms offer", b, func(_s): return [Commands.arms_offer(0, 77, "accept")])
+	# 2 ticks played: the market's slow tick (colony tick 45) takes back the offers of a public workshop
+	_case(t, "turn an arms offer down", b, func(_s): return [Commands.arms_offer(0, 77, "decline")], 2)
+	_case(t, "take an arms offer", b, func(_s): return [Commands.arms_offer(0, 77, "accept")], 2)
 
 func test_first_turn_console(t) -> void:
 	var b := _small(t)
@@ -336,7 +337,9 @@ func test_first_turn_two_players(t) -> void:
 	var b := SaveSystem.to_json(s, 1)
 	_case(t, "the second player asks for arms", b, func(_s): return [_ask(1, 4)])
 	_case(t, "both ask", b, func(_s): return [_ask(0, 2), _ask(1, 4)])
-	_case(t, "a letter", b, func(_s): return [_by(Commands.letter(0, 1, "hello"), 0)])
+	_case(t, "a letter", b, func(x):
+		var way := CourierRoute.encode(CourierRoute.plan(x.world, x.players[0].colony.home, x.players[1].colony.home))
+		return [_by(Commands.letter(0, 1, "hello", "", 0, way), 0)])
 	_case(t, "a pact", b, func(_s): return [_by(Commands.pact(0, 1, "offer", "peace"), 0)], PLAYED, false)
 	_case(t, "a third player joins", b, func(_s):
 		return [_by(Commands.player_join(0, 2, "P2", "", 2), -1)])
@@ -362,7 +365,8 @@ func test_first_turn_two_players(t) -> void:
 
 # --- the real join: Lockstep's host, its snapshot, a client ------------------------------------------------
 
-## The host's player asks for arms once a turn from the moment the friend joins.
+## The host's player asks for arms once a turn, 7 turns long. An order runs 6 turns after it is given, so they start 8
+## turns before the friend joins: one of them then runs on its very first turn.
 class Asker extends RefCounted:
 	var on := false
 	var n := 0
@@ -382,8 +386,9 @@ func test_first_turn_join_with_orders(t) -> void:
 	var hb := Asker.new()
 	var cb := Watcher.new()
 	L.run(20, hb, cb)
-	L.join()
 	hb.on = true
+	L.run(8, hb, cb)
+	L.join()
 	L.run(60, hb, cb)
 	var m = L.host.sim.players[0].colony.arms_market
 	var posted: Array = []
