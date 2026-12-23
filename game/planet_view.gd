@@ -213,6 +213,10 @@ func ride(base: Vector2, delta: float) -> Vector2:
 			_let_go()
 	return _shift
 
+## A ship of mine starts or lands before my eyes: nothing else is drawn over it (pins, the red storage box).
+func riding() -> bool:
+	return _ride != 0
+
 func _let_go() -> void:
 	_ride = 0
 	_shift = Vector2.ZERO

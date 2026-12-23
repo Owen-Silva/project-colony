@@ -40,6 +40,7 @@ var _bcol: BoxContainer              # the banner's text + button column (a row 
 var _map: CanvasItem                 # main's map view (lane polish): the Health bar hides while the map is up
 var banner: PanelContainer
 var banner_label: Label
+var box_waits := false           # game/space_ui.gd: a ship is landing, or a full new town was told in its own words
 var help: PanelContainer         # controls card (GamePanel), left side, shown for HELP_SECONDS
 var game_over_panel: PanelContainer
 var planet_label: Label
@@ -731,7 +732,7 @@ func refresh(sim) -> void:
 		if th != null and th.has_method("drop_toast"):
 			th.drop_toast("%s." % TLines.reason_text(TLines.R_HERO_FAR, 0))
 	_ride_was = ride
-	if c != null and goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
+	if c != null and not box_waits and goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
 		banner.visible = true
 		var strip := _map != null and _map.visible
 		var bt := storage_strip_text(c) if strip else storage_full_text(c)
@@ -1043,6 +1044,9 @@ static func storage_held(c) -> String:
 ## free in between. A world opened already nearly full keeps the bar's word only.
 var _store_low := -1             # -1 not looked yet, 0 room enough, 1 said
 func _warn_storage(c) -> void:
+	if box_waits:
+		_store_low = -1
+		return
 	var room := goods_room(c)
 	var cap: int = c.capacity()
 	if _store_low == 1:
