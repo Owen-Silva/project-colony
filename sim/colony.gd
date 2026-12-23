@@ -236,13 +236,15 @@ var _paths_left := 0
 var crew_trips := 0             # v0.2.3 crew boats: crossings started (not saved; tests and QA read it)
 var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
 var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
-## Lane perf-city2 (derived, never saved): capacity() remembered inside step()'s agent loop (_cap_live), with the
-## party's crate and the researched count it was read with; cleared by complete / _add_building / _remove_building.
-var _cap_live := false
-var _cap_memo := -1
-var _cap_memo_crate := 0
-var _cap_memo_tech := 0
-var _ss_memo := -1               # lane v021-nostore (derived, never saved): 1/0 = an unfinished store site exists (as _cap_memo)
+## Lane perf-city2, late-fast (derived, never saved): capacity() kept across calls and steps, with the building list's
+## version (_bld_key), the researched count and the party's crate (-1 = no citizens) it was worked out with: a change
+## of any of them makes a new one. [STEP, LOOK] slots as in sim/look.gd.
+var _cap2 := PackedInt64Array([0, 0])
+var _cap_key2 := PackedInt64Array([-1, -1])
+var _cap_tech2 := PackedInt64Array([0, 0])
+var _cap_crate2 := PackedInt64Array([0, 0])
+var _cap_live := false           # inside step()'s agent loop (_ss_memo)
+var _ss_memo := -1               # lane v021-nostore (derived, never saved): 1/0 = an unfinished store site exists; _bld_changed clears it
 ## Lane late-fast (derived, never saved or hashed): the building list's version. _bld_changed() raises it after EVERY
 ## change of the list or of a building's done / kind / level / place (add, complete, remove, load, level up, a grown or
 ## shrunk lot, the economy's instant building, a bridge upgrade). An answer that reads only those is kept until
@@ -445,8 +447,6 @@ func _add_building(b: Dictionary) -> void:
 	if b.kind == Outp.KIND:
 		Outp.on_change(self, b)   # v0.2.3 outposts: the claim exists from the blueprint
 		_op_reset()               # v0.2.3 outposts (lane out-colony): claim lookups of buildings start over
-	_cap_memo = -1             # lane perf-city2: storage capacity may change
-	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
 	_bld_changed()
 	for t in footprint(b):
@@ -510,11 +510,25 @@ func capacity() -> int:
 	if sandbox:
 		return SANDBOX_CAPACITY   # lane sandbox: storage never fills
 	var on := cit_host != null     # citizens (lane cit1b): the party's crate and home pantries in the same pass
-	# Lane perf-city2: inside the agent loop capacity changes only when a building is placed, finished or removed
-	# (those clear the memo), research completes or the party's crate changes (both checked here): reuse the walk.
-	if _cap_live and _cap_memo >= 0 and _cap_memo_tech == tech.done.size() \
-			and _cap_memo_crate == (int(cit_host.crate_store) if on else 0):
-		return _cap_memo
+	# Capacity changes only when a building changes (_bld_key), research completes or the party's crate changes.
+	var slot := Look.on
+	var key := _bld_key()
+	var n_tech: int = tech.done.size()
+	var crate: int = int(cit_host.crate_store) if on else -1
+	if _cap_key2[slot] == key and _cap_tech2[slot] == n_tech and _cap_crate2[slot] == crate:
+		if cache_verify:
+			_verify_kept("capacity", _cap2[slot], _capacity_walk(on))
+		return _cap2[slot]
+	if cache_verify:
+		cache_stats[1] += 1
+	var c := _capacity_walk(on)
+	_cap2[slot] = c
+	_cap_key2[slot] = key
+	_cap_tech2[slot] = n_tech
+	_cap_crate2[slot] = crate
+	return c
+
+func _capacity_walk(on: bool) -> int:
 	var c := 0
 	var wh = null
 	var n_wh := 0
@@ -534,10 +548,6 @@ func capacity() -> int:
 				c += crate_x if b.kind == "crate" else int(DefsCit.PANTRY.get(b.kind, 0))
 	if wh != null:
 		c += n_wh * Industry.store_bonus(self, wh)
-	if _cap_live:
-		_cap_memo = c
-		_cap_memo_tech = tech.done.size()
-		_cap_memo_crate = int(cit_host.crate_store) if on else 0
 	return c
 
 ## What building b adds to capacity() (the same sums as its walk): its level's own store, Big storage and a pantry.
@@ -688,6 +698,7 @@ func near_campfire(t: Vector2i, radius: int = Defs.WARM_RADIUS) -> bool:
 ## Lane late-fast: something the kept answers read has changed (see _bver).
 func _bld_changed() -> void:
 	_bver += 1
+	_ss_memo = -1
 
 ## The length is in it as a second look: a list changed behind _bld_changed's back is seen when its size moves.
 func _bld_key() -> int:
@@ -1884,8 +1895,6 @@ func complete(b: Dictionary) -> void:
 	b.done = true
 	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
 	_bld_changed()
-	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
-	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	b.progress = Defs.build_of(b) * 100
 	if b.has("ax"):
 		Bridges.on_complete(self, b)   # v0.2.2: the deck opens
@@ -1937,8 +1946,6 @@ func _remove_building(b: Dictionary) -> void:
 			port_host.transport.remove_port(port_host, int(b.id))
 		elif b.done and def(b.kind).has("store"):
 			port_host.ports_restock(self)
-	_cap_memo = -1             # lane perf-city2: storage capacity may change
-	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_beds_tick = -1
 	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
 	_bld_changed()
@@ -1977,13 +1984,11 @@ func step(now: int) -> void:
 	_tick_food()
 	var t1 := Time.get_ticks_usec() if prof_on else 0
 	_idle_left = IDLE_THINKS_PER_TICK
-	_cap_memo = -1
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_cap_live = true
 	for a in agents:
 		_tick_agent(a)
 	_cap_live = false
-	_cap_memo = -1
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_idle_left = -1
 	if prof_on:
@@ -4060,7 +4065,7 @@ func site_short(b: Dictionary, r: int) -> int:
 	return maxi(0, int(def(b.kind).cost[r]) - int(b.delivered[r]) - int(b.incoming[r]))
 
 ## Lane v021-nostore: true while any Storage / Warehouse (any "store" kind) is still a site. Memoised inside step()'s
-## agent loop like capacity() (_ss_memo, cleared wherever _cap_memo is): one walk per tick at most, and only on the
+## agent loop (_ss_memo, cleared by _bld_changed): one walk per tick at most, and only on the
 ## no-room path.
 func _any_store_site() -> bool:
 	if _cap_live and _ss_memo >= 0:
@@ -4621,8 +4626,7 @@ func econ_place(kind: String, cell: int, owner_acct: int, lvl: int = 1) -> int:
 	if top > 1 and fam != "":
 		_econ_level(b, top, Vector2i(p.x, p.y))
 	_beds_tick = -1
-	_cap_memo = -1
-	_ss_memo = -1
+	_bld_changed()
 	return id
 
 ## Set b to level `to` (family kind or b.lv), growing its lot first when the size changes (at `at` if that fits, else
@@ -4648,8 +4652,6 @@ func _econ_level(b: Dictionary, to: int, at: Vector2i = Vector2i(-1, -1)) -> boo
 	_beds_tick = -1
 	_bld_epoch += 1   # v024-carry: fs-perf-2's _refuge housing list rebuilds (beds / lot change with the level)
 	_bld_changed()
-	_cap_memo = -1
-	_ss_memo = -1
 	if String(b.kind) != kind and cit != null:
 		cit.on_building_rekind(int(b.id))
 	return true

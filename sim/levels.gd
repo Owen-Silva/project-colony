@@ -780,8 +780,6 @@ static func finish_upgrade(c, b) -> void:
 	b.progress = Defs.build_of(b) * 100
 	c._beds_tick = -1
 	c._bld_epoch += 1   # v024-carry: fs-perf-2's _refuge housing list rebuilds (beds / lot change with the level)
-	c._cap_memo = -1
-	c._ss_memo = -1
 	if nk == "farm":
 		b.field = c._pick_field(b)
 	if c.port_host != null and c.port_host.transport != null and Defs.bdef(nk).has("store"):
@@ -887,8 +885,6 @@ static func _grow(c, b: Dictionary, at: Vector2i, s: Vector2i) -> void:
 		var p := Defs.key_tile(k)
 		c.unroad(p.x, p.y)   # Industry._unroad through the colony (LV-B2: Industry preloads Levels)
 	c._bld_changed()    # lane late-fast: the lot moved
-	c._cap_memo = -1
-	c._ss_memo = -1
 	c._note_change(b, true, false, crate0)
 	c.ground.displace(c, fresh)
 	if String(b.kind) == "farm":
@@ -911,8 +907,6 @@ static func _shrink(c, b: Dictionary) -> void:
 	b.w = int(f[2])
 	b.h = int(f[3])
 	c._bld_changed()    # lane late-fast: the lot moved
-	c._cap_memo = -1
-	c._ss_memo = -1
 	c._note_change(big, false, false, crate0)
 	if String(b.kind) == "farm":
 		b.field = c._pick_field(b)

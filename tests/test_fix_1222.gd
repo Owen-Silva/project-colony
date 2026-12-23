@@ -202,7 +202,7 @@ func test_remove_upgraded_store_checks_its_real_room(t) -> void:
 			b["lv"] = 4
 		else:
 			c.tech.unlock_all(true)
-		c._cap_memo = -1
+		c._bld_changed()
 		var room := int(Levels.row(b).get("store", 0)) + Industry.store_bonus(c, b)
 		t.check(room > base + 20, "%s: it holds %d, its kind's first size %d" % [how, room, base])
 		var cap: int = c.capacity()
