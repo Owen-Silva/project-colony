@@ -457,8 +457,9 @@ static func state(c, b: Dictionary) -> Dictionary:
 		var pl := parts_line(d.parts)
 		if pl != "":
 			lines.append("Made of: " + pl)
-		if String(d.block) != "":
-			lines.append("Held back: " + held_text(c, b, d))
+		var hold := held_text(c, b, d) if String(d.block) != "" else company_wait(c, b, d)   # most companies stand in a family's building
+		if hold != "":
+			lines.append("Held back: " + hold)
 		return out
 	var who := OwnershipView.owner_kind(b)
 	var firm := who == OwnershipView.COMPANY     # a company's building: it also grows on its own (a closed one's doesn't)
@@ -478,12 +479,9 @@ static func state(c, b: Dictionary) -> Dictionary:
 	if firm:
 		var fd := Growth.desirability(c, b)
 		lines.append("The company upgrades it when it pays. Land value %d of %d" % [int(fd.score), int(fd.need)])
-		if String(fd.block) != "":
-			lines.append("Held back: " + held_text(c, b, fd))
-		else:
-			var wait := company_wait(c, b, fd)
-			if wait != "":
-				lines.append("Held back: " + wait)
+		var wait := held_text(c, b, fd) if String(fd.block) != "" else company_wait(c, b, fd)
+		if wait != "":
+			lines.append("Held back: " + wait)
 	out.button = "Upgrade to level %d" % to
 	var e := Levels.can_upgrade(c, b, to, 0)
 	if e != "":

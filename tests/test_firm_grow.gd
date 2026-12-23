@@ -344,3 +344,6 @@ func test_firm_grow_panel_says_why(t) -> void:
 	e.firms.profit_ema[fid] = -5
 	t.check(P.company_wait(c, b, d).begins_with("it makes no profit. A shortage of "), "no profit: %s" % P.company_wait(c, b, d))
 	t.check(P.company_wait(c, b, d).ends_with(" or a subsidy would help"), "and what helps")
+	# Most companies stand in a building a family owns: the panel shows the line there too.
+	var said := "Held back: " + String(P.company_wait(c, b, LG.desirability(c, b)))
+	t.check(int(b.get("own", 0)) > 0 and P.state(c, b).lines.has(said), "the family's panel has '%s': %s" % [said, str(P.state(c, b).lines)])
