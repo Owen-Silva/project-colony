@@ -526,9 +526,13 @@ static func _sync_pack(s, p) -> void:
 # --- 4. A late-game town -----------------------------------------------------------------------------------------------
 
 func test_full_ship_late_game(t) -> void:
+	_full_ship(t, 56)                      # 196 colonists, the most a real town holds (POP_MAX 200)
+	_full_ship(t, DevCity.FAMILIES)        # 420: for the cost only, and it takes nobody in
+
+func _full_ship(t, families: int) -> void:
 	var a = _world(9301, true, true)
 	var b = _world(9302, false, true)
-	DevCity.setup_new(a, DevCity.FAMILIES, false)
+	DevCity.setup_new(a, families, false)
 	_step(a, 600)
 	var c = a.player(0).colony
 	var sq := _squad(a, 0, 1, 12, -1, [0, 1])
@@ -574,9 +578,23 @@ func test_full_ship_late_game(t) -> void:
 	var at := Manifest.near_town(a, 0, l2)
 	print("SPACESHIP MS find ground by the big town: %.2f, %s, %d tiles from the crate" % [
 		(Time.get_ticks_usec() - t6) / 1000.0, str(at), Defs.tile_dist(at, c.home)])
+	if c.population() > Defs.POP_MAX:
+		t.check(at.x < 0 and Manifest.put_error(a, 0, l2, _clear_near(a, c.home)) == Manifest.E_POP, "a town over the cap took them in")
+		print("SPACESHIP MS town of %d: lift %.2f, put with a new town %.2f" % [c.population(), (t1 - t0) / 1000.0, (t3 - t2) / 1000.0])
+		return
 	var t4 := Time.get_ticks_usec()
 	why = Manifest.put(a, 0, l2, at)
 	var t5 := Time.get_ticks_usec()
 	t.check(why == "", "home again: '%s'" % why)
 	print("SPACESHIP MS town of %d: lift %.2f, put with a new town %.2f, put back in the big town %.2f" % [c.population(),
 		(t1 - t0) / 1000.0, (t3 - t2) / 1000.0, (t5 - t4) / 1000.0])
+
+## A tile the ground check itself accepts for player 0, whatever the town says.
+static func _clear_near(s, home: Vector2i) -> Vector2i:
+	for r in range(0, 60, 3):
+		for oy in range(-r, r + 1, 3):
+			for ox in range(-r, r + 1, 3):
+				var q := Vector2i(posmod(home.x + ox, Defs.WORLD_W), home.y + oy)
+				if Manifest.put_error(s, 0, {"hero": {}}, q) == "":
+					return q
+	return Vector2i(-1, -1)

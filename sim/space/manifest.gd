@@ -34,7 +34,7 @@ const Landing = preload("res://sim/space/landing.gd")
 const MAX_PEOPLE := 8
 const MAX_SOLDIERS := B.SQUAD_SIZE
 const MAX_GOODS := 400
-const NEAR := Defs.COLONY_RADIUS       # tiles from the crate a later landing may be: a big town has no clear ground closer in
+const NEAR := Defs.COLONY_RADIUS       # tiles from the crate a later landing may be: as far as the town reaches
 
 const E_PLAYER := "There is nobody to send."
 const E_NOTHING := "Nothing was picked."
@@ -368,7 +368,9 @@ static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1)) 
 		return ""
 	if not (load_.has("people") or load_.has("squads") or load_.has("goods")):
 		return ""
-	if c.population() + people.size() + soldiers_in(load_) > Defs.POP_MAX:
+	# A town that filled up while they were gone still takes one ship's people (200 -> at most 220): else a crew, and the
+	# hero with it, would hang over its own home for good. Over the cap it refuses, so ships can't grow a town past that.
+	if (not people.is_empty() or load_.has("squads")) and c.population() > Defs.POP_MAX:
 		return E_POP
 	if maxi(absi(Defs.wrap_dx(spot.x, c.home.x)), absi(spot.y - c.home.y)) > NEAR:
 		return E_FAR % NEAR
