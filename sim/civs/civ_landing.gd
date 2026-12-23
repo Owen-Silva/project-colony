@@ -430,7 +430,7 @@ func _step_in(sim, r: Dictionary, q: Dictionary, over: bool, t: int) -> void:
 	var war = sim.civ_war
 	var army = sim.army
 	var cid := int(r.cid)
-	var shut: bool = war._colony(sim, int(r.pid)) == null or sim.raids.colony_shielded(int(r.pid), t)
+	var shut: bool = not war._open(sim, int(r.pid))     # (at once when he leaves, as on the march)
 	if over:
 		_turn(sim, r, q, t, "The landing craft of %s have turned round: the quarrel is over.")
 		return

@@ -199,6 +199,41 @@ func test_shield_while_they_are_at_the_hero(t) -> void:
 	TF._steps(s, 10)
 	t.check(s.players[1].present and h.hp >= hp and h.down == 0, "not a blow more (%d of %d)" % [h.hp, hp])
 
+## Raiders who are on the map already turn round when he leaves, long before a shield is up, and take nothing.
+func test_away_with_raiders_at_the_stores(t) -> void:
+	var w := TW._here(t)
+	var s = w[0]
+	if s == null or TW._state(s, w[1]) != TW.St.HERE:
+		return
+	var r: Dictionary = s.civ_war.rows[w[1]]
+	s.colony.stock[0] = maxi(int(s.colony.stock[0]), 60)
+	var u: int = s.civ_war._units(s, r)[0]
+	r.aim = s.civ_war.Aim.RAID
+	r.tx = s.army.x[u] / AD.SUB        # they are there
+	r.ty = s.army.y[u] / AD.SUB
+	WB._apply_now(s, [WB._by(Commands.player_offline(0, 0), -1)])
+	t.check(not s.raids.colony_shielded(0, s.tick), "no shield yet: he has only just left")
+	TF._steps(s, 31)
+	t.check(TW._state(s, w[1]) == TW.St.LEAVE, "they go (state %d)" % TW._state(s, w[1]))
+	t.check(r.loot.is_empty() and TW._news(s, "are leaving with nothing") == 1, "with nothing (%s)" % [r.loot])
+
+## The same for the ones still on the water.
+func test_away_with_a_fleet_coming_in(t) -> void:
+	var w := TSea._island(t)
+	var s = w[0]
+	if s == null:
+		return
+	TW._anger(s, w[1])
+	t.check(TW._go(t, s, s.tick + 16 * DAY, w[1], TW.St.HERE), "a fleet comes in (state %d)" % TW._state(s, w[1]))
+	if TSea._ph(s, w[1]) != Landing.Ph.IN:
+		t.check(false, "still on the water (phase %d)" % TSea._ph(s, w[1]))
+		return
+	WB._apply_now(s, [WB._by(Commands.player_offline(0, 0), -1)])
+	t.check(not s.raids.colony_shielded(0, s.tick), "no shield yet: he has only just left")
+	TF._steps(s, 31)
+	t.check(TW._state(s, w[1]) == TW.St.LEAVE and TSea._ph(s, w[1]) == Landing.Ph.OUT, "it turns round (state %d, phase %d)" % [TW._state(s, w[1]), TSea._ph(s, w[1])])
+	t.check(TW._news(s, "have turned round.") == 1, "and says so")
+
 ## A loaded copy that has the same shields and the same army tables. (The bandits stay switched off in it, as in the
 ## test world: a load works out their next day by itself.)
 static func _load(t, s, what: String):
