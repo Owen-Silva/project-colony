@@ -167,10 +167,27 @@ static func _demand_parts(colony, kind: String, b: Dictionary) -> Array:
 				return [["short_output", DEMAND_HIGH]]
 	if b.is_empty():
 		return []
+	if cit != null and not pre:
+		var bz := _company_busy(econ, b)
+		if bz >= 0:
+			return [["busy", DEMAND_MID]] if bz == 1 else [["idle", 0]]
 	var wcap := int(Levels.row(b).get("cap", 0))
 	if wcap > 0 and int(b.get("workers", 0)) * 100 >= wcap * BUSY_PCT:
 		return [["busy", DEMAND_MID]]
 	return [["idle", 0]]
+
+## Lane firm-grow: is the company working in b fully staffed (1), short of people (0), or is there no such company (-1)?
+## Its own workers against its own posts. The people shown on the map are a few of them, rounded: a works with both its
+## posts filled shows one person of two, so a full company read as idle and never grew past level 1.
+static func _company_busy(econ, b: Dictionary) -> int:
+	var fm = econ.get("firms") if econ is Object else null
+	if fm == null or not econ.has_method("firm_of_building"):
+		return -1
+	var fid: int = int(b.eo) - DE.ACC_FIRM if b.has("eo") else int(econ.firm_of_building(int(b.get("id", -1))))
+	if fid < 0 or fid >= int(fm.n) or int(fm.serial_of(fid)) < 0:
+		return -1
+	var posts: int = fm.jobs_at(int(fm.kind[fid]), int(fm.level[fid]))
+	return 1 if posts > 0 and fm._staff(fid) * 100 >= posts * BUSY_PCT else 0
 
 ## LEVER parts (doc 4.2): Owen's levers.
 static func _lever_parts(colony, kind: String) -> Array:
