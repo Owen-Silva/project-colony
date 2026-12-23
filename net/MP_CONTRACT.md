@@ -1019,13 +1019,19 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
   to a hero's body work only on the planet he stands on.
 - **A town whose owner is elsewhere in the game** (`Sim.online`: present here, or away and online) is played like any other:
   civs march on it with the usual warning, bandits raid it, its herds and night animals come. Offline it is sheltered.
+  A town founded for a player who is out of the game starts sheltered (`Relations.shelter`) until he is back. Its protection
+  counts from the tick it was founded, on that planet's clock: `founded` in the player's row, saved only for such a town.
+- **Hard:** a player is defeated only when no town of his is left on any planet (`Sim.kept`, filled before every step). Knocked out
+  where his town is dead, he gets up after the usual wait in his town on another planet, home first (`Universe._bring_back`).
+- **The way home:** a ship that lands away from home keeps the fuel for one flight (`fuel` in its row), in the open and on a pad.
+  A pad that is lost takes the rocket on it and that fuel with it.
 - **Where a player is:** `uni.where(pid)` = a planet id, or minus a ship's id. A leave keeps it; a join puts him back there.
   `player_online` for another planet carries `hero: false`.
 - **Sleep** (`sim/space/rest.gd`): decided at the end of a tick from hashed state only. A sleeping planet is a text, its hash
   and its books. An order to one waits (`naps[id].held`, at most 64) and wakes it 30 ticks later. Reading ahead runs on a
   worker; no step looks at how far it is, the turn that needs the planet waits for it.
 - **A war keeps a planet awake** while a player with a town in it is online: a civ's warning, a war he declared, a war that is on,
-  a war between players, his soldiers on the march. Only inside the caps (1 away town each, 4 planets in all): when somebody
+  a war between players (`Relations.at_odds`: a shield of the moment does not count), his soldiers on the march. Only inside the caps (1 away town each, 4 planets in all): when somebody
   needs the room it sleeps, its own clock stands still and the war waits as it was. `naps[id].war` = the players at war there;
   the planet wakes for them once there is room and one of them is online.
 - **Host gate:** letters, deals and diplo are checked against the planet they are for. The host has no map of a sleeping
@@ -1036,5 +1042,6 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
   hashed by content (`w:space`).
 - **Hash:** `uni.space_hash()` and every planet's; a mismatch names the planet and the part (`b<id>/<part>` for a planet away, `w:space`).
 - **Save:** `sim.space`, only once a rocket was loaded or a planet away exists; then save version 10, which older games refuse. A world
-  without it saves and hashes exactly as before.
-- **Proof:** `tests/test_space_wire.gd`, `test_space_flights.gd`, `test_space_rest.gd`, `test_space_net.gd`, `test_space_town.gd`.
+  without it saves and hashes exactly as before. A player without a name whose hero is not on a planet has `absent` in that planet's save.
+- **Proof:** `tests/test_space_wire.gd`, `test_space_flights.gd`, `test_space_rest.gd`, `test_space_net.gd`, `test_space_town.gd`,
+  `test_space_apart.gd`; `tools/space_findings.py` puts each old mistake back and wants its test to fail.
