@@ -94,7 +94,7 @@ var _tips: Array = []                    # per slot tooltip, as set
 var recent: Array = []                   # building ids shown in the strip
 var hand := ""                           # the building in hand ("" = empty hand)
 var _name_t := 0.0
-var _recent_tech := -1                   # researched count the recent dimming was computed for
+var _recent_tech := -1                   # Inventory._tech_key the recent dimming was computed for
 var _recent_dimmed: Array = []           # the strip it was computed for
 
 static var _lock_tex: Texture2D
@@ -363,7 +363,7 @@ func refresh_locks(sim = null) -> void:
 		_tips[i] = t
 		slots[i].tooltip_text = t
 	if sim != null:
-		var tn := Inventory._tech_count(sim)
+		var tn := Inventory._tech_key(sim)
 		if tn != _recent_tech or recent != _recent_dimmed:   # research or the strip changed: re-dim
 			_recent_tech = tn
 			_recent_dimmed = recent.duplicate()

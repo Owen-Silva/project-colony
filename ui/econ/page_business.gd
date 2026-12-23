@@ -15,6 +15,7 @@ const COLS := [
 	["workers", "Staff", 46], ["wage", "Wage", 50], ["profit", "Profit", 56], ["cash", "Cash", 50],
 	["debt", "Debt", 48], ["owner", "Owner", 56]]
 const COL_SEP := 2
+const OWNER_GAP := 6       # art px between the Owner column's left edge and its text (part of the column's width)
 const ROW_W := 600         # sum of COLS + 9 separators
 const ROW_H := 10
 const ROWS_SHOWN := 8
@@ -396,7 +397,12 @@ func _row(f: Dictionary, i: int) -> void:
 		_whole(_col(f, "cash", i)), _whole(debt) if debt != 0 else "-", _owner_short(f, i)]
 	for c in COLS.size():
 		var right: bool = c >= 3 and c <= 8
-		var l := EUI.cell(h, String(vals[c]), int(COLS[c][2]), right)
+		var w := int(COLS[c][2])
+		if String(COLS[c][0]) == "owner":   # Debt ends right before it: a gap inside the column, so "899" and "Private" read apart
+			var gap := EUI.cell(h, "", OWNER_GAP - COL_SEP)
+			gap.name = "OwnerGap"
+			w -= OWNER_GAP
+		var l := EUI.cell(h, String(vals[c]), w, right)
 		match String(COLS[c][0]):
 			"status":
 				l.add_theme_color_override(&"font_color", _status_col(st))
