@@ -982,7 +982,8 @@ func _settle(e, fid: int, acct: int) -> void:
 	if b > 0:
 		_pay_out(e, fid, acct, b, DE.Tag.LIQUIDATION, DE.Cause.BANKRUPTCY)
 
-func _bankrupt(e, fid: int, cause: int) -> void:
+## `gone` (rel-fix): its building no longer stands, so nothing is left empty: the lot is free at once.
+func _bankrupt(e, fid: int, cause: int, gone := false) -> void:
 	var si: int = kind[fid]
 	var acct := DE.ACC_FIRM + fid
 	var jobs := 0
@@ -1018,7 +1019,7 @@ func _bankrupt(e, fid: int, cause: int) -> void:
 	_settle(e, fid, acct)
 	var c0: int = cell[fid]
 	occ.erase(fid)
-	if built:
+	if built and not gone:
 		# v0.2.4 LV-C: the building stands empty on the map (abandoned) until entry re-lets it or it decays.
 		var ho = e.host()
 		if c0 >= 0 and ho != null and ho.has_method("econ_abandon"):
@@ -1030,6 +1031,34 @@ func _bankrupt(e, fid: int, cause: int) -> void:
 	else:
 		e.zoning.release(c0)
 	cell[fid] = -1
+
+## rel-fix: the lots whose building the economy counts on, as a building of account `eo` stands there: a live company's own
+## lot, or the lot of an empty one (`ab`).
+func lots_of(eo: int, ab: bool) -> PackedInt64Array:
+	var out := PackedInt64Array()
+	if ab:
+		for a in vacant:
+			if int(a[1]) >= 0:
+				out.append(int(a[1]))
+		return out
+	var fid := eo - DE.ACC_FIRM
+	if fid >= 0 and fid < n and status[fid] != DE.FS_FREE and cell[fid] >= 0:
+		out.append(cell[fid])
+	return out
+
+## rel-fix: the building on lot c burned down or was destroyed. Its company closes as any bankrupt one does (staff let
+## go, loans settled, the rest to the owners); an empty one comes off the list. Either way the lot is free again.
+func building_gone(e, c: int, cause: int) -> void:
+	if c < 0:
+		return
+	for i in range(vacant.size() - 1, -1, -1):
+		if int(vacant[i][1]) == c:
+			vacant.remove_at(i)
+			e.zoning.release(c)
+	for fid in n:
+		if cell[fid] == c and status[fid] != DE.FS_FREE and status[fid] != DE.FS_LIQUIDATING:
+			_bankrupt(e, fid, cause, true)
+			return
 
 ## v0.2.4 LV-C: an empty asset is pulled down (no refund: its value was written off at the bankruptcy); the lot is free.
 func _demolish(e, a: Array, cause: int) -> void:

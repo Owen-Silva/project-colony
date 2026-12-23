@@ -326,7 +326,7 @@ static func level_unlocked(colony, kind: String, level: int) -> String:
 		if not tech.unlocked(g):
 			var st: int = tech.node_stage(g)
 			if not tech.stage_open(st):
-				return "needs stage %d" % st
+				return tech.stage_need(st)
 			return "research %s first" % tech.name_of(g)
 	return ""
 
@@ -934,6 +934,7 @@ static func _grow(c, b: Dictionary, at: Vector2i, s: Vector2i) -> void:
 	for k in fresh:
 		var p := Defs.key_tile(k)
 		c.unroad(p.x, p.y)   # Industry._unroad through the colony (LV-B2: Industry preloads Levels)
+	c._bld_epoch += 1   # rel-fix: the power graph is kept by this; a joiner builds it from the grown lot
 	c._cap_memo = -1
 	c._ss_memo = -1
 	c._note_change(b, true, false, crate0)
@@ -957,6 +958,7 @@ static func _shrink(c, b: Dictionary) -> void:
 	b.y = int(f[1])
 	b.w = int(f[2])
 	b.h = int(f[3])
+	c._bld_epoch += 1   # rel-fix: the power graph is kept by this; a joiner builds it from the old lot
 	c._cap_memo = -1
 	c._ss_memo = -1
 	c._note_change(big, false, false, crate0)

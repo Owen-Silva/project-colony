@@ -76,9 +76,9 @@ func test_lvplace_command_places_level(t) -> void:
 	var n1: int = c.buildings.size()
 	_place(s, "woodcutter", h.x + 16, h.y + 4, 5)
 	t.check(c.buildings.size() == n1, "woodcutter L5 (max 4): nothing placed")
-	# L4 needs stage 4 (charter / sandbox)
+	# L4 needs stage 4: the town charter (or a sandbox)
 	why = s.placement_error("stone_house", h.x + 16, h.y + 4, 4)
-	t.check(why.contains("stage") or why.contains("first"), "L4 waits for its stage: '%s'" % why)
+	t.check(why.contains("charter"), "L4 waits for the town charter: '%s'" % why)
 
 func test_lvplace_overlap_uses_level_size(t) -> void:
 	var r: Array = LS._arena(7474)

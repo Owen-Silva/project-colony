@@ -1895,10 +1895,21 @@ func debug_complete(id: int) -> void:
 	b.delivered = Defs.cost_of(b).duplicate()
 	complete(b)
 
+## rel-fix: a building of the economy leaves the map (fire, a siege, the player clearing an empty one). Its company hears
+## of it at the start of the next hour of the economy; the word waits in the saved shocks. The economy's own pulling down
+## (econ_demolish) finds no lot here: it let go of it first.
+func _econ_gone(b: Dictionary) -> void:
+	for cell in econ.firms.lots_of(int(b.eo), b.has("ab")):
+		if is_same(econ_building_at(cell), b):
+			econ.push_shock(Econ.DE.SHOCK_GONE, cell, 0, 0,
+				Econ.DE.Cause.FIRE if int(b.get("fire", 0)) > 0 else Econ.DE.Cause.RAID)
+
 func _remove_building(b: Dictionary) -> void:
 	var crate0 = buildings[0] if not buildings.is_empty() else null
 	if b.has("ax"):
 		Bridges.on_remove(self, b)     # v0.2.2: the deck goes back to water; anyone on it steps off
+	if b.has("eo") and econ != null:
+		_econ_gone(b)              # rel-fix: before its lot is cleared
 	for t in footprint(b):
 		world.blocked.erase(t)
 	for a in agents:
@@ -2853,8 +2864,8 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 	if cit_host != null:
 		avail = mini(avail, cit_host.avail_for(b, r))   # citizens: recipe input from the owner's share
 	var n := mini(Levels.trip(b), mini(space, avail))
-	if n <= 0 or (space < 2 and b.inp[r] > 0):
-		return false
+	if n <= 0 or (space < 2 and b.inp[r] > 0 and int(b.inp[r]) + int(b.inp_inc[r]) >= Automation.batch_need(b)):
+		return false                       # rel-fix: the last one a batch is short of is never too small a carry
 	stock_reserved[r] += n
 	b.inp_inc[r] += n
 	a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": r, "n": n}
@@ -4638,6 +4649,8 @@ func econ_upgrade_begin(cell: int, owner_acct: int, to: int) -> void:
 	var b = econ_building_at(cell)
 	if b == null or not Levels.valid_level(String(b.kind), to) or to <= Levels.lv(b):
 		return
+	if int(b.get("own", 0)) == 0 and not b.has("eo"):
+		return                 # rel-fix: a public building on a cell a company still counts as its own
 	b.eup = to
 	if owner_acct > 0 and int(b.get("own", 0)) == 0:
 		b.eo = owner_acct      # (a citizens family's building, grown by its charter firm, stays the family's: no "eo")
@@ -4682,7 +4695,7 @@ func company_level_up(b: Dictionary, to: int) -> void:
 ## The firm on `cell` closed or its homes stood empty: the building goes dark (no workers), the lot stays claimed.
 func econ_abandon(cell: int, _cause: int) -> void:
 	var b = econ_building_at(cell)
-	if b == null:
+	if b == null or not b.has("eo"):   # rel-fix: only the economy's own (as econ_demolish), never a public one
 		return
 	b.ab = tick / Defs.DAY_TICKS
 	b.abandoned = true
