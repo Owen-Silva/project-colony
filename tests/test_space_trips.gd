@@ -135,13 +135,45 @@ func _order(op: String, cmd: Dictionary, pid: int, body: int) -> bool:
 	if (ms[0].naps[body].held as Array).is_empty():
 		return false
 	_wake(body)
-	# The planet handed the order over: it is on the list now and leaves it with its turn, refused or not. So the world
-	# before it is compared as if the list were empty, or every refusal would look like a change.
-	if ms[0]._orders.size() != 1:
-		_wrong("%d orders wait after the planet woke for one" % ms[0]._orders.size())
+	if ms[0].asleep(body):
+		return false
+	# The planet handed the order over: a ship's order is on the game's list now, a town's on the planet's own. It leaves
+	# that list with its turn, refused or not. So the world before it is compared as if both were empty, or every refusal
+	# would look like a change.
+	var s = ms[0].bodies[body]
+	var waits := [ms[0]._orders.size(), s.pending_count()]
+	if waits != ([1, 0] if String(cmd.type) in ms[0].SHIP_ORDERS else [0, 1]):
+		_wrong("%s: after the planet woke for one order %d wait for ships and %d for its towns" % ([op] + waits))
 	_known().hash["orders that wait"] = hash(Rest.texts([]))
+	_known().hash["planet %d" % body] = _idle_hash(s)
 	_ask_first(op, cmd, pid, body)
-	return _act(op, func(m): m.apply_due())
+	var had := _auto(ms[0], pid, body)
+	var done := _act(op, func(m): m.apply_due())
+	if String(cmd.type) == "auto_assign":
+		_obeyed(cmd, pid, body, had)
+	return done
+
+## The planet's hash as if no order waited there.
+static func _idle_hash(s) -> int:
+	var q: Array = s._queue
+	s._queue = []
+	var h: int = s.state_hash()
+	s._queue = q
+	return h
+
+static func _auto(u, pid: int, body: int) -> bool:
+	var p = u.bodies[body].player(pid)
+	return p != null and p.colony != null and p.colony.auto_assign
+
+## A town order that waited has had its turn: the town has the setting it asked for, on every machine, and nothing waits.
+func _obeyed(cmd: Dictionary, pid: int, body: int, had: bool) -> void:
+	var may: bool = not cmd.on or ms[0].bodies[body].player(pid).colony.tech.rule_unlocked("logistics")
+	var want: bool = cmd.on if may else had
+	for m in ms:
+		if _auto(m, pid, body) != want or m.bodies[body].pending_count() != 0:
+			_wrong("the town order of player %d (%s) was lost: it is %s, %d still wait" % [pid, cmd.on, _auto(m, pid, body), m.bodies[body].pending_count()])
+	if want != had:
+		_did("town obeyed")
 
 ## Why a launch will be refused, counted. The question is put to one machine only: if it wrote anything, _same would tell.
 func _ask_first(op: String, cmd: Dictionary, pid: int, body: int) -> void:

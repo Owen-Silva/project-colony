@@ -43,6 +43,9 @@ OLD = [
     ("r10", "the worker makes another planet than the landing turn does", U, "var from := int(b.seed)", "var from := int(b.seed) + 1", H, "test_ahead_the_same_with_and_without_the_worker"),
     ("r11", "a planet does not hear that a player left the game", U, "now.append(where(pid) * 2 + int(online(pid)))", "now.append(where(pid) * 2)", A, "test_apart_a_town_founded_for_a_player_who_left"),
     ("t1", "the trips test calls every refused order that waited a change", "tests/test_space_trips.gd", '_known().hash["orders that wait"] = hash(Rest.texts([]))', "pass", "test_space_tripcheck", "test_tripcheck_a_refused_order_that_waited"),
+    ("t2", "the trips test looks for a town's order on the ships' list", "tests/test_space_trips.gd", "([1, 0] if String(cmd.type) in ms[0].SHIP_ORDERS else [0, 1])", "[1, 0]", "test_space_tripcheck", "test_tripcheck_a_town_order_that_waited"),
+    ("t3", "a town's order is lost when its planet wakes", R, "if _road_ok(u, got.sim, cmd):", "if _road_ok(u, got.sim, cmd) and String(cmd.type) in u.SHIP_ORDERS:", "test_space_tripcheck", "test_tripcheck_a_town_order_wakes_and_is_done"),
+    ("t4", "the trips test calls every town order a change", "tests/test_space_trips.gd", '_known().hash["planet %d" % body] = _idle_hash(s)', "pass", "test_space_tripcheck", "test_tripcheck_a_town_order_that_waited"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
