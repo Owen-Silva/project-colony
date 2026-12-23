@@ -101,8 +101,10 @@ static func war_text(sim, me: int, cid: int) -> String:
 	var nm := name_of(sim, cid)
 	var ask := demand_of(sim, cid, me)
 	if not ask.is_empty():
-		return "%s is arming %d soldiers against you. They leave in %s. Sign the demand below before then and they stay home." % [nm,
-			int(sim.civ_war.host_info(cid).soldiers), Contract.game_span(maxi(1, int(ask.at) - int(sim.tick)))]
+		var host: Dictionary = sim.civ_war.host_info(cid)
+		var want: String = sim.civ_war.siege.want(int(host.aim))
+		return "%s is arming %d soldiers against you. %sThey leave in %s. Sign the demand below before then and they stay home." % [nm,
+			int(host.soldiers), want + " " if want != "" else "", Contract.game_span(maxi(1, int(ask.at) - int(sim.tick)))]
 	if bool(s.war):
 		return "%s is at war with you. It ends when you both sign peace, or once their anger has cooled." % nm
 	if int(s.war_in) > 0:

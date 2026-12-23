@@ -1742,6 +1742,15 @@ static func outpost_lines(c, b: Dictionary) -> Array:
 	lines.append("Porters: %d / %d carry it home" % [int(b.get("workers", 0)), int(Defs.bdef(String(b.kind)).get("cap", 0))])
 	return lines
 
+## war-l5: an outpost civ soldiers took: whose it is and how to get it back.
+static func held_lines(sim, c, b: Dictionary) -> Array:
+	var lines: Array = ["Held by %s. Its store is lost." % sim.civs.civ_name(int(b.held) - 1),
+		"Keep your soldiers here for 60 seconds to win it back."]
+	var s: int = sim.civ_war.siege.back_seconds(int(c.pid), int(b.id))
+	if s > 0:
+		lines.append("Winning it back: %d of 60 seconds" % s)
+	return lines
+
 static func building_lines(sim, b: Dictionary) -> Array:
 	var c = Contract.colony(sim)
 	var d: Dictionary = Defs.bdef(b.kind)
@@ -1761,7 +1770,7 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			lines.append(cs0)
 		return lines
 	if String(b.kind) == Outposts.KIND:   # v0.2.3 outposts: what waits here for the porters / ports to carry home
-		lines.append_array(outpost_lines(c, b))
+		lines.append_array(held_lines(sim, c, b) if b.has("held") else outpost_lines(c, b))
 	var cs := crew_sail_line(c, b)        # v0.2.3 crew boats: an island claim's workers / porters sail
 	if cs != "":
 		lines.append(cs)

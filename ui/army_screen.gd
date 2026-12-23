@@ -1215,7 +1215,7 @@ static func host_when(info: Dictionary, t: int) -> String:
 			return "Armed and ready to march"
 		CivWar.St.MARCH: return "On the march, arrives in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
 		CivWar.St.HERE: return "Attacking now"
-		CivWar.St.LEAVE: return "Leaving your colony"
+		CivWar.St.LEAVE: return "Leaving your outpost" if int(info.aim) == CivWar.Aim.OUTPOST else "Leaving your colony"
 	return "On the way home, back in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
 
 static func host_want(info: Dictionary) -> String:
@@ -1227,6 +1227,9 @@ static func host_want(info: Dictionary) -> String:
 			if int(info.loot[r]) > 0:
 				got.append("%d %s" % [int(info.loot[r]), Defs.RES_NAMES[i] if i >= 0 and i < Defs.RES_NAMES.size() else str(r)])
 		return "They carry off %s." % ", ".join(got) if not got.is_empty() else "They carry nothing off."
+	var want := CivWar.CivSiege.want(int(info.aim))
+	if want != "":
+		return want + " Make peace with them and they turn back."
 	if int(info.aim) == CivWar.Aim.DEMAND:
 		return "They want a deal. Make peace with them and nobody marches."
 	return "They want what is in your stores. Make peace with them and they turn back."

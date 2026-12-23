@@ -1768,7 +1768,7 @@ func set_workers(id: int, n: int) -> void:
 	var b = building(id)
 	if b == null or not b.done or (cit_host != null and int(b.get("own", 0)) != 0) or b.has("eo"):
 		return                   # citizens: a family's building is staffed by the family; LV-C: a firm's by the economy
-	var want := clampi(n, 0, int(Levels.row(b).cap))   # LV-B2: a level's workers
+	var want := 0 if b.has("held") else clampi(n, 0, int(Levels.row(b).cap))   # war-l5: nobody works at an outpost a civ holds; LV-B2: a level's workers
 	while b.workers < want:
 		var pick = null
 		for a in agents:
