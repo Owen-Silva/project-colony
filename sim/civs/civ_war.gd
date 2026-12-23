@@ -622,9 +622,11 @@ func _arrive(sim, r: Dictionary, t: int) -> void:
 		return
 	_tell(sim, r, "Soldiers of %s are at your colony (%d of them)." % [_name(sim, r), here])
 
+## (The number of a squad that died out can be a town's garrison by now: that one is not the host's.)
 func _orders(sim, r: Dictionary, op: int, x: int, y: int) -> void:
+	var garr: Dictionary = sim.town_fight.squads_of(int(r.cid))
 	for sq in r.squads:
-		if sim.army.squads.is_live(sq) and sim.army.squads.faction[sq] == AD.Faction.CIV_FIRST + int(r.cid):
+		if not garr.has(int(sq)) and sim.army.squads.is_live(sq) and sim.army.squads.faction[sq] == AD.Faction.CIV_FIRST + int(r.cid):
 			sim.army.set_order(sq, op, x, y)
 
 ## The host's soldiers, ids ascending (a civ has one host, so its faction is the host, less the garrisons of its

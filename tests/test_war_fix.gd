@@ -265,3 +265,25 @@ func test_the_last_craft_is_still_coming(t) -> void:
 			fetched = true
 	t.check(fetched, "they waited for it")
 	t.check(a.is_live(last) and a.held_places(last) > brought, "and it takes more home than it brought (%d)" % (a.held_places(last) if a.is_live(last) else 0))
+
+# --- 6. A town's guards do not obey the host in the field -----------------------------------------------
+
+func test_a_guard_with_an_old_number_stays(t) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	TF._troops(s, 24, w[3], w[4])
+	TF._steps(s, 30)
+	t.check(s.town_fight.fighting(sid) and not s.town_fight.rows[sid].squads.is_empty(), "a garrison")
+	if s.town_fight.rows[sid].squads.is_empty():
+		return
+	var g: int = s.town_fight.rows[sid].squads[0]
+	var h := _host(s, cid, w[3] + 60, w[4])
+	var S = s.army.squads
+	var was := [S.op[g], S.ox[g], S.oy[g]]
+	s.civ_war._orders(s, {"cid": cid, "squads": [g, h]}, AD.Op.RETREAT, posmod(w[3] + 90, Defs.WORLD_W), w[4])
+	t.check([S.op[g], S.ox[g], S.oy[g]] == was, "the guards keep their own orders (%s, was %s)" % [[S.op[g], S.ox[g], S.oy[g]], was])
+	t.check(S.op[h] == AD.Op.RETREAT, "the host goes home")
