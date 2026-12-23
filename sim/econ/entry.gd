@@ -32,6 +32,7 @@ const PIPELINE_SEEN_BP := 7500
 const STEAL_BP := 15000              # no gap: enter only when price > unit cost x 1.5 (take a share)
 const P_EXP_CAP_BP := 15000          # expected price at most unit cost x 1.5
 const SHORT_SEEN_BP := 2500          # a market this short (25 % of demand unmet) is expected to rise to that cap
+const SHORT_UPGRADES := true         # build-mats-2: a full raw material maker sees that shortage too when it judges an upgrade
 const SPREAD_BP := 300
 const RISK_PREMIUM_BP := 500
 const RISK_LOW_BP := 300             # rental housing: a steady tenant market, 3 % less risk premium
@@ -537,7 +538,7 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 		vc += m.prices[fm.s_in_g[si * DE.MAX_INPUTS + k]] * fm.s_in_mu[si * DE.MAX_INPUTS + k] / 1000
 	# A market short of supply bids its price up (model 4.1: up to the price guard over the unit cost anchor): the
 	# founder expects the capped price, not the price of a market that has not caught up with its shortage yet.
-	var short_seen: bool = gp > 0 and m.short_bp[g] >= SHORT_SEEN_BP
+	var short_seen: bool = _short_seen(m, gp, g)
 	if price <= vc and not short_seen:
 		return PackedInt64Array()
 	var steal := gp <= 0
@@ -559,17 +560,9 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 		if capex == 0:
 			capex = maxi(1, e.construction.cost_estimate(String(DE.SECTORS[si].kind), lvl))
 			_capx[si * 4 + lvl] = capex
-		# Expected price: at most the full unit cost x 1.5, the capital charge included (depreciation + the hurdle on
-		# the capex per unit): a capital-heavy sector (housing: one caretaker, a building's worth of capex) is priced
-		# by its capital, not by a markup on its wages.
-		var cap_u_d: int = cap_u * DE.YEAR_DAYS
 		var dq: int = fm.dep_q_bp(si)
 		var hs: int = hurdle - (RISK_LOW_BP if String(DE.SECTORS[si].kind) in RISK_LOW_KINDS else 0)
-		var full: int = vc + capex * (4 * dq + maxi(0, hs)) / DE.BP / maxi(1, cap_u_d)
-		var p_exp: int = full * P_EXP_CAP_BP / DE.BP
-		if short_seen:
-			p_exp = mini(p_exp, F.mulbp(m.ref_cost[g], DE.GUARD_HI_BP))
-		var margin: int = (p_exp if short_seen else mini(price, p_exp)) - vc
+		var margin: int = _price_seen(m, g, price, vc, capex, cap_u, dq, hs, short_seen) - vc
 		if margin <= 0:
 			continue
 		var total: int = capex + fm.jobs_at(si, lvl) * wmix * PAYROLL_DAYS
@@ -581,6 +574,29 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 		var cz: int = DE.Cause.SHORTAGE if unmet_driven and not steal else DE.Cause.DEMAND_UP
 		return PackedInt64Array([r - hs, lvl, capex, total, loan, cz, r])
 	return PackedInt64Array()
+
+## A market short of supply: gp of good g is missing and a quarter of the demand goes unmet.
+func _short_seen(m, gp: int, g: int) -> bool:
+	return gp > 0 and m.short_bp[g] >= SHORT_SEEN_BP
+
+## The price of good g somebody expects who pays capex for cap_u units a day more, at unit cost vc. At most the full unit
+## cost x 1.5, the capital charge included (depreciation + the hurdle on the capex per unit): a capital-heavy sector
+## (housing: one caretaker, a building's worth of capex) is priced by its capital, not by a markup on its wages. In a short
+## market (_short_seen) that price itself, up to the price guard; else no more than today's.
+func _price_seen(m, g: int, price: int, vc: int, capex: int, cap_u: int, dq: int, hs: int, short_seen: bool) -> int:
+	var full: int = vc + capex * (4 * dq + maxi(0, hs)) / DE.BP / maxi(1, cap_u * DE.YEAR_DAYS)
+	var p_exp: int = full * P_EXP_CAP_BP / DE.BP
+	if short_seen:
+		return mini(p_exp, F.mulbp(m.ref_cost[g], DE.GUARD_HI_BP))
+	return mini(price, p_exp)
+
+## The price a company of sector si expects for the `extra` units a day of its next level: today's, at most its unit cost
+## x 1.5. build-mats-2: a full raw material maker (no inputs, goods that can be stored) in a short market sees what a
+## founder would (_price_seen).
+func _price_up(fm, m, si: int, g: int, price: int, vc: int, capex: int, extra: int, gp: int) -> int:
+	if SHORT_UPGRADES and fm.s_nin[si] == 0 and not DE.GOOD_SERVICE[g] and _short_seen(m, gp, g):
+		return _price_seen(m, g, price, vc, capex, extra, fm.dep_q_bp(si), hurdle, true)
+	return mini(price, vc * P_EXP_CAP_BP / DE.BP)
 
 func _wage_mix(e, si: int) -> int:
 	var w := 0
@@ -790,7 +806,7 @@ func _exp_scan(e) -> void:
 		if capex == 0:
 			capex = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
 			xcost[xk] = capex
-		var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)
+		var p_exp: int = _price_up(fm, m, si, g, price, vc, capex, extra, 0 if forced else left[si])
 		var profit_d: int = units * (p_exp - vc) - capex * fm.dep_q_bp(si) / DE.BP / DE.QUARTER_DAYS
 		var r: int = profit_d * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - tax_bp) / DE.BP
 		var score: int = r - hurdle
@@ -858,7 +874,7 @@ func why_not(e, fid: int, col = null) -> String:
 	if not forced and _st > 1 and si < _left.size() and si < _prod_n.size():
 		var extra: int = fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
 		var units: int = mini(extra, _left[si]) if _left[si] > 0 else (mini(extra, m.sales_ema[g] / (_prod_n[si] + 2)) if margin_bp > EXP_MARGIN_BP else 0)
-		var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)
+		var p_exp: int = _price_up(fm, m, si, g, price, vc, capex, extra, _left[si])
 		var profit_d: int = units * (p_exp - vc) - capex * fm.dep_q_bp(si) / DE.BP / DE.QUARTER_DAYS
 		if profit_d * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - _tax) / DE.BP <= hurdle:
 			return "low_return"
