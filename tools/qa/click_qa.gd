@@ -207,8 +207,7 @@ func _clock() -> void:
 	await qa.point(Vector2(700, 300))
 	_storm(true)
 	await qa.wait(1.2)
-	var y1: float = _dock().position.y
-	print("CLICKQA clock card %s -> %s, dock y %s -> %s" % [z0, main.build_mode._clock_rect().size, y0, y1])
+	print("CLICKQA clock card %s -> %s, dock y %s -> %s" % [z0, main.build_mode._clock_rect().size, y0, _dock().position.y])
 	if main.build_mode._clock_rect().size == z0:
 		_count("clock_setup", false, "the storm line did not change the card")
 	var cats := _chips()
@@ -251,8 +250,11 @@ func _clock() -> void:
 	await qa.point(qa.center_of(_dock()._cat_chips[cats[0]]))
 	_storm(s.storm_next > s.tick + Defs.STORM_WARN)      # the other way than it is now
 	await qa.wait(9.0)
-	var y2: float = y1 if main.build_mode._clock_rect().size != z0 else y0
-	_count("clock_limit", absf(_dock().position.y - y2) <= 1.0, "9 s after the line changed: dock y %s, not %s" % [_dock().position.y, y2])
+	var y2: float = _dock().position.y
+	main.build_mode._layout()
+	_count("clock_limit", absf(_dock().position.y - y2) <= 1.0, "9 s after the line changed: dock y %s, laid out anew %s" % [y2, _dock().position.y])
+	print("CLICKQA clock_limit dock y %s, laid out anew %s, card %s, resource box %s" % [y2, _dock().position.y,
+		main.build_mode._clock_rect(), main.build_mode._bar_rect()])
 	# and the dock follows the card again once the pointer is away
 	await qa.point(Vector2(700, 300))
 	_storm(false)
