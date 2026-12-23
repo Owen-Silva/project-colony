@@ -434,6 +434,11 @@ static func recipes_preloaded() -> bool:
 			return false
 	return true
 
+## True when begin() loads no script on the main thread any more. Starts the loading when nobody did yet.
+static func recipes_ready() -> bool:
+	preload_recipes()
+	return _recipes != null or recipes_preloaded()
+
 ## The recipe that draws biome b, or null (no recipe yet: row 0's look).
 static func recipe_for(b: int):
 	for r in recipes():

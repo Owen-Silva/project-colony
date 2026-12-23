@@ -180,6 +180,7 @@ func _watch(r: Dictionary) -> void:
 		_paint_ahead(int(r.to))
 	if _watched == 0:
 		_watched = 1
+		Bake.preload_recipes()            # _paint_ahead needs them in a few seconds
 		_pad_away()
 		if int(r["from"]) == here() and uni.tick - int(r.start) < 60:
 			var from: Vector2i = ships.tile_of(r)
@@ -196,7 +197,7 @@ func _watch(r: Dictionary) -> void:
 ## The ground, trees and rocks of the planet my hero flies to are painted on the way, on the worker threads: he steps out
 ## onto them, not into the loading screen. The planet I look at keeps its own pictures until then. Asking again is free.
 func _paint_ahead(to: int) -> void:
-	if to == here() or not main.chunks.async_bake or main.chunks.bake_pending():
+	if to == here() or not main.chunks.async_bake or main.chunks.bake_pending() or not Bake.recipes_ready():
 		return
 	Bake.begin(ground_of(to).biome_set())
 
