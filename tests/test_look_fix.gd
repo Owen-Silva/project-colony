@@ -362,7 +362,8 @@ func _at_scale(s, k: int) -> void:
 func _layout(n: Control, wr) -> void:
 	if n is PanelContainer:
 		n.size = n.get_combined_minimum_size()
-	_sort_all(n)
+	for i in 2:                      # a new list's scroll bar learns its length from the first sort
+		_sort_all(n)
 	_drawn(wr)
 
 func _sort_all(n: Node) -> void:
@@ -427,6 +428,7 @@ func scene_test_g5_no_half_rows(t) -> void:
 	t.check(fourth.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_DISABLED, "a row that waits takes no click and shows no tooltip")
 	one.scroll_vertical = 30
 	_drawn(WR)
+	t.check(one.scroll_vertical == 30, "the list scrolled to 30 (%d, bar %.0f of %.0f)" % [one.scroll_vertical, one.get_v_scroll_bar().page, one.get_v_scroll_bar().max_value])
 	t.check(fourth.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_INHERITED, "shown again, it does")
 	t.check((v.get_child(3) as Control).modulate.a == 1.0 and (v.get_child(4) as Control).modulate.a == 0.0, "scrolled: the 4th shows, the 5th waits")
 	# one layout tells it many times (sort, resize, scroll): nothing is measured until the frame is drawn, then once
@@ -468,6 +470,7 @@ func scene_test_g5_a_framed_row_stays_while_its_words_fit(t) -> void:
 		_layout(sc, WR)
 		for c: Array in [[0, true, true], [6, true, false], [9, false, false], [34, false, true]]:   # scrolled, first row shown, sixth shown
 			sc.scroll_vertical = c[0]
+			t.check(sc.scroll_vertical == c[0], "deep %s: the list scrolled to %d (%d)" % [deep, c[0], sc.scroll_vertical])
 			_drawn(WR)
 			t.check(_shown(v.get_child(0)) == c[1], "deep %s, scrolled %d: the first row shows: %s" % [deep, c[0], _shown(v.get_child(0))])
 			t.check(_shown(v.get_child(5)) == c[2], "deep %s, scrolled %d: the sixth row shows: %s" % [deep, c[0], _shown(v.get_child(5))])
