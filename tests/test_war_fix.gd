@@ -212,6 +212,7 @@ func test_back_on_a_server_with_one_colony(t) -> void:
 	if s == null:
 		return
 	var x: int = w[3] + 60
+	WB._apply_now(s, [WB._by(Commands.player_names(0, 0, "Ann", "Hill Folk", 0), -1)])   # (as a server's start does)
 	WB._apply_now(s, [WB._by(Commands.player_offline(0, 0), -1)])
 	s.tick += Raids.OFFLINE_GRACE_TICKS + 30
 	s.civs.advance_to(s.tick, s.colony)
