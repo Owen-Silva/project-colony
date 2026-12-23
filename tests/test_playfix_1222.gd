@@ -190,3 +190,56 @@ func test_calm_for_a_friend_too(t) -> void:
 	s.creatures._retarget(s, c)
 	s.creatures._tick_stalker(s, c, true)
 	t.check(p.hero.hp < hp, "after it, it bites again (hp %d -> %d)" % [hp, p.hero.hp])
+
+# --- 3: a friend's offer is told ---
+
+static func _desks(t) -> Array:
+	var D = load("res://tests/test_diplo_screen.gd")
+	var r: Array = D._setup(t, 771)
+	if r.is_empty():
+		return []
+	load("res://tests/test_letters.gd")._war(r[0], Defs.Difficulty.HARD)
+	for c in [r[1], r[2]]:
+		c.tick()
+	return [D, r[0], r[1], r[2], r]
+
+static func _pact(s, from: int, to: int, op: String, kind: String) -> void:
+	var c: Dictionary = Commands.pact(int(s.tick), to, op, kind)
+	c["by"] = from
+	s.enqueue_net(c)
+	s.apply_due()
+
+func scene_test_a_friends_offer_is_told(t) -> void:
+	var w := _desks(t)
+	if w.is_empty():
+		return
+	var D = w[0]
+	var s = w[1]
+	var a = w[2]
+	var b = w[3]
+	var adv := func():
+		load("res://tests/test_deals.gd")._adv(s, s.tick + 60)
+		a.tick()
+		b.tick()
+	var base: int = b.ui.button.unread
+	_pact(s, 0, 1, "offer", "ally")
+	adv.call()
+	t.check(b.ui.last_toast == "Owen offers you an alliance (L to read)", "Sam reads: '%s'" % b.ui.last_toast)
+	t.check(b.ui.button.unread == base + 1, "the badge counts it (%d, was %d)" % [b.ui.button.unread, base])
+	t.check(a.ui.last_toast == "", "Owen did it himself: no toast ('%s')" % a.ui.last_toast)
+	b.ui.open_deals(-1)
+	b.tick()
+	t.check(b.desk.pid == 0 and b.ui.button.unread == base, "seen: the badge drops it (%d)" % b.ui.button.unread)
+	b.desk.close()
+	_pact(s, 1, 0, "accept", "ally")
+	adv.call()
+	t.check(a.ui.last_toast == "Sam said yes. You are allies now (L to read)", "Owen reads: '%s'" % a.ui.last_toast)
+	t.check(a.ui.button.unread == 1 and b.ui.button.unread == base, "only Owen's badge counts it")
+	_pact(s, 1, 0, "break", "ally")
+	adv.call()
+	t.check(a.ui.last_toast == "Sam broke the alliance. It ends in 1 day (L to read)", "Owen reads: '%s'" % a.ui.last_toast)
+	t.check(a.ui.button.unread == 2, "two things to read (%d)" % a.ui.button.unread)
+	a.ui.open_deals(-1)
+	a.tick()
+	t.check(a.ui.button.unread == 0, "seen (%d)" % a.ui.button.unread)
+	D._end(w[4])
