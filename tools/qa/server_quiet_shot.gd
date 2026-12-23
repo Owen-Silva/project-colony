@@ -107,7 +107,7 @@ func _run() -> void:
 	check(seen >= 0.0 and seen <= 6.0, "'%s' after %.1f s" % [LINE, seen])
 	check(gone >= 18.0 and gone <= 24.0, "the end after %.1f s" % gone)
 	await qa.wait(1.0)
-	var why: String = main.title._join_label.text if main.title != null and main.title._join_label != null else ""
+	var why: String = main.title._banner.text if main.title != null and main.title._banner != null and main.title._banner.is_visible_in_tree() else ""
 	check(why.begins_with("Lost connection to the server"), "the join page says '%s'" % why)
 	await qa.shot("quiet_end")
 	flag("ended")
