@@ -1,7 +1,7 @@
 extends RefCounted
 ## Lane rel-fix (the sim half): faults the last readings before the release found. 1: a grown lot and the power
 ## network. 3: the economy only touches its own buildings. 4: a company whose building is gone. 5: a "Keep" rule below
-## one batch.
+## one batch. 2: a family's own level up while everybody works.
 
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
@@ -23,6 +23,7 @@ const BuildDock = preload("res://ui/build_dock.gd")
 const CivMoneyTest = preload("res://tests/test_civ_money.gd")
 const EconScreen = preload("res://ui/econ/econ_screen.gd")
 const Exchange = preload("res://sim/econ/exchange.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
 const R = Defs.Res
 
 const FIRM := 48 + 1            # a company's account (DE.ACC_FIRM + its number)
@@ -462,3 +463,92 @@ func test_rel_fix_stage_four_names_the_charter(t) -> void:
 	t.check(Levels.level_unlocked(c, "house", 6) == "needs stage 6", "later stages: '%s'" % Levels.level_unlocked(c, "house", 6))
 	c.tech.chartered = true
 	t.check(Levels.level_unlocked(c, "woodcutter", 4) != said and c.tech.set_current("cement") == "", "signed: no longer the reason")
+
+# --- 2: a family's own level up ---------------------------------------------------------------------------------------
+
+## A town of families before the charter: one with its own finished shelter and no open site starts its step to a house,
+## with the goods in its claim. [sim, the family, the shelter]
+func _family_step(t) -> Array:
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(2)
+	Sim.citizens_new_worlds = false
+	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
+	var c = s.colony
+	for n in c.tech.nodes():
+		if c.tech.node_stage(String(n.id)) <= 3:
+			c.tech.unlock(String(n.id))
+	c.stock[R.FOOD] = int(c.stock[R.FOOD]) + 400
+	c.cit.pub[R.FOOD] += 400
+	var last := "no family has a finished shelter"
+	while int(s.tick) < 3 * Defs.DAY_TICKS:
+		s.step()
+		if int(s.tick) % 30 != 0:
+			continue
+		for b in c.buildings:
+			var hid := int(b.get("own", 0))
+			if hid <= 0 or not b.done or String(b.kind) != "shelter" or c.cit.hh.hungry[hid] > 0:
+				continue
+			if c.buildings.any(func(o): return not o.done and int(o.get("own", 0)) == hid):
+				continue
+			_goods(c, hid, 1)
+			last = c.cit_host.cit_upgrade(int(b.id), hid, int(s.tick))
+			if last == "":
+				return [s, hid, b]
+			_goods(c, hid, -1)
+	t.check(false, "setup: no family could start a level up: %s" % last)
+	return []
+
+## The step's goods into the family's claim and the storage (dir 1), or out of both (-1).
+func _goods(c, hid: int, dir: int) -> void:
+	var need: Array = Levels.step_cost("shelter", 1)
+	for r in need.size():
+		var n: int = int(need[r]) * dir
+		if n < 0:
+			n = -mini(-n, c.cit.hh.claim(hid, r))
+		c.stock[r] = int(c.stock[r]) + n
+		c.cit.hh.add_claim(hid, r, n)
+
+## `n` ticks with every grown member of the family kept at `job`. The tick its level up ended, or -1.
+func _at_work(s, hid: int, b: Dictionary, job: int, target: int, n: int) -> int:
+	var c = s.colony
+	for i in n:
+		for a in c.agents:
+			if int(a.get("hh", 0)) == hid and int(a.get("ls", 0)) != 1 and (int(a.get("job", 0)) != job or int(a.get("jt", 0)) != target):
+				c.cit_host.cit_set_job(int(a.id), job, target)
+		s.step()
+		if not b.has("up"):
+			return int(s.tick)
+	return -1
+
+## Everybody in the family has work, by hand for the family or in the crew: its level up still ends.
+func test_rel_fix_a_working_family_ends_its_level_up(t) -> void:
+	for job in [DC.Job.COMMONS, DC.Job.CREW]:
+		var w := _family_step(t)
+		if w.is_empty():
+			return
+		var b: Dictionary = w[2]
+		var end := _at_work(w[0], w[1], b, job, R.LOGS if job == DC.Job.COMMONS else 0, Defs.DAY_TICKS)
+		t.check(end > 0 and String(b.kind) == "house", "job %d: the shelter is a house within a day: ended %d, now %s, delivered %s, work %s" % [
+			job, end, b.kind, b.get("up_dl", []), b.get("up_prog", "-")])
+		t.check(w[0].colony.cit.check_ledger() == "", "job %d: the books are right: '%s'" % [job, w[0].colony.cit.check_ledger()])
+
+## The goods are gone from the claim before anybody carried them: it waits, takes nobody else's, and ends once they are
+## back. Somebody who joins in the middle sees the same.
+func test_rel_fix_a_level_up_waits_for_its_goods(t) -> void:
+	var w := _family_step(t)
+	if w.is_empty():
+		return
+	var s = w[0]
+	var b: Dictionary = w[2]
+	var need: Array = Levels.step_cost("shelter", 1)
+	for r in need.size():
+		if int(need[r]) > 0:
+			var x: int = s.colony.cit.hh.claim(w[1], r)
+			s.colony.stock[r] = int(s.colony.stock[r]) - x
+			s.colony.cit.hh.add_claim(w[1], r, -x)
+	t.check(_at_work(s, w[1], b, DC.Job.COMMONS, R.FOOD, 1200) == -1 and int(b.get("up_prog", -1)) == 0, "without its goods it waits")
+	_goods(s.colony, w[1], 1)
+	_same(t, s, "a family's level up under way", 300)
+	var end := _at_work(s, w[1], b, DC.Job.COMMONS, R.FOOD, Defs.DAY_TICKS) if b.has("up") else int(s.tick)
+	t.check(end > 0 and String(b.kind) == "house", "the goods are back: it ends (%d), now %s" % [end, b.kind])

@@ -1721,6 +1721,8 @@ func _think(a: Dictionary) -> bool:
 	if a.has("fcv") and _fr_post(a):   # v023-freight4: a vessel's crew waits at its port
 		return true
 	var job := int(a.get("job", 0))
+	if not c._upg.is_empty() and _own_step(a, job):
+		return true
 	if job == DC.Job.COMMONS:
 		if idle_capped(c):
 			return true
@@ -1758,6 +1760,31 @@ func _think(a: Dictionary) -> bool:
 	if job == DC.Job.STUDY:          # v0.2.1 jobs (lane v021-J2): at school through the working day
 		return _study(a, int(a.get("jt", 0)))
 	return false
+
+## Lane rel-fix: a family's own level up needs its own hands (may_site), but the reviews never offer it as a job, and
+## only members without one reached Levels.think_upgrade: with everybody at work it stood still for good and held one of
+## the town's few places for upgrades. The members at the family's own work take the next load or the building between
+## two tasks; one who works for others (crew, hired, at school) only when no adult of the family is left for it. A
+## hungry family finds food first. True = a task was handed out.
+func _own_step(a: Dictionary, job: int) -> bool:
+	var hid := int(a.get("hh", 0))
+	if hid <= 0 or job == DC.Job.NONE or job == DC.Job.SITE or int(a.get("ls", 0)) == Families.CHILD:
+		return false                   # no job or a site: the idle think comes to it by itself
+	var mine := false
+	for id in c._upg:
+		var b = c.building(int(id))
+		mine = mine or (b != null and int(b.get("up_by", 0)) == hid)
+	if not mine or cit.hh.hungry[hid] > 0:
+		return false
+	if _for_others(job):
+		for m in cit.hh.members[hid]:
+			var o = _agent(int(m))
+			if o != null and int(o.get("ls", 0)) != Families.CHILD and not _for_others(int(o.get("job", 0))):
+				return false
+	return Levels.think_upgrade(c, a, true)
+
+static func _for_others(job: int) -> bool:
+	return job == DC.Job.CREW or job == DC.Job.HIRED or job == DC.Job.STUDY
 
 ## v0.2.1 jobs: a STUDY student (jt = the school's building id; any kind, never named here) walks to the school and
 ## sits there through the working day like a posted worker, STUDY_SIT ticks at a time, each sit counted as
