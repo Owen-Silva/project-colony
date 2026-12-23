@@ -519,6 +519,7 @@ func _add_screens() -> void:
 	storage_screen = StorageScreen.new()
 	add_child(storage_screen)
 	storage_screen.command.connect(_enqueue_ui_command)
+	storage_screen.building_pressed.connect(_storage_to_panel)
 	overview = Overview.new()
 	add_child(overview)
 	trade_screen = TradeScreen.new()   # lane trade (menu bar slot 7: _setup_menus registers it by this member name)
@@ -1460,6 +1461,12 @@ func open_storage(id: int) -> void:
 	_release_hands()
 	deselect()
 	storage_screen.open(sim, id)
+
+## v030-clicks 1: the storage screen's "Upgrade..." / "Building": a storage opens its goods, so this is the way to its panel.
+func _storage_to_panel(id: int) -> void:
+	storage_screen.close()
+	if my_colony().building(id) != null:
+		select_building(id)
 
 func toggle_overview() -> void:
 	if overview.is_open():
