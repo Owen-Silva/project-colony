@@ -586,7 +586,6 @@ func test_back_and_restart(t) -> void:
 	b.held_towns.on_restart(b, 0)
 	t.check(b.civs.civs[cid].settlements == was and not b.held_towns.has_state(), "he starts over: his towns go home")
 
-## Tax that waited in the town: what fits comes in on every way back, and he is told what stayed behind.
 ## The host banned him (net/session.gd ban sends towns_home): the towns he holds go home, and nothing else changes.
 func test_a_banned_player(t) -> void:
 	var w := _fallen(t, 1)
@@ -616,6 +615,8 @@ func test_a_banned_player(t) -> void:
 	t.check([bob.population(), bob.buildings.size(), Array(bob.stock)] == had, "his colony is as it was")
 	_same(t, s, "banned")
 
+## Tax that waited in the town: what fits comes in when he gives it back himself, never when he was thrown out, and he
+## is told what stayed behind.
 func test_waiting_tax_on_the_way_back(t) -> void:
 	var w := _fallen(t, 1)
 	var s = w[0]
@@ -638,9 +639,9 @@ func test_waiting_tax_on_the_way_back(t) -> void:
 			var had: int = col.stock[Defs.Res.LOGS]
 			var full: int = TW._news(b, "Your storage is full. ")
 			ways[k].call(b)
-			var came := mini(12, room)
+			var came := mini(12, room) if k == "the button" else 0
 			t.check(not b.held_towns.rows.has(sid) and int(col.stock[Defs.Res.LOGS]) == had + came, "%s: %d logs came in: %d, had %d" % [k, came, col.stock[Defs.Res.LOGS], had])
-			t.check(TW._news(b, "7 %s %s" % [Defs.RES_NAMES[Defs.Res.LOGS], stay]) == (1 if room == 5 else 0) and TW._news(b, stay) == (1 if room == 5 else 0),
+			t.check(TW._news(b, "%d %s %s" % [12 - came, Defs.RES_NAMES[Defs.Res.LOGS], stay]) == int(came < 12) and TW._news(b, stay) == int(came < 12),
 				"%s: what stayed behind is said" % k)
 			t.check(TW._news(b, "Your storage is full. ") == full, "%s: and nothing about waiting" % k)
 

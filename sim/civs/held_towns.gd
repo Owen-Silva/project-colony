@@ -515,7 +515,8 @@ func give_back(sim, sid: int, by: int = -1) -> void:
 	var c = civs.life.civ[cid]
 	if sim.town_fight.rows.has(sid):
 		sim.town_fight._close(sim, sim.town_fight.rows[sid])
-	_bring(sim, r)
+	if by >= 0:   # (he gives it back himself: what waited comes along. Nobody who throws him out sends it after him)
+		_bring(sim, r)
 	rows.erase(sid)
 	var l: Array = civs.civs[cid].settlements
 	l.append(sid)
