@@ -222,7 +222,7 @@ static func people_count(sim) -> int:
 
 ## words-1222: an official's style in plain words (the sim keeps its own word; one not listed is plain already).
 const STYLE_WORDS := {"hawk": "high rate", "dove": "low rate", "austere": "saver", "permissive": "relaxed",
-	"interventionist": "hands-on", "free-market": "hands-off", "zealous": "fierce"}
+	"interventionist": "hands-on", "free-market": "hands-off", "zealous": "fierce", "aggressive": "bold"}
 
 static func style_text(style: String) -> String:
 	return String(STYLE_WORDS.get(style, style))

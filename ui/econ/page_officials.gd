@@ -16,6 +16,7 @@ const Officials = preload("res://sim/econ/officials.gd")   # polish-1210b: later
 const LIST_W := 360
 const DETAIL_W := 244
 const INNER_W := DETAIL_W - 14
+const CAND_W := 146     # a shortlist card's "style, pay a day" line, up to its Hire button
 const ROW_H := 13
 const LIST_H := 234
 const WHY_H := 96
@@ -186,7 +187,7 @@ func _make_cand(i: int) -> Dictionary:
 	var bar := EUI.bar(sk, 40)
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var skl := EUI.label(sk, "")
-	var st := EUI.cell(info, "", 128)
+	var st := EUI.cell(info, "", CAND_W)
 	var hint := EUI.cell(info, "", 128)
 	hint.mouse_filter = Control.MOUSE_FILTER_PASS
 	hint.tooltip_text = HONESTY_TIP

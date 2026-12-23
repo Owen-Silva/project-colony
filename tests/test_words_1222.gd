@@ -256,6 +256,8 @@ func test_official_styles_in_plain_words(t) -> void:
 		for st in OF.STYLES[role]:
 			var w: String = EUI.style_text(String(st))
 			t.check(w != "" and not w in ["hawk", "dove", "austere", "permissive", "interventionist"], "%s: '%s'" % [st, w])
+			var line := "%s, 188.88 PTR a day" % w
+			t.check(Px.text_width(line) <= Pg.CAND_W, "'%s' fits its shortlist card (%d of %d)" % [line, Px.text_width(line), Pg.CAND_W])
 			if EUI.STYLE_WORDS.has(st):
 				t.check(Px.text_width(w) <= int(Pg.COLS[3][1]), "'%s' fits its column (%d)" % [w, Px.text_width(w)])
 	for st in EUI.STYLE_WORDS:
