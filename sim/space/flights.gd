@@ -15,6 +15,7 @@ const Player = preload("res://sim/player.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
+const Routes = preload("res://sim/space/routes.gd")
 
 const NOT := -0x7fffffff            # whole(): that was no whole number
 const NAME_MAX := 24
@@ -98,7 +99,12 @@ static func order(u, cmd: Dictionary) -> void:
 	var ty := String(cmd.type)
 	var body: int = u.body_of(cmd) if ty in ["space_load", "space_unload", "space_launch"] else -1
 	var why := E_BAD
+	if body >= 0 and Routes.on(standing(u, pid, body, whole(cmd.get("pad")))):
+		tell(u, pid, body, Routes.E_BUSY)
+		return
 	match ty:
+		"space_route":
+			why = Routes.order(u, pid, cmd)
 		"space_load":
 			why = _load(u, pid, body, whole(cmd.get("pad")), clean(cmd.get("want")))
 		"space_unload":
@@ -205,7 +211,7 @@ static func _put_back(u, r: Dictionary) -> String:
 
 ## An empty ship that can't fly again by itself is no ship any more (on a pad the rocket stays, as the pad's own).
 static func _used_up(u, r: Dictionary) -> void:
-	if (r.load as Dictionary).is_empty() and int(r.get("fuel", 0)) == 0:
+	if (r.load as Dictionary).is_empty() and int(r.get("fuel", 0)) == 0 and not Routes.keeps(u, r):
 		u.fleet.drop(int(r.id))
 
 ## His hero is on planet `body` again; an offline player's waits there unseen.
@@ -232,7 +238,7 @@ static func launch_error(u, pid: int, body: int, pad: int, to: int) -> String:
 		if why != "":
 			return why
 		r = standing(u, pid, body, pad)
-		if r.is_empty() or (r.load as Dictionary).is_empty():
+		if r.is_empty() or ((r.load as Dictionary).is_empty() and not Routes.on(r)):
 			return E_LOAD_FIRST
 	if to == body:
 		return Ships.E_SAME
@@ -301,6 +307,8 @@ static func place_error(u, pid: int, to: int, load_: Dictionary, x: int, y: int)
 
 static func place_on(s, pid: int, load_: Dictionary, x: int, y: int) -> String:
 	var pad := Manifest.pad_under(s, pid, Vector2i(x, y))
+	if load_.is_empty():                 # a ship on a route may fly empty
+		load_ = Routes.BARE
 	if pad > 0:
 		return Pad.can_put(s, s.player(pid).colony.building(pad))
 	return Manifest.put_error(s, pid, load_, Vector2i(x, y), Manifest.ROOM)
@@ -330,7 +338,8 @@ static func _launch(u, pid: int, body: int, pad: int, to: int, x: int, y: int) -
 	r.at = [x, y] if x >= 0 else []
 	r["pad"] = 0
 	r.erase("fuel")
-	tell(u, pid, body, "Your ship is on its way to %s." % u.body_name(to))
+	if not Routes.on(r):                 # no news for every trip
+		tell(u, pid, body, "Your ship is on its way to %s." % u.body_name(to))
 	return ""
 
 ## Pick another place on the way or over the planet; (-1, -1) takes the choice back.
@@ -372,7 +381,9 @@ static func fly(u) -> void:
 		if int(r.ph) == Ships.Ph.LOADING:
 			if int(r.get("pad", 0)) > 0:
 				_check_pad(u, r)
-		elif int(r.ph) == Ships.Ph.WAY and u.tick >= int(r.t1):
+			if r.has("route"):
+				Routes.step(u, r)
+		elif int(r.ph) == Ships.Ph.WAY and u.tick >= int(r.t1) and not (r.has("route") and Routes.holds(u, r)):
 			_arrive(u, r)
 
 ## The rocket under a loaded crew was taken apart, burnt or lost with its pad: they get out. What storage has no room for
@@ -423,7 +434,7 @@ static func _arrive(u, r: Dictionary) -> void:
 		if p != null and p.colony != null:
 			at = Manifest.pad_at(s, pid)
 			if at.x < 0:
-				at = Manifest.near_town(s, pid, out)
+				at = Manifest.near_town(s, pid, out if not out.is_empty() else Routes.BARE)
 		if at.x < 0:
 			_ask(u, r, late)
 			return
@@ -434,10 +445,13 @@ static func _arrive(u, r: Dictionary) -> void:
 	var why := ""
 	if full:
 		why = Manifest.put(s, pid, out, at, {}, sure | Manifest.QUIET)
+	elif out.is_empty():                 # a ship on a route came empty: nothing to put down
+		r.ph = Ships.Ph.LANDED
 	else:
 		var q = u.home.player(pid)
 		r.at = [at.x, at.y]
-		why = Manifest.land_ship(u.fleet, int(r.id), s, u.tick, {"name": q.name, "civ": q.civ, "color": q.color}, to, sure)
+		why = Manifest.land_ship(u.fleet, int(r.id), s, u.tick, {"name": q.name, "civ": q.civ, "color": q.color}, to,
+			sure | (Manifest.QUIET if Routes.on(r) else 0))
 	if why != "":
 		r.at = []
 		tell(u, pid, -1, why + " Pick another place for your ship.")
@@ -453,6 +467,8 @@ static func _arrive(u, r: Dictionary) -> void:
 	r.at = [at.x, at.y]
 	if pad > 0:
 		Pad.put(s, s.player(pid).colony.building(pad))
+		if Routes.on(r):
+			s.player(pid).colony.building(pad).rk["q"] = 1   # pad.gd: no news when it is full again
 		r["pad"] = pad
 	else:
 		r["pad"] = -int(r.id)

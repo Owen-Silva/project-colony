@@ -35,7 +35,7 @@ const HOME := 0
 const HOME_ONLY := ["pause", "speed"]
 const EVERYWHERE := ["player_online", "player_offline", "player_names", "difficulty", "pvp"]   # each awake planet takes these
 const PAD_ORDERS := ["space_load", "space_unload", "space_launch"]   # those of them that need their planet awake
-const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name"]   # not one planet's: flights.gd
+const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name", "space_route"]   # not one planet's: flights.gd
 const AWAY_PER_PLAYER := 1   # awake towns away from home one player may have
 const AWAY_PER_WORLD := 4    # and the whole game
 
@@ -600,7 +600,7 @@ func _ship_row(r: Dictionary) -> Dictionary:
 		"phase": ph, "phase_name": Ships.PH_NAME[ph], "name": String(r.get("name", "Ship %d" % int(r.id))),
 		"pad": int(r.get("pad", 0)), "fuel": over or int(r.get("pad", 0)) > 0 or int(r.get("fuel", 0)) > 0, "full": full,
 		"at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
-		"soldiers": Manifest.soldiers_in(l), "goods": goods, "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
+		"soldiers": Manifest.soldiers_in(l), "goods": goods, "route": r.get("route", {}), "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
 
 func planets_of(pid: int) -> Array:
 	var all: Array = ids + naps.keys()

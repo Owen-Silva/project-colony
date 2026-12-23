@@ -21,7 +21,7 @@ const TABLE := {
 	"bridge": TOWN, "bridge_upgrade": TOWN, "line": TOWN, "line_del": TOWN, "vessel": TOWN,
 	"ship_order": TOWN, "unload_at": TOWN, "return_to_base": TOWN, "air_order": TOWN, "ship_board": TOWN,
 	"upgrade": TOWN, "upgrade_cancel": TOWN,
-	"space_rocket": TOWN, "space_load": TOWN, "space_unload": TOWN, "space_launch": TOWN, "space_land": TOWN, "space_name": TOWN,
+	"space_rocket": TOWN, "space_load": TOWN, "space_unload": TOWN, "space_launch": TOWN, "space_land": TOWN, "space_name": TOWN, "space_route": TOWN,
 }
 
 ## TOWN / HERO, "" = not a player's order, or one nobody listed: refused from afar.
