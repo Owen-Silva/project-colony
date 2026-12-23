@@ -208,7 +208,7 @@ static func _player_cmds(s) -> Array:
 		Commands.wall_upgrade(0, h.x, h.y, 1), Commands.wall_upgrade_cancel(0, h.x, h.y), Commands.mine(0, h.x + 6, h.y),
 		Commands.ship_order(0, 0, [[h.x, h.y]]), Commands.unload_at(0, 0, h.x, h.y), Commands.ship_board(0, 0),
 		Commands.return_to_base(0, 0), CA.air_order(0, 0, "strike", h.x, h.y), Commands.recruit(0, id, "militia", 2),
-		Commands.discharge(0, [1]),
+		Commands.discharge(0, [1]), Commands.space_rocket(0, id, true), Commands.space_rocket(0, id, false),
 	]
 	for ty in ["cit_bounty", "cit_crew", "cit_law", "cit_petition", "cit_post", "cit_staff", "cit_store", "cit_zone"] + CE.TYPES:
 		out.append({"type": ty, "tick": 0, "id": id, "bldg": id, "fid": 1, "cid": 1, "n": 1, "name": "ration", "value": 1,
