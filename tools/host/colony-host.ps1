@@ -38,6 +38,15 @@ function Read-Config {
     return $null
 }
 
+# Only when something changed, and whole or not at all: on a full disk a plain write leaves an empty file.
+function Save-Config($c) {
+    $new = $c | ConvertTo-Json
+    $was = Read-Config
+    if ($was -and ($was | ConvertTo-Json) -eq $new) { return }
+    [IO.File]::WriteAllText("$ConfigFile.new", $new, (New-Object Text.UTF8Encoding $true))
+    if (Test-Path -LiteralPath $ConfigFile) { [IO.File]::Replace("$ConfigFile.new", $ConfigFile, [NullString]::Value) } else { [IO.File]::Move("$ConfigFile.new", $ConfigFile) }
+}
+
 function Find-Worlds {
     if (-not (Test-Path -LiteralPath $Worlds)) { return @() }
     $list = foreach ($d in Get-ChildItem -LiteralPath $Worlds -Directory) {
@@ -124,7 +133,7 @@ function Get-Setup([bool]$again) {
             break
         }
     }
-    $c | ConvertTo-Json | Set-Content -LiteralPath $ConfigFile -Encoding UTF8
+    Save-Config $c
     return $c
 }
 
