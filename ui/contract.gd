@@ -87,7 +87,7 @@ static func civ_title(sim, cid: int, tr = null) -> String:
 	return tr.civ_name(sim, cid)
 
 static func _unmet(sim, cid: int, tr) -> bool:
-	return sim.civs != null and sim.civs.civs.has(cid) and not tr.is_met(cid)
+	return sim.civs != null and sim.civs.civs.has(cid) and (tr == null or not tr.is_met(cid))   # no trade desk (no colony) = nobody met
 
 ## A sentence from the sim with every civilization I have not met called "a distant nation" (whole names only, the
 ## longest name first, so a met name that contains an unmet one stays whole).

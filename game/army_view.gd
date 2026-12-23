@@ -498,7 +498,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	# Empty world: nothing of the army anywhere and nothing left on screen = one early return.
 	var wsig := 0
 	for p in nplay:
-		var w = sim.players[p].colony.walls
+		var pc = sim.players[p].colony
+		var w = pc.walls if pc != null else null   # no colony = no walls
 		if w != null and (int(w.n) > 0 or int(w.nav_version) > 0):
 			wsig += (int(w.nav_version) * 1000003 + int(w.n) * 7 + 1) * (p + 1)
 	var ncamp: int = raids.camp_count() if raids != null else 0
@@ -1332,7 +1333,8 @@ func _walls_rebuild(nplay: int, army) -> void:
 	var rows := {}
 	var tw := Defs.WORLD_W
 	for p in nplay:
-		var w = sim.players[p].colony.walls
+		var pc = sim.players[p].colony
+		var w = pc.walls if pc != null else null   # no colony = no walls
 		_wobj.append(w)
 		if w == null:
 			continue

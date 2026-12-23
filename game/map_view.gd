@@ -658,12 +658,19 @@ func set_zoom_index(i: int) -> void:
 func at_closest_zoom() -> bool:
 	return _zi >= ZOOMS.size() - 1
 
+## My colony exists and keeps a power grid (false for a player with no colony).
+func has_power() -> bool:
+	var c = MeView.colony(sim, me) if is_mp(sim) else sim.colony
+	return c != null and "power" in c
+
 ## The building under a screen point (exact footprint, else the nearest icon within 6 px), or 0.
 func pick_building(sp: Vector2) -> int:
 	var t := screen_to_tile(sp)
 	var bid = sim.world.blocked.get(Defs.tkey(t.x, t.y))
 	var mp := is_mp(sim)
 	var c = MeView.colony(sim, me) if mp else sim.colony
+	if c == null:
+		return 0                     # no colony: nothing of mine to open
 	if bid != null and (not mp or c.building(int(bid)) != null):   # MP: only my colony's buildings open
 		return bid
 	var best := 0
@@ -711,7 +718,7 @@ func update_frame(_delta: float) -> void:
 	_fogbg.queue_redraw()
 	_fog.queue_redraw()
 	_sun.update(sim, mcx, mcy, ppt, size, _delta)
-	if power_overlay and _power_legend != null and sim != null and "power" in (MeView.colony(sim, me) if is_mp(sim) else sim.colony):
+	if power_overlay and _power_legend != null and sim != null and has_power():
 		var src := PowerOverlay.summary(sim, me)
 		if src != _legend_src:
 			_legend_src = src
@@ -1165,8 +1172,9 @@ class Regions extends RefCounted:
 		dep.fill_rect(Rect2i(ox, oy, n, n), Color(DEP_NONE / 255.0, 0, 0))
 		if not sim.world.has_method("deposits_in_rect"):
 			return rects
+		var dc = _dep_colony()
 		for d in sim.world.deposits_in_rect(x0 - Defs.DEPOSIT_CELL, y0 - Defs.DEPOSIT_CELL, n + 2 * Defs.DEPOSIT_CELL, n + 2 * Defs.DEPOSIT_CELL):
-			var used: bool = _dep_colony().deposit_left(int(d.id)) <= 0
+			var used: bool = dc != null and dc.deposit_left(int(d.id)) <= 0
 			if used:
 				spent[int(d.id)] = true
 			var dk := int(d.kind)   # = MapView.dep_tile_id(dk, used), inlined (inner class)
@@ -1244,7 +1252,7 @@ class Regions extends RefCounted:
 	func _queue_spent() -> void:
 		_spent_tick += 1
 		var col = _dep_colony()
-		if _spent_tick < SPENT_CHECK_FRAMES or not ("mined" in col):
+		if _spent_tick < SPENT_CHECK_FRAMES or col == null or not ("mined" in col):
 			return
 		_spent_tick = 0
 		var wc := Defs.WORLD_WIDTH_CHUNKS
@@ -1764,6 +1772,8 @@ func colony_outline_rect() -> Rect2:
 	if sim == null or ghost.is_empty():
 		return Rect2()
 	var c = MeView.colony(sim, me) if is_mp(sim) else sim.colony
+	if c == null:
+		return Rect2()
 	var r := float(Defs.COLONY_RADIUS)
 	var p0 := tile_pos_to_screen(c.home.x + 0.5 - r, c.home.y + 0.5 - r).round()
 	var p1 := tile_pos_to_screen(c.home.x + 0.5 + r, c.home.y + 0.5 + r).round()
@@ -1781,7 +1791,7 @@ func _draw_overlay() -> void:
 		o.draw_rect(cr, Color(1, 1, 1, 0.25), false, 1.0)
 	_draw_borders(o)   # v0.2.3 outposts: every player's land (mine always; others' where I explored it)
 	draw_marks(o, self, sim, selected_id, ppt >= 1.0, _wp_px(), Rect2(), false, wp_label_scale())
-	if power_overlay and "power" in c:
+	if power_overlay and c != null and "power" in c:
 		var th := GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
 		PowerOverlay.draw(o, self, sim, size, th.default_font, GameTheme.scale_for(get_viewport_rect().size) * 9, me)
 	if not ghost.is_empty():
@@ -1957,6 +1967,8 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 	for pid in np:
 		if mp:
 			c = sim.players[pid].colony
+		if c == null:
+			continue                             # a player with no colony has only a hero
 		for b in c.buildings:
 			if b.done and b.kind == "campfire":
 				if mp and pid != me and not sees_built_b(ex, b):
@@ -1968,6 +1980,8 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 		if mp:
 			c = sim.players[pid].colony
 			oc = MeView.color(sim, pid)
+		if c == null:
+			continue
 		for b in c.buildings:
 			if mp and pid != me and not sees_built_b(ex, b):
 				continue                         # MP (PvP fog): a rival's building only where I have explored
@@ -1997,6 +2011,8 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 			c = sim.players[pid].colony
 			if not mine:
 				oc = MeView.color(sim, pid)
+		if c == null:
+			continue
 		for a in c.agents:
 			if a.inside:
 				continue

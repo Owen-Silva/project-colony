@@ -157,16 +157,16 @@ func update(delta: float) -> void:
 		_tick = sim.tick
 		if mp:
 			_refresh_all(sim)
-		else:
+		elif c != null:
 			_refresh(c)
 		if sim.tick / 30 != _wire_sec or _force:
 			_wire_sec = sim.tick / 30
-			var sig: int = _wire_sig_all(sim) if mp else c.power.links.hash() ^ c.buildings.size()
+			var sig: int = _wire_sig_all(sim) if mp else (c.power.links.hash() ^ c.buildings.size() if c != null else 0)
 			if sig != _wire_sig or _force:
 				_wire_sig = sig
 				if mp:
 					_rebuild_wires_all(sim)
-				else:
+				elif c != null:
 					_rebuild_wires(c)
 		_force = false
 	if z != _wire_zoom:
@@ -412,7 +412,15 @@ func _rebuild_wires(c) -> void:
 ## MP-VIEW: every colony's wires, wrapped relative to MY colony's home (cv.me; main sets it).
 func _rebuild_wires_all(sim) -> void:
 	var mine = MeView.colony(sim, cv.me)
-	_anchor_wx = float((mine if mine != null else sim.colony).home.x * TPX)
+	if mine == null:                 # I have no colony: any colony's home will do as the anchor
+		for pl in sim.players:
+			if pl.colony != null:
+				mine = pl.colony
+				break
+	if mine == null:
+		_apply_wire_lists({})
+		return
+	_anchor_wx = float(mine.home.x * TPX)
 	var lists := {}
 	wire_count = 0
 	var me_i: int = cv.me if cv.me >= 0 and cv.me < sim.players.size() else 0
@@ -531,7 +539,7 @@ func _drain(sim) -> void:
 	var ex = MeView.explore(sim, cv.me) if mp else null
 	for f in sim.fx:
 		var k: String = f.get("k", "")
-		var b = _building_any(sim, int(f.get("id", 0))) if mp else sim.colony.building(int(f.get("id", 0)))
+		var b = _building_any(sim, int(f.get("id", 0))) if mp else (sim.colony.building(int(f.get("id", 0))) if sim.colony != null else null)
 		var w: int = b.w if b != null else 1
 		var h: int = b.h if b != null else 1
 		if mp and (mine == null or mine.building(int(f.get("id", 0))) == null) \
