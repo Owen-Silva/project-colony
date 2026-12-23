@@ -129,16 +129,28 @@ func can_make(id: int) -> bool:
 	return id != HOME and bool(gal().body(id).get("landable", false))
 
 ## A worker makes the ground of planet id while the ship is on its way; the turn it lands on takes it (open_body), or
-## waits for it, so the planet is there on the same turn whatever the machine.
-func ground_ahead(id: int) -> void:
-	if _readers.has(id) or bodies.has(id) or naps.has(id) or not can_make(id):
+## waits for it, so the planet is there on the same turn whatever the machine. `at` = where the ship will land (x < 0 not
+## picked yet): the land around it is made too, and again when he picks another place on the way.
+func ground_ahead(id: int, at := Vector2i(-1, -1)) -> void:
+	if bodies.has(id) or naps.has(id):
+		return
+	var rd = _readers.get(id)
+	if rd != null:
+		if at.x >= 0 and not rd.spots.has(at) and rd.done():
+			var made: Dictionary = rd.take()
+			rd.spots[at] = true
+			rd.make(func(): return Sim.ground_near(made, at))
+		return
+	if not can_make(id):
 		return
 	var b: Dictionary = gal().body(id)
-	var at := int(b.seed)
+	var from := int(b.seed)
 	var params: Dictionary = (b.params as Dictionary).duplicate(true)
 	Sim.warm_ground()
-	var rd := Rest.Books.Reader.new()
-	rd.make(func(): return Sim.planet_ground(at, params))
+	rd = Rest.Books.Reader.new()
+	if at.x >= 0:
+		rd.spots[at] = true
+	rd.make(func(): return Sim.ground_near(Sim.planet_ground(from, params), at))
 	_readers[id] = rd
 
 ## make_body(id) joins the game (or the planet that is there already, woken if it sleeps). null = nowhere to land.

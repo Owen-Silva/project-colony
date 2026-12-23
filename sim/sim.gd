@@ -611,6 +611,13 @@ static func planet_ground(world_seed: int, params: Dictionary) -> Dictionary:
 		out.civs.setup_new(world_seed, w, f.spot)
 	return out
 
+## ... and the land around `at`, all that a landing there looks at (Landing.NEAR_CHUNKS). Only what World keeps in its
+## cache: nothing of the game depends on it. Returns `made`.
+static func ground_near(made: Dictionary, at: Vector2i) -> Dictionary:
+	if at.x >= 0:
+		Landing.make_near(made.world, at)
+	return made
+
 ## The two tables planet_ground() shares with the main thread, filled before a worker reads them.
 static func warm_ground() -> void:
 	World.WorldGen.same_ids()

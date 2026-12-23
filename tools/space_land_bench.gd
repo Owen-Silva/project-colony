@@ -38,6 +38,7 @@ func _main() -> bool:
 			if SaveSystem.from_json(text, w) != "":
 				print("SPL BAD load")
 				return false
+			_pieces(text, id, spots[0], ahead)
 			var ms := _land(w, g[1], id, spots[0], ahead)
 			if ms < 0.0:
 				return false
@@ -74,6 +75,33 @@ func _parts(u, id: int) -> void:
 	var d := range(6).map(func(i): return (ms[i + 1] - ms[i]) / 1000.0)
 	print("SPL parts planet=%d world=%.1f p0=%.1f find=%.1f civs=%.1f rest=%.1f all_of_it=%.1f" % [id, d[0], d[1], d[2], d[3], d[5], d[4]])
 
+## The landing turn cut in pieces, on a planet made before; near = the land around the place is made too.
+func _pieces(text: String, id: int, at: Vector2i, near: bool) -> void:
+	var u = Universe.new()
+	SaveSystem.from_json(text, u)
+	var b: Dictionary = u.gal().body(id)
+	var made: Dictionary = Sim.planet_ground(int(b.seed), (b.params as Dictionary).duplicate(true))
+	if near:
+		Sim.ground_near(made, at)
+	var ms: Array = [Time.get_ticks_usec()]
+	var n: Array = [made.world.cached_count()]
+	var s = u.make_body(id, made)
+	var act := func(): ms.append(Time.get_ticks_usec()); n.append(s.world.cached_count())
+	act.call()
+	u.add_body(id, s)
+	u.join_in(id)
+	act.call()
+	var rep: Dictionary = Landing.report(s, at.x, at.y, null)
+	act.call()
+	F.Manifest._found(s, s.player(0), at)
+	act.call()
+	s.step()
+	act.call()
+	s.step()
+	act.call()
+	var d := range(6).map(func(i): return "%.1f/%d" % [(ms[i + 1] - ms[i]) / 1000.0, n[i + 1] - n[i]])
+	print("SPL pieces planet=%d near=%s ok=%s (ms/chunks) make=%s join=%s report=%s found=%s step1=%s step2=%s" % ([id, near, rep.ok] + d))
+
 func _land(u, pad: int, id: int, at: Vector2i, ahead: bool) -> float:
 	Rest.ahead = ahead
 	Landing._water_known.clear()                 # as on the friend's machine, which never looked at the landing map
@@ -94,7 +122,8 @@ func _land(u, pad: int, id: int, at: Vector2i, ahead: bool) -> float:
 		worst[k] = maxi(worst[k], t)
 		OS.delay_usec(maxi(0, 33333 - t))
 	if not u.bodies.has(id) or u.population(0, id) != 2:
-		print("SPL BAD planet=%d ahead=%s: not landed (%d)" % [id, ahead, u.population(0, id)])
+		print("SPL BAD planet=%d ahead=%s: not landed (%d), there=%s at=%s ships=%s last=%s" % [id, ahead, u.population(0, id),
+			u.bodies.has(id), at, u.fleet.rows, u.home.events.slice(-4)])
 		return -1.0
 	var h := Time.get_ticks_usec()
 	u.bodies[id].state_hash()

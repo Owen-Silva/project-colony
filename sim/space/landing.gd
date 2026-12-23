@@ -288,6 +288,15 @@ static func report(sim, x: int, y: int, who) -> Dictionary:
 			out.why = "Good ground: water and trees are in reach."
 	return out
 
+const NEAR_CHUNKS := 3                           # each way: WALK and a little more
+
+## The chunks a landing on `at` reads (report, the new town, its first step), so that a worker can make them before.
+static func make_near(world, at: Vector2i) -> void:
+	var n := Defs.CHUNK_SIZE
+	for cy in range(maxi(at.y / n - NEAR_CHUNKS, 0), mini(at.y / n + NEAR_CHUNKS, Defs.WORLD_H / n - 1) + 1):
+		for cx in range(at.x / n - NEAR_CHUNKS, at.x / n + NEAR_CHUNKS + 1):
+			world.get_chunk(cx, cy)
+
 static var _water_known := {}
 
 ## Whether find() reaches water on this planet. Asked of a fresh, unedited copy, so every machine gets the same answer

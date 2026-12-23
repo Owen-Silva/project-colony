@@ -317,6 +317,7 @@ class Reader extends RefCounted:
 	var _text := ""
 	var _job := Callable()
 	var _out := {}
+	var spots := {}                  # make(): the landing places whose land is made too (universe.gd ground_ahead)
 
 	func start(text: String) -> void:
 		_text = text

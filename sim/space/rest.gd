@@ -65,7 +65,7 @@ static func tick(u) -> void:
 	if ahead:                        # asked every tick, of saved rows: a friend who joined or a save from mid-flight starts too
 		for r: Dictionary in u.fleet.rows:
 			if int(r.ph) == Ships.Ph.WAY and not u.bodies.has(int(r.to)):
-				u.ground_ahead(int(r.to))
+				u.ground_ahead(int(r.to), u.fleet.spot(r))
 	if look:
 		for id: int in u.ids.duplicate():
 			if id != u.HOME and why_awake(u, id) == "":
