@@ -8,6 +8,7 @@ extends "res://tools/qa/warview_qa.gd"
 const CW = preload("res://ui/diplo/civ_words.gd")
 const TF = preload("res://sim/civs/town_fight.gd")
 const TT = preload("res://tests/test_town_fight.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
 
 var sid := -1
 var mine: Array = []
@@ -93,7 +94,14 @@ func _out_of_doors(tw) -> int:
 		k += int(w.spr.visible)
 	return k
 
+## A script error ends the coroutine it is in: say so and stop, not wait for the clock.
+func _watch() -> void:
+	while errs.count == 0:
+		await create_timer(2.0, true, false, true).timeout
+	_end()
+
 func _run() -> void:
+	_watch()
 	await _wait(3.0)
 	s = main.sim
 	if main.get("landing_laws") != null and main.landing_laws.is_open():
@@ -132,7 +140,7 @@ func _run() -> void:
 	var nm: String = CW.name_of(s, cid)
 	print("WARVIEW civ %d '%s' of seed %d, town %s" % [cid, nm, s.seed, s.civs.sets[sid].name])
 	await _declare(nm)
-	if s.diplo.wars == 0:
+	if s.diplo == null or s.diplo.wars == 0:
 		_end()
 		return
 	await _storm()
@@ -153,8 +161,8 @@ func _declare(nm: String) -> void:
 		await _shot("desk")
 		await _press("DeclareWar")
 		var said: String = _n("DeclareText").text
-		check(_n("DeclareCard").is_visible_in_tree() and s.diplo.decl.is_empty(), "it asks first: %s" % said)
-		for e in s.diplo.declare_cost(s, 0, cid).slice(0, 1 + CW.COST_ROWS):
+		check(_n("DeclareCard").is_visible_in_tree() and s.diplo == null, "it asks first: %s" % said)
+		for e in Diplo.declare_cost(s, 0, cid).slice(0, 1 + CW.COST_ROWS):
 			check(said.contains("%d now, %d after" % [e[1], e[2]]), "the price of it: %s" % [e])
 		_inside("DeclareText", "DeclareCard")
 		_inside("DeclareYes", "DeclareCard")
@@ -162,11 +170,11 @@ func _declare(nm: String) -> void:
 		await _shot("declare_ask")
 		if z == SIZES[0]:
 			await _press("DeclareNo")
-			check(s.diplo.decl.is_empty() and not _n("DeclareCard").is_visible_in_tree(), "no: nothing happened")
+			check(s.diplo == null and not _n("DeclareCard").is_visible_in_tree(), "no: nothing happened")
 			await _key(KEY_L)
-	var cost: Array = s.diplo.declare_cost(s, 0, cid)
+	var cost: Array = Diplo.declare_cost(s, 0, cid)
 	await _press("DeclareYes")
-	check(s.diplo.decl.size() == 1, "yes: declared")
+	check(s.diplo != null and s.diplo.decl.size() == 1, "yes: declared")
 	for e in cost:
 		check(int(s.diplo.standing(int(e[0]), 0)) == int(e[2]), "civ %d thinks what was shown: %s" % [e[0], e])
 	check(String(_n("WarText").text).begins_with("You declared war on "), "the desk: %s" % _n("WarText").text)
