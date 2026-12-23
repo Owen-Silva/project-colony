@@ -80,3 +80,113 @@ func scene_test_breath_bar_is_not_covered(t) -> void:
 		m.hud_survival._update_breath(m.sim)
 		t.check(m.hud_colony.bottom_rects().size() == before, "%s: breath back: the room is free again" % vp)
 		_drop(m, keep)
+
+# --- 2: no knock-out loop ---
+
+func _sim(diff: int):
+	var s = Sim.new()
+	s.new_game(SEED)
+	s.enqueue(Commands.set_difficulty(0, diff))
+	s.step()
+	return s
+
+## Dark open ground ~20 tiles from home. (-1, -1) if none.
+func _dark(s) -> Vector2i:
+	var h: Vector2i = s.colony.home
+	for r in [20, 24, 16, 28]:
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var q: Vector2i = s.find_landing(posmod(h.x + d.x * r, Defs.WORLD_W), h.y + d.y * r)
+			if q.x >= 0 and not s.creatures.lit(q) and Defs.tile_dist(q, h) >= 12:
+				return q
+	return Vector2i(-1, -1)
+
+## Hard, night, the hero just back on his feet at q (as _respawn leaves him) with two stalkers right beside him.
+func _just_back(t, s) -> Array:
+	var q := _dark(s)
+	t.check(q.x >= 0, "no dark open spot near home")
+	if q.x < 0:
+		return []
+	s.day_time = Defs.NIGHT_START
+	s._respawn()
+	s.hero_x = q.x * Defs.SUB + Defs.SUB / 2
+	s.hero_y = q.y * Defs.SUB + Defs.SUB / 2
+	s.prev_x = s.hero_x
+	s.prev_y = s.hero_y
+	s.creatures.list.clear()
+	var out: Array = []
+	for o in [Vector2i(1, 0), Vector2i(0, 1)]:
+		var c: Dictionary = s.creatures.spawn(Defs.Creature.STALKER, q + o)
+		c.cd = 0
+		out.append(c)
+	return out
+
+func test_stalkers_leave_him_alone_after_a_knock_out(t) -> void:
+	var s = _sim(Defs.Difficulty.HARD)
+	var cs := _just_back(t, s)
+	if cs.is_empty():
+		return
+	var far := 0
+	for i in 30 * 30 - 1:
+		s.step()
+		if i == 30 * 20:
+			for c in cs:
+				far = maxi(far, Defs.tile_dist(s.creatures.tile_of(c), s.hero_tile()))
+		if s.hero_down > 0 or s.hero_hp < Defs.HERO_HP - 60:
+			break
+	t.check(s.hero_down == 0 and s.hero_guard > 0, "no knock-out in the first 30 s (down %d, guard %d)" % [s.hero_down, s.hero_guard])
+	t.check(far >= 8, "the stalkers walked off (%d tiles after 20 s)" % far)
+	for c in cs:
+		t.check(int(c.tg) == -1, "nobody hunts him in the calm (target %d)" % int(c.tg))
+
+func test_damage_still_counts_after_six_seconds(t) -> void:
+	var s = _sim(Defs.Difficulty.HARD)
+	s._respawn()
+	var hp: int = s.hero_hp
+	s.hurt_hero(5, "a test")
+	t.check(s.hero_hp == hp, "safe at once after a respawn")
+	s.hero_guard -= Defs.HERO_RESPAWN_GUARD
+	s.hurt_hero(5, "a test")
+	t.check(s.hero_hp == hp - 5, "after 6 s other damage counts again (hp %d)" % s.hero_hp)
+
+func test_hitting_a_stalker_ends_the_calm(t) -> void:
+	var s = _sim(Defs.Difficulty.HARD)
+	var cs := _just_back(t, s)
+	if cs.is_empty():
+		return
+	s.creatures.hit(s, cs[0], 1)
+	t.check(s.hero_guard == 0, "he hit one: the calm is over (guard %d)" % s.hero_guard)
+
+func test_the_walk_draws_no_random_number(t) -> void:
+	var s = _sim(Defs.Difficulty.HARD)
+	var cs := _just_back(t, s)
+	if cs.is_empty():
+		return
+	s.creatures.refresh(s)
+	s.creatures._scan_players(s)
+	var before: Array = [s.rng.state]
+	for c in cs:
+		t.check(s.creatures._walk_off(s, c, s.hero_tile(), Vector2i(s.hero_x, s.hero_y)), "the stalker walks off")
+	var after: Array = [s.rng.state]
+	t.check(before == after, "no random number was drawn")
+
+## Two players: the friend's hero just came back; the stalker beside him leaves, and still bites once the calm is over.
+func test_calm_for_a_friend_too(t) -> void:
+	var Mp = load("res://tests/test_mp_creatures.gd")
+	var r: Array = Mp._setup(t)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var p = r[1]
+	p.hero.guard = Defs.HERO_RESPAWN_CALM - Defs.HERO_RESPAWN_GUARD
+	var c: Dictionary = Mp._stalker_at(s, r[2])
+	c.cd = 0
+	var hp: int = p.hero.hp
+	s.creatures._tick_stalker(s, c, true)
+	t.check(p.hero.hp == hp and int(c.tg) == -1, "in the calm it does not bite (hp %d -> %d, target %d)" % [hp, p.hero.hp, int(c.tg)])
+	p.hero.guard = 0
+	c.x = p.hero.x
+	c.y = p.hero.y
+	c.stun = 0
+	s.creatures._retarget(s, c)
+	s.creatures._tick_stalker(s, c, true)
+	t.check(p.hero.hp < hp, "after it, it bites again (hp %d -> %d)" % [hp, p.hero.hp])

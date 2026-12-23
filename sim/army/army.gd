@@ -1293,7 +1293,7 @@ func _hero_ok(u: int, lim: int, pid: int = 0) -> bool:
 		return false
 	var p = sim.players[pid]
 	var h = p.hero
-	if h.down > 0 or h.guard > 0 or not p.present:
+	if h.down > 0 or Defs.hero_safe(h.guard) or not p.present:
 		return false
 	var dx := Defs.wrap_delta_sub(h.x, x[u])
 	var dy: int = h.y - y[u]
