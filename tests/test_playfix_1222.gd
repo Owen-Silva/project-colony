@@ -303,13 +303,13 @@ func scene_test_health_words_keep_off_the_heart(t) -> void:
 	for sz in SIZES:
 		var keep: int = GameTheme.ui_scale
 		var main = _main_at(t, sz)
-		await t.process_frame
 		var hs = main.hud_survival
+		_sort(hs.root)
 		main.sim.hero_hp = Defs.HERO_HP
 		for cold in [0, 90]:
 			main.sim.hero_cold = cold
 			hs.refresh(main.sim)
-			await t.process_frame
+			_sort(hs.root)
 			var l: Label = hs.hp_label
 			t.check(l.text == ("Cold! %d/%d" if cold > 0 else "Health %d/%d") % [Defs.HERO_HP, Defs.HERO_HP], "%s: '%s'" % [sz, l.text])
 			var f := l.get_theme_font(&"font")
