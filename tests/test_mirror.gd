@@ -39,10 +39,10 @@ static func _on(h, l, steps := 40) -> String:
 
 ## What a family's review or the sunrise in the last step leaves behind: the crew's places, counted in a step. (A
 ## played town had it: "test_first_turn_crew_orders" looks for the turn, here it is asked by hand.)
-static func _counted(h) -> int:
+static func _counted(h, forget := true) -> int:
 	Look.on = Look.STEP
 	var n: int = h.colony.cit.crew_places()
-	if h.has_method("_forget_tick"):
+	if forget and h.has_method("_forget_tick"):
 		h._forget_tick()             # the end of a step does this since the repair
 	Look.on = Look.LOOK
 	return n
@@ -72,22 +72,35 @@ func test_mirror_crew_pay_after_a_count(t) -> void:
 	var parted := _on(h, l)
 	t.check(parted == "", "MIRROR crew pay after a count: %s" % parted)
 
-## A town with its charter: two new public camps, not staffed yet, count as crew places; the player takes them down and
-## touches the crew panel in the same turn. The host must not hire people for camps that are gone.
+## A town with its charter: new public camps, not staffed yet, count as crew places; the player takes them down and
+## touches the crew panel in the same turn. The host must not hire people for camps that are gone. First the case with
+## the remembered count left standing, as before the repair: there the two games have to part, or it proves nothing.
 func test_mirror_crew_after_a_camp_goes(t) -> void:
+	var kept := _camps_go(t, false)
+	t.check(kept != "", "the case can part: with the old count kept the two games stay equal")
+	print("  [mirror] camps, old count kept: %s" % kept)
+	var parted := _camps_go(t, true)
+	t.check(parted == "", "MIRROR crew after a camp goes: %s" % parted)
+
+static func _camps_go(t, forget: bool) -> String:
 	var h = FT._load(FT._families(Sandbox.START_TOWN))
-	var ids := [FT._built(h.colony, "forager"), FT._built(h.colony, "woodcutter")]
+	var ids := []
+	for i in 3:
+		ids.append_array([FT._built(h.colony, "forager"), FT._built(h.colony, "woodcutter")])
 	h.colony.cit_host._psj_tick = -1
-	var n := _counted(h)
+	var n := _counted(h, forget)
 	var crew: int = h.colony.cit.crew_ids().size()
-	print("  [mirror] charter: crew %d, places %d, camps %s" % [crew, n, ids])
-	t.check(n > crew and not ids.has(0), "the case is set up: crew %d, places %d" % [crew, n])
+	var idle: int = h.colony.cit_host.cit_idle_adults().size()
+	print("  [mirror] charter: crew %d, places %d, idle %d, camps %s" % [crew, n, idle, ids])
+	t.check(n > crew and idle > 0 and not ids.has(0), "the case is set up: crew %d, places %d, idle %d" % [crew, n, idle])
 	var l = FT._load(SaveSystem.to_json(h, 1))
 	Walk.seat(l)
-	_both(h, l, [Commands.deconstruct(0, ids[0]), Commands.deconstruct(0, ids[1]),
-		{"type": "cit_crew", "slots": 1, "pay": DC.CREW_PAY_DEFAULT}])
-	var parted := _on(h, l)
-	t.check(parted == "", "MIRROR crew after a camp goes: %s" % parted)
+	var cmds := []
+	for id in ids:
+		cmds.append(Commands.deconstruct(0, id))
+	cmds.append({"type": "cit_crew", "slots": 1, "pay": DC.CREW_PAY_DEFAULT})
+	_both(h, l, cmds)
+	return _on(h, l)
 
 # --- two big work areas while the game is paused ------------------------------------------------------------
 
