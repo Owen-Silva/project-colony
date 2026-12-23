@@ -294,9 +294,12 @@ func _fill(s: Dictionary, key: String, val: String, subs: Array, chg: Array, hea
 		return
 	var d := int(chg[0])
 	var col: Color = P.BRASS[1] if up == 0 or d == 0 else EUI.trend_color(d, up > 0)
-	(p.arrow as Arrow).set_dir(signi(d), col)
+	(p.arrow as Arrow).set_dir(signi(d), col if d != 0 else Color(0, 0, 0, 0))     # no change = no arrow, no dash
 	(p.chg as Label).text = String(chg[1])
 	(p.chg as Label).add_theme_color_override(&"font_color", col)
+
+## look-fix: a change that reads as 0: the words, no arrow, no colour.
+const NO_CHANGE := [0, "no change"]
 
 ## Change in percentage points since the first day of the history.
 func _chg_pts(hist: Dictionary, k: String) -> Array:
@@ -304,7 +307,7 @@ func _chg_pts(hist: Dictionary, k: String) -> Array:
 	if a.size() < 2:
 		return []
 	var d := int(a[a.size() - 1]) - int(a[0])
-	return [d, EUI.pct_signed(d).replace("%", " pts")]
+	return [d, EUI.pct_signed(d).replace("%", " pts")] if EUI.shown_bp(d) != 0 else NO_CHANGE
 
 ## Relative change (bp of the first value) since the first day of the history.
 func _chg_rel(hist: Dictionary, k: String) -> Array:
@@ -312,14 +315,14 @@ func _chg_rel(hist: Dictionary, k: String) -> Array:
 	if a.size() < 2 or int(a[0]) == 0:
 		return []
 	var d := int((float(a[a.size() - 1]) - float(a[0])) * 10000.0 / absf(float(a[0])))
-	return [d, EUI.pct_signed(d)]
+	return [d, EUI.pct_signed(d)] if EUI.shown_bp(d) != 0 else NO_CHANGE
 
 func _chg_abs(hist: Dictionary, k: String) -> Array:
 	var a: Array = hist.get(k, [])
 	if a.size() < 2:
 		return []
 	var d := int(a[a.size() - 1]) - int(a[0])
-	return [d, ("+" if d > 0 else "") + EUI.short(d)]
+	return [d, ("+" if d > 0 else "") + EUI.short(d)] if d != 0 else NO_CHANGE
 
 func _update_charts(s: Dictionary, hist: Dictionary) -> void:
 	var day := int(s.get("day", 0))
@@ -522,7 +525,7 @@ static func gdp_card(s: Dictionary, from := 0) -> Array:
 	# stats._growth: the last year on the year before, or (in the second year) the last days/2 on the days/2 before
 	var vs := "real output %s on last year" % EUI.pct_signed(g) if closed >= 2 * DE.YEAR_DAYS \
 		else "real output of the last %d days %s on the %d before" % [closed / 2, EUI.pct_signed(g), closed / 2]
-	return [EUI.money_short(s, gdp), ["output"], [g, EUI.pct_signed(g) + (" yr" if closed >= 2 * DE.YEAR_DAYS else "")],
+	return [EUI.money_short(s, gdp), ["output"], [g, EUI.pct_signed(g) + (" yr" if closed >= 2 * DE.YEAR_DAYS else "")] if EUI.shown_bp(g) != 0 else NO_CHANGE,
 		"GDP %s over the last %d days (a year); %s." % [EUI.money(s, gdp), DE.YEAR_DAYS, vs]]
 
 ## The world day (the top bar's "Day N") on which the first economy year since the charter is over; 0 = no world.
