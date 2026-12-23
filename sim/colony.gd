@@ -711,6 +711,7 @@ func _verify_kept(what: String, kept, fresh) -> void:
 	cache_stats[0] += 1
 	if kept != fresh:
 		cache_stats[2] += 1
+		printerr("KEPT WRONG %s tick %d pid %d" % [what, tick, pid])
 		if cache_wrong.size() < 8:
 			cache_wrong.append("%s tick %d pid %d: kept %s, fresh %s" % [what, tick, pid, str(kept).left(90), str(fresh).left(90)])
 
