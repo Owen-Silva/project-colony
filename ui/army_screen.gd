@@ -1209,13 +1209,14 @@ static func host_tiles(info: Dictionary) -> int:
 
 ## The same clock and words as their letter and the label on the map (CivWar._march_time).
 static func host_when(info: Dictionary, t: int) -> String:
+	var sea := info.has("sea")             # war-l7
 	match int(info.state):
 		CivWar.St.MUSTER:
 			if int(info.launch) > t:
-				return "Arming, marches in %s" % CivWar._march_time(int(info.launch) - t)
+				return ("Arming, comes by sea in %s" if sea else "Arming, marches in %s") % CivWar._march_time(int(info.launch) - t)
 			return "Armed and ready to march"
-		CivWar.St.MARCH: return "On the march, arrives in %s" % CivWar._march_time(int(info.arrive) - t)
-		CivWar.St.HERE: return "Attacking now"
+		CivWar.St.MARCH: return ("Coming by sea, arrives in %s" if sea else "On the march, arrives in %s") % CivWar._march_time(int(info.arrive) - t)
+		CivWar.St.HERE: return "Landing craft off your coast" if sea and int(info.sea.phase) == CivWar.Landing.Ph.IN else "Attacking now"
 		CivWar.St.LEAVE: return "Leaving your colony"
 	return "On the way home, back in %s" % CivWar._march_time(int(info.arrive) - t)
 
