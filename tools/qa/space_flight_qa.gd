@@ -502,10 +502,7 @@ func _big_map(s) -> void:
 	s.paused = false
 	await qa.tap(KEY_ESCAPE)
 	await qa.wait(0.3)
-	if sm.is_open():
-		await qa.tap(KEY_ESCAPE)
-		await qa.wait(0.3)
-	check("Esc closes the space map", not sm.is_open())
+	check("one Esc closes the space map", not sm.is_open())
 	await qa.esc_clear()
 
 func _run() -> void:

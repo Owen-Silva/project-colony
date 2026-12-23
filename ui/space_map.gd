@@ -527,7 +527,8 @@ func _refresh() -> void:
 	var inside := level_system >= 0
 	place.text = _system_label(level_system) if inside else "All stars"
 	back_btn.text = "Back" if inside else "Close"
-	hint.text = ("Click: select   Wheel: zoom   Drag: move   Right-click or Esc: back to the galaxy" if inside
+	hint.text = ("Click: select   Wheel: zoom   Drag: move   Right-click: back to the galaxy   Esc: close" if inside and not travel.is_empty()
+		else "Click: select   Wheel: zoom   Drag: move   Right-click or Esc: back to the galaxy" if inside
 		else "Click: select   Double-click: open   Wheel: zoom   Drag: move   Right-click or Esc: close")
 	_fill_card()
 	_relayout()
@@ -733,7 +734,10 @@ func _input(event: InputEvent) -> void:
 		return
 	var esc: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
 	var right: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT
-	if esc or right:
+	if esc and not travel.is_empty():     # opened to travel: Esc goes back to the pad or the big map at once
+		get_viewport().set_input_as_handled()
+		close()
+	elif esc or right:
 		get_viewport().set_input_as_handled()
 		back()
 
