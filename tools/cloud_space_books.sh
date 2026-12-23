@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Lane space-books: tools/space_books_probe.gd for SB_SEEDS x SB_SIZES (default 4 seeds x 3 sizes), SB_JOBS at a time.
 # Prints every SB* line, then "script errors: N" and "cases: done/asked". SB_DUMP=1 keeps the daily rows in the log.
+# Windows (compare the SBH lines): cloudtest --committed --os windows --timeout 90 -- "bash tools/cloud_space_books.sh"
 # cloudtest --committed --timeout 60 --setup "<godot setup>" -- "bash tools/cloud_space_books.sh"
 set -u
+case "$(uname -s)" in
+	MINGW*|MSYS*) GODOT_BIN=${GODOT_BIN:-$PWD/Godot_v4.7.2-stable_win64_console.exe}
+		[ -f "$GODOT_BIN" ] || { curl -fsSL -o g.zip https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip && unzip -oq g.zip; } ;;
+esac
 G=${GODOT_BIN:-$PWD/Godot_v4.7.2-stable_linux.x86_64}
 "$G" --headless --path . --import >/dev/null 2>&1
 mkdir -p sb_out

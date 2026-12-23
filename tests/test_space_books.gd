@@ -22,7 +22,7 @@ static func _differs(a, b, path: String) -> String:
 	if a is Dictionary:
 		var out := ""
 		for k in a:
-			if out.length() > 300:
+			if out.length() > 3000:
 				break
 			out += " %s.%s missing" % [path, k] if not b.has(k) else _differs(a[k], b[k], "%s.%s" % [path, k])
 		return out
@@ -31,10 +31,12 @@ static func _differs(a, b, path: String) -> String:
 			return " %s size %d/%d" % [path, a.size(), b.size()]
 		var out := ""
 		for i in a.size():
-			if out.length() > 300:
+			if out.length() > 3000:
 				break
 			out += _differs(a[i], b[i], "%s[%d]" % [path, i])
 		return out
+	if a is String and String(a).contains("Day "):
+		return ""                                # the town's diary for people to read: the day is written in the text
 	return "" if a == b else " %s %s/%s" % [path, str(a), str(b)]
 
 func test_sleep_leaves_the_sim_alone_and_its_text_reads_back(t) -> void:
@@ -55,7 +57,7 @@ func test_the_diary_keeps_the_last_sunrises(t) -> void:
 	var pid: int = s.colony.pid
 	t.check(diary.rows(pid).is_empty(), "put on in the middle of a day: no row yet")
 	var seen: Array = []
-	for i in 6:
+	for i in Books.KEEP + 2:
 		s.day_time = Defs.DAY_TICKS - 2    # a short day: only the sunrise matters here
 		s.step()
 		diary.note(s)
@@ -66,13 +68,13 @@ func test_the_diary_keeps_the_last_sunrises(t) -> void:
 	var rows: Array = diary.rows(pid)
 	t.check(rows.size() == Books.KEEP, "%d rows are kept (got %d)" % [Books.KEEP, rows.size()])
 	if rows.size() == Books.KEEP:
-		t.check(int(rows[3][0]) == s.day and int(rows[0][0]) == s.day - 3, "one row a day, the newest last")
-		t.check(int(rows[3][2 + Defs.Res.FOOD]) == seen[5], "a row is the stock at that sunrise")
+		t.check(int(rows[-1][0]) == s.day and int(rows[0][0]) == s.day - Books.KEEP + 1, "one row a day, the newest last")
+		t.check(int(rows[-1][2 + Defs.Res.FOOD]) == seen[-1], "a row is the stock at that sunrise")
 		var b: Dictionary = Books.open(s, diary)
 		var logs: int = Defs.Res.LOGS
-		var net: int = int(rows[3][2 + logs]) - int(rows[0][2 + logs])
-		var made: int = int(rows[3][2 + Defs.RES_COUNT + logs]) - int(rows[0][2 + Defs.RES_COUNT + logs])
-		t.check(int(b.towns[0].use[logs]) == maxi(0, made - net) * Books.K / 3, "what is used up a day is the average of those days")
+		var net: int = int(rows[-1][2 + logs]) - int(rows[0][2 + logs])
+		var made: int = int(rows[-1][2 + Defs.RES_COUNT + logs]) - int(rows[0][2 + Defs.RES_COUNT + logs])
+		t.check(int(b.towns[0].use[logs]) == maxi(0, made - net) * Books.K / (Books.KEEP - 1), "what is used up a day is the average of those days")
 	var d2 = Books.Diary.new()
 	d2.from_save(JSON.parse_string(JSON.stringify(diary.to_save())))
 	t.check(d2.canonical() == diary.canonical(), "the diary saves and loads")
@@ -174,7 +176,8 @@ func test_wake_after_days_plays_and_saves(t) -> void:
 func test_a_day_in_the_books(t) -> void:
 	var K: int = Books.K
 	var town := {"pid": 0, "still": 0, "stock": Books._zeros(), "make": Books._zeros(), "use": Books._zeros(), "cap": 100 * K,
-		"room": 20 * K, "beds": 12 * K, "pop": 10 * K, "pop0": 10 * K, "eat": 5 * K, "grow": 1 * K, "hungry": 0}
+		"room": 20 * K, "beds": 12 * K, "pop": 10 * K, "pop0": 10 * K, "eat": 5 * K, "grow": 1 * K, "hungry": 0,
+		"cribs": 1 * K, "born": 0, "kids": 0}
 	var F: int = Defs.Res.FOOD
 	var L: int = Defs.Res.LOGS
 	town.stock[F] = 80 * K
@@ -197,6 +200,13 @@ func test_a_day_in_the_books(t) -> void:
 		Books.day(bk)
 	t.check(int(town.pop) == 12 * K, "no more people than beds")
 	t.check(int(town.stock[F]) + int(town.stock[L]) == 100 * K, "a full town stays full")
+	town.cap = 2000 * K
+	town.stock[F] = 900 * K
+	town.cribs = 2 * K
+	town.born = 1 * K
+	for i in 3:
+		Books.day(bk)
+	t.check(int(town.kids) == 2 * K and int(town.pop) == 14 * K, "children come while there is food and a free bed at home")
 
 func test_200_sleeps_keep_the_memory_flat(t) -> void:
 	Sim.citizens_new_worlds = true
