@@ -997,7 +997,7 @@ static func _navy_tech(id: String) -> String:
 	return _tech_name(id)
 
 static func _tech_name(id: String) -> String:
-	for row in Tech.NODES:
+	for row in Tech.NODES + Tech.SPACE_NODES:
 		if String(row.id) == id:
 			return String(row.name)
 	return id
