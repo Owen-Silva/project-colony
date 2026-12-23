@@ -132,8 +132,8 @@ func step(sim) -> void:
 		solid.plan(sim, rows[sid])
 	solid.index(rows, _sids())
 
-## Every live player squad as [pid, leader's tile x, y, squad], squad id order; soldiers of a player who is away or
-## shielded come as pid -1 - pid.
+## Every player squad with somebody on his feet as [pid, leader's tile x, y, squad], squad id order (the leader is down:
+## the first who stands); soldiers of a player who is away or shielded come as pid -1 - pid.
 func _foes(sim) -> Array:
 	var out: Array = []
 	var S = sim.army.squads
@@ -145,8 +145,14 @@ func _foes(sim) -> Array:
 		if not open.has(pid):
 			open[pid] = CivWar._open(sim, pid)
 		var ld: int = S.leader[sq]
-		if ld < 0:
-			ld = S.members[sq][0]
+		if ld < 0 or sim.army.state[ld] == AD.St.DOWNED:
+			ld = -1
+			for u in S.members[sq]:
+				if sim.army.state[u] != AD.St.DOWNED:
+					ld = u
+					break
+			if ld < 0:
+				continue           # (nobody of them is on his feet)
 		out.append([pid if open[pid] else -1 - pid, sim.army.x[ld] / AD.SUB, sim.army.y[ld] / AD.SUB, sq])
 	return out
 

@@ -148,6 +148,35 @@ func test_away_in_a_siege(t) -> void:
 	t.check(s.town_fight.fighting(sid), "the fight goes on")
 	t.check(shot == 0 and _hp(s, his) == a, "the soldiers of the one who is away stand in it unhurt (%d of %d) and aim at nobody (%d)" % [_hp(s, his), a, shot])
 
+# --- 3. Only people on their feet keep a fight open -----------------------------------------------------
+
+func test_all_down_is_no_fight(t) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	var mine := TF._troops(s, 6, w[3], w[4])
+	TF._steps(s, 30)
+	t.check(s.town_fight.fighting(sid) and s.town_fight._foes(s).size() == 1, "a squad before the town: a fight")
+	var m: Array = Array(s.army.squads.members[mine[0]])
+	var ld: int = s.army.squads.leader[mine[0]]
+	var last: int = m[-1] if m[-1] != ld else m[0]
+	for u in m:
+		if u != last:
+			s.army._down(u, -1)
+	var f: Array = s.town_fight._foes(s)
+	t.check(f.size() == 1 and f[0][1] == s.army.x[last] / AD.SUB and f[0][2] == s.army.y[last] / AD.SUB,
+		"one still stands: the squad counts, at his tile (%s)" % [f])
+	s.army._down(last, -1)
+	t.check(s.army.squads.size(mine[0]) == 6 and s.town_fight._foes(s).is_empty(), "all of them down: nobody is there")
+	for i in (TownFight.LEAVE_TICKS + 90) / 30:
+		for u in m:                      # (nobody bleeds out or is helped up meanwhile)
+			if s.army.is_live(u):
+				s.army.down_t[u] = s.tick
+		TF._steps(s, 30)
+	t.check(not s.town_fight.fighting(sid), "and the fight is over")
+
 # --- 4. Out of a town, with a mountain behind the exit -------------------------------------------------
 
 ## Soldiers east of the houses, still on the map a town steers by, leave for a place `far` tiles off it. Right behind the edge
