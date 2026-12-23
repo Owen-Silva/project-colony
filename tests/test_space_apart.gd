@@ -183,6 +183,8 @@ func test_apart_a_war_is_not_lost_in_sleep(t) -> void:
 	s.relations.shelter(1, s.tick)
 	T._says(u, false, 0)
 	Rest._row(u, to).stay = 0
+	for r in u.fleet.rows:                       # (Sam's ship landed a while ago)
+		r.t0 = u.tick - Rest.SOON
 	t.check(s.relations.war(s.tick) and s.relations.shielded(1, s.tick), "setup: a war, and Sam is sheltered for now")
 	for i in 10:
 		if not u.asleep(to):
