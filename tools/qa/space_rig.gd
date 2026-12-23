@@ -7,8 +7,17 @@ const Defs = preload("res://sim/defs.gd")
 const Rig = preload("res://tests/test_space_pad.gd")
 const ShipRig = preload("res://tests/test_space_ship.gd")
 
-## {"pad": the pad's building, "spot": the town's corner}; {} = no room.
-static func town(s) -> Dictionary:
+## {"pad": the pad's building, "spot": the town's corner}; {} = no room. For player `pid`, with `more` grown colonists.
+static func town(s, pid := 0, more := 12) -> Dictionary:
+	var was: int = s._acting
+	s._enter_player(s.players[pid])
+	var out := _build(s, pid, more)
+	s._enter_player(s.players[was])
+	if not out.is_empty():
+		stand(s, pid, out.spot + Vector2i(6, 10))
+	return out
+
+static func _build(s, pid: int, more: int) -> Dictionary:
 	s.difficulty = Defs.Difficulty.PEACEFUL
 	s.colony.difficulty = Defs.Difficulty.PEACEFUL
 	s.colony.tech.levels_switch_on()
@@ -22,13 +31,12 @@ static func town(s) -> Dictionary:
 	Rig._add(s, "warehouse", spot.x + 10, spot.y + 3)
 	for i in 3:
 		Rig._add(s, "house", spot.x, spot.y + 3 + i * 3)
-	ShipRig.new()._grow(s, 0, 12)
+	ShipRig.new()._grow(s, pid, more)
 	for r in Defs.RES_COUNT:
 		s.colony.stock[r] = 36
 	for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.BREAD]:
 		s.colony.stock[r] = 130
 	pad["rk"] = {"s": 5, "n": 0}
-	stand(s, 0, spot + Vector2i(6, 10))
 	return {"pad": pad, "spot": spot}
 
 static func stand(s, pid: int, t: Vector2i) -> void:

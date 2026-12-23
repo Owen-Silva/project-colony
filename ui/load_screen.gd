@@ -32,6 +32,8 @@ const BASE_GOODS := [[R.LOGS, 80], [R.STONE, 20], [R.PLANKS, 30]]
 const BASE_FOOD := 100
 const FOODS := [R.BREAD, R.MEAT, R.FOOD]
 const BASE_LINE := "A first base needs at least 1 grown settler. Bring food, logs and stone too: nobody there has any. It has room for %d goods."
+const NO_TOWN := C.NO_COLONY + "."
+const NO_GOODS := "There are no free goods in storage."
 const OVER_LINE := "The new base has room for %d of these %d goods. %d will wait on the ship."
 
 var root: Control
@@ -164,7 +166,7 @@ func _right(v: VBoxContainer) -> void:
 	room_bar.max_value = Manifest.MAX_GOODS
 	GT.set_min(room_bar, Vector2(238, 6))
 	v.add_child(room_bar)
-	none_lbl = _label(v, "There are no free goods in storage.", "NoGoods")
+	none_lbl = _label(v, NO_GOODS, "NoGoods")
 	scroll = ScrollContainer.new()
 	scroll.name = "LoadScroll"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -328,7 +330,13 @@ static func over_line(p: Dictionary) -> String:
 
 ## What could be on the ship of this good: free in storage, and what is aboard already.
 func _have(r: int, on: Dictionary) -> int:
-	return Manifest.free_goods(_sim.colony, r) + int(on.goods.get(r, 0))
+	var c = _town()
+	return (Manifest.free_goods(c, r) if c != null else 0) + int(on.goods.get(r, 0))
+
+## MY colony on the planet of this ship, null = I have none there. Never `sim.colony`: that is player 0's.
+func _town():
+	var p = _sim.player(_me)
+	return p.colony if p != null else null
 
 func _crew_max(on: Dictionary) -> int:
 	return mini(Manifest.MAX_PEOPLE, int(on.people) + _can.size())
@@ -419,11 +427,12 @@ func send() -> void:
 # --- Drawing -----------------------------------------------------------------------------------
 
 func refresh(uni, sim) -> void:
-	if not _open or uni == null or sim == null or sim.colony == null:
+	if not _open or uni == null or sim == null:
 		return
 	_uni = uni
 	_sim = sim
-	_can = _who_can(sim.colony)
+	var town = _town()
+	_can = _who_can(town) if town != null else []
 	var on := aboard()
 	if _wait > 0:
 		if empty(on):                       # everything is back in town: now the smaller plan
@@ -446,8 +455,8 @@ func refresh(uni, sim) -> void:
 	_text(crew_lbl, "Settlers: %d of %d" % [plan.people, Manifest.MAX_PEOPLE])
 	_off(crew_minus, "" if int(plan.people) > 0 else "Nobody is picked yet.")
 	var full := "The ship has room for %d settlers." % Manifest.MAX_PEOPLE
-	_off(crew_plus, "" if int(plan.people) < top else full if top >= Manifest.MAX_PEOPLE else "Nobody else can leave the town.")
-	_text(crew_note, "%d grown colonists can leave the town." % (_can.size() + int(on.people)))
+	_off(crew_plus, "" if int(plan.people) < top else full if top >= Manifest.MAX_PEOPLE else "Nobody else can leave the town." if town != null else NO_TOWN)
+	_text(crew_note, "%d grown colonists can leave the town." % (_can.size() + int(on.people)) if town != null else NO_TOWN)
 	var fresh: bool = _to >= 0 and not uni.planets_of(_me).has(_to)
 	_show(base_line, fresh)
 	var left := Manifest.MAX_GOODS - _count(plan)
@@ -476,6 +485,7 @@ func refresh(uni, sim) -> void:
 			elif n >= have:
 				e = "All of it is on the ship."
 			_off(w.btns[i], e)
+	_text(none_lbl, NO_GOODS if town != null else NO_TOWN)
 	_show(none_lbl, not any)
 	_show(scroll, any)
 	var why := why_not(on)

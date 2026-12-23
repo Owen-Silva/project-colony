@@ -270,7 +270,8 @@ class Around:
 	func look(): pass
 	func _modal(): return false
 
-class Sky:
+## No flight is on the screen. (Not "Sky": Godot has a class of that name.)
+class NoFlight:
 	extends RefCounted
 	var ship := {}
 	func is_open(): return false
@@ -289,7 +290,7 @@ func test_space_landing_line_when_i_see_it(t) -> void:
 	ui.main = a
 	for k in ["view", "load_screen", "space_map", "card", "away", "ships"]:
 		ui.set(k, a)
-	ui.flight = Sky.new()
+	ui.flight = NoFlight.new()
 	ui._watched = 1
 	ui.refresh()
 	a.bodies = {1: a}
