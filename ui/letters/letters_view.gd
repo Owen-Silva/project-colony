@@ -95,11 +95,17 @@ static func gift_max(colony, res: String) -> int:
 static func colonists(colony) -> int:
 	return colony.agents.size() if colony != null else 0
 
+## Player `pid` has a colony in this world (a stand-in sim without players counts as yes).
+static func has_colony(sim, pid: int) -> bool:
+	if sim == null or not "players" in sim or pid < 0 or pid >= sim.players.size() or sim.players[pid] == null:
+		return true
+	return sim.players[pid].colony != null
+
 ## Other players a letter can go to: every seat but mine, not defeated. [pid, ...] in pid order.
 static func recipients(sim, me: int) -> Array:
 	var out: Array = []
-	if sim == null:
-		return out
+	if sim == null or not has_colony(sim, me):
+		return out                       # a courier walks from my colony: without one nobody can be written to
 	for pid in sim.players.size():
 		var p = sim.players[pid]
 		if pid == me or p == null or p.colony == null or bool(p.defeated):
@@ -135,7 +141,7 @@ static func check(sim, me: int, to: int, text: String, res: String, n: int) -> S
 
 static func _basic(sim, me: int, to: int) -> String:
 	if not player_ok(sim, me) or sim.players[me].colony == null:
-		return "No colony to send from."
+		return Contract.NO_COLONY + "."
 	if not player_ok(sim, to) or to == me:
 		return "Pick who the letter is for."
 	if bool(sim.players[to].defeated):

@@ -506,7 +506,8 @@ static func pack_amount(sim, res) -> int:
 static func is_storage(sim, id: int) -> bool:
 	if sim == null or id == 0:
 		return false
-	var b = colony(sim).building(id)
+	var c = colony(sim)
+	var b = c.building(id) if c != null else null
 	return b != null and STORAGE_KINDS.has(String(b.kind)) and bool(b.get("done", true))
 
 # --- Command dictionaries (exact shapes, as sim/commands.gd) --------------------------------

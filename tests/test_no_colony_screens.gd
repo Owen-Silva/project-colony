@@ -74,6 +74,7 @@ static func enter(m, s, me: int) -> void:
 	if m.landing_laws != null and m.landing_laws.is_open():
 		m.landing_laws.close()
 	m.playing = true
+	m.mouse_override = Vector2(-4000, -4000)      # main._update_target reads my colony for a building under the mouse
 	m.set_hand("")
 
 static func _close_game(m) -> void:
@@ -138,7 +139,8 @@ static func _tour(t, m, s, me: int) -> void:
 	_frames(m, 120)
 	for e in screens(m, s):
 		(e[2] as Callable).call()
-		_frames(m, 20)
+		if home or e[0] != "storage":            # no store ever opens for a visitor, so main's frame need not stand it
+			_frames(m, 20)
 		var up: bool = (e[1] as Control).visible
 		t.check(up, "%s: %s did not open" % [who, e[0]])
 		t.check(line_up(e[1]) == (up and not home and bool(e[4])), "%s: %s: the no colony line is %s" % [who, e[0],

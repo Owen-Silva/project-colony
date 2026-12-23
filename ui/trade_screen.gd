@@ -238,7 +238,7 @@ func refresh(p_sim) -> void:
 		_for_sim = p_sim.get_instance_id()
 		_for_trade = tr.get_instance_id() if tr != null else 0
 	clock_label.text = SurvivalHud.clock_at(p_sim, Contract.clock_x(p_sim))   # lane sun-l6: local time at my home
-	if NoColony.cover(panel.get_child(0) as Container, not Contract.has_colony(p_sim)):
+	if NoColony.cover(panel.get_child(0) as Container, not Contract.has_colony(p_sim), 1, panel):
 		return
 	if tr == null:
 		return

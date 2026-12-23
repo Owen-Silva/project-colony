@@ -271,7 +271,7 @@ func _refresh(force: bool) -> void:
 	if not _open or sim == null:
 		return
 	refreshes += 1
-	if NoColony.cover(panel.get_child(0) as Container, _colony() == null):
+	if NoColony.cover(panel.get_child(0) as Container, _colony() == null, 1, panel):
 		return
 	if _rec_pressed:
 		var why := recruit_refusal()

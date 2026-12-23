@@ -167,7 +167,12 @@ func _process(_delta: float) -> void:
 		if _ground != null:
 			_reset(null)                               # (helper with no colony: draw nothing)
 		return
-	var g = _col(sim).ground
+	var gc = _col(sim)
+	if gc == null:
+		if _ground != null:
+			_reset(null)                               # no colony here: no piles and no carriers of its own
+		return
+	var g = gc.ground
 	if g != _ground:
 		_reset(g)
 	var tick: int = sim.tick

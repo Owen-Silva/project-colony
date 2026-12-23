@@ -158,17 +158,17 @@ func _near_water(sim, ear: Vector2i) -> float:
 func _find_fires(sim) -> void:
 	_fires.clear()
 	_burning.clear()
-	if sim.colony == null:
-		return
 	if not MeView.is_mp(sim):
-		_fires_of(sim.colony, null)
+		if sim.colony != null:
+			_fires_of(sim.colony, null)
 		return
 	# MP-VIEW: a fire is heard by distance from the ear, so every colony's counts (1 Hz). PvP fog: a rival's
 	# campfire or burning building only where I have explored (MeView.sees_built, as its sprite); mine always.
 	var my := me if me >= 0 and me < sim.players.size() else 0
 	var ex = MeView.explore(sim, my)
 	for pid in sim.players.size():
-		_fires_of(sim.players[pid].colony, null if pid == my else ex)
+		if sim.players[pid].colony != null:
+			_fires_of(sim.players[pid].colony, null if pid == my else ex)
 
 ## `ex` (MP, a rival colony): my explore; null = every fire (mine, or N=1).
 func _fires_of(col, ex) -> void:

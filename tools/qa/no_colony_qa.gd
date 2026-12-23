@@ -116,10 +116,19 @@ func seen() -> Dictionary:
 func name_of(b) -> String:
 	return String(b.text) if b is Button and b.text != "" else (String(b.tooltip_text) if b.tooltip_text != "" else String(b.name))
 
+## Every screen shut with real Esc presses (esc_clear knows only the windows main._modal counts).
+func clear() -> void:
+	for i in 4:
+		if not (main.cit_ui.people.is_open() or main.cit_ui.gov.is_open() or main.overview.is_open()):
+			break
+		await qa.tap(KEY_ESCAPE)
+		await qa.frames(2)
+	await qa.esc_clear()
+
 ## Opens a screen with `open`, takes its picture, prints its texts, then clicks every button it brought.
 func screen(name: String, open: Callable, press := true) -> void:
 	at(name)
-	await qa.esc_clear()
+	await clear()
 	await settle(6)
 	var had := seen()
 	await open.call()
@@ -127,7 +136,7 @@ func screen(name: String, open: Callable, press := true) -> void:
 	await shot(name)
 	print("NC TEXT %s: %s" % [name, texts(had)])
 	if not press:
-		await qa.esc_clear()
+		await clear()
 		return
 	var todo: Array = all_buttons().filter(func(b): return not had.has(b.get_instance_id()))
 	for b in todo.slice(0, 60):
@@ -137,7 +146,7 @@ func screen(name: String, open: Callable, press := true) -> void:
 		if SKIP.any(func(w): return nm.to_lower().contains(w)):
 			continue
 		if not b.is_visible_in_tree():
-			await qa.esc_clear()
+			await clear()
 			await open.call()
 			await settle(8)
 			if not is_instance_valid(b) or not b.is_visible_in_tree():
@@ -149,7 +158,7 @@ func screen(name: String, open: Callable, press := true) -> void:
 		await qa.click(b)
 		await qa.frames(4)
 	at(name)
-	await qa.esc_clear()
+	await clear()
 	await settle(6)
 
 func slot(i: int) -> void:
@@ -232,11 +241,11 @@ func walk_about() -> void:
 					await shot("town_click_%d" % int(p.pid))
 				await qa.click(sp, MOUSE_BUTTON_RIGHT)
 				await settle(4)
-	await qa.esc_clear()
+	await clear()
 	at("drag select")
 	await qa.drag(c - Vector2(200, 120), c + Vector2(200, 120))
 	await settle(10)
-	await qa.esc_clear()
+	await clear()
 
 func more() -> void:
 	at("more")
@@ -245,7 +254,7 @@ func more() -> void:
 	await settle(10)
 	await shot("more")
 	print("NC TEXT more: %s" % texts(had))
-	await qa.esc_clear()
+	await clear()
 	for a in ["options", "help", "overview", "save"]:
 		await screen("more_" + a, func(): main._more_action(a), a != "save")
 
@@ -256,7 +265,7 @@ func keys() -> void:
 		at("key " + OS.get_keycode_string(k))
 		await qa.tap(k)
 		await settle(8)
-	await qa.esc_clear()
+	await clear()
 	main.hud_hidden = false
 	s.paused = false
 	at("command mode")
@@ -270,7 +279,7 @@ func keys() -> void:
 			await qa.tap(k)
 			await qa.drag(c - Vector2(90, 60), c + Vector2(90, 60))
 			await settle(10)
-	await qa.esc_clear()
+	await clear()
 	at("build something")
 	main.set_hand("house")
 	await settle(10)
@@ -281,7 +290,7 @@ func keys() -> void:
 	await qa.drag(c, c + Vector2(120, 0))
 	await settle(10)
 	main.set_hand("")
-	await qa.esc_clear()
+	await clear()
 
 func map() -> void:
 	at("map")
@@ -307,7 +316,7 @@ func map() -> void:
 	await settle(20)
 	at("map C (main.gd)")
 	await qa.tap(KEY_C)
-	await qa.esc_clear()
+	await clear()
 
 ## The letters, the desk and the players list, on a stand-in session.
 func mp(kit, me: int) -> void:
@@ -389,7 +398,7 @@ func town() -> void:
 	await screen("storage", func(): main.open_storage(_store()), false)
 	for e in [["army", main.army_screen, func(): main.army_screen.open(s)], ["gov", main.cit_ui.gov, main.cit_ui.gov.open],
 			["econ", main.econ_screen, func(): main.econ_screen.open(s)]]:
-		await qa.esc_clear()
+		await clear()
 		at("%s tabs" % e[0])
 		(e[2] as Callable).call()
 		await settle(10)
@@ -401,7 +410,7 @@ func town() -> void:
 				b.pressed.emit()
 				await settle(12)
 				await shot("%s_tab%d" % [e[0], i])
-		await qa.esc_clear()
+		await clear()
 	var kinds := {}
 	for b in s.colony.buildings:
 		if not kinds.has(b.kind):

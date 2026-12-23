@@ -138,6 +138,7 @@ var _keys_panel: PanelContainer     # the map's key list card, bottom right (V-9
 var _key_labels: Array[Label] = []  # key | action labels, row by row
 var army_keys := false              # main, every frame: squads are picked on the map, so the card lists ARMY_KEYS
 var _keys_army := false             # what the labels show now
+var _no_colony := false             # lane space2: I have no colony in this world (_sync_colony)
 var _power_box: PanelContainer      # the power legend's card (holds _power_legend + the colour key)
 var _power_swatches: Array[Control] = []
 var _legend_src := ""               # PowerOverlay.summary the legend was last built from
@@ -660,8 +661,11 @@ func at_closest_zoom() -> bool:
 
 ## My colony exists and keeps a power grid (false for a player with no colony).
 func has_power() -> bool:
-	var c = MeView.colony(sim, me) if is_mp(sim) else sim.colony
+	var c = _my_colony()
 	return c != null and "power" in c
+
+func _my_colony():
+	return MeView.colony(sim, me) if is_mp(sim) else sim.colony
 
 ## The building under a screen point (exact footprint, else the nearest icon within 6 px), or 0.
 func pick_building(sp: Vector2) -> int:
@@ -699,6 +703,8 @@ static func building_rect(v, b: Dictionary) -> Rect2:
 
 ## Power overlay on/off (the map's button, or main's P key in part B).
 func set_power_overlay(on: bool) -> void:
+	if _no_colony:
+		on = false                         # lane space2: the overlay shows my own grid
 	power_overlay = on
 	if _power_btn != null:
 		_power_btn.set_pressed_no_signal(on)
@@ -711,7 +717,32 @@ func set_power_overlay(on: bool) -> void:
 func toggle_power_overlay() -> void:
 	set_power_overlay(not power_overlay)
 
+## Lane space2: a player with no colony has no power grid and no colony to centre on: their button and key lines hide.
+func _sync_colony() -> void:
+	_no_colony = not _no_colony
+	_power_btn.visible = not _no_colony
+	if _no_colony:
+		set_power_overlay(false)
+	_key_rows()
+	_laid_for = Vector2.ZERO                   # lay out again below
+
+## The key list's words (the map's own keys, or the army's while squads are picked).
+func _key_rows() -> void:
+	if _key_labels.size() != MAP_KEYS.size() * 2:
+		return
+	var rows: Array = ARMY_KEYS if _keys_army else MAP_KEYS
+	for i in rows.size():
+		var gone: bool = _no_colony and not _keys_army and rows[i][0] == "P"
+		for j in 2:
+			_key_labels[i * 2 + j].text = rows[i][j]
+			_key_labels[i * 2 + j].visible = not gone
+		if _no_colony and rows[i][0] == "C / H":
+			_key_labels[i * 2].text = "H"
+			_key_labels[i * 2 + 1].text = "hero"
+
 func update_frame(_delta: float) -> void:
+	if sim != null and _power_btn != null and _no_colony != (_my_colony() == null):
+		_sync_colony()
 	refresh_palette()
 	regions.update(mcx, mcy, BUILD_BUDGET_USEC)
 	set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, float(maxi(1, GameTheme.scale_for(size) - 1)))
@@ -726,10 +757,7 @@ func update_frame(_delta: float) -> void:
 			_laid_legend = not _power_legend.visible    # the card's height may change: lay out again
 	if army_keys != _keys_army and _key_labels.size() == MAP_KEYS.size() * 2:
 		_keys_army = army_keys
-		var rows: Array = ARMY_KEYS if army_keys else MAP_KEYS
-		for i in rows.size():
-			for j in 2:
-				_key_labels[i * 2 + j].text = rows[i][j]
+		_key_rows()
 	# lane worldview2: also when the key card's minimum size moved after its last layout. A window resize lays out
 	# with the new theme before the labels' new font size reaches the card's minimum, and a Control never shrinks
 	# on its own: at 1080 -> 720 the card kept its 1080 size and slid left under the Pack bar.
@@ -796,7 +824,8 @@ func _layout_ui() -> void:
 	_power_btn.theme = th
 	_power_btn.position = Vector2(x, y)
 	_power_btn.reset_size()
-	y += _power_btn.size.y + 4.0 * k
+	if _power_btn.visible:
+		y += _power_btn.size.y + 4.0 * k
 	var w := maxf(0.0, minf(WP_PANEL_W * k, vs.x * 0.5 - 131.0 * k - 8.0 - x))
 	_power_box.theme = th
 	for sw in _power_swatches:

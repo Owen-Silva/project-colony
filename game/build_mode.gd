@@ -431,5 +431,5 @@ func _layout_dock(follow_clock: bool) -> void:
 	var moved := follow_clock and old_card.position == _dock_card.position and old_card.size.y != _dock_card.size.y
 	dock.follow_clock(roundi(top - dock.position.y) if moved else 0)
 	dock.position = Vector2(6.0 * k, top)
-	dock.size = Vector2(wmin, maxf(bottom - top, 40.0 * k))
+	dock.size = Vector2(wmin, maxf(bottom - top, 40.0 * k) if main.sim == null or my_colony() != null else 0.0)   # no colony: a card round its one line
 	frame.queue_redraw()
