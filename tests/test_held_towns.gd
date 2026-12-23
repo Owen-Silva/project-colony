@@ -856,3 +856,27 @@ func test_rising_is_his_news_alone(t) -> void:
 	s.held_towns._rise(s, r, 5, s.tick)
 	t.check(s.town_fight.fighting(sid) and TownFight._at_war(s, w[1], 1), "they rise, and the other one is at war with them too")
 	t.check(TW._news(s, " rise! ", 0) == 1 and TW._news(s, " rise! ", 1) == 0, "he hears it, the other one does not: %d, %d" % [TW._news(s, " rise! ", 0), TW._news(s, " rise! ", 1)])
+
+## rev-held 6: a town with no grown-up left can not rise: no fight of 0, and no "put down" for nothing.
+func test_nobody_left_to_rise(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	_do(s, "keep", sid)
+	TF._steps(s, 30)
+	var r: Dictionary = s.held_towns.rows[sid]
+	r.ad = 900
+	r.unrest = Held.UNREST_MAX
+	r.warn = 1
+	var news: int = s.players[0].trade.news.size()
+	s.held_towns._rise(s, r, 5, s.tick)
+	t.check(not s.town_fight.fighting(sid) and int(r.rise) == 0 and int(r.warn) == 0 and int(r.unrest) == Held.UNREST_WON, "no fight: %s" % r)
+	t.check(s.held_towns.wars == 0, "and no war with them")
+	t.check(TW._news(s, "is able to fight. There is no rising.") == 1 and TW._news(s, " rise! ") == 0, "he is told")
+	var b = _same(t, s, "nobody rose")
+	TF._steps(s, 60)
+	TF._steps(b, 60)
+	t.check(s.held_towns.rows.has(sid) and s.players[0].trade.news.size() == news + 1, "it is still his, and nothing more is said")
+	t.check(b.state_hash() == s.state_hash(), "and goes on the same%s" % TF._unlike(s, b))

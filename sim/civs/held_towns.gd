@@ -736,7 +736,12 @@ func _rise(sim, r: Dictionary, men: int, t: int) -> void:
 	r.lost = 0
 	r.down = 0
 	_mask(sim)
-	sim.town_fight.open_rising(sim, sid, int(r.pid), t)
+	if sim.town_fight.open_rising(sim, sid, int(r.pid), t) == 0:
+		r.rise = 0
+		r.warn = 0
+		r.unrest = UNREST_WON
+		_mask(sim)
+		_tell(sim, int(r.civ), int(r.pid), "Nobody in %s is able to fight. There is no rising." % _town(sid))
 
 ## town_fight.gd: grown-ups of the town take up arms (they are not among its people meanwhile), come back, or are dead.
 func rebels_out(sid: int, most: int) -> int:

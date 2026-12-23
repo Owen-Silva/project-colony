@@ -220,11 +220,16 @@ func _raise(sim, sid: int, pid: int, lay: Dictionary, t: int) -> Dictionary:
 	return r
 
 ## held_towns.gd: the people of a town a player keeps rise against him.
-func open_rising(sim, sid: int, pid: int, t: int) -> void:
+## Returns how many: with nobody able to fight there is no fight.
+func open_rising(sim, sid: int, pid: int, t: int) -> int:
 	var lay: Dictionary = civs.layout(sid, t)
 	var r := _raise(sim, sid, pid, lay, t)
 	_garrison(sim, r, lay, [pid] + _plaza_mid(lay), t)
+	if int(r.men) == 0:
+		_close(sim, r)
+		return 0
 	_tell(sim, r, "The people of %s rise! %d of them fight your soldiers." % [civs.sets[sid].name, int(r.men)])
+	return int(r.men)
 
 func _open(sim, sid: int, foe: Array, t: int) -> void:
 	var cid: int = civs.sets[sid].civ
