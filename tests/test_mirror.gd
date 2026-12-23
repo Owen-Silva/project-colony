@@ -114,3 +114,37 @@ func test_mirror_two_big_areas_paused(t) -> void:
 	if parted == "":
 		parted = _on(h, l)
 	t.check(parted == "", "MIRROR two big areas while paused: %s" % parted)
+
+# --- a count made at one time, made again by a load ----------------------------------------------------------
+
+const DE = preload("res://sim/econ/defs_econ.gd")
+const L5 = preload("res://tests/test_econ_l5.gd")
+
+## The stock market's mood takes the year's bankruptcies per company. The host kept the number of companies from the
+## last quarter's end, a load counted them anew: with companies founded since, the two moods (saved, part of every
+## share price) part at the next day's end, with no order given at all.
+func test_mirror_exchange_company_count(t) -> void:
+	var l5 = L5.new()
+	var h = l5._open_econ(13)[0]
+	t.check(h.exchange.is_open, "the case is set up: the exchange is open")
+	h.stats.force[DE.Ind.BANKRUPT_Y] = 3
+	for i in 3:                          # one of them is looked at on each day of the quarter
+		l5._firm(h, "bakery", 3000000, 50000000)
+	l5._days(h, 27, 28)
+	var l = l5._econ(13, 3000)[0]
+	for k in ["pq", "rq", "eq", "ser", "dead", "stake", "dirs", "next_ser"]:
+		var v = h.firms.get(k)
+		l.firms.set(k, v.duplicate(true) if typeof(v) == TYPE_DICTIONARY else v)
+	l.stats.force = h.stats.force.duplicate()
+	l.from_dict(JSON.parse_string(JSON.stringify(h.to_dict())))
+	print("  [mirror] companies: host %d, loaded %d" % [h.exchange.n_alive, l.exchange.n_alive])
+	t.check(l.canonical() == h.canonical(), "equal right after the load")
+	for d in range(28, 34):
+		l5._days(h, d, d + 1)
+		l5._days(l, d, d + 1)
+		var a: Array = [Array(h.exchange.mac), h.exchange.index()]
+		var b: Array = [Array(l.exchange.mac), l.exchange.index()]
+		var same: bool = JSON.stringify(h.exchange.to_dict()) == JSON.stringify(l.exchange.to_dict())
+		t.check(same, "MIRROR exchange company count: day %d, mood and index host %s, loaded %s" % [d, a, b])
+		if not same:
+			break
