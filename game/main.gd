@@ -1983,6 +1983,7 @@ func show_body(id: int) -> void:
 	trade_screen.sim = s
 	_army_ui_attach(s, false)
 	_att_mark("army")
+	chunks.clear()               # the old planet's squares go first: nothing of them is dressed for the new one
 	chunks.setup(s.world)
 	_att_mark("chunks")
 	space_ui.view.turned(from, id)

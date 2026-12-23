@@ -215,6 +215,13 @@ static func begin(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArra
 		return _current
 	if _pending != null and _pending.biomes == biomes and _pending.pal == pv:
 		return _pending
+	for o: Planet in _orphans:                    # dropped a moment ago and still painting: it goes on where it is
+		if o.biomes == biomes and o.pal == pv:
+			_orphans.erase(o)
+			if _pending != null:
+				_orphans.append(_pending)
+			_pending = o
+			return o
 	_reap()
 	if _pending != null:
 		_orphans.append(_pending)

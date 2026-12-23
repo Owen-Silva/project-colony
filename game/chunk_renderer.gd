@@ -288,8 +288,7 @@ func _switch(p) -> bool:
 	else:
 		_base = TM.make(Art.get_set(), zoom, p.rows, p.kinds, p.extras)
 	for spr: Sprite2D in _pool:
-		spr.material = _base.duplicate()
-		(spr.material as ShaderMaterial).set_shader_parameter("zoom", zoom)
+		spr.material = null                        # it gets its own when it is used again (_build)
 	for k: Vector2i in _live.keys():
 		var spr: Sprite2D = _live[k]
 		spr.material = _base.duplicate()
@@ -324,7 +323,8 @@ func set_zoom(z: float) -> void:
 	for k in _live:
 		(_live[k].material as ShaderMaterial).set_shader_parameter("zoom", z)
 	for spr: Sprite2D in _pool:
-		(spr.material as ShaderMaterial).set_shader_parameter("zoom", z)
+		if spr.material != null:
+			(spr.material as ShaderMaterial).set_shader_parameter("zoom", z)
 	if objects != null:
 		objects.set_zoom(z)
 
@@ -1013,6 +1013,9 @@ func _build(k: Vector2i) -> void:
 		add_child(spr)
 	else:
 		spr = _pool.pop_back()
+		if spr.material == null:
+			spr.material = _base.duplicate()
+			(spr.material as ShaderMaterial).set_shader_parameter("zoom", zoom)
 		spr.visible = true
 	_live[k] = spr
 	spr.position = _chunk_pos(k)
