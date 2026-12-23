@@ -73,7 +73,8 @@ func _maker(e, f: int) -> bool:
 func _refusal(e, f: int) -> String:
 	if not e.entry.has_method("why_not"):
 		return "unknown"      # a tree from before the rule could say it
-	var w: String = e.entry.why_not(e, f)
+	# (it asks between ticks, so it hands in the colony; a tree from before firm-grow-2 takes no colony)
+	var w: String = e.entry.callv("why_not", [e, f, e._col.get_ref()] if e.entry.get_method_argument_count("why_not") > 2 else [e, f])
 	return "ok" if w == "" else w
 
 func _scan(e, d: int) -> void:

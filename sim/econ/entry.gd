@@ -657,10 +657,10 @@ func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 
 ## v0.2.4 LV-C: the highest level research lets a sector-si building stand at on the map (host.econ_level_max of its
 ## level kind); sectors with no level ladder, or a host without the hook, keep the economy's own DE.level_max.
-func _host_lv_max(e, si: int) -> int:
+func _host_lv_max(e, si: int, col = null) -> int:
 	var top: int = e.firms.s_lvmax[si]
 	var lk := DE.level_kind(si)
-	var ho = e.host()
+	var ho = col if col != null else e.host()
 	if ho == null or not Levels.has_levels(lk) or not ho.has_method("econ_level_max"):
 		return top
 	return clampi(int(ho.econ_level_max(lk)), 1, top)
@@ -671,10 +671,11 @@ const NO_ROOM := -2
 ## v0.2.4 LV-C: may firm fid's building grow lv -> lv + 1? 0 = yes; -1 = no, quietly (research has not unlocked the
 ## level, or the building is burning / locked), NO_ROOM the same; else the cause the news gives (no road, no power, few
 ## services, or a lot whose desirability is under the level's need: low land value).
-func _grow_gate(e, fid: int, si: int, lv: int) -> int:
-	if lv + 1 > _host_lv_max(e, si):
+## col: the colony to ask, for a reader between ticks (why_not), when e.host() is null and the lot would go unasked.
+func _grow_gate(e, fid: int, si: int, lv: int, col = null) -> int:
+	if lv + 1 > _host_lv_max(e, si, col):
 		return -1
-	var ho = e.host()
+	var ho = col if col != null else e.host()
 	var cell: int = e.firms.site(fid)    # merge-cd: a charter firm grows its family's building
 	if ho == null or cell < 0 or not Levels.has_levels(DE.level_kind(si)) or not ho.has_method("econ_desirability"):
 		return 0
@@ -810,8 +811,9 @@ func _exp_scan(e) -> void:
 	_st = 4 if not _cand.is_empty() else 0
 
 ## firm-grow: the rule that keeps firm fid's building at its level now, in the order _exp_scan asks them ("" = none, it
-## may grow at the next quarter's scan). Reads only: for the building's panel and the probe.
-func why_not(e, fid: int) -> String:
+## may grow at the next quarter's scan). Reads only: for the building's panel and the probe. They ask between ticks, when
+## the economy has no host, so they hand in their colony (col): without it the lot is not looked at.
+func why_not(e, fid: int, col = null) -> String:
 	var fm = e.firms
 	var si: int = fm.kind[fid]
 	var lv: int = fm.level[fid]
@@ -849,7 +851,7 @@ func why_not(e, fid: int) -> String:
 		return "no_money"
 	if si == fm._house_si() and not fm.crowded(fid):
 		return "beds_free"
-	var gz := _grow_gate(e, fid, si, lv)
+	var gz := _grow_gate(e, fid, si, lv, col)
 	if gz == NO_ROOM:
 		return "no_room"
 	return "" if gz == 0 else ("locked" if gz < 0 else String(DE.CAUSE_IDS[gz]))

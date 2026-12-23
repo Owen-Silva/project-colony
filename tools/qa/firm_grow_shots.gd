@@ -55,7 +55,7 @@ func _run() -> void:
 			var fid: int = Growth.company_of(c.econ, b)
 			if fid < 0 or not b.done or b.has("up"):
 				continue
-			var why := String(c.econ.entry.why_not(c.econ, fid))
+			var why := String(c.econ.entry.why_not(c.econ, fid, c))
 			var d: Dictionary = Growth.desirability(c, b)
 			if String(d.block) != "":
 				why = "block_" + String(d.block).validate_filename().replace(" ", "_").left(24)

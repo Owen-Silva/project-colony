@@ -154,7 +154,9 @@ func test_firm_grow_the_reason_is_the_rule(t) -> void:
 			e.firms.util_ema[f] = DE.BP
 			e.firms.profit_ema[f] = 1000
 			e.firms.age_d[f] = 30
+	e.sim = s                           # as in a step: the scan looks at the lots
 	_scanned(e, -1)
+	e.sim = null                        # and between ticks, as a panel asks
 	var cand := {}
 	for i in range(0, e.entry._cand.size(), 2):
 		cand[int(e.entry._cand[i])] = true
@@ -162,7 +164,7 @@ func test_firm_grow_the_reason_is_the_rule(t) -> void:
 	var h0: int = e.state_hash()
 	for f in e.firms.n:
 		if e.firms.status[f] == DE.FS_ACTIVE:
-			var w: String = e.entry.why_not(e, f)
+			var w: String = e.entry.why_not(e, f, s.colony)
 			t.check((w == "") == cand.has(f), "firm %d: '%s', candidate %s" % [f, w, cand.has(f)])
 			n += 1
 	t.check(n > 10 and e.state_hash() == h0, "%d companies asked, nothing changed" % n)
@@ -458,6 +460,7 @@ static func _growing_firm(seed: int) -> Array:
 	var fm = e.firms
 	fm.grace_h = -1000000
 	c.instant_build = false
+	e.entry._left = PackedInt64Array()      # no quarter's sums: what a bigger building earns is not asked here
 	for row in _works(c):
 		var b: Dictionary = row[0]
 		var fid: int = row[1]
@@ -514,10 +517,8 @@ func test_firm_grow_no_room_nothing_paid(t) -> void:
 	var cash: int = e.ledger.bal(DE.ACC_FIRM + fid)
 	var jobs: int = e.construction.projects.size()
 	_box(s.colony, r[2], true)
-	e.sim = s
-	var why: String = e.entry.why_not(e, fid)
+	var why: String = e.entry.why_not(e, fid, s.colony)
 	var line: String = P.company_wait(s.colony, r[2], LG.desirability(s.colony, r[2]))
-	e.sim = null
 	t.check(why == "no_room", "the rule: '%s'" % why)
 	t.check(line == "there is no room around it for a bigger building", "the panel: '%s'" % line)
 	_start_hour(s, fid)
@@ -583,3 +584,30 @@ func test_firm_grow_the_gate_is_asked_again(t) -> void:
 		t.check(e.ledger.bal(DE.ACC_FIRM + fid) == cash, "%s: nothing is paid or borrowed" % how)
 		var got: Array = e.news.since(s0)
 		t.check(got.size() == (1 if how == "land" else 0) and (got.is_empty() or String(got[0].text).contains("its land value is too low")), "%s: the news: %s" % [how, str(got)])
+
+## The panel asks between ticks, when the economy has no host: it still gets the lot's answer, and it changes nothing.
+func test_firm_grow_panel_asks_the_lot_between_ticks(t) -> void:
+	var P = load("res://ui/levels_panel.gd")
+	var r := _growing_firm(43)
+	t.check(r[2] != null, "a company that may grow")
+	if r[2] == null:
+		return
+	var c = r[0].colony
+	var b: Dictionary = r[2]
+	var e = c.econ
+	var fid: int = r[1]
+	t.check(e.sim == null and P.company_wait(c, b, LG.desirability(c, b)) == "", "nothing holds it back: '%s'" % P.company_wait(c, b, LG.desirability(c, b)))
+	# Half its people and no shortage: the lot is worth too little. (High margins keep "no demand" out of the way.)
+	e.market.short_bp.fill(0)
+	_staffed(e.firms, fid, 0)
+	e.firms.vc_unit[fid] = 1
+	var d: Dictionary = LG.desirability(c, b)
+	t.check(int(d.score) < int(d.need), "its land value: %d of %d" % [int(d.score), int(d.need)])
+	var h0 := [r[0].state_hash(), e.state_hash()]
+	var line: String = P.company_wait(c, b, d)
+	t.check(line.begins_with("its land value is too low."), "the panel: '%s'" % line)
+	t.check(P.state(c, b).lines.has("Held back: " + line), "in its lines: %s" % str(P.state(c, b).lines))
+	b.fire = 5
+	t.check(e.entry.why_not(e, fid, c) == "locked", "burning: '%s'" % e.entry.why_not(e, fid, c))
+	b.erase("fire")
+	t.check([r[0].state_hash(), e.state_hash()] == h0, "asking changed nothing")

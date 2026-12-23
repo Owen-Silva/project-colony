@@ -75,7 +75,7 @@ static func company_wait(c, b: Dictionary, d: Dictionary) -> String:
 	var short: bool = d.get("parts", []).any(func(p): return String(p[0]) == "short_output")
 	var earn := "" if homes else " " + Growth.help_text(Growth.HELP_SUBSIDY if short else Growth.HELP_SHORTAGE | Growth.HELP_SUBSIDY, good)
 	var sells := "" if homes or short else " " + Growth.help_text(Growth.HELP_SHORTAGE, good)   # an owner plans on the price alone
-	match String(econ.entry.why_not(econ, fid)):
+	match String(econ.entry.why_not(econ, fid, c)):
 		"young":
 			return "it is new. A company waits a few days before it grows"
 		"unused":
