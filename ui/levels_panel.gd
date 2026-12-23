@@ -74,6 +74,7 @@ static func company_wait(c, b: Dictionary, d: Dictionary) -> String:
 	# (no "a shortage would help" under a line that says it is short of it already)
 	var short: bool = d.get("parts", []).any(func(p): return String(p[0]) == "short_output")
 	var earn := "" if homes else " " + Growth.help_text(Growth.HELP_SUBSIDY if short else Growth.HELP_SHORTAGE | Growth.HELP_SUBSIDY, good)
+	var sells := "" if homes or short else " " + Growth.help_text(Growth.HELP_SHORTAGE, good)   # an owner plans on the price alone
 	match String(econ.entry.why_not(econ, fid)):
 		"young":
 			return "it is new. A company waits a few days before it grows"
@@ -83,9 +84,9 @@ static func company_wait(c, b: Dictionary, d: Dictionary) -> String:
 		"no_profit":
 			return "it makes no profit" + ("." + earn if earn != "" else "")
 		"no_demand":
-			return "the town has enough homes for the people here" if homes else "the town has enough %s." % good + earn
+			return "the town has enough homes for the people here" if homes else "the town has enough %s" % good + ("." + sells if sells != "" else "")
 		"low_return":
-			return "a bigger building would not earn enough" + ("." + earn if earn != "" else "")
+			return "a bigger building would not earn enough" + ("." + sells if sells != "" else "")
 		"beds_free":
 			return "it still has free beds. It grows when every bed is taken"
 		"no_money":

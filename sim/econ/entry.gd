@@ -747,7 +747,6 @@ func _exp_scan(e) -> void:
 	var lv_top: PackedInt64Array = fm.s_lvmax
 	var dir_exp: int = fm.DIR_EXPAND
 	var ctl_bp: int = fm.CONTROL_BP
-	var subs := _subs(e)             # firm-grow: what the town adds to each sale
 	for fid in fm.n:
 		if f_st[fid] != DE.FS_ACTIVE or f_proj[fid] >= 0 or f_lvl[fid] >= lv_top[f_kind[fid]]:
 			continue
@@ -761,8 +760,7 @@ func _exp_scan(e) -> void:
 		var g: int = s_g[si]
 		var price: int = m_px[g]
 		var vc: int = maxi(1, f_vc[fid])
-		var sub: int = subs[g]
-		var margin_bp: int = (price + price * sub / DE.BP - vc) * DE.BP / vc
+		var margin_bp: int = (price - vc) * DE.BP / vc
 		if not forced and m_sh[g] <= EXP_SHORT_BP and margin_bp <= EXP_MARGIN_BP:
 			continue
 		var lv: int = f_lvl[fid]
@@ -774,7 +772,7 @@ func _exp_scan(e) -> void:
 			capex = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
 			xcost[xk] = capex
 		var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)
-		var profit_d: int = units * (p_exp + p_exp * sub / DE.BP - vc) - capex * fm.dep_q_bp(si) / DE.BP / DE.QUARTER_DAYS
+		var profit_d: int = units * (p_exp - vc) - capex * fm.dep_q_bp(si) / DE.BP / DE.QUARTER_DAYS
 		var r: int = profit_d * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - tax_bp) / DE.BP
 		var score: int = r - hurdle
 		if forced:
@@ -830,8 +828,7 @@ func why_not(e, fid: int) -> String:
 	var g: int = fm.s_g[si]
 	var price: int = m.prices[g]
 	var vc: int = maxi(1, int(fm.vc_unit[fid]))
-	var sub: int = _subs(e)[g]
-	var margin_bp: int = (price + price * sub / DE.BP - vc) * DE.BP / vc
+	var margin_bp: int = (price - vc) * DE.BP / vc
 	if not forced and int(m.short_bp[g]) <= EXP_SHORT_BP and margin_bp <= EXP_MARGIN_BP:
 		return "no_demand"
 	var capex: int = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
@@ -839,7 +836,7 @@ func why_not(e, fid: int) -> String:
 		var extra: int = fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
 		var units: int = mini(extra, _left[si]) if _left[si] > 0 else (mini(extra, m.sales_ema[g] / (_prod_n[si] + 2)) if margin_bp > EXP_MARGIN_BP else 0)
 		var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)
-		var profit_d: int = units * (p_exp + p_exp * sub / DE.BP - vc) - capex * fm.dep_q_bp(si) / DE.BP / DE.QUARTER_DAYS
+		var profit_d: int = units * (p_exp - vc) - capex * fm.dep_q_bp(si) / DE.BP / DE.QUARTER_DAYS
 		if profit_d * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - _tax) / DE.BP <= hurdle:
 			return "low_return"
 	if maxi(0, e.ledger.bal(DE.ACC_FIRM + fid) - fm.reserve(fid)) + e.bank.project_limit(capex) < capex:
@@ -848,16 +845,6 @@ func why_not(e, fid: int) -> String:
 		return "beds_free"
 	var gz := _grow_gate(e, fid, si, lv)
 	return "" if gz == 0 else ("locked" if gz < 0 else String(DE.CAUSE_IDS[gz]))
-
-## firm-grow: the subsidy (bp of sales) an owner counts on, per good: nothing while the town is behind with its bills
-## and has stopped paying subsidies (Government._subsidies).
-func _subs(e) -> PackedInt64Array:
-	var gv = e.gov
-	if gv.arrears_on & 1 != 0:
-		var none := PackedInt64Array()
-		none.resize(DE.G)
-		return none
-	return gv.subsidy
 
 ## Stage 4: up to EXP_PER_HOUR candidates an hour, best first, MAX_EXPANSIONS a quarter. A candidate that is no longer
 ## the same idle active firm (closed, its fid reused, a project started meanwhile) is passed over.
