@@ -13,6 +13,7 @@ const Books = preload("res://sim/space/books.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const OrderTable = preload("res://sim/space/order_table.gd")
+const CourierRoute = preload("res://sim/courier_route.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
 
@@ -25,6 +26,7 @@ const NEAR := 2 * Defs.COLONY_RADIUS   # an enemy this near a town keeps the pla
 
 const E_NO_TOWN := "You have no town on %s."
 const E_HERO := "Your hero has to be on %s for that."
+const E_ROAD := "That road crosses water or a building."
 const E_WAIT := "Too many orders at once. Wait until your town is awake."
 
 ## After the planets have stepped, before the ships move.
@@ -186,8 +188,20 @@ static func wake(u, id: int) -> String:
 	w.stay = u.tick + (SOON if (n.held as Array).is_empty() else STAY)
 	_news(u, id, got.news)
 	for cmd: Dictionary in n.held:
-		u.enqueue_net(cmd)
+		if _road_ok(u, got.sim, cmd):
+			u.enqueue_net(cmd)
 	return ""
+
+## A letter or a deal sent while the planet slept: the host had no map to check its road on, so every machine does now.
+static func _road_ok(u, s, cmd: Dictionary) -> bool:
+	if not String(cmd.get("type", "")) in ["letter", "deal", "diplo"] or not cmd.get("route") is String or cmd.route == "":
+		return true
+	var pid := Flights.whole(cmd.by) if cmd.get("by") != null else 0
+	var p = s.player(pid)
+	if p == null or p.colony == null or CourierRoute.land_ok(s.world, p.colony.home, cmd.route) == "":
+		return true
+	Flights.tell(u, pid, -1, E_ROAD)
+	return false
 
 ## What each player's town there did meanwhile. The newest wake of a planet replaces the one before.
 static func _news(u, id: int, news: Dictionary) -> void:
@@ -202,6 +216,11 @@ static func _news(u, id: int, news: Dictionary) -> void:
 			u.told[int(t.pid)] = {}
 		u.told[int(t.pid)][id] = {"tick": u.tick, "ticks": int(news.ticks), "goods": goods, "came": int(t.came),
 			"born": int(t.born), "hungry": int(t.hungry_days)}
+
+## The awake planets other than `but` where this player's town is in a raid, a war or a fight (game/sleep.gd wakes him).
+static func trouble(u, pid: int, but: int) -> Array:
+	return u.ids.filter(func(id): return id != but and u.bodies[id].player(pid) != null
+		and u.bodies[id].players[pid].colony != null and _fight(u.bodies[id]) != "")
 
 ## An order for a sleeping planet: it waits, and the planet wakes for it.
 static func hold(u, id: int, cmd: Dictionary) -> void:

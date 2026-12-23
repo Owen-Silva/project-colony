@@ -1003,3 +1003,27 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
 - **Save / hash:** key `diplo`, only once a player used it. Everything derived (`next_due`, `wars`, `CivLife.bans`) is rebuilt
   on load.
 - **Proof:** `tests/test_civ_diplo.gd`; `tools/cloud_diplo_xplat.sh` (Linux and Windows).
+
+### Planets and ships (lane space-wire, 2026-12-22, PROTO stays 14, `sim/space/universe.gd`)
+
+- **One game, many planets.** `Lockstep` drives a `Universe`: `sim` is its home planet, `uni.bodies` the planets awake. One
+  turn steps every planet awake and the ship clock (`Universe.step`), all at home's speed. A pause stops everything.
+- **Command:** a command may carry `body`, a planet id. None = home; an unknown planet, a fraction, a text or a list = the
+  command is dropped. Pause, speed, joins, leaves, names, difficulty and the war setting reach every planet, awake or asleep.
+- **New PLAYER commands:** `space_load`, `space_unload`, `space_launch`, `space_land`, `space_name` (builders in
+  `sim/commands.gd`). Numbers must be whole; every refusal is one event to the sender and changes nothing.
+- **Orders from afar** (`sim/space/order_table.gd`): a town's orders work on every planet where the sender has a town. Orders
+  to a hero's body work only on the planet he stands on.
+- **Where a player is:** `uni.where(pid)` = a planet id, or minus a ship's id. A leave keeps it; a join puts him back there.
+  `player_online` for another planet carries `hero: false`.
+- **Sleep** (`sim/space/rest.gd`): decided at the end of a tick from hashed state only. A sleeping planet is a text, its hash
+  and its books. An order to one waits (`naps[id].held`, at most 64) and wakes it 30 ticks later. Reading ahead runs on a
+  worker; no step looks at how far it is, the turn that needs the planet waits for it.
+- **Host gate:** letters, deals and diplo are checked against the planet they are for. The host has no map of a sleeping
+  planet, so every machine checks the road when it wakes. The ban check on a deal's answer needs the planet awake: a banned
+  player's old offer on a sleeping planet can still be answered.
+- **Join and resync:** the snapshot is the whole save: planets, ships, sleeping planets with the orders that wait.
+- **Hash:** `uni.space_hash()` and every planet's; a mismatch names the planet and the part (`2:army`, `w:space`).
+- **Save:** `sim.space`, only once a rocket was loaded or a planet away exists; then save version 10, which older games refuse. A world
+  without it saves and hashes exactly as before.
+- **Proof:** `tests/test_space_wire.gd`, `test_space_flights.gd`, `test_space_rest.gd`, `test_space_net.gd`.

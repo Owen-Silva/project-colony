@@ -335,9 +335,10 @@ func tick(delta: float) -> void:
 		_log("my colony landed at turn %d" % ls.turn)
 		attached.emit(ls.sim, true)
 	if ls.sim != null:
-		var lt = ls.sim.get("letters")   # lane letters-net: null until the first letter (zero cost without letters)
-		if lt != null and not (lt.news as Array).is_empty():
-			_letter_news(lt)
+		for id: int in ls.uni.ids:       # SPACE: letters stay on their planet; every awake one has its news
+			var lt = ls.uni.bodies[id].get("letters")   # lane letters-net: null until the first letter (zero cost without letters)
+			if lt != null and not (lt.news as Array).is_empty():
+				_letter_news(lt, id)
 	if ls.sim != null and role != "" and Time.get_ticks_msec() >= _ping_at:
 		_ping_round(Time.get_ticks_msec())
 	if role == "host":
@@ -383,7 +384,7 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 		# friends, or an mp world from before names): it gets them
 		_host_sys(Commands.player_names(0, 0, my_name, my_civ, int(sim.players[0].color)))
 	for pl in sim.players:   # nobody else is here yet: their heroes leave the world until they rejoin
-		if (int(pl.pid) != 0 or server) and bool(pl.present):   # (a server: colony 0's player is not here either)
+		if (int(pl.pid) != 0 or server) and ls.uni.online(int(pl.pid)):   # (a server: colony 0's player is not here either; SPACE: also one whose hero is on another planet or aboard)
 			_host_sys(Commands.player_offline(0, int(pl.pid)))
 	if not pvp():   # the sim starts with PvP on: tell it once that this world has it off
 		grant(pvp_cmd(false))
@@ -2024,7 +2025,7 @@ static func clean_name(s: String) -> String:
 func _sys_add(kind: String, text: String, pid := -1, color := -1) -> void:
 	if pid >= 0 and color < 0:
 		color = _color_of(pid)
-	var ln := {"kind": kind, "text": text, "pid": pid, "color": color, "ms": _ms()}
+	var ln := {"kind": kind, "text": text + _news_on, "pid": pid, "color": color, "ms": _ms()}
 	sys_lines.append(ln)
 	if sys_lines.size() > SYS_KEEP:
 		sys_lines.pop_front()
@@ -2080,8 +2081,10 @@ func _on_letter_dropped(pid: int, why: String) -> void:
 ## recipient (a letter line, or "A gift from X arrived" for a gift-only letter, plus a gift line when it carried
 ## goods: n sent, kept = what fit; only the text's emptiness is read, never the text); "stopped" -> the
 ## soldiers' owner (by) and, when no "lost" came for that letter, the sender.
-func _letter_news(lt) -> void:
+## SPACE: on = the planet it happened on; the line names it when it isn't home.
+func _letter_news(lt, on := 0) -> void:
 	var me := my_pid
+	_news_on = " (on %s)" % ls.uni.body_name(on) if on != 0 else ""
 	for nw in lt.news:
 		if me < 0 or not (nw is Dictionary):
 			continue
@@ -2121,15 +2124,19 @@ func _letter_news(lt) -> void:
 					else:
 						_sys_add("letter", T_HOME % _name_of(to) + (T_HOME_LEFT % goods if goods != "" else ""), to)
 			"lost", "stopped":
-				if from == me and not (id >= 0 and _lost_said.has(id)):
+				var said = id if on == 0 else "%d/%d" % [on, id]
+				if from == me and not (id >= 0 and _lost_said.has(said)):
 					if id >= 0:
 						if _lost_said.size() > 256:
 							_lost_said.clear()
-						_lost_said[id] = true
+						_lost_said[said] = true
 					_sys_add("lost", T_LOST % _name_of(to), to)
 				if kind == "stopped" and int(nw.get("by", -1)) == me:
 					_sys_add("stopped", T_STOPPED % _name_of(from), from)
 	(lt.news as Array).clear()
+	_news_on = ""
+
+var _news_on := ""     # SPACE: " (on Mira)" while _letter_news writes the lines of another planet
 
 ## "20 logs" for a resource (index into Defs.RES_NAMES, or a Defs.RES_IDS name) and a count; "" when n is 0.
 static func _goods(res, n: int) -> String:

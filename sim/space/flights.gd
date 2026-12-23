@@ -421,9 +421,9 @@ static func lose(u, id: int) -> String:
 	var hero: bool = (r.load as Dictionary).has("hero")
 	var to := Manifest.nearest_home(u.gal(), u.bodies, pid, int(r.from))
 	if to < 0:
-		for id: int in u.planets_of(pid):
-			if to < 0 and u.open_body(id) != null:   # his only town is on a planet asleep
-				to = id
+		for body: int in u.planets_of(pid):
+			if to < 0 and u.open_body(body) != null:   # his only town is on a planet asleep
+				to = body
 	if to < 0:
 		to = u.HOME
 	var why := Manifest.lose(u.bodies[to], pid, r.load)

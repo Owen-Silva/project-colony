@@ -46,6 +46,7 @@ signal resync_refused(slot: int, why: String)   # host: this player desyncs agai
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
 const Universe = preload("res://sim/space/universe.gd")
+const Flights = preload("res://sim/space/flights.gd")
 const Commands = preload("res://sim/commands.gd")
 
 const TURN_HZ := 30
@@ -447,18 +448,10 @@ func _build_bundle() -> String:
 			var scope := Commands.scope_of(String(cmd.get("type", "")))
 			if scope == Commands.PLAYER:
 				var t := String(cmd.get("type", ""))
-				if t == "letter" or t == "letter_read":   # lane letters-net: the host's gate (letter_gate)
-					var ok := letter_gate(pid_of_slot(s), cmd, u)
+				if t == "letter" or t == "letter_read" or t == "deal" or t == "diplo":   # the host's gates (below)
+					var ok := _gate(t, pid_of_slot(s), cmd, u)
 					if not ok.is_empty():
 						keep.append(ok)
-				elif t == "deal":   # civs-b1: the same gate for a deal's courier (deal_gate)
-					var dk := deal_gate(pid_of_slot(s), cmd, u)
-					if not dk.is_empty():
-						keep.append(dk)
-				elif t == "diplo":   # civs-c1: an offer to a civ costs a letter credit (diplo_gate)
-					var dg := diplo_gate(pid_of_slot(s), cmd, u)
-					if not dg.is_empty():
-						keep.append(dg)
 				else:
 					keep.append(cmd)
 			elif scope == Commands.WORLD:
@@ -545,8 +538,31 @@ const LETTER_PTS := 1024                 # == WaterRoute.MAX_PTS (tests check)
 
 var _letter_credit := {}                  # host: pid -> [credit in turns (cap LETTER_BURST * LETTER_EVERY), turn]
 
+## lane letters-net, civs-b1 (deal), civs-c1 (diplo): the gate for one command that may send a courier.
+## SPACE: the gates know no "body": it comes off here, the gate checks that planet's map and deals, and it goes back on.
+## A sleeping planet has no map to look at: its roads are checked on every machine when it wakes (sim/space/rest.gd).
+func _gate(t: String, pid: int, cmd: Dictionary, u: int) -> Dictionary:
+	var on = sim
+	var body := 0
+	if cmd.has("body"):
+		body = Flights.whole(cmd["body"])
+		if uni == null or not (uni.bodies.has(body) or uni.naps.has(body)):
+			return {}
+		on = uni.bodies.get(body)
+		cmd = cmd.duplicate()
+		cmd.erase("body")
+	var ok := {}
+	match t:
+		"deal": ok = deal_gate(pid, cmd, u, on)
+		"diplo": ok = diplo_gate(pid, cmd, u, on)
+		_: ok = letter_gate(pid, cmd, u, on)
+	if body != 0 and not ok.is_empty():
+		ok["body"] = body
+	return ok
+
 ## The command to put in the bundle (a clean copy), or {} = drop it. u = the turn being built (the rate clock).
-func letter_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
+## on = the planet it is for (home's Sim; null = none to look at: no land check).
+func letter_gate(pid: int, cmd: Dictionary, u: int, on = sim) -> Dictionary:
 	if pid < 0:
 		return {}
 	if String(cmd.get("type", "")) == "letter_read":
@@ -562,10 +578,10 @@ func letter_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
 	var ok := letter_ok(cmd)
 	if ok.is_empty():
 		return {}
-	return _letter_pass(pid, ok, u)
+	return _letter_pass(pid, ok, u, on)
 
 ## The rate limit and the land check for one command that sends a courier (a letter; civs-b1: a deal).
-func _letter_pass(pid: int, ok: Dictionary, u: int) -> Dictionary:
+func _letter_pass(pid: int, ok: Dictionary, u: int, on = sim) -> Dictionary:
 	var full := LETTER_BURST * LETTER_EVERY
 	var b: Array = _letter_credit.get(pid, [full, u])
 	var credit := mini(full, int(b[0]) + maxi(0, u - int(b[1])))
@@ -576,9 +592,9 @@ func _letter_pass(pid: int, ok: Dictionary, u: int) -> Dictionary:
 	_letter_credit[pid] = [credit - LETTER_EVERY, u]
 	# Land check after the credit is spent, so a bad route still costs credit and the rate limit caps host time.
 	# v0.2.3: a vessel letter may come without a route (no foot fallback then); a route that is there is checked.
-	if ok.has("route") and sim != null and pid < sim.players.size() and sim.players[pid].colony != null:
-		var home: Vector2i = sim.players[pid].colony.home
-		if CourierRoute.land_ok(sim.world, home, String(ok.get("route", ""))) != "":
+	if ok.has("route") and on != null and pid < on.players.size() and on.players[pid].colony != null:
+		var home: Vector2i = on.players[pid].colony.home
+		if CourierRoute.land_ok(on.world, home, String(ok.get("route", ""))) != "":
 			letter_dropped.emit(pid, "route")
 			return {}
 	return ok
@@ -677,7 +693,7 @@ static func _whole(v) -> bool:
 const Deals = preload("res://sim/deals.gd")
 var deal_bar := Callable()
 
-func deal_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
+func deal_gate(pid: int, cmd: Dictionary, u: int, on = sim) -> Dictionary:
 	if pid < 0:
 		return {}
 	var ok := Deals.read(cmd)
@@ -690,27 +706,27 @@ func deal_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
 	if (ok.pts as Array).size() > LETTER_PTS or (String(ok.route) != "" and not _route_shape(ok.route)):
 		return {}
 	var other := int(ok.get("to", -1))
-	if op != "offer" and sim != null and sim.deals != null:
-		other = int(sim.deals.theirs(sim.deals.deal(int(ok.id)), pid).get("pid", -1))
+	if op != "offer" and on != null and on.deals != null:
+		other = int(on.deals.theirs(on.deals.deal(int(ok.id)), pid).get("pid", -1))
 	if other >= 0 and deal_bar.is_valid() and bool(deal_bar.call(other)):
 		letter_dropped.emit(pid, "banned")
 		return {}
 	if String(ok.route) == "":
 		ok.erase("route")   # nothing for the land check
-	return _letter_pass(pid, ok, u)
+	return _letter_pass(pid, ok, u, on)
 
 ## Host gate for a client's "diplo" command (civs-c1): rebuilt from its known keys; offers and counters spend a letter
 ## credit (the same bucket), answers pass free.
 const Diplo = preload("res://sim/civs/diplo.gd")
 
-func diplo_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
+func diplo_gate(pid: int, cmd: Dictionary, u: int, on = sim) -> Dictionary:
 	if pid < 0:
 		return {}
 	var ok := Diplo.read(cmd)
 	if ok.is_empty():
 		return {}
 	ok["tick"] = int(cmd.get("tick", 0)) if _whole(cmd.get("tick", 0)) else 0
-	return _letter_pass(pid, ok, u) if ok.op == "offer" or ok.op == "counter" else ok
+	return _letter_pass(pid, ok, u, on) if ok.op == "offer" or ok.op == "counter" else ok
 
 ## A client's WORLD command anyone may make at once (plan section 6): resume, and slowing down.
 func _at_once(cmd: Dictionary) -> bool:

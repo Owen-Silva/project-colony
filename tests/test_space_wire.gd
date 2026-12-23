@@ -27,8 +27,8 @@ static func _game(sd := 4242) -> Array:
 ## Sam's hero goes from home to planet `to` and founds a town there (what a landing does).
 static func _settle(u, to: int, pid := 1) -> void:
 	var s = u.bodies[to]
+	u.set_where(pid, to)                     # (first: he is online while he stands at home)
 	u.home.set_present(pid, false)
-	u.set_where(pid, to)
 	var from: Vector2i = Player.land_point(s.seed, 0, s.world.gen)
 	s.set_present(pid, true)
 	s._found_colony(s.players[pid], Landing.find(s.world, from.x, from.y).spot)
@@ -163,11 +163,16 @@ func test_spacewire_research_is_shared(t) -> void:
 	u.step()
 	var h = u.home.players[1].colony.tech
 	var a = u.bodies[g[1]].players[1].colony.tech
-	var new: Array = h.NODES.map(func(n): return n.id).filter(func(k): return not h.done.has(k)).slice(0, 2)
+	var new := [h.NODES[-1].id, h.NODES[-2].id]
+	for k in new:
+		h.done.erase(k)
+		a.done.erase(k)
+	u.step()
+	t.check(not h.done.has(new[0]) and not a.done.has(new[1]), "nobody knows the two yet")
 	h.unlock(new[0])
 	a.unlock(new[1])
 	u.step()
-	t.check(new.size() == 2 and new.all(func(k): return h.done.has(k) and a.done.has(k)), "what one town learns the other knows (%s)" % [new])
+	t.check(new.all(func(k): return h.done.has(k) and a.done.has(k)), "what one town learns the other knows (%s)" % [new])
 
 ## Finding 5: who is where and the ships are in the save and in the hash every machine compares.
 func test_spacewire_saved_and_hashed(t) -> void:
