@@ -58,6 +58,17 @@ func _open_route() -> bool:
 		return false
 	return check("the button opens the route screen", rs.is_open())
 
+## No button of the list lies under its scroll bar.
+func _bar_free(what: String) -> void:
+	var bar: VScrollBar = rs.scroll.get_v_scroll_bar()
+	if not bar.is_visible_in_tree():
+		return
+	var under: Array = []
+	for b in rs.scroll.find_children("*", "Button", true, false):
+		if b.is_visible_in_tree() and QA.rect_of(b).end.x > QA.rect_of(bar).position.x + 0.5:
+			under.append(String(b.name))
+	check(what + ": the scroll bar covers no button", under.is_empty(), "%s" % [under])
+
 func _add(id: String) -> void:
 	await _press("RouteAdd")
 	await _press("RoutePick_" + id)
@@ -77,6 +88,7 @@ func _set_up() -> bool:
 	await _shot("r2-empty")
 	await _press("RouteAdd")
 	_fits("goods", rs, rs.panel)
+	_bar_free("goods")
 	await _shot("r3-goods")
 	await _press("RoutePick_iron")
 	for i in 3:
@@ -166,6 +178,7 @@ func _trip(s) -> void:
 		_fits("map", sm, sm.panel)
 		await _shot("r8-map")
 		if check("and has a button for it", btn != null):
+			await _in_list(btn)
 			await qa.click(btn)
 			await qa.wait(0.4)
 			check("Show route opens the route", rs.is_open() and rs.ship == ship and not sm.is_open())
@@ -216,10 +229,12 @@ func _full_list(tag: String) -> void:
 	check("%s: a seventh is refused with the reason" % tag, rs.add_btn.disabled and rs.add_btn.tooltip_text.contains("6 kinds"), rs.add_btn.tooltip_text)
 	await _press("RouteKeepMore_5")
 	_fits(tag + " full list", rs, rs.panel)
+	_bar_free(tag + " full list")
 	await _shot("r12-%s-full" % tag)
 	await _press("RouteOff_5")
 	await _press("RouteAdd")
 	_fits(tag + " goods", rs, rs.panel)
+	_bar_free(tag + " goods")
 	await _shot("r13-%s-goods" % tag)
 	await qa.tap(KEY_ESCAPE)
 	await qa.wait(0.3)
