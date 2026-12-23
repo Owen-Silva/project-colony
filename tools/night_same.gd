@@ -46,7 +46,7 @@ func _run() -> void:
 		main.colony_view.levels_view.flush()
 		for t: String in times:
 			s.day_time = times[t]
-			for wx: String in (["", "rain", "snow", "fog"] if t == "midnight" else [""]):
+			for wx: String in (["", "rain", "snow", "fog", "edge"] if t == "midnight" else [""]):
 				await _shot_pair("z%s_%s%s" % [zf, t, "_" + wx if wx != "" else ""], wx)
 	# made up lights and boxes over the real midnight town: every count, on and off screen, tiny to wider than the screen
 	s.day_time = times["midnight"]

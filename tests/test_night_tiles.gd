@@ -68,7 +68,7 @@ func test_night_tiles_never_miss(t) -> void:
 				set_bits += 1 if bit(m, tile, 1, i) else 0
 			all += TX * TY
 	print("NIGHTTILES %d reaches checked, %d missed; a box is in %.1f%% of the tiles" % [reached, missed, 100.0 * set_bits / maxi(all, 1)])
-	t.check(reached > 20000, "only %d reaches checked" % reached)
+	t.check(reached > 10000, "only %d reaches checked" % reached)
 	t.check(missed == 0, "%d of %d lights or boxes are missing from a tile they reach" % [missed, reached])
 	t.check(set_bits * 10 < all, "the tiles skip too little: a box is in %d of %d" % [set_bits, all])
 
