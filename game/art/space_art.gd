@@ -1653,9 +1653,8 @@ static func _helmet(im: Image, h: Image, x: int, y: int, hero: bool, dir: String
 		Px.rect(l, int(c.x) + sx - 1, int(c.y) - 6, 2, 2, P.GLASS[5])
 	Px.rect(l, int(c.x) - 6, int(c.y) + 8, 13, 3, P.METAL[2])
 	Px.rect(l, int(c.x) - 6, int(c.y) + 8, 13, 1, P.METAL[4])
-	if dir != "n":                                    # little lamps on the collar: the face reads at night
-		Px.rect(l, int(c.x) + (5 if dir == "s" else 3), int(c.y) + 8, 2, 2, P.LIT)
-	if dir == "s":
+	if dir == "s":                                    # little lamps on the collar: the face reads at night
+		Px.rect(l, int(c.x) + 5, int(c.y) + 8, 2, 2, P.LIT)
 		Px.rect(l, int(c.x) - 6, int(c.y) + 8, 2, 2, P.LIT)
 	People._layer_on(im, l, P.INK)
 	if hero:                                          # the crest
@@ -1706,6 +1705,7 @@ static func _suit_side(hero: bool, i: int) -> Image:
 	_body(im, by, trim, false)
 	_helmet(im, People._head_colonist(false), 14, 10 + hy, hero, "e")
 	_limb(im, Vector2(26, 31 + by), Vector2(24, 34 + by) + (q["fh"] as Vector2), trim[2], false)
+	Px.rect(im, 27, 29 + hy, 2, 2, P.LIT)             # the collar lamp, over the arm: it must not blink with the steps
 	People._ink(im)
 	return im
 
