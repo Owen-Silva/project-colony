@@ -192,7 +192,7 @@ func _travel() -> Dictionary:
 	var uni = main.uni
 	var to := goal() if map_pad >= 0 else int(uni.target())
 	var pick: Dictionary = picks.get(_key(map_pad), {}) if map_pad >= 0 else {}
-	return {"target": to, "pad": map_pad >= 0, "ships": uni.ships(main.me).filter(func(s): return s.phase_name in ["way", "waiting"]),
+	return {"target": to, "pad": map_pad >= 0, "ships": uni.ships(main.me).filter(func(s): return int(s.phase) in [1, 2]),
 		"mine": uni.planets_of(main.me), "here": here(), "tick": uni.tick,
 		"trip": uni.trip_ticks(here() if map_pad >= 0 else HOME, to) if to >= 0 else 0, "place": pick.get("line", "")}
 

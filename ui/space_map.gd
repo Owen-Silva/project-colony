@@ -212,10 +212,10 @@ static func progress(ship: Dictionary, tick: int) -> float:
 
 ## One line for the list: "Star Hopper to Oru: 3 min 20 s left".
 static func ship_line(ship: Dictionary, to_name: String, tick: int) -> String:
-	match String(ship.phase_name):
-		"way":
+	match int(ship.phase):
+		1:   # on the way (Ships.PH_NAME)
 			return "%s to %s: %s left" % [ship.name, to_name, time_text(int(ship.end) - tick)]
-		"waiting":
+		2:   # waiting for a place
 			return "%s is above %s. Pick a place to land." % [ship.name, to_name]
 	return "%s: getting ready" % ship.name
 
@@ -838,7 +838,7 @@ func _draw_ship(s: Dictionary, marks: Array) -> void:
 			a = _at(it.pos)
 		if it.id == int(s.to):
 			b = _at(it.pos)
-	if a == Vector2.INF or b == Vector2.INF or String(s.phase_name) == "loading":
+	if a == Vector2.INF or b == Vector2.INF or int(s.phase) == 0:
 		return
 	var t := progress(s, int(travel.tick))
 	var n := maxi(1, int(a.distance_to(b) / 5.0))
@@ -846,11 +846,11 @@ func _draw_ship(s: Dictionary, marks: Array) -> void:
 		var f := i / float(n)
 		map.draw_rect(Rect2(a.lerp(b, f).floor(), Vector2(2, 1)), TEXT if f <= t else ORBIT)
 	var at := a.lerp(b, clampf(t, 0.06, 1.0)).floor()
-	if String(s.phase_name) == "waiting":
+	if int(s.phase) == 2:
 		at = b + Vector2(0, -20)
 	var tex := Art.rocket()
 	map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
-	if String(s.phase_name) == "way":
+	if int(s.phase) == 1:
 		marks.append([0, -1000 - int(s.id), at + Vector2(0, 9), time_text(int(s.end) - int(travel.tick))])
 
 ## Names under their mark, most wanted first. A mark that brings its own box (a star) may have its name above or beside
