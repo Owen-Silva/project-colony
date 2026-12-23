@@ -2,8 +2,8 @@
 # lane join-hitch: pictures of a friend joining (tools/qa/mp_blink.gd): host, alice and late, three real games.
 # Judge by "MPQA SUMMARY mode blink", 0 errors, then LOOK at qa_out/mp_blink/shots/blink_*.png.
 set -u
-LATE=${LATE:-20}
-OUT=qa_out/mp_blink
+LATE=${LATE:-20}   # SOLO=1: first two single player landings, alone on the machine
+OUT=${OUT:-qa_out/mp_blink}
 mkdir -p "$OUT"
 G=./Godot_v4.7.2-stable_linux.x86_64
 if [ ! -x "$G" ]; then
@@ -20,6 +20,7 @@ run() {   # run <role> <profile>
 }
 PIDS=()
 T0=$(date +%s)
+if [ -n "${SOLO:-}" ]; then run solo 4; wait; fi
 run host 1
 run alice 2
 run late 3
