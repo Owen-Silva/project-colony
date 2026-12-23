@@ -1011,6 +1011,7 @@ static func slice_names(s) -> Array:
 	for pid in s.players.size():
 		out.append("p%d" % pid)
 		var c = s.players[pid].colony
+		if c == null: continue   # SPACE: a player with no colony here has only its own slice
 		var chunks := maxi(1, ceili(float(c.next_id) / SLICE_IDS))
 		for k in c.canonical_keys():
 			if k == "buildings" or k == "agents":
@@ -1022,10 +1023,14 @@ static func slice_names(s) -> Array:
 
 ## slice_names(s)[u % size] without building the list (one name per turn).
 static func slice_pick(s, u: int) -> String:
-	var chunks := maxi(1, ceili(float(s.players[0].colony.next_id) / SLICE_IDS))   # next_id is the world's
+	var chunks := maxi(1, ceili(float(s.world.next_id) / SLICE_IDS))   # (what every colony's next_id reads)
 	var ks: Array = []
 	var total: int = WORLD_SLICES.size()
 	for p in s.players:
+		if p.colony == null:   # SPACE: as slice_names
+			ks.append(PackedStringArray())
+			total += 1
+			continue
 		var k: PackedStringArray = p.colony.canonical_keys()
 		ks.append(k)
 		total += 1 + k.size() - 2 + 2 * chunks
@@ -1075,6 +1080,8 @@ static func slice_hash(s, nm: String) -> int:
 	var p = s.players[pid]
 	if nm.begins_with("p"):
 		return hash(s.player_state(pid, false) + [p.name, p.civ, p.color, p.joined])
+	if p.colony == null:
+		return 0
 	if parts.size() >= 3:
 		var lo := int(parts[2]) * SLICE_IDS
 		var last := int(parts[2]) + 1 >= maxi(1, ceili(float(p.colony.next_id) / SLICE_IDS))
@@ -1087,6 +1094,9 @@ static func pulse(s) -> Array:
 	var out: Array = [hash([s.tick, s.rng.state, s._queue.size(), s.paused, s.speed])]
 	for p in s.players:
 		var h = p.hero
+		if p.colony == null:
+			out.append(hash([p.present, h.x, h.y, h.hp]))
+			continue
 		out.append(hash([p.present, h.x, h.y, h.hp, p.colony.population(), p.colony.stock]))
 	return out
 
