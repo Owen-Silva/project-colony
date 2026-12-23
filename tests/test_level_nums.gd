@@ -217,7 +217,7 @@ func test_level_nums_refund_by_level(t) -> void:
 		c.stock[r] = 0
 	var want: Array = Levels.cost("sawmill", 3)
 	var one: Array = Defs.bdef("sawmill").cost
-	var before: Array = Array(c.stock)
+	var before: Array = c.stock.duplicate()   # a copy: Array(x) is the same array
 	_eq(t, c.deconstruct(int(b.id)), "", "a level 3 sawmill comes down")
 	var more := 0
 	for r in Defs.RES_COUNT:
