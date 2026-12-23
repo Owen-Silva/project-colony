@@ -56,7 +56,10 @@ var _in_g := PackedInt64Array()
 var _in_q := PackedInt64Array()       # mu of input per unit out
 var _retail_g := -1                   # DE.good("retail")
 
+var load_goods := 0       # goods in the save this market was loaded from (0 = not loaded); never saved
+
 func reset() -> void:
+	load_goods = 0
 	prices = DE.base_prices()
 	ref_cost = prices.duplicate()
 	short_bp = F.zeros(DE.G)
@@ -667,6 +670,7 @@ func from_dict(d: Dictionary) -> void:
 	var pa = d.get("price", [])
 	var ow: int = (pa as Array).size() if pa is Array and (pa as Array).size() < DE.G else DE.G
 	var v1: bool = ow == DE.G_V1
+	load_goods = ow
 	prices = F.pack(d.get("price", F.unpack(prices)), DE.G)
 	ref_cost = F.pack(d.get("ref_cost", F.unpack(ref_cost)), DE.G)
 	short_bp = F.pack(d.get("short_bp", []), DE.G)

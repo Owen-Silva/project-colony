@@ -276,7 +276,7 @@ func _scan(e) -> void:
 			build_n[si] += 1
 		elif st == DE.FS_ACTIVE or st == DE.FS_DISTRESS or st == DE.FS_MOTHBALL:
 			prod_n[si] += 1
-			idle[si] += maxi(0, fm.cap_units(si, fm.level[fid]) - fm.rate_mu[fid] * DE.HOURS_PER_DAY / 1000)
+			idle[si] += maxi(0, fm.posts(fid) * fm.s_upd[si] - fm.rate_mu[fid] * DE.HOURS_PER_DAY / 1000)
 			if st != DE.FS_MOTHBALL:
 				for c in DE.WORK_CLS:
 					wk[si] += fm.workers_c[fid * DE.CLS_COUNT + c]
