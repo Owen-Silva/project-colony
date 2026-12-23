@@ -112,6 +112,7 @@ const SHOCK_RAID := 2
 const SHOCK_DEPLETION := 3
 const SHOCK_TECH := 4
 const SHOCK_POP := 5
+const SHOCK_GONE := 6                    # rel-fix: the building on lot `subject` burned down or was destroyed (Firms.building_gone)
 const SHOCK_CAUSE := [Cause.FIRE, Cause.STORM, Cause.RAID, Cause.DEPLETION, Cause.TECH, Cause.POP_GROWTH]
 
 ## Hash namespaces (F.hash3(seed, id, NS_*)): one per use so traits, names and headlines never correlate.

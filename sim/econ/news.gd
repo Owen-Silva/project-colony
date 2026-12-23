@@ -283,6 +283,8 @@ func text_of(rec: Dictionary) -> String:
 			t = "%s of %s joined our exchange." % [_firm(s), _abroad(s, "owner")] if b > 0 else \
 				"We now trade the money of %s, the %s, and shares of %s." % [_abroad(s, "owner"), _abroad(s, "money"),
 				"one of its companies" if a == 1 else "%d of its companies" % a]
+		DE.NewsKind.FIRM_BANKRUPT when cause == DE.Cause.FIRE or cause == DE.Cause.RAID:   # rel-fix (Firms.building_gone)
+			t = "%s closed: its building %s; %d jobs lost." % [_firm(s), "burned down" if cause == DE.Cause.FIRE else "was destroyed", b]
 		DE.NewsKind.FIRM_BANKRUPT:
 			t = "%s went bankrupt: %s; %d jobs lost." % [_firm(s), c, b]
 		DE.NewsKind.HIRE:

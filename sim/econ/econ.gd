@@ -498,6 +498,9 @@ func push_shock(kind: int, subject: int, mag_bp: int, days: int, cause: int) -> 
 
 func _drain_shocks() -> void:
 	for sh in shocks:
+		if int(sh[0]) == DE.SHOCK_GONE:
+			firms.building_gone(self, int(sh[1]), int(sh[4]))   # rel-fix: the news names the company, not the town
+			continue
 		firms.apply_shock(int(sh[0]), int(sh[1]), int(sh[2]), int(sh[3]), int(sh[4]))
 		news.log(DE.NewsKind.SHOCK, int(sh[1]), int(sh[4]), int(sh[2]), int(sh[0]), int(sh[3]))
 	shocks.clear()
@@ -779,7 +782,9 @@ func from_dict(d0: Dictionary) -> void:
 	world_seed = int(d.get("seed", 0))
 	difficulty = int(d.get("difficulty", 1))
 	charter_tick = int(d.get("charter_tick", 0))
-	shocks = d.get("shocks", []).duplicate(true)
+	shocks = []
+	for sh in d.get("shocks", []):         # whole numbers again (JSON has only decimals): the same hash as before the save
+		shocks.append((sh as Array).map(func(x): return int(x)))
 	var ch = d.get("cit", {})
 	cit_hand = ch.duplicate(true) if typeof(ch) == TYPE_DICTIONARY else {}
 	ledger.from_dict(d.get("ledger", {}))

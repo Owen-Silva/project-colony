@@ -1884,10 +1884,21 @@ func debug_complete(id: int) -> void:
 	b.delivered = Defs.cost_of(b).duplicate()
 	complete(b)
 
+## rel-fix: a building of the economy leaves the map (fire, a siege, the player clearing an empty one). Its company hears
+## of it at the start of the next hour of the economy; the word waits in the saved shocks. The economy's own pulling down
+## (econ_demolish) finds no lot here: it let go of it first.
+func _econ_gone(b: Dictionary) -> void:
+	for cell in econ.firms.lots_of(int(b.eo), b.has("ab")):
+		if is_same(econ_building_at(cell), b):
+			econ.push_shock(Econ.DE.SHOCK_GONE, cell, 0, 0,
+				Econ.DE.Cause.FIRE if int(b.get("fire", 0)) > 0 else Econ.DE.Cause.RAID)
+
 func _remove_building(b: Dictionary) -> void:
 	var crate0 = buildings[0] if not buildings.is_empty() else null
 	if b.has("ax"):
 		Bridges.on_remove(self, b)     # v0.2.2: the deck goes back to water; anyone on it steps off
+	if b.has("eo") and econ != null:
+		_econ_gone(b)              # rel-fix: before its lot is cleared
 	for t in footprint(b):
 		world.blocked.erase(t)
 	for a in agents:

@@ -14,6 +14,10 @@ const Sim = preload("res://sim/sim.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const LevelsSim = preload("res://tests/test_levels_sim.gd")
 const Fix1222 = preload("res://tests/test_fix_1222.gd")
+const Charter = preload("res://tests/test_charter.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const Siege = preload("res://sim/civs/civ_siege.gd")
 const R = Defs.Res
 
 const FIRM := 48 + 1            # a company's account (DE.ACC_FIRM + its number)
@@ -167,3 +171,112 @@ func scene_test_rel_fix_keep_buttons(t) -> void:
 		low = mini(low, int(value.text))
 	t.check(low == least, "the lowest it shows is one batch: %d of %d" % [low, least])
 	ap.queue_free()
+
+# --- 4: a company whose building is gone ------------------------------------------------------------------------------
+
+## A chartered town. Returns its sim, or null.
+func _town(t):
+	var s = Charter._sim()
+	if Charter._hall(s) == 0:
+		t.check(false, "setup: no Town Hall")
+		return null
+	Charter._send(s, CE.charter(s.tick))
+	t.check(s.colony.econ != null and s.colony.econ.chartered(), "chartered")
+	return s
+
+## A company's farm on the map with 500 coins in the till. Returns [its number, its building] or [].
+func _company(t, s) -> Array:
+	var fx = Fix1222.new()
+	var c = s.colony
+	var e = c.econ
+	var id: int = fx._econ(s, "farm", FIRM)
+	if id == 0:
+		t.check(false, "setup: no spot for a farm")
+		return []
+	var b = c.building(id)
+	var own: int = DE.ACC_HH + DE.Cls.OWN
+	var fid: int = e.firms.create("farm", fx._cell(b), own)
+	b.eo = DE.ACC_FIRM + fid
+	e.firms.activate(fid, 1)
+	e.zoning.claim(fx._cell(b))
+	e.firms.note_capital(fid, e.ledger.pay_upto(own, DE.ACC_FIRM + fid, 500 * DE.MILLS, DE.Tag.EQUITY_IN, DE.Cause.CHARTER))
+	return [fid, b]
+
+## Runs s (and z beside it) until the economy has begun its next hour.
+func _next_hour(s, z = null) -> void:
+	for i in DE.HOUR_TICKS + 1:
+		s.step()
+		if z != null:
+			z.step()
+		if s.colony.econ.shocks.is_empty():
+			return
+
+func _company_loses_its_building(t, fire: bool) -> void:
+	var what := "burned" if fire else "besieged"
+	var s = _town(t)
+	if s == null:
+		return
+	var two := [_company(t, s), _company(t, s)]
+	if two[0].is_empty() or two[1].is_empty():
+		return
+	var c = s.colony
+	var e = c.econ
+	var fid: int = two[0][0]
+	var b: Dictionary = two[0][1]
+	var cell: int = e.firms.cell[fid]
+	t.check(e.check_invariants().is_empty(), "%s: the books are right before: %s" % [what, e.check_invariants()])
+	var news0: int = e.news.seq()
+	if fire:
+		b.fire = 1
+		c._release_all_for(int(b.id))
+		c._remove_building(b)
+	else:
+		Siege._fall(s, c, 0, b)
+	t.check(c.econ_building_at(cell) == null, "%s: the farm is gone" % what)
+	# Somebody joins while the company has not heard yet.
+	var z = _joined(t, s)
+	t.check(s.state_hash() == z.state_hash(), "%s: same hash as a joiner before the hour" % what)
+	_next_hour(s, z)
+	t.check(e.firms.status[fid] != DE.FS_ACTIVE and e.firms.cell[fid] == -1, "%s: the company closed (status %d, lot %d)" % [what, e.firms.status[fid], e.firms.cell[fid]])
+	t.check(not e.zoning.is_claimed(cell), "%s: its lot is free" % what)
+	for a in e.firms.vacant:
+		t.check(int(a[1]) != cell, "%s: no empty building is listed there" % what)
+	var other: int = two[1][0]
+	t.check(e.firms.status[other] == DE.FS_ACTIVE and e.firms.cell[other] >= 0, "%s: the company beside it goes on" % what)
+	var said := ""
+	for r in e.news.since(news0):
+		if int(r.kind) == DE.NewsKind.FIRM_BANKRUPT and int(r.subject) == fid:
+			said = e.news.text_of(r)
+	t.check(said.contains("closed: its building %s" % ("burned down" if fire else "was destroyed")), "%s: the news says why: '%s'" % [what, said])
+	for i in DE.SLOTS + 2:
+		s.step()
+		z.step()
+	t.check(e.check_invariants().is_empty(), "%s: no money or goods made or lost: %s" % [what, e.check_invariants()])
+	t.check(s.state_hash() == z.state_hash(), "%s: same hash as the joiner after it" % what)
+
+func test_rel_fix_company_closes_when_its_building_burns(t) -> void:
+	_company_loses_its_building(t, true)
+
+func test_rel_fix_company_closes_when_a_siege_breaks_its_building(t) -> void:
+	_company_loses_its_building(t, false)
+
+## An empty company building that burns comes off the list too: nobody can take over a building that is not there.
+func test_rel_fix_empty_company_building_burns(t) -> void:
+	var s = _town(t)
+	if s == null:
+		return
+	var a := _company(t, s)
+	if a.is_empty():
+		return
+	var c = s.colony
+	var e = c.econ
+	var cell: int = e.firms.cell[a[0]]
+	e.firms._bankrupt(e, a[0], DE.Cause.BANKRUPTCY)
+	c.econ_abandon(cell, DE.Cause.BANKRUPTCY)      # (_bankrupt reaches the map only inside an hour)
+	t.check(a[1].has("ab") and e.firms.vacant.any(func(v): return int(v[1]) == cell), "setup: it stands empty")
+	a[1].fire = 1
+	c._remove_building(a[1])
+	_next_hour(s)
+	t.check(not e.firms.vacant.any(func(v): return int(v[1]) == cell), "off the list")
+	t.check(not e.zoning.is_claimed(cell), "the lot is free")
+	t.check(e.check_invariants().is_empty(), "the books are right: %s" % [e.check_invariants()])
