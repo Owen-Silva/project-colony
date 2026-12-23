@@ -141,6 +141,13 @@ func info(sim, sid: int) -> Dictionary:
 		"tax": int(r.tax), "last": r.last.duplicate(), "due": r.due.duplicate(), "hungry": int(r.hungry) != 0, "warn": int(r.warn) != 0,
 		"rise": int(r.rise) != 0, "open": CivWar._open(sim, int(r.pid)), "left": DAY - int(r.clock)}
 
+## What the paper says about a town nobody holds yet: its people, the soldiers it will take, and what goes with it.
+func preview(sid: int) -> Dictionary:
+	var cid := int(civs.sets[sid].civ)
+	var c = civs.life.civ[cid]
+	return {"people": civs._life_pop(sid), "need": need_of({"ad": civs._share(sid, int(c.ad)), "unrest": UNREST_START}),
+		"cap": _is_seat(sid), "villages": civs.civs[cid].settlements.size() - 1 if _is_seat(sid) else 0}
+
 ## Why this player can't keep this town now ("" = he can). The paper shows it.
 func keep_refusal(sim, pid: int, sid: int) -> String:
 	if rows.has(sid):

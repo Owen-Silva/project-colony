@@ -38,6 +38,7 @@ const LABEL_COL := Color("#fbf1d8")   # = map_view.WP_LABEL_COL (the waypoint na
 const PAPER := Color("#e9d8b4")       # the map's parchment: faded marks lean toward it
 const HIT_GROW := 3.0                 # screen px round the icon that still count as hovering it
 
+var holders := {}                      # war-l6: settlement id -> the player who keeps it
 var version := 0                      # bumps when a drawn mark changed (new, size, ruins, seen state)
 var marks := {}                       # sid -> mark dict (see _static_mark / _snap)
 var passes := 0                       # update passes that did work (tests, bench)
@@ -101,6 +102,13 @@ func update(sim, me: int = 0) -> void:
 	_ex_ver = int(ex.version)
 	_tick = t
 	passes += 1
+	var now := {}                                # war-l6: who keeps which town (everybody hears of it)
+	if sim.get("held_towns") != null:
+		for sid in sim.held_towns.rows:
+			now[sid] = sim.held_towns.holder(sid)
+	if now != holders:
+		holders = now
+		version += 1
 	for sid in civs.sets:
 		if not _cells.has(sid):
 			_cells[sid] = site_cells(civs.sets[sid])
@@ -200,6 +208,8 @@ static func note(sim, m: Dictionary) -> String:
 	var head := "%s (%s)" % [m.name, who]
 	if m.capital:
 		head = "%s, capital of %s" % [m.name, who]
+	if sim.get("held_towns") != null and sim.held_towns.holder(int(m.sid)) >= 0:   # war-l6
+		head = "%s, held by %s" % [m.name, sim.held_towns._player(sim, sim.held_towns.holder(int(m.sid)))]
 	if not m.known:
 		return "%s\nNot seen since this world was loaded" % head
 	var what: String
@@ -339,7 +349,8 @@ static func draw(o, v, sim, px: int = 1, labels: bool = false, label_k: int = 0)
 		var r := icon_rect(v, m, px)
 		if not view.intersects(r):
 			continue
-		var col := Color.hex(int(m.color) << 8 | 0xff)
+		var held: int = cm.holders.get(int(m.sid), -1)
+		var col := Color.hex(int(m.color) << 8 | 0xff) if held < 0 else MeView.color(sim, held)   # war-l6
 		var a := 1.0
 		if not m.known:
 			col = col.lerp(PAPER, 0.45)
@@ -349,7 +360,7 @@ static func draw(o, v, sim, px: int = 1, labels: bool = false, label_k: int = 0)
 		var src: Array = _src[sprite_of(m)]
 		o.draw_texture_rect_region(tex, r, src[0], Color(col, a))
 		o.draw_texture_rect_region(tex, r, src[1], Color(1, 1, 1, a))
-		if m.capital and not m.ruins:
+		if (m.capital or held >= 0) and not m.ruins:
 			var fsrc: Array = _src["flag"]
 			var fr := Rect2((Vector2(r.get_center().x - s, r.position.y - (fsrc[0] as Rect2).size.y * s + s)).round(), (fsrc[0] as Rect2).size * s)
 			o.draw_texture_rect_region(tex, fr, fsrc[0], Color(col, a))

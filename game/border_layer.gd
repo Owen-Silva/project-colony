@@ -146,6 +146,10 @@ func _signature(sim, me: int, view: Rect2) -> int:
 		a.append(e.bid)
 		a.append(e.c)
 		a.append(e.r)
+	if sim.held_towns != null and not sim.held_towns.rows.is_empty():
+		for sid in sim.held_towns.rows:
+			a.append(sid)
+			a.append(sim.held_towns.holder(sid))
 	var others := _others_near           # set before the explored gate: a hidden ring must still see the reveal
 	if not others and sim.civs != null:
 		var g := view.grow(PAD_TILES)
@@ -185,7 +189,7 @@ func _rebuild(sim, me: int, cam_tx: float, area: Rect2) -> void:
 				ceili(area.size.y)):
 			var s: Dictionary = sim.civs.sets[sid]
 			var cid := int(s.civ)
-			_ring(ex, "c", cid, Vector2i(int(s.x), int(s.y)), int(s.r), false, false, civ_color(sim, cid), ctx, area)
+			_ring(ex, "c", cid, Vector2i(int(s.x), int(s.y)), int(s.r), false, false, site_color(sim, sid), ctx, area)
 	segments = _pts.size() / 2
 	queue_redraw()
 
@@ -194,6 +198,11 @@ static func civ_color(sim, cid: int) -> Color:
 	if not sim.civs.civs.has(cid):
 		return Color.WHITE
 	return Color.hex(int(sim.civs.civs[cid].color) << 8 | 0xff)
+
+## war-l6: a town somebody holds has its holder's colour.
+static func site_color(sim, sid: int) -> Color:
+	var pid: int = sim.held_towns.holder(sid) if sim.held_towns != null else -1
+	return MeView.color(sim, pid) if pid >= 0 else civ_color(sim, int(sim.civs.sets[sid].civ))
 
 ## One ring: a square (Chebyshev r round c: tiles c-r .. c+r) or a circle (the tiles dx*dx+dy*dy <= r*r: drawn at
 ## radius r + 0.5 round the tile's centre). Segments of SEG_TILES; a segment of a ring that is not mine is kept only

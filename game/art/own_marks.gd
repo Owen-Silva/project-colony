@@ -226,6 +226,18 @@ static func flag_pole(h: int) -> ImageTexture:
 	_poles[h] = t
 	return t
 
+## war-l6: the plain flag of a player, in his own colour: it flies over a town he keeps.
+static func player_flag(c: Color) -> ImageTexture:
+	var key := "p" + c.to_html(false)
+	if _flags.has(key):
+		return _flags[key]
+	var im := Px.img(FLAG_SIZE.x, FLAG_SIZE.y)
+	_flag_cloth(im, [c.darkened(0.5), c.darkened(0.25), c, c.lightened(0.3)])
+	_finish(im)
+	var t := ImageTexture.create_from_image(im)
+	_flags[key] = t
+	return t
+
 ## Swallow-tailed cloth x 1..18, y 1..15 in a 4-tone ramp (lit top row, shaded hoist column and bottom rows).
 static func _flag_cloth(im: Image, r: Array) -> void:
 	for y in range(1, 16):

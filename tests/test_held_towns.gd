@@ -9,6 +9,7 @@ const Commands = preload("res://sim/commands.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const Held = preload("res://sim/civs/held_towns.gd")
 const Trade = preload("res://sim/trade.gd")
+const Raids = preload("res://sim/army/raids.gd")
 const TownFight = preload("res://sim/civs/town_fight.gd")
 const CivWar = preload("res://sim/civs/civ_war.gd")
 const TF = preload("res://tests/test_town_fight.gd")
@@ -18,14 +19,11 @@ const DAY := Defs.DAY_TICKS
 ## At war with a civ whose town `v` (0 = its capital) just fell to 24 soldiers of player 0:
 ## [sim, civ, town, the squads, the middle of the town]. The fight itself is test_town_fight.gd's.
 static func _fallen(t, v := 0) -> Array:
-	var w := TF._siege(t)
+	var w := TF._siege(t) if v == 0 else _villages(t, v)
 	var s = w[0]
 	if s == null:
 		return [null]
 	var cid: int = w[1]
-	if v >= s.civs.civs[cid].settlements.size():
-		t.check(false, "no village %d" % v)
-		return [null]
 	var sid: int = s.civs.civs[cid].settlements[v]
 	TF._level(s, Defs.Difficulty.HARD)
 	var mid := TownFight._plaza_mid(s.civs.layout(sid))
@@ -41,6 +39,29 @@ static func _fallen(t, v := 0) -> Array:
 	if not s.held_towns.asks.has(sid):
 		return [null]
 	return [s, cid, sid, mine, mid]
+
+static var _seed := 0
+## As TF._siege, against a civ in reach that has a village `v`.
+static func _villages(t, v: int) -> Array:
+	for seed in ([_seed] if _seed > 0 else [77, 4242, 9001, 5, 11, 12, 13, 21, 22, 23]):
+		var s = Sim.new()
+		s.new_game(seed)
+		for cid in s.civs.civ_ids():
+			if s.civs.civs[cid].settlements.size() <= v or not s.civs.life.alive(cid) or not s.civ_war._reachable(s, cid, 0) or s.civ_war._edge(s, cid, 0).x < 0:
+				continue
+			_seed = seed
+			for c in s.civs.civ_ids():
+				s.players[0].trade.meet(s, c, "test")
+			s.tick = Raids.PROTECTION_TICKS + 5 * DAY
+			s.civs.advance_to(s.tick, s.colony)
+			s.raids.set_colony(0, s.colony.home.x, s.colony.home.y, 100, 0, 0, false)
+			s.raids._next_event = 1 << 50
+			TW._rich(s, cid)
+			TF._war(s, cid)
+			t.check(s.diplo.wars != 0, "at war")
+			return [s, cid]
+	t.check(false, "no civ with a village %d in reach" % v)
+	return [null, -1]
 
 static func _do(s, op: String, sid: int, v := 0, pid := 0) -> void:
 	s.held_towns.apply(s, pid, Commands.held_town(s.tick, op, sid, v))

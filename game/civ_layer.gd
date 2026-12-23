@@ -49,6 +49,8 @@ const Px = preload("res://game/art/px.gd")
 const Contract = preload("res://ui/contract.gd")       # lane ui-words: no name for a civ I have not met
 const AD = preload("res://sim/army/army_defs.gd")       # lane war-l4: who is at war with whom
 const MeView = preload("res://game/me_view.gd")
+const OwnershipView = preload("res://game/ownership_view.gd")   # war-l6: the flag over a town a player keeps
+const OwnMarks = preload("res://game/art/own_marks.gd")
 const GameTheme = preload("res://ui/game_theme.gd")   # the HUD's theme: the hover note matches its tooltips
 const CIV_ART := "res://game/art/civ_art.gd"   # loaded lazily (built by another lane)
 
@@ -184,6 +186,8 @@ class Town extends RefCounted:
 	var nodes_ms := 0.0
 	var first := true            # first build (counts as a first-sight build)
 	var fight := false           # lane war-l4: soldiers fight here now: everybody is indoors
+	var flag: Node2D             # war-l6: the flag of the player who keeps it, and who that is
+	var holder := -1
 	var hurt := 0                # what is broken in the installed (or pending) build, as a number (_hurt_key)
 
 ## Lane war-l4: health bars over the houses and walls of a town that are being torn down.
@@ -520,7 +524,7 @@ func _refresh(vp: Vector2) -> void:
 		var style := int(civs.civs[civ].style)
 		_request_art(style)
 		# lane ruins: a fallen civ's settlement asks for its derelict set ahead (once the live art is in)
-		if not _dart_asked.has(sid) and civs.life != null and not civs.life.alive(civ):
+		if not _dart_asked.has(sid) and civs.life != null and not civs.held.has(sid) and not civs.life.alive(civ):
 			if _request_dart(style, int(civs.settlement(sid).tech)):
 				_dart_asked[sid] = true
 	for sid in civs.settlements_in_rect(x0 - ENTER_MARGIN, y0 - ENTER_MARGIN, mini(vw + 2 * ENTER_MARGIN, Defs.WORLD_W), vh + 2 * ENTER_MARGIN):
@@ -535,6 +539,7 @@ func _refresh(vp: Vector2) -> void:
 		var dx := float(tw.ux - _cam_t.x)
 		var dy := float(tw.sy - _cam_t.y)
 		tw.d2 = dx * dx + dy * dy
+		_fly(tw)
 	_order.sort_custom(func(a: Town, b: Town): return a.d2 < b.d2)
 	_assign_people()
 
@@ -560,7 +565,36 @@ func _add(sid: int) -> void:
 	_order.append(tw)
 	_request_art(tw.style)
 
+## war-l6: the flag of the player who keeps this town, on a pole at the corner of its plaza.
+const FLAG_POLE := 46
+func _fly(tw: Town) -> void:
+	var ht = sim.get("held_towns")
+	var pid: int = ht.holder(tw.sid) if ht != null and tw.rows != null else -1
+	if pid != tw.holder:
+		tw.holder = pid
+		if tw.flag != null:
+			tw.flag.free()
+			tw.flag = null
+		if pid >= 0:
+			var z: Array = sim.civs.layout(tw.sid).plaza
+			var l := _local(tw, int(z[0]), int(z[1]) + 1)
+			tw.flag = Node2D.new()
+			tw.flag.name = "TownFlag"
+			tw.flag.position = Vector2(l) * TPX
+			tw.flag.add_child(OwnershipView.make_pole(Vector2(0, -FLAG_POLE), FLAG_POLE))
+			var f := Sprite2D.new()
+			f.texture = OwnMarks.player_flag(MeView.color(sim, pid))
+			f.position = OwnershipView.pin_flag(f, Vector2(0, -FLAG_POLE))
+			tw.flag.add_child(f)
+			tw.rows.add_child(tw.flag)
+	if tw.flag != null:
+		tw.flag.get_child(1).scale = Vector2.ONE * OwnershipView.mark_k(zoom, 3)
+
 func _release(tw: Town) -> void:
+	if tw.flag != null:
+		tw.flag.free()
+		tw.flag = null
+		tw.holder = -1
 	_towns.erase(tw.sid)
 	_order.erase(tw)
 	for w: Walker in tw.walkers:
@@ -1793,6 +1827,8 @@ func _update_hover(delta: float) -> void:
 			var line := ""
 			if sid >= 0:
 				line = Contract.hide_unmet(sim, String(sim.civs.settlement(sid).get("line", "")))
+				if sim.held_towns != null and sim.held_towns.holder(sid) >= 0:   # war-l6
+					line += "\nYour town. Click a house to see more." if sim.held_towns.holder(sid) == me else "\n%s holds this town." % sim.held_towns._player(sim, sim.held_towns.holder(sid))
 			if line != _hover_label.text:
 				_hover_label.text = line
 				_hover_box.reset_size()
