@@ -18,6 +18,7 @@ const Charter = preload("res://tests/test_charter.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Siege = preload("res://sim/civs/civ_siege.gd")
+const Growth = preload("res://sim/levels_growth.gd")
 const R = Defs.Res
 
 const FIRM := 48 + 1            # a company's account (DE.ACC_FIRM + its number)
@@ -280,3 +281,52 @@ func test_rel_fix_empty_company_building_burns(t) -> void:
 	t.check(not e.firms.vacant.any(func(v): return int(v[1]) == cell), "off the list")
 	t.check(not e.zoning.is_claimed(cell), "the lot is free")
 	t.check(e.check_invariants().is_empty(), "the books are right: %s" % [e.check_invariants()])
+
+# --- 1 again: a panel read on one machine -----------------------------------------------------------------------------
+
+## Machines that load the same save. On some of them a player has the Levels panel open (it asks for the spare power)
+## before a generator grows, while it grows, or both. A company's check whether a home may grow must say the same on all.
+func test_rel_fix_a_panel_never_decides_what_the_sim_sees(t) -> void:
+	var r: Array = LevelsSim._arena(1212)
+	var s = r[0]
+	var c = r[1]
+	var h: Vector2i = r[2]
+	c.tech.unlock_all(true)
+	var g = LevelsSim._built(c, h, "coal_generator", 11, 12)
+	var px: int = 11 + 2 + Power.reach_range(c)
+	var pole = LevelsSim._built(c, h, "power_pole", px, 12)
+	var home = LevelsSim._built(c, h, "stone_house", px, 14)
+	if g == null or pole == null or home == null:
+		t.check(false, "setup: generator %s, pole %s, home %s" % [g != null, pole != null, home != null])
+		return
+	home.lv = 3
+	g.fuel = 500
+	for i in 40:
+		s.step()
+	var asks := [[false, false], [true, false], [false, true], [true, true]]
+	var sims: Array = asks.map(func(_a): return _joined(t, s))
+	for i in sims.size():
+		var k = sims[i].colony
+		if asks[i][0]:
+			Growth.power_look(k, k.building(int(home.id)), 4)
+		var kg = k.building(int(g.id))
+		LevelsSim._fill(k, kg, 2)
+		var e: String = Levels.apply_upgrade(k, {"id": int(g.id), "to": 2})
+		t.check(e == "" and int(kg.w) == 3, "%s: the generator's lot grows: '%s'" % [asks[i], e])
+		if asks[i][1]:
+			Growth.power_look(k, k.building(int(home.id)), 4)
+	for part in ["at once", "a minute on"]:
+		var want := []
+		for i in sims.size():
+			var k = sims[i].colony
+			var kh = k.building(int(home.id))
+			var got := [Growth.power_look(k, kh, 4), k.econ_desirability(Defs.tkey(int(kh.x), int(kh.y))), _nets(k), sims[i].state_hash()]
+			if i == 0:
+				want = got
+				t.check(bool(got[0].grid) and int(got[0].add) > 0, "%s: the home is on the generator's grid: %s" % [part, got[0]])
+			for j in got.size():
+				t.check(str(got[j]) == str(want[j]), "%s, panel read %s: answer %d is %s, without a panel %s" % [part, asks[i], j, got[j], want[j]])
+		if part == "at once":
+			for z in sims:
+				for n in 60:
+					z.step()
