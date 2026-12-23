@@ -217,6 +217,7 @@ const SCOPE := {
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"deal": PLAYER,   # civs-b1 (PROTO 10, sim/deals.gd)
 	"diplo": PLAYER,  # civs-c1 (PROTO 12, sim/civs/diplo.gd)
+	"held_town": PLAYER,   # war-l6 (sim/civs/held_towns.gd)
 	"pact": PLAYER,   # pacts-a1 (PROTO 9, sim/army/relations.gd H16)
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
@@ -308,6 +309,10 @@ static func diplo_break(tick: int, id: int, term := -1) -> Dictionary:
 ## PLAYER (war-l4): declare war on civ `civ`. It starts a day later; refused in a Peaceful world.
 static func diplo_war(tick: int, civ: int) -> Dictionary:
 	return {"type": "diplo", "tick": tick, "op": "war", "civ": civ}
+
+## PLAYER (war-l6): a town he took. op "keep" | "loot" = what to do with it (one day to choose), "tax" (v = Tax), "back".
+static func held_town(tick: int, op: String, sid: int, v := 0) -> Dictionary:
+	return {"type": "held_town", "tick": tick, "op": op, "sid": sid, "v": v}
 
 ## Raw goods and food only: crafted goods (planks, flour, cloth, cut stone, iron, parts) stay with the colony that made
 ## them, so each colony still climbs its own workshop and smelter ladder.

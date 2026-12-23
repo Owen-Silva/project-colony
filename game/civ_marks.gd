@@ -141,7 +141,7 @@ static func _static_mark(civs, sid: int) -> Dictionary:
 	var c: Dictionary = civs.civs[int(s.civ)]
 	return {"sid": sid, "civ": int(s.civ), "x": int(s.x), "y": int(s.y), "r": int(s.r), "name": String(s.name),
 		"civ_name": String(c.name), "color": int(c.color), "alien": String(c.species) == "alien",
-		"capital": int(s.idx) == 0, "known": false, "size": 1, "ruins": false, "pop": -1, "size_name": "",
+		"capital": int(civs.civs[s.civ].capital) == sid, "known": false, "size": 1, "ruins": false, "pop": -1, "size_name": "",
 		"mood": "", "cause": "", "seen": -1, "live": false}
 
 ## lane worldview2: a mark made at load from the saved memory (sim/explore.gd civ_seen; null = none: static only).

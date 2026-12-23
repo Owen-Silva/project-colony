@@ -214,13 +214,15 @@ static func standing_of(sim, cid: int, pid: int) -> int:
 
 ## At war (faction ids, either order). Civ against civ: never in this version.
 func war(fa: int, fb: int) -> bool:
-	if wars == 0:
-		return false
+	return wars != 0 and war_in(wars, fa, fb)
+
+## The same for any mask of wars (sim.gd _rel_sync: with the risings of held_towns.gd).
+static func war_in(m: int, fa: int, fb: int) -> bool:
 	var a := AD.civ_of(fa)
 	var b := AD.civ_of(fb)
 	var p := AD.faction_pid(fb if a >= 0 else fa)
 	var c := a if a >= 0 else b
-	return c >= 0 and p >= 0 and wars & _bit(c, p) != 0
+	return c >= 0 and p >= 0 and m & _bit(c, p) != 0
 
 static func _bit(cid: int, pid: int) -> int:
 	return 1 << (cid * 6 + pid)
@@ -586,6 +588,27 @@ func home_broken(sim, cid: int, pid: int) -> void:
 			var w := _row(sim, k, pid)
 			w[ST] = clampi(standing_of(sim, k, pid) - (HOME_HIT if k == cid else HOME_WORD), -100, 100)
 
+## The civ is no more: every paper and war of it with this player ends.
+func _gone(sim, cid: int, pid: int) -> void:
+	var w := _row(sim, cid, pid)
+	for d in papers.duplicate():
+		if int(d.civ) == cid and int(d.pid) == pid and (is_open(d) or String(d.state) == "signed"):
+			_close(d, "ended", "gone")
+			_tell(sim, cid, pid, "%s fell, and your agreement with them ended." % Trade.civ_name(sim, cid))
+	w[WAR] = 0
+	w[WARN] = 0
+	w[EMB] = 0
+	w[DUTY] = 0
+	truce.erase(cid * 8 + pid)
+	decl.erase(cid * 8 + pid)
+
+## held_towns.gd: its last towns were taken. For everybody at once, not a day later.
+func civ_gone(sim, cid: int) -> void:
+	for p in sim.players:
+		if rows.has(cid * 8 + p.pid):
+			_gone(sim, cid, p.pid)
+	_after(sim, sim.tick)
+
 ## The day of notice is over.
 func _declared(sim, t: int) -> void:
 	for key in _decl_keys():
@@ -844,16 +867,7 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 	var w := _row(sim, cid, pid)
 	var nm: String = Trade.civ_name(sim, cid)
 	if not sim.civs.life.alive(cid):
-		for d in papers.duplicate():
-			if int(d.civ) == cid and int(d.pid) == pid and (is_open(d) or String(d.state) == "signed"):
-				_close(d, "ended", "gone")
-				_tell(sim, cid, pid, "%s fell, and your agreement with them ended." % nm)
-		w[WAR] = 0
-		w[WARN] = 0
-		w[EMB] = 0
-		w[DUTY] = 0
-		truce.erase(cid * 8 + pid)
-		decl.erase(cid * 8 + pid)
+		_gone(sim, cid, pid)
 		return
 	for d in papers.duplicate():
 		if int(d.civ) == cid and int(d.pid) == pid and String(d.state) == "signed" and int(d.start) < t:

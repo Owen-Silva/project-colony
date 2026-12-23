@@ -1,0 +1,359 @@
+extends RefCounted
+## A town you took and keep (lane war-l6, sim/civs/held_towns.gd): the choice, tax, unrest, the rising, giving it back.
+## Worlds come from tests/test_civ_war.gd, the war and the soldiers from tests/test_town_fight.gd.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
+const Held = preload("res://sim/civs/held_towns.gd")
+const Trade = preload("res://sim/trade.gd")
+const TownFight = preload("res://sim/civs/town_fight.gd")
+const CivWar = preload("res://sim/civs/civ_war.gd")
+const TF = preload("res://tests/test_town_fight.gd")
+const TW = preload("res://tests/test_civ_war.gd")
+const DAY := Defs.DAY_TICKS
+
+## At war with a civ whose town `v` (0 = its capital) just fell to 24 soldiers of player 0:
+## [sim, civ, town, the squads, the middle of the town]. The fight itself is test_town_fight.gd's.
+static func _fallen(t, v := 0) -> Array:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null:
+		return [null]
+	var cid: int = w[1]
+	if v >= s.civs.civs[cid].settlements.size():
+		t.check(false, "no village %d" % v)
+		return [null]
+	var sid: int = s.civs.civs[cid].settlements[v]
+	TF._level(s, Defs.Difficulty.HARD)
+	var mid := TownFight._plaza_mid(s.civs.layout(sid))
+	var mine := TF._troops(s, 24, mid[0], mid[1])
+	TF._steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid):
+		t.check(false, "a fight")
+		return [null]
+	TF._defenders_gone(s, sid)
+	s.town_fight.rows[sid].hold = TownFight.HOLD_TICKS - 60
+	TF._steps(s, 90)
+	t.check(int(s.town_fight.rows[sid].won) == 1 and s.held_towns.asks.has(sid), "it fell and he may choose")
+	if not s.held_towns.asks.has(sid):
+		return [null]
+	return [s, cid, sid, mine, mid]
+
+static func _do(s, op: String, sid: int, v := 0, pid := 0) -> void:
+	s.held_towns.apply(s, pid, Commands.held_town(s.tick, op, sid, v))
+
+## The day of a held town goes by now, without the ticks between.
+static func _day(s, sid: int, men := -1) -> void:
+	var r: Dictionary = s.held_towns.rows[sid]
+	s.held_towns._day(s, r, int(s.held_towns.guards(s)[sid]) if men < 0 else men, s.tick)
+
+static func _st(s, cid: int, pid := 0) -> int:
+	return s.diplo.standing(cid, pid, s)
+
+static func _sum(s, cid: int, k: String) -> int:
+	var n := int(s.civs.life.civ[cid].get(k))
+	for sid in s.held_towns.rows:
+		if int(s.held_towns.rows[sid].civ) == cid:
+			n += int(s.held_towns.rows[sid][k])
+	return n
+
+static func _same(t, s, what: String) -> Variant:
+	var b = TF._copy(s)
+	t.check(b.state_hash() == s.state_hash(), "%s: saved and loaded%s" % [what, TF._unlike(s, b)])
+	for sid in s.civs.sets:
+		if str(s.civs.settlement(sid)) != str(b.civs.settlement(sid)):
+			t.check(false, "%s: %s reads the same: %s, not %s" % [what, sid, b.civs.settlement(sid), s.civs.settlement(sid)])
+	return b
+
+func test_nothing_held(t) -> void:
+	var s = Sim.new()
+	s.new_game(77)
+	t.check(not s.held_towns.has_state() and not s.to_dict().has("held_towns"), "a world without a held town saves nothing")
+	t.check(Commands.SCOPE.get("held_town") == Commands.PLAYER, "his command alone")
+
+func test_choice(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	var town: String = s.civs.sets[sid].name
+	var a: Dictionary = s.held_towns.asks[sid]
+	t.check(int(a.pid) == 0 and int(a.until) - s.tick > DAY - 120 and int(a.until) - s.tick <= DAY, "a day to choose")
+	t.check(s.held_towns.keep_refusal(s, 0, sid) == "", "he may keep it: %s" % s.held_towns.keep_refusal(s, 0, sid))
+	t.check(s.held_towns.keep_refusal(s, 1, sid) != "", "nobody else may")
+	var h: int = s.state_hash()
+	s.held_towns.apply(s, 0, {"op": "keep", "sid": 99999})
+	s.held_towns.apply(s, 0, {"op": "nonsense", "sid": sid})
+	_do(s, "tax", sid, 2)
+	_do(s, "back", sid)
+	t.check(s.state_hash() == h, "a refused command changes nothing")
+	var b = _same(t, s, "the choice")
+	# Loot and leave.
+	var st := _st(b, cid)
+	var others := {}
+	for e in b.held_towns.word_cost(b, 0, cid, -Held.LOOT_HIT):
+		others[e[0]] = e
+	_do(b, "loot", sid)
+	t.check(not b.held_towns.asks.has(sid) and b.town_fight.bags.size() == s.town_fight.bags.size(), "he goes with the loot")
+	t.check(_st(b, cid) == maxi(-100, st - Held.LOOT_HIT), "it costs %d with them: %d, was %d" % [Held.LOOT_HIT, _st(b, cid), st])
+	t.check(others.size() > 1, "others know him")
+	for k in others:
+		t.check(_st(b, k) == int(others[k][2]), "%d heard of it: %d, the paper said %s" % [k, _st(b, k), others[k]])
+	# No answer is the same.
+	b = TF._copy(s)
+	b.held_towns.asks[sid].until = b.tick
+	TF._steps(b, 30)
+	t.check(not b.held_towns.has_state() and TW._news(b, "you robbed %s" % town) == 1, "no answer: he goes with the loot")
+	# Peace ends it.
+	b = TF._copy(s)
+	b.diplo._row(b, cid, 0)[Diplo.WAR] = 0
+	b.diplo._after(b, b.tick)
+	t.check(b.held_towns.keep_refusal(b, 0, sid) != "", "not after peace")
+	# Keep.
+	st = _st(s, cid)
+	var c = s.civs.life.civ[cid]
+	var ppl: int = c.ch + c.ad + c.el
+	s.enqueue(Commands.held_town(s.tick + 1, "keep", sid))
+	TF._steps(s, 3)
+	t.check(s.held_towns.rows.has(sid) and s.held_towns.asks.is_empty(), "it is his")
+	if not s.held_towns.rows.has(sid):
+		return
+	var r: Dictionary = s.held_towns.rows[sid]
+	t.check(not s.civs.civs[cid].settlements.has(sid) and s.civs.life.alive(cid), "the civ goes on without it")
+	t.check(c.ch + c.ad + c.el + int(r.ch) + int(r.ad) + int(r.el) == ppl, "nobody is counted twice")
+	t.check(_st(s, cid) == maxi(-100, st - Held.KEEP_HIT), "it costs %d, not the loot too: %d, was %d" % [Held.KEEP_HIT, _st(s, cid), st])
+	t.check(s.town_fight.bags.is_empty() and not s.town_fight.fighting(sid), "the loot stays there")
+	t.check(int(r.unrest) == Held.UNREST_START and int(r.tax) == Held.Tax.LIGHT, "%s" % r)
+	var o: Dictionary = s.civs.settlement(sid)
+	t.check(int(o.get("held", -1)) == 0 and int(o.pop) == Held.people(r) and not o.ruins, "%s" % o)
+	_same(t, s, "kept")
+	h = s.state_hash()
+	s.held_towns.info(s, sid)
+	s.civs.layout(sid)
+	t.check(s.state_hash() == h, "looking changes nothing")
+
+func test_capital(t) -> void:
+	var w := _fallen(t, 0)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	var all: Array = s.civs.civs[cid].settlements.duplicate()
+	var nm: String = s.civs.life.civ[cid].name
+	var st := _st(s, cid)
+	t.check(s.held_towns.keep_hit(sid) == Held.KEEP_CAPITAL_HIT, "a capital costs more")
+	var others: Array = s.held_towns.word_cost(s, 0, cid, -Held.KEEP_CAPITAL_HIT)
+	_do(s, "keep", sid)
+	t.check(s.held_towns.towns_of(0).size() == all.size() and s.civs.civs[cid].settlements.is_empty(), "its villages come along")
+	t.check(not s.civs.life.alive(cid), "the civ has lost")
+	for e in others.slice(1):
+		t.check(_st(s, e[0]) == int(e[2]), "%s heard" % [e])
+	t.check(int(s.diplo._row(s, cid, 0)[Diplo.WAR]) == 0 and s.diplo.papers.filter(func(d): return int(d.civ) == cid and (Diplo.is_open(d) or String(d.state) == "signed")).is_empty(),
+		"no war and no paper of theirs stays")
+	t.check(st >= -100, "")
+	var b = _same(t, s, "a kept capital")
+	TF._steps(s, 60)
+	TF._steps(b, 60)
+	t.check(b.state_hash() == s.state_hash(), "and goes on the same%s" % TF._unlike(s, b))
+	# The day step of the others goes on with a civ without a town.
+	s.civs.advance_to(s.tick + 2 * DAY, s.colony)
+	t.check(not s.civs.life.alive(cid), "it stays gone")
+	# Given back: a small civ with the old name.
+	var ppl := 0
+	for q in all:
+		ppl += Held.people(s.held_towns.rows[q])
+	for q in all:
+		_do(s, "back", q)
+	t.check(s.civs.life.alive(cid) and s.civs.civs[cid].settlements == all and s.held_towns.rows.is_empty(), "%s is back with %s" % [nm, s.civs.civs[cid].settlements])
+	var c = s.civs.life.civ[cid]
+	t.check(absi((c.ch + c.ad + c.el) / 1000 - ppl) <= all.size() and c.name == nm, "with its people: %d of %d" % [(c.ch + c.ad + c.el) / 1000, ppl])
+	_same(t, s, "a civ that is back")
+	s.civs.advance_to(s.tick + 3 * DAY, s.colony)
+	t.check(s.civs.life.alive(cid), "and lives")
+
+func test_day(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	_do(s, "keep", sid)
+	var r: Dictionary = s.held_towns.rows[sid]
+	r.ad = 100000
+	r.food = 50000000
+	t.check(Held.need_of(r) == 10, "1 soldier for 10 grown-ups: %d" % Held.need_of(r))
+	r.unrest = Held.UNREST_CALM - 1
+	t.check(Held.need_of(r) == 1, "a calm town needs one")
+	t.check(int(s.held_towns.guards(s)[sid]) == 24 and s.held_towns._soldiers(s, 0, sid) == 24, "24 are there: %d" % s.held_towns.guards(s)[sid])
+	# Unrest.
+	for e in [[10, Held.Tax.LIGHT, 0, -40], [9, Held.Tax.LIGHT, 0, 60], [10, Held.Tax.NONE, 0, -70], [9, Held.Tax.FULL, 0, 60], [10, Held.Tax.FULL, 1, 40]]:
+		r.unrest = 600
+		r.days = 5
+		r.ad = 100000
+		r.food = 0 if e[2] else 50000000
+		var ch: int = r.ch
+		if e[2]:   # nothing to eat: they need more than they keep
+			r.ch = 0
+		_do(s, "tax", sid, e[1])
+		if e[2]:
+			var season := s.tick
+			while Held.CD.SEASON_FOOD_PCT[Held.LC.season_of(s.tick)] > 90:
+				s.tick += DAY
+			_day(s, sid, e[0])
+			s.tick = season
+		else:
+			_day(s, sid, e[0])
+		r.ch = ch
+		t.check(int(r.unrest) == 600 + e[3], "%s: unrest %d" % [e, r.unrest])
+	# Tax.
+	s.tick = s.tick / DAY * DAY
+	var col = s.colony
+	r.due = []
+	var paid := []
+	for v in 3:
+		r.tax = v
+		r.tf = 0
+		r.tg = 0
+		var pm := 0
+		for i in 4:
+			_day(s, sid, 10)
+			for k in range(0, r.last.size(), 2):
+				pm += Trade.pm_of(r.last[k], r.last[k + 1])
+		paid.append(pm + int(r.tf) + int(r.tg))
+	t.check(paid[0] == 0 and paid[1] > 0 and paid[2] > paid[1] * 2, "tax none, light, full: %s" % [paid])
+	# A full store: nothing is lost.
+	r.due = []
+	r.told = 0
+	r.tax = Held.Tax.FULL
+	col.deposit_goods(Defs.Res.STONE, 1 << 20)
+	t.check(col.storage_free() == 0, "his storage is full")
+	var due := 0
+	for i in 3:
+		_day(s, sid, 10)
+		due += TownFight._sum(r.last)
+	t.check(due > 0 and TownFight._sum(r.due) == due, "%d wait in the town, %d were due" % [TownFight._sum(r.due), due])
+	t.check(TW._news(s, "Your storage is full. ") == 1, "told once")
+	_same(t, s, "tax that waits")
+	# The first day some go, more from a broken town.
+	var gone := []
+	for n in [0, 5, 100]:
+		var b = TF._copy(s)
+		var q: Dictionary = b.held_towns.rows[sid]
+		q.days = 0
+		q.broken = n
+		var all := _sum(b, cid, "ad")
+		var had: int = q.ad
+		_day(b, sid, 10)
+		gone.append((had - int(q.ad)) * 100 / had)
+		t.check(_sum(b, cid, "ad") == all, "they go to their civ")
+	t.check(gone == [Held.LEAVE_PCT, Held.LEAVE_PCT + 5 * Held.LEAVE_PER_HOUSE, Held.LEAVE_MOST], "%s of 100 leave" % [gone])
+
+func test_clock_stands_still(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	_do(s, "keep", sid)
+	var r: Dictionary = s.held_towns.rows[sid]
+	r.clock = DAY - 60
+	TF._steps(s, 90)
+	t.check(int(r.days) == 1, "a day went by")
+	r.clock = DAY - 60
+	var was := str(r)
+	s.players[0].present = false
+	t.check(not CivWar._open(s, 0), "he is away")
+	TF._steps(s, 120)
+	t.check(str(r) == was, "nothing happens while he is away: %s" % r)
+
+func test_rising(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	var town: String = s.civs.sets[sid].name
+	_do(s, "keep", sid)
+	var r: Dictionary = s.held_towns.rows[sid]
+	r.days = 3
+	r.unrest = 960
+	r.food = 50000000
+	r.ad = 60000
+	s.diplo._row(s, cid, 0)[Diplo.WAR] = 0                 # (peace: only the rising makes them enemies)
+	s.diplo._after(s, s.tick)
+	t.check(s.diplo.wars == 0, "peace with the civ")
+	_day(s, sid, 0)
+	t.check(int(r.unrest) == 1000 and int(r.warn) == 1 and int(r.rise) == 0 and TW._news(s, "The people of %s will rise" % town) == 1, "a day's warning")
+	var b = TF._copy(s)
+	_day(b, sid, 10)
+	t.check(int(b.held_towns.rows[sid].warn) == 0 and int(b.held_towns.rows[sid].rise) == 0, "enough soldiers in time: no rising")
+	b = TF._copy(s)
+	_day(b, sid, 0)
+	t.check(not b.held_towns.rows.has(sid) and b.civs.civs[cid].settlements.has(sid), "nobody there: it is theirs again")
+	r.clock = DAY - 30
+	r.unrest = 1000
+	var ad: int = r.ad
+	s.held_towns._rise(s, r, 5, s.tick)
+	t.check(int(r.rise) != 0 and s.town_fight.fighting(sid), "they rise")
+	if not s.town_fight.fighting(sid):
+		return
+	var f: Dictionary = s.town_fight.rows[sid]
+	t.check(int(f.men) == 15 and int(r.ad) == ad - 15000, "a quarter of the grown-ups fight: %d" % f.men)
+	t.check(s.held_towns.wars != 0 and s._dip_key == s.held_towns.wars, "enemies now")
+	b = _same(t, s, "the rising")
+	_same(t, b, "twice")
+	TF._steps(s, 300)
+	TF._steps(b, 300)
+	t.check(b.state_hash() == s.state_hash(), "it goes on the same after a load%s" % TF._unlike(s, b))
+	# He goes away in the middle of it.
+	b = TF._copy(s)
+	if int(b.held_towns.rows[sid].rise) != 0:
+		b.players[0].present = false
+		TF._steps(b, 60)
+		t.check(int(b.held_towns.rows[sid].rise) == 0 and b.held_towns.wars == 0 and int(b.held_towns.rows[sid].warn) == 1 and not b.town_fight.fighting(sid), "it waits for him")
+	# Won.
+	if s.town_fight.rows.has(sid):
+		TF._defenders_gone(s, sid)
+	TF._steps(s, 60)
+	t.check(int(r.rise) == 0 and int(r.unrest) == Held.UNREST_WON and s.held_towns.wars == 0 and s.held_towns.rows.has(sid), "put down: %s" % r)
+	t.check(TW._news(s, "put down the rising in %s" % town) == 1, "and he is told")
+	# Lost.
+	r.ad = 60000
+	r.unrest = 1000
+	s.held_towns._rise(s, r, 5, s.tick)
+	TF._gone(s, w[3])
+	TF._steps(s, Held.RISE_LOST_TICKS + 60)
+	t.check(not s.held_towns.rows.has(sid) and s.civs.civs[cid].settlements.has(sid) and not s.town_fight.fighting(sid), "lost: theirs again")
+	t.check(s.held_towns.wars == 0 and not s.held_towns.has_state(), "and no trace of it")
+	TF._people(t, s, cid, "after a lost rising")
+
+func test_back_and_restart(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	var was: Array = s.civs.civs[cid].settlements.duplicate()
+	_do(s, "keep", sid)
+	var b = TF._copy(s)
+	_do(s, "back", sid, 0, 1)
+	t.check(s.held_towns.rows.has(sid), "nobody else gives it away")
+	var st := _st(s, cid)
+	var others: Array = s.held_towns.word_cost(s, 0, cid, Held.BACK_GAIN)
+	_do(s, "back", sid)
+	t.check(s.civs.civs[cid].settlements == was and not s.held_towns.has_state(), "it is theirs again, in its place")
+	t.check(_st(s, cid) == st + Held.BACK_GAIN, "it earns %d: %d, was %d" % [Held.BACK_GAIN, _st(s, cid), st])
+	for e in others:
+		t.check(_st(s, e[0]) == int(e[2]), "%s heard" % [e])
+	_same(t, s, "given back")
+	b.held_towns.on_restart(b, 0)
+	t.check(b.civs.civs[cid].settlements == was and not b.held_towns.has_state(), "he starts over: his towns go home")

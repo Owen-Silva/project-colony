@@ -153,6 +153,11 @@ func _foes(sim) -> Array:
 static func _at_war(sim, cid: int, pid: int) -> bool:
 	return sim.diplo != null and sim.diplo.war(AD.player_faction(pid), AD.Faction.CIV_FIRST + cid)
 
+## The same for the soldiers of one fight: in a town he keeps, its people fight the player who holds it (held_towns.gd).
+func _foe_of(sim, r: Dictionary, pid: int) -> bool:
+	var h = civs.held.get(int(r.sid))
+	return (h != null and int(h.pid) == pid) or _at_war(sim, int(r.civ), pid)
+
 ## [the nearest enemy who is really there or [], someone at war with them is near but away or shielded]
 func _near(sim, sid: int, foes: Array, reach: int) -> Array:
 	var s: Dictionary = civs.sets[sid]
@@ -197,10 +202,8 @@ func _look(sim, foes: Array, t: int) -> void:
 				warmed = true
 				civs.layout(sid, t)   # (only builds a cache nobody saves: the plan is a long job for one tick)
 
-func _open(sim, sid: int, foe: Array, t: int) -> void:
-	var cid: int = civs.sets[sid].civ
-	var lay: Dictionary = civs.layout(sid, t)
-	var r := {"sid": sid, "civ": cid, "pid": int(foe[0]), "since": t, "near": t, "n": int(lay.n), "nf": int(lay.nf),
+func _raise(sim, sid: int, pid: int, lay: Dictionary, t: int) -> Dictionary:
+	var r := {"sid": sid, "civ": int(civs.sets[sid].civ), "pid": pid, "since": t, "near": t, "n": int(lay.n), "nf": int(lay.nf),
 		"tech": int(lay.tech), "size": int(lay.size), "men": 0, "out": 0, "rally": 0,
 		"chg": t, "gap": 0, "hold": 0, "won": 0, "squads": [], "posts": [], "goals": [], "skip": []}
 	_changed(r, t)
@@ -208,6 +211,19 @@ func _open(sim, sid: int, foe: Array, t: int) -> void:
 	_freeze(r)
 	solid.raise(sim, r, lay, false)
 	sim._walls_view()
+	return r
+
+## held_towns.gd: the people of a town a player keeps rise against him.
+func open_rising(sim, sid: int, pid: int, t: int) -> void:
+	var lay: Dictionary = civs.layout(sid, t)
+	var r := _raise(sim, sid, pid, lay, t)
+	_garrison(sim, r, lay, [pid] + _plaza_mid(lay), t)
+	_tell(sim, r, "The people of %s rise! %d of them fight your soldiers." % [civs.sets[sid].name, int(r.men)])
+
+func _open(sim, sid: int, foe: Array, t: int) -> void:
+	var cid: int = civs.sets[sid].civ
+	var lay: Dictionary = civs.layout(sid, t)
+	var r := _raise(sim, sid, int(foe[0]), lay, t)
 	var town: String = civs.sets[sid].name
 	var who := Trade.civ_name(sim, cid)
 	if t - int(fallen.get(sid, -FALLEN_TICKS)) < FALLEN_TICKS:
@@ -222,10 +238,13 @@ func _open(sim, sid: int, foe: Array, t: int) -> void:
 
 func _tell(sim, r: Dictionary, text: String) -> void:
 	for p in sim.players:
-		if _at_war(sim, int(r.civ), p.pid):
+		if _foe_of(sim, r, p.pid):
 			sim.diplo._tell(sim, int(r.civ), p.pid, text)
 
 func _row_step(sim, r: Dictionary, foes: Array, t: int) -> void:
+	if civs.held.has(int(r.sid)):
+		sim.held_towns.rise_step(sim, r, foes, t)
+		return
 	var cid := int(r.civ)
 	var war := false
 	for p in sim.players:
@@ -376,7 +395,7 @@ func _repair() -> void:
 	for sid in ks:
 		if rows.has(sid):
 			continue
-		if civs.life.alive(int(civs.sets[sid].civ)):
+		if civs.held.has(sid) or civs.life.alive(int(civs.sets[sid].civ)):
 			solid.mend(sid, REPAIR_PART)
 		else:
 			solid.dmg.erase(sid)
@@ -447,6 +466,7 @@ func _fall(sim, r: Dictionary, lay: Dictionary, men: Dictionary, t: int) -> void
 	else:
 		bags.append({"pid": win, "civ": cid, "sid": sid, "us": us, "loot": loot, "got": [], "told": 0})
 		sim.diplo._tell(sim, cid, win, "Your soldiers take %s from %s. It is yours when they are home." % [_words(loot), town])
+	sim.held_towns.on_fall(sim, sid, cid, win, not loot.is_empty(), solid.dmg.get(sid, {}).keys().filter(func(k): return solid.fell(sid, k)).size())
 	sim.diplo.capital_bare(sim, cid, t)
 
 ## All soldiers of the player in the town help to carry, but nobody carries twice.
@@ -603,8 +623,10 @@ func _unload(sim, b: Dictionary, p, home: Array) -> void:
 func _garrison(sim, r: Dictionary, lay: Dictionary, foe: Array, _t: int) -> void:
 	var army = sim.army
 	var cid := int(r.civ)
-	var st: Dictionary = sim.civ_war.strength_of(cid)
-	var n: int = civs.life.soldiers_out(cid, mini(civs._share(int(r.sid), int(st.home)), GARR_CAP), CivWar.ARM_GOODS)
+	var mine: bool = civs.held.has(int(r.sid))   # (its people, with what they have at hand)
+	var st: Dictionary = {"tech": 0} if mine else sim.civ_war.strength_of(cid)
+	var n: int = sim.held_towns.rebels_out(int(r.sid), GARR_CAP) if mine else \
+		civs.life.soldiers_out(cid, mini(civs._share(int(r.sid), int(st.home)), GARR_CAP), CivWar.ARM_GOODS)
 	if n <= 0:
 		return
 	var posts := _posts(sim, lay, foe)
@@ -627,7 +649,9 @@ func _garrison(sim, r: Dictionary, lay: Dictionary, foe: Array, _t: int) -> void
 			if u >= 0:
 				army.ammomax[u] = 0   # like raiders: at home they never run out
 				here += 1
-	if here < n:   # (no room for more unit rows)
+	if here < n and mine:
+		sim.held_towns.rebels_back(int(r.sid), n - here)
+	elif here < n:   # (no room for more unit rows)
 		civs.life.soldiers_back(cid, n - here, CivWar.ARM_GOODS)
 	r.men = here
 	r.out = here
@@ -706,7 +730,7 @@ func _hold(sim, r: Dictionary, foes: Array) -> void:
 	var by: Array = []
 	r.rally = 0
 	for f in foes:
-		if f[0] >= 0 and _in_box(lay.rect, f[1], f[2], MEET_TILES) and _at_war(sim, int(r.civ), f[0]):
+		if f[0] >= 0 and _in_box(lay.rect, f[1], f[2], MEET_TILES) and _foe_of(sim, r, f[0]):
 			by.append(f)
 			if _in_box(lay.plaza, f[1], f[2], 4):
 				r.rally = 1
@@ -739,7 +763,7 @@ func _cornered(sim, r: Dictionary, foes: Array) -> void:
 	for sq in r.squads:
 		_turn(sim, lay.rect, int(sq))
 	for f in foes:
-		if _at_war(sim, int(r.civ), f[0] if f[0] >= 0 else -1 - f[0]):
+		if _foe_of(sim, r, f[0] if f[0] >= 0 else -1 - f[0]):
 			_turn(sim, lay.rect, int(f[3]))
 
 func _turn(sim, rect: Array, sq: int) -> void:
@@ -765,7 +789,7 @@ func _count(sim, r: Dictionary) -> void:
 			sqs.append(sq)
 			ps.append_array([r.posts[2 * i], r.posts[2 * i + 1]])
 			alive += S.size(sq)
-	if alive < int(r.men):
+	if alive < int(r.men) and not civs.held.has(int(r.sid)):   # (they left the town's people when they rose)
 		civs.life.soldiers_dead(int(r.civ), int(r.men) - alive)
 	r.men = alive
 	r.squads = sqs
@@ -779,7 +803,9 @@ func _send_home(sim, r: Dictionary) -> void:
 	for sq in sqs:
 		for u in sim.army.squads.members[sq].duplicate():
 			sim.army.kill(u)
-	if civs.life.alive(int(r.civ)):
+	if civs.held.has(int(r.sid)):
+		sim.held_towns.rebels_back(int(r.sid), int(r.men))
+	elif civs.life.alive(int(r.civ)):
 		civs.life.soldiers_back(int(r.civ), int(r.men), CivWar.ARM_GOODS)
 	else:
 		civs.life.soldiers_dead(int(r.civ), int(r.men))
