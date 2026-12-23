@@ -1789,7 +1789,7 @@ func set_workers(id: int, n: int) -> void:
 	var b = building(id)
 	if b == null or not b.done or (cit_host != null and int(b.get("own", 0)) != 0) or b.has("eo"):
 		return                   # citizens: a family's building is staffed by the family; LV-C: a firm's by the economy
-	var want := clampi(n, 0, int(Levels.row(b).cap))   # LV-B2: a level's workers
+	var want := clampi(n, 0, Levels.crew_max(b))   # LV-B2: a level's workers
 	while b.workers < want:
 		var pick = null
 		for a in agents:
@@ -4377,7 +4377,7 @@ func econ_charter_input() -> Dictionary:
 			spare += 1
 	for b in buildings:
 		var w := int(b.workers) * ECON_SCALE
-		var cap := int(Levels.row(b).get("cap", 0)) * ECON_SCALE
+		var cap := Levels.crew_max(b) * ECON_SCALE
 		if b.kind == "crate":
 			w += spare * ECON_SCALE
 			cap += spare * ECON_SCALE

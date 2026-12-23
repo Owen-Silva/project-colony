@@ -212,7 +212,7 @@ static func tick(c) -> void:
 	var keep := maxi(1, c.agents.size() / Defs.AUTO_IDLE_PER)
 	var open: Array = []
 	for b in c.buildings:
-		if b.done and b.workers < int(Levels.row(b).cap) and _can_work(c, b):
+		if b.done and b.workers < Levels.crew_max(b) and _can_work(c, b):
 			open.append(b)
 	var guard := 0
 	while not open.is_empty() and guard < 64:
@@ -228,7 +228,7 @@ static func tick(c) -> void:
 			return
 		var before: int = pick.workers
 		c.set_workers(pick.id, before + 1)
-		if pick.workers == before or pick.workers >= int(Defs.bdef(pick.kind).cap):
+		if pick.workers == before or pick.workers >= Levels.crew_max(pick):
 			open.erase(pick)
 
 static func _steal_for(c, b: Dictionary) -> void:

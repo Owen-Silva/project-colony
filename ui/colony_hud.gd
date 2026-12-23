@@ -34,6 +34,7 @@ const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: t
 const OwnView = preload("res://game/ownership_view.gd")     # lane owner-panel: who owns a building
 const BusinessPage = preload("res://ui/econ/page_business.gd")   # lane owner-panel: its staff words
 const AutomationPanel = preload("res://ui/automation_panel.gd")
+const Levels = preload("res://sim/levels.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")     # v0.2.4 LV-D: level, next level, Upgrade / Cancel
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")   # v0.2.3 j1: a port's [Lines] [Board] row
@@ -1519,7 +1520,7 @@ func show_building(sim, id: int) -> void:
 	# it: that name made the panel too wide to sit right of the resource bar. refresh() shows it again each time.
 	if auto.out_name.visible and auto.out_name.text != "":
 		auto.out_name.visible = not _info.text.to_lower().contains(auto.out_name.text.to_lower())
-	var cap := int(d.cap)
+	var cap := Levels.crew_max(b)        # lane panel-1222: the level's crew, as the sim counts it
 	var cit_on := UiApi.on(sim)          # lane bldg-crew: citizens on = who works here, Add crew and Move instead
 	# lane owner-panel: the sim refuses every staffing order for an economy building, so no staffing controls there
 	var staffed: bool = b.done and cap > 0 and not arms_shop and not OwnView.is_econ(OwnView.owner_kind(b))
@@ -1805,7 +1806,7 @@ static func outpost_lines(c, b: Dictionary) -> Array:
 			parts.append("%d %s" % [n, _rname(int(g))])
 	var lines: Array = ["At outpost: %d" % total + (" (%s)" % ", ".join(parts) if not parts.is_empty() else "")]
 	lines.append("Room: %d more" % Outposts.store_room(c, int(b.id)))
-	lines.append("Porters: %d / %d carry it home" % [int(b.get("workers", 0)), int(Defs.bdef(String(b.kind)).get("cap", 0))])
+	lines.append("Porters: %d / %d carry it home" % [int(b.get("workers", 0)), Levels.crew_max(b)])
 	return lines
 
 static func building_lines(sim, b: Dictionary) -> Array:
