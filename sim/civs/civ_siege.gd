@@ -20,6 +20,7 @@ const Levels = preload("res://sim/levels.gd")
 const RAID := 1                 # = CivWar.Aim (civ_war.gd preloads this file; test_civ_siege.gd holds the two together)
 const OUTPOST := 2
 const SIEGE := 3
+const RETAKE := 4             # a town of theirs he holds (the rules: held_towns.gd)
 const HERE := 3                 # = CivWar.St.HERE
 
 const PASS_TICKS := 30          # = CivWar.PASS_TICKS
@@ -40,6 +41,8 @@ func choose(sim, war, r: Dictionary) -> void:
 	var cid := int(r.cid)
 	var pid := int(r.pid)
 	var c = war._cs(cid)
+	if sim.held_towns.aim_at(sim, war, r):
+		return
 	if sim.difficulty == Defs.Difficulty.HARD and int(c.tech) >= TECH_MIN and failed.has(cid * 8 + pid):
 		r.aim = SIEGE
 		return
@@ -63,6 +66,8 @@ static func want(aim: int) -> String:
 		return "They come to take your outpost and all that is in its store."
 	if aim == SIEGE:
 		return "They come to break your walls and buildings."
+	if aim == RETAKE:
+		return "They come to take back the town you hold."
 	return ""
 
 func warn(sim, r: Dictionary) -> void:
@@ -72,13 +77,15 @@ func warn(sim, r: Dictionary) -> void:
 
 ## News lines of a host that never comes near the town.
 static func words(r: Dictionary, text: String) -> String:
+	if int(r.aim) == RETAKE:
+		return text.replace("your colony", "the town you hold")
 	return text.replace("your colony", "your outpost") if int(r.aim) == OUTPOST else text
 
 ## They leave now: sets the aim of the trip (a plan that no longer holds turns into a raid) and returns where they go.
 func launch(sim, war, r: Dictionary) -> Vector2i:
 	var col = war._colony(sim, int(r.pid))
-	if int(r.aim) == OUTPOST:
-		if _post(col, r) != null:
+	if int(r.aim) == OUTPOST or int(r.aim) == RETAKE:
+		if _post(col, r) != null if int(r.aim) == OUTPOST else sim.held_towns.target(r) >= 0:
 			return Vector2i(int(r.tx), int(r.ty))
 		var e: Vector2i = war._edge(sim, int(r.cid), int(r.pid))
 		if e.x >= 0:
@@ -102,7 +109,7 @@ func _outpost_near(sim, cid: int, col, town: Vector2i) -> Variant:
 			continue   # (nobody walks over water)
 		for sid in sim.civs.sets:   # (the smallest gap: the order does not matter)
 			var s: Dictionary = sim.civs.sets[sid]
-			if int(s.civ) != cid:
+			if int(s.civ) != cid or sim.held_towns.rows.has(sid):
 				continue
 			var gap := _gap(at, Vector2i(int(s.x), int(s.y)), Defs.OUTPOST_R + int(s.r), bd)
 			if gap < bd:
@@ -138,6 +145,8 @@ static func _post(col, r: Dictionary) -> Variant:
 func here(sim, war, r: Dictionary, at: Vector2i, standing: int) -> bool:
 	if not war._open(sim, int(r.pid)):
 		return true   # (he logged off: they leave him alone)
+	if int(r.aim) == RETAKE:
+		return sim.held_towns.retake(sim, r)
 	if int(r.aim) == OUTPOST:
 		return _hold(sim, war, r)
 	return _break(sim, war, r, at, standing)

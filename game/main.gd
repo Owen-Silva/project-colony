@@ -3549,6 +3549,7 @@ func _army_ui_init() -> void:
 	army_screen.place.connect(_army_ui_place)
 	army_screen.make_peace.connect(_army_ui_peace)
 	army_screen.select_squads.connect(func(ids: Array): squad_chips.set_selection(ids))
+	army_screen.show_town.connect(func(sid: int): army_overlay.town.open(sid))   # war-l6
 	army_screen.root.visibility_changed.connect(func(): hud.status_off("army_screen", army_screen.root.visible))
 	squad_chips = preload("res://ui/squad_chips.gd").new()
 	add_child(squad_chips)

@@ -29,6 +29,7 @@ extends Node2D
 
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")   # war-l6
 const Walls = preload("res://sim/army/walls.gd")
 const DefencesSim = preload("res://sim/army/defences.gd")   # v023-outart: TRAP_MINE (read only)
 const Raids = preload("res://sim/army/raids.gd")
@@ -537,8 +538,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 		_mat_rid = ART.material().get_rid()
 	var rel = sim.relations
 	var rk: int = rel.matrix_key(sim.tick) if rel != null else 0   # O(players), no allocation
-	if sim.diplo != null and int(sim.diplo.wars) != 0:             # war-l2: at war with a civ = its soldiers are foes
-		rk ^= int(sim.diplo.wars) * 0x9E3779B1
+	if sim._dip_wars() != 0:             # war-l2: at war with a civ = its soldiers are foes
+		rk ^= int(sim._dip_wars()) * 0x9E3779B1
 	if _tint_me != me * 16 + nplay or rk != _rel_key:
 		_rel_key = rk
 		_build_tints(nplay)
@@ -619,7 +620,7 @@ func _build_tints(nplay: int) -> void:
 		# Another player's soldiers ring red only while the two of us are at war (relations.hostile = the sim's
 		# own targeting table; non-player factions keep AD.hostile).
 		_host[f] = 1 if (rel.hostile(f, _myfac, t) if rel != null else AD.hostile(f, _myfac)) else 0
-		if AD.civ_of(f) >= 0 and sim.diplo != null and sim.diplo.war(f, _myfac):
+		if AD.civ_of(f) >= 0 and sim.diplo != null and (sim.diplo.war(f, _myfac) or sim._dip_wars() & Diplo._bit(AD.civ_of(f), AD.faction_pid(_myfac)) != 0):
 			_host[f] = 1
 	for i in _rows:
 		_key[i] = -1

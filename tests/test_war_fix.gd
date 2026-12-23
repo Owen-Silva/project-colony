@@ -389,7 +389,7 @@ func _under_a_shield(t, s, w: Array, pid: int, left: int) -> void:
 	var b = _load(t, s, "under the shield")
 	if not _both(t, s, b, left - 2, "under the shield"):
 		return
-	t.check(s.raids.colony_shielded(pid, s.tick) and s.diplo.wars_of(pid) != 0, "at war, the last tick of the shield")
+	t.check(s.raids.colony_shielded(pid, s.tick) and s.diplo.wars_of(s.diplo.wars, pid) != 0, "at war, the last tick of the shield")
 	t.check(_hp(s, mine) == a and _hp(s, [them]) == c, "nobody is hurt (%d of %d, %d of %d)" % [_hp(s, mine), a, _hp(s, [them]), c])
 	_both(t, s, b, 300, "after the shield")
 	t.check(not s.raids.colony_shielded(pid, s.tick) and (_hp(s, mine) < a or _hp(s, [them]) < c), "the shield is over: they fight")

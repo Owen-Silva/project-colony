@@ -1127,6 +1127,7 @@ func ban(pid: int) -> String:
 		wm.ban(kh)
 	if _peer_of_pid(pid) >= 0:
 		kick(pid, "You can't join this world")
+	_host_sys(Commands.towns_home(0, pid))   # war-l6: he can't come back, so the towns he took go home (after a kick they stay his)
 	wm.cancel_claim(pid)
 	wm.cancel_link(pid)
 	for id in _peers.keys():

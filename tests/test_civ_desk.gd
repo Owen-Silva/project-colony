@@ -185,6 +185,12 @@ static func _walk(t, s, c: Seat, who: String) -> void:
 	_same(t, s, c, who + " start")
 	for k in Diplo.KINDS.size():
 		var what := "%s %s" % [who, Diplo.KINDS[k]]
+		if k == Diplo.TOWN:   # (a town I hold: scene_test_town_term)
+			_press(t, c, "OfferAgreement")
+			t.check((c.find("Kind", c.find("Row_0")) as OptionButton).is_item_disabled(k), what + ": greyed while I hold no town of theirs")
+			c.desk.civs.form.close()
+			c.tick()
+			continue
 		_calm(s, c, cid)
 		s.players[c.me].colony.deposit_goods(Defs.Res.LOGS, 40)
 		# mine: offered
@@ -244,6 +250,31 @@ func scene_test_every_term_single_player(t) -> void:
 	t.check(c.desk.civs.box.is_visible_in_tree() and not c.desk.tab_players.visible and not c.desk.tab_letters.visible, "single player: this page alone")
 	t.check(not c.find("NoReply").visible, "no letters in single player, so no line about them")
 	_walk(t, s, c, "solo")
+	c.host.queue_free()
+
+## war-l6: a town of theirs I hold goes back on a paper made with the real controls.
+func scene_test_town_term(t) -> void:
+	var s = TC._world()
+	var c := _solo(t, s)
+	c.tick()
+	var cid := TC._easy(s)
+	_calm(s, c, cid)
+	var sid: int = s.civs.civs[cid].settlements.back()
+	s.held_towns._take(s, sid, c.me, s.tick, 0)
+	s.held_towns.rows[sid].clock = 0
+	_show(t, c, cid)
+	_press(t, c, "OfferAgreement")
+	_pick(t, c, "Kind", Diplo.TOWN, c.find("Row_0"))
+	var town: String = s.civs.sets[sid].name
+	t.check(c.text("CivSays").contains(town), "the paper names %s: '%s'" % [town, c.text("CivSays")])
+	var st := Diplo.standing_of(s, cid, c.me)
+	_press(t, c, "SendAgreement")
+	var d := _last(s, c, cid)
+	t.check(String(d.get("state", "")) == "waiting" and int(d.terms[0][0]) == Diplo.TOWN and int(d.terms[0][2]) == sid, "the sim has it: %s" % d)
+	TC._run(s, s.tick + Diplo.ANSWER_TICKS)
+	t.check(String(d.state) == "done" and not s.held_towns.rows.has(sid) and s.civs.civs[cid].settlements.has(sid), "signed, and the town is theirs again: %s %s" % [d.state, d.why])
+	t.check(Diplo.standing_of(s, cid, c.me) > st, "they trust me more: %d, was %d" % [Diplo.standing_of(s, cid, c.me), st])
+	_same(t, s, c, "town given back")
 	c.host.queue_free()
 
 func scene_test_every_term_two_players(t) -> void:

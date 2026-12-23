@@ -41,6 +41,7 @@ const Deals = preload("res://sim/deals.gd")   # civs-b1
 const Diplo = preload("res://sim/civs/diplo.gd")   # civs-c1
 const CivWar = preload("res://sim/civs/civ_war.gd")   # war-l1
 const TownFight = preload("res://sim/civs/town_fight.gd")   # war-l4
+const HeldTowns = preload("res://sim/civs/held_towns.gd")   # war-l6
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
 const Pad = preload("res://sim/space/pad.gd")   # SPACE pad: the launch pad and the rocket on it
 const OrderTable = preload("res://sim/space/order_table.gd")   # SPACE: orders from another planet
@@ -229,7 +230,8 @@ var families:               # lane families (sim/families.gd): ages, births, mig
 var diplo = null            # civs-c1 (sim/civs/diplo.gd): agreements with civs; null until the first "diplo" command
 var civ_war = null          # war-l1 (sim/civs/civ_war.gd): civs that march on a player; always there, saved and hashed only with rows
 var town_fight = null       # war-l4 (sim/civs/town_fight.gd): player soldiers in a civ's town; the same rule
-var _dip_key := 0           # wars_on() the army tables were built for (derived, with _rel_key)
+var held_towns = null       # war-l6 (sim/civs/held_towns.gd): towns players keep; the same rule
+var _dip_key := 0           # _wars_on() the army tables were built for (derived, with _rel_key)
 var trade:                  # lane trade (sim/trade.gd): met civs, caravans, deals; optional "trade" key, hashed when it has state
 	set(v):
 		trade = v
@@ -690,6 +692,7 @@ func _new_game(world_seed: int, spawn_x: int, spawn_y: int, gen: int, land: bool
 	civs.setup_new(seed, world, colony.home, self)
 	civ_war.bind(civs, difficulty)   # war-l1
 	town_fight.bind(civs)   # war-l4
+	held_towns.bind(civs)   # war-l6
 	colony.civs = civs
 	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
 	families = Families.new().setup(self)   # lane families
@@ -719,6 +722,7 @@ func _new_empty(spot: Vector2i, rules := {}, made_civs = null) -> void:
 		civs.setup_new(seed, world, spot, self)
 	civ_war.bind(civs, difficulty)
 	town_fight.bind(civs)   # war-l4, SPACE
+	held_towns.bind(civs)   # war-l6
 	pack = {}
 	_reveal()
 
@@ -730,6 +734,7 @@ func _reset_survival() -> void:
 	_dip_key = 0
 	civ_war = CivWar.new()
 	town_fight = TownFight.new()
+	held_towns = HeldTowns.new()
 	transport = null   # v0.2.3 transport (API.md 1)
 	day_time = Defs.START_DAY_TIME
 	day = 1
@@ -1458,6 +1463,12 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			diplo.apply(self, _acting, cmd)
 		"letter_read":               # lane letters: {"ids"} (sim/letters.gd apply_read)
 			if letters != null: letters.apply_read(self, _acting, cmd)
+		"held_town":   # war-l6
+			held_towns.apply(self, _acting, cmd)
+		"towns_home":   # war-l6 (SYS): a banned player
+			var ph := int(cmd.get("pid", 0))
+			if ph > 0 and ph < players.size() and held_towns != null:
+				held_towns.on_restart(self, ph)
 		"trade":                     # lane trade: {"op": "policy" | "reset", ...} (Trade.cmd_policy / cmd_reset)
 			if trade != null: trade.apply_cmd(self, cmd)
 		"set_immigration_policy":    # lane families: {"policy": "open" | "limited" | "closed"}
@@ -1602,6 +1613,8 @@ func _step_multi() -> void:
 		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
+	if held_towns.due(self):
+		held_towns.step(self)   # war-l6
 	if town_fight.due(self):
 		town_fight.step(self)   # war-l4: before civ_war (squad ids are used again)
 	if civ_war.due(self):
@@ -1767,6 +1780,8 @@ func _step() -> void:
 		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
+	if held_towns.due(self):
+		held_towns.step(self)   # war-l6
 	if town_fight.due(self):
 		town_fight.step(self)   # war-l4: before civ_war (squad ids are used again)
 	if civ_war.due(self):
@@ -3185,6 +3200,8 @@ func state_array() -> Array:
 		a.append(civ_war.canonical())   # war-l1: only while a civ is at war with a colony
 	if town_fight != null and town_fight.has_state():
 		a.append(town_fight.canonical())   # war-l4: only once soldiers fought in a town
+	if held_towns != null and held_towns.has_state():
+		a.append(held_towns.canonical())   # war-l6: only once a town was taken
 	if transport != null and transport.has_state():
 		a.append(transport.canonical())   # v0.2.3 transport: only once a port exists (older hashes unchanged)
 	if sun_on or sun_pending:
@@ -3351,6 +3368,8 @@ func to_dict() -> Dictionary:
 		d["civ_war"] = civ_war.to_dict()   # war-l1 (optional key)
 	if town_fight != null and town_fight.has_state():
 		d["town_fight"] = town_fight.to_dict()   # war-l4 (optional key)
+	if held_towns != null and held_towns.has_state():
+		d["held_towns"] = held_towns.to_dict()   # war-l6 (optional key)
 	if transport != null and transport.has_state():
 		d["transport"] = transport.to_dict()   # v0.2.3 transport (optional key: absent = no port ever)
 	if sun_on or sun_pending:
@@ -3516,6 +3535,7 @@ func from_dict(d: Dictionary) -> void:
 		civs.setup_old_save(seed, world, spot0, explored, [spot0, hero_tile()], self)   # SWITCH-OVER (lane mapfog): pass sim/explore.gd's explored set instead of `explored`
 	civ_war.bind(civs, difficulty)   # war-l1
 	town_fight.bind(civs)   # war-l4
+	held_towns.bind(civs)   # war-l6
 	if colony != null:
 		colony.civs = civs
 		colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
@@ -3547,10 +3567,12 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("deals")) == TYPE_DICTIONARY:   # civs-b1
 		deals = Deals.new()
 		deals.from_dict(d["deals"])
+	if typeof(d.get("held_towns")) == TYPE_DICTIONARY:   # war-l6 (after civs and players, before the wars and fights)
+		held_towns.from_dict(self, d["held_towns"])
 	if typeof(d.get("diplo")) == TYPE_DICTIONARY:   # civs-c1 (after players, civs and relations)
 		diplo = Diplo.new()
 		diplo.from_dict(self, d["diplo"])
-		if _wars_on() != 0 and relations != null: _rel_sync()
+	if relations != null and _dip_moved(): _rel_sync()   # wars with civs, and a rising (war-l6)
 	if typeof(d.get("civ_war")) == TYPE_DICTIONARY:   # war-l1 (after civs)
 		civ_war.from_dict(d["civ_war"])
 	if typeof(d.get("town_fight")) == TYPE_DICTIONARY:   # war-l4 (after civs)
@@ -3815,7 +3837,7 @@ func _rel_sync() -> void:
 		hosm.resize(n)
 		for a in n:
 			for b in n:
-				var dw: bool = dk != 0 and diplo.at_war(dk, a, b)
+				var dw: bool = dk != 0 and Diplo.at_war(dk, a, b)
 				if dw or relations.hostile(a, b, tick):
 					hos[a * n + b] = 1
 				if dw or (b != a and relations.may_target(a, b, tick)):
@@ -3837,20 +3859,24 @@ func _rel_sync() -> void:
 			p.colony.walls.friend_mask = relations.pact_mask(p.pid, 2)   # pacts-a1: open gates let allies through
 			p.colony.walls.shut_mask = relations.pact_mask(p.pid, 1)     # and stay shut to a peace partner
 
-## The wars with civs that are fought now: diplo.wars without those of a player who is away or shielded. Nobody harms his
-## people then and they harm nobody, on open ground as in a town (town_fight.gd). A pure function of the save.
+## Wars with civs and risings in towns a player keeps, as diplo.gd `wars`.
+func _dip_wars() -> int:
+	return (diplo.wars if diplo != null else 0) | (held_towns.wars if held_towns != null else 0)
+
+## Those that are fought now: without those of a player who is away or shielded. Nobody harms his people then and they
+## harm nobody, on open ground as in a town (town_fight.gd). A pure function of the save.
 func _wars_on() -> int:
-	if diplo == null or diplo.wars == 0:
+	var out := _dip_wars()
+	if out == 0:
 		return 0
-	var out: int = diplo.wars
 	for p in players:
-		var his: int = diplo.wars_of(p.pid)
+		var his: int = Diplo.wars_of(out, p.pid)
 		if his != 0 and not CivWar._open(self, p.pid):
 			out &= ~his
 	return out
 
 func _dip_moved() -> bool:
-	return diplo != null and (diplo.wars != 0 or _dip_key != 0) and _wars_on() != _dip_key
+	return (_dip_key != 0 or _dip_wars() != 0) and _wars_on() != _dip_key
 
 ## Hash words of raids, relations and every used walls layer, each only when it has state (peace hashes unchanged).
 func _war_state() -> Array:
@@ -4148,6 +4174,7 @@ func _rel_restart(p) -> void:
 	if _act == p:   # _found_colony must enter p afresh (its new hero, orders and colony)
 		_enter_player(players[1 if pid == 0 else 0])
 	_rel_clear_army(pid, old)
+	held_towns.on_restart(self, pid)   # war-l6: his towns go home
 	if diplo != null: diplo.on_restart(self, pid)   # civs-c1: its agreements end
 	civ_war.on_restart(self, pid)   # war-l1: a host on its way goes home
 	if deals != null: deals.on_restart(self, pid)   # civs-b1: its open offers end (before its couriers are lost)

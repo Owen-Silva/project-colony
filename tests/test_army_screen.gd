@@ -240,6 +240,40 @@ func scene_test_army_screen_supply_raids_defences(t) -> void:
 		"compass: up = north, +x = east")
 	scr.queue_free()
 
+## war-l6: the list of towns he holds looks at the army once, however many there are.
+class CountTowns extends "res://sim/civs/held_towns.gd":
+	var looks := 0
+	func guards(p_sim) -> Dictionary:
+		looks += 1
+		return super(p_sim)
+
+func test_army_screen_towns_one_look(t) -> void:
+	var s = preload("res://tests/test_civ_war.gd")._world(t)[0]
+	if s == null:
+		return
+	var h = CountTowns.new()
+	h.bind(s.civs)
+	s.held_towns = h
+	var sets: Array = []
+	for cid in s.civs.civs.size():
+		sets.append_array(s.civs.civs[cid].settlements)
+	sets = sets.slice(0, 4)
+	for sid in sets:
+		var r := {}
+		for k in h.K_INT:
+			r[k] = 0
+		for k in h.K_ARR:
+			r[k] = []
+		r.sid = sid
+		r.civ = int(s.civs.sets[sid].civ)
+		h.rows[sid] = r
+	var rows: Array = ArmyScreen.town_rows(s, 0)
+	t.check(rows.size() == 4 and h.looks == 1, "%d towns, %d looks at the army" % [rows.size(), h.looks])
+	h.looks = 0
+	for e in rows:
+		var f: Dictionary = h.info(s, e.sid)
+		t.check(e.text.contains("%d soldiers there, %d needed" % [f.men, f.need]), e.text)
+
 func scene_test_army_screen_relations(t) -> void:
 	var s = Sim.new()
 	s.new_game(SEED)
