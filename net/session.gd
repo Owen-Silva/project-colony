@@ -226,6 +226,7 @@ var _lost_said := {}                # letter id -> true: its sender already got 
 const NOTE_MS := 5000
 
 func _init() -> void:
+	ls.spread = true
 	ls.reloaded.connect(_reloaded)
 	ls.bundle_out.connect(_broadcast_bundle)
 	ls.to_host.connect(_send_client)
@@ -342,7 +343,10 @@ func tick(delta: float) -> void:
 	elif role == "client":
 		_poll_client()
 	if ls.sim != null and ls.stopped == "" and not idle():
+		var was: bool = ls.loading()
 		alpha = ls.advance(delta)
+		if was and not ls.loading() and ls.hold_ms >= 200:
+			_log("loaded the world again for a join in %d ms (turn %d)" % [ls.hold_ms, ls.turn])
 	if _arrive and ls.sim != null and ls.sim.player(my_pid) != null:   # JOINSPREAD: my colony landed: show the world
 		_arrive = false
 		_say("")
@@ -367,6 +371,8 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 	if err != OK:
 		return "could not listen on port %d (%s)" % [port, error_string(err)]
 	role = "host"
+	if server:
+		ls.step_ms = 60          # no screen to keep moving: the players' hold is what counts
 	_polled_ms = 0
 	_pause_count = 0
 	_pause_max = 0
@@ -436,7 +442,7 @@ func idle() -> bool:
 	for p in _peers.values():
 		if p.state == "joining" or p.state == "active":
 			return false
-	return not _unsent
+	return not _unsent and not ls.loading()
 
 ## Host: every lockstep call that queues a roster/SYS command for the next bundle goes through these three, so idle()
 ## knows a bundle still has to go out without reading the lockstep's lists (the session sees each bundle: bundle_out).
@@ -1593,8 +1599,15 @@ func _broadcast_bundle(text: String) -> void:
 			_queue(id, text)
 
 func _send_snapshot(slots: Array, turn: int, text: String) -> void:
-	var raw := text.to_utf8_buffer()
-	var z := raw.compress(FileAccess.COMPRESSION_ZSTD)
+	var raw_n := 0
+	var z: PackedByteArray
+	if ls.packed.is_empty():
+		var raw := text.to_utf8_buffer()
+		raw_n = raw.size()
+		z = raw.compress(FileAccess.COMPRESSION_ZSTD)
+	else:
+		raw_n = ls.packed[0]
+		z = ls.packed[1]
 	var parts := ceili(float(z.size()) / CHUNK)
 	for id in _peers:
 		var p: Dictionary = _peers[id]
@@ -1605,14 +1618,14 @@ func _send_snapshot(slots: Array, turn: int, text: String) -> void:
 		if not again:
 			_join_snapshot = true
 		_queue(id, JSON.stringify({"t": "snap", "u": turn, "me": p.slot, "roster": ls.roster, "parts": parts,
-			"raw": raw.size(), "z": z.size()}))
+			"raw": raw_n, "z": z.size()}))
 		for i in parts:
 			_queue(id, z.slice(i * CHUNK, mini((i + 1) * CHUNK, z.size())))
 		p.state = "active"
 		if not again and int(p.pid) >= 0:
 			_sys_out(int(p.pid), "join", "joined")
 		_log("sent the world to %s%s: %d KB (%d KB packed), turn %d, heard %d ms ago" % [p.name, " again (desync)" if again else "",
-			raw.size() / 1024, z.size() / 1024, turn, Time.get_ticks_msec() - int(p.seen)])
+			raw_n / 1024, z.size() / 1024, turn, Time.get_ticks_msec() - int(p.seen)])
 		p["snap_ms"] = Time.get_ticks_msec()
 		p["heard"] = false
 	# v021-drop: every machine re-loads its world at this turn (Lockstep._round_trip), so every player in the world

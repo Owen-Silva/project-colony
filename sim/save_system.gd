@@ -61,30 +61,35 @@ static func save_version_for(sim) -> int:
 
 ## Returns "" on success, else an error message. sim is filled in place.
 static func from_json(text: String, sim) -> String:
-	var parsed = JSON.parse_string(text)
+	var got := unpack(JSON.parse_string(text))
+	if got[0] == "":
+		sim.from_dict(got[1])
+	return got[0]
+
+## A parsed save -> [why it can not be loaded ("" = it can), the sim's part of it, for Sim.from_dict / load_step].
+static func unpack(parsed) -> Array:
 	if typeof(parsed) != TYPE_DICTIONARY:
-		return "not a JSON object"
+		return ["not a JSON object", {}]
 	var d: Dictionary = parsed
 	if d.get("format", "") != SAVE_FORMAT:
-		return "wrong format tag"
+		return ["wrong format tag", {}]
 	var v := int(d.get("version", 0))
 	var sun_save: bool = v == SUN_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("sun")
 	var wx_save: bool = v == WEATHER_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("wx")   # lane sun-l3
 	if (v < 1 or v > SAVE_VERSION) and not sun_save and not wx_save:
-		return "unsupported save version %d (this build reads 1..%d)" % [v, SAVE_VERSION]
+		return ["unsupported save version %d (this build reads 1..%d)" % [v, SAVE_VERSION], {}]
 	if typeof(d.get("sim")) != TYPE_DICTIONARY:
-		return "no sim data in the save"     # checked before from_dict: a script error there would leave a half-loaded sim
+		return ["no sim data in the save", {}]     # checked before from_dict: a script error there would leave a half-loaded sim
 	d = _migrate(d, v)
 	var ds: Dictionary = d["sim"]
 	if ds.has("params"):   # SPACE: checked before from_dict too
 		if typeof(ds["params"]) != TYPE_DICTIONARY:
-			return "bad planet settings in the save"
+			return ["bad planet settings in the save", {}]
 		var why: String = WorldGen.refusal(int(ds.get("gen", 1)),
 				WorldGen.params_from_save(String(ds.get("biomes", "")).hex_decode(), ds["params"]))
 		if why != "":
-			return why
-	sim.from_dict(ds)
-	return ""
+			return [why, {}]
+	return ["", ds]
 
 static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
 	if from_version < 2:
