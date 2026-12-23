@@ -633,9 +633,9 @@ func scene_test_dock_no_half_rows(t) -> void:
 			for row: Control in dock.list.get_children():
 				if not row.visible or row.size.y > sc.size.y * 0.5:   # taller than half the list: left alone
 					continue
-				var y := dock.list.position.y + row.position.y - sc.scroll_vertical
-				var inside := y >= -1.0 and y + row.size.y <= sc.size.y + 1.0
-				var touches := y < sc.size.y and y + row.size.y > 0.0
+				var y: float = dock.list.position.y + row.position.y - sc.scroll_vertical
+				var inside: bool = y >= -1.0 and y + row.size.y <= sc.size.y + 1.0
+				var touches: bool = y < sc.size.y and y + row.size.y > 0.0
 				if inside:
 					t.check(row.modulate.a == 1.0, "scale %d, scrolled %d: a whole row shows (%s)" % [k, at, row.name])
 					shown += 1
