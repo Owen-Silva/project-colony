@@ -1,7 +1,7 @@
 extends RefCounted
-## rel-fix-net 2: the fields of the commands that came with levels, pacts and tower districts, checked before anything
-## reads them. A joined client writes its own JSON, so a field can be missing, a text, 1.5, NaN, huge or a list; int()
-## of a list stops the script half way and int(1.5) quietly means another building. The host's _build_bundle asks first
+## rel-fix-net 2: the fields of the commands that came with levels, pacts and tower districts, and (v030-last) the people
+## of an order, checked before anything reads them. A joined client writes its own JSON, so a field can be missing, a
+## text, 1.5, NaN, huge or a list; int() of a list stops the script half way and int(1.5) quietly means another building. The host's _build_bundle asks first
 ## and drops a bad one (net/lockstep.gd), Sim._run asks again, so every machine refuses the same command the same way.
 ## Pure: reads only the command. Deals and diplomacy have their own readers (Deals.read, Diplo.read).
 
@@ -12,6 +12,9 @@ const Rel = preload("res://sim/army/relations.gd")
 const MAX_ID := 1 << 40        # = the econ commands' id limit (exact in a JSON double)
 const MAX_KIND := 40           # letters in a building kind
 const MAX_X := 1 << 20         # columns: x may run past the seam, but not by laps nobody walks
+# People in one order. The screen sends whoever is selected (game/selection_layer.gd ids()): at most everyone in the
+# colony. That is Defs.POP_MAX = 200 without citizens, and the biggest town a start makes has about 2,100 people.
+const IDS_MAX := 4096
 
 ## Does every field `cmd` needs exist, with the right type and range? "" = yes (or not a command judged here), else the
 ## whole line its sender reads.
@@ -46,7 +49,19 @@ static func refusal(cmd: Dictionary) -> String:
 					return "Bad area."
 			if not (cmd.get("on") is bool):
 				return "Choose whether to paint or erase."
+		"order":                # (`for` over a number counts up to it: one huge number here would stop every machine)
+			if cmd.has("ids") and not id_list(cmd["ids"]):
+				return "Can't order that: the list of people is broken."
 	return ""
+
+## A list of at most IDS_MAX ids, all whole numbers.
+static func id_list(v) -> bool:
+	if not (v is Array) or (v as Array).size() > IDS_MAX:
+		return false
+	for e in v:
+		if not whole(e, 0, MAX_ID):
+			return false
+	return true
 
 ## A whole number in lo..hi: an int, or the double JSON makes of one.
 static func whole(v, lo: int, hi: int) -> bool:
