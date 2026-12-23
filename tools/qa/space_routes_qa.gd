@@ -69,6 +69,42 @@ func _bar_free(what: String) -> void:
 			under.append(String(b.name))
 	check(what + ": the scroll bar covers no button", under.is_empty(), "%s" % [under])
 
+## Every good is one straight row under the first, inside the list, and no good's name is too long for its column.
+func _rows_straight(what: String) -> void:
+	var bad: Array = []
+	var n: int = rs._mine().size()
+	var view := QA.rect_of(rs.scroll)
+	for i in n:
+		var cells: Array = rs.rows[i].cells
+		for c in cells.size():
+			var r := QA.rect_of(cells[c])
+			if absf(r.position.x - QA.rect_of(rs.rows[0].cells[c]).position.x) > 0.5 or r.end.x > view.end.x + 0.5 \
+					or absf(r.get_center().y - QA.rect_of(cells[0]).get_center().y) > 1.5:
+				bad.append("%d/%d %s" % [i, c, r])
+	check(what + ": every good is one straight row", n > 1 and bad.is_empty(), str(bad))
+	var l: Label = rs.rows[0].name
+	var was := l.text
+	var cut: Array = []
+	for r in Defs.RES_COUNT:
+		l.text = RouteScreen._good(r)
+		if RouteScreen.trimmed(l):
+			cut.append(l.text)
+	l.text = was
+	check(what + ": every good's name is whole", cut.is_empty(), "%s in %d" % [cut, int(l.size.x)])
+
+## Long names end in "..." with the whole name as hover text, and the panel stays as wide as it was.
+func _long_names(what: String) -> void:
+	var wide: float = rs.panel.get_combined_minimum_size().x
+	for c in [rs.title, rs.from_btn, rs.to_btn, rs.tabs[0]]:
+		var was: String = c.text
+		var tip: String = c.tooltip_text
+		c.text = "Wandering Moose of the Far North: Launch pad 12 and more"
+		RouteScreen._name_tip(c, "Why.")
+		check("%s: a long %s is trimmed, whole on hover" % [what, c.name], RouteScreen.trimmed(c) and c.tooltip_text == c.text + "\nWhy."
+			and rs.panel.get_combined_minimum_size().x == wide, "'%s' %s / %s" % [c.tooltip_text, rs.panel.get_combined_minimum_size().x, wide])
+		c.text = was
+		c.tooltip_text = tip
+
 func _add(id: String) -> void:
 	await _press("RouteAdd")
 	await _press("RoutePick_" + id)
@@ -216,11 +252,20 @@ func _change() -> void:
 	await qa.wait(0.4)
 	check("it can be started again", _words("RouteStart") == "Start the route" and qa.node("RouteStop") == null, _words("RouteStart"))
 	await _shot("r11-stopped")
+	_raw()["name"] = "Wandering Moose of Mumm"
+	await qa.wait(0.6)
+	check("a long ship name is whole on hover", rs.title.text.ends_with("Mumm") and (rs.title.tooltip_text == rs.title.text) == RouteScreen.trimmed(rs.title), rs.title.tooltip_text)
+	_fits("long name", rs, rs.panel)
+	await _shot("r11b-long-name")
 	await _press("RouteClear")
 	check("Remove takes the route away", await qa.until(func(): return not _raw().has("route"), 3.0) and not rs.is_open(), str(_raw()))
 
 ## A full list and the list of goods, at this size.
-func _full_list(tag: String) -> void:
+func _full_list(tag: String, by_button := true) -> void:
+	if not by_button:                    # the pad's own panel is not this test's at that size
+		await qa.esc_clear()
+		rs.open(uni, main.me, 0, int(pad.id))
+		await qa.wait(0.4)
 	if not rs.is_open() and not await _open_route():
 		return
 	for id in SIX:
@@ -229,6 +274,8 @@ func _full_list(tag: String) -> void:
 	check("%s: a seventh is refused with the reason" % tag, rs.add_btn.disabled and rs.add_btn.tooltip_text.contains("6 kinds"), rs.add_btn.tooltip_text)
 	await _press("RouteKeepMore_5")
 	_fits(tag + " full list", rs, rs.panel)
+	_rows_straight(tag)
+	_long_names(tag)
 	_bar_free(tag + " full list")
 	await _shot("r12-%s-full" % tag)
 	await _press("RouteOff_5")
@@ -265,4 +312,7 @@ func _run() -> void:
 			await qa.set_window(Vector2i(393, 852))
 			await qa.wait(1.0)
 			await _full_list("phone")
+			await qa.set_window(Vector2i(640, 720))   # scale 2: 320 x 360 art px, the narrowest and lowest there is
+			await qa.wait(1.0)
+			await _full_list("small", false)
 	_end()
