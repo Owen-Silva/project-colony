@@ -23,6 +23,9 @@ OLD = [
     ("9 march", "a hero on another planet sends a march home", "sim/civs/civ_war.gd", "!= null and sim.online(pid) and", "!= null and sim.player(pid).present and", T, "test_town_a_march_arrives_while_he_is_away"),
     ("9 offline", "a town can be marched on while its owner is offline", "sim/civs/civ_war.gd", "!= null and sim.online(pid) and", "!= null and", T, "test_town_a_march_turns_back_when_he_goes_offline"),
     ("9 herds", "no animals come to a town whose hero is away", S, "(players[pid].present or afar.has(pid))", "players[pid].present", T, "test_town_its_animals_come_while_he_is_away"),
+    ("10 war", "a planet at war falls asleep when its owner flies off", R, 'return why if why != "" or wanted_by(u, id).is_empty() else "a war"', "return why", Z, "test_rest_a_declared_war_starts_while_he_is_away"),
+    ("10 back", "a war that fell asleep never goes on by itself", R, "n.war.any(func(pid): return u.online(pid) and", "n.war.any(func(pid): return false and u.online(pid) and", Z, "test_rest_a_war_waits_for_its_owner"),
+    ("10 cap", "a war keeps its planet awake over the cap", R, "if yields(u, id) and _too_many(u, wanted_by(u, id)):", "if false:", Z, "test_rest_a_war_gives_way_to_a_cap"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]

@@ -254,16 +254,26 @@ static func _on_the_way(u, pid: int, to: int) -> int:
 			n += (r.load.get("people", []) as Array).size() + Manifest.soldiers_in(r.load)
 	return n
 
-## Would a ship to planet `to` keep too many planets awake? "" or why. The numbers are in universe.gd.
-static func cap_error(u, pid: int, to: int) -> String:
+## Has this player a town on planet `id`, asleep or awake, or his hero?
+static func has_part(u, pid: int, id: int) -> bool:
+	return u.population(pid, id) >= 0 or u.where(pid) == id
+
+## Would a ship to planet `to` keep too many planets awake? "" or why. The numbers are in universe.gd. A planet that is
+## awake only for a war makes room (rest.gd puts it to sleep), except when `give` is false: another war asks.
+static func cap_error(u, pid: int, to: int, give := true) -> String:
 	if to == u.HOME:
 		return ""
+	var why := _caps(u, pid, to, false)
+	return why if why == "" or not give else _caps(u, pid, to, true)
+
+static func _caps(u, pid: int, to: int, give: bool) -> String:
 	var all := {}                       # planets away from home that are awake or will be
 	var own := {}                       # and those of them this player keeps awake
-	for id: int in u.ids:
-		if id != u.HOME:
+	var up: Array = u.ids + u.naps.keys().filter(func(id): return int(u.naps[id].wake) >= 0)
+	for id: int in up:
+		if id != u.HOME and not (give and id != to and u.yields(id)):
 			all[id] = true
-			if u.population(pid, id) >= 0 or u.where(pid) == id:
+			if has_part(u, pid, id):
 				own[id] = true
 	for r: Dictionary in u.fleet.rows:
 		if int(r.ph) == Ships.Ph.WAY and int(r.to) != u.HOME:

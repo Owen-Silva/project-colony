@@ -1024,6 +1024,10 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
 - **Sleep** (`sim/space/rest.gd`): decided at the end of a tick from hashed state only. A sleeping planet is a text, its hash
   and its books. An order to one waits (`naps[id].held`, at most 64) and wakes it 30 ticks later. Reading ahead runs on a
   worker; no step looks at how far it is, the turn that needs the planet waits for it.
+- **A war keeps a planet awake** while a player with a town in it is online: a civ's warning, a war he declared, a war that is on,
+  a war between players, his soldiers on the march. Only inside the caps (1 away town each, 4 planets in all): when somebody
+  needs the room it sleeps, its own clock stands still and the war waits as it was. `naps[id].war` = the players at war there;
+  the planet wakes for them once there is room and one of them is online.
 - **Host gate:** letters, deals and diplo are checked against the planet they are for. The host has no map of a sleeping
   planet, so every machine checks the road when it wakes. The ban check on a deal's answer needs the planet awake: a banned
   player's old offer on a sleeping planet can still be answered.

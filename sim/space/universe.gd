@@ -341,6 +341,7 @@ func send(id: int, cmd: Dictionary) -> void:
 		return
 	var to := body_of(cmd)
 	if to >= 0:
+		Rest.used(self, to, cmd)
 		bodies[to].enqueue_net(_bare(cmd))
 
 ## net/lockstep.gd: a command every machine agreed on. It lands on the next tick of the body it is for.
@@ -356,6 +357,7 @@ func enqueue_net(cmd: Dictionary) -> void:
 	var to := body_of(cmd)
 	if to < 0:
 		return
+	Rest.used(self, to, cmd)
 	cmd = _bare(cmd)
 	cmd["tick"] = bodies[to].tick
 	bodies[to].enqueue_net(cmd)
@@ -517,6 +519,10 @@ func planets_of(pid: int) -> Array:
 
 func asleep(id: int) -> bool:
 	return naps.has(id)
+
+## Awake, or waking, only for a war: it falls asleep when somebody needs the room (rest.gd).
+func yields(id: int) -> bool:
+	return Rest.for_war(self, id, naps[id]) if naps.has(id) else Rest.yields(self, id)
 
 func trip_ticks(from: int, to: int) -> int:
 	return Ships.trip_ticks(gal(), from, to)

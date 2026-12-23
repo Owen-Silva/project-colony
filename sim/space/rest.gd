@@ -4,8 +4,13 @@ extends RefCounted
 ## whose hero is there comes back. `u` is sim/space/universe.gd. Everything is decided at the end of a tick from what every
 ## machine has, in planet id order; only the reading ahead on a worker differs between machines, and no step looks at it.
 ##
-##   u.naps   id -> {text, hash, books, sum, since, wake, held}: a planet asleep. since, wake: the game's ticks (wake -1 =
-##            nobody called), held: orders waiting for it, sum: Books.books_hash of the books, made again when they move
+## A war keeps a planet awake too, declared or on, while a player with a town in it is in the game. But only inside the caps
+## (universe.gd): when he uses another planet, or too many are awake, the one at war gives way. A sleeping planet's own tick
+## stands still, so the war waits there as it was and nothing of it is lost; it goes on when there is room, or he is back.
+##
+##   u.naps   id -> {text, hash, books, sum, since, wake, held, war}: a planet asleep. since, wake: the game's ticks (wake
+##            -1 = nobody called), held: orders waiting for it, sum: Books.books_hash of the books, made again when they
+##            move, war: the players whose towns were in a war there when it fell asleep, in the game or not
 ##   u.awake_rows  id -> {stay, diary, last, sum}: beside a planet awake. stay: awake at least until this tick, diary: its
 ##            sunrises for the next books, last: its books from the sleep before
 
@@ -16,6 +21,8 @@ const OrderTable = preload("res://sim/space/order_table.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
+const CivWar = preload("res://sim/civs/civ_war.gd")
 
 const SOON := 1800         # a planet is awake this long before a ship lands and after one landed or loaded (60 s)
 const LOOK := 60           # ticks between two looks at who may sleep
@@ -24,6 +31,8 @@ const STAY := 5400         # ...and it stays awake this long after that (3 min)
 const HELD_MAX := 64       # orders that wait for one planet
 const ORDERS_MAX := 16 * HELD_MAX   # ship orders in a save that run on the next tick: more than planets waking together hand over
 const NEAR := 2 * Defs.COLONY_RADIUS   # an enemy this near a town keeps the planet awake
+const MARCH := 3 * Defs.DAY_TICKS      # soldiers under way keep it awake at most this long after `stay`
+const MARCHING := [CivWar.St.MARCH, CivWar.St.HERE, CivWar.St.LEAVE, CivWar.St.HOME]   # a civ's soldiers are on the map
 
 const E_NO_TOWN := "You have no town on %s."
 const E_HERO := "Your hero has to be on %s for that."
@@ -43,6 +52,8 @@ static func tick(u) -> void:
 			Books.catch_up(n.books, u.tick - int(n.since))
 			if int(n.books.ticks) != had:
 				n.sum = Books.books_hash(n.books)
+			if int(n.wake) < 0 and not n.has("bad") and n.war.any(func(pid): return u.online(pid) and Flights.cap_error(u, pid, id, false) == ""):
+				n.wake = u.tick + CALL
 		if (int(n.wake) >= 0 and u.tick >= int(n.wake)) or called(u, id):
 			wake(u, id)
 		elif not u._readers.has(id) and (int(n.wake) >= 0 or _coming(u, id)):
@@ -52,6 +63,11 @@ static func tick(u) -> void:
 	if look:
 		for id: int in u.ids.duplicate():
 			if id != u.HOME and why_awake(u, id) == "":
+				put_to_sleep(u, id)
+		var down: Array = u.ids.duplicate()
+		down.reverse()
+		for id: int in down:
+			if yields(u, id) and _too_many(u, wanted_by(u, id)):
 				put_to_sleep(u, id)
 
 static func nap_ids(u) -> Array:
@@ -102,6 +118,15 @@ static func _coming(u, id: int) -> bool:
 
 ## Why planet `id` may not sleep now, "" = it may.
 static func why_awake(u, id: int) -> String:
+	var why := _must(u, id)
+	return why if why != "" or wanted_by(u, id).is_empty() else "a war"
+
+## Awake only for a war or a march: it gives way when a cap is full.
+static func yields(u, id: int) -> bool:
+	return id != u.HOME and u.bodies.has(id) and _must(u, id) == "" and not wanted_by(u, id).is_empty()
+
+## The reasons no cap can overrule.
+static func _must(u, id: int) -> String:
 	if u.fleet.next_id <= 1:
 		return "no ship has ever flown"
 	if u.awake_rows.has(id) and u.tick < int(u.awake_rows[id].stay):
@@ -112,28 +137,91 @@ static func why_awake(u, id: int) -> String:
 	for p in s.players:
 		if p.present:
 			return "a hero is there"
-	for pid in u.home.players.size():
-		if u.where(pid) == id and u.online(pid):
-			return "a hero is there"
+	if _hero_there(u, id):
+		return "a hero is there"
 	if called(u, id):
 		return "a ship"
 	var why := _fight(s)
 	return why if why != "" else Books.refusal(s)
 
-## A raid on its way, a war, soldiers in a fight, or an enemy near a town.
+static func _hero_there(u, id: int) -> bool:
+	for pid in u.home.players.size():
+		if u.where(pid) == id and u.online(pid):
+			return true
+	return false
+
+## The players in the game who want planet `id` awake: their towns there are in a war, or their soldiers are on the way
+## somewhere. Read only: a look must not write.
+static func wanted_by(u, id: int) -> Array:
+	var s = u.bodies[id]
+	var out := at_war(s)
+	if s.army != null and u.tick < int(u.awake_rows.get(id, {}).get("stay", 0)) + MARCH:
+		var un = s.army
+		for i in un.n:
+			var sq: int = un.squad[i]
+			if un.state[i] != AD.St.MOVE or sq < 0 or un.squads.op[sq] == AD.Op.IDLE or un.squads.op[sq] == AD.Op.HOLD:
+				continue
+			var pid := AD.faction_pid(un.faction[i])
+			if pid >= 0 and not out.has(pid) and _town(s, pid) != null:
+				out.append(pid)
+		out.sort()
+	return out.filter(func(pid): return u.online(pid))
+
+static func _town(s, pid: int):
+	var p = s.player(pid)
+	return p.colony if p != null else null
+
+## The players whose towns on this planet are in a war, in the game or not: warned by a civ, war declared (diplo.gd `decl`:
+## the tick it starts), at war with one, or with each other.
+static func at_war(s) -> Array:
+	var seen := {}
+	if s.diplo != null and s.civs != null and s.difficulty > Defs.Difficulty.PEACEFUL:
+		var keys := {}
+		for key in s.diplo.rows:
+			if int(s.diplo.rows[key][Diplo.WAR]) == 1 or int(s.diplo.rows[key][Diplo.WARN]) > 0:
+				keys[key] = true
+		var decl = s.diplo.get("decl")
+		if decl is Dictionary:
+			for key in decl:
+				keys[key] = true
+		for key: int in keys:
+			if s.civs.life.alive(key / 8) and _town(s, key % 8) != null:
+				seen[key % 8] = true
+	if s.relations != null:
+		for a in s.players.size():
+			for b in a:
+				if _town(s, a) != null and _town(s, b) != null and s.relations.pair_war(a, b, s.tick):
+					seen[a] = true
+					seen[b] = true
+	var out: Array = seen.keys()
+	out.sort()
+	return out
+
+## Is a cap full with this planet awake? One player who has no other planet awake is enough to keep it.
+static func _too_many(u, pids: Array) -> bool:
+	if u.ids.size() - 1 > u.AWAY_PER_WORLD:
+		return true
+	return pids.all(func(pid): return u.ids.filter(func(i): return i != u.HOME and Flights.has_part(u, pid, i)).size() > u.AWAY_PER_PLAYER)
+
+## A town order for an awake planet: it stays awake as long after it as a sleeping one would.
+static func used(u, id: int, cmd: Dictionary) -> void:
+	if id == u.HOME or u.fleet.next_id <= 1 or OrderTable.of(String(cmd.get("type", ""))) != OrderTable.TOWN:
+		return
+	var pid := Flights.whole(cmd.by) if cmd.get("by") != null else 0
+	if pid >= 0 and pid < u.home.players.size() and u.online(pid) and _town(u.bodies[id], pid) != null:
+		var w := _row(u, id)
+		w.stay = maxi(int(w.stay), u.tick + STAY)
+
+## A raid on its way, a civ's soldiers on the map, soldiers in a fight, or an enemy near a town.
 static func _fight(s) -> String:
 	if s.raids != null and (s.raids.raid_count() > 0 or not s.raids.parties.is_empty()):
 		return "a raid"
-	if s.civ_war != null and s.civ_war.has_state():
+	if s.civ_war != null and s.civ_war.rows.values().any(func(r): return int(r.get("state", -1)) in MARCHING):
 		return "a war"
 	var towns: Array = []
 	for p in s.players:
 		if p.colony != null:
 			towns.append(p.colony)
-	for i in towns.size():
-		for j in i:
-			if s.relations != null and s.relations.pair_war(int(towns[i].pid), int(towns[j].pid), s.tick):
-				return "a war"
 	if s.army == null:
 		return ""
 	var un = s.army
@@ -161,7 +249,7 @@ static func put_to_sleep(u, id: int) -> void:
 	s.net_out = null
 	var got: Dictionary = Books.sleep(s, w.diary, w.last)
 	u.naps[id] = {"text": got.text, "hash": int(got.hash), "books": got.books, "sum": Books.books_hash(got.books),
-		"since": u.tick, "wake": -1, "held": []}
+		"since": u.tick, "wake": -1, "held": [], "war": at_war(s)}
 	u.awake_rows.erase(id)
 	u.take_body(id)
 
@@ -186,12 +274,16 @@ static func wake(u, id: int) -> String:
 	u.join_in(id)
 	var w := _row(u, id)
 	w.last = n.books
-	w.stay = u.tick + (SOON if (n.held as Array).is_empty() else STAY)
+	w.stay = u.tick + (STAY if not (n.held as Array).is_empty() else 0 if for_war(u, id, n) else SOON)   # a war gives way at once
 	_news(u, id, got.news)
 	for cmd: Dictionary in n.held:
 		if _road_ok(u, got.sim, cmd):
 			u.enqueue_net(cmd)
 	return ""
+
+## Is nothing but a war waking this planet?
+static func for_war(u, id: int, n: Dictionary) -> bool:
+	return not (n.war as Array).is_empty() and (n.held as Array).is_empty() and not called(u, id) and not _hero_there(u, id)
 
 ## A letter or a deal sent while the planet slept: the host had no map to check its road on, so every machine does now.
 static func _road_ok(u, s, cmd: Dictionary) -> bool:
@@ -218,7 +310,8 @@ static func _news(u, id: int, news: Dictionary) -> void:
 		u.told[int(t.pid)][id] = {"tick": u.tick, "ticks": int(news.ticks), "goods": goods, "came": int(t.came),
 			"born": int(t.born), "hungry": int(t.hungry_days)}
 
-## The awake planets other than `but` where this player's town is in a raid, a war or a fight (game/sleep.gd wakes him).
+## The awake planets other than `but` where this player's town is in a raid, a march or a fight (game/sleep.gd wakes him). A
+## war with nobody on the way does not.
 static func trouble(u, pid: int, but: int) -> Array:
 	var out: Array = []
 	for id: int in u.ids:
@@ -273,7 +366,7 @@ static func canonical(u) -> Array:
 	var out: Array = []
 	for id: int in nap_ids(u):
 		var n: Dictionary = u.naps[id]
-		out.append([id, n.hash, n.sum, n.since, n.wake, texts(n.held)])
+		out.append([id, n.hash, n.sum, n.since, n.wake, texts(n.held), n.war])
 	var ids: Array = u.awake_rows.keys()
 	ids.sort()
 	for id: int in ids:
@@ -285,7 +378,7 @@ static func to_save(u, sp: Dictionary) -> void:
 	if not u.naps.is_empty():
 		sp["naps"] = nap_ids(u).map(func(id): return [id, {"text": u.naps[id].text, "hash": u.naps[id].hash,
 			"books": u.naps[id].books.duplicate(true), "since": u.naps[id].since, "wake": u.naps[id].wake,
-			"held": u.naps[id].held.duplicate(true)}])
+			"held": u.naps[id].held.duplicate(true), "war": u.naps[id].war.duplicate()}])
 	if not u.awake_rows.is_empty():
 		var ids: Array = u.awake_rows.keys()
 		ids.sort()
@@ -310,7 +403,8 @@ static func from_save(u, sp: Dictionary) -> void:
 	for e: Array in sp.get("naps", []):
 		var books: Dictionary = Books.from_save(e[1].books)
 		u.naps[int(e[0])] = {"text": String(e[1].text), "hash": int(e[1].hash), "books": books, "sum": Books.books_hash(books),
-			"since": int(e[1].since), "wake": int(e[1].wake), "held": _ints(e[1].held)}
+			"since": int(e[1].since), "wake": int(e[1].wake), "held": _ints(e[1].held),
+			"war": _ints(e[1].get("war", []))}
 	for e: Array in sp.get("beside", []):
 		var w := _row(u, int(e[0]))
 		w.stay = int(e[1].stay)
@@ -360,7 +454,7 @@ static func problem(sp: Dictionary, most: int) -> String:
 		last = int(e[0])
 		var n: Dictionary = e[1]
 		if typeof(n.get("text")) != TYPE_STRING or not ["hash", "since", "wake"].all(func(k): return _whole(n.get(k))) \
-				or not _orders_ok(n.get("held"), HELD_MAX) or not _books(n.get("books"), false):
+				or not _orders_ok(n.get("held"), HELD_MAX) or not _books(n.get("books"), false) or not _pids_ok(n.get("war", [])):
 			return BAD
 		var why := String(Books.read(n.text).why)
 		if why != "":
@@ -380,6 +474,17 @@ static func problem(sp: Dictionary, most: int) -> String:
 				or not [0, 1, 2, 3, 5, 6, 7].all(func(i): return _whole(e[i])) or not e[4].all(func(g): return _wholes(g) and g.size() == 2):
 			return BAD
 	return ""
+
+## Player numbers, each once, rising.
+static func _pids_ok(l) -> bool:
+	if not _wholes(l):
+		return false
+	var last := -1
+	for v in l:
+		if v <= last or v >= Flights.Player.MAX:
+			return false
+		last = int(v)
+	return true
 
 static func _pair(e, last: int, most: int) -> bool:
 	return typeof(e) == TYPE_ARRAY and e.size() == 2 and _whole(e[0]) and e[0] > last and e[0] < most and typeof(e[1]) == TYPE_DICTIONARY
