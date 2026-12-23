@@ -353,6 +353,35 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## Lane nits-2: a waypoint near the top edge stood half under the resource bar, its name wholly. The layer is drawn for
+## real here (the engine prints that drawing is not allowed outside a frame; the places it notes are what is checked).
+func scene_test_nits2_pins_stand_whole_below_the_bar(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(393, 852)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_settle(m)
+		var mk = m.wp_markers
+		var ex = mk._ex(m.sim)
+		var h: Vector2i = m.sim.hero_tile()
+		var ppt: float = Defs.TILE_PX * m.zoom
+		var bar: float = m.hud_colony.top_rect().end.y
+		t.check(bar > 0.0, "%s: the resource bar is up" % vp)
+		var up0 := int((vp.y * 0.5 - bar) / ppt)
+		var seen := 0
+		for up in range(maxi(1, up0 - 4), up0 + 3):
+			ex.waypoints.clear()
+			ex.waypoints.append({"id": 900 + up, "x": posmod(h.x + 1, Defs.WORLD_W), "y": h.y - up, "name": "Lake", "color": 2, "hidden": false, "auto": ""})
+			ex.version += 1
+			mk._process(0.016)
+			mk.canvas.draw.emit()
+			for r: Rect2 in mk.mark_rects():
+				seen += 1
+				t.check(r.position.y >= bar, "%s: a waypoint %d tiles up: %s is under the bar, which ends at %.0f" % [vp, up, r, bar])
+		t.check(seen >= 8, "%s: pins and names were drawn (%d)" % [vp, seen])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 static func _layer(n: Node) -> int:
 	while n != null and not (n is CanvasLayer):
 		n = n.get_parent()

@@ -255,6 +255,11 @@ func _draw_markers() -> void:
 		_taken.append(_k_mm)          # labels never hide under the minimap
 	if _k_goals.has_area():
 		_taken.append(_k_goals)       # nor under the goal cards ("...pital 80 tiles" stuck out of one)
+	# nits-2: a pin's tip can be on screen while its head is under the bar across the top: that one is drawn as an edge
+	# pin, whole under the bar. No label goes up there either.
+	var top_y := bar_end(_k_safe)
+	if top_y > 0.0:
+		_taken.append(Rect2(0.0, 0.0, _k_view.x, top_y))
 	for wp in _ex(s).waypoints:
 		if wp.hidden or (wp.auto == "ko" and not _k_ko):
 			continue
@@ -264,12 +269,13 @@ func _draw_markers() -> void:
 		if cam_tile != hero_tile:
 			lay.dist = Explore.wp_offset(hero_tile.x, hero_tile.y, wp).length()
 		var p: Vector2 = lay.pos
+		lay.pinned = lay.pinned or pin_box(lay).position.y < top_y + sc
 		var tex := _pin_tex(int(wp.color), wp.auto == "home")
 		var id: int = wp.id
 		if not lay.pinned:
 			var dist := _dist_label(id, roundi(float(lay.dist)), font, fs)
 			# Pin with its tip on the tile centre; name above, distance below the tip.
-			var tl := (p - Vector2(PIN_W * ps * 0.5, PIN_H * ps)).round()
+			var tl := pin_box(lay).position
 			canvas.draw_rect(Rect2((p + Vector2(-2.5 * ps, -0.5 * ps)).round(), Vector2(5 * ps, ps * 1.5)), Color(P.INK, 0.45))
 			canvas.draw_texture_rect(tex, Rect2(tl, Vector2(PIN_W, PIN_H) * ps), false)
 			var nw := _name_width(id, String(wp.name), font, fs)
@@ -323,6 +329,17 @@ func _draw_markers() -> void:
 			_taken.append(box)
 		canvas.draw_string(font, Vector2(at.x, at.y + fs), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
 		_marks.append_array([Rect2(c - pin_r, pin_r * 2.0), _taken[_taken.size() - 1]])
+
+## The bottom of what stands across the top of the screen (the resource bar, the clock card): _safe_rect's edge without
+## its room for a pin.
+static func bar_end(safe: Rect2) -> float:
+	return safe.position.y - PIN_H * 0.5 * pin_scale() - GameTheme.px(EDGE_ART)
+
+## Where the pin of layout_in's answer `lay` is drawn, screen px: its tip on the spot, or, as an edge pin, round it.
+static func pin_box(lay: Dictionary) -> Rect2:
+	var sz := Vector2(PIN_W, PIN_H) * pin_scale()
+	var p: Vector2 = lay.pos
+	return Rect2((p - Vector2(0, sz.y * 0.125)).round() - sz * 0.5 if lay.pinned else (p - Vector2(sz.x * 0.5, sz.y)).round(), sz)
 
 ## Lane letters-int: the pins and labels on screen now (screen px), for colony_view's hero name plates to keep off
 ## ("Sam" printed over Home's "2 t" when Sam stood on the Home pin). Empty while the markers are hidden.
