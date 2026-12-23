@@ -57,7 +57,7 @@ static func _until_swap(t, m) -> Array:
 ## Chunks on the screen without their ground or without their finished objects (counted here, not by the renderer).
 static func _bare(m) -> int:
 	var r = m.chunks
-	var v: Vector2 = m.get_viewport_rect().size / m.zoom
+	var v: Vector2 = m.get_viewport().get_visible_rect().size / float(m.zoom)
 	var a := (Vector2(m.cam_x, m.cam_y) - v * 0.5) / float(Defs.CHUNK_SIZE * Defs.TILE_PX)
 	var b := (Vector2(m.cam_x, m.cam_y) + v * 0.5) / float(Defs.CHUNK_SIZE * Defs.TILE_PX)
 	var n := 0
