@@ -2145,7 +2145,7 @@ func _update_hud() -> void:
 		build_mode.sync_hero_bars()   # lane buildmode: the hero's Health / Pack bars stay hidden in Build mode
 	if storage_screen.is_open():
 		var sb = my_colony().building(storage_screen.storage_id)
-		if sb == null or _dist(Vector2i(sb.x, sb.y)) > Defs.HERO_USE_REACH + 2 or MeView.hero_down(sim, me) > 0:
+		if storage_far(sb):
 			storage_screen.close()          # knocked out, teleported or the building is gone
 		else:
 			storage_screen.refresh(sim)
@@ -2377,7 +2377,8 @@ func _right_press(sp: Vector2) -> void:
 	var bid: int = under[0]
 	if bid != 0:
 		t = under[1]
-	if bid != 0 and _dist(t) <= PLACE_REACH:
+	# v030-clicks 8: my own building opens from any distance (its panel only reads and orders; goods need the hero near)
+	if bid != 0 and (_dist(t) <= PLACE_REACH or my_colony().building(bid) != null):
 		use_building(bid)
 		return
 	deselect()
@@ -2401,10 +2402,17 @@ func _place_press(sp: Vector2) -> void:
 	elif build_kind == Contract.ROAD:
 		_last_place = t                 # nothing laid out of reach; a drag paves from here
 
-## Right click on a building: storage/crate opens the storage screen, anything else its panel.
+## The storage screen can't stay open on `b`: it is gone, my hero is too far from it, or he is knocked out.
+func storage_far(b) -> bool:
+	return b == null or _dist(Vector2i(b.x, b.y)) > Defs.HERO_USE_REACH + 2 or MeView.hero_down(sim, me) > 0
+
+## Right click on a building: storage/crate opens the storage screen (in reach), anything else its panel.
 func use_building(id: int) -> void:
 	if Contract.is_storage(sim, id):
-		open_storage(id)
+		if storage_far(my_colony().building(id)):
+			hud.toast("Walk closer to open it")
+		else:
+			open_storage(id)
 	else:
 		select_building(id)
 
