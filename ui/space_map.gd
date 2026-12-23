@@ -21,6 +21,7 @@ extends CanvasLayer
 signal closed
 signal place_pressed(body: int)      # travel, opened from a pad: "Choose a place to land"
 signal visit_pressed(body: int)      # travel: "Look at this planet" (a town of mine is there)
+signal ship_pressed(id: int)         # travel, a ship that waits for me: "Pick a place" or "Show ship"
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
@@ -217,7 +218,17 @@ static func ship_line(ship: Dictionary, to_name: String, tick: int) -> String:
 			return "%s to %s: %s left" % [ship.name, to_name, time_text(int(ship.end) - tick)]
 		2:   # waiting for a place
 			return "%s is above %s. Pick a place to land." % [ship.name, to_name]
-	return "%s: getting ready" % ship.name
+	return "%s stands on %s." % [ship.name, to_name]
+
+## What I can do about a ship from here ("" = nothing).
+static func ship_do(ship: Dictionary) -> String:
+	if int(ship.phase) == 2:
+		return "Pick a place"
+	return "Show ship" if int(ship.phase) == 0 and int(ship.pad) < 0 else ""
+
+## The planet a ship's line names: where it goes, or where it stands.
+static func ship_body(ship: Dictionary) -> int:
+	return int(ship.to) if int(ship.phase) in [1, 2] else int(ship["from"])
 
 # ---------------------------------------------------------------- where things sit (art px from the map's middle)
 
@@ -615,16 +626,34 @@ func _fill_travel() -> void:
 	var rows: Array = travel.get("ships", []) if gal != null else []
 	ship_list.visible = not rows.is_empty()
 	while ship_list.get_child_count() < rows.size():
-		var l := _label(ship_list, "")
-		l.name = "Ship%d" % ship_list.get_child_count()
+		var at := ship_list.get_child_count()
+		var v := VBoxContainer.new()
+		v.name = "ShipRow%d" % (at + 1)
+		GameTheme.set_sep(v, 1)
+		ship_list.add_child(v)
+		var l := _label(v, "")
+		l.name = "Ship%d" % (at + 1)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var b := _button(v, "")
+		b.name = "ShipDo%d" % (at + 1)
+		b.pressed.connect(func():
+			var now: Array = travel.get("ships", [])
+			if at < now.size():
+				ship_pressed.emit(int(now[at].id)))
 	for i in ship_list.get_child_count():
-		var l: Label = ship_list.get_child(i)
-		l.visible = i < rows.size()
-		if l.visible:
-			var line := ship_line(rows[i], gal.body_name(int(rows[i].to), home_name) if int(rows[i].to) >= 0 else "", int(travel.tick))
+		var v: VBoxContainer = ship_list.get_child(i)
+		v.visible = i < rows.size()
+		if v.visible:
+			var l: Label = v.get_child(0)
+			var b: Button = v.get_child(1)
+			var of := ship_body(rows[i])
+			var line := ship_line(rows[i], gal.body_name(of, home_name) if of >= 0 else "", int(travel.tick))
 			if l.text != line:
 				l.text = line
+			var act := ship_do(rows[i])
+			b.visible = act != ""
+			if b.text != act:
+				b.text = act
 
 func _card_picture() -> Texture2D:
 	if level_system >= 0 and selected >= 0:

@@ -17,6 +17,8 @@ const World = preload("res://sim/world.gd")
 const MeView = preload("res://game/me_view.gd")
 const PlanetView = preload("res://game/planet_view.gd")
 const Defs = preload("res://sim/defs.gd")
+const ShipCard = preload("res://ui/ship_card.gd")
+const ShipView = preload("res://game/ship_view.gd")
 const HOME := 0
 const PICK_FIRST := "Pick a place to land first. Press Where to."
 const NO_PLANET := "No planet near here has ground to land on."
@@ -27,7 +29,9 @@ var load_screen
 var space_map
 var picker
 var picks := {}                      # "body:pad" -> {"to", "spot": Vector2i, "line"}
-var map_pad := -1                    # the pad the travel map was opened from (-1 = from the big map)
+var map_pad := 0                     # the pad the travel map was opened from (0 = from the big map, minus a ship's id = that ship)
+var card                             # ui/ship_card.gd: a ship of mine that stands in the open
+var ships                            # game/ship_view.gd: ships in the world
 
 var _copy = null                     # my own look at a planet nobody is awake on: sim/world.gd, read only
 var _copy_of := -1
@@ -55,6 +59,8 @@ func _ready() -> void:
 	picker = LandingPicker.new()
 	add_child(picker)
 	picker.chosen.connect(_chosen)
+	space_map.ship_pressed.connect(_ship_do)
+	ships = ShipView.new(main)
 	for scr in [load_screen, space_map, picker]:
 		var r: Control = scr.root
 		r.visibility_changed.connect(func(): main.hud.status_off("space%d" % r.get_instance_id(), r.visible))
@@ -62,6 +68,11 @@ func _ready() -> void:
 	if row != null:
 		row.flight_view = flight_view
 		row.flight_pressed.connect(_flight)
+	card = ShipCard.new()
+	main.hud_colony.root.add_child(card)
+	card.setup(main.hud_colony)
+	card.row.flight_view = flight_view
+	card.row.flight_pressed.connect(_flight)
 	main.map_view.space_btn.pressed.connect(open_map)
 	main.map_view.show_space = has_space
 
@@ -76,6 +87,9 @@ func escape() -> bool:
 		if scr.is_open():
 			scr.close()
 			return true
+	if card.is_open():
+		card.close()
+		return true
 	return false
 
 func close() -> void:
@@ -89,17 +103,63 @@ func reset() -> void:
 	_copy = null
 	_copy_of = -1
 	_spots.clear()
+	ships.reset()
 	view.reset()
 
 ## Main's 4 times a second.
 func refresh() -> void:
 	if load_screen.is_open():
-		if main.my_building(load_screen.pad) == null:
+		if not _stands(load_screen.pad):
 			load_screen.close()
 		else:
 			load_screen.refresh(main.uni, main.sim)
 	if space_map.is_open():
 		space_map.set_travel(_travel())
+	if card.is_open():
+		var r: Dictionary = main.uni.ship(card.ship)
+		if main.selected_id != 0 or r.is_empty() or int(r.phase) != 0 or int(r.pad) >= 0 or int(r["from"]) != here():
+			card.close()
+		else:
+			card.show_ship(main.sim, r, main.uni.body_name(int(r["from"])))
+	ships.look()
+
+## Is there still something to load: the pad, or the ship that stands in the open (minus its id).
+func _stands(pad: int) -> bool:
+	return not _ship(pad).is_empty() if pad < 0 else main.my_building(pad) != null
+
+# ---------------------------------------------------------------- a ship in the open
+
+## The right mouse button on the world: my ship there opens its panel. false = no ship of mine under the mouse.
+func press_ship(sp: Vector2) -> bool:
+	var id: int = ships.at_screen(sp)
+	if id == 0:
+		return false
+	open_ship(id)
+	return true
+
+func open_ship(id: int) -> void:
+	var r: Dictionary = main.uni.ship(id)
+	if r.is_empty():
+		return
+	main.deselect()
+	card.show_ship(main.sim, r, main.uni.body_name(int(r["from"])))
+
+## The travel map's button behind a ship.
+func _ship_do(id: int) -> void:
+	var r: Dictionary = main.uni.ship(id)
+	if r.is_empty():
+		return
+	if int(r.phase) == 2:
+		pick_place(int(r.to), id)
+		return
+	space_map.close()
+	main.map_view.visible = false
+	if int(r["from"]) != here():
+		view.show_at(int(r["from"]), r.at)
+	elif main.hero_away():
+		view.look_at(r.at)
+	if here() == int(r["from"]):
+		open_ship(id)
 
 # ---------------------------------------------------------------- the pad
 
@@ -181,7 +241,7 @@ func has_space() -> bool:
 
 ## The big map's button.
 func open_map() -> void:
-	map_pad = -1
+	map_pad = 0
 	_open_map()
 
 func _open_map() -> void:
@@ -197,11 +257,11 @@ func _open_map() -> void:
 
 func _travel() -> Dictionary:
 	var uni = main.uni
-	var to := goal() if map_pad >= 0 else int(uni.target())
-	var pick: Dictionary = picks.get(_key(map_pad), {}) if map_pad >= 0 else {}
-	return {"target": to, "pad": map_pad >= 0, "ships": uni.ships(main.me).filter(func(s): return int(s.phase) in [1, 2]),
+	var to := goal() if map_pad != 0 else int(uni.target())
+	var pick: Dictionary = picks.get(_key(map_pad), {}) if map_pad != 0 else {}
+	return {"target": to, "pad": map_pad != 0, "ships": uni.ships(main.me).filter(func(s): return int(s.phase) in [1, 2] or (int(s.phase) == 0 and int(s.pad) < 0)),
 		"mine": uni.planets_of(main.me), "here": here(), "tick": uni.tick,
-		"trip": uni.trip_ticks(here() if map_pad >= 0 else HOME, to) if to >= 0 else 0, "place": pick.get("line", "")}
+		"trip": uni.trip_ticks(here() if map_pad != 0 else HOME, to) if to >= 0 else 0, "place": pick.get("line", "")}
 
 # ---------------------------------------------------------------- the place to land
 
@@ -238,7 +298,7 @@ func ground_of(id: int):
 func _chosen(to: int, spot: Vector2i, line: String, ship: int) -> void:
 	if ship > 0:
 		send_home(Commands.space_land(main.uni.tick, ship, spot.x, spot.y))
-	elif map_pad >= 0:
+	elif map_pad != 0:
 		picks[_key(map_pad)] = {"to": to, "spot": spot, "line": line}
 	space_map.close()
 

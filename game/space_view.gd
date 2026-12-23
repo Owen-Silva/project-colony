@@ -22,6 +22,8 @@ static var _frames: SpriteFrames = null
 
 var mask                          # the level view's key mask: lit windows on pad and rocket at night
 var ports: Dictionary             # colony_view.port_views: the night lamps read it
+var stand := {}                    # SPACE: ship id -> the rocket that stands in the open (game/ship_view.gd): it fades too
+var _stood := 0                    # how many of them the last time
 var _pads := {}                   # building id -> {"s", "sh", "rs", "rk", "arms", "fuel", "look"}
 
 func _init(p_mask, p_ports: Dictionary) -> void:
@@ -66,14 +68,17 @@ static func finish() -> void:
 
 static func _draw_all() -> void:
 	var out := {}
-	for n: String in STAGES + ["rocket", "pad.arms"] + SpaceArt.frames("pad.fuel"):
+	var moving: Array = ["rocket.down"]
+	for n: String in ["pad.fuel", "pad.start", "pad.launch", "flame.up", "flame.down", "trail"]:
+		moving.append_array(SpaceArt.frames(n))
+	for n: String in STAGES + ["rocket", "pad.arms"] + moving:
 		var im := SpaceArt.make(n)
 		var o := SpaceArt.origin(n)
 		var at := o - (SpaceArt.ROCKET_ON_PAD if n == "rocket" else Vector2i.ZERO)   # the mask counts from the pad's foot
-		out[n] = {"o": o, "st": {} if n.begins_with("pad.fuel") else KeyMask.stamps(im, at)}
+		out[n] = {"o": o, "st": {} if n in moving and n != "rocket.down" else KeyMask.stamps(im, at)}
 		im.generate_mipmaps()
 		out[n]["im"] = im
-	for n: String in STAGES + ["rocket"]:
+	for n: String in STAGES + ["rocket", "rocket.down"]:
 		var sh := SpaceArt.make_shadow(n)
 		(sh.im as Image).generate_mipmaps()
 		out[n + ".shadow"] = {"im": sh.im, "o": sh.o, "st": {}}
@@ -148,6 +153,44 @@ func track(b: Dictionary) -> void:
 		if r.rk.visible:
 			_cut(r, top)
 	_night(int(b.id), r, look, st, _top_row(b))
+	r.tall = r.rk != null and r.rk.visible and top_of(r) < -TALL_PX
+
+const TALL_PX := 208                 # art this high over the pad's foot (48 px over its back edge) hides people behind it
+
+func top_of(r: Dictionary) -> int:
+	return int(r.rk.position.y + r.rk.offset.y)
+
+## The pads whose rocket fades in front of the hero and my people (game/tall_fade.gd), as its entries: e.s is the pad, its
+## parts wear the same material.
+func tall_in(out: Dictionary, fade) -> void:
+	for id: int in _pads:
+		var r: Dictionary = _pads[id]
+		if not r.get("tall", false) or not is_instance_valid(r.s):
+			if out.erase(id):
+				fade.forget(id)
+				if is_instance_valid(r.s):
+					r.s.material = null
+			continue
+		if not out.has(id):
+			for k in ["rk", "arms"]:
+				r[k].use_parent_material = true
+			out[id] = entry(r.s, Rect2(-Vector2(_made["pad"].o), r.s.texture.get_size()))
+		out[id].gbox = Rect2(r.s.global_position + out[id].box.position, out[id].box.size)
+	for id: int in stand:                # under its minus number: no building has that
+		var s: Sprite2D = stand[id]
+		if is_instance_valid(s):
+			if not out.has(-id):
+				out[-id] = entry(s, Rect2(s.offset, s.texture.get_size()))
+			out[-id].gbox = Rect2(s.global_position + s.offset, s.texture.get_size())
+	if out.size() > 0 and _stood > 0:
+		for id in out.keys():
+			if int(id) < 0 and not stand.has(-int(id)):
+				out.erase(id)
+				fade.forget(id)
+	_stood = stand.size()
+
+static func entry(s: Sprite2D, box: Rect2) -> Dictionary:
+	return {"s": s, "key": "", "box": box, "gbox": Rect2(), "cut": null, "oy": 0, "tall": 0, "sc": null, "whole": true}
 
 ## The first row of the rocket's picture that is built: it grows from its feet up.
 static func _top_row(b: Dictionary) -> int:

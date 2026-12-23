@@ -124,6 +124,9 @@ func end(delta: float) -> void:
 	fx.tick(delta)
 	if view != null:
 		_hint_sim = view.get("sim")
+		var sv = view.get("space_view")
+		if sv != null:
+			sv.tall_in(_tall, fade)     # SPACE: a standing rocket fades like a tower
 		fade.update(delta, _tall, view)
 		if fade.cut_count != _cuts:
 			_cuts = fade.cut_count

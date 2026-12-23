@@ -93,6 +93,7 @@ func _init() -> void:
 	col.add_child(top)
 	title = _label(top, "LandingTitle")
 	title.theme_type_variation = &"PanelTitle"
+	GT.set_font(title, 2)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	close_btn = _button(top, "Back", "LandingBack")
 	close_btn.pressed.connect(close)

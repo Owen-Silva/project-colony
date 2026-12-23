@@ -781,6 +781,8 @@ func _process(delta: float) -> void:
 		var _p_sprites := Time.get_ticks_usec()
 		_fade_selection()
 		colony_view.update_sprites(delta)
+		if space_ui != null and (not uni.fleet.rows.is_empty() or space_ui.ships.busy()):
+			space_ui.ships.step(delta)   # SPACE: ships on the ground, coming down and going up
 		prof["sprites"] = prof.get("sprites", 0) + Time.get_ticks_usec() - _p_sprites
 	_update_ghost()
 	_hold_place()
@@ -2442,6 +2444,8 @@ func _right_press(sp: Vector2) -> void:
 			ui_sound("ui_cancel")
 		else:
 			stow_hand()
+		return
+	if space_ui.press_ship(sp):                  # SPACE: a ship of mine that stands in the open
 		return
 	var under := building_under(sp)              # v0.2.4 wire: right click on a tower's body opens it
 	var bid: int = under[0]

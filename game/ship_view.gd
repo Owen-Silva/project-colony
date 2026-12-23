@@ -1,0 +1,348 @@
+extends RefCounted
+## SPACE: the ships in the world I see: one that stands in the open, one that goes up from its pad, one that comes down.
+## A rocket on its pad is the pad's own picture (game/space_view.gd). Everybody near sees the same show: it is worked out
+## from the ship's row alone (start and end tick), so nothing here is sent or saved.
+## game/space_ui.gd owns it, game/main.gd steps it each frame while any ship exists. No ship in the game = no work.
+
+const SpaceView = preload("res://game/space_view.gd")
+const SpaceArt = preload("res://game/art/space_art.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const Defs = preload("res://sim/defs.gd")
+const MeView = preload("res://game/me_view.gd")
+const TPX := Defs.TILE_PX
+
+enum {STAND, UP, DOWN, GONE}
+const LOOK_S := 0.25                   # seconds between two looks at the ships (at once when one starts or lands)
+const FIRE_S := 1.5                    # engines burn this long before the rocket leaves the ground
+const UP_S := 10.0                     # the whole launch, smoke included
+const DOWN_S := 6.0                    # the last seconds of a flight, coming down
+const SMOKE_S := 2.0                   # smoke left over after a landing
+const GONE_S := 2.5                    # a used up rocket stands this long, then it is taken away
+const PULL := 60.0                     # px per second squared, half of the climb
+const FADE_AT := 900.0                 # px up: it starts to fade, gone 600 px higher
+const ENGINE := Vector2(0, -8)
+const TO_PAD := Vector2(0, 55)         # from the rocket's foot to the foot of the pad under it: smoke counts from there
+
+var main
+var _v := {}                           # ship id -> its record
+var _from := {}                        # ship id -> where it stood last: a launch goes up from there
+var _uni                               # the game the places above belong to
+var _sim                               # the world whose ships stand here
+var _sig := 0
+var _wait := 0.0
+
+func _init(p_main) -> void:
+	main = p_main
+
+## Something is still on the screen though the last ship is gone from the lists.
+func busy() -> bool:
+	return not _v.is_empty()
+
+## Another planet, another game: nothing of the old one stays.
+func reset() -> void:
+	for id: int in _v.keys():
+		_free(id)
+	_wait = 0.0
+	_sim = main.sim
+	if _uni != main.uni:
+		_uni = main.uni
+		_from.clear()
+
+func step(delta: float) -> void:
+	if not SpaceView.ready():
+		return
+	if _sim != main.sim:
+		reset()
+	var sig := 0
+	for r: Dictionary in main.uni.fleet.rows:
+		sig = sig * 31 + int(r.id) * 7 + int(r.ph) * 5 + int(r.get("pad", 0))
+	_wait -= delta
+	if sig != _sig or _wait <= 0.0:
+		_sig = sig
+		look()
+	for id: int in _v.keys():
+		_move(id)
+
+## Which ships are here and what each one does.
+func look() -> void:
+	_wait = LOOK_S
+	if not SpaceView.ready() or _sim != main.sim:
+		return
+	var uni = main.uni
+	var body: int = main.space_ui.here()
+	var there := {}
+	for r: Dictionary in uni.ships():
+		var id := int(r.id)
+		there[id] = true
+		if int(r.phase) == 0:
+			_loading(r, body)
+		elif int(r.phase) == 1:
+			var left := (int(r.end) - int(uni.tick)) / float(Defs.TICK_RATE)
+			if int(r["from"]) == body and _from.has(id) and int(_from[id].body) == body and _secs(int(r.start)) < UP_S:
+				_make(id, UP, _from[id], r)
+			elif int(r.to) == body and left <= DOWN_S:
+				var p := _landing(r)
+				if not p.is_empty():
+					_make(id, DOWN, p, r)
+				elif _v.has(id):
+					_free(id)
+			elif _v.has(id) and (_v[id].mode != UP or _secs(_v[id].t0) >= UP_S):
+				_free(id)
+		elif _v.has(id) and (int(r.phase) != 2 or _v[id].mode == UP):
+			_end(id)
+		elif _v.has(id):
+			_free(id)                    # it found no place and waits up there
+	for id: int in _v.keys():
+		if not there.has(id):
+			_end(id)
+	for id: int in _from.keys():
+		if not there.has(id):
+			_from.erase(id)
+
+func _loading(r: Dictionary, body: int) -> void:
+	var id := int(r.id)
+	var p := {}
+	if int(r.pad) < 0:
+		p = {"body": int(r["from"]), "pad": {}, "at": r.at}
+	else:
+		var s = main.uni.bodies.get(int(r["from"]))
+		var c = s.player(int(r.owner)).colony if s != null else null
+		var b = c.building(int(r.pad)) if c != null else null
+		if b != null:
+			p = {"body": int(r["from"]), "pad": {"x": b.x, "y": b.y, "w": b.w, "h": b.h}, "at": Vector2i(-1, -1)}
+	if not p.is_empty():
+		_from[id] = p
+	if p.is_empty() or int(p.body) != body or (int(r.pad) >= 0 and not _v.has(id)):
+		if _v.has(id):
+			_free(id)
+		return
+	if int(r.pad) >= 0:                  # it came down on a pad: the pad shows the rocket now, only the smoke is left
+		_v[id].rocket.visible = false
+		_v[id].shadow.visible = false
+		if _v[id].mode != DOWN or _secs(_v[id].t0) >= SMOKE_S:
+			_free(id)
+		return
+	if _v.has(id) and _v[id].mode == DOWN:
+		if _secs(_v[id].t0) >= SMOKE_S:
+			_v[id].mode = STAND
+	else:
+		_make(id, STAND, p, r)
+
+## Where a ship on its way comes down: {} = nobody knows yet.
+func _landing(r: Dictionary) -> Dictionary:
+	var s = main.sim
+	var at: Vector2i = r.at if r.at.x >= 0 else Manifest.pad_at(s, int(r.owner))
+	if at.x < 0:
+		return {}
+	var pad: int = Manifest.pad_under(s, int(r.owner), at)
+	if pad > 0:
+		var b: Dictionary = s.player(int(r.owner)).colony.building(pad)
+		return {"body": int(r.to), "pad": {"x": b.x, "y": b.y, "w": b.w, "h": b.h}, "at": at}
+	return {"body": int(r.to), "pad": {}, "at": at}
+
+## Its row is gone, or it waits up there: what I still show ends.
+func _end(id: int) -> void:
+	var r: Dictionary = _v[id]
+	if r.mode == GONE:
+		return
+	if r.mode == UP:
+		if _secs(r.t0) >= UP_S:
+			_free(id)
+		return
+	r.mode = GONE
+	r.t0 = int(main.uni.tick)
+
+func _seen(p: Dictionary, owner: int) -> bool:
+	if owner == main.me:
+		return true
+	var t: Vector2i = p.at if p.pad.is_empty() else Vector2i(int(p.pad.x) + int(p.pad.w) / 2, int(p.pad.y) + int(p.pad.h) / 2)
+	var ex = main.colony_view.get("_fog_ex")
+	return ex == null or MeView.sees_built(ex, t.x, t.y)
+
+func _make(id: int, mode: int, p: Dictionary, row: Dictionary) -> void:
+	if _v.has(id):
+		if _v[id].mode == mode and _v[id].p == p:
+			return
+		_free(id)
+	if not _seen(p, int(row.owner)):
+		return
+	var cv = main.colony_view
+	var on_pad: bool = not p.pad.is_empty()
+	var r := {"mode": mode, "p": p, "row": row, "t0": 0, "on_pad": on_pad, "landed": false, "blast": -1, "puffs": 0, "heard": false}
+	r.t0 = int(row.start) if mode == UP else (int(row.end) if mode == DOWN else int(main.uni.tick))
+	r.n = Node2D.new()
+	r.n.name = "Ship%d" % id
+	r.m = Node2D.new()                  # stands where the rocket's foot is: the night's lamps and lit windows count from it
+	r.n.add_child(r.m)
+	r.shadow = SpaceView._sprite("rocket.down.shadow" if mode != UP or not on_pad else "rocket.shadow")
+	if on_pad:
+		r.n.add_child(r.shadow)         # it falls on the pad
+	else:
+		cv.shadows.add_child(r.shadow)  # on the ground, under everybody
+	r.smoke = SpaceView._sprite("pad.start0")
+	r.smoke.visible = false
+	r.n.add_child(r.smoke)
+	r.trail = Node2D.new()
+	r.n.add_child(r.trail)
+	r.flame = SpaceView._sprite("flame.up0")
+	r.flame.visible = false
+	r.flame.region_enabled = true
+	r.n.add_child(r.flame)
+	r.rocket = SpaceView._sprite("rocket" if mode == UP and on_pad else "rocket.down")
+	r.n.add_child(r.rocket)
+	r.host = Node2D.new()               # the lit windows are counted in the y-sorted world's own px
+	cv.ysort.add_child(r.host)
+	cv.ysort.add_child(r.n)
+	_v[id] = r
+	_move(id)
+
+func _free(id: int) -> void:
+	var r: Dictionary = _v[id]
+	_v.erase(id)
+	for n in [r.n, r.host, r.shadow]:
+		if is_instance_valid(n):
+			n.queue_free()
+	var cv = main.colony_view
+	cv.space_view.stand.erase(id)
+	cv.port_views.erase("space:ship%d" % id)
+	if cv.space_view.mask.more.erase("ship%d" % id):
+		cv.space_view.mask.dirty = true
+
+## Seconds since tick t0, smooth between two ticks (minus = still to come).
+func _secs(t0: int) -> float:
+	return (int(main.uni.tick) - t0 - 1 + float(main.colony_view.alpha)) / float(Defs.TICK_RATE)
+
+func _foot(p: Dictionary) -> Vector2:
+	var cv = main.colony_view
+	if not p.pad.is_empty():
+		return cv._building_foot(p.pad) + Vector2(0, 1)      # one px in front of the pad: drawn over it
+	return cv._tile_pos(p.at.x, p.at.y) + Vector2(TPX * 0.5, TPX - 1)
+
+func _move(id: int) -> void:
+	var r: Dictionary = _v[id]
+	var t := _secs(r.t0)
+	var foot := _foot(r.p)
+	if r.mode == STAND and r.get("still", Vector2.INF) == foot:
+		return                          # it stands there: nothing moves
+	r.still = foot if r.mode == STAND else Vector2.INF
+	var base := Vector2(0, -56) if r.on_pad else Vector2.ZERO    # the rocket's foot from the node's
+	var rise := 0.0
+	var alpha := 1.0
+	var fire := false
+	var smoke := ""
+	var haze := 1.0
+	match int(r.mode):
+		UP:
+			if t >= UP_S:
+				_free(id)
+				return
+			if t < FIRE_S:
+				smoke = "pad.start"
+			else:
+				rise = PULL * (t - FIRE_S) * (t - FIRE_S)
+				smoke = "pad.launch"
+				haze = clampf((UP_S - t) / 3.5, 0.0, 1.0)
+			fire = t >= 0.4
+			_puffs(r, base, rise, t)
+			_hear(r, foot, t >= 0.0 and t < 1.0)
+		DOWN:
+			rise = PULL * minf(t, 0.0) * minf(t, 0.0)
+			fire = t < 0.0
+			if t >= 0.0:
+				r.landed = true
+			if rise < 260.0 and t < SMOKE_S:
+				smoke = "pad.start"
+				haze = clampf(1.0 - rise / 260.0, 0.0, 1.0) if t < 0.0 else 1.0 - t / SMOKE_S
+			_hear(r, foot, t > -2.5 and t < 0.0)
+		GONE:
+			if t >= GONE_S + 1.0:
+				_free(id)
+				return
+			alpha = clampf(GONE_S + 1.0 - t, 0.0, 1.0)
+			if t >= GONE_S - 0.3:
+				smoke = "pad.start"
+				haze = 0.7 * alpha
+	if rise > FADE_AT:
+		alpha *= clampf(1.0 - (rise - FADE_AT) / 600.0, 0.0, 1.0)
+	var frame := int(main.uni.tick) / 3 % 4
+	if r.n.position != foot:
+		r.n.position = foot
+	var at := base + Vector2(0, -roundf(rise))
+	r.m.position = at
+	r.rocket.position = at
+	r.rocket.modulate.a = alpha
+	var slide := Vector2(SpaceArt.shadow_slide(int(rise)))
+	r.shadow.position = (Vector2.ZERO if r.on_pad else foot) + base + slide
+	r.shadow.modulate.a = alpha * clampf(1.0 - rise / 700.0, 0.0, 1.0)
+	r.smoke.visible = smoke != "" and haze > 0.0
+	if r.smoke.visible:
+		SpaceView._show(r.smoke, smoke + str(frame))
+		r.smoke.position = base + TO_PAD
+		r.smoke.modulate.a = haze
+	r.flame.visible = fire and alpha > 0.0
+	if r.flame.visible:
+		SpaceView._show(r.flame, ("flame.up" if r.mode == UP else "flame.down") + str(frame))
+		r.flame.region_rect = Rect2(0, 0, r.flame.texture.get_width(), SpaceArt.flame_rows(int(rise)))
+		r.flame.position = at + ENGINE
+		r.flame.modulate.a = alpha
+	_night(id, r, foot + at, smoke, haze, rise, alpha)
+
+## Smoke left on its way up: one puff every 40 px, each lives 1.4 s.
+func _puffs(r: Dictionary, base: Vector2, rise: float, t: float) -> void:
+	while r.puffs * 40.0 + 60.0 < minf(rise, FADE_AT):
+		var p := SpaceView._sprite("trail0", base + Vector2((r.puffs * 7) % 5 - 2, 70.0 - (r.puffs * 40.0 + 60.0)))
+		p.set_meta("t", t)
+		r.trail.add_child(p)
+		r.puffs += 1
+	for p: Sprite2D in r.trail.get_children():
+		var age := t - float(p.get_meta("t"))
+		if age >= 1.4:
+			p.queue_free()
+		else:
+			SpaceView._show(p, "trail%d" % clampi(int(age / 0.35), 0, 3))
+			p.modulate.a = clampf((1.4 - age) / 0.6, 0.0, 1.0)
+
+func _hear(r: Dictionary, foot: Vector2, now: bool) -> void:
+	if now and not r.heard:
+		r.heard = true
+		var s = main.get("sfx")
+		if s != null and s.has_method("play_at"):
+			s.play_at("amb_thunder", foot)
+
+## The night: its windows shine, its lamp and its fire light the ground.
+func _night(id: int, r: Dictionary, at: Vector2, smoke: String, haze: float, rise: float, alpha: float) -> void:
+	var sv = main.colony_view.space_view
+	var key := "ship%d" % id
+	if r.mode == STAND and not r.has("open"):
+		r.open = true
+		sv.stand[id] = r.rocket
+	elif r.mode != STAND and r.has("open"):
+		r.erase("open")
+		sv.stand.erase(id)
+		r.rocket.material = null
+	if r.get("lit_at", Vector2.INF) != at:
+		r.lit_at = at
+		r.host.position = at
+		sv.mask.more[key] = [SpaceView._lit(r.host, "rocket.down", null)] if alpha > 0.5 and r.rocket.visible else []
+		sv.mask.dirty = true
+	var lamps: Array = []
+	if r.flame.visible:
+		var f: Array = SpaceArt.lights("flame.up" if r.mode == UP else "flame.down")[0]
+		lamps.append([r.m, ENGINE + Vector2(f[0]), f[1], float(f[2]) * alpha])
+	if smoke != "":
+		var l: Array = SpaceArt.lights(smoke)[0]
+		if r.mode == UP or (r.mode == DOWN and not r.landed):
+			lamps.append([r.n, r.smoke.position + Vector2(l[0]), l[1], float(l[2]) * haze])
+	if r.rocket.visible and alpha > 0.0:
+		var k: Array = SpaceArt.lights("rocket")[0]
+		lamps.append([r.m, Vector2(k[0]), k[1], float(k[2]) * alpha])
+	main.colony_view.port_views["space:" + key] = {"glows": [], "lamps": lamps, "space": true}
+
+## My ship in the open under this point of the screen, 0 = none: its body or the ground it stands on.
+func at_screen(sp: Vector2) -> int:
+	var p: Vector2 = main.camera.position + (sp - main.screen_center()) / float(main.zoom)
+	for id: int in _v:
+		var r: Dictionary = _v[id]
+		if r.mode == STAND and int(r.row.owner) == int(main.me) and Rect2(-40, -200, 80, 212).has_point(p - r.n.position):
+			return id
+	return 0

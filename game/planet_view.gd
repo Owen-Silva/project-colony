@@ -217,6 +217,17 @@ func _icon(b: int) -> Texture2D:
 static func _after(mine: Array, b: int) -> int:
 	return int(mine[(mine.find(b) + 1) % mine.size()])
 
+## Show planet `id` with tile `t` in the middle (it is awake: something of mine stands there).
+func show_at(id: int, t: Vector2i) -> void:
+	if not main.uni.bodies.has(id):
+		visit(id)
+		return
+	_eyes[id] = (Vector2(t) + Vector2(0.5, 0.5)) * Defs.TILE_PX
+	visit(id)
+
+func look_at(t: Vector2i) -> void:
+	_look((Vector2(t) + Vector2(0.5, 0.5)) * Defs.TILE_PX)
+
 func press_next() -> void:
 	var mine: Array = main.uni.planets_of(main.me)
 	if mine.size() > 1:

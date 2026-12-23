@@ -107,7 +107,7 @@ func update(delta: float, lv: Dictionary, view) -> void:
 		var s: Sprite2D = e.s
 		if s == null or not is_instance_valid(s):
 			continue
-		if cut or was_cut:
+		if (cut or was_cut) and not e.has("whole"):   # SPACE: a rocket is never cut
 			_cut(view, e, s, cut)
 		if e.cut != null:
 			cut_count += 1

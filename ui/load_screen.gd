@@ -115,7 +115,7 @@ func _box(parent: Control) -> VBoxContainer:
 	b.theme_type_variation = &"ResourceBar"
 	parent.add_child(b)
 	var v := VBoxContainer.new()
-	GT.set_sep(v, 4)
+	GT.set_sep(v, 3)
 	b.add_child(v)
 	return v
 
@@ -137,7 +137,7 @@ func _left(v: VBoxContainer) -> void:
 	crew_plus.pressed.connect(_crew.bind(1))
 	crew_note = _label(v, "", "CrewNote")
 	_wrap(crew_note)
-	var gap := Control.new()
+	var gap := Control.new()             # may shrink to nothing
 	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(gap)
 	base_line = _label(v, BASE_LINE, "BaseLine")
@@ -170,7 +170,13 @@ func _right(v: VBoxContainer) -> void:
 	var grid := GridContainer.new()
 	grid.columns = 8
 	GT.set_sep(grid, 3)
-	scroll.add_child(grid)
+	var side := HBoxContainer.new()      # the scroll bar stands beside the last buttons, not on them
+	GT.set_sep(side, 0)
+	side.add_child(grid)
+	var bar_room := Control.new()
+	GT.set_min(bar_room, Vector2(9, 0))
+	side.add_child(bar_room)
+	scroll.add_child(side)
 	for r in Defs.RES_COUNT:
 		var id: String = Defs.RES_IDS[r]
 		var first := grid.get_child_count()

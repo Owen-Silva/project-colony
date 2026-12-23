@@ -145,6 +145,16 @@ func show_building(sim, id: int) -> void:
 	_show_flight(sim, id, st == Pad.READY and flight_view.is_valid())
 	_show(self, true)
 
+## A ship of mine that stands in the open (ui/ship_card.gd): only the flight part. `pad` = minus its ship id.
+func show_ship(sim, pad: int) -> void:
+	_sim = sim
+	building_id = pad
+	asking = false
+	for n in [info, bar, needs, why, sure, build_btn, stop_btn, yes_btn, no_btn]:
+		_show(n, false)
+	_show_flight(sim, pad, flight_view.is_valid())
+	_show(self, true)
+
 func _show_flight(sim, id: int, on: bool) -> void:
 	var f: Dictionary = flight_view.call(sim, id) if on else {}
 	_text(flight_info, String(f.get("info", "")))
