@@ -237,11 +237,11 @@ var crew_trips := 0             # v0.2.3 crew boats: crossings started (not save
 var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
 var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
 ## Lane perf-city2, late-fast (derived, never saved): capacity() kept across calls and steps, with the building list's
-## version (_bld_key), the researched count and the party's crate (-1 = no citizens) it was worked out with: a change
+## version (_bld_key), Big storage known or not and the party's crate (-1 = no citizens) it was worked out with: a change
 ## of any of them makes a new one. [STEP, LOOK] slots as in sim/look.gd.
 var _cap2 := PackedInt64Array([0, 0])
 var _cap_key2 := PackedInt64Array([-1, -1])
-var _cap_tech2 := PackedInt64Array([0, 0])
+var _cap_big2 := PackedInt64Array([0, 0])
 var _cap_crate2 := PackedInt64Array([0, 0])
 var _cap_live := false           # inside step()'s agent loop (_ss_memo)
 var _ss_memo := -1               # lane v021-nostore (derived, never saved): 1/0 = an unfinished store site exists; _bld_changed clears it
@@ -512,12 +512,12 @@ func capacity() -> int:
 	if sandbox:
 		return SANDBOX_CAPACITY   # lane sandbox: storage never fills
 	var on := cit_host != null     # citizens (lane cit1b): the party's crate and home pantries in the same pass
-	# Capacity changes only when a building changes (_bld_key), research completes or the party's crate changes.
+	# Capacity changes only when a building changes (_bld_key), Big storage is researched or the party's crate changes.
 	var slot := Look.on
 	var key := _bld_key()
-	var n_tech: int = tech.done.size()
+	var big := int(tech.has("big_storage"))   # the one node store_bonus reads
 	var crate: int = int(cit_host.crate_store) if on else -1
-	if _cap_key2[slot] == key and _cap_tech2[slot] == n_tech and _cap_crate2[slot] == crate:
+	if _cap_key2[slot] == key and _cap_big2[slot] == big and _cap_crate2[slot] == crate:
 		if cache_verify:
 			_verify_kept("capacity", _cap2[slot], _capacity_walk(on))
 		return _cap2[slot]
@@ -526,7 +526,7 @@ func capacity() -> int:
 	var c := _capacity_walk(on)
 	_cap2[slot] = c
 	_cap_key2[slot] = key
-	_cap_tech2[slot] = n_tech
+	_cap_big2[slot] = big
 	_cap_crate2[slot] = crate
 	return c
 

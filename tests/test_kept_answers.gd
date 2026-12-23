@@ -122,7 +122,10 @@ func test_kept_upgrade(t) -> void:
 	t.check(_stale(c) == "", "Big storage not known:" + _stale(c))
 	was = _fresh(c)
 	c.tech.done["big_storage"] = true
-	_moved(t, c, was, "Big storage is researched")
+	was = _moved(t, c, was, "Big storage is researched")
+	c.tech.done.erase("big_storage")
+	c.tech.done["not_a_node"] = true   # as many researched as before, another set
+	_moved(t, c, was, "another set of the same size")
 
 func test_kept_bridge(t) -> void:
 	var a := _town()
