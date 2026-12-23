@@ -531,6 +531,7 @@ const WOODS := {
 	"titan": [["tree_blade"], ["tree_dock"], ["tree_bloom"]],
 	"floatstone": [["tree_isle"], ["tree_stack"], ["tree_fall"]],
 	"geyser": [["tree_terrace"], ["tree_vent"], ["tree_rime"]],
+	"gloam": [["tree_parasol"], ["tree_lamp"], ["tree_veil"]],
 }
 const LOW := "_low"
 enum { WOOD_LEAD, WOOD_LEAD_LOW, WOOD_SECOND, WOOD_SECOND_LOW, WOOD_RARE }

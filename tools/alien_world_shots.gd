@@ -17,7 +17,7 @@ const Sandbox = preload("res://sim/sandbox.gd")
 const NOON := Defs.DAY_TICKS * 3 / 10
 const NIGHT := Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2
 
-var biomes: Array = [14, 15, 17, 18, 19, 20, 22, 23, 24, 25, 26]
+var biomes: Array = [14, 15, 16, 17, 18, 19, 20, 22, 23, 24, 25, 26]
 var pal := 0
 var with_panel := false
 var with_fell := false

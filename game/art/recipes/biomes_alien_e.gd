@@ -372,7 +372,7 @@ static func _fl_stack(v: int, sd: int) -> Dictionary:
 			_fl_shard(c, 42.0, gy - 50, 14.0, 41.0, sd, -0.15, 3)
 			_fl_shard(c, 27.0, gy - 58, 4.5, 14.0, sd + 9, 0.1, 0)
 		3:
-			_fl_shard(c, 40.0, gy - 25, 8.0, 18.0, sd, 0.1, 2)
+			_fl_shard(c, 40.0, gy - 23, 8.0, 16.0, sd, 0.1, 2)
 	return Kit.fin(c, Vector2i(40, 83), Kit.SWAY, 0, [13.0 if v < 3 else 9.0, 5.0, 2.0, 0.5])
 
 ## The rare one: a great piece with a spring on top, its water falling off the edge and blowing away before the ground.

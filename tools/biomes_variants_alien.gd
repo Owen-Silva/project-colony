@@ -21,7 +21,7 @@ const Px = preload("res://game/art/px.gd")
 
 const FILES := ["res://game/art/recipes/biomes_alien_a.gd", "res://game/art/recipes/biomes_alien_b.gd",
 	"res://game/art/recipes/biomes_alien_c.gd", "res://game/art/recipes/biomes_alien_d.gd",
-	"res://game/art/recipes/biomes_alien_e.gd"]
+	"res://game/art/recipes/biomes_alien_e.gd", "res://game/art/recipes/biomes_alien_f.gd"]
 const GUT := 8
 const PAGE_W := 1920
 const LABEL_H := 16

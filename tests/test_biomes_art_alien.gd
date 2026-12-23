@@ -1,7 +1,7 @@
 extends RefCounted
 ## Strange biomes art (game/art/recipes/biomes_alien_a.gd: fungal, crystal; biomes_alien_b.gd: rust, salt, barren;
 ## biomes_alien_c.gd: bone, coral; biomes_alien_d.gd: amber, titan; biomes_alien_e.gd: floatstone,
-## geyser).
+## geyser; biomes_alien_f.gd: gloam).
 ## Auto-discovered by tests/run_tests.gd. Same checks as test_biomes_art_cold.gd: same pixels twice, sizes,
 ## production targets, sim names, every pixel from the biome's ramps, curated variants, the bake's contract. Then the
 ## game's side: each biome fills every object class with its own sprites, its stones hold still in the wind and shed
@@ -12,6 +12,7 @@ const B2 = preload("res://game/art/recipes/biomes_alien_b.gd")
 const C2 = preload("res://game/art/recipes/biomes_alien_c.gd")
 const D2 = preload("res://game/art/recipes/biomes_alien_d.gd")
 const E2 = preload("res://game/art/recipes/biomes_alien_e.gd")
+const F2 = preload("res://game/art/recipes/biomes_alien_f.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
 const BreakFx = preload("res://game/break_fx.gd")
@@ -20,10 +21,10 @@ const Hub = preload("res://game/art/recipes/biomes_sample.gd")
 const ArtSet = preload("res://game/art/art_set.gd")
 const Art = preload("res://game/art/art.gd")
 const Px = preload("res://game/art/px.gd")
-const RECIPES := [A, B2, C2, D2, E2]
+const RECIPES := [A, B2, C2, D2, E2, F2]
 const PATHS := ["res://game/art/recipes/biomes_alien_a.gd", "res://game/art/recipes/biomes_alien_b.gd",
 	"res://game/art/recipes/biomes_alien_c.gd", "res://game/art/recipes/biomes_alien_d.gd",
-	"res://game/art/recipes/biomes_alien_e.gd"]
+	"res://game/art/recipes/biomes_alien_e.gd", "res://game/art/recipes/biomes_alien_f.gd"]
 const SEED := 20261205 + 4242
 const MAX_SPRITE := 192            # px, either side
 const MIN_VARIANT_GAP := 0.05      # mean RGB distance between two variants of one channel
@@ -152,7 +153,7 @@ func test_alien_sim_names(t) -> void:
 			t.check(Bake.recipe_for(b) == W, "%s: the bake does not find its recipe" % W.IDS[b])
 			t.check(b >= EARTH, "%s has an Earth biome's id" % W.IDS[b])
 	seen.sort()
-	t.check(seen == [14, 15, 17, 18, 19, 20, 22, 23, 24, 25, 26], "strange biomes drawn here: %s" % [seen])
+	t.check(seen == [14, 15, 16, 17, 18, 19, 20, 22, 23, 24, 25, 26], "strange biomes drawn here: %s" % [seen])
 
 func test_alien_art_palette_only(t) -> void:
 	for W in RECIPES:
@@ -390,12 +391,12 @@ func test_alien_stone_and_leaves(t) -> void:
 			"geyser/tree_terrace0", "geyser/tree_terrace_low1", "geyser/tree_vent2"]:
 		t.check(Bake.is_stone("bio/" + k), "bio/%s should hold still" % k)
 	for k: String in ["bio/fungal/tree_cap0", "bio/salt/tree_hung0", "bio/salt/tuft0", "bio/rust/tree_iron0", "bio/bone/tree_thorn0", "bio/amber/tree_weep0",
-			"bio/titan/tree_blade0", "bio/titan/tuft0", "bio/floatstone/tree_isle0", "bio/floatstone/tree_stack0", "bio/geyser/tree_rime0", "tree/0", "tuft/1", "bush/berries"]:
+			"bio/titan/tree_blade0", "bio/titan/tuft0", "bio/floatstone/tree_isle0", "bio/floatstone/tree_stack0", "bio/geyser/tree_rime0", "bio/gloam/tree_parasol0", "bio/gloam/tree_lamp0", "tree/0", "tuft/1", "bush/berries"]:
 		t.check(not Bake.is_stone(k), "%s should sway" % k)
 	var fx = BreakFx.new()
 	fx.S_LEAF = 1
 	fx.S_NEEDLE = 2
-	for W in [A, B2, C2, E2]:         # amber, titan and the floating trees have real leaves to shed
+	for W in [A, B2, C2, E2]:         # amber, titan, gloam and the floating trees have real leaves to shed
 		var s = _build(W)
 		for n: String in s.images:
 			if n.contains("/tree_") and not n.ends_with(".shadow") and not n.begins_with("bio/floatstone/"):
