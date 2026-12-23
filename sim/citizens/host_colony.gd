@@ -212,9 +212,13 @@ func attach(saved: Dictionary = {}) -> void:
 				if typeof(e) == TYPE_ARRAY and e.size() == 2:
 					skip_commons(int(e[0]), int(e[1]))
 		var ps = hs.get("posts", {})
-		if typeof(ps) == TYPE_DICTIONARY:
+		if typeof(ps) == TYPE_DICTIONARY:      # saves before net-small: the order they were left in is lost
 			for k in ps:
 				posts[int(k)] = int(ps[k])
+		elif typeof(ps) == TYPE_ARRAY:
+			for e in ps:
+				if typeof(e) == TYPE_ARRAY and e.size() == 2:
+					posts[int(e[0])] = int(e[1])
 		var hd = hs.get("held", {})
 		if typeof(hd) == TYPE_DICTIONARY:
 			for k in hd:
@@ -470,7 +474,7 @@ func to_save() -> Dictionary:
 	if not _commons_skip.is_empty():
 		d["host"]["commons_skip"] = _commons_skip.duplicate(true)
 	if not posts.is_empty():
-		d["host"]["posts"] = posts.duplicate()
+		d["host"]["posts"] = _posts_rows()     # rows, not a dictionary: saving sorts a dictionary's keys, and _take_post goes by order
 	if not held.is_empty():
 		d["host"]["held"] = held.duplicate()
 	if not pins.is_empty():
@@ -493,7 +497,19 @@ func canonical() -> Array:
 		for k in pk:
 			pv.append([int(k), int(pins[k])])
 		out.append(pv)
+	# Lane net-small: tagged, and only when set (older hashes unchanged). Both in their own order: it decides what happens.
+	if not posts.is_empty():
+		out.append(["posts", _posts_rows()])
+	if not _commons_skip.is_empty():
+		out.append(["commons_skip", _commons_skip])
 	return out
+
+## The jobs left open, oldest first: [[building id, jobs], ...].
+func _posts_rows() -> Array:
+	var rows: Array = []
+	for k in posts:
+		rows.append([int(k), int(posts[k])])
+	return rows
 
 ## Once per sim tick, after colony.step (CITIZENS_CONTRACT section 2).
 func step(tick: int) -> void:

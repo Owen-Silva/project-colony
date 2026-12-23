@@ -3015,6 +3015,8 @@ func player_state(pid: int, with_colony := true) -> Array:
 		JSON.stringify(h.pack, "", true), p.explore.canonical()]
 	if h.air != 0:
 		a.append(["air", h.air])   # swimming breath: only while short of it (dry hashes unchanged)
+	if h.dig >= 0:
+		a.append(["dig", h.dig])   # net-small: only once a dig was asked (older hashes unchanged)
 	if not p.orders.is_empty():
 		a.append(p.orders.canonical())
 	if not c.ground.is_empty():
@@ -3043,7 +3045,8 @@ func _state_p0() -> Array:
 		+ _army_state() + _war_state() \
 		+ ([colony.cit_host.canonical()] if colony.cit_host != null else []) \
 		+ ([players[0].goals.canonical()] if players[0].goals.has_state() else []) \
-		+ ([["air", hero_air]] if hero_air != 0 else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens, goal cards
+		+ ([["air", hero_air]] if hero_air != 0 else []) \
+		+ ([["dig", hero_dig]] if hero_dig >= 0 else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens, goal cards
 
 ## Stage 5: the army's canonical rows, only when it has any (hashes of army-free games stay unchanged).
 ## wire-c H7: the army's Supply rides in this one entry (army.get: test stubs carry no supply).
