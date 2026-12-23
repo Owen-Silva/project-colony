@@ -610,6 +610,24 @@ func _new_ship(pid: int, to: int, silly: bool) -> bool:
 	_order("load", Commands.space_load(0, pads[0], want), pid, body)
 	return true
 
+## The rocket under his ship `id` is lost. A ship can stand on a planet that sleeps: that one wakes first, as nothing burns there
+## before it does. Afterwards the ship has no pad on any machine, or is gone if nothing was aboard.
+func _rocket_gone(id: int, pid: int, body: int, pad: int) -> void:
+	if ms[0].asleep(body):
+		_wake(body)
+		_did("wakes for a lost rocket")
+	for m in ms:
+		if not m.awake(body):
+			_wrong("ship %d stands on planet %d, which is %s" % [id, body, "asleep" if m.asleep(body) else "not in the game"])
+			return
+	_act("rocket gone", func(m):
+		m.bodies[body].player(pid).colony.building(pad).erase("rk")
+		Flights.fly(m))
+	for m in ms:
+		var q: Dictionary = m.fleet.ship(id)
+		if not q.is_empty() and int(q.pad) != -id:
+			_wrong("the rocket of ship %d is gone and it still stands on pad %d" % [id, int(q.pad)])
+
 ## An order for his ship r that stands on a planet; `there` is the other one.
 func _on_ground(r: Dictionary, there: int, silly: bool) -> void:
 	var u = ms[0]
@@ -640,9 +658,7 @@ func _on_ground(r: Dictionary, there: int, silly: bool) -> void:
 		"unload":
 			_order("unload", Commands.space_unload(0, pad), pid, body)
 		"rocket gone":
-			_act("rocket gone", func(m):
-				m.bodies[body].player(pid).colony.building(pad).erase("rk")
-				Flights.fly(m))
+			_rocket_gone(int(r.id), pid, body, pad)
 		"launch":
 			var at := _place(r, there)
 			_order("launch", Commands.space_launch(0, pad, there, at.x, at.y), pid, body)
