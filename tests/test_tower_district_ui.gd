@@ -144,6 +144,7 @@ func scene_test_district_tool_shows_only_when_open(t) -> void:
 	h._enter(m)
 	var b: Button = m.command.buttons[AreaStyle.DISTRICT]
 	t.check(not b.visible and not m.command._district_bar.visible, "a new town: no button")
+	t.check(not m.command.district._on, "no tint layer is on")
 	h._tap(m, KEY_J)
 	t.check(m.command.tool == "", "and J does nothing")
 	_all_tech(m.sim.colony)

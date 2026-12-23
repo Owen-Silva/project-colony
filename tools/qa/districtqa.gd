@@ -28,6 +28,7 @@ const Growth = preload("res://sim/levels_growth.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const AreaStyle = preload("res://game/area_style.gd")
 const DistrictLayer = preload("res://game/district_layer.gd")
+const Contract = preload("res://ui/contract.gd")
 const LV = preload("res://tests/test_levels_sim.gd")
 const QaLib = preload("res://tools/qa/qa_lib.gd")
 
@@ -180,6 +181,7 @@ func paint() -> void:
 	var a := ground(size * Vector2(0.36, 0.3))
 	var b := ground(size * Vector2(0.6, 0.58))
 	day()
+	await qa.until(func(): return String(main.hud.toast_text()) == "", 12.0)     # the research toast lies over the tag
 	var want: Dictionary = await drag(a, b, "drag_day")
 	check(want.size() > 20 and same(want), "drag", "the sim's painted tiles are the dragged box", "%d painted, %d dragged" % [painted().size(), want.size()])
 	await shot("painted_day")
@@ -260,10 +262,29 @@ func over_the_cap() -> void:
 	await qa.tap(KEY_C)
 	await qa.cmd_set(false)
 
+## A drag with the eraser over every painted tile that is on the screen (its corners on open ground).
+func wipe() -> void:
+	var lo := Vector2.INF
+	var hi := -Vector2.INF
+	for k in painted():
+		var p: Vector2 = main.tile_to_screen(Defs.key_tile(int(k)))
+		lo = lo.min(p)
+		hi = hi.max(p)
+	var from := ground(lo - Vector2(24, 24))
+	var to := ground(hi + Vector2(24, 24))
+	var n := painted().size()
+	await drag(from, to)
+	print("DISTRICTQA note: wipe %s..%s, dragged %s to %s, tool '%s', zoom %.2f: %d -> %d" % [lo, hi, from, to, qa.cmd_tool(), main.zoom, n, painted().size()])
+
 ## A works raised to L6 whose next level is held back by the district rule.
 func _works() -> Dictionary:
 	c.tech.sandbox = true
-	for b in c.buildings.duplicate():
+	var all: Array = c.buildings.duplicate()      # a works before a store: a click on a store opens its goods, not its panel
+	all.sort_custom(func(x, y) -> bool:
+		var sx := int(Contract.is_storage(s, int(x.id)))
+		var sy := int(Contract.is_storage(s, int(y.id)))
+		return sx < sy or (sx == sy and int(x.id) < int(y.id)))
+	for b in all:
 		if Growth._homes_like(String(b.kind)) or not Levels.valid_level(String(b.kind), 7) or not b.done:
 			continue
 		var own := int(b.get("own", 0))
@@ -295,10 +316,10 @@ func panel() -> void:
 	s.step()
 	s.step()
 	await qa.wait(1.5)
-	await qa.click(main.tile_to_screen(mid))
+	await qa.click(main.tile_to_screen(mid), MOUSE_BUTTON_RIGHT)      # right click opens a building
 	await qa.wait(0.4)
 	if int(main.selected_id) != int(b.id):
-		print("DISTRICTQA note: the click picked %d, not %d: selected directly" % [main.selected_id, b.id])
+		print("DISTRICTQA note: the click picked %d, not %d (%s): selected directly" % [main.selected_id, b.id, b.kind])
 		main.select_building(int(b.id))
 		await qa.wait(0.4)
 	var lp = main.hud_colony.levels
@@ -362,7 +383,7 @@ func big_map() -> void:
 	for i in 4:
 		if painted().is_empty():
 			break
-		await drag(ground(vp() * 0.2), ground(vp() * 0.8))
+		await wipe()
 	check(painted().is_empty(), "erase it", "nothing painted", "%d left" % painted().size())
 	await qa.tap(KEY_C)
 	await qa.cmd_set(false)

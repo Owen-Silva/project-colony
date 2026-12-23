@@ -1,7 +1,8 @@
 extends Node2D
 ## Lane tower2 (2026-12-22): my colony's painted tower district as a flat tint with a clear edge line. View only: it
 ## reads the painted tiles (sim/econ/zoning.gd) and never writes them. Two users, one shape:
-##   - the world, while Command mode holds the Tower district tool or the eraser (game/command_mode.gd);
+##   - the world, while Command mode holds the Tower district tool or the eraser (game/command_mode.gd), over the night
+##     grade so it reads after dark;
 ##   - the big map, whenever something is painted (ui/map_overlays.gd).
 ## Performance: the shape is built once in TILE units round one anchor tile, so a camera move, a chunk load or a map
 ## pan only moves this node (position / scale, set on change). It is rebuilt only when the painted tiles change, looked
@@ -14,7 +15,7 @@ const AreaStyle = preload("res://game/area_style.gd")
 const P = preload("res://game/art/palette.gd")
 
 const CHECK_S := 0.1             # how often the painted tiles are compared while the layer shows
-const FILL_A := 0.34
+const FILL_A := 0.3
 const INK_A := 0.7
 
 var colony_of := Callable()      # -> my colony (or null)
@@ -25,6 +26,7 @@ var rebuilds := 0                # tests / bench: how many times the shape was b
 var _shape := {}
 var _sig := 0                    # hash of the painted tiles the shape was built from
 var _wait := 0.0
+var _on := false                 # shown now
 var _line := 0.0                 # the line width in tiles _draw last used
 
 ## The tool exists for this colony: the town has its charter and level 6 is researched (the sim's own rule for painting).
@@ -100,12 +102,16 @@ static func shape(d: Dictionary) -> Dictionary:
 func _init() -> void:
 	name = "DistrictLayer"
 	visible = false
-	set_process(false)
+
+## Godot switches _process on by itself when a node with one becomes ready: a layer that is not shown stays off.
+func _ready() -> void:
+	set_process(_on)
 
 ## On: look at the painted tiles now and follow the view. Off: nothing runs.
 func show_layer(on: bool) -> void:
-	if on == is_processing():
+	if on == _on:
 		return
+	_on = on
 	set_process(on)
 	visible = on
 	if on:

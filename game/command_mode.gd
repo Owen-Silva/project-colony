@@ -134,12 +134,16 @@ func setup(m) -> void:
 	preview = Node2D.new()
 	preview.name = "CommandPreview"
 	preview.draw.connect(_draw_preview)
-	district = DistrictLayer.new()             # under the preview and the work areas
-	district.z_index = 2                      # over the ground, buildings and fog, as the selection layer
+	district = DistrictLayer.new()             # under the preview
 	district.colony_of = my_colony
 	district.place_of = func(t: Vector2i) -> Array: return [main.colony_view._tile_pos(t.x, t.y), float(TPX), main.zoom]
-	m.world_root.add_child(district)
-	m.world_root.add_child(preview)
+	var over := CanvasLayer.new()             # lane tower2: over the night grade (layer 1), under the map (3): reads after dark
+	over.name = "CommandGround"
+	over.layer = 2
+	over.follow_viewport_enabled = true       # world coordinates, as the citizens' labels
+	m.add_child(over)
+	over.add_child(district)
+	over.add_child(preview)
 	_build_ui()
 	set_process(false)
 	set_process_input(false)
@@ -621,6 +625,7 @@ func _draw_preview() -> void:
 	var h: int = r[3]
 	var rect := Rect2(cv._tile_pos(int(r[0]), int(r[1])), Vector2(w, h) * TPX)
 	var k := maxf(1.0, 1.0 / maxf(z, 0.01))
+	var tk := maxf(k, float(GameTheme.ui_scale) / maxf(z, 0.01))   # lane tower2: the tag is never smaller than the HUD's text
 	var col := AreaStyle.color(tool)
 	if tool == AreaStyle.ERASE:                  # lane qol-zones: red box, the areas it would remove washed red
 		var ids := _erase_targets(_area_from, _area_to, _area_sp)
@@ -637,7 +642,7 @@ func _draw_preview() -> void:
 		if gone > 0:
 			var tiles := "%s district %s" % [EconUi.num(gone), "tile" if gone == 1 else "tiles"]
 			what = tiles if ids.is_empty() else what + ", " + tiles
-		_tag(preview, rect.position, "%s: %s" % [AreaStyle.ERASE_NAME, what], k)
+		_tag(preview, _tag_at(rect.position), "%s: %s" % [AreaStyle.ERASE_NAME, what], tk)
 		return
 	if tool == AreaStyle.DISTRICT:               # lane tower2: a red box = the sim will say no
 		var tag := district_tag(r)
@@ -645,12 +650,19 @@ func _draw_preview() -> void:
 			col = AreaStyle.ERASE_COLOR
 		preview.draw_rect(rect, Color(col, 0.24))
 		_dashed(preview, rect, k, col)
-		_tag(preview, rect.position, tag, k)
+		_tag(preview, _tag_at(rect.position), tag, tk)
 		return
 	preview.draw_rect(rect, Color(col, 0.16))
 	_dashed(preview, rect, k, col)
 	var maxed: bool = w == Orders.AREA_MAX or h == Orders.AREA_MAX
-	_tag(preview, rect.position, "%s %d x %d%s" % [AreaStyle.name_of(tool), w, h, " (max)" if maxed else ""], k)
+	_tag(preview, _tag_at(rect.position), "%s %d x %d%s" % [AreaStyle.name_of(tool), w, h, " (max)" if maxed else ""], tk)
+
+## Lane tower2: where the box's tag goes: its top left corner, or just under the tool card when that corner is above it.
+func _tag_at(p: Vector2) -> Vector2:
+	var z := maxf(main.zoom, 0.01)
+	var top: float = main.camera.position.y + (card.get_global_rect().end.y - main.screen_center().y) / z
+	var tag_h := float((PixelFont.SIZE + 8) * GameTheme.ui_scale) / z
+	return Vector2(maxf(p.x, main.camera.position.x + (8.0 - main.screen_center().x) / z), maxf(p.y, top + tag_h))
 
 ## Dashed outline with an ink edge (as the selection layer's work areas).
 static func _dashed(ci: CanvasItem, r: Rect2, k: float, col: Color) -> void:
