@@ -80,9 +80,12 @@ func step(delta: float) -> void:
 		return                            # one planet, my hero on it
 	_wake(delta)
 	if at != _where:
+		var flew := _where < 0 and _where != NOWHERE
 		_where = at
 		if at >= 0 and at != body():
 			_go(at)                       # he stepped out on another planet: my eyes go with him
+			if flew:
+				main.space_ui.flight.arrive()
 	var away := at != body()
 	if away and not afar:
 		_look(main.render_px)             # he just went aboard: the camera stays where it is
@@ -224,6 +227,14 @@ func show_at(id: int, t: Vector2i) -> void:
 		return
 	_eyes[id] = (Vector2(t) + Vector2(0.5, 0.5)) * Defs.TILE_PX
 	visit(id)
+
+## The same without a word: a ship is about to land there.
+func watch(id: int, t: Vector2i) -> void:
+	_eyes[id] = (Vector2(t) + Vector2(0.5, 0.5)) * Defs.TILE_PX
+	if id == body():
+		look_at(t)
+	else:
+		_go(id)
 
 func look_at(t: Vector2i) -> void:
 	_look((Vector2(t) + Vector2(0.5, 0.5)) * Defs.TILE_PX)

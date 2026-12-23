@@ -1,7 +1,7 @@
 extends SceneTree
 ## SPACE screens in the running game (tools/qa/cloud_space_flight.sh, 1280x720 and 1920x1080): from a ready rocket to the
 ## other planet and back, every button pressed with the mouse, what the screens say checked against the sim.
-## Until lane space-wire is in, tools/qa/space_double.gd stands in for main.uni.
+## All of it on the real Universe; only the clock of a flight is turned forward (_at).
 ## Prints "FLYQA PASS|FAIL ..", "FLYQA summary: N pass, M fail", "FLYQA GATE OK|BAD". Shots into --out=DIR.
 
 const QA = preload("res://tools/qa/qa_lib.gd")
@@ -10,7 +10,6 @@ const Pad = preload("res://sim/space/pad.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Rig = preload("res://tests/test_space_pad.gd")
 const ShipRig = preload("res://tests/test_space_ship.gd")
-const Double = preload("res://tools/qa/space_double.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
 const SpaceMap = preload("res://ui/space_map.gd")
 const Inventory = preload("res://ui/inventory.gd")
@@ -148,13 +147,13 @@ func _load(s) -> void:
 	_fits("packed", ls, ls.panel)
 	await qa.shot("3-load-packed")
 	var g: int = (plan.goods as Dictionary).keys()[0]
-	var free: int = Manifest.free_goods(s.colony, g)
-	check("the line says how much is in storage", _words("Have_%s" % Defs.RES_IDS[g]).contains(str(free)), "%s / %d" % [_words("Have_%s" % Defs.RES_IDS[g]), free])
+	var stays: int = Manifest.free_goods(s.colony, g) - int(plan.goods[g])
+	check("the line says how much stays in storage", _words("Have_%s" % Defs.RES_IDS[g]).contains(str(stays)), "%s / %d" % [_words("Have_%s" % Defs.RES_IDS[g]), stays])
 	s.paused = false
 	await _press("LoadShip")
 	await qa.until(func(): return not uni.ships(main.me).is_empty(), 3.0)
 	var ship: Dictionary = uni.ships(main.me)[0] if not uni.ships(main.me).is_empty() else {}
-	if not check("the ship is on the pad", not ship.is_empty(), str(uni.calls)):
+	if not check("the ship is on the pad", not ship.is_empty(), str(s.events)):
 		return
 	var n := 0
 	for x in ship.goods:
@@ -237,21 +236,218 @@ func _launch(s) -> void:
 	await _panel_open()
 	var row = main.hud_colony.pad_row
 	check("the panel says where it lands", row.flight_info.text.contains(uni.body_name(uni.target())), "'%s'" % row.flight_info.text)
-	uni.refuse["launch"] = "The storm is too strong to launch."
-	await qa.wait(0.6)
-	check("the sim's reason stops the launch", row.launch_btn.disabled and row.flight_why.text == uni.refuse.launch, "'%s'" % row.flight_why.text)
-	uni.refuse.clear()
-	await qa.wait(0.6)
+	var why: String = uni.why_launch(main.me, int(pad.id), uni.target())
+	check("the button and the sim agree", row.launch_btn.disabled == (why != "") and row.flight_why.text == why, "'%s' / '%s'" % [row.flight_why.text, why])
 	check("nothing stops the launch", not row.launch_btn.disabled and row.flight_why.text == "", "'%s'" % row.flight_why.text)
 	await qa.shot("12-pad-ready")
 	if not await _press("FlightLaunch"):
 		return
-	await qa.until(func(): return not uni.ships(main.me).is_empty() and int(uni.ships(main.me)[0].phase) == 1, 3.0)
-	var ship: Dictionary = uni.ships(main.me)[0]
-	check("the ship is on its way", int(ship.phase) == 1, str(ship))
+	await qa.until(func(): return int(_ship().get("phase", 0)) == 1, 3.0)
+	var ship := _ship()
+	if not check("the ship is on its way", int(ship.get("phase", 0)) == 1, "%s %s" % [ship, s.events]):
+		return
 	check("the pad is empty", not pad.has("rk"))
+	await _launch_shots("day")
+
+func _ship() -> Dictionary:
+	var l: Array = uni.ships(main.me)
+	return l[0] if not l.is_empty() else {}
+
+func _secs(since: int) -> float:
+	return (uni.tick - since) / 30.0
+
+func _launch_shots(when: String) -> void:
+	var t0 := int(_ship().start)
+	for at in [0.9, 2.2, 3.4, 4.8]:
+		await qa.until(func(): return _secs(t0) >= at, 8.0)
+		await qa.shot("13-launch-%s-%d" % [when, int(at * 10)])
+	print("FLYQA note launch frame ms %.1f" % (Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0))
+
+## Turn the clock of my ship: `p` of a trip of 3 minutes is behind it.
+func _at(p: float) -> void:
+	var r: Dictionary = uni.fleet.ship(int(_ship().id))
+	r.t0 = uni.tick - int(5400 * p)
+	r.t1 = r.t0 + 5400
+
+func _aboard(first: bool) -> void:
+	var fl = main.space_ui.flight
+	check("my hero is aboard", uni.where(main.me) < 0, str(uni.where(main.me)))
+	await qa.until(func(): return fl.is_open(), 14.0)
+	check("the flight opens by itself after the launch", fl.is_open())
+	var win := Rect2(Vector2.ZERO, Vector2(root.size))
+	check("its panel is on the screen", win.encloses(QA.rect_of(qa.node("FlightPanel"))), str(QA.rect_of(qa.node("FlightPanel"))))
+	for p in [0.05, 0.5, 0.93]:
+		_at(p)
+		await qa.wait(0.7)
+		await qa.shot("16-flight-%s-%d" % ["there" if first else "back", int(p * 100)])
+	var left := int(_ship().end) - int(uni.tick)
+	var ok := false
+	for d in range(-30, 31):
+		ok = ok or _words("FlightTime").begins_with(SpaceMap.time_text(left + d))
+	check("the time left is the sim's", ok, "'%s' / %s" % [_words("FlightTime"), SpaceMap.time_text(left)])
+	check("the line names the planet", _words("FlightLine").contains(uni.body_name(int(_ship().to))), _words("FlightLine"))
+	_at(0.4)
+	await _press("FlightTowns")
+	check("I can go back to my town", not fl.is_open() and fl.card.visible)
+	check("the small card is on the screen", win.encloses(QA.rect_of(fl.card)), str(QA.rect_of(fl.card)))
+	for k in main.hud_colony.bottom_rects():
+		check("the small card keeps off the bar", not (k as Rect2).intersects(QA.rect_of(fl.card)), "%s %s" % [k, QA.rect_of(fl.card)])
+	await qa.shot("17-flight-card")
+	var eye: Vector2 = Vector2(main.space_ui.view.eye_x, main.space_ui.view.eye_y)
+	await qa.hold_key(KEY_D, 0.8)
+	check("the keys move my eye", main.space_ui.view.eye_x != eye.x, "%s" % eye)
+	await _press("FlightSee")
+	check("See the flight opens it again", fl.is_open())
+	await qa.tap(KEY_ESCAPE)
+	await qa.wait(0.3)
+	check("Esc closes the flight", not fl.is_open())
+
+func _land(when: String, first: bool) -> void:
+	var to := int(_ship().to)
+	if first:
+		await _press("FlightSee")
+	var r: Dictionary = uni.fleet.ship(int(_ship().id))
+	r.t1 = uni.tick + 9 * 30
+	var t1 := int(r.t1)
+	if first:
+		await qa.until(func(): return uni.where(main.me) == to, 14.0)
+		await qa.frames(3)
+		await qa.shot("18-land-%s-veil" % when)
+	else:
+		for at in [-4.0, -2.2, -1.1, -0.3]:
+			await qa.until(func(): return _secs(t1) >= at, 12.0)
+			await qa.shot("18-land-%s-%d" % [when, int(-at * 10)])
+		check("my eyes went to where it lands", main.space_ui.here() == to, str(main.space_ui.here()))
+	await qa.until(func(): return _secs(t1) >= 0.7, 12.0)
+	await qa.shot("18-land-%s-smoke" % when)
+	check("my hero is down", uni.where(main.me) == to, "%d %s" % [uni.where(main.me), _ship()])
+	check("I see the planet he is on", main.space_ui.here() == to and main.sim == uni.bodies.get(to), str(main.space_ui.here()))
+	await qa.until(func(): return _secs(t1) >= 3.5, 12.0)
+	await qa.shot("19-landed-%s" % when)
+
+func _back() -> void:
+	var to: int = uni.target()
+	var s = main.sim
+	var ship := _ship()
+	if not check("the ship stands in the open with fuel", not ship.is_empty() and int(ship.pad) < 0 and ship.fuel, str(ship)):
+		return
+	print("FLYQA note town there: people %d, buildings %d, events %s" % [uni.population(main.me, to), main.my_colony().buildings.size(), s.events])
+	_light(s, true)
+	await qa.wait(2.5)
+	await qa.shot("20-stand-night")
+	var sp = qa.world_point(ship.at + Vector2i(0, -2))
+	if check("the ship is on the screen", sp != null):
+		await qa.click(sp, MOUSE_BUTTON_RIGHT)
+		await qa.wait(0.6)
+	var card = main.space_ui.card
+	if not check("a right click opens the ship's panel", card.is_open()):
+		return
+	check("the ship's panel says where it stands", _words("ShipPlace").contains(uni.body_name(to)), _words("ShipPlace"))
+	await qa.shot("21-ship-card")
+	if not await _press("FlightLoad"):
+		return
+	var ls = main.space_ui.load_screen
+	await qa.shot("22-load-back")
+	if not ls.plan.hero:
+		await _press("HeroGoes")
+	await _press("LoadShip")
+	await qa.until(func(): return uni.where(main.me) < 0, 3.0)
+	check("he is aboard", uni.where(main.me) < 0)
+	if ls.is_open():
+		await qa.tap(KEY_ESCAPE)
+	await qa.wait(0.6)
+	if not card.is_open():
+		await _press_ship()
+	var row = card.row
+	check("the way home needs no search for a place", not row.launch_btn.disabled and row.flight_info.text.contains("launch pad"), "'%s' / '%s'" % [row.flight_info.text, row.flight_why.text])
+	await qa.shot("23-ready-back")
+	if not await _press("FlightLaunch"):
+		return
+	await qa.until(func(): return int(_ship().get("phase", 0)) == 1, 3.0)
+	if check("the ship flies home", int(_ship().get("phase", 0)) == 1, str(_ship())):
+		await _launch_shots("night")
+		await _aboard(false)
+		_light(uni.home, true)
+		await _land("night", false)
+		check("the rocket is on my pad again", Pad.state(uni.home.colony.building(int(pad.id))) == Pad.FILLING, str(uni.home.colony.building(int(pad.id)).get("rk")))
+		check("no ship is left", uni.ships(main.me).is_empty(), str(uni.ships(main.me)))
+
+func _press_ship() -> void:
+	var sp = qa.world_point(_ship().at + Vector2i(0, -2))
+	if sp != null:
+		await qa.click(sp, MOUSE_BUTTON_RIGHT)
+		await qa.wait(0.6)
+
+func _switch() -> void:
+	var to: int = uni.target()
+	var b = main.space_ui.view.button
+	_light(uni.home, false)
 	await qa.wait(1.0)
-	await qa.shot("13-launched")
+	if not check("the planet button shows and says where I am", b.is_visible_in_tree() and b.text == uni.body_name(0), b.text):
+		return
+	await qa.shot("30-switch-home")
+	await qa.until(func(): return uni.asleep(to), 1.0)
+	print("FLYQA note asleep before the press: %s" % uni.asleep(to))
+	main.select_building(int(pad.id))
+	await qa.wait(0.5)
+	await _press("PlanetButton")
+	check("the button brings me there, also when it slept", await qa.until(func(): return main.space_ui.here() == to and main.sim == uni.bodies.get(to), 6.0), str(main.space_ui.here()))
+	_light(main.sim, false)
+	await qa.wait(1.5)
+	check("its name is on the button", b.text == uni.body_name(to), b.text)
+	check("no panel of the old planet is left", not main.hud_colony.panel.visible and main.selected_id == 0)
+	check("my hero is not here", main.hero_away())
+	await qa.shot("31-switch-there")
+	await qa.tap(KEY_M)
+	await qa.wait(0.8)
+	await qa.shot("32-switch-bigmap")
+	await qa.tap(KEY_ESCAPE)
+	await qa.wait(0.4)
+	await qa.click_menu_slot(0)
+	await qa.wait(0.8)
+	await qa.shot("33-switch-menu")
+	await qa.esc_clear()
+	await _press("PlanetButton")
+	await qa.wait(1.0)
+	check("and home again", main.space_ui.here() == 0 and main.sim == uni.home and not main.hero_away())
+	await qa.shot("34-switch-back")
+	var ms: Array = []
+	var slow: Array = []
+	var n0 := 0
+	var m0 := 0
+	var o0 := 0
+	for i in 104:
+		if i == 4:
+			await qa.wait(1.0)
+			n0 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+			o0 = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+			m0 = OS.get_static_memory_usage()
+		var want: int = to if main.space_ui.here() == 0 else 0
+		if want == to and not uni.bodies.has(to):
+			await qa.until(func(): return uni.bodies.has(to), 5.0)
+		var t := Time.get_ticks_usec()
+		b.pressed.emit()
+		var a := (Time.get_ticks_usec() - t) / 1000.0
+		await qa.frames(1)
+		var c := (Time.get_ticks_usec() - t) / 1000.0
+		await qa.frames(3)
+		if i >= 4:
+			ms.append(a)
+			slow.append(c)
+		if main.space_ui.here() != want:
+			check("switch %d arrives" % i, false, "%d want %d" % [main.space_ui.here(), want])
+			break
+	await qa.wait(1.0)
+	ms.sort()
+	slow.sort()
+	if ms.size() == 100:
+		print("FLYQA note 100 switches: call ms median %.1f max %.1f; with the next frame median %.1f max %.1f" % [ms[50], ms[99], slow[50], slow[99]])
+		check("one switch is under 250 ms", slow[99] < 250.0, "%.1f" % slow[99])
+		var n1 := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+		var m1 := OS.get_static_memory_usage()
+		print("FLYQA note nodes %d to %d, objects %d to %d, memory %.1f to %.1f MB" % [n0, n1, o0, int(Performance.get_monitor(Performance.OBJECT_COUNT)), m0 / 1e6, m1 / 1e6])
+		check("the nodes stay as many", n1 - n0 < 60, "%d to %d" % [n0, n1])
+		check("the memory stays flat", m1 - m0 < 12000000, "%d" % (m1 - m0))
 
 func _big_map(s) -> void:
 	await qa.tap(KEY_M)
@@ -264,7 +460,7 @@ func _big_map(s) -> void:
 	var sm = main.space_ui.space_map
 	if not check("the big map's button opens the space map", sm.is_open()):
 		return
-	var ship: Dictionary = uni.ships(main.me)[0]
+	var ship := _ship()
 	s.paused = true
 	await qa.wait(0.6)
 	check("the ship's line says the time left", _words("Ship1").contains(SpaceMap.time_text(int(ship.end) - uni.tick)), "'%s' / %s" % [_words("Ship1"), SpaceMap.time_text(int(ship.end) - uni.tick)])
@@ -285,9 +481,8 @@ func _run() -> void:
 		_end()
 		return
 	await qa.wait(2.0)
-	uni = Double.install(main)
+	uni = main.uni
 	var s = main.sim
-	check("the double holds the world on the screen", uni.home == s)
 	if not _town(s):
 		_end()
 		return
@@ -298,5 +493,10 @@ func _run() -> void:
 	await _load(s)
 	await _choose(s)
 	await _launch(s)
-	await _big_map(s)
+	if int(_ship().get("phase", 0)) == 1:
+		await _big_map(s)
+		await _aboard(true)
+		await _land("day", true)
+		await _back()
+		await _switch()
 	_end()

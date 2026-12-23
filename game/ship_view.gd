@@ -125,8 +125,8 @@ func _loading(r: Dictionary, body: int) -> void:
 	if _v.has(id) and _v[id].mode == DOWN:
 		if _secs(_v[id].t0) >= SMOKE_S:
 			_v[id].mode = STAND
-	else:
-		_make(id, STAND, p, r)
+	else:                                # it came down only just now, and my eyes came with it: the last smoke is still there
+		_make(id, DOWN if _secs(int(r.end)) < SMOKE_S - 0.5 else STAND, p, r)
 
 ## Where a ship on its way comes down: {} = nobody knows yet.
 func _landing(r: Dictionary) -> Dictionary:
@@ -151,6 +151,13 @@ func _end(id: int) -> void:
 		return
 	r.mode = GONE
 	r.t0 = int(main.uni.tick)
+
+## The tile a ship stands on, starts from or comes down on, (-1, -1) = not known here.
+func tile_of(r: Dictionary) -> Vector2i:
+	var p: Dictionary = _from.get(int(r.id), {}) if int(r.phase) == 1 and int(r["from"]) == main.space_ui.here() else _landing(r)
+	if p.is_empty():
+		return Vector2i(-1, -1)
+	return p.at if p.pad.is_empty() else Vector2i(int(p.pad.x) + int(p.pad.w) / 2, int(p.pad.y) + int(p.pad.h) / 2)
 
 func _seen(p: Dictionary, owner: int) -> bool:
 	if owner == main.me:

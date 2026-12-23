@@ -33,6 +33,7 @@ var picks := {}                      # "body:pad" -> {"to", "spot": Vector2i, "l
 var map_pad := 0                     # the pad the travel map was opened from (0 = from the big map, minus a ship's id = that ship)
 var flight                           # ui/flight_screen.gd: my hero is on board
 var card                             # ui/ship_card.gd: a ship of mine that stands in the open
+var _watched := 0                    # my hero's flight: 1 = I saw it start, 2 = I am looking at where it lands
 var ships                            # game/ship_view.gd: ships in the world
 
 var _copy = null                     # my own look at a planet nobody is awake on: sim/world.gd, read only
@@ -111,6 +112,7 @@ func reset() -> void:
 	_spots.clear()
 	ships.reset()
 	flight.reset()
+	_watched = 0
 	view.reset()
 
 ## Main's 4 times a second.
@@ -134,9 +136,37 @@ func refresh() -> void:
 		return
 	ships.look()
 	var at: int = main.uni.where(main.me)
-	flight.show_flight(main.uni, main.uni.ship(-at) if at < 0 else {}, not main._modal() and not main.map_view.visible, ShipView.UP_S)
-	if at >= 0:
+	var mine: Dictionary = main.uni.ship(-at) if at < 0 else {}
+	if at < 0:
+		_watch(mine)
+	else:
+		_watched = 0
 		flight.landed()
+	flight.show_flight(main.uni, mine, not main._modal() and not main.map_view.visible, ShipView.UP_S, _watched == 2)
+
+## My hero flies: my eyes are at the pad when it starts, and where it comes down when it lands (a planet nobody is awake on
+## has no ground to look at yet: ui/flight_screen.gd stays until he stands there).
+func _watch(r: Dictionary) -> void:
+	if r.is_empty() or int(r.phase) != 1:
+		return
+	var uni = main.uni
+	if _watched == 0:
+		_watched = 1
+		if int(r["from"]) == here() and uni.tick - int(r.start) < 60:
+			var from: Vector2i = ships.tile_of(r)
+			if from.x >= 0 and not _in_sight(from):
+				view.look_at(from)
+	elif _watched == 1 and int(r.end) - int(uni.tick) <= (ShipView.DOWN_S + 1.0) * 30 and uni.bodies.has(int(r.to)):
+		var at: Vector2i = r.at if r.at.x >= 0 else Manifest.pad_at(uni.bodies[int(r.to)], main.me)
+		if at.x >= 0:
+			_watched = 2
+			close()
+			view.watch(int(r.to), at)
+
+func _in_sight(t: Vector2i) -> bool:
+	var vs: Vector2 = main.get_viewport().get_visible_rect().size
+	var d: Vector2 = (Vector2(t) * Defs.TILE_PX - Vector2(view.eye_x, view.eye_y)) * float(main.zoom)
+	return absf(d.x) < vs.x * 0.35 and d.y > -vs.y * 0.1 and d.y < vs.y * 0.35
 
 ## Is there still something to load: the pad, or the ship that stands in the open (minus its id).
 func _stands(pad: int) -> bool:

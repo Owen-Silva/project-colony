@@ -16,6 +16,7 @@ signal pick_pressed(ship: int)
 const CARD_W := 170
 const BIG_R := 44                       # the planets of the big look, art px
 const SMALL_R := 7
+const VEIL_S := 1.0
 
 var root: Control
 var scene: Control                      # the big look
@@ -24,6 +25,7 @@ var time: Label
 var strip: Control
 var towns_btn: Button
 var pick_btn: Button
+var veil: ColorRect                    # the sky goes away: my hero is down on a planet I did not see yet
 var card: PanelContainer
 var card_line: Label
 var card_time: Label
@@ -84,6 +86,14 @@ func setup(hud) -> void:
 	towns_btn = _button(row, "FlightTowns", "Look after my towns")
 	towns_btn.tooltip_text = "The flight goes on. (Esc)"
 	towns_btn.pressed.connect(close)
+
+	veil = ColorRect.new()
+	veil.name = "FlightVeil"
+	veil.color = Map.SPACE
+	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	veil.visible = false
+	add_child(veil)
 
 	card = PanelContainer.new()
 	card.name = "FlightCard"
@@ -154,15 +164,23 @@ func open() -> void:
 func close() -> void:
 	root.visible = false
 
+## He is down: the picture of the flight fades into the ground under him.
+func arrive() -> void:
+	root.visible = false
+	card.visible = false
+	veil.visible = true
+	veil.modulate.a = 1.0
+
 ## Another game or the title: nothing stays.
 func reset() -> void:
 	ship = {}
 	_shown = 0
 	root.visible = false
 	card.visible = false
+	veil.visible = false
 
 ## 4 times a second: `r` = the ship my hero is on ({} = on none), `free` = nothing else is open, the big look may come.
-func show_flight(uni, r: Dictionary, free: bool, wait_s: float) -> void:
+func show_flight(uni, r: Dictionary, free: bool, wait_s: float, landing := false) -> void:
 	ship = r
 	if r.is_empty() or not int(r.phase) in [1, 2]:
 		root.visible = false
@@ -180,10 +198,10 @@ func show_flight(uni, r: Dictionary, free: bool, wait_s: float) -> void:
 	_write(card_time, "" if there else t)
 	pick_btn.visible = there
 	card_pick.visible = there
-	if int(r.id) != _shown and free and (there or int(uni.tick) - int(r.start) >= int(wait_s * 30.0)):
+	if int(r.id) != _shown and free and not landing and (there or int(uni.tick) - int(r.start) >= int(wait_s * 30.0)):
 		_shown = int(r.id)
 		open()
-	card.visible = not root.visible
+	card.visible = not root.visible and not (int(r.phase) == 1 and (landing or left == 0))
 	if card.visible:
 		_place()
 		card_strip.queue_redraw()
@@ -203,6 +221,9 @@ func _place() -> void:
 	card.position = Vector2(roundf((_hud.root.size.x - sz.x) * 0.5), foot - sz.y - 4.0 * GT.ui_scale)
 
 func _process(delta: float) -> void:
+	if veil != null and veil.visible:
+		veil.modulate.a -= minf(delta, 0.05) / VEIL_S
+		veil.visible = veil.modulate.a > 0.0
 	if root != null and root.visible:
 		_t += delta
 		scene.queue_redraw()
