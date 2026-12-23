@@ -19,7 +19,12 @@ const TW = preload("res://tests/test_civ_war.gd")
 
 # --- Helpers ---------------------------------------------------------------------------------------------------------
 
-## A town of planet `id` belongs to player `pid` now, at peace with everybody. -> its id
+## Why planet `id` is awake ("" = it sleeps; Rest.why_awake asks only about planets that are awake).
+static func _why(u, id: int) -> String:
+	return Rest.why_awake(u, id) if u.awake(id) else ""
+
+## A town of planet `id` belongs to player `pid` now, at peace with everybody: the second one of a civ, or where no civ
+## has two (left) the seat of one that nobody took anything from. -> its id
 static func _hold(t, u, id: int, pid: int) -> int:
 	var s = u.bodies[id]
 	if s.diplo == null:
@@ -31,7 +36,12 @@ static func _hold(t, u, id: int, pid: int) -> int:
 			var sid: int = s.civs.civs[cid].settlements[1]
 			s.held_towns._take(s, sid, pid, s.tick, 0)
 			return sid
-	t.check(false, "setup: a civ with two towns on planet %d" % id)
+	for cid: int in s.civs.civ_ids():
+		if s.civs.life.alive(cid) and not s.held_towns.rows.values().any(func(r): return int(r.civ) == cid):
+			var seat: int = s.civs.civs[cid].capital
+			s.held_towns._keep(s, {"sid": seat, "pid": pid, "civ": cid, "loot": 0, "broken": 0}, s.tick)
+			return seat
+	t.check(false, "setup: a town to take on planet %d" % id)
 	return -1
 
 ## Steps until planet `id` is awake (or asleep). -> did it happen?
@@ -69,7 +79,8 @@ func test_held_orders_from_afar(t) -> void:
 	t.check(int(u.bodies[to].held_towns.rows[sid].tax) == Held.Tax.LIGHT, "not for somebody else")
 	F._do(u, Commands.held_town(0, "tax", sid, Held.Tax.FULL), 0, to)
 	t.check(int(u.bodies[to].held_towns.rows[sid].tax) == Held.Tax.FULL, "full tax, said from home")
-	t.check(_until(u, to, false), "it sleeps: '%s'" % Rest.why_awake(u, to))
+	# (an order from afar keeps it awake for STAY)
+	t.check(_until(u, to, false, Rest.STAY + 4 * Rest.LOOK), "it sleeps: '%s'" % _why(u, to))
 	if u.awake(to):
 		return
 	F._do(u, Commands.held_town(0, "tax", sid, Held.Tax.NONE), 0, to)
@@ -102,7 +113,7 @@ func test_held_a_ban_reaches_every_planet(t) -> void:
 	var mine := _hold(t, u, to, 0)
 	if there < 0 or mine < 0:
 		return
-	t.check(_until(u, to, false), "it sleeps: '%s'" % Rest.why_awake(u, to))
+	t.check(_until(u, to, false), "it sleeps: '%s'" % _why(u, to))
 	if u.awake(to):
 		return
 	var h: int = u.space_hash()
@@ -153,7 +164,7 @@ func test_held_sleeping_moves_nothing(t) -> void:
 	u.enqueue_net(Commands.player_offline(0, 0))
 	u.step()
 	var row := str(s.held_towns.rows[sid])
-	t.check(_until(u, to, false), "he left the game: it sleeps: '%s'" % Rest.why_awake(u, to))
+	t.check(_until(u, to, false), "he left the game: it sleeps: '%s'" % _why(u, to))
 	if u.awake(to):
 		return
 	var asks: int = s.held_towns.asks.size()
@@ -181,6 +192,7 @@ func test_held_a_rising_while_he_is_elsewhere(t) -> void:
 	var u = g[0]
 	var to: int = g[1]
 	var s = u.bodies[to]
+	Z._steps(u, 5)                     # (its clock stood at 0 till now, and a rising that began at 0 is none)
 	var sid := _hold(t, u, to, 0)
 	if sid < 0:
 		return
@@ -196,11 +208,11 @@ func test_held_a_rising_while_he_is_elsewhere(t) -> void:
 		Z._steps(u, n)
 		Z._steps(v, n)
 		t.check(F._hash(v) == F._hash(u), "it goes on the same after %d more%s" % [n, TF._unlike(s, v.bodies[to])])
-	t.check(u.awake(to) and int(s.held_towns.rows[sid].rise) != 0, "it goes on while his hero is at home: '%s'" % Rest.why_awake(u, to))
+	t.check(u.awake(to) and int(s.held_towns.rows[sid].rise) != 0, "it goes on while his hero is at home: '%s'" % _why(u, to))
 	if int(s.held_towns.rows[sid].rise) == 0:
 		return
 	u.enqueue_net(Commands.player_offline(0, 0))
-	t.check(_until(u, to, false, 4 * Rest.LOOK + 5400), "he left the game: it sleeps: '%s'" % Rest.why_awake(u, to))
+	t.check(_until(u, to, false, 4 * Rest.LOOK + 5400), "he left the game: it sleeps: '%s'" % _why(u, to))
 	if u.awake(to):
 		return
 	t.check(Held.owed(s.held_towns.rows[sid]), "the rising is owed: %s" % s.held_towns.rows[sid])

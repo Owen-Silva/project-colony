@@ -140,6 +140,7 @@ func test_planet_rules_gravity_walk(t) -> void:
 	t.check(bad.is_empty() and other.size() >= 30, "wheels, tracks, ships, planes and turrets do not change (%s)" % [bad])
 
 class FakeLine:
+	var sim = null     # the home planet: not the one of the forecast
 	var turn := 0
 	func my_pending() -> Array:
 		return []
