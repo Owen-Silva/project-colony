@@ -199,6 +199,10 @@ static func state(u, r: Dictionary) -> Array:
 		return ["Stopped", CALM, []]
 	return _up(u, r) if int(r.ph) == Ships.Ph.WAY else _down(u, r)
 
+## A planet asleep whose file could not be read: it never wakes (universe.gd).
+static func _lost(u, id: int) -> bool:
+	return not u.bodies.has(id) and u.naps.has(id) and u.naps[id].has("bad")
+
 static func _stuck(why: String) -> Array:
 	return ["Waiting: " + why, STUCK, []]
 
@@ -211,6 +215,8 @@ static func _up(u, r: Dictionary) -> Array:
 	var pid := int(r.pid)
 	if u.population(pid, to) < 0:
 		return _stuck("no town there")
+	if _lost(u, to):
+		return _stuck("nothing can land there")
 	var pad := int(r.route.a if to == u.HOME else r.route.b)
 	if u.bodies.has(to) and pad > 0:
 		var b = _pad(u.bodies[to], pid, pad)
@@ -230,6 +236,8 @@ static func _down(u, r: Dictionary) -> Array:
 		return _stuck("people are aboard")
 	if not l.is_empty():
 		return _stuck("storage is full") if u.tick - int(r.t0) > 2 * STEP else ["Unloading", CALM, []]
+	if _lost(u, here):
+		return _stuck("nothing can start there")
 	var s = u.bodies.get(here)
 	if s != null and int(r.get("fuel", 0)) == 0:
 		var t := _tank(s, pid, int(r.get("pad", 0)))
