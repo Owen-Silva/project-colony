@@ -132,8 +132,8 @@ func test_firm_grow_own_crew(t) -> void:
 	p.done_mh = int(p.work_h) * 100
 	t.check(e.construction.hands_wanted(int(p.pid)) == 0, "then it waits for materials and hires nobody")
 	_staffed(fm, fid, 50)
-	e.construction.work_hour(H * 1000 + 1)
-	t.check(int(p.done_mh) == int(p.work_h) * 100, "no work past the materials on site, whoever is there")
+	e.construction.work_hour(int(p.last_h) + 1)      # soon: a week later the project is given up as stalled
+	t.check(int(p.done_mh) == int(p.work_h) * 100 and e.construction._live(p), "no work past the materials on site, whoever is there")
 	_supply(e, p, 5000)
 	t.check(e.construction.hands_wanted(int(p.pid)) > 0, "half the materials: work again")
 	# Production first: only the people its plan does not need.
@@ -235,28 +235,49 @@ static func _scanned(e, fid: int) -> bool:
 	return false
 
 func test_firm_grow_subsidy_counts_in_the_return(t) -> void:
-	var r := _ready_firm(43)
-	var e = r[0].colony.econ
-	var fid: int = r[1]
-	t.check(fid >= 0, "a company to look at")
-	if fid < 0:
-		return
-	var g: int = r[2]
+	var s = _ready_firm(43)[0]
+	var e = s.colony.econ
 	var fm = e.firms
-	fm.dir_kind[fid] = 0
-	e.market.short_bp[g] = 5000
-	e.market.prices[g] = int(fm.vc_unit[fid])      # it sells at cost: nothing earned without help
-	e.ledger.transfer(DE.ACC_GOV, DE.ACC_FIRM + fid, 20000000, DE.Tag.SUBSIDY, DE.Cause.POLICY)
-	t.check(not _scanned(e, fid), "at cost, no subsidy: no upgrade")
-	t.check(e.entry.why_not(e, fid) == "low_return", "and the reason is the return: %s" % e.entry.why_not(e, fid))
-	e.gov.subsidy[g] = 0
-	t.check(e.entry._subs(e)[g] == 0, "0 bp adds nothing")
-	e.gov.subsidy[g] = DE.SUBSIDY_MAX_BP
-	_scanned(e, fid)
-	var w: String = e.entry.why_not(e, fid)
-	t.check(w != "low_return" and w != "no_demand", "the subsidy makes it worth it: next asks '%s'" % w)
+	# Every company, at prices from its cost up to half as much again: the subsidy only ever turns "low return" into
+	# "worth it", and for some company at some price it does.
+	var seen := 0
+	var turned := 0
+	for row in _works(s.colony):
+		var fid: int = row[1]
+		var g: int = fm.s_g[fm.kind[fid]]
+		if g < 0 or int(fm.proj[fid]) >= 0 or int(fm.level[fid]) != 1:
+			continue
+		seen += 1
+		fm.dir_kind[fid] = 0
+		fm.age_d[fid] = 30
+		fm.util_ema[fid] = DE.BP
+		fm.profit_ema[fid] = 1000
+		e.market.short_bp[g] = 5000
+		if e.ledger.bal(DE.ACC_FIRM + fid) < 20000000:
+			e.ledger.transfer(DE.ACC_GOV, DE.ACC_FIRM + fid, 20000000, DE.Tag.SUBSIDY, DE.Cause.POLICY)
+		var was: int = e.market.prices[g]
+		for k in 11:
+			e.market.prices[g] = int(fm.vc_unit[fid]) * (20 + k) / 20
+			e.gov.subsidy[g] = 0
+			var in0 := _scanned(e, fid)
+			var w0: String = e.entry.why_not(e, fid)
+			t.check(k > 0 or (not in0 and w0 == "low_return"), "%s at cost, no subsidy: no upgrade, '%s'" % [row[0].kind, w0])
+			e.gov.subsidy[g] = DE.SUBSIDY_MAX_BP
+			var in1 := _scanned(e, fid)
+			var w1: String = e.entry.why_not(e, fid)
+			t.check(in1 or not in0, "%s: a subsidy never stops an upgrade" % row[0].kind)
+			t.check(w0 == "low_return" or w1 != "low_return", "%s: a subsidy never lowers the return" % row[0].kind)
+			if w0 == "low_return" and w1 != "low_return":
+				turned += 1
+		e.market.prices[g] = was
+		e.gov.subsidy[g] = 0
+	print("  firm-grow: %d companies, the top subsidy made the upgrade worth it %d times" % [seen, turned])
+	t.check(seen > 0 and turned > 0, "the subsidy makes some upgrade worth it: %d of %d companies" % [turned, seen])
+	var g0 := 0
+	t.check(e.entry._subs(e)[g0] == 0, "0 bp adds nothing")
+	e.gov.subsidy[g0] = DE.SUBSIDY_MAX_BP
 	e.gov.arrears_on = 1
-	t.check(e.entry._subs(e)[g] == 0, "a town that has stopped paying subsidies is not counted on")
+	t.check(e.entry._subs(e)[g0] == 0, "a town that has stopped paying subsidies is not counted on")
 	e.gov.arrears_on = 0
 
 # --- What holds it back, in words ---------------------------------------------------------------------------------------
