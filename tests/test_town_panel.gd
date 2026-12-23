@@ -134,6 +134,15 @@ func scene_test_the_panel(t) -> void:
 		row.find_child("TownShow", true, false).pressed.emit()
 		t.check(got == [sid], "Show asks for the card: %s" % [got])
 	scr.queue_free()
+	# He went away while they fought: they come back to it, and he can not give the town away before.
+	r.warn = Held.AGAIN
+	r.clock = 30
+	_wait(p)
+	t.check(_text(p, "TownNews").contains("rise again in less than a quarter of a day") and _at(p, "TownBack").disabled, "an owed rising: %s" % _text(p, "TownNews"))
+	t.check(ArmyScreen.town_rows(s, 0)[0].text.contains("rise again in less than a quarter of a day"), "in Raids too: %s" % [ArmyScreen.town_rows(s, 0)])
+	r.clock = 0
+	r.warn = 1
+	_wait(p)
 	# Somebody else looks at it.
 	var other = _panel(t, s, 1)
 	t.check(other.open(sid) and _text(other, "TownWhy") == "You can't take a town that another player holds.", _text(other, "TownWhy"))

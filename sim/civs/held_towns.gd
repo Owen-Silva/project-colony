@@ -47,6 +47,8 @@ const RISE_PCT := 15                # of the grown-ups take up arms
 const RISE_LOST_TICKS := 1800       # a minute without a soldier of his in the town and it is lost
 const RISE_DOWN_TICKS := 600         # so long none of them has the nerve to fight: it is put down
 const RISE_MOST_TICKS := DAY        # so long they fight at most; then the people have won
+const AGAIN := 2                    # row.warn: he went away while they fought, and that fight is still to come ...
+const AGAIN_TICKS := DAY / 4        # ... so long after he is back
 
 const RETAKE_TICKS := 1800          # their soldiers stand in it a minute, and none of his: it is theirs again
 const WORTH := 20                   # what a town given back is worth on a paper, in points of standing ...
@@ -59,7 +61,7 @@ const BACK_GAIN := 15
 const HEARD_PART := 4
 
 # ch, ad, el, food, goods, peak: as in civ_life.gd CS (x1000). cap: 1 = it was the civ's seat. warn: 1 = he was told that
-# they will rise. rise: tick the rising began, 0 = none. lost: how long nobody of his was there. tf, tg: tax not yet a
+# they will rise, AGAIN = an owed rising (`clock` counts to it). rise: tick the rising began, 0 = none. lost: how long nobody of his was there. tf, tg: tax not yet a
 # whole unit. foe: how long soldiers of its old civ stand in it with none of his.
 const K_INT := ["sid", "pid", "civ", "cap", "ch", "ad", "el", "food", "goods", "peak", "tech", "unrest", "tax", "since",
 	"clock", "days", "broken", "hungry", "warn", "rise", "lost", "down", "tf", "tg", "told", "foe"]
@@ -140,7 +142,11 @@ func info(sim, sid: int) -> Dictionary:
 	return {"sid": sid, "pid": int(r.pid), "town": _town(sid), "owner": _player(sim, int(r.pid)), "civ": Trade.civ_name(sim, int(r.civ)),
 		"people": people(r), "unrest": int(r.unrest), "word": "in revolt" if int(r.rise) != 0 else unrest_word(int(r.unrest)), "men": int(guards(sim)[sid]), "need": need_of(r),
 		"tax": int(r.tax), "last": r.last.duplicate(), "due": r.due.duplicate(), "hungry": int(r.hungry) != 0, "warn": int(r.warn) != 0,
-		"rise": int(r.rise) != 0, "open": CivWar._open(sim, int(r.pid)), "left": DAY - int(r.clock)}
+		"rise": int(r.rise) != 0, "again": owed(r), "open": CivWar._open(sim, int(r.pid)), "left": (AGAIN_TICKS if owed(r) else DAY) - int(r.clock)}
+
+## They rose, he went away in the middle of it, and the fight is still to come.
+static func owed(r: Dictionary) -> bool:
+	return int(r.warn) == AGAIN and int(r.rise) == 0
 
 ## What the paper says about a town nobody holds yet: its people, the soldiers it will take, and what goes with it.
 func preview(sid: int) -> Dictionary:
@@ -218,7 +224,7 @@ static func _bag(sim, a: Dictionary) -> Variant:
 
 func can_give(pid: int, cid: int, sid: int) -> bool:
 	var r = rows.get(sid)
-	return r != null and int(r.pid) == pid and int(r.civ) == cid and int(r.rise) == 0
+	return r != null and int(r.pid) == pid and int(r.civ) == cid and int(r.rise) == 0 and not owed(r)
 
 func worth(sid: int) -> int:
 	var r = rows.get(sid)
@@ -318,6 +324,8 @@ func apply(sim, pid: int, cmd: Dictionary) -> void:
 			no = _mine(sim, pid, sid)
 			if no == "" and int(rows[sid].rise) != 0:
 				no = "The people of %s are fighting you now." % _town(sid)
+			elif no == "" and owed(rows[sid]):
+				no = "The people of %s will fight you again soon. You can not give the town back before that." % _town(sid)
 			if no == "":
 				give_back(sim, sid, pid)
 	if no != "":
@@ -503,6 +511,11 @@ func step(sim) -> void:
 			r.foe = 0
 		if int(r.rise) != 0 or not CivWar._open(sim, int(r.pid)):
 			continue
+		if owed(r):
+			if men == null:
+				men = guards(sim)
+			_again(sim, r, int(men[sid]), t)
+			continue
 		r.clock = int(r.clock) + PASS_TICKS
 		if int(r.clock) < DAY:
 			continue
@@ -510,6 +523,17 @@ func step(sim) -> void:
 		if men == null:
 			men = guards(sim)
 		_day(sim, r, int(men[sid]), t)
+
+## He is back, and the rising he left goes on: he is told, has a quarter of a day to bring soldiers, and then they rise
+## as strong as before. No day goes by meanwhile: no tax, and nobody calms down.
+func _again(sim, r: Dictionary, men: int, t: int) -> void:
+	if int(r.clock) == 0:
+		_tell(sim, int(r.civ), int(r.pid), "The people of %s will rise again in a quarter of a day. You have %d soldiers there and need %d." % [
+			_town(int(r.sid)), men, need_of(r)])
+	r.clock = int(r.clock) + PASS_TICKS
+	if int(r.clock) >= AGAIN_TICKS:
+		r.clock = 0
+		_rise(sim, r, men, t)
 
 ## One day of a held town.
 func _day(sim, r: Dictionary, men: int, t: int) -> void:
@@ -659,9 +683,11 @@ func rise_step(sim, f: Dictionary, foes: Array, t: int) -> void:
 	var r: Dictionary = rows[sid]
 	var pid := int(r.pid)
 	var fight = sim.town_fight
-	if not CivWar._open(sim, pid):   # he is away: they wait for him, and rise again a day after he is back
+	if not CivWar._open(sim, pid):   # he is away: they wait for him, and rise again a quarter of a day after he is back
 		fight._close(sim, f)
 		r.rise = 0
+		r.warn = AGAIN
+		r.clock = 0
 		_mask(sim)
 		return
 	fight._hold(sim, f, foes)

@@ -1163,7 +1163,7 @@ static func town_rows(sim, me: int) -> Array:
 		elif short:
 			say += " Send %d more." % (int(f.need) - int(f.men))
 		if f.warn and not f.rise:
-			say += " They rise in less than a day!"
+			say += " They rise again in less than a quarter of a day!" if f.again else " They rise in less than a day!"
 		out.append({"sid": sid, "warn": short or bool(f.warn) or bool(f.rise), "text": say})
 	return out
 

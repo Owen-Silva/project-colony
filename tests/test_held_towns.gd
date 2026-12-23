@@ -343,7 +343,8 @@ func test_rising(t) -> void:
 	if int(b.held_towns.rows[sid].rise) != 0:
 		b.players[0].present = false
 		TF._steps(b, 60)
-		t.check(int(b.held_towns.rows[sid].rise) == 0 and b.held_towns.wars == 0 and int(b.held_towns.rows[sid].warn) == 1 and not b.town_fight.fighting(sid), "it waits for him")
+		t.check(int(b.held_towns.rows[sid].rise) == 0 and b.held_towns.wars == 0 and not b.town_fight.fighting(sid), "it waits for him")
+		_owed(t, b, cid, sid)
 	# Won, also with other soldiers of that civ not far away (the garrison of the next town).
 	var near: int = s.army.squads.create(AD.Faction.CIV_FIRST + cid)
 	var c: Dictionary = s.civs.sets[sid]
@@ -365,6 +366,48 @@ func test_rising(t) -> void:
 	t.check(not s.held_towns.rows.has(sid) and s.civs.civs[cid].settlements.has(sid) and not s.town_fight.fighting(sid), "lost: theirs again")
 	t.check(s.held_towns.wars == 0 and not s.held_towns.has_state(), "and no trace of it")
 	TF._people(t, s, cid, "after a lost rising")
+
+## He went away in the middle of a rising: it stays owed until he fights it.
+func _owed(t, b, cid: int, sid: int) -> void:
+	var r: Dictionary = b.held_towns.rows[sid]
+	var town: String = b.civs.sets[sid].name
+	var said := "The people of %s will rise again in a quarter of a day." % town
+	var old := str(r)
+	TF._steps(b, Held.AGAIN_TICKS + 60)
+	t.check(str(r) == old and TW._news(b, said) == 0, "nothing moves while he is away: %s" % r)
+	b = _same(t, b, "an owed rising")
+	r = b.held_towns.rows[sid]
+	b.players[0].present = true
+	TF._steps(b, 60)
+	var f: Dictionary = b.held_towns.info(b, sid)
+	t.check(TW._news(b, said) == 1 and f.again and f.warn and not f.rise and int(f.left) > 0 and int(f.left) < Held.AGAIN_TICKS, "back: he is told once: %s" % f)
+	# He can not talk it away.
+	_do(b, "back", sid)
+	t.check(b.held_towns.rows.has(sid) and not b.held_towns.can_give(0, cid, sid), "no giving it back before")
+	var c = TF._copy(b)
+	TF._gone(c, _squads(c, 0))
+	TF._steps(c, Held.AGAIN_TICKS)
+	t.check(not c.held_towns.rows.has(sid), "nobody there when they rise: it is theirs")
+	# A calm town and many soldiers change nothing: they rise, 15 of 100 grown-ups again.
+	var days: int = r.days
+	var ad: int = r.ad
+	r.unrest = 500
+	var till: int = b.tick + Held.AGAIN_TICKS
+	while b.tick < till and int(r.rise) == 0:
+		b.step()
+	t.check(int(r.rise) != 0 and b.town_fight.fighting(sid) and int(r.days) == days and TW._news(b, said) == 1, "they rise again, and no day went by: %s" % r)
+	if b.town_fight.rows.has(sid):
+		t.check(int(b.town_fight.rows[sid].men) == ad * Held.RISE_PCT / 100000, "as strong as before: %d of %d" % [b.town_fight.rows[sid].men, ad / 1000])
+		TF._defenders_gone(b, sid)
+		TF._steps(b, 60)
+		t.check(int(r.rise) == 0 and int(r.warn) == 0 and int(r.unrest) == Held.UNREST_WON and b.held_towns.can_give(0, cid, sid), "won: it is over: %s" % r)
+
+static func _squads(s, pid: int) -> Array:
+	var out: Array = []
+	for sq in s.army.squads.n:
+		if s.army.squads.is_live(sq) and s.army.squads.faction[sq] == AD.player_faction(pid):
+			out.append(sq)
+	return out
 
 ## Too few soldiers lose the town, as many as the panel asks for keep it.
 func test_rising_strength(t) -> void:

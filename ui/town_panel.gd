@@ -268,7 +268,7 @@ static func panel_info(s, pid: int, p_sid: int) -> Dictionary:
 	out.mine = int(out.pid) == pid
 	out.civ_name = Contract.civ_title(s, int(s.held_towns.rows[p_sid].civ), MeView.trade(s, pid))
 	out.gain = HT.BACK_GAIN if s.civs.life.alive(int(s.held_towns.rows[p_sid].civ)) else 0
-	out.key = [out.pid, out.people, out.unrest, out.men, out.need, out.tax, out.last, out.due, out.hungry, out.warn, out.rise, out.gain]
+	out.key = [out.pid, out.people, out.unrest, out.men, out.need, out.tax, out.last, out.due, out.hungry, out.warn, out.rise, out.again, out.gain]
 	return out
 
 ## "12 food, 4 cloth" from [resource, n, ...].
@@ -305,6 +305,8 @@ func _build_panel(f: Dictionary) -> void:
 	bar.tooltip_text = "How close the people are to a rising: %d of %d" % [f.unrest, HT.UNREST_MAX]
 	if f.rise:
 		_wrap(body, "TownNews", "The people are fighting you! Win, or the town is lost.", WARN)
+	elif f.again:
+		_wrap(body, "TownNews", "They will rise again in less than a quarter of a day. Send soldiers now.", WARN)
 	elif f.warn:
 		_wrap(body, "TownNews", "They will rise in less than a day.", WARN)
 	elif f.hungry:
@@ -329,8 +331,8 @@ func _build_panel(f: Dictionary) -> void:
 	back.pressed.connect(func():
 		if FireConfirm.press(back, "Sure? Click again"):
 			_send("back"))
-	back.disabled = f.rise
-	back.tooltip_text = "Not while they fight you" if f.rise else ("%s gets the town back and trusts you %d more" % [f.civ_name, f.gain] if f.gain > 0
+	back.disabled = f.rise or f.again
+	back.tooltip_text = "Not while they fight you" if f.rise else "Not before they have fought you" if f.again else ("%s gets the town back and trusts you %d more" % [f.civ_name, f.gain] if f.gain > 0
 		else "%s starts again with this town" % f.civ_name)
 	_button(row, "Close", "TownClose", close)
 
