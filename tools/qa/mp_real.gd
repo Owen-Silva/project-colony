@@ -582,6 +582,8 @@ func _run() -> void:
 
 # --- host --------------------------------------------------------------------------------------------------------
 
+var host_seed := "11"      # the seed typed for the hosted world (mp_townfight.gd picks another)
+
 func _host_start() -> String:
 	var ok := await go_multiplayer()
 	check("title Multiplayer button opens the Multiplayer page", "page multiplayer", title_page(), ok)
@@ -599,13 +601,13 @@ func _host_start() -> String:
 	ok = await until(func(): return title_page() == "create", 5.0)
 	check("+ New world -> create page", "create", title_page(), ok)
 	await fill_node("WorldName", "QA MP Night")
-	await fill_node("Seed", "11")
+	await fill_node("Seed", host_seed)
 	# lane v021-names: one world, one name: Reroll the planet name, so the guests must get it from the host
 	await click_node("Reroll")
 	var pe := (await _create_row("PlanetName")) as LineEdit
 	var planet := pe.text.strip_edges() if pe != null else ""
-	check("host: Reroll gives a planet name that is not the seed's", "not '%s'" % Names.planet_name(11), "'%s'" % planet,
-		planet != "" and planet != Names.planet_name(11))
+	check("host: Reroll gives a planet name that is not the seed's", "not '%s'" % Names.planet_name(int(host_seed)), "'%s'" % planet,
+		planet != "" and planet != Names.planet_name(int(host_seed)))
 	var chill := (await _create_row("Diff_Chill")) as Button
 	if chill != null:
 		await press(chill)
