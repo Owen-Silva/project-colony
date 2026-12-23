@@ -33,6 +33,7 @@ const ICON_R := 4
 
 var main
 var afar := false                     # my hero is not on the planet I look at
+var _bars_off := false                # and his Health and Pack bars were put away for it
 var eye_x := 0.0                      # the camera while afar, world px (x wrapped)
 var eye_y := 0.0
 var button: Button
@@ -106,7 +107,7 @@ func step(delta: float) -> void:
 	_moves = false
 	if at < 0:
 		_aboard = -at
-	if at == 0 and _where == 0 and not afar and not main.uni.has_away() and _called < 0:
+	if at == 0 and _where == 0 and not afar and not _bars_off and not main.uni.has_away() and _called < 0:
 		return                            # one planet, my hero on it
 	_wake(delta)
 	if at != _where:
@@ -125,8 +126,9 @@ func step(delta: float) -> void:
 		_vx = 0.0
 		_vy = 0.0
 		main._hud_timer = 0.0
-		if not away:
-			main.build_mode.sync_hero_bars()
+	if away != _bars_off:                 # not with `afar`: turned() has set that already when the picture changed
+		_bars_off = away
+		main.build_mode.sync_hero_bars()
 	if afar:
 		_pan(delta)
 		MeView.eye = tile()
