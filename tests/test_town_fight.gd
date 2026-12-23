@@ -810,6 +810,51 @@ func test_house_falls(t) -> void:
 			t.check(not s.town_fight.solid.fell(sid, top), "it stands again")
 	t.check(n > 25 and n < 41 and not s.town_fight.solid.dmg.has(sid), "all as new in four days (%d)" % n)
 
+## Soldiers who still carry the goods of another town take nothing here, and the player reads why.
+func test_town_falls_hands_full(t) -> void:
+	var w := _siege(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	_level(s, Defs.Difficulty.HARD)
+	var town: String = s.civs.sets[sid].name
+	var mid := TownFight._plaza_mid(s.civs.layout(sid))
+	_troops(s, 24, mid[0], mid[1])
+	_steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid):
+		t.check(false, "a fight")
+		return
+	_defenders_gone(s, sid)
+	var us: Array = s.town_fight._carriers(s, s.civs.layout(sid), 0)
+	t.check(us.size() == 24, "%d men" % us.size())
+	s.town_fight.bags.append({"pid": 0, "civ": cid, "sid": sid, "us": us, "loot": [int(Defs.Res.LOGS), 10], "got": [], "told": 0})
+	var r: Dictionary = s.town_fight.rows[sid]
+	var n := 0
+	while int(r.hold) < 1700 and int(r.won) == 0 and n < 3000:
+		s.step()
+		n += 1
+	var free = _copy(s)
+	var bare = _copy(s)
+	free.town_fight.bags.clear()
+	bare.town_fight.bags.clear()
+	for o in [s, free, bare]:
+		n = 0
+		while int(o.town_fight.rows[sid].won) == 0 and n < 300:
+			if o == bare:
+				o.civs.life.civ[cid].food = 0
+				o.civs.life.civ[cid].goods = 0
+			o.step()
+			n += 1
+		t.check(int(o.town_fight.rows[sid].won) == 1, "it falls (hold %d)" % o.town_fight.rows[sid].hold)
+	var full := "Your soldiers still carry goods from their last fight, so they take nothing from %s." % town
+	var none := "There was nothing in %s to take." % town
+	t.check(TW._news(s, full) == 1 and TW._news(s, none) == 0, "hands full: told why")
+	t.check(s.town_fight.bags.size() == 1 and TownFight._sum(s.town_fight.bags[0].loot) == 10, "nobody carries twice: %s" % [s.town_fight.bags])
+	t.check(TW._news(free, full) == 0 and TW._news(free, none) == 0 and free.town_fight.bags.size() == 1, "with free hands they take some")
+	t.check(TW._news(bare, full) == 0 and TW._news(bare, none) == 1, "an empty town still says so")
+
 ## A minute on the plaza with nobody to defend it: the town falls, the civ wants peace, and what the soldiers can carry
 ## goes with them. The dead leave theirs behind, those at home hand it over.
 func test_town_falls(t) -> void:

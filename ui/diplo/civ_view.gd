@@ -516,7 +516,8 @@ func live() -> void:
 		c.state.text = String(st[0])
 		_tint(c.state, int(st[1]))
 		if c.has("cost"):
-			c.cost.text = CW.cost_text(sim, d)
+			var part: int = int(_ask[1]) if not _ask.is_empty() and int(_ask[0]) == int(c.id) else -1
+			c.cost.text = CW.cost_text(sim, d, part if part < (d.terms as Array).size() else -1)
 		for e in c.costs:
 			e[1].text = "costs %d" % CW.engine(sim).break_cost(sim, d, int(e[0]))
 		if not c.has("why"):

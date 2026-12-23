@@ -286,9 +286,31 @@ static func left(d: Dictionary, t: int) -> int:
 		return maxi(0, int(d.at) - t)
 	return -1 if int(d.until) >= FAR else maxi(0, int(d.until) - t)
 
+## Breaking term i takes the whole paper with it: it is what you give (or the peace itself), and something you get for it
+## is on the same paper. Nobody drops the price and keeps the prize.
+static func breaks_all(d: Dictionary, i: int) -> bool:
+	var ts: Array = d.terms
+	if i < 0 or ts.size() < 2 or int(ts[i][1]) != 0:
+		return i < 0 or ts.size() < 2
+	var pact := int(ts[i][0]) == PEACE or int(ts[i][0]) == ALLY
+	for j in ts.size():
+		if j != i and not _spent(ts[j]) and (int(ts[j][1]) == 1 or not pact and (int(ts[j][0]) == PEACE or int(ts[j][0]) == ALLY)):
+			return true
+	return false
+
+## Breaking term i (-1 = all) ends the peace this paper holds.
+static func ends_peace(d: Dictionary, i := -1) -> bool:
+	if breaks_all(d, i):
+		return _keeps_peace(d)
+	var rest: Array = (d.terms as Array).duplicate()
+	rest.remove_at(i)
+	return _keeps_peace(d) and not _keeps_peace({"terms": rest})
+
 ## Standing it would cost to break term i of a signed paper now (-1 = all of it).
 func break_cost(sim, d: Dictionary, i := -1) -> int:
 	var sum := 0
+	if breaks_all(d, i):
+		i = -1
 	for j in (d.terms as Array).size():
 		if (i < 0 or i == j) and not _spent(d.terms[j]):
 			sum += int(WEIGHT[int(d.terms[j][0])])
@@ -684,7 +706,8 @@ func _map(sim, d: Dictionary, q: Array, t: int) -> void:
 	ks.sort()
 	sim.player(pid).explore.copy_chunks(sim.world, from, ks, 0, ks.size())
 
-## Break term i (-1 = all). why "unpaid" = tribute that never came.
+## Break term i (-1 = all). why "unpaid" = tribute that never came. A peace that ended a war is over with it: the civ warns
+## you again, and a day later it is war.
 func _break(sim, d: Dictionary, i: int, why: String) -> void:
 	var cid := int(d.civ)
 	var pid := int(d.pid)
@@ -693,8 +716,11 @@ func _break(sim, d: Dictionary, i: int, why: String) -> void:
 	if why == "unpaid":
 		cost /= 2                                                     # not meant badly
 	var ts: Array = d.terms
+	var peace := ends_peace(d, i)
+	if breaks_all(d, i):
+		i = -1
 	var what := terms_text(sim, d) if i < 0 else term_text(sim, ts[i], nm)
-	if i >= 0 and ts.size() > 1:
+	if i >= 0:
 		ts.remove_at(i)
 		var lasting := false
 		for q in ts:
@@ -712,6 +738,10 @@ func _break(sim, d: Dictionary, i: int, why: String) -> void:
 			_add_standing(rows[key], -(cost / 4))
 	_tell(sim, cid, pid, ("You broke your agreement with %s: %s. They will remember it." if why == "" else
 		"You did not pay %s, so that agreement is broken: %s.") % [nm, what])
+	if peace and not at_peace(cid, pid) and truce.erase(cid * 8 + pid) and int(w[WAR]) == 0:
+		w[GRUDGE] = maxi(int(w[GRUDGE]), WAR_AT)
+		w[WARN] = int(sim.tick)
+		_tell(sim, cid, pid, "The peace is over. %s warns you: make it right within a day, or it is war." % nm)
 	_act_on_grudge(sim, cid, pid, w)
 
 ## Duty, embargo, cancelled agreements: what a grudge makes a civ do. News only when something changes.
@@ -858,8 +888,8 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 	if int(w[WAR]) == 1 and sim.civ_war != null:
 		var tired: int = sim.civ_war.war_day(cid, pid)
 		if tired >= WEARY_ASKS and t - int(w[IDEA]) >= PEACE_AGAIN_DAYS * DAY and open_paper(cid, pid).is_empty():
-			var h: Dictionary = sim.civ_war.host_info(cid)
-			_ask_peace(sim, cid, pid, w, t, int(h.out) > 0 and int(h.lost) * 2 >= int(h.out))
+			var toll: Array = sim.civ_war.toll(cid, pid)
+			_ask_peace(sim, cid, pid, w, t, int(toll[1]) > 0 and int(toll[2]) * 2 >= int(toll[1]))
 	if t - int(w[IDEA]) >= IDEA_DAYS * DAY and int(w[WAR]) == 0 and int(w[WARN]) == 0 and open_paper(cid, pid).is_empty() \
 			and not decl.has(cid * 8 + pid):
 		var idea := _idea(sim, cid, pid, w)
@@ -891,8 +921,8 @@ func _pay(sim, d: Dictionary, q: Array, w: Array) -> void:
 		w[MISS] = 0
 		_break(sim, d, (d.terms as Array).find(q), "unpaid")
 	else:
-		_tell(sim, int(d.civ), pid, "You could not pay %s today's %d %s. Miss it again and the agreement is broken." % [
-			Trade.civ_name(sim, cid), n, Defs.RES_NAMES[r]])
+		_tell(sim, int(d.civ), pid, "You could not pay %s today's %d %s. Miss it again and the agreement is broken%s." % [
+			Trade.civ_name(sim, cid), n, Defs.RES_NAMES[r], ", and the peace with it" if ends_peace(d, (d.terms as Array).find(q)) else ""])
 
 # --- How a civ decides -------------------------------------------------------------------------
 
@@ -1008,6 +1038,9 @@ func war_need(sim, cid: int, pid: int, w: Array, later := false) -> int:
 		need -= int(h.weary) / WEARY_PER
 		if not (later and sim.civ_war.may_arm(cid, then)):                 # (a new host starts with nobody lost)
 			need -= int(h.lost) * LOST_ASK / maxi(1, int(h.out))
+	elif not h.is_empty():                                                # its row names another player now: this war's own count
+		var toll: Array = sim.civ_war.toll(cid, pid)
+		need -= int(toll[0]) / WEARY_PER + int(toll[2]) * LOST_ASK / maxi(1, int(toll[1]))
 	return clampi(need, 0, WAR_ASK_MAX)
 
 ## Giving up: peace and the smallest tribute this civ still takes when it answers, in the goods you can pay the longest.

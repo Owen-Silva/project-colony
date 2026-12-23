@@ -13,6 +13,7 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const TW = preload("res://tests/test_civ_war.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const TF = preload("res://tests/test_town_fight.gd")
+const TS = preload("res://tests/test_civ_siege.gd")
 const DAY := Defs.DAY_TICKS
 const St = CivWar.St
 const Ph = Landing.Ph
@@ -227,6 +228,76 @@ func test_sea_whole_trip(t) -> void:
 	t.check(c.away == 0 and absi(c.ad - ad - n * 1000) < 1000, "%d back to work (adults %d, then %d)" % [n, ad, c.ad])
 	t.check(_q(s, cid).is_empty(), "trip forgotten: %s" % _q(s, cid))
 
+## A host by sea comes for goods only, also where one on foot would come for the outpost or to break walls (war-l5).
+func test_sea_no_siege(t) -> void:
+	for how in ["outpost", "siege"]:
+		var w := _island(t)
+		var s = w[0]
+		if s == null:
+			return
+		var cid: int = w[1]
+		TS._hard(s)
+		if how == "outpost":
+			var b = null
+			for off in [40, 30, 50, 60]:
+				if b == null:
+					b = TS._post(s, cid, off)
+			t.check(b != null, "an outpost by the civ's town")
+			if b == null:
+				return
+		TW._anger(s, cid)
+		if how == "siege":   # (once the quarrel is on: before that nothing is remembered)
+			t.check(TW._go(t, s, s.tick + 4 * DAY, cid, St.WAIT), "the quarrel is on")
+			s.civ_war.siege.failed[cid * 8] = 1
+		if not TW._go(t, s, s.tick + 16 * DAY, cid, St.MUSTER):
+			t.check(false, "%s: never arms" % how)
+			return
+		var r: Dictionary = s.civ_war.rows[cid]
+		var foot := r.duplicate(true)
+		s.civ_war.siege.choose(s, s.civ_war, foot)
+		t.check(int(foot.aim) == (CivWar.Aim.OUTPOST if how == "outpost" else CivWar.Aim.SIEGE), "%s: on foot they would (aim %d)" % [how, foot.aim])
+		t.check(s.civ_war.sea.has(cid) and int(r.aim) == CivWar.Aim.DEMAND and Vector2i(int(r.tx), int(r.ty)) == s.colony.home, "%s: by sea for goods (aim %d)" % [how, r.aim])
+		t.check(TW._news(s, "They come by sea") == 1 and TW._news(s, "They come to") == 0, "%s: the warning says so" % how)
+		t.check(TW._go(t, s, s.tick + 3 * DAY, cid, St.MARCH), "%s: sails" % how)
+		t.check(int(r.aim) == CivWar.Aim.RAID and Vector2i(int(r.tx), int(r.ty)) == s.colony.home, "%s: still for goods (aim %d)" % [how, r.aim])
+
+## The two halves save side by side; goods no store has room for lie on the beach, not in the water; a new start clears both.
+func test_sea_and_siege_save(t) -> void:
+	var w := _angry(t, St.MARCH)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var war = s.civ_war
+	war.siege.failed[cid * 8] = 1
+	war.tolls[cid * 8 + 1] = [1, 2, 3]
+	var d: Dictionary = war.to_dict()
+	t.check(d.has("sea") and d.has("siege") and d.has("tolls"), "all three are saved: %s" % [d.keys()])
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "" and q.state_hash() == s.state_hash() \
+		and q.civ_war.to_dict().hash() == d.hash(), "the same after a load")
+	var r: Dictionary = war.rows[cid]
+	var row: Dictionary = war.sea.rows[cid]
+	var beach := Vector2i(int(row.bx), int(row.by))
+	s.colony.deposit_goods(int(Defs.Res.LOGS), 1 << 20)
+	var ground: int = s.colony.ground.units
+	r.loot = [int(Defs.Res.LOGS), 25]
+	row.ph = Ph.OUT
+	t.check(war.sea.dry_spot(cid, Vector2i(int(row.sx), int(row.sy))) == beach, "the beach")
+	war._drop_loot(s, r, 0, Vector2i(int(row.sx), int(row.sy)))
+	var near := 0
+	for ck in s.colony.ground.chunks:
+		for k in s.colony.ground.chunks[ck]:
+			var x: int = int(k) % Defs.WORLD_W
+			var y: int = int(k) / Defs.WORLD_W
+			if CivWar._dist(x, y, beach.x, beach.y) <= 8:
+				near += 1
+	t.check(r.loot == [] and s.colony.ground.units == ground + 25 and near > 0, "25 logs on the beach: %s, %d more, %d piles there" % [r.loot, s.colony.ground.units - ground, near])
+	r.state = St.REST
+	r.loot = [int(Defs.Res.FOOD), 5]
+	war.on_restart(s, 0)
+	t.check(r.loot == [] and not war.sea.has(cid), "a new start: %s" % [r.loot])
+
 ## The garrison of the civ's town wears the same faction as its host: it never boards, and nobody gives it up either.
 func test_sea_leaves_the_garrison(t) -> void:
 	var w := _angry(t, St.MARCH)
@@ -412,7 +483,7 @@ func test_sea_no_way_in(t) -> void:
 	var cid: int = w[1]
 	var c = s.civs.life.civ[cid]
 	var land = s.civ_war.sea
-	var r := {"cid": cid, "pid": 0}
+	var r := {"cid": cid, "pid": 0, "aim": CivWar.Aim.DEMAND}
 	var dry := Vector2i(-1, -1)       # a town far from any sea
 	for j in range(8, Defs.WORLD_H / 64 - 8):
 		for i in Defs.WORLD_W / 64:

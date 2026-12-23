@@ -1530,15 +1530,16 @@ func show_building(sim, id: int) -> void:
 		auto.out_name.visible = not _info.text.to_lower().contains(auto.out_name.text.to_lower())
 	var cap := int(d.cap)
 	var cit_on := UiApi.on(sim)          # lane bldg-crew: citizens on = who works here, Add crew and Move instead
+	var held: bool = b.has("held")       # war-l5: civ soldiers have it: no workers, no removing
 	# lane owner-panel: the sim refuses every staffing order for an economy building, so no staffing controls there
-	var staffed: bool = b.done and cap > 0 and not arms_shop and not OwnView.is_econ(OwnView.owner_kind(b))
+	var staffed: bool = b.done and cap > 0 and not arms_shop and not held and not OwnView.is_econ(OwnView.owner_kind(b))
 	_workers_row.visible = staffed and not cit_on
 	_workers_label.text = " %d / %d " % [b.workers, cap]
 	_show_crew(sim, b, staffed and cit_on)
 	var kept := keeps_toast(sim, b) != ""   # lane v021-uipolish: a family's own building can't be removed (jobs on), nor a company's
 	_cancel.visible = not b.done and not kept
 	_hint.visible = (bool(d.get("buildable", true)) or Defs.is_bridge(String(b.kind))) and not kept \
-		and not charter.busy() and _hand == ""   # lane ui-words: not under "Sign it"; with a building in hand a click places
+		and not charter.busy() and _hand == "" and not held   # lane ui-words: not under "Sign it"; with a building in hand a click places
 	_upgrade_sim = sim
 	_show_upgrade(c, b)
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
@@ -1816,6 +1817,15 @@ static func outpost_lines(c, b: Dictionary) -> Array:
 	lines.append("Porters: %d / %d carry it home" % [int(b.get("workers", 0)), int(Defs.bdef(String(b.kind)).get("cap", 0))])
 	return lines
 
+## war-l5: an outpost civ soldiers took: whose it is and how to get it back.
+static func held_lines(sim, c, b: Dictionary) -> Array:
+	var lines: Array = ["Held by %s. Its store is lost." % sim.civs.civ_name(int(b.held) - 1),
+		"Keep your soldiers here for 60 seconds to win it back."]
+	var s: int = sim.civ_war.siege.back_seconds(int(c.pid), int(b.id))
+	if s > 0:
+		lines.append("Winning it back: %d of 60 seconds" % s)
+	return lines
+
 ## words-1222: a family's own site waits because the family has none of a good it still needs (families do not get
 ## goods out of the town's store): "This family is saving up for planks (0 of 30)." "" = that is not why.
 static func family_saving_line(sim, b: Dictionary) -> String:
@@ -1850,7 +1860,7 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			lines.append(cs0)
 		return lines
 	if String(b.kind) == Outposts.KIND:   # v0.2.3 outposts: what waits here for the porters / ports to carry home
-		lines.append_array(outpost_lines(c, b))
+		lines.append_array(held_lines(sim, c, b) if b.has("held") else outpost_lines(c, b))
 	var cs := crew_sail_line(c, b)        # v0.2.3 crew boats: an island claim's workers / porters sail
 	if cs != "":
 		lines.append(cs)

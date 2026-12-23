@@ -23,6 +23,7 @@ const Raids = preload("res://sim/army/raids.gd")
 const Trade = preload("res://sim/trade.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const Hauling = preload("res://sim/hauling.gd")
+const CivSiege = preload("res://sim/civs/civ_siege.gd")   # war-l5: outposts taken, buildings broken
 const Landing = preload("res://sim/civs/civ_landing.gd")
 
 const DAY := Defs.DAY_TICKS
@@ -31,7 +32,7 @@ const SCAN_TICKS := 300         # new quarrels are looked for this often
 
 ## WAIT = at war, at home (busy player, shield, too weak); REST = back home, not again for REST_DAYS.
 enum St { WAIT, MUSTER, MARCH, HERE, LEAVE, HOME, REST }
-enum Aim { DEMAND, RAID }
+enum Aim { DEMAND, RAID, OUTPOST, SIEGE }
 
 const SHARE_BP := [600, 800, 1000, 1200, 1500]   # of the adults, by tech 0..4 (at full stability; 0 stability = half)
 const MARCH_NUM := 2            # two thirds may march, one third always guards home
@@ -59,6 +60,9 @@ const K_INT := ["cid", "pid", "state", "since", "muster_tick", "launch_tick", "a
 const K_ARR := ["kinds", "loot", "squads"]
 
 var rows := {}              # civ id -> row (Dictionary of K_INT and K_ARR)
+var tolls := {}             # civ id * 8 + pid -> [weary, out, lost] of its war with a player the row does not name now
+							#   (saved and hashed only when there is one; never without a row of that civ)
+var siege := CivSiege.new()   # what hosts do besides robbing, and the outposts civs hold (war-l5)
 var civs = null             # sim.civs, bound with every new world and load (never saved)
 var difficulty := 1         # the world's, refreshed every pass (never saved)
 var sea := Landing.new()    # war-l7: hosts that come by sea (saved as "sea", only while it has rows)
@@ -139,10 +143,45 @@ func demand_of(sim, cid: int, pid: int) -> Dictionary:
 
 ## One more day at war with this player (diplo.gd, once a civ day): it tires them. Returns how tired they are now.
 func war_day(cid: int, pid: int) -> int:
-	if not rows.has(cid) or int(rows[cid].pid) != pid:
+	if not rows.has(cid):
 		return 0
-	rows[cid].weary = int(rows[cid].weary) + WEARY_DAY
-	return int(rows[cid].weary)
+	if int(rows[cid].pid) == pid:
+		rows[cid].weary = int(rows[cid].weary) + WEARY_DAY
+	else:
+		var key := cid * 8 + pid
+		if not tolls.has(key):
+			tolls[key] = [0, 0, 0]
+		tolls[key][0] = int(tolls[key][0]) + WEARY_DAY
+	return int(toll(cid, pid)[0])
+
+## What its war with this one player has cost the civ: [how tired it is, soldiers of the last host, how many of them fell].
+func toll(cid: int, pid: int) -> Array:
+	if rows.has(cid) and int(rows[cid].pid) == pid:
+		return [int(rows[cid].weary), int(rows[cid].out), int(rows[cid].lost)]
+	return (tolls.get(cid * 8 + pid, [0, 0, 0]) as Array).duplicate()
+
+## The row turns to another player: each war keeps its own count.
+func _turn_to(sim, r: Dictionary, pid: int) -> void:
+	var cid := int(r.cid)
+	var was := int(r.pid)
+	if was == pid:
+		return
+	var old := toll(cid, was)
+	var new := toll(cid, pid)
+	tolls.erase(cid * 8 + pid)
+	if _anger(sim, cid, was) > 0 and old != [0, 0, 0]:
+		tolls[cid * 8 + was] = old
+	r.pid = pid
+	r.weary = new[0]
+	r.out = new[1]
+	r.lost = new[2]
+
+## Quarrels that are over leave nothing behind (all: the civ has no row any more).
+func _clear_tolls(sim, cid: int, all: bool) -> void:
+	for pid in 8:
+		if all or _anger(sim, cid, pid) == 0:
+			tolls.erase(cid * 8 + pid)
+			siege.forgive(cid, pid)
 
 func on_peace(cid: int, pid: int) -> void:
 	if rows.has(cid) and int(rows[cid].pid) == pid:
@@ -151,7 +190,7 @@ func on_peace(cid: int, pid: int) -> void:
 # --- Small helpers -----------------------------------------------------------------------------
 
 func has_state() -> bool:
-	return not rows.is_empty()
+	return not rows.is_empty() or siege.has_state()
 
 func _cids() -> Array:
 	var ks: Array = rows.keys()
@@ -248,8 +287,10 @@ func _host_size(sim, cid: int, pid: int) -> int:
 
 ## Where the host steps onto the map: APPROACH_TILES out on its side of the town, nearer if that is water or other land.
 func _edge(sim, cid: int, pid: int) -> Vector2i:
+	return _edge_to(sim, cid, _colony(sim, pid).home)
+
+func _edge_to(sim, cid: int, h: Vector2i) -> Vector2i:
 	var c = _cs(cid)
-	var h: Vector2i = _colony(sim, pid).home
 	var d := maxi(1, _dist(c.x, c.y, h.x, h.y))
 	var g = sim.world.gen
 	var r: int = mini(Raids.APPROACH_TILES, d)
@@ -261,7 +302,7 @@ func _edge(sim, cid: int, pid: int) -> Vector2i:
 	return Vector2i(-1, -1)
 
 func _tell(sim, r: Dictionary, text: String) -> void:
-	sim.diplo._tell(sim, int(r.cid), int(r.pid), text)   # (only to a player who has met them)
+	sim.diplo._tell(sim, int(r.cid), int(r.pid), CivSiege.words(r, text))   # (only to a player who has met them)
 
 func _name(sim, r: Dictionary) -> String:
 	return Trade.civ_name(sim, int(r.cid))
@@ -269,12 +310,14 @@ func _name(sim, r: Dictionary) -> String:
 # --- Time --------------------------------------------------------------------------------------
 
 func due(sim) -> bool:
-	return sim.tick % PASS_TICKS == 0 and (not rows.is_empty() or (sim.diplo != null and sim.tick % SCAN_TICKS == 0))
+	return sim.tick % PASS_TICKS == 0 and (has_state() or (sim.diplo != null and sim.tick % SCAN_TICKS == 0))
 
 func step(sim) -> void:
 	difficulty = sim.difficulty
 	for cid in _cids():
 		_row_step(sim, rows[cid], sim.tick)
+	if siege.has_state():
+		siege.step(sim, self)
 	if sim.tick % SCAN_TICKS == 0 and sim.diplo != null:
 		_scan(sim, sim.tick)
 
@@ -303,6 +346,7 @@ func _scan(sim, t: int) -> void:
 					n = _host_size(sim, cid, pid)
 					if n > 0:
 						go = pid
+		_clear_tolls(sim, cid, foe < 0)
 		if foe < 0:
 			rows.erase(cid)
 			sea.rows.erase(cid)
@@ -314,11 +358,12 @@ func _scan(sim, t: int) -> void:
 			for k in K_ARR:
 				r[k] = []
 			r.cid = cid
+			r.pid = foe
 			r.since = t
 			rows[cid] = r
-		r.pid = foe
+		_turn_to(sim, r, foe)
 		if go >= 0:
-			r.pid = go
+			_turn_to(sim, r, go)
 			if Landing.sails(sim, _cs(cid), _colony(sim, go).home):
 				sail.append(cid)
 			else:
@@ -363,7 +408,9 @@ func _muster(sim, r: Dictionary, n: int, t: int) -> void:
 		_tell(sim, r, "%s is arming %d soldiers. They come by sea and leave in one game day unless you make it right. They mean to land %s." % [
 			_name(sim, r), n, sea.where(cid, h)])
 	else:
+		siege.choose(sim, self, r)   # (never asked for a host by sea)
 		_tell(sim, r, "%s is arming %d soldiers. They march in one game day unless you make it right." % [_name(sim, r), n])
+		siege.warn(sim, r)
 	_demand(sim, r, t)
 
 static func _walk(c, h: Vector2i) -> int:
@@ -409,15 +456,21 @@ func _row_step(sim, r: Dictionary, t: int) -> void:
 		_remove(sim, r)
 		if st == St.HERE or st == St.LEAVE:
 			_leave_loot(sim, r, at)
+		elif st == St.REST and not r.loot.is_empty() and int(r.lost) >= int(r.out):
+			_lying_loot(sim, r, true)
 		if st >= St.MUSTER and st <= St.HOME and sim.diplo != null:
 			_tell(sim, r, "%s has fallen. Its soldiers have no home to go back to and scattered." % _name(sim, r))
+		_clear_tolls(sim, cid, true)
 		rows.erase(cid)
 		sea.rows.erase(cid)
 		return
 	if st == St.WAIT:
 		return
 	if st == St.REST:
-		if t >= int(r.since) + REST_DAYS * DAY:
+		var rested: bool = t >= int(r.since) + REST_DAYS * DAY
+		if not r.loot.is_empty() and int(r.lost) >= int(r.out):
+			_lying_loot(sim, r, rested)
+		if rested:
 			r.state = St.WAIT
 			r.since = t
 		return
@@ -439,6 +492,8 @@ func _step_muster(sim, r: Dictionary, c, over: bool, t: int) -> void:
 		return
 	if _raided(sim, pid):
 		_put_off(sim, r, sim.raids.colony_field(pid, Raids.K_LAST_RAID) + DAY, t)
+	if int(r.paper) == 0 and t < int(r.launch_tick):   # another paper lay on the desk: ask as soon as it is off it
+		_demand(sim, r, t)
 	if t < int(r.launch_tick) or _anger(sim, int(r.cid), pid) < 2:
 		return
 	if _hungry(c) or not _open(sim, pid):
@@ -446,9 +501,8 @@ func _step_muster(sim, r: Dictionary, c, over: bool, t: int) -> void:
 		if _hungry(c):
 			_tell(sim, r, "%s is too short of food to march. Its soldiers went back to work." % _name(sim, r))
 		return
-	var h: Vector2i = _colony(sim, pid).home
+	var h := siege.launch(sim, self, r)   # his home, or the outpost they come for (sets the aim)
 	r.state = St.MARCH
-	r.aim = Aim.RAID
 	r.since = t
 	r.launch_tick = t
 	r.arrive_tick = t + _way(int(r.cid), c, h)
@@ -626,9 +680,11 @@ func _step_here(sim, r: Dictionary, c, over: bool, t: int) -> void:
 	_settle(r, by, alive)
 	sea.wrecks(sim, r)
 	if standing == 0:
+		var fell := _fell_at(sim, r)
 		_settle(r, {}, 0)
 		_remove(sim, r)
-		_drop_loot(sim, r, 0)
+		_drop_loot(sim, r, 0, fell)
+		siege.leave(sim, r, 0, false)
 		_tell(sim, r, "None of the %d soldiers of %s will go home." % [int(r.out), _name(sim, r)])
 		_rest(r, t)
 		return
@@ -638,12 +694,15 @@ func _step_here(sim, r: Dictionary, c, over: bool, t: int) -> void:
 	var ly: int = army.y[lead] / AD.SUB
 	if int(r.state) == St.HERE:
 		var shut: bool = _colony(sim, pid) == null or sim.raids.colony_shielded(pid, t)
-		var near := _dist(lx, ly, int(r.tx), int(r.ty)) <= Raids.LOOT_REACH_TILES
-		if not (over or shut or near or c.short > 0 or standing * 2 <= int(r.out) or t >= int(r.since) + Raids.STAY_TICKS):
+		var work := int(r.aim) > Aim.RAID
+		var near := not work and _dist(lx, ly, int(r.tx), int(r.ty)) <= Raids.LOOT_REACH_TILES
+		var ready: bool = work and not over and not shut and siege.here(sim, self, r, Vector2i(lx, ly), standing)
+		if not (over or shut or near or ready or c.short > 0 or standing * 2 <= int(r.out) or t >= int(r.since) + Raids.STAY_TICKS):
 			return
 		var got := 0
 		if near and not over and not shut:
 			got = _rob(sim, r, standing * Raids.CARRY_PER_UNIT)
+		var did: int = siege.leave(sim, r, got, over or not _open(sim, pid) or c.short > 0)
 		r.state = St.LEAVE
 		r.since = t
 		_orders(sim, r, AD.Op.RETREAT, int(r.ex), int(r.ey))
@@ -651,10 +710,12 @@ func _step_here(sim, r: Dictionary, c, over: bool, t: int) -> void:
 			_tell(sim, r, "The soldiers of %s are going home: the quarrel is over." % _name(sim, r))
 		elif got > 0:
 			_tell(sim, r, "Soldiers of %s took %d goods and are leaving." % [_name(sim, r), got])
+		elif did > 0:
+			_tell(sim, r, "The soldiers of %s have done what they came for and are leaving." % _name(sim, r))
 		else:
 			_tell(sim, r, "The soldiers of %s are leaving with nothing." % _name(sim, r))
 		return
-	_drop_loot(sim, r, standing * Raids.CARRY_PER_UNIT)
+	_drop_loot(sim, r, standing * Raids.CARRY_PER_UNIT, Vector2i(lx, ly))
 	if _dist(lx, ly, int(r.ex), int(r.ey)) <= 2 or t >= int(r.since) + Raids.LEAVE_TICKS:
 		_settle(r, up, standing)   # the wounded left on the field do not come home
 		_remove(sim, r)
@@ -679,32 +740,67 @@ func _rob(sim, r: Dictionary, carry: int) -> int:
 		r.loot.append_array([k, int(bag.got[k])])
 	return n
 
-## Fewer hands carry less: what they can no longer hold is the colony's again.
-func _drop_loot(sim, r: Dictionary, hold: int) -> void:
+## Where the last of them lies (the middle of the town when nothing is left of them).
+func _fell_at(sim, r: Dictionary) -> Vector2i:
+	for u in _units(sim, r):
+		return Vector2i(sim.army.x[u] / AD.SUB, sim.army.y[u] / AD.SUB)
+	return Vector2i(int(r.tx), int(r.ty))
+
+## Fewer hands carry less: what they can no longer hold is the colony's again. With full stores logs, stone and ore lie
+## where they stand, and the rest stays in the bags: the next pass tries again.
+func _drop_loot(sim, r: Dictionary, hold: int, at: Vector2i) -> void:
 	var sum := 0
 	for i in range(0, r.loot.size(), 2):
 		sum += int(r.loot[i + 1])
 	var left := sum - hold
 	if left <= 0:
 		return
-	var back := left
 	var col = _colony(sim, int(r.pid))
+	if col == null:
+		return
+	at = sea.dry_spot(int(r.cid), at)
+	var back := 0
+	var lie := 0
 	var keep: Array = []
 	for i in range(0, r.loot.size(), 2):
+		var res := int(r.loot[i])
 		var k := mini(left, int(r.loot[i + 1]))
-		left -= k
-		if k > 0 and col != null:
-			col.deposit_goods(int(r.loot[i]), k)
-		if int(r.loot[i + 1]) > k:
-			keep.append_array([int(r.loot[i]), int(r.loot[i + 1]) - k])
+		var got: int = col.deposit_goods(res, k) if k > 0 else 0
+		back += got
+		if got < k and Hauling.GROUND_RES.has(res):
+			col.ground.drop(col, res, k - got, at)
+			lie += k - got
+			got = k
+		left -= got
+		if int(r.loot[i + 1]) > got:
+			keep.append_array([res, int(r.loot[i + 1]) - got])
 	r.loot = keep
-	_tell(sim, r, "Your people got %d stolen goods back." % back)
+	if back > 0:
+		_tell(sim, r, "Your people got %d stolen goods back." % back)
+	if lie > 0:
+		_tell(sim, r, "Your stores are full. %d stolen goods lie on the ground where the soldiers dropped them." % lie)
+	if hold == 0 and not keep.is_empty() and int(r.state) != St.REST:
+		_tell(sim, r, "Your stores are full. %d stolen goods wait in the bags of the fallen. Make room within %d days." % [_sum(keep), REST_DAYS])
+
+static func _sum(goods: Array) -> int:
+	var n := 0
+	for i in range(0, goods.size(), 2):
+		n += int(goods[i + 1])
+	return n
+
+## Nobody of the host lives and the stores were full: what lies in the bags comes in as there is room, for REST_DAYS.
+func _lying_loot(sim, r: Dictionary, last: bool) -> void:
+	_drop_loot(sim, r, 0, Vector2i(int(r.tx), int(r.ty)))
+	if last and not r.loot.is_empty():
+		_tell(sim, r, "%d stolen goods spoiled in the bags of the fallen. Your stores had no room for them." % _sum(r.loot))
+		r.loot = []
 
 ## A fallen civ's soldiers let go of all they took: logs, stone and ore lie where they stood, the rest (nothing else can
 ## lie on the ground) goes back to the stores.
 func _leave_loot(sim, r: Dictionary, at: Vector2i) -> void:
 	var col = _colony(sim, int(r.pid))
 	var n := 0
+	var all := _sum(r.loot)
 	if col != null:
 		for i in range(0, r.loot.size(), 2):
 			var res := int(r.loot[i])
@@ -719,6 +815,8 @@ func _leave_loot(sim, r: Dictionary, at: Vector2i) -> void:
 	r.loot = []
 	if n > 0:
 		_tell(sim, r, "The soldiers of %s left %d stolen goods behind." % [_name(sim, r), n])
+	if all > n and col != null:
+		_tell(sim, r, "Your stores are full, so the soldiers of %s kept %d stolen goods." % [_name(sim, r), all - n])
 
 func _home(sim, r: Dictionary, t: int) -> void:
 	var cid := int(r.cid)
@@ -740,13 +838,16 @@ func _rest(r: Dictionary, t: int) -> void:
 
 ## The player starts over (sim.gd _rel_restart): the host leaves the old town at once.
 func on_restart(sim, pid: int) -> void:
+	siege.on_restart(pid)
 	for cid in _cids():
+		tolls.erase(cid * 8 + pid)
 		var r: Dictionary = rows[cid]
 		if int(r.pid) != pid:
 			continue
 		match int(r.state):
 			St.WAIT, St.REST:
 				sea.rows.erase(cid)      # (what it knew of the old town's beaches)
+				r.loot = []
 			St.MUSTER:
 				_stand_down(r, sim.tick)
 			St.MARCH:
@@ -757,6 +858,8 @@ func on_restart(sim, pid: int) -> void:
 					civs.life.soldiers_dead(cid, int(r.soldiers) - left)
 					r.lost = int(r.lost) + int(r.soldiers) - left
 					r.soldiers = left
+				if left == 0:
+					r.loot = []
 				_remove(sim, r)
 				_go_home(r, sim.tick, _way(cid, _cs(cid), Vector2i(int(r.tx), int(r.ty))))
 
@@ -770,20 +873,35 @@ func canonical() -> Array:
 		for k in K_ARR:
 			a.append((rows[cid][k] as Array).size())
 			a.append_array(rows[cid][k])
+	a.append_array(siege.canonical())
+	for key in _toll_keys():
+		a.append("toll")
+		a.append(key)
+		a.append_array(tolls[key])
 	if not sea.rows.is_empty():
 		a.append_array(sea.canonical())
 	return a
+
+func _toll_keys() -> Array:
+	var ks: Array = tolls.keys()
+	ks.sort()
+	return ks
 
 func to_dict() -> Dictionary:
 	var out: Array = []
 	for cid in _cids():
 		out.append(rows[cid].duplicate(true))
 	var d := {"rows": out}
+	if siege.has_state():
+		d["siege"] = siege.to_dict()
+	if not tolls.is_empty():
+		d["tolls"] = _toll_keys().map(func(key): return [key] + tolls[key])
 	if not sea.rows.is_empty():
 		d["sea"] = sea.to_dict()
 	return d
 
 func from_dict(d: Dictionary) -> void:
+	siege.from_dict(d.get("siege", {}))
 	rows = {}
 	for o in d.get("rows", []):
 		if typeof(o) != TYPE_DICTIONARY:
@@ -798,4 +916,8 @@ func from_dict(d: Dictionary) -> void:
 			r[k] = a
 		if _cs(int(r.cid)) != null:
 			rows[int(r.cid)] = r
+	tolls = {}
+	for o in d.get("tolls", []):
+		if typeof(o) == TYPE_ARRAY and o.size() == 4 and rows.has(int(o[0]) / 8):
+			tolls[int(o[0])] = [int(o[1]), int(o[2]), int(o[3])]
 	sea.from_dict(d.get("sea", []), rows)
