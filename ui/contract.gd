@@ -15,6 +15,7 @@ const CHEATS := ["time_set", "weather", "give", "tp", "spawn", "difficulty", "sp
 
 const Player = preload("res://sim/player.gd")
 const Session = preload("res://net/session.gd")
+const MeView = preload("res://game/me_view.gd")
 
 static var _net: WeakRef = null   # the live session (net/session.gd), bound by the title once main creates it
 static var me_override := -1      # tests and shot tools only: force MY pid without a session (-1 = off)
@@ -166,6 +167,8 @@ static func hero_down(sim) -> int:
 	return int(hero_val(sim, "hero_down", "down"))
 
 static func hero_tile(sim) -> Vector2i:
+	if MeView.eye.x >= 0:
+		return MeView.eye   # SPACE: my hero is on another planet: here is where I look
 	return sim.hero_tile() if me(sim) == 0 else sim.hero_tile_for(me(sim))
 
 ## Event i is mine to toast: its recipient is everyone (-1) or me (contract section 2 "Events").

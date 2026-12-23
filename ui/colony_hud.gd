@@ -1297,6 +1297,8 @@ func _wrap(l: Label, w: int = PANEL_WRAP) -> void:
 
 ## Right edge, top-aligned under the resource bar / minimap where it would overlap them, kept above the
 ## bottom cluster (hotbar, pack box, health bar) where it would overlap that. Acts on change only.
+var planet_end := -1.0   # SPACE: bottom of the planet button under the minimap (screen px, main sets it), -1 = none
+
 func _place_panel() -> void:
 	if panel == null or not panel.visible:
 		return
@@ -1395,7 +1397,7 @@ func status_spot() -> Vector2:
 ## Top of the badge's line as main passes it to hud.set_status_below (the label sits 2 art px lower).
 func _badge_y() -> float:
 	if _extra != null and _extra.is_visible_in_tree():
-		return _extra.get_global_rect().end.y
+		return maxf(_extra.get_global_rect().end.y, planet_end)
 	return _view_k()
 
 ## The badge's line in the right column (screen px; wide enough for "PAUSED   Zoom 0.25x"). Sized with the scale

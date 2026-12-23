@@ -13,6 +13,14 @@ extends RefCounted
 
 const Player = preload("res://sim/player.gd")
 
+## SPACE: the tile my camera looks at while my hero is not on the planet I see (game/planet_view.gd sets it); x < 0 =
+## he is there. For "here" things that show me something: the clock, the weather, distances, the minimap's middle.
+static var eye := Vector2i(-1, -1)
+
+## My hero is not on the planet I see.
+static func away() -> bool:
+	return eye.x >= 0
+
 static func is_mp(sim) -> bool:
 	return sim.players.size() > 1
 
@@ -35,7 +43,7 @@ static func families(sim, pid: int):
 	return player(sim, pid).families
 
 static func present(sim, pid: int) -> bool:
-	return pid == 0 or bool(player(sim, pid).present)
+	return not sim.afar.has(0) if pid == 0 else bool(player(sim, pid).present)
 
 static func color(sim, pid: int) -> Color:
 	return Player.COLORS[posmod(int(player(sim, pid).color), Player.COLORS.size())]

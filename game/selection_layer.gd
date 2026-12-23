@@ -446,7 +446,7 @@ func _left_press(sp: Vector2, shift: bool) -> bool:
 	var under: Array = main.building_under(sp)
 	var bid: int = int(under[0])
 	var bt: Vector2i = under[1]
-	var in_reach: bool = main._dist(t) <= main.break_reach()
+	var in_reach: bool = main._dist(t) <= main.break_reach() and not MeView.away()   # (no gathering from afar)
 	var gather_here: bool = Defs.GATHER.has(sim.world.tile(t.x, t.y)) and in_reach
 	var hold_acts := gather_here
 	if bid != 0:

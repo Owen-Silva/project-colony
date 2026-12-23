@@ -926,6 +926,9 @@ func _update_wp_list() -> void:
 	var mp := is_mp(sim)
 	var hx := floorf((MeView.hero_x(sim, me) if mp else sim.hero_x) / float(Defs.SUB)) + 0.5
 	var hy := floorf((MeView.hero_y(sim, me) if mp else sim.hero_y) / float(Defs.SUB)) + 0.5
+	if MeView.eye.x >= 0:   # SPACE: my hero is on another planet: from where I look
+		hx = MeView.eye.x + 0.5
+		hy = MeView.eye.y + 0.5
 	var wps: Array = ex.waypoints
 	for i in _row_ids.size():
 		var d := roundi(Explore.wp_offset(hx, hy, wps[i]).length())
@@ -1081,6 +1084,9 @@ func _on_wp_new() -> void:
 		var mp := is_mp(sim)
 		var hx: int = MeView.hero_x(sim, me) if mp else sim.hero_x
 		var hy: int = MeView.hero_y(sim, me) if mp else sim.hero_y
+		if MeView.eye.x >= 0:
+			hx = MeView.eye.x * Defs.SUB
+			hy = MeView.eye.y * Defs.SUB
 		wp_dialog.open_new(sim, posmod(floori(hx / float(Defs.SUB)), Defs.WORLD_W), floori(hy / float(Defs.SUB)))
 
 func _on_wp_row(id: int) -> void:
@@ -2099,6 +2105,8 @@ static func draw_hero(o, v, sim) -> void:
 	if is_mp(sim):
 		_draw_heroes_mp(o, v, sim, hs, hh)
 		return
+	if not MeView.present(sim, 0):
+		return   # SPACE: my hero is on another planet
 	var hp: Vector2 = v.tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	o.draw_set_transform(hp, 0.0, Vector2(hh, hh))
 	o.draw_colored_polygon(_hero_poly, Color(1.0, 0.96, 0.85))   # light halo: reads on dark forest and on water

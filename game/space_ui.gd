@@ -15,12 +15,14 @@ const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const World = preload("res://sim/world.gd")
 const MeView = preload("res://game/me_view.gd")
+const PlanetView = preload("res://game/planet_view.gd")
 const Defs = preload("res://sim/defs.gd")
 const HOME := 0
 const PICK_FIRST := "Pick a place to land first. Press Where to."
 const NO_PLANET := "No planet near here has ground to land on."
 
 var main
+var view                             # game/planet_view.gd: which planet I look at, and from where
 var load_screen
 var space_map
 var picker
@@ -39,6 +41,9 @@ static func attach(p_main) -> Node:
 	return n
 
 func _ready() -> void:
+	view = PlanetView.new()
+	view.setup(main)
+	add_child(view)
 	load_screen = LoadScreen.new()
 	add_child(load_screen)
 	load_screen.command.connect(main._enqueue_ui_command)
@@ -46,6 +51,7 @@ func _ready() -> void:
 	space_map.name = "SpaceMap"
 	add_child(space_map)
 	space_map.place_pressed.connect(_pick_place)
+	space_map.visit_pressed.connect(func(id: int): view.visit(id))
 	picker = LandingPicker.new()
 	add_child(picker)
 	picker.chosen.connect(_chosen)
@@ -83,6 +89,7 @@ func reset() -> void:
 	_copy = null
 	_copy_of = -1
 	_spots.clear()
+	view.reset()
 
 ## Main's 4 times a second.
 func refresh() -> void:

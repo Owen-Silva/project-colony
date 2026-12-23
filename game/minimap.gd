@@ -131,9 +131,13 @@ func setup(p_sim, map_view = null) -> void:
 
 ## My hero (sub-tile units): the compat fields at N = 1, as before; MeView in a shared world.
 func _hero_x() -> int:
+	if MeView.eye.x >= 0:
+		return MeView.eye.x * Defs.SUB + Defs.SUB / 2   # SPACE: my hero is on another planet: where I look
 	return MeView.hero_x(sim, me) if MapView.is_mp(sim) else sim.hero_x
 
 func _hero_y() -> int:
+	if MeView.eye.x >= 0:
+		return MeView.eye.y * Defs.SUB + Defs.SUB / 2
 	return MeView.hero_y(sim, me) if MapView.is_mp(sim) else sim.hero_y
 
 func _process(_delta: float) -> void:

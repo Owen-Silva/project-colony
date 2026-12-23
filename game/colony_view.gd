@@ -824,7 +824,7 @@ func _update_hero(delta: float = 0.0) -> void:
 	_wet(n, _hero_shadow, _hero_wet, 0)
 	# v0.2.3 polish: a hero aboard a vessel is drawn by the vessel layer's boat, not standing at the dock it left
 	# (sim.hero_riding: "views hide the hero"). Hidden after _pose_hero, which shows the shadow again.
-	_hero_riding = me >= 0 and sim.has_method("hero_riding") and sim.hero_riding(me)
+	_hero_riding = hero_out or me >= 0 and sim.has_method("hero_riding") and sim.hero_riding(me)
 	n.visible = not _hero_riding
 	if _hero_riding:
 		_hero_shadow.visible = false
@@ -834,6 +834,7 @@ func _update_hero(delta: float = 0.0) -> void:
 # sees every hero swim with no extra state on the wire.
 const HERO_WAIST := 12.0         # art px above the feet where the water line cuts the hero
 var _hero_wet := false
+var hero_out := false             # SPACE: my hero is not on the planet I look at (main.hero_away)
 var _hero_riding := false        # v0.2.3 polish: my hero is aboard a vessel (hidden, no extras)
 static var _wet_mat: ShaderMaterial = null
 
@@ -1213,7 +1214,7 @@ func _draw() -> void:
 	_draw_hero_extras()
 	var h = _my_hero()   # my gather bar (null = the compat fields, as always)
 	var gather: int = sim.hero_gather if h == null else h.gather
-	if gather >= 0:
+	if gather >= 0 and not hero_out:
 		var t := Defs.key_tile(gather)
 		var tp := _tile_pos(t.x, t.y)
 		var f := float(sim.hero_work if h == null else h.work) / Defs.HERO_WORK_TICKS

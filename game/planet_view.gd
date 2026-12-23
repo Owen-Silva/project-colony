@@ -1,0 +1,220 @@
+extends Node
+## SPACE: which planet is on my screen, and where my eye is while my hero is not on it. game/space_ui.gd owns this one
+## (space_ui.view); main.gd calls step() first in its frame and asks hero_away().
+##   main.show_body(id)  points every view at planet `id`
+##   the planet button under the minimap (only once I have two planets) goes to my next one
+## My hero is here: nothing changes, the camera follows him. He is elsewhere (another planet, a ship): the camera is
+## free (WASD or the arrow keys, Shift = faster), starts at my town, and hero-only things say where he is.
+## View only: nothing here writes to a sim.
+
+const GT = preload("res://ui/game_theme.gd")
+const Defs = preload("res://sim/defs.gd")
+const Contract = preload("res://ui/contract.gd")
+const MeView = preload("res://game/me_view.gd")
+const Art = preload("res://ui/space_map_art.gd")
+const WORLD_PX := float(Defs.WORLD_W * Defs.TILE_PX)
+const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
+const NOWHERE := -999
+const PAN_SPEED := 1.1                # game/command_mode.gd's: viewport heights per second
+const PAN_FAST := 2.5
+const PAN_SMOOTH := 16.0
+const BUTTON_H := 14                  # art px, right under the minimap
+const ICON_R := 4
+
+var main
+var afar := false                     # my hero is not on the planet I look at
+var eye_x := 0.0                      # the camera while afar, world px (x wrapped)
+var eye_y := 0.0
+var button: Button
+
+var _where := NOWHERE                 # Universe.where(me) at the last step
+var _eyes := {}                       # body id -> Vector2: where I last looked there
+var _vx := 0.0
+var _vy := 0.0
+var _shown := -1                      # what the button says: body, next body, ui scale
+var _next := -1
+var _scale := 0
+
+func setup(p_main) -> void:
+	name = "PlanetView"
+	main = p_main
+	button = Button.new()
+	button.name = "PlanetButton"
+	button.theme_type_variation = "GameButton"
+	button.focus_mode = Control.FOCUS_NONE
+	button.clip_text = true
+	button.visible = false
+	button.pressed.connect(press_next)
+	main.hud_colony.root.add_child(button)
+
+## Another game, or back at the title.
+func reset() -> void:
+	afar = false
+	MeView.eye = Vector2i(-1, -1)
+	_where = NOWHERE
+	_eyes.clear()
+	_vx = 0.0
+	_vy = 0.0
+	button.visible = false
+
+# ---------------------------------------------------------------- where I look
+
+func _body() -> int:
+	return main.uni.id_of(main.sim)
+
+## Once a frame, before anything reads the hero or the camera.
+func step(delta: float) -> void:
+	if main.sim == null or not main.playing:
+		return
+	var at: int = main.uni.where(main.me)
+	if at == 0 and _where == 0 and not afar and not main.uni.has_away():
+		return                            # one planet, my hero on it
+	if at != _where:
+		_where = at
+		if at >= 0 and at != _body() and main.uni.bodies.has(at):
+			main.show_body(at)            # he stepped out on another planet: my eyes go with him
+	var away := at != _body()
+	if away and not afar:
+		_look(main.render_px)             # he just went aboard: the camera stays where it is
+	if away != afar:
+		afar = away
+		_vx = 0.0
+		_vy = 0.0
+		main._hud_timer = 0.0
+		if not away:
+			main.build_mode.sync_hero_bars()
+	if afar:
+		_pan(delta)
+		MeView.eye = tile()
+	else:
+		MeView.eye = Vector2i(-1, -1)
+
+func _look(p: Vector2) -> void:
+	eye_x = fposmod(p.x, WORLD_PX)
+	eye_y = clampf(p.y, 0.0, float(Defs.WORLD_H * Defs.TILE_PX))
+
+func tile() -> Vector2i:
+	return Vector2i(posmod(floori(eye_x / Defs.TILE_PX), Defs.WORLD_W), clampi(floori(eye_y / Defs.TILE_PX), 0, Defs.WORLD_H - 1))
+
+## The eye in sub units, as the sims count.
+func sub_x() -> int:
+	return floori(eye_x * SUB_PER_PX) % Defs.WORLD_W_SUB
+
+func sub_y() -> int:
+	return floori(eye_y * SUB_PER_PX)
+
+func _pan(delta: float) -> void:
+	var w := Vector2.ZERO
+	if main._free_cam() == null and not main._modal() and not main.map_view.visible and not main.title.visible:
+		w.x = int(main._key(KEY_D) or main._key(KEY_RIGHT)) - int(main._key(KEY_A) or main._key(KEY_LEFT))
+		w.y = int(main._key(KEY_S) or main._key(KEY_DOWN)) - int(main._key(KEY_W) or main._key(KEY_UP))
+	var vs: Vector2 = main.get_viewport().get_visible_rect().size
+	if w != Vector2.ZERO:
+		w = w.normalized() * PAN_SPEED * vs.y * (PAN_FAST if main._key(KEY_SHIFT) else 1.0)
+	var k := 1.0 - exp(-delta * PAN_SMOOTH)
+	_vx = lerpf(_vx, w.x, k)
+	_vy = lerpf(_vy, w.y, k)
+	if w == Vector2.ZERO and absf(_vx) + absf(_vy) < 1.0:
+		_vx = 0.0
+		_vy = 0.0
+		return
+	var z := float(main.zoom)
+	var x := eye_x + _vx * delta / z
+	var y := eye_y + _vy * delta / z
+	if main.world_fog != null:
+		var c: PackedFloat64Array = main.world_fog.clamp_center(x, y, eye_x, eye_y, vs, z)
+		x = c[0]
+		y = c[1]
+	eye_x = fposmod(x, WORLD_PX)
+	eye_y = clampf(y, 0.0, float(Defs.WORLD_H * Defs.TILE_PX))
+
+## Command mode or Build mode steers the camera: leaving it, I stay where it was.
+func follow(cp: Vector2) -> void:
+	_look(cp)
+
+## main.show_body is about to show planet `id` instead of `from`: keep where I looked, and look at my town there.
+func turned(from: int, id: int) -> void:
+	if from >= 0:
+		_eyes[from] = main.render_px
+	afar = _where != id
+	_vx = 0.0
+	_vy = 0.0
+	_look(_eyes[id] if _eyes.has(id) else _town(main.uni.bodies[id]))
+	MeView.eye = tile() if afar else Vector2i(-1, -1)
+
+func _town(s) -> Vector2:
+	var c = MeView.colony(s, main.me)
+	var t: Vector2 = Vector2(MeView.hero_tile(s, main.me))
+	if c != null and not c.buildings.is_empty():
+		t = Vector2(c.center(c.buildings[0]))
+	elif c != null and c.home.x >= 0:
+		t = Vector2(c.home)
+	return (t + Vector2(0.5, 0.5)) * Defs.TILE_PX
+
+# ---------------------------------------------------------------- words
+
+## Where my hero is, for everything only he can do.
+func hero_line() -> String:
+	return "Your hero is on %s." % main.uni.body_name(_where) if _where >= 0 else "Your hero is on a ship."
+
+## My news from the planets I am not looking at: the newest line, with the planet's name in front.
+func other_news() -> void:
+	for id: int in main.uni.ids:
+		var s = main.uni.bodies[id]
+		if s == main.sim or s.events.is_empty():
+			continue
+		for i in range(s.events.size() - 1, -1, -1):
+			if MeView.event_is_mine(s, i, main.me):
+				main.hud.toast("%s: %s" % [main.uni.body_name(id), Contract.hide_unmet(s, String(s.events[i]))])
+				break
+		s.events.clear()
+		s.event_to.clear()
+
+# ---------------------------------------------------------------- the planet button
+
+## Under the minimap, as wide as it; at its place while it is off. -1 = no button now, else the bottom of it (screen px).
+func place_button(show: bool) -> float:
+	var mine: Array = main.uni.planets_of(main.me) if show and main.uni.has_away() else []
+	var mm = main.minimap
+	button.visible = mine.size() > 1 and mm is Control and (mm.visible or not main.hud_colony.panel.visible)
+	if not button.visible:
+		return -1.0
+	var r: Rect2 = mm.get_global_rect()
+	var h := roundf(GT.px(BUTTON_H))
+	var top: float = r.end.y + GT.px(1) if mm.visible else r.position.y
+	button.position = Vector2(r.position.x, top)
+	button.size = Vector2(r.size.x, h)
+	var b := _body()
+	var next := _after(mine, b)
+	if b != _shown or next != _next or _scale != GT.ui_scale:
+		_shown = b
+		_next = next
+		_scale = GT.ui_scale
+		button.text = main.uni.body_name(b)
+		button.icon = _icon(b)
+		button.tooltip_text = "You see %s. Press to see %s." % [main.uni.body_name(b), main.uni.body_name(next)]
+	return top + h
+
+func _icon(b: int) -> Texture2D:
+	var im: Image = Art.planet(main.uni.gal().body(b), ICON_R).get_image()
+	var k := maxi(1, roundi(GT.ui_scale))
+	im = im.duplicate()
+	im.resize(im.get_width() * k, im.get_height() * k, Image.INTERPOLATE_NEAREST)
+	return ImageTexture.create_from_image(im)
+
+static func _after(mine: Array, b: int) -> int:
+	return int(mine[(mine.find(b) + 1) % mine.size()])
+
+func press_next() -> void:
+	var mine: Array = main.uni.planets_of(main.me)
+	if mine.size() > 1:
+		visit(_after(mine, _body()))
+
+## Show planet `id`, or say why not.
+func visit(id: int) -> void:
+	if not main.uni.bodies.has(id) or main.uni.asleep(id):
+		main.hud.toast("%s is asleep while no hero is there. It catches up when you land." % main.uni.body_name(id))
+		return
+	if id != _body():
+		main.show_body(id)
+		main.hud.toast("You see %s now. %s" % [main.uni.body_name(id), hero_line() if afar else "Your hero is here."])

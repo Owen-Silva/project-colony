@@ -128,7 +128,13 @@ func poll() -> void:
 	if sim.tick == _tick:
 		return                                  # paused / no new tick: nothing can have changed
 	_tick = sim.tick
-	_hero(s, sim)
+	if MeView.away():
+		_hero_off = true                         # SPACE: he is on another planet: his body here says nothing
+	elif _hero_off:
+		_baseline(sim)
+		return
+	else:
+		_hero(s, sim)
 	if _any(s, CREATURE_IDS):
 		_creatures(s, sim)
 	else:
@@ -146,9 +152,12 @@ static func _any(s: Node, ids: Array) -> bool:
 			return true
 	return false
 
+var _hero_off := false
+
 ## A new sim (start, load, a long gap): remember where everything is, play nothing.
 func _baseline(sim) -> void:
 	_sim = sim
+	_hero_off = MeView.away()
 	_tick = sim.tick
 	_x = sim.hero_x
 	_y = sim.hero_y

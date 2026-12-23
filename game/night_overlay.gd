@@ -362,7 +362,7 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 			var rad: float = (maxf(b.w, b.h) * 0.5 + FIRE_LIGHT[0]) * tpx
 			out.append(Vector4(c.x, c.y, rad * (1.0 + ff * 0.5), clampf(FIRE_LIGHT[1] * (1.0 + ff), 0.0, 1.0)))
 	_port_lights(main, out, view, centre, tpx)
-	if (sim.hero_down if np == 1 else MeView.hero_down(sim, me)) == 0:
+	if not MeView.away() and (sim.hero_down if np == 1 else MeView.hero_down(sim, me)) == 0:
 		var hp: Vector2 = main.screen_center() + Vector2(0, -14) * z
 		out.append(Vector4(hp.x, hp.y, HERO_LIGHT_TILES * tpx, 0.55 * darkness))
 	return out

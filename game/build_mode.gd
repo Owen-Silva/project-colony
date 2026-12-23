@@ -180,12 +180,13 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 ## come back on leaving; the rest of the HUD stays. main._update_hud calls this after its refresh (which re-shows the
 ## pack bar every 0.25 s); enter() and leave() call it at once.
 func sync_hero_bars() -> void:
+	var off: bool = active or main.hero_away()   # SPACE: and while he is not on the planet I look at
 	var hs = main.get("hud_survival")
 	var hc = main.get("hud_colony")
 	if hs != null and hs.hp_bar != null:
-		hs.set_hp_hidden(active)       # the HUDs also hide them while the map is up (lane polish)
+		hs.set_hp_hidden(off)       # the HUDs also hide them while the map is up (lane polish)
 	if hc != null and hc.pack_box != null:
-		hc.set_pack_hidden(active)
+		hc.set_pack_hidden(off)
 
 ## The dock's framed row follows the hand (main._sync_hand).
 func sync_hand() -> void:
