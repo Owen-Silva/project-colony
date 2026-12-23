@@ -21,6 +21,7 @@ signal move(aid: int)
 signal toast(text: String)
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")   # lane panel-1222: crew_max, a building's places at its level
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Automation = preload("res://sim/automation.gd")   # fs-int (d): read-only (target_reached)
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
@@ -134,7 +135,7 @@ func show_building(sim, b: Dictionary) -> void:
 	if building_id != int(b.id):
 		FireConfirm.disarm(fire_button)   # another building: its Fire never inherits an ask
 	building_id = int(b.id)
-	var cap := int(Defs.bdef(b.kind).get("cap", 0))
+	var cap := Levels.crew_max(b)
 	var k := OwnershipView.code(sim, b)
 	_pub = k == OwnershipView.PUBLIC   # a company's or a state public work: colony_hud hides this section
 	_jobs = UiApi.jobs_on(sim)
@@ -255,7 +256,7 @@ func fire_staff() -> void:
 	var b = col.building(building_id) if col != null else null
 	if b == null:
 		return
-	var cap := int(Defs.bdef(b.kind).get("cap", 0))
+	var cap := Levels.crew_max(b)
 	var n := cap if staff_want(_sim, building_id, cap) == 0 else 0
 	# simp-b item 8: firing anyone asks first ("Fire 2? Click again"); Restart and an empty building go at once
 	if n == 0 and _staff_n > 0 and not FireConfirm.press(fire_button, FireConfirm.ask(_staff_n, false)):
@@ -335,7 +336,7 @@ static func add_pick(sim, bid: int) -> Dictionary:
 	var b = col.building(bid)
 	if b == null:
 		return {"aid": 0, "why": "That building is gone."}
-	var cap := int(Defs.bdef(b.kind).get("cap", 0))
+	var cap := Levels.crew_max(b)
 	var sent := {}                                       # cit_posts still queued (rapid clicks): taken, and the room
 	var n := int(b.workers)
 	var queued = sim.get("_queue")
@@ -346,7 +347,7 @@ static func add_pick(sim, bid: int) -> Dictionary:
 				if int(q.get("bid", 0)) == bid:
 					n += 1
 	if n >= cap:
-		return {"aid": 0, "why": FULL % [String(Defs.bdef(b.kind).name), mini(n, cap), cap]}
+		return {"aid": 0, "why": FULL % [String(Levels.row(b).name), mini(n, cap), cap]}
 	if col.cit == null:
 		return {"aid": 0, "why": NO_CREW}
 	var ids = col.cit.crew_ids()

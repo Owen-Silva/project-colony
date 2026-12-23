@@ -945,7 +945,8 @@ func building_text(b: Dictionary, own: int) -> String:
 	var sim = _cit_sim(main.sim)   # friends' games: my colony's families, not the host's
 	var rl := ViewApi.store_rent_line(sim, int(b.id)) if b.done else ""   # lane v022-storage
 	if own == 0:   # lane pub-priv: public things too (their name, as the colony HUD)
-		return String(Defs.bdef(b.kind).name) + ("" if b.done else " (construction site)") + ("\n" + rl if rl != "" else "")
+		var nm := Levels.level_name(String(b.kind), Levels.lv(b)) if b.done and b.has("lv") else ""   # panel-1222: "Brick townhouse"
+		return (nm if nm != "" else String(Defs.bdef(b.kind).name)) + ("" if b.done else " (construction site)") + ("\n" + rl if rl != "" else "")
 	var cr := ViewApi.crest(sim, own)
 	var who := "Family %d's" % cr if cr > 0 else "A gone family's"
 	var lines: Array = ["%s %s%s" % [who, b.kind, "" if b.done else " (site)"]]

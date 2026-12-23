@@ -11,6 +11,7 @@ extends CanvasLayer
 ## off the screen is as before (no extra nodes).
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")   # lane panel-1222: crew_max, a building's places at its level
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
@@ -379,7 +380,7 @@ static func building_counts(colony) -> Dictionary:
 		if bool(b.get("done", true)):
 			row[0] += 1
 			row[2] += int(b.get("workers", 0))
-			row[3] += int(Defs.bdef(kind).get("cap", 0)) if Defs.has_kind(kind) else 0
+			row[3] += Levels.crew_max(b) if Defs.has_kind(kind) else 0
 		else:
 			row[1] += 1
 	return out

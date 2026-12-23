@@ -391,6 +391,11 @@ static func workers(kind: String, level: int) -> int:
 	var cap1 := int(Defs.row_lv(kind).get("cap", 0))
 	return int(WORKERS[level]) * cap1 / 2
 
+## How many can work in a placed building: the one answer for the sim and every panel (panel-1222: about 15 places read
+## the kind's level 1 number, so a public building kept its old crew after the player paid for "Workers 3 -> 4").
+static func crew_max(b: Dictionary) -> int:
+	return int(row(b).get("cap", 0))
+
 static func beds(kind: String, level: int) -> int:
 	return int(BEDS[level]) if family(kind) == "homes" and valid_level(kind, level) else 0
 
@@ -807,7 +812,7 @@ static func think_upgrade(c, a: Dictionary, cit_on: bool) -> bool:
 				continue
 			var avail: int = int(c.stock[r]) - int(c.stock_reserved[r])
 			if cit_on:
-				avail = mini(avail, c.cit_host.avail_for(b, r))
+				avail = mini(avail, c.cit_host.avail_up(b, r))
 			if avail > 0:
 				var n := mini(Defs.CARRY_MAX * maxi(1, int(LOAD[clampi(int(b.up), 1, MAX_LV)])), mini(rem, avail))   # LV-B2: x LOAD[to]
 				c.stock_reserved[r] += n
