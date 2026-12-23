@@ -71,7 +71,9 @@ static func company_wait(c, b: Dictionary, d: Dictionary) -> String:
 	var gid: String = Growth.DE.GOOD_IDS[g] if g >= 0 else ""
 	var good: String = SELLS.get(gid, String(Growth.DE.GOOD_NAMES[g]).to_lower() if g >= 0 else "what it makes")
 	var homes := gid == "shelter"
-	var earn := "" if homes else " " + Growth.help_text(Growth.HELP_SHORTAGE | Growth.HELP_SUBSIDY, good)
+	# (no "a shortage would help" under a line that says it is short of it already)
+	var short: bool = d.get("parts", []).any(func(p): return String(p[0]) == "short_output")
+	var earn := "" if homes else " " + Growth.help_text(Growth.HELP_SUBSIDY if short else Growth.HELP_SHORTAGE | Growth.HELP_SUBSIDY, good)
 	match String(econ.entry.why_not(econ, fid)):
 		"young":
 			return "it is new. A company waits a few days before it grows"

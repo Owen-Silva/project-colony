@@ -379,6 +379,8 @@ func test_firm_grow_panel_names_the_right_good(t) -> void:
 		var d := {"score": 20, "need": 30, "block": "", "parts": [["busy", 15], ["far", 4]]}
 		var w: String = P.company_wait(c, b, d)
 		t.check(w == "it makes no profit" + hint, "%s, no profit: %s" % [x[0], w])
+		w = P.company_wait(c, b, {"score": 50, "need": 30, "block": "", "parts": [["short_output", 30]]})
+		t.check(w == "it makes no profit" + ("" if good == "" else ". A subsidy would help"), "%s, no profit and short already: %s" % [x[0], w])
 		fm.profit_ema[fid] = 1000
 		e.market.short_bp[g] = 0
 		fm.vc_unit[fid] = e.market.prices[g] * 2
