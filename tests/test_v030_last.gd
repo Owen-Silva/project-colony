@@ -14,6 +14,8 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const JobsCore = preload("res://tests/test_citizens_jobs_core.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const L5 = preload("res://tests/test_econ_l5.gd")
+const Households = preload("res://sim/econ/households.gd")
+const DevCity = preload("res://sim/dev_city.gd")
 
 # --- 7: an order whose people are no list -------------------------------------------------------------------------
 
@@ -127,3 +129,43 @@ func test_mirror_exchange_company_count(t) -> void:
 		t.check(same, "MIRROR exchange company count: day %d, mood and index ran on %s, loaded %s" % [d, a, b])
 		if not same:
 			break
+
+# --- 3: the Developed city's quick history keeps its people ---------------------------------------------------------
+
+## An economy that only loses people, GONE a day, and whose exchange opens after `open_after` days. (The real city on the
+## seed that never opened is test_dev_city's scene_test_dev_city_main_lands, seed 4243.)
+class Shrinking:
+	const GONE := 7
+	var households = Households.new()
+	var exchange := {"is_open": false}
+	var hours := 0
+	var open_after := 1 << 20
+
+	func _init() -> void:
+		households.reset()
+		households.pop_c = PackedInt64Array([1800, 200, 60, 40])
+		households.host_pop = 2000           # (not the economy's 2,100: the two drift apart in play)
+		households.beds = 2200
+
+	func hour(_sim) -> void:
+		hours += 1
+		if hours % DE.HOURS_PER_DAY == 0:
+			households.pop_c[DE.Cls.LAB] -= GONE
+			exchange["is_open"] = hours / DE.HOURS_PER_DAY >= open_after
+
+func test_dev_city_history_keeps_its_people(t) -> void:
+	var e = Shrinking.new()
+	var low: Array = [2100]
+	var watch := func(x, _d) -> void:
+		low[0] = mini(low[0], x.households.pop_total())
+	var r: Dictionary = DevCity.run_to_open({"colony": {"econ": e}}, watch, 24)
+	t.check(int(r.open_day) == -1 and int(r.days) == 24, "24 days run, never open: %s" % r)
+	t.check(int(low[0]) == 2100 - DE.QUARTER_DAYS * Shrinking.GONE, "never more than a quarter's leavers short (lowest %d)" % low[0])
+	t.check(e.households.pop_total() == 2100, "full again at the quarter's end (%d)" % e.households.pop_total())
+	t.check(e.households.host_pop == 2000, "the host's own count is not touched (%d)" % e.households.host_pop)
+	var o = Shrinking.new()
+	o.open_after = 6
+	r = DevCity.run_to_open({"colony": {"econ": o}}, Callable(), 24)
+	t.check(int(r.open_day) == 6 and int(r.days) == 6 + DevCity.AFTER_OPEN_DAYS, "opens on day 6: %s" % r)
+	var left: int = 2100 - (int(r.days) - DE.QUARTER_DAYS) * Shrinking.GONE
+	t.check(o.households.pop_total() == left, "once open nobody is added (%d of %d)" % [o.households.pop_total(), left])
