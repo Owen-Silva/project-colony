@@ -15,6 +15,7 @@ const Join = preload("res://tests/test_join_spread.gd")
 const TW = preload("res://tests/test_civ_war.gd")
 const TT = preload("res://tests/test_town_fight.gd")
 const TL = preload("res://tests/test_letters.gd")
+const CourierRoute = preload("res://sim/courier_route.gd")
 const MEN := 48
 
 var N
@@ -23,6 +24,7 @@ var cid := -1
 var sid := -1
 var wrong := 0
 var joins := 0
+var dropped: Array = []        # what the host's gate dropped: [pid, why] (Session tells that player)
 
 func check(ok: bool, what := "") -> void:
 	if not ok:
@@ -111,6 +113,22 @@ func _go(slot: int) -> void:
 	N.bots.erase(slot)
 	check(N.run_to(N.host.turn + 20), "the game goes on without player %d" % slot)
 
+func _deal(id: int) -> String:
+	return String(N.host.sim.deals.deal(id).get("state", "gone"))
+
+## The deal is agreed and both couriers are on the road, on every machine.
+func _on_the_way(id: int, when: String) -> void:
+	N.settle()
+	var all: Array = [N.host]
+	all.append_array(N.cls.values())
+	var got: Array = []
+	for e in all:
+		var n: int = e.sim.letters.couriers.size() if e.sim.letters != null else 0
+		got.append("%s %d" % [e.sim.deals.deal(id).get("state", "gone"), n])
+	print("JM %s trade, %s: %s" % [mode, when, got])
+	for g in got:
+		check(g == "agreed 2", "the goods are on their way %s: %s" % [when, got])
+
 func _initialize() -> void:
 	for x in OS.get_cmdline_user_args():
 		mode = String(x).trim_prefix("mode=")
@@ -124,6 +142,7 @@ func _initialize() -> void:
 	N.host.start_host(s, "Host")
 	N.host.bundle_out.connect(func(b): N.q.append(["b", b]))
 	N.host.snapshot_out.connect(func(slots, u, text): N.q.append(["snap", slots, u, text, N.host.roster.duplicate(true)]))
+	N.host.letter_dropped.connect(func(p, w): dropped.append([p, w]); print("JM %s the host dropped a courier of player %d: %s" % [mode, p, w]))
 	check(N.run_to(130), "the host plays alone")
 	print("JM %s start: buildings %d, wars %d, deals %d" % [mode, s.players[0].colony.buildings.size(), s.diplo.wars, s.deals.deals.size()])
 	_come(1, 1, "building (2 machines)")
@@ -155,31 +174,47 @@ func _initialize() -> void:
 		hs.enqueue(Commands.cheat(hs.tick, "give", ["logs", 40], pid))
 		hs.enqueue(Commands.cheat(hs.tick, "give", ["stone", 40], pid))
 	N.run_to(N.host.turn + 5)
+	# The straight walk between the homes crosses what has been built since: the host's gate drops it, says so, and the
+	# offer goes on waiting. The Accept button finds its way with CourierRoute.Job, round the buildings: so does Sam here.
+	var did := int(d.get("id", 0))
+	var home: Vector2i = N.host.sim.players[1].colony.home
+	var straight: String = TL._route_for(N.host.sim, 1, 0)
+	var bad: String = CourierRoute.land_ok(N.host.sim.world, home, straight)
+	print("JM %s trade: the straight walk: %s" % [mode, bad if bad != "" else "free"])
+	if bad != "":
+		N.settle()
+		N.cls[1].sim.enqueue(Commands.deal_accept(N.cls[1].sim.tick, did, straight))
+		N.run_to(N.host.turn + 10)
+		check(dropped == [[1, "route"]], "the host says why a walk through a building is dropped: %s" % [dropped])
+		check(_deal(did) == "waiting", "the offer still waits after it: %s" % _deal(did))
 	for i in 30:                       # (a colonist may not be free to go at once)
-		hs = N.host.sim
-		if d.is_empty() or String(hs.deals.deal(int(d.id)).get("state", "")) != "waiting":
+		if _deal(did) != "waiting":
 			break
 		N.settle()
-		var yes := Commands.deal_accept(N.cls[1].sim.tick, int(d.id), TL._route_for(hs, 1, 0))
+		hs = N.host.sim
+		var mine = N.cls[1].sim
+		var road := CourierRoute.encode(CourierRoute.plan(mine.world, home, mine.players[0].colony.home))
+		var yes := Commands.deal_accept(mine.tick, did, road)
 		var why: String = hs.deals.answer_refusal(hs, 1, yes)
-		if why == "":
-			N.cls[1].sim.enqueue(yes)
+		var land: String = CourierRoute.land_ok(hs.world, home, road)
+		if why == "" and land == "":
+			mine.enqueue(yes)
 		else:
-			print("JM %s trade: not yet: %s" % [mode, why])
+			print("JM %s trade: not yet: %s %s" % [mode, why, land])
 		N.run_to(N.host.turn + 10)
-	hs = N.host.sim
-	d = hs.deals.deal(int(d.get("id", 0)))
-	print("JM %s trade: %s, couriers %d" % [mode, d.get("state", "gone"), hs.letters.couriers.size() if hs.letters != null else 0])
-	check(not String(d.get("state", "gone")) in ["waiting", "gone"], "the deal is under way: %s" % [d.get("state", "gone")])
 	_go(2)
 	var back := -1
 	for p in N.host.sim.players:
 		if p.name == "P2":
 			back = p.pid
+	_on_the_way(did, "before player 2 is back")
 	_come(4, back, "trade, back again (4 machines)")
+	_on_the_way(did, "after player 2 is back")
 	_go(1)
 	_go(3)
+	_on_the_way(did, "before Sam is back")
 	_come(5, 1, "trade, Sam back (3 machines)")
+	_on_the_way(did, "after Sam is back")
 	print("join_multi %s: %d joins, %d wrong" % [mode, joins, wrong])
 	N.dispose()
 	quit(0 if wrong == 0 else 1)
