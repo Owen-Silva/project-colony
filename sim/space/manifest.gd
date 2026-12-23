@@ -343,7 +343,7 @@ static func _lift_squad(sim, c, s: int) -> Dictionary:
 # --- Onto the planet ---------------------------------------------------------------------------------------------------
 
 ## What put() may take for granted (`how`, added up): the ship comes down on the player's own pad or stands there already;
-## the town's cap was checked before the flight; nobody is told that a ship has landed.
+## the town's cap does not matter here; nobody is told that a ship has landed.
 const SURE := 1
 const ROOM := 2
 const QUIET := 4
@@ -374,7 +374,15 @@ static func pad_under(sim, pid: int, at: Vector2i) -> int:
 static func spot_for(sim, pid: int, at: Vector2i) -> Vector2i:
 	return Vector2i(posmod(at.x, Defs.WORLD_W), at.y) if at.x >= 0 else pad_at(sim, pid)
 
-## Would put() land this load here? Read only: "" or why not.
+## Is there no room in this player's town for the people and squads of this load? It is over the cap already. A town that
+## filled up while they were gone still takes one ship's people (200 -> at most 220); over the cap ships can't grow it.
+static func crowded(sim, pid: int, load_: Dictionary) -> bool:
+	var p = sim.player(pid)
+	return p != null and p.colony != null and (not (load_.get("people", []) as Array).is_empty() or load_.has("squads")) \
+		and p.colony.population() > Defs.POP_MAX
+
+## Would put() land this load here? Read only: "" or why not. It is the whole load or nothing; when it says E_POP and the
+## hero is aboard, flights.gd lets him out alone.
 static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), how := 0) -> String:
 	if load_.is_empty():
 		return E_EMPTY
@@ -400,9 +408,7 @@ static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), 
 		return ""
 	if not (load_.has("people") or load_.has("squads") or load_.has("goods")):
 		return ""
-	# A town that filled up while they were gone still takes one ship's people (200 -> at most 220): else a crew, and the
-	# hero with it, would hang over its own home for good. Over the cap it refuses, so ships can't grow a town past that.
-	if how & ROOM == 0 and (not people.is_empty() or load_.has("squads")) and c.population() > Defs.POP_MAX:
+	if how & ROOM == 0 and crowded(sim, pid, load_):
 		return E_POP
 	if how & SURE != 0:
 		return ""

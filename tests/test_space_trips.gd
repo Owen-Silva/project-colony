@@ -1,0 +1,461 @@
+extends RefCounted
+## Lane space-wire, the proof: a thousand random trips of three players through the orders they really give, with
+## friends who leave and join, saves, ships that get lost and a planet that falls asleep in between. Everybody and
+## everything is counted before and after every step of a trip (the clock stands still while something is counted).
+## Nobody and nothing may be lost or doubled, and the digest must be the same on Linux and on Windows.
+
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Ships = preload("res://sim/space/ship.gd")
+const Rest = preload("res://sim/space/rest.gd")
+const Universe = preload("res://sim/space/universe.gd")
+const Flights = preload("res://sim/space/flights.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const Census = preload("res://sim/space/census.gd")
+const Pad = preload("res://sim/space/pad.gd")
+const PadTest = preload("res://tests/test_space_pad.gd")
+const ShipTest = preload("res://tests/test_space_ship.gd")
+const F = preload("res://tests/test_space_flights.gd")
+const RestTest = preload("res://tests/test_space_rest.gd")
+
+const PLAYERS := 3
+const TRIPS := 1000
+const ROUNDS := 30000
+const STAYS := 40                      # rounds a friend's machine is compared before it goes on alone
+
+var t
+var ms: Array = []                     # the machines: the host, and a friend who has joined
+var rng := RandomNumberGenerator.new()
+var n := {}
+var bad := 0
+var dig := 1
+var friend := 0                        # rounds since he joined
+var crowd := []                        # [planet, player, who lived there] while a town is over the cap for a test
+var known := {}                        # {count, hash} of ms[0], empty after anything but _act
+var asleep_sum := {}                   # {hash of the text: its count}
+var spots: Array = []                  # places on the other planet for a first landing
+
+# --- Counting --------------------------------------------------------------------------------------------------------
+
+func _did(what: String, k := 1) -> void:
+	n[what] = int(n.get(what, 0)) + k
+
+func _wrong(why: String) -> void:
+	bad += 1
+	t.check(false, "trip %d, tick %d: %s" % [int(n.get("trips", 0)), ms[0].tick, why])
+
+## Everybody and everything: the planets awake, the one asleep, and aboard. Heroes are looked at by _heroes: one whose
+## player is offline stands nowhere.
+func _count(u) -> Dictionary:
+	var d := {}
+	for id: int in u.ids:
+		d = Census.add(d, Census.of_sim(u.bodies[id]))
+	for id: int in Rest.nap_ids(u):
+		var h: int = int(u.naps[id].hash)
+		if not asleep_sum.has(h):
+			asleep_sum = {h: Census.of_sim(Rest.copy(u, id))}
+		d = Census.add(d, asleep_sum[h])
+	for r: Dictionary in u.fleet.rows:
+		d = Census.add(d, Census.of_load(r.load))
+	d.erase("heroes")
+	d.erase("hero hp")
+	return d
+
+## Every hero is in exactly one place, the one the game says.
+func _heroes(what: String) -> void:
+	var u = ms[0]
+	for pid in PLAYERS:
+		var at: int = u.where(pid)
+		var stands: Array = F._here(u, pid)
+		var aboard: Array = []
+		for r: Dictionary in u.fleet.rows:
+			if (r.load as Dictionary).has("hero") and int(r.pid) == pid:
+				aboard.append(-int(r.id))
+		var ok: bool = stands == [] and aboard == [at] if at < 0 else aboard == [] and stands == ([at] if u.online(pid) else [])
+		if not ok:
+			_wrong("%s: hero %d is at %d, stands on %s, aboard %s" % [what, pid, at, stands, aboard])
+
+func _same(what: String) -> void:
+	for k in range(1, ms.size()):
+		if F._hash(ms[k]) != F._hash(ms[0]):
+			_wrong("%s: the friend's machine has another world" % what)
+			ms.resize(1)
+			return
+
+func _known() -> Dictionary:
+	if known.is_empty():
+		known = {"count": _count(ms[0]), "hash": F._hash(ms[0])}
+	return known
+
+## One thing happens on every machine with the clock standing still. `gone` = what is meant to be lost with it.
+## -> true when it changed anything.
+func _act(op: String, what: Callable, gone := {}) -> bool:
+	var u = ms[0]
+	var was := _known()
+	var rows := JSON.stringify(u.fleet.to_dict())
+	for m in ms:
+		what.call(m)
+	known = {}
+	var now := _known()
+	var d := Census.diff(was.count, Census.add(now.count, gone))
+	if not d.is_empty():
+		_wrong("%s: %s" % [op, str(d.slice(0, 8))])
+	_heroes(op)
+	var moved: bool = JSON.stringify(u.fleet.to_dict()) != rows
+	if was.hash != now.hash and not moved and op in ["load", "unload", "launch", "sent on", "land", "name"]:
+		_wrong("%s was refused and still changed the world" % op)
+	if moved:
+		for id: int in u.ids:
+			var b := Census.books(u.bodies[id])
+			if b != "":
+				_wrong("%s: books of planet %d: %s" % [op, id, b])
+	_did(op if was.hash != now.hash else op + " refused")
+	dig = ShipTest._mix(ShipTest._mix(dig, op.hash()), int(now.count.get("people", 0)) * 1000 + u.fleet.rows.size())
+	return was.hash != now.hash
+
+## An order as a player gives it. For a planet asleep it waits there, and the planet wakes for it.
+func _order(op: String, cmd: Dictionary, pid: int, body: int) -> bool:
+	if not ms[0].asleep(body):
+		return _act(op, func(m): F._do(m, cmd.duplicate(true), pid, body))
+	_act("order that waits", func(m): F._do(m, cmd.duplicate(true), pid, body))
+	if (ms[0].naps[body].held as Array).is_empty():
+		return false
+	_wake(body)
+	return _act(op, func(m): m.apply_due())
+
+## The planet wakes: it has what it had, and what its towns did meanwhile as the news tell it.
+func _wake(id: int) -> void:
+	var u = ms[0]
+	var was: Dictionary = _known().count
+	var slept: int = u.tick - int(u.naps[id].since)
+	for m in ms:
+		Rest.wake(m, id)
+	known = {}
+	if u.asleep(id):
+		_wrong("it does not wake")
+		return
+	var more := {}
+	for pid in PLAYERS:
+		var e: Dictionary = (u.told.get(pid, {}) as Dictionary).get(id, {})
+		if slept > 0 and not e.is_empty() and int(e.tick) == u.tick:
+			for g: Array in e.goods:
+				Census._good(more, int(g[0]), int(g[1]))
+				_did("goods in the news")
+			Census._n(more, "people", int(e.came) + int(e.born))
+			_did("people in the news", int(e.came) + int(e.born))
+	var d := Census.diff(_things(Census.add(was, more)), _things(_known().count))
+	if not d.is_empty():
+		_wrong("woken after %d ticks: %s" % [slept, str(d.slice(0, 8))])
+	_heroes("wake")
+	_did("wakes")
+
+static func _things(d: Dictionary) -> Dictionary:
+	var out := {}
+	for k: String in d:
+		if k in ["people", "units", "squads", "coins"] or k.begins_with("good ") or k.begins_with("arms ") or k.begins_with("unit kind") \
+				or k.begins_with("supply "):
+			out[k] = d[k]
+	return out
+
+# --- What happens between two trips -------------------------------------------------------------------------------------
+
+## The test puts something into the world, on every machine alike.
+func _edit(what: Callable) -> void:
+	for m in ms:
+		what.call(m)
+	known = {}
+
+func _steps(k: int) -> void:
+	if k <= 0:
+		return
+	var u = ms[0]
+	var was := {}
+	for r: Dictionary in u.fleet.rows:
+		was[int(r.id)] = JSON.stringify(r.load)
+	var slept: bool = u.asleep(u.target())
+	for m in ms:
+		for i in k:
+			m.step()
+	known = {}
+	if u.asleep(u.target()) != slept:
+		_did("woke by itself" if slept else "fell asleep by itself")
+	for r: Dictionary in u.fleet.rows:
+		if was.has(int(r.id)) and int(r.ph) == Ships.Ph.WAY and JSON.stringify(r.load) != was[int(r.id)]:
+			_wrong("the load of ship %d changed on the way" % int(r.id))
+	_heroes("%d ticks" % k)
+
+static func _free(s, c, w: int, h: int) -> Vector2i:
+	for r in range(5, 40):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var ok := true
+				for oy in range(-1, h + 1):
+					for ox in range(-1, w + 1):
+						ok = ok and s.world.passable(posmod(c.home.x + dx + ox, Defs.WORLD_W), c.home.y + dy + oy)
+				if ok:
+					return Vector2i(posmod(c.home.x + dx, Defs.WORLD_W), c.home.y + dy)
+	return Vector2i(-1, -1)
+
+static func _build(s, pid: int, kind: String) -> void:
+	var c = s.player(pid).colony
+	var at := _free(s, c, Defs.bdef(kind).size.x, Defs.bdef(kind).size.y)
+	if at.x < 0:
+		return
+	var b: Dictionary = c._new_building(kind, at.x, at.y)
+	c._add_building(b)
+	c.debug_complete(int(b.id))
+
+static func _fill(u, body: int, pid: int) -> void:
+	for id: int in Pad.of(u.bodies[body], pid):
+		u.bodies[body].player(pid).colony.building(id)["rk"] = {"s": Pad.STEPS.size(), "n": 0}
+
+## The towns get what they need to go on: people, bread and goods, soldiers, full rockets, something in the bag.
+func _supply() -> void:
+	var u = ms[0]
+	for id: int in u.ids:
+		for pid in PLAYERS:
+			var p = u.bodies[id].player(pid)
+			if p == null or p.colony == null:
+				continue
+			var c = p.colony
+			var few: int = 18 if id == u.HOME else 3
+			if c.agents.size() < few:
+				_edit(func(m): ShipTest._grow(m.bodies[id], pid, 4))
+			if rng.randi_range(0, 9) == 0:
+				var r: int = [Defs.Res.BREAD, 0, 3, 6][rng.randi_range(0, 3)]
+				if int(c.stock[r]) < 120:
+					_edit(func(m): m.bodies[id].player(pid).colony.deposit_goods(r, 50))
+			if (c.mil == null or c.mil.sol.size() < 10) and rng.randi_range(0, 14) == 0:
+				var cls: int = [0, 1, 3, 4][rng.randi_range(0, 3)]
+				var men := rng.randi_range(1, 4)
+				var left: int = [-1, 900][rng.randi_range(0, 1)]
+				var kit: Array = [] if rng.randi_range(0, 1) == 0 else [rng.randi_range(0, 5), rng.randi_range(0, 2)]
+				_edit(func(m): ShipTest._squad(m.bodies[id], pid, cls, men, left, kit))
+			if rng.randi_range(0, 3) == 0 and (id == u.HOME or rng.randi_range(0, 5) == 0):
+				if Pad.of(u.bodies[id], pid).is_empty():
+					_edit(func(m): _build(m.bodies[id], pid, "warehouse"))
+					_edit(func(m): _build(m.bodies[id], pid, Pad.KIND))
+				_edit(func(m): _fill(m, id, pid))
+			if p.present and rng.randi_range(0, 19) == 0:
+				var good: String = Defs.RES_IDS[rng.randi_range(0, 6)]
+				var many := rng.randi_range(1, 9)
+				_edit(func(m):
+					var s = m.bodies[id]
+					s._flush_hero()
+					s.player(pid).hero.pack[good] = many
+					ShipTest._sync_pack(s, s.player(pid)))
+
+## Somebody leaves or comes back. Who comes back has the host's save on a machine of his own.
+func _come_and_go() -> void:
+	var u = ms[0]
+	var pid := rng.randi_range(0, PLAYERS - 1)
+	if u.online(pid):
+		if rng.randi_range(0, 24) == 0:
+			_act("leaves", func(m): _tell(m, Commands.player_offline(0, pid)))
+			if u.where(pid) < 0:
+				_did("leaves in the ship")
+	elif rng.randi_range(0, 5) == 0:
+		if ms.size() == 1:
+			var got: Array = RestTest._reload(u)
+			if got[0] != "":
+				_wrong("the friend can't load the world: %s" % got[0])
+			else:
+				ms.append(got[1])
+				friend = 0
+				_same("joins")
+				_did("machines joined")
+		if u.where(pid) < 0:
+			_did("joins in the ship")
+		_act("joins", func(m): _tell(m, Commands.player_online(0, pid)))
+	if ms.size() > 1:
+		friend += 1
+		if friend % 10 == 0:
+			_same("%d rounds together" % friend)
+		if friend >= STAYS and ms.size() > 1:
+			ms = [ms[1]]                # the host leaves for good: the world goes on from what the friend has
+			known = {}
+			_did("hosts changed")
+
+static func _tell(u, cmd: Dictionary) -> void:
+	u.enqueue_net(cmd)
+	u.apply_due()
+
+## The other planet falls asleep as soon as nobody needs it, sleeps for days, and wakes for an order.
+func _nights(to: int) -> void:
+	var u = ms[0]
+	if u.awake(to):
+		if int(Rest._row(u, to).stay) > u.tick and rng.randi_range(0, 3) == 0:
+			_edit(func(m): Rest._row(m, to).stay = m.tick)         # as if its minute were over
+		if rng.randi_range(0, 1) == 0 and Rest.why_awake(u, to) == "":
+			_act("sleeps", func(m): Rest.put_to_sleep(m, to))
+	elif u.asleep(to):
+		if rng.randi_range(0, 5) == 0:
+			var more := rng.randi_range(0, 2 * Defs.DAY_TICKS)
+			_edit(func(m): m.naps[to].since = maxi(0, int(m.naps[to].since) - more))
+		var pid := rng.randi_range(0, PLAYERS - 1)
+		if rng.randi_range(0, 7) == 0 and u.online(pid):
+			_order("town order", RestTest._order(to, rng.randi_range(0, 1) == 0, pid), pid, to)
+
+# --- The trips -----------------------------------------------------------------------------------------------------------
+
+func _want(body: int, pid: int) -> Dictionary:
+	var s = ms[0].bodies.get(body)
+	if s == null:
+		return {"goods": [[Defs.Res.BREAD, rng.randi_range(1, 20)]]}
+	return ShipTest._want(s, pid, rng)
+
+## A place for ship r on planet `to`: mostly a good one. (-1, -1) = he picks none.
+func _place(r: Dictionary, to: int) -> Vector2i:
+	var u = ms[0]
+	var k := rng.randi_range(0, 9)
+	if k == 0:
+		return Vector2i(rng.randi_range(-2, Defs.WORLD_W + 1), rng.randi_range(-2, Defs.WORLD_H + 1))
+	if u.population(int(r.pid), to) < 0:
+		return spots[rng.randi_range(0, spots.size() - 1)] if k < 8 else Vector2i(-1, -1)
+	if k < 5 or not u.awake(to):
+		return Vector2i(-1, -1)
+	var h: Vector2i = u.bodies[to].player(int(r.pid)).colony.home
+	for i in 8:
+		var q := Vector2i(posmod(h.x + rng.randi_range(-30, 30), Defs.WORLD_W), h.y + rng.randi_range(-30, 30))
+		if u.landing(to, q.x, q.y, int(r.id)) == "":
+			return q
+	return Vector2i(-1, -1)
+
+## A town over the cap for a while: the hero gets out alone there, his people wait or are sent on.
+func _crowd(body: int, pid: int) -> void:
+	var p = ms[0].bodies[body].player(pid) if ms[0].awake(body) else null
+	if p == null or p.colony == null or not crowd.is_empty() or p.colony.agents.size() > Defs.POP_MAX:
+		return
+	var more: int = Defs.POP_MAX + 1 - p.colony.agents.size()
+	crowd = [body, pid, p.colony.agents.map(func(a): return int(a.id))]
+	_edit(func(m): ShipTest._grow(m.bodies[body], pid, more))
+
+func _room_again() -> void:
+	if crowd.is_empty() or rng.randi_range(0, 3) > 0 or not ms[0].awake(crowd[0]):
+		return
+	var was: Array = crowd
+	crowd = []
+	for m in ms:
+		var c = m.bodies[was[0]].player(was[1]).colony
+		for a in c.agents.duplicate():
+			if not was[2].has(int(a.id)):
+				c._kill(a, "a test")
+	known = {}
+
+func _arrive(r: Dictionary) -> void:
+	var u = ms[0]
+	var id := int(r.id)
+	var to := int(r.to)
+	if u.asleep(to):
+		_wake(to)
+	var c: Dictionary = r.load
+	var had := {"people": (c.get("people", []) as Array).size(), "squads": (c.get("squads", []) as Array).size(),
+		"soldiers": Manifest.soldiers_in(c), "goods": Manifest.goods_in(c), "heroes": 1 if c.has("hero") else 0}
+	if had.heroes == 1 and had.people + had.squads > 0 and rng.randi_range(0, 5) == 0:
+		_crowd(to, int(r.pid))
+	_act("arrives", func(m): F._arrive(m, id))
+	if had.heroes == 1 and u.where(int(r.pid)) == to and not u.fleet.ship(id).is_empty() and int(u.fleet.ship(id).ph) == Ships.Ph.WAY:
+		_did("hero alone")
+	if int(u.fleet.ship(id).get("ph", Ships.Ph.LOADING)) != Ships.Ph.WAY:
+		_did("trips")
+		for k: String in had:
+			_did("landed " + k, had[k])
+		if not u.online(int(r.pid)):
+			_did("landed offline")
+
+func _turn(pid: int, to: int) -> void:
+	var u = ms[0]
+	var rows: Array = u.fleet.rows.filter(func(r): return int(r.pid) == pid)
+	var on: bool = u.online(pid)
+	if on and (rows.is_empty() or (rows.size() < 3 and rng.randi_range(0, 2) == 0)):
+		var body: int = to if u.awake(to) and u.population(pid, to) >= 0 and rng.randi_range(0, 2) == 0 else u.HOME
+		var pads := Pad.of(u.bodies[body], pid)
+		if not pads.is_empty():
+			_order("load", Commands.space_load(0, pads[0], _want(body, pid)), pid, body)
+		return
+	if rows.is_empty():
+		return
+	var r: Dictionary = rows[rng.randi_range(0, rows.size() - 1)]
+	var id := int(r.id)
+	var k := rng.randi_range(0, 99)
+	if int(r.ph) == Ships.Ph.LOADING:
+		if not on:
+			return
+		var body := int(r.from)
+		var pad := int(r.pad)
+		var there: int = u.HOME if body == to else to
+		if k < 25:
+			_order("load", Commands.space_load(0, pad, _want(body, pid)), pid, body)
+		elif k < 40:
+			_order("unload", Commands.space_unload(0, pad), pid, body)
+		elif k < 43 and pad > 0:
+			_act("rocket gone", func(m):
+				m.bodies[body].player(pid).colony.building(pad).erase("rk")
+				Flights.fly(m))
+		else:
+			var at := _place(r, there)
+			_order("launch", Commands.space_launch(0, pad, there, at.x, at.y), pid, body)
+	elif on and u.fleet.phase(r, u.tick) == Ships.Ph.WAITING and k < 40:
+		var there: int = u.HOME if int(r.to) == to else to
+		var at := _place(r, there)
+		_order("sent on", Commands.space_launch(0, -id, there, at.x, at.y), pid, u.HOME)
+	elif int(r.ph) == Ships.Ph.WAY:
+		if k < 5:
+			var gone := Census.of_load(r.load)
+			gone.erase("heroes")
+			gone.erase("hero hp")
+			_act("lost", func(m): Flights.lose(m, id), gone)
+		elif k < 10 and on:
+			_order("name", Commands.space_name(0, id, ["Dawn", "Old Tom", "  ", "Kite 2"][rng.randi_range(0, 3)]), pid, u.HOME)
+		elif k < 45 and on:
+			var at := _place(r, int(r.to))
+			_order("land", Commands.space_land(0, id, at.x, at.y), pid, u.HOME)
+		else:
+			_arrive(r)
+
+func test_trips_a_thousand_with_three_players(p_t) -> void:
+	t = p_t
+	var ms0 := Time.get_ticks_msec()
+	rng.seed = 20261222
+	var u = Universe.around(PadTest._town(0))
+	u.home.add_player("Sam", "Free Folk", 1)
+	u.home.add_player("Kim", "", 2)
+	t.check(u.home.players.size() == PLAYERS, "three players")
+	ms = [u]
+	var to: int = u.target()
+	spots = u.good_spots(to, 0)
+	t.check(spots.size() > 1, "%d places to land" % spots.size())
+	for pid in PLAYERS:
+		if Pad.of(u.home, pid).is_empty():
+			_build(u.home, pid, "warehouse")
+			_build(u.home, pid, Pad.KIND)
+		t.check(Pad.of(u.home, pid).size() == 1, "player %d has a launch pad" % pid)
+		_fill(u, u.HOME, pid)
+	var rounds := 0
+	while int(n.get("trips", 0)) < TRIPS and rounds < ROUNDS and bad < 5:
+		rounds += 1
+		_steps(rng.randi_range(0, 10) if rng.randi_range(0, 199) > 0 else 600)
+		_supply()
+		_come_and_go()
+		_nights(to)
+		_room_again()
+		_turn(rng.randi_range(0, PLAYERS - 1), to)
+	_same("at the end")
+	_steps(2000)
+	_same("2000 ticks later")
+	u = ms[0]
+	for id: int in u.ids:
+		t.check(Census.books(u.bodies[id]) == "", "books of planet %d: %s" % [id, Census.books(u.bodies[id])])
+	dig = ShipTest._mix(dig, F._hash(u).hash())
+	var names: Array = n.keys()
+	names.sort()
+	print("SPACEWIRE TRIPS rounds=%d tick=%d %d ms" % [rounds, u.tick, Time.get_ticks_msec() - ms0])
+	print("SPACEWIRE TRIPS %s" % ", ".join(names.map(func(k): return "%s %d" % [k, int(n[k])])))
+	print("SPACEWIRE TRIPS digest=%d lost or doubled=%d" % [dig, bad])
+	t.check(int(n.get("trips", 0)) >= TRIPS, "only %d trips" % int(n.get("trips", 0)))
+	for k: String in ["sleeps", "wakes", "machines joined", "hosts changed", "lost", "rocket gone", "leaves in the ship", "joins in the ship",
+			"hero alone", "sent on", "landed offline", "landed people", "landed squads", "landed goods", "landed heroes", "launch refused", "load refused"]:
+		t.check(int(n.get(k, 0)) >= 10, "too few of '%s': %d" % [k, int(n.get(k, 0))])
+	ms = []

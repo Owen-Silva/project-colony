@@ -66,15 +66,18 @@ static func trip_ticks(gal: Galaxy, from: int, to: int) -> int:
 	var far := absi(int(gal.body(from).get("orbit", 0)) - int(gal.body(to).get("orbit", 0)))
 	return clampi(TRIP_MIN + maxi(0, far - 1) * TRIP_STEP, TRIP_MIN, TRIP_MAX)
 
-## Off it goes; the arrival tick is fixed now. "" or why not.
+## Off it goes, from the ground or from over a planet where it waits; the arrival tick is fixed now. "" or why not.
 func launch(id: int, to: int, now: int, ticks: int) -> String:
 	var r := ship(id)
 	if r.is_empty():
 		return E_NO_SHIP
-	if int(r.ph) != Ph.LOADING:
+	var up := phase(r, now) == Ph.WAITING
+	if int(r.ph) != Ph.LOADING and not up:
 		return E_NOT_LOADING
-	if to == int(r.from):
+	var here := int(r.to if up else r.from)
+	if to == here:
 		return E_SAME
+	r.from = here
 	r.to = to
 	r.t0 = now
 	r.t1 = now + clampi(ticks, TRIP_MIN, TRIP_MAX)
