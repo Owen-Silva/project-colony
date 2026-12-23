@@ -20,7 +20,7 @@ static func _march(t, off: int) -> Array:
 	var s = u.bodies[to]
 	var cid := Z._quarrel(u, to, true)
 	TW._rich(s, cid)
-	s.raids.cols[Raids.K_PROT_FROM] = -10 * Defs.DAY_TICKS    # (no shield of a new colony)
+	s.raids.reprotect(0, -10 * Defs.DAY_TICKS)    # (no shield of a new colony; set this way it is saved too)
 	var sid: int = s.civs.civs[cid].settlements[0]
 	var c: Dictionary = s.civs.sets[sid]
 	var squads := TT._troops(s, 24, int(c.x) + int(c.r) + off, int(c.y))
