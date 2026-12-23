@@ -27,10 +27,12 @@ const BACK_WAIT_MS := 4000           # the ship did not empty by then: the plan 
 ## What a first base starts with: a crew, wood and stone for the first houses, food until the first harvest. Bread and
 ## meat stand in when there is little plain food.
 const BASE_PEOPLE := 4
-const BASE_GOODS := [[R.LOGS, 80], [R.STONE, 40], [R.PLANKS, 40]]
-const BASE_FOOD := 120
+## All of it fits into the new town's first store, with a little room left to gather.
+const BASE_GOODS := [[R.LOGS, 80], [R.STONE, 20], [R.PLANKS, 30]]
+const BASE_FOOD := 100
 const FOODS := [R.BREAD, R.MEAT, R.FOOD]
-const BASE_LINE := "A first base needs at least 1 grown settler. Bring food, logs and stone too: nobody there has any."
+const BASE_LINE := "A first base needs at least 1 grown settler. Bring food, logs and stone too: nobody there has any. It has room for %d goods."
+const OVER_LINE := "The new base has room for %d of these %d goods. %d will wait on the ship."
 
 var root: Control
 var panel: PanelContainer
@@ -140,7 +142,7 @@ func _left(v: VBoxContainer) -> void:
 	var gap := Control.new()             # may shrink to nothing
 	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(gap)
-	base_line = _label(v, BASE_LINE, "BaseLine")
+	base_line = _label(v, BASE_LINE % base_store(), "BaseLine")
 	_wrap(base_line)
 	base_line.add_theme_color_override("font_color", Inventory.HEADING)
 	base_btn = _button(v, "Pack for a new base", "PackBase")
@@ -303,6 +305,27 @@ static func _count(p: Dictionary) -> int:
 		n += int(p.goods[r])
 	return n
 
+## A new base has nothing but its first crate.
+static func base_store() -> int:
+	return int(Defs.def("crate").store)
+
+## How many of these goods it takes in: like sim/colony.gd room_for(), some of the crate is kept for food.
+static func base_takes(p: Dictionary) -> int:
+	var store := base_store()
+	var food := 0
+	for r in p.goods:
+		if int(Defs.MEAL_VALUE[int(r)]) > 0:
+			food += int(p.goods[r])
+	var kept := mini(store / 2, maxi(Defs.FOOD_ROOM_MIN, int(p.people) * Defs.FOOD_ROOM_PER_COLONIST))
+	var other := mini(_count(p) - food, store - maxi(0, kept - food))
+	return other + mini(food, store - other)
+
+## "" or that not all of it fits into a new base.
+static func over_line(p: Dictionary) -> String:
+	var n := _count(p)
+	var fits := base_takes(p)
+	return OVER_LINE % [fits, n, n - fits] if n > fits else ""
+
 ## What could be on the ship of this good: free in storage, and what is aboard already.
 func _have(r: int, on: Dictionary) -> int:
 	return Manifest.free_goods(_sim.colony, r) + int(on.goods.get(r, 0))
@@ -425,7 +448,8 @@ func refresh(uni, sim) -> void:
 	var full := "The ship has room for %d settlers." % Manifest.MAX_PEOPLE
 	_off(crew_plus, "" if int(plan.people) < top else full if top >= Manifest.MAX_PEOPLE else "Nobody else can leave the town.")
 	_text(crew_note, "%d grown colonists can leave the town." % (_can.size() + int(on.people)))
-	_show(base_line, _to >= 0 and not uni.planets_of(_me).has(_to))
+	var fresh: bool = _to >= 0 and not uni.planets_of(_me).has(_to)
+	_show(base_line, fresh)
 	var left := Manifest.MAX_GOODS - _count(plan)
 	_text(room_lbl, "Room for %d more of %d" % [left, Manifest.MAX_GOODS])
 	room_bar.value = Manifest.MAX_GOODS - left
@@ -455,8 +479,9 @@ func refresh(uni, sim) -> void:
 	_show(none_lbl, not any)
 	_show(scroll, any)
 	var why := why_not(on)
-	_text(note, why if why != "" else load_line(plan))
-	note.add_theme_color_override("font_color", WHY_RED if why != "" and not same(plan, on) else Inventory.HEADING)
+	var over := over_line(plan) if fresh and _wait == 0 else ""
+	_text(note, over if over != "" else why if why != "" else load_line(plan))
+	note.add_theme_color_override("font_color", WHY_RED if over != "" or (why != "" and not same(plan, on)) else Inventory.HEADING)
 	_off(load_btn, why)
 	_text(load_btn, "Empty the ship" if empty(plan) and not empty(on) else "Load the ship")
 	_off(clear_btn, "Nothing is picked yet." if empty(plan) else "")

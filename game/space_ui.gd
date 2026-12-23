@@ -21,9 +21,15 @@ const ShipCard = preload("res://ui/ship_card.gd")
 const ShipView = preload("res://game/ship_view.gd")
 const FlightScreen = preload("res://ui/flight_screen.gd")
 const AwayCard = preload("res://ui/away_card.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")
 const HOME := 0
 const PICK_FIRST := "Pick a place to land first. Press Where to."
 const NO_PLANET := "No planet near here has ground to land on."
+const FULL_QUIET_MS := 180000         # a new town that starts full was told so in its own words: the red box waits
+const SAY_MS := 7000
+const NEW_FULL := "Your new town on %s is full. %d goods wait on the ship: build Storage, then take them off."
+const NEW_FULL_ALL := "Your new town on %s is full. Build Storage first, then gather more."
+const WAITING_GOODS := "%d goods wait on the ship: your town on %s has no room for them."
 
 var main
 var view                             # game/planet_view.gd: which planet I look at, and from where
@@ -40,6 +46,9 @@ var ships                            # game/ship_view.gd: ships in the world
 
 var _copy = null                     # my own look at a planet nobody is awake on: sim/world.gd, read only
 var _copy_of := -1
+var _trips := {}                     # my ships in the air: id -> [planet they fly to, I had a town there]
+var _quiet := {}                     # body id -> msec until which the red storage box waits there
+var _say := ""                       # a word about a landing, said when the ship is down and seen
 var _spots := {}                     # body id -> Universe.good_spots() while the travel map or the picker is open
 
 static func attach(p_main) -> Node:
@@ -118,6 +127,10 @@ func reset() -> void:
 	_copy = null
 	_copy_of = -1
 	_spots.clear()
+	_trips.clear()
+	_quiet.clear()
+	_say = ""
+	main.hud_survival.box_waits = false
 	ships.reset()
 	flight.reset()
 	away.reset()
@@ -139,6 +152,7 @@ func refresh() -> void:
 			card.close()
 		else:
 			card.show_ship(main.sim, r, main.uni.body_name(int(r["from"])))
+	_landings()
 	if main.uni.has_away():
 		away.look(main.uni.news(main.me), main.uni.tick, not main._modal() and not main.map_view.visible, here())
 	if main.uni.fleet.rows.is_empty():
@@ -175,6 +189,48 @@ func _watch(r: Dictionary) -> void:
 			close()
 			flight.arrive()               # the sky goes dark, and the ground comes up out of it
 			view.watch(int(r.to), at)
+
+## What is left on a ship of mine that came down, in one line, once its landing is over. A new town that starts full gets
+## this line and not the red box at once.
+func _landings() -> void:
+	var uni = main.uni
+	var up := {}
+	for r: Dictionary in uni.ships(main.me):
+		var id := int(r.id)
+		if int(r.phase) != 0:
+			up[id] = _trips.get(id, [int(r.to), uni.planets_of(main.me).has(int(r.to))])
+		elif _trips.has(id) and int(r["from"]) == int(_trips[id][0]):
+			_is_down(int(r["from"]), bool(_trips[id][1]), LoadScreen._count(_cargo(r)))
+			_trips.erase(id)
+	for id in _trips:
+		if not up.has(id):
+			_is_down(int(_trips[id][0]), bool(_trips[id][1]), 0)   # empty and out of fuel: it is no ship any more
+	_trips = up
+	var busy: bool = view.riding() or _watched == 2
+	if _say != "" and not busy:
+		main.hud.toast(_say, [], SAY_MS)
+		_say = ""
+	var till: int = _quiet.get(here(), 0)
+	if till != 0 and not busy:
+		var c = main.my_colony()
+		if Time.get_ticks_msec() > till or (c != null and SurvivalHud.goods_room(c) > 0):
+			_quiet.erase(here())
+			till = 0
+	main.hud_survival.box_waits = busy or till != 0
+
+func _is_down(body: int, old: bool, left: int) -> void:
+	var nm: String = main.uni.body_name(body)
+	if old:
+		if left > 0:
+			_say = WAITING_GOODS % [left, nm]
+		return
+	var s = main.uni.bodies.get(body)
+	var p = s.player(main.me) if s != null else null
+	if p == null or p.colony == null:
+		return
+	if left > 0 or SurvivalHud.goods_room(p.colony) <= 0:
+		_say = NEW_FULL % [nm, left] if left > 0 else NEW_FULL_ALL % nm
+		_quiet[body] = Time.get_ticks_msec() + FULL_QUIET_MS
 
 ## A ship takes off: the panels about it have nothing left to say, and they would stand before it.
 func _pad_away() -> void:
@@ -263,7 +319,12 @@ static func _cargo(ship: Dictionary) -> Dictionary:
 func flight_view(_sim, pad: int) -> Dictionary:
 	var ship := _ship(pad)
 	var pick := _pick(pad)
-	var words := LoadScreen.load_line(_cargo(ship))
+	var cargo := _cargo(ship)
+	var words := LoadScreen.load_line(cargo)
+	if goal() >= 0 and not main.uni.planets_of(main.me).has(goal()):
+		var over := LoadScreen.over_line(cargo)
+		if over != "":
+			words += "\n" + over
 	if not pick.is_empty():
 		words += "\nLanding on %s: %s" % [main.uni.body_name(pick.to), pick.line]
 	return {"info": words, "why": why_not(pad, ship, pick)}
