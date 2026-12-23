@@ -72,10 +72,12 @@ func scene_test_locked_tile_says_needs(t) -> void:
 		var inv = Inventory.new()
 		t.root.add_child(inv)
 		inv.open(s)
+		if inv._cit_tags.is_empty():       # citizens on: the crests stand on the tiles
+			inv._make_cit_marks()
 		GameTheme.rescale_tree(inv)
 		for i in 3:
 			_sort_tree(inv)
-		for id in ["mine", "town_hall"]:
+		for id in ["mine", "smelter", "machine_shop", "town_hall"]:
 			var tile: Control = inv.tiles[id]
 			var needs := tile.get_node_or_null("LockNeeds") as Label
 			var why := tile.get_node_or_null("LockWhy") as Label
@@ -86,7 +88,11 @@ func scene_test_locked_tile_says_needs(t) -> void:
 			t.check(needs.visible and why.visible, "%s: both tags show while it is locked" % id)
 			var lock: Control = inv._lock_marks[id]
 			var name_l: Control = inv._tile_bodies[id].get_child(1)
-			for other: Control in [lock, why, name_l]:
+			var others: Array = [lock, why, name_l]
+			t.check(inv._cit_tags.has(id) == Inventory.families_build(id), "%s: the crest is there for a family-built kind" % id)
+			if inv._cit_tags.has(id):
+				others.append(inv._cit_tags[id])
+			for other: Control in others:
 				t.check(not needs.get_global_rect().intersects(other.get_global_rect()), "scale %d %s: Needs %s stays off %s %s" % [k,
 					id, needs.get_global_rect(), other.name, other.get_global_rect()])
 			t.check(tile.get_global_rect().encloses(needs.get_global_rect()), "scale %d %s: Needs inside its tile" % [k, id])

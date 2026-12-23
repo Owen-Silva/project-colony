@@ -772,8 +772,10 @@ func _make_tile(e: Dictionary) -> Control:
 		# body so it stays full colour; the full "Research X first" stays on hover.
 		# lane nits-1224 (look-1223 #22): "Civics" alone over "Town Hall" read as a second name of the building, so
 		# "Needs" stands in front of it, on the padlock's line in the tile's other corner.
-		var needs := _lock_tag(t, "LockNeeds", "Needs")
-		needs.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		# A family-built kind has its crest in that corner: there it stands between the crest and the padlock.
+		var needs := _lock_tag(t, "LockNeeds", NEEDS)
+		if not families_build(id):
+			needs.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		needs.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		_lock_whys[id] = [needs, _lock_tag(t, "LockWhy", why_txt)]
 	t.gui_input.connect(_on_tile_input.bind(id))
@@ -816,11 +818,17 @@ static func label_width(text: String) -> int:
 
 ## Catalog tile width in art px: TILE, or wider so the whole name shows (Slot frame 4 + 2 px air each side; lane
 ## fix-screens: was 1, the names touched the frame at 2560) and, for a kind research unlocks, its tech's name too
-## (the "LockWhy" tag on a locked tile, 1 px of tag on each side): the width never changes when the lock does.
+## (the "LockWhy" tag on a locked tile, 1 px of tag on each side) and, on a family-built one, crest + "Needs" + padlock
+## side by side (nits-1224): the width never changes when the lock does.
+const NEEDS := "Needs"
 static func tile_width(name: String, id: String = "") -> float:
 	var w := maxf(TILE.x / 2.0, label_width(name) + 11)
 	var why := lock_word(id)
-	return w if why == "" else maxf(w, label_width(why) + 13)
+	if why == "":
+		return w
+	if families_build(id):
+		w = maxf(w, label_width(NEEDS) + 2 + 2 * (OwnMarks.CHIP_SIZE.x + 1) + 8)
+	return maxf(w, label_width(why) + 13)
 
 ## The tech that unlocks catalog item `id` ("Mining"; "" = never locked): the short reason on a locked tile.
 static func lock_word(id: String) -> String:
