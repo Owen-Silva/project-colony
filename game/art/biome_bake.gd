@@ -504,7 +504,7 @@ static func base_species(set, idx: Dictionary = {}) -> Dictionary:
 ## Strange biomes: the tree / tuft / bush sprites that are stone, not plants, so object_layer.gd draws them without
 ## wind. Key -> the sprite's first segment without its digits; "" = every sprite of the biome. Earth biomes: none.
 const STONE := {"crystal": [""], "barren": [""], "salt": ["tree_pillar"], "rust": ["tree_pipe"],
-	"bone": ["tree_rib", "tree_shell"]}
+	"bone": ["tree_rib", "tree_shell"], "coral": ["tree_fan", "tree_tube", "tree_horn"]}
 
 static func is_stone(name: String) -> bool:
 	if not name.begins_with("bio/"):
@@ -525,6 +525,7 @@ const WOODS := {
 	"salt": [["tree_hung"], ["tree_pillar"], ["tree_snag"]],
 	"barren": [["tree_slab", "tree_spire"], ["tree_spire"], ["tree_stack"]],
 	"bone": [["tree_rib"], ["tree_shell"], ["tree_thorn"]],
+	"coral": [["tree_fan"], ["tree_tube"], ["tree_horn"]],
 }
 const LOW := "_low"
 enum { WOOD_LEAD, WOOD_LEAD_LOW, WOOD_SECOND, WOOD_SECOND_LOW, WOOD_RARE }
