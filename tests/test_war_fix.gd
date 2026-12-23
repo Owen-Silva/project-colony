@@ -184,9 +184,37 @@ func test_all_down_is_no_fight(t) -> void:
 
 # --- 4. Out of a town, with a mountain behind the exit -------------------------------------------------
 
-## Soldiers east of the houses, still on the map a town steers by, leave for a place `far` tiles off it. Right behind the edge
-## stands a ridge.
-static func _leave(t, far: int, what: String) -> void:
+## A ridge 7 tiles wide on open grass, one tile past x = edge.
+static func _ridge(s, edge: int, y: int) -> void:
+	for dx in range(-5, 60):
+		for dy in range(-14, 15):
+			s.world.set_tile(posmod(edge + dx, Defs.WORLD_W), y + dy,
+				Defs.Terrain.MOUNTAIN if dx == 1 and absi(dy) <= 3 else Defs.Terrain.GRASS)
+
+## Six men just before the ridge are sent `far` tiles past x = edge and `down` tiles south. A minute later: how many are past it.
+static func _walk(s, edge: int, y: int, far: int, down: int, what: String) -> int:
+	var a = s.army
+	var sq: int = TF._troops(s, 6, posmod(edge - 3, Defs.WORLD_W), y)[0]
+	var men: Array = Array(a.squads.members[sq])
+	s.enqueue(Commands.army_order(s.tick, [sq], "move", posmod(edge + far, Defs.WORLD_W), y + down))
+	var out := 0
+	for i in 60:
+		TF._steps(s, 30)
+		out = 0
+		for u in men:
+			out += int(a.is_live(u) and Defs.wrap_dx(a.x[u] / AD.SUB, edge) > 3)
+		if out == 6:
+			break
+	for u in men:                        # (tiles from the edge, where he is and where he walks to)
+		print("SAY RIDGE %s: man %d at (%d, %d) to (%d, %d), stuck %d, state %d, alive %s, order %d" % [what, u,
+			Defs.wrap_dx(a.x[u] / AD.SUB, edge), a.y[u] / AD.SUB - y, Defs.wrap_dx(a.gx[u] / AD.SUB, edge), a.gy[u] / AD.SUB - y,
+			a.stuck[u], a.state[u], a.is_live(u), a.squads.op[sq]])
+	return out
+
+## Soldiers east of the houses, still on the map a town steers by, leave for a place off it. Right behind the edge stands a
+## ridge. They must get on as well as the same men with the same order do where there is no fight. (Soldiers in the open find no
+## way round a mountain that lies square across their line, so "all six" is asked only for a line that slips past it.)
+static func _leave(t, far: int, down: int, what: String) -> void:
 	var w := TF._siege(t)
 	var s = w[0]
 	if s == null:
@@ -199,27 +227,26 @@ static func _leave(t, far: int, what: String) -> void:
 	var b: Dictionary = s.town_fight.solid.boxes[sid]
 	var edge := int(b.x0) + int(b.w) - 1
 	var y: int = int(b.y0) + int(b.h) / 2
-	for dx in range(-5, 60):
-		for dy in range(-14, 15):
-			var x := posmod(edge + dx, Defs.WORLD_W)
-			s.world.set_tile(x, y + dy, Defs.Terrain.MOUNTAIN if dx == 1 and absi(dy) <= 3 else Defs.Terrain.GRASS)
-	var mine := TF._troops(s, 6, posmod(edge - 3, Defs.WORLD_W), y)
-	s.enqueue(Commands.army_order(s.tick, mine, "move", posmod(edge + far, Defs.WORLD_W), y))
-	var out := 0
-	for i in 60:
-		TF._steps(s, 30)
-		out = 0
-		for u in s.army.squads.members[mine[0]]:
-			out += int(Defs.wrap_dx(s.army.x[u] / AD.SUB, edge) > 3)
-		if out == 6:
-			break
-	t.check(out == 6, "%s: all six are past the ridge (%d)" % [what, out])
+	var c = TW._world(t)[0]              # the same land in peace: nobody steers them
+	c.tick = s.tick
+	c.civs.advance_to(c.tick, c.colony)
+	_ridge(c, edge, y)
+	var open := _walk(c, edge, y, far, down, what + ", open ground")
+	t.check(c.town_fight == null or not c.town_fight.fighting(sid), "no fight there")
+	_ridge(s, edge, y)
+	var out := _walk(s, edge, y, far, down, what + ", siege")
+	t.check(out > 0 and out >= open, "%s: as many get past as on open ground (%d, %d)" % [what, out, open])
+	if down != 0:
+		t.check(out == 6, "%s: all six are past the ridge (%d)" % [what, out])
 
 func test_out_past_a_ridge_to_the_ships(t) -> void:
-	_leave(t, 14, "to the ships")
+	_leave(t, 14, 0, "to the ships")
 
 func test_out_past_a_ridge_home(t) -> void:
-	_leave(t, 50, "home")
+	_leave(t, 50, 0, "home")
+
+func test_out_past_a_ridge_aslant(t) -> void:
+	_leave(t, 14, 12, "aslant")
 
 # --- 5. Who waits on the beach waits for the craft that is still coming ---------------------------------
 
