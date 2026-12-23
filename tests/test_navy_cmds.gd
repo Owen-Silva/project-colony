@@ -189,7 +189,7 @@ func test_navy_recruit_refusals(t) -> void:
 	if un > 0:
 		t.check(_rec(s, un, "patrol_boat") == B.E_PORT_BUILD % "dock", "not finished: '%s'" % _rec(s, un, "patrol_boat"))
 	# 5 tech
-	t.check(_rec(s, ida, "patrol_boat") == B.E_TECH % "naval_yards", "tech: '%s'" % _rec(s, ida, "patrol_boat"))
+	t.check(_rec(s, ida, "patrol_boat") == "needs the Naval yards tech", "tech: '%s'" % _rec(s, ida, "patrol_boat"))
 	c.tech.unlock("naval_yards")
 	# 6 the workers' floor
 	var e6 := _rec(s, ida, "patrol_boat", 25)

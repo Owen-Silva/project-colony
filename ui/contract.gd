@@ -237,10 +237,8 @@ static func lock_line(node: String, nm: String) -> String:
 ## The name on tech card `node` in the Research window, whichever list the card is in (lane ui-words: a list that was
 ## not searched showed the raw id, "Research Radar Aa first").
 static func tech_name(node: String) -> String:
-	for d in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:
-		if String(d.id) == node:
-			return String(d.name)
-	return node.capitalize()
+	var nm := Tech.title_of(node)
+	return nm if nm != node else node.capitalize()
 
 ## "Research Smelting first" (or lock_line's plain reason) for a locked item, else "".
 static func locked_text(sim, id: String) -> String:
@@ -249,13 +247,7 @@ static func locked_text(sim, id: String) -> String:
 	var n := unlock_node(sim, id)
 	if n == "":
 		return ""
-	for d in Tech.TRANSPORT_NODES:   # v0.2.3: a row whose tech is a transport node
-		if d.id == n:
-			return lock_line(n, d.name)
-	for d in Tech.NODES + Tech.NAVY_NODES:   # v0.2.10: the coastal gun, AA gun and radar post wait for a navy node
-		if d.id == n:
-			return lock_line(n, d.name)
-	return lock_line(n, n)
+	return lock_line(n, tech_name(n))
 
 # --- Lane v021-simp-build: defences and the v0.2.1 workshops in the Build picker ---------------------------
 ## The Build dock and the E picker show a "Defence" group: the Army -> Defences list (Defs.catalog_army(): walls,

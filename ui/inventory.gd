@@ -835,12 +835,7 @@ static func lock_word(id: String) -> String:
 	if id == "":
 		return ""
 	var n := Contract.unlock_node(null, id)
-	if n == "":
-		return ""
-	for d in Tech.NODES:
-		if d.id == n:
-			return String(d.name)
-	return n
+	return "" if n == "" else Contract.tech_name(n)
 
 ## A recent-slot label that fits `max_w` art px: the name, else its first word, else that word cut + ".".
 ## The slot's tooltip carries the full name. Default 1 px under SLOT_NAME_W: a name that fills the label

@@ -127,7 +127,7 @@ static func recruit(c, army, pid: int, bid: int, cls: String, n: int, now: int) 
 		return B.E_BARRACKS
 	var tech: String = _tech_of(ci)
 	if tech != "" and not c.tech.unlocked(tech):
-		return B.E_TECH % tech
+		return B.E_TECH % c.tech.name_of(tech)
 	var crew := B.crew_of_cls(ci)
 	var heads := n * crew
 	var floor_ := B.work_floor(population(c))
@@ -718,7 +718,7 @@ static func retrain(c, army, ids_: Array, cls: String, now: int) -> String:
 		return B.E_NONE
 	var tech: String = _tech_of(ci)
 	if tech != "" and not c.tech.unlocked(tech):
-		return B.E_TECH % tech
+		return B.E_TECH % c.tech.name_of(tech)
 	var m = c.mil
 	var want := PackedInt32Array()
 	for v in ids_:

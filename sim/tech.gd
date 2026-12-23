@@ -245,6 +245,14 @@ func cost(id: String) -> int:
 func name_of(id: String) -> String:
 	return String(node(id).get("name", id))
 
+## The name on a tech's card, whichever list the card is in, without a colony's research (its id when no list has it).
+static func title_of(id: String) -> String:
+	for l: Array in [NODES, JOBS_NODES, TRANSPORT_NODES, NAVY_NODES, LEVELS_NODES]:
+		for d in l:
+			if String(d.id) == id:
+				return String(d.name)
+	return id
+
 func unlocked(id: String) -> bool:
 	return done.has(id)
 

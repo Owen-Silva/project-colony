@@ -322,7 +322,7 @@ static func level_unlocked(colony, kind: String, level: int) -> String:
 	var tech = colony.get("tech") if colony != null else null
 	for g in gate_techs(kind, level):
 		if tech == null:
-			return "research %s first" % g
+			return "research %s first" % load("res://sim/tech.gd").title_of(g)
 		if not tech.unlocked(g):
 			var st: int = tech.node_stage(g)
 			if not tech.stage_open(st):

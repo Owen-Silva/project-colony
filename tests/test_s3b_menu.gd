@@ -102,6 +102,30 @@ func scene_test_locked_tile_says_needs(t) -> void:
 		inv.queue_free()
 	GameTheme.ui_scale = keep
 
+## Lane nits-2: a tag on a locked tile read "naval_yards": every reason carries the name on the research card.
+func test_lock_reasons_use_the_research_name(t) -> void:
+	const Tech = preload("res://sim/tech.gd")
+	var names := {}
+	for l: Array in [Tech.NODES, Tech.JOBS_NODES, Tech.TRANSPORT_NODES, Tech.NAVY_NODES, Tech.LEVELS_NODES]:
+		for d in l:
+			names[String(d.id)] = String(d.name)
+	var s = _sim()
+	var seen := 0
+	for e in Contract.catalog_all() + Contract.picker_catalog() + Contract.catalog_transport():
+		var id := String(e.id)
+		var n: String = Contract.unlock_node(null, id)
+		if n != "":
+			seen += 1
+			t.check(names.has(n) and Inventory.lock_word(id) == names[n], "%s: the tag reads '%s', the card '%s'" % [id, Inventory.lock_word(id), names.get(n, "?")])
+		var why: String = Contract.locked_text(s, id)
+		t.check(not why.contains("_"), "%s: '%s'" % [id, why])
+	t.check(seen > 10, "locked kinds were checked (%d)" % seen)
+	for id in ["coastal_gun", "aa_gun", "radar_post"]:
+		t.check(names.values().has(Inventory.lock_word(id)), "%s: tag '%s'" % [id, Inventory.lock_word(id)])
+	var goals = load("res://sim/goals.gd")
+	for id: String in names:
+		t.check(Contract.tech_name(id) == names[id] and goals.tech_name(id) == names[id], "%s: '%s' and '%s'" % [id, Contract.tech_name(id), goals.tech_name(id)])
+
 func scene_test_locked_items_unlock_after_research(t) -> void:
 	var s = _sim()
 	var inv = Inventory.new()

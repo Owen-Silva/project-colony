@@ -98,10 +98,7 @@ static func step_text(st: Array, c = null) -> String:
 
 ## A tech's display name from the tree (the id if it is unknown).
 static func tech_name(id: String) -> String:
-	for n in Tech.NODES:
-		if String(n.id) == id:
-			return String(n.name)
-	return id
+	return Tech.title_of(id)
 
 static func _plural(s: String) -> String:
 	return s + ("es" if s.ends_with("sh") or s.ends_with("ch") else "s")
