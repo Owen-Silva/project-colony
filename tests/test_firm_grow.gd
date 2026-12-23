@@ -24,7 +24,7 @@ static func _staffed(fm, fid: int, w: int) -> void:
 		fm.workers_c[fid * DE.CLS_COUNT + c] = w if c == 0 else 0
 
 static func _demand(c, b) -> String:
-	return String(LG._demand_parts(c, String(b.kind), b)[0][0])
+	return String(LG._demand_parts(c, String(b.kind), b, LG.out_of(c, String(b.kind), b))[0][0])
 
 func test_firm_grow_busy_by_its_posts(t) -> void:
 	var c = CW._town(43, true).colony
@@ -84,9 +84,9 @@ func test_firm_grow_nothing_before_the_charter(t) -> void:
 		var was: int = int(b.get("workers", 0))
 		var cap: int = int(LG.Levels.row(b).cap)
 		b.workers = cap
-		var d1: Array = LG._demand_parts(c, String(b.kind), b)
+		var d1: Array = LG._demand_parts(c, String(b.kind), b, LG.out_of(c, String(b.kind), b))
 		b.workers = 0
-		var d0: Array = LG._demand_parts(c, String(b.kind), b)
+		var d0: Array = LG._demand_parts(c, String(b.kind), b, LG.out_of(c, String(b.kind), b))
 		b.workers = was
 		if d1[0][0] == "short_output":
 			continue
@@ -365,9 +365,9 @@ func test_firm_grow_panel_names_the_right_good(t) -> void:
 	t.check(b != null, "its building")
 	if b == null:
 		return
-	# [the company's sector, its building's kind, what it makes, does the land score read that good?]
-	for x in [["mine", "mine", "iron ore", false], ["coal_mine", "mine", "coal", false], ["quarry", "quarry", "stone", true],
-			["woodcutter", "woodcutter", "logs", true], ["farm", "farm", "wheat", false], ["housing", "house", "", false]]:
+	# [the company's sector, its building's kind, what it makes]
+	for x in [["mine", "mine", "iron ore"], ["coal_mine", "mine", "coal"], ["quarry", "quarry", "stone"],
+			["woodcutter", "woodcutter", "logs"], ["farm", "farm", "wheat"], ["housing", "house", ""]]:
 		var si: int = DE.sector(x[0])
 		var g: int = fm.s_g[si]
 		fm.kind[fid] = si
@@ -385,9 +385,61 @@ func test_firm_grow_panel_names_the_right_good(t) -> void:
 		w = P.company_wait(c, b, d)
 		t.check(w == ("the town has enough homes for the people here" if good == "" else "the town has enough " + good + hint),
 			"%s, no demand: %s" % [x[0], w])
-		# Too low a land value: a shortage or a subsidy is named only where the score reads the company's own good.
-		var m: int = LG.help_mask(x[1], d.parts, g)
-		t.check((m & (LG.HELP_SHORTAGE | LG.HELP_SUBSIDY) != 0) == x[3] and m & LG.HELP_CENTRE != 0, "%s, land value: mask %d" % [x[0], m])
+		var m: int = LG.help_mask(x[1], d.parts)
+		var both: int = LG.HELP_SHORTAGE | LG.HELP_SUBSIDY
+		t.check(m & both == (0 if x[0] == "housing" else both) and m & LG.HELP_CENTRE != 0, "%s, land value: mask %d" % [x[0], m])
+		if x[0] == "housing":
+			continue
+		# The score moves with that good and with no other one.
+		e.market.short_bp.fill(DE.BP)
+		e.gov.subsidy.fill(DE.SUBSIDY_MAX_BP)
+		e.market.short_bp[g] = 0
+		e.gov.subsidy[g] = 0
+		var pts := str(LG.desirability(c, b).parts)
+		t.check(not pts.contains("short_output") and not pts.contains("subsidy"), "%s, only other goods short: %s" % [x[0], pts])
+		e.market.short_bp.fill(0)
+		e.gov.subsidy.fill(0)
+		e.market.short_bp[g] = DE.BP
+		e.gov.subsidy[g] = DE.SUBSIDY_MAX_BP
+		pts = str(LG.desirability(c, b).parts)
+		t.check(pts.contains("short_output") and pts.contains("subsidy"), "%s, %s short: %s" % [x[0], good, pts])
+		e.market.short_bp.fill(0)
+		e.gov.subsidy.fill(0)
+
+class Ground extends "res://tests/test_tower_district.gd".Town:
+	var wheat := false
+	func grows_wheat() -> bool:
+		return wheat
+
+## A building without a company is scored by the ground it stands on: a mine by its own ore, a farm by its crop.
+func test_firm_grow_the_ground_names_the_good(t) -> void:
+	var c := Ground.new()
+	c.econ = EL.new()._new_econ()[0]
+	c.econ.bind(c)
+	c.cit.land.place = 20
+	var td = load("res://tests/test_tower_district.gd").new()
+	var farm: Dictionary = td._building("farm", 1)
+	# [building, the good that counts, the farm grows wheat]
+	for x in [[_mine(LG.Defs.Res.IRON_ORE), "iron_ore", false], [_mine(LG.Defs.Res.COAL), "coal", false],
+			[farm, "food", false], [farm, "wheat", true]]:
+		c.wheat = x[2]
+		c.econ.market.short_bp.fill(0)
+		var s0: int = LG.desirability(c, x[0]).score
+		c.econ.market.short_bp.fill(DE.BP)
+		c.econ.market.short_bp[DE.good(x[1])] = 0
+		var other: int = LG.desirability(c, x[0]).score
+		c.econ.market.short_bp.fill(0)
+		c.econ.market.short_bp[DE.good(x[1])] = DE.BP
+		var own: int = LG.desirability(c, x[0]).score
+		t.check(other == s0 and own == s0 + LG.DEMAND_HIGH, "%s: %d, logs and the rest short %d, %s short %d" % [x[0].kind, s0, other, x[1], own])
+	# No ore under it, or nothing built yet: no good, so no shortage counts. Research makes none either.
+	c.econ.market.short_bp.fill(DE.BP)
+	for b in [_mine(-1), td._building("research_hut", 1)]:
+		t.check(not str(LG.desirability(c, b).parts).contains("short_output"), "%s: %s" % [b.kind, LG.desirability(c, b).parts])
+	t.check(not str(LG.lot_desirability(c, 10, 10, "mine", 2).parts).contains("short_output"), "an empty mine lot")
+
+static func _mine(ore: int) -> Dictionary:
+	return {"kind": "mine", "lv": 1, "x": 10, "y": 10, "w": 3, "h": 3, "done": true, "dep": 1, "ore": ore}
 
 # --- Two upgrades of one building ---------------------------------------------------------------------------------------
 

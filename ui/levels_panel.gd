@@ -89,7 +89,7 @@ static func company_wait(c, b: Dictionary, d: Dictionary) -> String:
 		"no_money":
 			return "it does not have the money, and the bank will not lend it enough"
 		"low_land_value":
-			var hp := Growth.help_text(Growth.help_mask(kind, d.parts, g), good)
+			var hp := Growth.help_text(Growth.help_mask(kind, d.parts), good)
 			return "its land value is too low." + ((" " + hp) if hp != "" else "")
 	return ""
 
