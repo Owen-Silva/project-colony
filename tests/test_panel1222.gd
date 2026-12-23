@@ -227,10 +227,12 @@ func scene_test_panel1222_buttons_stay_on_screen(t) -> void:
 		var scrolled := 0
 		var warned := 0
 		var clicked := 0
+		var at := _open_spot(m.sim)
+		t.check(at.x >= 0, "%s: open ground to grow on" % vp)
 		var shut: Dictionary = {}                 # why a panel had no live Upgrade button -> how many
 		for kind: String in _kinds():
 			for lv in _levels_of(kind):
-				var r: Dictionary = _one_panel(t, hud, m, vp, kind, lv)
+				var r: Dictionary = _one_panel(t, hud, m, vp, kind, lv, at)
 				shown += 1
 				scrolled += int(r.scrolled)
 				warned += int(r.warned)
@@ -293,12 +295,28 @@ static func _levels_of(kind: String) -> Array:
 			out.append(lv)
 	return out
 
-func _one_panel(t, hud, m, vp: Vector2i, kind: String, lv: int) -> Dictionary:
+## Open ground where a level 3 sawmill has room to grow, so the Upgrade buttons are live in every random world.
+static func _open_spot(s) -> Vector2i:
+	var c = s.colony
+	var h: Vector2i = s.hero_tile()
+	for d in range(6, 80):
+		for dy in range(-20, 21):
+			for x in [h.x + d, h.x - d]:
+				var at := Vector2i(posmod(x, Defs.WORLD_W), h.y + dy)
+				if c.placement_error("sawmill", at.x, at.y) != "":
+					continue
+				var b: Dictionary = c._new_building("sawmill", at.x, at.y)
+				b.done = true
+				b.lv = 3
+				if Levels.grow_anchor(c, b, 4).x >= 0:
+					return at
+	return Vector2i(-1, -1)
+
+func _one_panel(t, hud, m, vp: Vector2i, kind: String, lv: int, at: Vector2i) -> Dictionary:
 	var s = m.sim
 	var c = s.colony
 	var hc = m.hud_colony
-	var h: Vector2i = s.hero_tile()
-	var b: Dictionary = c._new_building(kind, posmod(h.x + 20, Defs.WORLD_W), h.y + 40)
+	var b: Dictionary = c._new_building(kind, at.x, at.y)
 	b.done = true
 	if lv > 0:
 		b.lv = lv
