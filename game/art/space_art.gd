@@ -143,7 +143,8 @@ static func anchors(n: String) -> Dictionary:
 static func lights(n: String) -> Array:
 	match base_of(n):
 		"pad":
-			return [[Vector2i(-60, -90), 3.2, 0.9], [Vector2i(-70, -44), 3.0, 0.9], [Vector2i(70, -44), 3.0, 0.9]]
+			return [[Vector2i(-60, -90), 3.2, 0.9], [Vector2i(-70, -44), 3.0, 0.9], [Vector2i(70, -44), 3.0, 0.9],
+				[Vector2i(0, -92), 3.2, 0.95]]          # the floodlight on the table and the engines
 		"pad.start":
 			return [[Vector2i(0, -44), 4.0, 0.9]]
 		"pad.launch":
@@ -153,7 +154,7 @@ static func lights(n: String) -> Array:
 		"flame.down":
 			return [[Vector2i(0, 14), 4.0, 0.95]]
 		"rocket", "rocket.down":
-			return [[Vector2i(0, -126), 1.6, 0.4]]
+			return [[Vector2i(0, -114), 3.0, 0.9]]   # its body shows at night, on the pad and in the air
 		"lander":
 			return [[Vector2i(0, -40), 2.6, 0.8]]
 		"lander.open", "lander.unload":
@@ -167,12 +168,22 @@ static func lights(n: String) -> Array:
 		"home.b":
 			return [[Vector2i(0, -10), 3.0, 0.95]]
 		"greenhouse":
-			return [[Vector2i(0, -20), 3.6, 0.9]]
+			return [[Vector2i(0, -44), 3.6, 0.95], [Vector2i(0, -4), 2.6, 0.6]]
 		"drill.ice", "drill.ore":
 			return [[Vector2i(-30, -12), 2.8, 0.95]]
 		"store":
 			return [[Vector2i(-6, -8), 3.4, 1.0]]
 	return []
+
+## Rows of a "flame.up" or "flame.down" picture to draw while the rocket is `rise` px over its place on the pad: the
+## fire ends on the launch table instead of hanging through it.
+static func flame_rows(rise: int) -> int:
+	return clampi(20 + rise, 0, 132)
+
+## Where the foot of the rocket's shadow is, from its place on the pad, while it is `rise` px up: it slides off with the
+## sun, stays on the ground and is drawn before smoke and flame.
+static func shadow_slide(rise: int) -> Vector2i:
+	return Vector2i(roundi(rise * 0.3), roundi(rise * 0.1))
 
 ## Everything into one art set (the shape of the other recipes): "space/<name>", its ".shadow", people as walks.
 static func build(s, _seed: int = SEED) -> void:

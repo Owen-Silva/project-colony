@@ -13,6 +13,7 @@ const Space = preload("res://game/art/space_art.gd")
 const Art = preload("res://game/art/art.gd")
 const LevelArt = preload("res://game/art/levels_art.gd")
 const Grade = preload("res://game/art/grade.gd")
+const KeyMask = preload("res://game/key_mask.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const TPX := 32
@@ -139,10 +140,11 @@ func _pad_items() -> Array:
 		if c < 2:
 			out.append(["pad.arms", f])
 		if c == 3:
+			out.append(["shadow", r + Vector2(Space.shadow_slide(56))])
 			r.y -= 56
-			out.append(["pad.launch1", f + Vector2(0, 0)])
-			out.append(["flame.up0", r + Vector2(0, -8)])
-		out.append(["rocket", r])
+			out.append(["pad.launch1", f])
+			out.append(["flame.up0", r + Vector2(0, -8), 56])
+		out.append(["rocket", r, 56] if c == 3 else ["rocket", r])
 		if c == 1:
 			out.append(["pad.fuel1", f])
 		if c == 2:
@@ -217,6 +219,8 @@ func _shot(items: Array, size: Vector2i, ground: String, night: bool, zoom: floa
 	for it: Array in items:
 		on_pad[it[0]] = true
 	for it: Array in items:
+		if String(it[0]) == "shadow":
+			continue
 		var sh := Space.shadow(it[0])
 		if String(it[0]).begins_with("suit."):
 			var e := Px.img(24, 10)
@@ -233,14 +237,20 @@ func _shot(items: Array, size: Vector2i, ground: String, night: bool, zoom: floa
 		sv.add_child(s)
 	var n_lights := 0
 	for it: Array in items:
+		if String(it[0]) == "shadow":                 # of a rocket in the air: on the ground, under smoke and flame
+			_sprite(sv, _tex(Space.shadow("rocket")["im"]), Space.shadow("rocket")["o"], it[1])
+			continue
 		if not Space.PIECES.has(Space.base_of(it[0])):
 			fails += 1
 			print("SHOTS FAIL no piece ", it[0])
 			continue
-		if String(it[0]) == "rocket" and on_pad.has("pad"):   # its shadow falls on the pad too
+		if String(it[0]) == "rocket" and on_pad.has("pad") and it.size() == 2:   # its shadow falls on the pad too
 			var rs := Space.shadow("rocket")
 			_sprite(sv, _tex(rs["im"]), rs["o"], it[1])
 		var s := _sprite(sv, _tex(Space.image(it[0])), Space.origin(it[0]), it[1])
+		if String(it[0]).begins_with("flame.up") and it.size() > 2:   # a flame over the pad ends on the launch table
+			s.region_enabled = true
+			s.region_rect = Rect2(0, 0, s.texture.get_width(), Space.flame_rows(it[2]))
 		if g != null:
 			for l: Array in Space.lights(it[0]):
 				var m := Node2D.new()
@@ -250,6 +260,7 @@ func _shot(items: Array, size: Vector2i, ground: String, night: bool, zoom: floa
 				n_lights += 1
 	if g != null:
 		sv.add_child(g)
+		_mask(g, items, given, size, zoom)
 		if n_lights > 32:
 			print("SHOTS art note: %d lights in one picture (the grade draws 32)" % n_lights)
 	for i in 4:
@@ -259,6 +270,28 @@ func _shot(items: Array, size: Vector2i, ground: String, night: bool, zoom: floa
 	sv.queue_free()
 	await process_frame
 	return im
+
+## Where the lamps are, as the game tells the grade (game/key_mask.gd): without it pale walls and snow glow below 1x.
+func _mask(g: Node, items: Array, given: Array, size: Vector2i, zoom: float) -> void:
+	var c := KeyMask.CELL
+	var cells := size / c + Vector2i.ONE
+	var im := Image.create_empty(cells.x, cells.y, false, Image.FORMAT_L8)
+	var all: Array = []                               # [picture, its origin, foot]
+	for q: Array in given:
+		all.append([q[0], q[1], q[4]])
+	for it: Array in items:
+		if String(it[0]) != "shadow":
+			all.append([Space.image(it[0]), Space.origin(it[0]), it[1]])
+	for step: Array in [[KeyMask.HALO, KeyMask.L_HALO], [KeyMask.CORE, 1.0]]:
+		for q: Array in all:
+			var at := Vector2i(q[2]) - Vector2i(q[1])
+			for p: Vector2i in KeyMask.key_pixels(q[0]):
+				var a := (p + at - Vector2i.ONE * int(step[0])).clamp(Vector2i.ZERO, size) / c
+				var b := (p + at + Vector2i.ONE * int(step[0])).clamp(Vector2i.ZERO, size) / c
+				im.fill_rect(Rect2i(a, b - a + Vector2i.ONE), Color(step[1], step[1], step[1]))
+	g.mat.set_shader_parameter("key_mask", ImageTexture.create_from_image(im))
+	g.mat.set_shader_parameter("key_org", Vector2.ZERO)
+	g.mat.set_shader_parameter("key_inv", Vector2.ONE / (Vector2(cells * c) * zoom))
 
 func _tex(im: Image) -> ImageTexture:
 	if mips:
