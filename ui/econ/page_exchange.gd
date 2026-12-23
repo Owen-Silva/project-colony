@@ -476,6 +476,7 @@ func _update_tabs(abroad: Array, rates: Array) -> void:
 			(row.cells[i] as Label).text = String(txt[i])
 		(row.cells[4] as Label).add_theme_color_override(&"font_color",
 			EUI.trend_color(1 if head == "rising" else (-1 if head == "falling" else 0)))
+		(row.btn as Button).disabled = not abroad.any(func(a): return String(a.cur) == String(r.id))   # rel-fix: no company to show
 		(row.btn as Button).tooltip_text = ("%s has fallen. Nobody takes its money, the %s, any more." % [r.owner, r.name]) if r.dead else \
 			"The %s is the money of %s. One is worth %s of our coins; it is %s." % [r.name, r.owner, rate_text(int(r.rate_bp)), head]
 
@@ -497,6 +498,7 @@ func _pick_money(id: String) -> void:
 		if String((_by_fid[fid] as Dictionary).cur) == id:
 			_select(int(fid))
 			return
+	_show_detail()                         # none is listed: the card and the marked row stay as they are
 
 func _make_row(fid: int, into: VBoxContainer = null, cols: Array = COLS) -> Dictionary:
 	var b := Button.new()

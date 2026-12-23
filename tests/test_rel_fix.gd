@@ -422,3 +422,26 @@ func scene_test_rel_fix_last_part_lot_abroad(t) -> void:
 		t.check((Exchange.foreign_left(row) if buy else int(row.gov_shares)) == 0 and btn.disabled, "%s: none left, the button rests" % what)
 	t.root.remove_child(scr)
 	scr.free()
+
+## A currency without a listed company shows nothing in the card, so its row cannot be pressed; the others still can.
+func scene_test_rel_fix_currency_without_a_company(t) -> void:
+	var a := _abroad(t)
+	var pg = a[1]
+	(pg.tab_btns.money as Button).pressed.emit()
+	var gone: Button = pg.money_rows["civ:1"].btn
+	t.check(not gone.disabled and not (pg.money_rows["civ:0"].btn as Button).disabled, "both have companies: both rows work")
+	gone.pressed.emit()
+	t.check(pg.d_name.text == a[4]._row(a[2], 1).name and gone.button_pressed, "the row shows its first company: %s" % pg.d_name.text)
+	(pg.money_rows["civ:0"].btn as Button).pressed.emit()
+	var first: String = pg.d_name.text
+	a[3].civs.civs[1].alive = false
+	a[4]._days(a[2], a[3], 8, 9)
+	a[0]._poll()
+	gone = pg.money_rows["civ:1"].btn
+	t.check(a[4]._row(a[2], 1).is_empty() or int(a[4]._row(a[2], 1).get("gone", 0)) == 1, "its companies are gone")
+	t.check(gone.disabled and not (pg.money_rows["civ:0"].btn as Button).disabled, "only the row without a company rests")
+	pg._pick_money("civ:1")
+	t.check(not gone.button_pressed and pg.d_name.text == first and (pg.money_rows["civ:0"].btn as Button).button_pressed,
+		"the marked row and the card (%s) still belong together" % pg.d_name.text)
+	t.root.remove_child(a[0])
+	a[0].free()
