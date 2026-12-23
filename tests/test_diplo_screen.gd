@@ -377,6 +377,7 @@ func scene_test_peace_from_the_desk(t) -> void:
 	t.check(s.relations.pact_left(0, 1, s.tick) == 0, "Break asks once more")
 	a.desk._head()       # the button's words follow the frame after the press
 	t.check(a.text("Pact_break_%d" % Rel.PACT_PEACE) == "Break it?", a.text("Pact_break_%d" % Rel.PACT_PEACE))
+	t.check(a.text("DeskWhy") == "In 1 day you can fight again. Everyone hears it.", "and says what it does: '%s'" % a.text("DeskWhy"))
 	_press(t, a, "Pact_break_%d" % Rel.PACT_PEACE)
 	t.check(s.relations.pact_left(0, 1, s.tick) > 0 and a.text("HeadState").begins_with("Peace ends in "), a.text("HeadState"))
 	_end(r)
