@@ -379,6 +379,8 @@ func _row_step(sim, r: Dictionary, t: int) -> void:
 		_remove(sim, r)
 		if st == St.HERE or st == St.LEAVE:
 			_leave_loot(sim, r, at)
+		elif st == St.REST and not r.loot.is_empty() and int(r.lost) >= int(r.out):
+			_lying_loot(sim, r, true)
 		if st >= St.MUSTER and st <= St.HOME and sim.diplo != null:
 			_tell(sim, r, "%s has fallen. Its soldiers have no home to go back to and scattered." % _name(sim, r))
 		rows.erase(cid)
@@ -386,7 +388,10 @@ func _row_step(sim, r: Dictionary, t: int) -> void:
 	if st == St.WAIT:
 		return
 	if st == St.REST:
-		if t >= int(r.since) + REST_DAYS * DAY:
+		var rested: bool = t >= int(r.since) + REST_DAYS * DAY
+		if not r.loot.is_empty() and int(r.lost) >= int(r.out):
+			_lying_loot(sim, r, rested)
+		if rested:
 			r.state = St.WAIT
 			r.since = t
 		return
@@ -576,9 +581,10 @@ func _step_here(sim, r: Dictionary, c, over: bool, t: int) -> void:
 				lead = u
 	_settle(r, by, alive)
 	if standing == 0:
+		var fell := _fell_at(sim, r)
 		_settle(r, {}, 0)
 		_remove(sim, r)
-		_drop_loot(sim, r, 0)
+		_drop_loot(sim, r, 0, fell)
 		_tell(sim, r, "None of the %d soldiers of %s will go home." % [int(r.out), _name(sim, r)])
 		_rest(r, t)
 		return
@@ -602,7 +608,7 @@ func _step_here(sim, r: Dictionary, c, over: bool, t: int) -> void:
 		else:
 			_tell(sim, r, "The soldiers of %s are leaving with nothing." % _name(sim, r))
 		return
-	_drop_loot(sim, r, standing * Raids.CARRY_PER_UNIT)
+	_drop_loot(sim, r, standing * Raids.CARRY_PER_UNIT, Vector2i(lx, ly))
 	if _dist(lx, ly, int(r.ex), int(r.ey)) <= 2 or t >= int(r.since) + Raids.LEAVE_TICKS:
 		_settle(r, up, standing)   # the wounded left on the field do not come home
 		_remove(sim, r)
@@ -627,32 +633,66 @@ func _rob(sim, r: Dictionary, carry: int) -> int:
 		r.loot.append_array([k, int(bag.got[k])])
 	return n
 
-## Fewer hands carry less: what they can no longer hold is the colony's again.
-func _drop_loot(sim, r: Dictionary, hold: int) -> void:
+## Where the last of them lies (the middle of the town when nothing is left of them).
+func _fell_at(sim, r: Dictionary) -> Vector2i:
+	for u in _units(sim, r):
+		return Vector2i(sim.army.x[u] / AD.SUB, sim.army.y[u] / AD.SUB)
+	return Vector2i(int(r.tx), int(r.ty))
+
+## Fewer hands carry less: what they can no longer hold is the colony's again. With full stores logs, stone and ore lie
+## where they stand, and the rest stays in the bags: the next pass tries again.
+func _drop_loot(sim, r: Dictionary, hold: int, at: Vector2i) -> void:
 	var sum := 0
 	for i in range(0, r.loot.size(), 2):
 		sum += int(r.loot[i + 1])
 	var left := sum - hold
 	if left <= 0:
 		return
-	var back := left
 	var col = _colony(sim, int(r.pid))
+	if col == null:
+		return
+	var back := 0
+	var lie := 0
 	var keep: Array = []
 	for i in range(0, r.loot.size(), 2):
+		var res := int(r.loot[i])
 		var k := mini(left, int(r.loot[i + 1]))
-		left -= k
-		if k > 0 and col != null:
-			col.deposit_goods(int(r.loot[i]), k)
-		if int(r.loot[i + 1]) > k:
-			keep.append_array([int(r.loot[i]), int(r.loot[i + 1]) - k])
+		var got: int = col.deposit_goods(res, k) if k > 0 else 0
+		back += got
+		if got < k and Hauling.GROUND_RES.has(res):
+			col.ground.drop(col, res, k - got, at)
+			lie += k - got
+			got = k
+		left -= got
+		if int(r.loot[i + 1]) > got:
+			keep.append_array([res, int(r.loot[i + 1]) - got])
 	r.loot = keep
-	_tell(sim, r, "Your people got %d stolen goods back." % back)
+	if back > 0:
+		_tell(sim, r, "Your people got %d stolen goods back." % back)
+	if lie > 0:
+		_tell(sim, r, "Your stores are full. %d stolen goods lie on the ground where the soldiers dropped them." % lie)
+	if hold == 0 and not keep.is_empty() and int(r.state) != St.REST:
+		_tell(sim, r, "Your stores are full. %d stolen goods wait in the bags of the fallen. Make room within %d days." % [_sum(keep), REST_DAYS])
+
+static func _sum(goods: Array) -> int:
+	var n := 0
+	for i in range(0, goods.size(), 2):
+		n += int(goods[i + 1])
+	return n
+
+## Nobody of the host lives and the stores were full: what lies in the bags comes in as there is room, for REST_DAYS.
+func _lying_loot(sim, r: Dictionary, last: bool) -> void:
+	_drop_loot(sim, r, 0, Vector2i(int(r.tx), int(r.ty)))
+	if last and not r.loot.is_empty():
+		_tell(sim, r, "%d stolen goods spoiled in the bags of the fallen. Your stores had no room for them." % _sum(r.loot))
+		r.loot = []
 
 ## A fallen civ's soldiers let go of all they took: logs, stone and ore lie where they stood, the rest (nothing else can
 ## lie on the ground) goes back to the stores.
 func _leave_loot(sim, r: Dictionary, at: Vector2i) -> void:
 	var col = _colony(sim, int(r.pid))
 	var n := 0
+	var all := _sum(r.loot)
 	if col != null:
 		for i in range(0, r.loot.size(), 2):
 			var res := int(r.loot[i])
@@ -667,6 +707,8 @@ func _leave_loot(sim, r: Dictionary, at: Vector2i) -> void:
 	r.loot = []
 	if n > 0:
 		_tell(sim, r, "The soldiers of %s left %d stolen goods behind." % [_name(sim, r), n])
+	if all > n and col != null:
+		_tell(sim, r, "Your stores are full, so the soldiers of %s kept %d stolen goods." % [_name(sim, r), all - n])
 
 func _home(sim, r: Dictionary, t: int) -> void:
 	var cid := int(r.cid)
@@ -696,12 +738,16 @@ func on_restart(sim, pid: int) -> void:
 				_stand_down(r, sim.tick)
 			St.MARCH:
 				_go_home(r, sim.tick, sim.tick - int(r.since))
+			St.REST:
+				r.loot = []
 			St.HERE, St.LEAVE:
 				var left := _units(sim, r).size()
 				if left < int(r.soldiers):
 					civs.life.soldiers_dead(cid, int(r.soldiers) - left)
 					r.lost = int(r.lost) + int(r.soldiers) - left
 					r.soldiers = left
+				if left == 0:
+					r.loot = []
 				_remove(sim, r)
 				_go_home(r, sim.tick, _walk(_cs(cid), Vector2i(int(r.tx), int(r.ty))))
 

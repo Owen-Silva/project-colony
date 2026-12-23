@@ -654,3 +654,63 @@ func scene_test_peace_broken_price_desk(t) -> void:
 	t.check(Diplo.standing_of(s, cid, 0) == maxi(-100, st - cost), "for what it said: %d - %d = %d" % [st, cost, Diplo.standing_of(s, cid, 0)])
 	TD._same(t, s, c, "after the break")
 	c.host.queue_free()
+
+## Every store is full to the brim with one good.
+static func _full(s) -> void:
+	var col = s.colony
+	col.stock[int(Defs.Res.PLANKS)] += col.room_for(int(Defs.Res.PLANKS))
+	col.stock[int(Defs.Res.FOOD)] += col.room_for(int(Defs.Res.FOOD))
+
+## Stolen goods and full stores: nothing vanishes, and the news gives the real number.
+func test_peace_loot_full_stores(t) -> void:
+	var logs := int(Defs.Res.LOGS)
+	var food := int(Defs.Res.FOOD)
+	for how in ["some fall", "all fall", "never room"]:
+		var w := TW._here(t)
+		var s = w[0]
+		if s == null or TW._state(s, w[1]) != St.HERE:
+			return
+		var r: Dictionary = s.civ_war.rows[w[1]]
+		_full(s)
+		t.check(s.colony.room_for(food) == 0 and s.colony.room_for(logs) == 0, "%s: no room" % how)
+		r.loot = [logs, 25, food, 30]
+		var ground: int = s.colony.ground.units
+		var had := int(s.colony.stock[food])
+		if how == "some fall":
+			s.civ_war._drop_loot(s, r, 10, Vector2i(int(r.ex), int(r.ey)))
+			t.check(s.colony.ground.units == ground + 25 and r.loot == [food, 30], "%s: logs on the ground, food in the bags: %s" % [how, r.loot])
+			t.check(TW._news(s, "stolen goods back") == 0 and TW._news(s, "25 stolen goods lie on the ground") == 1, "%s: the news says so" % how)
+			s.civ_war._drop_loot(s, r, 10, Vector2i(int(r.ex), int(r.ey)))
+			t.check(r.loot == [food, 30] and TW._news(s, "stolen goods") == 1, "%s: said once" % how)
+			s.colony.stock[food] = had - 12
+			s.civ_war._drop_loot(s, r, 10, Vector2i(int(r.ex), int(r.ey)))
+			t.check(int(s.colony.stock[food]) == had and r.loot == [food, 18] and TW._news(s, "got 12 stolen goods back") == 1, "%s: as much as fits: %s" % [how, r.loot])
+			continue
+		s.civ_war._remove(s, r)
+		s.civ_war.step(s)
+		t.check(TW._state(s, w[1]) == St.REST and r.loot == [food, 30] and s.colony.ground.units == ground + 25, "%s: %s" % [how, r.loot])
+		t.check(TW._news(s, "30 stolen goods wait in the bags") == 1 and TW._news(s, "stolen goods back") == 0, "%s: the news says so" % how)
+		var b := CivWar.new()
+		b.bind(s.civs, s.difficulty)
+		b.from_dict(JSON.parse_string(JSON.stringify(s.civ_war.to_dict())))
+		t.check(b.canonical() == s.civ_war.canonical(), "%s: saved" % how)
+		if how == "all fall":
+			s.colony.stock[food] = had - 100
+			s.civ_war.step(s)
+			t.check(int(s.colony.stock[food]) == had - 70 and r.loot.is_empty() and TW._news(s, "got 30 stolen goods back") == 1, "%s: in as soon as there is room" % how)
+		else:
+			s.tick += CivWar.REST_DAYS * DAY
+			s.civ_war._row_step(s, r, s.tick)
+			t.check(r.loot.is_empty() and TW._news(s, "30 stolen goods spoiled") == 1 and int(s.colony.stock[food]) == had, "%s: told what is lost" % how)
+
+## The same for a civ that falls while its soldiers are at your town.
+func test_peace_fallen_civ_full_stores(t) -> void:
+	var w := TW._here(t)
+	var s = w[0]
+	if s == null or TW._state(s, w[1]) != St.HERE:
+		return
+	_full(s)
+	s.civ_war.rows[w[1]].loot = [int(Defs.Res.LOGS), 25, int(Defs.Res.FOOD), 7]
+	s.civs.life._collapse(s.civs.life.civ[w[1]], s.tick)
+	s.civ_war.step(s)
+	t.check(TW._news(s, "left 25 stolen goods behind") == 1 and TW._news(s, "kept 7 stolen goods") == 1, "each by its real number")
