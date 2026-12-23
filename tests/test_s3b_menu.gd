@@ -56,6 +56,46 @@ func test_no_sim_locks_stage3(t) -> void:
 	t.check(got == ["research_hut"], "research hut pickable: %s" % [got])
 	inv.free()
 
+func _sort_tree(n: Node) -> void:
+	for ch in n.get_children():
+		_sort_tree(ch)
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+
+## Lane nits-1224 (look-1223 #22): a locked tile says "Needs Civics", not a bare "Civics" over "Town Hall" (two names).
+func scene_test_locked_tile_says_needs(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	for k: int in [2, 3]:
+		GameTheme.ui_scale = k
+		var s = _sim()
+		var inv = Inventory.new()
+		t.root.add_child(inv)
+		inv.open(s)
+		GameTheme.rescale_tree(inv)
+		for i in 3:
+			_sort_tree(inv)
+		for id in ["mine", "town_hall"]:
+			var tile: Control = inv.tiles[id]
+			var needs := tile.get_node_or_null("LockNeeds") as Label
+			var why := tile.get_node_or_null("LockWhy") as Label
+			t.check(needs != null and why != null and needs.text == "Needs" and why.text == Inventory.lock_word(id),
+				"%s: the tags read Needs + the research" % id)
+			if needs == null or why == null:
+				continue
+			t.check(needs.visible and why.visible, "%s: both tags show while it is locked" % id)
+			var lock: Control = inv._lock_marks[id]
+			var name_l: Control = inv._tile_bodies[id].get_child(1)
+			for other: Control in [lock, why, name_l]:
+				t.check(not needs.get_global_rect().intersects(other.get_global_rect()), "scale %d %s: Needs %s stays off %s %s" % [k,
+					id, needs.get_global_rect(), other.name, other.get_global_rect()])
+			t.check(tile.get_global_rect().encloses(needs.get_global_rect()), "scale %d %s: Needs inside its tile" % [k, id])
+			t.check(needs.global_position.y < why.global_position.y, "%s: Needs reads first" % id)
+		var free_tile: Control = inv.tiles["shelter"]
+		t.check(free_tile.get_node_or_null("LockNeeds") == null, "a building without research has no tag")
+		inv.queue_free()
+	GameTheme.ui_scale = keep
+
 func scene_test_locked_items_unlock_after_research(t) -> void:
 	var s = _sim()
 	var inv = Inventory.new()
@@ -87,6 +127,9 @@ func scene_test_locked_items_unlock_after_research(t) -> void:
 	inv.pick("mine")
 	t.check(not inv.is_locked("mine") and got == ["mine"], "mine unlocked + pickable: %s" % [got])
 	t.check(not inv._lock_marks["mine"].visible and inv._tile_bodies["mine"].modulate == Color.WHITE, "mine tile normal again")
+	for nm in ["LockNeeds", "LockWhy"]:
+		var tag := inv.tiles["mine"].get_node_or_null(nm) as Control
+		t.check(tag != null and not tag.visible, "%s is gone with the lock" % nm)
 	t.check(inv.is_locked("smelter") and inv.is_locked(Contract.ROAD), "smelter + road still locked")
 	# Research finishing while the screen is open shows on the next refresh (no reopen).
 	_cheat(s, "unlock_tech", ["roads"])
