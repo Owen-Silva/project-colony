@@ -8,6 +8,6 @@ grep -c "Parse Error" jh_out/import.log
 for x in $TESTS; do
 	echo "== $x"
 	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$x timeout 1200 $G --headless --path . -s tests/run_tests.gd 2>&1 \
-		| grep -aE "^FAIL|passed,|script errors|SCRIPT ERROR|Parse Error|^  error|^   at" | head -40
+		| grep -aE "^FAIL|passed,|script errors|SCRIPT ERROR|Parse Error|^  error|^  \[|^   at" | head -40
 done
 echo "jh_tests DONE"
