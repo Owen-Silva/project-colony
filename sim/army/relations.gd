@@ -720,12 +720,13 @@ func building_lost(a: int, b: int, _is_hq: bool, hq_left: bool, others_left_afte
 	return check_eliminated(b, hq_left, others_left_after, a, t)
 
 ## H6b building hit points (pure; colony buildings have no "hp" except some army rows).
-static func building_hp(kind: String) -> int:
+## `cost`: what a grown building cost at its own level (level-nums); left out = its kind's.
+static func building_hp(kind: String, cost: Array = []) -> int:
 	var d: Dictionary = Defs.bdef(kind)
 	if d.has("hp"):
 		return maxi(1, int(d.hp))
 	var n := 0
-	for v in d.get("cost", []):
+	for v in (d.get("cost", []) if cost.is_empty() else cost):
 		n += int(v)
 	return maxi(BLD_HP_MIN, n * BLD_HP_PER_COST)
 

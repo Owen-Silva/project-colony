@@ -126,9 +126,9 @@ static func lock_text(sim, rule: String) -> String:
 	return "Research %s" % Contract.colony(sim).tech.name_of(Automation.RULE_TECH[rule])
 
 ## Next value after a +/- step (dir = +1 / -1) from `cur` (0 = off / default).
-static func stepped(rule: String, cur: int, dir: int, big: bool, default_cap: int = 8) -> int:
+static func stepped(rule: String, cur: int, dir: int, big: bool, default_cap: int = 8, load: int = 1) -> int:
 	var st := (TARGET_STEP if rule == "target" else RESTOCK_STEP) * (BIG if big else 1)
-	var mx := Defs.TARGET_MAX if rule == "target" else Defs.RESTOCK_MAX
+	var mx := Defs.TARGET_MAX if rule == "target" else Defs.RESTOCK_MAX * load   # a grown building holds more (Automation.set_rule)
 	var base := cur
 	if rule == "restock" and cur <= 0:
 		base = default_cap
@@ -242,7 +242,7 @@ func step(rule: String, dir: int, big: bool = false) -> void:
 	if b == null or _private(b) or rule_state(_sim, b, rule) != "":
 		return
 	var cur := _shown(rule, int(b.get(rule, 0)))
-	var v := stepped(rule, cur, dir, big, _default_cap(b))
+	var v := stepped(rule, cur, dir, big, _default_cap(b), Automation.load_of(b))
 	if v == cur:
 		return
 	_pending[rule] = [v, int(_sim.tick) + PENDING_TICKS]
@@ -289,9 +289,7 @@ static func _private(b: Dictionary) -> bool:
 	return OwnershipView.owner_kind(b) != OwnershipView.PUBLIC
 
 func _default_cap(b: Dictionary) -> int:
-	var d := Defs.bdef(b.kind)
-	var rc: Dictionary = d.get("recipe", d.get("craft", {}))
-	return int(rc.get("cap", Defs.SAWMILL_INPUT_CAP))
+	return Automation.auto_cap(b)
 
 ## Buildings with nothing to automate (poles, wells, crates...) still show priority + auto-assign
 ## only when they have workers; with no workers and no output the panel hides itself.

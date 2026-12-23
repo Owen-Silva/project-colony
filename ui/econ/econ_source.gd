@@ -7,6 +7,7 @@ extends RefCounted
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Contract = preload("res://ui/contract.gd")
+const Levels = preload("res://sim/levels.gd")
 const DTr = preload("res://sim/transport/defs_transport.gd")   # v023-freight4: vessel names for the crew rows   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 
 var sim = null              # the game's Sim (real data) or null
@@ -77,6 +78,10 @@ func building_kind(bid: int) -> String:
 		return ""
 	var b = col.building(bid)
 	return String(b.get("kind", "")) if b is Dictionary else ""
+
+## Its name at its own level ("" when building_kind has none).
+func building_name(bid: int) -> String:
+	return Levels.name_of(Contract.colony(sim).building(bid)) if building_kind(bid) != "" else ""
 
 ## v023-freight4: MY town's freight crew jobs (the Businesses page's Freight crew list), ascending vessel id:
 ## [{v, kind, name, port, have, need, payer}] (name = the vessel kind, port = its home port's name, payer = who pays the

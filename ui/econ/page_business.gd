@@ -7,7 +7,6 @@ extends "res://ui/econ/econ_page.gd"
 ## daily cost, Privatise) or jobs by sector (bars). Reads snap.firms (+ the fake header's extension columns), hh,
 ## labor, gov.pub_jobs / pub_wage / benefit / min_wage, ind.u_bp. Rows are rebuilt in update(), never per frame.
 
-const Defs = preload("res://sim/defs.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane v021-crewwage: ECON_SCALE
 ## [key, header, art width]. Money cells drop the currency symbol (the hint row says which currency).
 const COLS := [
@@ -666,7 +665,7 @@ func _pub_name(bldg: int, si: int) -> String:
 	if k == "crate":
 		return CREW_NAME
 	if k != "":
-		var nm := String(Defs.bdef(k).get("name", ""))
+		var nm: String = screen.source.building_name(bldg)
 		if nm != "":
 			return "%s #%d" % [nm, bldg]
 	return "Building #%d" % bldg

@@ -720,11 +720,11 @@ func staff(bid: int, n: int) -> String:
 	if b == null:
 		return "That building is gone."
 	if not b.done:
-		return "%s is not finished yet." % Defs.bdef(b.kind).name
+		return "%s is not finished yet." % Levels.name_of(b)
 	if int(b.get("own", 0)) != 0:
-		return "A family staffs its own %s." % Defs.bdef(b.kind).name
+		return "A family staffs its own %s." % Levels.name_of(b)
 	if b.has("eo"):
-		return "A company staffs its own %s." % Defs.bdef(b.kind).name
+		return "A company staffs its own %s." % Levels.name_of(b)
 	var cap := Levels.crew_max(b)
 	var want := clampi(n, 0, cap)
 	if want >= cap:
@@ -746,7 +746,7 @@ func pub_jobs_set(bid: int, posts: int) -> String:
 	if b == null:
 		return "That building is gone."
 	if Levels.crew_max(b) <= 0:
-		return "%s has no jobs to set." % Defs.bdef(b.kind).get("name", b.kind)
+		return "%s has no jobs to set." % Levels.name_of(b)
 	return staff(bid, (maxi(0, posts) + ECON_SCALE - 1) / ECON_SCALE)
 
 ## Lane v021-crewsim: the staff count public building bid keeps (Owen's or the minister's, else its places; 0 when
@@ -993,7 +993,7 @@ func pub_staff_rows() -> Array:
 		if cap <= 0:
 			continue
 		var bid := int(b.id)
-		out.append({"id": bid, "kind": String(b.kind), "name": String(d.get("name", b.kind)), "staff": int(b.workers),
+		out.append({"id": bid, "kind": String(b.kind), "name": Levels.name_of(b), "staff": int(b.workers),
 			"cap": cap, "want": int(held.get(bid, cap)), "set": held.has(bid), "why": pub_staff_why(bid)})
 	out.sort_custom(func(a, b2) -> bool: return int(a.id) < int(b2.id))
 	return out
@@ -1281,7 +1281,7 @@ func cit_set_post(aid: int, bid: int, any_fit := false, dry := false) -> String:
 	var b = col.building(bid)
 	if b == null:
 		return "That building is gone."
-	var nm: String = Defs.bdef(b.kind).name
+	var nm: String = Levels.name_of(b)
 	if not b.done:
 		return "%s is not finished yet." % nm
 	if int(b.get("own", 0)) != 0:
@@ -2229,12 +2229,14 @@ func cit_upgrades_running() -> int:
 			n += 1
 	return n
 
-## cit_building's kind, x, y and done only (lane cit-perf-2: the land value sweep and the planner's collect read no
+## cit_building's kind, x, y, done (and a grown one's "lv") only (lane cit-perf-2: the land value sweep and the planner's collect read no
 ## more; no cost / need arrays built). {} = no such building.
 func cit_building_pos(bid: int) -> Dictionary:
 	var b = c.building(bid)
 	if b == null:
 		return {}
+	if b.has("lv"):
+		return {"kind": b.kind, "x": int(b.x), "y": int(b.y), "done": bool(b.done), "lv": int(b.lv)}
 	return {"kind": b.kind, "x": int(b.x), "y": int(b.y), "done": bool(b.done)}
 
 ## The room of finished store `bid`: its level's own and Big storage, the same answer as the colony's capacity.

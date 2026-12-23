@@ -40,6 +40,7 @@ const Industry = preload("res://game/art/recipes/industry.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const MeView = preload("res://game/me_view.gd")
 const Hauling = preload("res://sim/hauling.gd")
+const Hazards = preload("res://sim/hazards.gd")
 const TBA = preload("res://game/art/transport_building_art.gd")   # v0.2.3 transport: port art per water side
 const T = Defs.Terrain
 const TPX := Defs.TILE_PX
@@ -1158,7 +1159,7 @@ func collapse(b: Dictionary) -> void:
 	f.wx = foot.x
 	f.wy = foot.y
 	f.length = r.size.x
-	f.leafset = 0 if Defs.burns(String(b.kind)) else 1      # 0 = wood / thatch, 1 = stone
+	f.leafset = 0 if Hazards.can_burn(b) else 1      # 0 = wood / thatch, 1 = stone
 	var cols := clampi(int(round(r.size.x / 22.0)), 2, 4)
 	var rows := clampi(int(round(r.size.y / 24.0)), 2, 4)
 	var cw := ceilf(r.size.x / cols)
