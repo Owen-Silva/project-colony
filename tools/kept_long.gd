@@ -115,7 +115,7 @@ func _finish_upgrades() -> void:
 			now.erase(id)
 	_ups = now
 
-## A working firm goes bankrupt (its building stands empty), 600 steps later the empty building is pulled down: the
+## A working firm goes bankrupt (its building stands empty), 200 steps later (before a new owner takes it) the empty building is pulled down: the
 ## economy's own two functions, called early. No firm has a building on the map yet: one gets a house first.
 func _bankrupt() -> void:
 	var f = w.looked.players[0].colony.econ.firms if w.looked.players[0].colony.econ != null else null
@@ -127,20 +127,25 @@ func _bankrupt() -> void:
 					and w.looked.players[0].colony.econ_building_at(int(f.cell[fid])).has("eo"):
 				for s in [w.plain, w.looked]:
 					var e = s.players[0].colony.econ
+					e.sim = s          # set only during a tick; without it host() is null and the map is never touched
 					e.firms._bankrupt(e, fid, DE.Cause.VACANT)
+					e.sim = null
 				_bust = w.looked.tick
 				print("KEPT firm %d bankrupt at tick %d" % [fid, _bust])
 				return
 		_give_firm_a_house(f)
-	elif w.looked.tick - _bust >= 600 and f.vacant.is_empty():
+	elif w.looked.tick - _bust >= 200 and f.vacant.is_empty():
 		_bust = -1                 # somebody took the empty building: the next firm
-	elif w.looked.tick - _bust >= 600:
+	elif w.looked.tick - _bust >= 200:
 		var had: int = w.looked.players[0].colony.buildings.size()
 		for s in [w.plain, w.looked]:
 			var e = s.players[0].colony.econ
+			e.sim = s
 			e.firms._demolish(e, e.firms.vacant.pop_back(), DE.Cause.DECAYED)
+			e.sim = null
 		if w.looked.players[0].colony.buildings.size() < had:
 			razed += 1
+		print("KEPT pulled down: %d buildings, then %d" % [had, w.looked.players[0].colony.buildings.size()])
 		_bust = -1
 
 func _give_firm_a_house(f) -> void:
