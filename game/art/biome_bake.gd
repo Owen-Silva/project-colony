@@ -518,7 +518,7 @@ static func is_stone(name: String) -> bool:
 ## sprites' first segments. A segment + LOW is the same thing knee high, so ground shows between the crowns.
 ## Earth's woods are not listed: they keep their plain shuffle.
 const WOODS := {
-	"fungal": [["tree_parasol"], ["tree_bell"], ["tree_shelf"]],
+	"fungal": [["tree_parasol", "tree_cluster"], ["tree_bell"], ["tree_shelf"]],
 	"crystal": [["tree_spire"], ["tree_fan"], ["tree_quartz"]],
 	"rust": [["tree_iron"], ["tree_pipe"], ["tree_plate"]],
 	"salt": [["tree_hung"], ["tree_pillar"], ["tree_snag"]],
@@ -539,7 +539,7 @@ static func wood_mix() -> PackedByteArray:
 	val.resize(n * n)
 	for y in n:
 		for x in n:
-			val[y * n + x] = _mix_noise(x, y, 8, 31) + 0.45 * _mix_noise(x, y, 4, 37) \
+			val[y * n + x] = _mix_noise(x, y, 4, 31) + 0.6 * _mix_noise(x, y, 8, 37) \
 					+ 0.12 * float(Px.hash3(x, y, 41) % 1000) / 1000.0
 	var order := val.duplicate()
 	order.sort()

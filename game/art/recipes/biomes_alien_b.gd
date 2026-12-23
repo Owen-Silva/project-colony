@@ -133,8 +133,11 @@ static func _build_rust(s, seed: int) -> void:
 	s.add_ground("rust_slag", Kit.g_plates(seed + 17007, RSLAG, 8.0, 1.2, 1.3))
 	s.add_ground("rust_cliff", Kit.g_strata(seed + 17008, RROCK, [[9, 2], [6, 1], [11, 3], [7, 2], [5, 1], [12, 2], [8, 3], [6, 1]]))
 	var w := "bio/rust/"
-	for v in 2:
+	for v in 3:
 		Kit.add(s, w + "tree_iron%d" % v, _ru_iron(v, seed + 17100 + v * 7))
+	Kit.add(s, w + "tree_pipe_low0", _ru_pipe_low(seed + 17160))
+	for v in 2:
+		Kit.add(s, w + "tree_iron_low%d" % v, _ru_iron_low(v, seed + 17165 + v * 7))
 		Kit.add(s, w + "tree_plate%d" % v, _ru_plate(v, seed + 17120 + v * 7))
 		Kit.add(s, w + "tree_pipe%d" % v, _ru_pipes(v, seed + 17140 + v * 7))
 		Kit.add(s, w + "hoodoo%d" % v, _ru_hoodoo(v, seed + 17180 + v * 7))
@@ -181,7 +184,7 @@ static func _roots(c: Image, cx: float, gy: float, w: float, ramp: Array) -> voi
 		Kit.limb(c, Vector2(cx + q[0] * 1.5, gy - 5), Vector2(cx + q[0] * w, gy + q[1]), 2.6, 1.1, 0.0, ramp)
 
 ## A crown of scale: lumps grown into one canopy with one outline, each with a dark belly over the lump behind it.
-## lumps: rows of [x, y, rx, ry], back to front.
+## lumps: rows of [x, y, rx, ry, lightest tone = 4], back to front.
 static func _ru_crown(c: Image, lumps: Array, ramp: Array = RPAD) -> void:
 	var L := Px.img(c.get_width(), c.get_height())
 	for q in lumps:
@@ -190,7 +193,7 @@ static func _ru_crown(c: Image, lumps: Array, ramp: Array = RPAD) -> void:
 		var rx: float = q[2]
 		var ry: float = q[3]
 		Px.ellipse(L, x, y + ry * 0.45, rx * 0.9, ry * 0.8, ramp[0])
-		Px.shaded_ellipse(L, x, y, rx, ry, ramp, 1, 4, true)
+		Px.shaded_ellipse(L, x, y, rx, ry, ramp, 1, q[4] if q.size() > 4 else 4, true)
 		var row := 0
 		for sy in range(int(y - ry) + 3, int(y + ry) - 1, 4):    # scales: short rows of hanging lips
 			for sx in range(int(x - rx) + 2 + (row % 2) * 4, int(x + rx) - 3, 8):
@@ -206,24 +209,41 @@ static func _ru_crown(c: Image, lumps: Array, ramp: Array = RPAD) -> void:
 			row += 1
 	Kit.on(c, L, P.INK_SOFT)
 
-## Ironwood: a black-red trunk that forks low into two arms, one broad crown of dull ochre scale over both.
+## Ironwood: a black-red trunk that forks low into two arms, one broad crown of dull ochre scale over both. Only the top
+## lump takes the light: a whole wood is made of these.
 static func _ru_iron(v: int, sd: int) -> Dictionary:
 	var c := Px.img(96, 96)
 	var cx := 48.0
 	var gy := 84.0
-	var s := 1.0 if v == 0 else -1.0
+	var s := -1.0 if v == 1 else 1.0
+	var up := 13.0 if v == 2 else 0.0                        # the third stands lower and broader
 	var L := Px.img(96, 96)
 	_roots(L, cx, gy, 8.0, RWOOD)
-	var fork := Kit.limb(L, Vector2(cx, gy), Vector2(cx + 2 * s, gy - 22), 4.8, 3.6, 2.0 * s, RWOOD)
+	var fork := Kit.limb(L, Vector2(cx, gy), Vector2(cx + 2 * s, gy - 22 + up * 0.6), 4.8, 3.6, 2.0 * s, RWOOD)
 	for a in [[-9, -40], [10, -41]]:
-		Kit.limb(L, fork, Vector2(cx + a[0] * s, gy + a[1]), 2.9, 2.0, 3.0 * signf(a[0]) * s, RWOOD)
+		Kit.limb(L, fork, Vector2(cx + a[0] * s, gy + a[1] + up), 2.9, 2.0, 3.0 * signf(a[0]) * s, RWOOD)
 	Kit.on(c, L, P.INK_SOFT)
-	var lumps: Array = [[1, -56, 13.5, 9.5], [-12, -47, 11.0, 8.0], [12, -46, 12.0, 8.5], [0, -42, 9.5, 6.5]] if v == 0 else \
-		[[-3, -55, 12.0, 9.0], [11, -49, 12.0, 8.5], [-12, -44, 11.5, 8.0], [3, -40, 9.0, 6.0]]
-	_ru_crown(c, lumps.map(func(q: Array) -> Array: return [cx + q[0], gy + q[1], q[2], q[3]]), ROCHRE)
+	var lumps: Array = [
+		[[1.0, -56.0, 13.5, 9.5], [-12, -47, 11.0, 8.0, 3], [12, -46, 12.0, 8.5, 3], [0, -42, 9.5, 6.5, 2]],
+		[[-3, -55, 12.0, 9.0], [11, -49, 12.0, 8.5, 3], [-12, -44, 11.5, 8.0, 3], [3, -40, 9.0, 6.0, 2]],
+		[[6, -41, 13.0, 9.0], [-10, -37, 13.0, 8.5, 3], [15, -32, 9.5, 6.5, 3], [1, -28, 10.0, 6.0, 2]]][v]
+	for q: Array in lumps:
+		q[0] += cx
+		q[1] += gy
+	_ru_crown(c, lumps, ROCHRE)
 	return Kit.fin(c, Vector2i(48, 85), Kit.SWAY, 0, [14.0, 6.0, 3.0, 0.5])
 
-## Plate tree: a straight trunk and flat green shelves stepping up it, widest low, so it stands like a fir.
+## Knee high ironwood: scale growing straight off a buried root.
+static func _ru_iron_low(v: int, _sd: int) -> Dictionary:
+	var c := Px.img(60, 44)
+	var L := Px.img(60, 44)
+	_roots(L, 30.0, 34.0, 13.0, RWOOD)
+	Kit.on(c, L, P.INK_SOFT)
+	var s := 1.0 if v == 0 else -1.0
+	_ru_crown(c, [[30.0 + 2 * s, 22.0, 8.5, 6.5], [30.0 - 7 * s, 26.0, 7.5, 5.5, 3], [30.0 + 7 * s, 28.0, 7.0, 5.0, 3]], ROCHRE)
+	return Kit.fin(c, Vector2i(30, 34), Kit.SWAY, 0, [13.0, 5.5, 2.0, 0.5])
+
+## Plate tree: a straight trunk and flat green shelves thrown out left and right of it, no two trees alike.
 static func _ru_plate(v: int, sd: int) -> Dictionary:
 	var c := Px.img(96, 100)
 	var cx := 48.0
@@ -233,8 +253,8 @@ static func _ru_plate(v: int, sd: int) -> Dictionary:
 	_roots(L, cx, gy, 7.0, RWOOD)
 	Kit.limb(L, Vector2(cx, gy), Vector2(cx + s, gy - 60), 4.4, 1.8, 1.5 * s, RWOOD)
 	Kit.on(c, L, P.INK_SOFT)
-	var pads: Array = [[-2, -24, 17.0, 6.2], [3, -36, 14.5, 6.0], [-1, -47, 11.5, 5.6], [1, -57, 8.0, 5.2]] if v == 0 else \
-		[[-1, -26, 15.5, 6.0], [-3, -39, 13.0, 5.8], [1, -51, 9.5, 5.6]]
+	var pads: Array = [[-9, -20, 13.5, 5.6], [9, -31, 14.5, 6.0], [-6, -45, 13.0, 5.8], [5, -57, 8.0, 5.0]] if v == 0 else \
+		[[8, -28, 17.0, 6.8], [-9, -43, 12.5, 5.6], [2, -56, 9.0, 5.4]]
 	for p in pads:
 		_ru_crown(c, [[cx + p[0], gy + p[1], p[2], p[3]]])
 	return Kit.fin(c, Vector2i(48, 89), Kit.SWAY, 0, [13.0, 5.5, 3.0, 0.5])
@@ -252,27 +272,36 @@ static func _ru_pipe(c: Image, x: float, gy: float, h: float, hw: float, sd: int
 			var u := (px + 0.5 - x) / w
 			if absf(u) > 1.0:
 				continue
-			var i := 4 if u < -0.52 and u > -0.8 else (3 if u < -0.2 else (2 if u < 0.38 else 1))
+			var i := 4 if u < -0.52 and u > -0.8 and y - top < h * 0.4 else (3 if u < -0.2 else (2 if u < 0.38 else 1))
 			if up < 2 or (h > 24.0 and up == joint - 1):
 				i -= 1
 			L.set_pixel(px, y, Kit.tone(RPIPE, i))
 			var under := y - top - 3.0 if y - top < 20.0 else float(joint - 1 - up)
-			var drip := Px.hash3(px / 2, 3, sd) % (9 if y - top < 20.0 else 5)
+			var drip := Px.hash3(px / 2, 3, sd) % (6 if y - top < 20.0 else 4)
 			if not collar and under >= 0.0 and under < drip:
 				L.set_pixel(px, y, RPAD[3] if u < -0.3 else (RPAD[2] if u < 0.45 else RPAD[1]))
-	Px.ellipse(L, x, top, hw + 1.6, hw * 0.5 + 0.8, RPIPE[4])
+	Px.ellipse(L, x, top, hw + 1.6, hw * 0.5 + 0.8, RPIPE[3])
 	Px.ellipse(L, x + 0.4, top + 0.4, hw - 0.3, hw * 0.5 - 0.4, RPIPE[0])
 	Kit.on(c, L, P.INK_SOFT)
 
-## Organ pipes: a clump of hollow ochre stalks, tall behind, short in front.
+## Knee high: three broken stubs.
+static func _ru_pipe_low(sd: int) -> Dictionary:
+	var c := Px.img(60, 44)
+	_ru_pipe(c, 38.0, 32.0, 15.0, 5.4, sd)
+	_ru_pipe(c, 23.0, 32.0, 9.0, 5.0, sd + 1)
+	_ru_pipe(c, 31.0, 35.0, 5.0, 4.4, sd + 2)
+	return Kit.fin(c, Vector2i(30, 34), Kit.SWAY, 0, [13.0, 5.5, 2.0, 0.5])
+
+## Organ pipes: three hollow stalks from one foot: tall, half as tall, a stump.
 static func _ru_pipes(v: int, sd: int) -> Dictionary:
 	var c := Px.img(88, 96)
 	var cx := 44.0
 	var gy := 84.0
-	var a: Array = [[-7, -2, 45.0, 5.0], [6, -2, 60.0, 5.8], [17, 0, 33.0, 4.4], [-16, 0, 24.0, 4.4], [0, 1, 19.0, 4.8]] if v == 0 else \
-		[[6, -2, 42.0, 5.0], [-7, -2, 57.0, 5.8], [16, 0, 26.0, 4.4], [-17, 0, 31.0, 4.4], [1, 1, 16.0, 4.8]]
+	var a: Array = [[7, -2, 62.0, 6.6], [-8, -1, 41.0, 6.2], [4, 1, 17.0, 5.6]] if v == 0 else \
+		[[-7, -2, 56.0, 6.6], [9, -1, 30.0, 6.4], [-4, 1, 12.0, 5.4]]
 	for i in a.size():
 		_ru_pipe(c, cx + a[i][0], gy + a[i][1], a[i][2], a[i][3], sd + i * 3)
+	Kit.dusk(c, int(gy) - 20, [RPIPE])
 	return Kit.fin(c, Vector2i(44, 85), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
 
 ## A banded pillar with a hard cap, waist high beside a person.
@@ -339,7 +368,8 @@ static func _rust_panel() -> Dictionary:
 	var w := "bio/rust/"
 	return Kit.panel("rust", "Rust flats", "strange planet", {".": gr[K_OPEN], "f": gr[K_FOREST], "r": gr[K_ROCK],
 			"s": gr[K_SHORE], "~": gr[K_WATER], "^": gr[K_HIGH], "i": gr[K_WATER], "b": gr[K_SPARE]},
-		{"tree": [w + "tree_iron0", w + "tree_iron1", w + "tree_plate0", w + "tree_plate1", w + "tree_pipe0", w + "tree_pipe1"],
+		{"tree": [w + "tree_iron0", w + "tree_iron1", w + "tree_iron2", w + "tree_iron_low0", w + "tree_iron_low1",
+			w + "tree_pipe0", w + "tree_pipe1", w + "tree_pipe_low0", w + "tree_plate0", w + "tree_plate1"],
 			"boulder": [w + "boulder0", w + "hoodoo0", w + "boulder1", w + "hoodoo1", w + "boulder2"],
 			"tuft": [w + "tuft0", w + "tuft1", w + "tuft2"], "flower": [w + "flower0", w + "flower1", w + "flower2"],
 			"bush": [w + "bush/berries"]},
@@ -413,8 +443,11 @@ static func _build_salt(s, seed: int) -> void:
 	s.add_ground("salt_gypsum", Kit.g_sand(seed + 18007, SGYP, 0.4, 0.7))
 	s.add_ground("salt_cliff", Kit.g_strata(seed + 18008, SROCK, [[12, 3], [5, 1], [8, 2], [14, 3], [4, 1], [9, 2], [7, 3], [5, 2]]))
 	var w := "bio/salt/"
-	for v in 2:
+	for v in 3:
 		Kit.add(s, w + "tree_hung%d" % v, _sa_hung(v, seed + 18100 + v * 7))
+	Kit.add(s, w + "tree_hung_low0", _sa_hung_low(seed + 18160))
+	Kit.add(s, w + "tree_pillar_low0", _sa_pillar_low(seed + 18170))
+	for v in 2:
 		Kit.add(s, w + "tree_snag%d" % v, _sa_snag(v, seed + 18120 + v * 7))
 		Kit.add(s, w + "tree_pillar%d" % v, _sa_pillars(v, seed + 18140 + v * 7))
 	for v in 3:
@@ -457,33 +490,53 @@ static func _sa_shelf(c: Image, x: float, y: float, hw: float, hh: float, sd: in
 			continue
 		var up := sqrt(1.0 - u * u) * hh
 		var drip: float = [0.0, 2.0, 0.0, 4.0, 1.0][Px.hash3(int(px - x + 60.0) / 3, 3, sd) % 5]
-		var low := (1.0 - u * u) * 3.0 + drip * (1.0 - absf(u) * 0.6)
+		var low := (1.0 - u * u) * 3.0 + drip * (1.0 - absf(u) * 0.6) * (hw / 9.0)
 		for py in range(floori(y - up), ceili(y + low)):
 			var f := (py - (y - up)) / (up + low)
-			var i := 4 if f + u * 0.16 < 0.4 else (3 if f + u * 0.12 < 0.62 else (2 if f < 0.84 else 1))
+			var i := 4 if f + u * 0.3 < 0.1 else (3 if f + u * 0.22 < 0.5 else (2 if f < 0.8 else 1))
 			if u > 0.72:
 				i -= 1
 			Px.put(L, px, py, SPIL[maxi(i, 1)])
 	Kit.on(c, L, SPIL[0])
 
-## A dead tree hung with salt: dark wood below and between the white shelves.
+## A dead tree hung with salt: one great white cap on dark wood and a small one under it to the side.
 static func _sa_hung(v: int, sd: int) -> Dictionary:
 	var c := Px.img(88, 100)
 	var cx := 44.0
 	var gy := 88.0
-	var s := 1.0 if v == 0 else -1.0
+	var s := -1.0 if v == 1 else 1.0
+	var q: Array = [[-50.0, 22.0, 14.0, 15.0, -24.0, 8.5], [-41.0, 13.5, 13.0, -13.0, -21.0, 10.0],
+		[-30.0, 20.0, 12.0, 16.0, -12.0, 7.0]][v]             # cap y, half width, height; bough x, y, half width
 	var L := Px.img(88, 100)
-	for q in [[-7.0, 0.5], [7.0, 0.0], [-2.5, 1.8]]:
-		Kit.limb(L, Vector2(cx, gy - 5), Vector2(cx + q[0], gy + q[1]), 2.4, 1.0, 0.0, SWOOD)
-	Kit.limb(L, Vector2(cx, gy), Vector2(cx + 2 * s, gy - 60), 3.9, 1.6, 2.0 * s, SWOOD)
-	var sh: Array = [[-10, -26, 13.0], [9, -41, 14.0], [-3, -58, 12.0]] if v == 0 else \
-		[[10, -25, 12.0], [-8, -40, 15.0], [4, -57, 11.0]]
-	for q in sh:
-		Kit.limb(L, Vector2(cx + s, gy + q[1] + 9), Vector2(cx + q[0] * s, gy + q[1] + 1), 1.9, 1.2, 0.0, SWOOD)
+	for r in [[-7.0, 0.5], [7.0, 0.0], [-2.5, 1.8]]:
+		Kit.limb(L, Vector2(cx, gy - 5), Vector2(cx + r[0], gy + r[1]), 2.6, 1.0, 0.0, SWOOD)
+	Kit.limb(L, Vector2(cx, gy), Vector2(cx + s, gy + q[0]), 4.4, 3.0, 2.0 * s, SWOOD)
+	Kit.limb(L, Vector2(cx + s, gy + q[4] + 9), Vector2(cx + q[3], gy + q[4] + 1), 2.2, 1.6, 0.0, SWOOD)
 	Kit.on(c, L, P.INK_SOFT)
-	for i in sh.size():
-		_sa_shelf(c, cx + sh[i][0] * s, gy + sh[i][1], sh[i][2], 7.0, sd + i)
+	_sa_shelf(c, cx + s, gy + q[0], q[1], q[2], sd)
+	_sa_shelf(c, cx + q[3], gy + q[4], q[5], 6.0, sd + 1)
+	Kit.dusk(c, int(gy) - 20, [SPIL, SWOOD])
 	return Kit.fin(c, Vector2i(44, 89), Kit.SWAY, 0, [13.0, 5.5, 3.0, 0.5])
+
+## Knee high: a drowned stump under its cap.
+static func _sa_hung_low(sd: int) -> Dictionary:
+	var c := Px.img(60, 44)
+	var L := Px.img(60, 44)
+	for r in [[-9.0, 0.0], [9.0, 0.5]]:
+		Kit.limb(L, Vector2(30, 29), Vector2(30 + r[0], 34 + r[1]), 2.4, 1.0, 0.0, SWOOD)
+	Kit.limb(L, Vector2(30, 34), Vector2(30, 24), 4.0, 3.4, 0.0, SWOOD)
+	Kit.on(c, L, P.INK_SOFT)
+	_sa_shelf(c, 28.0, 25.0, 12.0, 7.5, sd)
+	_sa_shelf(c, 40.0, 31.0, 5.5, 4.0, sd + 1)
+	return Kit.fin(c, Vector2i(30, 35), Kit.SWAY, 0, [13.0, 5.5, 2.0, 0.5])
+
+static func _sa_pillar_low(sd: int) -> Dictionary:
+	var c := Px.img(60, 44)
+	_sa_pillar(c, 37.0, 32.0, 18.0, 5.6, sd)
+	_sa_pillar(c, 24.0, 33.0, 12.0, 5.2, sd + 1)
+	_sa_pillar(c, 31.0, 35.0, 7.0, 4.2, sd + 2)
+	Kit.dusk(c, 25, [SPIL], 3)
+	return Kit.fin(c, Vector2i(30, 34), Kit.SWAY, 0, [13.0, 5.5, 2.0, 0.5])
 
 ## Bleached snag: bare forked wood, crusted white where the brine once stood.
 static func _sa_snag(v: int, sd: int) -> Dictionary:
@@ -495,13 +548,8 @@ static func _sa_snag(v: int, sd: int) -> Dictionary:
 	for q in [[-9.0, 0.5], [9.0, 0.0], [-3.0, 2.0], [4.0, 2.0]]:
 		Kit.limb(L, Vector2(cx, gy - 6), Vector2(cx + q[0], gy + q[1]), 3.0, 1.0, 0.0, SWOOD)
 	var f := Kit.limb(L, Vector2(cx, gy), Vector2(cx - 3 * s, gy - 28), 5.0, 3.6, -2.0 * s, SWOOD)
-	var arms: Array = [[-16, -50, 2.6, -5.0], [6, -60, 3.0, 4.0], [17, -44, 2.2, 5.0]] if v == 0 else [[-12, -57, 3.0, -4.0], [13, -52, 2.6, 5.0]]
-	for a in arms:
-		var e := Vector2(cx + a[0] * s, gy + a[1])
-		Kit.limb(L, f, e, a[2], 1.0, a[3] * s, SWOOD)
-		var m := f.lerp(e, 0.6)
-		Kit.limb(L, m, m + Vector2(7.0 * signf(a[0]) * s, -8.0), 1.5, 0.8, 1.0, SWOOD)
-		Kit.limb(L, f.lerp(e, 0.8), f.lerp(e, 0.8) + Vector2(-5.0 * signf(a[0]) * s, -7.0), 1.2, 0.7, 0.0, SWOOD)
+	for a in [[-13, -46, 3.0, -5.0], [8, -58, 3.4, 4.0]]:      # two bare arms, no twigs
+		Kit.limb(L, f, Vector2(cx + a[0] * s, gy + a[1]), a[2], 1.4, a[3] * s, SWOOD)
 	Kit.on(c, L, P.INK_SOFT)
 	var H := Px.img(88, 92)                                  # the crust: a skirt of salt round the foot
 	for y in range(int(gy) - 11, int(gy) + 1):
@@ -533,7 +581,7 @@ static func _sa_pillar(c: Image, x: float, gy: float, h: float, hw: float, sd: i
 			var u := (px + 0.5 - xc) / maxf(w, 0.6)
 			if absf(u) > 1.0:
 				continue
-			var i := 4 if u < -0.38 else (3 if u < 0.08 else (2 if u < 0.56 else 1))
+			var i := 4 if u < -0.38 and f > 0.55 else (3 if u < 0.0 else (2 if u < 0.5 else 1))
 			if g > 0.86 and k < h / sl - 0.6:                          # in the shade of the hem above
 				i -= 1
 			elif u > -0.3 and posmod(px + sd, 4) == 0 and g < 0.7:     # a run
@@ -546,10 +594,11 @@ static func _sa_pillar(c: Image, x: float, gy: float, h: float, hw: float, sd: i
 static func _sa_pillars(v: int, sd: int) -> Dictionary:
 	var c := Px.img(80, 92)
 	var gy := 80.0
-	var a: Array = [[-4, -2, 58.0, 8.6], [10, -1, 37.0, 7.2], [-15, 0, 24.0, 5.8], [3, 1, 15.0, 5.8]] if v == 0 else \
-		[[7, -2, 53.0, 8.4], [-7, -1, 41.0, 7.4], [17, 0, 19.0, 5.2], [-16, 1, 14.0, 4.8]]
+	var a: Array = [[-3, -2, 60.0, 9.4], [12, 0, 32.0, 7.6], [-13, 1, 17.0, 5.8]] if v == 0 else \
+		[[6, -2, 49.0, 9.2], [-9, 0, 37.0, 7.8]]
 	for i in a.size():
 		_sa_pillar(c, 40.0 + a[i][0], gy + a[i][1], a[i][2], a[i][3], sd + i)
+	Kit.dusk(c, int(gy) - 20, [SPIL])
 	return Kit.fin(c, Vector2i(40, 81), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
 
 static func _sa_boulder(v: int, sd: int) -> Dictionary:
@@ -627,7 +676,8 @@ static func _salt_panel() -> Dictionary:
 	var w := "bio/salt/"
 	return Kit.panel("salt", "Salt flats", "strange planet", {".": gr[K_OPEN], "f": gr[K_FOREST], "r": gr[K_ROCK],
 			"s": gr[K_SHORE], "~": gr[K_WATER], "^": gr[K_HIGH], "i": gr[K_WATER], "b": gr[K_SPARE]},
-		{"tree": [w + "tree_hung0", w + "tree_hung1", w + "tree_snag0", w + "tree_snag1", w + "tree_pillar0", w + "tree_pillar1"],
+		{"tree": [w + "tree_hung0", w + "tree_hung1", w + "tree_hung2", w + "tree_hung_low0", w + "tree_pillar0",
+			w + "tree_pillar1", w + "tree_pillar_low0", w + "tree_snag0", w + "tree_snag1"],
 			"boulder": [w + "boulder0", w + "boulder1", w + "boulder2"],
 			"tuft": [w + "tuft0", w + "tuft1", w + "tuft2"], "flower": [w + "flower0", w + "flower1", w + "flower2"],
 			"bush": [w + "bush/berries"]},
@@ -698,6 +748,9 @@ static func _build_barren(s, seed: int) -> void:
 	var w := "bio/barren/"
 	for v in 2:
 		Kit.add(s, w + "tree_spire%d" % v, _ba_spire(v, seed + 26100 + v * 7))
+		Kit.add(s, w + "tree_slab_low%d" % v, _ba_slab_low(v, seed + 26170 + v * 7))
+	Kit.add(s, w + "tree_spire_low0", _ba_spire_low(seed + 26165))
+	for v in 3:
 		Kit.add(s, w + "tree_stack%d" % v, _ba_stack(v, seed + 26120 + v * 7))
 		Kit.add(s, w + "tree_slab%d" % v, _ba_slab(v, seed + 26140 + v * 7))
 	for v in 3:
@@ -771,32 +824,73 @@ static func _ba_spire(v: int, sd: int) -> Dictionary:
 		Kit.crag(c, 42.0, gy, 11.0, 55.0, sd, BBASALT, 0.24, 4.0)
 		Kit.crag(c, 52.0, gy + 1, 5.0, 14.0, sd + 2, BBASALT, 0.4, 1.0)
 	Kit.rubble(c, 40.0, gy + 1, [[-15.0, 0.0, 3.0, 2.4], [16.0, 0.0, 3.4, 2.6]], sd + 9, BBASALT)
+	Kit.dusk(c, int(gy) - 18, [BBASALT])
 	return Kit.fin(c, Vector2i(40, 81), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
 
-## Balanced rocks: a thin waist under a heavy cap.
+static func _ba_spire_low(sd: int) -> Dictionary:
+	var c := Px.img(60, 44)
+	Kit.crag(c, 36.0, 31.0, 6.0, 16.0, sd, BBASALT, 0.35, 3.0)
+	Kit.crag(c, 24.0, 32.0, 5.5, 12.0, sd + 1, BBASALT, 0.4, -2.0)
+	Kit.rubble(c, 30.0, 34.0, [[1.0, 0.0, 4.0, 3.0], [13.0, -1.0, 3.0, 2.4]], sd + 9, BBASALT)
+	return Kit.fin(c, Vector2i(30, 33), Kit.SWAY, 0, [13.0, 5.5, 2.0, 0.5])
+
+## Balanced rocks, three builds: a tall one, a wide cap on a thin waist, a low lean one.
 static func _ba_stack(v: int, sd: int) -> Dictionary:
 	var c := Px.img(80, 92)
 	var gy := 80.0
-	var a: Array = [[0, 0, 12.0, 8.5], [1, -12, 9.0, 6.5], [-1, -21, 6.5, 5.5], [2, -28, 13.5, 8.0], [0, -40, 8.0, 5.5]] if v == 0 else \
-		[[-1, 0, 13.0, 9.0], [1, -13, 8.0, 7.0], [-1, -23, 14.0, 7.5], [3, -34, 9.0, 6.5], [1, -43, 5.5, 4.5]]
+	var a: Array = [
+		[[0, 0, 12.0, 8.5], [1, -12, 9.0, 6.5], [-1, -21, 6.5, 5.5], [2, -28, 13.5, 8.0], [0, -40, 8.0, 5.5]],
+		[[-1, 0, 10.0, 10.0], [0, -14, 5.5, 7.0], [1, -24, 17.0, 9.5]],
+		[[3, 0, 14.0, 10.0], [-3, -15, 11.0, 7.5], [-7, -27, 6.0, 5.0]]][v]
 	for i in a.size():
 		Kit.rock(c, 40.0 + a[i][0], gy + a[i][1], a[i][2], a[i][3], sd + i * 5, BSTONE)
 	Kit.rubble(c, 40.0, gy + 1, [[14.0, 0.0, 3.6, 2.8], [-14.0, 0.0, 2.8, 2.2]], sd + 9, BSTONE)
 	return Kit.fin(c, Vector2i(40, 81), Kit.SWAY, 0, [14.0, 6.0, 2.5, 0.5])
 
-## A split outcrop: broad layered blocks leaning on each other, a small show of ore low on the front one.
+## One bed of flat-lying rock: a lit top seen from above, under it a banded front, every other band set back.
+static func _ba_bed(c: Image, x: float, gy: float, hw: float, h: float, tilt: float, sd: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	for px in range(floori(x - hw), ceili(x + hw)):
+		var u := (px + 0.5 - x) / hw
+		var top := gy - h + tilt * u + Px.hash3(floori((px - x + 60.0) / 9.0), 7, sd) % 2 + 5.0 * pow(absf(u), 6.0)
+		var face := 5.0 - 2.5 * absf(u)                       # how deep the top reads
+		for y in range(int(top), int(gy + 1.5 - 2.0 * u * u)):
+			var d := y - top - face
+			var i := 4 if y - top < 1.0 and u < 0.4 else 3
+			if d >= 0.0:
+				var f := fposmod(d - tilt * u * 0.5, 13.0)     # beds of 8 and 5 px in turn
+				var k := floori((d - tilt * u * 0.5) / 13.0)
+				var inset := f >= 8.0
+				if inset and absf(u) > 1.0 - 1.6 / hw:
+					continue
+				i = 1 if inset else 2
+				if u < -0.55:
+					i += 1
+				elif u > 0.5:
+					i -= 1
+				if d < 1.0 or (not inset and floori(px - x) == int(hw * (Px.rand01(sd, k, 5) - 0.6))):    # the lip's shade, a crack
+					i -= 1
+			L.set_pixel(px, y, Kit.tone(BSTONE, i))
+	Kit.on(c, L, P.INK_SOFT)
+
+## A layered outcrop: a high bed behind, a lower one before it. No ore: a mark on a wood tile repeats.
 static func _ba_slab(v: int, sd: int) -> Dictionary:
 	var c := Px.img(88, 84)
 	var gy := 72.0
-	var a: Array = [[52.0, -3, 9.0, 32.0, 4.0], [38.0, 0, 13.0, 45.0, 3.0], [57.0, 1, 6.5, 14.0, 2.0]] if v == 0 else \
-		[[33.0, -3, 9.5, 37.0, -4.0], [48.0, 0, 13.5, 39.0, -2.0], [31.0, 1, 7.0, 13.0, -2.0]]
+	var a: Array = [[[40.0, -3, 14.0, 44.0, 3.0], [51.0, 1, 12.5, 23.0, 2.0]],
+		[[50.0, -3, 13.0, 33.0, -3.0], [37.0, 1, 14.0, 21.0, -2.0]],
+		[[42.0, 0, 18.0, 29.0, 2.0]]][v]
 	for i in a.size():
-		Kit.crag(c, a[i][0], gy + a[i][1], a[i][2], a[i][3], sd + i * 3, BSTONE, 0.72, a[i][4], 6.5)
-	for i in 3:
-		var x := int(a[1][0]) - 4 + i * 3
-		var y := int(gy) - 13 - Px.hash3(i, 1, sd) % 3 - i * 2
-		Px.tint(c, x, y, BORE[3]); Px.tint(c, x + 1, y, BORE[2]); Px.tint(c, x, y + 1, BORE[1]); Px.tint(c, x + 1, y + 1, BORE[0])
+		_ba_bed(c, a[i][0], gy + a[i][1], a[i][2], a[i][3], a[i][4], sd + i * 3)
+	Kit.dusk(c, int(gy) - 13, [BSTONE])
 	return Kit.fin(c, Vector2i(44, 73), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
+
+static func _ba_slab_low(v: int, sd: int) -> Dictionary:
+	var c := Px.img(60, 44)
+	var s := 1.0 if v == 0 else -1.0
+	_ba_bed(c, 30.0 - 2 * s, 33.0, 12.5, 14.0, 2.0 * s, sd)
+	Kit.rubble(c, 30.0, 34.0, [[12.0 * s, 0.0, 4.5, 3.4], [-12.0 * s, 1.0, 3.0, 2.4]], sd + 9, BSTONE)
+	return Kit.fin(c, Vector2i(30, 34), Kit.SWAY, 0, [13.0, 5.5, 2.0, 0.5])
 
 static func _ba_boulder(v: int, sd: int) -> Dictionary:
 	var c := Px.img(60, 44)
@@ -847,7 +941,8 @@ static func _barren_panel() -> Dictionary:
 	var w := "bio/barren/"
 	return Kit.panel("barren", "Barren", "strange planet", {".": gr[K_OPEN], "f": gr[K_FOREST], "r": gr[K_ROCK],
 			"s": gr[K_SHORE], "~": gr[K_WATER], "^": gr[K_HIGH], "i": gr[K_WATER], "b": gr[K_SPARE]},
-		{"tree": [w + "tree_spire0", w + "tree_spire1", w + "tree_stack0", w + "tree_stack1", w + "tree_slab0", w + "tree_slab1"],
+		{"tree": [w + "tree_slab0", w + "tree_slab1", w + "tree_slab2", w + "tree_slab_low0", w + "tree_slab_low1",
+			w + "tree_spire0", w + "tree_spire1", w + "tree_spire_low0", w + "tree_stack0", w + "tree_stack1", w + "tree_stack2"],
 			"boulder": [w + "boulder0", w + "boulder1", w + "boulder2"],
 			"tuft": [w + "tuft0", w + "tuft1", w + "tuft2"], "flower": [w + "flower0", w + "flower1", w + "flower2"],
 			"bush": [w + "bush/berries"]},

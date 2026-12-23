@@ -133,6 +133,8 @@ static func _build_fungal(s, seed: int) -> void:
 		Kit.add(s, w + "tree_bell%d" % v, _fg_bell(v, seed + 14120 + v * 7))
 		Kit.add(s, w + "tree_shelf%d" % v, _fg_snag(v, seed + 14140 + v * 7))
 		Kit.add(s, w + "tree_cluster%d" % v, _fg_cluster(v, seed + 14160 + v * 7))
+		Kit.add(s, w + "tree_parasol_low%d" % v, _fg_low(v, FCAP, seed + 14180 + v * 7))
+	Kit.add(s, w + "tree_bell_low0", _fg_low(1, FROSE, seed + 14195))
 	for v in 3:
 		Kit.add(s, w + "boulder%d" % v, _fg_boulder(v, seed + 14200 + v * 7))
 	for v in 3:
@@ -237,18 +239,29 @@ static func _fg_parasol(v: int, sd: int) -> Dictionary:
 	var cx := 44.0
 	var gy := 86
 	var lean := 0.0 if v == 0 else 4.0
-	var top := gy - (43 if v == 0 else 40)
+	var top := gy - (45 if v == 0 else 34)
 	Kit.stalk(c, cx, top, gy, 7.0, 10.0, lean, sd, top + 12.0, FSTALK)
-	_fg_ring(c, cx + lean * 0.35, gy - 26, 7.5)
+	_fg_ring(c, cx + lean * 0.35, gy - (26 if v == 0 else 19), 7.5)
 	if v == 1:
 		Kit.cap(c, cx + lean * 0.6 + 1.0, top + 10, 15.0, 7.0, FCAP, FGILL, sd + 3)
 	var spots := [[-0.42, -0.52, 2.4], [0.12, -0.72, 2.0], [0.38, -0.30, 2.2], [-0.12, -0.18, 2.6], [-0.70, -0.08, 1.7], [0.70, 0.02, 1.6]]
-	Kit.cap(c, cx + lean, top, 22.0 if v == 0 else 20.0, 17.0, FCAP, FGILL, sd, spots, [FBRACK[1], FBRACK[2], FBRACK[3]])
+	Kit.cap(c, cx + lean, top, 23.0 if v == 0 else 18.0, 17.0 if v == 0 else 14.0, FCAP, FGILL, sd, spots if v == 0 else [], [FBRACK[1], FBRACK[2], FBRACK[3]])
 	if v == 0:
 		_fg_small(c, cx + 13.0, gy + 1, 8.0, 5.5, FCAP, sd + 9)
 	else:
 		_fg_small(c, cx - 12.0, gy + 1, 7.0, 5.0, FCAP, sd + 9)
+	Kit.dusk(c, gy - 24, [FSTALK, FGILL, FCAP])
 	return Kit.fin(c, Vector2i(int(cx), gy), Kit.SWAY, 0, [15.0, 6.5, 3.0, 1.0])
+
+## Knee high: a huddle of young caps, the stand's open places.
+static func _fg_low(v: int, ramp: Array, sd: int) -> Dictionary:
+	var c := Px.img(60, 44)
+	var s := 1.0 if v == 0 else -1.0
+	_fg_small(c, 30.0 + 8.0 * s, 33, 11.0, 7.0, ramp, sd + 1)
+	_fg_small(c, 30.0 - 4.0 * s, 35, 14.0, 9.5, ramp, sd + 2)
+	_fg_small(c, 30.0 + 10.0 * s, 37, 5.0, 5.0, ramp, sd + 3)
+	Kit.dusk(c, 24, [FSTALK, FGILL, ramp])
+	return Kit.fin(c, Vector2i(30, 36), Kit.SWAY, 0, [13.0, 5.5, 2.0, 0.0])
 
 ## Bell: a tall narrow cap hanging low over its stalk, a torn hem.
 static func _fg_bell(v: int, sd: int) -> Dictionary:
@@ -281,6 +294,7 @@ static func _fg_bell(v: int, sd: int) -> Dictionary:
 			L.set_pixel(x, y, Plants._pick(FROSE, t, x, y, 0.12))
 	Kit.on(c, L, P.INK_SOFT)
 	_fg_small(c, cx + (10.0 if v == 0 else -10.0), gy + 1, 9.0, 4.5, FROSE, sd + 5)
+	Kit.dusk(c, gy - 37, [FROSE, FSTALK, FGILL])
 	return Kit.fin(c, Vector2i(int(cx), gy), Kit.SWAY, 0, [11.0, 5.0, 2.5, 1.0])
 
 ## One bracket growing out of a trunk: a thick rounded shelf that hugs the bark, growth rings on top, a pale young
@@ -323,9 +337,10 @@ static func _fg_snag(v: int, sd: int) -> Dictionary:
 	for b in lay:
 		_fg_bracket(c, cx + b[1] * 3.0, top + float(b[0]), b[1], b[2], b[3])
 	Kit.cap(c, cx + (2.0 if v == 0 else -3.0), top, 12.0 if v == 0 else 14.0, 9.0, FBRACK, FGILL, sd + 2)
+	Kit.dusk(c, gy - 24, [FBRACK, FSTALK, FGILL])
 	return Kit.fin(c, Vector2i(int(cx), gy), Kit.SWAY, 0, [12.0, 5.5, 2.5, 1.0])
 
-## Cluster: three stout mushrooms from one foot, cream over rose.
+## Cluster: three stout buff mushrooms from one foot, stepping up.
 static func _fg_cluster(v: int, sd: int) -> Dictionary:
 	var c := Px.img(88, 92)
 	var cx := 44.0
@@ -343,8 +358,9 @@ static func _fg_cluster(v: int, sd: int) -> Dictionary:
 			Kit.stalk(c, x, gy + q[1], gy + i, 5.0 + (2 - i), 7.5 + (2 - i), q[4], sd + i, gy + q[1] + 8.0, FSTALK)
 		var big := i == (1 if v == 0 else 0)
 		var spots := [[-0.35, -0.5, 1.9], [0.25, -0.62, 1.6], [0.45, -0.1, 1.8], [-0.1, -0.05, 1.7]] if big else []
-		Kit.cap(c, cx + q[0] * 0.62 + q[4], gy + q[1], q[2], q[3], FCAP if big else FROSE, FGILL, sd + 20 + i, spots,
+		Kit.cap(c, cx + q[0] * 0.62 + q[4], gy + q[1], q[2], q[3], FCAP, FGILL, sd + 20 + i, spots,
 			[FBRACK[1], FBRACK[2], FBRACK[3]])
+	Kit.dusk(c, gy - 22, [FSTALK, FGILL, FCAP])
 	return Kit.fin(c, Vector2i(int(cx), gy + 1), Kit.SWAY, 0, [14.0, 6.0, 2.5, 1.0])
 
 ## Mauve boulder with felt on its crown and a few little caps in its lee.
@@ -435,7 +451,8 @@ static func _fungal_panel() -> Dictionary:
 	return Kit.panel("fungal", "Fungal", "strange planet", {".": gr[K_OPEN], "f": gr[K_FOREST], "r": gr[K_ROCK],
 			"s": gr[K_SHORE], "~": gr[K_WATER], "^": gr[K_HIGH], "i": gr[K_WATER], "b": gr[K_SPARE]},
 		{"tree": [w + "tree_parasol0", w + "tree_parasol1", w + "tree_bell0", w + "tree_bell1", w + "tree_shelf0",
-			w + "tree_shelf1", w + "tree_cluster0", w + "tree_cluster1"], "boulder": [w + "boulder0", w + "boulder1", w + "boulder2"],
+			w + "tree_shelf1", w + "tree_cluster0", w + "tree_cluster1", w + "tree_parasol_low0", w + "tree_parasol_low1",
+			w + "tree_bell_low0"], "boulder": [w + "boulder0", w + "boulder1", w + "boulder2"],
 			"tuft": [w + "tuft0", w + "tuft1", w + "tuft2"], "flower": [w + "flower0", w + "flower1", w + "flower2"],
 			"bush": [w + "bush/berries"]},
 		{"cliff": "fungal_cliff", "nomirror": ["cliff", "farmland", "fungal_cliff"], "cliff_top": FSHELF[4],
@@ -510,10 +527,12 @@ static func _build_crystal(s, seed: int) -> void:
 	s.add_ground("crystal_cliff", Kit.g_columns(seed + 15008, CSHARD))
 	var w := "bio/crystal/"
 	for v in 2:
-		Kit.add(s, w + "tree_spire%d" % v, _cr_spire(v, seed + 15100 + v * 7))
+		Kit.add(s, w + "tree_spire_low%d" % v, _cr_low(v, CVIO, seed + 15160 + v * 7))
 		Kit.add(s, w + "tree_quartz%d" % v, _cr_quartz(v, seed + 15120 + v * 7))
 		Kit.add(s, w + "tree_fan%d" % v, _cr_fan(v, seed + 15140 + v * 7))
-		Kit.add(s, w + "tree_geode%d" % v, _cr_geode(v, seed + 15160 + v * 7))
+	Kit.add(s, w + "tree_fan_low0", _cr_low(1, CSEA, seed + 15180))
+	for v in 3:
+		Kit.add(s, w + "tree_spire%d" % v, _cr_spire(v, seed + 15100 + v * 7))
 	for v in 3:
 		Kit.add(s, w + "boulder%d" % v, _cr_boulder(v, seed + 15200 + v * 7))
 		Kit.add(s, w + "tuft%d" % v, _cr_tuft(v))
@@ -599,23 +618,40 @@ static func _cr_gravel(seed: int) -> Image:
 
 # --- Crystal sprites ---
 
+## The leading crystal: one broad violet spire, one or two low ones leaning off it. Calm faces: a whole wood is made of
+## these, only the cut tips are light.
 static func _cr_spire(v: int, sd: int) -> Dictionary:
 	var c := Px.img(88, 96)
 	var cx := 44.0
 	var gy := 84.0
-	if v == 0:
-		Kit.prism(c, Vector2(cx - 5, gy - 2), 42.0, 5.5, -0.30, CVIO, sd + 1)
-		Kit.prism(c, Vector2(cx + 6, gy - 2), 46.0, 5.5, 0.24, CVIO, sd + 2)
-		Kit.prism(c, Vector2(cx, gy), 66.0, 8.0, -0.03, CVIO, sd + 3)
-		Kit.prism(c, Vector2(cx - 8, gy + 1), 22.0, 4.0, -0.42, CVIO, sd + 4)
-		Kit.prism(c, Vector2(cx + 8, gy + 1), 26.0, 4.5, 0.30, CVIO, sd + 5)
-	else:
-		Kit.prism(c, Vector2(cx + 5, gy - 2), 52.0, 6.5, 0.20, CVIO, sd + 1)
-		Kit.prism(c, Vector2(cx - 4, gy), 58.0, 7.5, -0.13, CVIO, sd + 2)
-		Kit.prism(c, Vector2(cx + 9, gy + 1), 24.0, 4.0, 0.46, CVIO, sd + 3)
-		Kit.prism(c, Vector2(cx + 2, gy + 1), 30.0, 5.0, 0.06, CVIO, sd + 4)
-	Kit.rubble(c, cx, gy + 2, [[-13.0, 0.0, 5.0, 3.8], [13.0, 0.0, 4.5, 3.4], [-4.0, 1.0, 5.5, 3.6], [6.0, 1.0, 4.0, 3.0]], sd + 20, CSMOKE)
+	match v:
+		0:
+			_cr_calm(c, cx - 7, gy - 2, 39.0, 6.5, -0.24, CVIO, sd + 1)
+			_cr_calm(c, cx, gy, 64.0, 9.5, -0.03, CVIO, sd + 3)
+			_cr_calm(c, cx + 9, gy + 1, 25.0, 5.5, 0.30, CVIO, sd + 5)
+		1:
+			_cr_calm(c, cx + 7, gy - 2, 45.0, 7.0, 0.17, CVIO, sd + 1)
+			_cr_calm(c, cx - 3, gy, 57.0, 9.0, -0.12, CVIO, sd + 2)
+		2:
+			_cr_calm(c, cx - 8, gy - 1, 28.0, 6.0, -0.30, CVIO, sd + 1)
+			_cr_calm(c, cx + 2, gy, 47.0, 10.0, 0.07, CVIO, sd + 2)
+	Kit.dusk(c, int(gy) - 20, [CVIO])
+	Kit.rubble(c, cx, gy + 2, [[-13.0, 0.0, 5.0, 3.8], [12.0, 1.0, 4.5, 3.4]], sd + 20, CSMOKE)
 	return Kit.fin(c, Vector2i(44, 85), Kit.SWAY, 0, [15.0, 6.5, 3.0, 0.0])
+
+static func _cr_calm(c: Image, x: float, y: float, ln: float, w: float, ang: float, ramp: Array, sd: int) -> void:
+	Kit.prism(c, Vector2(x, y), ln, w, ang, ramp, sd, false, true)
+
+## Knee high: broken stubs in their own shards, the crystal wood's open places.
+static func _cr_low(v: int, ramp: Array, sd: int) -> Dictionary:
+	var c := Px.img(60, 40)
+	var s := 1.0 if v == 0 else -1.0
+	_cr_calm(c, 30.0 - 6 * s, 30.0, 12.0, 4.5, -0.50 * s, ramp, sd + 1)
+	_cr_calm(c, 30.0 + 7 * s, 30.0, 14.0, 4.5, 0.42 * s, ramp, sd + 2)
+	_cr_calm(c, 30.0, 32.0, 17.0, 5.5, -0.08 * s, ramp, sd + 3)
+	Kit.dusk(c, 24, [ramp])
+	Kit.rubble(c, 30.0, 33.0, [[-12.0, 0.0, 4.5, 3.4], [11.0, 0.0, 5.0, 3.6]], sd + 20, CSMOKE)
+	return Kit.fin(c, Vector2i(30, 32), Kit.SWAY, 0, [13.0, 5.5, 2.0, 0.0])
 
 static func _cr_quartz(v: int, sd: int) -> Dictionary:
 	var c := Px.img(88, 96)
@@ -634,28 +670,14 @@ static func _cr_fan(v: int, sd: int) -> Dictionary:
 	var c := Px.img(100, 92)
 	var cx := 50.0
 	var gy := 80.0
-	var fan: Array = [[-0.62, 33.0, 4.0], [0.60, 36.0, 4.2], [-0.36, 45.0, 4.8], [0.33, 48.0, 5.0], [0.0, 55.0, 5.8], [-0.17, 28.0, 4.0], [0.16, 24.0, 3.8]] if v == 0 else \
-		[[0.66, 30.0, 4.0], [-0.52, 40.0, 4.4], [0.40, 42.0, 4.8], [-0.22, 52.0, 5.4], [0.12, 49.0, 5.4], [-0.02, 26.0, 4.4]]
+	var fan: Array = [[-0.52, 33.0, 5.5], [0.50, 37.0, 5.8], [-0.24, 48.0, 6.5], [0.12, 55.0, 7.5]] if v == 0 else \
+		[[0.56, 31.0, 5.5], [-0.42, 42.0, 6.2], [0.26, 46.0, 6.5], [-0.08, 51.0, 7.5]]
 	for i in fan.size():
 		var f: Array = fan[i]
-		Kit.prism(c, Vector2(cx + sin(f[0]) * 8.0, gy - (2.0 if i < 4 else 0.0)), f[1], f[2], f[0], CSEA, sd + i, i > 1)
-	Kit.rubble(c, cx, gy + 2, [[-10.0, 0.0, 5.0, 3.8], [10.0, 0.0, 5.0, 3.6], [0.0, 1.0, 6.0, 3.6]], sd + 20, CSMOKE)
+		_cr_calm(c, cx + sin(f[0]) * 9.0, gy - (0.0 if i == 3 else 2.0), f[1], f[2], f[0], CSEA, sd + i)
+	Kit.dusk(c, int(gy) - 18, [CSEA])
+	Kit.rubble(c, cx, gy + 2, [[-10.0, 0.0, 5.0, 3.8], [10.0, 0.0, 5.0, 3.6]], sd + 20, CSMOKE)
 	return Kit.fin(c, Vector2i(50, 81), Kit.SWAY, 0, [15.0, 6.0, 3.0, 0.0])
-
-## A split boulder with spires growing out of the crack.
-static func _cr_geode(v: int, sd: int) -> Dictionary:
-	var c := Px.img(88, 92)
-	var cx := 44.0
-	var gy := 80.0
-	var g: Array = CVIO if v == 0 else CSEA
-	Kit.prism(c, Vector2(cx - 5, gy - 8), 34.0, 5.0, -0.26, g, sd + 1)
-	Kit.prism(c, Vector2(cx + 5, gy - 8), 38.0 if v == 0 else 30.0, 5.5, 0.20, g, sd + 2)
-	Kit.prism(c, Vector2(cx, gy - 7), 41.0 if v == 0 else 46.0, 6.0, -0.03 if v == 0 else -0.10, g, sd + 3)
-	Kit.crag(c, cx - 11.0, gy, 10.0, 24.0 if v == 0 else 19.0, sd + 5, CSMOKE, 0.5, -1.5)
-	Kit.crag(c, cx + 11.0, gy, 10.0, 19.0 if v == 0 else 25.0, sd + 6, CSMOKE, 0.5, 1.5)
-	Kit.prism(c, Vector2(cx - 1, gy), 17.0, 4.0, 0.10, g, sd + 7)
-	Kit.rubble(c, cx, gy + 1, [[6.0, 1.0, 4.0, 3.0], [-7.0, 1.0, 4.0, 2.8]], sd + 20, CSMOKE)
-	return Kit.fin(c, Vector2i(44, 80), Kit.SWAY, 0, [18.0, 7.0, 2.5, 0.0])
 
 static func _cr_boulder(v: int, sd: int) -> Dictionary:
 	var c := Px.img(60, 48)
@@ -730,8 +752,8 @@ static func _crystal_panel() -> Dictionary:
 	var w := "bio/crystal/"
 	return Kit.panel("crystal", "Crystal", "strange planet", {".": gr[K_OPEN], "f": gr[K_FOREST], "r": gr[K_ROCK],
 			"s": gr[K_SHORE], "~": gr[K_WATER], "^": gr[K_HIGH], "i": gr[K_WATER], "b": gr[K_SPARE]},
-		{"tree": [w + "tree_spire0", w + "tree_spire1", w + "tree_quartz0", w + "tree_quartz1", w + "tree_fan0",
-			w + "tree_fan1", w + "tree_geode0", w + "tree_geode1"], "boulder": [w + "boulder0", w + "boulder1", w + "boulder2"],
+		{"tree": [w + "tree_spire0", w + "tree_spire1", w + "tree_spire2", w + "tree_spire_low0", w + "tree_spire_low1",
+			w + "tree_fan0", w + "tree_fan1", w + "tree_fan_low0", w + "tree_quartz0", w + "tree_quartz1"], "boulder": [w + "boulder0", w + "boulder1", w + "boulder2"],
 			"tuft": [w + "tuft0", w + "tuft1", w + "tuft2"], "flower": [w + "flower0", w + "flower1", w + "flower2"],
 			"bush": [w + "bush/berries"]},
 		{"cliff": "crystal_cliff", "nomirror": ["cliff", "farmland", "crystal_cliff"], "cliff_top": CPLATE[4],

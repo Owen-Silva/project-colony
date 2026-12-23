@@ -135,6 +135,21 @@ static func fin(c: Image, foot: Vector2i, side: int = 0, pad: int = 0, sh: Array
 static func on(c: Image, part: Image, seam: Color) -> void:
 	Chars._layer_on(c, part, seam)
 
+## The foot of a tall thing in the shade of its own crown: from row `y0` down every tone of `ramps` sinks one step and
+## none stays lighter than `top`, so a stand carries its shape in its tops. The edge is dithered over 5 px.
+static func dusk(c: Image, y0: int, ramps: Array, top: int = 2) -> void:
+	var u := c.get_used_rect()
+	for y in range(maxi(y0, u.position.y), u.end.y):
+		for x in range(u.position.x, u.end.x):
+			var col := c.get_pixel(x, y)
+			if col.a < 0.5 or (y < y0 + 5 and Px.bayer(x, y) > (y - y0 + 1) / 6.0):
+				continue
+			for r: Array in ramps:
+				var i := idx(r, col)
+				if i >= 0:
+					c.set_pixel(x, y, r[clampi(i - 1, 0, top)])
+					break
+
 ## Which ramp tone a drawn pixel is (-1 = none); an image stores bytes, so an exact compare can miss.
 static func idx(ramp: Array, c: Color) -> int:
 	for i in ramp.size():
@@ -170,7 +185,9 @@ static func halo(im: Image, src: Array, c: Color, a1: float, a2: float, r1: floa
 ## A faceted prism from `foot`, `ln` px long, half width w, leaning `ang` radians from upright (+ = right).
 ## Three long faces (lit, mid, shaded) and a cut tip; hair-thin inner cracks and one white glint.
 ## ramp: 6 tones, dark -> light. The bottom 3 px sink one tone (the foot sits in the ground).
-static func prism(c: Image, foot: Vector2, ln: float, w: float, ang: float, ramp: Array, sd: int, glint: bool = true) -> void:
+## `calm`: for whole stands: long faces a tone down, no light hairs, no glint; only the cut tip is bright.
+static func prism(c: Image, foot: Vector2, ln: float, w: float, ang: float, ramp: Array, sd: int, glint: bool = true,
+		calm: bool = false) -> void:
 	var L := Px.img(c.get_width(), c.get_height())
 	var u := Vector2(sin(ang), -cos(ang))
 	var v := Vector2(cos(ang), sin(ang))
@@ -190,8 +207,8 @@ static func prism(c: Image, foot: Vector2, ln: float, w: float, ang: float, ramp
 	var f3: Vector2 = at.call(1.0, 0.0)
 	# whole silhouette first, so the faces can never leave a hole between them
 	Px.poly(L, PackedVector2Array([f0, s0, tip, s3, f3]), ramp[2])
-	Px.poly(L, PackedVector2Array([f0, s0, s1, f1]), ramp[4])
-	Px.poly(L, PackedVector2Array([f1, s1, s2, f2]), ramp[3])
+	Px.poly(L, PackedVector2Array([f0, s0, s1, f1]), ramp[3 if calm else 4])
+	Px.poly(L, PackedVector2Array([f1, s1, s2, f2]), ramp[2 if calm else 3])
 	Px.poly(L, PackedVector2Array([f2, s2, s3, f3]), ramp[1])
 	Px.poly(L, PackedVector2Array([s0, tip, s1]), ramp[5])
 	Px.poly(L, PackedVector2Array([s1, tip, s2]), ramp[4])
@@ -202,10 +219,11 @@ static func prism(c: Image, foot: Vector2, ln: float, w: float, ang: float, ramp
 		var up := 0.15 + 0.6 * (i + Px.rand01(sd, i, 5) * 0.7) / nc
 		var p: Vector2 = at.call(lerpf(-0.75, -0.45, Px.rand01(sd, i, 6)), up)
 		var q := p + (v * w * 0.55 + u * 2.6)
-		_tline(L, p, q, ramp[5])
+		if not calm:
+			_tline(L, p, q, ramp[5])
 		var p2: Vector2 = at.call(0.0, up + 0.1)
 		if i % 2 == 0:
-			_tline(L, p2, p2 + (v * w * 0.4 - u * 2.0), ramp[2])
+			_tline(L, p2, p2 + (v * w * 0.4 - u * 2.0), ramp[1 if calm else 2])
 	var used := L.get_used_rect()
 	for y in range(maxi(int(foot.y) - 2, used.position.y), used.end.y):
 		for x in range(used.position.x, used.end.x):
@@ -214,7 +232,7 @@ static func prism(c: Image, foot: Vector2, ln: float, w: float, ang: float, ramp
 				var i := idx(ramp, col)
 				if i > 0 and (y > int(foot.y) - 1 or Px.bayer(x, y) < 0.5):
 					L.set_pixel(x, y, ramp[i - 1])
-	if glint and ln > 24.0:
+	if glint and not calm and ln > 24.0:
 		var g: Vector2 = at.call(-0.72, sh - 0.16)
 		Px.tint(L, int(g.x), int(g.y), P.WHITE)
 		Px.tint(L, int(g.x), int(g.y) + 1, P.WHITE)
