@@ -1534,7 +1534,9 @@ func show_building(sim, id: int) -> void:
 	_show_upgrade(c, b)
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
 	if b.done and int(b.get("eo", 0)) > 0:
-		_hint.text = "Hold left click to remove (no refund: a company built it)"   # lane fix-1222: a closed company's
+		# lane fix-1222: a closed company's. Its own line on this panel already says "with no refund": once is enough.
+		_hint.text = "Hold left click to remove" if OwnView.owner_kind(b) == OwnView.COMPANY_CLOSED \
+			else "Hold left click to remove (no refund: a company built it)"
 	if b.done and Charter.locked_in(c, b):
 		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
