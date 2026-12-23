@@ -9,6 +9,9 @@ G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 git log --oneline -1 2>/dev/null
 bash tools/godot_import.sh "$G" . || exit 1
 bad=0
+timeout 300 $G --headless --path . -s tools/qa/space_parse.gd > parse.log 2>&1
+grep -aE "PARSE|Parse Error|Compile Error" parse.log | head -40
+grep -aA2 "Parse Error" parse.log | grep -a "at:" | sort | uniq -c | head -30
 for R in ${FLY_RES:-1280x720 1920x1080}; do
 	mkdir -p shots/$R
 	echo "== $R space_flight_qa"

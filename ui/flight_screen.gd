@@ -5,7 +5,7 @@ extends CanvasLayer
 ## Looks only: "Pick a place" is the one thing to do here, and game/space_ui.gd answers it.
 
 const GT = preload("res://ui/game_theme.gd")
-const GameMenuBar = preload("res://ui/game_menu_bar.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Map = preload("res://ui/space_map.gd")
 const Art = preload("res://ui/space_map_art.gd")
 const SpaceArt = preload("res://game/art/space_art.gd")
