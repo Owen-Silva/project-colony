@@ -508,7 +508,7 @@ func set_hand(kind: String, lv := -1) -> void:
 ## Locks (on open and when research finishes), affordability (every call: the stock changes any time) and the row
 ## margins for the current ui scale. A row's controls are touched only when its lock / short state changes.
 func refresh(sim) -> void:
-	var n := Inventory._tech_count(sim) if sim != null else -1
+	var n := Inventory._tech_key(sim) if sim != null else -1
 	var all := false
 	var on := UiApi.on(sim)
 	if on != _cit_on:                    # citizens on/off for this sim changed: note, tags, every tooltip
