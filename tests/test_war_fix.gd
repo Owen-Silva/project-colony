@@ -7,6 +7,7 @@ const CD = preload("res://sim/civs/civ_defs.gd")
 const TF = preload("res://tests/test_town_fight.gd")
 const TownFight = preload("res://sim/civs/town_fight.gd")
 const Raids = preload("res://sim/army/raids.gd")
+const Commands = preload("res://sim/commands.gd")
 const DAY := Defs.DAY_TICKS
 
 ## The first tile of a house of the town where one can stand while there is no fight.
@@ -146,3 +147,42 @@ func test_away_in_a_siege(t) -> void:
 				shot += int(v >= 0 and s.army.faction[v] == AD.Faction.CIV_FIRST + w[1])
 	t.check(s.town_fight.fighting(sid), "the fight goes on")
 	t.check(shot == 0 and _hp(s, his) == a, "the soldiers of the one who is away stand in it unhurt (%d of %d) and aim at nobody (%d)" % [_hp(s, his), a, shot])
+
+# --- 4. Out of a town, with a mountain behind the exit -------------------------------------------------
+
+## Soldiers east of the houses, still on the map a town steers by, leave for a place `far` tiles off it. Right behind the edge
+## stands a ridge.
+static func _leave(t, far: int, what: String) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	TF._troops(s, 12, w[3], w[4])
+	TF._steps(s, 30)
+	t.check(s.town_fight.fighting(sid), "a fight")
+	TF._defenders_gone(s, sid)
+	var b: Dictionary = s.town_fight.solid.boxes[sid]
+	var edge := int(b.x0) + int(b.w) - 1
+	var y: int = int(b.y0) + int(b.h) / 2
+	for dx in range(-5, 60):
+		for dy in range(-14, 15):
+			var x := posmod(edge + dx, Defs.WORLD_W)
+			s.world.set_tile(x, y + dy, Defs.Terrain.MOUNTAIN if dx == 1 and absi(dy) <= 3 else Defs.Terrain.GRASS)
+	var mine := TF._troops(s, 6, posmod(edge - 3, Defs.WORLD_W), y)
+	s.enqueue(Commands.army_order(s.tick, mine, "move", posmod(edge + far, Defs.WORLD_W), y))
+	var out := 0
+	for i in 60:
+		TF._steps(s, 30)
+		out = 0
+		for u in s.army.squads.members[mine[0]]:
+			out += int(Defs.wrap_dx(s.army.x[u] / AD.SUB, edge) > 3)
+		if out == 6:
+			break
+	t.check(out == 6, "%s: all six are past the ridge (%d)" % [what, out])
+
+func test_out_past_a_ridge_to_the_ships(t) -> void:
+	_leave(t, 14, "to the ships")
+
+func test_out_past_a_ridge_home(t) -> void:
+	_leave(t, 50, "home")

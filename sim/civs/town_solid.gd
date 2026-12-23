@@ -446,8 +446,9 @@ func guide(army, u: int, sq: int) -> void:
 	var d := m[c]
 	if d < 0 or d >= SHUT:
 		return
-	if d <= NEAR and army.los.first_block(tx, ty, army.gx[u] >> 8, army.gy[u] >> 8, army.faction[u]) < 0:
-		return
+	if d <= NEAR and (army.los.first_block(tx, ty, army.gx[u] >> 8, army.gy[u] >> 8, army.faction[u]) < 0
+			or (_cell(b, tx, ty, MARGIN) < 0 and _cell(b, at[1] % Defs.WORLD_W, at[1] / Defs.WORLD_W, 1) < 0)):
+		return                             # (or he is out of the town and his goal is off the map: he walks on as anywhere)
 	var w := int(b.w)
 	var to := c
 	var dir := 0
