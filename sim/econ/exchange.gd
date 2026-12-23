@@ -824,6 +824,7 @@ func _poll_one(e, fid: int, d: int) -> bool:
 
 ## Market-wide mood, once a day: each part EMAs toward its cause-driven target.
 func _macro(e) -> void:
+	_counts()                # as of today: a load counts anew too, the last quarter's count is not in the save
 	var u: int = e.indicator(DE.Ind.U_BP)
 	u_ref = F.ema(u_ref, u, U_REF_K_BP)
 	var gdpg: int = e.indicator(DE.Ind.GDP_GROWTH_BP)
