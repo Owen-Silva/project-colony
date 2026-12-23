@@ -392,6 +392,9 @@ func big_map() -> void:
 	await qa.tap(KEY_M)
 	await qa.wait(0.5)
 	await qa.cmd_set(true)
+	if main.zoom > main.ZOOM_MIN + 0.001:      # leaving the map can land closer in, with part of the box off the screen
+		await qa.wheel(vp() * 0.5, false, 1)
+		await qa.wait(0.6)
 	await qa.tap(KEY_C)
 	for i in 4:
 		if painted().is_empty():
