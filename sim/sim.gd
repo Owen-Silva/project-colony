@@ -2466,7 +2466,14 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 		e = _land_error(x, y, s)
 		if e != "":
 			return e
-	if _hero_on(hero_x, hero_y, x, y, s):
+	return hero_block(x, y, s)
+
+## "" if no hero in the world stands on the footprint s at (x, y) or would be walled in by it, else the reason. Used by
+## a placement and by a lot that grows (Levels.grow_error; there the acting player may be away: his hero isn't there).
+func hero_block(x: int, y: int, s: Vector2i) -> String:
+	var multi := players.size() > 1
+	var here: bool = _act == null or _act.present
+	if here and _hero_on(hero_x, hero_y, x, y, s):
 		return "the hero is standing there"
 	if multi:
 		for p in players:
@@ -2474,7 +2481,7 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 				return "%s's hero is standing there" % _who(p)
 	# QA-1: never close the last way out round the hero.
 	var foot := {}
-	if _walls_in(hero_tile(), x, y, s, foot):
+	if here and _walls_in(hero_tile(), x, y, s, foot):
 		return "that would wall the hero in"
 	if multi:
 		for p in players:

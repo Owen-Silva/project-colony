@@ -653,7 +653,8 @@ static func can_upgrade(c, b, to: int, payer: int = 0) -> String:
 
 ## "" if b's lot may grow to size s with its top-left at (ax, ay) (x may run past the seam), else why not. The
 ## building's own tiles are free; every new tile passes placement_error's tile rules, then the reach rule.
-static func grow_error(c, b: Dictionary, ax: int, ay: int, s: Vector2i) -> String:
+## Last the heroes, as a placement (rel-fix-net 4): not onto anyone's hero, nor walling one in (heroes = false: not asked).
+static func grow_error(c, b: Dictionary, ax: int, ay: int, s: Vector2i, heroes: bool = true) -> String:
 	var kind := String(b.kind)
 	var bid := int(b.id)
 	var remote := false
@@ -679,18 +680,25 @@ static func grow_error(c, b: Dictionary, ax: int, ay: int, s: Vector2i) -> Strin
 				return "on a bridge"
 			if c.civs != null and c.civs.owner_at(tx, ty) >= 0:
 				return "belongs to %s" % c.civs.civ_name(c.civs.owner_at(tx, ty))
-	if remote:
-		return Outp.site_reach_error(c, kind, ax, ay, s)
 	var wx := posmod(ax, Defs.WORLD_W)
-	if c._enclosed(wx, ay, s) or c._cut_off(wx, ay, s):
+	if remote:
+		var oe: String = Outp.site_reach_error(c, kind, ax, ay, s)
+		if oe != "":
+			return oe
+	elif c._enclosed(wx, ay, s) or c._cut_off(wx, ay, s):
 		return "colonists can't reach it"
-	return ""
+	var host = c.get("port_host") if heroes else null
+	return "" if host == null or not host.has_method("hero_block") else String(host.hero_block(wx, ay, s))
+
+## Only a hero keeps b's lot from growing to level `to` now: he will move on, so a company's finished expansion waits.
+static func hero_in_way(c, b: Dictionary, to: int) -> bool:
+	return grow_anchor(c, b, to).x < 0 and grow_anchor(c, b, to, false).x >= 0
 
 ## Where b's lot goes at level `to` (doc 3.3): its own top-left when the size stays, else first the corner that keeps
 ## its road side fixed (v0.2.4 wire: a lot with more road tiles along one edge than the opposite one keeps that edge, so
 ## it grows away from the road), then SE, SW, NE, NW (growing toward that corner), the first that grow_error passes;
 ## (-1, -1) when it is boxed in. No road beside it: SE first, as before.
-static func grow_anchor(c, b: Dictionary, to: int) -> Vector2i:
+static func grow_anchor(c, b: Dictionary, to: int, heroes: bool = true) -> Vector2i:
 	var s := size(String(b.kind), to)
 	var bx := int(b.x)
 	var by := int(b.y)
@@ -703,7 +711,7 @@ static func grow_anchor(c, b: Dictionary, to: int) -> Vector2i:
 		if o != tries[0]:
 			tries.append(o)
 	for o: Vector2i in tries:
-		if grow_error(c, b, bx + o.x, by + o.y, s) == "":
+		if grow_error(c, b, bx + o.x, by + o.y, s, heroes) == "":
 			return Vector2i(posmod(bx + o.x, Defs.WORLD_W), by + o.y)
 	return Vector2i(-1, -1)
 

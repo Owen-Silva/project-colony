@@ -313,6 +313,9 @@ func work_hour(h: int) -> void:
 	if not _touch.is_empty():
 		todo = _merge(_work, _touch)
 		_touch = {}
+	var lots = e.host()
+	if lots != null and not lots.has_method("lot_waits"):
+		lots = null
 	for p in todo:
 		if not _live(p):
 			continue
@@ -341,6 +344,10 @@ func work_hour(h: int) -> void:
 			p.last_h = h
 			p.state = "active"
 		if int(p.done_mh) >= int(p.work_h) * 1000 and _mat_frac(p) >= DE.BP:
+			if lots != null and lots.lot_waits(int(p.cell)):
+				p.last_h = h                 # rel-fix-net 4: all done, a hero stands on the lot: asked again next hour
+				_touch[int(p.pid)] = p
+				continue
 			_finish(e, p, h)
 	if _dirty:
 		_reindex()

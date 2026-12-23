@@ -607,6 +607,9 @@ func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 		if int(a[0]) != si:
 			continue
 		var lv := int(a[2])
+		var at = e.host()
+		if at != null and at.has_method("lot_waits") and at.lot_waits(int(a[1])):
+			continue                     # rel-fix-net 4: a hero stands on that empty lot: not this time
 		var price: int = e.construction.cost_estimate(kind_s, lv) * VACANT_PRICE_BP / DE.BP
 		var total: int = price + fm.jobs_at(si, lv) * _wage_mix(e, si) * PAYROLL_DAYS
 		var loan: int = mini(e.bank.project_limit(price), total * LOAN_SHARE_BP / DE.BP)

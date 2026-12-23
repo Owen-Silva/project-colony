@@ -1712,6 +1712,17 @@ const COMPANY_KEEPS_REASON := Levels.COMPANY_OWNS
 static func company_keeps(b) -> bool:
 	return b != null and int(b.get("eo", 0)) > 0 and not b.has("ab")
 
+## rel-fix-net 4: a hero stands where the economy's building on `cell` is about to grow (its expansion is done), or on
+## the empty 3x3 lot of a new one: it waits for him (construction.gd asks every hour, entry.gd at its next look).
+func lot_waits(cell: int) -> bool:
+	if cell < 0 or port_host == null or not port_host.has_method("hero_block"):
+		return false
+	var b = econ_building_at(cell)
+	if b != null:
+		return b.has("eup") and Levels.hero_in_way(self, b, int(b.eup))
+	var p := Defs.key_tile(cell)
+	return port_host.hero_block(p.x, p.y, Vector2i(3, 3)) != ""
+
 ## Cancels a construction site: everything delivered or on its way comes back to the stockpile.
 ## Refused (false) for a site a living family owns with jobs on (family_keeps), or a company (company_keeps).
 func cancel(id: int) -> bool:
