@@ -99,20 +99,17 @@ func test_mp_drop_line_dead_after_a_join(t) -> void:
 		"Bob is sent the world, Sam's is loaded again: '%s'" % x.why())
 	r.wait(300)                 # Sam's next frames: his word is with the host
 	r.clients.erase(c)          # and now his game says nothing more
-	for name in ["Sam", "Bob"]:
-		var p: Dictionary = r.row(name)
-		p.seen = int(p.seen) - Session.KICK_AFTER_MS - 1000   # as if 11 s had passed
-		if int(p.get("load_ms", 0)) > 0:
-			p.load_ms = int(p.load_ms) - Session.KICK_AFTER_MS - 1000
+	# As if 11 s had passed: his last word is moved back. Never load_ms: the test is seconds old, so that would reach 0,
+	# which means "not loading". Bob's row is asked about a later time instead.
+	var sam: Dictionary = r.row("Sam")
+	sam.seen = int(sam.seen) - Session.KICK_AFTER_MS - 1000
 	r.wait(200)
 	t.check(r.logged("Sam timed out") > 0, "11 s of silence after his load: Sam is out")
-	t.check(String(r.row("Bob").get("state", "")) == "active", "Bob is still loading after 11 s: kept")
 	var b: Dictionary = r.row("Bob")
-	if not b.is_empty():
-		b.seen = int(b.seen) - 49000
-		b.load_ms = int(b.load_ms) - 49000
-	r.wait(200)
-	t.check(String(r.row("Bob").get("state", "")) == "active", "and after 60 s")
+	var now := Time.get_ticks_msec()
+	t.check(String(b.get("state", "")) == "active" and int(b.get("load_ms", 0)) > 0, "Bob is still loading")
+	t.check(not b.is_empty() and not Session.peer_late(b, now + 11000), "... and kept after 11 s of silence")
+	t.check(not b.is_empty() and not Session.peer_late(b, now + 60000), "... and after 60 s")
 	c.close()
 	c.free()
 	r.stop()
