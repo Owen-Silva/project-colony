@@ -211,7 +211,7 @@ func setup(p_world) -> void:
 ## chunk material to it in one frame when it is ready (see async_bake).
 func _sync_planet() -> void:
 	var t0 := Time.get_ticks_usec()
-	var p = Bake.begin(world.biome_set(), PackedByteArray(), async_bake)   # home planet: neutral palette (no PlanetParams yet)
+	var p = Bake.begin(world.biome_set(), world.planet_pal(), async_bake)   # planet-look: the planet's own palette (zeros at home)
 	if p == _bake:
 		return                                        # already baking for this set
 	_bake = null

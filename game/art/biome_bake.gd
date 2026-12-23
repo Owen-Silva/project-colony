@@ -193,6 +193,7 @@ static var _pending: Planet = null     # the planet worker tasks are baking (beg
 static var _orphans: Array = []        # superseded pending planets: their tasks are waited for, never installed
 static var _recipes = null             # Array of [path, Script]
 static var _preloading := {}           # recipe path -> true while preload_recipes() has it on the loader threads
+static var _tints := {}                # biome | pal << 8 -> map_tints() (main thread)
 static var bakes := 0                  # planets baked this process (tests, shots)
 
 ## The planet for a biome set (slot order) + palette values; cached (the same set returns the same object).
@@ -455,6 +456,43 @@ static func methods_of(rec) -> Dictionary:
 		if r[1] == rec:
 			return r[2]
 	return {}
+
+## planet-look: how palette value pal shifts biome b's grounds, one multiplier per Biomes.Kind: the recipe's own pick,
+## read off each ground's edge colour. White = no shift (pal 0, TEMPERATE, a recipe without variants). For flat
+## colours (the maps' Biomes.MAP_RGB); the baked looks themselves come from build_variant. Main thread, cached.
+static func map_tints(b: int, pal: int) -> PackedColorArray:
+	var key := b | pal << 8
+	if _tints.has(key):
+		return _tints[key]
+	var out := PackedColorArray()
+	out.resize(Biomes.Kind.size())
+	out.fill(Color.WHITE)
+	var rec = recipe_for(b) if pal != 0 and b > 0 and b < Biomes.COUNT else null
+	if rec != null:
+		var meth := methods_of(rec)
+		var map := SlotJob.pal_map(rec, meth, b, pal)
+		var grounds: Dictionary = rec.grounds(b) if not map.is_empty() else {}
+		for k in grounds:
+			var e = grounds[k]
+			if k is int and k >= 0 and k < out.size() and e is Array and e.size() >= 5 and e[4] is Color:
+				var c: Color = e[4]
+				var to := SlotJob.recol(rec, meth, map, c)
+				if to != c:
+					out[k] = Color(_ratio(c.r, to.r), _ratio(c.g, to.g), _ratio(c.b, to.b))
+	_tints[key] = out
+	return out
+
+static func _ratio(a: float, b: float) -> float:
+	return clampf((b + 0.05) / (a + 0.05), 0.5, 2.0)
+
+## planet-look: biome b's one map colour (Biomes.MAP_RGB) in palette value pal; pal 0 = MAP_RGB exactly.
+static func map_colour(b: int, pal: int = 0) -> Color:
+	return shifted(Color.hex((Biomes.map_rgb(b) << 8) | 0xff), map_tints(b, pal)[Biomes.Kind.OPEN])
+
+static func shifted(c: Color, by: Color) -> Color:
+	if by == Color.WHITE:
+		return c
+	return Color(minf(c.r * by.r, 1.0), minf(c.g * by.g, 1.0), minf(c.b * by.b, 1.0), c.a)
 
 ## Biome b's proof panel water / cliff looks at palette value pal, as a planet row gets them ({} = row 0's).
 static func slot_looks(b: int, pal: int = 0) -> Dictionary:
