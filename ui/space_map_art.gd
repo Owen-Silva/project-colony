@@ -29,6 +29,7 @@ const SUN_TONES := [                 # edge, body, core per Galaxy.Star (twin st
 const UNKNOWN_SUN := [Color("#98a6b8"), Color("#cfd8de"), Color("#fff8ea")]
 
 static var _cache := {}
+static var _works := {}              # key -> {task, out: [Image]}: planets a worker paints now (ahead)
 
 static func _keep(key: String, im: Image) -> Texture2D:
 	if _cache.size() >= CACHE:
@@ -70,11 +71,40 @@ static func unknown(r: int) -> Texture2D:
 				im.set_pixel(x + n, y + n, P.INK)
 	return _keep(key, im)
 
+static func _planet_key(b: Dictionary, r: int) -> String:
+	return "p%d_%d_%d" % [int(b.id), int(b.seed), r]
+
 ## A scanned body. `b` = Galaxy.body(id).
 static func planet(b: Dictionary, r: int) -> Texture2D:
-	var key := "p%d_%d_%d" % [int(b.id), int(b.seed), r]
+	var key := _planet_key(b, r)
 	if _cache.has(key):
 		return _cache[key]
+	if _works.has(key):
+		return _take(key)
+	return _keep(key, _planet_image(b, r))
+
+## planet(b, r) will be asked for soon: a worker paints it (a big one takes a slow machine a tenth of a second). Asking
+## again is free, and puts a finished one away for planet(). true = it is ready.
+static func ahead(b: Dictionary, r: int) -> bool:
+	var key := _planet_key(b, r)
+	if _cache.has(key):
+		return true
+	if _works.has(key):
+		if WorkerThreadPool.is_task_completed(_works[key].task):
+			_take(key)
+		return _cache.has(key)
+	var out := [null]
+	_works[key] = {"task": WorkerThreadPool.add_task(func(): out[0] = _planet_image(b, r)), "out": out}
+	return false
+
+static func _take(key: String) -> Texture2D:
+	var w: Dictionary = _works[key]
+	WorkerThreadPool.wait_for_task_completion(w.task)
+	_works.erase(key)
+	return _keep(key, w.out[0])
+
+## Any thread: it reads constants and its own arguments only.
+static func _planet_image(b: Dictionary, r: int) -> Image:
 	var ringed := int(b.rings) == 1
 	var n := r + 1
 	var hw := ceili(r * RING_OUT) + 2 if ringed else n
@@ -88,7 +118,7 @@ static func planet(b: Dictionary, r: int) -> Texture2D:
 				im.set_pixel(x + hw, y + n, P.INK)
 	if ringed:
 		_draw_ring(im, r, hw, n)
-	return _keep(key, im)
+	return im
 
 ## Three flat tones: a lit cap at the top left, the body, and a shaded edge at the bottom right.
 static func _lit(c: Color, u: float, v: float) -> Color:

@@ -4,7 +4,13 @@ extends RefCounted
 
 const SpaceMap = preload("res://ui/space_map.gd")
 const Art = preload("res://ui/space_map_art.gd")
+const FlightScreen = preload("res://ui/flight_screen.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
+const LandingPicker = preload("res://ui/landing_picker.gd")
+const LandingSearch = preload("res://game/landing_search.gd")
+const SpaceUi = preload("res://game/space_ui.gd")
+const F = preload("res://tests/test_space_flights.gd")
+const RestTest = preload("res://tests/test_space_rest.gd")
 
 const NOTHING := {"systems": {}, "bodies": {}}
 const AREA := Vector2(420, 240)
@@ -113,6 +119,47 @@ func scene_test_space_map_levels(t) -> void:
 	t.check(not m.is_open() and shut[0] == 1, "back again closes it, once")
 	m.free()
 
+class Hud extends RefCounted:
+	var root := Control.new()
+
+class Uni extends RefCounted:
+	var tick := 0
+	var g := Galaxy.new(777, 100)
+	func gal(): return g
+	func body_name(id: int) -> String: return "Planet %d" % id
+
+## The two planets of the flight are painted by workers while the ship starts: the sky opens without a stop.
+func scene_test_space_flight_planets_ahead(t) -> void:
+	var f := FlightScreen.new()
+	var hud := Hud.new()
+	t.root.add_child(hud.root)
+	t.root.add_child(f)
+	f.setup(hud)
+	var uni := Uni.new()
+	var r := {"id": 1, "name": "Ship", "phase": 1, "from": 0, "to": 1, "start": 0, "end": 3000}
+	Art._cache.clear()
+	var tries := 0
+	var most := 0
+	while tries < 400 and Art._cache.size() < 4:
+		f.show_flight(uni, r, true, 3.0)
+		most = maxi(most, Art._works.size())
+		OS.delay_msec(10)
+		tries += 1
+	t.check(not f.is_open() and Art._cache.size() == 4, "painted before the sky opens: %d of 4" % Art._cache.size())
+	t.check(most == 1, "one worker at a time: %d" % most)
+	uni.tick = 91
+	f.show_flight(uni, r, true, 3.0)
+	t.check(f.is_open() and Art._works.is_empty(), "then it opens, and nobody paints any more")
+	for id in [0, 1]:
+		var b := uni.g.body(id)
+		for px: int in [FlightScreen.BIG_R, FlightScreen.SMALL_R]:
+			var im: Image = Art.planet(b, px).get_image()
+			t.check(Art._cache.size() == 4 and im.get_data() == Art._planet_image(b, px).get_data(), "planet %d at %d: the same picture" % [id, px])
+	Art.ahead(uni.g.body(2), FlightScreen.BIG_R)
+	t.check(Art.planet(uni.g.body(2), FlightScreen.BIG_R) != null and Art._works.is_empty(), "asked for too early: it waits for the worker")
+	f.free()
+	hud.root.free()
+
 ## A ship over a full town says why it waits; it can only be sent back when the sim lets it go.
 func test_space_map_full_town(t) -> void:
 	var r := {"name": "Ship 1", "phase": 2, "pad": -1, "start": 0, "end": 10, "full": false}
@@ -122,3 +169,153 @@ func test_space_map_full_town(t) -> void:
 	t.check(SpaceMap.ship_do(r) == "", "no button while it cannot go")
 	r["can_go"] = true
 	t.check(SpaceMap.ship_do(r) == "Send it back", SpaceMap.ship_do(r))
+
+## Where to land: the window is open before its planet is made, then the places of good_spots() come in, in its order.
+func scene_test_space_landing_places_come_in(t) -> void:
+	var g := F._game()
+	var u = g[0]
+	var to: int = g[2]
+	var was := JSON.stringify(u.to_dict())
+	var pk := LandingPicker.new()
+	t.root.add_child(pk)
+	pk._process(0.016)                           # Godot does this to a window nobody has opened yet
+	t.check(not pk.looking() and pk.spots.is_empty(), "a window that is not open looks for nothing")
+	var find := LandingSearch.new(u, to, 0)
+	var ask := func(x: int, y: int) -> String: return u.landing(to, x, y)
+	var what := {"to": to, "planet": "There"}
+	pk.open(what, find, null, ask, [])
+	t.check(pk.is_open() and pk.looking() and not u._looks.has(to), "open, and the planet is not made yet")
+	t.check(pk.none_lbl.visible and pk.none_lbl.text == LandingPicker.LOOKING and pk.ok_btn.disabled, "it says that it looks")
+	pk.pick(Vector2i(100, 100))
+	t.check(pk.spot == LandingPicker.HAND and not u._looks.has(to), "a click before there is ground picks nothing")
+	pk.close()
+	pk.open(what, find, null, ask, [])           # closed and opened again: the same search goes on
+	var most := 0
+	var tries := 0
+	while pk.looking() and tries < 3000:
+		var n := pk.spots.size()
+		pk._process(0.016)
+		most = maxi(most, pk.spots.size() - n)
+		tries += 1
+		OS.delay_msec(10)
+	t.check(not pk.looking() and most == 1, "they come in one by one (%d at once)" % most)
+	var want: Array = F._game()[0].good_spots(to, 0)
+	t.check(want.size() > 1 and pk.spots == want, "the same places in the same order: %s, %s" % [pk.spots, want])
+	t.check(pk.spot == want[0] and pk.why == "" and not pk.ok_btn.disabled and not pk.none_lbl.visible, "the first one is picked")
+	pk.close()
+	pk.open({"to": to, "planet": "There", "at": want[1]}, LandingSearch.new(u, to, 0), null, ask, [])
+	for i in 8:
+		pk._process(0.016)
+	t.check(pk.spots == want and pk.spot == want[1], "asked again: the place picked before stays picked")
+	pk.free()
+	t.check(JSON.stringify(u.to_dict()) == was, "the game is as it was")
+
+## A planet that sleeps: my own town's places, and for somebody without a town there the ones round the planet.
+func test_space_landing_search_asleep(t) -> void:
+	var g := RestTest._away()
+	var u = g[0]
+	var to: int = g[1]
+	RestTest._steps(u, RestTest.Rest.LOOK)
+	t.check(u.asleep(to), "setup: it sleeps")
+	for pid in 2:
+		u._looks.erase(to)
+		var find := LandingSearch.new(u, to, pid)
+		t.check(find.waits() and not u._looks.has(to), "a worker reads it")
+		var tries := 0
+		while not find.done and tries < 3000:
+			find.step()
+			tries += 1
+			OS.delay_msec(10)
+		u._looks.erase(to)
+		t.check(not find.spots.is_empty() and find.spots == u.good_spots(to, pid), "player %d: %s" % [pid, find.spots])
+
+# --- The line about a landing ------------------------------------------------------------------------------------------
+
+## What game/space_ui.gd asks of the game, without a game: nearly every part is this one object.
+class Around:
+	extends RefCounted
+	var me := 0
+	var tick := 0
+	var at := -1                                 # uni.where(me)
+	var row := {"id": 1, "phase": 1, "from": 0, "to": 1, "start": 0, "end": 900, "hero": true, "people": 0, "soldiers": 0,
+		"goods": [[6, 30]]}
+	var rows := [1]
+	var bodies := {}
+	var colony = null
+	var visible := false
+	var box_waits := false
+	var turns := false
+	var rides := false
+	var aboard := true
+	var said: Array = []
+	var uni: Around
+	var fleet: Around
+	var hud: Around
+	var hud_survival: Around
+	var map_view: Around
+	func where(_p): return at
+	func ship(_id): return row
+	func ships(_p): return [row] if not rows.is_empty() else []
+	func planets_of(_p): return [0]
+	func body_name(_b): return "There"
+	func has_away(): return false
+	func player(_p): return self
+	func my_colony(): return null
+	func toast(m, _parts, _ms): said.append(m)
+	func is_open(): return false
+	func body(): return maxi(at, 0)
+	func turning(): return turns
+	func riding(): return rides
+	func flies(): return aboard
+	func look(): pass
+	func _modal(): return false
+
+class Sky:
+	extends RefCounted
+	var ship := {}
+	func is_open(): return false
+	func landed(): pass
+	func reset(): pass
+	func show_flight(_u, _s, _on, _away, _there): pass
+
+## "Your new town is full" waits until I see the ground there, and comes once. And a ship that is used up when it lands
+## leaves nothing behind that waits.
+func test_space_landing_line_when_i_see_it(t) -> void:
+	var a := Around.new()
+	a.colony = Around.new()
+	for k in ["uni", "fleet", "hud", "hud_survival", "map_view"]:
+		a.set(k, a)
+	var ui = SpaceUi.new()
+	ui.main = a
+	for k in ["view", "load_screen", "space_map", "card", "away", "ships"]:
+		ui.set(k, a)
+	ui.flight = Sky.new()
+	ui._watched = 1
+	ui.refresh()
+	a.bodies = {1: a}
+	a.row = a.row.merged({"phase": 0, "from": 1}, true)
+	a.at = 1
+	ui.refresh()
+	t.check(a.said.is_empty() and a.box_waits, "down, and my eyes are not there yet: nothing is said %s" % [a.said])
+	a.aboard = false
+	a.turns = true
+	ui.refresh()
+	t.check(a.said.is_empty() and a.box_waits, "the screen is dark: nothing is said %s" % [a.said])
+	a.turns = false
+	a.rides = true
+	ui.refresh()
+	t.check(a.said.is_empty(), "the ship still smokes: nothing is said %s" % [a.said])
+	a.rides = false
+	for i in 3:
+		ui.refresh()
+	t.check(a.said == [SpaceUi.NEW_FULL % ["There", 30]], "then it is said, once: %s" % [a.said])
+	ui._watched = 2                              # I looked at home when this one came down there, empty
+	a.at = 0
+	a.rows = []
+	for i in 2:
+		ui.refresh()
+	t.check(not a.box_waits and ui._watched == 0, "the ship is gone: the red storage box may come again")
+	for k in ["uni", "fleet", "hud", "hud_survival", "map_view", "colony"]:
+		a.set(k, null)                           # it holds itself
+	a.bodies = {}
+	ui.free()

@@ -16,6 +16,7 @@ const SpaceArt = preload("res://game/art/space_art.gd")
 const LoadScreen = preload("res://ui/load_screen.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const FrameRec = preload("res://tools/qa/frame_rec.gd")
+const DrawProbe = preload("res://tools/qa/draw_probe.gd")
 
 var main
 var qa
@@ -197,12 +198,16 @@ func _choose(s) -> void:
 	await qa.click(sm.screen_pos(uni.target()))
 	await qa.wait(0.4)
 	check("the planet in reach can be chosen", _words("TravelGo") == "Choose a place to land", _words("TravelGo"))
+	_rec_on()
 	if not await _press("TravelGo"):
 		return
 	var pk = main.space_ui.picker
 	if not check("the landing picker opens", await qa.until(func(): return pk.is_open(), 8.0)):
 		return
+	await _rec_shot("8-landing-looking")
+	check("the places come in", await qa.until(func(): return not pk.looking(), 12.0))
 	await qa.wait(2.0)
+	_rec_off("landing picker opening", 250.0)
 	_fits("landing", pk, pk.panel)
 	await qa.shot("8-landing-open")
 	var spots: Array = uni.good_spots(uni.target(), main.me)
@@ -366,6 +371,14 @@ func _land(when: String, first: bool) -> void:
 	var id := int(r.id)
 	var waits := maxi(0, LoadScreen._count(main.space_ui._cargo(_ship())) - LoadScreen.base_takes(main.space_ui._cargo(_ship())))
 	_rec_on()
+	if first and OS.get_environment("FLY_PROBE") == "1":
+		var probe := DrawProbe.new()
+		probe.main = main
+		probe.to = to
+		root.add_child(probe)
+		check("every group of the new picture was drawn on its own", await qa.until(func(): return probe.done, 240.0))
+		_end()
+		await qa.wait(1e6)
 	if first:
 		await qa.until(func(): return uni.where(main.me) == to and main.space_ui.here() == to, 14.0)
 		await qa.frames(4)               # the turn to the new planet is behind us, so the picture hides no long frame
@@ -383,15 +396,26 @@ func _land(when: String, first: bool) -> void:
 	await _rec_shot("18-land-%s-smoke" % when)
 	if first and waits > 0:
 		check("the loading screen's number was right", LoadScreen._count(main.space_ui._cargo(_ship())) == waits, "%d / %s" % [waits, _ship()])
-		check("one friendly line about what waits on the ship", await qa.until(func(): return main.hud.toast_text().contains("%d goods wait on the ship" % waits), 5.0), "%d '%s'" % [waits, main.hud.toast_text()])
+		check("one friendly line about what waits on the ship", await qa.until(func(): return main.hud.toast_text().contains("%d goods wait on the ship" % waits), 5.0),
+			"%d '%s', to say '%s', watched %d, turning %s, riding %s, quiet %s" % [waits, main.hud.toast_text(), main.space_ui._say, main.space_ui._watched, main.space_ui.view.turning(), main.space_ui.view.riding(), main.space_ui._quiet])
 		await _rec_shot("18-land-%s-full" % when)
 		check("and no red box", not main.hud_survival.banner.visible)
 	check("my hero is down", uni.where(main.me) == to, "%d %s" % [uni.where(main.me), _ship()])
 	check("I see the planet he is on", main.space_ui.here() == to and main.sim == uni.bodies.get(to), str(main.space_ui.here()))
 	await qa.until(func(): return _secs(t1) >= 3.5, 12.0)
 	_rec_off("%s landing" % when, 100.0)
+	await qa.until(func(): return not main.space_ui.view.riding(), 5.0)
+	await qa.wait(0.6)
+	check("the landing is over for the screens too", main.space_ui._watched == 0 and (first or not main.hud_survival.box_waits), "watched %d, box waits %s" % [main.space_ui._watched, main.hud_survival.box_waits])
 	check("the name top left is this planet's", main.hud_survival.planet_label.text == (main.planet_name if to == 0 else uni.body_name(to)), main.hud_survival.planet_label.text)
+	_bars_here("%s landing" % when)
 	await qa.shot("19-landed-%s" % when)
+
+## My hero stands where I look: his Health and Pack bars are on the screen.
+func _bars_here(what: String) -> void:
+	var hp = main.hud_survival.hp_bar
+	var pack = main.hud_colony.pack_box
+	check("%s: the Health and Pack bars are there" % what, not main.hero_away() and hp.is_visible_in_tree() and pack.is_visible_in_tree(), "away %s, health %s, pack %s" % [main.hero_away(), hp.is_visible_in_tree(), pack.is_visible_in_tree()])
 
 func _back() -> void:
 	var to: int = uni.target()
@@ -453,6 +477,8 @@ func _army_elsewhere(to: int) -> void:
 	s.players[0].trade.meet(s, cid, "test")
 	await _press("PlanetButton")
 	await qa.until(func(): return main.space_ui.here() == to, 6.0)
+	await qa.until(func(): return not main.chunks.bake_pending(), 20.0)
+	print("FLYQA note the ground of the other planet was painted %.0f ms after the press" % main.chunks.landing_wait_ms)
 	await qa.wait(1.0)
 	s.paused = true
 	var r := {"cid": cid, "pid": 0, "state": 3, "kinds": [], "loot": [], "squads": []}
@@ -475,6 +501,7 @@ func _army_elsewhere(to: int) -> void:
 		var text: String = box.col.get_child(0).get_node("Words").text
 		check("it names the planet and the soldiers", text.contains("your town on %s: 14 soldiers" % main.uni.body_name(0)), text)
 		check("it fits the window", Rect2(Vector2.ZERO, box.get_viewport_rect().size).encloses(box.get_global_rect()), str(box.get_global_rect()))
+		check("it keeps off the goal cards", not main.hud._goal_cards_rect().intersects(box.get_global_rect()), "%s %s" % [main.hud._goal_cards_rect(), box.get_global_rect()])
 		await qa.shot("35-army-elsewhere")
 		await qa.click(box.col.get_child(0).get_node("Show").get_global_rect().get_center())
 		await qa.wait(1.2)
@@ -499,6 +526,23 @@ func _press_ship() -> void:
 	if sp != null:
 		await qa.click(sp, MOUSE_BUTTON_RIGHT)
 		await qa.wait(0.6)
+
+## The same moment for every count: day, the ground painted, the trees and rocks in, and a second of rest.
+func _still() -> void:
+	_light(main.sim, false)
+	var ok: bool = await qa.until(func(): return not main.chunks.bake_pending() and main.chunks.objects.pending() == 0, 20.0)
+	if not ok:
+		print("FLYQA note not at rest after 20 s: bake %s, squares %d" % [main.chunks.bake_pending(), main.chunks.objects.pending()])
+	await qa.wait(1.5)
+
+## How many nodes of each kind there are now.
+func _kinds(n: Node, d := {}) -> Dictionary:
+	var scr = n.get_script()
+	var k: String = n.get_class() + (" " + String(scr.resource_path).get_file() if scr != null else "")
+	d[k] = int(d.get(k, 0)) + 1
+	for c in n.get_children(true):
+		_kinds(c, d)
+	return d
 
 func _switch() -> void:
 	var to: int = uni.target()
@@ -538,6 +582,7 @@ func _switch() -> void:
 	await _press("PlanetButton")
 	await qa.wait(1.0)
 	check("and home again", main.space_ui.here() == 0 and main.sim == uni.home and not main.hero_away())
+	_bars_here("back home")
 	await qa.shot("34-switch-back")
 	await _army_elsewhere(to)
 	var ms: Array = []
@@ -545,35 +590,62 @@ func _switch() -> void:
 	var n0 := 0
 	var m0 := 0
 	var o0 := 0
+	var k0 := {}
+	var worst := ""
+	var there: Array = []
+	var back: Array = []
 	for i in 105:
+		if i > 5 and (i - 5) % 20 == 0:
+			await _still()
+			print("FLYQA note after %d switches: planet %d, %d nodes" % [i - 5, main.space_ui.here(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))])
 		if i == 5:
-			await qa.wait(1.0)
+			await _still()
+			k0 = _kinds(root)
 			n0 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 			o0 = int(Performance.get_monitor(Performance.OBJECT_COUNT))
 			m0 = OS.get_static_memory_usage()
 		var want: int = to if main.space_ui.here() == 0 else 0
 		if want == to and not uni.bodies.has(to):
 			await qa.until(func(): return uni.bodies.has(to), 5.0)
+		_rec_on()
+		await qa.frames(1)
 		var t := Time.get_ticks_usec()
 		b.pressed.emit()
 		var a := (Time.get_ticks_usec() - t) / 1000.0
 		await qa.frames(1)
 		var c := (Time.get_ticks_usec() - t) / 1000.0
+		var one: Dictionary = _rec.stop("switch")
 		await qa.frames(3)
+		if i >= 5 and (slow.is_empty() or c > slow.max()):
+			worst = "switch %d to planet %d: call %.0f ms, %s" % [i - 5, want, a, one.line]
+		if i >= 5:
+			(there if want == to else back).append(c)
 		if i >= 5:
 			ms.append(a)
 			slow.append(c)
 		if main.space_ui.here() != want:
 			check("switch %d arrives" % i, false, "%d want %d" % [main.space_ui.here(), want])
 			break
-	await qa.wait(1.0)
+	await _still()
 	ms.sort()
 	slow.sort()
 	if ms.size() == 100:
 		print("FLYQA note 100 switches: call ms median %.1f max %.1f; with the next frame median %.1f max %.1f" % [ms[50], ms[99], slow[50], slow[99]])
-		check("one switch is under 250 ms", slow[99] < 250.0, "%.1f" % slow[99])
+		print("FLYQA note the longest " + worst)
+		for w in [["there", there], ["back", back]]:
+			w[1].sort()
+			print("FLYQA note the frame after the press, %s: median %.0f, the five longest %s" % [w[0], w[1][w[1].size() / 2], w[1].slice(-5).map(func(v): return int(v))])
+		# The frame after the press is drawn by the processor on the cloud machine: at 1920 x 1080 the quiet town alone
+		# takes 251 ms there, so the limit follows it like the other frames' (_rec_off). Our own work is held apart from it.
+		check("a switch takes under 100 ms", ms[99] < 100.0, "%.1f" % ms[99])
+		var top := maxf(250.0, _idle_ms * 1.5)
+		check("with the next frame under %d ms" % int(top), slow[99] < top, "%.1f, idle %.1f" % [slow[99], _idle_ms])
 		var n1 := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 		var m1 := OS.get_static_memory_usage()
+		var k1 := _kinds(root)
+		for k in k1.merged(k0):
+			if absi(int(k1.get(k, 0)) - int(k0.get(k, 0))) >= 5:
+				print("FLYQA note nodes of kind %s: %d to %d" % [k, int(k0.get(k, 0)), int(k1.get(k, 0))])
 		print("FLYQA note nodes %d to %d, objects %d to %d, memory %.1f to %.1f MB" % [n0, n1, o0, int(Performance.get_monitor(Performance.OBJECT_COUNT)), m0 / 1e6, m1 / 1e6])
 		check("the nodes stay as many (2%)", absi(n1 - n0) * 50 <= n0, "%d to %d" % [n0, n1])
 		check("the memory stays flat (2%)", absi(m1 - m0) * 50 <= m0, "%d of %d" % [m1 - m0, m0])

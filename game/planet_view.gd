@@ -14,6 +14,7 @@ const MeView = preload("res://game/me_view.gd")
 const Commands = preload("res://sim/commands.gd")
 const Art = preload("res://ui/space_map_art.gd")
 const ShipView = preload("res://game/ship_view.gd")
+const Bake = preload("res://game/art/biome_bake.gd")
 const SpaceArt = preload("res://game/art/space_art.gd")
 const WORLD_PX := float(Defs.WORLD_W * Defs.TILE_PX)
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
@@ -25,12 +26,14 @@ const STAY_EVERY := 60.0              # seconds between two words to the planet 
 const RIDE_K := 5.0                   # how fast the camera catches up with a ship, per second
 const RIDE_UP_S := ShipView.LOOK_AWAY_S + 0.5   # a moment longer than it takes until the flight screen opens
 const CUT_MS := 600
+const TURN_WAIT_MS := 8000            # so long a turn waits for the ground's picture; then the loading cover shows
 const RIDE_DOWN_S := 1.8              # the camera stays with a ship that has landed so long
 const BUTTON_H := 14                  # art px, right under the minimap
 const ICON_R := 4
 
 var main
 var afar := false                     # my hero is not on the planet I look at
+var _bars_off := false                # and his Health and Pack bars were put away for it
 var eye_x := 0.0                      # the camera while afar, world px (x wrapped)
 var eye_y := 0.0
 var button: Button
@@ -50,6 +53,10 @@ var _off := {}                        # ship id -> true: I moved, the camera is 
 var _shift := Vector2.ZERO            # how far the camera is from where it would be without a ship, world px
 var _err := Vector2.ZERO              # and how much of it still has to be caught up
 var _cut_ms := -CUT_MS                # when another place came on the screen: the camera is there at once, no glide
+var _turn := -1                       # the planet my eyes go to at the end of a flight, -1 = no turn now
+var _turn_at := Vector2i(-1, -1)      # the place there, (-1, -1) = my town
+var _turn_step := 0
+var _turn_ms := 0
 var _shown := -1                      # what the button says: body, next body, ui scale
 var _next := -1
 var _scale := 0
@@ -78,6 +85,7 @@ func reset() -> void:
 	_vy = 0.0
 	_aboard = 0
 	_sent = 0
+	_turn = -1
 	_off.clear()
 	_let_go()
 	button.visible = false
@@ -93,20 +101,23 @@ func body() -> int:
 func step(delta: float) -> void:
 	if main.sim == null or not main.playing:
 		return
+	if _turn >= 0:
+		_turn_on()
 	var at: int = main.uni.where(main.me)
 	_moves = false
 	if at < 0:
 		_aboard = -at
-	if at == 0 and _where == 0 and not afar and not main.uni.has_away() and _called < 0:
+	if at == 0 and _where == 0 and not afar and not _bars_off and not main.uni.has_away() and _called < 0:
 		return                            # one planet, my hero on it
 	_wake(delta)
 	if at != _where:
 		var flew := _where < 0 and _where != NOWHERE
 		_where = at
 		if at >= 0 and at != body():
-			_go(at)                       # he stepped out on another planet: my eyes go with him
 			if flew:
-				main.space_ui.flight.arrive()
+				turn(at)                  # he stepped out on another planet: my eyes go with him
+			else:
+				_go(at)
 	var away := at != body()
 	if away and not afar:
 		_look(main.render_px)             # he just went aboard: the camera stays where it is
@@ -115,13 +126,70 @@ func step(delta: float) -> void:
 		_vx = 0.0
 		_vy = 0.0
 		main._hud_timer = 0.0
-		if not away:
-			main.build_mode.sync_hero_bars()
+	if away != _bars_off:                 # not with `afar`: turned() has set that already when the picture changed
+		_bars_off = away
+		main.build_mode.sync_hero_bars()
 	if afar:
 		_pan(delta)
 		MeView.eye = tile()
 	else:
 		MeView.eye = Vector2i(-1, -1)
+
+# ---------------------------------------------------------------- the turn at the end of a flight
+
+## My eyes go to planet `id` (tile `t`, or my town there): not at once, but as soon as the picture of its ground is
+## painted, and one piece of the work per frame while the screen is dark. Until then the flight stays on the screen.
+func turn(id: int, t := Vector2i(-1, -1)) -> void:
+	if _turn == id:
+		return
+	_turn = id
+	_turn_at = t
+	_turn_step = 0
+	_turn_ms = Time.get_ticks_msec()
+
+func turning() -> bool:
+	return _turn >= 0
+
+func _turn_on() -> void:
+	var s = main.uni.bodies.get(_turn)
+	var flight = main.space_ui.flight
+	if s == null or (s == main.sim and _turn_step < 3):   # it fell asleep again, or I see it already
+		var gone := _turn
+		var t := _turn_at
+		_end_turn()
+		if s == null:
+			flight.arrive()
+			_go(gone)
+		elif t.x >= 0:
+			look_at(t)
+		return
+	var threads: bool = main.chunks.async_bake
+	match _turn_step:
+		0:
+			if threads and Time.get_ticks_msec() - _turn_ms < TURN_WAIT_MS:
+				if main.chunks.bake_pending() and not flight.is_open():
+					return                    # I still look at a planet that is being painted itself
+				if not Bake.recipes_ready() or not Bake.ready(Bake.begin(s.world.biome_set())):
+					return
+			main.space_ui.close()
+			flight.hold()                     # the sky goes dark, and the ground comes up out of it
+		1:
+			var p = Bake.begin(s.world.biome_set(), PackedByteArray(), threads)
+			if Bake.ready(p):
+				Bake.finish(p)
+		2:
+			if _turn_at.x >= 0:
+				_eyes[_turn] = (Vector2(_turn_at) + Vector2(0.5, 0.5)) * Defs.TILE_PX
+			main.show_body(_turn)
+		_:
+			_end_turn()
+			return
+	_turn_step += 1
+
+func _end_turn() -> void:
+	_turn = -1
+	if main.space_ui.flight.held:
+		main.space_ui.flight.arrive()
 
 func _look(p: Vector2) -> void:
 	eye_x = fposmod(p.x, WORLD_PX)
@@ -181,9 +249,9 @@ func ride(base: Vector2, delta: float) -> Vector2:
 		return Vector2.ZERO               # no ship of mine goes anywhere
 	var id := _aboard if _aboard != 0 else _sent
 	var s: Dictionary = main.space_ui.ships.ride_spot(id)
-	var sky: bool = main.space_ui.flight.is_open()
+	var sky: bool = main.space_ui.flight.covers()
 	var on: bool = not sky and not s.is_empty() and s.t < (RIDE_UP_S if s.up else RIDE_DOWN_S) and (s.up or id == _aboard)
-	if id == _aboard and _where >= 0 and main.space_ui.ships.looked() and not (on and not s.up):
+	if id == _aboard and _where >= 0 and main.space_ui.ships.looked() and not turning() and not (on and not s.up):
 		_aboard = 0                       # he is down and has seen it
 	if id == _sent and (id == _aboard or (not s.is_empty() and s.t >= RIDE_UP_S)):
 		_sent = 0
@@ -217,6 +285,10 @@ func ride(base: Vector2, delta: float) -> Vector2:
 func riding() -> bool:
 	return _ride != 0
 
+## My hero was still aboard when I last looked (the sim can be a frame ahead: he is down, and my eyes are not there yet).
+func flies() -> bool:
+	return _where < 0 and _where != NOWHERE
+
 func _let_go() -> void:
 	_ride = 0
 	_shift = Vector2.ZERO
@@ -242,6 +314,8 @@ func _ride_shift(s: Dictionary, base: Vector2) -> Vector2:
 
 ## main.show_body is about to show planet `id` instead of `from`: keep where I looked, and look at my town there.
 func turned(from: int, id: int) -> void:
+	if _turn >= 0 and _turn != id:
+		_end_turn()                       # he went somewhere else by himself
 	_seen = id
 	_called = -1
 	_cut_ms = Time.get_ticks_msec()
@@ -327,12 +401,11 @@ func show_at(id: int, t: Vector2i) -> void:
 
 ## The same without a word: a ship is about to land there.
 func watch(id: int, t: Vector2i) -> void:
-	_eyes[id] = (Vector2(t) + Vector2(0.5, 0.5)) * Defs.TILE_PX
-	_cut_ms = Time.get_ticks_msec()
 	if id == body():
+		_cut_ms = Time.get_ticks_msec()
 		look_at(t)
 	else:
-		_go(id)
+		turn(id, t)
 
 func look_at(t: Vector2i) -> void:
 	_look((Vector2(t) + Vector2(0.5, 0.5)) * Defs.TILE_PX)

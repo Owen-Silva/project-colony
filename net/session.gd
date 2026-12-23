@@ -320,9 +320,13 @@ func place_line(y: float, font_px: int, outline_px: int, chip_box: StyleBox = nu
 	_label.reset_size()
 	return float(_label.get_line_height()) + pad
 
+var tick_us := 0                      # time spent in tick() since the start (tools/qa/frame_rec.gd)
+
 func _process(delta: float) -> void:
 	if drive:
+		var t0 := Time.get_ticks_usec()
 		tick(delta)
+		tick_us += Time.get_ticks_usec() - t0
 
 ## (diagnostics, v021-drop) A round trip re-loaded this machine's world: the view follows; a slow one is logged.
 func _reloaded(s) -> void:

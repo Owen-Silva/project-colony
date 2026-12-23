@@ -10,6 +10,7 @@ extends Node
 const LoadScreen = preload("res://ui/load_screen.gd")
 const SpaceMap = preload("res://ui/space_map.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
+const LandingSearch = preload("res://game/landing_search.gd")
 const Commands = preload("res://sim/commands.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
@@ -50,7 +51,7 @@ var _copy_of := -1
 var _trips := {}                     # my ships in the air: id -> [planet they fly to, I had a town there]
 var _quiet := {}                     # body id -> msec until which the red storage box waits there
 var _say := ""                       # a word about a landing, said when the ship is down and seen
-var _spots := {}                     # body id -> Universe.good_spots() while the travel map or the picker is open
+var _finds := {}                     # body id -> its good places (landing_search.gd) while the travel map or the picker is open
 
 static func attach(p_main) -> Node:
 	var n: Node = load("res://game/space_ui.gd").new()
@@ -127,7 +128,7 @@ func reset() -> void:
 	picks.clear()
 	_copy = null
 	_copy_of = -1
-	_spots.clear()
+	_finds.clear()
 	_trips.clear()
 	_quiet.clear()
 	_say = ""
@@ -156,7 +157,11 @@ func refresh() -> void:
 	_landings()
 	if main.uni.has_away():
 		away.look(main.uni.news(main.me), main.uni.tick, not main._modal() and not main.map_view.visible, here())
+	if view.turning():                    # the flight stays as it is until I see the other planet
+		ships.look()
+		return
 	if main.uni.fleet.rows.is_empty():
+		_watched = 0                      # the ship that brought me is used up: its landing is over too
 		if not flight.ship.is_empty():
 			flight.reset()
 		return
@@ -180,6 +185,7 @@ func _watch(r: Dictionary) -> void:
 		_paint_ahead(int(r.to))
 	if _watched == 0:
 		_watched = 1
+		Bake.preload_recipes()            # _paint_ahead needs them in a few seconds
 		_pad_away()
 		if int(r["from"]) == here() and uni.tick - int(r.start) < 60:
 			var from: Vector2i = ships.tile_of(r)
@@ -189,14 +195,13 @@ func _watch(r: Dictionary) -> void:
 		var at: Vector2i = r.at if r.at.x >= 0 else Manifest.pad_at(uni.bodies[int(r.to)], main.me)
 		if at.x >= 0:
 			_watched = 2
-			close()
-			flight.arrive()               # the sky goes dark, and the ground comes up out of it
-			view.watch(int(r.to), at)
+			view.watch(int(r.to), at)     # once its ground is painted: the flight stays on the screen until then
 
 ## The ground, trees and rocks of the planet my hero flies to are painted on the way, on the worker threads: he steps out
 ## onto them, not into the loading screen. The planet I look at keeps its own pictures until then. Asking again is free.
 func _paint_ahead(to: int) -> void:
-	if to == here() or not main.chunks.async_bake or main.chunks.bake_pending():
+	if to == here() or not main.chunks.async_bake or not Bake.recipes_ready() \
+			or (main.chunks.bake_pending() and not flight.is_open()):
 		return
 	Bake.begin(ground_of(to).biome_set())
 
@@ -216,7 +221,9 @@ func _landings() -> void:
 		if not up.has(id):
 			_is_down(int(_trips[id][0]), bool(_trips[id][1]), 0)   # empty and out of fuel: it is no ship any more
 	_trips = up
-	var busy: bool = view.riding() or _watched == 2
+	# Until my eyes are on the ground there: said over the dark before it, the line was gone at once, because the town's own
+	# "Your ship has landed." came after it.
+	var busy: bool = view.riding() or _watched == 2 or view.turning() or (view.flies() and uni.where(main.me) >= 0)
 	if _say != "" and not busy:
 		main.hud.toast(_say, [], SAY_MS)
 		_say = ""
@@ -411,7 +418,9 @@ func open_map() -> void:
 
 func _open_map() -> void:
 	main._release_hands()
-	_spots.clear()
+	for id in _finds.keys():
+		if not _finds[id].waits():
+			_finds.erase(id)
 	var uni = main.uni
 	var bodies := {}
 	for id in uni.planets_of(main.me):
@@ -440,8 +449,8 @@ func _pick_place(to: int) -> void:
 ## `ship` > 0: a ship that waits above the planet and still needs a place.
 func pick_place(to: int, ship: int) -> void:
 	var uni = main.uni
-	if not _spots.has(to):
-		_spots[to] = uni.good_spots(to, main.me)
+	if not _finds.has(to):
+		_finds[to] = LandingSearch.new(uni, to, main.me)
 	var ex = null
 	var towns: Array = []
 	if uni.bodies.has(to):
@@ -451,13 +460,15 @@ func pick_place(to: int, ship: int) -> void:
 			towns.append(c.center(c.buildings[0]))
 	var pick: Dictionary = picks.get(_key(map_pad), {}) if ship == 0 else {}
 	var at: Vector2i = pick.spot if int(pick.get("to", -1)) == to else Vector2i(-1, -1)
-	picker.open({"to": to, "planet": uni.body_name(to), "ship": ship, "at": at}, ground_of(to), _spots[to], ex,
+	picker.open({"to": to, "planet": uni.body_name(to), "ship": ship, "at": at}, _finds[to], ex,
 		func(x: int, y: int) -> String: return main.uni.landing(to, x, y, ship), towns)
 
-## The ground of planet `id` to look at: the real one while it is awake, else a fresh copy made from the galaxy's word.
+## The ground of planet `id` to look at: the real one while it is awake, else the one the landing window
+## had made, else a fresh copy from the galaxy's word.
 func ground_of(id: int):
-	if main.uni.bodies.has(id):
-		return main.uni.bodies[id].world
+	var w = main.uni.look_world(id)
+	if w != null:
+		return w
 	if _copy_of != id:
 		var b: Dictionary = main.uni.gal().body(id)
 		_copy = World.new.callv([b.seed, 2, PackedByteArray(), b.params])

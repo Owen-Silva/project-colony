@@ -27,6 +27,9 @@ var hud = null
 var col: VBoxContainer
 var _t := 0.0
 var _said: Array = []                # [[planet, civ, text]] as drawn
+var _two := 0.0                      # how wide the words are when a long line is broken in two
+var _sizes: Array = []
+var _sizes_of: Array = []            # what _sizes was measured for
 
 func _init() -> void:
 	name = "ArmyBanner"
@@ -77,6 +80,38 @@ static func spot(sim, info: Dictionary) -> Vector2i:
 			if u >= 0 and int(a.state[u]) != AD.St.FREE:
 				return Vector2i(posmod(int(a.x[u]) / AD.SUB, Defs.WORLD_W), int(a.y[u]) / AD.SUB)
 	return Vector2i(int(info.edge[0]), int(info.edge[1]))
+
+## The card's size [every line in one piece, long lines broken in two]. Measured when the words or the text size change.
+func sizes() -> Array:
+	if col.get_child_count() == 0:
+		return [Vector2.ZERO, Vector2.ZERO]
+	var first: Label = col.get_child(0).get_node("Words")
+	var now := [_said, GameTheme.ui_scale, first.get_theme_font_size(&"font_size")]
+	if now == _sizes_of:
+		return _sizes
+	_sizes_of = now
+	var widest := 0.0
+	for r in col.get_children():
+		var l: Label = r.get_node("Words")
+		widest = maxf(widest, l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x)
+	_two = ceilf(widest * 0.6)
+	break_lines(false)
+	_sizes = [get_combined_minimum_size()]
+	break_lines(true)
+	_sizes.append(get_combined_minimum_size())
+	return _sizes
+
+func break_lines(on: bool) -> void:
+	var w := _two if on else 0.0
+	for r in col.get_children():
+		var l: Label = r.get_node("Words")
+		if l.custom_minimum_size.x == w:
+			continue
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if on else TextServer.AUTOWRAP_OFF
+		l.custom_minimum_size.x = w
+		if on:                               # as the toast: a Label breaks its lines at the width it has now
+			l.size = Vector2(w, l.size.y)
+		l.update_minimum_size()
 
 func _process(delta: float) -> void:
 	_t -= delta

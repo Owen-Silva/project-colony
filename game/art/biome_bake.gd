@@ -217,6 +217,13 @@ static func begin(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArra
 		return _current
 	if _pending != null and _pending.biomes == biomes and _pending.pal == pv:
 		return _pending
+	for o: Planet in _orphans:                    # dropped a moment ago and still painting: it goes on where it is
+		if o.biomes == biomes and o.pal == pv:
+			_orphans.erase(o)
+			if _pending != null:
+				_orphans.append(_pending)
+			_pending = o
+			return o
 	_reap()
 	if _pending != null:
 		_orphans.append(_pending)
@@ -435,6 +442,11 @@ static func recipes_preloaded() -> bool:
 		if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			return false
 	return true
+
+## True when begin() loads no script on the main thread any more. Starts the loading when nobody did yet.
+static func recipes_ready() -> bool:
+	preload_recipes()
+	return _recipes != null or recipes_preloaded()
 
 ## The recipe that draws biome b, or null (no recipe yet: row 0's look).
 static func recipe_for(b: int):
