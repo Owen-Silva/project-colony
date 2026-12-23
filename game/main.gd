@@ -3397,6 +3397,12 @@ func _army_ui_init() -> void:
 	var keys := map_view.find_child("MapKeys", true, false) as Control
 	if keys != null:
 		squad_chips.beside.append(keys)               # and left of the map's key card
+	hud.army_banner = preload("res://ui/army_banner.gd").new()   # "Kaekhe's army is here: 14 soldiers" [Show]
+	hud.army_banner.hud = hud
+	hud.army_banner.sim_fn = func(): return sim if playing else null
+	hud.army_banner.me_fn = func(): return me
+	hud.army_banner.show_army.connect(func(tx: int, ty: int): _army_ui_look(tx, ty))
+	hud.root.add_child(hud.army_banner)
 	army_overlay = preload("res://ui/map_overlays.gd").new()
 	add_child(army_overlay)
 	army_overlay.command.connect(_enqueue_ui_command)
