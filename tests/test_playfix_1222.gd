@@ -419,6 +419,9 @@ func scene_test_goal_cards_fold_after_day_two(t) -> void:
 		m.sim.day = 3
 		_again(g)
 		t.check(g.shown == "wait" and g.wait_btn.is_visible_in_tree() and not g.col.visible, "%s day 3: folded to the Goals button (%s)" % [vp, g.shown])
+		var st: Array = m.sim.players[0].goals.first_open(m.sim.colony, String(g.offered[0]))
+		t.check(g.wait_btn.text == "Next: " + load("res://sim/goals.gd").step_short(st) and g.wait_btn.text.length() > 8, "%s: the button names the next step (%s)" % [vp, g.wait_btn.text])
+		t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(g.wait_btn.get_global_rect()), "%s: it is on screen (%s)" % [vp, g.wait_btn.get_global_rect()])
 		m.sim.day = 5
 		_again(g)
 		t.check(g.shown == "wait", "%s day 5: still folded (%s)" % [vp, g.shown])
@@ -454,6 +457,7 @@ func scene_test_folded_goals_under_the_first_steps(t) -> void:
 		_again(g)
 		var b = g.col.find_child("GoalsUnder", true, false)
 		t.check(g.shown == "first" and b != null and b.is_visible_in_tree(), "%s: first steps with the Goals button (%s)" % [vp, g.shown])
+		t.check(b != null and b.text.begins_with("Next: "), "%s: it names the next step (%s)" % [vp, b.text if b != null else ""])
 		if b != null:
 			t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(b.get_global_rect()), "%s: the button is on screen: %s" % [vp, b.get_global_rect()])
 			b.pressed.emit()

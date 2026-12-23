@@ -17,6 +17,8 @@ const Sandbox = preload("res://sim/sandbox.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Goals = preload("res://sim/goals.gd")
 const Tech = preload("res://sim/tech.gd")
+const EC = preload("res://sim/econ/commands_econ.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 const Res = Defs.Res
 const DE_TAX_START: Array = preload("res://sim/econ/defs_econ.gd").TAX_START_BP
 const DE_CLS_START: Array = preload("res://sim/econ/defs_econ.gd").TAX_INCOME_CLS_START_BP
@@ -529,14 +531,18 @@ func test_goals_cards_static(t) -> void:
 					t.check(st.size() == 3 and int(st[1]) >= 0 and int(st[1]) < Defs.RES_COUNT and int(st[2]) >= 1, "%s: production step %s" % [id, st])
 					if int(st[1]) >= 0 and int(st[1]) < Defs.RES_COUNT:
 						t.check(not _made_by(int(st[1])).is_empty(), "%s: nothing makes %s" % [id, Defs.RES_IDS[int(st[1])]])
-				"beds":
-					t.check(st.size() == 2 and int(st[1]) >= 1, "%s: beds step %s" % [id, st])
+				"beds", "firm":
+					t.check(st.size() == 2 and int(st[1]) >= 1, "%s: %s" % [id, st])
+				"charter":
+					t.check(st.size() == 1, "%s: %s" % [id, st])
 				_:
 					t.check(false, "%s: unknown step kind %s" % [id, st])
 					continue
 			var tx := Goals.step_text(st)
 			t.check(tx != "?" and tx != "", "%s: step text for %s" % [id, st])
-	t.check(Goals.CARDS.size() == 12, "12 cards (%d)" % Goals.CARDS.size())
+			var sh := Goals.step_short(st)
+			t.check(sh != "?" and sh != "" and sh.length() <= 24, "%s: short text '%s'" % [id, sh])
+	t.check(Goals.CARDS.size() == 14, "14 cards (%d)" % Goals.CARDS.size())
 	for tr in [1, 2, 3]:
 		var n := 0
 		for cd in Goals.CARDS:
@@ -568,7 +574,34 @@ static func _do_card(s, id: String) -> String:
 					if _build(s, "shelter") == 0:
 						return "could not place a shelter"
 					guard += 1
+			"charter":
+				s.enqueue(EC.charter(s.tick))
+				s.step()
+			"firm":
+				if c.econ.firms.count() < int(st[1]) and c.econ.firms.create("forager", -1, DE.ACC_HH + DE.Cls.OWN) < 0:
+					return "no company"
 	return ""
+
+## first-hour row 3: the charter card comes up with the finished Town Hall, the company card with the charter.
+func test_goals_charter_and_company_when_ready(t) -> void:
+	var s = _sbx()
+	var c = s.colony
+	var g = s.players[0].goals
+	c.tech.done["civics"] = true
+	t.check(not _all_offers(c).has("charter") and not _all_offers(c).has("company"), "no Town Hall: neither card")
+	t.check(_build(s, "town_hall") > 0, "a Town Hall stands")
+	var o: Array = g.offer(c, 0)
+	t.check(o[0] == "charter" and not o.has("company"), "the hall stands: the charter leads: %s" % [o])
+	t.check(Goals.step_short(g.first_open(c, "charter")) == "sign the charter", "its next step")
+	s.enqueue(EC.charter(s.tick))
+	s.step()
+	t.check(c.econ.chartered(), "signed")
+	for fid in c.econ.firms.n:
+		c.econ.firms.status[fid] = DE.FS_FREE
+	o = g.offer(c, 0)
+	t.check(o[0] == "company" and not o.has("charter"), "chartered, no company: %s" % [o])
+	var fid: int = c.econ.firms.create("forager", -1, DE.ACC_HH + DE.Cls.OWN)
+	t.check(fid >= 0 and not g.offer(c, 0).has("company"), "a company stands: the card is gone: %s" % [g.offer(c, 0)])
 
 func test_goals_every_card_completable(t) -> void:
 	var s = _sbx()

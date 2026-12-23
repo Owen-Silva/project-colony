@@ -472,6 +472,8 @@ With no goal chosen, the game offers up to 3 goal cards on the left of the scree
 - **Power up** (stage 3): Coal power and a machine shop making parts. Build coal generator; Build power pole; Build machine shop; Make 5 parts.
 - **Safe town** (stage 3): Wells for fires and wind for power. Research Fire safety; Build well; Research Wind power; Build wind turbine.
 - **Found a town** (stage 3): Civics, a town hall and stone houses. Research Civics; Build town hall; Build 2 stone houses.
+- **Town charter** (stage 3): Sign it for money, taxes and companies. Sign the charter at the Town Hall.
+- **First company** (stage 3): Sell a town workplace, or wait until someone opens one. Have a company in town.
 
 ## Industry, power, wear and automation
 
