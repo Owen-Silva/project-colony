@@ -83,11 +83,17 @@ func _counts(s) -> String:
 			if int(s.diplo.rows[k][Diplo.WAR]) == 1:
 				wars += 1
 	var units := 0
+	var mine := 0    # units of the players' own factions (the militia of _raid_each_other)
 	if s.army != null:
+		var facs: Array = []
+		for pid in s.players.size():
+			facs.append(AD.player_faction(pid))
 		for q in s.army.snapshot().get("squads", []):
 			units += int(q.get("n", 0))
-	return "pop=%s buildings=%d agents=%d civs_alive=%d/%d civ_wars=%d marching=%d soldiers=%d creatures=%d" % [
-		str(pop), bld, agents, alive, civs, wars, s.civ_war.rows.size() if s.civ_war != null else 0, units,
+			if facs.has(int(q.get("faction", -1))):
+				mine += int(q.get("n", 0))
+	return "pop=%s buildings=%d agents=%d civs_alive=%d/%d civ_wars=%d marching=%d soldiers=%d (players' %d) creatures=%d" % [
+		str(pop), bld, agents, alive, civs, wars, s.civ_war.rows.size() if s.civ_war != null else 0, units, mine,
 		s.creatures.list.size()]
 
 func _make(fams: Array):
@@ -231,8 +237,8 @@ func _raid_each_other(s) -> void:
 				if int(q.get("faction", -1)) == fac and int(q.get("n", 0)) > 0:
 					mine.append(int(q.get("id", -1)))
 					alive += int(q.get("n", 0))
-		if alive < 24:
-			_send(s, pid, CA.army_spawn(s.tick, "militia", fac, h.x + 4, h.y + 4, 12, -2))
+		if alive < 24:    # a WORLD command: only the host's is admitted, so no "by" (the faction says whose men)
+			s.enqueue(CA.army_spawn(s.tick, "militia", fac, h.x + 4, h.y + 4, 12, -2))
 		if not mine.is_empty():
 			var tgt: Vector2i = s.players[(pid + 1) % n].colony.home
 			_send(s, pid, Commands.army_order(s.tick, mine, "engage", tgt.x, tgt.y))
