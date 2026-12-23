@@ -389,7 +389,9 @@ func _war(s, pid: int, n: int) -> void:
 	_r(CivHosts, "sig", [s, pid])
 	_r(CivWords, "waiting", [s, pid])
 	var cid = _pick(s.civs.civ_ids(), n) if s.civs != null else null
-	if cid != null:
+	var known = _pick(_r(CivWords, "met", [s, pid]), n)      # the desk only ever shows civs the player has met
+	if known != null:
+		cid = known
 		for f in ["row_line", "price_line", "war_text", "declare_text", "barred_why"]:
 			_r(CivWords, f, [s, pid, int(cid)])
 		_r(CivHosts, "strength_line", [s, pid, int(cid)])

@@ -218,6 +218,8 @@ func test_a_town_fight_is_the_same_with_panels_open(t) -> void:
 	if a == null:
 		return
 	_keep.append(a)
+	for k in a.civs.civ_ids():
+		a.players[0].trade.meet(a, k, "explored")      # the desk has a line only for civs the player has met
 	TownFightT._steps(a, 30)
 	var b = TownFightT._copy(a)
 	_keep.append(b)
