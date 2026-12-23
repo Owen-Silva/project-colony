@@ -83,6 +83,10 @@ var joining: Array = []
 ## failed). Not state (never saved or hashed): Lockstep.run_next takes it after every turn (take_join_failed) and
 ## moves its roster the same way the queue moved (net/MP_CONTRACT.md "A landing that fails").
 var join_failed: Array = []
+## SPACE: a world new_world started (nobody had a colony in it): {"x", "y": the landing it was made round (its landmass
+## is gen.home_land), "cit", "sandbox", "instant": the rules of the first colony that lands}. Empty in every other
+## world; saved and hashed only when set (optional key "land_rules").
+var land_rules: Dictionary = {}
 var _acting := 0
 var _act = null           # players[_acting]
 var _ah: Hero = null      # _act.hero, typed (_flush_hero is one direct method call)
@@ -297,6 +301,42 @@ func _reset_players() -> void:
 	players = [Player.new(0)]
 	_enter_player(players[0])
 
+## SPACE: the colony the world's rules are read from (sandbox, citizens, instant build, the sun's first dawn): player
+## 0's, else the first player that has one, else null (nobody has landed here yet).
+func rules_colony():
+	for p in players:
+		if p.colony != null:
+			return p.colony
+	return null
+
+## SPACE: a player who is in this world without a colony (a friend whose colony is on another planet): a hero at `at`,
+## its own explore map and orders, colony, families and trade null. No protection, no camps, no landing party. null when
+## Player.MAX are in or colonies are still on their way (their pids are taken).
+func add_visitor(p_name: String, p_civ: String, p_color: int, at: Vector2i):
+	var pid := players.size()
+	if pid >= Player.MAX or not joining.is_empty():
+		return null
+	var p = Player.new(pid)
+	p.name = p_name
+	p.civ = p_civ
+	p.color = clampi(p_color, 0, Player.COLORS.size() - 1)
+	p.joined = tick
+	p.explore = Explore.new()
+	players.append(p)
+	var was := _acting
+	_enter_player(p)
+	_place_visitor(at)
+	_enter_player(players[was])
+	return p
+
+## The acting player's hero stands at `at` and sees (no colony: no landing party, no Home waypoint).
+func _place_visitor(at: Vector2i) -> void:
+	hero_x = posmod(at.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+	hero_y = clampi(at.y, 0, Defs.WORLD_H - 1) * Defs.SUB + Defs.SUB / 2
+	prev_x = hero_x
+	prev_y = hero_y
+	_reveal()
+
 ## The player with this pid, or null.
 func player(pid: int):
 	return players[pid] if pid >= 0 and pid < players.size() else null
@@ -388,11 +428,12 @@ func add_player(p_name: String, p_civ: String, p_color: int, at := Vector2i(-1, 
 
 ## The founding body (add_player; a Hard restart after elimination, relations.gd H11): p's hero at `spot`, a fresh
 ## explore map, the colony with its landing party, families and trade, copying the world's rules from player 0's
-## colony (difficulty, sandbox, citizens on/off); then every colony's `others`. The acting player is kept. p must
+## colony (rules_colony; difficulty, sandbox, citizens on/off); then every colony's `others`. The acting player is kept. p must
 ## not be the acting player when its hero, orders or colony were replaced (_enter_player returns at once then).
 func _found_colony(p, spot: Vector2i) -> void:
 	var pid: int = p.pid
-	var c0 = players[0].colony
+	var c0 = rules_colony()   # (player 0's whenever it has one)
+	var cit: bool = c0.cit_host != null if c0 != null else bool(land_rules.get("cit", false))
 	var was := _acting
 	_enter_player(p)
 	hero_x = spot.x * Defs.SUB + Defs.SUB / 2
@@ -413,7 +454,7 @@ func _found_colony(p, spot: Vector2i) -> void:
 	colony.orders = orders
 	colony.civs = civs
 	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
-	var cit_h = CitHost.new().pre(self) if c0 != null and c0.cit_host != null else null
+	var cit_h = CitHost.new().pre(self) if cit else null
 	colony.land(hero_tile())
 	if cit_h != null: cit_h.attach()
 	families = Families.new().setup(self)
@@ -423,6 +464,9 @@ func _found_colony(p, spot: Vector2i) -> void:
 	if c0 != null and c0.sandbox:              # lane sandbox rules, as Sandbox.setup_new after new_game
 		Sandbox.enable(self, true)
 		colony.instant_build = c0.instant_build
+	elif c0 == null and bool(land_rules.get("sandbox", false)):
+		Sandbox.enable(self, true)
+		colony.instant_build = bool(land_rules.get("instant", false))
 	_enter_player(players[was])
 	_wire_others()
 
@@ -493,6 +537,17 @@ func land_owner(x: int, y: int) -> int:
 ## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests). gen: the world
 ## gen (1 or 2; 0 = gen_new_worlds). The game's Create New World passes GEN_GAME.
 func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 0) -> void:
+	_new_game(world_seed, spawn_x, spawn_y, gen, true)
+
+## SPACE: new_game's world with nobody landed in it: player 0 is a visitor (no colony) standing where new_game would
+## have landed it. add_player / add_visitor bring the others. `rules` {"sandbox", "instant"}: for the first colony (the
+## later ones copy a colony's, as always); citizens come from citizens_new_worlds, as new_game.
+func new_world(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 0, rules := {}) -> void:
+	_new_game(world_seed, spawn_x, spawn_y, gen, false)
+	land_rules["sandbox"] = bool(rules.get("sandbox", false))
+	land_rules["instant"] = bool(rules.get("instant", false))
+
+func _new_game(world_seed: int, spawn_x: int, spawn_y: int, gen: int, land: bool) -> void:
 	_reset_players()
 	seed = world_seed
 	tick = 0
@@ -527,6 +582,9 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	hero_gather = -1
 	hero_work = 0
 	_reset_survival()
+	if not land:
+		_new_empty(spot)
+		return
 	colony = Colony.new(world, rng)
 	colony.difficulty = difficulty
 	colony.events = events
@@ -558,7 +616,22 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	relations.colony_founded(0, tick)   # relations.gd H2: the pid-0 colony start (players[0].joined = 0)
 	raids.set_colony(0, colony.home.x, colony.home.y, 0, 0, tick, false)   # raids.gd H3 founding (inputs on events)
 
+## new_world's half of _new_game, after the shared start: what new_game sets up besides player 0's colony.
+func _new_empty(spot: Vector2i) -> void:
+	land_rules = {"x": spot.x, "y": spot.y, "cit": citizens_new_worlds}
+	sun_on = sun_new_worlds
+	if sun_on:
+		day_time = posmod(Defs.START_DAY_TIME - Sun.offset(spot.x), Defs.DAY_TICKS)
+	if weather_new_worlds:
+		_wx_start(false)
+	civs = Civs.new()
+	civs.setup_new(seed, world, spot, self)
+	civ_war.bind(civs, difficulty)
+	pack = {}
+	_reveal()
+
 func _reset_survival() -> void:
+	land_rules = {}
 	letters = null   # lane letters
 	deals = null
 	diplo = null
@@ -1014,8 +1087,14 @@ func _apply(cmd: Dictionary) -> void:
 		if who < 0 or who >= players.size():
 			return
 	_enter_player(players[who])
-	_run(ty, cmd)
+	if colony != null or ty in NO_COLONY_OK:   # SPACE: a player with no colony here only walks, looks and fights
+		_run(ty, cmd)
 	_leave_player()
+
+## SPACE: the commands that run for an acting player with no colony in this world (the world's own ones run as player 0,
+## who may have none). Everything else needs a colony: it does nothing, on every machine.
+const NO_COLONY_OK := ["move", "gather", "attack", "waypoint", "letter_read", "pause", "speed", "difficulty", "cheat",
+	"army_spawn", "pvp", "player_join", "player_online", "player_offline", "player_names"]
 
 ## navy-n5: one-squad ("sq") ship commands from a player keep only that player's own squad (as squad_set).
 const NAVY_SQ := ["ship_order", "unload_at", "return_to_base", "air_order", "ship_board"]
@@ -1374,6 +1453,7 @@ func _step_multi() -> void:
 		var night := is_night()
 		for p in players:
 			var c = p.colony
+			if c == null: continue
 			c.night_call = sh_call
 			c.cold_now = night
 			c.storm_now = storm_t > 0
@@ -1419,6 +1499,7 @@ func _step_multi() -> void:
 		prof[4] = Time.get_ticks_usec() - pt   # creatures.step + army.tick
 		pt += prof[4]
 	for p in players:
+		if p.colony == null: continue   # SPACE: no colony on this planet
 		if p != _act: _enter_player(p)
 		colony.step(tick)
 		if colony.econ != null:
@@ -1450,8 +1531,9 @@ func _step_multi() -> void:
 	for p in players:
 		# Skip (no switch) a player with nothing due: trade, Home sync, the 30-tick pass, or a defeat to check.
 		if not (home or t30 or (p.trade != null and tick >= p.trade.next_due) \
-				or (hard and not p.defeated and p.colony.population() == 0)):
+				or (hard and not p.defeated and p.colony != null and p.colony.population() == 0)):
 			continue
+		if p.colony == null: continue   # SPACE: no Home to sync, no families, no goal
 		if p != _act: _enter_player(p)
 		if trade != null and tick >= trade.next_due:   # lane trade: contact checks, daily caravan checks, caravan legs
 			trade.step(self)
@@ -1485,7 +1567,7 @@ func _step_multi() -> void:
 func step() -> void:
 	if not joining.is_empty():
 		_join_step()   # JOINSPREAD: before this tick's commands (a join's first step ran in its own command)
-	if players.size() != 1:
+	if players.size() != 1 or colony == null:   # (SPACE: alone in a world without a colony: the loops below ask for one)
 		_step_multi()
 		return
 	var pt := Time.get_ticks_usec() if prof_on else 0
@@ -1617,7 +1699,11 @@ func step() -> void:
 func is_night() -> bool:
 	if not sun_on:
 		return day_time >= Defs.NIGHT_START
-	return Sun.local_time(day_time, colony.home.x) >= Defs.NIGHT_START
+	return Sun.local_time(day_time, _home_x()) >= Defs.NIGHT_START
+
+## The column the acting player's "home" clock reads: its colony's home, with no colony here where its hero stands.
+func _home_x() -> int:
+	return colony.home.x if colony != null else hero_x / Defs.SUB
 
 ## Lane sun-l1: local time of day (0 = sunrise .. DAY_TICKS-1) at tile column x. Sun off: day_time everywhere.
 func local_time_at(x: int) -> int:
@@ -1641,7 +1727,7 @@ func hero_is_night() -> bool:
 ## call at the acting colony's home (lane sun-l1).
 func shelter_call() -> bool:
 	if sun_on:
-		return _shelter_at(Sun.local_time(day_time, colony.home.x))
+		return _shelter_at(Sun.local_time(day_time, _home_x()))
 	return day_time >= Defs.NIGHT_START - Defs.DUSK_CALL or storm_t > 0 \
 		or storm_next - tick <= Defs.STORM_CALL
 
@@ -1664,7 +1750,8 @@ func sun_switch_on() -> String:
 ## local day): day_time = -offset(host home), and when that is not 0 the planet day number holds back one (planet
 ## day N simply runs `offset` ticks longer; no day is skipped or counted twice).
 func _sun_start() -> void:
-	var hx: int = players[0].colony.home.x if not players.is_empty() and players[0].colony != null else colony.home.x
+	var rc = rules_colony()
+	var hx: int = rc.home.x if rc != null else int(land_rules.get("x", 0))
 	var off := Sun.offset(hx)
 	if off > 0:
 		day_time = Defs.DAY_TICKS - off
@@ -1681,6 +1768,7 @@ func _sun_colony_fields() -> void:
 	var mv := Defs.STORM_SPEED_PCT if storm else 100
 	for p in players:
 		var c = p.colony
+		if c == null: continue
 		var lt := Sun.local_time(day_time, c.home.x)
 		c.night_call = sc or lt >= Defs.NIGHT_START - Defs.DUSK_CALL   # = Sun.dusk_call(lt), inline (per player per tick)
 		c.cold_now = lt >= Defs.NIGHT_START and not _sun_cold_held(int(p.pid), lt)   # = Sun.is_night(lt)
@@ -1726,7 +1814,8 @@ func sun_night_age(pid: int, x: int) -> int:
 ## Seconds until the next storm hits if it is within the warning window, else -1.
 func storm_warning() -> int:
 	if weather_on:   # lane sun-l3: the next storm system over home
-		var e := Weather.storm_eta(self, colony.home.x, colony.home.y)
+		var h: Vector2i = colony.home if colony != null else hero_tile()
+		var e := Weather.storm_eta(self, h.x, h.y)
 		return -1 if e <= 0 else e / Defs.TICK_RATE
 	if storm_t > 0 or storm_next - tick > Defs.STORM_WARN:
 		return -1
@@ -1745,6 +1834,7 @@ func _tick_clock() -> void:
 ## CPU (lane cit-idle-perf): the two warning ticks are checked first, so every other tick of the day skips the bed
 ## count and the campfire scan (both pure reads). Same events on the same ticks as before.
 func _night_warnings() -> void:
+	if colony == null: return
 	var lt: int = day_time if not sun_on else Sun.local_time(day_time, colony.home.x)   # lane sun-l1: the home's dusk
 	var warn_tick := lt == Defs.NIGHT_START - Defs.DUSK_CALL - Defs.NIGHT_WARN
 	if not warn_tick and not (lt == Defs.NIGHT_START and difficulty == Defs.Difficulty.HARD):
@@ -1985,6 +2075,7 @@ func event(msg: String, to := -1) -> void:
 # --- Hero health, combat, respawn ------------------------------------------------------
 
 func hero_near_shelter() -> bool:
+	if colony == null: return false
 	var h := hero_tile()
 	for b in colony.buildings:
 		if b.done and Colony.is_housing_kind(b.kind) and Defs.tile_dist(h, colony.center(b)) <= Defs.SHELTER_WARM_RADIUS:
@@ -2002,7 +2093,7 @@ func hero_near_shelter_for(pid: int) -> bool:
 	return r
 
 func hero_warm() -> bool:
-	return colony.near_campfire(hero_tile(), Defs.WARM_RADIUS) or hero_near_shelter()
+	return colony != null and (colony.near_campfire(hero_tile(), Defs.WARM_RADIUS) or hero_near_shelter())
 
 ## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
 func hero_warm_for(pid: int) -> bool:
