@@ -42,6 +42,8 @@ const MAKE_DO_H := 24
 const STALL_D := 8                  # no progress for 8 days while the payer cannot pay: given up (CREDIT_TIGHT)
 const QUEUE_D := 60                  # no progress for 60 days while it can (waiting for builders / materials): SHORTAGE
 const KEEP_DONE_H := 72              # finished / cancelled projects stay visible for status() this long
+const MAT_AHEAD_D := 2               # a site asks for the materials its people use up in the next days, not for all at once ...
+const MAT_SMALL := 10                # ... and for all of a good once no more than this is missing
 const MAT_HEADSTART_BP := 1000       # site work up to 10 % can start before any material arrives
 ## Material mix by zone (value shares, bp).
 const MAT_SPLIT := [[], [["planks", 6000], ["cut_stone", 4000]], [["planks", 6000], ["cut_stone", 4000]],
@@ -628,12 +630,13 @@ func _take_fills(e, h: int) -> void:
 			if capex > 0 and py >= DE.ACC_FIRM:
 				e.firms.note_capex(py - DE.ACC_FIRM, capex)
 
-## Materials: bid what is missing; a material the colony cannot supply at all is made do with builder-hours.
+## Materials: bid what is missing and used soon (_soon_bp); a material the colony cannot supply at all is made do with builder-hours.
 ## Returns true when a bid went out.
 func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 	var m = e.market
 	var pc: int = maxi(1, m.prices[_cg])
 	var bid := false
+	var soon: int = _soon_bp(p)
 	for mt in p.mats:
 		var g: int = int(mt[0])
 		var miss: int = int(mt[1]) - int(mt[2])
@@ -655,10 +658,24 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 					p.crew = n
 					e.firms.set_crew(own - DE.ACC_FIRM, n)
 			continue
-		m.bid(py, g, miss, DE.CAT_CONSTRUCTION)
-		mt[3] = miss
+		var ask := miss
+		if miss > MAT_SMALL:
+			ask = mini(miss, (int(mt[1]) * soon + DE.BP - 1) / DE.BP - int(mt[2]))
+			if ask <= 0:
+				continue
+		m.bid(py, g, ask, DE.CAT_CONSTRUCTION)
+		mt[3] = ask
 		bid = true
 	return bid
+
+## Lane build-mats: share of its materials project p has used up MAT_AHEAD_D days from now, at the pace of its crew (a
+## site worked by builders: of the crew that would do it in CREW_DAYS). In a shortage a big new site does not take the
+## planks a nearly finished one is waiting for.
+func _soon_bp(p: Dictionary) -> int:
+	var all: int = int(p.work_h) * 1000
+	var crew: int = int(p.crew) if int(p.crew) > 0 else _crew_size(int(p.work_h), CREW_DAYS)
+	var soon: int = int(p.done_mh) + crew * CREW_H_PER_DAY * MAT_AHEAD_D * 1000
+	return DE.BP if soon >= all else (soon * DE.BP + all - 1) / all
 
 ## Units per hour the colony's producing firms plan to make of good g (0 = nobody makes it now).
 func _made_rate_h(e, g: int) -> int:
