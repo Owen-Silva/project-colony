@@ -104,7 +104,7 @@ func refresh() -> void:
 # ---------------------------------------------------------------- the pad
 
 func here() -> int:
-	return main.uni.id_of(main.sim)
+	return view.body()
 
 ## Where a ship from the planet on my screen goes: from home to the one planet in reach, from there back home.
 func goal() -> int:

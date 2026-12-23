@@ -1839,7 +1839,7 @@ func hand_size() -> Vector2i:
 func _attach(w, mp := false, keep := false) -> void:
 	_att_steps.clear()   # v021-drop (diagnostics)
 	_att_us = Time.get_ticks_usec()
-	var seen: int = uni.id_of(sim) if keep and uni != null and sim != null else 0   # SPACE: the planet I looked at
+	var seen: int = space_ui.view.body() if keep and uni != null and sim != null and space_ui != null else 0   # SPACE: the planet I looked at
 	uni = Universe.around(w)
 	keep = keep and uni.bodies.has(seen)   # (that planet is gone: start over at home)
 	var s = uni.bodies.get(seen, uni.home) if seen > 0 else uni.home
@@ -1944,7 +1944,7 @@ func show_body(id: int) -> void:
 	var s = uni.bodies.get(id)
 	if s == null or s == sim:
 		return
-	var from: int = uni.id_of(sim)
+	var from: int = space_ui.view.body()
 	if uni.where(me) == from:   # my hero stays behind: he stops, or he walks and swings on with no key down
 		if _sent_move != Vector2i.ZERO:
 			var stop: Dictionary = Commands.move(sim.tick, 0, 0)
@@ -2059,7 +2059,7 @@ func _enq(cmd: Dictionary) -> void:
 	if me != 0 and sim.net_out == null and Commands.scope_of(String(cmd.get("type", ""))) == Commands.PLAYER:
 		cmd["by"] = me
 	if sim != uni.home:   # SPACE: an away world's command carries its body
-		uni.send(uni.id_of(sim), cmd)
+		uni.send(space_ui.view.body(), cmd)
 		return
 	sim.enqueue(cmd)
 

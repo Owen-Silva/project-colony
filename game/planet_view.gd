@@ -11,6 +11,7 @@ const GT = preload("res://ui/game_theme.gd")
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
 const MeView = preload("res://game/me_view.gd")
+const Commands = preload("res://sim/commands.gd")
 const Art = preload("res://ui/space_map_art.gd")
 const WORLD_PX := float(Defs.WORLD_W * Defs.TILE_PX)
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
@@ -18,6 +19,7 @@ const NOWHERE := -999
 const PAN_SPEED := 1.1                # game/command_mode.gd's: viewport heights per second
 const PAN_FAST := 2.5
 const PAN_SMOOTH := 16.0
+const STAY_EVERY := 60.0              # seconds between two words to the planet I look at from afar
 const BUTTON_H := 14                  # art px, right under the minimap
 const ICON_R := 4
 
@@ -27,6 +29,9 @@ var eye_x := 0.0                      # the camera while afar, world px (x wrapp
 var eye_y := 0.0
 var button: Button
 
+var _seen := 0                        # the planet on my screen, also in the moment it sleeps
+var _called := -1                     # the sleeping planet I asked for
+var _call_t := 0.0                    # seconds until I ask again
 var _where := NOWHERE                 # Universe.where(me) at the last step
 var _eyes := {}                       # body id -> Vector2: where I last looked there
 var _vx := 0.0
@@ -52,6 +57,8 @@ func reset() -> void:
 	afar = false
 	MeView.eye = Vector2i(-1, -1)
 	_where = NOWHERE
+	_seen = 0
+	_called = -1
 	_eyes.clear()
 	_vx = 0.0
 	_vy = 0.0
@@ -59,21 +66,24 @@ func reset() -> void:
 
 # ---------------------------------------------------------------- where I look
 
-func _body() -> int:
-	return main.uni.id_of(main.sim)
+## The planet on my screen. One that fell asleep just now is still the one (its last picture stands until it is back).
+func body() -> int:
+	var id: int = main.uni.id_of(main.sim)
+	return id if id >= 0 else _seen
 
 ## Once a frame, before anything reads the hero or the camera.
 func step(delta: float) -> void:
 	if main.sim == null or not main.playing:
 		return
 	var at: int = main.uni.where(main.me)
-	if at == 0 and _where == 0 and not afar and not main.uni.has_away():
+	if at == 0 and _where == 0 and not afar and not main.uni.has_away() and _called < 0:
 		return                            # one planet, my hero on it
+	_wake(delta)
 	if at != _where:
 		_where = at
-		if at >= 0 and at != _body() and main.uni.bodies.has(at):
-			main.show_body(at)            # he stepped out on another planet: my eyes go with him
-	var away := at != _body()
+		if at >= 0 and at != body():
+			_go(at)                       # he stepped out on another planet: my eyes go with him
+	var away := at != body()
 	if away and not afar:
 		_look(main.render_px)             # he just went aboard: the camera stays where it is
 	if away != afar:
@@ -134,6 +144,8 @@ func follow(cp: Vector2) -> void:
 
 ## main.show_body is about to show planet `id` instead of `from`: keep where I looked, and look at my town there.
 func turned(from: int, id: int) -> void:
+	_seen = id
+	_called = -1
 	if from >= 0:
 		_eyes[from] = main.render_px
 	afar = _where != id
@@ -184,7 +196,7 @@ func place_button(show: bool) -> float:
 	var top: float = r.end.y + GT.px(1) if mm.visible else r.position.y
 	button.position = Vector2(r.position.x, top)
 	button.size = Vector2(r.size.x, h)
-	var b := _body()
+	var b := body()
 	var next := _after(mine, b)
 	if b != _shown or next != _next or _scale != GT.ui_scale:
 		_shown = b
@@ -208,13 +220,63 @@ static func _after(mine: Array, b: int) -> int:
 func press_next() -> void:
 	var mine: Array = main.uni.planets_of(main.me)
 	if mine.size() > 1:
-		visit(_after(mine, _body()))
+		visit(_after(mine, body()))
 
-## Show planet `id`, or say why not.
+## Show planet `id`. One that sleeps is woken first, which takes about a second.
 func visit(id: int) -> void:
-	if not main.uni.bodies.has(id) or main.uni.asleep(id):
-		main.hud.toast("%s is asleep while no hero is there. It catches up when you land." % main.uni.body_name(id))
+	if id == body() or not (main.uni.bodies.has(id) or main.uni.asleep(id)):
 		return
-	if id != _body():
-		main.show_body(id)
+	if main.uni.bodies.has(id):
+		_go(id)
 		main.hud.toast("You see %s now. %s" % [main.uni.body_name(id), hero_line() if afar else "Your hero is here."])
+		return
+	_called = id
+	_call_t = 0.0
+	main.hud.toast("%s wakes up. One moment." % main.uni.body_name(id))
+
+func _go(id: int) -> void:
+	if main.uni.bodies.has(id):
+		main.show_body(id)
+	else:
+		_called = id
+		_call_t = 0.0
+
+## A planet nobody needs sleeps (sim/space/rest.gd) and an order wakes it for a few minutes. The one I look at, or want to
+## look at, gets a word from me that changes nothing in the town, so that it stays.
+func _wake(delta: float) -> void:
+	var b := body()
+	if _called >= 0 and main.uni.bodies.has(_called):
+		var id := _called
+		main.show_body(id)
+		main.hud.toast("You see %s now. %s" % [main.uni.body_name(id), hero_line() if _where != id else "Your hero is here."])
+		return
+	var want := _called
+	if want < 0 and b > 0 and main.uni.id_of(main.sim) < 0:
+		if main.uni.bodies.has(b):
+			main.show_body(b)             # back already, and nothing else was on
+			return
+		want = b
+	if want < 0 and b > 0 and _where != b:
+		_call_t -= delta
+		if _call_t <= 0.0:
+			_call_t = STAY_EVERY
+			_word(b)
+		return
+	if want < 0:
+		return
+	if not main.uni.asleep(want):
+		_called = -1                      # it is gone
+		if b == want:
+			main.show_body(0)
+		return
+	_call_t -= delta
+	if _call_t <= 0.0:
+		_call_t = 4.0
+		_word(want)
+
+func _word(id: int) -> void:
+	var cmd := Commands.goal_op(main.uni.tick, "look")
+	if main.me != 0 and main.uni.home.net_out == null:
+		cmd["by"] = main.me
+	main.uni.send(id, cmd)
+
