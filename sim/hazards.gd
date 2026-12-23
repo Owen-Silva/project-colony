@@ -102,7 +102,7 @@ static func ignite(c, b: Dictionary) -> bool:
 		return false
 	b.fire = 1
 	fx(c, "fire_start", b)
-	c._event("Fire! The %s is burning." % String(Defs.bdef(b.kind).name).to_lower())
+	c._event("Fire! The %s is burning." % Levels.name_of(b).to_lower())
 	return true
 
 static func _burn(c, b: Dictionary, d: int, safe: bool) -> void:
@@ -116,11 +116,11 @@ static func _burn(c, b: Dictionary, d: int, safe: bool) -> void:
 				if safe:
 					o.caught = 1      # firebreaks: this one won't jump on (only marked after the tech)
 				fx(c, "fire_spread", o)
-				c._event("The fire spread to the %s." % String(Defs.bdef(o.kind).name).to_lower())
+				c._event("The fire spread to the %s." % Levels.name_of(o).to_lower())
 				break
 	if int(Defs.FIRE_DESTROY[d]) > 0 and int(b.fire) >= int(Defs.FIRE_DESTROY[d]):
 		fx(c, "fire_destroyed", b)
-		c._event("The %s burned down." % String(Defs.bdef(b.kind).name).to_lower())
+		c._event("The %s burned down." % Levels.name_of(b).to_lower())
 		c._release_all_for(b.id)
 		if b.kind == "ranch":
 			c._free_sheep(b, int(b.get("herd", 0)))
@@ -131,7 +131,7 @@ static func _burn(c, b: Dictionary, d: int, safe: bool) -> void:
 			b.out[r] = 0
 			b.inp[r] = 0
 		fx(c, "fire_burnout", b)
-		c._event("The fire in the %s burned itself out; the goods inside are lost." % String(Defs.bdef(b.kind).name).to_lower())
+		c._event("The fire in the %s burned itself out; the goods inside are lost." % Levels.name_of(b).to_lower())
 
 ## Tiles of open ground between two footprints (0 = touching), wrap-safe.
 static func gap(a: Dictionary, b: Dictionary) -> int:
@@ -171,7 +171,7 @@ static func douse(c, a: Dictionary, b) -> void:
 	if roll(c, 5000 + a.id) < pct * 10:
 		put_out(b)
 		fx(c, "fire_out", b)
-		c._event("The fire in the %s is out." % String(Defs.bdef(b.kind).name).to_lower())
+		c._event("The fire in the %s is out." % Levels.name_of(b).to_lower())
 
 static func _wear(c, running: Dictionary, gens: Dictionary, d: int) -> void:
 	var per: int = int(Defs.WEAR_SECONDS[d]) * c.tech.bonus_pct("maintenance") / 100

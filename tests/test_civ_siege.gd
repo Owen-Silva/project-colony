@@ -10,6 +10,7 @@ const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Raids = preload("res://sim/army/raids.gd")
 const Outp = preload("res://sim/outposts.gd")
+const Relations = preload("res://sim/army/relations.gd")
 const Hud = preload("res://ui/colony_hud.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -334,9 +335,11 @@ func test_siege_breaks_buildings(t) -> void:
 	t.check(TW._state(s, cid) == St.REST and s.civ_war.siege.failed.has(cid * 8), "and fails (state %d)" % TW._state(s, cid))
 	TW._rich(s, cid)
 	for i in 8:
-		var h: Dictionary = col._new_building("house", col.home.x + 8 + (i % 4) * 5, col.home.y + 8 + (i / 4) * 5)
+		var h: Dictionary = col._new_building("stone_house", col.home.x + 8 + (i % 4) * 5, col.home.y + 8 + (i / 4) * 5)
+		h["lv"] = 4
 		col._add_building(h)
 		h.done = true
+		s.relations.add_bld_damage(0, int(h.id), s._bld_hp(h) - Relations.building_hp("house"))     # as soon down as a house
 	TW._anger(s, cid)
 	t.check(TW._go(t, s, s.tick + 12 * DAY, cid, St.MUSTER), "arms again (state %d)" % TW._state(s, cid))
 	t.check(TW._news(s, "They come to break your walls and buildings.") == 1, "the warning says so")
@@ -357,6 +360,7 @@ func test_siege_breaks_buildings(t) -> void:
 	t.check(col.buildings.size() == n - CivSiege.SIEGE_FALLS, "%d of %d stand" % [col.buildings.size(), n])
 	t.check(q != null and q.state_hash() == s.state_hash(), "and the loaded game went the same way")
 	t.check(int(col.buildings[0].id) == crate and TW._news(s, "destroyed your ") == CivSiege.SIEGE_FALLS, "the crate stands, each one told")
+	t.check(TW._news(s, "destroyed your apartment block.") == CivSiege.SIEGE_FALLS, "by its name at its own level")
 	t.check(TW._state(s, cid) == St.LEAVE and s.civ_war.rows[cid].loot.is_empty(), "no goods with them")
 	t.check(not s.civ_war.siege.failed.has(cid * 8), "a siege that worked is no failure")
 
