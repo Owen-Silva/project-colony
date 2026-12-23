@@ -908,3 +908,23 @@ func test_bad_fields(t) -> void:
 	t.check(CmdCheck.refusal(JSON.parse_string(JSON.stringify(good))) == "", "a good one passes")
 	s._apply(JSON.parse_string(JSON.stringify(good)))
 	t.check(s.held_towns.holder(sid) == 0, "and works")
+
+## rev-held 9: the day to choose does not run out while he is away.
+func test_choice_waits_for_him(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	s.held_towns.asks[sid].until = s.tick + 30
+	s.players[0].present = false
+	TF._steps(s, 120)
+	t.check(s.held_towns.asks.has(sid), "he is away: his choice is still open")
+	if not s.held_towns.asks.has(sid):
+		return
+	_same(t, s, "a choice that waits")
+	s.players[0].present = true
+	TF._steps(s, 1)
+	t.check(s.held_towns.asks.has(sid) and int(s.held_towns.asks[sid].until) >= s.tick, "back: he has the time he had: %s at %d" % [s.held_towns.asks.get(sid), s.tick])
+	TF._steps(s, 60)
+	t.check(not s.held_towns.asks.has(sid) and not s.held_towns.rows.has(sid), "and then it runs out")

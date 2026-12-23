@@ -586,7 +586,11 @@ func step(sim) -> void:
 	var t: int = sim.tick
 	for sid in _sorted(asks):
 		var a: Dictionary = asks[sid]
-		if t >= int(a.until) or not _war(sim, a) or (int(a.loot) != 0 and _bag(sim, a) == null):
+		if not _war(sim, a) or (int(a.loot) != 0 and _bag(sim, a) == null):
+			_settle(sim, a)
+		elif not CivWar._open(sim, int(a.pid)):   # he is away: his day to choose waits for him
+			a.until = int(a.until) + PASS_TICKS
+		elif t >= int(a.until):
 			_settle(sim, a)
 	var men = null
 	for sid in _sorted(rows):
