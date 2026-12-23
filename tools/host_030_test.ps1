@@ -19,6 +19,8 @@ function Step([string]$what, $ok, [string]$screen = '') {
     if ($screen) { Show $screen }
     $script:t0 = Get-Date
 }
+# Something in a scene broke (not: a step that is not ok): told as a FAIL, and the next line goes on (the parts trap with it).
+function Broke($e) { Step "the rehearsal broke: $($e.Exception.Message)" $false $e.ScriptStackTrace }
 function Note([string]$what) { Write-Host "H030 note  $what" }
 function Text([string]$f) { return [string](Get-Content $f -Raw -ErrorAction SilentlyContinue) + [string](Get-Content "$f.err" -Raw -ErrorAction SilentlyContinue) }
 function Kill-It($id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
@@ -43,8 +45,12 @@ function Wait-Screen($w, [string]$pattern, [int]$sec) {
     return $false
 }
 function Drag { return '"{0}"' -f $Exe }
-function Dir { return Join-Path $env:APPDATA "Godot\app_userdata\Project Colony\worlds\$Id" }
-function Code { return [string](Get-Content -LiteralPath (Join-Path (Dir) 'mp.json') -Raw | ConvertFrom-Json).code }
+# (not "Dir": that is PowerShell's own word for a list of files, and it wins over a function)
+function World-Dir { return Join-Path $env:APPDATA "Godot\app_userdata\Project Colony\worlds\$Id" }
+function Code {     # (the server may be writing the file at this very moment)
+    for ($i = 0; $i -lt 20; $i++) { try { $c = [string](Get-Content -LiteralPath (Join-Path (World-Dir) 'mp.json') -Raw | ConvertFrom-Json).code; if ($c) { return $c } } catch { }; Start-Sleep -Milliseconds 250 }
+    throw 'no invite code in the world''s mp.json'
+}
 function Host-Log([string]$pattern) { $f = Join-Path $Kit 'logs\host.log'; if (Test-Path -LiteralPath $f) { return @(Select-String -LiteralPath $f -Pattern $pattern).Count } return 0 }
 function Wait-Log([string]$pattern, [int]$n, [int]$sec) { for ($i = 0; $i -lt $sec * 2; $i++) { if ((Host-Log $pattern) -ge $n) { return $true }; Start-Sleep -Milliseconds 500 } return $false }
 function Server-Log { $f = Get-ChildItem -LiteralPath (Join-Path $Kit 'logs') -Filter 'server-*.log' | Where-Object Name -notlike '*.err.log' | Sort-Object LastWriteTime | Select-Object -Last 1; if ($f) { return Text $f.FullName } return '' }
@@ -52,7 +58,8 @@ function Servers { return @(Get-CimInstance Win32_Process -Filter "Name LIKE 'Pr
 function Kits { return @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'colony-host\.ps1' }) }
 # The plug is pulled: the script that watches the server first, so it can not start it again, then the server.
 function Pull-Plug { foreach ($k in Kits) { Kill-It $k.ProcessId }; foreach ($s in Servers) { Kill-It $s.ProcessId }; Start-Sleep 1 }
-function Save-Age { return ((Get-Date) - (Get-Item -LiteralPath (Join-Path (Dir) 'world.json')).LastWriteTime).TotalSeconds }
+function Save-Time { for ($i = 0; $i -lt 20; $i++) { $f = Get-Item -LiteralPath (Join-Path (World-Dir) 'world.json') -ErrorAction SilentlyContinue; if ($f) { return $f.LastWriteTime }; Start-Sleep -Milliseconds 100 }; return [datetime]::MinValue }
+function Save-Age { return ((Get-Date) - (Save-Time)).TotalSeconds }
 function Get-Kit([string]$to) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $z = [IO.Compression.ZipFile]::OpenRead($SourceZip)
@@ -121,5 +128,5 @@ function Finish {
 
 try {
     if ($Part -eq 'A') { . (Join-Path $PSScriptRoot 'host_030_a.ps1') } else { . (Join-Path $PSScriptRoot 'host_030_b.ps1') }
-} catch { Step "the rehearsal broke: $($_.Exception.Message)" $false $_.ScriptStackTrace }
+} catch { Broke $_ }
 Finish

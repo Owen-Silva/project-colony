@@ -1,4 +1,5 @@
 # Part A of tools/host_030_test.ps1: HOST.md from top to bottom, two people playing, and the plug pulled.
+trap { Broke $_; continue }
 $Game = Join-Path $env:USERPROFILE 'Downloads\ProjectColony-windows'; $Exe = Join-Path $Game 'ProjectColony.exe'
 $Kit = Join-Path $env:USERPROFILE 'Documents\host'
 
@@ -52,9 +53,10 @@ $s = Click 'Start Server.cmd' @() 60; Step 'Start Server a second time does no h
 Scene 'Backups'
 Leave $ana2 | Out-Null; Leave $own | Out-Null; Start-Sleep 3
 $s = Click 'Status.cmd'; Step 'there is a backup' ($s -match 'Backups: [1-9]') $s
-$code = Code
+$code = Code; $bdir = Join-Path (World-Dir) 'backups'
+# The first one was made before she joined. A day later (its name is changed) the next save makes one with her in it.
+$i = 2; foreach ($b in @(Get-ChildItem $bdir -Directory)) { Rename-Item $b.FullName ((Get-Date).AddDays(-$i).ToString('yyyy-MM-dd') + '_23-50-00'); $i++ }
 [void](Click 'Stop Server.cmd' @() 90); [void]$w.P.WaitForExit(20000)
-$bdir = Join-Path (Dir) 'backups'
 $new1 = (Get-ChildItem $bdir -Directory | Sort-Object Name | Select-Object -Last 1); $yday = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd') + '_23-50-00'
 Rename-Item $new1.FullName $yday; Note "the newest backup is now called $yday, as if it were yesterday's"
 $w = Open-Cmd 'Start Server.cmd'; [void](Wait-Screen $w $Up 120)

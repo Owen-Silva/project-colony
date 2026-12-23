@@ -1,4 +1,5 @@
 # Part B of tools/host_030_test.ps1: a server that comes from v0.2.11, then everything somebody can get wrong.
+trap { Broke $_; continue }
 function Files([string]$d) { return ((Get-ChildItem -LiteralPath $d -File | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ') }
 function Bye($w) { $s = Click 'Stop Server.cmd' @() 90; if ($w) { [void]$w.P.WaitForExit(20000) }; return $s }
 
@@ -53,8 +54,11 @@ foreach ($d in @("OneDrive\Documents\Owen's games & more (new)", 'Desktop\Projec
     $i++; $base = Join-Path $env:USERPROFILE $d; $Kit = Join-Path $base 'host'; $Exe = Join-Path $base 'ProjectColony.exe'
     [void][IO.Directory]::CreateDirectory($base); Copy-Item $NewExe (Join-Path $env:TEMP 'pc.exe'); [IO.File]::Copy((Join-Path $env:TEMP 'pc.exe'), $Exe, $true); Get-Kit $Kit
     $env:OneDrive = Join-Path $env:USERPROFILE 'OneDrive'
+    [void](Click 'Change Game Or World.cmd' @('1', '') 60); $s = Click 'Status.cmd'; Step 'Status after the set up, before the first start' ($s -match 'NOT RUNNING' -and $s -match 'Starts with Windows' -and $s -notmatch 'Problem') $s
+    Remove-Item -LiteralPath (Join-Path $Kit 'host.json')
     $w = Open-Cmd 'Start Server.cmd' @('1', '')
     $ok = Wait-Screen $w $Up 90; $s = Screen $w; Step "Start Server in $d" $ok $s
+    if ($i -eq 1) { Step 'it says that OneDrive is no good place' ($s -match 'inside OneDrive') }
     if (-not $ok) { & taskkill.exe /PID $w.P.Id /T /F | Out-Null; Pull-Plug; continue }
     $s = Click 'Status.cmd'; Step 'Status there' ($s -match 'RUNNING since') $s
     $s = Bye $w; Step 'Stop there' ($s -match 'The world is saved') $s
@@ -72,18 +76,19 @@ $Exe = Join-Path $Game 'ProjectColony.exe'; $Kit = 'R:\host'; Get-Kit $Kit
 $Id = New-World 'Small disk'
 $w = Open-Cmd 'Start Server.cmd' @((Drag), '1', ''); Step 'the server and its world on a small disk' (Wait-Screen $w $Up 120) (Screen $w)
 $ana = Friend 1 (Code); [void](Wait-Friend $ana '^FRIEND in' 90); $anaPid = Num (Last $ana '^FRIEND in') 'pid'; Start-Sleep 60; $left = Leave $ana; $town = Town $left $anaPid; Start-Sleep 5
-$good = (Get-Item (Join-Path (Dir) 'world.json')).LastWriteTime; Note "last good save $good, tick $(Num $left 'tick'), $(Files (Dir))"
+$good = Save-Time; Note "last good save $good, tick $(Num $left 'tick'), $(Files (World-Dir))"
 $k = 0; foreach ($keep in 1048576, 65536, 4096, 0, 0, 0) { $free = (New-Object IO.DriveInfo 'R').AvailableFreeSpace; if ($free -gt $keep) { $k++; & fsutil.exe file createnew "R:\fill$k.bin" ($free - $keep) | Out-Null } }
 Step 'the disk is full now' ((New-Object IO.DriveInfo 'R').AvailableFreeSpace -lt 100000) "free: $((New-Object IO.DriveInfo 'R').AvailableFreeSpace) bytes"
 $ana = Friend 1; [void](Wait-Friend $ana '^FRIEND in' 90); Start-Sleep 60; $left2 = Leave $ana; Start-Sleep 12
 Step 'the Start Server window tells the host' ((Screen $w) -match 'disk') (Screen $w); Note 'the server log ends:'; Show (Server-Log) 5
 $s = Click 'Status.cmd'; Step 'Status tells it too' ($s -match 'disk') $s
-$s = Bye $w; $now = (Get-Item (Join-Path (Dir) 'world.json') -ErrorAction SilentlyContinue).LastWriteTime
+$s = Bye $w; $now = Save-Time
 Step 'Stop Server does not say the world is saved when it is not' ($s -notmatch 'The world is saved' -or $now -gt $good) $s
-Show (Screen $w) 4; Note "world.json is from $now; $(Files (Dir))"
+Show (Screen $w) 4; Note "world.json is from $now; $(Files (World-Dir))"
 $w = Open-Cmd 'Start Server.cmd'; [void](Wait-Screen $w "$Up|Trying again|Problem" 60); Note 'Start Server on the full disk:'; Show (Screen $w); [void](Bye $w); if (-not $w.P.HasExited) { & taskkill.exe /PID $w.P.Id /T /F | Out-Null }; Pull-Plug
 Get-ChildItem 'R:\fill*.bin' | Remove-Item
-$w = Open-Cmd 'Start Server.cmd' @((Drag), '1', ''); $ok = Wait-Screen $w $Up 90; Step 'with room again the server starts' $ok ((Screen $w) + (Server-Log))
+$h = Text (Join-Path $Kit 'host.json'); Step 'the settings survived the full disk' ($h -match '"world"') "host.json has $($h.Length) letters"
+$w = Open-Cmd 'Start Server.cmd' @((Drag), '1', ''); $ok = Wait-Screen $w $Up 90; Step 'with room again the server starts, no questions' ($ok -and (Screen $w) -notmatch 'Which world') ((Screen $w) + (Server-Log))
 $ana = Friend 1; $ok = Wait-Friend $ana '^FRIEND in' 60; $in = First $ana '^FRIEND in'
 Step 'and the friend has her colony, from the last good save, no code' ($ok -and (Num $in 'pid') -eq $anaPid -and (Num $in 'tick') -ge (Num $left 'tick') - 60) "good: $left`nlost: $left2`nnow:  $in"
 [void](Leave $ana); $s = Bye $w; Step 'and it saves again' ($s -match 'The world is saved') $s
