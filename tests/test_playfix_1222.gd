@@ -197,6 +197,7 @@ func test_soldiers_hurt_him_after_six_seconds(t) -> void:
 	if r.is_empty():
 		return
 	var s = r[0]
+	s.army.sim = s   # bound only inside a tick
 	for pid in 2:
 		var h = s.players[pid].hero
 		var mine: bool = pid == s.acting
@@ -210,6 +211,7 @@ func test_soldiers_hurt_him_after_six_seconds(t) -> void:
 			s.army._hurt_hero(pid, 5, "a test")
 			var lost: int = hp - (s.hero_hp if mine else h.hp)
 			t.check(lost == (0 if sec == 3 else 5), "player %d (acting %s), second %d: lost %d" % [pid, mine, sec, lost])
+	s.army.sim = null
 
 # --- 3: a friend's offer is told ---
 
