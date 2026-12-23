@@ -34,6 +34,7 @@ func _go() -> void:
 	if why != "":
 		_end(false, "no town: " + why)
 		return
+	_meet()
 	main = load("res://game/main.gd").new()
 	main.show_title = false
 	main.save_dir = "user://lookpure_saves/"
@@ -44,6 +45,18 @@ func _go() -> void:
 	start = w.looked.tick
 	_views()
 	process_frame.connect(_frame)
+
+## The Trade slot stays locked until a first contact: the same civilizations met in both worlds (those in reach of a
+## caravan, else the first one).
+func _meet() -> void:
+	for sm in [w.looked, w.plain]:
+		var tr = sm.players[0].trade
+		var ids: Array = sm.civs.civ_ids()
+		for cid in ids:
+			if tr.in_reach(cid):
+				tr.meet(sm, cid, "explored")
+		if not tr.any_met() and not ids.is_empty():
+			tr.meet(sm, ids[0], "explored")
 
 func _told(c: Dictionary) -> void:
 	ui_sent += 1
