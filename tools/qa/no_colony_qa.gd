@@ -200,15 +200,17 @@ func visitor() -> void:
 	await screen("gov_direct", func(): main.cit_ui.gov.open())
 	at("night")
 	await time(0.85)
+	print("NC NIGHT %s" % s.is_night_at(load("res://ui/contract.gd").clock_x(s)))
 	await shot("night")
 	at("play on")
 	s.paused = false
 	await settle(300)
 	await shot("end")
 
-## Sets the clock of the day (0..1) without running the hours between.
+## Sets the clock where the hero stands to part `f` (0..1) of the day, without running the hours between.
 func time(f: float) -> void:
-	s.tick += posmod(int(f * Defs.DAY_TICKS) - s.tick % Defs.DAY_TICKS, Defs.DAY_TICKS)
+	var x: int = load("res://ui/contract.gd").clock_x(s)     # loaded here: the base this driver also runs on has no clock_x
+	s.day_time = posmod(s.day_time + int(f * Defs.DAY_TICKS) - s.local_time_at(x), Defs.DAY_TICKS)
 	s.storm_next = s.tick + Defs.STORM_WARN * 4
 	await settle(20)
 

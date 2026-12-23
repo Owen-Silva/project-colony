@@ -19,7 +19,7 @@ run() { # <tree> <dir> <parts>
 			timeout 900 xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path "$1" --rendering-driver opengl3 --resolution $s \
 				--fixed-fps 30 -s tools/qa/no_colony_qa.gd -- --part=$p --tag=$s --out="$S/$2" >"$S/$2/$p-$s.log" 2>&1
 			echo "== $2 $p $s exit $?"
-			grep -E "^NC SUMMARY|Parse Error|Failed to load" "$S/$2/$p-$s.log" | cut -c1-300 | head
+			grep -E "^NC SUMMARY|^NC NIGHT|Parse Error|Failed to load" "$S/$2/$p-$s.log" | cut -c1-300 | head
 			grep -E "^NC ERR" "$S/$2/$p-$s.log" | sort | uniq -c | sort -rn | cut -c1-260 | head -40
 			[ "$s" = 1280x720 ] && grep -E "^NC TEXT" "$S/$2/$p-$s.log" | cut -c1-900
 		done
