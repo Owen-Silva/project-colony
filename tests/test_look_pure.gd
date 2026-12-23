@@ -11,6 +11,7 @@ const Automation = preload("res://sim/automation.gd")
 const Levels = preload("res://sim/levels.gd")
 const Reads = preload("res://tests/look_reads.gd")
 const Town = preload("res://tests/look_town.gd")
+const TownFightT = preload("res://tests/test_town_fight.gd")
 
 const SEED := 41
 const LOGS := Defs.Res.LOGS
@@ -208,6 +209,38 @@ func test_army_sight_follows_the_ground(t) -> void:
 	s.world.tile(x, y)
 	s.world.set_tile(x, y, now)
 	t.check(s.army.los.tile(x, y) == now, "sight says %d, the ground is %d" % [s.army.los.tile(x, y), now])
+
+## A war and a fight in a civ's walled town: the desk, the levels panels, the map and the fight's own numbers are read
+## between every two steps in one world, never in the other.
+func test_a_town_fight_is_the_same_with_panels_open(t) -> void:
+	var w := TownFightT._walled(t)
+	var a = w[0]
+	if a == null:
+		return
+	_keep.append(a)
+	TownFightT._steps(a, 30)
+	var b = TownFightT._copy(a)
+	_keep.append(b)
+	t.check(a.state_hash() == b.state_hash(), "loaded the same")
+	for s in [a, b]:
+		TownFightT._troops(s, 24, w[3], w[4])
+	var rd = Reads.new()
+	var differ := -1
+	var fought := 0
+	for i in 300:
+		for g in ["_war", "_buildings", "_army", "_others"]:
+			rd.call(g, b, 0, i)
+		a.step()
+		b.step()
+		fought += int(a.town_fight.fighting(w[2]))
+		if i % 25 == 24 and a.state_hash() != b.state_hash():
+			differ = i
+			break
+	t.check(fought > 200, "a fight was on for %d of 300 steps" % fought)
+	t.check(differ < 0, "the same fight with and without open panels (differ at step %d)" % differ)
+	t.check(rd.problems() == "", "reads not made: " + rd.problems())
+	for f in ["holder", "seconds_left", "war_text", "price_pct", "in_district", "flags"]:
+		t.check(int(rd.calls.get(f, 0)) > 0, "%s was read" % f)
 
 func _town(t, name: String, old_slots: bool, ticks: int):
 	var w = Town.new()

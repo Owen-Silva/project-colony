@@ -14,9 +14,15 @@ const Weather = preload("res://sim/weather.gd")
 const Levels = preload("res://sim/levels.gd")
 const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")
 const Overview = preload("res://ui/overview.gd")
+const LevelsPanel = preload("res://ui/levels_panel.gd")
+const PowerOverlay = preload("res://ui/power_overlay.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
+const CivWords = preload("res://ui/diplo/civ_words.gd")
+const CivHosts = preload("res://game/civ_hosts.gd")
+const DISTRICTS := "res://game/district_layer.gd"     # loaded when it is there: this file also runs on the old base
 
 const GROUPS := ["_town", "_buildings", "_staff", "_people", "_screens", "_econ", "_map", "_hero", "_army", "_market",
-	"_others", "_words"]
+	"_others", "_war", "_words"]
 
 var calls := {}        # read name -> times called
 var missing := {}      # read name -> true: no such method (the sim renamed it, so this list is out of date)
@@ -25,6 +31,7 @@ var _args := {}        # script -> name -> [least arguments, the parameters]
 var started := {}      # group -> times begun
 var ended := {}        # group -> times finished (fewer than begun = a script error inside it)
 var usec := 0
+var _districts = load(DISTRICTS) if ResourceLoader.exists(DISTRICTS) else null
 
 ## Everything, as player `pid`, turn `n`.
 func look(s, pid: int, n: int) -> void:
@@ -114,6 +121,10 @@ func _buildings(s, pid: int, n: int) -> void:
 	_r(c, "econ_building_at", [Defs.tkey(int(b.x), int(b.y))])
 	_r(c, "_cut_off", [int(b.x), int(b.y), Defs.bdef(String(b.kind)).size])
 	_r(Levels, "can_upgrade", [c, b, int(b.get("lv", 1)) + 1])
+	_r(Levels, "can_upgrade", [c, b, 7])
+	_r(Levels, "crew_max", [b])
+	_r(c, "capacity_of", [b])
+	_levels(s, c, b, pid)
 	_r(c.power, "net_of", [id])
 	_r(c.power, "output_of", [b])
 	_r(c.power, "wind_pct", [c])
@@ -121,6 +132,23 @@ func _buildings(s, pid: int, n: int) -> void:
 	_r(o, "area_at", [int(b.x), int(b.y)])
 	_r(o, "areas_touching", [int(b.x), int(b.y), 2, 2])
 	_r(o, "workers_by_area", [c])
+
+## The levels section of a building's panel, the tower districts on the map and the power view.
+func _levels(s, c, b: Dictionary, pid: int) -> void:
+	var kind := String(b.kind)
+	if Levels.has_levels(kind):
+		var to := int(b.get("lv", 1)) + 1
+		_r(LevelsPanel, "state", [c, b])
+		if to <= Levels.max_level(kind):
+			_r(LevelsPanel, "checklist", [c, b, to])
+			_r(LevelsPanel, "cost_line", [c, kind, to])
+			_r(LevelsPanel, "power_warning", [c, b, to])
+	_r(Levels, "needs_district", [kind, 7])
+	_r(Levels, "in_district", [c, int(b.x), int(b.y), int(b.get("w", 1)), int(b.get("h", 1))])
+	_r(_districts, "open_for", [c])
+	_r(_districts, "tiles_of", [c])
+	_r(PowerOverlay, "flags", [s, pid])
+	_r(PowerOverlay, "summary", [s, pid])
 
 func _staff(s, pid: int, n: int) -> void:
 	var c = s.players[pid].colony
@@ -353,6 +381,49 @@ func _others(s, pid: int, n: int) -> void:
 		_r(tp, "hero_aboard", [pid])
 		_r(tp, "crew_rows", [s, pid])
 		_r(tp, "port_of_building", [n % 64])
+
+## Civs at war: the desk, their soldiers on the map, the sea, the outposts they hold and a fight in one of their towns.
+func _war(s, pid: int, n: int) -> void:
+	_r(CivHosts, "any", [s])
+	_r(CivHosts, "trips", [s, pid])
+	_r(CivHosts, "sig", [s, pid])
+	_r(CivWords, "waiting", [s, pid])
+	var cid = _pick(s.civs.civ_ids(), n) if s.civs != null else null
+	if cid != null:
+		for f in ["row_line", "price_line", "war_text", "declare_text", "barred_why"]:
+			_r(CivWords, f, [s, pid, int(cid)])
+		_r(CivHosts, "strength_line", [s, pid, int(cid)])
+		_r(Diplo, "declare_refusal", [s, pid, int(cid)])
+		_r(Diplo, "declare_cost", [s, pid, int(cid)])
+	var dp = s.diplo
+	if dp != null and cid != null:
+		for d in _r(dp, "papers_of", [pid]):
+			_r(dp, "terms_text", [s, d])
+			_r(dp, "break_cost", [s, d])
+		_r(dp, "summary", [s, int(cid), pid])
+		for f in ["standing", "barred", "duty_of", "price_pct", "at_peace"]:
+			_r(dp, f, [int(cid), pid])
+	var cw = s.civ_war
+	if cw != null and cid != null:
+		_r(cw, "hosts_for", [pid])
+		var h = _r(cw, "host_info", [int(cid)])
+		_r(cw, "strength_of", [int(cid)])
+		_r(cw, "demand_of", [s, int(cid), pid])
+		_r(cw, "toll", [int(cid), pid])
+		_r(cw, "busy_with", [int(cid), pid])
+		if h is Dictionary and not h.is_empty():
+			_r(cw.siege, "want", [int(h.aim)])
+			if h.has("sea"):
+				_r(cw.sea, "where", [int(cid), Vector2i(int(h.target[0]), int(h.target[1]))])
+		var b = _pick(s.players[pid].colony.buildings, n)
+		if b != null:
+			_r(cw.siege, "back_seconds", [pid, int(b.id)])
+	var tf = s.town_fight
+	if tf != null and s.civs != null:
+		for sid in tf.rows.keys():
+			_r(tf, "fighting", [int(sid)])
+			_r(tf, "seconds_left", [int(sid)])
+			_r(tf, "holder", [s, int(sid)])
 
 ## The helper's own picture of the world.
 func _words(s, pid: int, n: int) -> void:
