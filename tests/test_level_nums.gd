@@ -391,3 +391,36 @@ func test_level_nums_screens_by_level(t) -> void:
 	_eq(t, String(d2.home_name), Levels.level_name("stone_house", 3), "the family's home by its level")
 	t.check(PeopleScreen.home_text(d2).begins_with(Levels.level_name("stone_house", 3)), "and in words: " + PeopleScreen.home_text(d2))
 	t.check((d2.owned as Dictionary).has(Levels.level_name("stone_house", 3)), "and in what it owns: %s" % str(d2.owned))
+
+## The real buttons: a level 4 sawmill says "auto 32", plus goes on past 60 to its own top, and every number shown is
+## the one the sim keeps.
+func scene_test_level_nums_restock_buttons(t) -> void:
+	var s = _town()[0]
+	var c = s.colony
+	c.tech.unlock_all()
+	var b = _grown(s, "sawmill", 4)
+	t.check(b != null, "a level 4 sawmill")
+	if b == null:
+		return
+	var ap = AutoPanel.new()
+	t.root.add_child(ap)
+	var said := []
+	ap.command.connect(func(cmd): said.append(cmd))
+	ap.show_building(s, int(b.id))
+	var value: Label = ap.values.restock
+	t.check(ap.visible and value.is_visible_in_tree() and not ap.plus.restock.disabled, "the row is there to press")
+	_eq(t, value.text, "auto %d" % (Defs.SAWMILL_INPUT_CAP * int(Levels.LOAD[4])), "auto says its own level's buffer")
+	var last := ""
+	var presses := 0
+	while value.text != last and presses < 500:
+		last = value.text
+		ap.plus.restock.pressed.emit()
+		presses += 1
+		if value.text != last:
+			_eq(t, Automation.set_rule(c, int(b.id), "restock", int(value.text)), "", "the sim takes %s" % value.text)
+			if str(int(b.get("restock", 0))) != value.text:
+				t.check(false, "shown %s, kept %d" % [value.text, int(b.get("restock", 0))])
+				break
+	_eq(t, int(value.text), Defs.RESTOCK_MAX * int(Levels.LOAD[4]), "plus stops at its own level's top")
+	_eq(t, said.size(), presses - 1, "one order per press that changed it")
+	ap.queue_free()
