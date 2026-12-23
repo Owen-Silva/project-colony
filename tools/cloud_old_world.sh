@@ -43,7 +43,7 @@ for w in $WORLDS; do
 	done
 	grep -hE "^OW" "$OUT/make_$w.log"
 	cat "$OUT/make_$w.log" "$OUT"/run_${w}_*.log "$OUT"/ctl_${w}_*.log | grep -A1 "^ERROR" | cut -c1-200 | sort | uniq -c | sort -rn | head -6
-	grep -hE "^OW (RUN|RELOAD|SEATED|LOAD|KEEP|POSTS|ev load)" "$OUT"/run_${w}_*.log
+	grep -hE "^OW (RUN|RELOAD|SEATED|LOAD|KEEP|KEPT|POSTS|ev load)" "$OUT"/run_${w}_*.log
 	grep -hE "^OW (PRESS|CREW|LOAD|laws|CONTROLS)" "$OUT"/ctl_${w}_*.log
 	python3 tools/old_world_table.py "$OUT" $w
 done

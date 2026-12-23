@@ -355,6 +355,7 @@ func _load():
 	_keep(s)
 	_posts(s, "load")
 	_seated(s)
+	_kept(s, "load")
 	return s
 
 ## What the load did for companies with more people than posts (sim/econ/old_firms.gd): gone up a level, keeping posts.
@@ -451,6 +452,40 @@ func _posts(s, when: String) -> void:
 		for l in ks:
 			print("OW POSTS %s %s %s pid=%d level=%d companies=%d posts=%d staff=%d no_post=%d" % [o.world, o.tag, when, p.pid, l, by[l][0], by[l][1], by[l][2], by[l][3]])
 
+## The companies that kept posts at the load, one line each a day (0 = the first colony): do its people work and get paid,
+## and what would let it end. payroll = its last day of wages; short_paid = days in a row it could not pay them in full.
+var kept0 := []
+func _kept(s, when: String) -> void:
+	var c = s.players[0].colony
+	var e = c.econ
+	if e == null or not e.chartered() or not e.firms.get("kept") is Dictionary:
+		return
+	var fm = e.firms
+	var old = load("res://sim/econ/old_firms.gd")       # not in the old checkout, so by path and only here
+	var lev = load("res://sim/levels.gd")
+	if when == "load":
+		kept0 = fm.kept.keys().map(func(f): return [f, fm.serial_of(f)])
+	for x in kept0:
+		var fid := int(x[0])
+		if fm.serial_of(fid) != int(x[1]) or int(fm.status[fid]) == DE.FS_FREE:
+			print("OW KEPT %s %s fid=%d gone" % [o.world, when, fid])
+			continue
+		var si := int(fm.kind[fid])
+		var l := int(fm.level[fid])
+		var w := _staff(fm, fid)
+		var kind := String(DE.SECTORS[si].kind)
+		var cell: int = old._site(c, e, fid)
+		var b = c.econ_building_at(cell)
+		var d: Dictionary = c.econ_desirability(cell, kind, l + 1) if cell >= 0 and l < fm.lv_max(si) else {}
+		print("OW KEPT %s %s fid=%d %s st=%d L%d top=%d allowed=%d next_locked='%s' next_block='%s' next_score=%s/%s building=%d" % [o.world, when, fid, kind,
+			int(fm.status[fid]), l, fm.lv_max(si), c.econ_level_max(kind), lev.level_unlocked(c, kind, l + 1) if l < fm.lv_max(si) else "top",
+			d.get("block", ""), d.get("score", "-"), d.get("need", "-"), lev.lv(b) if b != null else -1]
+			+ "  level_posts=%d kept=%s staff=%d makes=%d sells=%d stock=%d payroll=%d short_paid=%d profit=%d cash=%d loan=%d loss_q=%d util=%d grows=%s" % [
+			fm.jobs_at(si, l), str(fm.kept[fid][1]) if fm.kept.has(fid) else "ended", w,
+			int(fm.rate_mu[fid]) * DE.HOURS_PER_DAY / 1000, int(fm.sales_ema[fid]), int(fm.last_off[fid]) + int(fm.inv_out[fid]),
+			int(fm.pay_d[fid]), int(fm.refused_d[fid]), int(fm.profit_ema[fid]), int(e.ledger.bal(DE.ACC_FIRM + fid)),
+			int(e.ledger.loan(DE.ACC_FIRM + fid)), int(fm.loss_q[fid]), int(fm.util_ema[fid]), int(fm.proj[fid]) >= 0])
+
 func _tick(s) -> void:
 	var u := Time.get_ticks_usec()
 	s.step()
@@ -491,6 +526,7 @@ func _run() -> void:
 			print("OW %s %s half=%d pid=%d %s med=%d max=%d" % [o.world, o.tag, h + 1, p.pid, _brief(row), med, worst])
 		if h % 2 == 1:
 			_posts(s, "day+%d" % ((h + 1) / 2))
+			_kept(s, "day+%d" % ((h + 1) / 2))
 		if int(o.reload) == 1 and h in [1, 5]:
 			_reload(s, (h + 1) / 2)
 		var f := FileAccess.open("%s/%s_%s.json" % [o.in, o.world, o.tag], FileAccess.WRITE)
