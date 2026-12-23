@@ -499,9 +499,36 @@ static func cells(pts: Array, squash: float = 1.0) -> Array:
 			edge[y * N + x] = sqrt(d2) - sqrt(d1)
 	return [id, edge]
 
+## Value noise that lies flat: `nx` by `ny` soft bumps to a tile, so patches are wider than they are tall.
+static func wide(x: int, y: int, sd: int, nx: int, ny: int) -> float:
+	var fx := float(x * nx) / N
+	var fy := float(y * ny) / N
+	var ix := int(fx)
+	var iy := int(fy)
+	var tx := fx - ix
+	var ty := fy - iy
+	tx = tx * tx * (3.0 - 2.0 * tx)
+	ty = ty * ty * (3.0 - 2.0 * ty)
+	var x1 := (ix + 1) % nx
+	var y1 := (iy + 1) % ny
+	return lerpf(lerpf(Px.rand01(ix, iy, sd), Px.rand01(x1, iy, sd), tx),
+		lerpf(Px.rand01(ix, y1, sd), Px.rand01(x1, y1, sd), tx), ty)
+
+## The calm floor under every strange ground: flat drifts of tone, no upright smudges.
+static func soft(sd: int, tones: Array, cuts: Array, nx: int = 3, ny: int = 6) -> Image:
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:
+			var v := wide(x, y, sd, nx, ny) * 0.8 + wide(x, y, sd + 77, nx * 3, ny * 3) * 0.2
+			var i := 0
+			while i < cuts.size() and v > cuts[i]:
+				i += 1
+			im.set_pixel(x, y, tones[i])
+	return im
+
 ## Loose sand or grit: soft patches, wind ripples (a lit stroke over a dark one), a few dark grains.
 static func g_sand(seed: int, r: Array, ripple: float = 0.55, grain: float = 0.4) -> Image:
-	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.1, 0.5, 0.82], 16.0, 0.15)
+	var im := soft(seed, [r[1], r[2], r[2], r[3]], [0.12, 0.5, 0.80])
 	Terrain._scatter(im, seed, 9, ripple, func(m: Image, x: int, y: int, h: int) -> void:
 		for i in 3 + h % 3:
 			var oy := 0 if i % 3 else -1
@@ -510,31 +537,33 @@ static func g_sand(seed: int, r: Array, ripple: float = 0.55, grain: float = 0.4
 		wput(m, x, y, r[1] if h % 3 else r[4]))
 	return im
 
-## One broken crack on the ground: 2 or 3 straight pieces with sharp turns, a dark seam over a lit lip.
-static func g_crack(im: Image, p: Vector2i, sd: int, r: Array) -> void:
-	var a := (Px.rand01(sd, p.x, p.y) - 0.5) * 2.2
-	var at := Vector2(p)
-	for k in 2 + Px.hash3(p.x, p.y, sd + 1) % 2:
-		var to := at + Vector2(cos(a), sin(a)) * (4.0 + Px.rand01(sd + k, p.y, p.x) * 6.0)
-		var n := maxi(int(maxf(absf(to.x - at.x), absf(to.y - at.y))), 1)
-		for i in n + 1:
-			var q := at.lerp(to, float(i) / n)
-			wput(im, floori(q.x), floori(q.y) + 1, r[3])
-			wput(im, floori(q.x), floori(q.y), r[0])
-		at = to
-		a += 0.9 if Px.hash3(p.y, p.x + k, sd + 2) % 2 else -0.9
+## A low step in bare rock: a lit lip, a dark foot that thins out at both ends, sometimes a crack running off it.
+static func g_ledge(im: Image, p: Vector2i, sd: int, r: Array) -> void:
+	var h := Px.hash3(p.x, p.y, sd)
+	var n := 9 + h % 11
+	var y := p.y
+	for i in n:
+		if i % 3 == 2:
+			y += [-1, 0, 0, 1][Px.hash3(p.x + i, p.y, sd + 1) % 4]
+		var thin := i < 2 or i > n - 4
+		wput(im, p.x + i, y - 1, r[3])
+		wput(im, p.x + i, y, r[1] if thin else r[0])
+		if not thin:
+			wput(im, p.x + i, y + 1, r[1])
+	if h % 3 == 0:
+		for i in 5:
+			wput(im, p.x + n - 2 + i / 2, y + 1 + i, r[1])
 
-## Bare rock: one calm tone with broad worn patches, short sharp cracks (never a net or a loop), loose stones.
-static func g_rock(seed: int, r: Array, crack: float = 14.0, stones: float = 0.4) -> Image:
-	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.12, 0.5, 0.84], 15.0, 0.3)
-	for p: Vector2i in spread(seed + 11, crack):
-		if Px.hash3(p.x, p.y, seed + 12) % 5:
-			g_crack(im, p, seed + 13, r)
+## Bare rock: wide flat faces, a few low ledges, a loose stone here and there.
+static func g_rock(seed: int, r: Array, ledge: float = 21.0, stones: float = 0.14) -> Image:
+	var im := soft(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.76])
+	for p: Vector2i in spread(seed + 11, ledge):
+		g_ledge(im, p, seed + 13, r)
 	Terrain._scatter(im, seed + 3, 12, stones, func(m: Image, x: int, y: int, h: int) -> void:
 		var w := 2 + h % 2
 		for i in w:
 			wput(m, x + i, y, r[4]); wput(m, x + i, y + 1, r[3] if i < w - 1 else r[2])
-			wput(m, x + i, y + 2, r[1]); wput(m, x + i + 1, y + 3, r[0] if i > 0 else r[1]))
+			wput(m, x + i, y + 2, r[1]))
 	return im
 
 ## Calm liquid body, built like the home sea: one tone, a few small flat glints (some light, some deep) and short
@@ -681,6 +710,27 @@ static func g_plates(seed: int, r: Array, size: float, squash: float = 1.35, joi
 				elif id[dr] != id[i]:
 					c = r[maxi(t - 1, 0)]
 			im.set_pixel(x, y, c)
+	return im
+
+## Worn bedrock for high ground: broad flat plates one tone apart, whose joints silt up and come back.
+static func g_shelf(seed: int, r: Array, size: float, squash: float = 1.8) -> Image:
+	var im := Px.img(N, N)
+	var ce := cells(spread(seed, size), squash)
+	var id: PackedInt32Array = ce[0]
+	var ed: PackedFloat32Array = ce[1]
+	for y in N:
+		for x in N:
+			var i := y * N + x
+			var t := 3 if Px.hash3(id[i], 7, seed) % 4 == 0 else 2
+			var bare := wide(x, y, seed + 3, 4, 7)
+			if bare > 0.45:
+				if ed[i] < 0.9:
+					t = 0 if bare > 0.72 else 1
+				elif ed[posmod(y - 1, N) * N + x] < 0.9:
+					t = 3 if t == 2 else 4
+			im.set_pixel(x, y, r[t])
+	for p: Vector2i in spread(seed + 7, 17.0):
+		wput(im, p.x, p.y, r[4]); wput(im, p.x + 1, p.y + 1, r[1])
 	return im
 
 ## Rock face of tall prism columns (crystal walls, basalt): a lit left face, a mid face, a shaded face, slanted

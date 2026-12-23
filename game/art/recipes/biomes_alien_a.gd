@@ -517,7 +517,7 @@ static func _build_crystal(s, seed: int) -> void:
 ## chips that catch the light (never a grid of sparkles).
 static func _cr_sand(seed: int) -> Image:
 	var r := CSAND
-	var im := Terrain._base(seed, [r[2], r[2], r[3]], [0.5, 0.8], 16.0, 0.15)
+	var im := Kit.soft(seed, [r[2], r[2], r[3]], [0.5, 0.78])
 	for p: Vector2i in Kit.spread(seed + 5, 11.0):
 		var h := Px.hash3(p.x, p.y, seed + 6)
 		if h % 3 == 0:
@@ -537,7 +537,7 @@ static func _cr_sand(seed: int) -> Image:
 ## Slate chips under the stands: little chevrons, each with a lit edge and a dark foot.
 static func _cr_shards(seed: int) -> Image:
 	var r := CSHARD
-	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.18, 0.52, 0.86], 13.0, 0.25)
+	var im := Kit.soft(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.52, 0.8], 4, 7)
 	for p: Vector2i in Kit.spread(seed + 7, 8.0):
 		var h := Px.hash3(p.x, p.y, seed)
 		if h % 4 == 0:

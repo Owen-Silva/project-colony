@@ -108,7 +108,8 @@ const RSLAG := [Color("#2c2228"), Color("#453335"), Color("#594240"), Color("#6f
 const RPOOL := [Color("#1c383c"), Color("#274c4c"), Color("#36645f"), Color("#528478"), Color("#86b4a0"), Color("#cce4cc")]
 const RWOOD := [Color("#2d1f25"), Color("#4d3333"), Color("#6f473d"), Color("#97694f"), Color("#c39569")]
 const RPAD := [Color("#1d3f43"), Color("#2e625d"), Color("#4b8b79"), Color("#79b399"), Color("#b5ddbb")]
-const RPIPE := [Color("#4c3027"), Color("#7f5531"), Color("#af8141"), Color("#d5ad5d"), Color("#f1d991")]
+const ROCHRE := [Color("#4c3027"), Color("#7f5531"), Color("#af8141"), Color("#d5ad5d"), Color("#f1d991")]
+const RPIPE := [Color("#45222a"), Color("#7a3d3e"), Color("#b0634f"), Color("#d98e70"), Color("#f6c6a1")]
 const RWIRE := [Color("#552a27"), Color("#92502f"), Color("#d0905a"), Color("#f0c48e")]
 
 static func _rust_grounds() -> Dictionary:
@@ -128,7 +129,7 @@ static func _build_rust(s, seed: int) -> void:
 	s.add_ground("rust_rock", Kit.g_rock(seed + 17003, RROCK))
 	s.add_ground("rust_shore", Kit.g_sand(seed + 17004, RSHORE))
 	s.add_ground("rust_pool", Kit.g_water(seed + 17005, RPOOL))
-	s.add_ground("rust_shelf", Kit.g_plates(seed + 17006, RHIGH, 17.0))
+	s.add_ground("rust_shelf", Kit.g_shelf(seed + 17006, RHIGH, 19.0))
 	s.add_ground("rust_slag", Kit.g_plates(seed + 17007, RSLAG, 8.0, 1.2, 1.3))
 	s.add_ground("rust_cliff", Kit.g_strata(seed + 17008, RROCK, [[9, 2], [6, 1], [11, 3], [7, 2], [5, 1], [12, 2], [8, 3], [6, 1]]))
 	var w := "bio/rust/"
@@ -160,7 +161,7 @@ static func _ru_sand(seed: int) -> Image:
 ## Flakes of rust shed under the brakes: short curled scales.
 static func _ru_litter(seed: int) -> Image:
 	var r := RLITTER
-	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.52, 0.86], 12.0, 0.25)
+	var im := Kit.soft(seed, [r[1], r[2], r[2], r[3]], [0.22, 0.52, 0.82], 4, 7)
 	for p: Vector2i in Kit.spread(seed + 7, 7.5):
 		var h := Px.hash3(p.x, p.y, seed)
 		match h % 5:
@@ -180,14 +181,23 @@ static func _roots(c: Image, cx: float, gy: float, w: float, ramp: Array) -> voi
 		Kit.limb(c, Vector2(cx + q[0] * 1.5, gy - 5), Vector2(cx + q[0] * w, gy + q[1]), 2.6, 1.1, 0.0, ramp)
 
 ## A verdigris crown: one lump with a dark belly.
-static func _ru_crown(c: Image, x: float, y: float, rx: float, ry: float) -> void:
+static func _ru_crown(c: Image, x: float, y: float, rx: float, ry: float, ramp: Array = RPAD) -> void:
 	var L := Px.img(c.get_width(), c.get_height())
-	Px.ellipse(L, x, y + ry * 0.45, rx * 0.86, ry * 0.8, RPAD[0])
-	Px.shaded_ellipse(L, x, y, rx, ry, RPAD, 1, 4, true)
-	for i in 5:                                           # crumbs of patina: lit specks with a dark foot
-		var a := Px.rand01(int(x) * 3 + i, int(y), 5) * TAU
-		var p := Vector2(x + cos(a) * rx * 0.55, y + sin(a) * ry * 0.5)
-		Px.tint(L, int(p.x), int(p.y), RPAD[3 if a > PI else 2]); Px.tint(L, int(p.x) + 1, int(p.y) + 1, RPAD[1])
+	Px.ellipse(L, x, y + ry * 0.45, rx * 0.86, ry * 0.8, ramp[0])
+	Px.shaded_ellipse(L, x, y, rx, ry, ramp, 1, 4, true)
+	var row := 0
+	for sy in range(int(y - ry) + 3, int(y + ry) - 1, 4):    # scales: short rows of hanging lips
+		for sx in range(int(x - rx) + 2 + (row % 2) * 4, int(x + rx) - 3, 8):
+			var u := (sx + 1.5 - x) / rx
+			var v := (sy - y) / ry
+			if u * u + v * v > 0.62:
+				continue
+			for i in 4:
+				var qy := sy + (1 if i == 1 or i == 2 else 0)
+				var at := Kit.idx(ramp, L.get_pixel(sx + i, qy))
+				if at > 1:
+					L.set_pixel(sx + i, qy, ramp[at - 1])
+		row += 1
 	Kit.on(c, L, P.INK_SOFT)
 
 ## Ironwood: a black-red trunk that forks low, wiry arms, crowns of green scale held flat to the sky.
@@ -199,12 +209,12 @@ static func _ru_iron(v: int, sd: int) -> Dictionary:
 	var L := Px.img(96, 96)
 	_roots(L, cx, gy, 8.0, RWOOD)
 	var fork := Kit.limb(L, Vector2(cx, gy), Vector2(cx + 3 * s, gy - 25), 4.6, 3.4, 2.0 * s, RWOOD)
-	var arms: Array = [[-15, -42, 11.0, 6.5], [15, -47, 11.5, 6.5], [-3, -56, 12.5, 7.0]] if v == 0 else [[-13, -50, 12.5, 7.0], [16, -38, 10.5, 6.0], [4, -58, 10.5, 6.5]]
+	var arms: Array = [[14, -41, 12.5, 7.5], [-5, -53, 17.0, 10.0]] if v == 0 else [[-13, -40, 13.0, 8.0], [7, -55, 15.5, 9.5]]
 	for a in arms:
 		Kit.limb(L, fork, Vector2(cx + a[0] * s, gy + a[1]), 2.7, 1.5, 3.0 * signf(a[0]) * s, RWOOD)
 	Kit.on(c, L, P.INK_SOFT)
 	for a in arms:
-		_ru_crown(c, cx + a[0] * s, gy + a[1], a[2], a[3])
+		_ru_crown(c, cx + a[0] * s, gy + a[1], a[2], a[3], ROCHRE)
 	return Kit.fin(c, Vector2i(48, 85), Kit.SWAY, 0, [14.0, 6.0, 3.0, 0.5])
 
 ## Plate tree: one crooked trunk and flat green shelves stepping up it, widest low.
@@ -217,8 +227,8 @@ static func _ru_plate(v: int, sd: int) -> Dictionary:
 	var mid := Kit.limb(L, Vector2(cx, gy), Vector2(cx + (3 if v == 0 else -4), gy - 30), 4.2, 3.2, 2.5, RWOOD)
 	Kit.limb(L, mid, Vector2(cx + (-1 if v == 0 else 2), gy - 58), 3.2, 2.0, -2.5, RWOOD)
 	Kit.on(c, L, P.INK_SOFT)
-	var pads: Array = [[-9, -25, 13.0, 4.5], [10, -34, 14.0, 5.0], [-6, -46, 13.0, 4.8], [1, -59, 10.5, 4.8]] if v == 0 else \
-		[[9, -23, 12.0, 4.5], [-10, -36, 14.5, 5.0], [7, -49, 13.0, 4.8], [-1, -61, 8.5, 4.4]]
+	var pads: Array = [[-9, -28, 15.0, 5.8], [8, -43, 16.5, 6.4], [-2, -59, 13.0, 6.0]] if v == 0 else \
+		[[10, -26, 13.5, 5.4], [-8, -41, 17.0, 6.6], [4, -58, 13.0, 6.0]]
 	for p in pads:
 		_ru_crown(c, cx + p[0], gy + p[1], p[2], p[3])
 	return Kit.fin(c, Vector2i(48, 89), Kit.SWAY, 0, [13.0, 5.5, 3.0, 0.5])
@@ -227,27 +237,25 @@ static func _ru_plate(v: int, sd: int) -> Dictionary:
 static func _ru_pipe(c: Image, x: float, gy: float, h: float, hw: float, sd: int) -> void:
 	var L := Px.img(c.get_width(), c.get_height())
 	var top := gy - h
+	var joint := int(h * (0.34 + 0.22 * Px.rand01(sd, 2, 9)))      # one welded collar, no more: many rings read as bamboo
 	for y in range(int(top), int(gy) + 1):
-		var f := (gy - y) / h
-		var w := hw * (1.0 + 0.10 * sin(f * 7.0 + sd % 5)) + (0.8 if gy - y < 3 else 0.0)
+		var up := int(gy - y)
+		var collar := (up >= joint and up < joint + 3 and h > 24.0) or y - top < 4.0
+		var w := hw + (1.0 if collar else 0.0) + (0.8 if up < 3 else 0.0)
 		for px in range(floori(x - w), ceili(x + w)):
 			var u := (px + 0.5 - x) / w
 			if absf(u) > 1.0:
 				continue
-			var i := 4 if u < -0.62 and u > -0.9 else (3 if u < -0.12 else (2 if u < 0.42 else 1))
-			var ring := posmod(int(gy - y) + int(u * u * 2.0) + sd % 7, 10)
-			if ring == 0:
-				i -= 1
-			elif ring == 1 and u < 0.3:
-				i += 1
-			if gy - y < 2:
+			var i := 4 if u < -0.52 and u > -0.8 else (3 if u < -0.2 else (2 if u < 0.38 else 1))
+			if up < 2 or (h > 24.0 and up == joint - 1):
 				i -= 1
 			L.set_pixel(px, y, Kit.tone(RPIPE, i))
-			var drip := 4 + Px.hash3(px, 3, sd) % 6
-			if y - top < drip and y - top > 1:
-				L.set_pixel(px, y, RPAD[3] if u < -0.4 else (RPAD[2] if u < 0.4 else RPAD[1]))
-	Px.ellipse(L, x, top, hw + 0.9, hw * 0.5 + 0.6, RPIPE[4])
-	Px.ellipse(L, x + 0.4, top + 0.4, hw - 0.7, hw * 0.5 - 0.5, RPIPE[0])
+			var under := y - top - 3.0 if y - top < 20.0 else float(joint - 1 - up)
+			var drip := Px.hash3(px / 2, 3, sd) % (9 if y - top < 20.0 else 5)
+			if not collar and under >= 0.0 and under < drip:
+				L.set_pixel(px, y, RPAD[3] if u < -0.3 else (RPAD[2] if u < 0.45 else RPAD[1]))
+	Px.ellipse(L, x, top, hw + 1.6, hw * 0.5 + 0.8, RPIPE[4])
+	Px.ellipse(L, x + 0.4, top + 0.4, hw - 0.3, hw * 0.5 - 0.4, RPIPE[0])
 	Kit.on(c, L, P.INK_SOFT)
 
 ## Organ pipes: a clump of hollow ochre stalks, tall behind, short in front.
@@ -255,8 +263,8 @@ static func _ru_pipes(v: int, sd: int) -> Dictionary:
 	var c := Px.img(88, 96)
 	var cx := 44.0
 	var gy := 84.0
-	var a: Array = [[-6, -2, 48.0, 4.6], [6, -2, 60.0, 5.2], [-13, 0, 27.0, 4.2], [14, 0, 38.0, 4.4], [0, 1, 34.0, 4.8], [7, 2, 17.0, 4.0]] if v == 0 else \
-		[[4, -2, 45.0, 4.6], [-6, -2, 57.0, 5.4], [12, 0, 31.0, 4.4], [-14, 0, 34.0, 4.2], [2, 1, 25.0, 4.6]]
+	var a: Array = [[-7, -2, 45.0, 5.0], [6, -2, 60.0, 5.8], [17, 0, 33.0, 4.4], [-16, 0, 24.0, 4.4], [0, 1, 19.0, 4.8]] if v == 0 else \
+		[[6, -2, 42.0, 5.0], [-7, -2, 57.0, 5.8], [16, 0, 26.0, 4.4], [-17, 0, 31.0, 4.4], [1, 1, 16.0, 4.8]]
 	for i in a.size():
 		_ru_pipe(c, cx + a[i][0], gy + a[i][1], a[i][2], a[i][3], sd + i * 3)
 	return Kit.fin(c, Vector2i(44, 85), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
@@ -297,12 +305,12 @@ static func _ru_tuft(v: int) -> Dictionary:
 ## Flat on the ground: a patina rosette, loose ore, a ring of scale.
 static func _ru_flower(v: int) -> Dictionary:
 	var c := Px.img(26, 22)
-	var g := {"h": RPAD[4], "l": RPAD[3], "m": RPAD[2], "d": RPAD[1], "o": RPIPE[3], "p": RPIPE[4], "q": RPIPE[2]}
+	var g := {"h": RPAD[4], "l": RPAD[3], "m": RPAD[2], "d": RPAD[1], "o": ROCHRE[3], "p": ROCHRE[4], "q": ROCHRE[2]}
 	match v:
 		0:
 			Plants._stamp(c, 5, 5, ["..hl.lm..", ".hllhlmm.", "hl.pp.mm.", "llpooqmd.", ".l.oq.md.", ".mmddmmd.", "..md.md.."], g)
 		1:
-			var p := {"h": RPIPE[4], "l": RPIPE[3], "m": RPIPE[2], "d": RPIPE[1]}
+			var p := {"h": ROCHRE[4], "l": ROCHRE[3], "m": ROCHRE[2], "d": ROCHRE[1]}
 			Plants._stamp(c, 5, 7, [".hl.", "hlmm", "lmmd", ".dd."], p)
 			Plants._stamp(c, 11, 5, ["hl.", "lmd", ".d."], p)
 			Plants._stamp(c, 13, 11, ["hlm", "lmd"], p)
@@ -336,10 +344,12 @@ static func _rust_ramps() -> Dictionary:
 	return {
 		"fixed": [P.BERRY, RWOOD],
 		"foliage": [
-			{"name": "verdigris and ochre", "RPAD": RPAD, "RPIPE": RPIPE, "RWIRE": RWIRE},
-			{"name": "blue patina and bone", "RPAD": Kit.hex("1f3050 2f4f74 4f7c9c 82aebe c0dede"), "RPIPE": Kit.hex("54403c 86695a b4967c d8c0a0 f4e8cc"),
+			{"name": "verdigris and ochre", "RPAD": RPAD, "ROCHRE": ROCHRE, "RPIPE": RPIPE, "RWIRE": RWIRE},
+			{"name": "blue patina and bone", "RPAD": Kit.hex("1f3050 2f4f74 4f7c9c 82aebe c0dede"), "ROCHRE": Kit.hex("54403c 86695a b4967c d8c0a0 f4e8cc"),
+				"RPIPE": Kit.hex("272b38 434a5c 687286 94a0b0 ccd4da"),
 				"RWIRE": Kit.hex("4e3a40 86666a c4a298 ecd6c4")},
-			{"name": "sulphur and plum", "RPAD": Kit.hex("4a3c1c 786428 aa943a d2c25c f0e8a0"), "RPIPE": Kit.hex("3a1e34 643350 92546e be8490 e4bcb8"),
+			{"name": "sulphur and plum", "RPAD": Kit.hex("4a3c1c 786428 aa943a d2c25c f0e8a0"), "ROCHRE": Kit.hex("3a1e34 643350 92546e be8490 e4bcb8"),
+				"RPIPE": Kit.hex("35211f 5e3c34 8a5e4c b78a6e e6c4a2"),
 				"RWIRE": Kit.hex("48321c 80602a c0a048 ecd886")},
 		],
 		"ground": [
@@ -393,7 +403,7 @@ static func _build_salt(s, seed: int) -> void:
 	s.add_ground("salt_rock", Kit.g_rock(seed + 18003, SROCK))
 	s.add_ground("salt_shore", Kit.g_sand(seed + 18004, SSHORE, 0.7, 0.3))
 	s.add_ground("salt_brine", Kit.g_water(seed + 18005, SBRINE, 0.4))
-	s.add_ground("salt_terrace", Kit.g_plates(seed + 18006, SHIGH, 14.0, 1.6))
+	s.add_ground("salt_terrace", Kit.g_shelf(seed + 18006, SHIGH, 16.0, 2.0))
 	s.add_ground("salt_gypsum", Kit.g_sand(seed + 18007, SGYP, 0.4, 0.7))
 	s.add_ground("salt_cliff", Kit.g_strata(seed + 18008, SROCK, [[12, 3], [5, 1], [8, 2], [14, 3], [4, 1], [9, 2], [7, 3], [5, 2]]))
 	var w := "bio/salt/"
@@ -420,8 +430,6 @@ static func _sa_crust(seed: int, r: Array, size: float) -> Image:
 		for x in 64:
 			var i := y * 64 + x
 			var t := 2 if Px.hash3(id[i], 7, seed) % 3 else 3
-			if Px.noise(x, y, seed + 5, 16.0, 64) > 0.72:
-				t = 1 if t == 2 else 2
 			var lee := posmod(y - 1, 64) * 64 + posmod(x - 1, 64)
 			if ed[i] < 0.9 and Px.noise(x, y, seed + 9, 8.0, 64) > 0.3:       # ridges break off here and there
 				t = 4
@@ -442,12 +450,12 @@ static func _sa_shelf(c: Image, x: float, y: float, hw: float, hh: float, sd: in
 		if absf(u) >= 1.0:
 			continue
 		var up := sqrt(1.0 - u * u) * hh
-		var drip: float = [0.0, 3.0, 1.0, 5.0, 2.0][Px.hash3(px / 2, 3, sd) % 5]
-		var low := (1.0 - u * u) * 2.0 + drip * (1.0 - absf(u) * 0.6)
+		var drip: float = [0.0, 2.0, 0.0, 4.0, 1.0][Px.hash3(int(px - x + 60.0) / 3, 3, sd) % 5]
+		var low := (1.0 - u * u) * 3.0 + drip * (1.0 - absf(u) * 0.6)
 		for py in range(floori(y - up), ceili(y + low)):
 			var f := (py - (y - up)) / (up + low)
-			var i := 4 if f < 0.24 and u < 0.45 else (3 if f < 0.5 else (2 if f < 0.76 else 1))
-			if u > 0.5 or (px % 2 and py > y + 1):
+			var i := 4 if f + u * 0.16 < 0.4 else (3 if f + u * 0.12 < 0.62 else (2 if f < 0.84 else 1))
+			if u > 0.72:
 				i -= 1
 			Px.put(L, px, py, SPIL[maxi(i, 1)])
 	Kit.on(c, L, SPIL[0])
@@ -462,13 +470,13 @@ static func _sa_hung(v: int, sd: int) -> Dictionary:
 	for q in [[-7.0, 0.5], [7.0, 0.0], [-2.5, 1.8]]:
 		Kit.limb(L, Vector2(cx, gy - 5), Vector2(cx + q[0], gy + q[1]), 2.4, 1.0, 0.0, SWOOD)
 	Kit.limb(L, Vector2(cx, gy), Vector2(cx + 2 * s, gy - 60), 3.9, 1.6, 2.0 * s, SWOOD)
-	var sh: Array = [[-10, -23, 10.0], [11, -29, 11.0], [-9, -39, 10.5], [8, -46, 9.0], [-3, -55, 8.0], [3, -63, 5.0]] if v == 0 else \
-		[[12, -21, 9.0], [-10, -28, 12.0], [9, -38, 11.0], [-7, -48, 9.0], [3, -58, 7.0]]
+	var sh: Array = [[-10, -26, 13.0], [9, -41, 14.0], [-3, -58, 12.0]] if v == 0 else \
+		[[10, -25, 12.0], [-8, -40, 15.0], [4, -57, 11.0]]
 	for q in sh:
 		Kit.limb(L, Vector2(cx + s, gy + q[1] + 9), Vector2(cx + q[0] * s, gy + q[1] + 1), 1.9, 1.2, 0.0, SWOOD)
 	Kit.on(c, L, P.INK_SOFT)
 	for i in sh.size():
-		_sa_shelf(c, cx + sh[i][0] * s, gy + sh[i][1], sh[i][2], 4.4, sd + i)
+		_sa_shelf(c, cx + sh[i][0] * s, gy + sh[i][1], sh[i][2], 7.0, sd + i)
 	return Kit.fin(c, Vector2i(44, 89), Kit.SWAY, 0, [13.0, 5.5, 3.0, 0.5])
 
 ## Bleached snag: bare forked wood, crusted white where the brine once stood.
@@ -505,9 +513,9 @@ static func _sa_pillar(c: Image, x: float, gy: float, h: float, hw: float, sd: i
 	var L := Px.img(c.get_width(), c.get_height())
 	for y in range(int(gy - h), int(gy) + 1):
 		var f := clampf((gy - y) / h, 0.0, 1.0)
-		var k := (gy - y) / 7.0 + Px.rand01(sd, 1, 2)
+		var k := (gy - y) / 14.0 + Px.rand01(sd, 1, 2)
 		var bulge := absf(sin(k * PI))
-		var w := hw * (1.12 - 0.42 * f) * (0.84 + 0.2 * bulge)
+		var w := hw * (1.12 - 0.42 * f) * (0.88 + 0.14 * bulge)
 		if f > 0.9:
 			w *= sqrt(maxf(1.0 - pow((f - 0.9) / 0.1, 2.0), 0.05))
 		for px in range(floori(x - w), ceili(x + w)):
@@ -515,7 +523,7 @@ static func _sa_pillar(c: Image, x: float, gy: float, h: float, hw: float, sd: i
 			if absf(u) > 1.0:
 				continue
 			var i := 4 if u < -0.35 else (3 if u < 0.15 else (2 if u < 0.62 else 1))
-			if bulge < 0.3:
+			if bulge < 0.17:
 				i -= 1
 			if gy - y < 3:
 				i -= 1
@@ -525,8 +533,8 @@ static func _sa_pillar(c: Image, x: float, gy: float, h: float, hw: float, sd: i
 static func _sa_pillars(v: int, sd: int) -> Dictionary:
 	var c := Px.img(80, 92)
 	var gy := 80.0
-	var a: Array = [[-4, -2, 58.0, 7.6], [9, -1, 40.0, 6.6], [-13, 0, 27.0, 5.6], [2, 1, 18.0, 5.6], [15, 1, 13.0, 4.4]] if v == 0 else \
-		[[6, -2, 52.0, 7.4], [-7, -1, 44.0, 7.0], [14, 0, 22.0, 5.4], [-15, 1, 16.0, 4.8], [0, 1, 24.0, 5.8]]
+	var a: Array = [[-4, -2, 58.0, 8.6], [10, -1, 37.0, 7.2], [-15, 0, 24.0, 5.8], [3, 1, 15.0, 5.8]] if v == 0 else \
+		[[7, -2, 53.0, 8.4], [-7, -1, 41.0, 7.4], [17, 0, 19.0, 5.2], [-16, 1, 14.0, 4.8]]
 	for i in a.size():
 		_sa_pillar(c, 40.0 + a[i][0], gy + a[i][1], a[i][2], a[i][3], sd + i)
 	return Kit.fin(c, Vector2i(40, 81), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
@@ -671,7 +679,7 @@ static func _build_barren(s, seed: int) -> void:
 	s.add_ground("barren_rock", Kit.g_rock(seed + 26003, BROCK))
 	s.add_ground("barren_silt", Kit.g_sand(seed + 26004, BSILT, 0.45, 0.5))
 	s.add_ground("barren_pool", Kit.g_water(seed + 26005, BPOOL, 0.2))
-	s.add_ground("barren_shelf", Kit.g_plates(seed + 26006, BHIGH, 19.0, 1.4))
+	s.add_ground("barren_shelf", Kit.g_shelf(seed + 26006, BHIGH, 22.0))
 	s.add_ground("barren_ash", Kit.g_sand(seed + 26007, BASH, 0.3, 0.8))
 	s.add_ground("barren_cliff", Kit.g_cliff(seed + 26008, BROCK, 6, 11))
 	var w := "bio/barren/"
@@ -708,7 +716,7 @@ static func _ba_pit(im: Image, cx: int, cy: int, rad: float, r: Array) -> void:
 
 static func _ba_dust(seed: int) -> Image:
 	var r := BDUST
-	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.82], 15.0, 0.2)
+	var im := Kit.soft(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.78])
 	for p: Vector2i in Kit.spread(seed + 5, 8.5):
 		var h := Px.hash3(p.x, p.y, seed)
 		if h % 3 == 0:
@@ -723,7 +731,7 @@ static func _ba_dust(seed: int) -> Image:
 
 static func _ba_rubble(seed: int) -> Image:
 	var r := BRUBBLE
-	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.22, 0.54, 0.84], 11.0, 0.3)
+	var im := Kit.soft(seed, [r[1], r[2], r[2], r[3]], [0.24, 0.54, 0.78], 4, 8)
 	for p: Vector2i in Kit.spread(seed + 7, 6.6):
 		var h := Px.hash3(p.x, p.y, seed)
 		if h % 4 == 0:                                          # a stone
@@ -763,19 +771,49 @@ static func _ba_stack(v: int, sd: int) -> Dictionary:
 	Kit.rubble(c, 40.0, gy + 1, [[14.0, 0.0, 3.6, 2.8], [-14.0, 0.0, 2.8, 2.2]], sd + 9, BSTONE)
 	return Kit.fin(c, Vector2i(40, 81), Kit.SWAY, 0, [14.0, 6.0, 2.5, 0.5])
 
-## Tilted slabs of pale bedrock thrown up by an impact, with ore in the broken edge.
+## One flat slab stood on end: a lit face split by one plane, a dark side, a sloping top.
+static func _slate(c: Image, x: float, gy: float, hw: float, h: float, lean: float, sd: int, thick: float = 4.0) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var j := Px.rand01(sd, 4, 4) * 0.3
+	for y in range(int(gy - h) - 1, int(gy) + 1):
+		var f := (gy - y) / h
+		var xc := x + lean * f
+		var nick := floorf(Px.noise(2.5, y, sd, 8.0) * 2.6)
+		for px in range(floori(xc - hw - 1.0), ceili(xc + hw + thick)):
+			var d := px + 0.5 - xc
+			var u := d / hw
+			var top := h * (0.9 - 0.1 * u)                              # the top edge falls away to the right
+			if u > 1.0:
+				top -= (d - hw) * 0.9
+			var up := gy - y
+			if up > top or d < -hw + nick * 0.6 or d > hw + thick - nick * 0.5:
+				continue
+			var i := 3 if u * 0.75 - f * 0.95 < -0.42 + j else 2
+			if u > 1.0:
+				i = 0 if f < 0.3 else 1
+			elif up > top - 1.6 or (d < -hw + nick * 0.6 + 1.2 and f > 0.12):
+				i = 4
+			if up < 2.5:
+				i -= 1
+			L.set_pixel(px, y, Kit.tone(BSTONE, i))
+	var kx := x + lean * 0.62 + hw * 0.35                            # one crack from the edge inward
+	for i in int(h * 0.22):
+		Px.tint(L, int(kx), int(gy - h * 0.62) + i, BSTONE[1])
+		kx -= Px.rand01(sd, i, 12) * 1.1
+	Kit.on(c, L, BSTONE[0])
+
+## Tilted slabs, the split bed of an old sea: broad flat faces, one with a small show of ore.
 static func _ba_slab(v: int, sd: int) -> Dictionary:
 	var c := Px.img(88, 84)
 	var gy := 72.0
-	var s := 1.0 if v == 0 else -1.0
-	Kit.crag(c, 44.0 + 8 * s, gy - 2, 9.0, 36.0 if v == 0 else 41.0, sd + 1, BSTONE, 0.7, 11.0 * s, 6.0)
-	Kit.crag(c, 44.0 - 4 * s, gy, 11.0, 49.0 if v == 0 else 45.0, sd, BSTONE, 0.72, 8.0 * s, 6.0)
-	Kit.crag(c, 44.0 - 13 * s, gy + 1, 6.5, 19.0, sd + 2, BSTONE, 0.6, 3.0 * s, 5.0)
-	for i in 7:
-		var x := int(44 - 7 * s) + Px.hash3(i, 1, sd) % 9
-		var y := int(gy) - 10 - Px.hash3(i, 2, sd) % 26
-		if c.get_pixel(x, y).a > 0.5 and c.get_pixel(x + 1, y + 1).a > 0.5:
-			Px.tint(c, x, y, BORE[3]); Px.tint(c, x + 1, y, BORE[2]); Px.tint(c, x, y + 1, BORE[2]); Px.tint(c, x + 1, y + 1, BORE[0])
+	var a: Array = [[50.0, -3, 8.0, 40.0, 13.0], [37.0, 0, 11.0, 52.0, 9.0], [57.0, 1, 6.0, 17.0, 6.0]] if v == 0 else \
+		[[34.0, -3, 8.0, 43.0, -11.0], [47.0, 0, 11.5, 47.0, -7.0], [30.0, 1, 6.5, 16.0, -5.0]]
+	for i in a.size():
+		_slate(c, a[i][0], gy + a[i][1], a[i][2], a[i][3], a[i][4], sd + i * 3)
+	for i in 3:
+		var x := int(a[1][0]) - 3 + Px.hash3(i, 1, sd) % 6
+		var y := int(gy) - 11 - i * 5
+		Px.tint(c, x, y, BORE[3]); Px.tint(c, x + 1, y, BORE[2]); Px.tint(c, x, y + 1, BORE[1]); Px.tint(c, x + 1, y + 1, BORE[0])
 	return Kit.fin(c, Vector2i(44, 73), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
 
 static func _ba_boulder(v: int, sd: int) -> Dictionary:
@@ -804,7 +842,7 @@ static func _ba_crater(v: int) -> Dictionary:
 	var pits: Array = [[[14, 11, 7.6]], [[11, 10, 5.0], [20, 13, 2.8]], [[10, 8, 2.6], [16, 12, 3.8], [22, 8, 2.0]]][v]
 	for p in pits:
 		_ba_pit(c, p[0], p[1], p[2], BDUST)
-	return {"img": c, "pivot": Vector2i(14, 13)}
+	return {"img": c, "origin": Vector2i(14, 13)}
 
 ## Forage: a ring of dark stones around a pocket of red ice beads.
 static func _ba_nest(sd: int, ripe: bool) -> Dictionary:
