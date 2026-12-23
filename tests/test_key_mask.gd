@@ -76,7 +76,7 @@ func test_key_mask_shader_lights_nothing_outside_it(t) -> void:
 	var src := FileAccess.get_file_as_string("res://game/art/grade.gdshader")
 	var body := src.substr(src.find("void fragment()"))
 	t.check(body.count("keyed(") == 2, "grade.gdshader calls keyed() %d times, 2 are behind the mask" % body.count("keyed("))
-	t.check(body.contains("kem = kz > 0.75 ? keyed(c, kc) : 0.0;"), "the pixel's own key match is not behind the mask")
+	t.check(body.contains("kem = kz > 0.75 ? keyed(c, l, kc) : 0.0;"), "the pixel's own key match is not behind the mask")
 	t.check(body.contains("key_inv, 0.0).r < 0.75) {\n					continue;"), "a halo tap is not behind the mask")
 	for k: Color in P.KEYED:
 		t.check(keyed_far(k) > 0.99, "key colour %s no longer matches zoomed out" % k.to_html(false))
@@ -205,3 +205,58 @@ func scene_test_key_mask_rebuilds_only_on_change(t) -> void:
 	lvw.feed_mask(mat, FOOT, 1.0, VS)
 	t.check(m.at_px(top_px) == 0.0, "a removed tower still lights the ground")
 	view.queue_free()
+
+## The shader picks the one key colour a pixel could match by a few splits, then measures the distance to that one. That
+## is right only while every split stays further from each key colour than the match reaches: a pixel within reach of a
+## key must be sent to that key. Read from the shader's own text, so a new split or a new key colour is checked too.
+func test_key_mask_splits_clear_every_key(t) -> void:
+	var src := FileAccess.get_file_as_string("res://game/art/grade.gdshader")
+	t.check(src.contains("return distance(c, kc) < 0.025"), "the exact match no longer reaches 0.025: change it here too")
+	t.check(src.contains("smoothstep(0.05, 0.09, distance(cc, key_ch[i]))"), "the zoomed-out match no longer reaches 0.09: change it here too")
+	_splits_clear(t, src, "rgb_key", 0.025, false)
+	_splits_clear(t, src, "chroma_key", 0.09, true)
+
+func _splits_clear(t, src: String, fn: String, reach: float, chroma: bool) -> void:
+	var a := src.find("int %s(vec3 c) {" % fn)
+	t.check(a >= 0, "grade.gdshader has no %s()" % fn)
+	if a < 0:
+		return
+	a = src.find("return", a) + 6
+	var re := RegEx.create_from_string("c\\.[rgb]|[0-9.]+|[()?:<]")
+	var tok: Array[String] = []
+	for m in re.search_all(src.substr(a, src.find(";", a) - a)):
+		tok.append(m.get_string())
+	var tree = _tern(tok)
+	t.check(tok.is_empty(), "%s: could not read the splits, left over: %s" % [fn, tok])
+	for i in P.KEYED.size():
+		var k: Color = P.KEYED[i]
+		var v := Vector3(k.r, k.g, k.b)
+		if chroma:
+			v /= 0.299 * k.r + 0.587 * k.g + 0.114 * k.b
+		var n = tree
+		var room := INF
+		while n is Dictionary:
+			var x: float = v["rgb".find(n.ch)]
+			room = minf(room, absf(x - n.at))
+			n = n.yes if x < n.at else n.no
+		t.check(int(n) == i, "%s sends key %d (%s) to key %s" % [fn, i, k.to_html(false), n])
+		t.check(room > reach, "%s: key %d (%s) is %.3f from a split, its match reaches %.3f" % [fn, i, k.to_html(false), room, reach])
+
+## "c.g < 0.68 ? A : B", brackets allowed, a number = a key. {ch, at, yes, no} or the key as an int; eats the tokens.
+func _tern(tok: Array[String]):
+	if tok.is_empty():
+		return -1
+	var x: String = tok.pop_front()
+	if x == "(":
+		var inner = _tern(tok)
+		tok.pop_front()                  # )
+		return inner
+	if not x.begins_with("c."):
+		return x.to_int()
+	tok.pop_front()                      # <
+	var at := String(tok.pop_front()).to_float()
+	tok.pop_front()                      # ?
+	var yes = _tern(tok)
+	tok.pop_front()                      # :
+	var no = _tern(tok)
+	return {"ch": x[2], "at": at, "yes": yes, "no": no}
