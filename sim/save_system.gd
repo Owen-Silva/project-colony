@@ -42,7 +42,7 @@ static func to_json(sim, settings_version: int) -> String:
 		"format": SAVE_FORMAT, "version": save_version_for(sim), "settings_version": settings_version,
 		"saved_at": int(Time.get_unix_time_from_system()), "sim": sim.to_dict(),
 		"info": {"day": sim.day, "day_time": sim.day_time, "difficulty": sim.difficulty, "seed": str(sim.seed),
-			"colonists": sim.colony.population()},   # for the Load list only; never read back into the sim
+			"colonists": sim.colony.population() if sim.colony != null else 0},   # for the Load list only; never read back into the sim
 	}
 	return JSON.stringify(d)   # compact (lane perf-late: half the bytes of the tab-indented form; keys still sorted)
 

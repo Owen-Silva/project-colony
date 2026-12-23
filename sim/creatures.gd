@@ -72,8 +72,8 @@ var shield_skipped := 0
 
 func step(sim) -> void:
 	var ps: Array = sim.players
-	if ps.size() != 1 or not ps[0].present:
-		_step_mp(sim)           # two or more players, or one offline (an MP world opened alone)
+	if ps.size() != 1 or not ps[0].present or ps[0].colony == null:
+		_step_mp(sim)           # two or more players, or one offline (an MP world opened alone) or with no colony
 		return
 	# One player online (N=1): e987d01b's single-hero step, inline so single-player pays one check and no extra call
 	# (see "One player" below). Two changes, same results: refresh(sim) is inlined (one player: sim.colony is his),
@@ -147,7 +147,7 @@ func _step_mp(sim) -> void:
 ## and after loading a save.
 func refresh(sim) -> void:
 	var ps: Array = sim.players
-	if ps.size() == 1:
+	if ps.size() == 1 and sim.colony != null:
 		_fires = sim.colony.campfire_tiles()      # one player: always acting (sim.colony is his)
 		return
 	_fires = []
@@ -717,7 +717,7 @@ func hit(sim, c: Dictionary, dmg: int) -> void:
 		if c.hp <= 0:
 			# Stage 2: the kill goes into the hero's pack as meat (DESIGN "Hero carrying").
 			var got: int = sim.pack_add(Defs.Res.MEAT, Defs.GRAZER_MEAT)
-			sim.colony.produced[Defs.Res.MEAT] += Defs.GRAZER_MEAT
+			if sim.colony != null: sim.colony.produced[Defs.Res.MEAT] += Defs.GRAZER_MEAT
 			sim.event("Hunted a grazer: +%d meat in your pack%s" % [got, "" if got == Defs.GRAZER_MEAT else " (pack full)"],
 				sim.acting)    # the hunter (hit() runs in his hero phase)
 			return
