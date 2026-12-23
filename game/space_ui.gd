@@ -88,6 +88,7 @@ func _ready() -> void:
 	away.show_pressed.connect(func(id: int): view.visit(id))
 	main.map_view.space_btn.pressed.connect(open_map)
 	main.map_view.show_space = has_space
+	banner(main.hud.army_banner)       # main._add_screens() made it before this object
 
 # ---------------------------------------------------------------- open and closed
 

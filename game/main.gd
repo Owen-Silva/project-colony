@@ -547,7 +547,6 @@ func _add_screens() -> void:
 		var r: Control = scr.root
 		r.visibility_changed.connect(func(): hud.status_off("screen%d" % r.get_instance_id(), r.visible))
 	_army_ui_init()   # army-ui
-	space_ui.banner(hud.army_banner)
 
 ## Minimap hook: the map lane's game/minimap.gd joins the HUD when it exists (N toggles it).
 func _add_minimap() -> void:
