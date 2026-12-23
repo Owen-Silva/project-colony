@@ -20,6 +20,7 @@ const WHOLE := [[R.STEEL, 48, 0], [R.ALLOY, 40, 0], [R.ENGINE, 8, 0], [R.ELECTRO
 static func _sim(seed := SEED):
 	var s = Sim.new()
 	s.new_game(seed)
+	s.difficulty = Defs.Difficulty.PEACEFUL          # the world's own: a save restores the colony's from it
 	s.colony.difficulty = Defs.Difficulty.PEACEFUL
 	var tc = s.colony.tech
 	tc.levels_switch_on()

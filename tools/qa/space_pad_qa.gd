@@ -105,6 +105,7 @@ func _run() -> void:
 	await qa.wait(2.0)
 	var s = main.sim
 	s.paused = true
+	s.difficulty = Defs.Difficulty.PEACEFUL          # the world's own: a save restores the colony's from it
 	s.colony.difficulty = Defs.Difficulty.PEACEFUL
 	s.colony.tech.levels_switch_on()
 	s.colony.tech.unlock_all(true)
