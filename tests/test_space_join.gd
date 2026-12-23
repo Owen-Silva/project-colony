@@ -15,6 +15,8 @@ const Rest = preload("res://sim/space/rest.gd")
 const Universe = preload("res://sim/space/universe.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Lockstep = preload("res://net/lockstep.gd")
+const W = preload("res://tests/test_space_wire.gd")
+const FT = preload("res://tests/test_first_turn.gd")
 
 ## Player 0 on planet `to`, at war with a civ there, 24 soldiers of his `off` tiles outside its first town.
 ## -> [universe, planet, civ, settlement, squads]
@@ -181,3 +183,60 @@ func _host_in_parts(t, u, to: int, what: String) -> void:
 	for sg in host.get_signal_list():
 		for c in host.get_signal_connection_list(sg.name):
 			host.disconnect(sg.name, c.callable)
+
+## Lane first-turn, on another planet. Colony.tick is not saved, so a load sets it, for every town of every planet: an order
+## on the very first turn reads it. Player 0 is on the planet's list with no town there, Sam (after him) has one.
+func test_join_first_turn_on_another_planet(t) -> void:
+	var g := W._game()
+	var u = g[0]
+	var to: int = g[1]
+	Z._steps(u, 30)
+	W._settle(u, to)
+	Z._steps(u, 20)
+	var s = u.bodies[to]
+	t.check(s.players[0].colony == null and s.players[1].colony != null, "setup: only Sam has a town there")
+	if s.players[1].colony == null:
+		return
+	s.players[1].colony.tech.unlock_all(true)
+	t.check(s.players[1].colony.tick == s.tick - 1 and s.tick >= 20, "setup: its clock is one behind the planet's (%d, %d)" % [s.players[1].colony.tick, s.tick])
+	_first_turn(t, u, to, 1, "awake")
+	# he flies home, the planet sleeps, his order wakes it: made again from its save on every machine
+	u.set_where(1, 0)
+	s.set_present(1, false)
+	u.home.set_present(1, true)
+	u._sync_afar()
+	u.fleet.next_id = maxi(u.fleet.next_id, 2)   # (a ship has flown: only then do planets sleep)
+	Rest.put_to_sleep(u, to)
+	Z._steps(u, 5)
+	t.check(u.asleep(to), "setup: it sleeps")
+	F._do(u, Z._order(to, true, 1), 1, to)
+	Z._steps(u, Rest.CALL + 2)
+	t.check(u.bodies.has(to), "setup: it woke")
+	if u.bodies.has(to):
+		_first_turn(t, u, to, 2, "woken")
+
+## Save, load, and Sam asks for arms on the first turn: both machines write down the same day and hour of the asking.
+func _first_turn(t, u, to: int, n: int, what: String) -> void:
+	var two := Z._reload(u)
+	var v = two[1]
+	t.check(two[0] == "" and v.bodies.has(to), "%s: loads (%s)" % [what, two[0]])
+	if not v.bodies.has(to):
+		return
+	for id in u.ids:
+		for p in u.bodies[id].players:
+			var q = v.bodies[id].players[p.pid]
+			t.check((p.colony == null) == (q.colony == null), "%s: planet %d, player %d: a town on one machine only" % [what, id, p.pid])
+			if p.colony != null and q.colony != null:
+				t.check(p.colony.tick == q.colony.tick, "%s: planet %d, player %d: the town's clock is %d, loaded %d" % [what, id, p.pid, p.colony.tick, q.colony.tick])
+	t.check(F._hash(v) == F._hash(u), "%s: equal before the order" % what)
+	for x in [u, v]:
+		var had: int = x.bodies[to].players[1].colony.arms_market.requests_n() if x.bodies[to].players[1].colony.arms_market != null else 0
+		F._do(x, FT._ask(1, n), 1, to)
+		var am = x.bodies[to].players[1].colony.arms_market
+		t.check(am != null and am.requests_n() == had + 1, "%s: the order ran (%s)" % [what, "played on" if x == u else "loaded"])
+	for i in 41:
+		if i in [0, 1, 40]:
+			var d: String = FT._apart(u.bodies[to], v.bodies[to])
+			t.check(d == "" and F._hash(v) == F._hash(u), "%s: FIRST TURN, %d steps later: %s" % [what, i, d])
+		Z._steps(u, 1)
+		Z._steps(v, 1)

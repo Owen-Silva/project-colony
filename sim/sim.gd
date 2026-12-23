@@ -512,6 +512,7 @@ func _found_colony(p, spot: Vector2i) -> void:
 	elif c0 == null and bool(land_rules.get("sandbox", false)):
 		Sandbox.enable(self, true)
 		colony.instant_build = bool(land_rules.get("instant", false))
+	colony.tick = maxi(0, tick - 1)   # lane first-turn: a step's clock between two steps (founded while paused: orders come first). After the landing: its people keep their "born"
 	_enter_player(players[was])
 	_wire_others()
 
@@ -3677,6 +3678,8 @@ func _load_end(d: Dictionary) -> void:
 	_wx_load(d.get("wx"), d.get("colony_weather"))   # after every colony
 	for p in players:
 		OldFirms.seat(p.colony)   # lane old-lvl: a save from before building levels, once (needs every lot and wall)
+		if p.colony != null:   # (SPACE: a player without a town here)
+			p.colony.tick = maxi(0, tick - 1)   # lane first-turn: not saved; what a playing machine holds between two steps (orders of the first turn read it)
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 
