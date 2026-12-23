@@ -2011,7 +2011,8 @@ static func _coming_read(box: Dictionary) -> void:
 	var text: String = (box.z as PackedByteArray).decompress(int(box.raw), FileAccess.COMPRESSION_ZSTD).get_string_from_utf8()
 	box.erase("z")
 	box["kb"] = text.length() / 1024
-	box["parsed"] = JSON.parse_string(text)
+	var j := JSON.new()                          # an instance: a broken world is told to the player (_coming_run), not an engine error
+	box["parsed"] = j.data if j.parse(text) == OK else null
 
 ## One frame of it: at least one part. now: all that is left of it.
 func _coming_run(now := false) -> void:
