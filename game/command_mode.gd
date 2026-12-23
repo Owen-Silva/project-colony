@@ -62,7 +62,7 @@ const DISTRICT_KEY_NAME := "J"
 const DISTRICT_CHECK_S := 0.5       # how often the research / charter is looked at while the mode is on
 const HINT_DISTRICT := "Drag: paint the tower district (outside it only homes grow to level 7)  C: erase parts of it  J again, right-click or Esc: put the tool away  V: leave"
 const CUT := "cut"                  # buttons key of the cut-away toggle (not an area tool)
-const HINT_IDLE := "Z X F K: area tools  C: erase areas  U: cut-away view  Drag: pan  Shift+drag: select  Right-click area: menu (Del removes it)  V/Esc: leave"
+const HINT_IDLE := "Z X F K: area tools  C: erase areas  U: cut-away view  Drag: pan  Click a building: open it  Shift+drag: select  Right-click area: menu (Del removes it)  V/Esc: leave"
 const HINT_TOOL := "Drag: mark a %s area  %s again, right-click or Esc: put the tool away  V: leave"
 const CREW_TIP := "Citizens run themselves: only the works crew can be selected and ordered.\nClick anyone else to see their family and why they do what they do."
 const HINT_ERASE := "Drag: erase every area the box touches  Click: erase the area under the cursor  C again, right-click or Esc: put the tool away  V: leave"
@@ -338,6 +338,7 @@ func handle_input(e: InputEvent) -> bool:
 				preview.queue_redraw()
 			elif sel == null or not sel.handle_input(e):
 				_start_pan(MOUSE_BUTTON_LEFT, e.position)
+				_press_building(e.position)       # v030-clicks 9: as in Build mode: a click opens it, a hold takes it down
 		MOUSE_BUTTON_RIGHT:
 			if tool != "":
 				_arm("")                      # right-click puts the tool away (and drops its drag)
