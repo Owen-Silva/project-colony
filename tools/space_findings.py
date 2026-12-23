@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the tests for the seven findings of the space review fail on the pieces as they were? (lane space-wire)
+"""Do the tests for the findings of the space reviews fail on the pieces as they were? (lane space-wire)
 Puts one old behaviour back at a time, runs the finding's test file and expects a FAIL of that test, then takes the change
 back. The old files themselves can't run these tests: they lack the calls. Run after an import, in a throwaway checkout:
   python3 tools/space_findings.py <godot binary>
@@ -14,11 +14,12 @@ OLD = [
     ("3", "a new planet lists nobody but player 0", U, "if id == HOME or s.players.size() >= home.players.size():", "if true:", W, "test_spacewire_one_player_list"),
     ("4", "a new planet keeps its hero 0", S, "\t_leave_map(players[0])\n", "", W, "test_spacewire_a_new_planet_is_empty_and_the_same_everywhere"),
     ("5 save", "ships are not saved", U, 'sp["fleet"] = f', "pass", W, "test_spacewire_saved_and_hashed"),
-    ("5 hash", "ships and heroes are not in the hash", U, "return [_away_rows(), fleet.canonical(), _orders.size(), Rest.canonical(self)]", "return []", W, "test_spacewire_saved_and_hashed"),
+    ("5 hash", "ships and heroes are not in the hash", U, "return [_away_rows(), fleet.canonical(), Rest.texts(_orders), Rest.canonical(self)]", "return []", W, "test_spacewire_saved_and_hashed"),
     ("6 owner", "nobody asks whose ship it is", M, "if pid >= 0 and int(r.pid) != pid:", "if false:", F, "test_flights_only_the_owner"),
     ("6 sleep", "only the books say who may sleep", R, "static func why_awake(u, id: int) -> String:\n", "static func why_awake(u, id: int) -> String:\n\tif u.bodies.has(id):\n\t\treturn Books.refusal(u.bodies[id])\n", Z, "test_rest_who_keeps_it_awake"),
     ("7 lost", "a hero with no town can't come back from a lost ship", "sim/space/flights.gd", "\tif to < 0:\n\t\tto = u.HOME\n", "\tif to < 0:\n\t\treturn Manifest.E_PLAYER\n", F, "test_flights_lost_ship"),
     ("7 waking", "newcomers without free ground are dropped", B, "while c.agents.size() - came < more:", "while false:", Z, "test_rest_nobody_is_dropped_on_waking"),
+    ("8", "a ship order a waking planet hands over is not saved", U, 'sp["orders"] = _orders.duplicate(true)', "pass", Z, "test_rest_an_order_is_kept_on_the_turn_it_wakes"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
