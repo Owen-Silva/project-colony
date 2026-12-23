@@ -8,6 +8,7 @@ const CW = preload("res://tests/test_crew_wage.gd")
 const EL = preload("res://tests/test_econ_levels.gd")
 const Sim = preload("res://sim/sim.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const H := DE.HOURS_PER_DAY
 
 ## Every company building of the town whose company works: [[building, fid], ...].
 static func _works(c) -> Array:
@@ -98,14 +99,14 @@ func test_firm_grow_nothing_before_the_charter(t) -> void:
 func test_firm_grow_save_and_copies(t) -> void:
 	var a: Array = EL.new()._expanding(12)
 	var b: Array = EL.new()._expanding(12)
-	for i in 3 * DE.HOURS_PER_DAY + 5:
+	for i in 3 * H + 5:
 		a[0].hour(a[1])
 		b[0].hour(b[1])
 	t.check(a[0].firms.proj[int(a[2])] >= 0, "in the middle of an upgrade")
 	t.check(a[0].state_hash() == b[0].state_hash(), "two copies, one hash")
 	b[0] = EL.new()._reload(b[0])
 	t.check(a[0].state_hash() == b[0].state_hash(), "a save in the middle: the same hash")
-	for i in 4 * DE.HOURS_PER_DAY:
+	for i in 4 * H:
 		a[0].hour(a[1])
 		b[0].hour(b[1])
 	t.check(a[0].state_hash() == b[0].state_hash(), "and 4 days on (%d / %d)" % [a[0].state_hash(), b[0].state_hash()])
