@@ -6,6 +6,8 @@ extends RefCounted
 ## alloc/free here only manage rows. Field meanings: ARMY_CONTRACT.md "Unit fields".
 
 const AD = preload("res://sim/army/army_defs.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")
+const NO_FEET := AD.F_FIXED | AD.F_VEHICLE | AD.F_WHEELS | AD.F_NAVAL | AD.F_AIRBORNE   # not walkers: gravity leaves them alone
 
 ## Saved and hashed fields, in save order. Every one is a PackedInt32Array member below.
 const FIELDS := ["kind", "faction", "squad", "cls", "flags", "dom", "x", "y", "gx", "gy", "face",
@@ -152,6 +154,9 @@ func alloc(k: int, fac: int, px: int, py: int) -> int:
 	lod[u] = AD.Lod.HOT; stand[u] = 0; closing[u] = 0; wait_t[u] = 0; elev[u] = 0; conc[u] = 0; tk[u] = -1; brk[u] = -1
 	fuelmax[u] = int(row.fuelmax) if (int(row.flags) & AD.F_VEHICLE) != 0 else 0
 	fuel[u] = fuelmax[u]; mover[u] = int(row.mover); crew[u] = int(row.crew); qual[u] = 0; vwp[u] = 0; base[u] = 0
+	if walk_pct != 100 and mover[u] == AD.Mover.FOOT and (flags[u] & NO_FEET) == 0:
+		spd[u] = PlanetRules.part(spd[u], walk_pct)   # lane planet-rules: gravity
+		spe[u] = spd[u]
 	swm[u] = 1 if AD.can_swim(cls[u], fac, flags[u]) else 0; wet[u] = 0; air[u] = 0
 	live += 1
 	return u

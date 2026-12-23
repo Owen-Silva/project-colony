@@ -2678,6 +2678,8 @@ func _move_hero() -> void:
 		return
 	var v := Defs.HERO_SPEED if (move_dx == 0 or move_dy == 0) else Defs.HERO_SPEED_DIAG
 	v = v * int(Defs.HERO_GAIT_PCT[gait]) / 100      # sprint 150 %, sneak 40 % (integer math)
+	if pl_walk != 100:
+		v = PlanetRules.part(v, pl_walk)             # lane planet-rules: gravity (game/hero_predict.gd does the same)
 	if colony != null and not colony.roads.is_empty() and colony.roads.has(Defs.tkey(hero_x / Defs.SUB, hero_y / Defs.SUB)):
 		v = v * Defs.ROAD_SPEED_PCT / 100            # stage 3: roads
 	if weather_on:

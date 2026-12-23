@@ -2130,7 +2130,7 @@ func _move(a: Dictionary) -> void:
 	var ty := n.y * Defs.SUB + Defs.SUB / 2
 	var dx := Defs.wrap_delta_sub(tx, ax)
 	var dy: int = ty - ay
-	var sp := Defs.COLONIST_SPEED if (dx == 0 or dy == 0) else Defs.COLONIST_SPEED_DIAG
+	var sp: int = pl_diag if (dx != 0 and dy != 0) else (pl_even if ((n.x + n.y) & 1) == 0 else pl_odd)   # (gravity: lane planet-rules)
 	var on_road := false
 	if not roads.is_empty() or not _dk.is_empty():
 		var here := Defs.tkey(ax / Defs.SUB, ay / Defs.SUB)
