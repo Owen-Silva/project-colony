@@ -727,9 +727,12 @@ func test_house_falls(t) -> void:
 		var B = o.army
 		var q: int = B.squads.create(AD.Faction.CIV_FIRST + cid)
 		var by := Vector2i(-1, -1)
-		for d in [[-1, 0], [-1, 1], [3, 0], [3, 1], [0, 3], [1, 3], [0, -1], [1, -1], [-2, 0], [4, 0]]:
-			if by.x < 0 and o.world.passable(posmod(h[1] + d[0], Defs.WORLD_W), h[2] + d[1]):
-				by = Vector2i(posmod(h[1] + d[0], Defs.WORLD_W), h[2] + d[1])
+		for dy in range(-2, 6):   # (on their side of it: he keeps them off who has them near him)
+			for dx in range(-2, 6):
+				var x := posmod(h[1] + dx, Defs.WORLD_W)
+				if TownFight._house_dist(h, x, h[2] + dy) == 1 and o.world.passable(x, h[2] + dy) \
+						and (by.x < 0 or TownFight._dist(x, h[2] + dy, w[3], w[4]) < TownFight._dist(by.x, by.y, w[3], w[4])):
+					by = Vector2i(x, h[2] + dy)
 		var e: int = B.spawn("guard", AD.Faction.CIV_FIRST + cid, by.x * AD.SUB, by.y * AD.SUB, q)
 		B.squads.stance[q] = AD.Stance.HOLD_FIRE
 		B.set_order(q, AD.Op.HOLD, by.x, by.y)
@@ -738,10 +741,13 @@ func test_house_falls(t) -> void:
 		while k < 2400 and not o.town_fight.solid.dmg.get(sid, {}).has(top):
 			B.morale[e] = nerve
 			B.hp[e] = 1000000
+			B.x[e] = by.x * AD.SUB   # (his squad has the number of one of the dead garrison's: the town sends it about)
+			B.y[e] = by.y * AD.SUB
 			o.step()
 			k += 1
 		t.check(by.x >= 0 and B.is_live(e) and o.town_fight.solid.dmg.get(sid, {}).has(top) == (nerve < AD.WAVER),
-			"a defender with nerve %d by the house: hurt %s after %d ticks" % [nerve, o.town_fight.solid.dmg.get(sid, {}).has(top), k])
+			"a defender with nerve %d at %s by the house %s: hurt %s after %d ticks, he is at %d,%d, they %s" % [nerve, by, h, o.town_fight.solid.dmg.get(sid, {}).has(top), k,
+				B.x[e] / AD.SUB, B.y[e] / AD.SUB, mine.map(func(m): return [B.squads.ox[m] / AD.SUB, B.squads.oy[m] / AD.SUB, w[3], w[4]])])
 	s.enqueue(Commands.army_order(s.tick, mine, "engage", h[1], h[2]))   # (as a player does it: two squads, one order)
 	chill.enqueue(Commands.army_order(s.tick, mine, "engage", h[1], h[2]))
 	walk.enqueue(Commands.army_order(s.tick, mine, "move", h[1], h[2]))
@@ -1107,6 +1113,10 @@ func scene_test_fight_seen(t) -> void:
 	t.check(_wall_drawn(v, layer, tw, walls[1], "wall/%d/%sr" % [lay.wall_kind, walls[1][2]]), "the half broken one looks broken")
 	var bars: Array = layer._bars.items
 	t.check(bars.size() == 2 and is_equal_approx(minf(bars[0][3], bars[1][3]), 0.4) and is_equal_approx(maxf(bars[0][3], bars[1][3]), 0.5), "health bars over what still stands: %s" % [bars])
+	var hb: Array = bars.filter(func(b): return b[2] > 8.0)
+	var art: Dictionary = tw.art.sprites["%s/%d" % [houses[1][0], int(lay.tech)]]
+	var foot_y: int = (layer._local(tw, houses[1][1], houses[1][2]).y + (CivLayer.CD.ROLE_SIZE[houses[1][0]] as Vector2i).y) * Defs.TILE_PX
+	t.check(hb.size() == 1 and is_equal_approx(hb[0][1], foot_y - float(art.origin.y) - 6.0), "the house's bar is just over its roof: %s, foot %d, art %s" % [hb, foot_y, art])
 	# the line, with the plaza in the middle of the screen
 	m[2].position = (view * 0.5 - (layer._anchor(tw) + layer._fight_px)).round()
 	v._go(layer, mid[0], mid[1], 2, CivLayer.REFRESH_S)
