@@ -1,11 +1,13 @@
 extends "res://tools/qa/mp_real.gd"
 ## SPACE screens with two players (tools/qa/cloud_mp_space.sh), reusing mp_real.gd's real-UI helpers. The host gets a town
-## with a ready rocket (written into his world; the friend's machine then takes his world over, the game's own repair).
+## with a ready rocket before his friend joins, so she gets it with his world; everything after that goes through commands.
+## Both machines must stay in step the whole way: one reload ("Your world fell out of step") and the check fails.
 ##   host : loads, picks a place, flies there and back with real presses.
 ##   late : stands beside the pad: sees the launch and the landing in the world, and in the player list where he is.
 ## Same MPQA CHECK / NOTE / SHOT lines as mp_real.gd.
 
 const Rig = preload("res://tools/qa/space_rig.gd")
+const Commands = preload("res://sim/commands.gd")
 
 func _run() -> void:
 	note("start space role=%s version=%s display=%s" % [role, Session.game_version(), DisplayServer.get_name()])
@@ -58,13 +60,19 @@ func texts_in(n: Node) -> Array:
 
 func _steady(who: String) -> void:
 	var ls = net().ls
-	check("%s: both machines still in step" % who, "one repair, no more, not stopped", "repairs %d, '%s', stopped '%s'" % [int(ls.resyncs), ls.out_of_step, ls.stopped],
-		int(ls.resyncs) <= 1 and ls.out_of_step == "" and ls.stopped == "")
+	check("%s: both machines in step the whole way" % who, "no reload, not stopped", "reloads %d, '%s', stopped '%s'" % [int(ls.resyncs), ls.out_of_step, ls.stopped],
+		int(ls.resyncs) == 0 and ls.out_of_step == "" and ls.stopped == "")
 
 func _sp_host() -> void:
 	var code := await _host_start()
 	if code == "":
 		return
+	var s = main.sim
+	var t: Dictionary = Rig.town(s)          # before anybody can join: his friend gets it with his world
+	if not check("room for a town", "a spot", str(t.keys()), not t.is_empty()):
+		return
+	Rig.light(s, false)
+	main.set_hand("")
 	flag("code", code)
 	flag("late_go")
 	var lp := await wait_flag("late_in", 600.0)
@@ -72,16 +80,14 @@ func _sp_host() -> void:
 		return
 	await qa.wait(3.0)
 	await clear_ui()
-	var s = main.sim
-	var t: Dictionary = Rig.town(s)
-	if not check("room for a town", "a spot", str(t.keys()), not t.is_empty()):
-		return
-	Rig.stand(s, int(lp), t.spot + Vector2i(9, 10))
-	Rig.light(s, false)
-	main.set_hand("")
 	var pad: Dictionary = t.pad
+	var beside: Vector2i = t.spot + Vector2i(9, 5)
+	main._enq(Commands.cheat(main.sim.tick, "tp", [beside.x, beside.y], int(lp)))
+	main._enq(Commands.cheat(main.sim.tick, "time", ["noon"]))
+	var h = s.players[int(lp)].hero
+	var there := await until(func(): return absi(DefsQ.wrap_dx(int(h.x) / DefsQ.SUB, beside.x)) <= 4 and absi(int(h.y) / DefsQ.SUB - beside.y) <= 4, 20.0)
+	check("my friend stands beside the pad", str(beside), str(Vector2i(int(h.x) / DefsQ.SUB, int(h.y) / DefsQ.SUB)), there)
 	flag("town", "%d" % int(pad.id))
-	check("the friend's machine took the world over", "one repair", str(net().ls.resyncs), await until(func(): return int(net().ls.resyncs) >= 1, 90.0))
 	await wait_flag("late_ready", 120.0)
 	var said := await _place_of(int(lp))
 	check("the list says my friend is Online", "Online", said, said.contains("Online"))
@@ -170,11 +176,12 @@ func _sp_late() -> void:
 	await qa.wait(3.0)
 	flag("late_in", str(my_pid()))
 	var id := (await wait_flag("town", 200.0)).to_int()
-	check("I got the host's world", "a pad with a rocket", "repairs %d" % int(net().ls.resyncs), await until(func():
+	check("his town came with his world", "a pad with a rocket", "reloads %d" % int(net().ls.resyncs), await until(func():
 		var b: Dictionary = main.sim.players[0].colony.building(id)
-		return not b.is_empty() and b.has("rk"), 120.0))
+		return not b.is_empty() and b.has("rk"), 20.0))
 	await qa.wait(3.0)
 	await clear_ui()
+	_steady("friend, beside the pad")
 	check("no planet button for me", "hidden", str(main.space_ui.view.button.is_visible_in_tree()), not main.space_ui.view.button.is_visible_in_tree())
 	await shot("sp_pad")
 	flag("late_ready")

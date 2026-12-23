@@ -40,5 +40,7 @@ P=$(printf '%s\n' "$CHK" | awk '$4=="PASS"' | grep -c .)
 F=$(printf '%s\n' "$CHK" | awk '$4=="FAIL"' | grep -c .)
 F=$(( F + $(grep -h "MPQA FAIL" "$OUT"/*.log | grep -c .) ))
 D=$(cat "$OUT"/*.log | grep -c "MPQA DONE")
+R=$(grep -h "fell out of step\|MPQA NOTE .*reloaded" "$OUT"/*.log | grep -c .)      # one reload of a player's world = bad
+echo "reloads told to a player: $R"
 echo "MPQA SUMMARY mode space pass $P fail $F done-roles $D"
-[ "$F" = 0 ] && [ "$D" = 2 ] && ! grep -q "SCRIPT ERROR" "$OUT"/*.log && echo "MPSPACE GATE OK" || echo "MPSPACE GATE BAD"
+[ "$F" = 0 ] && [ "$D" = 2 ] && [ "$R" = 0 ] && ! grep -q "SCRIPT ERROR" "$OUT"/*.log && echo "MPSPACE GATE OK" || echo "MPSPACE GATE BAD"

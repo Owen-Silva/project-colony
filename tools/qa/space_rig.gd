@@ -13,7 +13,8 @@ static func town(s) -> Dictionary:
 	s.colony.difficulty = Defs.Difficulty.PEACEFUL
 	s.colony.tech.levels_switch_on()
 	s.colony.tech.unlock_all(true)
-	s.colony.tech.done["space_alloys"] = true
+	for id in ["space_alloys", "rocketry", "space_flight"]:      # a rocket stands on the pad: this town knows how to build one
+		s.colony.tech.done[id] = true
 	var spot: Vector2i = Rig._spot(s, 14, 12)
 	if spot.x < 0:
 		return {}
