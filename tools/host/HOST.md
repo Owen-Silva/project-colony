@@ -68,6 +68,7 @@ The server makes a backup every 30 minutes while people play. It keeps the newes
 3. **Start Server.cmd**
 
 A friend who first joined after that backup was made is new to it: they type the invite code again and land a new colony.
+A restore keeps the invite code you use now. Everyone banned now stays banned, and nobody else is.
 The world as it was before the restore is kept as a backup too, so you can undo it.
 Backups are on the same PC. Once in a while copy the world's folder to a USB stick: press Win+R, paste
 `%APPDATA%\Godot\app_userdata\Project Colony\worlds`, press Enter.

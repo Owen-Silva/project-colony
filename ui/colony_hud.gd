@@ -46,6 +46,7 @@ const Bridges = preload("res://sim/bridges.gd")               # v0.2.2: a bridge
 const Commands = preload("res://sim/commands.gd")
 const CrewSail = preload("res://sim/crew_sail.gd")           # v0.2.3 crew boats: how crews reach an island claim
 const DTr = preload("res://sim/transport/defs_transport.gd")
+const ColonySim = preload("res://sim/colony.gd")             # lane fix-1222: company_keeps
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 ## Lane fs-rc (3b): plus a firm building's state in a chartered town (fs-fix-econ #4, HostColony.FIRM_WHY + "firm
 ## resting"; tests/test_fs_rc.gd keeps the two lists in step).
@@ -1485,13 +1486,15 @@ func show_building(sim, id: int) -> void:
 	_workers_row.visible = b.done and cap > 0 and not cit_on and not arms_shop
 	_workers_label.text = " %d / %d " % [b.workers, cap]
 	_show_crew(sim, b, b.done and cap > 0 and cit_on and not arms_shop)
-	var kept := family_keeps(sim, b)      # lane v021-uipolish: a family's own building can't be removed (jobs on)
+	var kept := keeps_toast(sim, b) != ""   # lane v021-uipolish: a family's own building can't be removed (jobs on), nor a company's
 	_cancel.visible = not b.done and not kept
 	_hint.visible = (bool(d.get("buildable", true)) or Defs.is_bridge(String(b.kind))) and not kept \
 		and not charter.busy() and _hand == ""   # lane ui-words: not under "Sign it"; with a building in hand a click places
 	_upgrade_sim = sim
 	_show_upgrade(c, b)
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
+	if b.done and int(b.get("eo", 0)) > 0:
+		_hint.text = "Hold left click to remove (no refund: a company built it)"   # lane fix-1222: a closed company's
 	if b.done and Charter.locked_in(c, b):
 		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
@@ -1559,6 +1562,14 @@ static func family_keeps(sim, b) -> bool:
 	return preload("res://game/ownership_view.gd").code(sim, b) > 0
 
 const FAMILY_KEEPS_TOAST := "A family owns that: the government can't remove it"
+const COMPANY_KEEPS_TOAST := "A company owns that: the government can't remove it"
+
+## Lane fix-1222: why the player can't remove or cancel b: a living family's, or a working company's (the sim's own rule,
+## Colony.company_keeps). "" = they can.
+static func keeps_toast(sim, b) -> String:
+	if family_keeps(sim, b):
+		return FAMILY_KEEPS_TOAST
+	return COMPANY_KEEPS_TOAST if ColonySim.company_keeps(b) else ""
 
 ## The badge's words for ownership code k (OwnershipView.code: -1 public, 0 a gone family, else the family's number).
 static func badge_text(k: int, kind: String) -> String:

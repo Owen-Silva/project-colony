@@ -119,6 +119,40 @@ func test_server_backup_repair(t) -> void:
 	t.check(FileAccess.get_file_as_string(dir + "mp.json").contains("OLD"), "no good copy of the last save: the newest backup's")
 	WorldStore._remove_tree(dir.trim_suffix("/"))
 
+## Lane fix-1222: a restore turns back the world, not who may come in: today's invite code and ban list stay exactly as they
+## are. A current mp.json that can't be read does not stop it: the backup's goes back as it was.
+func test_server_backup_restore_keeps_bans_and_code(t) -> void:
+	var dir: String = App._tmp(t) + "server_backup_bans/"
+	var store = WorldStore.new(dir + "worlds/")
+	var id := String(store.create_world("Bans", 2468, Defs.Difficulty.CHILL, "").get("id", ""))
+	var wd: String = store.world_dir(id)
+	var sim = Sim.new()
+	sim.new_game(2468)
+	store.save_sim(id, sim, 1)
+	var old := "{\"code\":\"OLDCODE\",\"banned\":[\"b1\",\"b2\"],\"players\":{\"k\":{\"name\":\"Ann\"}}}"
+	_put(wd + "mp.json", old)
+	var now := _at("2026-12-27T18:00:00")
+	var made := Backup.make(wd, now)
+	t.check(made.error == "" and made.name != "", "a backup ('%s')" % made.error)
+	for c in [["[\"b2\",7,\"b3\"]", ["b2", "b3"]], ["[]", []], ["\"x\"", ["b1", "b2"]]]:   # b1 was forgiven after the backup; no list: the backup's
+		var cur: String = "{\"code\":\"NEWCODE\",\"banned\":%s,\"players\":{}}" % c[0]
+		_put(wd + "mp.json", cur)
+		now += 60
+		var r := Backup.restore(wd, String(made.name), now)
+		var d = JSON.parse_string(FileAccess.get_file_as_string(wd + "mp.json"))
+		t.check(r.error == "" and d is Dictionary and d.get("code") == "NEWCODE" and d.get("banned") == c[1],
+			"today's code and today's ban list %s (%s)" % [c[0], d])
+		t.check(d is Dictionary and d.get("players") == {"k": {"name": "Ann"}}, "the backup's players")
+	for cur in ["", "not json", "{\"code\":", "[1]", "{\"code\": nonsense}"]:
+		_put(wd + "mp.json", cur)
+		now += 60
+		var r := Backup.restore(wd, String(made.name), now)
+		t.check(r.error == "" and FileAccess.get_file_as_string(wd + "mp.json") == old, "unreadable ('%s'): restored as the backup has it ('%s')" % [cur, r.error])
+	DirAccess.remove_absolute(wd + "mp.json")
+	var r2 := Backup.restore(wd, String(made.name), now + 60)
+	t.check(r2.error == "" and FileAccess.get_file_as_string(wd + "mp.json") == old, "none there: the backup's ('%s')" % r2.error)
+	WorldStore._remove_tree(dir.trim_suffix("/"))
+
 ## A real server: its stop makes a backup; --restore puts it back, keeps what it replaced, and refuses a held world.
 func scene_test_server_backup_restore(t) -> void:
 	var dir: String = App._tmp(t) + "server_backup_restore/"
@@ -152,7 +186,7 @@ func scene_test_server_backup_restore(t) -> void:
 	sim.tick = tick0 + 5000
 	store.save_sim(id, sim, 1)
 	var code := FileAccess.get_file_as_string(wd + "mp.json")
-	_put(wd + "mp.json", "{\"code\":\"OTHER\"}")
+	_put(wd + "mp.json", "{\"code\":\"OTHER\",\"banned\":[\"b1\"]}")
 	# Held by a running server: refused, nothing changed.
 	var l := FileAccess.open(WorldLock.path(wd), FileAccess.WRITE)
 	l.store_string(JSON.stringify({"pid": OS.get_process_id(), "port": 0, "kind": "game", "started": int(Time.get_unix_time_from_system()), "exe": ""}))
@@ -173,7 +207,15 @@ func scene_test_server_backup_restore(t) -> void:
 	App._drop_server(t, m)
 	var back = Sim.new()
 	t.check(store.load_sim(id, back) == "" and int(back.tick) == tick0, "the world is the backup's (tick %d, want %d)" % [back.tick, tick0])
-	t.check(FileAccess.get_file_as_string(wd + "mp.json") == code, "and so are its players and invite code")
+	var was_mp: Dictionary = JSON.parse_string(code)
+	var now_mp: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(wd + "mp.json"))
+	t.check(now_mp.get("code", "") == "OTHER" and now_mp.get("banned", []) == ["b1"],
+		"the invite code and the bans stay today's (lane fix-1222: %s, %s)" % [now_mp.get("code", ""), now_mp.get("banned", [])])
+	was_mp.erase("code")
+	was_mp.erase("banned")
+	now_mp.erase("code")
+	now_mp.erase("banned")
+	t.check(now_mp == was_mp and not was_mp.is_empty(), "all the rest, its players too, is the backup's")
 	var kept := Backup.names(wd)
 	var was = Sim.new()
 	t.check(kept.size() == 2 and WorldStore._load_checked(Backup.root(wd) + String(kept[0]) + "/world.json", was) == "" and int(was.tick) == tick0 + 5000,

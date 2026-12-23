@@ -134,11 +134,36 @@ static func restore(world_dir: String, name: String, now: int) -> Dictionary:
 		if k.error != "":
 			return {"name": name, "kept": "", "error": "could not keep a copy of the world as it is now: %s" % k.error}
 		kept = k.name
+	var now_mp := _read(world_dir + MP_FILE)   # {} = none, or unreadable: the backup's goes back as it is
 	for f in [MP_FILE, WorldStore.META_FILE, WorldStore.SAVE_FILE]:   # (the world itself last)
 		if FileAccess.file_exists(from + f) and not _put(from + f, world_dir + f):
 			return {"name": name, "kept": kept, "error": "could not write %s" % f}
+		if f == MP_FILE and not _keep_door(world_dir + MP_FILE, now_mp):
+			return {"name": name, "kept": kept, "error": "could not write %s" % f}
 	prune(world_dir)
 	return {"name": name, "kept": kept, "error": ""}
+
+## Lane fix-1222: a restore turns back the world, not who may come in. The mp.json just put back gets the invite code of the
+## one it replaced (`was`), and its ban list exactly: everyone banned now stays banned, and nobody else is (a friend forgiven
+## since the backup stays forgiven). With no ban list there, the backup's stays. False = it could not be written.
+static func _keep_door(path: String, was: Dictionary) -> bool:
+	if was.is_empty():
+		return true
+	var d := _read(path)
+	if was.get("code") is String and was.code != "":
+		d["code"] = was.code
+	var banned: Array = d.banned if d.get("banned") is Array else []
+	if was.get("banned") is Array:
+		banned = was.banned.filter(func(k): return k is String)
+	d["banned"] = banned
+	var tmp := path + ".new"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(d, "\t"))
+	var wrote := f.get_error() == OK
+	f.close()
+	return wrote and DirAccess.rename_absolute(tmp, path) == OK
 
 ## Before a server loads a world: meta.json and mp.json that a crash or a power cut left missing or cut short come back
 ## from their newest good copy (without meta.json there is no world; without mp.json every friend is a stranger who
@@ -171,6 +196,13 @@ static func good(path: String) -> bool:
 		return false
 	var j := JSON.new()
 	return j.parse(FileAccess.get_file_as_string(path)) == OK and j.data is Dictionary
+
+## The JSON object in a file; {} when there is none or it can't be read.
+static func _read(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var j := JSON.new()
+	return j.data if j.parse(FileAccess.get_file_as_string(path)) == OK and j.data is Dictionary else {}
 
 ## Starts with { and ends with }: not empty, not cut short, not the zeros a power cut leaves. make's check, because
 ## friends are playing while it runs and good() on a big city's save takes too long (tools/qa/backup_bench.gd). The
