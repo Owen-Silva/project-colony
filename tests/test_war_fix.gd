@@ -11,6 +11,8 @@ const Commands = preload("res://sim/commands.gd")
 const TW = preload("res://tests/test_civ_war.gd")
 const TSea = preload("res://tests/test_civ_landing.gd")
 const Landing = preload("res://sim/civs/civ_landing.gd")
+const TD = preload("res://tests/test_deals.gd")
+const TDip = preload("res://tests/test_civ_diplo.gd")
 const DAY := Defs.DAY_TICKS
 
 ## The first tile of a house of the town where one can stand while there is no fight.
@@ -287,3 +289,46 @@ func test_a_guard_with_an_old_number_stays(t) -> void:
 	s.civ_war._orders(s, {"cid": cid, "squads": [g, h]}, AD.Op.RETREAT, posmod(w[3] + 90, Defs.WORLD_W), w[4])
 	t.check([S.op[g], S.ox[g], S.oy[g]] == was, "the guards keep their own orders (%s, was %s)" % [[S.op[g], S.ox[g], S.oy[g]], was])
 	t.check(S.op[h] == AD.Op.RETREAT, "the host goes home")
+
+# --- 7. An offer that ends in this tick can not be answered in it ---------------------------------------
+
+func test_a_deal_in_its_last_tick(t) -> void:
+	for late in [false, true]:
+		var s = TD._stocked(t, 707)
+		if s == null:
+			return
+		var id := TD._offer(s)
+		TD._walk_all(s)
+		TD._home_all(s)
+		TD._adv(s, int(s.deals.deal(id).until) - (0 if late else 1))
+		t.check(TD._st(s, id) == "waiting", "the offer is there")
+		if not late:
+			TD._accept(s, 1, id, 0)
+			t.check(TD._st(s, id) == "agreed", "a tick before the end it counts (%s)" % TD._st(s, id))
+			continue
+		TD._refused(t, s, 1, Commands.deal_accept(s.tick, id, TD.TL._route_for(s, 1, 0)), "That offer has run out.", "accept")
+		TD._refused(t, s, 1, Commands.deal_decline(s.tick, id), "That offer has run out.", "decline")
+		TD._refused(t, s, 0, Commands.deal_withdraw(s.tick, id), "That offer has run out.", "withdraw")
+		TD._adv(s, s.tick + 1)
+		t.check(TD._st(s, id) == "lapsed", "and it ends (%s)" % TD._st(s, id))
+
+func test_a_civs_offer_in_its_last_tick(t) -> void:
+	for what in ["before", "accept", "decline", "counter"]:
+		var s = TDip._world()
+		var cid: int = s.civs.civ_ids()[0]
+		TDip._at(s, cid, 40)
+		var d: Dictionary = s.diplo._write(cid, 0, 1, "offered", s.tick, s.tick + 3 * DAY, [TDip.Diplo._read_term({"k": "peace"})], 20, 0, "", {})
+		s.tick = int(d.at) - (1 if what == "before" else 0)
+		var c := Commands.diplo_accept(s.tick, int(d.id))
+		if what == "decline":
+			c = Commands.diplo_decline(s.tick, int(d.id))
+		elif what == "counter":
+			c = Commands.diplo_counter(s.tick, int(d.id), [{"k": "peace"}], 10, 0)
+		var why: String = s.diplo.offer_refusal(s, 0, c) if what == "counter" else s.diplo.answer_refusal(s, 0, c)
+		TDip._do(s, 0, c)
+		if what == "before":
+			t.check(why == "" and String(d.state) == "signed", "a tick before the end it counts (%s, %s)" % [why, d.state])
+			continue
+		t.check(why == "That offer is no longer open." and String(d.state) == "offered", "%s: too late (%s, %s)" % [what, why, d.state])
+		s.diplo.step(s)
+		t.check(String(d.state) == "lapsed", "%s: it ends in that tick (%s)" % [what, d.state])

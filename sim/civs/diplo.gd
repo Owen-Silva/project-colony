@@ -346,7 +346,7 @@ static func offer_refusal(sim, pid: int, cmd: Dictionary) -> String:
 	var cid := int(c.get("civ", -1))
 	if c.op == "counter":
 		old = dip.paper(int(c.id)) if dip != null else {}
-		if old.is_empty() or int(old.pid) != pid or String(old.state) != "offered":
+		if old.is_empty() or int(old.pid) != pid or String(old.state) != "offered" or _over(sim, old):
 			return "That offer is no longer open."
 		cid = int(old.civ)
 	var p = sim.player(pid)
@@ -374,11 +374,15 @@ static func offer_refusal(sim, pid: int, cmd: Dictionary) -> String:
 		return "An alliance already includes peace."
 	return ""
 
+## A civ's offer in its last tick: step() ends it later in this one.
+static func _over(sim, d: Dictionary) -> bool:
+	return String(d.state) == "offered" and int(sim.tick) >= int(d.at)
+
 ## The same for accept / decline / break.
 static func answer_refusal(sim, pid: int, cmd: Dictionary) -> String:
 	var c := read(cmd)
 	var d: Dictionary = sim.diplo.paper(int(c.get("id", 0))) if sim.diplo != null and not c.is_empty() else {}
-	if d.is_empty() or int(d.pid) != pid:
+	if d.is_empty() or int(d.pid) != pid or _over(sim, d):
 		return "That offer is no longer open."
 	match String(c.op):
 		"accept":
