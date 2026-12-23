@@ -109,7 +109,7 @@ func _street() -> Array:
 		else:
 			print("SITESHOT home %d: %s" % [i, e])
 	print("SITESHOT road under the row: %s" % str(c.is_road(posmod(at.x, Defs.WORLD_W), at.y + 3)))
-	return [at + Vector2i(9, 4), at + Vector2i(9, 2)]
+	return [at + Vector2i(11, 1), at + Vector2i(11, 0), at + Vector2i(7, 1)]   # the hero stands in a gap between two homes
 
 func _city() -> Array:
 	var meta: Dictionary = main.world_store.create_world("Developed city", 4242, Defs.Difficulty.CHILL, "")
