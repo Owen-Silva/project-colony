@@ -5,6 +5,7 @@ extends "res://tools/look_shots.gd"
 
 const Lv = preload("res://sim/levels.gd")
 const Cmd = preload("res://sim/commands.gd")
+const DevBuild = preload("res://game/dev_build.gd")
 const TOP := 5                   # the highest level a normal world has
 var mode := "street"
 
@@ -86,7 +87,7 @@ func _street() -> Array:
 		for i in 21:
 			if not good:
 				break
-			good = c.placement_error("campfire", posmod(p.x - 1 + i, Defs.WORLD_W), p.y + 3) == ""
+			good = Defs.is_passable(c.world.tile(p.x - 1 + i, p.y + 3)) and not c.world.blocked.has(Defs.tkey(p.x - 1 + i, p.y + 3))
 		if good:
 			at = p
 			break
