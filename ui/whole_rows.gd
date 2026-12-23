@@ -3,6 +3,7 @@ extends RefCounted
 ## no line of text is ever sliced in half. Works for rows of any height; a row taller than half the list is left alone.
 ## Runs when the list is laid out, scrolled or resized, never per frame: those only note the list down, and each noted
 ## list is measured once, just before the frame is drawn (one layout sorts a dozen boxes; the picture is never late).
+## A framed row is as tall as what stands in its frame: with only the empty edge of the frame cut, the row stays (lane nits-2).
 ## A row that waits takes no mouse either, so it cannot be clicked and shows no tooltip.
 
 const META := &"whole_row_a"      # the row's own alpha while it is hidden
@@ -54,7 +55,7 @@ static func fit(list: Container) -> void:
 		var row := ch as Control
 		if row == null or not row.visible:
 			continue
-		_show(row, not _cut(_top(list) + row.position.y, row.size.y, float(sc.scroll_vertical), sc.size.y))
+		_show(row, not _row_cut(row, _top(list) + row.position.y, sc))
 
 ## The same for a list whose rows sit inside boxes (cards, columns, grids): every box in `list` as it is now is walked
 ## down to its rows. Call it once the boxes are built; rows that come later into those boxes are fine.
@@ -74,13 +75,13 @@ static func fit_deep(list: Container) -> void:
 	if sc == null or sc.size.y <= 0.0:
 		return
 	for r in rows_deep(list):
-		_show(r[0], not _cut(float(r[1]), (r[0] as Control).size.y, float(sc.scroll_vertical), sc.size.y))
+		_show(r[0], not _row_cut(r[0], float(r[1]), sc))
 
 static func ok_deep(list: Container) -> bool:
 	var sc := list.get_parent() as ScrollContainer
 	for r in rows_deep(list):
 		var row: Control = r[0]
-		if row.modulate.a > 0.0 and _cut(float(r[1]), row.size.y, float(sc.scroll_vertical), sc.size.y):
+		if row.modulate.a > 0.0 and _row_cut(row, float(r[1]), sc):
 			return false
 	return true
 
@@ -113,6 +114,16 @@ static func _is_box(c: Control) -> bool:
 		return c.get_children().any(func(x): return x is VBoxContainer)
 	return false
 
+## True when an edge of `sc` cuts `row`, which stands `y` down in the list. A frame may be cut while all it holds shows.
+static func _row_cut(row: Control, y: float, sc: ScrollContainer) -> bool:
+	var top := float(sc.scroll_vertical)
+	if not _cut(y, row.size.y, top, sc.size.y):
+		return false
+	if row is PanelContainer:
+		var sb := row.get_theme_stylebox(&"panel")
+		return y + sb.get_margin(SIDE_TOP) < top - 0.5 or y + row.size.y - sb.get_margin(SIDE_BOTTOM) > top + sc.size.y + 0.5
+	return true
+
 static func _cut(y0: float, h: float, top: float, shown: float) -> bool:
 	var y1 := y0 + h
 	var end := top + shown
@@ -134,6 +145,6 @@ static func ok(list: Container) -> bool:
 	for ch in list.get_children():
 		var row := ch as Control
 		if row != null and row.visible and row.modulate.a > 0.0 \
-				and _cut(_top(list) + row.position.y, row.size.y, float(sc.scroll_vertical), sc.size.y):
+				and _row_cut(row, _top(list) + row.position.y, sc):
 			return false
 	return true

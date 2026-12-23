@@ -336,6 +336,40 @@ func scene_test_g5_no_half_rows(t) -> void:
 	one.free()
 	GameTheme.ui_scale = keep
 
+## Lane nits-2: a framed row whose words are all inside the list stays when only its frame's empty edge is cut ("Run by" on
+## the levers page left a gap); once the words are cut it waits.
+func scene_test_g5_a_framed_row_stays_while_its_words_fit(t) -> void:
+	const WR = preload("res://ui/whole_rows.gd")
+	for deep in [false, true]:
+		var sc := ScrollContainer.new()
+		sc.size = Vector2(100, 200)
+		t.root.add_child(sc)
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override(&"separation", 0)
+		sc.add_child(v)
+		for i in 10:
+			var row := PanelContainer.new()
+			var sb := StyleBoxFlat.new()
+			sb.set_content_margin_all(8)
+			row.add_theme_stylebox_override(&"panel", sb)
+			var words := Control.new()
+			words.custom_minimum_size = Vector2(50, 24)
+			row.add_child(words)
+			v.add_child(row)                      # 40 px a row, the words from 8 to 32
+		if deep:
+			WR.watch_deep(v)
+		else:
+			WR.watch(v)
+		_layout(sc, WR)
+		for c: Array in [[0, true, true], [6, true, false], [9, false, false], [34, false, true]]:   # scrolled, first row shown, sixth shown
+			sc.scroll_vertical = c[0]
+			_drawn(WR)
+			t.check(_shown(v.get_child(0)) == c[1], "deep %s, scrolled %d: the first row shows: %s" % [deep, c[0], _shown(v.get_child(0))])
+			t.check(_shown(v.get_child(5)) == c[2], "deep %s, scrolled %d: the sixth row shows: %s" % [deep, c[0], _shown(v.get_child(5))])
+			t.check(WR.ok_deep(v) if deep else WR.ok(v), "deep %s, scrolled %d: no words cut" % [deep, c[0]])
+		t.root.remove_child(sc)
+		sc.free()
+
 func wr_waiting(wr) -> int:
 	return wr.get("_todo").size() if wr.get("_todo") != null else -1
 
