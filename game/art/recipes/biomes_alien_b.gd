@@ -664,15 +664,15 @@ static func _salt_ramps() -> Dictionary:
 # BARREN: grey dust, craters and standing stones. Nothing on it is alive, so nothing on it is green.
 # ==================================================================================================
 
-const BDUST := [Color("#4c484b"), Color("#6c6769"), Color("#7b7675"), Color("#8a8582"), Color("#aea79f")]
-const BRUBBLE := [Color("#38353a"), Color("#545053"), Color("#625e60"), Color("#716c6c"), Color("#928c88")]
-const BROCK := [Color("#302d36"), Color("#4d4952"), Color("#69656b"), Color("#878285"), Color("#b2aca9")]
-const BSILT := [Color("#6a6360"), Color("#8d8680"), Color("#9c958d"), Color("#aca59b"), Color("#cbc4b8")]
-const BHIGH := [Color("#48454d"), Color("#6e6a71"), Color("#827e84"), Color("#959197"), Color("#bdb9bb")]
+const BDUST := [Color("#54504d"), Color("#756f69"), Color("#857d74"), Color("#968e84"), Color("#bbb3a7")]
+const BRUBBLE := [Color("#343036"), Color("#4d484d"), Color("#5a5558"), Color("#696466"), Color("#8a8481")]
+const BROCK := [Color("#2c2b36"), Color("#484753"), Color("#62606c"), Color("#807e88"), Color("#adaab0")]
+const BSILT := [Color("#716a62"), Color("#978e82"), Color("#a89f92"), Color("#b8b0a2"), Color("#d6cfc0")]
+const BHIGH := [Color("#4c4b57"), Color("#737280"), Color("#8a8996"), Color("#9f9eaa"), Color("#c8c7cf")]
 const BASH := [Color("#28262b"), Color("#3c393e"), Color("#48454a"), Color("#565357"), Color("#767276")]
 const BPOOL := [Color("#1d2430"), Color("#2a3442"), Color("#384554"), Color("#50606e"), Color("#7a8a94"), Color("#b4c0c4")]
-const BSTONE := [Color("#3a3437"), Color("#5f5757"), Color("#877e7a"), Color("#aea49b"), Color("#d8cfc2")]
-const BBASALT := [Color("#23212a"), Color("#3a3842"), Color("#53515d"), Color("#706f7c"), Color("#a09fab")]
+const BSTONE := [Color("#34313a"), Color("#575159"), Color("#7b757a"), Color("#a29c9b"), Color("#d0cbc5")]
+const BBASALT := [Color("#1f1e28"), Color("#33323e"), Color("#4a4957"), Color("#676676"), Color("#9998a8")]
 const BORE := [Color("#553a30"), Color("#8a6044"), Color("#c0905e"), Color("#ecc88e")]
 
 static func _barren_grounds() -> Dictionary:
@@ -784,48 +784,17 @@ static func _ba_stack(v: int, sd: int) -> Dictionary:
 	Kit.rubble(c, 40.0, gy + 1, [[14.0, 0.0, 3.6, 2.8], [-14.0, 0.0, 2.8, 2.2]], sd + 9, BSTONE)
 	return Kit.fin(c, Vector2i(40, 81), Kit.SWAY, 0, [14.0, 6.0, 2.5, 0.5])
 
-## One flat slab stood on end: a lit face split by one plane, a dark side, a sloping top.
-static func _slate(c: Image, x: float, gy: float, hw: float, h: float, lean: float, sd: int, thick: float = 4.0) -> void:
-	var L := Px.img(c.get_width(), c.get_height())
-	var j := Px.rand01(sd, 4, 4) * 0.3
-	for y in range(int(gy - h) - 1, int(gy) + 1):
-		var f := (gy - y) / h
-		var xc := x + lean * f
-		var nick := floorf(Px.noise(2.5, y, sd, 8.0) * 2.6)
-		for px in range(floori(xc - hw - 1.0), ceili(xc + hw + thick)):
-			var d := px + 0.5 - xc
-			var u := d / hw
-			var top := h * (0.9 - 0.1 * u)                              # the top edge falls away to the right
-			if u > 1.0:
-				top -= (d - hw) * 0.9
-			var up := gy - y
-			if up > top or d < -hw + nick * 0.6 or d > hw + thick - nick * 0.5:
-				continue
-			var i := 3 if u * 0.75 - f * 0.95 < -0.42 + j else 2
-			if u > 1.0:
-				i = 0 if f < 0.3 else 1
-			elif up > top - 1.6 or (d < -hw + nick * 0.6 + 1.2 and f > 0.12):
-				i = 4
-			if up < 2.5:
-				i -= 1
-			L.set_pixel(px, y, Kit.tone(BSTONE, i))
-	var kx := x + lean * 0.62 + hw * 0.35                            # one crack from the edge inward
-	for i in int(h * 0.22):
-		Px.tint(L, int(kx), int(gy - h * 0.62) + i, BSTONE[1])
-		kx -= Px.rand01(sd, i, 12) * 1.1
-	Kit.on(c, L, BSTONE[0])
-
-## Tilted slabs, the split bed of an old sea: broad flat faces, one with a small show of ore.
+## A split outcrop: broad layered blocks leaning on each other, a small show of ore low on the front one.
 static func _ba_slab(v: int, sd: int) -> Dictionary:
 	var c := Px.img(88, 84)
 	var gy := 72.0
-	var a: Array = [[50.0, -3, 8.0, 40.0, 13.0], [37.0, 0, 11.0, 52.0, 9.0], [57.0, 1, 6.0, 17.0, 6.0]] if v == 0 else \
-		[[34.0, -3, 8.0, 43.0, -11.0], [47.0, 0, 11.5, 47.0, -7.0], [30.0, 1, 6.5, 16.0, -5.0]]
+	var a: Array = [[52.0, -3, 9.0, 32.0, 4.0], [38.0, 0, 13.0, 45.0, 3.0], [57.0, 1, 6.5, 14.0, 2.0]] if v == 0 else \
+		[[33.0, -3, 9.5, 37.0, -4.0], [48.0, 0, 13.5, 39.0, -2.0], [31.0, 1, 7.0, 13.0, -2.0]]
 	for i in a.size():
-		_slate(c, a[i][0], gy + a[i][1], a[i][2], a[i][3], a[i][4], sd + i * 3)
+		Kit.crag(c, a[i][0], gy + a[i][1], a[i][2], a[i][3], sd + i * 3, BSTONE, 0.72, a[i][4], 6.5)
 	for i in 3:
-		var x := int(a[1][0]) - 3 + Px.hash3(i, 1, sd) % 6
-		var y := int(gy) - 11 - i * 5
+		var x := int(a[1][0]) - 4 + i * 3
+		var y := int(gy) - 13 - Px.hash3(i, 1, sd) % 3 - i * 2
 		Px.tint(c, x, y, BORE[3]); Px.tint(c, x + 1, y, BORE[2]); Px.tint(c, x, y + 1, BORE[1]); Px.tint(c, x + 1, y + 1, BORE[0])
 	return Kit.fin(c, Vector2i(44, 73), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
 
