@@ -49,7 +49,7 @@ func setup(hud) -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.visible = false
 	add_child(root)
-	GT.apply(root).rescaled.connect(_fit)
+	GT.apply(root).rescaled.connect(func(_s: int) -> void: _fit())
 	scene = Control.new()
 	scene.name = "FlightScene"
 	scene.set_anchors_preset(Control.PRESET_FULL_RECT)
