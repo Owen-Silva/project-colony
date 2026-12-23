@@ -123,14 +123,14 @@ func raise(sim, r: Dictionary, lay: Dictionary, quiet: bool) -> void:
 		var sz: Vector2i = CD.ROLE_SIZE[h[0]]
 		for dy in sz.y:
 			for dx in sz.x:
-				if _stand(sid, b, int(h[1]) + dx, int(h[2]) + dy):
+				if _stand(r, b, int(h[1]) + dx, int(h[2]) + dy, quiet):
 					b.house[Defs.tkey(int(h[1]) + dx, int(h[2]) + dy)] = i
 	var kind: String = WALL_KINDS[clampi(int(lay.wall_kind), 0, 4)]
 	if kind != "":
 		var fac := AD.Faction.CIV_FIRST + int(r.civ)
 		for p in lay.walls:
 			var k := Defs.tkey(p[0], p[1])
-			if _down(hurt_here, k) or not _stand(sid, b, p[0], p[1]):
+			if _down(hurt_here, k) or not _stand(r, b, p[0], p[1], quiet):
 				continue
 			walls.place(p[0], p[1], kind, fac)
 			var most: int = walls.hpmax_at(p[0], p[1])
@@ -147,12 +147,23 @@ func raise(sim, r: Dictionary, lay: Dictionary, quiet: bool) -> void:
 static func _down(hurt_here: Dictionary, k: int) -> bool:
 	return hurt_here.has(k) and int(hurt_here[k][0]) >= int(hurt_here[k][1])
 
-func _stand(sid: int, b: Dictionary, x: int, y: int) -> bool:
-	if y < 0 or y >= Defs.WORLD_H or not _world.passable(x, y):
+## Nothing of the town comes up where a building, somebody's wall or water is. Which tiles those were stays in the row:
+## they may be gone (or others there) by the time a loaded game (`quiet`) puts the town up again.
+func _stand(r: Dictionary, b: Dictionary, x: int, y: int, quiet: bool) -> bool:
+	if y < 0 or y >= Defs.WORLD_H:
 		return false
 	var k := Defs.tkey(x, y)
-	_world.blocked[k] = TOWN_BLOCK
-	tiles[k] = sid
+	if int(tiles.get(k, -1)) == int(r.sid):
+		return false
+	if quiet:
+		if k in r.skip:
+			return false
+	elif not _world.passable(x, y):
+		r.skip.append(k)
+		return false
+	if not _world.blocked.has(k):
+		_world.blocked[k] = TOWN_BLOCK
+	tiles[k] = int(r.sid)
 	b.keys.append(k)
 	return true
 

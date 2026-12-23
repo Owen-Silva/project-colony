@@ -51,7 +51,8 @@ const FALLEN_TICKS := 2 * DAY   # so long nobody defends a town that fell
 const K_INT := ["sid", "civ", "pid", "since", "near", "n", "nf", "tech", "size", "men", "out", "rally",
 	"chg", "gap",                      # tick the walls last changed; heard of: 1 a gap in the wall, 2 homes are safe, 4 the plaza
 	"hold", "won"]                     # how long soldiers have held the plaza; 1 = the town fell (now or a day ago)
-const K_ARR := ["squads", "posts", "goals"]   # posts: x, y of every squad of `squads`; goals: town_solid.gd plan()
+# posts: x, y of every squad of `squads`; goals: town_solid.gd plan(); skip: tiles of the plan where something else stood
+const K_ARR := ["squads", "posts", "goals", "skip"]
 
 var rows := {}              # settlement id -> row (Dictionary of K_INT and K_ARR)
 var bags: Array = []        # loot on its way: {pid, civ, sid, us (who carries), loot, got ([resource, n, ...]), told}
@@ -199,7 +200,7 @@ func _open(sim, sid: int, foe: Array, t: int) -> void:
 	var lay: Dictionary = civs.layout(sid, t)
 	var r := {"sid": sid, "civ": cid, "pid": int(foe[0]), "since": t, "near": t, "n": int(lay.n), "nf": int(lay.nf),
 		"tech": int(lay.tech), "size": int(lay.size), "men": 0, "out": 0, "rally": 0,
-		"chg": t, "gap": 0, "hold": 0, "won": 0, "squads": [], "posts": [], "goals": []}
+		"chg": t, "gap": 0, "hold": 0, "won": 0, "squads": [], "posts": [], "goals": [], "skip": []}
 	_changed(r, t)
 	rows[sid] = r
 	_freeze(r)

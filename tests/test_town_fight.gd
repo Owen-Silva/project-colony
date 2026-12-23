@@ -297,6 +297,58 @@ func test_solid_town(t) -> void:
 	t.check(s.town_fight.rows.is_empty() and s.army.los.walls == null and s.army.steer == null, "over")
 	t.check(_box(s, lay) == before, "nothing of the town is left in the way (%d, %d tiles)" % [before.size(), _box(s, lay).size()])
 
+## Something else stood on two tiles of the town when the fight began and is gone before it is saved, and two others are
+## no ground to walk on any more: the loaded town has the same pieces as the live one.
+func test_ground_changes(t) -> void:
+	var w := _walled(t)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	var lay: Dictionary = s.civs.layout(sid)
+	var at: Array = []                              # two tiles of houses, two of walls
+	for h in lay.buildings:
+		if at.size() < 2 and h[0] == "house" and s.world.passable(h[1], h[2]):
+			at.append(Vector2i(posmod(h[1], Defs.WORLD_W), h[2]))
+	for p in lay.walls:
+		if at.size() >= 2 and at.size() < 4 and s.world.passable(p[0], p[1]):
+			at.append(Vector2i(posmod(p[0], Defs.WORLD_W), p[1]))
+	t.check(at.size() == 4, "four tiles %s" % [at])
+	if at.size() < 4:
+		return
+	var was: Array = at.map(func(q): return s.world.tile(q.x, q.y))
+	for i in [0, 2]:
+		s.world.set_tile(at[i].x, at[i].y, Defs.Terrain.MOUNTAIN)
+	var mine := _troops(s, 24, w[3], w[4])
+	_steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid):
+		t.check(false, "a fight")
+		return
+	_defenders_gone(s, sid)
+	var solid = s.town_fight.solid
+	var has: Array = at.map(func(q): return solid.tiles.has(Defs.tkey(q.x, q.y)))
+	t.check(has == [false, true, false, true], "nothing of the town where something else is: %s" % [has])
+	t.check(s.town_fight.rows[sid].skip.has(Defs.tkey(at[0].x, at[0].y)) and s.town_fight.rows[sid].skip.has(Defs.tkey(at[2].x, at[2].y)), "the town knows where")
+	for i in [0, 2]:
+		s.world.set_tile(at[i].x, at[i].y, was[i])
+	for i in [1, 3]:
+		s.world.set_tile(at[i].x, at[i].y, Defs.Terrain.MOUNTAIN)
+	var mid := TownFight._plaza_mid(lay)
+	for sq in mine:
+		s.army.set_order(sq, AD.Op.MOVE, mid[0], mid[1])
+	_steps(s, 30)
+	var b = _copy(s)
+	var o = b.town_fight.solid
+	t.check(o.tiles == solid.tiles and _box(b, lay) == _box(s, lay) and o.boxes[sid].house == solid.boxes[sid].house, "the loaded town has the same pieces (%d, %d)" % [o.tiles.size(), solid.tiles.size()])
+	t.check(o._grid(o.boxes[sid]) == solid._grid(solid.boxes[sid]) and o.walls._slot.size() == solid.walls._slot.size(), "and the same ways through it")
+	t.check(b.state_hash() == s.state_hash(), "the same hash%s" % _unlike(s, b))
+	_steps(s, 600)
+	_steps(b, 600)
+	t.check(b.state_hash() == s.state_hash(), "and 20 seconds on%s" % _unlike(s, b))
+	_gone(s, mine)
+	_steps(s, TownFight.LEAVE_TICKS + 60)
+	t.check(s.town_fight.rows.is_empty() and solid.tiles.is_empty(), "over")
+
 func test_breach(t) -> void:
 	var w := _walled(t)
 	var s = w[0]
