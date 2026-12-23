@@ -12,9 +12,9 @@ const Terrain = preload("res://game/art/recipes/terrain.gd")
 const Kit = preload("res://game/art/recipes/strange_kit.gd")
 const ArtSet = preload("res://game/art/art_set.gd")
 
-const BIOMES := ["rust", "salt"]
+const BIOMES := ["rust", "salt", "barren"]
 const CHANNELS := ["foliage", "ground", "water"]
-const IDS := {17: "rust", 18: "salt"}
+const IDS := {17: "rust", 18: "salt", 26: "barren"}
 enum { K_OPEN, K_FOREST, K_ROCK, K_SHORE, K_WATER, K_HIGH, K_ICE, K_SPARE }
 
 static func key(b: int) -> String:
@@ -26,6 +26,8 @@ static func grounds(b: int) -> Dictionary:
 			return _rust_grounds()
 		"salt":
 			return _salt_grounds()
+		"barren":
+			return _barren_grounds()
 	return {}
 
 static func ramps(biome: String) -> Dictionary:
@@ -34,6 +36,8 @@ static func ramps(biome: String) -> Dictionary:
 			return _rust_ramps()
 		"salt":
 			return _salt_ramps()
+		"barren":
+			return _barren_ramps()
 	return {}
 
 static func variant_count(biome: String, channel: String) -> int:
@@ -75,6 +79,8 @@ static func _build_one(s, seed: int, k: String) -> void:
 			_build_rust(s, seed)
 		"salt":
 			_build_salt(s, seed)
+		"barren":
+			_build_barren(s, seed)
 
 ## Biome b's grounds and sprites at palette slot value `pal` (only this biome is drawn, never the whole file).
 static func build_variant(s, seed: int, b: int, pal: int) -> void:
@@ -86,7 +92,7 @@ static func build_variant(s, seed: int, b: int, pal: int) -> void:
 	Kit.pour(s, t, variant_map(k, pal_dict(pal)))
 
 static func panels() -> Array:
-	return [_rust_panel(), _salt_panel()]
+	return [_rust_panel(), _salt_panel(), _barren_panel()]
 
 # ==================================================================================================
 # RUST: red iron flats. Dark ironwood with verdigris crowns, plate trees, ochre organ pipes; banded
@@ -629,5 +635,226 @@ static func _salt_ramps() -> Dictionary:
 			{"name": "rose brine", "SBRINE": SBRINE},
 			{"name": "sky brine", "SBRINE": Kit.hex("38688c 5490b2 6ea6c4 90c0d8 bcdce8 ecf8fa")},
 			{"name": "mint brine", "SBRINE": Kit.hex("2c7468 48988a 62ae9c 88c6b2 b4decc e8f8ec")},
+		],
+	}
+
+# ==================================================================================================
+# BARREN: grey dust, craters and standing stones. Nothing on it is alive, so nothing on it is green.
+# ==================================================================================================
+
+const BDUST := [Color("#4c484b"), Color("#6c6769"), Color("#7b7675"), Color("#8a8582"), Color("#aea79f")]
+const BRUBBLE := [Color("#38353a"), Color("#545053"), Color("#625e60"), Color("#716c6c"), Color("#928c88")]
+const BROCK := [Color("#302d36"), Color("#4d4952"), Color("#69656b"), Color("#878285"), Color("#b2aca9")]
+const BSILT := [Color("#6a6360"), Color("#8d8680"), Color("#9c958d"), Color("#aca59b"), Color("#cbc4b8")]
+const BHIGH := [Color("#48454d"), Color("#6e6a71"), Color("#827e84"), Color("#959197"), Color("#bdb9bb")]
+const BASH := [Color("#28262b"), Color("#3c393e"), Color("#48454a"), Color("#565357"), Color("#767276")]
+const BPOOL := [Color("#1d2430"), Color("#2a3442"), Color("#384554"), Color("#50606e"), Color("#7a8a94"), Color("#b4c0c4")]
+const BSTONE := [Color("#3a3437"), Color("#5f5757"), Color("#877e7a"), Color("#aea49b"), Color("#d8cfc2")]
+const BBASALT := [Color("#23212a"), Color("#3a3842"), Color("#53515d"), Color("#706f7c"), Color("#a09fab")]
+const BORE := [Color("#553a30"), Color("#8a6044"), Color("#c0905e"), Color("#ecc88e")]
+
+static func _barren_grounds() -> Dictionary:
+	return {
+		K_OPEN: ["barren_dust", 6.0, 5.0, 4.0, BDUST[0]],
+		K_FOREST: ["barren_rubble", 7.0, 5.0, 5.0, BRUBBLE[0]],
+		K_ROCK: ["barren_rock", 3.0, 4.0, 3.0, BROCK[0]],
+		K_SHORE: ["barren_silt", 2.0, 3.0, 2.0, BSILT[0]],
+		K_WATER: ["barren_pool", 0.0, 0.0, 0.0, BPOOL[0]],
+		K_HIGH: ["barren_shelf", 9.0, 5.0, 4.0, BHIGH[0]],
+		K_SPARE: ["barren_ash", 4.0, 3.0, 3.0, BASH[0]],
+	}
+
+static func _build_barren(s, seed: int) -> void:
+	s.add_ground("barren_dust", _ba_dust(seed + 26001))
+	s.add_ground("barren_rubble", _ba_rubble(seed + 26002))
+	s.add_ground("barren_rock", Kit.g_rock(seed + 26003, BROCK))
+	s.add_ground("barren_silt", Kit.g_sand(seed + 26004, BSILT, 0.45, 0.5))
+	s.add_ground("barren_pool", Kit.g_water(seed + 26005, BPOOL, 0.2))
+	s.add_ground("barren_shelf", Kit.g_plates(seed + 26006, BHIGH, 19.0, 1.4))
+	s.add_ground("barren_ash", Kit.g_sand(seed + 26007, BASH, 0.3, 0.8))
+	s.add_ground("barren_cliff", Kit.g_cliff(seed + 26008, BROCK, 6, 11))
+	var w := "bio/barren/"
+	for v in 2:
+		Kit.add(s, w + "tree_spire%d" % v, _ba_spire(v, seed + 26100 + v * 7))
+		Kit.add(s, w + "tree_stack%d" % v, _ba_stack(v, seed + 26120 + v * 7))
+		Kit.add(s, w + "tree_slab%d" % v, _ba_slab(v, seed + 26140 + v * 7))
+	for v in 3:
+		Kit.add(s, w + "boulder%d" % v, _ba_boulder(v, seed + 26200 + v * 7))
+		Kit.add(s, w + "tuft%d" % v, _ba_pebbles(v, seed + 26220 + v * 7))
+		Kit.add(s, w + "flower%d" % v, _ba_crater(v))
+	Kit.add(s, w + "bush/berries", _ba_nest(seed + 26300, true))
+	Kit.add(s, w + "bush/picked", _ba_nest(seed + 26300, false))
+
+# --- Barren grounds ---
+
+## A small impact: lit outer rim on the top left, dark inner wall under it, lit far wall. Wraps.
+static func _ba_pit(im: Image, cx: int, cy: int, rad: float, r: Array) -> void:
+	var n := ceili(rad) + 2
+	for y in range(-n, n + 1):
+		for x in range(-n, n + 1):
+			var d := sqrt(x * x + y * y * 1.9) / rad
+			var side := (x + y * 1.3) / (rad * 1.4)               # below 0 = the side the light comes from
+			if d > 1.22:
+				continue
+			var t := -1
+			if d > 0.98:
+				t = 4 if side < -0.25 else (1 if side > 0.35 else 3)
+			elif d > 0.66:
+				t = 0 if side < -0.2 else (3 if side > 0.2 else 1)
+			else:
+				t = 1 if side < 0.1 else 2
+			Kit.wput(im, cx + x, cy + y, r[t])
+
+static func _ba_dust(seed: int) -> Image:
+	var r := BDUST
+	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.82], 15.0, 0.2)
+	for p: Vector2i in Kit.spread(seed + 5, 8.5):
+		var h := Px.hash3(p.x, p.y, seed)
+		if h % 3 == 0:
+			Kit.wput(im, p.x, p.y, r[4]); Kit.wput(im, p.x + 1, p.y, r[3]); Kit.wput(im, p.x + 1, p.y + 1, r[0])
+		elif h % 3 == 1:
+			Kit.wput(im, p.x, p.y, r[1])
+	var i := 0
+	for p: Vector2i in Kit.spread(seed + 9, 27.0):
+		_ba_pit(im, p.x, p.y, [5.2, 2.8, 3.8, 2.4][i % 4], r)
+		i += 1
+	return im
+
+static func _ba_rubble(seed: int) -> Image:
+	var r := BRUBBLE
+	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.22, 0.54, 0.84], 11.0, 0.3)
+	for p: Vector2i in Kit.spread(seed + 7, 6.6):
+		var h := Px.hash3(p.x, p.y, seed)
+		if h % 4 == 0:                                          # a stone
+			var w := 2 + h % 2
+			for i in w:
+				Kit.wput(im, p.x + i, p.y, r[4] if i < w - 1 else r[3]); Kit.wput(im, p.x + i, p.y + 1, r[3] if i == 0 else r[1])
+				Kit.wput(im, p.x + i + 1, p.y + 2, r[0])
+		elif h % 4 < 3:
+			Kit.wput(im, p.x, p.y, r[3]); Kit.wput(im, p.x + 1, p.y + 1, r[0])
+	return im
+
+# --- Barren sprites ---
+
+## A lone fang of basalt with splinters at its foot.
+static func _ba_spire(v: int, sd: int) -> Dictionary:
+	var c := Px.img(80, 92)
+	var gy := 80.0
+	if v == 0:
+		Kit.crag(c, 49.0, gy - 2, 7.5, 34.0, sd + 1, BBASALT, 0.3, 4.0)
+		Kit.crag(c, 38.0, gy, 11.5, 62.0, sd, BBASALT, 0.26, -3.0)
+		Kit.crag(c, 28.0, gy + 1, 5.5, 17.0, sd + 2, BBASALT, 0.35, -2.0)
+	else:
+		Kit.crag(c, 31.0, gy - 2, 8.0, 43.0, sd + 1, BBASALT, 0.3, -4.0)
+		Kit.crag(c, 42.0, gy, 11.0, 55.0, sd, BBASALT, 0.24, 4.0)
+		Kit.crag(c, 52.0, gy + 1, 5.0, 14.0, sd + 2, BBASALT, 0.4, 1.0)
+	Kit.rubble(c, 40.0, gy + 1, [[-15.0, 0.0, 3.0, 2.4], [16.0, 0.0, 3.4, 2.6]], sd + 9, BBASALT)
+	return Kit.fin(c, Vector2i(40, 81), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
+
+## Balanced rocks: a thin waist under a heavy cap.
+static func _ba_stack(v: int, sd: int) -> Dictionary:
+	var c := Px.img(80, 92)
+	var gy := 80.0
+	var a: Array = [[0, 0, 12.0, 8.5], [1, -12, 9.0, 6.5], [-1, -21, 6.5, 5.5], [2, -28, 13.5, 8.0], [0, -40, 8.0, 5.5]] if v == 0 else \
+		[[-1, 0, 13.0, 9.0], [1, -13, 8.0, 7.0], [-1, -23, 14.0, 7.5], [3, -34, 9.0, 6.5], [1, -43, 5.5, 4.5]]
+	for i in a.size():
+		Kit.rock(c, 40.0 + a[i][0], gy + a[i][1], a[i][2], a[i][3], sd + i * 5, BSTONE)
+	Kit.rubble(c, 40.0, gy + 1, [[14.0, 0.0, 3.6, 2.8], [-14.0, 0.0, 2.8, 2.2]], sd + 9, BSTONE)
+	return Kit.fin(c, Vector2i(40, 81), Kit.SWAY, 0, [14.0, 6.0, 2.5, 0.5])
+
+## Tilted slabs of pale bedrock thrown up by an impact, with ore in the broken edge.
+static func _ba_slab(v: int, sd: int) -> Dictionary:
+	var c := Px.img(88, 84)
+	var gy := 72.0
+	var s := 1.0 if v == 0 else -1.0
+	Kit.crag(c, 44.0 + 8 * s, gy - 2, 9.0, 36.0 if v == 0 else 41.0, sd + 1, BSTONE, 0.7, 11.0 * s, 6.0)
+	Kit.crag(c, 44.0 - 4 * s, gy, 11.0, 49.0 if v == 0 else 45.0, sd, BSTONE, 0.72, 8.0 * s, 6.0)
+	Kit.crag(c, 44.0 - 13 * s, gy + 1, 6.5, 19.0, sd + 2, BSTONE, 0.6, 3.0 * s, 5.0)
+	for i in 7:
+		var x := int(44 - 7 * s) + Px.hash3(i, 1, sd) % 9
+		var y := int(gy) - 10 - Px.hash3(i, 2, sd) % 26
+		if c.get_pixel(x, y).a > 0.5 and c.get_pixel(x + 1, y + 1).a > 0.5:
+			Px.tint(c, x, y, BORE[3]); Px.tint(c, x + 1, y, BORE[2]); Px.tint(c, x, y + 1, BORE[2]); Px.tint(c, x + 1, y + 1, BORE[0])
+	return Kit.fin(c, Vector2i(44, 73), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
+
+static func _ba_boulder(v: int, sd: int) -> Dictionary:
+	var c := Px.img(60, 44)
+	var gy := 34.0
+	var rx: float = [12.0, 9.0, 14.0][v]
+	Kit.rock(c, 30.0, gy, rx, [9.0, 7.0, 10.0][v], sd, BSTONE if v != 1 else BBASALT)
+	if v == 0:                                               # one old hit on its face
+		for q in [[27, 26, 0], [28, 26, 0], [29, 26, 0], [26, 27, 0], [27, 27, 1], [28, 27, 1], [29, 27, 1], [30, 27, 3], [27, 28, 1], [28, 28, 3], [29, 28, 3]]:
+			Px.tint(c, q[0], q[1], BSTONE[q[2]])
+	elif v == 2:
+		Kit.rock(c, 44.0, gy + 1.0, 5.0, 4.0, sd + 4, BBASALT)
+	return Kit.fin(c, Vector2i(30, int(gy)), 0, 0, [rx, rx * 0.4, 2.0, 0.0])
+
+static func _ba_pebbles(v: int, sd: int) -> Dictionary:
+	var c := Px.img(32, 20)
+	var a: Array = [[[10, 13, 4.0, 3.2], [17, 14, 3.0, 2.4], [22, 12, 2.4, 2.0]], [[12, 13, 3.0, 2.6], [18, 14, 4.2, 3.2]],
+		[[9, 12, 2.6, 2.2], [14, 14, 3.6, 2.8], [20, 13, 3.2, 2.8], [24, 14, 2.0, 1.6]]][v]
+	for i in a.size():
+		Kit.rock(c, a[i][0], a[i][1], a[i][2], a[i][3], sd + i, BSTONE if (i + v) % 2 == 0 else BBASALT)
+	return Kit.fin(c, Vector2i(16, 14), 0)
+
+## Flat: small craters in the dust (drawn under people's feet).
+static func _ba_crater(v: int) -> Dictionary:
+	var c := Px.img(30, 22)
+	var pits: Array = [[[14, 11, 7.6]], [[11, 10, 5.0], [20, 13, 2.8]], [[10, 8, 2.6], [16, 12, 3.8], [22, 8, 2.0]]][v]
+	for p in pits:
+		_ba_pit(c, p[0], p[1], p[2], BDUST)
+	return {"img": c, "pivot": Vector2i(14, 13)}
+
+## Forage: a ring of dark stones around a pocket of red ice beads.
+static func _ba_nest(sd: int, ripe: bool) -> Dictionary:
+	var c := Px.img(52, 42)
+	for q in [[-7, -5, 5.5, 5.0], [1, -7, 6.0, 5.0], [9, -5, 5.0, 4.6]]:
+		Kit.rock(c, 26.0 + q[0], 32.0 + q[1], q[2], q[3], sd + int(q[0]), BSTONE)
+	var L := Px.img(52, 42)
+	Px.ellipse(L, 26.5, 27.0, 9.5, 4.6, BROCK[0])
+	Px.ellipse(L, 26.5, 27.6, 8.4, 3.6, BROCK[1])
+	c.blend_rect(L, Rect2i(0, 0, 52, 42), Vector2i.ZERO)
+	if ripe:
+		for q in [[-7, -8], [-3, -9], [2, -10], [6, -8], [-5, -5], [0, -6], [4, -5]]:
+			Kit.berry(c, 26 + q[0], 32 + q[1])
+	for q in [[-10, 0, 4.4, 4.0], [-3, 1, 4.6, 3.6], [5, 1, 4.8, 3.8], [12, 0, 4.0, 3.8]]:
+		Kit.rock(c, 26.0 + q[0], 32.0 + q[1], q[2], q[3], sd + 20 + int(q[0]), BSTONE)
+	return Kit.fin(c, Vector2i(26, 32), 0, 0, [13.0, 5.0, 2.0, 0.0])
+
+static func _barren_panel() -> Dictionary:
+	var gr := _barren_grounds()
+	var w := "bio/barren/"
+	return Kit.panel("barren", "Barren", "strange planet", {".": gr[K_OPEN], "f": gr[K_FOREST], "r": gr[K_ROCK],
+			"s": gr[K_SHORE], "~": gr[K_WATER], "^": gr[K_HIGH], "i": gr[K_WATER], "b": gr[K_SPARE]},
+		{"tree": [w + "tree_spire0", w + "tree_spire1", w + "tree_stack0", w + "tree_stack1", w + "tree_slab0", w + "tree_slab1"],
+			"boulder": [w + "boulder0", w + "boulder1", w + "boulder2"],
+			"tuft": [w + "tuft0", w + "tuft1", w + "tuft2"], "flower": [w + "flower0", w + "flower1", w + "flower2"],
+			"bush": [w + "bush/berries"]},
+		{"cliff": "barren_cliff", "nomirror": ["cliff", "farmland", "barren_cliff"], "cliff_top": BHIGH[4],
+			"shallow": BPOOL[3], "foam": BPOOL[5]}, 26500)
+
+static func _barren_ramps() -> Dictionary:
+	return {
+		"fixed": [P.BERRY],
+		"foliage": [
+			{"name": "warm stone and basalt", "BSTONE": BSTONE, "BBASALT": BBASALT, "BORE": BORE},
+			{"name": "bone and brown", "BSTONE": Kit.hex("4a4236 766a56 a2967c c8bea4 ece6d0"), "BBASALT": Kit.hex("2c2320 463a34 64564c 86766a b4a698"),
+				"BORE": Kit.hex("2c4a50 4c7c80 80b2ac c4e4d4")},
+			{"name": "blue slate", "BSTONE": Kit.hex("30363f 4e5864 727f8c 9caab4 ced8dc"), "BBASALT": Kit.hex("1e2030 32364a 4a5068 687088 98a2b6"),
+				"BORE": Kit.hex("4c3452 7c5a82 b48cb4 e6c8e0")},
+		],
+		"ground": [
+			{"name": "grey dust", "BDUST": BDUST, "BRUBBLE": BRUBBLE, "BROCK": BROCK, "BSILT": BSILT, "BHIGH": BHIGH, "BASH": BASH},
+			{"name": "tan dust", "BDUST": Kit.hex("5a4c3e 7e6e5a 8e7d67 9e8d75 c0b094"), "BRUBBLE": Kit.hex("40372f 60544a 706358 807266 a09282"),
+				"BROCK": Kit.hex("342c2a 544842 716459 8f8172 bcae98"), "BSILT": Kit.hex("766650 9c8c70 ac9b7e bcab8e d8caac"),
+				"BHIGH": Kit.hex("524840 7c6e62 908274 a49686 cabeac"), "BASH": Kit.hex("2c2624 423a36 504642 5e5450 807468")},
+			{"name": "blue dust", "BDUST": Kit.hex("3c4454 5a6476 687386 768296 9ca8b8"), "BRUBBLE": Kit.hex("2c3240 465062 525c70 606a7e 828ca0"),
+				"BROCK": Kit.hex("262a38 404658 5a6274 788092 a4acbc"), "BSILT": Kit.hex("586270 7c8894 8b97a2 9ba7b0 bcc8ce"),
+				"BHIGH": Kit.hex("3e4658 626c80 758094 8894a6 b0bcca"), "BASH": Kit.hex("20222c 32363f 3e424c 4c505a 6a707c")},
+		],
+		"water": [
+			{"name": "slate pool", "BPOOL": BPOOL},
+			{"name": "rust pool", "BPOOL": Kit.hex("38241e 50342a 664638 84604c ac8a70 dcc8b0")},
+			{"name": "silver pool", "BPOOL": Kit.hex("444a58 646c7c 7e8896 9ca6b0 c0c8ce eaf0f0")},
 		],
 	}
