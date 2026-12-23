@@ -926,7 +926,7 @@ static func _geyser_ramps() -> Dictionary:
 		"ground": [
 			{"name": "blue sinter", "GSINTER": GSINTER, "GWET": GWET, "GROCK": GROCK, "GMAT": GMAT, "GTERR": GTERR, "GASH": GASH, "GWALL": GWALL},
 			{"name": "ash sinter", "GSINTER": Kit.hex("706e7c 928f9a 9c98a2 a6a2aa c8c4c6"), "GWET": Kit.hex("2a2636 423e50 4c475a 585366 8a8694"),
-				"GROCK": Kit.hex("2a343a 44525a 505f66 5e6d74 949fa2"), "GMAT": Kit.hex("862e2e b4503e c05e48 cc6e56 eca688"),
+				"GROCK": Kit.hex("2a343a 44525a 505f66 5e6d74 949fa2"), "GMAT": Kit.hex("9a4e42 cc806a d68e76 e09e86 f6ccb4"),
 				"GTERR": Kit.hex("8e9088 bcbeb2 c8cabe d4d6ca eef0e6"), "GASH": Kit.hex("44382e 64564a 706256 7e7064 a89a8c"),
 				"GWALL": Kit.hex("46404e 72697a 968c98 bcb2b8 e6dedc")},
 			{"name": "green sinter", "GSINTER": Kit.hex("5e7a60 809c80 8aa68a 96b096 c0d2ba"), "GWET": Kit.hex("20362c 344e42 3e5a4c 4a6858 809c88"),
@@ -936,7 +936,7 @@ static func _geyser_ramps() -> Dictionary:
 		],
 		"water": [
 			{"name": "hot blue", "GPOOL": GPOOL},
-			{"name": "emerald", "GPOOL": Kit.hex("0c4a44 126a58 1c8a6a 44b482 9ce4a4 ecfae0")},
-			{"name": "opal", "GPOOL": Kit.hex("34407e 4a5ea0 6680bc 8aaad4 bcdcea f4fafc")},
+			{"name": "emerald", "GPOOL": Kit.hex("0a3a38 0e5046 166a56 349878 8cd8a0 ecfae0")},
+			{"name": "opal", "GPOOL": Kit.hex("2a3270 3a4a8c 4c62a4 7390c6 b0cee4 f4fafc")},
 		],
 	}
