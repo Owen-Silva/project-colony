@@ -208,8 +208,8 @@ static func note(sim, m: Dictionary, me := 0) -> String:
 	var head := "%s (%s)" % [m.name, who]
 	if m.capital:
 		head = "%s, capital of %s" % [m.name, who]
-	if sim.get("held_towns") != null and sim.held_towns.holder(int(m.sid)) >= 0:   # war-l6
-		var pid: int = sim.held_towns.holder(int(m.sid))
+	if sim.get("held_towns") != null and sim.held_towns.holder(int(m.get("sid", -1))) >= 0:   # war-l6
+		var pid: int = sim.held_towns.holder(int(m.get("sid", -1)))
 		head = "%s, your town" % m.name if pid == me else "%s, held by %s" % [m.name, sim.held_towns._player(sim, pid)]
 	if not m.known:
 		return "%s\nNot seen since this world was loaded" % head
