@@ -147,10 +147,10 @@ func here(sim, war, r: Dictionary, at: Vector2i, standing: int) -> bool:
 	if int(r.aim) == RETAKE:
 		return sim.held_towns.retake(sim, r, at)
 	if int(r.aim) == OUTPOST:
-		return _hold(sim, war, r, at)
+		return _hold(sim, war, r)
 	return _break(sim, war, r, at, standing)
 
-func _hold(sim, war, r: Dictionary, at: Vector2i) -> bool:
+func _hold(sim, war, r: Dictionary) -> bool:
 	var cid := int(r.cid)
 	var pid := int(r.pid)
 	var col = war._colony(sim, pid)
@@ -163,7 +163,7 @@ func _hold(sim, war, r: Dictionary, at: Vector2i) -> bool:
 	var p: Array = posts.get(key, [cid, 0, 0])
 	if int(p[0]) != cid:
 		return false   # (another civ's soldiers are at it)
-	if war._dist(at.x, at.y, goal.x, goal.y) > REACH or sim._rel_guarded(AD.player_faction(pid), goal, REACH):
+	if not _any_near(sim, war, r, goal) or _guarded(sim, AD.player_faction(pid), goal):
 		posts.erase(key)
 		return false
 	if not posts.has(key):
@@ -184,6 +184,15 @@ func _hold(sim, war, r: Dictionary, at: Vector2i) -> bool:
 		" and the %d goods in its store" % lost if lost > 0 else ""])
 	return true
 
+## Any soldier of the host on his feet, not running, is at `goal` (the first one may be held up on the way).
+static func _any_near(sim, war, r: Dictionary, goal: Vector2i) -> bool:
+	var army = sim.army
+	for u in war._units(sim, r):
+		if army.state[u] != AD.St.DOWNED and army.state[u] != AD.St.ROUT \
+				and war._dist(army.x[u] / AD.SUB, army.y[u] / AD.SUB, goal.x, goal.y) <= REACH:
+			return true
+	return false
+
 func _break(sim, war, r: Dictionary, at: Vector2i, standing: int) -> bool:
 	if sim.difficulty != Defs.Difficulty.HARD:
 		return true
@@ -199,7 +208,7 @@ func _break(sim, war, r: Dictionary, at: Vector2i, standing: int) -> bool:
 		r.tx = goal.x
 		r.ty = goal.y
 		war._orders(sim, r, AD.Op.MOVE, goal.x, goal.y)
-	if col.dist_to_building(at, b) > REACH or sim._rel_guarded(AD.player_faction(pid), at, REACH):
+	if col.dist_to_building(at, b) > REACH or _guarded(sim, AD.player_faction(pid), at):
 		return false
 	if sim.relations.add_bld_damage(pid, int(b.id), standing * Relations.BLD_DMG_PER_MAN) < sim._bld_hp(b):
 		return false
@@ -277,7 +286,7 @@ func step(sim, war) -> void:
 			_tell(sim, cid, pid, "%s has fallen. Your outpost is yours again." % war._name(sim, {"cid": cid}))
 			continue
 		var at := _mid(b)
-		if not sim._rel_guarded(AD.player_faction(pid), at, REACH) or sim._rel_guarded(AD.Faction.CIV_FIRST + cid, at, REACH):
+		if not _guarded(sim, AD.player_faction(pid), at) or _guarded(sim, AD.Faction.CIV_FIRST + cid, at):
 			p[2] = 0
 			continue
 		p[2] = int(p[2]) + PASS_TICKS
@@ -289,6 +298,11 @@ func _give_back(col, b: Dictionary, key: int) -> void:
 	b.erase("held")
 	Outp.on_change(col, b)
 	posts.erase(key)
+
+## A soldier of faction f who can still fight is there: one who is down, runs for his life or has lost his nerve guards
+## nothing (the rule of the towns, town_fight.gd).
+static func _guarded(sim, f: int, at: Vector2i) -> bool:
+	return sim.town_fight._guarded(sim.army, f, [at.x, at.y], REACH)
 
 static func _at_work(war, cid: int) -> bool:
 	return war.rows.has(cid) and int(war.rows[cid].state) == HERE and int(war.rows[cid].aim) >= OUTPOST

@@ -64,11 +64,19 @@ static func _at_it(t) -> Array:
 		return [null]
 	return w
 
+## n passes of a host of one man who stands at `at` (he is gone again afterwards).
 static func _passes(s, r: Dictionary, at: Vector2i, n: int) -> bool:
+	var u: int = _host_man(s, int(r.cid), at)
+	var out := false
 	for i in n:
 		if s.civ_war.siege.here(s, s.civ_war, r, at, 10):
-			return true
-	return false
+			out = true
+			break
+	s.army.kill(u)
+	return out
+
+static func _host_man(s, cid: int, at: Vector2i) -> int:
+	return s.army.spawn("militia", AD.Faction.CIV_FIRST + cid, at.x * AD.SUB, at.y * AD.SUB)
 
 static func _soldier(s, at: Vector2i) -> int:
 	return s.army.spawn("militia", AD.player_faction(0), at.x * AD.SUB, at.y * AD.SUB)
@@ -182,6 +190,71 @@ func test_siege_hold_rules(t) -> void:
 	t.check(s.civ_war.siege.here(s, s.civ_war, r, at, 10) and not w[2].has("held"), "a new colony is left alone")
 	s.raids.cols[Raids.K_PROT_FROM] = was
 	t.check(_passes(s, r, at, 61) and w[2].has("held"), "and taken in the end")
+
+## The minute runs while any of them is there, whoever comes first in the list.
+func test_siege_any_man(t) -> void:
+	var w := _threat(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var at: Vector2i = w[3]
+	var r: Dictionary = s.civ_war.rows[cid]
+	r.state = St.HERE
+	var A = s.army
+	var siege = s.civ_war.siege
+	var key: int = int(w[2].id) * 8
+	var far := Vector2i(posmod(at.x + CivSiege.REACH + 5, Defs.WORLD_W), at.y)
+	var first := _host_man(s, cid, far)
+	var u := _host_man(s, cid, at)
+	var st: int = A.state[u]
+	t.check(first < u and s.civ_war._units(s, r) == PackedInt32Array([first, u]), "two men, the first far off")
+	for i in 3:
+		siege.here(s, s.civ_war, r, far, 2)
+	t.check(siege.posts.get(key) == [cid, 0, 90], "the second holds it: %s" % siege.posts)
+	for bad in [AD.St.ROUT, AD.St.DOWNED]:
+		A.state[u] = bad
+		siege.here(s, s.civ_war, r, far, 1)
+		t.check(not siege.posts.has(key), "not when he runs or is down (%d)" % bad)
+		A.state[u] = st
+		siege.here(s, s.civ_war, r, far, 2)
+		t.check(siege.posts.get(key) == [cid, 0, 30], "from the start again: %s" % siege.posts)
+	A.kill(u)
+	siege.here(s, s.civ_war, r, far, 1)
+	t.check(not siege.posts.has(key), "nobody there")
+
+## Who has lost his nerve guards nothing, on either side.
+func test_siege_nerve(t) -> void:
+	var w := _threat(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var at: Vector2i = w[3]
+	var r: Dictionary = s.civ_war.rows[cid]
+	r.state = St.HERE
+	var A = s.army
+	var siege = s.civ_war.siege
+	var key: int = int(w[2].id) * 8
+	var u := _soldier(s, at)
+	var st: int = A.state[u]
+	var nerve: int = A.morale[u]
+	for how in ["fit", "runs", "wavers", "down", "fit"]:
+		A.state[u] = {"runs": AD.St.ROUT, "down": AD.St.DOWNED}.get(how, st)
+		A.morale[u] = AD.WAVER - 1 if how == "wavers" else nerve
+		siege.posts.clear()
+		_passes(s, r, at, 2)
+		t.check(siege.posts.has(key) == (how != "fit"), "their minute, he %s: %s" % [how, siege.posts])
+	siege.posts.clear()
+	w[2]["held"] = cid + 1
+	var foe: int = A.spawn("militia", AD.Faction.CIV_FIRST + cid, at.x * AD.SUB, at.y * AD.SUB)
+	for c in [["fit", "fit", 0], ["fit", "runs", 30], ["runs", "runs", 0], ["fit", "wavers", 30], ["wavers", "wavers", 0]]:
+		for i in 2:
+			A.state[[u, foe][i]] = AD.St.ROUT if c[i] == "runs" else st
+			A.morale[[u, foe][i]] = AD.WAVER - 1 if c[i] == "wavers" else nerve
+		siege.posts[key] = [cid, 1, 0]
+		siege.step(s, s.civ_war)
+		t.check(siege.posts[key] == [cid, 1, c[2]], "winning it back, his man %s, theirs %s: %s" % [c[0], c[1], siege.posts])
 
 func test_siege_win_back(t) -> void:
 	var w := _threat(t)
@@ -304,6 +377,10 @@ func test_siege_guarded(t) -> void:
 	t.check(col.building(int(h.id)) != null, "defenders beside them stop it (%d)" % u)
 	s.difficulty = Defs.Difficulty.CHILL
 	t.check(s.civ_war.siege.here(s, s.civ_war, r, at, 10) and col.building(int(h.id)) != null, "never on Chill")
+	_hard(s)
+	s.army.state[u] = AD.St.ROUT
+	_passes(s, r, at, 40)
+	t.check(col.building(int(h.id)) == null, "one who runs for his life stops nobody")
 
 ## Chill: 60 days of war with a civ that has failed before, and no building is lost.
 func test_siege_chill_soak(t) -> void:

@@ -461,7 +461,9 @@ func _fall(sim, r: Dictionary, lay: Dictionary, men: Dictionary, t: int) -> void
 	_tell(sim, r, "%s has fallen." % town)
 	var us := _carriers(sim, lay, win)
 	var loot := _take(sim, sid, cid, win, us.size() * Raids.CARRY_PER_UNIT)
-	if loot.is_empty():
+	if us.is_empty():   # (nobody carries twice: all of them still have goods of another town)
+		sim.diplo._tell(sim, cid, win, "Your soldiers still carry goods from their last fight, so they take nothing from %s." % town)
+	elif loot.is_empty():
 		sim.diplo._tell(sim, cid, win, "There was nothing in %s to take." % town)
 	else:
 		bags.append({"pid": win, "civ": cid, "sid": sid, "us": us, "loot": loot, "got": [], "told": 0})

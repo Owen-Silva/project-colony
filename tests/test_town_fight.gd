@@ -722,6 +722,7 @@ func test_house_falls(t) -> void:
 	var chill = _copy(s)
 	_level(chill, Defs.Difficulty.CHILL)
 	var walk = _copy(s)
+	var far := func(x: int, y: int) -> int: return absi(Defs.wrap_dx(x, w[3])) + absi(y - int(w[4]))
 	for nerve in [AD.WAVER - 1000, AD.MORALE_MAX]:   # one defender stands by the house, and nothing kills him
 		var o = _copy(s)
 		var B = o.army
@@ -731,7 +732,7 @@ func test_house_falls(t) -> void:
 			for dx in range(-2, 6):
 				var x := posmod(h[1] + dx, Defs.WORLD_W)
 				if TownFight._house_dist(h, x, h[2] + dy) == 1 and o.world.passable(x, h[2] + dy) \
-						and (by.x < 0 or TownFight._dist(x, h[2] + dy, w[3], w[4]) < TownFight._dist(by.x, by.y, w[3], w[4])):
+						and (by.x < 0 or far.call(x, h[2] + dy) < far.call(by.x, by.y)):
 					by = Vector2i(x, h[2] + dy)
 		var e: int = B.spawn("guard", AD.Faction.CIV_FIRST + cid, by.x * AD.SUB, by.y * AD.SUB, q)
 		B.squads.stance[q] = AD.Stance.HOLD_FIRE
@@ -747,7 +748,7 @@ func test_house_falls(t) -> void:
 			k += 1
 		t.check(by.x >= 0 and B.is_live(e) and o.town_fight.solid.dmg.get(sid, {}).has(top) == (nerve < AD.WAVER),
 			"a defender with nerve %d at %s by the house %s: hurt %s after %d ticks, he is at %d,%d, they %s" % [nerve, by, h, o.town_fight.solid.dmg.get(sid, {}).has(top), k,
-				B.x[e] / AD.SUB, B.y[e] / AD.SUB, mine.map(func(m): return [B.squads.ox[m] / AD.SUB, B.squads.oy[m] / AD.SUB, w[3], w[4]])])
+				B.x[e] / AD.SUB, B.y[e] / AD.SUB, o.town_fight._foes(o)])
 	s.enqueue(Commands.army_order(s.tick, mine, "engage", h[1], h[2]))   # (as a player does it: two squads, one order)
 	chill.enqueue(Commands.army_order(s.tick, mine, "engage", h[1], h[2]))
 	walk.enqueue(Commands.army_order(s.tick, mine, "move", h[1], h[2]))
@@ -808,6 +809,51 @@ func test_house_falls(t) -> void:
 		if n == 25:
 			t.check(not s.town_fight.solid.fell(sid, top), "it stands again")
 	t.check(n > 25 and n < 41 and not s.town_fight.solid.dmg.has(sid), "all as new in four days (%d)" % n)
+
+## Soldiers who still carry the goods of another town take nothing here, and the player reads why.
+func test_town_falls_hands_full(t) -> void:
+	var w := _siege(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	_level(s, Defs.Difficulty.HARD)
+	var town: String = s.civs.sets[sid].name
+	var mid := TownFight._plaza_mid(s.civs.layout(sid))
+	_troops(s, 24, mid[0], mid[1])
+	_steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid):
+		t.check(false, "a fight")
+		return
+	_defenders_gone(s, sid)
+	var us: Array = s.town_fight._carriers(s, s.civs.layout(sid), 0)
+	t.check(us.size() == 24, "%d men" % us.size())
+	s.town_fight.bags.append({"pid": 0, "civ": cid, "sid": sid, "us": us, "loot": [int(Defs.Res.LOGS), 10], "got": [], "told": 0})
+	var r: Dictionary = s.town_fight.rows[sid]
+	var n := 0
+	while int(r.hold) < 1700 and int(r.won) == 0 and n < 3000:
+		s.step()
+		n += 1
+	var free = _copy(s)
+	var bare = _copy(s)
+	free.town_fight.bags.clear()
+	bare.town_fight.bags.clear()
+	for o in [s, free, bare]:
+		n = 0
+		while int(o.town_fight.rows[sid].won) == 0 and n < 300:
+			if o == bare:
+				o.civs.life.civ[cid].food = 0
+				o.civs.life.civ[cid].goods = 0
+			o.step()
+			n += 1
+		t.check(int(o.town_fight.rows[sid].won) == 1, "it falls (hold %d)" % o.town_fight.rows[sid].hold)
+	var full := "Your soldiers still carry goods from their last fight, so they take nothing from %s." % town
+	var none := "There was nothing in %s to take." % town
+	t.check(TW._news(s, full) == 1 and TW._news(s, none) == 0, "hands full: told why")
+	t.check(s.town_fight.bags.size() == 1 and TownFight._sum(s.town_fight.bags[0].loot) == 10, "nobody carries twice: %s" % [s.town_fight.bags])
+	t.check(TW._news(free, full) == 0 and TW._news(free, none) == 0 and free.town_fight.bags.size() == 1, "with free hands they take some")
+	t.check(TW._news(bare, full) == 0 and TW._news(bare, none) == 1, "an empty town still says so")
 
 ## A minute on the plaza with nobody to defend it: the town falls, the civ wants peace, and what the soldiers can carry
 ## goes with them. The dead leave theirs behind, those at home hand it over.
