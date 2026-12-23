@@ -176,6 +176,14 @@ func test_universe_command_reaches_its_planet(t) -> void:
 		u.enqueue_net(m)
 	u.apply_due()
 	t.check(_marks(away, 1) == was[2] + 1 and _marks(u.home, 0) == was[0] + 1, "a planet that is not there takes nothing")
+	bare["by"] = 0   # (here on both planets)
+	for b in [7, -1, "x", null, [], 0.5, 1.5, 1e300]:
+		var m := bare.duplicate()
+		m["body"] = b
+		t.check(u.body_of(m) == -1, "no planet %s" % [b])
+		u.enqueue_net(m)
+	u.apply_due()
+	t.check(_marks(u.home, 0) == was[0] + 1 and _marks(away, 0) == was[1] + 1, "nor does home or the other planet take it")
 	t.check(not u.home._queue.any(func(q): return q.has("body")) and not away._queue.any(func(q): return q.has("body")),
 		"no Sim is ever handed the key")
 
@@ -291,14 +299,13 @@ static func _round() -> Array:
 	return refs
 
 func test_universe_leaving_frees_everything(t) -> void:
-	var t0 := Time.get_ticks_msec()
 	var mem: Array = []
 	var left := 0
 	for i in 200:
 		left += _round().filter(func(w): return w.get_ref() != null).size()
 		if i % 50 == 49:
 			mem.append([OS.get_static_memory_usage() / 1024, int(Performance.get_monitor(Performance.OBJECT_COUNT))])
-	print("test_universe: 200 rounds in %d ms, [KB, objects] every 50: %s" % [Time.get_ticks_msec() - t0, mem])
+	print("test_universe: 200 rounds, [KB, objects] every 50: %s" % [mem])
 	t.check(left == 0, "%d objects outlived their game" % left)
 	t.check(mem[3][1] <= mem[0][1] and mem[3][0] <= mem[0][0] + 1024, "memory is flat: %s" % [mem])
 

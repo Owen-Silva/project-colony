@@ -39,7 +39,7 @@ const SAVE_VERSION := 7
 const SUN_SAVE_VERSION := 8   # a sun world's version; see the v8 note above
 const WEATHER_SAVE_VERSION := 9   # lane sun-l3: a live-weather world (sun on or off); see the v9 note above
 const SPACE_SAVE_VERSION := 10   # SPACE: a game with an away planet (home's sun and weather on or off); see the v10 note
-const MAX_BODY := 1000000   # a planet's id is below this (Universe.MAX_ID)
+const MAX_BODY := 1000000   # a planet's id is below this
 const QUICK_PATH := "user://saves/quick.json"
 
 ## The home Sim of a Universe, or the lone Sim itself.

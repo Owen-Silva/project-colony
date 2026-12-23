@@ -23,7 +23,6 @@ const Sim = preload("res://sim/sim.gd")
 
 const HOME := 0
 const HOME_ONLY := ["pause", "speed"]
-const MAX_ID := 1000000
 
 var home                 # body 0's Sim; bodies[HOME] is the same object
 var bodies := {}         # body id -> Sim
@@ -119,9 +118,9 @@ func body_of(cmd: Dictionary) -> int:
 	if not cmd.has("body") or String(cmd.get("type", "")) in HOME_ONLY:
 		return HOME
 	var b = cmd["body"]
-	if not (b is int or b is float) or not (b >= 0 and b < MAX_ID) or not bodies.has(int(b)):
-		return -1
-	return int(b)
+	if typeof(b) == TYPE_FLOAT and b == int(b):   # off the wire: JSON hands whole numbers over like this
+		b = int(b)
+	return b if typeof(b) == TYPE_INT and bodies.has(b) else -1
 
 ## A command from a screen that shows body `id`: out through the session, or straight into that body's queue.
 func send(id: int, cmd: Dictionary) -> void:
