@@ -8,6 +8,7 @@ const FlightScreen = preload("res://ui/flight_screen.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
 const LandingSearch = preload("res://game/landing_search.gd")
+const SpaceUi = preload("res://game/space_ui.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const RestTest = preload("res://tests/test_space_rest.gd")
 
@@ -227,3 +228,94 @@ func test_space_landing_search_asleep(t) -> void:
 			OS.delay_msec(10)
 		u._looks.erase(to)
 		t.check(not find.spots.is_empty() and find.spots == u.good_spots(to, pid), "player %d: %s" % [pid, find.spots])
+
+# --- The line about a landing ------------------------------------------------------------------------------------------
+
+## What game/space_ui.gd asks of the game, without a game: nearly every part is this one object.
+class Around:
+	extends RefCounted
+	var me := 0
+	var tick := 0
+	var at := -1                                 # uni.where(me)
+	var row := {"id": 1, "phase": 1, "from": 0, "to": 1, "start": 0, "end": 900, "hero": true, "people": 0, "soldiers": 0,
+		"goods": [[6, 30]]}
+	var rows := [1]
+	var bodies := {}
+	var colony = null
+	var visible := false
+	var box_waits := false
+	var turns := false
+	var rides := false
+	var aboard := true
+	var said: Array = []
+	var uni: Around
+	var fleet: Around
+	var hud: Around
+	var hud_survival: Around
+	var map_view: Around
+	func where(_p): return at
+	func ship(_id): return row
+	func ships(_p): return [row] if not rows.is_empty() else []
+	func planets_of(_p): return [0]
+	func body_name(_b): return "There"
+	func has_away(): return false
+	func player(_p): return self
+	func my_colony(): return null
+	func toast(m, _parts, _ms): said.append(m)
+	func is_open(): return false
+	func body(): return maxi(at, 0)
+	func turning(): return turns
+	func riding(): return rides
+	func flies(): return aboard
+	func look(): pass
+	func _modal(): return false
+
+class Sky:
+	extends RefCounted
+	var ship := {}
+	func is_open(): return false
+	func landed(): pass
+	func reset(): pass
+	func show_flight(_u, _s, _on, _away, _there): pass
+
+## "Your new town is full" waits until I see the ground there, and comes once. And a ship that is used up when it lands
+## leaves nothing behind that waits.
+func test_space_landing_line_when_i_see_it(t) -> void:
+	var a := Around.new()
+	a.colony = Around.new()
+	for k in ["uni", "fleet", "hud", "hud_survival", "map_view"]:
+		a.set(k, a)
+	var ui = SpaceUi.new()
+	ui.main = a
+	for k in ["view", "load_screen", "space_map", "card", "away", "ships"]:
+		ui.set(k, a)
+	ui.flight = Sky.new()
+	ui._watched = 1
+	ui.refresh()
+	a.bodies = {1: a}
+	a.row = a.row.merged({"phase": 0, "from": 1}, true)
+	a.at = 1
+	ui.refresh()
+	t.check(a.said.is_empty() and a.box_waits, "down, and my eyes are not there yet: nothing is said %s" % [a.said])
+	a.aboard = false
+	a.turns = true
+	ui.refresh()
+	t.check(a.said.is_empty() and a.box_waits, "the screen is dark: nothing is said %s" % [a.said])
+	a.turns = false
+	a.rides = true
+	ui.refresh()
+	t.check(a.said.is_empty(), "the ship still smokes: nothing is said %s" % [a.said])
+	a.rides = false
+	for i in 3:
+		ui.refresh()
+	t.check(a.said == [SpaceUi.NEW_FULL % ["There", 30]], "then it is said, once: %s" % [a.said])
+	ui._watched = 2                              # I looked at home when this one came down there, empty
+	a.at = 0
+	a.rows = []
+	for i in 2:
+		ui.refresh()
+	t.check(not a.box_waits and ui._watched == 0, "the ship is gone: the red storage box may come again")
+	for k in ["uni", "fleet", "hud", "hud_survival", "map_view", "colony"]:
+		a.set(k, null)                           # it holds itself
+	a.bodies = {}
+	ui.free()

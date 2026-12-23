@@ -161,6 +161,7 @@ func refresh() -> void:
 		ships.look()
 		return
 	if main.uni.fleet.rows.is_empty():
+		_watched = 0                      # the ship that brought me is used up: its landing is over too
 		if not flight.ship.is_empty():
 			flight.reset()
 		return
@@ -220,7 +221,9 @@ func _landings() -> void:
 		if not up.has(id):
 			_is_down(int(_trips[id][0]), bool(_trips[id][1]), 0)   # empty and out of fuel: it is no ship any more
 	_trips = up
-	var busy: bool = view.riding() or _watched == 2
+	# Until my eyes are on the ground there: said over the dark before it, the line was gone at once, because the town's own
+	# "Your ship has landed." came after it.
+	var busy: bool = view.riding() or _watched == 2 or view.turning() or (view.flies() and uni.where(main.me) >= 0)
 	if _say != "" and not busy:
 		main.hud.toast(_say, [], SAY_MS)
 		_say = ""

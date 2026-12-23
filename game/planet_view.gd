@@ -285,6 +285,10 @@ func ride(base: Vector2, delta: float) -> Vector2:
 func riding() -> bool:
 	return _ride != 0
 
+## My hero was still aboard when I last looked (the sim can be a frame ahead: he is down, and my eyes are not there yet).
+func flies() -> bool:
+	return _where < 0 and _where != NOWHERE
+
 func _let_go() -> void:
 	_ride = 0
 	_shift = Vector2.ZERO
