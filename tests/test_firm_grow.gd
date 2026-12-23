@@ -248,6 +248,7 @@ func test_firm_grow_subsidy_counts_in_the_return(t) -> void:
 	e.market.prices[g] = int(fm.vc_unit[fid])      # it sells at cost: nothing earned without help
 	e.ledger.transfer(DE.ACC_GOV, DE.ACC_FIRM + fid, 20000000, DE.Tag.SUBSIDY, DE.Cause.POLICY)
 	t.check(not _scanned(e, fid), "at cost, no subsidy: no upgrade")
+	t.check(e.entry.why_not(e, fid) == "low_return", "and the reason is the return: %s" % e.entry.why_not(e, fid))
 	e.gov.subsidy[g] = 0
 	t.check(e.entry._subs(e)[g] == 0, "0 bp adds nothing")
 	e.gov.subsidy[g] = DE.SUBSIDY_MAX_BP
@@ -257,3 +258,68 @@ func test_firm_grow_subsidy_counts_in_the_return(t) -> void:
 	e.gov.arrears_on = 1
 	t.check(e.entry._subs(e)[g] == 0, "a town that has stopped paying subsidies is not counted on")
 	e.gov.arrears_on = 0
+
+# --- What holds it back, in words ---------------------------------------------------------------------------------------
+
+func test_firm_grow_the_reason_is_the_rule(t) -> void:
+	var s = CW._town(43, true)
+	var e = s.colony.econ
+	for i in H * 4:
+		e.hour(s)
+	for f in e.firms.n:                 # some busy and earning, some past the grace
+		if f % 3 == 0:
+			e.firms.util_ema[f] = DE.BP
+			e.firms.profit_ema[f] = 1000
+			e.firms.age_d[f] = 30
+	_scanned(e, -1)
+	var cand := {}
+	for i in range(0, e.entry._cand.size(), 2):
+		cand[int(e.entry._cand[i])] = true
+	var n := 0
+	var h0: int = e.state_hash()
+	for f in e.firms.n:
+		if e.firms.status[f] == DE.FS_ACTIVE:
+			var w: String = e.entry.why_not(e, f)
+			t.check((w == "") == cand.has(f), "firm %d: '%s', candidate %s" % [f, w, cand.has(f)])
+			n += 1
+	t.check(n > 10 and e.state_hash() == h0, "%d companies asked, nothing changed" % n)
+
+func test_firm_grow_help_words(t) -> void:
+	var L := LG.LEVER_SUBSIDY
+	t.check(LG.help_text(LG.help_mask("sawmill", [["busy", 15], ["far", 4], ["road", 10]]), "planks")
+		== "A shortage of planks, a subsidy or a more central lot would help", "busy and far out")
+	t.check(LG.help_text(LG.help_mask("sawmill", [["idle", 0], ["centre", 16], ["no_road", 0], ["subsidy", L]]), "planks")
+		== "More workers, a shortage of planks or a road next to it would help", "idle, no road, the top subsidy")
+	t.check(LG.help_mask("sawmill", [["short_output", 30], ["centre", 16], ["road", 10], ["subsidy", L]]) == 0, "nothing left to give")
+	t.check(LG.help_mask("sawmill", []) == 0 and LG.help_text(0) == "", "no parts, no words")
+	t.check(LG.help_text(LG.help_mask("house", [["roomy", 0], ["far", 9]])) == "A more central lot or fuller homes would help", "homes")
+	var r: Array = EL.new()._new_econ(8, 2000)
+	var e = r[0]
+	var s0: int = e.news.seq()
+	e.news.log(DE.NewsKind.FIRM_EXPAND, 0, DE.Cause.LOW_LAND_VALUE, LG.HELP_SHORTAGE | LG.HELP_SUBSIDY, 2, 2)
+	e.news.log(DE.NewsKind.FIRM_EXPAND, 0, DE.Cause.LOW_LAND_VALUE, 0, 2, 2)
+	var got: Array = e.news.since(s0)
+	t.check(String(got[0].text).ends_with(" cannot grow past level 2: its land value is too low. A shortage of what it makes or a subsidy would help."),
+		"the news says what helps: %s" % got[0].text)
+	t.check(String(got[1].text).ends_with(" cannot grow past level 2: low land value."), "an old story keeps its words: %s" % got[1].text)
+
+func test_firm_grow_panel_says_why(t) -> void:
+	var P = load("res://ui/levels_panel.gd")
+	var r := _ready_firm(43)
+	var c = r[0].colony
+	var e = c.econ
+	var fid: int = r[1]
+	var b = null
+	for row in _works(c):
+		if int(row[1]) == fid:
+			b = row[0]
+	t.check(b != null, "its building")
+	if b == null:
+		return
+	var d := {"score": 20, "need": 30, "block": "", "parts": [["busy", 15], ["far", 4]]}
+	e.firms.util_ema[fid] = 4000
+	t.check(P.company_wait(c, b, d) == "it is not busy enough. It uses 40% of what it could make and needs 80%", "unused: %s" % P.company_wait(c, b, d))
+	e.firms.util_ema[fid] = DE.BP
+	e.firms.profit_ema[fid] = -5
+	t.check(P.company_wait(c, b, d).begins_with("it makes no profit. A shortage of "), "no profit: %s" % P.company_wait(c, b, d))
+	t.check(P.company_wait(c, b, d).ends_with(" or a subsidy would help"), "and what helps")

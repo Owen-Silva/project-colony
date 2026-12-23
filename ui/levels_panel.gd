@@ -56,6 +56,36 @@ static func held_text(c, b: Dictionary, d: Dictionary) -> String:
 			return "it needs %d more power, its grid has %d to spare" % [int(look.add), maxi(0, int(look.spare))]
 	return String(BLOCK_WORDS.get(block, block))
 
+## Lane firm-grow: why the company in b does not grow now and what would help, by the rule that refuses it
+## (sim/econ/entry.gd why_not). "" = nothing holds it back.
+static func company_wait(c, b: Dictionary, d: Dictionary) -> String:
+	var econ = c.get("econ")
+	var fid: int = Growth.company_of(econ, b)
+	if fid < 0:
+		return ""
+	var kind := String(b.kind)
+	var res := Growth._out_res(kind)
+	var good: String = Defs.RES_NAMES[res] if res >= 0 else "what it makes"
+	var earn := Growth.help_text(Growth.HELP_SHORTAGE | Growth.HELP_SUBSIDY, good)
+	match String(econ.entry.why_not(econ, fid)):
+		"young":
+			return "it is new. A company waits a few days before it grows"
+		"unused":
+			return "it is not busy enough. It uses %d%% of what it could make and needs %d%%" % [
+				int(econ.firms.util_ema[fid]) / 100, econ.entry.EXP_UTIL_BP / 100]
+		"no_profit":
+			return "it makes no profit. " + earn
+		"no_demand":
+			return "the town has enough %s. " % good + earn
+		"low_return":
+			return "a bigger building would not earn enough. " + earn
+		"no_money":
+			return "it does not have the money, and the bank will not lend it enough"
+		"low_land_value":
+			var hp := Growth.help_text(Growth.help_mask(kind, d.parts), good)
+			return "its land value is too low." + ((" " + hp) if hp != "" else "")
+	return ""
+
 ## 12345 -> "12,345".
 static func _thousands(n: int) -> String:
 	var t := str(absi(n))
@@ -450,6 +480,10 @@ static func state(c, b: Dictionary) -> Dictionary:
 		lines.append("The company upgrades it when it pays. Land value %d of %d" % [int(fd.score), int(fd.need)])
 		if String(fd.block) != "":
 			lines.append("Held back: " + held_text(c, b, fd))
+		else:
+			var wait := company_wait(c, b, fd)
+			if wait != "":
+				lines.append("Held back: " + wait)
 	out.button = "Upgrade to level %d" % to
 	var e := Levels.can_upgrade(c, b, to, 0)
 	if e != "":

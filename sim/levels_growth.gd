@@ -38,6 +38,13 @@ const SHORT_BP_HIGH := 2500       # econ market short_bp at or above = "short_ou
 const LEVER_GRANT := 10           # shelter grant on (homes)
 const LEVER_BOUNTY := 20          # an open bounty on the building's output
 const LEVER_SUBSIDY := 15         # at the econ subsidy cap (SUBSIDY_MAX_BP)
+const HELP_STAFF := 1             # help_mask bits, in the order they are said (they are saved in news records: append only)
+const HELP_SHORTAGE := 2
+const HELP_SUBSIDY := 4
+const HELP_ROAD := 8
+const HELP_CENTRE := 16
+const HELP_FULL := 32
+const HELP_WORDS := ["more workers", "a shortage of %s", "a subsidy", "a road next to it", "a more central lot", "fuller homes"]
 const SUBSIDY_MAX_BP := 5000      # sim/econ/defs_econ.gd SUBSIDY_MAX_BP
 ## DIFFERENT services covering a home or commerce building a level needs (index = level): three wells count once.
 const SVC_NEED := [0, 0, 0, 0, 1, 2, 3, 4]
@@ -180,14 +187,56 @@ static func _demand_parts(colony, kind: String, b: Dictionary) -> Array:
 ## Its own workers against its own posts. The people shown on the map are a few of them, rounded: a works with both its
 ## posts filled shows one person of two, so a full company read as idle and never grew past level 1.
 static func _company_busy(econ, b: Dictionary) -> int:
+	var fid := company_of(econ, b)
+	if fid < 0:
+		return -1
+	var fm = econ.firms
+	var posts: int = fm.jobs_at(int(fm.kind[fid]), int(fm.level[fid]))
+	return 1 if posts > 0 and fm._staff(fid) * 100 >= posts * BUSY_PCT else 0
+
+## The company working in building b, -1 = none (a family's, the town's, an empty one).
+static func company_of(econ, b: Dictionary) -> int:
 	var fm = econ.get("firms") if econ is Object else null
 	if fm == null or b.has("ab") or not econ.has_method("firm_of_building"):
 		return -1
 	var fid: int = int(b.eo) - DE.ACC_FIRM if b.has("eo") else int(econ.firm_of_building(int(b.get("id", -1))))
-	if fid < 0 or fid >= int(fm.n) or int(fm.serial_of(fid)) < 0:
-		return -1
-	var posts: int = fm.jobs_at(int(fm.kind[fid]), int(fm.level[fid]))
-	return 1 if posts > 0 and fm._staff(fid) * 100 >= posts * BUSY_PCT else 0
+	return fid if fid >= 0 and fid < int(fm.n) and int(fm.serial_of(fid)) >= 0 else -1
+
+## Lane firm-grow: what would raise the score of a building that falls short of its next level, from its own parts: bits
+## of HELP_WORDS. Only what still has points to give: no shortage when there is one, no subsidy at its top.
+static func help_mask(kind: String, parts: Array) -> int:
+	var m := 0
+	var sub := 0
+	for p in parts:
+		match String(p[0]):
+			"no_road":
+				m |= HELP_ROAD
+			"far":
+				m |= HELP_CENTRE
+			"idle":
+				m |= HELP_STAFF | HELP_SHORTAGE
+			"busy":
+				m |= HELP_SHORTAGE
+			"roomy":
+				m |= HELP_FULL
+			"subsidy":
+				sub = int(p[1])
+	if Levels.family(kind) == "homes":
+		return m
+	if _out_res(kind) < 0:
+		return m & ~HELP_SHORTAGE
+	return m | HELP_SUBSIDY if not parts.is_empty() and sub < LEVER_SUBSIDY else m
+
+## "A shortage of planks, a subsidy or a more central lot would help" ("" = nothing would). good = what it makes.
+static func help_text(mask: int, good: String = "what it makes") -> String:
+	var w: Array = []
+	for i in HELP_WORDS.size():
+		if mask & (1 << i) != 0:
+			w.append(String(HELP_WORDS[i]).replace("%s", good))
+	if w.is_empty():
+		return ""
+	var t := _join(w, "or") + " would help"
+	return t.left(1).to_upper() + t.substr(1)
 
 ## LEVER parts (doc 4.2): Owen's levers.
 static func _lever_parts(colony, kind: String) -> Array:

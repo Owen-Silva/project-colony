@@ -707,6 +707,9 @@ func _held_news(e, fid: int, si: int, cause: int, lv: int) -> void:
 		mag = int(d.get("add", 0))
 		if int(d.get("miss", 0)) > 0:
 			a = -int(d.miss)
+	elif cause == DE.Cause.LOW_LAND_VALUE:   # firm-grow: mag = what would help (LevelsGrowth.help_mask)
+		var kind := DE.level_kind(si)
+		mag = LevelsGrowth.help_mask(kind, e.host().econ_desirability(e.firms.site(fid), kind, lv + 1).get("parts", []))
 	e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cause, mag, a, lv)
 
 ## The candidates start over the hours after the scan, and each start takes some of the grid's spare power: true (and
@@ -805,6 +808,50 @@ func _exp_scan(e) -> void:
 	_ci = 0
 	_done = 0
 	_st = 4 if not _cand.is_empty() else 0
+
+## firm-grow: the rule that keeps firm fid's building at its level now, in the order _exp_scan asks them ("" = none, it
+## may grow at the next quarter's scan). Reads only: for the building's panel and the probe.
+func why_not(e, fid: int) -> String:
+	var fm = e.firms
+	var si: int = fm.kind[fid]
+	var lv: int = fm.level[fid]
+	if fm.status[fid] != DE.FS_ACTIVE:
+		return "closed"
+	if int(fm.proj[fid]) >= 0:
+		return "building"
+	if lv >= int(fm.s_lvmax[si]):
+		return "top"
+	var over: bool = fm.overstaffed(e.h, fid)
+	var forced: bool = over or (int(fm.dir_kind[fid]) == fm.DIR_EXPAND and int(fm.gov_bp[fid]) >= fm.CONTROL_BP)
+	if not over:
+		if int(fm.age_d[fid]) < DE.QUARTER_DAYS:
+			return "young"
+		if not forced and int(fm.util_ema[fid]) < EXP_UTIL_BP:
+			return "unused"
+		if not forced and int(fm.profit_ema[fid]) <= 0:
+			return "no_profit"
+	var m = e.market
+	var g: int = fm.s_g[si]
+	var price: int = m.prices[g]
+	var vc: int = maxi(1, int(fm.vc_unit[fid]))
+	var sub: int = _subs(e)[g]
+	var margin_bp: int = (price + price * sub / DE.BP - vc) * DE.BP / vc
+	if not forced and int(m.short_bp[g]) <= EXP_SHORT_BP and margin_bp <= EXP_MARGIN_BP:
+		return "no_demand"
+	var capex: int = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
+	if not forced and si < _left.size() and si < _prod_n.size():
+		var extra: int = fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
+		var units: int = mini(extra, _left[si]) if _left[si] > 0 else (mini(extra, m.sales_ema[g] / (_prod_n[si] + 2)) if margin_bp > EXP_MARGIN_BP else 0)
+		var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)
+		var profit_d: int = units * (p_exp + p_exp * sub / DE.BP - vc) - capex * fm.dep_q_bp(si) / DE.BP / DE.QUARTER_DAYS
+		if profit_d * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - _tax) / DE.BP <= hurdle:
+			return "low_return"
+	if maxi(0, e.ledger.bal(DE.ACC_FIRM + fid) - fm.reserve(fid)) + e.bank.project_limit(capex) < capex:
+		return "no_money"
+	if si == fm._house_si() and not fm.crowded(fid):
+		return "beds_free"
+	var gz := _grow_gate(e, fid, si, lv)
+	return "" if gz == 0 else ("locked" if gz < 0 else String(DE.CAUSE_IDS[gz]))
 
 ## firm-grow: the subsidy (bp of sales) an owner counts on, per good: nothing while the town is behind with its bills
 ## and has stopped paying subsidies (Government._subsidies).
