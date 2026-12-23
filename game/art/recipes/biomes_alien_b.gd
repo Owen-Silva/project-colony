@@ -12,9 +12,9 @@ const Terrain = preload("res://game/art/recipes/terrain.gd")
 const Kit = preload("res://game/art/recipes/strange_kit.gd")
 const ArtSet = preload("res://game/art/art_set.gd")
 
-const BIOMES := ["rust"]
+const BIOMES := ["rust", "salt"]
 const CHANNELS := ["foliage", "ground", "water"]
-const IDS := {17: "rust"}
+const IDS := {17: "rust", 18: "salt"}
 enum { K_OPEN, K_FOREST, K_ROCK, K_SHORE, K_WATER, K_HIGH, K_ICE, K_SPARE }
 
 static func key(b: int) -> String:
@@ -24,12 +24,16 @@ static func grounds(b: int) -> Dictionary:
 	match key(b):
 		"rust":
 			return _rust_grounds()
+		"salt":
+			return _salt_grounds()
 	return {}
 
 static func ramps(biome: String) -> Dictionary:
 	match biome:
 		"rust":
 			return _rust_ramps()
+		"salt":
+			return _salt_ramps()
 	return {}
 
 static func variant_count(biome: String, channel: String) -> int:
@@ -69,6 +73,8 @@ static func _build_one(s, seed: int, k: String) -> void:
 	match k:
 		"rust":
 			_build_rust(s, seed)
+		"salt":
+			_build_salt(s, seed)
 
 ## Biome b's grounds and sprites at palette slot value `pal` (only this biome is drawn, never the whole file).
 static func build_variant(s, seed: int, b: int, pal: int) -> void:
@@ -80,7 +86,7 @@ static func build_variant(s, seed: int, b: int, pal: int) -> void:
 	Kit.pour(s, t, variant_map(k, pal_dict(pal)))
 
 static func panels() -> Array:
-	return [_rust_panel()]
+	return [_rust_panel(), _salt_panel()]
 
 # ==================================================================================================
 # RUST: red iron flats. Dark ironwood with verdigris crowns, plate trees, ochre organ pipes; banded
@@ -343,5 +349,285 @@ static func _rust_ramps() -> Dictionary:
 			{"name": "copper green", "RPOOL": RPOOL},
 			{"name": "tea brown", "RPOOL": Kit.hex("38201c 522e24 704230 946248 c0946e ecd4ac")},
 			{"name": "ink blue", "RPOOL": Kit.hex("18284a 223a62 325480 5078a0 82a8c2 cce0e6")},
+		],
+	}
+
+# ==================================================================================================
+# SALT: white hexagon crust, rose brine. Dead trees hung with salt, bleached snags, salt pillars;
+# red glasswort is the only thing that grows.
+# ==================================================================================================
+
+const SCRUST := [Color("#a89c98"), Color("#cfc7bf"), Color("#dfd9cf"), Color("#e8e3da"), Color("#f8f5ed")]
+const SBLUSH := [Color("#8e6f70"), Color("#bfa09a"), Color("#d1b5ac"), Color("#dec7bd"), Color("#f2e3da")]
+const SROCK := [Color("#4e4859"), Color("#7c7487"), Color("#a099a7"), Color("#c1bbc4"), Color("#e6e1e5")]
+const SSHORE := [Color("#a07a78"), Color("#cca79c"), Color("#dabcaf"), Color("#e6cec1"), Color("#f6e6da")]
+const SHIGH := [Color("#8b8794"), Color("#bcb9c3"), Color("#cfccd4"), Color("#dfdde3"), Color("#f5f3f7")]
+const SGYP := [Color("#7d7066"), Color("#a89a8a"), Color("#bbae9c"), Color("#cabfae"), Color("#e6ddcd")]
+const SBRINE := [Color("#7c3a5c"), Color("#a65479"), Color("#ba6a8b"), Color("#d08aa2"), Color("#e8b2bf"), Color("#fbe2e2")]
+const SPIL := [Color("#655f73"), Color("#9790a5"), Color("#c3bdcb"), Color("#e3dfe7"), Color("#fdfcfb")]
+const SWOOD := [Color("#41363c"), Color("#6e5d5b"), Color("#9c897e"), Color("#c6b5a3"), Color("#e9ddca")]
+const SWORT := [Color("#5d2536"), Color("#973f4b"), Color("#cb6c68"), Color("#f0a592")]
+const SLEAF := [Color("#3c4634"), Color("#64734a"), Color("#929f62"), Color("#c3ca88")]
+const SHAL := [Color("#8b5472"), Color("#bd829f"), Color("#e2b0c5"), Color("#fce6ee")]
+
+static func _salt_grounds() -> Dictionary:
+	return {
+		K_OPEN: ["salt_crust", 6.0, 5.0, 4.0, SCRUST[0]],
+		K_FOREST: ["salt_blush", 7.0, 5.0, 5.0, SBLUSH[0]],
+		K_ROCK: ["salt_rock", 3.0, 4.0, 3.0, SROCK[0]],
+		K_SHORE: ["salt_shore", 2.0, 3.0, 2.0, SSHORE[0]],
+		K_WATER: ["salt_brine", 0.0, 0.0, 0.0, SBRINE[0]],
+		K_HIGH: ["salt_terrace", 9.0, 5.0, 4.0, SHIGH[0]],
+		K_SPARE: ["salt_gypsum", 4.0, 3.0, 3.0, SGYP[0]],
+	}
+
+static func _build_salt(s, seed: int) -> void:
+	s.add_ground("salt_crust", _sa_crust(seed + 18001, SCRUST, 17.0))
+	s.add_ground("salt_blush", _sa_crust(seed + 18002, SBLUSH, 9.0))
+	s.add_ground("salt_rock", Kit.g_rock(seed + 18003, SROCK))
+	s.add_ground("salt_shore", Kit.g_sand(seed + 18004, SSHORE, 0.7, 0.3))
+	s.add_ground("salt_brine", Kit.g_water(seed + 18005, SBRINE, 0.4))
+	s.add_ground("salt_terrace", Kit.g_plates(seed + 18006, SHIGH, 14.0, 1.6))
+	s.add_ground("salt_gypsum", Kit.g_sand(seed + 18007, SGYP, 0.4, 0.7))
+	s.add_ground("salt_cliff", Kit.g_strata(seed + 18008, SROCK, [[12, 3], [5, 1], [8, 2], [14, 3], [4, 1], [9, 2], [7, 3], [5, 2]]))
+	var w := "bio/salt/"
+	for v in 2:
+		Kit.add(s, w + "tree_hung%d" % v, _sa_hung(v, seed + 18100 + v * 7))
+		Kit.add(s, w + "tree_snag%d" % v, _sa_snag(v, seed + 18120 + v * 7))
+		Kit.add(s, w + "tree_pillar%d" % v, _sa_pillars(v, seed + 18140 + v * 7))
+	for v in 3:
+		Kit.add(s, w + "boulder%d" % v, _sa_boulder(v, seed + 18200 + v * 7))
+		Kit.add(s, w + "tuft%d" % v, _sa_tuft(v))
+		Kit.add(s, w + "flower%d" % v, _sa_flower(v))
+	Kit.add(s, w + "bush/berries", _sa_bush(seed + 18300, true))
+	Kit.add(s, w + "bush/picked", _sa_bush(seed + 18300, false))
+
+# --- Salt grounds ---
+
+## Dried brine pan: flat cells inside thin raised ridges (lit on top, a soft shade on the lee side).
+static func _sa_crust(seed: int, r: Array, size: float) -> Image:
+	var im := Px.img(64, 64)
+	var ce := Kit.cells(Kit.spread(seed, size), 1.3)
+	var id: PackedInt32Array = ce[0]
+	var ed: PackedFloat32Array = ce[1]
+	for y in 64:
+		for x in 64:
+			var i := y * 64 + x
+			var t := 2 if Px.hash3(id[i], 7, seed) % 3 else 3
+			if Px.noise(x, y, seed + 5, 16.0, 64) > 0.72:
+				t = 1 if t == 2 else 2
+			var lee := posmod(y - 1, 64) * 64 + posmod(x - 1, 64)
+			if ed[i] < 0.9 and Px.noise(x, y, seed + 9, 8.0, 64) > 0.3:       # ridges break off here and there
+				t = 4
+			elif ed[lee] < 0.9:
+				t = 1
+			im.set_pixel(x, y, r[t])
+	for p: Vector2i in Kit.spread(seed + 7, 21.0):                      # single grains that catch the light
+		Kit.wput(im, p.x, p.y, r[4]); Kit.wput(im, p.x + 1, p.y + 1, r[0])
+	return im
+
+# --- Salt sprites ---
+
+## One shelf of salt on a bough: a rounded top and a hem of short drips.
+static func _sa_shelf(c: Image, x: float, y: float, hw: float, hh: float, sd: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	for px in range(floori(x - hw), ceili(x + hw)):
+		var u := (px + 0.5 - x) / hw
+		if absf(u) >= 1.0:
+			continue
+		var up := sqrt(1.0 - u * u) * hh
+		var low := (1.0 - u * u) * 2.0 + [0.0, 3.0, 1.0, 5.0, 2.0][Px.hash3(px / 2, 3, sd) % 5] * (1.0 - absf(u) * 0.6)
+		for py in range(floori(y - up), ceili(y + low)):
+			var f := (py - (y - up)) / (up + low)
+			var i := 4 if f < 0.24 and u < 0.45 else (3 if f < 0.5 else (2 if f < 0.76 else 1))
+			if u > 0.5 or (px % 2 and py > y + 1):
+				i -= 1
+			Px.put(L, px, py, SPIL[maxi(i, 1)])
+	Kit.on(c, L, SPIL[0])
+
+## A dead tree hung with salt: dark wood below and between the white shelves.
+static func _sa_hung(v: int, sd: int) -> Dictionary:
+	var c := Px.img(88, 100)
+	var cx := 44.0
+	var gy := 88.0
+	var s := 1.0 if v == 0 else -1.0
+	var L := Px.img(88, 100)
+	for q in [[-7.0, 0.5], [7.0, 0.0], [-2.5, 1.8]]:
+		Kit.limb(L, Vector2(cx, gy - 5), Vector2(cx + q[0], gy + q[1]), 2.4, 1.0, 0.0, SWOOD)
+	Kit.limb(L, Vector2(cx, gy), Vector2(cx + 2 * s, gy - 60), 3.9, 1.6, 2.0 * s, SWOOD)
+	var sh: Array = [[-10, -23, 10.0], [11, -29, 11.0], [-9, -39, 10.5], [8, -46, 9.0], [-3, -55, 8.0], [3, -63, 5.0]] if v == 0 else \
+		[[12, -21, 9.0], [-10, -28, 12.0], [9, -38, 11.0], [-7, -48, 9.0], [3, -58, 7.0]]
+	for q in sh:
+		Kit.limb(L, Vector2(cx + s, gy + q[1] + 9), Vector2(cx + q[0] * s, gy + q[1] + 1), 1.9, 1.2, 0.0, SWOOD)
+	Kit.on(c, L, P.INK_SOFT)
+	for i in sh.size():
+		_sa_shelf(c, cx + sh[i][0] * s, gy + sh[i][1], sh[i][2], 4.4, sd + i)
+	return Kit.fin(c, Vector2i(44, 89), Kit.SWAY, 0, [13.0, 5.5, 3.0, 0.5])
+
+## Bleached snag: bare forked wood, crusted white where the brine once stood.
+static func _sa_snag(v: int, sd: int) -> Dictionary:
+	var c := Px.img(88, 92)
+	var cx := 44.0
+	var gy := 80.0
+	var s := 1.0 if v == 0 else -1.0
+	var L := Px.img(88, 92)
+	for q in [[-9.0, 0.5], [9.0, 0.0], [-3.0, 2.0], [4.0, 2.0]]:
+		Kit.limb(L, Vector2(cx, gy - 6), Vector2(cx + q[0], gy + q[1]), 3.0, 1.0, 0.0, SWOOD)
+	var f := Kit.limb(L, Vector2(cx, gy), Vector2(cx - 3 * s, gy - 28), 5.0, 3.6, -2.0 * s, SWOOD)
+	var arms: Array = [[-16, -50, 2.6, -5.0], [6, -60, 3.0, 4.0], [17, -44, 2.2, 5.0]] if v == 0 else [[-12, -57, 3.0, -4.0], [13, -52, 2.6, 5.0]]
+	for a in arms:
+		var e := Vector2(cx + a[0] * s, gy + a[1])
+		Kit.limb(L, f, e, a[2], 1.0, a[3] * s, SWOOD)
+		var m := f.lerp(e, 0.6)
+		Kit.limb(L, m, m + Vector2(7.0 * signf(a[0]) * s, -8.0), 1.5, 0.8, 1.0, SWOOD)
+		Kit.limb(L, f.lerp(e, 0.8), f.lerp(e, 0.8) + Vector2(-5.0 * signf(a[0]) * s, -7.0), 1.2, 0.7, 0.0, SWOOD)
+	Kit.on(c, L, P.INK_SOFT)
+	var H := Px.img(88, 92)                                  # the crust: a skirt of salt round the foot
+	for y in range(int(gy) - 11, int(gy) + 1):
+		for x in range(22, 68):
+			if L.get_pixel(x, y).a < 0.5:
+				continue
+			var hem := gy - 5.0 - Px.hash3(x / 2, 1, sd) % 6
+			if y >= hem:
+				H.set_pixel(x, y, SPIL[4] if x < cx - 2 else (SPIL[3] if x < cx + 2 else SPIL[2]))
+	c.blend_rect(H, Rect2i(0, 0, 88, 92), Vector2i.ZERO)
+	return Kit.fin(c, Vector2i(44, 81), Kit.SWAY, 0, [12.0, 5.0, 3.0, 0.5])
+
+## One lumpy pillar grown by drips: swollen rings, a lit left flank, a round cap.
+static func _sa_pillar(c: Image, x: float, gy: float, h: float, hw: float, sd: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	for y in range(int(gy - h), int(gy) + 1):
+		var f := clampf((gy - y) / h, 0.0, 1.0)
+		var k := (gy - y) / 7.0 + Px.rand01(sd, 1, 2)
+		var bulge := absf(sin(k * PI))
+		var w := hw * (1.12 - 0.42 * f) * (0.84 + 0.2 * bulge)
+		if f > 0.9:
+			w *= sqrt(maxf(1.0 - pow((f - 0.9) / 0.1, 2.0), 0.05))
+		for px in range(floori(x - w), ceili(x + w)):
+			var u := (px + 0.5 - x) / w
+			if absf(u) > 1.0:
+				continue
+			var i := 4 if u < -0.35 else (3 if u < 0.15 else (2 if u < 0.62 else 1))
+			if bulge < 0.3:
+				i -= 1
+			if gy - y < 3:
+				i -= 1
+			L.set_pixel(px, y, SPIL[clampi(i, 0, 4)])
+	Kit.on(c, L, P.INK_SOFT)
+
+static func _sa_pillars(v: int, sd: int) -> Dictionary:
+	var c := Px.img(80, 92)
+	var gy := 80.0
+	var a: Array = [[-4, -2, 58.0, 7.6], [9, -1, 40.0, 6.6], [-13, 0, 27.0, 5.6], [2, 1, 18.0, 5.6], [15, 1, 13.0, 4.4]] if v == 0 else \
+		[[6, -2, 52.0, 7.4], [-7, -1, 44.0, 7.0], [14, 0, 22.0, 5.4], [-15, 1, 16.0, 4.8], [0, 1, 24.0, 5.8]]
+	for i in a.size():
+		_sa_pillar(c, 40.0 + a[i][0], gy + a[i][1], a[i][2], a[i][3], sd + i)
+	return Kit.fin(c, Vector2i(40, 81), Kit.SWAY, 0, [16.0, 6.5, 2.5, 0.5])
+
+static func _sa_boulder(v: int, sd: int) -> Dictionary:
+	var c := Px.img(60, 46)
+	var gy := 36.0
+	var rx: float = [12.0, 9.0, 14.0][v]
+	if v == 1:                                               # a heap of salt cubes
+		for q in [[24, 24, 8, 3], [33, 26, 7, 3], [28, 18, 7, 3]]:
+			_sa_cube(c, q[0], q[1], q[2])
+	else:
+		Kit.rock(c, 30.0, gy, rx, [9.0, 7.0, 10.0][v], sd, SPIL, P.INK_SOFT)
+	if v == 2:
+		_sa_cube(c, 40, 28, 7)
+	return Kit.fin(c, Vector2i(30, int(gy)), 0, 0, [rx, rx * 0.4, 2.0, 0.0])
+
+## Halite cube: lit top, mid front, shaded side.
+static func _sa_cube(c: Image, x: int, y: int, a: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var d := maxi(a / 3, 2)
+	for i in d:
+		for k in a:
+			L.set_pixel(x + k + d - i - 1, y - d + i, SHAL[3])
+	for j in a:
+		for k in a:
+			L.set_pixel(x + k, y + j, SHAL[2] if j > 0 and k > 0 else SHAL[3])
+		for i in d:
+			L.set_pixel(x + a + i, y + j - i - 1, SHAL[1])
+	for k in a:
+		L.set_pixel(x + k, y + a - 1, SHAL[1])
+	Kit.on(c, L, SHAL[0])
+
+const STUFTS := [
+	["..h...h...", "h.l.h.l.h.", "l.m.l.m.l.", "m.l.m.l.m.", ".mm.mlmm..", "..mdmdm...", "...ddd...."],
+	[".h..h..", ".l.hl.h", "hm.lm.l", "lmlmmlm", ".mdmdm.", "..ddd.."],
+	["...h....", "h..l.h..", "l.hm.l.h", "ml.mlm.l", ".mlmmdlm", "..mdmdm.", "...ddd.."],
+]
+
+## Glasswort: jointed fleshy fingers, red at the tips.
+static func _sa_tuft(v: int) -> Dictionary:
+	return Kit.stamp(STUFTS[v], {"h": SWORT[3], "l": SWORT[2], "m": SWORT[1] if v != 1 else SLEAF[2], "d": SWORT[0] if v != 1 else SLEAF[1]}, Kit.SWAY)
+
+## Flat: a rose of salt blades, a small brine eye, scattered cubes.
+static func _sa_flower(v: int) -> Dictionary:
+	var c := Px.img(26, 22)
+	var g := {"h": SHAL[3], "l": SHAL[2], "m": SHAL[1], "d": SHAL[0], "w": SPIL[4], "g": SPIL[2]}
+	match v:
+		0:
+			Plants._stamp(c, 5, 5, ["...hl...", ".hl.lmh.", "hllhmlmm", ".lhhllm.", "hlmllmmd", ".mm.mdd.", "...md..."], g)
+		1:
+			Plants._stamp(c, 4, 6, ["..wwww...", ".wmmmmwg.", "wmddddmwg", "wmdddlmwg", ".wmllmwg.", "..wwwgg.."], g)
+		2:
+			Plants._stamp(c, 5, 5, ["hhl......", "hlm...hl.", "lmd...lm.", "...hh....", "...lm....", "........."], g)
+	return Kit.fin(c, Vector2i(11, 12), 0)
+
+## Food: a glasswort cushion, green heart and red fingers; the berries sit in the green.
+static func _sa_bush(sd: int, ripe: bool) -> Dictionary:
+	var c := Px.img(52, 42)
+	for q in [[-6, -10, 8.0, 5.5], [6, -11, 8.5, 6.0], [0, -7, 10.0, 6.0], [-9, -5, 6.0, 4.6], [9, -5, 6.0, 4.6]]:
+		var L := Px.img(52, 42)
+		Px.shaded_ellipse(L, 26.0 + q[0], 32.0 + q[1], q[2], q[3], SLEAF, 0, 3, true)
+		Kit.on(c, L, P.INK_SOFT)
+	for i in 13:                                             # red tips all over the crown
+		var a := Px.rand01(i, 1, sd) * TAU
+		var r := sqrt(Px.rand01(i, 2, sd))
+		var x := int(26 + cos(a) * r * 13.0)
+		var y := int(23 + sin(a) * r * 8.0)
+		Px.tint(c, x, y, SWORT[3]); Px.tint(c, x, y + 1, SWORT[2]); Px.tint(c, x, y + 2, SWORT[1])
+	if ripe:
+		for q in [[-9, -13], [-3, -11], [5, -15], [9, -10], [-12, -6], [0, -6], [-5, -4], [6, -5], [11, -4]]:
+			Kit.berry(c, 26 + q[0], 32 + q[1])
+	return Kit.fin(c, Vector2i(26, 32), 0, 0, [13.0, 5.0, 2.0, 0.0])
+
+static func _salt_panel() -> Dictionary:
+	var gr := _salt_grounds()
+	var w := "bio/salt/"
+	return Kit.panel("salt", "Salt flats", "strange planet", {".": gr[K_OPEN], "f": gr[K_FOREST], "r": gr[K_ROCK],
+			"s": gr[K_SHORE], "~": gr[K_WATER], "^": gr[K_HIGH], "i": gr[K_WATER], "b": gr[K_SPARE]},
+		{"tree": [w + "tree_hung0", w + "tree_hung1", w + "tree_snag0", w + "tree_snag1", w + "tree_pillar0", w + "tree_pillar1"],
+			"boulder": [w + "boulder0", w + "boulder1", w + "boulder2"],
+			"tuft": [w + "tuft0", w + "tuft1", w + "tuft2"], "flower": [w + "flower0", w + "flower1", w + "flower2"],
+			"bush": [w + "bush/berries"]},
+		{"cliff": "salt_cliff", "nomirror": ["cliff", "farmland", "salt_cliff"], "cliff_top": SHIGH[4],
+			"shallow": SBRINE[4], "foam": SBRINE[5]}, 18500)
+
+static func _salt_ramps() -> Dictionary:
+	return {
+		"fixed": [P.BERRY, SWOOD, SPIL],
+		"foliage": [
+			{"name": "red glasswort", "SWORT": SWORT, "SLEAF": SLEAF, "SHAL": SHAL},
+			{"name": "gold glasswort", "SWORT": Kit.hex("5e3a1c 9c6828 d29e44 f2d488"), "SLEAF": Kit.hex("344440 54706a 84a296 bcd0c0"),
+				"SHAL": Kit.hex("8c6838 c09a58 e4c88a fcf0cc")},
+			{"name": "violet glasswort", "SWORT": Kit.hex("38265e 5c4494 8e74c4 c4aeec"), "SLEAF": Kit.hex("2c4448 44706e 74a49a b4d2c2"),
+				"SHAL": Kit.hex("4a688e 7a9ec0 aacce2 e4f4fc")},
+		],
+		"ground": [
+			{"name": "white pan", "SCRUST": SCRUST, "SBLUSH": SBLUSH, "SROCK": SROCK, "SSHORE": SSHORE, "SHIGH": SHIGH, "SGYP": SGYP},
+			{"name": "cream pan", "SCRUST": Kit.hex("ac9874 d2c49c e2d6b0 ece2c0 faf4dc"), "SBLUSH": Kit.hex("8c7850 b8a474 ccb88a dac8a0 f0e4c4"),
+				"SROCK": Kit.hex("544a40 84766a a89a88 c8bca8 e8dfcc"), "SSHORE": Kit.hex("a08a50 c8b06e d8c284 e4d29c f6eac2"),
+				"SHIGH": Kit.hex("948a78 c2b8a4 d4ccb8 e4decc f6f2e4"), "SGYP": Kit.hex("70665a 988c7c aca08e beb4a2 dcd4c4")},
+			{"name": "blue pan", "SCRUST": Kit.hex("8c9cac b8c8d2 ccd8de dae4e8 f0f6f8"), "SBLUSH": Kit.hex("727c9c 9ca6c0 b2bad0 c4ccdc e2e6f0"),
+				"SROCK": Kit.hex("3e4858 66748a 8a9aae b0bece dae4ec"), "SSHORE": Kit.hex("80909a aab8be bec8cc ced8da e6eeee"),
+				"SHIGH": Kit.hex("7c8ca4 aab8ca c0ccda d2dce6 eef2f8"), "SGYP": Kit.hex("666e78 8c96a0 a2acb4 b6bec4 d6dce0")},
+		],
+		"water": [
+			{"name": "rose brine", "SBRINE": SBRINE},
+			{"name": "sky brine", "SBRINE": Kit.hex("38688c 5490b2 6ea6c4 90c0d8 bcdce8 ecf8fa")},
+			{"name": "mint brine", "SBRINE": Kit.hex("2c7468 48988a 62ae9c 88c6b2 b4decc e8f8ec")},
 		],
 	}
