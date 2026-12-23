@@ -25,6 +25,7 @@ extends "res://sim/econ/econ_module.gd"
 
 # --- tunables (move to defs_econ)
 const Levels = preload("res://sim/levels.gd")
+const LevelsGrowth = preload("res://sim/levels_growth.gd")
 const ENTRY_FIRST_Q := 1
 const INVEST_SHARE_BP := 400         # owners invest up to 4 % of their deposits per quarter
 const PIPELINE_SEEN_BP := 7500
