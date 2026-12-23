@@ -20,6 +20,9 @@ extends RefCounted
 ##   today; an away body needs Sim.add_visitor / set_present / the names on the same turn.
 
 const Sim = preload("res://sim/sim.gd")
+const Galaxy = preload("res://sim/space/galaxy.gd")
+const Ships = preload("res://sim/space/ship.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
 
 const HOME := 0
 const HOME_ONLY := ["pause", "speed"]
@@ -27,6 +30,8 @@ const HOME_ONLY := ["pause", "speed"]
 var home                 # body 0's Sim; bodies[HOME] is the same object
 var bodies := {}         # body id -> Sim
 var ids: Array = [HOME]  # the body ids, rising: every walk over the bodies uses this order
+var fleet = Ships.new()  # every ship of the game (sim/space/ship.gd); its ticks are this object's, never a planet's
+var _gal = null          # the galaxy, made from home's seed when first asked for: derived, never saved or hashed
 
 func _init(p_home = null) -> void:
 	home = p_home if p_home != null else Sim.new()
@@ -191,3 +196,76 @@ func from_dict(d: Dictionary) -> void:
 	ids = bodies.keys()
 	ids.sort()
 	set_net_out(out)
+
+# --- What the screens ask (handoffs/space-wire-api.md, frozen) ----------------------------------------------------------
+# Every call here is a look: it changes nothing a step reads.
+
+func gal():
+	if _gal == null or _gal.world_seed != home.seed:
+		_gal = Galaxy.new(home.seed)
+	return _gal
+
+## The one planet a ship can go to in the first release: the first solid planet of the home system. -1 = none.
+func target() -> int:
+	for id: int in gal().body_ids(Galaxy.system_of(HOME)):
+		if id != HOME and bool(gal().body(id).get("landable", false)):
+			return id
+	return -1
+
+func body_name(id: int) -> String:
+	return gal().body_name(id)
+
+func ships(pid := -1) -> Array:
+	var out: Array = []
+	for r: Dictionary in fleet.rows:
+		if pid < 0 or int(r.pid) == pid:
+			out.append(_ship_row(r))
+	return out
+
+func ship(id: int) -> Dictionary:
+	var r: Dictionary = fleet.ship(id)
+	return {} if r.is_empty() else _ship_row(r)
+
+func _ship_row(r: Dictionary) -> Dictionary:
+	var l: Dictionary = r.load
+	var goods: Array = (l.get("goods", []) as Array).duplicate(true)
+	var ph: int = fleet.phase(r, tick)
+	return {"id": int(r.id), "owner": int(r.pid), "from": int(r.from), "to": int(r.to), "start": int(r.t0), "end": int(r.t1),
+		"phase": ph, "phase_name": Ships.PH_NAME[ph], "name": String(r.get("name", "Ship %d" % int(r.id))),
+		"pad": int(r.get("pad", 0)), "at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
+		"soldiers": Manifest.soldiers_in(l), "goods": goods, "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
+
+## The planet his hero is on, minus the ship's id while he is aboard. Stub: home.
+func where(_pid: int) -> int:
+	return HOME
+
+## Stub: awake planets only.
+func planets_of(pid: int) -> Array:
+	return ids.filter(func(id): return bodies[id].player(pid) != null and bodies[id].player(pid).colony != null)
+
+## Stub.
+func asleep(_id: int) -> bool:
+	return false
+
+func trip_ticks(from: int, to: int) -> int:
+	return Ships.trip_ticks(gal(), from, to)
+
+## Stub.
+func why_launch(_pid: int, _pad: int, _to: int, _body := HOME) -> String:
+	return ""
+
+## Stub.
+func landing(_to: int, _x: int, _y: int, _ship := 0) -> String:
+	return ""
+
+## Stub.
+func good_spots(_to: int, _pid: int) -> Array:
+	return []
+
+## Stub.
+func news(_pid: int) -> Array:
+	return []
+
+## Stub.
+func can_order(_pid: int, _body: int, _type: String) -> String:
+	return ""
