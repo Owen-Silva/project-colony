@@ -5,7 +5,7 @@ host kit tools/host/colony-host.ps1, as on the mini PC) and six scripted friends
   p0 the admin; turns the sun and the weather on, declares the war, times a save every 5 minutes
   p1 leaves and returns at random times, closing properly        p2 the same, but its game is killed
   p3 its line goes dead for 25 s, or is cut, at random times      p4 a slow line (150 ms + 0..60 ms each way, 60 KB/s)
-  p5 plays the first tenth, stays away for days, comes back at 55%
+  p5 plays the first sixth, stays away for days, comes back at 55%
 p1 and p2 join at the same moment (first join, and again at 30% and 70%). At 50% everybody leaves for a while.
 The server: Stop Server at 20% and 80%, killed hard at 40% and 90%, the computer restarted at 60% (all of it killed).
 Judged: the same hash on every machine at every checkpoint; no reload nobody asked for; every friend keeps the colony it
@@ -230,8 +230,8 @@ class Friend:
         self.ctl = os.path.join(L.raw, "ctl-p%d-%d" % (self.i, self.runs))
         args = [L.a.godot, "--headless", "--path", ".", "-s", "tools/qa/server_life.gd", "--", "--role=p%d" % self.i,
                 "--port=%d" % (self.line.port if self.line else PORT), "--t0=%.3f" % L.t0, "--ctl=" + self.ctl, "--speed=%d" % L.a.speed]
-        if self.i:
-            args += ["--profile=%d" % self.i, "--code=" + L.code]
+        if self.i:   # (profile 1 is the server's own key = p0, so p1 starts at 2)
+            args += ["--profile=%d" % (self.i + 1), "--code=" + L.code]
         else:
             args += ["--war_at=%d" % (L.len * 0.15), "--army_at=%d" % (L.len * 0.35 if self.runs == 1 else -1)]
         if L.len < 1800:
@@ -433,7 +433,7 @@ class Life:
         for f in self.friends[1:]:
             f.next = self.away(0.05, 0.12)
         f5 = self.friends[5]
-        plan = [(0.10, lambda: f5.leave()), (0.20, self.server_stop), (0.30, self.twins), (0.40, self.server_kill), (0.50, self.empty),
+        plan = [(0.17, lambda: f5.leave()), (0.20, self.server_stop), (0.30, self.twins), (0.40, self.server_kill), (0.50, self.empty),
                 (0.56, f5.join), (0.60, self.reboot), (0.70, self.twins), (0.80, self.server_stop), (0.90, self.server_kill)]
         keep_at = 1800.0
         while self.t() < L:
@@ -476,6 +476,7 @@ def judge(out):
     bad = []
     cps, wins, saves, joins, facts, done = [], [], [], [], [], []
     colony = defaultdict(set)
+    reloads = 0
     errors = defaultdict(int)
     d = os.path.join(out, "logs")
     for f in sorted(os.listdir(d)):
@@ -497,7 +498,9 @@ def judge(out):
                 done.append((f, k))
             elif l.startswith("LIFE ev"):
                 facts.append((float(k["t"]), k["role"], l.split(" t=%s " % k["t"], 1)[1], f))
-                if " attached " in l:
+                if " attached first=false" in l:
+                    reloads += 1   # somebody else joined: every machine loads the world again, as designed
+                elif " attached " in l:
                     joins.append((float(k["t"]), k["role"], int(k["join_ms"]), int(k["tick"])))
                     colony[k["role"]].add(k["pid"])
     cps.sort()
@@ -530,6 +533,12 @@ def judge(out):
     for r, c in colony.items():
         if len(c) > 1:
             bad.append("%s had more than one colony: %s" % (r, sorted(c)))
+    for i in range(6):
+        if not colony["p%d" % i]:
+            bad.append("p%d never got in" % i)
+        for j in range(i):
+            if colony["p%d" % i] & colony["p%d" % j]:
+                bad.append("p%d and p%d have the same colony" % (j, i))
     for t, w, d2 in ev:
         if d2 == "NOBODY ASKED" or w == "server exit":
             bad.append("the server ended by itself at %.0f s (%s)" % (t, d2))
@@ -541,16 +550,18 @@ def judge(out):
     lost_max = 0.0
     for t, w, d2 in stops:
         up = next((u for u in ups if u > t), None)
-        before = [c for c in cps if c[0] <= t + (5 if w == "stop server" else 0)]
+        since = max([u for u in ups if u <= t] or [0.0])   # only this start of the server: the time it was down is not play
+        before = [c for c in cps if since <= c[0] <= t + (5 if w == "stop server" else 0)]
         after = sorted(j for j in joins if up and j[0] > up)
         if not up or not before or not after:
-            bad.append("nobody came back after the stop at %.0f s" % t)
+            bad.append("the stop at %.0f s: %s" % (t, "the server did not come back" if not up else "nobody came back" if not after
+                else "no hash since that start, so what it lost is not known"))
             continue
         first = min(after[:3], key=lambda j: j[3])
         last = max(before[-6:], key=lambda c: c[1])
         older = [c for c in before if c[1] <= first[3]]
         # (ticks first: a checkpoint comes only every few seconds, so the time is good to about 10 s)
-        lost = max(0.0, last[0] - max(older)[0]) if older and last[1] > first[3] else 0.0
+        lost = max(0.0, last[0] - (max(older)[0] if older else since)) if last[1] > first[3] else 0.0
         limit = AUTOSAVE + 20 if w == "kill server" else 10
         lost_max = max(lost_max, lost)
         print("  %6.0f s  %-28s back after %3.0f s; last seen tick %d, came back at tick %d: about %.0f s of play lost (limit %d)" % (
@@ -564,9 +575,8 @@ def judge(out):
     for t, dy in day_at:
         first_t.setdefault(int(dy), t)
     days = sorted(first_t)
-    print("\n-- per game day (medians; join = asking to playing; save = one save timed on the admin's PC; gap = longest stop of the world) --")
+    print("\n-- per game day (medians; join = asking to playing; save = one save timed on the admin's PC; gap = longest stop of the world, seen by p0) --")
     print("day  hours people bld turns/s tick_ms gap_ms  srv_MB cpu%  save_KB save_ms world_MB log_KB  joins join_s")
-    table = []
     step = 1 if len(days) <= 40 else 2
     for i in range(0, len(days), step):
         a = first_t[days[i]]
@@ -581,13 +591,13 @@ def judge(out):
                if float(y["cpu_s"]) >= float(x["cpu_s"])]
         row = [days[i], a / 3600, max(int(k["pop"]) for k in w), max(int(k["bld"]) for k in w),
                med([int(k["turns"]) / max(1.0, float(k["secs"])) for k in w]), med([int(k["tick_avg_us"]) / 1000 for k in w]),
-               max(int(k["maxgap_ms"]) for k in w), med([int(k["rss_kb"]) // 1024 for k in m]), med(cpu), int(m[-1]["save_bytes"]) // 1024,
+               max(int(k["maxgap_ms"]) for k in ([k for k in w if k["role"] == "p0"] or w)), med([int(k["rss_kb"]) // 1024 for k in m]), med(cpu), int(m[-1]["save_bytes"]) // 1024,
                med([int(k["ms"]) + int(k["parse_ms"]) for k in s]), int(m[-1]["world_bytes"]) / 1048576, int(m[-1]["log_bytes"]) // 1024,
                len(j), max(j) if j else 0]
-        table.append(row)
         print("%3d %6.2f %6d %3d %7.1f %7.1f %6d %7d %4.0f %8d %7d %8.1f %6d %6d %6.1f" % tuple(row))
     # 5. the rest
-    print("\n-- friends sent off that nobody asked for: %d --" % len(odd))
+    print("\n-- friends sent off that nobody asked for: %d %s; world loaded again because somebody joined: %d --" % (
+        len(odd), dict(sorted((r, sum(o[1] == r for o in odd)) for r in {o[1] for o in odd})), reloads))
     for o in odd[:12]:
         print("  %.0f s %s %s" % o)
     print("\n-- what they did --")
