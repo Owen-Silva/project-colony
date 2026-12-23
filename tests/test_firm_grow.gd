@@ -376,7 +376,7 @@ func test_firm_grow_panel_names_the_right_good(t) -> void:
 		var good: String = x[2]
 		var hint := "" if good == "" else ". A shortage of %s or a subsidy would help" % good
 		fm.profit_ema[fid] = -5
-		var d := {"score": 20, "need": 30, "block": "", "parts": [["busy", 15], ["far", 4]]}
+		var d := {"score": 20, "need": 30, "block": "", "parts": [["roomy", 0] if good == "" else ["busy", 15], ["far", 4]]}
 		var w: String = P.company_wait(c, b, d)
 		t.check(w == "it makes no profit" + hint, "%s, no profit: %s" % [x[0], w])
 		w = P.company_wait(c, b, {"score": 50, "need": 30, "block": "", "parts": [["short_output", 30]]})
@@ -493,7 +493,9 @@ func test_firm_grow_no_second_upgrade_by_the_company(t) -> void:
 		if busy:
 			var why: String = LG.Levels.apply_upgrade(r[0].colony, {"id": int(r[2].id), "to": 2, "by": 0})
 			t.check(why == "", "the state's upgrade starts: '%s'" % why)
+		e.sim = r[0]          # as in a step: the economy reaches the town's buildings
 		e.entry._exp_run(e)
+		e.sim = null
 		t.check((int(e.firms.proj[fid]) < 0) == busy and r[2].has("eup") != busy,
 			"%s: project %d" % ["the state builds, the company waits" if busy else "else it starts", int(e.firms.proj[fid])])
 
@@ -517,7 +519,9 @@ func test_firm_grow_a_level_already_built_is_free(t) -> void:
 		e.entry._cand = PackedInt64Array([fid, e.firms.serial_of(fid)])
 		e.entry._ci = 0
 		e.entry._done = 0
+		e.sim = r[0]          # as in a step: the economy reaches the town's buildings
 		e.entry._exp_run(e)
+		e.sim = null
 		t.check(int(e.firms.level[fid]) == 2 and (int(e.firms.proj[fid]) >= 0) == (to == 3), "step to %d: level %d, project %d" % [to, int(e.firms.level[fid]), int(e.firms.proj[fid])])
 		if to == 2:
 			t.check(e.ledger.bal(acct) == cash and not r[2].has("eup"), "nothing paid, nothing built")
