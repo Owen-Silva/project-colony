@@ -358,3 +358,25 @@ func test_held_a_deal_is_not_taken_asleep(t) -> void:
 	no["body"] = to
 	var ok: Dictionary = ls._gate("deal", 0, no, 100)
 	t.check(ok.get("op") == "decline" and int(ok.get("body", -1)) == to and dropped.size() == 1, "a no goes through: %s" % [ok])
+
+## A ship order waits for a sleeping planet and he leaves the game before it wakes: the ship stays as it is, with one line.
+func test_held_an_order_of_one_who_left(t) -> void:
+	var g := Z._away()
+	var u = g[0]
+	var to: int = g[1]
+	var pad: int = F._rocket(u)
+	F._do(u, Commands.space_load(0, pad, {"people": F._people(u, 1), "goods": [[Defs.Res.BREAD, 40]]}))
+	F._do(u, Commands.space_launch(0, pad, to))
+	var id: int = u.fleet.rows[0].id
+	F._arrive(u, id)
+	t.check(_until(u, to, false, 3 * Rest.SOON), "it sleeps: '%s'" % _why(u, to))
+	F._do(u, Commands.space_load(0, -id, {"goods": [[Defs.Res.BREAD, 7]]}), 0, to)
+	F._do(u, Commands.player_offline(0, 0), -1)
+	t.check(not u.online(0), "he left")
+	t.check(_until(u, to, true, Rest.CALL + 2), "it wakes for his order")
+	u.step()
+	u.step()
+	var said := 0
+	for b: int in u.ids:
+		said += u.bodies[b].events.count(F.Flights.E_LEFT)
+	t.check(u._orders.is_empty() and u.ship(id).goods.is_empty() and said == 1, "nothing aboard, told once: %s %d" % [u.ship(id).goods, said])

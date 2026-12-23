@@ -35,6 +35,7 @@ const E_STORE := "Storage is full. The rest stays aboard."
 const E_WORLD_CAP := "Too many planets are busy right now. Wait until everybody has left one of them."
 const HERO_ONLY := "The others wait in your ship because the town is full."
 const ALL_WAIT := "Your ship waits over %s because the town there is full."
+const E_LEFT := "You left before your ship could do that. Give the order again."
 const E_OWN_CAP := "You can run one town away from home at a time. Fly home from %s first and let it rest."
 
 # --- Reading an order --------------------------------------------------------------------------------------------------
@@ -93,7 +94,10 @@ static func order(u, cmd: Dictionary) -> void:
 	var pid := 0
 	if cmd.get("by") != null:
 		pid = whole(cmd.by)
-	if pid < 0 or pid >= u.home.players.size() or not u.online(pid):
+	if pid < 0 or pid >= u.home.players.size():
+		return
+	if not u.online(pid):
+		tell(u, pid, -1, E_LEFT)        # it waited for a planet to wake, and he is gone
 		return
 	var ty := String(cmd.type)
 	var body: int = u.body_of(cmd) if ty in ["space_load", "space_unload", "space_launch"] else -1
