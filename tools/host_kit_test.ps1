@@ -25,7 +25,8 @@ function Server { return Get-Process ProjectColony -ErrorAction SilentlyContinue
 $up = 'The server is up. Invite code: [A-Z0-9-]+'
 
 $r = Kit @('-Status'); Check 'status before any setup says so' ($r.Out -match 'No server was ever set up') $r.Out
-$r = Kit @('-Setup', '-Unattended', '-Exe', $Exe, '-World', $World, '-Port', '41796', '-Address', 'none')
+$r = Kit @('-Setup', '-Unattended', '-Exe', $Exe, '-World', $World, '-Port', '41796', '-Address', 'none'); $s = Kit @('-Status')
+Check 'status after the set up, before the first start' ($r.Code -eq 0 -and $s.Code -eq 0 -and $s.Out -match 'NOT RUNNING' -and $s.Out -match 'Starts with Windows: no') $s.Out
 $set = (Get-Item (Join-Path $Kit 'host.json')).LastWriteTime
 $h = Start-Kit; [void]$h.Handle
 Check 'starts and shows the invite code' (Wait-Lines $up 1 120) (Get-Content $HostLog -Raw -ErrorAction SilentlyContinue)

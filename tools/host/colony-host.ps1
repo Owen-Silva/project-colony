@@ -149,7 +149,7 @@ function Get-Server($c) {
 }
 
 function Last-Line([string]$file, [string]$pattern) {
-    if (-not (Test-Path -LiteralPath $file)) { return '' }
+    if (-not $file -or -not (Test-Path -LiteralPath $file)) { return '' }
     $m = Select-String -LiteralPath $file -Pattern $pattern | Select-Object -Last 1
     if ($m) { return $m.Line.Trim() }
     return ''
