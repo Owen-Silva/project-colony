@@ -98,9 +98,13 @@ func build() -> void:
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
 		var w := EUI.cell(row, "", 96)    # fs-fix-econ #8: "Year 1, day 12"
 		w.add_theme_color_override(&"font_color", EUI.MUTED)
-		var t := EUI.cell(row, "", 60)
+		w.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		var t := EUI.label(row, "")       # look-fix: a long story wraps and takes an older one's line (_fit_news)
+		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		GameTheme.set_min(t, Vector2(60, 0))
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		news_rows.append({"row": row, "when": w, "text": t})
+	lines.resized.connect(_fit_news)
 
 
 ## One headline plaque: [title ... arrow change] over [VALUE (2x) ... sub note].
@@ -294,9 +298,12 @@ func _fill(s: Dictionary, key: String, val: String, subs: Array, chg: Array, hea
 		return
 	var d := int(chg[0])
 	var col: Color = P.BRASS[1] if up == 0 or d == 0 else EUI.trend_color(d, up > 0)
-	(p.arrow as Arrow).set_dir(signi(d), col)
+	(p.arrow as Arrow).set_dir(signi(d), col if d != 0 else Color(0, 0, 0, 0))     # no change = no arrow, no dash
 	(p.chg as Label).text = String(chg[1])
 	(p.chg as Label).add_theme_color_override(&"font_color", col)
+
+## look-fix: a change that reads as 0: the words, no arrow, no colour.
+const NO_CHANGE := [0, "no change"]
 
 ## Change in percentage points since the first day of the history.
 func _chg_pts(hist: Dictionary, k: String) -> Array:
@@ -304,7 +311,7 @@ func _chg_pts(hist: Dictionary, k: String) -> Array:
 	if a.size() < 2:
 		return []
 	var d := int(a[a.size() - 1]) - int(a[0])
-	return [d, EUI.pct_signed(d).replace("%", " pts")]
+	return [d, EUI.pct_signed(d).replace("%", " pts")] if EUI.shown_bp(d) != 0 else NO_CHANGE
 
 ## Relative change (bp of the first value) since the first day of the history.
 func _chg_rel(hist: Dictionary, k: String) -> Array:
@@ -312,14 +319,14 @@ func _chg_rel(hist: Dictionary, k: String) -> Array:
 	if a.size() < 2 or int(a[0]) == 0:
 		return []
 	var d := int((float(a[a.size() - 1]) - float(a[0])) * 10000.0 / absf(float(a[0])))
-	return [d, EUI.pct_signed(d)]
+	return [d, EUI.pct_signed(d)] if EUI.shown_bp(d) != 0 else NO_CHANGE
 
 func _chg_abs(hist: Dictionary, k: String) -> Array:
 	var a: Array = hist.get(k, [])
 	if a.size() < 2:
 		return []
 	var d := int(a[a.size() - 1]) - int(a[0])
-	return [d, ("+" if d > 0 else "") + EUI.short(d)]
+	return [d, ("+" if d > 0 else "") + EUI.short(d)] if d != 0 else NO_CHANGE
 
 func _update_charts(s: Dictionary, hist: Dictionary) -> void:
 	var day := int(s.get("day", 0))
@@ -380,6 +387,24 @@ func early_text(s: Dictionary, days: int) -> Array:
 			EUI.index_text(int(ind.get("cpi", DE.INDEX_BASE))), EARLY_DAYS, days],
 	]
 
+## The Latest card keeps its three lines of text: when a story needs two, the oldest story steps aside. Runs when the
+## stories or the card's width change.
+func _fit_news() -> void:
+	var used := 0
+	for i in news_rows.size():
+		var l: Label = news_rows[i].text
+		var row: Control = news_rows[i].row
+		var w: float = (row.get_parent() as Control).size.x - (news_rows[i].when as Label).get_combined_minimum_size().x - GameTheme.px(4)
+		var n := 1
+		var f := l.get_theme_font(&"font")
+		if f != null and w > 1.0 and l.text != "":
+			var fs := l.get_theme_font_size(&"font_size")
+			n = maxi(1, roundi(f.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, w, fs).y / maxf(1.0, f.get_height(fs))))
+		var on := i == 0 or used + n <= news_rows.size()
+		used = used + n if on else news_rows.size()
+		if row.visible != on:
+			row.visible = on
+
 func _update_news(s: Dictionary) -> void:
 	var items := _newest(s, news_rows.size())
 	for i in news_rows.size():
@@ -400,7 +425,9 @@ func _update_news(s: Dictionary) -> void:
 			(r.text as Label).add_theme_color_override(&"font_color", EUI.BAD)
 		else:
 			(r.text as Label).remove_theme_color_override(&"font_color")
-		(r.row as Control).tooltip_text = "%s\nCause: %s" % [t, EUI.cause_text(int(it.get("cause", 0)))]
+		var why_words := EUI.news_why(it)
+		(r.row as Control).tooltip_text = t + ("\nWhy: " + why_words if why_words != "" else "")
+	_fit_news()
 
 static func _newest(s: Dictionary, n: int) -> Array:
 	var items: Array = []
@@ -521,7 +548,7 @@ static func gdp_card(s: Dictionary, from := 0) -> Array:
 	# stats._growth: the last year on the year before, or (in the second year) the last days/2 on the days/2 before
 	var vs := "real output %s on last year" % EUI.pct_signed(g) if closed >= 2 * DE.YEAR_DAYS \
 		else "real output of the last %d days %s on the %d before" % [closed / 2, EUI.pct_signed(g), closed / 2]
-	return [EUI.money_short(s, gdp), ["output"], [g, EUI.pct_signed(g) + (" yr" if closed >= 2 * DE.YEAR_DAYS else "")],
+	return [EUI.money_short(s, gdp), ["output"], [g, EUI.pct_signed(g) + (" yr" if closed >= 2 * DE.YEAR_DAYS else "")] if EUI.shown_bp(g) != 0 else NO_CHANGE,
 		"GDP %s over the last %d days (a year); %s." % [EUI.money(s, gdp), DE.YEAR_DAYS, vs]]
 
 ## The world day (the top bar's "Day N") on which the first economy year since the charter is over; 0 = no world.

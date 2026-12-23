@@ -717,7 +717,7 @@ func _place_toast() -> void:
 		return
 	var k := GameTheme.ui_scale
 	var view := _view()
-	_fit_toast_width(view.x, k)
+	_fit_toast_width(_toast_cap(view, k), k)
 	var sz := toast_box.get_combined_minimum_size()
 	toast_box.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	var pos := Vector2(floorf((view.x - sz.x) * 0.5), maxf(_bars().x, 0.0) + 4 * k)
@@ -771,6 +771,14 @@ func _place_toast() -> void:
 	if cmd_card.has_area():
 		keep_off.append(cmd_card.grow(2 * k))
 		below = maxf(below, cmd_card.end.y + 4 * k)
+	# look-fix 3: nor over the goal cards ("The town charter is signed..." hid the first steps' title and x) or the
+	# Health and Pack bars (the wide "No free crew..." message).
+	var goals := _goal_cards_rect()
+	if goals.has_area():
+		keep_off.append(goals.grow(2 * k))
+	var low_bars: Rect2 = _colony_hud.bottom_rect() if _colony_hud != null else Rect2()
+	if low_bars.has_area():
+		keep_off.append(low_bars.grow(2 * k))
 	var under_card := card.end.y + 4 * k if card.has_area() else pos.y
 	var slid := maxf(4 * k, minf(pos.x, left_of - sz.x))
 	var screens := open_screen_rects()
@@ -794,10 +802,8 @@ func _place_toast() -> void:
 			_fit_toast_width(room, k)
 			sz = toast_box.get_combined_minimum_size()
 		pos = Vector2(floorf((dr.end.x + view.x - sz.x) * 0.5), by)
-		var low: Rect2 = _colony_hud.bottom_rect() if _colony_hud != null else Rect2()
-		var beside: Array = keep_off + ([low.grow(2 * k)] if low.has_area() else [])
-		if sz.x > room or pos.y + sz.y > view.y - 4 * k or _toast_spot([pos], sz, beside, Vector2(-1, -1)).x < 0.0:
-			_fit_toast_width(dr.size.x, k)
+		if sz.x > room or pos.y + sz.y > view.y - 4 * k or _toast_spot([pos], sz, keep_off, Vector2(-1, -1)).x < 0.0:
+			_fit_toast_width(minf(dr.size.x, _toast_cap(view, k)), k)
 			sz = toast_box.get_combined_minimum_size()
 			var hd := desk.find_child("Header", true, false) as Control
 			pos = toast_over_screens([dr], sz, view, k, [hd.get_global_rect()] if hd != null else [])
@@ -828,20 +834,19 @@ func _place_toast() -> void:
 					sz = toast_box.get_combined_minimum_size()
 				fb = Vector2(floorf(gl + maxf(0.0, gr - gl - sz.x) * 0.5), below)
 				spots = []
-		pos = _toast_spot(spots, sz, keep_off, fb)
-		# lane play-fix: nor over the goal cards ("Storage is nearly full" sat on a Choose button)
-		var goals := _goal_cards_rect()
-		if goals.has_area() and Rect2(pos, sz).intersects(goals.grow(2 * k)):
-			var gl := goals.end.x + 4 * k
-			if left_of - gl >= 40 * k:
-				if sz.x > left_of - gl:
-					_fit_toast_width(left_of - gl + 8 * k, k)
-					sz = toast_box.get_combined_minimum_size()
-				pos.x = maxf(gl, minf(pos.x, left_of - sz.x))
+		pos = _toast_spot(spots, sz, keep_off, Vector2(-1, -1))
+		if pos.x < 0.0 and not spots.is_empty():
+			pos = _toast_lane(keep_off, sz, spots[0].y, view, k)
+			sz = toast_box.get_combined_minimum_size()
+		if pos.x < 0.0:
+			pos = fb
 		_toast_drop = _drop_under_marks(pos, sz, keep_off, k)
 		pos.y += _toast_drop
 	else:
 		pos = _toast_below_screens(screens, sz, keep_off, view, k)
+		if pos.x < 0.0:
+			pos = _toast_by_bar(screens, keep_off, view, k)
+			sz = toast_box.get_combined_minimum_size()
 		if pos.x < 0.0:
 			# lane v021-govfix G11: no free spot round the window (the Government / Economy window at 1280x720): the
 			# toast draws over the window's top edge (this layer is above the screens) instead of waiting hidden
@@ -878,8 +883,65 @@ func _toast_in_window(view: Vector2, k: float) -> Vector3:
 		var p: Vector2 = c.toast_spot(view, toast_box.get_combined_minimum_size())
 		if p.x >= 0.0:
 			return Vector3(p.x, p.y, 0)
-		_fit_toast_width(view.x, k)
+		_fit_toast_width(_toast_cap(view, k), k)
 	return Vector3(-1, -1, 0)
+
+## look-fix 3: the widest a message gets before it wraps (art px of text and bubble): one as wide as the window read as
+## a bar across the game and hid whatever stood in that row. Never wider than the view.
+const TOAST_MAX_ART := 320
+static func _toast_cap(view: Vector2, k: float) -> float:
+	return minf(view.x, (TOAST_MAX_ART + 8) * k)
+
+## look-fix 3: no window open and the usual spots are taken: the highest line from `from_y` down with a free stretch,
+## as near the middle as it goes; a stretch a little narrow for the text gets it on more lines. (-1, -1) = none, and the
+## message keeps its usual width.
+const TOAST_LANE_MIN := 130     # art px
+func _toast_lane(keep_off: Array, sz: Vector2, from_y: float, view: Vector2, k: float) -> Vector2:
+	var ys: Array = [from_y]
+	for r: Rect2 in keep_off:
+		if r.end.y > from_y:
+			ys.append(ceilf(r.end.y))
+	ys.sort()
+	for y: float in ys:
+		if y + sz.y > view.y - 4 * k:
+			break
+		var x: float = SurvivalHud.banner_free_x(keep_off, y, sz, view.x, 4.0 * k, 0.0)
+		if x >= 0.0:
+			return Vector2(floorf(x), y)
+		var span: Vector2 = SurvivalHud.banner_widest(keep_off, y, sz.y, view.x, 4.0 * k, 0.0)
+		if span.y - span.x < TOAST_LANE_MIN * k:
+			continue
+		_fit_toast_width(span.y - span.x + 8.0 * k, k)
+		var s2 := toast_box.get_combined_minimum_size()
+		x = SurvivalHud.banner_free_x(keep_off, y, s2, view.x, 4.0 * k, 0.0)
+		if x >= 0.0 and y + s2.y <= view.y - 4 * k:
+			return Vector2(floorf(x), y)
+		_fit_toast_width(_toast_cap(view, k), k)
+	return Vector2(-1, -1)
+
+## look-fix 3: a window is open and the message finds no spot round it at its usual width: on more lines in the corner
+## left of the menu bar, under the window. (-1, -1) = too narrow or too low there (a phone, a window to the bottom).
+func _toast_by_bar(screens: Array, keep_off: Array, view: Vector2, k: float) -> Vector2:
+	var bar: Rect2 = _colony_hud.menu_bar_rect() if _colony_hud != null and is_instance_valid(_colony_hud) else Rect2()
+	if not bar.has_area():
+		return Vector2(-1, -1)
+	var low := 0.0
+	for r: Rect2 in screens:
+		low = maxf(low, r.end.y + 2 * k)
+	var right := bar.position.x
+	var cluster: Rect2 = _colony_hud.bottom_rect()
+	if cluster.has_area():
+		right = minf(right, cluster.position.x)
+	right -= 4 * k
+	if right - 4 * k < TOAST_LANE_MIN * k:
+		return Vector2(-1, -1)
+	_fit_toast_width(right + 4 * k, k)
+	var sz := toast_box.get_combined_minimum_size()
+	var p := Vector2(floorf((right + 4 * k - sz.x) * 0.5), floorf(minf(bar.get_center().y - sz.y * 0.5, view.y - 2 * k - sz.y)))
+	if p.y >= low and p.x >= 0.0 and _toast_spot([p], sz, keep_off, Vector2(-1, -1)).x >= 0.0:
+		return p
+	_fit_toast_width(_toast_cap(view, k), k)
+	return Vector2(-1, -1)
 
 ## Lane v021-govfix2 G11: a toast wider than the screen (the charter's refusal at 1280x720 was 1372 px on a 1280 px
 ## view and ran off the right edge) wraps onto more lines inside the view instead. Acts on change only.
@@ -1026,7 +1088,8 @@ func open_screen_rects() -> Array:
 	return out
 
 ## v024-simp (item 14): the title rows of the open windows (screen rects): a window's `open_header_rect(view)` when
-## it has one (the Economy window: its rects lag a frame on open), else a visible "Header" row inside its panel.
+## it has one (the Economy window: its rects lag a frame on open), else a visible "Header" row inside its panel, else
+## the first row of its panel. look-fix 3: and its row of tabs, so a message over the window leaves both free.
 func open_screen_heads(view: Vector2) -> Array:
 	var out: Array = []
 	for c in _screen_nodes:
@@ -1039,11 +1102,27 @@ func open_screen_heads(view: Vector2) -> Array:
 			continue
 		if c.has_method("open_header_rect"):
 			out.append(c.open_header_rect(view))
-			continue
-		var h := p.find_child("Header", true, false) as Control
-		if h != null and h.is_visible_in_tree():
-			out.append(h.get_global_rect())
+		else:
+			var h := p.find_child("Header", true, false) as Control
+			if h == null:
+				h = _first_row(p)
+			if h != null and h.is_visible_in_tree():
+				out.append(h.get_global_rect())
+		for tb in [c.get(&"tabs"), c.get(&"tabs_grid"), p.find_child("Tabs", true, false) if c.get(&"tabs") == null else null]:
+			if tb is Control and (tb as Control).is_visible_in_tree():
+				out.append((tb as Control).get_global_rect())
 	return out
+
+## The title row of a window that did not name it: the first row (an HBox or its title) of its panel's column, else null.
+static func _first_row(p: Control) -> Control:
+	var n: Node = p
+	for i in 3:
+		if n.get_child_count() == 0:
+			return null
+		n = n.get_child(0)
+		if n is HBoxContainer or n is Label:
+			return n as Control
+	return null
 
 ## The first of `spots` where a `sz` toast covers none of `keep_off`, else `fallback`.
 static func _toast_spot(spots: Array, sz: Vector2, keep_off: Array, fallback: Vector2) -> Vector2:

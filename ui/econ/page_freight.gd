@@ -243,7 +243,7 @@ func _update_price(s: Dictionary, nat: int) -> void:
 			if not series.is_empty() else "after the first day")
 	var week := Prices.closes(_history, day, DE.FREIGHT, WEEK)
 	var avg := Prices.average(week)
-	var bp := Prices.trend_bp(nat, avg)
+	var bp := EUI.shown_bp(Prices.trend_bp(nat, avg))
 	var color := EUI.trend_color(bp, false)   # dearer freight costs shippers more
 	trend_arrow.set_dir(signi(bp), color)
 	trend_arrow.visible = bp != 0 and not week.is_empty()

@@ -483,6 +483,7 @@ func show_toast(text: String) -> void:
 ## old spot (the panel's bottom) half-covered the footer buttons; now it sits on the title row (labels only), in the
 ## gap between the date and "G or Esc to close" when it fits, its bottom kept above the tab row. Laid out from
 ## min sizes because the panel's rects lag a frame on open.
+const TOAST_MAX_ART := 320      # as ui/hud.gd
 func _place_toast() -> void:
 	if toast == null or not toast.visible:
 		return
@@ -492,6 +493,17 @@ func _place_toast() -> void:
 	toast.reset_size()
 	var view := (toast.get_parent() as Control).size
 	var ts := toast.size
+	var room := toast_room(view)
+	if room <= 0.0:      # look-fix 3: no title-row gap (closed, or the phone layout): a sensible width, more lines
+		room = minf(view.x - float(GameTheme.px(8)), float(GameTheme.px(TOAST_MAX_ART)))
+	if ts.x > room:      # words-1222: wraps into the gap, never over the tabs
+		toast_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		toast_label.custom_minimum_size.x = floorf(room - (ts.x - toast_label.get_combined_minimum_size().x))
+		toast_label.size = Vector2(toast_label.custom_minimum_size.x, 0.0)
+		toast.reset_size()
+		# the label counts its lines a frame later: its height now, from the font
+		ts = Vector2(toast.size.x, ts.y + float(_toast_lines() - 1) * float(toast_label.get_line_height()
+			+ toast_label.get_theme_constant(&"line_spacing")))
 	var y := view.y - ts.y - GameTheme.px(80)
 	var x := view.x * 0.5 - ts.x * 0.5
 	if _open and panel != null and _header != null:
@@ -501,15 +513,6 @@ func _place_toast() -> void:
 		var sep := float(_header.get_theme_constant(&"separation"))
 		var gap_l := r.position.x + title.get_combined_minimum_size().x + date_label.get_combined_minimum_size().x + sep * 2.0
 		var gap_r := r.end.x - _hint.get_combined_minimum_size().x - sep
-		var room := toast_room(view)
-		if room > 0.0 and ts.x > room:      # words-1222: wraps into the gap, never over the tabs
-			toast_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			toast_label.custom_minimum_size.x = floorf(room - (ts.x - toast_label.get_combined_minimum_size().x))
-			toast_label.size = Vector2(toast_label.custom_minimum_size.x, 0.0)
-			toast.reset_size()
-			# the label counts its lines a frame later: its height now, from the font
-			ts = Vector2(toast.size.x, ts.y + float(_toast_lines() - 1) * float(toast_label.get_line_height()
-				+ toast_label.get_theme_constant(&"line_spacing")))
 		var spot := toast_spot(view, ts)
 		if spot.x >= 0.0:
 			x = spot.x

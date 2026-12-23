@@ -331,7 +331,7 @@ func _process(d: float) -> bool:
 		_t = 0.0
 	elif _step == 4 and _t > 1.2:
 		var ov = main.overview.find_child("StorageRent", true, false)
-		var want := UiApi.storage_line(s)
+		var want: String = preload("res://ui/families_panel.gd").storage_short(UiApi.storage_line(s))
 		_row("overview_storage_line", ov != null and ov.is_visible_in_tree() and String(ov.text) == want and want != "",
 			"shown '%s' sim '%s'" % [String(ov.text) if ov != null else "<none>", want])
 		_shot("04_overview")

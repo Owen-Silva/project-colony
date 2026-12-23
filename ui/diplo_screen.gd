@@ -42,6 +42,7 @@ var root: Control
 var panel: PanelContainer
 var tab_players: Button
 var tab_letters: Button
+var letters_btn: Control = null    # look-fix: the resource bar's Letters button (letters_ui sets it)
 var tab_civs: Button
 var close_btn: Button
 var players_box: Control
@@ -206,6 +207,7 @@ func open(p_me: int, p_pid := -1, p_tab := "players") -> void:
 	pid = p_pid if p_pid in others() else _first()
 	set_process(true)
 	show_tab(p_tab)
+	_veil_letters()
 
 func close() -> void:
 	if not _open:
@@ -219,6 +221,7 @@ func close() -> void:
 	finder.clear()
 	EUI.clear(view.list)
 	root.visible = false
+	_veil_letters()
 	var b := _hud_banner()
 	if b != null:
 		_veil(b, false)
@@ -486,9 +489,15 @@ func _place() -> void:
 	if panel.position != at or panel.size != sz:
 		panel.position = at
 		panel.size = sz
+		_veil_letters()
 	var b = _hud_banner()
 	if b != null:
 		_veil(b, _open and b.visible and Rect2(at, sz).intersects(b.get_global_rect()))
+
+## look-fix: the resource bar's Letters button stuck out half covered behind the desk (which has its own Letters tab).
+func _veil_letters() -> void:
+	if letters_btn != null and is_instance_valid(letters_btn):
+		_veil(letters_btn, _open and letters_btn.visible and Rect2(panel.position, panel.size).intersects(letters_btn.get_global_rect()))
 
 ## The STORAGE FULL banner's box, or null.
 func _hud_banner() -> Control:

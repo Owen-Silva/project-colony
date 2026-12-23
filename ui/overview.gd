@@ -45,6 +45,13 @@ var players_btn: Button            # "Players": multiplayer only (opens the shar
 var values := {}                 # key -> value Label (tests read these)
 var _stock: Array = []
 var _bld_grid: GridContainer
+var _tight := false              # look-fix (_tighten): blank family cells take no room
+var _narrow := false             # look-fix (_tighten): the stock grid stays 3 wide
+var _tight_vp := Vector2.ZERO    # the window size those two were worked out for
+var _shown_n := 0                # goods shown in the stock grid
+const KEY_W := 44                # art px: the least a row's name takes
+const DROUGHT_W := 76            # art px: "day 2: crops at" on one line
+const WholeRows = preload("res://ui/whole_rows.gd")
 var bld_scroll: ScrollContainer  # the Buildings card's list (QA V-2: it scrolls instead of growing the panel)
 var bld_pad: MarginContainer     # lane polish-1210d: the Buildings grid's right margin = the list's scrollbar + BAR_GAP
 var body: ScrollContainer        # the card row: all of it when it fits above the menu bar, else it scrolls
@@ -121,7 +128,10 @@ func _init() -> void:
 	var food := _card(left, "Food & work")
 	for k in ["Food", "Productivity", "Drought"]:
 		values[k] = _kv(food, k)
-	(values["Drought"] as Label).get_parent().visible = false   # lane sun-l6: shown while my colony is in one (refresh)
+	var dry_l := values["Drought"] as Label
+	dry_l.get_parent().visible = false   # lane sun-l6: shown while my colony is in one (refresh)
+	dry_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART      # look-fix: two short lines, not a wider column
+	GameTheme.set_min(dry_l, Vector2(DROUGHT_W, 0))
 	var around := _card(left, "Around you")
 	for k in ["Grazers", "Night stalkers"]:
 		values[k] = _kv(around, k)
@@ -188,6 +198,7 @@ func _init() -> void:
 	_bld_grid.add_theme_constant_override("h_separation", 14)
 	_bld_grid.add_theme_constant_override("v_separation", 5)
 	bld_pad.add_child(_bld_grid)
+	WholeRows.watch_deep(bld_pad)
 	footer = _label(col, FOOTER_OFF, 14)
 	footer.name = "Footer"
 	footer.modulate = Color(1, 1, 1, 0.7)
@@ -270,7 +281,7 @@ func refresh(sim) -> void:
 		_put("Asleep", str(day[2]))
 		_put("Children", str(day[4]))
 	_put("Beds", "%d / %d" % [pop, int(c.housing_capacity())] if c.has_method("housing_capacity") else "-")
-	_put("Sheltered", "%d / %d places" % [int(c.sheltered_count()), int(c.shelter_capacity())])
+	_put("Sheltered", "%d / %d" % [int(c.sheltered_count()), int(c.shelter_capacity())])
 	var down := int(c.downed_count())
 	_put("Downed", str(down), WARN if down > 0 else Color.WHITE)
 	var stored := int(c.stock_total())
@@ -286,6 +297,7 @@ func refresh(sim) -> void:
 			if fl.text != str(n - t):
 				fl.text = str(n - t)
 			(fam_cells[r] as Control).modulate.a = 1.0 if n > t else 0.0   # blank at 0 (keeps the row's width)
+			(fam_cells[r] as Control).visible = n > t or not _tight        # look-fix: a tight screen has no room for blanks
 		(_stock[r] as Label).text = str(t)
 		var on := n > 0 or r < 4
 		(_stock[r] as Label).get_parent().visible = on
@@ -293,8 +305,9 @@ func refresh(sim) -> void:
 	# v0.2.1: past 16 goods (the 7 modern ones in stock) the grid goes 3 wide with icons + counts only (the name in the
 	# row's tip), so the column stays as tall AND as wide as the old 15-good one and the Families card fits at 720p
 	# v0.2.4 LV-B: past 24 (the five level goods in stock too) it goes 4 wide, so 27 goods stay 7 rows, not 9
-	_set_compact(shown_n > 16, 4 if shown_n > 24 else 3)
-	_put("Stored", "%d / %d" % [stored, cap], WARN if stored >= cap else Color.WHITE)
+	_shown_n = shown_n
+	_set_compact(shown_n > 16, 4 if shown_n > 24 and not _narrow else 3)
+	_put("Stored", "%s / %s" % [EUI.short(stored), EUI.short(cap)], WARN if stored >= cap else Color.WHITE)
 	var food := int(c.stock[Defs.Res.FOOD])
 	_put("Food", str(food), WARN if food < pop * 2 else Color.WHITE)
 	var prod := int(c.productivity())
@@ -423,6 +436,9 @@ func _fit() -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GameTheme.scale_for(vp))
 	var reserve := GameMenuBar.reserve_px(vp)
+	var frame := panel.get_theme_stylebox(&"panel").get_minimum_size().x
+	var width := vp.x - 2.0 * FIT_MARGIN * k - frame
+	_tighten(vp, width)
 	var want := _cards.get_combined_minimum_size()
 	var other := panel.get_combined_minimum_size().y - body.custom_minimum_size.y
 	var key := "%s|%s|%d" % [vp, want, int(other)]
@@ -434,12 +450,28 @@ func _fit() -> void:
 		sc.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
 	bld_pad.add_theme_constant_override("margin_right", int(ceilf((Inventory.SCROLLBAR_W + BAR_GAP) * k)))
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
-	var width := vp.x - 2.0 * FIT_MARGIN * k - panel.get_theme_stylebox(&"panel").get_minimum_size().x
 	if want.y > avail:
 		want.x += body.get_v_scroll_bar().get_combined_minimum_size().x
 	if want.x > width:
 		want.y += body.get_h_scroll_bar().get_combined_minimum_size().y
 	body.custom_minimum_size = Vector2(minf(width, want.x), floorf(clampf(avail, minf(want.y, MIN_BODY * k), want.y)))
+
+## look-fix: the Buildings card's last column stays on screen. When the cards are wider than the window, the stock grid
+## first drops the blank family cells, then goes from 4 wide to 3. Starts over for a new window size, never flips back
+## and forth while the screen is open.
+func _tighten(vp: Vector2, width: float) -> void:
+	if _tight_vp != vp:
+		_tight_vp = vp
+		_tight = false
+		_narrow = false
+	var bar := body.get_v_scroll_bar().get_combined_minimum_size().x
+	if not _tight and _cit_on and _cards.get_combined_minimum_size().x + bar > width:
+		_tight = true
+		for fc: Control in fam_cells:
+			fc.visible = fc.modulate.a > 0.0
+	if not _narrow and _shown_n > 24 and _cards.get_combined_minimum_size().x + bar > width:
+		_narrow = true
+		_set_compact(true, 3)
 
 func _num(text: String) -> void:
 	var l := _label(_bld_grid, text, 17)
@@ -471,7 +503,7 @@ func _kv(parent: Control, key: String) -> Label:
 	parent.add_child(h)
 	var k := _label(h, key, 17)
 	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	GameTheme.set_min(k, (Vector2(120, 0)) / 2.0)
+	GameTheme.set_min(k, Vector2(KEY_W, 0))
 	k.modulate = Color(1, 1, 1, 0.8)
 	var v := _label(h, "-", 18)
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
