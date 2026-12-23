@@ -281,7 +281,10 @@ func _ship_do(id: int) -> void:
 	if r.is_empty():
 		return
 	if int(r.phase) == 2:
-		pick_place(int(r.to), id)
+		if not r.full:
+			pick_place(int(r.to), id)
+		elif _can_go_back(r):
+			send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1))
 		return
 	space_map.close()
 	main.map_view.visible = false
@@ -291,6 +294,13 @@ func _ship_do(id: int) -> void:
 		view.look_at(r.at)
 	if here() == int(r["from"]):
 		open_ship(id)
+
+## Where a ship that waits over a full town can go instead: back over the way it came.
+func _back(r: Dictionary) -> int:
+	return main.uni.target() if int(r.to) == HOME else HOME
+
+func _can_go_back(r: Dictionary) -> bool:
+	return main.uni.why_launch(main.me, -int(r.id), _back(r)) == ""
 
 # ---------------------------------------------------------------- the pad
 
@@ -414,7 +424,11 @@ func _travel() -> Dictionary:
 	var uni = main.uni
 	var to := goal() if map_pad != 0 else int(uni.target())
 	var pick: Dictionary = picks.get(_key(map_pad), {}) if map_pad != 0 else {}
-	return {"target": to, "pad": map_pad != 0, "ships": uni.ships(main.me).filter(func(s): return int(s.phase) in [1, 2] or (int(s.phase) == 0 and int(s.pad) < 0)),
+	var rows: Array = uni.ships(main.me).filter(func(s): return int(s.phase) in [1, 2] or (int(s.phase) == 0 and int(s.pad) < 0))
+	for r: Dictionary in rows:
+		if r.full:
+			r["can_go"] = _can_go_back(r)
+	return {"target": to, "pad": map_pad != 0, "ships": rows,
 		"mine": uni.planets_of(main.me), "here": here(), "tick": uni.tick,
 		"trip": uni.trip_ticks(here() if map_pad != 0 else HOME, to) if to >= 0 else 0, "place": pick.get("line", "")}
 
