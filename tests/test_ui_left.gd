@@ -172,6 +172,42 @@ func scene_test_ui_left_dock_rows_still_at_top_middle_end(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## Lane click-1222: the pointer rests on a chip while the clock card changes. The dock stays under it, so the click hits
+## the chip aimed at, and follows the card once the pointer leaves or has rested for build_mode.AIM_S.
+func scene_test_ui_left_dock_waits_for_the_pointer(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		_settle(m)
+		m.build_mode.enter()
+		var panel = m.build_mode.dock
+		for on: bool in [true, false]:
+			var what := "%s, the warning %s" % [vp, "opens" if on else "closes"]
+			m.mouse_override = Vector2(vp) / 2.0
+			_storm(m, panel, not on)
+			var top: float = panel.position.y
+			var chip: Control = panel._cat_chips.values()[0]
+			m.mouse_override = chip.get_global_rect().get_center()
+			_storm(m, panel, on)
+			t.check(panel.position.y == top and chip.get_global_rect().has_point(m.mouse_override),
+				"%s: the dock waits for the pointer (%s, was %s)" % [what, panel.position.y, top])
+			m.mouse_override = Vector2(vp) / 2.0
+			m.build_mode.camera_px(Vector2.ZERO, 1.0)
+			_sort(panel)
+			var now: float = panel.position.y
+			m.build_mode._layout_dock(false)
+			t.check((now > top if on else now < top) and now == panel.position.y,
+				"%s: it follows the card once the pointer is away (dock %s, was %s, laid out anew %s; card %s, bar %s)" % [
+				what, now, top, panel.position.y, m.build_mode._clock_rect(), m.build_mode._bar_rect()])
+			# a pointer that never leaves (a phone's last tap) holds it for a while only
+			m.mouse_override = chip.get_global_rect().get_center()
+			_storm(m, panel, not on)
+			for i in ceili(m.build_mode.AIM_S / m.build_mode.REFRESH_S) + 1:
+				m.build_mode.camera_px(Vector2.ZERO, 1.0)
+			t.check(panel.position.y == top, "%s: a resting pointer holds it for %d s only" % [what, m.build_mode.AIM_S])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 static func _storm_at(m, on: bool) -> void:
 	m.sim.storm_t = 0
 	m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if on else Defs.STORM_WARN * 4)

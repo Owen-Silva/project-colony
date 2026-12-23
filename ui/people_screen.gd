@@ -333,7 +333,7 @@ func refresh() -> void:
 	var sig := ""
 	for hid in ids:
 		var c: Dictionary = cards[hid]
-		sig += "%d:%d:%d:%s|" % [hid, int(c.crest), int(c.size), state_word(c)]
+		sig += "%d:%d|" % [hid, int(c.crest)]
 	if not ids.has(selected):
 		selected = ids[0] if ids.size() > 0 else 0
 	if _sig.get("list", "") != sig:
@@ -350,13 +350,18 @@ func refresh() -> void:
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			# lane fs-fix-ui (item 7): a long plan wraps to a second line ("Supplying forag..." lost the building)
 			b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			b.tooltip_text = b.text                                      # ... and the whole line on hover
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var id: int = hid
 			b.pressed.connect(func(): select(id))
 			rows[hid] = b
 	for hid in rows:
-		(rows[hid] as Button).set_pressed_no_signal(hid == selected)
+		var b: Button = rows[hid]
+		var line := row_text(cards[hid])     # lane click-1222: a new state changes the text, never the row under a click
+		if b.text != line:
+			b.text = line
+		if b.tooltip_text != line:
+			b.tooltip_text = line            # the whole line on hover
+		b.set_pressed_no_signal(hid == selected)
 	detail.visible = selected != 0 and side == "families"
 	none_label.visible = selected == 0 and side == "families"
 	if side == "notables":
