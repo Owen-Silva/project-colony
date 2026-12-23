@@ -204,7 +204,7 @@
 2235 test_look_lk5.gd
 2153 test_look_lk5b.gd
 124 test_look_lk6.gd
-55000 test_look_pure.gd
+45000 test_look_pure.gd
 1430 test_map.gd
 432 test_map_command.gd
 877 test_map_command_ui.gd

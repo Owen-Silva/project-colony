@@ -11,6 +11,8 @@ const ArmyCmd = preload("res://sim/army/commands_army.gd")
 const Player = preload("res://sim/player.gd")
 const Trade = preload("res://sim/trade.gd")
 const Levels = preload("res://sim/levels.gd")
+const Families = preload("res://sim/families.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
 const DevCity = preload("res://sim/dev_city.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
 const Reads = preload("res://tests/look_reads.gd")
@@ -122,6 +124,12 @@ func _fill_camp() -> void:
 		if c.building(camp) != null:
 			c.cit.pub[Defs.Res.LOGS] = 50
 			c.set_workers(camp, 2)
+			for a in c.agents:             # a small town has nobody free: the state hires
+				if int(c.building(camp).workers) >= 2:
+					break
+				if int(a.b) != camp and Families.can_work(a) and (not c.cit_jobs or c.cit.jobs_qualifies(int(a.id), String(c.building(camp).kind))):
+					c.cit.set_job(int(a.id), DC.Job.CREW, 0)
+					c.set_workers(camp, 2)
 
 ## Every public store stands just where its public workers stop (host_colony._pub_line): the next site, placed or
 ## cancelled, moves that line, so an answer from before the command decides something else. The same goods in both.

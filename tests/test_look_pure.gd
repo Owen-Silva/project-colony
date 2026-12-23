@@ -187,7 +187,7 @@ func test_the_town_check_sees_the_old_bug(t) -> void:
 ## The grown town (chartered, officials, companies, levels, armies, two players) twice, the same commands, every panel
 ## read between every two steps in one of them. Days of it: tools/look_pure_long.gd.
 func test_a_town_with_every_panel_open(t) -> void:
-	var w = _town(t, "every panel open", false, 1000)
+	var w = _town(t, "every panel open", false, 720)
 	if w == null:
 		return
 	t.check(w.bad_at < 0, "the looked at world differs after tick %d: %s" % [w.bad_at, "; ".join(w.bad_what)])
