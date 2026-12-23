@@ -31,6 +31,7 @@ const ArmyMapPanel = preload("res://ui/army_map_panel.gd")   # v0.2.1 map-comman
 const Bridges = preload("res://sim/bridges.gd")             # v0.2.2: the bridge tool (drag bank to bank)
 const Contract = preload("res://ui/contract.gd")           # cost_text for the bridge price
 const NavyRouteView = preload("res://game/navy_route_view.gd")   # navy-n8: ship orders + route line, M map
+const DistrictLayer = preload("res://game/district_layer.gd")   # lane tower2: painted tower district, M map
 const AirPanel = preload("res://ui/air_panel.gd")   # navy-n9: plane orders + range ring, M map
 
 const DRAG_PX := 10.0                     # right-drag longer than this = a formation line
@@ -94,6 +95,7 @@ var inspector                             # ui/wall_inspector.gd: left-click on 
 var panel                                 # ui/army_map_panel.gd (map-command): my squads + the order buttons, M map
 var navy                                  # navy-n8: game/navy_route_view.gd (its ui/navy_panel.gd)
 var air                                   # navy-n9: ui/air_panel.gd
+var district                              # lane tower2: game/district_layer.gd on the M map, made the first time something is painted
 var _tool := ""                           # map-command: armed order tool ("move", "attack", "scout", "blockade", "patrol")
 var _pts: Array = []                      # patrol tool: Vector2i points clicked so far
 var _ldown := false                       # tool: left press held
@@ -136,12 +138,28 @@ func setup(p_main, p_chips, p_sim, p_me: int) -> void:
 	_boxing = false
 
 func _process(_delta: float) -> void:
+	_sync_district()
 	if _tool != "" and (not _in_map() or chips == null or not chips.has_selection()):
 		cancel_tool()   # the tools live on the M map and act on the selection
 	var want := _wants_draw()
 	if want or _active:
 		root.queue_redraw()
 	_active = want
+
+## Lane tower2: my painted tower district on the big map, under the map's own cards. Nothing painted = no layer.
+func _sync_district() -> void:
+	var on := sim != null and _in_map() and not DistrictLayer.tiles_of(MeView.colony(sim, me)).is_empty()
+	if district == null:
+		if not on:
+			return
+		district = DistrictLayer.new()
+		district.line_px = 2.0
+		district.show_behind_parent = true      # the pins and markers stay on top
+		district.colony_of = func(): return MeView.colony(sim, me)
+		district.place_of = func(t: Vector2i) -> Array:
+			return [main.map_view.tile_pos_to_screen(t.x, t.y), float(main.map_view.ppt), 1.0]
+		main.map_view._overlay.add_child(district)
+	district.show_layer(on)
 
 func _wants_draw() -> bool:
 	if sim == null or main == null:

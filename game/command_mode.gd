@@ -28,6 +28,10 @@ const P = preload("res://game/art/palette.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")   # lane cit-view
 const MeView = preload("res://game/me_view.gd")
+const DistrictLayer = preload("res://game/district_layer.gd")   # lane tower2
+const CE = preload("res://sim/econ/commands_econ.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const EconUi = preload("res://ui/econ/econ_ui.gd")
 const TPX := Defs.TILE_PX
 
 const ZOOM_MIN := 0.25           # command-mode wheel range (inside main.ZOOM_PRESETS)
@@ -50,16 +54,24 @@ const ERASE_KEY := KEY_C
 const ERASE_KEY_NAME := "C"
 const CUT_KEY := KEY_U              # v0.2.4 wire: the cut-away view (tall buildings drawn cut down, game/tall_fade.gd)
 const CUT_KEY_NAME := "U"
+## Lane tower2: the tower district tool (J: no other control uses it). Its drag paints town land where factories and farms
+## may reach level 7; the erase tool takes it away again. The button and the key exist only once the sim would let it
+## paint (DistrictLayer.open_for: charter + level 6 researched).
+const DISTRICT_KEY := KEY_J
+const DISTRICT_KEY_NAME := "J"
+const DISTRICT_CHECK_S := 0.5       # how often the research / charter is looked at while the mode is on
+const HINT_DISTRICT := "Drag: paint the tower district, where factories and farms can reach level 7  C: erase parts of it  J again, right-click or Esc: put the tool away  V: leave"
 const CUT := "cut"                  # buttons key of the cut-away toggle (not an area tool)
 const HINT_IDLE := "Z X F K: area tools  C: erase areas  U: cut-away view  Drag: pan  Shift+drag: select  Right-click area: menu (Del removes it)  V/Esc: leave"
 const HINT_TOOL := "Drag: mark a %s area  %s again, right-click or Esc: put the tool away  V: leave"
 const CREW_TIP := "Citizens run themselves: only the works crew can be selected and ordered.\nClick anyone else to see their family and why they do what they do."
 const HINT_ERASE := "Drag: erase every area the box touches  Click: erase the area under the cursor  C again, right-click or Esc: put the tool away  V: leave"
+const HINT_ERASE_D := "Drag: erase every area and all tower district the box touches  Click: erase what is under the cursor  C again, right-click or Esc: put the tool away  V: leave"   # lane tower2
 
 var main
 var me := 0                      # MP-VIEW: my pid (main._push_me); areas, crew and sites are MY colony's
 var active := false
-var tool := ""                   # "" or an area kind (Orders.KINDS) or AreaStyle.ERASE (lane qol-zones)
+var tool := ""                   # "" or an area kind (Orders.KINDS) or AreaStyle.ERASE (lane qol-zones) or .DISTRICT (tower2)
 
 var _sim                         # the sim command mode started in (a new game / load drops the mode)
 var _cx := 0.0                   # camera centre, unwrapped world px (64-bit)
@@ -104,6 +116,10 @@ var _key_text := {}                # kind -> "Z"
 var _place_sig: Array = []         # what the placement last read (re-placed only when it changes)
 var _mouse_in := false           # the mouse moved inside the window since entering (edge scroll is armed)
 
+var district: DistrictLayer      # lane tower2: the painted tiles, on the ground while the district tool or eraser is held
+var district_open := false       # the tool exists for my colony now
+var _district_t := 0.0
+var _district_bar: ColorRect
 var preview: Node2D              # the area-tool rectangle (world_root, local px)
 var ui: CanvasLayer
 var card: PanelContainer
@@ -118,7 +134,16 @@ func setup(m) -> void:
 	preview = Node2D.new()
 	preview.name = "CommandPreview"
 	preview.draw.connect(_draw_preview)
-	m.world_root.add_child(preview)
+	district = DistrictLayer.new()             # under the preview
+	district.colony_of = my_colony
+	district.place_of = func(t: Vector2i) -> Array: return [main.colony_view._tile_pos(t.x, t.y), float(TPX), main.zoom]
+	var over := CanvasLayer.new()             # lane tower2: over the night grade (layer 1), under the map (3): reads after dark
+	over.name = "CommandGround"
+	over.layer = 2
+	over.follow_viewport_enabled = true       # world coordinates, as the citizens' labels
+	m.add_child(over)
+	over.add_child(district)
+	over.add_child(preview)
 	_build_ui()
 	set_process(false)
 	set_process_input(false)
@@ -164,6 +189,7 @@ func enter() -> void:
 	_vy = 0.0
 	_mouse_in = false
 	_end_drags()
+	_check_district()
 	_zoom_to(minf(_restore_zoom, ENTER_ZOOM), main.screen_center(), ENTER_ZOOM_S)
 	set_process_input(true)
 	_layout()
@@ -183,6 +209,36 @@ func centre_on(px: Vector2) -> void:
 	_cy = px.y
 	_vx = 0.0
 	_vy = 0.0
+
+## Lane tower2: "Paint a tower district" in a building's panel (ui/levels_panel.gd): shuts the panel, turns command mode
+## on over that building and picks the tool. From inside command mode the camera stays where it is.
+func start_district(id := 0) -> void:
+	var c = my_colony()
+	var b = c.building(id) if c != null else null
+	main.deselect()
+	if main.map_view.visible:
+		main.close_map()
+	if not active:
+		main.open_command()
+		if active and b != null:
+			centre_on(Vector2(float(b.x) + float(b.w) * 0.5, float(b.y) + float(b.h) * 0.5) * TPX)
+	if active:
+		_check_district()
+		if district_open:
+			_arm(AreaStyle.DISTRICT)
+
+## Lane tower2: is the tool there for my colony now? The button and its divider show and hide with it.
+func _check_district() -> void:
+	_district_t = DISTRICT_CHECK_S
+	district_open = DistrictLayer.open_for(my_colony())
+	var b: Button = buttons.get(AreaStyle.DISTRICT)
+	if b != null and b.visible != district_open:
+		b.visible = district_open
+		_district_bar.visible = district_open
+		_hint_text = ""
+		_sync_tools()
+	if not district_open and tool == AreaStyle.DISTRICT:
+		_arm("")
 
 ## Leave command mode: glide back to the hero and restore the zoom (instant: at once, no glide).
 ## The selection and every order stay (no Stop).
@@ -235,6 +291,11 @@ func handle_key(e: InputEventKey) -> bool:
 		return true
 	if e.physical_keycode == ERASE_KEY:          # lane qol-zones
 		_arm("" if tool == AreaStyle.ERASE else AreaStyle.ERASE)
+		return true
+	if e.physical_keycode == DISTRICT_KEY:       # lane tower2
+		if not district_open:
+			return false
+		_arm("" if tool == AreaStyle.DISTRICT else AreaStyle.DISTRICT)
 		return true
 	var i := TOOL_KEYS.find(e.physical_keycode)
 	if i < 0 or i >= AreaStyle.KINDS.size():
@@ -361,6 +422,9 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 		if t != _area_to or z != _drew_zoom:
 			_area_to = t
 			preview.queue_redraw()
+	_district_t -= delta
+	if _district_t <= 0.0:                # lane tower2: researched or chartered while the mode is on
+		_check_district()
 	_sync_ui()
 	return Vector2(_cx, _cy)
 
@@ -501,11 +565,34 @@ func _finish_area(b: Vector2i, sp := Vector2.INF) -> void:
 	if tool == AreaStyle.ERASE:                  # lane qol-zones
 		for id in _erase_targets(a, b, sp):
 			main.sim.enqueue(Orders.cmd_edit(main.sim.tick, "area_remove", id))   # ids from MY orders only
+		if _district_erased(a, b, sp) > 0:
+			_paint(_rect(a, b), false)
 		return
 	var r := _rect(a, b)
+	if tool == AreaStyle.DISTRICT:               # lane tower2
+		_paint(r, true)
+		return
 	var x2 := posmod(a.x + (1 - int(r[2]) if r[4] else int(r[2]) - 1), Defs.WORLD_W)
 	var y2 := a.y + (1 - int(r[3]) if r[5] else int(r[3]) - 1)
 	main.sim.enqueue(Orders.cmd_area(main.sim.tick, tool, a.x, a.y, x2, y2))
+
+## Lane tower2: paint / erase the box in MY tower district. The box goes out unwrapped (x may run past the seam: the
+## sim wraps each tile), as its two corners are measured before wrapping.
+func _paint(r: Array, on: bool) -> void:
+	main.sim.enqueue(CE.district_paint(main.sim.tick, int(r[0]), int(r[1]), int(r[0]) + int(r[2]) - 1, int(r[1]) + int(r[3]) - 1, on))
+
+## Lane tower2: how many painted tiles the erase tool would take: a click on a work area takes only that area.
+func _district_erased(a: Vector2i, b: Vector2i, sp := Vector2.INF) -> int:
+	if a == b and not _erase_targets(a, b, sp).is_empty():
+		return 0
+	var r := _rect(a, b)
+	return DistrictLayer.count_in(DistrictLayer.tiles_of(my_colony()), int(r[0]), int(r[1]), int(r[2]), int(r[3]))
+
+## Lane tower2: what the town would have painted after this box: "1,240 of 4,096 tiles".
+func district_tag(r: Array) -> String:
+	var d := DistrictLayer.tiles_of(my_colony())
+	var n: int = d.size() + int(r[2]) * int(r[3]) - DistrictLayer.count_in(d, int(r[0]), int(r[1]), int(r[2]), int(r[3]))
+	return "%s of %s tiles%s" % [EconUi.num(n), EconUi.num(DE.DISTRICT_MAX), ": too many" if n > DE.DISTRICT_MAX else ""]
 
 ## Lane qol-zones: the areas the erase tool would remove for a press at tile a and a release at tile b: a plain
 ## click (same tile) = the one area under the cursor (its label first, as the right-click menu picks; screen point
@@ -538,6 +625,7 @@ func _draw_preview() -> void:
 	var h: int = r[3]
 	var rect := Rect2(cv._tile_pos(int(r[0]), int(r[1])), Vector2(w, h) * TPX)
 	var k := maxf(1.0, 1.0 / maxf(z, 0.01))
+	var tk := maxf(k, float(GameTheme.ui_scale) / maxf(z, 0.01))   # lane tower2: the tag is never smaller than the HUD's text
 	var col := AreaStyle.color(tool)
 	if tool == AreaStyle.ERASE:                  # lane qol-zones: red box, the areas it would remove washed red
 		var ids := _erase_targets(_area_from, _area_to, _area_sp)
@@ -550,12 +638,31 @@ func _draw_preview() -> void:
 			preview.draw_rect(rect, Color(col, 0.10))
 			_dashed(preview, rect, k, col)
 		var what := "no area here" if ids.is_empty() else ("1 area" if ids.size() == 1 else "%d areas" % ids.size())
-		_tag(preview, rect.position, "%s: %s" % [AreaStyle.ERASE_NAME, what], k)
+		var gone := _district_erased(_area_from, _area_to, _area_sp)      # lane tower2
+		if gone > 0:
+			var tiles := "%s district %s" % [EconUi.num(gone), "tile" if gone == 1 else "tiles"]
+			what = tiles if ids.is_empty() else what + ", " + tiles
+		_tag(preview, _tag_at(rect.position), "%s: %s" % [AreaStyle.ERASE_NAME, what], tk)
+		return
+	if tool == AreaStyle.DISTRICT:               # lane tower2: a red box = the sim will say no
+		var tag := district_tag(r)
+		if tag.ends_with("many"):
+			col = AreaStyle.ERASE_COLOR
+		preview.draw_rect(rect, Color(col, 0.24))
+		_dashed(preview, rect, k, col)
+		_tag(preview, _tag_at(rect.position), tag, tk)
 		return
 	preview.draw_rect(rect, Color(col, 0.16))
 	_dashed(preview, rect, k, col)
 	var maxed: bool = w == Orders.AREA_MAX or h == Orders.AREA_MAX
-	_tag(preview, rect.position, "%s %d x %d%s" % [AreaStyle.name_of(tool), w, h, " (max)" if maxed else ""], k)
+	_tag(preview, _tag_at(rect.position), "%s %d x %d%s" % [AreaStyle.name_of(tool), w, h, " (max)" if maxed else ""], tk)
+
+## Lane tower2: where the box's tag goes: its top left corner, or just under the tool card when that corner is above it.
+func _tag_at(p: Vector2) -> Vector2:
+	var z := maxf(main.zoom, 0.01)
+	var top: float = main.camera.position.y + (card.get_global_rect().end.y - main.screen_center().y) / z
+	var tag_h := float((PixelFont.SIZE + 8) * GameTheme.ui_scale) / z
+	return Vector2(maxf(p.x, main.camera.position.x + (8.0 - main.screen_center().x) / z), maxf(p.y, top + tag_h))
 
 ## Dashed outline with an ink edge (as the selection layer's work areas).
 static func _dashed(ci: CanvasItem, r: Rect2, k: float, col: Color) -> void:
@@ -663,10 +770,45 @@ func _build_ui() -> void:
 		b.add_child(strip)
 		row.add_child(b)
 		buttons[kind] = b
+	_add_district_button(row)
 	_add_erase_button(row)
 	_add_cut_button(row)
 	_sync_tools()
 	_layout()
+
+## Lane tower2: "Tower district J" after the kinds, behind its own divider. Hidden until the tool exists.
+func _add_district_button(row: HBoxContainer) -> void:
+	_district_bar = ColorRect.new()
+	_district_bar.color = P.BRASS[1]
+	_district_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_district_bar.visible = false
+	GameTheme.set_min(_district_bar, Vector2(1, 0))
+	row.add_child(_district_bar)
+	var kind := AreaStyle.DISTRICT
+	var b := Button.new()
+	b.name = "DistrictButton"
+	b.visible = false
+	b.theme_type_variation = &"GameButton"
+	b.toggle_mode = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.text = "%s %s" % [AreaStyle.DISTRICT_NAME, DISTRICT_KEY_NAME]
+	_full_text[kind] = b.text
+	_key_text[kind] = DISTRICT_KEY_NAME
+	b.icon = AreaStyle.icon(kind)
+	b.expand_icon = true
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	GameTheme.set_min(b, Vector2(PixelFont.text_width(b.text) + 26, 0))
+	b.tooltip_text = "Paint a tower district (key %s): drag on the ground.\nFactories and farms can reach level 7 only inside it.\nThe erase tool (%s) takes it away. %s again, right-click or Esc puts the tool away." % [
+		DISTRICT_KEY_NAME, ERASE_KEY_NAME, DISTRICT_KEY_NAME]
+	GameTheme.set_font(b, 1)
+	b.pressed.connect(func(): _arm("" if tool == kind else kind))
+	var strip := ColorRect.new()
+	strip.color = AreaStyle.DISTRICT_COLOR
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	b.add_child(strip)
+	row.add_child(b)
+	buttons[kind] = b
 
 ## Lane qol-zones: "Erase C" after the kinds, behind a brass divider; red foot strip, red X icon.
 func _add_erase_button(row: HBoxContainer) -> void:
@@ -804,7 +946,7 @@ func _first_top() -> float:
 ## Everything the placement reads, cheap enough to compare each frame the card shows.
 func _place_inputs() -> Array:
 	return [card.get_viewport_rect().size, _first_top(), _keep_outs(), crew_chip.visible if crew_chip != null else false,
-		_crew_n, GameTheme.ui_scale]
+		_crew_n, district_open, GameTheme.ui_scale]
 
 ## Full names on the first line where they fit (nearest the centre), else icon + key there, else one line lower
 ## (under whatever cut the line), up to 4 lines; the last resort is the compact card at the centre of line one.
@@ -907,7 +1049,13 @@ func _sync_tools() -> void:
 		buttons[CUT].set_pressed_no_signal(f != null and f.cut_on)
 	var text := HINT_IDLE if tool == "" else HINT_TOOL % [AreaStyle.name_of(tool), TOOL_KEY_NAMES[maxi(0, AreaStyle.KINDS.find(tool))]]
 	if tool == AreaStyle.ERASE:                  # lane qol-zones
-		text = HINT_ERASE
+		text = HINT_ERASE_D if district_open else HINT_ERASE
+	elif tool == AreaStyle.DISTRICT:             # lane tower2
+		text = HINT_DISTRICT
+	elif tool == "" and district_open:
+		text = text.replace("  C: erase", "  J: tower district  C: erase")
+	if district != null:                         # the tint is up only while a tool that changes it is held
+		district.show_layer(active and tool in [AreaStyle.DISTRICT, AreaStyle.ERASE])
 	if text != _hint_text and card != null:
 		_hint_text = text
 		card.tooltip_text = text.replace("  ", "\n")
