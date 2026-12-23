@@ -1,6 +1,6 @@
 extends RefCounted
 ## Lane join-hitch: a join's reload spread over several frames (Lockstep.spread, Sim.load_step) gives the world the
-## one-frame reload gives, at the same turn, on every machine. (Late worlds: tools/qa/join_hitch.gd mode=equal.)
+## one-frame reload gives, at the same turn, on every machine. (Late worlds: tools/qa/join_equal.gd.)
 
 const Sim = preload("res://sim/sim.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
