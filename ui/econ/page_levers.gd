@@ -728,7 +728,7 @@ func _update_lock(group: String) -> void:
 	var r := int(row.get("role", -1))
 	lk.role_id = String(row.get("id", DE.ROLE_IDS[r] if r >= 0 and r < DE.ROLE_COUNT else ""))
 	var role_name := String(row.get("name", EUI.role_name(r)))
-	var style := String(off.get("style", ""))
+	var style := EUI.style_text(String(off.get("style", "")))
 	var t := "Run by %s, %s%s" % [String(off.get("name", "an official")), role_name, (" (%s)" % style) if style != "" else ""]
 	var mine: Array = []
 	for h in row.get("held", []):

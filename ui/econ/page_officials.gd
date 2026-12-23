@@ -295,7 +295,7 @@ func update(_s: Dictionary) -> void:
 			bar.value = int(off.get("skill", 0))
 			bar.self_modulate = Color.WHITE
 			var cross := String(off.get("annoyed", "")).begins_with("Annoyed")
-			(cells[2] as Label).text = "annoyed" if cross else String(off.get("style", ""))
+			(cells[2] as Label).text = "annoyed" if cross else EUI.style_text(String(off.get("style", "")))
 			if cross:
 				(cells[2] as Label).add_theme_color_override(&"font_color", EUI.BAD)
 			else:
@@ -311,7 +311,8 @@ func update(_s: Dictionary) -> void:
 			(cells[3] as Label).text = ""
 		(ui.btn as Button).tooltip_text = "%s: %s" % [String(DE.ROLES[r].name),
 			String(off.get("name", "")) if on else (later_words(r).to_lower() if later else "vacant, you run it")]
-	summary.text = "%d of %d offices filled. Salaries %s a day." % [filled, open, money(pay)]
+	summary.text = "No officials hired: you run all %d offices yourself." % open if filled == 0 \
+		else "Officials run %d of %d offices. Their pay: %s a day." % [filled, open, money(pay)]
 	if sel < 0:
 		sel = 0
 		for r in DE.ROLE_COUNT:
@@ -348,7 +349,7 @@ func _show_holder(off: Dictionary) -> void:
 	o_name.text = String(off.get("name", ""))
 	o_bar.value = int(off.get("skill", 0))
 	o_skill.text = "Skill %d" % int(off.get("skill", 0))
-	o_style.text = "Style: %s" % String(off.get("style", ""))
+	o_style.text = "Style: %s" % EUI.style_text(String(off.get("style", "")))
 	o_pay.text = "Salary %s a day" % money(int(off.get("salary", 0)))
 	var days := int(snap.get("day", 0)) - int(off.get("hired_day", 0))
 	o_hired.text = "In office %d day%s" % [days, "" if days == 1 else "s"]
@@ -422,7 +423,7 @@ func _show_cands() -> void:
 		(cc.name as Label).text = String(c.get("name", ""))
 		(cc.bar as ProgressBar).value = int(c.get("skill", 0))
 		(cc.skill as Label).text = "Skill %d" % int(c.get("skill", 0))
-		(cc.style as Label).text = "%s, %s a day" % [String(c.get("style", "")), money(int(c.get("salary", 0)))]
+		(cc.style as Label).text = "%s, %s a day" % [EUI.style_text(String(c.get("style", ""))), money(int(c.get("salary", 0)))]
 		var hh := _honesty(String(c.get("honesty", "")))
 		(cc.hint as Label).text = String(hh[0])
 		(cc.hint as Label).add_theme_color_override(&"font_color", hh[1])
