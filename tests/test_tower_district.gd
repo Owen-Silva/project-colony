@@ -169,6 +169,30 @@ func test_tower_district_commands(t) -> void:
 	c.tech.done.erase("skyscrapers")
 	t.check(e.apply_command(CE.district_paint(0, 0, 0, 63, 63, false), host) == "" and e.state_hash() == empty, "erase while locked")
 
+## Rows above or below the world: cut off, never kept and never counted against the limit.
+func test_tower_district_world_edge(t) -> void:
+	var c := _town()
+	var e = c.econ
+	var host = e.sim
+	var z = e.zoning
+	var empty: int = e.state_hash()
+	for y: int in [-70, Defs.WORLD_H, 1 << 40]:
+		t.check(e.apply_command(CE.district_paint(0, 5, y, 9, y + 3, true), host) == "That area is outside the world."
+			and e.state_hash() == empty, "row %d is refused" % y)
+	t.check(e.apply_command(CE.district_paint(0, 0, -60, 63, 3, true), host) == "", "a box over the top edge")
+	t.check(z.to_dict().get("district", []).size() == 64 * 4, "four rows of it are in the world: %d" % z.to_dict().get("district", []).size())
+	t.check(e.apply_command(CE.district_paint(0, 0, Defs.WORLD_H - 2, 63, Defs.WORLD_H + 61, true), host) == "", "and the bottom edge")
+	var d: Dictionary = z.to_dict()
+	t.check(d.district.size() == 64 * 6 and d.district.min() == 0 and d.district.max() < Defs.WORLD_W * Defs.WORLD_H, "two more")
+	# 4,096 - 384 tiles are left: a box that fits only because its outside rows are not counted
+	t.check(e.apply_command(CE.district_paint(0, 100, -6, 157, 63, true), host) == "" and z.to_dict().district.size() == 384 + 58 * 64,
+		"58 x 64 real tiles fill it to the last one")
+	t.check(z.to_dict().district.size() == DE.DISTRICT_MAX, "exactly full")
+	# a save that already holds such rows drops them
+	d.district = d.district + [-5, Defs.WORLD_W * Defs.WORLD_H + 3]
+	z.from_dict(d)
+	t.check(z.to_dict().district.size() == 384, "they are dropped on load")
+
 func test_tower_district_lockstep(t) -> void:
 	var a := _town()
 	var b := _town()

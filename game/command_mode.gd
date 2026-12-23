@@ -594,7 +594,9 @@ func _district_erased(a: Vector2i, b: Vector2i, sp := Vector2.INF) -> int:
 ## Lane tower2: what the town would have painted after this box: "1,240 of 4,096 tiles".
 func district_tag(r: Array) -> String:
 	var d := DistrictLayer.tiles_of(my_colony())
-	var n: int = d.size() + int(r[2]) * int(r[3]) - DistrictLayer.count_in(d, int(r[0]), int(r[1]), int(r[2]), int(r[3]))
+	var top := maxi(int(r[1]), 0)                                 # rows above or below the world do not count
+	var rows := maxi(mini(int(r[1]) + int(r[3]), Defs.WORLD_H) - top, 0)
+	var n: int = d.size() + int(r[2]) * rows - DistrictLayer.count_in(d, int(r[0]), top, int(r[2]), rows)
 	return "%s of %s tiles%s" % [EconUi.num(n), EconUi.num(DE.DISTRICT_MAX), ": too many" if n > DE.DISTRICT_MAX else ""]
 
 ## Lane qol-zones: the areas the erase tool would remove for a press at tile a and a release at tile b: a plain
