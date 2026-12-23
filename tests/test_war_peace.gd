@@ -714,3 +714,42 @@ func test_peace_fallen_civ_full_stores(t) -> void:
 	s.civs.life._collapse(s.civs.life.civ[w[1]], s.tick)
 	s.civ_war.step(s)
 	t.check(TW._news(s, "left 25 stolen goods behind") == 1 and TW._news(s, "kept 7 stolen goods") == 1, "each by its real number")
+
+## One player's war does not tire the civ in the other's: each war has its own count, also in a save.
+func test_peace_two_wars_own_count(t) -> void:
+	var w := _two_wars(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	s.civs.life.civ[cid].ad = 45000                                        # too few to send anybody: it waits, aimed at one of them
+	TW._go(t, s, s.tick + 600)
+	var war = s.civ_war
+	var r: Dictionary = war.rows[cid]
+	var a := int(r.pid)
+	var b := 1 - a
+	r.weary = 90
+	r.out = 20
+	r.lost = 15
+	t.check(war.toll(cid, a) == [90, 20, 15] and war.toll(cid, b) == [0, 0, 0], "b's war has cost nothing")
+	t.check(war.war_day(cid, b) == CivWar.WEARY_DAY and war.war_day(cid, a) == 90 + CivWar.WEARY_DAY, "a day at war tires each by itself")
+	var need_b: int = s.diplo.war_need(s, cid, b, s.diplo.rows[cid * 8 + b])
+	war._turn_to(s, r, b)
+	t.check(int(r.pid) == b and [int(r.weary), int(r.out), int(r.lost)] == [CivWar.WEARY_DAY, 0, 0], "the row turns: %s" % r)
+	t.check(war.toll(cid, a) == [94, 20, 15], "a's war kept its count: %s" % [war.toll(cid, a)])
+	t.check(s.diplo.war_need(s, cid, b, s.diplo.rows[cid * 8 + b]) == need_b, "peace costs b the same whoever the row names")
+	var q := CivWar.new()
+	q.bind(s.civs, s.difficulty)
+	q.from_dict(JSON.parse_string(JSON.stringify(war.to_dict())))
+	t.check(q.canonical() == war.canonical() and q.toll(cid, a) == [94, 20, 15], "saved: %s" % [q.tolls])
+	var old: Dictionary = war.to_dict()
+	old.erase("tolls")
+	q.from_dict(old)
+	t.check(q.toll(cid, b) == war.toll(cid, b) and q.toll(cid, a) == [0, 0, 0] and not q.to_dict().has("tolls"), "an old save: the player the row names keeps it")
+	war._turn_to(s, r, a)
+	t.check(war.toll(cid, a) == [94, 20, 15] and war.tolls.size() == 1, "and back")
+	s.diplo.rows[cid * 8 + b][Diplo.WAR] = 0
+	s.diplo.rows[cid * 8 + b][Diplo.GRUDGE] = 0
+	s.tick = (s.tick / 300 + 1) * 300
+	war._scan(s, s.tick)
+	t.check(war.tolls.is_empty(), "a war that is over leaves nothing: %s" % war.tolls)

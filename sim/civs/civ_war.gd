@@ -58,6 +58,8 @@ const K_INT := ["cid", "pid", "state", "since", "muster_tick", "launch_tick", "a
 const K_ARR := ["kinds", "loot", "squads"]
 
 var rows := {}              # civ id -> row (Dictionary of K_INT and K_ARR)
+var tolls := {}             # civ id * 8 + pid -> [weary, out, lost] of its war with a player the row does not name now
+							#   (saved and hashed only when there is one; never without a row of that civ)
 var civs = null             # sim.civs, bound with every new world and load (never saved)
 var difficulty := 1         # the world's, refreshed every pass (never saved)
 
@@ -134,10 +136,44 @@ func demand_of(sim, cid: int, pid: int) -> Dictionary:
 
 ## One more day at war with this player (diplo.gd, once a civ day): it tires them. Returns how tired they are now.
 func war_day(cid: int, pid: int) -> int:
-	if not rows.has(cid) or int(rows[cid].pid) != pid:
+	if not rows.has(cid):
 		return 0
-	rows[cid].weary = int(rows[cid].weary) + WEARY_DAY
-	return int(rows[cid].weary)
+	if int(rows[cid].pid) == pid:
+		rows[cid].weary = int(rows[cid].weary) + WEARY_DAY
+	else:
+		var key := cid * 8 + pid
+		if not tolls.has(key):
+			tolls[key] = [0, 0, 0]
+		tolls[key][0] = int(tolls[key][0]) + WEARY_DAY
+	return int(toll(cid, pid)[0])
+
+## What its war with this one player has cost the civ: [how tired it is, soldiers of the last host, how many of them fell].
+func toll(cid: int, pid: int) -> Array:
+	if rows.has(cid) and int(rows[cid].pid) == pid:
+		return [int(rows[cid].weary), int(rows[cid].out), int(rows[cid].lost)]
+	return (tolls.get(cid * 8 + pid, [0, 0, 0]) as Array).duplicate()
+
+## The row turns to another player: each war keeps its own count.
+func _turn_to(sim, r: Dictionary, pid: int) -> void:
+	var cid := int(r.cid)
+	var was := int(r.pid)
+	if was == pid:
+		return
+	var old := toll(cid, was)
+	var new := toll(cid, pid)
+	tolls.erase(cid * 8 + pid)
+	if _anger(sim, cid, was) > 0 and old != [0, 0, 0]:
+		tolls[cid * 8 + was] = old
+	r.pid = pid
+	r.weary = new[0]
+	r.out = new[1]
+	r.lost = new[2]
+
+## Quarrels that are over leave nothing behind (all: the civ has no row any more).
+func _clear_tolls(sim, cid: int, all: bool) -> void:
+	for pid in 8:
+		if all or _anger(sim, cid, pid) == 0:
+			tolls.erase(cid * 8 + pid)
 
 func on_peace(cid: int, pid: int) -> void:
 	if rows.has(cid) and int(rows[cid].pid) == pid:
@@ -293,6 +329,7 @@ func _scan(sim, t: int) -> void:
 					n = _host_size(sim, cid, pid)
 					if n > 0:
 						go = pid
+		_clear_tolls(sim, cid, foe < 0)
 		if foe < 0:
 			rows.erase(cid)
 			continue
@@ -303,11 +340,12 @@ func _scan(sim, t: int) -> void:
 			for k in K_ARR:
 				r[k] = []
 			r.cid = cid
+			r.pid = foe
 			r.since = t
 			rows[cid] = r
-		r.pid = foe
+		_turn_to(sim, r, foe)
 		if go >= 0:
-			r.pid = go
+			_turn_to(sim, r, go)
 			_muster(sim, r, n, t)
 
 func _muster(sim, r: Dictionary, n: int, t: int) -> void:
@@ -383,6 +421,7 @@ func _row_step(sim, r: Dictionary, t: int) -> void:
 			_lying_loot(sim, r, true)
 		if st >= St.MUSTER and st <= St.HOME and sim.diplo != null:
 			_tell(sim, r, "%s has fallen. Its soldiers have no home to go back to and scattered." % _name(sim, r))
+		_clear_tolls(sim, cid, true)
 		rows.erase(cid)
 		return
 	if st == St.WAIT:
@@ -730,6 +769,7 @@ func _rest(r: Dictionary, t: int) -> void:
 ## The player starts over (sim.gd _rel_restart): the host leaves the old town at once.
 func on_restart(sim, pid: int) -> void:
 	for cid in _cids():
+		tolls.erase(cid * 8 + pid)
 		var r: Dictionary = rows[cid]
 		if int(r.pid) != pid:
 			continue
@@ -761,13 +801,25 @@ func canonical() -> Array:
 		for k in K_ARR:
 			a.append((rows[cid][k] as Array).size())
 			a.append_array(rows[cid][k])
+	for key in _toll_keys():
+		a.append("toll")
+		a.append(key)
+		a.append_array(tolls[key])
 	return a
+
+func _toll_keys() -> Array:
+	var ks: Array = tolls.keys()
+	ks.sort()
+	return ks
 
 func to_dict() -> Dictionary:
 	var out: Array = []
 	for cid in _cids():
 		out.append(rows[cid].duplicate(true))
-	return {"rows": out}
+	var d := {"rows": out}
+	if not tolls.is_empty():
+		d["tolls"] = _toll_keys().map(func(key): return [key] + tolls[key])
+	return d
 
 func from_dict(d: Dictionary) -> void:
 	rows = {}
@@ -784,3 +836,7 @@ func from_dict(d: Dictionary) -> void:
 			r[k] = a
 		if _cs(int(r.cid)) != null:
 			rows[int(r.cid)] = r
+	tolls = {}
+	for o in d.get("tolls", []):
+		if typeof(o) == TYPE_ARRAY and o.size() == 4 and rows.has(int(o[0]) / 8):
+			tolls[int(o[0])] = [int(o[1]), int(o[2]), int(o[3])]

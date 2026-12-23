@@ -888,8 +888,8 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 	if int(w[WAR]) == 1 and sim.civ_war != null:
 		var tired: int = sim.civ_war.war_day(cid, pid)
 		if tired >= WEARY_ASKS and t - int(w[IDEA]) >= PEACE_AGAIN_DAYS * DAY and open_paper(cid, pid).is_empty():
-			var h: Dictionary = sim.civ_war.host_info(cid)
-			_ask_peace(sim, cid, pid, w, t, int(h.out) > 0 and int(h.lost) * 2 >= int(h.out))
+			var toll: Array = sim.civ_war.toll(cid, pid)
+			_ask_peace(sim, cid, pid, w, t, int(toll[1]) > 0 and int(toll[2]) * 2 >= int(toll[1]))
 	if t - int(w[IDEA]) >= IDEA_DAYS * DAY and int(w[WAR]) == 0 and int(w[WARN]) == 0 and open_paper(cid, pid).is_empty() \
 			and not decl.has(cid * 8 + pid):
 		var idea := _idea(sim, cid, pid, w)
@@ -1038,6 +1038,9 @@ func war_need(sim, cid: int, pid: int, w: Array, later := false) -> int:
 		need -= int(h.weary) / WEARY_PER
 		if not (later and sim.civ_war.may_arm(cid, then)):                 # (a new host starts with nobody lost)
 			need -= int(h.lost) * LOST_ASK / maxi(1, int(h.out))
+	elif not h.is_empty():                                                # its row names another player now: this war's own count
+		var toll: Array = sim.civ_war.toll(cid, pid)
+		need -= int(toll[0]) / WEARY_PER + int(toll[2]) * LOST_ASK / maxi(1, int(toll[1]))
 	return clampi(need, 0, WAR_ASK_MAX)
 
 ## Giving up: peace and the smallest tribute this civ still takes when it answers, in the goods you can pay the longest.
