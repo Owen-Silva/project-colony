@@ -2321,7 +2321,7 @@ func _tick_hero_breath() -> void:
 		hurt_hero(maxi(1, Defs.HERO_HP * Defs.DROWN_PCT_PER_SEC / 100), "drowning")
 
 ## Lane planet-rules: toxic air uses the same breath, slowly (planet_rules.gd): 4 minutes, back in seconds near his own
-## buildings or his own standing ship, a warning 30 s before the end, then slow damage. Only a hero who is here runs
+## buildings or his own standing ship, a warning 30 s before the end, then slow damage. A town he holds is as good as his own. Only a hero who is here runs
 ## this, so someone offline or on another planet is never hurt. Swimming keeps its own faster rate and drowning.
 func _tick_hero_toxic() -> void:
 	var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
@@ -2336,12 +2336,15 @@ func _tick_hero_toxic() -> void:
 	if was >= full and tick % PlanetRules.TOXIC_HURT_EVERY == 0:
 		hurt_hero(PlanetRules.TOXIC_HURT, "the toxic air")
 
-## Good air for the acting hero on a toxic planet: near one of his own finished buildings (the crate is one) or ships.
+## Good air for the acting hero on a toxic planet: near one of his own finished buildings (the crate is one) or ships, or
+## near a house of a town he holds, for as long as he holds it.
 func hero_air_safe() -> bool:
 	var h := hero_tile()
 	for p: Vector2i in air_ships.get(_acting, []):
 		if Defs.tile_dist(h, p) <= PlanetRules.AIR_SAFE_R:
 			return true
+	if held_towns != null and held_towns.air_near(self, _acting, h, PlanetRules.AIR_SAFE_R):
+		return true
 	if colony == null:
 		return false
 	for b in colony.buildings:

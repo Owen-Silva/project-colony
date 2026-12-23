@@ -30,7 +30,7 @@ const MOD_TEXT := [
 	["One sun", "Twin suns", "Red sun"],
 	["No moons", "A moon or two", "Many moons", "Rings"],
 	["Normal", "Low: everyone walks faster", "High: everyone walks slower"],
-	["Good to breathe", "Thin: work outside is slower", "Toxic: keep near your buildings"],
+	["Good to breathe", "Thin: work outside is slower", "Toxic: keep near your buildings or a town you hold"],
 	["Changing", "Calm: few storms", "Stormy: lots of storms"],
 	["Normal", "Poor", "Rich"],
 	["Turns normally", "One side always lit"],

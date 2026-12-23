@@ -136,6 +136,22 @@ func guards(sim) -> Dictionary:
 static func _dist(ax: int, ay: int, bx: int, by: int) -> int:
 	return maxi(absi(Defs.wrap_dx(ax, bx)), absi(ay - by))
 
+## Is tile h within r tiles of a house of a town player `pid` holds? Measured as for his own buildings (sim.gd
+## hero_air_safe). A house that is broken does not count, like one of his own that is not finished.
+func air_near(sim, pid: int, h: Vector2i, r: int) -> bool:
+	if rows.is_empty() or civs == null:
+		return false
+	for sid in towns_of(pid):
+		var s: Dictionary = civs.sets[sid]
+		if _dist(h.x, h.y, int(s.x), int(s.y)) > int(s.r) + 2 * r:
+			continue
+		for b in civs.layout(sid, sim.tick).buildings:
+			var sz: Vector2i = CD.ROLE_SIZE[b[0]]
+			if _dist(h.x, h.y, int(b[1]) + sz.x / 2, int(b[2]) + sz.y / 2) <= r + maxi(sz.x, sz.y) / 2 \
+					and not sim.town_fight.solid.fell(sid, Defs.tkey(int(b[1]), int(b[2]))):
+				return true
+	return false
+
 ## Everything the panel of a held town shows.
 ## `men` = guards(sim), for a caller that asks about many towns.
 func info(sim, sid: int, men := {}) -> Dictionary:
@@ -529,6 +545,7 @@ func due(sim) -> bool:
 	return sim.tick % PASS_TICKS == 0 and has_state()
 
 ## sim.step, before town_fight.gd's.
+## On a planet that sleeps all of this (choices, days, tax, risings) stands still and is never caught up: nothing happens to a player who is not there.
 func step(sim) -> void:
 	var t: int = sim.tick
 	for sid in _sorted(asks):

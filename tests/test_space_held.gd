@@ -9,6 +9,8 @@ const Universe = preload("res://sim/space/universe.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const Held = preload("res://sim/civs/held_towns.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")
+const Params = preload("res://sim/space/planet_params.gd")
 const TownFight = preload("res://sim/civs/town_fight.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const Z = preload("res://tests/test_space_rest.gd")
@@ -216,3 +218,55 @@ func test_held_a_rising_while_he_is_elsewhere(t) -> void:
 		Z._steps(w, 4 * Held.PASS_TICKS)
 		t.check(TW._news(w.bodies[to], "The people of %s will rise again" % town) == 1, "he is told, once")
 	t.check(F._hash(v) == F._hash(u), "the same on both")
+
+## Toxic air: a town he holds is as good as his own, from the turn he has it to the turn it is gone.
+func test_held_a_town_gives_air(t) -> void:
+	var g := _setup()
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	var sid := _hold(t, u, to, 0)
+	if sid < 0:
+		return
+	s._enter_player(s.players[0])
+	s.pl_air = PlanetRules.TOXIC
+	s.air_ships = {}
+	s.colony = null                    # a visitor: none of the good air is his own town's
+	# The last tile with good air west of the town: no house reaches further.
+	var c: Dictionary = s.civs.sets[sid]
+	var at := Vector2i(1 << 20, 0)
+	var broken := {}
+	for b in s.civs.layout(sid, s.tick).buildings:
+		var sz: Vector2i = Held.CD.ROLE_SIZE[b[0]]
+		var x: int = Defs.wrap_dx(int(b[1]) + sz.x / 2, int(c.x)) - maxi(sz.x, sz.y) / 2 - PlanetRules.AIR_SAFE_R
+		if x < at.x:
+			at = Vector2i(x, int(b[2]) + sz.y / 2)
+		broken[Defs.tkey(int(b[1]), int(b[2]))] = [2, 1]
+	t.check(not broken.is_empty(), "setup: the town has houses")
+	if broken.is_empty():
+		return
+	at.x = posmod(at.x + int(c.x), Defs.WORLD_W)
+	_stand(s, at)
+	t.check(s.hero_air_safe(), "a town he holds gives him air")
+	s.held_towns.rows[sid].pid = 1
+	t.check(not s.hero_air_safe(), "one that Sam holds does not")
+	s.held_towns.rows[sid].pid = 0
+	s.hero_air = PlanetRules.TOXIC_REFILL
+	s._tick_hero_toxic()
+	t.check(s.hero_air == 0, "his breath comes back there (%d)" % s.hero_air)
+	_stand(s, at + Vector2i(-1, 0))
+	t.check(not s.hero_air_safe(), "one tile further off it does not")
+	_stand(s, at)
+	s.town_fight.solid.dmg[sid] = broken
+	t.check(not s.hero_air_safe(), "broken houses give none")
+	s.town_fight.solid.dmg.erase(sid)
+	t.check(s.hero_air_safe(), "mended ones do")
+	s.held_towns.give_back(s, sid)
+	s._tick_hero_toxic()
+	t.check(not s.hero_air_safe() and s.hero_air == PlanetRules.TOXIC_AIR, "given back: at once the air is bad (%d)" % s.hero_air)
+	t.check(PlanetRules.TOXIC_MSG.contains("a town you hold") and String(Params.MOD_TEXT[4][PlanetRules.TOXIC]).contains("a town you hold"),
+		"the warning and the space map say it")
+
+static func _stand(s, p: Vector2i) -> void:
+	s.hero_x = posmod(p.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+	s.hero_y = p.y * Defs.SUB + Defs.SUB / 2

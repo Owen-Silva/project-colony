@@ -57,6 +57,8 @@ OLD = [
     ("h1", "a town he keeps takes no orders from afar", "sim/space/order_table.gd", ' "held_town": TOWN,', "", "test_space_held", "test_held_orders_from_afar"),
     ("h2 awake", "a ban sends towns home on the home planet only", U, '"pvp", "towns_home"]', '"pvp"]', "test_space_held", "test_held_a_ban_reaches_every_planet"),
     ("h2 asleep", "a ban never reaches a planet that sleeps", U, "		Rest.towns_home(self, pid)\n", "		pass\n", "test_space_held", "test_held_a_ban_reaches_every_planet"),
+    ("h3", "a town he keeps gives no air on a toxic planet", S, "if held_towns != null and held_towns.air_near(", "if false and held_towns.air_near(", "test_space_held", "test_held_a_town_gives_air"),
+    ("h3 broken", "a broken house still gives air", "sim/civs/held_towns.gd", "and not sim.town_fight.solid.fell(sid, Defs.tkey(int(b[1]), int(b[2]))):", "and true:", "test_space_held", "test_held_a_town_gives_air"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
