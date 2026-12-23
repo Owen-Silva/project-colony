@@ -11,6 +11,8 @@ const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const Relations = preload("res://sim/army/relations.gd")
 const NT = preload("res://tests/test_notables.gd")
+const HT = preload("res://tests/test_citizens_housing.gd")
+const Housing = preload("res://sim/citizens/housing.gd")
 const TS = preload("res://tests/test_citizens_storage.gd")
 
 const STONE := Defs.Res.STONE
@@ -310,3 +312,44 @@ func test_level_nums_family_property_by_level(t) -> void:
 	_eq(t, n._property(1), want, "an apartment block counts at its own level's cost")
 	t.check(want > one, "more than the wood house (%d, %d)" % [want, one])
 	n._end()
+
+func test_level_nums_house_price_by_level(t) -> void:
+	var hz = HT.new()
+	var col: Array = hz._colony(45, true)
+	var host = col[0]
+	var cit = col[1]
+	var ids: PackedInt32Array = cit.hh.ids()
+	var b: int = hz._spare(host, cit, ids[0], "stone_house", Housing.Mode.RENT)
+	t.check(b > 0, "a spare stone house (%d)" % b)
+	if b == 0:
+		return
+	var hs = cit.hh.hs()
+	var p2: int = hs.price[hs._find(b)]
+	_eq(t, p2, Housing.price_for(cit, "stone_house"), "level 2: its kind's price")
+	var i: int = hs._find(b)
+	hs.tenant[i] = ids[1]
+	var r2: int = hs.rent[i]
+	host._b[b]["lv"] = 4
+	host._b[b]["beds"] = Levels.beds("stone_house", 4)
+	cit.on_building_level(b)
+	var goods: int = Citizens.DC.goods_vp(Levels.cost("stone_house", 4))
+	t.check(hs.price[i] > p2 and hs.price[i] >= goods * 120 / 100, "level 4: %d, its materials alone are %d (was %d)" % [hs.price[i], goods, p2])
+	_eq(t, hs.beds[i], Levels.beds("stone_house", 4), "and its beds")
+	_eq(t, hs.rent[i], r2, "the tenant keeps the rent it agreed to")
+	hs.tenant[i] = 0
+	hs._owner_listings(cit, null, ids[0])
+	_eq(t, hs.rent[i], hs.price[i] / Housing.RENT_DIV, "the next one pays the new rent")
+	# an older save: the kind's price and beds, worked out once at load
+	var d: Dictionary = JSON.parse_string(JSON.stringify(cit.to_save()))
+	var h0: String = hz._hash(cit)
+	var c2 = Citizens.new()
+	c2.setup(host, 45, 1, d)
+	t.check(hz._hash(c2) == h0, "a new save round trip keeps the hash")
+	var old: Dictionary = d.duplicate(true)
+	old["hh"]["housing"].erase("lv_price")
+	old["hh"]["housing"]["price"][0] = p2
+	old["hh"]["housing"]["rent"][0] = r2
+	old["hh"]["housing"]["beds"][0] = 12
+	var c3 = Citizens.new()
+	c3.setup(host, 45, 1, old)
+	t.check(hz._hash(c3) == h0, "an old save comes to the same world")

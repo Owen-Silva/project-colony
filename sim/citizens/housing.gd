@@ -12,6 +12,7 @@
 extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 
 const RES := DC.RES
@@ -47,6 +48,8 @@ var spec := PackedByteArray()      # 1 = built as a housebuilder's house
 var p_hid := PackedInt32Array()
 var p_old := PackedInt32Array()    # its home when the plan started
 var p_spec := PackedByteArray()    # 1 = a housebuilder's house to sell or let (the family keeps its home)
+
+var lv_price := true               # prices follow the building's level; false only while an older save loads
 
 # --- Counters (canonical: they are state the test and the news read) ----------------------------------------------
 var n_sold := 0
@@ -132,14 +135,24 @@ func is_builder(h: int) -> bool:
 static func price_for(c, kind: String) -> int:
 	if not Defs.has_kind(kind):
 		return 0
-	var build: int = int(Defs.bdef(kind).get("build", 0))
+	return _price(c, DC.cost_vp(kind), int(Defs.bdef(kind).get("build", 0)))
+
+## Price of the home `bd` (the host's cit_building): a brick townhouse or bigger at its own level's materials and work.
+static func price_of(c, bd: Dictionary) -> int:
+	var kind := str(bd.get("kind", ""))
+	var lv := int(bd.get("lv", 0))
+	if lv <= Levels.base_level(kind) or not Levels.valid_level(kind, lv):
+		return price_for(c, kind)
+	return _price(c, DC.goods_vp(Levels.cost(kind, lv)), Levels.work(kind, lv))
+
+static func _price(c, goods: int, build: int) -> int:
 	var days: int = maxi(1, (build + Defs.DAY_TICKS - 1) / Defs.DAY_TICKS)
 	var wage: int = DC.CREW_PAY_DEFAULT
 	if c != null and c.jobs != null and c.jobs.going.size() > DC.SK_BUILD:
 		wage = int(c.jobs.going[DC.SK_BUILD])
 	var meal_vp: int = int(DC.BASE_VP[Defs.Res.FOOD]) / maxi(1, int(Defs.MEAL_VALUE[Defs.Res.FOOD]))
 	var labour: int = days * wage * meal_vp * DC.MAX_BUILDERS
-	return (DC.cost_vp(kind) + labour) * (100 + MARGIN_PCT) / 100
+	return (goods + labour) * (100 + MARGIN_PCT) / 100
 
 # === Writes for tests and the H3 UI ================================================================================
 
@@ -153,7 +166,7 @@ func claim_spare(c, h: int, b: int, m: int) -> bool:
 	var kind: String = str(bd.get("kind", ""))
 	if not DC.is_home(kind) or _homed_by(c, b) != 0:
 		return false
-	_add(b, h, int(bd.get("beds", 0)), price_for(c, kind), 0, m, int(c.host.cit_day()))
+	_add(b, h, int(bd.get("beds", 0)), price_of(c, bd), 0, m, int(c.host.cit_day()))
 	return true
 
 ## The owner changes a listing. A tenanted house stays let (a paying tenant cannot be evicted): only SALE (to the
@@ -240,7 +253,7 @@ func on_home_done(c, h: int, b: int) -> bool:
 		return false
 	_premove(j)
 	var day: int = int(c.host.cit_day())
-	_add(b, h, int(bd.get("beds", 0)), price_for(c, str(bd.get("kind", ""))), 1, Mode.NONE, day)
+	_add(b, h, int(bd.get("beds", 0)), price_of(c, bd), 1, Mode.NONE, day)
 	n_spec += 1
 	c.note(h, "built a house to sell or let")
 	c.log_line("Family %d built a house to sell or let" % c.hh.crest[h])
@@ -270,6 +283,30 @@ func _add(b: int, h: int, nb: int, pr: int, sp: int, m: int, day: int) -> void:
 	missed.insert(i, 0)
 	notice.insert(i, 0)
 	spec.insert(i, sp)
+
+## Lane level-nums: spare house b is at a new level: its beds and price follow. A tenant keeps the rent it agreed to;
+## the next one pays the new rent (_owner_listings).
+func on_level(c, b: int) -> void:
+	var i := _find(b)
+	if i < 0:
+		return
+	var bd: Dictionary = c.host.cit_building(b)
+	if bd.is_empty():
+		return
+	beds[i] = int(bd.get("beds", 0))
+	price[i] = price_of(c, bd)
+	if tenant[i] == 0:
+		rent[i] = maxi(1, price[i] / RENT_DIV)
+
+## Once after loading a save from before `lv_price`: its grown spare houses still had their kind's first price.
+func fix_old_prices(c) -> void:
+	if lv_price:
+		return
+	lv_price = true
+	for i in bid.size():
+		var bd: Dictionary = c.host.cit_building(bid[i])
+		if not bd.is_empty() and (int(bd.get("beds", 0)) != beds[i] or int(bd.get("lv", 0)) > Levels.base_level(str(bd.get("kind", "")))):
+			on_level(c, bid[i])
 
 func _remove(i: int) -> void:
 	bid.remove_at(i)
@@ -356,7 +393,7 @@ func _plans(c, ch, h: int, day: int) -> int:
 			return 0
 		_set_home(c, h, old)
 		if spares_of(h) < MAX_SPARE:
-			_add(now, h, int(nbd.get("beds", 0)), price_for(c, str(nbd.get("kind", ""))), 1, Mode.NONE, day)
+			_add(now, h, int(nbd.get("beds", 0)), price_of(c, nbd), 1, Mode.NONE, day)
 			var i := _find(now)
 			mode[i] = _pick_mode(ch, h, price[i])
 			n_spec += 1
@@ -380,7 +417,7 @@ func _plans(c, ch, h: int, day: int) -> int:
 			and _homed_by(c, old) == 0 and bool(obd.get("done", false)):
 		c._set_owner(old, h)
 		var kind: String = str(obd.get("kind", ""))
-		_add(old, h, int(obd.get("beds", 0)), price_for(c, kind), 0, Mode.NONE, day)
+		_add(old, h, int(obd.get("beds", 0)), price_of(c, obd), 0, Mode.NONE, day)
 		var k := _find(old)
 		mode[k] = _pick_mode(ch, h, price[k])
 		c.note(h, "keeps its old %s to %s" % [kind, "let" if mode[k] == Mode.RENT else "sell"])
@@ -446,6 +483,8 @@ func _owner_listings(c, ch, h: int) -> void:
 	for i in bid.size():
 		if owner[i] != h:
 			continue
+		if tenant[i] == 0:
+			rent[i] = maxi(1, price[i] / RENT_DIV)   # level-nums: an empty house that grew is let at its new rent
 		if mode[i] == Mode.NONE:
 			mode[i] = _pick_mode(ch, h, price[i])
 		elif tenant[i] != 0 and mode[i] == Mode.RENT:
@@ -575,7 +614,7 @@ func _leave_home(c, ch, h: int, day: int) -> void:
 	c.hh.home[h] = 0                  # (so the claim below sees no home)
 	if spares_of(h) < MAX_SPARE and oi < 0:
 		var kind: String = str(obd.get("kind", ""))
-		_add(old, h, int(obd.get("beds", 0)), price_for(c, kind), 0, Mode.NONE, day)
+		_add(old, h, int(obd.get("beds", 0)), price_of(c, obd), 0, Mode.NONE, day)
 		var k := _find(old)
 		mode[k] = _pick_mode(ch, h, price[k])
 	else:
@@ -588,9 +627,10 @@ func to_save() -> Dictionary:
 	return {"bid": Array(bid), "owner": Array(owner), "tenant": Array(tenant), "mode": Array(mode),
 		"price": Array(price), "rent": Array(rent), "beds": Array(beds), "paid": Array(paid), "missed": Array(missed),
 		"notice": Array(notice), "spec": Array(spec), "p_hid": Array(p_hid), "p_old": Array(p_old),
-		"p_spec": Array(p_spec), "n": [n_sold, n_let, n_evicted, n_spec]}
+		"p_spec": Array(p_spec), "n": [n_sold, n_let, n_evicted, n_spec], "lv_price": 1}   # missing = an older save, see fix_old_prices
 
 func from_save(d: Dictionary) -> void:
+	lv_price = int(d.get("lv_price", 0)) == 1
 	bid = _i32(d.get("bid", []))
 	owner = _i32(d.get("owner", []))
 	tenant = _i32(d.get("tenant", []))

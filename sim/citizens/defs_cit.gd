@@ -429,7 +429,10 @@ static func hash3(a: int, b: int, c: int) -> int:
 static func cost_vp(kind: String) -> int:
 	if not Defs.has_kind(kind):
 		return 0
-	var c: Array = Defs.bdef(kind)["cost"]
+	return goods_vp(Defs.bdef(kind)["cost"])
+
+## The base value of a list of goods.
+static func goods_vp(c: Array) -> int:
 	var v := 0
 	for r in mini(c.size(), RES):
 		v += int(c[r]) * int(BASE_VP[r])

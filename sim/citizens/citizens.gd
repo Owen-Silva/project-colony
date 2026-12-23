@@ -120,6 +120,8 @@ func setup(p_host, p_seed: int, p_difficulty: int, saved: Dictionary = {}) -> vo
 	if not saved.is_empty():
 		from_save(saved)
 	_rebuild_index()
+	if hh.housing != null:
+		hh.housing.fix_old_prices(self)
 	if hh.stores != null:
 		hh.stores.fix_old_rooms(self)   # level-nums: once, for a save from before the room followed the level
 
@@ -1449,6 +1451,8 @@ func on_building_rekind(bid: int) -> void:
 func on_building_level(bid: int) -> void:
 	if hh.stores != null:
 		hh.stores.on_level(self, bid)
+	if hh.housing != null:
+		hh.housing.on_level(self, bid)   # and a spare house's beds and price
 
 func on_building_removed(bid: int) -> void:
 	var own: int = _bown[bid] - 1 if bid > 0 and bid < _bown.size() and _bown[bid] > 0 else 0
