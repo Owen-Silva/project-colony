@@ -76,18 +76,23 @@ static func _until_down(m, c) -> Array:
 			return [i + 1, bad + int(_bare(m) > 0)]
 	return [600, bad + 1]
 
+static func _two(m):
+	var s = m.new_sim(SEED_B, 0, -1, 2)
+	m.add_debug_players(s, 2)
+	return s
+
 ## Lane join-hitch: she joins, leaves and joins again: the planet is baked already, so nothing covered the bare ground
 ## while its trees came in chunk by chunk.
 func scene_test_bio_flash_second_join_is_covered(t) -> void:
 	var m = _main(t, "again")
 	Bake.reset()
-	m._attach(m.new_sim(SEED_B, 0, -1, 2), true)
+	m._attach(_two(m), true)
 	_until_swap(t, m)
 	_until_down(m, m.chunks.cover)
 	for i in 30:
 		_frame(m, 0.05)
 	t.check(_covers(m).is_empty(), "first join done, no cover left")
-	m._attach(m.new_sim(SEED_B, 0, -1, 2), true)
+	m._attach(_two(m), true)
 	t.check(not m.chunks.bake_pending(), "the planet is baked already")
 	var bare := 0
 	var most := 0
@@ -102,6 +107,14 @@ func scene_test_bio_flash_second_join_is_covered(t) -> void:
 				break
 	t.check(bare == 0, "second join: %d frames showed a screen without its trees (at most %d chunks)" % [bare, most])
 	t.check(m.chunks.cover == null and _bare(m) == 0, "the cover went once the trees stood")
+	for i in 30:
+		_frame(m, 0.05)
+	m._net_attached(_two(m), false)
+	t.check(m.chunks.cover == null and _covers(m).is_empty(), "somebody else joins: no loading picture over the game")
+	m._attach(m.new_sim(SEED_B, 0, -1, 2), true)
+	t.check(m.chunks.cover == null and _covers(m).is_empty(), "a host alone on a baked planet: no loading picture")
+	m.start_new_game(SEED_B, 0, -1, 2)
+	t.check(m.chunks.cover == null and _covers(m).is_empty(), "single player on a baked planet: no loading picture")
 	m.queue_free()
 	Bake.reset()
 
@@ -221,6 +234,7 @@ func scene_test_bio_flash_cap_drops_cover(t) -> void:
 		t.check(_covers(m).is_empty(), "cover gone after the cap")
 	r.drain_bake()
 	t.check(not r.bake_pending() and not r.planet.gen1 and _covers(m).is_empty(), "the late swap still lands, no new cover")
+	t.check(r._hold_t0 == 0, "no cover: no big build budgets either")
 	LandingCover.cap_ms = cap0
 	m.queue_free()
 	Bake.reset()
