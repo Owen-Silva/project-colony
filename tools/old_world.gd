@@ -29,9 +29,10 @@ const R = Defs.Res
 const HALF := Defs.DAY_TICKS / 2
 
 var o := {"mode": "make", "world": "a", "tag": "new", "out": "/tmp/ow", "in": "/tmp/ow", "days": "6", "seed": "7",
-	"reload": "0", "families": "120", "play": "0", "jobs": "0"}
+	"reload": "0", "relevel": "0", "families": "120", "play": "0", "jobs": "0"}
 var ev := {}            # event text -> times, since the last row
 var us := PackedInt64Array()
+var bad := 0            # presses whose question or order could not be asked
 var news_at := {}       # pid -> econ news seq already printed
 
 func _initialize() -> void:
@@ -351,7 +352,77 @@ func _load():
 	if why != "":
 		print("OW LOAD BAD %s %s: %s" % [o.world, o.tag, why])
 		return null
+	_keep(s)
+	_posts(s, "load")
+	if int(o.relevel) == 1:      # a trial of one repair: an old firm with more staff than posts gets the level that seats them
+		for p in s.players:
+			if p.colony.econ != null and p.colony.econ.chartered():
+				var fm = p.colony.econ.firms
+				var n := 0
+				for fid in fm.n:
+					while int(fm.status[fid]) == DE.FS_ACTIVE and _staff(fm, fid) > fm.jobs_at(int(fm.kind[fid]), int(fm.level[fid])) \
+							and int(fm.level[fid]) < int(fm.lv_max(int(fm.kind[fid]))):
+						fm.level[fid] += 1
+						n += 1
+				print("OW RELEVEL %s %s steps=%d" % [o.world, o.tag, n])
+		_posts(s, "relevel")
 	return s
+
+## What loading alone changes: the saved file against the loaded world saved again, path by path.
+func _keep(s) -> void:
+	var was = JSON.parse_string(FileAccess.get_file_as_string("%s/%s.json" % [o.in, o.world]))
+	var out := []
+	_paths(was, JSON.parse_string(SaveSystem.to_json(s, 1)), "", out)
+	print("OW KEEP %s %s differs=%d" % [o.world, o.tag, out.size()])
+	for x in out.slice(0, 40):
+		print("OW KEEP %s %s   %s" % [o.world, o.tag, x])
+
+func _paths(a, b, at: String, out: Array) -> void:
+	if typeof(a) != typeof(b):
+		out.append("%s: %s -> %s" % [at, str(a).left(50), str(b).left(50)])
+	elif a is Dictionary:
+		for k in a:
+			if b.has(k):
+				_paths(a[k], b[k], "%s.%s" % [at, k], out)
+			else:
+				out.append("%s.%s: gone (was %s)" % [at, k, str(a[k]).left(60)])
+		for k in b:
+			if not a.has(k):
+				out.append("%s.%s: new = %s" % [at, k, str(b[k]).left(60)])
+	elif a is Array:
+		if a.size() != b.size():
+			out.append("%s: %d entries -> %d; %s -> %s" % [at, a.size(), b.size(), str(a).right(40), str(b).right(40)])
+			return
+		for i in a.size():
+			_paths(a[i], b[i], "%s[%d]" % [at, i], out)
+	elif a != b:
+		out.append("%s: %s -> %s" % [at, str(a).left(50), str(b).left(50)])
+
+func _staff(fm, fid: int) -> int:
+	var w := 0
+	for c in DE.WORK_CLS:
+		w += int(fm.workers_c[fid * DE.CLS_COUNT + c])
+	return w
+
+## Companies by building level: how many, the posts their level has, their staff, and the staff with no post.
+func _posts(s, when: String) -> void:
+	for p in s.players:
+		var e = p.colony.econ
+		if e == null or not e.chartered():
+			continue
+		var by := {}
+		for fid in e.firms.n:
+			if int(e.firms.status[fid]) != DE.FS_ACTIVE:
+				continue
+			var l := int(e.firms.level[fid])
+			var r: Array = by.get(l, [0, 0, 0, 0])
+			var w := _staff(e.firms, fid)
+			var j: int = e.firms.jobs_at(int(e.firms.kind[fid]), l)
+			by[l] = [r[0] + 1, r[1] + j, r[2] + w, r[3] + maxi(0, w - j)]
+		var ks := by.keys()
+		ks.sort()
+		for l in ks:
+			print("OW POSTS %s %s %s pid=%d level=%d companies=%d posts=%d staff=%d no_post=%d" % [o.world, o.tag, when, p.pid, l, by[l][0], by[l][1], by[l][2], by[l][3]])
 
 func _tick(s) -> void:
 	var u := Time.get_ticks_usec()
@@ -391,6 +462,8 @@ func _run() -> void:
 			row["ev"] = ev if int(p.pid) == 0 else {}
 			rows.append(row)
 			print("OW %s %s half=%d pid=%d %s med=%d max=%d" % [o.world, o.tag, h + 1, p.pid, _brief(row), med, worst])
+		if h % 2 == 1:
+			_posts(s, "day+%d" % ((h + 1) / 2))
 		if int(o.reload) == 1 and h in [1, 5]:
 			_reload(s, (h + 1) / 2)
 		var f := FileAccess.open("%s/%s_%s.json" % [o.in, o.world, o.tag], FileAccess.WRITE)
@@ -404,7 +477,14 @@ func _reload(s, day: int) -> void:
 	var a = Sim.new()
 	var why: String = SaveSystem.from_json(text, a)
 	var same: bool = why == "" and a.state_hash() == s.state_hash()
-	var again: bool = why == "" and SaveSystem.to_json(a, 1) == text
+	var text2 := SaveSystem.to_json(a, 1) if why == "" else ""
+	var again := text2 == text
+	if why == "" and not again:
+		var out := []
+		_paths(JSON.parse_string(text), JSON.parse_string(text2), "", out)
+		print("OW RELOAD %s day+%d %d places differ%s" % [o.world, day, out.size(), " (only the order of the text)" if out.is_empty() else ""])
+		for x in out.slice(0, 12):
+			print("OW RELOAD %s   %s" % [o.world, x])
 	var b = Sim.new()
 	SaveSystem.from_json(SaveSystem.to_json(a, 1), b)
 	for i in 900:
@@ -503,8 +583,14 @@ func _controls() -> void:
 		var cap := int(Defs.bdef(b.kind).get("cap", 0))
 		if b.done and cap > 0 and int(b.get("own", 0)) == 0:
 			_press(s, "workers %s" % b.kind, Commands.set_workers(s.tick, int(b.id), 0 if int(b.workers) > 0 else 1), func(): return int(b.workers))
+			if c.cit != null:
+				var fit := 0
+				for a in c.agents:
+					fit += int(int(a.get("gov", 0)) == 1 and c.cit_host.may_staff(a, b))
+				print("OW CREW %s %s crew=%d may_work_there=%d jobs=%s" % [o.world, o.tag, c.cit.crew_ids().size(), fit, c.cit_jobs])
 			break
-	_press(s, "crew places", {"type": "cit_crew", "tick": s.tick, "slots": 5, "pay": 7}, func(): return s.state_hash_parts() if s.has_method("state_hash_parts") else str(c.cit.gov.to_dict()) if c.cit != null else "")
+	if c.cit != null:
+		_press(s, "crew places", {"type": "cit_crew", "tick": s.tick, "slots": 5, "pay": 7}, func(): return "%d places at %d meals" % [c.cit.gov.crew_slots, c.cit.gov.crew_pay])
 	if c.cit != null and c.cit.gov.get("laws") != null:
 		print("OW laws %s" % str(c.cit.gov.laws).left(400))
 	for id in ["mining", "roads", "work_orders", "logistics"]:
@@ -531,7 +617,7 @@ func _controls() -> void:
 			seen[b.kind] = true
 			_press(s, "upgrade %s lv=%s own=%s" % [b.kind, b.get("lv", "-"), b.get("own", 0)],
 				{"type": "upgrade", "tick": s.tick, "id": int(b.id), "to": int(b.get("lv", 1)) + 1, "by": 0}, func(): return str(b.get("up")))
-	print("OW CONTROLS OK %s %s" % [o.world, o.tag])
+	print("OW CONTROLS %s %s %s, %d could not be asked" % ["OK" if bad == 0 else "BAD", o.world, o.tag, bad])
 
 func _press(s, name: String, cmd: Dictionary, read: Callable) -> void:
 	var was = read.call()
@@ -540,4 +626,9 @@ func _press(s, name: String, cmd: Dictionary, read: Callable) -> void:
 	s.step()
 	s.step()
 	var now = read.call()
-	print("OW PRESS %s %s | %s | %s | %s" % [o.world, o.tag, name, "moved" if str(was) != str(now) else "SAME", str(s.events).left(220)])
+	if was == null or now == null:      # the question itself failed: a script error, never "SAME"
+		bad += 1
+		print("OW PRESS BAD %s %s | %s | the check could not read the world" % [o.world, o.tag, name])
+		return
+	print("OW PRESS %s %s | %s | %s | %s -> %s | %s" % [o.world, o.tag, name, "moved" if str(was) != str(now) else "SAME", str(was).left(40), str(now).left(40),
+		str(s.events).left(220)])
