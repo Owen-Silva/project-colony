@@ -309,6 +309,7 @@ func _run() -> void:
 		await _arrow_clear("arrival", false)
 		await _shot("arrival")
 	await _raids_tab("attacking", "Attacking now")
+	s.paused = true                               # they stay a few game minutes only: hold the clock for these pictures
 	await _banner()
 	var far := _units()                           # and with the soldiers out of the picture, below it: the arrow keeps off the bars
 	_hero_to(far.x, maxi(3, far.y - 40), 0)
@@ -317,6 +318,7 @@ func _run() -> void:
 		await _size(z)
 		await _arrow_clear("alarm_below")
 		await _shot("alarm_below")
+	s.paused = false
 	# home again
 	check(TW._go(self, s, s.tick + 5 * DAY, cid, St.HOME), "they go home")
 	h = _host()
@@ -368,7 +370,7 @@ func _banner() -> void:
 		var r: Rect2 = box.get_global_rect()
 		check(root.get_visible_rect().encloses(r), "the card is on the screen %s" % r)
 		check(not main.hud.toast_box.visible or not main.hud.toast_box.get_global_rect().intersects(r), "the bandits' news stands beside it")
-		await _arrow_clear("army_here")
+		await _arrow_clear("army_here", false)     # no arrow once they are in the picture
 		await _shot("army_here")
 		await _click(box.col.get_child(0).get_node("Show"))
 		await _wait(1.0)
