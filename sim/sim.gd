@@ -3300,7 +3300,7 @@ func from_dict(d: Dictionary) -> void:
 		letters.from_dict(self, d["letters"])
 	if typeof(d.get("deals")) == TYPE_DICTIONARY:   # civs-b1
 		deals = Deals.new()
-		deals.from_dict(d["deals"])
+		deals.from_dict(d["deals"], self)
 	if typeof(d.get("diplo")) == TYPE_DICTIONARY:   # civs-c1 (after players, civs and relations)
 		diplo = Diplo.new()
 		diplo.from_dict(self, d["diplo"])
