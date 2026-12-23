@@ -17,6 +17,7 @@ const Sandbox = preload("res://sim/sandbox.gd")
 const Charter = preload("res://sim/charter.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const Automation = preload("res://sim/automation.gd")
 const Fake = preload("res://tools/econ_ui_fake.gd")
 
@@ -244,6 +245,14 @@ func _clock() -> void:
 				await qa.frames(off)
 				_count("clock_row", absf(qa.rect_of(r).position.y - ry) <= 1.0, "row %s scroll %d %d frames after the line %s moved %.0f" % [
 					r.name, _scroll().scroll_vertical, off, "came" if on else "went", qa.rect_of(r).position.y - ry])
+	# a pointer left on a chip holds the dock for a while, not for good
+	await _reset_list(cats[0])
+	await qa.wait(1.2)
+	await qa.point(qa.center_of(_dock()._cat_chips[cats[0]]))
+	_storm(s.storm_next > s.tick + Defs.STORM_WARN)      # the other way than it is now
+	await qa.wait(9.0)
+	_count("clock_limit", absf(_dock().position.y - (main.build_mode._clock_rect().end.y + 4.0 * GameTheme.ui_scale)) <= 1.0,
+		"9 s after the line changed: dock y %s, card end %s" % [_dock().position.y, main.build_mode._clock_rect().end.y])
 	# and the dock follows the card again once the pointer is away
 	await qa.point(Vector2(700, 300))
 	_storm(false)
