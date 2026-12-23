@@ -145,6 +145,12 @@ func setup(p_main, p_chips, p_sim, p_me: int) -> void:
 	_lpress = false
 	_boxing = false
 
+## The same world loaded again (somebody joined): only the Sim is another object. Open cards, tools and papers put away stay.
+func repoint(p_sim) -> void:
+	sim = p_sim
+	inspector.sim = p_sim
+	town.sim = p_sim
+
 func _process(_delta: float) -> void:
 	_sync_district()
 	if _tool != "" and (not _in_map() or chips == null or not chips.has_selection()):

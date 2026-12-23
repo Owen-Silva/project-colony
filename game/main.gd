@@ -2030,6 +2030,12 @@ func _repoint_view() -> void:
 	civ_layer.reset()
 	if border_layer != null:
 		border_layer.reset()   # v0.2.3 outposts
+	wp_dialog.sim = sim        # join-6: windows that keep the Sim they were opened with (their commands went to the old one)
+	if letters_ui != null:
+		letters_ui.write_dialog.sim = sim
+	for w in [hud_colony.ports_row.lines_win, hud_colony.ports_row.board_win]:
+		if w != null:
+			w.sim = sim
 	caravan_layer.reset()
 	army_view.reset()   # lane army-view
 	courier_layer.reset()   # lane letters
@@ -3607,7 +3613,7 @@ func _army_ui_attach(s, keep: bool) -> void:
 	army_screen.sim = s
 	if keep:
 		squad_chips.sim = s
-		army_overlay.sim = s
+		army_overlay.repoint(s)
 		return
 	if army_screen.is_open():
 		army_screen.close()
