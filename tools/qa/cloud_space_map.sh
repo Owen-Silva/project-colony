@@ -17,8 +17,11 @@ for R in ${SPACEMAP_RES:-1280x720 1920x1080}; do
 	timeout 600 $G --path . --resolution $R --rendering-driver opengl3 -s tools/qa/space_map_qa.gd \
 		-- --out=shots/$R > space_map_$R.log 2>&1
 	echo "exit $?"
-	grep -aE "SPACEMAP|SCRIPT ERROR|Parse Error|ERROR:" space_map_$R.log | head -120
-	grep -q "SPACEMAP GATE OK" space_map_$R.log || bad=1
-	grep -q "SCRIPT ERROR" space_map_$R.log && bad=1
+	grep -aE "SPACEMAP|SCRIPT ERROR|Parse Error|Error calling method|ERROR:" space_map_$R.log | grep -av "SPACEMAP GATE" | head -120
+	# the script counts only the errors after its own start: one from loading the files is only in the log
+	n=$(grep -acE "SCRIPT ERROR|Parse Error|Error calling method" space_map_$R.log)
+	own=$(grep -a "SPACEMAP GATE" space_map_$R.log | tail -1)
+	case "$own" in *"GATE OK"*) ;; *) n="$n, not OK" ;; esac
+	if [ "$n" = 0 ]; then echo "$own"; else bad=1; echo "SPACEMAP GATE BAD errors in the log: $n (the script itself said: ${own:-nothing})"; fi
 done
 echo "SPACEMAPQA GATE $([ $bad = 0 ] && echo OK || echo BAD)"
