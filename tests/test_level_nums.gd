@@ -169,7 +169,7 @@ func test_level_nums_real_upgrade_and_expansion(t) -> void:
 	t.check(JSON.stringify(s2.colony.cit.canonical()) == JSON.stringify(c.cit.canonical()), "same families after the load")
 
 ## A finished `kind` in the town, grown to level `lv` by the builders' own last step (null = no site).
-func _grown(s, kind: String, lv: int):
+func _grown(s, kind: String, lv: int) -> Variant:
 	var c = s.colony
 	for off: Vector2i in c._rings(24):
 		if maxi(absi(off.x), absi(off.y)) < 5:

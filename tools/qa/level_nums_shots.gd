@@ -22,7 +22,12 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
-	var lib = load("res://tests/test_level_nums.gd").new()
+	var src = load("res://tests/test_level_nums.gd")
+	if src == null or not src.can_instantiate():
+		print("LNSHOTS FAIL test_level_nums.gd does not load")
+		quit(1)
+		return
+	var lib = src.new()
 	var s = lib._town()[0]
 	var c = s.colony
 	c.tech.unlock_all()
