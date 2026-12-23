@@ -1,0 +1,160 @@
+extends RefCounted
+## The ships on their way between two planets (lane space-ship): one row per ship. This object belongs to no planet:
+## both planets' Sims stay as they are while a ship flies, and whatever it carries is only here (sim/space/manifest.gd).
+##
+## Row: {id, pid, kind, from, to, t0, t1, ph, at, load}. `from` / `to` are Galaxy body ids, t0 / t1 the ticks it left
+## and arrives, `at` the chosen landing tile ([] = none yet), `load` the manifest ({} = empty).
+## Every tick here is the UNIVERSE's tick (the caller's `now`), never a planet's own. Nothing runs per tick: a ship is
+## over its planet as soon as now >= t1 (phase()). Integers only, no dice. No ships = to_dict() is {}.
+
+const Galaxy = preload("res://sim/space/galaxy.gd")
+
+enum Ph { LOADING, WAY, WAITING, LANDED, LOST }     # WAITING is worked out from the tick, never stored
+const PH_NAME := ["loading", "on the way", "waiting", "landed", "lost"]
+
+const TRIP_MIN := 2 * 60 * 30                       # 2 minutes at normal speed (Owen: trips take 2 to 4)
+const TRIP_MAX := 4 * 60 * 30
+const TRIP_STEP := 15 * 30                          # more for every orbit between the two
+
+const E_NO_SHIP := "That ship is not there any more."
+const E_NOT_LOADING := "That ship has already left."
+const E_SAME := "The ship is already on that planet."
+const E_FLYING := "The ship has not arrived yet."
+const E_NOT_LEFT := "The ship has not left yet."
+const E_OVER := "That trip is over."
+
+var rows: Array = []                                # ascending id
+var next_id := 1
+
+func is_empty() -> bool:
+	return rows.is_empty()
+
+func ship(id: int) -> Dictionary:
+	for r in rows:
+		if int(r.id) == id:
+			return r
+	return {}
+
+## A player's ships, ascending id.
+func ships_of(pid: int) -> Array:
+	return rows.filter(func(r): return int(r.pid) == pid)
+
+## A new empty ship standing on body `from`. Returns its id.
+func add(pid: int, kind: int, from: int, now: int) -> int:
+	var id := next_id
+	next_id += 1
+	rows.append({"id": id, "pid": pid, "kind": kind, "from": from, "to": from, "t0": now, "t1": now,
+		"ph": Ph.LOADING, "at": [], "load": {}})
+	return id
+
+func phase(r: Dictionary, now: int) -> int:
+	var ph := int(r.ph)
+	return Ph.WAITING if ph == Ph.WAY and now >= int(r.t1) else ph
+
+## 0..1000 of the way there.
+func progress(r: Dictionary, now: int) -> int:
+	if int(r.ph) == Ph.LOADING:
+		return 0
+	var len_ := int(r.t1) - int(r.t0)
+	return 1000 if len_ <= 0 else clampi((now - int(r.t0)) * 1000 / len_, 0, 1000)
+
+## How long the trip takes, in ticks: 2 minutes to a neighbour, 15 seconds more for every orbit further, 4 minutes to
+## another star.
+static func trip_ticks(gal: Galaxy, from: int, to: int) -> int:
+	if Galaxy.system_of(from) != Galaxy.system_of(to):
+		return TRIP_MAX
+	var far := absi(int(gal.body(from).get("orbit", 0)) - int(gal.body(to).get("orbit", 0)))
+	return clampi(TRIP_MIN + maxi(0, far - 1) * TRIP_STEP, TRIP_MIN, TRIP_MAX)
+
+## Off it goes; the arrival tick is fixed now. "" or why not.
+func launch(id: int, to: int, now: int, ticks: int) -> String:
+	var r := ship(id)
+	if r.is_empty():
+		return E_NO_SHIP
+	if int(r.ph) != Ph.LOADING:
+		return E_NOT_LOADING
+	if to == int(r.from):
+		return E_SAME
+	r.to = to
+	r.t0 = now
+	r.t1 = now + clampi(ticks, TRIP_MIN, TRIP_MAX)
+	r.ph = Ph.WAY
+	return ""
+
+## The landing tile, picked on the way or over the planet; again to change it. (-1, -1) takes it back.
+func choose(id: int, at: Vector2i) -> String:
+	var r := ship(id)
+	if r.is_empty():
+		return E_NO_SHIP
+	if int(r.ph) != Ph.WAY:
+		return E_OVER if int(r.ph) != Ph.LOADING else E_NOT_LEFT
+	r.at = [at.x, at.y] if at.x >= 0 else []
+	return ""
+
+func spot(r: Dictionary) -> Vector2i:
+	return Vector2i(int(r.at[0]), int(r.at[1])) if (r.at as Array).size() == 2 else Vector2i(-1, -1)
+
+## A landed ship is ready to be loaded for the next trip, on the planet it stands on.
+func turn_round(id: int, now: int) -> String:
+	var r := ship(id)
+	if r.is_empty():
+		return E_NO_SHIP
+	if int(r.ph) != Ph.LANDED:
+		return E_FLYING
+	r.from = r.to
+	r.t0 = now
+	r.t1 = now
+	r.at = []
+	r.ph = Ph.LOADING
+	return ""
+
+## Take an EMPTY ship off the list (landed for good, or lost and told). False while it still carries anything.
+func drop(id: int) -> bool:
+	for i in rows.size():
+		if int(rows[i].id) == id:
+			if not (rows[i].load as Dictionary).is_empty():
+				return false
+			rows.remove_at(i)
+			return true
+	return false
+
+# --- Save / hash -----------------------------------------------------------------------------------------------------
+
+## Keys sorted at every depth, so the text of a save never depends on the order things were loaded in.
+static func sorted(v):
+	if v is Dictionary:
+		var ks: Array = v.keys()
+		ks.sort()
+		var out := {}
+		for k in ks:
+			out[k] = sorted(v[k])
+		return out
+	if v is Array:
+		return v.map(func(e): return sorted(e))
+	return v
+
+## JSON gives whole numbers back as floats and nothing in a row is a real float.
+static func ints(v):
+	if v is float:
+		return int(v)
+	if v is Dictionary:
+		var out := {}
+		for k in v:
+			out[k] = ints(v[k])
+		return out
+	if v is Array:
+		return v.map(func(e): return ints(e))
+	return v
+
+func to_dict() -> Dictionary:
+	if rows.is_empty() and next_id == 1:
+		return {}
+	return {"next": next_id, "rows": sorted(rows)}
+
+func from_dict(d: Dictionary) -> void:
+	next_id = int(d.get("next", 1))
+	rows = ints(sorted(d.get("rows", [])))
+	rows.sort_custom(func(a, b): return int(a.id) < int(b.id))
+
+func canonical() -> Array:
+	return [] if to_dict().is_empty() else [next_id, sorted(rows)]
