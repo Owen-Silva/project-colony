@@ -65,6 +65,17 @@ func _far(t, m, at: int, cid: int) -> void:
 	t.check(box.visible and _line(box) == want, "'%s', want '%s'" % [_line(box), want])
 	t.check(Rect2(0, 0, 1280, 720).encloses(box.get_global_rect()), "on the screen: %s" % box.get_global_rect())
 	t.check(TU._text(m.uni) == was, "the card changes no world")
+	var goals := Control.new()                # the goal cards' column, as tall as the window leaves it
+	goals.add_to_group(&"banner_dodge")
+	m.hud.root.add_child(goals)
+	goals.position = Vector2(12, 90)
+	goals.size = Vector2(350, 540)
+	box._process(1.0)
+	t.check(not box.get_global_rect().intersects(goals.get_global_rect()), "off the goal cards: %s" % box.get_global_rect())
+	t.check(box.get_global_rect().position.y < 200.0 and box.size.y >= box.get_combined_minimum_size().y, "and still at the top, all of its words inside: %s" % box.get_global_rect())
+	m.hud.root.remove_child(goals)
+	goals.free()
+	box._process(1.0)
 	box.me_fn = func(): return 5
 	box._process(1.0)
 	t.check(not box.visible, "nobody else's card")
@@ -105,7 +116,10 @@ func scene_test_banner_home_in_danger(t) -> void:
 	m.request_cancel_selected()
 	t.check(m.sim._queue.size() + m.uni.home._queue.size() == q, "cancel sends nothing")
 	m.selected_id = 0
+	t.check(m.hud_survival.hp_hidden and m.hud_colony.pack_hidden, "my hero is not here: his bars are put away")
 	_far(t, m, 0, w[1])
+	m._process(0.016)
+	t.check(not m.hero_away() and not m.hud_survival.hp_hidden and not m.hud_colony.pack_hidden, "back where he stands his bars come back")
 	_done(m)
 
 ## The other way round: I look at home, the army is at my town on the second planet.

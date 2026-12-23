@@ -402,7 +402,14 @@ func _land(when: String, first: bool) -> void:
 	await qa.until(func(): return _secs(t1) >= 3.5, 12.0)
 	_rec_off("%s landing" % when, 100.0)
 	check("the name top left is this planet's", main.hud_survival.planet_label.text == (main.planet_name if to == 0 else uni.body_name(to)), main.hud_survival.planet_label.text)
+	_bars_here("%s landing" % when)
 	await qa.shot("19-landed-%s" % when)
+
+## My hero stands where I look: his Health and Pack bars are on the screen.
+func _bars_here(what: String) -> void:
+	var hp = main.hud_survival.hp_bar
+	var pack = main.hud_colony.pack_box
+	check("%s: the Health and Pack bars are there" % what, not main.hero_away() and hp.is_visible_in_tree() and pack.is_visible_in_tree(), "away %s, health %s, pack %s" % [main.hero_away(), hp.is_visible_in_tree(), pack.is_visible_in_tree()])
 
 func _back() -> void:
 	var to: int = uni.target()
@@ -464,6 +471,8 @@ func _army_elsewhere(to: int) -> void:
 	s.players[0].trade.meet(s, cid, "test")
 	await _press("PlanetButton")
 	await qa.until(func(): return main.space_ui.here() == to, 6.0)
+	await qa.until(func(): return not main.chunks.bake_pending(), 20.0)
+	print("FLYQA note the ground of the other planet was painted %.0f ms after the press" % main.chunks.landing_wait_ms)
 	await qa.wait(1.0)
 	s.paused = true
 	var r := {"cid": cid, "pid": 0, "state": 3, "kinds": [], "loot": [], "squads": []}
@@ -486,6 +495,7 @@ func _army_elsewhere(to: int) -> void:
 		var text: String = box.col.get_child(0).get_node("Words").text
 		check("it names the planet and the soldiers", text.contains("your town on %s: 14 soldiers" % main.uni.body_name(0)), text)
 		check("it fits the window", Rect2(Vector2.ZERO, box.get_viewport_rect().size).encloses(box.get_global_rect()), str(box.get_global_rect()))
+		check("it keeps off the goal cards", not main.hud._goal_cards_rect().intersects(box.get_global_rect()), "%s %s" % [main.hud._goal_cards_rect(), box.get_global_rect()])
 		await qa.shot("35-army-elsewhere")
 		await qa.click(box.col.get_child(0).get_node("Show").get_global_rect().get_center())
 		await qa.wait(1.2)
@@ -566,6 +576,7 @@ func _switch() -> void:
 	await _press("PlanetButton")
 	await qa.wait(1.0)
 	check("and home again", main.space_ui.here() == 0 and main.sim == uni.home and not main.hero_away())
+	_bars_here("back home")
 	await qa.shot("34-switch-back")
 	await _army_elsewhere(to)
 	var ms: Array = []
