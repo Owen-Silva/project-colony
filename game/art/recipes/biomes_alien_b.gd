@@ -442,7 +442,8 @@ static func _sa_shelf(c: Image, x: float, y: float, hw: float, hh: float, sd: in
 		if absf(u) >= 1.0:
 			continue
 		var up := sqrt(1.0 - u * u) * hh
-		var low := (1.0 - u * u) * 2.0 + [0.0, 3.0, 1.0, 5.0, 2.0][Px.hash3(px / 2, 3, sd) % 5] * (1.0 - absf(u) * 0.6)
+		var drip: float = [0.0, 3.0, 1.0, 5.0, 2.0][Px.hash3(px / 2, 3, sd) % 5]
+		var low := (1.0 - u * u) * 2.0 + drip * (1.0 - absf(u) * 0.6)
 		for py in range(floori(y - up), ceili(y + low)):
 			var f := (py - (y - up)) / (up + low)
 			var i := 4 if f < 0.24 and u < 0.45 else (3 if f < 0.5 else (2 if f < 0.76 else 1))

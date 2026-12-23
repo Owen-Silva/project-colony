@@ -177,7 +177,7 @@ static func _fg_loam(seed: int) -> Image:
 ## High ground: overlapping stone brackets seen from above, each with a pale lip and shade under it.
 static func _fg_shelf(seed: int) -> Image:
 	var r := FSHELF
-	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.12, 0.5, 0.8], 16.0, 0.2)
+	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.1, 0.5, 0.89], 16.0, 0.15)
 	for p: Vector2i in Kit.spread(seed + 3, 13.0):
 		var rx := 6 + Px.hash3(p.x, p.y, seed) % 4
 		for i in range(-rx, rx + 1):
@@ -273,28 +273,32 @@ static func _fg_bell(v: int, sd: int) -> Dictionary:
 	_fg_small(c, cx + (10.0 if v == 0 else -10.0), gy + 1, 9.0, 4.5, FROSE, sd + 5)
 	return Kit.fin(c, Vector2i(int(cx), gy), Kit.SWAY, 0, [11.0, 5.0, 2.5, 1.0])
 
-## One bracket growing out of a trunk: banded top, pores under a rounded lip. dir -1 / +1.
+## One bracket growing out of a trunk: a thick rounded shelf that hugs the bark, growth rings on top, a pale young
+## rim, pores under the lip. dir -1 / +1 = the side it leans out to; x0 = the trunk's edge.
 static func _fg_bracket(c: Image, x0: float, y: float, dir: int, w: float, h: float) -> void:
 	var L := Px.img(c.get_width(), c.get_height())
-	for yy in range(floori(y - h), ceili(y + 4.0)):
-		for xx in range(floori(x0 - w - 1.0), ceili(x0 + w + 1.0)):
-			var u := (xx + 0.5 - x0) * dir / w
-			if u < -0.25 or u > 1.0:
+	var mx := x0 + dir * w * 0.36
+	var hw := w * 0.72
+	for yy in range(floori(y - h), ceili(y + 5.0)):
+		for xx in range(floori(mx - hw), ceili(mx + hw)):
+			var u := (xx + 0.5 - mx) / hw
+			if absf(u) >= 1.0:
 				continue
-			var top := y - h * sqrt(maxf(1.0 - pow(maxf(u, 0.0), 2.0), 0.0)) * 0.95
-			var bot := y + 2.6 * sqrt(maxf(1.0 - pow(maxf(u, 0.0), 3.0), 0.0))
-			if yy < top or yy > bot:
+			var k := sqrt(1.0 - u * u)
+			var top := y - h * k
+			var bot := y + 3.6 * k
+			if yy + 0.5 < top or yy + 0.5 > bot:
 				continue
-			var d := Vector2(maxf(u, 0.0), (y - yy) / h * 0.75).length()
-			var i := 3 if posmod(int(d * w / 3.0), 2) == 0 else 2
-			if yy - top < 1.5:
-				i = 4 if dir < 0 or u < 0.6 else 3
-			if dir > 0 and u > 0.8:
+			if yy > y + 0.4 * k:
+				L.set_pixel(xx, yy, FGILL[2 if yy < y + 1.6 and u < 0.4 else 1])
+				continue
+			var d := Vector2((xx + 0.5 - x0) / (w * 1.08), (yy + 0.5 - y + h * 0.45) / (h * 0.75)).length()
+			var i := 2 if d < 0.3 else (3 if d < 0.52 else (2 if d < 0.66 else 3))
+			if yy > y - 1.4 * k or (yy - top < 1.3 and u < 0.45):
+				i = 4                                                    # the young rim, and the lit upper edge
+			if u > 0.55:
 				i -= 1
-			if yy > y - 0.5:
-				L.set_pixel(xx, yy, FGILL[2 if yy < y + 1.0 else 1])
-			else:
-				L.set_pixel(xx, yy, FBRACK[clampi(i, 0, 4)])
+			L.set_pixel(xx, yy, FBRACK[clampi(i, 0, 4)])
 	Kit.on(c, L, FSTALK[0])
 
 ## Snag: a dead, woody trunk stacked with ochre brackets, one cap left at its crown.
@@ -304,8 +308,8 @@ static func _fg_snag(v: int, sd: int) -> Dictionary:
 	var gy := 88
 	var top := gy - (58 if v == 0 else 52)
 	Kit.stalk(c, cx, top, gy, 8.5, 13.0, 2.0 if v == 0 else -3.0, sd, top + 5.0, FSTALK)
-	var lay := [[8, -1, 12.0, 6.0], [17, 1, 15.0, 7.0], [28, -1, 17.0, 7.5], [38, 1, 13.0, 6.5], [46, -1, 9.0, 5.0]] if v == 0 else \
-		[[10, 1, 13.0, 6.5], [21, -1, 16.0, 7.5], [31, 1, 17.0, 7.5], [40, -1, 10.0, 5.0]]
+	var lay := [[12, 1, 12.0, 6.0], [22, -1, 16.0, 8.0], [34, 1, 17.0, 8.5], [45, -1, 12.0, 6.5]] if v == 0 else \
+		[[13, -1, 13.0, 6.5], [24, 1, 17.0, 8.5], [36, -1, 15.0, 7.5]]
 	for b in lay:
 		_fg_bracket(c, cx + b[1] * 3.0, top + float(b[0]), b[1], b[2], b[3])
 	Kit.cap(c, cx + (2.0 if v == 0 else -3.0), top, 12.0 if v == 0 else 14.0, 9.0, FBRACK, FGILL, sd + 2)
@@ -466,7 +470,7 @@ const CVIO := [Color("#2f2154"), Color("#4f3684"), Color("#7653ac"), Color("#a27
 const CROSE := [Color("#3e2c42"), Color("#664a60"), Color("#926e82"), Color("#ba98a4"), Color("#dec4c8"), Color("#f8edeb")]
 const CSEA := [Color("#173b56"), Color("#205f7e"), Color("#318ba6"), Color("#5cb6c5"), Color("#9cdbdc"), Color("#e2f9f3")]
 const CFROST := [Color("#4e6b86"), Color("#7d9cb1"), Color("#b1ccd5"), Color("#ebf7f7")]
-const CSAND := [Color("#6c7d96"), Color("#93a8bc"), Color("#abc0ce"), Color("#c0d3dc"), Color("#e6f0f3")]
+const CSAND := [Color("#5f7f9c"), Color("#86adc4"), Color("#9fc6d8"), Color("#b5d8e4"), Color("#e4f4f7")]
 const CSHARD := [Color("#3d4662"), Color("#5b6a84"), Color("#73849b"), Color("#8fa1b3"), Color("#bfced9")]
 const CSMOKE := [Color("#352f3e"), Color("#554d5e"), Color("#787083"), Color("#a098a8"), Color("#d0c9d1")]
 const CGRAV := [Color("#6d5d86"), Color("#9485a7"), Color("#b1a2c0"), Color("#cbbfd6"), Color("#ece5f1")]
@@ -509,17 +513,25 @@ static func _build_crystal(s, seed: int) -> void:
 
 # --- Crystal grounds ---
 
-## Quartz sand: soft drifts, a few chips that catch the light (never a grid of sparkles).
+## Quartz sand: one calm pale tone, low frost-cut facets (a lit stroke with a sharp bend over a soft shadow), a few
+## chips that catch the light (never a grid of sparkles).
 static func _cr_sand(seed: int) -> Image:
 	var r := CSAND
-	var im := Kit.g_sand(seed, r, 0.4, 0.25)
-	for p: Vector2i in Kit.spread(seed + 7, 17.0):
-		var h := Px.hash3(p.x, p.y, seed)
-		if h % 3 == 0:              # a chip: lit left, shaded right
+	var im := Terrain._base(seed, [r[2], r[2], r[3]], [0.5, 0.8], 16.0, 0.15)
+	for p: Vector2i in Kit.spread(seed + 5, 11.0):
+		var h := Px.hash3(p.x, p.y, seed + 6)
+		if h % 3 == 0:
+			continue
+		var a := 3 + h % 3
+		var b := 2 + (h >> 2) % 3
+		for i in a + b:
+			var y := p.y + (-(i / 2) if i < a else -(a / 2) + (i - a) + 1)
+			Kit.wput(im, p.x + i, y, r[3])
+			Kit.wput(im, p.x + i, y + 1, r[1])
+	for p: Vector2i in Kit.spread(seed + 7, 19.0):
+		if Px.hash3(p.x, p.y, seed) % 2 == 0:                          # a chip: lit left, shaded right
 			Kit.wput(im, p.x, p.y, r[4]); Kit.wput(im, p.x + 1, p.y, r[3]); Kit.wput(im, p.x, p.y - 1, r[4])
 			Kit.wput(im, p.x + 1, p.y + 1, r[0]); Kit.wput(im, p.x, p.y + 1, r[1])
-		else:
-			Kit.wput(im, p.x, p.y, r[4]); Kit.wput(im, p.x + 1, p.y + 1, r[1])
 	return im
 
 ## Slate chips under the stands: little chevrons, each with a lit edge and a dark foot.
@@ -707,7 +719,7 @@ static func _crystal_ramps() -> Dictionary:
 				"CSHARD": Kit.hex("48405c 6a607e 867c98 a49ab0 cec6d6"), "CSMOKE": Kit.hex("402f38 624c56 866e78 ac969c d8c8c8"),
 				"CGRAV": Kit.hex("80647a a88a9c c4a8b4 dcc6cc f4e8e8"), "CPLATE": Kit.hex("665a7a 8e80a0 b0a2bc cfc4d4 f2ecf2"),
 				"CGEODE": Kit.hex("50305a 744a7c 966c9a b892b8 e2cce0")},
-			{"name": "deep ice", "CSAND": Kit.hex("4a6c8c 6c94b0 88b0c6 a4c8d8 d8eef2"),
+			{"name": "deep ice", "CSAND": Kit.hex("40628a 5f88ac 789fc0 95b9d2 d0e6ef"),
 				"CSHARD": Kit.hex("26405e 3e5e7e 567a98 7498b2 aeccda"), "CSMOKE": Kit.hex("28344a 42526c 627590 8c9eb4 c4d2dc"),
 				"CGRAV": Kit.hex("4c6a90 7090b4 90aecb b0cadc e0eff4"), "CPLATE": Kit.hex("3e5c84 6284a8 86a8c6 aecadc e6f4f8"),
 				"CGEODE": Kit.hex("24406c 3a5e90 5880b0 80a6cc c4def0")},

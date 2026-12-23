@@ -197,14 +197,15 @@ static func prism(c: Image, foot: Vector2, ln: float, w: float, ang: float, ramp
 	Px.poly(L, PackedVector2Array([s1, tip, s2]), ramp[4])
 	Px.poly(L, PackedVector2Array([s2, tip, s3]), ramp[2])
 	# inner cracks: short diagonal hairs on the lit and the mid face
-	var nc := maxi(1, int(ln / 14.0))
+	var nc := int(ln / 21.0) if w > 5.0 else 0            # slim ones stay clean: a stand of them must not glitter
 	for i in nc:
 		var up := 0.15 + 0.6 * (i + Px.rand01(sd, i, 5) * 0.7) / nc
 		var p: Vector2 = at.call(lerpf(-0.75, -0.45, Px.rand01(sd, i, 6)), up)
 		var q := p + (v * w * 0.55 + u * 2.6)
 		_tline(L, p, q, ramp[5])
 		var p2: Vector2 = at.call(0.0, up + 0.1)
-		_tline(L, p2, p2 + (v * w * 0.4 - u * 2.0), ramp[2])
+		if i % 2 == 0:
+			_tline(L, p2, p2 + (v * w * 0.4 - u * 2.0), ramp[2])
 	var used := L.get_used_rect()
 	for y in range(maxi(int(foot.y) - 2, used.position.y), used.end.y):
 		for x in range(used.position.x, used.end.x):
@@ -213,7 +214,7 @@ static func prism(c: Image, foot: Vector2, ln: float, w: float, ang: float, ramp
 				var i := idx(ramp, col)
 				if i > 0 and (y > int(foot.y) - 1 or Px.bayer(x, y) < 0.5):
 					L.set_pixel(x, y, ramp[i - 1])
-	if glint and ln > 14.0:
+	if glint and ln > 24.0:
 		var g: Vector2 = at.call(-0.72, sh - 0.16)
 		Px.tint(L, int(g.x), int(g.y), P.WHITE)
 		Px.tint(L, int(g.x), int(g.y) + 1, P.WHITE)
@@ -500,7 +501,7 @@ static func cells(pts: Array, squash: float = 1.0) -> Array:
 
 ## Loose sand or grit: soft patches, wind ripples (a lit stroke over a dark one), a few dark grains.
 static func g_sand(seed: int, r: Array, ripple: float = 0.55, grain: float = 0.4) -> Image:
-	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.8], 13.0, 0.2)
+	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.1, 0.5, 0.82], 16.0, 0.15)
 	Terrain._scatter(im, seed, 9, ripple, func(m: Image, x: int, y: int, h: int) -> void:
 		for i in 3 + h % 3:
 			var oy := 0 if i % 3 else -1
@@ -509,17 +510,26 @@ static func g_sand(seed: int, r: Array, ripple: float = 0.55, grain: float = 0.4
 		wput(m, x, y, r[1] if h % 3 else r[4]))
 	return im
 
-## Bare rock: wide flat plates split by a few cracks (dark seam, lit lip), and loose stones.
-static func g_rock(seed: int, r: Array, crack: float = 0.028, stones: float = 0.4) -> Image:
-	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.16, 0.5, 0.82], 13.0, 0.25)
-	for y in N:
-		for x in N:
-			var v := absf(Px.noise(x, y, seed + 11, 16.0, N) - 0.5)
-			if v < crack:
-				im.set_pixel(x, y, r[0])
-				im.set_pixel(x, posmod(y - 1, N), r[3])
-			elif v < crack * 1.9:
-				im.set_pixel(x, y, r[1])
+## One broken crack on the ground: 2 or 3 straight pieces with sharp turns, a dark seam over a lit lip.
+static func g_crack(im: Image, p: Vector2i, sd: int, r: Array) -> void:
+	var a := (Px.rand01(sd, p.x, p.y) - 0.5) * 2.2
+	var at := Vector2(p)
+	for k in 2 + Px.hash3(p.x, p.y, sd + 1) % 2:
+		var to := at + Vector2(cos(a), sin(a)) * (4.0 + Px.rand01(sd + k, p.y, p.x) * 6.0)
+		var n := maxi(int(maxf(absf(to.x - at.x), absf(to.y - at.y))), 1)
+		for i in n + 1:
+			var q := at.lerp(to, float(i) / n)
+			wput(im, floori(q.x), floori(q.y) + 1, r[3])
+			wput(im, floori(q.x), floori(q.y), r[0])
+		at = to
+		a += 0.9 if Px.hash3(p.y, p.x + k, sd + 2) % 2 else -0.9
+
+## Bare rock: one calm tone with broad worn patches, short sharp cracks (never a net or a loop), loose stones.
+static func g_rock(seed: int, r: Array, crack: float = 14.0, stones: float = 0.4) -> Image:
+	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.12, 0.5, 0.84], 15.0, 0.3)
+	for p: Vector2i in spread(seed + 11, crack):
+		if Px.hash3(p.x, p.y, seed + 12) % 5:
+			g_crack(im, p, seed + 13, r)
 	Terrain._scatter(im, seed + 3, 12, stones, func(m: Image, x: int, y: int, h: int) -> void:
 		var w := 2 + h % 2
 		for i in w:
@@ -527,9 +537,21 @@ static func g_rock(seed: int, r: Array, crack: float = 0.028, stones: float = 0.
 			wput(m, x + i, y + 2, r[1]); wput(m, x + i + 1, y + 3, r[0] if i > 0 else r[1]))
 	return im
 
-## Calm liquid body: one tone with broad lighter patches and a few short dashes (the shader moves the rest).
+## Calm liquid body, built like the home sea: one tone, a few small flat glints (some light, some deep) and short
+## dashes. The shader moves the rest.
 static func g_water(seed: int, r: Array, dash: float = 0.3) -> Image:
-	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.16, 0.5, 0.86], 21.0, 0.15)
+	var im := Px.img(N, N)
+	im.fill(r[2])
+	for p: Vector2i in spread(seed, 19.0):
+		var h := Px.hash3(p.x, p.y, seed + 1)
+		if h % 5 > 2:
+			continue
+		var rx := 3.0 + h % 3
+		var ry := 1.6 + 0.4 * ((h >> 3) % 2)
+		for y in range(-3, 4):
+			for x in range(-6, 7):
+				if (x * x) / (rx * rx) + (y * y) / (ry * ry) <= 1.0:
+					wput(im, p.x + x, p.y + y, r[1] if h % 5 == 2 else r[3])
 	Terrain._scatter(im, seed + 2, 14, dash, func(m: Image, x: int, y: int, h: int) -> void:
 		for i in 3 + h % 3:
 			wput(m, x + i, y, r[3]))
