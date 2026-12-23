@@ -842,7 +842,14 @@ func _place_toast() -> void:
 			# lane v021-govfix G11: no free spot round the window (the Government / Economy window at 1280x720): the
 			# toast draws over the window's top edge (this layer is above the screens) instead of waiting hidden
 			# until it closes, so a refused press is never a silent no-op on screen.
-			pos = toast_over_screens(screens, sz, view, k, open_screen_heads(view))
+			# words-1222: a window with a free gap on its title row (Economy) takes it there, off its tabs.
+			var gap := _toast_in_window(view, k)
+			if gap.z < 0.0:
+				toast_box.visible = false       # the window's own message is up: this one waits for it
+				_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
+				return
+			sz = toast_box.get_combined_minimum_size()
+			pos = Vector2(gap.x, gap.y) if gap.x >= 0.0 else toast_over_screens(screens, sz, view, k, open_screen_heads(view))
 			toast_over = true
 	_lift_toast(desk != null and toast_over)
 	if menu.has_area() and Rect2(pos, sz).intersects(menu.grow(2 * k)):
@@ -851,6 +858,24 @@ func _place_toast() -> void:
 		return
 	toast_box.position = pos
 	toast_box.size = sz
+
+## words-1222: the toast's spot inside an open window that offers one (econ_screen toast_room / toast_spot), wrapped to
+## it: (x, y, 0); x -1 = none; z -1 = the window's own message is up there.
+func _toast_in_window(view: Vector2, k: float) -> Vector3:
+	for c in _screen_nodes:
+		if not is_instance_valid(c) or not c.has_method("toast_room"):
+			continue
+		var room: float = c.toast_room(view)
+		if room < 40.0 * k:
+			continue
+		if c.toast_up():
+			return Vector3(-1, -1, -1)
+		_fit_toast_width(room + 8.0 * k, k)
+		var p: Vector2 = c.toast_spot(view, toast_box.get_combined_minimum_size())
+		if p.x >= 0.0:
+			return Vector3(p.x, p.y, 0)
+		_fit_toast_width(view.x, k)
+	return Vector3(-1, -1, 0)
 
 ## Lane v021-govfix2 G11: a toast wider than the screen (the charter's refusal at 1280x720 was 1372 px on a 1280 px
 ## view and ran off the right edge) wraps onto more lines inside the view instead. Acts on change only.
