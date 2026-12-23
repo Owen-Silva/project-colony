@@ -20,6 +20,7 @@ const FAMILY_WORD := "Family"
 const PUBLIC_LINE := "Public - the government's. Your works crew work here."
 const PUBLIC_LINE_NO_JOBS := "Public - the government's."   # lane simp-b: a finished store / crate has no crew places
 # polish-1210 (lead: one clear line on a private building: it is private, who runs it, the government can't set its work)
+const SITE_LINE := "Family %d is building this. The government can't set its work."   # map-1222: not finished yet
 const PRIVATE_LINE := "Private - run by Family %d. The government can't set its work."
 const PRIVATE_GONE_LINE := "Private - its family is gone. The government can't set its work."   # own != 0, household dissolved
 const CREW_NO_LINE := "Your works crew can't work here: it's Family %d's."                # crew selected, private thing

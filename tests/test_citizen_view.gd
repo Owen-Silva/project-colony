@@ -364,6 +364,17 @@ func scene_test_citizen_view_ghost_shows_reason(t) -> void:
 	# simp-b (item 13): the map carries only the crest chip at rest; the words are the hover tooltip's
 	t.check(preload("res://game/citizen_view.gd").TAG_WORDS_MAX == 0 and String(hit.get("text", "")).contains("Family %d" % int(p.crest)),
 		"plan words show on hover only (chip at rest): %s" % hit.get("text", ""))
+	# map-1222: the text leads with who is building; hovering the floating chip says the same as the site under it
+	if not b.done:
+		t.check(String(hit.get("text", "")).begins_with("Family %d is building this" % int(p.crest)), "site hover leads with the builder:\n%s" % hit.get("text", ""))
+		cv._chip_spots = [[Rect2(-500, -500, 40, 20), site]]     # as _draw_tags leaves it (nothing else is there)
+		var ch: Dictionary = cv.hover_at(Vector2(-480, -490))
+		t.check(String(ch.get("what", "")) == "site:%d" % site and String(ch.get("text", "")) == String(hit.get("text", "")),
+			"hovering the chip answers for its site: %s" % ch)
+		t.check(String(cv.hover_at(Vector2(-440, -490)).get("what", "")) != "site:%d" % site, "beside the chip: not the site")
+		cv._chip_spots = []
+	else:
+		t.check(false, "the site was still being built (test setup)")
 	# tags redraw only on change: a still frame does not redraw (deselected first: the building panel closing moves
 	# the tag keep-outs, one redraw at the next sync)
 	m.deselect()

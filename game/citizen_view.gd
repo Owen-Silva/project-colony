@@ -88,6 +88,7 @@ var plans: Array = []   # ViewApi.plans() at the last sync (tests read it)
 var _plan_by_site := {} # site building id -> plan dict
 var _pet_by_hid := {}   # hid -> petition text
 var _tags: Array = []   # [{"site": bid, "crest": n, "l1": String, "l2": String}] drawn by _draw
+var _chip_spots: Array = []  # map-1222: [screen Rect2, site id] of every tag as drawn, so hovering the chip answers too
 var _tag_sum: Array = [INF]   # anchors + zoom + camera + HUD keep-outs of the last tag draw
 var _keep_sig = null          # the HUD keep-outs at the last SYNC_HZ tick (panels opening re-lay the tags); null = not read yet
 var bubbles: Array = [] # [{"hid", "crest", "aid", "gave", "got", "t"}]
@@ -591,6 +592,7 @@ func _tag_keep_outs() -> Array:
 
 func _draw() -> void:
 	draws += 1
+	_chip_spots.clear()
 	if not _on:
 		return
 	var cv = main.colony_view
@@ -663,6 +665,7 @@ func _draw_tags(bl: Dictionary) -> void:
 		_draw_tag_leader(d[0], d[1], k)
 	for d in shown:
 		_draw_tag_box(d[0], d[2], d[3], two, k)
+		_chip_spots.append([d[0], int(d[2].site)])
 	draw_set_transform(Vector2.ZERO)
 
 ## Screen boxes (pin, name above, distance below) of the waypoint markers on screen, so a tag never sits on one.
@@ -859,12 +862,16 @@ func hover_at(sp: Vector2) -> Dictionary:
 		return {}
 	var sim = main.sim
 	var cs = _cit_sim(sim)
-	var id: int = main.selection.colonist_at(sp)
+	var chip := 0                                     # the chip floats above its site: it answers for the site
+	for c in _chip_spots:
+		if (c[0] as Rect2).has_point(sp) and _plan_by_site.has(c[1]):
+			chip = c[1]
+	var id: int = main.selection.colonist_at(sp) if chip == 0 else 0
 	if id != 0:
 		var a = cs.colony.agent(id)
 		if a != null and ViewApi.hid_of(a) != 0:
 			return {"what": "agent:%d" % id, "text": citizen_text(a)}
-	var bid: int = main.building_at(main.screen_to_tile(sp))
+	var bid: int = chip if chip != 0 else main.building_at(main.screen_to_tile(sp))
 	var b = cs.colony.building(bid) if bid != 0 else null
 	if b == null:
 		return {}
