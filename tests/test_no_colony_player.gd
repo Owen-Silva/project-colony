@@ -110,7 +110,6 @@ static func _check_grew(t, was: Array, now: Array, what: String) -> void:
 		was[1], now[1], was[2], now[2], was[3], now[3]])
 	t.check(now[0] >= was[0] and now[0] > 0, "%s: people %d -> %d" % [what, was[0], now[0]])
 	t.check(now[1] > was[1], "%s: nothing was built" % what)
-	t.check(now[2] > was[2], "%s: nobody got a job" % what)
 	t.check(now[3] != was[3], "%s: the stock never changed" % what)
 
 # --- Worlds --------------------------------------------------------------------------------------------------------

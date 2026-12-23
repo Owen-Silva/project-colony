@@ -216,6 +216,8 @@ static func _pick_landing_in(sim, p: int) -> Vector2i:
 		homes.append(pl.colony.home)
 		roads.append(pl.colony.roads)
 	if homes.is_empty():
+		if not sim.land_rules.is_empty():   # SPACE: the first to land in a world begun without a colony: the site it was made round
+			return Vector2i(int(sim.land_rules.x), int(sim.land_rules.y))
 		return Vector2i(-1, -1)
 	var ai := PackedInt32Array()   # x, y, clearance triples: every AI territory and settlement site
 	var caps := PackedInt32Array() # x, y pairs: every AI capital
