@@ -7,6 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const CmdCheck = preload("res://sim/cmd_check.gd")
 const Held = preload("res://sim/civs/held_towns.gd")
 const Trade = preload("res://sim/trade.gd")
 const Raids = preload("res://sim/army/raids.gd")
@@ -880,3 +881,27 @@ func test_nobody_left_to_rise(t) -> void:
 	TF._steps(b, 60)
 	t.check(s.held_towns.rows.has(sid) and s.players[0].trade.news.size() == news + 1, "it is still his, and nothing more is said")
 	t.check(b.state_hash() == s.state_hash(), "and goes on the same%s" % TF._unlike(s, b))
+
+## rev-held 7: a guest writes his own JSON: a list where a number belongs is refused before anything reads it.
+func test_bad_fields(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	var good := Commands.held_town(s.tick, "keep", sid)
+	good.by = 0
+	for f in ["op", "sid", "v"]:
+		for v in [[], {}, null, 1.5, "x", NAN]:
+			if f == "op" and v is String:
+				continue   # (an unknown word: apply() knows what to do with it)
+			var c: Dictionary = good.duplicate(true)
+			c[f] = v
+			t.check(CmdCheck.refusal(c) != "", "%s = %s is refused" % [f, v])
+			s.events.clear()
+			s.event_to.clear()
+			s._apply(c)
+			t.check(s.held_towns.asks.has(sid) and s.held_towns.rows.is_empty() and s.event_to == [0], "%s = %s: nothing happens, and he is told: %s" % [f, v, s.events])
+	t.check(CmdCheck.refusal(JSON.parse_string(JSON.stringify(good))) == "", "a good one passes")
+	s._apply(JSON.parse_string(JSON.stringify(good)))
+	t.check(s.held_towns.holder(sid) == 0, "and works")

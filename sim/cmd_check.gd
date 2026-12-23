@@ -1,5 +1,5 @@
 extends RefCounted
-## rel-fix-net 2: the fields of the commands that came with levels, pacts and tower districts, checked before anything
+## rel-fix-net 2: the fields of the commands that came with levels, pacts, tower districts and held towns, checked before anything
 ## reads them. A joined client writes its own JSON, so a field can be missing, a text, 1.5, NaN, huge or a list; int()
 ## of a list stops the script half way and int(1.5) quietly means another building. The host's _build_bundle asks first
 ## and drops a bad one (net/lockstep.gd), Sim._run asks again, so every machine refuses the same command the same way.
@@ -46,6 +46,13 @@ static func refusal(cmd: Dictionary) -> String:
 					return "Bad area."
 			if not (cmd.get("on") is bool):
 				return "Choose whether to paint or erase."
+		"held_town":
+			if not (cmd.get("op") is String):
+				return "Can't do that: unknown choice."
+			if not whole(cmd.get("sid"), 0, MAX_ID):
+				return "Can't do that: no such town."
+			if not whole(cmd.get("v", 0), -MAX_ID, MAX_ID):
+				return "Can't do that: unknown tax."
 	return ""
 
 ## A whole number in lo..hi: an int, or the double JSON makes of one.
