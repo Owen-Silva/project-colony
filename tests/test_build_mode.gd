@@ -648,6 +648,72 @@ func scene_test_dock_no_half_rows(t) -> void:
 		dock.queue_free()
 	GameTheme.ui_scale = keep
 
+## Lane nits-2: a card with level buttons (taller than half the list, so never hidden) rested cut at the list's top: after
+## a wheel notch, a drag of the bar, and when the picked card grew its level buttons after the list had scrolled to it.
+func scene_test_nits2_tall_card_never_rests_cut(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	for k: int in [2, 3]:
+		GameTheme.ui_scale = k
+		var s = Sim.new()
+		s.new_game(SCENE_SEED)
+		var dock = load("res://ui/build_dock.gd").new()
+		t.root.add_child(dock)
+		dock.refresh(s)
+		dock.size = Vector2(dock.get_combined_minimum_size().x, 210 * k)
+		for i in 3:
+			_sort_tree(dock)
+		var sc: ScrollContainer = dock.scroll
+		var tall := []
+		for row: Control in dock.list.get_children():
+			if row is PanelContainer and row.visible and row.size.y > sc.size.y * 0.5 and row.size.y <= sc.size.y:
+				tall.append(row)
+		t.check(not tall.is_empty(), "scale %d: the list has a tall card" % k)
+		var end_v := int(sc.get_v_scroll_bar().max_value - sc.get_v_scroll_bar().page)
+		var cut := func(tag: String) -> void:
+			for row: Control in tall:
+				var y: float = dock.list.position.y + row.position.y - sc.scroll_vertical
+				t.check(sc.scroll_vertical >= end_v or y >= -1.0 or y + row.size.y <= 1.0,
+					"scale %d, %s, scrolled %d: %s is cut at the top (y %.0f, %.0f high)" % [k, tag, sc.scroll_vertical, row.name, y, row.size.y])
+		sc.scroll_vertical = 0
+		var last := -1
+		var n := 0
+		while sc.scroll_vertical != last and n < 400:
+			last = sc.scroll_vertical
+			dock._on_scroll_input(_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2.ZERO))
+			cut.call("wheel down")
+			n += 1
+		t.check(sc.scroll_vertical >= end_v - 1, "scale %d: the wheel reaches the end (%d of %d)" % [k, sc.scroll_vertical, end_v])
+		n = 0
+		while sc.scroll_vertical > 0 and n < 400:
+			last = sc.scroll_vertical
+			dock._on_scroll_input(_mouse(MOUSE_BUTTON_WHEEL_UP, true, Vector2.ZERO))
+			t.check(sc.scroll_vertical < last, "scale %d: a notch up moves up from %d" % [k, last])
+			if sc.scroll_vertical >= last:
+				break
+			cut.call("wheel up")
+			n += 1
+		for row: Control in tall:
+			for part: float in [0.2, 0.8]:
+				sc.scroll_vertical = int(dock.list.position.y + row.position.y + row.size.y * part)
+				sc.get_v_scroll_bar().gui_input.emit(_mouse(MOUSE_BUTTON_LEFT, false, Vector2.ZERO))
+				cut.call("bar let go")
+		# the picked card grows after the list scrolled to it: the next frame shows it whole
+		for id: String in dock.rows:
+			var row: Control = dock.rows[id]
+			if not tall.has(row):
+				continue
+			sc.scroll_vertical = 0
+			dock.hand = id
+			dock.show_row(id)
+			sc.scroll_vertical = int(dock.list.position.y + row.position.y + row.size.y * 0.5)
+			dock._show_again()
+			cut.call("picked " + id)
+			var y: float = dock.list.position.y + row.position.y - sc.scroll_vertical
+			t.check(y >= -1.0 and y + row.size.y <= sc.size.y + 1.0, "scale %d: the picked %s is whole (y %.0f, %.0f of %.0f)" % [k, id, y, row.size.y, sc.size.y])
+		dock.queue_free()
+	GameTheme.ui_scale = keep
+
 ## Lane fs-int (b): right after a good place the ghost does not turn red over the building just placed; the tip says
 ## "Placed" until the mouse reaches a new tile, and back over it the overlap error shows again (simp-a's place rule kept).
 func scene_test_placed_note_not_red_until_new_tile(t) -> void:
