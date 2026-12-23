@@ -21,6 +21,7 @@ const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony /
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const EconUi = preload("res://ui/econ/econ_ui.gd")
+const OwnershipView = preload("res://game/ownership_view.gd")
 
 const TARGET_STEP := 10
 const RESTOCK_STEP := 2
@@ -282,9 +283,10 @@ func _shown(rule: String, sim_value: int) -> int:
 		return sim_value
 	return int(p[0])
 
-## A family's own building: the government can't set its per-building rules (UI policy; see PRIVATE_NOTE).
+## Not the government's to run (a family's, a company's, or a public work no crew can staff): no per-building rules.
+## UI policy (see PRIVATE_NOTE); the sim would take them, but its auto staffing skips every economy building.
 static func _private(b: Dictionary) -> bool:
-	return int(b.get("own", 0)) != 0
+	return OwnershipView.owner_kind(b) != OwnershipView.PUBLIC
 
 func _default_cap(b: Dictionary) -> int:
 	var d := Defs.bdef(b.kind)

@@ -20,6 +20,7 @@ signal paint_district(id: int)      # lane tower2: "Paint a tower district" was 
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")
+const OwnershipView = preload("res://game/ownership_view.gd")
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
 const Growth = preload("res://sim/levels_growth.gd")
@@ -423,8 +424,9 @@ static func state(c, b: Dictionary) -> Dictionary:
 			lines.append("Held back: " + held_text(c, b, d))
 			out.paint = String(d.block) == "no_district" and DistrictLayer.open_for(c)
 		return out
-	var firm := int(b.get("eo", 0)) > 0      # a company's building: it also grows on its own
-	lines.append("%s. Next: L%d %s" % ["Company-owned" if firm else "Public", to, Levels.level_name(kind, to)])
+	var who := OwnershipView.owner_kind(b)
+	var firm := who == OwnershipView.COMPANY     # a company's building: it also grows on its own (a closed one's doesn't)
+	lines.append("%s. Next: L%d %s" % ["Company-owned" if firm else ("Closed company" if who == OwnershipView.COMPANY_CLOSED else "Public"), to, Levels.level_name(kind, to)])
 	lines.append_array(stat_lines(kind, at, to))
 	var s := Levels.size(kind, to)
 	if s.x != int(b.w) or s.y != int(b.h):

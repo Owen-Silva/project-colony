@@ -31,6 +31,8 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")  # lane cit-ui2: the citiz
 const EconUi = preload("res://ui/econ/econ_ui.gd")   # lane v021-topbar: short numbers, share prices
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: the public brass for the counts
+const OwnView = preload("res://game/ownership_view.gd")     # lane owner-panel: who owns a building
+const BusinessPage = preload("res://ui/econ/page_business.gd")   # lane owner-panel: its staff words
 const AutomationPanel = preload("res://ui/automation_panel.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")     # v0.2.4 LV-D: level, next level, Upgrade / Cancel
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
@@ -1500,7 +1502,10 @@ func show_building(sim, id: int) -> void:
 		if more != "":
 			_info.text += ("\n" if _info.text != "" else "") + more
 	else:
-		_info.text = preload("res://game/ownership_view.gd").with_own_line(sim, b, _info.text)
+		_info.text = OwnView.with_own_line(sim, b, _info.text)
+	var staff := company_staff_line(sim, b)
+	if staff != "":
+		_info.text += ("\n" if _info.text != "" else "") + staff
 	_show_badge(sim, b, jobs)
 	_show_rent(sim, b, jobs)
 	var al := alert_line(sim, b)
@@ -1516,9 +1521,11 @@ func show_building(sim, id: int) -> void:
 		auto.out_name.visible = not _info.text.to_lower().contains(auto.out_name.text.to_lower())
 	var cap := int(d.cap)
 	var cit_on := UiApi.on(sim)          # lane bldg-crew: citizens on = who works here, Add crew and Move instead
-	_workers_row.visible = b.done and cap > 0 and not cit_on and not arms_shop
+	# lane owner-panel: the sim refuses every staffing order for an economy building, so no staffing controls there
+	var staffed: bool = b.done and cap > 0 and not arms_shop and not OwnView.is_econ(OwnView.owner_kind(b))
+	_workers_row.visible = staffed and not cit_on
 	_workers_label.text = " %d / %d " % [b.workers, cap]
-	_show_crew(sim, b, b.done and cap > 0 and cit_on and not arms_shop)
+	_show_crew(sim, b, staffed and cit_on)
 	var kept := keeps_toast(sim, b) != ""   # lane v021-uipolish: a family's own building can't be removed (jobs on), nor a company's
 	_cancel.visible = not b.done and not kept
 	_hint.visible = (bool(d.get("buildable", true)) or Defs.is_bridge(String(b.kind))) and not kept \
@@ -1566,16 +1573,20 @@ func _show_badge(sim, b: Dictionary, on: bool) -> void:
 		if _badge != null and _badge.visible:
 			_badge.visible = false
 		return
-	var k := preload("res://game/ownership_view.gd").code(sim, b)
-	var t := badge_text(k, String(b.kind))
-	var key := "%s|%s" % [k < 0, t]
+	var k := OwnView.code(sim, b)
+	var t := OwnView.own_line(sim, b) if OwnView.is_econ(k) else badge_text(k, String(b.kind))
+	var pub := OwnView.is_public(k)
+	var key := "%s|%s" % [pub, t]
 	if key != _badge_key:
 		_badge_key = key
 		if _badge != null:
 			_badge.queue_free()
-		_badge = Inventory.own_key(k < 0, t)
+		_badge = Inventory.own_key(pub, t)
 		_badge.name = "OwnBadge"
 		var w: Label = _badge.get_node("Word")
+		if not pub and k < 0:                          # a company has no crest: no chip, plain words
+			_badge.get_child(0).visible = false
+			w.add_theme_color_override("font_color", preload("res://game/art/own_marks.gd").COMPANY_TEXT)
 		w.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		GameTheme.set_min(w, Vector2(PANEL_WRAP - 16, 0))
@@ -1592,7 +1603,7 @@ func _show_badge(sim, b: Dictionary, on: bool) -> void:
 static func family_keeps(sim, b) -> bool:
 	if b == null or not UiApi.jobs_on(sim):
 		return false
-	return preload("res://game/ownership_view.gd").code(sim, b) > 0
+	return OwnView.code(sim, b) > 0
 
 const FAMILY_KEEPS_TOAST := "A family owns that: the government can't remove it"
 const COMPANY_KEEPS_TOAST := "A company owns that: the government can't remove it"
@@ -1604,7 +1615,18 @@ static func keeps_toast(sim, b) -> String:
 		return FAMILY_KEEPS_TOAST
 	return COMPANY_KEEPS_TOAST if ColonySim.company_keeps(b) else ""
 
-## The badge's words for ownership code k (OwnershipView.code: -1 public, 0 a gone family, else the family's number).
+## Lane owner-panel: a working company's own staff and pay in b, in the Businesses page's words and numbers. "" = not a
+## company's building, or its staff work somewhere else.
+static func company_staff_line(sim, b: Dictionary) -> String:
+	if not b.done or OwnView.owner_kind(b) != OwnView.COMPANY:
+		return ""
+	var f := OwnView.company(sim, b)
+	if f.is_empty() or not bool(f.here) or (int(f.workers) == 0 and int(f.posts) == 0):
+		return ""                                      # "Staff 0 of 0 posts" says nothing
+	return "%s. Pay: %s a day each." % [BusinessPage.staff_words(int(f.workers), int(f.posts)), f.wage]
+
+## The badge's words for ownership code k (OwnershipView.code): public, a gone family or a family. The economy's
+## buildings use OwnershipView.own_line.
 static func badge_text(k: int, kind: String) -> String:
 	if k == 0:
 		return "Private: its family is gone\nGovernment can't use it"

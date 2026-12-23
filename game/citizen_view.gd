@@ -396,7 +396,7 @@ func _sync_buildings(sim) -> void:
 				_drop_build(rec)
 				_builds.erase(b.id)
 			continue
-		var cr := -1 if own == 0 else ViewApi.crest(sim, own)   # -1 public, 0 its family is gone
+		var cr := OwnershipView.code(sim, b)
 		if rec == null or rec.s != e.s or rec.crest != cr:
 			if rec != null:
 				_drop_build(rec)
@@ -414,7 +414,7 @@ func _sync_buildings(sim) -> void:
 				f.name = "CrestBanner"
 				f.texture = OwnMarks.family_flag(cr)
 				pin.name = "CrestPin"
-			elif cr == 0:
+			elif not OwnershipView.is_public(cr):   # its family is gone, or a company's: the plain stone flag, no number
 				f.name = "VacantBanner"
 				f.texture = OwnMarks.vacant_flag()
 				pin.name = "VacantPin"
@@ -422,7 +422,7 @@ func _sync_buildings(sim) -> void:
 				f.name = "PublicStandard"
 				f.texture = OwnMarks.standard()
 				pin.name = "StandardPin"
-			pin.position = OwnershipView.pin_standard(f, spot[0]) if cr < 0 else OwnershipView.pin_flag(f, spot[0])
+			pin.position = OwnershipView.pin_standard(f, spot[0]) if OwnershipView.is_public(cr) else OwnershipView.pin_flag(f, spot[0])
 			_mark_scale(f, rec.side)
 			_banners.add_child(f)
 			if int(spot[1]) > 0:
@@ -850,7 +850,7 @@ func _covered() -> bool:
 	return false
 
 ## What a tooltip at screen point sp would show: {"what", "text"} or {} (tests call it directly). A building or
-## site (public too, lane pub-priv) adds "own" (OwnershipView.code: -1 public, n family n, 0 its family is gone) and
+## site (public too, lane pub-priv) adds "own" (OwnershipView.code) and
 ## its text leads with the ownership line (the tooltip's chip row).
 func hover_at(sp: Vector2) -> Dictionary:
 	if not _on or main.sim == null:
@@ -871,7 +871,7 @@ func hover_at(sp: Vector2) -> Dictionary:
 	var own := int(b.get("own", 0))
 	var k := OwnershipView.code(sim, b)
 	var lines: Array = [OwnershipView.own_line(sim, b)]
-	if k >= 0 and main.selection != null and main.selection.has_selection():
+	if k != OwnershipView.PUBLIC and main.selection != null and main.selection.has_selection():
 		lines.append(OwnershipView.crew_line(sim, b))      # works crew selected: why they can't go there
 	if own != 0 and _plan_by_site.has(bid):
 		lines.append(plan_text(_plan_by_site[bid]))
@@ -935,7 +935,7 @@ func plan_text(p: Dictionary) -> String:
 	return "\n".join(lines)
 
 func building_text(b: Dictionary, own: int) -> String:
-	var sim = main.sim
+	var sim = _cit_sim(main.sim)   # friends' games: my colony's families, not the host's
 	var rl := ViewApi.store_rent_line(sim, int(b.id)) if b.done else ""   # lane v022-storage
 	if own == 0:   # lane pub-priv: public things too (their name, as the colony HUD)
 		return String(Defs.bdef(b.kind).name) + ("" if b.done else " (construction site)") + ("\n" + rl if rl != "" else "")
@@ -1040,9 +1040,11 @@ func _tip_head(code: int, line: String) -> void:
 		_tip_box.move_child(tip_head, 0)
 	tip_head.visible = true
 	GameTheme.set_min(tip_chip, Vector2(OwnMarks.CHIP_SIZE))
-	tip_chip.texture = OwnMarks.public_chip() if code < 0 else OwnMarks.family_chip(maxi(code, 0))
+	var pub := OwnershipView.is_public(code)
+	tip_chip.visible = pub or code >= 0   # a company has neither chip
+	tip_chip.texture = OwnMarks.public_chip() if pub else OwnMarks.family_chip(maxi(code, 0))
 	# on the tooltip's parchment: dark brass / the crest darkened (shots 12-09: the light tones washed out)
-	var col: Color = OwnMarks.PUBLIC_TEXT if code < 0 else (CitArt.color(code).darkened(0.55) if code > 0 else P.STONE[1])
+	var col: Color = OwnMarks.PUBLIC_TEXT if pub else (CitArt.color(code).darkened(0.55) if code > 0 else OwnMarks.COMPANY_TEXT)
 	tip_head_label.add_theme_color_override("font_color", col)
 	tip_head_label.text = line
 
