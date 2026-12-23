@@ -307,6 +307,9 @@ static func info_text(p_sim, t: Vector2i, p_me: int = -1) -> String:
 	var pid: int = (p_me if p_me >= 0 else Contract.me(p_sim)) if mp else 0
 	var hx: float = float(MeView.hero_x(p_sim, pid) if mp else p_sim.hero_x) / Defs.SUB
 	var hy: float = float(MeView.hero_y(p_sim, pid) if mp else p_sim.hero_y) / Defs.SUB
+	if MeView.eye.x >= 0:   # SPACE: my hero is on another planet: from where I look
+		hx = MeView.eye.x + 0.5
+		hy = MeView.eye.y + 0.5
 	var d := Explore.wp_offset(hx, hy, {"x": t.x, "y": t.y}).length()
 	return "Tile %d, %d   %d t away" % [t.x, t.y, roundi(d)]
 

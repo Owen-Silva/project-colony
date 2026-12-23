@@ -434,6 +434,8 @@ func _poll() -> void:
 ## Colony `c`'s colonists at work this tick: marks their works; returns the agent id checksum.
 ## `fog` (MP, a rival colony): only colonists in my live vision mark works.
 func _poll_agents(c, tick: int, fog := false) -> int:
+	if c == null:
+		return 0                 # a player with no colony
 	var asum := 0
 	for a in c.agents:
 		asum += int(a.id) * 7 + 1
@@ -456,6 +458,8 @@ func _poll_agents(c, tick: int, fog := false) -> int:
 ## Colony `c`'s buildings this tick: mines that ran dry crumble; returns the building id checksum.
 ## `fog` (MP, a rival colony): a mine crumbles only on tiles I explored.
 func _poll_buildings(c, fog := false) -> int:
+	if c == null:
+		return 0
 	var bsum := 0
 	for b in c.buildings:
 		bsum += int(b.id) * 7 + 1
@@ -1098,7 +1102,7 @@ func _update_cut(f: Fx) -> bool:
 func _diff_buildings(c) -> void:
 	var mp := MeView.is_mp(sim)
 	for id in _btrack:
-		if c.building(id) == null and (not mp or _building_gone(id)):
+		if (c == null or c.building(id) == null) and (not mp or _building_gone(id)):
 			_drop.append(id)
 	for id in _drop:
 		var b: Dictionary = _btrack[id]
@@ -1111,14 +1115,18 @@ func _diff_buildings(c) -> void:
 		collapse(b)
 	_drop.clear()
 	var my := _my_pid()
-	for b in c.buildings:
-		if not _btrack.has(b.id):
-			_btrack[b.id] = b
-			if mp and my != 0:
-				_rival[b.id] = true
+	if c != null:                                 # null = player 0 has no colony
+		for b in c.buildings:
+			if not _btrack.has(b.id):
+				_btrack[b.id] = b
+				if mp and my != 0:
+					_rival[b.id] = true
 	if mp:
 		for pid in range(1, sim.players.size()):   # MP-VIEW: every colony's buildings are tracked
-			for b in sim.players[pid].colony.buildings:
+			var pc = sim.players[pid].colony
+			if pc == null:
+				continue
+			for b in pc.buildings:
 				if not _btrack.has(b.id):
 					_btrack[b.id] = b
 					if pid != my:
@@ -1131,7 +1139,8 @@ func _sees_b(b: Dictionary) -> bool:
 ## MP-VIEW: building `id` is in no colony other than player 0's (player 0's was checked by the caller).
 func _building_gone(id) -> bool:
 	for pid in range(1, sim.players.size()):
-		if sim.players[pid].colony.building(id) != null:
+		var pc = sim.players[pid].colony
+		if pc != null and pc.building(id) != null:
 			return false
 	return true
 
@@ -1148,6 +1157,8 @@ func collapse(b: Dictionary) -> void:
 		name = "site/%dx%d" % [sz.x, sz.y]
 		if not art.regions.has(name):
 			name = "site/2x2"
+	if not art.regions.has(name) and String(b.kind) == "launch_pad":   # SPACE: its picture is not in the atlas
+		name = "site/3x3"
 	if not art.regions.has(name):
 		return
 	var r := Rect2(art.regions[name])
@@ -1326,12 +1337,16 @@ func _diff_creatures() -> void:
 
 func _diff_agents(c) -> void:
 	var cur := {}
-	for a in c.agents:
-		cur[a.id] = true
+	if c != null:
+		for a in c.agents:
+			cur[a.id] = true
 	var mp := MeView.is_mp(sim)
 	if mp:
 		for pid in range(1, sim.players.size()):   # MP-VIEW: a colonist of any colony is still alive
-			for a in sim.players[pid].colony.agents:
+			var pc = sim.players[pid].colony
+			if pc == null:
+				continue
+			for a in pc.agents:
 				cur[a.id] = true
 	for id in _atrack:
 		if not cur.has(id):
@@ -1348,14 +1363,18 @@ func _diff_agents(c) -> void:
 			_sound("colonist_down", _near_x(float(a.x) / SUB_PER_PX), float(a.y) / SUB_PER_PX, null)
 	_drop.clear()
 	var my := _my_pid()
-	for a in c.agents:
-		if not _atrack.has(a.id):
-			_atrack[a.id] = a
-			if mp and my != 0:
-				_rival[a.id] = true
+	if c != null:
+		for a in c.agents:
+			if not _atrack.has(a.id):
+				_atrack[a.id] = a
+				if mp and my != 0:
+					_rival[a.id] = true
 	if mp:
 		for pid in range(1, sim.players.size()):
-			for a in sim.players[pid].colony.agents:
+			var pc = sim.players[pid].colony
+			if pc == null:
+				continue
+			for a in pc.agents:
 				if not _atrack.has(a.id):
 					_atrack[a.id] = a
 					if pid != my:
@@ -1369,6 +1388,8 @@ func _reflag(my: int) -> void:
 		if pid == my:
 			continue
 		var c = sim.players[pid].colony
+		if c == null:
+			continue
 		for b in c.buildings:
 			_rival[b.id] = true
 		for a in c.agents:
@@ -1386,6 +1407,8 @@ func _track_all() -> void:
 		_ctrack[cr.id] = cr
 
 func _track_colony(c, rival := false) -> void:
+	if c == null:
+		return
 	for b in c.buildings:
 		_btrack[b.id] = b
 		if rival:

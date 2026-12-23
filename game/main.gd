@@ -7,6 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 wire: placing at a level (the hand's level, ghost size, tip)
 const Sim = preload("res://sim/sim.gd")
 const SimClock = preload("res://sim/sim_clock.gd")
+const Universe = preload("res://sim/space/universe.gd")
 const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Session = preload("res://net/session.gd")   # lane lockstep: multiplayer
@@ -84,7 +85,13 @@ const SPRINT_TAP_S := 0.3         # double-tap W within this to sprint
 const STOW_DB := -9.0                 # lane mp-ux: the Q stow click, this many dB under ui_click (soft, same ui bus)
 const RECENT_MAX := 1             # lane qol: the off-hand slot (Owen 12-06: "only one thing at a time similar to minecrafts off hand")
 
-var sim
+var uni   # SPACE: every world of this game (sim/space/universe.gd): the clock, the saves and hosting take this one
+## SPACE: the world I see and act on, one of uni's. A Sim uni does not hold yet starts a universe of its own.
+var sim:
+	set(v):
+		sim = v
+		if v == null or uni == null or uni.id_of(v) < 0:
+			uni = Universe.around(v)
 ## MP-VIEW: my pid (net/MP_CONTRACT.md 2): net.my_pid in a session, else the --me=K debug flag, else 0. Set in _attach
 ## (and at boot); a change hands it to every view that declares `var me := 0` (_push_me). Never derive it elsewhere.
 var me_flag := _arg("me")   # the --me=K debug flag ("" = off; tests set it): view (and HUD) as player K with no session
@@ -155,6 +162,7 @@ var _last_place := Vector2i(-1000000000, 0)
 var _placed_tile := Vector2i(-1000000000, 0)
 var _placed_kind := ""
 var hud_hidden := false
+var _was_sky := false                  # SPACE: the flight filled the window in the last frame
 var screenshot_dir := "user://screenshots/"
 var shots_requested := 0
 var last_screenshot := ""
@@ -230,6 +238,7 @@ var console                   # ui/console.gd
 var helper                    # ui/helper/helper_panel.gd: the "?" helper (F4), lane helper
 var inventory                 # ui/inventory.gd
 var storage_screen            # ui/storage_screen.gd
+var space_ui                  # SPACE: game/space_ui.gd, the owner of every space screen
 var overview                  # ui/overview.gd
 var econ_screen               # ui/econ/econ_screen.gd (lane econui)
 var cit_ui                    # ui/cit_ui.gd (lane cit-ui)
@@ -295,7 +304,7 @@ func _ready() -> void:
 	if _arg("mp-players") != "":   # MP-VIEW debug: N colonies in the boot world (bench, shots), before the first attach
 		add_debug_players(sim, _arg("mp-players").to_int())
 	me = _pick_me()                # MP-VIEW: --me=K (no session at boot); pushed to the views at the end of _ready
-	clock = SimClock.new(sim)
+	clock = SimClock.new(uni)
 
 	# World layers, bottom to top: terrain chunks, object shadows + grass decor, actor/building
 	# shadows, the y-sorted world (trees, buildings, colonists, creatures, hero), ambient life, overlay.
@@ -412,6 +421,8 @@ func _ready() -> void:
 	add_child(ambience)
 	load("res://ui/world_requests.gd").attach(self)   # lane sm2-net: players' WORLD requests (Allow / Deny)
 
+	space_ui = load("res://game/space_ui.gd").attach(self)   # SPACE: every space screen
+
 	title = TitleMenu.new()
 	title.store = world_store
 	title.settings = settings
@@ -487,7 +498,7 @@ const MP_DEBUG_OFFSETS := [Vector2i(MP_DEBUG_SPACING, 0), Vector2i(-MP_DEBUG_SPA
 	Vector2i(-MP_DEBUG_SPACING, -MP_DEBUG_SPACING), Vector2i(MP_DEBUG_SPACING, -MP_DEBUG_SPACING),
 	Vector2i(-MP_DEBUG_SPACING, MP_DEBUG_SPACING)]
 static func add_debug_players(s, n: int) -> void:
-	var h: Vector2i = s.players[0].colony.home
+	var h: Vector2i = s.players[0].colony.home if s.players[0].colony != null else s.hero_tile()   # SPACE: no colony
 	for k in range(s.players.size(), clampi(n, 1, Player.MAX)):
 		var at := Vector2i(-1, -1)
 		for i in range(k - 1, MP_DEBUG_OFFSETS.size()):
@@ -574,7 +585,7 @@ static func _random_seed() -> int:
 	return r.randi() & 0x7fffffff
 
 func _reset_view() -> void:
-	var hx: int = MeView.hero_x(sim, me)   # MP-VIEW: the camera follows MY hero (pid 0 = the compat fields)
+	var hx: int = _eye_x()   # MP-VIEW: the camera follows MY hero (pid 0 = the compat fields)
 	_seen_x = hx
 	_ux = hx
 	laps = 0
@@ -590,7 +601,7 @@ func _reset_view() -> void:
 	caravan_layer.reset()   # lane trade
 	army_view.reset()   # lane army-view
 	courier_layer.reset()   # lane letters
-	chunks.set_origin(snappedf(hx / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(MeView.hero_y(sim, me) / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
+	chunks.set_origin(snappedf(hx / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(_eye_y() / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
 
@@ -702,6 +713,8 @@ func _process(delta: float) -> void:
 	_now += delta
 	_frame_ms = delta * 1000.0
 	_worst_frame_ms = maxf(_worst_frame_ms, _frame_ms)
+	if space_ui != null:
+		space_ui.view.step(delta)   # SPACE: which planet I see, and where from while my hero is elsewhere
 	_send_move_intent()
 	_update_left(delta)
 	_send_attack_intent()
@@ -716,21 +729,29 @@ func _process(delta: float) -> void:
 
 	# Track an unwrapped x so the camera glides across the seam instead of jumping W tiles.
 	# MP-VIEW: MY hero (pid 0 reads the compat fields, so one player is unchanged).
-	var hx: int = MeView.hero_x(sim, me)
+	var away := hero_away()   # SPACE: no hero of mine here: the camera is my own eye
+	var hx: int = _eye_x()
 	var d := Defs.wrap_delta_sub(hx, _seen_x)
 	_ux += d
 	_seen_x = hx
 	laps = floori(float(_ux) / Defs.WORLD_W_SUB)
-	var rx := float(_ux) - float(Defs.wrap_delta_sub(hx, MeView.prev_x(sim, me))) * (1.0 - alpha)
-	var ry := lerpf(float(MeView.prev_y(sim, me)), float(MeView.hero_y(sim, me)), alpha)
+	var rx := float(_ux) - (0.0 if away else float(Defs.wrap_delta_sub(hx, MeView.prev_x(sim, me))) * (1.0 - alpha))
+	var ry := float(_eye_y()) if away else lerpf(float(MeView.prev_y(sim, me)), float(MeView.hero_y(sim, me)), alpha)
 	render_px = Vector2(rx / SUB_PER_PX, ry / SUB_PER_PX)   # (float32 only for the debug copy)
 	var px := rx / SUB_PER_PX
 	var py := ry / SUB_PER_PX
 	var fcam = _free_cam()   # lane command / lane buildmode: the free camera (origin, chunks, cam_ux follow it)
 	if fcam != null:
 		var cp: Vector2 = fcam.camera_px(Vector2(px, py), delta); px = cp.x; py = cp.y
+		if away:
+			space_ui.view.follow(cp)
 	elif landing_laws != null:   # lane land-card: the landed camp sits beside the docked Landing laws card (view only)
 		var ls: Vector2 = landing_laws.camera_shift(delta, zoom, Vector2(px, py)); px += ls.x; py += ls.y
+	var ride := Vector2.ZERO
+	if space_ui != null and fcam == null:   # SPACE: along with a ship of mine that starts or lands (view only)
+		ride = space_ui.view.ride(Vector2(px, py), delta)
+		px += ride.x
+		py += ride.y
 
 	# Floating origin: keep node coordinates small (float32) however far the hero walks.
 	if absf(px - chunks.origin_x) > ORIGIN_SHIFT_PX or absf(py - chunks.origin_y) > ORIGIN_SHIFT_PX:
@@ -746,7 +767,12 @@ func _process(delta: float) -> void:
 		sleep.cover_wake_frame()
 		_hud_timer = 0.0
 		_minimap_t = 0.0
-	var world_on: bool = (not in_map or _world_under_map) and not title.visible and not dark   # lane qol: drawn under a sliding map
+	var sky: bool = space_ui != null and space_ui.flight.is_open()   # SPACE: the flight fills the window, nothing of the ground shows
+	if sky != _was_sky:
+		_was_sky = sky
+		_hud_timer = 0.0
+		_minimap_t = 0.0
+	var world_on: bool = (not in_map or _world_under_map) and not title.visible and not dark and not sky   # lane qol: drawn under a sliding map
 	world_root.visible = world_on
 	if world_on:
 		var vp := get_viewport().get_visible_rect().size / float(zoom)
@@ -764,14 +790,19 @@ func _process(delta: float) -> void:
 	colony_view.cam_ux = px
 	colony_view.alpha = alpha
 	colony_view.hero_pos = local
+	colony_view.hero_out = away
 	if fcam != null:   # lane command / buildmode: the hero is drawn where it stands
 		colony_view.hero_pos = fcam.hero_local(render_px)
+	elif ride != Vector2.ZERO:
+		colony_view.hero_pos = Vector2(colony_view.near_x(render_px.x), render_px.y) - colony_view.origin
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
 	if world_on:
 		var _p_sprites := Time.get_ticks_usec()
 		_fade_selection()
 		colony_view.update_sprites(delta)
+		if space_ui != null and (not uni.fleet.rows.is_empty() or space_ui.ships.busy()):
+			space_ui.ships.step(delta)   # SPACE: ships on the ground, coming down and going up
 		prof["sprites"] = prof.get("sprites", 0) + Time.get_ticks_usec() - _p_sprites
 	_update_ghost()
 	_hold_place()
@@ -779,7 +810,7 @@ func _process(delta: float) -> void:
 	_update_target()
 	if world_on:
 		colony_view.queue_redraw()
-	elif not dark:
+	elif not dark and not sky:
 		var pan := Vector2.ZERO
 		if not _modal():
 			pan.x = int(_key(KEY_D) or _key(KEY_RIGHT)) - int(_key(KEY_A) or _key(KEY_LEFT))
@@ -793,9 +824,9 @@ func _process(delta: float) -> void:
 	if world_on:
 		colony_view.levels_view.feed_mask(night.mat, camera.position, zoom, get_viewport().get_visible_rect().size)
 	prof["night"] = prof.get("night", 0) + Time.get_ticks_usec() - _p_night
-	var show_hud: bool = not title.visible and not hud_hidden and not dark
+	var show_hud: bool = not title.visible and not hud_hidden and not dark and not sky
 	hud_colony.visible = show_hud
-	hud_survival.visible = not title.visible and (not hud_hidden or my_defeated()) and not dark
+	hud_survival.visible = not title.visible and (not (hud_hidden or sky) or my_defeated()) and not dark
 	hud.status_off("f1", hud_hidden)
 	# F1 = clean screen: the economy window's big-news toast lives outside the HUD, hide it too (v0.2.0 QA).
 	if hud_hidden and econ_screen != null and econ_screen.toast != null and econ_screen.toast.visible:
@@ -829,6 +860,12 @@ func _process(delta: float) -> void:
 		_minimap_clear_dock()
 	# The speed/toast badge: under the minimap (top right in the map: its help line sits bottom right), left of an open building panel.
 	var badge_below: float = minimap.get_global_rect().end.y if minimap is Control and minimap.visible else -1.0
+	if space_ui != null:   # SPACE: the planet button hangs under the minimap, the badge under the button
+		var pe: float = space_ui.view.place_button(show_hud and not in_map)
+		if pe != hud_colony.planet_end:
+			hud_colony.planet_end = pe
+			hud_colony._place_panel()
+		badge_below = maxf(badge_below, hud_colony.planet_end)
 	var badge_spot: Vector2 = hud_colony.status_spot()
 	hud.set_status_right(hud_colony.badge_right())   # words-1222: left of a tall panel, never over its title
 	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
@@ -847,7 +884,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open()) or (army_screen != null and army_screen.is_open()) or (letters_ui != null and letters_ui.is_open()) or (civ_desk != null and civ_desk.is_open())   # mapfog, lane econui, lane trade, lane helper, army-ui, lane letters-ui
+	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open()) or (army_screen != null and army_screen.is_open()) or (letters_ui != null and letters_ui.is_open()) or (civ_desk != null and civ_desk.is_open()) or (space_ui != null and space_ui.is_open())   # mapfog, lane econui, lane trade, lane helper, army-ui, lane letters-ui
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -859,6 +896,9 @@ func _send_move_intent() -> void:
 	if not w:
 		_sprint_latched = false
 	_w_down = w
+	if move_override == null and hero_away():   # SPACE: the keys move my eye (game/planet_view.gd)
+		_sent_move = Vector2i.ZERO
+		return
 	if move_override != null:
 		m = move_override
 	elif _free_cam() != null:   # lane command / buildmode: the hero stands while the camera is free
@@ -908,6 +948,9 @@ func _chase_step() -> Vector2i:
 
 ## Hold left: on a creature = attack it, on your building = take it down, else swing at the nearest.
 func _send_attack_intent() -> void:
+	if hero_away():
+		_sent_attack = [false, 0]
+		return
 	var on := false
 	var id := 0
 	if not map_view.visible and not title.visible and not _modal() and _left_held:
@@ -1063,7 +1106,7 @@ func _screen_key(e: InputEventKey) -> bool:
 	match k:
 		KEY_Q: stow_hand()                          # empty the hand (lane qol: the building goes to the off-hand)
 		KEY_Z:                                      # lane qol: sleep (night, everyone sheltered)
-			if not sleep.request():   # lane sun-l2: single player only; a shared world says why (game/sleep.gd)
+			if not hero_far() and not sleep.request():   # lane sun-l2: single player only; a shared world says why (game/sleep.gd)
 				return false
 		KEY_F: swap_hand()                          # lane qol: swap hand and off-hand (Minecraft's F; command mode's F = Gather, handled above)
 		KEY_E: open_picker()   # lane buildmode: E = the full Build picker for the hand (1 = Build mode)
@@ -1101,13 +1144,14 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_T: open_console("")
 		KEY_SLASH, KEY_KP_DIVIDE: open_console("/")
 		KEY_C:
-			if not map_view.visible:
+			if not map_view.visible or my_colony() == null:
 				return false
 			map_view.center_on(my_colony().home.x + 0.5, my_colony().home.y + 0.5)
 		KEY_H:
 			if not map_view.visible:
 				return false
-			map_view.center_on(_ux / float(Defs.SUB), MeView.hero_y(sim, me) / float(Defs.SUB))
+			var mc := map_centre()
+			map_view.center_on(mc.x, mc.y)
 		_:
 			return false
 	return true
@@ -1128,6 +1172,8 @@ func escape() -> void:
 		menu_bar.close_more()
 	elif inventory.is_open():
 		inventory.close()
+	elif space_ui != null and space_ui.escape():
+		pass
 	elif storage_screen.is_open():
 		storage_screen.close()
 	elif tech_screen.is_open():
@@ -1183,19 +1229,19 @@ func _release_hands() -> void:
 ## Pause state after any still-queued pause commands land (so double-taps toggle correctly).
 func _pause_target() -> bool:
 	if sim.net_out != null:                     # MP-VIEW: multiplayer: my commands wait in the session, not in _queue
-		return _pend_value("pause", 0, int(sim.paused)) != 0
-	var p: bool = sim.paused
-	for c in sim._queue:
+		return _pend_value("pause", 0, int(uni.paused)) != 0
+	var p: bool = uni.paused
+	for c in uni.home._queue:                   # SPACE: pause and speed are always home's
 		if c.get("type") == "pause":
 			p = c.get("on")
 	return p
 
 func change_speed(d: int) -> void:
-	var s: int = sim.speed
+	var s: int = uni.speed
 	if sim.net_out != null:                     # MP-VIEW: the local pending mirror (see _pend)
 		s = _pend_value("speed", 0, s)
 	else:
-		for c in sim._queue:
+		for c in uni.home._queue:
 			if c.get("type") == "speed":
 				s = int(c.get("value"))
 	_enq(Commands.set_speed(sim.tick, clampi(s + d, 1, 3)))
@@ -1290,6 +1336,7 @@ func press_menu(i: int) -> void:
 		hud_survival.close_help()               # helpfix: a menu-bar key closes the controls card (More holds its toggle)
 	if storage_screen.is_open():
 		storage_screen.close()                  # not a bar menu: a menu key replaces it
+	space_ui.close()
 	var r: String = menus.press(i)
 	if r == "locked" or r == "building":       # lane sandbox: "building" = unlocked, screen not in the game yet
 		menu_bar.show_hint(i)
@@ -1421,6 +1468,7 @@ func open_build() -> void:
 func open_picker() -> void:
 	_release_hands()
 	hud_survival.close_help()
+	space_ui.close()
 	if storage_screen.is_open():
 		storage_screen.close()
 	if not build_mode.is_active():
@@ -1541,7 +1589,7 @@ func take_screenshot() -> String:
 # --- Worlds, saves --------------------------------------------------------------------
 
 func quick_save() -> void:
-	var err := SaveSystem.save_file(quick_path, sim, Settings.VERSION)
+	var err := SaveSystem.save_file(quick_path, uni, Settings.VERSION)
 	hud.toast("Saved" if err == "" else "Save failed: " + err)
 
 func quick_load() -> void:
@@ -1552,13 +1600,13 @@ func quick_load() -> void:
 
 ## Load a save file into a fresh sim and switch to it. Returns false (and toasts) on failure.
 func load_game(path: String) -> bool:
-	var s = Sim.new()
-	var err := SaveSystem.load_file(path, s)
+	var u = Universe.new()
+	var err := SaveSystem.load_file(path, u)
 	if err != "":
 		hud.toast("Load failed: " + err)
 		return false
-	HostColony.jobs_after_load(s, prefs != null and prefs.jobs)   # lane v021-J2: the jobs setting on a disk load
-	_attach(s)
+	HostColony.jobs_after_load(u.home, prefs != null and prefs.jobs)   # lane v021-J2: the jobs setting on a disk load
+	_attach(u)
 	hud.toast("Loaded")
 	return true
 
@@ -1669,11 +1717,11 @@ func _land_new_world(id: String) -> String:
 ## the crate down), so the card is read over the landed camp, not an empty world. The card stamps its pick with the
 ## tick after it, so the pick is still an ordinary command, applied at the start of the next step.
 func _open_landing_laws() -> void:
-	if landing_laws == null or net != null or my_colony().cit == null or my_colony().sandbox:
+	if landing_laws == null or net != null or my_colony() == null or my_colony().cit == null or my_colony().sandbox:
 		return
 	var host = my_colony().cit_host
 	if host != null and not host.landed and not sim.paused and not my_defeated():
-		sim.step()
+		uni.step()
 	if landing_laws.open():
 		hud_survival.close_help()
 
@@ -1688,15 +1736,15 @@ func play_world(id: String) -> bool:
 		else:
 			hud.toast("Load failed: " + load_error)
 		return false
-	var s = Sim.new()
-	var err: String = world_store.load_sim(id, s)
+	var u = Universe.new()
+	var err: String = world_store.load_sim(id, u)
 	load_error = err
 	if err != "":
 		hud.toast("Load failed: " + err)
 		return false
-	HostColony.jobs_after_load(s, prefs != null and prefs.jobs)   # lane v021-J2: the jobs setting on a disk load
+	HostColony.jobs_after_load(u.home, prefs != null and prefs.jobs)   # lane v021-J2: the jobs setting on a disk load
 	_stop_other_server(id)   # lane prewarm
-	_attach(s)
+	_attach(u)
 	_enter_world(id, world_store.world_meta(id))
 	var note: String = world_store.load_note
 	if note == "":
@@ -1740,7 +1788,7 @@ func save_world() -> String:
 	var meta: Dictionary = world_store.world_meta(world_id)
 	meta["recent"] = recent.duplicate()
 	meta["hand"] = build_kind
-	if my_colony().sandbox:
+	if my_colony() != null and my_colony().sandbox:
 		meta["world_type"] = "sandbox"          # lane sandbox: the world list tag follows /sandbox on|off
 	else:
 		meta.erase("world_type")
@@ -1749,7 +1797,7 @@ func save_world() -> String:
 	world_store.save_meta(meta)
 	world_store.add_play_time(world_id, _play_t)
 	_play_t = 0.0
-	return world_store.save_sim(world_id, sim, Settings.VERSION)
+	return world_store.save_sim(world_id, uni, Settings.VERSION)
 
 ## MP-VIEW: my pid for the attached sim: the session's (net.my_pid) when one is attached, else the --me=K debug flag,
 ## else 0; clamped to the sim's players so a bad flag (or a pid not in this world yet) never indexes past them.
@@ -1784,8 +1832,14 @@ func _push_me() -> void:
 			o.me = me
 
 ## MP-VIEW: the view's reads of MY things. me == 0 reads the compat fields exactly as before (one player: unchanged).
+## SPACE: null while I have no colony in the world I see.
 func my_colony():
 	return sim.colony if me == 0 else MeView.colony(sim, me)
+
+## My building `id` in the world I see, null = none (or no colony of mine here).
+func my_building(id: int):
+	var c = my_colony()
+	return c.building(id) if c != null else null
 
 ## MP-VIEW: frozen / game over is MY player's `defeated` (sim.game_over is the acting player's = player 0's).
 func my_defeated() -> bool:
@@ -1812,9 +1866,14 @@ func hand_size() -> Vector2i:
 ## keep (MP-VIEW): a re-attach after a join (the session's attached(s, false)): every machine re-loaded the same world
 ## at the same turn, so the camera (unwrapped x, laps, floating origin), the map, build mode, the open screens, the Esc
 ## menu, held keys and the selection all stay; only the views that hold the old Sim object are re-pointed.
-func _attach(s, mp := false, keep := false) -> void:
+## SPACE: w = the game's Universe, or a lone Sim. The view opens on home; with keep it stays on the planet it showed.
+func _attach(w, mp := false, keep := false) -> void:
 	_att_steps.clear()   # v021-drop (diagnostics)
 	_att_us = Time.get_ticks_usec()
+	var seen: int = space_ui.view.body() if keep and uni != null and sim != null and space_ui != null else 0   # SPACE: the planet I looked at
+	uni = Universe.around(w)
+	keep = keep and uni.bodies.has(seen)   # (that planet is gone: start over at home)
+	var s = uni.bodies.get(seen, uni.home) if seen > 0 else uni.home
 	sim = s
 	var k := _pick_me()   # MP-VIEW: before the view resets, so the camera lands on MY hero
 	if k != me:
@@ -1825,8 +1884,8 @@ func _attach(s, mp := false, keep := false) -> void:
 	if sleep != null and not keep:
 		sleep.wake_up("")               # lane qol: a load / new game never starts asleep
 	if not mp:
-		sim.paused = false          # a loaded world always starts running (older saves stored the Esc menu's pause)
-	clock.sim = s
+		uni.paused = false          # a loaded world always starts running (older saves stored the Esc menu's pause)
+	clock.sim = uni
 	clock.reset()
 	trade_screen.sim = s   # lane trade
 	_army_ui_attach(s, keep)   # army-ui
@@ -1842,6 +1901,27 @@ func _attach(s, mp := false, keep := false) -> void:
 		if cit_ui != null: cit_ui.sync()
 		_att_mark("cit_ui")
 		return
+	if space_ui != null:
+		space_ui.reset()
+	_fresh_view(s)
+	# A save keeps the intents that were held when it was written (move, attack, gather): drop every
+	# held input and stop them at the loaded tick, or the hero walks and swings on with no key down.
+	if not mp:
+		var stop: Dictionary = Commands.move(s.tick, 0, 0)
+		stop["gait"] = "walk"
+		s.enqueue(stop)
+		s.enqueue(Commands.attack(s.tick, false, 0))
+		s.enqueue(Commands.gather(s.tick, -1, 0))
+	_menu_paused = false
+	_close_screens()
+	title.visible = false
+	hud.close_menu()
+	playing = true
+	_autosave_t = 0.0
+	_show_now()
+
+## Every view starts over on Sim `s`: nothing picked, held, placed or drawn stays from the world shown before.
+func _fresh_view(s) -> void:
 	_pend.clear()
 	_reset_view()
 	end_build()
@@ -1849,36 +1929,80 @@ func _attach(s, mp := false, keep := false) -> void:
 	close_map()
 	map_view.reset(s)
 	_setup_minimap()
-	# A save keeps the intents that were held when it was written (move, attack, gather): drop every
-	# held input and stop them at the loaded tick, or the hero walks and swings on with no key down.
 	_held.clear()
 	_w_down = false
 	_sprint_latched = false
-	if not mp:
-		var stop: Dictionary = Commands.move(s.tick, 0, 0)
-		stop["gait"] = "walk"
-		s.enqueue(stop)
-		s.enqueue(Commands.attack(s.tick, false, 0))
-		s.enqueue(Commands.gather(s.tick, -1, 0))
 	_sent_gather = -1
 	_sent_attack = [false, 0]
 	_attack_click_id = 0
 	_release_hands()
-	_menu_paused = false
+
+func _close_screens() -> void:
 	if landing_laws != null:
 		landing_laws.dismiss()   # lane landing-laws: another world under the card: hide it, send nothing
 	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen] + ([civ_desk] if civ_desk != null else []):   # lane econui, lane trade, civs-c2
 		if scr.is_open():
 			scr.close()
-	title.visible = false
-	hud.close_menu()
-	playing = true
-	_autosave_t = 0.0
+
+func _show_now() -> void:
 	if cit_ui != null: cit_ui.sync()   # lane cit-ui
 	# v021-fixup: fill the top bar on the first frame in the world (view only): the 4 Hz HUD timer and the ticker's
 	# poll otherwise left the resource row blank for up to ~0.75 s after a multiplayer join.
 	_hud_timer = 0.0
 	hud_colony.poll_now()
+
+## SPACE: my hero is not on the planet I look at (game/planet_view.gd): the camera is my own eye.
+func hero_away() -> bool:
+	return space_ui != null and space_ui.view.afar
+
+## The same, asked by something only the hero can do: true = he is not here, and I was told where he is.
+func hero_far() -> bool:
+	if not hero_away():
+		return false
+	hud.toast(space_ui.view.hero_line())
+	ui_sound("ui_deny")
+	return true
+
+## Where the camera belongs, in sub units: my hero, or my own eye while he is not here.
+func _eye_x() -> int:
+	return space_ui.view.sub_x() if hero_away() else MeView.hero_x(sim, me)
+
+func _eye_y() -> int:
+	return space_ui.view.sub_y() if hero_away() else MeView.hero_y(sim, me)
+
+## SPACE: every view shows planet `id` from now on. The game itself (clock, pause, saves, session) goes on as it was.
+func show_body(id: int) -> void:
+	var s = uni.bodies.get(id)
+	if s == null or s == sim:
+		return
+	var from: int = space_ui.view.body()
+	if uni.where(me) == from:   # my hero stays behind: he stops, or he walks and swings on with no key down
+		if _sent_move != Vector2i.ZERO:
+			var stop: Dictionary = Commands.move(sim.tick, 0, 0)
+			stop["gait"] = "walk"
+			_enq(stop)
+		if _sent_attack[0]:
+			_enq(Commands.attack(sim.tick, false, 0))
+		if _sent_gather >= 0:
+			_enq(Commands.gather(sim.tick, -1, 0))
+	_att_steps.clear()           # where a turn to another planet spends its time (tools/qa prints it)
+	_att_us = Time.get_ticks_usec()
+	_close_screens()
+	space_ui.close()
+	menus.close_all()
+	_att_mark("close")
+	sim = s
+	trade_screen.sim = s
+	_army_ui_attach(s, false)
+	_att_mark("army")
+	chunks.setup(s.world)
+	_att_mark("chunks")
+	space_ui.view.turned(from, id)
+	hud_survival.set_planet(planet_name if id == uni.HOME else uni.body_name(id))   # the name over the day, top left
+	_fresh_view(s)
+	_att_mark("fresh")
+	_show_now()
+	_att_mark("hud")
 
 ## v021-drop (diagnostics): _net_attached logs where a slow (>= 200 ms) re-attach spent its time (MP log lines only).
 var _att_steps: Array[String] = []
@@ -1904,7 +2028,7 @@ func _repoint_view() -> void:
 	courier_layer.reset()   # lane letters
 	_att_mark("layers")
 	if selected_id != 0:
-		if my_colony().building(selected_id) != null:
+		if my_building(selected_id) != null:
 			select_building(selected_id)        # (the building panel re-reads the re-loaded sim)
 		else:
 			deselect()
@@ -1926,7 +2050,7 @@ func load_latest() -> void:
 
 func quit_to_title() -> void:
 	if _menu_paused:
-		sim.paused = false          # the Esc menu's pause is not game state: never save it (QA-2: worlds loaded frozen)
+		uni.paused = false          # the Esc menu's pause is not game state: never save it (QA-2: worlds loaded frozen)
 	if playing and not my_defeated():
 		_autosave_t = 0.0
 		var err := save_world()
@@ -1953,6 +2077,7 @@ func quit_to_title() -> void:
 	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen] + ([civ_desk] if civ_desk != null else []):   # lane econui, lane trade, civs-c2
 		if scr.is_open():
 			scr.close()
+	space_ui.reset()
 	_army_ui_attach(null, false)   # army-ui: back at the title: no squads, no tool, no screen
 	title.open()
 
@@ -1972,6 +2097,9 @@ func autosave() -> void:
 func _enq(cmd: Dictionary) -> void:
 	if me != 0 and sim.net_out == null and Commands.scope_of(String(cmd.get("type", ""))) == Commands.PLAYER:
 		cmd["by"] = me
+	if uni.has_space() or String(cmd.get("type", "")) in uni.SHIP_ORDERS:   # SPACE: ship orders and away worlds go through the Universe
+		uni.send(space_ui.view.body(), cmd)
+		return
 	sim.enqueue(cmd)
 
 ## civs-c2: the Diplomacy desk at civilization `cid` (-1 = whoever needs me most). Multiplayer: the letters' own desk.
@@ -2013,7 +2141,7 @@ func _dev_autosave() -> String:
 		if mt < oldest:
 			oldest = mt
 			path = p
-	return SaveSystem.save_file(path, sim, Settings.VERSION)
+	return SaveSystem.save_file(path, uni, Settings.VERSION)
 
 # --- Map view ----------------------------------------------------------------------------
 
@@ -2025,7 +2153,7 @@ func toggle_map() -> void:
 
 ## The map's centre when it opens (tiles): the camera's x, the hero's row. Lane prewarm uses it too.
 func map_centre() -> Vector2:
-	return Vector2(_ux / float(Defs.SUB), MeView.hero_y(sim, me) / float(Defs.SUB))
+	return Vector2(_ux / float(Defs.SUB), _eye_y() / float(Defs.SUB))
 
 func open_map() -> void:
 	_end_map_slide()   # lane qol: a plain open (M / 3) is never half faded
@@ -2112,6 +2240,8 @@ func badge_zoom() -> float:
 	return zoom
 
 func _update_hud() -> void:
+	if space_ui != null and uni.has_away():
+		space_ui.view.other_news()
 	if not sim.events.is_empty():
 		if helper != null:
 			helper.events.feed(sim, me)   # the "?" helper's history of my messages (client-side, never saved)
@@ -2127,10 +2257,10 @@ func _update_hud() -> void:
 	hud.set_status(status_text(sim.paused, sim.speed, badge_zoom()))
 	hud_colony.refresh(sim, selected_id)
 	hud_survival.refresh(sim)
-	if build_mode != null and build_mode.is_active():
+	if build_mode != null and (build_mode.is_active() or hero_away()):
 		build_mode.sync_hero_bars()   # lane buildmode: the hero's Health / Pack bars stay hidden in Build mode
 	if storage_screen.is_open():
-		var sb = my_colony().building(storage_screen.storage_id)
+		var sb = my_building(storage_screen.storage_id)
 		if sb == null or _dist(Vector2i(sb.x, sb.y)) > Defs.HERO_USE_REACH + 2 or MeView.hero_down(sim, me) > 0:
 			storage_screen.close()          # knocked out, teleported or the building is gone
 		else:
@@ -2141,6 +2271,7 @@ func _update_hud() -> void:
 		overview.refresh(sim)
 	if trade_screen.is_open():   # lane trade
 		trade_screen.refresh(sim)
+	space_ui.refresh()
 	if not hud.debug_label.visible:
 		_worst_frame_ms = 0.0
 		return
@@ -2208,13 +2339,15 @@ static func break_reach() -> int:
 	return mini(BREAK_REACH, Defs.HERO_REACH)
 
 func _dist(t: Vector2i) -> int:
+	if hero_away():
+		return 0   # SPACE: a town without its hero is run from afar: only hero work needs him (hero_far)
 	return Defs.tile_dist(my_hero_tile(), t)
 
 ## The finished-or-site building under a tile, or 0.
 func building_at(t: Vector2i) -> int:
 	var bid = sim.world.blocked.get(Defs.tkey(t.x, t.y))
 	if bid == null and sim.world.decks.has(Defs.tkey(t.x, t.y)):   # v0.2.2: a finished deck is open ground, not blocked
-		return Bridges.at(my_colony(), t.x, t.y)
+		return Bridges.at(my_colony(), t.x, t.y) if my_colony() != null else 0
 	return int(bid) if bid != null else 0
 
 ## v0.2.4 wire: the building under screen point sp and the tile to measure reach from, [id, tile]. The ground
@@ -2226,7 +2359,7 @@ func building_under(sp: Vector2) -> Array:
 	if bid != 0 or colony_view == null or colony_view.levels_view == null:
 		return [bid, t]
 	var id: int = colony_view.levels_view.pick(camera.position + (sp - screen_center()) / float(zoom))
-	var b = my_colony().building(id) if id != 0 else null
+	var b = my_building(id) if id != 0 else null
 	if b == null:
 		return [0, t]
 	return [id, Vector2i(b.x, b.y)]
@@ -2244,7 +2377,7 @@ func _fade_selection() -> void:
 		return
 	var out: Array = []
 	var ids: Dictionary = selection.selected if selection != null else {}
-	if not ids.is_empty():
+	if not ids.is_empty() and my_colony() != null:
 		var pts: Array = []
 		for a in my_colony().agents:
 			if ids.has(a.id) and not a.inside:
@@ -2277,6 +2410,9 @@ func _left_press(sp: Vector2) -> void:
 	# become a silent attack while the ghost was green). On a red ghost the press still attacks.
 	var places: bool = build_kind != "" and ghost_ok and _dist(screen_to_tile(sp)) <= PLACE_REACH
 	var cid := 0 if places else creature_at(sp)
+	if cid != 0 and hero_far():
+		_left_mode = ""
+		return
 	if cid != 0:
 		_left_mode = "attack"
 		_attack_click_id = cid          # hold to keep swinging at it (in reach)
@@ -2292,7 +2428,7 @@ func _left_press(sp: Vector2) -> void:
 	var t: Vector2i = under[1]
 	var bid: int = under[0]
 	if bid != 0:
-		var b = my_colony().building(bid)
+		var b = my_building(bid)
 		if b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and _dist(t) <= BREAK_REACH:
 			var keeps := ColonyHud.keeps_toast(sim, b)   # lane v021-uipolish: a family's own building (jobs on) stays, a company's too
 			if keeps != "":
@@ -2302,6 +2438,9 @@ func _left_press(sp: Vector2) -> void:
 			_decon_id = bid
 		return
 	if my_hero_step(t, true) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
+		if hero_far():
+			_left_mode = ""
+			return
 		_left_mode = "gather"
 		# lane v021-qol2: only a press on a bare stump (nothing else to do there) digs stumps for this hold
 		_left_dig = Defs.DIG.has(sim.world.tile(t.x, t.y)) and my_hero_step(t) == ""
@@ -2317,7 +2456,7 @@ func _left_released() -> void:
 func _update_left(delta: float) -> void:
 	if _left_mode != "decon" or not _left_held:
 		return
-	var b = my_colony().building(_decon_id)
+	var b = my_building(_decon_id)
 	if b == null or _modal() or map_view.visible or building_at(screen_to_tile(_mouse_pos())) != _decon_id:
 		decon_t = 0.0
 		if b == null:
@@ -2343,11 +2482,13 @@ func _update_left(delta: float) -> void:
 func _right_press(sp: Vector2) -> void:
 	var t := screen_to_tile(sp)
 	if build_kind != "":
-		if build_kind == Contract.ROAD and my_colony().is_road(t.x, t.y) and _dist(t) <= PLACE_REACH:
+		if build_kind == Contract.ROAD and my_colony() != null and my_colony().is_road(t.x, t.y) and _dist(t) <= PLACE_REACH:
 			_enq(Commands.road_remove(sim.tick, t.x, t.y))
 			ui_sound("ui_cancel")
 		else:
 			stow_hand()
+		return
+	if space_ui.press_ship(sp):                  # SPACE: a ship of mine that stands in the open
 		return
 	var under := building_under(sp)              # v0.2.4 wire: right click on a tower's body opens it
 	var bid: int = under[0]
@@ -2370,7 +2511,7 @@ func _place_press(sp: Vector2) -> void:
 
 ## Right click on a building: storage/crate opens the storage screen, anything else its panel.
 func use_building(id: int) -> void:
-	if Contract.is_storage(sim, id):
+	if Contract.is_storage(sim, id) and not hero_away():   # (the chest window is the hero's own hands)
 		open_storage(id)
 	else:
 		select_building(id)
@@ -2505,6 +2646,8 @@ func _update_ghost_at(mp: Vector2) -> void:
 ## sim re-checks every command, this only keeps the ghost, the tip and the queue honest.
 func road_error(t: Vector2i) -> String:
 	var c = my_colony()
+	if c == null:
+		return "no colony here"
 	if not c.tech.rule_unlocked("roads"):
 		return Contract.locked_text(sim, Contract.ROAD)
 	if c.is_road(t.x, t.y):
@@ -2593,7 +2736,7 @@ func _update_target() -> void:
 		target.set_target(false)
 		return
 	if _left_mode == "decon" and _decon_id != 0:
-		var b = my_colony().building(_decon_id)
+		var b = my_building(_decon_id)
 		if b != null:
 			target.set_target(true, Vector2i(b.x, b.y), _lot_of(b), "decon", decon_t / DECON_HOLD_S)
 			return
@@ -2602,11 +2745,11 @@ func _update_target() -> void:
 	var under := building_under(_mouse_pos())    # v0.2.4 wire: a tower's body under the cursor is its target
 	var bid: int = under[0]
 	if bid != 0 and _dist(under[1]) <= PLACE_REACH:
-		var b = my_colony().building(bid)
+		var b = my_building(bid)
 		if b != null:   # a wall piece (Colony.WALL_BLOCK) or another colony's site has no building of ours
 			target.set_target(true, Vector2i(b.x, b.y), _lot_of(b), "use")
 			return
-	if my_hero_step(t, true) != "" and d <= break_reach():   # lane hauling: trunks and piles too (v021-qol2: and stumps)
+	if my_hero_step(t, true) != "" and d <= break_reach() and not hero_away():   # lane hauling: trunks and piles too (v021-qol2: and stumps)
 		var crack := -1.0
 		if MeView.hero_gather(sim, me) == Defs.tkey(t.x, t.y):
 			crack = sim.hero_work_frac() if me == 0 else sim.hero_work_frac_for(me)
@@ -2644,8 +2787,8 @@ func deselect() -> void:
 		hud_colony.panel.visible = false
 
 func request_cancel_selected() -> void:
-	if selected_id != 0:
-		var keeps := ColonyHud.keeps_toast(sim, my_colony().building(selected_id))   # lane v021-uipolish
+	if selected_id != 0 and my_colony() != null:   # no town of mine on the planet I look at: nothing here is mine to cancel
+		var keeps := ColonyHud.keeps_toast(sim, my_building(selected_id))   # lane v021-uipolish
 		if keeps != "":
 			hud.toast(keeps)
 			return
@@ -2654,7 +2797,7 @@ func request_cancel_selected() -> void:
 		deselect()
 
 func _on_workers_delta(d: int) -> void:
-	var b = my_colony().building(selected_id)
+	var b = my_building(selected_id)
 	if b == null:
 		return
 	# Lane cit-crew2: in a citizens world a public building's + / - is cit_staff (the count stays Owen's; free crew
@@ -2706,6 +2849,9 @@ func sub_to_screen(x: int, y: int) -> Vector2:
 
 ## Hold left on a gatherable tile in reach: the hero works the tile under the cursor (sweeping works).
 func _update_gather() -> void:
+	if hero_away():
+		_sent_gather = -1
+		return
 	var want := -1
 	if _left_held and _left_mode == "gather" and not _modal() and move_override == null and not map_view.visible \
 			and MeView.hero_down(sim, me) == 0 and not title.visible:
@@ -2740,7 +2886,7 @@ func open_waypoint_here() -> void:
 	if sim == null or sim.get("explore") == null:
 		return
 	_release_hands()
-	var t: Vector2i = my_hero_tile()
+	var t: Vector2i = space_ui.view.tile() if hero_away() else my_hero_tile()
 	wp_dialog.open_new(sim, t.x, t.y)
 
 ## Map right click on a waypoint mark: edit it. False when there is none (or no map support yet).
@@ -2801,7 +2947,7 @@ func host_world(id: String) -> void:
 	# saves the row's choice with the world: set_pvp writes mp.json and grants the WORLD "pvp" command only on a change.
 	host_pvp = bool(title.host_pvp)
 	net.world_name = planet_name   # lane v021-names: the host's meta name (_enter_world set it), sent in every welcome
-	var err: String = net.start_host(sim, Session.saved_name("Host"), host_port)
+	var err: String = net.start_host(uni, Session.saved_name("Host"), host_port)
 	if err != "":
 		_net_close()
 		_host_failed("Could not host: " + err)
@@ -3333,7 +3479,8 @@ func _net_attached(s, first: bool) -> void:
 	var t0 := Time.get_ticks_usec()   # v021-drop (diagnostics): where a slow re-attach spends its time (_att_mark)
 	if civ_desk != null:
 		civ_desk.close()          # civs-c2: the session's own desk takes over
-	_attach(s, true, not first)   # MP-VIEW: a re-attach (after a join) keeps the view
+	var own: bool = net != null and net.ls != null and net.ls.sim == s
+	_attach(net.ls.uni if own else s, true, not first)   # MP-VIEW: a re-attach (after a join) keeps the view
 	if letters_ui == null:        # lane letters-ui: letters exist in multiplayer only
 		letters_ui = LettersUI.new()
 		add_child(letters_ui)

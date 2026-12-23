@@ -189,7 +189,7 @@ func is_open(kind: String) -> bool:
 	return bool(unfold.get(fam, fam == "homes" or fam == "storage"))
 
 func press_badge() -> void:
-	if _sim == null:
+	if not Contract.has_colony(_sim):
 		return
 	var b = Contract.colony(_sim).building(building_id)
 	if b == null:
@@ -221,7 +221,7 @@ func show_building(sim, id: int) -> void:
 	refresh(sim)
 
 func press_upgrade() -> void:
-	if _sim == null or up_btn.disabled:
+	if not Contract.has_colony(_sim) or up_btn.disabled:
 		return
 	var b = Contract.colony(_sim).building(building_id)
 	if b == null:

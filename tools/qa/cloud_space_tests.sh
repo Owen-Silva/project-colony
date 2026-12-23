@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# SPACE screens: the unit tests they touch, one after another (names in $1, comma separated). Judge by "TESTS GATE OK|BAD".
+set -u
+G=$PWD/Godot_v4.7.2-stable_linux.x86_64
+bash tools/godot_import.sh "$G" . || exit 1
+bad=0
+for T in ${1//,/ }; do
+	COLONY_TEST_ONLY=$T timeout 900 $G --headless --path . -s tests/run_tests.gd > t_$T.log 2>&1
+	echo "== $T: $(grep -aE '[0-9]+ passed' t_$T.log | tail -1)"
+	grep -aE "^FAIL|SCRIPT ERROR|Parse Error|^  \[" t_$T.log | cut -c1-300 | head -30
+	mkdir -p shots/tests && tail -c 200000 t_$T.log > shots/tests/$T.log
+	grep -aqE "[1-9][0-9]* passed, 0 failed" t_$T.log || bad=1
+	grep -aqE "SCRIPT ERROR|Parse Error" t_$T.log && bad=1
+done
+echo "TESTS GATE $([ $bad = 0 ] && echo OK || echo BAD)"

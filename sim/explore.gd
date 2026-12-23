@@ -204,9 +204,10 @@ static func wp_color_hex(i: int) -> String:
 ## Called once per tick by Sim.step (after the colony moved).
 func step(sim) -> void:
 	_sync_hero(sim)
-	var ag: Array = sim.colony.agents
-	for i in range(sim.tick % AGENT_STRIDE, ag.size(), AGENT_STRIDE):
-		_sync_agent(ag[i])
+	if sim.colony != null:   # SPACE: null = the player has no colony on this world
+		var ag: Array = sim.colony.agents
+		for i in range(sim.tick % AGENT_STRIDE, ag.size(), AGENT_STRIDE):
+			_sync_agent(ag[i])
 	var army = sim.get("army")
 	if army != null and army.get("n") != null and (army.n > 0 or not src_c.is_empty()):
 		_sync_army(army, _faction(sim), sim.tick % AGENT_STRIDE, AGENT_STRIDE)
@@ -217,11 +218,17 @@ func step(sim) -> void:
 	if not _before.is_empty():
 		_settle(sim.world)
 
+## SPACE: he sees nothing here and nothing is left to put away: step() would do nothing for a player without a colony.
+func blind(sim) -> bool:
+	return not hero_on and hero_src.x < 0 and src_a.is_empty() and src_b.is_empty() and src_c.is_empty() and src_k.is_empty() \
+			and _before.is_empty() and sim.army.n == 0 and (sim.letters == null or sim.letters.couriers.is_empty())
+
 ## Every source registered at its current cell now (new game, teleport, load).
 func reveal_now(sim) -> void:
 	_sync_hero(sim)
-	for a in sim.colony.agents:
-		_sync_agent(a)
+	if sim.colony != null:
+		for a in sim.colony.agents:
+			_sync_agent(a)
 	var army = sim.get("army")
 	if army != null and army.get("n") != null and (army.n > 0 or not src_c.is_empty()):
 		_sync_army(army, _faction(sim), 0, 1)
@@ -412,6 +419,8 @@ static func building_vision(b: Dictionary) -> int:
 ## Buildings in / out; colonists that left the colony (died, removed) out. Only when the colony's ids changed.
 func _sweep(sim, force: bool) -> void:
 	var col = sim.colony
+	if col == null:
+		return
 	if not force and col.buildings.size() == _b_count and col.agents.size() == _a_count and col.next_id == _next_seen:
 		return
 	_b_count = col.buildings.size()
@@ -741,13 +750,15 @@ static func home_target(sim) -> Vector2i:
 	return Vector2i(posmod(h.x, Defs.WORLD_W), clampi(h.y, 0, Defs.WORLD_H - 1))
 
 static func chartered(sim) -> bool:
-	var e = sim.colony.econ
+	var e = sim.colony.econ if sim.colony != null else null
 	return e != null and e.chartered()
 
 ## Make the Home marker if it is missing (new game, older save); unless create_only, also move it to the
 ## town hall / back to the crate and swap the default name Home <-> Capital with the charter (a name the
 ## player typed stays). Deterministic (sim state only); bumps version only on a change.
 func sync_home(sim, create_only := false) -> void:
+	if sim.colony == null:
+		return   # no colony here, no Home marker
 	var w := home_wp()
 	var cap := chartered(sim)
 	if w.is_empty():
@@ -929,7 +940,7 @@ func load_dict(sim, d: Dictionary) -> void:
 	for k in d.get("explored", []):
 		masks[int(k)] = -1
 	reveal_now(sim)
-	var home: Vector2i = sim.colony.home
+	var home: Vector2i = sim.colony.home if sim.colony != null else sim.hero_tile()
 	reveal_disc(sim.world, home.x, home.y, OLD_SAVE_COLONY_REVEAL)
 	for ck in masks:
 		_remember(sim.world, ck, _mask(masks[ck]) & ~int(live.get(ck, 0)))

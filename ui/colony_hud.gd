@@ -39,6 +39,7 @@ const Levels = preload("res://sim/levels.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")     # v0.2.4 LV-D: level, next level, Upgrade / Cancel
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")   # v0.2.3 j1: a port's [Lines] [Board] row
+const PadPanel = preload("res://ui/pad_panel.gd")
 const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
 const Power = preload("res://sim/power.gd")
 const BldgCrew = preload("res://ui/bldg_crew.gd")             # lane bldg-crew: who works here (citizens worlds)
@@ -162,6 +163,7 @@ var _upgrade: Button                 # v0.2.2: a finished bridge's "Upgrade to .
 var _upgrade_id := 0
 var _upgrade_sim = null
 var auto                             # ui/automation_panel.gd inside the building panel (stage 3 rules)
+var pad_row                          # SPACE: ui/pad_panel.gd (my finished launch pads only)
 var ports_row                        # v0.2.3 j1: LinesPanel.Row (finished ports of mine only)
 var levels                           # ui/levels_panel.gd inside the building panel (v0.2.4 LV-D: kinds with levels)
 var charter                          # ui/charter_panel.gd inside the building panel (lane charter: Town Hall only)
@@ -583,6 +585,16 @@ static func cost_text(cost) -> String:
 ## The top bar (ticker + people row; the grid's chips), pack display and (if open) the selected building's panel.
 func refresh(sim, selected_id: int) -> void:
 	var c = Contract.colony(sim)
+	if c == null:                         # lane space2: a visitor has no stores and no people to count
+		_res_bar.visible = false
+		_no_colony = true
+		panel.visible = false
+		menu_bar.refresh_locks(sim)
+		_refresh_pack(sim)
+		return
+	if _no_colony:
+		_no_colony = false
+		_res_bar.visible = true
 	var s: Array = c.stock
 	var relayout := false
 	var cit = UiApi.cit(sim)              # lane pub-priv-hud: citizens on = the counts are the public share
@@ -619,6 +631,13 @@ func refresh(sim, selected_id: int) -> void:
 		_bar_refit = false
 		_fit_bar()
 	menu_bar.refresh_locks(sim)          # menu locks/hints + recent buildings still to research (on change only)
+	_refresh_pack(sim)
+	if panel.visible:
+		show_building(sim, selected_id)
+
+var _no_colony := false                  # lane space2: the resource bar is off because I have no colony here
+
+func _refresh_pack(sim) -> void:
 	_pack_on = Contract.has_pack(sim)
 	_sync_pack()
 	if _pack_on:
@@ -628,8 +647,6 @@ func refresh(sim, selected_id: int) -> void:
 		_pack_bar.max_value = lim
 		_pack_bar.value = tot
 		_warn(pack_label, tot >= lim)
-	if panel.visible:
-		show_building(sim, selected_id)
 
 ## Lane v021-topbar: the bar sits top-left, just right of the survival clock card (not centred: a centred bar ran
 ## under the building panel's column at 720p and pushed it down onto the hotbar). Ends ~410 art px, left of the
@@ -1297,6 +1314,7 @@ func _build_panel() -> void:
 	charter.command.connect(func(cmd: Dictionary): command.emit(cmd))
 	charter.changed.connect(_charter_changed)
 	ports_row = LinesPanel.hook(self, _mid)
+	pad_row = PadPanel.hook(self, _mid)
 	rent_store = _button(v, "Rent out spare space")
 	rent_store.name = "RentStore"
 	rent_store.visible = false
@@ -1329,6 +1347,8 @@ func _wrap(l: Label, w: int = PANEL_WRAP) -> void:
 
 ## Right edge, top-aligned under the resource bar / minimap where it would overlap them, kept above the
 ## bottom cluster (hotbar, pack box, health bar) where it would overlap that. Acts on change only.
+var planet_end := -1.0   # SPACE: bottom of the planet button under the minimap (screen px, main sets it), -1 = none
+
 func _place_panel() -> void:
 	if panel == null or not panel.visible:
 		return
@@ -1475,7 +1495,7 @@ func badge_right() -> float:
 ## Top of the badge's line as main passes it to hud.set_status_below (the label sits 2 art px lower).
 func _badge_y() -> float:
 	if _extra != null and _extra.is_visible_in_tree():
-		return _extra.get_global_rect().end.y
+		return maxf(_extra.get_global_rect().end.y, planet_end)
 	return _view_k()
 
 ## The badge's line in the right column (screen px; wide enough for "PAUSED   Zoom 0.25x"). Sized with the scale
@@ -1526,11 +1546,14 @@ func side_rects() -> Array:
 		out.append(panel.get_global_rect())
 	if _extra != null and _extra.is_visible_in_tree():
 		out.append(_extra.get_global_rect())
+	var ship_card := root.get_node_or_null("ShipCard") as Control   # SPACE: a ship in the open has the panel's place
+	if ship_card != null and ship_card.is_visible_in_tree():
+		out.append(ship_card.get_global_rect())
 	return out
 
 func show_building(sim, id: int) -> void:
 	var c = Contract.colony(sim)
-	var b = c.building(id)
+	var b = c.building(id) if c != null else null
 	if b == null:
 		panel.visible = false
 		return
@@ -1546,6 +1569,7 @@ func show_building(sim, id: int) -> void:
 		charter.refresh(sim)
 		levels.refresh(sim)
 	ports_row.show_building(sim, id)
+	pad_row.show_building(sim, id)
 	if not b.done:
 		auto.visible = false
 	panel.visible = true

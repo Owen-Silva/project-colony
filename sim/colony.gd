@@ -159,6 +159,7 @@ var families = null              # lane families: sim/families.gd (life stages, 
 # mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
 var tech = Tech.new()
 var power = Power.new()
+const Pad = preload("res://sim/space/pad.gd")   # SPACE pad: the launch pad and the rocket on it
 const Walls = preload("res://sim/army/walls.gd")   # army wave 1: this colony's wall pieces (walls.gd hooks)
 const AD = preload("res://sim/army/army_defs.gd")   # army wave 1: factions (defences H10)
 const DefencesScr = preload("res://sim/army/defences.gd")   # v0.2.1 L11: restock goods (ammo_item_of / rounds_per)
@@ -880,7 +881,7 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 		var at: String = String(def(kind).get("tech", ""))
 		if at != "" and not tech.unlocked(at):
 			return "locked: research %s first" % tech.name_of(at)
-	if Defs.is_transport_kind(kind) and not tech.kind_unlocked(kind):   # v0.2.3 transport: dock / harbour / airport
+	if (Defs.is_transport_kind(kind) or Defs.BUILDINGS_SPACE.has(kind)) and not tech.kind_unlocked(kind):   # v0.2.3 transport: dock / harbour / airport; SPACE: launch pad
 		return "locked: research %s first" % tech.name_of(String(def(kind).get("tech", "")))
 	var e3 := Industry.placement_error(self, kind, x, y)   # stage 3: tech locks, mines on deposits
 	if e3 != "":
@@ -1814,6 +1815,7 @@ func deconstruct(id: int) -> String:
 	var pct: int = 0 if int(b.get("eo", 0)) > 0 else Defs.DECONSTRUCT_REFUND_PCT   # (a closed company's: the state never paid for it)
 	for r in Defs.RES_COUNT:
 		back[r] = int(cost[r]) * pct / 100 + b.out[r] + b.inp[r]
+	Pad.add_salvage(self, b, back)   # SPACE pad: fuel in the tank of a rocket standing on it
 	if b.kind == "ranch":
 		_free_sheep(b, int(b.get("herd", 0)))
 	_remove_building(b)
@@ -2322,6 +2324,9 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 		return
 	if d.has("craft") or Industry.uses_crafts(d):   # v0.2.1 L12: menu workshops (smithy, arsenal...) have only "crafts"
 		Industry.think_craft(self, a, b)
+		return
+	if b.kind == Pad.KIND:
+		Pad.think(self, a, b)
 		return
 	if d.has("gather"):
 		var tk := _find_gather(b, d.gather, int(d.radius))

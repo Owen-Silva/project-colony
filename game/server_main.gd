@@ -22,6 +22,7 @@ extends Node
 
 const Session = preload("res://net/session.gd")
 const Sim = preload("res://sim/sim.gd")
+const Universe = preload("res://sim/space/universe.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Settings = preload("res://ui/settings.gd")
@@ -47,7 +48,8 @@ var args: Array = []           # the user args (after --)
 var real := false              # a real launch (not a test): frame cap, and a close request saves before quitting
 var world_id := ""
 var port: int = Session.PORT
-var sim                        # the world (after a join round trip the session's ls.sim: see live_sim())
+var uni                        # SPACE: every world of the game (sim/space/universe.gd); after a round trip: live_uni()
+var sim                        # home, uni's own (after a join round trip the session's ls.sim: see live_sim())
 var net                        # net/session.gd (null until it hosts)
 var state := ""                # "" starting, "ready" hosting, "stopping" saved and flushing, "done", "failed"
 var exit_code := -1            # the code passed to quit (-1 = still running)
@@ -127,8 +129,9 @@ func start() -> int:
 	_repair(store)
 	DirAccess.remove_absolute(_lock_dir + STOP_FILE)   # (an old ask to stop is not for this run)
 	if store.has_save(world_id):
-		sim = Sim.new()
-		var err: String = store.load_sim(world_id, sim)
+		uni = Universe.new()
+		sim = uni.home
+		var err: String = store.load_sim(world_id, uni)
 		if err != "":
 			return _fail(EXIT_WORLD, "Could not load world '%s': %s" % [world_id, err])
 		if String(store.load_note) != "":
@@ -140,11 +143,13 @@ func start() -> int:
 		# saved at once so it can be played again.
 		sim = main.new_sim(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), main.land_citizens(meta, main.prefs.citizens),
 			Sim.GEN_GAME, 1 if main.prefs.jobs else 0)   # lane v021-J2: the jobs setting
+		uni = Universe.around(sim)
 		settle(sim)
 		main.land_sandbox(sim, meta)
 		var serr := save()
 		if serr != "":
 			return _fail(EXIT_WORLD, "Could not save the new world '%s' (%s), so it was not hosted." % [world_id, serr])
+	main.uni = uni
 	main.sim = sim
 	main.world_id = world_id
 	net = Session.new()
@@ -170,7 +175,7 @@ func start() -> int:
 		if opt(args, "address").strip_edges() != "":   # (never quietly less careful than asked)
 			return _fail(EXIT_HOST, "Could not host world '%s': --address is not an address (give a name like play.example.org)." % world_id)
 		print("Project Colony server: %s" % Session.NO_ADDRESS)
-	var herr: String = net.start_host(sim, host_name, port)
+	var herr: String = net.start_host(uni, host_name, port)
 	if herr != "":
 		return _fail(EXIT_HOST, "Could not host world '%s': %s" % [world_id, herr])
 	if opt(args, "old-keys") in ["on", "off"]:
@@ -231,8 +236,16 @@ func live_sim():
 		return net.ls.sim
 	return sim
 
+## Every world as it runs now (live_sim() is its home): what a save writes.
+func live_uni():
+	if net != null and net.ls != null and net.ls.uni != null:
+		return net.ls.uni
+	return uni
+
 func _on_attached(s, _first: bool) -> void:
+	uni = live_uni()
 	sim = s
+	main.uni = uni
 	main.sim = s
 
 ## The session holds the world still: nobody joining or playing (before net/session.gd has idle(): never).
@@ -293,7 +306,7 @@ func save() -> String:
 	store.add_play_time(world_id, _play_t)
 	_play_t = 0.0
 	_colonies = s.players.size()
-	save_error = store.save_sim(world_id, s, Settings.VERSION)
+	save_error = store.save_sim(world_id, live_uni(), Settings.VERSION)
 	# Not before it hosts: a new world's first save is made before mp.json is, and that backup would have no invite code.
 	if save_error == "" and state == "ready":
 		var b: Dictionary = Backup.after_save(store.world_dir(world_id), Backup.local_now())

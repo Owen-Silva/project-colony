@@ -1075,9 +1075,9 @@ func _clock_card_rect() -> Rect2:
 					break
 	return _clock_hud.card_rect() if _clock_hud != null else Rect2()
 
-func toast(msg: String, parts: Array = []) -> void:
+func toast(msg: String, parts: Array = [], ms := 2500) -> void:
 	_toast = msg
-	_toast_until = Time.get_ticks_msec() + 2500
+	_toast_until = Time.get_ticks_msec() + ms
 	_toast_label.text = msg
 	_toast_drop = 0.0
 	_set_toast_parts(parts)

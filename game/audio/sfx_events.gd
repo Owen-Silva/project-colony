@@ -128,7 +128,13 @@ func poll() -> void:
 	if sim.tick == _tick:
 		return                                  # paused / no new tick: nothing can have changed
 	_tick = sim.tick
-	_hero(s, sim)
+	if MeView.away():
+		_hero_off = true                         # SPACE: he is on another planet: his body here says nothing
+	elif _hero_off:
+		_baseline(sim)
+		return
+	else:
+		_hero(s, sim)
 	if _any(s, CREATURE_IDS):
 		_creatures(s, sim)
 	else:
@@ -146,9 +152,12 @@ static func _any(s: Node, ids: Array) -> bool:
 			return true
 	return false
 
+var _hero_off := false
+
 ## A new sim (start, load, a long gap): remember where everything is, play nothing.
 func _baseline(sim) -> void:
 	_sim = sim
+	_hero_off = MeView.away()
 	_tick = sim.tick
 	_x = sim.hero_x
 	_y = sim.hero_y
@@ -300,7 +309,7 @@ func _creatures(s: Node, sim) -> void:
 
 func _citizens(s: Node, sim) -> void:
 	var col = sim.colony
-	if col == null:
+	if col == null and not MeView.is_mp(sim):
 		return
 	var quiet := _bd_fresh
 	_bd_fresh = false
@@ -312,7 +321,9 @@ func _citizens(s: Node, sim) -> void:
 		return
 	var nb := 0
 	for pid in sim.players.size():              # MP-VIEW: every colony's builders are heard (positional)
-		nb += sim.players[pid].colony.buildings.size()
+		var pc = sim.players[pid].colony
+		if pc != null:
+			nb += pc.buildings.size()
 	if _bd.size() > nb + 64:
 		_bd.clear()
 		quiet = true
@@ -320,7 +331,9 @@ func _citizens(s: Node, sim) -> void:
 	var my := _my_pid(sim)
 	var ex = MeView.explore(sim, my)
 	for pid in sim.players.size():
-		_citizens_of(s, sim.players[pid].colony, quiet, null if pid == my else ex)
+		var oc = sim.players[pid].colony
+		if oc != null:
+			_citizens_of(s, oc, quiet, null if pid == my else ex)
 
 ## One colony's sites and workshops: a sound where progress or output went up since the last pass.
 ## `ex` (MP, a rival colony): my explore; the sound plays only if the building's centre is in my live vision.

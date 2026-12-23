@@ -65,6 +65,7 @@ var stop_button: Button              # admin of a server only: "Stop server" (as
 var builds := 0                      # how many times the rows were rebuilt (tests: never per frame)
 var ping_updates := 0                # in-place ping refreshes (tests: no rebuild on a ping table)
 var _open := false
+var _places: Array = []              # SPACE: the place words of the last rebuild (_place_words)
 var _letters_on := false             # lane letters-ui: I play in this world (a row is mine): other rows get "Write letter"
 var _acts_art := 0.0                 # polish-1210e: the button column's width in art px (every row's Actions box)
 var _ban_ask := -1                   # pid whose Ban button asks "Ban for good?" (second press bans)
@@ -246,6 +247,9 @@ func _on_pings() -> void:
 	if not _open:
 		return
 	ping_updates += 1
+	if _place_words() != _places:          # SPACE: somebody's hero left for another planet, or came back
+		rebuild()
+		return
 	for p in infos():
 		var h = rows.get(int(p.get("pid", -1)))
 		if h != null and is_instance_valid(h) and h.has_node("Ping"):
@@ -312,6 +316,7 @@ static func online_count(list: Array) -> int:
 # --- Build -------------------------------------------------------------------------------------------------------
 
 func rebuild() -> void:
+	_places = _place_words()
 	builds += 1
 	var list := infos()
 	EUI.clear(list_box)
@@ -513,6 +518,22 @@ static func date_text(unix: int) -> String:
 	var bias := int(Time.get_time_zone_from_system().get("bias", 0))
 	return Time.get_date_string_from_unix_time(unix + bias * 60)
 
+## SPACE: "Online", or where that player's hero is while it is not at home: "On Vesta", "On a ship".
+func _place_word(pid: int) -> String:
+	var u = session.ls.uni if _live() and "ls" in session and session.ls != null and "uni" in session.ls else null
+	if u == null or not u.has_method("where"):
+		return "Online"
+	var at: int = u.where(pid)
+	return "Online" if at == 0 else ("On a ship" if at < 0 else "On %s" % u.body_name(at))
+
+## Everybody's place words now: the status column is as wide as the widest one.
+func _place_words() -> Array:
+	var out: Array = []
+	for p in infos():
+		if bool(p.get("online", false)):
+			out.append(_place_word(int(p.get("pid", 0))))
+	return out
+
 ## A small round online / offline dot (code-drawn, like the swatch).
 static func dot(on: bool) -> Panel:
 	var d := Panel.new()
@@ -566,10 +587,10 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 		slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_child(slot)
 		GameTheme.set_min(slot, Vector2(ping_art(), 0))
-	var st := EUI.label(h, "Banned" if banned else ("Online" if on else "Offline"))
+	var st := EUI.label(h, "Banned" if banned else (_place_word(pid) if on else "Offline"))
 	st.name = "Status"
 	st.add_theme_color_override(&"font_color", EUI.BAD if banned else (EUI.GOOD if on else EUI.MUTED))
-	GameTheme.set_min(st, Vector2(_status_art(st), 0))
+	GameTheme.set_min(st, Vector2(_status_art(st, _places), 0))
 	var line := _under(p)
 	if _letters_on:
 		_letter_button(line if line != null else h, p)   # lane pacts-2: at the end of the line under the row when there is one
@@ -626,16 +647,29 @@ func _letter_button(h: HBoxContainer, p: Dictionary) -> void:
 		ds.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_child(ds)
 		return
-	var b := EUI.button(h, "Letter")            # short: with Deals beside it the host's widest row must stay inside 640 art px
-	b.name = "Letter"
-	b.tooltip_text = "Write to %s. A courier from your colony walks it over." % name_of(p)
-	b.pressed.connect(_write_pressed.bind(pid))
-	buttons["letter_%d" % pid] = b
+	if not (_has_colony(_me()) and _has_colony(pid)):       # lane space2: a courier walks from colony to colony
+		var ls := Control.new()
+		ls.name = "LetterSlot"
+		ls.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		h.add_child(ls)
+	else:
+		_write_button(h, p, pid)
 	var db := EUI.button(h, "Deals")            # civs-b2: the Diplomacy desk, open at this player
 	db.name = "Deals"
 	db.tooltip_text = "Letters, trade deals, peace and alliance with %s." % name_of(p)
 	db.pressed.connect(_deals_pressed.bind(pid))
 	buttons["deals_%d" % pid] = db
+
+func _has_colony(pid: int) -> bool:
+	var s = _sim()
+	return s == null or not "players" in s or pid < 0 or pid >= s.players.size() or s.players[pid].colony != null
+
+func _write_button(h: HBoxContainer, p: Dictionary, pid: int) -> void:
+	var b := EUI.button(h, "Letter")            # short: with Deals beside it the host's widest row must stay inside 640 art px
+	b.name = "Letter"
+	b.tooltip_text = "Write to %s. A courier from your colony walks it over." % name_of(p)
+	b.pressed.connect(_write_pressed.bind(pid))
+	buttons["letter_%d" % pid] = b
 
 func _deals_pressed(pid: int) -> void:
 	if is_inside_tree():
@@ -714,12 +748,12 @@ static func ping_art() -> float:
 	return PingBars.ART.x + 2.0 + float(PingBars.MS_ART)
 
 ## The status column's width in art px: the widest of Online / Offline / Banned in this label's font (+1).
-static func _status_art(st: Label) -> float:
+static func _status_art(st: Label, more: Array = []) -> float:
 	var f := st.get_theme_font(&"font")
 	var fs := st.get_theme_font_size(&"font_size")
 	var w := 0.0
 	if f != null:
-		for word in ["Online", "Offline", "Banned"]:
+		for word in ["Online", "Offline", "Banned"] + more:
 			w = maxf(w, f.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
 	return ceilf(w / float(maxi(GameTheme.ui_scale, 1))) + 1.0
 

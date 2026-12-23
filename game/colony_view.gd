@@ -31,6 +31,7 @@ const Weather = preload("res://sim/weather.gd")
 const Tech = preload("res://sim/tech.gd")   # v023-art-civ: the town's homes + public buildings age with the era
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 wire: the ghost of a building held at a level
 const LevelsLadder = preload("res://game/art/levels_ladder.gd")
+const SpaceView = preload("res://game/space_view.gd")     # SPACE: the launch pad and the rocket on it
 const LevelsView = preload("res://game/levels_view.gd")   # v0.2.4 LV-E: level sprites, long shadows, scaffolds, tall fade
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
@@ -140,11 +141,13 @@ const HV_N := 10
 const NAME_LIFT := 46.0          # world px above a hero's foot where its name plate's baseline sits (over the hp bar at -40)
 const FLAG_AT := Vector2(3, 12)  # owner standard's foot from the crate tile's top-left: behind the crate's back-left corner
 
+var space_view                   # SPACE: game/space_view.gd
 var levels_view                  # v0.2.4 LV-E: game/levels_view.gd
 
 func _init() -> void:
 	art = Art.get_set()
 	levels_view = LevelsView.new(self)
+	space_view = SpaceView.new(levels_view.mask, port_views)
 	hero_node = _anim("hero", "idle")
 	_hero_shadow = art.make_sprite("shadow/m")
 	var consts: Dictionary = load("res://game/art/recipes/buildings.gd").get_script_constant_map()
@@ -290,7 +293,7 @@ func update_sprites(delta: float) -> void:
 				for b in pc.buildings:   # PvP fog: a rival building on land I have not explored is not drawn (swept below)
 					if _fog_tile(b.id, b.x + b.w / 2, b.y + b.h / 2):
 						_update_building(b)
-	else:
+	elif c != null:
 		if pen_due:
 			_check_pennants(c)
 		_set_age(-1, c)
@@ -314,7 +317,7 @@ func update_sprites(delta: float) -> void:
 						_update_agent(a)
 					else:
 						_fog_agent(a)
-	else:
+	elif c != null:
 		for a in c.agents:
 			_update_agent(a)
 	for id in _ags.keys():
@@ -460,7 +463,9 @@ func _update_building(b: Dictionary) -> void:
 			"side": maxi(int(b.w), int(b.h)), "lk": -1, "wt": "", "sc": null, "cut": null, "oy": 0, "tall": 0,
 			"fg": -1, "lr": null, "live": true}
 		var lvk := key.begins_with("lv/")
-		if art.has(key):
+		if SpaceView.draws(b.kind):
+			space_view.made(b, e, ysort, shadows)
+		elif art.has(key):
 			e.s = art.make_sprite(key)
 			ysort.add_child(e.s)
 			if art.has(key + ".shadow"):
@@ -494,6 +499,8 @@ func _update_building(b: Dictionary) -> void:
 	var foot := _building_foot(b)
 	if e.s != null and e.s.position != foot:   # perf-city: write only on a change (a building moves only with the origin)
 		e.s.position = foot
+		if SpaceView.draws(b.kind):
+			space_view.moved(b.id)
 	if e.sh != null and e.sh.position != foot:
 		e.sh.position = foot
 	var live := false             # needs a look every frame: a herd on show, a scaffold, a level sprite on its way
@@ -503,6 +510,9 @@ func _update_building(b: Dictionary) -> void:
 	if int(e.lk) >= 0:
 		levels_view.track(b, e, foot)
 		live = live or e.sc != null or String(e.wt) != ""
+	if SpaceView.draws(b.kind):   # SPACE: the site and the rocket grow; a look each frame costs a few integers
+		space_view.track(b)
+		live = true
 	e.live = live
 	e.lr = b.get("lv")
 	e.fg = _foot_gen
@@ -660,6 +670,7 @@ func _free_building(id: int) -> void:
 	for n in e.get("sheep", []):
 		n.queue_free()
 	port_views.erase(id)
+	space_view.freed(id)
 	levels_view.freed(id)
 	_bld.erase(id)
 
@@ -813,7 +824,7 @@ func _update_hero(delta: float = 0.0) -> void:
 	_wet(n, _hero_shadow, _hero_wet, 0)
 	# v0.2.3 polish: a hero aboard a vessel is drawn by the vessel layer's boat, not standing at the dock it left
 	# (sim.hero_riding: "views hide the hero"). Hidden after _pose_hero, which shows the shadow again.
-	_hero_riding = me >= 0 and sim.has_method("hero_riding") and sim.hero_riding(me)
+	_hero_riding = hero_out or me >= 0 and sim.has_method("hero_riding") and sim.hero_riding(me)
 	n.visible = not _hero_riding
 	if _hero_riding:
 		_hero_shadow.visible = false
@@ -823,6 +834,7 @@ func _update_hero(delta: float = 0.0) -> void:
 # sees every hero swim with no extra state on the wire.
 const HERO_WAIST := 12.0         # art px above the feet where the water line cuts the hero
 var _hero_wet := false
+var hero_out := false             # SPACE: my hero is not on the planet I look at (main.hero_away)
 var _hero_riding := false        # v0.2.3 polish: my hero is aboard a vessel (hidden, no extras)
 static var _wet_mat: ShaderMaterial = null
 
@@ -1109,7 +1121,7 @@ func _update_ambient(delta: float) -> void:
 			var pc = sim.players[pid].colony
 			if pc != null:
 				_add_embers(pc, view, pid != _fog_mine)
-	else:
+	elif sim.colony != null:
 		_add_embers(sim.colony, view)
 	if objects != null:
 		for p in objects.canopies_in(view, 8):
@@ -1193,7 +1205,7 @@ func _draw() -> void:
 				_draw_colony_marks(pc)
 			else:
 				_draw_rival_marks(pc)
-	else:
+	elif sim.colony != null:
 		_draw_colony_marks(sim.colony)
 	for cr in sim.creatures.list:
 		var full: int = Defs.GRAZER_HP if cr.k == Defs.Creature.GRAZER else Defs.STALKER_HP
@@ -1202,7 +1214,7 @@ func _draw() -> void:
 	_draw_hero_extras()
 	var h = _my_hero()   # my gather bar (null = the compat fields, as always)
 	var gather: int = sim.hero_gather if h == null else h.gather
-	if gather >= 0:
+	if gather >= 0 and not hero_out:
 		var t := Defs.key_tile(gather)
 		var tp := _tile_pos(t.x, t.y)
 		var f := float(sim.hero_work if h == null else h.work) / Defs.HERO_WORK_TICKS
@@ -1220,6 +1232,10 @@ func _draw() -> void:
 			var src: Rect2 = Rect2(art.regions[name])
 			var foot := gp + Vector2(size.x * 0.5, size.y - 1)
 			draw_texture_rect_region(art.atlas, Rect2(foot - Vector2(art.origin(name)), src.size), src, Color(1, 1, 1, 0.6))
+		elif SpaceView.draws(ghost_kind):
+			var gt := SpaceView.ghost()
+			if not gt.is_empty():
+				draw_texture(gt[0], gp + Vector2(size.x * 0.5, size.y - 1) + gt[1], Color(1, 1, 1, 0.6))
 		draw_rect(Rect2(gp, size), Color(0.3, 1.0, 0.4, 0.22) if ghost_ok else Color(1.0, 0.25, 0.2, 0.35))
 		draw_rect(Rect2(gp, size), Color(0.3, 1.0, 0.4) if ghost_ok else Color(1.0, 0.3, 0.2), false, 2.0)
 

@@ -41,6 +41,7 @@ var _bcol: BoxContainer              # the banner's text + button column (a row 
 var _map: CanvasItem                 # main's map view (lane polish): the Health bar hides while the map is up
 var banner: PanelContainer
 var banner_label: Label
+var box_waits := false           # game/space_ui.gd: a ship is landing, or a full new town was told in its own words
 var help: PanelContainer         # controls card (GamePanel), left side, shown for HELP_SECONDS
 var game_over_panel: PanelContainer
 var planet_label: Label
@@ -694,7 +695,7 @@ func refresh(sim) -> void:
 	if dusk != "":
 		w += ("\n" if w != "" else "") + dusk
 	var sh := ""
-	var call: bool = c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
+	var call: bool = false if c == null else c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
 	if call and c.population() > 0:
 		var cap: int = c.shelter_capacity()
 		var inside: int = c.sheltered_count()
@@ -712,7 +713,7 @@ func refresh(sim) -> void:
 				shelter_label.add_theme_color_override("font_color", WEATHER_RED)
 			else:
 				shelter_label.remove_theme_color_override("font_color")   # the clock line's ink
-	if c.downed_count() > 0:
+	if c != null and c.downed_count() > 0:
 		w += ("\n" if w != "" else "") + hurt_text(c.downed_count())
 	var chip_was := weather_chip.visible
 	weather_chip.refresh(sim, c, Contract.hero_tile(sim))
@@ -742,7 +743,7 @@ func refresh(sim) -> void:
 		if th != null and th.has_method("drop_toast"):
 			th.drop_toast("%s." % TLines.reason_text(TLines.R_HERO_FAR, 0))
 	_ride_was = ride
-	if goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
+	if c != null and not box_waits and goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
 		banner.visible = true
 		banner_button.visible = true
 		var strip := _map != null and _map.visible
@@ -758,9 +759,12 @@ func refresh(sim) -> void:
 			_place_banner(true)
 		else:
 			_place_banner(false)
-	else:
+	elif c != null:
 		_show_short(c, sim)
-	_warn_storage(c)
+	else:                                                        # SPACE: a planet with no town of mine yet
+		banner.visible = false
+	if c != null:
+		_warn_storage(c)
 	if help.visible and _bar_rect() != _help_bar:   # the bar re-laid out (chips came, a row widened): re-place the card
 		_place_help()
 	game_over_panel.visible = Contract.defeated(sim)
@@ -1143,6 +1147,9 @@ static func storage_held(c) -> String:
 ## free in between. A world opened already nearly full keeps the bar's word only.
 var _store_low := -1             # -1 not looked yet, 0 room enough, 1 said
 func _warn_storage(c) -> void:
+	if box_waits:
+		_store_low = -1
+		return
 	var room := goods_room(c)
 	var cap: int = c.capacity()
 	if _store_low == 1:

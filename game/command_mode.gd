@@ -116,6 +116,7 @@ var _key_text := {}                # kind -> "Z"
 const WORD_H := 9                  # map-1222: art px the one-word line adds under the compact card's icon + key
 const WORDS_MIN_W := 480           # ... in a window at least this wide (art px); a phone-narrow one keeps the letters alone
 var _words := false                # the word line is up
+var _work := true                  # lane space2: the work tools show (I have a colony here)
 var _place_sig: Array = []         # what the placement last read (re-placed only when it changes)
 var _mouse_in := false           # the mouse moved inside the window since entering (edge scroll is armed)
 
@@ -530,6 +531,8 @@ func _zoom_to(z: float, anchor: Vector2, dur: float) -> void:
 	_z_anchor = anchor
 
 func _arm(kind: String) -> void:
+	if kind != "" and not _work:
+		return                               # lane space2: no colony, nobody to do the work
 	if _area_on:
 		_area_on = false
 		preview.queue_redraw()
@@ -1122,6 +1125,20 @@ func _my_crew() -> int:
 	var cz = c.get("cit") if c != null else null
 	return cz.crew_ids().size() if cz != null else -1
 
+## Lane space2: the work tools need colonists. A player with no colony keeps the camera and the cut-away view only.
+func _set_work(on: bool) -> void:
+	_work = on
+	if not on:
+		_arm("")
+	for kind in buttons:
+		if kind != CUT:
+			(buttons[kind] as Control).visible = on
+	for kind in [AreaStyle.ERASE, CUT]:        # and the dividers before these two (the first one, after the title, stays)
+		var b: Control = buttons[kind]
+		(b.get_parent().get_child(b.get_index() - 1) as Control).visible = on
+	card.tooltip_text = _hint_text.replace("  ", "\n") if on else ""
+	_place_sig = []
+
 func _sync_ui() -> void:
 	var show: bool = active and not main.map_view.visible and not main.title.visible and not main.hud_hidden
 	if ui.visible != show:
@@ -1132,6 +1149,8 @@ func _sync_ui() -> void:
 			_crew_n = n
 			crew_chip.visible = n >= 0
 			crew_chip.text = "CREW %d" % maxi(n, 0)
+	if show and card != null and _work != (my_colony() != null):
+		_set_work(not _work)
 	if show and card != null:                 # QA 12-10: re-place when the banner, minimap, panel or window moved
 		var sig := _place_inputs()
 		if sig != _place_sig:

@@ -18,6 +18,7 @@ const Commands = preload("res://sim/commands.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
+const Contract = preload("res://ui/contract.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 
 const PANEL_ART := Vector2(320, 0)
@@ -170,10 +171,14 @@ func refresh() -> void:
 			_sent_card(l)
 	if rows.is_empty():
 		empty_label.text = "No letters yet. Couriers bring them from other colonies." if tab == "inbox" \
-				else "You haven't sent a letter yet. Write one from here or the Players panel."
+				else ("You haven't sent a letter yet. Write one from here or the Players panel." if LettersView.has_colony(sim, me) \
+				else Contract.NO_COLONY + ", so there is no courier to send.")
 	empty_label.visible = rows.is_empty()
 	(list.get_parent() as Control).visible = not (embedded and rows.is_empty())      # the words stand where the letters would
 	write_btn.disabled = LettersView.recipients(sim, me).is_empty()
+	var home := LettersView.has_colony(sim, me)
+	if write_btn.visible != home:
+		write_btn.visible = home                 # lane space2: a courier needs a colony to walk from
 	inbox_btn.text = "Inbox (%d)" % unread_ids.size() if not unread_ids.is_empty() else "Inbox"
 	if not unread_ids.is_empty():
 		read_sent += 1
@@ -229,6 +234,7 @@ func _inbox_card(l: Dictionary) -> void:
 	rb.name = "Reply"
 	GameTheme.set_min(rb, Vector2(44, 15))
 	rb.disabled = not (from in LettersView.recipients(sim, me))
+	rb.visible = LettersView.has_colony(sim, me)
 	rb.pressed.connect(func(): reply.emit(from))
 
 ## Lane fs-int (item i): a foot letter on the road says a colonist carries it and the real road time of its path

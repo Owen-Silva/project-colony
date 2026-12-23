@@ -802,7 +802,8 @@ func _icon(art, r: int, at: Vector2, s: int, fade: Color) -> void:
 
 ## Pin the tooltip on a person (a click on a private citizen: selection_layer). True when shown.
 func pin_citizen(aid: int, sp: Vector2) -> bool:
-	var a = _cit_sim(main.sim).colony.agent(aid) if main.sim != null else null
+	var c = _cit_sim(main.sim).colony if main.sim != null else null
+	var a = c.agent(aid) if c != null else null
 	if a == null or not _on:
 		return false
 	_show_tip(citizen_text(a), sp, "agent:%d" % aid)

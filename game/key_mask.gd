@@ -23,6 +23,7 @@ const STEP := 32              # window sizes are multiples of this many cells (f
 var tex: ImageTexture = null
 var img: Image = null
 var dirty := true
+var more := {}                # SPACE: building id -> [entries like the level records, each with its own stamps "st"]
 var rebuilds := 0             # tests: never per frame
 var cell := 0                 # art px per texel now
 var org := Vector2i.ZERO      # window corner, in cells (colony view local px / cell)
@@ -138,6 +139,9 @@ func rebuild(lv: Dictionary, stamp_of: Dictionary) -> void:
 			continue
 		for id in lv:
 			_put(lv[id], stamp_of, pass_i)
+		for id in more:
+			for e: Dictionary in more[id]:
+				_put(e, {e.key: e.st}, pass_i)
 	if tex == null:
 		tex = ImageTexture.create_from_image(img)
 	elif tex.get_width() != size.x or tex.get_height() != size.y:

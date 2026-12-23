@@ -64,6 +64,7 @@ const WINDOW_JOIN_BIG := 0.5
 ## panes, runway lights and the tower beacon are glow sprites (colony_view.port_views). The beacon blinks:
 ## on for BEACON_ON s every BEACON_PERIOD s.
 const PORT_LIGHTS := 6
+const SPACE_LIGHTS := 8  # SPACE: launch pads' lamps, their own budget after the ships'; each pad's main lamp first
 const SHIP_LIGHTS := 6   # LK7: ships' lamps, their own budget after the ports'
 const PORT_GLOW_MARGIN := 160.0     # px (world, x zoom) a port glow's host may sit off screen and still show
 const BEACON_PERIOD := 1.4
@@ -85,6 +86,8 @@ var _t := 0.0
 var _glow_root: Node2D            # world-space glow sprites over the grade (canvas transform copied per frame)
 var _glows: Array = []            # pooled Sprite2D
 var _port_found: Array[Vector4] = []   # pooled: the port lamps in view this frame (v0.2.3 transport)
+var _space_main: Array[Vector4] = []   # SPACE: pooled: the main lamp of each launch pad in view, then its others
+var _space_more: Array[Vector4] = []
 var _ship_found: Array[Vector4] = []   # pooled: the ships' lamps in view (LK7: own budget)
 var _port_centre := Vector2.ZERO       # the screen centre _nearer_centre sorts by
 var _flash: ColorRect
@@ -215,7 +218,7 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	mat.set_shader_parameter("win_tol", 0.07 if main.zoom >= 1.0 else 0.12)
 	mat.set_shader_parameter("win_px", float(main.zoom))
 	var lv = main.colony_view.levels_view if main.colony_view != null and "levels_view" in main.colony_view else null
-	mat.set_shader_parameter("keyed_on", 1 if dark_any > 0.01 and lv != null and lv.count() > 0 else 0)
+	mat.set_shader_parameter("keyed_on", 1 if dark_any > 0.01 and lv != null and lv.lit_any() else 0)
 	mat.set_shader_parameter("key_exact", 1.0 if main.zoom >= 1.0 else 0.0)
 	var tc := tint_at(lt)
 	mat.set_shader_parameter("tint", tc)
@@ -370,7 +373,10 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 	for pid in np:
 		var mine: bool = np == 1 or pid == me
 		var fog: bool = np > 1 and pid != fme
-		for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):
+		var pc = sim.colony if np == 1 else sim.players[pid].colony
+		if pc == null:
+			continue                     # no colony, no lights
+		for b in pc.buildings:
 			if not b.done:
 				continue
 			var kind = b.kind
@@ -399,7 +405,10 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 			i += 1
 	for pid in np:
 		var fog: bool = np > 1 and pid != fme
-		for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):   # fires: a light per burning building, by day a little too
+		var pc = sim.colony if np == 1 else sim.players[pid].colony
+		if pc == null:
+			continue                     # no colony, no lights
+		for b in pc.buildings:   # fires: a light per burning building, by day a little too
 			if out.size() >= MAX_LIGHTS - 1:
 				break
 			if int(b.get("fire", 0)) <= 0:
@@ -411,7 +420,7 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 			var rad: float = (maxf(b.w, b.h) * 0.5 + FIRE_LIGHT[0]) * tpx
 			out.append(Vector4(c.x, c.y, rad * (1.0 + ff * 0.5), clampf(FIRE_LIGHT[1] * (1.0 + ff), 0.0, 1.0)))
 	_port_lights(main, out, view, centre, tpx)
-	if (sim.hero_down if np == 1 else MeView.hero_down(sim, me)) == 0:
+	if not MeView.away() and (sim.hero_down if np == 1 else MeView.hero_down(sim, me)) == 0:
 		var hp: Vector2 = main.screen_center() + Vector2(0, -14) * z
 		out.append(Vector4(hp.x, hp.y, HERO_LIGHT_TILES * tpx, 0.55 * darkness))
 	return out
@@ -429,8 +438,13 @@ func _port_lights(main, out: Array, view: Rect2, centre: Vector2, tpx: float) ->
 	# pooled lists; on-screen test before the tree walk (is_visible_in_tree); sort only when more lamps than slots
 	_port_found.clear()
 	_ship_found.clear()
+	_space_main.clear()
+	_space_more.clear()
 	for id in pv:
 		var into: Array[Vector4] = _ship_found if id is String else _port_found
+		var space: bool = id is String and pv[id].has("space")
+		if space:
+			into = _space_main
 		for l: Array in pv[id].lamps:
 			var host = l[0]
 			if not is_instance_valid(host):
@@ -438,9 +452,14 @@ func _port_lights(main, out: Array, view: Rect2, centre: Vector2, tpx: float) ->
 			var p: Vector2 = xf * (host.global_position + (l[1] as Vector2))
 			if view.has_point(p) and host.is_visible_in_tree():
 				into.append(Vector4(p.x, p.y, float(l[2]) * tpx, float(l[3]) * dk))
+			if space:
+				into = _space_more
 	_port_centre = centre
 	_lamps_into(out, _port_found, PORT_LIGHTS, 0)
 	_lamps_into(out, _ship_found, SHIP_LIGHTS, PORT_LIGHTS)
+	if not _space_main.is_empty() or not _space_more.is_empty():
+		_lamps_into(out, _space_main, SPACE_LIGHTS, PORT_LIGHTS + SHIP_LIGHTS)
+		_lamps_into(out, _space_more, SPACE_LIGHTS - mini(SPACE_LIGHTS, _space_main.size()), PORT_LIGHTS + SHIP_LIGHTS + 1)
 
 func _lamps_into(out: Array, found: Array[Vector4], budget: int, k0: int) -> void:
 	if found.size() > mini(budget, MAX_LIGHTS - 1 - out.size()):

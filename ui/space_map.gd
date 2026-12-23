@@ -13,9 +13,15 @@ extends CanvasLayer
 ## always known. Every text on the card comes from system_card() / body_card(): static, so a test can ask them too.
 ##
 ##   var m = preload("res://ui/space_map.gd").new(); add_child(m); m.open(galaxy, known, "My planet")
+##
+## Travel (game/space_ui.gd): open_travel() starts in the home system on the planet a rocket can reach, shows the ships on
+## their way with the time left, and has one button for that planet. `travel` is again a plain argument, see below.
 ## Laid out on the 640x360 art-px HUD canvas (GameTheme: 1280x720 = 2x, 1920x1080 = 3x).
 
 signal closed
+signal place_pressed(body: int)      # travel, opened from a pad: "Choose a place to land"
+signal visit_pressed(body: int)      # travel: "Look at this planet" (a town of mine is there)
+signal ship_pressed(id: int)         # travel, a ship's button: "Pick a place", "Send it back" or "Show ship"
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
@@ -30,7 +36,9 @@ const UNKNOWN_STAR := "Unknown star"
 const UNKNOWN_PLANET := "Unknown planet"
 const UNKNOWN_MOON := "Unknown moon"
 ## Surface lines that say nothing about a world you cannot land on.
-const NOT_FOR_GAS := ["Biome", "Biomes", "Colours", "Plants", "Rain", "Open water", "Air", "Deposits"]
+const NOT_FOR_GAS := ["Biome", "Biomes", "Plants", "Rain", "Open water", "Air", "Deposits"]
+## "Second tint" tells a player nothing.
+const NOT_SHOWN := ["Colours"]
 ## The home planet plays with the sky it always had, so its own moon is not in it: the Moons line says it better.
 const NOT_FOR_HOME := ["In the sky"]
 
@@ -71,6 +79,8 @@ var card_grid: GridContainer
 var card_note: Label
 var open_btn: Button
 var hint: Label
+var go_btn: Button                   # travel: the one thing to do with the picked planet
+var ship_list: VBoxContainer         # travel: my ships and how long they still need
 
 var gal: Galaxy = null
 var known := {}
@@ -81,6 +91,11 @@ var hovered := -1
 var zoom_step := 0
 var pan := Vector2.ZERO              # art px
 var label_boxes: Array[Rect2] = []   # the names drawn last frame, art px (checked by the qa: they never overlap)
+
+## Travel: {} = the plain map, else {"target": the body a rocket can reach (-1 = none), "pad": opened from a pad, "ships":
+## Universe.ships() rows, "mine": bodies I have a town on, "here": the body on my screen, "tick": the game's tick, "trip":
+## ticks of the trip to the target, "place": the line of the place picked there ("" = none)}
+var travel := {}
 
 var _items: Array = []               # what the open level shows: {id, pos (art px from the middle), r, parent}
 var _open := false
@@ -169,13 +184,57 @@ static func body_card(g: Galaxy, k: Dictionary, id: int, home: String = "") -> D
 		if int(b.rings) == 1:
 			lines.append(["Rings", "Yes"])
 	for l in Params.lines(b.params):
-		if int(b.kind) == Galaxy.Kind.GAS and NOT_FOR_GAS.has(l[0]):
+		if NOT_SHOWN.has(l[0]) or (int(b.kind) == Galaxy.Kind.GAS and NOT_FOR_GAS.has(l[0])):
 			continue
 		if id == Galaxy.HOME and NOT_FOR_HOME.has(l[0]):
 			continue
 		lines.append(l)
 	return {"title": g.body_name(id, home), "sub": Galaxy.KIND_TEXT[b.kind], "lines": lines,
 		"note": "" if b.landable else "No ground to land on."}
+
+# ---------------------------------------------------------------- travel: words
+
+const NO_WAY := "Not reachable yet"
+const TICKS_S := 30
+
+## "3 min 20 s", "45 s": what is left of a trip.
+static func time_text(ticks: int) -> String:
+	var sec := ceili(maxi(0, ticks) / float(TICKS_S))
+	if sec >= 60:
+		return "%d min" % (sec / 60) if sec % 60 == 0 else "%d min %d s" % [sec / 60, sec % 60]
+	return "%d s" % sec
+
+## About how long a whole trip takes: "about 3 min".
+static func trip_text(ticks: int) -> String:
+	return "about %d min" % maxi(1, roundi(ticks / float(TICKS_S) / 60.0))
+
+## How far a ship on its way has come, 0 to 1.
+static func progress(ship: Dictionary, tick: int) -> float:
+	var span := int(ship.end) - int(ship.start)
+	return 1.0 if span <= 0 else clampf((tick - int(ship.start)) / float(span), 0.0, 1.0)
+
+## One line for the list: "Star Hopper to Oru: 3 min 20 s left".
+static func ship_line(ship: Dictionary, to_name: String, tick: int) -> String:
+	match int(ship.phase):
+		1:   # on the way (Ships.PH_NAME)
+			return "%s to %s: %s left" % [ship.name, to_name, time_text(int(ship.end) - tick)]
+		2:   # waiting for a place
+			if ship.get("full", false):
+				return "%s waits over %s because the town there is full. It lands as soon as there is room." % [ship.name, to_name]
+			return "%s is above %s. Pick a place to land." % [ship.name, to_name]
+	return "%s stands on %s." % [ship.name, to_name]
+
+## What I can do about a ship from here ("" = nothing).
+static func ship_do(ship: Dictionary) -> String:
+	if int(ship.phase) == 2:
+		if not ship.get("full", false):
+			return "Pick a place"
+		return "Send it back" if ship.get("can_go", false) else ""
+	return "Show ship" if int(ship.phase) == 0 and int(ship.pad) < 0 else ""
+
+## The planet a ship's line names: where it goes, or where it stands.
+static func ship_body(ship: Dictionary) -> int:
+	return int(ship.to) if int(ship.phase) in [1, 2] else int(ship["from"])
 
 # ---------------------------------------------------------------- where things sit (art px from the map's middle)
 
@@ -336,6 +395,15 @@ func _init() -> void:
 	open_btn = _button(side, "Open system")
 	open_btn.name = "OpenSystem"
 	open_btn.pressed.connect(func(): open_system(selected))
+	go_btn = _button(side, "")
+	go_btn.name = "TravelGo"
+	go_btn.visible = false
+	go_btn.pressed.connect(_go)
+	ship_list = VBoxContainer.new()
+	ship_list.name = "ShipList"
+	ship_list.visible = false
+	GameTheme.set_sep(ship_list, 2)
+	side.add_child(ship_list)
 
 	hint = _label(col, "")
 	hint.name = "Hint"
@@ -384,6 +452,26 @@ func is_open() -> bool:
 	return _open
 
 func open(galaxy: Galaxy, what_is_known: Dictionary, home: String = "") -> void:
+	travel = {}
+	_show(galaxy, what_is_known, home)
+
+## The travel map: the home system, the planet a rocket can reach picked. `what` = `travel` (see there).
+func open_travel(galaxy: Galaxy, what_is_known: Dictionary, home: String, what: Dictionary) -> void:
+	travel = what
+	_show(galaxy, what_is_known, home)
+	open_system(Galaxy.HOME)
+	if int(travel.get("target", -1)) >= 0:
+		select(int(travel.target))
+
+## Travel: the ships and the clock moved on (4 times a second while it is open).
+func set_travel(what: Dictionary) -> void:
+	travel = what
+	if _open:
+		_fill_travel()
+		if level_system == Galaxy.HOME and not travel.get("ships", []).is_empty():
+			map.queue_redraw()
+
+func _show(galaxy: Galaxy, what_is_known: Dictionary, home: String) -> void:
 	gal = galaxy
 	known = what_is_known
 	home_name = home
@@ -445,7 +533,8 @@ func _refresh() -> void:
 	var inside := level_system >= 0
 	place.text = _system_label(level_system) if inside else "All stars"
 	back_btn.text = "Back" if inside else "Close"
-	hint.text = ("Click: select   Wheel: zoom   Drag: move   Right-click or Esc: back to the galaxy" if inside
+	hint.text = ("Click: select   Wheel: zoom   Drag: move   Right-click: back to the galaxy   Esc: close" if inside and not travel.is_empty()
+		else "Click: select   Wheel: zoom   Drag: move   Right-click or Esc: back to the galaxy" if inside
 		else "Click: select   Double-click: open   Wheel: zoom   Drag: move   Right-click or Esc: close")
 	_fill_card()
 	_relayout()
@@ -488,6 +577,7 @@ func _fill_card() -> void:
 		l.visible = i < lines.size() * 2
 		if l.visible:
 			l.text = lines[i >> 1][i & 1]
+	_fill_travel()
 	open_btn.visible = level_system < 0
 	open_btn.disabled = selected < 0
 	card_scroll.scroll_vertical = 0
@@ -496,6 +586,81 @@ func _fill_card() -> void:
 	if tex != null:
 		card_pic.texture = tex
 		GameTheme.set_min(card_pic, tex.get_size())
+
+## What the button for the picked planet says and does: [words, can be pressed, what it does, a line for the card].
+func travel_offer() -> Array:
+	var none := ["", false, "", ""]
+	if travel.is_empty() or level_system < 0 or selected < 0:
+		return none
+	var mine: bool = selected in travel.get("mine", [])
+	var to := int(travel.get("target", -1))
+	if bool(travel.get("pad", false)):
+		if selected == int(travel.get("here", Galaxy.HOME)):
+			return ["Your rocket stands here", false, "", ""]
+		if selected != to:
+			return [NO_WAY, false, "", ""]
+		var line := "The trip takes %s." % trip_text(int(travel.get("trip", 0)))
+		if String(travel.get("place", "")) != "":
+			return ["Choose another place", true, "place", line + " Landing place: " + String(travel.place)]
+		return ["Choose a place to land", true, "place", line]
+	if mine and selected != int(travel.get("here", Galaxy.HOME)):
+		return ["Look at this planet", true, "visit", "You have a town here."]
+	if mine:
+		return ["You are looking at it", false, "", ""]
+	if selected == to:
+		return ["No town here yet", false, "", "A rocket can fly here in %s." % trip_text(int(travel.get("trip", 0)))]
+	return [NO_WAY, false, "", ""]
+
+func _go() -> void:
+	match String(travel_offer()[2]):
+		"place":
+			place_pressed.emit(selected)
+		"visit":
+			visit_pressed.emit(selected)
+
+func _fill_travel() -> void:
+	var o := travel_offer()
+	go_btn.visible = o[0] != ""
+	if go_btn.text != o[0]:
+		go_btn.text = o[0]
+	go_btn.disabled = not o[1]
+	if not travel.is_empty() and level_system >= 0 and selected >= 0:
+		var note: String = card_now().note
+		var words := (note + " " + String(o[3])).strip_edges() if o[1] or o[3] != "" else note
+		if card_note.text != words:
+			card_note.text = words
+			card_note.visible = words != ""
+	var rows: Array = travel.get("ships", []) if gal != null else []
+	ship_list.visible = not rows.is_empty()
+	while ship_list.get_child_count() < rows.size():
+		var at := ship_list.get_child_count()
+		var v := VBoxContainer.new()
+		v.name = "ShipRow%d" % (at + 1)
+		GameTheme.set_sep(v, 1)
+		ship_list.add_child(v)
+		var l := _label(v, "")
+		l.name = "Ship%d" % (at + 1)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var b := _button(v, "")
+		b.name = "ShipDo%d" % (at + 1)
+		b.pressed.connect(func():
+			var now: Array = travel.get("ships", [])
+			if at < now.size():
+				ship_pressed.emit(int(now[at].id)))
+	for i in ship_list.get_child_count():
+		var v: VBoxContainer = ship_list.get_child(i)
+		v.visible = i < rows.size()
+		if v.visible:
+			var l: Label = v.get_child(0)
+			var b: Button = v.get_child(1)
+			var of := ship_body(rows[i])
+			var line := ship_line(rows[i], gal.body_name(of, home_name) if of >= 0 else "", int(travel.tick))
+			if l.text != line:
+				l.text = line
+			var act := ship_do(rows[i])
+			b.visible = act != ""
+			if b.text != act:
+				b.text = act
 
 func _card_picture() -> Texture2D:
 	if level_system >= 0 and selected >= 0:
@@ -575,7 +740,10 @@ func _input(event: InputEvent) -> void:
 		return
 	var esc: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
 	var right: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT
-	if esc or right:
+	if esc and not travel.is_empty():     # opened to travel: Esc goes back to the pad or the big map at once
+		get_viewport().set_input_as_handled()
+		close()
+	elif esc or right:
 		get_viewport().set_input_as_handled()
 		back()
 
@@ -672,6 +840,9 @@ func _draw_system() -> void:
 		var small := Art.sun(Galaxy.Star.RED, roundi(13 * z))
 		map.draw_texture(small, _at(sun + Vector2(18, 26)) - Vector2(small.get_size() / 2.0).floor())
 	var marks := []
+	if level_system == Galaxy.HOME and not travel.is_empty():
+		for s in travel.get("ships", []):
+			_draw_ship(s, marks)
 	for it in _items:
 		var at := _at(it.pos)
 		var r := _radius(it)
@@ -696,6 +867,30 @@ func _draw_system() -> void:
 				under = r + 13.0 * z
 			marks.append([0 if it.id == selected else (1 if it.id == hovered else 2), it.id, at + Vector2(0, under), text])
 	_draw_names(marks, [])
+
+## A ship on its way: a dotted line between the two planets, bright where it has been, the rocket on it and the time left.
+func _draw_ship(s: Dictionary, marks: Array) -> void:
+	var a := Vector2.INF
+	var b := Vector2.INF
+	for it in _items:
+		if it.id == int(s.from):
+			a = _at(it.pos)
+		if it.id == int(s.to):
+			b = _at(it.pos)
+	if a == Vector2.INF or b == Vector2.INF or int(s.phase) == 0:
+		return
+	var t := progress(s, int(travel.tick))
+	var n := maxi(1, int(a.distance_to(b) / 5.0))
+	for i in range(1, n):
+		var f := i / float(n)
+		map.draw_rect(Rect2(a.lerp(b, f).floor(), Vector2(2, 1)), TEXT if f <= t else ORBIT)
+	var at := a.lerp(b, clampf(t, 0.06, 1.0)).floor()
+	if int(s.phase) == 2:
+		at = b + Vector2(0, -20)
+	var tex := Art.rocket()
+	map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
+	if int(s.phase) == 1:
+		marks.append([0, -1000 - int(s.id), at + Vector2(0, 9), time_text(int(s.end) - int(travel.tick))])
 
 ## Names under their mark, most wanted first. A mark that brings its own box (a star) may have its name above or beside
 ## it instead. No name covers a star in `dots` or another name: one with no free place is left out (the brackets, the

@@ -131,9 +131,13 @@ func setup(p_sim, map_view = null) -> void:
 
 ## My hero (sub-tile units): the compat fields at N = 1, as before; MeView in a shared world.
 func _hero_x() -> int:
+	if MeView.eye.x >= 0:
+		return MeView.eye.x * Defs.SUB + Defs.SUB / 2   # SPACE: my hero is on another planet: where I look
 	return MeView.hero_x(sim, me) if MapView.is_mp(sim) else sim.hero_x
 
 func _hero_y() -> int:
+	if MeView.eye.x >= 0:
+		return MeView.eye.y * Defs.SUB + Defs.SUB / 2
 	return MeView.hero_y(sim, me) if MapView.is_mp(sim) else sim.hero_y
 
 func _process(_delta: float) -> void:
@@ -181,6 +185,8 @@ func _signature() -> int:
 		h = h * 31 + int(cm.version)
 	return h * 31 + _dots_hash(ex)
 
+const NONE := []                                  # what a player with no colony has
+
 ## Buildings (count, done), the hero's state and every dot on the minimap in minimap px (colonists
 ## outside; creatures in live vision, the same test as MapView.draw_marks). Sim state only changes in a
 ## tick or an applied command (sim.view_rev), so with the same tick, commands, view and counts the last
@@ -193,12 +199,13 @@ func _dots_hash(ex) -> int:
 	var k1: int = sim.view_rev
 	var k2: int = floori(mcx * ppt) * 92821 + floori(mcy * ppt)
 	var k3: int = int(ex.version) if ex != null else 0
-	var k4: int = c.buildings.size() * 92821 + c.agents.size() * 7919 + sim.creatures.list.size()
+	var k4: int = (c.buildings.size() * 92821 + c.agents.size() * 7919 if c != null else 0) + sim.creatures.list.size()
 	if mp:                                        # MP-VIEW: every colony and present hero (draw_marks)
 		k4 = k4 * 31 + me
 		for pid in sim.players.size():
 			var p = sim.players[pid]
-			k4 = k4 * 31 + p.colony.buildings.size() * 92821 + p.colony.agents.size() * 7919 + (1 if MeView.present(sim, pid) else 0)
+			var pc = p.colony
+			k4 = k4 * 31 + (pc.buildings.size() * 92821 + pc.agents.size() * 7919 if pc != null else 0) + (1 if MeView.present(sim, pid) else 0)
 	var k5: int = int(ppt * 64.0) * 92821 + int(size.x) * 7919 + int(size.y)
 	if _dots_sim == sim and _dk[0] == k0 and _dk[1] == k1 and _dk[2] == k2 and _dk[3] == k3 and _dk[4] == k4 and _dk[5] == k5:
 		return _dots_h
@@ -206,16 +213,18 @@ func _dots_hash(ex) -> int:
 	_dk[0] = k0; _dk[1] = k1; _dk[2] = k2; _dk[3] = k3; _dk[4] = k4; _dk[5] = k5
 	var h := 0
 	var done := 0
-	for b in c.buildings:
-		if b.done:
-			done += 1
-	h = h * 31 + c.buildings.size() * 7919 + done
+	if c != null:
+		for b in c.buildings:
+			if b.done:
+				done += 1
+		h = h * 31 + c.buildings.size() * 7919 + done
 	h = h * 31 + (1 if (MeView.hero_down(sim, me) if mp else sim.hero_down) > 0 else 0)
 	var q := ppt / float(Defs.SUB)
-	for a in c.agents:
-		if a.inside:
-			continue
-		h = h * 31 + floori(a.x * q) * 7919 + floori(a.y * q) * 2 + (1 if a.down else 0)
+	if c != null:
+		for a in c.agents:
+			if a.inside:
+				continue
+			h = h * 31 + floori(a.x * q) * 7919 + floori(a.y * q) * 2 + (1 if a.down else 0)
 	if mp:
 		h = _dots_hash_others(h, ex, q)
 	for cr in sim.creatures.list:
@@ -249,14 +258,14 @@ func _dots_hash_others(h: int, ex, q: float) -> int:
 		var oc = sim.players[pid].colony
 		var seen := 0
 		var done := 0
-		for b in oc.buildings:
+		for b in (oc.buildings if oc != null else NONE):
 			if not MapView.sees_built_b(ex, b):
 				continue
 			seen += 1
 			if b.done:
 				done += 1
 		h = h * 31 + seen * 7919 + done
-		for a in oc.agents:
+		for a in (oc.agents if oc != null else NONE):
 			if a.inside or not MeView.sees_live(ex, a.x / Defs.SUB, a.y / Defs.SUB):
 				continue
 			h = h * 31 + floori(a.x * q) * 7919 + floori(a.y * q) * 2 + (1 if a.down else 0)

@@ -45,6 +45,8 @@ signal resync_refused(slot: int, why: String)   # host: this player desyncs agai
 
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
+const Universe = preload("res://sim/space/universe.gd")
+const Flights = preload("res://sim/space/flights.gd")
 const Commands = preload("res://sim/commands.gd")
 
 const TURN_HZ := 30
@@ -90,7 +92,11 @@ const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
 const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue", "w:deals", "w:diplo",
 	"w:relations"]
 
-var sim
+var uni = null                    # SPACE: the whole game, every planet of it; the turns step this
+var sim = null:                   # its home planet; setting it (a lone Sim or a Universe) sets uni too
+	set(v):
+		uni = Universe.around(v)
+		sim = Universe.home_of(v)
 var is_host := false
 var me := 0                       # my slot (host = 0)
 var turn := 0                     # the next turn to run
@@ -185,7 +191,7 @@ func pid_of_slot(slot: int) -> int:
 
 func _attach(p_sim) -> void:
 	sim = p_sim
-	sim.net_out = local_command
+	uni.set_net_out(local_command)
 	_active = weakref(self)
 
 ## The engine running now (or null): the view's own-hero prediction reads my_pending() from it. View only.
@@ -198,7 +204,7 @@ func local_command(cmd: Dictionary) -> void:
 
 func stop() -> void:
 	if sim != null:
-		sim.net_out = null
+		uni.set_net_out(null)
 	if _active != null and _active.get_ref() == self:
 		_active = null
 
@@ -472,18 +478,10 @@ func _build_bundle() -> String:
 				if _malformed(cmd):   # rel-fix-net 2: never sent on, and its sender is told
 					letter_dropped.emit(pid_of_slot(s), "bad")
 					continue
-				if t == "letter" or t == "letter_read":   # lane letters-net: the host's gate (letter_gate)
-					var ok := letter_gate(pid_of_slot(s), cmd, u)
+				if t == "letter" or t == "letter_read" or t == "deal" or t == "diplo":   # the host's gates (below)
+					var ok := _gate(t, pid_of_slot(s), cmd, u)
 					if not ok.is_empty():
 						keep.append(ok)
-				elif t == "deal":   # civs-b1: the same gate for a deal's courier (deal_gate)
-					var dk := deal_gate(pid_of_slot(s), cmd, u)
-					if not dk.is_empty():
-						keep.append(dk)
-				elif t == "diplo":   # civs-c1: an offer to a civ costs a letter credit (diplo_gate)
-					var dg := diplo_gate(pid_of_slot(s), cmd, u)
-					if not dg.is_empty():
-						keep.append(dg)
 				else:
 					keep.append(cmd)
 			elif scope == Commands.WORLD:
@@ -570,8 +568,31 @@ const LETTER_PTS := 1024                 # == WaterRoute.MAX_PTS (tests check)
 
 var _letter_credit := {}                  # host: pid -> [credit in turns (cap LETTER_BURST * LETTER_EVERY), turn]
 
+## lane letters-net, civs-b1 (deal), civs-c1 (diplo): the gate for one command that may send a courier.
+## SPACE: the gates know no "body": it comes off here, the gate checks that planet's map and deals, and it goes back on.
+## A sleeping planet has no map to look at: its roads are checked on every machine when it wakes (sim/space/rest.gd).
+func _gate(t: String, pid: int, cmd: Dictionary, u: int) -> Dictionary:
+	var on = sim
+	var body := 0
+	if cmd.has("body"):
+		body = Flights.whole(cmd["body"])
+		if uni == null or not (uni.bodies.has(body) or uni.naps.has(body)):
+			return {}
+		on = uni.bodies.get(body)
+		cmd = cmd.duplicate()
+		cmd.erase("body")
+	var ok := {}
+	match t:
+		"deal": ok = deal_gate(pid, cmd, u, on)
+		"diplo": ok = diplo_gate(pid, cmd, u, on)
+		_: ok = letter_gate(pid, cmd, u, on)
+	if body != 0 and not ok.is_empty():
+		ok["body"] = body
+	return ok
+
 ## The command to put in the bundle (a clean copy), or {} = drop it. u = the turn being built (the rate clock).
-func letter_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
+## on = the planet it is for (home's Sim; null = none to look at: no land check).
+func letter_gate(pid: int, cmd: Dictionary, u: int, on = sim) -> Dictionary:
 	if pid < 0:
 		return {}
 	if String(cmd.get("type", "")) == "letter_read":
@@ -587,10 +608,10 @@ func letter_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
 	var ok := letter_ok(cmd)
 	if ok.is_empty():
 		return {}
-	return _letter_pass(pid, ok, u)
+	return _letter_pass(pid, ok, u, on)
 
 ## The rate limit and the land check for one command that sends a courier (a letter; civs-b1: a deal).
-func _letter_pass(pid: int, ok: Dictionary, u: int) -> Dictionary:
+func _letter_pass(pid: int, ok: Dictionary, u: int, on = sim) -> Dictionary:
 	var full := LETTER_BURST * LETTER_EVERY
 	var b: Array = _letter_credit.get(pid, [full, u])
 	var credit := mini(full, int(b[0]) + maxi(0, u - int(b[1])))
@@ -601,9 +622,9 @@ func _letter_pass(pid: int, ok: Dictionary, u: int) -> Dictionary:
 	_letter_credit[pid] = [credit - LETTER_EVERY, u]
 	# Land check after the credit is spent, so a bad route still costs credit and the rate limit caps host time.
 	# v0.2.3: a vessel letter may come without a route (no foot fallback then); a route that is there is checked.
-	if ok.has("route") and sim != null and pid < sim.players.size() and sim.players[pid].colony != null:
-		var home: Vector2i = sim.players[pid].colony.home
-		if CourierRoute.land_ok(sim.world, home, String(ok.get("route", ""))) != "":
+	if ok.has("route") and on != null and pid < on.players.size() and on.players[pid].colony != null:
+		var home: Vector2i = on.players[pid].colony.home
+		if CourierRoute.land_ok(on.world, home, String(ok.get("route", ""))) != "":
 			letter_dropped.emit(pid, "route")
 			return {}
 	return ok
@@ -702,7 +723,7 @@ static func _whole(v) -> bool:
 const Deals = preload("res://sim/deals.gd")
 var deal_bar := Callable()
 
-func deal_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
+func deal_gate(pid: int, cmd: Dictionary, u: int, on = sim) -> Dictionary:
 	if pid < 0:
 		return {}
 	var ok := Deals.read(cmd)
@@ -715,14 +736,14 @@ func deal_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
 	if (ok.pts as Array).size() > LETTER_PTS or (String(ok.route) != "" and not _route_shape(ok.route)):
 		return {}
 	var other := int(ok.get("to", -1))
-	if op != "offer" and sim != null and sim.deals != null:
-		other = int(sim.deals.theirs(sim.deals.deal(int(ok.id)), pid).get("pid", -1))
+	if op != "offer" and on != null and on.deals != null:
+		other = int(on.deals.theirs(on.deals.deal(int(ok.id)), pid).get("pid", -1))
 	if other >= 0 and deal_bar.is_valid() and bool(deal_bar.call(other)):
 		letter_dropped.emit(pid, "banned")
 		return {}
 	if String(ok.route) == "":
 		ok.erase("route")   # nothing for the land check
-	return _letter_pass(pid, ok, u)
+	return _letter_pass(pid, ok, u, on)
 
 ## Host gate for a client's "diplo" command (civs-c1): rebuilt from its known keys; offers and counters spend a letter
 ## credit (the same bucket), answers pass free.
@@ -739,14 +760,14 @@ static func _malformed(cmd: Dictionary) -> bool:
 			return Diplo.read(cmd).is_empty()
 	return CmdCheck.refusal(cmd) != ""
 
-func diplo_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
+func diplo_gate(pid: int, cmd: Dictionary, u: int, on = sim) -> Dictionary:
 	if pid < 0:
 		return {}
 	var ok := Diplo.read(cmd)
 	if ok.is_empty():
 		return {}
 	ok["tick"] = int(cmd.get("tick", 0)) if _whole(cmd.get("tick", 0)) else 0
-	return _letter_pass(pid, ok, u) if ok.op == "offer" or ok.op == "counter" else ok
+	return _letter_pass(pid, ok, u, on) if ok.op == "offer" or ok.op == "counter" else ok
 
 ## A client's WORLD command anyone may make at once (plan section 6): resume, and slowing down.
 func _at_once(cmd: Dictionary) -> bool:
@@ -955,7 +976,7 @@ func _run_bundle(b: Dictionary) -> void:
 	for cmd in b.get("sys", []):
 		cmd["tick"] = sim.tick
 		cmd["by"] = -1
-		sim.enqueue_net(cmd)
+		uni.enqueue_net(cmd)
 	for e in b.get("c", []):
 		var slot := int(e[0])
 		var pid := pid_of_slot(slot)
@@ -965,12 +986,12 @@ func _run_bundle(b: Dictionary) -> void:
 		for cmd in e[1]:
 			cmd["tick"] = sim.tick
 			cmd["by"] = pid
-			sim.enqueue_net(cmd)
-	sim.apply_due()
+			uni.enqueue_net(cmd)
+	uni.apply_due()
 	if sim.paused:
 		return
 	for i in sim.speed:
-		sim.step()
+		uni.step()
 		if sim.paused:
 			break                                # paused mid-turn
 
@@ -994,7 +1015,7 @@ func _apply_snap() -> void:
 		_stop("Could not reload the host's world (it is turn %d, mine is %d)." % [first_turn, turn])
 		return
 	if sim != null:
-		sim.net_out = null
+		uni.set_net_out(null)
 	_set_roster(p_roster)
 	_attach(p_sim)
 	_recs.clear()                                # my old records describe the old world: the next full window hashes
@@ -1004,22 +1025,22 @@ func _apply_snap() -> void:
 			_bundles.erase(k)
 	out_of_step = ""
 	resyncs += 1
-	reloaded.emit(p_sim)
+	reloaded.emit(sim)
 	resynced.emit({"turn": turn, "count": resyncs})
 	_pump_sends()                                # bundles that arrived while I waited for the host's world
 
 ## After a join or a resync: every machine re-loads its own state from JSON at the same turn; the host sends its
 ## text on to these slots.
 func _round_trip(slots: Array) -> void:
-	var text := SaveSystem.to_json(sim, settings_version)
-	var s2 = Sim.new()
-	var err := SaveSystem.from_json(text, s2)
+	var text := SaveSystem.to_json(uni, settings_version)
+	var u2 = Universe.new()
+	var err := SaveSystem.from_json(text, u2)
 	if err != "":
 		_stop("Could not reload the world for a new player: " + err)
 		return
-	sim.net_out = null
-	_attach(s2)
-	reloaded.emit(s2)
+	uni.set_net_out(null)
+	_attach(u2)
+	reloaded.emit(sim)
 	if is_host:
 		snapshot_out.emit(slots, turn, text)
 
@@ -1029,8 +1050,8 @@ func _round_trip(slots: Array) -> void:
 ## same slice).
 func _record(u: int) -> void:
 	var t0 := Time.get_ticks_usec()
-	var nm := slice_pick(sim, u)
-	_recs[u] = [sim.tick, nm, slice_hash(sim, nm), pulse(sim)]
+	var nm := uni_pick(uni, u)
+	_recs[u] = [sim.tick, nm, uni_hash(uni, nm), uni_pulse(uni)]
 	_recs.erase(u - HASH_EVERY * KEEP_RECS)
 	hash_us = Time.get_ticks_usec() - t0
 	hash_us_max = maxi(hash_us_max, hash_us)
@@ -1052,6 +1073,7 @@ static func slice_names(s) -> Array:
 	for pid in s.players.size():
 		out.append("p%d" % pid)
 		var c = s.players[pid].colony
+		if c == null: continue   # SPACE: a player with no colony here has only its own slice
 		var chunks := maxi(1, ceili(float(c.next_id) / SLICE_IDS))
 		for k in c.canonical_keys():
 			if k == "buildings" or k == "agents":
@@ -1063,10 +1085,14 @@ static func slice_names(s) -> Array:
 
 ## slice_names(s)[u % size] without building the list (one name per turn).
 static func slice_pick(s, u: int) -> String:
-	var chunks := maxi(1, ceili(float(s.players[0].colony.next_id) / SLICE_IDS))   # next_id is the world's
+	var chunks := maxi(1, ceili(float(s.world.next_id) / SLICE_IDS))   # (what every colony's next_id reads)
 	var ks: Array = []
 	var total: int = WORLD_SLICES.size()
 	for p in s.players:
+		if p.colony == null:   # SPACE: as slice_names
+			ks.append(PackedStringArray())
+			total += 1
+			continue
 		var k: PackedStringArray = p.colony.canonical_keys()
 		ks.append(k)
 		total += 1 + k.size() - 2 + 2 * chunks
@@ -1088,6 +1114,44 @@ static func slice_pick(s, u: int) -> String:
 					return "c%d:%s" % [pid, k]
 				i -= 1
 	return WORLD_SLICES[0]
+
+## SPACE: slice_names(s).size(), without the list.
+static func slice_count(s) -> int:
+	var chunks := maxi(1, ceili(float(s.world.next_id) / SLICE_IDS))
+	var n: int = WORLD_SLICES.size()
+	for p in s.players:
+		n += 1 if p.colony == null else 1 + p.colony.canonical_keys().size() - 2 + 2 * chunks
+	return n
+
+## SPACE: the same three over the whole game: home's own first, under its own names, then every away planet's in id
+## order as "b<id>/<name>". With home alone they answer just what slice_pick, slice_hash and pulse do.
+static func uni_pick(w, u: int) -> String:
+	if not w.has_space():
+		return slice_pick(w.home, u)
+	var counts: Array = w.ids.map(func(id): return slice_count(w.bodies[id]))
+	var more := 1 if w.has_state() else 0   # "w:space": who is where and the ships, last
+	var i: int = u % (int(counts.reduce(func(a, n): return a + n, 0)) + more)
+	for k in counts.size():
+		if i < counts[k]:
+			return ("" if k == 0 else "b%d/" % w.ids[k]) + slice_pick(w.bodies[w.ids[k]], i)
+		i -= counts[k]
+	return "w:space"
+
+static func uni_hash(w, nm: String) -> int:
+	if nm == "w:space":
+		return w.space_hash()
+	if not nm.begins_with("b"):
+		return slice_hash(w.home, nm)
+	return slice_hash(w.bodies[int(nm.get_slice("/", 0).trim_prefix("b"))], nm.get_slice("/", 1))
+
+static func uni_pulse(w) -> Array:
+	var out := pulse(w.home)
+	for id: int in w.ids:
+		if id != 0:
+			out.append_array(pulse(w.bodies[id]))
+	if w.has_state():
+		out.append(w.space_hash())
+	return out
 
 static func slice_hash(s, nm: String) -> int:
 	match nm:
@@ -1124,6 +1188,8 @@ static func slice_hash(s, nm: String) -> int:
 	var p = s.players[pid]
 	if nm.begins_with("p"):
 		return hash(s.player_state(pid, false) + [p.name, p.civ, p.color, p.joined])
+	if p.colony == null:
+		return 0
 	if parts.size() >= 3:
 		var lo := int(parts[2]) * SLICE_IDS
 		var last := int(parts[2]) + 1 >= maxi(1, ceili(float(p.colony.next_id) / SLICE_IDS))
@@ -1136,6 +1202,9 @@ static func pulse(s) -> Array:
 	var out: Array = [hash([s.tick, s.rng.state, s._queue.size(), s.paused, s.speed])]
 	for p in s.players:
 		var h = p.hero
+		if p.colony == null:
+			out.append(hash([p.present, h.x, h.y, h.hp]))
+			continue
 		out.append(hash([p.present, h.x, h.y, h.hp, p.colony.population(), p.colony.stock]))
 	return out
 
@@ -1178,7 +1247,18 @@ func host_parts(slot: int, u: int, theirs: Array) -> String:
 			break
 	if text == "" and not pulse_at.is_empty():
 		var i: int = pulse_at[1]
-		var where := "the world (clock)" if i == 0 else "%s (hero, people or stock)" % _owner(i - 1)
+		var on := ""
+		var ships := false
+		for id: int in uni.ids if uni != null else []:   # SPACE: which planet's part of the pulse
+			var n: int = 1 + uni.bodies[id].players.size()
+			if i < n or (id == uni.ids[-1] and not uni.has_state()):
+				on = _planet(id)
+				break
+			i -= n
+			ships = id == uni.ids[-1]
+		var where := ("the world (clock)" if i == 0 else "%s (hero, people or stock)" % _owner(i - 1)) + on
+		if ships:
+			where = part_name("w:space")
 		text = "Desync in %s at tick %d." % [where, int(pulse_at[0])]
 	if text != "":
 		desync_part.emit(text, {"turn": u, "who": slot})
@@ -1186,6 +1266,8 @@ func host_parts(slot: int, u: int, theirs: Array) -> String:
 
 ## A slice name in words: "the world (creatures)", "Sam's colony (agents)", "Sam's hero and map".
 func part_name(nm: String) -> String:
+	if nm.begins_with("b"):
+		return part_name(nm.get_slice("/", 1)) + _planet(int(nm.get_slice("/", 0).trim_prefix("b")))
 	match nm:
 		"w:clock": return "the world (clock and weather)"
 		"w:terrain": return "the world (terrain)"
@@ -1196,10 +1278,15 @@ func part_name(nm: String) -> String:
 		"w:deals": return "the world (deals between players)"
 		"w:diplo": return "the world (agreements with other civilizations)"
 		"w:relations": return "the world (pacts and fights between players)"
+		"w:space": return "the ships and who is where"
 	var parts := nm.substr(1).split(":")
 	if nm.begins_with("p"):
 		return "%s hero and map" % _owner(int(parts[0]))
 	return "%s colony (%s)" % [_owner(int(parts[0])), parts[1] if parts.size() > 1 else "?"]
+
+## SPACE: " on planet 2"; nothing for home.
+static func _planet(id: int) -> String:
+	return " on planet %d" % id if id != 0 else ""
 
 func _owner(pid: int) -> String:
 	var n := ""

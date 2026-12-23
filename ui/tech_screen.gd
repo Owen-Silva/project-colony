@@ -52,6 +52,7 @@ const NODE_ICON := {
 	"work_orders": "icon/storage", "logistics": "icon/crate", "roads": "icon/cut stone",
 	"better_tools": "icon/woodcutter", "deep_mining": "icon/iron ore", "blast_furnace": "icon/iron",
 	"long_wires": "icon/power_pole", "maintenance": "icon/parts", "big_storage": "icon/warehouse",
+	"space_flight": "icon/rocket",   # SPACE
 }
 
 var root: Control
@@ -71,6 +72,8 @@ var layout := {}                     # node id -> Vector2i (squeezed col, row)
 var grid_size := Vector2i.ZERO
 var hovered := ""
 var _sim = null
+var _hint: Label                     # "Click: research ..." (hidden with no colony of mine)
+var _blank = null                    # lane space2: an empty tree (names, costs, what needs what) for a player with no colony
 var _cit_on := false                 # lane th-text: the shown sim is a citizens world (Civics' text follows it)
 var card := CARD                     # v0.2.4 LV-D: this page's card size: wider when a name would not fit (High-rise construction)
 var _tips_dirty := true              # v0.2.4 LV-D: cards were rebuilt (a stage page or the node list changed)
@@ -185,8 +188,8 @@ func _init() -> void:
 	var bottom := HBoxContainer.new()
 	GameTheme.set_sep(bottom, 4)
 	col.add_child(bottom)
-	var hint := _label(bottom, "Click: research   Shift-click: queue / unqueue")
-	hint.modulate = Color(1, 1, 1, 0.75)
+	_hint = _label(bottom, "Click: research   Shift-click: queue / unqueue")
+	_hint.modulate = Color(1, 1, 1, 0.75)
 	var gap2 := Control.new()
 	gap2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(gap2)
@@ -413,7 +416,7 @@ static func _node(id: String) -> Dictionary:
 	var i := _index(id)
 	if i >= 0:
 		return Tech.NODES[i]
-	for n in Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.LEVELS_NODES:
+	for n in Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.LEVELS_NODES + Tech.SPACE_NODES:
 		if n.id == id:
 			return n
 	return {}
@@ -547,7 +550,8 @@ func refresh(sim) -> void:
 	if sim == null:
 		return
 	var col = Contract.colony(sim)
-	var tech = col.tech
+	var mine: bool = col != null              # lane space2: no colony of mine = the tree is there to read, nothing to press
+	var tech = _tech()
 	var restyled := false
 	var open_n := 0                      # cards the player can start now (the bright ones)
 	var done_n := 0
@@ -566,7 +570,7 @@ func refresh(sim) -> void:
 		for id in cards:
 			(cards[id] as Button).tooltip_text = Charter.tech_desc(id, String(_node(id).desc), on)
 	for id in cards:
-		var st := node_state(tech, id)
+		var st := node_state(tech, id) if mine else State.LOCKED
 		if st == State.AVAILABLE:
 			open_n += 1
 		elif st == State.DONE:
@@ -603,7 +607,9 @@ func refresh(sim) -> void:
 		(p.icon as TextureRect).modulate = Color(1, 1, 1, 0.55) if st == State.LOCKED else Color.WHITE
 	var cur: String = tech.current
 	var line: String
-	if cur != "":
+	if not mine:
+		line = Contract.NO_COLONY
+	elif cur != "":
 		line = "Researching: %s  %d / %d pts" % [tech.name_of(cur), tech.progress(cur), tech.cost(cur)]
 	elif open_n > 0:                     # QA sb2560 05: only point at cards that can actually be started
 		line = "Researching: nothing. Click a bright card to start (%d open)." % open_n
@@ -624,8 +630,10 @@ func refresh(sim) -> void:
 	stop_btn.disabled = cur == ""
 	clear_btn.disabled = tech.queue.is_empty()
 	var all_done: bool = done_n == cards.size()   # polish-1210b: nothing left to research or queue: no Stop / Clear
-	stop_btn.visible = not all_done or cur != ""
-	clear_btn.visible = not all_done or not tech.queue.is_empty()
+	stop_btn.visible = mine and (not all_done or cur != "")
+	clear_btn.visible = mine and (not all_done or not tech.queue.is_empty())
+	if _hint.visible != mine:
+		_hint.visible = mine
 	if restyled:                         # wires + the brass ring only change with a card's state
 		wires.queue_redraw()
 	_fit()                               # a longer hover text can make the panel taller
@@ -673,20 +681,30 @@ func _fit() -> void:
 	tree_scroll.custom_minimum_size.y = h
 	_pad.custom_minimum_size.y = pad
 
+## My colony's research, or with no colony of mine the empty tree (made once).
+func _tech():
+	var col = Contract.colony(_sim)
+	if col != null:
+		return col.tech
+	if _blank == null:
+		_blank = Tech.new()
+		_blank.levels_switch_on()        # as every colony has (its cards are part of the tree)
+	return _blank
+
 ## A click on a card (shift from the keyboard state); tests call it with an explicit shift.
 func click_node(id: String, shift: bool) -> void:
-	if _sim == null:
+	if not Contract.has_colony(_sim):
 		return
 	var cmd := click_command(Contract.colony(_sim).tech, int(_sim.tick), id, shift)
 	if not cmd.is_empty():
 		command.emit(cmd)
 
 func stop_research() -> void:
-	if _sim != null and Contract.colony(_sim).tech.current != "":
+	if Contract.has_colony(_sim) and Contract.colony(_sim).tech.current != "":
 		command.emit(Commands.research_set(int(_sim.tick), ""))
 
 func clear_queue() -> void:
-	if _sim != null and not Contract.colony(_sim).tech.queue.is_empty():
+	if Contract.has_colony(_sim) and not Contract.colony(_sim).tech.queue.is_empty():
 		command.emit(Commands.research_queue(int(_sim.tick), "", "clear"))
 
 var _since := 0.0
@@ -713,9 +731,14 @@ func _compute_layout() -> void:
 	for id in layout:
 		grid_size = Vector2i(maxi(grid_size.x, layout[id].x + 1), maxi(grid_size.y, layout[id].y + 1))
 
+## A card with no hover box: the same words stand under the tree, and one long line lay over the other cards.
+class Card extends Button:
+	func _get_tooltip(_at: Vector2) -> String:
+		return ""
+
 func _make_card(id: String) -> Button:
 	var n: Dictionary = _node(id)
-	var b := Button.new()
+	var b := Card.new()
 	b.name = "Card_" + id
 	b.theme_type_variation = &"GameButton"
 	b.toggle_mode = true
@@ -797,7 +820,7 @@ func _rescale() -> void:
 ## casing with a wood core (brass once the prereq is researched).
 func _draw_wires() -> void:
 	var k := float(GameTheme.ui_scale)
-	var tech = Contract.colony(_sim).tech if _sim != null else null
+	var tech = _tech() if _sim != null else null
 	for n in _nodes:
 		var to: Vector2i = layout[n.id]
 		for r in n.req:

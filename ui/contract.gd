@@ -15,6 +15,7 @@ const CHEATS := ["time_set", "weather", "give", "tp", "spawn", "difficulty", "sp
 
 const Player = preload("res://sim/player.gd")
 const Session = preload("res://net/session.gd")
+const MeView = preload("res://game/me_view.gd")
 
 static var _net: WeakRef = null   # the live session (net/session.gd), bound by the title once main creates it
 static var me_override := -1      # tests and shot tools only: force MY pid without a session (-1 = off)
@@ -67,6 +68,17 @@ static func player(sim):
 static func colony(sim):
 	return sim.colony if me(sim) == 0 else sim.players[me(sim)].colony
 
+## The one line a screen about "my colony" shows a player who has none on this world (its buttons are hidden).
+const NO_COLONY := "You have no colony on this world yet"
+
+static func has_colony(sim) -> bool:
+	return sim != null and colony(sim) != null
+
+## The tile column my clock runs on: my colony's home, or where my hero stands when I have no colony.
+static func clock_x(sim) -> int:
+	var c = colony(sim)
+	return int(c.home.x) if c != null else hero_tile(sim).x
+
 static func explore(sim):
 	return sim.explore if me(sim) == 0 else sim.players[me(sim)].explore
 
@@ -87,7 +99,7 @@ static func civ_title(sim, cid: int, tr = null) -> String:
 	return tr.civ_name(sim, cid)
 
 static func _unmet(sim, cid: int, tr) -> bool:
-	return sim.civs != null and sim.civs.civs.has(cid) and not tr.is_met(cid)
+	return sim.civs != null and sim.civs.civs.has(cid) and (tr == null or not tr.is_met(cid))   # no trade desk (no colony) = nobody met
 
 ## A sentence from the sim with every civilization I have not met called "a distant nation" (whole names only, the
 ## longest name first, so a met name that contains an unmet one stays whole).
@@ -155,6 +167,8 @@ static func hero_down(sim) -> int:
 	return int(hero_val(sim, "hero_down", "down"))
 
 static func hero_tile(sim) -> Vector2i:
+	if MeView.eye.x >= 0:
+		return MeView.eye   # SPACE: my hero is on another planet: here is where I look
 	return sim.hero_tile() if me(sim) == 0 else sim.hero_tile_for(me(sim))
 
 ## Event i is mine to toast: its recipient is everyone (-1) or me (contract section 2 "Events").
@@ -191,7 +205,7 @@ static func entry(id: String) -> Dictionary:
 static func is_buildable(id: String) -> bool:
 	return id != "" and (Defs.BUILD_ORDER.has(id) or Defs.BUILD_ORDER_S3.has(id) or Defs.BUILD_ORDER_JOBS.has(id)
 		or Defs.BUILD_ORDER_MODERN.has(id) or id == ROAD or Defs.is_transport_kind(id)   # v0.2.3: dock, harbour, airport
-		or Defs.BUILDINGS_OUTPOST.has(id))   # v0.2.3 outposts UI
+		or Defs.BUILDINGS_OUTPOST.has(id) or Defs.BUILDINGS_SPACE.has(id))   # v0.2.3 outposts UI; SPACE pad
 
 # --- Stage 3 (lane s3b): stage 3 kinds + the road tool in the build menu ----------------------
 const Tech = preload("res://sim/tech.gd")
@@ -213,7 +227,8 @@ static func unlock_node(sim, id: String) -> String:
 	if id == ROAD:
 		return "" if tech != null and tech.rule_unlocked("roads") else _rule_node("roads")
 	if not Defs.is_s3_kind(id) and not Defs.is_modern_kind(id) and not Defs.BUILDINGS_ARMY.has(id) \
-			and not Defs.is_bridge(id) and not Defs.BUILDINGS_OUTPOST.has(id):   # v0.2.3: the outpost locks too
+			and not Defs.is_bridge(id) and not Defs.BUILDINGS_OUTPOST.has(id) \
+			and not Defs.BUILDINGS_SPACE.has(id):   # v0.2.3: the outpost locks too; SPACE: the launch pad
 		return ""
 	if tech != null and tech.kind_unlocked(id):
 		return ""
@@ -237,7 +252,7 @@ static func lock_line(node: String, nm: String) -> String:
 ## The name on tech card `node` in the Research window, whichever list the card is in (lane ui-words: a list that was
 ## not searched showed the raw id, "Research Radar Aa first").
 static func tech_name(node: String) -> String:
-	for d in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:
+	for d in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.SPACE_NODES:
 		if String(d.id) == node:
 			return String(d.name)
 	return node.capitalize()
@@ -252,7 +267,7 @@ static func locked_text(sim, id: String) -> String:
 	for d in Tech.TRANSPORT_NODES:   # v0.2.3: a row whose tech is a transport node
 		if d.id == n:
 			return lock_line(n, d.name)
-	for d in Tech.NODES + Tech.NAVY_NODES:   # v0.2.10: the coastal gun, AA gun and radar post wait for a navy node
+	for d in Tech.NODES + Tech.NAVY_NODES + Tech.SPACE_NODES:   # v0.2.10: the coastal gun, AA gun and radar post wait for a navy node
 		if d.id == n:
 			return lock_line(n, d.name)
 	return lock_line(n, n)
@@ -365,6 +380,14 @@ static func catalog_transport() -> Array:
 				oc[Defs.RES_IDS[r]] = int(o.cost[r])
 		out.append({"id": "outpost", "name": o.name, "category": TRANSPORT, "cost": oc, "size": o.size,
 			"tech": String(o.tech), "desc": "%s Claims the land within %d tiles of it." % [o.desc, Defs.OUTPOST_R]})
+	for k in Defs.BUILDINGS_SPACE:   # SPACE: the launch pad, held like any building
+		var p: Dictionary = Defs.BUILDINGS_SPACE[k]
+		var pc := {}
+		for r in Defs.RES_COUNT:
+			if int(p.cost[r]) > 0:
+				pc[Defs.RES_IDS[r]] = int(p.cost[r])
+		out.append({"id": k, "name": p.name, "category": TRANSPORT, "cost": pc, "size": p.size,
+			"tech": String(p.tech), "transport": true, "desc": p.desc})
 	return out
 
 static func _transport_node(id: String) -> Dictionary:
@@ -391,7 +414,7 @@ static func transport_shown(sim, id: String) -> bool:
 	var tech = _tech_of(sim)
 	if tech == null:
 		return false
-	var n := String(Defs.transport_rows().get(id, {}).get("tech", ""))
+	var n := String(Defs.transport_rows().get(id, Defs.BUILDINGS_SPACE.get(id, {})).get("tech", ""))
 	return n == "" or tech.kind_unlocked(id) or tech.available(n)
 
 ## True for a Defence-group kind placed with the army tool (not held): a Defs.BUILDINGS_ARMY kind or the landmine.
@@ -491,7 +514,8 @@ static func pack_amount(sim, res) -> int:
 static func is_storage(sim, id: int) -> bool:
 	if sim == null or id == 0:
 		return false
-	var b = colony(sim).building(id)
+	var c = colony(sim)
+	var b = c.building(id) if c != null else null
 	return b != null and STORAGE_KINDS.has(String(b.kind)) and bool(b.get("done", true))
 
 # --- Command dictionaries (exact shapes, as sim/commands.gd) --------------------------------

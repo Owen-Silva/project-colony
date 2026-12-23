@@ -359,7 +359,7 @@ func _every_world(what: String, k: Dictionary, sys: int) -> void:
 			var b := g.body(id)
 			ok = ok and c.title == g.body_name(id, HOME_NAME) and c.sub == Galaxy.KIND_TEXT[b.kind] and line(c, "Size") == Galaxy.SIZE_TEXT[b.size]
 			for l in Params.lines(b.params):
-				ok = ok and (line(c, l[0]) == l[1] or (b.kind == Galaxy.Kind.GAS and SpaceMap.NOT_FOR_GAS.has(l[0])) \
+				ok = ok and (line(c, l[0]) == l[1] or SpaceMap.NOT_SHOWN.has(l[0]) or (b.kind == Galaxy.Kind.GAS and SpaceMap.NOT_FOR_GAS.has(l[0])) \
 					or (id == Galaxy.HOME and SpaceMap.NOT_FOR_HOME.has(l[0])))
 		else:
 			ok = ok and c.sub == "Not scanned yet" and c.lines.is_empty()

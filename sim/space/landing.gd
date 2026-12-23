@@ -288,19 +288,37 @@ static func report(sim, x: int, y: int, who) -> Dictionary:
 			out.why = "Good ground: water and trees are in reach."
 	return out
 
+const NEAR_CHUNKS := 3                           # each way: WALK and a little more
+
+## The chunks a landing on `at` reads (report, the new town, its first step), so that a worker can make them before.
+static func make_near(world, at: Vector2i) -> void:
+	var n := Defs.CHUNK_SIZE
+	for cy in range(maxi(at.y / n - NEAR_CHUNKS, 0), mini(at.y / n + NEAR_CHUNKS, Defs.WORLD_H / n - 1) + 1):
+		for cx in range(at.x / n - NEAR_CHUNKS, at.x / n + NEAR_CHUNKS + 1):
+			world.get_chunk(cx, cy)
+
 static var _water_known := {}
 
 ## Whether find() reaches water on this planet. Asked of a fresh, unedited copy, so every machine gets the same answer
 ## whatever has been built or dug; kept per planet (one search each).
 static func has_water(gen) -> bool:
-	var set_b: PackedByteArray = gen.climate.biomes if gen.climate != null else PackedByteArray()
 	if gen.gen_ver < 2:
 		return true
-	var key := "%d %s %s" % [gen.seed, set_b.hex_encode(), gen.params_to_save()]
+	var key := _water_key(gen)
 	if not _water_known.has(key):
-		if _water_known.size() >= 64:
-			_water_known.clear()
-		var w = load("res://sim/world.gd").new(gen.seed, 2, set_b, gen.params)
+		var w = load("res://sim/world.gd").new(gen.seed, 2, _set_of(gen), gen.params)
 		var p: Vector2i = load("res://sim/player.gd").land_point(gen.seed, 0, w.gen)
-		_water_known[key] = find(w, p.x, p.y).water >= 0
+		know_water(gen, find(w, p.x, p.y).water >= 0)
 	return _water_known[key]
+
+## The answer of the same search, when making the planet has done it already (Sim.planet_ground).
+static func know_water(gen, wet: bool) -> void:
+	if _water_known.size() >= 64:
+		_water_known.clear()
+	_water_known[_water_key(gen)] = wet
+
+static func _set_of(gen) -> PackedByteArray:
+	return gen.climate.biomes if gen.climate != null else PackedByteArray()
+
+static func _water_key(gen) -> String:
+	return "%d %s %s" % [gen.seed, _set_of(gen).hex_encode(), gen.params_to_save()]

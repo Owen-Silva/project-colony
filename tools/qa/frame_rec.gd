@@ -1,0 +1,71 @@
+extends RefCounted
+## The time of every frame of the running game, and which part of the longest frame took it. For QA scripts:
+##   start() ... stop(what) -> {"line", "n", "mid", "p99", "top"}; a picture between pause() and pause(5) is left out.
+## The parts are main.prof (what main._process measures itself); a turn to another planet also has main._att_steps.
+
+const Bake = preload("res://game/art/biome_bake.gd")
+const PARTS := ["sim", "chunks", "sprites", "night", "hud"]
+
+var tree: SceneTree
+var main
+var rows: Array = []                  # [ms, tick, planet, parts text]
+var on := false
+var _last := 0
+var _skip := 0
+var _prof := {}
+var _turn := 0
+
+func _init(t: SceneTree, m) -> void:
+	tree = t
+	main = m
+
+func start() -> void:
+	rows.clear()
+	_last = 0
+	_skip = 0
+	if not on:
+		tree.process_frame.connect(_frame)
+	on = true
+
+func pause(frames := 100000) -> void:
+	_skip = frames
+
+func _frame() -> void:
+	var now := Time.get_ticks_usec()
+	var prof: Dictionary = main.prof.duplicate()
+	if _skip > 0:
+		_skip -= 1
+		_last = 0
+	elif _last > 0:
+		var ms := (now - _last) / 1000.0
+		var text := ""
+		if ms > 40.0:                    # only a long frame needs its parts
+			var rest := ms
+			for k: String in PARTS:
+				var part: float = (int(prof.get(k, 0)) - int(_prof.get(k, 0))) / 1000.0
+				rest -= part
+				text += "%s %.0f, " % [k, part]
+			text += "rest %.0f" % rest
+			if int(main._att_us) != _turn:
+				text += ", turn (%s), paint %s, swap %.0f" % [", ".join(PackedStringArray(main._att_steps)),
+					Bake.current().ms if Bake.current() != null else {}, main.chunks.landing_swap_ms]
+		rows.append([ms, int(main.uni.tick), int(main.space_ui.here()), text])
+	_last = now if _skip == 0 else 0
+	_prof = prof
+	_turn = int(main._att_us)
+
+func stop(what: String) -> Dictionary:
+	if on:
+		tree.process_frame.disconnect(_frame)
+	on = false
+	if rows.is_empty():
+		return {"line": "frames of the %s: none" % what, "n": 0, "mid": 0.0, "p99": 0.0, "top": 0.0}
+	var all: Array = rows.map(func(r): return r[0])
+	all.sort()
+	var by := rows.duplicate()
+	by.sort_custom(func(a, b): return a[0] > b[0])
+	var n := all.size()
+	var out := {"n": n, "mid": all[n / 2], "p99": all[mini(n - 1, n * 99 / 100)], "top": all[-1]}
+	out["line"] = "frames of the %s: %d, middle %.1f ms, p99 %.1f ms, longest %.1f ms; the longest: %s" % [what, n, out.mid, out.p99, out.top,
+		" | ".join(by.slice(0, 4).map(func(r): return "%.0f ms (tick %d, planet %d: %s)" % r))]
+	return out

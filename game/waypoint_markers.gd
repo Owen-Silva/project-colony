@@ -24,6 +24,7 @@ const HOUSE := ["....#....", "...#c#...", "..#hcc#..", ".#hcccd#.", "#hcccccd#",
 const PIN_W := 9
 const PIN_H := 11
 const EDGE_ART := 8.0         # pinned markers: art px between the pin and the safe-area edge (room for the arrow)
+const NEAR_TILES := 4.0       # closer than this I am there: no name and no distance, and no pin on my own home
 const NAME_COL := Color(1.0, 0.96, 0.88)
 const DIST_COL := Color(0.9, 0.86, 0.78)
 
@@ -155,7 +156,8 @@ func _ko_live(s) -> bool:
 			_ko_at = at
 			_ko_sid = sid
 			_ko_t0 = int(s.tick)
-		var home: Vector2i = MeView.colony(s, me).home if MeView.is_mp(s) else s.colony.home
+		var c = MeView.colony(s, me) if MeView.is_mp(s) else s.colony
+		var home: Vector2i = c.home if c != null else Vector2i(-100000, -100000)   # no colony: no home to be near
 		return ko_shows(at, home, _ko_t0, int(s.tick))
 	return false
 
@@ -164,6 +166,9 @@ func _should_show() -> bool:
 		return false
 	if not main.playing or main.title.visible or main.map_view.visible or main.hud_hidden:
 		return false
+	var space = main.get("space_ui")
+	if space != null and (space.view.riding() or space.flight.is_open()):
+		return false                      # a ship of mine starts or lands, or I see the sky: no pin stands before it
 	return not main.hud.menu_open()
 
 ## The view minus the resource bar (top) and the hotbar / pack bar (bottom), inset EDGE_ART art px.
@@ -242,11 +247,16 @@ func _draw_markers() -> void:
 		var tex := _pin_tex(int(wp.color), wp.auto == "home")
 		var id: int = wp.id
 		if not lay.pinned:
+			if wp.auto == "home" and float(lay.dist) < NEAR_TILES:
+				continue                  # he is home: the pin would only hide what stands there
 			var dist := _dist_label(id, roundi(float(lay.dist)), font, fs)
 			# Pin with its tip on the tile centre; name above, distance below the tip.
 			var tl := (p - Vector2(PIN_W * ps * 0.5, PIN_H * ps)).round()
 			canvas.draw_rect(Rect2((p + Vector2(-2.5 * ps, -0.5 * ps)).round(), Vector2(5 * ps, ps * 1.5)), Color(P.INK, 0.45))
 			canvas.draw_texture_rect(tex, Rect2(tl, Vector2(PIN_W, PIN_H) * ps), false)
+			if float(lay.dist) < NEAR_TILES:
+				_marks.append(Rect2(tl, Vector2(PIN_W, PIN_H) * ps))
+				continue
 			var nw := _name_width(id, String(wp.name), font, fs)
 			# lane polish (10c): the name and the distance never print over an earlier marker's ("QA camp" sat on
 			# "Home" at 0.5x): the usual spot (name above the pin, distance under its tip), else right of the pin,

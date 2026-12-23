@@ -43,6 +43,7 @@ var entries: Array = []              # one Dictionary per slot, ORDER order
 ## Lane sandbox: () -> bool, true in a sandbox world. Then every slot is unlocked: a slot with a screen opens it
 ## whatever its own unlock rule says; a slot whose screen isn't built yet shows HINT_BUILDING, never a padlock.
 var sandbox: Callable = Callable()
+var no_colony := ""                  # lane space2: why my colony's slots stay locked for a player with no colony ("" = has one)
 const HINT_BUILDING := "Arrives in a later update"   # QA 12-10: reads as planned, not unfinished ("Army: Arrives in a later update")
 
 func _init() -> void:
@@ -85,6 +86,8 @@ func hint(i: int) -> String:
 		return HINT_BUILDING
 	if is_unlocked(i):
 		return ""
+	if no_colony != "" and String(entry(i).get("id", "")) in ["economy", "trade"]:
+		return no_colony
 	var h = entry(i).get("hint", HINT_COMING)
 	var s := String(h.call()) if h is Callable and h.is_valid() else String(h)
 	return s if s != "" else HINT_COMING
