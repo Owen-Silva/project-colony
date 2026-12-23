@@ -138,7 +138,7 @@ static func price_for(c, kind: String) -> int:
 	return _price(c, DC.cost_vp(kind), int(Defs.bdef(kind).get("build", 0)))
 
 ## Price of the home `bd` (the host's cit_building): a brick townhouse or bigger at its own level's materials and work.
-static func price_of(c, bd: Dictionary) -> int:
+static func price_at(c, bd: Dictionary) -> int:
 	var kind := str(bd.get("kind", ""))
 	var lv := int(bd.get("lv", 0))
 	if lv <= Levels.base_level(kind) or not Levels.valid_level(kind, lv):
@@ -166,7 +166,7 @@ func claim_spare(c, h: int, b: int, m: int) -> bool:
 	var kind: String = str(bd.get("kind", ""))
 	if not DC.is_home(kind) or _homed_by(c, b) != 0:
 		return false
-	_add(b, h, int(bd.get("beds", 0)), price_of(c, bd), 0, m, int(c.host.cit_day()))
+	_add(b, h, int(bd.get("beds", 0)), price_at(c, bd), 0, m, int(c.host.cit_day()))
 	return true
 
 ## The owner changes a listing. A tenanted house stays let (a paying tenant cannot be evicted): only SALE (to the
@@ -253,7 +253,7 @@ func on_home_done(c, h: int, b: int) -> bool:
 		return false
 	_premove(j)
 	var day: int = int(c.host.cit_day())
-	_add(b, h, int(bd.get("beds", 0)), price_of(c, bd), 1, Mode.NONE, day)
+	_add(b, h, int(bd.get("beds", 0)), price_at(c, bd), 1, Mode.NONE, day)
 	n_spec += 1
 	c.note(h, "built a house to sell or let")
 	c.log_line("Family %d built a house to sell or let" % c.hh.crest[h])
@@ -294,7 +294,7 @@ func on_level(c, b: int) -> void:
 	if bd.is_empty():
 		return
 	beds[i] = int(bd.get("beds", 0))
-	price[i] = price_of(c, bd)
+	price[i] = price_at(c, bd)
 	if tenant[i] == 0:
 		rent[i] = maxi(1, price[i] / RENT_DIV)
 
@@ -393,7 +393,7 @@ func _plans(c, ch, h: int, day: int) -> int:
 			return 0
 		_set_home(c, h, old)
 		if spares_of(h) < MAX_SPARE:
-			_add(now, h, int(nbd.get("beds", 0)), price_of(c, nbd), 1, Mode.NONE, day)
+			_add(now, h, int(nbd.get("beds", 0)), price_at(c, nbd), 1, Mode.NONE, day)
 			var i := _find(now)
 			mode[i] = _pick_mode(ch, h, price[i])
 			n_spec += 1
@@ -417,7 +417,7 @@ func _plans(c, ch, h: int, day: int) -> int:
 			and _homed_by(c, old) == 0 and bool(obd.get("done", false)):
 		c._set_owner(old, h)
 		var kind: String = str(obd.get("kind", ""))
-		_add(old, h, int(obd.get("beds", 0)), price_of(c, obd), 0, Mode.NONE, day)
+		_add(old, h, int(obd.get("beds", 0)), price_at(c, obd), 0, Mode.NONE, day)
 		var k := _find(old)
 		mode[k] = _pick_mode(ch, h, price[k])
 		c.note(h, "keeps its old %s to %s" % [kind, "let" if mode[k] == Mode.RENT else "sell"])
@@ -614,7 +614,7 @@ func _leave_home(c, ch, h: int, day: int) -> void:
 	c.hh.home[h] = 0                  # (so the claim below sees no home)
 	if spares_of(h) < MAX_SPARE and oi < 0:
 		var kind: String = str(obd.get("kind", ""))
-		_add(old, h, int(obd.get("beds", 0)), price_of(c, obd), 0, Mode.NONE, day)
+		_add(old, h, int(obd.get("beds", 0)), price_at(c, obd), 0, Mode.NONE, day)
 		var k := _find(old)
 		mode[k] = _pick_mode(ch, h, price[k])
 	else:
