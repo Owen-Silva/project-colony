@@ -624,7 +624,11 @@ func _switch() -> void:
 	if ms.size() == 100:
 		print("FLYQA note 100 switches: call ms median %.1f max %.1f; with the next frame median %.1f max %.1f" % [ms[50], ms[99], slow[50], slow[99]])
 		print("FLYQA note the longest " + worst)
-		check("one switch is under 250 ms", slow[99] < 250.0, "%.1f" % slow[99])
+		# The frame after the press is drawn by the processor on the cloud machine: at 1920 x 1080 the quiet town alone
+		# takes 251 ms there, so the limit follows it like the other frames' (_rec_off). Our own work is held apart from it.
+		check("a switch takes under 100 ms", ms[99] < 100.0, "%.1f" % ms[99])
+		var top := maxf(250.0, _idle_ms * 1.5)
+		check("with the next frame under %d ms" % int(top), slow[99] < top, "%.1f, idle %.1f" % [slow[99], _idle_ms])
 		var n1 := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 		var m1 := OS.get_static_memory_usage()
 		var k1 := _kinds(root)
