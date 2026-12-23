@@ -472,13 +472,13 @@ static func _fungal_ramps() -> Dictionary:
 	}
 
 # ==================================================================================================
-# CRYSTAL: pale quartz sand, stands of violet, smoky and sea-green spires in their own broken rubble,
+# CRYSTAL: pale quartz sand, stands of violet, clear and sea-green spires in their own broken rubble,
 # prism-column cliffs. The spires stand in slate chips and show cut faces: a thing one mines.
 # ==================================================================================================
 
-const CVIO := [Color("#2f2154"), Color("#4f3684"), Color("#7653ac"), Color("#a27dce"), Color("#ccace6"), Color("#f1e2f9")]
-const CROSE := [Color("#3e2c42"), Color("#664a60"), Color("#926e82"), Color("#ba98a4"), Color("#dec4c8"), Color("#f8edeb")]
-const CSEA := [Color("#173b56"), Color("#205f7e"), Color("#318ba6"), Color("#5cb6c5"), Color("#9cdbdc"), Color("#e2f9f3")]
+const CVIO := [Color("#2c2050"), Color("#493480"), Color("#6d52a6"), Color("#987dc8"), Color("#c5aee3"), Color("#eee3f8")]
+const CROSE := [Color("#3b3654"), Color("#605c80"), Color("#9190ae"), Color("#bdbdd0"), Color("#dddde8"), Color("#f8f7fa")]
+const CSEA := [Color("#1b3550"), Color("#285873"), Color("#3f8096"), Color("#6ba8b4"), Color("#a6d2d2"), Color("#e6f7f2")]
 const CFROST := [Color("#4e6b86"), Color("#7d9cb1"), Color("#b1ccd5"), Color("#ebf7f7")]
 const CSAND := [Color("#5f7f9c"), Color("#86adc4"), Color("#9fc6d8"), Color("#b5d8e4"), Color("#e4f4f7")]
 const CSHARD := [Color("#3d4662"), Color("#5b6a84"), Color("#73849b"), Color("#8fa1b3"), Color("#bfced9")]
@@ -505,7 +505,7 @@ static func _build_crystal(s, seed: int) -> void:
 	s.add_ground("crystal_smoke", Kit.g_rock(seed + 15003, CSMOKE))
 	s.add_ground("crystal_gravel", _cr_gravel(seed + 15004))
 	s.add_ground("crystal_lake", Kit.g_water(seed + 15005, CLAKE))
-	s.add_ground("crystal_plates", Kit.g_plates(seed + 15006, CPLATE, 15.0))
+	s.add_ground("crystal_plates", _cr_plates(seed + 15006))
 	s.add_ground("crystal_geode", Kit.g_plates(seed + 15007, CGEODE, 9.0, 1.2, 1.4))
 	s.add_ground("crystal_cliff", Kit.g_columns(seed + 15008, CSHARD))
 	var w := "bio/crystal/"
@@ -542,6 +542,32 @@ static func _cr_sand(seed: int) -> Image:
 		if Px.hash3(p.x, p.y, seed) % 2 == 0:                          # a chip: lit left, shaded right
 			Kit.wput(im, p.x, p.y, r[4]); Kit.wput(im, p.x + 1, p.y, r[3]); Kit.wput(im, p.x, p.y - 1, r[4])
 			Kit.wput(im, p.x + 1, p.y + 1, r[0]); Kit.wput(im, p.x, p.y + 1, r[1])
+	return im
+
+## High ground: bare quartz, calm, with cut faces lying flush in it: small lozenges, lit half and shaded half, and
+## short cleavage strokes that all run one way.
+static func _cr_plates(seed: int) -> Image:
+	var r := CPLATE
+	var im := Kit.soft(seed, [r[1], r[2], r[2], r[3]], [0.12, 0.5, 0.85], 5, 10)
+	for p: Vector2i in Kit.spread(seed + 3, 10.5):
+		var h := Px.hash3(p.x, p.y, seed)
+		if h % 5 < 2:                                                    # a stroke, lit above, dark under
+			for i in 4 + (h >> 4) % 5:
+				Kit.wput(im, p.x + i, p.y - i / 2, r[3]); Kit.wput(im, p.x + i, p.y - i / 2 + 1, r[1])
+			continue
+		if h % 5 == 2:
+			continue
+		var a := 3 + (h >> 4) % 4
+		var b := 2 + (h >> 7) % 2
+		for y in range(-b, b + 1):
+			var w := roundi(a * (1.0 - absf(y) / (b + 1.0)))
+			for x in range(-w, w + 1):
+				var t := 3 if x + y * 2 < 1 else 1
+				if x == -w and y <= 0:
+					t = 4
+				elif x == w and y >= 0:
+					t = 0 if y == b else 1
+				Kit.wput(im, p.x + x, p.y + y, r[t])
 	return im
 
 ## Slate chips under the stands: little chevrons, each with a lit edge and a dark foot.
