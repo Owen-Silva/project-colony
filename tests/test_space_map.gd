@@ -4,6 +4,7 @@ extends RefCounted
 
 const SpaceMap = preload("res://ui/space_map.gd")
 const Art = preload("res://ui/space_map_art.gd")
+const FlightScreen = preload("res://ui/flight_screen.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 
 const NOTHING := {"systems": {}, "bodies": {}}
@@ -112,6 +113,44 @@ func scene_test_space_map_levels(t) -> void:
 	m.back()
 	t.check(not m.is_open() and shut[0] == 1, "back again closes it, once")
 	m.free()
+
+class Hud extends RefCounted:
+	var root := Control.new()
+
+class Uni extends RefCounted:
+	var tick := 0
+	var g := Galaxy.new(777, 100)
+	func gal(): return g
+	func body_name(id: int) -> String: return "Planet %d" % id
+
+## The two planets of the flight are painted by workers while the ship starts: the sky opens without a stop.
+func scene_test_space_flight_planets_ahead(t) -> void:
+	var f := FlightScreen.new()
+	var hud := Hud.new()
+	t.root.add_child(hud.root)
+	t.root.add_child(f)
+	f.setup(hud)
+	var uni := Uni.new()
+	var r := {"id": 1, "name": "Ship", "phase": 1, "from": 0, "to": 1, "start": 0, "end": 3000}
+	Art._cache.clear()
+	var tries := 0
+	while tries < 400 and Art._cache.size() < 4:
+		f.show_flight(uni, r, true, 3.0)
+		OS.delay_msec(10)
+		tries += 1
+	t.check(not f.is_open() and Art._cache.size() == 4, "painted before the sky opens: %d of 4" % Art._cache.size())
+	uni.tick = 91
+	f.show_flight(uni, r, true, 3.0)
+	t.check(f.is_open() and Art._works.is_empty(), "then it opens, and nobody paints any more")
+	for id in [0, 1]:
+		var b := uni.g.body(id)
+		for px: int in [FlightScreen.BIG_R, FlightScreen.SMALL_R]:
+			var im: Image = Art.planet(b, px).get_image()
+			t.check(Art._cache.size() == 4 and im.get_data() == Art._planet_image(b, px).get_data(), "planet %d at %d: the same picture" % [id, px])
+	Art.ahead(uni.g.body(2), FlightScreen.BIG_R)
+	t.check(Art.planet(uni.g.body(2), FlightScreen.BIG_R) != null and Art._works.is_empty(), "asked for too early: it waits for the worker")
+	f.free()
+	hud.root.free()
 
 ## A ship over a full town says why it waits; it can only be sent back when the sim lets it go.
 func test_space_map_full_town(t) -> void:
