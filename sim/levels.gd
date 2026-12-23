@@ -32,6 +32,7 @@ const FAMILY := {
 ## The families that reach level 7 only inside a tower district, whoever owns the building or pays for the step: every
 ## factory kind, farms and ranches. Homes, storage, mines, research and power do not need one for an upgrade.
 const DISTRICT_FAMILIES := ["works", "farm", "ranch"]
+const COMPANY_OWNS := "a company owns it"   # rel-fix-net 3: colony.gd's COMPANY_KEEPS_REASON is this text
 const NO_DISTRICT := "only homes can reach level 7 outside a tower district"
 
 ## The cost shell each family scales from L2 (doc 2.1). Commerce has no kinds yet; it uses the works shell.
@@ -630,6 +631,8 @@ static func can_upgrade(c, b, to: int, payer: int = 0) -> String:
 	var own := int(b.get("own", 0))
 	if payer != own:
 		return "a family owns it" if own > 0 else "only the government upgrades public buildings"
+	if payer == 0 and int(b.get("eo", 0)) > 0 and not b.has("ab"):
+		return COMPANY_OWNS      # rel-fix-net 3: ColonySim.company_keeps (colony.gd preloads this file); it expands itself
 	var at := lv(b)
 	if at >= max_level(kind):
 		return "already at the top level"

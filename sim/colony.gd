@@ -1708,7 +1708,7 @@ func family_keeps(b) -> bool:
 ## Lane fix-1222: the same for a company: a building it paid for (or took over: "eo") is its own while the company is
 ## there. Once it closed ("ab") the state may clear it away, for the goods inside and no share of the building cost.
 ## ("eo" 0 is the state itself: a public work it ordered and paid for is removed as any public building.)
-const COMPANY_KEEPS_REASON := "a company owns it"
+const COMPANY_KEEPS_REASON := Levels.COMPANY_OWNS
 static func company_keeps(b) -> bool:
 	return b != null and int(b.get("eo", 0)) > 0 and not b.has("ab")
 

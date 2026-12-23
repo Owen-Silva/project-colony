@@ -12,6 +12,7 @@ const Contract = preload("res://ui/contract.gd")
 const EconUi = preload("res://ui/econ/econ_ui.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")
+const Levels = preload("res://sim/levels.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")
 const CitFood = preload("res://tests/test_cit_food.gd")
@@ -109,6 +110,15 @@ func test_owner_panel_levels_text(t) -> void:
 		t.check(txt.contains(want[id]) and not txt.contains("Public"), "levels: '%s'" % txt)
 		t.check(txt.contains("The company upgrades it") == (id == a), "only a working company upgrades it: '%s'" % txt)
 		t.check(String(st.button) == "Upgrade to level 2", "the government's Upgrade stays: '%s'" % st.button)
+		# rel-fix-net 3: a working company's building is not the government's to grow, and the panel and the sim say so
+		t.check((String(st.why) == "Can't upgrade: " + c.COMPANY_KEEPS_REASON) == (id == a), "refused in the panel: '%s'" % st.why)
+		t.check(not (id == a and txt.contains("What it needs")), "no list of what the town must bring: '%s'" % txt)
+		var e: String = Levels.apply_upgrade(c, {"id": id, "to": 2})
+		t.check((e == c.COMPANY_KEEPS_REASON) == (id == a) and (id != a or not c.building(id).has("up")), "and by the sim: '%s'" % e)
+	var b = c.building(a)                # its own expansion goes on as before
+	c.econ_upgrade_begin(_cell(b), FIRM, 2)
+	c.econ_upgrade_end(_cell(b), true)
+	t.check(Levels.lv(b) == 2 and int(b.eo) == FIRM, "the company grows it itself: level %d" % Levels.lv(b))
 
 class Pl:
 	var colony
