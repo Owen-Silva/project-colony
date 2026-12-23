@@ -406,7 +406,7 @@ func scene_test_peace_demand_on_the_desk(t) -> void:
 	t.check(TW._state(s, cid) == St.WAIT and TW._news(s, "Nobody marches") == 1, "they stay home (state %d)" % TW._state(s, cid))
 	c.host.queue_free()
 
-## For the lane that fights in their towns: nothing in the game calls capital_bare yet.
+## What a civ says the moment one of its towns falls (town_fight.gd, and nobody else, calls capital_bare).
 func test_peace_capital_bare(t) -> void:
 	var w := TW._world(t)
 	var s = w[0]
@@ -425,7 +425,8 @@ func test_peace_capital_bare(t) -> void:
 	var calls: Array = []
 	for dir in ["res://sim", "res://ui", "res://net"]:
 		_callers(dir, "capital_bare(", calls)
-	t.check(calls == ["res://sim/civs/diplo.gd"], "only written down, never called: %s" % [calls])
+	calls.sort()
+	t.check(calls == ["res://sim/civs/diplo.gd", "res://sim/civs/town_fight.gd"], "called when a town falls and nowhere else: %s" % [calls])
 
 static func _callers(dir: String, words: String, out: Array) -> void:
 	for f in DirAccess.get_files_at(dir):

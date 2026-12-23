@@ -13,6 +13,8 @@ const TD = preload("res://tests/test_civ_desk.gd")
 const CW = preload("res://ui/diplo/civ_words.gd")
 const TownFight = preload("res://sim/civs/town_fight.gd")
 const CivWar = preload("res://sim/civs/civ_war.gd")
+const Raids = preload("res://sim/army/raids.gd")
+const Trade = preload("res://sim/trade.gd")
 const DAY := Defs.DAY_TICKS
 
 static func _others(s, cid: int) -> Array:
@@ -461,6 +463,113 @@ func test_house_falls(t) -> void:
 		if n == 25:
 			t.check(not s.town_fight.solid.fell(sid, top), "it stands again")
 	t.check(n > 25 and n < 41 and not s.town_fight.solid.dmg.has(sid), "all as new in four days (%d)" % n)
+
+## A minute on the plaza with nobody to defend it: the town falls, the civ wants peace, and what the soldiers can carry
+## goes with them. The dead leave theirs behind, those at home hand it over.
+func test_town_falls(t) -> void:
+	var w := _siege(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	s.difficulty = Defs.Difficulty.HARD
+	var town: String = s.civs.sets[sid].name
+	var c = s.civs.life.civ[cid]
+	var mid := TownFight._plaza_mid(s.civs.layout(sid))
+	var mine := _troops(s, 24, mid[0], mid[1])
+	_steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid):
+		t.check(false, "a fight")
+		return
+	var r: Dictionary = s.town_fight.rows[sid]
+	t.check(int(r.men) > 0 and int(r.hold) == 0 and s.town_fight.seconds_left(sid) == -1, "with %d defenders there nobody holds the plaza" % r.men)
+	_defenders_gone(s, sid)
+	_steps(s, 60)
+	t.check(int(r.hold) == 60 and s.town_fight.seconds_left(sid) == 59, "the minute runs: %d ticks, %d s left" % [r.hold, s.town_fight.seconds_left(sid)])
+	t.check(TW._news(s, "Hold it for 60 seconds and the town falls.") == 1, "told how long")
+	for sq in mine:                                                   # away and back: from the start again
+		s.army.set_order(sq, AD.Op.MOVE, posmod(mid[0] + 20, Defs.WORLD_W), mid[1])
+	var n := 0
+	while int(r.hold) > 0 and n < 900:
+		s.step()
+		n += 1
+	t.check(int(r.hold) == 0, "nobody on the plaza, nothing counted")
+	for sq in mine:
+		s.army.set_order(sq, AD.Op.HOLD, mid[0], mid[1])
+	n = 0
+	while int(r.hold) < 900 and n < 3000:
+		s.step()
+		n += 1
+	t.check(int(r.hold) == 900 and TW._news(s, "Hold it for 60 seconds") == 1, "back on it, half a minute (%d), told once" % r.hold)
+	var b = _copy(s)
+	var chill = _copy(s)
+	chill.difficulty = Defs.Difficulty.CHILL
+	var food := 0
+	var goods := 0
+	n = 0
+	while int(r.won) == 0 and n < 1200:
+		food = c.food
+		goods = c.goods
+		s.step()
+		n += 1
+	_steps(b, n)
+	_steps(chill, n)
+	t.check(int(r.won) == 1 and n > 870 and n <= 960, "it falls after the other half (%d ticks)" % n)
+	if int(r.won) == 0:
+		return
+	t.check(b.state_hash() == s.state_hash(), "saved half way: it falls the same%s" % _unlike(s, b))
+	t.check(TW._news(s, "%s has fallen." % town) == 1 and s.town_fight.seconds_left(sid) == -1, "everybody hears of it")
+	var os: Array = s.diplo.papers.filter(func(d): return int(d.civ) == cid and int(d.by) == 1)
+	t.check(os.size() == 1 and os[0].terms.size() == 2 and int(os[0].terms[1][0]) == Diplo.TRIBUTE, "peace and a tribute at once: %s" % [os])
+	_people(t, s, cid, "after the fall")
+	t.check(s.town_fight.bags.size() == 1, "loot")
+	if s.town_fight.bags.is_empty():
+		return
+	var bag: Dictionary = s.town_fight.bags[0]
+	var sum := TownFight._sum(bag.loot)
+	var pm := [0, 0]
+	for i in range(0, bag.loot.size(), 2):
+		pm[int(Trade.COM[bag.loot[i]])] += Trade.pm_of(bag.loot[i], bag.loot[i + 1])
+	t.check(bag.us.size() == 24 and sum > 0 and sum <= 24 * Raids.CARRY_PER_UNIT, "24 men carry %d" % sum)
+	t.check(food - c.food >= pm[0] and food - c.food < pm[0] + 5000 and goods - c.goods >= pm[1] and goods - c.goods < pm[1] + 5000,
+		"out of the civ's stores: %d %d of %s" % [food - c.food, goods - c.goods, pm])
+	var less := 0
+	for o in chill.town_fight.bags:
+		less += TownFight._sum(o.loot)
+	t.check(int(chill.town_fight.rows[sid].won) == 1 and less <= sum, "a Chill world: %d, not %d" % [less, sum])
+	t.check(TW._news(s, "It is yours when they are home.") == 1, "told what they took: %s" % [TownFight._words(bag.loot)])
+	_steps(s, 1900)
+	t.check(s.town_fight.fighting(sid) and int(r.hold) == 0 and s.town_fight.bags.size() == 1 and TownFight._sum(s.town_fight.bags[0].loot) == sum, "it falls once")
+	# Half of them die, the rest come home.
+	goods = c.goods + c.food
+	_gone(s, [mine[0]])
+	_steps(s, 30)
+	bag = s.town_fight.bags[0]
+	var kept := TownFight._sum(bag.loot)
+	t.check(bag.us.size() == 12 and kept == mini(sum, 12 * Raids.CARRY_PER_UNIT), "12 men carry %d" % kept)
+	t.check(kept == sum or (TW._news(s, "Your dead left %d stolen goods behind." % (sum - kept)) == 1 and c.goods + c.food > goods), "the rest is the civ's again")
+	b = _copy(s)
+	t.check(b.state_hash() == s.state_hash() and str(b.town_fight.bags) == str(s.town_fight.bags), "loot on its way is saved%s" % _unlike(s, b))
+	var real: Vector2i = s.colony.home
+	var room: int = s.colony.storage_free()
+	s.colony.home = Vector2i(mid[0], mid[1])                          # (the way home is long)
+	_steps(s, 30)
+	s.colony.home = real
+	var had := 0
+	for o in s.town_fight.bags:
+		had += TownFight._sum(o.loot)
+	t.check(had < kept or room == 0, "home: %d of %d in storage, there was room for %d" % [kept - had, kept, room])
+	t.check(TW._news(s, "Your soldiers are home from %s with " % town) == 1 if had == 0 else TW._news(s, "Your storage is full.") == 1, "and they say so")
+	# The next soldiers find nobody there, and nothing.
+	_gone(s, mine)
+	_steps(s, TownFight.LEAVE_TICKS + 60)
+	t.check(not s.town_fight.fighting(sid) and s.town_fight.bags.is_empty(), "over (what the dead held is gone)")
+	mine = _troops(s, 12, mid[0], mid[1])
+	_steps(s, 60)
+	t.check(s.town_fight.fighting(sid) and int(s.town_fight.rows[sid].men) == 0 and int(s.town_fight.rows[sid].hold) == 0
+		and TW._news(s, "Nobody has defended %s since it fell." % town) == 1, "nobody defends it so soon")
+	_gone(s, mine)
 
 func test_declare_war(t) -> void:
 	var w := TW._world(t)

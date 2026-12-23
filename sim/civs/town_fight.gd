@@ -12,7 +12,12 @@ extends RefCounted
 ## so nobody burns a street down by standing in it. In a Chill world no house takes harm. The town builds it all up
 ## again in a few days. The people are indoors all the while: nobody can aim at them.
 ##
-## Lockstep: no dice, no floats, settlements by id. `rows` is saved and hashed only while there is something in it.
+## The town FALLS when soldiers stand on the plaza for HOLD_TICKS with no defender near it: the garrison goes home, the
+## civ offers peace and a tribute (diplo.gd capital_bare), and the soldiers of the player with the most men there load up
+## what the town had, as much as they can carry. That LOOT is on its way in `bags` until each of them is home; what the
+## dead carried is the civ's again. For FALLEN_TICKS nobody defends the town and there is nothing more to take.
+##
+## Lockstep: no dice, no floats, settlements by id. All state is saved and hashed only while there is something in it.
 ## Looked at every PASS_TICKS, before civ_war.gd (both make squads of the civ's faction and squad ids are used again,
 ## so the squads that died out must leave these rows before anybody can make a new one).
 
@@ -36,12 +41,19 @@ const HOUSE_WORD := {"hut": "a hut", "house": "a house", "hall": "the great hall
 	"work": "a workshop", "temple": "the temple", "tower": "a tower"}
 const REPAIR_TICKS := 1800      # this often ...
 const REPAIR_PART := 20         # ... a town puts back this part (1 / n) of what is broken: half a house a day
+const HOLD_TICKS := 1800        # a minute on the plaza and the town falls
+const HOLD_TILES := 2           # so far beside the plaza still counts as on it
+const GUARD_TILES := 6          # ... and a defender this near its edge still defends it
+const FALLEN_TICKS := 2 * DAY   # so long nobody defends a town that fell
 
 const K_INT := ["sid", "civ", "pid", "since", "near", "n", "nf", "tech", "size", "men", "out", "rally",
-	"chg", "gap"]                      # tick the walls last changed; heard of: 1 a gap in the wall, 2 homes are safe
+	"chg", "gap",                      # tick the walls last changed; heard of: 1 a gap in the wall, 2 homes are safe, 4 the plaza
+	"hold", "won"]                     # how long soldiers have held the plaza; 1 = the town fell (now or a day ago)
 const K_ARR := ["squads", "posts", "goals"]   # posts: x, y of every squad of `squads`; goals: town_solid.gd plan()
 
 var rows := {}              # settlement id -> row (Dictionary of K_INT and K_ARR)
+var bags: Array = []        # loot on its way: {pid, civ, sid, us (who carries), loot, got ([resource, n, ...]), told}
+var fallen := {}            # settlement id -> tick it fell (forgotten after FALLEN_TICKS)
 var solid = TownSolid.new() # the houses and walls that stand while a fight is on, and what is broken of them
 var civs = null             # sim.civs, bound with every new world and load (never saved)
 
@@ -63,7 +75,13 @@ func squads_of(cid: int) -> Dictionary:
 	return out
 
 func has_state() -> bool:
-	return not rows.is_empty() or not solid.dmg.is_empty()
+	return not rows.is_empty() or not solid.dmg.is_empty() or not bags.is_empty() or not fallen.is_empty()
+
+## Seconds until the town is taken, -1 = nobody holds its plaza.
+func seconds_left(sid: int) -> int:
+	if not rows.has(sid) or int(rows[sid].hold) == 0 or int(rows[sid].won) != 0:
+		return -1
+	return (HOLD_TICKS + PASS_TICKS - int(rows[sid].hold)) / Defs.TICK_RATE
 
 func _sids() -> Array:
 	var ks: Array = rows.keys()
@@ -76,19 +94,24 @@ static func _dist(ax: int, ay: int, bx: int, by: int) -> int:
 # --- Time --------------------------------------------------------------------------------------
 
 func due(sim) -> bool:
-	return sim.tick % PASS_TICKS == 0 and (not rows.is_empty() or (sim.diplo != null and sim.diplo.wars != 0)
-		or (sim.tick % REPAIR_TICKS == 0 and not solid.dmg.is_empty()))
+	return sim.tick % PASS_TICKS == 0 and (not rows.is_empty() or not bags.is_empty()
+		or (sim.diplo != null and sim.diplo.wars != 0)
+		or (sim.tick % REPAIR_TICKS == 0 and not (solid.dmg.is_empty() and fallen.is_empty())))
 
 func step(sim) -> void:
 	var t: int = sim.tick
 	for sid in _sids():
 		_count(sim, rows[sid])
+	_carry(sim)
 	var foes := _foes(sim)
 	for sid in _sids():
 		_row_step(sim, rows[sid], foes, t)
 	_look(sim, foes, t)
 	if t % REPAIR_TICKS == 0:
 		_repair()
+		for sid in fallen.keys():
+			if t - int(fallen[sid]) >= FALLEN_TICKS:
+				fallen.erase(sid)
 	for sid in _sids():
 		solid.plan(sim, rows[sid])
 	solid.index(rows, _sids())
@@ -163,15 +186,19 @@ func _open(sim, sid: int, foe: Array, t: int) -> void:
 	var lay: Dictionary = civs.layout(sid, t)
 	var r := {"sid": sid, "civ": cid, "pid": int(foe[0]), "since": t, "near": t, "n": int(lay.n), "nf": int(lay.nf),
 		"tech": int(lay.tech), "size": int(lay.size), "men": 0, "out": 0, "rally": 0,
-		"chg": t, "gap": 0, "squads": [], "posts": [], "goals": []}
+		"chg": t, "gap": 0, "hold": 0, "won": 0, "squads": [], "posts": [], "goals": []}
 	_changed(r, t)
 	rows[sid] = r
 	_freeze(r)
 	solid.raise(sim, r, lay, false)
 	sim._walls_view()
-	_garrison(sim, r, lay, foe, t)
 	var town: String = civs.sets[sid].name
 	var who := Trade.civ_name(sim, cid)
+	if t - int(fallen.get(sid, -FALLEN_TICKS)) < FALLEN_TICKS:
+		r.won = 1
+		_tell(sim, r, "Nobody has defended %s since it fell." % town)
+		return
+	_garrison(sim, r, lay, foe, t)
 	if int(r.men) > 0:
 		_tell(sim, r, "%d soldiers of %s defend %s." % [int(r.men), who, town])
 	else:
@@ -196,6 +223,8 @@ func _row_step(sim, r: Dictionary, foes: Array, t: int) -> void:
 		return
 	_hold(sim, r, foes)
 	_siege(sim, r, foes)
+	if int(r.won) == 0:
+		_plaza(sim, r, t)
 
 func _close(sim, r: Dictionary) -> void:
 	_send_home(sim, r)
@@ -307,6 +336,203 @@ func _repair() -> void:
 			solid.mend(sid, REPAIR_PART)
 		else:
 			solid.dmg.erase(sid)
+
+# --- The fall ----------------------------------------------------------------------------------
+
+## A minute on the plaza with no defender near it, and the town is taken. One defender back, or nobody there: from the
+## start again.
+func _plaza(sim, r: Dictionary, t: int) -> void:
+	var lay: Dictionary = civs.layout(int(r.sid))
+	var men := _on_plaza(sim, r, lay)
+	var z: Array = lay.plaza
+	var c := _plaza_mid(lay)
+	if men.is_empty() or sim._rel_guarded(AD.Faction.CIV_FIRST + int(r.civ), Vector2i(c[0], c[1]), maxi(z[2], z[3]) / 2 + GUARD_TILES):
+		r.hold = 0
+		return
+	if int(r.gap) & 4 == 0:
+		r.gap = int(r.gap) | 4
+		_tell(sim, r, "Soldiers stand on the plaza of %s. Hold it for %d seconds and the town falls." % [
+			civs.sets[int(r.sid)].name, HOLD_TICKS / Defs.TICK_RATE])
+	r.hold = int(r.hold) + PASS_TICKS
+	if int(r.hold) > HOLD_TICKS:
+		_fall(sim, r, lay, men, t)
+
+## Standing soldiers on the plaza of players at war with the civ who are really there: pid -> unit rows, ascending.
+func _on_plaza(sim, r: Dictionary, lay: Dictionary) -> Dictionary:
+	var army = sim.army
+	var out := {}
+	var ok := {}
+	for u in army.n:
+		if not army.is_live(u) or not AD.is_player(army.faction[u]) or army.state[u] == AD.St.DOWNED or army.mover[u] != 0 \
+				or not _in_box(lay.plaza, army.x[u] / AD.SUB, army.y[u] / AD.SUB, HOLD_TILES):
+			continue
+		var pid: int = AD.faction_pid(army.faction[u])
+		if not ok.has(pid):
+			ok[pid] = CivWar._open(sim, pid) and _at_war(sim, int(r.civ), pid)
+		if ok[pid]:
+			if not out.has(pid):
+				out[pid] = []
+			out[pid].append(u)
+	return out
+
+## The town falls to the player with the most soldiers on the plaza (the lower player number if they are equal).
+func _fall(sim, r: Dictionary, lay: Dictionary, men: Dictionary, t: int) -> void:
+	var sid := int(r.sid)
+	var cid := int(r.civ)
+	var win := -1
+	for pid in sim.players.size():
+		if men.has(pid) and (win < 0 or men[pid].size() > men[win].size()):
+			win = pid
+	r.won = 1
+	r.hold = 0
+	r.pid = win
+	fallen[sid] = t
+	_send_home(sim, r)
+	var town: String = civs.sets[sid].name
+	_tell(sim, r, "%s has fallen." % town)
+	var us := _carriers(sim, lay, win)
+	var loot := _take(sim, sid, cid, win, us.size() * Raids.CARRY_PER_UNIT)
+	if loot.is_empty():
+		sim.diplo._tell(sim, cid, win, "There was nothing in %s to take." % town)
+	else:
+		bags.append({"pid": win, "civ": cid, "sid": sid, "us": us, "loot": loot, "got": [], "told": 0})
+		sim.diplo._tell(sim, cid, win, "Your soldiers take %s from %s. It is yours when they are home." % [_words(loot), town])
+	sim.diplo.capital_bare(sim, cid, t)
+
+## All soldiers of the player in the town help to carry, but nobody carries twice.
+func _carriers(sim, lay: Dictionary, pid: int) -> Array:
+	var army = sim.army
+	var busy := {}
+	for b in bags:
+		for u in b.us:
+			busy[int(u)] = true
+	var out: Array = []
+	for u in army.n:
+		if army.is_live(u) and army.faction[u] == AD.player_faction(pid) and army.state[u] != AD.St.DOWNED and army.mover[u] == 0 \
+				and not busy.has(u) and _in_box(lay.rect, army.x[u] / AD.SUB, army.y[u] / AD.SUB, HOLD_TILES):
+			out.append(u)
+	return out
+
+## What `carry` hands can take of the town's share of the civ's food and goods ([resource, n, ...]): some of every kind
+## the civ has. In a Chill world only the tenth thieves there take (raids.gd LOOT_CAP_PCT).
+func _take(sim, sid: int, cid: int, pid: int, carry: int) -> Array:
+	var c = civs.life.civ.get(cid)
+	var trade = sim.player(pid).trade
+	if c == null or carry <= 0 or trade == null:
+		return []
+	var pct := int(Raids.LOOT_CAP_PCT[clampi(sim.difficulty, 0, 2)])
+	var all: Array = []
+	var sum := 0
+	for com in [Trade.FOOD, Trade.GOODS]:
+		var ks := Trade.offer_kinds(int(c.tech), com)
+		var pool: int = civs._share(sid, int(c.food) if com == Trade.FOOD else int(c.goods)) * pct / 100
+		for k in ks:
+			var n := Trade.units_of(k, pool / ks.size())
+			if n > 0:
+				all.append([k, n])
+				sum += n
+	all.sort()
+	var out: Array = []
+	for a in all:
+		var n: int = a[1] if sum <= carry else a[1] * carry / sum
+		if n > 0:
+			out.append_array([a[0], n])
+			_stock(sim, pid, cid, a[0], -n)
+	return out
+
+## n units of a resource into (or out of) a civ's stores; a civ that is gone has none.
+func _stock(sim, pid: int, cid: int, res: int, n: int) -> void:
+	if civs.life.alive(cid):
+		sim.player(pid).trade._civ_add(sim, cid, int(Trade.COM[res]), Trade.pm_of(res, n))
+
+static func _sum(loot: Array) -> int:
+	var n := 0
+	for i in range(1, loot.size(), 2):
+		n += int(loot[i])
+	return n
+
+## "40 wood, 30 stone and 12 other goods": the three kinds there is most of.
+static func _words(loot: Array) -> String:
+	var by: Array = []
+	for i in range(0, loot.size(), 2):
+		by.append([-int(loot[i + 1]), int(loot[i])])
+	by.sort()
+	var parts: Array = []
+	var rest := 0
+	for i in by.size():
+		if i < 3 or by.size() == 4:
+			parts.append("%d %s" % [-by[i][0], Defs.RES_NAMES[by[i][1]]])
+		else:
+			rest -= by[i][0]
+	if rest > 0:
+		parts.append("%d other goods" % rest)
+	return parts[0] if parts.size() == 1 else ", ".join(parts.slice(0, -1)) + " and " + parts[-1]
+
+## Loot on its way, once a pass: the dead let go of theirs (the civ gets it back), whoever is home hands over his part.
+## What finds no room in storage stays with the soldiers until there is some.
+func _carry(sim) -> void:
+	var left: Array = []
+	for b in bags:
+		var p = sim.player(int(b.pid))
+		var us: Array = []
+		var home: Array = []
+		for u in b.us:
+			if sim.army.is_live(u) and sim.army.faction[u] == AD.player_faction(int(b.pid)):
+				us.append(u)
+				if Defs.tile_dist(Vector2i(sim.army.x[u] / AD.SUB, sim.army.y[u] / AD.SUB), p.colony.home) <= Defs.COLONY_RADIUS:
+					home.append(u)
+		b.us = us
+		_drop(sim, b, us.size() * Raids.CARRY_PER_UNIT)
+		if not home.is_empty():
+			_unload(sim, b, p, home)
+		if not b.loot.is_empty():
+			left.append(b)
+		elif not b.got.is_empty():
+			sim.diplo._tell(sim, int(b.civ), int(b.pid), "Your soldiers are home from %s with %s." % [civs.sets[int(b.sid)].name, _words(b.got)])
+	bags = left
+
+func _drop(sim, b: Dictionary, hold: int) -> void:
+	var back := _sum(b.loot) - hold
+	if back <= 0:
+		return
+	var left := back
+	var keep: Array = []
+	for i in range(0, b.loot.size(), 2):
+		var k := mini(left, int(b.loot[i + 1]))
+		left -= k
+		_stock(sim, int(b.pid), int(b.civ), int(b.loot[i]), k)
+		if int(b.loot[i + 1]) > k:
+			keep.append_array([int(b.loot[i]), int(b.loot[i + 1]) - k])
+	b.loot = keep
+	sim.diplo._tell(sim, int(b.civ), int(b.pid), "Your dead left %d stolen goods behind. %s has them back." % [back, Trade.civ_name(sim, int(b.civ))])
+
+func _unload(sim, b: Dictionary, p, home: Array) -> void:
+	var all: int = b.us.size()
+	var keep: Array = []
+	var stuck := 0
+	for i in range(0, b.loot.size(), 2):
+		var r := int(b.loot[i])
+		var n := int(b.loot[i + 1])
+		var part := (n * home.size() + all - 1) / all
+		var put: int = p.colony.deposit_goods(r, part)
+		stuck += part - put
+		if put > 0:
+			var at := -1
+			for j in range(0, b.got.size(), 2):
+				if int(b.got[j]) == r:
+					at = j + 1
+			if at < 0:
+				b.got.append_array([r, put])
+			else:
+				b.got[at] = int(b.got[at]) + put
+		if n > put:
+			keep.append_array([r, n - put])
+	b.loot = keep
+	if stuck == 0:
+		b.us = b.us.filter(func(u): return not home.has(u))
+	elif int(b.told) == 0:
+		b.told = 1
+		sim.diplo._tell(sim, int(b.civ), int(b.pid), "Your storage is full. Your soldiers hold on to %d goods until there is room." % stuck)
 
 # --- The garrison ------------------------------------------------------------------------------
 
@@ -471,7 +697,23 @@ func canonical() -> Array:
 			a.append((rows[sid][k] as Array).size())
 			a.append_array(rows[sid][k])
 	a.append_array(_dmg_list())
+	if not bags.is_empty() or not fallen.is_empty():
+		a.append(bags.size())
+		for b in bags:
+			a.append_array([int(b.pid), int(b.civ), int(b.sid), int(b.told)])
+			for k in ["us", "loot", "got"]:
+				a.append((b[k] as Array).size())
+				a.append_array(b[k])
+		a.append_array(_fallen_list())
 	return a
+
+func _fallen_list() -> Array:
+	var ks: Array = fallen.keys()
+	ks.sort()
+	var out: Array = []
+	for sid in ks:
+		out.append_array([sid, int(fallen[sid])])
+	return out
 
 ## [settlement, how many pieces, tile key, missing, whole, ...] of every town with damage, ids and keys ascending.
 func _dmg_list() -> Array:
@@ -492,11 +734,24 @@ func to_dict() -> Dictionary:
 	var out: Array = []
 	for sid in _sids():
 		out.append(rows[sid].duplicate(true))
-	return {"rows": out, "dmg": _dmg_list()}
+	return {"rows": out, "dmg": _dmg_list(), "bags": bags.duplicate(true), "fallen": _fallen_list()}
 
 func from_dict(d: Dictionary, sim) -> void:
 	rows = {}
+	bags = []
+	fallen = {}
 	solid = TownSolid.new()
+	for o in d.get("bags", []):
+		if typeof(o) != TYPE_DICTIONARY or sim.player(int(o.get("pid", -1))) == null or not civs.sets.has(int(o.get("sid", -1))):
+			continue
+		var b := {"pid": int(o.pid), "civ": int(o.get("civ", 0)), "sid": int(o.sid), "told": int(o.get("told", 0))}
+		for k in ["us", "loot", "got"]:
+			b[k] = (o.get(k, []) as Array).map(func(v): return int(v))
+		bags.append(b)
+	var fl: Array = d.get("fallen", [])
+	for j in range(0, fl.size() - 1, 2):
+		if civs.sets.has(int(fl[j])):
+			fallen[int(fl[j])] = int(fl[j + 1])
 	var l: Array = d.get("dmg", [])
 	var i := 0
 	while i + 1 < l.size():

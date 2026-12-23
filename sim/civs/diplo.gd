@@ -1170,9 +1170,8 @@ func _pay_term(sim, cid: int, pid: int, n: int) -> Array:
 			best = q
 	return best
 
-## HOOK, not called yet (tests/test_war_peace.gd checks that). For the lane that lets players fight in a civ's towns:
-## call it once when the last soldier in the civ's capital is gone. The civ offers peace and a tribute at once to every
-## player it is at war with.
+## town_fight.gd calls it once when a town of the civ falls. The civ offers peace and a tribute at once to every player
+## it is at war with.
 func capital_bare(sim, cid: int, t: int) -> void:
 	for pid in sim.players.size():
 		var w = rows.get(cid * 8 + pid)
