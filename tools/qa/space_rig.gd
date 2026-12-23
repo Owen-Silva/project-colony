@@ -1,6 +1,7 @@
 extends RefCounted
 ## A town of the space age for the screen checks (space_flight_qa.gd, mp_space.gd): a launch pad with a ready rocket, a
-## warehouse, houses, 12 more grown colonists and 260 of every good; the hero stands beside the pad.
+## warehouse, houses, 12 more grown colonists and enough of every good (less than the storage holds: a red card would lie over the rocket);
+## the hero stands beside the pad.
 
 const Defs = preload("res://sim/defs.gd")
 const Rig = preload("res://tests/test_space_pad.gd")
@@ -22,7 +23,9 @@ static func town(s) -> Dictionary:
 		Rig._add(s, "house", spot.x, spot.y + 3 + i * 3)
 	ShipRig.new()._grow(s, 0, 12)
 	for r in Defs.RES_COUNT:
-		s.colony.stock[r] = 260
+		s.colony.stock[r] = 36
+	for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.BREAD]:
+		s.colony.stock[r] = 130
 	pad["rk"] = {"s": 5, "n": 0}
 	stand(s, 0, spot + Vector2i(6, 10))
 	return {"pad": pad, "spot": spot}

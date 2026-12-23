@@ -9,7 +9,7 @@ if [ ! -x "$G" ]; then
 	wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q -o g.zip
 fi
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
-URL=ws://127.0.0.1:41760
+URL=ws://127.0.0.1:41730   # net/session.gd PORT: a host always listens there
 run() {   # run <role> <profile>
 	xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path . --rendering-driver opengl3 --resolution 1280x720 \
 		-s tools/qa/mp_space.gd -- --role="$1" --mode=story --out="$OUT" --profile="$2" --mp-url="$URL" \
