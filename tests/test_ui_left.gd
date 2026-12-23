@@ -11,6 +11,7 @@ const MC = preload("res://tests/test_map_click.gd")
 const PC = preload("res://tests/test_polish_1210c.gd")
 const WV = preload("res://tests/test_worldview.gd")
 const BorderLayer = preload("res://game/border_layer.gd")
+const LettersButton = preload("res://ui/letters/letters_button.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080)]
@@ -467,3 +468,146 @@ func scene_test_ui_left_civ_borders_have_their_colour(t) -> void:
 	print("SAY ui-left civ border colours %s" % seen)
 	t.check(seen.size() >= 2, "at least two civs looked at")
 	bl.free()
+
+## nits-1224 (look-1223 #14): the "Placed" tip stands beside the building just placed and off the map's labels, and the
+## land's own note does not show on top of it; with a building in hand over free land the note is back, off both.
+func scene_test_ui_left_placed_tip_covers_nothing(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		m.build_mode.enter()
+		m.set_hand("campfire")
+		_settle(m)
+		var free: Array = []
+		var h: Vector2i = m.sim.hero_tile()
+		for dy in range(-5, 6):
+			for dx in range(-8, 9):
+				var q := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if m.my_placement_error("campfire", q.x, q.y, -1) == "":
+					free.append(q)
+		t.check(free.size() >= 2, "%s: free tiles by the hero: %d" % [vp, free.size()])
+		if free.size() < 2:
+			m.get_parent().queue_free()
+			continue
+		var p: Vector2i = free[free.size() / 2]
+		m.mouse_override = m.tile_to_screen(p)
+		m._process(0.016)
+		t.check(m.try_place(), "%s: the campfire is placed at %s" % [vp, p])
+		for i in 600:
+			if m.building_at(p) != 0:
+				break
+			m.sim.step()
+		m.wp_markers.set_process(false)
+		m.wp_markers.canvas.visible = true
+		m.wp_markers._marks.clear()
+		m._process(0.016)
+		var tip: Control = m.hud_colony._tip_box
+		t.check(tip.visible and m.hud_colony.tip.text.begins_with("Placed"), "%s: the tip says '%s'" % [vp, m.hud_colony.tip.text])
+		# a label right where the tip stood
+		var was: Rect2 = tip.get_global_rect()
+		m.wp_markers._marks.assign([Rect2(was.get_center() - Vector2(20, 6), Vector2(40, 12))])
+		m._process(0.016)
+		var tr: Rect2 = tip.get_global_rect()
+		var px: float = Defs.TILE_PX * m.zoom
+		var br := Rect2(m.tile_to_screen(p) - Vector2(px, px) * 0.5, Vector2(m.hand_size()) * px)
+		print("SAY ui-left placed %s: building %s label %s tip %s, before %s" % [vp, br, m.wp_markers._marks[0], tr, was])
+		t.check(_inside(tr, vp) and not tr.intersects(br), "%s: the tip %s and the building %s" % [vp, tr, br])
+		t.check(not tr.intersects(m.wp_markers._marks[0]), "%s: the tip %s and the label %s" % [vp, tr, m.wp_markers._marks[0]])
+		var bl = m.border_layer
+		bl._update_hover(m.sim, m.me, 0.3)
+		t.check(bl.hover_text() == "", "%s: no land note over the thing just placed: '%s'" % [vp, bl.hover_text()])
+		# another free tile: the ghost and the land note show, apart from each other and from a label at the note's spot
+		var other := p
+		for q: Vector2i in free:
+			if m.my_placement_error("campfire", q.x, q.y, -1) == "":
+				other = q
+		m.mouse_override = m.tile_to_screen(other)
+		m.wp_markers._marks.clear()
+		m._process(0.016)
+		bl._update_hover(m.sim, m.me, 0.3)
+		t.check(bl.hover_text() == "Your land", "%s: a building in hand over my land: '%s'" % [vp, bl.hover_text()])
+		var note: Rect2 = bl.hover_rect()
+		m.wp_markers._marks.assign([Rect2(note.get_center() - Vector2(20, 6), Vector2(40, 12))])
+		m._process(0.016)
+		bl._update_hover(m.sim, m.me, 0.3)
+		note = bl.hover_rect()
+		t.check(not note.intersects(m.wp_markers._marks[0]) and not note.intersects(tip.get_global_rect()),
+			"%s: the land note %s, the label %s, the tip %s" % [vp, note, m.wp_markers._marks[0], tip.get_global_rect()])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## nits-1224 (look-1223 #14): a waypoint pinned at the screen edge behind the goal cards moves out with its words.
+func scene_test_ui_left_edge_pin_clear_of_goal_cards(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		m.get_node("Alerts").poll()
+		var goals = m.get_node("GoalCards")
+		_settle(m, [goals.root])
+		goals.refresh()
+		var gr: Rect2 = goals.placed
+		t.check(gr.has_area(), "%s: the goal cards show" % vp)
+		var mk = m.wp_markers
+		mk._process(0.016)
+		if not mk.has_method("off_card"):
+			t.check(false, "%s: edge pins do not know the goal cards" % vp)
+			m.get_parent().queue_free()
+			continue
+		t.check(mk._k_goals == gr, "%s: the markers know the cards %s (%s)" % [vp, gr, mk._k_goals])
+		var safe: Rect2 = mk._safe_rect(Vector2(vp))
+		var k := float(GameTheme.ui_scale)
+		var pad := gr.grow_individual(50 * k, 30 * k, 50 * k, 30 * k)
+		var n := 0
+		for i in 60:
+			var at := Vector2(safe.position.x, lerpf(safe.position.y, safe.end.y, i / 59.0))
+			var q: Vector2 = mk.off_card(at, pad, safe, Rect2())
+			n += int(pad.has_point(at))
+			t.check(not Rect2(q - Vector2(49 * k, 29 * k), Vector2(98 * k, 58 * k)).intersects(gr), "%s: the pin at %s goes to %s, the cards %s" % [vp, at, q, gr])
+			t.check(q == at or pad.has_point(at), "%s: a pin clear of the cards stays (%s, %s)" % [vp, at, q])
+			t.check(q == q.clamp(safe.position, safe.end), "%s: the pin stays in the free part of the screen: %s" % [vp, q])
+		print("SAY ui-left goal pins %s: cards %s safe %s, %d of 60 edge spots were behind them" % [vp, gr, safe, n])
+		t.check(n > 0, "%s: some edge spots were behind the cards" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## nits-1224 (look-1223 #23): long news with the desk open in multiplayer keeps a normal wide shape, off the minimap,
+## the Letters button and the players chip.
+func scene_test_ui_left_long_news_stays_wide(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		var hud = m.hud
+		hud.set_letters_button(LettersButton.new())
+		hud.players_chip.show_roster([{"pid": 0, "name": "Owen", "online": true, "color": 0}, {"pid": 1, "name": "Mia", "online": true, "color": 1}])
+		hud.players_chip.visible = true
+		hud.letters_button.visible = true
+		m.open_diplomacy()
+		_scaled(m)
+		var desk = m.civ_desk
+		for msg in [LONG, "No road can be found from here to there. Try a point nearer to your town, or build a bridge first."]:
+			hud.toast(msg)
+			hud._toast_until = Time.get_ticks_msec() + 600000     # a slow test machine must not time it out
+			_settle(m, [desk.root, hud.toast_box])                # on the desk the box hangs in its own layer
+			desk._process(0.016)
+			_sort(desk.root)
+			hud.players_chip.visible = true
+			hud.letters_button.visible = true
+			hud._place_chip()
+			hud._place_toast()
+			_sort(hud.toast_box)
+			hud._place_toast()
+			var tr: Rect2 = hud.toast_box.get_global_rect()
+			print("SAY ui-left wide news %s: toast %s shown %s view %s scale %d label %s over %s, desk %s, letters %s, chip %s, sides %s" % [vp, tr, hud.toast_box.visible,
+				hud._view(), GameTheme.ui_scale, hud._toast_label.get_combined_minimum_size(), hud.toast_over,
+				desk.panel.get_global_rect(), hud.letters_button.get_global_rect(), hud.players_chip.get_global_rect(), m.hud_colony.side_rects()])
+			t.check(hud.toast_box.visible and _inside(tr, vp), "%s: the news is on screen %s" % [vp, tr])
+			t.check(tr.size.x >= tr.size.y * 2.0, "%s: the news is wide, not a tall strip: %s" % [vp, tr])
+			for c: Control in [hud.letters_button, hud.players_chip]:
+				t.check(c.is_visible_in_tree() and not tr.intersects(c.get_global_rect()), "%s: the news %s and %s %s" % [vp, tr, c.name, c.get_global_rect()])
+			for r: Rect2 in m.hud_colony.side_rects():
+				t.check(not tr.intersects(r), "%s: the news %s and the right column %s" % [vp, tr, r])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep

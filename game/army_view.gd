@@ -2365,6 +2365,10 @@ func _draw_cues(ci: CanvasItem) -> void:
 					_cue_words(ci, box, h.label, _tints[h.fac].lerp(Color.WHITE, 0.7))
 	cue_usec = Time.get_ticks_usec() - t_us
 
+## nits-1224: the alarm's own labels and arrows as last drawn (screen px): the build tip and the land note step off them.
+func cue_rects() -> Array:
+	return _cue_hud.slice(_cue_taken) if _cue_layer != null and _cue_layer.visible else []
+
 func _cue_screen(wx: float, wy: float) -> Vector2:
 	return Vector2(_near_x(wx) - _cam_ux, wy - _cam_y) / _upp + get_viewport_rect().size * 0.5
 

@@ -40,6 +40,9 @@ static func build(s, seed: int) -> void:
 	s.add("icon/bakery", _ink(_bakery()), ORIGIN)
 	s.add("icon/weaver", _ink(_weaver()), ORIGIN)
 	s.add("icon/mason", _ink(_mason()), ORIGIN)
+	# lane nits-1224: the scaled-down buildings were unreadable
+	s.add("icon/dock", _ink(_dock()), ORIGIN)
+	s.add("icon/harbour", _ink(_harbour()), ORIGIN)
 
 # --- Helpers ---------------------------------------------------------------------------------------
 
@@ -709,4 +712,53 @@ static func _mason() -> Image:
 	Px.rect(head, 1, 4, 6, 1, P.WOOD[1])
 	Px.rect(head, 6, 1, 1, 4, P.WOOD[1])
 	_layer(im, head)
+	return im
+
+## A plank pier on posts in the water, a crate and a mooring post on its deck.
+static func _dock() -> Image:
+	var im := Px.img(N, N)
+	Px.rect(im, 1, 10, 14, 4, P.WATER[2])
+	Px.rect(im, 2, 14, 12, 1, P.WATER[1])
+	Px.rect(im, 1, 10, 14, 1, P.WATER[3])
+	Px.rect(im, 5, 12, 3, 1, P.WATER[4])
+	Px.rect(im, 10, 13, 3, 1, P.WATER[4])
+	for x: int in [2, 7, 12]:              # posts, foam round their feet
+		Px.rect(im, x, 9, 2, 4, P.WOOD[1])
+		Px.rect(im, x, 9, 1, 4, P.WOOD[2])
+		Px.rect(im, maxi(x - 1, 1), 13, 3, 1, P.FOAM)
+	Px.rect(im, 1, 6, 14, 1, P.PLANK[3])   # deck
+	Px.rect(im, 1, 7, 14, 2, P.PLANK[2])
+	Px.rect(im, 1, 9, 14, 1, P.PLANK[0])
+	for x: int in [4, 8, 11]:
+		Px.rect(im, x, 7, 1, 2, P.PLANK[1])
+	Px.rect(im, 8, 1, 5, 5, P.WOOD[1])     # crate
+	Px.rect(im, 9, 2, 3, 3, P.WOOD[3])
+	Px.rect(im, 9, 2, 3, 1, P.WOOD[4])
+	Px.rect(im, 8, 1, 5, 1, P.WOOD[2])
+	Px.line(im, 9, 4, 11, 2, P.WOOD[2])
+	Px.rect(im, 3, 3, 2, 3, P.WOOD[1])     # mooring post
+	Px.rect(im, 3, 3, 1, 3, P.WOOD[2])
+	Px.rect(im, 2, 2, 4, 1, P.BRASS[2])
+	return im
+
+## A sailing ship beside a stone quay.
+static func _harbour() -> Image:
+	var im := Px.img(N, N)
+	Px.rect(im, 1, 11, 14, 3, P.WATER[2])
+	Px.rect(im, 2, 14, 12, 1, P.WATER[1])
+	Px.rect(im, 1, 11, 14, 1, P.WATER[3])
+	Px.rect(im, 1, 8, 11, 1, P.WOOD[3])    # hull
+	Px.rect(im, 2, 9, 9, 1, P.WOOD[2])
+	Px.rect(im, 3, 10, 7, 2, P.WOOD[1])
+	Px.rect(im, 2, 12, 9, 1, P.FOAM)
+	Px.rect(im, 6, 1, 1, 7, P.WOOD[1])     # mast, sails
+	for i in 5:
+		Px.rect(im, 7, 2 + i, mini(2 + i, 5), 1, P.CANVAS[3])
+	Px.rect(im, 8, 6, 4, 1, P.CANVAS[2])
+	for i in 4:
+		Px.rect(im, 5 - i, 3 + i, 1 + i, 1, P.CLOTH_RED[2])
+	Px.rect(im, 12, 8, 3, 1, P.STONE[4])   # quay
+	Px.rect(im, 12, 9, 3, 5, P.STONE[3])
+	Px.rect(im, 12, 11, 3, 1, P.STONE[2])
+	Px.rect(im, 12, 13, 3, 1, P.STONE[2])
 	return im
