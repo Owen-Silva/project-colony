@@ -872,7 +872,7 @@ func test_deals_map_as_it_was_cost(t) -> void:
 			top = maxi(top, JSON.stringify(d.to_dict()).length())
 	print("DEALS MAPWAS players=6 chunks=40000 accept_ms=%.2f save_bytes=%d worst_save_bytes=%d worst_rows=%d worst_tick_ms=%.2f ticks=%d snapshot_bytes=%d snapshot_ms=%.1f" % [
 		accept, base, top, rows, worst, n, snap, snap_ms])
-	t.check(top < base * 3 / 2, "the old bits add little: %d bytes at most, %d at the deal" % [top, base])
+	t.check(top < base * 21 / 20, "the old bits add little: %d bytes at most, %d at the deal" % [top, base])
 
 ## Chunks of `from` with a cell `to` has not explored.
 static func _short(from, to) -> int:

@@ -64,7 +64,7 @@ const HOME_SYNC_TICKS := 30
 const SURVEY_TECH := "surveying"
 
 # --- State ----------------------------------------------------------------------------
-var giving: Array = []   # not saved here: the `was` tables of the copies being made of this map (sim/deals.gd _watch)
+var giving: Array = []   # not saved here: the copies being made of this map (sim/deals.gd _watch)
 var masks := {}       # chunk key -> int: explored cell bits (true from old code/tests = all 64)
 var live := {}        # chunk key -> int: cells in vision now (non-zero entries only)
 var counts := {}      # cell key -> int sources seeing it (> 0 only)
@@ -594,13 +594,18 @@ func reveal_disc(world, tx: int, ty: int, r: int) -> void:
 	version += 1   # every call, even with no change: sim/trade.gd rescans contact when this moves (skipping it drifted lockstep fixtures)
 
 ## This map is being given away (sim/deals.gd copies it over ticks) and chunk ck is about to grow: each copy keeps the
-## bits as they were. A chunk new to this player (0) is in no copy, so it needs no row.
+## bits as they were. Only a chunk whose turn is still to come gets a row: one found after the deal is in no copy, and one
+## already handed over is done.
 func _keep_given(ck: int, bits: int) -> void:
 	if bits == 0:
 		return
-	for g: Dictionary in giving:
-		if not g.has(ck):
-			g[ck] = bits
+	for m: Dictionary in giving:
+		if m.was.has(ck):
+			continue
+		var ks: PackedInt64Array = m.keys         # sorted
+		var i := ks.bsearch(ck)
+		if i >= int(m.i) and i < ks.size() and ks[i] == ck:
+			m.was[ck] = bits
 
 ## civs-b1 (sim/deals.gd): a one-time copy of another player's map, for the chunks ks[a .. b - 1] (Deals spreads a large
 ## map over ticks). Every cell `from` has explored and this player has not becomes explored, remembered as `from` last saw

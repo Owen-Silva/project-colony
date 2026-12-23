@@ -643,7 +643,7 @@ func _share(sim, from: int, to: int) -> void:
 func _watch(sim, from: int) -> void:
 	var p = sim.player(from)
 	if p != null:
-		p.explore.giving = copies.filter(func(m): return int(m.from) == from).map(func(m): return m.was)
+		p.explore.giving = copies.filter(func(m): return int(m.from) == from)
 
 ## The next n chunks of the maps being copied.
 func _copy(sim, n: int) -> void:
