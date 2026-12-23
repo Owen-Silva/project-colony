@@ -496,7 +496,7 @@ func _carry(sim) -> void:
 		for u in b.us:
 			if sim.army.is_live(u) and sim.army.faction[u] == AD.player_faction(int(b.pid)):
 				us.append(u)
-				if Defs.tile_dist(Vector2i(sim.army.x[u] / AD.SUB, sim.army.y[u] / AD.SUB), p.colony.home) <= Defs.COLONY_RADIUS:
+				if p.colony != null and Defs.tile_dist(Vector2i(sim.army.x[u] / AD.SUB, sim.army.y[u] / AD.SUB), p.colony.home) <= Defs.COLONY_RADIUS:
 					home.append(u)
 		b.us = us
 		_drop(sim, b, us.size() * Raids.CARRY_PER_UNIT)

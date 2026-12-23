@@ -635,6 +635,12 @@ func test_town_falls(t) -> void:
 	t.check(kept == sum or (TW._news(s, "Your dead left %d stolen goods behind." % (sum - kept)) == 1 and c.goods + c.food > goods), "the rest is the civ's again")
 	b = _copy(s)
 	t.check(b.state_hash() == s.state_hash() and str(b.town_fight.bags) == str(s.town_fight.bags), "loot on its way is saved%s" % _unlike(s, b))
+	var p = s.player(0)
+	var col = p.colony
+	p.colony = null
+	s.town_fight._carry(s)
+	p.colony = col
+	t.check(s.town_fight.bags.size() == 1 and TownFight._sum(s.town_fight.bags[0].loot) == kept, "a player without a colony has nowhere to bring it: they keep it")
 	var real: Vector2i = s.colony.home
 	var room: int = s.colony.storage_free()
 	s.colony.home = Vector2i(mid[0], mid[1])                          # (the way home is long)
