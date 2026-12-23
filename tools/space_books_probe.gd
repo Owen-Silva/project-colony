@@ -3,7 +3,7 @@ extends SceneTree
 ## goes to sleep, and its twin plays on for DAYS days. Prints one SBD row a sunrise of the real town (for tuning the
 ## books offline), the SBT row with the gaps, the SBW row with the times of waking and the SBH row with the digest
 ## (compare Linux with Windows).
-##   Godot --headless --path . -s tools/space_books_probe.gd -- seed=1 size=first|sixty|late [warm=5] [days=10]
+##   Godot --headless --path . -s tools/space_books_probe.gd -- seed=1 size=first|sixty|late [warm=7] [days=10]
 ## first: a citizens landing left to itself. sixty: the citizens town of 60 people with 8 more farms. late: a plain town
 ## of 150 with up to 40 farms (as many as find a place). Both live off their own work: the developer town's full stores are taken away first.
 
@@ -15,7 +15,7 @@ const Charter = preload("res://tests/test_citizens_charter.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Big = preload("res://tools/bigtown_bench.gd")
 
-var opt := {"seed": 1, "size": "first", "warm": 5, "days": 10, "raw": 0}
+var opt := {"seed": 1, "size": "first", "warm": 7, "days": 10, "raw": 0}
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
