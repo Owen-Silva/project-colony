@@ -17,6 +17,7 @@ const AreaStyle = preload("res://game/area_style.gd")
 const DistrictLayer = preload("res://game/district_layer.gd")
 const Contract = preload("res://ui/contract.gd")
 const QaLib = preload("res://tools/qa/qa_lib.gd")
+const Prewarm = preload("res://game/prewarm.gd")
 
 const RAID_NEWS := "Bandits from the camp in the north-east carried off 40 goods."
 const LONG_NEWS := "The outpost needs 20 stone and the town store holds 0. Build a quarry on grey rock first."
@@ -51,6 +52,26 @@ func _shut() -> void:
 	if main.landing_laws != null and main.landing_laws.is_open():
 		main.landing_laws.close()
 	main.hud_survival.close_help()
+
+## The "Loading world..." cover (game/prewarm.gd) is over the screen: it eats clicks and hides the picture.
+func _covered() -> bool:
+	for n in main.get_children():
+		if n.get_script() == Prewarm and is_instance_valid(n.cover):
+			return true
+	return false
+
+func _uncovered() -> void:
+	await _wait(1.5)
+	for i in 240:
+		if not _covered():
+			break
+		await _wait(0.5)
+	check(not _covered(), "the loading cover is gone")
+	await _wait(0.5)
+
+func _shot(name: String) -> void:
+	check(not _covered(), "%s: no loading cover in the picture" % name)
+	await super(name)
 
 func _apart(what: String, boxes: Dictionary) -> void:
 	var names := boxes.keys()
@@ -128,7 +149,7 @@ func _by_sea() -> void:
 	main._attach(s)
 	_shut()
 	s.paused = true
-	await _wait(1.5)
+	await _uncovered()
 	for z in SIZES:
 		await _size(z)
 		await _click(main.menu_bar.slots[main.menus.slot_of("army")])
@@ -158,7 +179,7 @@ func _town() -> void:
 	_shut()
 	_dry()
 	s.day_time = NOON
-	await _wait(1.5)
+	await _uncovered()
 	check(DistrictLayer.open_for(c), "a chartered town with level 6 researched")
 	for z in SIZES + NARROW:
 		await _size(z)
@@ -208,7 +229,7 @@ func _town() -> void:
 		_apart("Economy", {"tabs": main.econ_screen.tabs, "message": main.hud.toast_box})
 		await _shot("economy_long")
 		main.econ_screen.close()
-		main.hud.toast("")
+		main.hud.drop_toast(LONG_NEWS)
 		main.open_map()
 		await _wait(1.0)
 		await _shot("map_key")
