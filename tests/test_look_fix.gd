@@ -156,3 +156,42 @@ func test_g3_no_pay_words(t) -> void:
 	var BC = load("res://ui/bldg_crew.gd")
 	for w: String in [BC.JOINS_NO_PAY, BC.NO_HIRE_PAY]:
 		t.check(not w.contains("0 meals") and w.contains("pay") and w.contains("Government (G)"), "no pay, said plainly: '%s'" % w)
+
+# --- 4. The red storage box ----------------------------------------------------------------------------------------
+
+func scene_test_g4_storage_box_holds_its_button(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	const Defs = preload("res://sim/defs.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(393, 852)]:
+		var m = help._main_at(t, vp)
+		var c = m.sim.colony
+		c.stock[Defs.Res.LOGS] += 215000
+		var bid := 0
+		for b in c.buildings:
+			bid = int(b.id)
+			break
+		for open in [false, true]:
+			if open and bid > 0 and vp.x > 480:
+				m.hud_colony.show_building(m.sim, bid)
+				m.hud_colony._place_panel()
+			m.hud_survival.refresh(m.sim)
+			var bn: Control = m.hud_survival.banner
+			t.check(bn.visible, "%s: the box is up" % vp)
+			m.hud_survival._place_banner(true)
+			var box := Rect2(bn.position, bn.size)       # as placed, before any later layout
+			# the label's own line count at the width it stands at
+			var lab: Label = m.hud_survival.banner_label
+			help._sort(m.hud_survival.root)
+			var need := bn.get_combined_minimum_size()
+			var btn: Rect2 = m.hud_survival.banner_button.get_global_rect()
+			print("SAY g4 %s panel %s: box %s need %s button %s lines %d" % [vp, open, box, need, btn, lab.get_line_count()])
+			t.check(box.size.y >= need.y - 0.5, "%s panel %s: the box %s is as tall as its lines %s" % [vp, open, box, need])
+			t.check(Rect2(bn.global_position, box.size).encloses(btn), "%s panel %s: Place storage %s is inside %s" % [vp, open, btn, box])
+			t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(box), "%s panel %s: on screen %s" % [vp, open, box])
+			t.check(lab.text.contains("k/") and not lab.text.contains("2150"), "%s: numbers as the top bar: %s" % [vp, lab.text])
+		m.overview.open(m.sim)
+		t.check(m.overview.values["Stored"].text.contains("k / "), "Stored as the top bar: %s" % m.overview.values["Stored"].text)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep

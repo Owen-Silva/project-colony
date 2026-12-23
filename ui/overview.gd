@@ -291,7 +291,7 @@ func refresh(sim) -> void:
 	# row's tip), so the column stays as tall AND as wide as the old 15-good one and the Families card fits at 720p
 	# v0.2.4 LV-B: past 24 (the five level goods in stock too) it goes 4 wide, so 27 goods stay 7 rows, not 9
 	_set_compact(shown_n > 16, 4 if shown_n > 24 else 3)
-	_put("Stored", "%d / %d" % [stored, cap], WARN if stored >= cap else Color.WHITE)
+	_put("Stored", "%s / %s" % [EUI.short(stored), EUI.short(cap)], WARN if stored >= cap else Color.WHITE)
 	var food := int(c.stock[Defs.Res.FOOD])
 	_put("Food", str(food), WARN if food < pop * 2 else Color.WHITE)
 	var prod := int(c.productivity())
