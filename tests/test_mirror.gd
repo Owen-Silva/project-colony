@@ -37,53 +37,57 @@ static func _on(h, l, steps := 40) -> String:
 
 # --- answers remembered for one tick ------------------------------------------------------------------------
 
-## The crew's places at the default pay were counted in the host's last step; the order raises the pay, the public
-## food carries fewer places now. The host must not hire by the old count.
+## What a family's review or the sunrise in the last step leaves behind: the crew's places, counted in a step. (A
+## played town had it: "test_first_turn_crew_orders" looks for the turn, here it is asked by hand.)
+static func _counted(h) -> int:
+	Look.on = Look.STEP
+	var n: int = h.colony.cit.crew_places()
+	if h.has_method("_forget_tick"):
+		h._forget_tick()             # the end of a step does this since the repair
+	Look.on = Look.LOOK
+	return n
+
+## The public food carries more crew places than set at the pay of 5 meals; the player raises the pay to 20, it
+## carries no more than the set ones. The host must not call the families to places counted at the old pay.
 func test_mirror_crew_pay_after_a_count(t) -> void:
 	var h = FT._load(FT._families(""))
-	h.colony.deposit_goods(Defs.Res.FOOD, 400)
-	var ho = h.colony.cit_host
-	var warm := false
-	for i in 4000:
-		h.step()
-		if int(ho._bank_tick2[0]) == int(h.colony.tick) and int(ho._bank2[0]) > int(h.colony.cit.gov.crew_slots) \
-				and h.colony.cit.crew_ids().size() < int(ho._bank2[0]):
-			warm = true
+	var cit = h.colony.cit
+	for i in 6000:
+		if cit.crew_ids().size() >= 1:
 			break
-	print("  [mirror] crew places counted in a step: %s at tick %d, count %d, crew %d" % [warm, h.tick, int(ho._bank2[0]),
-		h.colony.cit.crew_ids().size()])
+		h.step()
+	var crew: int = cit.crew_ids().size()
+	for r in Defs.FOOD_EAT_ORDER:       # public food for 4 days of 6 people's pay
+		var got: int = cit.take(0, int(r), cit.held(0, int(r)))
+		h.colony.stock[int(r)] -= got
+	h.colony.stock[Defs.Res.FOOD] += 130
+	cit.deposit(0, Defs.Res.FOOD, 130)
+	h.colony.cit_host._bank_tick = -1
+	var n := _counted(h)
+	print("  [mirror] tick %d: crew %d, places %d" % [h.tick, crew, n])
+	t.check(crew >= 1 and n > crew, "the case is set up: crew %d, places %d" % [crew, n])
 	var l = FT._load(SaveSystem.to_json(h, 1))
 	Walk.seat(l)
-	_both(h, l, [{"type": "cit_crew", "slots": maxi(1, h.colony.cit.crew_ids().size()), "pay": 20}])
+	_both(h, l, [{"type": "cit_crew", "slots": crew, "pay": 20}])
 	var parted := _on(h, l)
 	t.check(parted == "", "MIRROR crew pay after a count: %s" % parted)
 
-## The same with the count put there by hand (what any family's review in the last step does), so the case does not
-## hang on how often families ask.
-func test_mirror_crew_places_counted(t) -> void:
-	for charter in [false, true]:
-		var h = FT._load(FT._families(Sandbox.START_TOWN if charter else ""))
-		if not charter:
-			h.colony.deposit_goods(Defs.Res.FOOD, 400)
-		for i in 40:
-			h.step()
-		Look.on = Look.STEP      # a step asked, at its own clock
-		h.colony.cit.crew_places()
-		if h.has_method("_forget_tick"):
-			h._forget_tick()             # the end of a step does this since the repair
-		Look.on = Look.LOOK
-		var l = FT._load(SaveSystem.to_json(h, 1))
-		Walk.seat(l)
-		var cmds: Array = []
-		if charter:
-			for x in h.colony.buildings:
-				if int(x.get("own", 0)) == 0 and x.done and int(Defs.bdef(x.kind).get("cap", 0)) > 0:
-					cmds.append(Commands.deconstruct(0, int(x.id)))
-		cmds.append({"type": "cit_crew", "slots": 1 if charter else maxi(1, h.colony.cit.crew_ids().size()), "pay": DC.CREW_PAY_DEFAULT if charter else 20})
-		print("  [mirror] charter %s places %d crew %d" % [charter, h.colony.cit.crew_places(), h.colony.cit.crew_ids().size()])
-		_both(h, l, cmds)
-		var parted := _on(h, l)
-		t.check(parted == "", "MIRROR crew places counted, charter %s: %s" % [charter, parted])
+## A town with its charter: two new public camps, not staffed yet, count as crew places; the player takes them down and
+## touches the crew panel in the same turn. The host must not hire people for camps that are gone.
+func test_mirror_crew_after_a_camp_goes(t) -> void:
+	var h = FT._load(FT._families(Sandbox.START_TOWN))
+	var ids := [FT._built(h.colony, "forager"), FT._built(h.colony, "woodcutter")]
+	h.colony.cit_host._psj_tick = -1
+	var n := _counted(h)
+	var crew: int = h.colony.cit.crew_ids().size()
+	print("  [mirror] charter: crew %d, places %d, camps %s" % [crew, n, ids])
+	t.check(n > crew and not ids.has(0), "the case is set up: crew %d, places %d" % [crew, n])
+	var l = FT._load(SaveSystem.to_json(h, 1))
+	Walk.seat(l)
+	_both(h, l, [Commands.deconstruct(0, ids[0]), Commands.deconstruct(0, ids[1]),
+		{"type": "cit_crew", "slots": 1, "pay": DC.CREW_PAY_DEFAULT}])
+	var parted := _on(h, l)
+	t.check(parted == "", "MIRROR crew after a camp goes: %s" % parted)
 
 # --- two big work areas while the game is paused ------------------------------------------------------------
 
