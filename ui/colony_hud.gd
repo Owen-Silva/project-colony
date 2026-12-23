@@ -36,6 +36,7 @@ const BusinessPage = preload("res://ui/econ/page_business.gd")   # lane owner-pa
 const AutomationPanel = preload("res://ui/automation_panel.gd")
 const Automation = preload("res://sim/automation.gd")       # read-only (in_cap)
 const Levels = preload("res://sim/levels.gd")
+const CitizenView = preload("res://game/citizen_view.gd")   # nits-1224: tip_spot (the build tip steps off labels)
 const LevelsPanel = preload("res://ui/levels_panel.gd")     # v0.2.4 LV-D: level, next level, Upgrade / Cancel
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")   # v0.2.3 j1: a port's [Lines] [Board] row
@@ -2086,7 +2087,8 @@ static func target_lines(_c, b: Dictionary) -> Array:
 
 ## Called every frame while building: only real changes touch the controls (re-adding the colour
 ## override every frame re-themed and re-shaped the label, and reset_size relaid the box: ~1 ms a frame).
-func set_tip(text: String, at: Vector2, ok: bool) -> void:
+## nits-1224: `keep` = screen rects the tip steps off (the thing just placed, the map's labels), while a spot is free.
+func set_tip(text: String, at: Vector2, ok: bool, keep: Array = []) -> void:
 	_tip_box.visible = text != ""
 	if text == "":
 		return
@@ -2095,9 +2097,17 @@ func set_tip(text: String, at: Vector2, ok: bool) -> void:
 	var col := Color(0.2, 0.42, 0.12) if ok else WARN
 	if not tip.has_theme_color_override("font_color") or tip.get_theme_color("font_color") != col:
 		tip.add_theme_color_override("font_color", col)
-	var p := tip_position(at, _tip_box.size, root.get_viewport_rect().size, _hotbar_rect())
+	var view := root.get_viewport_rect().size
+	var bar := _hotbar_rect()
+	var p := tip_position(at, _tip_box.size, view, bar)
+	if not keep.is_empty():
+		p = CitizenView.tip_spot(p, at, _tip_box.size, view, keep + [bar] if bar.has_area() else keep)
 	if _tip_box.position != p:
 		_tip_box.position = p
+
+## The placement tip on screen (empty while hidden).
+func tip_rect() -> Rect2:
+	return _tip_box.get_global_rect() if _tip_box != null and _tip_box.is_visible_in_tree() else Rect2()
 
 ## Where the placement tip goes: below-right of the cursor, kept fully on screen, and never over the
 ## bottom HUD cluster `hotbar` (near the bottom it sits just above it instead of hanging off the edge).

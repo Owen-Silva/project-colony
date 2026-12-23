@@ -20,6 +20,7 @@ const Defs = preload("res://sim/defs.gd")
 const Outposts = preload("res://sim/outposts.gd")
 const MeView = preload("res://game/me_view.gd")
 const Contract = preload("res://ui/contract.gd")
+const CitizenView = preload("res://game/citizen_view.gd")   # tip_spot
 const GameTheme = preload("res://ui/game_theme.gd")
 
 const TPX := Defs.TILE_PX
@@ -295,14 +296,18 @@ func _update_hover(sim, me: int, delta: float) -> void:
 		_hover_t = 0.0
 		var line := land_text(sim, me, tile)
 		GameTheme.set_note(_hover_label, line)
-	var show := _hover_label.text != ""
+	var show: bool = _hover_label.text != "" and not main.on_just_placed()
 	if _hover_layer.visible != show:
 		_hover_layer.visible = show
 	if not show:
 		return
 	var civ_box = _civ_box()
 	GameTheme.fit_note(_hover_box)
-	var p := _hover_pos(scr, _hover_box.size, vp.get_visible_rect().size, civ_box)
+	var view := vp.get_visible_rect().size
+	var p := _hover_pos(scr, _hover_box.size, view, civ_box)
+	var tip: Rect2 = main.hud_colony.tip_rect()
+	if tip.has_area():                        # nits-1224: a building in hand: off its tip and the map's labels
+		p = CitizenView.tip_spot(p, scr, _hover_box.size, view, main.map_labels() + [tip]).round()
 	if _hover_box.position != p:
 		_hover_box.position = p
 

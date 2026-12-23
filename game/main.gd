@@ -2484,7 +2484,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		# fs-int (b): the red "overlaps a building" here is the building just placed; say so instead.
 		map_view.ghost = []
 		colony_view.ghost_kind = ""
-		hud_colony.set_tip("Placed %s. Move to place another." % bd.name, mp, true)
+		hud_colony.set_tip("Placed %s. Move to place another." % bd.name, mp, true, map_labels() + [_placed_rect(size)])
 		return
 	if map_view.visible:
 		map_view.ghost = [build_kind, ghost_tile, ghost_ok]
@@ -2497,7 +2497,27 @@ func _update_ghost_at(mp: Vector2) -> void:
 		text = "%s (L%d): %s" % [Levels.level_name(build_kind, build_lv), build_lv, ColonyHud.cost_text(Levels.cost(build_kind, build_lv))]
 	if err != "":
 		text += "\n" + err
-	hud_colony.set_tip(text, mp, ghost_ok)
+	hud_colony.set_tip(text, mp, ghost_ok, map_labels())
+
+## nits-1224: the words drawn on the world now (waypoint pins, the bandit and army labels), screen px.
+func map_labels() -> Array:
+	if map_view.visible:
+		return []
+	var out: Array = army_view.cue_rects() if army_view != null else []
+	if wp_markers != null:
+		out.append_array(wp_markers.mark_rects())
+	return out
+
+## The building just placed, on screen: its "Placed" tip stands beside it (empty on the map).
+func _placed_rect(size: Vector2i) -> Rect2:
+	if map_view.visible:
+		return Rect2()
+	var px := float(Defs.TILE_PX) * zoom
+	return Rect2(tile_to_screen(_placed_tile) - Vector2(px, px) * 0.5, Vector2(size) * px)
+
+## The mouse is still on the thing just placed: only its tip shows there, not the land's own note too.
+func on_just_placed() -> bool:
+	return _placed_kind != "" and hud_colony.tip_rect().has_area()
 
 # --- Road tool (Build item Contract.ROAD): right press/hold paves, left on a road removes it ----------
 

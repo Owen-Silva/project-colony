@@ -11,6 +11,7 @@ const MC = preload("res://tests/test_map_click.gd")
 const PC = preload("res://tests/test_polish_1210c.gd")
 const WV = preload("res://tests/test_worldview.gd")
 const BorderLayer = preload("res://game/border_layer.gd")
+const LettersButton = preload("res://ui/letters/letters_button.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080)]
@@ -467,3 +468,71 @@ func scene_test_ui_left_civ_borders_have_their_colour(t) -> void:
 	print("SAY ui-left civ border colours %s" % seen)
 	t.check(seen.size() >= 2, "at least two civs looked at")
 	bl.free()
+
+## nits-1224 (look-1223 #14): the "Placed" tip stands beside the building just placed and off the map's labels, and the
+## land's own note does not show on top of it; with a building in hand over free land the note is back, off both.
+func scene_test_ui_left_placed_tip_covers_nothing(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		m.build_mode.enter()
+		m.set_hand("campfire")
+		_settle(m)
+		var free: Array = []
+		var h: Vector2i = m.sim.hero_tile()
+		for dy in range(-5, 6):
+			for dx in range(-8, 9):
+				var q := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if m.my_placement_error("campfire", q.x, q.y, -1) == "":
+					free.append(q)
+		t.check(free.size() >= 2, "%s: free tiles by the hero: %d" % [vp, free.size()])
+		if free.size() < 2:
+			m.get_parent().queue_free()
+			continue
+		var p: Vector2i = free[free.size() / 2]
+		m.mouse_override = m.tile_to_screen(p)
+		m._process(0.016)
+		t.check(m.try_place(), "%s: the campfire is placed at %s" % [vp, p])
+		for i in 600:
+			if m.building_at(p) != 0:
+				break
+			m.sim.step()
+		m.wp_markers.set_process(false)
+		m.wp_markers.canvas.visible = true
+		m.wp_markers._marks.clear()
+		m._process(0.016)
+		var tip: Control = m.hud_colony._tip_box
+		t.check(tip.visible and m.hud_colony.tip.text.begins_with("Placed"), "%s: the tip says '%s'" % [vp, m.hud_colony.tip.text])
+		# a label right where the tip stood
+		var was: Rect2 = tip.get_global_rect()
+		m.wp_markers._marks.assign([Rect2(was.get_center() - Vector2(20, 6), Vector2(40, 12))])
+		m._process(0.016)
+		var tr: Rect2 = tip.get_global_rect()
+		var px: float = Defs.TILE_PX * m.zoom
+		var br := Rect2(m.tile_to_screen(p) - Vector2(px, px) * 0.5, Vector2(m.hand_size()) * px)
+		print("SAY ui-left placed %s: building %s label %s tip %s, before %s" % [vp, br, m.wp_markers._marks[0], tr, was])
+		t.check(_inside(tr, vp) and not tr.intersects(br), "%s: the tip %s and the building %s" % [vp, tr, br])
+		t.check(not tr.intersects(m.wp_markers._marks[0]), "%s: the tip %s and the label %s" % [vp, tr, m.wp_markers._marks[0]])
+		var bl = m.border_layer
+		bl._update_hover(m.sim, m.me, 0.3)
+		t.check(bl.hover_text() == "", "%s: no land note over the thing just placed: '%s'" % [vp, bl.hover_text()])
+		# another free tile: the ghost and the land note show, apart from each other and from a label at the note's spot
+		var other := p
+		for q: Vector2i in free:
+			if m.my_placement_error("campfire", q.x, q.y, -1) == "":
+				other = q
+		m.mouse_override = m.tile_to_screen(other)
+		m.wp_markers._marks.clear()
+		m._process(0.016)
+		bl._update_hover(m.sim, m.me, 0.3)
+		t.check(bl.hover_text() == "Your land", "%s: a building in hand over my land: '%s'" % [vp, bl.hover_text()])
+		var note: Rect2 = bl.hover_rect()
+		m.wp_markers._marks.assign([Rect2(note.get_center() - Vector2(20, 6), Vector2(40, 12))])
+		m._process(0.016)
+		bl._update_hover(m.sim, m.me, 0.3)
+		note = bl.hover_rect()
+		t.check(not note.intersects(m.wp_markers._marks[0]) and not note.intersects(tip.get_global_rect()),
+			"%s: the land note %s, the label %s, the tip %s" % [vp, note, m.wp_markers._marks[0], tip.get_global_rect()])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
