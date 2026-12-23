@@ -197,7 +197,6 @@ func test_sea_whole_trip(t) -> void:
 	t.check(TW._news(s, "They come by sea") == 1 and TW._news(s, place) == 1, "the warning says by sea and where: %s" % place)
 	t.check(TW._news(s, "leave by sea and they stay home") == 1, "so does the demand")
 	t.check(s.world.gen.land_label(_home.x, _home.y) >= 0 and Landing._dry(s, i.sea.beach[0], i.sea.beach[1]) and s.world.gen.is_ocean(i.sea.start[0], i.sea.start[1]), "a dry beach, a start at sea")
-	var ad: int = c.ad + c.away
 	var n := int(i.soldiers)
 	s.colony.stock[0] = maxi(int(s.colony.stock[0]), 60)
 	t.check(TW._go(t, s, s.tick + 2 * DAY, cid, St.MARCH), "leaves")
@@ -218,10 +217,14 @@ func test_sea_whole_trip(t) -> void:
 	t.check(s.army.ships.riding.size() == int(s.civ_war.rows[cid].soldiers) and TW._news(s, "had no craft") == 0, "everybody has a place")
 	t.check(TW._go(t, s, s.tick + DAY, cid, St.HOME), "sails off")
 	var r: Dictionary = s.civ_war.rows[cid]
-	t.check(int(r.arrive_tick) - s.tick == s.civ_war.sea.trip(cid) and s.civ_war._units(s, r).is_empty() and s.army.live == 0, "off the map, craft and all")
+	t.check(int(r.arrive_tick) - int(r.since) == s.civ_war.sea.trip(cid), "home takes %d ticks, the way here %d" % [int(r.arrive_tick) - int(r.since), s.civ_war.sea.trip(cid)])
+	t.check(s.tick - int(r.since) <= 1 and s.civ_war._units(s, r).is_empty() and s.army.live == 0, "off the map, craft and all (%d there)" % s.army.live)
 	t.check(int(r.soldiers) == n and int(r.lost) == 0, "nobody lost (%d of %d)" % [r.soldiers, n])
-	t.check(TW._go(t, s, s.tick + 9 * DAY, cid, St.REST), "gets home")
-	t.check(c.away == 0 and c.ad + c.away >= ad - 1000 and _q(s, cid).is_empty(), "people back, trip forgotten")
+	TW._go(t, s, int(r.arrive_tick) - 60)
+	var ad: int = c.ad          # (just before: over so many days the civ's adults grow old and die on their own)
+	t.check(TW._state(s, cid) == St.HOME and TW._go(t, s, s.tick + 200, cid, St.REST), "gets home")
+	t.check(c.away == 0 and absi(c.ad - ad - n * 1000) < 1000, "%d back to work (adults %d, then %d)" % [n, ad, c.ad])
+	t.check(_q(s, cid).is_empty(), "trip forgotten: %s" % _q(s, cid))
 
 func test_sea_sunk(t) -> void:
 	var w := _angry(t, St.HERE)
