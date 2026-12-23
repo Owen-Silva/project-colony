@@ -34,6 +34,10 @@ line() {   # netem settings, both ways
 }
 SLOW="delay 75ms 10ms loss 2% rate 1mbit"
 line $SLOW || { echo "SERVER TROUBLE BAD no netem on this runner"; exit 1; }
+# The server listens on this machine only; friends reach it through a tunnel program beside it. socat stands in for the tunnel.
+command -v socat >/dev/null || sudo apt-get -qq install -y socat >/dev/null 2>&1 || { sudo apt-get -qq update; sudo apt-get -qq install -y socat >/dev/null 2>&1; }
+command -v socat >/dev/null || { echo "SERVER TROUBLE BAD no socat on this runner"; exit 1; }
+socat TCP-LISTEN:$P,bind=10.99.0.1,reuseaddr,fork,nodelay TCP:127.0.0.1:$P,nodelay &
 echo "--- Eve's line"; sudo ip netns exec eve ping -c 20 -i 0.2 -q 10.99.0.1 | tail -3
 
 T0=$(date +%s)
