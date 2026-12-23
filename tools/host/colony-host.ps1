@@ -85,8 +85,11 @@ function Set-Address($c, [bool]$again) {
         if ($null -eq $a) { throw "That is not an address: $Address. Give a name like play.example.org." }
         $c.address = $a
     } elseif (($again -or $new) -and -not $Unattended -and -not $Restore) {
+        # (Enter keeps what is set: this also runs when somebody only picks another world, and must not lose it unseen)
+        $keep = if ($c.address) { "Enter = keep $($c.address), none = no address" } else { 'Enter = none' }
         do {
-            $a = Clean-Address (Read-Host 'The address friends join through, like play.example.org (the public hostname of your tunnel; Enter = none)')
+            $a = (Read-Host "The address friends join through, like play.example.org (the public hostname of your tunnel; $keep)").Trim()
+            $a = if ($a -eq '') { [string]$c.address } elseif ($a -eq 'none') { '' } else { Clean-Address $a }
             if ($null -eq $a) { Write-Host 'That is not an address.' }
         } while ($null -eq $a)
         $c.address = $a
