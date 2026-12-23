@@ -244,7 +244,7 @@ func _open(sim, sid: int, foe: Array, t: int) -> void:
 
 func _tell(sim, r: Dictionary, text: String) -> void:
 	for p in sim.players:
-		if _foe_of(sim, r, p.pid):
+		if _foe_of(sim, r, p.pid) and (not civs.held.has(int(r.sid)) or int(sim.held_towns.rows[int(r.sid)].pid) == p.pid):   # (a rising is the news of the one who holds the town)
 			sim.diplo._tell(sim, int(r.civ), p.pid, text)
 
 func _row_step(sim, r: Dictionary, foes: Array, t: int) -> void:

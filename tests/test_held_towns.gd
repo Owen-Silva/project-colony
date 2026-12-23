@@ -246,8 +246,8 @@ static func _falls_to(t, s, sid: int, pid: int) -> bool:
 	t.check(ok, "it fell to player %d: %s" % [pid, s.held_towns.asks.get(sid)])
 	return ok
 
-## Two players at war with the same civ, and its capital fell to the first: [sim, civ, capital, village].
-static func _two_at_war(t) -> Array:
+## Two players at war with the same civ, and its town `v` (0 = its capital) fell to the first: [sim, civ, capital, village].
+static func _two_at_war(t, v := 0) -> Array:
 	var w := _villages(t, 1)
 	var s = w[0]
 	if s == null or not WF._second(t, s, w[1]):
@@ -256,7 +256,7 @@ static func _two_at_war(t) -> Array:
 	t.check(TownFight._at_war(s, w[1], 0) and TownFight._at_war(s, w[1], 1), "both are at war with them")
 	TF._level(s, Defs.Difficulty.HARD)
 	var l: Array = s.civs.civs[w[1]].settlements
-	return [s, w[1], int(l[0]), int(l[1])] if _falls_to(t, s, int(l[0]), 0) else [null]
+	return [s, w[1], int(l[0]), int(l[1])] if _falls_to(t, s, int(l[v]), 0) else [null]
 
 ## rev-held 1: he keeps the capital while another player's choice about a village is open: that choice stays his.
 func test_capital_leaves_the_choice_of_another(t) -> void:
@@ -841,3 +841,18 @@ func test_waiting_tax_comes_when_there_is_room(t) -> void:
 	t.check(int(col.stock[Defs.Res.LOGS]) == int(b.colony.stock[Defs.Res.LOGS]) + 12, "12 logs came in: %d, without them %d" % [col.stock[Defs.Res.LOGS], b.colony.stock[Defs.Res.LOGS]])
 	t.check(r.due.is_empty() and int(r.told) == 0 and int(r.days) == days, "nothing waits any more, and no day went by: %s" % r)
 	_same(t, s, "the tax came in")
+
+## rev-held 5: a rising is told to the one who holds the town, not to everybody who is at war with its old civ.
+func test_rising_is_his_news_alone(t) -> void:
+	var w := _two_at_war(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[3]
+	_do(s, "keep", sid)
+	t.check(s.held_towns.holder(sid) == 0, "the village is his")
+	var r: Dictionary = s.held_towns.rows[sid]
+	r.ad = 60000
+	s.held_towns._rise(s, r, 5, s.tick)
+	t.check(s.town_fight.fighting(sid) and TownFight._at_war(s, w[1], 1), "they rise, and the other one is at war with them too")
+	t.check(TW._news(s, " rise! ", 0) == 1 and TW._news(s, " rise! ", 1) == 0, "he hears it, the other one does not: %d, %d" % [TW._news(s, " rise! ", 0), TW._news(s, " rise! ", 1)])
