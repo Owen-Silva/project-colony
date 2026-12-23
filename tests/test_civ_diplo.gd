@@ -13,6 +13,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const TL = preload("res://tests/test_letters.gd")
+const Raids = preload("res://sim/army/raids.gd")
 const DAY := Defs.DAY_TICKS
 
 static func _world(seed := 77):
@@ -340,6 +341,7 @@ func test_diplo_two_players(t) -> void:
 ## tick's own sync), so a joiner who loads right there has the same tables as the host.
 func test_diplo_war_tables_same_tick(t) -> void:
 	var s = _world()
+	s.tick = Raids.PROTECTION_TICKS      # (a new colony's shield keeps it out of its wars: the next test)
 	var cid := _easy(s, 2)
 	_at(s, cid, 20)
 	for i in 3:
@@ -356,7 +358,33 @@ func test_diplo_war_tables_same_tick(t) -> void:
 	t.check(s.diplo.war(0, f), "a real step declared the war")
 	var q = Sim.new()
 	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "loads")
-	t.check(s.army.HOS[f] == 1 and q.army.HOS == s.army.HOS and q.army.HOSM == s.army.HOSM, "the same tables at once")
+	t.check(s.army.HOS[f] == 1, "the army knows of the war at once")
+	t.check(q.army.HOS == s.army.HOS and q.army.HOSM == s.army.HOSM, "the same tables at once")
+
+## A war that starts under a new colony's shield counts from the tick the shield ends. Who loads at any tick round both has the
+## host's tables.
+func test_diplo_war_tables_shield_ends(t) -> void:
+	var s = _world()
+	var cid := _easy(s, 2)
+	_at(s, cid, 20)
+	var f := AD.Faction.CIV_FIRST + cid
+	for i in 3:
+		var d := _signed(s, cid, [{"k": "ally"}], 0)
+		_do(s, 0, Commands.diplo_break(s.tick, int(d.id)))
+	_run(s, int(s.diplo.rows[cid * 8][Diplo.WARN]) + DAY - 1)
+	for i in 3:
+		_step_and_join(t, s)
+	t.check(s.diplo.war(0, f) and s.raids.colony_shielded(0, s.tick) and s.army.HOS[f] == 0, "war, but the shield holds")
+	_run(s, Raids.PROTECTION_TICKS - 3)
+	for i in 6:
+		_step_and_join(t, s)
+		t.check(s.army.HOS[f] == int(s.tick >= Raids.PROTECTION_TICKS), "tick %d: in the war is %d" % [s.tick, s.army.HOS[f]])
+
+static func _step_and_join(t, s) -> void:
+	s.step()
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "loads")
+	t.check(q.army.HOS == s.army.HOS and q.army.HOSM == s.army.HOSM, "tick %d: the same tables" % s.tick)
 
 ## join-3: the only player with dealings starts over, then somebody joins. The next paper has the same number on both.
 func test_diplo_save_after_restart(t) -> void:
