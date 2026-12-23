@@ -736,11 +736,14 @@ static func crew_money_text(hired: int, cls: Array, fmt: Callable) -> String:
 		total += w * p
 		jobs += w
 		if w > 0:
-			parts.append("%d %s x %s" % [w, CLS_WORD[i] if i < CLS_WORD.size() else "worker", fmt.call(p)])
-	# lane v021-govfix C2: plain wording, "4 crew (20 public jobs: 17 labour x 12.00 + 3 skilled x 21.60) = 268.80 TRF a day"
+			parts.append("%d %s job%s at %s" % [w, CLS_WORD[i] if i < CLS_WORD.size() else "other", "" if w == 1 else "s", fmt.call(p)])
+	# lane nits-1224 (look-1223 #21): the people first, then the sum: "4 people fill 20 public jobs. Pay: 17 labour jobs at
+	# 12.00 TRF + 3 skilled jobs at 21.60 TRF = 268.80 TRF a day."
+	var who := "1 person" if hired == 1 else "%d people" % hired
 	if parts.is_empty():
-		return "%d crew (no public jobs) = %s a day." % [hired, fmt.call(total)]
-	return "%d crew (%d public job%s: %s) = %s a day." % [hired, jobs, "" if jobs == 1 else "s", " + ".join(parts), fmt.call(total)]
+		return "%s on the crew, no public jobs filled. Pay = %s a day." % [who, fmt.call(total)]
+	return "%s fill%s %d public job%s. Pay: %s = %s a day." % [who, "s" if hired == 1 else "", jobs, "" if jobs == 1 else "s",
+		" + ".join(parts), fmt.call(total)]
 
 ## Lane v021-govfix C2: the money note turns red only when the treasury cannot pay the day's public wage bill.
 static func crew_money_short(treasury: int, bill: int) -> bool:
@@ -750,8 +753,8 @@ const CLS_WORD := ["labour", "skilled", "professional"]
 
 ## Lane v021-crewwage: the line under the money line: the public jobs, the treasury, and anyone leaving at sunrise.
 static func crew_money_note(posts: int, heads: int, treasury: String, leaving: int, scale: int) -> String:
-	var t := "Each crew member is %d public jobs in the economy: %d jobs, %d filled. The treasury holds %s." % [scale,
-		posts, heads, treasury]
+	var t := "One person does the work of %d public jobs. The town has %d public job%s and %d %s filled. The treasury holds %s." % [
+		scale, posts, "" if posts == 1 else "s", heads, "is" if heads == 1 else "are", treasury]
 	if leaving > 0:
 		t += " %d leaving at sunrise, paid one last day." % leaving
 	return t
