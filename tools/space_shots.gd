@@ -168,25 +168,29 @@ func _people() -> Array:
 func _town() -> void:
 	var row: Array = []
 	var x := 60.0
+	var top := 330                                    # room for the tallest tower
+	for l in [5, 6]:
+		top = maxi(top, LevelArt.origin(LevelArt.image("home", l)).y + 12)
+	var f := float(top + 360)
 	for q in [["home", 3], ["home", 4], ["workshop", 4], ["storage", 4], ["farm", 4], ["home", 5], ["home", 6]]:
 		var im := LevelArt.image(q[0], q[1])
-		row.append([im, LevelArt.origin(im), LevelArt.shadow(im), LevelArt.origin(im), Vector2(x, 330)])
+		row.append([im, LevelArt.origin(im), LevelArt.shadow(im), LevelArt.origin(im), Vector2(x, top)])
 		x += 118.0
 	var art = Art.build(Art.ART_SEED, true)
-	var items: Array = [["pad", Vector2(110, 690)], ["pad.arms", Vector2(110, 690)], ["rocket", Vector2(110, 635)],
-		["home.a", Vector2(270, 690)], ["home.b", Vector2(370, 690)], ["store", Vector2(480, 690)], ["greenhouse", Vector2(600, 690)],
-		["drill.ice1", Vector2(722, 690)], ["lander", Vector2(830, 690)],
-		["suit.settler.s.stand", Vector2(425, 712)], ["suit.hero.e2", Vector2(320, 712)], ["suit.settler.e0", Vector2(545, 712)]]
+	var items: Array = [["pad", Vector2(110, f)], ["pad.arms", Vector2(110, f)], ["rocket", Vector2(110, f - 55)],
+		["home.a", Vector2(270, f)], ["home.b", Vector2(370, f)], ["store", Vector2(480, f)], ["greenhouse", Vector2(600, f)],
+		["drill.ice1", Vector2(722, f)], ["lander", Vector2(830, f)],
+		["suit.settler.s.stand", Vector2(425, f + 22)], ["suit.hero.e2", Vector2(320, f + 22)], ["suit.settler.e0", Vector2(545, f + 22)]]
 	for night in [false, true]:
 		var extra: Array = []
 		x = 225.0
 		for who in ["colonist/idle", "hero/idle"]:
 			if art.has(who):
 				var sp = art.make_sprite(who)
-				sp.position = Vector2(x, 712)
+				sp.position = Vector2(x, f + 22)
 				extra.append(sp)
 				x += 450.0
-		_save(await _shot(items, Vector2i(880, 730), "grass", night, 1.0, extra, row), "town_" + ("night" if night else "day"))
+		_save(await _shot(items, Vector2i(900, top + 400), "grass", night, 1.0, extra, row), "town_" + ("night" if night else "day"))
 	var three: Array = [row[1], row[2], row[5]]
 	for i in 3:
 		three[i] = three[i].duplicate()

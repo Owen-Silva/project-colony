@@ -170,7 +170,7 @@ static func lights(n: String) -> Array:
 		"greenhouse":
 			return [[Vector2i(0, -44), 3.6, 0.95], [Vector2i(0, -4), 2.6, 0.6]]
 		"drill.ice", "drill.ore":
-			return [[Vector2i(-30, -12), 2.8, 0.95]]
+			return [[Vector2i(-30, -12), 2.8, 0.95], [Vector2i(12, -30), 2.8, 0.8]]   # the hut, the work light on the bit
 		"store":
 			return [[Vector2i(-6, -8), 3.4, 1.0]]
 	return []
