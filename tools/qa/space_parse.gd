@@ -2,10 +2,10 @@ extends SceneTree
 ## Loads every script of the space screens, so one run names all that don't parse ("PARSE BAD <file>", closing "PARSE GATE OK|BAD").
 
 const FILES := ["ui/pad_panel.gd", "ui/load_screen.gd", "ui/space_map.gd", "ui/space_map_art.gd", "ui/landing_picker.gd", "ui/flight_screen.gd",
-	"ui/ship_card.gd", "ui/away_card.gd", "ui/players_panel.gd", "ui/tech_screen.gd", "ui/colony_hud.gd", "ui/contract.gd", "ui/waypoint_dialog.gd",
+	"ui/ship_card.gd", "ui/away_card.gd", "ui/army_banner.gd", "ui/hud.gd", "ui/players_panel.gd", "ui/tech_screen.gd", "ui/colony_hud.gd", "ui/contract.gd", "ui/waypoint_dialog.gd",
 	"game/space_ui.gd", "game/planet_view.gd", "game/ship_view.gd", "game/space_view.gd", "game/tall_fade.gd", "game/minimap.gd", "game/map_view.gd",
 	"game/colony_view.gd", "game/hero_predict.gd", "game/me_view.gd", "game/sleep.gd", "game/qol_wp.gd", "game/audio/sfx_events.gd", "game/main.gd",
-	"tools/qa/space_rig.gd", "tools/qa/space_flight_qa.gd", "tools/qa/mp_space.gd", "tools/qa/space_map_qa.gd", "tools/helper_guide_text.gd"]
+	"tools/qa/space_rig.gd", "tools/qa/space_flight_qa.gd", "tools/qa/mp_space.gd", "tools/qa/space_map_qa.gd", "tools/helper_guide_text.gd", "tests/test_space_banner.gd"]
 
 func _init() -> void:
 	var bad := 0

@@ -547,6 +547,7 @@ func _add_screens() -> void:
 		var r: Control = scr.root
 		r.visibility_changed.connect(func(): hud.status_off("screen%d" % r.get_instance_id(), r.visible))
 	_army_ui_init()   # army-ui
+	space_ui.banner(hud.army_banner)
 
 ## Minimap hook: the map lane's game/minimap.gd joins the HUD when it exists (N toggles it).
 func _add_minimap() -> void:
@@ -2744,7 +2745,7 @@ func deselect() -> void:
 		hud_colony.panel.visible = false
 
 func request_cancel_selected() -> void:
-	if selected_id != 0:
+	if selected_id != 0 and my_colony() != null:   # no town of mine on the planet I look at: nothing here is mine to cancel
 		if ColonyHud.family_keeps(sim, my_building(selected_id)):   # lane v021-uipolish
 			hud.toast(ColonyHud.FAMILY_KEEPS_TOAST)
 			return
@@ -3517,6 +3518,12 @@ func _army_ui_init() -> void:
 	var keys := map_view.find_child("MapKeys", true, false) as Control
 	if keys != null:
 		squad_chips.beside.append(keys)               # and left of the map's key card
+	hud.army_banner = preload("res://ui/army_banner.gd").new()   # "Kaekhe's army is here: 14 soldiers" [Show]
+	hud.army_banner.hud = hud
+	hud.army_banner.sim_fn = func(): return sim if playing else null
+	hud.army_banner.me_fn = func(): return me
+	hud.army_banner.show_army.connect(func(tx: int, ty: int): _army_ui_look(tx, ty))
+	hud.root.add_child(hud.army_banner)
 	army_overlay = preload("res://ui/map_overlays.gd").new()
 	add_child(army_overlay)
 	army_overlay.command.connect(_enqueue_ui_command)

@@ -361,6 +361,60 @@ func _back() -> void:
 		check("the rocket is on my pad again", Pad.state(uni.home.colony.building(int(pad.id))) == Pad.FILLING, str(uni.home.colony.building(int(pad.id)).get("rk")))
 		check("no ship is left", uni.ships(main.me).is_empty(), str(uni.ships(main.me)))
 
+## An army stands at my town while I look at the other planet: the card names the planet and Show brings me to the army.
+## The army is a row put in by hand (the clock stands still meanwhile); the text and the button are the game's.
+func _army_elsewhere(to: int) -> void:
+	var s = main.uni.home
+	var cids: Array = s.civs.civ_ids() if s.civs != null else []
+	var c = s.colony
+	if cids.is_empty() or c == null or s.civ_war == null:
+		print("FLYQA SKIP the army card: no civilization in this world")
+		return
+	var cid := int(cids[0])
+	s.players[0].trade.meet(s, cid, "test")
+	await _press("PlanetButton")
+	await qa.until(func(): return main.space_ui.here() == to, 6.0)
+	await qa.wait(1.0)
+	s.paused = true
+	var r := {"cid": cid, "pid": 0, "state": 3, "kinds": [], "loot": [], "squads": []}
+	for k in s.civ_war.K_INT:
+		if not r.has(k):
+			r[k] = 0
+	r.state = int(s.civ_war.St.HERE)
+	r.since = s.tick
+	r.soldiers = 14
+	r.tx = c.home.x
+	r.ty = c.home.y
+	r.ex = posmod(c.home.x + 18, s.Defs.WORLD_W)
+	r.ey = c.home.y
+	var had = s.civ_war.rows.get(cid)
+	s.civ_war.rows[cid] = r
+	await qa.wait(1.5)
+	var box = main.hud.army_banner
+	check("the army card is up on the other planet", box.visible and box.col.get_child_count() == 1)
+	if box.col.get_child_count() == 1:
+		var text: String = box.col.get_child(0).get_node("Words").text
+		check("it names the planet and the soldiers", text.contains("your town on %s: 14 soldiers" % main.uni.body_name(0)), text)
+		check("it fits the window", Rect2(Vector2.ZERO, box.get_viewport_rect().size).encloses(box.get_global_rect()), str(box.get_global_rect()))
+		await qa.shot("35-army-elsewhere")
+		await qa.click(box.col.get_child(0).get_node("Show").get_global_rect().get_center())
+		await qa.wait(1.2)
+		check("Show brings me home, to the army", main.sim == s and main.command.active and main.space_ui.here() == 0)
+		check("and there it says is here", box.col.get_child_count() == 1 and box.col.get_child(0).get_node("Words").text.contains("is here: 14"))
+		await qa.shot("36-army-shown")
+	s.civ_war.rows.erase(cid)
+	if had != null:
+		s.civ_war.rows[cid] = had
+	s.paused = false
+	await qa.wait(0.5)
+	await qa.esc_clear()
+	if main.command.active:
+		await qa.tap(KEY_ESCAPE)
+	if main.sim != s:
+		await _press("PlanetButton")
+	await qa.wait(1.0)
+	check("the hero has the camera again", main.sim == s and not main.command.active)
+
 func _press_ship() -> void:
 	var sp = qa.world_point(_ship().at + Vector2i(0, -2))
 	if sp != null:
@@ -400,6 +454,7 @@ func _switch() -> void:
 	await qa.wait(1.0)
 	check("and home again", main.space_ui.here() == 0 and main.sim == uni.home and not main.hero_away())
 	await qa.shot("34-switch-back")
+	await _army_elsewhere(to)
 	var ms: Array = []
 	var slow: Array = []
 	var n0 := 0

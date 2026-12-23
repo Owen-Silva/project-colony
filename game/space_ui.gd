@@ -289,6 +289,14 @@ func _flight(what: String, pad: int) -> void:
 
 # ---------------------------------------------------------------- the travel map
 
+## The card about armies at my town (ui/army_banner.gd) looks at every planet that is awake, not only at the one on
+## screen, and its Show button turns my screen there first.
+func banner(card_) -> void:
+	card_.uni_fn = func(): return main.uni
+	card_.turn_fn = func(id: int) -> bool:
+		view.visit(id)
+		return main.sim == main.uni.bodies.get(id)
+
 ## Is there anything to look at up there: a pad of mine, a ship of mine, a second planet.
 func has_space() -> bool:
 	if main.sim == null:
