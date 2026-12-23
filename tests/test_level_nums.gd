@@ -10,6 +10,7 @@ const Sim = preload("res://sim/sim.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const Relations = preload("res://sim/army/relations.gd")
+const NT = preload("res://tests/test_notables.gd")
 const TS = preload("res://tests/test_citizens_storage.gd")
 
 const STONE := Defs.Res.STONE
@@ -291,3 +292,21 @@ func test_level_nums_stump_plot_by_level(t) -> void:
 	b["kind"] = "stone_house"
 	b["lv"] = 4
 	_eq(t, cit.gov._stump_plot(cit, fam).size, Vector2i(3 + r, 3 + r), "an apartment block's plot")
+
+func test_level_nums_family_property_by_level(t) -> void:
+	var w: Dictionary = NT._made(2)
+	var n = w.e.notables
+	n._cit = w.c.cit
+	var one: int = n._property(1)
+	t.check(one > 0, "family 1's wood house is worth something (%d)" % one)
+	w.c.blds[0]["kind"] = "stone_house"
+	w.c.blds[0]["lv"] = 4
+	var want := 0
+	var cost: Array = Levels.cost("stone_house", 4)
+	for r in Defs.RES_COUNT:
+		var g: int = NT.DE.good_of_res(r)
+		if g >= 0:
+			want += int(cost[r]) * int(w.e.market.prices[g])
+	_eq(t, n._property(1), want, "an apartment block counts at its own level's cost")
+	t.check(want > one, "more than the wood house (%d, %d)" % [want, one])
+	n._end()

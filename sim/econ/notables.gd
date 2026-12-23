@@ -26,6 +26,7 @@ const Firms = preload("res://sim/econ/firms.gd")
 const Officials = preload("res://sim/econ/officials.gd")
 const Names = preload("res://sim/names.gd")
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 
 const TOP_FIRMS := 5
@@ -52,7 +53,7 @@ var hold := HOLD_DAYS              # not saved: only tests of the other rules sh
 
 # Transient, valid only inside day() / recognise().
 var _cit = null
-var _val := {}                     # building kind -> mills (lookup only)
+var _val := {}                     # building kind (and a grown one's level) -> mills (lookup only)
 var _prop := PackedInt64Array()    # hid -> property, mills
 var _bid_firm := {}                # workplace building id -> fid (lookup only)
 var _frow := {}                    # fid -> workplace building id (lookup only)
@@ -305,17 +306,19 @@ func _wealthiest(si: int) -> int:
 
 # --- Wealth ---------------------------------------------------------------------------------------------------------
 
-## What a building's materials cost at today's prices, mills.
-func _kind_value(kind: String) -> int:
-	if _val.has(kind):
-		return int(_val[kind])
+## What building b's materials cost at today's prices, mills: at its own level when it has grown.
+func _bld_value(b: Dictionary) -> int:
+	var kind := String(b.kind)
+	var key := "%s:%d" % [kind, int(b.lv)] if b.has("lv") else kind
+	if _val.has(key):
+		return int(_val[key])
 	var v := 0
-	var cost: Array = Defs.bdef(kind).cost
+	var cost: Array = Levels.cost(kind, int(b.lv)) if b.has("lv") else Defs.bdef(kind).cost
 	for r in mini(cost.size(), Defs.RES_COUNT):
 		var g := DE.good_of_res(r)
 		if g >= 0:
 			v += int(cost[r]) * int(econ().market.prices[g])
-	_val[kind] = v
+	_val[key] = v
 	return v
 
 ## The family's finished buildings. A workplace that became a company is left out: it counts through the company.
@@ -326,7 +329,7 @@ func _property(hid: int) -> int:
 			continue
 		var b: Dictionary = _cit.host.cit_building_pos(bid)
 		if not b.is_empty() and bool(b.done):
-			v += _kind_value(String(b.kind))
+			v += _bld_value(b)
 	return v
 
 func _families() -> void:
