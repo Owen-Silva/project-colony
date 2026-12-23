@@ -319,6 +319,45 @@ func test_planet_rules_toxic_save_and_ship(t) -> void:
 	t.check(v.state_hash() == u.state_hash(), "the loaded game plays on the same")
 	print("PLANETRULES toxic digest=%d" % s.state_hash())
 
+const GameTheme = preload("res://ui/game_theme.gd")
+
+## The Breath bar (toxic air and swimming use the same one) never stands under the "Choose a goal" cards: beside Health,
+## or just above it while the cards are on that spot.
+func scene_test_planet_rules_breath_bar_clear_of_goal_cards(t) -> void:
+	var ui = load("res://tests/test_ui_left.gd").new()
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in ui.SIZES:
+		var m = ui._main_at(t, vp)
+		m.hud_survival.close_help()
+		m.get_node("Alerts").poll()
+		var goals = m.get_node("GoalCards")
+		var s = m.sim
+		var k := float(GameTheme.ui_scale)
+		var bar: Control = m.hud_survival.breath_bar
+		for tile in [Defs.Terrain.GRASS, Defs.Terrain.WATER]:
+			var what := "%s, %s" % [vp, "swimming" if tile == Defs.Terrain.WATER else "toxic air"]
+			s.world.set_tile(s.hero_x >> 8, s.hero_y >> 8, tile)
+			s.hero_air = FULL / 2
+			ui._settle(m, [goals.root])
+			goals.refresh()
+			ui._settle(m, [goals.root])
+			var r := bar.get_global_rect()
+			var health: Rect2 = m.hud_survival.hp_bar.get_global_rect()
+			var pack: Rect2 = m.hud_colony.pack_box.get_global_rect()
+			print("PLANETRULES breath %s: bar %s, goals %s %s, health %s, pack %s" % [what, r, goals.shown, goals.placed, health, pack])
+			t.check(goals.shown == "strip" and goals.placed.has_area(), "%s: the goal cards are open (%s)" % [what, goals.shown])
+			t.check(bar.is_visible_in_tree() and ui._inside(r, vp), "%s: the bar %s shows, on screen" % [what, r])
+			t.check(not r.intersects(goals.placed), "%s: the bar %s is clear of the goal cards %s" % [what, r, goals.placed])
+			t.check(not r.intersects(health) and not (m.hud_colony.pack_box.is_visible_in_tree() and r.intersects(pack)),
+				"%s: the bar %s is clear of Health %s and the pack %s" % [what, r, health, pack])
+			goals._show("")
+			ui._settle(m, [goals.root])
+			r = bar.get_global_rect()
+			t.check(r == Rect2(vp.x * 0.5 - 222 * k, health.position.y, 85 * k, health.size.y),
+				"%s: without the cards it is back beside Health (%s, %s)" % [what, r, health])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 # --- Weather ---------------------------------------------------------------------------------------------------------
 
 const Weather = preload("res://sim/weather.gd")

@@ -2,7 +2,8 @@ extends SceneTree
 ## Lane planet-rules: the real game on a toxic planet (Breath bar, the 30 second warning, no air left) and the planet
 ## card of the space map with the longest words.
 ##   <godot> --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/planet_rules_shots.gd -- --no-title --out=shots --tag=720
-## Files: <tag>_breath.png, <tag>_warning.png, <tag>_noair.png, <tag>_card_<n>.png. Prints PLANETRULESSHOT lines.
+## Files: <tag>_breath.png, <tag>_warning.png, <tag>_noair.png, <tag>_swim.png (all with the goal cards open),
+## <tag>_nocards.png (a goal turned away), <tag>_card_<n>.png. Prints PLANETRULESSHOT lines with the bar's rectangle.
 
 const Defs = preload("res://sim/defs.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
@@ -42,6 +43,17 @@ func _run() -> void:
 	s.hero_air = FULL
 	await create_timer(1.2).timeout
 	await _shot("noair")
+	var at := Vector2i(s.hero_x >> 8, s.hero_y >> 8)
+	for y in range(-3, 4):
+		for x in range(-3, 4):
+			s.world.set_tile(at.x + x, at.y + y, Defs.Terrain.WATER)
+	s.hero_air = FULL / 10
+	await create_timer(1.2).timeout
+	await _shot("swim")
+	s.players[0].goals.dismissed = true
+	s.hero_air = FULL / 10
+	await create_timer(1.2).timeout
+	await _shot("nocards")
 	main.queue_free()
 	await process_frame
 	await _cards()
@@ -82,4 +94,9 @@ func _cards() -> void:
 func _shot(what: String) -> void:
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(out.path_join("%s_%s.png" % [tag, what]))
-	print("PLANETRULESSHOT %s %s" % [tag, what])
+	var where := ""
+	if is_instance_valid(main) and not main.is_queued_for_deletion():
+		var bar: Rect2 = main.hud_survival.breath_bar.get_global_rect()
+		var goals = main.get_node("GoalCards")
+		where = "bar %s goals %s %s crossing %s" % [bar, goals.shown, goals.placed, bar.intersects(goals.placed)]
+	print("PLANETRULESSHOT %s %s %s" % [tag, what, where])

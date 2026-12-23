@@ -305,6 +305,7 @@ func _update_breath(sim) -> void:
 	breath_bar.visible = pct >= 0 and hp_bar.visible
 	if not breath_bar.visible:
 		return
+	_place_breath()                    # the goal cards open and close
 	if _breath_k != GameTheme.ui_scale:
 		# the Health capsule's art with a water-blue bubble medallion (not the red gem) and a water-blue fill;
 		# empty: the fill flashes health red / dark red
@@ -318,6 +319,31 @@ func _update_breath(sim) -> void:
 	breath_bar.add_theme_stylebox_override("fill", _breath_fill if not empty \
 		else (_breath_red if (Time.get_ticks_msec() / 500) % 2 == 0 else _breath_dim))
 	breath_label.text = "Breath" if not empty else ("No air!" if _on_land(sim) else "Drowning!")
+
+## Breath sits left of Health. Just above Health's right end instead when that spot is taken: a narrow window (320 art
+## px) has no room there (222 art px from the centre), and an open goal column ("Choose a goal") may stand on it.
+func _place_breath() -> void:
+	var k := float(GameTheme.ui_scale)
+	var view := root.size
+	if (view.x <= 0.0 or view.y <= 0.0) and is_inside_tree():
+		view = get_viewport().get_visible_rect().size
+	var spot := Rect2(-222 * k, hp_bar.offset_top, 85 * k, 18 * k)      # from the bottom centre of the window
+	var above := Rect2(hp_bar.offset_right - 85 * k, hp_bar.offset_top - 20 * k, 85 * k, 18 * k)
+	if view.x >= 320.0:                # (smaller: no size yet, or a test window: beside Health)
+		var from := Vector2(view.x * 0.5, view.y)
+		var goals := _goal_rect()
+		if view.x * 0.5 < (222 + 2) * k or (goals.intersects(Rect2(spot.position + from, spot.size))
+				and not goals.intersects(Rect2(above.position + from, above.size))):
+			spot = above
+	breath_bar.offset_left = spot.position.x
+	breath_bar.offset_right = spot.end.x
+	breath_bar.offset_top = spot.position.y
+	breath_bar.offset_bottom = spot.end.y
+
+## The goal column on screen (ui/goal_cards.gd), empty while it is hidden.
+func _goal_rect() -> Rect2:
+	var goals = get_parent().get_node_or_null(^"GoalCards") if get_parent() != null else null
+	return goals.placed if goals != null else Rect2()
 
 ## The Controls card hangs under the clock card at the left edge (it was centred on the left edge, so its ~280
 ## art px reached up over the clock card at 360 art px tall). Re-placed when it shows and when the clock card
@@ -364,20 +390,7 @@ func _layout() -> void:
 	ko_label.offset_bottom = hp_bar.offset_top - 3 * k
 	ko_label.offset_top = ko_label.offset_bottom - 18 * k
 	breath_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	breath_bar.offset_right = -137 * k
-	breath_bar.offset_left = -222 * k
-	breath_bar.offset_bottom = hp_bar.offset_bottom
-	breath_bar.offset_top = hp_bar.offset_top
-	# v0.2.3 polish: a narrow window (320 art px) has no room left of the health bar (222 art px from the centre):
-	# Breath sits just above the health bar's right end instead. Desktop sizes keep it beside Health.
-	var vw := root.size.x if root != null and root.size.x > 0.0 else (get_viewport().get_visible_rect().size.x if is_inside_tree() else 0.0)
-	if vw < 320.0:
-		vw = 1.0e9                     # no size yet / below the smallest supported window (test windows): desktop rule
-	if vw * 0.5 < (222 + 2) * k:
-		breath_bar.offset_right = hp_bar.offset_right
-		breath_bar.offset_left = hp_bar.offset_right - 85 * k
-		breath_bar.offset_bottom = hp_bar.offset_top - 2 * k
-		breath_bar.offset_top = breath_bar.offset_bottom - 18 * k
+	_place_breath()
 	var sb := GameTheme._box(Color(0.6, 0.12, 0.08, 0.94), GameTheme.INK, k, 2 * k, 5.0 * k)
 	banner.add_theme_stylebox_override("panel", sb)
 	_place_banner(true)

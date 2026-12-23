@@ -3408,6 +3408,7 @@ func _army_ui_init() -> void:
 	squad_chips.changed.connect(_army_ui_changed)
 	squad_chips.look_at.connect(_army_ui_look)
 	squad_chips.above.append(hud_survival.hp_bar)    # the strip sits over the hero's bars, not on them
+	squad_chips.above.append(hud_survival.breath_bar) # nor on Breath, when it stands above Health
 	squad_chips.above.append(hud_colony.pack_box)
 	squad_chips.above.append(hud_survival.ko_label)   # play-fix: nor on "Knocked out: back at base in N s" above them
 	squad_chips.name_line = hud_colony.menu_bar.item_name   # fs-int (c): never over the hand's name line
