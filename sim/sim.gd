@@ -3244,6 +3244,8 @@ func to_dict() -> Dictionary:
 		for i in range(1, players.size()):
 			pl.append(_player_id(players[i]).merged(_player_dict(players[i])))
 		d["players"] = pl
+	elif not players[0].present:
+		d["absent"] = true   # SPACE: optional, a player without a name whose hero is on another planet or aboard a ship
 	if world.gen_ver >= 2:   # BIO-WIDE (save v7): the planet's start set, slot order; missing = the v6 4-6 roll
 		d["biomes"] = world.biome_set().hex_encode()
 		var pp: Dictionary = world.gen.params_to_save()   # SPACE: the planet's settings (optional: absent = home planet)
@@ -3426,6 +3428,9 @@ func from_dict(d: Dictionary) -> void:
 	players[0].goals.load_save(d.get("goals"))   # lane goal-cards: no key = no goal
 	if typeof(d.get("players")) == TYPE_ARRAY:   # MP-CORE (net/MP_CONTRACT.md 5): no key = one player
 		_load_players(d["players"])
+	elif bool(d.get("absent", false)):   # SPACE
+		players[0].present = false
+		players[0].explore.hero_on = false
 	for p in players:   # relations.gd H13: rebuild every unsaved colony slot (saved ones are kept)
 		if p.colony != null:
 			relations.ensure_colony(p.pid, p.joined)
