@@ -911,9 +911,21 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 	if kind == "farm" and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind}).is_empty():
 		return "no soil for fields here"
 	if remote:
-		return Outp.site_reach_error(self, kind, x, y, s)   # v0.2.3 outposts: reach rule for a site in a claim
+		var re: String = Outp.site_reach_error(self, kind, x, y, s)   # v0.2.3 outposts: reach rule for a site in a claim
+		return outpost_short() if re == "" and is_op else re
 	if _enclosed(posmod(x, Defs.WORLD_W), y, s) or _cut_off(posmod(x, Defs.WORLD_W), y, s):
 		return "colonists can't reach it"
+	return ""
+
+## words-1222: an outpost is far away, so it is not started while the town's store has none at all of a good it costs
+## (a part of it is enough to start): "no stone, an outpost needs 20" ("" = fine). Sim state only, so every machine agrees.
+func outpost_short() -> String:
+	if sandbox:
+		return ""
+	var cost: Array = Defs.bdef(Outp.KIND).cost
+	for r in cost.size():
+		if int(cost[r]) > 0 and int(stock[r] if cit_host == null else cit_host.cit.held(0, r)) <= 0:
+			return "no %s, an outpost needs %d" % [Defs.RES_NAMES[r], int(cost[r])]
 	return ""
 
 # --- v0.2.3 transport (sim/transport/API.md 2, 6) ----------------------------------------------------------------

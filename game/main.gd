@@ -830,7 +830,7 @@ func _process(delta: float) -> void:
 	# The speed/toast badge: under the minimap (top right in the map: its help line sits bottom right), left of an open building panel.
 	var badge_below: float = minimap.get_global_rect().end.y if minimap is Control and minimap.visible else -1.0
 	var badge_spot: Vector2 = hud_colony.status_spot()
-	hud.set_status_right(badge_spot.x)
+	hud.set_status_right(hud_colony.badge_right())   # words-1222: left of a tall panel, never over its title
 	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
 
 	if playing and not frozen and not bench_on:

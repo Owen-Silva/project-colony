@@ -492,7 +492,40 @@ func hide_first() -> void:
 	_sig = ""
 	refresh()
 
+## One step left: the text of that step for its small line (without the page inside the window; the tip has it all).
+static func first_line(rows: Array) -> String:
+	var left: Array = rows.filter(func(r): return not bool(r[1]))
+	return String(left[0][0]).get_slice(", ", 0) if left.size() == 1 else ""
+
+## words-1222: the card for a single step that is left (or for "done") is one small line, not the whole list.
+func _build_first_line(rows: Array) -> void:
+	var nxt := -1
+	for i in rows.size():
+		if not bool(rows[i][1]):
+			nxt = i
+	var pan := _panel()
+	pan.name = "FirstSteps"
+	col.add_child(pan)
+	_trim_pad(pan)
+	var hb := HBoxContainer.new()
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pan.add_child(hb)
+	var l := _label(hb, "")
+	l.name = "FirstTitle" if nxt < 0 else "First%d" % nxt
+	l.text = FIRST_TITLE + ": done" if nxt < 0 else _wrap(l, "> " + first_line(rows), GameTheme.px(CARD_TEXT_W))
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if nxt >= 0:
+		l.add_theme_color_override("font_color", NEXT_COL)
+		pan.tooltip_text = String(rows[nxt][0])
+	var x := _button("x", "Hide this step (it ticks off by itself)", hide_first)
+	x.name = "FirstHide"
+	hb.add_child(x)
+
 func _build_first(rows: Array) -> void:
+	if rows.filter(func(r): return not bool(r[1])).size() <= 1:
+		_build_first_line(rows)
+		return
 	var pan := _panel()
 	pan.name = "FirstSteps"
 	col.add_child(pan)                           # in the tree first: _wrap measures with the theme's pixel font

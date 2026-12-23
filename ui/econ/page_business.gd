@@ -138,7 +138,7 @@ func build() -> void:
 	nat_btn = EUI.button(ar, "Nationalise")
 	nat_btn.name = "Nationalise"
 	nat_btn.pressed.connect(_nationalise)
-	priv_btn = EUI.button(ar, "Privatise")
+	priv_btn = EUI.button(ar, "Sell it")
 	priv_btn.name = "PrivatiseFirm"
 	priv_btn.pressed.connect(_privatise_selected)
 	ctl_btn = EUI.button(ar, "Jobs & pay")
@@ -700,7 +700,7 @@ func _public_list() -> void:
 		jl.mouse_filter = Control.MOUSE_FILTER_PASS
 		jl.tooltip_text = "%d jobs cost the treasury %s a day in public wages." % [jobs, money(cost)]
 		EUI.spacer(h)
-		var b := EUI.button(h, "Privatise")
+		var b := EUI.button(h, "Sell it")
 		b.name = "Privatise_%d" % bldg
 		b.tooltip_text = "Sell %s as a new private company. The treasury gets the price; its workers move to the company payroll." % nm
 		var bid := bldg
