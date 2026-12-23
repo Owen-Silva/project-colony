@@ -43,7 +43,7 @@ const LEAVE_PCT := 10               # of the people go on the first day ...
 const LEAVE_PER_HOUSE := 2          # ... and this many more for every house that was broken
 const LEAVE_MOST := 40
 
-const RISE_PCT := 25                # of the grown-ups take up arms
+const RISE_PCT := 15                # of the grown-ups take up arms
 const RISE_LOST_TICKS := 1800       # a minute without a soldier of his in the town and it is lost
 const RISE_DOWN_TICKS := 600         # so long none of them has the nerve to fight: it is put down
 const RISE_MOST_TICKS := DAY        # so long they fight at most; then the people have won

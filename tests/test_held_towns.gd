@@ -368,12 +368,14 @@ func test_rising(t) -> void:
 
 ## Too few soldiers lose the town, as many as the panel asks for keep it.
 func test_rising_strength(t) -> void:
-	for e in [[36, 2], [36, 4], [36, 6], [48, 3], [48, 5], [48, 6], [60, 3], [60, 6], [60, 7]]:
+	for e in [[36, 1, false], [36, 4, true], [48, 1, false], [48, 5, true], [60, 2, false], [60, 3, null], [60, 6, true], [60, 8, true]]:
 		var w := _fallen(t, 1)
 		if w[0] == null:
 			return
 		var o := _rising(w, e[0], e[1])
 		print("SAY rising: %s" % [o])
+		if e[2] != null:   # (half of them: it can go either way)
+			t.check(o.kept == e[2], "%s" % [o])
 
 ## The town of _fallen with `ad` grown-ups rises against n guards on its plaza.
 static func _rising(w: Array, ad: int, n: int) -> Dictionary:
