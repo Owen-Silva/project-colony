@@ -13,7 +13,7 @@ OLD_DAYS=${OLD_DAYS:-0.5}
 FAMILIES=${FAMILIES:-60}
 SEEDS=${SEEDS:-4242 7}
 ALSO=${ALSO-test_cit_idle4 test_fix_1222 test_families test_orders test_arms_market test_arms_market_ui test_army_ai}
-PARTS=${PARTS:-tests base long old}
+PARTS=${PARTS:-tests base long old client}   # client = the real game under xvfb, every screen in turn
 OUT=$PWD/lookpure_out
 mkdir -p "$OUT"
 nproc
@@ -33,6 +33,10 @@ if want long; then
 	done
 fi
 want old && { "$G" --headless --path . -s tools/look_pure_long.gd -- --days="$OLD_DAYS" --families="$FAMILIES" --old=1 >"$OUT/old.log" 2>&1 & }
+if want client; then
+	xvfb-run -a -s "-screen 0 1280x720x24" "$G" --path . --rendering-driver opengl3 --resolution 1280x720 --audio-driver Dummy --fixed-fps 30 \
+		-s tools/qa/look_pure_client.gd -- --ticks="${CLIENT_TICKS:-6000}" >"$OUT/client.log" 2>&1 &
+fi
 bad=0
 if want tests; then
 	for f in test_look_pure $ALSO; do
@@ -48,7 +52,7 @@ if want tests; then
 	grep -a "^PASS" "$OUT/test_look_pure.log"
 fi
 wait
-base=skipped; long=skipped; old=skipped
+base=skipped; long=skipped; old=skipped; client=skipped
 if want base; then
 	echo "== base $BASE (must fail)"; grep -aE "^PASS|^FAIL|^  \[|passed, |SCRIPT ERROR" "$OUT/base.log" | head -20 | cut -c1-300
 	if grep -aq "^FAIL.*store_limit_read" "$OUT/base.log" && ! grep -aq "SCRIPT ERROR" "$OUT/base.log"; then base="fails as it must"; else base=BAD; bad=$((bad + 1)); fi
@@ -64,5 +68,9 @@ if want old; then
 	echo "== old slots (must end BAD)"; grep -a "^LOOKPURE" "$OUT/old.log" | tail -2 | cut -c1-900
 	if grep -aqE "^LOOKPURE GATE BAD .* differ_at=[0-9]" "$OUT/old.log"; then old="caught as it must"; else old=BAD; bad=$((bad + 1)); fi
 fi
-echo "LOOKPURE SUMMARY: $bad bad | tests on $(git rev-parse --short HEAD) | base: $base | long: $long | old slots: $old"
+if want client; then
+	echo "== client"; grep -a "^LOOKPURE CLIENT" "$OUT/client.log" | tail -4 | cut -c1-1500; grep -aA2 "SCRIPT ERROR" "$OUT/client.log" | head -18 | cut -c1-300
+	if grep -aq "^LOOKPURE CLIENT GATE OK" "$OUT/client.log" && ! grep -aq "SCRIPT ERROR" "$OUT/client.log"; then client=ok; else client=BAD; bad=$((bad + 1)); fi
+fi
+echo "LOOKPURE SUMMARY: $bad bad | tests on $(git rev-parse --short HEAD) | base: $base | long: $long | old slots: $old | client: $client"
 [ "$bad" = 0 ]
