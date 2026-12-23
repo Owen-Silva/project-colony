@@ -938,7 +938,7 @@ func plan_text(p: Dictionary) -> String:
 	lines.append("Why: " + CitWhy.plain_reason(String(p.why)))
 	if String(p.where) != "":
 		lines.append("Where: " + String(p.where))
-	lines.append("Waiting for goods" if p.state == "supplying" else "Under construction")
+	lines.append(ViewApi.site_wait(_cit_sim(main.sim), int(p.site)))
 	return "\n".join(lines)
 
 func building_text(b: Dictionary, own: int) -> String:
@@ -952,6 +952,8 @@ func building_text(b: Dictionary, own: int) -> String:
 	var lines: Array = ["%s %s%s" % [who, b.kind, "" if b.done else " (site)"]]
 	if cr > 0 and ViewApi.home_of(sim, own) == int(b.id):
 		lines[0] += ", their home"
+	if not b.done:
+		lines.append(ViewApi.site_wait(sim, int(b.id)))
 	var pet := ViewApi.petition_of(sim, own)
 	if pet != "":
 		lines.append("Asks the government for " + pet)

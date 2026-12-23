@@ -6,6 +6,7 @@ extends RefCounted
 ## through this file, so lane cit-perf can reshape sim/citizens/* internals behind it.
 
 const DC = preload("res://sim/citizens/defs_cit.gd")
+const Defs = preload("res://sim/defs.gd")
 
 ## The facade (sim/citizens/citizens.gd) or null while citizens are off for this world.
 static func cit(sim):
@@ -92,6 +93,28 @@ static func plan_of(sim, hid: int) -> Dictionary:
 	var cut := full.find("; ")
 	return {"kind": String(hh.plan_kind[hid]), "state": DC.PLAN_NAMES[st], "site": int(hh.plan_site[hid]),
 		"why": full if cut < 0 else full.substr(0, cut), "where": "" if cut < 0 else full.substr(cut + 2)}
+
+## Lane first-hour: what a family's site waits for and what the player can do about it. Before the charter the town store
+## is shut to families (only their own market feeds the site); after it every site draws on the store.
+static func site_wait(sim, bid: int) -> String:
+	var c = cit(sim)
+	if c == null:
+		return "Under construction"
+	var lacks: Array = c.site_lacks(bid)
+	if lacks.is_empty():
+		return "Under construction, all goods found"
+	var parts := PackedStringArray()
+	var in_store := true
+	for e in lacks:
+		parts.append("%d %s" % [int(e[1]), Defs.RES_NAMES[int(e[0])]])
+		if int(c.pub[int(e[0])]) < int(e[1]):
+			in_store = false
+	var head := "Waits for " + " and ".join(parts) + ". "
+	if c.chartered:
+		return head + "Make or buy more for the town store."
+	if in_store:
+		return head + "The town store has them: sign the town charter to open it to families."
+	return head + "The family must make them or buy them on market day."
 
 ## Open petitions: [{hid, crest, text, home}] ascending hid (home = the family's home building id, 0 = none).
 static func petitions(sim) -> Array:

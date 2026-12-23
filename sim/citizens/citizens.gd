@@ -45,6 +45,9 @@ var _short: Array = []                 # last shortage list
 var _log := PackedStringArray()
 var _stats: Dictionary = {}
 var _tick := 0
+var _gift_logs := 0                     # lane first-hour: logs the landing's shelter grants took (one news line; view only, unsaved)
+var _gift_tick := 0
+var _gift_open := false
 var _acc := 0                          # review accumulator
 var _cursor := 0                       # last hid reviewed on the clock
 var _evq := PackedInt32Array()         # households waiting for an event review (FIFO)
@@ -256,6 +259,8 @@ func step(tick: int) -> void:
 	if jobs_on:
 		jobs.step(self, day, heavy)
 		schools.step(self, day, heavy)
+	if _gift_open and tick - _gift_tick >= GIFT_QUIET:
+		_gift_news()
 
 ## Lane charter-handover: a chartered town's step. The works crew is still paid (it staffs the public buildings) and
 ## the land still grows back; families no longer review, plan, build or trade (the economy does).
@@ -364,6 +369,8 @@ func _step_prof(tick: int) -> void:
 		prof[9] += j1 - j0
 		prof[10] += int(prof_clock.call()) - j1
 	_lap(6, t)
+	if _gift_open and tick - _gift_tick >= GIFT_QUIET:
+		_gift_news()
 
 func _lap(k: int, t: int) -> int:
 	var now := int(prof_clock.call())
@@ -576,6 +583,7 @@ func _grant(hid: int) -> void:
 		return
 	var nr: Array = sb.get("need_res", [])
 	var given := 0
+	var logs := 0
 	var what := ""
 	for r in mini(nr.size(), RES):
 		var miss: int = int(nr[r]) - hh.claim(hid, r)
@@ -583,12 +591,55 @@ func _grant(hid: int) -> void:
 			var x := transfer(0, hid, r, miss)
 			if x > 0:
 				given += x
+				if r == Defs.Res.LOGS:
+					logs += x
 				what = "%s%s%d %s" % [what, ", " if what != "" else "", x, Defs.RES_NAMES[r]]
 	if given > 0:
 		hh.granted[hid] = 1
 		count_stat("grants")
 		note(hid, "receives a shelter grant: %s from the public stock" % what)
 		log_line("Shelter grant: %s to Family %d" % [what, hh.crest[hid]])
+		if int(_stats.grants) == 1:
+			_gift_open = true             # the landing's grants: one line of news once they stop (a later migrant's is silent)
+		if _gift_open:
+			_gift_logs += logs
+			_gift_tick = _tick
+
+const GIFT_QUIET := 30 * Defs.TICK_RATE    # no grant for this long: the landing's shelters are paid
+
+## Lane first-hour: most of the landing's logs went to the families' own shelters within the first minute and nobody
+## said so. Told once a world, as news (never saved, never hashed).
+func _gift_news() -> void:
+	_gift_open = false
+	if _gift_logs > 0:
+		host.cit_news("Your families took %d logs for their first shelters. A woodcutter brings more." % _gift_logs)
+
+## Lane first-hour: the market's news as the player reads it. The town store never sells to families before the charter,
+## so when the good they lack most lies there the news says what opens it. The town's log keeps the market's own line.
+func _store_news(news: String) -> String:
+	if _short.is_empty():
+		return news
+	var row: Array = _short[0]
+	var r: int = int(row[0])
+	if int(pub[r]) < int(row[1]) - int(row[2]):
+		return news
+	return "Families are short of %s (want %d, offer %d). A town charter opens the town store to them." % [
+		Defs.RES_NAMES[r], int(row[1]), int(row[2])]
+
+## Lane first-hour: what household hid's unfinished building still lacks beyond what the family holds or has on the
+## way ([[good, n]] by good; [] = nothing). View only.
+func site_lacks(bid: int) -> Array:
+	var out: Array = []
+	var b: Dictionary = host.cit_building(bid)
+	if b.is_empty() or bool(b.get("done", false)):
+		return out
+	var nr: Array = b.get("need_res", [])
+	var own: int = int(b.get("own", 0))
+	for r in mini(nr.size(), RES):
+		var miss: int = int(nr[r]) - held(own, r) - int(host.cit_incoming(bid, r))
+		if miss > 0:
+			out.append([r, miss])
+	return out
 
 # --- Market day (plan 1.5) --------------------------------------------------------------------------------------
 
@@ -685,7 +736,7 @@ func _mk_finish() -> void:
 	if news == "":
 		news = "Market day: %d goods changed hands." % moved
 	log_line(news)
-	host.cit_news(news)
+	host.cit_news(_store_news(news))
 
 # --- Weddings and households ------------------------------------------------------------------------------------
 

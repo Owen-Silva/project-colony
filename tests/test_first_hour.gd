@@ -1,0 +1,140 @@
+extends RefCounted
+## Lane first-hour (12-23): what a new friend trips over in the first hour. Rows of research/qa-1223-play.md.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Charter = preload("res://sim/charter.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const ViewApi = preload("res://sim/citizens/view_api.gd")
+const BuildDock = preload("res://ui/build_dock.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+
+const LOGS := Defs.Res.LOGS
+const PLANKS := Defs.Res.PLANKS
+
+static func _world(seed: int):
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(seed)
+	Sim.citizens_new_worlds = false
+	s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
+	return s
+
+## Row 2: who takes the landing's logs. Each grant is printed; nobody else may take one while the player does nothing,
+## and the one line of news tells the true sum.
+func test_landing_logs_go_to_the_first_shelters(t) -> void:
+	for seed in [1, 7]:
+		var s = _world(seed)
+		var c = s.colony
+		while c.cit.household_ids().size() == 0 and s.tick < 1800:
+			s.step()
+		var start: int = int(c.cit.pub[LOGS])
+		print("FIRSTHOUR seed %d: %d people landed at tick %d with %d public logs" % [seed, c.agents.size(), s.tick, start])
+		t.check(start == c.agents.size() * int(DC.SUPPLY_PER_HEAD[LOGS]), "the landing brings %d logs a head" % int(DC.SUPPLY_PER_HEAD[LOGS]))
+		var was := {}
+		var took := 0
+		var other := 0
+		var news: Array = []
+		var seen := 0
+		var last: int = start
+		while s.tick < 5 * 60 * Defs.TICK_RATE:
+			s.events.clear()
+			s.event_to.clear()
+			for h in c.cit.household_ids():
+				was[int(h)] = int(c.cit.hh.granted[h])
+			var before: int = int(c.cit.pub[LOGS])
+			s.step()
+			var drop: int = before - int(c.cit.pub[LOGS])
+			var got := PackedStringArray()
+			for h in c.cit.household_ids():
+				if int(c.cit.hh.granted[h]) == 1 and int(was.get(int(h), 0)) == 0:
+					got.append("Family %d" % int(c.cit.hh.crest[h]))
+			if drop > 0:
+				if got.is_empty():
+					other += drop
+					print("FIRSTHOUR   tick %d: %d logs left the store, not a grant" % [s.tick, drop])
+				elif news.is_empty():
+					took += drop
+				if not got.is_empty():
+					print("FIRSTHOUR   tick %d: shelter grant, %d logs to %s, %d left" % [s.tick, drop, ", ".join(got), int(c.cit.pub[LOGS])])
+			for e in s.events:
+				if String(e).contains("logs for their first shelters"):
+					news.append(String(e))
+					print("FIRSTHOUR   tick %d news: %s" % [s.tick, e])
+			seen += 1
+			last = int(c.cit.pub[LOGS])
+			# The build cards read the public share, never the families' logs.
+			if s.tick % 300 == 0:
+				var cost := [0]
+				cost[0] = last + 1
+				t.check(not BuildDock.can_afford(s, cost), "a card for %d logs is not affordable with %d public" % [last + 1, last])
+				cost[0] = last
+				t.check(BuildDock.can_afford(s, cost), "a card for the %d public logs is" % last)
+		t.check(other == 0, "only the shelter grants took logs (%d taken by others)" % other)
+		t.check(took > 0 and news.size() == 1, "one line of news (%d), %d logs taken" % [news.size(), took])
+		if news.size() == 1:
+			t.check(String(news[0]).contains("took %d logs" % took), "the news tells the true sum %d: %s" % [took, news[0]])
+
+## Row 4: a family's house site lacks planks while the town store holds plenty. The site says so and what opens the
+## store, and doing that (the real charter command at the Town Hall) really gets the house built.
+func test_waiting_family_site_says_what_helps(t) -> void:
+	var s = _world(31)
+	Sandbox.setup_new(s, Sandbox.START_TOWN)
+	s.step()
+	var c = s.colony
+	Sandbox.enable(s, false)
+	c.instant_build = false
+	var hid: int = int(c.cit.household_ids()[0])
+	var spot := Vector2i(-1, -1)
+	for off: Vector2i in c._rings(24):
+		if s.placement_error("house", c.home.x + off.x, c.home.y + off.y) == "":
+			spot = Vector2i(posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
+			break
+	t.check(spot.x >= 0, "a spot for the family's house")
+	var bid: int = int(c.cit_host.cit_place("house", spot.x, spot.y, hid))
+	t.check(bid > 0, "the family's site stands (%d)" % bid)
+	if bid <= 0:
+		return
+	c.cit.hh.plan_kind[hid] = "house"
+	c.cit.hh.plan_site[hid] = bid
+	c.cit.hh.plan_state[hid] = DC.Plan.SUPPLYING
+	_set_public(c, PLANKS, 81)
+	_set_public(c, LOGS, 90)
+	c.cit.transfer(0, hid, LOGS, 45)
+	var end: int = s.tick + Defs.DAY_TICKS / 2
+	while s.tick < end:
+		s.step()
+		for h in c.cit.household_ids():      # no family holds planks: nothing to swap at the market
+			var n: int = c.cit.hh.claim(h, PLANKS)
+			if n > 0:
+				c.cit.transfer(h, 0, PLANKS, n)
+	var b = c.building(bid)
+	t.check(b != null and not b.done, "half a day on the site still stands")
+	if b == null:
+		return
+	var said: String = ViewApi.site_wait(s, bid)
+	print("FIRSTHOUR site before the charter: %s | public planks %d, delivered %s" % [said, int(c.cit.pub[PLANKS]), str(b.delivered)])
+	var miss: int = int(Defs.bdef("house").cost[PLANKS]) - int(b.delivered[PLANKS])
+	t.check(said.contains("Waits for") and said.contains("%d planks" % miss), "it says what is missing (%d planks): %s" % [miss, said])
+	t.check(said.contains("sign the town charter"), "and what the player can do: %s" % said)
+	s.enqueue(CE.charter(s.tick))
+	s.step()
+	t.check(Charter.chartered(c), "the charter is signed")
+	end = s.tick + 2 * Defs.DAY_TICKS
+	var t0: int = s.tick
+	while s.tick < end:
+		s.step()
+		b = c.building(bid)
+		if b == null or b.done:
+			break
+	print("FIRSTHOUR site %d ticks after the charter: %s, planks %s of 30 | %s" % [s.tick - t0, "gone" if b == null else ("done" if b.done else "standing"),
+		"-" if b == null else str(b.delivered[PLANKS]), ViewApi.site_wait(s, bid)])
+	t.check(b != null and bool(b.done), "the advice helps: the family's house is finished after the charter")
+
+static func _set_public(c, r: int, n: int) -> void:
+	var d: int = n - int(c.cit.pub[r])
+	if d > 0:
+		c.cit.deposit(0, r, d)
+		c.stock[r] += d

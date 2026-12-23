@@ -2206,6 +2206,11 @@ func cit_building(bid: int) -> Dictionary:
 		"need": need, "need_res": need_res, "left": left, "beds": int(d.get("beds", 0)), "workers": int(b.workers),
 		"cap": int(d.get("cap", 0)), "lv": Levels.lv(b), "up": int(b.get("up", 0))}
 
+## Lane first-hour: units of good r on the way to site bid (view only: citizens.site_lacks).
+func cit_incoming(bid: int, r: int) -> int:
+	var b = c.building(bid)
+	return 0 if b == null else int(b.incoming[r])
+
 ## v0.2.4 LV-CIT (building-levels 4.3, the upgrade trigger before the charter): LevelsGrowth.desirability of a building
 ## ({score, need, block, parts}; {} = no such building). Read at a household review only, never per tick.
 func cit_desirability(bid: int) -> Dictionary:
