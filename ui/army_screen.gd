@@ -7,6 +7,7 @@ extends CanvasLayer
 signal command(cmd: Dictionary)
 signal place(kind: String)          # "barracks" or a Defs.BUILDINGS_ARMY piece kind; the screen closes after
 signal select_squads(ids: Array)    # main selects those squads; the screen closes after
+signal make_peace(cid: int)         # main opens the letter to that civilization with a peace offer; the screen closes
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -1196,6 +1197,11 @@ func _host_row(info: Dictionary) -> void:
 	if not kinds.is_empty():
 		_wrap(col, ", ".join(kinds), DIM).name = "Kinds"
 	_wrap(col, host_want(info), DIM).name = "Want"
+	if coming and CivHosts.is_met(sim, me, cid):       # nobody can write to a civilization they have not met
+		var pb := _small_button(row, "Make peace", Vector2(64, 16))
+		pb.name = "MakePeace"
+		pb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pb.pressed.connect(func(): make_peace.emit(cid))
 
 ## "1 swordsman", "27 swordsmen", "9 riders", "20 militia".
 static func kind_count(n: int, id: String) -> String:

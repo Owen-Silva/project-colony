@@ -140,6 +140,8 @@ static func own_line(sim, b) -> String:
 		if not d.is_empty() and int(d.get("cap", 0)) == 0 and bool(b.get("done", true)):
 			return OwnMarks.PUBLIC_LINE_NO_JOBS
 		return OwnMarks.PUBLIC_LINE
+	if k > 0 and b is Dictionary and not bool(b.get("done", true)):
+		return OwnMarks.SITE_LINE % k        # map-1222: a site says who is building it
 	return OwnMarks.PRIVATE_GONE_LINE if k == 0 else OwnMarks.PRIVATE_LINE % k
 
 ## Why the works crew can't work a thing ("" when it is public or citizens are off).

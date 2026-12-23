@@ -113,6 +113,9 @@ var _title: Label
 var _compact := false
 var _full_text := {}               # kind -> "Chop Z"
 var _key_text := {}                # kind -> "Z"
+const WORD_H := 9                  # map-1222: art px the one-word line adds under the compact card's icon + key
+const WORDS_MIN_W := 480           # ... in a window at least this wide (art px); a phone-narrow one keeps the letters alone
+var _words := false                # the word line is up
 var _place_sig: Array = []         # what the placement last read (re-placed only when it changes)
 var _mouse_in := false           # the mouse moved inside the window since entering (edge scroll is armed)
 
@@ -773,6 +776,7 @@ func _build_ui() -> void:
 	_add_district_button(row)
 	_add_erase_button(row)
 	_add_cut_button(row)
+	_add_words()
 	_sync_tools()
 	_layout()
 
@@ -869,6 +873,35 @@ func _add_cut_button(row: HBoxContainer) -> void:
 	row.add_child(b)
 	buttons[CUT] = b
 
+## map-1222: the compact card said letters only. One short word under each ("Chop"; the first word of the full name).
+func _add_words() -> void:
+	for kind in buttons:
+		var l := Label.new()
+		l.name = "Word"
+		l.theme_type_variation = &"HudLabel"      # light outlined text, as the button's own
+		GameTheme.set_font(l, 1)
+		l.text = String(_full_text[kind]).get_slice(" ", 0).get_slice("-", 0)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		l.visible = false
+		buttons[kind].add_child(l)                # after the strip: _layout reads child 0
+
+## The word line of the compact card: shown, and room made for it under the key (absolute, so calling twice is safe).
+func _sync_words() -> void:
+	var k := GameTheme.ui_scale
+	for kind in buttons:
+		var b: Button = buttons[kind]
+		var l: Label = b.get_node("Word")
+		l.visible = _words
+		l.offset_top = -(WORD_H + 5) * k
+		l.offset_bottom = -3 * k
+		for st: StringName in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
+			var s: StyleBox = b.get_theme_stylebox(st)
+			if s != null and s.has_meta(&"foot"):
+				s.content_margin_bottom = float(s.get_meta(&"foot")) + (WORD_H * k if _words else 0)
+
 ## The tall fade's cut-away (game/tall_fade.gd), or null before the world view exists.
 func cut_fade():
 	var cv = main.colony_view if main != null else null
@@ -905,6 +938,7 @@ func _layout() -> void:
 				s = s.duplicate()
 				s.content_margin_left = 5 * k
 				s.content_margin_right = 5 * k
+				s.set_meta(&"foot", s.content_margin_bottom)
 				b.add_theme_stylebox_override(st, s)
 		var strip: ColorRect = b.get_child(0)
 		strip.offset_left = 4 * k
@@ -912,6 +946,7 @@ func _layout() -> void:
 		strip.offset_top = -3 * k
 		strip.offset_bottom = -2 * k
 	_place_sig = []
+	_sync_words()
 	_place_card()
 	frame.queue_redraw()
 
@@ -1006,14 +1041,20 @@ static func _free_x(blocks: Array, top: float, size: Vector2, view_w: float, mar
 
 ## Full names ("Chop Z") or icon + key ("Z"; the name is in the button's tooltip). The card is re-sized either way.
 func _set_compact(on: bool) -> void:
-	if on != _compact:
+	var words := on and card.get_viewport_rect().size.x >= WORDS_MIN_W * GameTheme.ui_scale
+	if on != _compact or words != _words:
 		_compact = on
+		_words = words
 		if _title != null:
 			_title.visible = not on
 		for kind in buttons:
 			var b: Button = buttons[kind]
 			b.text = String(_key_text.get(kind, "")) if on else String(_full_text.get(kind, b.text))
-			GameTheme.set_min(b, Vector2(PixelFont.text_width(b.text) + 26, 0))
+			var w := PixelFont.text_width(b.text) + 26
+			if words:
+				w = maxi(w, PixelFont.text_width(b.get_node("Word").text) + 12)
+			GameTheme.set_min(b, Vector2(w, 0))
+		_sync_words()
 	card.reset_size()
 
 ## Ui-follow item 8: the size is read BEFORE the offsets move. Setting offset_left / offset_top first resizes the

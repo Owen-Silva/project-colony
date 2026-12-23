@@ -1708,7 +1708,7 @@ func _raid_pass(raids, army, nraid: int, ex) -> void:
 		var secs := maxi(0, (_raid[b2 + 3] - tick) / 30) if _raid[b2 + 1] == Raids.RS_MARCH else -1
 		if secs != _rsec[r]:
 			_rsec[r] = secs
-			_rlabel[r] = ("Raid  %s" % Contract.game_span(_raid[b2 + 3] - tick)) if secs >= 0 else "Raid!"
+			_rlabel[r] = ("Bandits  %s" % Contract.game_span(_raid[b2 + 3] - tick)) if secs >= 0 else "Bandits!"   # never the words of a civ's army (row 23)
 
 func _raid_cache(raids, army, nraid: int) -> void:
 	_rn = 0
@@ -2340,6 +2340,8 @@ func _draw_cues(ci: CanvasItem) -> void:
 		var hud = main.get("hud") if main != null else null
 		if hud != null and hud.has_method("session_line_avoid"):
 			_cue_hud.append_array(hud.session_line_avoid())
+		if hud != null and hud.has_method("army_banner_rect") and hud.army_banner_rect().has_area():
+			_cue_hud.append(hud.army_banner_rect())
 		var wp = main.get("wp_markers") if main != null else null
 		if wp != null:
 			_cue_hud.append_array(wp.mark_rects())

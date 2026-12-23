@@ -37,7 +37,8 @@ const AirPanel = preload("res://ui/air_panel.gd")   # navy-n9: plane orders + ra
 const DRAG_PX := 10.0                     # right-drag longer than this = a formation line
 const RING_W := 2.0                       # the ring round a selected squad on the map, and the dark line round it
 const RING_SHADOW_W := 3.0
-const PICK_PX := 14.0                     # screen px around a soldier that counts as clicking it
+const PICK_PX := 6.0                      # screen px around a soldier that counts as clicking him (map-1222: was 14, so a click beside him took him)
+const BODY := Rect2(-0.3, -0.75, 0.6, 0.85)   # map-1222: a soldier's drawn body round his feet, in tiles (world view)
 const RING := Color(0.98, 0.82, 0.42, 0.95)
 const RING_DIM := Color(0.98, 0.82, 0.42, 0.35)
 const OK_FILL := Color(0.35, 0.85, 0.45, 0.32)
@@ -207,16 +208,18 @@ static func _tile_of(t: Vector2) -> Vector2i:
 
 # --- Picking (read only) ------------------------------------------------------------------------------------
 
-## The army row nearest a screen point within PICK_PX (or half a tile, if larger): mine (want_mine) or anyone
-## else's. -1 none. Standing rows only (not downed, not garrisoned in a tower).
+## The soldier under a screen point: mine (want_mine) or anyone else's, the nearest one when several are. -1 none.
+## map-1222: only when the click is on him (hits_soldier), so a click beside him goes to what the player pointed at.
+## Standing rows only (not downed, not garrisoned in a tower).
 func unit_at(sp: Vector2, want_mine: bool) -> int:
 	var army = _army()
 	if army == null:
 		return -1
 	var fac := AD.player_faction(me)
-	var r := maxf(PICK_PX, _px_per_tile() * 0.5)
+	var ppt := _px_per_tile()
+	var world := not _in_map()
 	var best := -1
-	var bd := r * r
+	var bd := INF
 	for u in army.n:
 		var s: int = army.state[u]
 		if s == AD.St.FREE or s == AD.St.DOWNED or s == AD.St.GARRISON:
@@ -226,11 +229,22 @@ func unit_at(sp: Vector2, want_mine: bool) -> int:
 		if not want_mine and main != null and main.has_method(&"fog_hides_tile") and main.fog_hides_tile(Vector2i(army.x[u] / Defs.SUB, army.y[u] / Defs.SUB)):
 			continue   # lane world-fog: a foreign unit under my fog can't be picked
 		var p := to_screen(army.x[u] / float(Defs.SUB), army.y[u] / float(Defs.SUB))
+		if not hits_soldier(sp - p, ppt, world):
+			continue
 		var d := p.distance_squared_to(sp)
 		if d <= bd:
 			bd = d
 			best = u
 	return best
+
+## map-1222: a click `off` screen px from a soldier's feet is on him: on the map his spot (PICK_PX, or half a tile when
+## that is larger), in the world view his drawn body, or that small spot at his feet when he is tiny.
+static func hits_soldier(off: Vector2, ppt: float, world: bool) -> bool:
+	if off.length_squared() <= PICK_PX * PICK_PX:
+		return true
+	if world:
+		return Rect2(BODY.position * ppt, BODY.size * ppt).has_point(off)
+	return off.length_squared() <= ppt * ppt * 0.25
 
 ## Lane map-click: the squad a plain left press at `sp` picks, or -1. In the world: the soldier's under the cursor. On the
 ## map a building or a wall piece of mine under the cursor wins over the soldiers near or on it (they have no mark of their own there),

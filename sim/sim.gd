@@ -11,6 +11,7 @@ const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const Army = preload("res://sim/army/army.gd")   # stage 5 (lane A1): the army core
+const RaidWords = preload("res://sim/army/raid_words.gd")   # what the raid news calls a camp
 const Raids = preload("res://sim/army/raids.gd")           # army wave 1 (raids.gd H1): bandit camps and raids
 const Relations = preload("res://sim/army/relations.gd")   # army wave 1 (relations.gd H1): the PvP setting
 const Defences = preload("res://sim/army/defences.gd")     # army wave 1 (defences.gd H1): turrets, traps, garrisons
@@ -3452,9 +3453,9 @@ func _raids_parties() -> void:
 					if army.squads.is_live(sq):
 						army.set_order(sq, AD.Op.RETREAT, int(edge[0]), int(edge[1]))
 				if got - got_arms > 0:
-					event("Bandits carried off %d goods." % (got - got_arms), pid)
+					event(RaidWords.carried(info, got - got_arms, "goods"), pid)
 				if got_arms > 0:
-					event("Bandits carried off %d arms." % got_arms, pid)
+					event(RaidWords.carried(info, got_arms, "arms"), pid)
 		elif st == Raids.RS_LEAVING:
 			var edge: Array = info.edge
 			var out := maxi(absi(Defs.wrap_dx(lx, int(edge[0]))), absi(ly - int(edge[1]))) <= 2
