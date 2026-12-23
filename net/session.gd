@@ -79,7 +79,9 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 16                   # 16: a civ's host can come by sea (lane war-l7, saved key "sea" in civ_war), 30 calm seconds after
+const PROTO := 17                   # 17: planets and ships (lane join-6, MP_CONTRACT "Planets and ships"): the space_* commands, "body" on
+									#    orders for another planet, saved key "space": 16 has none of it and would run on alone
+									# 16: a civ's host can come by sea (lane war-l7, saved key "sea" in civ_war), 30 calm seconds after
 									#    a knock-out (lane playfix-1222), and war at a civ's town (lane war-l4: command diplo_war, saved
 									#    keys "town_fight" and "decl" in diplo), and sieges and outposts a civ takes (lane war-l5: no new
 									#    command, saved keys "siege" and "tolls" in civ_war, "held" on an outpost's row): the same turns

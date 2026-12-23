@@ -1012,7 +1012,7 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
   on load.
 - **Proof:** `tests/test_civ_diplo.gd`; `tools/cloud_diplo_xplat.sh` (Linux and Windows).
 
-### Planets and ships (lane space-wire, 2026-12-22, PROTO stays 14, `sim/space/universe.gd`)
+### Planets and ships (lane space-wire, 2026-12-22, PROTO 17 since lane join-6, `sim/space/universe.gd`)
 
 - **One game, many planets.** `Lockstep` drives a `Universe`: `sim` is its home planet, `uni.bodies` the planets awake. One
   turn steps every planet awake and the ship clock (`Universe.step`), all at home's speed. A pause stops everything.
