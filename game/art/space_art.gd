@@ -487,7 +487,7 @@ static func _rocket(down: bool) -> Image:
 	var cx := ROCKET_O.x
 	var fy := ROCKET_O.y
 	# outer fins, behind the side boosters: the rocket stands on them
-	for s in [-1, 1]:
+	for s: int in [-1, 1]:
 		var a := B._lay(im)
 		var lit: bool = s < 0
 		_poly(a, [cx + s * 30, fy - 72, cx + s * 42, fy - 58, cx + s * 57, fy - 30, cx + s * 60, fy - 4,
@@ -501,7 +501,7 @@ static func _rocket(down: bool) -> Image:
 		B._box(shoe, cx - 61 if lit else cx + 47, fy - 5, 14, 5, STEEL[4], STEEL[3], STEEL[1])
 		B._stamp(im, shoe)
 	# side boosters
-	for s in [-1, 1]:
+	for s: int in [-1, 1]:
 		var bx := cx + s * 28
 		var bell := B._lay(im)
 		_lathe(bell, bx, fy - 20, _flare(5.0, 8.0, 10), [[0, P.SLATE], [6, STEEL]], 2.0)
@@ -527,14 +527,14 @@ static func _rocket(down: bool) -> Image:
 		[86, P.CLOTH_TEAL], [89, P.ROOF], [98, WHITE5], [148, P.SLATE, WHITE5], [158, WHITE5], [160, P.ROOF], [167, STEEL]], 4.0)
 	B._stamp(im, body)
 	# straps between the boosters and the body
-	for s in [-1, 1]:
+	for s: int in [-1, 1]:
 		for y in [fy - 104, fy - 42]:
 			var st := B._lay(im)
 			B._box(st, cx + s * 20 - 4, y, 8, 4, P.BRASS[4], P.BRASS[3], P.BRASS[1])
 			B._stamp(im, st)
 	# windows: one big one to look out of, two small ones round the sides
 	_port(im, cx, fy - 126, 7.5)
-	for s in [-1, 1]:
+	for s: int in [-1, 1]:
 		Px.ellipse(im, cx + s * 16.0, fy - 127.5, 2.8, 5.0, P.INK)
 		Px.ellipse(im, cx + s * 16.0, fy - 127.5, 1.8, 4.0, P.LIT)
 		Px.rect(im, cx + s * 16 - 1, fy - 130, 1, 3, P.LIT_HI)
@@ -552,7 +552,7 @@ static func _rocket(down: bool) -> Image:
 	B._box(ff, cx - 7, fy - 4, 14, 5, STEEL[4], STEEL[3], STEEL[1])
 	B._stamp(im, ff)
 	if down:                                          # air brakes out, engines sooted
-		for s in [-1, 1]:
+		for s: int in [-1, 1]:
 			var fl := B._lay(im)
 			_poly(fl, [cx + s * 20, fy - 140, cx + s * 38, fy - 153, cx + s * 40, fy - 149, cx + s * 22, fy - 133], STEEL[3 if s < 0 else 2])
 			Px.line(fl, cx + s * 21, fy - 139, cx + s * 38, fy - 152, STEEL[4 if s < 0 else 3])
@@ -594,7 +594,7 @@ static func _flames(i: int, up: bool) -> Image:
 	var im := Px.img(ROCKET_SIZE.x, 132)
 	var o := origin("flame.up")
 	var jig: Array = [0, 7, 3, -4]
-	for s in [-1, 1]:
+	for s: int in [-1, 1]:
 		_tongue(im, o.x + s * 28.0, o.y - 9, 8.5 if up else 6.0, (62 if up else 26) + int(jig[(i + 1 + s) % 4]), i, 3 + s)
 	_tongue(im, o.x, o.y - 6, 14.0 if up else 13.0, (100 if up else 54) + int(jig[i]), i, 9)
 	return im
@@ -720,7 +720,7 @@ static func _pad_tanks(im: Image, both: bool) -> void:
 		var t := B._lay(im)
 		_lathe(t, 124, 134, _capsule(9.0, 8, 34, 0.5), [[0, WHITE5], [16, P.ROOF], [22, WHITE5], [38, STEEL]], 2.5)
 		B._stamp(im, t)
-	for x in [142, 160]:
+	for x: int in [142, 160]:
 		var lg := B._lay(im)
 		B._post(lg, x, 180, 3, 17, STEEL)
 		B._stamp(im, lg)
@@ -800,7 +800,7 @@ static func _pad_tower(im: Image, floors: int, done: bool) -> void:
 		Px.rect(im, x + 11, top - 37, 3, 3, P.BEACON)
 
 static func _pad_yard(im: Image) -> void:
-	for x in [28, 153]:                               # floodlights on both front corners
+	for x: int in [28, 153]:                               # floodlights on both front corners
 		var m := B._lay(im)
 		B._post(m, x, 226, 3, 36, STEEL)
 		B._box(m, x - 3, 260, 9, 4, P.CONCRETE[4], P.CONCRETE[3], P.CONCRETE[1])
@@ -824,7 +824,7 @@ static func _pad_works(im: Image) -> void:            # stage 3: nearly there
 		Px.rect(pl, 32 + k * 2, 262 - k * 4, 36, 4, P.WOOD[3 - k % 2])
 		Px.rect(pl, 32 + k * 2, 262 - k * 4, 36, 1, P.WOOD[4])
 		B._stamp(im, pl)
-	for x in [134, 168]:                              # scaffold round the round tank
+	for x: int in [134, 168]:                              # scaffold round the round tank
 		var s := B._lay(im)
 		B._post(s, x, 148, 3, 50, P.WOOD)
 		B._stamp(im, s)
@@ -959,7 +959,7 @@ static func _lander(unload: int) -> Image:
 	var o := origin("lander")
 	var cx := o.x
 	var fy := o.y
-	for s in [-1, 1]:                                 # the two back legs
+	for s: int in [-1, 1]:                                 # the two back legs
 		var bl := B._lay(im)
 		Px.line(bl, cx + s * 16, fy - 34, cx + s * 27, fy - 16, STEEL[1], 3)
 		Px.ellipse(bl, cx + s * 28.0, fy - 14.0, 5.0, 2.5, STEEL[1])
@@ -980,7 +980,7 @@ static func _lander(unload: int) -> Image:
 	_lathe(b, cx, fy - 88, half, [[0, P.ROOF], [13, _dim(P.ROOF)], [14, P.ROOF], [23, P.BRASS], [26, WHITE5],
 		[45, P.CLOTH_TEAL], [48, WHITE5], [53, P.SLATE], [56, STEEL], [58, P.SLATE]], 4.0)
 	B._stamp(im, b)
-	for s in [-1, 1]:                                 # small steering jets high on the sides
+	for s: int in [-1, 1]:                                 # small steering jets high on the sides
 		var j := B._lay(im)
 		B._box(j, cx + s * 25 - 3, fy - 58, 6, 6, STEEL[4], STEEL[3], STEEL[1])
 		B._stamp(im, j)
@@ -998,7 +998,7 @@ static func _lander(unload: int) -> Image:
 		Px.rect(d, cx - 5, fy - 44, 8, 8, P.LIT_HI)
 		Px.rect(d, cx - 7, fy - 33, 14, 1, P.WOOD[3])
 		B._stamp(im, d)
-	for s in [-1, 1]:                                 # the two front legs
+	for s: int in [-1, 1]:                                 # the two front legs
 		var l := B._lay(im)
 		var lit: bool = s < 0
 		Px.line(l, cx + s * 24, fy - 42, cx + s * 33, fy - 6, STEEL[3 if lit else 2], 4)
@@ -1046,7 +1046,7 @@ static func _kit() -> Image:
 	var p := B._lay(im)                               # pallet
 	Px.rect(p, 7, o.y - 10, 62, 5, P.WOOD[3])
 	Px.rect(p, 7, o.y - 10, 62, 1, P.WOOD[4])
-	for x in [8, 34, 60]:
+	for x: int in [8, 34, 60]:
 		Px.rect(p, x, o.y - 5, 8, 5, P.WOOD[2])
 	B._stamp(im, p)
 	for k in 4:                                       # folded plates, hazard edge to the front
@@ -1058,7 +1058,7 @@ static func _kit() -> Image:
 			Px.rect(l, x, y, 1, 6, c)
 		Px.rect(l, 9, y + 6, 56, 1, P.CONCRETE[1])
 		B._stamp(im, l)
-	for x in [20, 52]:                                # straps
+	for x: int in [20, 52]:                                # straps
 		var s := B._lay(im)
 		_poly(s, [x + (2 if x < 38 else -2), o.y - 48, x + (5 if x < 38 else 1), o.y - 48, x + 3, o.y - 42, x, o.y - 42], P.CLOTH_TEAL[2])
 		Px.rect(s, x, o.y - 42, 3, 32, P.CLOTH_TEAL[2])
@@ -1084,7 +1084,7 @@ static func _landpad() -> Image:
 	Px.ellipse(im, 56.0, 50.0, 29.5, 23.8, P.CONCRETE[2])
 	_poly(im, [56, 30, 68, 50, 63, 65, 49, 65, 44, 50, 52, 45], P.CLOTH_CREAM[3])
 	_poly(im, [56, 43, 62, 53, 59, 62, 53, 62, 50, 53], P.CONCRETE[2])
-	for x in [40, 72]:                                # seams where the plates unfolded
+	for x: int in [40, 72]:                                # seams where the plates unfolded
 		Px.rect(im, x, 7, 1, 85, P.CONCRETE[1])
 		Px.rect(im, x + 1, 7, 1, 85, P.CONCRETE[4])
 	for q in [Vector2i(17, 14), Vector2i(94, 14), Vector2i(17, 82), Vector2i(94, 82), Vector2i(55, 86), Vector2i(55, 9)]:
@@ -1128,7 +1128,7 @@ static func _home_a() -> Image:
 		var y2 := f - 26 - int(sin(k / 7.0 * PI * 0.5) * 40.0)
 		Px.rect(r, 13, y2, 64, 1, P.ROOF[1])
 	B._stamp(im, r)
-	for x in [12, 43, 73]:                            # white ribs over the tiles
+	for x: int in [12, 43, 73]:                            # white ribs over the tiles
 		var rb := B._lay(im)
 		var ins := 3 if x != 43 else 0
 		Px.rect(rb, x, f - 60, 5, 36, WHITE5[3])
@@ -1169,9 +1169,9 @@ static func _home_b() -> Image:
 		[20, _dim(P.ROOF)], [21, P.ROOF], [24, P.BRASS], [26, WHITE5], [44, _dim(WHITE5)], [45, WHITE5], [52, P.BRICK],
 		[55, _dim(P.BRICK)], [56, P.BRICK]], 7.0)
 	B._stamp(im, d)
-	for x in [20, 64]:
+	for x: int in [20, 64]:
 		_port(im, x, f - 24.0, 4.5)
-	for s in [-1, 1]:                                 # ribs
+	for s: int in [-1, 1]:                                 # ribs
 		for k in 26:
 			var y := f - 38 - k
 			var hw: float = half[clampi(26 - k, 0, 59)]
@@ -1282,7 +1282,7 @@ static func _drill(i: int, ice: bool) -> Image:
 	Px.ellipse(pl, cx, f - 22.0, 17.0, 7.5, STEEL[1])
 	Px.ellipse(pl, cx, f - 21.5, 15.0, 6.2, P.INK)
 	B._stamp(im, pl)
-	for s in [-1, 1]:                                 # back legs of the derrick
+	for s: int in [-1, 1]:                                 # back legs of the derrick
 		var bl := B._lay(im)
 		Px.line(bl, cx + s * 5, top + 8, cx + s * 20, f - 32, STEEL[1], 3)
 		B._stamp(im, bl)
@@ -1300,7 +1300,7 @@ static func _drill(i: int, ice: bool) -> Image:
 	Px.rect(m, cx - 6, top + 48 + ride, 13, 5, STEEL[2])
 	Px.rect(m, cx - 6, top + 33 + ride, 3, 3, P.LIT)
 	B._stamp(im, m)
-	for s in [-1, 1]:                                 # front legs with cross bars
+	for s: int in [-1, 1]:                                 # front legs with cross bars
 		var fl := B._lay(im)
 		var q := P.BRASS
 		Px.line(fl, cx + s * 6, top + 4, cx + s * 31, f - 14, q[3 if s < 0 else 2], 4)
@@ -1536,7 +1536,7 @@ static func _face_front(hero: bool) -> Image:
 	Px.rect(h, 12, 11, 2, 3, P.INK)
 	Px.put(h, 6, 11, P.CLOTH_CREAM[3])
 	Px.put(h, 12, 11, P.CLOTH_CREAM[3])
-	for x in [4, 14]:
+	for x: int in [4, 14]:
 		Px.rect(h, x, 14, 2, 1, P.SKIN[3].lerp(P.BERRY[3], 0.55))
 	if hero:
 		Px.rect(h, 5, 10, 3, 1, P.HAIR[0])
