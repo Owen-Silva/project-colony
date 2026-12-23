@@ -503,6 +503,7 @@ static func _found(sim, p, spot: Vector2i) -> void:
 	sim._flush_hero()
 	var at := [p.hero.x, p.hero.y, p.hero.prev_x, p.hero.prev_y]
 	sim._found_colony(p, spot)
+	p.founded = sim.tick
 	var c = p.colony
 	if c.cit_host != null:
 		c.cit_host.land_town([])

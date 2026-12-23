@@ -3246,6 +3246,8 @@ func to_dict() -> Dictionary:
 		d["players"] = pl
 	elif not players[0].present:
 		d["absent"] = true   # SPACE: optional, a player without a name whose hero is on another planet or aboard a ship
+	if not d.has("players") and players[0].founded >= 0:
+		d["founded"] = players[0].founded   # SPACE: optional
 	if world.gen_ver >= 2:   # BIO-WIDE (save v7): the planet's start set, slot order; missing = the v6 4-6 roll
 		d["biomes"] = world.biome_set().hex_encode()
 		var pp: Dictionary = world.gen.params_to_save()   # SPACE: the planet's settings (optional: absent = home planet)
@@ -3274,7 +3276,14 @@ func to_dict() -> Dictionary:
 
 ## A player's identity (the "players" save entries).
 static func _player_id(p) -> Dictionary:
-	return {"pid": p.pid, "name": p.name, "civ": p.civ, "color": p.color, "joined": p.joined, "present": p.present}
+	var d := {"pid": p.pid, "name": p.name, "civ": p.civ, "color": p.color, "joined": p.joined, "present": p.present}
+	if p.founded >= 0:
+		d["founded"] = p.founded   # SPACE: optional
+	return d
+
+## The tick this player's town began: new towns are protected from here.
+static func _founded(p) -> int:
+	return p.founded if p.founded >= 0 else p.joined
 
 ## One player's save keys, the top-level names (player 0's live at the top level, pid >= 1 in "players").
 func _player_dict(p) -> Dictionary:
@@ -3428,12 +3437,14 @@ func from_dict(d: Dictionary) -> void:
 	players[0].goals.load_save(d.get("goals"))   # lane goal-cards: no key = no goal
 	if typeof(d.get("players")) == TYPE_ARRAY:   # MP-CORE (net/MP_CONTRACT.md 5): no key = one player
 		_load_players(d["players"])
-	elif bool(d.get("absent", false)):   # SPACE
-		players[0].present = false
-		players[0].explore.hero_on = false
+	else:   # SPACE
+		players[0].founded = int(d.get("founded", -1))
+		if bool(d.get("absent", false)):
+			players[0].present = false
+			players[0].explore.hero_on = false
 	for p in players:   # relations.gd H13: rebuild every unsaved colony slot (saved ones are kept)
 		if p.colony != null:
-			relations.ensure_colony(p.pid, p.joined)
+			relations.ensure_colony(p.pid, _founded(p))
 	if typeof(d.get("raids")) != TYPE_DICTIONARY:
 		_raids_rebuild()   # Decision 1: dormant raids were not saved; rebuilt as a pure function of the save
 	_walls_attach()   # army wave 1: every colony loaded; wall pieces back in world.blocked, the army's view
@@ -3672,7 +3683,7 @@ func _raids_rebuild() -> void:
 	var regs: Array = []
 	for p in players:
 		if p.colony != null:
-			regs.append([p.pid, p.colony.home.x, p.colony.home.y, p.joined])
+			regs.append([p.pid, p.colony.home.x, p.colony.home.y, _founded(p)])
 	regs.sort_custom(func(a, b): return a[3] < b[3] or (a[3] == b[3] and a[0] < b[0]))
 	raids.difficulty = difficulty
 	raids.rebuild(regs, tick - 1)
@@ -4752,6 +4763,7 @@ static func _load_identity(p, e: Dictionary) -> void:
 	p.civ = String(e.get("civ", ""))
 	p.color = clampi(int(e.get("color", p.color)), 0, Player.COLORS.size() - 1)
 	p.joined = int(e.get("joined", 0))
+	p.founded = int(e.get("founded", -1))
 	p.present = bool(e.get("present", true))
 
 ## One pid >= 1 player from its "players" entry (same keys as the top level), as the acting player.

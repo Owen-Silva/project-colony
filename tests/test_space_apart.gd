@@ -7,6 +7,7 @@ const Commands = preload("res://sim/commands.gd")
 const Universe = preload("res://sim/space/universe.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Rest = preload("res://sim/space/rest.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const PadTest = preload("res://tests/test_space_pad.gd")
 const F = preload("res://tests/test_space_flights.gd")
@@ -24,6 +25,26 @@ static func _again(t, u, what: String):
 	var two := Z._reload(u)
 	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "%s: the same after a load (%s)" % [what, two[0]])
 	return two[1]
+
+## `n` of this player's people at home who may leave.
+static func _crew(u, pid: int, n: int) -> Array:
+	var c = u.home.player(pid).colony
+	var out: Array = []
+	for a in c.agents:
+		if out.size() < n and Manifest._people_error(c, [int(a.id)], {}) == "" and Manifest.Families.can_work(a):
+			out.append(int(a.id))
+	return out
+
+## A ship of Sam's with two people comes down on planet `to` and founds his town there. -> its id
+static func _sam_lands(t, u, to: int) -> int:
+	var id: int = u.fleet.add(1, 0, 0, u.tick)
+	var why := Manifest.lift(u.home, 1, {"people": _crew(u, 1, 2)}, u.fleet.ship(id).load)
+	u.fleet.launch(id, to, u.tick, 7200)
+	var at: Vector2i = u.good_spots(to, 1)[0]
+	u.fleet.ship(id).at = [at.x, at.y]
+	F._arrive(u, id)
+	t.check(why == "" and u.population(1, to) == 2, "setup: Sam's two have a town there (%s, %d)" % [why, u.population(1, to)])
+	return id
 
 # --- The tests -------------------------------------------------------------------------------------------------------
 
@@ -48,3 +69,20 @@ func test_apart_a_solo_hero_is_in_one_place(t) -> void:
 	F._do(u, Z._order(to, true), 0, to)
 	Z._steps(u, Rest.CALL + 2)
 	t.check(u.awake(to) and F._here(u, 0) == [0], "it wakes without a second hero: %s" % [F._here(u, 0)])
+
+func test_apart_a_late_town_keeps_its_protection(t) -> void:
+	var g := Z._away(true)
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	Z._steps(u, 50)
+	_sam_lands(t, u, to)
+	t.check(s.players[1].joined < s.tick, "setup: he was listed there before he had a town")
+	Z._steps(u, 5)
+	var left: int = s.relations.protected_left(1, s.tick)
+	var v = _again(t, u, "a late town")
+	var w = v.bodies[to]
+	t.check(left > 0 and w.relations.protected_left(1, w.tick) == left, "protected for %d more ticks, after a load %d" % [left, w.relations.protected_left(1, w.tick)])
+	t.check(w.raids.cols == s.raids.cols, "raids count from the same tick")
+	var d: Dictionary = u.home.to_dict()
+	t.check(not d.has("founded") and not d.players.any(func(e): return e.has("founded")), "a town that never came by ship saves nothing new")

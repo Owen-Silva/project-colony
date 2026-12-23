@@ -24,6 +24,7 @@ var name := ""               # username ("" in single player)
 var civ := ""                # civilization name
 var color: int = 0           # index into COLORS
 var joined: int = 0          # tick the player landed (0 = the founder)
+var founded := -1            # SPACE: the tick a ship founded this town, long after its player was listed here; -1 = `joined`
 var present := true          # online: the hero is in the world
 var defeated := false        # Hard: the colony is lost (was sim.game_over)
 var hero = Hero.new()
