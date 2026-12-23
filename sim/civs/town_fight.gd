@@ -352,7 +352,7 @@ func _siege(sim, r: Dictionary, foes: Array) -> void:
 		var i: int = aims[g]
 		if i < 0 or _house_dist(lay.buildings[i], f[1], f[2]) > reach or solid.fell(sid, Defs.tkey(lay.buildings[i][1], lay.buildings[i][2])):
 			continue
-		if sim._rel_guarded(AD.Faction.CIV_FIRST + int(r.civ), Vector2i(f[1], f[2]), reach):
+		if _guarded(army, AD.Faction.CIV_FIRST + int(r.civ), [f[1], f[2]], reach):
 			continue
 		if sim.difficulty != Defs.Difficulty.HARD:
 			if int(r.gap) & 2 == 0:
@@ -401,10 +401,11 @@ func _plaza(sim, r: Dictionary, t: int) -> void:
 	if int(r.hold) > HOLD_TICKS:
 		_fall(sim, r, lay, men, t)
 
-## A soldier of faction f within `reach` tiles of the plaza's middle c. One who runs for his life holds nothing.
+## A soldier of faction f within `reach` tiles of c. One who runs for his life or has lost his nerve holds nothing (he
+## never comes out again by himself: one such man behind a house would keep the town for ever).
 static func _guarded(army, f: int, c: Array, reach: int) -> bool:
 	for u in army.n:
-		if army.is_live(u) and int(army.faction[u]) == f and army.state[u] != AD.St.DOWNED and army.state[u] != AD.St.ROUT \
+		if army.is_live(u) and int(army.faction[u]) == f and army.state[u] != AD.St.DOWNED and army.state[u] != AD.St.ROUT and not army._wavers(u) \
 				and _dist(army.x[u] / AD.SUB, army.y[u] / AD.SUB, c[0], c[1]) <= reach:
 			return true
 	return false

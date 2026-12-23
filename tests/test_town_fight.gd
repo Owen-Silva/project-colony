@@ -626,6 +626,7 @@ func test_goes_for_who_he_sees(t) -> void:
 		var blind := 0
 		var n := 0
 		while n < 1500 and TownFight._dist(A.x[u] / AD.SUB, A.y[u] / AD.SUB, c[0], c[1]) > 3:
+			A.morale[u] = AD.MORALE_MAX     # a man on his own soon runs for his life; this is about who he goes for
 			s.step()
 			n += 1
 			if A.target[u] == hid and A.los.first_block(A.x[u] >> 8, A.y[u] >> 8, A.x[hid] >> 8, A.y[hid] >> 8, A.faction[u]) >= 0:
@@ -635,8 +636,12 @@ func test_goes_for_who_he_sees(t) -> void:
 		var seen: int = A.spawn("guard", AD.Faction.CIV_FIRST + int(w[1]), posmod(A.x[u] + 2 * AD.SUB, Defs.WORLD_W_SUB), A.y[u], theirs)
 		A.set_order(theirs, AD.Op.HOLD, A.x[seen] / AD.SUB, A.y[seen] / AD.SUB)
 		t.check(A.los.line(A.x[u] >> 8, A.y[u] >> 8, A.x[seen] >> 8, A.y[seen] >> 8, false), "%s: nothing between them now" % kind)
-		A.morale[u] = AD.MORALE_MAX     # a man on his own soon loses his nerve; this is about who he goes for
-		_steps(s, 300)
+		t.check(A.state[u] != AD.St.ROUT, "%s: he is not running away" % kind)
+		for i in 300:
+			A.morale[u] = AD.MORALE_MAX
+			s.step()
+			if not A.is_live(seen) or A.hp[seen] < A.hpmax[seen]:
+				break
 		t.check(not A.is_live(seen) or A.hp[seen] < A.hpmax[seen], "%s: he fights the one he sees" % kind)
 		if A.is_live(seen):
 			A.kill(seen)
@@ -675,6 +680,14 @@ func test_plaza_guarded(t) -> void:
 	t.check(A.is_live(e) and int(r.hold) == was + 60, "one on the run: %d, then %d" % [was, r.hold])
 	A.kill(e)
 	e = A.spawn("guard", AD.Faction.CIV_FIRST + int(w[1]), posmod(c[0] + 3, Defs.WORLD_W) * AD.SUB, c[1] * AD.SUB, theirs)
+	was = r.hold
+	for i in 60:
+		A.morale[e] = AD.WAVER - 1000
+		A.hp[e] = 1000000
+		s.step()
+	t.check(A.is_live(e) and A.state[e] != AD.St.ROUT and int(r.hold) == was + 60, "one who has lost his nerve: %d, then %d" % [was, r.hold])
+	A.kill(e)
+	e = A.spawn("guard", AD.Faction.CIV_FIRST + int(w[1]), posmod(c[0] + 3, Defs.WORLD_W) * AD.SUB, c[1] * AD.SUB, theirs)
 	_steps(s, 30)
 	t.check(A.is_live(e) and int(r.hold) == 0, "one who stands there: %d" % r.hold)
 
@@ -709,6 +722,26 @@ func test_house_falls(t) -> void:
 	var chill = _copy(s)
 	_level(chill, Defs.Difficulty.CHILL)
 	var walk = _copy(s)
+	for nerve in [AD.WAVER - 1000, AD.MORALE_MAX]:   # one defender stands by the house, and nothing kills him
+		var o = _copy(s)
+		var B = o.army
+		var q: int = B.squads.create(AD.Faction.CIV_FIRST + cid)
+		var by := Vector2i(-1, -1)
+		for d in [[-1, 0], [-1, 1], [3, 0], [3, 1], [0, 3], [1, 3], [0, -1], [1, -1], [-2, 0], [4, 0]]:
+			if by.x < 0 and o.world.passable(posmod(h[1] + d[0], Defs.WORLD_W), h[2] + d[1]):
+				by = Vector2i(posmod(h[1] + d[0], Defs.WORLD_W), h[2] + d[1])
+		var e: int = B.spawn("guard", AD.Faction.CIV_FIRST + cid, by.x * AD.SUB, by.y * AD.SUB, q)
+		B.squads.stance[q] = AD.Stance.HOLD_FIRE
+		B.set_order(q, AD.Op.HOLD, by.x, by.y)
+		o.enqueue(Commands.army_order(o.tick, mine, "engage", h[1], h[2]))
+		var k := 0
+		while k < 2400 and not o.town_fight.solid.dmg.get(sid, {}).has(top):
+			B.morale[e] = nerve
+			B.hp[e] = 1000000
+			o.step()
+			k += 1
+		t.check(by.x >= 0 and B.is_live(e) and o.town_fight.solid.dmg.get(sid, {}).has(top) == (nerve < AD.WAVER),
+			"a defender with nerve %d by the house: hurt %s after %d ticks" % [nerve, o.town_fight.solid.dmg.get(sid, {}).has(top), k])
 	s.enqueue(Commands.army_order(s.tick, mine, "engage", h[1], h[2]))   # (as a player does it: two squads, one order)
 	chill.enqueue(Commands.army_order(s.tick, mine, "engage", h[1], h[2]))
 	walk.enqueue(Commands.army_order(s.tick, mine, "move", h[1], h[2]))
