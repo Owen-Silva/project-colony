@@ -241,8 +241,8 @@ func _storm() -> void:
 			hi = i
 	var h: Array = lay.buildings[hi]
 	var top := Defs.tkey(h[1], h[2])
-	for q in mine:   # (the stance button of the army screen: they go after the crossbowmen who shoot at them)
-		s.enqueue(CommandsArmy.squad_set(s.tick, q, "stance", AD.Stance.AGGRESSIVE))
+	for sq in mine:   # (the stance button of the army screen: they go after the crossbowmen who shoot at them)
+		s.enqueue(CommandsArmy.squad_set(s.tick, sq, "stance", AD.Stance.AGGRESSIVE))
 	s.apply_due()
 	check(mine.all(func(q): return int(s.army.squads.stance[q]) == AD.Stance.AGGRESSIVE), "the squads are set to go after the enemy")
 	_order("engage", h[1], h[2], mine.slice(0, 2))   # (all of them have it down in seconds: no time for a picture)

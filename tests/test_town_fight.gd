@@ -727,9 +727,12 @@ func test_house_falls(t) -> void:
 		var B = o.army
 		var q: int = B.squads.create(AD.Faction.CIV_FIRST + cid)
 		var by := Vector2i(-1, -1)
-		for d in [[-1, 0], [-1, 1], [3, 0], [3, 1], [0, 3], [1, 3], [0, -1], [1, -1], [-2, 0], [4, 0]]:
-			if by.x < 0 and o.world.passable(posmod(h[1] + d[0], Defs.WORLD_W), h[2] + d[1]):
-				by = Vector2i(posmod(h[1] + d[0], Defs.WORLD_W), h[2] + d[1])
+		for dy in range(-2, 6):   # (on their side of it: he keeps them off who has them near him)
+			for dx in range(-2, 6):
+				var x := posmod(h[1] + dx, Defs.WORLD_W)
+				if TownFight._house_dist(h, x, h[2] + dy) == 1 and o.world.passable(x, h[2] + dy) \
+						and (by.x < 0 or TownFight._dist(x, h[2] + dy, w[3], w[4]) < TownFight._dist(by.x, by.y, w[3], w[4])):
+					by = Vector2i(x, h[2] + dy)
 		var e: int = B.spawn("guard", AD.Faction.CIV_FIRST + cid, by.x * AD.SUB, by.y * AD.SUB, q)
 		B.squads.stance[q] = AD.Stance.HOLD_FIRE
 		B.set_order(q, AD.Op.HOLD, by.x, by.y)
@@ -741,7 +744,8 @@ func test_house_falls(t) -> void:
 			o.step()
 			k += 1
 		t.check(by.x >= 0 and B.is_live(e) and o.town_fight.solid.dmg.get(sid, {}).has(top) == (nerve < AD.WAVER),
-			"a defender with nerve %d by the house: hurt %s after %d ticks" % [nerve, o.town_fight.solid.dmg.get(sid, {}).has(top), k])
+			"a defender with nerve %d at %s by the house %s: hurt %s after %d ticks, he is at %d,%d, they %s" % [nerve, by, h, o.town_fight.solid.dmg.get(sid, {}).has(top), k,
+				B.x[e] / AD.SUB, B.y[e] / AD.SUB, mine.map(func(m): return [B.squads.ox[m] / AD.SUB, B.squads.oy[m] / AD.SUB, w[3], w[4]])])
 	s.enqueue(Commands.army_order(s.tick, mine, "engage", h[1], h[2]))   # (as a player does it: two squads, one order)
 	chill.enqueue(Commands.army_order(s.tick, mine, "engage", h[1], h[2]))
 	walk.enqueue(Commands.army_order(s.tick, mine, "move", h[1], h[2]))
