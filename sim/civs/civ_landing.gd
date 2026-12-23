@@ -4,7 +4,7 @@ extends RefCounted
 ## A civ on another landmass than the colony (WorldGen.land_label, both proven land) and of tech SEA_TECH or more ships
 ## its soldiers. On the same landmass everybody walks and nothing in here runs. The states of the war row stay what they
 ## are on foot (MUSTER, MARCH, HERE, LEAVE, HOME); this file keeps one extra row a civ with the trip:
-##   SEEK   looking for a beach: at most one ship route search a tick in the whole world and none while a fight is on.
+##   SEEK   looking for a beach: at most one civ looks a tick in the whole world and none while a fight is on.
 ##          A few sides of the town are looked at a scan, the civ's own side first, so it takes some scans to find a way.
 ##   TRIP   arming, marching to its own coast and sailing: arithmetic only (walk + sail ticks), nobody is on the map
 ##   IN     real landing craft with the soldiers in them run in from open water (a craft a squad)
@@ -25,7 +25,6 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Raids = preload("res://sim/army/raids.gd")
-const Ships = preload("res://sim/army/ship.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
 
 enum Ph { NONE, SEEK, TRIP, IN, ASHORE, BOARD, OUT }
@@ -99,6 +98,9 @@ func landing(sim, r: Dictionary, c, home: Vector2i, t: int) -> Vector2i:
 		var w := _beach(sim, home, d)
 		if w.is_empty():
 			continue
+		if i > from:
+			q.next = i          # the way in is checked in a tick of its own
+			return Vector2i(-2, -2)
 		q.men = 1
 		if not _route(sim, q, w, d):
 			return Vector2i(-2, -2)
@@ -182,20 +184,20 @@ func _shore(sim, home: Vector2i, d: Array, i: int) -> Array:
 				return [x, y, wx, wy]
 	return []
 
-## One search from open sea to the water in front of the beach. Fills the row; false = no way there and back.
+## The way in from open sea to the water before the beach: the furthest start with a straight run, there and back, that the
+## ship planner's own check passes. The line met no sea before the beach, so a way round a headland is not needed (and a
+## search of the whole bay would cost far more than one tick has). Fills the row; false = no way.
 func _route(sim, q: Dictionary, w: Array, d: Array) -> bool:
+	var to := Vector2i(int(w[2]), int(w[3]))
 	for far in OFFSHORE:
-		var sx := posmod(int(w[2]) + int(d[0]) * int(far) / 4, Defs.WORLD_W)
-		var sy: int = int(w[3]) + int(d[1]) * int(far) / 4
+		var sx := posmod(to.x + int(d[0]) * int(far) / 4, Defs.WORLD_W)
+		var sy: int = to.y + int(d[1]) * int(far) / 4
 		if not open_water(sim, sx, sy) or not sim.world.gen.is_ocean(sx, sy):
 			continue
-		var p: Dictionary = Ships.plan(sim.world, Vector2i(sx, sy), [Vector2i(int(w[2]), int(w[3]))])
-		if int(p.code) != Ships.P_OK or p.pts.size() < 2:
-			return false
-		var back: Array = p.pts.duplicate()
-		back.reverse()
-		if WaterRoute.validate(sim.world, back, true, WaterRoute.SHIP_RANGE) != WaterRoute.R_NONE:
-			return false
+		var pts := [Vector2i(sx, sy), to]
+		if WaterRoute.validate(sim.world, pts, true, WaterRoute.SHIP_RANGE) != WaterRoute.R_NONE \
+				or WaterRoute.validate(sim.world, [to, pts[0]], true, WaterRoute.SHIP_RANGE) != WaterRoute.R_NONE:
+			continue
 		q.bx = int(w[0])
 		q.by = int(w[1])
 		q.wx = int(w[2])
@@ -203,7 +205,7 @@ func _route(sim, q: Dictionary, w: Array, d: Array) -> bool:
 		q.sx = sx
 		q.sy = sy
 		q.pts = []
-		for v in p.pts:
+		for v in pts:
 			q.pts.append_array([int(v.x), int(v.y)])
 		return true
 	return false

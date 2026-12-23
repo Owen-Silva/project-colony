@@ -11,6 +11,7 @@ const Raids = preload("res://sim/army/raids.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const TW = preload("res://tests/test_civ_war.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
 const DAY := Defs.DAY_TICKS
 const St = CivWar.St
 const Ph = Landing.Ph
@@ -43,6 +44,7 @@ static func _island(t, bandits := false) -> Array:
 			for k in s.civs.civ_ids():
 				s.players[0].trade.meet(s, k, "test")
 			s.tick = Raids.PROTECTION_TICKS + 5 * DAY
+			s.diplo = Diplo.new() if s.diplo == null else s.diplo
 			s.civs.advance_to(s.tick, s.colony)
 			s.raids.set_colony(0, _home.x, _home.y, 100, 0, 0, false)
 			if not bandits:
@@ -103,20 +105,36 @@ static func _angry(t, stop: int, bandits := false) -> Array:
 		return [null, -1]
 	return w
 
-## Steps the sim until the trip is in phase `ph` (or `n` ticks went by). Nobody ever stands on water outside a craft
-## unless a craft was just sunk (`swim`).
-static func _to(t, s, cid: int, ph: int, n := 14000, swim := false) -> bool:
+## Steps the sim until the trip is in phase `ph` (or `n` ticks went by). Every man who gets off a craft stands on dry
+## land that tick, and nobody stays in water later: he may wade a few tiles on his way (the army's own rule), 200 ticks
+## at most.
+static func _to(t, s, cid: int, ph: int, n := 24000) -> bool:
+	var wet := {}
+	var aboard := {}
 	for i in n:
 		if _ph(s, cid) == ph:
 			return true
 		s.step()
-		if not swim and i % 10 == 0 and s.civ_war.rows.has(cid):
+		if (_ph(s, cid) == Ph.IN or not aboard.is_empty()) and s.civ_war.rows.has(cid):
+			for u in s.civ_war._units(s, s.civ_war.rows[cid]):
+				if s.army.ships.riding.has(u):
+					aboard[u] = true
+				elif aboard.erase(u) and s.world.terrain_peek(s.army.x[u] / AD.SUB, s.army.y[u] / AD.SUB) == Defs.Terrain.WATER:
+					t.check(false, "soldier %d was put on water at %d, %d" % [u, s.army.x[u] / AD.SUB, s.army.y[u] / AD.SUB])
+					return false
+			if _ph(s, cid) != Ph.IN:
+				aboard.clear()
+		if i % 10 == 0 and s.civ_war.rows.has(cid):
 			for u in s.civ_war._units(s, s.civ_war.rows[cid]):
 				var x: int = s.army.x[u] / AD.SUB
 				var y: int = s.army.y[u] / AD.SUB
 				if not s.army.ships.riding.has(u) and s.world.terrain_peek(x, y) == Defs.Terrain.WATER:
-					t.check(false, "soldier %d stands on water at %d, %d in phase %d" % [u, x, y, _ph(s, cid)])
-					return false
+					wet[u] = int(wet.get(u, 0)) + 1
+					if int(wet[u]) > 20:
+						t.check(false, "soldier %d stays in water at %d, %d in phase %d" % [u, x, y, _ph(s, cid)])
+						return false
+				else:
+					wet.erase(u)
 	return _ph(s, cid) == ph
 
 static func _boats(s, cid: int) -> Array:
@@ -254,7 +272,8 @@ func test_sea_stranded(t) -> void:
 		if peace:
 			t.check(TW._state(s, cid) == St.HOME and int(s.civ_war.rows[cid].soldiers) == n and c.died == died, "peace: their people fetch all %d" % n)
 		else:
-			t.check(TW._state(s, cid) == St.REST and c.died == died + n * 1000 and c.away == 0, "war: they give up, %d gone once (%d, state %d)" % [n, (c.died - died) / 1000, TW._state(s, cid)])
+			t.check(TW._state(s, cid) == St.REST and c.died - died >= n * 1000 and c.died - died < n * 1000 + 1000 and c.away == 0,
+				"war: they give up, %d gone once (%d of a thousand each, away %d, state %d)" % [n, c.died - died, c.away, TW._state(s, cid)])   # (others die of old age in that time)
 			t.check(TW._news(s, "had no craft to go home in and gave up") == 1 and TW._news(s, "None of the") == 1, "told")
 		t.check(s.army.live == 0, "nobody left on the map")
 
