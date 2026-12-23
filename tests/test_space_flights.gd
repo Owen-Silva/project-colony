@@ -307,3 +307,36 @@ func test_flights_full_town_and_no_hero(t) -> void:
 	Flights.fly(u)
 	t.check(c.agents.size() == Defs.POP_MAX + 3 and u.ship(2).get("people", 0) == 0, "room again: it lands by itself, %d in town" % c.agents.size())
 	t.check(Census.diff(was, _count(u)).is_empty(), "landed: %s" % [Census.diff(was, _count(u))])
+
+# --- A full store ----------------------------------------------------------------------------------------------------
+
+## Goods the town has no room for stay in the ship, and come out when there is room.
+func test_flights_goods_wait_for_room(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var to: int = g[2]
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	_do(u, Commands.space_load(0, g[1], {"people": _people(u, 2), "goods": [[Defs.Res.BREAD, 5]]}))
+	_do(u, Commands.space_launch(0, g[1], to, spot.x, spot.y))
+	_arrive(u, 1)
+	var c = u.bodies[to].player(0).colony
+	PadTest._pad(u.home)["rk"] = {"s": Pad.STEPS.size(), "n": 0}
+	_do(u, Commands.space_load(0, g[1], {"goods": [[Defs.Res.BREAD, 40]]}))
+	spot = u.good_spots(to, 0)[0]
+	_do(u, Commands.space_launch(0, g[1], to, spot.x, spot.y))
+	c.stock[Defs.Res.STONE] += c.storage_free() - 7
+	var was := _count(u)
+	var id: int = u.fleet.next_id - 1
+	_arrive(u, id)
+	t.check(c.stock[Defs.Res.BREAD] == 12 and u.ship(id).get("goods") == [[Defs.Res.BREAD, 33]], "7 fit, 33 stay aboard: %d in store, %s" % [c.stock[Defs.Res.BREAD], u.ship(id)])
+	t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
+	var h := _hash(u)
+	var w = _copy(u)
+	t.check(_hash(w) == h, "saved as it is")
+	for m in [u, w]:
+		_do(m, Commands.space_unload(0, -id), 0, to)
+		t.check(m.ship(id).get("goods") == [[Defs.Res.BREAD, 33]], "still no room")
+		m.bodies[to].player(0).colony.stock[Defs.Res.STONE] = 0
+		_do(m, Commands.space_unload(0, -id), 0, to)
+		t.check(m.bodies[to].player(0).colony.stock[Defs.Res.BREAD] == 45 and m.ship(id).get("goods", []) == [], "now all of it: %s" % [m.ship(id)])
+	t.check(_hash(w) == _hash(u), "alike after a load")
