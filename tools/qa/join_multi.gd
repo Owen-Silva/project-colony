@@ -150,10 +150,23 @@ func _initialize() -> void:
 	var hs = N.host.sim
 	var d: Dictionary = hs.deals.deals[0] if hs.deals != null and not hs.deals.deals.is_empty() else {}
 	check(String(d.get("state", "none")) == "waiting", "the offer waits: %s" % [d.get("state", "none")])
-	if not d.is_empty():
+	# (the bots have built with the goods since the offer was made: both sides get what the deal needs, by commands)
+	for pid in 2:
+		hs.enqueue(Commands.cheat(hs.tick, "give", ["logs", 40], pid))
+		hs.enqueue(Commands.cheat(hs.tick, "give", ["stone", 40], pid))
+	N.run_to(N.host.turn + 5)
+	for i in 30:                       # (a colonist may not be free to go at once)
+		hs = N.host.sim
+		if d.is_empty() or String(hs.deals.deal(int(d.id)).get("state", "")) != "waiting":
+			break
 		N.settle()
-		N.cls[1].sim.enqueue(Commands.deal_accept(N.cls[1].sim.tick, int(d.id), TL._route_for(hs, 1, 0)))
-	N.run_to(N.host.turn + 30)
+		var yes := Commands.deal_accept(N.cls[1].sim.tick, int(d.id), TL._route_for(hs, 1, 0))
+		var why: String = hs.deals.answer_refusal(hs, 1, yes)
+		if why == "":
+			N.cls[1].sim.enqueue(yes)
+		else:
+			print("JM %s trade: not yet: %s" % [mode, why])
+		N.run_to(N.host.turn + 10)
 	hs = N.host.sim
 	d = hs.deals.deal(int(d.get("id", 0)))
 	print("JM %s trade: %s, couriers %d" % [mode, d.get("state", "gone"), hs.letters.couriers.size() if hs.letters != null else 0])
