@@ -497,9 +497,12 @@ func _ship_row(r: Dictionary) -> Dictionary:
 	var l: Dictionary = r.load
 	var goods: Array = (l.get("goods", []) as Array).duplicate(true)
 	var ph: int = fleet.phase(r, tick)
+	var over: bool = ph == Ships.Ph.WAITING
+	var full: bool = over and bodies.has(int(r.to)) and Manifest.crowded(bodies[int(r.to)], int(r.pid), l)
 	return {"id": int(r.id), "owner": int(r.pid), "from": int(r.from), "to": int(r.to), "start": int(r.t0), "end": int(r.t1),
 		"phase": ph, "phase_name": Ships.PH_NAME[ph], "name": String(r.get("name", "Ship %d" % int(r.id))),
-		"pad": int(r.get("pad", 0)), "fuel": int(r.get("pad", 0)) > 0 or int(r.get("fuel", 0)) > 0, "at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
+		"pad": int(r.get("pad", 0)), "fuel": over or int(r.get("pad", 0)) > 0 or int(r.get("fuel", 0)) > 0, "full": full,
+		"at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
 		"soldiers": Manifest.soldiers_in(l), "goods": goods, "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
 
 func planets_of(pid: int) -> Array:

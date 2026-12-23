@@ -219,8 +219,12 @@ static func _news(u, id: int, news: Dictionary) -> void:
 
 ## The awake planets other than `but` where this player's town is in a raid, a war or a fight (game/sleep.gd wakes him).
 static func trouble(u, pid: int, but: int) -> Array:
-	return u.ids.filter(func(id): return id != but and u.bodies[id].player(pid) != null
-		and u.bodies[id].players[pid].colony != null and _fight(u.bodies[id]) != "")
+	var out: Array = []
+	for id: int in u.ids:
+		var p = u.bodies[id].player(pid)
+		if id != but and p != null and p.colony != null and _fight(u.bodies[id]) != "":
+			out.append(id)
+	return out
 
 ## An order for a sleeping planet: it waits, and the planet wakes for it.
 static func hold(u, id: int, cmd: Dictionary) -> void:

@@ -1012,6 +1012,9 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
   command is dropped. Pause, speed, joins, leaves, names, difficulty and the war setting reach every planet, awake or asleep.
 - **New PLAYER commands:** `space_load`, `space_unload`, `space_launch`, `space_land`, `space_name` (builders in
   `sim/commands.gd`). Numbers must be whole; every refusal is one event to the sender and changes nothing.
+- **A full town** (over `POP_MAX`): the hero lands alone, everybody and everything else stays in the ship, which waits and lands by
+  itself once there is room. `space_launch` with `pad` = minus the id of a ship that waits over a planet sends it on; send it
+  with no `body`. It always has the fuel for that.
 - **Orders from afar** (`sim/space/order_table.gd`): a town's orders work on every planet where the sender has a town. Orders
   to a hero's body work only on the planet he stands on.
 - **Where a player is:** `uni.where(pid)` = a planet id, or minus a ship's id. A leave keeps it; a join puts him back there.
