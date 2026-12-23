@@ -614,6 +614,48 @@ static func _theirs(t, s, cid: int, n: int, p: Vector2i) -> Array:
 	t.check(out.size() == n and out.min() >= 0, "%d of theirs at %s: %s" % [n, p, out])
 	return out
 
+## Which town they march on: the one with too few guards; well guarded ones only every second day.
+func test_what_they_aim_at(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	_do(s, "keep", sid)
+	var h = s.held_towns
+	var need: int = Held.need_of(h.rows[sid])
+	var here: int = h.guards(s)[sid]
+	if here < need:
+		var at: Vector2i = h._mid(s, sid)
+		TF._troops(s, need - here, at.x, at.y)
+	t.check(h.guards(s)[sid] >= need and need > 1, "well guarded: %d, needs %d" % [h.guards(s)[sid], need])
+	var r: Dictionary = s.civ_war.rows[cid].duplicate(true)
+	var even: int = (s.tick / DAY / 2 + 1) * 2 * DAY + 100
+	s.tick = even
+	t.check(h.aim_at(s, s.civ_war, r) and int(r.aim) == CivWar.Aim.RETAKE and h.target(r) == sid, "an even day: the town (aim %d)" % r.aim)
+	s.tick = even + DAY
+	r.aim = CivWar.Aim.DEMAND
+	t.check(not h.aim_at(s, s.civ_war, r) and int(r.aim) == CivWar.Aim.DEMAND, "an odd day: his home, as ever (aim %d)" % r.aim)
+	# Their old capital is his too, nearer to them and guarded well.
+	var seat: int = s.civs.civs[cid].settlements[0]
+	h.rows[seat] = h.rows[sid].duplicate(true)
+	h.rows[seat].sid = seat
+	h.rows[seat].unrest = 0
+	var mid: Vector2i = h._mid(s, seat)
+	TF._troops(s, 2, mid.x, mid.y)
+	t.check(h.guards(s)[seat] >= Held.need_of(h.rows[seat]), "the capital has its guard")
+	s.tick = even
+	t.check(h.aim_at(s, s.civ_war, r) and h.target(r) == seat, "both strong: the nearer one")
+	for u in s.army.n:
+		if s.army.is_live(u) and Held._dist(s.army.x[u] / AD.SUB, s.army.y[u] / AD.SUB, int(s.civs.sets[sid].x), int(s.civs.sets[sid].y)) <= int(s.civs.sets[sid].r):
+			s.army.kill(u)
+	t.check(h.guards(s)[sid] == 0 and h.guards(s)[seat] > 0, "the far one is empty now")
+	for d in 2:
+		s.tick = even + d * DAY
+		r.aim = CivWar.Aim.DEMAND
+		t.check(h.aim_at(s, s.civ_war, r) and h.target(r) == sid, "day %d: the one with too few guards" % d)
+
 func test_they_take_it_back(t) -> void:
 	var w := _fallen(t, 1)
 	var s = w[0]

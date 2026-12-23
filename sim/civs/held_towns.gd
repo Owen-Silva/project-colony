@@ -235,23 +235,31 @@ func worth(sid: int) -> int:
 
 # --- Its old civ marches on it (civ_siege.gd RETAKE; the host is civ_war.gd's) ---------------------
 
-## A host was raised against r.pid: if he holds a town of theirs they can walk to, they go there, the nearest first.
+## A host was raised against r.pid: does it go for a town of theirs that he holds and they can walk to? The nearest one
+## with fewer soldiers in it than it needs. When every one is guarded well, only every second day: else a strong
+## garrison far away would keep his home safe for good.
 func aim_at(sim, war, r: Dictionary) -> bool:
 	if rows.is_empty():
 		return false
 	var c = war._cs(int(r.cid))
 	var g = sim.world.gen
+	var men := guards(sim)
 	var best := -1
 	var bd := 1 << 30
+	var weak := false
 	for sid in towns_of(int(r.pid)):
 		if not can_give(int(r.pid), int(r.cid), sid):
 			continue
+		var few: bool = int(men[sid]) < need_of(rows[sid])
+		if weak and not few:
+			continue
 		var s: Dictionary = civs.sets[sid]
 		var d := _dist(c.x, c.y, int(s.x), int(s.y))
-		if d < bd and (g.gen_ver < 2 or g.land_label(posmod(int(s.x), Defs.WORLD_W), int(s.y)) == g.land_label(posmod(c.x, Defs.WORLD_W), c.y)):
+		if (d < bd or few and not weak) and (g.gen_ver < 2 or g.land_label(posmod(int(s.x), Defs.WORLD_W), int(s.y)) == g.land_label(posmod(c.x, Defs.WORLD_W), c.y)):
 			best = sid
 			bd = d
-	if best < 0:
+			weak = few
+	if best < 0 or not weak and sim.tick / DAY % 2 == 1:
 		return false
 	var at := _mid(sim, best)
 	var e: Vector2i = war._edge_to(sim, int(r.cid), at)
