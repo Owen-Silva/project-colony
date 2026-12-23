@@ -106,6 +106,7 @@ static func build() -> String:
 		_modes(),
 		_resources(),
 		_buildings(),
+		_levels(),
 		_transport(),
 		_chains(),
 		_food(),
@@ -214,6 +215,21 @@ static func _bridges() -> String:
 		out.append("- **%s**: spans up to %d tiles of water; cost %s per tile, build work %s per tile for one builder, health %d per tile%s. %s" % [
 			d.name, int(d.span), Contract.cost_text(d.cost), t(int(d.build)), int(d.hp), lock, d.desc])
 	return "\n".join(out)
+
+static func _levels() -> String:
+	var out: Array = ["## Building levels", ""]
+	out.append("- Many buildings can be upgraded in place: homes, Storage, farms, ranches, mines, gatherers, Research huts, Coal generators, Wind turbines and workshops (Sawmill, Mill, Bakery, Weaver, Mason, Smelter, Machine shop, Kiln and so on). Crates, campfires, wells, power poles, roads, the Town Hall and army buildings have no levels. The top is level 5 in this version; Woodcutter and Quarry stop at 4, Forager at 3, Wind turbine at 2.")
+	out.append("- To upgrade: right-click the building, click its level badge (L1, L2...) if that part is folded, and press \"Upgrade to level N\". One level at a time. You pay the difference to the next level; colonists carry the goods and do the work, and the building keeps running at its old level meanwhile. \"Cancel upgrade\" gives the goods back.")
+	out.append("- Who upgrades: you upgrade public buildings only. A family upgrades its own home or workplace (\"The owners upgrade it when it pays.\") and a company upgrades its own (\"The company upgrades it when it pays.\"). They look at how good the spot is: the land value must reach 30 for level 2, 40 for level 3, 55 for level 4 and 65 for level 5, and from level 4 homes and shops also want services close by (a well, school, clinic or Town Hall). The panel shows \"Land value N of M\" and \"Held back:\" with the reason.")
+	out.append("- Research for levels: level 2 needs none. Level 3 needs Brickmaking (60 points, after Mining; also unlocks the Kiln). Level 4 needs Reinforced concrete (250, after Steelmaking and Cement); a farm also needs Glassmaking. Level 5 needs High-rise construction (400, after Reinforced concrete and Glassmaking). Cement and Glassmaking are 150 each, after Brickmaking. All of these except Brickmaking also need the signed town charter.")
+	out.append("- Materials for levels: level 2 takes mostly planks and cut stone, level 3 bricks and iron, level 4 concrete, steel and bricks, level 5 concrete, steel and glass. The panel lists the exact goods.")
+	out.append("- Bricks: a Kiln (2x2 tiles, 10 logs, 30 stone, 10 cut stone, 2 workers) fires 2 stone and 1 coal into 2 bricks. Concrete: a Cement works turns 3 stone and 1 coal into 2 concrete. Glass: a Glassworks turns 2 stone and 1 coal into 1 glass. Those two are 2x2 tiles, cost 20 planks, 5 iron and 20 bricks each, have 2 workers and need power. All three are in the Industry group of the Build panel.")
+	out.append("- Room: from level 2 a building needs a 3x3 lot (a Wind turbine stays 1x1). It grows into free land beside it; another building, water or cut-off land in the way gives \"no room to grow to 3x3\". Leave a free tile or two beside small buildings.")
+	out.append("- Beds in a home by level: Shelter 4, House 6 (level 1), Stone house 12 (2), Brick townhouse 24 (3), Apartment block 48 (4), High-rise 100 (5). Goods in a store: Storage 300 (level 1), Warehouse 800 (2), Brick depot 2000 (3), Distribution centre 5000 (4), Automated warehouse 12000 (5).")
+	out.append("- Workshops by level 1 to 5: 2, 3, 4, 6 and 8 workers, and 1, 2, 4, 8 and 16 times the output with a full crew, so they need that much more input too. Coal generator power: 10, 25, 60, 150 and 400. Buildings of level 2 and up never burn.")
+	out.append("- Bigger levels need more power: workshops 5 more at level 3, 10 at level 4 and 20 at level 5; homes 5 at level 4 and 10 at level 5; a level 5 store 10.")
+	out.append("- Why the Upgrade button is grey: the red line \"Can't upgrade:\" says it. A family or company owns the building, it is still being built, already upgrading or on fire, the research or the charter is missing, there is no room to grow, or it is at its top level.")
+	return lines(out)
 
 ## v0.2.3 transport (sim/transport/*): ports, vessels, lines, boarding, migrants by ship, letters by vessel. Every number
 ## and every quoted message comes from the transport tables (DT), the refusal texts (TLines.reason_text), Colony's
