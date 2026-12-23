@@ -168,6 +168,18 @@ function Limit-Log([string]$file) {
 $script:Emptied = @{}
 $script:LimitSaid = $false
 
+# Did the world reach the disk when the server ended? It ends the same way when the save failed (a full disk), and then
+# its log may miss the reason too, so the world's own file has to be new.
+function Saved-Since($c, [datetime]$from) {
+    $f = Get-Item -LiteralPath (Join-Path (Join-Path $Worlds $c.world) 'world.json') -ErrorAction SilentlyContinue
+    return [bool]($f -and $f.LastWriteTime -ge $from.AddSeconds(-3) -and -not (Last-Line (Newest-Log) 'world NOT saved'))
+}
+function Not-Saved($c) {
+    $f = Get-Item -LiteralPath (Join-Path (Join-Path $Worlds $c.world) 'world.json') -ErrorAction SilentlyContinue
+    $when = if ($f) { 'The last good save is from {0:yyyy-MM-dd HH:mm}.' -f $f.LastWriteTime } else { '' }
+    return "Stopped, but the world was NOT saved. $when Is the disk full? Make room on it before you start the server again."
+}
+
 function Newest-Log {
     $f = Get-ChildItem $LogDir -Filter 'server-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.err.log' } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -223,7 +235,10 @@ function Start-Host {
                 $code = $p.ExitCode
                 Get-ChildItem $LogDir -Filter 'server-*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip (2 * $KeepLogs) | Remove-Item -ErrorAction SilentlyContinue
             }
-            if ($code -eq 0) { Say 'The server saved and stopped.'; return 0 }
+            if ($code -eq 0) {
+                if (Saved-Since $c (Get-Date).AddSeconds(-30)) { Say 'The server saved and stopped.' } else { Say (Not-Saved $c) }
+                return 0
+            }
             if ($code -ge 2 -and $code -le 4) {
                 # It said why it can not start (the world is open in the game, the port is taken, ...): try again by itself.
                 $why = Get-Content $log -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -Last 1
@@ -241,9 +256,14 @@ function Stop-Host {
     if ($null -eq $c) { Write-Host 'No server was ever set up here.'; return 0 }
     $p = Get-Server $c
     if (-not $p) { Write-Host 'The server is not running.'; return 0 }
+    $asked = Get-Date
     Set-Content (Join-Path (Join-Path $Worlds $c.world) 'server.stop') '' -Encoding ASCII
     Write-Host 'Asking the server to save and stop...'
-    if ($p.WaitForExit(60000)) { Write-Host 'Stopped. The world is saved.'; return 0 }
+    if ($p.WaitForExit(60000)) {
+        if (Saved-Since $c $asked) { Write-Host 'Stopped. The world is saved.'; return 0 }
+        Write-Host (Not-Saved $c)
+        return 1
+    }
     Write-Host 'It has not stopped after a minute, and it is still running.'
     Write-Host 'Is the game v0.2.11 or older? That one can only be stopped in the game: join the server, press Esc, Stop server & Leave.'
     Write-Host 'If not, look at the newest file in the logs folder.'
