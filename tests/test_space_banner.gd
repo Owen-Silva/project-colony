@@ -98,8 +98,10 @@ func scene_test_banner_home_in_danger(t) -> void:
 	# the hero card runs to its last lines, and the cancel key and its button ask nobody for anything
 	var hp: ProgressBar = m.hud_survival.hp_bar
 	hp.value = 1 if Contract.hero_hp(m.sim) != 1 else 2
+	m.hud_survival.banner.visible = true      # the line about my home's storage, from before I looked away
 	m.hud_survival.refresh(m.sim)
 	t.check(int(hp.value) == Contract.hero_hp(m.sim), "the hero card is drawn to the end: %d" % int(hp.value))
+	t.check(not m.hud_survival.banner.visible, "no line about the goods of a town I do not have here")
 	var q: int = m.sim._queue.size() + m.uni.home._queue.size()
 	m.selected_id = 1
 	m.request_cancel_selected()

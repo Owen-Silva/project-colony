@@ -718,6 +718,7 @@ func _new_empty(spot: Vector2i, rules := {}, made_civs = null) -> void:
 		civs = Civs.new()
 		civs.setup_new(seed, world, spot, self)
 	civ_war.bind(civs, difficulty)
+	town_fight.bind(civs)   # war-l4, SPACE
 	pack = {}
 	_reveal()
 

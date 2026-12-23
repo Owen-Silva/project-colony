@@ -157,7 +157,7 @@ static func _hero_there(u, id: int) -> bool:
 	return false
 
 ## The players in the game who want planet `id` awake: their towns there are in a war, or their soldiers are on the way
-## somewhere. Read only: a look must not write.
+## somewhere or carry goods home. Read only: a look must not write.
 static func wanted_by(u, id: int) -> Array:
 	var s = u.bodies[id]
 	var out := at_war(s)
@@ -170,6 +170,9 @@ static func wanted_by(u, id: int) -> Array:
 			var pid := AD.faction_pid(un.faction[i])
 			if pid >= 0 and not out.has(pid) and _town(s, pid) != null:
 				out.append(pid)
+		for b in s.town_fight.bags:   # (what they took from a town: his when they are home)
+			if not out.has(int(b.pid)) and _town(s, int(b.pid)) != null:
+				out.append(int(b.pid))
 		out.sort()
 	return out.filter(func(pid): return u.online(pid))
 
@@ -218,12 +221,15 @@ static func used(u, id: int, cmd: Dictionary) -> void:
 		var w := _row(u, id)
 		w.stay = maxi(int(w.stay), u.tick + STAY)
 
-## A raid on its way, a civ's soldiers on the map, soldiers in a fight, or an enemy near a town.
+## A raid on its way, a civ's soldiers on the map, a civ's town under attack, soldiers in a fight, or an enemy near a town.
+## (Broken houses and a fallen town keep nothing awake: they wait as they are.)
 static func _fight(s) -> String:
 	if s.raids != null and (s.raids.raid_count() > 0 or not s.raids.parties.is_empty()):
 		return "a raid"
 	if s.civ_war != null and s.civ_war.rows.values().any(func(r): return int(r.get("state", -1)) in MARCHING):
 		return "a war"
+	if not s.town_fight.rows.is_empty():
+		return "a fight in a town"
 	var towns: Array = []
 	for p in s.players:
 		if p.colony != null:

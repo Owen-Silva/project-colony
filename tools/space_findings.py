@@ -9,6 +9,7 @@ import os, re, subprocess, sys
 
 U, S, M, R, B = "sim/space/universe.gd", "sim/sim.gd", "sim/space/manifest.gd", "sim/space/rest.gd", "sim/space/books.gd"
 W, F, Z, T, A, H = "test_space_wire", "test_space_flights", "test_space_rest", "test_space_town", "test_space_apart", "test_space_ahead"
+J = "test_space_join"
 FL, RL, RA, SH = "sim/space/flights.gd", "sim/army/relations.gd", "sim/army/raids.gd", "sim/space/ship.gd"
 OLD = [
     ("1", "coming online stands the hero up wherever the word arrives", U, 'if ty == "player_online" and where(pid) != id:', "if false:", W, "test_spacewire_a_hero_is_in_one_place"),
@@ -43,6 +44,12 @@ OLD = [
     ("r10", "the worker makes another planet than the landing turn does", U, "var from := int(b.seed)", "var from := int(b.seed) + 1", H, "test_ahead_the_same_with_and_without_the_worker"),
     ("r11", "a planet does not hear that a player left the game", U, "now.append(where(pid) * 2 + int(online(pid)))", "now.append(where(pid) * 2)", A, "test_apart_a_town_founded_for_a_player_who_left"),
     ("t1", "the trips test calls every refused order that waited a change", "tests/test_space_trips.gd", '_known().hash["orders that wait"] = hash(Rest.texts([]))', "pass", "test_space_tripcheck", "test_tripcheck_a_refused_order_that_waited"),
+    ("j1", "a new planet's town fights know no towns", S, "\ttown_fight.bind(civs)   # war-l4, SPACE\n", "", J, "test_join_a_town_fight_on_a_new_planet"),
+    ("j2", "a hero who flew off ends his soldiers' fight", "sim/civs/civ_war.gd", "!= null and sim.online(pid) and", "!= null and sim.player(pid).present and", J, "test_join_a_town_fight_goes_on_without_the_hero"),
+    ("j3 hud", "the hero card asks a town that is not there for its goods", "ui/survival_hud.gd", "\telif c != null:\n\t\t_show_short(c, sim)\n", "\telif true:\n\t\t_show_short(c, sim)\n", "test_space_banner", "scene_test_banner_home_in_danger"),
+    ("j3 cancel", "the cancel key cancels on a planet where I have no town", "game/main.gd", "if selected_id != 0 and my_colony() != null:", "if selected_id != 0:", "test_space_banner", "scene_test_banner_home_in_danger"),
+    ("j4 rows", "a planet sleeps in the middle of a fight in a town", R, "if not s.town_fight.rows.is_empty():", "if false:", J, "test_join_what_a_town_fight_keeps_awake"),
+    ("j4 bags", "a planet sleeps while soldiers carry goods home", R, "for b in s.town_fight.bags:", "for b in []:", J, "test_join_what_a_town_fight_keeps_awake"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
