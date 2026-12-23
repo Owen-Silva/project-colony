@@ -135,6 +135,11 @@ func _order(op: String, cmd: Dictionary, pid: int, body: int) -> bool:
 	if (ms[0].naps[body].held as Array).is_empty():
 		return false
 	_wake(body)
+	# The planet handed the order over: it is on the list now and leaves it with its turn, refused or not. So the world
+	# before it is compared as if the list were empty, or every refusal would look like a change.
+	if ms[0]._orders.size() != 1:
+		_wrong("%d orders wait after the planet woke for one" % ms[0]._orders.size())
+	_known().hash["orders that wait"] = hash(Rest.texts([]))
 	_ask_first(op, cmd, pid, body)
 	return _act(op, func(m): m.apply_due())
 
