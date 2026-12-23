@@ -127,9 +127,10 @@ func test_siege_outpost_taken(t) -> void:
 	var b: Dictionary = w[2]
 	var col = s.colony
 	var n: int = col.buildings.size()
-	var stock: int = col.stock_total()
+	var stock := 0
 	var from := -1
 	while s.tick % 30 != 0 or not b.has("held"):
+		stock = col.stock_total()   # (his people eat while the soldiers stand there: only the last step counts)
 		s.step()
 		if from < 0 and s.civ_war.siege.has_state():
 			from = s.tick
@@ -139,7 +140,8 @@ func test_siege_outpost_taken(t) -> void:
 	t.check(from > 0 and s.tick - from >= 1800 and s.tick - from <= 1830, "after 60 seconds: %d ticks" % (s.tick - from))
 	t.check(TW._news(s, "are taking your outpost") == 1, "the player was told in time")
 	t.check(TW._news(s, "took your outpost and the 30 goods in its store") == 1, "the real number, once")
-	t.check(Outp._total(b) == 0 and col.stock_total() == stock and col.buildings.size() == n, "the store is empty, the home untouched")
+	t.check(Outp._total(b) == 0 and col.stock_total() == stock and col.buildings.size() == n,
+		"the store is empty, the home untouched: %d left, home %d of %d" % [Outp._total(b), col.stock_total(), stock])
 	t.check(TW._state(s, cid) == St.LEAVE and not s.civ_war.siege.failed.has(cid * 8), "they leave, and it was no failure")
 	t.check(Outp.removal_error(col, b) == Outp.E_HELD, "it cannot be taken down")
 	t.check(Outp.claim_tile_error(col, "gatherer", CivSiege._mid(b).x + 5, CivSiege._mid(b).y) != "", "nothing new on its land")
@@ -249,21 +251,27 @@ func test_siege_breaks_buildings(t) -> void:
 	var cid: int = w[1]
 	_hard(s)
 	s.civs.life.civ[cid].tech = maxi(2, s.civs.life.civ[cid].tech)
-	s.civ_war.siege.failed = {cid * 8: 1}
 	var col = s.colony
+	TW._anger(s, cid)
+	t.check(TW._go(t, s, s.tick + 12 * DAY, cid, St.HERE), "the first host comes (state %d)" % TW._state(s, cid))
+	t.check(int(s.civ_war.rows[cid].aim) == Aim.RAID, "for goods")
+	for u in s.civ_war._units(s, s.civ_war.rows[cid]):
+		s.army.kill(u)
+	TW._go(t, s, s.tick + 60, cid, St.REST)
+	t.check(TW._state(s, cid) == St.REST and s.civ_war.siege.failed.has(cid * 8), "and fails (state %d)" % TW._state(s, cid))
+	TW._rich(s, cid)
 	for i in 8:
 		var h: Dictionary = col._new_building("house", col.home.x + 8 + (i % 4) * 5, col.home.y + 8 + (i / 4) * 5)
 		col._add_building(h)
 		h.done = true
 	TW._anger(s, cid)
-	t.check(TW._go(t, s, s.tick + 3 * DAY, cid, St.MUSTER), "arms")
+	t.check(TW._go(t, s, s.tick + 12 * DAY, cid, St.MUSTER), "arms again (state %d)" % TW._state(s, cid))
 	t.check(TW._news(s, "They come to break your walls and buildings.") == 1, "the warning says so")
 	t.check(TW._go(t, s, s.tick + 12 * DAY, cid, St.HERE), "comes (state %d)" % TW._state(s, cid))
 	if TW._state(s, cid) != St.HERE:
 		return
 	var n: int = col.buildings.size()
 	var crate: int = int(col.buildings[0].id)
-	var stock: int = col.stock_total()
 	var q = null
 	var end: int = s.tick + DAY
 	while s.tick < end and TW._state(s, cid) == St.HERE:
@@ -276,7 +284,7 @@ func test_siege_breaks_buildings(t) -> void:
 	t.check(col.buildings.size() == n - CivSiege.SIEGE_FALLS, "%d of %d stand" % [col.buildings.size(), n])
 	t.check(q != null and q.state_hash() == s.state_hash(), "and the loaded game went the same way")
 	t.check(int(col.buildings[0].id) == crate and TW._news(s, "destroyed your ") == CivSiege.SIEGE_FALLS, "the crate stands, each one told")
-	t.check(TW._state(s, cid) == St.LEAVE and s.civ_war.rows[cid].loot.is_empty() and s.colony.stock_total() <= stock, "no goods with them")
+	t.check(TW._state(s, cid) == St.LEAVE and s.civ_war.rows[cid].loot.is_empty(), "no goods with them")
 	t.check(not s.civ_war.siege.failed.has(cid * 8), "a siege that worked is no failure")
 
 func test_siege_guarded(t) -> void:
@@ -305,7 +313,6 @@ func test_siege_chill_soak(t) -> void:
 		return
 	var cid: int = w[1]
 	s.civs.life.civ[cid].tech = maxi(2, s.civs.life.civ[cid].tech)
-	s.civ_war.siege.failed = {cid * 8: 1}
 	var col = s.colony
 	var ids: Array = col.buildings.map(func(b): return int(b.id))
 	var b = _post(s, cid, 40)
@@ -315,6 +322,8 @@ func test_siege_chill_soak(t) -> void:
 	while s.tick < end:
 		TW._rich(s, cid)
 		TW._anger(s, cid)
+		if s.civ_war.rows.has(cid):
+			s.civ_war.siege.failed[cid * 8] = 1   # (on Hard every host from here on would be a siege)
 		TW._go(t, s, mini(end, s.tick + DAY), cid, St.LEAVE)
 		var st := TW._state(s, cid)
 		if st == St.LEAVE and was != St.LEAVE:

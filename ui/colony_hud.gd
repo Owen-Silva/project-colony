@@ -1482,13 +1482,14 @@ func show_building(sim, id: int) -> void:
 		auto.out_name.visible = not _info.text.to_lower().contains(auto.out_name.text.to_lower())
 	var cap := int(d.cap)
 	var cit_on := UiApi.on(sim)          # lane bldg-crew: citizens on = who works here, Add crew and Move instead
-	_workers_row.visible = b.done and cap > 0 and not cit_on and not arms_shop
+	var held: bool = b.has("held")       # war-l5: civ soldiers have it: no workers, no removing
+	_workers_row.visible = b.done and cap > 0 and not cit_on and not arms_shop and not held
 	_workers_label.text = " %d / %d " % [b.workers, cap]
-	_show_crew(sim, b, b.done and cap > 0 and cit_on and not arms_shop)
+	_show_crew(sim, b, b.done and cap > 0 and cit_on and not arms_shop and not held)
 	var kept := family_keeps(sim, b)      # lane v021-uipolish: a family's own building can't be removed (jobs on)
 	_cancel.visible = not b.done and not kept
 	_hint.visible = (bool(d.get("buildable", true)) or Defs.is_bridge(String(b.kind))) and not kept \
-		and not charter.busy() and _hand == ""   # lane ui-words: not under "Sign it"; with a building in hand a click places
+		and not charter.busy() and _hand == "" and not held   # lane ui-words: not under "Sign it"; with a building in hand a click places
 	_upgrade_sim = sim
 	_show_upgrade(c, b)
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."

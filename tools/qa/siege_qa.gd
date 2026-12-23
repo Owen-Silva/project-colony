@@ -72,9 +72,13 @@ func _run() -> void:
 	var lines: Array = Hud.held_lines(s, s.colony, b)
 	ok("panel", lines.size() == 3 and String(lines[2]) == "Winning it back: 20 of 60 seconds", "%s" % [lines])
 	var seen := false
+	var dead := ""
 	for l in root.find_children("*", "Label", true, false):
 		seen = seen or (l.is_visible_in_tree() and String(l.text).contains(String(lines[0])))
+		if l.is_visible_in_tree() and (String(l.text).begins_with("Hold left click to remove") or String(l.text) == "Workers"):
+			dead = String(l.text)
 	ok("panel_shown", seen, "%s" % [lines])
+	ok("panel_no_dead_controls", dead == "", dead)
 	await shot("outpost_held_panel")
 	for e in s.players[0].trade.news.slice(-3):
 		info("news: " + String(e.text))
