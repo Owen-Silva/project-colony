@@ -4,6 +4,8 @@ extends RefCounted
 ## Runs when the list is laid out, scrolled or resized, never per frame: those only note the list down, and each noted
 ## list is measured once, just before the frame is drawn (one layout sorts a dozen boxes; the picture is never late).
 ## A framed row is as tall as what stands in its frame: with only the empty edge of the frame cut, the row stays (lane nits-2).
+## On a phone the lists of a page stand open and the page itself scrolls: then the page is watched (note, release), and its
+## lists look through to it.
 ## A row that waits takes no mouse either, so it cannot be clicked and shows no tooltip.
 
 const META := &"whole_row_a"      # the row's own alpha while it is hidden
@@ -47,9 +49,23 @@ static func watch(list: Container) -> void:
 	sc.resized.connect(again)
 	sc.get_v_scroll_bar().value_changed.connect(func(_v): _soon(list, false))
 
+## Measure `list` before the next frame: its boxes were built or moved after watch_deep.
+static func note(list: Container) -> void:
+	_soon(list, true)
+
+## Show every row under `c` again: its list no longer scrolls, or another one does now.
+static func release(c: Node) -> void:
+	if c is Control:
+		_show(c, true)
+	for ch in c.get_children():
+		release(ch)
+
+static func _open_list(c: Control) -> bool:
+	return c is ScrollContainer and (c as ScrollContainer).vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED
+
 static func fit(list: Container) -> void:
 	var sc := _scroller(list)
-	if sc == null or sc.size.y <= 0.0:
+	if sc == null or sc.size.y <= 0.0 or _open_list(sc):
 		return
 	for ch in list.get_children():
 		var row := ch as Control
@@ -72,7 +88,7 @@ static func watch_deep(list: Container) -> void:
 
 static func fit_deep(list: Container) -> void:
 	var sc := list.get_parent() as ScrollContainer
-	if sc == null or sc.size.y <= 0.0:
+	if sc == null or sc.size.y <= 0.0 or _open_list(sc):
 		return
 	for r in rows_deep(list):
 		_show(r[0], not _row_cut(r[0], float(r[1]), sc))
@@ -108,10 +124,10 @@ static func _boxes(list: Container) -> Array:
 
 ## A box holds rows; a row is a line of things side by side, or one thing. Columns side by side are a box.
 static func _is_box(c: Control) -> bool:
-	if c is VBoxContainer or c is GridContainer or c is MarginContainer:
+	if c is VBoxContainer or c is GridContainer or c is MarginContainer or _open_list(c) or c.name == &"PhoneWrap":
 		return true
 	if c is PanelContainer or c is HBoxContainer:
-		return c.get_children().any(func(x): return x is VBoxContainer)
+		return c.get_children().any(func(x): return x is VBoxContainer or x.name == &"PhoneWrap")
 	return false
 
 ## True when an edge of `sc` cuts `row`, which stands `y` down in the list. A frame may be cut while all it holds shows.
