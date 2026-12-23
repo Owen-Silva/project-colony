@@ -774,6 +774,7 @@ static func finish_upgrade(c, b) -> void:
 		b.erase("lv")
 	else:
 		b.lv = to
+	c._bld_changed()    # lane late-fast: before anything asks about the new kind or level
 	_clear_up(c, b)
 	var nk := String(b.kind)
 	b.progress = Defs.build_of(b) * 100
@@ -885,6 +886,7 @@ static func _grow(c, b: Dictionary, at: Vector2i, s: Vector2i) -> void:
 	for k in fresh:
 		var p := Defs.key_tile(k)
 		c.unroad(p.x, p.y)   # Industry._unroad through the colony (LV-B2: Industry preloads Levels)
+	c._bld_changed()    # lane late-fast: the lot moved
 	c._cap_memo = -1
 	c._ss_memo = -1
 	c._note_change(b, true, false, crate0)
@@ -908,6 +910,7 @@ static func _shrink(c, b: Dictionary) -> void:
 	b.y = int(f[1])
 	b.w = int(f[2])
 	b.h = int(f[3])
+	c._bld_changed()    # lane late-fast: the lot moved
 	c._cap_memo = -1
 	c._ss_memo = -1
 	c._note_change(big, false, false, crate0)

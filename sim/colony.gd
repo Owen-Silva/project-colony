@@ -243,6 +243,16 @@ var _cap_memo := -1
 var _cap_memo_crate := 0
 var _cap_memo_tech := 0
 var _ss_memo := -1               # lane v021-nostore (derived, never saved): 1/0 = an unfinished store site exists (as _cap_memo)
+## Lane late-fast (derived, never saved or hashed): the building list's version. _bld_changed() raises it after EVERY
+## change of the list or of a building's done / kind / level / place (add, complete, remove, load, level up, a grown or
+## shrunk lot, the economy's instant building, a bridge upgrade). An answer that reads only those is kept until
+## _bld_key() moves, in two slots as in sim/look.gd. A new writer of b.done, b.kind, b.lv, b.x or b.y calls it too.
+var _bver := 0
+var _fires_key2 := PackedInt64Array([-1, -1])   # campfire_tiles(): the _bld_key() each answer was made for
+var _fires2 := [[], []]
+static var cache_verify := false # tests only: every kept answer is also worked out afresh and compared
+static var cache_stats := PackedInt64Array([0, 0, 0])   # with cache_verify: kept answers used, made afresh, wrong
+static var cache_wrong: Array = []   # what was wrong (the first few)
 var _by_id := {}                 # derived: id -> building
 var ocl := PackedInt32Array()    # v0.2.3 outposts (derived, never saved or hashed): claim cache, owned by sim/outposts.gd
 var ocl_ok := false              # v0.2.3 outposts: false = sim/outposts.gd rebuilds ocl on the next query
@@ -438,6 +448,7 @@ func _add_building(b: Dictionary) -> void:
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
+	_bld_changed()
 	for t in footprint(b):
 		world.blocked[t] = b.id
 	_note_change(b, true, was_open, crate0)
@@ -674,7 +685,40 @@ func near_campfire(t: Vector2i, radius: int = Defs.WARM_RADIUS) -> bool:
 			return true
 	return false
 
+## Lane late-fast: something the kept answers read has changed (see _bver).
+func _bld_changed() -> void:
+	_bver += 1
+
+## The length is in it as a second look: a list changed behind _bld_changed's back is seen when its size moves.
+func _bld_key() -> int:
+	return (_bver << 24) | buildings.size()
+
+## cache_verify: a kept answer against the fresh one.
+func _verify_kept(what: String, kept, fresh) -> void:
+	cache_stats[0] += 1
+	if kept != fresh:
+		cache_stats[2] += 1
+		if cache_wrong.size() < 8:
+			cache_wrong.append("%s tick %d pid %d: kept %s, fresh %s" % [what, tick, pid, str(kept).left(90), str(fresh).left(90)])
+
+## Every finished campfire's tile, in building order. Lane late-fast: kept until a building changes; callers only
+## read the Array (it is read-only) and may hold it: a change makes a new one.
 func campfire_tiles() -> Array:
+	var on := Look.on
+	var key := _bld_key()
+	if _fires_key2[on] == key:
+		if cache_verify:
+			_verify_kept("campfire_tiles", _fires2[on], _campfires())
+		return _fires2[on]
+	if cache_verify:
+		cache_stats[1] += 1
+	var out := _campfires()
+	out.make_read_only()
+	_fires2[on] = out
+	_fires_key2[on] = key
+	return out
+
+func _campfires() -> Array:
 	var out: Array = []
 	for b in buildings:
 		if b.done and b.kind == "campfire":
@@ -1839,6 +1883,7 @@ func set_workers(id: int, n: int) -> void:
 func complete(b: Dictionary) -> void:
 	b.done = true
 	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
+	_bld_changed()
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
 	b.progress = Defs.build_of(b) * 100
@@ -1896,6 +1941,7 @@ func _remove_building(b: Dictionary) -> void:
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_beds_tick = -1
 	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
+	_bld_changed()
 	var now_open := true
 	for t in footprint(b):
 		var p := Defs.key_tile(t)
@@ -4288,6 +4334,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	mil = ColonyArmy.load_from(d0.get("mil", {}))   # army barracks B5 (absent = null: old saves load)
 	ColonyArmy.arms_load(self, d0.get("arms", {}), d0.get("arms_market", {}))   # v0.2.1 L5 (absent = empty)
 	buildings = d.buildings
+	_bld_changed()
 	agents = d.agents
 	if keep_blocked:
 		world.next_id = maxi(world.next_id, int(d.next_id))
@@ -4359,6 +4406,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 			if walls.is_locked(kk % Defs.WORLD_W, kk / Defs.WORLD_W):
 				world.blocked[kk] = WALL_BLOCK
 	power.refresh(self)
+	_bld_changed()         # lane late-fast: again at the end, whatever was asked while half loaded
 	Outp.on_loaded(self)   # v0.2.3 outposts: claim cache rebuilt on the next query; store keys back to ints
 	_op_reset()            # v0.2.3 outposts (lane out-colony)
 
@@ -4569,6 +4617,7 @@ func econ_place(kind: String, cell: int, owner_acct: int, lvl: int = 1) -> int:
 	b.eo = owner_acct
 	b.progress = Defs.build_of(b) * 100
 	b.done = true
+	_bld_changed()
 	if top > 1 and fam != "":
 		_econ_level(b, top, Vector2i(p.x, p.y))
 	_beds_tick = -1
@@ -4598,6 +4647,7 @@ func _econ_level(b: Dictionary, to: int, at: Vector2i = Vector2i(-1, -1)) -> boo
 	b.progress = Defs.build_of(b) * 100
 	_beds_tick = -1
 	_bld_epoch += 1   # v024-carry: fs-perf-2's _refuge housing list rebuilds (beds / lot change with the level)
+	_bld_changed()
 	_cap_memo = -1
 	_ss_memo = -1
 	if String(b.kind) != kind and cit != null:

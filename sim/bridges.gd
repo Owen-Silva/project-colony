@@ -290,6 +290,7 @@ static func upgrade(c, id: int, to: String) -> String:
 	b.incoming = Defs.zeros()
 	b.erase("unreach")
 	_price(b, to)
+	c._bld_changed()     # lane late-fast: kind and done
 	return ""
 
 ## Colony.cancel hook for an upgrade site: it goes back to the finished old bridge; what was delivered is refunded by
@@ -305,6 +306,7 @@ static func cancel_upgrade(c, b: Dictionary) -> bool:
 	b.incoming = Defs.zeros()
 	b.done = true
 	b.progress = Defs.build_of(b) * 100
+	c._bld_changed()     # lane late-fast: kind and done
 	return true
 
 ## Hit points of a bridge (per tile x span); other buildings use Relations.building_hp.
