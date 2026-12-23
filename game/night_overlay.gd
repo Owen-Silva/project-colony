@@ -315,7 +315,10 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 	for pid in np:
 		var mine: bool = np == 1 or pid == me
 		var fog: bool = np > 1 and pid != fme
-		for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):
+		var pc = sim.colony if np == 1 else sim.players[pid].colony
+		if pc == null:
+			continue                     # no colony, no lights
+		for b in pc.buildings:
 			if not b.done:
 				continue
 			var kind = b.kind
@@ -344,7 +347,10 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 			i += 1
 	for pid in np:
 		var fog: bool = np > 1 and pid != fme
-		for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):   # fires: a light per burning building, by day a little too
+		var pc = sim.colony if np == 1 else sim.players[pid].colony
+		if pc == null:
+			continue                     # no colony, no lights
+		for b in pc.buildings:   # fires: a light per burning building, by day a little too
 			if out.size() >= MAX_LIGHTS - 1:
 				break
 			if int(b.get("fire", 0)) <= 0:

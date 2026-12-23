@@ -575,6 +575,16 @@ static func cost_text(cost) -> String:
 ## The top bar (ticker + people row; the grid's chips), pack display and (if open) the selected building's panel.
 func refresh(sim, selected_id: int) -> void:
 	var c = Contract.colony(sim)
+	if c == null:                         # lane space2: a visitor has no stores and no people to count
+		_res_bar.visible = false
+		_no_colony = true
+		panel.visible = false
+		menu_bar.refresh_locks(sim)
+		_refresh_pack(sim)
+		return
+	if _no_colony:
+		_no_colony = false
+		_res_bar.visible = true
 	var s: Array = c.stock
 	var relayout := false
 	var cit = UiApi.cit(sim)              # lane pub-priv-hud: citizens on = the counts are the public share
@@ -611,6 +621,13 @@ func refresh(sim, selected_id: int) -> void:
 		_bar_refit = false
 		_fit_bar()
 	menu_bar.refresh_locks(sim)          # menu locks/hints + recent buildings still to research (on change only)
+	_refresh_pack(sim)
+	if panel.visible:
+		show_building(sim, selected_id)
+
+var _no_colony := false                  # lane space2: the resource bar is off because I have no colony here
+
+func _refresh_pack(sim) -> void:
 	_pack_on = Contract.has_pack(sim)
 	_sync_pack()
 	if _pack_on:
@@ -620,8 +637,6 @@ func refresh(sim, selected_id: int) -> void:
 		_pack_bar.max_value = lim
 		_pack_bar.value = tot
 		_warn(pack_label, tot >= lim)
-	if panel.visible:
-		show_building(sim, selected_id)
 
 ## Lane v021-topbar: the bar sits top-left, just right of the survival clock card (not centred: a centred bar ran
 ## under the building panel's column at 720p and pushed it down onto the hotbar). Ends ~410 art px, left of the
@@ -1431,7 +1446,7 @@ func side_rects() -> Array:
 
 func show_building(sim, id: int) -> void:
 	var c = Contract.colony(sim)
-	var b = c.building(id)
+	var b = c.building(id) if c != null else null
 	if b == null:
 		panel.visible = false
 		return

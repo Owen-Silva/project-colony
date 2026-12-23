@@ -281,7 +281,8 @@ func made(b: Dictionary, e: Dictionary, old_lk: int, was_up: bool, foot: Vector2
 ## The one-time hint about the cut-away view (the plan's section 3): my colony's first finished tower at HINT_LV+.
 func _tower_hint(id: int) -> void:
 	var main = fade.main_scene()
-	if main == null or main.get("hud") == null or MeView.colony(_hint_sim, int(view.me)).building(id) == null:
+	if main == null or main.get("hud") == null or MeView.colony(_hint_sim, int(view.me)) == null \
+			or MeView.colony(_hint_sim, int(view.me)).building(id) == null:
 		return
 	var path := String(main.prefs.path) if main.get("prefs") != null else PREFS
 	var cf := ConfigFile.new()

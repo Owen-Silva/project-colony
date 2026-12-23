@@ -12,6 +12,7 @@ extends CanvasLayer
 signal command(cmd: Dictionary)
 signal closed
 
+const NoColony = preload("res://ui/no_colony.gd")   # lane space2: the one line for a player with no colony
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -194,6 +195,8 @@ func refresh(sim) -> void:
 	if sim == null:
 		return
 	var c = Contract.colony(sim)
+	if NoColony.cover(panel.get_child(0) as Container, c == null):
+		return
 	var b = c.building(storage_id)
 	var kind := String(b.kind) if b != null else "storage"
 	title.text = String(Defs.bdef(kind).name) if Defs.has_kind(kind) else "Storage"
@@ -279,7 +282,7 @@ func deposit_everything() -> void:
 ## Storage -> pack: n of one resource (id, name or index), clamped to the stock and the pack's free room.
 func take(res, n: int) -> void:
 	var r := Defs.res_index(res)
-	if not Contract.has_pack(_sim) or r < 0:
+	if not Contract.has_pack(_sim) or r < 0 or not Contract.has_colony(_sim):
 		return
 	res = String(Defs.RES_IDS[r])
 	var room := Contract.pack_limit(_sim) - Contract.pack_total(_sim)

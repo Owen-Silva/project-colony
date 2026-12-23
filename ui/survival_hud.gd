@@ -683,7 +683,7 @@ func refresh(sim) -> void:
 	if dusk != "":
 		w += ("\n" if w != "" else "") + dusk
 	var sh := ""
-	var call: bool = c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
+	var call: bool = false if c == null else c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
 	if call and c.population() > 0:
 		var cap: int = c.shelter_capacity()
 		var inside: int = c.sheltered_count()
@@ -701,7 +701,7 @@ func refresh(sim) -> void:
 				shelter_label.add_theme_color_override("font_color", WEATHER_RED)
 			else:
 				shelter_label.remove_theme_color_override("font_color")   # the clock line's ink
-	if c.downed_count() > 0:
+	if c != null and c.downed_count() > 0:
 		w += ("\n" if w != "" else "") + "%d colonist(s) downed" % c.downed_count()
 	var chip_was := weather_chip.visible
 	weather_chip.refresh(sim, c, Contract.hero_tile(sim))
@@ -731,7 +731,7 @@ func refresh(sim) -> void:
 		if th != null and th.has_method("drop_toast"):
 			th.drop_toast("%s." % TLines.reason_text(TLines.R_HERO_FAR, 0))
 	_ride_was = ride
-	if goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
+	if c != null and goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
 		banner.visible = true
 		var strip := _map != null and _map.visible
 		var bt := storage_strip_text(c) if strip else storage_full_text(c)
@@ -748,7 +748,8 @@ func refresh(sim) -> void:
 			_place_banner(false)
 	else:
 		banner.visible = false
-	_warn_storage(c)
+	if c != null:
+		_warn_storage(c)
 	if help.visible and _bar_rect() != _help_bar:   # the bar re-laid out (chips came, a row widened): re-place the card
 		_place_help()
 	game_over_panel.visible = Contract.defeated(sim)

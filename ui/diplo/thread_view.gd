@@ -127,7 +127,8 @@ func build(p_sim, p_me: int, p_pid: int, p_roster: Dictionary, pacts: Array, p_s
 				EUI.note(h, LettersView.ago_text(int(sim.tick), int(e.tick)))
 				GameTheme.set_min(EUI.hbox(h), Vector2(4, 0))      # clear of the scroll bar
 	if shown.is_empty():
-		Words.wrap(list, "Nothing between you and %s yet. Write a letter or offer a deal." % _name(), TEXT_ART).name = "Empty"
+		var can := LettersView.has_colony(sim, me) and LettersView.has_colony(sim, pid)
+		Words.wrap(list, "Nothing between you and %s yet.%s" % [_name(), " Write a letter or offer a deal." if can else ""], TEXT_ART).name = "Empty"
 	live()
 
 func _name() -> String:

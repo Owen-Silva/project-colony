@@ -8,6 +8,7 @@ signal command(cmd: Dictionary)
 signal place(kind: String)          # "barracks" or a Defs.BUILDINGS_ARMY piece kind; the screen closes after
 signal select_squads(ids: Array)    # main selects those squads; the screen closes after
 
+const NoColony = preload("res://ui/no_colony.gd")   # lane space2: the one line for a player with no colony
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Contract = preload("res://ui/contract.gd")
@@ -270,6 +271,8 @@ func _refresh(force: bool) -> void:
 	if not _open or sim == null:
 		return
 	refreshes += 1
+	if NoColony.cover(panel.get_child(0) as Container, _colony() == null, 1, panel):
+		return
 	if _rec_pressed:
 		var why := recruit_refusal()
 		if why != "":

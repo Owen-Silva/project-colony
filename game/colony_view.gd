@@ -293,7 +293,7 @@ func update_sprites(delta: float) -> void:
 				for b in pc.buildings:   # PvP fog: a rival building on land I have not explored is not drawn (swept below)
 					if _fog_tile(b.id, b.x + b.w / 2, b.y + b.h / 2):
 						_update_building(b)
-	else:
+	elif c != null:
 		if pen_due:
 			_check_pennants(c)
 		_set_age(-1, c)
@@ -317,7 +317,7 @@ func update_sprites(delta: float) -> void:
 						_update_agent(a)
 					else:
 						_fog_agent(a)
-	else:
+	elif c != null:
 		for a in c.agents:
 			_update_agent(a)
 	for id in _ags.keys():
@@ -1120,7 +1120,7 @@ func _update_ambient(delta: float) -> void:
 			var pc = sim.players[pid].colony
 			if pc != null:
 				_add_embers(pc, view, pid != _fog_mine)
-	else:
+	elif sim.colony != null:
 		_add_embers(sim.colony, view)
 	if objects != null:
 		for p in objects.canopies_in(view, 8):
@@ -1204,7 +1204,7 @@ func _draw() -> void:
 				_draw_colony_marks(pc)
 			else:
 				_draw_rival_marks(pc)
-	else:
+	elif sim.colony != null:
 		_draw_colony_marks(sim.colony)
 	for cr in sim.creatures.list:
 		var full: int = Defs.GRAZER_HP if cr.k == Defs.Creature.GRAZER else Defs.STALKER_HP

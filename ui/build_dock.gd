@@ -19,6 +19,7 @@ extends PanelContainer
 
 signal picked(id: String)
 
+const NoColony = preload("res://ui/no_colony.gd")   # lane space2: the one line for a player with no colony
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -508,6 +509,8 @@ func set_hand(kind: String, lv := -1) -> void:
 ## Locks (on open and when research finishes), affordability (every call: the stock changes any time) and the row
 ## margins for the current ui scale. A row's controls are touched only when its lock / short state changes.
 func refresh(sim) -> void:
+	if NoColony.cover(get_child(0) as Container, sim != null and "colony" in sim and not Contract.has_colony(sim)):
+		return
 	var n := Inventory._tech_key(sim) if sim != null else -1
 	var all := false
 	var on := UiApi.on(sim)
@@ -649,7 +652,7 @@ func cit_tip(id: String) -> String:
 
 ## True when the colony stock covers `cost` ({res_id: n} or a per-resource Array). No sim or colony = affordable.
 static func can_afford(sim, cost) -> bool:
-	if sim == null or not ("colony" in sim) or sim.colony == null:
+	if sim == null or not ("colony" in sim) or Contract.colony(sim) == null:
 		return true
 	var col = Contract.colony(sim)
 	var st = col.stock
@@ -670,7 +673,7 @@ static func can_afford(sim, cost) -> bool:
 ## market buys and every hauler stop at it: Colony.econ_room / room_for) why it stays short: " (storage full)", or
 ## " (storage has room for N)" when the store can't take the whole gap. "" when the stock covers `cost`.
 static func short_text(sim, cost) -> String:
-	if sim == null or not ("colony" in sim) or sim.colony == null:
+	if sim == null or not ("colony" in sim) or Contract.colony(sim) == null:
 		return ""
 	var col = Contract.colony(sim)
 	var st = col.stock

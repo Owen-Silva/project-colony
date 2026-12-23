@@ -626,16 +626,29 @@ func _letter_button(h: HBoxContainer, p: Dictionary) -> void:
 		ds.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_child(ds)
 		return
-	var b := EUI.button(h, "Letter")            # short: with Deals beside it the host's widest row must stay inside 640 art px
-	b.name = "Letter"
-	b.tooltip_text = "Write to %s. A courier from your colony walks it over." % name_of(p)
-	b.pressed.connect(_write_pressed.bind(pid))
-	buttons["letter_%d" % pid] = b
+	if not (_has_colony(_me()) and _has_colony(pid)):       # lane space2: a courier walks from colony to colony
+		var ls := Control.new()
+		ls.name = "LetterSlot"
+		ls.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		h.add_child(ls)
+	else:
+		_write_button(h, p, pid)
 	var db := EUI.button(h, "Deals")            # civs-b2: the Diplomacy desk, open at this player
 	db.name = "Deals"
 	db.tooltip_text = "Letters, trade deals, peace and alliance with %s." % name_of(p)
 	db.pressed.connect(_deals_pressed.bind(pid))
 	buttons["deals_%d" % pid] = db
+
+func _has_colony(pid: int) -> bool:
+	var s = _sim()
+	return s == null or not "players" in s or pid < 0 or pid >= s.players.size() or s.players[pid].colony != null
+
+func _write_button(h: HBoxContainer, p: Dictionary, pid: int) -> void:
+	var b := EUI.button(h, "Letter")            # short: with Deals beside it the host's widest row must stay inside 640 art px
+	b.name = "Letter"
+	b.tooltip_text = "Write to %s. A courier from your colony walks it over." % name_of(p)
+	b.pressed.connect(_write_pressed.bind(pid))
+	buttons["letter_%d" % pid] = b
 
 func _deals_pressed(pid: int) -> void:
 	if is_inside_tree():

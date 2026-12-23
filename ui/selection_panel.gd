@@ -78,7 +78,7 @@ func _layout() -> void:
 func refresh(sim, ids: Array, show: bool, now: float, command := false) -> void:
 	if card == null:
 		return
-	var on := show and not ids.is_empty()
+	var on: bool = show and not ids.is_empty() and Contract.has_colony(sim)
 	if card.visible != on:
 		card.visible = on
 		_next = 0.0

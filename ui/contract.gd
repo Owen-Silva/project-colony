@@ -67,6 +67,17 @@ static func player(sim):
 static func colony(sim):
 	return sim.colony if me(sim) == 0 else sim.players[me(sim)].colony
 
+## The one line a screen about "my colony" shows a player who has none on this world (its buttons are hidden).
+const NO_COLONY := "You have no colony on this world yet"
+
+static func has_colony(sim) -> bool:
+	return sim != null and colony(sim) != null
+
+## The tile column my clock runs on: my colony's home, or where my hero stands when I have no colony.
+static func clock_x(sim) -> int:
+	var c = colony(sim)
+	return int(c.home.x) if c != null else hero_tile(sim).x
+
 static func explore(sim):
 	return sim.explore if me(sim) == 0 else sim.players[me(sim)].explore
 
@@ -87,7 +98,7 @@ static func civ_title(sim, cid: int, tr = null) -> String:
 	return tr.civ_name(sim, cid)
 
 static func _unmet(sim, cid: int, tr) -> bool:
-	return sim.civs != null and sim.civs.civs.has(cid) and not tr.is_met(cid)
+	return sim.civs != null and sim.civs.civs.has(cid) and (tr == null or not tr.is_met(cid))   # no trade desk (no colony) = nobody met
 
 ## A sentence from the sim with every civilization I have not met called "a distant nation" (whole names only, the
 ## longest name first, so a met name that contains an unmet one stays whole).
@@ -504,7 +515,8 @@ static func pack_amount(sim, res) -> int:
 static func is_storage(sim, id: int) -> bool:
 	if sim == null or id == 0:
 		return false
-	var b = colony(sim).building(id)
+	var c = colony(sim)
+	var b = c.building(id) if c != null else null
 	return b != null and STORAGE_KINDS.has(String(b.kind)) and bool(b.get("done", true))
 
 # --- Command dictionaries (exact shapes, as sim/commands.gd) --------------------------------

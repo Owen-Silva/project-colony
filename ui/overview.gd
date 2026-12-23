@@ -10,6 +10,7 @@ extends CanvasLayer
 ## first, the public food only as rations: all of it feeds people). Made the first time citizens are on; with citizens
 ## off the screen is as before (no extra nodes).
 
+const NoColony = preload("res://ui/no_colony.gd")   # lane space2: the one line for a player with no colony
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
@@ -227,7 +228,9 @@ func refresh(sim) -> void:
 	if sim == null:
 		return
 	var c = Contract.colony(sim)
-	clock_label.text = SurvivalHud.clock_at(sim, int(c.home.x))   # lane sun-l6: local time at my home (sun off: the shared clock)
+	clock_label.text = SurvivalHud.clock_at(sim, Contract.clock_x(sim))   # lane sun-l6: local time at my home (sun off: the shared clock)
+	if NoColony.cover(panel.get_child(0) as Container, c == null):
+		return
 	var pop := int(c.population())
 	# polish-b: the HUD's split (ColonyHud.idle_parts). Citizens off: the old Idle row (orders.idle_count: ordered
 	# people are not idle, lane orders2). Citizens on: Unassigned + Resting, Working = everyone else.

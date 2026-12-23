@@ -155,7 +155,8 @@ func _ko_live(s) -> bool:
 			_ko_at = at
 			_ko_sid = sid
 			_ko_t0 = int(s.tick)
-		var home: Vector2i = MeView.colony(s, me).home if MeView.is_mp(s) else s.colony.home
+		var c = MeView.colony(s, me) if MeView.is_mp(s) else s.colony
+		var home: Vector2i = c.home if c != null else Vector2i(-100000, -100000)   # no colony: no home to be near
 		return ko_shows(at, home, _ko_t0, int(s.tick))
 	return false
 
