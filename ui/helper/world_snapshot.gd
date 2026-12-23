@@ -21,6 +21,7 @@ extends RefCounted
 ## hand-made context (see context()).
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const MeView = preload("res://game/me_view.gd")
 const Contract = preload("res://ui/contract.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
@@ -282,7 +283,7 @@ func colony(ctx: Dictionary) -> Dictionary:
 		var p := _problems(c, b, scanned < SCAN_MAX)
 		scanned += 1
 		if p != "":
-			probs.append("- %s #%d at %d,%d: %s" % [_bname(String(b.kind)), int(b.id), int(b.x), int(b.y), p])
+			probs.append("- %s #%d at %d,%d: %s" % [Levels.name_of(b), int(b.id), int(b.x), int(b.y), p])
 	if not probs.is_empty():
 		lines.append("Buildings with a problem:")
 		lines.append_array(probs)
@@ -411,7 +412,7 @@ func on_screen(ctx: Dictionary) -> Dictionary:
 	var sb = c.building(sid) if c != null and sid != 0 else null
 	if sb != null:
 		var d: Dictionary = Defs.bdef(String(sb.kind))
-		var head := "Selected building: %s #%d at %d,%d" % [_bname(String(sb.kind)), int(sb.id), int(sb.x), int(sb.y)]
+		var head := "Selected building: %s #%d at %d,%d" % [Levels.name_of(sb), int(sb.id), int(sb.x), int(sb.y)]
 		if not bool(sb.done):
 			head += ", under construction %d%%" % int(100.0 * int(sb.progress) / maxi(1, int(d.get("build", 0)) * 100))
 		else:
@@ -441,7 +442,7 @@ func on_screen(ctx: Dictionary) -> Dictionary:
 			var t: Dictionary = a.get("task", {})
 			var wb = c.building(int(a.get("b", 0))) if int(a.get("b", 0)) != 0 else null
 			var l := "- colonist #%d at %d,%d: task %s, job %s, hp %d" % [int(a.id), int(a.x) / Defs.SUB, int(a.y) / Defs.SUB,
-				String(t.get("k", "none")), _bname(String(wb.kind)) if wb != null else "none", int(a.get("hp", 0))]
+				String(t.get("k", "none")), Levels.name_of(wb) if wb != null else "none", int(a.get("hp", 0))]
 			if bool(a.get("down", false)):
 				l += ", DOWN"
 			if int(a.get("cold", 0)) > 0:
@@ -525,7 +526,7 @@ func _notable(sim, me: int, c, ex, mp: bool, cam: Vector2i, half: Vector2i) -> A
 	if c != null:
 		for b in c.buildings:
 			if int(b.get("fire", 0)) > 0 and _in_view(int(b.x), int(b.y), cam, half) and fires.size() < NOTABLE_MAX:
-				fires.append("my %s #%d at %d,%d" % [_bname(String(b.kind)), int(b.id), int(b.x), int(b.y)])
+				fires.append("my %s #%d at %d,%d" % [Levels.name_of(b), int(b.id), int(b.x), int(b.y)])
 	if mp:
 		var rivals := {}
 		for pid in sim.players.size():
@@ -539,7 +540,7 @@ func _notable(sim, me: int, c, ex, mp: bool, cam: Vector2i, half: Vector2i) -> A
 				var by := int(b.y)
 				if not _in_view(bx, by, cam, half) or not MeView.sees_built(ex, bx, by):
 					continue
-				var key := "%s's %s" % [_q(MeView.label(sim, pid)), _bname(String(b.kind))]
+				var key := "%s's %s" % [_q(MeView.label(sim, pid)), Levels.name_of(b)]
 				rivals[key] = int(rivals.get(key, 0)) + 1
 				if int(b.get("fire", 0)) > 0 and fires.size() < NOTABLE_MAX:
 					fires.append("%s at %d,%d" % [key, bx, by])
@@ -794,7 +795,7 @@ static func _thing_at(sim, me: int, c, t: Vector2i) -> String:
 	if c != null:
 		for b in c.buildings:
 			if _covers(b, t):
-				return "my %s #%d%s" % [_bname(String(b.kind)), int(b.id), "" if bool(b.done) else " (site)"]
+				return "my %s #%d%s" % [Levels.name_of(b), int(b.id), "" if bool(b.done) else " (site)"]
 	if MeView.is_mp(sim):
 		for pid in sim.players.size():
 			if pid == me:
@@ -804,7 +805,7 @@ static func _thing_at(sim, me: int, c, t: Vector2i) -> String:
 				continue
 			for b in oc.buildings:
 				if _covers(b, t):
-					return "%s's %s" % [_q(MeView.label(sim, pid)), _bname(String(b.kind))]
+					return "%s's %s" % [_q(MeView.label(sim, pid)), Levels.name_of(b)]
 	return ""
 
 static func _covers(b, t: Vector2i) -> bool:

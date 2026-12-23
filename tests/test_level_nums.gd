@@ -13,6 +13,11 @@ const Relations = preload("res://sim/army/relations.gd")
 const NT = preload("res://tests/test_notables.gd")
 const HT = preload("res://tests/test_citizens_housing.gd")
 const Housing = preload("res://sim/citizens/housing.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const PeopleScreen = preload("res://ui/people_screen.gd")
+const EconSource = preload("res://ui/econ/econ_source.gd")
+const AutoPanel = preload("res://ui/automation_panel.gd")
+const Automation = preload("res://sim/automation.gd")
 const TS = preload("res://tests/test_citizens_storage.gd")
 
 const STONE := Defs.Res.STONE
@@ -353,3 +358,36 @@ func test_level_nums_house_price_by_level(t) -> void:
 	var c3 = Citizens.new()
 	c3.setup(host, 45, 1, old)
 	t.check(hz._hash(c3) == h0, "an old save comes to the same world")
+
+func test_level_nums_screens_by_level(t) -> void:
+	var s = _town()[0]
+	var c = s.colony
+	c.tech.unlock_all()
+	var b = _grown(s, "sawmill", 4)
+	t.check(b != null, "a level 4 sawmill")
+	if b == null:
+		return
+	var cap: int = Defs.SAWMILL_INPUT_CAP
+	_eq(t, Automation.in_cap(b), cap * int(Levels.LOAD[4]), "haulers fill it to its own level's buffer")
+	_eq(t, Automation.auto_cap(b), Automation.in_cap(b), "and the panel's auto says the same")
+	var top: int = AutoPanel.stepped("restock", Defs.RESTOCK_MAX, 1, false, Automation.auto_cap(b), Automation.load_of(b))
+	t.check(top > Defs.RESTOCK_MAX, "plus goes past %d (%d)" % [Defs.RESTOCK_MAX, top])
+	_eq(t, Automation.set_rule(c, int(b.id), "restock", top), "", "the rule is set")
+	_eq(t, int(b.get("restock", 0)), top, "as the panel showed")
+	b.erase("restock")
+	var src = EconSource.new()
+	src.sim = s
+	_eq(t, src.building_name(int(b.id)), "Plank factory", "the Businesses page's name")
+	_eq(t, UiApi.where_text({"job": "sawmill", "job_name": Levels.name_of(b), "jid": int(b.id), "n": 1, "cap": 2}),
+		"Plank factory (1/2 working)", "a crew member's job")
+	var hb = _grown(s, "stone_house", 3)
+	t.check(hb != null and c.cit != null, "a level 3 home")
+	if hb == null or c.cit == null:
+		return
+	var fam: int = UiApi.family_ids(s)[0]
+	c.cit._set_owner(int(hb.id), fam)
+	c.cit.hh.home[fam] = int(hb.id)
+	var d2: Dictionary = UiApi.family(s, fam)
+	_eq(t, String(d2.home_name), Levels.level_name("stone_house", 3), "the family's home by its level")
+	t.check(PeopleScreen.home_text(d2).begins_with(Levels.level_name("stone_house", 3)), "and in words: " + PeopleScreen.home_text(d2))
+	t.check((d2.owned as Dictionary).has(Levels.level_name("stone_house", 3)), "and in what it owns: %s" % str(d2.owned))

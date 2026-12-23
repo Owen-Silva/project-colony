@@ -57,11 +57,17 @@ static func target_reached(c, b: Dictionary) -> bool:
 ## Input buffer size haulers fill to: the restock rule, else the recipe's cap.
 static func in_cap(b: Dictionary) -> int:
 	var n := int(b.get("restock", 0))
-	if n > 0:
-		return n
+	return n if n > 0 else auto_cap(b)
+
+## The same without a restock rule: the recipe's cap at the building's own level (the panel's "auto N").
+static func auto_cap(b: Dictionary) -> int:
 	var d := Levels.row(b)
 	var rc: Dictionary = d.get("recipe", d.get("craft", {}))
-	return int(rc.get("cap", Defs.SAWMILL_INPUT_CAP)) * maxi(1, int(d.get("load", 1)))   # LV-B2: x LOAD
+	return int(rc.get("cap", Defs.SAWMILL_INPUT_CAP)) * load_of(b)   # LV-B2: x LOAD
+
+## How many times the kind's buffers building b holds at its level.
+static func load_of(b: Dictionary) -> int:
+	return maxi(1, int(Levels.row(b).get("load", 1)))
 
 ## Command: set a rule on a building. "" = done, else why not.
 static func set_rule(c, id: int, rule: String, v: int) -> String:
@@ -78,7 +84,7 @@ static func set_rule(c, id: int, rule: String, v: int) -> String:
 		"restock":
 			if inputs(b).is_empty():
 				return "it takes no inputs"
-			v = clampi(v, 0, Defs.RESTOCK_MAX * maxi(1, int(Levels.row(b).get("load", 1))))   # LV-B2: x LOAD
+			v = clampi(v, 0, Defs.RESTOCK_MAX * load_of(b))   # LV-B2: x LOAD
 		"prio":
 			v = clampi(v, 0, 2)
 	if (rule == "prio" and v == 1) or (rule != "prio" and v == 0):

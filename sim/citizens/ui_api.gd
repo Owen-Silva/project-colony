@@ -5,6 +5,7 @@ extends RefCounted
 ## `sim` may be null or a world with citizens off: then on() is false and every read returns an empty value.
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony / orders (player 0 in single player: the old reads)
 
@@ -122,6 +123,7 @@ static func family(sim, hid: int) -> Dictionary:
 	var hb = mc.building(int(d.home)) if int(d.home) > 0 else null
 	if hb != null:
 		d["home_kind"] = String(hb.kind)
+		d["home_name"] = Levels.name_of(hb)   # at its own level: "Brick townhouse"
 		var o: Vector2i = mc.home
 		d["home_dx"] = wrapi(int(hb.x) - o.x, -Defs.WORLD_W / 2, Defs.WORLD_W / 2)
 		d["home_dy"] = int(hb.y) - o.y
@@ -129,7 +131,7 @@ static func family(sim, hid: int) -> Dictionary:
 	for bid in c.owned(hid):
 		var b = mc.building(bid)
 		if b != null:
-			var k: String = String(b.kind) + ("" if b.done else " (site)")
+			var k: String = Levels.name_of(b) + ("" if b.done else " (site)")
 			owned[k] = int(owned.get(k, 0)) + 1
 	d["owned"] = owned
 	return d
@@ -219,6 +221,7 @@ static func where(sim, a) -> Dictionary:
 	var jb = col.building(int(a.b)) if int(a.b) != 0 else null
 	if jb != null:
 		w.job = String(jb.kind)
+		w.job_name = Levels.name_of(jb)   # at its own level; where_text
 		w.jid = int(jb.id)
 		w.n = int(jb.workers)
 		w.cap = int(Defs.bdef(jb.kind).get("cap", 0))
@@ -244,6 +247,7 @@ static func where(sim, a) -> Dictionary:
 			var tb = col.building(int(t.get("to", 0))) if int(t.get("to", 0)) > 0 else null
 			if tb != null:
 				w.to = String(tb.kind)
+				w.to_name = Levels.name_of(tb)
 				w.to_site = not tb.done
 		"build":
 			var bb = col.building(int(t.get("b", 0)))
@@ -293,7 +297,7 @@ static func where_text(w: Dictionary) -> String:
 	elif job == "":
 		var task := String(w.get("task", ""))
 		var res := String(w.get("res", ""))
-		var to := _kname(String(w.get("to", "")))
+		var to := String(w.get("to_name", _kname(String(w.get("to", "")))))
 		if task == "build" and to != "":
 			now = "building the %s" % to
 		elif task == "haul" and to != "" and bool(w.get("to_site", false)):
@@ -303,7 +307,7 @@ static func where_text(w: Dictionary) -> String:
 		elif task == "gather":
 			now = "gathering %s" % res
 	if job != "":
-		var jt := "%s (%d/%d working)" % [_kname(job), int(w.get("n", 0)), int(w.get("cap", 0))]
+		var jt := "%s (%d/%d working)" % [String(w.get("job_name", _kname(job))), int(w.get("n", 0)), int(w.get("cap", 0))]
 		if bool(w.get("pinned", false)):
 			jt += ", kept here"
 		return jt if now == "" else "%s - %s" % [jt, now]
@@ -601,14 +605,14 @@ static func member_jobs(sim, a: Dictionary) -> String:
 	var emp: int = c.jobs.employer(aid)
 	if seat > 0:
 		var sb = mc.building(seat)
-		parts.append("at the %s: day %d of %d" % [_kname(String(sb.kind)).to_lower() if sb != null else "school",
+		parts.append("at the %s: day %d of %d" % [Levels.name_of(sb).to_lower() if sb != null else "school",
 			c.schools.days_done(aid), c.schools.days_need(c, aid)])
 	elif emp > 0:
 		var eb = mc.building(emp)
 		var who := ""
 		if eb != null and int(eb.get("own", 0)) > 0:
 			who = " (Family %d's)" % crest_of(c, int(eb.own))
-		parts.append("hired at the %s%s, %d meals/day%s" % [_kname(String(eb.kind)).to_lower() if eb != null else "?",
+		parts.append("hired at the %s%s, %d meals/day%s" % [Levels.name_of(eb).to_lower() if eb != null else "?",
 			who, c.jobs.wage_of(aid), ", on notice" if c.jobs.on_notice(aid) else ""])
 	elif int(a.get("ls", 0)) == 0 and int(a.get("job", 0)) == DC.Job.NONE and not bool(a.get("down", false)):
 		parts.append("looking for work")

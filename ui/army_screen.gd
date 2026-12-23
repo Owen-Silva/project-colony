@@ -9,6 +9,7 @@ signal place(kind: String)          # "barracks" or a Defs.BUILDINGS_ARMY piece 
 signal select_squads(ids: Array)    # main selects those squads; the screen closes after
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const Commands = preload("res://sim/commands.gd")
 const Contract = preload("res://ui/contract.gd")
 const CommandsArmy = preload("res://sim/army/commands_army.gd")
@@ -1519,7 +1520,7 @@ func _build_arms() -> void:
 		var own := int(bd.get("own", 0))
 		r.add_child(Marks.new(Marks.PUBLIC if own == 0 else Marks.FAMILY, FAMILY_CLOTH[absi(own) % FAMILY_CLOTH.size()]))
 		var st := _shop_status(c, bd)
-		var name_ := String(Defs.bdef(String(bd.kind)).get("name", String(bd.kind)))
+		var name_ := Levels.name_of(bd)
 		var l := _label(r, "%s   %s   %s" % [name_, "public" if own == 0 else "family shop", st[0]], st[1])
 		l.name = "ShopText_%d" % int(bd.id)
 	# Arms market (L20 builds the panel; the slot is here so its node path is fixed).

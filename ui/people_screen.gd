@@ -309,8 +309,8 @@ static func home_text(c: Dictionary) -> String:
 	if dy != 0:
 		where.append("%d %s" % [absi(dy), "south" if dy > 0 else "north"])
 	if where.is_empty():
-		return "%s, next to the landing crate" % _kind_name(String(c.home_kind))
-	return "%s, %s of the landing crate (tiles)" % [_kind_name(String(c.home_kind)), " and ".join(where)]
+		return "%s, next to the landing crate" % String(c.get("home_name", _kind_name(String(c.home_kind))))
+	return "%s, %s of the landing crate (tiles)" % [String(c.get("home_name", _kind_name(String(c.home_kind)))), " and ".join(where)]
 
 func refresh() -> void:
 	if not _open:
@@ -416,13 +416,13 @@ func _fill_detail(c: Dictionary) -> void:
 	var ow: Array = []
 	var od: Dictionary = c.get("owned", {})
 	for k in od:
-		var parts := String(k).split(" ")
+		var nm := String(k).trim_suffix(" (site)")
 		var n := int(od[k])
-		var site := parts.size() > 1
+		var site := nm != String(k)
 		if n == 1:
-			ow.append(_kind_name(parts[0]) + (" (site)" if site else ""))
+			ow.append(nm + (" (site)" if site else ""))
 		else:   # lane v021-uipolish: "2 Houses", not "2 House"
-			ow.append("%d %s%s" % [n, plural_name(_kind_name(parts[0])), " (sites)" if site else ""])
+			ow.append("%d %s%s" % [n, plural_name(nm), " (sites)" if site else ""])
 	_put(d["owns"], (", ".join(ow) if not ow.is_empty() else "no buildings") + UiApi.houses_note(s, int(c.hid)))
 	var sat: Array = c.sat
 	for i in mini(sat.size(), need_bars.size()):
