@@ -323,7 +323,7 @@ func text_of(rec: Dictionary) -> String:
 		DE.NewsKind.STOCK_MOVE:
 			t = "%s shares %s %s to %s: %s." % [_firm(s), _updown(m, "up", "down"), _pct(m), _money(b), c]
 		DE.NewsKind.CONTROL_STAKE:
-			t = "The state now holds %s of %s (paid %s)." % [_pct(a), _firm(s), _money(b)]
+			t = _stake_text(m, a, b, _firm(s))
 		DE.NewsKind.PRIVATIZED:
 			t = "A public %s was sold to %s for %s." % [_bldg_word(a), _firm(a), _money(b)]
 		DE.NewsKind.NATIONALIZED:
@@ -355,9 +355,12 @@ func text_of(rec: Dictionary) -> String:
 			else:
 				t = "%d %s left town: %s." % [a - b, _cls(s, a - b), c]
 		DE.NewsKind.EXCHANGE_OPEN:
-			t = "The stock exchange opened with %d companies listed." % a
+			t = "The stock exchange opened. %s." % ("No company is listed yet" if a <= 0 else "One company is listed" if a == 1 \
+				else "%d companies are listed" % a)
 		DE.NewsKind.OFFICIAL_HIRED:
-			t = "%s is the new %s, paid %s a day." % [_who(s, true), _role(s), _money(b)]
+			var who: String = String(econ().officials.official_name(s)) if econ() != null else ""
+			t = "%s is the new %s, paid %s a day." % [who, _role(s), _money(b)] if who != "" \
+				else "A new %s started, paid %s a day." % [_role(s), _money(b)]
 		DE.NewsKind.OFFICIAL_FIRED:
 			t = "The %s was dismissed; you hold that lever again." % _role(s)
 		DE.NewsKind.OFFICIAL_DECISION:
@@ -513,7 +516,26 @@ func _firm(fid: int) -> String:
 	return String(e.firms.name_of(fid)) if e != null and fid >= 0 else "A company"
 
 func _sector(si: int) -> String:
-	return String(DE.SECTORS[si].kind).replace("_", " ") if si >= 0 and si < DE.SECTORS.size() else "business"
+	return bldg_word(String(DE.SECTORS[si].kind)) if si >= 0 and si < DE.SECTORS.size() else "business"
+
+## look-fix: what a building kind is called after "a new" / "an empty": the kinds that name a job or a mass noun
+## ("a new housing", "a new weaver") get the building's word, the rest read right as they are.
+const BLDG_WORDS := {"housing": "block of homes", "woodcutter": "woodcutter's camp", "forager": "forager's hut",
+	"butcher": "butcher's shop", "weaver": "weaver's shop", "mason": "mason's yard", "builder": "builder's yard",
+	"mill": "flour mill", "mine": "iron mine"}
+
+static func bldg_word(kind: String) -> String:
+	return String(BLDG_WORDS.get(kind, kind.replace("_", " ")))
+
+## look-fix: a deal in a company's shares (m = the change of the state's part, a = its part now, b = paid, below 0 = got).
+func _stake_text(m: int, a: int, b: int, firm: String) -> String:
+	if b < 0:
+		return "The state sold its shares in %s for %s." % [firm, _money(-b)] if a <= 0 \
+			else "The state sold shares in %s for %s and still holds %s." % [firm, _money(-b), _pct(a)]
+	if b > 0:
+		return "The state bought shares in %s for %s and now holds %s." % [firm, _money(b), _pct(a)]
+	return "The state no longer holds shares in %s." % firm if a <= 0 and m < 0 \
+		else "The state now holds %s of %s." % [_pct(a), firm]
 
 func _bldg_word(fid: int) -> String:
 	var e = econ()
@@ -557,5 +579,5 @@ func _contract(cid: int) -> String:
 			var sp: Dictionary = it.spec
 			if String(sp.get("kind", "")) == "supply":
 				return "%d %s" % [int(sp.get("qty", 0)), _good(DE.good(String(sp.get("good", "")))).to_lower()]
-			return "a new %s" % String(sp.get("bkind", "building")).replace("_", " ")
+			return "a new %s" % bldg_word(String(sp.get("bkind", "building")))
 	return "an old contract"

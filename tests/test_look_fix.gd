@@ -1,0 +1,97 @@
+extends RefCounted
+## Lane look-fix (research look-1223): display faults a player reads as broken. One block per fix group: news lines, changes
+## that read as 0, where messages stand, the storage banner, cut text, small ones. Rects and words, no pictures.
+
+const DE = preload("res://sim/econ/defs_econ.gd")
+const Econ = preload("res://sim/econ/econ.gd")
+const Host = preload("res://sim/econ/host_stub.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
+const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const Fake = preload("res://tools/econ_ui_fake.gd")
+const PageNews = preload("res://ui/econ/page_news.gd")
+
+func _econ():
+	var host = Host.new(7, 2000)
+	var e = Econ.new()
+	e.charter(host.colony.econ_charter_input(), 0)
+	return e
+
+func _rec(kind: int, subject: int, mag: int, a: int, b: int, cause := 0) -> Dictionary:
+	return {"kind": kind, "subject": subject, "cause": cause, "mag_bp": mag, "a": a, "b": b}
+
+func _screen(t, snap: Dictionary):
+	var s = EconScreen.new()
+	t.root.add_child(s)
+	s.use_fake(snap)
+	s.open(null)
+	return s
+
+func _drop(t, s) -> void:
+	t.root.remove_child(s)
+	s.free()
+
+# --- 1. News lines -------------------------------------------------------------------------------------------------
+
+func test_g1_share_deals_read_as_deals(t) -> void:
+	var e = _econ()
+	var fid: int = e.firms.create("sawmill", 0, DE.ACC_HH + DE.Cls.OWN)
+	var sold: String = e.news.text_of(_rec(DE.NewsKind.CONTROL_STAKE, fid, -4000, 0, -120000))
+	t.check(sold.begins_with("The state sold its shares in") and not sold.contains("-") and not sold.contains("0%"), "a full sale: '%s'" % sold)
+	var part: String = e.news.text_of(_rec(DE.NewsKind.CONTROL_STAKE, fid, -1000, 3000, -120000))
+	t.check(part.begins_with("The state sold shares in") and part.contains("30%") and not part.contains("-"), "a part sale: '%s'" % part)
+	var buy: String = e.news.text_of(_rec(DE.NewsKind.CONTROL_STAKE, fid, 3000, 3000, 120000))
+	t.check(buy.begins_with("The state bought shares in") and buy.contains("30%"), "a buy: '%s'" % buy)
+
+func test_g1_exchange_official_and_buildings(t) -> void:
+	var e = _econ()
+	var none: String = e.news.text_of(_rec(DE.NewsKind.EXCHANGE_OPEN, 0, 0, 0, 0))
+	t.check(none == "The stock exchange opened. No company is listed yet.", none)
+	var one: String = e.news.text_of(_rec(DE.NewsKind.EXCHANGE_OPEN, 0, 0, 1, 0))
+	t.check(one == "The stock exchange opened. One company is listed.", one)
+	var off: String = e.news.text_of(_rec(DE.NewsKind.OFFICIAL_HIRED, 0, 0, 0, 5000))
+	t.check(off.begins_with("A new ") and not off.contains(" is the new "), "an official with no name: '%s'" % off)
+	for si in DE.SECTORS.size():
+		var w: String = e.news._sector(si)
+		t.check(not w in ["housing", "woodcutter", "forager", "butcher", "weaver", "mason", "builder"], "'a new %s' names no building" % w)
+
+func test_g1_news_page_why_and_tag(t) -> void:
+	var snap: Dictionary = Fake.make("boom")
+	snap.news.items = [
+		{"seq": 903, "h": 99, "kind": DE.NewsKind.EXCHANGE_OPEN, "subject": 0, "cause": 1,
+			"mag_bp": 0, "a": 0, "b": 0, "text": "The stock exchange opened."},
+		{"seq": 902, "h": 98, "kind": DE.NewsKind.RECESSION, "subject": 0, "cause": 11, "mag_bp": -300, "a": 0, "b": 0, "text": "A recession started."}]
+	var s = _screen(t, snap)
+	s.show_page("news")
+	var pg = s.pages["news"]
+	var rows: Array = pg.list.get_children().filter(func(c): return c is Control and not c.is_queued_for_deletion() and c.tooltip_text != "")
+	t.check(rows.size() == 2, "two stories (%d)" % rows.size())
+	var boxes := {}
+	for r: Control in rows:
+		var why: String = (r.get_child(3) as Label).text
+		if r.tooltip_text.contains("stock exchange"):
+			t.check(why == "-", "no made-up reason for the exchange opening: '%s'" % why)
+		else:
+			t.check(why.length() > 3, "a recession says why: '%s'" % why)
+		var tag := r.get_child(1) as Label
+		if tag.text == "BIG":
+			boxes[(tag.get_theme_stylebox(&"normal") as StyleBoxFlat).bg_color] = true
+	t.check(boxes.size() == 1, "every BIG tag has the one colour the footer names (%d colours)" % boxes.size())
+	_drop(t, s)
+
+# --- 2. Changes that read as 0 -------------------------------------------------------------------------------------
+
+func test_g2_a_change_that_reads_as_zero(t) -> void:
+	for bp in [-4, 4]:
+		var x: String = EUI.pct_signed(bp)
+		t.check(not x.contains("+") and not x.contains("-"), "%d bp has no sign: '%s'" % [bp, x])
+		t.check(String(PageNews.magnitude(_rec(DE.NewsKind.PRICE_MOVE, 0, bp, 0, 0))[0]) == "", "news size of %d bp is empty" % bp)
+	t.check(EUI.pct_signed(120) == "+1.2%" and EUI.pct_signed(-120) == "-1.2%", "a real change keeps its sign")
+	var snap: Dictionary = Fake.make("boom")
+	var s = _screen(t, snap)
+	var ov = s.pages["overview"]
+	for case in [["_chg_pts", [500, 503]], ["_chg_pts", [500, 497]], ["_chg_rel", [100000, 100030]], ["_chg_abs", [70, 70]]]:
+		var c: Array = ov.call(case[0], {"k": case[1]}, "k")
+		t.check(int(c[0]) == 0 and String(c[1]) == "no change", "%s %s says no change: %s" % [case[0], case[1], c])
+	var up: Array = ov._chg_pts({"k": [500, 620]}, "k")
+	t.check(int(up[0]) == 120 and String(up[1]) == "+1.2 pts", "a real rise still shows: %s" % [up])
+	_drop(t, s)

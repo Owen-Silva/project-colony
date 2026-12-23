@@ -91,11 +91,18 @@ static func pct(bp: int) -> String:
 	var whole := a / 100
 	var dec := (a % 100) / 10
 	var s := ("%d%%" % whole) if dec == 0 else ("%d.%d%%" % [whole, dec])
-	return "-" + s if neg else s
+	return "-" + s if neg and a >= PCT_STEP else s
+
+## look-fix: the smallest change pct() can show (0.1%). A smaller one reads as 0: no sign, no arrow, plain colour.
+const PCT_STEP := 10
+
+## A change in basis points as the screen shows it: 0 when it reads as 0%.
+static func shown_bp(bp: int) -> int:
+	return bp if absi(bp) >= PCT_STEP else 0
 
 ## Signed: "+1.2%", "-4%", "0%".
 static func pct_signed(bp: int) -> String:
-	return ("+" if bp > 0 else "") + pct(bp)
+	return ("+" if shown_bp(bp) > 0 else "") + pct(bp)
 
 ## Index (base 10000) -> "104.2".
 static func index_text(v: int) -> String:
@@ -239,6 +246,14 @@ static func citizens_tip() -> String:
 
 static func cause_text(cause: int) -> String:
 	return CAUSE_TEXT[cause] if cause >= 0 and cause < CAUSE_TEXT.size() else "no clear cause"
+
+## Kinds whose record has a cause only for the books: "Why" stays empty (look-fix).
+const NO_WHY := [DE.NewsKind.EXCHANGE_OPEN, DE.NewsKind.LISTING]
+
+## A news item's cause in words, "" when there is none worth reading.
+static func news_why(it: Dictionary) -> String:
+	var cause := int(it.get("cause", 0))
+	return "" if cause == DE.Cause.NONE or int(it.get("kind", -1)) in NO_WHY else cause_text(cause)
 
 static func good_name(g: int) -> String:
 	return String(DE.GOOD_NAMES[g]) if g >= 0 and g < DE.G else "goods"

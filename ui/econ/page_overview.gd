@@ -400,7 +400,8 @@ func _update_news(s: Dictionary) -> void:
 			(r.text as Label).add_theme_color_override(&"font_color", EUI.BAD)
 		else:
 			(r.text as Label).remove_theme_color_override(&"font_color")
-		(r.row as Control).tooltip_text = "%s\nCause: %s" % [t, EUI.cause_text(int(it.get("cause", 0)))]
+		var why_words := EUI.news_why(it)
+		(r.row as Control).tooltip_text = t + ("\nWhy: " + why_words if why_words != "" else "")
 
 static func _newest(s: Dictionary, n: int) -> Array:
 	var items: Array = []
