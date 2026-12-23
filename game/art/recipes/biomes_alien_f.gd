@@ -463,13 +463,13 @@ const QMUD := [Color("#5e6436"), Color("#808650"), Color("#8a9058"), Color("#969
 const QFEN := [Color("#30331f"), Color("#454928"), Color("#4f5330"), Color("#5b5f39"), Color("#82845a")]
 const QROCK := [Color("#3a3228"), Color("#5a5040"), Color("#665c4a"), Color("#746a56"), Color("#a0967e")]
 const QCHALK := [Color("#a49e84"), Color("#cac4aa"), Color("#d3ceb6"), Color("#dcd8c4"), Color("#f0eee0")]
-const QPOOL := [Color("#5a4a12"), Color("#887222"), Color("#a08a30"), Color("#c0a848"), Color("#dcca7c"), Color("#f4ecc4")]
+const QPOOL := [Color("#544618"), Color("#7e6c2a"), Color("#968438"), Color("#b49e4e"), Color("#d2c07a"), Color("#f0e8c4")]
 const QHIGH := [Color("#60664c"), Color("#848a68"), Color("#8f9572"), Color("#9ba17e"), Color("#bcc09e")]
 const QSPARE := [Color("#48443a"), Color("#666252"), Color("#726e5c"), Color("#807c68"), Color("#a6a28c")]
 const QSTONE := [Color("#3a3c3a"), Color("#5c605a"), Color("#84887e"), Color("#aeb0a4"), Color("#dadace")]
-const QWOOD := [Color("#38302e"), Color("#605650"), Color("#8a7e74"), Color("#b0a598"), Color("#d8d0c2")]
-const QMOSS := [Color("#2c361e"), Color("#48562a"), Color("#6a7a38"), Color("#929e4c"), Color("#babf72")]
-const QJUG := [Color("#464c22"), Color("#6e7630"), Color("#929842"), Color("#b6b25a"), Color("#d8d08c")]
+const QWOOD := [Color("#342c2a"), Color("#544a44"), Color("#786c62"), Color("#988a7c"), Color("#bcb0a0")]
+const QMOSS := [Color("#2a341e"), Color("#3e4a26"), Color("#566430"), Color("#73803c"), Color("#9aa256")]
+const QJUG := [Color("#424822"), Color("#666e2e"), Color("#868c3c"), Color("#a4a24e"), Color("#c4be78")]
 const QLIP := [Color("#44161e"), Color("#842c36"), Color("#ba5c4e")]
 const QREED := [Color("#3a4022"), Color("#60662e"), Color("#8e903e"), Color("#c2be6c")]
 const QTIDE := [Color("#a0781a"), Color("#d2a82e"), Color("#eed266")]
@@ -538,32 +538,34 @@ static func _cs_tide(c: Image, y: int, sd: int) -> void:
 		for i in n:
 			Px.tint(c, x, y0 + i, QTIDE[2 if i == 0 and x < c.get_width() / 2 else (1 if i < n - 1 else 0)])
 
-## An arm of a snag: two straight lengths with an elbow, a bare twig, and old man's moss hanging off it.
-## `beards`: [how far along 0..1, half width, length].
-static func _cs_arm(c: Image, a: Vector2, m: Vector2, b: Vector2, w: float, beards: Array, sd: int) -> void:
+## An arm of a snag: two straight lengths with an elbow, a bare twig, and one curtain of old man's moss hanging off
+## it. `moss`: [from, to along the arm 0..1, longest hank], empty = bare.
+static func _cs_arm(c: Image, a: Vector2, m: Vector2, b: Vector2, w: float, moss: Array, sd: int) -> void:
+	if moss:
+		_cs_curtain(c, a, m, b, moss, sd)
 	var L := Px.img(c.get_width(), c.get_height())
 	Kit.bend(L, a, (a + m) * 0.5, m, w, w * 0.75, QWOOD)
 	Kit.bend(L, m, (m + b) * 0.5, b, w * 0.75, 0.6, QWOOD)
 	var o := (m - a).normalized()
 	Kit.bend(L, m, m + o * 3.0, m + o * 6.0 + Vector2(0, 1.0), w * 0.6, 0.5, QWOOD)
 	Kit.on(c, L, P.INK_SOFT)
-	for i in beards.size():
-		var q: Array = beards[i]
-		var p := a.lerp(m, q[0] * 2.0) if q[0] < 0.5 else m.lerp(b, q[0] * 2.0 - 1.0)
-		_cs_beard(c, p.x, p.y, q[1], q[2], sd + i * 5)
 
-## One hank of moss: thin strands that come together in a point.
-static func _cs_beard(c: Image, x: float, y: float, w: float, n: float, sd: int) -> void:
+## One mass of moss: three pixel strands side by side, two long points, darker the lower it hangs.
+static func _cs_curtain(c: Image, a: Vector2, m: Vector2, b: Vector2, moss: Array, sd: int) -> void:
 	var M := Px.img(c.get_width(), c.get_height())
-	for i in range(-1, int(n)):
-		var f := maxf(i, 0) / n
-		var hw := w * (1.0 - f * f * 0.9) + 0.4
-		var cx := x + sin(i * 0.45 + sd) * 0.7
-		for px in range(roundi(cx - hw), roundi(cx + hw)):
-			if n - i < 5.0 * Px.rand01(px, 1, sd):
-				continue
-			var t := 3.4 - f * 2.0 - (px - cx) / (hw + 0.5) * 0.8 + (0.4 if posmod(px, 2) == 0 else -0.4)
-			Px.put(M, px, int(y) + i, QMOSS[clampi(roundi(t), 0, 4)])
+	var p := a.lerp(m, moss[0] * 2.0) if moss[0] < 0.5 else m.lerp(b, moss[0] * 2.0 - 1.0)
+	var q := a.lerp(m, moss[1] * 2.0) if moss[1] < 0.5 else m.lerp(b, moss[1] * 2.0 - 1.0)
+	var x0 := roundi(minf(p.x, q.x))
+	var x1 := roundi(maxf(p.x, q.x))
+	for px in range(x0, x1 + 1):
+		var f := float(px - x0) / maxf(x1 - x0, 1)
+		var k := clampf((px - a.x) / (m.x - a.x), 0.0, 1.0)
+		var top := lerpf(a.y, m.y, k) if k < 1.0 else lerpf(m.y, b.y, clampf((px - m.x) / (b.x - m.x), 0.0, 1.0))
+		var st := (px - x0) / 3
+		var n: float = moss[2] * (0.42 + 0.58 * absf(sin((f * 1.7 + 0.2) * PI))) - 3.0 * Px.rand01(st, 1, sd) - absf(posmod(px - x0, 3) - 1)
+		for i in int(maxf(n, 2.0)):
+			var t := 3.1 - 2.0 * i / moss[2] - f * 0.5 + [0.5, 0.0, -0.8][posmod(px - x0, 3)]
+			Px.put(M, px, int(top) + i, QMOSS[clampi(roundi(t), 0, 4)])
 	Kit.on(c, M, P.INK_SOFT)
 
 ## Trunk of a snag: a wide ridged foot like a swamp cypress, a torn top, splits in the bark.
@@ -584,7 +586,7 @@ static func _cs_trunk(c: Image, x: float, gy: float, h: float, lean: float, w: f
 			if k < 20.0 and fposmod((u + 1.0) * 1.5 + 0.12, 1.0) < 0.24:
 				t -= 1.1
 			var g := Px.noise(px * 1.7, py * 0.28, sd, 2.4)
-			t += -1.2 if g > 0.7 else (0.7 if g < 0.28 else 0.0)
+			t += -0.9 if g > 0.72 else (0.6 if g < 0.24 else 0.0)
 			Px.put(L, px, py, QWOOD[clampi(roundi(t), 0, 4)])
 	Kit.on(c, L, P.INK_SOFT)
 
@@ -594,18 +596,18 @@ static func _cs_snag(v: int, sd: int) -> Dictionary:
 	var gy := 92.0
 	match v:
 		0:
-			_cs_arm(c, Vector2(48, gy - 38), Vector2(58, gy - 43), Vector2(65, gy - 52), 2.4, [[0.42, 2.4, 19.0], [0.78, 1.8, 13.0]], sd + 1)
+			_cs_arm(c, Vector2(48, gy - 38), Vector2(58, gy - 43), Vector2(65, gy - 52), 2.4, [0.3, 0.86, 23.0], sd + 1)
 			_cs_trunk(c, 48.0, gy, 57.0, -2.0, 5.4, sd)
-			_cs_arm(c, Vector2(46, gy - 47), Vector2(36, gy - 50), Vector2(28, gy - 47), 2.4, [[0.36, 2.2, 15.0], [0.8, 2.4, 22.0]], sd + 2)
+			_cs_arm(c, Vector2(46, gy - 47), Vector2(36, gy - 50), Vector2(28, gy - 47), 2.4, [0.34, 0.92, 26.0], sd + 2)
 		1:
-			_cs_arm(c, Vector2(50, gy - 33), Vector2(39, gy - 39), Vector2(30, gy - 37), 2.6, [[0.4, 2.0, 13.0], [0.76, 2.6, 20.0]], sd + 1)
+			_cs_arm(c, Vector2(50, gy - 33), Vector2(39, gy - 39), Vector2(30, gy - 37), 2.6, [0.36, 0.94, 23.0], sd + 1)
 			_cs_trunk(c, 47.0, gy, 50.0, 5.0, 5.8, sd)
-			_cs_arm(c, Vector2(52, gy - 40), Vector2(62, gy - 43), Vector2(68, gy - 51), 2.2, [[0.5, 2.3, 18.0]], sd + 2)
+			_cs_arm(c, Vector2(52, gy - 40), Vector2(62, gy - 43), Vector2(68, gy - 51), 2.2, [], sd + 2)
 		2:
 			_cs_trunk(c, 47.0, gy, 40.0, 7.0, 5.6, sd + 3)
 			_cs_arm(c, Vector2(48, gy - 26), Vector2(42, gy - 42), Vector2(38, gy - 63), 3.6, [], sd + 1)
-			_cs_arm(c, Vector2(42, gy - 42), Vector2(33, gy - 45), Vector2(27, gy - 42), 2.0, [[0.7, 2.3, 21.0]], sd + 2)
-			_cs_arm(c, Vector2(53, gy - 33), Vector2(62, gy - 38), Vector2(68, gy - 46), 2.2, [[0.38, 2.4, 17.0], [0.8, 1.7, 11.0]], sd + 3)
+			_cs_arm(c, Vector2(42, gy - 42), Vector2(33, gy - 45), Vector2(27, gy - 42), 2.0, [0.3, 0.94, 24.0], sd + 2)
+			_cs_arm(c, Vector2(53, gy - 33), Vector2(62, gy - 38), Vector2(68, gy - 46), 2.2, [0.36, 0.84, 18.0], sd + 3)
 	Kit.dusk(c, int(gy) - 7, [QWOOD, QMOSS], 2)
 	_cs_tide(c, int(gy) - 12, sd)
 	return Kit.fin(c, Vector2i(48, 93), Kit.SWAY, 0, [15.0, 5.0, 2.0, 0.5])
