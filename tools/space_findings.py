@@ -50,6 +50,7 @@ OLD = [
     ("j3 cancel", "the cancel key cancels on a planet where I have no town", "game/main.gd", "if selected_id != 0 and my_colony() != null:", "if selected_id != 0:", "test_space_banner", "scene_test_banner_home_in_danger"),
     ("j4 rows", "a planet sleeps in the middle of a fight in a town", R, "if not s.town_fight.rows.is_empty():", "if false:", J, "test_join_what_a_town_fight_keeps_awake"),
     ("j4 bags", "a planet sleeps while soldiers carry goods home", R, "for b in s.town_fight.bags:", "for b in []:", J, "test_join_what_a_town_fight_keeps_awake"),
+    ("j5", "the calm after a knock-out stays at the home of a hero who flew off", "sim/creatures.gd", "if not sim.players[pid].present:   # SPACE: his place", "if false:   # SPACE: his place", J, "test_join_the_calm_goes_with_the_hero"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]

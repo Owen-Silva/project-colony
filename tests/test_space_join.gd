@@ -10,6 +10,7 @@ const F = preload("res://tests/test_space_flights.gd")
 const Z = preload("res://tests/test_space_rest.gd")
 const TT = preload("res://tests/test_town_fight.gd")
 const TW = preload("res://tests/test_civ_war.gd")
+const Town = preload("res://tests/test_space_town.gd")
 
 ## Player 0 on planet `to`, at war with a civ there, 24 soldiers of his `off` tiles outside its first town.
 ## -> [universe, planet, civ, settlement, squads]
@@ -92,3 +93,24 @@ func test_join_what_a_town_fight_keeps_awake(t) -> void:
 	Z.Rest._row(u, to).stay = u.tick - Z.Rest.MARCH
 	t.check(Z.Rest.why_awake(u, to) == "", "nor for ever: with a full storage they never put them down")
 	s.town_fight.bags.clear()
+
+## A hero who flies off in the 30 s after a knock-out takes that calm with him: the stalkers do not keep off his empty home.
+func test_join_the_calm_goes_with_the_hero(t) -> void:
+	var u = F._game()[0]
+	var s = u.home
+	var cr = s.creatures
+	s.players[0].hero.guard = Defs.HERO_RESPAWN_CALM
+	if s.acting == 0:
+		s.hero_guard = Defs.HERO_RESPAWN_CALM
+	var c: Dictionary = cr.spawn(Defs.Creature.STALKER, s.hero_tile() if s.acting == 0 else s.players[0].hero.tile())
+	cr._scan_players(s)
+	t.check(cr._leave_alone(s, c), "setup: he is there, it keeps off")
+	Town._leave(u, 0)
+	cr._scan_players(s)
+	var i: int = cr._pres.find(0)
+	var left: int = s.hero_guard if s.acting == 0 else int(s.players[0].hero.guard)
+	t.check(i >= 0 and left > 0 and not s.players[0].present, "setup: in space, his town counts, %d ticks of calm left" % left)
+	var at: Vector2i = cr._home_s[i]
+	c.x = at.x
+	c.y = at.y
+	t.check(not cr._leave_alone(s, c), "nobody there to keep off from")

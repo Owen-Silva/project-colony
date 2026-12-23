@@ -654,6 +654,8 @@ static func _calm(guard: int, down: int) -> bool:
 func _leave_alone(sim, c: Dictionary) -> bool:
 	for i in _pres.size():
 		var pid: int = _pres[i]
+		if not sim.players[pid].present:   # SPACE: his place in the list is his home, and his guard stands still while he is away
+			continue
 		var h = null if pid == sim.acting else sim.players[pid].hero
 		if _calm(sim.hero_guard if h == null else h.guard, sim.hero_down if h == null else h.down) \
 				and _walk_off(sim, c, _hero_t[i], _hero_s[i]):
