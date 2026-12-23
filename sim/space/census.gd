@@ -159,9 +159,8 @@ static func _in_task(d: Dictionary, c, a: Dictionary) -> void:
 			if t.has("rc"):
 				for e in Defs.bdef(b.kind).crafts[int(t.rc)]["in"]:
 					_good(d, int(e[0]), int(e[1]))
-				var ai: Array = t.get("ai", [])
-				for i in range(0, ai.size() - 1, 2):
-					_n(d, "arms %d grade %d" % [int(ai[i]), int(ai[i + 1])], 1)
+				for g in t.get("ai", []):
+					_n(d, "arms %d grade %d" % [int(g[0]), int(g[1])], int(g[2]))
 			else:
 				var rc: Dictionary = Levels.row(b).craft
 				for e in rc.ins + (rc.opt if t.get("opt", false) else []):
