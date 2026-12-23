@@ -1444,6 +1444,9 @@ func side_rects() -> Array:
 		out.append(panel.get_global_rect())
 	if _extra != null and _extra.is_visible_in_tree():
 		out.append(_extra.get_global_rect())
+	var ship_card := root.get_node_or_null("ShipCard") as Control   # SPACE: a ship in the open has the panel's place
+	if ship_card != null and ship_card.is_visible_in_tree():
+		out.append(ship_card.get_global_rect())
 	return out
 
 func show_building(sim, id: int) -> void:

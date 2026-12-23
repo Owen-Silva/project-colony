@@ -20,6 +20,7 @@ const Defs = preload("res://sim/defs.gd")
 const ShipCard = preload("res://ui/ship_card.gd")
 const ShipView = preload("res://game/ship_view.gd")
 const FlightScreen = preload("res://ui/flight_screen.gd")
+const AwayCard = preload("res://ui/away_card.gd")
 const HOME := 0
 const PICK_FIRST := "Pick a place to land first. Press Where to."
 const NO_PLANET := "No planet near here has ground to land on."
@@ -33,6 +34,7 @@ var picks := {}                      # "body:pad" -> {"to", "spot": Vector2i, "l
 var map_pad := 0                     # the pad the travel map was opened from (0 = from the big map, minus a ship's id = that ship)
 var flight                           # ui/flight_screen.gd: my hero is on board
 var card                             # ui/ship_card.gd: a ship of mine that stands in the open
+var away                             # ui/away_card.gd: "While you were away"
 var _watched := 0                    # my hero's flight: 1 = I saw it start, 2 = I am looking at where it lands
 var ships                            # game/ship_view.gd: ships in the world
 
@@ -80,6 +82,10 @@ func _ready() -> void:
 	card.setup(main.hud_colony)
 	card.row.flight_view = flight_view
 	card.row.flight_pressed.connect(_flight)
+	away = AwayCard.new()
+	main.hud_colony.root.add_child(away)
+	away.setup(main.hud_colony)
+	away.show_pressed.connect(func(id: int): view.visit(id))
 	main.map_view.space_btn.pressed.connect(open_map)
 	main.map_view.show_space = has_space
 
@@ -94,9 +100,10 @@ func escape() -> bool:
 		if scr.is_open():
 			scr.close()
 			return true
-	if card.is_open():
-		card.close()
-		return true
+	for c in [card, away]:
+		if c.is_open():
+			c.close()
+			return true
 	return false
 
 func close() -> void:
@@ -112,6 +119,7 @@ func reset() -> void:
 	_spots.clear()
 	ships.reset()
 	flight.reset()
+	away.reset()
 	_watched = 0
 	view.reset()
 
@@ -130,6 +138,8 @@ func refresh() -> void:
 			card.close()
 		else:
 			card.show_ship(main.sim, r, main.uni.body_name(int(r["from"])))
+	if main.uni.has_away():
+		away.look(main.uni.news(main.me), main.uni.tick, not main._modal() and not main.map_view.visible, here())
 	if main.uni.fleet.rows.is_empty():
 		if not flight.ship.is_empty():
 			flight.reset()
