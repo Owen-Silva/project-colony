@@ -29,6 +29,7 @@ const OrderTable = preload("res://sim/space/order_table.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Landing = preload("res://sim/space/landing.gd")
 const Rest = preload("res://sim/space/rest.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")
 const Commands = preload("res://sim/commands.gd")
 
 const HOME := 0
@@ -222,6 +223,9 @@ func _catch_up_rules(s) -> void:
 
 ## Each planet knows which players are in the game but not on it: their towns there take orders (Sim.afar).
 func _sync_afar() -> void:
+	for id: int in ids:                     # lane planet-rules: a hero breathes near his own standing ship. Before the early
+		if bodies[id].pl_air == PlanetRules.TOXIC:   # return below: ships land and leave with nobody changing planet
+			bodies[id].air_ships = _standing(id)
 	var hard: bool = home.difficulty == Defs.Difficulty.HARD
 	var now := PackedInt64Array()           # who is where and which planets there are: the same as last time = nothing to do
 	for pid in home.players.size():
@@ -271,6 +275,16 @@ func _bring_back() -> void:
 			moved = true
 	if moved:
 		_sync_afar()
+
+## pid -> the tiles of his ships that stand on planet `id`.
+func _standing(id: int) -> Dictionary:
+	var out := {}
+	for r: Dictionary in fleet.rows:
+		if int(r.ph) == Ships.Ph.LOADING and int(r.from) == id and fleet.spot(r).x >= 0:
+			if not out.has(int(r.pid)):
+				out[int(r.pid)] = []
+			out[int(r.pid)].append(fleet.spot(r))
+	return out
 
 ## What one of a player's awake towns has researched, all of them know, on the same tick.
 func _share_research() -> void:

@@ -65,6 +65,7 @@ static var weather_new_worlds: bool = WD.WEATHER_NEW_WORLDS   # lane sun-l3: new
 const GEN_GAME := 2
 static var gen_new_worlds := 1
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")   # lane planet-rules: gravity, air, weather
 const Climate = preload("res://sim/biomes/climate.gd")   # BIO-WIDE: the wide start-set roll for new gen 2 worlds
 
 var seed: int = 0
@@ -175,6 +176,12 @@ var hero_swing: int = 0                  # ticks left of the current swing (view
 var hero_guard: int = 0                  # QA-1: ticks of respawn calm left (no stalker target; no damage in its first HERO_RESPAWN_GUARD ticks)
 var hero_stuck: int = 0                  # QA-1: ticks the hero has pushed without moving (unstick check)
 var hero_air: int = 0                    # breath used swimming (Hero.air; hashed and saved only when non-zero)
+# Lane planet-rules (derived from the world's params by _reset_survival; never saved or hashed; plain at home):
+var pl_walk := 100                       # walking speed in per cent (gravity)
+var pl_work := 100                       # outdoor work in per cent (air)
+var pl_air := 0                          # PlanetRules.GOOD / THIN / TOXIC
+var air_ships := {}                      # toxic planets: pid -> tiles of his standing ships (Universe._sync_afar, every tick)
+var pl_storm := 100                      # weather systems born, in per cent
 var attack_on: bool = false              # attack intent (held), from the "attack" command
 var attack_id: int = 0                   # preferred target creature (0 = nearest in reach)
 var game_over: bool = false:              # Hard only: every colonist dead and the hero down (= acting player's defeated)
@@ -727,6 +734,11 @@ func _new_empty(spot: Vector2i, rules := {}, made_civs = null) -> void:
 	_reveal()
 
 func _reset_survival() -> void:
+	var pr = PlanetRules.of(world)   # lane planet-rules
+	pl_walk = pr.walk_pct
+	pl_work = pr.work_pct
+	pl_air = pr.air
+	pl_storm = pr.storm_pct
 	land_rules = {}
 	letters = null   # lane letters
 	deals = null
@@ -2256,7 +2268,12 @@ func _tick_hero_health() -> void:
 			if hero_down == 0:
 				_respawn()
 		return
-	if hero_air > 0 or hero_swimming():
+	if pl_air == PlanetRules.TOXIC and not hero_swimming():   # lane planet-rules
+		if tick % PlanetRules.TOXIC_EVERY == 0:
+			_tick_hero_toxic()
+			if hero_down > 0:
+				return
+	elif hero_air > 0 or hero_swimming():
 		_tick_hero_breath()
 		if hero_down > 0:
 			return
@@ -2302,6 +2319,35 @@ func _tick_hero_breath() -> void:
 			hit = true
 	if hit:
 		hurt_hero(maxi(1, Defs.HERO_HP * Defs.DROWN_PCT_PER_SEC / 100), "drowning")
+
+## Lane planet-rules: toxic air uses the same breath, slowly (planet_rules.gd): 4 minutes, back in seconds near his own
+## buildings or his own standing ship, a warning 30 s before the end, then slow damage. Only a hero who is here runs
+## this, so someone offline or on another planet is never hurt. Swimming keeps its own faster rate and drowning.
+func _tick_hero_toxic() -> void:
+	var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+	if hero_air_safe():
+		hero_air = maxi(0, mini(hero_air, full) - PlanetRules.TOXIC_REFILL)
+		return
+	var was := hero_air
+	hero_air = mini(full, was + PlanetRules.TOXIC_AIR)
+	var warn := full - PlanetRules.TOXIC_WARN * PlanetRules.TOXIC_AIR / PlanetRules.TOXIC_EVERY
+	if was < warn and hero_air >= warn:
+		event(PlanetRules.TOXIC_MSG, _acting)
+	if was >= full and tick % PlanetRules.TOXIC_HURT_EVERY == 0:
+		hurt_hero(PlanetRules.TOXIC_HURT, "the toxic air")
+
+## Good air for the acting hero on a toxic planet: near one of his own finished buildings (the crate is one) or ships.
+func hero_air_safe() -> bool:
+	var h := hero_tile()
+	for p: Vector2i in air_ships.get(_acting, []):
+		if Defs.tile_dist(h, p) <= PlanetRules.AIR_SAFE_R:
+			return true
+	if colony == null:
+		return false
+	for b in colony.buildings:
+		if b.done and Defs.tile_dist(h, colony.center(b)) <= PlanetRules.AIR_SAFE_R + maxi(b.w, b.h) / 2:
+			return true
+	return false
 
 ## The acting hero stands in water (its centre tile): swimming, slow, can't build or fight.
 const SWIM_NO_BUILD := ["place", "wall", "trap", "road"]
@@ -2619,6 +2665,10 @@ func hero_step_for(p: Vector2i, pid: int, dig: bool = false) -> String:
 ## Ticks of work the hero's next step on tile p takes (better tools speed up cutting and bucking). Lane hauling:
 ## felling + bucking + picking up a tree (mining + picking up a rock) adds up to HERO_WORK_TICKS, as one cut did.
 func hero_work_need(step: String, p: Vector2i) -> int:
+	var need := _hero_work_plain(step, p)
+	return need if pl_work == 100 else need * 100 / pl_work   # lane planet-rules: thin or toxic air slows outdoor work
+
+func _hero_work_plain(step: String, p: Vector2i) -> int:
 	var tools: int = colony.tech.bonus_pct("tools") if colony != null else 100
 	match step:
 		"buck":
@@ -2773,6 +2823,8 @@ func _move_hero() -> void:
 		return
 	var v := Defs.HERO_SPEED if (move_dx == 0 or move_dy == 0) else Defs.HERO_SPEED_DIAG
 	v = v * int(Defs.HERO_GAIT_PCT[gait]) / 100      # sprint 150 %, sneak 40 % (integer math)
+	if pl_walk != 100:
+		v = PlanetRules.part(v, pl_walk)             # lane planet-rules: gravity (game/hero_predict.gd does the same)
 	if colony != null and not colony.roads.is_empty() and colony.roads.has(Defs.tkey(hero_x / Defs.SUB, hero_y / Defs.SUB)):
 		v = v * Defs.ROAD_SPEED_PCT / 100            # stage 3: roads
 	if weather_on:

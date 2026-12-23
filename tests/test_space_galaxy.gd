@@ -171,9 +171,9 @@ func test_planet_params_text(t) -> void:
 			var rows := Params.lines(g.body(id).params)
 			for r in rows:
 				labels[r[0]] = true
-				bad += 1 if r[1] == "" or (r[1].length() > 24 and r[0] != "Biomes") else 0
-			bad += 0 if rows.size() == 15 else 1
-	t.check(bad == 0 and labels.size() == 16, "every field has one short line (%d bad, %d labels)" % [bad, labels.size()])
+				bad += 1 if r[1] == "" or (r[1].length() > 32 and r[0] != "Biomes") else 0
+			bad += 0 if rows.size() == (10 if g.body(id).landable else 8) else 1
+	t.check(bad == 0 and labels.size() == 11, "every field has one short line (%d bad, %d labels)" % [bad, labels.size()])
 	var over := home.duplicate()
 	over.mods = 3 << 2
 	t.check(Params.problem(over) != "", "an unknown sun value is refused")

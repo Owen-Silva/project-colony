@@ -8,6 +8,8 @@ extends RefCounted
 ##   warmth  -2..2      moist   -1..1      water  -1..1      mods  Biomes.Mod bit fields
 
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Defs = preload("res://sim/defs.gd")
+const WD = preload("res://sim/weather_defs.gd")
 const B = Biomes.B
 const Mod = Biomes.Mod
 
@@ -15,7 +17,6 @@ const SKY_COUNT := 4
 const FLORA_COUNT := 9
 const PAL_COUNT := [4, 3, 4]        # foliage, ground, water
 
-const FOLIAGE_TEXT := ["Natural", "Second tint", "Third tint", "Fourth tint"]
 const SKY_TEXT := ["Clear", "Soft", "Deep", "Hazy"]
 const MIX_TEXT := ["Usual plants", "Mixed plants", "Unusual plants"]
 const DENSITY_TEXT := ["", ", sparse", ", dense"]
@@ -23,13 +24,14 @@ const WARMTH_TEXT := ["Freezing", "Cold", "Mild", "Warm", "Scorching"]
 const MOIST_TEXT := ["Dry", "Average", "Wet"]
 const WATER_TEXT := ["Little", "Average", "A lot"]
 const MOD_LABEL := ["Day", "Sun", "In the sky", "Gravity", "Air", "Weather", "Deposits", "Spin"]
+## What each setting DOES, in the numbers of planet_rules.gd (tests/test_planet_rules.gd holds the two together).
 const MOD_TEXT := [
 	["Normal length", "Short", "Long"],
 	["One sun", "Twin suns", "Red sun"],
 	["No moons", "A moon or two", "Many moons", "Rings"],
-	["Normal", "Low", "High"],
-	["Breathable", "Thin", "Toxic"],
-	["Changeable", "Calm", "Stormy"],
+	["Normal", "Low: everyone walks faster", "High: everyone walks slower"],
+	["Good to breathe", "Thin: work outside is slower", "Toxic: keep near your buildings"],
+	["Changing", "Calm: few storms", "Stormy: lots of storms"],
 	["Normal", "Poor", "Rich"],
 	["Turns normally", "One side always lit"],
 ]
@@ -92,18 +94,37 @@ static func biome_text(p: Dictionary) -> String:
 		out.append(Biomes.name_of(b))
 	return ", ".join(out) if not out.is_empty() else "No surface"
 
-## One [label, text] line per field (mods: one per modifier), in Biomes.PARAMS_FIELDS order.
-static func lines(p: Dictionary) -> Array:
-	var bare: bool = p.biomes.is_empty() or (p.biomes.size() == 1 and p.biomes[0] == B.BARREN)
+## Is any ground drawn in other colours than the same ground on the home planet? Only the biomes with colour variants
+## (ids 1-13) can be; for the rest the roll in pal changes nothing (tests/test_planet_rules.gd asks the art).
+static func unusual_colours(p: Dictionary) -> bool:
+	for i in p.biomes.size():
+		var b: int = p.biomes[i]
+		var pal: int = p.pal[i]
+		if b == B.TAIGA and pal >> 4 == 3:
+			pal &= 15                  # taiga water has 3 looks, not 4
+		if pal != 0 and b > B.TEMPERATE and b < B.FUNGAL:
+			return true
+	return false
+
+## One [label, text] line for everything that is true when you stand there, and nothing else (lane planet-rules).
+## Never Day and Spin: every planet has home's day. Weather, Sun and In the sky only where live weather or the real sun
+## is on (off for new worlds). Gravity and Air only where there is ground to stand on.
+static func lines(p: Dictionary, weather := WD.WEATHER_NEW_WORLDS, sun := Defs.SUN_NEW_WORLDS) -> Array:
+	var ground: bool = not p.biomes.is_empty()
+	var bare: bool = not ground or (p.biomes.size() == 1 and p.biomes[0] == B.BARREN)
 	var out := [
 		["Biomes" if p.biomes.size() != 1 else "Biome", biome_text(p)],
-		["Colours", "None" if bare else FOLIAGE_TEXT[p.pal[0] & 3]],
+		["Colours", "None" if bare else "Unusual" if unusual_colours(p) else "Usual"],
 		["Sky", SKY_TEXT[p.sky]],
-		["Plants", "None" if bare else MIX_TEXT[flora_mix(p.flora)] + DENSITY_TEXT[flora_density(p.flora)]],
+		["Plants", "None" if not ground else "Hardly any" if bare else MIX_TEXT[flora_mix(p.flora)] + DENSITY_TEXT[flora_density(p.flora)]],
 		["Warmth", WARMTH_TEXT[p.warmth + 2]],
 		["Rain", MOIST_TEXT[p.moist + 1]],
 		["Open water", WATER_TEXT[p.water + 1]],
 	]
+	var told := {Mod.SUNS: sun, Mod.MOONS: sun, Mod.GRAVITY: ground, Mod.AIR: ground, Mod.WEATHER: weather and ground,
+		Mod.DEPOSITS: true}
 	for f in MOD_TEXT.size():
+		if not told.get(f, false):
+			continue
 		out.append([MOD_LABEL[f], MOD_TEXT[f][Biomes.mod_get(p.mods, f)]])
 	return out
