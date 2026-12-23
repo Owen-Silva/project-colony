@@ -1069,17 +1069,20 @@ static func slice_count(s) -> int:
 ## SPACE: the same three over the whole game: home's own first, under its own names, then every away planet's in id
 ## order as "b<id>/<name>". With home alone they answer just what slice_pick, slice_hash and pulse do.
 static func uni_pick(w, u: int) -> String:
-	if not w.has_away():
+	if not w.has_space():
 		return slice_pick(w.home, u)
 	var counts: Array = w.ids.map(func(id): return slice_count(w.bodies[id]))
-	var i: int = u % int(counts.reduce(func(a, n): return a + n, 0))
+	var more := 1 if w.has_state() else 0   # "w:space": who is where and the ships, last
+	var i: int = u % (int(counts.reduce(func(a, n): return a + n, 0)) + more)
 	for k in counts.size():
 		if i < counts[k]:
 			return ("" if k == 0 else "b%d/" % w.ids[k]) + slice_pick(w.bodies[w.ids[k]], i)
 		i -= counts[k]
-	return WORLD_SLICES[0]
+	return "w:space"
 
 static func uni_hash(w, nm: String) -> int:
+	if nm == "w:space":
+		return w.space_hash()
 	if not nm.begins_with("b"):
 		return slice_hash(w.home, nm)
 	return slice_hash(w.bodies[int(nm.get_slice("/", 0).trim_prefix("b"))], nm.get_slice("/", 1))
@@ -1089,6 +1092,8 @@ static func uni_pulse(w) -> Array:
 	for id: int in w.ids:
 		if id != 0:
 			out.append_array(pulse(w.bodies[id]))
+	if w.has_state():
+		out.append(w.space_hash())
 	return out
 
 static func slice_hash(s, nm: String) -> int:
@@ -1178,13 +1183,17 @@ func host_parts(slot: int, u: int, theirs: Array) -> String:
 	if text == "" and not pulse_at.is_empty():
 		var i: int = pulse_at[1]
 		var on := ""
+		var ships := false
 		for id: int in uni.ids if uni != null else []:   # SPACE: which planet's part of the pulse
 			var n: int = 1 + uni.bodies[id].players.size()
-			if i < n or id == uni.ids[-1]:
+			if i < n or (id == uni.ids[-1] and not uni.has_state()):
 				on = _planet(id)
 				break
 			i -= n
+			ships = id == uni.ids[-1]
 		var where := ("the world (clock)" if i == 0 else "%s (hero, people or stock)" % _owner(i - 1)) + on
+		if ships:
+			where = part_name("w:space")
 		text = "Desync in %s at tick %d." % [where, int(pulse_at[0])]
 	if text != "":
 		desync_part.emit(text, {"turn": u, "who": slot})
@@ -1201,6 +1210,7 @@ func part_name(nm: String) -> String:
 		"w:army": return "the world (armies)"
 		"w:civs": return "the world (other civilizations)"
 		"w:queue": return "the world (command queue)"
+		"w:space": return "the ships and who is where"
 	var parts := nm.substr(1).split(":")
 	if nm.begins_with("p"):
 		return "%s hero and map" % _owner(int(parts[0]))

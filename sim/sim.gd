@@ -39,6 +39,7 @@ const Diplo = preload("res://sim/civs/diplo.gd")   # civs-c1
 const CivWar = preload("res://sim/civs/civ_war.gd")   # war-l1
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
 const Pad = preload("res://sim/space/pad.gd")   # SPACE pad: the launch pad and the rocket on it
+const OrderTable = preload("res://sim/space/order_table.gd")   # SPACE: orders from another planet
 const Landing = preload("res://sim/space/landing.gd")   # SPACE: the first landing on an away planet, landing_report
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
 const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transport: reason codes and their text
@@ -88,6 +89,9 @@ var join_failed: Array = []
 ## is gen.home_land), "cit", "sandbox", "instant": the rules of the first colony that lands}. Empty in every other
 ## world; saved and hashed only when set (optional key "land_rules").
 var land_rules: Dictionary = {}
+## SPACE: the players who are in the game but whose hero is on another planet or aboard a ship: {pid: true}. The Universe
+## sets it before every step from its own saved state; never saved or hashed here. Empty in a game without space.
+var afar := {}
 var _acting := 0
 var _act = null           # players[_acting]
 var _ah: Hero = null      # _act.hero, typed (_flush_hero is one direct method call)
@@ -330,6 +334,22 @@ func add_visitor(p_name: String, p_civ: String, p_color: int, at: Vector2i):
 	_enter_player(players[was])
 	return p
 
+## SPACE: a player who is in the game but has never been on this planet: listed under his number, his hero nowhere here,
+## his map black. null as add_visitor.
+func add_absent(p_name: String, p_civ: String, p_color: int):
+	var p = add_visitor(p_name, p_civ, p_color, Vector2i(int(land_rules.get("x", 0)), int(land_rules.get("y", 0))))
+	if p != null:
+		_leave_map(p)
+	return p
+
+func _leave_map(p) -> void:
+	set_present(p.pid, false)
+	p.explore = Explore.new()
+	p.explore.hero_on = false
+	if p == _act:
+		explore = p.explore
+		explored = p.explore.masks
+
 ## The acting player's hero stands at `at` and sees (no colony: no landing party, no Home waypoint).
 func _place_visitor(at: Vector2i) -> void:
 	hero_x = posmod(at.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
@@ -548,14 +568,25 @@ func new_world(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int =
 	land_rules["sandbox"] = bool(rules.get("sandbox", false))
 	land_rules["instant"] = bool(rules.get("instant", false))
 
-func _new_game(world_seed: int, spawn_x: int, spawn_y: int, gen: int, land: bool) -> void:
+## SPACE: another planet of this game (Universe.make_body): the surface seed and the settings come from the galaxy, the
+## rules from the home planet: {difficulty, sun, weather, cit, sandbox, instant, day, day_time}, never from this machine's own switches.
+## Nobody is on it: player 0 is listed as every world needs, absent, and his map of it is black.
+func new_planet(world_seed: int, params: Dictionary, rules: Dictionary) -> void:
+	difficulty = int(rules.difficulty)
+	_new_game(world_seed, -1, -1, 2, false, params, rules)
+	land_rules["sandbox"] = bool(rules.sandbox)
+	land_rules["instant"] = bool(rules.instant)
+	_leave_map(players[0])
+	_set_difficulty(difficulty)
+
+func _new_game(world_seed: int, spawn_x: int, spawn_y: int, gen: int, land: bool, params := {}, rules := {}) -> void:
 	_reset_players()
 	seed = world_seed
 	tick = 0
 	var g := gen if gen > 0 else gen_new_worlds
 	# BIO-WIDE: a new gen 2 home planet rolls 8-14 Earth-like biomes (saved as "biomes"; older gen 2 saves keep
 	# the 4-6 roll they were made with, see from_dict)
-	world = World.new(seed, g, Climate.roll_start_set_wide(seed) if g >= 2 else PackedByteArray())
+	world = World.new(seed, g, Climate.roll_start_set_wide(seed) if g >= 2 and params.is_empty() else PackedByteArray(), params)
 	rng.seed = _rng_seed(seed)
 	var sx := spawn_x
 	var sy := spawn_y
@@ -584,7 +615,7 @@ func _new_game(world_seed: int, spawn_x: int, spawn_y: int, gen: int, land: bool
 	hero_work = 0
 	_reset_survival()
 	if not land:
-		_new_empty(spot)
+		_new_empty(spot, rules)
 		return
 	colony = Colony.new(world, rng)
 	colony.difficulty = difficulty
@@ -618,12 +649,15 @@ func _new_game(world_seed: int, spawn_x: int, spawn_y: int, gen: int, land: bool
 	raids.set_colony(0, colony.home.x, colony.home.y, 0, 0, tick, false)   # raids.gd H3 founding (inputs on events)
 
 ## new_world's half of _new_game, after the shared start: what new_game sets up besides player 0's colony.
-func _new_empty(spot: Vector2i) -> void:
-	land_rules = {"x": spot.x, "y": spot.y, "cit": citizens_new_worlds}
-	sun_on = sun_new_worlds
-	if sun_on:
+func _new_empty(spot: Vector2i, rules := {}) -> void:
+	land_rules = {"x": spot.x, "y": spot.y, "cit": bool(rules.get("cit", citizens_new_worlds))}
+	sun_on = bool(rules.get("sun", sun_new_worlds))
+	if rules.has("day"):   # another planet of a running game: its calendar is home's (the weather reads it just below)
+		day = int(rules.day)
+		day_time = int(rules.day_time)
+	elif sun_on:
 		day_time = posmod(Defs.START_DAY_TIME - Sun.offset(spot.x), Defs.DAY_TICKS)
-	if weather_new_worlds:
+	if bool(rules.get("weather", weather_new_worlds)):
 		_wx_start(false)
 	civs = Civs.new()
 	civs.setup_new(seed, world, spot, self)
@@ -1074,7 +1108,9 @@ func _apply(cmd: Dictionary) -> void:
 	if bv != null:
 		var by := int(bv)
 		if by >= 0:
-			if scope != Commands.PLAYER or by >= players.size() or not players[by].present:
+			if scope != Commands.PLAYER or by >= players.size():
+				return
+			if not players[by].present and not (afar.has(by) and OrderTable.of(ty) == OrderTable.TOWN):   # SPACE: his town listens
 				return
 			who = by
 			if ty == "squad_set" or ty in NAVY_SQ:   # army_order keeps "by": orders_army.gd refuses another player's squad
@@ -1083,6 +1119,8 @@ func _apply(cmd: Dictionary) -> void:
 					return
 		elif by != -1 or scope == Commands.PLAYER:
 			return
+	elif scope == Commands.PLAYER and not players[0].present and afar.has(0) and OrderTable.of(ty) != OrderTable.TOWN:
+		return   # SPACE: single player, the hero is on another planet
 	if ty == "cheat":                  # WORLD, acting on player "pid" (absent = 0); an unknown pid = no-op
 		who = int(cmd.get("pid", 0))
 		if who < 0 or who >= players.size():
@@ -1379,7 +1417,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			for j: Dictionary in joining:   # JOINSPREAD: still on the way: it lands offline / online as last told
 				if int(j["pid"]) == pid_on:
 					j["off"] = ty == "player_offline"
-			set_present(pid_on, ty == "player_online")
+			set_present(pid_on, ty == "player_online" and bool(cmd.get("hero", true)))   # SPACE: "hero" false = his hero is elsewhere
 			if relations != null and player(pid_on) != null and players[pid_on].colony != null:   # (SPACE: no colony, no shield clocks)
 				relations.set_presence(pid_on, ty == "player_online", tick)   # relations.gd H8 (host-stamped)
 				raids.set_presence(pid_on, ty == "player_online", tick)       # raids.gd H4 (same command, same tick)

@@ -39,6 +39,7 @@ const SAVE_VERSION := 7
 const SUN_SAVE_VERSION := 8   # a sun world's version; see the v8 note above
 const WEATHER_SAVE_VERSION := 9   # lane sun-l3: a live-weather world (sun on or off); see the v9 note above
 const SPACE_SAVE_VERSION := 10   # SPACE: a game with an away planet (home's sun and weather on or off); see the v10 note
+const MAX_PID := 6         # Player.MAX
 const MAX_BODY := 1000000   # a planet's id is below this
 const QUICK_PATH := "user://saves/quick.json"
 
@@ -113,7 +114,25 @@ static func _space_problem(sp) -> String:
 		var why := _planet_problem(e[1])
 		if why != "":
 			return why
+	for e in _list(sp, "away"):   # who is not at home: [[pid, planet or minus ship, 1 / 0], ...]
+		if typeof(e) != TYPE_ARRAY or e.size() != 3 or not e.all(_whole) or e[0] < 0 or e[0] >= MAX_PID or absi(int(e[1])) >= MAX_BODY:
+			return "bad heroes in the save"
+	var f = sp.get("fleet", {})
+	if typeof(f) != TYPE_DICTIONARY or not _whole(f.get("next", 1)):
+		return "bad ships in the save"
+	for r in _list(f, "rows"):
+		if typeof(r) != TYPE_DICTIONARY or typeof(r.get("load")) != TYPE_DICTIONARY \
+				or not ["id", "pid", "kind", "from", "to", "t0", "t1", "ph"].all(func(k): return _whole(r.get(k))):
+			return "bad ships in the save"
 	return ""
+
+## d[key] when it is a list, [] when it is missing, [null] (refused by every check above) when it is anything else.
+static func _list(d: Dictionary, key: String) -> Array:
+	var v = d.get(key, [])
+	return v if typeof(v) == TYPE_ARRAY else [null]
+
+static func _whole(v) -> bool:
+	return typeof(v) == TYPE_INT or (typeof(v) == TYPE_FLOAT and v == floor(v) and absf(v) < 9.0e15)
 
 static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
 	if from_version < 2:
