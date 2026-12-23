@@ -14,9 +14,9 @@ const Terrain = preload("res://game/art/recipes/terrain.gd")
 const Kit = preload("res://game/art/recipes/strange_kit.gd")
 const ArtSet = preload("res://game/art/art_set.gd")
 
-const BIOMES := ["amber"]
+const BIOMES := ["amber", "titan"]
 const CHANNELS := ["foliage", "ground", "water"]
-const IDS := {25: "amber"}
+const IDS := {25: "amber", 23: "titan"}
 enum { K_OPEN, K_FOREST, K_ROCK, K_SHORE, K_WATER, K_HIGH, K_ICE, K_SPARE }
 
 static func key(b: int) -> String:
@@ -26,12 +26,16 @@ static func grounds(b: int) -> Dictionary:
 	match key(b):
 		"amber":
 			return _amber_grounds()
+		"titan":
+			return _titan_grounds()
 	return {}
 
 static func ramps(biome: String) -> Dictionary:
 	match biome:
 		"amber":
 			return _amber_ramps()
+		"titan":
+			return _titan_ramps()
 	return {}
 
 static func variant_count(biome: String, channel: String) -> int:
@@ -79,9 +83,11 @@ static func _build_one(s, seed: int, biome: String) -> void:
 	match biome:
 		"amber":
 			_build_amber(s, seed)
+		"titan":
+			_build_titan(s, seed)
 
 static func panels() -> Array:
-	return [_amber_panel()]
+	return [_amber_panel(), _titan_panel()]
 
 # ==================================================================================================
 # AMBER: weeping trees hung with golden drops, great lumps of set resin, leaf litter glazed with honey.
@@ -152,7 +158,7 @@ static func _am_litter(seed: int, r: Array, gap: float, glaze: float) -> Image:
 					Kit.wput(im, p.x + x, p.y + y, r[4] if up and k == 3 else r[k])
 	return im
 
-## High ground: red clay, worn smooth, a few leaves blown up on to it.
+## High ground: dry moss, worn smooth, a few leaves blown up on to it.
 static func _am_shelf(seed: int) -> Image:
 	var r := AHIGH
 	var im := Kit.soft(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.52, 0.8], 2, 6)
@@ -443,5 +449,396 @@ static func _amber_ramps() -> Dictionary:
 			{"name": "green tea", "APOOL": APOOL},
 			{"name": "dark blue", "APOOL": Kit.hex("16263c 223a54 304e6a 4a6a84 88aab4 d6e6e4")},
 			{"name": "brown bog", "APOOL": Kit.hex("2a1a18 3e2822 52382c 6e503c a88c64 e4d4a8")},
+		],
+	}
+
+# ==================================================================================================
+# TITAN: a meadow seen by an ant. Clumps of grass as tall as home trees, dock leaves on red stems, one huge flower.
+# ==================================================================================================
+
+const TMOSS := [Color("#2e5a4a"), Color("#4a7c62"), Color("#56886c"), Color("#629478"), Color("#8cb694")]
+const TEARTH := [Color("#3a2e34"), Color("#5a4a48"), Color("#665552"), Color("#72605c"), Color("#9c8a78")]
+const TROCK := [Color("#3c3a4c"), Color("#5e5c70"), Color("#6e6c80"), Color("#7e7c90"), Color("#b0aeb8")]
+const TSHORE := [Color("#9c8a60"), Color("#c6b684"), Color("#d0c292"), Color("#dccfa4"), Color("#f0e8c8")]
+const TPOOL := [Color("#16304e"), Color("#20486a"), Color("#2e5e80"), Color("#4a7c98"), Color("#8cb8c0"), Color("#dcf0ea")]
+const THIGH := [Color("#5a5c30"), Color("#868a4c"), Color("#929658"), Color("#9ea466"), Color("#c6cc94")]
+const TASH := [Color("#34363a"), Color("#545654"), Color("#61645f"), Color("#6f726b"), Color("#9a9c90")]
+const TBLADE := [Color("#1a3a34"), Color("#2c5e48"), Color("#4a8a54"), Color("#82b45c"), Color("#c4dc84")]
+const TDOCK := [Color("#20343a"), Color("#30544e"), Color("#466e58"), Color("#6e9262"), Color("#aabe82")]
+const TSTEM := [Color("#40182a"), Color("#742c3a"), Color("#a44a48"), Color("#cc7c64"), Color("#eeb48c")]
+const TPETAL := [Color("#5e2244"), Color("#a03e60"), Color("#d46a7c"), Color("#f2a09a"), Color("#ffdcc8")]
+const TSEED := [Color("#6a4420"), Color("#a87430"), Color("#dcae4c"), Color("#f8e294")]
+const TFLUFF := [Color("#64747c"), Color("#9cacac"), Color("#d0d8ce"), Color("#f6f6e8")]
+
+static func _titan_grounds() -> Dictionary:
+	return {
+		K_OPEN: ["titan_moss", 6.0, 5.0, 4.0, TMOSS[0]],
+		K_FOREST: ["titan_earth", 7.0, 5.0, 5.0, TEARTH[0]],
+		K_ROCK: ["titan_rock", 3.0, 4.0, 3.0, TROCK[0]],
+		K_SHORE: ["titan_shore", 2.0, 3.0, 2.0, TSHORE[0]],
+		K_WATER: ["titan_pool", 0.0, 0.0, 0.0, TPOOL[0]],
+		K_HIGH: ["titan_down", 9.0, 5.0, 4.0, THIGH[0]],
+		K_SPARE: ["titan_ash", 4.0, 3.0, 3.0, TASH[0]],
+	}
+
+static func _build_titan(s, seed: int) -> void:
+	s.add_ground("titan_moss", _ti_moss(seed + 23001))
+	s.add_ground("titan_earth", _ti_earth(seed + 23002))
+	s.add_ground("titan_rock", Kit.g_rock(seed + 23003, TROCK, 17, 0.2))
+	s.add_ground("titan_shore", Kit.g_sand(seed + 23004, TSHORE, 0.4, 0.6))
+	s.add_ground("titan_pool", Kit.g_water(seed + 23005, TPOOL, 0.35))
+	s.add_ground("titan_down", _ti_down(seed + 23006))
+	s.add_ground("titan_ash", Kit.g_sand(seed + 23007, TASH, 0.3, 0.7))
+	s.add_ground("titan_cliff", Kit.g_columns(seed + 23008, TROCK, 12))
+	var w := "bio/titan/"
+	for v in 3:
+		Kit.add(s, w + "tree_blade%d" % v, _ti_grass(v, seed + 23100 + v * 7))
+		Kit.add(s, w + "tree_dock%d" % v, _ti_dock(v, seed + 23130 + v * 7))
+	for v in 2:
+		Kit.add(s, w + "tree_blade_low%d" % v, _ti_sprouts(v, seed + 23150 + v * 7))
+		Kit.add(s, w + "tree_bloom%d" % v, _ti_bloom(v, seed + 23160 + v * 7))
+		Kit.add(s, w + "stump%d" % v, _ti_stump(v))
+	for v in 3:
+		Kit.add(s, w + "boulder%d" % v, _ti_boulder(v, seed + 23200 + v * 7))
+		Kit.add(s, w + "tuft%d" % v, Kit.stamp(TTUFTS[v], {"h": TBLADE[4], "l": TBLADE[3], "m": TBLADE[2], "d": TBLADE[1]}, Kit.SWAY))
+		Kit.add(s, w + "flower%d" % v, _ti_flower(v))
+	Kit.add(s, w + "bush/berries", _ti_bush(seed + 23300, true))
+	Kit.add(s, w + "bush/picked", _ti_bush(seed + 23300, false))
+
+# --- Titan grounds ---
+
+## Moss as a carpet of round cushions, a clover leaf here and there.
+static func _ti_moss(seed: int) -> Image:
+	var r := TMOSS
+	var im := Kit.soft(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.5, 0.8], 4, 6)
+	for p: Vector2i in Kit.spread(seed + 3, 8.0):
+		var h := Px.hash3(p.x, p.y, seed) % 9
+		if h == 0:                                            # three round leaves
+			for q in [[1, 0, 3], [0, 1, 3], [1, 1, 2], [2, 1, 3], [3, 1, 2], [0, 2, 2], [1, 2, 0], [2, 2, 2], [1, 3, 0]]:
+				Kit.wput(im, p.x + q[0], p.y + q[1], r[q[2]])
+		elif h < 5:                                           # the lit edge of a cushion, its foot dark
+			for i in 3 + h % 2:
+				Kit.wput(im, p.x + i, p.y, r[3])
+				Kit.wput(im, p.x + i, p.y + 1, r[1])
+		else:
+			Kit.wput(im, p.x, p.y, r[1])
+	return im
+
+## Under the grass: dark crumbs of earth, pale root hairs.
+static func _ti_earth(seed: int) -> Image:
+	var r := TEARTH
+	var im := Kit.soft(seed, [r[1], r[2], r[2], r[3]], [0.22, 0.5, 0.8], 3, 5)
+	for p: Vector2i in Kit.spread(seed + 3, 7.0):
+		var h := Px.hash3(p.x, p.y, seed) % 6
+		if h == 0:
+			for i in 6:
+				Kit.wput(im, p.x + i, p.y + [0, 0, 1, 1, 0, 1][i], r[4] if i < 3 else r[3])
+		elif h < 4:
+			Kit.wput(im, p.x, p.y, r[3]); Kit.wput(im, p.x + 1, p.y, r[3])
+			Kit.wput(im, p.x, p.y + 1, r[0]); Kit.wput(im, p.x + 1, p.y + 1, r[1])
+	return im
+
+## High ground: short dry turf, combed one way by the wind.
+static func _ti_down(seed: int) -> Image:
+	var r := THIGH
+	var im := Kit.soft(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.52, 0.8], 2, 6)
+	for p: Vector2i in Kit.spread(seed + 5, 10.0):
+		var up := Px.hash3(p.x, p.y, seed) % 5 == 0
+		for i in 4:
+			Kit.wput(im, p.x + i, p.y - i / 2, r[4] if up and i > 1 else r[3])
+			Kit.wput(im, p.x + i, p.y - i / 2 + 1, r[1])
+	return im
+
+# --- Titan sprites ---
+
+## One blade: broad in the middle, a dark midrib, its tip bent over. a = foot, m = the pull, b = tip.
+static func _ti_blade(c: Image, a: Vector2, m: Vector2, b: Vector2, fat: float, dark: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	Kit.bend(L, a, m, b, 1.7, 0.5, TBLADE, fat, dark)
+	var n := int(a.distance_to(m) + m.distance_to(b))
+	for i in range(int(n * 0.12), int(n * 0.86)):
+		var t := float(i) / n
+		var p := a.lerp(m, t).lerp(m.lerp(b, t), t)
+		Px.tint(L, int(p.x), int(p.y), TBLADE[2 - mini(dark, 1)])
+	Kit.on(c, L, P.INK_SOFT)
+
+## A stalk of seed: thin, bowed by a hanging row of husks.
+static func _ti_ear(c: Image, a: Vector2, m: Vector2, b: Vector2) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	Kit.bend(L, a, m, b, 1.2, 0.7, TBLADE, 0.0, 1)
+	for i in 6:
+		var t := 0.66 + i * 0.068
+		var p := a.lerp(m, t).lerp(m.lerp(b, t), t)
+		var side := 1.0 if i % 2 == 0 else -1.0
+		Px.shaded_ellipse(L, p.x + side * 1.6, p.y + 2.0, 1.9, 2.7, [TSEED[0], TSEED[1], TSEED[2], TSEED[3]])
+	Kit.on(c, L, P.INK_SOFT)
+
+## Lead kind: a clump of five or six blades with room between them. 0 leans both ways, 1 with an ear of seed, 2 combed left.
+static func _ti_grass(v: int, _sd: int) -> Dictionary:
+	var c := Px.img(100, 100)
+	var o := Vector2(50, 86)
+	var rows: Array = [
+		[[5, -2, 12, -60, 21, -50, 1.7, 1], [-4, -2, -8, -62, -4, -70, 2.0, 1], [-6, 0, -9, -66, -21, -38, 2.2, 0],
+			[2, 0, 0, -84, 11, -58, 2.6, 0], [6, 1, 14, -44, 21, -22, 2.0, 0], [-2, 1, -8, -34, -16, -18, 1.7, 0]],
+		[[-5, -2, -12, -58, -20, -54, 1.7, 1], [5, -2, 13, -70, 20, -44, 2.2, 0], [-5, 0, -8, -48, -20, -28, 2.0, 0],
+			[-1, 0, -3, -78, -9, -62, 2.5, 0], [6, 1, 10, -32, 17, -20, 1.8, 0]],
+		[[5, -2, 8, -58, 16, -62, 1.8, 1], [-1, -2, 0, -80, -13, -62, 2.2, 1], [-5, 0, -12, -60, -22, -30, 2.2, 0],
+			[3, 0, 5, -76, -3, -48, 2.6, 0], [6, 1, 14, -40, 20, -30, 1.9, 0], [-4, 1, -10, -30, -18, -14, 1.6, 0]],
+	][v]
+	for i in rows.size():
+		var q: Array = rows[i]
+		if v == 1 and i == 1:
+			_ti_ear(c, o + Vector2(2, -1), o + Vector2(3, -92), o + Vector2(14, -58))
+		_ti_blade(c, o + Vector2(q[0], q[1]), o + Vector2(q[2], q[3]), o + Vector2(q[4], q[5]), q[6], q[7])
+	Kit.dusk(c, 72, [TBLADE], 2)
+	return Kit.fin(c, Vector2i(50, 87), Kit.SWAY, 0, [14.0, 5.5, 3.0, 0.5])
+
+## Knee high: 0 short sprouts beside a giant acorn, 1 three curled fern heads.
+static func _ti_sprouts(v: int, sd: int) -> Dictionary:
+	var c := Px.img(64, 56)
+	var o := Vector2(32, 44)
+	if v == 0:
+		_ti_blade(c, o + Vector2(5, 0), o + Vector2(6, -22), o + Vector2(14, -20), 1.4, 1)
+		_ti_blade(c, o + Vector2(3, 0), o + Vector2(3, -28), o + Vector2(-3, -26), 1.6, 0)
+		_ti_blade(c, o + Vector2(7, 1), o + Vector2(11, -12), o + Vector2(16, -9), 1.3, 0)
+		var L := Px.img(64, 56)
+		Px.shaded_ellipse(L, 24.0, 38.0, 6.0, 7.0, [TSEED[0], TSEED[0], TSEED[1], TSEED[2]])
+		for y in range(28, 36):
+			var hw := 7.4 * sqrt(clampf(1.0 - pow((y + 0.5 - 35.5) / 8.0, 2.0), 0.0, 1.0))
+			for x in range(floori(24 - hw), ceili(24 + hw)):
+				Px.put(L, x, y, TEARTH[clampi((3 if x < 23 else 2) - (1 if (x + y) % 3 == 0 else 0) - (1 if y == 35 else 0), 0, 4)])
+		Px.rect(L, 23, 26, 2, 3, TEARTH[1])
+		Kit.on(c, L, P.INK_SOFT)
+	else:
+		for q in [[-3, -9, 27.0, 1], [4, 9, 21.0, 0], [0, -1, 31.0, 0]]:
+			var L := Px.img(64, 56)
+			var tip: Vector2 = o + Vector2(q[1], -q[2])
+			Kit.bend(L, o + Vector2(q[0], 0), o + Vector2(q[0], -q[2] * 0.7), tip, 1.8, 1.3, TBLADE, 0.0, q[3])
+			for i in 30:                                     # the curl
+				var a := i * 0.33
+				var rr := 5.0 - i * 0.15
+				Px.ellipse(L, tip.x + 3.6 - cos(a) * rr, tip.y + 0.5 - sin(a) * rr, 1.2, 1.2, TBLADE[(4 if i % 3 == 0 else 3) - q[3]] if sin(a) > -0.2 else TBLADE[2 - q[3]])
+			Kit.on(c, L, P.INK_SOFT)
+	Kit.dusk(c, 36, [TBLADE], 2)
+	return Kit.fin(c, Vector2i(32, 45), Kit.SWAY, 0, [12.0, 4.5, 2.0, 0.5])
+
+## A paddle leaf along a curve: a red rib, side veins, the half that faces the light a tone up, a waved rim.
+## a = foot, m = the pull, b = tip, w = half its width at the widest, stalk = the bare part of its length.
+static func _ti_paddle(c: Image, a: Vector2, m: Vector2, b: Vector2, w: float, stalk: float, dark: int = 0,
+		red: bool = true) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var n := int((a.distance_to(m) + m.distance_to(b)) * 1.7)
+	var rib: Array = []
+	for i in n + 1:
+		var t := float(i) / n
+		var p := a.lerp(m, t).lerp(m.lerp(b, t), t)
+		var d := (m - a).lerp(b - m, t).normalized()
+		var q := clampf((t - stalk) / (1.0 - stalk), 0.0, 1.0)
+		var hw := 1.2 if t < stalk else maxf(w * pow(sin(PI * pow(q, 0.72)), 0.75) * (1.0 + 0.09 * sin(i * 0.42)), 0.8 if q > 0.5 else 1.3)
+		var lit := -(-d.y * -0.55 + d.x * -0.83)              # which half looks up and left
+		for k in range(-ceili(hw * 2.0), ceili(hw * 2.0) + 1):
+			var o := k * 0.5
+			if absf(o) > hw:
+				continue
+			var at := p + Vector2(-d.y, d.x) * o
+			var tn := 2.2 - signf(o) * lit * 0.95 - (0.6 if absf(o) > hw - 1.0 and o * lit > 0.0 else 0.0)
+			if fposmod(i * 0.6 - absf(o) * 0.9, 6.0) < 0.9 and absf(o) < hw - 0.8:
+				tn -= 0.75
+			Px.put(L, int(at.x), int(at.y), TDOCK[clampi(roundi(tn) - dark, 0, 4)])
+		if q < 0.86:
+			rib.append(p)
+	for i in rib.size():
+		Px.put(L, int(rib[i].x), int(rib[i].y), TSTEM[(3 if i % 5 else 2) - dark] if red else TDOCK[4 - dark])
+	Kit.on(c, L, P.INK_SOFT)
+
+## The seed spire of a dock: rust beads packed round a thin stem.
+static func _ti_spire(c: Image, a: Vector2, b: Vector2, start: float, sd: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	Kit.limb(L, a, b, 1.3, 0.7, 1.0, TSTEM)
+	for i in 15:
+		var t := start + (1.0 - start) * i / 14.0
+		var p := a.lerp(b, t)
+		var h := Px.hash3(i, 2, sd)
+		var r := 1.9 - i * 0.06
+		Px.shaded_ellipse(L, p.x + [-1.7, 1.5, 0.0][i % 3] * (1.0 - i * 0.04) + (h % 3 - 1) * 0.3, p.y, r, r * 0.9, TSTEM)
+	Kit.on(c, L, P.INK_SOFT)
+
+## Second kind: dock, broad leaves with red ribs round a rust spire of seed.
+static func _ti_dock(v: int, sd: int) -> Dictionary:
+	var c := Px.img(100, 100)
+	var o := Vector2(50, 86)
+	_ti_spire(c, o + Vector2([1, -2, 3][v], -2), o + Vector2([4, -5, 1][v], [-73, -70, -74][v]), 0.42, sd)
+	if v == 1:
+		_ti_spire(c, o + Vector2(4, -2), o + Vector2(9, -56), 0.5, sd + 1)
+	var rows: Array = [                                       # foot, pull, tip, half width, stalk, dark
+		[[-3, -1, -9, -50, -14, -56, 6.0, 0.2, 1], [4, -1, 13, -36, 19, -40, 6.0, 0.2, 1], [-4, 0, -16, -34, -20, -17, 6.0, 0.18, 0], [3, 1, 11, -34, 18, -12, 6.5, 0.2, 0]],
+		[[-4, -1, -14, -40, -20, -42, 6.0, 0.2, 1], [4, -1, 14, -30, 20, -27, 5.5, 0.2, 1], [-3, 1, -11, -30, -19, -10, 6.5, 0.2, 0], [2, 1, 6, -48, 13, -28, 6.5, 0.18, 0]],
+		[[3, -1, 11, -52, 16, -56, 6.0, 0.2, 1], [-4, -1, -13, -40, -20, -34, 6.0, 0.2, 1], [4, 0, 15, -32, 20, -14, 6.0, 0.18, 0], [-2, 1, -7, -42, -15, -18, 6.5, 0.2, 0]],
+	][v]
+	for q in rows:
+		_ti_paddle(c, o + Vector2(q[0], q[1]), o + Vector2(q[2], q[3]), o + Vector2(q[4], q[5]), q[6], q[7], q[8])
+	Kit.dusk(c, 74, [TSTEM, TDOCK], 2)
+	return Kit.fin(c, Vector2i(50, 87), Kit.SWAY, 0, [14.0, 5.5, 3.0, 0.5])
+
+## The rare one: a single flower as tall as a house. 0 open and pink, 1 gone to a ball of down.
+static func _ti_bloom(v: int, sd: int) -> Dictionary:
+	var c := Px.img(100, 110)
+	var o := Vector2(50, 94)
+	var L := Px.img(100, 110)
+	var hx := 52.0 if v == 0 else 48.0
+	var hy := 38.0 if v == 0 else 36.0
+	Kit.bend(L, o, Vector2(50 - (hx - 50) * 2.0, 66), Vector2(hx, hy + 4), 2.7, 1.9, TBLADE, 0.0, 0)
+	Kit.on(c, L, P.INK_SOFT)
+	_ti_blade(c, o + Vector2(-2, 0), o + Vector2(-7, -34), o + Vector2(-18, -22), 2.6, 0)
+	_ti_blade(c, o + Vector2(3, 0), o + Vector2(9, -28), o + Vector2(18, -26), 2.4, 1)
+	L = Px.img(100, 110)
+	if v == 0:
+		var rx := 19.0
+		var ry := 13.5
+		for y in range(floori(hy - ry), ceili(hy + ry) + 1):
+			for x in range(floori(hx - rx), ceili(hx + rx) + 1):
+				var u := (x + 0.5 - hx) / rx
+				var w := (y + 0.5 - hy) / ry
+				var a := atan2(w, u) + 0.2
+				var d := sqrt(u * u + w * w)
+				var lobe := absf(cos(a * 4.5))
+				if d > 0.76 + 0.24 * sqrt(lobe):
+					continue
+				var t := 2.7 - u * 0.5 - w * 0.9 + (d - 0.6) * 0.9
+				if lobe < 0.26:
+					t = minf(t, 2.0) - 1.0                     # the gap between two petals
+				Px.put(L, x, y, TPETAL[clampi(roundi(t), 0, 4)])
+		Px.shaded_ellipse(L, hx, hy + 0.5, 6.0, 4.4, TSEED)
+		for q in [[-2, 1], [1, 2], [3, 0], [0, -1], [-4, 0], [2, -2]]:
+			Px.tint(L, int(hx) + q[0], int(hy) + 1 + q[1], TSEED[0])
+	else:
+		var rr := 14.0
+		for y in range(floori(hy - rr), ceili(hy + rr) + 1):
+			for x in range(floori(hx - rr), ceili(hx + rr) + 1):
+				var u := (x + 0.5 - hx) / rr
+				var w := (y + 0.5 - hy) / rr
+				var d := sqrt(u * u + w * w)
+				var a := atan2(w, u)
+				var bin := int((a + PI) * 5.2)
+				if d > 0.84 + 0.16 * Px.rand01(bin, 1, sd):    # tufts of every length, air between them
+					continue
+				var t := 1.9 - u * 0.7 - w * 0.8 + (Px.hash3(x, y, sd) % 3 - 1) * 0.55
+				if d < 0.62 and absf(sin(a * 6.0)) < 0.3:      # the threads that carry them
+					t -= 0.9
+				Px.put(L, x, y, TFLUFF[clampi(roundi(t), 0, 3)])
+		Px.ellipse(L, hx, hy, 1.8, 1.6, TFLUFF[0])
+	Kit.on(c, L, P.INK_SOFT)
+	Kit.dusk(c, 80, [TBLADE], 2)
+	return Kit.fin(c, Vector2i(50, 95), Kit.SWAY, 0, [13.0, 5.5, 3.0, 0.5])
+
+## Cut stalks: a hollow ring of green, pith inside. 0 one thick stalk, 1 two.
+static func _ti_stump(v: int) -> Dictionary:
+	var c := Px.img(48, 34)
+	for q in ([[24.0, 7.5, 13]] if v == 0 else [[29.0, 5.0, 11], [19.0, 5.5, 15]]):
+		var L := Px.img(48, 34)
+		var top := 28 - int(q[2])
+		for y in range(top, 28):
+			for x in range(floori(q[0] - q[1]), ceili(q[0] + q[1])):
+				var u: float = (x + 0.5 - q[0]) / q[1]
+				Px.put(L, x, y, TBLADE[0 if y > 25 else ((3 if u < -0.45 else (2 if u < 0.3 else 1)) - (1 if (x % 3) == 0 else 0))])
+		Px.ellipse(L, q[0], top, q[1], 2.8, TBLADE[4])
+		Px.ellipse(L, q[0], top, q[1] - 1.8, 1.7, TBLADE[1])
+		Px.ellipse(L, q[0], top + 0.5, q[1] - 2.8, 1.0, TBLADE[0])
+		Kit.on(c, L, P.INK_SOFT)
+	return Kit.fin(c, Vector2i(24, 28), 0, 0, [11.0, 4.0, 2.0, 0.0])
+
+## 0 a round pebble, 1 a tall one leaning on a small one, 2 mossed over on top.
+static func _ti_boulder(v: int, sd: int) -> Dictionary:
+	var c := Px.img(64, 48)
+	var rx: float = [13.0, 14.0, 13.5][v]
+	match v:
+		0:
+			Kit.rock(c, 32.0, 38.0, 13.0, 10.0, sd, TROCK, P.INK_SOFT)
+		1:
+			Kit.rock(c, 28.0, 37.0, 9.0, 12.0, sd, TROCK, P.INK_SOFT)
+			Kit.rock(c, 39.0, 38.0, 7.5, 6.0, sd + 1, TROCK, P.INK_SOFT)
+		2:
+			Kit.rock(c, 32.0, 38.0, 13.5, 11.0, sd, TROCK, P.INK_SOFT)
+			for x in range(20, 45):
+				var y0 := -1
+				for y in range(4, 38):                        # moss follows the top edge of the stone
+					if y0 < 0 and c.get_pixel(x, y).a > 0.9 and c.get_pixel(x, y) != P.INK_SOFT and c.get_pixel(x, y) != P.INK:
+						y0 = y
+				if y0 >= 0 and y0 < 30:
+					var deep := 3 + Px.hash3(x / 2, 1, sd) % 4
+					for i in deep:
+						Px.tint(c, x, y0 + i, TBLADE[4 if i == 0 and x < 32 else (3 if i < 2 else (2 if i < deep - 1 else 1))])
+	return Kit.fin(c, Vector2i(32, 38), 0, 0, [rx, rx * 0.4, 2.0, 0.0])
+
+const TTUFTS := [
+	["..hl..lh..", ".hllm.llm.", ".lmm..mmd.", "..d.hl.d..", "...hllmd..", "...lmmd...", "....md...."],
+	["...hh....", "..h..l...", "..l..m.h.", "...m.l.l.", ".h...l.m.", ".l..mm.m.", ".mm.mdmd.", "..dddd..."],
+	["h....h...", "lh..hl.hh", ".lm.lm.l.", ".ml.mllm.", "..mlmmm..", "..ddmdd.."],
+]
+
+## Flat: a daisy, a fallen petal, a clover leaf.
+static func _ti_flower(v: int) -> Dictionary:
+	var c := Px.img(26, 22)
+	match v:
+		0:
+			Plants._stamp(c, 5, 5, ["..w.w...", ".wwbww..", "bwyywwb.", ".wyoywb.", "bwwoww..", "..wbw...", "...b...."],
+				{"w": TFLUFF[3], "b": TFLUFF[1], "y": TSEED[2], "o": TSEED[1]})
+		1:
+			Plants._stamp(c, 5, 6, ["....hh.", "..hhll.", ".hllmm.", "hllmmd.", ".mmdd.."], {"h": TPETAL[4], "l": TPETAL[3], "m": TPETAL[2], "d": TPETAL[1]})
+		2:
+			Plants._stamp(c, 5, 4, ["...hh...", "..hllm..", "..lllm..", ".hhmmhl.", "hlllllmd", "llmdmmmd", ".md.s.d.", "....s..."],
+				{"h": TDOCK[4], "l": TDOCK[3], "m": TDOCK[2], "d": TDOCK[1], "s": TSTEM[1]})
+	return Kit.fin(c, Vector2i(9, 12), 0)
+
+## Food: a low rosette of leaves, berries as big as fists held over it.
+static func _ti_bush(_sd: int, ripe: bool) -> Dictionary:
+	var c := Px.img(60, 48)
+	var o := Vector2(30, 37)
+	for q in [[-2, -4, -8, -24, -14, -20, 4.5, 1], [2, -4, 8, -25, 14, -21, 4.5, 1], [0, -4, 1, -26, 1, -25, 4.5, 0],
+			[-2, -2, -14, -20, -18, -7, 4.5, 0], [2, -2, 14, -20, 18, -7, 4.5, 0], [-1, -1, -6, -20, -9, -2, 4.5, 0], [1, -1, 6, -21, 9, -1, 4.5, 0]]:
+		_ti_paddle(c, o + Vector2(q[0], q[1]), o + Vector2(q[2], q[3]), o + Vector2(q[4], q[5]), q[6], 0.1, q[7], false)
+	if ripe:
+		for q in [[-12, -19], [-1, -22], [10, -20], [-16, -10], [-5, -13], [5, -14], [15, -11], [0, -5]]:
+			Kit.berry(c, 30 + q[0], 37 + q[1])
+	return Kit.fin(c, Vector2i(30, 36), 0, 0, [13.0, 5.0, 2.0, 0.0])
+
+static func _titan_panel() -> Dictionary:
+	var gr := _titan_grounds()
+	var w := "bio/titan/"
+	return Kit.panel("titan", "Giant meadow", "strange planet", {".": gr[K_OPEN], "f": gr[K_FOREST], "r": gr[K_ROCK],
+			"s": gr[K_SHORE], "~": gr[K_WATER], "^": gr[K_HIGH], "i": gr[K_WATER], "b": gr[K_SPARE]},
+		{"tree": [w + "tree_blade0", w + "tree_blade1", w + "tree_blade2", w + "tree_blade_low0", w + "tree_blade_low1",
+			w + "tree_dock0", w + "tree_dock1", w + "tree_dock2", w + "tree_bloom0", w + "tree_bloom1"],
+			"boulder": [w + "boulder0", w + "boulder1", w + "boulder2"],
+			"tuft": [w + "tuft0", w + "tuft1", w + "tuft2"], "flower": [w + "flower0", w + "flower1", w + "flower2"],
+			"bush": [w + "bush/berries"]},
+		{"cliff": "titan_cliff", "nomirror": ["cliff", "farmland", "titan_cliff"], "cliff_top": THIGH[4],
+			"shallow": TPOOL[4], "foam": TPOOL[5]}, 23500)
+
+static func _titan_ramps() -> Dictionary:
+	return {
+		"fixed": [P.BERRY],
+		"foliage": [
+			{"name": "spring grass", "TBLADE": TBLADE, "TDOCK": TDOCK, "TSTEM": TSTEM, "TPETAL": TPETAL, "TSEED": TSEED, "TFLUFF": TFLUFF},
+			{"name": "hay", "TBLADE": Kit.hex("3a3224 6a5a30 9c8844 cab868 eee2a0"), "TDOCK": Kit.hex("2a2c24 4c5034 70744a 989a66 c8c898"),
+				"TSTEM": Kit.hex("38202e 60384a 8a5664 b48288 dcb4ac"), "TPETAL": Kit.hex("2e2c5a 4c4e90 7478bc a4a8dc dcdcf4"),
+				"TSEED": Kit.hex("5a3820 8e6234 c09a58 e6d09c"), "TFLUFF": Kit.hex("74706c a8a298 dad2c0 faf4e2")},
+			{"name": "blue rushes", "TBLADE": Kit.hex("1a2e48 2c4e6a 487a8c 7aaaa8 bcdcc8"), "TDOCK": Kit.hex("30203c 543654 7c5272 a47c94 d0b0ba"),
+				"TSTEM": Kit.hex("20302c 385448 5a7c60 8aa67c bccc9e"), "TPETAL": Kit.hex("6a3414 ae5e22 e2923a f8c46c ffecb8"),
+				"TSEED": Kit.hex("50203a 843c56 b86a7a e4a8a8"), "TFLUFF": Kit.hex("667086 9ca6b8 ced4dc f4f6f8")},
+		],
+		"ground": [
+			{"name": "deep moss", "TMOSS": TMOSS, "TEARTH": TEARTH, "TROCK": TROCK, "TSHORE": TSHORE, "THIGH": THIGH, "TASH": TASH},
+			{"name": "yellow moss", "TMOSS": Kit.hex("585c2c 868a46 929652 9ea25e c6c88c"), "TEARTH": Kit.hex("36281e 58442e 645038 725c42 a08a66"),
+				"TROCK": Kit.hex("3a3634 5e5854 6e6862 7e7872 b2aca2"), "TSHORE": Kit.hex("a08070 c8a894 d2b4a0 dec2ae f2e0ce"),
+				"THIGH": Kit.hex("3a5a4c 5a7e6a 668a74 72967e a0bca0"), "TASH": Kit.hex("3a3230 5c5250 685e5a 766c66 a29890")},
+			{"name": "plum moss", "TMOSS": Kit.hex("4a3a58 6e5c7c 7a6888 867494 b0a0b8"), "TEARTH": Kit.hex("2a2a30 46464c 525258 606066 8c8c8c"),
+				"TROCK": Kit.hex("30403c 50645e 5e726a 6c8278 a0b0a4"), "TSHORE": Kit.hex("909480 b8bca2 c4c8ae d0d4ba e8ead4"),
+				"THIGH": Kit.hex("6a4a48 96706a a27c74 ae8880 d2b2a4"), "TASH": Kit.hex("303438 4e5458 5a6064 686e72 949a9a")},
+		],
+		"water": [
+			{"name": "deep blue", "TPOOL": TPOOL},
+			{"name": "duckweed", "TPOOL": Kit.hex("1c3a2a 2a5238 3a6646 5a8658 a0be7c e6f0c4")},
+			{"name": "dusk violet", "TPOOL": Kit.hex("28203e 3e345c 524874 72688e aca4b8 e8e2e8")},
 		],
 	}

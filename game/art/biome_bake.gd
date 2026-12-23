@@ -528,6 +528,7 @@ const WOODS := {
 	"bone": [["tree_rib"], ["tree_shell"], ["tree_thorn"]],
 	"coral": [["tree_fan"], ["tree_tube"], ["tree_horn"]],
 	"amber": [["tree_weep"], ["tree_lump"], ["tree_snag"]],
+	"titan": [["tree_blade"], ["tree_dock"], ["tree_bloom"]],
 }
 const LOW := "_low"
 enum { WOOD_LEAD, WOOD_LEAD_LOW, WOOD_SECOND, WOOD_SECOND_LOW, WOOD_RARE }
