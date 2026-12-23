@@ -227,6 +227,7 @@ func scene_test_panel1222_buttons_stay_on_screen(t) -> void:
 		var scrolled := 0
 		var warned := 0
 		var clicked := 0
+		var shut: Dictionary = {}                 # why a panel had no live Upgrade button -> how many
 		for kind: String in _kinds():
 			for lv in _levels_of(kind):
 				var r: Dictionary = _one_panel(t, hud, m, vp, kind, lv)
@@ -234,8 +235,11 @@ func scene_test_panel1222_buttons_stay_on_screen(t) -> void:
 				scrolled += int(r.scrolled)
 				warned += int(r.warned)
 				clicked += int(r.clicked)
+				if not r.clicked:
+					shut[r.shut] = int(shut.get(r.shut, 0)) + 1
 		print("  panel1222 %s: %d panels, %d scroll their middle, %d with the power warning, %d Upgrade clicks" % [vp, shown, scrolled,
 			warned, clicked])
+		print("  panel1222 (%d) no live Upgrade button: %s" % [vp.y, str(shut)])
 		t.check(warned > 0 and clicked > 0, "%s: the power warning and the Upgrade button were seen: %d, %d" % [vp, warned, clicked])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
@@ -272,7 +276,8 @@ func _one_panel(t, hud, m, vp: Vector2i, kind: String, lv: int) -> Dictionary:
 	var who := "%s %s level %d" % [vp, kind, lv]
 	var view := Rect2(Vector2.ZERO, Vector2(vp))
 	var pr: Rect2 = hc.panel.get_global_rect()
-	var out := {"scrolled": hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, "warned": false, "clicked": false}
+	var out := {"scrolled": hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, "warned": false, "clicked": false,
+		"shut": "%s / %s" % ["off" if hc.levels.up_btn.is_visible_in_tree() else "hidden", hc.levels.why.text]}
 	t.check(hc.panel.visible and view.encloses(pr), "%s: panel %s on the screen" % [who, pr])
 	for n: Control in [hc._title, hc._hint, hc.levels.up_btn, hc.levels.warn, hc.levels.why, hc.levels.cancel_btn]:
 		if n.is_visible_in_tree():
