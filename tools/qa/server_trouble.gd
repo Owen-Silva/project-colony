@@ -128,9 +128,9 @@ func _process(_d: float) -> bool:
 	var s = net.ls.sim
 	if not inside or s == null:
 		return false
-	var lab = net.get("_label")
-	if lab != null:
-		_say(String(lab.text) if lab.visible else "")
+	var top = net.get("line_now")   # (kept without a window; null = the old release's session, which has no such word)
+	if top != null:
+		_say(String(top))
 	if int(net.ls.turn) != last_turn:
 		if last_turn >= 0 and ms - moved >= 250:
 			_out("gap", "ms=%d" % (ms - moved))
