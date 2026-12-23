@@ -1185,6 +1185,27 @@ func _place_notice(box: Control = notice_box) -> void:
 				keep.append(r)
 	if _colony_hud != null and _colony_hud.has_method("side_rects"):
 		keep.append_array(_colony_hud.side_rects())
+	var pos := _notice_spot(sz, keep, bars, view, k)
+	if box == army_banner:                # a long line that meets the goal cards is broken in two and stays at the top
+		var both: Array = army_banner.sizes()
+		sz = both[0]
+		pos = _notice_spot(sz, keep, bars, view, k)
+		var two := _notice_spot(both[1], keep, bars, view, k)
+		var broken := two.y >= 0.0 and (pos.y < 0.0 or two.y < pos.y)
+		if broken:
+			sz = both[1]
+			pos = two
+		army_banner.break_lines(broken)
+	if pos.y < 0.0:
+		if box == notice_box:
+			box.visible = false
+			return
+		pos.y = maxf(bars.x, 0.0) + 4 * k      # an alarm is never dropped for want of room: it lies over the cards
+	box.position = pos
+	box.size = sz
+
+## The highest free place for a card of size `sz` in the middle, under the top bar and off every rect of `keep`; y -1 = none.
+func _notice_spot(sz: Vector2, keep: Array, bars: Vector3, view: Vector2, k: float) -> Vector2:
 	var pos := Vector2(floorf((view.x - sz.x) * 0.5), maxf(bars.x, 0.0) + 4 * k)
 	for _i in keep.size():
 		var moved := false
@@ -1195,12 +1216,8 @@ func _place_notice(box: Control = notice_box) -> void:
 		if not moved:
 			break
 	if pos.y + sz.y > minf(bars.y, bars.z if bars.z >= 0.0 else view.y) - 2 * k:
-		if box == notice_box:
-			box.visible = false
-			return
-		pos.y = maxf(bars.x, 0.0) + 4 * k      # an alarm is never dropped for want of room: it lies over the cards
-	box.position = pos
-	box.size = sz
+		pos.y = -1.0
+	return pos
 
 ## Per frame while an enemy army stands at my town (ui/army_banner.gd): the card, hidden while a full screen, the pause
 ## menu or F1 is up.
