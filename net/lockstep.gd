@@ -1095,8 +1095,8 @@ func loading() -> bool:
 	return _rj != null
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_PREDELETE:
-		_rj_drop()
+	if what == NOTIFICATION_PREDELETE and _rj != null and _rj.has("th"):
+		_rj.th.wait_to_finish()                  # in place: while a RefCounted is freed no function of its own can be called
 
 func _rj_drop() -> void:
 	if _rj != null and _rj.has("th"):

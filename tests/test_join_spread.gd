@@ -146,6 +146,29 @@ func test_join_spread_left_in_the_middle(t) -> void:
 	t.check(not N.host.loading() and N.host.turn == u, "stopped: the thread is over, nothing ran")
 	N.dispose()
 
+## Dropped without stop(): the thread is waited for and nothing complains (a script error fails the test).
+func test_join_spread_freed_in_the_middle(t) -> void:
+	var s = Sim.new()
+	s.new_game(78)
+	var h = Lockstep.new()
+	h.spread = true
+	h.adaptive = false
+	h.start_host(s, "Host")
+	h.host_add_player(1, "P1")
+	for i in 400:
+		h.advance(Lockstep.TURN_DT)
+		if h.loading():
+			break
+	t.check(h.loading() and h._rj.has("th"), "the reload is running, on its thread")
+	if not h.loading():
+		return
+	var th: Thread = h._rj.th
+	var w: WeakRef = weakref(h)
+	t.check(th.is_started(), "the thread was started")
+	h = null
+	t.check(w.get_ref() == null, "the engine is gone")
+	t.check(not th.is_started(), "its thread was waited for")
+
 func test_join_spread_load_steps_text(t) -> void:
 	var a = Sim.new()
 	a.new_game(99)
