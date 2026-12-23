@@ -317,3 +317,29 @@ func scene_test_health_words_keep_off_the_heart(t) -> void:
 			t.check(left >= heart, "%s cold %d: the words start at %.0f, the heart ends at %.0f" % [sz, cold, left, heart])
 			t.check(left + w <= hs.hp_bar.get_global_rect().end.x, "%s cold %d: and end inside the bar" % [sz, cold])
 		_drop(main, keep)
+
+# --- 6. After the peace the list row says so ---
+
+func scene_test_list_row_says_at_peace(t) -> void:
+	var CD = load("res://tests/test_civ_desk.gd")
+	var TC = load("res://tests/test_civ_diplo.gd")
+	var Diplo = load("res://sim/civs/diplo.gd")
+	var s = TC._world()
+	var c = CD._solo(t, s)
+	var cid: int = TC._easy(s)
+	CD._calm(s, c, cid, -80)
+	c.desk.show_civ()
+	c.tick()
+	t.check(c.text("Standing", CD._row(c, cid)) == "Hostile", "before: '%s'" % c.text("Standing", CD._row(c, cid)))
+	var d: Dictionary = TC._signed(s, cid, [{"k": "peace"}], 10, 0)
+	t.check(String(d.state) == "signed", "peace is signed (test setup: %s %s)" % [d.state, d.why])
+	CD._calm(s, c, cid, -80)
+	t.check(Diplo.standing_word(Diplo.standing_of(s, cid, 0)) == "hostile", "they still dislike him (test setup)")
+	c.tick()
+	var row = CD._row(c, cid)
+	t.check(c.text("Line", row) == "At peace, 10 days left", "the row: '%s'" % c.text("Line", row))
+	t.check(c.text("Standing", row) == "", "and no 'Hostile' beside it: '%s'" % c.text("Standing", row))
+	s.tick += 4 * Defs.DAY_TICKS
+	c.tick()
+	t.check(c.text("Line", CD._row(c, cid)) == "At peace, 6 days left", "it counts down: '%s'" % c.text("Line", CD._row(c, cid)))
+	c.host.queue_free()
