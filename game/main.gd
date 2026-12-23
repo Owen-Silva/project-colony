@@ -377,6 +377,7 @@ func _ready() -> void:
 	hud_colony.cancel_pressed.connect(request_cancel_selected)
 	hud_colony.close_pressed.connect(deselect)
 	hud_colony.place_pressed.connect(_on_panel_place)   # lane simp-a: the red line's "Place dock"
+	hud_colony.levels.paint_district.connect(command.start_district)   # lane tower2
 	hud_colony.command.connect(_enqueue_ui_command)   # the building panel's automation rules
 	hud_survival = SurvivalHud.new()
 	add_child(hud_survival)

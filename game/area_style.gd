@@ -17,17 +17,27 @@ const PRIO_NAMES := ["Low", "Normal", "High"]
 const ERASE := "erase"
 const ERASE_NAME := "Erase"
 const ERASE_COLOR := P.CLOTH_RED[2]
+## Lane tower2: command mode's tower district tool (not an area kind either: its drag paints town land). The blue of
+## the tint, the map and the button all come from here; the light step is the edge line.
+const DISTRICT := "district"
+const DISTRICT_NAME := "Tower district"
+const DISTRICT_COLOR := P.TEAL[2]
+const DISTRICT_EDGE := P.TEAL[4]
 
 static var _icons := {}
 
 static func color(kind: String) -> Color:
 	if kind == ERASE:
 		return ERASE_COLOR
+	if kind == DISTRICT:
+		return DISTRICT_COLOR
 	return COLOR.get(kind, P.BRASS[3])
 
 static func name_of(kind: String) -> String:
 	if kind == ERASE:
 		return ERASE_NAME
+	if kind == DISTRICT:
+		return DISTRICT_NAME
 	return String(NAMES.get(kind, "Work"))
 
 ## The kind's icon (cached). Falls back to a code-drawn brass star when the art set has no such name.
@@ -35,8 +45,8 @@ static func icon(kind: String) -> Texture2D:
 	if _icons.has(kind):
 		return _icons[kind]
 	var tex: Texture2D = null
-	if kind == ERASE:
-		tex = _cross()
+	if kind == ERASE or kind == DISTRICT:
+		tex = _cross() if kind == ERASE else _towers()
 		_icons[kind] = tex
 		return tex
 	var set = Art.get_set()
@@ -60,6 +70,17 @@ static func _cross() -> Texture2D:
 				img.set_pixel(x, y, P.CLOTH_RED[3] if y < 6 else P.CLOTH_RED[2])
 			elif d <= 2.0:
 				img.set_pixel(x, y, P.INK)
+	return ImageTexture.create_from_image(img)
+
+## Lane tower2: 12 x 12, two towers on a street line with lit windows and an ink edge (the tower district tool's icon).
+static func _towers() -> Texture2D:
+	var img := Image.create_empty(12, 12, false, Image.FORMAT_RGBA8)
+	for r: Rect2i in [Rect2i(1, 4, 5, 8), Rect2i(5, 0, 6, 12)]:
+		img.fill_rect(r, P.INK)
+		img.fill_rect(Rect2i(r.position + Vector2i.ONE, r.size - Vector2i(2, 2)), P.TEAL[2])
+		img.fill_rect(Rect2i(r.position + Vector2i.ONE, Vector2i(1, r.size.y - 2)), P.TEAL[3])
+	for w: Vector2i in [Vector2i(3, 6), Vector2i(3, 8), Vector2i(8, 2), Vector2i(8, 4), Vector2i(8, 6), Vector2i(8, 8)]:
+		img.set_pixelv(w, P.FIRE[4])
 	return ImageTexture.create_from_image(img)
 
 ## 12 x 12 brass four-point star on ink ("everything": the Clear all icon).
