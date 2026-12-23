@@ -63,11 +63,12 @@ function Update-Game([string]$v, [string]$label) {
     Note "$label files next to the game: $((Get-ChildItem $GameDir | ForEach-Object Name) -join ', ')"
 }
 # The X of a console window, as the mouse does it: WM_CLOSE to it, from a program that shares the console for a moment.
+# The window must be conhost's own (class ConsoleWindowClass): the stand-in window of a terminal app ignores WM_CLOSE.
 function Close-Window([int]$id) {
     $code = @"
-`$t = Add-Type -PassThru -Namespace G -Name W -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool FreeConsole(); [DllImport("kernel32.dll")] public static extern bool AttachConsole(int p); [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
-[void]`$t::FreeConsole(); `$a = `$t::AttachConsole($id); `$h = `$t::GetConsoleWindow()
-[IO.File]::WriteAllText('$Out/close.txt', "attached=`$a window=`$(`$h -ne 0) sent=`$(`$t::PostMessage(`$h, 0x10, 0, 0))")
+`$t = Add-Type -PassThru -Namespace G -Name W -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool FreeConsole(); [DllImport("kernel32.dll")] public static extern bool AttachConsole(int p); [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);'
+[void]`$t::FreeConsole(); `$a = `$t::AttachConsole($id); `$h = `$t::GetConsoleWindow(); `$c = New-Object Text.StringBuilder 200; [void]`$t::GetClassName(`$h, `$c, 200)
+[IO.File]::WriteAllText('$Out/close.txt', "attached=`$a window=`$(`$h -ne 0) class=`$c sent=`$(`$t::PostMessage(`$h, 0x10, 0, 0))")
 "@
     $e = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
     [void](Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $e" -PassThru -WindowStyle Hidden).WaitForExit(30000)
@@ -129,15 +130,19 @@ $r = Friend $Repo 1 '' @('--ver=0.2.11'); Step 'the first friend is in their col
 [void](Click 'Stop Server.cmd' @() 90)
 
 Write-Host '== The window is closed with its X instead'
-$p = Start-Process cmd.exe -ArgumentList ('/c ""{0}""' -f (Join-Path $Kit 'Start Server.cmd')) -WorkingDirectory $Kit -PassThru
+$p = Start-Process conhost.exe -ArgumentList ('cmd.exe /c ""{0}""' -f (Join-Path $Kit 'Start Server.cmd')) -WorkingDirectory $Kit -PassThru
+[void]$p.Handle
 $c0 = @(Select-String $HostLog -Pattern 'The server is up').Count
 for ($i = 0; $i -lt 90 -and @(Select-String $HostLog -Pattern 'The server is up').Count -le $c0; $i++) { Start-Sleep 1 }
-$x = Close-Window $p.Id; [void]$p.WaitForExit(15000); Start-Sleep 5
+$in = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id) AND Name='cmd.exe'" | Select-Object -First 1
+$x = if ($in) { Close-Window $in.ProcessId } else { 'no cmd.exe in the window' }; [void]$p.WaitForExit(20000); Start-Sleep 5
+$kept = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'colony-host\.ps1' }).Count
 $left = @(Servers).Count; $slog = Get-ChildItem (Join-Path $Kit 'logs') -Filter 'server-*.log' | Where-Object Name -notlike '*.err.log' | Sort-Object LastWriteTime | Select-Object -Last 1
-Step 'the X closes the window' ($p.HasExited) $x
+Step 'the X closes the window' ($p.HasExited -and $kept -eq 0) "$x kit scripts left=$kept"
+Step 'and the server keeps running without it' ($left -eq 1)
 Note "servers left=$left; server log ends: $((Get-Content $slog.FullName -Tail 2) -join ' / ')"
 $s = Click 'Status.cmd'; Note "Status then says: $(($s -split "`n")[0..2] -join ' / ')"
-$w = Open-Cmd 'Start Server.cmd' @(); Step 'Start Server after that works' ((Wait-Screen $w 'The server is up|The server is already running' 120) -and @(Servers).Count -eq 1) (Screen $w)
+$w = Open-Cmd 'Start Server.cmd' @(); Step 'Start Server after that finds it and looks after it' ((Wait-Screen $w 'The server is already running \(process \d+\)\. Watching it' 120) -and @(Servers).Count -eq 1) (Screen $w)
 $s = Click 'Stop Server.cmd' @() 90; Step 'and Stop Server' ($s -match 'The world is saved' -and @(Servers).Count -eq 0) $s
 Stop-Any
 
