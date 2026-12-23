@@ -344,12 +344,18 @@ func test_rising(t) -> void:
 		b.players[0].present = false
 		TF._steps(b, 60)
 		t.check(int(b.held_towns.rows[sid].rise) == 0 and b.held_towns.wars == 0 and int(b.held_towns.rows[sid].warn) == 1 and not b.town_fight.fighting(sid), "it waits for him")
-	# Won.
+	# Won, also with other soldiers of that civ not far away (the garrison of the next town).
+	var near: int = s.army.squads.create(AD.Faction.CIV_FIRST + cid)
+	var c: Dictionary = s.civs.sets[sid]
+	var u: int = s.army.spawn("guard", AD.Faction.CIV_FIRST + cid, int(c.x) * AD.SUB + AD.SUB / 2, (int(c.y) + int(c.r) + 30) * AD.SUB, near)
+	t.check(u >= 0, "one of theirs stands outside")
 	if s.town_fight.rows.has(sid):
 		TF._defenders_gone(s, sid)
 	TF._steps(s, 60)
 	t.check(int(r.rise) == 0 and int(r.unrest) == Held.UNREST_WON and s.held_towns.wars == 0 and s.held_towns.rows.has(sid), "put down: %s" % r)
 	t.check(TW._news(s, "put down the rising in %s" % town) == 1, "and he is told")
+	t.check(s.army.is_live(u), "that one is still there")
+	TF._gone(s, [near])
 	# Lost.
 	r.ad = 60000
 	r.unrest = 1000

@@ -57,7 +57,7 @@ func scene_test_the_paper(t) -> void:
 	for e in [["LootCost", -Held.LOOT_HIT if int(s.held_towns.asks[sid].loot) != 0 else 0], ["KeepCost", -Held.KEEP_HIT]]:
 		for c in Held.word_cost(s, 0, cid, e[1]):
 			if int(c[0]) == cid and int(c[1]) != int(c[2]):
-				t.check(_text(p, e[0]).contains("from %d to %d" % [c[1], c[2]]), "%s says what the sim takes %s: %s" % [e[0], c, _text(p, e[0])])
+				t.check(_text(p, e[0]).contains("%d to %d" % [c[1], c[2]]), "%s says what the sim takes %s: %s" % [e[0], c, _text(p, e[0])])
 	t.check(_text(p, "Left").contains("Choose within ") and _text(p, "KeepWhy").begins_with("<no"), _text(p, "Left"))
 	_press(t, p, "TownLater")
 	_wait(p)

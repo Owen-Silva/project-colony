@@ -209,9 +209,15 @@ func _village() -> void:
 	_hero_to(mid[0], mid[1], 4)
 	await _ticks(90)
 	check(int(r.rise) != 0 and s.town_fight.fighting(sid), "they rise: %s" % [r])
+	for sq in mine:
+		for u in s.army.squads.members[sq]:   # (they live until the pictures are taken)
+			s.army.hpmax[u] *= 50
+			s.army.hp[u] = s.army.hpmax[u]
 	await _ticks(150)
 	await _shots("rising", false)
 	await _click_at(_house())
+	if not _card().is_open():   # (with squads picked the first click only drops them)
+		await _click_at(_house())
 	check(_card().is_open() and _say("TownNews").begins_with("The people are fighting you!"), _say("TownNews"))
 	check(_c("TownBack") != null and _c("TownBack").disabled, "no giving back now")
 	await _shots("rising_panel")
@@ -219,7 +225,7 @@ func _village() -> void:
 		TT._defenders_gone(s, sid)
 	await _ticks(90)
 	await _wait(0.6)
-	check(int(r.rise) == 0 and int(r.unrest) == Held.UNREST_WON and TW._news(s, "put down the rising in %s" % town) == 1, "put down")
+	check(int(r.rise) == 0 and int(r.unrest) == Held.UNREST_WON and TW._news(s, "put down the rising in %s" % town) == 1, "put down: %s" % [r])
 	# Giving it back: it asks once.
 	await _push("TownBack")
 	check(s.held_towns.holder(sid) == 0, "the first click only asks: %s" % _say("TownBack"))

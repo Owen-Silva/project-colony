@@ -1756,7 +1756,7 @@ func _fight_signs(tf) -> void:
 ## The line over the plaza for me: how long till the town falls, or what to do when nobody defends it any more.
 func _fight_line(tf, sid: int) -> String:
 	var r: Dictionary = tf.rows[sid]
-	if int(r.won) != 0 or sim.diplo == null:
+	if int(r.won) != 0 or sim.diplo == null or sim.civs.held.has(sid):   # (war-l6: a rising is not about the plaza)
 		return ""
 	var mine: bool = sim.diplo.war(AD.player_faction(me), AD.Faction.CIV_FIRST + int(r.civ))
 	var left: int = tf.seconds_left(sid)

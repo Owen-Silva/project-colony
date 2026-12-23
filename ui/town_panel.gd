@@ -20,7 +20,7 @@ const FireConfirm = preload("res://ui/fire_confirm.gd")
 
 const REFRESH_S := 0.25
 const W := 186.0                     # art px of text
-const W_PAPER := 262.0               # the paper: as wide as its three buttons
+const W_PAPER := 292.0               # the paper: so wide that the longest one (a capital) is clear of the HUD
 const TOP := 46                      # art px the cards of the HUD take above ...
 const BOTTOM := 104                  # ... and the squads, health and hot bar below
 const WARN := EUI.BAD                # ink on parchment
@@ -211,11 +211,11 @@ static func paper_info(s, pid: int, p_sid: int) -> Dictionary:
 	var out := {"town": String(s.civs.sets[p_sid].name), "civ": cid, "civ_name": Contract.civ_title(s, cid, MeView.trade(s, pid)), "people": int(pre.people), "need": int(pre.need),
 		"cap": bool(pre.cap), "villages": int(pre.villages), "loot": int(a.loot) != 0, "why": h.keep_refusal(s, pid, p_sid),
 		"loot_cost": HT.word_cost(s, pid, cid, -HT.LOOT_HIT if int(a.loot) != 0 else 0), "keep_cost": HT.word_cost(s, pid, cid, -h.keep_hit(p_sid)),
-		"left_text": "Choose within %d:%02d. If you don't, %s." % [left / 60, left % 60, "you leave with the loot" if int(a.loot) != 0 else "the town goes back to its people"]}
+		"left_text": "Choose within %d:%02d, or %s." % [left / 60, left % 60, "you leave with the loot" if int(a.loot) != 0 else "the town goes back to its people"]}
 	out.key = [out.people, out.need, out.cap, out.villages, out.loot, out.why, out.loot_cost, out.keep_cost]
 	return out
 
-## "Trust of Aru: 10 to -10. 3 other peoples hear of it: 5 less each."
+## "Aru's trust in you: 10 to -10. 3 other peoples trust you less, by up to 5."
 static func cost_text(f: Dictionary, cost: Array) -> String:
 	var own := ""
 	var others := 0
@@ -224,14 +224,14 @@ static func cost_text(f: Dictionary, cost: Array) -> String:
 		if int(e[1]) == int(e[2]):
 			continue
 		if int(e[0]) == int(f.civ):
-			own = "%s's trust in you falls from %d to %d." % [f.civ_name, int(e[1]), int(e[2])]
+			own = "%s's trust in you: %d to %d." % [f.civ_name, int(e[1]), int(e[2])]
 		else:
 			others += 1
 			most = maxi(most, int(e[1]) - int(e[2]))
 	var out := own
 	if others > 0:
-		out += "%s%s hear%s of it and trust%s you up to %d less." % [" " if out != "" else "", "One other people" if others == 1 else "%d other peoples" % others,
-			"s" if others == 1 else "", "s" if others == 1 else "", most]
+		out += "%s%s trust%s you less, by up to %d." % [" " if out != "" else "", "One other people" if others == 1 else "%d other peoples" % others,
+			"s" if others == 1 else "", most]
 	return out if out != "" else "It costs you no trust."
 
 func _build_paper(f: Dictionary) -> void:

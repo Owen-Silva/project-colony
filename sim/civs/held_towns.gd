@@ -630,6 +630,16 @@ func rebels_out(sid: int, most: int) -> int:
 func rebels_back(sid: int, n: int) -> void:
 	rows[sid].ad = int(rows[sid].ad) + n * 1000
 
+## Somebody of these squads still fights. (Only the rebels count: the garrison of the next town or a host of the same
+## civ may stand just as near, and they are not the rising.)
+static func _up(army, squads: Array) -> bool:
+	for sq in squads:
+		if army.squads.is_live(sq):
+			for u in army.squads.members[sq]:
+				if army.is_live(u) and army.state[u] != AD.St.DOWNED and army.state[u] != AD.St.ROUT and not army._wavers(u):
+					return true
+	return false
+
 ## One pass of a rising (town_fight.gd _row_step). f = the row of the fight.
 func rise_step(sim, f: Dictionary, foes: Array, t: int) -> void:
 	var sid := int(f.sid)
@@ -646,7 +656,7 @@ func rise_step(sim, f: Dictionary, foes: Array, t: int) -> void:
 	var s: Dictionary = civs.sets[sid]
 	var at := [int(s.x), int(s.y)]
 	var reach: int = int(s.r) + fight.TOUCH_TILES
-	if not fight._guarded(sim.army, AD.Faction.CIV_FIRST + int(r.civ), at, reach):
+	if not _up(sim.army, f.squads):
 		fight._close(sim, f)
 		r.rise = 0
 		r.warn = 0
