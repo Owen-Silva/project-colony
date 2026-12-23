@@ -305,6 +305,10 @@ static func diplo_decline(tick: int, id: int) -> Dictionary:
 static func diplo_break(tick: int, id: int, term := -1) -> Dictionary:
 	return {"type": "diplo", "tick": tick, "op": "break", "id": id, "term": term}
 
+## PLAYER (war-l4): declare war on civ `civ`. It starts a day later; refused in a Peaceful world.
+static func diplo_war(tick: int, civ: int) -> Dictionary:
+	return {"type": "diplo", "tick": tick, "op": "war", "civ": civ}
+
 ## Raw goods and food only: crafted goods (planks, flour, cloth, cut stone, iron, parts) stay with the colony that made
 ## them, so each colony still climbs its own workshop and smelter ladder.
 const GIFTABLE := ["logs", "stone", "food", "wheat", "wool", "meat", "bread", "coal", "iron_ore"]
