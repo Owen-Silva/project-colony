@@ -77,10 +77,10 @@ func scene_test_clicks_other_tools_leave_roads(t) -> void:
 	if p.x >= 0:
 		Rig.click_tile(m, p)
 		Rig.steps(m, 3)
-		m.set_hand("hut")
+		m.set_hand("shelter")
 		Rig.settle(m)
 		Rig.click_tile(m, p, MOUSE_BUTTON_RIGHT)
-		t.check(m.build_kind == "" and Rig.queued(m, "road_remove").is_empty(), "right click dropped the hut only")
+		t.check(m.build_kind == "" and Rig.queued(m, "road_remove").is_empty(), "right click put the shelter away and nothing else")
 		Rig.steps(m, 3)
 		t.check(m.my_colony().is_road(p.x, p.y), "the road is still there")
 	Rig.done(m)

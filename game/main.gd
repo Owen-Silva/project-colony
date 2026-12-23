@@ -2327,12 +2327,25 @@ func _left_released() -> void:
 	_decon_id = 0
 	decon_t = 0.0
 
+## v030-clicks 7: Build mode and command mode start the hero's own hold on building `id` (no hero there, so no reach):
+## the same ring, the same 1.6 s, the same command. False = it is not mine to take down; its panel says why.
+func hold_to_remove(id: int) -> bool:
+	var b = my_colony().building(id)
+	if b == null or not bool(Defs.bdef(b.kind).get("buildable", true)) or ColonyHud.keeps_toast(sim, b) != "":
+		return false
+	_left_held = true
+	_left_mode = "decon"
+	_decon_id = id
+	decon_t = 0.0
+	return true
+
 ## Hold-to-deconstruct timing (and its end). Runs every frame; real seconds, stops while paused.
 func _update_left(delta: float) -> void:
 	if _left_mode != "decon" or not _left_held:
 		return
 	var b = my_colony().building(_decon_id)
-	if b == null or _modal() or map_view.visible or building_at(screen_to_tile(_mouse_pos())) != _decon_id:
+	# v030-clicks 7: building_under, the press's own rule: a hold on a tall tower's upper body counts too.
+	if b == null or _modal() or map_view.visible or int(building_under(_mouse_pos())[0]) != _decon_id:
 		decon_t = 0.0
 		if b == null:
 			_left_mode = ""
