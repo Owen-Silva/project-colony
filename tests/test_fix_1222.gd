@@ -122,7 +122,10 @@ func test_state_cannot_remove_a_company_building(t) -> void:
 	c.econ_abandon(_cell(b), 0)
 	b.out[Defs.Res.LOGS] = 5
 	had = c.stock_total()
-	t.check(c.capacity() - had > 200, "room for a refund (%d)" % (c.capacity() - had))
+	var share := 0   # what a public building would give back: it must fit, or the check below would prove nothing
+	for n in Defs.cost_of(b):
+		share += int(n) * Defs.DECONSTRUCT_REFUND_PCT / 100
+	t.check(share > 0 and c.storage_free() >= share + 5, "room for a refund (%d free, the share is %d)" % [c.storage_free(), share])
 	t.check(c.deconstruct(id) == "" and c.building(id) == null, "a closed company's building can be removed")
 	t.check(c.stock_total() == had + 5, "only the 5 goods in it come back (%d)" % (c.stock_total() - had))
 
