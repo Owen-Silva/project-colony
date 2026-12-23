@@ -626,6 +626,7 @@ func test_goes_for_who_he_sees(t) -> void:
 		var blind := 0
 		var n := 0
 		while n < 1500 and TownFight._dist(A.x[u] / AD.SUB, A.y[u] / AD.SUB, c[0], c[1]) > 3:
+			A.morale[u] = AD.MORALE_MAX     # a man on his own soon runs for his life; this is about who he goes for
 			s.step()
 			n += 1
 			if A.target[u] == hid and A.los.first_block(A.x[u] >> 8, A.y[u] >> 8, A.x[hid] >> 8, A.y[hid] >> 8, A.faction[u]) >= 0:
@@ -635,8 +636,12 @@ func test_goes_for_who_he_sees(t) -> void:
 		var seen: int = A.spawn("guard", AD.Faction.CIV_FIRST + int(w[1]), posmod(A.x[u] + 2 * AD.SUB, Defs.WORLD_W_SUB), A.y[u], theirs)
 		A.set_order(theirs, AD.Op.HOLD, A.x[seen] / AD.SUB, A.y[seen] / AD.SUB)
 		t.check(A.los.line(A.x[u] >> 8, A.y[u] >> 8, A.x[seen] >> 8, A.y[seen] >> 8, false), "%s: nothing between them now" % kind)
-		A.morale[u] = AD.MORALE_MAX     # a man on his own soon loses his nerve; this is about who he goes for
-		_steps(s, 300)
+		t.check(A.state[u] != AD.St.ROUT, "%s: he is not running away" % kind)
+		for i in 300:
+			A.morale[u] = AD.MORALE_MAX
+			s.step()
+			if not A.is_live(seen) or A.hp[seen] < A.hpmax[seen]:
+				break
 		t.check(not A.is_live(seen) or A.hp[seen] < A.hpmax[seen], "%s: he fights the one he sees" % kind)
 		if A.is_live(seen):
 			A.kill(seen)
