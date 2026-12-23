@@ -5,7 +5,7 @@ extends VBoxContainer
 ##   Keep      [-] 8  [+]  of each input            auto-restock (0 = recipe default)  needs Logistics
 ##   Priority  [Low] [Normal] [High]                hauling + auto-assign order        needs Work orders
 ##   [Auto-assign free workers: Off]                colony-wide toggle                 needs Logistics
-## Locked rows share one research hint above the rules. Rows that don't apply (no output to count,
+## Locked rows share one research hint BELOW the rules that work (above them it read as if those were locked too). Rows that don't apply (no output to count,
 ## no inputs) stay hidden. Shift-click +/- steps 5x.
 ## Visual only: every change is a Command dict (sim/commands.gd) sent through `command`. Part B wiring:
 ##   auto = preload("res://ui/automation_panel.gd").new(); <building panel vbox>.add_child(auto)
@@ -94,6 +94,7 @@ func _init() -> void:
 	assign_btn.name = "AutoAssign"
 	assign_btn.tooltip_text = ASSIGN_TIP
 	assign_btn.pressed.connect(toggle_auto_assign)
+	move_child(lock_summary, -1)
 
 # --- Pure helpers (tests use these) -----------------------------------------------------------------
 
@@ -174,7 +175,7 @@ func refresh(sim) -> void:
 	lock_summary.visible = not missing.is_empty()
 	if lock_summary.visible:
 		var names := missing[0] if missing.size() == 1 else ", ".join(missing.slice(0, -1)) + " and " + missing[-1]
-		lock_summary.text = "Locked: research %s to set these" % names
+		lock_summary.text = "Locked: research %s for more rules" % names
 		_fit_lock()
 	# target
 	out_name.visible = rows.target.visible   # the HUD may hide a duplicate output name each refresh

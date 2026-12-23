@@ -343,3 +343,19 @@ func scene_test_list_row_says_at_peace(t) -> void:
 	c.tick()
 	t.check(c.text("Line", CD._row(c, cid)) == "At peace, 6 days left", "it counts down: '%s'" % c.text("Line", CD._row(c, cid)))
 	c.host.queue_free()
+
+# --- 8. What works stands above the "Locked" line ---
+
+func scene_test_working_rules_stand_above_the_locked_line(t) -> void:
+	var s = _sim(Defs.Difficulty.NORMAL)
+	var sm: Dictionary = load("res://tests/test_s3view_ui.gd").new()._building(s, "smelter", s.hero_tile().x + 6, s.hero_tile().y + 6)
+	s.colony.tech.unlock("work_orders")
+	var ap = load("res://ui/automation_panel.gd").new()
+	t.root.add_child(ap)
+	ap.show_building(s, sm.id)
+	t.check(ap.lock_summary.visible and ap.lock_summary.text == "Locked: research Logistics for more rules", "the line: '%s'" % ap.lock_summary.text)
+	for rule in ["target", "prio"]:
+		t.check(ap.rows[rule].visible, "%s works" % rule)
+		t.check(ap.rows[rule].get_index() < ap.lock_summary.get_index(), "%s stands above the Locked line" % rule)
+	t.check(ap.lock_summary.get_index() == ap.get_child_count() - 1, "the Locked line comes last")
+	ap.queue_free()
