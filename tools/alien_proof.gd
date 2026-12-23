@@ -7,7 +7,7 @@ extends SceneTree
 ##                     "ALIEN COST <key> <ms> x<ratio>", then "ALIEN COST OK|BAD worst x<ratio> (limit 1.30)".
 
 const EARTH := 14
-const STRANGE := [14, 15, 17, 18, 19, 22, 23, 25, 26]
+const STRANGE := [14, 15, 17, 18, 19, 20, 22, 23, 24, 25, 26]
 const TAIGA := 5
 const LIMIT := 1.3
 const ROUNDS := 5

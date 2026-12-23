@@ -505,7 +505,7 @@ static func base_species(set, idx: Dictionary = {}) -> Dictionary:
 ## wind. Key -> the sprite's first segment without its digits; "" = every sprite of the biome. Earth biomes: none.
 const STONE := {"crystal": [""], "barren": [""], "salt": ["tree_pillar"], "rust": ["tree_pipe"],
 	"bone": ["tree_rib", "tree_shell"], "coral": ["tree_fan", "tree_tube", "tree_horn"],
-	"amber": ["tree_lump"]}
+	"amber": ["tree_lump"], "geyser": ["tree_terrace", "tree_vent"]}
 
 static func is_stone(name: String) -> bool:
 	if not name.begins_with("bio/"):
@@ -529,6 +529,8 @@ const WOODS := {
 	"coral": [["tree_fan"], ["tree_tube"], ["tree_horn"]],
 	"amber": [["tree_weep"], ["tree_lump"], ["tree_snag"]],
 	"titan": [["tree_blade"], ["tree_dock"], ["tree_bloom"]],
+	"floatstone": [["tree_isle"], ["tree_stack"], ["tree_fall"]],
+	"geyser": [["tree_terrace"], ["tree_vent"], ["tree_rime"]],
 }
 const LOW := "_low"
 enum { WOOD_LEAD, WOOD_LEAD_LOW, WOOD_SECOND, WOOD_SECOND_LOW, WOOD_RARE }
