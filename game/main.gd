@@ -1969,17 +1969,24 @@ func show_body(id: int) -> void:
 			_enq(Commands.attack(sim.tick, false, 0))
 		if _sent_gather >= 0:
 			_enq(Commands.gather(sim.tick, -1, 0))
+	_att_steps.clear()           # where a turn to another planet spends its time (tools/qa prints it)
+	_att_us = Time.get_ticks_usec()
 	_close_screens()
 	space_ui.close()
 	menus.close_all()
+	_att_mark("close")
 	sim = s
 	trade_screen.sim = s
 	_army_ui_attach(s, false)
+	_att_mark("army")
 	chunks.setup(s.world)
+	_att_mark("chunks")
 	space_ui.view.turned(from, id)
 	hud_survival.set_planet(planet_name if id == uni.HOME else uni.body_name(id))   # the name over the day, top left
 	_fresh_view(s)
+	_att_mark("fresh")
 	_show_now()
+	_att_mark("hud")
 
 ## v021-drop (diagnostics): _net_attached logs where a slow (>= 200 ms) re-attach spent its time (MP log lines only).
 var _att_steps: Array[String] = []

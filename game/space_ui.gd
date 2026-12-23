@@ -22,6 +22,7 @@ const ShipView = preload("res://game/ship_view.gd")
 const FlightScreen = preload("res://ui/flight_screen.gd")
 const AwayCard = preload("res://ui/away_card.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
+const Bake = preload("res://game/art/biome_bake.gd")
 const HOME := 0
 const PICK_FIRST := "Pick a place to land first. Press Where to."
 const NO_PLANET := "No planet near here has ground to land on."
@@ -175,6 +176,8 @@ func _watch(r: Dictionary) -> void:
 	if r.is_empty() or int(r.phase) != 1:
 		return
 	var uni = main.uni
+	if uni.tick - int(r.start) > ShipView.UP_S * Defs.TICK_RATE:
+		_paint_ahead(int(r.to))
 	if _watched == 0:
 		_watched = 1
 		_pad_away()
@@ -189,6 +192,13 @@ func _watch(r: Dictionary) -> void:
 			close()
 			flight.arrive()               # the sky goes dark, and the ground comes up out of it
 			view.watch(int(r.to), at)
+
+## The ground, trees and rocks of the planet my hero flies to are painted on the way, on the worker threads: he steps out
+## onto them, not into the loading screen. The planet I look at keeps its own pictures until then. Asking again is free.
+func _paint_ahead(to: int) -> void:
+	if to == here() or not main.chunks.async_bake or main.chunks.bake_pending():
+		return
+	Bake.begin(ground_of(to).biome_set())
 
 ## What is left on a ship of mine that came down, in one line, once its landing is over. A new town that starts full gets
 ## this line and not the red box at once.

@@ -52,6 +52,10 @@ func reset() -> void:
 		_uni = main.uni
 		_from.clear()
 
+## Have I looked at the ships of the planet on the screen yet? (always, before their pictures are made)
+func looked() -> bool:
+	return _sim == main.sim or not SpaceView.ready()
+
 func step(delta: float) -> void:
 	if not SpaceView.ready():
 		return

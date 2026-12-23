@@ -183,7 +183,7 @@ func ride(base: Vector2, delta: float) -> Vector2:
 	var s: Dictionary = main.space_ui.ships.ride_spot(id)
 	var sky: bool = main.space_ui.flight.is_open()
 	var on: bool = not sky and not s.is_empty() and s.t < (RIDE_UP_S if s.up else RIDE_DOWN_S) and (s.up or id == _aboard)
-	if id == _aboard and _where >= 0 and not (on and not s.up):
+	if id == _aboard and _where >= 0 and main.space_ui.ships.looked() and not (on and not s.up):
 		_aboard = 0                       # he is down and has seen it
 	if id == _sent and (id == _aboard or (not s.is_empty() and s.t >= RIDE_UP_S)):
 		_sent = 0
