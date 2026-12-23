@@ -308,6 +308,7 @@ func _run() -> void:
 		_seen("arrival", false, false)
 		await _arrow_clear("arrival", false)
 		await _shot("arrival")
+	await _raids_tab("attacking", "Attacking now")
 	await _banner()
 	var far := _units()                           # and with the soldiers out of the picture, below it: the arrow keeps off the bars
 	_hero_to(far.x, maxi(3, far.y - 40), 0)
@@ -316,7 +317,6 @@ func _run() -> void:
 		await _size(z)
 		await _arrow_clear("alarm_below")
 		await _shot("alarm_below")
-	await _raids_tab("attacking", "Attacking now")
 	# home again
 	check(TW._go(self, s, s.tick + 5 * DAY, cid, St.HOME), "they go home")
 	h = _host()
