@@ -35,6 +35,8 @@ const TOUCH_TILES := 40         # soldiers this near the edge of the town open a
 const WARM_TILES := 60          # ... and this much further out its plan is made ready (a cache: one town a pass)
 const LEAVE_TICKS := 1800       # a minute with nobody there and it is over
 const GARR_CAP := 160           # the most defenders on the map in one town
+const POST_TILES := 3            # a squad this near its post holds it
+const MEET_TILES := 8           # ... and goes for enemies this near, up to twice as far from the post
 const SPOT_RINGS := 14          # how far round his post a defender may step out
 const HOUSE_HP := {"hut": 100, "house": 200, "hall": 600, "store": 200, "work": 300, "temple": 500, "tower": 400}
 const HOUSE_WORD := {"hut": "a hut", "house": "a house", "hall": "the great hall", "store": "a storehouse",
@@ -577,7 +579,8 @@ func _garrison(sim, r: Dictionary, lay: Dictionary, foe: Array, _t: int) -> void
 		civs.life.soldiers_back(cid, n - here, CivWar.ARM_GOODS)
 	r.men = here
 	r.out = here
-	_order(sim, r)
+	for i in r.squads.size():
+		army.set_order(r.squads[i], AD.Op.HOLD, r.posts[2 * i], r.posts[2 * i + 1])
 
 ## Where the squads stand: the plaza, then two tiles inside every gate, nearest to the enemy first. A town with no
 ## wall has one more post, half way from the plaza to its edge on the enemy's side.
@@ -640,27 +643,41 @@ func _spots(sim, lay: Dictionary, at: Array, n: int, used: Dictionary) -> Array:
 	out.reverse()
 	return out
 
-func _order(sim, r: Dictionary) -> void:
-	var lay: Dictionary = civs.layout(int(r.sid))
-	var c := _plaza_mid(lay)
-	for i in r.squads.size():
-		if int(r.rally) != 0:
-			sim.army.set_order(r.squads[i], AD.Op.HOLD, c[0], c[1])
-		else:
-			sim.army.set_order(r.squads[i], AD.Op.HOLD, r.posts[2 * i], r.posts[2 * i + 1])
-
-## With an enemy at the plaza the squads at the gates come back to it; when he is gone they take their posts again.
+## What every squad of the garrison does, once a pass. With an enemy at the plaza they all come to it, else each has its
+## own post. Enemies who come near are met, but nobody is drawn far away; then they walk back and hold.
 func _hold(sim, r: Dictionary, foes: Array) -> void:
 	if r.squads.is_empty():
 		return
-	var z: Array = civs.layout(int(r.sid)).plaza
-	var in_it := 0
+	var S = sim.army.squads
+	var lay: Dictionary = civs.layout(int(r.sid))
+	var c := _plaza_mid(lay)
+	var by: Array = []
+	r.rally = 0
 	for f in foes:
-		if f[0] >= 0 and _in_box(z, f[1], f[2], 4) and _at_war(sim, int(r.civ), f[0]):
-			in_it = 1
-	if in_it != int(r.rally):
-		r.rally = in_it
-		_order(sim, r)
+		if f[0] >= 0 and _in_box(lay.rect, f[1], f[2], MEET_TILES) and _at_war(sim, int(r.civ), f[0]):
+			by.append(f)
+			if _in_box(lay.plaza, f[1], f[2], 4):
+				r.rally = 1
+	for i in r.squads.size():
+		var sq := int(r.squads[i])
+		var at: Array = c if int(r.rally) != 0 else [r.posts[2 * i], r.posts[2 * i + 1]]
+		var ld: int = S.leader[sq]
+		if ld < 0:
+			ld = S.members[sq][0]
+		var x: int = sim.army.x[ld] / AD.SUB
+		var y: int = sim.army.y[ld] / AD.SUB
+		var go: Array = at
+		var op := AD.Op.HOLD if _dist(x, y, at[0], at[1]) <= POST_TILES else AD.Op.ENGAGE
+		var bd := MEET_TILES + 1
+		for f in by:
+			var d := _dist(f[1], f[2], x, y)
+			if d < bd and _dist(f[1], f[2], at[0], at[1]) <= 2 * MEET_TILES:
+				bd = d
+				go = [f[1], f[2]]
+				op = AD.Op.ENGAGE
+		var g := TownSolid._goal(S, sq)
+		if int(S.op[sq]) != op or g.x < 0 or _dist(g.x, g.y, go[0], go[1]) > (POST_TILES if bd <= MEET_TILES else 0):
+			sim.army.set_order(sq, op, go[0], go[1])
 
 ## Bury the dead since the last pass; squads that died out leave the row.
 func _count(sim, r: Dictionary) -> void:

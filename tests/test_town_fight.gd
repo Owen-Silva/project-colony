@@ -393,6 +393,74 @@ func test_whoever_looked(t) -> void:
 		c.step()
 	t.check(a.town_fight.fighting(w[2]) and a.state_hash() == b.state_hash() and a.state_hash() == c.state_hash(), "the same fight whoever looked first: %s, %s" % [_unlike(a, b), _unlike(a, c)])
 
+static func _lead(s, sq: int) -> Array:
+	var S2 = s.army.squads
+	var u: int = S2.leader[sq] if S2.leader[sq] >= 0 else S2.members[sq][0]
+	return [s.army.x[u] / AD.SUB, s.army.y[u] / AD.SUB]
+
+## Enemies on the plaza bring the squads from the gates back to it; when they are gone every squad walks back to its
+## post and holds it. Enemies who come near a gate are met, one who stays far off draws nobody out.
+func test_defenders_move(t) -> void:
+	var w := _walled(t)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	var lay: Dictionary = s.civs.layout(sid)
+	var c := TownFight._plaza_mid(lay)
+	s.civs.life.civ[w[1]].ad = 4000000
+	var far := _troops(s, 12, w[3], w[4])
+	for sq in far:
+		s.army.squads.stance[sq] = AD.Stance.HOLD_FIRE
+	_steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid):
+		t.check(false, "a fight")
+		return
+	var r: Dictionary = s.town_fight.rows[sid]
+	var gate := {}                                  # squad -> its post
+	for i in r.squads.size():
+		if TownFight._dist(r.posts[2 * i], r.posts[2 * i + 1], c[0], c[1]) > TownFight.MEET_TILES:
+			gate[r.squads[i]] = [r.posts[2 * i], r.posts[2 * i + 1]]
+	t.check(gate.size() >= 2, "squads at the gates (%d of %d)" % [gate.size(), r.squads.size()])
+	_steps(s, 600)
+	var off := 0
+	for sq in gate:
+		var at := _lead(s, sq)
+		off = maxi(off, TownFight._dist(at[0], at[1], gate[sq][0], gate[sq][1]))
+	t.check(off <= TownFight.SPOT_RINGS and int(r.rally) == 0, "nobody is drawn out by men far away (%d tiles off)" % off)
+	var guests := _troops(s, 12, c[0], c[1])
+	for sq in guests:
+		s.army.squads.stance[sq] = AD.Stance.HOLD_FIRE
+	var came := {}
+	for i in 1800:
+		s.step()
+		for sq in guests:                             # (they never die here)
+			for u in s.army.squads.members[sq]:
+				s.army.hp[u] = s.army.hpmax[u]
+		if i % 30 == 0:
+			for sq in gate:
+				if s.army.squads.is_live(sq) and s.army.squads.size(sq) > 0:
+					var at := _lead(s, sq)
+					if TownFight._dist(at[0], at[1], c[0], c[1]) <= TownFight.MEET_TILES:
+						came[sq] = i
+	t.check(came.size() == gate.size(), "all come back to the plaza (%s of %d)" % [came, gate.size()])
+	_gone(s, guests)
+	_steps(s, 2400)
+	off = 0
+	var still := 0
+	for sq in gate:
+		if s.army.squads.is_live(sq) and s.army.squads.size(sq) > 0:
+			var at := _lead(s, sq)
+			off = maxi(off, TownFight._dist(at[0], at[1], gate[sq][0], gate[sq][1]))
+			still += int(s.army.squads.op[sq] == AD.Op.HOLD)
+	t.check(off <= TownFight.POST_TILES + 1 and still == gate.size(), "back at their posts (%d tiles off, %d of %d hold)" % [off, still, gate.size()])
+	var b = _copy(s)
+	for i in 3:
+		_steps(s, 100)
+		_steps(b, 100)
+	t.check(b.state_hash() == s.state_hash(), "saved: the same %s" % _unlike(s, b))
+	_gone(s, far)
+
 ## A house falls to a squad sent against it, and only that one; everybody hears of it; it is built up again.
 func test_house_falls(t) -> void:
 	var w := _walled(t)
@@ -773,7 +841,8 @@ func scene_test_fight_seen(t) -> void:
 	var left: int = s.town_fight.seconds_left(sid)
 	t.check(left == 59 and s.town_fight.holder(s, sid) == 0 and layer.fight_text() == "Ours in 59 s", "'%s', the sim says %d" % [layer.fight_text(), left])
 	var box: Rect2 = layer._fight_box.get_global_rect()
-	t.check(absf(box.get_center().x - view.x * 0.5) <= 2.0 and box.end.y <= view.y * 0.5 + 2.0, "over the plaza: %s" % box)
+	var fits := box.size.x + 8.0 < view.x          # (the window of a headless run is smaller than the line)
+	t.check((absf(box.get_center().x - view.x * 0.5) <= 2.0 or (not fits and box.position.x <= 4.0)) and box.end.y <= view.y * 0.5 + 2.0, "over the plaza: %s in %s" % [box, view])
 	t.check(s.state_hash() == hash0, "looking changes nothing")
 	(m[2] as Node2D).visible = false
 	layer._process(0.016)

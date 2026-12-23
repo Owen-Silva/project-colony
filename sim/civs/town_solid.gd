@@ -346,10 +346,15 @@ func plan(sim, r: Dictionary) -> void:
 			continue
 		out.append(sq)
 		out.append(k)
-		if S.ox[sq] >= 0 and army.stuck[ld] == 0 and army.orders != null and sq < army.orders.bt.size() \
+		if S.ox[sq] >= 0 and army.stuck[ld] == 0 and army.orders != null and _kept(army.orders, sq) \
 				and army.state[ld] == AD.St.MOVE:
 			army.orders.bt[sq] = army.now
 	r.goals = out
+
+## orders_army.gd saves a squad's row only with an order in its queue or its places in the formation known: written to
+## without one, a machine that loads later would not have it.
+static func _kept(o, sq: int) -> bool:
+	return sq < o.cap and (o.ql[sq] > 0 or o.sn[sq] >= 0)
 
 ## by_sq again from the rows (after every look and after a load).
 func index(rows: Dictionary, sids: Array) -> void:
