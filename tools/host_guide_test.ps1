@@ -31,12 +31,12 @@ function Wait-Screen($w, [string]$pattern, [int]$sec) {
     for ($i = 0; $i -lt $sec; $i++) { if ((Screen $w) -match $pattern) { return $true }; if ($w.P.HasExited) { return (Screen $w) -match $pattern }; Start-Sleep 1 }
     return $false
 }
-function Servers { return @(Get-CimInstance Win32_Process -Filter "Name LIKE 'ProjectColony%'" | Where-Object { $_.CommandLine -match '--server' }) }
+function Servers { return ,@(Get-CimInstance Win32_Process -Filter "Name LIKE 'ProjectColony%'" | Where-Object { $_.CommandLine -match '--server' }) }
 function Code([string]$id) { return [string](Get-Content (Join-Path $Worlds "$id\mp.json") -Raw | ConvertFrom-Json).code }
 # One player: joins, gets the world, leaves. $who = 0 is the person at the host PC.
 function Friend([string]$src, [int]$who, [string]$code, [string[]]$more = @()) {
     $a = @('--headless', '--path', $src, '-s', 'tools/server_join_check.gd', '--', '--join', '--port=41730', '--timeout=90', "--name=Friend$who") + $more
-    if ($who) { $a += "--profile=$who" }
+    if ($who) { $a += "--profile=$($who + 1)" }   # (profile 1 is the host PC's own player)
     if ($code) { $a += "--code=$code" }
     $script:n++; $o = Join-Path $Out ("friend{0}.txt" -f $script:n)
     $p = Start-Process $Godot -ArgumentList $a -PassThru -WindowStyle Hidden -RedirectStandardOutput $o -RedirectStandardError "$o.err"
@@ -45,7 +45,8 @@ function Friend([string]$src, [int]$who, [string]$code, [string[]]$more = @()) {
     $t = [string](Get-Content $o -Raw)
     return (($t -split "`r?`n" | Where-Object { $_ -match '^CHECK' }) -join "`n")
 }
-function PidOf([string]$t) { if ($t -match 'CHECK IN pid=(\d+)') { return [int]$Matches[1] } return -1 }
+function PidOf([string]$t) { if ($t -match 'CHECK (?:IN|JOIN OK) pid=(\d+)') { return [int]$Matches[1] } return -1 }
+function Same([string]$t, [int]$was) { return $was -ge 0 -and (PidOf $t) -eq $was }
 # "Open the game, let it update, and close it": the game's own updater, pointed at the local releases page.
 function Update-Game([string]$v, [string]$label) {
     $want = (Get-Content (Join-Path $Repo "..\srv\$v\ProjectColony.exe.sha256")).Split(' ')[0]
@@ -60,6 +61,17 @@ function Update-Game([string]$v, [string]$label) {
     # close the game it opened again (never the server)
     Get-CimInstance Win32_Process -Filter "Name LIKE 'ProjectColony%'" | Where-Object { $_.CommandLine -notmatch '--server' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Note "$label files next to the game: $((Get-ChildItem $GameDir | ForEach-Object Name) -join ', ')"
+}
+# The X of a console window, as the mouse does it: WM_CLOSE to it, from a program that shares the console for a moment.
+function Close-Window([int]$id) {
+    $code = @"
+`$t = Add-Type -PassThru -Namespace G -Name W -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool FreeConsole(); [DllImport("kernel32.dll")] public static extern bool AttachConsole(int p); [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
+[void]`$t::FreeConsole(); `$a = `$t::AttachConsole($id); `$h = `$t::GetConsoleWindow()
+[IO.File]::WriteAllText('$Out/close.txt', "attached=`$a window=`$(`$h -ne 0) sent=`$(`$t::PostMessage(`$h, 0x10, 0, 0))")
+"@
+    $e = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    [void](Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $e" -PassThru -WindowStyle Hidden).WaitForExit(30000)
+    return [string](Get-Content "$Out/close.txt" -Raw -ErrorAction SilentlyContinue)
 }
 function Stop-Any { foreach ($s in Servers) { Stop-Process -Id $s.ProcessId -Force -ErrorAction SilentlyContinue }; Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'colony-host\.ps1' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
 
@@ -84,34 +96,21 @@ Step "$Tag Start Server: asks, starts, shows the code" $up (Screen $w)
 if (-not $up) { Get-ChildItem (Join-Path $Kit 'logs') | ForEach-Object { Note "$($_.Name): $((Get-Content $_.FullName -Tail 3) -join ' / ')" } }
 if (-not $up) { Stop-Any; Write-Host 'HOST GUIDE BAD the server never came up, nothing more to try'; exit 1 }
 Step "$Tag Status: RUNNING and the code" (($s = Click 'Status.cmd') -match 'RUNNING since' -and $s -match 'Invite code: \S+') $s
-$r = Friend $OldRepo 1 (Code $Id); $ana = PidOf $r; Step "$Tag a friend joins with the code" ($ana -gt 0) $r
-$r = Friend $OldRepo 2 (Code $Id); $ben = PidOf $r; Step "$Tag a second friend too" ($ben -gt 0 -and $ben -ne $ana) $r
-$t0 = Get-Date; $s = Click 'Stop Server.cmd' @() 150
-Step "$Tag Stop Server saves and stops" ($s -match 'The world is saved' -and (Servers).Count -eq 0) $s
-Note ("$Tag Stop Server took {0:n0} s; servers left: {1}; server.stop file left: {2}" -f ((Get-Date) - $t0).TotalSeconds, (Servers).Count, (Test-Path (Join-Path $Worlds "$Id\server.stop")))
-if ((Servers).Count) {
-    # what the guide offers next: Stop server in the game's pause menu (the person at the host PC is the admin)
-    $r = Friend $OldRepo 0 '' @('--stop'); [void]$w.P.WaitForExit(30000)
-    Step "$Tag Stop server in the game's pause menu" ((Servers).Count -eq 0) ($r + "`n" + (Screen $w))
-}
-$s = Click 'Restore Backup.cmd' @('1') 60; Step "$Tag Restore Backup has backups to offer" ($s -match 'Restored \d{4}-') $s
+$r = Friend $OldRepo 1 (Code $Id); $ana = PidOf $r; Step "$Tag a friend joins with the code" ($ana -ge 0) $r
+$r = Friend $OldRepo 2 (Code $Id); $ben = PidOf $r; Step "$Tag a second friend too" ($ben -ge 0 -and $ben -ne $ana) $r
+$s = Click 'Stop Server.cmd' @() 150
+Step "$Tag Stop Server can not stop it, and says what can" ($s -match 'v0\.2\.11 or older' -and (Servers).Count -eq 1) $s
+$r = Friend $OldRepo 0 '' @('--stop'); [void]$w.P.WaitForExit(30000)
+Step "$Tag Stop server & Leave in the game (the person at the host PC)" ((Servers).Count -eq 0 -and $w.P.HasExited) ($r + "`n" + (Screen $w))
 Stop-Any
 
 Write-Host "== Update $Tag to the next release"
-$w = Open-Cmd 'Start Server.cmd' @(); [void](Wait-Screen $w 'The server is up' 120)
-Note 'somebody forgets to stop the server first'
-Update-Game '11' 'A server running:'
-Step 'A server running: the server lives through the update' ((Servers).Count -eq 1)
-Step 'A server running: Status still sees it' (($s = Click 'Status.cmd') -match 'RUNNING since') $s
-$s = Click 'Stop Server.cmd' @() 150; Step 'A server running: Stop Server after the update' ((Servers).Count -eq 0) $s
-if ((Servers).Count) { Note (Friend $OldRepo 0 '' @('--stop')); [void]$w.P.WaitForExit(30000) }
-Stop-Any
-$before = Get-Date
+Update-Game '11' 'A server stopped:'
 $w = Open-Cmd 'Start Server.cmd' @()
 Step 'the new version starts the old world' (Wait-Screen $w 'The server is up\. Invite code: \S+' 180) (Screen $w)
-$r = Friend $Repo 1 ''; Step 'the first friend is back in their colony, no code' ((PidOf $r) -eq $ana) $r
-$r = Friend $Repo 2 ''; Step 'the second friend too' ((PidOf $r) -eq $ben) $r
-$r = Friend $OldRepo 3 (Code $Id); Note "a friend still on ${Tag}: $r"
+$r = Friend $Repo 1 '' @('--ver=0.2.11'); Step 'the first friend is back in their colony, no code' (Same $r $ana) $r
+$r = Friend $Repo 2 '' @('--ver=0.2.11'); Step 'the second friend too' (Same $r $ben) $r
+$r = Friend $OldRepo 3 (Code $Id); Step "a friend still on ${Tag} is told to update" ($r -match 'You need to update the game to 0\.2\.11') $r
 
 Write-Host '== Every step of the guide with the new version'
 Step 'Status: RUNNING and the code' (($s = Click 'Status.cmd') -match 'RUNNING since' -and $s -match 'Invite code: \S+') $s
@@ -122,22 +121,24 @@ Note ("Stop Server took {0:n0} s" -f ((Get-Date) - $t0).TotalSeconds)
 [void]$w.P.WaitForExit(20000); Step 'the Start Server window ends by itself' $w.P.HasExited (Screen $w)
 $s = Click 'Change Game Or World.cmd' @(('"{0}"' -f $Exe), '1', 'https://play.example.org/') 60; Step 'Change Game Or World takes the address' ($s -match 'Saved') $s
 Step 'Status shows the address and backups' (($s = Click 'Status.cmd') -match 'play\.example\.org' -and $s -match 'Backups: [1-9]') $s
-$s = Click 'Change Game Or World.cmd' @(('"{0}"' -f $Exe), '1', '') 60; Note "Enter on the address question the second time: $((Click 'Status.cmd') -split "`n" | Where-Object { $_ -match 'Address' })"
+$s = Click 'Change Game Or World.cmd' @(('"{0}"' -f $Exe), '1', '') 60; Step 'Enter on the address question keeps the address' (($s = Click 'Status.cmd') -match 'Address: play\.example\.org') $s
+$s = Click 'Change Game Or World.cmd' @(('"{0}"' -f $Exe), '1', 'none') 60; Step 'and none takes it away' (($s = Click 'Status.cmd') -match 'Address: none set') $s
 $s = Click 'Restore Backup.cmd' @('1') 90; Step 'Restore Backup by its number' ($s -match 'Restored \d{4}-') $s
 $w = Open-Cmd 'Start Server.cmd' @(); Step 'Start after the restore' (Wait-Screen $w 'The server is up' 120) (Screen $w)
-$r = Friend $Repo 1 ''; Note "the first friend after the restore (was colony $ana): $r"
+$r = Friend $Repo 1 '' @('--ver=0.2.11'); Step 'the first friend is in their colony after the restore' (Same $r $ana) $r
 [void](Click 'Stop Server.cmd' @() 90)
 
 Write-Host '== The window is closed with its X instead'
 $p = Start-Process cmd.exe -ArgumentList ('/c ""{0}""' -f (Join-Path $Kit 'Start Server.cmd')) -WorkingDirectory $Kit -PassThru
 $c0 = @(Select-String $HostLog -Pattern 'The server is up').Count
 for ($i = 0; $i -lt 90 -and @(Select-String $HostLog -Pattern 'The server is up').Count -le $c0; $i++) { Start-Sleep 1 }
-$p.Refresh(); $had = $p.MainWindowHandle -ne 0; $closed = $p.CloseMainWindow(); Start-Sleep 8
+$x = Close-Window $p.Id; [void]$p.WaitForExit(15000); Start-Sleep 5
 $left = (Servers).Count; $slog = Get-ChildItem (Join-Path $Kit 'logs') -Filter 'server-*.log' | Where-Object Name -notlike '*.err.log' | Sort-Object LastWriteTime | Select-Object -Last 1
-Note "window=$had closed=$closed window gone=$($p.HasExited) servers left=$left; server log ends: $((Get-Content $slog.FullName -Tail 2) -join ' / ')"
+Step 'the X closes the window' ($p.HasExited) $x
+Note "servers left=$left; server log ends: $((Get-Content $slog.FullName -Tail 2) -join ' / ')"
 $s = Click 'Status.cmd'; Note "Status then says: $(($s -split "`n")[0..2] -join ' / ')"
-$w = Open-Cmd 'Start Server.cmd' @(); Step 'Start Server after that works' (Wait-Screen $w 'The server is up|already running' 120) (Screen $w)
-$s = Click 'Stop Server.cmd' @() 90; Step 'and Stop Server' ((Servers).Count -eq 0) $s
+$w = Open-Cmd 'Start Server.cmd' @(); Step 'Start Server after that works' ((Wait-Screen $w 'The server is up|The server is already running' 120) -and (Servers).Count -eq 1) (Screen $w)
+$s = Click 'Stop Server.cmd' @() 90; Step 'and Stop Server' ($s -match 'The world is saved' -and (Servers).Count -eq 0) $s
 Stop-Any
 
 Write-Host '== Start With Windows, then an update with it on'
@@ -146,11 +147,13 @@ $c0 = @(Select-String $HostLog -Pattern 'The server is up').Count
 Start-ScheduledTask -TaskName 'Project Colony Server'
 for ($i = 0; $i -lt 120 -and @(Select-String $HostLog -Pattern 'The server is up').Count -le $c0; $i++) { Start-Sleep 1 }
 Step 'after a restart the server is up with no window' ((Servers).Count -eq 1) (Click 'Status.cmd')
-$s = Click 'Stop Server.cmd' @() 90; Step 'Stop Server stops that one too' ((Servers).Count -eq 0) $s
-Update-Game '12' 'B server stopped:'
+Note 'somebody forgets to stop the server before the update'
+Update-Game '12' 'B server running:'
+Step 'B the server lives through the update' ((Servers).Count -eq 1) (Click 'Status.cmd')
+$s = Click 'Stop Server.cmd' @() 90; Step 'Stop Server stops that one too' ($s -match 'The world is saved' -and (Servers).Count -eq 0) $s
 $w = Open-Cmd 'Start Server.cmd' @(); Step 'Start Server after the update' (Wait-Screen $w 'The server is up' 120) (Screen $w)
 Note "files next to the game: $((Get-ChildItem $GameDir | ForEach-Object Name) -join ', ')"
-$r = Friend $Repo 2 ''; Step 'the second friend is in their colony' ((PidOf $r) -eq $ben) $r
+$r = Friend $Repo 2 '' @('--ver=0.2.12'); Step 'the second friend is in their colony' (Same $r $ben) $r
 [void](Click 'Stop Server.cmd' @() 90)
 $s = Click 'Do Not Start With Windows.cmd' @() 90; Step 'Do Not Start With Windows' (-not (Get-ScheduledTask -TaskName 'Project Colony Server' -ErrorAction SilentlyContinue)) $s
 Stop-Any
