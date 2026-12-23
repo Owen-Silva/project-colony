@@ -16,6 +16,7 @@ run() { # <tree> <after|before>
 	done
 }
 run "$PWD" after
+[ -n "${BASE_SHA:-}" ] || exit 0      # no BASE_SHA: only this commit
 rm -rf ../base_tree
 git worktree add -q ../base_tree "$BASE_SHA" || { echo "NT base checkout failed"; exit 1; }
 cp tools/qa/nits_1224_shots.gd ../base_tree/tools/qa/
