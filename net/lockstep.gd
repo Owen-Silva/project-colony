@@ -1035,7 +1035,7 @@ func _round_trip(slots: Array) -> void:
 
 ## Everything a frame does before the thread starts. The save's text is SaveSystem.to_json's: same dictionary.
 func _rj_start(slots: Array, rs: Array, b: Dictionary, u: int) -> void:
-	var box := {"save": SaveSystem.to_save(sim, settings_version).duplicate(true), "pack": is_host}
+	var box := {"save": SaveSystem.to_save_copy(sim, settings_version), "pack": is_host}
 	_rj = {"slots": slots, "rs": rs, "b": b, "u": u, "box": box, "t0": Time.get_ticks_msec(), "sim": null, "ds": {}, "i": 0}
 	var th := Thread.new()
 	if th.start(_rj_text.bind(box)) == OK:

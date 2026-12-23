@@ -3046,11 +3046,12 @@ func state_hash() -> int:
 	return hash(state_array())
 
 ## Plain-data snapshot. Big ints are strings because JSON numbers are doubles.
-func to_dict() -> Dictionary:
+## lend: the buildings and people in it are the live ones, not copies (SaveSystem: text at once, or a copy of the whole).
+func to_dict(lend := false) -> Dictionary:
 	var q: Array = []
 	for c in _queue:
 		q.append(c.duplicate())
-	var pd := _player_dict(players[0])   # MP-CORE: player 0's keys stay at the top level, in today's order
+	var pd := _player_dict(players[0], lend)   # MP-CORE: player 0's keys stay at the top level, in today's order
 	var d := {
 		"seed": str(seed), "tick": tick, "gen": world.gen_ver,   # BIO-GEN: missing on load = 1
 		"hero": pd["hero"], "prev": pd["prev"], "move": pd["move"], "gait": pd["gait"],
@@ -3101,7 +3102,7 @@ func to_dict() -> Dictionary:
 	if mp_world():   # MP-CORE (net/MP_CONTRACT.md 5): optional; a single-player save never has it
 		var pl: Array = [_player_id(players[0])]
 		for i in range(1, players.size()):
-			pl.append(_player_id(players[i]).merged(_player_dict(players[i])))
+			pl.append(_player_id(players[i]).merged(_player_dict(players[i], lend)))
 		d["players"] = pl
 	if world.gen_ver >= 2:   # BIO-WIDE (save v7): the planet's start set, slot order; missing = the v6 4-6 roll
 		d["biomes"] = world.biome_set().hex_encode()
@@ -3136,14 +3137,14 @@ static func _player_id(p) -> Dictionary:
 	return {"pid": p.pid, "name": p.name, "civ": p.civ, "color": p.color, "joined": p.joined, "present": p.present}
 
 ## One player's save keys, the top-level names (player 0's live at the top level, pid >= 1 in "players").
-func _player_dict(p) -> Dictionary:
+func _player_dict(p, lend := false) -> Dictionary:
 	_flush_hero()   # the acting hero's live values reach its Hero (changes 11)
 	var h = p.hero
 	var c = p.colony
 	var d := {
 		"hero": [h.x, h.y], "prev": [h.prev_x, h.prev_y], "move": [h.move_dx, h.move_dy], "gait": h.gait,
 		"hero_gather": h.gather, "hero_work": h.work,
-		"colony": c.to_dict(),
+		"colony": c.to_dict(lend),
 		"hero_health": [h.hp, h.down, h.calm, h.cold, h.cd, h.swing, h.guard, h.stuck] + ([h.air] if h.air != 0 else []),
 		"attack": [h.attack_on, h.attack_id], "game_over": p.defeated,
 		"pack": h.pack.duplicate(),

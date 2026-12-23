@@ -263,7 +263,7 @@ func save_sim_start(id: String, sim, settings_version: int) -> String:
 	save_wait()
 	if world_meta(id).is_empty():
 		return "no world '%s'" % id
-	var d := SaveSystem.to_save(sim, settings_version).duplicate(true)   # the sim steps on while this is written
+	var d := SaveSystem.to_save_copy(sim, settings_version)   # the sim steps on while this is written
 	_saving = _job(id, int(sim.day))
 	_thread = Thread.new()
 	if _thread.start(_write_copy.bind(world_dir(id), d, _saving)) == OK:

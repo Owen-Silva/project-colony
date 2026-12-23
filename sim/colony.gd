@@ -4256,7 +4256,8 @@ static func _pairs(d: Dictionary) -> Array:
 
 # --- Save / hash ----------------------------------------------------------------------
 
-func to_dict() -> Dictionary:
+## lend: see Sim.to_dict.
+func to_dict(lend := false) -> Dictionary:
 	var rg: Array = []
 	for k in regrow:
 		rg.append([k, regrow[k][0], regrow[k][1], regrow[k][2]])
@@ -4265,8 +4266,8 @@ func to_dict() -> Dictionary:
 		rs.append([k, reserved[k]])
 	var out := {
 		"stock": stock.duplicate(), "stock_reserved": stock_reserved.duplicate(),
-		"storage_incoming": storage_incoming, "buildings": buildings.duplicate(true),
-		"agents": agents.duplicate(true), "next_id": next_id, "home": [home.x, home.y],
+		"storage_incoming": storage_incoming, "buildings": buildings if lend else buildings.duplicate(true),
+		"agents": agents if lend else agents.duplicate(true), "next_id": next_id, "home": [home.x, home.y],
 		"regrow": rg, "reserved": rs, "eat_timer": eat_timer, "hunger": hunger,
 		"produced": produced.duplicate(), "growth": growth, "meal_credit": meal_credit,
 		"tech": tech.to_dict(), "roads": _sorted_keys(roads), "mined": _pairs(mined), "auto_assign": auto_assign,

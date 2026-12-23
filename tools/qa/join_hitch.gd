@@ -173,9 +173,24 @@ func _store(s, reps: int) -> void:
 	for i in reps:
 		var t0 := Time.get_ticks_usec()
 		var d := SaveSystem.to_save(s, 0)
-		t0 = _put("  of save_sim_start: to_save", t0)
+		t0 = _put("  to_save", t0)
+		var bytes := var_to_bytes(d)
+		t0 = _put("  the copy as bytes: var_to_bytes", t0)
+		var back = bytes_to_var(bytes)
+		t0 = _put("  the copy as bytes: bytes_to_var", t0)
+		if i == 0:
+			print("JH %s copy as bytes: %d KB, text %s" % [label, bytes.size() / 1024,
+				"same" if SaveSystem.to_text(back) == SaveSystem.to_text(d) else "DIFFERS"])
+		t0 = Time.get_ticks_usec()
 		d = d.duplicate(true)
-		_put("  of save_sim_start: duplicate", t0)
+		_put("  before: to_save, then duplicate", t0)
+		t0 = Time.get_ticks_usec()
+		var cp := SaveSystem.to_save_copy(s, 0)
+		t0 = _put("  of save_sim_start: to_save_copy", t0)
+		cp = {}
+		t0 = _put("  freeing that copy", t0)
+		bytes = var_to_bytes(SaveSystem.to_save(s, 0, true))
+		_put("  the copy as bytes, all of it", t0)
 	var p := "user://jh_part.json"
 	for i in reps:
 		var js := SaveSystem.to_json(s, 0)
