@@ -265,6 +265,8 @@ func _one_panel(t, hud, m, vp: Vector2i, kind: String, lv: int) -> Dictionary:
 		m._process(0.3)
 		b["unreach"] = c.tick + 100000                # the red "can't reach" lines too: the tallest panel
 		c.tech.chartered = true                       # stage 4 open: the big steps can start, with their power warning
+		for g: String in Levels.gate_techs(kind, lv + 1):
+			c.tech.done[g] = true                     # and the step's own research
 		hc.show_building(s, int(b.id))
 		hud._settle(m)
 	var who := "%s %s level %d" % [vp, kind, lv]
