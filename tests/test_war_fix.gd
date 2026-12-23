@@ -197,7 +197,38 @@ func test_away_in_the_middle_of_a_fight(t) -> void:
 		t.check(not s.raids.colony_shielded(1, s.tick), what + ": no shield yet: he has only just left")
 		_still(t, s, all, 10 if lod == AD.Lod.HOT else AD.WARM_K + 1, what)
 
-## The same for the player himself, when a shield comes up while they are at him.
+## A place at (x, y) or near it with dry open ground all round for a hero and _host() two tiles east of him; x -1 = none.
+static func _dry(s, x: int, y: int) -> Vector2i:
+	for r in range(0, 61, 3):
+		for dy in range(-r, r + 1, 3):
+			for dx in range(0, r + 1, 3):      # (never nearer to the town, which lies west)
+				if maxi(dx, absi(dy)) == r and _wet_or_shut(s, x + dx, y + dy) == 0:
+					return Vector2i(posmod(x + dx, Defs.WORLD_W), y + dy)
+	return Vector2i(-1, -1)
+
+## How many tiles round such a place nobody can stand on (water, mountain, ice, something built).
+static func _wet_or_shut(s, x: int, y: int) -> int:
+	var n := 0
+	for j in range(-2, 8):
+		for i in range(-2, 6):
+			n += int(not s.world.passable(posmod(x + i, Defs.WORLD_W), y + j))
+	return n
+
+## One line on player 1's hero and the first three soldiers who should go for him.
+static func _at_hero(s, sq: int) -> String:
+	var a = s.army
+	var h = s.players[1].hero
+	var m: Array = Array(a.squads.members[sq])
+	var f: int = a.faction[m[0]] if not m.is_empty() else 0
+	var o := "hero hp %d down %d guard %d at %d, %d, hostile %d, shield %s" % [h.hp, h.down, h.guard, h.x / AD.SUB, h.y / AD.SUB,
+		a.HOS[f * AD.FACTION_MAX + AD.player_faction(1)], s.raids.colony_shielded(1, s.tick)]
+	for u in m.slice(0, 3):
+		o += "; %d: state %d target %d stand %d, %d, %d off" % [u, a.state[u], a.target[u], a.stand[u],
+			Defs.wrap_delta_sub(h.x, a.x[u]), h.y - a.y[u]]
+	return o
+
+## The same for the player himself, when a shield comes up while they are at him. He must stand on dry ground with a dry
+## way to him: soldiers let go of whoever they would have to swim to, and a hero in the water drowns and wakes at home.
 func test_shield_while_they_are_at_the_hero(t) -> void:
 	var w := TF._siege(t)
 	var s = w[0]
@@ -205,21 +236,36 @@ func test_shield_while_they_are_at_the_hero(t) -> void:
 		return
 	var a = s.army
 	a.lod_force = AD.Lod.HOT
+	var at := _dry(s, w[3] + 60, w[4])
+	var place := "he is put at %d, %d; at %d, %d there is %s, %d tiles round it are shut" % [at.x, at.y, posmod(w[3] + 60, Defs.WORLD_W), w[4],
+		Defs.TERRAIN_NAMES[s.world.tile(w[3] + 60, w[4])], _wet_or_shut(s, w[3] + 60, w[4])]
+	t.check(at.x >= 0, "a dry place for him (%s)" % place)
+	if at.x < 0:
+		return
 	var h = s.players[1].hero
-	h.x = posmod(w[3] + 60, Defs.WORLD_W) * AD.SUB + AD.SUB / 2
-	h.y = w[4] * AD.SUB + AD.SUB / 2
+	h.x = at.x * AD.SUB + AD.SUB / 2
+	h.y = at.y * AD.SUB + AD.SUB / 2
 	h.guard = 0
-	TF._troops(s, 1, w[3] + 60, w[4] + 40, 1)     # (soldiers look round only while an enemy has soldiers somewhere)
-	var them := _host(s, w[1], w[3] + 62, w[4])
+	TF._troops(s, 1, at.x, at.y + 40, 1)     # (soldiers look round only while an enemy has soldiers somewhere)
+	var them := _host(s, w[1], at.x + 2, at.y)
 	a.squads.stance[them] = AD.Stance.AGGRESSIVE
-	var busy := _at_it(s, [them], 2)
+	var trace := ""
 	var at_him := 0
-	for u in a.squads.members[them]:
-		at_him += int(a.target[u] == -3)       # (-2 - his number)
-	t.check(busy >= 2 and at_him >= 2 and h.down == 0, "%d stand, %d are at him (health %d, down %d, at %d, %d, first of them: %s)" % [busy, at_him, h.hp, h.down, h.x / AD.SUB, h.y / AD.SUB, _man(a, a.squads.members[them][0])])
+	for i in 900:
+		at_him = 0
+		for u in a.squads.members[them]:
+			at_him += int(a.state[u] == AD.St.FIGHT and a.target[u] == -3 and a.stand[u] == 1)     # (-2 - his number)
+		if at_him >= 2:
+			break
+		if i <= 60 and i % 10 == 0:
+			trace += "\n    tick %d: %s" % [i, _at_hero(s, them)]
+		s.step()
+	t.check(at_him >= 2 and h.down == 0, "%d stand and strike at him (%s)%s\n    now: %s" % [at_him, place, trace, _at_hero(s, them)])
+	if at_him < 2 or h.down != 0:
+		return     # (what follows would prove nothing)
 	var hurt: Array = Array(a.hero_frac_mp)
 	s.raids.reprotect(1, s.tick)
-	_still(t, s, [them], 10, "shielded")
+	_still(t, s, [them], 10, "shielded, %d were at him (%s)" % [at_him, place])
 	t.check(s.players[1].present and h.down == 0 and Array(a.hero_frac_mp) == hurt, "not a blow at him (%s, before %s)" % [a.hero_frac_mp, hurt])
 
 ## Raiders who are on the map already turn round when he leaves, long before a shield is up, and take nothing.
