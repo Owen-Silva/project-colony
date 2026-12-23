@@ -1305,7 +1305,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		"line", "line_del", "vessel", "board":   # v0.2.3 transport (sim/transport/API.md 3)
 			_transport_cmd(ty, cmd)
 		"space_rocket":   # SPACE pad (sim/space/pad.gd): order a rocket on a launch pad, or stop the one being built
-			var pe: String = Pad.order(colony, int(cmd.get("pad", 0)), bool(cmd.get("on", true)))
+			var pe: String = Pad.command(colony, cmd.get("pad", 0), cmd.get("on", true))
 			if pe != "":
 				event(pe, _acting)
 		"road_remove":

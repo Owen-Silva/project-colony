@@ -122,6 +122,21 @@ func test_flights_badly_shaped_orders(t) -> void:
 			_do(u, {"type": "space_load", "pad": g[1], "want": bad})
 	t.check(_hash(u) == h, "%d orders with something odd in them change nothing" % n)
 
+## The rocket order on an EMPTY pad, where one that slipped through would start a rocket.
+func test_flights_badly_shaped_rocket_orders(t) -> void:
+	var u = _game()[0]
+	var b := PadTest._pad(u.home)
+	b.erase("rk")
+	var h := _hash(u)
+	for bad in [Vector2(1, 2), PackedInt32Array([1]), RefCounted.new(), "1", str(b.id), null, 1.5, [1], [b.id], {}]:
+		_do(u, {"type": "space_rocket", "pad": bad, "on": true})
+		_do(u, {"type": "space_rocket", "pad": int(b.id), "on": bad})
+	_do(u, {"type": "space_rocket", "pad": true, "on": true})
+	_do(u, {"type": "space_rocket", "pad": int(b.id), "on": 1})
+	t.check(not b.has("rk") and _hash(u) == h, "a list, a text or half a number starts no rocket")
+	_do(u, {"type": "space_rocket", "pad": float(b.id), "on": true})
+	t.check(b.has("rk"), "the same order off the wire does")
+
 ## Finding 6: only the owner, only where the ship is.
 func test_flights_only_the_owner(t) -> void:
 	var g := _game()

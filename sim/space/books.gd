@@ -386,8 +386,13 @@ static func _apply_town(c, t: Dictionary) -> Dictionary:
 		c.families._birth(c, [int(c.tick), crib[0], crib[1]])
 		born += c.agents.size() - was
 	var came: int = c.agents.size()
-	if (int(t.pop) - int(t.pop0)) / K > born:
-		c.add_colonists((int(t.pop) - int(t.pop0)) / K - born)       # all at once: it looks for a way to the crate for each tile
+	var more: int = (int(t.pop) - int(t.pop0)) / K - born
+	if more > 0:
+		c.add_colonists(more)       # all at once: it looks for a way to the crate for each tile
+		while c.agents.size() - came < more:       # no free ground left round the crate: the rest stand by it, nobody is lost
+			c.agents.append(c._new_agent(c.home))
+			if c.cit_host != null:
+				c.cit_host.added(c.agents[-1], 0)
 	came = c.agents.size() - came
 	var hungry: int = int(t.hungry) / Defs.DAY_TICKS
 	if hungry > 0 and c.cit != null:

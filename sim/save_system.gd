@@ -126,7 +126,7 @@ static func _space_problem(sp) -> String:
 				or not _whole(r.get("pad", 0)) or not _whole(r.get("fuel", 0)) or r.pid < 0 or r.pid >= MAX_PID \
 				or typeof(r.get("name", "")) != TYPE_STRING or not (_list(r, "at").size() in [0, 2]) or not _list(r, "at").all(_whole):
 			return "bad ships in the save"
-	return ""
+	return load("res://sim/space/rest.gd").problem(sp, MAX_BODY)   # the planets asleep
 
 ## d[key] when it is a list, [] when it is missing, [null] (refused by every check above) when it is anything else.
 static func _list(d: Dictionary, key: String) -> Array:
