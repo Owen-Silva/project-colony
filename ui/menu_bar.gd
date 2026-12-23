@@ -79,6 +79,7 @@ var _recent_icons: Array = []
 var more: PanelContainer                 # the More popup
 var more_buttons := {}                   # action -> Button
 var hint_box: PanelContainer
+var hint_clear: Callable                # -> screen rects the hint bubble stays above: Health and Pack (main)
 var hint_label: Label
 ## QA 12-10: the hint bubble sat on the HUD's layer (5), under GovPanel and the other full screens (8), so a
 ## locked press with a screen open showed a sliver ("Hrmy"). It lives on its own layer above them (below pause, 10);
@@ -494,6 +495,10 @@ func _place_popups() -> void:
 		hint_box.reset_size()
 		var sr: Rect2 = slots[_hint_slot].get_global_rect()
 		var p := Vector2(sr.get_center().x - hint_box.size.x * 0.5, br.position.y - hint_box.size.y - m)
+		if hint_clear.is_valid():
+			for r: Rect2 in hint_clear.call():
+				if Rect2(p, hint_box.size).intersects(r):
+					p.y = minf(p.y, r.position.y - hint_box.size.y - m)
 		if more.visible:
 			# QA run 1 V-11: "9  More" sat over the popup's last row (Overview): it goes left of the popup instead
 			var mr := Rect2(more.global_position, more.size)

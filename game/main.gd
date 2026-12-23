@@ -1246,6 +1246,14 @@ func _enqueue_ui_command(cmd: Dictionary) -> void:
 
 # --- Hand + menu bar (lane menubar) ------------------------------------------------------------
 
+## What the menu bar's hint bubble goes above: Health, Pack, and over them the breath bar and the knock-out line.
+func _hint_clear() -> Array:
+	var out: Array = []
+	for c: Control in [hud_survival.hp_bar, hud_colony.pack_box, hud_survival.breath_bar, hud_survival.ko_label]:
+		if c.is_visible_in_tree():
+			out.append(c.get_global_rect())
+	return out
+
 ## The 9 fixed menus (Owen 12-05): 1 Build, 2 Command mode, 3 Map, 4 People, 5 Tech, 6 Economy, 7 Trade, 8 Army,
 ## 9 More. Lanes not merged yet plug in through MenuRegistry.member_entry (locked "Coming soon" until main has
 ## the member); a new screen registers itself: menus.register(id, {...}).
@@ -1268,6 +1276,7 @@ func _setup_menus() -> void:
 	menus.register("army", MenuRegistry.member_entry(self, "army_screen", MenuRegistry.HINT_ARMY, func(): return sim))
 	menus.register("more", {"open": menu_bar.open_more, "close": menu_bar.close_more, "is_open": menu_bar.more_open})
 	menu_bar.setup(menus, hud_colony.root)
+	menu_bar.hint_clear = _hint_clear
 	menu_bar.slot_pressed.connect(press_menu)
 	menu_bar.recent_pressed.connect(func(_k: String): swap_hand())   # lane qol: a click on the off-hand slot swaps
 	menu_bar.more_pressed.connect(_more_action)
