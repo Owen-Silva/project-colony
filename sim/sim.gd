@@ -369,6 +369,11 @@ func _place_visitor(at: Vector2i) -> void:
 func player(pid: int):
 	return players[pid] if pid >= 0 and pid < players.size() else null
 
+## In the game: his hero on this map, or on another planet or aboard a ship (afar). What concerns a player's TOWN asks
+## this (who marches on it, the animals round it), what concerns his hero asks `present`. The same without space.
+func online(pid: int) -> bool:
+	return pid >= 0 and pid < players.size() and (players[pid].present or afar.has(pid))
+
 ## JOINSPREAD: one step of the first arriving friend's landing search; lands it on the tick the search answers.
 ## fix13 #3: a search that answers "no site" inside the join's own command (in_cmd) is only marked ("fail", saved and
 ## hashed); the next step() takes it out. So a failure always happens in step(), after every SYS command of its turn,

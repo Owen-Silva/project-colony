@@ -30,6 +30,7 @@ var n := {}
 var bad := 0
 var dig := 1
 var friend := 0                        # rounds since he joined
+var crowd := []                        # [planet, player, who lived there] while a town is over the cap for a test
 var known := {}                        # {count, hash} of ms[0], empty after anything but _act
 var asleep_sum := {}                   # {hash of the text: its count}
 var spots: Array = []                  # places on the other planet for a first landing
@@ -101,7 +102,7 @@ func _act(op: String, what: Callable, gone := {}) -> bool:
 		_wrong("%s: %s" % [op, str(d.slice(0, 8))])
 	_heroes(op)
 	var moved: bool = JSON.stringify(u.fleet.to_dict()) != rows
-	if was.hash != now.hash and not moved and op in ["load", "unload", "launch", "land", "name"]:
+	if was.hash != now.hash and not moved and op in ["load", "unload", "launch", "sent on", "land", "name"]:
 		_wrong("%s was refused and still changed the world" % op)
 	if moved:
 		for id: int in u.ids:
@@ -322,6 +323,27 @@ func _place(r: Dictionary, to: int) -> Vector2i:
 			return q
 	return Vector2i(-1, -1)
 
+## A town over the cap for a while: the hero gets out alone there, his people wait or are sent on.
+func _crowd(body: int, pid: int) -> void:
+	var p = ms[0].bodies[body].player(pid) if ms[0].awake(body) else null
+	if p == null or p.colony == null or not crowd.is_empty() or p.colony.agents.size() > Defs.POP_MAX:
+		return
+	var more: int = Defs.POP_MAX + 1 - p.colony.agents.size()
+	crowd = [body, pid, p.colony.agents.map(func(a): return int(a.id))]
+	_edit(func(m): ShipTest._grow(m.bodies[body], pid, more))
+
+func _room_again() -> void:
+	if crowd.is_empty() or rng.randi_range(0, 3) > 0 or not ms[0].awake(crowd[0]):
+		return
+	var was: Array = crowd
+	crowd = []
+	for m in ms:
+		var c = m.bodies[was[0]].player(was[1]).colony
+		for a in c.agents.duplicate():
+			if not was[2].has(int(a.id)):
+				c._kill(a, "a test")
+	known = {}
+
 func _arrive(r: Dictionary) -> void:
 	var u = ms[0]
 	var id := int(r.id)
@@ -331,7 +353,11 @@ func _arrive(r: Dictionary) -> void:
 	var c: Dictionary = r.load
 	var had := {"people": (c.get("people", []) as Array).size(), "squads": (c.get("squads", []) as Array).size(),
 		"soldiers": Manifest.soldiers_in(c), "goods": Manifest.goods_in(c), "heroes": 1 if c.has("hero") else 0}
+	if had.heroes == 1 and had.people + had.squads > 0 and rng.randi_range(0, 5) == 0:
+		_crowd(to, int(r.pid))
 	_act("arrives", func(m): F._arrive(m, id))
+	if had.heroes == 1 and u.where(int(r.pid)) == to and not u.fleet.ship(id).is_empty() and int(u.fleet.ship(id).ph) == Ships.Ph.WAY:
+		_did("hero alone")
 	if int(u.fleet.ship(id).get("ph", Ships.Ph.LOADING)) != Ships.Ph.WAY:
 		_did("trips")
 		for k: String in had:
@@ -371,6 +397,10 @@ func _turn(pid: int, to: int) -> void:
 		else:
 			var at := _place(r, there)
 			_order("launch", Commands.space_launch(0, pad, there, at.x, at.y), pid, body)
+	elif on and u.fleet.phase(r, u.tick) == Ships.Ph.WAITING and k < 40:
+		var there: int = u.HOME if int(r.to) == to else to
+		var at := _place(r, there)
+		_order("sent on", Commands.space_launch(0, -id, there, at.x, at.y), pid, u.HOME)
 	elif int(r.ph) == Ships.Ph.WAY:
 		if k < 5:
 			var gone := Census.of_load(r.load)
@@ -410,6 +440,7 @@ func test_trips_a_thousand_with_three_players(p_t) -> void:
 		_supply()
 		_come_and_go()
 		_nights(to)
+		_room_again()
 		_turn(rng.randi_range(0, PLAYERS - 1), to)
 	_same("at the end")
 	_steps(2000)
@@ -425,6 +456,6 @@ func test_trips_a_thousand_with_three_players(p_t) -> void:
 	print("SPACEWIRE TRIPS digest=%d lost or doubled=%d" % [dig, bad])
 	t.check(int(n.get("trips", 0)) >= TRIPS, "only %d trips" % int(n.get("trips", 0)))
 	for k: String in ["sleeps", "wakes", "machines joined", "hosts changed", "lost", "rocket gone", "leaves in the ship", "joins in the ship",
-			"landed offline", "landed people", "landed squads", "landed goods", "landed heroes", "launch refused", "load refused"]:
+			"hero alone", "sent on", "landed offline", "landed people", "landed squads", "landed goods", "landed heroes", "launch refused", "load refused"]:
 		t.check(int(n.get(k, 0)) >= 10, "too few of '%s': %d" % [k, int(n.get(k, 0))])
 	ms = []

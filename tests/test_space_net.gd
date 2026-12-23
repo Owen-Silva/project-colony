@@ -452,3 +452,32 @@ func scene_test_spacenet_the_night_passes_everywhere(t) -> void:
 	t.check(m.sleep.woke_reason == Sleeper.FAR_TROUBLE % u.body_name(to), "it wakes him: '%s'" % m.sleep.woke_reason)
 	u.bodies[to].civ_war.rows.clear()
 	m.queue_free()
+
+## The world is loaded again when somebody joins: a player who looks at another planet keeps looking at it, and at home when
+## that planet is gone or asleep. A game he opens starts at home.
+func test_spacenet_a_reload_keeps_the_planet_shown(t) -> void:
+	var g := R._away(true)
+	var u = g[0]
+	var to: int = g[1]
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	var tmp = t.get("tmp_dir")
+	var dir: String = (String(tmp) if tmp != null else "user://test_tmp/%d/" % OS.get_process_id()) + "space_main/"
+	m.save_dir = dir + "saves/"
+	m.worlds_dir = dir + "worlds/"
+	t.root.add_child(m)
+	m._attach(u)
+	t.check(m.uni == u and m.sim == u.home, "a game opens at home")
+	m.sim = u.bodies[to]
+	t.check(m.uni == u, "another planet of the same game")
+	var v = R._reload(u)[1]
+	m._attach(v, true, true)
+	t.check(m.uni == v and m.sim == v.bodies[to], "loaded again: still there")
+	var w = R._reload(v)[1]
+	Rest.put_to_sleep(w, to)
+	m._attach(w, true, true)
+	t.check(m.uni == w and m.sim == w.home, "asleep now: home")
+	m.sim = w.home
+	m._attach(R._reload(v)[1], true, true)
+	t.check(m.sim == m.uni.home, "home stays home")
+	m.queue_free()

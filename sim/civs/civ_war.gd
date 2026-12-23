@@ -212,9 +212,9 @@ func _reachable(sim, cid: int, pid: int) -> bool:
 	var l: int = g.land_label(col.home.x, col.home.y)
 	return l >= 0 and g.land_label(posmod(c.x, Defs.WORLD_W), c.y) == l
 
-## The player is there and no shield (new colony, offline, coming back) covers the town.
+## The player is in the game, on this planet or another, and no shield (new colony, offline, coming back) covers the town.
 static func _open(sim, pid: int) -> bool:
-	return _colony(sim, pid) != null and sim.player(pid).present and not sim.raids.colony_shielded(pid, sim.tick)
+	return _colony(sim, pid) != null and sim.online(pid) and not sim.raids.colony_shielded(pid, sim.tick)
 
 ## Bandits came less than a day ago: one trouble at a time.
 static func _raided(sim, pid: int) -> bool:

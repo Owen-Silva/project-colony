@@ -48,7 +48,8 @@ var naps := {}           # planet id -> a planet asleep (sim/space/rest.gd): its
 var awake_rows := {}     # planet id -> beside a planet awake: how long it stays so, its last sunrises (rest.gd)
 var told := {}           # pid -> {planet id: what his town there did in its last sleep}
 var _readers := {}       # planet id -> a worker reading a sleeping planet ahead: this machine's, a step only ever waits for it
-var _orders: Array = []  # ship orders waiting for the next step or apply_due; empty between turns, like Sim._queue
+var _orders: Array = []  # ship orders waiting for the next step or apply_due. A planet that wakes at the end of a step hands
+                         # over the ones it held, so between turns there can be some: saved and hashed, like Sim._queue
 var _looks := {}         # planet id -> this machine's own copy for the landing map: a step never reads it
 var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
 var _gal = null          # the galaxy, made from home's seed when first asked for: derived, never saved or hashed
@@ -415,9 +416,10 @@ func _from_away(cmd: Dictionary, id: int) -> void:
 ##   away    [[pid, planet or minus ship, online 1/0], ...] by pid, optional
 ##   fleet   Ships.to_dict(), optional
 ##   naps, beside, news   the planets asleep and what is kept beside those awake (rest.gd), optional
+##   orders  ship orders that run on the next tick, optional (also before the game has left home: the first one of all)
 func to_dict() -> Dictionary:
 	var d: Dictionary = home.to_dict()
-	if not has_space():
+	if not has_space() and _orders.is_empty():
 		return d
 	var others: Array = []
 	for id: int in ids:
@@ -430,6 +432,8 @@ func to_dict() -> Dictionary:
 	if not f.is_empty():
 		sp["fleet"] = f
 	Rest.to_save(self, sp)
+	if not _orders.is_empty():
+		sp["orders"] = _orders.duplicate(true)
 	d["space"] = sp
 	return d
 
@@ -443,7 +447,7 @@ func _away_rows() -> Array:
 
 ## What no planet's own hash covers, for net/lockstep.gd (its slice "w:space", only while has_state()).
 func canonical() -> Array:
-	return [_away_rows(), fleet.canonical(), _orders.size(), Rest.canonical(self)]
+	return [_away_rows(), fleet.canonical(), Rest.texts(_orders), Rest.canonical(self)]
 
 func space_hash() -> int:
 	return hash(canonical())
@@ -473,6 +477,7 @@ func from_dict(d: Dictionary) -> void:
 		away[int(e[0])] = [int(e[1]), int(e[2])]
 	fleet.from_dict(sp.get("fleet", {}))
 	Rest.from_save(self, sp)
+	_orders = Rest._ints(sp.get("orders", []))
 	ids = bodies.keys()
 	ids.sort()
 	set_net_out(out)
@@ -510,9 +515,12 @@ func _ship_row(r: Dictionary) -> Dictionary:
 	var l: Dictionary = r.load
 	var goods: Array = (l.get("goods", []) as Array).duplicate(true)
 	var ph: int = fleet.phase(r, tick)
+	var over: bool = ph == Ships.Ph.WAITING
+	var full: bool = over and bodies.has(int(r.to)) and Manifest.crowded(bodies[int(r.to)], int(r.pid), l)
 	return {"id": int(r.id), "owner": int(r.pid), "from": int(r.from), "to": int(r.to), "start": int(r.t0), "end": int(r.t1),
 		"phase": ph, "phase_name": Ships.PH_NAME[ph], "name": String(r.get("name", "Ship %d" % int(r.id))),
-		"pad": int(r.get("pad", 0)), "fuel": int(r.get("pad", 0)) > 0 or int(r.get("fuel", 0)) > 0, "at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
+		"pad": int(r.get("pad", 0)), "fuel": over or int(r.get("pad", 0)) > 0 or int(r.get("fuel", 0)) > 0, "full": full,
+		"at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
 		"soldiers": Manifest.soldiers_in(l), "goods": goods, "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
 
 func planets_of(pid: int) -> Array:

@@ -11,6 +11,8 @@ const Manifest = preload("res://sim/space/manifest.gd")
 const Census = preload("res://sim/space/census.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const PadTest = preload("res://tests/test_space_pad.gd")
+const Rest = preload("res://sim/space/rest.gd")
+const ShipTest = preload("res://tests/test_space_ship.gd")
 
 # --- Helpers ---------------------------------------------------------------------------------------------------------
 
@@ -224,3 +226,117 @@ func test_flights_saved_on_the_way_and_offline(t) -> void:
 	u.enqueue_net(Commands.player_online(0, 0))
 	u.step()
 	t.check(_here(u, 0) == [g[2]], "he comes back on the planet he flew to")
+
+# --- A full town -----------------------------------------------------------------------------------------------------
+
+## The hero and three of his people fly home from the other planet while home grows to `size`. -> [universe, planet away].
+static func _over_home(size: int, hero := true) -> Array:
+	var g := _game()
+	var u = g[0]
+	var to: int = g[2]
+	_do(u, Commands.space_load(0, g[1], {"hero": true, "people": _people(u, 5), "goods": [[Defs.Res.BREAD, 40]]}))
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	_do(u, Commands.space_launch(0, g[1], to, spot.x, spot.y))
+	_arrive(u, 2)
+	var ids: Array = u.bodies[to].player(0).colony.agents.map(func(a): return int(a.id)).slice(0, 3)
+	_do(u, Commands.space_load(0, -2, {"hero": hero, "people": ids, "goods": [[Defs.Res.BREAD, 5]]}), 0, to)
+	_do(u, Commands.space_launch(0, -2, 0), 0, to)
+	var c = u.home.colony
+	ShipTest._grow(u.home, 0, size - c.agents.size())
+	return [u, to]
+
+static func _copy(u):
+	var v = Universe.new()
+	var err = SaveSystem.from_json(SaveSystem.to_json(u, 1), v)
+	if not err.is_empty():
+		push_error(str(err))
+	return v
+
+func test_flights_full_town_lets_the_hero_down(t) -> void:
+	var g := _over_home(Defs.POP_MAX + 1)
+	var u = g[0]
+	var to: int = g[1]
+	var way: Dictionary = u.ship(2)
+	t.check(way.phase_name == "on the way" and way.people == 3 and way.hero and not way.full, "on the way home: %s" % [way])
+	t.check(u.home.colony.agents.size() == Defs.POP_MAX + 1, "home has %d" % u.home.colony.agents.size())
+	t.check(u.why_launch(0, -2, to) == Flights.E_NOT_HERE, "a ship on its way can't be sent on: %s" % u.why_launch(0, -2, to))
+	var was := _count(u)
+	var v = _copy(u)
+	for m in [u, v]:
+		_arrive(m, 2)
+		var r: Dictionary = m.ship(2)
+		t.check(_here(m, 0) == [0] and m.where(0) == 0, "the hero is down: %s, %d" % [_here(m, 0), m.where(0)])
+		t.check(r.get("phase_name") == "waiting" and r.people == 3 and not r.hero and r.goods == [[Defs.Res.BREAD, 5]] and r.full and r.fuel, "the others wait: %s" % [r])
+		t.check(Census.diff(was, _count(m)).is_empty(), "hero down: %s" % [Census.diff(was, _count(m))])
+		t.check(m.home.events.has(Flights.HERO_ONLY), "he is told why")
+	t.check(_hash(u) == _hash(v), "the saved copy did the same")
+	var w = _copy(u)
+	t.check(_hash(w) == _hash(u), "a ship that waits is saved as it is")
+	# Sent on, saved again on the way, and down at the other town.
+	for m in [u, w]:
+		t.check(m.why_launch(0, -2, 0) != "" and m.why_launch(0, -2, to) == "", "it may go back: %s" % m.why_launch(0, -2, to))
+		_do(m, Commands.space_launch(0, -2, to))
+		var r: Dictionary = m.ship(2)
+		t.check(r.phase_name == "on the way" and r.from == 0 and r.to == to and r.end - r.start == m.trip_ticks(0, to), "sent on: %s" % [r])
+	t.check(_hash(w) == _hash(u), "sent on alike")
+	w = _copy(u)
+	for m in [u, w]:
+		if m.asleep(to):
+			Rest.wake(m, to)
+		_arrive(m, 2)
+		t.check(m.bodies[to].player(0).colony.agents.size() == 5 and m.ship(2).get("people", 0) == 0, "landed with everybody: %s" % [m.ship(2)])
+		t.check(m.where(0) == 0 and _here(m, 0) == [0], "the hero stayed at home")
+		t.check(Census.diff(was, _count(m)).is_empty(), "sent on and landed: %s" % [Census.diff(was, _count(m))])
+	t.check(_hash(w) == _hash(u), "landed alike")
+
+func test_flights_full_town_and_no_hero(t) -> void:
+	var g := _over_home(Defs.POP_MAX + 1, false)
+	var u = g[0]
+	var was := _count(u)
+	_arrive(u, 2)
+	t.check(u.ship(2).phase_name == "waiting" and u.ship(2).people == 3, "nobody gets out: %s" % [u.ship(2)])
+	var c = u.home.colony
+	var near: Vector2i = Manifest.near_town(u.home, 0, u.fleet.ship(2).load)
+	t.check(near.x >= 0, "there is a place near the town")
+	_do(u, Commands.space_land(0, 2, near.x, near.y))
+	t.check(u.ship(2).phase_name == "waiting" and u.ship(2).at == near, "a place he picks stays picked: %s" % [u.ship(2)])
+	t.check(Census.diff(was, _count(u)).is_empty(), "it waits: %s" % [Census.diff(was, _count(u))])
+	c._kill(c.agents.back(), "a test")
+	was = _count(u)
+	u.tick += 1
+	Flights.fly(u)
+	t.check(c.agents.size() == Defs.POP_MAX + 3 and u.ship(2).get("people", 0) == 0, "room again: it lands by itself, %d in town" % c.agents.size())
+	t.check(Census.diff(was, _count(u)).is_empty(), "landed: %s" % [Census.diff(was, _count(u))])
+
+# --- A full store ----------------------------------------------------------------------------------------------------
+
+## Goods the town has no room for stay in the ship, and come out when there is room.
+func test_flights_goods_wait_for_room(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var to: int = g[2]
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	_do(u, Commands.space_load(0, g[1], {"people": _people(u, 2), "goods": [[Defs.Res.BREAD, 5]]}))
+	_do(u, Commands.space_launch(0, g[1], to, spot.x, spot.y))
+	_arrive(u, 1)
+	var c = u.bodies[to].player(0).colony
+	PadTest._pad(u.home)["rk"] = {"s": Pad.STEPS.size(), "n": 0}
+	_do(u, Commands.space_load(0, g[1], {"goods": [[Defs.Res.BREAD, 40]]}))
+	spot = u.good_spots(to, 0)[0]
+	_do(u, Commands.space_launch(0, g[1], to, spot.x, spot.y))
+	c.stock[Defs.Res.STONE] += c.storage_free() - 7
+	var was := _count(u)
+	var id: int = u.fleet.next_id - 1
+	_arrive(u, id)
+	t.check(c.stock[Defs.Res.BREAD] == 12 and u.ship(id).get("goods") == [[Defs.Res.BREAD, 33]], "7 fit, 33 stay aboard: %d in store, %s" % [c.stock[Defs.Res.BREAD], u.ship(id)])
+	t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
+	var h := _hash(u)
+	var w = _copy(u)
+	t.check(_hash(w) == h, "saved as it is")
+	for m in [u, w]:
+		_do(m, Commands.space_unload(0, -id), 0, to)
+		t.check(m.ship(id).get("goods") == [[Defs.Res.BREAD, 33]], "still no room")
+		m.bodies[to].player(0).colony.stock[Defs.Res.STONE] = 0
+		_do(m, Commands.space_unload(0, -id), 0, to)
+		t.check(m.bodies[to].player(0).colony.stock[Defs.Res.BREAD] == 45 and m.ship(id).get("goods", []) == [], "now all of it: %s" % [m.ship(id)])
+	t.check(_hash(w) == _hash(u), "alike after a load")

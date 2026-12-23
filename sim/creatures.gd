@@ -52,7 +52,8 @@ var night_ticks := 0        # ticks since nightfall (first stalker waits a littl
 
 var _fires: Array = []      # derived each tick: finished campfire tiles (every colony's, pid order)
 # Derived at the top of every step() (not saved; heroes do not move and presence does not change inside a step):
-# the PRESENT players in pid order, with their hero tile / hero position (SUB) / home tile / home centre (SUB).
+# the PRESENT players (and those elsewhere in space, see _scan_players) in pid order, with their hero tile / hero
+# position (SUB) / home tile / home centre (SUB).
 var _pres := PackedInt32Array()
 var _hero_t: Array[Vector2i] = []
 var _hero_s: Array[Vector2i] = []
@@ -112,7 +113,7 @@ func step(sim) -> void:
 	for c in gone:
 		list.erase(c)
 
-## Two or more players, or one who is offline: every present player, in pid order.
+## Two or more players, or one who is offline or on another planet: every present player, in pid order.
 func _step_mp(sim) -> void:
 	refresh(sim)
 	_scan_players(sim)
@@ -156,12 +157,14 @@ func refresh(sim) -> void:
 			_fires.append_array(p.colony.campfire_tiles())
 
 ## The present players' heroes and homes for this step (see _pres). The acting player's live hero is the compat one.
+## SPACE: a player whose hero is on another planet counts too (Sim.online): his hunters need the herds round his home.
+## His own place in the lists is his home then, and nothing runs from him or to him (_nearest_hero, _hero_ok).
 func _scan_players(sim) -> void:
 	# Written in place (resized only when the present count changes): no per-tick allocations at N=1.
 	var ps: Array = sim.players
 	var n := 0
 	for p in ps:
-		if p.present and p.colony != null:
+		if p.colony != null and sim.online(p.pid):
 			n += 1
 	if n != _pres.size():
 		_pres.resize(n)
@@ -172,14 +175,16 @@ func _scan_players(sim) -> void:
 	var act: int = sim.acting
 	var i := 0
 	for p in ps:
-		if not p.present or p.colony == null:
+		if p.colony == null or not sim.online(p.pid):
 			continue
+		var h: Vector2i = p.colony.home
 		var hs: Vector2i
-		if p.pid == act:
+		if not p.present:
+			hs = Vector2i(h.x * SUB + SUB / 2, h.y * SUB + SUB / 2)
+		elif p.pid == act:
 			hs = Vector2i(sim.hero_x, sim.hero_y)
 		else:
 			hs = Vector2i(p.hero.x, p.hero.y)
-		var h: Vector2i = p.colony.home
 		_pres[i] = p.pid
 		_hero_s[i] = hs
 		_hero_t[i] = Vector2i(hs.x / SUB, hs.y / SUB)
@@ -235,7 +240,7 @@ func _nearest_hero(sim, x: int, y: int, up: bool) -> int:
 	var best_d := 0
 	var many: bool = _pres.size() > 1
 	for i in _pres.size():
-		if up and _hero_down(sim, _pres[i]):
+		if not sim.players[_pres[i]].present or (up and _hero_down(sim, _pres[i])):
 			continue
 		var d: int = _sub_dist(x, y, _hero_s[i].x, _hero_s[i].y) if many else 0
 		if best < 0 or d < best_d:
@@ -380,18 +385,18 @@ static func _boxed(col, p: Vector2i, goals: Dictionary) -> bool:
 ## The area = every reach check's area at once: the crate's ring plus the two far corners of the spot square
 ## (home +- HERD_R_MAX), so any spot's area lies inside it. Time only: labels and generated terrain are caches; the
 ## checks' answers and every search's result are a pure function of the world.
-## mp-creatures: every present player's home area in pid order, still one chunk per call (the first with work).
+## mp-creatures: every online player's home area in pid order, still one chunk per call (the first with work).
 ## Reads sim.players itself (not _pres): tests call it on its own.
 func _warm_home(sim) -> void:
 	_warm_ready = true
 	var n := 0
 	for q in sim.players:
-		if q.present and q.colony != null:
+		if q.colony != null and sim.online(q.pid):
 			n += 1
 	if count(C.GRAZER) >= Defs.GRAZER_MAX * n:
 		return
 	for q in sim.players:
-		if not q.present or q.colony == null:
+		if q.colony == null or not sim.online(q.pid):
 			continue
 		var col = q.colony
 		if col.buildings.is_empty():

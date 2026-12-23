@@ -22,6 +22,7 @@ const LOOK := 60           # ticks between two looks at who may sleep
 const CALL := 30           # an order to a sleeping planet wakes it after this long (1 s: time to read it on a worker)...
 const STAY := 5400         # ...and it stays awake this long after that (3 min)
 const HELD_MAX := 64       # orders that wait for one planet
+const ORDERS_MAX := 16 * HELD_MAX   # ship orders in a save that run on the next tick: more than planets waking together hand over
 const NEAR := 2 * Defs.COLONY_RADIUS   # an enemy this near a town keeps the planet awake
 
 const E_NO_TOWN := "You have no town on %s."
@@ -219,8 +220,12 @@ static func _news(u, id: int, news: Dictionary) -> void:
 
 ## The awake planets other than `but` where this player's town is in a raid, a war or a fight (game/sleep.gd wakes him).
 static func trouble(u, pid: int, but: int) -> Array:
-	return u.ids.filter(func(id): return id != but and u.bodies[id].player(pid) != null
-		and u.bodies[id].players[pid].colony != null and _fight(u.bodies[id]) != "")
+	var out: Array = []
+	for id: int in u.ids:
+		var p = u.bodies[id].player(pid)
+		if id != but and p != null and p.colony != null and _fight(u.bodies[id]) != "":
+			out.append(id)
+	return out
 
 ## An order for a sleeping planet: it waits, and the planet wakes for it.
 static func hold(u, id: int, cmd: Dictionary) -> void:
@@ -268,7 +273,7 @@ static func canonical(u) -> Array:
 	var out: Array = []
 	for id: int in nap_ids(u):
 		var n: Dictionary = u.naps[id]
-		out.append([id, n.hash, n.sum, n.since, n.wake, n.held.size()])
+		out.append([id, n.hash, n.sum, n.since, n.wake, texts(n.held)])
 	var ids: Array = u.awake_rows.keys()
 	ids.sort()
 	for id: int in ids:
@@ -318,6 +323,15 @@ static func from_save(u, sp: Dictionary) -> void:
 		u.told[int(e[0])][int(e[1])] = {"tick": int(e[2]), "ticks": int(e[3]), "goods": e[4].map(func(g): return [int(g[0]), int(g[1])]),
 			"came": int(e[5]), "born": int(e[6]), "hungry": int(e[7])}
 
+## Waiting orders for the hash: the same text whatever order their keys came in, and before and after a save.
+static func texts(orders: Array) -> Array:
+	return orders.map(func(c): return JSON.stringify(_ints(c), "", true))
+
+## Is this a list of at most `most` orders, each with its type in words?
+static func _orders_ok(l, most: int) -> bool:
+	return typeof(l) == TYPE_ARRAY and l.size() <= most \
+			and l.all(func(c): return typeof(c) == TYPE_DICTIONARY and typeof(c.get("type")) == TYPE_STRING)
+
 ## An order's numbers are whole: a save hands them over as 3.0.
 static func _ints(v):
 	if v is Array:
@@ -336,6 +350,8 @@ static func problem(sp: Dictionary, most: int) -> String:
 	for key in ["naps", "beside", "news"]:
 		if typeof(sp.get(key, [])) != TYPE_ARRAY:
 			return BAD
+	if not _orders_ok(sp.get("orders", []), ORDERS_MAX):
+		return "bad ship orders in the save"
 	var last := 0
 	var awake: Array = sp["bodies"].map(func(e): return int(e[0]))
 	for e in sp.get("naps", []):
@@ -344,8 +360,7 @@ static func problem(sp: Dictionary, most: int) -> String:
 		last = int(e[0])
 		var n: Dictionary = e[1]
 		if typeof(n.get("text")) != TYPE_STRING or not ["hash", "since", "wake"].all(func(k): return _whole(n.get(k))) \
-				or typeof(n.get("held")) != TYPE_ARRAY or n.held.size() > HELD_MAX or not _books(n.get("books"), false) \
-				or not n.held.all(func(c): return typeof(c) == TYPE_DICTIONARY and typeof(c.get("type")) == TYPE_STRING):
+				or not _orders_ok(n.get("held"), HELD_MAX) or not _books(n.get("books"), false):
 			return BAD
 		var why := String(Books.read(n.text).why)
 		if why != "":

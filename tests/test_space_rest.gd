@@ -85,6 +85,59 @@ func test_rest_sleeps_and_wakes_for_an_order(t) -> void:
 	two = _reload(u)
 	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "saved awake (%s)" % two[0])
 
+## Review of 12-22: the ship orders a planet hands over as it wakes run on the NEXT tick, so a save, a join or a resync on
+## this one has to carry them. Once with the clock running, once in a pause.
+func test_rest_an_order_is_kept_on_the_turn_it_wakes(t) -> void:
+	for still in [false, true]:
+		var g := _away()
+		var u = g[0]
+		var to: int = g[1]
+		var at := "in a pause" if still else "running"
+		var pad := F._rocket(u)
+		F._do(u, Commands.space_load(0, pad, {"people": F._people(u, 1), "goods": [[Defs.Res.BREAD, 40]]}))
+		F._do(u, Commands.space_launch(0, pad, to))
+		var id: int = u.fleet.rows[0].id
+		F._arrive(u, id)
+		for i in 3 * Rest.SOON:
+			if not u.asleep(to):
+				u.step()
+		t.check(u.asleep(to) and int(u.ship(id).get("from", -1)) == to, "asleep, his ship stands there (%s): '%s'" % [at, "" if u.asleep(to) else Rest.why_awake(u, to)])
+		u.paused = still
+		F._do(u, Commands.space_load(0, -id, {"goods": [[Defs.Res.BREAD, 7]]}), 0, to)
+		for i in Rest.CALL + 2:
+			if u.asleep(to):
+				u.step()
+		t.check(u.bodies.has(to) and u._orders.size() == 1 and u.ship(id).goods.is_empty(), "awake this very turn, the order comes next (%s)" % at)
+		var two := _reload(u)
+		var v = two[1]
+		t.check(two[0] == "" and v._orders.size() == 1 and F._hash(v) == F._hash(u), "the save has it (%s) %s" % [at, two[0]])
+		var other = _reload(u)[1]
+		if not other._orders.is_empty():
+			other._orders[0].want.goods[0][1] = 8
+		t.check(other.space_hash() != u.space_hash(), "another order is another hash (%s)" % at)
+		for w in [u, v]:
+			w.apply_due()
+			t.check(w._orders.is_empty() and w.ship(id).goods == [[Defs.Res.BREAD, 7]], "seven loaves aboard (%s): %s" % [at, w.ship(id).goods])
+			w.paused = false
+			_steps(w, 5)
+		t.check(F._hash(v) == F._hash(u), "and both go on alike (%s)" % at)
+		for bad in [{}, "x", [1], [{}], [{"type": 3}]]:
+			var d: Dictionary = JSON.parse_string(SaveSystem.to_json(u, 1))
+			d.sim.space["orders"] = bad
+			t.check(SaveSystem.from_json(JSON.stringify(d), Universe.new()) != "", "refused: %s" % [bad])
+
+## The first ship order of a game, saved before it ran. A game with none has nothing new in its save.
+func test_rest_the_first_order_of_all_is_saved_too(t) -> void:
+	var g := F._game()
+	var u = g[0]
+	t.check(not u.to_dict().has("space"), "no space in the save yet")
+	u.send(0, Commands.space_load(0, g[1], {"hero": true}))
+	var two := _reload(u)
+	for w in [u, two[1]]:
+		w.step()
+		t.check(w.fleet.rows.size() == 1 and w.where(0) == -1, "aboard %s" % two[0])
+	t.check(F._hash(two[1]) == F._hash(u), "the same on both")
+
 ## Finding 6: Books asks only about a charter. A hero, a visitor, a raid, a fight or a ship keep a planet awake too.
 func test_rest_who_keeps_it_awake(t) -> void:
 	var g := _away()
