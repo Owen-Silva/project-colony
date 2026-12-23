@@ -216,3 +216,22 @@ func test_level_nums_refund_by_level(t) -> void:
 		_eq(t, got, int(want[r]) * Defs.DECONSTRUCT_REFUND_PCT / 100, "refund of good %d" % r)
 		more += got - int(one[r]) * Defs.DECONSTRUCT_REFUND_PCT / 100
 	t.check(more > 0, "that is more than a level 1 sawmill gives (%d more)" % more)
+
+func test_level_nums_raid_wealth_by_level(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	var c = s.colony
+	c.tech.unlock_all()
+	var b = _grown(s, "sawmill", 1)
+	if b == null:
+		t.check(false, "no room for a sawmill")
+		return
+	var stock: int = c.stock_total()
+	var w1: int = Sim._raid_wealth(c) - stock
+	b["up"] = 3
+	Levels.finish_upgrade(c, b)
+	var w3: int = Sim._raid_wealth(c) - c.stock_total()
+	var more := 0
+	for r in Defs.RES_COUNT:
+		more += int(Levels.cost("sawmill", 3)[r]) - int(Defs.bdef("sawmill").cost[r])
+	t.check(more > 0 and absi(w3 - w1 - more / 2) <= 1, "bandits see half of what level 3 cost (%d to %d, %d more goods)" % [w1, w3, more])

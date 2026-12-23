@@ -3319,7 +3319,7 @@ func _raids_event() -> void:
 static func _raid_wealth(c) -> int:
 	var w := 0
 	for b in c.buildings:
-		for v in Defs.bdef(b.kind).get("cost", []):
+		for v in (Levels.cost_of(b) if b.has("lv") else Defs.bdef(b.kind).get("cost", [])):   # level-nums: its own level's
 			w += int(v)
 	return c.stock_total() + w / 2
 
