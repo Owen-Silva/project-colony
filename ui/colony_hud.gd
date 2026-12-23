@@ -34,6 +34,7 @@ const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: t
 const OwnView = preload("res://game/ownership_view.gd")     # lane owner-panel: who owns a building
 const BusinessPage = preload("res://ui/econ/page_business.gd")   # lane owner-panel: its staff words
 const AutomationPanel = preload("res://ui/automation_panel.gd")
+const Automation = preload("res://sim/automation.gd")       # read-only (in_cap)
 const Levels = preload("res://sim/levels.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")     # v0.2.4 LV-D: level, next level, Upgrade / Cancel
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
@@ -53,9 +54,9 @@ const ColonySim = preload("res://sim/colony.gd")             # lane fix-1222: co
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 ## Lane fs-rc (3b): plus a firm building's state in a chartered town (fs-fix-econ #4, HostColony.FIRM_WHY + "firm
 ## resting"; tests/test_fs_rc.gd keeps the two lists in step).
-const INFO_MIN := 33   # art px: three lines of a building's details always show (they scroll in a panel too tall to fit)
 const MID_CLEAR := 80  # art px: a scrolling middle part at least this tall keeps the panel above the hotbar, else it may cover it
 const MID_MIN := 24    # art px: the scrolling middle part is never shorter
+const INFO_MIN := 33   # art px: three lines of a building's details always show (they scroll in a panel too tall to fit)
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn", "firm setting up", "firm at work: sells at market", "firm resting: no buyers",
 	"firm resting: short of money", "firm closing down", "firm resting"]
@@ -147,10 +148,10 @@ var tip: Label
 var _tip_box: PanelContainer
 var _title: Label
 var _info: Label
-var _info_box: ScrollContainer   # holds _info; scrolls it when the whole panel can't fit under the badge
 var _mid_box: ScrollContainer    # details, crew, automation, levels: scrolls when even short details leave the panel past the screen
 var _mid: VBoxContainer
 var _to_levels := false          # the level details were just unfolded: scroll to them
+var _info_box: ScrollContainer   # holds _info; scrolls it when the whole panel can't fit under the badge
 var _alert: Label                  # red line above the info: colonists can't reach this building (simfix4 "unreachable")
 var _alert_fix: Button             # lane simp-a: the red line's next step, "Place dock" (shown with NO_CREW_ROUTE only)
 var _workers_row: HBoxContainer
@@ -1258,7 +1259,6 @@ func _build_panel() -> void:
 	_alert_fix.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_alert_fix.visible = false
 	_alert_fix.pressed.connect(func(): place_pressed.emit("dock"))
-	_info_box = ScrollContainer.new()            # passes its text's height through until the panel is too tall (_fit_info)
 	_mid_box = ScrollContainer.new()             # panel-1222: everything between the title and the action buttons
 	_mid_box.name = "MidBox"
 	_mid_box.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1268,6 +1268,7 @@ func _build_panel() -> void:
 	_mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_sep(_mid, 2)
 	_mid_box.add_child(_mid)
+	_info_box = ScrollContainer.new()            # passes its text's height through until the panel is too tall (_fit_info)
 	_info_box.name = "InfoBox"
 	_info_box.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_info_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1391,7 +1392,6 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 		var above := floorf(bottom.position.y - gap - top - rest)
 		if above >= minf(full, GameTheme.px(INFO_MIN)):
 			room = minf(room, above)
-	if full <= room or not _info.visible:
 	# panel-1222: even the shortest details leave it past the screen (a crew, automation and level details together):
 	# the whole middle part scrolls instead, and the title, the red lines and the action buttons stay.
 	if room < (minf(full, GameTheme.px(INFO_MIN)) if _info.visible else 0.0):
@@ -1426,6 +1426,7 @@ func _scroll_mid(used: float, x: float, sz: Vector2, bottom: Rect2, info_on: boo
 	return true
 
 func _scroll_info(full: float, room: float, on: bool) -> bool:
+	if full <= room or not _info.visible:
 		if on:
 			_info_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 			_info_box.custom_minimum_size.y = 0.0
@@ -1527,9 +1528,9 @@ func show_building(sim, id: int) -> void:
 		charter.show_building(sim, id)
 		levels.show_building(sim, id)
 		_info_box.scroll_vertical = 0
-	else:
 		_mid_box.scroll_vertical = 0
 		_to_levels = false
+	else:
 		auto.refresh(sim)                # refresh() calls this 4x a second while the panel is open
 		charter.refresh(sim)
 		levels.refresh(sim)
@@ -1882,6 +1883,7 @@ static func building_lines(sim, b: Dictionary) -> Array:
 		if cs0 != "":
 			lines.append(cs0)
 		return lines
+	d = Levels.row(b)   # panel-1222: what it has at the level it stands at (beds, store, pace), not its first one
 	if String(b.kind) == Outposts.KIND:   # v0.2.3 outposts: what waits here for the porters / ports to carry home
 		lines.append_array(outpost_lines(c, b))
 	var cs := crew_sail_line(c, b)        # v0.2.3 crew boats: an island claim's workers / porters sail
@@ -1932,10 +1934,12 @@ static func building_lines(sim, b: Dictionary) -> Array:
 		var i_r := int(rc["in"])
 		var o_r := int(rc["out"])
 		lines.append("%s waiting: %d/%d (+%d coming)" % [_rname(i_r).capitalize(), int(b.inp[i_r]),
-			int(rc.get("cap", Defs.SAWMILL_INPUT_CAP)), int(b.inp_inc[i_r])])
-		lines.append("%s -> %s (%.0f s per worker)" % [_nres(int(rc.in_n), i_r), _nres(int(rc.out_n), o_r),
-			float(rc.ticks) / Defs.TICK_RATE])
-		if int(b.inp[i_r]) + int(b.inp_inc[i_r]) < int(rc.in_n) and int(c.stock[i_r]) < int(rc.in_n):
+			Automation.in_cap(b), int(b.inp_inc[i_r])])
+		var bt := Levels.batch_of(d)
+		var in_n := int(rc.in_n) * bt
+		lines.append("%s -> %s (%.0f s per worker)" % [_nres(in_n, i_r), _nres(int(rc.out_n) * bt, o_r),
+			float(rc.ticks) * 100.0 / Levels.speed_of(d) / Defs.TICK_RATE])
+		if int(b.inp[i_r]) + int(b.inp_inc[i_r]) < in_n and int(c.stock[i_r]) < in_n:
 			lines.append("Needs %s in storage." % _rname(i_r))
 	if d.has("pen"):
 		var herd := int(b.get("herd", 0))
@@ -1969,26 +1973,27 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		var cr: Dictionary = d.craft
 		var ins: Array = []
 		var waiting: Array = []
+		var bt := Levels.batch_of(d)   # a level's cycle: bt x every input and output, at its speed (sim/industry.gd)
 		for p in cr.ins:
 			var r := int(p[0])
-			ins.append(_nres(int(p[1]), r))
+			ins.append(_nres(int(p[1]) * bt, r))
 			var inc := int(b.inp_inc[r])
 			waiting.append(_nres(int(b.inp[r]), r) + (" (+%d)" % inc if inc > 0 else ""))
-		var secs := float(cr.ticks) / Defs.TICK_RATE
+		var secs := float(cr.ticks) * 100.0 / Levels.speed_of(d) / Defs.TICK_RATE
 		match str(cr.out):
 			"deposit":
 				var ore := int(b.get("ore", -1))
 				var dep := int(b.get("dep", -1))
 				lines.append("Digs %s: %d left in the deposit" % [_rname(ore), c.deposit_left(dep)] if ore >= 0 and dep >= 0 					else "No ore or coal under it: " + DEPOSIT_NEXT["no deposit"])
-				lines.append("1 per %.0f s per worker" % secs)
+				lines.append("%d per %.0f s per worker" % [int(cr.out_n) * bt, secs])
 			"research":
 				var cur: String = c.tech.current
 				lines.append("Research: %s  %d / %d pts" % [c.tech.name_of(cur), c.tech.progress(cur), c.tech.cost(cur)] if cur != "" 					else "Research: none set (R opens the tech tree)")
-				lines.append("%s -> %d pts (%.0f s per worker)" % [" + ".join(ins), int(cr.out_n), secs])
+				lines.append("%s -> %d pts (%.0f s per worker)" % [" + ".join(ins), int(cr.out_n) * bt, secs])
 			"fuel":
 				lines.append("Fuel %d s  (1 coal = %d s, max %d s)" % [int(b.get("fuel", 0)), int(cr.out_n), Defs.GEN_FUEL_MAX])
 			_:
-				lines.append("%s -> %s (%.0f s per worker)" % [" + ".join(ins), _nres(int(cr.out_n), int(cr.out)), secs])
+				lines.append("%s -> %s (%.0f s per worker)" % [" + ".join(ins), _nres(int(cr.out_n) * bt, int(cr.out)), secs])
 		if not waiting.is_empty():
 			lines.append("Waiting: " + ", ".join(waiting))
 	if Power.is_node(b):

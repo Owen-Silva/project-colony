@@ -347,7 +347,7 @@ static func add_pick(sim, bid: int) -> Dictionary:
 				if int(q.get("bid", 0)) == bid:
 					n += 1
 	if n >= cap:
-		return {"aid": 0, "why": FULL % [String(Defs.bdef(b.kind).name), mini(n, cap), cap]}
+		return {"aid": 0, "why": FULL % [String(Levels.row(b).name), mini(n, cap), cap]}
 	if col.cit == null:
 		return {"aid": 0, "why": NO_CREW}
 	var ids = col.cit.crew_ids()
