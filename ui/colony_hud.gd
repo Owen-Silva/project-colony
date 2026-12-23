@@ -54,6 +54,8 @@ const ColonySim = preload("res://sim/colony.gd")             # lane fix-1222: co
 ## Lane fs-rc (3b): plus a firm building's state in a chartered town (fs-fix-econ #4, HostColony.FIRM_WHY + "firm
 ## resting"; tests/test_fs_rc.gd keeps the two lists in step).
 const INFO_MIN := 33   # art px: three lines of a building's details always show (they scroll in a panel too tall to fit)
+const MID_CLEAR := 80  # art px: a scrolling middle part at least this tall keeps the panel above the hotbar, else it may cover it
+const MID_MIN := 24    # art px: the scrolling middle part is never shorter
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn", "firm setting up", "firm at work: sells at market", "firm resting: no buyers",
 	"firm resting: short of money", "firm closing down", "firm resting"]
@@ -146,6 +148,9 @@ var _tip_box: PanelContainer
 var _title: Label
 var _info: Label
 var _info_box: ScrollContainer   # holds _info; scrolls it when the whole panel can't fit under the badge
+var _mid_box: ScrollContainer    # details, crew, automation, levels: scrolls when even short details leave the panel past the screen
+var _mid: VBoxContainer
+var _to_levels := false          # the level details were just unfolded: scroll to them
 var _alert: Label                  # red line above the info: colonists can't reach this building (simfix4 "unreachable")
 var _alert_fix: Button             # lane simp-a: the red line's next step, "Place dock" (shown with NO_CREW_ROUTE only)
 var _workers_row: HBoxContainer
@@ -1254,24 +1259,35 @@ func _build_panel() -> void:
 	_alert_fix.visible = false
 	_alert_fix.pressed.connect(func(): place_pressed.emit("dock"))
 	_info_box = ScrollContainer.new()            # passes its text's height through until the panel is too tall (_fit_info)
+	_mid_box = ScrollContainer.new()             # panel-1222: everything between the title and the action buttons
+	_mid_box.name = "MidBox"
+	_mid_box.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_mid_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(_mid_box)
+	_mid = VBoxContainer.new()
+	_mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(_mid, 2)
+	_mid_box.add_child(_mid)
 	_info_box.name = "InfoBox"
 	_info_box.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_info_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	v.add_child(_info_box)
+	_mid.add_child(_info_box)
 	_info = _label(_info_box, 13)
 	_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_wrap(_info)
 	_workers_row = HBoxContainer.new()
-	v.add_child(_workers_row)
+	_mid.add_child(_workers_row)
 	_label(_workers_row, 15).text = "Workers "
 	_button(_workers_row, " - ").pressed.connect(func(): workers_delta.emit(-1))
 	_workers_label = _label(_workers_row, 15)
 	_button(_workers_row, " + ").pressed.connect(func(): workers_delta.emit(1))
 	auto = AutomationPanel.new()
-	v.add_child(auto)
+	_mid.add_child(auto)
 	auto.command.connect(func(cmd: Dictionary): command.emit(cmd))
 	levels = LevelsPanel.new()
-	v.add_child(levels)
+	_mid.add_child(levels)
+	levels.acts.reparent(v, false)               # Upgrade / Cancel and their red lines stay below the scrolling part
+	levels.badge.pressed.connect(func(): _to_levels = levels.visible)
 	_title.get_parent().add_child(levels.badge)   # v0.2.4 LV-D: the "L2" chip before the name folds the section
 	_title.get_parent().move_child(levels.badge, 0)
 	levels.command.connect(func(cmd: Dictionary): command.emit(cmd))
@@ -1279,7 +1295,7 @@ func _build_panel() -> void:
 	v.add_child(charter)
 	charter.command.connect(func(cmd: Dictionary): command.emit(cmd))
 	charter.changed.connect(_charter_changed)
-	ports_row = LinesPanel.hook(self, v)
+	ports_row = LinesPanel.hook(self, _mid)
 	rent_store = _button(v, "Rent out spare space")
 	rent_store.name = "RentStore"
 	rent_store.visible = false
@@ -1362,7 +1378,10 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 			top = maxf(top, t.end.y + GameTheme.px(2))
 	var full := _info.get_combined_minimum_size().y
 	var on := _info_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
-	var rest := panel.get_combined_minimum_size().y - _info_box.get_combined_minimum_size().y
+	var info_now := _info_box.get_combined_minimum_size().y
+	var mid_full := _mid.get_combined_minimum_size().y
+	var pinned := panel.get_combined_minimum_size().y - _mid_box.get_combined_minimum_size().y   # title, red lines, action buttons
+	var rest := pinned + mid_full - info_now
 	var room := floorf(root.size.y - GameTheme.px(2) - top - rest)
 	# Over the hotbar / pack box the room ends above it (an unpowered shop its workers can't reach, with a fire, covered
 	# the pack box by 14 px at 1920x1080). Not when even the shortest details can't clear it (the minimap showing).
@@ -1373,6 +1392,40 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 		if above >= minf(full, GameTheme.px(INFO_MIN)):
 			room = minf(room, above)
 	if full <= room or not _info.visible:
+	# panel-1222: even the shortest details leave it past the screen (a crew, automation and level details together):
+	# the whole middle part scrolls instead, and the title, the red lines and the action buttons stay.
+	if room < (minf(full, GameTheme.px(INFO_MIN)) if _info.visible else 0.0):
+		return _scroll_mid(top + pinned, x, sz, bottom, on)
+	var mid_on := _mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+	if mid_on:
+		_mid_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		_mid_box.custom_minimum_size.y = 0.0
+	return _scroll_info(full, room, on) or mid_on
+
+## The middle part scrolls in the room left between `used` (the top, title, red lines and buttons) and the hotbar, or
+## the screen's bottom when that would leave less than MID_CLEAR. True = the panel's height changed.
+func _scroll_mid(used: float, x: float, sz: Vector2, bottom: Rect2, info_on: bool) -> bool:
+	if info_on:
+		_info_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		_info_box.custom_minimum_size.y = 0.0
+	var h := floorf(root.size.y - GameTheme.px(2) - used)
+	var gap := GameTheme.px(2)
+	if bottom.has_area() and x < bottom.end.x + gap and x + sz.x > bottom.position.x - gap:
+		var above := floorf(bottom.position.y - gap - used)
+		if above >= GameTheme.px(MID_CLEAR):
+			h = above
+	h = maxf(h, GameTheme.px(MID_MIN))
+	var was := _mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+	if was and _to_levels:
+		_to_levels = false
+		_mid_box.set_deferred(&"scroll_vertical", int(levels.position.y))
+	if was and is_equal_approx(_mid_box.custom_minimum_size.y, h):
+		return info_on
+	_mid_box.custom_minimum_size.y = h
+	_mid_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	return true
+
+func _scroll_info(full: float, room: float, on: bool) -> bool:
 		if on:
 			_info_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 			_info_box.custom_minimum_size.y = 0.0
@@ -1475,6 +1528,8 @@ func show_building(sim, id: int) -> void:
 		levels.show_building(sim, id)
 		_info_box.scroll_vertical = 0
 	else:
+		_mid_box.scroll_vertical = 0
+		_to_levels = false
 		auto.refresh(sim)                # refresh() calls this 4x a second while the panel is open
 		charter.refresh(sim)
 		levels.refresh(sim)
