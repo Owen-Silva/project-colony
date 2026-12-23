@@ -367,8 +367,7 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 			sp = _sp[so[bio[base + lx]]]
 		match t:
 			T.FOREST:
-				var trees: Array = sp.tree if g2 else _trees
-				var name: String = trees[h % trees.size()]
+				var name: String = Bake.tree_at(sp, wx, wy, h) if g2 else _trees[h % _trees.size()]
 				var foot := Vector2(fx + (h % 7) - 3, fy + ((h >> 4) % 5) - 2)
 				_put(decor, _shadow_of.get(name, "shadow/xl"), foot, false, STILL)
 				if not hid:
@@ -443,8 +442,9 @@ func object_sprite(wx: int, wy: int, t: int) -> Array:
 	var boulders := _boulders
 	var stumps := _stumps
 	var bush := ["bush/berries", "bush/picked"]
+	var sp := {}
 	if not _sp.is_empty():
-		var sp: Dictionary = _sp[_planet.row_of[world.biome(posmod(wx, Defs.WORLD_W), wy)]]
+		sp = _sp[_planet.row_of[world.biome(posmod(wx, Defs.WORLD_W), wy)]]
 		trees = sp.tree
 		boulders = sp.boulder
 		stumps = sp.stump
@@ -453,7 +453,8 @@ func object_sprite(wx: int, wy: int, t: int) -> Array:
 		T.FOREST:
 			if trees.is_empty():
 				return []
-			return [trees[h % trees.size()], Vector2(16 + (h % 7) - 3, ROW_FOOT + ((h >> 4) % 5) - 2), (h >> 8) % 2 == 0]
+			var tree: String = trees[h % trees.size()] if sp.is_empty() else Bake.tree_at(sp, posmod(wx, Defs.WORLD_W), wy, h)
+			return [tree, Vector2(16 + (h % 7) - 3, ROW_FOOT + ((h >> 4) % 5) - 2), (h >> 8) % 2 == 0]
 		T.BUSH, T.BUSH_PICKED:
 			return [bush[0] if t == T.BUSH else bush[1], Vector2(16, ROW_FOOT + 2), h % 2 == 0]
 		T.BOULDER:
