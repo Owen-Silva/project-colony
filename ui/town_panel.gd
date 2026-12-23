@@ -20,9 +20,13 @@ const FireConfirm = preload("res://ui/fire_confirm.gd")
 
 const REFRESH_S := 0.25
 const W := 186.0                     # art px of text
-const WARN := Color(1.0, 0.62, 0.5)
-const GOOD := Color(0.72, 0.95, 0.62)
-const DIM := Color(1, 1, 1, 0.78)
+const W_PAPER := 262.0               # the paper: as wide as its three buttons
+const TOP := 46                      # art px the cards of the HUD take above ...
+const BOTTOM := 104                  # ... and the squads, health and hot bar below
+const WARN := EUI.BAD                # ink on parchment
+const GOOD := EUI.GOOD
+const DIM := GameTheme.TEXT_MUTED
+const UNEASY := Color("8a5200")
 const TAX_NAMES := ["None", "Light", "Full"]
 const T_LOOT := "Loot and leave"
 const T_KEEP := "Keep the town"
@@ -38,10 +42,11 @@ var body: VBoxContainer
 var later := {}                      # sid -> until of a paper I put away
 var _next := 0.0
 var _last := ""
+var _settle := 0                     # frames in which the card is laid out again (its words know their height after one)
 var _live: Dictionary = {}           # name -> the control that follows without a rebuild
 
 func _init() -> void:
-	layer = 5
+	layer = 7   # over the squads and the red lines of the HUD (6), under the full screens (8)
 	name = "TownPanel"
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -110,6 +115,11 @@ func town_at(tile: Vector2i) -> int:
 				return s
 	return -1
 
+## A town somebody took, or is choosing about.
+func any() -> bool:
+	var h = _towns()
+	return h != null and h.has_state()
+
 func has_card(p_sid: int) -> bool:
 	var h = _towns()
 	return h != null and (h.rows.has(p_sid) or (h.asks.has(p_sid) and int(h.asks[p_sid].pid) == me))
@@ -134,6 +144,9 @@ func dismiss() -> void:
 # --- Following the sim ---------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	if _settle > 0:
+		_settle -= 1
+		_place()
 	_next -= delta
 	if _next > 0.0 or sim == null:
 		return
@@ -176,9 +189,15 @@ func _refresh() -> void:
 func _layout() -> void:
 	if card == null:
 		return
+	_settle = 3
+	_place()
+
+## At the left, in the middle of what the HUD leaves free.
+func _place() -> void:
 	var k := GameTheme.ui_scale
 	card.reset_size()
-	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 6 * k)
+	var room := root.size.y - (TOP + BOTTOM) * k
+	card.position = Vector2(6 * k, maxf(TOP * k, TOP * k + roundf((room - card.size.y) * 0.5)))
 
 # --- The paper -----------------------------------------------------------------------------------
 
@@ -261,7 +280,7 @@ static func goods_text(l: Array) -> String:
 	return ", ".join(out)
 
 static func unrest_color(v: int) -> Color:
-	return GOOD if v < HT.UNREST_CALM else (Color(1.0, 0.85, 0.45) if v < 800 else WARN)
+	return GOOD if v < HT.UNREST_CALM else (UNEASY if v < 800 else WARN)
 
 func _build_panel(f: Dictionary) -> void:
 	title.text = f.town
@@ -332,7 +351,7 @@ func _label(parent: Node, nm: String, text: String, color = null) -> Label:
 func _wrap(parent: Node, nm: String, text: String, color = null) -> Label:
 	var l := _label(parent, nm, text, color)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	GameTheme.set_min(l, Vector2(W, 0))
+	GameTheme.set_min(l, Vector2(W_PAPER if paper else W, 0))
 	return l
 
 func _row(parent: Node) -> HBoxContainer:

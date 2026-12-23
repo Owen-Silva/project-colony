@@ -201,7 +201,7 @@ func list() -> Array:
 # --- Hover note --------------------------------------------------------------------------------
 
 ## The note for one mark: name and people, what was seen, when. Never live info for a site out of sight.
-static func note(sim, m: Dictionary) -> String:
+static func note(sim, m: Dictionary, me := 0) -> String:
 	var who := Contract.civ_title(sim, int(m.civ))
 	if who == Contract.FAR_NATION:
 		who = who.to_lower()
@@ -209,7 +209,8 @@ static func note(sim, m: Dictionary) -> String:
 	if m.capital:
 		head = "%s, capital of %s" % [m.name, who]
 	if sim.get("held_towns") != null and sim.held_towns.holder(int(m.sid)) >= 0:   # war-l6
-		head = "%s, held by %s" % [m.name, sim.held_towns._player(sim, sim.held_towns.holder(int(m.sid)))]
+		var pid: int = sim.held_towns.holder(int(m.sid))
+		head = "%s, your town" % m.name if pid == me else "%s, held by %s" % [m.name, sim.held_towns._player(sim, pid)]
 	if not m.known:
 		return "%s\nNot seen since this world was loaded" % head
 	var what: String

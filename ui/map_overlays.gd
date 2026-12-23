@@ -314,6 +314,8 @@ func _mouse_input(e: InputEvent) -> bool:
 		var sq := _press_squad(b.position, b.shift_pressed)
 		if sq >= 0:
 			chips.pick(sq, b.shift_pressed)
+			if _in_map() and _town_at(b.position) >= 0:   # war-l6: its garrison stands on the sign of a town I took
+				inspect_at(b.position)
 			return true
 		_box_start(b)
 		if chips.has_selection() and not b.shift_pressed:
@@ -373,6 +375,8 @@ func _send(cmd: Dictionary) -> bool:
 
 ## war-l6: the taken town under `sp` that has a card for me: its sign on the M map, a house of it in the world. -1 = none.
 func _town_at(sp: Vector2) -> int:
+	if not town.any():
+		return -1
 	if not _in_map():
 		return town.town_at(_tile_of(to_tile(sp)))
 	var m: Dictionary = CivMarks.mark_at(main.map_view, sim, sp, main.map_view._wp_px() + 1)

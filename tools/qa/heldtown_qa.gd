@@ -47,7 +47,9 @@ func _click_at(at: Vector2) -> void:
 ## The card is on the screen, and every word in it is inside the card.
 func _fits(what: String) -> void:
 	var box: Rect2 = _card().card.get_global_rect()
-	check(_card().is_open() and root.get_visible_rect().encloses(box), "%s: the card %s is on the screen" % [what, box])
+	var k := float(root.get_visible_rect().size.y) / 360.0
+	check(_card().is_open() and root.get_visible_rect().encloses(box) and box.position.y >= 45 * k and box.end.y <= 257 * k,
+		"%s: the card %s is on the screen, clear of the HUD" % [what, box])
 	for l in _card().card.find_children("*", "Control", true, false):
 		if (l is Label or l is Button) and l.is_visible_in_tree() and not box.grow(1).encloses(l.get_global_rect()):
 			check(false, "%s: %s '%s' sticks out" % [what, l.name, l.text])
@@ -177,6 +179,8 @@ func _village() -> void:
 	# Too few soldiers.
 	TT._gone(s, mine.slice(1))
 	mine = mine.slice(0, 1)
+	for u in s.army.squads.members[mine[0]].duplicate().slice(3):   # 3 are left: too few
+		s.army.kill(u)
 	r.unrest = 960
 	r.food = 50000000
 	r.ad = maxi(int(r.ad), 60000)

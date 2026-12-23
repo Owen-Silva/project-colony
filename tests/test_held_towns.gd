@@ -71,6 +71,9 @@ static func _day(s, sid: int, men := -1) -> void:
 	var r: Dictionary = s.held_towns.rows[sid]
 	s.held_towns._day(s, r, int(s.held_towns.guards(s)[sid]) if men < 0 else men, s.tick)
 
+static func _host(s, cid: int) -> int:
+	return int(s.civ_war.rows[cid].soldiers) if s.civ_war.rows.has(cid) else 0
+
 static func _st(s, cid: int, pid := 0) -> int:
 	return s.diplo.standing(cid, pid, s)
 
@@ -256,11 +259,12 @@ func test_day(t) -> void:
 	col.deposit_goods(Defs.Res.STONE, 1 << 20)
 	t.check(col.storage_free() == 0, "his storage is full")
 	var due := 0
+	var told := TW._news(s, "Your storage is full. ")
 	for i in 3:
 		_day(s, sid, 10)
 		due += TownFight._sum(r.last)
 	t.check(due > 0 and TownFight._sum(r.due) == due, "%d wait in the town, %d were due" % [TownFight._sum(r.due), due])
-	t.check(TW._news(s, "Your storage is full. ") == 1, "told once")
+	t.check(TW._news(s, "Your storage is full. ") == told + 1, "told once")
 	_same(t, s, "tax that waits")
 	# The first day some go, more from a broken town.
 	var gone := []
@@ -319,7 +323,7 @@ func test_rising(t) -> void:
 	b = TF._copy(s)
 	_day(b, sid, 0)
 	t.check(not b.held_towns.rows.has(sid) and b.civs.civs[cid].settlements.has(sid), "nobody there: it is theirs again")
-	r.clock = DAY - 30
+	r.clock = 0
 	r.unrest = 1000
 	var ad: int = r.ad
 	s.held_towns._rise(s, r, 5, s.tick)
@@ -391,6 +395,8 @@ func test_town_on_the_peace_paper(t) -> void:
 	var sid: int = w[2]
 	var peace := {"k": "peace", "s": 0, "n": 0, "res": ""}
 	var offer := Commands.diplo_offer(s.tick, cid, [peace, _town_term(sid)], 0, 0)
+	if not s.diplo.open_paper(cid, 0).is_empty():   # (they asked for peace when it fell)
+		s.diplo._close(s.diplo.open_paper(cid, 0), "lapsed", "late")
 	t.check(Diplo.offer_refusal(s, 0, offer) == "You can not give them that town now.", "not his yet: %s" % Diplo.offer_refusal(s, 0, offer))
 	_do(s, "keep", sid)
 	var r: Dictionary = s.held_towns.rows[sid]
@@ -430,6 +436,19 @@ func test_they_take_it_back(t) -> void:
 	for u in s.army.n:
 		if s.army.is_live(u) and s.army.faction[u] == AD.player_faction(0):
 			s.army.kill(u)
+	# Peace first: the garrison's fight ends, and a host raised for the war goes home.
+	var w0: Array = s.diplo._row(s, cid, 0)
+	w0[Diplo.WAR] = 0
+	w0[Diplo.GRUDGE] = 0
+	w0[Diplo.ST] = 0
+	s.diplo._after(s, s.tick)
+	var till: int = s.tick + 2 * DAY
+	while s.tick < till and (_host(s, cid) > 0 or s.town_fight.rows.has(sid)):
+		s.step()
+	t.check(_host(s, cid) == 0 and not s.town_fight.rows.has(sid) and s.held_towns.rows.has(sid), "quiet again: %s" % [s.civ_war.rows.get(cid)])
+	if not s.held_towns.rows.has(sid):
+		return
+	s.held_towns.rows[sid].unrest = 0
 	TW._rich(s, cid)
 	TW._anger(s, cid)
 	t.check(TW._go(t, s, s.tick + 6 * DAY, cid, CivWar.St.MUSTER), "they arm (state %d)" % TW._state(s, cid))

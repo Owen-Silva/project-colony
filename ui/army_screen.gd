@@ -1156,7 +1156,7 @@ static func town_rows(sim, me: int) -> Array:
 	for sid in h.towns_of(me):
 		var f: Dictionary = h.info(sim, sid)
 		var short: bool = int(f.men) < int(f.need)
-		var say := "%s: %s, %d of %d soldiers." % [f.town, f.word, f.men, f.need]
+		var say := "%s: %s. %d soldier%s there, %d needed." % [f.town, f.word, f.men, "" if int(f.men) == 1 else "s", f.need]
 		if f.rise:
 			say = "%s: its people are fighting you!" % f.town
 		elif short:

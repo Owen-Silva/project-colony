@@ -128,7 +128,7 @@ func scene_test_the_panel(t) -> void:
 	if row != null:
 		var line := String(row.find_child("TownLine", true, false).text)
 		f = s.held_towns.info(s, sid)
-		t.check(line.begins_with(String(f.town)) and line.contains("%d of %d soldiers" % [f.men, f.need]) and line.contains("rise in less than a day"), line)
+		t.check(line.begins_with(String(f.town)) and line.contains("%d soldier%s there, %d needed." % [f.men, "" if int(f.men) == 1 else "s", f.need]) and line.contains("rise in less than a day"), line)
 		var got := []
 		scr.show_town.connect(func(x: int): got.append(x))
 		row.find_child("TownShow", true, false).pressed.emit()

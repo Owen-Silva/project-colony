@@ -272,7 +272,7 @@ func scene_test_town_term(t) -> void:
 	var d := _last(s, c, cid)
 	t.check(String(d.get("state", "")) == "waiting" and int(d.terms[0][0]) == Diplo.TOWN and int(d.terms[0][2]) == sid, "the sim has it: %s" % d)
 	TC._run(s, s.tick + Diplo.ANSWER_TICKS)
-	t.check(String(d.state) == "signed" and not s.held_towns.rows.has(sid) and s.civs.civs[cid].settlements.has(sid), "signed, and the town is theirs again: %s %s" % [d.state, d.why])
+	t.check(String(d.state) == "done" and not s.held_towns.rows.has(sid) and s.civs.civs[cid].settlements.has(sid), "signed, and the town is theirs again: %s %s" % [d.state, d.why])
 	t.check(Diplo.standing_of(s, cid, c.me) > st, "they trust me more: %d, was %d" % [Diplo.standing_of(s, cid, c.me), st])
 	_same(t, s, c, "town given back")
 	c.host.queue_free()

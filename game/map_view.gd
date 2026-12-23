@@ -2487,7 +2487,7 @@ func _update_civ_tip() -> void:
 	if sid != _civ_tip_sid or (sid >= 0 and int(m.seen) != _civ_tip_seen):
 		_civ_tip_sid = sid
 		_civ_tip_seen = int(m.get("seen", -2))
-		_civ_tip_label.text = CivMarks.note(sim, m) if sid >= 0 else ""
+		_civ_tip_label.text = CivMarks.note(sim, m, me) if sid >= 0 else ""
 		if sid >= 0 and m.known and not m.ruins:      # war-l2: how many of that nation could fight
 			var fit := CivHosts.strength_line(sim, me, int(m.civ))
 			_civ_tip_label.text += "\n" + fit if fit != "" else ""

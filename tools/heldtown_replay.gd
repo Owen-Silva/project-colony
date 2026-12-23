@@ -70,7 +70,7 @@ func _drive(s) -> void:
 		for u in s.army.squads.members[sq]:
 			s.army.hp[u] = s.army.hpmax[u]
 			s.army.morale[u] = AD.MORALE_MAX
-	if day >= GONE_DAY and int(r.warn) == 0 and int(r.rise) == 0 and int(r.unrest) > Held.UNREST_WON and not ours.is_empty():
+	if day >= GONE_DAY and int(r.warn) == 0 and int(r.rise) == 0 and (int(r.unrest) > Held.UNREST_WON or day == GONE_DAY) and not ours.is_empty():
 		TF._gone(s, ours)
 	elif ours.is_empty() and (day < GONE_DAY or (int(r.warn) != 0 and int(r.clock) > DAY - 3000 and int(r.rise) == 0)):
 		TF._troops(s, 24 if day < GONE_DAY else 3, mid[0], mid[1])
