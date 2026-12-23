@@ -159,5 +159,14 @@ func from_dict(d: Dictionary) -> void:
 	rows = ints(sorted(d.get("rows", [])))
 	rows.sort_custom(func(a, b): return int(a.id) < int(b.id))
 
+var _seen: Array = []     # the rows as canonical() last saw them, and what it made of them: never saved, never hashed
+var _sorted: Array = []
+
+## Asked for each turn: put in order again only when a row has changed. Read only for the caller.
 func canonical() -> Array:
-	return [] if to_dict().is_empty() else [next_id, sorted(rows)]
+	if rows.is_empty():
+		return [] if next_id == 1 else [next_id, []]
+	if _seen != rows:
+		_seen = rows.duplicate(true)
+		_sorted = sorted(rows)
+	return [next_id, _sorted]

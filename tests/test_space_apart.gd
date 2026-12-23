@@ -216,3 +216,17 @@ func test_apart_hard_the_last_town_is_the_end(t) -> void:
 	_all_dead(u.home)
 	Z._steps(u, Defs.HERO_RESPAWN_TICKS + 2)
 	t.check(s.players[0].defeated, "home died while he was down: that is the end")
+
+func test_apart_waiting_ships_are_put_in_order_once(t) -> void:
+	var g := F._game()
+	var u = g[0]
+	var f = u.fleet
+	t.check(f.canonical() == [], "no ship, nothing in the hash")
+	F._do(u, Commands.space_load(0, g[1], {"hero": true, "people": F._people(u, 2), "goods": [[Defs.Res.BREAD, 40]]}))
+	t.check(is_same(f.canonical()[1], f.canonical()[1]), "nothing changed: the same rows again")
+	var was: Array = [u.space_hash()]
+	for change in [func(): f.rows[0].load.goods[0][1] += 1, func(): f.rows[0]["fuel"] = 1, func(): f.rows[0].load.hero.hp -= 1, func(): f.add(1, 0, 0, u.tick)]:
+		change.call()
+		t.check(f.canonical() == [f.next_id, f.sorted(f.rows)] and not was.has(u.space_hash()), "a change deep in a row is in the hash at once (%d)" % was.size())
+		was.append(u.space_hash())
+	_again(t, u, "ships")
