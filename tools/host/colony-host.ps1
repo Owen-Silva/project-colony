@@ -51,6 +51,7 @@ function Find-Worlds {
 }
 
 function Pick([string]$title, $items, [scriptblock]$show) {
+    $items = @($items)      # (a list of one arrives as the thing itself, and that has no Count)
     Write-Host ''
     Write-Host $title
     for ($i = 0; $i -lt $items.Count; $i++) { Write-Host ('  {0}. {1}' -f ($i + 1), (& $show $items[$i])) }
@@ -108,7 +109,7 @@ function Get-Setup([bool]$again) {
     }
     if ($again -or -not $c.world -or -not (Test-Path (Join-Path $Worlds $c.world))) {
         if ($Unattended) { throw "The world '$($c.world)' is not on this PC. Run Start Server.cmd once by hand." }
-        $all = Find-Worlds
+        $all = @(Find-Worlds)
         if ($all.Count -eq 0) { throw 'There is no world on this PC yet. Open the game, make a world, save, close the game, then try again.' }
         $c.world = (Pick 'Which world is the friends server?' $all { param($w) '{0}   (last played {1:yyyy-MM-dd HH:mm})' -f $w.Name, $w.When }).Id
     }
@@ -238,7 +239,9 @@ function Stop-Host {
     Set-Content (Join-Path (Join-Path $Worlds $c.world) 'server.stop') '' -Encoding ASCII
     Write-Host 'Asking the server to save and stop...'
     if ($p.WaitForExit(60000)) { Write-Host 'Stopped. The world is saved.'; return 0 }
-    Write-Host 'It has not stopped after a minute. Look at the newest file in the logs folder.'
+    Write-Host 'It has not stopped after a minute, and it is still running.'
+    Write-Host 'Is the game v0.2.10 or older? That one can only be stopped in the game: join the server, press Esc, Stop server & Leave.'
+    Write-Host 'If not, look at the newest file in the logs folder.'
     return 1
 }
 

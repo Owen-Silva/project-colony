@@ -39,6 +39,12 @@ $r = Kit @('-Status'); Check 'status: not running, has backups' ($r.Out -match '
 $r = Kit @('-Restore', '-Backup', '2020-01-01_00-00-00', '-Unattended'); Check 'a wrong backup name changes nothing' ($r.Code -eq 1 -and $r.Out -match 'Nothing was changed') $r.Out
 $r = Kit @('-Restore', '-Backup', 'latest', '-Unattended'); Check 'restore the newest backup' ($r.Code -eq 0 -and $r.Out -match 'Restored \d{4}-') $r.Out
 
+# Set up by hand with one world on the PC: it is listed and its number works (a list of one is no list in PowerShell).
+$f = Join-Path $Repo 'kit_typed.txt'; Set-Content $f "1`r`n`r`n" -Encoding ASCII
+$q = Start-Process powershell.exe -PassThru -WindowStyle Hidden -RedirectStandardInput $f -RedirectStandardOutput "$f.out" -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -Setup' -f $Ps)
+[void]$q.Handle; $done = $q.WaitForExit(60000); if (-not $done) { Stop-Process -Id $q.Id -Force }
+$t = [string](Get-Content "$f.out" -Raw); Check 'set up by hand with one world' ($done -and $t -match '1\. .*last played' -and $t -match 'Saved') $t
+
 # The port is taken: it says why, waits, and starts by itself once it can.
 $hold = New-Object System.Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 41796); $hold.Start()
 $h = Start-Kit; [void]$h.Handle
