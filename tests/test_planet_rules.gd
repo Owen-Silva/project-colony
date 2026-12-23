@@ -304,7 +304,7 @@ func test_planet_rules_toxic_save_and_ship(t) -> void:
 	var used: int = s.players[1].hero.air
 	t.check(used == 120 / PlanetRules.TOXIC_EVERY * PlanetRules.TOXIC_AIR, "his breath goes down there (%d)" % used)
 	var back: Array = Wire._reload(u)
-	t.check(back[0] == true or back[0] == "" or back[0] == OK, "it loads (%s)" % [back[0]])
+	t.check(back[0] == "", "it loads (%s)" % [back[0]])
 	var v = back[1]
 	t.check(v.bodies[id].players[1].hero.air == used and v.bodies[id].pl_air == PlanetRules.TOXIC, "the used breath is in the save")
 	t.check(v.state_hash() == u.state_hash(), "same hash after loading in toxic air")
