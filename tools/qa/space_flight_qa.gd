@@ -306,7 +306,7 @@ func _rec_off(what: String, most := 0.0) -> float:
 	var by := _rec.duplicate()
 	by.sort_custom(func(a, b): return a[0] > b[0])
 	var top: float = all[-1]
-	print("FLYQA note frames of the %s: %d, middle %.1f ms, longest %s" % [what, all.size(), all[all.size() / 2],
+	print("FLYQA note frames of the %s: %d, middle %.1f ms, p99 %.1f ms, longest %s" % [what, all.size(), all[all.size() / 2], all[mini(all.size() - 1, all.size() * 99 / 100)],
 		", ".join(by.slice(0, 5).map(func(r): return "%.0f ms (tick %d, planet %d, scripts %.0f)" % r))])
 	if most > 0.0:
 		check("no frame of the %s takes over %d ms" % [what, int(maxf(most, _idle_ms * 1.5))], top <= maxf(most, _idle_ms * 1.5), "%.1f, idle %.1f" % [top, _idle_ms])
@@ -338,6 +338,7 @@ func _at(p: float) -> void:
 func _aboard(first: bool) -> void:
 	var fl = main.space_ui.flight
 	check("my hero is aboard", uni.where(main.me) < 0, str(uni.where(main.me)))
+	_rec_on()
 	await qa.until(func(): return fl.is_open(), 14.0)
 	check("the flight opens by itself after the launch", fl.is_open())
 	await qa.wait(0.3)
@@ -348,7 +349,8 @@ func _aboard(first: bool) -> void:
 	for p in [0.05, 0.5, 0.93]:
 		_at(p)
 		await qa.wait(0.7)
-		await qa.shot("16-flight-%s-%d" % ["there" if first else "back", int(p * 100)])
+		await _rec_shot("16-flight-%s-%d" % ["there" if first else "back", int(p * 100)])
+	_rec_off("flight %s" % ("there" if first else "home"))
 	var left := int(_ship().end) - int(uni.tick)
 	var ok := false
 	for d in range(-30, 31):
@@ -553,8 +555,8 @@ func _switch() -> void:
 	var n0 := 0
 	var m0 := 0
 	var o0 := 0
-	for i in 104:
-		if i == 4:
+	for i in 105:
+		if i == 5:
 			await qa.wait(1.0)
 			n0 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 			o0 = int(Performance.get_monitor(Performance.OBJECT_COUNT))
@@ -568,7 +570,7 @@ func _switch() -> void:
 		await qa.frames(1)
 		var c := (Time.get_ticks_usec() - t) / 1000.0
 		await qa.frames(3)
-		if i >= 4:
+		if i >= 5:
 			ms.append(a)
 			slow.append(c)
 		if main.space_ui.here() != want:
@@ -583,8 +585,8 @@ func _switch() -> void:
 		var n1 := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 		var m1 := OS.get_static_memory_usage()
 		print("FLYQA note nodes %d to %d, objects %d to %d, memory %.1f to %.1f MB" % [n0, n1, o0, int(Performance.get_monitor(Performance.OBJECT_COUNT)), m0 / 1e6, m1 / 1e6])
-		check("the nodes stay as many", n1 - n0 < 60, "%d to %d" % [n0, n1])
-		check("the memory stays flat", m1 - m0 < 12000000, "%d" % (m1 - m0))
+		check("the nodes stay as many (2%)", absi(n1 - n0) * 50 <= n0, "%d to %d" % [n0, n1])
+		check("the memory stays flat (2%)", absi(m1 - m0) * 50 <= m0, "%d of %d" % [m1 - m0, m0])
 
 ## My town over there sleeps for three days, then wakes while I am at home: the card, its words against the sim's news.
 func _away() -> void:
@@ -670,7 +672,7 @@ func _run() -> void:
 	await qa.wait(1.5)
 	await _fade(s)
 	_rec_on()
-	await qa.wait(3.0)
+	await qa.wait(6.0)
 	_idle_ms = _rec_off("quiet town")
 	await _load(s)
 	await _choose(s)
