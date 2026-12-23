@@ -34,11 +34,11 @@ func _init(p_home = null) -> void:
 
 ## The Universe of w: w itself, or a new one round a lone Sim (tests and tools hand over a Sim).
 static func around(w):
-	return w if w == null or w.has_method("add_body") else new(w)
+	return w if not (w is Object) or w.has_method("add_body") else new(w)   # null, and a test's stand-in, stay as they are
 
 ## The home Sim of a Universe, or the lone Sim itself.
 static func home_of(w):
-	return w.home if w != null and w.has_method("add_body") else w
+	return w.home if w is Object and w.has_method("add_body") else w
 
 func has_away() -> bool:
 	return ids.size() > 1
