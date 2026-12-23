@@ -8,7 +8,6 @@ const Con = preload("res://sim/econ/construction.gd")
 const Ent = preload("res://sim/econ/entry.gd")
 const F = preload("res://sim/econ/fixed.gd")
 const EL = preload("res://tests/test_econ_levels.gd")
-const FG = preload("res://tests/test_firm_grow.gd")
 
 const H := DE.HOURS_PER_DAY
 const OWN := DE.ACC_HH + DE.Cls.OWN
@@ -68,6 +67,19 @@ static func _count(fm, si: int) -> int:
 	for f in fm.n:
 		if fm.kind[f] == si and fm.status[f] != DE.FS_FREE:
 			k += 1
+	return k
+
+## bp of every material of project p is on site.
+static func _supply(e, p: Dictionary, bp: int) -> void:
+	for mt in p.mats:
+		mt[2] = int(mt[1]) * bp / DE.BP
+	p.materials_bp = e.construction._mat_calc(p)
+
+## Posts company f offers now.
+static func _posts(fm, f: int) -> int:
+	var k := 0
+	for c in DE.WORK_CLS:
+		k += fm.want_c[f * DE.CLS_COUNT + c]
 	return k
 
 func test_build_mats_fifth_quarry(t) -> void:
@@ -150,18 +162,18 @@ func test_build_mats_crew_waits_for_materials(t) -> void:
 	var f: int = a[0]
 	var p: Dictionary = a[1]
 	t.check(int(p.crew) > 0 and int(fm.crew_n[f]) == int(p.crew), "no builder in the town: a founding crew of %d" % int(p.crew))
-	t.check(fm.posts_wanted(f) == 0, "nothing on site: nobody is hired yet (%d)" % fm.posts_wanted(f))
+	t.check(_posts(fm, f) == 0, "nothing on site: nobody is hired yet (%d)" % _posts(fm, f))
 	for d in 3:
 		fm._crew_day(e, f)
 		e.labor.match_day(d)
-	t.check(int(fm.pay_d[f]) == 0 and fm.posts_wanted(f) == 0, "and nobody is paid (%d)" % int(fm.pay_d[f]))
-	FG._supply(e, p, 5000)
+	t.check(int(fm.pay_d[f]) == 0 and _posts(fm, f) == 0, "and nobody is paid (%d)" % int(fm.pay_d[f]))
+	_supply(e, p, 5000)
 	fm._crew_day(e, f)
-	var some: int = fm.posts_wanted(f)
+	var some: int = _posts(fm, f)
 	t.check(some > 0 and some <= int(p.crew), "half the planks: %d hired" % some)
 	p.done_mh = 450 * 1000
 	fm._crew_day(e, f)
-	t.check(fm.posts_wanted(f) == 0, "those used up: it waits again (%d)" % fm.posts_wanted(f))
-	FG._supply(e, p, DE.BP)
+	t.check(_posts(fm, f) == 0, "those used up: it waits again (%d)" % _posts(fm, f))
+	_supply(e, p, DE.BP)
 	fm._crew_day(e, f)
-	t.check(fm.posts_wanted(f) > 0, "the rest came: back to work (%d)" % fm.posts_wanted(f))
+	t.check(_posts(fm, f) > 0, "the rest came: back to work (%d)" % _posts(fm, f))
