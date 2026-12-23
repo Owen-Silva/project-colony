@@ -107,9 +107,9 @@ const RHIGH := [Color("#5a3031"), Color("#85483c"), Color("#a05d49"), Color("#b7
 const RSLAG := [Color("#2c2228"), Color("#453335"), Color("#594240"), Color("#6f544e"), Color("#98786a")]
 const RPOOL := [Color("#1c383c"), Color("#274c4c"), Color("#36645f"), Color("#528478"), Color("#86b4a0"), Color("#cce4cc")]
 const RWOOD := [Color("#2d1f25"), Color("#4d3333"), Color("#6f473d"), Color("#97694f"), Color("#c39569")]
-const RPAD := [Color("#1d3f43"), Color("#2e625d"), Color("#4b8b79"), Color("#79b399"), Color("#b5ddbb")]
-const ROCHRE := [Color("#4c3027"), Color("#7f5531"), Color("#af8141"), Color("#d5ad5d"), Color("#f1d991")]
-const RPIPE := [Color("#45222a"), Color("#7a3d3e"), Color("#b0634f"), Color("#d98e70"), Color("#f6c6a1")]
+const RPAD := [Color("#1f3a3c"), Color("#33574f"), Color("#55796a"), Color("#82a08a"), Color("#b9ceb0")]
+const ROCHRE := [Color("#3f2c26"), Color("#6b4a30"), Color("#977040"), Color("#bf9a5c"), Color("#e3cb94")]
+const RPIPE := [Color("#3d2027"), Color("#6c363a"), Color("#9a5548"), Color("#c27f66"), Color("#e8b496")]
 const RWIRE := [Color("#552a27"), Color("#92502f"), Color("#d0905a"), Color("#f0c48e")]
 
 static func _rust_grounds() -> Dictionary:
@@ -180,27 +180,33 @@ static func _roots(c: Image, cx: float, gy: float, w: float, ramp: Array) -> voi
 	for q in [[-1.0, 1.0], [1.0, 0.6], [-0.35, 1.8], [0.5, 2.0]]:
 		Kit.limb(c, Vector2(cx + q[0] * 1.5, gy - 5), Vector2(cx + q[0] * w, gy + q[1]), 2.6, 1.1, 0.0, ramp)
 
-## A verdigris crown: one lump with a dark belly.
-static func _ru_crown(c: Image, x: float, y: float, rx: float, ry: float, ramp: Array = RPAD) -> void:
+## A crown of scale: lumps grown into one canopy with one outline, each with a dark belly over the lump behind it.
+## lumps: rows of [x, y, rx, ry], back to front.
+static func _ru_crown(c: Image, lumps: Array, ramp: Array = RPAD) -> void:
 	var L := Px.img(c.get_width(), c.get_height())
-	Px.ellipse(L, x, y + ry * 0.45, rx * 0.86, ry * 0.8, ramp[0])
-	Px.shaded_ellipse(L, x, y, rx, ry, ramp, 1, 4, true)
-	var row := 0
-	for sy in range(int(y - ry) + 3, int(y + ry) - 1, 4):    # scales: short rows of hanging lips
-		for sx in range(int(x - rx) + 2 + (row % 2) * 4, int(x + rx) - 3, 8):
-			var u := (sx + 1.5 - x) / rx
-			var v := (sy - y) / ry
-			if u * u + v * v > 0.62:
-				continue
-			for i in 4:
-				var qy := sy + (1 if i == 1 or i == 2 else 0)
-				var at := Kit.idx(ramp, L.get_pixel(sx + i, qy))
-				if at > 1:
-					L.set_pixel(sx + i, qy, ramp[at - 1])
-		row += 1
+	for q in lumps:
+		var x: float = q[0]
+		var y: float = q[1]
+		var rx: float = q[2]
+		var ry: float = q[3]
+		Px.ellipse(L, x, y + ry * 0.45, rx * 0.9, ry * 0.8, ramp[0])
+		Px.shaded_ellipse(L, x, y, rx, ry, ramp, 1, 4, true)
+		var row := 0
+		for sy in range(int(y - ry) + 3, int(y + ry) - 1, 4):    # scales: short rows of hanging lips
+			for sx in range(int(x - rx) + 2 + (row % 2) * 4, int(x + rx) - 3, 8):
+				var u := (sx + 1.5 - x) / rx
+				var v := (sy - y) / ry
+				if u * u + v * v > 0.62:
+					continue
+				for i in 4:
+					var qy := sy + (1 if i == 1 or i == 2 else 0)
+					var at := Kit.idx(ramp, L.get_pixel(sx + i, qy))
+					if at > 1:
+						L.set_pixel(sx + i, qy, ramp[at - 1])
+			row += 1
 	Kit.on(c, L, P.INK_SOFT)
 
-## Ironwood: a black-red trunk that forks low, wiry arms, crowns of green scale held flat to the sky.
+## Ironwood: a black-red trunk that forks low into two arms, one broad crown of dull ochre scale over both.
 static func _ru_iron(v: int, sd: int) -> Dictionary:
 	var c := Px.img(96, 96)
 	var cx := 48.0
@@ -208,29 +214,29 @@ static func _ru_iron(v: int, sd: int) -> Dictionary:
 	var s := 1.0 if v == 0 else -1.0
 	var L := Px.img(96, 96)
 	_roots(L, cx, gy, 8.0, RWOOD)
-	var fork := Kit.limb(L, Vector2(cx, gy), Vector2(cx + 3 * s, gy - 25), 4.6, 3.4, 2.0 * s, RWOOD)
-	var arms: Array = [[14, -41, 12.5, 7.5], [-5, -53, 17.0, 10.0]] if v == 0 else [[-13, -40, 13.0, 8.0], [7, -55, 15.5, 9.5]]
-	for a in arms:
-		Kit.limb(L, fork, Vector2(cx + a[0] * s, gy + a[1]), 2.7, 1.5, 3.0 * signf(a[0]) * s, RWOOD)
+	var fork := Kit.limb(L, Vector2(cx, gy), Vector2(cx + 2 * s, gy - 22), 4.8, 3.6, 2.0 * s, RWOOD)
+	for a in [[-9, -40], [10, -41]]:
+		Kit.limb(L, fork, Vector2(cx + a[0] * s, gy + a[1]), 2.9, 2.0, 3.0 * signf(a[0]) * s, RWOOD)
 	Kit.on(c, L, P.INK_SOFT)
-	for a in arms:
-		_ru_crown(c, cx + a[0] * s, gy + a[1], a[2], a[3], ROCHRE)
+	var lumps: Array = [[1, -56, 13.5, 9.5], [-12, -47, 11.0, 8.0], [12, -46, 12.0, 8.5], [0, -42, 9.5, 6.5]] if v == 0 else \
+		[[-3, -55, 12.0, 9.0], [11, -49, 12.0, 8.5], [-12, -44, 11.5, 8.0], [3, -40, 9.0, 6.0]]
+	_ru_crown(c, lumps.map(func(q: Array) -> Array: return [cx + q[0], gy + q[1], q[2], q[3]]), ROCHRE)
 	return Kit.fin(c, Vector2i(48, 85), Kit.SWAY, 0, [14.0, 6.0, 3.0, 0.5])
 
-## Plate tree: one crooked trunk and flat green shelves stepping up it, widest low.
+## Plate tree: a straight trunk and flat green shelves stepping up it, widest low, so it stands like a fir.
 static func _ru_plate(v: int, sd: int) -> Dictionary:
 	var c := Px.img(96, 100)
 	var cx := 48.0
 	var gy := 88.0
+	var s := 1.0 if v == 0 else -1.0
 	var L := Px.img(96, 100)
 	_roots(L, cx, gy, 7.0, RWOOD)
-	var mid := Kit.limb(L, Vector2(cx, gy), Vector2(cx + (3 if v == 0 else -4), gy - 30), 4.2, 3.2, 2.5, RWOOD)
-	Kit.limb(L, mid, Vector2(cx + (-1 if v == 0 else 2), gy - 58), 3.2, 2.0, -2.5, RWOOD)
+	Kit.limb(L, Vector2(cx, gy), Vector2(cx + s, gy - 60), 4.4, 1.8, 1.5 * s, RWOOD)
 	Kit.on(c, L, P.INK_SOFT)
-	var pads: Array = [[-9, -28, 15.0, 5.8], [8, -43, 16.5, 6.4], [-2, -59, 13.0, 6.0]] if v == 0 else \
-		[[10, -26, 13.5, 5.4], [-8, -41, 17.0, 6.6], [4, -58, 13.0, 6.0]]
+	var pads: Array = [[-2, -24, 17.0, 6.2], [3, -36, 14.5, 6.0], [-1, -47, 11.5, 5.6], [1, -57, 8.0, 5.2]] if v == 0 else \
+		[[-1, -26, 15.5, 6.0], [-3, -39, 13.0, 5.8], [1, -51, 9.5, 5.6]]
 	for p in pads:
-		_ru_crown(c, cx + p[0], gy + p[1], p[2], p[3])
+		_ru_crown(c, [[cx + p[0], gy + p[1], p[2], p[3]]])
 	return Kit.fin(c, Vector2i(48, 89), Kit.SWAY, 0, [13.0, 5.5, 3.0, 0.5])
 
 ## One hollow pipe: a lit round body with growth rings, a dark mouth, a green stain under the lip.
@@ -322,7 +328,7 @@ static func _ru_flower(v: int) -> Dictionary:
 static func _ru_bush(_sd: int, ripe: bool) -> Dictionary:
 	var c := Px.img(52, 42)
 	for q in [[-6, -11, 8.0, 5.5], [6, -12, 8.5, 6.0], [0, -7, 9.5, 6.0], [-9, -5, 6.5, 4.8], [9, -5, 6.5, 4.8]]:
-		_ru_crown(c, 26.0 + q[0], 32.0 + q[1], q[2], q[3])
+		_ru_crown(c, [[26.0 + q[0], 32.0 + q[1], q[2], q[3]]])
 	if ripe:
 		for q in [[-9, -13], [-3, -11], [5, -15], [9, -10], [-12, -6], [0, -6], [-5, -4], [6, -5], [11, -4]]:
 			Kit.berry(c, 26 + q[0], 32 + q[1])
