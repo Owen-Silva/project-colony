@@ -24,6 +24,17 @@ const PRIVATE_LINE := "Private - run by Family %d. The government can't set its 
 const PRIVATE_GONE_LINE := "Private - its family is gone. The government can't set its work."   # own != 0, household dissolved
 const CREW_NO_LINE := "Your works crew can't work here: it's Family %d's."                # crew selected, private thing
 const CREW_NO_GONE_LINE := "Your works crew can't work here: it's private."
+# Lane owner-panel: the economy's buildings (OwnershipView.owner_kind). The "_NO_NAME" lines: the company has left the
+# books (its number may already be another company's), so no name is shown rather than a wrong one.
+const COMPANY_LINE := "Company: %s. It hires its own staff."
+const COMPANY_LINE_NO_NAME := "Company building. The company hires its own staff."
+const CLOSED_LINE := "Closed company: %s. You can remove it, with no refund."
+const CLOSED_LINE_NO_NAME := "Closed company. You can remove it, with no refund."
+const STATE_WORK_LINE := "Public work: the government ordered it. No crew can be sent here."
+const COMPANY_TEXT := Color("#474e69")   # a company has no crest: its line is plain stone, no chip (palette STONE[1])
+const CREW_NO_COMPANY_LINE := "Your works crew can't work here: a company runs it."
+const CREW_NO_CLOSED_LINE := "Your works crew can't work here: the company closed."
+const CREW_NO_STATE_WORK_LINE := "Your works crew can't work here."
 const PUBLIC_TEXT := Color("#a3632a")       # BRASS[1]: the word on parchment
 const PUBLIC_TEXT_DARK := Color("#ffd86b")  # BRASS[3]: the word on dark wood / in the world
 const PUBLIC_LINE_COLOR := Color("#dc9e36") # BRASS[2]: footprint outline in command mode
