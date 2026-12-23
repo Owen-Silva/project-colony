@@ -186,7 +186,8 @@ func scene_test_planet_look_sky(t) -> void:
 		n.update_frame(s, m, 0.016, true)
 		t.check(is_equal_approx(n._max_dark, Night.MAX_DARK * 0.9) and not n._sky_plain, "sky %d, sun on: many moons and a red sun" % sky)
 		var red: Color = n._tint(noon, 0.0)
-		t.check(red.r > red.b + 0.15 and n._tint(mid, 1.0).is_equal_approx(Night.tint_at(mid) * Night.SKY_TINT[sky]), "sky %d: a red sun by day, not at night" % sky)
+		var own: Color = Night.SKY_TINT[sky]
+		t.check(red.r / own.r > red.b / own.b * 1.15 and n._tint(mid, 1.0).is_equal_approx(Night.tint_at(mid) * Night.SKY_TINT[sky]), "sky %d: a red sun by day, not at night" % sky)
 		t.check(at.call(home, noon) == [Night.tint_at(noon), 0.0, stock], "home again after sky %d" % sky)
 	m.queue_free()
 	Bake.wait_tasks()

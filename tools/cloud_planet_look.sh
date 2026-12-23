@@ -17,6 +17,7 @@ if [ "$TESTS" != none ]; then
 		echo "== $x"; grep -E "FAIL|SCRIPT ERROR|Parse Error|PLANETLOOK" shots/t_$x.txt | head -30; tail -2 shots/t_$x.txt
 	done
 fi
+timeout 600 "$G" --headless --path . -s tools/planet_water_list.gd 2>&1 | grep -E "PLANETWATER|SCRIPT ERROR|Parse Error"
 RES=${PL_RES:-1280x720,1920x1080}
 [ "$RES" = none ] || for r in ${RES//,/ }; do
 	timeout 1200 "$G" --path . --resolution "$r" --rendering-driver opengl3 -s tools/planet_look_shots.gd -- \
