@@ -41,10 +41,15 @@ static func _sam_lands(t, u, to: int) -> int:
 	var id: int = u.fleet.add(1, 0, 0, u.tick)
 	var why := Manifest.lift(u.home, 1, {"people": _crew(u, 1, 2)}, u.fleet.ship(id).load)
 	u.fleet.launch(id, to, u.tick, 7200)
-	var at: Vector2i = u.good_spots(to, 1)[0]
+	var spots: Array = u.good_spots(to, 1)
+	if spots.is_empty():
+		t.check(false, "setup: no place on planet %d for Sam" % to)
+		return id
+	var at: Vector2i = spots[0]
+	var no: String = u.landing(to, at.x, at.y, id)
 	u.fleet.ship(id).at = [at.x, at.y]
 	F._arrive(u, id)
-	t.check(why == "" and u.population(1, to) == 2, "setup: Sam's two have a town there (%s, %d)" % [why, u.population(1, to)])
+	t.check(why == "" and no == "" and u.population(1, to) == 2, "setup: Sam's two have a town there (%s, %s, %d)" % [why, no, u.population(1, to)])
 	return id
 
 # --- The tests -------------------------------------------------------------------------------------------------------
@@ -70,6 +75,18 @@ func test_apart_a_solo_hero_is_in_one_place(t) -> void:
 	F._do(u, Z._order(to, true), 0, to)
 	Z._steps(u, Rest.CALL + 2)
 	t.check(u.awake(to) and F._here(u, 0) == [0], "it wakes without a second hero: %s" % [F._here(u, 0)])
+
+func test_apart_the_places_shown_are_free(t) -> void:
+	var g := Z._away(true)
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	var home: Vector2i = s.player(0).colony.home
+	t.check(u.landing(to, home.x, home.y) != "", "setup: the first town's land is taken")
+	var spots: Array = u.good_spots(to, 1)
+	t.check(not spots.is_empty(), "a second player is shown places to land")
+	for at: Vector2i in spots:
+		t.check(u.landing(to, at.x, at.y) == "", "%s is free: '%s'" % [at, u.landing(to, at.x, at.y)])
 
 func test_apart_a_late_town_keeps_its_protection(t) -> void:
 	var g := Z._away(true)
@@ -142,6 +159,8 @@ func test_apart_a_war_is_not_lost_in_sleep(t) -> void:
 	var to: int = g[1]
 	_sam_lands(t, u, to)
 	var s = u.bodies[to]
+	if u.population(1, to) < 1:
+		return
 	T._says(u, false, 1)
 	s.relations.shelter(1, s.tick)
 	T._says(u, false, 0)

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Do the tests for the findings of the space reviews fail on the pieces as they were? (lane space-wire)
 Puts one old behaviour back at a time, runs the finding's test file and expects a FAIL of that test, then takes the change
-back. The old files themselves can't run these tests: they lack the calls. Run after an import, in a throwaway checkout:
+back. The old files themselves can't run these tests: they lack the calls. Every test must first pass on the files as they
+are: one that is red without the change proves nothing and counts as MISSED. Run after an import, in a throwaway checkout:
   python3 tools/space_findings.py <godot binary>
-One line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
+One line per test file: CLEAN <file> ok|BAD, then one each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
 import os, re, subprocess, sys
 
 U, S, M, R, B = "sim/space/universe.gd", "sim/sim.gd", "sim/space/manifest.gd", "sim/space/rest.gd", "sim/space/books.gd"
@@ -37,6 +38,7 @@ OLD = [
     ("r7", "a late town is as old as its owner's first day", M, "p.founded = sim.tick", "pass", A, "test_apart_a_late_town_keeps_its_protection"),
     ("r7 save", "the day a town began is not saved", S, 'd["founded"] = p.founded   # SPACE', "pass   # SPACE", A, "test_apart_a_late_town_keeps_its_protection"),
     ("r8", "waiting ships are put in order every turn", SH, "if _seen != rows:", "if true:", A, "test_apart_waiting_ships_are_put_in_order_once"),
+    ("r9", "places on another player's land are shown", U, "and Landing.report(s, at.x, at.y, p).ok:", "and true:", A, "test_apart_the_places_shown_are_free"),
     ("r8 stale", "a change deep in a ship is not in the hash", SH, "if _seen != rows:", "if _seen.size() != rows.size():", A, "test_apart_waiting_ships_are_put_in_order_once"),
 ]
 if len(sys.argv) > 2:
@@ -49,8 +51,29 @@ def run(test):
     return r.stdout + r.stderr
 
 
+def red(log, name):
+    """the lines that say this test failed"""
+    return [l.strip()[:220] for l in log.splitlines() if "FAIL" in l and re.search(name + r"\b", l)]
+
+
+def summary(log):
+    return re.findall(r"\d+ passed, \d+ failed", log)
+
+
 bad = 0
+clean = {}
+for test in sorted({o[5] for o in OLD}):
+    log = clean[test] = run(test)
+    broke = [l.strip()[:220] for l in log.splitlines() if "Parse Error" in l or "SCRIPT ERROR" in l or "Error calling method" in l]
+    fails = [l.strip()[:220] for l in log.splitlines() if "FAIL" in l]
+    ok = bool(summary(log)) and not broke and " 0 failed" in summary(log)[-1]
+    print("CLEAN %s %s: %s %s" % (test, "ok" if ok else "BAD", (summary(log) or ["no summary"])[-1], "; ".join((broke + fails)[:4])), flush=True)
 for n, what, path, now, old, test, name in OLD:
+    first = clean[test]
+    if red(first, name) or not summary(first) or "Parse Error" in first or not re.search(r"PASS \S*:%s\b" % name, first):
+        print("FINDING %s MISSED %s: this test is not green without the change, it proves nothing" % (n, name), flush=True)
+        bad += 1
+        continue
     src = open(path, encoding="utf-8", newline="").read()
     if src.count(now) != 1:
         print("FINDING %s MISSED: the line to change is there %d times in %s" % (n, src.count(now), path))
@@ -62,10 +85,10 @@ for n, what, path, now, old, test, name in OLD:
     finally:
         open(path, "w", encoding="utf-8", newline="\n").write(src)
     fails = [l.strip()[:220] for l in log.splitlines() if "FAIL" in l]
-    hit = [l for l in fails if name in l]
-    ran = re.findall(r"\d+ passed, \d+ failed", log)
+    hit = red(log, name)
+    ran = summary(log)
     ok = bool(hit) and bool(ran) and "Parse Error" not in log
     bad += not ok
-    print("FINDING %s %s %s (%s): %s | %s" % (n, "caught" if ok else "MISSED", name, what, ran[-1] if ran else "no summary", "; ".join(hit or fails[:3])))
+    print("FINDING %s %s %s (%s): %s | %s" % (n, "caught" if ok else "MISSED", name, what, ran[-1] if ran else "no summary", "; ".join(hit or fails[:3])), flush=True)
 print("FINDINGS %s %d of %d caught" % ("BAD" if bad else "OK", len(OLD) - bad, len(OLD)))
 sys.exit(1 if bad else 0)

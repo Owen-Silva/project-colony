@@ -596,7 +596,8 @@ func landing(to: int, x: int, y: int, ship := 0) -> String:
 	var rep: Dictionary = Landing.report(s, x, y, null)
 	return "" if rep.ok else String(rep.why)
 
-## Places to land on planet `to`, best first, at most 5: near his own town when he has one there.
+## Places to land on planet `to`, best first, at most 5: near his own town when he has one there. Each is one landing()
+## says yes to: land of another player is left out.
 func good_spots(to: int, pid: int) -> Array:
 	var s = _look(to)
 	if s == null:
@@ -613,7 +614,7 @@ func good_spots(to: int, pid: int) -> Array:
 		return out
 	for i in 5:                             # five starts round the planet
 		var at: Vector2i = Landing.find(s.world, Sim.Defs.WORLD_W * i / 5, Sim.Defs.WORLD_H / 2).spot
-		if at.x >= 0 and not out.has(at):
+		if at.x >= 0 and not out.has(at) and Landing.report(s, at.x, at.y, p).ok:
 			out.append(at)
 	return out
 
