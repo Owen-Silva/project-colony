@@ -32,6 +32,8 @@ const Orders = preload("res://sim/orders.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const GameTheme = preload("res://ui/game_theme.gd")
 const WholeRows = preload("res://ui/whole_rows.gd")   # look-fix: a scrolling list never shows half a row
+const EconPhone = preload("res://ui/econ/econ_phone.gd")   # nits-2: reflows a page for a narrow window
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
 
@@ -43,6 +45,8 @@ const LATER_TABS := {"priorities": "once you place a public building", "bounties
 	"stock": "once families live in the colony"}
 const PANEL_ART := Vector2(600, 284)
 const PAGE_ART := Vector2(584, 214)
+const PHONE_MARGIN := 4.0          # nits-2: art px kept free each side; a window too narrow for PANEL_ART gets the phone layout
+const PHONE_TALL := 0.72           # share of the height over the menu bar it takes: messages need a free row above it
 const NAME_W := 70                 # art px of a law's name column
 const BTN_W := 62                  # art px of a choice button
 const POLL_S := 0.25
@@ -84,6 +88,12 @@ var panel: PanelContainer
 var title: Label
 var info: Label
 var tabs: HBoxContainer
+var phone := false
+var page_scroll: ScrollContainer   # phone: the shown page scrolls in here
+var page_col: VBoxContainer
+var _top: HBoxContainer
+var _stack: Control
+var _phone_sig := 0                # the lists the page was last fitted with
 var tab_buttons := {}
 var pages := {}                    # tab id -> VBoxContainer
 var status_label: Label
@@ -156,7 +166,7 @@ func _init() -> void:
 	layer = 8
 	root = Control.new()
 	root.name = "GovRoot"
-	GameTheme.apply(root)
+	GameTheme.apply(root).rescaled.connect(func(_s): _relayout())
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(root)
@@ -176,6 +186,7 @@ func _init() -> void:
 	center.add_child(panel)
 	var col := EUI.vbox(panel, 3)
 	var top := EUI.hbox(col, 6)
+	_top = top
 	title = Label.new()
 	title.text = "Government"
 	title.theme_type_variation = &"PanelTitle"
@@ -205,6 +216,16 @@ func _init() -> void:
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	GameTheme.set_min(stack, PAGE_ART)
 	col.add_child(stack)
+	_stack = stack
+	page_scroll = ScrollContainer.new()
+	page_scroll.name = "PageScroll"
+	page_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	page_scroll.visible = false
+	col.add_child(page_scroll)
+	page_col = EUI.vbox(page_scroll, 3)
+	page_col.name = "PageCol"
+	page_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	WholeRows.watch_deep(page_col)
 	for t in TABS:
 		var pg := EUI.vbox(null, 3)
 		pg.name = "Page_" + String(t[0])
@@ -228,6 +249,57 @@ func _init() -> void:
 ## Godot turns processing on at ready for a script with _process: closed screens stay off.
 func _ready() -> void:
 	set_process(_open)
+	get_viewport().size_changed.connect(_relayout)
+	_relayout()
+
+# --- Phone layout (nits-2, as the Economy window's) ----------------------------------------------------------------
+
+## The desktop panel, or in a window too narrow for it the pages reflowed to the width in one scroll.
+func _relayout() -> void:
+	if not root.is_inside_tree() or page_col == null:
+		return
+	var vp := root.get_viewport().get_visible_rect().size
+	var k := float(maxi(GameTheme.ui_scale, 1))
+	var want := vp.x >= 320.0 and vp.x / k < PANEL_ART.x + 2.0 * PHONE_MARGIN     # under 320: a test window
+	if want != phone:
+		_set_phone(want)
+	if phone:
+		var tall := (vp.y - GameMenuBar.reserve_px(vp)) / k
+		GameTheme.set_min(panel, Vector2(vp.x / k - 2.0 * PHONE_MARGIN, minf(tall, maxf(tall * PHONE_TALL, PANEL_ART.y))))
+		fit_phone()
+
+func _set_phone(on: bool) -> void:
+	phone = on
+	for id in pages:
+		var pg: Control = pages[id]
+		WholeRows.release(pg)        # the page scrolls now, not the lists in it (or the other way round)
+		pg.get_parent().remove_child(pg)
+		if on:
+			page_col.add_child(pg)
+		else:
+			EconPhone.restore(pg)
+			_stack.add_child(pg)
+			pg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_stack.visible = not on
+	page_scroll.visible = on
+	if not on:
+		for c: Control in [_top, tabs, status_label]:
+			EconPhone.restore(c)
+		GameTheme.set_min(panel, PANEL_ART)
+
+## Room for a page across, screen px.
+func phone_page_w() -> float:
+	return panel.custom_minimum_size.x - panel.get_theme_stylebox(&"panel").get_minimum_size().x \
+		- page_scroll.get_v_scroll_bar().get_combined_minimum_size().x
+
+func fit_phone() -> void:
+	_phone_sig = _sig.hash()
+	var w := phone_page_w()
+	for c: Control in [_top, tabs, status_label, pages[current]]:
+		for i in 4:
+			if EconPhone.fit(c, w) == 0:
+				break
+	WholeRows.note(page_col)
 
 # --- Open / close ------------------------------------------------------------------------------------------------
 
@@ -271,6 +343,9 @@ func show_tab(id: String) -> void:
 		pages[tid].visible = tid == id
 		(tab_buttons[tid] as Button).set_pressed_no_signal(tid == id)
 	refresh()
+	if phone:
+		fit_phone()
+		page_scroll.scroll_vertical = 0
 
 func _process(delta: float) -> void:
 	if not _open:
@@ -306,6 +381,8 @@ func refresh() -> void:
 		"bounties": _refresh_bounties(s)
 		"stock": _refresh_stock(s)
 		"economy": _refresh_economy(s)
+	if phone and (_sig.hash() != _phone_sig or (pages[current] as Control).get_combined_minimum_size().x > phone_page_w() + 0.5):
+		fit_phone()           # a list was rebuilt, or a text grew
 
 ## Lane simp-a: does tab `id` have something to show (LATER_TABS only; every other tab always does)?
 static func tab_has_content(s, id: String) -> bool:

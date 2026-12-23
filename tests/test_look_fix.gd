@@ -246,6 +246,111 @@ func scene_test_g5_buildings_table_shows_its_last_column(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+# --- nits-2: phones ------------------------------------------------------------------------------------------------
+
+## Drawn at all: no hidden row above it.
+func _drawn_alpha(c: Control) -> float:
+	var a := 1.0
+	var n: Node = c
+	while n is Control:
+		a *= (n as Control).modulate.a
+		n = n.get_parent()
+	return a
+
+## The goods buttons on the Levers page of a phone: the page scrolls there, and at any place no button is cut.
+func scene_test_g5_phone_levers_show_whole_buttons(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var WR = load("res://ui/whole_rows.gd").new()
+	var help = load("res://tests/test_econ_ui.gd").new()
+	var both: Array = help._phone_screen(t, Vector2(393, 852), "boom")
+	var s = both[1]
+	s.open(null)
+	s.show_page("levers")
+	help._settle(s)
+	var picks: Array = s.pages["levers"].find_children("Pick_*", "Button", true, false)
+	t.check(s.phone and picks.size() > 6, "the phone layout with its goods buttons (%d)" % picks.size())
+	var top: int = int(s.page_scroll.get_v_scroll_bar().max_value - s.page_scroll.size.y)
+	var cut := 0
+	var hid := 0
+	var seen := 0
+	for y in range(0, maxi(top, 0) + 1, 9):
+		s.page_scroll.scroll_vertical = y
+		help._settle(s)
+		_drawn(WR)
+		var view: Rect2 = s.page_scroll.get_global_rect().grow(0.6)
+		for b: Button in picks:
+			var r := b.get_global_rect()
+			if not view.intersects(r):
+				continue
+			seen += 1
+			if view.encloses(r):
+				t.check(_drawn_alpha(b) > 0.0, "scrolled %d: %s fits and shows" % [y, b.name])
+			elif _drawn_alpha(b) > 0.0:
+				cut += 1
+			else:
+				hid += 1
+	print("SAY g5 phone levers: scroll 0..%d, %d seen, %d cut, %d waiting" % [top, seen, cut, hid])
+	t.check(seen > 0 and hid > 0, "buttons were seen, and some had to wait (%d, %d)" % [seen, hid])
+	t.check(cut == 0, "no goods button is cut at the page's edge (%d were)" % cut)
+	both[0].queue_free()
+	GameTheme.ui_scale = keep
+
+## Every shown word and button under `n` that reaches past the window's sides.
+func _past_sides(n: Node, w: float, out: Array) -> Array:
+	for ch in n.get_children():
+		if ch is CanvasItem and not (ch as CanvasItem).visible:
+			continue
+		if (ch is Label and (ch as Label).text != "") or ch is BaseButton:
+			var r: Rect2 = (ch as Control).get_global_rect()
+			if r.size.x > 0.0 and (r.position.x < -0.5 or r.end.x > w + 0.5):
+				out.append("%s '%s' %s" % [ch.name, ch.text if "text" in ch else "", r])
+		_past_sides(ch, w, out)
+	return out
+
+func scene_test_g5_phone_overview_and_government_fit_across(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	const EconPhone = preload("res://ui/econ/econ_phone.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 568)]:
+		var m = help._main_at(t, vp)
+		var view := Rect2(Vector2.ZERO, Vector2(vp))
+		for r in m.sim.colony.stock.size():
+			m.sim.colony.stock[r] += 2000 + r
+		var ov = m.overview
+		ov.open(m.sim)
+		for i in 5:
+			ov.refresh(m.sim)
+			help._sort(ov.root)
+		var out: Array = _past_sides(ov.panel, vp.x, [])
+		t.check(out.is_empty(), "%s Overview: nothing past the sides: %s" % [vp, out.slice(0, 5)])
+		t.check(view.encloses(ov.panel.get_global_rect()), "%s Overview: the panel %s is on screen" % [vp, ov.panel.get_global_rect()])
+		t.check(ov._bld_grid.columns == 4, "%s Overview: the Buildings table keeps its four columns" % vp)
+		ov.close()
+		var gov = m.cit_ui.gov
+		gov.open()
+		for id: String in gov.pages:
+			gov.show_tab(id)
+			for i in 5:
+				gov.refresh()
+				help._sort(gov.root)
+			out = _past_sides(gov.panel, vp.x, [])
+			t.check(out.is_empty(), "%s Government %s: nothing past the sides: %s" % [vp, id, out.slice(0, 5)])
+			t.check(view.encloses(gov.panel.get_global_rect()), "%s Government %s: the panel %s is on screen" % [vp, id, gov.panel.get_global_rect()])
+		if vp.x == 393:             # the window is made wide: both are as they were
+			m.get_parent().size = Vector2i(1000, 600)
+			for sc in m.find_children("ThemeScaler", "", true, false):
+				sc._check()
+			ov.open(m.sim)
+			ov._fit()
+			gov._relayout()
+			t.check(not ov.phone and not EconPhone.touched(ov.panel), "wide again: the Overview is the desktop one")
+			t.check(not gov.phone and not EconPhone.touched(gov.panel) and gov.pages["laws"].get_parent().name == "Pages", "wide again: Government is the desktop one")
+			t.check(gov.panel.custom_minimum_size == gov.PANEL_ART * float(GameTheme.ui_scale), "wide again: Government's size %s" % gov.panel.custom_minimum_size)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 ## The window at scale k, as the game sets it.
 func _at_scale(s, k: int) -> void:
 	const GameTheme = preload("res://ui/game_theme.gd")
