@@ -52,6 +52,7 @@ const NODE_ICON := {
 	"work_orders": "icon/storage", "logistics": "icon/crate", "roads": "icon/cut stone",
 	"better_tools": "icon/woodcutter", "deep_mining": "icon/iron ore", "blast_furnace": "icon/iron",
 	"long_wires": "icon/power_pole", "maintenance": "icon/parts", "big_storage": "icon/warehouse",
+	"space_flight": "icon/rocket",   # SPACE
 }
 
 var root: Control

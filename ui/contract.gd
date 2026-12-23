@@ -373,7 +373,7 @@ static func catalog_transport() -> Array:
 			if int(p.cost[r]) > 0:
 				pc[Defs.RES_IDS[r]] = int(p.cost[r])
 		out.append({"id": k, "name": p.name, "category": TRANSPORT, "cost": pc, "size": p.size,
-			"tech": String(p.tech), "desc": p.desc})
+			"tech": String(p.tech), "transport": true, "desc": p.desc})
 	return out
 
 static func _transport_node(id: String) -> Dictionary:
@@ -400,7 +400,7 @@ static func transport_shown(sim, id: String) -> bool:
 	var tech = _tech_of(sim)
 	if tech == null:
 		return false
-	var n := String(Defs.transport_rows().get(id, {}).get("tech", ""))
+	var n := String(Defs.transport_rows().get(id, Defs.BUILDINGS_SPACE.get(id, {})).get("tech", ""))
 	return n == "" or tech.kind_unlocked(id) or tech.available(n)
 
 ## True for a Defence-group kind placed with the army tool (not held): a Defs.BUILDINGS_ARMY kind or the landmine.

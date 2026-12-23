@@ -31,6 +31,7 @@ const RECIPES := [
 	"res://game/art/recipes/modern_civ.gd",   # v0.2.3 art-civ: modern ".m" looks of homes + school/university/clinic
 	"res://game/art/recipes/outpost.gd",   # v0.2.3 outart: the outpost (trading post + its modern ".m" depot)
 	"res://game/art/recipes/levels_icons.gd",   # v0.2.4 LV-B: bricks, concrete, glass, electronics, space alloy icons
+	"res://game/art/recipes/space_icons.gd",   # SPACE: launch pad and rocket icons
 ]
 
 ## v0.2.3 (lane v023-art-civ): kinds whose finished sprite ages with the town. Once the owner colony is modern
