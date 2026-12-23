@@ -145,6 +145,7 @@ func test_build_mats_short_material_starts_small(t) -> void:
 	var g := DE.good("planks")
 	var si := DE.sector("sawmill")
 	_one_round(e, si, 0)
+	en._in_units = PackedInt64Array()   # logs enough: the round left what this town without a lumber camp can spare
 	var rich: int = 1 << 50
 	e.market.prices[g] = e.market.prices[g] * 20
 	e.market.short_bp[g] = 0
