@@ -8,6 +8,9 @@ const TF = preload("res://tests/test_town_fight.gd")
 const TownFight = preload("res://sim/civs/town_fight.gd")
 const Raids = preload("res://sim/army/raids.gd")
 const Commands = preload("res://sim/commands.gd")
+const TW = preload("res://tests/test_civ_war.gd")
+const TSea = preload("res://tests/test_civ_landing.gd")
+const Landing = preload("res://sim/civs/civ_landing.gd")
 const DAY := Defs.DAY_TICKS
 
 ## The first tile of a house of the town where one can stand while there is no fight.
@@ -215,3 +218,50 @@ func test_out_past_a_ridge_to_the_ships(t) -> void:
 
 func test_out_past_a_ridge_home(t) -> void:
 	_leave(t, 50, "home")
+
+# --- 5. Who waits on the beach waits for the craft that is still coming ---------------------------------
+
+func test_the_last_craft_is_still_coming(t) -> void:
+	var w := TSea._angry(t, TW.St.HERE)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var a = s.army
+	var boats := TSea._boats(s, cid)
+	t.check(boats.size() >= 2, "two craft or more (%d)" % boats.size())
+	if boats.size() < 2:
+		return
+	var first: int = boats[0]
+	var last: int = boats[-1]
+	for u in boats:                      # only the first and the last, and the last one half empty
+		if u != first and u != last:
+			a._die(u, -1, "shot")
+	for u in Array(a.ships.cargo[last]).slice(0, maxi(0, a.held_places(last) - 6)):
+		a.kill(u)
+	var brought: int = a.held_places(last)
+	for i in 24000:                      # the last one is slow
+		if not a.ships.cargo.has(first):
+			break
+		if i < 300 and i % 30 == 0:
+			a.set_order(a.squad[last], AD.Op.HOLD, a.x[last] / AD.SUB, a.y[last] / AD.SUB)
+		s.step()
+	t.check(a.is_live(last) and a.ships.route.has(last) and a.ships.cargo.has(last) and not a.ships.cargo.has(first),
+		"one has landed, one is under way")
+	a._die(first, -1, "shot")
+	s.civ_war.on_peace(cid, 0)
+	var ashore: int = s.civ_war.sea._afoot(s, s.civ_war.rows[cid]).size()
+	t.check(ashore > 0, "men on the beach (%d)" % ashore)
+	var fetched := false
+	for i in 6000:
+		if not s.civ_war.rows.has(cid) or TSea._ph(s, cid) == Landing.Ph.OUT:
+			break
+		s.step()
+		if a.is_live(last) and a.ships.route.has(last) and a.ships.cargo.has(last) and TSea._ph(s, cid) == Landing.Ph.BOARD:
+			var n: int = s.civ_war.sea._afoot(s, s.civ_war.rows[cid]).size()
+			if n < ashore:
+				t.check(false, "taken off the beach with a craft on its way (%d of %d left)" % [n, ashore])
+				return
+			fetched = true
+	t.check(fetched, "they waited for it")
+	t.check(a.is_live(last) and a.held_places(last) > brought, "and it takes more home than it brought (%d)" % (a.held_places(last) if a.is_live(last) else 0))
