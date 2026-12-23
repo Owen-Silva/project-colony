@@ -111,6 +111,7 @@ func _run() -> void:
 	for i in Defs.RES_COUNT:
 		s.colony.stock[i] = maxi(4, s.colony.capacity() * 5 / 10 / Defs.RES_COUNT)
 	s.difficulty = Defs.Difficulty.HARD
+	s._set_difficulty(Defs.Difficulty.HARD)
 	s.tick = Raids.PROTECTION_TICKS + 5 * DAY
 	s.civs.advance_to(s.tick, s.colony)
 	s.raids.set_colony(0, s.colony.home.x, s.colony.home.y, 100, 0, 0, false)

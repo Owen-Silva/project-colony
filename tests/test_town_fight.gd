@@ -26,6 +26,11 @@ static func _copy(s):
 	b.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
 	return b
 
+## Another difficulty, as the command sets it (a loaded game gives it to every colony too).
+static func _level(s, v: int) -> void:
+	s.difficulty = v
+	s._set_difficulty(v)
+
 static func _declare(s, cid: int, pid := 0) -> void:
 	if s.diplo == null:
 		s.diplo = Diplo.new()
@@ -521,7 +526,7 @@ func test_house_falls(t) -> void:
 		return
 	var cid: int = w[1]
 	var sid: int = w[2]
-	s.difficulty = Defs.Difficulty.HARD
+	_level(s, Defs.Difficulty.HARD)
 	var lay: Dictionary = s.civs.layout(sid)
 	var mine := _troops(s, 24, w[3], w[4])
 	_steps(s, 30 - s.tick % 30 + 1)
@@ -542,7 +547,7 @@ func test_house_falls(t) -> void:
 	t.check(TownFight._aimed(lay, Vector2i(h[1], h[2])) == at and TownFight._house_dist(h, h[1] + 4, h[2]) == 2 and TownFight._house_dist(h, h[1] - 3, h[2] + 1) == 3
 		and TownFight._house_dist(h, h[1] + 1, h[2] + 1) == 0, "which house is meant")
 	var chill = _copy(s)
-	chill.difficulty = Defs.Difficulty.CHILL
+	_level(chill, Defs.Difficulty.CHILL)
 	var walk = _copy(s)
 	for q in mine:
 		s.army.set_order(q, AD.Op.ENGAGE, h[1], h[2])
@@ -609,7 +614,7 @@ func test_town_falls(t) -> void:
 		return
 	var cid: int = w[1]
 	var sid: int = w[2]
-	s.difficulty = Defs.Difficulty.HARD
+	_level(s, Defs.Difficulty.HARD)
 	var town: String = s.civs.sets[sid].name
 	var c = s.civs.life.civ[cid]
 	var mid := TownFight._plaza_mid(s.civs.layout(sid))
@@ -640,7 +645,7 @@ func test_town_falls(t) -> void:
 	t.check(int(r.hold) == 900 and TW._news(s, "Hold it for 60 seconds") == 1, "back on it, half a minute (%d), told once" % r.hold)
 	var b = _copy(s)
 	var chill = _copy(s)
-	chill.difficulty = Defs.Difficulty.CHILL
+	_level(chill, Defs.Difficulty.CHILL)
 	var food := 0
 	var goods := 0
 	n = 0
@@ -730,10 +735,10 @@ func test_declare_war(t) -> void:
 	if s == null:
 		return
 	s.diplo = Diplo.new()
-	s.difficulty = Defs.Difficulty.PEACEFUL
+	_level(s, Defs.Difficulty.PEACEFUL)
 	_declare(s, cid)
 	t.check(s.diplo.decl.is_empty() and not s.diplo.has_state() and s.events.back() == "There are no wars in a Peaceful world.", "Peaceful: no")
-	s.difficulty = Defs.Difficulty.CHILL
+	_level(s, Defs.Difficulty.CHILL)
 	var cost: Array = Diplo.declare_cost(s, 0, cid)
 	t.check(cost.size() == 1 + _others(s, cid).size() and int(cost[0][0]) == cid, "everybody I know hears of it: %s" % [cost])
 	var h0: int = s.state_hash()
@@ -806,7 +811,7 @@ func scene_test_declare_button(t) -> void:
 	TD._same(t, s, c, "declared")
 	c.host.queue_free()
 	var q := TW._world(t)
-	q[0].difficulty = Defs.Difficulty.PEACEFUL
+	_level(q[0], Defs.Difficulty.PEACEFUL)
 	c = TD._solo(t, q[0])
 	TD._show(t, c, q[1])
 	t.check(not c.find("DeclareWar").visible, "no such button in a Peaceful world")
@@ -841,7 +846,7 @@ func scene_test_fight_seen(t) -> void:
 	if s == null:
 		return
 	var sid: int = w[2]
-	s.difficulty = Defs.Difficulty.HARD
+	_level(s, Defs.Difficulty.HARD)
 	var lay: Dictionary = s.civs.layout(sid)
 	var mid := TownFight._plaza_mid(lay)
 	var v = TV.new()

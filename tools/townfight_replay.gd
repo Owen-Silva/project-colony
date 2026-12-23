@@ -108,6 +108,7 @@ func _initialize() -> void:
 	if s.add_player("P1", "", 1) == null:
 		s.add_player("P1", "", 1, s.find_landing(posmod(h.x + 300, Defs.WORLD_W), h.y))
 	s.difficulty = Defs.Difficulty.HARD
+	s._set_difficulty(Defs.Difficulty.HARD)
 	t0 = s.tick + 10
 	t1 = t0 + Defs.DAY_TICKS + 120
 	print("TOWN start players=%d civ=%d town=%d os=%s arch=%s" % [s.players.size(), cid, sid, OS.get_name(), Engine.get_architecture_name()])
