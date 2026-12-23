@@ -382,6 +382,57 @@ func scene_test_nits2_pins_stand_whole_below_the_bar(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## The words of `n` a player can see: labels and buttons with text, cut to the lists they scroll in.
+static func _words(n: Control) -> Array:
+	var out := []
+	for c: Control in n.find_children("*", "Label", true, false) + n.find_children("*", "Button", true, false):
+		if String(c.get("text")) == "" or not c.is_visible_in_tree():
+			continue
+		var r := c.get_global_rect()
+		var p := c.get_parent()
+		while p != null and p != n:
+			if p is ScrollContainer:
+				r = r.intersection((p as Control).get_global_rect())
+			p = p.get_parent()
+		if r.has_area():
+			out.append([String(c.get("text")), r])
+	return out
+
+## Lane nits-2: long news on the open Diplomacy desk covered the desk's first line of words. The desk keeps an empty
+## strip for it under the title row, and takes it back when the news ends.
+func scene_test_nits2_news_covers_no_words_of_the_desk(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var stood := 0
+	for vp: Vector2i in SIZES + [Vector2i(393, 852)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_fill(m.sim.colony)
+		m.open_diplomacy()
+		_scaled(m)
+		var desk = m.civ_desk
+		_settle(m, [desk.root])
+		m.hud.toast(LONG)
+		for i in 3:
+			_settle(m, [desk.root])
+			desk._process(0.016)
+			_sort(desk.root)
+		m.hud._place_toast()
+		var strip: Control = desk.panel.find_child("NewsRoom", true, false)
+		var tr: Rect2 = m.hud.toast_box.get_global_rect()
+		print("SAY nits2 desk %s: desk %s news %s over %s strip %s" % [vp, desk.panel.get_global_rect(), tr, m.hud.toast_over, strip.get_global_rect()])
+		t.check(m.hud.toast_box.visible, "%s: the news is up" % vp)
+		t.check(strip.visible == m.hud.toast_over, "%s: the strip is open while the news stands on the desk" % vp)
+		var words := _words(desk.panel)
+		t.check(words.size() >= 5, "%s: the desk shows words (%d)" % [vp, words.size()])
+		for w: Array in words:
+			t.check(not tr.intersects(w[1]), "%s: the news %s covers '%s' %s" % [vp, tr, w[0], w[1]])
+		stood += int(m.hud.toast_over)
+		m.hud.drop_toast(LONG)
+		t.check(not strip.visible, "%s: the news ended: the strip is gone" % vp)
+		m.get_parent().queue_free()
+	t.check(stood > 0, "the news stood on the desk at some size")
+	GameTheme.ui_scale = keep
+
 static func _layer(n: Node) -> int:
 	while n != null and not (n is CanvasLayer):
 		n = n.get_parent()

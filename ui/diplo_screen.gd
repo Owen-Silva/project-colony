@@ -123,6 +123,12 @@ func _init() -> void:
 	close_btn = EUI.button(top, "Close")
 	close_btn.name = "DeskClose"
 	close_btn.pressed.connect(close)
+	# nits-2: long news with no free spot stands on the desk: ui/hud.gd opens this strip under the title row for it.
+	var news := Control.new()
+	news.name = "NewsRoom"
+	news.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	news.visible = false
+	col.add_child(news)
 
 	var body := EUI.hbox(col, 6)
 	players_box = body

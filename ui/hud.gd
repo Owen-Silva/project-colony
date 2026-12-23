@@ -609,6 +609,9 @@ func _build_toast() -> void:
 	toast_box.theme_type_variation = &"GameTooltip"
 	toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast_box.visible = false
+	toast_box.visibility_changed.connect(func():
+		if not toast_box.visible:
+			_desk_room(null, 0.0))
 	root.add_child(toast_box)
 	_toast_label = Label.new()
 	GameTheme.set_font(_toast_label, 1)
@@ -684,6 +687,19 @@ func _desk_panel() -> Control:
 			if n is Control and (n as Control).is_visible_in_tree():
 				return n
 	return null
+
+## nits-2: news on the desk covered its top line of words: while it stands there the desk keeps an empty strip `h` high
+## for it under its title row. No desk = the strip closes.
+var _news_room: Control
+func _desk_room(desk: Control, h: float) -> void:
+	var strip: Control = desk.find_child("NewsRoom", true, false) as Control if desk != null else null
+	if _news_room != null and is_instance_valid(_news_room) and _news_room != strip:
+		_news_room.visible = false
+	_news_room = strip
+	if strip != null:
+		if strip.custom_minimum_size.y != h:
+			strip.custom_minimum_size.y = h
+		strip.visible = true
 
 ## ui-left 5: the desk is drawn above this HUD, so a toast standing on it moves to a layer above the desk while it is
 ## there, and back into the HUD after.
@@ -874,6 +890,7 @@ func _place_toast() -> void:
 			pos = Vector2(gap.x, gap.y) if gap.x >= 0.0 else toast_over_screens(screens, sz, view, k, open_screen_heads(view))
 			toast_over = true
 	_lift_toast(desk != null and toast_over)
+	_desk_room(desk if toast_over else null, sz.y)
 	if menu.has_area() and Rect2(pos, sz).intersects(menu.grow(2 * k)):
 		toast_box.visible = false
 		_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
