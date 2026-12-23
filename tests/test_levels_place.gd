@@ -8,6 +8,7 @@ const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
 const Commands = preload("res://sim/commands.gd")
 const LS = preload("res://tests/test_levels_sim.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
 
 ## The building whose top-left is home + (ox, oy), or null.
 static func _at(c, h: Vector2i, ox: int, oy: int):
@@ -92,6 +93,34 @@ func test_lvplace_overlap_uses_level_size(t) -> void:
 	t.check(s.placement_error("house", h.x + 12, h.y + 12) == "", "2x2 house fits beside it")
 	t.check(s.placement_error("stone_house", h.x + 12, h.y + 12, 3) == "overlaps a building",
 		"3x3 L3 overlaps it: '%s'" % s.placement_error("stone_house", h.x + 12, h.y + 12, 3))
+
+## Placing at level 7 obeys the rule the upgrade obeys: a factory or farm only inside a tower district, a home anywhere.
+func test_lvplace_level_7_needs_a_district(t) -> void:
+	var r: Array = LS._arena(7575)
+	var s = r[0]
+	var c = r[1]
+	var h: Vector2i = r[2]
+	c.instant_build = false
+	c.tech.sandbox = true
+	c.tech.unlock_all(true)
+	t.check(s.placement_error("mill", h.x + 12, h.y + 12, 7) == Levels.NO_DISTRICT, "no economy yet: nothing is painted")
+	var why := Sandbox.charter(s)
+	t.check(why == "", "chartered (%s)" % why)
+	if c.econ == null:
+		return
+	var at := h + Vector2i(12, 12)
+	for kind in ["mill", "steel_mill"]:
+		var z: Vector2i = Levels.size(kind, 7)
+		c.econ.zoning.reset()
+		t.check(s.placement_error(kind, at.x, at.y, 7) == Levels.NO_DISTRICT, "%s L7 outside: '%s'" % [kind, s.placement_error(kind, at.x, at.y, 7)])
+		t.check(s.placement_error(kind, at.x, at.y, 6) != Levels.NO_DISTRICT, "%s L6 is not held back by it" % kind)
+		var n: int = c.buildings.size()
+		_place(s, kind, at.x, at.y, 7)
+		t.check(c.buildings.size() == n, "%s L7 outside: nothing placed" % kind)
+		c.econ.zoning.paint_district(at.x, at.y, at.x + z.x - 1, at.y + z.y - 1, true)
+		t.check(s.placement_error(kind, at.x, at.y, 7) == "", "%s L7 inside: '%s'" % [kind, s.placement_error(kind, at.x, at.y, 7)])
+	c.econ.zoning.reset()
+	t.check(s.placement_error("stone_house", at.x, at.y, 7) == "", "a home L7 anywhere: '%s'" % s.placement_error("stone_house", at.x, at.y, 7))
 
 ## The hand holds a level (the Build dock's strip sends it): set_hand normalises it through Levels.place_as, the
 ## ghost's lot is the level's, a dock pick is remembered per kind, and try_place sends "lv" only above the base.

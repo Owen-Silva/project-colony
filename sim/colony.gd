@@ -870,6 +870,10 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 		var le := Levels.place_level_error(self, kind, lv)
 		if le != "":
 			return le
+		if Levels.needs_district(kind, lv):     # the upgrade's own rule: no way round it by placing at level 7
+			var ls := Levels.size(kind, lv)
+			if not Levels.in_district(self, x, y, ls.x, ls.y):
+				return Levels.NO_DISTRICT
 	if Defs.BUILDINGS_ARMY.has(kind):       # army wave 1 (H14): pieces go through the wall tool; tech locks
 		if Defs.is_army_piece(kind):
 			return "placed with the wall tool"
