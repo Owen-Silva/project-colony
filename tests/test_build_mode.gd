@@ -198,7 +198,7 @@ func scene_test_ghost_red_with_reason_and_green(t) -> void:
 	m.mouse_override = m.tile_to_screen(home)
 	_frames(m, 1)
 	t.check(m.colony_view.ghost_kind == "campfire" and not m.ghost_ok, "no red ghost over the crate (kind '%s', ok %s)" % [m.colony_view.ghost_kind, m.ghost_ok])
-	t.check(m.hud_colony.tip.text.contains("overlaps a building"), "red ghost without its reason: '%s'" % m.hud_colony.tip.text)
+	t.check(m.hud_colony.tip.text.replace("\n", " ").contains("overlaps a building"), "red ghost without its reason: '%s'" % m.hud_colony.tip.text)
 	# Green: an open spot (the sim's own rule says yes).
 	var p := _spot(m, "campfire", 2, 6)
 	t.check(p.x >= 0 and _pan_to(m, p), "no open campfire spot to pan to")
@@ -408,7 +408,7 @@ func scene_test_mine_spots_light_up(t) -> void:
 			if m.sim.placement_error("mine", tl.x, tl.y).contains("deposit"):
 				m.mouse_override = m.tile_to_screen(q)
 				_frames(m, 1)
-				t.check(not m.ghost_ok and m.hud_colony.tip.text.contains("ore or coal deposit"), "off the deposit: ok %s tip '%s'" % [m.ghost_ok, m.hud_colony.tip.text])
+				t.check(not m.ghost_ok and m.hud_colony.tip.text.replace("\n", " ").contains("ore or coal deposit"), "off the deposit: ok %s tip '%s'" % [m.ghost_ok, m.hud_colony.tip.text])
 				red_done = true
 	t.check(red_done, "no off-deposit tile near the deposit to test the red ghost")
 	# Picking something without a placement rule clears the lit spots.

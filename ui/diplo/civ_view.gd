@@ -7,6 +7,7 @@ extends RefCounted
 ## papers moved; the times, costs and greyed buttons follow twice a second.
 
 const Commands = preload("res://sim/commands.gd")
+const Defs = preload("res://sim/defs.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
@@ -39,6 +40,11 @@ var letters: Label
 var why: Label
 var offer_btn: Button
 var surrender_btn: Button
+var declare_btn: Button
+var ask_card: Control         # "Declare war" was pressed once: what it costs, and yes or no
+var ask_text: Label
+var ask_yes: Button
+var asking := false
 var form: CivForm
 
 var send: Callable
@@ -97,6 +103,19 @@ func _init(parent: Control) -> void:
 	why.name = "CivWhy"
 	letters = _muted(Words.wrap(part, T_LETTERS, TEXT_ART))
 	letters.name = "NoReply"
+	var ac := EUI.card(part)
+	ask_card = ac.get_parent()
+	ask_card.name = "DeclareCard"
+	ask_card.visible = false
+	ask_text = Words.wrap(ac, "", TEXT_ART)
+	ask_text.name = "DeclareText"
+	var yn := EUI.hbox(ac, 3)
+	ask_yes = EUI.button(yn, "Yes, declare war", 17)
+	ask_yes.name = "DeclareYes"
+	ask_yes.pressed.connect(_declare)
+	var stay := EUI.button(yn, "No, stay at peace", 17)
+	stay.name = "DeclareNo"
+	stay.pressed.connect(func(): _set_asking(false))
 	var btns := EUI.hbox(part, 3)
 	offer_btn = EUI.button(btns, "Offer an agreement", 17)
 	offer_btn.name = "OfferAgreement"
@@ -104,6 +123,9 @@ func _init(parent: Control) -> void:
 	surrender_btn = EUI.button(btns, "Offer to surrender", 17)
 	surrender_btn.name = "OfferSurrender"
 	surrender_btn.pressed.connect(open_surrender)
+	declare_btn = EUI.button(btns, "Declare war", 17)
+	declare_btn.name = "DeclareWar"
+	declare_btn.pressed.connect(func(): _set_asking(true))
 	form = CivForm.new(right)
 	form.send = func(cmd):
 		_rest[0] = Time.get_ticks_msec()
@@ -129,6 +151,7 @@ func open(p_sim, p_me: int, p_multi: bool) -> void:
 
 func close() -> void:
 	form.close()
+	asking = false
 	box.visible = false
 	EUI.clear(list)
 	forget()
@@ -147,6 +170,7 @@ func select(c: int) -> void:
 		return
 	cid = c
 	_ask = []
+	asking = false
 	form.close()
 	_seen = []
 	refresh()
@@ -231,6 +255,8 @@ func _rows(ids: Array) -> void:
 		var ln: Array = CW.row_line(sim, me, c)
 		var st := Diplo.standing_of(sim, c, me)
 		var word := CW.cap(Diplo.standing_word(st)) if CW.alive(sim, c) else ""
+		if Diplo.standing_word(st) == "hostile" and String(ln[0]).begins_with("At peace"):
+			word = ""                # a signed peace holds whatever they think of me: "Hostile" beside it read as a war
 		var o: Dictionary = CW.engine(sim).open_paper(c, me)
 		now.append([c, CW.name_of(sim, c), word, _tone(st), ln[0], ln[1], c == cid, String(o.get("state", "")) == "offered"])
 	if now == _rows_seen:
@@ -304,8 +330,28 @@ func _head() -> void:
 	surrender_btn.disabled = mine or _resting(0)
 	if surrender_btn.visible and mine:
 		no += " Take yours back to offer something else."
+	var s: Dictionary = CW.engine(sim).summary(sim, cid, me)
+	declare_btn.visible = on and int(sim.difficulty) != Defs.Difficulty.PEACEFUL and not bool(s.get("war", false)) \
+		and int(s.get("war_in", 0)) == 0 and int(s.get("war_mine", 0)) == 0
+	asking = asking and declare_btn.visible
+	declare_btn.disabled = asking or _resting(-1)
+	ask_card.visible = asking
+	if asking:
+		var stop := Diplo.declare_refusal(sim, me, cid)
+		ask_text.text = CW.declare_text(sim, me, cid) if stop == "" else stop
+		ask_yes.disabled = stop != "" or _resting(-1)
 	why.text = no
 	why.visible = no != ""
+
+func _set_asking(on: bool) -> void:
+	asking = on
+	again = true
+
+func _declare() -> void:
+	if Diplo.declare_refusal(sim, me, cid) == "":
+		_rest[-1] = Time.get_ticks_msec()
+		send.call(Commands.diplo_war(int(sim.tick), cid))
+	_set_asking(false)
 
 func _heading(text: String) -> void:
 	_muted(EUI.note(list, text)).name = "Part_" + text.get_slice(" ", 0)
@@ -420,7 +466,7 @@ func _terms(card: Control, d: Dictionary, w: float, signed: bool, c: Dictionary)
 		var row := EUI.hbox(card, 3)
 		row.name = "Term_%d" % i
 		var parts: bool = signed and ts.size() > 1 and not Diplo._spent(q)
-		var l := Words.wrap(row, CW.cap(Diplo.term_text(sim, q, nm)), w - (112.0 if parts else 0.0))
+		var l := Words.wrap(row, CW.cap(Defs.one_words(Diplo.term_text(sim, q, nm))), w - (112.0 if parts else 0.0))
 		l.name = "TermText"
 		if not before.is_empty() and not q in old:
 			l.add_theme_color_override(&"font_color", EUI.GOOD)
@@ -438,7 +484,7 @@ func _terms(card: Control, d: Dictionary, w: float, signed: bool, c: Dictionary)
 			c["term_btns"] = c.get("term_btns", []) + [b]
 	for q in old:
 		if not q in ts:
-			Words.struck(card, CW.cap(Diplo.term_text(sim, q, nm))).name = "OldTerm"
+			Words.struck(card, CW.cap(Defs.one_words(Diplo.term_text(sim, q, nm)))).name = "OldTerm"
 
 func _btn(parent: Control, c: Dictionary, text: String, nm: String, f: Callable) -> void:
 	var b := EUI.button(parent, text)

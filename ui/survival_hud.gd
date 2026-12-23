@@ -34,6 +34,7 @@ var _breath_red: StyleBox = null
 var _breath_dim: StyleBox = null
 var _breath_k := 0                 # the ui_scale the breath boxes were built at (rebuilt when it changes)
 var hp_label: Label
+const HEART_ART := 19              # the heart at the left end of the health bar (art px)
 var ko_label: Label        # lane fs-fix-ui: the one knock-out countdown, centred just above the Health + Pack bars
 var hp_hidden := false               # Build mode's "not as the person" (game/build_mode.gd sync_hero_bars)
 var _bcol: BoxContainer              # the banner's text + button column (a row in the map's strip)
@@ -342,6 +343,14 @@ func _bar_rect() -> Rect2:
 		return hc.top_rect()
 	return Rect2()
 
+## The words on the health bar. "Cold!" takes the place of "Health": both together ran over the heart.
+static func health_text(hp: int, cold: bool) -> String:
+	return "%s %d/%d" % ["Cold!" if cold else "Health", hp, Defs.HERO_HP]
+
+## Colonists who are down, in words.
+static func hurt_text(n: int) -> String:
+	return "1 colonist is hurt" if n == 1 else "%d colonists are hurt" % n
+
 ## Code-placed pieces, in art px (re-run when the window's ui scale changes).
 func _layout() -> void:
 	var k := GameTheme.ui_scale
@@ -354,6 +363,8 @@ func _layout() -> void:
 	hp_bar.offset_right = -6 * k
 	hp_bar.offset_bottom = -(4 + 24 + 10 + 20) * k
 	hp_bar.offset_top = hp_bar.offset_bottom - 18 * k
+	hp_label.offset_left = HEART_ART * k        # the words start right of the heart on the bar
+	hp_label.offset_right = -4 * k
 	ko_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	ko_label.offset_left = -160 * k
 	ko_label.offset_right = 160 * k
@@ -702,7 +713,7 @@ func refresh(sim) -> void:
 			else:
 				shelter_label.remove_theme_color_override("font_color")   # the clock line's ink
 	if c.downed_count() > 0:
-		w += ("\n" if w != "" else "") + "%d colonist(s) downed" % c.downed_count()
+		w += ("\n" if w != "" else "") + hurt_text(c.downed_count())
 	var chip_was := weather_chip.visible
 	weather_chip.refresh(sim, c, Contract.hero_tile(sim))
 	if _wx != sim.weather_on:
@@ -722,7 +733,7 @@ func refresh(sim) -> void:
 		ko_label.text = ko
 		hp_label.text = "Knocked out"
 	else:
-		hp_label.text = "Health %d/%d%s" % [Contract.hero_hp(sim), Defs.HERO_HP, "   Cold!" if Contract.hero_cold(sim) > 0 else ""]
+		hp_label.text = health_text(Contract.hero_hp(sim), Contract.hero_cold(sim) > 0)
 	var ride: String = BoardPanel.hero_status(sim)
 	if ride != "":
 		hp_label.text += "\n" + ride
@@ -733,6 +744,7 @@ func refresh(sim) -> void:
 	_ride_was = ride
 	if goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
 		banner.visible = true
+		banner_button.visible = true
 		var strip := _map != null and _map.visible
 		var bt := storage_strip_text(c) if strip else storage_full_text(c)
 		if not strip and not _banner_fits_window(bt):   # lane v023-phonebanner: phone widths (393 / 320) take the short text
@@ -747,7 +759,7 @@ func refresh(sim) -> void:
 		else:
 			_place_banner(false)
 	else:
-		banner.visible = false
+		_show_short(c, sim)
 	_warn_storage(c)
 	if help.visible and _bar_rect() != _help_bar:   # the bar re-laid out (chips came, a row widened): re-place the card
 		_place_help()
@@ -1004,6 +1016,94 @@ static func storage_strip_text(c) -> String:
 		return "STORAGE FULL (%d/%d%s, %d kept for food)" % [c.stock_total(), c.capacity(), _coming_text(c), kept]
 	return "STORAGE FULL (%d/%d%s)" % [c.stock_total(), c.capacity(), _coming_text(c)]
 
+## words-1222: a basic good stands at 0 and something waits for it: one line where STORAGE FULL shows (that one goes
+## first), after SHORT_HOLD_TICKS at 0 so a good that only passes through 0 says nothing. Not on the map.
+const SHORT_HOLD_TICKS := 100    # 5 s at 1x
+var _short_good := -1            # the good at 0 now (Defs.Res), -1 none
+var _short_from := 0             # since this tick
+func _show_short(c, sim) -> void:
+	var r := short_good(c)
+	if r != _short_good or sim.tick < _short_from:
+		_short_good = r
+		_short_from = sim.tick
+	var on: bool = r >= 0 and sim.tick - _short_from >= SHORT_HOLD_TICKS and not (_map != null and _map.visible)
+	banner.visible = on
+	if not on:
+		return
+	var text := short_text(c, r)
+	var swap := banner_button.visible or _bcol.vertical or banner_label.text != text
+	banner_button.visible = false
+	_bcol.vertical = false
+	banner_label.text = text
+	_place_banner(swap)
+
+## What the town's own store holds of r (with citizens the families' goods are theirs, not the town's).
+static func _town_has(c, r: int) -> int:
+	return int(c.stock[r]) if c.get("cit_host") == null else int(c.cit_host.cit.held(0, r))
+
+## The town's own open sites that still need r (none delivered or on the way for the rest of it).
+static func sites_waiting(c, r: int) -> int:
+	var n := 0
+	for b in c.buildings:
+		if b.done or int(b.get("own", 0)) != 0:
+			continue
+		var cost: Array = Defs.cost_of(b)
+		if r < cost.size() and int(cost[r]) > int(b.delivered[r]) + int(b.incoming[r]):
+			n += 1
+	return n
+
+## The basic good to speak about: food with none left at all, else stone, logs or planks at 0 with sites waiting.
+static func short_good(c) -> int:
+	if c.sandbox or c.agents.is_empty():
+		return -1
+	if c.food_stored() <= 0:
+		return Defs.Res.FOOD
+	for r: int in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS]:
+		if _town_has(c, r) <= 0 and sites_waiting(c, r) > 0:
+			return r
+	return -1
+
+## "No stone. 3 sites wait for it. Build a quarry on grey rock."
+static func short_text(c, r: int) -> String:
+	if r == Defs.Res.FOOD:
+		return "No food left. People go hungry. Build a forager near bushes, or a farm."
+	var n := sites_waiting(c, r)
+	return "No %s. %s for %s. %s" % [Defs.RES_NAMES[r], "1 site waits" if n == 1 else "%d sites wait" % n,
+		"it" if r == Defs.Res.STONE else "them", _short_advice(c, r)]
+
+const SHORT_FROM := {Defs.Res.LOGS: ["woodcutter", "near trees", "trees"], Defs.Res.STONE: ["quarry", "on grey rock", "rock"],
+	Defs.Res.PLANKS: ["sawmill", "", ""]}
+static func _short_advice(c, r: int) -> String:
+	var kind: String = SHORT_FROM[r][0]
+	var spot: String = SHORT_FROM[r][1]
+	var place := " " + spot if spot != "" else ""
+	var open := 0      # the town's own, by what holds each one up
+	var idle := 0
+	var dry := 0
+	var works := 0
+	for b in c.buildings:
+		if String(b.kind) != kind or int(b.get("own", 0)) != 0:
+			continue
+		if not b.done:
+			open += 1
+		elif int(b.get("dry", 0)) != 0:
+			dry += 1
+		elif int(b.workers) <= 0:
+			idle += 1
+		else:
+			works += 1
+	if works > 0 and r == Defs.Res.PLANKS and _town_has(c, Defs.Res.LOGS) <= 0:
+		return "The sawmill needs logs first."
+	if works > 0:
+		return "Your %s is too slow: build another one%s." % [kind, place]
+	if idle > 0:
+		return "Put workers in the %s." % kind
+	if open > 0:
+		return "Finish the %s first." % kind
+	if dry > 0:
+		return "The %s has no %s left in reach: build a new one%s." % [kind, SHORT_FROM[r][2], place]
+	return "Build a %s%s." % [kind, place]
+
 ## Free space held back for food right now (colony.room_for: non-food goods never fill it).
 static func food_kept(c) -> int:
 	return mini(maxi(0, c.storage_free()), maxi(0, c.food_room() - c.food_stored()))
@@ -1023,7 +1123,8 @@ static func _coming_text(c) -> String:
 
 ## The one storage word for the resource bar: "FULL" exactly when the banner is up, "Nearly full" from
 ## NEARLY_FULL_PCT of room left, else "". `room` = goods_room(c).
-const NEARLY_FULL_PCT := 15
+## words-1222: 10, not 15: a new world opens with 70 of 490 free (14%) and said "Nearly full" on its first second.
+const NEARLY_FULL_PCT := 10
 static func storage_word(c, room: int) -> String:
 	if room <= 0:
 		return "FULL"

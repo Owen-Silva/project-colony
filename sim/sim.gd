@@ -11,6 +11,7 @@ const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const Army = preload("res://sim/army/army.gd")   # stage 5 (lane A1): the army core
+const RaidWords = preload("res://sim/army/raid_words.gd")   # what the raid news calls a camp
 const Raids = preload("res://sim/army/raids.gd")           # army wave 1 (raids.gd H1): bandit camps and raids
 const Relations = preload("res://sim/army/relations.gd")   # army wave 1 (relations.gd H1): the PvP setting
 const Defences = preload("res://sim/army/defences.gd")     # army wave 1 (defences.gd H1): turrets, traps, garrisons
@@ -37,6 +38,7 @@ const Letters = preload("res://sim/letters.gd")   # lane letters: letters and co
 const Deals = preload("res://sim/deals.gd")   # civs-b1
 const Diplo = preload("res://sim/civs/diplo.gd")   # civs-c1
 const CivWar = preload("res://sim/civs/civ_war.gd")   # war-l1
+const TownFight = preload("res://sim/civs/town_fight.gd")   # war-l4
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
 const Landing = preload("res://sim/space/landing.gd")   # SPACE: the first landing on an away planet, landing_report
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
@@ -153,7 +155,7 @@ var hero_calm: int = 0                   # ticks since the hero last took damage
 var hero_cold: int = 0                   # seconds the hero has been out in the night cold
 var hero_cd: int = 0                     # ticks until the hero can swing again
 var hero_swing: int = 0                  # ticks left of the current swing (view)
-var hero_guard: int = 0                  # QA-1: ticks of respawn protection left (no damage, no stalker target)
+var hero_guard: int = 0                  # QA-1: ticks of respawn calm left (no stalker target; no damage in its first HERO_RESPAWN_GUARD ticks)
 var hero_stuck: int = 0                  # QA-1: ticks the hero has pushed without moving (unstick check)
 var hero_air: int = 0                    # breath used swimming (Hero.air; hashed and saved only when non-zero)
 var attack_on: bool = false              # attack intent (held), from the "attack" command
@@ -210,6 +212,7 @@ var families:               # lane families (sim/families.gd): ages, births, mig
 		if _act != null: _act.families = v
 var diplo = null            # civs-c1 (sim/civs/diplo.gd): agreements with civs; null until the first "diplo" command
 var civ_war = null          # war-l1 (sim/civs/civ_war.gd): civs that march on a player; always there, saved and hashed only with rows
+var town_fight = null       # war-l4 (sim/civs/town_fight.gd): player soldiers in a civ's town; the same rule
 var _dip_key := 0           # diplo.wars the army tables were built for (derived, with _rel_key)
 var trade:                  # lane trade (sim/trade.gd): met civs, caravans, deals; optional "trade" key, hashed when it has state
 	set(v):
@@ -548,6 +551,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	civs = Civs.new()                                   # lane civs: placed from the seed, far from the landing
 	civs.setup_new(seed, world, colony.home, self)
 	civ_war.bind(civs, difficulty)   # war-l1
+	town_fight.bind(civs)   # war-l4
 	colony.civs = civs
 	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
 	families = Families.new().setup(self)   # lane families
@@ -564,6 +568,7 @@ func _reset_survival() -> void:
 	diplo = null
 	_dip_key = 0
 	civ_war = CivWar.new()
+	town_fight = TownFight.new()
 	transport = null   # v0.2.3 transport (API.md 1)
 	day_time = Defs.START_DAY_TIME
 	day = 1
@@ -1195,7 +1200,9 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			var was_s = army.sim
 			if ty in NAVY_SQ or CommandsArmy.spawns_plane(cmd):    # navy-n14: a plane army_spawn finds an airport
 				army.sim = self     # navy-n5: return_to_base reads the port registry (unbound again: no RefCounted cycle)
+			army.orders.one_point = ty == "army_order" and town_fight != null and town_fight.one_point(self, _acting, cmd)   # war-l4
 			var e: String = army.apply_command(cmd)
+			army.orders.one_point = false
 			army.sim = was_s
 			if e != "":
 				event("Can't order that: %s." % e, _acting)
@@ -1408,6 +1415,8 @@ func _step_multi() -> void:
 		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
+	if town_fight.due(self):
+		town_fight.step(self)   # war-l4: before civ_war (squad ids are used again)
 	if civ_war.due(self):
 		civ_war.step(self)   # war-l1: civs that march (nothing before a player's first dealings with one)
 	if tick % 30 == 0 and relations != null and relations.active():
@@ -1561,6 +1570,8 @@ func step() -> void:
 		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
+	if town_fight.due(self):
+		town_fight.step(self)   # war-l4: before civ_war (squad ids are used again)
 	if civ_war.due(self):
 		civ_war.step(self)   # war-l1: civs that march (nothing before a player's first dealings with one)
 	if tick % 30 == 0 and relations != null and relations.active():
@@ -1976,7 +1987,7 @@ func event(msg: String, to := -1) -> void:
 			event_to.resize(n)
 			for i in range(at, n):
 				event_to[i] = -1
-	events.append(msg)
+	events.append(Defs.one_words(msg))   # view only (never saved or hashed): "1 log", not "1 logs"
 	event_to.append(to)
 	if events.size() > 20:
 		events.pop_front()
@@ -2170,7 +2181,7 @@ func hurt_hero(dmg: int, cause: String, pid := -1) -> void:
 		hurt_hero(dmg, cause)
 		_enter_player(players[was])
 		return
-	if hero_down > 0 or dmg <= 0 or hero_guard > 0:
+	if hero_down > 0 or dmg <= 0 or Defs.hero_safe(hero_guard):
 		return
 	hero_hp -= dmg
 	hero_calm = 0
@@ -2184,8 +2195,8 @@ func hurt_hero(dmg: int, cause: String, pid := -1) -> void:
 		event("You were knocked out by %s." % cause, _acting)   # lane fs-fix-ui: the HUD holds the one countdown
 		explore.knocked_out(hero_x / Defs.SUB, hero_y / Defs.SUB)   # mapfog: "Last knocked out" waypoint
 
-## Back on your feet at a safe spot (_safe_spot), protected for HERO_RESPAWN_GUARD ticks:
-## no damage, and night stalkers drop him as a target (QA-1: the knock-out loop).
+## Back on your feet at a safe spot (_safe_spot): no damage for HERO_RESPAWN_GUARD ticks, and night stalkers walk away
+## and leave him alone for HERO_RESPAWN_CALM ticks (QA-1 and playfix-1222: the knock-out loop). Hitting one ends both.
 func _respawn() -> void:
 	var spot := _safe_spot()
 	hero_x = spot.x * Defs.SUB + Defs.SUB / 2
@@ -2197,7 +2208,7 @@ func _respawn() -> void:
 	hero_cold = 0
 	hero_stuck = 0
 	hero_air = 0
-	hero_guard = Defs.HERO_RESPAWN_GUARD
+	hero_guard = Defs.HERO_RESPAWN_CALM
 	event("You're back at base.", _acting)
 
 ## QA-1: a free tile next to a finished campfire (in its light: stalkers never step in), else
@@ -2941,6 +2952,8 @@ func state_array() -> Array:
 		a.append(diplo.canonical())   # civs-c1: the same
 	if civ_war != null and civ_war.has_state():
 		a.append(civ_war.canonical())   # war-l1: only while a civ is at war with a colony
+	if town_fight != null and town_fight.has_state():
+		a.append(town_fight.canonical())   # war-l4: only once soldiers fought in a town
 	if transport != null and transport.has_state():
 		a.append(transport.canonical())   # v0.2.3 transport: only once a port exists (older hashes unchanged)
 	if sun_on or sun_pending:
@@ -3092,6 +3105,8 @@ func to_dict() -> Dictionary:
 		d["diplo"] = diplo.to_dict()   # civs-c1 (optional key)
 	if civ_war != null and civ_war.has_state():
 		d["civ_war"] = civ_war.to_dict()   # war-l1 (optional key)
+	if town_fight != null and town_fight.has_state():
+		d["town_fight"] = town_fight.to_dict()   # war-l4 (optional key)
 	if transport != null and transport.has_state():
 		d["transport"] = transport.to_dict()   # v0.2.3 transport (optional key: absent = no port ever)
 	if sun_on or sun_pending:
@@ -3240,6 +3255,7 @@ func from_dict(d: Dictionary) -> void:
 		civs.setup_old_save(seed, world, colony.home, explored, [colony.home, hero_tile()], self)   # SWITCH-OVER (lane mapfog): pass sim/explore.gd's explored set instead of `explored`
 	colony.civs = civs
 	civ_war.bind(civs, difficulty)   # war-l1
+	town_fight.bind(civs)   # war-l4
 	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
 	families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages
 	trade = Trade.new().setup(self, d.get("trade"))   # lane trade: older saves = nobody met yet
@@ -3266,6 +3282,8 @@ func from_dict(d: Dictionary) -> void:
 		if diplo.wars != 0 and relations != null: _rel_sync()
 	if typeof(d.get("civ_war")) == TYPE_DICTIONARY:   # war-l1 (after civs)
 		civ_war.from_dict(d["civ_war"])
+	if typeof(d.get("town_fight")) == TYPE_DICTIONARY:   # war-l4 (after civs)
+		town_fight.from_dict(d["town_fight"], self)
 	if typeof(d.get("transport")) == TYPE_DICTIONARY:   # v0.2.3 transport (API.md 1): after every colony
 		transport = Transport.new()
 		transport.from_dict(self, d["transport"])
@@ -3435,9 +3453,9 @@ func _raids_parties() -> void:
 					if army.squads.is_live(sq):
 						army.set_order(sq, AD.Op.RETREAT, int(edge[0]), int(edge[1]))
 				if got - got_arms > 0:
-					event("Bandits carried off %d goods." % (got - got_arms), pid)
+					event(RaidWords.carried(info, got - got_arms, "goods"), pid)
 				if got_arms > 0:
-					event("Bandits carried off %d arms." % got_arms, pid)
+					event(RaidWords.carried(info, got_arms, "arms"), pid)
 		elif st == Raids.RS_LEAVING:
 			var edge: Array = info.edge
 			var out := maxi(absi(Defs.wrap_dx(lx, int(edge[0]))), absi(ly - int(edge[1]))) <= 2
@@ -3657,6 +3675,8 @@ func _arms_tick() -> void:
 func _on_army_dead(u: int, fac: int, cause: String) -> void:
 	if not defences.g_u.is_empty():
 		defences.garrison_remove(u)   # wire-b8 (H3): at once, before the row frees, so a reused id is never garrisoned
+	if town_fight != null and not town_fight.bags.is_empty():
+		town_fight.on_dead(u)   # war-l4: the same for who carries loot
 	if fac == AD.Faction.BANDIT:
 		var sq: int = army.squad[u]
 		if not raids.garr.is_empty() and sq >= 0:
@@ -4096,6 +4116,8 @@ func _walls_view() -> void:
 		army.set_walls(players[0].colony.walls)
 	else:
 		army.set_walls(WallsView.new(players))
+	if town_fight != null and town_fight.on_walls(self):
+		_walls_on = true   # war-l4: a civ's town is solid while soldiers fight in it
 	if defences != null:
 		defences.set_walls(army.los.walls)   # defences.gd H1: the same view the army reads (null = no piece anywhere)
 
@@ -4126,6 +4148,7 @@ func _walls_breached() -> void:
 		if p.families != null:
 			p.families.note_raid(tick)   # walls.gd W6b (wire-d): a breach scares migrants off like a raid
 		c.walls.clear_breaches()
+	any = town_fight.breached(self) or any   # war-l4
 	if any:
 		_walls_view()
 

@@ -79,6 +79,7 @@ var _recent_icons: Array = []
 var more: PanelContainer                 # the More popup
 var more_buttons := {}                   # action -> Button
 var hint_box: PanelContainer
+var hint_clear: Callable                # -> screen rects the hint bubble stays above: Health and Pack (main)
 var hint_label: Label
 ## QA 12-10: the hint bubble sat on the HUD's layer (5), under GovPanel and the other full screens (8), so a
 ## locked press with a screen open showed a sliver ("Hrmy"). It lives on its own layer above them (below pause, 10);
@@ -401,7 +402,7 @@ func show_hint(i: int) -> void:
 	if registry == null or i < 0 or i >= SLOTS:
 		return
 	var e: Dictionary = registry.entry(i)
-	hint_label.text = "%s: %s" % [String(e.get("name", "")), String(registry.hint(i))]
+	GameTheme.set_note(hint_label, "%s: %s" % [String(e.get("name", "")), String(registry.hint(i))])
 	_sync_hint_layer()
 	hint_box.reset_size()
 	_hint_slot = i
@@ -499,7 +500,21 @@ func _place_popups() -> void:
 			var mr := Rect2(more.global_position, more.size)
 			if Rect2(p, hint_box.size).intersects(mr):
 				p.x = mr.position.x - m - hint_box.size.x
+		if hint_clear.is_valid():
+			p.y = lift_over(p, hint_box.size, hint_clear.call(), m)
 		hint_box.global_position = p.clamp(Vector2(m, m), (view - hint_box.size - Vector2(m, m)).max(Vector2(m, m)))
+
+## The y at which a box of size `sz` at `p` is above every rect it would cover. Going over one can put it on the
+## next, so it looks again until nothing is covered (each rect lifts it at most once).
+static func lift_over(p: Vector2, sz: Vector2, rects: Array, m: float) -> float:
+	for _pass in rects.size():
+		var y := p.y
+		for r: Rect2 in rects:
+			if Rect2(p, sz).intersects(r):
+				p.y = minf(p.y, r.position.y - sz.y - m)
+		if p.y == y:
+			break
+	return p.y
 
 ## The bar itself (screen rect).
 func bar_rect() -> Rect2:

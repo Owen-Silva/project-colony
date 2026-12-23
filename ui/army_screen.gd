@@ -7,6 +7,7 @@ extends CanvasLayer
 signal command(cmd: Dictionary)
 signal place(kind: String)          # "barracks" or a Defs.BUILDINGS_ARMY piece kind; the screen closes after
 signal select_squads(ids: Array)    # main selects those squads; the screen closes after
+signal make_peace(cid: int)         # main opens the letter to that civilization with a peace offer; the screen closes
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -1150,7 +1151,7 @@ static func _camps_alive(rd) -> int:
 
 func _raid_text(info: Dictionary) -> String:
 	var st := int(info.state)
-	var when := "arrives in %s" % _fmt_ticks(maxi(0, int(info.arrive) - sim.tick)) if st == Raids.RS_MARCH else (
+	var when := "arrives in %s" % Contract.game_span(int(info.arrive) - sim.tick) if st == Raids.RS_MARCH else (
 		"at the edge of your colony" if st == Raids.RS_ARRIVED else "attacking now")
 	return "%d bandits from the %s   %s" % [int(info.units), _compass(info["from"], info["target"]), when]
 
@@ -1196,6 +1197,11 @@ func _host_row(info: Dictionary) -> void:
 	if not kinds.is_empty():
 		_wrap(col, ", ".join(kinds), DIM).name = "Kinds"
 	_wrap(col, host_want(info), DIM).name = "Want"
+	if coming and CivHosts.is_met(sim, me, cid):       # nobody can write to a civilization they have not met
+		var pb := _small_button(row, "Make peace", Vector2(64, 16))
+		pb.name = "MakePeace"
+		pb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pb.pressed.connect(func(): make_peace.emit(cid))
 
 ## "1 swordsman", "27 swordsmen", "9 riders", "20 militia".
 static func kind_count(n: int, id: String) -> String:
@@ -1207,16 +1213,18 @@ static func kind_count(n: int, id: String) -> String:
 static func host_tiles(info: Dictionary) -> int:
 	return maxi(absi(Defs.wrap_dx(int(info["from"][0]), int(info["target"][0]))), absi(int(info["from"][1]) - int(info["target"][1])))
 
+## The same clock and words as their letter and the label on the map (CivWar._march_time).
 static func host_when(info: Dictionary, t: int) -> String:
+	var sea := info.has("sea")             # war-l7
 	match int(info.state):
 		CivWar.St.MUSTER:
 			if int(info.launch) > t:
-				return "Arming, marches in %s" % _fmt_ticks(int(info.launch) - t)
+				return ("Arming, comes by sea in %s" if sea else "Arming, marches in %s") % CivWar._march_time(int(info.launch) - t)
 			return "Armed and ready to march"
-		CivWar.St.MARCH: return "On the march, arrives in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
-		CivWar.St.HERE: return "Attacking now"
+		CivWar.St.MARCH: return ("Coming by sea, arrives in %s" if sea else "On the march, arrives in %s") % CivWar._march_time(int(info.arrive) - t)
+		CivWar.St.HERE: return "Landing craft off your coast" if sea and int(info.sea.phase) == CivWar.Landing.Ph.IN else "Attacking now"
 		CivWar.St.LEAVE: return "Leaving your colony"
-	return "On the way home, back in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
+	return "On the way home, back in %s" % CivWar._march_time(int(info.arrive) - t)
 
 static func host_want(info: Dictionary) -> String:
 	var st := int(info.state)

@@ -180,7 +180,12 @@ func scene_test_company_building_remove_button(t) -> void:
 	c.econ_abandon(_cell(b), 0)
 	m.select_building(id)
 	u._hud_refresh(m, id)
-	t.check(m.hud_colony._hint.visible and m.hud_colony._hint.text.contains("no refund"), "closed: the hint says no refund ('%s')" % m.hud_colony._hint.text)
+	t.check(m.hud_colony._hint.visible and m.hud_colony._hint.text.begins_with("Hold left click to remove"), "closed: the hint ('%s')" % m.hud_colony._hint.text)
+	var said := 0                         # lane nits: the owner line and the hint both said it
+	for l: Label in m.hud_colony.panel.find_children("*", "Label", true, false):
+		if l.is_visible_in_tree():
+			said += l.text.count("no refund")
+	t.check(said == 1, "closed: the panel says no refund once (%d)" % said)
 	m._left_press(m.tile_to_screen(bt))
 	t.check(m._left_mode == "decon" and m._decon_id == id, "closed: hold to remove starts ('%s')" % m._left_mode)
 	m._left_released()

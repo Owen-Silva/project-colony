@@ -60,6 +60,7 @@ const MeView = preload("res://game/me_view.gd")   # MP-VIEW: the view's reads of
 const Player = preload("res://sim/player.gd")
 const ServerMain = preload("res://game/server_main.gd")   # lane server-mode: --server <id> (a headless world host)
 const DiploScreen = preload("res://ui/diplo_screen.gd")   # civs-c2
+const GTheme = preload("res://ui/game_theme.gd")
 const LettersUI = preload("res://ui/letters/letters_ui.gd")   # lane letters-ui: letters by courier (multiplayer only)
 const LettersView = preload("res://ui/letters/letters_view.gd")
 
@@ -254,6 +255,8 @@ var build_mode                # lane buildmode: game/build_mode.gd (1: free came
 func _ready() -> void:
 	if _arg("print-user-dir") != "":           # lane dev-channel: test-only proof of which user dir this build uses
 		print("USER DIR: %s (%s)" % [OS.get_user_data_dir(), ProjectSettings.get_setting("application/config/version", "")])
+	if not get_tree().node_added.is_connected(GTheme.wrap_tooltip):   # lane nits: no tooltip wider than the screen;
+		get_tree().node_added.connect(GTheme.wrap_tooltip)            # the tree outlives this scene: connect once
 	settings = Settings.new()
 	settings.load_cfg()
 	settings.apply()
@@ -377,6 +380,7 @@ func _ready() -> void:
 	hud_colony.cancel_pressed.connect(request_cancel_selected)
 	hud_colony.close_pressed.connect(deselect)
 	hud_colony.place_pressed.connect(_on_panel_place)   # lane simp-a: the red line's "Place dock"
+	hud_colony.levels.paint_district.connect(command.start_district)   # lane tower2
 	hud_colony.command.connect(_enqueue_ui_command)   # the building panel's automation rules
 	hud_survival = SurvivalHud.new()
 	add_child(hud_survival)
@@ -826,7 +830,7 @@ func _process(delta: float) -> void:
 	# The speed/toast badge: under the minimap (top right in the map: its help line sits bottom right), left of an open building panel.
 	var badge_below: float = minimap.get_global_rect().end.y if minimap is Control and minimap.visible else -1.0
 	var badge_spot: Vector2 = hud_colony.status_spot()
-	hud.set_status_right(badge_spot.x)
+	hud.set_status_right(hud_colony.badge_right())   # words-1222: left of a tall panel, never over its title
 	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
 
 	if playing and not frozen and not bench_on:
@@ -1243,6 +1247,14 @@ func _enqueue_ui_command(cmd: Dictionary) -> void:
 
 # --- Hand + menu bar (lane menubar) ------------------------------------------------------------
 
+## What the menu bar's hint bubble goes above: Health, Pack, and over them the breath bar and the knock-out line.
+func _hint_clear() -> Array:
+	var out: Array = []
+	for c: Control in [hud_survival.hp_bar, hud_colony.pack_box, hud_survival.breath_bar, hud_survival.ko_label]:
+		if c.is_visible_in_tree():
+			out.append(c.get_global_rect())
+	return out
+
 ## The 9 fixed menus (Owen 12-05): 1 Build, 2 Command mode, 3 Map, 4 People, 5 Tech, 6 Economy, 7 Trade, 8 Army,
 ## 9 More. Lanes not merged yet plug in through MenuRegistry.member_entry (locked "Coming soon" until main has
 ## the member); a new screen registers itself: menus.register(id, {...}).
@@ -1265,6 +1277,7 @@ func _setup_menus() -> void:
 	menus.register("army", MenuRegistry.member_entry(self, "army_screen", MenuRegistry.HINT_ARMY, func(): return sim))
 	menus.register("more", {"open": menu_bar.open_more, "close": menu_bar.close_more, "is_open": menu_bar.more_open})
 	menu_bar.setup(menus, hud_colony.root)
+	menu_bar.hint_clear = _hint_clear
 	menu_bar.slot_pressed.connect(press_menu)
 	menu_bar.recent_pressed.connect(func(_k: String): swap_hand())   # lane qol: a click on the off-hand slot swaps
 	menu_bar.more_pressed.connect(_more_action)
@@ -3382,6 +3395,7 @@ func _army_ui_init() -> void:
 	add_child(army_screen)
 	army_screen.command.connect(_enqueue_ui_command)
 	army_screen.place.connect(_army_ui_place)
+	army_screen.make_peace.connect(_army_ui_peace)
 	army_screen.select_squads.connect(func(ids: Array): squad_chips.set_selection(ids))
 	army_screen.root.visibility_changed.connect(func(): hud.status_off("army_screen", army_screen.root.visible))
 	squad_chips = preload("res://ui/squad_chips.gd").new()
@@ -3396,6 +3410,12 @@ func _army_ui_init() -> void:
 	var keys := map_view.find_child("MapKeys", true, false) as Control
 	if keys != null:
 		squad_chips.beside.append(keys)               # and left of the map's key card
+	hud.army_banner = preload("res://ui/army_banner.gd").new()   # "Kaekhe's army is here: 14 soldiers" [Show]
+	hud.army_banner.hud = hud
+	hud.army_banner.sim_fn = func(): return sim if playing else null
+	hud.army_banner.me_fn = func(): return me
+	hud.army_banner.show_army.connect(func(tx: int, ty: int): _army_ui_look(tx, ty))
+	hud.root.add_child(hud.army_banner)
 	army_overlay = preload("res://ui/map_overlays.gd").new()
 	add_child(army_overlay)
 	army_overlay.command.connect(_enqueue_ui_command)
@@ -3437,6 +3457,12 @@ func _army_ui_changed(ids: PackedInt32Array) -> void:
 	if not ids.is_empty() and selection != null:
 		selection.clear()
 	army_screen.set_selected(Array(ids))
+
+## The Raids tab's "Make peace": the desk at that civilization, with the offer of peace filled in.
+func _army_ui_peace(cid: int) -> void:
+	army_screen.close()
+	open_diplomacy(cid)
+	preload("res://ui/diplo/peace_letter.gd").open(civ_desk if net == null else (letters_ui.desk if letters_ui != null else null), cid)
 
 func _army_ui_look(tx: float, ty: float) -> void:
 	if map_view.visible:

@@ -749,6 +749,10 @@ func _place_toast() -> void:
 		var hc: Rect2 = _clock_hud.help_rect()
 		if hc.has_area():
 			keep_off.append(hc.grow(2 * k))
+	var army := army_banner_rect()        # nor over "X's army is here"
+	if army.has_area():
+		keep_off.append(army.grow(2 * k))
+		below = maxf(below, army.end.y + 4 * k)
 	# lane polish (10b): nor over the open right-click area menu ("Shelter finished" sat on it); no clear spot = the
 	# toast waits hidden until the menu closes.
 	# navy-n9: nor over the map's own panels (ARMY, NAVY, AIR, the waypoint list: the "banner_dodge" group); a stale
@@ -842,7 +846,14 @@ func _place_toast() -> void:
 			# lane v021-govfix G11: no free spot round the window (the Government / Economy window at 1280x720): the
 			# toast draws over the window's top edge (this layer is above the screens) instead of waiting hidden
 			# until it closes, so a refused press is never a silent no-op on screen.
-			pos = toast_over_screens(screens, sz, view, k, open_screen_heads(view))
+			# words-1222: a window with a free gap on its title row (Economy) takes it there, off its tabs.
+			var gap := _toast_in_window(view, k)
+			if gap.z < 0.0:
+				toast_box.visible = false       # the window's own message is up: this one waits for it
+				_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
+				return
+			sz = toast_box.get_combined_minimum_size()
+			pos = Vector2(gap.x, gap.y) if gap.x >= 0.0 else toast_over_screens(screens, sz, view, k, open_screen_heads(view))
 			toast_over = true
 	_lift_toast(desk != null and toast_over)
 	if menu.has_area() and Rect2(pos, sz).intersects(menu.grow(2 * k)):
@@ -851,6 +862,24 @@ func _place_toast() -> void:
 		return
 	toast_box.position = pos
 	toast_box.size = sz
+
+## words-1222: the toast's spot inside an open window that offers one (econ_screen toast_room / toast_spot), wrapped to
+## it: (x, y, 0); x -1 = none; z -1 = the window's own message is up there.
+func _toast_in_window(view: Vector2, k: float) -> Vector3:
+	for c in _screen_nodes:
+		if not is_instance_valid(c) or not c.has_method("toast_room"):
+			continue
+		var room: float = c.toast_room(view)
+		if room < 40.0 * k:
+			continue
+		if c.toast_up():
+			return Vector3(-1, -1, -1)
+		_fit_toast_width(room + 8.0 * k, k)
+		var p: Vector2 = c.toast_spot(view, toast_box.get_combined_minimum_size())
+		if p.x >= 0.0:
+			return Vector3(p.x, p.y, 0)
+		_fit_toast_width(view.x, k)
+	return Vector3(-1, -1, 0)
 
 ## Lane v021-govfix2 G11: a toast wider than the screen (the charter's refusal at 1280x720 was 1372 px on a 1280 px
 ## view and ran off the right edge) wraps onto more lines inside the view instead. Acts on change only.
@@ -1158,17 +1187,20 @@ func _tick_notice() -> void:
 
 ## Centred under the resource bar, then pushed down past anything it would cover: the toast, the clock card, the
 ## Controls card, the STORAGE FULL banner, a right-docked panel. A few rect tests, only while the card is up.
-func _place_notice() -> void:
+func _place_notice(box: Control = notice_box) -> void:
 	var k := GameTheme.ui_scale
 	var view := _view()
-	var sz := notice_box.get_combined_minimum_size()
+	var sz := box.get_combined_minimum_size()
 	var bars := _bars()
 	var keep := map_panel_rects()
 	for r: Rect2 in [_command_card_rect(), _goal_cards_rect(), _area_menu_rect()]:
 		if r.has_area():
 			keep.append(r)
-	if toast_box.visible:
-		keep.append(Rect2(toast_box.position, toast_box.size))
+	if box == notice_box:                 # the army's card stands first: the toast and the notice go round it
+		if toast_box.visible:
+			keep.append(Rect2(toast_box.position, toast_box.size))
+		if army_banner_rect().has_area():
+			keep.append(army_banner_rect())
 	var card := _clock_card_rect()
 	if card.has_area():
 		keep.append(card)
@@ -1188,10 +1220,24 @@ func _place_notice() -> void:
 		if not moved:
 			break
 	if pos.y + sz.y > minf(bars.y, bars.z if bars.z >= 0.0 else view.y) - 2 * k:
-		notice_box.visible = false
-		return
-	notice_box.position = pos
-	notice_box.size = sz
+		if box == notice_box:
+			box.visible = false
+			return
+		pos.y = maxf(bars.x, 0.0) + 4 * k      # an alarm is never dropped for want of room: it lies over the cards
+	box.position = pos
+	box.size = sz
+
+## Per frame while an enemy army stands at my town (ui/army_banner.gd): the card, hidden while a full screen, the pause
+## menu or F1 is up.
+var army_banner: Control = null
+func place_banner(box: Control) -> void:
+	box.visible = _status_off.is_empty() and open_screen_rects().is_empty() and not (tab_list != null and tab_list.shown) \
+		and not menu_open()
+	if box.visible:
+		_place_notice(box)
+
+func army_banner_rect() -> Rect2:
+	return army_banner.get_global_rect() if army_banner != null and army_banner.is_visible_in_tree() else Rect2()
 
 ## "You are <name>, <colour>": once per session, on hosting or joining a shared world (my own roster row).
 func _show_you_are(list: Array) -> void:

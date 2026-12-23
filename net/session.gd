@@ -78,7 +78,10 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 15                   # 15: tower districts (command econ_district_paint, saved key "district" in zoning) and a subsidy
+const PROTO := 16                   # 16: a civ's host can come by sea (lane war-l7, saved key "sea" in civ_war), 30 calm seconds after
+									#    a knock-out (lane playfix-1222), and war at a civ's town (lane war-l4: command diplo_war, saved
+									#    keys "town_fight" and "decl" in diplo): the same turns give other results on 15
+									# 15: tower districts (command econ_district_paint, saved key "district" in zoning) and a subsidy
 									#    counts for growth at every level (lane join-5): the same turns give other results on 14
 									# 14: joined business rules, storm tuning and sim fixes change lockstep results
 									# 13: signed joins and the civ commands together (lane join-3): neither 11 nor 12 alone
@@ -117,6 +120,9 @@ const LOAD_MS := 120000             # v021-drop: ...unless it is loading a world
 const NO_INPUT_MS := 15000          # net-fix B2: a player the world has waited for this long, whatever else it sends, goes
 const HELD_STEP_MS := 250           # ... counted in steps of at most this: a long frame of the host's is not theirs
 const STALL_NOTICE_MS := 1000
+const QUIET_NOTE_MS := 4000         # srv-fin: client: this long without a word from the host: the line says who is waited for
+const QUIET_END_MS := 20000         # ... and this long: the connection is lost (20 s and not KICK_AFTER_MS: a host playing in
+									# his own game can freeze for seconds while it saves, and must not lose everybody for it)
 const JOINS_MAX := 6                # net-fix B4: one player's joins within JOINS_SPAN_MS: everyone waits at each one, so
 const JOINS_SPAN_MS := 300000       # ... the next has to wait too (a bad line drops now and then, never this often)
 const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -201,6 +207,10 @@ const CONNECT_MS := 10000           # ... no answer by then: "Timed out reaching
 var _snap := {}                     # client: the snapshot header being received
 var _snap_buf := PackedByteArray()   # client: its chunks so far
 var _host_wait: Array = []          # client: names the host says it waits for
+var _quiet := 0                     # srv-fin: client in a world: ms without a word from the host (_watch_host)
+var _quiet_at := -1                 # ... and when it was last counted (_ms(); -1 = not yet)
+var _host_loads := false            # ... the host re-loads its world at a round trip: LOAD_MS until its next word
+var line_now := ""                  # what the line at the top of the screen says (kept without a window too)
 var _waiting_sent: Array = []       # host: last "wait" broadcast
 var _ended := false
 var _label: Label
@@ -308,6 +318,7 @@ func _process(delta: float) -> void:
 
 ## (diagnostics, v021-drop) A round trip re-loaded this machine's world: the view follows; a slow one is logged.
 func _reloaded(s) -> void:
+	_host_loads = role == "client" and ls.buffered() == 0   # srv-fin: (a later turn is here: the host has loaded it)
 	if _arrive:   # JOINSPREAD: no view yet (tick attaches it when my colony lands)
 		return
 	var t0 := Time.get_ticks_msec()
@@ -1780,8 +1791,10 @@ func _poll_client() -> void:
 			hello["claim"] = claim
 		_send_client(hello)
 		_say("Joining...")
+	var heard := false
 	while _ws.get_available_packet_count() > 0 and not _ended:   # (also after a close: a refusal arrives just before it)
 		var pkt := _ws.get_packet()
+		heard = true
 		if not _ws.was_string_packet():
 			_snap_chunk(pkt)
 			continue
@@ -1897,6 +1910,30 @@ func _poll_client() -> void:
 	if st == WebSocketPeer.STATE_CLOSED and not _ended:
 		_log("connection closed: code %d '%s'" % [_ws.get_close_code(), _ws.get_close_reason()])
 		_end(close_why(_ws.get_close_code(), _ws.get_close_reason(), ls.sim != null, _srv))
+	if not _ended:
+		_watch_host(heard)
+
+## srv-fin: client, each poll (every waiting packet has been read): how long has the host said nothing? A host in a
+## world always talks: a bundle every turn, paused or not, and a ping every PING_EVERY_MS. After QUIET_NOTE_MS the line
+## says so (_update_line), after QUIET_END_MS the connection counts as lost: without this a dead line showed a world
+## that stood still until the PC's own network gave up (47 s measured). Not counted before I am in the world (joining,
+## naming, downloading) nor while I wait for the host's world again (out of step). While the host loads its own world
+## at a round trip it gets LOAD_MS. A long frame of mine counts HELD_STEP_MS: my own freeze is not the host's silence.
+func _watch_host(heard: bool) -> void:
+	var now := _ms()
+	var gap := now - _quiet_at if _quiet_at >= 0 else 0
+	_quiet_at = now
+	if heard:
+		_host_loads = false
+	if heard or ls.sim == null or ls.stopped != "" or ls.awaiting_world() or not _snap.is_empty():
+		_quiet = 0
+		return
+	_quiet += clampi(gap, 0, HELD_STEP_MS)
+	if _quiet >= (LOAD_MS if _host_loads else QUIET_END_MS):
+		_log("nothing heard from the host for %d ms: the connection is lost" % _quiet)
+		if _ws != null:
+			_ws.close()
+		_end(close_why(-1, "", true, _srv))
 
 ## v021-mp-menu: why the connection closed, in words (never a bare close code). 4001 = _refuse (its reason is the
 ## line); 1000/1001 = a clean close (the host or server closed the world); else the line dropped (in a world) or
@@ -2138,8 +2175,7 @@ static func _goods(res, n: int) -> String:
 		i = int(res)
 	elif res is String:
 		i = Defs.RES_IDS.find(res)
-	var what := String(Defs.RES_NAMES[i]) if i >= 0 and i < Defs.RES_NAMES.size() else "goods"
-	return "%d %s" % [n, what]
+	return Defs.amount(n, i)
 
 # --- Both ----------------------------------------------------------------------------------------------------------
 
@@ -2159,6 +2195,9 @@ func close() -> void:
 	_pings.clear()
 	_late = []
 	my_ping = -1
+	_quiet = 0
+	_quiet_at = -1
+	_host_loads = false
 	_admin = false
 	_srv = false
 	_admin_info = {}
@@ -2187,7 +2226,7 @@ func _update_line() -> void:
 		t = "Your world fell out of step with the host's. Reloading it..."
 	elif _note != "" and Time.get_ticks_msec() < _note_until:
 		t = _note
-	elif ls.sim != null and ls.stall_ms() > STALL_NOTICE_MS:
+	elif ls.sim != null and (ls.stall_ms() > STALL_NOTICE_MS or _quiet >= QUIET_NOTE_MS):
 		if role == "host":
 			var names: Array = []
 			var pids: Array = []
@@ -2203,7 +2242,9 @@ func _update_line() -> void:
 					if _peers[id].state == "active":
 						_queue(id, JSON.stringify({"t": "wait", "who": names, "pids": pids}))
 		else:
-			t = "Waiting for %s..." % (", ".join(_host_wait) if not _host_wait.is_empty() else "the host")
+			# (a host gone quiet is who we wait for, whoever it was waiting for when it last spoke)
+			t = "Waiting for %s..." % (", ".join(_host_wait) if not _host_wait.is_empty() and _quiet < QUIET_NOTE_MS
+				else "the server" if _srv else "the host")
 	elif role == "host":
 		if not _waiting_sent.is_empty():
 			_waiting_sent = []
@@ -2215,6 +2256,7 @@ func _update_line() -> void:
 		t = "Hosting: invite code %s  |  %d player%s" % [code, ls.roster.size(), "" if ls.roster.size() == 1 else "s"]
 	elif ls.sim == null:
 		t = line
+	line_now = t
 	if _label != null and _label.text != t:
 		_label.text = t
 		_label.visible = t != ""   # v021-fixup: the placed line has a chip behind it; no text = no empty chip

@@ -23,7 +23,13 @@ uniform float rain_scale = 1.0;     // streak size (ui scale: 1 at 720p)
 // front of a window (a canopy, a colonist) has other colours and stays dark, so occlusion is exact.
 uniform int window_count = 0;
 uniform vec4 windows[24];
-uniform vec4 win_bounds = vec4(0.0);   // union of the boxes (+ halo reach): one test skips the loop for most pixels
+// Night tiles (game/night_overlay.gd tile_masks): the view is cut into TILES_X x TILES_Y tiles, and each has one bit per light
+// (x) and per window box (y) that can reach it, so a pixel only looks at those. A bit too many costs time, never the picture:
+// the tests below still decide. tiles_on 0 (by day, and the art sample): every light and every box, one after the other.
+const int TILES_X = 16;
+const int TILES_Y = 9;
+uniform int tiles_on = 0;
+uniform ivec2 tile_mask[144];       // TILES_X * TILES_Y, row by row
 uniform vec4 win_key0 : source_color = vec4(0.949, 0.525, 0.180, 1.0);
 uniform vec4 win_key1 : source_color = vec4(1.0, 0.788, 0.290, 1.0);
 uniform vec4 win_key2 : source_color = vec4(1.0, 0.953, 0.722, 1.0);
@@ -113,6 +119,16 @@ float keyed(vec3 c, float lc, out vec3 kc) {
 	return (1.0 - smoothstep(0.05, 0.09, distance(cc, key_ch[i]))) * (1.0 - smoothstep(0.10, 0.18, dl));
 }
 
+// Bits 0 .. n - 1 set (n = 32: all of them).
+int all_bits(int n) {
+	return n > 31 ? -1 : (1 << n) - 1;
+}
+
+// Which bit is set in b (one bit only, 0 .. 31): read from the float's exponent, exact for a power of two.
+int bit_index(int b) {
+	return ((floatBitsToInt(float(b)) >> 23) & 255) - 127;
+}
+
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
@@ -197,36 +213,52 @@ void fragment() {
 	g *= tn;
 	// point lights
 	float lit = 0.0;
-	for (int i = 0; i < 32; i++) {
-		if (i >= light_count) break;
-		vec4 L = lights[i];
-		float d = length(v_px - L.xy) / L.z;
-		float a = clamp(1.0 - d, 0.0, 1.0);
-		lit += a * a * L.w;
+	ivec2 near = ivec2(0);              // the lights and boxes that can reach this pixel's tile
+	if (tiles_on > 0) {
+		ivec2 tl = clamp(ivec2(v_px / view_size * vec2(float(TILES_X), float(TILES_Y))), ivec2(0), ivec2(TILES_X - 1, TILES_Y - 1));
+		near = tile_mask[tl.y * TILES_X + tl.x];
+		for (int m = near.x; m != 0; m &= m - 1) {      // lowest bit first: the same order, so the same sum
+			vec4 L = lights[bit_index(m & -m)];
+			float d = length(v_px - L.xy) / L.z;
+			float a = clamp(1.0 - d, 0.0, 1.0);
+			lit += a * a * L.w;
+		}
+	} else {
+		for (int i = 0; i < 32; i++) {
+			if (i >= light_count) break;
+			vec4 L = lights[i];
+			float d = length(v_px - L.xy) / L.z;
+			float a = clamp(1.0 - d, 0.0, 1.0);
+			lit += a * a * L.w;
+		}
 	}
 	lit = clamp(lit, 0.0, 1.0);
 	float emis = 0.0;
 	float halo = 0.0;
 	bool glow = dark >= 0.006;
-	if (glow && window_count > 0 && v_px.x >= win_bounds.x && v_px.y >= win_bounds.y && v_px.x < win_bounds.z && v_px.y < win_bounds.w) {
+	bool boxed = false;                 // inside a box or its halo reach (which box does not matter)
+	if (glow && window_count > 0) {
+		if (tiles_on == 0) near.y = all_bits(window_count);
 		float reach = 4.0 * win_px;
-		for (int i = 0; i < 24; i++) {
-			if (i >= window_count) break;
-			vec4 W = windows[i];
+		for (int m = near.y; m != 0; m &= m - 1) {
+			vec4 W = windows[bit_index(m & -m)];
 			if (v_px.x >= W.x - reach && v_px.y >= W.y - reach && v_px.x < W.z + reach && v_px.y < W.w + reach) {
-				emis = glass(c);
-				if (emis < 0.5) {
-					// soft glow spilling round the glass: 8 taps at 2 and 4 art px
-					float n = 0.0;
-					for (int k = 0; k < 8; k++) {
-						float r = (k % 2 == 0 ? 2.0 : 4.0) * win_px;
-						vec2 o = win_dir[k] * r;
-						n += glass(texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb) * (k % 2 == 0 ? 1.0 : 0.6);
-					}
-					halo = clamp(n / 4.0, 0.0, 1.0);
-				}
+				boxed = true;
 				break;
 			}
+		}
+	}
+	if (boxed) {
+		emis = glass(c);
+		if (emis < 0.5) {
+			// soft glow spilling round the glass: 8 taps at 2 and 4 art px
+			float n = 0.0;
+			for (int k = 0; k < 8; k++) {
+				float r = (k % 2 == 0 ? 2.0 : 4.0) * win_px;
+				vec2 o = win_dir[k] * r;
+				n += glass(texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb) * (k % 2 == 0 ? 1.0 : 0.6);
+			}
+			halo = clamp(n / 4.0, 0.0, 1.0);
 		}
 	}
 	float kem = 0.0;

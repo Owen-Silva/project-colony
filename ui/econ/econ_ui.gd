@@ -26,7 +26,7 @@ const CAUSE_TEXT := ["no clear cause", "demand rose", "demand fell", "a shortage
 const NEWS_TEXT := ["Town charter signed", "Price move", "Wages move", "New business opens", "Business expands",
 	"Business mothballed", "Business in distress", "Business goes bankrupt", "Hiring", "Layoffs", "Interest rate changed",
 	"Tax changed", "Policy changed", "Shock", "Contract posted", "Contract awarded", "Contract delivered",
-	"Contract failed", "New listing", "Share price move", "Controlling stake", "Privatised", "Nationalised",
+	"Contract failed", "New listing", "Share price move", "Controlling stake", "Sold to private owners", "Nationalised",
 	"Recession", "Recovery", "Inflation rising", "Prices falling", "Financial crisis", "Migration", "Stock exchange opens",
 	"Official hired", "Official fired", "Official's decision", "Official caught", "Investigation",
 	"Official overruled", "Official resigned", "New school ordered", "Empty building pulled down", "Food is running out",
@@ -219,6 +219,13 @@ static func people_count(sim) -> int:
 	if "cit" in c and UiApi.jobs_on(sim):
 		return UiApi.people_parts(sim)[0]
 	return int(c.population()) if c.has_method("population") else 0
+
+## words-1222: an official's style in plain words (the sim keeps its own word; one not listed is plain already).
+const STYLE_WORDS := {"hawk": "high rate", "dove": "low rate", "austere": "saver", "permissive": "relaxed",
+	"interventionist": "hands-on", "free-market": "hands-off", "zealous": "fierce", "aggressive": "bold"}
+
+static func style_text(style: String) -> String:
+	return String(STYLE_WORDS.get(style, style))
 
 ## One short line on what "citizens" are (how the economy counts your people); citizens_tip says more.
 static func citizens_note() -> String:

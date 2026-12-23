@@ -142,7 +142,7 @@ func _automation(tag: String, missing: String, expected: Array) -> void:
 		ok = ok and notes.is_empty() and summary != null and not summary.is_visible_in_tree()
 	else:
 		ok = ok and grey and summary.is_visible_in_tree() and summary.get_line_count() == 1 \
-			and notes == ["Locked: research %s to set these" % missing]
+			and notes == ["Locked: research %s for more rules" % missing]
 	_check(tag, ok and visible_rows == expected, "rows=%s notes=%s muted=%s research=%s" % [
 		visible_rows, notes, grey, tech.done.keys()])
 
