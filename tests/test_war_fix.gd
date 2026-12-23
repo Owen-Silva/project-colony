@@ -130,46 +130,72 @@ func test_away_on_open_ground(t) -> void:
 	t.check(_hp(s, mine) < a or _hp(s, [them]) < c, "he is back: they fight")
 	t.check(b.state_hash() == s.state_hash(), "and so do they in a loaded game")
 
-## Steps until somebody of these squads is hurt.
-static func _blood(s, squads: Array) -> bool:
-	var was := _hp(s, squads)
-	for i in 900:
-		s.step()
-		if _hp(s, squads) < was:
-			return true
-	return false
-
-## He leaves in the middle of a fight: not one blow more, though everybody is still at somebody's throat.
-func test_away_in_the_middle_of_a_fight(t) -> void:
-	var w := TF._siege(t)
-	var s = w[0]
-	if s == null or not _second(t, s, w[1]):
-		return
+## Steps until n of these squads stand and strike. Returns how many do.
+static func _at_it(s, squads: Array, n: int) -> int:
 	var a = s.army
-	var x: int = w[3] + 60
-	var mine := TF._troops(s, 6, x, w[4], 1)
-	var them := _host(s, w[1], x + 3, w[4])
-	var all: Array = mine + [them]
-	t.check(_blood(s, all), "they fight")
+	var k := 0
+	for i in 900:
+		k = 0
+		for sq in squads:
+			for u in a.squads.members[sq]:
+				k += int(a.state[u] == AD.St.FIGHT and a.target[u] != -1 and a.stand[u] == 1)
+		if k >= n:
+			break
+		s.step()
+	return k
+
+## n ticks in which nobody of these squads strikes, though every blow is due; after them nobody has anybody before him.
+static func _still(t, s, squads: Array, n: int, what: String) -> void:
+	var a = s.army
 	var men: Array = []
-	for sq in all:
+	for sq in squads:
 		men.append_array(Array(a.squads.members[sq]))
-	var busy := 0
 	for u in men:
-		busy += int(a.target[u] >= 0)
-		a.ready[u] = 0                 # every blow is due
-	t.check(busy >= 2, "%d have somebody before them" % busy)
-	var hp := _hp(s, all)
-	WB._apply_now(s, [WB._by(Commands.player_offline(0, 1), -1)])
-	t.check(not s.raids.colony_shielded(1, s.tick), "no shield yet: he has only just left")
-	TF._steps(s, 1)
-	t.check(_hp(s, all) == hp, "not a blow in the next tick (%d of %d)" % [_hp(s, all), hp])
-	TF._steps(s, 9)
-	t.check(_hp(s, all) == hp, "nor after it (%d of %d)" % [_hp(s, all), hp])
-	var held := 0
+		a.ready[u] = 0
+	var was: PackedInt32Array = a.fired.duplicate()
+	var hp := {}
 	for u in men:
-		held += int(a.target[u] >= 0 or a.brk[u] >= 0)
-	t.check(held == 0, "and nobody has anybody before him (%d)" % held)
+		if a.state[u] != AD.St.DOWNED:     # (who is down may bleed)
+			hp[u] = int(a.hp[u])
+	for i in n:
+		s.step()
+		for u in men:
+			if a.state[u] != AD.St.FREE and a.fired[u] != was[u]:
+				t.check(false, "%s: a blow in tick %d after it, by %s" % [what, i + 1, _man(a, u)])
+				return
+			if hp.has(u) and int(a.hp[u]) < hp[u]:
+				t.check(false, "%s: hurt in tick %d after it (%d of %d), %s" % [what, i + 1, a.hp[u], hp[u], _man(a, u)])
+				return
+	for u in men:
+		if a.state[u] != AD.St.FREE and a.state[u] != AD.St.DOWNED and (a.target[u] != -1 or a.brk[u] >= 0):
+			t.check(false, "%s: after %d ticks still at it: %s" % [what, n, _man(a, u)])
+			return
+
+static func _man(a, u: int) -> String:
+	return "unit %d of faction %d (state %d, lod %d, target %d, stand %d, brk %d)" % [u, a.faction[u], a.state[u], a.lod[u], a.target[u], a.stand[u], a.brk[u]]
+
+## He leaves in the middle of a fight: not one blow more, though everybody is still at somebody's throat. Hot rows act
+## on every tick and think on every 8th. Warm ones think before each act, so theirs is only a target still to be let go:
+## that takes their next turn, at most WARM_K ticks.
+func test_away_in_the_middle_of_a_fight(t) -> void:
+	for lod in [AD.Lod.HOT, AD.Lod.WARM]:
+		var what: String = "hot" if lod == AD.Lod.HOT else "warm"
+		var w := TF._siege(t)
+		var s = w[0]
+		if s == null or not _second(t, s, w[1]):
+			return
+		var a = s.army
+		a.lod_force = lod
+		var x: int = w[3] + 60
+		var mine := TF._troops(s, 6, x, w[4], 1)
+		var them := _host(s, w[1], x + 3, w[4])
+		a.squads.stance[them] = AD.Stance.AGGRESSIVE
+		var all: Array = mine + [them]
+		var busy := _at_it(s, all, 4)
+		t.check(busy >= 4, "%s: %d stand and strike" % [what, busy])
+		WB._apply_now(s, [WB._by(Commands.player_offline(0, 1), -1)])
+		t.check(not s.raids.colony_shielded(1, s.tick), what + ": no shield yet: he has only just left")
+		_still(t, s, all, 10 if lod == AD.Lod.HOT else AD.WARM_K + 1, what)
 
 ## The same for the player himself, when a shield comes up while they are at him.
 func test_shield_while_they_are_at_the_hero(t) -> void:
@@ -178,26 +204,23 @@ func test_shield_while_they_are_at_the_hero(t) -> void:
 	if s == null or not _second(t, s, w[1]):
 		return
 	var a = s.army
+	a.lod_force = AD.Lod.HOT
 	var h = s.players[1].hero
 	h.x = posmod(w[3] + 60, Defs.WORLD_W) * AD.SUB + AD.SUB / 2
 	h.y = w[4] * AD.SUB + AD.SUB / 2
 	h.guard = 0
+	TF._troops(s, 1, w[3] + 60, w[4] + 40, 1)     # (soldiers look round only while an enemy has soldiers somewhere)
 	var them := _host(s, w[1], w[3] + 62, w[4])
-	var full: int = h.hp
-	for i in 900:
-		if h.hp < full:
-			break
-		s.step()
-	t.check(h.hp < full and h.down == 0, "they hit him (%d of %d)" % [h.hp, full])
-	var busy := 0
+	a.squads.stance[them] = AD.Stance.AGGRESSIVE
+	var busy := _at_it(s, [them], 2)
+	var at_him := 0
 	for u in a.squads.members[them]:
-		busy += int(a.target[u] == -3)
-		a.ready[u] = 0
-	t.check(busy > 0, "%d are at him" % busy)
-	var hp: int = h.hp
+		at_him += int(a.target[u] == -3)       # (-2 - his number)
+	t.check(busy >= 2 and at_him >= 2 and h.down == 0, "%d stand, %d are at him (health %d, down %d, at %d, %d, first of them: %s)" % [busy, at_him, h.hp, h.down, h.x / AD.SUB, h.y / AD.SUB, _man(a, a.squads.members[them][0])])
+	var hurt: Array = Array(a.hero_frac_mp)
 	s.raids.reprotect(1, s.tick)
-	TF._steps(s, 10)
-	t.check(s.players[1].present and h.hp >= hp and h.down == 0, "not a blow more (%d of %d)" % [h.hp, hp])
+	_still(t, s, [them], 10, "shielded")
+	t.check(s.players[1].present and h.down == 0 and Array(a.hero_frac_mp) == hurt, "not a blow at him (%s, before %s)" % [a.hero_frac_mp, hurt])
 
 ## Raiders who are on the map already turn round when he leaves, long before a shield is up, and take nothing.
 func test_away_with_raiders_at_the_stores(t) -> void:
@@ -213,9 +236,17 @@ func test_away_with_raiders_at_the_stores(t) -> void:
 	r.ty = s.army.y[u] / AD.SUB
 	WB._apply_now(s, [WB._by(Commands.player_offline(0, 0), -1)])
 	t.check(not s.raids.colony_shielded(0, s.tick), "no shield yet: he has only just left")
-	TF._steps(s, 31)
-	t.check(TW._state(s, w[1]) == TW.St.LEAVE, "they go (state %d)" % TW._state(s, w[1]))
+	_turned(t, s, w[1])
 	t.check(r.loot.is_empty() and TW._news(s, "are leaving with nothing") == 1, "with nothing (%s)" % [r.loot])
+	TF._steps(s, 60)     # (they stand where they came in: the next pass takes them off the map)
+	t.check(r.loot.is_empty() and TW._state(s, w[1]) != TW.St.HERE, "nor do they take anything on the way (state %d, %s)" % [TW._state(s, w[1]), r.loot])
+
+## Steps to the first pass that changes what the host does (one comes every 30 ticks): it leaves.
+static func _turned(t, s, cid: int) -> void:
+	var from: int = s.tick
+	while TW._state(s, cid) == TW.St.HERE and s.tick < from + 31:
+		s.step()
+	t.check(TW._state(s, cid) == TW.St.LEAVE, "they leave (state %d after %d ticks, phase %d)" % [TW._state(s, cid), s.tick - from, TSea._ph(s, cid)])
 
 ## The same for the ones still on the water.
 func test_away_with_a_fleet_coming_in(t) -> void:
@@ -228,11 +259,20 @@ func test_away_with_a_fleet_coming_in(t) -> void:
 	if TSea._ph(s, w[1]) != Landing.Ph.IN:
 		t.check(false, "still on the water (phase %d)" % TSea._ph(s, w[1]))
 		return
+	var r: Dictionary = s.civ_war.rows[w[1]]
 	WB._apply_now(s, [WB._by(Commands.player_offline(0, 0), -1)])
 	t.check(not s.raids.colony_shielded(0, s.tick), "no shield yet: he has only just left")
-	TF._steps(s, 31)
-	t.check(TW._state(s, w[1]) == TW.St.LEAVE and TSea._ph(s, w[1]) == Landing.Ph.OUT, "it turns round (state %d, phase %d)" % [TW._state(s, w[1]), TSea._ph(s, w[1])])
-	t.check(TW._news(s, "have turned round.") == 1, "and says so")
+	_turned(t, s, w[1])
+	t.check(TSea._ph(s, w[1]) == Landing.Ph.OUT and TW._news(s, "have turned round.") == 1, "it turns round and says so (phase %d)" % TSea._ph(s, w[1]))
+	for i in 600:
+		if TW._state(s, w[1]) != TW.St.LEAVE:
+			break
+		var ashore: int = s.civ_war.sea._afoot(s, r).size()
+		if ashore > 0:
+			t.check(false, "%d ashore %d ticks after it turned round (phase %d)" % [ashore, i, TSea._ph(s, w[1])])
+			return
+		s.step()
+	t.check(TW._state(s, w[1]) == TW.St.HOME, "and is on its way home (state %d, phase %d)" % [TW._state(s, w[1]), TSea._ph(s, w[1])])
 
 ## A loaded copy that has the same shields and the same army tables. (The bandits stay switched off in it, as in the
 ## test world: a load works out their next day by itself.)
