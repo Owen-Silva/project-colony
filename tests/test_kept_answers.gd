@@ -94,7 +94,7 @@ func test_kept_priority(t) -> void:
 	var was := _fresh(c)
 	_stale(c)
 	for v in [2, 0, 1]:
-		t.check(Automation.set_rule(c, b, "prio", v) == "", "priority %d is taken" % v)
+		t.check(Automation.set_rule(c, int(b.id), "prio", v) == "", "priority %d is taken" % v)
 		was = _moved(t, c, was, "priority %d" % v)
 
 func test_kept_upgrade(t) -> void:
@@ -144,7 +144,11 @@ func test_kept_bridge(t) -> void:
 	t.check(e == "", "a stone bridge over it: '%s'" % e)
 	was = _moved(t, c, was, "a bridge upgrade starts")
 	t.check(c.cancel(id), "the bridge upgrade is cancelled")
-	was = _moved(t, c, was, "a bridge upgrade is cancelled")
+	_moved(t, c, was, "a bridge upgrade is cancelled")
+	# a finished bridge is in none of the kept answers: only one lost while it is a site moves them
+	t.check(Bridges.upgrade(c, id, "bridge_stone") == "", "the upgrade starts again")
+	was = _fresh(c)
+	_stale(c)
 	c._remove_building(c.building(id))
 	_moved(t, c, was, "a bridge is lost")
 
