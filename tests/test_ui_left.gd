@@ -589,15 +589,19 @@ func scene_test_ui_left_long_news_stays_wide(t) -> void:
 		var desk = m.civ_desk
 		for msg in [LONG, "No road can be found from here to there. Try a point nearer to your town, or build a bridge first."]:
 			hud.toast(msg)
-			_settle(m, [desk.root])
+			hud._toast_until = Time.get_ticks_msec() + 600000     # a slow test machine must not time it out
+			_settle(m, [desk.root, hud.toast_box])                # on the desk the box hangs in its own layer
 			desk._process(0.016)
 			_sort(desk.root)
 			hud.players_chip.visible = true
 			hud.letters_button.visible = true
 			hud._place_chip()
 			hud._place_toast()
+			_sort(hud.toast_box)
+			hud._place_toast()
 			var tr: Rect2 = hud.toast_box.get_global_rect()
-			print("SAY ui-left wide news %s: toast %s over %s, desk %s, letters %s, chip %s, sides %s" % [vp, tr, hud.toast_over,
+			print("SAY ui-left wide news %s: toast %s shown %s view %s scale %d label %s over %s, desk %s, letters %s, chip %s, sides %s" % [vp, tr, hud.toast_box.visible,
+				hud._view(), GameTheme.ui_scale, hud._toast_label.get_combined_minimum_size(), hud.toast_over,
 				desk.panel.get_global_rect(), hud.letters_button.get_global_rect(), hud.players_chip.get_global_rect(), m.hud_colony.side_rects()])
 			t.check(hud.toast_box.visible and _inside(tr, vp), "%s: the news is on screen %s" % [vp, tr])
 			t.check(tr.size.x >= tr.size.y * 2.0, "%s: the news is wide, not a tall strip: %s" % [vp, tr])
