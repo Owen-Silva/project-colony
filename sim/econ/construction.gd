@@ -9,7 +9,7 @@ extends "res://sim/econ/econ_module.gd"
 ##
 ## BOOTSTRAP (no builder firm yet). The charter town has no private firms at all, so nobody sells "constr". While the
 ## colony has no ACTIVE builder firm, a founding project (owner = a BUILDING firm) is built by the firm's own in-house
-## crew: post() calls firms.set_crew(fid, n) with n = ceil(work_h / (CREW_DAYS x CREW_H_PER_DAY)) capped at CREW_MAX;
+## crew: post() calls firms.set_crew(fid, n, hands_wanted) with n = ceil(work_h / (CREW_DAYS x CREW_H_PER_DAY)) capped at CREW_MAX;
 ## the crew are ordinary hires (labour board, builder class mix) that the firm pays in its daily slice (the wages are
 ## capex). Each crew worker adds CREW_H_PER_DAY builder-hours a day. The first builder firm builds itself the same way.
 ## A project that started with a crew keeps it to the end; once a builder firm is ACTIVE, new projects buy constr.
@@ -158,7 +158,7 @@ func post(owner_acct: int, kind: String, cell: int, work_hours: int, materials: 
 				n = clampi(work_hours * int(e.firms.s_jobs[_si_builder]) / maxi(1, bh), 1, CREW_MAX)
 			p["crew"] = n
 			if bool(p.approved):
-				e.firms.set_crew(fid, n)   # else hired when the permit comes (approve)
+				e.firms.set_crew(fid, n, hands_wanted(pid))   # else hired when the permit comes (approve)
 	return pid
 
 ## No permit needed: the state's own builds, or no planning minister in office (the town approves everything).
@@ -203,9 +203,12 @@ static func _crew_size(h: int, d: int) -> int:
 
 ## Lane firm-grow: people project pid can use from its owner's own crew now: enough to do the work the materials on site
 ## allow in OWN_CREW_D days, at most its crew; 0 when it has no crew or nothing to do until more materials come.
+## Lane build-mats: the same for a founding project's crew, which is hired only once something to build with is on site.
 func hands_wanted(pid: int) -> int:
 	var p = _find(pid) if pid >= 0 else null
-	if p == null or not _live(p) or not p.has("x") or int(p.crew) <= 0:
+	if p == null or not _live(p) or int(p.crew) <= 0:
+		return 0
+	if not p.has("x") and _mat_frac(p) <= 0:
 		return 0
 	var room: int = int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP - int(p.done_mh)
 	return mini(int(p.crew), _crew_size((room + 999) / 1000, OWN_CREW_D)) if room > 0 else 0
@@ -244,7 +247,7 @@ func approve(pid: int, yes: bool, cause: int = DE.Cause.PLAYER) -> void:
 			p.last_h = e.h
 			var own := int(p.owner)
 			if int(p.crew) > 0 and own >= DE.ACC_FIRM:
-				e.firms.set_crew(own - DE.ACC_FIRM, int(p.crew))
+				e.firms.set_crew(own - DE.ACC_FIRM, int(p.crew), hands_wanted(pid))
 		_dirty = true
 	else:
 		cancel(pid, cause)
@@ -656,7 +659,7 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 				var n: int = _crew_size(left_h, CREW_DAYS)
 				if n > int(p.crew):
 					p.crew = n
-					e.firms.set_crew(own - DE.ACC_FIRM, n)
+					e.firms.set_crew(own - DE.ACC_FIRM, n, hands_wanted(int(p.pid)))
 			continue
 		var ask := miss
 		if miss > MAT_SMALL:

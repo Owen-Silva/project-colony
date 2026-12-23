@@ -575,9 +575,10 @@ func _crew_day(e, fid: int) -> void:
 	var si: int = kind[fid]
 	var pr := _payroll(e, fid, acct, si)
 	var lg = e.ledger
+	var hands: int = mini(crew_n[fid], e.construction.hands_wanted(proj[fid]))
 	if pr[0] > 0 and lg.bal(acct) < pr[0] * 2:
 		e.bank.lend_to(acct, pr[0] * RESERVE_DAYS - lg.bal(acct), DE.Cause.WAGE_COST)
-	elif crew_n[fid] <= 0:
+	elif crew_n[fid] <= 0 or hands <= 0:
 		var left: int = e.construction.remaining_cost(proj[fid])
 		if left > lg.bal(acct):
 			e.bank.lend_to(acct, left - lg.bal(acct), proj_cause[fid])
@@ -596,7 +597,7 @@ func _crew_day(e, fid: int) -> void:
 			want_c[fid * DE.CLS_COUNT + c] = 0
 			e.labor.post(acct, c, 0, wage_c[fid * DE.CLS_COUNT + c], DE.Cause.CREDIT_TIGHT)
 		return
-	_post_crew(e, fid, crew_n[fid], false)
+	_post_crew(e, fid, hands, false)
 
 ## Post an in-house crew of n by the builder sector's class mix at the market wage x CREW_WAGE_BP.
 func _post_crew(e, fid: int, cnt: int, force: bool) -> void:
@@ -1336,12 +1337,13 @@ func start_project(fid: int, pid: int, lvl: int, cause: int, value: int) -> void
 	proj_cause[fid] = cause
 	proj_val[fid] = maxi(0, value)
 
-## Construction gives a founding firm an in-house crew of cnt workers (construction.gd BOOTSTRAP).
-func set_crew(fid: int, cnt: int) -> void:
+## Construction gives a founding firm an in-house crew of cnt workers (construction.gd BOOTSTRAP); it hires the `now`
+## of them the site has work for (construction.hands_wanted), the rest as the materials come (_crew_day).
+func set_crew(fid: int, cnt: int, now: int) -> void:
 	if fid < 0 or fid >= n or status[fid] != DE.FS_BUILDING:
 		return
 	crew_n[fid] = maxi(0, cnt)
-	_post_crew(econ(), fid, crew_n[fid], true)
+	_post_crew(econ(), fid, mini(crew_n[fid], now), true)
 
 ## Construction bought amt of capital goods for this firm (capex: capital, not a cost).
 func note_capex(fid: int, amt: int) -> void:
