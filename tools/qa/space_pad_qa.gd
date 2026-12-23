@@ -136,7 +136,7 @@ func _run() -> void:
 	await qa.wait(1.0)
 	var sp = qa.world_point(Vector2i(int(b.x) + 2, int(b.y) + 2))
 	if sp != null:
-		await qa.click(sp)
+		await qa.click(sp, MOUSE_BUTTON_RIGHT)
 		await qa.wait(0.3)
 	if not check("a click on the pad opens its panel", main.selected_id == int(b.id) and main.hud_colony.panel.visible, "selected %d" % main.selected_id):
 		main.select_building(int(b.id))
@@ -161,7 +161,8 @@ func _run() -> void:
 	await _press(row.yes_btn)
 	check("the second press stops it", await qa.until(func(): return not b.has("rk"), 5.0))
 	s.paused = true
-	# the map: the building steps, then day and night
+	# the map: the building steps, then day and night. The hero stands high, so the whole rocket is on the screen
+	_stand(s, p.x + 3, p.y + 2)
 	main.select_building(-1)
 	main.hud_colony.panel.visible = false
 	for look in [["pad", -1, 0], ["rocket-half", 1, 5], ["rocket-fuel", 4, 6], ["rocket-ready", 5, 0]]:
@@ -173,6 +174,10 @@ func _run() -> void:
 			main._set_zoom(1.0)
 			await qa.wait(1.2)
 			await qa.shot("%s-%s" % [look[0], "night" if night else "day"])
+	check("the lit windows are on at night", main.colony_view.levels_view.mask.rebuilds > 0)
+	main._set_zoom(2.0)
+	await qa.wait(1.2)
+	await qa.shot("near-night")
 	_light(s, true)
 	main._set_zoom(0.5)
 	await qa.wait(1.2)
@@ -187,8 +192,11 @@ func _run() -> void:
 		await qa.shot("site-%d" % (i + 1))
 	b.done = true
 	main.set_hand("launch_pad")
-	await qa.point(Vector2(root.size) * Vector2(0.72, 0.4))
+	_stand(s, p.x + 8, p.y + 14)
+	await qa.wait(1.0)
+	await qa.point(Vector2(root.size) * 0.5 + Vector2(-60, 110))
 	await qa.wait(0.6)
+	check("the pad shows in the hand", main.colony_view.ghost_kind == "launch_pad", str(main.colony_view.ghost_kind))
 	await qa.shot("in-hand")
 	_end()
 

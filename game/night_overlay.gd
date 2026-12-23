@@ -215,7 +215,7 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	mat.set_shader_parameter("win_tol", 0.07 if main.zoom >= 1.0 else 0.12)
 	mat.set_shader_parameter("win_px", float(main.zoom))
 	var lv = main.colony_view.levels_view if main.colony_view != null and "levels_view" in main.colony_view else null
-	mat.set_shader_parameter("keyed_on", 1 if dark_any > 0.01 and lv != null and lv.count() > 0 else 0)
+	mat.set_shader_parameter("keyed_on", 1 if dark_any > 0.01 and lv != null and lv.lit_any() else 0)
 	mat.set_shader_parameter("key_exact", 1.0 if main.zoom >= 1.0 else 0.0)
 	var tc := tint_at(lt)
 	mat.set_shader_parameter("tint", tc)

@@ -90,6 +90,7 @@ func test_pad_view_rocket(t) -> void:
 	cv._update_building(b)
 	t.check(r.look == work and not cv.space_view.mask.dirty, "no change, no work")
 	t.check(cv.space_view.mask.more[id].size() == 3, "pad, rocket and arms may shine at night")
+	t.check(cv.levels_view.lit_any(), "a pad alone switches the lit windows on, with no levelled building in town")
 	b.erase("rk")
 	cv._update_building(b)
 	t.check(not r.rk.visible and not r.arms.visible, "the rocket left")
@@ -116,7 +117,7 @@ func test_pad_art_and_dock(t) -> void:
 	s.colony.tech.done.erase("rocketry")
 	t.check(Contract.locked_text(s, "launch_pad") == "Research Rocketry first", "locked: %s" % Contract.locked_text(s, "launch_pad"))
 
-func test_pad_panel(t) -> void:
+func scene_test_pad_panel(t) -> void:
 	var s = Rig._town(4, true)
 	var b: Dictionary = Rig._pad(s)
 	var id := int(b.id)

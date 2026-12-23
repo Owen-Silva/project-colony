@@ -145,17 +145,21 @@ func test_pad_research(t) -> void:
 	t.check(tc.node("rocketry").is_empty() or not tc.available("rocketry"), "levels off: Rocketry is not offered")
 	t.check(not JSON.stringify(tc.to_dict()).contains("rocketry"), "the save never names it before it is researched")
 	tc.levels_switch_on()
-	t.check(not tc.available("rocketry") and not tc.available("space_flight"), "both need what comes before")
+	t.check(tc._missing_req("rocketry") != "" and tc._missing_req("space_flight") != "", "both need what comes before")
 	tc.done["aviation"] = true
-	t.check(not tc.available("rocketry"), "Rocketry needs Electronics too")
+	t.check(tc._missing_req("rocketry") == "electronics", "Rocketry needs Electronics too")
 	tc.done["electronics"] = true
-	t.check(tc.available("rocketry"), "Aviation and Electronics open Rocketry")
+	t.check(tc._missing_req("rocketry") == "", "Aviation and Electronics open Rocketry")
+	t.check(not tc.available("rocketry"), "but the space stage is still closed in a normal game")
+	tc.sandbox = true
+	t.check(tc.available("rocketry"), "a sandbox can research it")
+	tc.sandbox = false
 	t.check(not tc.kind_unlocked("launch_pad"), "no launch pad before Rocketry")
 	tc.done["rocketry"] = true
 	t.check(tc.kind_unlocked("launch_pad"), "Rocketry gives the launch pad")
-	t.check(not tc.available("space_flight"), "Space flight needs space alloys")
+	t.check(tc._missing_req("space_flight") == "space_alloys", "Space flight needs space alloys")
 	tc.done["space_alloys"] = true
-	t.check(tc.available("space_flight"), "Space flight is open")
+	t.check(tc._missing_req("space_flight") == "", "Space flight has all it needs")
 	t.check(int(tc.node("rocketry").cost) == 1500 and int(tc.node("space_flight").cost) == 2500, "costs as asked")
 	var back = Tech.new()
 	back.levels_switch_on()
@@ -380,12 +384,12 @@ func test_pad_save_every_state(t) -> void:
 		if int(st[0]) >= 0:
 			_to(s, st[0], st[1])
 		_run(s, 1000, func() -> bool: return false)
-		var txt := JSON.stringify(s.to_dict(), "", true)
+		var txt: String = SaveSystem.to_json(s, 1)
 		t.check(txt.contains("\"rk\"") == b.has("rk"), "the save names a rocket only when there is one")
 		var s2 = Sim.new()
-		s2.from_dict(JSON.parse_string(txt))
+		t.check(SaveSystem.from_json(txt, s2) == "", "state %s: the save loads" % [st])
 		t.check(s2.state_hash() == s.state_hash(), "state %s: the loaded world hashes the same" % [st])
-		t.check(JSON.stringify(s2.to_dict(), "", true) == txt, "state %s: and saves the same" % [st])
+		t.check(JSON.stringify(s2.to_dict(), "", true) == JSON.stringify(s.to_dict(), "", true), "state %s: and saves the same" % [st])
 		for i in 1200:
 			s.step()
 			s2.step()

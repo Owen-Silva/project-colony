@@ -132,8 +132,8 @@ func end(delta: float) -> void:
 ## After the night pass set its uniforms: where the KEYED colours are on screen (nothing to do by day).
 func feed_mask(mat: ShaderMaterial, cam: Vector2, zoom: float, vs: Vector2) -> void:
 	var on = mat.get_shader_parameter("keyed_on") if mat != null else null
-	if atlas != null and on != null and int(on) > 0:
-		mask.feed(mat, _lv, atlas.stamps, cam, zoom, vs)
+	if on != null and int(on) > 0:
+		mask.feed(mat, _lv, atlas.stamps if atlas != null else {}, cam, zoom, vs)
 
 ## The levels whose card tech is researching, has queued or has done, 6 and up.
 static func ahead_levels(tech) -> Array:
@@ -420,6 +420,10 @@ func pick(p: Vector2) -> int:
 ## Buildings with a level sprite (tests, bench).
 func count() -> int:
 	return _lv.size()
+
+## Something on the map has KEYED colours to light at night: a level sprite, or a launch pad (SPACE).
+func lit_any() -> bool:
+	return not _lv.is_empty() or not mask.more.is_empty()
 
 # --- Inner nodes -----------------------------------------------------------------------------------------------------
 
