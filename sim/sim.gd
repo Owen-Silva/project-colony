@@ -2865,7 +2865,7 @@ func _cheat(name: String, args: Array) -> void:
 				var best_d := 1 << 30
 				for b in colony.buildings:
 					var dd := Defs.tile_dist(hero_tile(), colony.center(b))
-					if b.done and Defs.burns(b.kind) and int(b.get("fire", 0)) == 0 and dd < best_d:
+					if b.done and Hazards.can_burn(b) and int(b.get("fire", 0)) == 0 and dd < best_d:
 						target = b
 						best_d = dd
 			if target == null or not Hazards.ignite(colony, target):

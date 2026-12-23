@@ -8,6 +8,7 @@ const Levels = preload("res://sim/levels.gd")
 const Citizens = preload("res://sim/citizens/citizens.gd")
 const Sim = preload("res://sim/sim.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
+const Hazards = preload("res://sim/hazards.gd")
 const TS = preload("res://tests/test_citizens_storage.gd")
 
 const STONE := Defs.Res.STONE
@@ -157,3 +158,38 @@ func test_level_nums_real_upgrade_and_expansion(t) -> void:
 	var st2 = s2.colony.cit.hh.stores
 	_eq(t, st2.cap[st2._find(id)], st.cap[st._find(id)], "the room comes back from the save")
 	t.check(JSON.stringify(s2.colony.cit.canonical()) == JSON.stringify(c.cit.canonical()), "same families after the load")
+
+## A finished `kind` in the town, grown to level `lv` by the builders' own last step (null = no site).
+func _grown(s, kind: String, lv: int):
+	var c = s.colony
+	for off: Vector2i in c._rings(24):
+		if maxi(absi(off.x), absi(off.y)) < 5:
+			continue
+		var p := Vector2i(posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
+		if c.placement_error(kind, p.x, p.y) == "":
+			var id: int = c.place_for(kind, p.x, p.y, 0)
+			if id <= 0:
+				continue
+			c.debug_complete(id)
+			var b = c.building(id)
+			if lv > Levels.lv(b):
+				b["up"] = lv
+				Levels.finish_upgrade(c, b)
+			return b
+	return null
+
+func test_level_nums_fire_by_level(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	s.colony.tech.unlock_all()
+	var b1 = _grown(s, "sawmill", 1)
+	var b3 = _grown(s, "sawmill", 3)
+	t.check(b1 != null and b3 != null, "two sawmills")
+	if b1 == null or b3 == null:
+		return
+	_eq(t, Levels.lv(b3), 3, "one is level 3")
+	t.check(Hazards.ignite(s.colony, b1), "a level 1 sawmill is wood and burns")
+	t.check(not Hazards.ignite(s.colony, b3) and int(b3.get("fire", 0)) == 0, "a level 3 sawmill never burns")
+	b1["up"] = 2
+	Levels.finish_upgrade(s.colony, b1)
+	t.check(not Hazards.can_burn(b1), "nor does the first one at level 2")
