@@ -268,6 +268,7 @@ void fragment() {
 		}
 	}
 	if (env != 0 && COLOR.a > 0.0) {
+		COLOR.rgb = min(COLOR.rgb, vec3(1.0));     // bright ground can pass white: cut it first, as the screen did before the tint
 		if ((env & 2) != 0) {
 			// east to west the world repeats; north and south of it there is nothing to blend with
 			vec4 w = textureLod(wx_tex, vec2(v_wx.x, clamp(v_wx.y, 0.0125, 0.9875)), 0.0);   // half a cell of 40
