@@ -50,6 +50,9 @@ the server only gets the public half and a signature.
 You join your own server the same way everyone does, or with **Join the Server** on the world. On the PC that hosts, you
 are the admin and need no code.
 
+The game goes to its own online address. A friend of another host starts it with that host's address instead:
+`ProjectColony.exe -- --mp-url=wss://<address>`.
+
 ## Start, stop, check
 
 | I want to | Double-click |

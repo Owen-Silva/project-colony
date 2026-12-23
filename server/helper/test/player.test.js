@@ -77,7 +77,7 @@ test("guide covers multiplayer and the real charter flow (regenerated from tools
     "There is no chat box: players talk by letters", "your colony stays and keeps running"]) assert.ok(GUIDE.includes(s), s);
   for (const s of ["Join a Friend", "Host Selected World", "There is no player-to-player chat"])
     assert.ok(!GUIDE.includes(s), "stale menu text gone: " + s);
-  assert.ok(GUIDE.includes("The Army screen (slot 8, key 8) has six tabs"), "army screen in the guide");
+  assert.ok(GUIDE.includes("The Army screen (slot 8, key 8) has seven tabs"), "army screen in the guide");
   assert.ok(!GUIDE.includes("there is no army screen yet"), "stale army claim gone");
   assert.ok(GUIDE.includes("Sign the town charter"), "charter is signed at the Town Hall");
   assert.ok(GUIDE.includes("Town Hall"));
