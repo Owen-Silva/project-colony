@@ -1406,6 +1406,15 @@ func status_spot() -> Vector2:
 		return Vector2(-1, -1)
 	return Vector2(root.size.x - GameTheme.px(4), _badge_y())
 
+## words-1222: the badge's right edge for main (-1 = closed): the right column, or left of the panel when a tall one
+## reaches the badge's line ("Speed 3x Zoom 1x" was printed over its title and close button).
+func badge_right() -> float:
+	var x := status_spot().x
+	if x < 0.0:
+		return x
+	var pr := panel.get_global_rect()
+	return pr.position.x - 4.0 * _view_k() if pr.intersects(badge_rect()) else x
+
 ## Top of the badge's line as main passes it to hud.set_status_below (the label sits 2 art px lower).
 func _badge_y() -> float:
 	if _extra != null and _extra.is_visible_in_tree():
