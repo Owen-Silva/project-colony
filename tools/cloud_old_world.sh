@@ -1,14 +1,17 @@
 #!/bin/bash
 # Lane old-world: v0.2.11 worlds played on for six days in v0.2.11 and in this branch, side by side (tools/old_world.gd).
 #   cloudtest --committed --fetch-depth 0 --setup <Godot 4.7.2, as gates.sh> -- bash tools/cloud_old_world.sh "a b" [days]
-# OLD_WORLD_BASE = the old version's commit. Prints OW lines and one table per world; artifacts in ow_out/.
+# OLD_WORLD_BASE = the old version's commit; OLD_WORLD_NEW = another commit to play as "new" instead of this checkout. Prints OW lines and one table per world; artifacts in ow_out/.
 set -u
 BASE=${OLD_WORLD_BASE:-cbb1e4b8ca645038f2d727ecb94af3f47c4ef2b5}
 WORLDS=${1:-a b c d}; DAYS=${2:-6}
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64; NEW=$PWD; OLD=/tmp/base; OUT=$PWD/ow_out
 mkdir -p "$OUT"
 git worktree add -q $OLD "$BASE" && cp tools/old_world.gd $OLD/tools/ || { echo "OW BAD no old checkout"; exit 1; }
-(cd $OLD && timeout 400 "$G" --headless --path . --import >/dev/null 2>&1); timeout 400 "$G" --headless --path . --import >/dev/null 2>&1
+if [ -n "${OLD_WORLD_NEW:-}" ]; then
+	NEW=/tmp/new; git worktree add -q $NEW "$OLD_WORLD_NEW" && cp tools/old_world.gd $NEW/tools/ && cp tests/test_old_world_key.gd $NEW/tests/ || { echo "OW BAD no new checkout"; exit 1; }
+fi
+(cd $OLD && timeout 400 "$G" --headless --path . --import >/dev/null 2>&1); (cd "$NEW" && timeout 400 "$G" --headless --path . --import >/dev/null 2>&1)
 go() { (cd "$1" && timeout 7000 "$G" --headless --path . -s tools/old_world.gd -- "${@:3}" >"$OUT/$2.log" 2>&1); }
 one() {
 	go $OLD "make_$1" --mode=make --world=$1 --out="$OUT"
@@ -19,7 +22,14 @@ one() {
 	go $OLD "ctl_$1_old" --mode=controls --world=$1 --tag=old --in="$OUT"
 	go "$NEW" "ctl_$1_new" --mode=controls --world=$1 --tag=new --in="$OUT"
 }
-for w in $WORLDS; do one $w & done; wait
+lane() { for w in "$@"; do case " $WORLDS " in *" $w "*) one $w;; esac; done; }
+lane a d & lane b c & wait     # four processes at most, an old and a new one side by side, so tick times compare
+if [ -f "$OUT/d.json" ]; then
+	for k in test_old_world_key test_hot_unlock_save; do
+		(cd "$NEW" && OLD_WORLD_D="$OUT/d.json" COLONY_TEST_ONLY=$k timeout 600 "$G" --headless --path . -s tests/run_tests.gd >"$OUT/$k.log" 2>&1)
+		echo "OW TEST $k: script errors $(grep -c 'SCRIPT ERROR' "$OUT/$k.log")"; grep -E "^OW KEY|FAIL|passed" "$OUT/$k.log" | tail -12
+	done
+fi
 for w in $WORLDS; do
 	echo "===== world $w"
 	for k in make_$w run_${w}_old run_${w}_new ctl_${w}_old ctl_${w}_new; do

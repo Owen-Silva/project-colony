@@ -390,9 +390,6 @@ func _row(s, p) -> Dictionary:
 			if int(c.cit.hh.home[h]) == 0:
 				homeless += c.cit.hh.members[h].size()
 			hungry += int(c.cit.hh.hungry[h])
-		var working := 0
-		for a in c.agents:
-			working += int(int(a.get("job", 0)) != 0)
 		d["homeless"] = homeless
 		d["hh_hungry"] = hungry
 		d["approval"] = c.cit.approval()
@@ -460,7 +457,7 @@ func _controls() -> void:
 	_press(s, "crew places", {"type": "cit_crew", "tick": s.tick, "slots": 5, "pay": 7}, func(): return s.state_hash_parts() if s.has_method("state_hash_parts") else str(c.cit.gov.to_dict()) if c.cit != null else "")
 	if c.cit != null and c.cit.gov.get("laws") != null:
 		print("OW laws %s" % str(c.cit.gov.laws).left(400))
-	for id in ["logistics", "roads", "steel", "mining"]:
+	for id in ["mining", "roads", "work_orders", "logistics"]:
 		if not c.tech.done.has(id):
 			_press(s, "research %s" % id, Commands.research_set(s.tick, id), func(): return c.tech.current)
 			break

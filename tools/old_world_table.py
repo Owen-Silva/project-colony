@@ -20,7 +20,7 @@ COLS = ["pop", "families", "approval", "homeless", "hunger", "hh_hungry", "beds"
         "soldiers", "walls", "med_us", "max_us"]
 ECON = ["econ.treasury", "econ.u_bp", "econ.gdp", "econ.cpi", "econ.wage", "econ.loan", "econ.arrears", "econ.officials", "econ.listed", "econ.epop",
         "econ.firms.active", "econ.firms.distress", "econ.firms.mothball"]
-FOOD = ["FOOD", "BREAD", "MEAT", "FISH", "GRAIN", "FLOUR", "MILK", "CHEESE", "VEG"]
+FOOD = ["FOOD", "BREAD", "MEAT", "WHEAT", "FLOUR"]
 for pid in sorted({r["pid"] for r in rows["old"]}):
     a = [r for r in rows["old"] if r["pid"] == pid]
     b = [r for r in rows["new"] if r["pid"] == pid]
