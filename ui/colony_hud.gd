@@ -1808,6 +1808,20 @@ static func outpost_lines(c, b: Dictionary) -> Array:
 	lines.append("Porters: %d / %d carry it home" % [int(b.get("workers", 0)), int(Defs.bdef(String(b.kind)).get("cap", 0))])
 	return lines
 
+## words-1222: a family's own site waits because the family has none of a good it still needs (families do not get
+## goods out of the town's store): "This family is saving up for planks (0 of 30)." "" = that is not why.
+static func family_saving_line(sim, b: Dictionary) -> String:
+	var cit = UiApi.cit(sim)
+	var own := int(b.get("own", 0))
+	if cit == null or own <= 0 or cit.chartered or b.done:
+		return ""
+	var cost: Array = Defs.cost_of(b)
+	var parts := PackedStringArray()
+	for r in mini(cost.size(), Defs.RES_COUNT):
+		if int(cost[r]) > int(b.delivered[r]) + int(b.incoming[r]) and int(cit.held(own, r)) <= 0:
+			parts.append("%s (%d of %d)" % [_rname(r), int(b.delivered[r]), int(cost[r])])
+	return "This family is saving up for %s." % " and ".join(parts) if not parts.is_empty() else ""
+
 static func building_lines(sim, b: Dictionary) -> Array:
 	var c = Contract.colony(sim)
 	var d: Dictionary = Defs.bdef(b.kind)
@@ -1819,7 +1833,8 @@ static func building_lines(sim, b: Dictionary) -> Array:
 				parts.append("%d/%d %s" % [b.delivered[r], Defs.cost_of(b)[r], _rname(r)])
 		lines.append("Materials: " + (", ".join(parts) if not parts.is_empty() else "none needed"))
 		lines.append("Built: %d%%" % int(100.0 * b.progress / maxi(1, Defs.build_of(b) * 100)))
-		lines.append("Idle colonists haul and build.")
+		var saving := family_saving_line(sim, b)
+		lines.append(saving if saving != "" else "Idle colonists haul and build.")
 		if b.has("was"):
 			lines.append("Upgrading the %s: it stays open until this is done." % String(Defs.bdef(String(b.was)).name).to_lower())
 		var cs0 := crew_sail_line(c, b)   # v0.2.3 crew boats: an island site's builders sail
