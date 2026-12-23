@@ -618,3 +618,82 @@ static func panel(id: String, title: String, tag: String, g: Dictionary, names: 
 		"map": Hub.rows(m), "objects": o, "over": []}
 	out.merge(looks)
 	return out
+
+# --- Later additions ------------------------------------------------------------------------------
+
+## One 2x2 berry (plants.gd _berry without its leaf-green shade pixel).
+static func berry(im: Image, x: int, y: int) -> void:
+	Px.put(im, x, y, P.BERRY[3])
+	Px.put(im, x + 1, y, P.BERRY[2])
+	Px.put(im, x, y + 1, P.BERRY[2])
+	Px.put(im, x + 1, y + 1, P.BERRY[1])
+	Px.tint(im, x, y + 2, P.BERRY[0])
+	Px.tint(im, x + 1, y + 2, P.BERRY[0])
+
+## Broken chunks around a foot: small faceted rocks, back to front. at: rows of [dx, dy, rx, ry].
+static func rubble(c: Image, cx: float, gy: float, at: Array, sd: int, ramp: Array) -> void:
+	for i in at.size():
+		var q: Array = at[i]
+		rock(c, cx + q[0], gy + q[1], q[2], q[3], sd + i * 5, ramp)
+
+## Flat angular plates: Voronoi cells, one tone each, a lit upper-left lip and a dark joint. tones: 3 plate
+## tones (dark, mid, light) that most cells share, so the ground stays quiet.
+static func g_plates(seed: int, r: Array, size: float, squash: float = 1.35, joint: float = 1.1) -> Image:
+	var im := Px.img(N, N)
+	var ce := cells(spread(seed, size), squash)
+	var id: PackedInt32Array = ce[0]
+	var ed: PackedFloat32Array = ce[1]
+	for y in N:
+		for x in N:
+			var i := y * N + x
+			var h := Px.hash3(id[i], 7, seed) % 10
+			var t := 2 if h < 6 else (1 if h < 8 else 3)
+			var c: Color = r[t]
+			if ed[i] < joint:
+				c = r[0] if (x + y) % 5 else r[1]
+			else:
+				var ul := posmod(y - 2, N) * N + posmod(x - 1, N)
+				var dr := posmod(y + 2, N) * N + posmod(x + 1, N)
+				if id[ul] != id[i]:
+					c = r[mini(t + 1, 4)]
+				elif id[dr] != id[i]:
+					c = r[maxi(t - 1, 0)]
+			im.set_pixel(x, y, c)
+	return im
+
+## Rock face of tall prism columns (crystal walls, basalt): a lit left face, a mid face, a shaded face, slanted
+## breaks where a column steps back. Wraps both ways.
+static func g_columns(seed: int, r: Array, wide: int = 7) -> Image:
+	var im := Px.img(N, N)
+	var x := 0
+	var col := 0
+	while x < N:
+		var w := wide + Px.hash3(col, 0, seed) % 4
+		if x + w > N - 6:
+			w = N - x
+		var a := maxi(2, int(w * 0.32))
+		var b := maxi(a + 2, int(w * 0.72))
+		var b0 := Px.hash3(col, 1, seed) % N
+		var gap := 22 + Px.hash3(col, 2, seed) % 14
+		for yy in N:
+			var up := posmod(yy - b0, N)
+			var seg := 0 if up < gap else 1
+			var into := up if seg == 0 else up - gap
+			var dim := Px.hash3(col, 3 + seg, seed) % 3 == 0
+			for k in w:
+				var t := 3 if k < a else (2 if k < b else 1)
+				if dim:
+					t -= 1
+				var cut := into - k / 3
+				if cut >= 0 and cut < 2:
+					t = 4 if k < b else 3
+				elif into - k / 3 < 0:
+					t = 0
+				if k == w - 1:
+					t = 0
+				elif k == 0 and cut >= 2:
+					t = mini(t + 1, 4)
+				wput(im, x + k, yy, r[clampi(t, 0, 4)])
+		x += w
+		col += 1
+	return im
