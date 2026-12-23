@@ -75,7 +75,7 @@ func _run() -> void:
 	var dead := ""
 	for l in root.find_children("*", "Label", true, false):
 		seen = seen or (l.is_visible_in_tree() and String(l.text).contains(String(lines[0])))
-		if l.is_visible_in_tree() and (String(l.text).begins_with("Hold left click to remove") or String(l.text) == "Workers"):
+		if l.is_visible_in_tree() and (String(l.text).begins_with("Hold left click to remove") or String(l.text).strip_edges() == "Workers"):
 			dead = String(l.text)
 	ok("panel_shown", seen, "%s" % [lines])
 	ok("panel_no_dead_controls", dead == "", dead)
