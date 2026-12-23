@@ -366,6 +366,34 @@ func test_rising(t) -> void:
 	t.check(s.held_towns.wars == 0 and not s.held_towns.has_state(), "and no trace of it")
 	TF._people(t, s, cid, "after a lost rising")
 
+## Too few soldiers lose the town, as many as the panel asks for keep it.
+func test_rising_strength(t) -> void:
+	for n in [1, 3, 6, 9]:
+		var w := _fallen(t, 1)
+		var s = w[0]
+		if s == null:
+			return
+		var sid: int = w[2]
+		_do(s, "keep", sid)
+		var r: Dictionary = s.held_towns.rows[sid]
+		r.unrest = 1000
+		r.food = 50000000
+		r.ad = 60000
+		TF._gone(s, w[3])
+		TF._steps(s, 30)
+		var mine := TF._troops(s, n, w[4][0], w[4][1])
+		var need: int = Held.need_of(r)
+		var t0: int = s.tick
+		s.held_towns._rise(s, r, n, s.tick)
+		var men: int = s.town_fight.rows[sid].men
+		var left := men
+		while s.held_towns.rows.has(sid) and int(r.rise) != 0 and s.tick < t0 + 9000:
+			s.step()
+			if s.town_fight.rows.has(sid):
+				left = s.town_fight.rows[sid].men
+		print("SAY rising: %d guards of %d needed, %d rebels: %s after %d ticks, %d rebels and %d guards left" % [n, need, men,
+			"open" if s.held_towns.rows.has(sid) and int(r.rise) != 0 else ("kept" if s.held_towns.rows.has(sid) else "lost"), s.tick - t0, left, TF._inside(s, mine, s.civs.layout(sid).rect, 40)])
+
 func test_back_and_restart(t) -> void:
 	var w := _fallen(t, 1)
 	var s = w[0]

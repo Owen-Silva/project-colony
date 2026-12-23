@@ -45,6 +45,7 @@ const LEAVE_MOST := 40
 
 const RISE_PCT := 25                # of the grown-ups take up arms
 const RISE_LOST_TICKS := 1800       # a minute without a soldier of his in the town and it is lost
+const RISE_DOWN_TICKS := 600         # so long none of them has the nerve to fight: it is put down
 const RISE_MOST_TICKS := DAY        # so long they fight at most; then the people have won
 
 const RETAKE_TICKS := 1800          # their soldiers stand in it a minute, and none of his: it is theirs again
@@ -61,7 +62,7 @@ const HEARD_PART := 4
 # they will rise. rise: tick the rising began, 0 = none. lost: how long nobody of his was there. tf, tg: tax not yet a
 # whole unit. foe: how long soldiers of its old civ stand in it with none of his.
 const K_INT := ["sid", "pid", "civ", "cap", "ch", "ad", "el", "food", "goods", "peak", "tech", "unrest", "tax", "since",
-	"clock", "days", "broken", "hungry", "warn", "rise", "lost", "tf", "tg", "told", "foe"]
+	"clock", "days", "broken", "hungry", "warn", "rise", "lost", "down", "tf", "tg", "told", "foe"]
 const K_ARR := ["due", "last"]      # [resource, n, ...]: tax that found no room yet; the tax of the last day
 const K_ASK := ["sid", "pid", "civ", "until", "loot", "broken"]
 
@@ -617,6 +618,7 @@ func _rise(sim, r: Dictionary, men: int, t: int) -> void:
 		return
 	r.rise = t
 	r.lost = 0
+	r.down = 0
 	_mask(sim)
 	sim.town_fight.open_rising(sim, sid, int(r.pid), t)
 
@@ -656,7 +658,8 @@ func rise_step(sim, f: Dictionary, foes: Array, t: int) -> void:
 	var s: Dictionary = civs.sets[sid]
 	var at := [int(s.x), int(s.y)]
 	var reach: int = int(s.r) + fight.TOUCH_TILES
-	if not _up(sim.army, f.squads):
+	r.down = 0 if _up(sim.army, f.squads) else int(r.down) + PASS_TICKS
+	if int(f.men) == 0 or int(r.down) >= RISE_DOWN_TICKS:   # (men who run find their nerve again: one bad moment ends nothing)
 		fight._close(sim, f)
 		r.rise = 0
 		r.warn = 0
