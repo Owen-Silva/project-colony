@@ -130,6 +130,75 @@ func test_away_on_open_ground(t) -> void:
 	t.check(_hp(s, mine) < a or _hp(s, [them]) < c, "he is back: they fight")
 	t.check(b.state_hash() == s.state_hash(), "and so do they in a loaded game")
 
+## Steps until somebody of these squads is hurt.
+static func _blood(s, squads: Array) -> bool:
+	var was := _hp(s, squads)
+	for i in 900:
+		s.step()
+		if _hp(s, squads) < was:
+			return true
+	return false
+
+## He leaves in the middle of a fight: not one blow more, though everybody is still at somebody's throat.
+func test_away_in_the_middle_of_a_fight(t) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null or not _second(t, s, w[1]):
+		return
+	var a = s.army
+	var x: int = w[3] + 60
+	var mine := TF._troops(s, 6, x, w[4], 1)
+	var them := _host(s, w[1], x + 3, w[4])
+	var all: Array = mine + [them]
+	t.check(_blood(s, all), "they fight")
+	var men: Array = []
+	for sq in all:
+		men.append_array(Array(a.squads.members[sq]))
+	var busy := 0
+	for u in men:
+		busy += int(a.target[u] >= 0)
+		a.ready[u] = 0                 # every blow is due
+	t.check(busy >= 2, "%d have somebody before them" % busy)
+	var hp := _hp(s, all)
+	WB._apply_now(s, [WB._by(Commands.player_offline(0, 1), -1)])
+	t.check(not s.raids.colony_shielded(1, s.tick), "no shield yet: he has only just left")
+	TF._steps(s, 1)
+	t.check(_hp(s, all) == hp, "not a blow in the next tick (%d of %d)" % [_hp(s, all), hp])
+	TF._steps(s, 9)
+	t.check(_hp(s, all) == hp, "nor after it (%d of %d)" % [_hp(s, all), hp])
+	var held := 0
+	for u in men:
+		held += int(a.target[u] >= 0 or a.brk[u] >= 0)
+	t.check(held == 0, "and nobody has anybody before him (%d)" % held)
+
+## The same for the player himself, when a shield comes up while they are at him.
+func test_shield_while_they_are_at_the_hero(t) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null or not _second(t, s, w[1]):
+		return
+	var a = s.army
+	var h = s.players[1].hero
+	h.x = posmod(w[3] + 60, Defs.WORLD_W) * AD.SUB + AD.SUB / 2
+	h.y = w[4] * AD.SUB + AD.SUB / 2
+	h.guard = 0
+	var them := _host(s, w[1], w[3] + 62, w[4])
+	var full: int = h.hp
+	for i in 900:
+		if h.hp < full:
+			break
+		s.step()
+	t.check(h.hp < full and h.down == 0, "they hit him (%d of %d)" % [h.hp, full])
+	var busy := 0
+	for u in a.squads.members[them]:
+		busy += int(a.target[u] == -3)
+		a.ready[u] = 0
+	t.check(busy > 0, "%d are at him" % busy)
+	var hp: int = h.hp
+	s.raids.reprotect(1, s.tick)
+	TF._steps(s, 10)
+	t.check(s.players[1].present and h.hp >= hp and h.down == 0, "not a blow more (%d of %d)" % [h.hp, hp])
+
 ## A loaded copy that has the same shields and the same army tables. (The bandits stay switched off in it, as in the
 ## test world: a load works out their next day by itself.)
 static func _load(t, s, what: String):
