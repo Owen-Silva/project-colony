@@ -191,7 +191,13 @@ func _goods(v: VBoxContainer) -> void:
 	v.add_child(scroll)
 	var both := VBoxContainer.new()
 	GT.set_sep(both, 0)
-	scroll.add_child(both)
+	var beside := HBoxContainer.new()    # the scroll bar stands beside the last buttons, not on them
+	GT.set_sep(beside, 0)
+	beside.add_child(both)
+	var bar_room := Control.new()
+	GT.set_min(bar_room, Vector2(Inventory.SCROLLBAR_W + 1, 0))
+	beside.add_child(bar_room)
+	scroll.add_child(beside)
 	list = GridContainer.new()
 	list.columns = 10
 	GT.set_sep(list, 2)
