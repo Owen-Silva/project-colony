@@ -275,6 +275,12 @@ func set_presence(pid: int, online: bool, t: int) -> void:
 		cols[o + K_ONLINE] = 0
 		cols[o + K_OFF_SINCE] = t
 
+## SPACE: a town founded at t for a player who is out of the game: sheltered at once, as if he had left long ago.
+func shelter(pid: int, t: int) -> void:
+	if _ok(pid):
+		cols[pid * K_N + K_ONLINE] = 0
+		cols[pid * K_N + K_OFF_SINCE] = t - OFFLINE_GRACE_TICKS
+
 # --- Queries (O(1), no allocation) ------------------------------------------------------------------------------
 
 func active() -> bool:

@@ -11,6 +11,7 @@ const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const PadTest = preload("res://tests/test_space_pad.gd")
 const F = preload("res://tests/test_space_flights.gd")
+const T = preload("res://tests/test_space_town.gd")
 const Z = preload("res://tests/test_space_rest.gd")
 
 # --- Helpers ---------------------------------------------------------------------------------------------------------
@@ -86,3 +87,25 @@ func test_apart_a_late_town_keeps_its_protection(t) -> void:
 	t.check(w.raids.cols == s.raids.cols, "raids count from the same tick")
 	var d: Dictionary = u.home.to_dict()
 	t.check(not d.has("founded") and not d.players.any(func(e): return e.has("founded")), "a town that never came by ship saves nothing new")
+
+func test_apart_a_town_founded_for_a_player_who_left(t) -> void:
+	for on in [false, true]:
+		var g := Z._away(true)
+		var u = g[0]
+		var to: int = g[1]
+		var s = u.bodies[to]
+		Z._steps(u, 5)
+		if not on:
+			T._says(u, false, 1)
+		_sam_lands(t, u, to)
+		var r = s.relations
+		t.check(r.war(s.tick), "setup: towns fight on this planet")
+		t.check(u.online(1) == on and r.shielded(1, s.tick) != on, "online %s: sheltered %s" % [on, r.shielded(1, s.tick)])
+		t.check(r.pair_war(0, 1, s.tick) == on and r.pair_war(1, 0, s.tick) == on, "online %s: an attack goes through only then, both ways" % on)
+		t.check(s.raids.colony_offline_reduced(1, s.tick) != on, "online %s: raids know it too" % on)
+		var v = _again(t, u, "a town of a player who is online %s" % on)
+		t.check(v.bodies[to].raids.cols == s.raids.cols and v.bodies[to].relations.shielded(1, s.tick) != on, "the shelter is in the save")
+		if not on:
+			T._says(u, true, 1)
+			var back: int = s.relations.RETURN_WINDOW_TICKS
+			t.check(r.shield_state(1, s.tick) == 3 and not r.shielded(1, s.tick + back), "back in the game: %d ticks to get ready, then it is over" % back)

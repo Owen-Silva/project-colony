@@ -26,6 +26,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Families = preload("res://sim/families.gd")
 const Player = preload("res://sim/player.gd")
+const Relations = preload("res://sim/army/relations.gd")
 const ColonyArmy = preload("res://sim/colony_army.gd")
 const B = preload("res://sim/army/barracks.gd")
 const AD = preload("res://sim/army/army_defs.gd")
@@ -528,6 +529,14 @@ static func _found(sim, p, spot: Vector2i) -> void:
 		sim.relations.colony_founded(p.pid, sim.tick)
 	if sim.raids != null:
 		sim.raids.set_colony(p.pid, c.home.x, c.home.y, 0, 0, sim.tick, false)
+	if sim.relations != null and sim.raids != null:   # its owner may be out of the game: sheltered until he is back
+		if sim.online(p.pid):
+			sim.relations.set_presence(p.pid, true, sim.tick)
+		else:
+			sim.relations.shelter(p.pid, sim.tick)
+		var o: int = p.pid * Relations.K_N
+		sim.raids.restore_presence(p.pid, sim.relations.cols[o + Relations.K_ONLINE] == 1,
+			sim.relations.cols[o + Relations.K_OFF_SINCE], sim.relations.cols[o + Relations.K_BACK_UNTIL], sim.tick)
 
 static func _put_hero(sim, p, h: Dictionary, spot: Vector2i) -> void:
 	sim.set_present(p.pid, true)
