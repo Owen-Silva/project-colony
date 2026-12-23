@@ -143,6 +143,7 @@ func raise(sim, r: Dictionary, lay: Dictionary, quiet: bool) -> void:
 	if not quiet:
 		_log(sim, q[0], q[1], q[2], q[3], true)
 		_push_out(sim, sid)
+		_look_again(sim.army)
 
 static func _down(hurt_here: Dictionary, k: int) -> bool:
 	return hurt_here.has(k) and int(hurt_here[k][0]) >= int(hurt_here[k][1])
@@ -181,6 +182,7 @@ func clear(sim, r: Dictionary, lay: Dictionary) -> void:
 		walls = null
 	var q: Array = lay.rect
 	_log(sim, q[0], q[1], q[2], q[3], false)
+	_look_again(sim.army)
 
 ## One tile of a town is open again (its wall piece, if it still has one, goes without counting as broken).
 func _lift(k: int) -> void:
@@ -215,6 +217,7 @@ func hit_house(sim, sid: int, lay: Dictionary, i: int, milli: int, most: int) ->
 		for k in h.keys():
 			if int(h[k]) == i:
 				_open_tile(sim, sid, k)
+		_look_again(sim.army)
 	return gone
 
 ## Whether the thing at tile key k of a town is broken (houses go by their top left tile).
@@ -244,6 +247,8 @@ func breached(sim) -> Dictionary:
 			out[sid].append(k)
 			_open_tile(sim, sid, k)
 	walls.clear_breaches()
+	if not out.is_empty():
+		_look_again(sim.army)
 	return out
 
 func _open_tile(sim, sid: int, k: int) -> void:
@@ -393,6 +398,28 @@ static func _cell(b: Dictionary, x: int, y: int, m: int) -> int:
 	if cx >= int(b.w) - 2 * m or cy < 0 or cy >= int(b.h) - 2 * m:
 		return -1
 	return (cy + m) * int(b.w) + cx + m
+
+## army.gd: whether soldier u of squad sq stands inside the walls of the town his squad fights in.
+func inside(army, u: int, sq: int) -> bool:
+	var at = by_sq.get(sq)
+	return at != null and _cell(boxes[at[0]], army.x[u] >> 8, army.y[u] >> 8, MARGIN) >= 0
+
+## army.gd: in there, whether the one his squad is sent against (v) is out of his sight; hand to hand, behind a house.
+func hides(army, u: int, v: int, sq: int) -> bool:
+	if not inside(army, u, sq):
+		return false
+	var f: int = army.flags[u] & (AD.F_RANGED | AD.F_INDIRECT)
+	if f == AD.F_RANGED:
+		return not army._los_now(u, v)
+	if f != 0:
+		return false
+	var k: int = army.los.first_block(army.x[u] >> 8, army.y[u] >> 8, army.x[v] >> 8, army.y[v] >> 8, army.faction[u])
+	return k >= 0 and not army.los.walls.blocks_move(k % Defs.WORLD_W, k / Defs.WORLD_W, army.faction[u])
+
+## Something stands or fell: what every soldier remembers of who he can see is out of date.
+static func _look_again(army) -> void:
+	for u in army.n:
+		army.los_a[u] = -1
 
 ## army.gd, a soldier on foot on his way (gx, gy = his place in the formation): inside a solid town he is sent a few
 ## tiles along the shortest way instead.

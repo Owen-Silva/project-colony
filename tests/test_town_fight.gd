@@ -582,6 +582,101 @@ func test_cornered(t) -> void:
 	t.check(not _turns(s, out[0], AD.RALLY + 1500, [enemy]), "far from the town he does not")
 	_gone(s, [out[0], enemy])
 
+## Between the houses nobody fixes on an enemy he can't see: he goes on by his order, and fights who he can see.
+func test_goes_for_who_he_sees(t) -> void:
+	var w := _walled(t)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	var A = s.army
+	var lay: Dictionary = s.civs.layout(sid)
+	var c := TownFight._plaza_mid(lay)
+	var near := _troops(s, 12, w[3], w[4])
+	A.squads.stance[near[0]] = AD.Stance.HOLD_FIRE
+	_steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid):
+		t.check(false, "a fight")
+		return
+	_defenders_gone(s, sid)
+	# a house well away from the plaza with room at both ends
+	var at: Array = []
+	for h in lay.buildings:
+		var wide: int = TownFight.TownSolid.CD.ROLE_SIZE[h[0]].x
+		var a := posmod(int(h[1]) - 1, Defs.WORLD_W)
+		var b := posmod(int(h[1]) + wide, Defs.WORLD_W)
+		if h[0] == "house" and TownFight._dist(a, h[2], c[0], c[1]) > 8 and s.world.passable(a, h[2]) and s.world.passable(b, h[2]) \
+				and TownFight._in_box(lay.rect, a, h[2], -1) and TownFight._in_box(lay.rect, b, h[2], -1):
+			at = [a, b, int(h[2])]
+			break
+	t.check(not at.is_empty(), "a house to hide behind")
+	if at.is_empty():
+		return
+	var theirs: int = A.squads.create(AD.Faction.CIV_FIRST + int(w[1]))
+	A.squads.stance[theirs] = AD.Stance.HOLD_FIRE
+	for kind in ["crossbowman", "guard"]:
+		var hid: int = A.spawn("guard", AD.Faction.CIV_FIRST + int(w[1]), at[1] * AD.SUB + AD.SUB / 2, at[2] * AD.SUB + AD.SUB / 2, theirs)
+		A.set_order(theirs, AD.Op.HOLD, at[1], at[2])
+		var sq: int = _troops(s, 1, at[0], at[2], 0, kind)[0]
+		var u: int = A.squads.members[sq][0]
+		t.check(not A.los.line(at[0], at[2], at[1], at[2], false), "%s: the house is between them" % kind)
+		A.set_order(sq, AD.Op.ENGAGE, c[0], c[1])
+		_steps(s, 61)
+		t.check(s.town_fight.solid.inside(A, u, sq) and not s.town_fight.solid.inside(A, A.squads.members[near[0]][0], near[0]), "%s: he is in the town, the others are not" % kind)
+		var blind := 0
+		var n := 0
+		while n < 1500 and TownFight._dist(A.x[u] / AD.SUB, A.y[u] / AD.SUB, c[0], c[1]) > 3:
+			s.step()
+			n += 1
+			if A.target[u] == hid and A.los.first_block(A.x[u] >> 8, A.y[u] >> 8, A.x[hid] >> 8, A.y[hid] >> 8, A.faction[u]) >= 0:
+				blind += 1
+		t.check(n < 1500 and blind < 60, "%s: he walks on to the plaza (%d ticks, %d of them after a man behind a house)" % [kind, n, blind])
+		A.kill(hid)
+		var seen: int = A.spawn("guard", AD.Faction.CIV_FIRST + int(w[1]), posmod(A.x[u] + 2 * AD.SUB, Defs.WORLD_W_SUB), A.y[u], theirs)
+		A.set_order(theirs, AD.Op.HOLD, A.x[seen] / AD.SUB, A.y[seen] / AD.SUB)
+		t.check(A.los.line(A.x[u] >> 8, A.y[u] >> 8, A.x[seen] >> 8, A.y[seen] >> 8, false), "%s: nothing between them now" % kind)
+		_steps(s, 300)
+		t.check(not A.is_live(seen) or A.hp[seen] < A.hpmax[seen], "%s: he fights the one he sees" % kind)
+		if A.is_live(seen):
+			A.kill(seen)
+		_gone(s, [sq])
+		theirs = A.squads.create(AD.Faction.CIV_FIRST + int(w[1]))
+		A.squads.stance[theirs] = AD.Stance.HOLD_FIRE
+
+## A defender on the run holds nothing: the plaza's time goes on. One who stands there stops it.
+func test_plaza_guarded(t) -> void:
+	var w := _walled(t)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	var A = s.army
+	var c := TownFight._plaza_mid(s.civs.layout(sid))
+	var mine := _troops(s, 12, c[0], c[1])
+	A.squads.stance[mine[0]] = AD.Stance.HOLD_FIRE
+	_steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid):
+		t.check(false, "a fight")
+		return
+	_defenders_gone(s, sid)
+	_steps(s, 60)
+	var r: Dictionary = s.town_fight.rows[sid]
+	t.check(int(r.hold) > 0, "the time runs")
+	var theirs: int = A.squads.create(AD.Faction.CIV_FIRST + int(w[1]))
+	var e: int = A.spawn("guard", AD.Faction.CIV_FIRST + int(w[1]), posmod(c[0] + 3, Defs.WORLD_W) * AD.SUB, c[1] * AD.SUB, theirs)
+	A.squads.stance[theirs] = AD.Stance.HOLD_FIRE
+	A.set_order(theirs, AD.Op.HOLD, posmod(c[0] + 3, Defs.WORLD_W), c[1])
+	var was: int = r.hold
+	for i in 60:
+		A.state[e] = AD.St.ROUT
+		A.morale[e] = 0
+		s.step()
+	t.check(A.is_live(e) and int(r.hold) == was + 60, "one on the run: %d, then %d" % [was, r.hold])
+	A.kill(e)
+	e = A.spawn("guard", AD.Faction.CIV_FIRST + int(w[1]), posmod(c[0] + 3, Defs.WORLD_W) * AD.SUB, c[1] * AD.SUB, theirs)
+	_steps(s, 30)
+	t.check(A.is_live(e) and int(r.hold) == 0, "one who stands there: %d" % r.hold)
+
 ## A house falls to a squad sent against it, and only that one; everybody hears of it; it is built up again.
 func test_house_falls(t) -> void:
 	var w := _walled(t)

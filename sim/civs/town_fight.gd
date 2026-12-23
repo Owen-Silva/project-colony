@@ -390,7 +390,7 @@ func _plaza(sim, r: Dictionary, t: int) -> void:
 	var men := _on_plaza(sim, r, lay)
 	var z: Array = lay.plaza
 	var c := _plaza_mid(lay)
-	if men.is_empty() or sim._rel_guarded(AD.Faction.CIV_FIRST + int(r.civ), Vector2i(c[0], c[1]), maxi(z[2], z[3]) / 2 + GUARD_TILES):
+	if men.is_empty() or _guarded(sim.army, AD.Faction.CIV_FIRST + int(r.civ), c, maxi(z[2], z[3]) / 2 + GUARD_TILES):
 		r.hold = 0
 		return
 	if int(r.gap) & 4 == 0:
@@ -400,6 +400,14 @@ func _plaza(sim, r: Dictionary, t: int) -> void:
 	r.hold = int(r.hold) + PASS_TICKS
 	if int(r.hold) > HOLD_TICKS:
 		_fall(sim, r, lay, men, t)
+
+## A soldier of faction f within `reach` tiles of the plaza's middle c. One who runs for his life holds nothing.
+static func _guarded(army, f: int, c: Array, reach: int) -> bool:
+	for u in army.n:
+		if army.is_live(u) and int(army.faction[u]) == f and army.state[u] != AD.St.DOWNED and army.state[u] != AD.St.ROUT \
+				and _dist(army.x[u] / AD.SUB, army.y[u] / AD.SUB, c[0], c[1]) <= reach:
+			return true
+	return false
 
 ## Standing soldiers on the plaza of players at war with the civ who are really there: pid -> unit rows, ascending.
 func _on_plaza(sim, r: Dictionary, lay: Dictionary) -> Dictionary:
