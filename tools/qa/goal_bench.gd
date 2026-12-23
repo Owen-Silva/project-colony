@@ -78,8 +78,10 @@ func _calls() -> void:
 		while big.size() < INFLATE:
 			big.append_array(real)
 		c.buildings.assign(big.slice(0, INFLATE))
+		c._bld_changed()
 		_time_calls(c, g, "inflated")
 		c.buildings.assign(real)
+		c._bld_changed()
 	else:
 		print("GOAL BENCH call inflated SKIP no buildings")
 
