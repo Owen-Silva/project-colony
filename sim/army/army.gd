@@ -115,6 +115,8 @@ func attach(s) -> void:
 
 func attach_world(w) -> void:
 	los.world = w
+	if w != null and "chunk_holders" in w:
+		w.chunk_holders.append(weakref(los))     # lane look-pure: World.drop_chunks
 
 ## The walls layer (lane A3) or any object with the "Walls hook" methods; null = none.
 func set_walls(w) -> void:
