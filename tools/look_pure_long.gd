@@ -28,11 +28,8 @@ func _init() -> void:
 		done += n
 		print("LOOKPURE %d / %d ticks, %d s, step %.2f ms, look %.2f ms, hash %d" % [done, ticks,
 			(Time.get_ticks_msec() - t0) / 1000, w.step_usec / 1000.0 / done, w.reads.usec / 1000.0 / done, w.plain.state_hash()])
-	var broke := 0
-	for g in w.reads.started:
-		broke += w.reads.started[g] - int(w.reads.ended.get(g, 0))
 	print("LOOKPURE at the line %d times | sent %s | landed %s" % [w.at_line, w.sent, w.changed])
-	var ok: bool = w.bad_at < 0 and broke == 0 and w.reads.missing.is_empty()
-	print("LOOKPURE GATE %s seed=%s days=%.2f reads=%d broke=%d missing=%s differ_at=%d %s" % ["OK" if ok else "BAD", o.seed,
-		float(done) / Defs.DAY_TICKS, w.reads.calls.size(), broke, w.reads.missing.keys(), w.bad_at, "; ".join(w.bad_what)])
+	var ok: bool = w.bad_at < 0 and w.reads.problems() == ""
+	print("LOOKPURE GATE %s seed=%s days=%.2f reads=%d not_made=[%s] differ_at=%d %s" % ["OK" if ok else "BAD", o.seed,
+		float(done) / Defs.DAY_TICKS, w.reads.calls.size(), w.reads.problems(), w.bad_at, "; ".join(w.bad_what)])
 	quit(0 if ok else 1)

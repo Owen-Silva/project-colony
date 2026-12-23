@@ -6,6 +6,7 @@ extends RefCounted
 ## A screen that starts to call something new in sim/: add the call here.
 
 const Defs = preload("res://sim/defs.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 const Automation = preload("res://sim/automation.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")
@@ -19,6 +20,8 @@ const GROUPS := ["_town", "_buildings", "_staff", "_people", "_screens", "_econ"
 
 var calls := {}        # read name -> times called
 var missing := {}      # read name -> true: no such method (the sim renamed it, so this list is out of date)
+var refused := {}      # read name -> why it could not be made: wrong number or type of arguments
+var _args := {}        # script -> name -> [least arguments, the parameters]
 var started := {}      # group -> times begun
 var ended := {}        # group -> times finished (fewer than begun = a script error inside it)
 var usec := 0
@@ -32,12 +35,52 @@ func look(s, pid: int, n: int) -> void:
 		ended[g] = int(ended.get(g, 0)) + 1
 	usec += Time.get_ticks_usec() - t0
 
-## Calls `o.name(args)` when it is there and counts it.
+## What stopped reads from being made at all, "" = every one was made and finished. The callers fail on it.
+func problems() -> String:
+	var out := PackedStringArray()
+	for m in missing:
+		out.append("%s no longer exists" % m)
+	for m in refused:
+		out.append("%s was never called: %s" % [m, refused[m]])
+	for g in started:
+		if started[g] != int(ended.get(g, 0)):
+			out.append("%s broke off (%d of %d finished)" % [g, int(ended.get(g, 0)), started[g]])
+	return "; ".join(out)
+
+## Why `o.name(args)` cannot be called ("" = it can). callv only prints an engine error then and answers null, so a
+## read with a wrong argument would look like one that was made. Types must match exactly, no quiet conversion.
+func _why_not(o, name: String, args: Array) -> String:
+	var sc = o if o is Script else o.get_script()
+	if sc == null:
+		return "no script to check it against"
+	if not _args.has(sc):
+		var all := {}
+		for m in sc.get_script_method_list():
+			if not all.has(String(m.name)):    # the script's own comes before its parents'
+				all[String(m.name)] = [m.args.size() - m.default_args.size(), m.args]
+		_args[sc] = all
+	if not _args[sc].has(name):
+		return "not a function of the script"
+	var want: Array = _args[sc][name]
+	if args.size() < want[0] or args.size() > want[1].size():
+		return "%d arguments, it takes %d to %d" % [args.size(), want[0], want[1].size()]
+	for i in args.size():
+		var ty: int = want[1][i].type
+		if ty == TYPE_NIL or ty == typeof(args[i]) or (ty == TYPE_OBJECT and args[i] == null):
+			continue
+		return "argument %d (%s) is %s, it takes %s" % [i + 1, want[1][i].name, type_string(typeof(args[i])), type_string(ty)]
+	return ""
+
+## Calls `o.name(args)` when it is there and can be called, and counts it.
 func _r(o, name: String, args: Array = []):
 	if o == null:
 		return null
 	if not o.has_method(name):
 		missing[name] = true
+		return null
+	var why := _why_not(o, name, args)
+	if why != "":
+		refused[name] = why
 		return null
 	calls[name] = int(calls.get(name, 0)) + 1
 	return o.callv(name, args)
@@ -68,7 +111,7 @@ func _buildings(s, pid: int, n: int) -> void:
 	_r(c, "building_status", [b])
 	_r(c, "deposit_left", [id])
 	_r(c, "_slots_used", [id])
-	_r(c, "econ_building_at", [Vector2i(int(b.x), int(b.y))])
+	_r(c, "econ_building_at", [Defs.tkey(int(b.x), int(b.y))])
 	_r(c, "_cut_off", [int(b.x), int(b.y), Defs.bdef(String(b.kind)).size])
 	_r(Levels, "can_upgrade", [c, b, int(b.get("lv", 1)) + 1])
 	_r(c.power, "net_of", [id])
@@ -169,6 +212,9 @@ func _econ(s, pid: int, n: int) -> void:
 	var b = _pick(c.buildings, n)
 	if b != null:
 		_r(e, "firm_of_building", [int(b.id)])
+		var fid := int(b.get("eo", 0)) - DE.ACC_FIRM      # its company's sign (game/ownership_view.gd)
+		if fid >= 0 and fid < e.firms.cell.size():
+			_r(c, "econ_building_at", [_r(e.firms, "site", [fid])])
 
 func _map(s, pid: int, n: int) -> void:
 	var c = s.players[pid].colony

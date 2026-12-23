@@ -12,7 +12,8 @@ DAYS=${DAYS:-6}
 OLD_DAYS=${OLD_DAYS:-0.5}
 FAMILIES=${FAMILIES:-60}
 SEEDS=${SEEDS:-4242 7}
-ALSO=${ALSO-test_cit_idle4 test_fix_1222 test_families test_orders test_arms_market test_arms_market_ui test_army_ai}
+ALSO=${ALSO-test_cit_idle4 test_fix_1222 test_families test_orders test_arms_market test_army_core test_army_orders test_army_wire_supply}
+ERR="SCRIPT ERROR|Error calling method"      # callv with a wrong argument prints only the second
 PARTS=${PARTS:-tests base long old client}   # client = the real game under xvfb, every screen in turn
 OUT=$PWD/lookpure_out
 mkdir -p "$OUT"
@@ -42,11 +43,11 @@ if want tests; then
 	for f in test_look_pure $ALSO; do
 		[ -f "tests/$f.gd" ] || { echo "no tests/$f.gd"; continue; }
 		"$G" --headless --path . -s tools/run_test_file.gd -- "tests/$f.gd" >"$OUT/$f.log" 2>&1
-		e=$(grep -ac "SCRIPT ERROR" "$OUT/$f.log")
+		e=$(grep -acE "$ERR" "$OUT/$f.log")
 		line=$(grep -aE "^[0-9]+ passed, " "$OUT/$f.log" | tail -1)
 		echo "== $f: ${line:-no summary}, script errors $e"
 		grep -aE "^FAIL|^  \[|^LOOKPURE" "$OUT/$f.log" | head -20 | cut -c1-600
-		grep -aA2 "SCRIPT ERROR" "$OUT/$f.log" | head -24 | cut -c1-300
+		grep -aEA2 "$ERR" "$OUT/$f.log" | head -24 | cut -c1-300
 		case "$line" in *", 0 failed") [ "$e" = 0 ] || bad=$((bad + 1)) ;; *) bad=$((bad + 1)) ;; esac
 	done
 	grep -a "^PASS" "$OUT/test_look_pure.log"
@@ -54,23 +55,23 @@ fi
 wait
 base=skipped; long=skipped; old=skipped; client=skipped
 if want base; then
-	echo "== base $BASE (must fail)"; grep -aE "^PASS|^FAIL|^  \[|passed, |SCRIPT ERROR" "$OUT/base.log" | head -20 | cut -c1-300
-	if grep -aq "^FAIL.*store_limit_read" "$OUT/base.log" && ! grep -aq "SCRIPT ERROR" "$OUT/base.log"; then base="fails as it must"; else base=BAD; bad=$((bad + 1)); fi
+	echo "== base $BASE (must fail)"; grep -aE "^PASS|^FAIL|^  \[|passed, |$ERR" "$OUT/base.log" | head -20 | cut -c1-300
+	if grep -aq "^FAIL.*store_limit_read" "$OUT/base.log" && ! grep -aqE "$ERR" "$OUT/base.log"; then base="fails as it must"; else base=BAD; bad=$((bad + 1)); fi
 fi
 if want long; then
 	long=ok
 	for sd in $SEEDS; do
-		echo "== long $sd"; grep -a "^LOOKPURE" "$OUT/long_$sd.log" | tail -4 | cut -c1-900; grep -aA2 "SCRIPT ERROR" "$OUT/long_$sd.log" | head -12 | cut -c1-300
-		grep -aq "^LOOKPURE GATE OK" "$OUT/long_$sd.log" && ! grep -aq "SCRIPT ERROR" "$OUT/long_$sd.log" || { long=BAD; bad=$((bad + 1)); }
+		echo "== long $sd"; grep -a "^LOOKPURE" "$OUT/long_$sd.log" | tail -4 | cut -c1-900; grep -aEA2 "$ERR" "$OUT/long_$sd.log" | head -12 | cut -c1-300
+		grep -aq "^LOOKPURE GATE OK" "$OUT/long_$sd.log" && ! grep -aqE "$ERR" "$OUT/long_$sd.log" || { long=BAD; bad=$((bad + 1)); }
 	done
 fi
 if want old; then
 	echo "== old slots (must end BAD)"; grep -a "^LOOKPURE" "$OUT/old.log" | tail -2 | cut -c1-900
-	if grep -aqE "^LOOKPURE GATE BAD .* differ_at=[0-9]" "$OUT/old.log"; then old="caught as it must"; else old=BAD; bad=$((bad + 1)); fi
+	if grep -aqE "^LOOKPURE GATE BAD .* not_made=\[\] differ_at=[0-9]" "$OUT/old.log" && ! grep -aqE "$ERR" "$OUT/old.log"; then old="caught as it must"; else old=BAD; bad=$((bad + 1)); fi
 fi
 if want client; then
-	echo "== client"; grep -a "^LOOKPURE CLIENT" "$OUT/client.log" | tail -4 | cut -c1-1500; grep -aA2 "SCRIPT ERROR" "$OUT/client.log" | head -18 | cut -c1-300
-	if grep -aq "^LOOKPURE CLIENT GATE OK" "$OUT/client.log" && ! grep -aq "SCRIPT ERROR" "$OUT/client.log"; then client=ok; else client=BAD; bad=$((bad + 1)); fi
+	echo "== client"; grep -a "^LOOKPURE CLIENT" "$OUT/client.log" | tail -4 | cut -c1-1500; grep -aEA2 "$ERR" "$OUT/client.log" | head -18 | cut -c1-300
+	if grep -aq "^LOOKPURE CLIENT GATE OK" "$OUT/client.log" && ! grep -aqE "$ERR" "$OUT/client.log"; then client=ok; else client=BAD; bad=$((bad + 1)); fi
 fi
 echo "LOOKPURE SUMMARY: $bad bad | tests on $(git rev-parse --short HEAD) | base: $base | long: $long | old slots: $old | client: $client"
 [ "$bad" = 0 ]

@@ -119,6 +119,7 @@ func test_reads_never_stamp_the_steps_answers(t) -> void:
 	for i in 24:
 		s.step()
 		rd.look(s, 0, i)
+	t.check(rd.problems() == "", "reads not made: " + rd.problems())
 	var read := 0
 	var kept := 0
 	for o in [s.colony, s.colony.cit_host, s.colony.get("arms_market")]:
@@ -134,6 +135,20 @@ func test_reads_never_stamp_the_steps_answers(t) -> void:
 	t.check(kept >= 8, "the per-tick answers have two slots (%d found)" % kept)
 	t.check(read >= 6, "the reads did fill their own slots (%d of %d)" % [read, kept])
 	t.check(_look != null and _look.on == _look.LOOK, "outside a step the reads' slot is in use")
+
+## The list of reads says so when one cannot be made: callv itself only prints an engine error and goes on.
+func test_a_read_that_cannot_be_made_is_reported(t) -> void:
+	var s = _world()
+	var rd = Reads.new()
+	rd._r(s.colony, "econ_building_at", [Defs.tkey(s.colony.home.x, s.colony.home.y)])
+	rd._r(Automation, "target_reached", [s.colony, s.colony.building(_build(s, "woodcutter"))])
+	t.check(rd.problems() == "" and rd.calls.size() == 2, "two good reads: " + rd.problems())
+	rd._r(s.colony, "econ_building_at", [s.colony.home])
+	rd._r(s.colony, "building", [])
+	rd._r(s.colony, "population", [1])
+	rd._r(s.colony, "no_such_read")
+	t.check(rd.refused.size() == 3 and rd.missing.size() == 1, "four bad ones: " + rd.problems())
+	t.check(rd.calls.size() == 2, "a refused read does not count as made")
 
 ## The want list of the arms market: read, then changed by a command, then asked by the step.
 func test_arms_want_list(t) -> void:
@@ -172,6 +187,7 @@ func _town(t, name: String, old_slots: bool, ticks: int):
 	w.old_slots = old_slots
 	var t0 := Time.get_ticks_msec()
 	w.run(ticks, 25)
+	t.check(w.reads.problems() == "", "reads not made: " + w.reads.problems())
 	print("LOOKPURE %s: %d ticks %d ms, step %.2f ms, look %.2f ms, %d reads, differ at %d" % [name, ticks,
 		Time.get_ticks_msec() - t0, w.step_usec / 1000.0 / ticks, w.reads.usec / 1000.0 / ticks, w.reads.calls.size(), w.bad_at])
 	return w
@@ -191,10 +207,6 @@ func test_a_town_with_every_panel_open(t) -> void:
 	if w == null:
 		return
 	t.check(w.bad_at < 0, "the looked at world differs after tick %d: %s" % [w.bad_at, "; ".join(w.bad_what)])
-	t.check(w.reads.missing.is_empty(), "reads that no longer exist: %s" % str(w.reads.missing.keys()))
-	for g in w.reads.started:
-		t.check(w.reads.started[g] == w.reads.ended.get(g, 0), "%s broke off (%d of %d finished)" % [g,
-			w.reads.ended.get(g, 0), w.reads.started[g]])
 	t.check(w.at_line > 0, "the camp had hands and stood at its line on a staffing pass")
 	print("LOOKPURE sent %s | landed %s | missed %s" % [w.sent, w.changed, w.info.get("missed")])
 	for ty in ["place", "cancel", "upgrade", "upgrade_cancel", "research_set", "econ_set_tax", "army_order", "deal"]:
