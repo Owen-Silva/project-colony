@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Lane war-l7: tests/test_civ_landing.gd on this OS (Linux, or cloudtest --os windows). Its save test sails, lands, robs and
-# leaves and prints one digest of the state hashes on the way. Verdict: SEAWAR XPLAT ok|FAIL os=<os> digest=<n>
+# Lane war-l7: test_civ_landing.gd and test_civ_war.gd on this OS (Linux, or cloudtest --os windows). The sea tests print two
+# digests of state hashes: a whole raid (sails, lands, robs, leaves) and a search saved half way.
+# Verdict: SEAWAR XPLAT ok|FAIL os=<os> digest=<n> search=<n>
 # (compare the digests of the two systems; no fixture, it moves with every sim change).
 set -u
 OUT=xplat_out
@@ -28,12 +29,20 @@ fi
 [ -x "$G" ] || [ -f "$G" ] || { echo "godot binary missing: $G"; ls "$GD"; echo "SEAWAR XPLAT FAIL no_godot"; exit 1; }
 echo "os=$OSN arch=$(uname -m)"
 "$G" --headless --path . --import > "$OUT/import.log" 2>&1
-COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_civ_landing.gd "$G" --headless --path . -s tests/run_tests.gd > "$OUT/sea.log" 2>&1
-grep -aE "^(FAIL|SAY)|passed,|SCRIPT ERROR|Parse Error" "$OUT/sea.log" | cut -c1-300 | tail -60
+BAD=0
+: > "$OUT/sea.log"
+for T in test_civ_landing.gd test_civ_war.gd; do
+	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$T "$G" --headless --path . -s tests/run_tests.gd > "$OUT/$T.log" 2>&1
+	echo "== $T"
+	grep -aE "^(FAIL|SAY)|passed,|SCRIPT ERROR|Parse Error" "$OUT/$T.log" | cut -c1-300 | tail -60
+	grep -aqE "[1-9][0-9]* passed, 0 failed" "$OUT/$T.log" || BAD=1
+	cat "$OUT/$T.log" >> "$OUT/sea.log"
+done
 D=$(grep -a "^SAY seawar digest" "$OUT/sea.log" | grep -oE "[0-9]+" | head -1)
-if [ -n "$D" ] && grep -aqE "[0-9]+ passed, 0 failed" "$OUT/sea.log"; then
-	echo "SEAWAR XPLAT ok os=$OSN digest=$D"
+E=$(grep -a "^SAY seasearch digest" "$OUT/sea.log" | grep -oE "[0-9]+" | head -1)
+if [ -n "$D" ] && [ -n "$E" ] && [ $BAD = 0 ]; then
+	echo "SEAWAR XPLAT ok os=$OSN digest=$D search=$E"
 else
-	echo "SEAWAR XPLAT FAIL os=$OSN digest=${D:-none}"
+	echo "SEAWAR XPLAT FAIL os=$OSN digest=${D:-none} search=${E:-none}"
 	exit 1
 fi
