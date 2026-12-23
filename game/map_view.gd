@@ -496,6 +496,10 @@ static func refresh_palette(budget_usec := 0) -> void:
 			_palette_tex.update(_palette_img)
 			_pal_work = []
 
+## The map still shows some of this planet's biomes in their fallback colours (call refresh_palette first).
+static func palette_waits() -> bool:
+	return not _pal_todo.is_empty() or not _pal_work.is_empty()
+
 ## Mean colour of an art ground layer by name (its 1x1 mip: a box average), cached by image; alpha 0 = no layer.
 static func _layer_avg(name: String) -> Color:
 	if name == "":

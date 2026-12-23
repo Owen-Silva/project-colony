@@ -11,6 +11,7 @@ extends RefCounted
 const Bake = preload("res://game/art/biome_bake.gd")
 const LandingCover = preload("res://game/landing_cover.gd")
 const Defs = preload("res://sim/defs.gd")
+const MapView = preload("res://game/map_view.gd")
 const SEED_A := 77
 const SEED_B := 424242
 
@@ -115,6 +116,38 @@ func scene_test_bio_flash_second_join_is_covered(t) -> void:
 	t.check(m.chunks.cover == null and _covers(m).is_empty(), "a host alone on a baked planet: no loading picture")
 	m.start_new_game(SEED_B, 0, -1, 2)
 	t.check(m.chunks.cover == null and _covers(m).is_empty(), "single player on a baked planet: no loading picture")
+	m.queue_free()
+	Bake.reset()
+
+## Lane join-hitch: her minimap was orange (the colours from before the art is measured) for some seconds after the
+## loading picture had gone. A machine slow at the colours: they start over in every frame until the trees stand.
+func scene_test_bio_flash_cover_waits_for_the_map_colours(t) -> void:
+	var m = _main(t, "colours")
+	Bake.reset()
+	m._attach(_two(m), true)
+	_until_swap(t, m)
+	var c = m.chunks.cover
+	t.check(c != null and is_instance_valid(c) and c.covering() and _bare(m) > 0, "covered, the trees are not in yet")
+	MapView._pal_planet = null
+	MapView.refresh_palette()                # one step: the rest waits
+	var todo := MapView._pal_todo.size()
+	var after := 0
+	var t1 := 0
+	for i in 600:
+		if _bare(m) > 0:
+			MapView._pal_planet = null
+			MapView._pal_avg.clear()
+		else:
+			after += 1
+			t1 = Time.get_ticks_msec() if t1 == 0 else t1
+		_frame(m)
+		if m.chunks.cover == null:
+			break
+	t.check(m.chunks.cover == null and _bare(m) == 0, "the cover went once the trees stood")
+	t.check(MapView._pal_planet == Bake.current() and MapView._pal_todo.is_empty() and MapView._pal_work.is_empty(),
+			"the map has its colours when the cover goes (%d still waited)" % MapView._pal_todo.size())
+	t.check(todo > 0, "there were colours to wait for (%d)" % todo)
+	print("  map colours under the cover: %d frames, %d ms" % [after, Time.get_ticks_msec() - t1 if t1 > 0 else 0])
 	m.queue_free()
 	Bake.reset()
 

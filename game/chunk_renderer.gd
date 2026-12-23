@@ -26,6 +26,7 @@ const Px = preload("res://game/art/px.gd")
 const MeView = preload("res://game/me_view.gd")
 const Explore = preload("res://sim/explore.gd")
 const LandingCover = preload("res://game/landing_cover.gd")   # lane bio-flash
+const MapView = preload("res://game/map_view.gd")             # lane join-hitch: the map's colours, measured under the cover
 const CHUNK_PX := Defs.CHUNK_SIZE * Defs.TILE_PX
 const MAP := Defs.CHUNK_SIZE + 2        # id map side incl. the apron
 
@@ -257,7 +258,8 @@ func _cover_up() -> void:
 	add_child(cover)
 
 ## Lane join-hitch: the planet's art is in, but the trees on the screen are still the plains ones (or none): the cover
-## stays until every chunk on the screen has its ground and its own objects (_hold_step), then fades.
+## stays until every chunk on the screen has its ground and its own objects and the map has the planet's colours
+## (_hold_step), then fades.
 ## A cover that is gone or fading already (its own time cap) is not held: nothing hides the work, so no big budgets.
 func _cover_hold() -> void:
 	if cover == null:
@@ -273,21 +275,24 @@ func cover_landing() -> void:
 		_cover_up()
 		_cover_hold()
 
-## The landing cover is up only for the work on this screen (the planet's art is in).
-func cover_waits() -> bool:
-	return _hold_t0 > 0
-
-func _hold_step(cx: float, cy: float, half: Vector2) -> void:
+## Under the cover the map's colours are measured too: a little while ground and trees come in, then with the whole
+## budget. Without them the minimap is orange for some seconds after the picture came up, on a slow machine.
+func _hold_step(cx: float, cy: float, half: Vector2, hold: int) -> void:
 	if Time.get_ticks_msec() - _hold_t0 < HOLD_MS:
-		var x1 := floori((cx + half.x) / CHUNK_PX)
-		var y1 := mini(floori((cy + half.y) / CHUNK_PX), Defs.WORLD_HEIGHT_CHUNKS - 1)
-		for y in range(maxi(floori((cy - half.y) / CHUNK_PX), 0), y1 + 1):
-			for x in range(floori((cx - half.x) / CHUNK_PX), x1 + 1):
-				if not _live.has(Vector2i(x, y)) or _stale.has(Vector2i(x, y)):
-					return
-		if objects != null and not objects.ready_in(Rect2(cx - half.x - origin_x, cy - half.y - origin_y, half.x * 2.0, half.y * 2.0)):
+		var done := _screen_ready(cx, cy, half)
+		MapView.refresh_palette(hold if done else HOLD_USEC)
+		if not done or MapView.palette_waits():
 			return
 	_cover_down()
+
+func _screen_ready(cx: float, cy: float, half: Vector2) -> bool:
+	var x1 := floori((cx + half.x) / CHUNK_PX)
+	var y1 := mini(floori((cy + half.y) / CHUNK_PX), Defs.WORLD_HEIGHT_CHUNKS - 1)
+	for y in range(maxi(floori((cy - half.y) / CHUNK_PX), 0), y1 + 1):
+		for x in range(floori((cx - half.x) / CHUNK_PX), x1 + 1):
+			if not _live.has(Vector2i(x, y)) or _stale.has(Vector2i(x, y)):
+				return false
+	return objects == null or objects.ready_in(Rect2(cx - half.x - origin_x, cy - half.y - origin_y, half.x * 2.0, half.y * 2.0))
 
 ## The screen is complete (or a tool does not wait for it): the cover fades out over its FADE_S and frees itself.
 func _cover_down() -> void:
@@ -557,7 +562,7 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 	if objects != null:
 		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y), maxi(hold - spent, HOLD_USEC / 4) if hold > 0 else 0)
 	if _hold_t0 > 0:
-		_hold_step(center_x, center_y, half)
+		_hold_step(center_x, center_y, half, hold)
 	if planet != null and not planet.gen1:          # the weather follows the biome under the camera (ambient.gd)
 		Ambient.view_biome = world.biome(posmod(floori(center_x / Defs.TILE_PX), Defs.WORLD_W),
 				clampi(floori(center_y / Defs.TILE_PX), 0, Defs.WORLD_H - 1))

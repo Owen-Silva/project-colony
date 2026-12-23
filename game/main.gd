@@ -752,8 +752,6 @@ func _process(delta: float) -> void:
 		var vp := get_viewport().get_visible_rect().size / float(zoom)
 		var _p_chunks := Time.get_ticks_usec()
 		chunks.update_view(px, py, vp)
-		if chunks.cover_waits():
-			MapView.refresh_palette(ChunkRenderer.HOLD_USEC)   # lane join-hitch: the map's own colours, before it is seen
 		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
 		civ_layer.update_view(px, py, vp, delta)   # lane civs
 		border_layer.update_view(px, py, vp, delta)   # v0.2.3 outposts: borders (rebuilt only on change / camera)
