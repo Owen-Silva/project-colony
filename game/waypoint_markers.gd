@@ -167,8 +167,8 @@ func _should_show() -> bool:
 	if not main.playing or main.title.visible or main.map_view.visible or main.hud_hidden:
 		return false
 	var space = main.get("space_ui")
-	if space != null and space.view.riding():
-		return false                      # a ship of mine starts or lands: no pin stands before it
+	if space != null and (space.view.riding() or space.flight.is_open()):
+		return false                      # a ship of mine starts or lands, or I see the sky: no pin stands before it
 	return not main.hud.menu_open()
 
 ## The view minus the resource bar (top) and the hotbar / pack bar (bottom), inset EDGE_ART art px.
