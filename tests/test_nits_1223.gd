@@ -7,7 +7,7 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
-const MenuBar = preload("res://ui/menu_bar.gd")
+const MenuBarUi = preload("res://ui/menu_bar.gd")
 const MenuBarT = preload("res://tests/test_menu_bar.gd")
 
 const LONG := "Vaehi (Kaekhe): 2028 people. Crowded: more people than homes, so some of them will look for another town soon."
@@ -69,10 +69,10 @@ func test_menu_bubble_goes_above_what_it_covers(t) -> void:
 	for rects: Array in [[health, pack], [ko, health, pack], [pack, health, ko]]:
 		for x in range(360, 900, 20):
 			var p := Vector2(x, 598)
-			p.y = MenuBar.lift_over(p, sz, rects, 4.0)
+			p.y = MenuBarUi.lift_over(p, sz, rects, 4.0)
 			for r: Rect2 in rects:
 				t.check(not Rect2(p, sz).intersects(r), "bubble at %s of %s covers %s" % [p, rects, r])
-	t.check(MenuBar.lift_over(Vector2(100, 598), sz, [health, pack], 4.0) == 598.0, "nothing in the way: it stays")
+	t.check(MenuBarUi.lift_over(Vector2(100, 598), sz, [health, pack], 4.0) == 598.0, "nothing in the way: it stays")
 
 ## The places on a real screen: tools/nits_shots.gd (here nothing is laid out yet).
 func scene_test_menu_bar_knows_health_and_pack(t) -> void:
