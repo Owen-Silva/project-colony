@@ -136,8 +136,9 @@ func _leaves(v, pat: String, real: Array, out: Dictionary) -> void:
 		for k in v:
 			_leaves(v[k], pat + "." + _key(k), real + [k], out)
 	elif typeof(v) == TYPE_ARRAY:
+		var rows: bool = v.size() > 12 or v.all(func(e): return typeof(e) == TYPE_ARRAY or typeof(e) == TYPE_DICTIONARY)
 		for i in v.size():
-			_leaves(v[i], pat + (".%d" % i if v.size() <= 12 else ".#"), real + [i], out)
+			_leaves(v[i], pat + (".#" if rows else ".%d" % i), real + [i], out)
 	elif v != null:
 		if not out.has(pat):
 			out[pat] = []
