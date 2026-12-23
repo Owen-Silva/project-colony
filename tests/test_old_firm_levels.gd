@@ -15,11 +15,13 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const F = preload("res://sim/econ/fixed.gd")
 const Levels = preload("res://sim/levels.gd")
+const LevelsGrowth = preload("res://sim/levels_growth.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
 const TEL = preload("res://tests/test_econ_levels.gd")
 
 const HOUR := 750
 const DAYS := 3
+const PAID := 5000             # the state pays the sitting company half its price: land worth enough for level 2
 const BUSY := 100000000        # sales a day that keep every post wanted (no layoffs for want of customers)
 
 static var _made: Dictionary = {}
@@ -55,6 +57,11 @@ static func _town() -> Dictionary:
 		if b == null or si < 0 or not Levels.has_levels(lk):
 			continue
 		var cell := Defs.tkey(int(b.x), int(b.y))
+		# This far from the centre a building is worth 18 or 19 of the 30 level 2 asks. A subsidy on what it makes does it.
+		var g := DE.good_of_res(LevelsGrowth._out_res(String(b.kind)))
+		var paid := int(e.gov.subsidy[g]) if g >= 0 else 0
+		if g >= 0 and out.sit < 0:
+			e.gov.subsidy[g] = PAID
 		var ds: Dictionary = c.econ_desirability(cell, lk, 2)
 		var ok: bool = Levels.lv(b) == 1 and int(fm.level[fid]) == 1 and int(fm.proj[fid]) < 0 and c.econ_level_max(lk) >= 2 \
 			and String(ds.block) == "" and int(ds.score) >= int(ds.need) and Levels.grow_anchor(c, b, 2).x >= 0
@@ -64,6 +71,8 @@ static func _town() -> Dictionary:
 		if ok and out.sit < 0 and String(DE.SECTORS[si].kind) != "housing":
 			out.sit = fid
 			out.bid = int(b.id)
+		elif g >= 0 and out.sit < 0:
+			e.gov.subsidy[g] = paid
 	out.shop = int(fm.create("shop", -1, DE.ACC_HH + DE.Cls.OWN))
 	if out.shop >= 0:
 		fm.activate(out.shop, 1)
@@ -224,6 +233,76 @@ func test_old_firm_on_a_blocked_lot_keeps_its_staff(t) -> void:
 		t.check(int(fm.posts(sit)) == posts and not _kept(s).has(sit), "at its level's posts it is a company like any other")
 	else:
 		t.check(false, "firms.posts is missing")
+
+## The save of a town where the state had the sitting company's building raised to its top level and the company was never
+## told (level 1, its people as they were). `shut`: the building stands dark. `goods` in the market.
+static func _raised_save(o: Dictionary, goods: int, shut: bool = false) -> Dictionary:
+	var j1 := int(DE.SECTORS[int(o.d.colony.econ.firms.kind[int(o.sit)])].jobs)
+	var s = _load(_save({int(o.sit): [1, j1]}, DE.G))
+	var c = s.colony
+	var b = c.building(int(o.bid))
+	for to in range(2, Levels.max_level(String(b.kind)) + 1):
+		c._econ_level(b, to)
+	if shut:
+		b.ab = 1
+		b.abandoned = true
+	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	if goods < DE.G:
+		d.colony.econ = TEL.new()._to_n(d.colony.econ, goods)
+	return d
+
+func test_old_firm_gets_the_level_of_its_building(t) -> void:
+	var o := _ready_town(t)
+	if o.is_empty():
+		return
+	var sit: int = o.sit
+	var d := _raised_save(o, DE.G_V2)
+	var s = _load(d)
+	var c = s.colony
+	var fm = c.econ.firms
+	var b = c.building(int(o.bid))
+	var top := Levels.max_level(String(b.kind))
+	t.check(Levels.lv(b) == top and top > 1, "the building is at its top level: %d of %d" % [Levels.lv(b), top])
+	var cell := Defs.tkey(int(b.x), int(b.y))
+	t.check(String(c.econ_desirability(cell, String(b.kind), 2).block) == "locked", "the building can not grow any more")
+	t.check(int(fm.level[sit]) == mini(top, int(fm.lv_max(fm.kind[sit]))), "the company has its building's level: %d" % int(fm.level[sit]))
+	t.check(int(fm.site(sit)) == cell, "the company knows its building")
+	t.check(_kept(s).is_empty(), "no posts to keep")
+	t.check(c.econ.check_invariants().is_empty(), "invariants: %s" % str(c.econ.check_invariants()))
+	var s2 = _load(s.to_dict())
+	t.check(s2.state_hash() == s.state_hash() and int(s2.colony.econ.firms.level[sit]) == int(fm.level[sit]), "saved and loaded again: the same")
+	# A dark building and a building of somebody else say nothing about the company.
+	t.check(int(_load(_raised_save(o, DE.G_V2, true)).colony.econ.firms.level[sit]) == 1, "a closed building raises nobody")
+	var other: Dictionary = d.duplicate(true)
+	for row: Array in other.colony.econ.cit.rows:
+		if int(row[1]) == sit:
+			row[3] = int(row[3]) + 1
+	t.check(int(_load(other).colony.econ.firms.level[sit]) == 1, "an earlier company's building raises nobody")
+	# In a save of this version nothing changes at load: a friend who joins has what the host has.
+	t.check(int(_load(_raised_save(o, DE.G)).colony.econ.firms.level[sit]) == 1, "a save of this version is left alone")
+
+## Two players who load the same old save, and a friend who joins from the first one's snapshot, stay together.
+func test_an_old_save_plays_the_same_for_everybody(t) -> void:
+	var o := _ready_town(t)
+	if o.is_empty():
+		return
+	var fd: Dictionary = o.d.colony.econ.firms
+	var d := _save({int(o.sit): [1, int(DE.SECTORS[int(fd.kind[int(o.sit)])].jobs) * 2],
+		int(o.shop): [2, int(DE.SECTORS[int(fd.kind[int(o.shop)])].jobs) * 40]}, DE.G_V2)
+	var a = _load(d)
+	var b = _load(d)
+	var j = _load(a.to_dict())
+	t.check(_kept(a).has(int(o.shop)) and int(a.colony.econ.firms.level[int(o.sit)]) == 2, "one company went up, one keeps posts: %s" % str(_kept(a)))
+	t.check(a.state_hash() == b.state_hash() and a.state_hash() == j.state_hash(), "the same hash at the start")
+	for h in 2 * DE.HOURS_PER_DAY:
+		for i in HOUR:
+			a.step()
+			b.step()
+			j.step()
+		if a.state_hash() != b.state_hash() or a.state_hash() != j.state_hash():
+			t.check(false, "apart at hour %d: %d %d %d" % [h + 1, a.state_hash(), b.state_hash(), j.state_hash()])
+			return
+	t.check(true, "two days together")
 
 ## The same companies in a save of this version (or of the first builds with levels, which have the same goods).
 func test_worlds_of_this_version_are_left_alone(t) -> void:
