@@ -13,6 +13,7 @@ const TSea = preload("res://tests/test_civ_landing.gd")
 const Landing = preload("res://sim/civs/civ_landing.gd")
 const TD = preload("res://tests/test_deals.gd")
 const TDip = preload("res://tests/test_civ_diplo.gd")
+const WB = preload("res://tests/test_army_wire_b.gd")
 const DAY := Defs.DAY_TICKS
 
 ## The first tile of a house of the town where one can stand while there is no fight.
@@ -202,6 +203,39 @@ func _under_a_shield(t, s, w: Array, pid: int, left: int) -> void:
 	t.check(_hp(s, mine) == a and _hp(s, [them]) == c, "nobody is hurt (%d of %d, %d of %d)" % [_hp(s, mine), a, _hp(s, [them]), c])
 	_both(t, s, b, 300, "after the shield")
 	t.check(not s.raids.colony_shielded(pid, s.tick) and (_hp(s, mine) < a or _hp(s, [them]) < c), "the shield is over: they fight")
+
+## A server with one colony: its player was away and comes back, and is left alone for two more minutes. Whoever loads
+## the world while he is away or just back knows that too.
+func test_back_on_a_server_with_one_colony(t) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null:
+		return
+	var x: int = w[3] + 60
+	WB._apply_now(s, [WB._by(Commands.player_offline(0, 0), -1)])
+	s.tick += Raids.OFFLINE_GRACE_TICKS + 30
+	s.civs.advance_to(s.tick, s.colony)
+	var mine := TF._troops(s, 6, x, w[4])
+	TF._steps(s, 1)
+	var them := _host(s, w[1], x + 3, w[4])
+	var a := _hp(s, mine)
+	var c := _hp(s, [them])
+	t.check(s.raids.colony_shielded(0, s.tick), "he is away: shielded")
+	var b = _load(t, s, "away")
+	for g in [s, b]:
+		WB._apply_now(g, [WB._by(Commands.player_online(0, 0), -1)])
+	t.check(s.raids.colony_shielded(0, s.tick) and b.raids.colony_shielded(0, b.tick), "he is back: still shielded, in the loaded game too")
+	if not _both(t, s, b, 60, "back"):
+		return
+	b = _load(t, s, "just back")
+	if not _both(t, s, b, 60, "just back"):
+		return
+	t.check(_hp(s, mine) == a and _hp(s, [them]) == c, "nobody is hurt (%d of %d, %d of %d)" % [_hp(s, mine), a, _hp(s, [them]), c])
+	for g in [s, b]:
+		g.tick += Raids.RETURN_WINDOW_TICKS - 150
+		g.civs.advance_to(g.tick, g.colony)
+	_both(t, s, b, 330, "after the two minutes")
+	t.check(not s.raids.colony_shielded(0, s.tick) and (_hp(s, mine) < a or _hp(s, [them]) < c), "the shield is over: they fight")
 
 func test_away_in_a_siege(t) -> void:
 	var w := TF._siege(t)

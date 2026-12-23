@@ -823,7 +823,14 @@ func hashed() -> bool:
 ## Multiplayer worlds with PvP off still save their timers, so switching it on later starts from the truth.
 func is_empty() -> bool:
 	return pacts.is_empty() and not hashed() and not ever_war and _n_on < 2 and pvp_setting == PVP_DEFAULT and armed_at == 0 \
-		and bdmg.is_empty()
+		and bdmg.is_empty() and not _was_away()
+
+## Somebody is or was offline: a server's only colony too. His shield (raids.gd restore_presence) must survive a load.
+func _was_away() -> bool:
+	for p in PLAYERS:
+		if cols[p * K_N + K_ONLINE] == 0 or cols[p * K_N + K_BACK_UNTIL] != -NEVER:
+			return true
+	return false
 
 ## Save gate (wire-b, gate c): true when a fresh Relations with setup(difficulty, PVP_DEFAULT) and
 ## ensure_colony(pid, founded) for every live colony behaves exactly like this one from tick t on. Stale presence
