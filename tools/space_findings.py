@@ -8,7 +8,7 @@ One line per test file: CLEAN <file> ok|BAD, then one each: FINDING <n> caught|M
 import os, re, subprocess, sys
 
 U, S, M, R, B = "sim/space/universe.gd", "sim/sim.gd", "sim/space/manifest.gd", "sim/space/rest.gd", "sim/space/books.gd"
-W, F, Z, T, A, H = "test_space_wire", "test_space_flights", "test_space_rest", "test_space_town", "test_space_apart", "test_space_ahead"
+N, W, F, Z, T, A, H = "test_no_colony_player", "test_space_wire", "test_space_flights", "test_space_rest", "test_space_town", "test_space_apart", "test_space_ahead"
 FL, RL, RA, SH = "sim/space/flights.gd", "sim/army/relations.gd", "sim/army/raids.gd", "sim/space/ship.gd"
 OLD = [
     ("1", "coming online stands the hero up wherever the word arrives", U, 'if ty == "player_online" and where(pid) != id:', "if false:", W, "test_spacewire_a_hero_is_in_one_place"),
@@ -47,6 +47,9 @@ OLD = [
     ("t3", "a town's order is lost when its planet wakes", R, "if _road_ok(u, got.sim, cmd):", "if _road_ok(u, got.sim, cmd) and String(cmd.type) in u.SHIP_ORDERS:", "test_space_tripcheck", "test_tripcheck_a_town_order_wakes_and_is_done"),
     ("t4", "the trips test calls every town order a change", "tests/test_space_trips.gd", '_known().hash["planet %d" % body] = _idle_hash(s)', "pass", "test_space_tripcheck", "test_tripcheck_a_town_order_that_waited"),
     ("t5", "the trips test does not book what a town used asleep when its player comes back", "tests/test_space_trips.gd", "before = Census.add(before, _news_of(id, slept[id]))", "pass", "test_space_tripcheck", "test_tripcheck_a_player_back_on_a_sleeping_planet"),
+    ("n1", "a player without a town names and steers other players' ships", M, "if pid >= 0 and int(r.pid) != pid:", "if false:", N, "test_space_orders_without_a_colony_beside_ships"),
+    ("n2", "a player without a town unloads other players' ships", FL, "if int(r.pid) == pid and int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and", "if int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and", N, "test_space_orders_without_a_colony_beside_ships"),
+    ("n3", "a refused ship order says nothing", FL, 'if why != "":\n\t\ttell(u, pid, body, why)', "if false:\n\t\ttell(u, pid, body, why)", N, "test_space_orders_without_a_colony"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
