@@ -20,6 +20,8 @@ const E_NO_SHIP := "That ship is not there any more."
 const E_NOT_LOADING := "That ship has already left."
 const E_SAME := "The ship is already on that planet."
 const E_FLYING := "The ship has not arrived yet."
+const E_NOT_LEFT := "The ship has not left yet."
+const E_OVER := "That trip is over."
 
 var rows: Array = []                                # ascending id
 var next_id := 1
@@ -85,7 +87,7 @@ func choose(id: int, at: Vector2i) -> String:
 	if r.is_empty():
 		return E_NO_SHIP
 	if int(r.ph) != Ph.WAY:
-		return E_NOT_LOADING if int(r.ph) != Ph.LOADING else E_FLYING
+		return E_OVER if int(r.ph) != Ph.LOADING else E_NOT_LEFT
 	r.at = [at.x, at.y] if at.x >= 0 else []
 	return ""
 

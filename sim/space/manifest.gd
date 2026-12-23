@@ -515,7 +515,9 @@ static func _put_squad(sim, c, pid: int, s: Dictionary, tiles: Array, i: int, fa
 		c.agents.erase(a)                      # a soldier keeps its household but is no worker
 		var u: int = A.spawn(int(v.unit.kind), AD.player_faction(pid), int(a.x), int(a.y), sq)
 		for f in UNIT_ROWS:
-			A.get(f)[u] = int(v.unit[f])
+			var col: PackedInt32Array = A.get(f)
+			col[u] = int(v.unit[f])
+			A.set(f, col)
 		c.mil.sol[u] = [int(v.cls), 0, int(sim.tick) - int(v.ago),
 			-1 if int(v.left) < 0 else int(sim.tick) + int(v.left), a, (v.kit as Array).duplicate(), []]
 	for row in s.food:                         # the packs hold what they held, not a free refill
@@ -529,6 +531,43 @@ static func _put_squad(sim, c, pid: int, s: Dictionary, tiles: Array, i: int, fa
 		c.mil.lo[sq] = (s.lo as Array).duplicate()
 	c.mil._refresh_grad()
 	return i
+
+# --- With a ship row ---------------------------------------------------------------------------------------------------
+# What the universe calls: the row's phase and its load change together. `ships` is a sim/space/ship.gd object.
+
+## Load what `want` lists into ship id, standing on the planet `sim`. "" or why not.
+static func load_ship(ships, id: int, sim, want: Dictionary) -> String:
+	var r: Dictionary = ships.ship(id)
+	if r.is_empty():
+		return ships.E_NO_SHIP
+	if int(r.ph) != ships.Ph.LOADING:
+		return ships.E_NOT_LOADING
+	return lift(sim, int(r.pid), want, r.load)
+
+## Ship id is over the planet `sim`: land it at its chosen tile, else on the player's pad. "" or why not.
+static func land_ship(ships, id: int, sim, now: int, who := {}) -> String:
+	var r: Dictionary = ships.ship(id)
+	if r.is_empty():
+		return ships.E_NO_SHIP
+	var ph: int = ships.phase(r, now)
+	if ph != ships.Ph.WAITING:
+		return ships.E_NOT_LEFT if ph == ships.Ph.LOADING else (ships.E_FLYING if ph == ships.Ph.WAY else ships.E_OVER)
+	var why := put(sim, int(r.pid), r.load, ships.spot(r), who)
+	if why == "":
+		r.ph = ships.Ph.LANDED
+	return why
+
+## Ship id never arrives. home_sim: the planet of nearest_home(), only needed when the hero is aboard.
+static func lose_ship(ships, id: int, home_sim) -> String:
+	var r: Dictionary = ships.ship(id)
+	if r.is_empty():
+		return ships.E_NO_SHIP
+	if int(r.ph) != ships.Ph.WAY:
+		return ships.E_NOT_LEFT if int(r.ph) == ships.Ph.LOADING else ships.E_OVER
+	var why := lose(home_sim, int(r.pid), r.load)
+	if why == "":
+		r.ph = ships.Ph.LOST
+	return why
 
 # --- Lost --------------------------------------------------------------------------------------------------------------
 
