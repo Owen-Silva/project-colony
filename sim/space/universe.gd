@@ -179,7 +179,7 @@ func to_dict() -> Dictionary:
 		d["space"] = {"bodies": away}
 	return d
 
-## Fills home in place and makes the away planets new. SaveSystem.from_json has checked the shape (space_problem).
+## Fills home in place and makes the away planets new. SaveSystem.from_json has checked the shape first.
 func from_dict(d: Dictionary) -> void:
 	var out = home.net_out
 	bodies = {HOME: home}
@@ -192,15 +192,3 @@ func from_dict(d: Dictionary) -> void:
 	ids = bodies.keys()
 	ids.sort()
 	set_net_out(out)
-
-## What is wrong with a save's "space" key, "" = nothing. (Each planet's own settings: SaveSystem.)
-static func space_problem(sp) -> String:
-	if typeof(sp) != TYPE_DICTIONARY or typeof(sp.get("bodies")) != TYPE_ARRAY or sp["bodies"].is_empty():
-		return "bad planets in the save"
-	var last := HOME
-	for e in sp["bodies"]:
-		if typeof(e) != TYPE_ARRAY or e.size() != 2 or typeof(e[1]) != TYPE_DICTIONARY or not (e[0] is int or e[0] is float) \
-				or not (e[0] > last and e[0] < MAX_ID and e[0] == int(e[0])):
-			return "bad planets in the save"
-		last = int(e[0])
-	return ""

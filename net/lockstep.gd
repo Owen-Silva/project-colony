@@ -45,6 +45,7 @@ signal resync_refused(slot: int, why: String)   # host: this player desyncs agai
 
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
+const Universe = preload("res://sim/space/universe.gd")
 const Commands = preload("res://sim/commands.gd")
 
 const TURN_HZ := 30
@@ -83,7 +84,11 @@ const RESYNC_SPAN := TURN_HZ * 300   # 5 minutes
 const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
 const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue"]
 
-var sim
+var uni = null                    # SPACE: the whole game, every planet of it; the turns step this
+var sim = null:                   # its home planet; setting it (a lone Sim or a Universe) sets uni too
+	set(v):
+		uni = Universe.around(v)
+		sim = Universe.home_of(v)
 var is_host := false
 var me := 0                       # my slot (host = 0)
 var turn := 0                     # the next turn to run
@@ -178,7 +183,7 @@ func pid_of_slot(slot: int) -> int:
 
 func _attach(p_sim) -> void:
 	sim = p_sim
-	sim.net_out = local_command
+	uni.set_net_out(local_command)
 	_active = weakref(self)
 
 ## The engine running now (or null): the view's own-hero prediction reads my_pending() from it. View only.
@@ -191,7 +196,7 @@ func local_command(cmd: Dictionary) -> void:
 
 func stop() -> void:
 	if sim != null:
-		sim.net_out = null
+		uni.set_net_out(null)
 	if _active != null and _active.get_ref() == self:
 		_active = null
 
@@ -914,7 +919,7 @@ func _run_bundle(b: Dictionary) -> void:
 	for cmd in b.get("sys", []):
 		cmd["tick"] = sim.tick
 		cmd["by"] = -1
-		sim.enqueue_net(cmd)
+		uni.enqueue_net(cmd)
 	for e in b.get("c", []):
 		var slot := int(e[0])
 		var pid := pid_of_slot(slot)
@@ -924,12 +929,12 @@ func _run_bundle(b: Dictionary) -> void:
 		for cmd in e[1]:
 			cmd["tick"] = sim.tick
 			cmd["by"] = pid
-			sim.enqueue_net(cmd)
-	sim.apply_due()
+			uni.enqueue_net(cmd)
+	uni.apply_due()
 	if sim.paused:
 		return
 	for i in sim.speed:
-		sim.step()
+		uni.step()
 		if sim.paused:
 			break                                # paused mid-turn
 
@@ -953,7 +958,7 @@ func _apply_snap() -> void:
 		_stop("Could not reload the host's world (it is turn %d, mine is %d)." % [first_turn, turn])
 		return
 	if sim != null:
-		sim.net_out = null
+		uni.set_net_out(null)
 	_set_roster(p_roster)
 	_attach(p_sim)
 	_recs.clear()                                # my old records describe the old world: the next full window hashes
@@ -963,22 +968,22 @@ func _apply_snap() -> void:
 			_bundles.erase(k)
 	out_of_step = ""
 	resyncs += 1
-	reloaded.emit(p_sim)
+	reloaded.emit(sim)
 	resynced.emit({"turn": turn, "count": resyncs})
 	_pump_sends()                                # bundles that arrived while I waited for the host's world
 
 ## After a join or a resync: every machine re-loads its own state from JSON at the same turn; the host sends its
 ## text on to these slots.
 func _round_trip(slots: Array) -> void:
-	var text := SaveSystem.to_json(sim, settings_version)
-	var s2 = Sim.new()
-	var err := SaveSystem.from_json(text, s2)
+	var text := SaveSystem.to_json(uni, settings_version)
+	var u2 = Universe.new()
+	var err := SaveSystem.from_json(text, u2)
 	if err != "":
 		_stop("Could not reload the world for a new player: " + err)
 		return
-	sim.net_out = null
-	_attach(s2)
-	reloaded.emit(s2)
+	uni.set_net_out(null)
+	_attach(u2)
+	reloaded.emit(sim)
 	if is_host:
 		snapshot_out.emit(slots, turn, text)
 
@@ -988,8 +993,8 @@ func _round_trip(slots: Array) -> void:
 ## same slice).
 func _record(u: int) -> void:
 	var t0 := Time.get_ticks_usec()
-	var nm := slice_pick(sim, u)
-	_recs[u] = [sim.tick, nm, slice_hash(sim, nm), pulse(sim)]
+	var nm := uni_pick(uni, u)
+	_recs[u] = [sim.tick, nm, uni_hash(uni, nm), uni_pulse(uni)]
 	_recs.erase(u - HASH_EVERY * KEEP_RECS)
 	hash_us = Time.get_ticks_usec() - t0
 	hash_us_max = maxi(hash_us_max, hash_us)
@@ -1052,6 +1057,39 @@ static func slice_pick(s, u: int) -> String:
 					return "c%d:%s" % [pid, k]
 				i -= 1
 	return WORLD_SLICES[0]
+
+## SPACE: slice_names(s).size(), without the list.
+static func slice_count(s) -> int:
+	var chunks := maxi(1, ceili(float(s.world.next_id) / SLICE_IDS))
+	var n: int = WORLD_SLICES.size()
+	for p in s.players:
+		n += 1 if p.colony == null else 1 + p.colony.canonical_keys().size() - 2 + 2 * chunks
+	return n
+
+## SPACE: the same three over the whole game: home's own first, under its own names, then every away planet's in id
+## order as "b<id>/<name>". With home alone they answer just what slice_pick, slice_hash and pulse do.
+static func uni_pick(w, u: int) -> String:
+	if not w.has_away():
+		return slice_pick(w.home, u)
+	var counts: Array = w.ids.map(func(id): return slice_count(w.bodies[id]))
+	var i: int = u % int(counts.reduce(func(a, n): return a + n, 0))
+	for k in counts.size():
+		if i < counts[k]:
+			return ("" if k == 0 else "b%d/" % w.ids[k]) + slice_pick(w.bodies[w.ids[k]], i)
+		i -= counts[k]
+	return WORLD_SLICES[0]
+
+static func uni_hash(w, nm: String) -> int:
+	if not nm.begins_with("b"):
+		return slice_hash(w.home, nm)
+	return slice_hash(w.bodies[int(nm.get_slice("/", 0).trim_prefix("b"))], nm.get_slice("/", 1))
+
+static func uni_pulse(w) -> Array:
+	var out := pulse(w.home)
+	for id: int in w.ids:
+		if id != 0:
+			out.append_array(pulse(w.bodies[id]))
+	return out
 
 static func slice_hash(s, nm: String) -> int:
 	match nm:
@@ -1139,7 +1177,14 @@ func host_parts(slot: int, u: int, theirs: Array) -> String:
 			break
 	if text == "" and not pulse_at.is_empty():
 		var i: int = pulse_at[1]
-		var where := "the world (clock)" if i == 0 else "%s (hero, people or stock)" % _owner(i - 1)
+		var on := ""
+		for id: int in uni.ids if uni != null else []:   # SPACE: which planet's part of the pulse
+			var n: int = 1 + uni.bodies[id].players.size()
+			if i < n or id == uni.ids[-1]:
+				on = _planet(id)
+				break
+			i -= n
+		var where := ("the world (clock)" if i == 0 else "%s (hero, people or stock)" % _owner(i - 1)) + on
 		text = "Desync in %s at tick %d." % [where, int(pulse_at[0])]
 	if text != "":
 		desync_part.emit(text, {"turn": u, "who": slot})
@@ -1147,6 +1192,8 @@ func host_parts(slot: int, u: int, theirs: Array) -> String:
 
 ## A slice name in words: "the world (creatures)", "Sam's colony (agents)", "Sam's hero and map".
 func part_name(nm: String) -> String:
+	if nm.begins_with("b"):
+		return part_name(nm.get_slice("/", 1)) + _planet(int(nm.get_slice("/", 0).trim_prefix("b")))
 	match nm:
 		"w:clock": return "the world (clock and weather)"
 		"w:terrain": return "the world (terrain)"
@@ -1158,6 +1205,10 @@ func part_name(nm: String) -> String:
 	if nm.begins_with("p"):
 		return "%s hero and map" % _owner(int(parts[0]))
 	return "%s colony (%s)" % [_owner(int(parts[0])), parts[1] if parts.size() > 1 else "?"]
+
+## SPACE: " on planet 2"; nothing for home.
+static func _planet(id: int) -> String:
+	return " on planet %d" % id if id != 0 else ""
 
 func _owner(pid: int) -> String:
 	var n := ""

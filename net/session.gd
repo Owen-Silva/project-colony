@@ -70,6 +70,7 @@ const WorldMp = preload("res://net/world_mp.gd")
 const PlayerId = preload("res://net/player_id.gd")   # lane net-key: this player's key and proof
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
+const Universe = preload("res://sim/space/universe.gd")
 const Commands = preload("res://sim/commands.gd")
 const DevBuild = preload("res://game/dev_build.gd")   # lane dev-channel: dev builds only meet the same dev build
 const Ping = preload("res://net/ping.gd")
@@ -347,6 +348,8 @@ func tick(delta: float) -> void:
 
 ## Open a running world to friends. Returns "" or an error.
 func start_host(sim, name: String, port: int = PORT) -> String:
+	var uni = sim                      # SPACE: a Universe or a lone Sim; from here on sim = its home planet
+	sim = Universe.home_of(sim)
 	_server = TCPServer.new()
 	var err := _server.listen(port, "127.0.0.1")
 	if err != OK:
@@ -375,7 +378,7 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 		own_addresses = addresses_from(OS.get_cmdline_user_args())
 	if own_addresses.is_empty() and not server:   # (a server says it itself, game/server_main.gd)
 		_log(NO_ADDRESS)
-	ls.start_host(sim, "Server" if server else my_name, -1 if server else 0)   # (a server's slot 0 plays no colony)
+	ls.start_host(uni, "Server" if server else my_name, -1 if server else 0)   # (a server's slot 0 plays no colony)
 	if String(sim.players[0].name) == "":   # the host's colony has no names yet (a single-player world opens to
 		# friends, or an mp world from before names): it gets them
 		_host_sys(Commands.player_names(0, 0, my_name, my_civ, int(sim.players[0].color)))
@@ -1926,8 +1929,9 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 	var t0 := Time.get_ticks_msec()
 	var text: String = _snap_buf.decompress(int(_snap.raw), FileAccess.COMPRESSION_ZSTD).get_string_from_utf8()
 	_snap_buf = PackedByteArray()
-	var s = Sim.new()
-	var err := SaveSystem.from_json(text, s)
+	var w = Universe.new()             # SPACE: the whole game; s = its home planet
+	var s = w.home
+	var err := SaveSystem.from_json(text, w)
 	_log("loaded the host's world in %d ms (%d KB)" % [Time.get_ticks_msec() - t0, text.length() / 1024])
 	if err != "":
 		_end("The world did not load: " + err)
@@ -1936,9 +1940,9 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 		var u := int(_snap.u)
 		var roster: Dictionary = _snap.roster
 		_snap = {}
-		ls.client_snap(s, u, roster)
+		ls.client_snap(w, u, roster)
 		return
-	ls.start_client(s, int(_snap.me), int(_snap.u), _snap.roster)
+	ls.start_client(w, int(_snap.me), int(_snap.u), _snap.roster)
 	_snap = {}
 	if ls.my_pid() >= 0:
 		my_pid = ls.my_pid()   # fix13 #3: the roster is the truth (a failed landing ahead of me moved my pid down)
