@@ -536,3 +536,38 @@ func scene_test_ui_left_placed_tip_covers_nothing(t) -> void:
 			"%s: the land note %s, the label %s, the tip %s" % [vp, note, m.wp_markers._marks[0], tip.get_global_rect()])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+## nits-1224 (look-1223 #14): a waypoint pinned at the screen edge behind the goal cards moves out with its words.
+func scene_test_ui_left_edge_pin_clear_of_goal_cards(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		m.get_node("Alerts").poll()
+		var goals = m.get_node("GoalCards")
+		_settle(m, [goals.root])
+		goals.refresh()
+		var gr: Rect2 = goals.placed
+		t.check(gr.has_area(), "%s: the goal cards show" % vp)
+		var mk = m.wp_markers
+		mk._process(0.016)
+		if not mk.has_method("off_card"):
+			t.check(false, "%s: edge pins do not know the goal cards" % vp)
+			m.get_parent().queue_free()
+			continue
+		t.check(mk._k_goals == gr, "%s: the markers know the cards %s (%s)" % [vp, gr, mk._k_goals])
+		var safe: Rect2 = mk._safe_rect(Vector2(vp))
+		var k := float(GameTheme.ui_scale)
+		var pad := gr.grow_individual(50 * k, 30 * k, 50 * k, 30 * k)
+		var n := 0
+		for i in 60:
+			var at := Vector2(safe.position.x, lerpf(safe.position.y, safe.end.y, i / 59.0))
+			var q: Vector2 = mk.off_card(at, pad, safe, Rect2())
+			n += int(pad.has_point(at))
+			t.check(not Rect2(q - Vector2(49 * k, 29 * k), Vector2(98 * k, 58 * k)).intersects(gr), "%s: the pin at %s goes to %s, the cards %s" % [vp, at, q, gr])
+			t.check(q == at or pad.has_point(at), "%s: a pin clear of the cards stays (%s, %s)" % [vp, at, q])
+			t.check(q == q.clamp(safe.position, safe.end), "%s: the pin stays in the free part of the screen: %s" % [vp, q])
+		print("SAY ui-left goal pins %s: cards %s safe %s, %d of 60 edge spots were behind them" % [vp, gr, safe, n])
+		t.check(n > 0, "%s: some edge spots were behind the cards" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep

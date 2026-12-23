@@ -43,6 +43,7 @@ var _k_ver := -1
 var _k_view := Vector2.ZERO
 var _k_safe := Rect2()
 var _k_mm := Rect2()
+var _k_goals := Rect2()       # nits-1224: the goal cards' column
 var _k_scale := 0
 var _label_w := {}            # waypoint id -> [name, width px, font size]
 var _dist_s := {}             # waypoint id -> [int distance, "128 t", width px, font size]
@@ -124,7 +125,8 @@ func _process(_delta: float) -> void:
 	var ko := _ko_live(s)
 	var safe := _safe_rect(view)
 	var mm := _minimap_rect()
-	if hero == _k_hero and cam == _k_cam and z == _k_zoom and ver == _k_ver and view == _k_view and safe == _k_safe and mm == _k_mm \
+	var goals := _goals_rect()
+	if hero == _k_hero and cam == _k_cam and z == _k_zoom and ver == _k_ver and view == _k_view and safe == _k_safe and mm == _k_mm and goals == _k_goals \
 			and GameTheme.ui_scale == _k_scale and ko == _k_ko:
 		return
 	_k_ko = ko
@@ -135,6 +137,7 @@ func _process(_delta: float) -> void:
 	_k_view = view
 	_k_safe = safe
 	_k_mm = mm
+	_k_goals = goals
 	_k_scale = GameTheme.ui_scale
 	requests += 1
 	canvas.queue_redraw()
@@ -210,6 +213,26 @@ func _minimap_rect() -> Rect2:
 		return (mm as Control).get_global_rect()
 	return Rect2()
 
+## nits-1224: the goal cards' column (ui/goal_cards.gd, main's child) while it shows.
+func _goals_rect() -> Rect2:
+	var gc = main.get_node_or_null(^"GoalCards") if main is Node else null
+	return gc.placed if gc != null else Rect2()
+
+## An edge pin at `p` inside `pad` (a card with room for the pin and its words round it): the nearest point of the pad's
+## edge that is still in `safe` and off `other`; none = `p`.
+static func off_card(p: Vector2, pad: Rect2, safe: Rect2, other: Rect2) -> Vector2:
+	if not pad.has_point(p):
+		return p
+	var best := p
+	var best_d := INF
+	for q: Vector2 in [Vector2(p.x, pad.end.y), Vector2(pad.end.x, p.y), Vector2(pad.position.x, p.y), Vector2(p.x, pad.position.y)]:
+		if q != q.clamp(safe.position, safe.end) or other.has_point(q):
+			continue
+		if p.distance_to(q) < best_d:
+			best_d = p.distance_to(q)
+			best = q
+	return best
+
 func _draw_markers() -> void:
 	var s = main.sim
 	if s == null:
@@ -230,6 +253,8 @@ func _draw_markers() -> void:
 	_marks.clear()
 	if _k_mm.size != Vector2.ZERO:
 		_taken.append(_k_mm)          # labels never hide under the minimap
+	if _k_goals.has_area():
+		_taken.append(_k_goals)       # nor under the goal cards ("...pital 80 tiles" stuck out of one)
 	for wp in _ex(s).waypoints:
 		if wp.hidden or (wp.auto == "ko" and not _k_ko):
 			continue
@@ -267,11 +292,15 @@ func _draw_markers() -> void:
 				p.y = mm_pad.end.y
 			else:
 				p.x = mm_pad.position.x
+		var lab := _pin_label(id, roundi(float(lay.dist)), String(wp.name), font, fs)
+		if _k_goals.has_area():
+			var gx := maxf(pin_r.y, float(lab[3]) * 0.5) + 4.0 * sc
+			var gy := pin_r.y * 1.25 + fs + 6.0 * sc
+			p = off_card(p, _k_goals.grow_individual(gx, gy, gx, gy), _k_safe, mm_pad)
 		var c := (p - Vector2(0, pin_r.y * 0.25)).round()
 		var dir: Vector2 = lay.dir
 		var ext := absf(dir.x) * pin_r.x + absf(dir.y) * pin_r.y
 		_arrow(c + dir * (ext + 2.0 * sc), dir, sc, Color(Explore.wp_color_hex(int(wp.color))))
-		var lab := _pin_label(id, roundi(float(lay.dist)), String(wp.name), font, fs)
 		canvas.draw_texture_rect(tex, Rect2(c - pin_r, pin_r * 2.0), false)
 		var below := c + Vector2(0, pin_r.y + fs + sc)
 		# Labels of pins close together: try below, then above the pin, else the distance only.
