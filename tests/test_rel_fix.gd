@@ -19,6 +19,7 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Siege = preload("res://sim/civs/civ_siege.gd")
 const Growth = preload("res://sim/levels_growth.gd")
+const BuildDock = preload("res://ui/build_dock.gd")
 const R = Defs.Res
 
 const FIRM := 48 + 1            # a company's account (DE.ACC_FIRM + its number)
@@ -330,3 +331,40 @@ func test_rel_fix_a_panel_never_decides_what_the_sim_sees(t) -> void:
 			for z in sims:
 				for n in 60:
 					z.step()
+
+# --- 6: the build list hears of the charter ---------------------------------------------------------------------------
+
+## The build list is open while the charter is signed: no node was researched, yet every reason on it is the sim's own.
+func scene_test_rel_fix_build_list_follows_the_charter(t) -> void:
+	var s = Charter._sim()
+	var c = s.colony
+	for n in c.tech.nodes():
+		if c.tech.node_stage(String(n.id)) <= 3:
+			c.tech.unlock(String(n.id))
+	if Charter._hall(s) == 0:
+		t.check(false, "setup: no Town Hall")
+		return
+	var dock = BuildDock.new()
+	t.root.add_child(dock)
+	dock.refresh(s)
+	var before := str(dock._chip_lock)
+	var done: int = c.tech.done.size()
+	_dock_is_true(t, dock, c, "before the charter")
+	Charter._send(s, CE.charter(s.tick))
+	t.check(c.tech.chartered and c.tech.done.size() == done, "signed, nothing researched")
+	dock.refresh(s)
+	t.check(str(dock._chip_lock) != before, "the reasons changed with the charter")
+	_dock_is_true(t, dock, c, "after the charter")
+	dock.queue_free()
+
+func _dock_is_true(t, dock, c, what: String) -> void:
+	var seen := 0
+	for fam in dock._fam_kinds:
+		for pr in dock._fam_kinds[fam]:
+			if int(pr[1]) == Levels.base_level(String(pr[0])):
+				continue
+			var why: String = Levels.place_level_error(c, String(pr[0]), int(pr[1]))
+			var shown := String(dock._chip_lock.get("%s:%d" % [pr[0], int(pr[1])], ""))
+			t.check(shown.to_lower() == why.to_lower(), "%s, %s level %d: '%s', the sim says '%s'" % [what, pr[0], int(pr[1]), shown, why])
+			seen += 1
+	t.check(seen > 0, "%s: levels to look at" % what)

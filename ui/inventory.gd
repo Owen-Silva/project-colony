@@ -456,11 +456,12 @@ static func _tech_count(sim) -> int:
 
 ## What the lock states depend on: MY colony's tech tree itself and how many nodes are done. The count alone kept the
 ## last world's locks when another world (or a rejoin) had as many researched nodes, but different ones.
+## Signing the town charter opens a stage without a new node, so it counts too (rel-fix).
 static func _tech_key(sim) -> int:
 	var c = Contract.colony(sim) if sim != null and sim.colony != null else null
 	if c == null or not ("tech" in c) or c.tech == null:
 		return 0
-	return int(c.tech.get_instance_id()) * 1021 + _tech_count(sim)
+	return (int(c.tech.get_instance_id()) * 1021 + _tech_count(sim)) * 2 + int(c.tech.chartered)
 
 ## Recompute which catalog items are locked and restyle the tiles whose state changed. Runs on open()
 ## and when the researched count changes (refresh), never per frame.
