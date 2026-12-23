@@ -5,6 +5,8 @@ const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Books = preload("res://sim/space/books.gd")
+const Families = preload("res://sim/families.gd")
+const Levels = preload("res://sim/levels.gd")
 const Charter = preload("res://tests/test_citizens_charter.gd")
 
 const SEED := 4242
@@ -171,6 +173,42 @@ func test_wake_after_days_plays_and_saves(t) -> void:
 			_run(w, 3000)
 			var back = Sim.new()
 			t.check(SaveSystem.from_json(SaveSystem.to_json(w, 1), back) == "" and back.state_hash() == w.state_hash(), "%s: 3,000 ticks on it saves and loads the same" % what)
+
+## Who is born or comes while the planet sleeps is as old as on one that plays: dated from its clock, not from its first day.
+func test_the_ages_of_who_came_asleep(t) -> void:
+	var s = Charter._town(SEED)
+	_run(s, 700)
+	var c = s.colony
+	var home := {}
+	for b in c.buildings:
+		if home.is_empty() and b.done and int(Levels.row(b).get("beds", 0)) >= 3:
+			home = b
+	t.check(not home.is_empty(), "the town has a home with three beds")
+	if home.is_empty():
+		return
+	for i in c.agents.size():
+		c.agents[i].sh = int(home.id) if i < 2 else 0        # a couple with a free bed
+	var had := {}
+	for a in c.agents:
+		had[int(a.id)] = true
+	var bed: Dictionary = Books.sleep(s)
+	var town: Dictionary = bed.books.towns[0]
+	town.still = 0
+	town.kids = Books.K
+	town.pop = int(town.pop0) + 4 * Books.K
+	var w = Books.wake(String(bed.text), bed.books, 1).sim
+	var kids := 0
+	var came := 0
+	for a in w.colony.agents:
+		if had.has(int(a.id)):
+			continue
+		if int(a.ls) == Families.CHILD:
+			kids += 1
+			t.check(int(a.born) == s.tick - 1, "the child is born today: %d, the planet's clock is at %d" % [int(a.born), s.tick])
+		else:
+			came += 1
+			t.check(int(a.born) == int(Families.arrival_fields(s.tick - 1, int(a.id)).born), "newcomer %d has the age of one who comes today" % int(a.id))
+	t.check(kids == 1 and came >= 1, "a child and newcomers: %d and %d" % [kids, came])
 
 ## The rules of one day, on books written by hand.
 func test_a_day_in_the_books(t) -> void:
