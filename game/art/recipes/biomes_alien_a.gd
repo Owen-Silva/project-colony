@@ -165,14 +165,13 @@ static func _fg_loam(seed: int) -> Image:
 	var r := FLOAM
 	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.2, 0.52, 0.86], 12.0, 0.25)
 	Terrain._scatter(im, seed + 4, 8, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
-		match h % 4:
-			0, 1:   # a curled scrap: lit top edge, dark below
-				Kit.wput(m, x, y, r[3]); Kit.wput(m, x + 1, y - 1, r[3]); Kit.wput(m, x + 2, y - 1, r[3])
-				Kit.wput(m, x + 1, y, r[1]); Kit.wput(m, x + 2, y, r[0]); Kit.wput(m, x + 3, y, r[1])
-			2:
-				Kit.wput(m, x, y, r[4]); Kit.wput(m, x, y + 1, r[0])
-			3:
-				Kit.wput(m, x, y, r[1]); Kit.wput(m, x + 1, y, r[0]))
+		if h % 4 < 2:   # a curled scrap: lit top edge, dark below
+			Kit.wput(m, x, y, r[3]); Kit.wput(m, x + 1, y - 1, r[3]); Kit.wput(m, x + 2, y - 1, r[3])
+			Kit.wput(m, x + 1, y, r[1]); Kit.wput(m, x + 2, y, r[0]); Kit.wput(m, x + 3, y, r[1])
+		elif h % 4 == 2:
+			Kit.wput(m, x, y, r[4]); Kit.wput(m, x, y + 1, r[0])
+		else:
+			Kit.wput(m, x, y, r[1]); Kit.wput(m, x + 1, y, r[0]))
 	return im
 
 ## High ground: overlapping stone brackets seen from above, each with a pale lip and shade under it.

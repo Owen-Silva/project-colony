@@ -500,6 +500,19 @@ static func base_species(set, idx: Dictionary = {}) -> Dictionary:
 	out["bush"] = ["bush/berries", "bush/picked"]
 	return out
 
+## Strange biomes: the tree / tuft / bush sprites that are stone, not plants, so object_layer.gd draws them without
+## wind. Key -> the sprite's first segment without its digits; "" = every sprite of the biome. Earth biomes: none.
+const STONE := {"crystal": [""], "barren": [""], "salt": ["tree_pillar"], "rust": ["tree_pipe"]}
+
+static func is_stone(name: String) -> bool:
+	if not name.begins_with("bio/"):
+		return false
+	var key := name.get_slice("/", 1)
+	if not STONE.has(key):
+		return false
+	var l: Array = STONE[key]
+	return "" in l or species_word(name, key, true) in l
+
 ## The word a `bio/<key>/` sprite is classified by: its first segment, trailing digits dropped, part before "_"
 ## (`whole`: the segment without that last cut).
 static func species_word(name: String, key: String, whole: bool = false) -> String:
