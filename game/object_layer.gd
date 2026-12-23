@@ -172,15 +172,26 @@ func _chunk_pos(k: Vector2i) -> Vector2:
 	return Vector2(k.x * CHUNK_PX, k.y * CHUNK_PX) - origin
 
 ## Hide chunks outside the view (local px rect) so the y-sort and culling only see what's on screen,
-## then spend up to `budget_usec` on pending chunk builds (nearest first).
-func update_view(view: Rect2) -> void:
+## then spend up to `budget_usec` on pending chunk builds (nearest first). hold_usec > 0 (the landing cover waits for
+## this screen): that much instead, the chunks on the screen first.
+func update_view(view: Rect2, hold_usec := 0) -> void:
 	var r := view.grow(VIEW_MARGIN)
 	for k in _live:
 		var e: Dictionary = _live[k]
 		var on := r.intersects(Rect2(_chunk_pos(k), Vector2(CHUNK_PX, CHUNK_PX)))
 		e.decor.visible = on
 		e.rows.visible = on
-	work(budget_usec)
+	if hold_usec > 0:
+		work(hold_usec, r)
+	else:
+		work(budget_usec)
+
+## Every chunk in the view (local px rect) shows its own finished objects.
+func ready_in(view: Rect2) -> bool:
+	for k: Vector2i in _live:
+		if (_jobs.has(k) or not _live[k].ready) and view.grow(VIEW_MARGIN).intersects(Rect2(_chunk_pos(k), Vector2(CHUNK_PX, CHUNK_PX))):
+			return false
+	return true
 
 ## Queue chunk k for a (re)build. Its current objects (if any) stay up until the new set is ready.
 func build(k: Vector2i) -> void:
@@ -194,13 +205,19 @@ func rebuild(k: Vector2i) -> void:
 	if _live.has(k):
 		build(k)
 
-## Fill pending chunk jobs, one tile row at a time, until the budget is spent (at least one row).
-func work(budget: int) -> void:
+## Fill pending chunk jobs, one tile row at a time, until the budget is spent (at least one row). first: jobs in this
+## rect (local px) come before the others.
+func work(budget: int, first := Rect2()) -> void:
 	if _jobs.is_empty():
 		return
 	var t0 := Time.get_ticks_usec()
 	while not _jobs.is_empty():
 		var k: Vector2i = _jobs.keys()[0]
+		if first.has_area():
+			for q: Vector2i in _jobs:
+				if first.intersects(Rect2(_chunk_pos(q), Vector2(CHUNK_PX, CHUNK_PX))):
+					k = q
+					break
 		var job: Dictionary = _jobs[k]
 		var t1 := Time.get_ticks_usec()
 		_fill_row(k, job)

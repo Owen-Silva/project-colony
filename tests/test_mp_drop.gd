@@ -7,6 +7,7 @@ extends RefCounted
 
 const Session = preload("res://net/session.gd")
 const World = preload("res://sim/world.gd")
+const Rig = preload("res://tests/net_rig.gd")
 const ChunkRenderer = preload("res://game/chunk_renderer.gd")
 
 static func _peer(state: String, seen: int, extra := {}) -> Dictionary:
@@ -61,6 +62,72 @@ func test_mp_drop_load_done_needs_a_hash_past_the_load(t) -> void:
 	t.check(Session.load_done(300, {"t": "hash", "u": 300.0, "h": 1, "tick": 9}), "a hash at the load's turn does")
 	t.check(Session.load_done(300, {"t": "hash", "u": 389, "h": 1, "tick": 9}), "a later hash does")
 	t.check(not Session.load_done(300, {"t": "hash", "u": "389"}), "a malformed turn does not")
+	t.check(not Session.load_done(300, {"t": "loaded", "u": 299.0}), "the word about an older load does not")
+	t.check(Session.load_done(300, {"t": "loaded", "u": 300.0}), "'loaded' for this turn does")
+	t.check(not Session.load_done(300, {"t": "loaded", "u": "300"}), "a malformed 'loaded' does not")
+
+## A player who is done before the host is (its word comes first) gets no long wait at all; the next load is a new one.
+func test_mp_drop_loaded_before_the_host(t) -> void:
+	var s = Session.new()
+	var p := _peer("active", 5000, {"loaded_u": 300})
+	s._loading(p, 300)
+	t.check(int(p.get("load_ms", 0)) == 0, "loaded before the host was: the 10 s rule")
+	s._loading(p, 420)
+	t.check(int(p.get("load_ms", 0)) > 0 and int(p.load_u) == 420, "the next join is a new load")
+	var j := _peer("joining", 5000)
+	s._loading(j, 0)
+	t.check(int(j.get("load_ms", 0)) > 0, "a joiner from its welcome on")
+	s.free()
+
+## Bob joins, and Sam's line goes dead right after Sam's world stands again, before his next checkpoint (his hashes are
+## held back here): the world waits 10 s for him, not 120. Bob's game (a bare connection) really loads: he is kept.
+func test_mp_drop_line_dead_after_a_join(t) -> void:
+	var r = Rig.new(t, "drop_after_join")
+	if r.h == null:
+		return
+	var c = r.join("drop-sam-key-0123456789abcdef", "Sam")
+	t.check(r.inside(c) and r.turns(10), "Sam is in: '%s'" % r.ended(c))
+	c.ls.to_host.disconnect(c._send_client)
+	c.ls.to_host.connect(func(m):
+		if String(m.t) != "hash":
+			c._send_client(m))
+	var again := [0]
+	c.attached.connect(func(_s, _first): again[0] += 1)
+	var x = r.knock("drop-bob-key-0123456789abcdef", r.h.code)
+	x.say({"t": "names", "name": "Bob", "civ": "Bobland"})
+	t.check(r.pump(func(): return again[0] > 0 and String(r.row("Bob").get("state", "")) == "active", 20000),
+		"Bob is sent the world, Sam's is loaded again: '%s'" % x.why())
+	r.wait(300)                 # Sam's next frames: his word is with the host
+	r.clients.erase(c)          # and now his game says nothing more
+	# As if 11 s had passed: his last word is moved back. Never load_ms: the test is seconds old, so that would reach 0,
+	# which means "not loading". Bob's row is asked about a later time instead.
+	var sam: Dictionary = r.row("Sam")
+	sam.seen = int(sam.seen) - Session.KICK_AFTER_MS - 1000
+	r.wait(200)
+	t.check(r.logged("Sam timed out") > 0, "11 s of silence after his load: Sam is out")
+	var b: Dictionary = r.row("Bob")
+	var now := Time.get_ticks_msec()
+	t.check(String(b.get("state", "")) == "active" and int(b.get("load_ms", 0)) > 0, "Bob is still loading")
+	t.check(not b.is_empty() and not Session.peer_late(b, now + 11000), "... and kept after 11 s of silence")
+	t.check(not b.is_empty() and not Session.peer_late(b, now + 60000), "... and after 60 s")
+	c.close()
+	c.free()
+	r.stop()
+
+## The same player opens the game a second time: the first window says why it is out, in a friend's game and on a server.
+func test_mp_drop_same_player_twice(t) -> void:
+	for server in [false, true]:
+		var r = Rig.new(t, "drop_twice_%s" % server, server)
+		if r.h == null:
+			return
+		var a = r.join("drop-twice-key-0123456789abcdef", "Sam")
+		t.check(r.inside(a) and r.turns(10), "Sam is in: '%s'" % r.ended(a))
+		var b = r.join("drop-twice-key-0123456789abcdef", "Sam")
+		r.pump(func(): return r.ended(a) != "", 5000)
+		t.check(r.ended(a) == "You joined this world from another window or computer, so it closed here.",
+			"the first window: '%s'" % r.ended(a))
+		t.check(r.inside(b) and r.turns(10), "the second is in: '%s'" % r.ended(b))
+		r.stop()
 
 func test_mp_slow_wait_log(t) -> void:
 	var s = Session.new()

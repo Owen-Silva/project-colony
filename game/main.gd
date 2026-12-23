@@ -1890,11 +1890,11 @@ func _attach(w, mp := false, keep := false) -> void:
 	trade_screen.sim = s   # lane trade
 	_army_ui_attach(s, keep)   # army-ui
 	_att_mark("clock+army")
-	chunks.setup(sim.world)
+	chunks.setup(sim.world, keep)
 	_att_mark("chunks.setup")
 	if keep:
 		_repoint_view()
-		map_view.reset(s)
+		map_view.reset(s, true)
 		_att_mark("map")
 		_setup_minimap()
 		_att_mark("minimap")
@@ -1904,6 +1904,8 @@ func _attach(w, mp := false, keep := false) -> void:
 	if space_ui != null:
 		space_ui.reset()
 	_fresh_view(s)
+	if mp and s.players.size() > 1:   # (a host who opens his world alone: no friend waits, no cover)
+		chunks.cover_landing()   # lane join-hitch: a friend who joins again sees no bare ground
 	# A save keeps the intents that were held when it was written (move, attack, gather): drop every
 	# held input and stop them at the loaded tick, or the hero walks and swings on with no key down.
 	if not mp:
@@ -2013,11 +2015,10 @@ func _att_mark(step: String) -> void:
 	_att_steps.append("%s %d" % [step, (now - _att_us) / 1000])
 	_att_us = now
 
-## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame)
+## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame;
+## the ground stays up and is made again a few chunks per frame: chunk_renderer.setup)
 ## but keep the camera: the unwrapped x, laps and the floating origin carry on (the re-loaded hero stands where it was).
 func _repoint_view() -> void:
-	chunks.clear()
-	_att_mark("chunks.clear")
 	colony_view.reset()
 	_att_mark("colony_view")
 	civ_layer.reset()

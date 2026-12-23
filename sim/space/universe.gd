@@ -56,6 +56,7 @@ var _looks := {}         # planet id -> this machine's own copy for the landing 
 var _afar_of := PackedInt64Array()   # what _sync_afar last went by, and _share_research: derived, never saved or hashed
 var _known_of := PackedInt64Array()
 var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
+var _part := {}          # a load on its way (load_step): {out, at: the row of space.bodies, -1 = home, sim, i: its next part}
 var _gal = null          # the galaxy, made from home's seed when first asked for: derived, never saved or hashed
 
 func _init(p_home = null) -> void:
@@ -510,14 +511,14 @@ func _from_away(cmd: Dictionary, id: int) -> void:
 ##   fleet   Ships.to_dict(), optional
 ##   naps, beside, news   the planets asleep and what is kept beside those awake (rest.gd), optional
 ##   orders  ship orders that run on the next tick, optional (also before the game has left home: the first one of all)
-func to_dict() -> Dictionary:
-	var d: Dictionary = home.to_dict()
+func to_dict(lend := false) -> Dictionary:
+	var d: Dictionary = home.to_dict(lend)
 	if not has_space() and _orders.is_empty():
 		return d
 	var others: Array = []
 	for id: int in ids:
 		if id != HOME:
-			others.append([id, bodies[id].to_dict()])
+			others.append([id, bodies[id].to_dict(lend)])
 	var sp := {"bodies": others}
 	if not away.is_empty():
 		sp["away"] = _away_rows()
@@ -547,7 +548,33 @@ func space_hash() -> int:
 
 ## Fills home in place and makes the away planets new. SaveSystem.from_json has checked the shape first.
 func from_dict(d: Dictionary) -> void:
-	var out = home.net_out
+	var i := 0
+	while load_step(d, i):
+		i += 1
+
+## from_dict one part at a time, always in this order (as Sim.load_step, for a join that spreads them over frames): home
+## part by part, then every planet awake part by part, then what needs them all. True = there is a part i + 1.
+func load_step(d: Dictionary, i: int) -> bool:
+	if i == 0:
+		_load_reset()
+	var sp: Dictionary = d.get("space", {})
+	var rows: Array = sp.get("bodies", [])
+	var at: int = _part.at
+	if _part.sim.load_step(d if at < 0 else rows[at][1], _part.i):
+		_part.i += 1
+		return true
+	if at >= 0:
+		bodies[int(rows[at][0])] = _part.sim
+	if at + 1 < rows.size():
+		_part.merge({"at": at + 1, "sim": Sim.new(), "i": 0}, true)
+		return true
+	_load_space(sp)
+	set_net_out(_part.out)
+	_part = {}
+	return false
+
+func _load_reset() -> void:
+	_part = {"out": home.net_out, "at": -1, "sim": home, "i": 0}
 	bodies = {HOME: home}
 	ids = [HOME]
 	away = {}
@@ -562,12 +589,8 @@ func from_dict(d: Dictionary) -> void:
 	told = {}
 	_readers = {}
 	home.afar = {}
-	home.from_dict(d)
-	var sp: Dictionary = d.get("space", {})
-	for e: Array in sp.get("bodies", []):
-		var s = Sim.new()
-		s.from_dict(e[1])
-		bodies[int(e[0])] = s
+
+func _load_space(sp: Dictionary) -> void:
 	for e: Array in sp.get("away", []):
 		away[int(e[0])] = [int(e[1]), int(e[2])]
 	fleet.from_dict(sp.get("fleet", {}))
@@ -575,7 +598,6 @@ func from_dict(d: Dictionary) -> void:
 	_orders = Rest._ints(sp.get("orders", []))
 	ids = bodies.keys()
 	ids.sort()
-	set_net_out(out)
 
 # --- What the screens ask (handoffs/space-wire-api.md, frozen) ----------------------------------------------------------
 # Every call here is a look: it changes nothing a step reads.
