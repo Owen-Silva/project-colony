@@ -26,15 +26,17 @@ const STEP := [
 ]
 
 ## Colony tasks done under the open sky (Colony._work).
-const OUTDOOR := {"gather": true, "farm": true, "build": true, "tend": true, "douse": true}
+const OUTDOOR := {"gather": true, "farm": true, "build": true, "tend": true, "douse": true, "wupg": true}
 
 ## Toxic air uses up the hero's breath (hero_air, the bar he also swims with), TOXIC_AIR every TOXIC_EVERY ticks: a full
 ## breath lasts 4 minutes. AIR_SAFE_R tiles round his own finished buildings and his own standing ship the air is good.
-const TOXIC_EVERY := 4
-const TOXIC_AIR := 5
+const TOXIC_EVERY := 8
+const TOXIC_AIR := 10
+const TOXIC_REFILL := 800                   # near them it is all back in about 3 s
 const TOXIC_WARN := 30 * Defs.TICK_RATE     # ticks left when he is told
-const TOXIC_HURT_EVERY := 60                # with no breath left: TOXIC_HURT hp every 2 s
+const TOXIC_HURT_EVERY := 64                # with no breath left: TOXIC_HURT hp about every 2 s (whole TOXIC_EVERYs)
 const TOXIC_HURT := 2
+const TOXIC_MSG := "The air here is toxic! You have 30 seconds left. Go back to your buildings or your ship."
 const AIR_SAFE_R := 6
 
 var gravity := PLAIN

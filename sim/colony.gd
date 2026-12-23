@@ -3580,6 +3580,7 @@ func _work(a: Dictionary) -> void:
 	if a.get("ls", 0) == Families.ELDER: prod = prod * Families.ELDER_WORK_PCT / 100   # lane families: elders work slower
 	if t.has("cm"): prod = prod * DefsCit.COMMONS_PCT / 100   # citizens: gathering by hand
 	if cit_wpct != 100: prod = prod * cit_wpct / 100   # citizens (lane gov-laws): the work-day law
+	if pl_work != 100 and PlanetRules.OUTDOOR.has(t.k): prod = prod * pl_work / 100   # lane planet-rules: thin or toxic air
 	if cit_jobs: prod = cit_host.work_jobs(a, t, prod)   # citizens v0.2.1 jobs (lane v021-J2): worked ticks, skill, lead engineer
 	if t.k == "build":
 		var b = building(t.b)

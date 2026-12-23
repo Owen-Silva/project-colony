@@ -296,6 +296,10 @@ static func breath_pct(sim) -> int:
 	var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
 	return maxi(0, (full - mini(air, full)) * 100 / full)
 
+## Out of breath on dry land: the toxic air of another planet (lane planet-rules), not the water.
+static func _on_land(sim) -> bool:
+	return sim.world.tile(int(Contract.hero_val(sim, "hero_x", "x")) >> 8, int(Contract.hero_val(sim, "hero_y", "y")) >> 8) != Defs.Terrain.WATER
+
 func _update_breath(sim) -> void:
 	var pct := breath_pct(sim)
 	breath_bar.visible = pct >= 0 and hp_bar.visible
@@ -313,7 +317,7 @@ func _update_breath(sim) -> void:
 	breath_bar.value = 100 if empty else pct      # empty: the whole bar flashes red (bright / dark, 0.5 s each)
 	breath_bar.add_theme_stylebox_override("fill", _breath_fill if not empty \
 		else (_breath_red if (Time.get_ticks_msec() / 500) % 2 == 0 else _breath_dim))
-	breath_label.text = "Drowning!" if empty else "Breath"
+	breath_label.text = "Breath" if not empty else ("No air!" if _on_land(sim) else "Drowning!")
 
 ## The Controls card hangs under the clock card at the left edge (it was centred on the left edge, so its ~280
 ## art px reached up over the clock card at 360 art px tall). Re-placed when it shows and when the clock card

@@ -158,3 +158,163 @@ func test_planet_rules_gravity_forecast(t) -> void:
 			s._move_hero()
 			n += 1
 		t.check(n > 0 and n < 40 and s.hero_y == f[1], "gravity %d: the forecast lands on the sim's own step (%d ticks, %d SUB)" % [g, n, s.hero_x - x0])
+
+# --- Air -------------------------------------------------------------------------------------------------------------
+
+const Universe = preload("res://sim/space/universe.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Ships = preload("res://sim/space/ship.gd")
+const Wire = preload("res://tests/test_space_wire.gd")
+const FULL := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+
+## Work a colonist does in one tick of task k.
+static func _work_of(s, k: String) -> int:
+	var a: Dictionary = s.colony._new_agent(s.colony.home)
+	a.task = {"k": k, "b": -1}
+	a.work = 1000000
+	s.colony._work(a)
+	return 1000000 - int(a.work)
+
+func test_planet_rules_air_work(t) -> void:
+	var got := []
+	var cut := []
+	for air in 3:
+		var r := _field(_mods(0, air))
+		var s = r[0]
+		var out := []
+		for k: String in ["gather", "farm", "tend", "wupg", "haul"]:
+			out.append(_work_of(s, k))
+		got.append(out)
+		s.world.set_tile(r[1].x + 1, r[1].y, Defs.Terrain.FOREST)
+		cut.append([s.hero_work_need("cut", r[1] + Vector2i(1, 0)), s.hero_work_need("buck", r[1]), s.hero_work_need("take", r[1])])
+	print("PLANETRULES work colonist=%s hero=%s" % [got, cut])
+	for i in 4:
+		t.check(got[0][i] > 0 and got[1][i] == got[0][i] * 92 / 100 and got[2][i] == got[0][i] * 85 / 100,
+			"outdoor work is 8%% and 15%% slower (%d, %d, %d)" % [got[0][i], got[1][i], got[2][i]])
+	t.check(got[0][4] == got[1][4] and got[0][4] == got[2][4], "other work is the same everywhere")
+	for i in 3:
+		t.check(cut[1][i] == cut[0][i] * 100 / 92 and cut[2][i] == cut[0][i] * 100 / 85, "the hero's own work too (%s)" % [cut])
+
+## One tick of the acting hero's health, with the clock moving.
+static func _breathe(s, n: int) -> void:
+	for i in n:
+		s.tick += 1
+		s.hero_cold = 0
+		s._tick_hero_health()
+
+static func _said(s, what: String) -> int:
+	return s.events.filter(func(e): return String(e).contains(what)).size()
+
+func test_planet_rules_toxic_breath(t) -> void:
+	var r := _field(_mods(0, PlanetRules.TOXIC))
+	var s = r[0]
+	t.check(s.hero_breath_pct() == -1, "a full breath shows no bar")
+	var hp0: int = s.hero_hp
+	_breathe(s, 210 * Defs.TICK_RATE - 8)
+	t.check(_said(s, "toxic") == 0 and s.hero_breath_pct() in range(10, 16), "3.5 minutes: not told yet (%d%%)" % s.hero_breath_pct())
+	_breathe(s, 16)
+	t.check(_said(s, "30 seconds") == 1, "told when 30 seconds are left (%d)" % _said(s, "30 seconds"))
+	_breathe(s, 28 * Defs.TICK_RATE)
+	t.check(s.hero_air < FULL and s.hero_hp == hp0, "just before 4 minutes: nothing lost yet")
+	_breathe(s, 3 * Defs.TICK_RATE)
+	t.check(s.hero_air == FULL and s.hero_breath_pct() == 0, "4 minutes: no breath left (%d)" % s.hero_air)
+	hp0 = s.hero_hp
+	_breathe(s, PlanetRules.TOXIC_HURT_EVERY * 10)
+	t.check(s.hero_hp == hp0 - 10 * PlanetRules.TOXIC_HURT, "then slow damage, no healing in between (%d to %d)" % [hp0, s.hero_hp])
+	t.check(_said(s, "toxic") == 1, "one warning, not many")
+	# home again
+	_stand(s, s.colony.home)
+	_breathe(s, 3 * Defs.TICK_RATE + 16)
+	t.check(s.hero_air == 0, "near the crate the breath is back in about 3 seconds (%d)" % s.hero_air)
+	# far too long: knocked out, said, and he starts again with a full breath
+	_stand(s, r[1])
+	s.hero_air = FULL
+	s.hero_hp = 2
+	_breathe(s, PlanetRules.TOXIC_HURT_EVERY + 1)
+	t.check(s.hero_down > 0 and s.hero_air == 0 and _said(s, "knocked out by the toxic air") == 1, "knocked out by the toxic air")
+
+func test_planet_rules_toxic_only_there(t) -> void:
+	for air in [PlanetRules.GOOD, PlanetRules.THIN]:
+		var s = _field(_mods(0, air))[0]
+		_breathe(s, 600)
+		t.check(s.hero_air == 0, "air %d: no breath used" % air)
+
+## The breath is good within AIR_SAFE_R tiles of a finished building or of his own ship, not of someone else's.
+func test_planet_rules_toxic_safe_places(t) -> void:
+	var r := _field(_mods(0, PlanetRules.TOXIC))
+	var s = r[0]
+	var w: Vector2i = r[1]
+	t.check(not s.hero_air_safe(), "the open field is not safe")
+	s.air_ships = {1: [w]}
+	t.check(not s.hero_air_safe(), "someone else's ship does not help")
+	s.air_ships = {0: [w]}
+	for d in [0, PlanetRules.AIR_SAFE_R, PlanetRules.AIR_SAFE_R + 1]:
+		_stand(s, w + Vector2i(d, 0))
+		t.check(s.hero_air_safe() == (d <= PlanetRules.AIR_SAFE_R), "%d tiles from his ship" % d)
+	s.colony = null
+	_stand(s, w)
+	t.check(s.hero_air_safe(), "a visitor with no town has his ship")
+	s.air_ships = {}
+	t.check(not s.hero_air_safe(), "and nothing without it")
+
+## Whole ticks of a toxic planet: the town's people are not hurt, and a hero who is not there is not touched.
+func test_planet_rules_toxic_spares_the_rest(t) -> void:
+	var out := []
+	for air in [PlanetRules.GOOD, PlanetRules.TOXIC]:
+		var s = _field(_mods(0, air))[0]
+		s.hero_air = FULL if air == PlanetRules.TOXIC else 0
+		s.set_present(0, false)
+		var before := [s.players[0].hero.air, s.players[0].hero.hp]
+		for i in 400:
+			s.step()
+		t.check([s.players[0].hero.air, s.players[0].hero.hp] == before, "air %d: an absent hero is left alone" % air)
+		out.append(s.colony.agents.map(func(a): return a.get("hp", 0)))
+	t.check(not out[0].is_empty() and out[0] == out[1], "colonists lose nothing to toxic air (%s, %s)" % out)
+
+## A game with an open planet that the galaxy itself made toxic, and Sam living there. -> [universe, planet id]
+static func _toxic_game() -> Array:
+	var u = Wire._game()[0]
+	for sys in 100:
+		for id in u.gal().body_ids(sys):
+			var b: Dictionary = u.gal().body(id)
+			if id != 0 and bool(b.get("landable", false)) and Biomes.mod_get(b.params.mods, M.AIR) == PlanetRules.TOXIC:
+				u.open_body(id)
+				Wire._settle(u, id)
+				return [u, id]
+	return [u, -1]
+
+func test_planet_rules_toxic_save_and_ship(t) -> void:
+	var r := _toxic_game()
+	var u = r[0]
+	var id: int = r[1]
+	t.check(id > 0, "the galaxy has a toxic planet to land on")
+	if id < 0:
+		return
+	var s = u.bodies[id]
+	t.check(s.pl_air == PlanetRules.TOXIC and u.home.pl_air == PlanetRules.GOOD, "toxic there, good at home")
+	var far := Vector2i(posmod(s.players[1].colony.home.x + 60, Defs.WORLD_W), s.players[1].colony.home.y)
+	for y in range(-9, 10):
+		for x in range(-9, 10):
+			s.world.set_tile(posmod(far.x + x, Defs.WORLD_W), far.y + y, Defs.Terrain.GRASS)
+	s._enter_player(s.players[1])
+	_stand(s, far)
+	s._enter_player(s.players[0])
+	for i in 120:
+		u.step()
+	var used: int = s.players[1].hero.air
+	t.check(used == 120 / PlanetRules.TOXIC_EVERY * PlanetRules.TOXIC_AIR, "his breath goes down there (%d)" % used)
+	var back: Array = Wire._reload(u)
+	t.check(back[0] == true or back[0] == "" or back[0] == OK, "it loads (%s)" % [back[0]])
+	var v = back[1]
+	t.check(v.bodies[id].players[1].hero.air == used and v.bodies[id].pl_air == PlanetRules.TOXIC, "the used breath is in the save")
+	t.check(v.state_hash() == u.state_hash(), "same hash after loading in toxic air")
+	# his ship lands next to him, in both games: the air comes back, on the same tick
+	for g in [u, v]:
+		var ship: int = g.fleet.add(1, 0, id, g.home.tick)
+		g.fleet.ship(ship).at = [far.x, far.y]
+	for i in 40:
+		u.step()
+		v.step()
+	t.check(u.bodies[id].players[1].hero.air == 0, "back to a full breath at his ship (%d)" % u.bodies[id].players[1].hero.air)
+	t.check(v.state_hash() == u.state_hash(), "the loaded game plays on the same")
+	print("PLANETRULES toxic digest=%d" % s.state_hash())

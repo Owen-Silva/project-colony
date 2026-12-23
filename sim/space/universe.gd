@@ -28,6 +28,7 @@ const OrderTable = preload("res://sim/space/order_table.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Landing = preload("res://sim/space/landing.gd")
 const Rest = preload("res://sim/space/rest.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")
 const Commands = preload("res://sim/commands.gd")
 
 const HOME := 0
@@ -192,6 +193,18 @@ func _sync_afar() -> void:
 			if where(pid) != id and online(pid):
 				m[pid] = true
 		bodies[id].afar = m
+		if bodies[id].pl_air == PlanetRules.TOXIC:   # lane planet-rules: a hero breathes near his own standing ship
+			bodies[id].air_ships = _standing(id)
+
+## pid -> the tiles of his ships that stand on planet `id`.
+func _standing(id: int) -> Dictionary:
+	var out := {}
+	for r: Dictionary in fleet.rows:
+		if int(r.ph) == Ships.Ph.LOADING and int(r.from) == id and fleet.spot(r).x >= 0:
+			if not out.has(int(r.pid)):
+				out[int(r.pid)] = []
+			out[int(r.pid)].append(fleet.spot(r))
+	return out
 
 ## What one of a player's awake towns has researched, all of them know, on the same tick.
 func _share_research() -> void:
