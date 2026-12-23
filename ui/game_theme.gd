@@ -123,6 +123,73 @@ static func _sep(c: Control, v: int) -> void:
 static func px(art: float) -> float:
 	return art * ui_scale
 
+# --- Hover notes (lane nits) ------------------------------------------------------------------------------------
+# Every note that follows the mouse is worded by set_note and put by place_note, so none can run off the screen.
+
+const NOTE_W := 240               # widest line of a note that follows the mouse, art px (the narrowest screen is 320)
+const TIP_W := 300                # the same for the tooltips of buttons and rows: long help texts
+
+## `text` with its long lines broken at spaces, none wider than `art_w` art px. Broken by hand, not by the label:
+## an autowrapping label sizes its box from no width at all on the first pass. Short text comes back as it was.
+static func wrap_note(text: String, art_w: int = NOTE_W) -> String:
+	var out := PackedStringArray()
+	for line in text.split("\n"):
+		if PixelFont.text_width(line) <= art_w:
+			out.append(line)
+			continue
+		var cur := ""
+		for word in line.split(" "):
+			var t := word if cur == "" else cur + " " + word
+			if cur != "" and PixelFont.text_width(t) > art_w:
+				out.append(cur)
+				cur = word
+			else:
+				cur = t
+		out.append(cur)
+	return "\n".join(out)
+
+## Words a note's label. note_text() gives the words back unbroken. True when they changed.
+static func set_note(l: Label, text: String) -> bool:
+	if note_text(l) == text and (l.text != "" or text == ""):
+		return false
+	l.set_meta(&"note", text)
+	l.text = wrap_note(text)
+	return true
+
+static func note_text(l: Label) -> String:
+	return String(l.get_meta(&"note", ""))
+
+## Puts a note by the mouse at `at`. Cheap enough for every frame, and called on every frame: a note must also
+## stay on screen when the window changes size under a mouse that does not move.
+static func place_note(box: Control, at: Vector2, view: Vector2) -> void:
+	fit_note(box)
+	var p := note_spot(at, box.size, view)
+	if box.position != p:
+		box.position = p
+
+## The box takes the size of its words now (after new words or another UI scale), not a frame later.
+static func fit_note(box: Control) -> void:
+	if box.size != box.get_combined_minimum_size():
+		box.reset_size()
+
+## Above-right of the mouse; left of it when the right edge is too near, below it near the top; always on screen.
+static func note_spot(at: Vector2, sz: Vector2, view: Vector2) -> Vector2:
+	var m := px(2)
+	var p := at + Vector2(px(9), -sz.y - px(5))
+	if p.x + sz.x > view.x - m:
+		p.x = at.x - px(5) - sz.x
+	if p.y < m:
+		p.y = at.y + px(12)
+	p.x = clampf(p.x, m, maxf(m, view.x - sz.x - m))
+	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
+	return p.round()
+
+## Godot's own tooltips are one long line that can be wider than the screen. The tree tells of each one as it opens,
+## before it is measured: its label is broken into lines here. Connected once, by the game (main._ready).
+static func wrap_tooltip(n: Node) -> void:
+	if n is Label and (n as Label).theme_type_variation == &"TooltipLabel":
+		(n as Label).text = wrap_note((n as Label).text, TIP_W)
+
 static func _guess_scale() -> int:
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree != null and tree.root != null:

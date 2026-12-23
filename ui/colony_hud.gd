@@ -1534,7 +1534,9 @@ func show_building(sim, id: int) -> void:
 	_show_upgrade(c, b)
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
 	if b.done and int(b.get("eo", 0)) > 0:
-		_hint.text = "Hold left click to remove (no refund: a company built it)"   # lane fix-1222: a closed company's
+		# lane fix-1222: a closed company's. Its own line on this panel already says "with no refund": once is enough.
+		_hint.text = "Hold left click to remove" if OwnView.owner_kind(b) == OwnView.COMPANY_CLOSED \
+			else "Hold left click to remove (no refund: a company built it)"
 	if b.done and Charter.locked_in(c, b):
 		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
@@ -1691,10 +1693,7 @@ static func _rname(r: int) -> String:
 
 ## "n name" with the singular for one ("1 part", "1 log", "2 parts"); mass nouns (stone, iron) stay as they are.
 static func _nres(n: int, r: int) -> String:
-	var nm := _rname(r)
-	return "%d %s" % [n, SINGULAR.get(nm, nm) if n == 1 else nm]
-
-const SINGULAR := {"logs": "log", "planks": "plank", "parts": "part"}
+	return Defs.amount(n, r)
 
 ## The building panel's info lines, driven by the building's data: each BUILDINGS key that a
 ## kind has adds its section (store, beds, gather, recipe, pen), so a new kind needs no UI code.
@@ -1979,9 +1978,8 @@ func set_tip(text: String, at: Vector2, ok: bool) -> void:
 	_tip_box.visible = text != ""
 	if text == "":
 		return
-	if tip.text != text:
-		tip.text = text
-		_tip_box.reset_size()
+	GameTheme.set_note(tip, text)             # long lines broken, words unchanged: note_text(tip)
+	GameTheme.fit_note(_tip_box)
 	var col := Color(0.2, 0.42, 0.12) if ok else WARN
 	if not tip.has_theme_color_override("font_color") or tip.get_theme_color("font_color") != col:
 		tip.add_theme_color_override("font_color", col)

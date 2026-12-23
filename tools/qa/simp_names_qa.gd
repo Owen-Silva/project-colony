@@ -186,7 +186,7 @@ func slot6_name() -> String:
 	return String(main.menus.entry(main.menus.slot_of("economy")).get("name", ""))
 
 func hint_text() -> String:
-	return String(main.menu_bar.hint_label.text) if main.menu_bar.hint_box.visible else ""
+	return String(main.menu_bar.hint_label.text).replace("\n", " ") if main.menu_bar.hint_box.visible else ""
 
 func toast_text() -> String:
 	return String(main.hud._toast_label.text) if main.hud.toast_box.visible else ""

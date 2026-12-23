@@ -66,6 +66,25 @@ const RES_NAMES := ["logs", "stone", "food", "planks", "wheat", "flour", "bread"
 ## Defs.res_index() also accepts the display name or the index.
 const RES_IDS := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone", "coal", "iron_ore", "iron", "parts",
 	"saltpeter", "steel", "oil", "fuel", "gunpowder", "explosive", "engine", "bricks", "concrete", "glass", "electronics", "alloy"]
+## Only the goods whose name is a plural have a word for one.
+const SINGULAR := {"logs": "log", "planks": "plank", "parts": "part", "bricks": "brick"}
+
+## "12 planks", "1 plank", "1 stone": n of good r (a Res index).
+static func amount(n: int, r: int) -> String:
+	var nm := String(RES_NAMES[r]) if r >= 0 and r < RES_NAMES.size() else "goods"
+	return "%d %s" % [n, SINGULAR.get(nm, nm) if n == 1 else nm]
+
+static var _one_re: RegEx = null
+
+## The same rule for a finished line: "You pay 1 logs a day" -> "You pay 1 log a day". For lines the world saves and
+## hashes (trade news, a deal's letter): those keep their old text, the screen shows this one.
+static func one_words(text: String) -> String:
+	if not text.contains("1 "):
+		return text
+	if _one_re == null:
+		_one_re = RegEx.create_from_string("(?<![\\w.,/])1 (log|plank|part|brick)s\\b")
+	return _one_re.sub(text, "1 $1", true)
+
 ## Meals one unit feeds (0 = not food). Colonists eat plain food first, so the better food
 ## (bread, meat: more meals per unit, i.e. per storage slot) keeps.
 const MEAL_VALUE := [0, 0, 1, 0, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

@@ -1986,7 +1986,7 @@ func event(msg: String, to := -1) -> void:
 			event_to.resize(n)
 			for i in range(at, n):
 				event_to[i] = -1
-	events.append(msg)
+	events.append(Defs.one_words(msg))   # view only (never saved or hashed): "1 log", not "1 logs"
 	event_to.append(to)
 	if events.size() > 20:
 		events.pop_front()
