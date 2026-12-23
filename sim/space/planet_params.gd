@@ -94,15 +94,20 @@ static func biome_text(p: Dictionary) -> String:
 		out.append(Biomes.name_of(b))
 	return ", ".join(out) if not out.is_empty() else "No surface"
 
-## Is any ground drawn in other colours than the same ground on the home planet? Only the biomes with colour variants
-## (ids 1-13) can be; for the rest the roll in pal changes nothing (tests/test_planet_rules.gd asks the art).
+## Is any ground drawn in other colours than the same ground on the home planet? Home's own ground (id 0) has one look,
+## and a roll in pal the art has no look for changes nothing (tests/test_planet_rules.gd asks the art).
 static func unusual_colours(p: Dictionary) -> bool:
 	for i in p.biomes.size():
 		var b: int = p.biomes[i]
 		var pal: int = p.pal[i]
 		if b == B.TAIGA and pal >> 4 == 3:
 			pal &= 15                  # taiga water has 3 looks, not 4
-		if pal != 0 and b > B.TEMPERATE and b < B.FUNGAL:
+		if b >= B.FUNGAL:              # the strange grounds and the barren one: 3 looks of plants and water
+			if (pal & 3) == 3:
+				pal &= ~3
+			if pal >> 4 == 3:
+				pal &= 15
+		if pal != 0 and b > B.TEMPERATE:
 			return true
 	return false
 
