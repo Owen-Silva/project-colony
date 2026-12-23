@@ -10,7 +10,7 @@ extends RefCounted
 ## (tools/host/HOST.md). It keeps what it replaces as one more backup.
 
 const WorldStore = preload("res://game/world_store.gd")
-const Sim = preload("res://sim/sim.gd")
+const Universe = preload("res://sim/space/universe.gd")
 
 const DIR := "backups"
 const EVERY_S := 1800
@@ -125,7 +125,7 @@ static func restore(world_dir: String, name: String, now: int) -> Dictionary:
 	if not all.has(name):
 		return {"name": name, "kept": "", "error": "there is no backup called '%s'" % name}
 	var from := root(world_dir) + name + "/"
-	var why := WorldStore._load_checked(from + WorldStore.SAVE_FILE, Sim.new())
+	var why := WorldStore._load_checked(from + WorldStore.SAVE_FILE, Universe.new())
 	if why != "":
 		return {"name": name, "kept": "", "error": why}
 	var kept := ""

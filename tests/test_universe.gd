@@ -16,6 +16,10 @@ const Lockstep = preload("res://net/lockstep.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
 const Det = preload("res://tests/test_lockstep_det.gd")
 const TwoWorlds = preload("res://tests/test_two_worlds.gd")
+const App = preload("res://tests/test_server_app.gd")
+const WorldStore = preload("res://game/world_store.gd")
+const Backup = preload("res://game/server_backup.gd")
+const Session = preload("res://net/session.gd")
 
 const AWAY := 1                    # the second planet's id here
 
@@ -393,3 +397,52 @@ class Rig extends RefCounted:
 			for sg in ls.get_signal_list():
 				for c in ls.get_signal_connection_list(sg.name):
 					ls.disconnect(sg.name, c.callable)
+
+# --- The server and the game hold every planet -------------------------------------------------------------------------
+
+static func _sums(u) -> Array:
+	return u.ids.map(func(id): return u.bodies[id].state_hash())
+
+func scene_test_universe_server_and_game_keep_both(t) -> void:
+	var dir: String = App._tmp(t) + "universe_app/"
+	var store = WorldStore.new(dir + "worlds/")
+	var id := String(store.create_world("Two Planets", 4242, Defs.Difficulty.CHILL, "").get("id", ""))
+	var wd: String = store.world_dir(id)
+	var u = _both()
+	t.check(store.save_sim(id, u, 1) == "", "saved")
+	var away: int = u.bodies[AWAY].state_hash()
+	# a dedicated server
+	var m = App._server(t, dir, ["--server", id, "--port=%d" % App.free_port(), "--name=Admin"])
+	var s = m.server
+	t.check(s != null and s.state == "ready", "the server is up (%s)" % ["" if s == null else s.why])
+	if s == null or s.state != "ready":
+		App._drop_server(t, m)
+		store.delete_world(id)
+		return
+	s.net.log_lines = false
+	t.check(s.live_uni().ids == [0, AWAY] and s.live_uni().bodies[AWAY].state_hash() == away, "it runs both planets")
+	t.check(m.uni == s.live_uni() and m.sim == s.live_uni().home and s.live_sim() == m.sim, "main and server hold the same worlds")
+	App._drop_server(t, m)   # (saves)
+	var back = Universe.new()
+	t.check(store.load_sim(id, back) == "" and back.ids == [0, AWAY] and back.bodies[AWAY].state_hash() == away, "its save has both")
+	# a dated copy put back
+	var made: Dictionary = Backup.make(wd, 1000000)
+	var put: Dictionary = Backup.restore(wd, String(made.get("name", "")), 1000100)
+	t.check(String(put.get("error", "?")) == "", "a copy with two planets can be put back (%s)" % [put])
+	# the game itself
+	m = App._game(t, dir)
+	t.check(m.play_world(id) and m.uni.ids == [0, AWAY] and m.sim == m.uni.home, "the game opens both, on home")
+	var a = m.uni.bodies[AWAY]
+	var was := [_marks(m.uni.home, 0), _marks(a, 0)]
+	m.sim = a   # looking at the other planet
+	t.check(m.uni.ids == [0, AWAY], "the game goes on when the view moves")
+	var h := Vector2i(a.players[1].colony.home)
+	m._enq(Commands.waypoint_add(a.tick, h.x, h.y, "there", 1))
+	m.uni.apply_due()
+	t.check([_marks(m.uni.home, 0), _marks(a, 0)] == [was[0], was[1] + 1], "a command goes to the planet I see")
+	m.sim = m.uni.home
+	var sums := _sums(m.uni)
+	t.check(m.save_world() == "", "saved from the game")
+	back = Universe.new()
+	t.check(store.load_sim(id, back) == "" and _sums(back) == sums, "and both hashes come back")
+	App._end(m, Session.mp_ui)
