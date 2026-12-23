@@ -514,6 +514,13 @@ func capacity() -> int:
 		_cap_memo_crate = int(cit_host.crate_store) if on else 0
 	return c
 
+## What building b adds to capacity() (the same sums as its walk): its level's own store, Big storage and a pantry.
+func capacity_of(b: Dictionary) -> int:
+	if not b.done:
+		return 0
+	var n: int = int(Levels.row(b).get("store", 0)) if b.has("lv") else _store_of(b.kind)
+	return n + Industry.store_bonus(self, b) + (int(DefsCit.PANTRY.get(b.kind, 0)) if cit_host != null else 0)
+
 ## Lane dawn: a kind's "store" from Defs (kinds and their defs never change at run time; read by capacity()).
 static var _store_kind := {}
 
@@ -1753,7 +1760,8 @@ func deconstruct(id: int) -> String:
 		var inside := _slots_used(id)
 		if inside > 0:
 			return "%d colonist%s sheltering in it; wait for daylight" % [inside, " is" if inside == 1 else "s are"]
-	var store := int(def(b.kind).get("store", 0))
+	# Lane fix-1222: its real room (a level 4 depot holds far more than its kind's first size). Homes: as before, no test.
+	var store := capacity_of(b) if Levels.family(b.kind) == "storage" or _store_of(b.kind) > 0 else 0
 	if store > 0 and stock_total() + storage_incoming > capacity() - store:
 		return "the goods inside wouldn't fit anywhere else"
 	if b.has("up"):
