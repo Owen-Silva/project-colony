@@ -151,9 +151,9 @@ func test_universe_command_reaches_its_planet(t) -> void:
 	var away = u.bodies[AWAY]
 	for i in 5:
 		u.step()
-	var was := [_marks(u.home, 0), _marks(away, 0)]
+	var was := [_marks(u.home, 0), _marks(away, 0), _marks(away, 1)]   # (a colony has its Home marker already)
 	var h := Vector2i(away.players[1].colony.home)
-	var c := Commands.waypoint_add(u.tick, h.x, h.y, "there", 1)
+	var c := Commands.waypoint_add(away.tick, h.x, h.y, "there", 1)    # a screen stamps the tick of the world it shows
 	u.send(AWAY, c)
 	t.check(int(c.get("body", 0)) == AWAY, "the command names its planet")
 	u.step()
@@ -171,7 +171,7 @@ func test_universe_command_reaches_its_planet(t) -> void:
 		m["body"] = b
 		u.enqueue_net(m)
 	u.apply_due()
-	t.check(_marks(away, 1) == 1 and _marks(u.home, 0) == was[0] + 1, "a planet that is not there takes nothing")
+	t.check(_marks(away, 1) == was[2] + 1 and _marks(u.home, 0) == was[0] + 1, "a planet that is not there takes nothing")
 	t.check(not u.home._queue.any(func(q): return q.has("body")) and not away._queue.any(func(q): return q.has("body")),
 		"no Sim is ever handed the key")
 
@@ -251,11 +251,12 @@ func test_universe_two_planets_in_lockstep(t) -> void:
 	cl.uni.send(AWAY, Commands.waypoint_add(cl.sim.tick, h.x, h.y, "ore", 1))
 	cl.uni.bodies[AWAY].enqueue(Commands.waypoint_add(cl.uni.bodies[AWAY].tick, h.x + 1, h.y, "ice", 1))
 	r.host.sim.enqueue(Commands.waypoint_add(r.host.sim.tick, h.x, h.y, "home", 1))
-	var was := [_marks(r.host.sim, 0), _marks(r.host.sim, 1)]
+	var was := [_marks(r.host.sim, 0), _marks(r.host.sim, 1), _marks(r.host.uni.bodies[AWAY], 0),
+		_marks(r.host.uni.bodies[AWAY], 1)]
 	r.run(200)
 	for ls in [r.host, cl]:
-		t.check(_marks(ls.uni.bodies[AWAY], 1) == 2 and _marks(ls.sim, 1) == was[1] and _marks(ls.sim, 0) == was[0] + 1
-			and _marks(ls.uni.bodies[AWAY], 0) == 0, "each command landed on its planet, on both machines")
+		t.check(_marks(ls.uni.bodies[AWAY], 1) == was[3] + 2 and _marks(ls.sim, 1) == was[1] and _marks(ls.sim, 0) == was[0] + 1
+			and _marks(ls.uni.bodies[AWAY], 0) == was[2], "each command landed on its planet, on both machines")
 	t.check(r.why == "" and r.sums.size() >= 2, "still in step after %d checkpoints (%s)" % [r.sums.size(), r.why])
 	for id in [0, AWAY]:
 		r.settle()
