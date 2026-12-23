@@ -199,7 +199,7 @@ func _goods(v: VBoxContainer) -> void:
 	beside.add_child(bar_room)
 	scroll.add_child(beside)
 	list = GridContainer.new()
-	list.columns = 10
+	list.columns = 9                     # the cells of _row(): one more or less and every row slides
 	GT.set_sep(list, 2)
 	both.add_child(list)
 	for i in Routes.KINDS:
