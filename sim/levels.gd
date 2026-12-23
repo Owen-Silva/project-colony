@@ -812,7 +812,7 @@ static func think_upgrade(c, a: Dictionary, cit_on: bool) -> bool:
 				continue
 			var avail: int = int(c.stock[r]) - int(c.stock_reserved[r])
 			if cit_on:
-				avail = mini(avail, c.cit_host.avail_for(b, r))
+				avail = mini(avail, c.cit_host.avail_up(b, r))
 			if avail > 0:
 				var n := mini(Defs.CARRY_MAX * maxi(1, int(LOAD[clampi(int(b.up), 1, MAX_LV)])), mini(rem, avail))   # LV-B2: x LOAD[to]
 				c.stock_reserved[r] += n

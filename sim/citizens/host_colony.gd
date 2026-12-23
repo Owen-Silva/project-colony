@@ -82,6 +82,7 @@ var _commons_far := {}            # derived (lane cit-idle3, bit 128): the same 
 var _lit_tick := -1               # derived (lane gov-laws): the sim tick _lit was built for (never saved)
 var _lit := {}                    # derived: finished building id -> true within warmth of a finished campfire
 var _need_tick := -1              # derived (lane cit-idle2): the sim tick _need was counted for (never saved)
+var _need_up := {}                # derived with _need: res -> the part of the public need that is level ups
 var _need := {}                   # derived: own * RES_COUNT + res -> what that owner's open sites still need of it
 var _short_tick := -1             # derived (lane cit-idle2): the sim tick _short was judged for (never saved)
 var _short := false              # derived: pub_food_short() at _short_tick
@@ -1438,6 +1439,15 @@ func avail_for(b: Dictionary, r: int) -> int:
 		keep += _state_keep(r)
 	return have - keep
 
+## Goods the crew may carry to building b's level up. A public one draws the public stock past what the open public
+## sites still need, and never leaves the state's reserve lying: that stock is kept for the town's own building, and a
+## new site draws it too (panel-1222: a level 4 storage waited on its last steel and concrete for good).
+func avail_up(b: Dictionary, r: int) -> int:
+	if int(b.get("own", 0)) != 0:
+		return avail_for(b, r)
+	var have: int = cit.held(0, r)
+	return have if have <= 0 else have - (_site_need(0, r) - int(_need_up.get(r, 0)))
+
 ## Lane fs-econ-3: what the state office keeps of good r in a chartered citizens town (gov.reserve; building
 ## materials only, never a meal good: food stays the families' and the crew's), else 0.
 func _state_keep(r: int) -> int:
@@ -1484,12 +1494,13 @@ func _build_floor(r: int) -> int:
 					_bf[q] = int(cost[q])
 	return int(_bf[r])
 
-## What `own`'s open (reachable) sites still need of good r, counted once per sim tick (derived, never saved).
+## What `own`'s open (reachable) sites (and, for the public, level ups) still need of good r, counted once per sim tick (derived, never saved).
 func _site_need(own: int, r: int) -> int:
 	var t := int(sim.tick)
 	if _need_tick != t:
 		_need_tick = t
 		_need.clear()
+		_need_up.clear()
 		var col = c
 		for s in col.buildings:
 			if s.done or col._skip_unreachable(s):
@@ -1500,6 +1511,18 @@ func _site_need(own: int, r: int) -> int:
 				var rem: int = int(cost[q]) - int(s.delivered[q])
 				if rem > 0:
 					_need[so + q] = int(_need.get(so + q, 0)) + rem
+		# panel-1222: a public level up's goods count too, or the state office sells them as surplus (concrete and
+		# steel put in for a level 4 storage went on the market) and the workshops use them up.
+		for id in col._upg:
+			var u = col.building(int(id))
+			if u == null or not u.has("up") or int(u.get("own", 0)) != 0 or col._skip_unreachable(u):
+				continue
+			var step: Array = Levels.step_cost(String(u.kind), int(u.up))
+			for q in mini(step.size(), Defs.RES_COUNT):
+				var left: int = int(step[q]) - int(u.up_dl[q])
+				if left > 0:
+					_need[q] = int(_need.get(q, 0)) + left
+					_need_up[q] = int(_need_up.get(q, 0)) + left
 	if _need.is_empty():
 		return 0
 	return int(_need.get(own * Defs.RES_COUNT + r, 0))
@@ -1927,6 +1950,10 @@ func _post_left(b) -> void:
 func _public_site_open() -> bool:
 	for b in c.buildings:
 		if not b.done and int(b.get("own", 0)) == 0:
+			return true
+	for id in c._upg:              # panel-1222: a public level up needs free hands the same way
+		var u = c.building(int(id))
+		if u != null and int(u.get("own", 0)) == 0:
 			return true
 	return false
 
