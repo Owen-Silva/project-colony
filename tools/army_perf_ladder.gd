@@ -43,6 +43,11 @@ class TimedArmy extends "res://sim/army/army.gd":
 		died[k] = int(died.get(k, 0)) + 1
 		super(u, by, cause)
 
+## A town that stays a picture: nobody looks after a fight in it (--town).
+class OpenGround extends "res://sim/civs/town_fight.gd":
+	func due(_sim) -> bool:
+		return false
+
 var AS = null
 var _errors := 0
 
@@ -71,6 +76,9 @@ func _init() -> void:
 	var worst_army := 0
 	if opts.has("host"):   # war-l1: --host = only the civ host step
 		_host(ticks, colony)
+		return
+	if opts.has("town"):   # war-l4: --town = only the fight in a solid town
+		_town_fight(ticks, colony, int(opts.get("rounds", "5")))
 		return
 	for r in rungs:
 		var res := _rung(r.strip_edges(), ticks, warm, colony)
@@ -216,6 +224,120 @@ func _host(ticks: int, colony: String) -> void:
 		print("CIVHOST BAD: %d bandits and %d soldiers left, not the same fight" % ends)
 	print("CIVHOST SUMMARY bandits=%dus civ=%dus ratio=%.3f" % [best[0], best[1], float(best[1]) / maxi(1, best[0])])
 	quit(0)
+
+## --town (war-l4): 120 soldiers of a player against the 120 defenders of a walled town of 260 buildings, with the town
+## solid and town_fight.gd at work, against the same people, places and orders with the town still a picture. "march":
+## from outside the wall to the plaza; "plaza": both sides on it. Nobody dies (wounds are healed between the ticks,
+## outside the clock), so both runs carry 240 soldiers to the end. "TOWNFIGHT" lines; judge the ratios.
+func _town_fight(ticks: int, colony: String, rounds: int) -> void:
+	var TF = load("res://sim/civs/town_fight.gd")
+	var best := {"march": [1 << 60, 1 << 60], "plaza": [1 << 60, 1 << 60]}
+	var bad := 0
+	for round_ in rounds:
+		for part: String in best:
+			for solid in 2:
+				var ta := TimedArmy.new()
+				var s = _town(ta, colony)
+				s.tick = 6 * Defs.DAY_TICKS
+				var cid: int = s.civs.civ_ids()[0]
+				s.diplo = load("res://sim/civs/diplo.gd").new()
+				s.players[0].trade.meet(s, cid, "bench")
+				s.raids._next_event = 1 << 50
+				s.diplo.opened = 1
+				var w: Array = s.diplo._row(s, cid, 0)
+				w[1] = 100
+				w[5] = 1
+				s.diplo._after(s, s.tick)
+				var life = s.civs.life.civ[cid]
+				life.ad = 9000000
+				life.goods = 9000000
+				life.food = 90000000
+				life.short = 0
+				var sid: int = s.civs.civs[cid].settlements[0]
+				for x in s.civs.civs[cid].settlements:
+					if int(s.civs.sets[x].cap) > int(s.civs.sets[sid].cap):
+						sid = x
+				s.civs.frozen[sid] = [260, 20, 3, 3]
+				var t0 := Time.get_ticks_usec()
+				var lay: Dictionary = s.civs.layout(sid)
+				var plan_us := Time.get_ticks_usec() - t0
+				var c: Array = TF._plaza_mid(lay)
+				var q: Array = lay.rect
+				var at := [posmod(q[0] + q[2] + 8, Defs.WORLD_W), int(c[1])] if part == "march" else c
+				var mine: Array = []
+				var n := 0
+				for ring in 40:
+					for dy in range(-ring, ring + 1):
+						for dx in range(-ring, ring + 1):
+							if n >= 120 or maxi(absi(dx), absi(dy)) != ring or not s.world.passable(posmod(at[0] + dx, Defs.WORLD_W), at[1] + dy):
+								continue
+							if n % SQ == 0:
+								mine.append(ta.squads.create(AD.player_faction(0)))
+							ta.ammomax[ta.spawn("archer" if n % 10 >= 7 else ("militia" if (n / SQ) & 1 == 0 else "swordsman"), AD.player_faction(0),
+								posmod(at[0] + dx, Defs.WORLD_W) * AD.SUB + AD.SUB / 2, (at[1] + dy) * AD.SUB + AD.SUB / 2, mine[-1])] = 0
+							n += 1
+				t0 = Time.get_ticks_usec()
+				s.town_fight.step(s)   # the fight opens: the garrison comes out, the town stands
+				var open_us := Time.get_ticks_usec() - t0
+				if not s.town_fight.rows.has(sid):
+					print("TOWNFIGHT BAD: no fight opened")
+					quit(1)
+					return
+				var r: Dictionary = s.town_fight.rows[sid]
+				var men: Array = []
+				for sq in r.squads:
+					men.append_array(Array(ta.squads.members[sq]))
+				if men.size() < 120 or n < 120 or lay.buildings.size() < 250 or lay.walls.is_empty():
+					print("TOWNFIGHT BAD: %d soldiers, %d defenders, %d buildings, %d wall pieces" % [n, men.size(), lay.buildings.size(), lay.walls.size()])
+					bad += 1
+				while men.size() > 120:
+					ta.kill(men.pop_back())
+				r.men = 120
+				if part == "plaza":
+					s.town_fight._hold(s, r, s.town_fight._foes(s))
+				for sq in mine:
+					ta.set_order(sq, AD.Op.ENGAGE, c[0], c[1])
+				if solid == 0:
+					s.town_fight.solid.clear(s, r, lay)
+					s.town_fight.rows.clear()
+					s.town_fight = OpenGround.new()
+					s.town_fight.bind(s.civs)
+					s._walls_view()
+				ta.died.clear()
+				var us := 0
+				var worst := 0
+				var hurt := 0
+				ta.acc_us = 0
+				for i in ticks:
+					t0 = Time.get_ticks_usec()
+					s.step()
+					var d := Time.get_ticks_usec() - t0
+					us += d
+					worst = maxi(worst, d)
+					for u in ta.n:
+						if ta.is_live(u) and ta.hp[u] < ta.hpmax[u]:
+							ta.hp[u] = ta.hpmax[u]
+							hurt += 1
+				us /= maxi(1, ticks)
+				best[part][solid] = mini(best[part][solid], us)
+				var there := 0
+				for u in ta.n:
+					there += int(ta.is_live(u) and ta.faction[u] == AD.player_faction(0) and TF._in_box(lay.plaza, ta.x[u] / AD.SUB, ta.y[u] / AD.SUB, 6))
+				if solid == 1 and not s.town_fight.rows.has(sid):
+					print("TOWNFIGHT BAD: the fight ended")
+					bad += 1
+				var pass_us := 0.0
+				if solid == 1:
+					t0 = Time.get_ticks_usec()
+					for i in 100:
+						s.town_fight.step(s)
+					pass_us = (Time.get_ticks_usec() - t0) / 100.0
+				print("TOWNFIGHT round=%d %s %s tick_mean=%dus army=%dus worst=%dus live=%d wounds=%d at_plaza=%d died=%s | buildings=%d walls=%d plan=%dus open=%dus pass=%.0fus" % [round_, part,
+					"town" if solid == 1 else "open", us, ta.acc_us / maxi(1, ticks), worst, ta.live, hurt, there, ta.died, lay.buildings.size(), lay.walls.size(), plan_us, open_us, pass_us])
+	for part: String in best:
+		print("TOWNFIGHT SUMMARY %s open=%dus town=%dus ratio=%.3f" % [part, best[part][0], best[part][1], float(best[part][1]) / maxi(1, best[part][0])])
+	print("TOWNFIGHT DONE bad=%d" % bad)
+	quit(0 if bad == 0 else 1)
 
 ## "none" -> [0, 0]; "400" -> [1, 400]; "3x400" -> [3, 400] (fights, units per fight).
 func _parse(r: String) -> PackedInt32Array:
