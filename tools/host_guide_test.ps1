@@ -130,15 +130,18 @@ $r = Friend $Repo 1 '' @('--ver=0.2.11'); Step 'the first friend is in their col
 [void](Click 'Stop Server.cmd' @() 90)
 
 Write-Host '== The window is closed with its X instead'
-$p = Start-Process conhost.exe -ArgumentList ('cmd.exe /c ""{0}""' -f (Join-Path $Kit 'Start Server.cmd')) -WorkingDirectory $Kit -PassThru
+# (conhost takes quotes apart in its own way, so it gets a path without spaces that does the double-click)
+$go = [IO.Path]::GetFullPath((Join-Path $env:SystemDrive '\xclose.cmd')); Set-Content $go ('@call "{0}"' -f (Join-Path $Kit 'Start Server.cmd')) -Encoding ASCII
+$p = Start-Process conhost.exe -ArgumentList "cmd.exe /c $go" -WorkingDirectory $Kit -PassThru
 [void]$p.Handle
 $c0 = @(Select-String $HostLog -Pattern 'The server is up').Count
 for ($i = 0; $i -lt 90 -and @(Select-String $HostLog -Pattern 'The server is up').Count -le $c0; $i++) { Start-Sleep 1 }
+$up = -not $p.HasExited -and @(Select-String $HostLog -Pattern 'The server is up').Count -gt $c0 -and @(Servers).Count -eq 1
 $in = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id) AND Name='cmd.exe'" | Select-Object -First 1
 $x = if ($in) { Close-Window $in.ProcessId } else { 'no cmd.exe in the window' }; [void]$p.WaitForExit(20000); Start-Sleep 5
 $kept = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'colony-host\.ps1' }).Count
 $left = @(Servers).Count; $slog = Get-ChildItem (Join-Path $Kit 'logs') -Filter 'server-*.log' | Where-Object Name -notlike '*.err.log' | Sort-Object LastWriteTime | Select-Object -Last 1
-Step 'the X closes the window' ($p.HasExited -and $kept -eq 0) "$x kit scripts left=$kept"
+Step 'the X closes the window' ($up -and $in -and $p.HasExited -and $kept -eq 0) "server up before=$up window gone=$($p.HasExited) $x kit scripts left=$kept"
 Step 'and the server keeps running without it' ($left -eq 1)
 Note "servers left=$left; server log ends: $((Get-Content $slog.FullName -Tail 2) -join ' / ')"
 $s = Click 'Status.cmd'; Note "Status then says: $(($s -split "`n")[0..2] -join ' / ')"
