@@ -1,6 +1,7 @@
 extends RefCounted
 ## Lane space-wire: does the count of tests/test_space_trips.gd call the right things a fault? Short, so it can be run alone.
 
+const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const Flights = preload("res://sim/space/flights.gd")
@@ -68,6 +69,32 @@ func test_tripcheck_a_town_order_wakes_and_is_done(p_t) -> void:
 			p_t.check(v.bodies[to].pending_count() == 0 and Trips._auto(v, 0, to) == on, "the town was told: %s" % on)
 		p_t.check(F._hash(two[1]) == F._hash(u), "the same on both")
 
+## Who comes back to a hero on a sleeping planet wakes it in that step. What his town used up asleep is in the news: no fault.
+## Anything more that is missing still is one.
+func test_tripcheck_a_player_back_on_a_sleeping_planet(p_t) -> void:
+	for lost in [0, 1]:
+		var g := RestTest._away(true)
+		var u = g[0]
+		var to: int = g[1]
+		u.home.add_player("Kim", "", 2)
+		var me = Trips.new()
+		me.ms = [u]
+		me.t = p_t
+		me._act("leaves", func(m): Trips._tell(m, Commands.player_offline(0, 0)))
+		RestTest._steps(u, 2 * Rest.LOOK)
+		_sleep(me, u, to)
+		p_t.check(u.asleep(to) and u.where(0) == to and not u.online(0), "setup: his hero is on the sleeping planet")
+		Rest.Books._town_of(u.naps[to].books, 0).use[Defs.Res.BREAD] = 7 * Rest.Books.K
+		u.naps[to].since -= Defs.DAY_TICKS
+		if lost == 1:
+			me.t = Deaf.new()
+		me._act("joins", func(m):
+			Trips._tell(m, Commands.player_online(0, 0))
+			m.bodies[to].player(0).colony.stock_take(Defs.Res.BREAD, lost))
+		p_t.check(u.awake(to) and int(me.n.get("wakes in a step", 0)) == 1, "his planet woke with him")
+		p_t.check(u.news(0).size() == 1 and [Defs.Res.BREAD, -7] in u.news(0)[0].goods, "the news: %s" % [u.news(0)])
+		p_t.check(me.bad == lost, "%d taken: %d faults" % [lost, me.bad])
+
 ## Player 0's town on the other planet knows logistics and sleeps. -> [universe, planet]
 static func _asleep(auto := false) -> Array:
 	var g := RestTest._away()
@@ -80,8 +107,9 @@ static func _asleep(auto := false) -> Array:
 	return g
 
 static func _sleep(me, u, to: int) -> void:
-	Rest._row(u, to).stay = u.tick
-	Rest.put_to_sleep(u, to)
+	if u.awake(to):
+		Rest._row(u, to).stay = u.tick
+		Rest.put_to_sleep(u, to)
 	me.known = {}
 
 class Deaf:
