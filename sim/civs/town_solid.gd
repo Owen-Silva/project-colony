@@ -397,12 +397,14 @@ static func _cell(b: Dictionary, x: int, y: int, m: int) -> int:
 ## army.gd, a soldier on foot on his way (gx, gy = his place in the formation): inside a solid town he is sent a few
 ## tiles along the shortest way instead.
 func guide(army, u: int, sq: int) -> void:
+	var tx: int = army.x[u] >> 8
+	var ty: int = army.y[u] >> 8
+	if army.gx[u] >> 8 == tx and army.gy[u] >> 8 == ty:
+		return
 	var at = by_sq.get(sq)
 	if at == null:
 		return
 	var b: Dictionary = boxes[at[0]]
-	var tx: int = army.x[u] >> 8
-	var ty: int = army.y[u] >> 8
 	var c := _cell(b, tx, ty, 1)
 	if c < 0 or not _close(_goal(army.squads, sq), at[1]):
 		return

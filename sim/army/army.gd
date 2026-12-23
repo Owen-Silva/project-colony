@@ -1567,6 +1567,8 @@ func _take_slot(u: int, v: int) -> void:
 	for k in 8:
 		var off := (k + 1) / 2 * (1 if (k & 1) == 1 else -1)
 		var s := (d0 + off) & 7
+		if reachable > 0 and (mmask[v] & (1 << s)) != 0:
+			continue     # (taken, and one that can be reached is known already)
 		var sx: int = vx + Los.DX8[s]
 		var sy: int = vy + Los.DY8[s]
 		if not los.walkable(sx, sy, faction[u]):
@@ -1574,7 +1576,9 @@ func _take_slot(u: int, v: int) -> void:
 		if walled and los.first_block(ux, uy, sx, sy, faction[u]) >= 0:
 			continue
 		reachable += 1
-		if full or (mmask[v] & (1 << s)) != 0:
+		if full:
+			return
+		if (mmask[v] & (1 << s)) != 0:
 			continue
 		mmask[v] |= 1 << s
 		slot[u] = s

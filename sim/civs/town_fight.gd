@@ -39,6 +39,7 @@ const POST_TILES := 3            # a squad this near its post holds it
 const MEET_TILES := 8           # ... and goes for enemies this near, up to twice as far from the post
 const SPOT_RINGS := 14          # how far round his post a defender may step out
 const HOUSE_HP := {"hut": 100, "house": 200, "hall": 600, "store": 200, "work": 300, "temple": 500, "tower": 400}
+const HOUSE_MOST := 6           # no house is as many tiles long
 const HOUSE_WORD := {"hut": "a hut", "house": "a house", "hall": "the great hall", "store": "a storehouse",
 	"work": "a workshop", "temple": "the temple", "tower": "a tower"}
 const REPAIR_TICKS := 1800      # this often ...
@@ -271,7 +272,9 @@ func on_walls(sim) -> bool:
 		since = maxi(since, int(rows[sid].chg))
 	solid.set_version(since)
 	sim.army.steer = solid
-	sim.army.set_walls(solid.view_over(sim.army.los.walls))
+	var own = sim.army.los.walls
+	sim.army.set_walls(solid.view_over(own))
+	sim.army.los.walls_free = own
 	return true
 
 ## sim.gd _walls_breached, after the army's tick: wall pieces of a town fell. True = the walls changed.
@@ -301,6 +304,8 @@ static func _aimed(lay: Dictionary, g: Vector2i) -> int:
 	if g.x < 0 or not _in_box(lay.rect, g.x, g.y, 1):
 		return -1
 	for i in lay.buildings.size():
+		if absi(g.y - int(lay.buildings[i][2])) > HOUSE_MOST:
+			continue
 		var d := _house_dist(lay.buildings[i], g.x, g.y)
 		if d == 0:
 			return i
@@ -315,11 +320,15 @@ func _siege(sim, r: Dictionary, foes: Array) -> void:
 	var sid := int(r.sid)
 	var lay: Dictionary = civs.layout(sid)
 	var reach := Raids.LOOT_REACH_TILES
+	var aims := {}   # where they are sent -> which house that is (squads go together)
 	for f in foes:
 		var sq := int(f[3])
 		if f[0] < 0 or S.op[sq] != AD.Op.ENGAGE or not _in_box(lay.rect, f[1], f[2], reach) or not _at_war(sim, int(r.civ), f[0]):
 			continue
-		var i := _aimed(lay, TownSolid._goal(S, sq))
+		var g := TownSolid._goal(S, sq)
+		if not aims.has(g):
+			aims[g] = _aimed(lay, g)
+		var i: int = aims[g]
 		if i < 0 or _house_dist(lay.buildings[i], f[1], f[2]) > reach or solid.fell(sid, Defs.tkey(lay.buildings[i][1], lay.buildings[i][2])):
 			continue
 		if sim._rel_guarded(AD.Faction.CIV_FIRST + int(r.civ), Vector2i(f[1], f[2]), reach):
