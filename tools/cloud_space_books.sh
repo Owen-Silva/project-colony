@@ -6,7 +6,7 @@
 set -u
 case "$(uname -s)" in
 	MINGW*|MSYS*) GODOT_BIN=${GODOT_BIN:-$PWD/Godot_v4.7.2-stable_win64_console.exe}
-		[ -f "$GODOT_BIN" ] || { curl -fsSL -o g.zip https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip && unzip -oq g.zip; } ;;
+		[ -f "$GODOT_BIN" ] || { curl -fsSL -o g.zip https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip && python -c "import zipfile; zipfile.ZipFile('g.zip').extractall('.')"; } ;;
 esac
 G=${GODOT_BIN:-$PWD/Godot_v4.7.2-stable_linux.x86_64}
 "$G" --headless --path . --import >/dev/null 2>&1
