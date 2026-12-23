@@ -33,6 +33,7 @@ const PLAQUES := [
 var plaques := {}            # key -> {pc, arrow, chg, val, sub}
 var charts := {}             # key -> EconChart
 var chart_vals := {}         # key -> Label (latest value in the chart title)
+const NEWS_W := 400          # art px of a line of a Latest story
 var news_rows: Array = []    # [{row, when, text}]
 var advice: Array = []       # 3 Labels: two warnings, the third only for the hidden-Freight line (simp-a)
 var people := -1             # lane simp-a: the top bar's people count (econ_screen sets it; -1 = not given)
@@ -99,12 +100,9 @@ func build() -> void:
 		var w := EUI.cell(row, "", 96)    # fs-fix-econ #8: "Year 1, day 12"
 		w.add_theme_color_override(&"font_color", EUI.MUTED)
 		w.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-		var t := EUI.label(row, "")       # look-fix: a long story wraps and takes an older one's line (_fit_news)
-		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		GameTheme.set_min(t, Vector2(60, 0))
+		var t := EUI.label(row, "")       # look-fix: a long story is broken by hand and takes an older one's line (_fit_news)
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		news_rows.append({"row": row, "when": w, "text": t})
-	lines.resized.connect(_fit_news)
 
 
 ## One headline plaque: [title ... arrow change] over [VALUE (2x) ... sub note].
@@ -387,19 +385,12 @@ func early_text(s: Dictionary, days: int) -> Array:
 			EUI.index_text(int(ind.get("cpi", DE.INDEX_BASE))), EARLY_DAYS, days],
 	]
 
-## The Latest card keeps its three lines of text: when a story needs two, the oldest story steps aside. Runs when the
-## stories or the card's width change.
+## The Latest card keeps its three lines of text: when a story needs two, the oldest story steps aside.
 func _fit_news() -> void:
 	var used := 0
 	for i in news_rows.size():
-		var l: Label = news_rows[i].text
 		var row: Control = news_rows[i].row
-		var w: float = (row.get_parent() as Control).size.x - (news_rows[i].when as Label).get_combined_minimum_size().x - GameTheme.px(4)
-		var n := 1
-		var f := l.get_theme_font(&"font")
-		if f != null and w > 1.0 and l.text != "":
-			var fs := l.get_theme_font_size(&"font_size")
-			n = maxi(1, roundi(f.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, w, fs).y / maxf(1.0, f.get_height(fs))))
+		var n := (news_rows[i].text as Label).text.count("\n") + 1
 		var on := i == 0 or used + n <= news_rows.size()
 		used = used + n if on else news_rows.size()
 		if row.visible != on:
@@ -411,7 +402,7 @@ func _update_news(s: Dictionary) -> void:
 		var r: Dictionary = news_rows[i]
 		if i >= items.size():
 			(r.when as Label).text = ""
-			(r.text as Label).text = "No news yet." if i == 0 else ""
+			GameTheme.set_note(r.text, "No news yet." if i == 0 else "", NEWS_W)
 			(r.text as Label).remove_theme_color_override(&"font_color")
 			(r.row as Control).tooltip_text = ""
 			continue
@@ -420,7 +411,7 @@ func _update_news(s: Dictionary) -> void:
 		var d := h / DE.HOURS_PER_DAY
 		(r.when as Label).text = EUI.day_short(d)
 		var t := EUI.news_text(s, it)
-		(r.text as Label).text = t
+		GameTheme.set_note(r.text, t, NEWS_W)
 		if EUI.is_big(it):
 			(r.text as Label).add_theme_color_override(&"font_color", EUI.BAD)
 		else:

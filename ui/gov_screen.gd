@@ -956,9 +956,7 @@ func _pub_row(bid: int) -> Dictionary:
 
 func _send_staff(bid: int, n: int, what := "") -> void:
 	if what == "":
-		var rows := UiApi.pub_staff(_sim())
-		var nm := pub_name(rows, bid)
-		what = pub_staff_line(nm.get_slice(" #", 0), bid if nm.contains(" #") else 0, n, int(_pub_row(bid).get("cap", n)))
+		what = pub_staff_line(String(_pub_row(bid).get("name", "Building")), bid, n, int(_pub_row(bid).get("cap", n)))
 	_send({"type": "cit_staff", "id": bid, "n": n}, what)
 
 ## look-fix: a public building's name in the list; its number only when the town has two of the same kind.
@@ -970,12 +968,11 @@ static func pub_name(rows: Array, bid: int) -> String:
 	var same := rows.filter(func(r): return String(r.name) == nm).size()
 	return "%s #%d" % [nm, bid] if same > 1 else nm
 
-## The bottom status line after a staff press (also read by tests). bid 0: the only one of its kind, no number.
+## The bottom status line after a staff press (also read by tests).
 static func pub_staff_line(bname: String, bid: int, n: int, cap: int) -> String:
-	var who := "%s #%d" % [bname, bid] if bid > 0 else bname
 	if n <= 0:
-		return "%s: staff fired, it stops until you restart it" % who
-	return "%s: staff set to %d of %d" % [who, n, cap]
+		return "%s #%d: staff fired, it stops until you restart it" % [bname, bid]
+	return "%s #%d: staff set to %d of %d" % [bname, bid, n, cap]
 
 func _staff_step(bid: int, d: int) -> void:
 	var r := _pub_row(bid)

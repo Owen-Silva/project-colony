@@ -11,7 +11,8 @@ extends "res://ui/econ/econ_page.gd"
 ## from them add "Set by you: ..." and a "Hand back" button at the end of the heading row (v021-edminister).
 
 const SpendList = preload("res://ui/econ/spend_list.gd")
-const SCROLL_H := 172        # least art px of the scrolling lever area: it takes what the page leaves (look-fix: the Expected box may need a 3rd or 4th line)
+const SCROLL_H := 150        # least art px of the scrolling lever area: it takes what the page leaves (look-fix: the Expected box may need more lines)
+const FX_W := 536            # art px of a line of the Expected box
 const COL_W := 290           # art px of each lever column
 const NAME_W := 64
 const MONEY_NAME_W := 74
@@ -132,6 +133,10 @@ func _build_taxes(outer: VBoxContainer) -> void:
 	var caps := EUI.hover_label(h, "caps 60/50/30/5%", "Highest rates: income 60%, profit 50%, sales 30%, land 5%.")
 	caps.add_theme_color_override(&"font_color", EUI.MUTED)
 	_lock_row(col, h, "tax", "econ_set_tax")
+	var air := Control.new()     # the brass frame is drawn 2 art px past its box: it covered the top of the next line
+	air.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(air, Vector2(0, 2))
+	col.add_child(air)
 	var sub := EUI.hbox(col, 3)
 	var inc := EUI.hover_label(sub, "Income tax by class", "Each class pays a share of its income: wages, or for owners "
 		+ "profits, dividends and rent.")
@@ -353,16 +358,18 @@ func _build_effect() -> void:
 	fx_b.add_theme_color_override(&"font_color", EUI.MUTED)
 	_idle_effect()
 
-## A line of the Expected box: it wraps, so an estimate is always read whole.
+## A line of the Expected box: long words go on to the next line, so an estimate is always read whole. Broken by hand
+## (set_note): an autowrapping label asks for a very tall box until it is laid out, and pushed the page off the screen.
 static func _fx_line(parent: Control) -> Label:
-	var l := EUI.label(parent, "")
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	GameTheme.set_min(l, Vector2(60, 0))
-	return l
+	return EUI.label(parent, "")
+
+func _set_fx(a: String, b: String) -> void:
+	GameTheme.set_note(fx_a, a, FX_W)
+	GameTheme.set_note(fx_b, b, FX_W)
 
 func _idle_effect() -> void:
-	fx_a.text = "Change a lever with - and + (Shift-click: 10 steps) to see its effect here before you apply it."
-	fx_b.text = "Revenue and costs move at once; spending reacts within a day; prices and jobs over the next quarters."
+	_set_fx("Change a lever with - and + (Shift-click: 10 steps) to see its effect here before you apply it.",
+		"Revenue and costs move at once; spending reacts within a day; prices and jobs over the next quarters.")
 
 ## One lever row: [name] [- plaque +] [Apply] [estimate]. `shared`: no Apply of its own (a tax: the card's TaxApply).
 func _lever(parent: Control, key: String, label: String, ty: String, fmt: Callable, step: int, lo: int, hi: int,
@@ -498,12 +505,9 @@ func _changed(d: Dictionary, _v: int) -> void:
 
 func _show_effect(d: Dictionary) -> void:
 	var r: Array = (d.fx as Callable).call(int(d.st.value))
-	fx_a.text = String(r[1])
 	var own := owner_of((d.make as Callable).call(int(d.st.value)))
-	fx_b.text = String(r[2]) + (("  Run by the %s: Apply overrules them (they stay on)." % String(own.role_name).to_lower())
-		if not own.is_empty() and not bool(own.get("held", false)) else ("  Set by you." if not own.is_empty() else ""))
-	fx_a.tooltip_text = fx_a.text
-	fx_b.tooltip_text = fx_b.text
+	_set_fx(String(r[1]), String(r[2]) + (("  Run by the %s: Apply overrules them (they stay on)." % String(own.role_name).to_lower())
+		if not own.is_empty() and not bool(own.get("held", false)) else ("  Set by you." if not own.is_empty() else "")))
 
 func _apply(d: Dictionary) -> void:
 	if not bool(d.dirty):
@@ -519,7 +523,7 @@ func _apply(d: Dictionary) -> void:
 	(d.ap as Button).disabled = true
 	_update_tax_gap()
 	if not cmd.is_empty():
-		status("Sent: %s. It takes effect within the hour." % fx_a.text.get_slice(":", 0))
+		status("Sent: %s. It takes effect within the hour." % GameTheme.note_text(fx_a).get_slice(":", 0))
 
 ## Tax keys with a pending (changed, not sent) rate, in TAX_KEYS order.
 func pending_taxes() -> Array:
@@ -714,9 +718,8 @@ func _apply_taxes() -> void:
 func _toggle_auto() -> void:
 	var on := not bool((snap.get("bank", {}) as Dictionary).get("auto", false))
 	auto_btn.set_pressed_no_signal(on)
-	fx_a.text = ("Auto rate on: the central bank sets the rate each meeting, following inflation and jobs." if on
-		else "Auto rate off: the rate stays where you set it.")
-	fx_b.text = "The bank's moves show in the news."
+	_set_fx("Auto rate on: the central bank sets the rate each meeting, following inflation and jobs." if on
+		else "Auto rate off: the rate stays where you set it.", "The bank's moves show in the news.")
 	send(CE.set_rate_auto(tick(), on))
 
 func _update_lock(group: String) -> void:
