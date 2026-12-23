@@ -362,7 +362,7 @@ func _seated(s) -> void:
 	var was = JSON.parse_string(FileAccess.get_file_as_string("%s/%s.json" % [o.in, o.world]))
 	for p in s.players:
 		var e = p.colony.econ
-		if int(p.id) != 0 or e == null or not e.chartered():
+		if int(p.pid) != 0 or e == null or not e.chartered():
 			continue
 		var fm = e.firms
 		var wd = _find_firms(was)
