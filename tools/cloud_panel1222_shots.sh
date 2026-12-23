@@ -3,7 +3,7 @@
 # cloudtest --committed --display --timeout 40 --artifacts "shots/*.png" --setup "<SGL>" -- "bash tools/cloud_panel1222_shots.sh"
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
-$G --headless --path . --import >/dev/null 2>&1
+bash tools/godot_import.sh "$G" . || exit 1
 mkdir -p shots
 for r in 1280x720 1366x768 1920x1080; do
 	timeout 400 $G --path . --rendering-driver opengl3 --resolution "$r" -s tools/panel1222_shots.gd --no-title --seed=424242 \
