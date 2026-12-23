@@ -47,7 +47,8 @@ var away := {}           # pid -> [planet id, or minus the ship's id; online 1/0
 var naps := {}           # planet id -> a planet asleep (sim/space/rest.gd): its text, its books, the orders waiting for it
 var awake_rows := {}     # planet id -> beside a planet awake: how long it stays so, its last sunrises (rest.gd)
 var told := {}           # pid -> {planet id: what his town there did in its last sleep}
-var _readers := {}       # planet id -> a worker reading a sleeping planet ahead: this machine's, a step only ever waits for it
+var _readers := {}       # planet id -> a worker reading a sleeping planet, or making a new one (ground_ahead), ahead: this
+                         # machine's, a step only ever waits for it
 var _orders: Array = []  # ship orders waiting for the next step or apply_due. A planet that wakes at the end of a step hands
                          # over the ones it held, so between turns there can be some: saved and hashed, like Sim._queue
 var _looks := {}         # planet id -> this machine's own copy for the landing map: a step never reads it
@@ -109,10 +110,11 @@ func take_body(id: int) -> void:
 
 ## Planet id as the galaxy describes it, on home's day and rules, with nobody on it: no hero, no town, no ship. It is
 ## not in the game yet. The same id gives the same planet on every machine; null = nowhere to land.
-func make_body(id: int):
-	var b: Dictionary = gal().body(id)
-	if id == HOME or b.is_empty() or not bool(b.get("landable", false)):
+## `made` = what a worker of ground_ahead(id) brought, {} = make it all now.
+func make_body(id: int, made := {}):
+	if not can_make(id):
 		return null
+	var b: Dictionary = gal().body(id)
 	var c = home.rules_colony()
 	var lr: Dictionary = home.land_rules
 	var s = Sim.new()
@@ -120,8 +122,24 @@ func make_body(id: int):
 		"weather": home.weather_on, "day": home.day, "day_time": home.day_time,
 		"cit": c.cit_host != null if c != null else bool(lr.get("cit", false)),
 		"sandbox": c.sandbox if c != null else bool(lr.get("sandbox", false)),
-		"instant": c.instant_build if c != null else bool(lr.get("instant", false))})
+		"instant": c.instant_build if c != null else bool(lr.get("instant", false))}, made)
 	return s
+
+func can_make(id: int) -> bool:
+	return id != HOME and bool(gal().body(id).get("landable", false))
+
+## A worker makes the ground of planet id while the ship is on its way; the turn it lands on takes it (open_body), or
+## waits for it, so the planet is there on the same turn whatever the machine.
+func ground_ahead(id: int) -> void:
+	if _readers.has(id) or bodies.has(id) or naps.has(id) or not can_make(id):
+		return
+	var b: Dictionary = gal().body(id)
+	var at := int(b.seed)
+	var params: Dictionary = (b.params as Dictionary).duplicate(true)
+	Sim.warm_ground()
+	var rd := Rest.Books.Reader.new()
+	rd.make(func(): return Sim.ground(at, params))
+	_readers[id] = rd
 
 ## make_body(id) joins the game (or the planet that is there already, woken if it sleeps). null = nowhere to land.
 func open_body(id: int):
@@ -129,7 +147,9 @@ func open_body(id: int):
 		Rest.wake(self, id)
 		return bodies.get(id)
 	if not bodies.has(id):
-		var s = make_body(id)
+		var rd = _readers.get(id)
+		_readers.erase(id)
+		var s = make_body(id, rd.take() if rd != null else {})
 		if s == null:
 			return null
 		add_body(id, s)

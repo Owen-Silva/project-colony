@@ -105,6 +105,7 @@ static var last_land_pops := 0     # diagnostics: flood tiles popped in the last
 static var _coast_cache := {}      # _land_coast_nodes: key -> PackedInt32Array
 static var _coast_part := {}       # JOINSPREAD: _land_coast_nodes passes built on earlier steps: key -> [tb, h]
 static var _ocean_cache := {}      # seed * 8 + gen_ver -> [labels PackedInt32Array, sizes PackedInt32Array, largest]
+static var _ocean_lock := Mutex.new()   # SPACE: a worker making a planet asks too (Sim.ground)
 static var prof_on := false        # tools/landing_sweep.gd: per-part timings (diagnostics only; never read by the sim)
 static var prof := {}              # part -> [usec, calls] (diagnostics only)
 static var last_land_mode := ""  # diagnostics for tools: "random", "rings" or "" (gen 1 / no other players)
@@ -634,7 +635,9 @@ static func _ocean_of(g) -> Array:
 	if g._lm_lab.is_empty():
 		g._lm_build()
 	var key: int = int(g.seed) * 8 + int(g.gen_ver) + 2 * (int(g.water) & 3)   # SPACE: gen 1-2, water 0 / 1 / 3
+	_ocean_lock.lock()
 	var hit = _ocean_cache.get(key)
+	_ocean_lock.unlock()
 	if hit != null:
 		return hit
 	var nx := WorldGen.OC_NX
@@ -678,9 +681,11 @@ static func _ocean_of(g) -> Array:
 		if lab[k] >= 0 and sizes[lab[k]] < LAND_WATER_MIN:
 			lab[k] = -1
 	var out := [lab, sizes, big]
+	_ocean_lock.lock()
 	if _ocean_cache.size() >= 8:
 		_ocean_cache.clear()
 	_ocean_cache[key] = out
+	_ocean_lock.unlock()
 	return out
 
 ## True when a node of a sea in `seas` (label -> true) lies within `rings` node rings of (x, y)'s nearest node.

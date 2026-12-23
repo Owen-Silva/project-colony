@@ -580,36 +580,65 @@ func new_world(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int =
 ## SPACE: another planet of this game (Universe.make_body): the surface seed and the settings come from the galaxy, the
 ## rules from the home planet: {difficulty, sun, weather, cit, sandbox, instant, day, day_time}, never from this machine's own switches.
 ## Nobody is on it: player 0 is listed as every world needs, absent, and his map of it is black.
-func new_planet(world_seed: int, params: Dictionary, rules: Dictionary) -> void:
+## `made` = ground(world_seed, params) when a worker has done it already.
+func new_planet(world_seed: int, params: Dictionary, rules: Dictionary, made := {}) -> void:
 	difficulty = int(rules.difficulty)
-	_new_game(world_seed, -1, -1, 2, false, params, rules)
+	var m := made if not made.is_empty() else ground(world_seed, params)
+	if m.water != null:
+		Landing.know_water(m.world.gen, m.water)
+	_new_game(world_seed, -1, -1, 2, false, params, rules, m)
 	land_rules["sandbox"] = bool(rules.sandbox)
 	land_rules["instant"] = bool(rules.instant)
 	_leave_map(players[0])
 	_set_difficulty(difficulty)
 
-func _new_game(world_seed: int, spawn_x: int, spawn_y: int, gen: int, land: bool, params := {}, rules := {}) -> void:
+## SPACE: the slow part of new_planet, from the seed and the settings alone: {world, p0, water (is there any in
+## reach), spot, civs}. It may run on
+## a worker thread (Rest.tick starts one when a ship leaves): nothing in it reads or writes what the main thread holds,
+## after warm_ground(). spot.x < 0 = no such place, _new_game looks on by the older rules and places the peoples itself.
+static func ground(world_seed: int, params: Dictionary) -> Dictionary:
+	var w := World.new(world_seed, 2, Climate.roll_start_set_wide(world_seed) if params.is_empty() else PackedByteArray(), params)
+	var p0 := Player.land_point(world_seed, 0, w.gen)
+	var out := {"world": w, "p0": p0, "water": null, "spot": Vector2i(-1, -1), "civs": null}
+	if not Landing.is_away(w.gen):
+		return out
+	var f: Dictionary = Landing.find(w, p0.x, p0.y)
+	out.water = int(f.water) >= 0
+	out.spot = f.spot
+	if f.spot.x >= 0:
+		w.gen.home_land = w.gen.land_label(f.spot.x, f.spot.y)
+		out.civs = Civs.new()
+		out.civs.setup_new(world_seed, w, f.spot)
+	return out
+
+## The two tables ground() shares with the main thread, filled before a worker reads them.
+static func warm_ground() -> void:
+	World.WorldGen.same_ids()
+	Biomes.land_mild_table()
+
+func _new_game(world_seed: int, spawn_x: int, spawn_y: int, gen: int, land: bool, params := {}, rules := {}, made := {}) -> void:
 	_reset_players()
 	seed = world_seed
 	tick = 0
 	var g := gen if gen > 0 else gen_new_worlds
 	# BIO-WIDE: a new gen 2 home planet rolls 8-14 Earth-like biomes (saved as "biomes"; older gen 2 saves keep
 	# the 4-6 roll they were made with, see from_dict)
-	world = World.new(seed, g, Climate.roll_start_set_wide(seed) if g >= 2 and params.is_empty() else PackedByteArray(), params)
+	world = made.world if not made.is_empty() else \
+			World.new(seed, g, Climate.roll_start_set_wide(seed) if g >= 2 and params.is_empty() else PackedByteArray(), params)
 	rng.seed = _rng_seed(seed)
 	var sx := spawn_x
 	var sy := spawn_y
 	if g >= 2 and spawn_x < 0:
 		# BIO-WIDE (Owen 2026-12-10: "completely random"): the first landing searches from a random point anywhere
 		# outside the polar ice, drawn from a local rng seeded by (seed, player 0), never sim.rng.
-		var p0 := Player.land_point(seed, 0, world.gen)   # v0.2.3: reuses the world just built
+		var p0: Vector2i = made.p0 if not made.is_empty() else Player.land_point(seed, 0, world.gen)   # v0.2.3: reuses the world just built
 		sx = p0.x
 		sy = p0.y
 	if sx < 0:
 		sx = rng.randi_range(0, Defs.WORLD_W - 1)
 	if sy < 0:
 		sy = Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
-	var spot := _ocean_landing(sx, sy, spawn_x >= 0)
+	var spot: Vector2i = made.spot if not made.is_empty() and made.civs != null else _ocean_landing(sx, sy, spawn_x >= 0)
 	hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 	hero_y = spot.y * Defs.SUB + Defs.SUB / 2
 	prev_x = hero_x
@@ -624,7 +653,7 @@ func _new_game(world_seed: int, spawn_x: int, spawn_y: int, gen: int, land: bool
 	hero_work = 0
 	_reset_survival()
 	if not land:
-		_new_empty(spot, rules)
+		_new_empty(spot, rules, made.get("civs"))
 		return
 	colony = Colony.new(world, rng)
 	colony.difficulty = difficulty
@@ -658,7 +687,7 @@ func _new_game(world_seed: int, spawn_x: int, spawn_y: int, gen: int, land: bool
 	raids.set_colony(0, colony.home.x, colony.home.y, 0, 0, tick, false)   # raids.gd H3 founding (inputs on events)
 
 ## new_world's half of _new_game, after the shared start: what new_game sets up besides player 0's colony.
-func _new_empty(spot: Vector2i, rules := {}) -> void:
+func _new_empty(spot: Vector2i, rules := {}, made_civs = null) -> void:
 	land_rules = {"x": spot.x, "y": spot.y, "cit": bool(rules.get("cit", citizens_new_worlds))}
 	sun_on = bool(rules.get("sun", sun_new_worlds))
 	if rules.has("day"):   # another planet of a running game: its calendar is home's (the weather reads it just below)
@@ -668,8 +697,12 @@ func _new_empty(spot: Vector2i, rules := {}) -> void:
 		day_time = posmod(Defs.START_DAY_TIME - Sun.offset(spot.x), Defs.DAY_TICKS)
 	if bool(rules.get("weather", weather_new_worlds)):
 		_wx_start(false)
-	civs = Civs.new()
-	civs.setup_new(seed, world, spot, self)
+	if made_civs != null:
+		civs = made_civs
+		civs._sim = weakref(self)
+	else:
+		civs = Civs.new()
+		civs.setup_new(seed, world, spot, self)
 	civ_war.bind(civs, difficulty)
 	pack = {}
 	_reveal()

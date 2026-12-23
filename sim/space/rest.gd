@@ -39,6 +39,8 @@ const E_HERO := "Your hero has to be on %s for that."
 const E_ROAD := "That road crosses water or a building."
 const E_WAIT := "Too many orders at once. Wait until your town is awake."
 
+static var ahead := true         # off (tests, tools) = a new planet is made in the turn a ship lands on it
+
 ## After the planets have stepped, before the ships move.
 static func tick(u) -> void:
 	for id: int in u.ids:
@@ -60,6 +62,10 @@ static func tick(u) -> void:
 			var rd := Books.Reader.new()
 			rd.start(n.text)
 			u._readers[id] = rd
+	if ahead:                        # asked every tick, of saved rows: a friend who joined or a save from mid-flight starts too
+		for r: Dictionary in u.fleet.rows:
+			if int(r.ph) == Ships.Ph.WAY and not u.bodies.has(int(r.to)):
+				u.ground_ahead(int(r.to))
 	if look:
 		for id: int in u.ids.duplicate():
 			if id != u.HOME and why_awake(u, id) == "":
