@@ -363,6 +363,15 @@ func _settle(sim, a: Dictionary) -> void:
 	_judged(sim, int(a.civ), int(a.pid), -LOOT_HIT)
 	_tell(sim, int(a.civ), int(a.pid), "Everybody heard that you robbed %s. Other people think less of you." % _town(int(a.sid)))
 
+## town_fight.gd _carry: nobody who carried the loot is left. If he had not chosen yet, he has now, and has nothing for it.
+func on_loot_lost(sim, sid: int, pid: int) -> void:
+	if not asks.has(sid) or int(asks[sid].pid) != pid or int(asks[sid].loot) == 0:
+		return
+	var cid := int(asks[sid].civ)
+	asks.erase(sid)
+	_judged(sim, cid, pid, -LOOT_HIT)
+	_tell(sim, cid, pid, "The loot from %s is lost: nobody who carried it is left. People still know that you robbed the town, and think less of you." % _town(sid))
+
 func _keep(sim, a: Dictionary, t: int) -> void:
 	var sid := int(a.sid)
 	var cid := int(a.civ)

@@ -161,6 +161,35 @@ func test_choice(t) -> void:
 	s.civs.layout(sid)
 	t.check(s.state_hash() == h, "looking changes nothing")
 
+## The loot settles the choice: it comes home, or everybody who carried it dies.
+func test_the_loot_settles_it(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	var town: String = s.civs.sets[sid].name
+	t.check(int(s.held_towns.asks[sid].loot) == 1 and s.town_fight.bags.size() == 1, "there is loot: %s" % [s.town_fight.bags])
+	if s.town_fight.bags.is_empty():
+		return
+	var st := _st(s, cid)
+	var b = TF._copy(s)
+	for u in b.town_fight.bags[0].us.duplicate():
+		b.army.kill(u)
+	TF._steps(b, 60)
+	t.check(b.town_fight.bags.is_empty() and not b.held_towns.has_state(), "all dead: the choice is over")
+	t.check(TW._news(b, "The loot from %s is lost" % town) == 1 and TW._news(b, "you robbed %s." % town) == 0, "he is told what happened, once")
+	t.check(_st(b, cid) == maxi(-100, st - Held.LOOT_HIT), "and they know who came: %d, was %d" % [_st(b, cid), st])
+	_same(t, b, "the loot is lost")
+	# Home with a part of it.
+	b = TF._copy(s)
+	var bag: Dictionary = b.town_fight.bags[0]
+	b.town_fight._unload(b, bag, b.players[0], [bag.us[0]])
+	t.check(not bag.got.is_empty() and b.held_towns.keep_refusal(b, 0, sid) == "The loot has left %s. You can not keep the town any more." % town, "some is home: %s" % b.held_towns.keep_refusal(b, 0, sid))
+	TF._steps(b, 60)
+	t.check(not b.held_towns.has_state() and TW._news(b, "you robbed %s." % town) == 1 and TW._news(b, "is lost") == 0, "he has chosen to leave")
+
 func test_capital(t) -> void:
 	var w := _fallen(t, 0)
 	var s = w[0]
@@ -547,11 +576,12 @@ func test_town_on_the_peace_paper(t) -> void:
 static func _theirs(t, s, cid: int, n: int, p: Vector2i) -> Array:
 	var out: Array = []
 	var sq: int = s.army.squads.create(AD.Faction.CIV_FIRST + cid)
-	for i in 900:
-		var x := posmod(p.x + i % 30 - 15, Defs.WORLD_W)
-		var y := p.y + i / 30 - 15
-		if out.size() < n and s.world.passable(x, y):
-			out.append(s.army.spawn("guard", AD.Faction.CIV_FIRST + cid, x * AD.SUB + AD.SUB / 2, y * AD.SUB + AD.SUB / 2, sq))
+	for ring in 20:   # the nearest free tiles first
+		for i in (2 * ring + 1) * (2 * ring + 1):
+			var d := Vector2i(i % (2 * ring + 1) - ring, i / (2 * ring + 1) - ring)
+			var x := posmod(p.x + d.x, Defs.WORLD_W)
+			if out.size() < n and maxi(absi(d.x), absi(d.y)) == ring and s.world.passable(x, p.y + d.y):
+				out.append(s.army.spawn("guard", AD.Faction.CIV_FIRST + cid, x * AD.SUB + AD.SUB / 2, (p.y + d.y) * AD.SUB + AD.SUB / 2, sq))
 	t.check(out.size() == n and out.min() >= 0, "%d of theirs at %s: %s" % [n, p, out])
 	return out
 

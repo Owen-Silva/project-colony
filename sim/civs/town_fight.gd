@@ -573,6 +573,8 @@ func _carry(sim) -> void:
 			left.append(b)
 		elif not b.got.is_empty():
 			sim.diplo._tell(sim, int(b.civ), int(b.pid), "Your soldiers are home from %s with %s." % [civs.sets[int(b.sid)].name, _words(b.got)])
+		elif sim.held_towns != null:   # war-l6: all of them died on the way
+			sim.held_towns.on_loot_lost(sim, int(b.sid), int(b.pid))
 	bags = left
 
 func _drop(sim, b: Dictionary, hold: int) -> void:

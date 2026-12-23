@@ -239,7 +239,7 @@ func _build_paper(f: Dictionary) -> void:
 	_live.Left = _wrap(body, "Left", f.left_text)
 	_gap()
 	_wrap(body, "LootHead", T_LOOT, GOOD)
-	_wrap(body, "LootText", "Your soldiers carry the loot home. The town stays with its people." if f.loot else "There is nothing to carry home. The town stays with its people.")
+	_wrap(body, "LootText", "Your soldiers carry the loot home. The town stays with its people. Once loot reaches home, you have chosen to leave." if f.loot else "There is nothing to carry home. The town stays with its people.")
 	_wrap(body, "LootCost", cost_text(f, f.loot_cost), DIM)
 	_gap()
 	_wrap(body, "KeepHead", T_KEEP, GOOD)
