@@ -318,8 +318,19 @@ static func _things(d: Dictionary) -> Dictionary:
 
 # --- What happens between two trips -------------------------------------------------------------------------------------
 
+## Every colony gets the clock it has between two turns on a machine that plays: one behind its planet's. One that has just
+## been loaded holds 0 until its first turn, and what an edit makes there would be dated from the planet's first day.
+func _clocks() -> void:
+	for m in ms:
+		for id: int in m.ids:
+			if m.awake(id):
+				for p in m.bodies[id].players:
+					if p.colony != null:
+						p.colony.tick = maxi(0, int(m.bodies[id].tick) - 1)
+
 ## The test puts something into the world, on every machine alike.
 func _edit(what: Callable) -> void:
+	_clocks()
 	for m in ms:
 		what.call(m)
 	known = {}
@@ -518,6 +529,7 @@ func _room_again() -> void:
 		return
 	var was: Array = crowd
 	crowd = []
+	_clocks()
 	for m in ms:
 		var c = m.bodies[was[0]].player(was[1]).colony
 		for a in c.agents.duplicate():
