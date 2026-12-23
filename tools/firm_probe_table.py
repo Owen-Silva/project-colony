@@ -49,7 +49,7 @@ def main():
         for t in towns:
             print("%s | %s | %s | %s %s | %s %s %s %s | %s | %s u%s | %s | %s %s %s | %s" % (
                 t["day"], t["makers"], t["upgraded"], t["posts"], t["staff"], t["builders"], t["constr_queue"], t["constr_cap"],
-                t["constr_short"], t["public"], t["unemployed"], t["u_bp"], t["bankrupt"], t["gdp_y"], t["treasury"], t["cpi"], t["projects"]))
+                t["constr_short"], t["public"], t["unemployed"], t["u_bp"], t["bankrupt"], t["gdp_y"], t["treasury"], t["cpi"], t["projects"] + (" | waits " + t["waits"] if "waits" in t else "")))
         for s in scans:
             print("scan day %s started %s: %s" % (s["day"], s["started_next"], s["makers"]))
         print("upgrades %s, days to build %s" % (dict(ups), sorted(lived)))

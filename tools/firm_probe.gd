@@ -71,47 +71,10 @@ func _maker(e, f: int) -> bool:
 
 ## The rule that refuses company f an upgrade now, in the order sim/econ/entry.gd _exp_scan asks them ("ok" = none).
 func _refusal(e, f: int) -> String:
-	var fm = e.firms
-	var en = e.entry
-	var si: int = fm.kind[f]
-	var lv: int = fm.level[f]
-	if int(fm.proj[f]) >= 0:
-		return "building"
-	if lv >= int(fm.s_lvmax[si]):
-		return "top"
-	var over: bool = fm.overstaffed(e.h, f)
-	var forced: bool = over or (int(fm.dir_kind[f]) == fm.DIR_EXPAND and int(fm.gov_bp[f]) >= fm.CONTROL_BP)
-	if not over:
-		if int(fm.age_d[f]) < DE.QUARTER_DAYS:
-			return "young"
-		if not forced and int(fm.util_ema[f]) < Entry.EXP_UTIL_BP:
-			return "unused"
-		if not forced and int(fm.profit_ema[f]) <= 0:
-			return "no_profit"
-	var g: int = fm.s_g[si]
-	var price: int = e.market.prices[g]
-	var vc: int = maxi(1, int(fm.vc_unit[f]))
-	var margin: int = (price - vc) * DE.BP / vc
-	if not forced and int(e.market.short_bp[g]) <= Entry.EXP_SHORT_BP and margin <= Entry.EXP_MARGIN_BP:
-		return "no_demand"
-	var extra: int = fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
-	var units := 0
-	if int(en._left[si]) > 0:
-		units = mini(extra, int(en._left[si]))
-	elif margin > Entry.EXP_MARGIN_BP:
-		units = mini(extra, int(e.market.sales_ema[g]) / (int(en._prod_n[si]) + 2))
-	var capex: int = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
-	var profit: int = units * (mini(price, vc * Entry.P_EXP_CAP_BP / DE.BP) - vc) - capex * fm.dep_q_bp(si) / DE.BP / DE.QUARTER_DAYS
-	if not forced and profit * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - int(en._tax)) / DE.BP <= int(en.hurdle):
-		return "low_return"
-	if maxi(0, e.ledger.bal(DE.ACC_FIRM + f) - fm.reserve(f)) + e.bank.project_limit(capex) < capex:
-		return "no_money"
-	if si == fm._house_si() and not fm.crowded(f):
-		return "beds_free"
-	var gz: int = en._grow_gate(e, f, si, lv)
-	if gz < 0:
-		return "locked"
-	return "ok" if gz == 0 else String(DE.CAUSE_IDS[gz])
+	if not e.entry.has_method("why_not"):
+		return "unknown"      # a tree from before the rule could say it
+	var w: String = e.entry.why_not(e, f)
+	return "ok" if w == "" else w
 
 func _scan(e, d: int) -> void:
 	var n := {}
@@ -222,8 +185,24 @@ func _town(c, e, d: int) -> void:
 		if e.construction._live(p):
 			var key := "%s%s%s" % ["x_" if p.has("x") else "new_", p.state, "_crew" if int(p.crew) > 0 else ""]
 			pr[key] = int(pr.get(key, 0)) + 1
-	print("TOWN seed=%d bp=%d day=%d makers=%s upgraded=%s posts=%d staff=%d builders=%d constr_queue=%d constr_cap=%d constr_short=%d projects=%s public=%d/%d unemployed=%d/%d u_bp=%d bankrupt=%d gdp_y=%d treasury=%d cpi=%d pop=%d" % [
+	# What every upgrade of a maker waits for: a builder (no crew of its own, no builder company working), materials
+	# (done all that those on site allow), people (a crew it cannot fill), else it is being built or in a builder's queue.
+	var ww := {"no_builders": 0, "no_materials": 0, "no_people": 0, "queue": 0, "building": 0}
+	for f in int(fm.n):
+		var p = e.construction._by_pid.get(int(fm.proj[f])) if int(fm.proj[f]) >= 0 else null
+		if p == null or not p.has("x") or not e.construction._live(p) or int(fm.status[f]) != DE.FS_ACTIVE or not _maker(e, f):
+			continue
+		var own: bool = int(p.crew) > 0
+		if not own and int(p.contractor) < 0 and fm.active_in(e.construction._si_builder) == 0:
+			ww.no_builders += 1
+		elif int(p.done_mh) + 1000 > int(p.work_h) * maxi(int(p.materials_bp), 1000) / 10 and int(p.materials_bp) < DE.BP:
+			ww.no_materials += 1
+		elif own:
+			ww["building" if not fm.has_method("crew_hands") or fm.crew_hands(f) > 0 else "no_people"] += 1
+		else:
+			ww.queue += 1
+	print("TOWN seed=%d bp=%d day=%d makers=%s upgraded=%s posts=%d staff=%d builders=%d constr_queue=%d constr_cap=%d constr_short=%d projects=%s public=%d/%d unemployed=%d/%d u_bp=%d bankrupt=%d gdp_y=%d treasury=%d cpi=%d pop=%d waits=%s" % [
 		cfg.seed, cfg.bp, d, str(Array(lv).slice(1)).replace(" ", ""), str(Array(up).slice(1)).replace(" ", ""), posts, staff,
 		fm.active_in(e.construction._si_builder), e.construction.queue_h(), e.construction.capacity_h(),
 		e.market.short_bp[e.construction._cg], str(pr).replace(" ", ""), pub, pubw, lf - emp, lf, e.indicator(DE.Ind.U_BP), broke,
-		e.indicator(DE.Ind.GDP_Y) / 1000, e.indicator(DE.Ind.TREASURY) / 1000, e.indicator(DE.Ind.CPI), e.indicator(DE.Ind.POP)])
+		e.indicator(DE.Ind.GDP_Y) / 1000, e.indicator(DE.Ind.TREASURY) / 1000, e.indicator(DE.Ind.CPI), e.indicator(DE.Ind.POP), str(ww).replace(" ", "").replace("\"", "")])
