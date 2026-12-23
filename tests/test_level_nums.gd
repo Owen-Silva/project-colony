@@ -193,3 +193,26 @@ func test_level_nums_fire_by_level(t) -> void:
 	b1["up"] = 2
 	Levels.finish_upgrade(s.colony, b1)
 	t.check(not Hazards.can_burn(b1), "nor does the first one at level 2")
+
+func test_level_nums_refund_by_level(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	var c = s.colony
+	c.tech.unlock_all()
+	var big = _grown(s, "warehouse", 2)
+	var b = _grown(s, "sawmill", 3)
+	t.check(big != null and b != null, "a warehouse and a sawmill")
+	if big == null or b == null:
+		return
+	for r in Defs.RES_COUNT:
+		c.stock[r] = 0
+	var want: Array = Levels.cost("sawmill", 3)
+	var one: Array = Defs.bdef("sawmill").cost
+	var before: Array = Array(c.stock)
+	_eq(t, c.deconstruct(int(b.id)), "", "a level 3 sawmill comes down")
+	var more := 0
+	for r in Defs.RES_COUNT:
+		var got: int = int(c.stock[r]) - int(before[r])
+		_eq(t, got, int(want[r]) * Defs.DECONSTRUCT_REFUND_PCT / 100, "refund of good %d" % r)
+		more += got - int(one[r]) * Defs.DECONSTRUCT_REFUND_PCT / 100
+	t.check(more > 0, "that is more than a level 1 sawmill gives (%d more)" % more)

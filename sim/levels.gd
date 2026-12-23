@@ -460,6 +460,11 @@ static func burns(b: Dictionary) -> bool:
 		return not bool(Defs.row_lv(kind).get("fireproof", false)) and bool(Defs.row_lv(kind).get("wood", false))
 	return Defs.burns(fk if fk != "" else kind)
 
+## Everything building `b` cost at its own level (placed there or grown step by step: the same sum); a bridge its own,
+## a building without "lv" its kind's.
+static func cost_of(b: Dictionary) -> Array:
+	return cost(String(b.kind), int(b.lv)) if b.has("lv") else Defs.cost_of(b)
+
 ## The art key for a level: "homes_5", "works_4:sawmill" (the drawer adds the kind's sign / emblem).
 static func look(b: Dictionary) -> String:
 	var kind := String(b.get("kind", ""))

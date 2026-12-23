@@ -1768,7 +1768,7 @@ func deconstruct(id: int) -> String:
 		Levels.cancel_upgrade(self, b)   # v0.2.4 LV-B: the step's goods go back first, then the old lot comes down
 	_release_all_for(id)
 	var back := Defs.zeros()
-	var cost: Array = Defs.cost_of(b)
+	var cost: Array = Levels.cost_of(b)   # level-nums: what was paid up to its own level
 	var pct: int = 0 if int(b.get("eo", 0)) > 0 else Defs.DECONSTRUCT_REFUND_PCT   # (a closed company's: the state never paid for it)
 	for r in Defs.RES_COUNT:
 		back[r] = int(cost[r]) * pct / 100 + b.out[r] + b.inp[r]
