@@ -569,7 +569,7 @@ func _switch() -> void:
 			print("FLYQA note after %d switches: planet %d, %d nodes" % [i - 5, main.space_ui.here(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))])
 		if i == 5:
 			await _still()
-			k0 = _kinds(get_tree().root)
+			k0 = _kinds(root)
 			n0 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 			o0 = int(Performance.get_monitor(Performance.OBJECT_COUNT))
 			m0 = OS.get_static_memory_usage()
@@ -596,7 +596,7 @@ func _switch() -> void:
 		check("one switch is under 250 ms", slow[99] < 250.0, "%.1f" % slow[99])
 		var n1 := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 		var m1 := OS.get_static_memory_usage()
-		var k1 := _kinds(get_tree().root)
+		var k1 := _kinds(root)
 		for k in k1.merged(k0):
 			if absi(int(k1.get(k, 0)) - int(k0.get(k, 0))) >= 5:
 				print("FLYQA note nodes of kind %s: %d to %d" % [k, int(k0.get(k, 0)), int(k1.get(k, 0))])
