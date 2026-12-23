@@ -51,6 +51,9 @@ OLD = [
     ("j4 rows", "a planet sleeps in the middle of a fight in a town", R, "if not s.town_fight.rows.is_empty():", "if false:", J, "test_join_what_a_town_fight_keeps_awake"),
     ("j4 bags", "a planet sleeps while soldiers carry goods home", R, "for b in s.town_fight.bags:", "for b in []:", J, "test_join_what_a_town_fight_keeps_awake"),
     ("j5", "the calm after a knock-out stays at the home of a hero who flew off", "sim/creatures.gd", "if not sim.players[pid].present:   # SPACE: his place", "if false:   # SPACE: his place", J, "test_join_the_calm_goes_with_the_hero"),
+    ("t2", "the trips test looks for a town's order on the ships' list", "tests/test_space_trips.gd", "([1, 0] if String(cmd.type) in ms[0].SHIP_ORDERS else [0, 1])", "[1, 0]", "test_space_tripcheck", "test_tripcheck_a_town_order_that_waited"),
+    ("t3", "a town's order is lost when its planet wakes", R, "if _road_ok(u, got.sim, cmd):", "if _road_ok(u, got.sim, cmd) and String(cmd.type) in u.SHIP_ORDERS:", "test_space_tripcheck", "test_tripcheck_a_town_order_wakes_and_is_done"),
+    ("t4", "the trips test calls every town order a change", "tests/test_space_trips.gd", '_known().hash["planet %d" % body] = _idle_hash(s)', "pass", "test_space_tripcheck", "test_tripcheck_a_town_order_that_waited"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]

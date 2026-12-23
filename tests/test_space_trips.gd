@@ -21,6 +21,7 @@ const RestTest = preload("res://tests/test_space_rest.gd")
 const PLAYERS := 3
 const TRIPS := 1000
 const ROUNDS := 30000
+const SILLY := 8                       # one turn in so many gives an order without looking first: most of those are refused
 const STAYS := 40                      # rounds a friend's machine is compared before it goes on alone
 
 var t
@@ -135,22 +136,54 @@ func _order(op: String, cmd: Dictionary, pid: int, body: int) -> bool:
 	if (ms[0].naps[body].held as Array).is_empty():
 		return false
 	_wake(body)
-	# The planet handed the order over: it is on the list now and leaves it with its turn, refused or not. So the world
-	# before it is compared as if the list were empty, or every refusal would look like a change.
-	if ms[0]._orders.size() != 1:
-		_wrong("%d orders wait after the planet woke for one" % ms[0]._orders.size())
+	if ms[0].asleep(body):
+		return false
+	# The planet handed the order over: a ship's order is on the game's list now, a town's on the planet's own. It leaves
+	# that list with its turn, refused or not. So the world before it is compared as if both were empty, or every refusal
+	# would look like a change.
+	var s = ms[0].bodies[body]
+	var waits := [ms[0]._orders.size(), s.pending_count()]
+	if waits != ([1, 0] if String(cmd.type) in ms[0].SHIP_ORDERS else [0, 1]):
+		_wrong("%s: after the planet woke for one order %d wait for ships and %d for its towns" % ([op] + waits))
 	_known().hash["orders that wait"] = hash(Rest.texts([]))
+	_known().hash["planet %d" % body] = _idle_hash(s)
 	_ask_first(op, cmd, pid, body)
-	return _act(op, func(m): m.apply_due())
+	var had := _auto(ms[0], pid, body)
+	var done := _act(op, func(m): m.apply_due())
+	if String(cmd.type) == "auto_assign":
+		_obeyed(cmd, pid, body, had)
+	return done
 
-## Why a launch will be refused, counted. The question is put to one machine only: if it wrote anything, _same would tell.
+## The planet's hash as if no order waited there.
+static func _idle_hash(s) -> int:
+	var q: Array = s._queue
+	s._queue = []
+	var h: int = s.state_hash()
+	s._queue = q
+	return h
+
+static func _auto(u, pid: int, body: int) -> bool:
+	var p = u.bodies[body].player(pid)
+	return p != null and p.colony != null and p.colony.auto_assign
+
+## A town order that waited has had its turn: the town has the setting it asked for, on every machine, and nothing waits.
+func _obeyed(cmd: Dictionary, pid: int, body: int, had: bool) -> void:
+	var may: bool = not cmd.on or ms[0].bodies[body].player(pid).colony.tech.rule_unlocked("logistics")
+	var want: bool = cmd.on if may else had
+	for m in ms:
+		if _auto(m, pid, body) != want or m.bodies[body].pending_count() != 0:
+			_wrong("the town order of player %d (%s) was lost: it is %s, %d still wait" % [pid, cmd.on, _auto(m, pid, body), m.bodies[body].pending_count()])
+	if want != had:
+		_did("town obeyed")
+
+## Why a load or a launch will be refused, counted. The question is put to one machine only: if it wrote anything, _same would tell.
 func _ask_first(op: String, cmd: Dictionary, pid: int, body: int) -> void:
-	if not op in ["launch", "sent on"]:
+	if not op in ["load", "launch", "sent on"]:
 		return
 	var u = ms[0]
 	var pad := int(cmd.pad)
-	var why := Flights.launch_error(u, pid, body, pad, int(cmd.to))
-	if why == "" and (int(cmd.x) != -1 or int(cmd.y) != -1):
+	var why := _load_error(u, pid, body, pad, cmd.want) if op == "load" else Flights.launch_error(u, pid, body, pad, int(cmd.to))
+	if op != "load" and why == "" and (int(cmd.x) != -1 or int(cmd.y) != -1):
 		var r := Flights.waiting(u, pid, pad)
 		if r.is_empty():
 			r = Flights.standing(u, pid, body, pad)
@@ -159,6 +192,28 @@ func _ask_first(op: String, cmd: Dictionary, pid: int, body: int) -> void:
 		if not whys.has(op):
 			whys[op] = {}
 		whys[op][why] = int(whys[op].get(why, 0)) + 1
+
+## Why nobody and nothing of `want` gets aboard, "" = it does.
+static func _load_error(u, pid: int, body: int, pad: int, want: Dictionary) -> String:
+	var why := Flights.pad_error(u, pid, body, pad)
+	if why != "":
+		return why
+	var s = u.bodies[body]
+	var c = s.player(pid).colony if s.player(pid) != null else null
+	var l: Dictionary = Flights.standing(u, pid, body, pad).get("load", {})
+	var ids := Manifest._ids(want.get("people", []))
+	var sqs := Manifest._ids(want.get("squads", []))
+	var goods := Manifest._goods(want.get("goods", []))
+	if want.get("hero") == true and (l.has("hero") or u.where(pid) != body):
+		return Manifest.E_HERO
+	if ids.is_empty() and sqs.is_empty() and goods.is_empty():
+		return "" if want.get("hero") == true else Manifest.E_NOTHING
+	if c == null:
+		return Manifest.E_NO_TOWN
+	why = Manifest._people_error(c, ids, l)
+	if why == "":
+		why = Manifest._squads_error(s, c, pid, sqs, l)
+	return why if why != "" else Manifest._goods_error(c, goods, l)
 
 ## The planet wakes: it has what it had, and what its towns did meanwhile as the news tell it.
 func _wake(id: int) -> void:
@@ -275,6 +330,8 @@ func _supply() -> void:
 					_edit(func(m): _build(m.bodies[id], pid, "warehouse"))
 					_edit(func(m): _build(m.bodies[id], pid, Pad.KIND))
 				_edit(func(m): _fill(m, id, pid))
+			if id != u.HOME and not c.tech.rule_unlocked("logistics") and rng.randi_range(0, 9) == 0:
+				_edit(func(m): m.bodies[id].player(pid).colony.tech.unlock("logistics"))      # the town order of _nights needs it
 			if p.present and rng.randi_range(0, 19) == 0:
 				var good: String = Defs.RES_IDS[rng.randi_range(0, 6)]
 				var many := rng.randi_range(1, 9)
@@ -323,7 +380,7 @@ static func _tell(u, cmd: Dictionary) -> void:
 func _nights(to: int) -> void:
 	var u = ms[0]
 	if u.awake(to):
-		if int(Rest._row(u, to).stay) > u.tick and rng.randi_range(0, 3) == 0:
+		if int(Rest._row(u, to).stay) > u.tick and rng.randi_range(0, 1) == 0:
 			_edit(func(m): Rest._row(m, to).stay = m.tick)         # as if its minute were over
 		if rng.randi_range(0, 1) == 0 and Rest.why_awake(u, to) == "":
 			_act("sleeps", func(m): Rest.put_to_sleep(m, to))
@@ -332,7 +389,7 @@ func _nights(to: int) -> void:
 			var more := rng.randi_range(0, 2 * Defs.DAY_TICKS)
 			_edit(func(m): m.naps[to].since = maxi(0, int(m.naps[to].since) - more))
 		var pid := rng.randi_range(0, PLAYERS - 1)
-		if rng.randi_range(0, 7) == 0 and u.online(pid):
+		if rng.randi_range(0, 3) == 0 and u.online(pid):
 			_order("town order", RestTest._order(to, rng.randi_range(0, 1) == 0, pid), pid, to)
 
 # --- The trips -----------------------------------------------------------------------------------------------------------
@@ -342,6 +399,25 @@ func _want(body: int, pid: int) -> Dictionary:
 	if s == null:
 		return {"goods": [[Defs.Res.BREAD, rng.randi_range(1, 20)]]}
 	return ShipTest._want(s, pid, rng)
+
+## What a player who looks first loads: only what the ship will take. {} = there is nothing for it here.
+func _fit(body: int, pid: int, pad: int) -> Dictionary:
+	var u = ms[0]
+	var want := _want(body, pid)
+	if not u.awake(body):
+		return want                     # nobody can look: the order waits for the planet
+	var out := {}
+	for k: String in ["hero", "people", "squads"]:
+		if want.has(k) and _load_error(u, pid, body, pad, {k: want[k]}) == "":
+			out[k] = want[k]
+	for g: Array in want.get("goods", []) + [[Defs.Res.BREAD, 5]]:
+		if not out.has("goods") and int(g[1]) > 0 and _load_error(u, pid, body, pad, {"goods": [g]}) == "":
+			out["goods"] = [g]
+	return out
+
+## A ship that can't fly again: its rocket is gone or its fuel is used, and storage has no room for the rest of its load.
+static func _stuck(r: Dictionary) -> bool:
+	return int(r.ph) == Ships.Ph.LOADING and int(r.get("pad", 0)) < 0 and int(r.get("fuel", 0)) == 0
 
 ## A place for ship r on planet `to`: mostly a good one. (-1, -1) = he picks none.
 func _place(r: Dictionary, to: int) -> Vector2i:
@@ -370,7 +446,7 @@ func _crowd(body: int, pid: int) -> void:
 	_edit(func(m): ShipTest._grow(m.bodies[body], pid, more))
 
 func _room_again() -> void:
-	if crowd.is_empty() or rng.randi_range(0, 3) > 0 or not ms[0].awake(crowd[0]):
+	if crowd.is_empty() or rng.randi_range(0, 11) > 0 or not ms[0].awake(crowd[0]):
 		return
 	var was: Array = crowd
 	crowd = []
@@ -390,7 +466,7 @@ func _arrive(r: Dictionary) -> void:
 	var c: Dictionary = r.load
 	var had := {"people": (c.get("people", []) as Array).size(), "squads": (c.get("squads", []) as Array).size(),
 		"soldiers": Manifest.soldiers_in(c), "goods": Manifest.goods_in(c), "heroes": 1 if c.has("hero") else 0}
-	if had.heroes == 1 and had.people + had.squads > 0 and rng.randi_range(0, 5) == 0:
+	if had.people + had.squads > 0 and rng.randi_range(0, 2 if had.heroes == 1 else 11) == 0:
 		_crowd(to, int(r.pid))
 	_act("arrives", func(m): F._arrive(m, id))
 	if had.heroes == 1 and u.where(int(r.pid)) == to and not u.fleet.ship(id).is_empty() and int(u.fleet.ship(id).ph) == Ships.Ph.WAY:
@@ -402,15 +478,15 @@ func _arrive(r: Dictionary) -> void:
 		if not u.online(int(r.pid)):
 			_did("landed offline")
 
+## One player's turn. He looks before he gives an order, as the ship menu makes him: he loads a rocket that is ready, leaves
+## with what is aboard, and empties a ship without fuel. One turn in SILLY he does not look.
 func _turn(pid: int, to: int) -> void:
 	var u = ms[0]
 	var rows: Array = u.fleet.rows.filter(func(r): return int(r.pid) == pid)
 	var on: bool = u.online(pid)
-	if on and (rows.is_empty() or (rows.size() < 3 and rng.randi_range(0, 2) == 0)):
-		var body: int = to if u.awake(to) and u.population(pid, to) >= 0 and rng.randi_range(0, 2) == 0 else u.HOME
-		var pads := Pad.of(u.bodies[body], pid)
-		if not pads.is_empty():
-			_order("load", Commands.space_load(0, pads[0], _want(body, pid)), pid, body)
+	var silly := rng.randi_range(0, SILLY - 1) == 0
+	var busy: int = rows.filter(func(r): return int(r.ph) == Ships.Ph.WAY or not (r.load as Dictionary).is_empty() and not _stuck(r)).size()
+	if on and (rows.is_empty() or (busy < 3 and rows.size() < 9 and rng.randi_range(0, 2) == 0)) and _new_ship(pid, to, silly):
 		return
 	if rows.is_empty():
 		return
@@ -418,23 +494,9 @@ func _turn(pid: int, to: int) -> void:
 	var id := int(r.id)
 	var k := rng.randi_range(0, 99)
 	if int(r.ph) == Ships.Ph.LOADING:
-		if not on:
-			return
-		var body := int(r.from)
-		var pad := int(r.pad)
-		var there: int = u.HOME if body == to else to
-		if k < 25:
-			_order("load", Commands.space_load(0, pad, _want(body, pid)), pid, body)
-		elif k < 40:
-			_order("unload", Commands.space_unload(0, pad), pid, body)
-		elif k < 43 and pad > 0:
-			_act("rocket gone", func(m):
-				m.bodies[body].player(pid).colony.building(pad).erase("rk")
-				Flights.fly(m))
-		else:
-			var at := _place(r, there)
-			_order("launch", Commands.space_launch(0, pad, there, at.x, at.y), pid, body)
-	elif on and u.fleet.phase(r, u.tick) == Ships.Ph.WAITING and k < 40:
+		if on:
+			_on_ground(r, u.HOME if int(r.from) == to else to, silly)
+	elif on and u.fleet.phase(r, u.tick) == Ships.Ph.WAITING and k < 60:
 		var there: int = u.HOME if int(r.to) == to else to
 		var at := _place(r, there)
 		_order("sent on", Commands.space_launch(0, -id, there, at.x, at.y), pid, u.HOME)
@@ -446,11 +508,63 @@ func _turn(pid: int, to: int) -> void:
 			_act("lost", func(m): Flights.lose(m, id), gone)
 		elif k < 10 and on:
 			_order("name", Commands.space_name(0, id, ["Dawn", "Old Tom", "  ", "Kite 2"][rng.randi_range(0, 3)]), pid, u.HOME)
-		elif k < 45 and on:
+		elif k < 30 and on:
 			var at := _place(r, int(r.to))
 			_order("land", Commands.space_land(0, id, at.x, at.y), pid, u.HOME)
 		else:
 			_arrive(r)
+
+## A rocket on one of his pads is loaded. -> false when he sees that none is ready, or nothing to send.
+func _new_ship(pid: int, to: int, silly: bool) -> bool:
+	var u = ms[0]
+	var body: int = to if u.awake(to) and u.population(pid, to) >= 0 and rng.randi_range(0, 2) == 0 else u.HOME
+	var pads := Pad.of(u.bodies[body], pid)
+	if not silly:
+		pads = pads.filter(func(b): return Flights.standing(u, pid, body, b).is_empty() and Flights.pad_error(u, pid, body, b) == "")
+	if pads.is_empty():
+		return false
+	var want := _want(body, pid) if silly else _fit(body, pid, pads[0])
+	if want.is_empty() and not silly:
+		return false
+	_order("load", Commands.space_load(0, pads[0], want), pid, body)
+	return true
+
+## An order for his ship r that stands on a planet; `there` is the other one.
+func _on_ground(r: Dictionary, there: int, silly: bool) -> void:
+	var u = ms[0]
+	var pid := int(r.pid)
+	var body := int(r.from)
+	var pad := int(r.pad)
+	var empty: bool = (r.load as Dictionary).is_empty()
+	var k := rng.randi_range(0, 99)
+	var what := "launch"
+	if k < 20:
+		what = "load"
+	elif k < 28:
+		what = "unload"
+	elif k < 32 and pad > 0:
+		what = "rocket gone"
+	if not silly:
+		if _stuck(r):
+			what = "unload"
+		elif empty:
+			what = "load"
+		elif what == "launch" and u.awake(body) and Flights.launch_error(u, pid, body, pad, there) != "":
+			what = "load" if k < 60 else "unload"      # nobody aboard who can found a town, or the town there is full
+	match what:
+		"load":
+			var want := _want(body, pid) if silly else _fit(body, pid, pad)
+			if silly or not want.is_empty():
+				_order("load", Commands.space_load(0, pad, want), pid, body)
+		"unload":
+			_order("unload", Commands.space_unload(0, pad), pid, body)
+		"rocket gone":
+			_act("rocket gone", func(m):
+				m.bodies[body].player(pid).colony.building(pad).erase("rk")
+				Flights.fly(m))
+		"launch":
+			var at := _place(r, there)
+			_order("launch", Commands.space_launch(0, pad, there, at.x, at.y), pid, body)
 
 func test_trips_a_thousand_with_three_players(p_t) -> void:
 	t = p_t
@@ -502,6 +616,6 @@ func test_trips_a_thousand_with_three_players(p_t) -> void:
 	print("SPACEWIRE TRIPS digest=%d lost or doubled=%d" % [dig, bad])
 	t.check(int(n.get("trips", 0)) >= TRIPS, "only %d trips" % int(n.get("trips", 0)))
 	for k: String in ["sleeps", "wakes", "machines joined", "hosts changed", "lost", "rocket gone", "leaves in the ship", "joins in the ship",
-			"hero alone", "sent on", "landed offline", "landed people", "landed squads", "landed goods", "landed heroes", "launch refused", "load refused"]:
+			"hero alone", "sent on", "town obeyed", "order that waits", "unload", "land", "name", "landed offline", "landed people", "landed squads", "landed goods", "landed heroes", "launch refused", "load refused"]:
 		t.check(int(n.get(k, 0)) >= 10, "too few of '%s': %d" % [k, int(n.get(k, 0))])
 	ms = []
