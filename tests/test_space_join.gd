@@ -11,6 +11,10 @@ const Z = preload("res://tests/test_space_rest.gd")
 const TT = preload("res://tests/test_town_fight.gd")
 const TW = preload("res://tests/test_civ_war.gd")
 const Town = preload("res://tests/test_space_town.gd")
+const Rest = preload("res://sim/space/rest.gd")
+const Universe = preload("res://sim/space/universe.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Lockstep = preload("res://net/lockstep.gd")
 
 ## Player 0 on planet `to`, at war with a civ there, 24 soldiers of his `off` tiles outside its first town.
 ## -> [universe, planet, civ, settlement, squads]
@@ -114,3 +118,66 @@ func test_join_the_calm_goes_with_the_hero(t) -> void:
 	c.x = at.x
 	c.y = at.y
 	t.check(not cr._leave_alone(s, c), "nobody there to keep off from")
+
+## Lane join-hitch loads a joiner's game in parts, over several frames. A game with another planet, awake or asleep, comes
+## out of the parts as it comes out of one go, and the host goes on with the very game it sent.
+func test_join_in_parts_with_a_planet(t) -> void:
+	for sleeps in [false, true]:
+		var what := "asleep" if sleeps else "awake"
+		var g := Z._away(not sleeps)
+		var u = g[0]
+		var to: int = g[1]
+		if sleeps:
+			Z._steps(u, Rest.LOOK)
+		t.check(u.asleep(to) == sleeps and u.bodies.has(to) != sleeps, "setup: the planet is %s" % what)
+		var text := SaveSystem.to_json(u, 1)
+		var whole = Universe.new()
+		t.check(SaveSystem.from_json(text, whole) == "", "%s: loads in one go" % what)
+		var got: Array = SaveSystem.unpack(JSON.parse_string(text))
+		t.check(got[0] == "", "%s: unpacks (%s)" % [what, got[0]])
+		if got[0] != "":
+			continue
+		var parts = Universe.new()
+		var n := 1
+		while parts.load_step(got[1], n - 1):
+			n += 1
+		t.check(n >= (5 if sleeps else 9), "%s: in %d parts" % [what, n])
+		t.check(parts.bodies.has(to) != sleeps and parts.asleep(to) == sleeps, "%s: the planet is there" % what)
+		t.check(F._hash(parts) == F._hash(u) and F._hash(whole) == F._hash(u), "%s: the same game" % what)
+		t.check(SaveSystem.to_json(parts, 1) == SaveSystem.to_json(whole, 1), "%s: the same text" % what)
+		Z._steps(parts, 90)
+		Z._steps(whole, 90)
+		t.check(F._hash(parts) == F._hash(whole), "%s: the same 90 ticks on" % what)
+		_host_in_parts(t, u, to, what)
+
+## A host whose reload is spread over frames, as in a real game: Sam comes, his world is made while the turns hold.
+func _host_in_parts(t, u, to: int, what: String) -> void:
+	var host = Lockstep.new()
+	host.spread = true
+	host.adaptive = false
+	host.turns_per_advance = 1
+	var sent: Array = []
+	host.snapshot_out.connect(func(_slots, _turn, text):
+		sent.append([text, F._hash(host.uni), host.uni]))
+	host.start_host(u, "Host")
+	for q in range(1, u.home.players.size()):
+		if u.online(q):
+			host.host_sys(Commands.player_offline(0, q))
+	host.host_add_player(1, "Sam", 1)
+	var held := 0
+	for i in 20000:
+		if not sent.is_empty() or host.stopped != "":
+			break
+		if host.loading():
+			held += 1
+			OS.delay_usec(500)
+		host.advance(Lockstep.TURN_DT)
+	t.check(host.stopped == "" and sent.size() == 1 and held > 0, "%s: sent after %d frames of loading '%s'" % [what, held, host.stopped])
+	if sent.size() == 1:
+		var v = Universe.new()
+		t.check(SaveSystem.from_json(sent[0][0], v) == "" and F._hash(v) == sent[0][1], "%s: Sam has the host's game" % what)
+		t.check(sent[0][2] != u and (v.bodies.has(to) or v.asleep(to)), "%s: the host reloaded his own, planet and all" % what)
+	host.stop()
+	for sg in host.get_signal_list():
+		for c in host.get_signal_connection_list(sg.name):
+			host.disconnect(sg.name, c.callable)
