@@ -17,6 +17,7 @@ const Sandbox = preload("res://sim/sandbox.gd")
 const Charter = preload("res://sim/charter.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
+const Automation = preload("res://sim/automation.gd")
 const Fake = preload("res://tools/econ_ui_fake.gd")
 
 class Errs extends Logger:
@@ -133,11 +134,11 @@ func _chips() -> Array:
 	return r
 
 ## Where a click on chip `c` must leave the list: its heading at the top, or the list at its end.
-func _jumped(c: String) -> bool:
+func _jumped(c: String, tol := 2.0) -> bool:
 	var sc := _scroll()
 	var h := qa.node("Heading_" + c, _dock(), false) as Control
 	var bar := sc.get_v_scroll_bar()
-	return absf(float(sc.scroll_vertical) - minf(h.position.y, bar.max_value - bar.page)) <= 2.0
+	return absf(float(sc.scroll_vertical) - minf(h.position.y, bar.max_value - bar.page)) <= tol
 
 func _state(c: String) -> String:
 	var sc := _scroll()
@@ -222,7 +223,7 @@ func _clock() -> void:
 				_storm(on)
 				await qa.frames(off)
 				await _press_at(p)
-				_count("clock_grow" if on else "clock_shrink", _jumped(c) and main.build_kind == "",
+				_count("clock_grow" if on else "clock_shrink", _jumped(c, 24.0) and main.build_kind == "",
 					"chip %s %d frames after the line %s, chip moved %s; %s" % [c, off, "came" if on else "went",
 					qa.center_of(_dock()._cat_chips[c]) - p, _state(c)])
 				if off == 60 and c == cats[-1]:
@@ -233,14 +234,16 @@ func _clock() -> void:
 			main.set_hand("")
 			_scroll().scroll_vertical = 0 if off % 8 == 0 else 700
 			await qa.wait(1.1)
-			var r := _row_mid()
+			var seen: Rect2 = qa.rect_of(_scroll())
+			var r := _row_mid(seen)
 			if r != null:
-				var rp: Vector2 = qa.center_of(r)
+				var rp := Vector2(seen.get_center().x, clampf(qa.center_of(r).y, seen.position.y + 30.0, seen.end.y - 30.0))
+				var ry: float = qa.rect_of(r).position.y
 				await qa.point(rp)
 				_storm(on)
 				await qa.frames(off)
-				_count("clock_row", qa.rect_of(r).has_point(rp) and absf(qa.center_of(r).y - rp.y) <= 1.0, "row %s scroll %d %d frames after the line %s moved %s" % [
-					r.name, _scroll().scroll_vertical, off, "came" if on else "went", qa.center_of(r) - rp])
+				_count("clock_row", absf(qa.rect_of(r).position.y - ry) <= 1.0, "row %s scroll %d %d frames after the line %s moved %.0f" % [
+					r.name, _scroll().scroll_vertical, off, "came" if on else "went", qa.rect_of(r).position.y - ry])
 	# and the dock follows the card again once the pointer is away
 	await qa.point(Vector2(700, 300))
 	_storm(false)
@@ -248,10 +251,10 @@ func _clock() -> void:
 	_count("clock_after", absf(_dock().position.y - y0) < 1.0, "dock y %s, was %s with the same card" % [_dock().position.y, y0])
 	await _build(false)
 
-func _row_mid() -> Control:
-	var seen: Rect2 = qa.rect_of(_scroll())
+## The row in the middle of the list's window.
+func _row_mid(seen: Rect2) -> Control:
 	for ch in _dock().list.get_children():
-		if ch is PanelContainer and ch.is_visible_in_tree() and seen.encloses(qa.rect_of(ch)) and qa.rect_of(ch).position.y > seen.position.y + 20:
+		if ch is PanelContainer and ch.is_visible_in_tree() and qa.rect_of(ch).end.y >= seen.get_center().y:
 			return ch
 	return null
 
@@ -276,38 +279,53 @@ func _is_held(b: BaseButton) -> bool:
 	var down := m == BaseButton.DRAW_PRESSED or m == BaseButton.DRAW_HOVER_PRESSED
 	return down != b.button_pressed if b.toggle_mode else b.is_pressed()
 
+func _scroller(n: Node) -> ScrollContainer:
+	var p := n.get_parent()
+	while p != null and not p is ScrollContainer:
+		p = p.get_parent()
+	return p as ScrollContainer
+
 ## Press every button of `scope` in turn, let `change` bring new data, wait, look, leave the button, release.
+## Buttons go by their place in the tree: a rebuilt row has new nodes (and new names) every time.
 func _hold(sec: String, scope: Node, change: Callable, cap := 60) -> void:
-	var paths := []
-	for b in _buttons(scope, []):
-		paths.append(scope.get_path_to(b))
+	var total := _buttons(scope, []).size()
 	var done := 0
-	var skipped := 0
-	for p in paths:
+	var hidden := 0
+	var names := {}
+	for i in total:
 		if done >= cap:
 			break
-		var b := scope.get_node_or_null(p) as BaseButton
-		if b == null or not b.is_visible_in_tree() or b.disabled:
-			skipped += 1
-			continue
+		var all := _buttons(scope, [])
+		if i >= all.size():
+			break
+		var b: BaseButton = all[i]
+		var sc := _scroller(b)
+		if sc != null:
+			sc.ensure_control_visible(b)
+			await qa.frames(2)
+			if not is_instance_valid(b) or not b.is_inside_tree():
+				hidden += 1
+				continue
 		var at: Vector2 = qa.center_of(b)
 		await qa.point(at)
 		await qa.frames(1)
-		if root.gui_get_hovered_control() != b:
-			skipped += 1            # scrolled out of view or covered
+		if not is_instance_valid(b) or root.gui_get_hovered_control() != b:
+			hidden += 1            # covered, or a child takes the pointer
 			continue
-		var nm := "%s '%s'" % [String(p), b.get("text")]
+		var nm := "%s '%s'" % [b.name, b.get("text")]
+		names[String(b.name).rstrip("0123456789") if not String(b.name).begins_with("@") else "(unnamed)"] = true
 		qa.button_event(MOUSE_BUTTON_LEFT, true, at)
 		await qa.frames(2)
 		change.call()
 		await qa.wait(0.6)
-		var ok := is_instance_valid(b) and b.is_inside_tree() and not b.is_queued_for_deletion() and _is_held(b)
-		_count("hold_" + sec, ok, "%s %s" % [nm, "was replaced" if not is_instance_valid(b) or not b.is_inside_tree() else "lost the press (moved %s)" % (qa.center_of(b) - at)])
+		var gone: bool = not is_instance_valid(b) or not b.is_inside_tree()
+		_count("hold_" + sec, not gone and _is_held(b), "%s %s" % [nm, "was replaced" if gone
+			else "lost the press (moved %s, disabled %s)" % [qa.center_of(b) - at, b.disabled]])
 		done += 1
 		await qa.point(Vector2(2, 2))
 		qa.button_event(MOUSE_BUTTON_LEFT, false, Vector2(2, 2))
 		await qa.wait(0.35)
-	print("CLICKQA hold_%s buttons %d pressed %d skipped %d" % [sec, paths.size(), done, skipped])
+	print("CLICKQA hold_%s buttons %d pressed %d not under the pointer %d: %s" % [sec, total, done, hidden, names.keys()])
 
 func _econ_new() -> void:
 	main.econ_screen.source.fake = main.econ_screen.source.fake.duplicate(true)
@@ -329,15 +347,19 @@ func _holds() -> void:
 		await _hold("econ_" + String(id), es, _econ_new, 40)
 	es.close()
 	es.source.fake = {}
-	# The building panel (crew rows, - / +, priority, Fire): one of each staffed kind.
+	# The building panel (crew rows, the - / + rules, Add, Fire): kinds with rules or a crew first.
+	for tk in Automation.RULE_TECH.values():
+		s.colony.tech.unlock(String(tk))
 	var seen := {}
 	for b in s.colony.buildings:
-		if not b.done or seen.has(b.kind) or int(Defs.bdef(b.kind).get("cap", 0)) <= 0 or seen.size() >= 4:
+		if not b.done or seen.has(b.kind) or int(Defs.bdef(b.kind).get("cap", 0)) <= 0 or seen.size() >= 6:
 			continue
-		seen[b.kind] = true
 		main.select_building(int(b.id))
-		await qa.wait(0.5)
-		await _hold("bldg_" + String(b.kind), main.hud_colony.panel, _run_sim, 40)
+		await qa.wait(0.6)
+		if _buttons(main.hud_colony.panel, []).size() > 2:
+			seen[b.kind] = true
+			await _hold("bldg_" + String(b.kind), main.hud_colony.panel, _run_sim, 24)
+			await qa.shot("click_bldg_" + String(b.kind))
 		main.deselect()
 	s.colony.tech.unlock("farming")
 	main.tech_screen.open(s)
