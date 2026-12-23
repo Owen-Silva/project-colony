@@ -1,0 +1,371 @@
+extends RefCounted
+## sim/civs/civ_landing.gd (lane war-l7): an angry civ on another landmass sails, lands, robs and sails home.
+## The world is test_civ_war's; the colony is put on another landmass, near a coast, in reach of the civ.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const CivWar = preload("res://sim/civs/civ_war.gd")
+const Landing = preload("res://sim/civs/civ_landing.gd")
+const Raids = preload("res://sim/army/raids.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const TW = preload("res://tests/test_civ_war.gd")
+const DAY := Defs.DAY_TICKS
+const St = CivWar.St
+const Ph = Landing.Ph
+
+static var _home := Vector2i(-1, -1)
+
+static func _row() -> Dictionary:
+	var q := {}
+	for k in Landing.K_INT:
+		q[k] = 0
+	for k in Landing.K_ARR:
+		q[k] = []
+	return q
+
+## [sim, civ id]: the civ on its own land with tech 3, the town of player 0 on another landmass by the sea.
+static func _island(t, bandits := false) -> Array:
+	var w := TW._world(t, bandits)
+	var s = w[0]
+	if s == null:
+		return w
+	var c = s.civs.life.civ[w[1]]
+	c.tech = 3
+	var g = s.world.gen
+	if _home.x < 0:
+		var own: int = g.land_label(posmod(c.x, Defs.WORLD_W), c.y)
+		var tries := 0
+		var l := Landing.new()
+		for ring in range(2, CivWar.REACH_TILES / 64):
+			for j in range(-ring, ring + 1):
+				for i in range(-ring, ring + 1):
+					if maxi(absi(i), absi(j)) != ring or _home.x >= 0 or tries > 60:
+						continue
+					var p := Vector2i(posmod(c.x + i * 64, Defs.WORLD_W), c.y + j * 64)
+					if p.y < 200 or p.y > Defs.WORLD_H - 200:
+						continue
+					var lab: int = g.land_label(p.x, p.y)
+					if lab < 0 or lab == own or not Landing._dry(s, p.x, p.y):
+						continue
+					var n := 0                        # (a town with one beach near is enough)
+					for d in Landing.DIRS:
+						var b: Array = l._beach(s, p, d)
+						if b.is_empty() or n > 0:
+							continue
+						n += 1
+						tries += 1
+						if l._route(s, _row(), b, d):
+							_home = p
+		if _home.x >= 0:
+			print("SAY island town at %s, civ %d at (%d, %d), %d tiles away" % [_home, w[1], c.x, c.y, CivWar._dist(c.x, c.y, _home.x, _home.y)])
+	if _home.x < 0:
+		t.check(false, "no island with a beach in reach")
+		return [null, -1]
+	s.colony.home = _home
+	s.raids.set_colony(0, _home.x, _home.y, 100, 0, 0, false)
+	return w
+
+static func _q(s, cid: int) -> Dictionary:
+	return s.civ_war.sea.rows.get(cid, {})
+
+static func _ph(s, cid: int) -> int:
+	return int(_q(s, cid).get("ph", -1))
+
+## An angry civ in state `stop`.
+static func _angry(t, stop: int, bandits := false) -> Array:
+	var w := _island(t, bandits)
+	var s = w[0]
+	if s == null:
+		return w
+	TW._anger(s, w[1])
+	if not TW._go(t, s, s.tick + 16 * DAY, w[1], stop):
+		t.check(false, "never in state %d (is %d, phase %d, %s)" % [stop, TW._state(s, w[1]), _ph(s, w[1]), s.players[0].trade.news.slice(-3)])
+		return [null, -1]
+	return w
+
+## Steps the sim until the trip is in phase `ph` (or `n` ticks went by). Nobody ever stands on water outside a craft
+## unless a craft was just sunk (`swim`).
+static func _to(t, s, cid: int, ph: int, n := 14000, swim := false) -> bool:
+	for i in n:
+		if _ph(s, cid) == ph:
+			return true
+		s.step()
+		if not swim and i % 10 == 0 and s.civ_war.rows.has(cid):
+			for u in s.civ_war._units(s, s.civ_war.rows[cid]):
+				var x: int = s.army.x[u] / AD.SUB
+				var y: int = s.army.y[u] / AD.SUB
+				if not s.army.ships.riding.has(u) and s.world.terrain_peek(x, y) == Defs.Terrain.WATER:
+					t.check(false, "soldier %d stands on water at %d, %d in phase %d" % [u, x, y, _ph(s, cid)])
+					return false
+	return _ph(s, cid) == ph
+
+static func _boats(s, cid: int) -> Array:
+	var out := []
+	for sq in _q(s, cid).get("craft", []):
+		var u := Landing._boat(s, cid, int(sq))
+		if u >= 0:
+			out.append(u)
+	return out
+
+func test_sea_rules(t) -> void:
+	t.check(Landing.by_sea(3, 1, 2) and Landing.by_sea(4, 1, 2), "tech 3 and 4 sail")
+	t.check(not Landing.by_sea(2, 1, 2) and not Landing.by_sea(1, 1, 2), "others do not")
+	t.check(not Landing.by_sea(4, 1, 1), "same landmass: on foot")
+	t.check(not Landing.by_sea(4, -1, 2) and not Landing.by_sea(4, 1, -1), "land not proven: left alone")
+	for e in [[9, 0, "east"], [9, 9, "south-east"], [1, 9, "south"], [-8, 9, "south-west"], [-9, 2, "west"], [-9, -9, "north-west"],
+			[0, -9, "north"], [6, -9, "north-east"]]:
+		t.check(Landing.side(e[0], e[1]) == e[2], "%s is %s (%s)" % [e, e[2], Landing.side(e[0], e[1])])
+	for i in Landing.DIRS.size():
+		var d: Array = Landing.DIRS[i]
+		t.check(Landing._dir_to(Vector2i(500, 500), 500 + int(d[0]) * 50, 500 + int(d[1]) * 50) == i, "side %d" % i)
+
+func test_sea_who_comes(t) -> void:
+	var w := _island(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var c = s.civs.life.civ[cid]
+	t.check(s.civ_war._reachable(s, cid, 0), "tech 3 reaches an island")
+	c.tech = 4
+	t.check(s.civ_war._reachable(s, cid, 0), "tech 4 too")
+	c.tech = 2
+	t.check(not s.civ_war._reachable(s, cid, 0), "tech 2 does not")
+	TW._anger(s, cid)
+	TW._go(t, s, s.tick + 4 * DAY)
+	t.check(TW._state(s, cid) == -1 and not s.civ_war.has_state(), "and leaves no row")
+	c.tech = 3
+	var y: int = c.y
+	var x: int = c.x
+	c.x = posmod(_home.x + Defs.WORLD_W / 2, Defs.WORLD_W)
+	t.check(not s.civ_war._reachable(s, cid, 0), "too far away")
+	c.x = x
+	c.y = y
+	s.difficulty = Defs.Difficulty.PEACEFUL
+	s.civ_war.difficulty = 0
+	t.check(s.civ_war._host_size(s, cid, 0) == 0, "Peaceful sends nobody")
+
+func test_sea_whole_trip(t) -> void:
+	var w := _angry(t, St.MUSTER)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var c = s.civs.life.civ[cid]
+	var i: Dictionary = s.civ_war.host_info(cid)
+	t.check(i.has("sea") and int(i.launch) - s.tick == DAY, "by sea, one day's warning: %s" % i)
+	t.check(int(i.arrive) - int(i.launch) == int(i.sea.walk) + int(i.sea.sail) and int(i.sea.sail) > 0, "march and sail")
+	var place: String = s.civ_war.sea.where(cid, _home)
+	t.check(TW._news(s, "They come by sea") == 1 and TW._news(s, place) == 1, "the warning says by sea and where: %s" % place)
+	t.check(TW._news(s, "leave by sea and they stay home") == 1, "so does the demand")
+	t.check(s.world.gen.land_label(_home.x, _home.y) >= 0 and Landing._dry(s, i.sea.beach[0], i.sea.beach[1]) and s.world.gen.is_ocean(i.sea.start[0], i.sea.start[1]), "a dry beach, a start at sea")
+	var ad: int = c.ad + c.away
+	var n := int(i.soldiers)
+	s.colony.stock[0] = maxi(int(s.colony.stock[0]), 60)
+	t.check(TW._go(t, s, s.tick + 2 * DAY, cid, St.MARCH), "leaves")
+	t.check(TW._news(s, "have set out by sea") == 1, "told")
+	t.check(TW._go(t, s, s.tick + 8 * DAY, cid, St.HERE), "comes")
+	t.check(_ph(s, cid) == Ph.IN and _boats(s, cid).size() == (n + 11) / 12, "%d soldiers in %d craft" % [n, _boats(s, cid).size()])
+	t.check(int(s.civ_war.rows[cid].soldiers) == n and s.army.ships.riding.size() == n, "all aboard")
+	t.check(TW._news(s, "are off your coast") == 1, "seen off the coast")
+	t.check(_to(t, s, cid, Ph.ASHORE), "lands (phase %d)" % _ph(s, cid))
+	t.check(TW._news(s, "have landed") == 1 and int(s.civ_war.rows[cid].soldiers) == n, "told, all there")
+	t.check(_to(t, s, cid, Ph.BOARD), "goes back to the beach")
+	var got := 0
+	var loot: Array = s.civ_war.rows[cid].loot
+	for k in range(1, loot.size(), 2):
+		got += int(loot[k])
+	t.check(got > 0 and TW._news(s, "goods and are leaving") == 1, "with %d goods" % got)
+	t.check(_to(t, s, cid, Ph.OUT), "boards")
+	t.check(s.army.ships.riding.size() == int(s.civ_war.rows[cid].soldiers) and TW._news(s, "had no craft") == 0, "everybody has a place")
+	t.check(TW._go(t, s, s.tick + DAY, cid, St.HOME), "sails off")
+	var r: Dictionary = s.civ_war.rows[cid]
+	t.check(int(r.arrive_tick) - s.tick == s.civ_war.sea.trip(cid) and s.civ_war._units(s, r).is_empty() and s.army.live == 0, "off the map, craft and all")
+	t.check(int(r.soldiers) == n and int(r.lost) == 0, "nobody lost (%d of %d)" % [r.soldiers, n])
+	t.check(TW._go(t, s, s.tick + 9 * DAY, cid, St.REST), "gets home")
+	t.check(c.away == 0 and c.ad + c.away >= ad - 1000 and _q(s, cid).is_empty(), "people back, trip forgotten")
+
+func test_sea_sunk(t) -> void:
+	var w := _angry(t, St.HERE)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var c = s.civs.life.civ[cid]
+	var n := int(s.civ_war.rows[cid].soldiers)
+	var died: int = c.died
+	for i in 60:
+		s.step()
+	var b := _boats(s, cid)
+	var first: int = s.army.ships.cargo[b[0]].size()
+	s.army._die(b[0], -1, "shot")
+	for i in 60:
+		s.step()
+	t.check(c.died == died + first * 1000 and c.away == (n - first) * 1000, "%d drowned, counted once (%d)" % [first, (c.died - died) / 1000])
+	t.check(TW._news(s, "was sunk. %d soldiers died" % first) == 1, "told: %s" % [s.players[0].trade.news.slice(-2)])
+	for u in _boats(s, cid):
+		s.army._die(u, -1, "shot")
+	for i in 60:
+		s.step()
+	t.check(c.died == died + n * 1000 and c.away == 0 and TW._state(s, cid) == St.REST, "all %d lost" % n)
+	t.check(TW._news(s, "None of the %d soldiers" % n) == 1 and s.army.live == 0 and _q(s, cid).is_empty(), "over")
+
+func test_sea_stranded(t) -> void:
+	for peace in [false, true]:
+		var w := _angry(t, St.HERE)
+		var s = w[0]
+		if s == null:
+			return
+		var cid: int = w[1]
+		var c = s.civs.life.civ[cid]
+		var n := int(s.civ_war.rows[cid].soldiers)
+		var died: int = c.died
+		if not _to(t, s, cid, Ph.ASHORE):
+			t.check(false, "never ashore")
+			return
+		for u in _boats(s, cid):
+			s.army._die(u, -1, "shot")
+		for i in 60:
+			s.step()
+		t.check(TW._news(s, "have no way home now") == 1 and c.died == died, "told, nobody died")
+		if peace:
+			s.civ_war.on_peace(cid, 0)
+		TW._go(t, s, s.tick + DAY, cid, St.HOME if peace else St.REST)
+		if peace:
+			t.check(TW._state(s, cid) == St.HOME and int(s.civ_war.rows[cid].soldiers) == n and c.died == died, "peace: their people fetch all %d" % n)
+		else:
+			t.check(TW._state(s, cid) == St.REST and c.died == died + n * 1000 and c.away == 0, "war: they give up, %d gone once (%d, state %d)" % [n, (c.died - died) / 1000, TW._state(s, cid)])
+			t.check(TW._news(s, "had no craft to go home in and gave up") == 1 and TW._news(s, "None of the") == 1, "told")
+		t.check(s.army.live == 0, "nobody left on the map")
+
+func test_sea_peace_on_the_water(t) -> void:
+	var w := _angry(t, St.HERE)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var n := int(s.civ_war.rows[cid].soldiers)
+	for i in 90:
+		s.step()
+	s.civ_war.on_peace(cid, 0)
+	t.check(_to(t, s, cid, Ph.OUT, 60), "turns round (phase %d)" % _ph(s, cid))
+	t.check(TW._news(s, "have turned round: the quarrel is over") == 1 and TW._news(s, "have landed") == 0, "told")
+	t.check(TW._go(t, s, s.tick + DAY, cid, St.HOME) and int(s.civ_war.rows[cid].soldiers) == n, "and sails home with all %d" % n)
+
+func test_sea_peace_on_the_way(t) -> void:
+	var w := _angry(t, St.MARCH)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var from: int = s.tick
+	TW._go(t, s, s.tick + 1500)
+	s.civ_war.on_peace(cid, 0)
+	TW._go(t, s, s.tick + 30)
+	var r: Dictionary = s.civ_war.rows[cid]
+	t.check(int(r.state) == St.HOME and int(r.arrive_tick) - s.tick == s.tick - from and s.army.live == 0, "as far back as it came")
+
+func test_sea_save_load(t) -> void:
+	var w := _angry(t, St.MUSTER, true)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var dig := 0
+	for stop in ["arming", "sailing", "in", "ashore", "board", "out"]:
+		match stop:
+			"sailing": TW._go(t, s, s.tick + 2 * DAY, cid, St.MARCH)
+			"in":
+				s.civ_war.rows[cid].arrive_tick = s.tick + 60
+				TW._go(t, s, s.tick + 90, cid, St.HERE)
+				for i in 100:
+					s.step()
+			"ashore": _to(t, s, cid, Ph.ASHORE)
+			"board": _to(t, s, cid, Ph.BOARD)
+			"out": _to(t, s, cid, Ph.OUT)
+		var q = Sim.new()
+		t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "loads (%s)" % stop)
+		t.check(q.civ_war.canonical() == s.civ_war.canonical() and not q.civ_war.sea.rows.is_empty(), "same trip (%s, phase %d)" % [stop, _ph(s, cid)])
+		t.check(q.state_hash() == s.state_hash(), "same hash (%s)" % stop)
+		for i in 300:
+			s.step()
+			q.step()
+			if i % 50 == 49 and s.state_hash() != q.state_hash():
+				t.check(false, "apart %d ticks after a load (%s)" % [i + 1, stop])
+				return
+		dig = (dig * 31 + s.state_hash()) & 0x7fffffffffff
+	print("SAY seawar digest %d" % dig)
+
+func test_sea_no_way_in(t) -> void:
+	var w := _island(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var c = s.civs.life.civ[cid]
+	var land = s.civ_war.sea
+	var r := {"cid": cid, "pid": 0}
+	var dry := Vector2i(-1, -1)       # a town far from any sea
+	for j in range(8, Defs.WORLD_H / 64 - 8):
+		for i in Defs.WORLD_W / 64:
+			if dry.x >= 0:
+				break
+			var p := Vector2i(i * 64, j * 64)
+			var all := true
+			for d in Landing.DIRS:
+				for k in [0, 8, 16, 24]:
+					all = all and s.world.gen.land_label(posmod(p.x + int(d[0]) * k, Defs.WORLD_W), p.y + int(d[1]) * k) >= 0
+			if all:
+				dry = p
+	t.check(dry.x >= 0, "a town inland")
+	t.check(land.landing(s, r, c, dry, s.tick) == Vector2i(-1, -1), "no beach, no trip")
+	t.check(TW._news(s, "there is no beach near your town") == 1 and not land.has(cid), "one line why")
+	t.check(land.landing(s, r, c, dry, s.tick + 300) == Vector2i(-1, -1) and TW._news(s, "there is no beach near your town") == 1, "said once")
+	land.rows.clear()
+	var q := _row()
+	q.ph = Ph.SEEK
+	q.next = Landing.DIRS.size()
+	q.men = 1
+	land.rows[cid] = q
+	t.check(land.landing(s, r, c, _home, s.tick) == Vector2i(-1, -1) and TW._news(s, "no open water leads to a beach") == 1, "a beach without a way in")
+
+func test_sea_one_search_a_tick(t) -> void:
+	var w := _island(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var c = s.civs.life.civ[cid]
+	var war = s.civ_war
+	var r := {"cid": cid, "pid": 0}
+	war.rows[99] = {"state": St.HERE}
+	t.check(war.sea.landing(s, r, c, _home, s.tick) == Vector2i(-2, -2) and war.sea.rows.is_empty() and war.sea._looked == -1, "none while a fight is on")
+	war.rows.erase(99)
+	var at := Vector2i(-2, -2)
+	var tk: int = s.tick
+	var looks := 0
+	while at.x == -2 and looks < 20:
+		at = war.sea.landing(s, r, c, _home, tk)
+		looks += 1
+		t.check(war.sea.landing(s, r, c, _home, tk) == Vector2i(-2, -2), "one a tick")
+		if war.sea.has(cid):
+			break
+		tk += 300
+	t.check(at.x >= 0 and war.sea.has(cid), "found after %d looks" % looks)
+
+func test_sea_not_in_other_worlds(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	TW._anger(s, cid)
+	t.check(TW._go(t, s, s.tick + 3 * DAY, cid, St.MUSTER), "arms")
+	t.check(not s.civ_war.to_dict().has("sea") and not s.civ_war.canonical().has("sea") and not s.civ_war.host_info(cid).has("sea"), "on foot: no key, not hashed")
+	t.check(s.civ_war.sea._looked == -1, "and no route search")
+	var l := Landing.new()
+	l.from_dict([{"cid": 5, "ph": Ph.IN}, 7, {"cid": cid, "ph": Ph.IN, "pts": [1, 2, 3]}], {cid: {}})
+	t.check(l.rows.is_empty(), "a broken save is dropped")
+	l.from_dict(null, {})
+	t.check(l.rows.is_empty(), "so is none")

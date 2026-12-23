@@ -67,6 +67,8 @@ static func color(sim, cid: int) -> Color:
 
 ## Ticks of the whole walk from the civ's town to the edge of the target colony (civ_war._walk).
 static func full_walk(h: Dictionary) -> int:
+	if h.has("sea"):                       # war-l7: on foot to their coast, then by craft
+		return maxi(1, int(h.sea.walk) + int(h.sea.sail))
 	var d := maxi(absi(Defs.wrap_dx(int(h.from[0]), int(h.target[0]))), absi(int(h.from[1]) - int(h.target[1])))
 	return maxi(1, d - Raids.APPROACH_TILES) * Raids.MARCH_TICKS_PER_TILE
 

@@ -1208,13 +1208,14 @@ static func host_tiles(info: Dictionary) -> int:
 	return maxi(absi(Defs.wrap_dx(int(info["from"][0]), int(info["target"][0]))), absi(int(info["from"][1]) - int(info["target"][1])))
 
 static func host_when(info: Dictionary, t: int) -> String:
+	var sea := info.has("sea")             # war-l7
 	match int(info.state):
 		CivWar.St.MUSTER:
 			if int(info.launch) > t:
-				return "Arming, marches in %s" % _fmt_ticks(int(info.launch) - t)
+				return ("Arming, comes by sea in %s" if sea else "Arming, marches in %s") % _fmt_ticks(int(info.launch) - t)
 			return "Armed and ready to march"
-		CivWar.St.MARCH: return "On the march, arrives in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
-		CivWar.St.HERE: return "Attacking now"
+		CivWar.St.MARCH: return ("Coming by sea, arrives in %s" if sea else "On the march, arrives in %s") % _fmt_ticks(maxi(0, int(info.arrive) - t))
+		CivWar.St.HERE: return "Landing craft off your coast" if sea and int(info.sea.phase) == CivWar.Landing.Ph.IN else "Attacking now"
 		CivWar.St.LEAVE: return "Leaving your colony"
 	return "On the way home, back in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
 
