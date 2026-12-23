@@ -72,6 +72,14 @@ func scene_test_toast_never_covers_an_open_screen(t) -> void:
 				# these two leave room beside the menu bar at both sizes: the toast must show, not wait
 				t.check(m.hud.toast_box.visible, "%s %s: toast held back though there is room beside the bar" % [vp, nm])
 			t.check(m.hud.toast_box.visible, "%s %s: toast hidden while the window is open" % [vp, nm])
+			if nm == "Economy":
+				# words-1222: in the free gap of its title row, on none of its words and never on the tabs under it
+				for c: Control in [scr.tabs, scr.title, scr.date_label, scr._hint]:
+					t.check(c.get_global_rect().has_area() and not toast.intersects(c.get_global_rect()),
+						"%s %s: toast %s covers %s %s" % [vp, nm, toast, c.name, c.get_global_rect()])
+				t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(toast), "%s %s: toast %s off screen" % [vp, nm, toast])
+				scr.close()
+				continue
 			if m.hud.toast_over:
 				# lane v021-govfix G11: no free spot round this window: the toast shows at once on the window's top
 				# edge (never waits hidden until it closes: a refused press read as a silent no-op)
