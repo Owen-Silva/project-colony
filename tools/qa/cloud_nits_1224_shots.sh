@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Lane nits-1224: tools/qa/nits_1224_shots.gd on this commit (shots/after) and on BASE_SHA (shots/before), two sizes.
+# cloudtest --committed --display --fetch-depth 0 --timeout 60 --setup "<SGL>" --artifacts "shots/**" -- "BASE_SHA=<sha> bash tools/qa/cloud_nits_1224_shots.sh"
+# Judge by four "NT DONE" lines and no SCRIPT ERROR, then look at the pictures.
+set -u
+G=$PWD/Godot_v4.7.2-stable_linux.x86_64
+S=$PWD/shots
+mkdir -p "$S/after" "$S/before"
+run() { # <tree> <after|before>
+	timeout 400 "$G" --headless --path "$1" --import >/dev/null 2>&1
+	for s in 1280x720 1920x1080; do
+		timeout 700 xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path "$1" --rendering-driver opengl3 --resolution $s \
+			-s tools/qa/nits_1224_shots.gd --no-title -- --size=$s --out="$S/$2" >"$S/$2/$s.log" 2>&1
+		echo "== $2 $s exit $?"
+		grep -E -A2 "^NT|SCRIPT ERROR|Parse Error|Error calling method" "$S/$2/$s.log" | cut -c1-330 | head -60
+	done
+}
+run "$PWD" after
+rm -rf ../base_tree
+git worktree add -q ../base_tree "$BASE_SHA" || { echo "NT base checkout failed"; exit 1; }
+cp tools/qa/nits_1224_shots.gd ../base_tree/tools/qa/
+run "$PWD/../base_tree" before
