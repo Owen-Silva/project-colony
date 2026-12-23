@@ -474,3 +474,73 @@ func scene_test_ways_in_and_out(t) -> void:
 	a.ui.escape()
 	t.check(a.ui.key(KEY_L) and not a.ui.is_open(), "L closes")
 	_end(r)
+
+# --- lane nits-2: the map changes while the desk is open ----------------------------------------------------------------
+
+## Runs the search that is on to its end (the desk does it 2 ms a frame).
+static func _find_way(c: Client) -> void:
+	for i in 20000:
+		if not c.desk.finder.busy():
+			break
+		c.desk.finder.step()
+	c.tick()
+
+## A wall on tile `k`, written the way the sim writes one.
+static func _wall(s, k: int) -> void:
+	var at := Defs.key_tile(k)
+	s.world.blocked[k] = 999999
+	s.players[0].colony._note_change({"x": at.x, "y": at.y, "w": 1, "h": 1}, true, true, s.players[0].colony.buildings[0])
+
+## The REAL road search. A building on the road that was found: the desk looks again by itself, and Accept sends a road the
+## host lets through. A building beside the road costs no search.
+func scene_test_a_building_on_the_road_is_walked_round(t) -> void:
+	const CR = preload("res://sim/courier_route.gd")
+	for seed: int in [751, 752, 753, 754, 755, 756]:
+		var r := _setup(t, seed)
+		if r.is_empty():
+			continue
+		var s = r[0]
+		var b: Client = r[2]
+		TD._offer(s, 0, 1, "logs", 10, "stone", 10)
+		_road(s)
+		b.desk.finder.job_fn = Callable()
+		b.ui.open_deals(0)
+		b.tick()
+		_find_way(b)
+		var home: Vector2i = s.players[1].colony.home
+		var way: Dictionary = b.desk.finder.ask(s, 1, 0, 0)
+		if int(way.st) != 1:
+			print("SAY nits2 seed %d: no road on foot, the next one" % seed)
+			_end(r)
+			continue
+		t.check(CR.land_ok(s.world, home, way.route) == "", "the road found is one the host lets through")
+		t.check(not b.find("Accept", b.card(1)).disabled, "Accept can be pressed: '%s'" % b.text("DeskWhy"))
+		var n: int = b.desk.finder.searches
+		b.tick()
+		var keys: PackedInt32Array = CR.decode(home, way.route)
+		var on := {}
+		for k in keys:
+			on[k] = true
+		var mid := Defs.key_tile(keys[keys.size() / 2])
+		for dx in range(1, 40):
+			var k := Defs.tkey(mid.x + dx, mid.y)
+			if not on.has(k) and not s.world.blocked.has(k):
+				_wall(s, k)
+				break
+		b.tick()
+		t.check(b.desk.finder.searches == n and not b.desk.finder.busy(), "a building beside the road: no new search")
+		_wall(s, keys[keys.size() / 2])
+		t.check(CR.land_ok(s.world, home, way.route) == "building", "a building stands on the road")
+		b.tick(1)
+		t.check(b.desk.finder.searches == n + 1, "the desk looks for a new road (%d searches, was %d)" % [b.desk.finder.searches, n])
+		_find_way(b)
+		b.tick()
+		t.check(b.desk.finder.searches == n + 1, "once (%d)" % (b.desk.finder.searches - n))
+		b.host.sent.clear()
+		_press(t, b, "Accept", b.card(1))
+		var sent: Array = b.host.sent.filter(func(x): return String(x.get("route", "")) != "")
+		t.check(sent.size() == 1 and CR.land_ok(s.world, home, String(sent[0].route)) == "", "Accept sends a road the host lets through")
+		t.check(TD._st(s, 1) == "agreed", "agreed: " + TD._st(s, 1))
+		_end(r)
+		return
+	t.check(false, "no seed had a road on foot")
