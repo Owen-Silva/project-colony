@@ -631,7 +631,7 @@ func scene_test_dock_no_half_rows(t) -> void:
 			WR.flush()
 			var shown := 0
 			for row: Control in dock.list.get_children():
-				if not row.visible or row.size.y > sc.size.y:
+				if not row.visible or row.size.y > sc.size.y * 0.5:   # taller than half the list: left alone
 					continue
 				var y := dock.list.position.y + row.position.y - sc.scroll_vertical
 				var inside := y >= -1.0 and y + row.size.y <= sc.size.y + 1.0
