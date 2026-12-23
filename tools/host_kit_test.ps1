@@ -76,6 +76,16 @@ if ($task) {
     $r = Kit @('-Stop'); Check 'stop works on it' ($r.Code -eq 0 -and -not (Server)) $r.Out
     $r = Kit @('-NotAtBoot', '-Unattended'); Check 'the start with Windows is gone' ($r.Code -eq 0 -and -not (Get-ScheduledTask -TaskName 'Project Colony Server' -ErrorAction SilentlyContinue)) $r.Out
 }
+
+# Lane host-030: the save fails (here the world's file is held open, at home the disk is full): nobody is told it is saved.
+$n = Lines $up; $h = Start-Kit; [void]$h.Handle; [void](Wait-Lines $up ($n + 1) 120)
+$wf = Join-Path $env:APPDATA "Godot\app_userdata\Project Colony\worlds\$World\world.json"
+Start-Sleep 5; $held = [IO.File]::Open($wf, 'Open', 'Read', 'Read')
+$r = Kit @('-Stop'); $ended = $h.WaitForExit(15000); $held.Dispose()
+Check 'a failed save: Stop says NOT saved' ($r.Code -eq 1 -and $r.Out -match 'NOT saved' -and $r.Out -notmatch 'world is saved') $r.Out
+Check 'and so does the window that kept it running' ($ended -and (Get-Content $HostLog -Tail 1) -match 'NOT saved') (Get-Content $HostLog -Tail 3 | Out-String)
+$n = Lines $up; $h = Start-Kit; [void]$h.Handle; [void](Wait-Lines $up ($n + 1) 120)
+$r = Kit @('-Stop'); [void]$h.WaitForExit(15000); Check 'the next stop saves again' ($r.Code -eq 0 -and $r.Out -match 'The world is saved') $r.Out
 Get-Content $HostLog | ForEach-Object { Write-Host "  | $_" }
 if ($script:fail) { Write-Host "HOST KIT BAD pass=$($script:pass) fail=$($script:fail)"; exit 1 }
 Write-Host "HOST KIT OK pass=$($script:pass) fail=0"

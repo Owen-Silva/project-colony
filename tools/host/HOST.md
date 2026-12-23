@@ -118,4 +118,5 @@ A friend who comes back after that needs a claim code from you (Players, Move to
   address they use, or add it after a comma.
 - **A friend reads "Your player key on this PC was damaged"**: make a claim code for their colony and send it to them.
 - **Friends read something about versions**: someone has to update.
+- **"The world was NOT saved"**: the disk is most likely full. Delete something big, then start the server again.
 - **Anything else**: the newest file in the `logs` folder says what happened. Do not post it: it has the invite code.
