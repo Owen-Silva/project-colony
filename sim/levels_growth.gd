@@ -12,7 +12,7 @@ extends RefCounted
 ##   producers their output on the families' shortage list ("short_output" 30) or crews >= 90 % ("busy" 15, else
 ##   "idle"). After the charter the city: homes >= 95 % full 30, >= 90 % 15; producers short_bp >= 2500 30, else busy.
 ## - LEVER: before the charter the shelter grant (+10 homes) and a bounty on the output (+20); after it the subsidy on
-##   the output (up to +15). The land tax (down to -15, doc 4.2) is not counted yet.
+##   the output (up to +15) and the land tax (down to -15 at its cap, homes too).
 ## Every read is guarded (colony.get, has_method), so a colony without citizens or econ keeps the LV-A numbers.
 
 const Defs = preload("res://sim/defs.gd")
@@ -38,6 +38,8 @@ const SHORT_BP_HIGH := 2500       # econ market short_bp at or above = "short_ou
 const LEVER_GRANT := 10           # shelter grant on (homes)
 const LEVER_BOUNTY := 20          # an open bounty on the building's output
 const LEVER_SUBSIDY := 15         # at the econ subsidy cap (SUBSIDY_MAX_BP)
+const LEVER_LAND_TAX := 15        # taken off at the land tax cap (DE.TAX_CAP_BP)
+const LAND_TAX_I := 3             # DE.TAX_WHICH index of the land tax
 const HELP_STAFF := 1             # help_mask bits, in the order they are said (they are saved in news records: append only)
 const HELP_SHORTAGE := 2
 const HELP_SUBSIDY := 4
@@ -272,8 +274,7 @@ static func _lever_parts(colony, kind: String, out: int) -> Array:
 					return [["grant", LEVER_BOUNTY]]
 		return []
 	var econ = _econ(colony)
-	# One rule for every level (lane join-5): this used to read econ.government, which does not exist, so no subsidy ever
-	# counted. The land tax was read there too and still does not count: every city starts with one, so that is tuning.
+	# One rule for every level. (This once read econ.government, which does not exist, so neither lever ever counted.)
 	var gv = econ.get("gov") if econ != null else null
 	if gv == null:
 		return []
@@ -283,6 +284,12 @@ static func _lever_parts(colony, kind: String, out: int) -> Array:
 		var g := DE.good_of_res(out)
 		if sub != null and g >= 0 and g < sub.size() and int(sub[g]) > 0:
 			parts.append(["subsidy", mini(LEVER_SUBSIDY, int(sub[g]) * LEVER_SUBSIDY / SUBSIDY_MAX_BP)])
+	# Every site pays the land tax. A new city's 0.5 % takes 1 point, the cap (5 %) all 15.
+	var tx = gv.get("tax")
+	if tx != null and tx.size() > LAND_TAX_I:
+		var off := mini(LEVER_LAND_TAX, int(tx[LAND_TAX_I]) * LEVER_LAND_TAX / int(DE.TAX_CAP_BP[LAND_TAX_I]))
+		if off > 0:
+			parts.append(["land_tax", -off])
 	return parts
 
 static func _parts(colony, kind: String, x: int, y: int, w: int, h: int, b: Dictionary, to: int, district: bool) -> Array:

@@ -39,6 +39,7 @@ func _town() -> Town:
 		c.tech.done[n.id] = true
 	c.econ = TEL.new()._new_econ()[0]
 	c.econ.bind(c)
+	c.econ.gov.tax[DE.TAX_WHICH.find("land")] = 0   # (its points have their own test, test_subsidy_levels)
 	return c
 
 func _building(kind: String, lv: int) -> Dictionary:
