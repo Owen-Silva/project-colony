@@ -696,6 +696,24 @@ static func nearest_home(gal, sims: Dictionary, pid: int, from: int) -> int:
 			bd = d
 	return best
 
+## A hero knocked out on planet `sim` gets up in his town on `there`, healthy and with his bag.
+static func get_up(sim, there, pid: int) -> void:
+	var p = sim.player(pid)
+	var was: int = sim._acting
+	sim._enter_player(p)
+	sim.hero_down = 0
+	sim.hero_hp = Defs.HERO_HP
+	sim._enter_player(sim.players[was])
+	var h := _lift_hero(sim, p)
+	var q = there.player(pid)
+	_put_hero(there, q, h, q.colony.home)
+	was = there._acting
+	there._enter_player(q)
+	there.hero_down = 0
+	there._respawn()
+	there._enter_player(there.players[was])
+	there._flush_hero()
+
 ## The ship is gone, with everything and everyone in it but the hero: he is back at his town in `home_sim`, healthy and
 ## with empty hands. "" or why not (then nothing changed).
 static func lose(home_sim, pid: int, load_: Dictionary) -> String:

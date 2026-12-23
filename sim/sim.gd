@@ -92,6 +92,10 @@ var land_rules: Dictionary = {}
 ## SPACE: the players who are in the game but whose hero is on another planet or aboard a ship: {pid: true}. The Universe
 ## sets it before every step from its own saved state; never saved or hashed here. Empty in a game without space.
 var afar := {}
+## SPACE, Hard only, set beside `afar`: the players with a living town on another planet: {pid: true}. Such a player is
+## not defeated here; `homeward`: those of them whose knock-out ends this tick (universe.gd takes them to that town).
+var kept := {}
+var homeward: Array = []
 var _acting := 0
 var _act = null           # players[_acting]
 var _ah: Hero = null      # _act.hero, typed (_flush_hero is one direct method call)
@@ -1593,7 +1597,7 @@ func _step_multi() -> void:
 			orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
 			if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
 			if p.goals.active != "": _goal_check(p)   # lane goal-cards: the active goal's steps (sim/goals.gd)
-		if not game_over and hard and colony.population() == 0 and hero_down > 0:
+		if not game_over and hard and colony.population() == 0 and hero_down > 0 and not kept.has(p.pid):
 			game_over = true
 			event("The colony is lost: every colonist is dead.", p.pid)
 	if prof_on:
@@ -1727,7 +1731,7 @@ func step() -> void:
 		if players[0].goals.active != "": _goal_check(players[0])   # lane goal-cards (sim/goals.gd)
 	if prof_on:
 		prof[6] = Time.get_ticks_usec() - pt
-	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
+	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0 and not kept.has(_acting):
 		game_over = true
 		event("The colony is lost: every colonist is dead.", _acting)
 	# No flush here (lane mp-core5, perf): with one player nothing reads players[0].hero between ticks except through
@@ -2158,6 +2162,9 @@ func hero_warm_for(pid: int) -> bool:
 func _tick_hero_health() -> void:
 	if hero_down > 0:
 		if not game_over:
+			if hero_down == 1 and kept.has(_acting) and colony != null and colony.population() == 0:
+				homeward.append(_acting)   # SPACE
+				return
 			hero_down -= 1
 			if hero_down == 0:
 				_respawn()

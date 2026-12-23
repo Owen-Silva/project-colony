@@ -161,3 +161,58 @@ func test_apart_a_war_is_not_lost_in_sleep(t) -> void:
 		u.awake_rows[to].stay = 0
 		Z._steps(u, 3 * Rest.LOOK)
 		t.check(u.awake(to) and Rest.why_awake(u, to) == "a war", "and stays awake")
+
+static func _hard(u) -> void:
+	for id in u.ids:
+		u.bodies[id].difficulty = Defs.Difficulty.HARD
+		u.bodies[id]._set_difficulty(Defs.Difficulty.HARD)
+
+static func _all_dead(s) -> void:
+	for a in s.players[0].colony.agents.duplicate():
+		s.players[0].colony._kill(a, "a test")
+
+static func _knock_out(s) -> void:
+	s.hero_guard = 0
+	s.hurt_hero(1000, "a test", 0)
+
+func test_apart_hard_a_dead_town_is_not_the_end(t) -> void:
+	var bread: String = Defs.RES_IDS[Defs.Res.BREAD]
+	for back in [false, true]:               # his town over there is dead and home lives, then the other way round
+		var g := Z._away(not back)
+		var u = g[0]
+		var from: int = 0 if back else int(g[1])
+		var to: int = int(g[1]) if back else 0
+		_hard(u)
+		if back:
+			Z._steps(u, Rest.LOOK)
+			t.check(u.asleep(to), "setup: the living town sleeps")
+		var s = u.bodies[from]
+		_all_dead(s)
+		s.pack = {bread: 3}
+		_knock_out(s)
+		t.check(u.population(0, from) == 0 and u.population(0, to) > 0 and s.hero_down > 0 and F._here(u, 0) == [from], "setup: town %d is dead and he is down" % from)
+		Z._steps(u, 20)
+		t.check(not s.players[0].defeated and s.hero_down > 0, "from %d: down, not defeated" % from)
+		var v = _again(t, u, "while he is down")
+		for w in [u, v]:
+			Z._steps(w, Defs.HERO_RESPAWN_TICKS + 2)
+			t.check(F._here(w, 0) == [to] and w.where(0) == to and not w.bodies[from].players[0].defeated and w.awake(to),
+				"he got up on %d: here %s, where %d" % [to, F._here(w, 0), w.where(0)])
+			var h = w.bodies[to]
+			if w.awake(to):
+				t.check(h.hero_down == 0 and h.hero_hp == Defs.HERO_HP and int(h.pack.get(bread, 0)) == 3 and w.bodies[from].pack.is_empty(),
+					"healthy, with his bag: %d, %s" % [h.hero_hp, h.pack])
+		t.check(F._hash(v) == F._hash(u), "the same game after the load")
+
+func test_apart_hard_the_last_town_is_the_end(t) -> void:
+	var g := Z._away(true)
+	var u = g[0]
+	var s = u.bodies[g[1]]
+	_hard(u)
+	_all_dead(s)
+	_knock_out(s)
+	Z._steps(u, 20)
+	t.check(not s.players[0].defeated, "home still lives")
+	_all_dead(u.home)
+	Z._steps(u, Defs.HERO_RESPAWN_TICKS + 2)
+	t.check(s.players[0].defeated, "home died while he was down: that is the end")

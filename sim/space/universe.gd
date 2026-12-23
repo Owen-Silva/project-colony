@@ -20,6 +20,7 @@ extends RefCounted
 ## Orders from afar: his towns take the town's orders wherever his hero is; his hero's own need him there
 ## (sim/space/order_table.gd, Sim.afar).
 
+const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 const Ships = preload("res://sim/space/ship.gd")
@@ -193,6 +194,38 @@ func _sync_afar() -> void:
 			if where(pid) != id and online(pid):
 				m[pid] = true
 		bodies[id].afar = m
+		bodies[id].kept = {}
+	if home.difficulty != Defs.Difficulty.HARD or not has_space():
+		return
+	for pid in home.players.size():         # Hard: nobody is defeated while a town of his lives on another planet
+		var towns: Array = planets_of(pid).filter(func(id): return population(pid, id) > 0)
+		for id: int in ids:
+			if towns.any(func(i): return i != id):
+				bodies[id].kept[pid] = true
+
+## Hard: his town there is dead, the wait after his knock-out is over, and a town of his lives on another planet: that is
+## where he gets up. Home first.
+func _bring_back() -> void:
+	var moved := false
+	for id: int in ids.duplicate():
+		var s = bodies[id]
+		if s.homeward.is_empty():
+			continue
+		var who: Array = s.homeward
+		s.homeward = []
+		for pid: int in who:
+			var towns: Array = planets_of(pid).filter(func(i): return i != id and population(pid, i) > 0)
+			if towns.is_empty():
+				continue
+			var to: int = towns.min()       # (HOME is 0)
+			var there = open_body(to)
+			if there == null:
+				continue
+			set_where(pid, to)
+			Manifest.get_up(s, there, pid)
+			moved = true
+	if moved:
+		_sync_afar()
 
 ## What one of a player's awake towns has researched, all of them know, on the same tick.
 func _share_research() -> void:
@@ -264,6 +297,7 @@ func step() -> void:
 	for id: int in ids:
 		if id != HOME:
 			bodies[id].step()
+	_bring_back()
 	Rest.tick(self)
 	Flights.fly(self)
 	_share_research()
