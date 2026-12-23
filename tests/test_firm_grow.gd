@@ -157,6 +157,7 @@ func test_firm_grow_the_reason_is_the_rule(t) -> void:
 	e.sim = s                           # as in a step: the scan looks at the lots
 	_scanned(e, -1)
 	e.sim = null                        # and between ticks, as a panel asks
+	e.entry._st = 4                     # (0 when it picked nobody: the quarter's sums are asked here all the same)
 	var cand := {}
 	for i in range(0, e.entry._cand.size(), 2):
 		cand[int(e.entry._cand[i])] = true
@@ -220,6 +221,11 @@ func test_firm_grow_panel_names_the_right_good(t) -> void:
 	var e = c.econ
 	var fid: int = r[1]
 	var fm = e.firms
+	e.entry._left.resize(DE.SECTORS.size())        # in the middle of a quarter's work, so "low return" is asked too
+	e.entry._prod_n.resize(DE.SECTORS.size())
+	e.entry._left.fill(0)
+	e.entry._prod_n.fill(1)
+	e.entry._st = 4
 	var b = null
 	for row in _works(c):
 		if int(row[1]) == fid:
@@ -611,3 +617,47 @@ func test_firm_grow_panel_asks_the_lot_between_ticks(t) -> void:
 	t.check(e.entry.why_not(e, fid, c) == "locked", "burning: '%s'" % e.entry.why_not(e, fid, c))
 	b.erase("fire")
 	t.check([r[0].state_hash(), e.state_hash()] == h0, "asking changed nothing")
+
+## A game that ran through the quarter's work and one that joined from a save after it give every company the same reason,
+## in the idle weeks and in the hour before the next scan. While the work runs both have its sums and use them.
+func test_firm_grow_a_joined_game_says_the_same(t) -> void:
+	var r := _growing_firm(43)
+	t.check(r[2] != null, "a company that may grow")
+	if r[2] == null:
+		return
+	var e = r[0].colony.econ
+	var fid: int = r[1]
+	var ns: int = DE.SECTORS.size()
+	e.entry._left.resize(ns)            # what the work leaves behind: no room for more, so a bigger building earns nothing
+	e.entry._left.fill(0)
+	e.entry._prod_n.resize(ns)
+	e.entry._prod_n.fill(1)
+	e.entry._cand = PackedInt64Array()
+	e.firms.vc_unit[fid] = e.market.prices[e.firms.s_g[e.firms.kind[fid]]] * 2
+	e.entry.hurdle = maxi(0, e.entry.hurdle)
+	e.entry._st = 0
+	var s2 = Sim.new()
+	var err: String = SaveSystem.from_json(SaveSystem.to_json(r[0], 1), s2)
+	t.check(err == "", "the save loads: '%s'" % err)
+	if err != "":
+		return
+	var e2 = s2.colony.econ
+	for st in [0, 1, 4]:                # idle, the scan is due, the companies start
+		e.entry._st = st
+		e2.entry._st = st
+		if st == 4:                     # a save in the middle of the work has its sums
+			s2 = Sim.new()
+			err = SaveSystem.from_json(SaveSystem.to_json(r[0], 1), s2)
+			t.check(err == "", "the save in the middle loads: '%s'" % err)
+			if err != "":
+				return
+			e2 = s2.colony.econ
+			t.check(e2.entry._st == 4, "in the middle of the work")
+		var a: String = e.entry.why_not(e, fid, r[0].colony)
+		var b: String = e2.entry.why_not(e2, fid, s2.colony)
+		t.check(a == b and (a == "low_return") == (st == 4), "stage %d: running '%s', joined '%s'" % [st, a, b])
+		var same := true
+		for f in e.firms.n:
+			if e.firms.status[f] == DE.FS_ACTIVE and e.entry.why_not(e, f, r[0].colony) != e2.entry.why_not(e2, f, s2.colony):
+				same = false
+		t.check(same, "stage %d: every company the same" % st)

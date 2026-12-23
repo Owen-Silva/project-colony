@@ -840,7 +840,10 @@ func why_not(e, fid: int, col = null) -> String:
 	if not forced and int(m.short_bp[g]) <= EXP_SHORT_BP and margin_bp <= EXP_MARGIN_BP:
 		return "no_demand"
 	var capex: int = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
-	if not forced and si < _left.size() and si < _prod_n.size():
+	# firm-grow-2: this quarter's sums (_left, _prod_n, _tax) count only while the quarter's work runs, stages 2 to 4: the
+	# save has them then. After it, and before the next scan, a running game still holds the old ones and one that joined
+	# from a save has none, and the two would give different reasons.
+	if not forced and _st > 1 and si < _left.size() and si < _prod_n.size():
 		var extra: int = fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
 		var units: int = mini(extra, _left[si]) if _left[si] > 0 else (mini(extra, m.sales_ema[g] / (_prod_n[si] + 2)) if margin_bp > EXP_MARGIN_BP else 0)
 		var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)

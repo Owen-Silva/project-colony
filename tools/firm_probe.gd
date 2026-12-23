@@ -80,6 +80,8 @@ func _refusal(e, f: int) -> String:
 func _scan(e, d: int) -> void:
 	var n := {}
 	var homes := {}
+	var st: int = e.entry._st
+	e.entry._st = 4            # the scan just ended: its sums still count, also when it picked nobody (put back below)
 	for f in int(e.firms.n):
 		if int(e.firms.status[f]) != DE.FS_ACTIVE:
 			continue
@@ -89,6 +91,7 @@ func _scan(e, d: int) -> void:
 			n[w] = int(n.get(w, 0)) + 1
 		else:
 			homes[w] = int(homes.get(w, 0)) + 1
+	e.entry._st = st
 	print("SCAN seed=%d bp=%d day=%d started_next=%d makers=%s homes=%s" % [cfg.seed, cfg.bp, d, e.entry._cand.size() / 2,
 		str(n).replace(" ", ""), str(homes).replace(" ", "")])
 
