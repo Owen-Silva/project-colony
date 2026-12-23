@@ -270,8 +270,8 @@ func to_dict() -> Dictionary:
 	for i in em_want.size():
 		if em_want[i] != 0 or em_work[i] != 0:
 			rows.append_array([i, em_want[i], em_wage[i], em_work[i]])
-	return {"wage": F.unpack(wage_c), "rows": rows, "n": em_want.size() / W, "lay_d": F.unpack(lay_d),
-		"lay_w": F.unpack(lay_w), "hire_w": F.unpack(hire_w), "quit_w": F.unpack(quit_w), "vac": F.unpack(vac_c),
+	return {"wage": F.unpack(wage_c), "rows": rows, "n": em_want.size() / W, "lay_d": _save_cause_tallies(lay_d, W),
+		"lay_w": _save_cause_tallies(lay_w, W), "hire_w": F.unpack(hire_w), "quit_w": F.unpack(quit_w), "vac": F.unpack(vac_c),
 		"wterm_w": F.unpack(wterm_w), "wdrift": F.unpack(wdrift), "cpi_prev": cpi_prev}
 
 func from_dict(d: Dictionary) -> void:

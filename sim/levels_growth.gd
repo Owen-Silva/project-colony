@@ -61,7 +61,7 @@ const BED_SCALE := 5              # people per map bed (= DE.BED_SCALE, colony.E
 ## Cause ids (doc 4.2); "land" is the flat placeholder part until the land field's parts land.
 const CAUSES := ["road", "no_road", "services", "few_services", "centre", "far", "industry_near", "crowded", "roomy",
 	"short_output", "busy", "idle", "grant", "subsidy", "land_tax", "no_power", "low_power", "locked", "no_room",
-	"burning", "abandoned", "land", "beds_ahead"]
+	"burning", "abandoned", "land", "beds_ahead", "no_district", "district"]
 
 static func _homes_like(kind: String) -> bool:
 	var fam := Levels.family(kind)
@@ -72,6 +72,11 @@ static func _cit(colony):
 
 static func _econ(colony):
 	return colony.get("econ") if colony != null and colony is Object else null
+
+static func _in_district(colony, x: int, y: int, w: int, h: int) -> bool:
+	var econ = _econ(colony)
+	var zoning = econ.get("zoning") if econ != null else null
+	return zoning is Object and zoning.has_method("in_district") and zoning.in_district(x + w / 2, y + h / 2)
 
 ## LAND parts of a w x h lot at (x, y) (doc 4.2). The land field is read at the lot's centre tile.
 static func _land_parts(colony, kind: String, x: int, y: int, w: int, h: int) -> Array:
@@ -171,7 +176,7 @@ static func _demand_parts(colony, kind: String, b: Dictionary) -> Array:
 	return [["idle", 0]]
 
 ## LEVER parts (doc 4.2): Owen's levers.
-static func _lever_parts(colony, kind: String) -> Array:
+static func _lever_parts(colony, kind: String, tower: bool) -> Array:
 	var cit = _cit(colony)
 	var homes := Levels.family(kind) == "homes"
 	var out := [] if homes else [_out_res(kind)]
@@ -188,6 +193,10 @@ static func _lever_parts(colony, kind: String) -> Array:
 		return []
 	var econ = _econ(colony)
 	var gv = econ.get("government") if econ != null else null
+	var tx = gv.get("tax") if gv != null else null
+	# The charter stores subsidies on gov. Keep earlier scores and land tax unchanged.
+	if tower and gv == null and econ != null:
+		gv = econ.get("gov")
 	if gv == null:
 		return []
 	var parts := []
@@ -196,15 +205,17 @@ static func _lever_parts(colony, kind: String) -> Array:
 		var g := DE.good_of_res(int(out[0]))
 		if sub != null and g >= 0 and g < sub.size() and int(sub[g]) > 0:
 			parts.append(["subsidy", mini(LEVER_SUBSIDY, int(sub[g]) * LEVER_SUBSIDY / SUBSIDY_MAX_BP)])
-	var tx = gv.get("tax")
 	if tx != null and tx.size() > LAND_TAX_I and int(tx[LAND_TAX_I]) > 0:
 		parts.append(["land_tax", -mini(LEVER_LAND_TAX, int(tx[LAND_TAX_I]) * LEVER_LAND_TAX / LAND_TAX_MAX_BP)])
 	return parts
 
-static func _parts(colony, kind: String, x: int, y: int, w: int, h: int, b: Dictionary) -> Array:
+static func _parts(colony, kind: String, x: int, y: int, w: int, h: int, b: Dictionary, to: int, district: bool) -> Array:
 	var parts := _land_parts(colony, kind, x, y, w, h)
 	parts.append_array(_demand_parts(colony, kind, b))
-	parts.append_array(_lever_parts(colony, kind))
+	var tower := (to == 6 or to == 7) and not _homes_like(kind)
+	parts.append_array(_lever_parts(colony, kind, tower))
+	if tower and district:
+		parts.append(["district", 20])
 	return _sort_parts(parts)
 
 static func _sort_parts(parts: Array) -> Array:
@@ -228,9 +239,14 @@ static func desirability(colony, b: Dictionary) -> Dictionary:
 	var kind := String(b.get("kind", ""))
 	var lv := Levels.lv(b)
 	var to := lv + 1
-	var parts := _parts(colony, kind, int(b.get("x", 0)), int(b.get("y", 0)), int(b.get("w", 1)), int(b.get("h", 1)), b)
+	var x := int(b.get("x", 0))
+	var y := int(b.get("y", 0))
+	var w := int(b.get("w", 1))
+	var h := int(b.get("h", 1))
+	var district := to >= 6 and _in_district(colony, x, y, w, h)
+	var parts := _parts(colony, kind, x, y, w, h, b, to, district)
 	var out := {"score": _score(parts), "need": need(to), "block": "", "parts": parts}
-	out.block = _block(colony, b, kind, to)
+	out.block = _block(colony, b, kind, to, district)
 	if out.block == "low_power":
 		out["add"] = int(power_look(colony, b, to).add)
 	if out.block == "few_services":
@@ -240,10 +256,13 @@ static func desirability(colony, b: Dictionary) -> Dictionary:
 ## The same for an empty plot or lot (a building of `kind` at level `lv` there).
 static func lot_desirability(colony, x: int, y: int, kind: String, lv: int) -> Dictionary:
 	var lsz := Levels.size(kind, lv) if Levels.valid_level(kind, lv) else Vector2i(1, 1)
-	var parts := _parts(colony, kind, x, y, lsz.x, lsz.y, {})
+	var district := lv >= 6 and _in_district(colony, x, y, lsz.x, lsz.y)
+	var parts := _parts(colony, kind, x, y, lsz.x, lsz.y, {}, lv, district)
 	var block := ""
 	if not Levels.valid_level(kind, lv) or Levels.level_unlocked(colony, kind, lv) != "":
 		block = "locked"
+	elif lv == 7 and not _homes_like(kind) and not district:
+		block = "no_district"
 	elif lv >= 3 and colony != null and colony.has_method("is_road"):
 		var sz := Levels.size(kind, lv)
 		if not _ring_has_road(colony, x, y, sz.x, sz.y):
@@ -251,7 +270,7 @@ static func lot_desirability(colony, x: int, y: int, kind: String, lv: int) -> D
 	return {"score": _score(parts), "need": need(lv), "block": block, "parts": parts}
 
 ## The first hard gate that stops the step to `to` ("" = none). Room (L1 -> L2) is checked by the upgrade itself (LV-B).
-static func _block(colony, b: Dictionary, kind: String, to: int) -> String:
+static func _block(colony, b: Dictionary, kind: String, to: int, district: bool) -> String:
 	if not Levels.valid_level(kind, to):
 		return "locked"
 	if int(b.get("fire", 0)) > 0:
@@ -262,6 +281,8 @@ static func _block(colony, b: Dictionary, kind: String, to: int) -> String:
 		return "locked"
 	if Levels.level_unlocked(colony, kind, to) != "":
 		return "locked"
+	if to == 7 and not _homes_like(kind) and not district:
+		return "no_district"
 	if colony == null:
 		return ""
 	if to >= 3 and colony.has_method("is_road"):

@@ -31,6 +31,16 @@ func to_dict() -> Dictionary:
 func from_dict(_d: Dictionary) -> void:
 	reset()
 
+## Keep the old row width when the new cause has no counts.
+func _save_cause_tallies(a: PackedInt64Array, rows: int = 1) -> Array:
+	var out := F.unpack(a)
+	for row in range(rows - 1, -1, -1):
+		var i := row * DE.CAUSE_COUNT + DE.Cause.NO_DISTRICT
+		if a[i] != 0:
+			return F.unpack(a)
+		out.remove_at(i)
+	return out
+
 ## Older saves have fewer causes (35 before DEFICIT). Pad each class or event's row separately so the
 ## next row's first count stays with it. A partial row gives no stride: keep the cells in place.
 func _load_cause_tallies(a, rows: int = 1) -> PackedInt64Array:

@@ -19,7 +19,8 @@ const CAUSE_TEXT := ["no clear cause", "demand rose", "demand fell", "a shortage
 	"people leaving", "trade", "a bankruptcy", "competition", "a policy change", "the town charter", "a contract",
 	"earnings", "a controlling stake", "power", "migration", "your decision", "people falling to subsistence",
 	"an official's decision", "corruption", "market mood", "a budget deficit",
-	"no road", "no power", "too few services", "low land value", "crowding", "no tenants", "decay"]
+	"no road", "no power", "too few services", "low land value", "crowding", "no tenants", "decay",
+	"outside a tower district"]
 
 ## Headline words for DE.NewsKind when the sim's template text is empty.
 const NEWS_TEXT := ["Town charter signed", "Price move", "Wages move", "New business opens", "Business expands",

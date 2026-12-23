@@ -30,6 +30,7 @@ const LEVER_WORDS := {"econ_set_rate": "interest rate", "econ_set_rate_auto": "a
 	"econ_auto_award": "auto-award", "econ_cancel_contract": "cancelling contracts",
 	"econ_set_min_wage": "minimum wage", "econ_set_benefit": "jobless benefit", "econ_set_pub_wage": "public wages",
 	"econ_set_jobs": "public jobs", "econ_zone_paint": "zoning", "econ_approve_project": "approving projects",
+	"econ_district_paint": "tower districts",
 	"econ_set_subsidy": "subsidies", "econ_set_reserve": "food reserves", "econ_buy_shares": "buying shares",
 	"econ_sell_shares": "selling shares", "econ_set_school": "building schools, study grant, skilled post bonus"}
 ## The job of offices with no levers yet (DESIGN "Officials (optional)").

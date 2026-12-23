@@ -33,6 +33,7 @@ const BLOCK_WORDS := {
 	"locked": "the next level is not researched yet",
 	"burning": "it is on fire",
 	"abandoned": "nobody lives or works there",
+	"no_district": "factories and farms reach level 7 only in a tower district",
 	"no_road": "it needs a road next to it",
 	"no_power": "it needs full power",
 }
@@ -360,7 +361,8 @@ static func stage_word(stage: int) -> String:
 const PART_WORDS := {"land": "land", "road": "road", "no_road": "no road", "services": "services", "few_services": "few services",
 	"centre": "near the centre", "far": "far out", "industry_near": "industry next door", "crowded": "crowded", "roomy": "roomy",
 	"short_output": "short of output", "busy": "busy", "idle": "idle", "grant": "grant", "subsidy": "subsidy",
-	"land_tax": "land tax", "no_power": "no power", "low_power": "low power", "beds_ahead": "too many beds at once"}
+	"land_tax": "land tax", "no_power": "no power", "low_power": "low power", "beds_ahead": "too many beds at once",
+	"district": "tower district"}
 
 ## "land +45, road +10" from desirability parts ([cause, points], sorted by the sim); "" when there is only one part.
 static func parts_line(parts: Array) -> String:
