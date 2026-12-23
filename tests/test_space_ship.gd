@@ -106,10 +106,10 @@ static func _place(s, pid: int, load_: Dictionary, rng: RandomNumberGenerator) -
 		return Vector2i(-1, -1)
 	for i in 60:
 		var h: Vector2i = p.colony.home
-		var q := Vector2i(posmod(h.x + rng.randi_range(-38, 38), Defs.WORLD_W), h.y + rng.randi_range(-38, 38))
+		var q := Vector2i(posmod(h.x + rng.randi_range(-60, 60), Defs.WORLD_W), h.y + rng.randi_range(-60, 60))
 		if s.world.passable(q.x, q.y) and Manifest.put_error(s, pid, load_, q) == "":
 			return q
-	return Vector2i(-1, -1)
+	return Manifest.near_town(s, pid, load_)
 
 static func _all(sums: Array, sh) -> Dictionary:
 	var d := Census.add(sums[0], sums[1])
@@ -570,7 +570,10 @@ func test_full_ship_late_game(t) -> void:
 	t.check(back.size() > 0, "nobody to take home")
 	why = Manifest.lift(b, 0, {"hero": true, "people": back, "squads": sq2}, l2)
 	t.check(why == "", "back aboard: '%s' %s" % [why, str(back)])
-	var at := _place(a, 0, l2, rng)
+	var t6 := Time.get_ticks_usec()
+	var at := Manifest.near_town(a, 0, l2)
+	print("SPACESHIP MS find ground by the big town: %.2f, %s, %d tiles from the crate" % [
+		(Time.get_ticks_usec() - t6) / 1000.0, str(at), Defs.tile_dist(at, c.home)])
 	var t4 := Time.get_ticks_usec()
 	why = Manifest.put(a, 0, l2, at)
 	var t5 := Time.get_ticks_usec()

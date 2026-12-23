@@ -34,7 +34,7 @@ const Landing = preload("res://sim/space/landing.gd")
 const MAX_PEOPLE := 8
 const MAX_SOLDIERS := B.SQUAD_SIZE
 const MAX_GOODS := 400
-const NEAR := 40                       # tiles from the crate a later landing may be
+const NEAR := Defs.COLONY_RADIUS       # tiles from the crate a later landing may be: a big town has no clear ground closer in
 
 const E_PLAYER := "There is nobody to send."
 const E_NOTHING := "Nothing was picked."
@@ -373,6 +373,28 @@ static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1)) 
 	if maxi(absi(Defs.wrap_dx(spot.x, c.home.x)), absi(spot.y - c.home.y)) > NEAR:
 		return E_FAR % NEAR
 	return "" if c.crate_reach(spot, NEAR) else E_CUT
+
+## The clear ground nearest to the player's crate where put() would land this load, (-1, -1) = none (or no town there).
+## Read only. For a ship whose player picked nothing, and for the "land at my town" button.
+static func near_town(sim, pid: int, load_: Dictionary) -> Vector2i:
+	var p = sim.player(pid)
+	if p == null or p.colony == null:
+		return Vector2i(-1, -1)
+	var no := {}                           # 4 by 4 blocks that already answered no: their neighbours say the same
+	for d in NEAR + 1:
+		for oy in range(-d, d + 1):
+			for ox in range(-d, d + 1, 1 if absi(oy) == d or d == 0 else 2 * d):
+				var q := Vector2i(posmod(p.colony.home.x + ox, Defs.WORLD_W), p.colony.home.y + oy)
+				var k := Vector2i(q.x >> 2, q.y >> 2)
+				if no.has(k) or not Landing._clear5(sim.world, q.x, q.y):
+					continue
+				var why := put_error(sim, pid, load_, q)
+				if why == "":
+					return q
+				if why in [E_EMPTY, E_THERE, E_POP]:      # no tile would help
+					return Vector2i(-1, -1)
+				no[k] = true
+	return Vector2i(-1, -1)
 
 ## Land a load for player pid at tile `at` ((-1, -1) = on the pad). His first landing with colonists founds his town
 ## there: a crate and what the ship carried, no gifts. A hero alone just stands there. "" or why not. Goods the
