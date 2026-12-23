@@ -377,7 +377,12 @@ static func _name(u, pid: int, id: int, text) -> String:
 
 ## After the planets have stepped. Ships that arrive land in id order.
 static func fly(u) -> void:
+	var tick: int = u.tick
 	for r: Dictionary in u.fleet.rows.duplicate():
+		# A ship on a route is looked at every Routes.STEP ticks: until then nothing it does or its empty hold can change.
+		if r.has("route") and (tick + int(r.id)) % Routes.STEP != 0 and int(r.route.on) != 0 \
+				and (r.load if int(r.ph) == Ships.Ph.LOADING else r.at).is_empty():
+			continue
 		if int(r.ph) == Ships.Ph.LOADING:
 			if int(r.get("pad", 0)) > 0:
 				_check_pad(u, r)
