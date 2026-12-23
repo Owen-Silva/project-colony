@@ -315,6 +315,13 @@ func test_sea_save_load(t) -> void:
 				return
 		dig = (dig * 31 + s.state_hash()) & 0x7fffffffffff
 	print("SAY seawar digest %d" % dig)
+	var l := Landing.new()          # a damaged save: the row is left out
+	for bad: Array in [["ph", 99], ["ph", -1], ["lane", [Landing.SHIFTS.size()]], ["lane", [-1]], ["pts", [1, 2, 3]], ["ph", Ph.TRIP]]:
+		var o := _row()
+		o.merge({"cid": cid, "ph": Ph.IN, "pts": [1, 2, 3, 4], "craft": [5], "lane": [0]}, true)
+		o[bad[0]] = bad[1]
+		l.from_dict([o], s.civ_war.rows)
+		t.check(l.rows.has(cid) == (bad[0] == "ph" and int(bad[1]) == Ph.TRIP), "a row with %s" % [bad])
 
 func test_sea_no_way_in(t) -> void:
 	var w := _island(t)

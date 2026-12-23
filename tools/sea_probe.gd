@@ -52,21 +52,54 @@ func _one(sd: int) -> void:
 				continue
 			cnt.dry += 1
 			var ok := false
+			var by = null
 			for cid in s.civs.civ_ids():
 				var c = s.civs.life.civ[cid]
 				var cl: int = g.land_label(posmod(c.x, Defs.WORLD_W), c.y)
-				ok = ok or (cl >= 0 and cl != lab and CivWar._dist(c.x, c.y, x, y) <= CivWar.REACH_TILES)
+				if not ok and cl >= 0 and cl != lab and CivWar._dist(c.x, c.y, x, y) <= CivWar.REACH_TILES:
+					ok = true
+					by = [cid, c]
 			if not ok:
 				continue
 			cnt.sea_civ += 1
 			if cnt.sea_civ % 40 != 1:
 				continue
 			cnt.looked += 1
+			_time(s, by, Vector2i(x, y))
 			var sd16 := _sides(s, Vector2i(x, y))
 			cnt.with_a_way += int(sd16.has("ok"))
 			for k: String in sd16:
 				why[k] = int(why.get(k, 0)) + 1
+	print("SEA PROBE   ms a call: %d calls, worst %.1f %s, over 15 ms: %d, no beach this side at all worst %.1f" % [_calls, _worst / 1000.0, _at, _over, _none / 1000.0])
 	print("SEA PROBE   grid %s, sides of every 40th: %s" % [cnt, why])
+
+var _calls := 0
+var _over := 0
+var _worst := 0
+var _none := 0
+var _at := ""
+
+## Every landing() call a scan would make for a town at h, timed, before anything else looked at that ground.
+func _time(s, by: Array, h: Vector2i) -> void:
+	var l = s.civ_war.sea
+	l.rows.clear()
+	for i in 20:
+		if l.rows.has(by[0]):
+			l.rows[by[0]].told = 1          # (no news)
+		var n: int = int(l.rows[by[0]].next) if l.rows.has(by[0]) else 0
+		var t0 := Time.get_ticks_usec()
+		var b: Vector2i = l.landing(s, {"cid": by[0], "pid": 0}, by[1], h, 1000000 + i)
+		var us := Time.get_ticks_usec() - t0
+		_calls += 1
+		_over += int(us > 15000)
+		if us > _worst:
+			_worst = us
+			_at = "(town %s, sides %d to %d, answer %s)" % [h, n, int(l.rows[by[0]].next), b]
+		if b.x == -1:
+			_none = maxi(_none, us)
+		if b.x != -2:
+			break
+	l.rows.clear()
 
 ## What each side of a town gives: none / nosea (no open sea beyond) / plan<code> / back / ok.
 func _sides(s, h: Vector2i) -> Array:

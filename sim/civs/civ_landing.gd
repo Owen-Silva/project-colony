@@ -575,6 +575,8 @@ func from_dict(d, war_rows: Dictionary) -> void:
 			for v in o.get(k, []):
 				a.append(int(v))
 			q[k] = a
+		if int(q.ph) < Ph.NONE or int(q.ph) > Ph.OUT or q.lane.any(func(k): return k < 0 or k >= SHIFTS.size()):
+			continue            # (a damaged save)
 		if int(q.ph) >= Ph.TRIP and (q.pts.size() < 4 or q.pts.size() % 2 != 0 or q.lane.size() != q.craft.size()):
 			continue
 		rows[int(o.cid)] = q
