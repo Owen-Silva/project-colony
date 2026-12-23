@@ -95,7 +95,7 @@ class StubColony extends RefCounted:
 			return
 		var to := int(lots[cell].eup)
 		lots[cell].erase("eup")
-		if done:
+		if done and to > int(lots[cell].lv):
 			lots[cell].lv = to
 
 	func econ_abandon(cell: int, _cause: int) -> void:

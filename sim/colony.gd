@@ -4599,7 +4599,7 @@ func econ_upgrade_end(cell: int, done: bool) -> void:
 		return
 	var to := int(b.eup)
 	b.erase("eup")
-	if not done:
+	if not done or to <= Levels.lv(b):      # firm-grow: a building the state raised meanwhile never goes down
 		return
 	var kind := String(b.kind)
 	var at := Levels.lv(b)
@@ -4607,6 +4607,14 @@ func econ_upgrade_end(cell: int, done: bool) -> void:
 		var bd := Levels.beds(String(b.kind), to)
 		_event("The %s is now %s%s." % [Levels.level_name(kind, at).to_lower(), Levels.a_name(String(b.kind), to),
 			"" if bd <= 0 else " (%d beds)" % bd])
+
+## firm-grow: the state paid b's step to level `to`: the company working in it goes to that level too.
+func company_level_up(b: Dictionary, to: int) -> void:
+	if econ == null:
+		return
+	var fid := LevelsGrowth.company_of(econ, b)
+	if fid >= 0:
+		econ.firms.raise_level(fid, to)
 
 ## The firm on `cell` closed or its homes stood empty: the building goes dark (no workers), the lot stays claimed.
 func econ_abandon(cell: int, _cause: int) -> void:

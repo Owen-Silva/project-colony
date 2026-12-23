@@ -880,7 +880,7 @@ func _exp_run(e) -> void:
 		tried += 1
 		var si: int = fm.kind[fid]
 		var lv: int = fm.level[fid]
-		if _power_gone(e, fid, si, lv):
+		if _power_gone(e, fid, si, lv) or _state_builds(e, fid):
 			continue
 		var kind_s := String(DE.SECTORS[si].kind)
 		var capex: int = maxi(1, e.construction.expansion_cost(kind_s, lv, lv + 1))
@@ -898,6 +898,15 @@ func _exp_run(e) -> void:
 	if _ci >= _cand.size() or _done >= MAX_EXPANSIONS:
 		_st = 0
 		_cand = PackedInt64Array()
+
+## firm-grow: somebody else's upgrade of its building began after the scan (the scan itself passes those over:
+## LevelsGrowth._block): the company does not start a second one.
+func _state_builds(e, fid: int) -> bool:
+	var ho = e.host()
+	if ho == null or not ho.has_method("econ_building_at"):
+		return false
+	var b = ho.econ_building_at(e.firms.site(fid))
+	return b != null and b.has("up")
 
 func to_dict() -> Dictionary:
 	var d := {"last_q": last_q, "gap": F.unpack(gap), "roi": F.unpack(roi), "blocked": F.unpack(blocked),

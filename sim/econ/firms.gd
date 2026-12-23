@@ -1568,10 +1568,21 @@ func on_project_done(fid: int, pid: int) -> void:
 		e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cs, DE.BP, 0, level[fid])
 		return
 	var old: int = level[fid]
+	if lvl <= old:
+		return      # firm-grow: the state paid for this level meanwhile: a company never goes down by growing
 	var si: int = kind[fid]
 	level[fid] = lvl
 	var jo := jobs_at(si, old)
 	e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cs, (jobs_at(si, lvl) - jo) * DE.BP / maxi(1, jo), old, lvl)
+
+## Lane firm-grow: the state paid for a bigger building: the company runs it at that level from now on. Never down.
+func raise_level(fid: int, to: int) -> void:
+	if fid < 0 or fid >= n or status[fid] == DE.FS_FREE or status[fid] == DE.FS_BUILDING:
+		return
+	var lv := mini(to, s_lvmax[kind[fid]])
+	if lv > level[fid]:
+		level[fid] = lv
+		_dirty = true
 
 ## Construction dropped project pid (refused approval, cancelled): the firm unwinds it.
 func on_project_failed(fid: int, pid: int, cause: int) -> void:

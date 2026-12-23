@@ -7,6 +7,8 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const LG = preload("res://sim/levels_growth.gd")
 const CW = preload("res://tests/test_crew_wage.gd")
 const EL = preload("res://tests/test_econ_levels.gd")
+const Sim = preload("res://sim/sim.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
 
 ## Every company building of the town whose company works: [[building, fid], ...].
 static func _works(c) -> Array:
@@ -386,3 +388,110 @@ func test_firm_grow_panel_names_the_right_good(t) -> void:
 		# Too low a land value: a shortage or a subsidy is named only where the score reads the company's own good.
 		var m: int = LG.help_mask(x[1], d.parts, g)
 		t.check((m & (LG.HELP_SHORTAGE | LG.HELP_SUBSIDY) != 0) == x[3] and m & LG.HELP_CENTRE != 0, "%s, land value: mask %d" % [x[0], m])
+
+# --- Two upgrades of one building ---------------------------------------------------------------------------------------
+
+## A working company in a building the state may upgrade: [sim, fid, building].
+static func _state_firm(seed: int) -> Array:
+	var r := _ready_firm(seed)
+	var c = r[0].colony
+	for row in _works(c):
+		if int(row[1]) == int(r[1]):
+			var b: Dictionary = row[0]
+			b.own = 0
+			b.eo = DE.ACC_FIRM + int(r[1])
+			return [r[0], int(r[1]), b]
+	return [r[0], -1, null]
+
+## While its company makes a building bigger nobody else may start a second upgrade there.
+func test_firm_grow_no_second_upgrade_by_the_state(t) -> void:
+	var r := _state_firm(43)
+	var c = r[0].colony
+	var b = r[2]
+	t.check(b != null, "a company's building")
+	if b == null:
+		return
+	c.instant_build = false
+	t.check(LG.Levels.can_upgrade(c, b, 2) == "", "the state may upgrade it: '%s'" % LG.Levels.can_upgrade(c, b, 2))
+	c.econ_upgrade_begin(c.econ.firms.site(r[1]), DE.ACC_FIRM + int(r[1]), 2)
+	t.check(int(b.get("eup", 0)) == 2, "its company grows it")
+	t.check(LG.Levels.can_upgrade(c, b, 2) == "its company is already making it bigger", "refused: '%s'" % LG.Levels.can_upgrade(c, b, 2))
+	t.check(LG.Levels.apply_upgrade(c, {"id": int(b.id), "to": 2, "by": 0}) != "" and not b.has("up"), "the command does nothing")
+	c.econ_upgrade_end(c.econ.firms.site(r[1]), false)
+	t.check(LG.Levels.can_upgrade(c, b, 2) == "", "and may again once the company stopped")
+
+## The state's upgrade began after the company was picked to grow: the company waits.
+func test_firm_grow_no_second_upgrade_by_the_company(t) -> void:
+	for busy in [false, true]:
+		var r := _state_firm(43)
+		var e = r[0].colony.econ
+		var fid: int = r[1]
+		t.check(r[2] != null, "a company's building")
+		if r[2] == null:
+			return
+		r[0].colony.instant_build = false
+		EL.new()._fund(e, fid, e.construction.expansion_cost(String(r[2].kind), 1, 2) * 3 + e.firms.reserve(fid))
+		e.entry._left = PackedInt64Array()
+		e.entry._left.resize(DE.SECTORS.size())
+		e.entry._cand = PackedInt64Array([fid, e.firms.serial_of(fid)])
+		e.entry._ci = 0
+		e.entry._done = 0
+		if busy:
+			var why: String = LG.Levels.apply_upgrade(r[0].colony, {"id": int(r[2].id), "to": 2, "by": 0})
+			t.check(why == "", "the state's upgrade starts: '%s'" % why)
+		e.entry._exp_run(e)
+		t.check((int(e.firms.proj[fid]) < 0) == busy and r[2].has("eup") != busy,
+			"%s: project %d" % ["the state builds, the company waits" if busy else "else it starts", int(e.firms.proj[fid])])
+
+## An older, lower upgrade of the company that ends late (both ran in a save from before) takes nothing away.
+func test_firm_grow_late_end_never_lowers(t) -> void:
+	var r := _state_firm(43)
+	var c = r[0].colony
+	var b = r[2]
+	t.check(b != null, "a company's building")
+	if b == null:
+		return
+	var fm = c.econ.firms
+	var fid: int = r[1]
+	b.lv = 3
+	b.eup = 2
+	c.econ_upgrade_end(fm.site(fid), true)
+	t.check(LG.Levels.lv(b) == 3 and not b.has("eup"), "the building stays at level 3: %d" % LG.Levels.lv(b))
+	fm.level[fid] = 3
+	fm.start_project(fid, 777, 2, DE.Cause.DEMAND_UP, 0)
+	fm.on_project_done(fid, 777)
+	t.check(int(fm.level[fid]) == 3 and int(fm.proj[fid]) < 0, "and so does its company: %d" % int(fm.level[fid]))
+	fm.start_project(fid, 778, 4, DE.Cause.DEMAND_UP, 0)
+	fm.on_project_done(fid, 778)
+	t.check(int(fm.level[fid]) == 4, "a real step up still counts: %d" % int(fm.level[fid]))
+
+## The state pays for a company's bigger building: the company works at that level too, also after a save half way.
+func test_firm_grow_state_paid_level_is_the_companys(t) -> void:
+	var a := _state_firm(43)
+	var z := _state_firm(43)
+	t.check(a[2] != null and z[2] != null, "a company's building")
+	if a[2] == null or z[2] == null:
+		return
+	var fid: int = a[1]
+	for x in [a, z]:
+		x[0].colony.instant_build = false
+		var why: String = LG.Levels.apply_upgrade(x[0].colony, {"id": int(x[2].id), "to": 2, "by": 0})
+		t.check(why == "", "the state's upgrade starts: '%s'" % why)
+		t.check(int(x[0].colony.econ.firms.level[fid]) == 1, "level 1 until it is done")
+	var s2 = Sim.new()
+	var err: String = SaveSystem.from_json(SaveSystem.to_json(z[0], 1), s2)
+	t.check(err == "", "a save half way loads: '%s'" % err)
+	if err != "":
+		return
+	t.check(s2.state_hash() == a[0].state_hash(), "the same hash after it")
+	for s in [a[0], s2]:
+		var b = s.colony.building(int(a[2].id))
+		var jobs: int = s.colony.econ.firms.jobs_at(int(s.colony.econ.firms.kind[fid]), 1)
+		LG.Levels.finish_upgrade(s.colony, b)
+		var fm = s.colony.econ.firms
+		t.check(LG.Levels.lv(b) == 2 and int(fm.level[fid]) == 2, "building level %d, its company %d" % [LG.Levels.lv(b), int(fm.level[fid])])
+		t.check(fm.jobs_at(int(fm.kind[fid]), int(fm.level[fid])) > jobs, "with more posts than before")
+	for i in 200:
+		a[0].step()
+		s2.step()
+	t.check(s2.state_hash() == a[0].state_hash(), "and 200 ticks on")
