@@ -87,6 +87,19 @@ func _session(text: String):
 	c._snap_chunk(z.slice(1000))
 	return c
 
+## A save's text without the wall clock second it was made in: two saves of one world may be made in two seconds.
+static func _undated(text: String) -> String:
+	return RegEx.create_from_string("\"saved_at\":\\d+").sub(text, "\"saved_at\":0")
+
+## Where two texts part, "" = nowhere.
+static func _parts_at(a: String, b: String) -> String:
+	if a == b:
+		return ""
+	var i := 0
+	while i < mini(a.length(), b.length()) and a[i] == b[i]:
+		i += 1
+	return "from %d: %s | %s" % [i, a.substr(maxi(i - 40, 0), 80), b.substr(maxi(i - 40, 0), 80)]
+
 func _run(c) -> int:
 	for i in 20000:
 		if c._coming == null:
@@ -103,7 +116,7 @@ func test_net_join_load_same_as_one_frame(t) -> void:
 	var text := SaveSystem.to_json(s, 1)
 	var whole = Sim.new()
 	t.check(SaveSystem.from_json(text, whole) == "", "loads")
-	var want := SaveSystem.to_json(whole, 1)
+	var want := _undated(SaveSystem.to_json(whole, 1))
 	for how in ["parts", "hurried"]:
 		var c = _session(text)
 		t.check(c._coming != null and c.ls.sim == null, how + ": it is loading")
@@ -115,7 +128,8 @@ func test_net_join_load_same_as_one_frame(t) -> void:
 		t.check(c.ls.sim != null and c.ls.turn == 7, how + ": it is in, at the host's turn")
 		if c.ls.sim != null:
 			t.check(Lockstep.state_hash(c.ls.sim) == Lockstep.state_hash(whole), how + ": the same world")
-			t.check(SaveSystem.to_json(c.ls.sim, 1) == want, how + ": the same text")
+			var diff := _parts_at(want, _undated(SaveSystem.to_json(c.ls.sim, 1)))
+			t.check(diff == "", "%s: the same text %s" % [how, diff])
 		c.close()
 		c.free()
 
@@ -125,4 +139,19 @@ func test_net_join_load_a_broken_world(t) -> void:
 		_run(c)
 		t.check(c._coming == null and c.ls.sim == null, "nothing was loaded")
 		t.check(String(c.get_meta("ended")).begins_with("The world did not load: "), "and it says so: '%s'" % c.get_meta("ended"))
+		c.free()
+
+## A real world that lost its end on the way (whole as a package, so only the text is broken): nothing of it is used.
+func test_net_join_load_half_a_world(t) -> void:
+	var s = Sim.new()
+	s.new_game(99)
+	var text := SaveSystem.to_json(s, 1)
+	for how in ["parts", "hurried"]:
+		var c = _session(text.left(text.length() / 2))
+		if how == "hurried":
+			c._coming_run(true)
+		else:
+			_run(c)
+		t.check(c._coming == null and c.ls.sim == null, how + ": nothing was loaded")
+		t.check(String(c.get_meta("ended")) == "The world did not load: not a JSON object", "%s: and it says so: '%s'" % [how, c.get_meta("ended")])
 		c.free()
