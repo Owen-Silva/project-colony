@@ -6,7 +6,7 @@ extends RefCounted
 ## Extra keys of a ship's row (sim/space/ship.gd):
 ##   pad    the launch pad it stands on (the building's id); minus the ship's id when it stands in the open; 0 in flight
 ##   name   what its player called it
-##   fuel   1 = it came down in the open away from home and can fly back once
+##   fuel   1 = it came down away from home and can fly back once, whatever the pad under it holds
 ## While it stands, `at` is the tile it stands on and t0 the tick it was last loaded or unloaded.
 ## A rocket on a pad is the pad's own until somebody loads it: then there is a row too, and the rocket goes at launch.
 
@@ -147,7 +147,11 @@ static func pad_error(u, pid: int, body: int, pad: int) -> String:
 	if p == null or p.colony == null:
 		return E_NOBODY
 	var b = p.colony.building(pad)
-	return E_PAD_GONE if b == null else Pad.ready(s, b)
+	if b == null:
+		return E_PAD_GONE
+	if b.has("rk") and int(standing(u, pid, body, pad).get("fuel", 0)) > 0:
+		return ""
+	return Pad.ready(s, b)
 
 static func _load(u, pid: int, body: int, pad: int, want) -> String:
 	if want == null:
@@ -317,7 +321,11 @@ static func _launch(u, pid: int, body: int, pad: int, to: int, x: int, y: int) -
 		if why != "":
 			return why
 	if pad > 0:
-		Pad.take(u.bodies[body], u.bodies[body].player(pid).colony.building(pad))
+		var b: Dictionary = u.bodies[body].player(pid).colony.building(pad)
+		if int(r.get("fuel", 0)) > 0:
+			b.erase("rk")                    # on its own fuel, however far the pad is with filling it up
+		else:
+			Pad.take(u.bodies[body], b)
 	u.fleet.launch(int(r.id), to, u.tick, Ships.trip_ticks(u.gal(), body, to))
 	r.at = [x, y] if x >= 0 else []
 	r["pad"] = 0
@@ -381,6 +389,10 @@ static func _check_pad(u, r: Dictionary) -> void:
 	if b != null and b.has("rk"):
 		return
 	r["pad"] = -int(r.id)
+	r.erase("fuel")                      # it was in that rocket
+	if (r.load as Dictionary).is_empty():
+		_used_up(u, r)
+		return
 	tell(u, int(r.pid), int(r.from), "The rocket is gone. Everyone aboard got out.")
 	_put_back(u, r)
 
@@ -444,8 +456,8 @@ static func _arrive(u, r: Dictionary) -> void:
 		r["pad"] = pad
 	else:
 		r["pad"] = -int(r.id)
-		if to != u.HOME:
-			r["fuel"] = 1
+	if to != u.HOME:
+		r["fuel"] = 1
 	_used_up(u, r)
 
 static func _ask(u, r: Dictionary, late: int) -> void:

@@ -109,3 +109,29 @@ func test_apart_a_town_founded_for_a_player_who_left(t) -> void:
 			T._says(u, true, 1)
 			var back: int = s.relations.RETURN_WINDOW_TICKS
 			t.check(r.shield_state(1, s.tick) == 3 and not r.shielded(1, s.tick + back), "back in the game: %d ticks to get ready, then it is over" % back)
+
+func test_apart_a_pad_keeps_the_way_home(t) -> void:
+	var g := Z._away()
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	var at := PadTest._spot(s, 9, 9)
+	var pad := int(PadTest._add(s, "launch_pad", at.x, at.y).id)
+	for i in 2:
+		F._do(u, Commands.space_load(0, F._rocket(u), {"hero": true}))
+		F._do(u, Commands.space_launch(0, int(PadTest._pad(u.home).id), to))
+		F._arrive(u, int(u.fleet.next_id) - 1)
+		var b: Dictionary = s.player(0).colony.building(pad)
+		t.check(F._here(u, 0) == [to] and b.has("rk") and Pad.ready(s, b) != "", "he landed on his pad there, its rocket is empty")
+		if i == 1:                               # the second time the rocket is taken apart: no free way home is left
+			b.erase("rk")
+			Flights.fly(u)
+			t.check(u.fleet.rows.is_empty() and F._here(u, 0) == [to], "no rocket, no fuel")
+			break
+		_again(t, u, "on the pad")
+		F._do(u, Commands.space_load(0, pad, {"hero": true}), 0, to)
+		t.check(F._here(u, 0) == [] and Flights.launch_error(u, 0, to, pad, 0) == "", "aboard, and it can fly home: '%s'" % Flights.launch_error(u, 0, to, pad, 0))
+		F._do(u, Commands.space_launch(0, pad, 0), 0, to)
+		F._arrive(u, int(u.fleet.next_id) - 1)
+		t.check(F._here(u, 0) == [0] and u.fleet.rows.is_empty() and not s.player(0).colony.building(pad).has("rk"),
+			"home on that fuel once: here %s, ships %d" % [F._here(u, 0), u.fleet.rows.size()])
