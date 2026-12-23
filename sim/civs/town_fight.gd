@@ -15,6 +15,7 @@ const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const CivWar = preload("res://sim/civs/civ_war.gd")
 const Trade = preload("res://sim/trade.gd")
+const TownSolid = preload("res://sim/civs/town_solid.gd")
 
 const DAY := Defs.DAY_TICKS
 const PASS_TICKS := 30
@@ -24,10 +25,12 @@ const LEAVE_TICKS := 1800       # a minute with nobody there and it is over
 const GARR_CAP := 160           # the most defenders on the map in one town
 const SPOT_RINGS := 14          # how far round his post a defender may step out
 
-const K_INT := ["sid", "civ", "pid", "since", "near", "n", "nf", "tech", "size", "men", "out", "rally"]
-const K_ARR := ["squads", "posts"]   # posts: x, y of every squad of `squads`
+const K_INT := ["sid", "civ", "pid", "since", "near", "n", "nf", "tech", "size", "men", "out", "rally",
+	"chg", "gap"]                      # tick the walls last changed, and whether everybody has heard of a breach
+const K_ARR := ["squads", "posts", "goals"]   # posts: x, y of every squad of `squads`; goals: town_solid.gd plan()
 
 var rows := {}              # settlement id -> row (Dictionary of K_INT and K_ARR)
+var solid = TownSolid.new() # the houses and walls that stand while a fight is on, and what is broken of them
 var civs = null             # sim.civs, bound with every new world and load (never saved)
 
 func bind(p_civs) -> void:
@@ -48,7 +51,7 @@ func squads_of(cid: int) -> Dictionary:
 	return out
 
 func has_state() -> bool:
-	return not rows.is_empty()
+	return not rows.is_empty() or not solid.dmg.is_empty()
 
 func _sids() -> Array:
 	var ks: Array = rows.keys()
@@ -71,6 +74,9 @@ func step(sim) -> void:
 	for sid in _sids():
 		_row_step(sim, rows[sid], foes, t)
 	_look(sim, foes, t)
+	for sid in _sids():
+		solid.plan(sim, rows[sid])
+	solid.index(rows, _sids())
 
 ## Every live player squad as [pid, leader's tile x, y, squad], squad id order; soldiers of a player who is away or
 ## shielded come as pid -1 - pid.
@@ -141,9 +147,13 @@ func _open(sim, sid: int, foe: Array, t: int) -> void:
 	var cid: int = civs.sets[sid].civ
 	var lay: Dictionary = civs.layout(sid, t)
 	var r := {"sid": sid, "civ": cid, "pid": int(foe[0]), "since": t, "near": t, "n": int(lay.n), "nf": int(lay.nf),
-		"tech": int(lay.tech), "size": int(lay.size), "men": 0, "out": 0, "rally": 0, "squads": [], "posts": []}
+		"tech": int(lay.tech), "size": int(lay.size), "men": 0, "out": 0, "rally": 0,
+		"chg": t, "gap": 0, "squads": [], "posts": [], "goals": []}
+	_changed(r, t)
 	rows[sid] = r
 	_freeze(r)
+	solid.raise(sim, r, lay, false)
+	sim._walls_view()
 	_garrison(sim, r, lay, foe, t)
 	var town: String = civs.sets[sid].name
 	var who := Trade.civ_name(sim, cid)
@@ -173,12 +183,48 @@ func _row_step(sim, r: Dictionary, foes: Array, t: int) -> void:
 
 func _close(sim, r: Dictionary) -> void:
 	_send_home(sim, r)
+	solid.clear(sim, r, civs.layout(int(r.sid)))
 	rows.erase(int(r.sid))
 	civs.frozen.erase(int(r.sid))
+	for sid in _sids():
+		_changed(rows[sid], sim.tick)   # (what stands is not what it was, for them all)
+	sim._walls_view()
 
 ## The town stays as it is while the fight goes on: no house more or less, no new wall (civs.gd layout()).
 func _freeze(r: Dictionary) -> void:
 	civs.frozen[int(r.sid)] = [int(r.n), int(r.nf), int(r.tech), int(r.size)]
+
+# --- The walls -----------------------------------------------------------------------------------
+
+## Something stands or fell: path caches go by the newest `chg` of all fights, so it always grows.
+func _changed(r: Dictionary, t: int) -> void:
+	for sid in rows:
+		t = maxi(t, int(rows[sid].chg) + 1)
+	r.chg = t
+
+## sim.gd _walls_view: the army sees the walls of the towns in a fight over the colonies' own. False = no fight.
+func on_walls(sim) -> bool:
+	sim.army.steer = null
+	if rows.is_empty():
+		return false
+	var since := 0
+	for sid in rows:
+		since = maxi(since, int(rows[sid].chg))
+	solid.set_version(since)
+	sim.army.steer = solid
+	sim.army.set_walls(solid.view_over(sim.army.los.walls))
+	return true
+
+## sim.gd _walls_breached, after the army's tick: wall pieces of a town fell. True = the walls changed.
+func breached(sim) -> bool:
+	var got: Dictionary = solid.breached(sim)
+	for sid in got:
+		var r: Dictionary = rows[sid]
+		_changed(r, sim.tick)
+		if int(r.gap) == 0:
+			r.gap = 1
+			_tell(sim, r, "There is a gap in the wall of %s." % civs.sets[sid].name)
+	return not got.is_empty()
 
 # --- The garrison ------------------------------------------------------------------------------
 
@@ -342,16 +388,44 @@ func canonical() -> Array:
 		for k in K_ARR:
 			a.append((rows[sid][k] as Array).size())
 			a.append_array(rows[sid][k])
+	a.append_array(_dmg_list())
 	return a
+
+## [settlement, how many pieces, tile key, missing, whole, ...] of every town with damage, ids and keys ascending.
+func _dmg_list() -> Array:
+	var out: Array = []
+	var ks: Array = solid.dmg.keys()
+	ks.sort()
+	for sid in ks:
+		var at: Array = solid.dmg[sid].keys()
+		at.sort()
+		out.append(sid)
+		out.append(at.size())
+		for k in at:
+			out.append(k)
+			out.append_array(solid.dmg[sid][k])
+	return out
 
 func to_dict() -> Dictionary:
 	var out: Array = []
 	for sid in _sids():
 		out.append(rows[sid].duplicate(true))
-	return {"rows": out}
+	return {"rows": out, "dmg": _dmg_list()}
 
-func from_dict(d: Dictionary) -> void:
+func from_dict(d: Dictionary, sim) -> void:
 	rows = {}
+	solid = TownSolid.new()
+	var l: Array = d.get("dmg", [])
+	var i := 0
+	while i + 1 < l.size():
+		var sid := int(l[i])
+		var n := int(l[i + 1])
+		i += 2
+		if civs.sets.has(sid) and i + 3 * n <= l.size():
+			solid.dmg[sid] = {}
+			for j in n:
+				solid.dmg[sid][int(l[i + 3 * j])] = [int(l[i + 3 * j + 1]), maxi(1, int(l[i + 3 * j + 2]))]
+		i += 3 * n
 	for o in d.get("rows", []):
 		if typeof(o) != TYPE_DICTIONARY:
 			continue
@@ -366,3 +440,8 @@ func from_dict(d: Dictionary) -> void:
 		if civs.sets.has(int(r.sid)) and int(civs.sets[int(r.sid)].civ) == int(r.civ) and r.posts.size() == 2 * r.squads.size():
 			rows[int(r.sid)] = r
 			_freeze(r)
+	for sid in _sids():
+		solid.raise(sim, rows[sid], civs.layout(sid), true)
+	solid.index(rows, _sids())
+	if not rows.is_empty():
+		sim._walls_view()

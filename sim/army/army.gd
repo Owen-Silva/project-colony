@@ -40,6 +40,7 @@ var focus := PackedInt32Array()     # army_focus points of player 0 (SUB x, y pa
 var focus_mp: Array = []            # army_focus points of pids 1.. (index pid - 1, PackedInt32Array); saved when any is set
 var lod_force := -1                 # -1 auto; AD.Lod.HOT / WARM forces every squad (tests, arena)
 var orders = null                   # OrdersArmy (lane A2): queues, posts, leashes, formation slots; saved when non-empty
+var steer = null                    # war-l4 (sim/civs/town_solid.gd): the way through a solid town; null = no fight in one
 var defences = null                 # Defences (defences.gd H7, set by the Sim): spike-trap slows; never saved here
 var on_dead := Callable()           # barracks.gd B4 (set by the Sim): on_dead.call(u, faction, cause) before the row frees
 var veh = null                      # Vehicles (v0.2.1 lane L7): paths, repair, wrecks, bail-out records; saved when non-empty
@@ -967,6 +968,9 @@ func _think(u: int) -> void:
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # holding: idle members walk back to their slot
 		gx[u] = g.x
 		gy[u] = g.y
+		if steer != null and mover[u] == 0:
+			steer.guide(self, u, sq)     # war-l4
+			g = Vector2i(gx[u], gy[u])
 		_dry_goal(u)
 		state[u] = AD.St.IDLE if g.x == x[u] and g.y == y[u] else AD.St.MOVE
 	else:
@@ -1036,6 +1040,8 @@ func _order_goal(u: int, sq: int) -> void:
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # formations.gd slots around the order point
 		gx[u] = g.x
 		gy[u] = g.y
+		if steer != null and mover[u] == 0:
+			steer.guide(self, u, sq)     # war-l4: round the houses and through the gates of a solid town
 		_dry_goal(u)
 		return
 	var m: PackedInt32Array = squads.members[sq]

@@ -148,7 +148,7 @@ func test_garrison(t) -> void:
 	t.check(s.town_fight.fighting(sid), "the defenders stay a while")
 	var dead: int = int(r.out) - int(r.men)
 	_steps(s, TownFight.LEAVE_TICKS)
-	t.check(s.town_fight.rows.is_empty() and s.civs.frozen.is_empty() and not s.to_dict().has("town_fight"), "a minute later it is over, nothing left behind (%d men before)" % men)
+	t.check(s.town_fight.rows.is_empty() and s.civs.frozen.is_empty() and s.town_fight.has_state() == not s.town_fight.solid.dmg.is_empty(), "a minute later it is over, nothing left behind (%d men before)" % men)
 	_people(t, s, cid, "after")
 	t.check(c.died - died0 >= dead * 1000 and c.ad + c.away <= before + 5000, "the dead are dead (%d), nobody from nothing" % dead)
 
@@ -175,9 +175,203 @@ func test_garrison_offline_and_peace(t) -> void:
 	_steps(s, 30)
 	t.check(s.town_fight.fighting(sid), "again")
 	s.diplo._sign(s, s.diplo._write(cid, 0, 1, "offered", s.tick, s.tick + 100, [[Diplo.PEACE, 0, 0, -1]], 10, 0, "", {}), s.tick)
+	s.diplo._after(s, s.tick)
 	_steps(s, 30)
 	t.check(s.diplo.wars == 0 and s.town_fight.rows.is_empty() and _civ_men(s, cid) == 0, "peace: everybody goes home")
 	_people(t, s, cid, "peace")
+
+# --- The solid town ---------------------------------------------------------------------------
+
+const Solid = preload("res://sim/civs/town_solid.gd")
+const CD = preload("res://sim/civs/civ_defs.gd")
+
+## _siege of a town that has grown a wall (tech 2: a palisade, 3: stone).
+static func _walled(t, tech := 2) -> Array:
+	var w := _siege(t)
+	if w[0] != null:
+		var c = w[0].civs.life.civ[w[1]]
+		c.tech = maxi(int(c.tech), tech)
+		c.peak = maxi(int(c.peak), 1500000)
+		var lay: Dictionary = w[0].civs.layout(w[2])
+		t.check(not lay.walls.is_empty() and not lay.gates.is_empty(), "a town with a wall and gates (%d pieces, kind %d)" % [lay.walls.size(), lay.wall_kind])
+	return w
+
+static func _tile(s, u: int) -> int:
+	return Defs.tkey(s.army.x[u] / AD.SUB, s.army.y[u] / AD.SUB)
+
+## Steps n ticks; nobody may ever stand in a house or a wall. Returns who did (-1 = nobody).
+static func _walk(s, n: int, until := Callable()) -> int:
+	for i in n:
+		s.step()
+		for u in s.army.n:
+			if s.army.is_live(u) and int(s.world.blocked.get(_tile(s, u), 0)) == Solid.TOWN_BLOCK:
+				return u
+		if i % 10 == 0 and until.is_valid() and until.call():
+			break
+	return -1
+
+static func _defenders_gone(s, sid: int) -> void:
+	_gone(s, s.town_fight.rows[sid].squads)
+
+static func _inside(s, squads: Array, q: Array, m: int) -> int:
+	var n := 0
+	for sq in squads:
+		if s.army.squads.is_live(sq):
+			for u in s.army.squads.members[sq]:
+				if TownFight._in_box(q, s.army.x[u] / AD.SUB, s.army.y[u] / AD.SUB, m):
+					n += 1
+	return n
+
+static func _box(s, lay: Dictionary) -> Dictionary:
+	var out := {}
+	for dy in range(-8, int(lay.rect[3]) + 8):
+		for dx in range(-8, int(lay.rect[2]) + 8):
+			var k := Defs.tkey(posmod(int(lay.rect[0]) + dx, Defs.WORLD_W), int(lay.rect[1]) + dy)
+			if s.world.blocked.has(k):
+				out[k] = s.world.blocked[k]
+	return out
+
+func test_solid_town(t) -> void:
+	var w := _walled(t)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	var lay: Dictionary = s.civs.layout(sid)
+	var before := _box(s, lay)
+	var hero := Vector2i(-1, -1)
+	for h in lay.buildings:
+		if h[0] != "tower" and s.world.passable(h[1], h[2]):
+			hero = Vector2i(h[1], h[2])
+			break
+	s.hero_x = hero.x * Defs.SUB + Defs.SUB / 2
+	s.hero_y = hero.y * Defs.SUB + Defs.SUB / 2
+	var mine := _troops(s, 24, w[3], w[4])
+	_steps(s, 30 - s.tick % 30 + 1)
+	t.check(s.town_fight.fighting(sid), "a fight")
+	if not s.town_fight.fighting(sid):
+		return
+	t.check(s.hero_tile() != hero and s.hero_free(s.hero_x, s.hero_y), "whoever was in a house stands beside it now: %s, %s" % [hero, s.hero_tile()])
+	var open := 0
+	for h in lay.buildings:
+		var sz: Vector2i = CD.ROLE_SIZE[h[0]]
+		for dy in sz.y:
+			for dx in sz.x:
+				open += int(s.world.passable(posmod(h[1] + dx, Defs.WORLD_W), h[2] + dy))
+	for p in lay.walls:
+		open += int(s.world.passable(p[0], p[1]))
+	t.check(open == 0, "every house and wall is solid (%d open tiles)" % open)
+	var shut := 0
+	for g in lay.gates:
+		shut += int(not s.world.passable(g[0], g[1]))
+	t.check(shut == 0, "every gate lets through (%d shut of %d)" % [shut, lay.gates.size()])
+	t.check(s.army.los.walls != null and s.army.steer != null, "the army sees the walls")
+	t.check(_walk(s, 90) < 0, "nobody stands in a house while they fight")
+	_defenders_gone(s, sid)
+	var c := TownFight._plaza_mid(lay)
+	for sq in mine:
+		s.army.set_order(sq, AD.Op.MOVE, c[0], c[1])
+	t.check(_walk(s, 90) < 0, "nobody walks through a house (1)")
+	var b = _copy(s)
+	t.check(b.state_hash() == s.state_hash() and _box(b, lay) == _box(s, lay), "saved and loaded: the town stands the same")
+	t.check(_walk(s, 60) < 0 and _walk(b, 60) < 0 and b.state_hash() == s.state_hash(), "and they walk on the same")
+	var left := _inside(s, mine, [0, 0, Defs.WORLD_W, Defs.WORLD_H], 0)
+	var t0: int = s.tick
+	var bad := _walk(s, 4000, func(): return _inside(s, mine, lay.plaza, 6) >= left)
+	t.check(bad < 0, "nobody walks through a house (2)")
+	t.check(left > 0 and _inside(s, mine, lay.plaza, 6) >= left, "through the gate to the plaza: %d of %d in %d ticks" % [_inside(s, mine, lay.plaza, 6), left, s.tick - t0])
+	for sq in mine:
+		s.army.set_order(sq, AD.Op.MOVE, w[3], w[4])
+	t0 = s.tick
+	t.check(_walk(s, 4000, func(): return _inside(s, mine, lay.rect, 2) == 0) < 0, "nor on the way out")
+	t.check(_inside(s, mine, lay.rect, 2) == 0, "out again: %d still in after %d ticks" % [_inside(s, mine, lay.rect, 2), s.tick - t0])
+	_gone(s, mine)
+	_steps(s, TownFight.LEAVE_TICKS + 60)
+	t.check(s.town_fight.rows.is_empty() and s.army.los.walls == null and s.army.steer == null, "over")
+	t.check(_box(s, lay) == before, "nothing of the town is left in the way (%d, %d tiles)" % [before.size(), _box(s, lay).size()])
+
+func test_breach(t) -> void:
+	var w := _walled(t)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	var lay: Dictionary = s.civs.layout(sid)
+	var mine := _troops(s, 12, w[3], w[4])
+	_steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid):
+		t.check(false, "a fight")
+		return
+	_defenders_gone(s, sid)
+	var q: Array = lay.rect
+	var hole: Array = []       # the piece of the east wall nearest to them with free ground on both sides
+	for p in lay.walls:
+		if p[0] == posmod(int(q[0]) + int(q[2]) - 1, Defs.WORLD_W) and s.world.passable(p[0] + 1, p[1]) and s.world.passable(p[0] - 1, p[1]) \
+				and s.world.passable(p[0] + 2, p[1]) and s.world.passable(p[0] - 2, p[1]):
+			if hole.is_empty() or absi(p[1] - w[4]) < absi(hole[1] - w[4]):
+				hole = p
+	t.check(not hole.is_empty(), "a piece of wall to break")
+	if hole.is_empty():
+		return
+	var view = s.army.los.walls
+	var most: int = view.hpmax_at(hole[0], hole[1])
+	t.check(not view.damage_by(hole[0], hole[1], most * 2, AD.Faction.CIV_FIRST + int(w[1])), "nobody tears down his own town")
+	view.damage_by(hole[0], hole[1], most / 4, AD.player_faction(0))
+	var b = _copy(s)
+	t.check(b.state_hash() == s.state_hash() and b.army.los.walls.hp_at(hole[0], hole[1]) == most - most / 4, "a hurt wall is saved hurt")
+	t.check(view.damage_by(hole[0], hole[1], most, AD.player_faction(0)), "it falls")
+	b.army.los.walls.damage_by(hole[0], hole[1], most, AD.player_faction(0))
+	_steps(s, 1)
+	_steps(b, 1)
+	t.check(s.world.passable(hole[0], hole[1]) and TW._news(s, "There is a gap in the wall of ") == 1, "a gap")
+	for sq in mine:
+		s.army.set_order(sq, AD.Op.MOVE, hole[0] - 3, hole[1])
+		b.army.set_order(sq, AD.Op.MOVE, hole[0] - 3, hole[1])
+	var through := {}
+	var bad := -1
+	for i in 1500:
+		s.step()
+		for u in s.army.n:
+			if s.army.is_live(u):
+				if _tile(s, u) == Defs.tkey(hole[0], hole[1]):
+					through[u] = true
+				if int(s.world.blocked.get(_tile(s, u), 0)) == Solid.TOWN_BLOCK:
+					bad = u
+		if i == 150:
+			_steps(b, 151)
+			t.check(b.state_hash() == s.state_hash(), "loaded with a hurt wall: the same fight")
+	t.check(bad < 0 and through.size() >= 6, "they go in through the gap: %d did" % through.size())
+	_gone(s, mine)
+	_steps(s, TownFight.LEAVE_TICKS + 60)
+	t.check(s.town_fight.rows.is_empty() and s.town_fight.has_state(), "over, the gap is remembered")
+	b = _copy(s)
+	t.check(b.state_hash() == s.state_hash() and b.town_fight.solid.dmg == s.town_fight.solid.dmg, "and saved")
+	_troops(s, 12, w[3], w[4])
+	_steps(s, 30)
+	t.check(s.town_fight.fighting(sid) and s.world.passable(hole[0], hole[1]) and s.army.los.walls.piece_at(hole[0], hole[1]) < 0, "it is still there the next time")
+
+## Who has looked at the town before the fight, and when, changes nothing.
+func test_whoever_looked(t) -> void:
+	var w := _walled(t)
+	var a = w[0]
+	if a == null:
+		return
+	var b = _copy(a)
+	var c = _copy(a)
+	for i in 3:
+		var s = [a, b, c][i]
+		_troops(s, 24, w[3], w[4])
+	for i in 240:
+		if i % 7 == 0:
+			for cid in b.civs.civ_ids():
+				for sid in b.civs.civs[cid].settlements:
+					b.civs.layout(sid)
+		if i % 50 == 20:
+			c.civs.layout(w[2])
+		a.step()
+		b.step()
+		c.step()
+	t.check(a.town_fight.fighting(w[2]) and a.state_hash() == b.state_hash() and a.state_hash() == c.state_hash(), "the same fight whoever looked first")
 
 func test_declare_war(t) -> void:
 	var w := TW._world(t)

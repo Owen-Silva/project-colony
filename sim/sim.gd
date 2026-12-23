@@ -3280,7 +3280,7 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("civ_war")) == TYPE_DICTIONARY:   # war-l1 (after civs)
 		civ_war.from_dict(d["civ_war"])
 	if typeof(d.get("town_fight")) == TYPE_DICTIONARY:   # war-l4 (after civs)
-		town_fight.from_dict(d["town_fight"])
+		town_fight.from_dict(d["town_fight"], self)
 	if typeof(d.get("transport")) == TYPE_DICTIONARY:   # v0.2.3 transport (API.md 1): after every colony
 		transport = Transport.new()
 		transport.from_dict(self, d["transport"])
@@ -4111,6 +4111,8 @@ func _walls_view() -> void:
 		army.set_walls(players[0].colony.walls)
 	else:
 		army.set_walls(WallsView.new(players))
+	if town_fight != null and town_fight.on_walls(self):
+		_walls_on = true   # war-l4: a civ's town is solid while soldiers fight in it
 	if defences != null:
 		defences.set_walls(army.los.walls)   # defences.gd H1: the same view the army reads (null = no piece anywhere)
 
@@ -4141,6 +4143,7 @@ func _walls_breached() -> void:
 		if p.families != null:
 			p.families.note_raid(tick)   # walls.gd W6b (wire-d): a breach scares migrants off like a raid
 		c.walls.clear_breaches()
+	any = town_fight.breached(self) or any   # war-l4
 	if any:
 		_walls_view()
 
