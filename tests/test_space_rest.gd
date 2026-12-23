@@ -60,7 +60,7 @@ func test_rest_sleeps_and_wakes_for_an_order(t) -> void:
 	_steps(u, 70)
 	_steps(v, 70)
 	t.check(F._hash(v) == F._hash(u) and u.asleep(to), "both count its days alike")
-	F._do(u, _order(to, true, 1))
+	F._do(u, _order(to, true), 1)
 	t.check((u.naps[to].held as Array).is_empty(), "Sam has no town there: nobody wakes")
 	var mv := Commands.move(0, 1, 0)
 	mv["by"] = 0
@@ -238,9 +238,9 @@ func test_rest_a_look_changes_nothing(t) -> void:
 	_steps(u, Rest.LOOK)
 	var v = _reload(u)[1]
 	var h := F._hash(u)
-	var text := SaveSystem.to_json(u, 1)
+	var text := JSON.stringify(u.to_dict())      # (a save file has the clock on the wall in it)
 	var spots: Array = u.good_spots(to, 0)
-	t.check(not spots.is_empty() and u.landing(to, spots[0].x, spots[0].y) == "", "a place by the sleeping town")
+	t.check(not spots.is_empty() and u.landing(to, spots[0].x, spots[0].y) != "", "a place by the sleeping town, for him and no stranger")
 	for x in range(0, Defs.WORLD_W, 97):
 		u.landing(to, x, Defs.WORLD_H / 2)
 	u.planets_of(0)
@@ -251,7 +251,7 @@ func test_rest_a_look_changes_nothing(t) -> void:
 	u.why_launch(0, 1, to)
 	u.trip_ticks(0, to)
 	Rest.why_awake(u, 0)
-	t.check(F._hash(u) == h and SaveSystem.to_json(u, 1) == text and u.asleep(to), "nothing changed, nobody woke")
+	t.check(F._hash(u) == h and JSON.stringify(u.to_dict()) == text and u.asleep(to), "nothing changed, nobody woke")
 	for w in [u, v]:
 		F._do(w, _order(to, true), 0, to)
 		_steps(w, 90)

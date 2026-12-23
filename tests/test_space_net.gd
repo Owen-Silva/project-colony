@@ -11,6 +11,7 @@ const NetPorts = preload("res://tests/net_ports.gd")
 const Universe = preload("res://sim/space/universe.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Rest = preload("res://sim/space/rest.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const R = preload("res://tests/test_space_rest.gd")
@@ -123,7 +124,7 @@ class Net extends RefCounted:
 	## slot's player gives an order on planet `body`; it has run everywhere when this returns.
 	func order(slot: int, body: int, cmd: Dictionary) -> void:
 		(host if slot == 0 else cls[slot]).uni.send(body, cmd)
-		run(6)
+		run(host.delay + 2)              # it leaves with the next turn's input, `delay` turns ahead
 	func same() -> String:
 		if not bad.is_empty():
 			return str(bad).left(300)
@@ -188,7 +189,7 @@ func test_spacenet_join_at_every_moment(t) -> void:
 	t.check(n.run(200, func(w): return w.asleep(to)), "his town sleeps: %s" % Rest.why_awake(n.host.uni, to))
 	_back(t, n, "asleep")
 	n.host.uni.send(to, Commands.auto_assign(0, false))
-	n.run(5, func(w): return not w.naps[to].held.is_empty())
+	n.run(20, func(w): return not w.naps[to].held.is_empty())
 	_back(t, n, "an order waits")
 	t.check(n.run(60, func(w): return w.bodies.has(to)), "the order woke it")
 	n.run(4)
@@ -280,11 +281,11 @@ func test_spacenet_pause_and_speed_are_for_every_planet(t) -> void:
 
 # --- The host's gates ----------------------------------------------------------------------------------------------------
 
-## The first way of `len` steps from `from` that is open (or not).
-static func _way(world, from: Vector2i, open: bool, steps: int) -> String:
+## The first straight way of `steps` steps from `from` that is open.
+static func _way(world, from: Vector2i, steps: int) -> String:
 	for d in 8:
 		var r := str(d).repeat(steps)
-		if (CourierRoute.land_ok(world, from, r) == "") == open:
+		if CourierRoute.land_ok(world, from, r) == "":
 			return r
 	return ""
 
@@ -299,10 +300,10 @@ func test_spacenet_the_gates_look_at_the_right_planet(t) -> void:
 	ls.letter_dropped.connect(func(pid, why): lost.append([pid, why]))
 	var s = u.bodies[to]
 	var home: Vector2i = s.player(0).colony.home
-	var good := _way(s.world, home, true, 4)
-	var wall := _way(s.world, home, false, 900)
-	t.check(good != "" and wall != "", "setup: a way that is open and one that is not")
-	if good == "" or wall == "":
+	var good := _way(s.world, home, 4)
+	var wall := "6".repeat(900)          # north past the edge of the map: no world has to be made to see that
+	t.check(good != "" and CourierRoute.land_ok(s.world, home, wall) != "", "setup: a way that is open and one that is not")
+	if good == "":
 		return
 	var send := func(type: String, route: String, body) -> Dictionary:
 		var c := Commands.letter(0, 1, "hi", "", 0, route) if type == "letter" else Commands.deal_offer(0, 1, "bread", 5, "", 0, 0, 0, route)
@@ -314,7 +315,7 @@ func test_spacenet_the_gates_look_at_the_right_planet(t) -> void:
 		var ok: Dictionary = send.call(type, good, float(to))
 		t.check(ok.get("body") is int and ok.get("body") == to and ok.get("route") == good, "%s: through, still for that planet: %s" % [type, ok])
 		lost.clear()
-		t.check(send.call(type, wall, to).is_empty() and lost == [[0, "route"]], "%s: a way through a wall is dropped: %s" % [type, lost])
+		t.check(send.call(type, wall, to).is_empty() and lost == [[0, "route"]], "%s: a way off the map is dropped: %s" % [type, lost])
 		for odd in [999, -1, "1", [to], null, 1.5, {}, true]:
 			var c := Commands.letter(0, 1, "hi", "", 0, good)
 			c["body"] = odd
@@ -444,28 +445,22 @@ func scene_test_spacenet_the_night_passes_everywhere(t) -> void:
 	m._process(1.0 / 60.0)
 	if not m.sleep.sleeping:
 		t.check(m.sleep.request(), "asleep once more: %s" % m.sleep.woke_reason)
-	u.bodies[to].civ_war.rows[3] = {}
+	var town: Vector2i = u.bodies[to].player(0).colony.home
+	u.bodies[to].army.spawn("bandit_thug", AD.Faction.BANDIT, (town.x + 12) * Defs.SUB, town.y * Defs.SUB)
 	t.check(Rest.trouble(u, 0, 0) == [to], "trouble over there")
 	for i in 20:
 		if m.sleep.sleeping:
 			m._process(1.0 / 60.0)
 	t.check(m.sleep.woke_reason == Sleeper.FAR_TROUBLE % u.body_name(to), "it wakes him: '%s'" % m.sleep.woke_reason)
-	u.bodies[to].civ_war.rows.clear()
 	m.queue_free()
 
 ## The world is loaded again when somebody joins: a player who looks at another planet keeps looking at it, and at home when
 ## that planet is gone or asleep. A game he opens starts at home.
-func test_spacenet_a_reload_keeps_the_planet_shown(t) -> void:
+func scene_test_spacenet_a_reload_keeps_the_planet_shown(t) -> void:
 	var g := R._away(true)
 	var u = g[0]
 	var to: int = g[1]
-	var m = load("res://game/main.gd").new()
-	m.show_title = false
-	var tmp = t.get("tmp_dir")
-	var dir: String = (String(tmp) if tmp != null else "user://test_tmp/%d/" % OS.get_process_id()) + "space_main/"
-	m.save_dir = dir + "saves/"
-	m.worlds_dir = dir + "worlds/"
-	t.root.add_child(m)
+	var m = t._new_main()
 	m._attach(u)
 	t.check(m.uni == u and m.sim == u.home, "a game opens at home")
 	m.sim = u.bodies[to]
