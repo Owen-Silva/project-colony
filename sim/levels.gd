@@ -626,6 +626,8 @@ static func can_upgrade(c, b, to: int, payer: int = 0) -> String:
 		return "still being built"
 	if b.has("up"):
 		return "already upgrading"
+	if b.has("eup"):
+		return "its company is already making it bigger"
 	if int(b.get("fire", 0)) > 0:
 		return "it is on fire"
 	var own := int(b.get("own", 0))
@@ -816,7 +818,10 @@ static func finish_upgrade(c, b) -> void:
 		b.erase("lv")
 	else:
 		b.lv = to
+	var state_paid := int(b.get("up_by", 0)) == 0
 	_clear_up(c, b)
+	if state_paid:
+		c.company_level_up(b, to)   # firm-grow: the company in it runs the bigger building from now on
 	var nk := String(b.kind)
 	b.progress = Defs.build_of(b) * 100
 	c._beds_tick = -1

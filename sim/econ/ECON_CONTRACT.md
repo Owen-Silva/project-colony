@@ -195,7 +195,7 @@ econ_place(kind: String, cell: int, owner_acct: int, lvl := 1) -> int  # foundin
                                                # (L1 at the lot's road-side corner; L2+ fills the lot); a vacant asset
                                                # already there is re-let (ab erased, owner changes). Returns the id (0 = none)
 econ_upgrade_begin(cell: int, owner_acct: int, to: int) -> void   # expansion posted: scaffolding ("eup" = to)
-econ_upgrade_end(cell: int, done: bool) -> void                   # done: the building is level `to`; else unchanged
+econ_upgrade_end(cell: int, done: bool) -> void                   # done: the building is level `to`; else unchanged; never lowers a level
 econ_abandon(cell: int, cause: int) -> void    # firm closed / homes empty: dark, no workers, lot stays claimed ("ab")
 econ_demolish(cell: int, cause: int) -> void   # decayed vacant asset: removed, no refund (no money moves)
 econ_beds() -> int                             # beds of finished, not abandoned homes x ECON_SCALE (public + private)

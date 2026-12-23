@@ -632,6 +632,13 @@ func _made_rate_h(e, g: int) -> int:
 	return t
 
 func _finish(e, p: Dictionary, h: int) -> void:
+	var ho = e.host()
+	# firm-grow-2: the building on the map grows first. When it cannot (its ground was built up meanwhile) the job
+	# ends as a cancelled one, so the owner is never at a higher level than its building.
+	if p.has("x") and ho != null and int(p.cell) >= 0 and ho.has_method("econ_upgrade_end"):
+		if not ho.econ_upgrade_end(int(p.cell), true):
+			cancel(int(p.pid), DE.Cause.NONE)
+			return
 	p.state = "done"
 	p.end_h = h
 	p.bid_c = 0
@@ -641,13 +648,9 @@ func _finish(e, p: Dictionary, h: int) -> void:
 	if own >= DE.ACC_FIRM:
 		e.firms.on_project_done(own - DE.ACC_FIRM, int(p.pid))
 	# Only a real cell is placed on the map; cell -1 is an abstract site (a firm or public works without a map tile).
-	var ho = e.host()
-	if ho == null or int(p.cell) < 0:
+	if ho == null or int(p.cell) < 0 or p.has("x"):
 		return
-	if p.has("x"):
-		if ho.has_method("econ_upgrade_end"):
-			ho.econ_upgrade_end(int(p.cell), true)
-	elif ho.has_method("econ_place"):
+	if ho.has_method("econ_place"):
 		var si := _sec(String(p.kind))
 		ho.econ_place(DE.level_kind(si) if si >= 0 else String(p.kind), int(p.cell), own, int(p.get("lv", 1)))
 

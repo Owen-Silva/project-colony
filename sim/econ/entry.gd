@@ -25,6 +25,7 @@ extends "res://sim/econ/econ_module.gd"
 
 # --- tunables (move to defs_econ)
 const Levels = preload("res://sim/levels.gd")
+const LevelsGrowth = preload("res://sim/levels_growth.gd")
 const ENTRY_FIRST_Q := 1
 const INVEST_SHARE_BP := 400         # owners invest up to 4 % of their deposits per quarter
 const PIPELINE_SEEN_BP := 7500
@@ -659,21 +660,25 @@ func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 
 ## v0.2.4 LV-C: the highest level research lets a sector-si building stand at on the map (host.econ_level_max of its
 ## level kind); sectors with no level ladder, or a host without the hook, keep the economy's own DE.level_max.
-func _host_lv_max(e, si: int) -> int:
+func _host_lv_max(e, si: int, col = null) -> int:
 	var top: int = e.firms.s_lvmax[si]
 	var lk := DE.level_kind(si)
-	var ho = e.host()
+	var ho = col if col != null else e.host()
 	if ho == null or not Levels.has_levels(lk) or not ho.has_method("econ_level_max"):
 		return top
 	return clampi(int(ho.econ_level_max(lk)), 1, top)
 
+## _grow_gate's "no" for a building without room for the bigger lot. Below 0 = no news story (the panel says it).
+const NO_ROOM := -2
+
 ## v0.2.4 LV-C: may firm fid's building grow lv -> lv + 1? 0 = yes; -1 = no, quietly (research has not unlocked the
-## level, or the building is burning / locked); else the cause the news gives (no road, no power, few services, or a
-## lot whose desirability is under the level's need: low land value).
-func _grow_gate(e, fid: int, si: int, lv: int) -> int:
-	if lv + 1 > _host_lv_max(e, si):
+## level, or the building is burning / locked), NO_ROOM the same; else the cause the news gives (no road, no power, few
+## services, or a lot whose desirability is under the level's need: low land value).
+## col: the colony to ask, for a reader between ticks (why_not), when e.host() is null and the lot would go unasked.
+func _grow_gate(e, fid: int, si: int, lv: int, col = null) -> int:
+	if lv + 1 > _host_lv_max(e, si, col):
 		return -1
-	var ho = e.host()
+	var ho = col if col != null else e.host()
 	var cell: int = e.firms.site(fid)    # merge-cd: a charter firm grows its family's building
 	if ho == null or cell < 0 or not Levels.has_levels(DE.level_kind(si)) or not ho.has_method("econ_desirability"):
 		return 0
@@ -693,6 +698,8 @@ func _grow_gate(e, fid: int, si: int, lv: int) -> int:
 			return -1
 	if int(d.get("score", 0)) < int(d.get("need", 0)):
 		return DE.Cause.LOW_LAND_VALUE
+	if ho.has_method("econ_lot_fits") and not ho.econ_lot_fits(cell, lv + 1):    # last: it walks the ground round the lot
+		return NO_ROOM
 	return 0
 
 ## The news of a firm held back at level lv: a = b = lv. Short of services: a = -(mask of the kinds it misses,
@@ -705,10 +712,14 @@ func _held_news(e, fid: int, si: int, cause: int, lv: int) -> void:
 		mag = int(d.get("add", 0))
 		if int(d.get("miss", 0)) > 0:
 			a = -int(d.miss)
+	elif cause == DE.Cause.LOW_LAND_VALUE:   # firm-grow: mag = what would help (LevelsGrowth.help_mask)
+		var kind := DE.level_kind(si)
+		mag = LevelsGrowth.help_mask(kind, e.host().econ_desirability(e.firms.site(fid), kind, lv + 1).get("parts", []))
 	e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cause, mag, a, lv)
 
 ## The candidates start over the hours after the scan, and each start takes some of the grid's spare power: true (and
-## the news says so) when none is left for this one, so it waits for the next quarter.
+## the news says so) when none is left for this one, so it waits for the next quarter. (_exp_run asks only this of a
+## company whose building is at the next level already; a real upgrade must pass the whole gate.)
 func _power_gone(e, fid: int, si: int, lv: int) -> bool:
 	if _grow_gate(e, fid, si, lv) != DE.Cause.NO_POWER:
 		return false
@@ -720,6 +731,7 @@ func _power_gone(e, fid: int, si: int, lv: int) -> bool:
 ## Stage 3: the candidates, best first (the next hours start them, _exp_run).
 func _exp_scan(e) -> void:
 	_pool -= _recaps(e, _pool)     # owners refinance producers in distress whose price covers cost (lead decision C)
+	_catch_up(e)
 	var left := _left
 	var prod_n := _prod_n
 	var tax_bp := _tax
@@ -802,6 +814,55 @@ func _exp_scan(e) -> void:
 	_done = 0
 	_st = 4 if not _cand.is_empty() else 0
 
+## firm-grow: the rule that keeps firm fid's building at its level now, in the order _exp_scan asks them ("" = none, it
+## may grow at the next quarter's scan). Reads only: for the building's panel and the probe. They ask between ticks, when
+## the economy has no host, so they hand in their colony (col): without it the lot is not looked at.
+func why_not(e, fid: int, col = null) -> String:
+	var fm = e.firms
+	var si: int = fm.kind[fid]
+	var lv: int = fm.level[fid]
+	if fm.status[fid] != DE.FS_ACTIVE:
+		return "closed"
+	if int(fm.proj[fid]) >= 0:
+		return "building"
+	if lv >= int(fm.s_lvmax[si]):
+		return "top"
+	var over: bool = fm.overstaffed(e.h, fid)
+	var forced: bool = over or (int(fm.dir_kind[fid]) == fm.DIR_EXPAND and int(fm.gov_bp[fid]) >= fm.CONTROL_BP)
+	if not over:
+		if int(fm.age_d[fid]) < DE.QUARTER_DAYS:
+			return "young"
+		if not forced and int(fm.util_ema[fid]) < EXP_UTIL_BP:
+			return "unused"
+		if not forced and int(fm.profit_ema[fid]) <= 0:
+			return "no_profit"
+	var m = e.market
+	var g: int = fm.s_g[si]
+	var price: int = m.prices[g]
+	var vc: int = maxi(1, int(fm.vc_unit[fid]))
+	var margin_bp: int = (price - vc) * DE.BP / vc
+	if not forced and int(m.short_bp[g]) <= EXP_SHORT_BP and margin_bp <= EXP_MARGIN_BP:
+		return "no_demand"
+	var capex: int = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
+	# firm-grow-2: this quarter's sums (_left, _prod_n, _tax) count only while the quarter's work runs, stages 2 to 4: the
+	# save has them then. After it, and before the next scan, a running game still holds the old ones and one that joined
+	# from a save has none, and the two would give different reasons.
+	if not forced and _st > 1 and si < _left.size() and si < _prod_n.size():
+		var extra: int = fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
+		var units: int = mini(extra, _left[si]) if _left[si] > 0 else (mini(extra, m.sales_ema[g] / (_prod_n[si] + 2)) if margin_bp > EXP_MARGIN_BP else 0)
+		var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)
+		var profit_d: int = units * (p_exp - vc) - capex * fm.dep_q_bp(si) / DE.BP / DE.QUARTER_DAYS
+		if profit_d * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - _tax) / DE.BP <= hurdle:
+			return "low_return"
+	if maxi(0, e.ledger.bal(DE.ACC_FIRM + fid) - fm.reserve(fid)) + e.bank.project_limit(capex) < capex:
+		return "no_money"
+	if si == fm._house_si() and not fm.crowded(fid):
+		return "beds_free"
+	var gz := _grow_gate(e, fid, si, lv, col)
+	if gz == NO_ROOM:
+		return "no_room"
+	return "" if gz == 0 else ("locked" if gz < 0 else String(DE.CAUSE_IDS[gz]))
+
 ## Stage 4: up to EXP_PER_HOUR candidates an hour, best first, MAX_EXPANSIONS a quarter. A candidate that is no longer
 ## the same idle active firm (closed, its fid reused, a project started meanwhile) is passed over.
 func _exp_run(e) -> void:
@@ -818,7 +879,23 @@ func _exp_run(e) -> void:
 		tried += 1
 		var si: int = fm.kind[fid]
 		var lv: int = fm.level[fid]
-		if _power_gone(e, fid, si, lv):
+		var b = _site_building(e, fid)
+		# firm-grow: somebody else's upgrade of its building began after the scan (the scan itself passes those over:
+		# LevelsGrowth._block): the company does not start a second one.
+		if b != null and b.has("up"):
+			continue
+		if b != null and Levels.lv(b) > lv:     # its building is that big already: nothing to build, nothing to pay
+			if _power_gone(e, fid, si, lv):
+				continue
+			fm.raise_level(fid, lv + 1)
+			_left[si] -= fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
+			continue
+		# firm-grow-2: the town went on since the scan (a road or a district erased, a service closed, the ground built
+		# up): every rule of the gate is asked again before the company borrows or pays, and the news says which refused.
+		var gz: int = _grow_gate(e, fid, si, lv)
+		if gz != 0:
+			if gz > 0:
+				_held_news(e, fid, si, gz, lv)
 			continue
 		var kind_s := String(DE.SECTORS[si].kind)
 		var capex: int = maxi(1, e.construction.expansion_cost(kind_s, lv, lv + 1))
@@ -836,6 +913,28 @@ func _exp_run(e) -> void:
 	if _ci >= _cand.size() or _done >= MAX_EXPANSIONS:
 		_st = 0
 		_cand = PackedInt64Array()
+
+## firm-grow-2: a company below the level of its own finished building goes to that level, free and without news. Saves from
+## before the state's upgrades told the company hold such pairs, and at the building's top level the scan below would answer
+## "locked" for ever. Done here and not at load: a joining game would do it and the host would not.
+func _catch_up(e) -> void:
+	var fm = e.firms
+	for fid in fm.n:
+		if fm.status[fid] != DE.FS_ACTIVE or fm.proj[fid] >= 0 or fm.level[fid] >= fm.s_lvmax[fm.kind[fid]]:
+			continue
+		var b = _site_building(e, fid)
+		if b == null or not b.get("done", false) or Levels.lv(b) <= fm.level[fid] or LevelsGrowth.company_of(e, b) != fid:
+			continue
+		var si: int = fm.kind[fid]
+		var lv: int = fm.level[fid]
+		fm.raise_level(fid, Levels.lv(b))
+		if si < _left.size():
+			_left[si] -= fm.cap_units(si, fm.level[fid]) - fm.cap_units(si, lv)
+
+## firm-grow: the building on the map the company works in, or null.
+func _site_building(e, fid: int):
+	var ho = e.host()
+	return ho.econ_building_at(e.firms.site(fid)) if ho != null and ho.has_method("econ_building_at") else null
 
 func to_dict() -> Dictionary:
 	var d := {"last_q": last_q, "gap": F.unpack(gap), "roi": F.unpack(roi), "blocked": F.unpack(blocked),

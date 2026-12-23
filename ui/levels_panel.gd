@@ -58,6 +58,48 @@ static func held_text(c, b: Dictionary, d: Dictionary) -> String:
 			return "it needs %d more power, its grid has %d to spare" % [int(look.add), maxi(0, int(look.spare))]
 	return String(BLOCK_WORDS.get(block, block))
 
+## What a company sells, in the words of "the town has enough ..." (the services' own names do not fit there).
+const SELLS := {"shelter": "homes", "constr": "building work", "retail": "shops", "leisure": "taverns"}
+
+## Lane firm-grow: why the company in b does not grow now and what would help, by the rule that refuses it
+## (sim/econ/entry.gd why_not). "" = nothing holds it back.
+static func company_wait(c, b: Dictionary, d: Dictionary) -> String:
+	var econ = c.get("econ")
+	var fid: int = Growth.company_of(econ, b)
+	if fid < 0:
+		return ""
+	var kind := String(b.kind)
+	var g: int = econ.firms.out_good(fid)      # the company's own good: a mine's kind does not say which ore it digs
+	var gid: String = Growth.DE.GOOD_IDS[g] if g >= 0 else ""
+	var good: String = SELLS.get(gid, String(Growth.DE.GOOD_NAMES[g]).to_lower() if g >= 0 else "what it makes")
+	var homes := gid == "shelter"
+	# (no "a shortage would help" under a line that says it is short of it already)
+	var short: bool = d.get("parts", []).any(func(p): return String(p[0]) == "short_output")
+	var earn := "" if homes else " " + Growth.help_text(Growth.HELP_SUBSIDY if short else Growth.HELP_SHORTAGE | Growth.HELP_SUBSIDY, good)
+	var sells := "" if homes or short else " " + Growth.help_text(Growth.HELP_SHORTAGE, good)   # an owner plans on the price alone
+	match String(econ.entry.why_not(econ, fid, c)):
+		"young":
+			return "it is new. A company waits a few days before it grows"
+		"unused":
+			return "it is not busy enough. It uses %d%% of what it could make and needs %d%%" % [
+				int(econ.firms.util_ema[fid]) / 100, econ.entry.EXP_UTIL_BP / 100]
+		"no_profit":
+			return "it makes no profit" + ("." + earn if earn != "" else "")
+		"no_demand":
+			return "the town has enough homes for the people here" if homes else "the town has enough %s" % good + ("." + sells if sells != "" else "")
+		"low_return":
+			return "a bigger building would not earn enough" + ("." + sells if sells != "" else "")
+		"beds_free":
+			return "it still has free beds. It grows when every bed is taken"
+		"no_money":
+			return "it does not have the money, and the bank will not lend it enough"
+		"low_land_value":
+			var hp := Growth.help_text(Growth.help_mask(kind, d.parts), good)
+			return "its land value is too low." + ((" " + hp) if hp != "" else "")
+		"no_room":
+			return "there is no room around it for a bigger building"
+	return ""
+
 ## 12345 -> "12,345".
 static func _thousands(n: int) -> String:
 	var t := str(absi(n))
@@ -442,9 +484,10 @@ static func state(c, b: Dictionary) -> Dictionary:
 		var pl := parts_line(d.parts)
 		if pl != "":
 			lines.append("Made of: " + pl)
-		if String(d.block) != "":
-			lines.append("Held back: " + held_text(c, b, d))
-			out.paint = String(d.block) == "no_district" and DistrictLayer.open_for(c)
+		var hold := held_text(c, b, d) if String(d.block) != "" else company_wait(c, b, d)   # most companies stand in a family's building
+		if hold != "":
+			lines.append("Held back: " + hold)
+		out.paint = String(d.block) == "no_district" and DistrictLayer.open_for(c)
 		return out
 	var who := OwnershipView.owner_kind(b)
 	var firm := who == OwnershipView.COMPANY     # a company's building: it also grows on its own (a closed one's doesn't)
@@ -470,9 +513,10 @@ static func state(c, b: Dictionary) -> Dictionary:
 	if firm:
 		var fd := Growth.desirability(c, b)
 		lines.append("The company upgrades it when it pays. Land value %d of %d" % [int(fd.score), int(fd.need)])
-		if String(fd.block) != "":
-			lines.append("Held back: " + held_text(c, b, fd))
-			out.paint = String(fd.block) == "no_district" and DistrictLayer.open_for(c)
+		var wait := held_text(c, b, fd) if String(fd.block) != "" else company_wait(c, b, fd)
+		if wait != "":
+			lines.append("Held back: " + wait)
+		out.paint = String(fd.block) == "no_district" and DistrictLayer.open_for(c)
 	out.button = "Upgrade to level %d" % to
 	if e != "":
 		out.why = "Can't upgrade: " + e

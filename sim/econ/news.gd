@@ -267,7 +267,8 @@ func text_of(rec: Dictionary) -> String:
 			if a < 0:           # held back, short of services: -a = the mask of the kinds it misses
 				t = "%s cannot grow past level %d: it %s." % [_firm(s), b, Growth.services_text(Growth.services_of(-a), b + 1)]
 			elif b == a:        # v0.2.4 LV-C: held back (the lot cannot take the next level)
-				t = "%s cannot grow past level %d: %s." % [_firm(s), b,
+				var hp := Growth.help_text(m) if cause == DE.Cause.LOW_LAND_VALUE else ""
+				t = "%s cannot grow past level %d: %s." % [_firm(s), b, ("its land value is too low. " + hp) if hp != "" else \
 					"its grid cannot spare the %d more power it needs" % m if cause == DE.Cause.NO_POWER and m > 0 else c]
 			else:
 				t = ("%s expanded to level %d: %s." if b > a else "%s cut back to level %d: %s.") % [_firm(s), b, c]

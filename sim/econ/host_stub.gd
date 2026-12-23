@@ -90,13 +90,14 @@ class StubColony extends RefCounted:
 			lots[cell].eup = to
 			lots[cell].eo = owner_acct
 
-	func econ_upgrade_end(cell: int, done: bool) -> void:
+	func econ_upgrade_end(cell: int, done: bool) -> bool:
 		if not lots.has(cell) or not lots[cell].has("eup"):
-			return
+			return true
 		var to := int(lots[cell].eup)
 		lots[cell].erase("eup")
-		if done:
+		if done and to > int(lots[cell].lv):
 			lots[cell].lv = to
+		return true
 
 	var waits := {}       # cell -> true: a hero stands on that lot (ColonySim.lot_waits)
 	func lot_waits(cell: int) -> bool:

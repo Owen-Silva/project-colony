@@ -38,6 +38,13 @@ const SHORT_BP_HIGH := 2500       # econ market short_bp at or above = "short_ou
 const LEVER_GRANT := 10           # shelter grant on (homes)
 const LEVER_BOUNTY := 20          # an open bounty on the building's output
 const LEVER_SUBSIDY := 15         # at the econ subsidy cap (SUBSIDY_MAX_BP)
+const HELP_STAFF := 1             # help_mask bits, in the order they are said (they are saved in news records: append only)
+const HELP_SHORTAGE := 2
+const HELP_SUBSIDY := 4
+const HELP_ROAD := 8
+const HELP_CENTRE := 16
+const HELP_FULL := 32
+const HELP_WORDS := ["more workers", "a shortage of %s", "a subsidy", "a road next to it", "a more central lot", "fuller homes"]
 const SUBSIDY_MAX_BP := 5000      # sim/econ/defs_econ.gd SUBSIDY_MAX_BP
 ## DIFFERENT services covering a home or commerce building a level needs (index = level): three wells count once.
 const SVC_NEED := [0, 0, 0, 0, 1, 2, 3, 4]
@@ -101,14 +108,34 @@ static func _land_parts(colony, kind: String, x: int, y: int, w: int, h: int) ->
 		out.append(["no_road", 0])
 	return out
 
-## The good a producer makes (a Defs resource; -1 = none): the families' table, else its craft row.
+## The good a producer makes (a Defs resource; -1 = none): the families' table, else its craft row. A mine's row says
+## "deposit" (and research "research", a generator "fuel"): no good of the kind's own, out_of asks the ground.
 static func _out_res(kind: String) -> int:
 	if DC.UNITS_DAY.has(kind):
 		return int(DC.UNITS_DAY[kind][0])
 	if not Defs.has_kind(kind):
 		return -1
 	var cr = Defs.bdef(kind).get("craft")
-	return int(cr.get("out", -1)) if cr is Dictionary else -1
+	var out = cr.get("out", -1) if cr is Dictionary else -1
+	return out if out is int else -1
+
+## Lane firm-grow: the good building b makes (a Defs resource; -1 = none; b = {} for an empty lot): what its company
+## sells, else what the ground gives: a mine's own ore, the crop the fields grow now. A mine used to be scored by the
+## town's shortage of logs and a farm that sells wheat by the shortage of food.
+static func out_of(colony, kind: String, b: Dictionary) -> int:
+	if Levels.family(kind) == "homes":
+		return -1
+	if not b.is_empty() and _chartered(_cit(colony)):
+		var econ = _econ(colony)
+		var fid := company_of(econ, b)
+		if fid >= 0:
+			var g: int = econ.firms.out_good(fid)
+			return Defs.RES_IDS.find(DE.GOOD_IDS[g]) if g >= 0 else -1
+	if b.has("ore"):
+		return int(b.ore)
+	if kind == "farm" and colony != null and colony.has_method("grows_wheat") and colony.grows_wheat():
+		return Defs.Res.WHEAT
+	return _out_res(kind)
 
 ## People living in building `bid` before the charter: the members of every household whose home it is (households
 ## are few, scanned in id order; called at reviews and by the panel, never per tick).
@@ -126,7 +153,8 @@ static func _chartered(cit) -> bool:
 	return cit == null or bool(cit.get("chartered"))
 
 ## DEMAND parts (doc 4.2). `b` = {} for an empty lot (homes: the city's fill only; producers: the output).
-static func _demand_parts(colony, kind: String, b: Dictionary) -> Array:
+## out = the good it makes (out_of).
+static func _demand_parts(colony, kind: String, b: Dictionary, out: int) -> Array:
 	var cit = _cit(colony)
 	var econ = _econ(colony)
 	var pre := cit != null and not _chartered(cit)
@@ -151,7 +179,6 @@ static func _demand_parts(colony, kind: String, b: Dictionary) -> Array:
 		if fill >= FULL_HIGH_PCT:
 			return [["crowded", DEMAND_HIGH]]
 		return [["crowded", DEMAND_MID]] if fill >= FULL_MID_PCT else [["roomy", 0]]
-	var out := _out_res(kind)
 	if out >= 0:
 		if pre:
 			var sd = cit.get("short_days")
@@ -165,25 +192,83 @@ static func _demand_parts(colony, kind: String, b: Dictionary) -> Array:
 				return [["short_output", DEMAND_HIGH]]
 	if b.is_empty():
 		return []
+	if cit != null and not pre:
+		var bz := _company_busy(econ, b)
+		if bz >= 0:
+			return [["busy", DEMAND_MID]] if bz == 1 else [["idle", 0]]
 	var wcap := int(Levels.row(b).get("cap", 0))
 	if wcap > 0 and int(b.get("workers", 0)) * 100 >= wcap * BUSY_PCT:
 		return [["busy", DEMAND_MID]]
 	return [["idle", 0]]
 
-## LEVER parts (doc 4.2): Owen's levers.
-static func _lever_parts(colony, kind: String) -> Array:
+## Lane firm-grow: is the company working in b fully staffed (1), short of people (0), or is there no such company (-1)?
+## Its own workers against its own posts. The people shown on the map are a few of them, rounded: a works with both its
+## posts filled shows one person of two, so a full company read as idle and never grew past level 1.
+static func _company_busy(econ, b: Dictionary) -> int:
+	var fid := company_of(econ, b)
+	if fid < 0:
+		return -1
+	var fm = econ.firms
+	var posts: int = fm.jobs_at(int(fm.kind[fid]), int(fm.level[fid]))
+	return 1 if posts > 0 and fm._staff(fid) * 100 >= posts * BUSY_PCT else 0
+
+## The company working in building b, -1 = none (a family's, the town's, an empty one).
+static func company_of(econ, b: Dictionary) -> int:
+	var fm = econ.get("firms") if econ is Object else null
+	if fm == null or b.has("ab") or not econ.has_method("firm_of_building"):
+		return -1
+	var fid: int = int(b.eo) - DE.ACC_FIRM if b.has("eo") else int(econ.firm_of_building(int(b.get("id", -1))))
+	return fid if fid >= 0 and fid < int(fm.n) and int(fm.serial_of(fid)) >= 0 else -1
+
+## Lane firm-grow: what would raise the score of a building that falls short of its next level, from its own parts: bits
+## of HELP_WORDS. Only what still has points to give: no shortage when there is one, no subsidy at its top.
+static func help_mask(kind: String, parts: Array) -> int:
+	var m := 0
+	var sub := 0
+	for p in parts:
+		match String(p[0]):
+			"no_road":
+				m |= HELP_ROAD
+			"far":
+				m |= HELP_CENTRE
+			"idle":
+				m |= HELP_STAFF | HELP_SHORTAGE
+			"busy":
+				m |= HELP_SHORTAGE
+			"roomy":
+				m |= HELP_FULL
+			"subsidy":
+				sub = int(p[1])
+	if Levels.family(kind) == "homes":
+		return m
+	if _out_res(kind) < 0 and not (Defs.has_kind(kind) and Defs.bdef(kind).get("deposit", false)):
+		return m & ~HELP_SHORTAGE
+	return m | HELP_SUBSIDY if not parts.is_empty() and sub < LEVER_SUBSIDY else m
+
+## "A shortage of planks, a subsidy or a more central lot would help" ("" = nothing would). good = what it makes.
+static func help_text(mask: int, good: String = "what it makes") -> String:
+	var w: Array = []
+	for i in HELP_WORDS.size():
+		if mask & (1 << i) != 0:
+			w.append(String(HELP_WORDS[i]).replace("%s", good))
+	if w.is_empty():
+		return ""
+	var t := _join(w, "or") + " would help"
+	return t.left(1).to_upper() + t.substr(1)
+
+## LEVER parts (doc 4.2): Owen's levers. out = the good it makes (out_of).
+static func _lever_parts(colony, kind: String, out: int) -> Array:
 	var cit = _cit(colony)
 	var homes := Levels.family(kind) == "homes"
-	var out := [] if homes else [_out_res(kind)]
 	if cit != null and not _chartered(cit):
 		var gov = cit.get("gov")
 		if gov == null:
 			return []
 		if homes:
 			return [["grant", LEVER_GRANT]] if gov.grants_on() else []
-		if int(out[0]) >= 0:
+		if out >= 0:
 			for bo in gov.get("bounties"):
-				if int(bo.get("res", -1)) == int(out[0]):
+				if int(bo.get("res", -1)) == out:
 					return [["grant", LEVER_BOUNTY]]
 		return []
 	var econ = _econ(colony)
@@ -193,18 +278,19 @@ static func _lever_parts(colony, kind: String) -> Array:
 	if gv == null:
 		return []
 	var parts := []
-	if not homes and int(out[0]) >= 0:
+	if not homes and out >= 0:
 		var sub = gv.get("subsidy")
-		var g := DE.good_of_res(int(out[0]))
+		var g := DE.good_of_res(out)
 		if sub != null and g >= 0 and g < sub.size() and int(sub[g]) > 0:
 			parts.append(["subsidy", mini(LEVER_SUBSIDY, int(sub[g]) * LEVER_SUBSIDY / SUBSIDY_MAX_BP)])
 	return parts
 
 static func _parts(colony, kind: String, x: int, y: int, w: int, h: int, b: Dictionary, to: int, district: bool) -> Array:
 	var parts := _land_parts(colony, kind, x, y, w, h)
-	parts.append_array(_demand_parts(colony, kind, b))
+	var out := out_of(colony, kind, b)
+	parts.append_array(_demand_parts(colony, kind, b, out))
 	var tower := (to == 6 or to == 7) and not _homes_like(kind)
-	parts.append_array(_lever_parts(colony, kind))
+	parts.append_array(_lever_parts(colony, kind, out))
 	if tower and district:
 		parts.append(["district", 20])
 	return _sort_parts(parts)
