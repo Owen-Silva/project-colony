@@ -9,6 +9,10 @@
 #   MODE=record: runs it with --out=xplat_out/navy_cmd_xplat.json (no fixture compare); copy that file to
 #     tools/qa/navy_cmd_xplat.json to commit. Recorded 2026-12-16 on Linux (cloudtest run 49973779552, sim of 903203cd:
 #     90 hashes, 2700 turns; script errors 0, host = client at every checkpoint).
+#     Re-recorded 12-23 on lane/join-5b a7716ad8f (run 20261223-203709-1a015f, 90 hashes, 2700 turns, end hash 1018064257;
+#     script errors 0): every row moved, from turn 30. Rule 4ed0b804d (RES_COUNT 22 -> 27): the resource lists in the
+#     colony and transport parts are five zeros longer. cbb1e4b8c (v0.2.11) still gives the old file. The army part (all
+#     unit fields) is the same at every checkpoint on both trees (run 20261223-204513-591acf).
 # Logs xplat_out/navy_<os>.log; prints the NAVYX lines, "script errors: N" and ONE verdict line:
 #   NAVY XPLAT ok os=<os> checked=N diff=0 fixture=<match|none> end=<hash> ...
 #   NAVY XPLAT FAIL os=<os> <reasons>

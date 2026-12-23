@@ -10,6 +10,10 @@
 #     tools/qa/air_xplat.json to commit. Re-recorded 2026-12-18 on Linux (cloudtest run 50231254928, sim of da21ce07, navy-n10:
 #     plane berths, per-airport squads, air vision/morale, patrol, carry; probe op "loiter"; 120 hashes, 3600 turns;
 #     script errors 0, host = client at every checkpoint).
+#     Re-recorded 12-23 on lane/join-5b a7716ad8f (run 20261223-203709-1a015f, 120 hashes, 3600 turns, end hash 2664202140;
+#     script errors 0): every row moved, from turn 30. Rule 4ed0b804d (RES_COUNT 22 -> 27): the resource lists in the
+#     colony and transport parts are five zeros longer. cbb1e4b8c (v0.2.11) still gives the old file. The army part (all
+#     unit fields) is the same at every checkpoint on both trees (run 20261223-204513-591acf).
 # Logs xplat_out/air_<os>.log; prints the AIRX lines, "script errors: N" and ONE verdict line:
 #   AIR XPLAT ok os=<os> checked=N diff=0 fixture=<match|none> end=<hash> ...
 #   AIR XPLAT FAIL os=<os> <reasons>

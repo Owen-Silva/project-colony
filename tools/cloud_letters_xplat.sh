@@ -12,8 +12,12 @@
 # LETTERS start / routes / travel / counts / facts / end / recorder_match lines (replay),
 # "script errors: N", then ONE verdict line:
 #   LETTERS XPLAT ok os=<os> ...       |       LETTERS XPLAT FAIL os=<os> <reasons>
-# NOTE: the fixture JSON is NOT committed. It is recorded per run into xplat_out/ (take it from the artifacts to replay
-# it on another OS). Routes are real only (REAL_ROUTE / --real-route are gone); old synthetic fixtures are refused.
+# The committed fixture is tools/fixtures/letters_xplat.json: replay it with MODE=replay
+#   FIXTURE=res://tools/fixtures/letters_xplat.json, on any OS, after every change to the sim.
+#   Routes are real only (REAL_ROUTE / --real-route are gone); old synthetic ones are refused.
+#   Re-recorded 12-23 on lane/join-5b a7716ad8f (run 20261223-203709-1a015f, same script: sent 4, delivered 3, lost 1,
+#   couriers home 3; end hash 599499734, checked 60, script errors 0). The old file, from 12-10 (de89336c9), was already out
+#   of date at v0.2.11: cbb1e4b8c differs from it in 60 of 60 rows (same run), so this is not one rule but all since 12-10.
 # Linux:   cloudtest --committed --timeout 30 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_letters_xplat.sh"
 # Windows: cloudtest --committed --os windows --timeout 30 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_letters_xplat.sh"
 # Replay:  cloudtest ... -- "MODE=replay FIXTURE=xplat_in/letters_xplat.json [ALSO_RECORD=1] bash tools/cloud_letters_xplat.sh"
