@@ -430,7 +430,10 @@ func send(id: int, cmd: Dictionary) -> void:
 	var to := body_of(cmd)
 	if to >= 0:
 		Rest.used(self, to, cmd)
-		bodies[to].enqueue_net(_bare(cmd))
+		cmd = _bare(cmd)
+		if to != HOME:                 # a planet that slept counts fewer ticks than home: a screen's tick would lie ahead there
+			cmd["tick"] = bodies[to].tick
+		bodies[to].enqueue_net(cmd)
 
 ## net/lockstep.gd: a command every machine agreed on. It lands on the next tick of the body it is for.
 func enqueue_net(cmd: Dictionary) -> void:

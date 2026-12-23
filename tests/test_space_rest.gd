@@ -87,6 +87,25 @@ func test_rest_sleeps_and_wakes_for_an_order(t) -> void:
 	two = _reload(u)
 	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "saved awake (%s)" % two[0])
 
+## The screens stamp an order with HOME's tick. A planet that slept is behind that by all its naps: the order has to run on
+## its own next tick all the same, and may not keep the town awake as "waiting".
+func test_rest_an_order_with_homes_tick_runs_at_once(t) -> void:
+	var g := _away()
+	var u = g[0]
+	var to: int = g[1]
+	_steps(u, Rest.LOOK * 6)
+	u.send(to, _order(to, true))
+	_steps(u, Rest.CALL + 2)
+	t.check(u.bodies.has(to) and u.bodies[to].tick < u.tick, "awake again, its ticks are behind home's")
+	var c := _order(to, false)
+	c["tick"] = u.tick
+	u.send(to, c)
+	u.step()
+	t.check(u.bodies[to].pending_count() == 0 and u.bodies[to].player(0).colony.auto_assign == false, "done on the next tick (%d wait)" % u.bodies[to].pending_count())
+	u.awake_rows[to].stay = 0
+	_steps(u, Rest.LOOK + 1)
+	t.check(u.asleep(to), "and it sleeps again: '%s'" % (Rest.why_awake(u, to) if u.bodies.has(to) else ""))
+
 ## Review of 12-22: the ship orders a planet hands over as it wakes run on the NEXT tick, so a save, a join or a resync on
 ## this one has to carry them. Once with the clock running, once in a pause.
 func test_rest_an_order_is_kept_on_the_turn_it_wakes(t) -> void:
