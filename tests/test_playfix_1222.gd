@@ -191,6 +191,26 @@ func test_calm_for_a_friend_too(t) -> void:
 	s.creatures._tick_stalker(s, c, true)
 	t.check(p.hero.hp < hp, "after it, it bites again (hp %d -> %d)" % [hp, p.hero.hp])
 
+## Soldiers: no damage in the 3rd second after a respawn, damage in the 10th, for the acting player's hero and a friend's.
+func test_soldiers_hurt_him_after_six_seconds(t) -> void:
+	var r: Array = load("res://tests/test_mp_creatures.gd")._setup(t)
+	if r.is_empty():
+		return
+	var s = r[0]
+	for pid in 2:
+		var h = s.players[pid].hero
+		var mine: bool = pid == s.acting
+		for sec: int in [3, 10]:
+			var guard: int = Defs.HERO_RESPAWN_CALM - sec * 30
+			if mine:
+				s.hero_guard = guard
+			else:
+				h.guard = guard
+			var hp: int = s.hero_hp if mine else h.hp
+			s.army._hurt_hero(pid, 5, "a test")
+			var lost: int = hp - (s.hero_hp if mine else h.hp)
+			t.check(lost == (0 if sec == 3 else 5), "player %d (acting %s), second %d: lost %d" % [pid, mine, sec, lost])
+
 # --- 3: a friend's offer is told ---
 
 static func _desks(t) -> Array:
