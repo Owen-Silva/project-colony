@@ -1420,7 +1420,8 @@ func avail_for(b: Dictionary, r: int) -> int:
 		# state's build reserve of an input, nor what the open public sites still need of it.
 		if own != 0:
 			keep += _site_need(0, r)
-		keep += _state_keep(r)
+		if String(b.kind) != "launch_pad":   # SPACE pad: a rocket is the state's own work, so it may use the state's reserve
+			keep += _state_keep(r)
 	return have - keep
 
 ## Lane fs-econ-3: what the state office keeps of good r in a chartered citizens town (gov.reserve; building

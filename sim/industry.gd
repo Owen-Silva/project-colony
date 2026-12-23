@@ -10,6 +10,7 @@ const Hazards = preload("res://sim/hazards.gd")
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3: roads may run on an own outpost claim
 const R = Defs.Res
 const ArmsScr = preload("res://sim/army/arms.gd")
+const Pad = preload("res://sim/space/pad.gd")   # SPACE pad: the launch pad and the rocket on it
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: a building's row at its level (speed, batch, power)
 
 const IDLE_WAIT := 150        # v0.2.1 L12: an arms/multi-recipe workshop with no order or a short input re-checks this slowly
@@ -146,6 +147,9 @@ static func arrive_craft(c, a: Dictionary) -> void:
 	if t.has("rc"):
 		arrive_crafts(c, a, b)
 		return
+	if b.kind == Pad.KIND:
+		Pad.arrive(c, a, b)
+		return
 	var d := Levels.row(b)
 	var rc: Dictionary = d.craft
 	var bt := Levels.batch_of(d)
@@ -173,6 +177,8 @@ static func finish_craft(c, a: Dictionary) -> void:
 	var b = c.building(a.task.b)
 	if b != null and a.task.has("rc"):
 		finish_crafts(c, a, b)
+	elif b != null and b.kind == Pad.KIND:
+		Pad.finish(c, b)
 	elif b != null:
 		var rc: Dictionary = Levels.row(b).craft
 		var n := int(rc.out_n)
@@ -209,6 +215,8 @@ static func release_craft(c, a: Dictionary) -> void:
 	var b = c.building(t.b)
 	if b != null and t.has("rc"):
 		release_crafts(c, t, b)
+	elif b != null and b.kind == Pad.KIND:
+		Pad.release(b)
 	elif b != null:
 		var rc: Dictionary = Levels.row(b).craft
 		var bt := int(t.get("bt", 1))
@@ -537,6 +545,10 @@ static func status(c, b: Dictionary) -> String:
 		return "no fuel"
 	if int(b.get("wear", 0)) >= Defs.WEAR_REPAIR_AT:
 		return "worn"
+	if b.kind == Pad.KIND and b.workers > 0:
+		var miss := Pad.missing(c, b)
+		if miss >= 0:
+			return "needs %s" % Defs.RES_NAMES[miss]
 	return ""
 
 ## Extra capacity a finished storage building gets from tech (bigger warehouses). LV-B2 (doc 2.3): "Big storage" adds

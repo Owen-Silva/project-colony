@@ -38,6 +38,7 @@ const Deals = preload("res://sim/deals.gd")   # civs-b1
 const Diplo = preload("res://sim/civs/diplo.gd")   # civs-c1
 const CivWar = preload("res://sim/civs/civ_war.gd")   # war-l1
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
+const Pad = preload("res://sim/space/pad.gd")   # SPACE pad: the launch pad and the rocket on it
 const Landing = preload("res://sim/space/landing.gd")   # SPACE: the first landing on an away planet, landing_report
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
 const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transport: reason codes and their text
@@ -1265,6 +1266,10 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				Levels.cancel_upgrade(colony, cub)
 		"line", "line_del", "vessel", "board":   # v0.2.3 transport (sim/transport/API.md 3)
 			_transport_cmd(ty, cmd)
+		"space_rocket":   # SPACE pad (sim/space/pad.gd): order a rocket on a launch pad, or stop the one being built
+			var pe: String = Pad.order(colony, int(cmd.get("pad", 0)), bool(cmd.get("on", true)))
+			if pe != "":
+				event(pe, _acting)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
 		# stage 5: army commands, validated in Army; navy-n5 appended the ship ones (PROTO 7)
@@ -4168,6 +4173,8 @@ func _rel_siege_fall(att: int, pv, b: Dictionary) -> void:
 	var vic: int = pv.pid
 	var bid: int = int(b.id)
 	var what := String(Defs.bdef(b.kind).name).to_lower()
+	if b.has("rk"):
+		what += " with the rocket on it"   # SPACE pad: the rocket and everything on the pad is lost
 	relations.clear_bld(vic, bid)
 	c._release_all_for(bid)
 	if b.kind == "ranch":
