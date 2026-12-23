@@ -702,6 +702,15 @@ func _bld_changed() -> void:
 	_bver += 1
 	_ss_memo = -1
 
+## The one way to write a building's level (-1 = none, its kind says it all): what is kept is made again. A new kind
+## goes in before the call. tests/test_kept_writers.gd fails on a level written past it.
+func set_lv(b: Dictionary, to: int) -> void:
+	if to < 0:
+		b.erase("lv")
+	else:
+		b.lv = to
+	_bld_changed()
+
 ## The length is in it as a second look: a list changed behind _bld_changed's back is seen when its size moves.
 func _bld_key() -> int:
 	return (_bver << 24) | buildings.size()
@@ -1265,7 +1274,7 @@ func place_checked(kind: String, x: int, y: int, lv: int = -1) -> int:
 			break
 	var b := _new_building(kind, x, y)
 	if lv >= 0:
-		b.lv = lv
+		set_lv(b, lv)
 		b.w = s.x
 		b.h = s.y
 		b.cost = Levels.cost(kind, lv).duplicate()
@@ -4699,13 +4708,12 @@ func _econ_level(b: Dictionary, to: int, at: Vector2i = Vector2i(-1, -1)) -> boo
 	var fk := Levels._family_kind(Levels.family(kind), to)
 	if fk != "":
 		b.kind = fk
-		b.erase("lv")
+		set_lv(b, -1)
 	else:
-		b.lv = to
+		set_lv(b, to)
 	b.progress = Defs.build_of(b) * 100
 	_beds_tick = -1
 	_bld_epoch += 1   # v024-carry: fs-perf-2's _refuge housing list rebuilds (beds / lot change with the level)
-	_bld_changed()
 	if String(b.kind) != kind and cit != null:
 		cit.on_building_rekind(int(b.id))
 	return true

@@ -69,11 +69,8 @@ static func _cycle(c, b, r_in: int, r_out: int) -> Array:
 	_finish(c, a, b)
 	return [work, taken, int(b.out[r_out]) - out0]
 
-static func _set_lv(b, level: int) -> void:
-	if level <= 0:
-		b.erase("lv")
-	else:
-		b["lv"] = level
+static func _set_lv(c, b, level: int) -> void:
+	c.set_lv(b, level if level > 0 else -1)
 
 # --- Rows: no lv = the Defs row ------------------------------------------------------------------------------------
 
@@ -105,16 +102,16 @@ func test_lvb2_craft_speed_and_batch(t) -> void:
 	b.inp[R.LOGS] = 100
 	var l1 := _cycle(c, b, R.LOGS, R.PLANKS)
 	t.check(l1[1] == 1 and l1[2] == Defs.SAWMILL_PLANKS_PER_LOG and l1[0] == Defs.SAWMILL_TICKS * 100, "L1: 1 log -> %d planks, work %d" % [l1[2], l1[0]])
-	_set_lv(b, 3)
+	_set_lv(c, b, 3)
 	var l3 := _cycle(c, b, R.LOGS, R.PLANKS)
 	t.check(l3[1] == 1 and l3[2] == l1[2] and l3[0] * 2 == l1[0], "L3: same batch, half the work (%d vs %d)" % [l3[0], l1[0]])
-	_set_lv(b, 5)
+	_set_lv(c, b, 5)
 	var l5 := _cycle(c, b, R.LOGS, R.PLANKS)
 	t.check(l5[1] == 2 and l5[2] == 2 * l1[2] and l5[0] * 2 == l1[0], "L5: 2 logs -> %d planks in half the work (%d)" % [l5[2], l5[0]])
-	_set_lv(b, 6)
+	_set_lv(c, b, 6)
 	var l6 := _cycle(c, b, R.LOGS, R.PLANKS)
 	t.check(l6[1] == 4 and l6[2] == 4 * l1[2] and l6[0] * 4 == l1[0], "L6: 4 logs -> %d planks in a quarter of the work (%d)" % [l6[2], l6[0]])
-	_set_lv(b, 7)
+	_set_lv(c, b, 7)
 	var l7 := _cycle(c, b, R.LOGS, R.PLANKS)
 	t.check(l7[1] == 8 and l7[2] == 8 * l1[2], "L7: batch 8 (took %d, made %d)" % [l7[1], l7[2]])
 	# Per worker-tick (made / work, cross-multiplied): speed x batch = L3 2x L1, L5 4x, L6 16x (cap x speed x batch is
@@ -127,7 +124,7 @@ func test_lvb2_craft_speed_and_batch(t) -> void:
 	t.check(int(d3.cap) * int(l3[2]) * int(l1[0]) == int(d3.out_mult) * cap1 * int(l1[2]) * int(l3[0]),
 		"a fully staffed L3 (%d workers) makes %dx a full L1 (%d)" % [int(d3.cap), int(d3.out_mult), cap1])
 	# Not enough for a batch: the cycle does not start and nothing is taken.
-	_set_lv(b, 5)
+	_set_lv(c, b, 5)
 	b.inp[R.LOGS] = 1
 	var a := _agent(c, "mill", b)
 	_arrive(c, a, b)
@@ -160,14 +157,14 @@ func test_lvb2_craft_path_smelter(t) -> void:
 	b.inp[R.COAL] = 50
 	var l1 := _cycle(c, b, R.IRON_ORE, R.IRON)
 	t.check(l1[1] == 1 and l1[2] == 1 and l1[0] == Defs.SMELT_TICKS * 100, "L1: 1 ore -> %d iron, work %d" % [l1[2], l1[0]])
-	_set_lv(b, 5)
+	_set_lv(c, b, 5)
 	var coal0 := int(b.inp[R.COAL])
 	var l5 := _cycle(c, b, R.IRON_ORE, R.IRON)
 	t.check(l5[1] == 2 and coal0 - int(b.inp[R.COAL]) == 2 and l5[2] == 2 and l5[0] * 2 == l1[0],
 		"L5: 2 ore + 2 coal -> %d iron in half the work (%d)" % [l5[2], l5[0]])
 	var a := _agent(c, "craft", b)
 	Industry.arrive_craft(c, a)
-	_set_lv(b, 6)
+	_set_lv(c, b, 6)
 	var ore0 := int(b.inp[R.IRON_ORE])
 	Industry.release_craft(c, a)
 	t.check(int(b.inp[R.IRON_ORE]) - ore0 == 2, "a craft dropped after an upgrade gives back the 2 ore it took")
@@ -179,18 +176,18 @@ func test_lvb2_release_gives_back_the_batch_taken(t) -> void:
 	if b == null:
 		t.check(false, "sawmill placed")
 		return
-	_set_lv(b, 5)
+	_set_lv(c, b, 5)
 	b.inp[R.LOGS] = 10
 	var a := _agent(c, "mill", b)
 	_arrive(c, a, b)
 	t.check(int(b.inp[R.LOGS]) == 8 and int(a.task.get("bt", 1)) == 2, "L5 took 2 logs (bt %d)" % int(a.task.get("bt", 1)))
-	_set_lv(b, 6)   # the level changed mid-cycle
+	_set_lv(c, b, 6)   # the level changed mid-cycle
 	_release(c, a, b)
 	t.check(int(b.inp[R.LOGS]) == 10, "dropped mid-cycle after an upgrade: exactly the 2 logs back (%d)" % int(b.inp[R.LOGS]))
-	_set_lv(b, 5)
+	_set_lv(c, b, 5)
 	var f := _agent(c, "mill", b)
 	_arrive(c, f, b)
-	_set_lv(b, 6)
+	_set_lv(c, b, 6)
 	var o0 := int(b.out[R.PLANKS])
 	_finish(c, f, b)
 	t.check(int(b.out[R.PLANKS]) - o0 == 2 * Defs.SAWMILL_PLANKS_PER_LOG, "finished after an upgrade: the 2-log batch's planks, not 4 logs' worth")
@@ -218,7 +215,7 @@ func test_lvb2_store_bonus_by_level(t) -> void:
 	var wb := int(Defs.bdef("warehouse").store) * pct / 100
 	t.check(Industry.store_bonus(c, wh) == wb, "warehouse (L2) bonus unchanged: %d" % wb)
 	var cap2: int = c.capacity()
-	_set_lv(wh, 3)
+	_set_lv(c, wh, 3)
 	var s3 := int(Levels.def_at("warehouse", 3).store)
 	t.check(Industry.store_bonus(c, wh) == s3 * pct / 100, "L3 bonus on its own %d" % s3)
 	var cap3: int = c.capacity()
@@ -235,7 +232,7 @@ func test_lvb2_trips_and_output_cap_scale(t) -> void:
 		return
 	t.check(Levels.out_cap(b) == Defs.OUTPUT_CAP, "L1 output cap %d" % Defs.OUTPUT_CAP)
 	for lv in [3, 5, 7]:
-		_set_lv(b, lv)
+		_set_lv(c, b, lv)
 		var m := int(Levels.LOAD[lv])
 		t.check(Levels.trip(b) == Defs.CARRY_MAX * m and Levels.out_cap(b) == Defs.OUTPUT_CAP * m, "L%d: trip %d, out cap %d (LOAD %d)" % [lv, Levels.trip(b), Levels.out_cap(b), m])
 
@@ -249,10 +246,10 @@ func test_lvb2_beds_follow_the_level(t) -> void:
 		t.check(false, "stone house placed")
 		return
 	var cap0: int = c.housing_capacity()
-	_set_lv(b, 3)
+	_set_lv(c, b, 3)
 	var cap3: int = c.housing_capacity()
 	t.check(cap3 - cap0 == int(Levels.BEDS[3]) - int(Defs.bdef("stone_house").beds), "L3 beds: %d -> %d" % [cap0, cap3])
-	_set_lv(b, 5)
+	_set_lv(c, b, 5)
 	t.check(c.housing_capacity() - cap0 == int(Levels.BEDS[5]) - int(Defs.bdef("stone_house").beds), "L5 beds: %d" % c.housing_capacity())
 
 # --- Power ---------------------------------------------------------------------------------------------------------

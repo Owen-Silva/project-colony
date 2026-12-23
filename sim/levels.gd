@@ -771,10 +771,9 @@ static func finish_upgrade(c, b) -> void:
 	var fk := _family_kind(family(kind), to)
 	if fk != "":
 		b.kind = fk
-		b.erase("lv")
+		c.set_lv(b, -1)
 	else:
-		b.lv = to
-	c._bld_changed()    # lane late-fast: before anything asks about the new kind or level
+		c.set_lv(b, to)
 	_clear_up(c, b)
 	var nk := String(b.kind)
 	b.progress = Defs.build_of(b) * 100
