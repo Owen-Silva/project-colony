@@ -29,7 +29,7 @@ const R = Defs.Res
 const HALF := Defs.DAY_TICKS / 2
 
 var o := {"mode": "make", "world": "a", "tag": "new", "out": "/tmp/ow", "in": "/tmp/ow", "days": "6", "seed": "7",
-	"reload": "0", "relevel": "0", "families": "120", "play": "0", "jobs": "0"}
+	"reload": "0", "families": "120", "play": "0", "jobs": "0"}
 var ev := {}            # event text -> times, since the last row
 var us := PackedInt64Array()
 var bad := 0            # presses whose question or order could not be asked
@@ -354,19 +354,46 @@ func _load():
 		return null
 	_keep(s)
 	_posts(s, "load")
-	if int(o.relevel) == 1:      # a trial of one repair: an old firm with more staff than posts gets the level that seats them
-		for p in s.players:
-			if p.colony.econ != null and p.colony.econ.chartered():
-				var fm = p.colony.econ.firms
-				var n := 0
-				for fid in fm.n:
-					while int(fm.status[fid]) == DE.FS_ACTIVE and _staff(fm, fid) > fm.jobs_at(int(fm.kind[fid]), int(fm.level[fid])) \
-							and int(fm.level[fid]) < int(fm.lv_max(int(fm.kind[fid]))):
-						fm.level[fid] += 1
-						n += 1
-				print("OW RELEVEL %s %s steps=%d" % [o.world, o.tag, n])
-		_posts(s, "relevel")
+	_seated(s)
 	return s
+
+## What the load did for companies with more people than posts (sim/econ/old_firms.gd): gone up a level, keeping posts.
+func _seated(s) -> void:
+	var was = JSON.parse_string(FileAccess.get_file_as_string("%s/%s.json" % [o.in, o.world]))
+	for p in s.players:
+		var e = p.colony.econ
+		if int(p.id) != 0 or e == null or not e.chartered():
+			continue
+		var fm = e.firms
+		var wd = _find_firms(was)
+		var kept = fm.get("kept")
+		var up := []
+		var over := []
+		for fid in fm.n:
+			var l0 := int(wd.level[fid]) if wd is Dictionary and fid < (wd.level as Array).size() else -1
+			if l0 >= 0 and int(fm.level[fid]) != l0:
+				up.append("%s L%d>%d" % [DE.SECTORS[int(fm.kind[fid])].kind, l0, int(fm.level[fid])])
+			if kept is Dictionary and kept.has(fid):
+				over.append("%s L%d %d of %d%s" % [DE.SECTORS[int(fm.kind[fid])].kind, int(fm.level[fid]), int(kept[fid][1]),
+					int(fm.jobs_at(int(fm.kind[fid]), int(fm.level[fid]))), "" if int(fm.proj[fid]) < 0 else " building"])
+		print("OW SEATED %s %s raised=%d kept=%d | %s | %s" % [o.world, o.tag, up.size(), over.size(), ", ".join(up), ", ".join(over)])
+
+## The first econ.firms in a save, wherever this version keeps the first colony.
+func _find_firms(v):
+	if v is Dictionary:
+		if v.has("firms") and v.firms is Dictionary and v.firms.has("level"):
+			return v.firms
+		for k in v:
+			var r = _find_firms(v[k])
+			if r != null:
+				return r
+	elif v is Array:
+		for x in v:
+			if x is Dictionary:
+				var r2 = _find_firms(x)
+				if r2 != null:
+					return r2
+	return null
 
 ## What loading alone changes: the saved file against the loaded world saved again, path by path.
 func _keep(s) -> void:
