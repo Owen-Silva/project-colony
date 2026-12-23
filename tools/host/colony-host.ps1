@@ -30,22 +30,22 @@ $LowDisk = 200       # MB left on the world's disk: under that the host is warne
 function Say([string]$text) {
     $line = '{0}  {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $text
     Write-Host $line
-    try { Add-Content -Path (Join-Path $LogDir 'host.log') -Value $line -Encoding ASCII } catch { }
+    try { Add-Content -LiteralPath (Join-Path $LogDir 'host.log') -Value $line -Encoding ASCII } catch { }
 }
 
 function Read-Config {
-    if (Test-Path $ConfigFile) { return Get-Content $ConfigFile -Raw | ConvertFrom-Json }
+    if (Test-Path -LiteralPath $ConfigFile) { return Get-Content -LiteralPath $ConfigFile -Raw | ConvertFrom-Json }
     return $null
 }
 
 function Find-Worlds {
-    if (-not (Test-Path $Worlds)) { return @() }
-    $list = foreach ($d in Get-ChildItem $Worlds -Directory) {
+    if (-not (Test-Path -LiteralPath $Worlds)) { return @() }
+    $list = foreach ($d in Get-ChildItem -LiteralPath $Worlds -Directory) {
         $f = Join-Path $d.FullName 'meta.json'
-        if (Test-Path $f) {
+        if (Test-Path -LiteralPath $f) {
             $name = $d.Name
-            try { $name = (Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json).name } catch { }
-            [pscustomobject]@{ Id = $d.Name; Name = $name; When = (Get-Item $f).LastWriteTime }
+            try { $name = (Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json).name } catch { }
+            [pscustomobject]@{ Id = $d.Name; Name = $name; When = (Get-Item -LiteralPath $f).LastWriteTime }
         }
     }
     return @($list | Sort-Object When -Descending)
@@ -103,30 +103,36 @@ function Get-Setup([bool]$again) {
     if ($Exe) { $c.exe = $Exe }
     if ($World) { $c.world = $World }
     if ($Port) { $c.port = $Port }
-    if ($again -or -not $c.exe -or -not (Test-Path $c.exe)) {
-        $near = @((Join-Path $Here 'ProjectColony.exe'), (Join-Path (Split-Path -Parent $Here) 'ProjectColony.exe')) | Where-Object { Test-Path $_ }
+    if ($again -or -not $c.exe -or -not (Test-Path -LiteralPath $c.exe)) {
+        $near = @((Join-Path $Here 'ProjectColony.exe'), (Join-Path (Split-Path -Parent $Here) 'ProjectColony.exe')) | Where-Object { Test-Path -LiteralPath $_ }
         if ($near) { $c.exe = @($near)[0] }
         elseif ($Unattended) { throw "The game file is not there: $($c.exe). Run Start Server.cmd once by hand." }
         else {
-            do { $c.exe = (Read-Host 'Drag ProjectColony.exe onto this window and press Enter').Trim(' "''&') } until ($c.exe -and (Test-Path $c.exe))
+            do { $c.exe = (Read-Host 'Drag ProjectColony.exe onto this window and press Enter').Trim(' "''&') } until ($c.exe -and (Test-Path -LiteralPath $c.exe))
         }
     }
-    if ($again -or -not $c.world -or -not (Test-Path (Join-Path $Worlds $c.world))) {
+    if ($again -or -not $c.world -or -not (Test-Path -LiteralPath (Join-Path $Worlds $c.world))) {
         if ($Unattended) { throw "The world '$($c.world)' is not on this PC. Run Start Server.cmd once by hand." }
         $all = @(Find-Worlds)
         if ($all.Count -eq 0) { throw 'There is no world on this PC yet. Open the game, make a world, save, close the game, then try again.' }
         $c.world = (Pick 'Which world is the friends server?' $all { param($w) '{0}   (last played {1:yyyy-MM-dd HH:mm})' -f $w.Name, $w.When }).Id
     }
     Set-Address $c $again
-    $c | ConvertTo-Json | Set-Content $ConfigFile -Encoding UTF8
+    foreach ($o in $env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial) {
+        if ($o -and ("$Here\").StartsWith("$($o.TrimEnd('\'))\", 'OrdinalIgnoreCase')) {
+            Say 'This host folder is inside OneDrive, which copies its logs, with the invite code, to the internet. Better: stop the server and move the folder, for example to C:\ColonyServer.'
+            break
+        }
+    }
+    $c | ConvertTo-Json | Set-Content -LiteralPath $ConfigFile -Encoding UTF8
     return $c
 }
 
 # The running server of this world, from the lock the game keeps in the world's folder. $null = not running.
 function Get-Server($c) {
     $f = Join-Path (Join-Path $Worlds $c.world) 'colony.lock'
-    if (-not (Test-Path $f)) { return $null }
-    try { $l = Get-Content $f -Raw | ConvertFrom-Json } catch { return $null }
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    try { $l = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json } catch { return $null }
     if ($l.kind -ne 'server') { return $null }
     $p = Get-Process -Id ([int]$l.pid) -ErrorAction SilentlyContinue
     if ($p -and $p.ProcessName -eq [IO.Path]::GetFileNameWithoutExtension($c.exe)) { return $p }
@@ -134,8 +140,8 @@ function Get-Server($c) {
 }
 
 function Last-Line([string]$file, [string]$pattern) {
-    if (-not (Test-Path $file)) { return '' }
-    $m = Select-String -Path $file -Pattern $pattern | Select-Object -Last 1
+    if (-not (Test-Path -LiteralPath $file)) { return '' }
+    $m = Select-String -LiteralPath $file -Pattern $pattern | Select-Object -Last 1
     if ($m) { return $m.Line.Trim() }
     return ''
 }
@@ -189,7 +195,7 @@ function Low-Disk {
 }
 
 function Newest-Log {
-    $f = Get-ChildItem $LogDir -Filter 'server-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.err.log' } |
+    $f = Get-ChildItem -LiteralPath $LogDir -Filter 'server-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.err.log' } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($f) { return $f.FullName }
     return ''
@@ -243,7 +249,7 @@ function Start-Host {
                 }
                 $p.WaitForExit()
                 $code = $p.ExitCode
-                Get-ChildItem $LogDir -Filter 'server-*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip (2 * $KeepLogs) | Remove-Item -ErrorAction SilentlyContinue
+                Get-ChildItem -LiteralPath $LogDir -Filter 'server-*.log' | Sort-Object LastWriteTime -Descending | Select-Object -Skip (2 * $KeepLogs) | Remove-Item -ErrorAction SilentlyContinue
             }
             if ($code -eq 0) {
                 if (Saved-Since $c (Get-Date).AddSeconds(-30)) { Say 'The server saved and stopped.' } else { Say (Not-Saved $c) }
@@ -251,7 +257,7 @@ function Start-Host {
             }
             if ($code -ge 2 -and $code -le 4) {
                 # It said why it can not start (the world is open in the game, the port is taken, ...): try again by itself.
-                $why = Get-Content $log -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -Last 1
+                $why = Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -Last 1
                 Say "The server can not start: $why"
                 $wait = 30
             } elseif (((Get-Date) - $began).TotalSeconds -gt 120) { $wait = 5 } else { $wait = [Math]::Min(60, $wait * 2) }
@@ -267,7 +273,7 @@ function Stop-Host {
     $p = Get-Server $c
     if (-not $p) { Write-Host 'The server is not running.'; return 0 }
     $asked = Get-Date
-    Set-Content (Join-Path (Join-Path $Worlds $c.world) 'server.stop') '' -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path (Join-Path $Worlds $c.world) 'server.stop') '' -Encoding ASCII
     Write-Host 'Asking the server to save and stop...'
     if ($p.WaitForExit(60000)) {
         if (Saved-Since $c $asked) { Write-Host 'Stopped. The world is saved.'; return 0 }
@@ -282,8 +288,8 @@ function Stop-Host {
 
 function Get-Backups($c) {
     $d = Join-Path (Join-Path $Worlds $c.world) 'backups'
-    if (-not (Test-Path $d)) { return @() }
-    return @(Get-ChildItem $d -Directory | Where-Object { $_.Name -match '^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$' } | Sort-Object Name -Descending)
+    if (-not (Test-Path -LiteralPath $d)) { return @() }
+    return @(Get-ChildItem -LiteralPath $d -Directory | Where-Object { $_.Name -match '^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$' } | Sort-Object Name -Descending)
 }
 
 function Show-Status {
@@ -294,7 +300,7 @@ function Show-Status {
         Write-Host ("RUNNING since {0:yyyy-MM-dd HH:mm}, {1} MB of memory" -f $p.StartTime, [int]($p.WorkingSet64 / 1MB))
         # The world's own file has the code of now: a ban, or the admin's New code, changes it while the server runs.
         $code = ''
-        try { $code = [string](Get-Content (Join-Path (Join-Path $Worlds $c.world) 'mp.json') -Raw -Encoding UTF8 | ConvertFrom-Json).code } catch { }
+        try { $code = [string](Get-Content -LiteralPath (Join-Path (Join-Path $Worlds $c.world) 'mp.json') -Raw -Encoding UTF8 | ConvertFrom-Json).code } catch { }
         if (-not $code -and (Last-Line (Newest-Log) 'COLONY SERVER (READY|NEW CODE)') -match 'code=(\S+)') { $code = $Matches[1] }
         if ($code) { Write-Host "Invite code: $code" }
     } else { Write-Host 'NOT RUNNING' }
@@ -333,7 +339,7 @@ function Restore-Backup {
         return 0
     }
     Write-Host 'Nothing was changed:'
-    Get-Content $log | Where-Object { $_.Trim() } | Select-Object -Last 2 | Write-Host
+    Get-Content -LiteralPath $log | Where-Object { $_.Trim() } | Select-Object -Last 2 | Write-Host
     return 1
 }
 
@@ -368,7 +374,7 @@ function Set-AtBoot([bool]$on) {
     return 0
 }
 
-[void](New-Item -ItemType Directory -Force $LogDir)
+[void]([IO.Directory]::CreateDirectory($LogDir))
 $rc = 0
 try {
     if ($Stop) { $rc = Stop-Host }

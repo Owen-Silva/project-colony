@@ -93,6 +93,17 @@ $src = [IO.File]::ReadAllText($Ps); [IO.File]::WriteAllText($Ps, ($src -replace 
 $n = Lines $up; $h = Start-Kit; [void]$h.Handle; [void](Wait-Lines $up ($n + 1) 120); Start-Sleep 12
 $r = Kit @('-Status'); Check 'an almost full disk: Status and the window say so, once' ($r.Out -match 'almost full: \d+ MB left' -and (Lines 'almost full') -eq 1) $r.Out
 [void](Kit @('-Stop')); [void]$h.WaitForExit(15000); [IO.File]::WriteAllText($Ps, $src)
+
+# A folder with brackets in its name, as in "Project Colony [v0.3.0]" (PowerShell reads those as a pattern), in OneDrive.
+$ps1 = $Ps; $log1 = $HostLog; $one = Join-Path $Repo 'Drive'; $odd = Join-Path $one "Tom's [v0.3.0]"; [void][IO.Directory]::CreateDirectory($odd)
+$Ps = Join-Path $odd 'colony-host.ps1'; [IO.File]::Copy($ps1, $Ps); $env:OneDrive = $one
+$h = Start-Kit; [void]$h.Handle; $t = ''
+for ($i = 0; $i -lt 120 -and $t -notmatch $up; $i++) { Start-Sleep 1; $t = [string](Get-Content -LiteralPath (Join-Path $odd 'logs\host.log') -Raw -ErrorAction SilentlyContinue) }
+Check 'a host folder with brackets in its name works' ($t -match $up) $t
+Check 'inside OneDrive it says to move it' ($t -match 'inside OneDrive') $t
+$env:OneDrive = ''; $r = Kit @('-Status'); Check 'status there' ($r.Out -match 'RUNNING since' -and $r.Out -match 'Invite code: \S+') $r.Out
+$r = Kit @('-Stop'); Check 'stop there' ($r.Code -eq 0 -and $r.Out -match 'The world is saved' -and $h.WaitForExit(15000)) $r.Out
+$Ps = $ps1; $HostLog = $log1
 Get-Content $HostLog | ForEach-Object { Write-Host "  | $_" }
 if ($script:fail) { Write-Host "HOST KIT BAD pass=$($script:pass) fail=$($script:fail)"; exit 1 }
 Write-Host "HOST KIT OK pass=$($script:pass) fail=0"
