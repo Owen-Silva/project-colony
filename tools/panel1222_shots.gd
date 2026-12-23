@@ -8,7 +8,8 @@ const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
 
-const CASES := [["sawmill", 3], ["farm", 3], ["house", -1], ["warehouse", 4], ["machine_shop", 5], ["coal_generator", 3]]
+const CASES := [["sawmill", 3], ["farm", 3], ["house", -1], ["warehouse", 4], ["machine_shop", 5], ["coal_generator", 3],
+	["coal_generator", 4, 1], ["farm", 6, 1], ["research_hut", 3, 1], ["mine", 6, 1]]   # 1 = the red "can't reach" lines, all research
 
 var main
 var out := "shots"
@@ -46,7 +47,14 @@ func _next() -> void:
 	var c = s.colony
 	var kind := String(CASES[_i][0])
 	var h: Vector2i = s.hero_tile()
-	for d in range(4, 30):
+	var raw: bool = CASES[_i].size() > 2
+	if raw:
+		for g: String in Levels.gate_techs(kind, int(CASES[_i][1]) + 1):
+			c.tech.done[g] = true
+		_b = c._new_building(kind, posmod(h.x + 20, Defs.WORLD_W), h.y + 40)
+		_b.done = true
+		c._add_building(_b)
+	for d in (range(4, 30) if not raw else []):
 		var p := Vector2i(posmod(h.x + d, Defs.WORLD_W), h.y - 2)
 		if c.placement_error(kind, p.x, p.y) == "":
 			_b = c.building(c.place(kind, p.x, p.y))
@@ -59,6 +67,9 @@ func _next() -> void:
 
 func _process(d: float) -> bool:
 	_t += d
+	if _i >= 0 and _i < CASES.size() and CASES[_i].size() > 2:
+		_b["unreach"] = main.sim.colony.tick + 100000
+		main.sim.colony.tech.chartered = true
 	if _i < 0:
 		if _t < 3.0:
 			return false
@@ -68,12 +79,12 @@ func _process(d: float) -> bool:
 		_t = 0.0
 		_next()
 	elif _t > 1.5 and not _low:
-		_shot("%s_%d" % CASES[_i])
+		_shot("%s_%d" % CASES[_i].slice(0, 2))
 		_low = true
 		main.hud_colony._mid_box.scroll_vertical = 100000
 	elif _t > 2.2:
 		if main.hud_colony._mid_box.scroll_vertical > 0:
-			_shot("%s_%d_scrolled" % CASES[_i])
+			_shot("%s_%d_scrolled" % CASES[_i].slice(0, 2))
 		main.deselect()
 		_t = 0.0
 		_next()

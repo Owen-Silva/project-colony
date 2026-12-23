@@ -245,7 +245,7 @@ func scene_test_panel1222_buttons_stay_on_screen(t) -> void:
 	GameTheme.ui_scale = keep
 
 ## A coal plant's panel from short to far too tall, a line at a time, with one to four red lines: it stays on the screen
-## and stands still. At 1366x768 it once flipped between two widths and grew 18 px past the bottom.
+## and stands still.
 func scene_test_panel1222_every_height_stands_still(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var hud = HUD.new()
@@ -318,7 +318,8 @@ func _one_panel(t, hud, m, vp: Vector2i, kind: String, lv: int) -> Dictionary:
 	var pr: Rect2 = hc.panel.get_global_rect()
 	var out := {"scrolled": hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, "warned": false, "clicked": false,
 		"shut": "%s / %s" % ["off" if hc.levels.up_btn.is_visible_in_tree() else "hidden", hc.levels.why.text]}
-	t.check(hc.panel.visible and view.encloses(pr), "%s: panel %s on the screen" % [who, pr])
+	t.check(hc.panel.visible and view.encloses(pr), "%s: panel %s on the screen (needs %s, the middle scrolls: %s)" % [who, pr,
+		hc.panel.get_combined_minimum_size(), out.scrolled])
 	for n: Control in [hc._title, hc._hint, hc.levels.up_btn, hc.levels.warn, hc.levels.why, hc.levels.cancel_btn]:
 		if n.is_visible_in_tree():
 			t.check(pr.encloses(n.get_global_rect()), "%s: %s %s inside the panel %s" % [who, n.name, n.get_global_rect(), pr])

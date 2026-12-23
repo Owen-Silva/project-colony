@@ -1332,10 +1332,6 @@ func _wrap(l: Label, w: int = PANEL_WRAP) -> void:
 func _place_panel() -> void:
 	if panel == null or not panel.visible:
 		return
-	# panel-1222: the scroll bars' width is always kept free. It used to join the panel's least width only while one
-	# showed: placed too narrow, the lines wrapped again and the panel grew past the screen's bottom (1366x768).
-	for box: ScrollContainer in [_info_box, _mid_box]:
-		box.custom_minimum_size.x = box.get_child(0).get_combined_minimum_size().x + box.get_v_scroll_bar().get_combined_minimum_size().x
 	var sz := panel.get_combined_minimum_size()
 	# as wide as the column right of the resource bar allows (fewer wrapped lines), never past PANEL_MAX
 	var room := floorf(root.size.x - GameTheme.px(7) - _res_bar.get_global_rect().end.x)
@@ -1367,6 +1363,8 @@ func _place_panel() -> void:
 		p = panel_spot(root.size, sz, tops, cluster)
 	var off := Vector4(p.x - root.size.x, p.y, p.x + sz.x - root.size.x, p.y + sz.y)
 	if Vector4(panel.offset_left, panel.offset_top, panel.offset_right, panel.offset_bottom) == off:
+		if not panel.size.is_equal_approx(sz):   # panel-1222: right place, but still as tall as before its middle scrolled
+			panel.size = sz
 		return
 	panel.offset_left = off.x
 	panel.offset_top = off.y
