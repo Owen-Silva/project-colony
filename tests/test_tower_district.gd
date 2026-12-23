@@ -115,6 +115,20 @@ func test_tower_district_save(t) -> void:
 	z.from_dict(before)
 	t.check(z.to_dict() == before and not z.in_district(0, 2), "old saves clear the district")
 
+## The new cause widens the tallies only once it has a count, in any row, and a widened save loads back the same.
+func test_tower_district_tallies(t) -> void:
+	var e = _town().econ
+	var old: int = DE.CAUSE_COUNT - 1
+	t.check(e.labor.to_dict().lay_w.size() == 3 * old and e.households.to_dict().migr_w.size() == old
+		and e.stats.to_dict().fev_w.size() == 3 * old, "old width while the new cause is unused")
+	for row in 3:
+		e.labor.lay_w.fill(0)
+		e.labor.lay_w[row * DE.CAUSE_COUNT + DE.Cause.NO_DISTRICT] = 7
+		e.labor.lay_w[row * DE.CAUSE_COUNT + 5] = 3
+		t.check(e.labor.to_dict().lay_w.size() == 3 * DE.CAUSE_COUNT, "row %d keeps its count" % row)
+		var back = TEL.new()._reload(e)
+		t.check(back.labor.lay_w == e.labor.lay_w and back.canonical() == e.canonical(), "row %d loads back" % row)
+
 func test_tower_district_commands(t) -> void:
 	var c := _town()
 	var e = c.econ
@@ -125,7 +139,7 @@ func test_tower_district_commands(t) -> void:
 	t.check(e.apply_command(first, host) != "" and e.state_hash() == empty, "locked for this colony")
 	c.tech.done["skyscrapers"] = true
 	var bad := CE.district_paint(0, 0, 0, 64, 63, true)
-	t.check(e.apply_command(bad, host) != "" and e.state_hash() == empty, "area too large")
+	t.check(e.apply_command(bad, host) == "That area is too big to paint at once." and e.state_hash() == empty, "area too large")
 	bad.x2 = 0
 	bad.on = 1
 	t.check(CE.validate(bad) != "", "on must be a bool")

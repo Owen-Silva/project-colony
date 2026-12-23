@@ -219,7 +219,7 @@ static func validate(c: Dictionary) -> String:
 			var dx := maxi(int(c.x), int(c.x2)) - mini(int(c.x), int(c.x2))
 			var dy := maxi(int(c.y), int(c.y2)) - mini(int(c.y), int(c.y2))
 			if dx < 0 or dy < 0 or dx >= DE.ZONE_PAINT_MAX or dy >= DE.ZONE_PAINT_MAX or (dx + 1) * (dy + 1) > DE.ZONE_PAINT_MAX:
-				return "That area is too big to zone at once."
+				return "That area is too big to %s at once." % ("zone" if ty == "econ_zone_paint" else "paint")
 		"econ_approve_project":
 			if not _range(c, "pid", 0, 1 << 40) or not _bool(c, "yes"):
 				return "Bad project."
