@@ -255,7 +255,8 @@ var build_mode                # lane buildmode: game/build_mode.gd (1: free came
 func _ready() -> void:
 	if _arg("print-user-dir") != "":           # lane dev-channel: test-only proof of which user dir this build uses
 		print("USER DIR: %s (%s)" % [OS.get_user_data_dir(), ProjectSettings.get_setting("application/config/version", "")])
-	get_tree().node_added.connect(GTheme.wrap_tooltip)   # lane nits: no tooltip wider than the screen
+	if not get_tree().node_added.is_connected(GTheme.wrap_tooltip):   # lane nits: no tooltip wider than the screen;
+		get_tree().node_added.connect(GTheme.wrap_tooltip)            # the tree outlives this scene: connect once
 	settings = Settings.new()
 	settings.load_cfg()
 	settings.apply()

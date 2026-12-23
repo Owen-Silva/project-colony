@@ -495,16 +495,26 @@ func _place_popups() -> void:
 		hint_box.reset_size()
 		var sr: Rect2 = slots[_hint_slot].get_global_rect()
 		var p := Vector2(sr.get_center().x - hint_box.size.x * 0.5, br.position.y - hint_box.size.y - m)
-		if hint_clear.is_valid():
-			for r: Rect2 in hint_clear.call():
-				if Rect2(p, hint_box.size).intersects(r):
-					p.y = minf(p.y, r.position.y - hint_box.size.y - m)
 		if more.visible:
 			# QA run 1 V-11: "9  More" sat over the popup's last row (Overview): it goes left of the popup instead
 			var mr := Rect2(more.global_position, more.size)
 			if Rect2(p, hint_box.size).intersects(mr):
 				p.x = mr.position.x - m - hint_box.size.x
+		if hint_clear.is_valid():
+			p.y = lift_over(p, hint_box.size, hint_clear.call(), m)
 		hint_box.global_position = p.clamp(Vector2(m, m), (view - hint_box.size - Vector2(m, m)).max(Vector2(m, m)))
+
+## The y at which a box of size `sz` at `p` is above every rect it would cover. Going over one can put it on the
+## next, so it looks again until nothing is covered (each rect lifts it at most once).
+static func lift_over(p: Vector2, sz: Vector2, rects: Array, m: float) -> float:
+	for _pass in rects.size():
+		var y := p.y
+		for r: Rect2 in rects:
+			if Rect2(p, sz).intersects(r):
+				p.y = minf(p.y, r.position.y - sz.y - m)
+		if p.y == y:
+			break
+	return p.y
 
 ## The bar itself (screen rect).
 func bar_rect() -> Rect2:

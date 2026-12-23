@@ -7,6 +7,7 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
+const MenuBar = preload("res://ui/menu_bar.gd")
 const MenuBarT = preload("res://tests/test_menu_bar.gd")
 
 const LONG := "Vaehi (Kaekhe): 2028 people. Crowded: more people than homes, so some of them will look for another town soon."
@@ -60,17 +61,30 @@ func test_only_the_games_own_letters_change(t) -> void:
 	t.check(LettersView.card_text({"text": "Our deal: 1 logs.", "deal": 4}, false, "Mia") == "Our deal: 1 log.", "a deal's letter")
 	t.check(LettersView.card_text({"text": "i have 1 logs", "deal": 0}, false, "Mia") == "i have 1 logs", "a player's words stay as typed")
 
-func scene_test_menu_bubble_keeps_off_health_and_pack(t) -> void:
-	var u = MenuBarT.new()
-	var m = u._new_main(t)
-	m.hud_colony.refresh(m.sim, 0)
-	for i in 9:
-		for how in ["flash_name", "show_hint"]:
-			m.menu_bar.call(how, i)
-			if not m.menu_bar.hint_box.visible:
-				continue
-			var r: Rect2 = m.menu_bar.hint_box.get_global_rect()
-			for q: Rect2 in m._hint_clear():
-				t.check(not r.intersects(q), "slot %d %s: bubble %s over %s" % [i + 1, how, r, q])
-	t.check(not m._hint_clear().is_empty(), "Health or Pack is on screen")
+func test_menu_bubble_goes_above_what_it_covers(t) -> void:
+	var sz := Vector2(84, 42)
+	var health := Rect2(378, 568, 250, 36)
+	var pack := Rect2(652, 570, 250, 38)
+	var ko := Rect2(480, 520, 200, 30)          # straight above Health: over one is onto the next
+	for rects: Array in [[health, pack], [ko, health, pack], [pack, health, ko]]:
+		for x in range(360, 900, 20):
+			var p := Vector2(x, 598)
+			p.y = MenuBar.lift_over(p, sz, rects, 4.0)
+			for r: Rect2 in rects:
+				t.check(not Rect2(p, sz).intersects(r), "bubble at %s of %s covers %s" % [p, rects, r])
+	t.check(MenuBar.lift_over(Vector2(100, 598), sz, [health, pack], 4.0) == 598.0, "nothing in the way: it stays")
+
+## The places on a real screen: tools/nits_shots.gd (here nothing is laid out yet).
+func scene_test_menu_bar_knows_health_and_pack(t) -> void:
+	var m = MenuBarT.new()._new_main(t)
+	t.check(m.menu_bar.hint_clear.is_valid() and not m._hint_clear().is_empty(), "Health or Pack is told to the bar")
 	m.queue_free()
+
+func scene_test_second_game_scene_connects_tooltips_once(t) -> void:
+	for k in 2:
+		var m = MenuBarT.new()._new_main(t)
+		var hooks := 0
+		for c in t.node_added.get_connections():
+			hooks += 1 if c.callable == GameTheme.wrap_tooltip else 0
+		t.check(hooks == 1, "scene %d: %d tooltip hooks" % [k + 1, hooks])
+		m.queue_free()

@@ -181,8 +181,11 @@ func officials() -> void:
 func placement_tip() -> void:
 	main.hud_colony.set_tip("Too far from your town: build next to a road or beside another building, so that your people can walk to it.",
 		Vector2(view().size.x - 40, view().size.y * 0.5), false)
+	main.set_process(false)             # the game takes the tip away each frame while nothing is in the hand
+	await process_frame
 	inside(main.hud_colony._tip_box, "placement tip")
 	await shot("1_placement_tip")
+	main.set_process(true)
 	main.hud_colony.set_tip("", Vector2.ZERO, true)
 
 ## Item 2: an agreement that pays one log a day.
@@ -195,7 +198,7 @@ func desk() -> void:
 	var cid: int = s.trade.met_ids()[0]
 	s.diplo.opened |= 1
 	s.diplo._row(s, cid, 0)
-	var ts := [Diplo._read_term({"k": "tribute", "s": 0, "n": 1, "res": "logs"}), Diplo._read_term({"k": "tribute", "s": 1, "n": 1, "res": "planks"})]
+	var ts := [Diplo._read_term({"k": "tribute", "s": 0, "n": 1, "res": "logs"})]
 	s.diplo._write(cid, 0, 1, "offered", s.tick, s.tick + 3 * Defs.DAY_TICKS, ts, 15, 0, "", {})
 	s.diplo._after(s, s.tick)
 	main.open_diplomacy(cid)
@@ -204,7 +207,7 @@ func desk() -> void:
 	for l: Label in root.find_children("TermText", "Label", true, false):
 		if l.is_visible_in_tree():
 			seen += l.text + ". "
-	check(seen.contains("1 log a day") and seen.contains("1 plank a day"), "the desk says '%s'" % seen)
+	check(seen.contains("1 log a day"), "the desk says '%s'" % seen)
 	await shot("2_desk")
 	for d in root.find_children("*", "", true, false):
 		if d.get_script() != null and String(d.get_script().resource_path).ends_with("ui/diplo_screen.gd") and d.is_open():
@@ -220,6 +223,10 @@ func town_note() -> void:
 		if q.length() > line.length() and s.trade.is_met(int(s.civs.sets[k].civ)):
 			sid = int(k)
 			line = q
+	if s.civs.life != null:             # the long line of the brief (the game's own words for a crowded town)
+		var lc = s.civs.life.civ[int(s.civs.sets[sid].civ)]
+		lc.mood = "crowded"
+		lc.cause = "Crowded: more people than homes and land"
 	print("NITS town %d '%s'" % [sid, line])
 	var st: Dictionary = s.civs.sets[sid]
 	hero_to(int(st.x), int(st.y))
