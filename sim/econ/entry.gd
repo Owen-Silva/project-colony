@@ -728,6 +728,7 @@ func _power_gone(e, fid: int, si: int, lv: int) -> bool:
 ## Stage 3: the candidates, best first (the next hours start them, _exp_run).
 func _exp_scan(e) -> void:
 	_pool -= _recaps(e, _pool)     # owners refinance producers in distress whose price covers cost (lead decision C)
+	_catch_up(e)
 	var left := _left
 	var prod_n := _prod_n
 	var tax_bp := _tax
@@ -909,6 +910,23 @@ func _exp_run(e) -> void:
 	if _ci >= _cand.size() or _done >= MAX_EXPANSIONS:
 		_st = 0
 		_cand = PackedInt64Array()
+
+## firm-grow-2: a company below the level of its own finished building goes to that level, free and without news. Saves from
+## before the state's upgrades told the company hold such pairs, and at the building's top level the scan below would answer
+## "locked" for ever. Done here and not at load: a joining game would do it and the host would not.
+func _catch_up(e) -> void:
+	var fm = e.firms
+	for fid in fm.n:
+		if fm.status[fid] != DE.FS_ACTIVE or fm.proj[fid] >= 0 or fm.level[fid] >= fm.s_lvmax[fm.kind[fid]]:
+			continue
+		var b = _site_building(e, fid)
+		if b == null or not b.get("done", false) or Levels.lv(b) <= fm.level[fid] or LevelsGrowth.company_of(e, b) != fid:
+			continue
+		var si: int = fm.kind[fid]
+		var lv: int = fm.level[fid]
+		fm.raise_level(fid, Levels.lv(b))
+		if si < _left.size():
+			_left[si] -= fm.cap_units(si, fm.level[fid]) - fm.cap_units(si, lv)
 
 ## firm-grow: the building on the map the company works in, or null.
 func _site_building(e, fid: int):

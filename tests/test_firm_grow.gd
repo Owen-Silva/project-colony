@@ -400,6 +400,36 @@ func test_firm_grow_a_level_already_built_is_free(t) -> void:
 		if to == 2:
 			t.check(e.ledger.bal(acct) == cash and not r[2].has("eup"), "nothing paid, nothing built")
 
+## A save from before: the state's upgrade reached the building's top level, its company stayed one lower. The quarter's
+## scan brings the company up, free. In somebody else's building it stays where it is.
+func test_firm_grow_catches_up_with_its_building(t) -> void:
+	var r := _state_firm(43)
+	t.check(r[2] != null, "a company's building")
+	if r[2] == null:
+		return
+	var e = r[0].colony.econ
+	var fm = e.firms
+	var fid: int = r[1]
+	var si: int = fm.kind[fid]
+	var b: Dictionary = r[2]
+	var top: int = mini(LG.Levels.max_level(String(b.kind)), fm.s_lvmax[si])
+	t.check(top > 1, "it has a level above 1: %d" % top)
+	e.sim = r[0]          # as in a step: the economy reaches the town's buildings
+	_scanned(e, fid)      # whoever else is behind goes first
+	b.lv = top
+	fm.level[fid] = top - 1
+	b.eo = DE.ACC_FIRM + fid + 1
+	_scanned(e, fid)
+	t.check(int(fm.level[fid]) == top - 1, "not its building: level %d" % int(fm.level[fid]))
+	b.eo = DE.ACC_FIRM + fid
+	var cash: int = e.ledger.bal(DE.ACC_FIRM + fid)
+	var picked := _scanned(e, fid)
+	t.check(int(fm.level[fid]) == top, "level %d of %d" % [int(fm.level[fid]), top])
+	t.check(e.ledger.bal(DE.ACC_FIRM + fid) == cash and int(fm.proj[fid]) < 0 and not b.has("eup") and not picked, "nothing paid, nothing built")
+	var room: int = 1000 - (fm.cap_units(si, top) - fm.cap_units(si, top - 1))
+	t.check(int(e.entry._left[si]) == room, "its new output counts in the sector: %d, want %d" % [int(e.entry._left[si]), room])
+	e.sim = null
+
 ## An older, lower upgrade of the company that ends late (both ran in a save from before) takes nothing away.
 func test_firm_grow_late_end_never_lowers(t) -> void:
 	var r := _state_firm(43)
