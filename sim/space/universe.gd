@@ -138,7 +138,7 @@ func ground_ahead(id: int) -> void:
 	var params: Dictionary = (b.params as Dictionary).duplicate(true)
 	Sim.warm_ground()
 	var rd := Rest.Books.Reader.new()
-	rd.make(func(): return Sim.ground(at, params))
+	rd.make(func(): return Sim.planet_ground(at, params))
 	_readers[id] = rd
 
 ## make_body(id) joins the game (or the planet that is there already, woken if it sleeps). null = nowhere to land.

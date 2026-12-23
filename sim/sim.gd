@@ -580,10 +580,10 @@ func new_world(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int =
 ## SPACE: another planet of this game (Universe.make_body): the surface seed and the settings come from the galaxy, the
 ## rules from the home planet: {difficulty, sun, weather, cit, sandbox, instant, day, day_time}, never from this machine's own switches.
 ## Nobody is on it: player 0 is listed as every world needs, absent, and his map of it is black.
-## `made` = ground(world_seed, params) when a worker has done it already.
+## `made` = planet_ground(world_seed, params) when a worker has done it already.
 func new_planet(world_seed: int, params: Dictionary, rules: Dictionary, made := {}) -> void:
 	difficulty = int(rules.difficulty)
-	var m := made if not made.is_empty() else ground(world_seed, params)
+	var m := made if not made.is_empty() else planet_ground(world_seed, params)
 	if m.water != null:
 		Landing.know_water(m.world.gen, m.water)
 	_new_game(world_seed, -1, -1, 2, false, params, rules, m)
@@ -596,7 +596,7 @@ func new_planet(world_seed: int, params: Dictionary, rules: Dictionary, made := 
 ## reach), spot, civs}. It may run on
 ## a worker thread (Rest.tick starts one when a ship leaves): nothing in it reads or writes what the main thread holds,
 ## after warm_ground(). spot.x < 0 = no such place, _new_game looks on by the older rules and places the peoples itself.
-static func ground(world_seed: int, params: Dictionary) -> Dictionary:
+static func planet_ground(world_seed: int, params: Dictionary) -> Dictionary:
 	var w := World.new(world_seed, 2, Climate.roll_start_set_wide(world_seed) if params.is_empty() else PackedByteArray(), params)
 	var p0 := Player.land_point(world_seed, 0, w.gen)
 	var out := {"world": w, "p0": p0, "water": null, "spot": Vector2i(-1, -1), "civs": null}
@@ -611,7 +611,7 @@ static func ground(world_seed: int, params: Dictionary) -> Dictionary:
 		out.civs.setup_new(world_seed, w, f.spot)
 	return out
 
-## The two tables ground() shares with the main thread, filled before a worker reads them.
+## The two tables planet_ground() shares with the main thread, filled before a worker reads them.
 static func warm_ground() -> void:
 	World.WorldGen.same_ids()
 	Biomes.land_mild_table()

@@ -67,7 +67,7 @@ func _parts(u, id: int) -> void:
 	if spot.x >= 0:
 		Sim.Civs.new().setup_new(int(b.seed), w, spot)
 	ms.append(Time.get_ticks_usec())
-	var made: Dictionary = Sim.ground(int(b.seed), (b.params as Dictionary).duplicate(true))
+	var made: Dictionary = Sim.planet_ground(int(b.seed), (b.params as Dictionary).duplicate(true))
 	ms.append(Time.get_ticks_usec())
 	u.make_body(id, made)
 	ms.append(Time.get_ticks_usec())

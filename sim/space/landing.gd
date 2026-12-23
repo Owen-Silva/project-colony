@@ -302,7 +302,7 @@ static func has_water(gen) -> bool:
 		know_water(gen, find(w, p.x, p.y).water >= 0)
 	return _water_known[key]
 
-## The answer of the same search, when making the planet has done it already (Sim.ground).
+## The answer of the same search, when making the planet has done it already (Sim.planet_ground).
 static func know_water(gen, wet: bool) -> void:
 	if _water_known.size() >= 64:
 		_water_known.clear()

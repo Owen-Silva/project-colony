@@ -1,6 +1,6 @@
 extends RefCounted
 ## Lane space-wire: a new planet is made by a worker while the first ship is on its way (Rest.tick, Universe.ground_ahead,
-## Sim.ground). The turn it lands on and everything after must be the same as when the turn itself makes the planet, on
+## Sim.planet_ground). The turn it lands on and everything after must be the same as when the turn itself makes the planet, on
 ## a machine that joined or loaded on the way and on one whose worker is far too slow.
 
 const Defs = preload("res://sim/defs.gd")
