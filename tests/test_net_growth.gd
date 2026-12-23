@@ -78,6 +78,7 @@ func test_net_growth_visitor_family_company(t) -> void:
 	var cell := Defs.tkey(x, y)
 	var acct := DE.ACC_FIRM + 1
 	a.eo = acct
+	t.check(Levels.hero_in_way(c, a, 2) and c.econ_lot_fits(cell, 2), "a hero beside it is no reason not to start: only the end waits")
 	c.econ_upgrade_begin(cell, acct, 2)
 	t.check(c.lot_waits(cell), "a company's finished expansion waits for him")
 	p.present = false

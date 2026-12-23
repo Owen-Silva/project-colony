@@ -214,3 +214,42 @@ func test_tower_district_news(t) -> void:
 	var got: Array = e.news.since(seq)
 	var line: String = e.firms.name_of(fid) + " cannot grow past level 6: it is not in a tower district."
 	t.check(got.size() == 1 and got[0].text == line, str(got))
+
+## join-5b: the scan picked a company for level 7, then its district was erased before its start hour: it borrows nothing,
+## pays nothing and starts nothing, and the news says why. With the district back the same company borrows and starts.
+func test_tower_district_erased_before_the_start(t) -> void:
+	var c := _town()
+	var e = c.econ
+	var fm = e.firms
+	var si := DE.sector("mill")
+	var g := DE.good("flour")
+	e.market.short_bp[g] = DE.BP
+	e.gov.subsidy[g] = DE.SUBSIDY_MAX_BP
+	var fid: int = fm.create("mill", Defs.tkey(10, 10), TEL.OWN)
+	fm.activate(fid, 6)
+	var capex: int = e.construction.expansion_cost(String(DE.SECTORS[si].kind), 6, 7)
+	TEL.new()._fund(e, fid, capex * 9 / 10 + fm.reserve(fid))      # a tenth short: it has to borrow
+	fm.profit_ema[fid] = capex
+	var acct: int = DE.ACC_FIRM + fid
+	e.zoning.paint_district(11, 11, 11, 11, true)
+	t.check(e.entry._grow_gate(e, fid, si, 6) == 0, "inside the district the scan may pick it")
+	for on in [false, true]:
+		e.zoning.paint_district(11, 11, 11, 11, on)
+		var cash: int = e.ledger.bal(acct)
+		var loan: int = e.ledger.loan(acct)
+		var jobs: int = e.construction.projects.size()
+		var seq: int = e.news.seq()
+		e.entry._left = PackedInt64Array()
+		e.entry._left.resize(DE.SECTORS.size())
+		e.entry._cand = PackedInt64Array([fid, fm.serial_of(fid)])
+		e.entry._ci = 0
+		e.entry._done = 0
+		e.entry._exp_run(e)
+		if on:
+			t.check(int(fm.proj[fid]) >= 0 and e.ledger.loan(acct) > loan, "painted again: it starts (project %d) with a loan of %d"
+				% [int(fm.proj[fid]), e.ledger.loan(acct) - loan])
+			continue
+		t.check(int(fm.proj[fid]) < 0 and e.construction.projects.size() == jobs and int(fm.level[fid]) == 6, "erased: nothing starts")
+		t.check(e.ledger.loan(acct) == loan and e.ledger.bal(acct) == cash, "erased: nothing is borrowed or paid")
+		var got: Array = e.news.since(seq)
+		t.check(got.size() == 1 and String(got[0].text).ends_with("cannot grow past level 6: it is not in a tower district."), "the news: %s" % str(got))
