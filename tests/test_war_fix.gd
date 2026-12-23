@@ -129,6 +129,28 @@ func test_away_on_open_ground(t) -> void:
 	t.check(_hp(s, mine) < a or _hp(s, [them]) < c, "he is back: they fight")
 	t.check(b.state_hash() == s.state_hash(), "and so do they in a loaded game")
 
+## The same under a shield, which ends by itself: the war goes on without a new word from anybody.
+func test_shielded_on_open_ground(t) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null:
+		return
+	var x: int = w[3] + 60
+	s.raids.cols[Raids.K_PROT_FROM] = s.tick + 302 - Raids.PROTECTION_TICKS   # (player 0's; it ends in 302 ticks)
+	var mine := TF._troops(s, 6, x, w[4])
+	TF._steps(s, 1)
+	var them := _host(s, w[1], x + 3, w[4])
+	var a := _hp(s, mine)
+	var c := _hp(s, [them])
+	var b = TF._copy(s)
+	TF._steps(s, 300)
+	t.check(s.raids.colony_shielded(0, s.tick) and s.diplo.wars != 0, "at war, the last tick of the shield")
+	t.check(_hp(s, mine) == a and _hp(s, [them]) == c, "nobody is hurt (%d of %d, %d of %d)" % [_hp(s, mine), a, _hp(s, [them]), c])
+	TF._steps(s, 300)
+	TF._steps(b, 600)
+	t.check(not s.raids.colony_shielded(0, s.tick) and (_hp(s, mine) < a or _hp(s, [them]) < c), "the shield is over: they fight")
+	t.check(b.state_hash() == s.state_hash(), "a game loaded under the shield goes on the same")
+
 func test_away_in_a_siege(t) -> void:
 	var w := TF._siege(t)
 	var s = w[0]
