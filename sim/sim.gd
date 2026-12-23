@@ -59,6 +59,7 @@ static var weather_new_worlds: bool = WD.WEATHER_NEW_WORLDS   # lane sun-l3: new
 const GEN_GAME := 2
 static var gen_new_worlds := 1
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")   # lane planet-rules: gravity, air, weather
 const Climate = preload("res://sim/biomes/climate.gd")   # BIO-WIDE: the wide start-set roll for new gen 2 worlds
 
 var seed: int = 0
@@ -165,6 +166,11 @@ var hero_swing: int = 0                  # ticks left of the current swing (view
 var hero_guard: int = 0                  # QA-1: ticks of respawn protection left (no damage, no stalker target)
 var hero_stuck: int = 0                  # QA-1: ticks the hero has pushed without moving (unstick check)
 var hero_air: int = 0                    # breath used swimming (Hero.air; hashed and saved only when non-zero)
+# Lane planet-rules (derived from the world's params by _reset_survival; never saved or hashed; plain at home):
+var pl_walk := 100                       # walking speed in per cent (gravity)
+var pl_work := 100                       # outdoor work in per cent (air)
+var pl_air := 0                          # PlanetRules.GOOD / THIN / TOXIC
+var pl_storm := 100                      # weather systems born, in per cent
 var attack_on: bool = false              # attack intent (held), from the "attack" command
 var attack_id: int = 0                   # preferred target creature (0 = nearest in reach)
 var game_over: bool = false:              # Hard only: every colonist dead and the hero down (= acting player's defeated)
@@ -666,6 +672,11 @@ func _new_empty(spot: Vector2i, rules := {}) -> void:
 	_reveal()
 
 func _reset_survival() -> void:
+	var pr = PlanetRules.of(world)   # lane planet-rules
+	pl_walk = pr.walk_pct
+	pl_work = pr.work_pct
+	pl_air = pr.air
+	pl_storm = pr.storm_pct
 	land_rules = {}
 	letters = null   # lane letters
 	deals = null

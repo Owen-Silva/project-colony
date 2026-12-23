@@ -18,6 +18,7 @@ const Supply = preload("res://sim/army/supply.gd")
 const Vehicles = preload("res://sim/army/vehicles.gd")
 const Ships = preload("res://sim/army/ship.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")
 const Air = preload("res://sim/army/air.gd")
 const _P_DOCK := 1                  # navy-n5: == defs_transport.gd P_DOCK / P_HARBOUR (port kinds in sim.transport)
 const _P_HARBOUR := 2
@@ -115,6 +116,7 @@ func attach(s) -> void:
 
 func attach_world(w) -> void:
 	los.world = w
+	walk_pct = PlanetRules.of(w).walk_pct   # lane planet-rules: gravity (units.gd alloc)
 
 ## The walls layer (lane A3) or any object with the "Walls hook" methods; null = none.
 func set_walls(w) -> void:

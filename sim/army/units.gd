@@ -22,6 +22,7 @@ const FIELDS := ["kind", "faction", "squad", "cls", "flags", "dom", "x", "y", "g
 const FIELDS_V020 := 58
 const FIELDS_NEW := ["fuel", "fuelmax", "mover", "crew", "qual", "vwp", "base"]
 
+var walk_pct := 100        # derived (lane planet-rules): how fast feet are on this planet, set when the army gets its world
 var n := 0                 # high-water mark: rows 0..n-1 exist (live or free)
 var live := 0              # rows not FREE
 var cap := 0

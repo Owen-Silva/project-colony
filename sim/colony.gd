@@ -32,6 +32,7 @@ const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-br
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
 const WeatherDefs = preload("res://sim/weather_defs.gd")   # lane sun-l3: wx_hold
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
+const PlanetRules = preload("res://sim/space/planet_rules.gd")   # lane planet-rules
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 building levels (lane LV-B): upgrades (sites, "up" tasks)
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # LV-C: econ_desirability
 
@@ -229,6 +230,11 @@ var econ = null:
 # (sim/citizens/host_colony.gd), both null unless citizens are on; every hook below is one null test when off.
 var cit = null
 var cit_host = null
+# Lane planet-rules (derived from the world's params in _init; never saved or hashed; plain at home):
+var pl_work := 100               # outdoor work in per cent (air)
+var pl_even := Defs.COLONIST_SPEED        # a straight step in SUB a tick on even tiles (gravity)
+var pl_odd := Defs.COLONIST_SPEED         # the same on odd tiles
+var pl_diag := Defs.COLONIST_SPEED_DIAG
 var cit_wpct := 100              # citizens (lane gov-laws): the work-day law in per cent, set by the host (derived)
 var cit_fires := false           # citizens (lane gov-laws): night work "fires", set by the host (derived)
 var cit_jobs := false            # citizens v0.2.1 jobs (lane v021-J2): cit.jobs_on, set by the host (derived; arms.gd reads it)
@@ -304,6 +310,11 @@ func _init(p_world, p_rng: RandomNumberGenerator) -> void:
 	if p_world != null:
 		_dk = p_world.decks
 	rng = p_rng
+	var pr = PlanetRules.of(p_world)   # lane planet-rules
+	pl_work = pr.work_pct
+	pl_even = pr.step[0]
+	pl_odd = pr.step[1]
+	pl_diag = pr.step[2]
 	tech.levels_switch_on()      # v0.2.4 LV-B: building levels are part of the game (their research rows show)
 	ColonyArmy.arms_init(self)   # v0.2.1 L5: empty armoury + arms market
 	sync_chg()
