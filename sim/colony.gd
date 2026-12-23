@@ -4285,12 +4285,18 @@ func to_dict() -> Dictionary:
 		out["econ"] = econ.to_dict()                  # stage 4 (optional key: absent = unchartered)
 	return out
 
+## Parts of a saved colony that load themselves from the raw dictionary (from_dict): casting them here was wasted work.
+const RAW_PARTS := {"econ": 1, "mil": 1, "arms": 1, "arms_market": 1}
+
 ## keep_blocked (MP-CORE): leave the other colonies' footprints in world.blocked (Sim loads players >= 1 this way),
 ## keep the world's id counter at least this save's (`next_id` is the world's), and leave the world's change log to
 ## the others, only moving its numbers past every stamp they hold (this colony's footprints arrive unlogged).
 ## false: today's load exactly (footprints, id counter and log reset to this colony's).
 func from_dict(d0: Dictionary, keep_blocked := false) -> void:
-	var d: Dictionary = _ints(d0)
+	var d := {}
+	for k in d0:
+		if not RAW_PARTS.has(k):
+			d[k] = _ints(d0[k])
 	stock = _pad(d.stock)
 	stock_reserved = _pad(d.stock_reserved)
 	storage_incoming = d.storage_incoming
@@ -4382,20 +4388,34 @@ static func _pad(a: Array) -> Array:
 	return out
 
 ## JSON turns ints into floats; colony state has no real floats, so cast them all back.
+## (Numbers and texts are handled in the loops: a call per value was most of the time.)
 static func _ints(v):
-	match typeof(v):
-		TYPE_FLOAT:
-			return int(v)
-		TYPE_ARRAY:
-			var out: Array = []
-			for e in v:
+	var t := typeof(v)
+	if t == TYPE_FLOAT:
+		return int(v)
+	if t == TYPE_ARRAY:
+		var out: Array = []
+		for e in v:
+			t = typeof(e)
+			if t == TYPE_FLOAT:
+				out.append(int(e))
+			elif t == TYPE_DICTIONARY or t == TYPE_ARRAY:
 				out.append(_ints(e))
-			return out
-		TYPE_DICTIONARY:
-			var out := {}
-			for k in v:
-				out[k] = _ints(v[k])
-			return out
+			else:
+				out.append(e)
+		return out
+	if t == TYPE_DICTIONARY:
+		var out := {}
+		for k in v:
+			var e = v[k]
+			t = typeof(e)
+			if t == TYPE_FLOAT:
+				out[k] = int(e)
+			elif t == TYPE_DICTIONARY or t == TYPE_ARRAY:
+				out[k] = _ints(e)
+			else:
+				out[k] = e
+		return out
 	return v
 
 # --- Stage 4 economy host API (ECON_CONTRACT 3.2; same shape as sim/econ/host_stub.gd) ---------------------------
