@@ -1,0 +1,725 @@
+extends RefCounted
+## SPACE routes (sim/space/routes.gd): a ship that flies the same cargo trip by itself. What it does and what it says it
+## is waiting for, what reaches the towns, and that a wrong order or a lost ship, pad or town never breaks a world.
+
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Universe = preload("res://sim/space/universe.gd")
+const Ships = preload("res://sim/space/ship.gd")
+const Flights = preload("res://sim/space/flights.gd")
+const Routes = preload("res://sim/space/routes.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const Census = preload("res://sim/space/census.gd")
+const Rest = preload("res://sim/space/rest.gd")
+const Pad = preload("res://sim/space/pad.gd")
+const PadTest = preload("res://tests/test_space_pad.gd")
+const RestTest = preload("res://tests/test_space_rest.gd")
+const ShipTest = preload("res://tests/test_space_ship.gd")
+const TripsTest = preload("res://tests/test_space_trips.gd")
+const F = preload("res://tests/test_space_flights.gd")
+
+const R = Defs.Res
+const DIGEST := 0                    # of the 200 trips: the same on every machine (0 = not taken yet)
+const PLAYERS := 3
+const TRIPS := 200
+
+# --- Helpers ---------------------------------------------------------------------------------------------------------
+
+static func _rt(a: int, out: Array, back := [], days := 0, on := 1, b := 0) -> Dictionary:
+	return {"a": a, "b": b, "out": out, "back": back, "days": days, "on": on}
+
+## Player 0 has a town on the other planet too, his hero is at home, a full rocket stands on his pad.
+## -> [universe, pad, planet]
+static func _two() -> Array:
+	var g := RestTest._away()
+	return [g[0], F._rocket(g[0]), g[1]]
+
+static func _stock(u, id: int, pid := 0) -> Array:
+	return u.bodies[id].player(pid).colony.stock
+
+## The clock jumps, nobody works or eats: whatever a town has now, a ship brought or took.
+static func _jump(u, n: int) -> void:
+	for id: int in u.ids:
+		u.bodies[id].tick += n
+	Flights.fly(u)
+	u._sync_afar()
+
+## On to the next tick this ship looks at its route (`k` such ticks).
+static func _look(u, id: int, k := 1) -> void:
+	for i in k:
+		_jump(u, Routes.STEP - (u.tick + id) % Routes.STEP)
+
+static func _land(u, id: int) -> void:
+	_jump(u, maxi(1, int(u.fleet.ship(id).t1) - u.tick))
+	_look(u, id)
+
+static func _full(u, id: int, pid := 0) -> void:
+	for p: int in Pad.of(u.bodies[id], pid):
+		var b: Dictionary = u.bodies[id].player(pid).colony.building(p)
+		if b.has("rk"):
+			b.rk.s = Pad.STEPS.size()
+			b.rk.n = 0
+
+static func _line(u, id := -1) -> String:
+	var r: Dictionary = u.fleet.rows[0] if id < 0 else u.fleet.ship(id)
+	return String(Routes.state(u, r)[0]) if not r.is_empty() else "no ship"
+
+static func _said(u, text: String) -> int:
+	return u.bodies.values().reduce(func(n, s): return n + s.events.filter(func(e): return str(e).contains(text)).size(), 0)
+
+# --- One trip --------------------------------------------------------------------------------------------------------
+
+func test_routes_there_and_back(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 50
+	_stock(u, 0)[R.IRON] = 230
+	_stock(u, to)[R.STONE] = 9
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0], [R.IRON, 30, 200]], [[R.STONE, 9, 0]])))
+	t.check(u.fleet.rows.size() == 1, "the rocket on the pad has a route: %s" % [u.fleet.rows])
+	if u.fleet.rows.is_empty():
+		return
+	var id: int = u.fleet.rows[0].id
+	var was := F._count(u)
+	t.check(_line(u) == "Loading", "all there: %s" % _line(u))
+	_look(u, id)
+	var r: Dictionary = u.fleet.ship(id)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == to and r.load.goods == [[R.LOGS, 40], [R.IRON, 30]], "off with its goods: %s" % [r])
+	t.check(int(r.t1) - int(r.t0) == u.trip_ticks(0, to) and int(r.route.left) == u.tick, "a trip like any other")
+	t.check(_stock(u, 0)[R.LOGS] == 10 and _stock(u, 0)[R.IRON] == 200, "out of the stores at home")
+	t.check(_line(u) == "Flying to %s" % u.body_name(to), _line(u))
+	var logs: int = _stock(u, to)[R.LOGS]
+	_land(u, id)
+	t.check(int(r.ph) == Ships.Ph.LOADING and int(r.from) == to, "down: %s" % [r])
+	t.check(_stock(u, to)[R.LOGS] == logs + 40 and _stock(u, to)[R.IRON] == 30, "in the stores there")
+	t.check(Census.diff(was, F._count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, F._count(u))])
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == 0 and r.load.goods == [[R.STONE, 9]], "home with the stone: %s" % [r])
+	var stone: int = _stock(u, 0)[R.STONE]
+	_land(u, id)
+	t.check(int(r.from) == 0 and int(r.pad) == g[1] and _stock(u, 0)[R.STONE] == stone + 9, "on its own pad: %s" % [r])
+	t.check(u.home.player(0).colony.building(g[1]).has("rk"), "the rocket stands there")
+	t.check(Census.diff(was, F._count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, F._count(u))])
+	t.check(_said(u, "on its way") + _said(u, "landed") <= RestTest_news(u), "no news for a trip")
+	_full(u, 0)
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.LOADING and _line(u) == "Waiting: not enough logs", "it waits until all is there: %s" % _line(u))
+	_stock(u, 0)[R.LOGS] = 40
+	t.check(_line(u) == "Waiting: not enough iron, keeps 200", _line(u))
+	_stock(u, 0)[R.IRON] = 229
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.LOADING, "one short is too little")
+	_stock(u, 0)[R.IRON] = 230
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.WAY, "off again")
+
+## What the helper's own two trips by hand said.
+static func RestTest_news(_u) -> int:
+	var g := RestTest._away()
+	return _said(g[0], "on its way") + _said(g[0], "landed")
+
+## The real clock, the real crew: fuel goes in by hand, the ship goes round by itself.
+func test_routes_with_the_clock_running(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.IRON, 20, 0]])))
+	var id: int = u.fleet.rows[0].id
+	var seen := {}
+	var trips := 0
+	var ph := Ships.Ph.LOADING
+	for i in 26000:
+		if i % 600 == 0:
+			PadTest._give(u.home, 3)
+			_stock(u, 0)[R.IRON] = maxi(_stock(u, 0)[R.IRON], 40)
+			_stock(u, 0)[R.BREAD] = 300
+		u.step()
+		var r: Dictionary = u.fleet.ship(id)
+		if r.is_empty():
+			t.check(false, "the ship is gone at %d" % u.tick)
+			break
+		seen[String(Routes.state(u, r)[0]).split(":")[0]] = true
+		if int(r.ph) != ph:
+			ph = int(r.ph)
+			trips += 1 if ph == Ships.Ph.LOADING else 0
+		if trips >= 4:
+			break
+	t.check(trips >= 4, "%d trips; %s; %s" % [trips, _line(u, id), seen.keys()])
+	t.check(seen.has("Filling up with fuel") and seen.has("Flying to %s" % u.body_name(to)) and seen.has("Flying to %s" % u.body_name(0)), "it said so: %s" % [seen.keys()])
+	t.check(not seen.has("Stopped"), "never stopped by itself")
+
+func test_routes_every_n_days(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 5
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0], [R.IRON, 10, 0]], [], 3)))
+	var id: int = u.fleet.rows[0].id
+	_look(u, id)
+	var r: Dictionary = u.fleet.ship(id)
+	t.check(int(r.ph) == Ships.Ph.WAY and r.load.goods == [[R.LOGS, 5]], "the first time at once, with what is there: %s" % [r])
+	var off: int = u.tick
+	_land(u, id)
+	_look(u, id)
+	t.check(int(r.to) == 0 and int(r.ph) == Ships.Ph.WAY and r.load.is_empty(), "nothing to bring back: it comes home empty: %s" % [r])
+	_land(u, id)
+	_full(u, 0)
+	_stock(u, 0)[R.LOGS] = 70
+	t.check(_line(u) == "Leaves in 3 days", _line(u))
+	_jump(u, off + 2 * Defs.DAY_TICKS - u.tick + 1)
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.LOADING and _line(u) == "Leaves in 1 day", _line(u))
+	_jump(u, off + 3 * Defs.DAY_TICKS - u.tick)
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.WAY and r.load.goods == [[R.LOGS, 40]] and int(r.to) == to, "three days later: %s" % [r])
+	_stock(u, 0)[R.LOGS] = 0
+	_land(u, id)
+	_look(u, id)
+	_land(u, id)
+	_full(u, 0)
+	_jump(u, 4 * Defs.DAY_TICKS)
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.LOADING and _line(u) == "Waiting: not enough logs", "it does not leave with nothing at all: %s" % _line(u))
+
+# --- Why it waits ----------------------------------------------------------------------------------------------------
+
+func test_routes_says_why_it_waits(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	var c = u.home.player(0).colony
+	var b: Dictionary = c.building(g[1])
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	var r: Dictionary = u.fleet.ship(id)
+	b.rk = {"s": Pad.FUEL_STEP, "n": 0}
+	b["pw"] = 1
+	for w in PadTest.WHOLE:
+		c.stock[w[0]] = 0
+		b.inp[w[0]] = 0
+	_stock(u, 0)[R.LOGS] = 40
+	t.check(_line(u) == "Waiting: no fuel", _line(u))
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.LOADING, "and stays")
+	PadTest._give(u.home)
+	t.check(_line(u).begins_with("Filling up with fuel: "), _line(u))
+	b["pw"] = 0
+	t.check(_line(u) == "Waiting: the pad has no power", _line(u))
+	var crew: int = b.workers
+	b.workers = 0
+	t.check(_line(u) == "Waiting: nobody works on the pad", _line(u))
+	b.workers = crew
+	b["pw"] = 1
+	b.rk = {"s": 0, "n": 0}
+	t.check(_line(u) == "The rocket is being built", _line(u))
+	_full(u, 0)
+	_stock(u, 0)[R.LOGS] = 40
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.WAY, "off: %s" % _line(u))
+	# There: no room in the stores.
+	var far = u.bodies[to].player(0).colony
+	while far.deposit_goods(R.STONE, 50) > 0:
+		pass
+	_land(u, id)
+	t.check(int(r.ph) == Ships.Ph.LOADING and not r.load.is_empty(), "down, still loaded: %s" % [r])
+	_look(u, id, 3)
+	t.check(_line(u) == "Waiting: storage is full" and int(r.ph) == Ships.Ph.LOADING, _line(u))
+	far.stock[R.STONE] = 0
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == 0, "unloaded and off home: %s" % [r])
+	# Home: another rocket stands on its pad.
+	b["rk"] = {"s": 0, "n": 0}
+	_land(u, id)
+	_look(u, id, 3)
+	t.check(int(r.ph) == Ships.Ph.WAY and _line(u) == "Waiting: pad is taken", _line(u))
+	b.erase("rk")
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.LOADING and int(r.pad) == g[1], "down as soon as it is free: %s" % [r])
+
+func test_routes_one_line_a_day_when_stuck(t) -> void:
+	var g := _two()
+	var u = g[0]
+	_stock(u, 0)[R.LOGS] = 0
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	var line := Routes.NEWS % ["Ship %d" % id, "not enough logs"]
+	_look(u, id, Defs.DAY_TICKS / Routes.STEP)
+	t.check(_said(u, line) == 0, "not before a whole day")
+	_look(u, id, 2)
+	t.check(_said(u, line) == 1, "after a day: %d" % _said(u, line))
+	_look(u, id, 2 * Defs.DAY_TICKS / Routes.STEP)
+	t.check(_said(u, line) == 3, "one a day: %d" % _said(u, line))
+	_stock(u, 0)[R.LOGS] = 40
+	_look(u, id)
+	t.check(int(u.fleet.ship(id).ph) == Ships.Ph.WAY and _said(u, line) == 3, "then it flies")
+
+# --- Orders ----------------------------------------------------------------------------------------------------------
+
+func test_routes_broken_orders(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var pad: int = g[1]
+	_stock(u, 0)[R.LOGS] = 0
+	var fine := _rt(pad, [[R.LOGS, 40, 0]])
+	var was := F._hash(u)
+	var wrong: Array = [null, 7, "x", [], {"a": pad}, fine.merged({"more": 1})]
+	for k: String in fine:
+		for v in [null, "x", -1, 0.5, {}, [[]], [1], 1 << 40, NAN, INF]:
+			if not (k == "b" and v is int and v > 0):
+				wrong.append(fine.merged({k: v}, true))
+	for v in [[[R.LOGS, 40]], [[R.LOGS, 40, 0, 0]], [[R.LOGS, 0, 0]], [[R.LOGS, 401, 0]], [[-1, 5, 0]], [[Defs.RES_COUNT, 5, 0]],
+			[[R.LOGS, 5, -1]], [[R.LOGS, 5, 100000]], [[R.LOGS, 5, 0], [R.LOGS, 5, 0]], [["logs", 5, 0]], [[R.LOGS, 300, 0], [R.STONE, 101, 0]],
+			range(7).map(func(i): return [i, 1, 0])]:
+		wrong.append(_rt(pad, v))
+		wrong.append(_rt(pad, [[R.LOGS, 1, 0]], v))
+	wrong.append(_rt(pad, [], []))
+	wrong.append(_rt(pad, [[R.LOGS, 40, 0]], [], 31))
+	wrong.append(_rt(pad, [[R.LOGS, 40, 0]], [], 0, 2))
+	wrong.append(_rt(0, [[R.LOGS, 40, 0]]))
+	wrong.append(_rt(99999, [[R.LOGS, 40, 0]]))
+	wrong.append(_rt(pad, [[R.LOGS, 40, 0]], [], 0, 1, 99999))
+	for v in wrong:
+		F._do(u, {"type": "space_route", "ship": 0, "pad": pad, "route": v})
+	for v in [null, "x", -3, 0.5, 1 << 40, [], {}, 99]:
+		F._do(u, {"type": "space_route", "ship": v, "pad": 0, "route": fine})
+		F._do(u, {"type": "space_route", "ship": 0, "pad": v, "route": fine})
+	F._do(u, {"type": "space_route"})
+	F._do(u, Commands.space_route(0, 0, pad, {}))
+	F._do(u, Commands.space_route(0, 0, pad, fine), 1)
+	F._do(u, Commands.space_route(0, 0, pad, fine), 0, g[2])
+	t.check(u.fleet.rows.is_empty(), "none was taken: %s" % [u.fleet.rows])
+	u.home.events.clear()
+	F._do(u, {"type": "space_route", "ship": 0.0, "pad": float(pad), "route": {"a": float(pad), "b": 0.0, "out": [[0.0, 40.0, 0.0]], "back": [], "days": 0.0, "on": 1.0}})
+	t.check(u.fleet.rows.size() == 1, "whole numbers off the wire are fine")
+	if u.fleet.rows.is_empty():
+		return
+	var id: int = u.fleet.rows[0].id
+	var set_ := F._hash(u)
+	t.check(set_ != was, "the route is part of the world's hash")
+	F._do(u, Commands.space_route(0, id, 0, {}), 1)
+	F._do(u, Commands.space_route(0, id, 0, fine), 1)
+	t.check(u.fleet.ship(id).route.a == pad and F._hash(u) == set_, "not Sam's to change")
+	for cmd: Dictionary in [Commands.space_load(0, pad, {"goods": [[R.BREAD, 5]]}), Commands.space_launch(0, pad, g[2])]:
+		F._do(u, cmd)
+		t.check(F._hash(u) == set_ and _said(u, Routes.E_BUSY) > 0, "by hand only when the route is off")
+	F._do(u, Commands.space_route(0, id, 0, fine.merged({"on": 0}, true)))
+	F._do(u, Commands.space_load(0, pad, {"goods": [[R.BREAD, 5]]}))
+	t.check(u.fleet.ship(id).load.get("goods") == [[R.BREAD, 5]], "off: he loads it himself")
+	F._do(u, Commands.space_unload(0, pad))
+	t.check(u.fleet.ship(id).has("route"), "its settings stay")
+	F._do(u, Commands.space_route(0, id, 0, {}))
+	t.check(u.fleet.rows.is_empty(), "cleared: just a rocket on a pad again")
+	# People aboard.
+	F._do(u, Commands.space_load(0, pad, {"people": F._people(u, 1)}))
+	id = u.fleet.rows[0].id
+	F._do(u, Commands.space_route(0, id, 0, fine))
+	t.check(not u.fleet.ship(id).has("route"), "nobody may be aboard")
+
+func test_routes_need_a_town_there(t) -> void:
+	var g := F._game()
+	F._do(g[0], Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	t.check(g[0].fleet.rows.is_empty() and _said(g[0], Routes.E_NO_TOWN) == 1, "no town there yet")
+
+func test_routes_bad_saves(t) -> void:
+	var g := _two()
+	var u = g[0]
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var good: Dictionary = JSON.parse_string(JSON.stringify(u.fleet.rows[0].route))
+	t.check(Routes.sound(good), "what a save holds is fine")
+	for k: String in good:
+		var d := good.duplicate(true)
+		d.erase(k)
+		t.check(not Routes.sound(d), "%s is missing" % k)
+		d[k] = "x"
+		t.check(not Routes.sound(d), "%s is text" % k)
+	u.fleet.rows[0].route.days = 77
+	t.check(RestTest._reload(u)[0] != "", "a save with a broken route is refused")
+
+# --- Saves and joiners at every moment ----------------------------------------------------------------------------------
+
+func test_routes_saved_at_every_moment(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 400
+	_stock(u, to)[R.STONE] = 100
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]], [[R.STONE, 9, 0]])))
+	var id: int = u.fleet.rows[0].id
+	var trip: int = u.trip_ticks(0, to)
+	var lines := {}
+	for way in 2:
+		for at in [0, 1, 59, 60, trip / 2, trip - 125, trip - 119, trip - 1, trip, trip + 30, trip + 60, trip + 90, trip + 130]:
+			var from: int = u.tick
+			var ms: Array = [u]
+			var got := RestTest._reload(u)
+			t.check(got[0] == "", "loads: %s" % got[0])
+			ms.append(got[1])
+			lines[_line(u, id)] = true
+			for m in ms:
+				for i in 70:
+					m.step()
+			t.check(F._hash(ms[0]) == F._hash(ms[1]), "way %d, %d ticks: the joiner sees the same (%s)" % [way, at, _line(u, id)])
+			u = ms[1]                        # and the game goes on from the save
+			var r: Dictionary = u.fleet.ship(id)
+			if int(r.ph) == Ships.Ph.WAY and at >= 60:
+				var left: int = trip - at - 70
+				r.t1 = u.tick + maxi(1, left)
+			_full(u, 0)
+			t.check(u.tick == from + 70, "in step")
+	t.check(lines.size() >= 3, "seen: %s" % [lines.keys()])
+
+# --- Something is lost -------------------------------------------------------------------------------------------------
+
+func test_routes_the_ship_is_lost(t) -> void:
+	var g := _two()
+	var u = g[0]
+	_stock(u, 0)[R.LOGS] = 90
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	_look(u, id)
+	var was := F._count(u)
+	Flights.lose(u, id)
+	t.check(u.fleet.rows.is_empty(), "no ship, no route")
+	t.check(Census.diff(was, Census.add(F._count(u), Census.of_load({"goods": [[R.LOGS, 40]]}))).is_empty(), "its load and nothing else is gone: %s" % [Census.diff(was, F._count(u))])
+	_look(u, id, 5)
+	t.check(u.fleet.rows.is_empty(), "nothing comes back")
+
+func test_routes_the_pad_is_lost(t) -> void:
+	for when in ["on it", "away"]:
+		var g := _two()
+		var u = g[0]
+		var c = u.home.player(0).colony
+		_stock(u, 0)[R.LOGS] = 40 if when == "away" else 0
+		F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+		var id: int = u.fleet.rows[0].id
+		_look(u, id)
+		if when == "away":
+			_land(u, id)
+			_look(u, id)
+		c._remove_building(c.building(g[1]))
+		var was := F._count(u)
+		if when == "on it":
+			_look(u, id)
+			t.check(u.fleet.rows.is_empty() and _said(u, "so its route is over") == 1, "%s: over, and he is told: %s" % [when, u.fleet.rows])
+			continue
+		_land(u, id)
+		_look(u, id, 3)
+		t.check(_line(u, id) == "Waiting: the pad is gone", "%s: %s" % [when, _line(u, id)])
+		# He stops the route and lands it where he likes.
+		F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
+		var at := Manifest.near_town(u.home, 0, Routes.BARE)
+		F._do(u, Commands.space_land(0, id, at.x, at.y))
+		_jump(u, 1)
+		t.check(u.fleet.ship(id).is_empty(), "down by hand: %s" % [u.fleet.ship(id)])
+		t.check(Census.diff(was, F._count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, F._count(u))])
+
+func test_routes_the_town_is_lost(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 90
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	_look(u, id)
+	u.bodies[to].player(0).colony = null
+	_land(u, id)
+	_look(u, id, 3)
+	var r: Dictionary = u.fleet.ship(id)
+	t.check(_line(u, id) == "Waiting: no town there" and r.load.goods == [[R.LOGS, 40]], "%s, %s" % [_line(u, id), r])
+	# Home again by hand: the goods are still aboard.
+	F._do(u, Commands.space_launch(0, -id, 0), 0, to)
+	t.check(int(r.to) == 0 and int(r.ph) == Ships.Ph.WAY, "sent home: %s" % [r])
+	_land(u, id)
+	t.check(_stock(u, 0)[R.LOGS] == 90, "the goods are back: %d" % _stock(u, 0)[R.LOGS])
+	_full(u, 0)
+	_look(u, id, 3)
+	t.check(_line(u, id) == "Waiting: no town there" and int(r.ph) == Ships.Ph.LOADING, "and it stays: %s" % _line(u, id))
+
+func test_routes_two_ships_for_one_pad(t) -> void:
+	var g := _two()
+	var u = g[0]
+	_stock(u, 0)[R.LOGS] = 200
+	var b: Dictionary = u.home.player(0).colony.building(g[1])
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var one: int = u.fleet.rows[0].id
+	_look(u, one)
+	b["rk"] = {"s": Pad.STEPS.size(), "n": 0}
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	t.check(u.fleet.rows.size() == 2, "two routes from one pad")
+	var two: int = u.fleet.rows[1].id
+	var was := F._count(u)
+	_look(u, two)
+	var landed := {one: 0, two: 0}
+	var ph := {}
+	for i in 1200:
+		_jump(u, 30)
+		_full(u, 0)
+		for id: int in landed:
+			var r: Dictionary = u.fleet.ship(id)
+			if int(r.ph) == Ships.Ph.LOADING and ph.get(id) == Ships.Ph.WAY:
+				landed[id] += 1
+			ph[id] = int(r.ph)
+		var here: Array = u.fleet.rows.filter(func(r): return int(r.get("pad", 0)) == g[1])
+		if here.size() > 1:
+			t.check(false, "two ships on one pad")
+			return
+	t.check(landed[one] >= 3 and landed[two] >= 3, "both keep flying: %s" % [landed])
+	t.check(Census.diff(was, F._count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, F._count(u))])
+
+func test_routes_changed_in_flight(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 90
+	_stock(u, to)[R.STONE] = 50
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	_look(u, id)
+	var r: Dictionary = u.fleet.ship(id)
+	var left: int = r.route.left
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 10, 0]], [[R.STONE, 20, 0]])))
+	t.check(r.load.goods == [[R.LOGS, 40]] and int(r.route.left) == left, "what flies stays aboard: %s" % [r])
+	_land(u, id)
+	_look(u, id)
+	t.check(r.load.get("goods") == [[R.STONE, 20]], "the way back is the new one: %s" % [r])
+	# Cleared in flight: an ordinary ship, it lands like one.
+	F._do(u, Commands.space_route(0, id, 0, {}))
+	t.check(not r.has("route") and int(r.ph) == Ships.Ph.WAY, "it flies on")
+	var stone: int = _stock(u, 0)[R.STONE]
+	F._arrive(u, id)
+	t.check(_stock(u, 0)[R.STONE] == stone + 20 and u.fleet.rows.is_empty(), "and lands like any other: %s" % [u.fleet.rows])
+
+func test_routes_its_player_leaves(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	TripsTest._tell(u, Commands.player_offline(0, 0))
+	t.check(not u.online(0), "gone")
+	_look(u, id)
+	var r: Dictionary = u.fleet.ship(id)
+	t.check(int(r.ph) == Ships.Ph.WAY, "his ship leaves without him: %s" % _line(u, id))
+	_land(u, id)
+	t.check(int(r.from) == to and int(r.ph) == Ships.Ph.LOADING and _stock(u, to)[R.LOGS] == 40, "and lands")
+	_look(u, id)
+	_land(u, id)
+	_full(u, 0)
+	_stock(u, 0)[R.LOGS] = 0
+	_look(u, id, 2 * Defs.DAY_TICKS / Routes.STEP)
+	t.check(int(r.route.told) == 0, "no news for somebody who is not there")
+
+# --- A planet asleep -----------------------------------------------------------------------------------------------------
+
+func test_routes_a_planet_asleep(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 40
+	_stock(u, to)[R.STONE] = 0
+	RestTest._steps(u, Rest.LOOK)
+	t.check(u.asleep(to), "nobody is there: it sleeps")
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]], [[R.STONE, 9, 0]])))
+	var id: int = u.fleet.rows[0].id
+	RestTest._steps(u, Routes.STEP)
+	var r: Dictionary = u.fleet.ship(id)
+	t.check(int(r.ph) == Ships.Ph.WAY and u.asleep(to), "off, and the planet sleeps on: %s" % _line(u, id))
+	r.t1 = u.tick + Routes.LEAD + 5
+	RestTest._steps(u, 4)
+	t.check(u.asleep(to), "still asleep")
+	RestTest._steps(u, 3)
+	t.check(u.bodies.has(to), "awake just before it lands")
+	var logs: int = _stock(u, to)[R.LOGS]
+	RestTest._steps(u, Routes.LEAD - 3)
+	var was := F._count(u)
+	for i in Routes.STEP + 2:
+		if int(r.ph) == Ships.Ph.WAY:
+			was = F._count(u)
+			_jump(u, 1)
+	t.check(int(r.ph) == Ships.Ph.LOADING and _stock(u, to)[R.LOGS] >= logs + 40, "the real town unloads: %s" % [r])
+	t.check(Census.diff(was, F._count(u)).is_empty(), "to the unit: %s" % [Census.diff(was, F._count(u))])
+	# It waits for stone there. The planet goes to sleep under it, and what the books find brings it back.
+	_stock(u, to)[R.STONE] = 0
+	var steps := 0
+	while not u.asleep(to) and steps < Rest.SOON + Rest.STAY + 600:
+		_stock(u, to)[R.STONE] = 0
+		u.step()
+		steps += 1
+	t.check(u.asleep(to) and int(r.ph) == Ships.Ph.LOADING, "asleep with the ship on it: %s" % Rest.why_awake(u, to) if u.bodies.has(to) else "")
+	if not u.asleep(to):
+		return
+	t.check(_line(u, id) == "Waiting: not enough stone", _line(u, id))
+	var got := RestTest._reload(u)
+	t.check(got[0] == "" and F._hash(got[1]) == F._hash(u), "saved like that")
+	for m in [u, got[1]]:
+		m.naps[to].books = m.naps[to].books.duplicate(true)
+		Routes.Books._town_of(m.naps[to].books, 0).stock[R.STONE] = 20 * Routes.Books.K
+		RestTest._steps(m, Routes.STEP + Routes.CALL + 2)
+	t.check(u.bodies.has(to), "enough by the books: it calls the planet")
+	RestTest._steps(u, 1)
+	RestTest._steps(got[1], 1)
+	t.check(F._hash(got[1]) == F._hash(u), "the same on a machine that joined")
+
+# --- Two hundred trips ---------------------------------------------------------------------------------------------------
+
+func test_routes_two_hundred_trips_with_three_players(t) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261223
+	var u = Universe.around(PadTest._town(0))
+	u.home.add_player("Sam", "Free Folk", 1)
+	u.home.add_player("Kim", "", 2)
+	var to: int = u.target()
+	for pid in PLAYERS:
+		if Pad.of(u.home, pid).is_empty():
+			TripsTest._build(u.home, pid, "warehouse")
+			TripsTest._build(u.home, pid, Pad.KIND)
+		TripsTest._build(u.home, pid, Pad.KIND)
+		TripsTest._fill(u, 0, pid)
+		ShipTest._grow(u.home, pid, 6)
+		u.home.player(pid).colony.deposit_goods(R.BREAD, 60)
+		var c = u.home.player(pid).colony
+		var crew: Array = []
+		for a in c.agents:
+			if crew.size() < 2 and Manifest._people_error(c, [int(a.id)], {}) == "" and Manifest.Families.can_work(a):
+				crew.append(int(a.id))
+		var pad: int = Pad.of(u.home, pid)[0]
+		var at: Vector2i = u.good_spots(to, pid)[0]
+		F._do(u, Commands.space_load(0, pad, {"people": crew, "goods": [[R.BREAD, 20]]}), pid)
+		F._do(u, Commands.space_launch(0, pad, to, at.x, at.y), pid)
+		F._arrive(u, int(u.fleet.rows[-1].id))
+		t.check(u.population(pid, to) == 2, "player %d has a town there: %d" % [pid, u.population(pid, to)])
+		if pid > 0:
+			TripsTest._build(u.bodies[to], pid, "warehouse")
+			TripsTest._build(u.bodies[to], pid, Pad.KIND)
+		while not u.fleet.rows.is_empty():       # the ship that brought them is not part of this
+			u.fleet.drop(int(u.fleet.rows[0].id))
+	var ms: Array = [u]
+	var goods: Array = [R.LOGS, R.STONE, R.PLANKS, R.IRON, R.STEEL, R.COAL, R.CLOTH]
+	var trips := 0
+	var ph := {}
+	var n := {}
+	var dig := 1
+	var bad := 0
+	var rounds := 0
+	while trips < TRIPS and rounds < 60000 and bad < 5:
+		rounds += 1
+		var h = ms[0]
+		# What the players do.
+		var pid := rng.randi_range(0, PLAYERS - 1)
+		var what := rng.randi_range(0, 99)
+		var edit := Callable()
+		var cmd := {}
+		if what < 6:
+			var g: int = goods[rng.randi_range(0, goods.size() - 1)]
+			var many := rng.randi_range(5, 60)
+			var there: int = [0, 0, to][rng.randi_range(0, 2)]
+			edit = func(m): m.bodies[there].player(pid).colony.deposit_goods(g, many)
+		elif what < 10:
+			var g: int = goods[rng.randi_range(0, goods.size() - 1)]
+			var there: int = [0, to][rng.randi_range(0, 1)]
+			edit = func(m): m.bodies[there].player(pid).colony.stock[g] = 0
+		elif what < 30:
+			edit = func(m): _full(m, 0, pid)
+		elif what < 31:
+			var pads: Array = Pad.of(h.home, pid)
+			var pad: int = pads[rng.randi_range(0, pads.size() - 1)]
+			var b: Dictionary = h.home.player(pid).colony.building(pad)
+			if not b.has("rk") and h.fleet.rows.filter(func(r): return int(r.pid) == pid).size() < 3:
+				edit = func(m): m.home.player(pid).colony.building(pad)["rk"] = {"s": Pad.STEPS.size(), "n": 0}
+		elif what < 36 or h.fleet.rows.is_empty():
+			var pads: Array = Pad.of(h.home, pid)
+			var far: Array = Pad.of(h.bodies[to], pid)
+			var pad: int = pads[rng.randi_range(0, pads.size() - 1)]
+			var mine: Array = h.fleet.rows.filter(func(r): return int(r.pid) == pid)
+			var id: int = 0 if mine.is_empty() or rng.randi_range(0, 1) == 0 else int(mine[rng.randi_range(0, mine.size() - 1)].id)
+			var rows := []
+			for w in 2:
+				var some: Array = []
+				for g: int in goods.slice(rng.randi_range(0, 3), rng.randi_range(4, 6)):
+					if rng.randi_range(0, 2) == 0:
+						some.append([g, rng.randi_range(1, 60), [0, 0, 10, 30][rng.randi_range(0, 3)]])
+				rows.append(some)
+			cmd = Commands.space_route(0, id, pad, _rt(pad, rows[0], rows[1], [0, 0, 1, 2][rng.randi_range(0, 3)],
+				0 if rng.randi_range(0, 9) == 0 else 1, far[0] if not far.is_empty() and rng.randi_range(0, 2) == 0 else 0))
+			if rng.randi_range(0, 19) == 0:
+				cmd.route = {}
+			if rng.randi_range(0, 19) == 0:
+				cmd.route = [{"a": 1}, 7, null, {"a": pad, "b": "x", "out": 3, "back": {}, "days": 1, "on": 1}][rng.randi_range(0, 3)]
+		elif what < 37:
+			cmd = Commands.player_offline(0, pid) if h.online(pid) else Commands.player_online(0, pid)
+			edit = func(m): TripsTest._tell(m, cmd.duplicate())
+		elif what < 38 and rng.randi_range(0, 3) == 0:
+			var got := RestTest._reload(h)               # somebody joins; half the time the host leaves and he carries on
+			if got[0] != "" or F._hash(got[1]) != F._hash(h):
+				bad += 1
+				t.check(false, "round %d: the joiner has another world: %s" % [rounds, got[0]])
+			ms = [got[1]] if rng.randi_range(0, 1) == 0 else [h, got[1]]
+			n["joins"] = int(n.get("joins", 0)) + 1
+		if edit.is_valid():
+			for m in ms:
+				edit.call(m)
+		var was := F._count(ms[0])
+		if not cmd.is_empty() and not edit.is_valid():
+			for m in ms:
+				F._do(m, cmd.duplicate(true), pid)
+		# On to the next tick a ship looks at its route.
+		h = ms[0]
+		var hop := Routes.STEP
+		for r: Dictionary in h.fleet.rows:
+			hop = mini(hop, Routes.STEP - (h.tick + int(r.id)) % Routes.STEP)
+		for m in ms:
+			_jump(m, hop)
+		var d := Census.diff(was, F._count(h))
+		if not d.is_empty():
+			bad += 1
+			t.check(false, "round %d, tick %d: %s; ships %s" % [rounds, h.tick, d.slice(0, 6), h.fleet.rows])
+		for r: Dictionary in h.fleet.rows:
+			if int(r.ph) == Ships.Ph.LOADING and ph.get(int(r.id)) == Ships.Ph.WAY:
+				trips += 1
+				dig = ShipTest._mix(dig, F._hash(h).hash())
+				n["home" if int(r.from) == 0 else "there"] = int(n.get("home" if int(r.from) == 0 else "there", 0)) + 1
+			ph[int(r.id)] = int(r.ph)
+			if r.has("route"):
+				var s := String(Routes.state(h, r)[0])
+				n[s.split(",")[0].split(" to ")[0].rstrip("0123456789%")] = 1 + int(n.get(s.split(",")[0].split(" to ")[0].rstrip("0123456789%"), 0))
+		if ms.size() > 1 and rounds % 20 == 0 and F._hash(ms[0]) != F._hash(ms[1]):
+			bad += 1
+			t.check(false, "round %d: two machines have two worlds" % rounds)
+	print("SPACEROUTES trips=%d rounds=%d tick=%d digest=%d" % [trips, rounds, ms[0].tick, dig])
+	print("SPACEROUTES seen: %s" % [n])
+	t.check(trips >= TRIPS, "%d trips" % trips)
+	t.check(int(n.get("home", 0)) > 40 and int(n.get("there", 0)) > 40 and int(n.get("joins", 0)) > 0, "both ways, with joiners")
+	t.check(_said(ms[0], "stopped its route") == 0, "no order of a route was ever refused")
+	t.check(DIGEST == 0 or dig == DIGEST, "the same everywhere: %d, not %d" % [dig, DIGEST])
+
+# --- Cost ----------------------------------------------------------------------------------------------------------------
+
+func test_routes_cost(t) -> void:
+	var g := _two()
+	var u = g[0]
+	_stock(u, 0)[R.LOGS] = 0
+	t.check(not JSON.stringify(u.canonical()).contains("route"), "a world without routes has nothing of them")
+	var none := _time(u)
+	for i in 20:
+		var r: Dictionary = u.fleet.ship(u.fleet.add(0, 0, 0, u.tick))
+		r["pad"] = g[1]
+		r.at = [0, 0]
+		r["route"] = _rt(g[1], [[R.LOGS, 40, 0], [R.IRON, 5, 0]], [[R.STONE, 9, 0]]).merged({"left": -1, "w": 0, "told": 0, "nx": 0})
+	var twenty := _time(u)
+	print("SPACEROUTES cost: %.2f us a tick without, %.2f with 20 routes" % [none, twenty])
+	t.check(twenty - none <= 20.0, "20 routes: %.2f us a tick, at most 20" % (twenty - none))
+
+## Microseconds a tick, the best of nine.
+static func _time(u) -> float:
+	var best := INF
+	for k in 9:
+		var from := Time.get_ticks_usec()
+		for i in 600:
+			u.home.tick += 1
+			Flights.fly(u)
+		best = minf(best, (Time.get_ticks_usec() - from) / 600.0)
+	return best
