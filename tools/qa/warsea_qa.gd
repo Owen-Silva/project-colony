@@ -14,13 +14,38 @@ const Ph = CivWar.Landing.Ph
 
 var cid := -1
 
+## The "Loading world..." cover is over the screen (landing_cover.gd or prewarm.gd).
+func _covered() -> bool:
+	for n in root.find_children("*", "", true, false):
+		var sc = n.get_script()
+		if sc == null:
+			continue
+		if sc.resource_path.ends_with("landing_cover.gd") and n.visible:
+			return true
+		if sc.resource_path.ends_with("prewarm.gd") and n.cover != null and is_instance_valid(n.cover):
+			return true
+	return false
+
+## No picture and no press before the loading cover is gone: one of the cover shows nothing.
+func _uncover(name: String) -> void:
+	var t0 := Time.get_ticks_msec()
+	while _covered() and Time.get_ticks_msec() - t0 < 120000:
+		await _frames(5)
+	ok("uncovered_" + name, not _covered(), "the loading cover is still up after two minutes")
+
+func shot(name: String) -> String:
+	await _uncover(name)
+	return await super.shot(name)
+
 func check(cond: bool, why := "") -> void:
 	if not cond:
 		ok("world", false, why)
 
-## The hero on tile p, whatever it is (the sim is held still), so the ground round it is seen live.
+## The hero ASIDE tiles west of tile p, whatever is there (the sim is held still): the ground round p is seen live and
+## the hero does not stand on the thing in the picture.
+const ASIDE := 5
 func _at(p: Vector2i) -> void:
-	s.hero_x = posmod(p.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+	s.hero_x = posmod(p.x - ASIDE, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
 	s.hero_y = clampi(p.y, 3, Defs.WORLD_H - 3) * Defs.SUB + Defs.SUB / 2
 	s.prev_x = s.hero_x
 	s.prev_y = s.hero_y
@@ -79,6 +104,7 @@ func _run() -> void:
 	s.paused = true
 	lui = NoHud.new()
 	await settle()
+	await _uncover("start")
 	var q: Dictionary = s.civ_war.sea.rows[cid]
 	info("trip %s" % [s.civ_war.host_info(cid)])
 	for x in s.players[0].trade.news:
