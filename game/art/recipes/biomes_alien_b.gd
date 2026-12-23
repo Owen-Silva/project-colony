@@ -606,7 +606,7 @@ static func _sa_boulder(v: int, sd: int) -> Dictionary:
 	var gy := 36.0
 	var rx: float = [12.0, 9.0, 14.0][v]
 	if v == 1:                                               # a heap of salt cubes
-		for q in [[24, 24, 8, 3], [33, 26, 7, 3], [28, 18, 7, 3]]:
+		for q in [[24, 27, 8, 3], [33, 29, 7, 3], [28, 21, 7, 3]]:
 			_sa_cube(c, q[0], q[1], q[2])
 	else:
 		Kit.rock(c, 30.0, gy, rx, [9.0, 7.0, 10.0][v], sd, SPIL, P.INK_SOFT)
@@ -650,7 +650,7 @@ static func _sa_flower(v: int) -> Dictionary:
 		1:
 			Plants._stamp(c, 4, 6, ["..wwww...", ".wmmmmwg.", "wmddddmwg", "wmdddlmwg", ".wmllmwg.", "..wwwgg.."], g)
 		2:
-			Plants._stamp(c, 5, 5, ["hhl......", "hlm...hl.", "lmd...lm.", "...hh....", "...lm....", "........."], g)
+			Plants._stamp(c, 5, 8, ["hhl......", "hlm...hl.", "lmd...lm.", "...hh....", "...lm....", "........."], g)
 	return Kit.fin(c, Vector2i(11, 12), 0)
 
 ## Food: a glasswort cushion, green heart and red fingers; the berries sit in the green.

@@ -122,6 +122,8 @@ func test_alien_targets(t) -> void:
 				if n.ends_with(".shadow"):
 					continue
 				var seg := Bake.species_word(n, biome, true)
+				if seg.ends_with(Bake.LOW):                          # the knee-high tiles are no shape of their own
+					continue
 				if seg.begins_with("tree_"):
 					shapes[seg] = int(shapes.get(seg, 0)) + 1
 				elif count.has(seg):
@@ -234,7 +236,10 @@ func _curated(t, W, biome: String) -> void:
 
 func test_alien_panels_valid(t) -> void:
 	var main = Art.get_set()
-	var B = Hub.build_set(PATHS, false)
+	var B = Hub.build_set(PATHS, false)          # the hub's own list (home's review sheet) does not name these two files,
+	for W in RECIPES:                            # so its set holds only the plain terrain; the game finds them by itself
+		t.check(Bake.recipes().any(func(r: Array) -> bool: return r[1] == W), "%s: the game does not find it" % W.resource_path)
+		W.build(B, SEED)
 	for W in RECIPES:
 		for p: Dictionary in W.panels():
 			var w := Hub.check(p, B, main)
@@ -288,6 +293,50 @@ func test_alien_planet_species(t) -> void:
 				for n: String in sp[c]:
 					t.check(n.begins_with("bio/%s/" % k), "%s: %s is drawn as %s" % [k, c, n])
 	Bake.reset()
+
+## A strange wood is composed: a leading kind on about 65 of 100 tiles, a second in clumps on about 25, a rare one on
+## 10 or less and never two of those side by side, one tile in six knee high; every class has a sprite to show.
+func test_alien_woods_composed(t) -> void:
+	var mix := Bake.wood_mix()
+	var n := 1 << Bake.WOOD_BITS
+	var cnt := [0, 0, 0, 0, 0]
+	var joined := 0
+	for y in n:
+		for x in n:
+			var c := mix[y * n + x]
+			cnt[c] += 1
+			var kind := c / 2
+			if mix[y * n + (x + 1) % n] / 2 == kind and kind == 1:
+				joined += 1
+			if c == Bake.WOOD_RARE:
+				for d: Vector2i in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(-1, 1)]:
+					t.check(mix[posmod(y + d.y, n) * n + posmod(x + d.x, n)] != Bake.WOOD_RARE, "two rare trees touch at %d,%d" % [x, y])
+	var tot := float(n * n)
+	var second: float = cnt[Bake.WOOD_SECOND] + cnt[Bake.WOOD_SECOND_LOW]
+	var lead: float = (cnt[Bake.WOOD_LEAD] + cnt[Bake.WOOD_LEAD_LOW]) / tot
+	var low: float = (cnt[Bake.WOOD_LEAD_LOW] + cnt[Bake.WOOD_SECOND_LOW]) / tot
+	t.check(lead > 0.6 and lead < 0.72, "leading kind on %.2f of the tiles" % lead)
+	t.check(second / tot > 0.2 and second / tot < 0.3, "second kind on %.2f of the tiles" % (second / tot))
+	t.check(cnt[Bake.WOOD_RARE] / tot <= 0.1, "rare kind on %.2f of the tiles" % (cnt[Bake.WOOD_RARE] / tot))
+	t.check(low > 0.13 and low < 0.19, "%.2f of the tiles are low" % low)
+	t.check(joined / second > 0.6, "the second kind is scattered, not in clumps (%.2f)" % (joined / second))
+	for W in RECIPES:
+		var s = _build(W)
+		for b: int in W.IDS:
+			var k: String = W.IDS[b]
+			var trees: Array = _names(W, s, k).filter(func(q: String) -> bool: return q.contains("/tree_") and not q.ends_with(".shadow"))
+			var cl := Bake.wood_classes(k, trees)
+			var placed := {}
+			for c in 5:
+				t.check(cl.size() == 5 and not (cl[c] as Array).is_empty(), "%s: no sprite for wood class %d" % [k, c])
+				for q: String in cl[c]:
+					placed[q] = true
+					var low_c := c == Bake.WOOD_LEAD_LOW or c == Bake.WOOD_SECOND_LOW
+					var u: Rect2i = (s.images[q] as Image).get_used_rect()
+					t.check(q.contains(Bake.LOW) == low_c, "%s stands in wood class %d" % [q, c])
+					t.check(not low_c or u.size.y <= 30, "%s is not knee high: %s" % [q, u.size])
+			for q: String in trees:
+				t.check(placed.has(q), "%s is baked but never placed" % q)
 
 ## Stone holds still in the wind and sheds no leaves; mushrooms and iron shed none either. No Earth sprite, base or
 ## biome, is on either list.

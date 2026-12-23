@@ -408,7 +408,7 @@ static func _fg_flower(v: int) -> Dictionary:
 			Plants._stamp(c, 12, 10, cup, p)
 			Plants._stamp(c, 13, 4, small, p)
 		1:
-			for q in [[5, 5], [11, 3], [16, 7]]:
+			for q in [[5, 8], [11, 6], [16, 10]]:
 				Plants._stamp(c, q[0], q[1], [".l.", "hls", "hls", "lsd", ".k.", ".k."], {"h": FROSE[4], "l": FROSE[3], "s": FROSE[2], "d": FROSE[1], "k": FTHREAD[1]})
 		2:
 			for i in 7:
