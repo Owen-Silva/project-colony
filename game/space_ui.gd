@@ -1,7 +1,7 @@
 extends Node
 ## SPACE on my screen: the one owner of every space screen, so main.gd only asks this object.
 ##   the pad's buttons (ui/pad_panel.gd): Load -> ui/load_screen.gd, Where to -> the travel map (ui/space_map.gd) ->
-##   ui/landing_picker.gd, Launch
+##   ui/landing_picker.gd, Launch, Cargo route -> ui/route_screen.gd
 ##   the big map's "Space map" button: the same travel map, to look at
 ## The place to land is picked on this machine and kept in `picks` until the ship takes off: space_launch carries it.
 ## Everything about ships is asked from main.uni (sim/space/universe.gd): looks only. With no rocket pad, no ship and no
@@ -10,6 +10,8 @@ extends Node
 const LoadScreen = preload("res://ui/load_screen.gd")
 const SpaceMap = preload("res://ui/space_map.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
+const RouteScreen = preload("res://ui/route_screen.gd")
+const Routes = preload("res://sim/space/routes.gd")
 const Commands = preload("res://sim/commands.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
@@ -24,6 +26,7 @@ const AwayCard = preload("res://ui/away_card.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
 const HOME := 0
+const ROUTE_FROM_HOME := "Start a route from your launch pad at home."
 const PICK_FIRST := "Pick a place to land first. Press Where to."
 const NO_PLANET := "No planet near here has ground to land on."
 const FULL_QUIET_MS := 180000         # a new town that starts full was told so in its own words: the red box waits
@@ -36,6 +39,7 @@ var main
 var view                             # game/planet_view.gd: which planet I look at, and from where
 var load_screen
 var space_map
+var route_screen                     # ui/route_screen.gd: a ship that keeps flying the same trip
 var picker
 var picks := {}                      # "body:pad" -> {"to", "spot": Vector2i, "line"}
 var map_pad := 0                     # the pad the travel map was opened from (0 = from the big map, minus a ship's id = that ship)
@@ -71,6 +75,9 @@ func _ready() -> void:
 	add_child(space_map)
 	space_map.place_pressed.connect(_pick_place)
 	space_map.visit_pressed.connect(func(id: int): view.visit(id))
+	route_screen = RouteScreen.new()
+	add_child(route_screen)
+	route_screen.command.connect(send_home)
 	picker = LandingPicker.new()
 	add_child(picker)
 	picker.chosen.connect(_chosen)
@@ -80,7 +87,7 @@ func _ready() -> void:
 	add_child(flight)
 	flight.setup(main.hud_colony)
 	flight.pick_pressed.connect(_ship_do)
-	for scr in [load_screen, space_map, picker, flight]:
+	for scr in [load_screen, space_map, picker, flight, route_screen]:
 		var r: Control = scr.root
 		r.visibility_changed.connect(func(): main.hud.status_off("space%d" % r.get_instance_id(), r.visible))
 	var row = main.hud_colony.pad_row
@@ -103,11 +110,11 @@ func _ready() -> void:
 # ---------------------------------------------------------------- open and closed
 
 func is_open() -> bool:
-	return load_screen.is_open() or space_map.is_open() or picker.is_open() or flight.is_open()
+	return load_screen.is_open() or space_map.is_open() or picker.is_open() or flight.is_open() or route_screen.is_open()
 
 ## Esc: the top one goes. false = none was open.
 func escape() -> bool:
-	for scr in [picker, space_map, load_screen, flight]:
+	for scr in [picker, route_screen, space_map, load_screen, flight]:
 		if scr.is_open():
 			scr.close()
 			return true
@@ -145,6 +152,11 @@ func refresh() -> void:
 			load_screen.close()
 		else:
 			load_screen.refresh(main.uni, main.sim)
+	if route_screen.is_open():
+		if not route_screen.stands():
+			route_screen.close()
+		else:
+			route_screen.refresh(main.uni)
 	if space_map.is_open():
 		space_map.set_travel(_travel())
 	if card.is_open():
@@ -210,7 +222,8 @@ func _landings() -> void:
 		if int(r.phase) != 0:
 			up[id] = _trips.get(id, [int(r.to), uni.planets_of(main.me).has(int(r.to))])
 		elif _trips.has(id) and int(r["from"]) == int(_trips[id][0]):
-			_is_down(int(r["from"]), bool(_trips[id][1]), LoadScreen._count(_cargo(r)))
+			if int(r.route.get("on", 0)) == 0:   # a ship on a route unloads by itself
+				_is_down(int(r["from"]), bool(_trips[id][1]), LoadScreen._count(_cargo(r)))
 			_trips.erase(id)
 	for id in _trips:
 		if not up.has(id):
@@ -280,6 +293,11 @@ func _ship_do(id: int) -> void:
 	var r: Dictionary = main.uni.ship(id)
 	if r.is_empty():
 		return
+	if on_route(r):
+		space_map.close()
+		main.map_view.visible = false
+		route_screen.open(main.uni, main.me, id, 0)
+		return
 	if int(r.phase) == 2:
 		if not r.full:
 			pick_place(int(r.to), id)
@@ -294,6 +312,10 @@ func _ship_do(id: int) -> void:
 		view.look_at(r.at)
 	if here() == int(r["from"]):
 		open_ship(id)
+
+## It flies its route, or it stands on a pad with a route that is stopped: the travel map's button opens the route.
+static func on_route(r: Dictionary) -> bool:
+	return not r.route.is_empty() and (int(r.route.on) == 1 or (int(r.phase) == 0 and int(r.pad) > 0))
 
 ## Where a ship that waits over a full town can go instead: back over the way it came.
 func _back(r: Dictionary) -> int:
@@ -347,7 +369,11 @@ func flight_view(_sim, pad: int) -> Dictionary:
 			words += "\n" + over
 	if not pick.is_empty():
 		words += "\nLanding on %s: %s" % [main.uni.body_name(pick.to), pick.line]
-	return {"info": words, "why": why_not(pad, ship, pick)}
+	var st: Array = Routes.state(main.uni, main.uni.fleet.ship(int(ship.id))) if not ship.is_empty() else ["", Routes.CALM]
+	var busy: String = Routes.E_BUSY if not ship.is_empty() and int(ship.route.get("on", 0)) == 1 else ""
+	return {"info": words if busy == "" else "", "why": why_not(pad, ship, pick) if busy == "" else busy, "busy": busy,
+		"route": "Route: %s" % st[0] if st[0] != "" else "", "stuck": st[1] == Routes.STUCK,
+		"route_why": ROUTE_FROM_HOME if ship.is_empty() and here() != HOME else ""}
 
 ## "" = the ship can take off now, else the one thing to do first.
 func why_not(pad: int, ship: Dictionary, pick: Dictionary) -> String:
@@ -365,6 +391,11 @@ func why_not(pad: int, ship: Dictionary, pick: Dictionary) -> String:
 
 func _flight(what: String, pad: int) -> void:
 	match what:
+		"route":
+			main._release_hands()
+			var of := int(_ship(pad).get("id", 0))
+			if of > 0 or here() == HOME:
+				route_screen.open(main.uni, main.me, of, maxi(pad, 0))
 		"load":
 			main._release_hands()
 			load_screen.open(main.uni, main.sim, main.me, pad, goal())
@@ -424,10 +455,13 @@ func _travel() -> Dictionary:
 	var uni = main.uni
 	var to := goal() if map_pad != 0 else int(uni.target())
 	var pick: Dictionary = picks.get(_key(map_pad), {}) if map_pad != 0 else {}
-	var rows: Array = uni.ships(main.me).filter(func(s): return int(s.phase) in [1, 2] or (int(s.phase) == 0 and int(s.pad) < 0))
+	var rows: Array = uni.ships(main.me).filter(func(s): return int(s.phase) in [1, 2] or (int(s.phase) == 0 and (int(s.pad) < 0 or not s.route.is_empty())))
 	for r: Dictionary in rows:
 		if r.full:
 			r["can_go"] = _can_go_back(r)
+		if on_route(r):
+			r["words"] = Routes.state(uni, uni.fleet.ship(int(r.id)))[0]
+			r["route_to"] = int(uni.target())
 	return {"target": to, "pad": map_pad != 0, "ships": rows,
 		"mine": uni.planets_of(main.me), "here": here(), "tick": uni.tick,
 		"trip": uni.trip_ticks(here() if map_pad != 0 else HOME, to) if to >= 0 else 0, "place": pick.get("line", "")}
