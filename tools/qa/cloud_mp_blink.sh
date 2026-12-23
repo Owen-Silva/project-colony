@@ -2,7 +2,7 @@
 # lane join-hitch: pictures of a friend joining (tools/qa/mp_blink.gd): host, alice and late, three real games.
 # Judge by "MPQA SUMMARY mode blink", 0 errors, then LOOK at qa_out/mp_blink/shots/blink_*.png.
 set -u
-LATE=${LATE:-20}   # SOLO=1: first two single player landings, alone on the machine
+LATE=${LATE:-20}   # SOLO=1: first two single player landings, alone on the machine; SOLO=only: just those
 OUT=${OUT:-qa_out/mp_blink}
 mkdir -p "$OUT"
 G=./Godot_v4.7.2-stable_linux.x86_64
@@ -21,10 +21,12 @@ run() {   # run <role> <profile>
 PIDS=()
 T0=$(date +%s)
 if [ -n "${SOLO:-}" ]; then run solo 4; wait; fi
-run host 1
-run alice 2
-run late 3
-wait
+if [ "${SOLO:-}" != only ]; then
+	run host 1
+	run alice 2
+	run late 3
+	wait
+fi
 echo "wall $(( $(date +%s) - T0 )) s"
 echo "=== checks ==="
 grep -h "MPQA CHECK\|MPQA FAIL\|MPQA DONE" "$OUT"/*.log

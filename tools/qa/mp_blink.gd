@@ -18,8 +18,9 @@ const HOLD := 12
 const FAR := 0.12          # how far a cell's mean colour goes (0..1) to count
 const COLS := 6
 const MapV = preload("res://game/map_view.gd")
+const Cover = preload("res://game/landing_cover.gd")
 
-var frames: Array = []      # [ms, small Image, cells PackedVector3Array, covered or not playing, cover 0 none / 1 up / 2 fading, objects waiting, map colours waiting]
+var frames: Array = []      # [ms, small Image, cells PackedVector3Array, covered or not playing, cover 0 none / 1 up / 2 fading, objects waiting, map colours waiting, the planet's art still being made]
 var rec := false
 var calm := [0, 0]          # most cells blinking in one frame without a join: [ground, minimap]
 var _mini := {}             # cell -> true: under the minimap
@@ -39,14 +40,16 @@ func _grab() -> void:
 		for x in CX:
 			var p := c.get_pixel(x, y)
 			cells.append(Vector3(p.r, p.g, p.b))
-	var cov: bool = main.chunks != null and is_instance_valid(main.chunks.cover) and main.chunks.cover != null
 	var up := 0
-	if cov:
-		up = 2 if main.chunks.cover.fading else 1
+	if main.chunks != null:
+		for n in main.chunks.get_children():       # not chunks.cover: that lets go of it when it begins to fade
+			if n.get_script() == Cover and not n.is_queued_for_deletion() and n.visible:
+				up = 2 if n.fading else 1
+	var art: bool = main.chunks != null and main.chunks.bake_pending()
 	var obj := -1
 	if main.chunks != null and main.chunks.get("objects") != null and main.chunks.objects.has_method("pending"):
 		obj = main.chunks.objects.pending()
-	frames.append([Time.get_ticks_msec(), img, cells, cov or not main.playing, up, obj, MapV._pal_todo.size()])
+	frames.append([Time.get_ticks_msec(), img, cells, up > 0 or not main.playing, up, obj, MapV._pal_todo.size(), art])
 
 ## The cells under the minimap (none while it is hidden).
 func _mini_cells() -> Dictionary:
@@ -65,26 +68,29 @@ func _mini_cells() -> Dictionary:
 ## How long the loading picture stayed, the longest frame under it, and what was still to come when it began to fade.
 func _cover_note(name: String) -> void:
 	var a := -1
-	var b := -1
 	var gap := 0
 	var gone := -1
+	var art := -1                    # the first frame under it with the planet's art made: from here it hides plain ground
 	for i in frames.size():
-		if frames[i][4] == 1:
-			if a < 0:
-				a = i
-			elif frames[i - 1][4] == 1:
-				gap = maxi(gap, int(frames[i][0]) - int(frames[i - 1][0]))
-			b = i
-		elif b >= 0 and gone < 0:
+		if a < 0 and frames[i][4] > 0:
+			a = i
+		if a < 0:
+			continue
+		if art < 0 and not frames[i][7]:
+			art = i
+		if frames[i][4] != 1:
 			gone = i
+			break
+		if i > a:
+			gap = maxi(gap, int(frames[i][0]) - int(frames[i - 1][0]))
 	if a < 0:
 		note("COVER %s: none" % name)
 		return
 	if gone < 0:
 		note("COVER %s: still up at the end" % name)
 		return
-	note("COVER %s: up %d ms, %d frames, longest %d ms; when it went %d object chunks and %d map colours were waiting" % [
-			name, int(frames[gone][0]) - int(frames[a][0]), b - a + 1, gap, frames[gone][5], frames[gone][6]])
+	note("COVER %s: up %d ms, %d frames, longest %d ms, %d ms of it after the art was made; when it went %d object chunks and %d map colours were waiting" % [
+			name, int(frames[gone][0]) - int(frames[a][0]), gone - a, gap, int(frames[gone][0]) - int(frames[art][0]), frames[gone][5], frames[gone][6]])
 
 static func _gap(a: Vector3, b: Vector3) -> float:
 	var d := (a - b).abs()
