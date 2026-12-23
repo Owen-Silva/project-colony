@@ -46,10 +46,22 @@ static func _fake(t: int) -> FakeColony:
 	var c := FakeColony.new()
 	if t >= 2:
 		c.beds = 4
+		for r in [Res.PLANKS, Res.WHEAT, Res.CLOTH, Res.CUT_STONE]:
+			c.stock[r] = 500          # first-hour: a card waits until the town can get what it needs
 	if t >= 3:
 		c.tech.done["surveying"] = true
-		c.stock[Defs.Res.IRON] = 5   # words-1222: the iron goals wait for the first iron
+		c.stock[Defs.Res.IRON] = 500   # words-1222: the iron goals wait for the first iron
 	return c
+
+## Every card on offer to a town over all rotations.
+static func _all_offers(c) -> Array:
+	var g = Goals.new()
+	var out: Array = []
+	for pid in 12:
+		for id in g.offer(c, pid):
+			if not out.has(id):
+				out.append(id)
+	return out
 
 # ---- real sims ----
 
@@ -223,6 +235,45 @@ func test_goals_offer_rotation(t) -> void:
 	# The lower tiers' fill is not rotated.
 	g.done = ["iron", "power", "safe"]
 	t.check(g.offer(_fake(3), 1) == ["town", "homes", "bread"], "fill from a lower tier is in list order: %s" % [g.offer(_fake(3), 1)])
+
+## first-hour row 1: no card whose goods this town can not get, and the card that leads there is on offer instead.
+func test_goals_offer_only_what_the_town_can_make(t) -> void:
+	var g = Goals.new()
+	var c := FakeColony.new()
+	c.beds = 4
+	c.add("shelter"); c.add("campfire"); c.add("woodcutter")
+	for pid in 6:
+		var o: Array = g.offer(c, pid)
+		t.check(o == ["lumber", "roof", "food"], "a bed, no planks, no sawmill, pid %d: %s" % [pid, o])
+	g.done = ["roof", "food"]
+	t.check(g.offer(c, 0) == ["lumber"], "only the sawmill leads on: %s" % [g.offer(c, 0)])
+	c.stock[Res.PLANKS] = 12          # a few planks in a crate are not a sawmill
+	t.check(g.offer(c, 0) == ["lumber"], "12 planks: no house, ranch or lab yet: %s" % [g.offer(c, 0)])
+	c.stock[Res.PLANKS] = 0
+	c.add("sawmill")
+	var a := _all_offers(c)
+	t.check(a.has("homes") and a.has("cloth") and a.has("stonework") and a.has("lab"), "the sawmill opens the rest: %s" % [a])
+	t.check(not a.has("bread"), "the bakery waits for cut stone: %s" % [a])
+	c.add("mason")
+	t.check(not _all_offers(c).has("bread"), "bread waits for wheat: %s" % [_all_offers(c)])
+	c.add("farm")
+	t.check(_all_offers(c).has("bread"), "farm and mason: bread: %s" % [_all_offers(c)])
+	c.tech.done["surveying"] = true
+	a = _all_offers(c)
+	t.check(a.has("iron") and not a.has("power") and not a.has("safe") and not a.has("town"), "tier 3 without cloth and iron: %s" % [a])
+	c.add("weaver")
+	c.add("smelter")
+	a = _all_offers(c)
+	t.check(a.has("power") and a.has("safe") and a.has("town"), "with cloth and iron: %s" % [a])
+	# Goods that were bought count, and so does a maker that burned down after its first goods.
+	var b := FakeColony.new()
+	b.beds = 4
+	b.stock[Res.PLANKS] = 60
+	t.check(_all_offers(b).has("homes"), "60 bought planks are two houses: %s" % [_all_offers(b)])
+	b.stock[Res.PLANKS] = 0
+	b.produced[Res.PLANKS] = 5
+	g.done = []
+	t.check(g.offer(b, 1)[0] == "lumber" and _all_offers(b).has("homes"), "the sawmill burned: lumber first, homes stay: %s" % [g.offer(b, 1)])
 
 func test_goals_offer_empty_when_active_and_deterministic(t) -> void:
 	var g = Goals.new()

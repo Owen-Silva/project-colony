@@ -52,6 +52,15 @@ const CARDS := [
 		"steps": [["t", "civics"], ["b", "town_hall", 1], ["b", "stone_house", 2]]},
 ]
 
+const LUMBER := "lumber"
+## The building that makes a good the town can not gather by hand (first-hour). All of them are "b" kinds on the cards,
+## so offer()'s one count over the buildings covers them.
+const MAKERS := {Res.PLANKS: "sawmill", Res.WHEAT: "farm", Res.FLOUR: "mill", Res.BREAD: "bakery", Res.WOOL: "ranch",
+	Res.CLOTH: "weaver", Res.CUT_STONE: "mason", Res.COAL: "mine", Res.IRON_ORE: "mine", Res.IRON: "smelter",
+	Res.PARTS: "machine_shop"}
+## What a card's "make n of it" step starts from, where another card leads there.
+const MADE_FROM := {Res.BREAD: Res.WHEAT, Res.PARTS: Res.IRON}
+
 var active := ""          # the chosen card id ("" = no goal)
 var steps := 0            # bit i = the active card's step i met (sticky)
 var done: Array = []      # finished card ids, in order
@@ -180,21 +189,48 @@ static func all_met(c, cd: Dictionary, cnt = null) -> bool:
 			return false
 	return true
 
+## The town can get `need` of good r (first-hour): anyone gathers logs, stone and food by hand; every other good needs
+## its maker standing, or made once before, or that much in store (bought or found). `cnt` as fits. A sandbox has all.
+static func can_get(c, r: int, need: int, cnt: Dictionary) -> bool:
+	if need <= 0 or not MAKERS.has(r) or int(cnt.get(MAKERS[r], 0)) > 0:
+		return true
+	return int(c.produced[r]) > 0 or int(c.stock[r]) >= need or c.get("sandbox") == true
+
 ## Card `cd` makes sense to offer now (words-1222; the offer only: can_pick, so the command, is unchanged): no
-## "Proper homes" once its houses stand, and nothing whose unbuilt buildings cost iron before the town has had any.
+## "Proper homes" once its houses stand, and (first-hour) nothing that needs a good this town can not get yet, unless
+## the card builds that good's maker itself. The card that leads to the good is offered instead: planks "lumber",
+## cut stone "stonework", cloth "cloth", iron "iron", wheat "food".
 ## `cnt` = finished buildings per kind (offer()'s count).
 static func fits(c, cd: Dictionary, cnt: Dictionary) -> bool:
 	if String(cd.id) == "homes" and int(cnt.get("house", 0)) + int(cnt.get("stone_house", 0)) >= int(cd.steps[0][2]):
 		return false
-	if int(c.stock[Res.IRON]) > 0 or int(c.produced[Res.IRON]) > 0:
-		return true
+	var own: Array = []        # makers this card has the player build
 	for st in cd.steps:
-		if String(st[0]) != "b" or step_met(c, st, cnt):
-			continue
-		var cost: Array = Defs.bdef(String(st[1])).get("cost", [])
-		if cost.size() > Res.IRON and int(cost[Res.IRON]) > 0:
-			return false
+		if String(st[0]) == "b":
+			own.append(String(st[1]))
+	for st in cd.steps:
+		match String(st[0]):
+			"b":
+				var left := int(st[2]) - int(cnt.get(String(st[1]), 0))
+				if left <= 0:
+					continue
+				var cost: Array = Defs.bdef(String(st[1])).get("cost", [])
+				for r: int in cost.size():
+					if int(cost[r]) > 0 and not own.has(MAKERS.get(r, "")) and not can_get(c, r, int(cost[r]) * left, cnt):
+						return false
+			"t":
+				if not step_met(c, st, cnt) and not can_get(c, Res.PLANKS, 1, cnt):
+					return false         # the research hut works planks up into research
+			"p":
+				var from := int(MADE_FROM.get(int(st[1]), -1))
+				if from >= 0 and not step_met(c, st, cnt) and not own.has(MAKERS.get(from, "")) and not can_get(c, from, 1, cnt):
+					return false
 	return true
+
+## No planks and nobody to saw them: the sawmill card leads the offer (first-hour), from the first bed on. (At the
+## landing all three cards are on offer anyway, and players there keep their different first picks.)
+static func lumber_first(c, cnt: Dictionary) -> bool:
+	return int(c.stock[Res.PLANKS]) == 0 and int(cnt.get("sawmill", 0)) == 0 and c.get("sandbox") != true
 
 # ---- this player's state ----
 
@@ -214,7 +250,7 @@ func can_pick(c, id: String) -> String:
 ## Up to OFFER_N card ids for colony c and player pid (deterministic, from state only): the current tier's cards
 ## first, rotated by the player's done count and pid so colonies get different first picks, then the lower
 ## tiers' leftovers in list order. Skips cards done, active, already complete, or that do not fit
-## the town yet (fits). [] with an active goal.
+## the town yet (fits). "Lumber yard" comes first in a town without planks (lumber_first). [] with an active goal.
 func offer(c, pid := 0) -> Array:
 	var out: Array = []
 	if active != "":
@@ -241,6 +277,11 @@ func offer(c, pid := 0) -> Array:
 					break
 				out.append(row[(r + i) % row.size()])
 		t -= 1
+	if top >= 2 and not done.has(LUMBER) and lumber_first(c, _cnt):
+		out.erase(LUMBER)
+		out.push_front(LUMBER)
+		if out.size() > OFFER_N:
+			out.pop_back()
 	return out
 
 ## The "goal" command, as the acting player: "" or the reason it did nothing.
