@@ -813,6 +813,7 @@ func scene_test_declare_button(t) -> void:
 	c.tick()
 	t.check(s.diplo != null and s.diplo.decl.size() == 1, "yes: declared")
 	t.check(not c.find("DeclareWar").visible and c.text("WarText").begins_with("You declared war on "), "the desk says so: '%s'" % c.text("WarText"))
+	t.check(CW.price_line(s, 0, cid)[0] == "No caravans: you declared war on them.", "why they don't trade: '%s'" % CW.price_line(s, 0, cid)[0])
 	TD._same(t, s, c, "declared")
 	c.host.queue_free()
 	var q := TW._world(t)

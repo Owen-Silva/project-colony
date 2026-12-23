@@ -61,12 +61,22 @@ func _ticks(n: int, until := Callable()) -> int:
 				if s.army.squads.is_live(sq):
 					for u in s.army.squads.members[sq]:
 						s.army.hp[u] = s.army.hpmax[u]
-			s.hero_hp = Defs.HERO_HP
+			_guard()
 			s.day_time = NOON
 			await process_frame
 			if until.is_valid() and until.call():
 				return i
 	return n
+
+## The hero is only the camera here: the defenders can't knock him out (the protection he has after a knock-out).
+func _guard() -> void:
+	s.hero_hp = Defs.HERO_HP
+	s.hero_down = 0
+	s.hero_guard = 9000
+
+func _hero_to(x: int, y: int, off := 0) -> void:
+	super(x, y, off)
+	_guard()
 
 func _order(op: String, x: int, y: int) -> void:
 	var was: int = s.events.size()
@@ -285,6 +295,7 @@ func _storm() -> void:
 		main.civ_layer._update_fight(1.0 / 60.0)
 	print("WARVIEW the view's fight part: %d us a frame" % ((Time.get_ticks_usec() - us) / 600))
 	s.paused = false
+	t0 = s.tick
 	await _ticks(2400, func(): return int(r.won) != 0)
 	check(int(r.won) != 0 and TW._news(s, "%s has fallen." % s.civs.sets[sid].name) == 1, "the town falls")
 	check(s.town_fight.bags.size() > 0, "loot: %s" % [s.players[0].trade.news.slice(-4).map(func(e): return e.text)])
@@ -293,7 +304,9 @@ func _storm() -> void:
 	await _key(KEY_L)
 	await _show_and_click(main.civ_desk.civs.rows.get(cid))
 	await _both("tribute_offer")
-	check(s.diplo.papers.filter(func(d): return int(d.civ) == cid and int(d.by) == 1).size() == 1, "their offer is on the desk")
+	var off_: Dictionary = s.diplo.open_paper(cid, 0)
+	check(int(off_.get("by", 0)) == 1 and int(off_.get("made", 0)) >= t0 and s.diplo.terms_text(s, off_).contains(" pays you "),
+		"their offer is on the desk: %s" % ["" if off_.is_empty() else s.diplo.terms_text(s, off_)])
 	await _key(KEY_L)
 	# they leave: the people come out again, the house is still down
 	TT._gone(s, mine)

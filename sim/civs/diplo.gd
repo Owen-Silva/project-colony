@@ -1171,11 +1171,16 @@ func _pay_term(sim, cid: int, pid: int, n: int) -> Array:
 	return best
 
 ## town_fight.gd calls it once when a town of the civ falls. The civ offers peace and a tribute at once to every player
-## it is at war with.
+## it is at war with, in the place of a "pay this, or we march" (its soldiers still leave if he doesn't sign).
 func capital_bare(sim, cid: int, t: int) -> void:
 	for pid in sim.players.size():
 		var w = rows.get(cid * 8 + pid)
-		if w != null and int(w[WAR]) == 1 and open_paper(cid, pid).is_empty():
+		if w == null or int(w[WAR]) == 0:
+			continue
+		var ask: Dictionary = sim.civ_war.demand_of(sim, cid, pid) if sim.civ_war != null else {}
+		if not ask.is_empty():
+			_close(ask, "lapsed", "")
+		if open_paper(cid, pid).is_empty():
 			_ask_peace(sim, cid, pid, w, t, true)
 	_after(sim, t)
 

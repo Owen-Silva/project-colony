@@ -83,6 +83,8 @@ static func barred_why(sim, me: int, cid: int) -> String:
 	var s: Dictionary = engine(sim).summary(sim, cid, me)
 	if bool(s.get("war", false)):
 		return "you are at war."
+	if int(s.get("war_mine", 0)) > 0:
+		return "you declared war on them."
 	if bool(s.get("embargo", false)):
 		return "they stopped trading with you because you broke your word."
 	for d in engine(sim).papers_of(me, "signed"):

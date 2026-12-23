@@ -428,6 +428,25 @@ func test_peace_capital_bare(t) -> void:
 	calls.sort()
 	t.check(calls == ["res://sim/civs/diplo.gd", "res://sim/civs/town_fight.gd"], "called when a town falls and nowhere else: %s" % [calls])
 
+## Their town falls while they arm soldiers and ask you to pay: they ask for peace and pay you instead. Signed, nobody leaves.
+func test_peace_capital_bare_demand(t) -> void:
+	var w := _mustering(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null or TW._state(s, cid) != St.MUSTER:
+		return
+	var row: Array = s.diplo.rows[cid * 8]
+	row[Diplo.WAR] = 1
+	var ask: Dictionary = s.civ_war.demand_of(s, cid, 0)
+	t.check(not ask.is_empty(), "they want something")
+	s.diplo.capital_bare(s, cid, s.tick)
+	var d: Dictionary = s.diplo.open_paper(cid, 0)
+	t.check(String(ask.state) == "lapsed" and s.civ_war.demand_of(s, cid, 0).is_empty(), "not any more: %s" % ask)
+	t.check(int(d.get("by", 0)) == 1 and d.terms.size() == 2 and int(d.terms[1][0]) == Diplo.TRIBUTE and int(d.terms[1][1]) == 1, "peace and a tribute: %s" % d)
+	s.enqueue(Commands.diplo_accept(s.tick, int(d.id)))
+	TW._go(t, s, s.tick + 60)
+	t.check(String(d.state) == "signed" and TW._state(s, cid) == St.WAIT and TW._news(s, "Nobody marches") == 1, "signed: they stay home (state %d)" % TW._state(s, cid))
+
 static func _callers(dir: String, words: String, out: Array) -> void:
 	for f in DirAccess.get_files_at(dir):
 		if f.ends_with(".gd"):
