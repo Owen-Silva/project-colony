@@ -1,7 +1,7 @@
-// Before/after shots of the public Colony page (lane site-v024). Run on cloudtest from the repo root:
+// Before/after shots of the public Colony page (lanes site-v024, site-030). Run on cloudtest from the repo root:
 //   node site/explore/orbit/_cmp/shots-cmp.js
-// Needs ./_live = a clone of the public project-colony-site repo (the deployed v0.2.2 build = BEFORE).
-// AFTER = the same tree with index.html + orbit.css swapped for the v024 build (./after next to this file).
+// Needs ./_live = a clone of the public project-colony-site repo (the deployed build = BEFORE).
+// AFTER = the same tree with every file in ./after (next to this file) swapped in or added: the new build's index.html, orbit.css and new pictures.
 // Not part of the site build (build.mjs copies only files the page references).
 const http = require('http'); const fs = require('fs'); const path = require('path');
 const { chromium } = require('playwright-core');
@@ -12,19 +12,22 @@ function serve(variant) {
   return http.createServer((req, res) => {
     let p = decodeURIComponent(req.url.split('?')[0]); if (p.endsWith('/')) p += 'index.html';
     let f = path.join(LIVE, p);
-    if (variant === 'after' && (p === '/index.html' || p === '/orbit.css')) f = path.join(AFTER_FILES, p.slice(1));
+    if (variant === 'after') { const a = path.join(AFTER_FILES, p.slice(1)); if (fs.existsSync(a) && !fs.statSync(a).isDirectory()) f = a; }
     if (!(f.startsWith(LIVE) || f.startsWith(AFTER_FILES)) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end('404'); return; }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(res);
   });
 }
 const SIZES = [ { n:'1920', w:1920, h:1080 }, { n:'1280', w:1280, h:720 }, { n:'393', w:393, h:852, m:true }, { n:'320', w:320, h:640, m:true } ];
 const PARTS = [
-  ['survive', '.row:has(video[poster*="play-night"])'],
   ['industry', '.row:has(video[poster*="play-day"])'],
+  ['grow', '.row:has(img[src*="grow-v030"])'],
   ['explore', '.row:has(video[poster*="play-map"])'],
+  ['diplomacy', '.row:has(img[src*="diplomacy-v030"])'],
+  ['defend', '.row:has(img[src*="army"])'],
   ['today', '.today'],
   ['road', '.path'],
   ['also', '.also'],
+  ['download', '.launch__panel'],
 ];
 const fails = [];
 (async () => {
@@ -53,12 +56,15 @@ const fails = [];
       const labels = [];
       for (const st of document.querySelectorAll('.stage')) { const cs = getComputedStyle(st); const inner = st.getBoundingClientRect().right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth); const card = st.getBoundingClientRect().right - parseFloat(cs.borderRightWidth); const n = st.querySelector('.stage__n'); if (!n) continue; const r = n.getBoundingClientRect(); labels.push(n.textContent + ':' + Math.round(r.right - inner) + '/' + Math.round(r.right - card)); }
       const today = document.querySelectorAll('.today li').length;
-      return { scrollW: de.scrollWidth, W, H: de.scrollHeight, wide: wide.slice(0, 15), clipped, labels, today };
+      const broken = [...document.querySelectorAll('.row img, .panel img')].filter((i) => !i.complete || !i.naturalWidth).map((i) => i.getAttribute('src'));
+      return { broken, scrollW: de.scrollWidth, W, H: de.scrollHeight, wide: wide.slice(0, 15), clipped, labels, today };
     }, PARTS);
     console.log('SIZE ' + tag + ' scrollW=' + info.scrollW + ' clientW=' + info.W + ' H=' + info.H + ' today=' + info.today + ' labels(pastPad/pastBorder)=' + info.labels.join(',') + ' wide=' + JSON.stringify(info.wide) + ' clipped=' + JSON.stringify(info.clipped) + ' ext=' + ext.length + ' bad=' + JSON.stringify(bad));
     if (info.scrollW > info.W) fails.push(tag + ' horizontal overflow ' + info.scrollW + '>' + info.W);
     if (ext.length) fails.push(tag + ' external ' + ext.join(' '));
     if (bad.length) fails.push(tag + ' bad responses ' + bad.join(' '));
+    if (v === 'before') info.clipped = info.clipped.filter((c) => !/missing .*(grow|diplomacy)-v030/.test(c));
+    if (info.broken.length) fails.push(tag + ' pictures not loaded ' + info.broken.join(' '));
     if (info.clipped.length) fails.push(tag + ' clipped ' + info.clipped.join(' | '));
     if (v === 'after' && info.labels.some((l) => +l.split(':')[1].split('/')[1] > 0)) fails.push(tag + ' stage label past card border ' + info.labels.join(','));
     await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', path: path.join(OUT, tag + '-full.png') });
