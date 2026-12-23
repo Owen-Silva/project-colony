@@ -313,6 +313,25 @@ static func _aimed(lay: Dictionary, g: Vector2i) -> int:
 			near = i
 	return near
 
+## sim.gd _apply: player `pid` sends squads to attack a house or the plaza of a town he is at war with. They all go for
+## that very point: side by side, as squads stand everywhere else, none of them would be sent to the house itself.
+func one_point(sim, pid: int, cmd: Dictionary) -> bool:
+	if sim.diplo == null or sim.diplo.wars == 0 or sim.army.orders.validate(cmd) != "" or String(cmd.op) != "engage":
+		return false
+	var x := posmod(int(cmd.x), Defs.WORLD_W)
+	var y := int(cmd.y)
+	for cid in civs.civ_ids():
+		if not _at_war(sim, cid, pid):
+			continue
+		for sid in civs.civs[cid].settlements:
+			var s: Dictionary = civs.sets[sid]
+			if _dist(x, y, int(s.x), int(s.y)) > int(s.r) + TOUCH_TILES:
+				continue
+			var lay: Dictionary = civs.layout(sid, sim.tick)
+			if _in_box(lay.plaza, x, y) or _aimed(lay, Vector2i(x, y)) >= 0:
+				return true
+	return false
+
 ## Squads at the house they were sent against tear it down (the numbers of sim.gd _rel_siege, once a pass).
 func _siege(sim, r: Dictionary, foes: Array) -> void:
 	var army = sim.army

@@ -68,8 +68,11 @@ func _ticks(n: int, until := Callable()) -> int:
 	return n
 
 func _order(op: String, x: int, y: int) -> void:
-	var e: String = s.army.apply_command(Commands.army_order(s.tick, mine, op, x, y))
-	check(e == "", "order %s to %d,%d taken%s" % [op, x, y, "" if e == "" else ": " + e])
+	var was: int = s.events.size()
+	s.enqueue(Commands.army_order(s.tick, mine, op, x, y))   # (as the player's own click does it)
+	s.apply_due()
+	var no: Array = s.events.slice(was).filter(func(e): return String(e).begins_with("Can't order that"))
+	check(no.is_empty(), "order %s to %d,%d taken %s" % [op, x, y, no])
 
 func _both(name: String) -> void:
 	for z in SIZES:

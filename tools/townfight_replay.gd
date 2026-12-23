@@ -118,6 +118,7 @@ func _initialize() -> void:
 		s.add_player("P1", "", 1, s.find_landing(posmod(h.x + 300, Defs.WORLD_W), h.y))
 	s.difficulty = Defs.Difficulty.HARD
 	s._set_difficulty(Defs.Difficulty.HARD)
+	s._raids_rebuild()   # (the test world silences the bandits; a loaded copy works out their camps from the first day)
 	t0 = s.tick + 10
 	t1 = t0 + Defs.DAY_TICKS + 120
 	print("TOWN start players=%d civ=%d town=%d os=%s arch=%s" % [s.players.size(), cid, sid, OS.get_name(), Engine.get_architecture_name()])
@@ -171,6 +172,8 @@ func _initialize() -> void:
 				elif not parted.has(i):
 					parted[i] = true
 					k.check(false, "copy %s differs at %d: %s" % [names[i], s.tick, TT._unlike(s, copies[i])])
+					print("TOWN raids here  ", Array(s.raids.canonical()))
+					print("TOWN raids there ", Array(copies[i].raids.canonical()))
 	for m in ["house", "hold", "loot"]:
 		k.check(marks.has(m), "never " + m)
 	k.check(not s.town_fight.fighting(sid), "never over")

@@ -549,10 +549,15 @@ func test_house_falls(t) -> void:
 	var chill = _copy(s)
 	_level(chill, Defs.Difficulty.CHILL)
 	var walk = _copy(s)
-	for q in mine:
-		s.army.set_order(q, AD.Op.ENGAGE, h[1], h[2])
-		chill.army.set_order(q, AD.Op.ENGAGE, h[1], h[2])
-		walk.army.set_order(q, AD.Op.MOVE, h[1], h[2])
+	s.enqueue(Commands.army_order(s.tick, mine, "engage", h[1], h[2]))   # (as a player does it: two squads, one order)
+	chill.enqueue(Commands.army_order(s.tick, mine, "engage", h[1], h[2]))
+	walk.enqueue(Commands.army_order(s.tick, mine, "move", h[1], h[2]))
+	for o in [s, chill, walk]:
+		o.step()
+	var to := Vector2i(h[1], h[2])
+	t.check(mine.size() == 2 and mine.all(func(q): return Solid._goal(s.army.squads, q) == to), "both squads go for the house itself")
+	t.check(not mine.any(func(q): return Solid._goal(walk.army.squads, q) == to), "squads that only walk there stand side by side")
+	t.check(not s.army.orders.one_point, "for one order only")
 	var was := {}
 	var b = null
 	var apart := ""

@@ -1199,7 +1199,9 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			var was_s = army.sim
 			if ty in NAVY_SQ or CommandsArmy.spawns_plane(cmd):    # navy-n14: a plane army_spawn finds an airport
 				army.sim = self     # navy-n5: return_to_base reads the port registry (unbound again: no RefCounted cycle)
+			army.orders.one_point = ty == "army_order" and town_fight != null and town_fight.one_point(self, _acting, cmd)   # war-l4
 			var e: String = army.apply_command(cmd)
+			army.orders.one_point = false
 			army.sim = was_s
 			if e != "":
 				event("Can't order that: %s." % e, _acting)
