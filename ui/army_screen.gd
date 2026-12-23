@@ -1154,8 +1154,9 @@ static func town_rows(sim, me: int) -> Array:
 		return out
 	for sid in h.asks_of(me):
 		out.append({"sid": sid, "warn": true, "text": "%s: loot it or keep it? You have to choose." % sim.civs.sets[sid].name})
+	var men: Dictionary = h.guards(sim)   # one look at the army for all of them
 	for sid in h.towns_of(me):
-		var f: Dictionary = h.info(sim, sid)
+		var f: Dictionary = h.info(sim, sid, men)
 		var short: bool = int(f.men) < int(f.need)
 		var say := "%s: %s. %d soldier%s there, %d needed." % [f.town, f.word, f.men, "" if int(f.men) == 1 else "s", f.need]
 		if f.rise:
