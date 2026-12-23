@@ -156,6 +156,9 @@ func refresh() -> void:
 	_landings()
 	if main.uni.has_away():
 		away.look(main.uni.news(main.me), main.uni.tick, not main._modal() and not main.map_view.visible, here())
+	if view.turning():                    # the flight stays as it is until I see the other planet
+		ships.look()
+		return
 	if main.uni.fleet.rows.is_empty():
 		if not flight.ship.is_empty():
 			flight.reset()
@@ -190,14 +193,13 @@ func _watch(r: Dictionary) -> void:
 		var at: Vector2i = r.at if r.at.x >= 0 else Manifest.pad_at(uni.bodies[int(r.to)], main.me)
 		if at.x >= 0:
 			_watched = 2
-			close()
-			flight.arrive()               # the sky goes dark, and the ground comes up out of it
-			view.watch(int(r.to), at)
+			view.watch(int(r.to), at)     # once its ground is painted: the flight stays on the screen until then
 
 ## The ground, trees and rocks of the planet my hero flies to are painted on the way, on the worker threads: he steps out
 ## onto them, not into the loading screen. The planet I look at keeps its own pictures until then. Asking again is free.
 func _paint_ahead(to: int) -> void:
-	if to == here() or not main.chunks.async_bake or main.chunks.bake_pending() or not Bake.recipes_ready():
+	if to == here() or not main.chunks.async_bake or not Bake.recipes_ready() \
+			or (main.chunks.bake_pending() and not flight.is_open()):
 		return
 	Bake.begin(ground_of(to).biome_set())
 

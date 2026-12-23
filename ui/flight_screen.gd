@@ -24,6 +24,7 @@ var time: Label
 var strip: Control
 var towns_btn: Button
 var pick_btn: Button
+var held := false                      # dark, and it stays dark: the view turns to the other planet under it
 var veil: ColorRect                    # the sky goes away: my hero is down on a planet I did not see yet
 var card: PanelContainer
 var card_line: Label
@@ -164,8 +165,18 @@ func open() -> void:
 func close() -> void:
 	root.visible = false
 
+## Nothing of the ground shows: the flight fills the window, or the dark after it does.
+func covers() -> bool:
+	return root.visible or held
+
+## The flight is over: dark until arrive().
+func hold() -> void:
+	arrive()
+	held = true
+
 ## He is down: the picture of the flight fades into the ground under him.
 func arrive() -> void:
+	held = false
 	root.visible = false
 	card.visible = false
 	_dark()
@@ -181,6 +192,7 @@ func reset() -> void:
 	root.visible = false
 	card.visible = false
 	veil.visible = false
+	held = false
 
 ## 4 times a second: `r` = the ship my hero is on ({} = on none), `free` = nothing else is open, the big look may come.
 ## Until `wait_s` seconds after the start and from the turn to the landing place on, the ship itself is the thing to see.
@@ -227,7 +239,7 @@ func _place() -> void:
 	card.position = Vector2(roundf((_hud.root.size.x - sz.x) * 0.5), foot - sz.y - 4.0 * GT.ui_scale)
 
 func _process(delta: float) -> void:
-	if veil != null and veil.visible:
+	if veil != null and veil.visible and not held:
 		veil.modulate.a -= minf(delta, 0.05) / VEIL_S
 		veil.visible = veil.modulate.a > 0.0
 	if root != null and root.visible:

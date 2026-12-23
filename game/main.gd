@@ -762,7 +762,7 @@ func _process(delta: float) -> void:
 		sleep.cover_wake_frame()
 		_hud_timer = 0.0
 		_minimap_t = 0.0
-	var sky: bool = space_ui != null and space_ui.flight.is_open()   # SPACE: the flight fills the window, nothing of the ground shows
+	var sky: bool = space_ui != null and space_ui.flight.covers()   # SPACE: the flight fills the window, nothing of the ground shows
 	if sky != _was_sky:
 		_was_sky = sky
 		_hud_timer = 0.0
