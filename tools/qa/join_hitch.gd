@@ -4,6 +4,7 @@ extends SceneTree
 ##   mode=probe save=FILE label=L            headless, after late_prof_patch.py: time per function in to_dict / from_dict
 ##   mode=killee save=FILE dir=user://X/     headless: saves without end (tools/qa/kill_save.sh kills it), "JK landed <tick>"
 ##   mode=killcheck save=FILE dir=user://X/ min=TICK   headless: what the kill left must load, no older than TICK
+##   mode=receive save=FILE label=L [reps=5]   headless: the machine that gets the host's world, frame by frame
 ##   mode=view  save=FILE label=L [reps=5]   a display: the real main scene, re-attach steps and the frames after
 ## Lines start with "JH ". Times are the median (and worst) of the repeats, in ms. Never pointed at a player's saves.
 
@@ -13,6 +14,7 @@ const World = preload("res://sim/world.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const WorldStore = preload("res://game/world_store.gd")
 const Lockstep = preload("res://net/lockstep.gd")
+const Session = preload("res://net/session.gd")
 const Acc = preload("res://tools/qa/late_prof_acc.gd")
 const AFTER := 60
 
@@ -46,6 +48,9 @@ func _initialize() -> void:
 			quit(1)
 		"killcheck":
 			quit(_killcheck())
+		"receive":
+			_receive()
+			quit(0)
 		"probe":
 			_probe()
 			quit(0)
@@ -208,6 +213,49 @@ func _store(s, reps: int) -> void:
 	_flush("save")
 	store.delete_world(m.id)
 
+## What Session does with the host's world, without a network: a joiner (no world yet) and a machine out of step (it has
+## one), in one frame as before and over frames of 16.6 ms. The time from the last chunk to the world being in.
+func _receive() -> void:
+	var raw := text.to_utf8_buffer()
+	var z := raw.compress(FileAccess.COMPRESSION_ZSTD)
+	var want := 0
+	for who in ["joiner", "out of step"]:
+		for spread in [false, true]:
+			var all: Array = []
+			var show := ""
+			for i in int(_arg("reps", "5")):
+				var c = Session.new()
+				c.log_lines = false
+				c.role = "client"
+				c.ls.spread = spread
+				if who != "joiner":
+					c.ls.start_client(_load(), 0, 7, {0: {"name": "P", "from": 0, "pid": 0}})
+				c._snap = {"t": "snap", "z": z.size(), "raw": raw.size(), "u": 7, "me": 0, "roster": {"0": {"name": "P", "from": 0, "pid": 0}}}
+				var got = null
+				var f: Array = []
+				var t0 := Time.get_ticks_usec()
+				var from := t0
+				c._snap_chunk(z)
+				f.append(Time.get_ticks_usec() - t0)
+				while c._coming != null:
+					OS.delay_usec(maxi(16600 - int(f[-1]), 0))
+					t0 = Time.get_ticks_usec()
+					c._coming_run()
+					f.append(Time.get_ticks_usec() - t0)
+				_put("%s, %s: the worst frame" % [who, "spread" if spread else "one frame"], Time.get_ticks_usec() - int(f.max()))
+				_put("%s, %s: until it is in" % [who, "spread" if spread else "one frame"], from)
+				got = c.ls.sim if who == "joiner" else c.ls._snap_ready[0]
+				var h := Lockstep.state_hash(got)
+				if want == 0:
+					want = h
+				all.append(h == want)
+				show = " ".join(PackedStringArray(f.map(func(us): return "%.0f" % (us / 1000.0))))
+				c.close()
+				c.free()
+			print("JH %s receive | %s, %s | same world %d of %d | frames ms %s" % [label, who, "spread" if spread else "one frame",
+				all.count(true), all.size(), show])
+	_flush("receive")
+
 ## The world id is always the first one made in dir.
 func _killee() -> void:
 	var store = WorldStore.new(_arg("dir", "user://jk/"))
@@ -297,7 +345,9 @@ func _view() -> void:
 	if main.title != null:
 		main.title.visible = false
 	var s = _load()
+	var ta := Time.get_ticks_usec()
 	main._attach(s, true, false)
+	print("JH %s view first attach (a joiner's) | %.1f ms (%s)" % [label, (Time.get_ticks_usec() - ta) / 1000.0, ", ".join(PackedStringArray(main._att_steps))])
 	for i in 480:
 		await create_timer(0.25).timeout
 		if i > 40 and not _covered():

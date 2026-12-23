@@ -21,6 +21,7 @@ ls -l $O | awk '{print $5, $9}'
 WORLDS=${WORLDS:-$(cd $O && ls save_*.json | sed -E 's/save_(.*)\.json/\1/' | tr '\n' ' ')}
 for w in $WORLDS; do
 	$G --headless --path . -s res://tools/qa/join_hitch.gd -- mode=bench save=$O/save_$w.json label=$w 2>&1 | grep -aE "$KEEP"
+	$G --headless --path . -s res://tools/qa/join_hitch.gd -- mode=receive save=$O/save_$w.json label=$w 2>&1 | grep -aE "$KEEP"
 done
 if [ "${KILL:-0}" -gt 0 ]; then
 	bash tools/qa/kill_save.sh "$G" $O/save_${WORLDS##* }.json $KILL
