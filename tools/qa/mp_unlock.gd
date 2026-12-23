@@ -89,6 +89,9 @@ func _u_menus(item: String, want: Dictionary, shot_name: String) -> void:
 	await qa.set_window(SMALL)
 	await qa.wait(0.4)
 	await clear_ui()
+	if main.build_mode.dock != null and main.build_mode.dock.is_visible_in_tree():
+		await qa.tap(KEY_1)     # Esc leaves Build mode up (no layer): 1 closes it first, or the next 1 would
+		await qa.wait(0.4)
 	await qa.tap(KEY_1)
 	var dock = main.build_mode.dock
 	up = await until(func(): return main.build_mode.dock != null and main.build_mode.dock.is_visible_in_tree(), 5.0)
@@ -99,13 +102,13 @@ func _u_menus(item: String, want: Dictionary, shot_name: String) -> void:
 		for kind in want:
 			var got2: bool = dock.is_locked(kind)
 			check("%s: Build mode %s" % [item, kind], "locked %s" % want[kind], "locked %s" % got2, got2 == bool(want[kind]))
-		var row := qa.node("Row_" + String(want.keys()[0]), dock, false) as Control
-		if row != null:
-			await qa.scroll_into_view(row)
-			await qa.frames(3)
+		dock.show_row(String(want.keys()[0]))      # for the shots: the row in view
+		await qa.frames(3)
 		await shot(shot_name + "_dock")
 		await qa.set_window(BIG)
 		await qa.wait(0.6)
+		dock.show_row(String(want.keys()[0]))
+		await qa.frames(3)
 		await shot(shot_name + "_dock_1920")
 		await qa.set_window(SMALL)
 		await qa.wait(0.4)
