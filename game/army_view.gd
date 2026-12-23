@@ -280,6 +280,7 @@ var _hscan := 0.0
 var _hci: Array[RID] = []          # one tent-camp item per host slot
 var _hdraw := PackedInt32Array()   # what is drawn in it (tents * 32 + faction), -1 = hidden
 var _k_cart := 0
+var _k_craft := -1      # war-l7: a civ's landing craft on its way (an army kind, drawn from the ship skins)
 var _tci: Array[RID] = []          # torch flames in the glow layer
 var _tcn := 0
 var _tanch: Array[Node2D] = []     # torch light anchors in the glow layer
@@ -342,6 +343,7 @@ func _ready() -> void:
 	_k_sapper = ART.sprite_index("bandit_sapper")
 	_k_boss = ART.sprite_index("bandit_boss")
 	_k_cart = ART.sprite_index("arms_cart")
+	_k_craft = AD.kind_index("landing_craft")
 	_flame = PackedVector2Array([Vector2(-2.5, 0), Vector2(-2, -4), Vector2(0.5, -9), Vector2(2.5, -4), Vector2(2.5, 0)])
 	_flame_in = PackedVector2Array([Vector2(-1.2, 0), Vector2(0, -5), Vector2(1.2, 0)])
 	_halo = _ellipse(9.0, 9.0, 14)
@@ -1707,7 +1709,7 @@ func _raid_pass(raids, army, nraid: int, ex) -> void:
 		var secs := maxi(0, (_raid[b2 + 3] - tick) / 30) if _raid[b2 + 1] == Raids.RS_MARCH else -1
 		if secs != _rsec[r]:
 			_rsec[r] = secs
-			_rlabel[r] = ("Raid  %d:%02d" % [secs / 60, secs % 60]) if secs >= 0 else "Raid!"
+			_rlabel[r] = ("Bandits  %s" % Contract.game_span(_raid[b2 + 3] - tick)) if secs >= 0 else "Bandits!"   # never the words of a civ's army (row 23)
 
 func _raid_cache(raids, army, nraid: int) -> void:
 	_rn = 0
@@ -1813,6 +1815,21 @@ func _march_fig(i: int, p: Vector2, k: int, side: int, seen: bool, n: int, fac: 
 		_mvis[i] = 1
 		RenderingServer.canvas_item_set_visible(it, true)
 	RenderingServer.canvas_item_set_transform(it, Transform2D(0.0, Vector2(lx, ly)))
+	if k == _k_craft:                      # war-l7: a civ's landing craft at sea; `side` is its facing (octant)
+		if _mbase[i] != 3:
+			_mbase[i] = 3
+			RenderingServer.canvas_item_set_material(_mcs[i], RID())
+		if _mkey[i] != -2 - (side * 64 + fac):
+			_mkey[i] = -2 - (side * 64 + fac)
+			var lk: Dictionary = _look(k, side)
+			RenderingServer.canvas_item_clear(it)
+			RenderingServer.canvas_item_add_texture_rect(it, Rect2(-(lk.sh_org as Vector2), lk.shadow.get_size()), lk.shadow.get_rid())
+			RenderingServer.canvas_item_clear(_mcs[i])
+			RenderingServer.canvas_item_add_texture_rect(_mcs[i], Rect2(-(lk.org as Vector2), lk.body.get_size()), lk.body.get_rid())
+			RenderingServer.canvas_item_add_texture_rect(_mcs[i], Rect2(-(lk.org as Vector2), lk.flag.get_size()), lk.flag.get_rid(), false, _tints[fac])
+		return
+	if _mbase[i] == 3:
+		RenderingServer.canvas_item_set_material(_mcs[i], _mat_rid)
 	if fi < 0:
 		fi = int(_ms * 0.008) + n * 3
 	var base := 1 if ART.is_vehicle(k) else 0
@@ -1877,8 +1894,8 @@ func _host_pass(army, hsig: int, ex, replace: bool) -> void:
 		if secs != h.sec:
 			h.sec = secs
 			match st:
-				CivWar.St.MARCH: h.label = "%s  %d:%02d" % [h.name, secs / 60, secs % 60]
-				CivWar.St.HOME: h.label = "%s  home in %d:%02d" % [h.name, secs / 60, secs % 60]
+				CivWar.St.MARCH: h.label = "%s  %s" % [h.name, CivWar._march_time(int(h.arrive) - tick)]   # the letter's own words
+				CivWar.St.HOME: h.label = "%s  home in %s" % [h.name, CivWar._march_time(int(h.arrive) - tick)]
 				_: h.label = "%s attacks!" % h.name
 	_torch_end(torch)
 
@@ -1898,6 +1915,14 @@ func _host_cache(army) -> void:
 			"cart": not info.loot.is_empty(), "name": Contract.civ_title(sim, cid, MeView.trade(sim, me)), "label": "", "sec": -2,
 			"hx": float(int(edge[0]) * TPX + TPX / 2), "hy": float(int(edge[1]) * TPX + TPX / 2), "seen": false,
 			"kinds": PackedInt32Array(), "camp": Vector2i(-1, -1)}
+		if info.has("sea"):                    # war-l7: town -> their coast on foot, coast -> open water off mine by craft
+			var c: Array = info.sea.coast
+			var s: Array = info.sea.start
+			h["sea"] = float(info.sea.walk) / float(h.walk)
+			h["cx"] = Defs.wrap_dx(int(c[0]), h.fx)
+			h["cy"] = int(c[1]) - h.fy
+			h["dx"] = h.cx + Defs.wrap_dx(int(s[0]), int(c[0]))
+			h["dy"] = int(s[1]) - h.fy
 		for o: Dictionary in _hosts:           # the same trip in the same state: keep what costs something to work out
 			if o.cid == cid and o.st == st and o.launch == h.launch and o.name == h.name:
 				h.label = o.label
@@ -2067,19 +2092,37 @@ func _draw_muster(it: RID, tents: int, col: Color) -> void:
 
 func _host_column(h: Dictionary, ex, now: float, dk: float, torch: int) -> int:
 	var f := CivHosts.along(h.st, h.launch, h.since, h.arrive, h.walk, now)
-	h.hx = (float(h.fx) + float(h.dx) * f) * TPX + TPX * 0.5
-	h.hy = (float(h.fy) + float(h.dy) * f) * TPX + TPX * 0.5
+	var way := Vector2(h.dx, h.dy)
+	var at := way * f
+	var sail := false
+	if h.has("sea"):
+		var coast := Vector2(h.cx, h.cy)
+		sail = f > h.sea
+		at = coast + (way - coast) * ((f - h.sea) / maxf(0.0001, 1.0 - h.sea)) if sail else coast * (f / maxf(0.0001, h.sea))
+		way = way - coast if sail else coast
+	h.hx = (float(h.fx) + at.x) * TPX + TPX * 0.5
+	h.hy = (float(h.fy) + at.y) * TPX + TPX * 0.5
 	var lx := _near_x(h.hx) - _origin.x
 	var ly: float = h.hy - _origin.y
 	if lx < _vx0 - 200.0 or lx > _vx1 + 200.0 or ly < _vy0 - 200.0 or ly > _vy1 + 200.0:
 		return torch                       # the whole column is off screen: no figure to place
-	var dir := Vector2(h.dx, h.dy).normalized()
+	var dir := way.normalized()
 	if h.st == CivWar.St.HOME:
 		dir = -dir
 	if dir == Vector2.ZERO:
 		dir = Vector2.RIGHT
 	var side := 1 if dir.x >= 0.0 else -1
 	var perp := Vector2(-dir.y, dir.x)
+	if sail:                               # a landing craft for every twelve, abreast; never drawn over land on the way
+		var boats := (int(h.n) + AD.SQUAD_MAX - 1) / AD.SQUAD_MAX
+		for i in boats:
+			var b := Vector2(h.hx, h.hy) + perp * (float(i) - float(boats - 1) * 0.5) * 72.0
+			var bx := int(floorf(b.x / TPX))
+			var by := int(floorf(b.y / TPX))
+			_march_fig(_fign, b, _k_craft, posmod(roundi(dir.angle() / (PI / 4.0)), 8),
+				(ex == null or ex.is_live(bx, by)) and sim.world.terrain_peek(posmod(bx, Defs.WORLD_W), by) == Defs.Terrain.WATER, i, h.fac)
+			_fign += 1
+		return torch
 	var n: int = h.kinds.size()
 	var lit := 0
 	for i in n + (1 if h.cart else 0):
@@ -2298,6 +2341,8 @@ func _draw_cues(ci: CanvasItem) -> void:
 		var hud = main.get("hud") if main != null else null
 		if hud != null and hud.has_method("session_line_avoid"):
 			_cue_hud.append_array(hud.session_line_avoid())
+		if hud != null and hud.has_method("army_banner_rect") and hud.army_banner_rect().has_area():
+			_cue_hud.append(hud.army_banner_rect())
 		var wp = main.get("wp_markers") if main != null else null
 		if wp != null:
 			_cue_hud.append_array(wp.mark_rects())

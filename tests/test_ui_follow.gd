@@ -267,16 +267,36 @@ func scene_test_command_card_keeps_its_size_when_moved(t) -> void:
 	m.show_title = false
 	m.save_dir = t.tmp_dir + "uifollow_saves8/"
 	m.worlds_dir = t.tmp_dir + "uifollow_worlds8/"
-	t.root.add_child(m)
+	var sv := SubViewport.new()             # the smallest window the game is made for (the headless one is phone narrow)
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	sv.add_child(m)
+	var was: int = GameTheme.ui_scale
+	for sc in m.find_children("ThemeScaler", "", true, false):
+		sc._check()
 	var cm = m.command
 	cm.ui.visible = true
 	for compact in [false, true]:
 		cm._set_compact(compact)
 		var want: Vector2 = cm.card.get_combined_minimum_size()
+		# map-1222: the letters-only card says one short word under each letter
+		for kind in cm.buttons:
+			var b: Button = cm.buttons[kind]
+			var l: Label = b.get_node("Word")
+			t.check(l.visible == compact, "compact %s: the word under '%s' is %s" % [compact, b.text, "shown" if compact else "hidden"])
+			if compact:
+				var say := String(cm._full_text[kind]).get_slice(" ", 0).get_slice("-", 0)
+				t.check(l.text == say and l.text.length() >= 3 and l.text != b.text, "'%s' under '%s'" % [l.text, b.text])
+				t.check(b.get_combined_minimum_size().x >= l.get_combined_minimum_size().x, "'%s' fits its button (%s in %s)" % [l.text, l.get_combined_minimum_size(), b.get_combined_minimum_size()])
 		cm._put_card(Vector2(300, 400))
 		cm._put_card(Vector2(100, 60))      # up and to the left of where it was
 		var got: Vector2 = cm.card.size
 		t.check(got.distance_to(want) < 0.5, "compact %s: one row after moving up-left (%s vs %s)" % [compact, got, want])
 		t.check(cm.card.get_global_rect().position.distance_to(Vector2(100, 60)) < 0.5, "compact %s: at the new spot" % compact)
 		t.check(got.y <= 40.0 * GameTheme.ui_scale, "compact %s: a short row (%.0f px at scale %d)" % [compact, got.y, GameTheme.ui_scale])
-	m.free()
+	sv.size = Vector2i(393, 720)            # a phone-narrow window: the letters alone, so the short card still fits
+	cm._set_compact(true)
+	for kind in cm.buttons:
+		t.check(not (cm.buttons[kind].get_node("Word") as Label).visible, "narrow window: no word under '%s'" % cm.buttons[kind].text)
+	sv.free()
+	GameTheme.ui_scale = was

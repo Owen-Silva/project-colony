@@ -16,6 +16,7 @@ const Officials = preload("res://sim/econ/officials.gd")   # polish-1210b: later
 const LIST_W := 360
 const DETAIL_W := 244
 const INNER_W := DETAIL_W - 14
+const CAND_W := 146     # a shortlist card's "style, pay a day" line, up to its Hire button
 const ROW_H := 13
 const LIST_H := 234
 const WHY_H := 96
@@ -30,6 +31,7 @@ const LEVER_WORDS := {"econ_set_rate": "interest rate", "econ_set_rate_auto": "a
 	"econ_auto_award": "auto-award", "econ_cancel_contract": "cancelling contracts",
 	"econ_set_min_wage": "minimum wage", "econ_set_benefit": "jobless benefit", "econ_set_pub_wage": "public wages",
 	"econ_set_jobs": "public jobs", "econ_zone_paint": "zoning", "econ_approve_project": "approving projects",
+	"econ_district_paint": "tower districts",
 	"econ_set_subsidy": "subsidies", "econ_set_reserve": "food reserves", "econ_buy_shares": "buying shares",
 	"econ_sell_shares": "selling shares", "econ_set_school": "building schools, study grant, skilled post bonus"}
 ## The job of offices with no levers yet (DESIGN "Officials (optional)").
@@ -185,7 +187,7 @@ func _make_cand(i: int) -> Dictionary:
 	var bar := EUI.bar(sk, 40)
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var skl := EUI.label(sk, "")
-	var st := EUI.cell(info, "", 128)
+	var st := EUI.cell(info, "", CAND_W)
 	var hint := EUI.cell(info, "", 128)
 	hint.mouse_filter = Control.MOUSE_FILTER_PASS
 	hint.tooltip_text = HONESTY_TIP
@@ -294,7 +296,7 @@ func update(_s: Dictionary) -> void:
 			bar.value = int(off.get("skill", 0))
 			bar.self_modulate = Color.WHITE
 			var cross := String(off.get("annoyed", "")).begins_with("Annoyed")
-			(cells[2] as Label).text = "annoyed" if cross else String(off.get("style", ""))
+			(cells[2] as Label).text = "annoyed" if cross else EUI.style_text(String(off.get("style", "")))
 			if cross:
 				(cells[2] as Label).add_theme_color_override(&"font_color", EUI.BAD)
 			else:
@@ -310,7 +312,8 @@ func update(_s: Dictionary) -> void:
 			(cells[3] as Label).text = ""
 		(ui.btn as Button).tooltip_text = "%s: %s" % [String(DE.ROLES[r].name),
 			String(off.get("name", "")) if on else (later_words(r).to_lower() if later else "vacant, you run it")]
-	summary.text = "%d of %d offices filled. Salaries %s a day." % [filled, open, money(pay)]
+	summary.text = "No officials hired: you run all %d offices yourself." % open if filled == 0 \
+		else "Officials run %d of %d offices. Their pay: %s a day." % [filled, open, money(pay)]
 	if sel < 0:
 		sel = 0
 		for r in DE.ROLE_COUNT:
@@ -347,7 +350,7 @@ func _show_holder(off: Dictionary) -> void:
 	o_name.text = String(off.get("name", ""))
 	o_bar.value = int(off.get("skill", 0))
 	o_skill.text = "Skill %d" % int(off.get("skill", 0))
-	o_style.text = "Style: %s" % String(off.get("style", ""))
+	o_style.text = "Style: %s" % EUI.style_text(String(off.get("style", "")))
 	o_pay.text = "Salary %s a day" % money(int(off.get("salary", 0)))
 	var days := int(snap.get("day", 0)) - int(off.get("hired_day", 0))
 	o_hired.text = "In office %d day%s" % [days, "" if days == 1 else "s"]
@@ -421,7 +424,7 @@ func _show_cands() -> void:
 		(cc.name as Label).text = String(c.get("name", ""))
 		(cc.bar as ProgressBar).value = int(c.get("skill", 0))
 		(cc.skill as Label).text = "Skill %d" % int(c.get("skill", 0))
-		(cc.style as Label).text = "%s, %s a day" % [String(c.get("style", "")), money(int(c.get("salary", 0)))]
+		(cc.style as Label).text = "%s, %s a day" % [EUI.style_text(String(c.get("style", ""))), money(int(c.get("salary", 0)))]
 		var hh := _honesty(String(c.get("honesty", "")))
 		(cc.hint as Label).text = String(hh[0])
 		(cc.hint as Label).add_theme_color_override(&"font_color", hh[1])

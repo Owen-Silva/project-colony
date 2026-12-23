@@ -207,9 +207,9 @@ static func catalog_all() -> Array:
 		"desc": "Paved tiles: everyone walks faster on them. 1 stone a tile (cut stone when out), refunded when removed."})
 	return out
 
-## The tech node `id` still needs ("" = unlocked, or not a stage 3 item).
+## The tech node `id` still needs in MY colony ("" = unlocked, or not a stage 3 item).
 static func unlock_node(sim, id: String) -> String:
-	var tech = sim.colony.tech if sim != null and sim.colony != null else null
+	var tech = _tech_of(sim)   # MY colony's research: sim.colony is always player 0's
 	if id == ROAD:
 		return "" if tech != null and tech.rule_unlocked("roads") else _rule_node("roads")
 	if not Defs.is_s3_kind(id) and not Defs.is_modern_kind(id) and not Defs.BUILDINGS_ARMY.has(id) \
@@ -431,13 +431,9 @@ static func _rule_node(rule: String) -> String:
 			return d.id
 	return ""
 
-## "12 planks", "1 plank": n of good r (a Defs.Res index) as every price and load says it. Only the goods whose name is a
-## plural have a word for one.
-const SINGULAR := {"logs": "log", "planks": "plank", "parts": "part", "bricks": "brick"}
-
+## "12 planks", "1 plank": n of good r (a Defs.Res index) as every price and load says it (Defs.amount).
 static func amount(n: int, r: int) -> String:
-	var nm := String(Defs.RES_NAMES[r]) if r >= 0 and r < Defs.RES_NAMES.size() else "goods"
-	return "%d %s" % [n, SINGULAR.get(nm, nm) if n == 1 else nm]
+	return Defs.amount(n, r)
 
 ## "15 logs, 4 stone" from a cost given as {res_id: n} (catalog) or a per-resource Array (Defs.BUILDINGS).
 static func cost_text(cost) -> String:

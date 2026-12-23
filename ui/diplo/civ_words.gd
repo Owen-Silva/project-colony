@@ -45,11 +45,25 @@ static func row_line(sim, me: int, cid: int) -> Array:
 		return ["They want an answer", 1] if String(o.state) == "offered" else ["Your offer is with them", 0]
 	for d in s.signed:
 		if soon(sim, d):
+			if not peace_paper(sim, [d]).is_empty():
+				return ["At peace, %s left" % Contract.game_span(Diplo.left(d, int(sim.tick))), 2]
 			return ["Ends soon: %s" % Contract.game_span(Diplo.left(d, int(sim.tick))), 2]
+	var p := peace_paper(sim, s.signed)
+	if not p.is_empty():
+		return ["At peace" if int(p.until) >= Diplo.FAR else "At peace, %s left" % Contract.game_span(Diplo.left(p, int(sim.tick))), 1]
 	if bool(s.embargo):
 		return ["They stopped trading", 2]
 	var n: int = (s.signed as Array).size()
 	return ["No agreement" if n == 0 else ("1 agreement signed" if n == 1 else "%d agreements signed" % n), 1 if n > 0 else 0]
+
+## The signed paper with a peace in it that holds longest, or {}: they can't attack me while it lasts.
+static func peace_paper(sim, signed: Array) -> Dictionary:
+	var best := {}
+	for d in signed:
+		if String(d.state) == "signed" and (d.terms as Array).any(func(q): return q[0] == Diplo.PEACE) \
+				and int(d.until) > int(sim.tick) and (best.is_empty() or int(d.until) > int(best.until)):
+			best = d
+	return best
 
 ## Does a signed paper end within the time the sim warns about?
 static func soon(sim, d: Dictionary) -> bool:
@@ -101,10 +115,11 @@ static func war_text(sim, me: int, cid: int) -> String:
 	var nm := name_of(sim, cid)
 	var ask := demand_of(sim, cid, me)
 	if not ask.is_empty():
-		var host: Dictionary = sim.civ_war.host_info(cid)
-		var want: String = sim.civ_war.siege.want(int(host.aim))
-		return "%s is arming %d soldiers against you. %sThey leave in %s. Sign the demand below before then and they stay home." % [nm,
-			int(host.soldiers), want + " " if want != "" else "", Contract.game_span(maxi(1, int(ask.at) - int(sim.tick)))]
+		var h: Dictionary = sim.civ_war.host_info(cid)
+		var want: String = sim.civ_war.siege.want(int(h.aim))
+		return "%s is arming %d soldiers against you. %sThey leave in %s. Sign the demand below before then and they stay home.%s" % [nm,
+			int(h.soldiers), want + " " if want != "" else "", Contract.game_span(maxi(1, int(ask.at) - int(sim.tick))),
+			(" They come by sea and mean to land %s." % sim.civ_war.sea.where(cid, Vector2i(int(h.target[0]), int(h.target[1])))) if h.has("sea") else ""]
 	if bool(s.war):
 		return "%s is at war with you. It ends when you both sign peace, or once their anger has cooled." % nm
 	if int(s.war_in) > 0:

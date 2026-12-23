@@ -1,24 +1,20 @@
-**New in v0.2.10: you can now research the navy and air force**
+**New in v0.2.11: your own research now unlocks your buildings in multiplayer**
 
-**Get v0.2.10**
-- **On v0.2.5 to v0.2.9: press Update in the game.** It downloads and installs v0.2.10 and keeps your saves.
-- **On v0.2.4 or older: download v0.2.10 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions can't update themselves; from v0.2.5 on, the game does.
-- **Your saves carry over.** Everyone needs v0.2.10 to play together: v0.2.9 and v0.2.10 can't join each other's worlds.
+**Get v0.2.11**
+- **On v0.2.5 to v0.2.10: press Update in the game.** It downloads and installs v0.2.11 and keeps your saves.
+- **On v0.2.4 or older: download v0.2.11 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions can't update themselves; from v0.2.5 on, the game does.
+- **Your saves carry over.** Everyone needs v0.2.11 to play together, and so does the person or server hosting the world: v0.2.10 and v0.2.11 can't join each other's worlds.
 
 **What was wrong**
-- In v0.2.8 and v0.2.9 the Research screen left out its three newest topics: **Naval yards**, **Heavy shipbuilding** and **Radar and AA**. You couldn't research them, so you couldn't get warships, warplanes, coastal guns, AA guns or radar posts in a normal world.
-- The Build menu also left out the **coastal gun**, the **AA gun** and the **radar post**. They are now under Defence, and each says which research it needs.
+- In a shared world, the build menu looked at the first player's research instead of yours. If you finished a topic yourself, its buildings could stay locked.
+- It worked the other way too: a building could look unlocked because the first player had researched it, not you.
 
 **What works now**
-- All three topics have their card on the Research screen (**R**):
-  - **Naval yards** (after Boatbuilding, Steelmaking and Combustion): patrol boats, landing craft and the coastal gun.
-  - **Heavy shipbuilding** (after Naval yards, Seafaring and Explosives): destroyers.
-  - **Radar and AA** (after Aviation and Power): scout planes, fighters, bombers, air transports, the AA gun and the radar post.
-
-**Also changed**
-- **Fewer birds.** A flock of gulls now flies over every few minutes instead of several times a minute.
+- The build menu follows your own research. Anything you've already researched is open as soon as you join on v0.2.11, with nothing to research again.
+- Switching to another world no longer shows the last world's locks.
 
 **Earlier**
+- v0.2.10: the Research screen shows Naval yards, Heavy shipbuilding and Radar and AA, so you can research the navy and air force; the coastal gun, AA gun and radar post are in the Build menu; fewer birds.
 - v0.2.9: dawn mist, gulls and campfire smoke, an Army screen Recruit tab that fits without a scroll bar, and cards that no longer cover open panels.
 - v0.2.8: a navy and an air force (warships, landing craft and warplanes, three new research topics, AA guns, coastal guns and radar), ship and plane parts on the Arms tab, and a fix for the Vehicle factory stalling on APCs.
 - v0.2.7: a fix for long games that slowed down sharply (a colonist stuck on an outpost it couldn't walk to).
@@ -37,7 +33,7 @@
 - v0.1.5: sleep through the night (**Z**), an off-hand slot for the building you held before (**F**), delete waypoints plus a Home marker back to your landing site, your coordinates after researching **Surveying**, and smoother mornings with no stutter at dawn.
 - Music: calm songs play now and then while you build, with quiet gaps between them.
 
-**Project Colony v0.2.10, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
+**Project Colony v0.2.11, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
 
 **How to play on Windows**
 1. Download **ProjectColony-windows.zip** below and unzip it anywhere.
@@ -53,7 +49,7 @@
 
 This is an early build: expect bugs and missing features. Not meant for children under 13.
 
-Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.10-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.10-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
+Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.2.11-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.2.11-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
 
 **Music credits** (thank you!): 'Solace' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au; 'Meadow Thoughts' by écrivain (CC0, https://opengameart.org/content/meadow-thoughts); 'November Snow' by The Cynic Project (CC0, pixelsphere.org / cynicmusic.com); 'Underwater Theme' by Cleyton RX (CC0, https://opengameart.org/content/underwater-theme).
 

@@ -169,6 +169,11 @@
 #   20261222-085445-6ed534). START=cit_town seed 11 60 min = fixture_cit_town_11 (end hash 3832949689, pop 37).
 #   Command stream identical, only hashes moved, from the first sample after the charter; survival, town, army and
 #   transport replayed ok unchanged; recorder_match diff=0, script errors 0)
+#   Re-recorded 12-22 on lane/join-4 d4b471bc8 (run 20261223-005645-b5807d), cit_town only: hand gathering skips a bush
+#   nobody can reach, and crew berries go to the public stores (a237c87f4). Proof it was only that commit: the old file
+#   replays ok on its parent 622c768c3 and differs from a237c87f4 on, with one and the same new hash there, at
+#   a442a6a8b, 71aa94869 and 65fb7d6ea (run 20261223-005728-a9752d). START=cit_town seed 11 60 min =
+#   fixture_cit_town_11 (end hash 1434599152, pop 37). recorder_match diff=0, script errors 0)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)

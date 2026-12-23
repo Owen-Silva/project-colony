@@ -16,13 +16,16 @@ extends VBoxContainer
 ## levels.command.connect(...); levels.show_building(sim, id) on open; levels.refresh(sim) while open.
 
 signal command(cmd: Dictionary)
+signal paint_district(id: int)      # lane tower2: "Paint a tower district" was pressed on this building (main shuts the panel and picks the tool)
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")
+const OwnershipView = preload("res://game/ownership_view.gd")
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
 const Growth = preload("res://sim/levels_growth.gd")
 const Commands = preload("res://sim/commands.gd")
+const DistrictLayer = preload("res://game/district_layer.gd")
 
 const WRAP := 150                    # art px: the building panel's wrap width
 const PENDING_TICKS := 45            # "Starting..." at most this long (commands land at the next tick boundary)
@@ -33,6 +36,7 @@ const BLOCK_WORDS := {
 	"locked": "the next level is not researched yet",
 	"burning": "it is on fire",
 	"abandoned": "nobody lives or works there",
+	"no_district": "only homes can reach level 7 outside a tower district",
 	"no_road": "it needs a road next to it",
 	"no_power": "it needs full power",
 }
@@ -70,6 +74,7 @@ var head: Label
 var info: Label
 var why: Label
 var warn: Label                      # the step may start, but the grid cannot carry it yet (the button stays on)
+var paint_btn: Button                # lane tower2: under "Held back: ... tower district"
 var up_btn: Button
 var cancel_btn: Button
 var _sent_until := -1
@@ -87,6 +92,11 @@ func _init() -> void:
 	info.name = "LevelInfo"
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(info, Vector2(WRAP, 0))
+	paint_btn = _button("Paint a tower district")
+	paint_btn.name = "LevelPaint"
+	paint_btn.tooltip_text = "Opens Command mode with the tower district tool: drag over the ground this building stands on"
+	paint_btn.visible = false
+	paint_btn.pressed.connect(func(): paint_district.emit(building_id))
 	why = _label("")
 	why.name = "LevelWhy"
 	why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -205,6 +215,8 @@ func refresh(sim) -> void:
 	_last_mode = String(st.mode)
 	_put_text(head, String(st.head))
 	_put_text(info, "\n".join(st.lines))
+	if paint_btn.visible != bool(st.paint):
+		paint_btn.visible = bool(st.paint)
 	_put_text(why, String(st.why))
 	why.visible = String(st.why) != ""
 	_put_text(warn, String(st.warn))
@@ -355,12 +367,13 @@ static func stage_word(stage: int) -> String:
 		return "sign the town charter"
 	return "not in the game yet"
 
-## The whole section for one building: {mode, head, lines, why, button, cancel}.
+## The whole section for one building: {mode, head, lines, why, button, cancel, paint}.
 ## Desirability parts (levels_growth cause ids) in plain words.
 const PART_WORDS := {"land": "land", "road": "road", "no_road": "no road", "services": "services", "few_services": "few services",
 	"centre": "near the centre", "far": "far out", "industry_near": "industry next door", "crowded": "crowded", "roomy": "roomy",
 	"short_output": "short of output", "busy": "busy", "idle": "idle", "grant": "grant", "subsidy": "subsidy",
-	"land_tax": "land tax", "no_power": "no power", "low_power": "low power", "beds_ahead": "too many beds at once"}
+	"land_tax": "land tax", "no_power": "no power", "low_power": "low power", "beds_ahead": "too many beds at once",
+	"district": "tower district"}
 
 ## "land +45, road +10" from desirability parts ([cause, points], sorted by the sim); "" when there is only one part.
 static func parts_line(parts: Array) -> String:
@@ -377,7 +390,7 @@ static func state(c, b: Dictionary) -> Dictionary:
 	var at := Levels.lv(b)
 	var top := Levels.max_level(kind)
 	var out := {"mode": "public", "head": "Level %d of %d" % [at, top], "lines": [], "why": "", "warn": "", "button": "",
-		"cancel": false}
+		"cancel": false, "paint": false}
 	var lines: Array = out.lines
 	if b.has("up"):
 		var to := int(b.up)
@@ -409,9 +422,11 @@ static func state(c, b: Dictionary) -> Dictionary:
 			lines.append("Made of: " + pl)
 		if String(d.block) != "":
 			lines.append("Held back: " + held_text(c, b, d))
+			out.paint = String(d.block) == "no_district" and DistrictLayer.open_for(c)
 		return out
-	var firm := int(b.get("eo", 0)) > 0      # a company's building: it also grows on its own
-	lines.append("%s. Next: L%d %s" % ["Company-owned" if firm else "Public", to, Levels.level_name(kind, to)])
+	var who := OwnershipView.owner_kind(b)
+	var firm := who == OwnershipView.COMPANY     # a company's building: it also grows on its own (a closed one's doesn't)
+	lines.append("%s. Next: L%d %s" % ["Company-owned" if firm else ("Closed company" if who == OwnershipView.COMPANY_CLOSED else "Public"), to, Levels.level_name(kind, to)])
 	lines.append_array(stat_lines(kind, at, to))
 	var s := Levels.size(kind, to)
 	if s.x != int(b.w) or s.y != int(b.h):
@@ -425,6 +440,7 @@ static func state(c, b: Dictionary) -> Dictionary:
 		lines.append("The company upgrades it when it pays. Land value %d of %d" % [int(fd.score), int(fd.need)])
 		if String(fd.block) != "":
 			lines.append("Held back: " + held_text(c, b, fd))
+			out.paint = String(fd.block) == "no_district" and DistrictLayer.open_for(c)
 	out.button = "Upgrade to level %d" % to
 	var e := Levels.can_upgrade(c, b, to, 0)
 	if e != "":

@@ -354,7 +354,7 @@ func says_text() -> String:
 	var nm := CW.name_of(sim, cid)
 	var parts: Array = []
 	for e in terms:
-		parts.append(Diplo.term_text(sim, Diplo._read_term(e), nm))
+		parts.append(Defs.one_words(Diplo.term_text(sim, Diplo._read_term(e), nm)))
 	return "" if parts.is_empty() else "If %s says yes: %s." % [nm, ", ".join(parts)]
 
 func hint_text() -> String:

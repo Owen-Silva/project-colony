@@ -346,7 +346,7 @@ static func post_options(sim, aid: int) -> Dictionary:
 	var here: int = int(a.b) if a != null else 0
 	var host = col.cit.host if col.cit != null else null
 	for b in col.buildings:
-		if b == null or not b.done or int(b.get("own", 0)) != 0:
+		if b == null or not b.done or int(b.get("own", 0)) != 0 or b.has("eo"):   # (a company staffs its own)
 			continue
 		var cap := int(Defs.bdef(b.kind).get("cap", 0))
 		if cap <= 0:

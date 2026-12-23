@@ -120,6 +120,68 @@ func scene_test_ui_left_dock_clear_of_the_resource_box(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## A storm warning opens (the clock card grows, the dock's list gets shorter) and closes again: the rows stay where they
+## are with the list at the top, in the middle and at its very end, and the list comes back to where it was.
+func scene_test_ui_left_dock_rows_still_at_top_middle_end(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		_settle(m)
+		m.build_mode.enter()
+		var panel = m.build_mode.dock
+		var scroll: ScrollContainer = panel.scroll
+		var bar := scroll.get_v_scroll_bar()
+		for at in ["top", "middle", "end"]:
+			_storm(m, panel, false)
+			var last := int(bar.max_value - bar.page)
+			t.check(last > 100, "%s: the list scrolls (%d)" % [vp, last])
+			scroll.scroll_vertical = {"top": 0, "middle": last / 2, "end": last}[at]
+			_sort(scroll)
+			var was := scroll.scroll_vertical
+			var seen := scroll.get_global_rect()
+			var row: Control
+			for child in panel.list.get_children():
+				if child is PanelContainer and child.visible and seen.encloses(child.get_global_rect()):
+					row = child
+			t.check(row != null, "%s %s: a whole row is in view" % [vp, at])
+			if row == null:
+				continue
+			var y := row.global_position.y
+			var top: float = panel.position.y
+			_storm(m, panel, true)
+			t.check(panel.position.y > top, "%s %s: the warning moves the dock down" % [vp, at])
+			t.check(row.global_position.y == y, "%s %s: warning opens, %s moved from %s to %s" % [vp, at, row.name, y, row.global_position.y])
+			t.check(panel._clock_shift == 0, "%s %s: no shift left over" % [vp, at])
+			_storm(m, panel, false)
+			t.check(row.global_position.y == y and scroll.scroll_vertical == was,
+				"%s %s: warning closes, %s at %s (was %s), list at %d (was %d)" % [vp, at, row.name, row.global_position.y, y, scroll.scroll_vertical, was])
+		# A shift nothing used up goes stale: it never moves the list on a later size change.
+		scroll.scroll_vertical = 50
+		_sort(scroll)
+		panel.follow_clock(20)
+		panel._shift_frame -= 2
+		panel.size.y -= 30
+		_sort(panel)
+		t.check(scroll.scroll_vertical == 50 and panel._clock_shift == 0, "%s: a stale shift moved the list to %d" % [vp, scroll.scroll_vertical])
+		# A list that fits whole has nothing to scroll and keeps no shift.
+		panel.list.visible = false
+		_sort(panel)
+		_sort(panel)
+		panel.follow_clock(20)
+		t.check(bar.max_value <= bar.page and panel._clock_shift == 0, "%s: a short list keeps no shift" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+static func _storm_at(m, on: bool) -> void:
+	m.sim.storm_t = 0
+	m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if on else Defs.STORM_WARN * 4)
+
+func _storm(m, panel, on: bool) -> void:
+	_storm_at(m, on)
+	_settle(m, [panel])
+	m.build_mode.camera_px(Vector2.ZERO, 1.0)
+	_sort(panel)
+
 func scene_test_ui_left_command_goals_and_tower_hint(t) -> void:
 	var towers = load("res://game/levels_view.gd")
 	var keep := GameTheme.ui_scale
@@ -140,8 +202,7 @@ func scene_test_ui_left_command_goals_and_tower_hint(t) -> void:
 		var cmd: Rect2 = m.command.card.get_global_rect()
 		goals.refresh()
 		t.check(goals.shown == "wait" and goals.placed.has_area(), "%s: Goals button visible" % vp)
-		t.check(goals.placed.end.x > cmd.position.x and goals.placed.position.y >= cmd.end.y + 3 * k,
-			"%s: Goals %s clears COMMAND %s" % [vp, goals.placed, cmd])
+		t.check(cmd.has_area() and not goals.placed.intersects(cmd), "%s: Goals %s clear of COMMAND %s" % [vp, goals.placed, cmd])
 		m.hud.notice(towers.HINT_TITLE, towers.HINT_LINE, Color.TRANSPARENT, 14000)
 		var hint: Rect2 = m.hud.notice_box.get_global_rect()
 		t.check(m.hud.notice_box.visible and _inside(hint, vp) and not hint.intersects(cmd) and not hint.intersects(goals.placed),
@@ -151,6 +212,27 @@ func scene_test_ui_left_command_goals_and_tower_hint(t) -> void:
 		t.check(tip.layer > goals.layer, "%s: citizen hover above goal cards" % vp)
 		goals._show("panel")
 		t.check(tip.layer < goals.layer, "%s: modal choice stays above the hover" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## In a phone-shaped window the COMMAND card reaches over the left column: the Goals button starts below it.
+func scene_test_ui_left_goals_below_command_in_a_narrow_window(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 568)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		m.get_node("Alerts").poll()
+		var goals = m.get_node("GoalCards")
+		m.command.enter()
+		_scaled(m)
+		_settle(m, [goals.root])
+		m.command._place_card()
+		var cmd: Rect2 = m.command.card.get_global_rect()
+		goals.refresh()
+		print("SAY ui-left narrow %s: Goals %s %s, COMMAND %s" % [vp, goals.shown, goals.placed, cmd])
+		t.check(goals.shown == "wait" and goals.placed.has_area(), "%s: Goals button visible" % vp)
+		t.check(goals._cols_meet(cmd, goals.placed), "%s: the columns meet: Goals %s, COMMAND %s" % [vp, goals.placed, cmd])
+		t.check(goals.placed.position.y >= cmd.end.y + 3 * GameTheme.ui_scale, "%s: Goals %s below COMMAND %s" % [vp, goals.placed, cmd])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 

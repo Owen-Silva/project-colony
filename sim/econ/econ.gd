@@ -7,6 +7,7 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const F = preload("res://sim/econ/fixed.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const Ledger = preload("res://sim/econ/ledger.gd")
 const Market = preload("res://sim/econ/market.gd")
 const Households = preload("res://sim/econ/households.gd")
@@ -581,6 +582,10 @@ func _dispatch(ty: String, c: Dictionary) -> String:
 			gov.set_jobs(int(c.bldg), int(c.n), _by(c))
 		"econ_zone_paint":
 			zoning.paint(int(c.x), int(c.y), int(c.x2), int(c.y2), int(c.z))
+		"econ_district_paint":
+			if bool(c.on) and Levels.level_unlocked(host(), "mill", 6) != "":
+				return "Unlock level 6 to paint a tower district."
+			return zoning.paint_district(int(c.x), int(c.y), int(c.x2), int(c.y2), bool(c.on))
 		"econ_approve_project":
 			construction.approve(int(c.pid), bool(c.yes), _by(c))
 		"econ_post_contract":

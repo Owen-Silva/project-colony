@@ -117,6 +117,15 @@ func scene_test_uifix_map_keys_and_legend_pixel_font(t) -> void:
 	mv.update_frame(0.016)
 	t.check(mv._key_labels[10].text == "B" and mv._key_labels[11].text == "new waypoint",
 		"no squads picked: B is a new waypoint again ('%s')" % mv._key_labels[11].text)
+	# map-1222: every key once per list (B and H were in two rows), the family chips named once, distances say "tiles"
+	for keys: Array in [mv.MAP_KEYS, mv.ARMY_KEYS]:
+		var once := {}
+		for row: Array in keys:
+			for part in String(row[0]).replace("/", " ").replace(",", " ").split(" ", false):
+				t.check(not once.has(part) or part == "drag", "the key list has '%s' once" % part)
+				once[part] = true
+		t.check(String(keys[-1][0]).begins_with("Chip") and String(keys[-1][1]) == "Family 3's site", "the last row names the family chips: %s" % [keys[-1]])
+	t.check(words.call().contains("Chip 3|Family 3's site"), "the card shows it (%s)" % words.call())
 	t.check(words.call().contains("Shift-click|pick a squad"), "no squads picked: the key card has Shift-click (%s)" % words.call())
 	t.check(_font_ok(lg, floor_px), "legend font: size %d (floor %d)" % [lg.get_theme_font_size(&"font_size"), floor_px])
 	t.check(lg.get_theme_color(&"font_color").get_luminance() < 0.35, "legend text is dark ink (lum %.2f)" % lg.get_theme_color(&"font_color").get_luminance())

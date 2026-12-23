@@ -684,6 +684,8 @@ func _grow_gate(e, fid: int, si: int, lv: int) -> int:
 			return DE.Cause.NO_POWER
 		"few_services":
 			return DE.Cause.FEW_SERVICES
+		"no_district":
+			return DE.Cause.NO_DISTRICT
 		_:
 			return -1
 	if int(d.get("score", 0)) < int(d.get("need", 0)):

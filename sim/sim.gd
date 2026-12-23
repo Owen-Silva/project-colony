@@ -11,6 +11,7 @@ const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const Army = preload("res://sim/army/army.gd")   # stage 5 (lane A1): the army core
+const RaidWords = preload("res://sim/army/raid_words.gd")   # what the raid news calls a camp
 const Raids = preload("res://sim/army/raids.gd")           # army wave 1 (raids.gd H1): bandit camps and raids
 const Relations = preload("res://sim/army/relations.gd")   # army wave 1 (relations.gd H1): the PvP setting
 const Defences = preload("res://sim/army/defences.gd")     # army wave 1 (defences.gd H1): turrets, traps, garrisons
@@ -155,7 +156,7 @@ var hero_calm: int = 0                   # ticks since the hero last took damage
 var hero_cold: int = 0                   # seconds the hero has been out in the night cold
 var hero_cd: int = 0                     # ticks until the hero can swing again
 var hero_swing: int = 0                  # ticks left of the current swing (view)
-var hero_guard: int = 0                  # QA-1: ticks of respawn protection left (no damage, no stalker target)
+var hero_guard: int = 0                  # QA-1: ticks of respawn calm left (no stalker target; no damage in its first HERO_RESPAWN_GUARD ticks)
 var hero_stuck: int = 0                  # QA-1: ticks the hero has pushed without moving (unstick check)
 var hero_air: int = 0                    # breath used swimming (Hero.air; hashed and saved only when non-zero)
 var attack_on: bool = false              # attack intent (held), from the "attack" command
@@ -1996,7 +1997,7 @@ func event(msg: String, to := -1) -> void:
 			event_to.resize(n)
 			for i in range(at, n):
 				event_to[i] = -1
-	events.append(msg)
+	events.append(Defs.one_words(msg))   # view only (never saved or hashed): "1 log", not "1 logs"
 	event_to.append(to)
 	if events.size() > 20:
 		events.pop_front()
@@ -2190,7 +2191,7 @@ func hurt_hero(dmg: int, cause: String, pid := -1) -> void:
 		hurt_hero(dmg, cause)
 		_enter_player(players[was])
 		return
-	if hero_down > 0 or dmg <= 0 or hero_guard > 0:
+	if hero_down > 0 or dmg <= 0 or Defs.hero_safe(hero_guard):
 		return
 	hero_hp -= dmg
 	hero_calm = 0
@@ -2204,8 +2205,8 @@ func hurt_hero(dmg: int, cause: String, pid := -1) -> void:
 		event("You were knocked out by %s." % cause, _acting)   # lane fs-fix-ui: the HUD holds the one countdown
 		explore.knocked_out(hero_x / Defs.SUB, hero_y / Defs.SUB)   # mapfog: "Last knocked out" waypoint
 
-## Back on your feet at a safe spot (_safe_spot), protected for HERO_RESPAWN_GUARD ticks:
-## no damage, and night stalkers drop him as a target (QA-1: the knock-out loop).
+## Back on your feet at a safe spot (_safe_spot): no damage for HERO_RESPAWN_GUARD ticks, and night stalkers walk away
+## and leave him alone for HERO_RESPAWN_CALM ticks (QA-1 and playfix-1222: the knock-out loop). Hitting one ends both.
 func _respawn() -> void:
 	var spot := _safe_spot()
 	hero_x = spot.x * Defs.SUB + Defs.SUB / 2
@@ -2217,7 +2218,7 @@ func _respawn() -> void:
 	hero_cold = 0
 	hero_stuck = 0
 	hero_air = 0
-	hero_guard = Defs.HERO_RESPAWN_GUARD
+	hero_guard = Defs.HERO_RESPAWN_CALM
 	event("You're back at base.", _acting)
 
 ## QA-1: a free tile next to a finished campfire (in its light: stalkers never step in), else
@@ -3469,9 +3470,9 @@ func _raids_parties() -> void:
 					if army.squads.is_live(sq):
 						army.set_order(sq, AD.Op.RETREAT, int(edge[0]), int(edge[1]))
 				if got - got_arms > 0:
-					event("Bandits carried off %d goods." % (got - got_arms), pid)
+					event(RaidWords.carried(info, got - got_arms, "goods"), pid)
 				if got_arms > 0:
-					event("Bandits carried off %d arms." % got_arms, pid)
+					event(RaidWords.carried(info, got_arms, "arms"), pid)
 		elif st == Raids.RS_LEAVING:
 			var edge: Array = info.edge
 			var out := maxi(absi(Defs.wrap_dx(lx, int(edge[0]))), absi(ly - int(edge[1]))) <= 2

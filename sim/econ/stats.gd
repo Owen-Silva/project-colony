@@ -524,7 +524,7 @@ func to_dict() -> Dictionary:
 		"hist_n": hist_n, "dn": dn, "gdp_r": F.unpack(gdp_r), "real_r": F.unpack(real_r), "cpi_r": F.unpack(cpi_r),
 		"comp_r": F.unpack(comp_r), "bk_r": F.unpack(bk_r), "loans_r": F.unpack(loans_r), "basket": F.unpack(basket),
 		"bp0": F.unpack(bp0), "cpx": F.unpack(cpx), "cpx_r": F.unpack(cpx_r), "cpi_base": cpi_base, "basket_acc": F.unpack(basket_acc), "wage0": F.unpack(wage0),
-		"wgt0": F.unpack(wgt0), "news_seq": news_seq, "fev_w": F.unpack(fev_w), "flags": flags, "u_prev": u_prev,
+		"wgt0": F.unpack(wgt0), "news_seq": news_seq, "fev_w": _save_cause_tallies(fev_w, 3), "flags": flags, "u_prev": u_prev,
 		"day_r": F.unpack(day_r), "day_n": day_n}
 
 func from_dict(d: Dictionary) -> void:

@@ -189,7 +189,7 @@ func scene_test_s3b_every_s3_kind_hotbar_ghost_panel(t) -> void:
 	m._process(0.016)
 	var why: String = s.placement_error("smelter", m.ghost_tile.x, m.ghost_tile.y)
 	t.check(not m.ghost_ok and why.contains("research"), "locked smelter ghost: ok=%s, reason '%s'" % [m.ghost_ok, why])
-	t.check(m.hud_colony._tip_box.visible and m.hud_colony.tip.text.contains(why), "tip lacks the reason: '%s'" % m.hud_colony.tip.text)
+	t.check(m.hud_colony._tip_box.visible and m.hud_colony.tip.text.replace("\n", " ").contains(why), "tip lacks the reason: '%s'" % m.hud_colony.tip.text)
 	_cheat(m, "unlock_tech", ["all"])
 	for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.IRON, Defs.Res.COAL]:
 		s.colony.stock[r] = 60
@@ -307,7 +307,7 @@ func scene_test_s3b_road_tool_lays_and_removes(t) -> void:
 	t.check(s.colony.is_road(a.x, a.y) and s.colony.is_road(b.x, b.y), "roads not laid at %s %s" % [a, b])
 	t.check(int(s.colony.stock[Defs.Res.STONE]) == stone - 2 * Defs.ROAD_COST, "stone %d -> %d" % [stone, s.colony.stock[Defs.Res.STONE]])
 	m._process(0.016)
-	t.check(not m.ghost_ok and m.hud_colony.tip.text.contains("already a road"), "ghost over a road: '%s'" % m.hud_colony.tip.text)
+	t.check(not m.ghost_ok and m.hud_colony.tip.text.replace("\n", " ").contains("already a road"), "ghost over a road: '%s'" % m.hud_colony.tip.text)
 	# right press on a road with the road item selected takes it up (refund), no swing, the hand stays
 	m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, m.mouse_override))
 	t.check(_queued(m, "road_remove").size() == 1 and m._left_mode == "" and m.build_kind == Contract.ROAD,

@@ -43,7 +43,7 @@ extends SceneTree
 ##         shots=<n> errors=<n>".
 ##  diff:  <godot> --headless --path . -s tools/look_shots.gd -- --diff=<base dir>,<lane dir>,<out dir>
 ##         per base PNG: <out>/<name>.png = the lane shot greyed and dimmed with every changed pixel magenta.
-##         Line: "LOOKSHOT <view> <WxH> changed=<pct>% px=<n>" (a pixel counts if any RGB channel differs at all);
+##         Line: "LOOKSHOT <view> <WxH> changed=<pct>% px=<n> max=<step> over2=<n>" (a pixel counts if any RGB channel differs at all);
 ##         last "LOOKSHOT DIFF END shots=<n> changed_shots=<n> missing=<n>".
 ## Determinism pins (so base == base gives 0 changed pixels): --fixed-fps 30 (process delta and shader TIME advance a
 ## fixed 1/30 s per frame), seed(77) for the global RNG, the sim paused after setup (nothing walks), chunks generated
@@ -59,13 +59,17 @@ const BOOT := 20                 # frames after main is up before the view is se
 const VIEWS := ["town_noon", "town_night", "industry", "map", "title", "outpost", "civ_noon", "civ_night", "port_noon",
 	"port_night", "air_noon", "air_night", "town_dawn", "campfire", "ui_dock", "ui_army", "ui_sleep_army", "ui_econ",
 	"ui_board_dock", "ui_thought", "ui_command", "shore_night", "town_dusk", "map_sun", "wx_rain", "wx_snow", "wx_fog",
-	"map_z1", "map_z2", "map_z4", "map_z8", "storm_night", "lamps_dusk", "lamps_night", "lamps_dusk_wide"]
+	"map_z1", "map_z2", "map_z4", "map_z8", "storm_night", "lamps_dusk", "lamps_night", "lamps_dusk_wide",
+	"map_wx", "map_both", "map_seam"]
 ## lane sun-l5: town_dusk / map_sun turn the real sun on (sim.sun_on) and put the camera's (map centre's) LOCAL time
 ## mid-dusk, at the widest world zoom / map zoom, so the screen's two edges (the terminator) differ. wx_* = noon by
 ## home with today's storm on; a tree with game/weather_view.gd forces that kind on screen (base: rain for all three).
 ## wave-b: lamps_dusk / lamps_night = the shore_night town, its buildings L1 to L6, under the real sun at the camera's
 ## local dusk / midnight; lamps_dusk_wide the same dusk at the widest world zoom.
-const SUN_VIEWS := ["town_dusk", "map_sun", "lamps_dusk", "lamps_night", "lamps_dusk_wide"]
+## lane draw-speed: map_wx = the map at noon with live weather and four forced storms round home, map_both = the same at
+## dusk with the sun on, map_seam = map_both with the map centred on the world's east-west seam (storms there too).
+## Their zoom is the -z<px per tile> part of the name (map_both-z0.5; 2 without one).
+const SUN_VIEWS := ["map_both", "map_seam", "town_dusk", "map_sun", "lamps_dusk", "lamps_night", "lamps_dusk_wide"]
 const NIGHT_VIEWS := ["town_night", "storm_night", "civ_night", "port_night", "air_night", "ui_sleep_army", "shore_night"]
 
 class Cap extends Logger:
@@ -180,7 +184,7 @@ func _run() -> void:
 			s.day_time = Defs.NIGHT_START - 300            # 10 s before nightfall
 		if view in SUN_VIEWS:
 			s.sun_on = true
-			var cx: int = h.x if view == "map_sun" else at.x
+			var cx: int = 0 if view == "map_seam" else (h.x if view.begins_with("map") else at.x)
 			s.day_time = 0
 			var want := Defs.NIGHT_START - 450
 			if view == "lamps_night":
@@ -192,6 +196,8 @@ func _run() -> void:
 			s.storm_t = 1000000
 			if ResourceLoader.exists("res://game/weather_view.gd"):
 				load("res://game/weather_view.gd").set("force", "rain" if view == "storm_night" else view.trim_prefix("wx_"))
+		if view in ["map_wx", "map_both", "map_seam"]:
+			_map_weather(s, Vector2i(0, h.y) if view == "map_seam" else h)
 		s.paused = true                        # nothing moves from here on
 		if view == "map_sun":
 			main.open_map()
@@ -201,6 +207,9 @@ func _run() -> void:
 		elif view == "map":
 			main.open_map()
 			main.map_view.set_zoom_index(main.map_view.DEFAULT_ZI)
+		elif view in ["map_wx", "map_both", "map_seam"]:
+			main.open_map()
+			main.map_view.set_zoom_index(main.map_view.ZOOMS.find(zoom))
 		elif view.begins_with("map_z"):
 			main.open_map()
 			main.map_view.set_zoom_index(main.map_view.ZOOMS.find(float(view.trim_prefix("map_z"))))
@@ -218,7 +227,7 @@ func _run() -> void:
 		DisplayServer.window_set_size(sz)
 		if view.begins_with("map"):
 			var h2: Vector2i = main.sim.colony.home
-			main.map_view.center_on(h2.x + 0.5, h2.y + 0.5)
+			main.map_view.center_on(0.0 if view == "map_seam" else h2.x + 0.5, h2.y + 0.5)
 		await _frames(SETTLE)
 		await RenderingServer.frame_post_draw
 		var img: Image = root.get_texture().get_image()
@@ -229,6 +238,17 @@ func _run() -> void:
 			n += 1
 	print("LOOKSHOT END %s shots=%d errors=%d%s" % [shot, n, cap.errors, (" first: " + cap.first_err) if cap.first_err != "" else ""])
 	quit(0 if n == sizes.size() else 1)
+
+## Live weather on, and rain, snow, fog and a gale round `at`: near enough that some of each shows from 2 px per tile up.
+func _map_weather(s, at: Vector2i) -> void:
+	var Weather = load("res://sim/weather.gd")
+	var WD = load("res://sim/weather_defs.gd")
+	s._wx_start(false)
+	s.step()
+	var d := {WD.RAIN: Vector2i(-220, -120), WD.SNOW: Vector2i(260, -140), WD.FOG: Vector2i(-300, 260), WD.GALE: Vector2i(420, 300)}
+	for k: int in d:
+		Weather.force(s, k, at.x + d[k].x, at.y + d[k].y, 100000000, 3)
+	s.events.clear()
 
 ## Lane look-lk5: the UI views open their screen on the paused world (no other view is touched).
 func _ui_view(s) -> void:
@@ -316,11 +336,12 @@ func _diff_all(bdir: String, ldir: String, odir: String) -> int:
 		if px > 0:
 			changed += 1
 		r.img.save_png(odir.path_join(f))
-		print("LOOKSHOT %s changed=%.3f%% px=%d" % [tag, 100.0 * px / float(a.get_width() * a.get_height()), px])
+		print("LOOKSHOT %s changed=%.3f%% px=%d max=%d over2=%d" % [tag,
+			100.0 * px / float(a.get_width() * a.get_height()), px, r.max, r.over2])
 	print("LOOKSHOT DIFF END shots=%d changed_shots=%d missing=%d" % [names.size(), changed, missing])
 	return 0
 
-## {px: changed pixel count, img: the lane image greyed to 35% with every changed pixel magenta}.
+## {px: changed pixel count, max: largest channel step, over2: pixels more than 2 steps off, img: the lane image greyed to 35% with every changed pixel magenta}.
 static func diff_image(a: Image, b: Image) -> Dictionary:
 	a = a.duplicate()
 	b = b.duplicate()
@@ -331,9 +352,14 @@ static func diff_image(a: Image, b: Image) -> Dictionary:
 	var o := PackedByteArray()
 	o.resize(db.size())
 	var px := 0
+	var top := 0                 # the largest step any channel moved (of 255)
+	var over2 := 0               # pixels with a channel that moved more than 2 steps
 	for i in range(0, db.size(), 3):
 		if da[i] != db[i] or da[i + 1] != db[i + 1] or da[i + 2] != db[i + 2]:
 			px += 1
+			var st := maxi(absi(da[i] - db[i]), maxi(absi(da[i + 1] - db[i + 1]), absi(da[i + 2] - db[i + 2])))
+			top = maxi(top, st)
+			over2 += int(st > 2)
 			o[i] = 255
 			o[i + 1] = 0
 			o[i + 2] = 255
@@ -342,7 +368,7 @@ static func diff_image(a: Image, b: Image) -> Dictionary:
 			o[i] = g
 			o[i + 1] = g
 			o[i + 2] = g
-	return {"px": px, "img": Image.create_from_data(b.get_width(), b.get_height(), false, Image.FORMAT_RGB8, o)}
+	return {"px": px, "max": top, "over2": over2, "img": Image.create_from_data(b.get_width(), b.get_height(), false, Image.FORMAT_RGB8, o)}
 
 # --- camera helpers (as tools/worldview_map_bench.gd / tools/look_bench.gd) ----------------------------------------
 

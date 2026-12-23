@@ -361,6 +361,7 @@ class LiveSim extends RefCounted:
 	var colony := LiveColony.new()
 	var tick := 0
 	var day := 5
+	var day_time := 0
 
 func scene_test_civ_money_page(t) -> void:
 	var r := _world()

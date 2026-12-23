@@ -5,7 +5,7 @@ extends VBoxContainer
 ##   Keep      [-] 8  [+]  of each input            auto-restock (0 = recipe default)  needs Logistics
 ##   Priority  [Low] [Normal] [High]                hauling + auto-assign order        needs Work orders
 ##   [Auto-assign free workers: Off]                colony-wide toggle                 needs Logistics
-## Locked rows share one research hint above the rules. Rows that don't apply (no output to count,
+## Locked rows share one research hint BELOW the rules that work (above them it read as if those were locked too). Rows that don't apply (no output to count,
 ## no inputs) stay hidden. Shift-click +/- steps 5x.
 ## Visual only: every change is a Command dict (sim/commands.gd) sent through `command`. Part B wiring:
 ##   auto = preload("res://ui/automation_panel.gd").new(); <building panel vbox>.add_child(auto)
@@ -21,6 +21,7 @@ const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony /
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const EconUi = preload("res://ui/econ/econ_ui.gd")
+const OwnershipView = preload("res://game/ownership_view.gd")
 
 const TARGET_STEP := 10
 const RESTOCK_STEP := 2
@@ -94,6 +95,7 @@ func _init() -> void:
 	assign_btn.name = "AutoAssign"
 	assign_btn.tooltip_text = ASSIGN_TIP
 	assign_btn.pressed.connect(toggle_auto_assign)
+	move_child(lock_summary, -1)
 
 # --- Pure helpers (tests use these) -----------------------------------------------------------------
 
@@ -174,7 +176,7 @@ func refresh(sim) -> void:
 	lock_summary.visible = not missing.is_empty()
 	if lock_summary.visible:
 		var names := missing[0] if missing.size() == 1 else ", ".join(missing.slice(0, -1)) + " and " + missing[-1]
-		lock_summary.text = "Locked: research %s to set these" % names
+		lock_summary.text = "Locked: research %s for more rules" % names
 		_fit_lock()
 	# target
 	out_name.visible = rows.target.visible   # the HUD may hide a duplicate output name each refresh
@@ -281,9 +283,10 @@ func _shown(rule: String, sim_value: int) -> int:
 		return sim_value
 	return int(p[0])
 
-## A family's own building: the government can't set its per-building rules (UI policy; see PRIVATE_NOTE).
+## Not the government's to run (a family's, a company's, or a public work no crew can staff): no per-building rules.
+## UI policy (see PRIVATE_NOTE); the sim would take them, but its auto staffing skips every economy building.
 static func _private(b: Dictionary) -> bool:
-	return int(b.get("own", 0)) != 0
+	return OwnershipView.owner_kind(b) != OwnershipView.PUBLIC
 
 func _default_cap(b: Dictionary) -> int:
 	var d := Defs.bdef(b.kind)

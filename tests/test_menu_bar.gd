@@ -268,7 +268,7 @@ func scene_test_locked_menus_show_hint(t) -> void:
 		var i: int = pair[0]
 		_tap(m, pair[1])
 		t.check(m.menus.open_slot() == -1, "locked slot %d opened something" % (i + 1))
-		t.check(m.menu_bar.hint_box.visible and String(pair[2]) in m.menu_bar.hint_label.text,
+		t.check(m.menu_bar.hint_box.visible and String(pair[2]) in m.menu_bar.hint_label.text.replace("\n", " "),
 			"slot %d hint not shown: '%s'" % [i + 1, m.menu_bar.hint_label.text])
 		t.check(m.menu_bar._locks[i].visible and String(pair[2]) in m.menu_bar.slots[i].tooltip_text,
 			"slot %d lock mark / tooltip hint missing ('%s')" % [i + 1, m.menu_bar.slots[i].tooltip_text])

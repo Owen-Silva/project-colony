@@ -49,6 +49,7 @@ var _own_at := Vector2i.ZERO     # lane pub-priv: the spot the ownership shots l
 var _pub_ids: Array = []         # lane pub-priv: the public things placed there (finished first, the site last)
 var _tip_bid := 0                # lane pub-priv: a building whose tooltip is shown just before the shot
 var _tip_crew := false           # lane pub-priv: that tooltip with the works crew selected
+var _tip_chip := false           # map-1222: the pointer on a site's family chip just before the shot
 
 func _initialize() -> void:
 	OS.add_logger(_errs)
@@ -108,6 +109,8 @@ func _process(d: float) -> bool:
 		_pin(_pin_aid)                                  # re-pin at the citizen's current spot just before the shot
 	if _tip_bid != 0 and _t > SETTLE_S - 0.4 and _t - d <= SETTLE_S - 0.4:
 		_tip_at(_tip_bid)
+	if _tip_chip and _t > SETTLE_S - 0.4:
+		_tip_on_chip()
 	if _t > float(job.get("settle", SETTLE_S)):
 		_shot(String(job.name))
 		_next()
@@ -318,6 +321,9 @@ func _plan_jobs() -> void:
 	for night in [false, true]:
 		var sfx := "night" if night else "day"
 		_job("c_ghost_" + sfx, func(): _look_site(site, night))
+		if not night:
+			_job("n_chip_day", func(): _tip_chip = true)
+			_job("", func(): _chip_off(), func(): return true, 1.0)
 		_job("b_sash_" + sfx, func(): _look_crew(night))
 		if not night:   # diagnostic: the same view a moment later with every tunic material off (does the swap show?)
 			_job("z_nomat_day", func(): _tunics(false))
@@ -726,6 +732,27 @@ func _rehire_crew() -> void:
 			seen[h] = true
 			c.cit.set_job(int(a.id), DC.Job.CREW, 0)
 	print("CITVIEW own tip: crew hired again %s" % [c.cit.crew_ids()])
+
+## map-1222 row 17: hover the white chip above a family's site.
+func _tip_on_chip() -> void:
+	_tip_chip = false
+	var cv = _cv()
+	if cv._chip_spots.is_empty():
+		print("CITVIEW chip: none on the screen")
+		_fail += 1
+		return
+	var sp: Vector2 = (cv._chip_spots[0][0] as Rect2).get_center()
+	var h: Dictionary = cv.hover_at(sp)
+	main.mouse_override = sp
+	if not h.is_empty():
+		cv._show_tip(String(h.text), sp, String(h.what), int(h.get("own", -2)))
+	print("CITVIEW chip at %s: %s | %s" % [sp, h, cv.tip_head_label.text if cv.tip_head_label != null else ""])
+	if not (cv.tip_head_label != null and String(cv.tip_head_label.text).contains("is building this")):
+		_fail += 1
+
+func _chip_off() -> void:
+	_tip_chip = false
+	main.mouse_override = Vector2(-4000, -4000)
 
 func _tip_at(bid: int) -> void:
 	var b = s.colony.building(bid)

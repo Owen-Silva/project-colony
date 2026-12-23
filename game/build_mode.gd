@@ -213,8 +213,9 @@ func cancel_site_at(sp: Vector2) -> bool:
 	if b == null or b.done:
 		main.hud.toast("Only construction sites cancel here (open a building's panel to take it down)")
 		return false
-	if ColonyHud.family_keeps(main.sim, b):   # lane v021-uipolish: a family's own site (jobs on) stays
-		main.hud.toast(ColonyHud.FAMILY_KEEPS_TOAST)
+	var keeps := ColonyHud.keeps_toast(main.sim, b)   # lane v021-uipolish: a family's own site (jobs on) stays, a company's too
+	if keeps != "":
+		main.hud.toast(keeps)
 		return false
 	main.sim.enqueue(Commands.cancel(main.sim.tick, bid))
 	main.ui_sound("ui_cancel")
