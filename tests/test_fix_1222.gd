@@ -180,7 +180,7 @@ func scene_test_company_building_remove_button(t) -> void:
 	c.econ_abandon(_cell(b), 0)
 	m.select_building(id)
 	u._hud_refresh(m, id)
-	t.check(m.hud_colony._hint.visible and m.hud_colony._hint.text.contains("no refund"), "closed: the hint says no refund ('%s')" % m.hud_colony._hint.text)
+	t.check(m.hud_colony._hint.visible and m.hud_colony._hint.text.contains("only the goods inside come back"), "closed: the hint says only the goods inside come back ('%s')" % m.hud_colony._hint.text)
 	m._left_press(m.tile_to_screen(bt))
 	t.check(m._left_mode == "decon" and m._decon_id == id, "closed: hold to remove starts ('%s')" % m._left_mode)
 	m._left_released()

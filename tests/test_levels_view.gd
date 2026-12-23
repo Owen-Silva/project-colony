@@ -56,6 +56,9 @@ func test_levels_view_public_upgrade_and_cancel(t) -> void:
 	t.check(_has_line(st.lines, "Beds %d -> %d" % [Levels.beds("house", 1), Levels.beds("house", 2)]),
 		"beds now and next from the sim: %s" % str(st.lines))
 	var need: Array = Levels.step_cost("house", 2)
+	for rr in need.size():
+		c.stock[rr] = maxi(int(c.stock[rr]), int(need[rr]))   # the step's goods are there: "all ready" must be true
+	st = LevelsPanel.state(c, a)
 	var gl: String = LevelsPanel.goods_line(c, need)
 	var cl: String = "Costs: %s, %d work" % [gl, Levels.step_work("house", 2)]
 	t.check(_has_line(st.lines, cl) and gl != "free", "goods and work of the step: %s / %s" % [cl, str(st.lines)])

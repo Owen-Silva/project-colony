@@ -213,7 +213,7 @@ static func _kinds() -> Array:
 	for d: Dictionary in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_ARMY, Defs.BUILDINGS_MODERN,
 			Defs.BUILDINGS_OUTPOST, Defs.BUILDINGS_JOBS, Defs.transport_rows()]:
 		for k in d:
-			if not out.has(k):
+			if not out.has(k) and not Defs.is_army_piece(k):   # walls and guns are not colony buildings
 				out.append(k)
 	return out
 
@@ -227,16 +227,62 @@ func scene_test_panel1222_buttons_stay_on_screen(t) -> void:
 		var scrolled := 0
 		var warned := 0
 		var clicked := 0
+		var at := _open_spot(m.sim)
+		t.check(at.x >= 0, "%s: open ground to grow on" % vp)
+		var shut: Dictionary = {}                 # why a panel had no live Upgrade button -> how many
 		for kind: String in _kinds():
 			for lv in _levels_of(kind):
-				var r: Dictionary = _one_panel(t, hud, m, vp, kind, lv)
+				var r: Dictionary = _one_panel(t, hud, m, vp, kind, lv, at)
 				shown += 1
 				scrolled += int(r.scrolled)
 				warned += int(r.warned)
 				clicked += int(r.clicked)
+				if not r.clicked:
+					shut[r.shut] = int(shut.get(r.shut, 0)) + 1
 		print("  panel1222 %s: %d panels, %d scroll their middle, %d with the power warning, %d Upgrade clicks" % [vp, shown, scrolled,
 			warned, clicked])
+		print("  panel1222 (%d) no live Upgrade button: %s" % [vp.y, str(shut)])
 		t.check(warned > 0 and clicked > 0, "%s: the power warning and the Upgrade button were seen: %d, %d" % [vp, warned, clicked])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## A coal plant's panel from short to far too tall, a line at a time, with one to four red lines: it stays on the screen
+## and stands still.
+func scene_test_panel1222_every_height_stands_still(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var hud = HUD.new()
+	for vp: Vector2i in HUD.SIZES:
+		var m = hud._main_at(t, vp)
+		hud._rich(m)
+		var c = m.sim.colony
+		var hc = m.hud_colony
+		var h: Vector2i = m.sim.hero_tile()
+		var bad: Array = []
+		for kind: String in ["coal_generator", "sawmill", "stone_house"]:
+			var b: Dictionary = c._new_building(kind, posmod(h.x + 20, Defs.WORLD_W), h.y + 40)
+			b.done = true
+			b.lv = 4
+			c._add_building(b)
+			hc.levels.unfold[Levels.family(kind)] = true
+			m.select_building(int(b.id))
+			hc.show_building(m.sim, int(b.id))
+			var info: String = hc._info.text
+			for red in 4:
+				for n in 24:
+					hc._alert.visible = true
+					hc._alert.text = "No worker can walk to it from here. ".repeat(red + 1)
+					hc._info.text = info + "\nOne more line.".repeat(n)
+					hud._settle(m)
+					var was: Rect2 = hc.panel.get_global_rect()
+					hud._settle(m)
+					var now: Rect2 = hc.panel.get_global_rect()
+					if was != now or not Rect2(Vector2.ZERO, Vector2(vp)).encloses(now):
+						bad.append("%s red %d lines %d: %s then %s" % [kind, red + 1, n, was, now])
+			m.deselect()
+			c.buildings.erase(b)
+			c._by_id.erase(int(b.id))
+		print("  panel1222 heights %s: %d of 288 bad" % [vp, bad.size()])
+		t.check(bad.is_empty(), "%s: %d panels off the screen or moving: %s" % [vp, bad.size(), str(bad.slice(0, 4))])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
@@ -249,12 +295,28 @@ static func _levels_of(kind: String) -> Array:
 			out.append(lv)
 	return out
 
-func _one_panel(t, hud, m, vp: Vector2i, kind: String, lv: int) -> Dictionary:
+## Open ground where a level 3 sawmill has room to grow, so the Upgrade buttons are live in every random world.
+static func _open_spot(s) -> Vector2i:
+	var c = s.colony
+	var h: Vector2i = s.hero_tile()
+	for d in range(6, 80):
+		for dy in range(-20, 21):
+			for x in [h.x + d, h.x - d]:
+				var at := Vector2i(posmod(x, Defs.WORLD_W), h.y + dy)
+				if c.placement_error("sawmill", at.x, at.y) != "":
+					continue
+				var b: Dictionary = c._new_building("sawmill", at.x, at.y)
+				b.done = true
+				b.lv = 3
+				if Levels.grow_anchor(c, b, 4).x >= 0:
+					return at
+	return Vector2i(-1, -1)
+
+func _one_panel(t, hud, m, vp: Vector2i, kind: String, lv: int, at: Vector2i) -> Dictionary:
 	var s = m.sim
 	var c = s.colony
 	var hc = m.hud_colony
-	var h: Vector2i = s.hero_tile()
-	var b: Dictionary = c._new_building(kind, posmod(h.x + 20, Defs.WORLD_W), h.y + 40)
+	var b: Dictionary = c._new_building(kind, at.x, at.y)
 	b.done = true
 	if lv > 0:
 		b.lv = lv
@@ -264,13 +326,18 @@ func _one_panel(t, hud, m, vp: Vector2i, kind: String, lv: int) -> Dictionary:
 	for i in 3:
 		m._process(0.3)
 		b["unreach"] = c.tick + 100000                # the red "can't reach" lines too: the tallest panel
+		c.tech.chartered = true                       # stage 4 open: the big steps can start, with their power warning
+		for g: String in Levels.gate_techs(kind, lv + 1):
+			c.tech.done[g] = true                     # and the step's own research
 		hc.show_building(s, int(b.id))
 		hud._settle(m)
 	var who := "%s %s level %d" % [vp, kind, lv]
 	var view := Rect2(Vector2.ZERO, Vector2(vp))
 	var pr: Rect2 = hc.panel.get_global_rect()
-	var out := {"scrolled": hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, "warned": false, "clicked": false}
-	t.check(hc.panel.visible and view.encloses(pr), "%s: panel %s on the screen" % [who, pr])
+	var out := {"scrolled": hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, "warned": false, "clicked": false,
+		"shut": "%s / %s" % ["off" if hc.levels.up_btn.is_visible_in_tree() else "hidden", hc.levels.why.text]}
+	t.check(hc.panel.visible and view.encloses(pr), "%s: panel %s on the screen (needs %s, the middle scrolls: %s)" % [who, pr,
+		hc.panel.get_combined_minimum_size(), out.scrolled])
 	for n: Control in [hc._title, hc._hint, hc.levels.up_btn, hc.levels.warn, hc.levels.why, hc.levels.cancel_btn]:
 		if n.is_visible_in_tree():
 			t.check(pr.encloses(n.get_global_rect()), "%s: %s %s inside the panel %s" % [who, n.name, n.get_global_rect(), pr])

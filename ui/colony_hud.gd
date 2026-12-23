@@ -1363,6 +1363,8 @@ func _place_panel() -> void:
 		p = panel_spot(root.size, sz, tops, cluster)
 	var off := Vector4(p.x - root.size.x, p.y, p.x + sz.x - root.size.x, p.y + sz.y)
 	if Vector4(panel.offset_left, panel.offset_top, panel.offset_right, panel.offset_bottom) == off:
+		if not panel.size.is_equal_approx(sz):   # panel-1222: the right place, but still its older, taller size
+			panel.size = sz
 		return
 	panel.offset_left = off.x
 	panel.offset_top = off.y
