@@ -10,6 +10,7 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const Contract = preload("res://ui/contract.gd")
 const EconUi = preload("res://ui/econ/econ_ui.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")
@@ -149,6 +150,14 @@ func _controls(t, jobs: bool) -> void:
 	var m = JobsUi.new()._new_main(t, true, jobs)
 	var s = m.sim
 	var ju = JobsUi.new()
+	for i in 600:                        # the first families land
+		if not s.colony.cit.household_ids().is_empty():
+			break
+		s.step()
+	t.check(not s.colony.cit.household_ids().is_empty(), "a family lives here")
+	if s.colony.cit.household_ids().is_empty():
+		m.free()
+		return
 	var ids := _six(t, s, func(kind): return ju._building(m, kind))
 	if ids.is_empty():
 		m.free()
@@ -186,7 +195,9 @@ func scene_test_owner_panel_controls_no_jobs(t) -> void:
 ## one only while it is certain.
 func scene_test_owner_panel_company_name(t) -> void:
 	var m = JobsUi.new()._new_main(t, true, true)
+	HostColony.jobs_new_worlds = true
 	var s = CitCharter._town(CitCharter.SEED)
+	HostColony.jobs_new_worlds = false
 	m._attach(s)
 	var c = s.colony
 	t.check(TC._hall(s) != 0, "a Town Hall")
@@ -212,6 +223,11 @@ func scene_test_owner_panel_company_name(t) -> void:
 		return
 	var b = c.building(id)
 	firms.cell[fid] = _cell(b)           # set up by hand: that farm is where it works
+	for k in DE.CLS_COUNT:               # and 3 of its 5 posts are filled
+		firms.want_c[fid * DE.CLS_COUNT + k] = 0
+		firms.workers_c[fid * DE.CLS_COUNT + k] = 0
+	firms.want_c[fid * DE.CLS_COUNT + int(DE.WORK_CLS[0])] = 5
+	firms.workers_c[fid * DE.CLS_COUNT + int(DE.WORK_CLS[0])] = 3
 	c.econ._snap_dirty = true
 	var snap: Dictionary = c.econ.snapshot()
 	var name_ := EconUi.firm_name(snap, fid)
@@ -219,9 +235,8 @@ func scene_test_owner_panel_company_name(t) -> void:
 	m.select_building(id)
 	var bw: String = JobsUi.new()._badge_word(h)
 	t.check(name_ != "" and bw == "Company: %s. It hires its own staff." % name_, "badge: '%s'" % bw)
-	var staff := "Pay: %s a day each." % EconUi.money(snap, EconUi.firm_col(snap, fid, "wage"))
-	t.check(String(h._info.text).contains(staff) and String(h._info.text).contains(EconUi.num(EconUi.firm_col(snap, fid, "workers"))),
-		"its staff and pay: '%s' has '%s'" % [h._info.text, staff])
+	var staff := "Staff 3 of 5 posts. Pay: %s a day each." % EconUi.money(snap, EconUi.firm_col(snap, fid, "wage"))
+	t.check(String(h._info.text).contains(staff), "its staff and pay: '%s' has '%s'" % [h._info.text, staff])
 	c.econ_abandon(_cell(b), 0)
 	firms.status[fid] = DE.FS_LIQUIDATING
 	c.econ._snap_dirty = true

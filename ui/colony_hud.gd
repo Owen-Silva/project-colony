@@ -1588,8 +1588,8 @@ static func company_staff_line(sim, b: Dictionary) -> String:
 	if not b.done or OwnView.owner_kind(b) != OwnView.COMPANY:
 		return ""
 	var f := OwnView.company(sim, b)
-	if f.is_empty() or not bool(f.here):
-		return ""
+	if f.is_empty() or not bool(f.here) or (int(f.workers) == 0 and int(f.posts) == 0):
+		return ""                                      # "Staff 0 of 0 posts" says nothing
 	return "%s. Pay: %s a day each." % [BusinessPage.staff_words(int(f.workers), int(f.posts)), f.wage]
 
 ## The badge's words for ownership code k (OwnershipView.code): public, a gone family or a family. The economy's

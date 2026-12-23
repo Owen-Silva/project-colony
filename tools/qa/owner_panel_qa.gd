@@ -173,6 +173,7 @@ func _run() -> void:
 	while days < MAX_DAYS and _find(firm) == 0:
 		await ff(Defs.DAY_TICKS)
 		days += 1
+	await ff(posmod(Defs.DAY_TICKS / 2 - int(s.tick) % Defs.DAY_TICKS, Defs.DAY_TICKS))     # daylight for the pictures
 	var ids := {"company": _find(firm)}
 	print("OWNERQA company building: %s after %d days" % ["real" if ids.company != 0 else "set up", days])
 	if ids.company == 0:
@@ -181,6 +182,8 @@ func _run() -> void:
 		if ids.company != 0:
 			var fb = c.building(ids.company)
 			c.econ.firms.cell[f1] = Defs.tkey(int(fb.x), int(fb.y))
+			c.econ.firms.want_c[f1 * DE.CLS_COUNT + int(DE.WORK_CLS[0])] = 5
+			c.econ.firms.workers_c[f1 * DE.CLS_COUNT + int(DE.WORK_CLS[0])] = 3
 	var f2 := _live_firm(int(c.building(ids.company).eo) - DE.ACC_FIRM)
 	ids["closed"] = _econ("farm", DE.ACC_FIRM + f2)
 	var cb = c.building(ids.closed)
@@ -224,6 +227,7 @@ func _run() -> void:
 	for k in ["company", "closed", "state"]:
 		var mb = c.building(int(ids[k]))
 		await settle()                     # the enter / last zoom tween is over
+		main._set_zoom(2.0)
 		main.command._cx = (int(mb.x) + int(mb.w) / 2.0) * Defs.TILE_PX
 		main.command._cy = (int(mb.y) + int(mb.h) / 2.0) * Defs.TILE_PX
 		await settle()
