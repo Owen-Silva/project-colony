@@ -1863,6 +1863,8 @@ func _poll_client() -> void:
 					_sys_add("route", T_ROUTE)
 				elif why_no == "banned":   # civs-b1
 					_sys_add("route", T_DEAL_BANNED)
+				elif why_no == "bad":   # rel-fix-net 2
+					_sys_add("bad", T_BAD_CMD)
 			"admin_result":
 				admin_note.emit(String(m.get("op", "")), String(m.get("why", "")))
 				roster_changed.emit()
@@ -2034,6 +2036,7 @@ const T_LOST := "Your courier to %s never arrived."
 const T_STOPPED := "Your soldiers stopped a courier from %s's colony."
 const T_SLOW := "Slow down: one letter every 10 seconds."   # == Lockstep.LETTER_EVERY (tests check)
 const T_ROUTE := "That road crosses water or a building."   # the host's land check dropped my letter
+const T_BAD_CMD := "The host could not read your order, so nothing happened."   # Lockstep._malformed dropped it
 const T_DEAL_BANNED := "That player is banned, so you can't make a deal with them."   # civs-b1
 const T_JOINED := "%s joined"
 const T_YOU_JOINED := "You joined"
@@ -2041,6 +2044,7 @@ const T_LEFT := "%s left"
 const T_DROPPED := "%s lost connection"
 
 var _slow_at := {}                  # host: pid -> _ms() of the last "slow" note sent
+var _bad_at := {}                   # host: the same for "bad" (rel-fix-net 2)
 
 func _ms() -> int:
 	return ms_override if ms_override >= 0 else Time.get_ticks_msec()
@@ -2092,16 +2096,19 @@ func _sys_who(pid: int, kind: String, why: String, name: String, color: int) -> 
 ## connection). "slow" notes are throttled (SLOW_NOTE_MS); "route" drops already spent a letter credit, so the rate
 ## limit bounds them.
 func _on_letter_dropped(pid: int, why: String) -> void:
-	if not (why in ["slow", "route", "banned"]) or pid < 0:
+	if not (why in ["slow", "route", "banned", "bad"]) or pid < 0:
 		return
-	if why == "slow":
+	if why == "slow" or why == "bad":   # (each its own clock: a slow note never hides a bad one)
 		var now := _ms()
-		if _slow_at.has(pid) and now - int(_slow_at[pid]) < SLOW_NOTE_MS:
+		var at: Dictionary = _slow_at if why == "slow" else _bad_at
+		if at.has(pid) and now - int(at[pid]) < SLOW_NOTE_MS:
 			return
-		_slow_at[pid] = now
+		at[pid] = now
 	if pid == my_pid:
 		if why == "slow":
 			_sys_add("slow", T_SLOW)
+		elif why == "bad":
+			_sys_add("bad", T_BAD_CMD)
 		else:
 			_sys_add("route", T_DEAL_BANNED if why == "banned" else T_ROUTE)
 		return
@@ -2210,6 +2217,7 @@ func close() -> void:
 	sys_lines.clear()
 	_lost_said.clear()
 	_slow_at.clear()
+	_bad_at.clear()
 	_join_log.clear()
 	_send_failed = false
 

@@ -466,6 +466,9 @@ func _build_bundle() -> String:
 			var scope := Commands.scope_of(String(cmd.get("type", "")))
 			if scope == Commands.PLAYER:
 				var t := String(cmd.get("type", ""))
+				if _malformed(cmd):   # rel-fix-net 2: never sent on, and its sender is told
+					letter_dropped.emit(pid_of_slot(s), "bad")
+					continue
 				if t == "letter" or t == "letter_read":   # lane letters-net: the host's gate (letter_gate)
 					var ok := letter_gate(pid_of_slot(s), cmd, u)
 					if not ok.is_empty():
@@ -721,6 +724,17 @@ func deal_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
 ## Host gate for a client's "diplo" command (civs-c1): rebuilt from its known keys; offers and counters spend a letter
 ## credit (the same bucket), answers pass free.
 const Diplo = preload("res://sim/civs/diplo.gd")
+
+## Is a field of this command missing, of the wrong type or out of range? (rel-fix-net 2; the sim asks the same again)
+const CmdCheck = preload("res://sim/cmd_check.gd")
+
+static func _malformed(cmd: Dictionary) -> bool:
+	match String(cmd.get("type", "")):
+		"deal":
+			return Deals.read(cmd).is_empty()
+		"diplo":
+			return Diplo.read(cmd).is_empty()
+	return CmdCheck.refusal(cmd) != ""
 
 func diplo_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
 	if pid < 0:

@@ -112,6 +112,8 @@ var next_due := FAR
 var wars := 0                         # bit civ * 6 + pid: at war (sim._rel_sync rebuilds the army tables when it moves)
 var version := 0                      # bumped on any change (the screen)
 
+const T_BAD := "That isn't an agreement."   # rel-fix-net 2: a command that can not be read (as Deals.T_BAD)
+
 # --- The wire ----------------------------------------------------------------------------------
 
 ## The command with only its known keys, every one type-checked ({} = drop it). The host's gate and the sim read this.
@@ -489,6 +491,7 @@ func _add_standing(w: Array, v: int) -> void:
 func apply(sim, pid: int, cmd: Dictionary) -> void:
 	var c := read(cmd)
 	if c.is_empty():
+		sim.event(T_BAD, pid)
 		return
 	var op := String(c.op)
 	var no := declare_refusal(sim, pid, int(c.civ)) if op == "war" else (

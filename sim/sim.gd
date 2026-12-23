@@ -29,6 +29,7 @@ const Families = preload("res://sim/families.gd")   # lane families
 const Sandbox = preload("res://sim/sandbox.gd")     # lane sandbox: unlimited stock, all unlocked, instant build, developed town
 const Trade = preload("res://sim/trade.gd")   # lane trade: contact, caravans, automatic barter (coin from stage 4)
 const CitHost = preload("res://sim/citizens/host_colony.gd")   # citizens phase 1 (lane cit1): off unless switched on
+const CmdCheck = preload("res://sim/cmd_check.gd")   # rel-fix-net 2: fields of upgrade / place / pact / district
 const Commands = preload("res://sim/commands.gd")   # MP-CORE: Commands.scope_of (by / scope routing in _apply)
 const Player = preload("res://sim/player.gd")       # MP-CORE (net/MP_CONTRACT.md 1): one player's seat
 const Sun = preload("res://sim/sun.gd")   # lane sun-l1: the real sun (local time of day by longitude; sun_on)
@@ -1049,6 +1050,10 @@ func _own_squads(cmd: Dictionary, ty: String, by: int) -> Dictionary:
 
 ## The command's effect, run as the acting player (the compat names are that player's).
 func _run(ty: String, cmd: Dictionary) -> void:
+	var bad := CmdCheck.refusal(cmd)   # rel-fix-net 2: a field missing, of the wrong type or out of range: nothing runs
+	if bad != "":
+		event(bad, _acting)
+		return
 	if ty.begins_with("cit_"):      # citizens (lane cit1, CITIZENS_CONTRACT 2): the families' government commands
 		var why_c: String = colony.cit.apply_command(cmd) if colony.cit != null else "Citizens are off in this world."
 		if why_c != "": event(why_c, _acting)
