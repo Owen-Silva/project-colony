@@ -30,6 +30,12 @@ var root: String
 var _frac := {}          # id -> fractional play seconds not yet written
 var load_note := ""      # set by load_sim: "" or what the player must be told (an older save was loaded, files kept)
 var _backed := {}        # id -> the in-game day whose world.day<N>.json this store already wrote in this run
+var _thread: Thread = null   # save_sim_start's writer: one save at a time (every save, load and delete waits for it)
+var _saving := {}        # what _thread saves: _job's dictionary (the thread sets copied; read after it ends)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _thread != null:
+		_thread.wait_to_finish()   # (never dropped half-written; the writer is static and holds nothing of this object)
 
 func _init(dir: String = ROOT) -> void:
 	root = dir if dir.ends_with("/") else dir + "/"
@@ -213,6 +219,7 @@ func rename_world(id: String, name: String) -> bool:
 func delete_world(id: String) -> bool:
 	if not _valid_id(id) or not DirAccess.dir_exists_absolute(world_dir(id)):
 		return false
+	save_wait()
 	_frac.erase(id)
 	_backed.erase(id)
 	return _remove_tree(world_dir(id))
@@ -242,11 +249,62 @@ func add_play_time(id: String, seconds: float) -> void:
 
 ## "" = ok. Writes world.tmp.json, checks it parses, keeps the old world.json as world.prev.json, then swaps.
 func save_sim(id: String, sim, settings_version: int) -> String:
-	var m := world_meta(id)
-	if m.is_empty():
+	save_wait()
+	if world_meta(id).is_empty():
 		return "no world '%s'" % id
-	var dir := world_dir(id)
-	var text := SaveSystem.to_json(sim, settings_version)
+	var job := _job(id, int(sim.day))
+	return _landed(job, _write_save(world_dir(id), SaveSystem.to_json(sim, settings_version), job))
+
+## save_sim with everything after the copy of the world on a thread of its own: the text, the file, the check, the swap
+## and the day copy. "" = started; ask save_poll() each frame, or save_wait(), for how it went. A save still running is
+## waited for first, so two never overlap. Only world files are touched on the thread: meta.json is written when it is
+## collected, on the caller's thread.
+func save_sim_start(id: String, sim, settings_version: int) -> String:
+	save_wait()
+	if world_meta(id).is_empty():
+		return "no world '%s'" % id
+	var d := SaveSystem.to_save(sim, settings_version).duplicate(true)   # the sim steps on while this is written
+	_saving = _job(id, int(sim.day))
+	_thread = Thread.new()
+	if _thread.start(_write_copy.bind(world_dir(id), d, _saving)) == OK:
+		return ""
+	_thread = null   # no thread to be had: the old way
+	return _landed(_saving, _write_save(world_dir(id), SaveSystem.to_text(d), _saving))
+
+func save_busy() -> bool:
+	return _thread != null
+
+## {} while a started save runs (or there is none), else {id, error}: once for each started save.
+func save_poll() -> Dictionary:
+	return save_wait() if _thread != null and not _thread.is_alive() else {}
+
+## Waits for a started save to land: {id, error}, or {} when none ran.
+func save_wait() -> Dictionary:
+	if _thread == null:
+		return {}
+	var err := String(_thread.wait_to_finish())
+	_thread = null
+	return {"id": _saving.id, "error": _landed(_saving, err)}
+
+## day_copy: this save also makes the day's copy; copied: it did.
+func _job(id: String, day: int) -> Dictionary:
+	return {"id": id, "day": day, "day_copy": not (_backed.has(id) and int(_backed[id]) == day), "copied": false}
+
+func _landed(job: Dictionary, err: String) -> String:
+	if err != "":
+		return err
+	if job.copied:
+		_backed[job.id] = job.day
+	var m := world_meta(job.id)
+	if not m.is_empty():
+		m["last_played"] = _now()
+		save_meta(m)
+	return ""
+
+static func _write_copy(dir: String, d: Dictionary, job: Dictionary) -> String:
+	return _write_save(dir, SaveSystem.to_text(d), job)
+
+static func _write_save(dir: String, text: String, job: Dictionary) -> String:
 	var f := FileAccess.open(dir + TMP_FILE, FileAccess.WRITE)
 	if f == null:
 		return "cannot write %s (%s)" % [dir + TMP_FILE, error_string(FileAccess.get_open_error())]
@@ -262,34 +320,31 @@ func save_sim(id: String, sim, settings_version: int) -> String:
 			return "cannot keep the previous save"
 	if DirAccess.rename_absolute(dir + TMP_FILE, dir + SAVE_FILE) != OK:
 		return "cannot move the new save into place"
-	_backup_day(id, dir, int(sim.day))
-	m["last_played"] = _now()
-	save_meta(m)
+	if job.day_copy:
+		job.copied = _backup_day(String(job.id), dir, int(job.day))
 	return ""
 
 ## After a landed save: copies world.json to world.day<N>.json (overwriting) the first time this store saves world id
 ## on day N, then deletes every world.day<N>.json but the KEEP_DAYS highest N. Never fails the save: a problem is a
 ## push_warning (and the copy is retried on the next save that day).
-func _backup_day(id: String, dir: String, day: int) -> void:
-	if _backed.has(id) and int(_backed[id]) == day:
-		return
+static func _backup_day(id: String, dir: String, day: int) -> bool:
 	var err := DirAccess.copy_absolute(dir + SAVE_FILE, dir + "%s%d.json" % [BACKUP_PREFIX, day])
 	if err != OK:
 		push_warning("WorldStore '%s': day %d backup not written (%s)" % [id, day, error_string(err)])
-		return
-	_backed[id] = day
+		return false
 	var found: Array = []   # [day, file name]
 	for f in DirAccess.get_files_at(dir):
 		var n := _backup_day_of(f)
 		if n >= 0:
 			found.append([n, f])
 	if found.size() <= KEEP_DAYS:
-		return
+		return true
 	found.sort_custom(func(a: Array, b: Array) -> bool: return int(a[0]) > int(b[0]))
 	for i in range(KEEP_DAYS, found.size()):
 		var gone := String(found[i][1])
 		if DirAccess.remove_absolute(dir + gone) != OK:
 			push_warning("WorldStore '%s': old backup %s not deleted" % [id, gone])
+	return true
 
 ## N for a file named exactly world.day<N>.json (N = 1-18 ASCII digits), else -1.
 static func _backup_day_of(file: String) -> int:
@@ -311,6 +366,7 @@ static func _backup_day_of(file: String) -> int:
 ## world.json over the good world.prev.json and write over the tmp).
 func load_sim(id: String, sim) -> String:
 	load_note = ""
+	save_wait()
 	if not _valid_id(id):
 		return "bad world id"
 	var dir := world_dir(id)

@@ -38,12 +38,19 @@ const WEATHER_SAVE_VERSION := 9   # lane sun-l3: a live-weather world (sun on or
 const QUICK_PATH := "user://saves/quick.json"
 
 static func to_json(sim, settings_version: int) -> String:
-	var d := {
+	return to_text(to_save(sim, settings_version))
+
+## The save as data. Parts of it are the sim's own arrays, not copies: make the text before the sim steps again, or
+## hand on to_save(...).duplicate(true) (WorldStore.save_sim_start makes the text on another thread).
+static func to_save(sim, settings_version: int) -> Dictionary:
+	return {
 		"format": SAVE_FORMAT, "version": save_version_for(sim), "settings_version": settings_version,
 		"saved_at": int(Time.get_unix_time_from_system()), "sim": sim.to_dict(),
 		"info": {"day": sim.day, "day_time": sim.day_time, "difficulty": sim.difficulty, "seed": str(sim.seed),
 			"colonists": sim.colony.population()},   # for the Load list only; never read back into the sim
 	}
+
+static func to_text(d: Dictionary) -> String:
 	return JSON.stringify(d)   # compact (lane perf-late: half the bytes of the tab-indented form; keys still sorted)
 
 ## v8 only for a sun world, so pre-sun builds refuse it; every other world stays v7.

@@ -2,6 +2,8 @@ extends SceneTree
 ## lane join-hitch: what a join and a server save cost, part by part, on one saved world (made by late_prof.gd).
 ##   mode=bench save=FILE label=L [reps=7]   headless: text parts, load parts, the first steps after, the store's save
 ##   mode=probe save=FILE label=L            headless, after late_prof_patch.py: time per function in to_dict / from_dict
+##   mode=killee save=FILE dir=user://X/     headless: saves without end (tools/qa/kill_save.sh kills it), "JK landed <tick>"
+##   mode=killcheck save=FILE dir=user://X/ min=TICK   headless: what the kill left must load, no older than TICK
 ##   mode=view  save=FILE label=L [reps=5]   a display: the real main scene, re-attach steps and the frames after
 ## Lines start with "JH ". Times are the median (and worst) of the repeats, in ms. Never pointed at a player's saves.
 
@@ -39,6 +41,11 @@ func _initialize() -> void:
 			main = load("res://main.tscn").instantiate()
 			root.add_child(main)
 			_view.call_deferred()
+		"killee":
+			_killee()
+			quit(1)
+		"killcheck":
+			quit(_killcheck())
 		"probe":
 			_probe()
 			quit(0)
@@ -151,6 +158,24 @@ func _store(s, reps: int) -> void:
 		_put("store.save_sim, all in the frame", t0)
 		if err != "":
 			print("JH %s store error: %s" % [label, err])
+	for i in reps:   # the running server's save: only the start and the collecting are in a frame
+		s.step()
+		var t0 := Time.get_ticks_usec()
+		var err: String = store.save_sim_start(m.id, s, 0)
+		t0 = _put("store.save_sim_start, in the frame", t0)
+		while store._thread != null and store._thread.is_alive():
+			OS.delay_usec(200)
+		t0 = _put("  on its thread", t0)
+		err += String(store.save_poll().get("error", "nothing landed"))
+		_put("store.save_poll, in the frame", t0)
+		if err != "":
+			print("JH %s store error: %s" % [label, err])
+	for i in reps:
+		var t0 := Time.get_ticks_usec()
+		var d := SaveSystem.to_save(s, 0)
+		t0 = _put("  of save_sim_start: to_save", t0)
+		d = d.duplicate(true)
+		_put("  of save_sim_start: duplicate", t0)
 	var p := "user://jh_part.json"
 	for i in reps:
 		var js := SaveSystem.to_json(s, 0)
@@ -167,6 +192,42 @@ func _store(s, reps: int) -> void:
 		_put("  copy (day backup)", t0)
 	_flush("save")
 	store.delete_world(m.id)
+
+## The world id is always the first one made in dir.
+func _killee() -> void:
+	var store = WorldStore.new(_arg("dir", "user://jk/"))
+	var s = _load()
+	var ids: Array = store.list_worlds()
+	var id := ""
+	if ids.is_empty():
+		id = String(store.create_world("jk", 1, 1, "jk").id)
+	else:
+		id = String(ids[0].id)
+		var err0: String = store.load_sim(id, s)
+		if err0 != "":
+			print("JK load error: %s" % err0)
+			return
+	while true:
+		var tick := int(s.tick)
+		var err: String = store.save_sim_start(id, s, 0)
+		while err == "" and store.save_busy():
+			s.step()
+			var r: Dictionary = store.save_poll()
+			err = String(r.get("error", ""))
+			if not r.is_empty() and err == "":
+				print("JK landed %d" % tick)
+		if err != "":
+			print("JK save error: %s" % err)
+			return
+
+func _killcheck() -> int:
+	var store = WorldStore.new(_arg("dir", "user://jk/"))
+	var ids: Array = store.list_worlds()
+	var s = Sim.new()
+	var err: String = store.load_sim(String(ids[0].id), s) if not ids.is_empty() else "no world"
+	var ok := err == "" and int(s.tick) >= int(_arg("min", "0"))
+	print("JK check %s tick=%d min=%s note='%s' err='%s'" % ["ok" if ok else "FAILED", int(s.tick), _arg("min", "0"), store.load_note, err])
+	return 0 if ok else 1
 
 func _probe() -> void:
 	var names: Array = JSON.parse_string(FileAccess.get_file_as_string("res://tools/qa/late_prof_names.json"))

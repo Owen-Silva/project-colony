@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # lane join-hitch, cloud only: make worlds (MAKE=1, tools/qa/late_prof.gd) or unpack the kept ones, then time a join and
 # a save on each (tools/qa/join_hitch.gd). Worlds are synthetic (SEED in late_prof.gd), never a player's.
-# Env: MAKE=1 DAYS WALL SAMPLES (make), WORLDS="new d5 last", PROBE=1, VIEW=1. Artifacts: jh_out/*.zst jh_out/log*.
+# Env: MAKE=1 DAYS WALL SAMPLES (make), WORLDS="new d5 last", PROBE=1, VIEW=1, KILL=<rounds>. Artifacts: jh_out/*.zst jh_out/log*.
 set -u
 G=${G:-$(ls ./Godot_v4.7.2-stable_linux.x86_64 2>/dev/null)}
 O=jh_out
@@ -22,6 +22,9 @@ WORLDS=${WORLDS:-$(cd $O && ls save_*.json | sed -E 's/save_(.*)\.json/\1/' | tr
 for w in $WORLDS; do
 	$G --headless --path . -s res://tools/qa/join_hitch.gd -- mode=bench save=$O/save_$w.json label=$w 2>&1 | grep -aE "$KEEP"
 done
+if [ "${KILL:-0}" -gt 0 ]; then
+	bash tools/qa/kill_save.sh "$G" $O/save_${WORLDS##* }.json $KILL
+fi
 if [ "${VIEW:-0}" = 1 ]; then
 	for w in $WORLDS; do
 		timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" $G --path . --rendering-driver opengl3 --resolution 1280x720 -s res://tools/qa/join_hitch.gd -- --no-title mode=view save=$O/save_$w.json label=$w 2>&1 | grep -aE "$KEEP" | head -60
