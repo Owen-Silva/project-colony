@@ -12,6 +12,8 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const JobsCore = preload("res://tests/test_citizens_jobs_core.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const L5 = preload("res://tests/test_econ_l5.gd")
 
 # --- 7: an order whose people are no list -------------------------------------------------------------------------
 
@@ -95,3 +97,33 @@ func test_named_skill_is_the_one_asked_for(t) -> void:
 	for kind: String in ["school", "university", "clinic"]:
 		t.check(HostColony.OPEN_POST_KINDS.has(kind), "%s: a post open to the whole crew" % kind)
 	t.check(UiApi.needs_text("mine") == "Gathering 40 or School", "the mine: '%s'" % UiApi.needs_text("mine"))
+
+# --- 1: the exchange's count of companies --------------------------------------------------------------------------
+
+## Three new companies in the middle of a quarter, then a save and a load. The loaded exchange counts its companies anew;
+## the one that ran on must work with the same count, or the market's mood (bankruptcies per company) parts from day 1.
+func test_mirror_exchange_company_count(t) -> void:
+	var l5 = L5.new()
+	var h = l5._open_econ(13)[0]
+	t.check(h.exchange.is_open, "the case is set up: the exchange is open")
+	h.stats.force[DE.Ind.BANKRUPT_Y] = 3
+	for i in 3:                          # one of them is looked at on each day of the quarter
+		l5._firm(h, "bakery", 3000000, 50000000)
+	l5._days(h, 27, 28)
+	var l = l5._econ(13, 3000)[0]
+	for k in ["pq", "rq", "eq", "ser", "dead", "stake", "dirs", "next_ser"]:
+		var v = h.firms.get(k)
+		l.firms.set(k, v.duplicate(true) if typeof(v) == TYPE_DICTIONARY else v)
+	l.stats.force = h.stats.force.duplicate()
+	l.from_dict(JSON.parse_string(JSON.stringify(h.to_dict())))
+	print("  [mirror] companies: ran on %d, loaded %d" % [h.exchange.n_alive, l.exchange.n_alive])
+	t.check(l.canonical() == h.canonical(), "equal right after the load")
+	for d in range(28, 34):
+		l5._days(h, d, d + 1)
+		l5._days(l, d, d + 1)
+		var a: Array = [Array(h.exchange.mac), h.exchange.index()]
+		var b: Array = [Array(l.exchange.mac), l.exchange.index()]
+		var same: bool = JSON.stringify(h.exchange.to_dict()) == JSON.stringify(l.exchange.to_dict())
+		t.check(same, "MIRROR exchange company count: day %d, mood and index ran on %s, loaded %s" % [d, a, b])
+		if not same:
+			break
