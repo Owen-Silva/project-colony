@@ -16,7 +16,7 @@ G="$(cygpath -m "$PWD/../gd/Godot_v4.7.2-stable_win64_console.exe")"
 
 git fetch -q --depth 1 origin "refs/tags/$OLD:refs/tags/$OLD" 2>/dev/null
 mkdir -p ../old && git archive "$OLD" | tar -x -C ../old || { echo "HOST GUIDE BAD no $OLD source"; exit 1; }
-(cd ../old && bash tools/godot_import.sh "$G" . "$OUT/import_old.log") || { echo "HOST GUIDE BAD import old"; exit 1; }
+bash tools/godot_import.sh "$G" "$(cd ../old && pwd -W)" "$OUT/import_old.log" || { echo "HOST GUIDE BAD import old"; exit 1; }
 cp project.godot ../project.godot.keep
 for V in 11 12; do
 	sed -i "s/^config\/version=.*/config\/version=\"0.2.$V\"/" project.godot
