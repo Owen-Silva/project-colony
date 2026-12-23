@@ -268,7 +268,10 @@ static func place_error(u, pid: int, to: int, load_: Dictionary, x: int, y: int)
 		return E_OFF_MAP
 	var s = u.bodies.get(to)
 	if s == null:
-		return ""                       # nobody there yet: it is looked at when the ship arrives
+		return ""                       # asleep, or nobody there yet: it is looked at when the ship arrives
+	return place_on(s, pid, load_, x, y)
+
+static func place_on(s, pid: int, load_: Dictionary, x: int, y: int) -> String:
 	var pad := Manifest.pad_under(s, pid, Vector2i(x, y))
 	if pad > 0:
 		return Pad.can_put(s, s.player(pid).colony.building(pad))
@@ -363,6 +366,8 @@ static func _arrive(u, r: Dictionary) -> void:
 		if at.x < 0:
 			_ask(u, r, late)
 			return
+		if u.asleep(to):
+			return                       # rest.gd wakes it for a ship long before this: only one that can't be read is asleep
 		s = u.open_body(to)
 	var p = s.player(pid)
 	if at.x < 0:
@@ -415,6 +420,10 @@ static func lose(u, id: int) -> String:
 	var pid := int(r.pid)
 	var hero: bool = (r.load as Dictionary).has("hero")
 	var to := Manifest.nearest_home(u.gal(), u.bodies, pid, int(r.from))
+	if to < 0:
+		for id: int in u.planets_of(pid):
+			if to < 0 and u.open_body(id) != null:   # his only town is on a planet asleep
+				to = id
 	if to < 0:
 		to = u.HOME
 	var why := Manifest.lose(u.bodies[to], pid, r.load)

@@ -90,6 +90,15 @@ static func of(sim, pid: int) -> Array:
 
 # --- The order (command space_rocket) ------------------------------------------------------------------------------------
 
+## The order as it came in. A changed client can send a list or a text here: anything but a whole number and a yes or no
+## is refused before it is read.
+static func command(c, id, on) -> String:
+	if typeof(id) == TYPE_FLOAT and id == int(id):   # off the wire: JSON hands whole numbers over like this
+		id = int(id)
+	if typeof(id) != TYPE_INT or typeof(on) != TYPE_BOOL:
+		return "That order makes no sense."
+	return order(c, id, on)
+
 ## Order a rocket on pad `id` of colony c, or stop the one being built. "" = done, else the reason.
 static func order(c, id: int, on: bool) -> String:
 	var b = c.building(id)

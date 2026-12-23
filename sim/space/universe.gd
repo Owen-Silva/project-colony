@@ -27,11 +27,13 @@ const Manifest = preload("res://sim/space/manifest.gd")
 const OrderTable = preload("res://sim/space/order_table.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Landing = preload("res://sim/space/landing.gd")
+const Rest = preload("res://sim/space/rest.gd")
 const Commands = preload("res://sim/commands.gd")
 
 const HOME := 0
 const HOME_ONLY := ["pause", "speed"]
 const EVERYWHERE := ["player_online", "player_offline", "player_names", "difficulty", "pvp"]   # each awake planet takes these
+const PAD_ORDERS := ["space_load", "space_unload", "space_launch"]   # those of them that need their planet awake
 const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name"]   # not one planet's: flights.gd
 const AWAY_PER_PLAYER := 1   # awake towns away from home one player may have
 const AWAY_PER_WORLD := 4    # and the whole game
@@ -41,6 +43,10 @@ var bodies := {}         # body id -> Sim
 var ids: Array = [HOME]  # the body ids, rising: every walk over the bodies uses this order
 var fleet = Ships.new()  # every ship of the game (sim/space/ship.gd); its ticks are this object's, never a planet's
 var away := {}           # pid -> [planet id, or minus the ship's id; online 1/0]: only players whose hero is not at home
+var naps := {}           # planet id -> a planet asleep (sim/space/rest.gd): its text, its books, the orders waiting for it
+var awake_rows := {}     # planet id -> beside a planet awake: how long it stays so, its last sunrises (rest.gd)
+var told := {}           # pid -> {planet id: what his town there did in its last sleep}
+var _readers := {}       # planet id -> a worker reading a sleeping planet ahead: this machine's, a step only ever waits for it
 var _orders: Array = []  # ship orders waiting for the next step or apply_due; empty between turns, like Sim._queue
 var _looks := {}         # planet id -> this machine's own copy for the landing map: a step never reads it
 var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
@@ -63,7 +69,7 @@ func has_away() -> bool:
 
 ## Something of this game is not in any planet's own state: a hero away, a ship.
 func has_state() -> bool:
-	return not away.is_empty() or not fleet.rows.is_empty() or fleet.next_id > 1
+	return not away.is_empty() or not fleet.rows.is_empty() or fleet.next_id > 1 or not naps.is_empty()
 
 func has_space() -> bool:
 	return ids.size() > 1 or has_state()
@@ -82,8 +88,22 @@ func add_body(id: int, sim) -> void:
 	ids.sort()
 	sim.day = home.day
 	sim.day_time = home.day_time
+	_looks.erase(id)
 	_hook(id)
 	_follow()
+
+## Planet id has just come to the others (new, or awake again): home's rules, players and who is where.
+func join_in(id: int) -> void:
+	_catch_up_rules(bodies[id])
+	_roster()
+	_sync_afar()
+
+## Planet id leaves the live ones: rest.gd keeps it.
+func take_body(id: int) -> void:
+	bodies.erase(id)
+	_looks.erase(id)
+	ids = bodies.keys()
+	ids.sort()
 
 ## Planet id as the galaxy describes it, on home's day and rules, with nobody on it: no hero, no town, no ship. It is
 ## not in the game yet. The same id gives the same planet on every machine; null = nowhere to land.
@@ -101,15 +121,17 @@ func make_body(id: int):
 		"instant": c.instant_build if c != null else bool(lr.get("instant", false))})
 	return s
 
-## make_body(id) joins the game (or the planet that is there already). null = nowhere to land.
+## make_body(id) joins the game (or the planet that is there already, woken if it sleeps). null = nowhere to land.
 func open_body(id: int):
+	if naps.has(id):
+		Rest.wake(self, id)
+		return bodies.get(id)
 	if not bodies.has(id):
 		var s = make_body(id)
 		if s == null:
 			return null
 		add_body(id, s)
-		_catch_up_rules(s)
-		_roster()
+		join_in(id)
 	return bodies[id]
 
 # --- Who is where --------------------------------------------------------------------------
@@ -225,11 +247,10 @@ func _follow() -> void:
 
 # --- The step ----------------------------------------------------------------------------
 
-## Every body is awake until W4 lets empty planets sleep (to be answered from hashed state only, at a turn's start).
-func awake(_id: int) -> bool:
-	return true
+func awake(id: int) -> bool:
+	return bodies.has(id)
 
-## One tick everywhere, in id order.
+## One tick everywhere, in id order: the planets, then who sleeps and who wakes, then the ships.
 func step() -> void:
 	if not _orders.is_empty():
 		apply_due()
@@ -240,8 +261,9 @@ func step() -> void:
 	home.step()
 	_settle()
 	for id: int in ids:
-		if id != HOME and awake(id):
+		if id != HOME:
 			bodies[id].step()
+	Rest.tick(self)
 	Flights.fly(self)
 	_share_research()
 
@@ -258,6 +280,10 @@ func apply_due() -> void:
 		if id != HOME:
 			bodies[id].apply_due()
 	_run_orders()
+	if home.paused:                         # no ticks pass: whoever was called wakes now
+		for id: int in Rest.nap_ids(self):
+			if int(naps[id].wake) >= 0:
+				Rest.wake(self, id)
 
 ## Ship orders come after the planets' own of the same turn, in the order they were given.
 func _run_orders() -> void:
@@ -266,7 +292,8 @@ func _run_orders() -> void:
 	var due := _orders
 	_orders = []
 	for cmd: Dictionary in due:
-		Flights.order(self, cmd)
+		if not (String(cmd.type) in PAD_ORDERS and _held(cmd)):
+			Flights.order(self, cmd)
 	_sync_afar()
 
 ## Home has moved: the other planets take over its pause and speed, its new players and who is where.
@@ -282,9 +309,16 @@ func body_of(cmd: Dictionary) -> int:
 	if not cmd.has("body") or String(cmd.get("type", "")) in HOME_ONLY:
 		return HOME
 	var b = cmd["body"]
-	if typeof(b) == TYPE_FLOAT and b == int(b):   # off the wire: JSON hands whole numbers over like this
-		b = int(b)
-	return b if typeof(b) == TYPE_INT and bodies.has(b) else -1
+	b = Flights.whole(b)
+	return b if bodies.has(b) else -1
+
+## A command for a sleeping planet waits there (rest.gd). false = it is not for one.
+func _held(cmd: Dictionary) -> bool:
+	var id := Flights.whole(cmd.get("body")) if not naps.is_empty() else Flights.NOT
+	if not naps.has(id):
+		return false
+	Rest.hold(self, id, cmd)
+	return true
 
 ## A command from a screen that shows body `id`: out through the session, or straight into that body's queue.
 func send(id: int, cmd: Dictionary) -> void:
@@ -302,6 +336,8 @@ func send(id: int, cmd: Dictionary) -> void:
 	if String(cmd.get("type", "")) in EVERYWHERE and has_space():
 		_tell_all(cmd)
 		return
+	if not String(cmd.get("type", "")) in HOME_ONLY and _held(cmd):
+		return
 	var to := body_of(cmd)
 	if to >= 0:
 		bodies[to].enqueue_net(_bare(cmd))
@@ -314,6 +350,8 @@ func enqueue_net(cmd: Dictionary) -> void:
 	if String(cmd.get("type", "")) in EVERYWHERE and has_space():
 		_tell_all(cmd)
 		return
+	if not String(cmd.get("type", "")) in HOME_ONLY and _held(cmd):
+		return
 	var to := body_of(cmd)
 	if to < 0:
 		return
@@ -322,12 +360,14 @@ func enqueue_net(cmd: Dictionary) -> void:
 	bodies[to].enqueue_net(cmd)
 
 ## The host's word about a player or a rule goes to every awake planet. Coming online, a hero stands up on the one planet
-## he is on ("hero" false on the others): never on two, and on none while he is aboard.
+## he is on ("hero" false on the others): never on two, and on none while he is aboard. If that planet sleeps it wakes now.
 func _tell_all(cmd: Dictionary) -> void:
 	var ty := String(cmd.type)
 	var pid := int(cmd.get("pid", -1))
 	if away.has(pid) and ty != "player_names" and ty.begins_with("player_"):
 		away[pid][1] = 1 if ty == "player_online" else 0
+		if ty == "player_online" and naps.has(where(pid)):
+			Rest.wake(self, where(pid))
 	for id: int in ids:
 		var c := _bare(cmd).duplicate()
 		if ty == "player_online" and where(pid) != id:
@@ -361,6 +401,7 @@ func _from_away(cmd: Dictionary, id: int) -> void:
 ##   bodies  [[id, Sim.to_dict()], ...] by id, the awake planets besides home
 ##   away    [[pid, planet or minus ship, online 1/0], ...] by pid, optional
 ##   fleet   Ships.to_dict(), optional
+##   naps, beside, news   the planets asleep and what is kept beside those awake (rest.gd), optional
 func to_dict() -> Dictionary:
 	var d: Dictionary = home.to_dict()
 	if not has_space():
@@ -375,6 +416,7 @@ func to_dict() -> Dictionary:
 	var f: Dictionary = fleet.to_dict()
 	if not f.is_empty():
 		sp["fleet"] = f
+	Rest.to_save(self, sp)
 	d["space"] = sp
 	return d
 
@@ -388,7 +430,7 @@ func _away_rows() -> Array:
 
 ## What no planet's own hash covers, for net/lockstep.gd (its slice "w:space", only while has_state()).
 func canonical() -> Array:
-	return [_away_rows(), fleet.canonical(), _orders.size()]
+	return [_away_rows(), fleet.canonical(), _orders.size(), Rest.canonical(self)]
 
 func space_hash() -> int:
 	return hash(canonical())
@@ -403,6 +445,10 @@ func from_dict(d: Dictionary) -> void:
 	_known = {}
 	_orders = []
 	_looks = {}
+	naps = {}
+	awake_rows = {}
+	told = {}
+	_readers = {}
 	home.afar = {}
 	home.from_dict(d)
 	var sp: Dictionary = d.get("space", {})
@@ -413,6 +459,7 @@ func from_dict(d: Dictionary) -> void:
 	for e: Array in sp.get("away", []):
 		away[int(e[0])] = [int(e[1]), int(e[2])]
 	fleet.from_dict(sp.get("fleet", {}))
+	Rest.from_save(self, sp)
 	ids = bodies.keys()
 	ids.sort()
 	set_net_out(out)
@@ -455,13 +502,13 @@ func _ship_row(r: Dictionary) -> Dictionary:
 		"pad": int(r.get("pad", 0)), "fuel": int(r.get("pad", 0)) > 0 or int(r.get("fuel", 0)) > 0, "at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
 		"soldiers": Manifest.soldiers_in(l), "goods": goods, "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
 
-## Stub: awake planets only.
 func planets_of(pid: int) -> Array:
-	return ids.filter(func(id): return bodies[id].player(pid) != null and bodies[id].player(pid).colony != null)
+	var all: Array = ids + naps.keys()
+	all.sort()
+	return all.filter(func(id): return population(pid, id) >= 0)
 
-## Stub.
-func asleep(_id: int) -> bool:
-	return false
+func asleep(id: int) -> bool:
+	return naps.has(id)
 
 func trip_ticks(from: int, to: int) -> int:
 	return Ships.trip_ticks(gal(), from, to)
@@ -470,20 +517,22 @@ func trip_ticks(from: int, to: int) -> int:
 func why_launch(pid: int, pad: int, to: int, body := HOME) -> String:
 	return Flights.launch_error(self, pid, body, pad, to)
 
-## People in his town on planet id, -1 = he has none there.
+## People in his town on planet id, asleep or awake, -1 = he has none there.
 func population(pid: int, id: int) -> int:
+	if naps.has(id):
+		return Rest.population(self, pid, id)
 	var s = bodies.get(id)
 	var p = s.player(pid) if s != null else null
 	return p.colony.population() if p != null and p.colony != null else -1
 
 ## The planet to look at before a landing: the real one while it is awake, else this machine's own copy, as it was when
-## nobody had set foot on it.
+## it fell asleep or, when nobody has set foot on it, as it was made.
 func _look(id: int):
 	if bodies.has(id):
 		_looks.erase(id)
 		return bodies[id]
 	if not _looks.has(id):
-		_looks[id] = make_body(id)
+		_looks[id] = Rest.copy(self, id) if naps.has(id) else make_body(id)
 	return _looks[id]
 
 ## "" = a good place to land on planet `to`, else one plain sentence. With `ship`: for its owner and what is aboard.
@@ -494,8 +543,8 @@ func landing(to: int, x: int, y: int, ship := 0) -> String:
 	if s == null:
 		return Flights.E_TOO_FAR
 	var r: Dictionary = fleet.ship(ship)
-	if not r.is_empty() and bodies.has(to):
-		return Flights.place_error(self, int(r.pid), to, r.load, x, y)
+	if not r.is_empty() and (bodies.has(to) or naps.has(to)):
+		return Flights.place_on(s, int(r.pid), r.load, x, y)
 	var rep: Dictionary = Landing.report(s, x, y, null)
 	return "" if rep.ok else String(rep.why)
 
@@ -520,9 +569,14 @@ func good_spots(to: int, pid: int) -> Array:
 			out.append(at)
 	return out
 
-## Stub.
-func news(_pid: int) -> Array:
-	return []
+## What his towns did while their planets slept: the newest wake of each.
+func news(pid: int) -> Array:
+	var out: Array = []
+	for r: Array in Rest.news_rows(self):
+		if r[0] == pid:
+			out.append({"body": r[1], "name": body_name(r[1]), "tick": r[2], "days": r[3] / Sim.Defs.DAY_TICKS, "goods": r[4],
+				"came": r[5], "born": r[6], "hungry_days": r[7]})
+	return out
 
 ## May he give this order to that planet now? "" = yes.
 func can_order(pid: int, body: int, type: String) -> String:
