@@ -7,8 +7,11 @@ It takes about 10 minutes to set up.
 
 - A Windows 10 or 11 PC that stays on and online. While the server runs, Windows will not put the PC to sleep by
   itself. On a laptop, closing the lid still does: set "closing the lid" to "Do nothing" in Power Options.
-- The game, the same version your friends have.
-- This `host` folder, copied anywhere on that PC (Documents is fine).
+- The game, the same version your friends have, **newer than v0.2.10**. With v0.2.10 or older, Stop Server, Restore
+  Backup and the address do not work.
+- This `host` folder, copied anywhere on that PC (Documents is fine). It is not in the game's zip. Open the game's
+  releases page, and under the version you play download **Source code (zip)**. The folder is in it, under `tools`.
+  Right-click the zip first, Properties, tick **Unblock**, OK, then unzip it. Else Windows asks about every file.
 
 ## Set up (once)
 
@@ -56,7 +59,8 @@ are the admin and need no code.
 | See if it runs, the code, the backups | Status.cmd |
 | Run another world | Stop Server.cmd, then Change Game Or World.cmd |
 
-Always stop it with Stop Server.cmd, or Stop server in the game's pause menu. Pulling the plug can lose up to 3 minutes.
+Always stop it with Stop Server.cmd, or **Stop server & Leave** in the game's pause menu. Pulling the plug can lose
+up to 3 minutes.
 
 ## Go back to a backup
 

@@ -69,7 +69,7 @@ Write-Host "== You need: the game ($Tag from the releases page) and the host fol
 Invoke-WebRequest "https://github.com/Owen-Silva/project-colony/releases/download/$Tag/ProjectColony-windows.zip" -OutFile "$GameDir\game.zip" -UseBasicParsing
 Expand-Archive "$GameDir\game.zip" $GameDir -Force; Remove-Item "$GameDir\game.zip"
 Step 'the zip has the game in it' (Test-Path $Exe) ((Get-ChildItem $GameDir | ForEach-Object Name) -join ', ')
-Step 'the zip has the host folder the guide talks about' (Test-Path (Join-Path $GameDir 'host'))
+Step 'the guide says where the host folder is' ((Test-Path (Join-Path $GameDir 'host')) -or (Get-Content (Join-Path $Kit 'HOST.md') -Raw) -match 'Source code \(zip\)')
 Copy-Item (Join-Path $Repo 'tools\host') $Kit -Recurse
 Step 'Status before anything is set up' ($true) (Click 'Status.cmd')
 Step 'Start Server before a world is made: says what to do' ((($s = Click 'Start Server.cmd' @(('"{0}"' -f $Exe)) 60)) -match 'Open the game, make a world') $s
