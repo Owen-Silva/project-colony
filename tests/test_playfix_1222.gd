@@ -243,3 +243,48 @@ func scene_test_a_friends_offer_is_told(t) -> void:
 	a.tick()
 	t.check(a.ui.button.unread == 0, "seen (%d)" % a.ui.button.unread)
 	D._end(w[4])
+
+# --- 4. "(all working)" while they sleep ---
+
+class Family extends RefCounted:
+	func can_work(p: Dictionary) -> bool:
+		return int(p.get("age", 0)) == 0
+
+class Town extends RefCounted:
+	var cit_host = RefCounted.new()
+	var families := Family.new()
+	var orders = null
+	var agents: Array = []
+	var storm_now := false
+	func population() -> int:
+		return agents.size()
+
+static func _folk(n: int, more: Dictionary) -> Array:
+	var out: Array = []
+	for i in n:
+		var p := {"id": 1, "b": 7, "gov": 0, "job": 1, "task": {}}
+		p.merge(more.duplicate(true), true)
+		out.append(p)
+	return out
+
+func test_people_line_says_who_sleeps_and_who_is_a_child(t) -> void:
+	var H = load("res://ui/colony_hud.gd")
+	var c := Town.new()
+	var bed := {"task": {"k": "shelter"}}
+	c.agents = _folk(6, bed) + _folk(4, {"age": 1}) + _folk(10, {})
+	var line: String = H.colonists_text(c, H.idle_parts(c))
+	t.check(line == "People 20 (6 asleep, 4 children)", "night: '%s'" % line)
+	c.agents = _folk(3, {}) + _folk(1, {"age": 1, "task": {"k": "shelter"}})
+	line = H.colonists_text(c, H.idle_parts(c))
+	t.check(line == "People 4 (1 child)", "a sleeping child counts once: '%s'" % line)
+	c.agents = _folk(3, {})
+	line = H.colonists_text(c, H.idle_parts(c))
+	t.check(line == "People 3 (all working)", "nobody left out: '%s'" % line)
+	c.agents = _folk(2, bed) + _folk(1, {"down": 1, "task": {"k": "shelter"}})
+	c.storm_now = true
+	line = H.colonists_text(c, H.idle_parts(c))
+	t.check(line == "People 3 (2 in shelter, 1 hurt)", "a storm by day: '%s'" % line)
+	c.storm_now = false
+	c.agents = _folk(12, bed) + _folk(14, {"age": 1}) + _folk(11, {"b": 0, "job": 0}) + _folk(12, {"b": 0, "gov": 1})
+	line = H.colonists_text(c, H.idle_parts(c))
+	t.check(line == "People 49 (12 unassigned, 11 resting, 12 asleep,\n14 children)", "too wide: two lines: '%s'" % line)
