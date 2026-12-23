@@ -208,6 +208,7 @@ var _join_at := 0                   # v021-mp-menu: client: when the connection 
 const CONNECT_MS := 10000           # ... no answer by then: "Timed out reaching the host."
 var _snap := {}                     # client: the snapshot header being received
 var _snap_buf := PackedByteArray()   # client: its chunks so far
+var _coming = null                  # client: that world being loaded: {box, th, sim, ds, i, t0, frames}, null = none
 var _host_wait: Array = []          # client: names the host says it waits for
 var _quiet := 0                     # srv-fin: client in a world: ms without a word from the host (_watch_host)
 var _quiet_at := -1                 # ... and when it was last counted (_ms(); -1 = not yet)
@@ -342,6 +343,8 @@ func tick(delta: float) -> void:
 		_poll_host()
 	elif role == "client":
 		_poll_client()
+		if _coming != null:
+			_coming_run()
 	if ls.sim != null and ls.stopped == "" and not idle():
 		var was: bool = ls.loading()
 		alpha = ls.advance(delta)
@@ -1900,6 +1903,10 @@ func _poll_client() -> void:
 			"desync_part":
 				_log("DESYNC PART %s %s" % [String(m.get("why", "")), JSON.stringify(m.get("info", {}))])
 			"snap":
+				if _coming != null:   # (never seen: a second world while the first is still loading) in order
+					_coming_run(true)
+					if _ended:
+						return
 				if not snap_ok(m):
 					_ws.close()
 					_end(T_BAD_SNAP)
@@ -1915,6 +1922,10 @@ func _poll_client() -> void:
 					_late = late
 					pings_changed.emit()
 			"desync":
+				if _coming != null:   # (the world it is about is in first)
+					_coming_run(true)
+					if _ended:
+						return
 				ls.stopped = String(m.get("why", "Desync"))   # (as Lockstep._stop: the run stops here)
 				push_warning("Lockstep stopped: " + ls.stopped)
 				_say(ls.stopped)
@@ -1924,7 +1935,7 @@ func _poll_client() -> void:
 		return
 	if st == WebSocketPeer.STATE_CLOSED and not _ended:
 		_log("connection closed: code %d '%s'" % [_ws.get_close_code(), _ws.get_close_reason()])
-		_end(close_why(_ws.get_close_code(), _ws.get_close_reason(), ls.sim != null, _srv))
+		_end(close_why(_ws.get_close_code(), _ws.get_close_reason(), ls.sim != null or _coming != null, _srv))
 	if not _ended:
 		_watch_host(heard)
 
@@ -1970,22 +1981,77 @@ static func snap_ok(m: Dictionary) -> bool:
 		and _num(m.get("raw")) >= 0 and _num(m.get("raw")) <= MAX_WORLD and _num(m.get("z")) >= 0 and _num(m.get("z")) <= MAX_WORLD
 
 const T_BAD_SNAP := "The host sent a world this game can not read."
+const JOIN_STEP_MS := 30             # a joiner sees no world yet: its frames load more at a time (else ls.step_ms)
 
 func _snap_chunk(pkt: PackedByteArray) -> void:
-	if _snap.is_empty():
+	if _snap.is_empty() or _coming != null:
 		return
 	_snap_buf.append_array(pkt)
 	if _snap_buf.size() < int(_snap.z):
 		return
-	var t0 := Time.get_ticks_msec()
-	var text: String = _snap_buf.decompress(int(_snap.raw), FileAccess.COMPRESSION_ZSTD).get_string_from_utf8()
+	_coming_start()
+
+# The host's world is loaded over several frames (lane join-hitch), as Lockstep's own round trip: a thread unpacks and
+# reads the text, then each tick loads parts of it (Sim.load_step, the order from_dict has). `_snap` stays set until it
+# is in, so for everything else here this is still the download: bundles wait in ls, the host's silence is not counted.
+func _coming_start() -> void:
+	var box := {"z": _snap_buf, "raw": int(_snap.raw)}
 	_snap_buf = PackedByteArray()
-	var s = Sim.new()
-	var err := SaveSystem.from_json(text, s)
-	_log("loaded the host's world in %d ms (%d KB)" % [Time.get_ticks_msec() - t0, text.length() / 1024])
-	if err != "":
-		_end("The world did not load: " + err)
-		return
+	_coming = {"box": box, "sim": null, "ds": {}, "i": 0, "t0": Time.get_ticks_msec(), "frames": 0}
+	if ls.spread:
+		var th := Thread.new()
+		if th.start(_coming_read.bind(box)) == OK:
+			_coming["th"] = th
+			return
+	_coming_read(box)                            # in one frame, here
+	_coming_run(true)
+
+## On the thread: only `box` is touched.
+static func _coming_read(box: Dictionary) -> void:
+	var text: String = (box.z as PackedByteArray).decompress(int(box.raw), FileAccess.COMPRESSION_ZSTD).get_string_from_utf8()
+	box.erase("z")
+	box["kb"] = text.length() / 1024
+	box["parsed"] = JSON.parse_string(text)
+
+## One frame of it: at least one part. now: all that is left of it.
+func _coming_run(now := false) -> void:
+	var t0 := Time.get_ticks_msec()
+	_coming.frames += 1
+	if _coming.has("th"):
+		if not now and _coming.th.is_alive():
+			return
+		_coming.th.wait_to_finish()
+		_coming.erase("th")
+	if _coming.sim == null:
+		var got: Array = SaveSystem.unpack(_coming.box.get("parsed"))
+		_coming.box.erase("parsed")
+		if got[0] != "":
+			_coming = null
+			_end("The world did not load: " + String(got[0]))
+			return
+		_coming.ds = got[1]
+		_coming.sim = Sim.new()
+	var most: int = JOIN_STEP_MS if ls.sim == null else ls.step_ms
+	while _coming.i >= 0:
+		_coming.i = _coming.i + 1 if _coming.sim.load_step(_coming.ds, _coming.i) else -1
+		if not now and (_coming.i < 0 or Time.get_ticks_msec() - t0 >= most):
+			return                               # (the view gets a frame of its own)
+	var c: Dictionary = _coming
+	_coming = null
+	_log("loaded the host's world in %d ms (%d KB, %d frames)" % [Time.get_ticks_msec() - int(c.t0), int(c.box.kb), int(c.frames)])
+	_snap_in(c.sim)
+
+func _coming_drop() -> void:
+	if _coming != null and _coming.has("th"):
+		_coming.th.wait_to_finish()
+	_coming = null
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _coming != null and _coming.has("th"):
+		_coming.th.wait_to_finish()              # freed without close(): never leave its thread behind
+
+## The host's world is loaded: into the game with it.
+func _snap_in(s) -> void:
 	if ls.sim != null:                 # a resync: the host's world replaces mine at my "rs" bundle (Lockstep.client_snap)
 		var u := int(_snap.u)
 		var roster: Dictionary = _snap.roster
@@ -2196,6 +2262,7 @@ static func _goods(res, n: int) -> String:
 
 func close() -> void:
 	ls.stop()
+	_coming_drop()
 	if _server != null:
 		_server.stop()
 		_server = null
@@ -2231,6 +2298,7 @@ func _end(why: String) -> void:
 	_say(why)
 	_log("session ended: " + why)
 	ls.stop()
+	_coming_drop()
 	ended.emit(why)
 
 func _update_line() -> void:
