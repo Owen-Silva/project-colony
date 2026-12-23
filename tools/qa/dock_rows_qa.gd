@@ -115,10 +115,15 @@ func _dock() -> void:
 		var top: float = dock.global_position.y
 		await shot("%s_calm" % at)
 		await storm(true)
+		await qa.until(func() -> bool: return dock.global_position.y > top, 15.0)   # a slow machine draws it late
+		await qa.wait(0.5)
 		ok("%s: the warning moves the list's top down" % at, dock.global_position.y > top, "%s to %s" % [top, dock.global_position.y])
 		ok("%s: warning opens, %s stays" % [at, row.name], row.global_position.y == y, "%s to %s" % [y, row.global_position.y])
 		await shot("%s_storm" % at)
 		await storm(false)
+		await qa.until(func() -> bool: return dock.global_position.y == top, 15.0)
+		await qa.wait(0.5)
+		ok("%s: the list's top is back" % at, dock.global_position.y == top, "%s, was %s" % [dock.global_position.y, top])
 		ok("%s: warning closes, %s stays" % [at, row.name], row.global_position.y == y and scroll.scroll_vertical == was,
 			"%s to %s, list %d to %d" % [y, row.global_position.y, was, scroll.scroll_vertical])
 	await qa.tap(KEY_ESCAPE)
