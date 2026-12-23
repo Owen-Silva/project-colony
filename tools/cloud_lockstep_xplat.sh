@@ -174,6 +174,16 @@
 #   replays ok on its parent 622c768c3 and differs from a237c87f4 on, with one and the same new hash there, at
 #   a442a6a8b, 71aa94869 and 65fb7d6ea (run 20261223-005728-a9752d). START=cit_town seed 11 60 min =
 #   fixture_cit_town_11 (end hash 1434599152, pop 37). recorder_match diff=0, script errors 0)
+#   Re-recorded 12-23 on lane/join-5b a72cba77d, town and cit_town (Linux and Windows replays gave the same new hashes,
+#   runs 20261223-202313-d81e7f, 20261223-202329-f8b5db; recorder_match diff=0 on both, script errors 0):
+#   - START=town seed 3 200 min (run 20261223-202346-5ce29b) = fixture_town_3 (end hash 243383673, pop 92), 185 of 200
+#     rows. Rule 36d39fe5d: night stalkers leave a hero alone for 30 s after a knock-out. Row 1 (tick 1800) differs only
+#     in hero_guard and the hero's health, rows 2 to 16 are the old ones, from tick 30600 the night creatures and the
+#     dice go another way; the player's 23 gather commands out of 50866 that aim 1 unit beside follow from that.
+#   - START=cit_town seed 11 60 min (run 20261223-202402-5bac57) = fixture_cit_town_11 (end hash 80659746, pop 37), only
+#     the last row (tick 108000). Rule 64d4f777c (entry.gd _clear_run): one quarter after the charter the entry pass
+#     waits at stage 1, where the last quarter's leftover numbers are no longer saved or hashed. Commands identical.
+#   survival, army and transport replayed ok unchanged.
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
