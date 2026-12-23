@@ -9,7 +9,8 @@ It takes about 10 minutes to set up.
   itself. On a laptop, closing the lid still does: set "closing the lid" to "Do nothing" in Power Options.
 - The game, the same version your friends have, **newer than v0.2.11**. With v0.2.11 or older, Stop Server, Restore
   Backup and the address do not work.
-- This `host` folder, copied anywhere on that PC (Documents is fine). It is not in the game's zip. Open the game's
+- This `host` folder, copied to its own place on that PC, like `C:\ColonyServer`. Not Documents or the Desktop: OneDrive
+  often copies those to the internet, and the logs in here hold the invite code. It is not in the game's zip. Open the game's
   releases page, and under the version you play download **Source code (zip)**. The folder is in it, under `tools`.
   Right-click the zip first, Properties, tick **Unblock**, OK, then unzip it. Else Windows asks about every file.
 
