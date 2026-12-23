@@ -217,10 +217,12 @@ func order(buyer_acct: int, g: int, qty: int, cat: int) -> int:
 		checkout(b, PackedInt64Array([got[0] * prices[g]]))
 	return got[0]
 
-## Queue a B2B bid (firm inputs, construction, government, export) for the next clear_b2b_hour (slot 2).
-func bid(buyer_acct: int, g: int, qty: int, cat: int) -> void:
+## Queue a B2B bid (firm inputs, construction, government, export) for the next clear_b2b_hour (slot 2). build-mats-2:
+## first = served before the bids that are not (its queued category carries BID_FIRST).
+const BID_FIRST := 8
+func bid(buyer_acct: int, g: int, qty: int, cat: int, first: bool = false) -> void:
 	if g >= 0 and g < DE.G and qty > 0 and g != DE.FREIGHT:
-		bq.append_array(PackedInt64Array([g, buyer_acct, qty, cat]))
+		bq.append_array(PackedInt64Array([g, buyer_acct, qty, cat + BID_FIRST if first else cat]))
 
 ## Units of g delivered to buyer_acct by cleared bids since the last call; clears the entry.
 func take_filled(buyer_acct: int, g: int) -> int:
@@ -261,12 +263,14 @@ func clear_b2b_hour(_h: int) -> void:
 		var buyers := PackedInt64Array()
 		var qty := PackedInt64Array()
 		var cats := PackedInt64Array()
+		var rush := false                    # some of these bids go first
 		var held := {}                       # I2: cash already promised by this buyer's earlier bids for g
 		for k in range(lo, hi):
 			var i: int = ord[k]
 			# Bidders sorted by account (ties keep queue order): proportional rationing favours the lower id.
 			var acct: int = queue[i + 1]
 			var want: int = queue[i + 2]
+			rush = rush or queue[i + 3] >= BID_FIRST
 			if acct != DE.ACC_GOV and acct != DE.ACC_FOREIGN and p > 0:      # _afford with the ledger cached
 				# Two bids of one buyer for one good (inputs + an expansion's materials) share its cash: each was
 				# capped at the whole balance, so one clear could sell it twice what it had (I2, hostile_3 s3 h462).
@@ -286,7 +290,14 @@ func clear_b2b_hour(_h: int) -> void:
 				buyers.insert(at, acct)
 				qty.insert(at, want)
 				cats.insert(at, queue[i + 3])
-		var got := clear_batch(g, buyers, qty, -1, cats)
+		var fq := PackedInt64Array()         # what each buyer's bid asks for ahead of the others
+		if rush:
+			fq = F.zeros(buyers.size())
+			for j in buyers.size():
+				if cats[j] >= BID_FIRST:
+					fq[j] = qty[j]
+					cats[j] -= BID_FIRST
+		var got := clear_batch(g, buyers, qty, -1, cats, fq)
 		for j in buyers.size():
 			if got[j] > 0:
 				_fill(buyers[j], g, got[j])
@@ -307,15 +318,29 @@ func _afford(acct: int, qty: int, unit: int) -> int:
 	var bal: int = econ().ledger.bal(acct)
 	return clampi(bal / unit, 0, qty)
 
+## `sold` units shared out: the first bids fq pro rata, what they leave to the rest pro rata.
+static func _ration(sold: int, qty: PackedInt64Array, fq: PackedInt64Array) -> PackedInt64Array:
+	var f: int = F.sum(fq)
+	if sold <= f:
+		return F.alloc_largest_remainder(sold, fq)
+	var rest := qty.duplicate()
+	for i in rest.size():
+		rest[i] -= fq[i]
+	var got := F.alloc_largest_remainder(sold - f, rest)
+	for i in got.size():
+		got[i] += fq[i]
+	return got
+
 ## Clear one good for a batch of buyers (ascending accounts) in category cat (or per-buyer cats when cat < 0).
 ## Rationing: largest remainder pro rata to qty; sellers drawn pro rata to their offers. Pays goods value only
 ## (checkout adds the household margin and tax). Returns units each buyer got.
-func clear_batch(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cat: int, cats: PackedInt64Array = PackedInt64Array()) -> PackedInt64Array:
+func clear_batch(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cat: int, cats: PackedInt64Array = PackedInt64Array(),
+		fq: PackedInt64Array = PackedInt64Array()) -> PackedInt64Array:
 	var nb := buyers.size()
 	var D := F.sum(qty)
 	var S: int = sup_tot[g]
 	var sold: int = mini(S, D)
-	var got: PackedInt64Array = qty.duplicate() if sold == D else F.alloc_largest_remainder(sold, qty)
+	var got: PackedInt64Array = qty.duplicate() if sold == D else (F.alloc_largest_remainder(sold, qty) if fq.is_empty() else _ration(sold, qty, fq))
 	ordered_d[g] += D
 	sold_d[g] += sold
 	for i in nb:

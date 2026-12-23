@@ -38,6 +38,13 @@ const MAKE_DO_H := 24
 const STALL_D := 8                  # no progress for 8 days while the payer cannot pay: given up (CREDIT_TIGHT)
 const QUEUE_D := 60                  # no progress for 60 days while it can (waiting for builders / materials): SHORTAGE
 const KEEP_DONE_H := 72              # finished / cancelled projects stay visible for status() this long
+## build-mats-2: while planks, cut stone or bricks are short, materials and builder-hours go first to the sites of those
+## who make them or build (new ones and upgrades), and to any site that has waited 3 days; then to all others as ever.
+const SITES_FIRST := true
+const FIRST_KINDS := ["sawmill", "quarry", "mason", "builder"]
+const FIRST_GOODS := ["planks", "cut_stone", "bricks"]
+const FIRST_SHORT_BP := 2500         # = entry.SHORT_SEEN_BP
+const FIRST_WAIT_H := 72             # no progress for this long: such a site is first too
 const MAT_HEADSTART_BP := 1000       # site work up to 10 % can start before any material arrives
 ## Material mix by zone (value shares, bp).
 const MAT_SPLIT := [[], [["planks", 6000], ["cut_stone", 4000]], [["planks", 6000], ["cut_stone", 4000]],
@@ -54,6 +61,8 @@ var crew_h_last := 0                 # builder-hours the crews added last hour
 var _bp := PackedInt64Array()        # base prices (static, cached)
 var _cg := -1                        # "constr" good
 var _si_builder := -1
+var _fg := PackedInt64Array()        # FIRST_GOODS as good indexes (static)
+var _rush := false                   # some sites go first this hour (set anew by every work_hour, never saved)
 var _mcache := {}                    # (si + 1) * 4096 + from * 64 + to -> materials list (lookup only, static)
 var _si_of := {}                     # building kind -> DE.SECTORS index (-1: not a sector), static
 
@@ -85,6 +94,7 @@ var _rb_done := PackedInt64Array()   # done_mh
 var _rb_max := PackedInt64Array()    # builder-hours it bids at most per hour (work_h / BID_SPREAD_H + 1)
 var _rb_row := {}                    # pid -> row
 const PY_SPAN := 1 << 24             # payer accounts stay below this
+const ROW_SPAN := 1 << 22            # and an hour's bids below this
 var _prune_at := NEVER               # first hour a finished / cancelled project is due to leave `projects`
 var _stall_at := NEVER               # no firm-owned project can have stalled before this hour
 
@@ -105,6 +115,8 @@ func reset() -> void:
 		_bp = Market.base_prices(DE.WAGE_LAB_START)
 		_cg = DE.good("constr")
 		_si_builder = DE.sector("builder")
+		for s: String in FIRST_GOODS:
+			_fg.append(DE.good(s))
 
 ## Queue a project for account owner_acct. materials = [[good, qty], ...]. Returns pid. Approved at once unless a
 ## planning minister holds office: then a private project waits for the permit (officials._planning_day decides,
@@ -285,6 +297,26 @@ func _row_sync(p: Dictionary) -> void:
 	_rb_done[i] = int(p.done_mh)
 	_rb_max[i] = wh / BID_SPREAD_H + 1
 
+## build-mats-2: a building material is short.
+func _mats_short(m) -> bool:
+	for g in _fg:
+		if m.short_bp[g] >= FIRST_SHORT_BP:
+			return true
+	return false
+
+## Site p is one of those that go first while a building material is short.
+func _is_first(p: Dictionary, h: int) -> bool:
+	return h - int(p.last_h) >= FIRST_WAIT_H or String(p.kind) in FIRST_KINDS
+
+## The same projects, those that go first ahead of the others, each group in its old order.
+func _firsts(ps: Array, h: int) -> Array:
+	var a: Array = []
+	var b: Array = []
+	for p in ps:
+		(a if _is_first(p, h) else b).append(p)
+	a.append_array(b)
+	return a
+
 ## Slot 4 every hour.
 func work_hour(h: int) -> void:
 	crew_h_last = 0
@@ -296,6 +328,7 @@ func work_hour(h: int) -> void:
 	var m = e.market
 	var fm = e.firms
 	var pc: int = maxi(1, m.prices[_cg])
+	_rush = SITES_FIRST and _mats_short(m)
 	# (1) Fills of last hour's bids, per payer once per good, shared in pid order up to each project's bid. A firm payer
 	# those bids overdrew enters distress first (I2).
 	_overdrawn(e)
@@ -360,7 +393,23 @@ func work_hour(h: int) -> void:
 	var nb_py := PackedInt64Array()
 	var nb_q := PackedInt64Array()
 	var lg = e.ledger
-	for i in _buy.size():
+	var nb := _buy.size()
+	var rows := PackedInt64Array()       # build-mats-2: the order of the rows when some go first (else row order)
+	var qs := PackedInt64Array()         # and what each row bid, so the lists below stay in pid order
+	var n1 := 0                          # how many of them go first
+	if _rush:
+		var rest := PackedInt64Array()
+		for i in nb:
+			if _is_first(_buy[i], h):
+				rows.append(i)
+			else:
+				rest.append(i)
+		n1 = rows.size()
+		rows.append_array(rest)
+		qs.resize(nb)
+		qs.fill(0)
+	for k in nb:
+		var i: int = rows[k] if _rush else k
 		if _rb_ok[i] == 0:
 			continue
 		var need_h: int = (_rb_top[i] - _rb_done[i] + 999) / 1000
@@ -378,12 +427,20 @@ func work_hour(h: int) -> void:
 		elif want > 0:
 			q = maxi(1, want / SHORT_BID_DIV)
 		if q > 0:
-			m.bid(py, _cg, q, DE.CAT_CONSTRUCTION)
+			m.bid(py, _cg, q, DE.CAT_CONSTRUCTION, k < n1)
 			_buy[i].bid_c = q
 			committed[py] = int(committed.get(py, 0)) + q * pc
+			if _rush:
+				qs[i] = q
+				continue
 			nb_pid.append(_rb_pid[i])
 			nb_py.append(py)
 			nb_q.append(q)
+	for i in qs.size():
+		if qs[i] > 0:
+			nb_pid.append(_rb_pid[i])
+			nb_py.append(_rb_py[i])
+			nb_q.append(qs[i])
 	if mat_turn:
 		var mb: Array = _matb[h % MAT_EVERY_H]
 		for p in mb:
@@ -490,6 +547,8 @@ func _take_constr(e, h: int) -> void:
 	keys.resize(nr)
 	for i in nr:
 		keys[i] = _cb_py[i] * PY_SPAN + i
+		if _rush and _by_pid.has(_cb_pid[i]) and not _is_first(_by_pid[_cb_pid[i]], h):
+			keys[i] += ROW_SPAN          # one payer's sites: those that go first take theirs first
 	keys.sort()
 	var pr: int = m.prices[_cg]
 	var cz := PackedInt64Array()
@@ -500,14 +559,14 @@ func _take_constr(e, h: int) -> void:
 		var any := _died.is_empty()
 		var k2 := k
 		while not any and k2 < nr and keys[k2] / PY_SPAN == py:
-			any = not _died.has(_cb_pid[keys[k2] % PY_SPAN])
+			any = not _died.has(_cb_pid[keys[k2] % ROW_SPAN])
 			k2 += 1
 		if any:                      # a payer whose bidders all died leaves its fills in the market (as before)
 			x = m.take_filled(py, _cg)
 			if x > 0 and py >= DE.ACC_FIRM:
 				e.firms.note_capex(py - DE.ACC_FIRM, x * pr)
 		while k < nr and keys[k] / PY_SPAN == py:
-			var i: int = keys[k] % PY_SPAN
+			var i: int = keys[k] % ROW_SPAN
 			k += 1
 			var pid: int = _cb_pid[i]
 			if not _died.is_empty() and _died.has(pid):
@@ -556,6 +615,8 @@ func _take_fills(e, h: int) -> void:
 			(groups[py] as Array).append(p)
 	for py in order:
 		var ps: Array = groups[py]
+		if _rush and ps.size() > 1:
+			ps = _firsts(ps, h)
 		var mixed := false
 		for p in ps:
 			mixed = mixed or int(p.owner) != py
@@ -596,6 +657,7 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 	var m = e.market
 	var pc: int = maxi(1, m.prices[_cg])
 	var bid := false
+	var first: bool = _rush and _is_first(p, h)
 	for mt in p.mats:
 		var g: int = int(mt[0])
 		var miss: int = int(mt[1]) - int(mt[2])
@@ -617,7 +679,7 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 					p.crew = n
 					e.firms.set_crew(own - DE.ACC_FIRM, n)
 			continue
-		m.bid(py, g, miss, DE.CAT_CONSTRUCTION)
+		m.bid(py, g, miss, DE.CAT_CONSTRUCTION, first)
 		mt[3] = miss
 		bid = true
 	return bid

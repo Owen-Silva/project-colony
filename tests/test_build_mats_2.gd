@@ -53,3 +53,123 @@ func test_build_mats_2_full_quarry_counts_the_shortage(t) -> void:
 	var s := _full(e, "sawmill")
 	var g2 := _judged(e, s, 6000, 1000)
 	t.check(g2 == [false, "low_return"], "a sawmill buys its logs: as before (%s)" % str(g2))
+
+## A stub town with no builder company selling hours, everything on offer withdrawn, and one site each of these kinds,
+## owned by companies with money, posted in this order: 720 builder-hours and 100 planks each. [econ, host, sites].
+static func _sites(seed: int, kinds: Array) -> Array:
+	var r: Array = EL.new()._new_econ(seed, 2000)
+	var e = r[0]
+	var fm = e.firms
+	var ps: Array = []
+	for kind: String in kinds:
+		var f := _full(e, kind)
+		e.ledger.transfer(OWN, DE.ACC_FIRM + f, 100 * e.market.prices[DE.good("planks")] * 2, DE.Tag.EQUITY_IN, DE.Cause.NONE)
+		var pid: int = e.construction.post(DE.ACC_FIRM + f, kind, -1, 720, [[DE.good("planks"), 100]])
+		ps.append(e.construction._find(pid))
+	for f in fm.n:
+		if fm.kind[f] == DE.sector("builder") and fm.status[f] == DE.FS_ACTIVE:
+			fm.status[f] = DE.FS_BUILDING
+	fm._dirty = true
+	for g: int in [DE.good("planks"), DE.good("constr")]:
+		_offer(e, g, 0)
+	return [e, r[1], ps]
+
+## Exactly n units of good g on offer, by the town's owners.
+static func _offer(e, g: int, n: int) -> void:
+	var m = e.market
+	m.sel[g] = PackedInt64Array()
+	m.selq[g] = PackedInt64Array()
+	m.sup_tot[g] = 0
+	if n > 0:
+		m._consign(OWN, g, n)
+
+## One bidding hour of the sites ps with this many builder-hours on offer: the builder-hours each asked for.
+static func _hours_asked(e, ps: Array, offer: int, short: int) -> Array:
+	e.market.short_bp[DE.good("planks")] = short
+	e.market.short_bp[DE.good("cut_stone")] = 0
+	e.market.short_bp[DE.good("bricks")] = 0
+	e.market.bq = PackedInt64Array()
+	_offer(e, DE.good("constr"), offer)
+	e.construction.work_hour(e.h)
+	var out: Array = []
+	for p in ps:
+		out.append(int(p.bid_c))
+	return out
+
+## The sites ask for their planks with n on offer, the market clears: [planks each got, builder-hours each got].
+static func _cleared(e, ps: Array, n: int) -> Array:
+	var con = e.construction
+	var pl := DE.good("planks")
+	for p in ps:
+		con._materials(e, p, int(p.owner), e.h)
+	_offer(e, pl, n)
+	e.market.clear_b2b_hour(e.h)
+	var a: Array = []
+	var b: Array = []
+	for p in ps:
+		a.append(e.market.take_filled(int(p.owner), pl))
+		b.append(e.market.take_filled(int(p.owner), DE.good("constr")))
+	return [a, b]
+
+func test_build_mats_2_supply_makers_first(t) -> void:
+	var r := _sites(32, ["bakery", "sawmill", "bakery"])
+	var e = r[0]
+	var ps: Array = r[2]
+	var one: int = 720 / 36 + 1
+	var ask := _hours_asked(e, ps, one, 6000)
+	t.check(ask == [one / 4, one, one / 4], "planks short, builders for one site: the sawmill's is booked in full (%s)" % str(ask))
+	var got := _cleared(e, ps, 110)
+	t.check(got[0] == [5, 100, 5], "110 planks: the sawmill's site gets all it asks for, the others share 10 (%s)" % str(got[0]))
+	t.check(got[1] == [0, one, 0], "and it gets the builder-hours (%s)" % str(got[1]))
+	r = _sites(32, ["bakery", "sawmill", "bakery"])
+	e = r[0]
+	ps = r[2]
+	ask = _hours_asked(e, ps, one, 2000)
+	t.check(ask == [one, one / 4, one / 4], "planks not short: first come, first served (%s)" % str(ask))
+	got = _cleared(e, ps, 150)
+	t.check(got[0] == [50, 50, 50], "and 150 planks are shared evenly (%s)" % str(got[0]))
+
+func test_build_mats_2_no_site_starves(t) -> void:
+	var r := _sites(33, ["bakery", "bakery", "sawmill"])
+	var e = r[0]
+	var ps: Array = r[2]
+	var one: int = 720 / 36 + 1
+	ps[1].last_h = e.h - 3 * H + 1
+	var ask := _hours_asked(e, ps, one, 6000)
+	t.check(ask == [one / 4, one / 4, one], "it waited 3 days less an hour: not yet first (%s)" % str(ask))
+	ps[1].last_h = e.h - 3 * H
+	ask = _hours_asked(e, ps, one, 6000)
+	t.check(ask == [one / 4, one, one / 4], "a bakery's site that waited 3 days is first too (%s)" % str(ask))
+	var got := _cleared(e, ps, 100)
+	t.check(got[0] == [0, 50, 50], "and shares the planks with the sawmill's (%s)" % str(got[0]))
+
+## One hour of a town kept short of building materials.
+static func _short_hour(e, host, i: int) -> void:
+	for g: String in ["planks", "cut_stone", "bricks"]:
+		e.market.short_bp[DE.good(g)] = 6000
+	e.market._consign(OWN, DE.good("constr"), 9)
+	if i % 7 == 0:
+		e.market._consign(OWN, DE.good("planks"), 3)
+	e.hour(host)
+
+func test_build_mats_2_reload_goes_on_the_same(t) -> void:
+	var kinds := ["bakery", "sawmill", "bakery", "quarry"]
+	var r := _sites(34, kinds)
+	var r2 := _sites(34, kinds)
+	var a = r[0]
+	var b = r2[0]
+	var ps: Array = r[2]
+	var rushed := 0
+	var apart := -1
+	for i in 5 * H:
+		if i % 11 == 5:                      # saved and loaded with bids out
+			b = EL.new()._reload(b)
+		_short_hour(a, r[1], i)
+		_short_hour(b, r2[1], i)
+		rushed += int(a.construction._rush)
+		if apart < 0 and a.state_hash() != b.state_hash():
+			apart = i
+	t.check(apart < 0, "a game loaded every 11 hours stays equal to the one that ran on (apart at hour %d)" % apart)
+	t.check(rushed > 4 * H, "some sites went first in %d hours" % rushed)
+	t.check(int(ps[1].done_mh) > int(ps[0].done_mh), "the sawmill's site is ahead of the first bakery's (%d, %d)" % [int(ps[1].done_mh), int(ps[0].done_mh)])
+	t.check(a.check_invariants().is_empty(), "invariants: %s" % str(a.check_invariants()))
