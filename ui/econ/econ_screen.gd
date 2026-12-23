@@ -16,6 +16,7 @@ extends CanvasLayer
 signal command(cmd: Dictionary)
 signal closed
 
+const NoColony = preload("res://ui/no_colony.gd")   # lane space2: the one line for a player with no colony
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
@@ -298,12 +299,18 @@ func _process(delta: float) -> void:
 func _poll() -> void:
 	polls += 1
 	_poll_people()
+	var box := panel.get_child(0) as Container
+	var none: bool = source.sim != null and UiApi.my_colony(source.sim) == null
+	if not none:
+		NoColony.cover(box, false, 1, panel)
 	var s := source.snapshot()
 	if not is_same(s, _snap):
 		_snap = s
 		for id in pages:
 			_stale[id] = true
 		_apply_snapshot()
+	if none:
+		NoColony.cover(box, true, 1, panel)
 	source.drain_refusals()   # only officials' own commands are refused now; nothing to offer
 	_drain_overrules()
 
