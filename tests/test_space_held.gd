@@ -1,0 +1,218 @@
+extends RefCounted
+## Lane join-6: a town a player took and keeps (sim/civs/held_towns.gd) on a planet that is not home: orders from afar,
+## a ban, a planet that sleeps with a rising owed or a choice open, and a load while its owner is somewhere else.
+
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Universe = preload("res://sim/space/universe.gd")
+const Rest = preload("res://sim/space/rest.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
+const Held = preload("res://sim/civs/held_towns.gd")
+const TownFight = preload("res://sim/civs/town_fight.gd")
+const F = preload("res://tests/test_space_flights.gd")
+const Z = preload("res://tests/test_space_rest.gd")
+const TF = preload("res://tests/test_town_fight.gd")
+const TW = preload("res://tests/test_civ_war.gd")
+
+# --- Helpers ---------------------------------------------------------------------------------------------------------
+
+## A town of planet `id` belongs to player `pid` now, at peace with everybody. -> its id
+static func _hold(t, u, id: int, pid: int) -> int:
+	var s = u.bodies[id]
+	if s.diplo == null:
+		s.diplo = Diplo.new()
+	s.diplo.opened |= 1
+	for cid: int in s.civs.civ_ids():
+		s.players[0].trade.meet(s, cid, "test")
+		if s.civs.life.alive(cid) and s.civs.civs[cid].settlements.size() > 1:
+			var sid: int = s.civs.civs[cid].settlements[1]
+			s.held_towns._take(s, sid, pid, s.tick, 0)
+			return sid
+	t.check(false, "setup: a civ with two towns on planet %d" % id)
+	return -1
+
+## Steps until planet `id` is awake (or asleep). -> did it happen?
+static func _until(u, id: int, awake: bool, most := 400) -> bool:
+	for i in most:
+		if u.awake(id) == awake:
+			return true
+		u.step()
+	return u.awake(id) == awake
+
+static func _ban(u, pid: int) -> void:
+	F._do(u, Commands.towns_home(0, pid), -1)
+
+static func _held_there(u, id: int, sid: int) -> bool:
+	return u.bodies[id].held_towns.rows.has(sid)
+
+## Player 0 has a colony on the other planet without the shield of a new one; his hero is at home. -> [universe, planet]
+static func _setup() -> Array:
+	var g := Z._away()
+	g[0].bodies[g[1]].raids.reprotect(0, -10 * Defs.DAY_TICKS)
+	return g
+
+# --- The tests -------------------------------------------------------------------------------------------------------
+
+## The town does what he says, wherever his hero is: now if its planet is awake, else once, when it has woken.
+func test_held_orders_from_afar(t) -> void:
+	var g := _setup()
+	var u = g[0]
+	var to: int = g[1]
+	var sid := _hold(t, u, to, 0)
+	if sid < 0:
+		return
+	t.check(not u.bodies[to].players[0].present and u.where(0) == 0, "setup: his hero is at home")
+	F._do(u, Commands.held_town(0, "tax", sid, Held.Tax.FULL), 1, to)
+	t.check(int(u.bodies[to].held_towns.rows[sid].tax) == Held.Tax.LIGHT, "not for somebody else")
+	F._do(u, Commands.held_town(0, "tax", sid, Held.Tax.FULL), 0, to)
+	t.check(int(u.bodies[to].held_towns.rows[sid].tax) == Held.Tax.FULL, "full tax, said from home")
+	t.check(_until(u, to, false), "it sleeps: '%s'" % Rest.why_awake(u, to))
+	if u.awake(to):
+		return
+	F._do(u, Commands.held_town(0, "tax", sid, Held.Tax.NONE), 0, to)
+	F._do(u, Commands.held_town(0, "back", sid), 0, to)
+	t.check(u.asleep(to) and (u.naps[to].held as Array).size() == 2, "two orders wait")
+	var two := Z._reload(u)
+	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "saved with them (%s)" % two[0])
+	for w in [u, two[1]]:
+		t.check(_until(w, to, true), "they wake it")
+		w.step()
+		t.check(not _held_there(w, to, sid), "the town went home")
+		Z._steps(w, Rest.LOOK)
+		t.check(TW._news(w.bodies[to], "You gave ") == 1, "once")
+	t.check(F._hash(two[1]) == F._hash(u), "the same on both")
+
+## The host banned Sam: the towns he holds go home on every planet, awake or asleep, and nobody else's do.
+func test_held_a_ban_reaches_every_planet(t) -> void:
+	var g := _setup()
+	var u = g[0]
+	var to: int = g[1]
+	var at_home := _hold(t, u, 0, 1)
+	var there := _hold(t, u, to, 1)
+	if at_home < 0 or there < 0:
+		return
+	_ban(u, 1)
+	t.check(not _held_there(u, 0, at_home), "at home")
+	t.check(not _held_there(u, to, there), "and on the other planet")
+	# The same with that planet asleep, and a town of player 0 beside it.
+	there = _hold(t, u, to, 1)
+	var mine := _hold(t, u, to, 0)
+	if there < 0 or mine < 0:
+		return
+	t.check(_until(u, to, false), "it sleeps: '%s'" % Rest.why_awake(u, to))
+	if u.awake(to):
+		return
+	var h: int = u.space_hash()
+	for pid in [0, -1, 7]:
+		_ban(u, pid)
+	t.check(u.space_hash() == h, "a ban of nobody changes nothing")
+	_ban(u, 1)
+	t.check(u.space_hash() != h and u.asleep(to), "it is in the hash, and nobody wakes for it")
+	h = u.space_hash()
+	_ban(u, 1)
+	t.check(u.space_hash() == h, "twice is once")
+	var two := Z._reload(u)
+	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "saved asleep (%s)" % two[0])
+	for w in [u, two[1]]:
+		F._do(w, Z._order(to, true), 0, to)
+		t.check(_until(w, to, true), "his own order wakes it")
+		t.check(not _held_there(w, to, there) and _held_there(w, to, mine), "Sam's town went home, not the other one")
+		Z._steps(w, Rest.LOOK)
+	t.check(F._hash(two[1]) == F._hash(u), "the same on both")
+
+func test_held_a_bad_ban_in_a_save_is_refused(t) -> void:
+	var g := _setup()
+	var u = g[0]
+	t.check(_until(u, g[1], false), "it sleeps")
+	if u.awake(g[1]):
+		return
+	t.check(not SaveSystem.to_json(u, 1).contains("\"home\":[]"), "nothing of it in a save without a ban")
+	_ban(u, 1)
+	var good := SaveSystem.to_json(u, 1)
+	t.check(SaveSystem.from_json(good, Universe.new()) == "", "a sound one loads")
+	for bad in [5, null, ["x"], [0.5], [64], [-1], [1, 1], [2, 1]]:
+		var d: Dictionary = JSON.parse_string(good)
+		d.sim.space.naps[0][1]["home"] = bad
+		t.check(SaveSystem.from_json(JSON.stringify(d), Universe.new()) != "", "refused: %s" % [bad])
+
+## Nothing is lost, doubled or happens while the planet sleeps: the row and the open choice are as they were.
+func test_held_sleeping_moves_nothing(t) -> void:
+	var g := _setup()
+	var u = g[0]
+	var to: int = g[1]
+	var cid := Z._quarrel(u, to, true)
+	var s = u.bodies[to]
+	var sid := _hold(t, u, to, 0)
+	if sid < 0:
+		return
+	s.held_towns.rows[sid].clock = Defs.DAY_TICKS - 60    # a tax day is almost due
+	s.held_towns.on_fall(s, s.civs.civs[cid].settlements[0], cid, 0, false, 0)
+	u.enqueue_net(Commands.player_offline(0, 0))
+	u.step()
+	var row := str(s.held_towns.rows[sid])
+	t.check(_until(u, to, false), "he left the game: it sleeps: '%s'" % Rest.why_awake(u, to))
+	if u.awake(to):
+		return
+	var asks: int = s.held_towns.asks.size()
+	var left: int = int(s.held_towns.asks.values()[0].until) - s.tick if asks > 0 else 0
+	t.check(asks == 1 and left > Defs.DAY_TICKS / 2, "the choice is open (%d ticks)" % left)
+	var two := Z._reload(u)
+	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "saved asleep (%s)" % two[0])
+	for w in [u, two[1]]:
+		Z._steps(w, 5 * Rest.LOOK)
+		w.enqueue_net(Commands.player_online(0, 0))
+		t.check(_until(w, to, true), "he is back and the war wakes it")
+		if w.asleep(to):
+			return
+		var b = w.bodies[to]
+		t.check(str(b.held_towns.rows[sid]) == row, "as it was: %s, not %s" % [b.held_towns.rows[sid], row])
+		t.check(b.held_towns.asks.size() == 1 and int(b.held_towns.asks.values()[0].until) - b.tick == left, "the choice is open as long as before")
+		Z._steps(w, 3 * Held.PASS_TICKS)
+		t.check(int(b.held_towns.rows[sid].days) == 1, "and one day goes by, not more: %s" % b.held_towns.rows[sid])
+	t.check(F._hash(two[1]) == F._hash(u), "the same on both")
+
+## A rising with its owner on another planet: it goes on without his hero, is the same after a load, and waits for him
+## when he leaves the game, also over a sleep.
+func test_held_a_rising_while_he_is_elsewhere(t) -> void:
+	var g := _setup()
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	var sid := _hold(t, u, to, 0)
+	if sid < 0:
+		return
+	var town: String = s.civs.sets[sid].name
+	var mid := TownFight._plaza_mid(s.civs.layout(sid))
+	TF._troops(s, 24, mid[0], mid[1])
+	s.held_towns._rise(s, s.held_towns.rows[sid], 5, s.tick)
+	t.check(int(s.held_towns.rows[sid].rise) != 0 and s.town_fight.fighting(sid), "they rise")
+	var two := Z._reload(u)
+	var v = two[1]
+	t.check(two[0] == "" and F._hash(v) == F._hash(u), "loaded in the middle (%s)%s" % [two[0], TF._unlike(s, v.bodies[to])])
+	for n in [1, 29, 60]:
+		Z._steps(u, n)
+		Z._steps(v, n)
+		t.check(F._hash(v) == F._hash(u), "it goes on the same after %d more%s" % [n, TF._unlike(s, v.bodies[to])])
+	t.check(u.awake(to) and int(s.held_towns.rows[sid].rise) != 0, "it goes on while his hero is at home: '%s'" % Rest.why_awake(u, to))
+	if int(s.held_towns.rows[sid].rise) == 0:
+		return
+	u.enqueue_net(Commands.player_offline(0, 0))
+	t.check(_until(u, to, false, 4 * Rest.LOOK + 5400), "he left the game: it sleeps: '%s'" % Rest.why_awake(u, to))
+	if u.awake(to):
+		return
+	t.check(Held.owed(s.held_towns.rows[sid]), "the rising is owed: %s" % s.held_towns.rows[sid])
+	two = Z._reload(u)
+	v = two[1]
+	t.check(two[0] == "" and F._hash(v) == F._hash(u), "saved asleep (%s)" % two[0])
+	for w in [u, v]:
+		w.enqueue_net(Commands.player_online(0, 0))
+		w.step()
+		F._do(w, Z._order(to, true), 0, to)
+		t.check(_until(w, to, true), "his order wakes it")
+		if w.asleep(to):
+			return
+		t.check(Held.owed(w.bodies[to].held_towns.rows[sid]), "still owed")
+		Z._steps(w, 4 * Held.PASS_TICKS)
+		t.check(TW._news(w.bodies[to], "The people of %s will rise again" % town) == 1, "he is told, once")
+	t.check(F._hash(v) == F._hash(u), "the same on both")
