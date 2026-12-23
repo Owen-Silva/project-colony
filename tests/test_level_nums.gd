@@ -384,6 +384,11 @@ func test_level_nums_screens_by_level(t) -> void:
 	t.check(hb != null and c.cit != null, "a level 3 home")
 	if hb == null or c.cit == null:
 		return
+	for i in 5:
+		s.step()          # the first families form in the first steps
+	t.check(UiApi.family_ids(s).size() > 0, "the town has families")
+	if UiApi.family_ids(s).is_empty():
+		return
 	var fam: int = UiApi.family_ids(s)[0]
 	c.cit._set_owner(int(hb.id), fam)
 	c.cit.hh.home[fam] = int(hb.id)

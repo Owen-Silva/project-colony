@@ -35,6 +35,12 @@ func _run() -> void:
 	for lv in [3, 4, 5]:
 		stores.append(lib._grown(s, "warehouse", lv))
 	var mills := [lib._grown(s, "sawmill", 1), lib._grown(s, "sawmill", 4)]
+	for i in 5:
+		s.step()          # the first families form in the first steps
+	if UiApi.family_ids(s).is_empty():
+		print("LNSHOTS FAIL no families")
+		quit(1)
+		return
 	var fam: int = UiApi.family_ids(s)[0]
 	for lv in [5, 3, 4]:
 		var h = lib._grown(s, "stone_house", lv)
