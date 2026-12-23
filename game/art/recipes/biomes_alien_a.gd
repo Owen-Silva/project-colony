@@ -141,6 +141,8 @@ static func _build_fungal(s, seed: int) -> void:
 		Kit.add(s, w + "tuft%d" % v, _fg_tuft(v))
 	for v in 3:
 		Kit.add(s, w + "flower%d" % v, _fg_flower(v))
+	for v in 2:
+		Kit.add(s, w + "stump/%d" % v, _fg_stump(v, seed + 14240 + v * 7))
 	Kit.add(s, w + "bush/berries", _fg_bush(seed + 14300, true))
 	Kit.add(s, w + "bush/picked", _fg_bush(seed + 14300, false))
 
@@ -262,6 +264,14 @@ static func _fg_low(v: int, ramp: Array, sd: int) -> Dictionary:
 	_fg_small(c, 30.0 + 10.0 * s, 37, 5.0, 5.0, ramp, sd + 3)
 	Kit.dusk(c, 24, [FSTALK, FGILL, ramp])
 	return Kit.fin(c, Vector2i(30, 36), Kit.SWAY, 0, [13.0, 5.5, 2.0, 0.0])
+
+## What is left of a felled one: the foot of the stalk, pale and spongy where it was cut; the second has a new cap.
+static func _fg_stump(v: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 44)
+	Kit.stub(c, 22.0, 32, 6.4 + v * 0.8, 8 - v, FSTALK, [FSTALK[4], FSTALK[3], FGILL[2]], sd)
+	if v == 1:
+		_fg_small(c, 32.0, 33, 5.0, 4.6, FCAP, sd + 1)
+	return Kit.fin(c, Vector2i(22, 32), 0, 0, [9.0, 4.0, 1.5, 0.5])
 
 ## Bell: a tall narrow cap hanging low over its stalk, a torn hem.
 static func _fg_bell(v: int, sd: int) -> Dictionary:
@@ -537,6 +547,8 @@ static func _build_crystal(s, seed: int) -> void:
 		Kit.add(s, w + "boulder%d" % v, _cr_boulder(v, seed + 15200 + v * 7))
 		Kit.add(s, w + "tuft%d" % v, _cr_tuft(v))
 		Kit.add(s, w + "flower%d" % v, _cr_flower(v))
+	for v in 2:
+		Kit.add(s, w + "stump/%d" % v, _cr_stump(v, seed + 15240 + v * 7))
 	Kit.add(s, w + "bush/berries", _cr_bush(seed + 15300, true))
 	Kit.add(s, w + "bush/picked", _cr_bush(seed + 15300, false))
 
@@ -678,6 +690,26 @@ static func _cr_fan(v: int, sd: int) -> Dictionary:
 	Kit.dusk(c, int(gy) - 18, [CSEA])
 	Kit.rubble(c, cx, gy + 2, [[-10.0, 0.0, 5.0, 3.8], [10.0, 0.0, 5.0, 3.6]], sd + 20, CSMOKE)
 	return Kit.fin(c, Vector2i(50, 81), Kit.SWAY, 0, [15.0, 6.0, 3.0, 0.0])
+
+## What is left of a felled one: the foot of the prism, snapped off on a slant, in its own splinters.
+static func _cr_stump(v: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 44)
+	var s := 1.0 if v == 0 else -1.0
+	var cx := 23.5
+	var gy := 32
+	var L := Px.img(48, 44)
+	for x in range(16, 32):
+		var u := (x + 0.5 - cx - 0.5) / 8.0
+		var up := 8.0 + 3.5 * u * s                               # the break climbs to one side
+		var back := 4.0 * (1.0 - absf(u)) + 1.0                    # how deep the broken face reads
+		var i := 3 if u < -0.35 else (2 if u < 0.4 else 1)
+		for y in range(roundi(gy - up - back), gy + 1 - int(absf(u) > 0.8)):
+			var face := y < roundi(gy - up)
+			var rim := y == roundi(gy - up)
+			L.set_pixel(x, y, CVIO[5] if rim and u < 0.3 else ((CVIO[4] if u * s < 0.2 else CVIO[3]) if face or rim else CVIO[i - int(y >= gy - 1)]))
+	Kit.on(c, L, P.INK_SOFT)
+	Kit.rubble(c, cx, 33.0, [[-9.0 * s, 0.0, 3.6, 2.8], [9.5 * s, 1.0, 3.0, 2.4]], sd + 1, CSMOKE)
+	return Kit.fin(c, Vector2i(24, 32), 0, 0, [10.0, 4.2, 1.5, 0.5])
 
 static func _cr_boulder(v: int, sd: int) -> Dictionary:
 	var c := Px.img(60, 48)

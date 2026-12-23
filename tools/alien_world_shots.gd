@@ -4,7 +4,8 @@ extends "res://tools/biomes_shots.gd"
 ## a shore and a cliff foot. The planet comes in the way a saved one does (params in the save text), as
 ## tests/test_space_worldgen.gd does it. Cloud: tools/cloud_alien_world.sh.
 ##   godot --path . --resolution 1920x1080 --rendering-driver opengl3 -s tools/alien_world_shots.gd -- --no-title --out=shots --biomes=14,15
-## Optional: --pal=f,g,w (a colour variant), --panel (the build panel open, town by day), --seed=77.
+## Optional: --fell (only: every other tree round the wood spot felled, goods on the ground, by day and by night),
+## --pal=f,g,w (a colour variant), --panel (the build panel open, town by day), --seed=77.
 ## Ends with "ALIENWORLD shots: N, errors: E".
 
 const SaveSystem = preload("res://sim/save_system.gd")
@@ -19,6 +20,7 @@ const NIGHT := Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2
 var biomes: Array = [14, 15, 17, 18, 26]
 var pal := 0
 var with_panel := false
+var with_fell := false
 var world_seed := 77
 var _hold := NOON
 
@@ -37,6 +39,8 @@ func _initialize() -> void:
 			world_seed = int(a.substr(7))
 		elif a == "--panel":
 			with_panel = true
+		elif a == "--fell":
+			with_fell = true
 	for b in biomes:
 		_q.append({"planet": b})
 
@@ -81,11 +85,37 @@ func _process(d: float) -> bool:
 		_hold = _q[0]["time"]
 		_q.pop_front()
 		return false
+	if not _q.is_empty() and _q[0].has("fell"):
+		_fell(main.sim, _q.pop_front()["fell"])
+		return false
 	if not _q.is_empty() and _q[0].has("open"):
 		_q.pop_front()
 		main.open_build()
 		return false
 	return super._process(d)
+
+## Fell the wood in a chequer round a tile, lay logs, stone and food on the ground there and bring six people.
+func _fell(s, at: Vector2i) -> void:
+	var n := 0
+	for oy in range(-6, 7):
+		for ox in range(-10, 11):
+			if (ox + oy) & 1 and s.world.tile(at.x + ox, at.y + oy) == Defs.Terrain.FOREST:
+				s.world.set_tile(at.x + ox, at.y + oy, Defs.Terrain.STUMP)
+				n += 1
+	var hero := _passable_near(s, at)
+	for q in [[Defs.Res.LOGS, Vector2i(3, -1)], [Defs.Res.STONE, Vector2i(-3, 1)], [Defs.Res.FOOD, Vector2i(2, 3)]]:
+		s.colony.ground.drop(s.colony, q[0], 5, hero + q[1])
+	var people := 0
+	for a in s.colony.agents:
+		if people >= 6:
+			break
+		var p := _passable_near(s, hero + Vector2i(-5 + people * 2, -3 + (people % 3) * 3))
+		a.x = posmod(p.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+		a.y = p.y * Defs.SUB + Defs.SUB / 2
+		a.px = a.x
+		a.py = a.y
+		people += 1
+	print("ALIENWORLD felled %d trees, %d people there" % [n, people])
 
 ## Places to look at: the town, the thickest wood within reach, a shore, the foot of a cliff.
 func _spots(s, b: int) -> Array:
@@ -132,6 +162,10 @@ func _spots(s, b: int) -> Array:
 			{"time": NIGHT}, {"spot": wood, "zoom": 1.0, "tag": k + "_wild_night"}, {"time": NOON}])
 	else:
 		print("ALIENWORLD %s: no wood found" % k)
+	if with_fell:
+		var at := wood if wood.x >= 0 else home
+		return [{"time": NOON}, {"fell": at}, {"spot": at, "zoom": 2.0, "tag": k + "_fell_day"}, {"time": NIGHT}, {"fell": at},
+			{"spot": at, "zoom": 2.0, "tag": k + "_fell_night"}, {"spot": at, "zoom": 1.0, "tag": k + "_fell_night"}, {"time": NOON}]
 	for q in [[shore, "_shore"], [cliff, "_cliff"]]:
 		if q[0].x >= 0:
 			r.append({"spot": q[0], "zoom": 2.0, "tag": k + q[1]})

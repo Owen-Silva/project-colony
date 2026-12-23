@@ -288,10 +288,47 @@ func test_alien_planet_species(t) -> void:
 			var row: int = p.row_of[b]
 			t.check(row > 0 and p.baked[row], "%s: no baked row" % k)
 			var sp: Dictionary = p.species[row]
-			for c: String in ["tree", "boulder", "tuft", "flower", "bush"]:
+			for c: String in ["tree", "boulder", "stump", "tuft", "flower", "bush"]:
 				t.check(not (sp[c] as Array).is_empty(), "%s: no %s" % [k, c])
 				for n: String in sp[c]:
 					t.check(n.begins_with("bio/%s/" % k), "%s: %s is drawn as %s" % [k, c, n])
+	Bake.reset()
+
+## Every name the object layer can ask for on a strange planet (each tile of the 128 x 128 wood mix, and every list) is
+## in the packed art set with a picture in it: a missing one would be a hole in the world, as _put draws nothing.
+func test_alien_every_word_has_a_picture(t) -> void:
+	for W in RECIPES:
+		for b: int in W.IDS:
+			var k: String = W.IDS[b]
+			var p = Bake.planet(PackedByteArray([b]))
+			var set = Art.get_set()
+			var sp: Dictionary = p.species[p.row_of[b]]
+			var ask := {}
+			var n := 1 << Bake.WOOD_BITS
+			for y in n:
+				for x in n:
+					ask[Bake.tree_at(sp, x, y, Px.hash3(x, y, 99))] = true
+			t.check(sp.has("wood") and (sp.wood as Array).size() == 5, "%s: its wood has no classes" % k)
+			for l: Array in sp.get("wood", []):
+				t.check(not l.is_empty(), "%s: an empty class in its wood" % k)
+				for w: String in l:
+					ask[w] = true
+			for c: String in ["tree", "bush", "boulder", "stump", "tuft", "flower"]:
+				t.check(sp.has(c) and not (sp[c] as Array).is_empty(), "%s: no %s" % [k, c])
+				for w: String in sp.get(c, []):
+					ask[w] = true
+			t.check((sp.bush as Array).size() == 2, "%s: bush needs berries and picked, has %s" % [k, sp.bush])
+			var ol = ObjectLayer.new()
+			ol.art = set
+			ol._sync_planet()
+			for w: String in ask:
+				t.check(set.regions.has(w) and set.origins.has(w), "%s asks for %s: not in the art set" % [k, w])
+				t.check(ol._spr.has(w), "%s asks for %s: the object layer does not know it" % [k, w])
+				t.check(set.images.has(w) and set.images[w].get_used_rect().has_area(), "%s asks for %s: an empty picture" % [k, w])
+				if set.regions.has(w):
+					t.check(Rect2i(set.regions[w]).size == set.images[w].get_size(), "%s: %s is packed at the wrong size" % [k, w])
+			print("ALIENWORDS %s: %d names, all drawn" % [k, ask.size()])
+			ol.free()
 	Bake.reset()
 
 ## A strange wood is composed: a leading kind on about 65 of 100 tiles, a second in clumps on about 25, a rare one on
