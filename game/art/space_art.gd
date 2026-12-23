@@ -143,7 +143,7 @@ static func anchors(n: String) -> Dictionary:
 static func lights(n: String) -> Array:
 	match base_of(n):
 		"pad":
-			return [[Vector2i(-60, -96), 2.6, 0.75], [Vector2i(-64, -44), 2.2, 0.7], [Vector2i(64, -44), 2.2, 0.7]]
+			return [[Vector2i(-60, -90), 3.2, 0.9], [Vector2i(-70, -44), 3.0, 0.9], [Vector2i(70, -44), 3.0, 0.9]]
 		"pad.start":
 			return [[Vector2i(0, -44), 4.0, 0.9]]
 		"pad.launch":
@@ -155,23 +155,23 @@ static func lights(n: String) -> Array:
 		"rocket", "rocket.down":
 			return [[Vector2i(0, -126), 1.6, 0.4]]
 		"lander":
-			return [[Vector2i(0, -50), 1.6, 0.5]]
+			return [[Vector2i(0, -40), 2.6, 0.8]]
 		"lander.open", "lander.unload":
-			return [[Vector2i(0, -20), 2.4, 0.8]]
+			return [[Vector2i(0, -10), 3.2, 1.0]]
 		"lander.flame":
 			return [[Vector2i(0, 14), 3.0, 0.9]]
 		"landpad":
-			return [[Vector2i(-38, -14), 1.5, 0.5], [Vector2i(38, -14), 1.5, 0.5]]
+			return [[Vector2i(-38, -14), 2.0, 0.75], [Vector2i(38, -14), 2.0, 0.75]]
 		"home.a":
-			return [[Vector2i(4, -20), 2.0, 0.7]]
+			return [[Vector2i(8, -10), 3.0, 0.95]]
 		"home.b":
-			return [[Vector2i(0, -20), 2.0, 0.7]]
+			return [[Vector2i(0, -10), 3.0, 0.95]]
 		"greenhouse":
-			return [[Vector2i(0, -30), 2.6, 0.6]]
+			return [[Vector2i(0, -20), 3.6, 0.9]]
 		"drill.ice", "drill.ore":
-			return [[Vector2i(-30, -22), 2.0, 0.7]]
+			return [[Vector2i(-30, -12), 2.8, 0.95]]
 		"store":
-			return [[Vector2i(-6, -16), 2.4, 0.75]]
+			return [[Vector2i(-6, -8), 3.4, 1.0]]
 	return []
 
 ## Everything into one art set (the shape of the other recipes): "space/<name>", its ".shadow", people as walks.
@@ -283,7 +283,7 @@ static func make_shadow(b: String) -> Dictionary:
 		"home.a":
 			_sh_box(sh, 14, 76, o.y + 1, 44, 0, 44)
 			_sh_box(sh, 22, 68, o.y - 6, 30, 44, 60)
-			_sh_disc(sh, 14.0, f - 14.0, 8.0, 5.0, 0)
+			_sh_disc(sh, 11.0, f - 13.0, 8.0, 5.0, 0)
 			_sh_box(sh, 45, 71, o.y + 2, 10, 0, 30)
 		"home.b":
 			_sh_dome(sh, x, f + 1.0, 33.0, 16.0, 14, 62)
@@ -629,11 +629,16 @@ static func _rocket(down: bool) -> Image:
 			_poly(fl, [cx + s * 20, fy - 140, cx + s * 38, fy - 153, cx + s * 40, fy - 149, cx + s * 22, fy - 133], STEEL[3 if s < 0 else 2])
 			Px.line(fl, cx + s * 21, fy - 139, cx + s * 38, fy - 152, STEEL[4 if s < 0 else 3])
 			B._stamp(im, fl)
-		for y in range(fy - 58, fy - 6):
-			for x in ROCKET_SIZE.x:
+		for x in ROCKET_SIZE.x:                       # tongues of soot licking up from the engines
+			var w := x / 4.0
+			var lick := lerpf(Px.rand01(int(w), 1, 77), Px.rand01(int(w) + 1, 1, 77), w - int(w))
+			var near := 1.0 - 0.55 * minf(1.0, absf(x - cx) / 54.0)
+			var hot := int((14.0 + 46.0 * lick) * near)
+			for y in range(fy - 6 - hot, fy - 5):
 				var q := im.get_pixel(x, y)
-				if q.a > 0.5 and Px.rand01(x / 2, y / 2, 77) < (y - fy + 58) / 110.0:
-					im.set_pixel(x, y, Color(q.r * 0.72, q.g * 0.68, q.b * 0.74, 1.0))
+				if q.a > 0.5:
+					var k := 0.6 if y > fy - 6 - hot * 0.55 else 0.8
+					im.set_pixel(x, y, Color(q.r * k, q.g * k * 0.97, q.b * k * 1.03, 1.0))
 	Px.rect(im, cx - 1, fy - ROCKET_H - 6, 2, 7, STEEL[2])
 	Px.rect(im, cx - 1, fy - ROCKET_H - 8, 2, 3, P.BEACON)
 	B._outline(im, P.INK)
@@ -724,8 +729,8 @@ static func _trail(i: int) -> Image:
 	var puffs: Array = [[32.0, 32.0, [9.0, 13.0, 13.0, 8.0][i], [1, 2, 0, 0][i]]]
 	for k in 6:
 		var a := k * TAU / 6.0 + 0.4
-		var d: float = [5.0, 9.0, 13.0, 16.0][i] * (0.75 + 0.25 * Px.rand01(k, 3, 51))
-		puffs.append([32.0 + cos(a) * d * 1.2, 32.0 + sin(a) * d * 0.8, (6.0 + 4.0 * Px.rand01(k, 4, 52)) * [0.8, 1.0, 0.9, 0.55][i], [2, 2, 0, 0][i]])
+		var d: float = [5.0, 9.0, 12.0, 10.0][i] * (0.75 + 0.25 * Px.rand01(k, 3, 51))
+		puffs.append([32.0 + cos(a) * d * 1.2, 32.0 + sin(a) * d * 0.8, (6.0 + 4.0 * Px.rand01(k, 4, 52)) * [0.8, 1.0, 0.9, 0.62][i], [2, 2, 0, 0][i]])
 	_cloud(im, puffs)
 	return im
 
@@ -893,13 +898,13 @@ static func _pad_tower(im: Image, floors: int, done: bool) -> void:
 		Px.rect(im, x + 11, top - 37, 3, 3, P.BEACON)
 
 static func _pad_yard(im: Image) -> void:
-	for x: int in [28, 153]:                               # floodlights on both front corners
+	for x: int in [20, 161]:                               # floodlights on both front corners, clear of the fins
 		var m := B._lay(im)
-		B._post(m, x, 226, 3, 36, STEEL)
-		B._box(m, x - 3, 260, 9, 4, P.CONCRETE[4], P.CONCRETE[3], P.CONCRETE[1])
-		B._box(m, x - 5, 219, 13, 8, STEEL[4], STEEL[2], STEEL[1])
-		Px.rect(m, x - 4, 221, 11, 4, P.LIT)
-		Px.rect(m, x - 4, 221, 11, 1, P.LIT_HI)
+		B._post(m, x, 232, 3, 26, STEEL)
+		B._box(m, x - 3, 256, 9, 4, P.CONCRETE[4], P.CONCRETE[3], P.CONCRETE[1])
+		B._box(m, x - 5, 225, 13, 8, STEEL[4], STEEL[2], STEEL[1])
+		Px.rect(m, x - 4, 227, 11, 4, P.LIT)
+		Px.rect(m, x - 4, 227, 11, 1, P.LIT_HI)
 		B._stamp(im, m)
 	var g := B._lay(im)
 	B._crate_box(g, 130, 252, 16, 14, 5, Px.rng(SEED, 73))
@@ -1139,36 +1144,49 @@ static func _kit() -> Image:
 	var im := Px.img(76, 66)
 	var o := origin("kit")
 	var p := B._lay(im)                               # pallet
-	Px.rect(p, 7, o.y - 10, 62, 5, P.WOOD[3])
-	Px.rect(p, 7, o.y - 10, 62, 1, P.WOOD[4])
-	for x: int in [8, 34, 60]:
-		Px.rect(p, x, o.y - 5, 8, 5, P.WOOD[2])
+	Px.rect(p, 6, o.y - 9, 64, 4, P.WOOD[3])
+	Px.rect(p, 6, o.y - 9, 64, 1, P.WOOD[4])
+	for x: int in [7, 33, 59]:
+		Px.rect(p, x, o.y - 5, 10, 5, P.WOOD[2])
+		Px.rect(p, x, o.y - 5, 1, 5, P.WOOD[3])
 	B._stamp(im, p)
-	for k in 4:                                       # folded plates, hazard edge to the front
-		var y := o.y - 18 - k * 8
+	for k in 3:                                       # three plates of the pad, folded on top of each other
+		var y := o.y - 16 - k * 7
+		var x0 := 8 + k % 2
 		var l := B._lay(im)
-		_poly(l, [14, y - 6, 60, y - 6, 65, y, 9, y], P.CONCRETE[4 if k == 3 else 3])
-		for x in range(9, 65):
-			var c: Color = P.BRASS[3] if posmod(x + k * 5, 12) < 6 else P.SLATE[1]
-			Px.rect(l, x, y, 1, 6, c)
-		Px.rect(l, 9, y + 6, 56, 1, P.CONCRETE[1])
+		if k == 2:                                    # the top one shows its paint: the ring and the arrow of the pad
+			_poly(l, [x0 + 9, y - 17, x0 + 51, y - 17, x0 + 60, y - 9, x0 + 60, y, x0, y, x0, y - 9], P.CONCRETE[3])
+			Px.line(l, x0 + 9, y - 17, x0 + 50, y - 17, P.CONCRETE[4])
+			Px.line(l, x0, y - 9, x0 + 8, y - 16, P.CONCRETE[4])
+			Px.ellipse(l, x0 + 30.0, y - 8.0, 17.0, 6.6, P.CLOTH_CREAM[3])
+			Px.ellipse(l, x0 + 30.0, y - 8.0, 14.5, 5.0, P.CONCRETE[2])
+			_poly(l, [x0 + 30, y - 12, x0 + 36, y - 7, x0 + 33, y - 4, x0 + 27, y - 4, x0 + 24, y - 7], P.CLOTH_CREAM[3])
+		for x in range(x0, x0 + 60):
+			for yy in range(y, y + 6):
+				Px.put(l, x, yy, P.BRASS[3] if posmod(x + yy + k * 5, 12) < 6 else P.SLATE[1])
+		Px.rect(l, x0, y, 60, 1, P.CONCRETE[4])
+		Px.rect(l, x0, y + 5, 60, 1, P.CONCRETE[1])
 		B._stamp(im, l)
-	for x: int in [20, 52]:                                # straps
+	for x: int in [15, 57]:                                # straps over the stack
 		var s := B._lay(im)
-		_poly(s, [x + (2 if x < 38 else -2), o.y - 48, x + (5 if x < 38 else 1), o.y - 48, x + 3, o.y - 42, x, o.y - 42], P.CLOTH_TEAL[2])
-		Px.rect(s, x, o.y - 42, 3, 32, P.CLOTH_TEAL[2])
-		Px.rect(s, x, o.y - 42, 1, 32, P.CLOTH_TEAL[3])
+		var lean := 3 if x < 38 else -3
+		_poly(s, [x + lean, o.y - 46, x + lean + 4, o.y - 46, x + 4, o.y - 30, x, o.y - 30], P.CLOTH_TEAL[3])
+		Px.rect(s, x, o.y - 30, 4, 22, P.CLOTH_TEAL[2])
+		Px.rect(s, x, o.y - 30, 1, 22, P.CLOTH_TEAL[3])
+		Px.rect(s, x, o.y - 15, 4, 3, P.BRASS[3])
 		B._stamp(im, s)
-	var h := B._lay(im)                               # hose coil and a folded lamp on top
-	Px.ellipse(h, 37.0, o.y - 48.0, 11.0, 5.0, P.ROOF[2])
-	Px.ellipse(h, 36.5, o.y - 49.0, 10.0, 4.0, P.ROOF[3])
-	Px.ellipse(h, 37.0, o.y - 48.5, 5.0, 2.0, P.INK_SOFT)
-	B._stamp(im, h)
-	var tg := B._lay(im)
-	Px.rect(tg, 30, o.y - 34, 15, 14, P.CLOTH_CREAM[3])
-	Px.rect(tg, 30, o.y - 21, 15, 1, P.CLOTH_CREAM[1])
+	for x: int in [28, 45]:                                # two beacons, folded down, behind the label
+		var lm := B._lay(im)
+		B._post(lm, x, o.y - 52, 3, 8, STEEL)
+		Px.rect(lm, x - 1, o.y - 55, 5, 4, P.LIT)
+		Px.rect(lm, x - 1, o.y - 55, 5, 1, P.LIT_HI)
+		B._stamp(im, lm)
+	var tg := B._lay(im)                              # the label
+	Px.rect(tg, 30, o.y - 27, 16, 16, P.CLOTH_CREAM[3])
+	Px.rect(tg, 30, o.y - 12, 16, 1, P.CLOTH_CREAM[1])
+	Px.rect(tg, 30, o.y - 27, 16, 1, WHITE5[4])
 	B._stamp(im, tg)
-	_mark(im, 37, o.y - 21)
+	_mark(im, 38, o.y - 14)
 	B._outline(im, P.INK)
 	return im
 
@@ -1180,8 +1198,8 @@ static func _landpad() -> Image:
 	_poly(im, [56, 30, 68, 50, 63, 65, 49, 65, 44, 50, 52, 45], P.CLOTH_CREAM[3])
 	_poly(im, [56, 43, 62, 53, 59, 62, 53, 62, 50, 53], P.CONCRETE[2])
 	for x: int in [40, 72]:                                # seams where the plates unfolded
-		Px.rect(im, x, 7, 1, 85, P.CONCRETE[1])
-		Px.rect(im, x + 1, 7, 1, 85, P.CONCRETE[4])
+		Px.rect(im, x, 15, 1, 69, P.CONCRETE[1])
+		Px.rect(im, x + 1, 15, 1, 69, P.CONCRETE[4])
 	for q in [Vector2i(17, 14), Vector2i(94, 14), Vector2i(17, 82), Vector2i(94, 82), Vector2i(55, 86), Vector2i(55, 9)]:
 		_lamp(im, q.x, q.y)
 	B._outline(im, P.INK)
@@ -1195,7 +1213,7 @@ static func _home_a() -> Image:
 	var o := origin("home.a")
 	var f := o.y
 	var tk := B._lay(im)                              # air tank at the left end
-	_lathe(tk, 14, f - 46, _capsule(7.0, 6, 32, 0.5), [[0, P.SIDING_BLUE], [12, WHITE5], [17, P.SIDING_BLUE], [34, STEEL]], 2.0)
+	_lathe(tk, 11, f - 46, _capsule(7.0, 6, 32, 0.5), [[0, P.SIDING_BLUE], [12, WHITE5], [17, P.SIDING_BLUE], [34, STEEL]], 2.0)
 	B._stamp(im, tk)
 	var w := B._lay(im)                               # front wall
 	Px.rect(w, 16, f - 32, 58, 32, WHITE5[3])
@@ -1226,9 +1244,12 @@ static func _home_a() -> Image:
 	for x: int in [12, 43, 73]:                            # white ribs over the tiles
 		var rb := B._lay(im)
 		var ins := 3 if x != 43 else 0
-		Px.rect(rb, x, f - 60, 5, 36, WHITE5[3])
-		Px.rect(rb, x, f - 60, 1, 36, WHITE5[4])
-		Px.rect(rb, x + 4, f - 60, 1, 36, WHITE5[1])
+		var ln := 36 if x == 43 else 60               # the end hoops stand on the ground, on steel shoes
+		Px.rect(rb, x, f - 60, 5, ln, WHITE5[3])
+		Px.rect(rb, x, f - 60, 1, ln, WHITE5[4])
+		Px.rect(rb, x + 4, f - 60, 1, ln, WHITE5[1])
+		if x != 43:
+			B._box(rb, x - 1, f - 4, 7, 5, STEEL[4], STEEL[3], STEEL[1])
 		_poly(rb, [x, f - 60, x + 5, f - 60, x + 5 + (ins if x < 43 else -ins), f - 67, x + (ins if x < 43 else -ins), f - 67], WHITE5[4])
 		B._stamp(im, rb)
 	_port(im, 28.0, f - 17.0, 5.0)
@@ -1301,14 +1322,13 @@ static func _dome() -> Image:
 	var rx := 46.0
 	var ry := 52.0
 	var g := B._lay(im)
-	Px.ellipse(g, c.x, c.y, rx, ry, P.GLASS[0])
-	Px.ellipse(g, c.x, c.y + 4.0, rx, 24.0, P.GLASS[1])
+	Px.ellipse(g, c.x, c.y, rx, ry, P.GLASS[1])
+	Px.ellipse(g, c.x, c.y + 4.0, rx, 24.0, P.GLASS[0])
 	g.fill_rect(Rect2i(0, int(c.y) + 16, 112, 60), Color(0, 0, 0, 0))
 	for row in 3:                                     # beds, back to front
 		var y := int(c.y) - 12 + row * 13
 		var hw := int(rx * [0.72, 0.86, 0.9][row])
 		Px.rect(g, int(c.x) - hw, y, hw * 2, 3, P.DIRT[1])
-		Px.rect(g, int(c.x) - hw, y - 15, hw * 2, 1, P.GROW)
 		for x in range(int(c.x) - hw + 2, int(c.x) + hw - 3, 6):
 			var h := 6 + Px.hash3(x, row, 111) % 6
 			var k := 2 + Px.hash3(x, row, 112) % 2
@@ -1318,19 +1338,31 @@ static func _dome() -> Image:
 			Px.put(g, x, y - h, P.LEAF[4])
 			if Px.hash3(x, row, 113) % 3 == 0:
 				Px.rect(g, x + 1, y - h + 2, 2, 2, P.BERRY[2] if row % 2 == 0 else P.BRASS[3])
-	for y in range(0, int(c.y) + 17):                 # glass in front: a thin tint, the lit side brighter
+	for y in range(0, int(c.y) + 17):                 # glass in front, as on the farms: tinted all over, two streaks
 		for x in 112:
 			if Px.get_a(g, x, y) < 0.5:
 				continue
 			var q := g.get_pixel(x, y)
 			var e := (x - c.x) / rx + (y - c.y) / ry
-			if e < -0.92:
+			var up := (c.y - y) / ry
+			if up > 0.74:                             # the top panes mirror the sky
+				q = P.GLASS[4] if e < -0.8 else P.GLASS[3]
+			elif e < -0.92:
 				q = q.lerp(P.GLASS[4], 0.62)
-			elif e < -0.62:
-				q = q.lerp(P.GLASS[4], 0.26)
-			elif posmod(x + y, 44) < 5 and x < 88:
-				q = q.lerp(P.GLASS[4], 0.32)
+			elif up > 0.42:
+				q = q.lerp(P.GLASS[3], 0.5)
+			else:
+				q = q.lerp(P.GLASS[4], 0.2 if e > 0.5 else 0.28)
+			if posmod(2 * x + y, 90) < 7 and up > -0.1:
+				q = q.lerp(P.GLASS[5], 0.5)
 			g.set_pixel(x, y, Color(q.r, q.g, q.b, 1.0))
+	for row in 3:                                     # grow lamps on short rails under white hoods
+		var y := int(c.y) - 28 + row * 13
+		var n: int = [3, 4, 5][row]
+		for k in n:
+			var x := int(c.x) - n * 8 + 4 + k * 16
+			Px.rect(g, x, y, 8, 1, WHITE5[4])
+			Px.rect(g, x + 1, y + 1, 6, 1, P.GROW)
 	B._stamp(im, g)
 	for k in [-0.68, -0.25, 0.25, 0.68]:              # ribs
 		for j in 160:
@@ -1571,7 +1603,7 @@ static func _pack(im: Image, r: Rect2i, trim: Array) -> void:
 	B._rrect(l, r.position.x, r.position.y, r.size.x, r.size.y, 2.0, P.METAL[3])
 	Px.rect(l, r.position.x + r.size.x - 2, r.position.y + 2, 1, r.size.y - 3, P.METAL[1])
 	Px.rect(l, r.position.x + 1, r.position.y + 4, r.size.x - 2, 2, trim[2])
-	Px.rect(l, r.position.x + 1, r.position.y + 1, 2, 2, P.LIT)
+	Px.rect(l, r.position.x + 2, r.position.y + 7, 2, 2, P.LIT)
 	People._layer_on(im, l, P.INK)
 
 ## The bubble: glass over whatever head is already in `h` (20 x 20, centre 10, 11.5), a shell behind, a steel collar.
@@ -1610,6 +1642,10 @@ static func _helmet(im: Image, h: Image, x: int, y: int, hero: bool, dir: String
 		Px.rect(l, int(c.x) + sx - 1, int(c.y) - 6, 2, 2, P.GLASS[5])
 	Px.rect(l, int(c.x) - 6, int(c.y) + 8, 13, 3, P.METAL[2])
 	Px.rect(l, int(c.x) - 6, int(c.y) + 8, 13, 1, P.METAL[4])
+	if dir != "n":                                    # little lamps on the collar: the face reads at night
+		Px.rect(l, int(c.x) + (5 if dir == "s" else 3), int(c.y) + 8, 2, 2, P.LIT)
+	if dir == "s":
+		Px.rect(l, int(c.x) - 6, int(c.y) + 8, 2, 2, P.LIT)
 	People._layer_on(im, l, P.INK)
 	if hero:                                          # the crest
 		var k := Px.img(48, 48)
