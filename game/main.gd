@@ -2357,10 +2357,7 @@ func _update_left(delta: float) -> void:
 func _right_press(sp: Vector2) -> void:
 	var t := screen_to_tile(sp)
 	if build_kind != "":
-		if build_kind == Contract.ROAD and my_colony().is_road(t.x, t.y) and _dist(t) <= PLACE_REACH:
-			_enq(Commands.road_remove(sim.tick, t.x, t.y))
-			ui_sound("ui_cancel")
-		else:
+		if _dist(t) > PLACE_REACH or not take_up_road(t):
 			stow_hand()
 		return
 	var under := building_under(sp)              # v0.2.4 wire: right click on a tower's body opens it
@@ -2371,6 +2368,15 @@ func _right_press(sp: Vector2) -> void:
 		use_building(bid)
 		return
 	deselect()
+
+## Right click with the road tool on my road at `t` takes it up (refund). False = no road tool or no road there. The
+## hero's click checks his reach first; Build mode has none.
+func take_up_road(t: Vector2i) -> bool:
+	if build_kind != Contract.ROAD or not my_colony().is_road(t.x, t.y):
+		return false
+	_enq(Commands.road_remove(sim.tick, t.x, t.y))
+	ui_sound("ui_cancel")
+	return true
 
 ## Left press with a building in hand: place it here (in reach); holding keeps placing (_hold_place).
 func _place_press(sp: Vector2) -> void:
@@ -2513,7 +2519,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		text += "\n" + err
 	hud_colony.set_tip(text, mp, ghost_ok)
 
-# --- Road tool (Build item Contract.ROAD): right press/hold paves, left on a road removes it ----------
+# --- Road tool (Build item Contract.ROAD): left press/hold paves, right on a road takes it up ----------
 
 ## Why the road tool can't pave tile t ("" = it can). A read-only mirror of sim/industry.gd road(); the
 ## sim re-checks every command, this only keeps the ghost, the tip and the queue honest.
@@ -2522,7 +2528,7 @@ func road_error(t: Vector2i) -> String:
 	if not c.tech.rule_unlocked("roads"):
 		return Contract.locked_text(sim, Contract.ROAD)
 	if c.is_road(t.x, t.y):
-		return "already a road (left click removes it)"
+		return "already a road (right click takes it up)"
 	# v0.2.3 outposts: the same land rule as sim/industry.gd road(): home square or an own outpost claim, so the UI
 	# never says OK where the sim says no (or the reverse).
 	if not Outposts.in_land(c, t):

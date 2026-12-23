@@ -4,6 +4,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const WorldStore = preload("res://game/world_store.gd")
+const Commands = preload("res://sim/commands.gd")
 
 ## A main in its own viewport. `s` = the sim to play (null: the game main starts itself). titled = with the title screen.
 static func main_at(t, tag: String, vp: Vector2i, s = null, titled := false):
@@ -99,6 +100,41 @@ static func built(t, m, kind: String) -> int:
 	if id > 0:
 		c.complete(c.building(id))
 	return id
+
+## One mouse button event (press or release) at a screen point: a hold is a press, frames, a release.
+static func button(m, at: Vector2, down: bool, which := MOUSE_BUTTON_LEFT) -> void:
+	m.mouse_override = at
+	var e := InputEventMouseButton.new()
+	e.button_index = which
+	e.pressed = down
+	e.position = at
+	e.global_position = at
+	m.get_viewport().push_input(e, true)
+
+## A key pressed and let go through the viewport.
+static func key(m, code: Key) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.physical_keycode = code
+		e.keycode = code
+		e.pressed = down
+		m.get_viewport().push_input(e, true)
+
+static func frames(m, n: int, dt := 0.016) -> void:
+	for i in n:
+		m._process(dt)
+
+## Everything researched (the tests are about clicks, not about what is unlocked).
+static func unlock(m) -> void:
+	m.sim.enqueue(Commands.cheat(m.sim.tick, "unlock_tech", ["all"]))
+	m.sim.step()
+
+## Build mode on with key 1, its zoom-out done.
+static func build_mode(t, m) -> void:
+	key(m, KEY_1)
+	frames(m, 40)
+	settle(m)
+	t.check(m.build_mode.is_active(), "key 1 opens Build mode")
 
 ## The queued commands of one type (what the click really sent).
 static func queued(m, type: String) -> Array:

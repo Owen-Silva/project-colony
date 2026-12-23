@@ -14,7 +14,8 @@ extends "res://game/command_mode.gd"
 ##   - v0.2.3 outposts (lane out-ui): the zone outline adds my outpost claims (circles); allowed kinds light their
 ##     spots inside claims too (Outposts.in_land). An outpost in hand shows its claim ring at the ghost: green where
 ##     it fits, red where it doesn't, the reason in the ghost's tip (sim.placement_error -> Outposts.outpost_error).
-##   - Right-click or Esc drops the building in hand; Esc again leaves (the camera glides back to the hero).
+##   - Right-click or Esc drops the building in hand (right-click with the road tool on a road takes that road up);
+##     Esc again leaves (the camera glides back to the hero).
 ##   - With an empty hand a left click on a building or site opens its panel ("Cancel construction (refund)");
 ##     Del / Backspace cancels the construction site under the cursor (the `cancel` command, refunded).
 ## main.gd hooks (each tagged "# lane buildmode:"): _ready (setup), _free_cam (camera while steering), the menu
@@ -153,7 +154,8 @@ func handle_input(e: InputEvent) -> bool:
 			if _row_on:
 				_end_drags()
 			elif kind != "":
-				main.set_hand("")             # drop the building in hand
+				if not main.take_up_road(main.screen_to_tile(e.position)):   # the road tool on a road takes it up
+					main.set_hand("")         # drop the building in hand
 			else:
 				main.deselect()
 	return true
