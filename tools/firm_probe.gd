@@ -23,6 +23,7 @@ var last := {}        # fid -> the FIRM text of the day before (a bankrupt compa
 var works := {}       # serial -> [pid, level] of a running upgrade
 var news_seq := 0
 var broke := 0
+var missed := 0       # missed meals since day 1 (rises of colony.hunger, which a meal eaten lowers again)
 var held := {}        # cause id -> times the news said a company was held back
 
 func _initialize() -> void:
@@ -52,7 +53,9 @@ func _initialize() -> void:
 	for d in range(1, int(cfg.days) + 1):
 		for i in Defs.DAY_TICKS:
 			var st0: int = e.entry._st
+			var hu0: int = c.hunger
 			s.step()
+			missed += maxi(0, c.hunger - hu0)
 			if st0 == 3 and int(e.entry._st) != 3:
 				_scan(e, d)
 		_day(e, d)
@@ -205,8 +208,14 @@ func _town(c, e, d: int) -> void:
 			ww["building" if not fm.has_method("crew_hands") or fm.crew_hands(f) > 0 else "no_people"] += 1
 		else:
 			ww.queue += 1
-	print("TOWN seed=%d bp=%d day=%d makers=%s upgraded=%s posts=%d staff=%d builders=%d constr_queue=%d constr_cap=%d constr_short=%d projects=%s public=%d/%d unemployed=%d/%d u_bp=%d bankrupt=%d gdp_y=%d treasury=%d cpi=%d pop=%d waits=%s" % [
+	var hungry := 0
+	for a in c.agents:
+		hungry += 1 if int(a.get("hun", 0)) > 0 else 0
+	var fed: Array = []
+	for k in DE.CLS_COUNT:
+		fed.append(int(e.households.sat[k * DE.TIERS]))
+	print("TOWN seed=%d bp=%d day=%d makers=%s upgraded=%s posts=%d staff=%d builders=%d constr_queue=%d constr_cap=%d constr_short=%d projects=%s public=%d/%d unemployed=%d/%d u_bp=%d bankrupt=%d gdp_y=%d treasury=%d cpi=%d pop=%d waits=%s missed=%d hungry=%d/%d fed=%s" % [
 		cfg.seed, cfg.bp, d, str(Array(lv).slice(1)).replace(" ", ""), str(Array(up).slice(1)).replace(" ", ""), posts, staff,
 		fm.active_in(e.construction._si_builder), e.construction.queue_h(), e.construction.capacity_h(),
 		e.market.short_bp[e.construction._cg], str(pr).replace(" ", ""), pub, pubw, lf - emp, lf, e.indicator(DE.Ind.U_BP), broke,
-		e.indicator(DE.Ind.GDP_Y) / 1000, e.indicator(DE.Ind.TREASURY) / 1000, e.indicator(DE.Ind.CPI), e.indicator(DE.Ind.POP), str(ww).replace(" ", "").replace("\"", "")])
+		e.indicator(DE.Ind.GDP_Y) / 1000, e.indicator(DE.Ind.TREASURY) / 1000, e.indicator(DE.Ind.CPI), e.indicator(DE.Ind.POP), str(ww).replace(" ", "").replace("\"", ""), missed, hungry, c.agents.size(), str(fed).replace(" ", "")])
