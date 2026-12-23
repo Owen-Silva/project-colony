@@ -994,6 +994,8 @@ func apply_due() -> void:
 		else:
 			keep.append(cmd)
 	_queue = keep
+	if paused:
+		_forget_tick()   # no step comes before the next orders, and a save (someone joins) may
 	Look.on = was
 
 ## MP-CORE (net/MP_CONTRACT.md 3): route by `by` and the type's scope, then run the command as its player.
@@ -1502,7 +1504,18 @@ func step() -> void:
 	var was := Look.on
 	Look.on = Look.STEP
 	_step()
+	_forget_tick()
 	Look.on = was
+
+## Lane mirror-audit: answers remembered "for this tick" end with the step. Orders run before the next step moves the
+## clocks they are stamped with, so on a machine that played on they would still hold, and on one that has just loaded
+## the save (a friend who joins) they do not: the same order would read two different answers.
+func _forget_tick() -> void:
+	for p in players:
+		if p.colony != null:
+			p.colony.forget_tick()
+	if army != null:
+		army._era_t = -1
 
 ## One player (MP-CORE perf): today's single-player tick, phase for phase and draw for draw, with no player loops and
 ## no switching (players[0] acts throughout). The Hero gets the compat values only where something may read it:

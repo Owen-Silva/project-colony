@@ -713,6 +713,19 @@ func _slots_used(shelter_id: int) -> int:
 				_beds[a.sh] = int(_beds.get(a.sh, 0)) + 1
 	return int(_beds.get(shelter_id, 0))
 
+## The end of a step (sim.gd _forget_tick): every answer kept for one tick is asked anew from here on. A new memo
+## stamped with colony.tick belongs in this list (tests/test_mirror.gd).
+func forget_tick() -> void:
+	_beds_tick = -1
+	for rf in _rf:
+		rf.at = -1
+	if orders != null:
+		orders.forget_tick()
+	if arms_market != null:
+		arms_market.want_tick = -1
+	if cit_host != null:
+		cit_host.forget_tick()
+
 ## Food straight into the stockpile (capped by storage). Returns what fitted. (Stage 1B hunting
 ## used this; stage 2 hunting fills the hero's pack with meat instead.)
 func add_food(n: int) -> int:

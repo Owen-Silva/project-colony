@@ -924,6 +924,17 @@ func food_low() -> bool:
 		pf += cit.held(0, int(r))
 	return pf < bill
 
+## Lane mirror-audit: the end of a step (colony.gd forget_tick): the answers kept for one tick are counted anew.
+func forget_tick() -> void:
+	_short_tick = -1
+	_bank_tick = -1
+	_psj_tick = -1
+	_room_tick = -1
+	_eng_tick = -1
+	for i in 2:
+		if not _ok_at2[i].is_empty():
+			_ok_at2[i] = []
+
 ## Lane cit-idle4 (idle_mode bit 1024; round 3 player s1: the crew sat 32/32 full, ~14 adults rested with nothing to
 ## pay them, while the public food stood at 1212): the crew places the public food can carry. The public food (every
 ## edible good, in units as pay_crew pays them) over BANK_DAYS days of the pay, capped by the public jobs there are (the
