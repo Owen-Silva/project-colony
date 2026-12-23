@@ -64,11 +64,19 @@ static func _at_it(t) -> Array:
 		return [null]
 	return w
 
+## n passes of a host of one man who stands at `at` (he is gone again afterwards).
 static func _passes(s, r: Dictionary, at: Vector2i, n: int) -> bool:
+	var u: int = _host_man(s, int(r.cid), at)
+	var out := false
 	for i in n:
 		if s.civ_war.siege.here(s, s.civ_war, r, at, 10):
-			return true
-	return false
+			out = true
+			break
+	s.army.kill(u)
+	return out
+
+static func _host_man(s, cid: int, at: Vector2i) -> int:
+	return s.army.spawn("militia", AD.Faction.CIV_FIRST + cid, at.x * AD.SUB, at.y * AD.SUB)
 
 static func _soldier(s, at: Vector2i) -> int:
 	return s.army.spawn("militia", AD.player_faction(0), at.x * AD.SUB, at.y * AD.SUB)
@@ -182,6 +190,38 @@ func test_siege_hold_rules(t) -> void:
 	t.check(s.civ_war.siege.here(s, s.civ_war, r, at, 10) and not w[2].has("held"), "a new colony is left alone")
 	s.raids.cols[Raids.K_PROT_FROM] = was
 	t.check(_passes(s, r, at, 61) and w[2].has("held"), "and taken in the end")
+
+## The minute runs while any of them is there, whoever comes first in the list.
+func test_siege_any_man(t) -> void:
+	var w := _threat(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var at: Vector2i = w[3]
+	var r: Dictionary = s.civ_war.rows[cid]
+	r.state = St.HERE
+	var A = s.army
+	var siege = s.civ_war.siege
+	var key: int = int(w[2].id) * 8
+	var far := Vector2i(posmod(at.x + CivSiege.REACH + 5, Defs.WORLD_W), at.y)
+	var first := _host_man(s, cid, far)
+	var u := _host_man(s, cid, at)
+	var st: int = A.state[u]
+	t.check(first < u and s.civ_war._units(s, r) == PackedInt32Array([first, u]), "two men, the first far off")
+	for i in 3:
+		siege.here(s, s.civ_war, r, far, 2)
+	t.check(siege.posts.get(key) == [cid, 0, 90], "the second holds it: %s" % siege.posts)
+	for bad in [AD.St.ROUT, AD.St.DOWNED]:
+		A.state[u] = bad
+		siege.here(s, s.civ_war, r, far, 1)
+		t.check(not siege.posts.has(key), "not when he runs or is down (%d)" % bad)
+		A.state[u] = st
+		siege.here(s, s.civ_war, r, far, 2)
+		t.check(siege.posts.get(key) == [cid, 0, 30], "from the start again: %s" % siege.posts)
+	A.kill(u)
+	siege.here(s, s.civ_war, r, far, 1)
+	t.check(not siege.posts.has(key), "nobody there")
 
 ## Who has lost his nerve guards nothing, on either side.
 func test_siege_nerve(t) -> void:

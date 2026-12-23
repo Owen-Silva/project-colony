@@ -138,10 +138,10 @@ func here(sim, war, r: Dictionary, at: Vector2i, standing: int) -> bool:
 	if not war._open(sim, int(r.pid)):
 		return true   # (he logged off: they leave him alone)
 	if int(r.aim) == OUTPOST:
-		return _hold(sim, war, r, at)
+		return _hold(sim, war, r)
 	return _break(sim, war, r, at, standing)
 
-func _hold(sim, war, r: Dictionary, at: Vector2i) -> bool:
+func _hold(sim, war, r: Dictionary) -> bool:
 	var cid := int(r.cid)
 	var pid := int(r.pid)
 	var col = war._colony(sim, pid)
@@ -154,7 +154,7 @@ func _hold(sim, war, r: Dictionary, at: Vector2i) -> bool:
 	var p: Array = posts.get(key, [cid, 0, 0])
 	if int(p[0]) != cid:
 		return false   # (another civ's soldiers are at it)
-	if war._dist(at.x, at.y, goal.x, goal.y) > REACH or _guarded(sim, AD.player_faction(pid), goal):
+	if not _any_near(sim, war, r, goal) or _guarded(sim, AD.player_faction(pid), goal):
 		posts.erase(key)
 		return false
 	if not posts.has(key):
@@ -174,6 +174,15 @@ func _hold(sim, war, r: Dictionary, at: Vector2i) -> bool:
 	_tell(sim, cid, pid, "%s took your outpost%s. Keep your soldiers there for 60 seconds to win it back." % [war._name(sim, r),
 		" and the %d goods in its store" % lost if lost > 0 else ""])
 	return true
+
+## Any soldier of the host on his feet, not running, is at `goal` (the first one may be held up on the way).
+static func _any_near(sim, war, r: Dictionary, goal: Vector2i) -> bool:
+	var army = sim.army
+	for u in war._units(sim, r):
+		if army.state[u] != AD.St.DOWNED and army.state[u] != AD.St.ROUT \
+				and war._dist(army.x[u] / AD.SUB, army.y[u] / AD.SUB, goal.x, goal.y) <= REACH:
+			return true
+	return false
 
 func _break(sim, war, r: Dictionary, at: Vector2i, standing: int) -> bool:
 	if sim.difficulty != Defs.Difficulty.HARD:
