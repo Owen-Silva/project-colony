@@ -16,6 +16,7 @@ const Art = preload("res://game/art/art.gd")
 const ArtSet = preload("res://game/art/art_set.gd")
 const TM = preload("res://game/art/terrain_material.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Px = preload("res://game/art/px.gd")
 
 const RECIPE_DIR := "res://game/art/recipes/"
 const SKIP_RECIPES := ["biomes_sample.gd"]
@@ -538,6 +539,112 @@ static func base_species(set, idx: Dictionary = {}) -> Dictionary:
 	out["bush"] = ["bush/berries", "bush/picked"]
 	return out
 
+## Strange biomes: the tree / tuft / bush sprites that are stone, not plants, so object_layer.gd draws them without
+## wind. Key -> the sprite's first segment without its digits; "" = every sprite of the biome. Earth biomes: none.
+const STONE := {"crystal": [""], "barren": [""], "salt": ["tree_pillar"], "rust": ["tree_pipe"],
+	"bone": ["tree_rib", "tree_shell"], "coral": ["tree_fan", "tree_tube", "tree_horn"],
+	"amber": ["tree_lump"], "geyser": ["tree_terrace", "tree_vent"]}
+
+static func is_stone(name: String) -> bool:
+	if not name.begins_with("bio/"):
+		return false
+	var key := name.get_slice("/", 1)
+	if not STONE.has(key):
+		return false
+	var l: Array = STONE[key]
+	return "" in l or species_word(name, key, true).trim_suffix(LOW) in l
+
+## Strange woods are composed, not shuffled: [the leading kind, the second kind, the rare accent], each a list of the
+## sprites' first segments. A segment + LOW is the same thing knee high, so ground shows between the crowns.
+## Earth's woods are not listed: they keep their plain shuffle.
+const WOODS := {
+	"fungal": [["tree_parasol", "tree_cluster"], ["tree_bell"], ["tree_shelf"]],
+	"crystal": [["tree_spire"], ["tree_fan"], ["tree_quartz"]],
+	"rust": [["tree_iron"], ["tree_pipe"], ["tree_plate"]],
+	"salt": [["tree_hung"], ["tree_pillar"], ["tree_snag"]],
+	"barren": [["tree_slab", "tree_spire"], ["tree_spire"], ["tree_stack"]],
+	"bone": [["tree_rib"], ["tree_shell"], ["tree_thorn"]],
+	"coral": [["tree_fan"], ["tree_tube"], ["tree_horn"]],
+	"amber": [["tree_weep"], ["tree_lump"], ["tree_snag"]],
+	"titan": [["tree_blade"], ["tree_dock"], ["tree_bloom"]],
+	"floatstone": [["tree_isle"], ["tree_stack"], ["tree_fall"]],
+	"geyser": [["tree_terrace"], ["tree_vent"], ["tree_rime"]],
+	"gloam": [["tree_parasol"], ["tree_lamp"], ["tree_veil"]],
+	"caustic": [["tree_snag"], ["tree_pitcher"], ["tree_stilt"]],
+}
+const LOW := "_low"
+enum { WOOD_LEAD, WOOD_LEAD_LOW, WOOD_SECOND, WOOD_SECOND_LOW, WOOD_RARE }
+const WOOD_BITS := 7                # the mix repeats every 128 tiles (divides WORLD_W, so no seam at the wrap)
+static var _mix := PackedByteArray()
+
+## The class of every tile of a strange wood, the same for all of them: the second kind stands in clumps of a few
+## tiles (28 in 100), one accent per 4 x 4 tiles and never two side by side, one tile in six low.
+static func wood_mix() -> PackedByteArray:
+	if not _mix.is_empty():
+		return _mix
+	var n := 1 << WOOD_BITS
+	var val := PackedFloat32Array()
+	val.resize(n * n)
+	for y in n:
+		for x in n:
+			val[y * n + x] = _mix_noise(x, y, 4, 31) + 0.6 * _mix_noise(x, y, 8, 37) \
+					+ 0.12 * float(Px.hash3(x, y, 41) % 1000) / 1000.0
+	var order := val.duplicate()
+	order.sort()
+	var cut := order[int(n * n * 0.72)]
+	var out := PackedByteArray()
+	out.resize(n * n)
+	for y in n:
+		for x in n:
+			var h := Px.hash3(x, y, 43)
+			var c := WOOD_SECOND if val[y * n + x] > cut else WOOD_LEAD
+			out[y * n + x] = c + (1 if h % 6 == 0 else 0)
+	for cy in n / 4:
+		for cx in n / 4:
+			var h := Px.hash3(cx, cy, 47)
+			out[(cy * 4 + (h >> 4) % 3) * n + cx * 4 + h % 3] = WOOD_RARE
+	_mix = out
+	return _mix
+
+## Smooth value noise 0..1 on a lattice of `cell` tiles that wraps with the mix.
+static func _mix_noise(x: int, y: int, cell: int, salt: int) -> float:
+	var m := (1 << WOOD_BITS) / cell
+	var cx := x / cell
+	var cy := y / cell
+	var fx := smoothstep(0.0, 1.0, float(x % cell) / cell)
+	var fy := smoothstep(0.0, 1.0, float(y % cell) / cell)
+	var a := float(Px.hash3(cx, cy, salt) % 1000)
+	var b := float(Px.hash3((cx + 1) % m, cy, salt) % 1000)
+	var c := float(Px.hash3(cx, (cy + 1) % m, salt) % 1000)
+	var d := float(Px.hash3((cx + 1) % m, (cy + 1) % m, salt) % 1000)
+	return lerpf(lerpf(a, b, fx), lerpf(c, d, fx), fy) / 1000.0
+
+## The five class lists of a strange wood out of its tree sprites (an empty one falls back), [] for every other biome.
+static func wood_classes(key: String, trees: Array) -> Array:
+	if not WOODS.has(key):
+		return []
+	var out: Array = [[], [], [], [], []]
+	for n: String in trees:
+		var ws := species_word(n, key, true)
+		var kinds: Array = WOODS[key]
+		for k in 3:
+			if ws in kinds[k]:
+				out[k * 2].append(n)
+			elif k < 2 and ws.ends_with(LOW) and ws.trim_suffix(LOW) in kinds[k]:
+				out[k * 2 + 1].append(n)
+	for c in [WOOD_LEAD, WOOD_LEAD_LOW, WOOD_SECOND, WOOD_SECOND_LOW, WOOD_RARE]:
+		if (out[c] as Array).is_empty():
+			out[c] = trees if c == WOOD_LEAD else (out[WOOD_SECOND] if c == WOOD_SECOND_LOW else out[WOOD_LEAD])
+	return out
+
+## The tree sprite of species lists `sp` at wrapped tile (wx, wy); h: the tile's object hash (Px.hash3(wx, wy, 99)).
+static func tree_at(sp: Dictionary, wx: int, wy: int, h: int) -> String:
+	var l: Array = sp.tree
+	if sp.has("wood"):
+		var m := (1 << WOOD_BITS) - 1
+		l = sp.wood[_mix[((wy & m) << WOOD_BITS) | (wx & m)]]
+	return l[h % l.size()]
+
 ## The word a `bio/<key>/` sprite is classified by: its first segment, trailing digits dropped, part before "_"
 ## (`whole`: the segment without that last cut).
 static func species_word(name: String, key: String, whole: bool = false) -> String:
@@ -554,6 +661,7 @@ static func slot_species(set, key: String, base: Dictionary, idx: Dictionary = {
 	var pre := "bio/%s/" % key
 	var out := {"tree": [], "boulder": [], "tuft": [], "flower": []}
 	var bush := ["", ""]
+	var stump: Array = []
 	for n: String in idx.bio.get(key, []):
 		if not n.begins_with(pre) or n.contains("#") or n.get_file().contains("."):
 			continue
@@ -566,6 +674,9 @@ static func slot_species(set, key: String, base: Dictionary, idx: Dictionary = {
 			continue
 		var w := species_word(n, key)
 		var ws := species_word(n, key, true)
+		if w == "stump" and WOODS.has(key):       # only a strange wood has its own: an Earth recipe's stump stays unused
+			stump.append(n)
+			continue
 		if w in TREE_WORDS or ws in TREE_WORDS:
 			out.tree.append(n)
 		elif w in BOULDER_WORDS or ws in BOULDER_WORDS:
@@ -578,6 +689,11 @@ static func slot_species(set, key: String, base: Dictionary, idx: Dictionary = {
 		(out[c] as Array).sort()
 		if (out[c] as Array).is_empty():
 			out[c] = base[c]
-	out["stump"] = base["stump"]
+	stump.sort()
+	out["stump"] = base["stump"] if stump.is_empty() else stump
 	out["bush"] = bush if bush[0] != "" and bush[1] != "" else base["bush"]
+	var wood := wood_classes(key, out.tree)
+	if not wood.is_empty():
+		wood_mix()                                # drawn once per run (a few ms), then tree_at only looks up
+		out["wood"] = wood
 	return out

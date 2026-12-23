@@ -392,6 +392,8 @@ func test_bv_bake_ms_per_biome(t) -> void:
 			own_rows[r] = layers
 		var sp := 0
 		for cls in p.species[r]:
+			if cls == "wood":                    # a strange wood's classes: lists of names already counted under "tree"
+				continue
 			for nm in p.species[r][cls]:
 				if String(nm).begins_with("bio/%s/" % p.keys[r]):
 					sp += 1
