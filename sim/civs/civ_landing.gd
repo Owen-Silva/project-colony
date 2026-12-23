@@ -6,6 +6,8 @@ extends RefCounted
 ## are on foot (MUSTER, MARCH, HERE, LEAVE, HOME); this file keeps one extra row a civ with the trip:
 ##   SEEK   looking for a beach: at most one civ looks a tick in the whole world and none while a fight is on.
 ##          A few sides of the town are looked at a scan, the civ's own side first, so it takes some scans to find a way.
+##          The search is for one player and is not left half done while that player can be attacked (civ_war._scan).
+##          Several civs that look take turns: the one whose last look (`since`) is longest ago.
 ##   TRIP   arming, marching to its own coast and sailing: arithmetic only (walk + sail ticks), nobody is on the map
 ##   IN     real landing craft with the soldiers in them run in from open water (a craft a squad)
 ##   ASHORE the host fights and robs as one that walked; the beach is its way out
@@ -69,6 +71,20 @@ static func fight_on(sim) -> bool:
 			return true
 	return not sim.raids.party_raids().is_empty()
 
+## Is civ `cid` half way through its search round this player's town?
+func seeking(cid: int, pid: int) -> bool:
+	return rows.has(cid) and int(rows[cid].ph) == Ph.SEEK and int(rows[cid].pid) == pid
+
+## The civs that want to look for a beach, longest wait first: since their last look, else since their war row waits.
+## (Whoever has looked goes to the back, so nobody waits longer than there are civs in the queue.)
+func in_turn(cids: Array, war_rows: Dictionary) -> Array:
+	var since := {}
+	for cid in cids:
+		since[cid] = int(rows[cid].since) if rows.has(cid) else int(war_rows[cid].since)
+	var out := cids.duplicate()
+	out.sort_custom(func(a, b): return since[a] < since[b] if since[a] != since[b] else a < b)
+	return out
+
 ## The beach a host of `cid` lands on: (-1, -1) = there is none, (-2, -2) = still looking (ask again next scan).
 func landing(sim, r: Dictionary, c, home: Vector2i, t: int) -> Vector2i:
 	var cid := int(r.cid)
@@ -76,18 +92,21 @@ func landing(sim, r: Dictionary, c, home: Vector2i, t: int) -> Vector2i:
 		return Vector2i(-2, -2)
 	var q = rows.get(cid)
 	if q == null or int(q.pid) != int(r.pid):
+		var told := 0 if q == null else int(q.told)
 		q = {}
 		for k in K_INT:
 			q[k] = 0
 		for k in K_ARR:
 			q[k] = []
 		q.pid = int(r.pid)
+		q.told = told        # (a bit a player: nobody reads the same news again when the turn comes back to him)
 		rows[cid] = q
 	if int(q.ph) != Ph.SEEK:
 		q.ph = Ph.SEEK
 		q.next = 0
 		q.men = 0        # (while seeking: 1 = a beach was seen, only the way to it failed)
 	_looked = t
+	q.since = t
 	var first := _dir_to(home, c.x, c.y)
 	var from := int(q.next)
 	for i in range(from, DIRS.size()):
@@ -110,8 +129,8 @@ func landing(sim, r: Dictionary, c, home: Vector2i, t: int) -> Vector2i:
 		q.men = 0
 		_legs(sim, q, c)
 		return Vector2i(int(q.bx), int(q.by))
-	if int(q.told) == 0:
-		q.told = 1
+	if (int(q.told) & (1 << int(r.pid))) == 0:
+		q.told = int(q.told) | (1 << int(r.pid))
 		sim.civ_war._tell(sim, r, ("%s wants to land soldiers, but no open water leads to a beach near your town. They stay home." if int(q.men) == 1
 			else "%s wants to land soldiers, but there is no beach near your town. They stay home.") % sim.civ_war._name(sim, r))
 	q.ph = Ph.NONE

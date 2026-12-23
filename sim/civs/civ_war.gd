@@ -278,8 +278,11 @@ func step(sim) -> void:
 		_scan(sim, sim.tick)
 
 ## Civs at home with a quarrel: arm against the next player in turn that can be marched on, or wait.
+## By sea (war-l7) it stays with one player until it has found a beach or knows there is none, as long as that player can
+## be marched on at all; and of the civs that want to look one does, the one that has waited longest.
 func _scan(sim, t: int) -> void:
 	var np: int = sim.players.size()
+	var sail: Array = []
 	for cid in civs.life.ids:
 		var r = rows.get(cid)
 		if r != null and int(r.state) != St.WAIT:
@@ -288,8 +291,9 @@ func _scan(sim, t: int) -> void:
 		var go := -1
 		var n := 0
 		if difficulty > 0 and _cs(cid).alive:
+			var turn := 0 if r == null else (int(r.pid) if sea.seeking(cid, int(r.pid)) else int(r.pid) + 1)
 			for i in np:
-				var pid: int = ((int(r.pid) + 1 if r != null else 0) + i) % np
+				var pid: int = (turn + i) % np
 				if _anger(sim, cid, pid) == 0 or not _reachable(sim, cid, pid):
 					continue
 				if foe < 0 or (r != null and pid == int(r.pid)):
@@ -314,7 +318,15 @@ func _scan(sim, t: int) -> void:
 		r.pid = foe
 		if go >= 0:
 			r.pid = go
-			_muster(sim, r, n, t)
+			if Landing.sails(sim, _cs(cid), _colony(sim, go).home):
+				sail.append(cid)
+			else:
+				_muster(sim, r, n, t)
+	for cid in sea.in_turn(sail, rows):
+		var n := _host_size(sim, cid, int(rows[cid].pid))   # (again: the hosts on foot may have taken the places)
+		if n > 0:
+			_muster(sim, rows[cid], n, t)
+			break
 
 func _muster(sim, r: Dictionary, n: int, t: int) -> void:
 	var cid := int(r.cid)
@@ -729,6 +741,8 @@ func on_restart(sim, pid: int) -> void:
 		if int(r.pid) != pid:
 			continue
 		match int(r.state):
+			St.WAIT, St.REST:
+				sea.rows.erase(cid)      # (what it knew of the old town's beaches)
 			St.MUSTER:
 				_stand_down(r, sim.tick)
 			St.MARCH:

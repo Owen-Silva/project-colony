@@ -429,6 +429,234 @@ func test_sea_one_search_a_tick(t) -> void:
 		tk += 300
 	t.check(at.x >= 0 and war.sea.has(cid), "found after %d looks" % looks)
 
+# --- Who is looked at, and whose turn it is ------------------------------------------------------
+
+## The side civ c looks at as number i.
+static func _nth(c, h: Vector2i, i: int) -> Array:
+	return Landing.DIRS[posmod(Landing._dir_to(h, c.x, c.y) + ((i + 1) / 2 if i % 2 == 1 else -(i / 2)), Landing.DIRS.size())]
+
+## Water across the walk on this side of the town, too wide to swim: no beach there.
+static func _moat(s, h: Vector2i, d: Array) -> void:
+	for k in range(14, 21):
+		s.world.set_tile(posmod(h.x + int(d[0]) * k / 4, Defs.WORLD_W), h.y + int(d[1]) * k / 4, Defs.Terrain.WATER)
+
+## The last side in the civ's order with a beach and a way in (-1 = none).
+static func _last_way(s, c, h: Vector2i) -> int:
+	var l := Landing.new()
+	for i in range(Landing.DIRS.size() - 1, -1, -1):
+		var b: Array = l._beach(s, h, _nth(c, h, i))
+		if not b.is_empty() and l._route(s, _row(), b, _nth(c, h, i)):
+			return i
+	return -1
+
+## [sim, civ id, slow, none]: two players across the sea from the civ, at war with it. Round the town of player `slow` only a
+## late side has a beach (it takes several scans to find), round the town of player `none` no side has.
+static func _two(t, slow: int) -> Array:
+	var w := _island(t)
+	var s = w[0]
+	if s == null:
+		return [null]
+	var c = s.civs.life.civ[w[1]]
+	var g = s.world.gen
+	var own: int = g.land_label(posmod(c.x, Defs.WORLD_W), c.y)
+	var a := Vector2i(-1, -1)
+	var b := Vector2i(-1, -1)
+	for ring in 14:
+		for j in range(-ring, ring + 1):
+			for i in range(-ring, ring + 1):
+				if maxi(absi(i), absi(j)) != ring or (a.x >= 0 and b.x >= 0):
+					continue
+				var p := Vector2i(posmod(_home.x + i * 64, Defs.WORLD_W), _home.y + j * 64)
+				if p.y < 300 or p.y > Defs.WORLD_H - 300 or CivWar._dist(c.x, c.y, p.x, p.y) > CivWar.REACH_TILES:
+					continue
+				var lab: int = g.land_label(p.x, p.y)
+				if lab < 0 or lab == own or not Landing._dry(s, p.x, p.y):
+					continue
+				if a.x < 0 and g.coast_dist(p.x, p.y, 4) >= 0 and _last_way(s, c, p) > Landing.SIDES_A_SCAN:
+					a = p
+				elif b.x < 0 and CivWar._dist(_home.x, _home.y, p.x, p.y) >= 64:
+					b = p
+	t.check(a.x >= 0 and b.x >= 0, "two towns across the sea: %s %s" % [a, b])
+	if a.x < 0 or b.x < 0:
+		return [null]
+	var pl = s.add_player("Sam", "Free Folk", 1, b)
+	t.check(pl != null, "a second player")
+	if pl == null:
+		return [null]
+	for i in Landing.DIRS.size():
+		_moat(s, b, _nth(c, b, i))
+	var late := _last_way(s, c, a)
+	for i in Landing.DIRS.size():
+		if i != late:
+			_moat(s, a, _nth(c, a, i))
+	t.check(late > Landing.SIDES_A_SCAN and _last_way(s, c, a) == late and _last_way(s, c, b) == -1, "one side (%d) and none" % late)
+	s.players[slow].colony.home = a
+	s.players[1 - slow].colony.home = b
+	s.tick += 2 * Raids.PROTECTION_TICKS + 5 * DAY
+	s.civs.advance_to(s.tick, s.colony)
+	for p in s.players:
+		s.raids.set_colony(p.pid, p.colony.home.x, p.colony.home.y, 100, 0, 0, false)
+		for k in s.civs.civ_ids():
+			p.trade.meet(s, k, "test")
+	s.raids._next_event = 1 << 50
+	TW._rich(s, w[1])
+	c.tech = 3
+	for pid in 2:
+		_war(s, w[1], pid)
+		t.check(s.civ_war._reachable(s, w[1], pid) and s.civ_war._host_size(s, w[1], pid) > 0, "player %d can be attacked" % pid)
+	return [s, w[1], slow, 1 - slow]
+
+static func _war(s, cid: int, pid: int, on := 1) -> void:
+	s.diplo.opened |= 1 << pid
+	var w: Array = s.diplo._row(s, cid, pid)
+	w[Diplo.WAR] = on
+	w[Diplo.WARN] = 0
+	s.diplo._after(s, s.tick)
+
+## A second civ beside the first, as angry at player pid.
+static func _other_civ(t, s, cid: int, pid: int) -> int:
+	var c = s.civs.life.civ[cid]
+	for k in s.civs.civ_ids():
+		if k == cid or not s.civs.life.alive(k):
+			continue
+		var o = s.civs.life.civ[k]
+		o.x = c.x
+		o.y = c.y
+		o.tech = 3
+		TW._rich(s, k)
+		_war(s, k, pid)
+		if s.civ_war._reachable(s, k, pid) and s.civ_war._host_size(s, k, pid) > 0:
+			return k
+		_war(s, k, pid, 0)
+	t.check(false, "a second civ")
+	return -1
+
+static func _scan(s) -> void:
+	s.tick += CivWar.SCAN_TICKS
+	s.civ_war.step(s)
+
+## Scans until civ cid arms (-1 = not in n scans).
+static func _arms(s, cid: int, n: int) -> int:
+	for i in n:
+		_scan(s)
+		if TW._state(s, cid) == St.MUSTER:
+			return i + 1
+	return -1
+
+const SEARCH := 16 / Landing.SIDES_A_SCAN + 16      # scans one whole search can take: the looks, and a way in tried on every side
+
+## Two players at war with one civ, both only to be reached by sea: the one with a beach is attacked, whoever is first.
+func test_sea_two_players(t) -> void:
+	for slow in 2:
+		var w := _two(t, slow)
+		var s = w[0]
+		if s == null:
+			return
+		var cid: int = w[1]
+		# (player 0 is looked at first; when his town has no beach the civ rests, then it is the other's turn)
+		var n := _arms(s, cid, SEARCH if slow == 0 else 2 * SEARCH + CivWar.REST_DAYS * DAY / CivWar.SCAN_TICKS + 2)
+		print("SAY the slow beach is player %d's: found after %d scans" % [slow, n])
+		t.check(n > 1, "attacked after %d scans" % n)
+		t.check(n > 0 and int(s.civ_war.rows[cid].pid) == slow and s.civ_war.sea.has(cid), "the one with a beach")
+		t.check(TW._news(s, "there is no beach near your town", 1 - slow) == slow, "the other is told once if they looked")
+	# nobody has a beach: they look at both in turn, and each is told once however often it comes round
+	var v := _two(t, 1)
+	var z = v[0]
+	if z == null:
+		return
+	var c = z.civs.life.civ[v[1]]
+	for i in Landing.DIRS.size():
+		_moat(z, z.players[1].colony.home, _nth(c, z.players[1].colony.home, i))
+	t.check(_arms(z, v[1], 5 * (CivWar.REST_DAYS * DAY / CivWar.SCAN_TICKS + SEARCH)) == -1, "nobody to attack")
+	t.check(TW._news(z, "there is no beach near your town", 0) == 1 and TW._news(z, "there is no beach near your town", 1) == 1, "each told once")
+
+## A player who left, made peace or is out of reach does not hold the search.
+func test_sea_search_moves_on(t) -> void:
+	var w := _two(t, 0)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var h: Vector2i = s.players[0].colony.home
+	for why in ["left", "peace", "far"]:
+		s.civ_war.rows.clear()
+		s.civ_war.sea.rows.clear()
+		_scan(s)
+		t.check(s.civ_war.sea.seeking(cid, 0), "looks round the first town")
+		match why:
+			"left": s.players[0].present = false
+			"peace": _war(s, cid, 0, 0)
+			"far":
+				s.players[0].colony.home = Vector2i(posmod(s.civs.life.civ[cid].x + Defs.WORLD_W / 2, Defs.WORLD_W), h.y)
+				t.check(not s.civ_war._reachable(s, cid, 0), "out of reach")
+		_scan(s)
+		t.check(s.civ_war.sea.seeking(cid, 1) and int(s.civ_war.rows[cid].pid) == 1, "the next player's turn (%s)" % why)
+		s.players[0].present = true
+		s.players[0].colony.home = h
+		_war(s, cid, 0)
+
+## Two civs that look at the same time both get there, also when the first never comes to an end.
+func test_sea_two_civs(t) -> void:
+	var w := _two(t, 0)
+	var s = w[0]
+	if s == null:
+		return
+	var a: int = w[1]
+	_war(s, a, 1, 0)
+	var b := _other_civ(t, s, a, 0)
+	if b < 0:
+		return
+	var done := {}
+	for i in 2 * SEARCH:
+		_scan(s)
+		for k in [a, b]:
+			if TW._state(s, k) == St.MUSTER and not done.has(k):
+				done[k] = i + 1
+	print("SAY two civs armed after %s scans" % [done])
+	t.check(done.size() == 2 and s.civ_war.sea.has(a) and s.civ_war.sea.has(b), "both found the beach: %s" % [done])
+	for stuck in [a, b]:
+		s.civ_war.rows.clear()
+		s.civ_war.sea.rows.clear()
+		var other: int = b if stuck == a else a
+		var n := -1
+		for i in 2 * SEARCH:
+			_scan(s)
+			if s.civ_war.sea.seeking(stuck, 0):
+				s.civ_war.sea.rows[stuck].next = 0
+			if TW._state(s, other) == St.MUSTER:
+				n = i + 1
+				break
+		t.check(n > 0 and TW._state(s, stuck) == St.WAIT, "civ %d finds it after %d scans while %d keeps looking" % [other, n, stuck])
+
+## Saved half way through two searches: the loaded world goes on with the same civ, the same town and the same side.
+func test_sea_search_save_load(t) -> void:
+	var w := _two(t, 0)
+	var s = w[0]
+	if s == null:
+		return
+	var a: int = w[1]
+	var b := _other_civ(t, s, a, 0)
+	if b < 0:
+		return
+	for i in 3:
+		_scan(s)
+	t.check(s.civ_war.sea.seeking(a, 0) and s.civ_war.sea.seeking(b, 0), "both are looking")
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "loads")
+	q.civs.life.civ[b].x = s.civs.life.civ[b].x      # (where a town stands comes from the world, not from the save)
+	q.civs.life.civ[b].y = s.civs.life.civ[b].y
+	t.check(q.civ_war.canonical() == s.civ_war.canonical() and q.state_hash() == s.state_hash(), "same search, same hash")
+	var dig := 0
+	for i in 2 * SEARCH:
+		_scan(s)
+		_scan(q)
+		if s.state_hash() != q.state_hash():
+			t.check(false, "apart %d scans after a load" % (i + 1))
+			return
+		dig = (dig * 31 + s.state_hash()) & 0x7fffffffffff
+	print("SAY seasearch digest %d" % dig)
+	t.check(s.civ_war.sea.has(a) and s.civ_war.sea.has(b), "and both found the beach")
+
 ## The far part, for seas of every width round the civ's town: on foot to the first ocean on the line, then by craft.
 ## (The town of the other tests lies across a bay: its crossing is only two tiles long before the craft are seen.)
 func test_sea_march_then_sail(t) -> void:
