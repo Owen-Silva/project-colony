@@ -181,7 +181,7 @@ static func _demand_parts(colony, kind: String, b: Dictionary) -> Array:
 ## posts filled shows one person of two, so a full company read as idle and never grew past level 1.
 static func _company_busy(econ, b: Dictionary) -> int:
 	var fm = econ.get("firms") if econ is Object else null
-	if fm == null or not econ.has_method("firm_of_building"):
+	if fm == null or b.has("ab") or not econ.has_method("firm_of_building"):
 		return -1
 	var fid: int = int(b.eo) - DE.ACC_FIRM if b.has("eo") else int(econ.firm_of_building(int(b.get("id", -1))))
 	if fid < 0 or fid >= int(fm.n) or int(fm.serial_of(fid)) < 0:

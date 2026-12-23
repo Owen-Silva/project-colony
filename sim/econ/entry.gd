@@ -280,6 +280,11 @@ func _scan(e) -> void:
 				for c in DE.WORK_CLS:
 					wk[si] += fm.workers_c[fid * DE.CLS_COUNT + c]
 					wn[si] += fm.want_c[fid * DE.CLS_COUNT + c]
+				if f_proj[fid] >= 0 and e.construction.hands_wanted(f_proj[fid]) > 0:
+					# (posts beyond its level's are its own upgrade's, filled or not: they say nothing about its sector)
+					var posts: int = fm.jobs_at(si, fm.level[fid])
+					wk[si] -= maxi(0, fm._staff(fid) - posts)
+					wn[si] -= maxi(0, fm.posts_wanted(fid) - posts)
 			if f_proj[fid] >= 0:
 				pipe[si] += fm.cap_units(si, fm.proj_lvl[fid]) - fm.cap_units(si, fm.level[fid])
 	hurdle = e.bank.rate_bp() + SPREAD_BP + (DE.BP - e.bank.credit_cond_bp()) / 10 + RISK_PREMIUM_BP 		+ F.hash_range(e.world_seed, fm.next_serial, DE.NS_FIRM_RISK, -RISK_SHIFT_BP, RISK_SHIFT_BP)

@@ -13,8 +13,11 @@ extends "res://sim/econ/econ_module.gd"
 ## the crew are ordinary hires (labour board, builder class mix) that the firm pays in its daily slice (the wages are
 ## capex). Each crew worker adds CREW_H_PER_DAY builder-hours a day. The first builder firm builds itself the same way.
 ## A project that started with a crew keeps it to the end; once a builder firm is ACTIVE, new projects buy constr.
-## Expansions and government projects never use crews: their bids stay in the market (a shortage of "constr"), which
-## is exactly the signal entry reads to found the first builder.
+## Government projects never use crews: their bids stay in the market (a shortage of "constr"). An expansion begins the
+## same way, but while no builder firm works in the town a working firm puts its own people on it (lane firm-grow,
+## _own_crews: before it, the first upgrades of a town waited 30 days for a builder). Only the people its production
+## does not need build (firms.crew_hands), and its daily plan hires no more than the materials on site give work to
+## (hands_wanted). Their work is in crew_backlog_h, the signal entry reads to found the first builder.
 ## Materials the colony cannot supply at all (MAKE_DO_H hours into the project, nothing on offer and no firm producing the
 ## good) are replaced by their value in extra builder-hours ("make do"), so a town with no sawmill can still build.
 ## (Not "no sales": the market's integer sales EMA never decays below 1 unit/day once a good has sold, so a town whose
@@ -30,6 +33,7 @@ const BUILD_H_MULT := 6              # builder-hours per DE.SECTORS build_h hour
 const MAT_VALUE_BP := 6000           # materials value = 60 % of the labour value at base prices
 const CREW_DAYS := 6                 # an in-house crew aims to finish in about this many days
 const CREW_H_PER_DAY := 6            # builder-hours one crew worker adds per day
+const OWN_CREW_D := 2                # a working firm's own crew: days it takes over the work the materials on site allow (hands_wanted)
 const CREW_MAX := 60
 const BID_SPREAD_H := 36             # a project bids at most work_h / 36 + 1 builder-hours per hour
 const SHORT_BID_DIV := 4             # beyond the colony's capacity a project still bids a quarter of its hourly need
@@ -144,7 +148,7 @@ func post(owner_acct: int, kind: String, cell: int, work_hours: int, materials: 
 		var fid := owner_acct - DE.ACC_FIRM
 		var own_b: bool = int(e.firms.kind[fid]) == _si_builder
 		if e.firms.status_of(fid) == DE.FS_BUILDING and (e.firms.active_in(_si_builder) == 0 or own_b):
-			var n: int = clampi((maxi(1, work_hours) + CREW_DAYS * CREW_H_PER_DAY - 1) / (CREW_DAYS * CREW_H_PER_DAY), 1, CREW_MAX)
+			var n: int = _crew_size(work_hours, CREW_DAYS)
 			if own_b:
 				# A builder's yard is put up by its own future workforce (the jobs of the level it builds), not by a
 				# crew sized to finish in CREW_DAYS: else every new builder hired dozens and starved the labour market.
@@ -170,6 +174,39 @@ func crew_backlog_h() -> int:
 		if _live(p) and int(p.crew) > 0:
 			t += maxi(0, int(p.work_h) - int(p.done_mh) / 1000)
 	return t
+
+## Lane firm-grow: once a day, with no builder firm in the town, every approved upgrade of a working firm that nobody
+## builds gets its owner's own crew (sized like a founding project's). One it has begun it finishes that way; the day a
+## builder works in the town, every other upgrade buys its hours from it as before.
+func _own_crews(e) -> void:
+	var fm = e.firms
+	var builders: bool = fm.active_in(_si_builder) > 0
+	for p in projects:
+		if builders:
+			if p.has("x") and int(p.crew) > 0 and int(p.done_mh) == 0 and _live(p):
+				p.crew = 0
+				_dirty = true
+			continue
+		if not p.has("x") or int(p.crew) > 0 or int(p.contractor) >= 0 or not _live(p) or not bool(p.approved):
+			continue
+		var fid: int = int(p.owner) - DE.ACC_FIRM
+		if fid < 0 or fm.status_of(fid) != DE.FS_ACTIVE or int(fm.proj[fid]) != int(p.pid):
+			continue
+		p.crew = _crew_size(int(p.work_h) - int(p.done_mh) / 1000, CREW_DAYS)
+		_dirty = true
+
+## Crew that does h builder-hours in d days.
+static func _crew_size(h: int, d: int) -> int:
+	return clampi((maxi(1, h) + d * CREW_H_PER_DAY - 1) / (d * CREW_H_PER_DAY), 1, CREW_MAX)
+
+## Lane firm-grow: people project pid can use from its owner's own crew now: enough to do the work the materials on site
+## allow in OWN_CREW_D days, at most its crew; 0 when it has no crew or nothing to do until more materials come.
+func hands_wanted(pid: int) -> int:
+	var p = _find(pid) if pid >= 0 else null
+	if p == null or not _live(p) or not p.has("x") or int(p.crew) <= 0:
+		return 0
+	var room: int = int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP - int(p.done_mh)
+	return mini(int(p.crew), _crew_size((room + 999) / 1000, OWN_CREW_D)) if room > 0 else 0
 
 ## Builder-hours still to do on approved live projects that buy them (no in-house crew): the builders' order book.
 func queue_h() -> int:
@@ -290,9 +327,11 @@ func work_hour(h: int) -> void:
 	crew_h_last = 0
 	if projects.is_empty():
 		return
+	var e = econ()
+	if h % DE.HOURS_PER_DAY == 0:
+		_own_crews(e)
 	if _dirty:
 		_reindex()
-	var e = econ()
 	var m = e.market
 	var fm = e.firms
 	var pc: int = maxi(1, m.prices[_cg])
@@ -318,7 +357,13 @@ func work_hour(h: int) -> void:
 			continue
 		var before: int = int(p.done_mh)
 		var own := int(p.owner)
-		if int(p.crew) > 0 and own >= DE.ACC_FIRM and fm.status_of(own - DE.ACC_FIRM) == DE.FS_BUILDING:
+		if int(p.crew) > 0 and p.has("x"):
+			var hands: int = mini(int(p.crew), fm.crew_hands(own - DE.ACC_FIRM))
+			if hands > 0:
+				var top: int = int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP
+				_set_done(p, maxi(before, mini(top, before + hands * CREW_H_PER_DAY * 1000 / DE.HOURS_PER_DAY)))
+				crew_h_last += (int(p.done_mh) - before) / 1000
+		elif int(p.crew) > 0 and own >= DE.ACC_FIRM and fm.status_of(own - DE.ACC_FIRM) == DE.FS_BUILDING:
 			var cap_mh: int = int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP
 			var w := 0
 			for c in DE.WORK_CLS:
@@ -605,7 +650,7 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 			var own := int(p.owner)
 			if int(p.crew) > 0 and own >= DE.ACC_FIRM:
 				var left_h: int = int(p.work_h) - int(p.done_mh) / 1000
-				var n: int = clampi((left_h + CREW_DAYS * CREW_H_PER_DAY - 1) / (CREW_DAYS * CREW_H_PER_DAY), 1, CREW_MAX)
+				var n: int = _crew_size(left_h, CREW_DAYS)
 				if n > int(p.crew):
 					p.crew = n
 					e.firms.set_crew(own - DE.ACC_FIRM, n)
