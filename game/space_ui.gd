@@ -19,6 +19,7 @@ const PlanetView = preload("res://game/planet_view.gd")
 const Defs = preload("res://sim/defs.gd")
 const ShipCard = preload("res://ui/ship_card.gd")
 const ShipView = preload("res://game/ship_view.gd")
+const FlightScreen = preload("res://ui/flight_screen.gd")
 const HOME := 0
 const PICK_FIRST := "Pick a place to land first. Press Where to."
 const NO_PLANET := "No planet near here has ground to land on."
@@ -30,6 +31,7 @@ var space_map
 var picker
 var picks := {}                      # "body:pad" -> {"to", "spot": Vector2i, "line"}
 var map_pad := 0                     # the pad the travel map was opened from (0 = from the big map, minus a ship's id = that ship)
+var flight                           # ui/flight_screen.gd: my hero is on board
 var card                             # ui/ship_card.gd: a ship of mine that stands in the open
 var ships                            # game/ship_view.gd: ships in the world
 
@@ -61,7 +63,11 @@ func _ready() -> void:
 	picker.chosen.connect(_chosen)
 	space_map.ship_pressed.connect(_ship_do)
 	ships = ShipView.new(main)
-	for scr in [load_screen, space_map, picker]:
+	flight = FlightScreen.new()
+	add_child(flight)
+	flight.setup(main.hud_colony)
+	flight.pick_pressed.connect(_ship_do)
+	for scr in [load_screen, space_map, picker, flight]:
 		var r: Control = scr.root
 		r.visibility_changed.connect(func(): main.hud.status_off("space%d" % r.get_instance_id(), r.visible))
 	var row = main.hud_colony.pad_row
@@ -79,11 +85,11 @@ func _ready() -> void:
 # ---------------------------------------------------------------- open and closed
 
 func is_open() -> bool:
-	return load_screen.is_open() or space_map.is_open() or picker.is_open()
+	return load_screen.is_open() or space_map.is_open() or picker.is_open() or flight.is_open()
 
 ## Esc: the top one goes. false = none was open.
 func escape() -> bool:
-	for scr in [picker, space_map, load_screen]:
+	for scr in [picker, space_map, load_screen, flight]:
 		if scr.is_open():
 			scr.close()
 			return true
@@ -104,6 +110,7 @@ func reset() -> void:
 	_copy_of = -1
 	_spots.clear()
 	ships.reset()
+	flight.reset()
 	view.reset()
 
 ## Main's 4 times a second.
@@ -121,7 +128,15 @@ func refresh() -> void:
 			card.close()
 		else:
 			card.show_ship(main.sim, r, main.uni.body_name(int(r["from"])))
+	if main.uni.fleet.rows.is_empty():
+		if not flight.ship.is_empty():
+			flight.reset()
+		return
 	ships.look()
+	var at: int = main.uni.where(main.me)
+	flight.show_flight(main.uni, main.uni.ship(-at) if at < 0 else {}, not main._modal() and not main.map_view.visible, ShipView.UP_S)
+	if at >= 0:
+		flight.landed()
 
 ## Is there still something to load: the pad, or the ship that stands in the open (minus its id).
 func _stands(pad: int) -> bool:
@@ -170,6 +185,15 @@ func here() -> int:
 func goal() -> int:
 	return main.uni.target() if here() == HOME else HOME
 
+## Where the ship of this pad is going to land: the place I chose, or on the way home my own free launch pad there.
+func _pick(pad: int) -> Dictionary:
+	var p: Dictionary = picks.get(_key(pad), {})
+	if p.is_empty() and here() != HOME:
+		var at := Manifest.pad_at(main.uni.home, main.me)
+		if at.x >= 0:
+			return {"to": HOME, "spot": at, "line": "on your launch pad."}
+	return p
+
 func _key(pad: int) -> String:
 	return "%d:%d" % [here(), pad]
 
@@ -188,7 +212,7 @@ static func _cargo(ship: Dictionary) -> Dictionary:
 ## What the pad's panel says over and under its three buttons, asked 4 times a second while a ready rocket's panel is open.
 func flight_view(_sim, pad: int) -> Dictionary:
 	var ship := _ship(pad)
-	var pick: Dictionary = picks.get(_key(pad), {})
+	var pick := _pick(pad)
 	var words := LoadScreen.load_line(_cargo(ship))
 	if not pick.is_empty():
 		words += "\nLanding on %s: %s" % [main.uni.body_name(pick.to), pick.line]
@@ -217,7 +241,7 @@ func _flight(what: String, pad: int) -> void:
 			map_pad = pad
 			_open_map()
 		"launch":
-			var pick: Dictionary = picks.get(_key(pad), {})
+			var pick := _pick(pad)
 			if why_not(pad, _ship(pad), pick) != "":
 				return
 			main._enqueue_ui_command(Commands.space_launch(main.sim.tick, pad, int(pick.to), pick.spot.x, pick.spot.y))

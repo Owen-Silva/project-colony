@@ -1,0 +1,272 @@
+extends CanvasLayer
+## SPACE: my hero is on board. Two looks at the same flight, both worked out from the ship's row:
+## - the big one: the rocket between the stars, its old planet behind it and the new one ahead, opened once per flight
+## - a small card over the bottom bar, so I can look after my towns meanwhile: where to, how long, "See the flight".
+## Looks only: "Pick a place" is the one thing to do here, and game/space_ui.gd answers it.
+
+const GT = preload("res://ui/game_theme.gd")
+const GameMenuBar = preload("res://ui/game_menu_bar.gd")
+const Map = preload("res://ui/space_map.gd")
+const Art = preload("res://ui/space_map_art.gd")
+const SpaceArt = preload("res://game/art/space_art.gd")
+const SpaceView = preload("res://game/space_view.gd")
+
+signal pick_pressed(ship: int)
+
+const CARD_W := 170
+const BIG_R := 44                       # the planets of the big look, art px
+const SMALL_R := 7
+
+var root: Control
+var scene: Control                      # the big look
+var line: Label
+var time: Label
+var strip: Control
+var towns_btn: Button
+var pick_btn: Button
+var card: PanelContainer
+var card_line: Label
+var card_time: Label
+var card_strip: Control
+var see_btn: Button
+var card_pick: Button
+var ship := {}                          # Universe.ship() of the flight, {} = my hero is not on board
+var _gal
+var _hud
+var _shown := 0                         # the flight the big look opened for by itself
+var _t := 0.0
+var _p := 0.0                           # how far, 0 to 1
+
+func setup(hud) -> void:
+	_hud = hud
+	layer = 8
+	name = "FlightScreen"
+	root = Control.new()
+	root.name = "FlightRoot"
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.visible = false
+	add_child(root)
+	GT.apply(root).rescaled.connect(_fit)
+	scene = Control.new()
+	scene.name = "FlightScene"
+	scene.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scene.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scene.clip_contents = true
+	scene.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	scene.draw.connect(_draw_scene)
+	root.add_child(scene)
+	var foot := VBoxContainer.new()
+	foot.set_anchors_preset(Control.PRESET_FULL_RECT)
+	foot.alignment = BoxContainer.ALIGNMENT_END
+	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(foot)
+	var p := PanelContainer.new()
+	p.name = "FlightPanel"
+	p.theme_type_variation = &"GamePanel"
+	p.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	foot.add_child(p)
+	var gap := Control.new()
+	GT.set_min(gap, Vector2(0, 14))
+	foot.add_child(gap)
+	var v := VBoxContainer.new()
+	GT.set_sep(v, 3)
+	p.add_child(v)
+	line = _label(v, "FlightLine", 2)
+	time = _label(v, "FlightTime", 1)
+	strip = _strip(v, 260)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	GT.set_sep(row, 4)
+	v.add_child(row)
+	pick_btn = _button(row, "FlightPick", "Pick a place to land")
+	pick_btn.pressed.connect(func(): pick_pressed.emit(int(ship.get("id", 0))))
+	towns_btn = _button(row, "FlightTowns", "Look after my towns")
+	towns_btn.tooltip_text = "The flight goes on. (Esc)"
+	towns_btn.pressed.connect(close)
+
+	card = PanelContainer.new()
+	card.name = "FlightCard"
+	card.theme_type_variation = &"GamePanel"
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.visible = false
+	hud.root.add_child(card)
+	var c := VBoxContainer.new()
+	GT.set_sep(c, 2)
+	card.add_child(c)
+	card_line = _label(c, "FlightCardLine", 1)
+	card_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GT.set_min(card_line, Vector2(CARD_W, 0))
+	card_strip = _strip(c, CARD_W)
+	var h := HBoxContainer.new()
+	GT.set_sep(h, 3)
+	c.add_child(h)
+	card_time = _label(h, "FlightCardTime", 1)
+	card_time.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	card_time.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card_pick = _button(h, "FlightCardPick", "Pick a place")
+	card_pick.pressed.connect(func(): pick_pressed.emit(int(ship.get("id", 0))))
+	see_btn = _button(h, "FlightSee", "See the flight")
+	see_btn.pressed.connect(open)
+	_fit()
+
+func _label(box: Control, n: String, font: int) -> Label:
+	var l := Label.new()
+	l.name = n
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if font == 2:
+		l.theme_type_variation = &"PanelTitle"
+	GT.set_font(l, font)
+	box.add_child(l)
+	return l
+
+func _button(box: Control, n: String, text: String) -> Button:
+	var b := Button.new()
+	b.name = n
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.theme_type_variation = &"GameButton"
+	GT.set_font(b, 1)
+	box.add_child(b)
+	return b
+
+func _strip(box: Control, w: int) -> Control:
+	var s := Control.new()
+	s.name = "FlightStrip"
+	s.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	s.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	GT.set_min(s, Vector2(w, SMALL_R * 2 + 4))
+	s.draw.connect(_draw_strip.bind(s))
+	box.add_child(s)
+	return s
+
+func _fit() -> void:
+	root.offset_bottom = -GameMenuBar.reserve_px(root.get_viewport_rect().size)
+	scene.queue_redraw()
+
+func is_open() -> bool:
+	return root.visible
+
+func open() -> void:
+	if not ship.is_empty():
+		root.visible = true
+
+func close() -> void:
+	root.visible = false
+
+## Another game or the title: nothing stays.
+func reset() -> void:
+	ship = {}
+	_shown = 0
+	root.visible = false
+	card.visible = false
+
+## 4 times a second: `r` = the ship my hero is on ({} = on none), `free` = nothing else is open, the big look may come.
+func show_flight(uni, r: Dictionary, free: bool, wait_s: float) -> void:
+	ship = r
+	if r.is_empty() or not int(r.phase) in [1, 2]:
+		root.visible = false
+		card.visible = false
+		return
+	_gal = uni.gal()
+	var to: String = uni.body_name(int(r.to))
+	var there := int(r.phase) == 2
+	var left := maxi(0, int(r.end) - int(uni.tick))
+	_p = 1.0 if there else clampf(1.0 - left / float(maxi(1, int(r.end) - int(r.start))), 0.0, 1.0)
+	_write(line, "%s is above %s" % [r.name, to] if there else "%s flies to %s" % [r.name, to])
+	_write(card_line, line.text + ".")
+	var t := "Pick a place to land." if there else "%s left" % Map.time_text(left)
+	_write(time, t)
+	_write(card_time, "" if there else t)
+	pick_btn.visible = there
+	card_pick.visible = there
+	if int(r.id) != _shown and free and (there or int(uni.tick) - int(r.start) >= int(wait_s * 30.0)):
+		_shown = int(r.id)
+		open()
+	card.visible = not root.visible
+	if card.visible:
+		_place()
+		card_strip.queue_redraw()
+
+func landed() -> void:
+	_shown = 0
+
+func _write(l: Label, t: String) -> void:
+	if l.text != t:
+		l.text = t
+
+func _place() -> void:
+	var sz := card.get_combined_minimum_size()
+	var b: Rect2 = _hud.bottom_rect()
+	var foot: float = b.position.y if b.size.y > 0.0 else _hud.root.size.y
+	card.size = sz
+	card.position = Vector2(roundf((_hud.root.size.x - sz.x) * 0.5), foot - sz.y - 4.0 * GT.ui_scale)
+
+func _process(delta: float) -> void:
+	if root != null and root.visible:
+		_t += delta
+		scene.queue_redraw()
+		strip.queue_redraw()
+
+# ---------------------------------------------------------------- pictures
+
+static func _rnd(i: int, k: int) -> float:
+	return float(hash(i * 7919 + k * 104729) & 0xffff) / 65536.0
+
+## Old planet, dots, new planet, and the little rocket between them.
+func _draw_strip(s: Control) -> void:
+	if ship.is_empty() or _gal == null:
+		return
+	var k := float(GT.ui_scale)
+	s.draw_set_transform(Vector2.ZERO, 0.0, Vector2(k, k))
+	var w := s.size.x / k
+	var y := SMALL_R + 2
+	var a := Art.planet(_gal.body(int(ship["from"])), SMALL_R)
+	var b := Art.planet(_gal.body(int(ship.to)), SMALL_R)
+	s.draw_texture(a, Vector2(0, y - a.get_height() / 2).round())
+	s.draw_texture(b, Vector2(w - b.get_width(), y - b.get_height() / 2).round())
+	var x0 := a.get_width() + 5.0
+	var x1 := w - b.get_width() - 5.0
+	var at := roundf(lerpf(x0 + 6, x1 - 6, _p))
+	var x := x0
+	while x < x1:
+		if absf(x - at) > 9.0:
+			s.draw_rect(Rect2(x, y - 1, 2, 2), GT.INK if x > at else Color(0.72, 0.42, 0.16))
+		x += 6.0
+	var t := Art.rocket()
+	s.draw_set_transform(Vector2(at, y) * k, PI * 0.5, Vector2(k, k))
+	s.draw_texture(t, -Vector2(t.get_size() / 2).floor())
+	s.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+## The rocket flies to the right; stars go by, the old planet falls behind, the new one comes up ahead.
+func _draw_scene() -> void:
+	var k := float(GT.ui_scale)
+	scene.draw_rect(Rect2(Vector2.ZERO, scene.size), Map.SPACE)
+	if ship.is_empty() or _gal == null:
+		return
+	scene.draw_set_transform(Vector2.ZERO, 0.0, Vector2(k, k))
+	var w := scene.size.x / k
+	var h := scene.size.y / k
+	var there := int(ship.phase) == 2
+	for i in 110:
+		var deep := i % 3
+		var x := fposmod(_rnd(i, 1) * w - (0.0 if there else _t * [5.0, 14.0, 34.0][deep]), w)
+		var c: Color = Map.TEXT if deep == 2 else (Map.TEXT_DIM if deep == 1 else Map.ORBIT)
+		scene.draw_rect(Rect2(floorf(x), floorf(_rnd(i, 2) * h), (4 if deep == 2 and not there else 1), 1), c)
+	var mid := Vector2(roundf(w * 0.5), roundf((h - 70.0) * 0.5) + 6.0)
+	var a := Art.planet(_gal.body(int(ship["from"])), BIG_R)
+	var b := Art.planet(_gal.body(int(ship.to)), BIG_R)
+	var ax := lerpf(w * 0.13, -90.0, smoothstep(0.0, 0.45, _p))
+	var bx := w * 0.84 if there else lerpf(w + 90.0, w * 0.87, smoothstep(0.55, 1.0, _p))
+	scene.draw_texture(a, (Vector2(ax, mid.y + 24) - a.get_size() * 0.5).round())
+	scene.draw_texture(b, (Vector2(bx, mid.y - 18) - b.get_size() * 0.5).round())
+	if SpaceView.ready():
+		var bob := roundf(sin(_t * 1.3) * 2.0)
+		scene.draw_set_transform(Vector2(mid.x, mid.y + bob) * k, PI * 0.5, Vector2(k, k))   # nose to the right
+		var foot := Vector2(0, SpaceArt.ROCKET_H * 0.5)
+		if not there:
+			var f: Texture2D = SpaceView._tex["flame.up%d" % (int(_t * SpaceArt.FPS) % 4)]
+			var at: Vector2 = foot + Vector2(0, -8) - Vector2(SpaceView._made["flame.up0"].o)
+			scene.draw_texture(f, at)
+		scene.draw_texture(SpaceView._tex["rocket"], foot - Vector2(SpaceArt.ROCKET_O))
+	scene.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
