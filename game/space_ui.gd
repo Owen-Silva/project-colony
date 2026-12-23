@@ -10,6 +10,7 @@ extends Node
 const LoadScreen = preload("res://ui/load_screen.gd")
 const SpaceMap = preload("res://ui/space_map.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
+const LandingSearch = preload("res://game/landing_search.gd")
 const Commands = preload("res://sim/commands.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
@@ -50,7 +51,7 @@ var _copy_of := -1
 var _trips := {}                     # my ships in the air: id -> [planet they fly to, I had a town there]
 var _quiet := {}                     # body id -> msec until which the red storage box waits there
 var _say := ""                       # a word about a landing, said when the ship is down and seen
-var _spots := {}                     # body id -> Universe.good_spots() while the travel map or the picker is open
+var _finds := {}                     # body id -> its good places (landing_search.gd) while the travel map or the picker is open
 
 static func attach(p_main) -> Node:
 	var n: Node = load("res://game/space_ui.gd").new()
@@ -127,7 +128,7 @@ func reset() -> void:
 	picks.clear()
 	_copy = null
 	_copy_of = -1
-	_spots.clear()
+	_finds.clear()
 	_trips.clear()
 	_quiet.clear()
 	_say = ""
@@ -414,7 +415,9 @@ func open_map() -> void:
 
 func _open_map() -> void:
 	main._release_hands()
-	_spots.clear()
+	for id in _finds.keys():
+		if not _finds[id].waits():
+			_finds.erase(id)
 	var uni = main.uni
 	var bodies := {}
 	for id in uni.planets_of(main.me):
@@ -443,8 +446,8 @@ func _pick_place(to: int) -> void:
 ## `ship` > 0: a ship that waits above the planet and still needs a place.
 func pick_place(to: int, ship: int) -> void:
 	var uni = main.uni
-	if not _spots.has(to):
-		_spots[to] = uni.good_spots(to, main.me)
+	if not _finds.has(to):
+		_finds[to] = LandingSearch.new(uni, to, main.me)
 	var ex = null
 	var towns: Array = []
 	if uni.bodies.has(to):
@@ -454,13 +457,15 @@ func pick_place(to: int, ship: int) -> void:
 			towns.append(c.center(c.buildings[0]))
 	var pick: Dictionary = picks.get(_key(map_pad), {}) if ship == 0 else {}
 	var at: Vector2i = pick.spot if int(pick.get("to", -1)) == to else Vector2i(-1, -1)
-	picker.open({"to": to, "planet": uni.body_name(to), "ship": ship, "at": at}, ground_of(to), _spots[to], ex,
+	picker.open({"to": to, "planet": uni.body_name(to), "ship": ship, "at": at}, _finds[to], ex,
 		func(x: int, y: int) -> String: return main.uni.landing(to, x, y, ship), towns)
 
-## The ground of planet `id` to look at: the real one while it is awake, else a fresh copy made from the galaxy's word.
+## The ground of planet `id` to look at: the real one while it is awake, else the one the landing window
+## had made, else a fresh copy from the galaxy's word.
 func ground_of(id: int):
-	if main.uni.bodies.has(id):
-		return main.uni.bodies[id].world
+	var w = main.uni.look_world(id)
+	if w != null:
+		return w
 	if _copy_of != id:
 		var b: Dictionary = main.uni.gal().body(id)
 		_copy = World.new.callv([b.seed, 2, PackedByteArray(), b.params])

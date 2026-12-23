@@ -2,9 +2,9 @@ extends CanvasLayer
 ## Where to land: up to five good places on the left, the ground round the picked one on the right. A click in the list
 ## or on the ground picks a tile; the line under the ground says whether a ship may land there, and why not.
 ##   open({"to": body, "planet": its name, "ship": ship id (0 = still on the pad), "at": the tile picked before
-##         (Vector2i(-1, -1) = none)}, world, spots, explore, check, mine)
-##   world    sim/world.gd of that planet: read only (the owner's own copy while nobody is there)
-##   spots    Universe.good_spots(): at most five tiles, best first
+##         (Vector2i(-1, -1) = none)}, search, explore, check, mine)
+##   search   game/landing_search.gd: that planet's ground (read only) and at most five good places, best first. The
+##            window opens at once, both come in while it looks
 ##   explore  my sim/explore.gd there, or null: only what somebody has seen is shown, plus the ground round the spots
 ##   check    (x, y) -> "" or the reason why not (Universe.landing)
 ##   mine     the middles of my towns there (Vector2i)
@@ -34,6 +34,8 @@ const FOG := Color("#8d7a62")
 const RED := Color(0.62, 0.12, 0.08)
 const GREEN := Color(0.12, 0.36, 0.14)
 const HAND := Vector2i(-1, -1)
+const LOOKING := "Looking for good places..."
+const NONE := "No good place was found from here. Click on the ground to pick one yourself."
 
 var root: Control
 var panel: PanelContainer
@@ -53,6 +55,9 @@ var centre := Vector2.ZERO            # the tile in the middle of the view
 
 var _to := -1
 var _ship := 0
+var _search = null
+var _done := false                    # all its places are in the list
+var _want := HAND                     # the tile picked before
 var _world = null
 var _explore = null
 var _check := Callable()
@@ -107,13 +112,12 @@ func _init() -> void:
 	var head := _label(side, "LandingHead")
 	head.text = "Good places"
 	head.add_theme_color_override("font_color", Inventory.HEADING)
-	none_lbl = _label(side, "NoPlaces")
-	_wrap(none_lbl, LIST_W)
-	none_lbl.text = "No good place was found from here. Click on the ground to pick one yourself."
 	list = VBoxContainer.new()
 	list.name = "PlaceList"
 	GT.set_sep(list, 4)
 	side.add_child(list)
+	none_lbl = _label(side, "NoPlaces")        # under the list: a place that comes in moves no other
+	_wrap(none_lbl, LIST_W)
 	ground = Control.new()
 	ground.name = "Ground"
 	ground.clip_contents = true
@@ -176,33 +180,62 @@ func _ready() -> void:
 func is_open() -> bool:
 	return _open
 
-func open(what: Dictionary, world, places: Array, explore, check: Callable, mine: Array) -> void:
+func open(what: Dictionary, search, explore, check: Callable, mine: Array) -> void:
 	_to = int(what.to)
 	_ship = int(what.get("ship", 0))
-	_world = world
+	_search = search
+	_done = false
+	_want = what.get("at", HAND)
+	_world = null
 	_explore = explore
 	_check = check
 	_mine = mine
-	spots = places.duplicate()
+	spots = []
 	lines = []
-	lines.resize(spots.size())
-	lines.fill("")
 	_tex = {}
 	_press = Vector2.INF
 	_open = true
 	title.text = "Pick a place to land on %s" % String(what.planet)
 	ok_btn.text = "Land here" if _ship > 0 else "Choose this place"
-	none_lbl.visible = spots.is_empty()
 	_make_rows()
-	var at: Vector2i = what.get("at", HAND)
-	if at == HAND and not spots.is_empty():
-		at = spots[0]
-	spot = HAND
-	centre = Vector2(at if at != HAND else (_mine[0] if not _mine.is_empty() else Vector2i(Defs.WORLD_W / 2, Defs.WORLD_H / 2)))
+	centre = Vector2(_want if _want != HAND else (_mine[0] if not _mine.is_empty() else Vector2i(Defs.WORLD_W / 2, Defs.WORLD_H / 2)))
 	root.visible = true
 	_fit()
-	pick(at)
+	pick(HAND)
+	_look_on()
 	set_process(true)
+
+## Places may still come in.
+func looking() -> bool:
+	return _open and not _done
+
+## A step of the search, and what it brought. The tile picked before, else the first place, is picked for him as long as
+## he has picked nothing himself.
+func _look_on() -> void:
+	if _done:
+		return
+	_search.step()
+	_done = _search.done
+	_world = _search.world
+	var had := spots.size()
+	for at: Vector2i in _search.spots.slice(had):
+		spots.append(at)
+		lines.append("")
+		for c: Vector2i in _tex.keys():        # its surroundings may be shown now: drawn again
+			if tile_dist(c * N + Vector2i(N, N) / 2, at) <= SEEN_R + N:
+				_tex.erase(c)
+	none_lbl.text = NONE if _done else LOOKING
+	none_lbl.visible = spots.is_empty() or not _done
+	if spots.size() > had:
+		_make_rows()
+		ground.queue_redraw()
+	if _world != null and spot == HAND:
+		var at: Vector2i = _want if _want != HAND or spots.is_empty() else spots[0]
+		if at != HAND and (_done or shown(at.x, at.y)):
+			centre = Vector2(at)
+			pick(at)
+	elif spots.size() > had:
+		pick(spot)
 
 func close() -> void:
 	if not _open:
@@ -210,6 +243,7 @@ func close() -> void:
 	_open = false
 	set_process(false)
 	root.visible = false
+	_search = null
 	_world = null
 	_explore = null
 	_check = Callable()
@@ -231,13 +265,13 @@ func _make_rows() -> void:
 	for i in _rows.size():
 		_rows[i].visible = i < spots.size()
 		if i < spots.size():
-			_rows[i].text = "%d. Looking..." % (i + 1)
+			_rows[i].text = "%d. %s" % [i + 1, "Looking..." if lines[i] == "" else lines[i]]
 
 # ---------------------------------------------------------------- picking
 
 ## Picks a tile and says at once whether a ship may land there. (-1, -1) = nothing picked.
 func pick(at: Vector2i) -> void:
-	spot = at if at == HAND else Vector2i(posmod(at.x, Defs.WORLD_W), at.y)
+	spot = HAND if at == HAND or _world == null else Vector2i(posmod(at.x, Defs.WORLD_W), at.y)
 	why = "Pick a place to land."
 	if spot != HAND:
 		why = "Nobody has seen this ground yet. Pick a place you can see." if not shown(spot.x, spot.y) else String(_check.call(spot.x, spot.y))
@@ -338,6 +372,7 @@ func _chunks_in_view() -> Array:
 	return out
 
 func _process(_delta: float) -> void:
+	_look_on()
 	if _world == null:
 		return
 	var t0 := Time.get_ticks_usec()

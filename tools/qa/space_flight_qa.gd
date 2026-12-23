@@ -204,8 +204,10 @@ func _choose(s) -> void:
 	var pk = main.space_ui.picker
 	if not check("the landing picker opens", await qa.until(func(): return pk.is_open(), 8.0)):
 		return
+	await _rec_shot("8-landing-looking")
+	check("the places come in", await qa.until(func(): return not pk.looking(), 12.0))
 	await qa.wait(2.0)
-	_rec_off("landing picker opening")
+	_rec_off("landing picker opening", 250.0)
 	_fits("landing", pk, pk.panel)
 	await qa.shot("8-landing-open")
 	var spots: Array = uni.good_spots(uni.target(), main.me)

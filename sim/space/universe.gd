@@ -32,6 +32,7 @@ const Rest = preload("res://sim/space/rest.gd")
 const Commands = preload("res://sim/commands.gd")
 
 const HOME := 0
+const STARTS := 5           # round a planet: from each good_spots() looks for one place
 const HOME_ONLY := ["pause", "speed"]
 const EVERYWHERE := ["player_online", "player_offline", "player_names", "difficulty", "pvp"]   # each awake planet takes these
 const PAD_ORDERS := ["space_load", "space_unload", "space_launch"]   # those of them that need their planet awake
@@ -52,6 +53,7 @@ var _readers := {}       # planet id -> a worker reading a sleeping planet, or m
 var _orders: Array = []  # ship orders waiting for the next step or apply_due. A planet that wakes at the end of a step hands
                          # over the ones it held, so between turns there can be some: saved and hashed, like Sim._queue
 var _looks := {}         # planet id -> this machine's own copy for the landing map: a step never reads it
+var _far := {}           # planet id -> the places a worker found on it as it was made, one per start (look_take)
 var _afar_of := PackedInt64Array()   # what _sync_afar last went by, and _share_research: derived, never saved or hashed
 var _known_of := PackedInt64Array()
 var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
@@ -544,6 +546,7 @@ func from_dict(d: Dictionary) -> void:
 	_afar_of = PackedInt64Array()
 	_orders = []
 	_looks = {}
+	_far = {}
 	naps = {}
 	awake_rows = {}
 	told = {}
@@ -661,21 +664,71 @@ func good_spots(to: int, pid: int) -> Array:
 	var s = _look(to)
 	if s == null:
 		return []
-	var out: Array = []
 	var p = s.player(pid)
 	if p != null and p.colony != null:
-		var pad := Manifest.pad_at(s, pid)
-		if pad.x >= 0:
-			out.append(pad)
-		var near := Manifest.near_town(s, pid, {"goods": [[0, 1]]}, Manifest.ROOM)
-		if near.x >= 0:
-			out.append(near)
-		return out
-	for i in 5:                             # five starts round the planet
-		var at: Vector2i = Landing.find(s.world, Sim.Defs.WORLD_W * i / 5, Sim.Defs.WORLD_H / 2).spot
-		if at.x >= 0 and not out.has(at) and Landing.report(s, at.x, at.y, p).ok:
-			out.append(at)
+		return near_spots(s, pid)
+	var out: Array = []
+	for i in STARTS:
+		add_spot(s, p, far_spot(to, s.world, i), out)
 	return out
+
+func near_spots(s, pid: int) -> Array:
+	var out: Array = []
+	var pad := Manifest.pad_at(s, pid)
+	if pad.x >= 0:
+		out.append(pad)
+	var near := Manifest.near_town(s, pid, {"goods": [[0, 1]]}, Manifest.ROOM)
+	if near.x >= 0:
+		out.append(near)
+	return out
+
+func add_spot(s, p, at: Vector2i, out: Array) -> void:
+	if at.x >= 0 and not out.has(at) and Landing.report(s, at.x, at.y, p).ok:
+		out.append(at)
+
+## The place found from start i. Nobody builds on a planet no one has been to: what the worker found there stays true.
+func far_spot(id: int, world, i: int) -> Vector2i:
+	if _far.has(id) and not bodies.has(id) and not naps.has(id):
+		return _far[id][i]
+	return _find_from(world, i)
+
+static func _find_from(world, i: int) -> Vector2i:
+	return Landing.find(world, Sim.Defs.WORLD_W * i / STARTS, Sim.Defs.WORLD_H / 2).spot
+
+## The slow half of _look(id) on a worker thread, for a window that must not wait (game/landing_search.gd); look_take()
+## brings it in. null = nothing slow is left.
+func look_ahead(id: int):
+	if bodies.has(id) or _looks.has(id) or not (naps.has(id) or can_make(id)):
+		return null
+	var rd = Rest.Books.Reader.new()
+	if naps.has(id):
+		rd.start(naps[id].text)
+		return rd
+	var b: Dictionary = gal().body(id)
+	var from := int(b.seed)
+	var params: Dictionary = (b.params as Dictionary).duplicate(true)
+	Sim.warm_ground()
+	rd.make(func():
+		var made: Dictionary = Sim.planet_ground(from, params)
+		made["far"] = range(STARTS).map(func(i): return _find_from(made.world, i))
+		return made)
+	return rd
+
+## (A planet that woke or fell asleep meanwhile is not what the worker saw: _look() asks again.)
+func look_take(id: int, rd) -> void:
+	var made: Dictionary = rd.take()
+	if bodies.has(id) or _looks.has(id) or naps.has(id) == made.has("far"):
+		return
+	if naps.has(id):
+		_looks[id] = Rest.Books.land(made, naps[id].books.duplicate(true), 0).sim
+	else:
+		_far[id] = made.far
+		_looks[id] = make_body(id, made)
+
+## The ground of planet id when it is here already, else null.
+func look_world(id: int):
+	var s = bodies.get(id, _looks.get(id))
+	return s.world if s != null else null
 
 ## What his towns did while their planets slept: the newest wake of each.
 func news(pid: int) -> Array:

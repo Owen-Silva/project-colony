@@ -6,6 +6,11 @@ const SpaceMap = preload("res://ui/space_map.gd")
 const Art = preload("res://ui/space_map_art.gd")
 const FlightScreen = preload("res://ui/flight_screen.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
+const LandingPicker = preload("res://ui/landing_picker.gd")
+const LandingSearch = preload("res://game/landing_search.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const F = preload("res://tests/test_space_flights.gd")
+const RestTest = preload("res://tests/test_space_rest.gd")
 
 const NOTHING := {"systems": {}, "bodies": {}}
 const AREA := Vector2(420, 240)
@@ -161,3 +166,60 @@ func test_space_map_full_town(t) -> void:
 	t.check(SpaceMap.ship_do(r) == "", "no button while it cannot go")
 	r["can_go"] = true
 	t.check(SpaceMap.ship_do(r) == "Send it back", SpaceMap.ship_do(r))
+
+## Where to land: the window is open before its planet is made, then the places of good_spots() come in, in its order.
+func scene_test_space_landing_places_come_in(t) -> void:
+	var g := F._game()
+	var u = g[0]
+	var to: int = g[2]
+	var was: String = SaveSystem.to_json(u, 1)
+	var pk := LandingPicker.new()
+	t.root.add_child(pk)
+	var find := LandingSearch.new(u, to, 0)
+	var ask := func(x: int, y: int) -> String: return u.landing(to, x, y)
+	var what := {"to": to, "planet": "There"}
+	pk.open(what, find, null, ask, [])
+	t.check(pk.is_open() and pk.looking() and not u._looks.has(to), "open, and the planet is not made yet")
+	t.check(pk.none_lbl.visible and pk.none_lbl.text == LandingPicker.LOOKING and pk.ok_btn.disabled, "it says that it looks")
+	pk.pick(Vector2i(100, 100))
+	t.check(pk.spot == LandingPicker.HAND and not u._looks.has(to), "a click before there is ground picks nothing")
+	pk.close()
+	pk.open(what, find, null, ask, [])           # closed and opened again: the same search goes on
+	var most := 0
+	var tries := 0
+	while pk.looking() and tries < 3000:
+		var n := pk.spots.size()
+		pk._process(0.016)
+		most = maxi(most, pk.spots.size() - n)
+		tries += 1
+		OS.delay_msec(10)
+	t.check(not pk.looking() and most == 1, "they come in one by one (%d at once)" % most)
+	var want: Array = F._game()[0].good_spots(to, 0)
+	t.check(want.size() > 1 and pk.spots == want, "the same places in the same order: %s, %s" % [pk.spots, want])
+	t.check(pk.spot == want[0] and pk.why == "" and not pk.ok_btn.disabled and not pk.none_lbl.visible, "the first one is picked")
+	pk.close()
+	pk.open({"to": to, "planet": "There", "at": want[1]}, LandingSearch.new(u, to, 0), null, ask, [])
+	for i in 8:
+		pk._process(0.016)
+	t.check(pk.spots == want and pk.spot == want[1], "asked again: the place picked before stays picked")
+	pk.free()
+	t.check(SaveSystem.to_json(u, 1) == was, "the game is as it was")
+
+## A planet that sleeps: my own town's places, and for somebody without a town there the ones round the planet.
+func test_space_landing_search_asleep(t) -> void:
+	var g := RestTest._away()
+	var u = g[0]
+	var to: int = g[1]
+	RestTest._steps(u, RestTest.Rest.LOOK)
+	t.check(u.asleep(to), "setup: it sleeps")
+	for pid in 2:
+		u._looks.erase(to)
+		var find := LandingSearch.new(u, to, pid)
+		t.check(find.waits() and not u._looks.has(to), "a worker reads it")
+		var tries := 0
+		while not find.done and tries < 3000:
+			find.step()
+			tries += 1
+			OS.delay_msec(10)
+		u._looks.erase(to)
+		t.check(not find.spots.is_empty() and find.spots == u.good_spots(to, pid), "player %d: %s" % [pid, find.spots])

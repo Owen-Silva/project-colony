@@ -151,6 +151,7 @@ func _sp_host() -> void:
 	rec_on()
 	await _tap("TravelGo")
 	await until(func(): return main.space_ui.picker.is_open(), 12.0)
+	await until(func(): return not main.space_ui.picker.looking(), 12.0)
 	await qa.wait(2.0)
 	note(rec.stop("landing picker opening").line)
 	await _tap("Place1")
