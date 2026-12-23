@@ -26,6 +26,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Families = preload("res://sim/families.gd")
 const Player = preload("res://sim/player.gd")
+const Relations = preload("res://sim/army/relations.gd")
 const ColonyArmy = preload("res://sim/colony_army.gd")
 const B = preload("res://sim/army/barracks.gd")
 const AD = preload("res://sim/army/army_defs.gd")
@@ -503,6 +504,7 @@ static func _found(sim, p, spot: Vector2i) -> void:
 	sim._flush_hero()
 	var at := [p.hero.x, p.hero.y, p.hero.prev_x, p.hero.prev_y]
 	sim._found_colony(p, spot)
+	p.founded = sim.tick
 	var c = p.colony
 	if c.cit_host != null:
 		c.cit_host.land_town([])
@@ -527,6 +529,14 @@ static func _found(sim, p, spot: Vector2i) -> void:
 		sim.relations.colony_founded(p.pid, sim.tick)
 	if sim.raids != null:
 		sim.raids.set_colony(p.pid, c.home.x, c.home.y, 0, 0, sim.tick, false)
+	if sim.relations != null and sim.raids != null:   # its owner may be out of the game: sheltered until he is back
+		if sim.online(p.pid):
+			sim.relations.set_presence(p.pid, true, sim.tick)
+		else:
+			sim.relations.shelter(p.pid, sim.tick)
+		var o: int = p.pid * Relations.K_N
+		sim.raids.restore_presence(p.pid, sim.relations.cols[o + Relations.K_ONLINE] == 1,
+			sim.relations.cols[o + Relations.K_OFF_SINCE], sim.relations.cols[o + Relations.K_BACK_UNTIL], sim.tick)
 
 static func _put_hero(sim, p, h: Dictionary, spot: Vector2i) -> void:
 	sim.set_present(p.pid, true)
@@ -685,6 +695,24 @@ static func nearest_home(gal, sims: Dictionary, pid: int, from: int) -> int:
 			best = int(b)
 			bd = d
 	return best
+
+## A hero knocked out on planet `sim` gets up in his town on `there`, healthy and with his bag.
+static func get_up(sim, there, pid: int) -> void:
+	var p = sim.player(pid)
+	var was: int = sim._acting
+	sim._enter_player(p)
+	sim.hero_down = 0
+	sim.hero_hp = Defs.HERO_HP
+	sim._enter_player(sim.players[was])
+	var h := _lift_hero(sim, p)
+	var q = there.player(pid)
+	_put_hero(there, q, h, q.colony.home)
+	was = there._acting
+	there._enter_player(q)
+	there.hero_down = 0
+	there._respawn()
+	there._enter_player(there.players[was])
+	there._flush_hero()
 
 ## The ship is gone, with everything and everyone in it but the hero: he is back at his town in `home_sim`, healthy and
 ## with empty hands. "" or why not (then nothing changed).

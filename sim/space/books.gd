@@ -315,14 +315,21 @@ static func read(text: String) -> Dictionary:
 class Reader extends RefCounted:
 	var _task := -1
 	var _text := ""
+	var _job := Callable()
 	var _out := {}
+	var spots := {}                  # make(): the landing places whose land is made too (universe.gd ground_ahead)
 
 	func start(text: String) -> void:
 		_text = text
 		_task = WorkerThreadPool.add_task(_work, false, "wake a colony")
 
+	## Any other slow work that gives a Dictionary and touches nothing of the main thread's.
+	func make(job: Callable) -> void:
+		_job = job
+		_task = WorkerThreadPool.add_task(_work, false, "make a planet")
+
 	func _work() -> void:
-		_out = load("res://sim/space/books.gd").read(_text)
+		_out = _job.call() if _job.is_valid() else load("res://sim/space/books.gd").read(_text)
 
 	func done() -> bool:
 		return _task < 0 or WorkerThreadPool.is_task_completed(_task)
@@ -332,6 +339,7 @@ class Reader extends RefCounted:
 			WorkerThreadPool.wait_for_task_completion(_task)
 			_task = -1
 		_text = ""
+		_job = Callable()
 		return _out
 
 	func _notification(what: int) -> void:

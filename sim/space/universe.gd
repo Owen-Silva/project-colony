@@ -20,6 +20,7 @@ extends RefCounted
 ## Orders from afar: his towns take the town's orders wherever his hero is; his hero's own need him there
 ## (sim/space/order_table.gd, Sim.afar).
 
+const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 const Ships = preload("res://sim/space/ship.gd")
@@ -47,10 +48,13 @@ var away := {}           # pid -> [planet id, or minus the ship's id; online 1/0
 var naps := {}           # planet id -> a planet asleep (sim/space/rest.gd): its text, its books, the orders waiting for it
 var awake_rows := {}     # planet id -> beside a planet awake: how long it stays so, its last sunrises (rest.gd)
 var told := {}           # pid -> {planet id: what his town there did in its last sleep}
-var _readers := {}       # planet id -> a worker reading a sleeping planet ahead: this machine's, a step only ever waits for it
+var _readers := {}       # planet id -> a worker reading a sleeping planet, or making a new one (ground_ahead), ahead: this
+                         # machine's, a step only ever waits for it
 var _orders: Array = []  # ship orders waiting for the next step or apply_due. A planet that wakes at the end of a step hands
                          # over the ones it held, so between turns there can be some: saved and hashed, like Sim._queue
 var _looks := {}         # planet id -> this machine's own copy for the landing map: a step never reads it
+var _afar_of := PackedInt64Array()   # what _sync_afar last went by, and _share_research: derived, never saved or hashed
+var _known_of := PackedInt64Array()
 var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
 var _gal = null          # the galaxy, made from home's seed when first asked for: derived, never saved or hashed
 
@@ -109,10 +113,11 @@ func take_body(id: int) -> void:
 
 ## Planet id as the galaxy describes it, on home's day and rules, with nobody on it: no hero, no town, no ship. It is
 ## not in the game yet. The same id gives the same planet on every machine; null = nowhere to land.
-func make_body(id: int):
-	var b: Dictionary = gal().body(id)
-	if id == HOME or b.is_empty() or not bool(b.get("landable", false)):
+## `made` = what a worker of ground_ahead(id) brought, {} = make it all now.
+func make_body(id: int, made := {}):
+	if not can_make(id):
 		return null
+	var b: Dictionary = gal().body(id)
 	var c = home.rules_colony()
 	var lr: Dictionary = home.land_rules
 	var s = Sim.new()
@@ -120,8 +125,36 @@ func make_body(id: int):
 		"weather": home.weather_on, "day": home.day, "day_time": home.day_time,
 		"cit": c.cit_host != null if c != null else bool(lr.get("cit", false)),
 		"sandbox": c.sandbox if c != null else bool(lr.get("sandbox", false)),
-		"instant": c.instant_build if c != null else bool(lr.get("instant", false))})
+		"instant": c.instant_build if c != null else bool(lr.get("instant", false))}, made)
 	return s
+
+func can_make(id: int) -> bool:
+	return id != HOME and bool(gal().body(id).get("landable", false))
+
+## A worker makes the ground of planet id while the ship is on its way; the turn it lands on takes it (open_body), or
+## waits for it, so the planet is there on the same turn whatever the machine. `at` = where the ship will land (x < 0 not
+## picked yet): the land around it is made too, and again when he picks another place on the way.
+func ground_ahead(id: int, at := Vector2i(-1, -1)) -> void:
+	if bodies.has(id) or naps.has(id):
+		return
+	var rd = _readers.get(id)
+	if rd != null:
+		if at.x >= 0 and not rd.spots.has(at) and rd.done():
+			var made: Dictionary = rd.take()
+			rd.spots[at] = true
+			rd.make(func(): return Sim.ground_near(made, at))
+		return
+	if not can_make(id):
+		return
+	var b: Dictionary = gal().body(id)
+	var from := int(b.seed)
+	var params: Dictionary = (b.params as Dictionary).duplicate(true)
+	Sim.warm_ground()
+	rd = Rest.Books.Reader.new()
+	if at.x >= 0:
+		rd.spots[at] = true
+	rd.make(func(): return Sim.ground_near(Sim.planet_ground(from, params), at))
+	_readers[id] = rd
 
 ## make_body(id) joins the game (or the planet that is there already, woken if it sleeps). null = nowhere to land.
 func open_body(id: int):
@@ -129,7 +162,9 @@ func open_body(id: int):
 		Rest.wake(self, id)
 		return bodies.get(id)
 	if not bodies.has(id):
-		var s = make_body(id)
+		var rd = _readers.get(id)
+		_readers.erase(id)
+		var s = make_body(id, rd.take() if rd != null else {})
 		if s == null:
 			return null
 		add_body(id, s)
@@ -188,14 +223,58 @@ func _catch_up_rules(s) -> void:
 
 ## Each planet knows which players are in the game but not on it: their towns there take orders (Sim.afar).
 func _sync_afar() -> void:
+	for id: int in ids:                     # lane planet-rules: a hero breathes near his own standing ship. Before the early
+		if bodies[id].pl_air == PlanetRules.TOXIC:   # return below: ships land and leave with nobody changing planet
+			bodies[id].air_ships = _standing(id)
+	var hard: bool = home.difficulty == Defs.Difficulty.HARD
+	var now := PackedInt64Array()           # who is where and which planets there are: the same as last time = nothing to do
+	for pid in home.players.size():
+		now.append(where(pid) * 2 + int(online(pid)))
+	for id: int in ids:
+		now.append(bodies[id].get_instance_id())
+	if now == _afar_of and not hard:
+		return
+	_afar_of = PackedInt64Array() if hard else now
 	for id: int in ids:
 		var m := {}
 		for pid in home.players.size():
 			if where(pid) != id and online(pid):
 				m[pid] = true
 		bodies[id].afar = m
-		if bodies[id].pl_air == PlanetRules.TOXIC:   # lane planet-rules: a hero breathes near his own standing ship
-			bodies[id].air_ships = _standing(id)
+		bodies[id].kept = {}
+	if not hard or not has_space():
+		return
+	for pid in home.players.size():         # Hard: nobody is defeated while a town of his lives on another planet
+		var towns: Array = planets_of(pid).filter(func(id): return population(pid, id) > 0)
+		for id: int in ids:
+			if towns.any(func(i): return i != id):
+				bodies[id].kept[pid] = true
+
+## Hard: his town there is dead, the wait after his knock-out is over, and a town of his lives on another planet: that is
+## where he gets up. Home first.
+func _bring_back() -> void:
+	if ids.all(func(id): return bodies[id].homeward.is_empty()):
+		return
+	var moved := false
+	for id: int in ids.duplicate():
+		var s = bodies[id]
+		if s.homeward.is_empty():
+			continue
+		var who: Array = s.homeward
+		s.homeward = []
+		for pid: int in who:
+			var towns: Array = planets_of(pid).filter(func(i): return i != id and population(pid, i) > 0)
+			if towns.is_empty():
+				continue
+			var to: int = towns.min()       # (HOME is 0)
+			var there = open_body(to)
+			if there == null:
+				continue
+			set_where(pid, to)
+			Manifest.get_up(s, there, pid)
+			moved = true
+	if moved:
+		_sync_afar()
 
 ## pid -> the tiles of his ships that stand on planet `id`.
 func _standing(id: int) -> Dictionary:
@@ -209,6 +288,15 @@ func _standing(id: int) -> Dictionary:
 
 ## What one of a player's awake towns has researched, all of them know, on the same tick.
 func _share_research() -> void:
+	var now := PackedInt64Array()
+	for id: int in ids:
+		for p in bodies[id].players:
+			if p.colony != null:
+				now.append(p.colony.tech.get_instance_id())
+				now.append(p.colony.tech.done.size())
+	if now == _known_of:
+		return
+	_known_of = now
 	for pid in home.players.size():
 		var towns: Array = []
 		var seen: Array = []
@@ -277,6 +365,7 @@ func step() -> void:
 	for id: int in ids:
 		if id != HOME:
 			bodies[id].step()
+	_bring_back()
 	Rest.tick(self)
 	Flights.fly(self)
 	_share_research()
@@ -354,6 +443,7 @@ func send(id: int, cmd: Dictionary) -> void:
 		return
 	var to := body_of(cmd)
 	if to >= 0:
+		Rest.used(self, to, cmd)
 		bodies[to].enqueue_net(_bare(cmd))
 
 ## net/lockstep.gd: a command every machine agreed on. It lands on the next tick of the body it is for.
@@ -369,6 +459,7 @@ func enqueue_net(cmd: Dictionary) -> void:
 	var to := body_of(cmd)
 	if to < 0:
 		return
+	Rest.used(self, to, cmd)
 	cmd = _bare(cmd)
 	cmd["tick"] = bodies[to].tick
 	bodies[to].enqueue_net(cmd)
@@ -460,6 +551,8 @@ func from_dict(d: Dictionary) -> void:
 	away = {}
 	fleet = Ships.new()
 	_known = {}
+	_known_of = PackedInt64Array()
+	_afar_of = PackedInt64Array()
 	_orders = []
 	_looks = {}
 	naps = {}
@@ -531,6 +624,10 @@ func planets_of(pid: int) -> Array:
 func asleep(id: int) -> bool:
 	return naps.has(id)
 
+## Awake, or waking, only for a war: it falls asleep when somebody needs the room (rest.gd).
+func yields(id: int) -> bool:
+	return Rest.for_war(self, id, naps[id]) if naps.has(id) else Rest.yields(self, id)
+
 func trip_ticks(from: int, to: int) -> int:
 	return Ships.trip_ticks(gal(), from, to)
 
@@ -569,7 +666,8 @@ func landing(to: int, x: int, y: int, ship := 0) -> String:
 	var rep: Dictionary = Landing.report(s, x, y, null)
 	return "" if rep.ok else String(rep.why)
 
-## Places to land on planet `to`, best first, at most 5: near his own town when he has one there.
+## Places to land on planet `to`, best first, at most 5: near his own town when he has one there. Each is one landing()
+## says yes to: land of another player is left out.
 func good_spots(to: int, pid: int) -> Array:
 	var s = _look(to)
 	if s == null:
@@ -586,7 +684,7 @@ func good_spots(to: int, pid: int) -> Array:
 		return out
 	for i in 5:                             # five starts round the planet
 		var at: Vector2i = Landing.find(s.world, Sim.Defs.WORLD_W * i / 5, Sim.Defs.WORLD_H / 2).spot
-		if at.x >= 0 and not out.has(at):
+		if at.x >= 0 and not out.has(at) and Landing.report(s, at.x, at.y, p).ok:
 			out.append(at)
 	return out
 

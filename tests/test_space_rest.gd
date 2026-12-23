@@ -11,6 +11,8 @@ const Rest = preload("res://sim/space/rest.gd")
 const Books = preload("res://sim/space/books.gd")
 const Census = preload("res://sim/space/census.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
+const CivWar = preload("res://sim/civs/civ_war.gd")
 const F = preload("res://tests/test_space_flights.gd")
 
 # --- Helpers ---------------------------------------------------------------------------------------------------------
@@ -60,7 +62,7 @@ func test_rest_sleeps_and_wakes_for_an_order(t) -> void:
 	_steps(u, 70)
 	_steps(v, 70)
 	t.check(F._hash(v) == F._hash(u) and u.asleep(to), "both count its days alike")
-	F._do(u, _order(to, true, 1))
+	F._do(u, _order(to, true), 1)
 	t.check((u.naps[to].held as Array).is_empty(), "Sam has no town there: nobody wakes")
 	var mv := Commands.move(0, 1, 0)
 	mv["by"] = 0
@@ -159,8 +161,10 @@ func test_rest_who_keeps_it_awake(t) -> void:
 	s.raids.parties.append(1)
 	t.check(Rest.why_awake(u, to) != "", "a raid")
 	s.raids.parties.clear()
-	s.civ_war.rows[3] = {}
-	t.check(Rest.why_awake(u, to) != "", "a war")
+	s.civ_war.rows[3] = {"state": CivWar.St.MARCH}
+	t.check(Rest.why_awake(u, to) != "", "a civ's soldiers on their way")
+	s.civ_war.rows[3] = {"state": CivWar.St.REST}
+	t.check(Rest.why_awake(u, to) == "", "not soldiers who are home again")
 	s.civ_war.rows.clear()
 	var at: Vector2i = s.player(0).colony.home
 	var mine: int = s.army.spawn("militia", AD.Faction.PLAYER, at.x * Defs.SUB, at.y * Defs.SUB)
@@ -238,9 +242,9 @@ func test_rest_a_look_changes_nothing(t) -> void:
 	_steps(u, Rest.LOOK)
 	var v = _reload(u)[1]
 	var h := F._hash(u)
-	var text := SaveSystem.to_json(u, 1)
+	var text := JSON.stringify(u.to_dict())      # (a save file has the clock on the wall in it)
 	var spots: Array = u.good_spots(to, 0)
-	t.check(not spots.is_empty() and u.landing(to, spots[0].x, spots[0].y) == "", "a place by the sleeping town")
+	t.check(not spots.is_empty() and u.landing(to, spots[0].x, spots[0].y) != "", "a place by the sleeping town, for him and no stranger")
 	for x in range(0, Defs.WORLD_W, 97):
 		u.landing(to, x, Defs.WORLD_H / 2)
 	u.planets_of(0)
@@ -251,7 +255,7 @@ func test_rest_a_look_changes_nothing(t) -> void:
 	u.why_launch(0, 1, to)
 	u.trip_ticks(0, to)
 	Rest.why_awake(u, 0)
-	t.check(F._hash(u) == h and SaveSystem.to_json(u, 1) == text and u.asleep(to), "nothing changed, nobody woke")
+	t.check(F._hash(u) == h and JSON.stringify(u.to_dict()) == text and u.asleep(to), "nothing changed, nobody woke")
 	for w in [u, v]:
 		F._do(w, _order(to, true), 0, to)
 		_steps(w, 90)
@@ -277,15 +281,184 @@ func test_rest_bad_saves_are_refused(t) -> void:
 	var good := SaveSystem.to_json(u, 1)
 	t.check(SaveSystem.from_json(good, Universe.new()) == "", "a sound one loads")
 	for bad: Array in [["text", "{}"], ["text", 5], ["hash", "x"], ["since", 1.5], ["wake", null], ["held", [1]], ["held", {}],
+			["war", 5], ["war", ["x"]], ["war", [0.5]], ["war", [6]], ["war", [-1]], ["war", [0, 0]],
 			["books", {}], ["books", {"v": 1, "ticks": 0, "towns": [{}]}], ["books", []]]:
 		var d: Dictionary = JSON.parse_string(good)
 		d.sim.space.naps[0][1][bad[0]] = bad[1]
 		t.check(SaveSystem.from_json(JSON.stringify(d), Universe.new()) != "", "refused: %s = %s" % bad)
+	var older: Dictionary = JSON.parse_string(good)
+	older.sim.space.naps[0][1].erase("war")
+	t.check(SaveSystem.from_json(JSON.stringify(older), Universe.new()) == "", "one from before wars were kept loads")
 	for bad in [[], [[0, {}]], [[g[1]]], "x", [[-3, {}]]]:
 		var d: Dictionary = JSON.parse_string(good)
 		d.sim.space.naps = bad
 		if not (bad is Array and bad.is_empty()):
 			t.check(SaveSystem.from_json(JSON.stringify(d), Universe.new()) != "", "refused: %s" % [bad])
+
+# --- Wars ------------------------------------------------------------------------------------------------------------
+
+## Player 0's town on planet `to` is in a quarrel with a civ: at war, or in the day before one. -> the civ
+static func _quarrel(u, to: int, live: bool) -> int:
+	for w in [u.home, u.bodies[to]]:
+		w.difficulty = Defs.Difficulty.CHILL
+		w._set_difficulty(Defs.Difficulty.CHILL)
+	var s = u.bodies[to]
+	var cid := -1
+	for c: int in s.civs.civ_ids():
+		if s.civs.life.alive(c) and (cid < 0 or Diplo.phase(c) < Diplo.phase(cid)):
+			cid = c
+	s.players[0].trade.meet(s, cid, "test")
+	if s.diplo == null:
+		s.diplo = Diplo.new()
+	s.diplo.opened |= 1
+	var row: Array = s.diplo._row(s, cid, 0)
+	row[Diplo.ST] = -80
+	row[Diplo.GRUDGE] = 100
+	if live:
+		row[Diplo.WAR] = 1
+	elif s.diplo.has_method("_declare"):
+		s.diplo._declare(s, cid, 0, s.tick)
+	else:
+		row[Diplo.WARN] = maxi(1, s.tick)
+	s.diplo._after(s, s.tick)
+	return cid
+
+## [the war's row, the day it is declared for]: what must not move while the planet sleeps.
+static func _notice(s, cid: int) -> Array:
+	var decl = s.diplo.get("decl")
+	return [s.diplo.rows[cid * 8].duplicate(), int(decl.get(cid * 8, 0)) if decl is Dictionary else 0]
+
+static func _war_news(s) -> int:
+	return s.players[0].trade.news.filter(func(e): return String(e.text).contains("war")).size()
+
+## Another planet a ship could go to, once there are more than one.
+static func _other(u, but: int) -> int:
+	for sys in range(1, 60):
+		for id: int in u.gal().body_ids(sys):
+			if id != but and bool(u.gal().body(id).get("landable", false)):
+				return id
+	return -1
+
+## He declares a war there and flies home: the day of notice runs out and the war starts, like with him beside it.
+func test_rest_a_declared_war_starts_while_he_is_away(t) -> void:
+	var g := _away()
+	var u = g[0]
+	var to: int = g[1]
+	var cid := _quarrel(u, to, false)
+	t.check(Rest.why_awake(u, to) == "a war" and u.yields(to), "a war to come: '%s'" % Rest.why_awake(u, to))
+	var h := F._hash(u)
+	var text := JSON.stringify(u.to_dict())
+	Rest.wanted_by(u, to)
+	Rest.trouble(u, 0, 0)
+	Flights.cap_error(u, 0, 5000)
+	t.check(F._hash(u) == h and JSON.stringify(u.to_dict()) == text, "asking changes nothing")
+	var v = _reload(u)[1]
+	_steps(u, 2 * Rest.LOOK)
+	_steps(v, 2 * Rest.LOOK)
+	t.check(u.awake(to) and F._hash(u) == F._hash(v), "still awake, the same after a load")
+	var s = u.bodies[to]
+	var n := 0
+	while n < 2 * Defs.DAY_TICKS + 100 and u.awake(to) and int(s.diplo.rows[cid * 8][Diplo.WAR]) == 0:
+		u.step()
+		n += 1
+	t.check(u.awake(to), "awake all the time (%d ticks)" % n)
+	t.check(int(s.diplo.rows[cid * 8][Diplo.WAR]) == 1 and n > Defs.DAY_TICKS / 2, "the war starts after its notice (%d ticks)" % n)
+	_steps(u, 2 * Rest.LOOK)
+	t.check(u.awake(to) and u.bodies[to] == s, "and the war that is on keeps it awake")
+
+## His war sleeps with him: out of the game he is sheltered, and it goes on when he is back.
+func test_rest_a_war_waits_for_its_owner(t) -> void:
+	var g := _away()
+	var u = g[0]
+	var to: int = g[1]
+	var cid := _quarrel(u, to, true)
+	t.check(Rest.why_awake(u, to) == "a war", "a war: '%s'" % Rest.why_awake(u, to))
+	_steps(u, 2 * Rest.LOOK)
+	t.check(u.awake(to), "he is at home: it goes on")
+	u.enqueue_net(Commands.player_offline(0, 0))
+	_steps(u, 2 * Rest.LOOK)
+	t.check(u.asleep(to), "he has left the game: it sleeps")
+	if not u.asleep(to):
+		return
+	t.check(u.naps[to].war == [0], "it knows whose war it is: %s" % [u.naps[to].war])
+	var two := _reload(u)
+	var v = two[1]
+	t.check(two[0] == "" and F._hash(v) == F._hash(u), "saved asleep (%s)" % two[0])
+	for w in [u, v]:
+		_steps(w, 3 * Rest.LOOK)
+		t.check(w.asleep(to), "nobody wakes it without him")
+		w.enqueue_net(Commands.player_online(0, 0))
+		_steps(w, Rest.LOOK + Rest.CALL + 3)
+		t.check(w.awake(to), "he is back: awake")
+		_steps(w, 2 * Rest.LOOK)
+		t.check(w.awake(to) and int(w.bodies[to].diplo.rows[cid * 8][Diplo.WAR]) == 1, "and it stays so, still at war")
+	t.check(F._hash(u) == F._hash(v), "the same on both")
+
+## One awake planet a player: at another one his war at the first waits, with the same time left, and nobody hears twice.
+func test_rest_a_war_gives_way_to_a_cap(t) -> void:
+	var g := _away()
+	var u = g[0]
+	var to: int = g[1]
+	var cid := _quarrel(u, to, false)
+	var b := _other(u, to)
+	t.check(b > 0, "setup: another planet")
+	t.check(Flights.cap_error(u, 0, b) == "" and Flights.cap_error(u, 0, b, false) != "", "he may fly on, but another war may not push it out")
+	u.open_body(b)
+	u.home.set_present(0, false)
+	u.away[0] = [b, 1]
+	u._sync_afar()
+	var s = u.bodies[to]
+	var was := _notice(s, cid)
+	var news := _war_news(s)
+	var at: int = s.tick
+	_steps(u, Rest.LOOK)
+	t.check(u.asleep(to) and u.awake(b), "his other planet sleeps: awake %s" % [u.ids])
+	if not u.asleep(to):
+		return
+	var v = _reload(u)[1]
+	_steps(u, 5 * Rest.LOOK)
+	_steps(v, 5 * Rest.LOOK)
+	t.check(u.asleep(to) and u.awake(b) and F._hash(u) == F._hash(v), "and stays asleep while he is there")
+	u.away.erase(0)
+	u.home.set_present(0, true)
+	u._sync_afar()
+	_steps(u, 3 * Rest.LOOK)
+	t.check(u.awake(to) and u.asleep(b), "he has left the other one: awake %s" % [u.ids])
+	if not u.awake(to):
+		return
+	s = u.bodies[to]
+	t.check(s.tick - at <= 4 * Rest.LOOK, "its clock stood still: %d ticks" % (s.tick - at))
+	t.check(_notice(s, cid) == was and _war_news(s) == news, "the same notice, told once: %s, %s" % [_notice(s, cid), was])
+
+## Soldiers he sent somewhere walk on when he flies off, for a few days at most.
+func test_rest_soldiers_on_the_march_keep_it_awake(t) -> void:
+	var g := _away()
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	var at: Vector2i = s.player(0).colony.home
+	var sq: int = s.army.squads.create(AD.Faction.PLAYER)
+	var one: int = s.army.spawn("militia", AD.Faction.PLAYER, at.x * Defs.SUB, at.y * Defs.SUB, sq)
+	t.check(Rest.why_awake(u, to) == "", "not a squad at rest: '%s'" % Rest.why_awake(u, to))
+	s.army.squads.op[sq] = AD.Op.MOVE
+	s.army.state[one] = AD.St.MOVE
+	t.check(Rest.why_awake(u, to) != "" and u.yields(to), "a squad on its way")
+	s.army.squads.op[sq] = AD.Op.HOLD
+	t.check(Rest.why_awake(u, to) == "", "not one that shuffles about its post")
+	s.army.squads.op[sq] = AD.Op.MOVE
+	Rest._row(u, to).stay = u.tick - Rest.MARCH
+	t.check(Rest.why_awake(u, to) == "", "nor one that never gets there")
+
+## An order to an awake planet keeps it awake as long as one that woke it.
+func test_rest_an_order_to_an_awake_planet_counts(t) -> void:
+	var g := _away()
+	var u = g[0]
+	var to: int = g[1]
+	F._do(u, _order(to, true, 1), 1, to)
+	t.check(Rest.why_awake(u, to) == "", "Sam has no town there: '%s'" % Rest.why_awake(u, to))
+	F._do(u, _order(to, true), 0, to)
+	_steps(u, 2 * Rest.LOOK)
+	t.check(u.awake(to) and int(u.awake_rows[to].stay) > u.tick + Rest.STAY - 3 * Rest.LOOK, "his own order counts")
 
 func test_rest_200_rounds_keep_the_memory_flat(t) -> void:
 	var g := _away()
