@@ -136,7 +136,7 @@ func show_building(sim, b: Dictionary) -> void:
 	building_id = int(b.id)
 	var cap := int(Defs.bdef(b.kind).get("cap", 0))
 	var k := OwnershipView.code(sim, b)
-	_pub = k < 0
+	_pub = k == OwnershipView.PUBLIC   # a company's or a state public work: colony_hud hides this section
 	_jobs = UiApi.jobs_on(sim)
 	var people := staff_rows(sim, building_id) if _jobs else rows_at(sim, building_id)
 	# QA 1210: empty = one line with the count (was the head plus a "Nobody works here yet" row)
@@ -144,7 +144,7 @@ func show_building(sim, b: Dictionary) -> void:
 	var h := "%s  %d/%d" % [(NOBODY_TARGET if _at_target else NOBODY) if people.is_empty() else HEAD, people.size(), cap]
 	if _head.text != h:
 		_head.text = h
-	var nt := "" if _pub or k == 0 or _jobs else PRIVATE_NOTE % k   # jobs on: the badge names the owner; staff are hires
+	var nt := "" if k <= 0 or _jobs else PRIVATE_NOTE % k   # jobs on: the badge names the owner; staff are hires
 	if _note.text != nt:
 		_note.text = nt
 		_note.visible = nt != ""
