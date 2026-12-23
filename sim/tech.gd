@@ -154,6 +154,15 @@ const LEVELS_NODES := [
 	{"id": "arcologies", "name": "Arcologies", "cost": 3000, "req": ["skyscrapers", "space_alloys"], "kinds": [], "rule": "", "effect": "",
 		"level": 7, "stage": 8, "desc": "Level 7 buildings: megatowers, megahubs, fusion reactors.", "col": 11, "row": 3},
 ]
+## SPACE pad: rockets. Another SEPARATE appended block, last, so every older index stays. Known with the levels research,
+## saved only once researched or started. unlock_all never writes them (a sandbox town's save keeps its `done` list as it
+## was): in a sandbox they count as researched as soon as Space alloys is (_space_free).
+const SPACE_NODES := [
+	{"id": "rocketry", "name": "Rocketry", "cost": 1500, "req": ["aviation", "electronics"], "kinds": ["launch_pad"], "rule": "", "effect": "",
+		"level": 0, "stage": 8, "desc": "Launch pads: a big concrete pad with a tower, where a crew can put a rocket together.", "col": 10, "row": 7},
+	{"id": "space_flight", "name": "Space flight", "cost": 2500, "req": ["rocketry", "space_alloys"], "kinds": [], "rule": "", "effect": "",
+		"level": 0, "stage": 8, "desc": "Rockets: a crew builds one on a launch pad from alloy, steel, electronics and engines, then fuels it.", "col": 11, "row": 4},
+]
 ## The highest stage whose nodes may be researched outside a sandbox (stage 4 also needs the charter). Each stage
 ## integration bumps it (building-levels 2.9).
 const STAGE_OPEN_MAX := 4
@@ -197,6 +206,8 @@ func _init() -> void:
 	# merge lv-port: main's NAVY_NODES keep their shipped index; levels' LEVELS_NODES follow them (_lv0 counts navy)
 	for m in LEVELS_NODES.size():
 		_idx[LEVELS_NODES[m].id] = _lv0 + m
+	for q in SPACE_NODES.size():
+		_idx[SPACE_NODES[q].id] = _lv0 + LEVELS_NODES.size() + q
 
 
 func node(id: String) -> Dictionary:
@@ -211,6 +222,8 @@ func node(id: String) -> Dictionary:
 		return TRANSPORT_NODES[i - NODES.size() - JOBS_NODES.size()]
 	if i < _lv0:   # merge lv-port: main's NAVY_NODES sit between TRANSPORT_NODES and levels' LEVELS_NODES
 		return NAVY_NODES[i - NODES.size() - JOBS_NODES.size() - TRANSPORT_NODES.size()]
+	if i >= _lv0 + LEVELS_NODES.size():
+		return SPACE_NODES[i - _lv0 - LEVELS_NODES.size()]
 	return LEVELS_NODES[i - _lv0]
 
 ## v0.2.4 LV-A: LEVELS_NODES live for good (lane LV-B). Idempotent.
@@ -228,6 +241,7 @@ func nodes() -> Array:
 	var out: Array = NODES + TRANSPORT_NODES + NAVY_NODES if not jobs_on else NODES + JOBS_NODES + TRANSPORT_NODES + NAVY_NODES
 	if levels_on:
 		out += LEVELS_NODES
+		out += SPACE_NODES
 	return out
 
 ## Known to the rules: a NODES, TRANSPORT_NODES or NAVY_NODES id, or a JOBS_NODES id while the jobs system is on.
@@ -246,11 +260,15 @@ func name_of(id: String) -> String:
 	return String(node(id).get("name", id))
 
 func unlocked(id: String) -> bool:
-	return done.has(id)
+	return done.has(id) or _space_free(id)
+
+## SPACE pad: a rocket node is open without research in a sandbox where Space alloys is (derived, never saved).
+func _space_free(id: String) -> bool:
+	return sandbox and levels_on and int(_idx.get(id, 0)) >= _lv0 + LEVELS_NODES.size() and done.has("space_alloys")
 
 ## v0.2.1: the name recipe gates read (a `crafts` row's "tech", e.g. RIFLE needs "rifling"); same as unlocked(id).
 func has(id: String) -> bool:
-	return done.has(id)
+	return unlocked(id)
 
 ## 0 = muscle (base tree), 1 = gunpowder (firearms), 2 = modern (automatic_weapons or motor_vehicles).
 func era() -> int:
@@ -270,7 +288,7 @@ static func era_of(colony) -> int:
 	return 0 if t == null else int(t.era())
 
 func available(id: String) -> bool:
-	return _known(id) and not done.has(id) and _missing_req(id) == "" and _stage_ok(id)
+	return _known(id) and not unlocked(id) and _missing_req(id) == "" and _stage_ok(id)
 
 ## v0.2.4 LV-A (building-levels 2.9): the building level a node opens (0 = none) and its stage (3 if absent).
 func node_level(id: String) -> int:
@@ -332,6 +350,8 @@ func _kind_unlocked_v021(kind: String) -> bool:
 			if n.kinds.has(kind):
 				return levels_on and done.has(n.id)
 		return false
+	if Defs.BUILDINGS_SPACE.has(kind):   # SPACE pad
+		return unlocked(String(Defs.BUILDINGS_SPACE[kind].tech))
 	if Defs.is_transport_kind(kind):    # v0.2.3 transport: dock / harbour / airport
 		for n in TRANSPORT_NODES:
 			if n.kinds.has(kind):
@@ -478,6 +498,11 @@ func to_dict() -> Dictionary:
 			d_done.append(n.id)
 		if progress(n.id) > 0:
 			d_points.append([n.id, progress(n.id)])
+	for n in SPACE_NODES:   # SPACE pad: same rule, present only once researched / started
+		if done.has(n.id):
+			d_done.append(n.id)
+		if progress(n.id) > 0:
+			d_points.append([n.id, progress(n.id)])
 	return {"done": d_done, "current": current, "points": d_points, "queue": queue.duplicate()}
 
 ## Tolerates {} or missing keys (fresh tree) and drops unknown ids.
@@ -505,7 +530,7 @@ func from_dict(d: Dictionary) -> void:
 func _refuse(id: String) -> String:
 	if not _known(id):
 		return "unknown"
-	if done.has(id):
+	if unlocked(id):
 		return "already researched"
 	if not _stage_ok(id):
 		return "needs stage %d" % node_stage(id)
@@ -514,12 +539,12 @@ func _refuse(id: String) -> String:
 ## First prereq of id that isn't researched ("" = none).
 func _missing_req(id: String) -> String:
 	for r in node(id).get("req", []):
-		if not done.has(r):
+		if not unlocked(r):
 			return r
 	return ""
 
 func _queue_with_prereqs(id: String) -> void:
-	if done.has(id) or id == current or queue.has(id):
+	if unlocked(id) or id == current or queue.has(id):
 		return
 	for r in node(id).req:
 		_queue_with_prereqs(r)

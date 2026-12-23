@@ -519,6 +519,8 @@ static func bdef(kind: String) -> Dictionary:
 		d = BUILDINGS_ARMY[kind]
 	elif BUILDINGS_OUTPOST.has(kind):
 		d = BUILDINGS_OUTPOST[kind]
+	elif BUILDINGS_SPACE.has(kind):
+		d = BUILDINGS_SPACE[kind]
 	else:
 		d = transport_rows()[kind]   # v0.2.3 transport: dock / harbour / airport (sim/transport/defs_transport.gd)
 	_bdef_c[kind] = d
@@ -526,7 +528,8 @@ static func bdef(kind: String) -> Dictionary:
 
 static func has_kind(kind: String) -> bool:
 	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind) or BUILDINGS_MODERN.has(kind) \
-		or BUILDINGS_JOBS.has(kind) or BUILDINGS_BRIDGE.has(kind) or transport_rows().has(kind) or BUILDINGS_OUTPOST.has(kind)
+		or BUILDINGS_JOBS.has(kind) or BUILDINGS_BRIDGE.has(kind) or transport_rows().has(kind) or BUILDINGS_OUTPOST.has(kind) \
+		or BUILDINGS_SPACE.has(kind)
 
 ## v0.2.3 transport (sim/transport/API.md 8): DT.BUILDINGS_TRANSPORT, loaded on first use (defs_transport.gd preloads
 ## this file, so a const preload here would be a cycle). The rows never change, like the other tables.
@@ -929,6 +932,15 @@ const BUILDINGS_OUTPOST := {
 	"outpost": {"name": "Outpost", "size": Vector2i(2, 2), "cost": [40, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"cap": 4, "build": 600, "tech": "logistics", "wood": false, "cat": "Transport",
 		"desc": "A camp that claims the land round it. Gatherers and ports there fill its store; porters carry it home."},
+}
+
+## SPACE pad: the launch pad (its own table, so no company, planner, family or computer civilization ever finds it in
+## the lists they build from). Public, player-built, no level steps. The rocket's own rules are in sim/space/pad.gd.
+const BUILDINGS_SPACE := {
+	"launch_pad": {"name": "Launch pad", "size": Vector2i(5, 5), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 120, 0, 30, 0],
+		"cap": 6, "build": 3600, "tech": "rocketry", "wood": false, "power_use": 40, "owner": "public", "flag": true, "arms_shop": false,
+		"crafts": [], "cat": "Transport",
+		"desc": "A crew builds one rocket at a time here, then fuels it. Needs power, workers and a lot of goods."},
 }
 
 static func is_bridge(kind: String) -> bool:

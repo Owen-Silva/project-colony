@@ -52,6 +52,7 @@ const NODE_ICON := {
 	"work_orders": "icon/storage", "logistics": "icon/crate", "roads": "icon/cut stone",
 	"better_tools": "icon/woodcutter", "deep_mining": "icon/iron ore", "blast_furnace": "icon/iron",
 	"long_wires": "icon/power_pole", "maintenance": "icon/parts", "big_storage": "icon/warehouse",
+	"space_flight": "icon/rocket",   # SPACE
 }
 
 var root: Control
@@ -413,7 +414,7 @@ static func _node(id: String) -> Dictionary:
 	var i := _index(id)
 	if i >= 0:
 		return Tech.NODES[i]
-	for n in Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.LEVELS_NODES:
+	for n in Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.LEVELS_NODES + Tech.SPACE_NODES:
 		if n.id == id:
 			return n
 	return {}

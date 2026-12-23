@@ -36,6 +36,10 @@ static func upgrade(tick: int, id: int, to: int, by: int = 0) -> Dictionary:
 static func upgrade_cancel(tick: int, id: int, by: int = 0) -> Dictionary:
 	return {"type": "upgrade_cancel", "tick": tick, "id": id, "by": by}
 
+## SPACE pad (sim/space/pad.gd): order a rocket on launch pad `pad`, or stop the one being built (on = false).
+static func space_rocket(tick: int, pad: int, on: bool, by: int = 0) -> Dictionary:
+	return {"type": "space_rocket", "tick": tick, "pad": pad, "on": on, "by": by}
+
 ## Cancel a construction site (refunds everything delivered or on its way).
 static func cancel(tick: int, id: int) -> Dictionary:
 	return {"type": "cancel", "tick": tick, "id": id}
@@ -214,6 +218,7 @@ const SCOPE := {
 	"ship_order": PLAYER, "unload_at": PLAYER, "return_to_base": PLAYER, "air_order": PLAYER,   # navy-n5 (PROTO 7)
 	"ship_board": PLAYER,   # navy-n14 (PROTO 7: unreleased, joins the navy set)
 	"upgrade": PLAYER, "upgrade_cancel": PLAYER,   # v0.2.4 building levels (sim.gd -> sim/levels.gd)
+	"space_rocket": PLAYER,   # SPACE pad (sim/space/pad.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"deal": PLAYER,   # civs-b1 (PROTO 10, sim/deals.gd)
 	"diplo": PLAYER,  # civs-c1 (PROTO 12, sim/civs/diplo.gd)

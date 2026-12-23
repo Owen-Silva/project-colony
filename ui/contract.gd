@@ -191,7 +191,7 @@ static func entry(id: String) -> Dictionary:
 static func is_buildable(id: String) -> bool:
 	return id != "" and (Defs.BUILD_ORDER.has(id) or Defs.BUILD_ORDER_S3.has(id) or Defs.BUILD_ORDER_JOBS.has(id)
 		or Defs.BUILD_ORDER_MODERN.has(id) or id == ROAD or Defs.is_transport_kind(id)   # v0.2.3: dock, harbour, airport
-		or Defs.BUILDINGS_OUTPOST.has(id))   # v0.2.3 outposts UI
+		or Defs.BUILDINGS_OUTPOST.has(id) or Defs.BUILDINGS_SPACE.has(id))   # v0.2.3 outposts UI; SPACE pad
 
 # --- Stage 3 (lane s3b): stage 3 kinds + the road tool in the build menu ----------------------
 const Tech = preload("res://sim/tech.gd")
@@ -213,7 +213,8 @@ static func unlock_node(sim, id: String) -> String:
 	if id == ROAD:
 		return "" if tech != null and tech.rule_unlocked("roads") else _rule_node("roads")
 	if not Defs.is_s3_kind(id) and not Defs.is_modern_kind(id) and not Defs.BUILDINGS_ARMY.has(id) \
-			and not Defs.is_bridge(id) and not Defs.BUILDINGS_OUTPOST.has(id):   # v0.2.3: the outpost locks too
+			and not Defs.is_bridge(id) and not Defs.BUILDINGS_OUTPOST.has(id) \
+			and not Defs.BUILDINGS_SPACE.has(id):   # v0.2.3: the outpost locks too; SPACE: the launch pad
 		return ""
 	if tech != null and tech.kind_unlocked(id):
 		return ""
@@ -237,7 +238,7 @@ static func lock_line(node: String, nm: String) -> String:
 ## The name on tech card `node` in the Research window, whichever list the card is in (lane ui-words: a list that was
 ## not searched showed the raw id, "Research Radar Aa first").
 static func tech_name(node: String) -> String:
-	for d in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:
+	for d in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.SPACE_NODES:
 		if String(d.id) == node:
 			return String(d.name)
 	return node.capitalize()
@@ -252,7 +253,7 @@ static func locked_text(sim, id: String) -> String:
 	for d in Tech.TRANSPORT_NODES:   # v0.2.3: a row whose tech is a transport node
 		if d.id == n:
 			return lock_line(n, d.name)
-	for d in Tech.NODES + Tech.NAVY_NODES:   # v0.2.10: the coastal gun, AA gun and radar post wait for a navy node
+	for d in Tech.NODES + Tech.NAVY_NODES + Tech.SPACE_NODES:   # v0.2.10: the coastal gun, AA gun and radar post wait for a navy node
 		if d.id == n:
 			return lock_line(n, d.name)
 	return lock_line(n, n)
@@ -365,6 +366,14 @@ static func catalog_transport() -> Array:
 				oc[Defs.RES_IDS[r]] = int(o.cost[r])
 		out.append({"id": "outpost", "name": o.name, "category": TRANSPORT, "cost": oc, "size": o.size,
 			"tech": String(o.tech), "desc": "%s Claims the land within %d tiles of it." % [o.desc, Defs.OUTPOST_R]})
+	for k in Defs.BUILDINGS_SPACE:   # SPACE: the launch pad, held like any building
+		var p: Dictionary = Defs.BUILDINGS_SPACE[k]
+		var pc := {}
+		for r in Defs.RES_COUNT:
+			if int(p.cost[r]) > 0:
+				pc[Defs.RES_IDS[r]] = int(p.cost[r])
+		out.append({"id": k, "name": p.name, "category": TRANSPORT, "cost": pc, "size": p.size,
+			"tech": String(p.tech), "transport": true, "desc": p.desc})
 	return out
 
 static func _transport_node(id: String) -> Dictionary:
@@ -391,7 +400,7 @@ static func transport_shown(sim, id: String) -> bool:
 	var tech = _tech_of(sim)
 	if tech == null:
 		return false
-	var n := String(Defs.transport_rows().get(id, {}).get("tech", ""))
+	var n := String(Defs.transport_rows().get(id, Defs.BUILDINGS_SPACE.get(id, {})).get("tech", ""))
 	return n == "" or tech.kind_unlocked(id) or tech.available(n)
 
 ## True for a Defence-group kind placed with the army tool (not held): a Defs.BUILDINGS_ARMY kind or the landmine.
