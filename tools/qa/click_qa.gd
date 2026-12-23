@@ -17,7 +17,6 @@ const Sandbox = preload("res://sim/sandbox.gd")
 const Charter = preload("res://sim/charter.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
-const GameTheme = preload("res://ui/game_theme.gd")
 const Automation = preload("res://sim/automation.gd")
 const Fake = preload("res://tools/econ_ui_fake.gd")
 
@@ -208,7 +207,8 @@ func _clock() -> void:
 	await qa.point(Vector2(700, 300))
 	_storm(true)
 	await qa.wait(1.2)
-	print("CLICKQA clock card %s -> %s, dock y %s -> %s" % [z0, main.build_mode._clock_rect().size, y0, _dock().position.y])
+	var y1: float = _dock().position.y
+	print("CLICKQA clock card %s -> %s, dock y %s -> %s" % [z0, main.build_mode._clock_rect().size, y0, y1])
 	if main.build_mode._clock_rect().size == z0:
 		_count("clock_setup", false, "the storm line did not change the card")
 	var cats := _chips()
@@ -251,8 +251,8 @@ func _clock() -> void:
 	await qa.point(qa.center_of(_dock()._cat_chips[cats[0]]))
 	_storm(s.storm_next > s.tick + Defs.STORM_WARN)      # the other way than it is now
 	await qa.wait(9.0)
-	_count("clock_limit", absf(_dock().position.y - (main.build_mode._clock_rect().end.y + 4.0 * GameTheme.ui_scale)) <= 1.0,
-		"9 s after the line changed: dock y %s, card end %s" % [_dock().position.y, main.build_mode._clock_rect().end.y])
+	var y2: float = y1 if main.build_mode._clock_rect().size != z0 else y0
+	_count("clock_limit", absf(_dock().position.y - y2) <= 1.0, "9 s after the line changed: dock y %s, not %s" % [_dock().position.y, y2])
 	# and the dock follows the card again once the pointer is away
 	await qa.point(Vector2(700, 300))
 	_storm(false)
