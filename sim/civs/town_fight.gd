@@ -443,8 +443,15 @@ func _take(sim, sid: int, cid: int, pid: int, carry: int) -> Array:
 				sum += n
 	all.sort()
 	var out: Array = []
+	var left := mini(sum, carry)    # what rounding down leaves over goes to the first kinds: no hand stays empty
 	for a in all:
-		var n: int = a[1] if sum <= carry else a[1] * carry / sum
+		a.append(a[1] if sum <= carry else a[1] * carry / sum)
+		left -= a[2]
+	for a in all:
+		var n: int = a[2]
+		if left > 0 and n < a[1]:
+			n += 1
+			left -= 1
 		if n > 0:
 			out.append_array([a[0], n])
 			_stock(sim, pid, cid, a[0], -n)
@@ -769,9 +776,10 @@ func from_dict(d: Dictionary, sim) -> void:
 	for o in d.get("bags", []):
 		if typeof(o) != TYPE_DICTIONARY or sim.player(int(o.get("pid", -1))) == null or not civs.sets.has(int(o.get("sid", -1))):
 			continue
-		var b := {"pid": int(o.pid), "civ": int(o.get("civ", 0)), "sid": int(o.sid), "told": int(o.get("told", 0))}
+		var b := {"pid": int(o.pid), "civ": int(o.get("civ", 0)), "sid": int(o.sid)}
 		for k in ["us", "loot", "got"]:
 			b[k] = (o.get(k, []) as Array).map(func(v): return int(v))
+		b["told"] = int(o.get("told", 0))
 		bags.append(b)
 	var fl: Array = d.get("fallen", [])
 	for j in range(0, fl.size() - 1, 2):
