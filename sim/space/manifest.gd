@@ -94,7 +94,7 @@ static func lift(sim, pid: int, want: Dictionary, load_: Dictionary) -> String:
 		return E_PLAYER
 	sim._flush_hero()
 	var c = p.colony
-	var hero: bool = bool(want.get("hero", false))
+	var hero: bool = want.get("hero") is bool and want.hero
 	var ids := _ids(want.get("people", []))
 	var sqs := _ids(want.get("squads", []))
 	var goods := _goods(want.get("goods", []))
@@ -138,13 +138,19 @@ static func _list(load_: Dictionary, key: String) -> Array:
 		load_[key] = []
 	return load_[key]
 
+## A number out of a player's command, -1 when it is none.
+static func _num(v) -> int:
+	if v == null or v is String or v is StringName or v is bool or v is Array or v is Dictionary:
+		return -1
+	return int(v)
+
 ## Ids, ascending, once each; [-1] when it is no list of ids.
 static func _ids(v) -> Array:
 	if not (v is Array or v is PackedInt32Array):
 		return [-1]
 	var out: Array = []
 	for e in v:
-		if not (e is int or e is float) or int(e) < 0:
+		if _num(e) < 0:
 			return [-1]
 		if not out.has(int(e)):
 			out.append(int(e))
@@ -157,7 +163,7 @@ static func _goods(v) -> Array:
 	if not v is Array:
 		return [[-1, 0]]
 	for g in v:
-		if not g is Array or g.size() != 2 or int(g[0]) < 0 or int(g[0]) >= Defs.RES_COUNT or int(g[1]) < 0 \
+		if not g is Array or g.size() != 2 or _num(g[0]) < 0 or int(g[0]) >= Defs.RES_COUNT or _num(g[1]) < 0 \
 				or int(g[1]) > MAX_GOODS:
 			return [[-1, 0]]
 		if int(g[1]) > 0:
