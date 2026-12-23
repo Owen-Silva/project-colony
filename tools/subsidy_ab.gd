@@ -19,7 +19,9 @@ func _initialize() -> void:
 		if kv.size() == 2 and cfg.has(kv[0]):
 			cfg[kv[0]] = int(kv[1])
 	var s = Sim.new()
+	Sim.citizens_new_worlds = true
 	s.new_game(int(cfg.seed))
+	Sim.citizens_new_worlds = false
 	var made: Dictionary = DevCity.setup_new(s, int(cfg.families), false)
 	var c = s.colony
 	var e = c.econ
