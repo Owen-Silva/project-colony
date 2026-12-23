@@ -85,6 +85,32 @@ func scene_test_planet_look_chunks_follow_the_world(t) -> void:
 	Bake.wait_tasks()
 	Bake.reset()
 
+## The flight and the turn to another planet paint its ground before it is on the screen (space_ui.gd, planet_view.gd). In
+## other colours than the ground is drawn in, it would be painted a second time, behind the loading picture.
+func scene_test_planet_look_painted_ahead_in_its_colours(t) -> void:
+	Bake.reset()
+	var away = World.new(78, 2, PackedByteArray(), planet([B.TAIGA, B.STEPPE], 21))
+	var r = ChunkRenderer.new()
+	r.async_bake = true
+	t.root.add_child(r)
+	r.setup(World.new(77, 2))
+	r.drain_bake()
+	var p = Bake.begin_for(away)
+	t.check(p.pal == away.planet_pal() and p.pal[0] == 21, "painted ahead in its own colours")
+	for i in 4000:
+		if Bake.ready(p):
+			break
+		OS.delay_msec(5)
+	t.check(Bake.ready(p), "it is painted")
+	r.setup(away)
+	t.check(not r.bake_pending() and is_same(r.planet, p), "and drawn at once: nothing is painted again")
+	r.queue_free()
+	Bake.wait_tasks()
+	Bake.reset()
+	for f in ["res://game/space_ui.gd", "res://game/planet_view.gd", "res://game/chunk_renderer.gd"]:
+		var src := FileAccess.get_file_as_string(f)
+		t.check(src.contains("Bake.begin_for(") and not src.contains("Bake.begin("), "%s asks for a world, colours and all" % f)
+
 static func _settle() -> void:
 	for i in 400:
 		MapView.refresh_palette()

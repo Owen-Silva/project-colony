@@ -203,7 +203,7 @@ func _paint_ahead(to: int) -> void:
 	if to == here() or not main.chunks.async_bake or not Bake.recipes_ready() \
 			or (main.chunks.bake_pending() and not flight.is_open()):
 		return
-	Bake.begin(ground_of(to).biome_set())
+	Bake.begin_for(ground_of(to))
 
 ## What is left on a ship of mine that came down, in one line, once its landing is over. A new town that starts full gets
 ## this line and not the red box at once.

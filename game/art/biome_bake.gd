@@ -202,6 +202,11 @@ static var bakes := 0                  # planets baked this process (tests, shot
 static func planet(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArray()) -> Planet:
 	return finish(begin(biomes, pal, false))
 
+## The one way the game paints a world's ground: its own biomes in its own colours. Who paints ahead (the flight, the turn
+## to another planet) and who draws (chunk_renderer.gd) must ask for the same planet, or it is painted twice.
+static func begin_for(world, threaded := true) -> Planet:
+	return begin(world.biome_set(), world.planet_pal(), threaded)
+
 ## Start the planet for a biome set. The current or pending planet of the same set comes back as is. Gen 1 needs
 ## no bake. Gen 2 with `threaded`: one WorkerThreadPool task per baked row (low priority, in parallel) draws the
 ## recipes while the main thread keeps running; poll ready(p), then finish(p) puts the extras on the shared set
