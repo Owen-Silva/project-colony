@@ -145,7 +145,7 @@ func here(sim, war, r: Dictionary, at: Vector2i, standing: int) -> bool:
 	if not war._open(sim, int(r.pid)):
 		return true   # (he logged off: they leave him alone)
 	if int(r.aim) == RETAKE:
-		return sim.held_towns.retake(sim, r, at)
+		return sim.held_towns.retake(sim, r)
 	if int(r.aim) == OUTPOST:
 		return _hold(sim, war, r)
 	return _break(sim, war, r, at, standing)

@@ -543,6 +543,18 @@ func test_town_on_the_peace_paper(t) -> void:
 	t.check(int(row[Diplo.WAR]) == 0 and _st(s, cid) == st + 3 + Held.BACK_GAIN, "peace, and %d for the town: %d, was %d" % [Held.BACK_GAIN, _st(s, cid), st])
 	_same(t, s, "after the peace")
 
+## n soldiers of that civ around p.
+static func _theirs(t, s, cid: int, n: int, p: Vector2i) -> Array:
+	var out: Array = []
+	var sq: int = s.army.squads.create(AD.Faction.CIV_FIRST + cid)
+	for i in 900:
+		var x := posmod(p.x + i % 30 - 15, Defs.WORLD_W)
+		var y := p.y + i / 30 - 15
+		if out.size() < n and s.world.passable(x, y):
+			out.append(s.army.spawn("guard", AD.Faction.CIV_FIRST + cid, x * AD.SUB + AD.SUB / 2, y * AD.SUB + AD.SUB / 2, sq))
+	t.check(out.size() == n and out.min() >= 0, "%d of theirs at %s: %s" % [n, p, out])
+	return out
+
 func test_they_take_it_back(t) -> void:
 	var w := _fallen(t, 1)
 	var s = w[0]
@@ -581,9 +593,22 @@ func test_they_take_it_back(t) -> void:
 	# One pass of theirs at a time.
 	var bh: Dictionary = b.held_towns.rows[sid]
 	var br: Dictionary = b.civ_war.rows[cid]
-	t.check(not b.held_towns.retake(b, br, at) and int(bh.foe) == 30 and TW._news(b, "within 60 seconds to keep it") == 1, "they stand in it, he is told")
+	var c: Dictionary = b.civs.sets[sid]
+	var out := Vector2i(int(c.x), int(c.y) + int(c.r) + 45)
+	t.check(b.civ_war._units(b, br).is_empty() and not b.held_towns.retake(b, br) and int(bh.foe) == 0, "nobody is there yet")
+	# (The first soldier of the host is the one outside, both times.)
+	_theirs(t, b, cid, 1, out)
+	var ahead := _theirs(t, b, cid, 1, at)
+	_theirs(t, b, cid, 2, out)
+	t.check(not b.held_towns.retake(b, br) and int(bh.foe) == 0, "one who ran ahead of three does not take it")
+	_theirs(t, b, cid, 3, at)
+	t.check(not b.held_towns.retake(b, br) and int(bh.foe) == 30 and TW._news(b, "within 60 seconds to keep it") == 1, "4 of 7 stand in it, he is told")
+	t.check(not b.held_towns.retake(b, br) and int(bh.foe) == 60, "and the clock goes on with their first man outside")
+	for u in ahead:
+		b.army.state[u] = AD.St.DOWNED
+	t.check(not b.held_towns.retake(b, br) and int(bh.foe) == 90, "3 of 6 on their feet are enough")
 	TF._troops(b, 1, at.x, at.y)
-	t.check(not b.held_towns.retake(b, br, at) and int(bh.foe) == 0, "one soldier of his stops it")
+	t.check(not b.held_towns.retake(b, br) and int(bh.foe) == 0, "one soldier of his stops it")
 	b.players[0].present = false
 	t.check(b.civ_war.siege.here(b, b.civ_war, br, at, 5) and b.held_towns.rows.has(sid), "he is away: they leave")
 	b.held_towns.give_back(b, sid)

@@ -61,8 +61,8 @@ const BACK_GAIN := 15
 const HEARD_PART := 4
 
 # ch, ad, el, food, goods, peak: as in civ_life.gd CS (x1000). cap: 1 = it was the civ's seat. warn: 1 = he was told that
-# they will rise, AGAIN = an owed rising (`clock` counts to it). rise: tick the rising began, 0 = none. lost: how long nobody of his was there. tf, tg: tax not yet a
-# whole unit. foe: how long soldiers of its old civ stand in it with none of his.
+# they will rise, AGAIN = an owed rising (`clock` counts to it). rise: tick the rising began, 0 = none. lost: how long
+# nobody of his was there. tf, tg: tax not yet a whole unit. foe: how long soldiers of its old civ stand in it with none of his.
 const K_INT := ["sid", "pid", "civ", "cap", "ch", "ad", "el", "food", "goods", "peak", "tech", "unrest", "tax", "since",
 	"clock", "days", "broken", "hungry", "warn", "rise", "lost", "down", "tf", "tg", "told", "foe"]
 const K_ARR := ["due", "last"]      # [resource, n, ...]: tax that found no room yet; the tax of the last day
@@ -277,14 +277,13 @@ func target(r: Dictionary) -> int:
 			return sid
 	return -1
 
-## One pass of their host at his place, its first soldier at `at`. True = nothing (more) to do here.
-func retake(sim, r: Dictionary, at: Vector2i) -> bool:
+## One pass of their host at his place. True = nothing (more) to do here.
+func retake(sim, r: Dictionary) -> bool:
 	var sid := target(r)
 	if sid < 0:
 		return true
 	var h: Dictionary = rows[sid]
-	var s: Dictionary = civs.sets[sid]
-	if int(h.rise) != 0 or _dist(at.x, at.y, int(s.x), int(s.y)) > int(s.r) or _soldiers(sim, int(h.pid), sid) > 0:
+	if int(h.rise) != 0 or not _stand_in(sim, r, civs.sets[sid]) or _soldiers(sim, int(h.pid), sid) > 0:
 		h.foe = 0
 		return false
 	if int(h.foe) == 0:
@@ -296,6 +295,18 @@ func retake(sim, r: Dictionary, at: Vector2i) -> bool:
 	give_back(sim, sid)
 	sim.civ_war.siege.done[int(r.cid)] = 1
 	return true
+
+## At least half of the host's men on their feet are in the town: one who is held up outside does not stop the rest, and
+## one who runs ahead does not take it for them.
+static func _stand_in(sim, r: Dictionary, s: Dictionary) -> bool:
+	var army = sim.army
+	var men := 0
+	var inside := 0
+	for u in sim.civ_war._units(sim, r):
+		if army.state[u] != AD.St.DOWNED and army.state[u] != AD.St.ROUT:
+			men += 1
+			inside += int(_dist(army.x[u] / AD.SUB, army.y[u] / AD.SUB, int(s.x), int(s.y)) <= int(s.r))
+	return inside > 0 and inside * 2 >= men
 
 # --- Commands ----------------------------------------------------------------------------------
 
