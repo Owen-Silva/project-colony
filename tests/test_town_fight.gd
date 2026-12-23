@@ -518,6 +518,70 @@ func test_defenders_move(t) -> void:
 	t.check(b.state_hash() == s.state_hash(), "saved: the same %s" % _unlike(s, b))
 	_gone(s, far)
 
+## A man of `sq` who fled as far as he can, his nerve at `m`, with enemies near: does he fight again within a pass?
+static func _turns(s, sq: int, m: int, foes: Array) -> bool:
+	var A = s.army
+	var u: int = A.squads.members[sq][0]
+	A.release_target(u)
+	A.state[u] = AD.St.ROUT
+	A.gx[u] = A.x[u]
+	A.gy[u] = A.y[u]
+	for i in 31:
+		for q in [sq] + foes:                          # (nobody dies and nobody rallies by himself)
+			if A.squads.is_live(q):
+				for v in A.squads.members[q]:
+					A.hp[v] = A.hpmax[v]
+		A.morale[u] = m
+		s.step()
+		if A.state[u] != AD.St.ROUT:
+			return true
+	return false
+
+## Between the walls a man who fled can run no further: with his nerve back he fights, enemies near or not.
+func test_cornered(t) -> void:
+	var w := _walled(t)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	var c := TownFight._plaza_mid(s.civs.layout(sid))
+	s.civs.life.civ[w[1]].ad = 4000000
+	var men := _troops(s, 12, c[0], c[1])
+	s.army.squads.stance[men[0]] = AD.Stance.HOLD_FIRE
+	_steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid) or s.town_fight.rows[sid].squads.is_empty():
+		t.check(false, "a fight")
+		return
+	var r: Dictionary = s.town_fight.rows[sid]
+	for i in 600:                                      # (the garrison comes to the plaza)
+		s.step()
+		for u in s.army.squads.members[men[0]]:
+			s.army.hp[u] = s.army.hpmax[u]
+	t.check(not _turns(s, men[0], AD.RALLY - 200, r.squads), "his nerve is gone: he stays where he is")
+	t.check(_turns(s, men[0], AD.RALLY + 1500, r.squads), "his nerve is back: he fights again")
+	var u: int = s.army.squads.members[men[0]][1]
+	s.army.state[u] = AD.St.ROUT
+	s.army.morale[u] = AD.RALLY + 1500
+	s.army.gx[u] = posmod(s.army.x[u] + 16 * AD.SUB, Defs.WORLD_W_SUB)
+	s.army.stuck[u] = 0
+	var rect: Array = s.civs.layout(sid).rect
+	s.town_fight._turn(s, rect, men[0])
+	t.check(s.army.state[u] == AD.St.ROUT, "he who can still run does")
+	s.army.stuck[u] = TownFight.CORNER_TICKS
+	s.town_fight._turn(s, rect, men[0])
+	t.check(s.army.state[u] == AD.St.IDLE and s.army.gx[u] == s.army.x[u], "until a wall stops him")
+	# out in the open nothing is new: with an enemy near he keeps away
+	var x := posmod(w[3] + 40, Defs.WORLD_W)
+	var out := _troops(s, 1, x, w[4])
+	var enemy: int = s.army.squads.create(AD.Faction.CIV_FIRST + int(w[1]))
+	var ou: int = s.army.squads.members[out[0]][0]
+	s.army.spawn("guard", AD.Faction.CIV_FIRST + int(w[1]), posmod(s.army.x[ou] + 2 * AD.SUB, Defs.WORLD_W_SUB), s.army.y[ou], enemy)
+	for q in [out[0], enemy]:
+		s.army.squads.stance[q] = AD.Stance.HOLD_FIRE
+	s.army.set_order(enemy, AD.Op.HOLD, posmod(x + 2, Defs.WORLD_W), w[4])
+	t.check(not _turns(s, out[0], AD.RALLY + 1500, [enemy]), "far from the town he does not")
+	_gone(s, [out[0], enemy])
+
 ## A house falls to a squad sent against it, and only that one; everybody hears of it; it is built up again.
 func test_house_falls(t) -> void:
 	var w := _walled(t)

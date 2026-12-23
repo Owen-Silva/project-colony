@@ -47,6 +47,7 @@ const REPAIR_PART := 20         # ... a town puts back this part (1 / n) of what
 const HOLD_TICKS := 1800        # a minute on the plaza and the town falls
 const HOLD_TILES := 2           # so far beside the plaza still counts as on it
 const GUARD_TILES := 6          # ... and a defender this near its edge still defends it
+const CORNER_TICKS := 90        # a man who fled and got no further for so long has a wall at his back
 const FALLEN_TICKS := 2 * DAY   # so long nobody defends a town that fell
 
 const K_INT := ["sid", "civ", "pid", "since", "near", "n", "nf", "tech", "size", "men", "out", "rally",
@@ -237,6 +238,7 @@ func _row_step(sim, r: Dictionary, foes: Array, t: int) -> void:
 		_close(sim, r)
 		return
 	_hold(sim, r, foes)
+	_cornered(sim, r, foes)
 	_siege(sim, r, foes)
 	if int(r.won) == 0:
 		_plaza(sim, r, t)
@@ -719,6 +721,28 @@ func _hold(sim, r: Dictionary, foes: Array) -> void:
 		var g := TownSolid._goal(S, sq)
 		if int(S.op[sq]) != op or g.x < 0 or _dist(g.x, g.y, go[0], go[1]) > (POST_TILES if bd <= MEET_TILES else 0):
 			sim.army.set_order(sq, op, go[0], go[1])
+
+## Men who fled run straight on until a wall, a corner or the end of their run stops them, and with enemies about they never
+## rally (morale.gd): between the walls of a town they would stand there for good. Those who can run no further and have
+## their nerve back fight again, on both sides.
+func _cornered(sim, r: Dictionary, foes: Array) -> void:
+	var lay: Dictionary = civs.layout(int(r.sid))
+	for sq in r.squads:
+		_turn(sim, lay.rect, int(sq))
+	for f in foes:
+		if _at_war(sim, int(r.civ), f[0] if f[0] >= 0 else -1 - f[0]):
+			_turn(sim, lay.rect, int(f[3]))
+
+func _turn(sim, rect: Array, sq: int) -> void:
+	var A = sim.army
+	for u in A.squads.members[sq]:
+		if A.state[u] == AD.St.ROUT and A.morale[u] > AD.RALLY \
+				and (A.stuck[u] >= CORNER_TICKS or (A.x[u] == A.gx[u] and A.y[u] == A.gy[u])) \
+				and _in_box(rect, A.x[u] / AD.SUB, A.y[u] / AD.SUB, MEET_TILES):
+			A.state[u] = AD.St.IDLE
+			A.gx[u] = A.x[u]
+			A.gy[u] = A.y[u]
+			A.stuck[u] = 0
 
 ## Bury the dead since the last pass; squads that died out leave the row.
 func _count(sim, r: Dictionary) -> void:
