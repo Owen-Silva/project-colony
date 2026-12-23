@@ -4627,6 +4627,8 @@ func econ_upgrade_begin(cell: int, owner_acct: int, to: int) -> void:
 	var b = econ_building_at(cell)
 	if b == null or not Levels.valid_level(String(b.kind), to) or to <= Levels.lv(b):
 		return
+	if int(b.get("own", 0)) == 0 and not b.has("eo"):
+		return                 # rel-fix: a public building on a cell a company still counts as its own
 	b.eup = to
 	if owner_acct > 0 and int(b.get("own", 0)) == 0:
 		b.eo = owner_acct      # (a citizens family's building, grown by its charter firm, stays the family's: no "eo")
@@ -4650,7 +4652,7 @@ func econ_upgrade_end(cell: int, done: bool) -> void:
 ## The firm on `cell` closed or its homes stood empty: the building goes dark (no workers), the lot stays claimed.
 func econ_abandon(cell: int, _cause: int) -> void:
 	var b = econ_building_at(cell)
-	if b == null:
+	if b == null or not b.has("eo"):   # rel-fix: only the economy's own (as econ_demolish), never a public one
 		return
 	b.ab = tick / Defs.DAY_TICKS
 	b.abandoned = true

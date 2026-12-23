@@ -74,3 +74,32 @@ func test_rel_fix_power_follows_a_grown_lot(t) -> void:
 	t.check(int(g.w) == 2, "cancelled: the old lot")
 	_same(t, s, "cancelled")
 	t.check(c.power.net_of(int(g.id)) == 0, "the old lot is out of reach again")
+
+# --- 3: only the economy's own buildings ------------------------------------------------------------------------------
+
+## A public building on the cell a company thinks is its own: closing the company or its growing leaves it alone.
+func test_rel_fix_economy_leaves_a_public_building_alone(t) -> void:
+	var fx = Fix1222.new()
+	var s = fx._sim()
+	var c = s.colony
+	var id: int = fx._econ(s, "farm", FIRM)
+	if id == 0:
+		t.check(false, "setup: no farm")
+		return
+	var b = c.building(id)
+	b.erase("eo")                    # the same lot, but a public farm
+	var cell: int = fx._cell(b)
+	c.econ_abandon(cell, 0)
+	t.check(not b.has("ab") and not b.has("abandoned"), "a public farm does not go dark")
+	c.econ_upgrade_begin(cell, FIRM, 2)
+	t.check(not b.has("eup") and not b.has("eo"), "no company scaffolding on it, and it stays public")
+	b.own = 7                        # a family's farm, run by a charter company: it grows, and stays the family's
+	c.econ_upgrade_begin(cell, FIRM, 2)
+	t.check(int(b.get("eup", 0)) == 2 and not b.has("eo"), "a family's farm still grows")
+	b.erase("own")
+	b.erase("eup")
+	b.eo = FIRM
+	c.econ_upgrade_begin(cell, FIRM, 2)
+	t.check(int(b.get("eup", 0)) == 2, "the company's own farm still grows")
+	c.econ_abandon(cell, 0)
+	t.check(b.has("ab") and not b.has("eup"), "the company's own farm still goes dark")
