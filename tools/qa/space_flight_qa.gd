@@ -8,8 +8,7 @@ const QA = preload("res://tools/qa/qa_lib.gd")
 const Defs = preload("res://sim/defs.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
-const Rig = preload("res://tests/test_space_pad.gd")
-const ShipRig = preload("res://tests/test_space_ship.gd")
+const Rig = preload("res://tools/qa/space_rig.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
 const SpaceMap = preload("res://ui/space_map.gd")
 const Inventory = preload("res://ui/inventory.gd")
@@ -48,15 +47,7 @@ func _end() -> void:
 # ---------------------------------------------------------------- small helpers
 
 func _light(s, night: bool) -> void:
-	s.storm_t = 0
-	s.storm_next = s.tick + 30 * 3600
-	s.day_time = (Defs.NIGHT_START + 30 * 40) if night else (Defs.DAY_TICKS * 3 / 10)
-
-func _stand(s, x: int, y: int) -> void:
-	s.hero_x = posmod(x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
-	s.prev_x = s.hero_x
-	s.hero_y = y * Defs.SUB + Defs.SUB / 2
-	s.prev_y = s.hero_y
+	Rig.light(s, night)
 
 func _words(name: String) -> String:
 	var n = qa.node(name)
@@ -104,25 +95,23 @@ func _panel_open() -> void:
 
 func _town(s) -> bool:
 	s.paused = true
-	s.difficulty = Defs.Difficulty.PEACEFUL
-	s.colony.difficulty = Defs.Difficulty.PEACEFUL
-	s.colony.tech.levels_switch_on()
-	s.colony.tech.unlock_all(true)
-	s.colony.tech.done["space_alloys"] = true
-	spot = Rig._spot(s, 14, 12)
-	if not check("room for a town", spot.x >= 0):
+	var t: Dictionary = Rig.town(s)
+	if not check("room for a town", not t.is_empty()):
 		return false
-	pad = Rig._add(s, "launch_pad", spot.x + 4, spot.y + 3)
-	Rig._add(s, "warehouse", spot.x + 10, spot.y + 3)
-	for i in 3:
-		Rig._add(s, "house", spot.x, spot.y + 3 + i * 3)
-	ShipRig.new()._grow(s, 0, 12)
-	for r in Defs.RES_COUNT:
-		s.colony.stock[r] = 260
-	pad["rk"] = {"s": 5, "n": 0}
+	pad = t.pad
+	spot = t.spot
 	main.set_hand("")
-	_stand(s, spot.x + 6, spot.y + 10)
 	return true
+
+## The hero and then nobody behind the rocket on the pad: it fades while he stands there.
+func _fade(s) -> void:
+	var back := Vector2i(int(pad.x) + 2, int(pad.y) - 1)
+	Rig.stand(s, 0, back)
+	await qa.wait(1.5)
+	await qa.shot("0-behind-the-rocket")
+	Rig.stand(s, 0, spot + Vector2i(6, 10))
+	await qa.wait(1.5)
+	await qa.shot("0-rocket-alone")
 
 func _load(s) -> void:
 	await _panel_open()
@@ -449,6 +438,50 @@ func _switch() -> void:
 		check("the nodes stay as many", n1 - n0 < 60, "%d to %d" % [n0, n1])
 		check("the memory stays flat", m1 - m0 < 12000000, "%d" % (m1 - m0))
 
+## My town over there sleeps for three days, then wakes while I am at home: the card, its words against the sim's news.
+func _away() -> void:
+	var to: int = uni.target()
+	var card = main.space_ui.away
+	if main.space_ui.here() != 0:
+		await _press("PlanetButton")
+		await qa.until(func(): return main.space_ui.here() == 0, 6.0)
+	check("no card for short sleeps", not card.is_open())
+	if uni.awake_rows.has(to):
+		uni.awake_rows[to].stay = 0
+	if not check("the town over there goes to sleep", await qa.until(func(): return uni.asleep(to), 8.0)):
+		return
+	var n: Dictionary = uni.naps[to]
+	n.since = int(n.since) - 3 * Defs.DAY_TICKS - 100
+	n.wake = uni.tick + 60
+	if not check("the card comes when it wakes", await qa.until(func(): return card.is_open(), 12.0), "%s" % [uni.news(main.me)]):
+		return
+	await qa.wait(0.4)
+	var row := {}
+	for r in uni.news(main.me):
+		if int(r.body) == to:
+			row = r
+	check("it names the planet and the days", int(row.days) >= 3 and _words("AwayLine").contains(uni.body_name(to)) and _words("AwayLine").contains("%d days" % int(row.days)), "'%s' / %s" % [_words("AwayLine"), row])
+	var bad := []
+	var shown := 0
+	for g in row.goods:
+		var l = qa.node("Away_" + String(Defs.RES_IDS[int(g[0])]))
+		if l == null:
+			continue
+		shown += 1
+		if l.text != "%+d %s" % [int(g[1]), Defs.RES_NAMES[int(g[0])]]:
+			bad.append([l.text, g])
+	check("its goods are the sim's", bad.is_empty() and shown == mini(6, (row.goods as Array).size()), "%d of %d %s" % [shown, (row.goods as Array).size(), bad])
+	var win := Rect2(Vector2.ZERO, Vector2(root.size))
+	check("the card is on the screen", win.encloses(QA.rect_of(card)), str(QA.rect_of(card)))
+	for k in main.hud_colony.bottom_rects():
+		check("the card keeps off the bar", not (k as Rect2).intersects(QA.rect_of(card)), "%s %s" % [k, QA.rect_of(card)])
+	await qa.shot("40-while-away")
+	await _press("AwayShow")
+	check("Show the town brings me there", await qa.until(func(): return main.space_ui.here() == to, 6.0) and not card.is_open(), str(main.space_ui.here()))
+	await qa.wait(1.0)
+	check("it does not come twice", not card.is_open())
+	await qa.shot("41-the-town")
+
 func _big_map(s) -> void:
 	await qa.tap(KEY_M)
 	await qa.wait(0.8)
@@ -490,6 +523,7 @@ func _run() -> void:
 	main._set_zoom(1.0)
 	s.paused = false
 	await qa.wait(1.5)
+	await _fade(s)
 	await _load(s)
 	await _choose(s)
 	await _launch(s)
@@ -499,4 +533,5 @@ func _run() -> void:
 		await _land("day", true)
 		await _back()
 		await _switch()
+		await _away()
 	_end()
