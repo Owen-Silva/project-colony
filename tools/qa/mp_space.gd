@@ -8,6 +8,11 @@ extends "res://tools/qa/mp_real.gd"
 
 const Rig = preload("res://tools/qa/space_rig.gd")
 const Commands = preload("res://sim/commands.gd")
+const FrameRec = preload("res://tools/qa/frame_rec.gd")
+
+const TARGET_MS := 100.0
+var rec                               # the time of every frame (frame_rec.gd)
+var quiet_ms := 0.0                   # the longest frame while nobody does anything, both games on this machine
 
 func _run() -> void:
 	note("start space role=%s version=%s display=%s" % [role, Session.game_version(), DisplayServer.get_name()])
@@ -38,6 +43,31 @@ func _ship() -> Dictionary:
 	var l: Array = main.uni.ships(0)
 	return l[0] if not l.is_empty() else {}
 
+func rec_on() -> void:
+	if rec == null:
+		rec = FrameRec.new(self, main)
+	rec.start()
+
+## Prints the frames since rec_on(). The check is the target itself, or half more than the quiet frame of a slow machine.
+func rec_off(what: String) -> void:
+	var r: Dictionary = rec.stop(what)
+	note(r.line)
+	if quiet_ms <= 0.0:
+		quiet_ms = r.top
+		return
+	var most := maxf(TARGET_MS, quiet_ms * 1.5)
+	check("no long frame: " + what, "at most %.0f ms (quiet %.0f)" % [most, quiet_ms], "%.0f of %d frames" % [r.top, r.n], r.n > 0 and r.top <= most)
+
+func shot(name: String) -> void:
+	if rec != null and rec.on:
+		rec.pause()
+	await super.shot(name)
+	if rec != null and rec.on:
+		rec.pause(5)
+
+func _until_tick(at: int, sec: float) -> bool:
+	return await until(func(): return main.uni.tick >= at, sec)
+
 func _phase(ph: int, sec: float) -> bool:
 	return await until(func(): return int(_ship().get("phase", -1)) == ph, sec)
 
@@ -59,7 +89,10 @@ func texts_in(n: Node) -> Array:
 	return out
 
 func _steady(who: String) -> void:
-	var ls = net().ls
+	var ls = net().ls if net() != null else null
+	if ls == null:
+		check("%s: both machines in step the whole way" % who, "a game with two players", "no connection", false)
+		return
 	check("%s: both machines in step the whole way" % who, "no reload, not stopped", "reloads %d, '%s', stopped '%s'" % [int(ls.resyncs), ls.out_of_step, ls.stopped],
 		int(ls.resyncs) == 0 and ls.out_of_step == "" and ls.stopped == "")
 
@@ -84,14 +117,21 @@ func _sp_host() -> void:
 	var beside: Vector2i = t.spot + Vector2i(9, 5)
 	main._enq(Commands.cheat(main.sim.tick, "tp", [beside.x, beside.y], int(lp)))
 	main._enq(Commands.cheat(main.sim.tick, "time", ["noon"]))
-	var h = s.players[int(lp)].hero
-	var there := await until(func(): return absi(DefsQ.wrap_dx(int(h.x) / DefsQ.SUB, beside.x)) <= 4 and absi(int(h.y) / DefsQ.SUB - beside.y) <= 4, 20.0)
+	var there := await until(func():       # her hero of the running game: joining made new objects
+		var h = main.sim.players[int(lp)].hero
+		return absi(DefsQ.wrap_dx(int(h.x) / DefsQ.SUB, beside.x)) <= 4 and absi(int(h.y) / DefsQ.SUB - beside.y) <= 4, 20.0)
+	var h = main.sim.players[int(lp)].hero
 	check("my friend stands beside the pad", str(beside), str(Vector2i(int(h.x) / DefsQ.SUB, int(h.y) / DefsQ.SUB)), there)
 	flag("town", "%d" % int(pad.id))
 	await wait_flag("late_ready", 120.0)
 	var said := await _place_of(int(lp))
 	check("the list says my friend is Online", "Online", said, said.contains("Online"))
 	await clear_ui()
+	rec_on()
+	await qa.wait(6.0)
+	rec_off("quiet town")
+	flag("quiet_done")
+	await wait_flag("late_quiet", 60.0)
 	main.select_building(int(pad.id))
 	await qa.wait(0.6)
 	if not await _tap("FlightLoad"):
@@ -116,6 +156,7 @@ func _sp_host() -> void:
 	main.select_building(int(pad.id))
 	await qa.wait(0.6)
 	flag("launching")
+	rec_on()
 	if not await _tap("FlightLaunch"):
 		return
 	if not check("the ship is on its way", "phase 1", str(_ship()), await _phase(1, 10.0)):
@@ -123,11 +164,23 @@ func _sp_host() -> void:
 	await qa.wait(2.0)
 	await shot("sp_launch")
 	await until(func(): return main.space_ui.flight.is_open(), 20.0)
+	rec_off("launch")
+	rec_on()
+	await qa.wait(1.0)
 	await shot("sp_flight")
 	var to: int = main.uni.target()
+	var end := int(_ship().end)
+	await _until_tick(end - 270, 420.0)
+	rec_off("flight there")
+	rec_on()
+	for at in [-60, -10, 25, 90]:
+		await _until_tick(end + at, 30.0)
+		await shot("sp_down_%s%d" % ["m" if at < 0 else "p", absi(at)])
 	check("my hero landed", "planet %d" % to, str(main.uni.where(0)), await until(func(): return main.uni.where(0) == to, 420.0))
 	await qa.wait(5.0)
+	rec_off("first landing")
 	await shot("sp_landed")
+	check("the name top left is this planet's", main.uni.body_name(to), main.hud_survival.planet_label.text, main.hud_survival.planet_label.text == main.uni.body_name(to))
 	_steady("host, over there")
 	check("I see my new town", "planet %d" % to, str(main.space_ui.here()), main.space_ui.here() == to and main.my_colony() != null)
 	await wait_flag("late_saw_there", 120.0)
@@ -152,13 +205,22 @@ func _sp_host() -> void:
 		if sp != null:
 			await qa.click(sp, MOUSE_BUTTON_RIGHT)
 			await qa.wait(0.6)
+	rec_on()
 	if not await _tap("FlightLaunch"):
 		await shot("sp_no_launch_back")
 		return
 	await _phase(1, 10.0)
 	flag("flying_home", str(int(_ship().get("end", 0))))
+	end = int(_ship().get("end", 0))
+	await until(func(): return main.space_ui.flight.is_open(), 20.0)
+	rec_off("launch for home")
+	rec_on()
+	await _until_tick(end - 270, 420.0)
+	rec_off("flight home")
+	rec_on()
 	check("my hero is home", "planet 0", str(main.uni.where(0)), await until(func(): return main.uni.where(0) == 0, 420.0))
 	await qa.wait(4.0)
+	rec_off("landing at home")
 	await shot("sp_home")
 	check("I see my town at home", "0", str(main.space_ui.here()), main.space_ui.here() == 0)
 	_steady("host, home")
@@ -185,13 +247,20 @@ func _sp_late() -> void:
 	check("no planet button for me", "hidden", str(main.space_ui.view.button.is_visible_in_tree()), not main.space_ui.view.button.is_visible_in_tree())
 	await shot("sp_pad")
 	flag("late_ready")
+	await wait_flag("quiet_done", 200.0)
+	rec_on()
+	await qa.wait(6.0)
+	rec_off("quiet town, the friend")
+	flag("late_quiet")
 	await wait_flag("launching", 300.0)
+	rec_on()
 	if not check("I see his ship leave", "phase 1", str(_ship()), await _phase(1, 60.0)):
 		return
 	var t0 := int(_ship().start)
 	for at in [30, 75, 120]:
 		await until(func(): return main.uni.tick - t0 >= at, 8.0)
 		await shot("sp_launch_%d" % at)
+	rec_off("his launch, seen by the friend")
 	check("my hero and my view stay at home", "0 and 0", "%d and %d" % [main.uni.where(my_pid()), main.space_ui.here()], main.uni.where(my_pid()) == 0 and main.space_ui.here() == 0)
 	check("no flight screen for me", "closed", str(main.space_ui.flight.is_open()), not main.space_ui.flight.is_open())
 	var said := await _place_of(0)
@@ -199,9 +268,12 @@ func _sp_late() -> void:
 	await shot("sp_list_ship")
 	await clear_ui()
 	var to: int = main.uni.target()
+	await _until_tick(int(_ship().end) - 270, 420.0)
+	rec_on()
 	if not check("he landed", "planet %d" % to, str(main.uni.where(0)), await until(func(): return main.uni.where(0) == to, 420.0)):
 		return
-	await qa.wait(1.5)
+	await qa.wait(5.0)
+	rec_off("his first landing, seen by the friend")
 	said = await _place_of(0)
 	check("the list names his planet", "On " + main.uni.body_name(to), said, said.contains("On " + main.uni.body_name(to)))
 	await shot("sp_list_planet")
@@ -211,11 +283,14 @@ func _sp_late() -> void:
 	var end := (await wait_flag("flying_home", 300.0)).to_int()
 	if end <= 0:
 		return
+	await _until_tick(end - 270, 420.0)
+	rec_on()
 	for at in [-90, -45, -12, 20, 120]:
 		await until(func(): return main.uni.tick - end >= at, 420.0)
 		await shot("sp_land_%s%d" % ["m" if at < 0 else "p", absi(at)])
 	check("he is home", "0", str(main.uni.where(0)), await until(func(): return main.uni.where(0) == 0, 20.0))
 	await qa.wait(1.5)
+	rec_off("his landing at home, seen by the friend")
 	said = await _place_of(0)
 	check("the list says Online again", "Online", said, said.contains("Online"))
 	_steady("friend, he is home")

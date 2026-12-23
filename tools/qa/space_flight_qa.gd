@@ -14,6 +14,8 @@ const SpaceMap = preload("res://ui/space_map.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const SpaceArt = preload("res://game/art/space_art.gd")
 const LoadScreen = preload("res://ui/load_screen.gd")
+const Rest = preload("res://sim/space/rest.gd")
+const FrameRec = preload("res://tools/qa/frame_rec.gd")
 
 var main
 var qa
@@ -269,48 +271,28 @@ func _launch_shots(when: String) -> void:
 
 # ---------------------------------------------------------------- the time of a frame
 
-var _rec: Array = []                  # [ms, tick, shown body, scripts' part in ms] of every frame
-var _rec_last := 0
-var _rec_skip := 0
+var _rec                              # tools/qa/frame_rec.gd
 var _idle_ms := 0.0                   # the longest frame while nothing happens on this machine
 
 func _rec_on() -> void:
-	_rec.clear()
-	_rec_last = 0
-	process_frame.connect(_rec_frame)
-
-func _rec_frame() -> void:
-	var now := Time.get_ticks_usec()
-	if _rec_skip > 0:
-		_rec_skip -= 1
-		_rec_last = 0
-		return
-	if _rec_last > 0:
-		_rec.append([(now - _rec_last) / 1000.0, uni.tick, main.space_ui.here(), Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0])
-	_rec_last = now
+	if _rec == null:
+		_rec = FrameRec.new(self, main)
+	_rec.start()
 
 ## Writing the picture takes longer than any frame of the game: this frame and the few after it (the clock catches up)
 ## don't count.
 func _rec_shot(name: String) -> void:
-	_rec_skip = 1000
+	_rec.pause()
 	await qa.shot(name)
-	_rec_skip = 5
+	_rec.pause(5)
 
 func _rec_off(what: String, most := 0.0) -> float:
-	process_frame.disconnect(_rec_frame)
-	_rec_skip = 0
-	if _rec.is_empty():
-		return 0.0
-	var all: Array = _rec.map(func(r): return r[0])
-	all.sort()
-	var by := _rec.duplicate()
-	by.sort_custom(func(a, b): return a[0] > b[0])
-	var top: float = all[-1]
-	print("FLYQA note frames of the %s: %d, middle %.1f ms, p99 %.1f ms, longest %s" % [what, all.size(), all[all.size() / 2], all[mini(all.size() - 1, all.size() * 99 / 100)],
-		", ".join(by.slice(0, 5).map(func(r): return "%.0f ms (tick %d, planet %d, scripts %.0f)" % r))])
+	var r: Dictionary = _rec.stop(what)
+	print("FLYQA note " + r.line)
 	if most > 0.0:
-		check("no frame of the %s takes over %d ms" % [what, int(maxf(most, _idle_ms * 1.5))], top <= maxf(most, _idle_ms * 1.5), "%.1f, idle %.1f" % [top, _idle_ms])
-	return top
+		var top := maxf(most, _idle_ms * 1.5)
+		check("no frame of the %s takes over %d ms" % [what, int(top)], r.top <= top, "%.1f, idle %.1f" % [r.top, _idle_ms])
+	return r.top
 
 ## The whole ship stands between the top bar and the bottom bar.
 func _in_view(what: String, id: int) -> void:
@@ -345,7 +327,8 @@ func _aboard(first: bool) -> void:
 	check("only the sky shows: no bars, no pins, no red box", not main.hud_colony.visible and not main.hud_survival.visible and not main.wp_markers.canvas.visible,
 		"%s %s %s" % [main.hud_colony.visible, main.hud_survival.visible, main.wp_markers.canvas.visible])
 	var win := Rect2(Vector2.ZERO, Vector2(root.size))
-	check("its panel is on the screen", win.encloses(QA.rect_of(qa.node("FlightPanel"))), str(QA.rect_of(qa.node("FlightPanel"))))
+	var fp = qa.node("FlightPanel")
+	check("its panel is on the screen", fp != null and win.encloses(QA.rect_of(fp)), "not there" if fp == null else str(QA.rect_of(fp)))
 	for p in [0.05, 0.5, 0.93]:
 		_at(p)
 		await qa.wait(0.7)
@@ -406,7 +389,8 @@ func _land(when: String, first: bool) -> void:
 	check("my hero is down", uni.where(main.me) == to, "%d %s" % [uni.where(main.me), _ship()])
 	check("I see the planet he is on", main.space_ui.here() == to and main.sim == uni.bodies.get(to), str(main.space_ui.here()))
 	await qa.until(func(): return _secs(t1) >= 3.5, 12.0)
-	_rec_off("%s landing" % when)
+	_rec_off("%s landing" % when, 100.0)
+	check("the name top left is this planet's", main.hud_survival.planet_label.text == (main.planet_name if to == 0 else uni.body_name(to)), main.hud_survival.planet_label.text)
 	await qa.shot("19-landed-%s" % when)
 
 func _back() -> void:
@@ -528,12 +512,18 @@ func _switch() -> void:
 	print("FLYQA note asleep before the press: %s" % uni.asleep(to))
 	main.select_building(int(pad.id))
 	await qa.wait(0.5)
+	main.space_ui.view.press_next()      # with a panel of home open (small windows hide the button behind it)
+	await qa.wait(1.0)
+	check("no panel of the old planet is left", not main.hud_colony.panel.visible and main.selected_id == 0)
+	main.space_ui.view.press_next()
+	await qa.wait(1.0)
+	check("back home for the real press", main.space_ui.here() == 0, str(main.space_ui.here()))
 	await _press("PlanetButton")
 	check("the button brings me there, also when it slept", await qa.until(func(): return main.space_ui.here() == to and main.sim == uni.bodies.get(to), 6.0), str(main.space_ui.here()))
 	_light(main.sim, false)
 	await qa.wait(1.5)
 	check("its name is on the button", b.text == uni.body_name(to), b.text)
-	check("no panel of the old planet is left", not main.hud_colony.panel.visible and main.selected_id == 0)
+	check("the name top left changed too", main.hud_survival.planet_label.text == uni.body_name(to), main.hud_survival.planet_label.text)
 	check("my hero is not here", main.hero_away())
 	await qa.shot("31-switch-there")
 	await qa.tap(KEY_M)
@@ -598,7 +588,7 @@ func _away() -> void:
 	check("no card for short sleeps", not card.is_open())
 	if uni.awake_rows.has(to):
 		uni.awake_rows[to].stay = 0
-	if not check("the town over there goes to sleep", await qa.until(func(): return uni.asleep(to), 8.0)):
+	if not check("the town over there goes to sleep", await qa.until(func(): return uni.asleep(to), 8.0), "awake for: '%s'" % (Rest.why_awake(uni, to) if uni.bodies.has(to) else "")):
 		return
 	var n: Dictionary = uni.naps[to]
 	n.since = int(n.since) - 3 * Defs.DAY_TICKS - 100
@@ -653,7 +643,8 @@ func _big_map(s) -> void:
 	await qa.tap(KEY_ESCAPE)
 	await qa.wait(0.3)
 	check("one Esc closes the space map", not sm.is_open())
-	await qa.esc_clear()
+	if main.map_view.visible:            # and no Esc more: the next one belongs to the flight that has just opened
+		await qa.tap(KEY_ESCAPE)
 
 func _run() -> void:
 	await qa.frames(10)
