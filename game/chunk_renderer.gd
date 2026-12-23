@@ -296,6 +296,10 @@ func _switch(p) -> bool:
 		_fill(k, spr)
 	return true
 
+## At the start of the game: the shaders of the other planets are ready before he lands on one.
+func warm() -> void:
+	TM.warm(self, _base)
+
 func clear() -> void:
 	for k in _live.keys():
 		_release(k)

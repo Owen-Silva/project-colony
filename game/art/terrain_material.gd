@@ -80,6 +80,29 @@ static func shader_for(no_sheets: bool, no_slots: bool) -> Shader:
 	_variants[key] = sh
 	return sh
 
+## The graphics driver builds a shader when it is drawn for the first time, which holds that one frame up (the first
+## landing on another planet). So the looks other planets need are drawn once at the start, a few pixels nobody sees.
+static func warm(host: Node, base: ShaderMaterial) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var vp := SubViewport.new()
+	vp.size = Vector2i(8, 8)
+	vp.disable_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var tex := ImageTexture.create_from_image(Image.create(4, 4, false, Image.FORMAT_R8))
+	for v in [[false, false], [true, false]]:    # a cliff sheet always comes with looks of its own: no fourth kind
+		var sh := shader_for(v[0], v[1])
+		if sh == base.shader:
+			continue
+		var spr := Sprite2D.new()
+		spr.texture = tex
+		spr.centered = false
+		spr.material = base.duplicate()
+		(spr.material as ShaderMaterial).shader = sh
+		vp.add_child(spr)
+	host.add_child(vp)
+	RenderingServer.frame_post_draw.connect(vp.queue_free, CONNECT_ONE_SHOT)
+
 ## The terrain material. rows / kind (biome_bake.gd's planet table, MAT_COUNT each) default to base_rows() /
 ## kinds(); a shorter table (the art tools pass 64) is padded with base_rows() / kinds(). A gen 1 world draws ids
 ## 0-15 exactly as before the biome ids existed. extras (biome_bake.gd Planet.extras, row -> {} or the row biome's

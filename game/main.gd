@@ -434,6 +434,7 @@ func _ready() -> void:
 	title.join_world.connect(join_world)
 	_wire_mp_menu()   # v021-mp-menu (Quit asks first while a server this game started runs)
 	_reset_view()
+	chunks.warm()
 	_sync_hand()
 	if show_title:
 		var n: int = world_store.migrate_legacy(save_dir)
