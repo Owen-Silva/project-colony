@@ -97,6 +97,8 @@ func _run() -> void:
 		await _holds()
 	if _on("econ"):
 		await _award()
+	if _on("place"):
+		await _place_hand()
 	var n := 0
 	var m := 0
 	for k in tot:
@@ -423,3 +425,73 @@ func _award() -> void:
 	es.command.disconnect(rec)
 	es.close()
 	es.source.fake = {}
+
+## A building in hand: dropped with right click, dropped with Esc, then placed with left; two tries in three with an
+## animal walking at the pointer. Placed = a storage site at the green ghost's tile within 2 s.
+func _place_hand() -> void:
+	s.paused = false
+	var there := 0
+	for i in 36:
+		if s.hero_down > 0:
+			print("CLICKQA note: hero down, stopped at try %d" % i)
+			break
+		var at := _place_spot(i)
+		if at.x < 0:
+			_count("place", false, "try %d: no free spot near the hero (driver)" % i)
+			break
+		var pos: Vector2
+		for step in ["right", "esc", "left"]:
+			main.set_hand("storage")
+			var sz: Vector2i = main.hand_size()
+			pos = main.tile_to_screen(at) + Vector2(sz - Vector2i.ONE) * 0.5 * Defs.TILE_PX * main.zoom
+			await qa.point(pos)
+			await qa.frames(2)
+			if step == "right":
+				await qa.click(pos, MOUSE_BUTTON_RIGHT)
+			elif step == "esc":
+				await qa.tap(KEY_ESCAPE)
+			if step != "left":
+				await qa.frames(2)
+				_count("place_drop", main.build_kind == "" and not main.hud.menu_open(), "try %d %s: hand '%s'" % [i, step, main.build_kind])
+				await qa.esc_clear()
+		var cr = null
+		if i % 3 > 0:
+			cr = s.creatures.spawn(Defs.Creature.GRAZER, at)
+			var sz: Vector2i = main.hand_size()   # its body at the pointer: the middle of the footprint, feet 10 px lower
+			cr.x = posmod(at.x * Defs.SUB + sz.x * Defs.SUB / 2, Defs.WORLD_W * Defs.SUB)
+			cr.y = at.y * Defs.SUB + sz.y * Defs.SUB / 2 + 10 * Defs.SUB / Defs.TILE_PX
+			cr.px = cr.x
+			cr.py = cr.y
+			await qa.frames(2)
+			there += int(main.creature_at(pos) == int(cr.id))
+		var g := "ghost_ok %s at %s want %s, animal %d, under %s" % [main.ghost_ok, main.ghost_tile, at, main.creature_at(pos), qa.ui_at(pos)]
+		await qa.click(pos)
+		var site = [null]
+		await qa.until(func():
+			for b in s.colony.buildings:
+				if b.kind == "storage" and b.x == main.ghost_tile.x and b.y == main.ghost_tile.y and not b.done:
+					site[0] = b
+			return site[0] != null, 2.0)
+		_count("place", site[0] != null, "try %d %s: %s" % [i, "animal" if cr != null else "clear", g])
+		if i == 1:
+			await qa.shot("click_place")
+		if site[0] != null:
+			s.colony.cancel(int(site[0].id))
+		if cr != null:
+			s.creatures.list.erase(cr)
+		main.set_hand("")
+		await qa.frames(3)
+	print("CLICKQA place: the animal was at the pointer on %d tries" % there)
+	_count("place_setup", there >= 20, "the animal was at the pointer on only %d tries (driver)" % there)
+	s.paused = true
+
+func _place_spot(i: int) -> Vector2i:
+	var h: Vector2i = s.hero_tile()
+	var got: Array = []
+	for dy in range(-5, 6):
+		for dx in range(-6, 7):
+			var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+			if (absi(dx) > 2 or absi(dy) > 2) and s.placement_error("storage", p.x, p.y) == "" \
+					and qa.ui_at(main.tile_to_screen(p)) == null and qa.ui_at(main.tile_to_screen(p + Vector2i.ONE)) == null:
+				got.append(p)
+	return got[i % got.size()] if not got.is_empty() else Vector2i(-1, -1)

@@ -2271,7 +2271,12 @@ func _left_press(sp: Vector2) -> void:
 	_left_mode = "swing"
 	decon_t = 0.0
 	_decon_id = 0
-	var cid := creature_at(sp)
+	if build_kind != "":
+		_update_ghost_at(sp)
+	# click-1222: a building in hand over good ground places it even with an animal at the pointer (the press used to
+	# become a silent attack while the ghost was green). On a red ghost the press still attacks.
+	var places: bool = build_kind != "" and ghost_ok and _dist(screen_to_tile(sp)) <= PLACE_REACH
+	var cid := 0 if places else creature_at(sp)
 	if cid != 0:
 		_left_mode = "attack"
 		_attack_click_id = cid          # hold to keep swinging at it (in reach)

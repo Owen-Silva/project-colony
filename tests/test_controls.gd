@@ -451,6 +451,34 @@ func scene_test_right_click_place_and_use(t) -> void:
 	t.check(_queued(m, "place").size() == n, "right-click placed")
 	m.queue_free()
 
+## click-1222: an animal at the pointer must not swallow the place click of a building in hand (green ghost = it places).
+## With an empty hand the same press still attacks the animal.
+func scene_test_place_click_with_an_animal_there(t) -> void:
+	var m = _new_main(t)
+	var s = m.sim
+	m._process(0.016)
+	m.set_hand("campfire")
+	var spots := _campfire_spots(m, s.hero_tile())
+	t.check(spots.size() >= 2, "no campfire spots near the hero (test setup)")
+	if spots.size() >= 2:
+		var at: Vector2i = spots[0]
+		var sp: Vector2 = m.tile_to_screen(at)
+		var cr = s.creatures.spawn(Defs.Creature.GRAZER, at)
+		m.mouse_override = sp
+		m._process(0.0)
+		t.check(m.creature_at(sp) == int(cr.id), "the grazer is not at the pointer (test setup)")
+		t.check(m.ghost_ok and m.ghost_tile == at, "the ghost is not green on %s (test setup)" % at)
+		var n: int = _queued(m, "place").size()
+		m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, sp))
+		t.check(_queued(m, "place").size() == n + 1, "the click placed nothing (mode '%s')" % m._left_mode)
+		t.check(m._left_mode != "attack", "the place click attacked the animal")
+		m._input(_mouse(MOUSE_BUTTON_LEFT, false, sp))
+		m.set_hand("")
+		m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, sp))
+		t.check(m._left_mode == "attack" and m._attack_click_id == int(cr.id), "empty hand: the press did not attack (mode '%s')" % m._left_mode)
+		m._input(_mouse(MOUSE_BUTTON_LEFT, false, sp))
+	m.queue_free()
+
 func scene_test_hand_recent_and_world_save(t) -> void:
 	var m = _new_main(t)
 	m.set_hand("sawmill")
