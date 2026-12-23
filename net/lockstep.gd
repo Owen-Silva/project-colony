@@ -492,6 +492,8 @@ func _build_bundle() -> String:
 			elif scope == Commands.WORLD:
 				if s == me or _at_once(cmd):
 					sys.append(cmd)          # the host's own (admin), or one anyone may make: resume, slow down
+				elif _malformed(cmd):        # v030-last: nobody is asked about a broken cheat
+					letter_dropped.emit(pid_of_slot(s), "bad")
 				else:
 					request.emit(s, pid_of_slot(s), cmd)
 			# SYS or unknown from a player: dropped (only the host writes the roster)

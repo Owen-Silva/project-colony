@@ -23,9 +23,10 @@ func reset() -> void:
 	_claimed = {}
 	_dirty = true
 
-## Paint zone z over the rectangle (x, y)..(x2, y2) inclusive; Z_NONE clears. The validator caps the area.
+## Paint zone z over the rectangle (x, y)..(x2, y2) inclusive; Z_NONE clears. The validator caps the area of one box, not
+## how many boxes: the rows above and below the world are cut off here, so _zone never holds more than the world's tiles.
 func paint(x: int, y: int, x2: int, y2: int, z: int) -> void:
-	for ty in range(mini(y, y2), maxi(y, y2) + 1):
+	for ty in range(maxi(mini(y, y2), 0), mini(maxi(y, y2), Defs.WORLD_H - 1) + 1):
 		for tx in range(mini(x, x2), maxi(x, x2) + 1):
 			var k := Defs.tkey(tx, ty)
 			if z == DE.Z_NONE:
@@ -98,7 +99,8 @@ func to_dict() -> Dictionary:
 func from_dict(d: Dictionary) -> void:
 	reset()
 	for p in d.get("zones", []):
-		_zone[int(p[0])] = int(p[1])
+		if int(p[0]) >= 0 and int(p[0]) < Defs.WORLD_W * Defs.WORLD_H:   # (an older save may hold tiles outside the world)
+			_zone[int(p[0])] = int(p[1])
 	for k in d.get("claimed", []):
 		_claimed[int(k)] = 1
 	for k in d.get("district", []):

@@ -447,6 +447,8 @@ only when the world runs as a server. The sim, pids and `Lockstep.state_hash` ar
   up, difficulty, cheat, army_spawn; resume and slowing down still run at once) reaches the host as `ls.request`.
   The session keeps one request per colony per type (a newer one replaces it) for `Session.ASK_SECONDS` (30 s), each
   with an id. `world_requests()` = `[{id, pid, cmd}]`, oldest first, on whichever end answers.
+  A cheat asked for by player p always carries `"pid": p` there (his own colony, whatever he sent); a broken one
+  (`CmdCheck.refusal`) never becomes a request.
   - Normal hosting: `world_request(pid, cmd)` on the host; `grant(cmd, pid := -1)` runs cmd in the next bundle and
     `deny(cmd, pid := -1)` drops it (both return "" or why not; the host's grant runs any cmd, as before).
     Nothing new on the wire: hello/welcome and every message are unchanged.
