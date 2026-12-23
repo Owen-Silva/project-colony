@@ -14,7 +14,8 @@ fi
 (cd $OLD && timeout 400 "$G" --headless --path . --import >/dev/null 2>&1); (cd "$NEW" && timeout 400 "$G" --headless --path . --import >/dev/null 2>&1)
 go() { (cd "$1" && timeout 7000 "$G" --headless --path . -s tools/old_world.gd -- "${@:3}" >"$OUT/$2.log" 2>&1); }
 one() {
-	go $OLD "make_$1" --mode=make --world=$1 --out="$OUT"
+	local seed=7 play=0; case $1 in ?2) seed=22 play=8;; esac     # b2 = world b on seed 22, played on longer first
+	go $OLD "make_$1" --mode=make --world=$1 --seed=$seed --play=$play --out="$OUT"
 	[ -f "$OUT/$1.json" ] || return
 	go $OLD "run_$1_old" --mode=run --world=$1 --tag=old --in="$OUT" --days=$DAYS &
 	go "$NEW" "run_$1_new" --mode=run --world=$1 --tag=new --in="$OUT" --days=$DAYS --reload=1 &
@@ -23,7 +24,7 @@ one() {
 	go "$NEW" "ctl_$1_new" --mode=controls --world=$1 --tag=new --in="$OUT"
 }
 lane() { for w in "$@"; do case " $WORLDS " in *" $w "*) one $w;; esac; done; }
-lane a d & lane b c & wait     # four processes at most, an old and a new one side by side, so tick times compare
+lane a d e b2 & lane b c c2 a2 & wait     # four processes at most, an old and a new one side by side, so tick times compare
 if [ -f "$OUT/d.json" ]; then
 	for k in test_old_world_key test_hot_unlock_save; do
 		(cd "$NEW" && OLD_WORLD_D="$OUT/d.json" COLONY_TEST_ONLY=$k timeout 600 "$G" --headless --path . -s tests/run_tests.gd >"$OUT/$k.log" 2>&1)
@@ -37,9 +38,10 @@ for w in $WORLDS; do
 		grep -A2 'SCRIPT ERROR' "$OUT/$k.log" | sort | uniq -c | sort -rn | head -6
 	done
 	grep -hE "^OW" "$OUT/make_$w.log"
+	cat "$OUT/make_$w.log" "$OUT"/run_${w}_*.log "$OUT"/ctl_${w}_*.log | grep -A1 "^ERROR" | cut -c1-200 | sort | uniq -c | sort -rn | head -6
 	grep -hE "^OW (RUN|RELOAD|LOAD|ev load)" "$OUT"/run_${w}_*.log
 	grep -hE "^OW (PRESS|LOAD|laws|CONTROLS)" "$OUT"/ctl_${w}_*.log
 	python3 tools/old_world_table.py "$OUT" $w
 done
-rm -f "$OUT"/?.json
+for w in $WORLDS; do rm -f "$OUT/$w.json"; done
 echo "OW ALL DONE $WORLDS"

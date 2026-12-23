@@ -22,6 +22,7 @@ const Bridges = preload("res://sim/bridges.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const EC = preload("res://sim/econ/commands_econ.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
 const S3P = preload("res://tests/test_stage3_pacing.gd")
 const TB = preload("res://tests/test_balance.gd")
 const R = Defs.Res
@@ -55,13 +56,15 @@ func _go() -> void:
 func _make() -> void:
 	var t0 := Time.get_ticks_msec()
 	var s = null
-	match String(o.world):
+	match String(o.world).left(1):   # "b2" = world b on another seed
 		"a":
-			s = _world_a()
+			s = _world_a(true)
+		"e":
+			s = _world_a(false)      # a first colony from before citizens
 		"b":
 			s = _fresh()
 			_town(s, 7)
-			_play(s, 4)
+			_play(s, maxi(int(o.play), 4))
 		"c":
 			s = _world_c()
 		"d":
@@ -78,11 +81,18 @@ func _make() -> void:
 	print("OW MAKE OK %s day=%d tick=%d hash=%d in %.0f s" % [o.world, s.day, s.tick, s.state_hash(),
 		(Time.get_ticks_msec() - t0) / 1000.0])
 
+## A new world as the title menu makes one (game/main.gd new_sim): citizens and wage jobs on, a biome world.
 func _fresh():
+	_flags(true)
 	var s = Sim.new()
-	s.new_game(int(o.seed))
+	s.new_game(int(o.seed), -1, -1, Sim.GEN_GAME)
+	_flags(false)
 	s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
 	return s
+
+func _flags(on: bool) -> void:
+	Sim.citizens_new_worlds = on
+	HostColony.jobs_new_worlds = on
 
 func _play(s, days: int) -> void:
 	for i in days * Defs.DAY_TICKS:
@@ -92,8 +102,10 @@ func _play(s, days: int) -> void:
 
 ## The pacing tests' scripted player to the morning of day 5, plus a light keeper (tools/qa/soak.gd's): a house when beds
 ## run short, a farm when food does.
-func _world_a():
+func _world_a(citizens: bool):
+	_flags(citizens)
 	var p = S3P.S3Player.new(int(o.seed), Defs.Difficulty.CHILL)
+	_flags(false)
 	var s = p.s
 	while s.day < 5 or s.day_time < 3000:
 		if s.tick % TB.THINK_TICKS == 0:
@@ -247,7 +259,7 @@ func _world_d():
 	for p in s.players:
 		s._enter_player(p)
 		_town(s, 0)
-		p.explore.reveal_disc(s.world, s.colony.home.x, s.colony.home.y, 60)
+		p.explore.reveal_disc(s.world, s.colony.home.x, s.colony.home.y, 170)
 	s._enter_player(p1)
 	print("OW d outpost=%d bridge=%d" % [_outpost(s, p1), _bridge(s)])
 	s._enter_player(s.players[0])
@@ -255,42 +267,80 @@ func _world_d():
 	_play(s, 3)
 	return s
 
+## An outpost outside the home land with narrow water on its claim (else the first outpost that fits).
 func _outpost(s, p) -> int:
 	var c = s.colony
-	var why := "no candidate"
-	for r in [34, 40, 48, 56]:
-		for k in 24:
-			var x := posmod(c.home.x + int(round(cos(TAU * k / 24.0) * r)), Defs.WORLD_W)
-			var y: int = c.home.y + int(round(sin(TAU * k / 24.0) * r))
-			why = s.placement_error_for("outpost", x, y, int(p.pid))
-			if why == "":
-				var id: int = c.place_checked("outpost", x, y)
-				if id != 0:
-					c.debug_complete(id)
-					return id
-	print("OW no outpost: %s" % why)
+	var why := {}
+	var plain := Vector2i(-1, -1)
+	for r in range(70, 161, 10):
+		for k in 32:
+			var x := posmod(c.home.x + int(round(cos(TAU * k / 32.0) * r)), Defs.WORLD_W)
+			var y: int = c.home.y + int(round(sin(TAU * k / 32.0) * r))
+			var w: String = s.placement_error_for("outpost", x, y, int(p.pid))
+			if w != "":
+				why[w] = int(why.get(w, 0)) + 1
+				continue
+			if plain.x < 0:
+				plain = Vector2i(x, y)
+			if _water_near(s.world, x, y, 30):
+				return _put_outpost(c, x, y)
+	if plain.x >= 0:
+		return _put_outpost(c, plain.x, plain.y)
+	print("OW no outpost: %s" % str(why))
+	return 0
+
+func _put_outpost(c, x: int, y: int) -> int:
+	var id: int = c.place_checked("outpost", x, y)
+	if id != 0:
+		c.debug_complete(id)
+	return id
+
+func _water_near(w, cx: int, cy: int, r: int) -> bool:
+	for dy in range(-r, r + 1, 3):
+		for dx in range(-r, r + 1):
+			if _gap(w, cx + dx, cy + dy, 0) > 0:
+				return true
+	return false
+
+## Dry, 1-8 tiles of water, dry, in a row (ax 0) or a column: the step to the far bank, or 0.
+func _gap(w, x: int, y: int, ax: int) -> int:
+	if not w.passable(posmod(x, Defs.WORLD_W), y):
+		return 0
+	for n in range(1, 10):
+		var px := posmod(x + (n if ax == 0 else 0), Defs.WORLD_W)
+		var py := y + (n if ax == 1 else 0)
+		if w.tile(px, py) != Defs.Terrain.WATER:
+			return n if n > 1 and w.passable(px, py) else 0
 	return 0
 
 func _bridge(s) -> int:
 	var c = s.colony
-	var near := [c.home]
+	var near := []
 	for b in c.buildings:
 		if String(b.kind) == "outpost":
-			near.append(Vector2i(b.x, b.y))
+			near.append([Vector2i(b.x, b.y), Defs.OUTPOST_R])
+	near.append([c.home, Defs.COLONY_RADIUS])
+	var why := {}
 	for h in near:
-		for dy in range(-22, 23):
-			for dx in range(-22, 23):
-				for n in range(2, 10):
-					for ax in 2:
-						var x: int = posmod(h.x + dx, Defs.WORLD_W)
-						var y: int = h.y + dy
-						var x2: int = posmod(x + (n if ax == 0 else 0), Defs.WORLD_W)
-						var y2: int = y + (n if ax == 1 else 0)
-						if Bridges.error(c, "bridge_wood", x, y, x2, y2) == "":
-							var id: int = Bridges.place(c, "bridge_wood", x, y, x2, y2)
-							if id != 0:
-								c.debug_complete(id)
-								return id
+		var r: int = h[1]
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				for ax in 2:
+					var x := posmod(h[0].x + dx, Defs.WORLD_W)
+					var y: int = h[0].y + dy
+					var n := _gap(s.world, x, y, ax)
+					if n == 0:
+						continue
+					var x2 := posmod(x + (n if ax == 0 else 0), Defs.WORLD_W)
+					var y2 := y + (n if ax == 1 else 0)
+					var w: String = Bridges.error(c, "bridge_wood", x, y, x2, y2)
+					if w == "":
+						var id: int = Bridges.place(c, "bridge_wood", x, y, x2, y2)
+						if id != 0:
+							c.debug_complete(id)
+							return id
+					why[w] = int(why.get(w, 0)) + 1
+	print("OW no bridge: %s" % str(why))
 	return 0
 
 # --- Six days --------------------------------------------------------------------------------------------------------
