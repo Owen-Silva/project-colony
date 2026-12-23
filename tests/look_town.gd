@@ -16,6 +16,7 @@ const CourierRoute = preload("res://sim/courier_route.gd")
 const Reads = preload("res://tests/look_reads.gd")
 
 const PLACE := ["house", "woodcutter", "storage", "farm", "quarry", "campfire"]
+const PASS2 := 300          # every second staffing pass (host_colony.STAFF_TICKS 150)
 const TAX := ["income", "profit", "sales", "land"]
 const ORDERS := ["move", "hold", "patrol", "guard", "stop", "scout"]
 
@@ -32,6 +33,8 @@ var old_slots := false     # true = reads use the step's own answers, as before 
 var _look = load("res://sim/look.gd") if ResourceLoader.exists("res://sim/look.gd") else null
 var _site := [0, 0]        # last site placed, by player
 var _up := 0               # last building told to upgrade
+var camp := 0              # player 0's public woodcutter (the city's own camps all belong to families)
+var at_line := 0           # times a site was placed on the staffing pass while the camp had hands and stood at its line
 
 ## The Developed city (chartered, every building, defences, all tech), a second player, armies on both sides; then
 ## saved once and loaded twice, so both copies start from the same bytes. "" when it worked.
@@ -52,6 +55,12 @@ func make(seed: int, families: int, run_econ: bool) -> String:
 			s.enqueue(c)                       # a WORLD command: one with a "by" is refused
 	s.enqueue(Commands.cheat(s.tick, "give", ["logs", 60], 1))
 	s.enqueue(Commands.cheat(s.tick, "give", ["stone", 60], 1))
+	var at: Vector3i = DevCity._spot(s, "woodcutter", h, 5, false)
+	if at.x >= 0:
+		camp = s.players[0].colony.place("woodcutter", at.x, at.y)
+		s.players[0].colony.debug_complete(camp)
+	if camp <= 0:
+		return "no public woodcutter"
 	for i in 5:
 		s.step()
 	var text := JSON.stringify(s.to_dict())
@@ -71,6 +80,8 @@ func _by(c: Dictionary, pid: int) -> Dictionary:
 func run(ticks: int, every: int) -> bool:
 	for i in ticks:
 		var n: int = looked.tick
+		if n % PASS2 == PASS2 - 10:
+			_fill_camp()
 		_do_look(n)
 		var cmds := script_at(n)
 		for c in cmds:
@@ -78,6 +89,9 @@ func run(ticks: int, every: int) -> bool:
 			if ty == "place" or ty == "cancel":
 				_to_the_line()
 				_do_look(n)
+				var cb = looked.players[0].colony.building(camp)
+				if n % PASS2 == PASS2 - 1 and cb != null and int(cb.workers) > 0:
+					at_line += 1
 			sent[ty] = int(sent.get(ty, 0)) + 1
 			var was: int = looked.state_hash()
 			looked.enqueue(c.duplicate(true))
@@ -99,7 +113,17 @@ func run(ticks: int, every: int) -> bool:
 				return false
 	return true
 
-## Every public store stands exactly where its public workers stop (host_colony._pub_line): the next site, placed or
+## Little wood in the public store and two hands at the public camp, in both copies: ten steps later a site is placed
+## on the very step the staffing pass runs, with the store at the line (script_at, _to_the_line). An answer from before
+## the command then sends one hand home; the right one keeps both.
+func _fill_camp() -> void:
+	for s in [plain, looked]:
+		var c = s.players[0].colony
+		if c.building(camp) != null:
+			c.cit.pub[Defs.Res.LOGS] = 50
+			c.set_workers(camp, 2)
+
+## Every public store stands just where its public workers stop (host_colony._pub_line): the next site, placed or
 ## cancelled, moves that line, so an answer from before the command decides something else. The same goods in both.
 func _to_the_line() -> void:
 	for pid in 2:
@@ -107,7 +131,7 @@ func _to_the_line() -> void:
 		if c.cit == null or c.cit_host == null:
 			continue
 		for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS]:
-			var goods: int = c.cit_host.PUB_KEEP + c.cit_host._site_need(0, r)
+			var goods: int = c.cit_host.PUB_KEEP + c.cit_host._site_need(0, r) + 5   # someone may take one in the step
 			c.cit.pub[r] = goods
 			plain.players[pid].colony.cit.pub[r] = goods
 
@@ -148,6 +172,9 @@ func script_at(n: int) -> Array:
 	var out: Array = []
 	var pid := (n / 60) % 2
 	var k := n / 60
+	if n % PASS2 == PASS2 - 1:
+		_add(out, _place(n, 0, "storage"), 0)
+		return out
 	match n % 60:
 		5:
 			_add(out, _place(n, pid, String(PLACE[k % PLACE.size()])), pid)

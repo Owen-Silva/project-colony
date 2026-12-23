@@ -31,7 +31,7 @@ func _init() -> void:
 	var broke := 0
 	for g in w.reads.started:
 		broke += w.reads.started[g] - int(w.reads.ended.get(g, 0))
-	print("LOOKPURE sent %s | landed %s" % [w.sent, w.changed])
+	print("LOOKPURE at the line %d times | sent %s | landed %s" % [w.at_line, w.sent, w.changed])
 	var ok: bool = w.bad_at < 0 and broke == 0 and w.reads.missing.is_empty()
 	print("LOOKPURE GATE %s seed=%s days=%.2f reads=%d broke=%d missing=%s differ_at=%d %s" % ["OK" if ok else "BAD", o.seed,
 		float(done) / Defs.DAY_TICKS, w.reads.calls.size(), broke, w.reads.missing.keys(), w.bad_at, "; ".join(w.bad_what)])

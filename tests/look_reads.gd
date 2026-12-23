@@ -98,7 +98,8 @@ func _staff(s, pid: int, n: int) -> void:
 		_r(h, "pub_stocked", [b, 3])
 		_r(h, "firm_rests", [b])
 		_r(h, "firm_why", [b])
-		_r(h, "_eng_at", [int(b.id)])
+		if c.cit.sk != null:
+			_r(h, "_eng_at", [int(b.id)])
 	var a = _pick(c.agents, n)
 	if a != null:
 		_r(h, "pin_of", [int(a.id)])

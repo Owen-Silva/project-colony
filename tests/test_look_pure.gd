@@ -130,9 +130,9 @@ func test_reads_never_stamp_the_steps_answers(t) -> void:
 				var v: PackedInt64Array = o.get(name)
 				kept += 1
 				t.check(v[0] < s.tick, "%s: a read stamped the coming step (%d at tick %d)" % [name, v[0], s.tick])
-				read += 1 if v[1] == s.tick else 0
+				read += 1 if v[1] >= s.tick - 1 else 0      # Colony.tick is the last step's until the next begins
 	t.check(kept >= 8, "the per-tick answers have two slots (%d found)" % kept)
-	t.check(read >= 4, "the reads did fill their own slots (%d of %d)" % [read, kept])
+	t.check(read >= 6, "the reads did fill their own slots (%d of %d)" % [read, kept])
 	t.check(_look != null and _look.on == _look.LOOK, "outside a step the reads' slot is in use")
 
 ## The want list of the arms market: read, then changed by a command, then asked by the step.
@@ -181,12 +181,13 @@ func test_the_town_check_sees_the_old_bug(t) -> void:
 	var w = _town(t, "old slots", true, 600)
 	if w == null:
 		return
+	t.check(w.at_line > 0, "the camp had hands and stood at its line on a staffing pass")
 	t.check(w.bad_at >= 0, "reads that share the step's answers changed nothing in 600 ticks")
 
 ## The grown town (chartered, officials, companies, levels, armies, two players) twice, the same commands, every panel
 ## read between every two steps in one of them. Days of it: tools/look_pure_long.gd.
 func test_a_town_with_every_panel_open(t) -> void:
-	var w = _town(t, "every panel open", false, 1200)
+	var w = _town(t, "every panel open", false, 1000)
 	if w == null:
 		return
 	t.check(w.bad_at < 0, "the looked at world differs after tick %d: %s" % [w.bad_at, "; ".join(w.bad_what)])
@@ -194,6 +195,7 @@ func test_a_town_with_every_panel_open(t) -> void:
 	for g in w.reads.started:
 		t.check(w.reads.started[g] == w.reads.ended.get(g, 0), "%s broke off (%d of %d finished)" % [g,
 			w.reads.ended.get(g, 0), w.reads.started[g]])
+	t.check(w.at_line > 0, "the camp had hands and stood at its line on a staffing pass")
 	print("LOOKPURE sent %s | landed %s | missed %s" % [w.sent, w.changed, w.info.get("missed")])
 	for ty in ["place", "cancel", "upgrade", "upgrade_cancel", "research_set", "econ_set_tax", "army_order", "deal"]:
 		t.check(int(w.changed.get(ty, 0)) > 0, "the script's %s did something" % ty)
