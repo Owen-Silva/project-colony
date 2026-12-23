@@ -500,6 +500,23 @@ func _press_ship() -> void:
 		await qa.click(sp, MOUSE_BUTTON_RIGHT)
 		await qa.wait(0.6)
 
+## The same moment for every count: day, the ground painted, the trees and rocks in, and a second of rest.
+func _still() -> void:
+	_light(main.sim, false)
+	var ok: bool = await qa.until(func(): return not main.chunks.bake_pending() and main.chunks.objects.pending() == 0, 20.0)
+	if not ok:
+		print("FLYQA note not at rest after 20 s: bake %s, squares %d" % [main.chunks.bake_pending(), main.chunks.objects.pending()])
+	await qa.wait(1.5)
+
+## How many nodes of each kind there are now.
+func _kinds(n: Node, d := {}) -> Dictionary:
+	var scr = n.get_script()
+	var k: String = n.get_class() + (" " + String(scr.resource_path).get_file() if scr != null else "")
+	d[k] = int(d.get(k, 0)) + 1
+	for c in n.get_children(true):
+		_kinds(c, d)
+	return d
+
 func _switch() -> void:
 	var to: int = uni.target()
 	var b = main.space_ui.view.button
@@ -545,9 +562,14 @@ func _switch() -> void:
 	var n0 := 0
 	var m0 := 0
 	var o0 := 0
+	var k0 := {}
 	for i in 105:
+		if i > 5 and (i - 5) % 20 == 0:
+			await _still()
+			print("FLYQA note after %d switches: planet %d, %d nodes" % [i - 5, main.space_ui.here(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))])
 		if i == 5:
-			await qa.wait(1.0)
+			await _still()
+			k0 = _kinds(get_tree().root)
 			n0 = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 			o0 = int(Performance.get_monitor(Performance.OBJECT_COUNT))
 			m0 = OS.get_static_memory_usage()
@@ -566,7 +588,7 @@ func _switch() -> void:
 		if main.space_ui.here() != want:
 			check("switch %d arrives" % i, false, "%d want %d" % [main.space_ui.here(), want])
 			break
-	await qa.wait(1.0)
+	await _still()
 	ms.sort()
 	slow.sort()
 	if ms.size() == 100:
@@ -574,6 +596,10 @@ func _switch() -> void:
 		check("one switch is under 250 ms", slow[99] < 250.0, "%.1f" % slow[99])
 		var n1 := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 		var m1 := OS.get_static_memory_usage()
+		var k1 := _kinds(get_tree().root)
+		for k in k1.merged(k0):
+			if absi(int(k1.get(k, 0)) - int(k0.get(k, 0))) >= 5:
+				print("FLYQA note nodes of kind %s: %d to %d" % [k, int(k0.get(k, 0)), int(k1.get(k, 0))])
 		print("FLYQA note nodes %d to %d, objects %d to %d, memory %.1f to %.1f MB" % [n0, n1, o0, int(Performance.get_monitor(Performance.OBJECT_COUNT)), m0 / 1e6, m1 / 1e6])
 		check("the nodes stay as many (2%)", absi(n1 - n0) * 50 <= n0, "%d to %d" % [n0, n1])
 		check("the memory stays flat (2%)", absi(m1 - m0) * 50 <= m0, "%d of %d" % [m1 - m0, m0])
