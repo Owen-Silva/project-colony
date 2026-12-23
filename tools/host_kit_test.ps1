@@ -25,10 +25,13 @@ function Server { return Get-Process ProjectColony -ErrorAction SilentlyContinue
 $up = 'The server is up. Invite code: [A-Z0-9-]+'
 
 $r = Kit @('-Status'); Check 'status before any setup says so' ($r.Out -match 'No server was ever set up') $r.Out
+$r = Kit @('-Setup', '-Unattended', '-Exe', $Exe, '-World', $World, '-Port', '41796', '-Address', 'none')
+$set = (Get-Item (Join-Path $Kit 'host.json')).LastWriteTime
 $h = Start-Kit; [void]$h.Handle
 Check 'starts and shows the invite code' (Wait-Lines $up 1 120) (Get-Content $HostLog -Raw -ErrorAction SilentlyContinue)
 $r = Kit @('-Status'); Check 'status: running, code, not at boot' ($r.Out -match 'RUNNING since' -and $r.Out -match 'Invite code: \S+' -and $r.Out -match 'Starts with Windows: no') $r.Out
 Check 'status: when it was last saved, no word about a disk with room' ($r.Out -match 'Last saved: \d{4}-' -and $r.Out -notmatch 'almost full') $r.Out
+Check 'a start with nothing new leaves host.json alone (on a full disk it would end empty)' ((Get-Item (Join-Path $Kit 'host.json')).LastWriteTime -eq $set) ''
 $r = Kit @('-Unattended'); Check 'a second start leaves the first alone' ($r.Code -eq 0 -and $r.Out -match 'already being kept running' -and @(Server).Count -eq 1) $r.Out
 $r = Kit @('-Restore', '-Backup', 'latest', '-Unattended'); Check 'no restore while it runs' ($r.Code -eq 1 -and $r.Out -match 'Stop it first') $r.Out
 $old = (Server).Id; Stop-Process -Id $old -Force; $t = Get-Date
