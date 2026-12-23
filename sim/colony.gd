@@ -252,6 +252,8 @@ var _ss_memo := -1               # lane v021-nostore (derived, never saved): 1/0
 var _bver := 0
 var _fires_key2 := PackedInt64Array([-1, -1])   # campfire_tiles(): the _bld_key() each answer was made for
 var _fires2 := [[], []]
+var _ib_key2 := PackedInt64Array([-1, -1])
+var _ib2: Array = [[], []]
 static var cache_verify := false # tests only: every kept answer is also worked out afresh and compared
 static var cache_stats := PackedInt64Array([0, 0, 0])   # with cache_verify: kept answers used, made afresh, wrong
 static var cache_wrong: Array = []   # what was wrong (the first few)
@@ -727,6 +729,57 @@ func campfire_tiles() -> Array:
 	out.make_read_only()
 	_fires2[on] = out
 	_fires_key2[on] = key
+	return out
+
+## Lane late-fast: the short lists an idle colonist's search walks instead of every building (idle_blds()[...]), all in
+## building order: sites not finished / finished kinds that can hold output / finished priority-1 recipe buildings /
+## finished high-priority ones / finished priority-1 ones that take inputs / finished low-priority ones. They leave out
+## only buildings the search passed over by a test that reads and does nothing else, so it finds the same work. Kept
+## until a building or its priority changes (Automation.set_rule); what moves by itself is still asked in the search.
+enum { IB_OPEN, IB_OUT, IB_FEED, IB_HIGH, IB_NORMAL, IB_LOW }
+
+func idle_blds() -> Array:
+	var on := Look.on
+	var key := _bld_key()
+	if _ib_key2[on] == key:
+		if cache_verify:
+			_verify_kept("idle_blds", _ids_of(_ib2[on]), _ids_of(_idle_lists()))
+		return _ib2[on]
+	if cache_verify:
+		cache_stats[1] += 1
+	var out := _idle_lists()
+	_ib2[on] = out
+	_ib_key2[on] = key
+	return out
+
+func _idle_lists() -> Array:
+	var out: Array = [[], [], [], [], [], []]
+	for b in buildings:
+		if not b.done:
+			out[IB_OPEN].append(b)
+			continue
+		var d := def(b.kind)
+		if int(d.cap) != 0:
+			out[IB_OUT].append(b)
+		match Automation.prio(b):
+			0:
+				out[IB_LOW].append(b)
+			1:
+				if d.has("recipe"):
+					out[IB_FEED].append(b)
+				if Automation._kind_inputs(b.kind) != 0:
+					out[IB_NORMAL].append(b)
+			2:
+				out[IB_HIGH].append(b)
+	return out
+
+static func _ids_of(lists: Array) -> Array:
+	var out: Array = []
+	for l in lists:
+		var ids: Array = []
+		for b in l:
+			ids.append(int(b.id))
+		out.append(ids)
 	return out
 
 func _campfires() -> Array:
@@ -2374,7 +2427,7 @@ func _think_idle(a: Dictionary) -> void:
 		return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
-	for b in buildings:
+	for b in idle_blds()[IB_OPEN]:
 		if b.done or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):   # citizens: own sites only
 			continue
 		var cost: Array = Defs.cost_of(b)
@@ -2390,7 +2443,7 @@ func _think_idle(a: Dictionary) -> void:
 				a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": r, "n": n}
 				return
 	# 2. Build supplied sites.
-	for b in buildings:
+	for b in idle_blds()[IB_OPEN]:
 		if b.done or not _supplied(b) or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):
 			continue
 		if _count_tasks("build", b.id) < (MAX_BUILDERS if not b.has("lv") else Levels.max_builders(int(b.lv))):
@@ -2412,7 +2465,7 @@ func _think_idle(a: Dictionary) -> void:
 	var room_other := room_for(R.LOGS)
 	var food_short := food_stored() < agents.size() * 2
 	var op_n_live := op_count() > 0      # v0.2.3 outposts (lane out-colony)
-	for b in buildings:
+	for b in idle_blds()[IB_OUT]:
 		if not b.done or int(def(b.kind).cap) == 0:
 			continue                       # only staffed kinds ever hold output
 		# Lane perf-city2: the same integer sums without a call per good: all goods, then the food ones (_FOOD_RES).
@@ -2452,7 +2505,7 @@ func _think_idle(a: Dictionary) -> void:
 	if gk >= 0 and ground.start_haul(self, a, gk):
 		return
 	# 4. Feed staffed production buildings (sawmill, mill, bakery, weaver, mason) from storage.
-	for b in buildings:
+	for b in idle_blds()[IB_FEED]:
 		if b.done and b.workers > 0 and def(b.kind).has("recipe") and Automation.prio(b) == 1 and not _skip_unreachable(b) 				and not (cit_on and cit_host.pub_stocked(b)) and _haul_in(a, b, int(def(b.kind).recipe["in"])):
 			return
 	if Automation.idle_last(self, a):
