@@ -1087,6 +1087,9 @@ func _time_out(id: int, silent_ms: int, guest := T_TIMED_OUT_GUEST, host := T_TI
 		roster_changed.emit()
 	_refuse(id, guest % secs)
 
+## The same player (key) joined again while this window was still in: what this window says.
+const T_ELSEWHERE := "You joined this world from another window or computer, so it closed here."
+
 func _drop(id: int, why: String) -> void:
 	var p: Dictionary = _peers[id]
 	if int(p.slot) >= 0:
@@ -1098,7 +1101,10 @@ func _drop(id: int, why: String) -> void:
 			_sys_out(int(p.pid), "leave", why)
 		roster_changed.emit()
 	if p.ws.get_ready_state() != WebSocketPeer.STATE_CLOSED:
-		p.ws.close()
+		if why == "reconnected":
+			p.ws.close(4001, T_ELSEWHERE)   # (as _refuse: close_why shows it)
+		else:
+			p.ws.close()
 	_peers.erase(id)
 
 # --- Host admin (MP-UI's player list) ----------------------------------------------------------------------------

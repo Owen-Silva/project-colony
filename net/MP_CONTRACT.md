@@ -805,6 +805,8 @@ The host drops a connected player it hears nothing from, so a dead line never fr
   again at once, not after the next checkpoint (up to 6 s, or never if the line died before it: everybody waited up to
   120 s). It may come before the host is done itself: the host keeps the newest `u` (`loaded_u`) and starts no
   `LOAD_MS` for a load that is over. An older host ignores the message; an older client is cleared by its `hash`.
+- The same key joins again while its first window is still in: the first connection closes with 4001 and
+  "You joined this world from another window or computer, so it closed here." (`T_ELSEWHERE`).
 - Otherwise (in the world, load done): `KICK_AFTER_MS` (10 s; 20 s before Owen 12-16).
 - A refused player (`closing`) keeps its connection `KICK_AFTER_MS` to take the close.
 - **A time-out is never silent.** The host removes the player (its colony stays, offline; it can join again), shows

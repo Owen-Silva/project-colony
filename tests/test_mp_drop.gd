@@ -117,6 +117,21 @@ func test_mp_drop_line_dead_after_a_join(t) -> void:
 	c.free()
 	r.stop()
 
+## The same player opens the game a second time: the first window says why it is out, in a friend's game and on a server.
+func test_mp_drop_same_player_twice(t) -> void:
+	for server in [false, true]:
+		var r = Rig.new(t, "drop_twice_%s" % server, server)
+		if r.h == null:
+			return
+		var a = r.join("drop-twice-key-0123456789abcdef", "Sam")
+		t.check(r.inside(a) and r.turns(10), "Sam is in: '%s'" % r.ended(a))
+		var b = r.join("drop-twice-key-0123456789abcdef", "Sam")
+		r.pump(func(): return r.ended(a) != "", 5000)
+		t.check(r.ended(a) == "You joined this world from another window or computer, so it closed here.",
+			"the first window: '%s'" % r.ended(a))
+		t.check(r.inside(b) and r.turns(10), "the second is in: '%s'" % r.ended(b))
+		r.stop()
+
 func test_mp_slow_wait_log(t) -> void:
 	var s = Session.new()
 	s.role = "host"
