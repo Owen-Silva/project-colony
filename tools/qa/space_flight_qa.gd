@@ -396,13 +396,17 @@ func _land(when: String, first: bool) -> void:
 	await _rec_shot("18-land-%s-smoke" % when)
 	if first and waits > 0:
 		check("the loading screen's number was right", LoadScreen._count(main.space_ui._cargo(_ship())) == waits, "%d / %s" % [waits, _ship()])
-		check("one friendly line about what waits on the ship", await qa.until(func(): return main.hud.toast_text().contains("%d goods wait on the ship" % waits), 5.0), "%d '%s'" % [waits, main.hud.toast_text()])
+		check("one friendly line about what waits on the ship", await qa.until(func(): return main.hud.toast_text().contains("%d goods wait on the ship" % waits), 5.0),
+			"%d '%s', to say '%s', watched %d, turning %s, riding %s, quiet %s" % [waits, main.hud.toast_text(), main.space_ui._say, main.space_ui._watched, main.space_ui.view.turning(), main.space_ui.view.riding(), main.space_ui._quiet])
 		await _rec_shot("18-land-%s-full" % when)
 		check("and no red box", not main.hud_survival.banner.visible)
 	check("my hero is down", uni.where(main.me) == to, "%d %s" % [uni.where(main.me), _ship()])
 	check("I see the planet he is on", main.space_ui.here() == to and main.sim == uni.bodies.get(to), str(main.space_ui.here()))
 	await qa.until(func(): return _secs(t1) >= 3.5, 12.0)
 	_rec_off("%s landing" % when, 100.0)
+	await qa.until(func(): return not main.space_ui.view.riding(), 5.0)
+	await qa.wait(0.6)
+	check("the landing is over for the screens too", main.space_ui._watched == 0 and (first or not main.hud_survival.box_waits), "watched %d, box waits %s" % [main.space_ui._watched, main.hud_survival.box_waits])
 	check("the name top left is this planet's", main.hud_survival.planet_label.text == (main.planet_name if to == 0 else uni.body_name(to)), main.hud_survival.planet_label.text)
 	_bars_here("%s landing" % when)
 	await qa.shot("19-landed-%s" % when)
@@ -588,6 +592,8 @@ func _switch() -> void:
 	var o0 := 0
 	var k0 := {}
 	var worst := ""
+	var there: Array = []
+	var back: Array = []
 	for i in 105:
 		if i > 5 and (i - 5) % 20 == 0:
 			await _still()
@@ -613,6 +619,8 @@ func _switch() -> void:
 		if i >= 5 and (slow.is_empty() or c > slow.max()):
 			worst = "switch %d to planet %d: call %.0f ms, %s" % [i - 5, want, a, one.line]
 		if i >= 5:
+			(there if want == to else back).append(c)
+		if i >= 5:
 			ms.append(a)
 			slow.append(c)
 		if main.space_ui.here() != want:
@@ -624,6 +632,9 @@ func _switch() -> void:
 	if ms.size() == 100:
 		print("FLYQA note 100 switches: call ms median %.1f max %.1f; with the next frame median %.1f max %.1f" % [ms[50], ms[99], slow[50], slow[99]])
 		print("FLYQA note the longest " + worst)
+		for w in [["there", there], ["back", back]]:
+			w[1].sort()
+			print("FLYQA note the frame after the press, %s: median %.0f, the five longest %s" % [w[0], w[1][w[1].size() / 2], w[1].slice(-5).map(func(v): return int(v))])
 		# The frame after the press is drawn by the processor on the cloud machine: at 1920 x 1080 the quiet town alone
 		# takes 251 ms there, so the limit follows it like the other frames' (_rec_off). Our own work is held apart from it.
 		check("a switch takes under 100 ms", ms[99] < 100.0, "%.1f" % ms[99])
