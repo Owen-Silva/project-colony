@@ -54,7 +54,7 @@ func test_district_panel_button_rule(t) -> void:
 		var b := _mill(c)
 		b[own] = 1
 		var st := LevelsPanel.state(c, b)
-		t.check(st.paint and "\n".join(st.lines).contains("Held back: factories and farms reach level 7 only in a tower district"),
+		t.check(st.paint and "\n".join(st.lines).contains("Held back: only homes can reach level 7 outside a tower district"),
 			"%s: held back by the district, so the button is there (%s)" % [own, st])
 		c.tech.done.erase("arcologies")
 		t.check(not LevelsPanel.state(c, b).paint, "%s: level 7 not researched is another reason: no button" % own)

@@ -36,7 +36,7 @@ const BLOCK_WORDS := {
 	"locked": "the next level is not researched yet",
 	"burning": "it is on fire",
 	"abandoned": "nobody lives or works there",
-	"no_district": "factories and farms reach level 7 only in a tower district",
+	"no_district": "only homes can reach level 7 outside a tower district",
 	"no_road": "it needs a road next to it",
 	"no_power": "it needs full power",
 }

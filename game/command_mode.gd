@@ -54,13 +54,13 @@ const ERASE_KEY := KEY_C
 const ERASE_KEY_NAME := "C"
 const CUT_KEY := KEY_U              # v0.2.4 wire: the cut-away view (tall buildings drawn cut down, game/tall_fade.gd)
 const CUT_KEY_NAME := "U"
-## Lane tower2: the tower district tool (J: no other control uses it). Its drag paints town land where factories and farms
-## may reach level 7; the erase tool takes it away again. The button and the key exist only once the sim would let it
+## Lane tower2: the tower district tool (J: no other control uses it). Its drag paints town land where families and
+## companies may take more than homes to level 7 (works, farms, storage...); the erase tool takes it away again. The button and the key exist only once the sim would let it
 ## paint (DistrictLayer.open_for: charter + level 6 researched).
 const DISTRICT_KEY := KEY_J
 const DISTRICT_KEY_NAME := "J"
 const DISTRICT_CHECK_S := 0.5       # how often the research / charter is looked at while the mode is on
-const HINT_DISTRICT := "Drag: paint the tower district, where factories and farms can reach level 7  C: erase parts of it  J again, right-click or Esc: put the tool away  V: leave"
+const HINT_DISTRICT := "Drag: paint the tower district (outside it only homes grow to level 7)  C: erase parts of it  J again, right-click or Esc: put the tool away  V: leave"
 const CUT := "cut"                  # buttons key of the cut-away toggle (not an area tool)
 const HINT_IDLE := "Z X F K: area tools  C: erase areas  U: cut-away view  Drag: pan  Shift+drag: select  Right-click area: menu (Del removes it)  V/Esc: leave"
 const HINT_TOOL := "Drag: mark a %s area  %s again, right-click or Esc: put the tool away  V: leave"
@@ -798,7 +798,7 @@ func _add_district_button(row: HBoxContainer) -> void:
 	b.expand_icon = true
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	GameTheme.set_min(b, Vector2(PixelFont.text_width(b.text) + 26, 0))
-	b.tooltip_text = "Paint a tower district (key %s): drag on the ground.\nFactories and farms can reach level 7 only inside it.\nThe erase tool (%s) takes it away. %s again, right-click or Esc puts the tool away." % [
+	b.tooltip_text = "Paint a tower district (key %s): drag on the ground.\nOutside it, families and companies can take only homes to level 7.\nThe erase tool (%s) takes it away. %s again, right-click or Esc puts the tool away." % [
 		DISTRICT_KEY_NAME, ERASE_KEY_NAME, DISTRICT_KEY_NAME]
 	GameTheme.set_font(b, 1)
 	b.pressed.connect(func(): _arm("" if tool == kind else kind))
