@@ -36,7 +36,9 @@ const UNKNOWN_STAR := "Unknown star"
 const UNKNOWN_PLANET := "Unknown planet"
 const UNKNOWN_MOON := "Unknown moon"
 ## Surface lines that say nothing about a world you cannot land on.
-const NOT_FOR_GAS := ["Biome", "Biomes", "Colours", "Plants", "Rain", "Open water", "Air", "Deposits"]
+const NOT_FOR_GAS := ["Biome", "Biomes", "Plants", "Rain", "Open water", "Air", "Deposits"]
+## "Second tint" tells a player nothing.
+const NOT_SHOWN := ["Colours"]
 ## The home planet plays with the sky it always had, so its own moon is not in it: the Moons line says it better.
 const NOT_FOR_HOME := ["In the sky"]
 
@@ -182,7 +184,7 @@ static func body_card(g: Galaxy, k: Dictionary, id: int, home: String = "") -> D
 		if int(b.rings) == 1:
 			lines.append(["Rings", "Yes"])
 	for l in Params.lines(b.params):
-		if int(b.kind) == Galaxy.Kind.GAS and NOT_FOR_GAS.has(l[0]):
+		if NOT_SHOWN.has(l[0]) or (int(b.kind) == Galaxy.Kind.GAS and NOT_FOR_GAS.has(l[0])):
 			continue
 		if id == Galaxy.HOME and NOT_FOR_HOME.has(l[0]):
 			continue
