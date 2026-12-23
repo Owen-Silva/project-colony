@@ -6,6 +6,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
 const TF = preload("res://tests/test_town_fight.gd")
 const TownFight = preload("res://sim/civs/town_fight.gd")
+const Raids = preload("res://sim/army/raids.gd")
 const DAY := Defs.DAY_TICKS
 
 ## The first tile of a house of the town where one can stand while there is no fight.
@@ -62,3 +63,86 @@ func test_rider_where_a_house_comes_up(t) -> void:
 	var before: Dictionary = a.occ.duplicate()
 	s.town_fight.solid._push_out(s, sid)
 	t.check(a.occ == before and TF._tile(s, u) == Defs.tkey(h.x, h.y), "a rider over a house stays with his craft and takes no tile")
+
+# --- 2. A player who is away, or shielded, is out of it on both sides ---------------------------------
+
+## A second player who is at war with the civ too; the shield of his first days is over.
+static func _second(t, s, cid: int) -> bool:
+	var pl = s.add_player("Sam", "Free Folk", 1)
+	t.check(pl != null, "a second player")
+	if pl == null:
+		return false
+	pl.trade.meet(s, cid, "test")
+	s.tick += 2 * Raids.PROTECTION_TICKS
+	s.tick = s.tick / 30 * 30
+	s.civs.advance_to(s.tick, s.colony)
+	for p in s.players:
+		s.raids.set_colony(p.pid, p.colony.home.x, p.colony.home.y, 100, 0, 0, false)
+	TF._war(s, cid, 1)
+	t.check(s.diplo.war(AD.player_faction(1), AD.Faction.CIV_FIRST + cid), "he is at war as well")
+	return true
+
+static func _hp(s, squads: Array) -> int:
+	var n := 0
+	for sq in squads:
+		if s.army.squads.is_live(sq):
+			for u in s.army.squads.members[sq]:
+				n += int(s.army.hp[u])
+	return n
+
+## Soldiers of the civ beside (x, y), on their own, as a host on the way is.
+static func _host(s, cid: int, x: int, y: int) -> int:
+	var f: int = AD.Faction.CIV_FIRST + cid
+	var sq: int = s.army.squads.create(f)
+	for i in 6:
+		s.army.spawn("guard", f, posmod(x, Defs.WORLD_W) * AD.SUB + AD.SUB / 2, (y + i) * AD.SUB + AD.SUB / 2, sq)
+	return sq
+
+func test_away_on_open_ground(t) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null or not _second(t, s, w[1]):
+		return
+	var x: int = w[3] + 60   # (too far from the town for a fight there)
+	var mine := TF._troops(s, 6, x, w[4], 1)
+	s.set_present(1, false)
+	TF._steps(s, 1)
+	var them := _host(s, w[1], x + 3, w[4])
+	var a := _hp(s, mine)
+	var c := _hp(s, [them])
+	var b = TF._copy(s)
+	TF._steps(s, 300)
+	t.check(_hp(s, mine) == a and _hp(s, [them]) == c, "he is away: nobody is hurt (%d of %d, %d of %d)" % [_hp(s, mine), a, _hp(s, [them]), c])
+	TF._steps(b, 300)
+	t.check(b.state_hash() == s.state_hash(), "a loaded game goes on the same")
+	s.set_present(1, true)
+	s.raids.set_colony(1, s.players[1].colony.home.x, s.players[1].colony.home.y, 100, 0, 0, false)
+	b = TF._copy(s)
+	TF._steps(s, 300)
+	TF._steps(b, 300)
+	t.check(_hp(s, mine) < a or _hp(s, [them]) < c, "he is back: they fight")
+	t.check(b.state_hash() == s.state_hash(), "and so do they in a loaded game")
+
+func test_away_in_a_siege(t) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null or not _second(t, s, w[1]):
+		return
+	var sid: int = w[2]
+	TF._troops(s, 24, w[3], w[4])
+	TF._steps(s, 30)
+	t.check(s.town_fight.fighting(sid) and not s.town_fight.rows[sid].squads.is_empty(), "player 0 keeps a fight open")
+	s.set_present(1, false)
+	TF._steps(s, 1)
+	var g: int = s.army.squads.members[s.town_fight.rows[sid].squads[0]][0]
+	var his := TF._troops(s, 6, s.army.x[g] / AD.SUB, s.army.y[g] / AD.SUB, 1)
+	var a := _hp(s, his)
+	var shot := 0
+	for i in 600:
+		s.step()
+		for sq in his:
+			for u in s.army.squads.members[sq]:
+				var v: int = s.army.target[u]
+				shot += int(v >= 0 and s.army.faction[v] == AD.Faction.CIV_FIRST + w[1])
+	t.check(s.town_fight.fighting(sid), "the fight goes on")
+	t.check(shot == 0 and _hp(s, his) == a, "the soldiers of the one who is away stand in it unhurt (%d of %d) and aim at nobody (%d)" % [_hp(s, his), a, shot])
