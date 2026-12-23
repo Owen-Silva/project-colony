@@ -36,7 +36,7 @@ const BLOCK_WORDS := {
 	"locked": "the next level is not researched yet",
 	"burning": "it is on fire",
 	"abandoned": "nobody lives or works there",
-	"no_district": "only homes can reach level 7 outside a tower district",
+	"no_district": Levels.NO_DISTRICT,
 	"no_road": "it needs a road next to it",
 	"no_power": "it needs full power",
 }
@@ -354,6 +354,8 @@ static func checklist(c, b: Dictionary, to: int) -> Array:
 	var s := Levels.size(kind, to)
 	if s.x != int(b.w) or s.y != int(b.h):
 		out.append(["Room to grow to %dx%d" % [s.x, s.y], Levels.grow_anchor(c, b, to).x >= 0])
+	if Levels.needs_district(kind, to):
+		out.append(["Inside a tower district", Levels.in_district(c, int(b.x), int(b.y), int(b.w), int(b.h))])
 	return out
 
 ## Lane v024-simp: "40 stone (have 12), 600 work". No "about N days": the step's pace is the builders' work
@@ -453,21 +455,26 @@ static func state(c, b: Dictionary) -> Dictionary:
 	var short := missing_line(c, Levels.step_cost(kind, to))
 	if short != "":
 		rows.append([short, false])   # panel-1222: never "all ready" beside "35 steel (have 0)"
+	var e := Levels.can_upgrade(c, b, to, 0)
+	var warn := power_warning(c, b, to)
+	if warn != "":
+		rows.append(["Power (%d more)" % int(Growth.power_look(c, b, to).add), false])   # nor beside the power warning
 	var needs := needs_line(rows)
 	if needs != "":
 		lines.append(needs)
 	if firm:
 		var fd := Growth.desirability(c, b)
 		lines.append("The company upgrades it when it pays. Land value %d of %d" % [int(fd.score), int(fd.need)])
-		if String(fd.block) != "":
+		if String(fd.block) != "" and not (e == Levels.NO_DISTRICT and String(fd.block) == "no_district"):   # said once, below
 			lines.append("Held back: " + held_text(c, b, fd))
 			out.paint = String(fd.block) == "no_district" and DistrictLayer.open_for(c)
 	out.button = "Upgrade to level %d" % to
-	var e := Levels.can_upgrade(c, b, to, 0)
 	if e != "":
 		out.why = "Can't upgrade: " + e
+		if e == Levels.NO_DISTRICT:
+			out.paint = DistrictLayer.open_for(c)
 	else:
-		out.warn = power_warning(c, b, to)
+		out.warn = warn
 		if short != "":
 			lines.append("You can start now. The work waits for the missing goods.")
 	return out

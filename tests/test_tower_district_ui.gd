@@ -9,6 +9,7 @@ const Town = preload("res://tests/test_tower_district.gd")
 const DistrictLayer = preload("res://game/district_layer.gd")
 const AreaStyle = preload("res://game/area_style.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")
+const Levels = preload("res://sim/levels.gd")
 const MeView = preload("res://game/me_view.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -54,8 +55,9 @@ func test_district_panel_button_rule(t) -> void:
 		var b := _mill(c)
 		b[own] = 1
 		var st := LevelsPanel.state(c, b)
-		t.check(st.paint and "\n".join(st.lines).contains("Held back: only homes can reach level 7 outside a tower district"),
-			"%s: held back by the district, so the button is there (%s)" % [own, st])
+		var all := "\n".join(st.lines) + "\n" + String(st.why)
+		t.check(st.paint and all.contains(("Held back: " if own == "own" else "Can't upgrade: ") + Levels.NO_DISTRICT)
+			and all.count(Levels.NO_DISTRICT) == 1, "%s: held back by the district, said once, so the button is there (%s)" % [own, st])
 		c.tech.done.erase("arcologies")
 		t.check(not LevelsPanel.state(c, b).paint, "%s: level 7 not researched is another reason: no button" % own)
 		c.tech.done["arcologies"] = true
@@ -67,7 +69,32 @@ func test_district_panel_button_rule(t) -> void:
 		_paint(c, Rect2i(c.home + Vector2i(1, 1), Vector2i(1, 1)), false)
 		b.lv = 5
 		t.check(not LevelsPanel.state(c, b).paint, "%s: level 5 is not held back by it" % own)
-	t.check(not LevelsPanel.state(c, _mill(c)).paint, "a public building has no held back line, so no button")
+	var pub: Dictionary = LevelsPanel.state(c, _mill(c))         # the town's own factory: the same rule, the same button
+	t.check(pub.paint and String(pub.why) == "Can't upgrade: " + Levels.NO_DISTRICT, "a public mill is refused with a way out (%s)" % pub)
+	t.check("\n".join(pub.lines).contains(LevelsPanel.CROSS + " Inside a tower district"), "and it is on the list of needs: %s" % str(pub.lines))
+	var plant := _mill(c)
+	plant.kind = "coal_generator"
+	pub = LevelsPanel.state(c, plant)
+	t.check(not pub.paint and String(pub.why) == "", "a public power plant needs no district (%s)" % pub)
+
+## No "all ready" above a button that warns about power.
+func test_power_warning_is_not_all_ready(t) -> void:
+	var s = Sim.new()
+	s.new_game(4243)
+	var c = s.colony
+	_all_tech(c)
+	Sandbox.charter(s)
+	var b := _mill(c)
+	_paint(c, Rect2i(c.home + Vector2i(1, 1), Vector2i(1, 1)))
+	var cost: Array = Levels.step_cost("mill", 7)
+	for q in cost.size():
+		c.stock[q] = maxi(int(c.stock[q]), int(cost[q]))
+	var add: int = Levels.power_use("mill", 7) - Levels.power_use("mill", 6)
+	var st: Dictionary = LevelsPanel.state(c, b)
+	var needs := "\n".join(st.lines.filter(func(l) -> bool: return String(l).begins_with("What it needs:")))
+	t.check(String(st.why) == "" and String(st.warn).begins_with("Power: "), "allowed, with a power warning (%s)" % st)
+	t.check(needs.contains("%s Power (%d more)" % [LevelsPanel.CROSS, add]) and not needs.contains("all ready"), "the list says so too: %s" % needs)
+	t.check(needs.contains(LevelsPanel.TICK + " Inside a tower district"), "inside the district: %s" % needs)
 
 # --- The tint's shape -------------------------------------------------------------------------------------
 
