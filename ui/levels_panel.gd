@@ -56,6 +56,9 @@ static func held_text(c, b: Dictionary, d: Dictionary) -> String:
 			return "it needs %d more power, its grid has %d to spare" % [int(look.add), maxi(0, int(look.spare))]
 	return String(BLOCK_WORDS.get(block, block))
 
+## What a company sells, in the words of "the town has enough ..." (the services' own names do not fit there).
+const SELLS := {"shelter": "homes", "constr": "building work", "retail": "shops", "leisure": "taverns"}
+
 ## Lane firm-grow: why the company in b does not grow now and what would help, by the rule that refuses it
 ## (sim/econ/entry.gd why_not). "" = nothing holds it back.
 static func company_wait(c, b: Dictionary, d: Dictionary) -> String:
@@ -64,9 +67,11 @@ static func company_wait(c, b: Dictionary, d: Dictionary) -> String:
 	if fid < 0:
 		return ""
 	var kind := String(b.kind)
-	var res := Growth._out_res(kind)
-	var good: String = Defs.RES_NAMES[res] if res >= 0 else "what it makes"
-	var earn := Growth.help_text(Growth.HELP_SHORTAGE | Growth.HELP_SUBSIDY, good)
+	var g: int = econ.firms.out_good(fid)      # the company's own good: a mine's kind does not say which ore it digs
+	var gid: String = Growth.DE.GOOD_IDS[g] if g >= 0 else ""
+	var good: String = SELLS.get(gid, String(Growth.DE.GOOD_NAMES[g]).to_lower() if g >= 0 else "what it makes")
+	var homes := gid == "shelter"
+	var earn := "" if homes else " " + Growth.help_text(Growth.HELP_SHORTAGE | Growth.HELP_SUBSIDY, good)
 	match String(econ.entry.why_not(econ, fid)):
 		"young":
 			return "it is new. A company waits a few days before it grows"
@@ -74,15 +79,17 @@ static func company_wait(c, b: Dictionary, d: Dictionary) -> String:
 			return "it is not busy enough. It uses %d%% of what it could make and needs %d%%" % [
 				int(econ.firms.util_ema[fid]) / 100, econ.entry.EXP_UTIL_BP / 100]
 		"no_profit":
-			return "it makes no profit. " + earn
+			return "it makes no profit" + ("." + earn if earn != "" else "")
 		"no_demand":
-			return "the town has enough %s. " % good + earn
+			return "the town has enough homes for the people here" if homes else "the town has enough %s." % good + earn
 		"low_return":
-			return "a bigger building would not earn enough. " + earn
+			return "a bigger building would not earn enough" + ("." + earn if earn != "" else "")
+		"beds_free":
+			return "it still has free beds. It grows when every bed is taken"
 		"no_money":
 			return "it does not have the money, and the bank will not lend it enough"
 		"low_land_value":
-			var hp := Growth.help_text(Growth.help_mask(kind, d.parts), good)
+			var hp := Growth.help_text(Growth.help_mask(kind, d.parts, g), good)
 			return "its land value is too low." + ((" " + hp) if hp != "" else "")
 	return ""
 

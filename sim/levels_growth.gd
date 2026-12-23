@@ -204,7 +204,9 @@ static func company_of(econ, b: Dictionary) -> int:
 
 ## Lane firm-grow: what would raise the score of a building that falls short of its next level, from its own parts: bits
 ## of HELP_WORDS. Only what still has points to give: no shortage when there is one, no subsidy at its top.
-static func help_mask(kind: String, parts: Array) -> int:
+## good = the econ good its company makes: the score reads the good of the KIND (_out_res), and for a mine (logs) or a farm
+## (food) that is another one, so a shortage or a subsidy of what the company makes gives no points there: not named.
+static func help_mask(kind: String, parts: Array, good: int = -1) -> int:
 	var m := 0
 	var sub := 0
 	for p in parts:
@@ -223,7 +225,7 @@ static func help_mask(kind: String, parts: Array) -> int:
 				sub = int(p[1])
 	if Levels.family(kind) == "homes":
 		return m
-	if _out_res(kind) < 0:
+	if _out_res(kind) < 0 or (good >= 0 and DE.good_of_res(_out_res(kind)) != good):
 		return m & ~HELP_SHORTAGE
 	return m | HELP_SUBSIDY if not parts.is_empty() and sub < LEVER_SUBSIDY else m
 

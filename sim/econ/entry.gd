@@ -710,7 +710,7 @@ func _held_news(e, fid: int, si: int, cause: int, lv: int) -> void:
 			a = -int(d.miss)
 	elif cause == DE.Cause.LOW_LAND_VALUE:   # firm-grow: mag = what would help (LevelsGrowth.help_mask)
 		var kind := DE.level_kind(si)
-		mag = LevelsGrowth.help_mask(kind, e.host().econ_desirability(e.firms.site(fid), kind, lv + 1).get("parts", []))
+		mag = LevelsGrowth.help_mask(kind, e.host().econ_desirability(e.firms.site(fid), kind, lv + 1).get("parts", []), e.firms.s_g[si])
 	e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cause, mag, a, lv)
 
 ## The candidates start over the hours after the scan, and each start takes some of the grid's spare power: true (and

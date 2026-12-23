@@ -347,3 +347,42 @@ func test_firm_grow_panel_says_why(t) -> void:
 	# Most companies stand in a building a family owns: the panel shows the line there too.
 	var said := "Held back: " + String(P.company_wait(c, b, LG.desirability(c, b)))
 	t.check(int(b.get("own", 0)) > 0 and P.state(c, b).lines.has(said), "the family's panel has '%s': %s" % [said, str(P.state(c, b).lines)])
+
+## Each company's line names its own good, whatever its building's kind says: a mine's kind does not say which ore.
+func test_firm_grow_panel_names_the_right_good(t) -> void:
+	var P = load("res://ui/levels_panel.gd")
+	var r := _ready_firm(43)
+	var c = r[0].colony
+	var e = c.econ
+	var fid: int = r[1]
+	var fm = e.firms
+	var b = null
+	for row in _works(c):
+		if int(row[1]) == fid:
+			b = row[0]
+	t.check(b != null, "its building")
+	if b == null:
+		return
+	# [the company's sector, its building's kind, what it makes, does the land score read that good?]
+	for x in [["mine", "mine", "iron ore", false], ["coal_mine", "mine", "coal", false], ["quarry", "quarry", "stone", true],
+			["woodcutter", "woodcutter", "logs", true], ["farm", "farm", "wheat", false], ["housing", "house", "", false]]:
+		var si: int = DE.sector(x[0])
+		var g: int = fm.s_g[si]
+		fm.kind[fid] = si
+		b.kind = x[1]
+		b.erase("lv")
+		var good: String = x[2]
+		var hint := "" if good == "" else ". A shortage of %s or a subsidy would help" % good
+		fm.profit_ema[fid] = -5
+		var d := {"score": 20, "need": 30, "block": "", "parts": [["busy", 15], ["far", 4]]}
+		var w: String = P.company_wait(c, b, d)
+		t.check(w == "it makes no profit" + hint, "%s, no profit: %s" % [x[0], w])
+		fm.profit_ema[fid] = 1000
+		e.market.short_bp[g] = 0
+		fm.vc_unit[fid] = e.market.prices[g] * 2
+		w = P.company_wait(c, b, d)
+		t.check(w == ("the town has enough homes for the people here" if good == "" else "the town has enough " + good + hint),
+			"%s, no demand: %s" % [x[0], w])
+		# Too low a land value: a shortage or a subsidy is named only where the score reads the company's own good.
+		var m: int = LG.help_mask(x[1], d.parts, g)
+		t.check((m & (LG.HELP_SHORTAGE | LG.HELP_SUBSIDY) != 0) == x[3] and m & LG.HELP_CENTRE != 0, "%s, land value: mask %d" % [x[0], m])
