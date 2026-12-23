@@ -9,7 +9,7 @@ const Landing = preload("res://sim/civs/civ_landing.gd")
 const Ships = preload("res://sim/army/ship.gd")
 
 func _initialize() -> void:
-	var seeds := [77, 4242, 9001, 5, 11, 1, 2, 3]
+	var seeds := [77, 4242, 9001, 5, 11, 1]
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--seeds="):
 			seeds = Array(a.substr(8).split(",")).map(func(x): return int(x))
@@ -27,7 +27,7 @@ func _q() -> Dictionary:
 
 func _one(sd: int) -> void:
 	var s = Sim.new()
-	s.new_game(sd)
+	s.new_game(sd, -1, -1, 2)
 	var g = s.world.gen
 	var h: Vector2i = s.colony.home
 	var hl: int = g.land_label(h.x, h.y)
@@ -40,12 +40,15 @@ func _one(sd: int) -> void:
 		print("SEA PROBE   civ %d at %d,%d land %d tech %d away %d%s" % [cid, x, c.y, g.land_label(x, c.y), c.tech, far,
 			" IN REACH" if far <= CivWar.REACH_TILES else ""])
 	# towns a player could have: every dry 128 grid point, its nearest civ on other land
-	var cnt := {"dry": 0, "sea_civ": 0, "beach": 0, "route": 0}
+	var cnt := {"dry": 0, "no_label": 0, "sea_civ": 0, "looked": 0, "with_a_way": 0}
 	var why := {}
 	for y in range(256, Defs.WORLD_H - 256, 128):
 		for x in range(0, Defs.WORLD_W, 128):
 			var lab: int = g.land_label(x, y)
-			if lab < 0 or not Landing._dry(s, x, y):
+			if not Landing._dry(s, x, y):
+				continue
+			if lab < 0:
+				cnt.no_label += 1
 				continue
 			cnt.dry += 1
 			var ok := false
@@ -56,11 +59,14 @@ func _one(sd: int) -> void:
 			if not ok:
 				continue
 			cnt.sea_civ += 1
-			if cnt.sea_civ % 8 != 1:
+			if cnt.sea_civ % 40 != 1:
 				continue
-			for k: String in _sides(s, Vector2i(x, y)):
+			cnt.looked += 1
+			var sd16 := _sides(s, Vector2i(x, y))
+			cnt.with_a_way += int(sd16.has("ok"))
+			for k: String in sd16:
 				why[k] = int(why.get(k, 0)) + 1
-	print("SEA PROBE   grid %s, sides of every 8th: %s" % [cnt, why])
+	print("SEA PROBE   grid %s, sides of every 40th: %s" % [cnt, why])
 
 ## What each side of a town gives: none / nosea (no open sea beyond) / plan<code> / back / ok.
 func _sides(s, h: Vector2i) -> Array:

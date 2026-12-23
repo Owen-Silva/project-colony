@@ -1,6 +1,7 @@
 extends RefCounted
 ## sim/civs/civ_landing.gd (lane war-l7): an angry civ on another landmass sails, lands, robs and sails home.
-## The world is test_civ_war's; the colony is put on another landmass, near a coast, in reach of the civ.
+## A gen 2 world (gen 1, which test_civ_war's worlds are, has no ocean and one landmass); the colony is put on another
+## landmass than the civ's, near a coast, in reach of the civ.
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -24,47 +25,65 @@ static func _row() -> Dictionary:
 		q[k] = []
 	return q
 
+static var _pick := []       # [seed, civ id] of the first world that has such a place
+
 ## [sim, civ id]: the civ on its own land with tech 3, the town of player 0 on another landmass by the sea.
 static func _island(t, bandits := false) -> Array:
-	var w := TW._world(t, bandits)
-	var s = w[0]
-	if s == null:
-		return w
-	var c = s.civs.life.civ[w[1]]
-	c.tech = 3
+	for seed in ([_pick[0]] if not _pick.is_empty() else [77, 4242, 9001, 5, 11, 1, 2, 3]):
+		var s = Sim.new()
+		s.new_game(seed, -1, -1, 2)
+		for cid in ([_pick[1]] if not _pick.is_empty() else s.civs.civ_ids()):
+			var c = s.civs.life.civ[cid]
+			if not s.civs.life.alive(cid) or (_home.x < 0 and not _find(s, c)):
+				continue
+			if _pick.is_empty():
+				_pick = [seed, cid]
+				print("SAY island town at %s, seed %d civ %d at (%d, %d), %d tiles away" % [_home, seed, cid, c.x, c.y, CivWar._dist(c.x, c.y, _home.x, _home.y)])
+			s.colony.home = _home
+			for k in s.civs.civ_ids():
+				s.players[0].trade.meet(s, k, "test")
+			s.tick = Raids.PROTECTION_TICKS + 5 * DAY
+			s.civs.advance_to(s.tick, s.colony)
+			s.raids.set_colony(0, _home.x, _home.y, 100, 0, 0, false)
+			if not bandits:
+				s.raids._next_event = 1 << 50
+			TW._rich(s, cid)
+			c.tech = 3
+			return [s, cid]
+	t.check(false, "no island with a beach in reach")
+	return [null, -1]
+
+## Sets _home: a dry place on other land than the civ's, its reach and no further, with a beach the craft can get to.
+static func _find(s, c) -> bool:
 	var g = s.world.gen
-	if _home.x < 0:
-		var own: int = g.land_label(posmod(c.x, Defs.WORLD_W), c.y)
-		var tries := 0
-		var l := Landing.new()
-		for ring in range(2, CivWar.REACH_TILES / 64):
-			for j in range(-ring, ring + 1):
-				for i in range(-ring, ring + 1):
-					if maxi(absi(i), absi(j)) != ring or _home.x >= 0 or tries > 60:
+	var own: int = g.land_label(posmod(c.x, Defs.WORLD_W), c.y)
+	if own < 0:
+		return false
+	var tries := 0
+	var l := Landing.new()
+	for ring in range(2, CivWar.REACH_TILES / 64):
+		for j in range(-ring, ring + 1):
+			for i in range(-ring, ring + 1):
+				if maxi(absi(i), absi(j)) != ring:
+					continue
+				var p := Vector2i(posmod(c.x + i * 64, Defs.WORLD_W), c.y + j * 64)
+				if p.y < 200 or p.y > Defs.WORLD_H - 200:
+					continue
+				var lab: int = g.land_label(p.x, p.y)
+				if lab < 0 or lab == own or not Landing._dry(s, p.x, p.y):
+					continue
+				for d in Landing.DIRS:
+					var b: Array = l._beach(s, p, d)
+					if b.is_empty():
 						continue
-					var p := Vector2i(posmod(c.x + i * 64, Defs.WORLD_W), c.y + j * 64)
-					if p.y < 200 or p.y > Defs.WORLD_H - 200:
-						continue
-					var lab: int = g.land_label(p.x, p.y)
-					if lab < 0 or lab == own or not Landing._dry(s, p.x, p.y):
-						continue
-					var n := 0                        # (a town with one beach near is enough)
-					for d in Landing.DIRS:
-						var b: Array = l._beach(s, p, d)
-						if b.is_empty() or n > 0:
-							continue
-						n += 1
-						tries += 1
-						if l._route(s, _row(), b, d):
-							_home = p
-		if _home.x >= 0:
-			print("SAY island town at %s, civ %d at (%d, %d), %d tiles away" % [_home, w[1], c.x, c.y, CivWar._dist(c.x, c.y, _home.x, _home.y)])
-	if _home.x < 0:
-		t.check(false, "no island with a beach in reach")
-		return [null, -1]
-	s.colony.home = _home
-	s.raids.set_colony(0, _home.x, _home.y, 100, 0, 0, false)
-	return w
+					if l._route(s, _row(), b, d):
+						_home = p
+						return true
+					tries += 1
+					if tries > 60:
+						return false
+					break                    # (one beach a place is enough to look at)
+	return false
 
 static func _q(s, cid: int) -> Dictionary:
 	return s.civ_war.sea.rows.get(cid, {})
