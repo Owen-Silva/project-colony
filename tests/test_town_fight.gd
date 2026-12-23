@@ -331,7 +331,7 @@ func test_breach(t) -> void:
 	_steps(s, 1)
 	_steps(b, 1)
 	t.check(s.world.passable(hole[0], hole[1]) and TW._news(s, "There is a gap in the wall of ") == 1, "a gap")
-	var goal := hole[0] - 8       # (well inside: at a goal next to the wall half of a squad stands outside it)
+	var goal: int = hole[0] - 8       # (well inside: at a goal next to the wall half of a squad stands outside it)
 	while not s.world.passable(goal, hole[1]):
 		goal -= 1
 	for sq in mine:
