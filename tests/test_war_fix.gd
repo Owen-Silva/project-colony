@@ -251,13 +251,22 @@ func test_out_past_a_ridge_aslant(t) -> void:
 # --- 5. Who waits on the beach waits for the craft that is still coming ---------------------------------
 
 func test_the_last_craft_is_still_coming(t) -> void:
-	var w := TSea._angry(t, TW.St.HERE)
+	var w := TSea._island(t)
 	var s = w[0]
 	if s == null:
 		return
 	var cid: int = w[1]
+	var c = s.civs.life.civ[cid]
+	c.ad = 400000                        # (200 grown people send 12 men at most here: one craft)
+	c.food *= 3
+	TW._anger(s, cid)
+	t.check(TW._go(t, s, s.tick + 16 * DAY, cid, TW.St.HERE), "a host has landed or is on its way (state %d)" % TW._state(s, cid))
+	if TW._state(s, cid) != TW.St.HERE:
+		return
 	var a = s.army
 	var boats := TSea._boats(s, cid)
+	print("SAY CRAFT %d soldiers, %d squads, %d craft with %s aboard" % [s.civ_war.rows[cid].soldiers,
+		s.civ_war.rows[cid].squads.size(), boats.size(), boats.map(func(u): return a.held_places(u))])
 	t.check(boats.size() >= 2, "two craft or more (%d)" % boats.size())
 	if boats.size() < 2:
 		return
