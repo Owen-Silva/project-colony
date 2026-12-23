@@ -219,6 +219,7 @@ func _village() -> void:
 	if not _card().is_open():   # (with squads picked the first click only drops them)
 		await _click_at(_house())
 	check(_card().is_open() and _say("TownNews").begins_with("The people are fighting you!"), _say("TownNews"))
+	check(_say("TownMood") == "Mood: in revolt", _say("TownMood"))
 	check(_c("TownBack") != null and _c("TownBack").disabled, "no giving back now")
 	await _shots("rising_panel")
 	if s.town_fight.rows.has(sid):

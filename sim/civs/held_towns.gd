@@ -138,7 +138,7 @@ static func _dist(ax: int, ay: int, bx: int, by: int) -> int:
 func info(sim, sid: int) -> Dictionary:
 	var r: Dictionary = rows[sid]
 	return {"sid": sid, "pid": int(r.pid), "town": _town(sid), "owner": _player(sim, int(r.pid)), "civ": Trade.civ_name(sim, int(r.civ)),
-		"people": people(r), "unrest": int(r.unrest), "word": unrest_word(int(r.unrest)), "men": int(guards(sim)[sid]), "need": need_of(r),
+		"people": people(r), "unrest": int(r.unrest), "word": "in revolt" if int(r.rise) != 0 else unrest_word(int(r.unrest)), "men": int(guards(sim)[sid]), "need": need_of(r),
 		"tax": int(r.tax), "last": r.last.duplicate(), "due": r.due.duplicate(), "hungry": int(r.hungry) != 0, "warn": int(r.warn) != 0,
 		"rise": int(r.rise) != 0, "open": CivWar._open(sim, int(r.pid)), "left": DAY - int(r.clock)}
 
