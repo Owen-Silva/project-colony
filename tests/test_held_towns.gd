@@ -14,6 +14,7 @@ const TownFight = preload("res://sim/civs/town_fight.gd")
 const CivWar = preload("res://sim/civs/civ_war.gd")
 const TF = preload("res://tests/test_town_fight.gd")
 const TW = preload("res://tests/test_civ_war.gd")
+const WF = preload("res://tests/test_war_fix.gd")
 const DAY := Defs.DAY_TICKS
 
 ## At war with a civ whose town `v` (0 = its capital) just fell to 24 soldiers of player 0:
@@ -229,6 +230,90 @@ func test_capital(t) -> void:
 	_same(t, s, "a civ that is back")
 	s.civs.advance_to(s.tick + 3 * DAY, s.colony)
 	t.check(s.civs.life.alive(cid), "and lives")
+
+## The town `sid` falls to player `pid`, as in _fallen.
+static func _falls_to(t, s, sid: int, pid: int) -> bool:
+	var mid := TownFight._plaza_mid(s.civs.layout(sid))
+	TF._troops(s, 24, mid[0], mid[1], pid)
+	TF._steps(s, 30 - s.tick % 30 + 1)
+	if not s.town_fight.fighting(sid):
+		t.check(false, "a fight for %d" % sid)
+		return false
+	TF._defenders_gone(s, sid)
+	s.town_fight.rows[sid].hold = TownFight.HOLD_TICKS - 60
+	TF._steps(s, 90)
+	var ok: bool = s.held_towns.asks.has(sid) and int(s.held_towns.asks[sid].pid) == pid
+	t.check(ok, "it fell to player %d: %s" % [pid, s.held_towns.asks.get(sid)])
+	return ok
+
+## Two players at war with the same civ, and its capital fell to the first: [sim, civ, capital, village].
+static func _two_at_war(t) -> Array:
+	var w := _villages(t, 1)
+	var s = w[0]
+	if s == null or not WF._second(t, s, w[1]):
+		return [null]
+	TF._war(s, w[1], 0)   # (still, or again: days went by)
+	t.check(TownFight._at_war(s, w[1], 0) and TownFight._at_war(s, w[1], 1), "both are at war with them")
+	TF._level(s, Defs.Difficulty.HARD)
+	var l: Array = s.civs.civs[w[1]].settlements
+	return [s, w[1], int(l[0]), int(l[1])] if _falls_to(t, s, int(l[0]), 0) else [null]
+
+## rev-held 1: he keeps the capital while another player's choice about a village is open: that choice stays his.
+func test_capital_leaves_the_choice_of_another(t) -> void:
+	var w := _two_at_war(t)
+	var s = w[0]
+	if s == null or not _falls_to(t, s, w[3], 1):
+		return
+	var cid: int = w[1]
+	var seat: int = w[2]
+	var vil: int = w[3]
+	var n: int = s.civs.civs[cid].settlements.size()
+	var pre: Dictionary = s.held_towns.preview(seat, s)
+	t.check(pre.cap and int(pre.left) == 1 and int(pre.villages) == n - 2, "the paper knows: %s of %d" % [pre, n])
+	var st := _st(s, cid, 1)
+	var ppl := _sum(s, cid, "ch") + _sum(s, cid, "ad") + _sum(s, cid, "el")
+	_do(s, "keep", seat)
+	t.check(s.held_towns.holder(seat) == 0 and s.held_towns.towns_of(0).size() == n - 1, "the capital is his, and the villages nobody else is in: %s" % [s.held_towns.rows.keys()])
+	t.check(s.held_towns.asks.has(vil) and int(s.held_towns.asks[vil].pid) == 1 and not s.held_towns.rows.has(vil), "the other one still has his choice")
+	t.check(_st(s, cid, 1) == st, "and nobody thinks less of him: %d, was %d" % [_st(s, cid, 1), st])
+	t.check(s.civs.life.alive(cid) and s.civs.civs[cid].settlements == [vil] and int(s.civs.civs[cid].capital) == vil, "they live on there: %s" % [s.civs.civs[cid]])
+	t.check(int(s.civs.settlement(vil).pop) > 0, "with their own people: %s" % [s.civs.settlement(vil)])
+	t.check(_sum(s, cid, "ch") + _sum(s, cid, "ad") + _sum(s, cid, "el") == ppl, "nobody is counted twice or lost")
+	t.check(TW._news(s, "lives on in %s" % s.civs.sets[vil].name) == 1 and TW._news(s, "is no more") == 0, "he is told")
+	var b = _same(t, s, "a village left to another")
+	TF._steps(s, 60)
+	TF._steps(b, 60)
+	t.check(b.state_hash() == s.state_hash(), "and goes on the same%s" % TF._unlike(s, b))
+	t.check(s.held_towns.keep_refusal(s, 1, vil) == "", "he may keep it: %s" % s.held_towns.keep_refusal(s, 1, vil))
+	_do(s, "keep", vil, 0, 1)
+	t.check(s.held_towns.holder(vil) == 1 and s.held_towns.holder(seat) == 0 and not s.civs.life.alive(cid), "he keeps it: now the civ has lost")
+	_same(t, s, "both kept")
+
+## rev-held 2: the same while the other one still fights for the village.
+func test_capital_leaves_the_fight_of_another(t) -> void:
+	var w := _two_at_war(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var vil: int = w[3]
+	var c: Dictionary = s.civs.sets[vil]
+	TF._troops(s, 12, int(c.x), int(c.y) + int(c.r) + 10, 1)
+	TF._steps(s, 30 - s.tick % 30 + 1)
+	t.check(s.town_fight.rows.has(vil) and int(s.town_fight.rows[vil].won) == 0, "he fights for the village")
+	if not s.town_fight.rows.has(vil):
+		return
+	var b = TF._copy(s)
+	_do(s, "keep", w[2])
+	t.check(s.held_towns.holder(w[2]) == 0 and not s.held_towns.rows.has(vil), "the capital is taken, that village is not")
+	t.check(s.town_fight.rows.has(vil) and s.civs.life.alive(cid) and int(s.civs.civs[cid].capital) == vil, "and his fight goes on")
+	TF._steps(s, 60)
+	t.check(s.town_fight.rows.has(vil), "also after the next pass")
+	_same(t, s, "a fight left to another")
+	# He is away: nobody is fighting there, so it goes with the capital.
+	b.players[1].present = false
+	_do(b, "keep", w[2])
+	t.check(b.held_towns.holder(vil) == 0 and not b.civs.life.alive(cid), "nobody there to fight: it comes along")
 
 func test_day(t) -> void:
 	var w := _fallen(t, 1)

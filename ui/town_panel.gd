@@ -206,13 +206,13 @@ static func paper_info(s, pid: int, p_sid: int) -> Dictionary:
 	var h = s.held_towns
 	var a: Dictionary = h.asks[p_sid]
 	var cid := int(a.civ)
-	var pre: Dictionary = h.preview(p_sid)
+	var pre: Dictionary = h.preview(p_sid, s)
 	var left := maxi(0, int(a.until) - int(s.tick)) / 30
 	var out := {"town": String(s.civs.sets[p_sid].name), "civ": cid, "civ_name": Contract.civ_title(s, cid, MeView.trade(s, pid)), "people": int(pre.people), "need": int(pre.need),
-		"cap": bool(pre.cap), "villages": int(pre.villages), "loot": int(a.loot) != 0, "why": h.keep_refusal(s, pid, p_sid),
+		"cap": bool(pre.cap), "villages": int(pre.villages), "stay": int(pre.left), "loot": int(a.loot) != 0, "why": h.keep_refusal(s, pid, p_sid),
 		"loot_cost": HT.word_cost(s, pid, cid, -HT.LOOT_HIT if int(a.loot) != 0 else 0), "keep_cost": HT.word_cost(s, pid, cid, -h.keep_hit(p_sid)),
 		"left_text": "Choose within %d:%02d, or %s." % [left / 60, left % 60, "you leave with the loot" if int(a.loot) != 0 else "the town goes back to its people"]}
-	out.key = [out.people, out.need, out.cap, out.villages, out.loot, out.why, out.loot_cost, out.keep_cost]
+	out.key = [out.people, out.need, out.cap, out.villages, out.stay, out.loot, out.why, out.loot_cost, out.keep_cost]
 	return out
 
 ## "Aru's trust in you: 10 to -10. 3 other peoples trust you less, by up to 5."
@@ -244,7 +244,10 @@ func _build_paper(f: Dictionary) -> void:
 	_gap()
 	_wrap(body, "KeepHead", T_KEEP, GOOD)
 	var gives := "%d people pay you tax every day." % f.people
-	if f.cap:
+	if f.cap and f.stay > 0:
+		gives += " This is the capital%s. %s lives on in %s, because another player is there." % ["" if f.villages == 0 else (", and one other town is yours too" if f.villages == 1
+			else ", and %d other towns are yours too" % f.villages), f.civ_name, "one town" if f.stay == 1 else "%d towns" % f.stay]
+	elif f.cap:
 		gives += " This is the capital: %s ends%s." % [f.civ_name, "" if f.villages == 0 else (", and its other town is yours too" if f.villages == 1
 			else ", and its %d other towns are yours too" % f.villages)]
 	_wrap(body, "KeepText", gives)

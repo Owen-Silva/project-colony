@@ -167,12 +167,35 @@ func info(sim, sid: int, men := {}) -> Dictionary:
 static func owed(r: Dictionary) -> bool:
 	return int(r.warn) == AGAIN and int(r.rise) == 0
 
-## What the paper says about a town nobody holds yet: its people, the soldiers it will take, and what goes with it.
-func preview(sid: int) -> Dictionary:
+## What the paper says about a town nobody holds yet: its people, the soldiers it will take, and what goes with it
+## (`left` = its villages that do not come along, _left; without a sim nobody asks about those).
+func preview(sid: int, sim = null) -> Dictionary:
 	var cid := int(civs.sets[sid].civ)
 	var c = civs.life.civ[cid]
+	var left: int = _left(sim, sid, int(asks[sid].pid)).size() if sim != null and asks.has(sid) and _is_seat(sid) else 0
 	return {"people": civs._life_pop(sid), "need": need_of({"ad": civs._share(sid, int(c.ad)), "unrest": UNREST_START}),
-		"cap": _is_seat(sid), "villages": civs.civs[cid].settlements.size() - 1 if _is_seat(sid) else 0}
+		"cap": _is_seat(sid), "villages": civs.civs[cid].settlements.size() - 1 - left if _is_seat(sid) else 0, "left": left}
+
+## The other towns of that civ that do not go with its seat `sid` when `pid` keeps it: another player still has his own
+## choice open there, or he is fighting for it now. His choice and his fight are his.
+func _left(sim, sid: int, pid: int) -> Array:
+	var cid := int(civs.sets[sid].civ)
+	var foes = null
+	var out: Array = []
+	for s in civs.civs[cid].settlements:
+		if s == sid:
+			continue
+		if asks.has(s) and int(asks[s].pid) != pid:
+			out.append(s)
+			continue
+		var f = sim.town_fight.rows.get(s)
+		if f == null or int(f.won) != 0:
+			continue
+		if foes == null:
+			foes = sim.town_fight._foes(sim).filter(func(e): return e[0] >= 0 and e[0] != pid)
+		if not sim.town_fight._near(sim, s, foes, sim.town_fight.TOUCH_TILES)[0].is_empty():
+			out.append(s)
+	return out
 
 ## Why this player can't keep this town now ("" = he can). The paper shows it.
 func keep_refusal(sim, pid: int, sid: int) -> String:
@@ -417,15 +440,22 @@ func _keep(sim, a: Dictionary, t: int) -> void:
 		_take(sim, sid, pid, t, int(a.broken))
 		_tell(sim, cid, pid, "%s is yours now. Keep %d soldiers there, or its people rise against you." % [_town(sid), need_of(rows[sid])])
 		return
-	var with: Array = civs.civs[cid].settlements.filter(func(s): return s != sid)
+	var left := _left(sim, sid, pid)
+	var with: Array = civs.civs[cid].settlements.filter(func(s): return s != sid and not left.has(s))
+	if not left.is_empty():   # the civ lives on in what others still fight about: that is its seat now
+		civs.civs[cid].capital = left[0]
 	for s in with + [sid]:   # the seat last: it takes what the shares leave over
 		if asks.has(s) and s != sid:
 			_settle(sim, asks[s])
 		_take(sim, s, pid, t, int(a.broken) if s == sid else 0)
 	rows[sid].cap = 1
+	var along := (", and its %d villages with it" % with.size() if with.size() > 1 else ", and its village with it") if with.size() > 0 else ""
+	if not left.is_empty():
+		_tell(sim, cid, pid, "%s is yours now%s. %s lives on in %s: another player is there." % [_town(sid), along, name,
+			_town(left[0]) if left.size() == 1 else "%d other towns" % left.size()])
+		return
 	_end_civ(sim, cid, t)
-	_tell(sim, cid, pid, "%s is yours now%s. %s is no more." % [_town(sid), (", and its %d villages with it" % with.size() if with.size() > 1
-		else ", and its village with it") if with.size() > 0 else "", name])
+	_tell(sim, cid, pid, "%s is yours now%s. %s is no more." % [_town(sid), along, name])
 
 ## The settlement leaves its civ: people, food and goods by its share.
 func _take(sim, sid: int, pid: int, t: int, broken: int) -> void:
