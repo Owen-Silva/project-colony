@@ -88,14 +88,27 @@ func test_night_tiles_sent_only_on_change(t) -> void:
 	n.mat = ShaderMaterial.new()
 	n.mat.shader = load("res://game/art/grade.gdshader")
 	var vs := Vector2(1280, 720)
-	n._send_tiles([], [], 2.0, vs)
-	t.check(n.tile_sends == 1 and n.mat.get_shader_parameter("tiles_on") == 1, "the first frame sent no tiles")
-	n._send_tiles([Vector4(120, 120, 50, 1)], [Vector4(500, 300, 520, 310)], 2.0, vs)
-	n._send_tiles([Vector4(120, 120, 51, 0.9)], [Vector4(500, 300, 520, 310)], 2.0, vs)     # a flicker
-	t.check(n.tile_sends == 2, "a flicker sent the tiles again (%d)" % n.tile_sends)
-	n._send_tiles([Vector4(420, 120, 50, 1)], [Vector4(500, 300, 520, 310)], 2.0, vs)
-	t.check(n.tile_sends == 3, "a light moved and the tiles stayed")
-	n._send_tiles([], [Vector4(120, 120, 130, 130)], 2.0, vs)
-	n._send_tiles([Vector4(125, 125, 7, 1)], [], 0.0, vs)       # the same tile, but a light now
-	t.check(n.tile_sends == 5, "a light in a box's place kept the box's bit")
+	var lamp := Vector4(120, 120, 50, 1)
+	var box := Vector4(500, 300, 520, 310)
+	n._send_tiles([lamp], [], 2.0, vs)
+	t.check(n.tile_sends == 0 and n.mat.get_shader_parameter("tiles_on") == 0, "one lamp by day turned the tiles on")
+	n._send_tiles([lamp], [box], 2.0, vs)
+	t.check(n.tile_sends == 1 and n.mat.get_shader_parameter("tiles_on") == 1, "a lit window did not turn the tiles on")
+	n._send_tiles([Vector4(120, 120, 51, 0.9)], [box], 2.0, vs)     # a flicker
+	t.check(n.tile_sends == 1, "a flicker sent the tiles again (%d)" % n.tile_sends)
+	n._send_tiles([Vector4(420, 120, 50, 1)], [box], 2.0, vs)
+	t.check(n.tile_sends == 2, "a light moved and the tiles stayed")
+	n._send_tiles([lamp], [], 2.0, vs)
+	t.check(n.mat.get_shader_parameter("tiles_on") == 0, "the last window went dark and the tiles stayed on")
+	var many := []
+	many.resize(NightOverlay.PLAIN_LIGHTS + 1)
+	many.fill(lamp)
+	n._send_tiles(many, [], 2.0, vs)
+	t.check(n.tile_sends == 3 and n.mat.get_shader_parameter("tiles_on") == 1, "%d lamps did not turn the tiles on" % many.size())
+	many[8] = Vector4(120, 120, 47, 1)          # as wide as the box below with its reach
+	n._send_tiles(many, [], 2.0, vs)
+	var k: int = n.tile_sends
+	many.remove_at(8)
+	n._send_tiles(many, [Vector4(75, 75, 165, 165)], 2.0, vs)      # the same tiles, but a box now
+	t.check(n.tile_sends == k + 1, "a box in a light's place kept the light's bit")
 	n.free()

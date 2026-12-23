@@ -25,7 +25,7 @@ uniform int window_count = 0;
 uniform vec4 windows[24];
 // Night tiles (game/night_overlay.gd tile_masks): the view is cut into TILES_X x TILES_Y tiles, and each has one bit per light
 // (x) and per window box (y) that can reach it, so a pixel only looks at those. A bit too many costs time, never the picture:
-// the tests below still decide. tiles_on 0 (the art sample): every light and every box, everywhere.
+// the tests below still decide. tiles_on 0 (by day, and the art sample): every light and every box, one after the other.
 const int TILES_X = 16;
 const int TILES_Y = 9;
 uniform int tiles_on = 0;
@@ -213,25 +213,32 @@ void fragment() {
 	g *= tn;
 	// point lights
 	float lit = 0.0;
-	ivec2 near;                         // the lights and boxes that can reach this pixel's tile
+	ivec2 near = ivec2(0);              // the lights and boxes that can reach this pixel's tile
 	if (tiles_on > 0) {
 		ivec2 tl = clamp(ivec2(v_px / view_size * vec2(float(TILES_X), float(TILES_Y))), ivec2(0), ivec2(TILES_X - 1, TILES_Y - 1));
 		near = tile_mask[tl.y * TILES_X + tl.x];
+		for (int m = near.x; m != 0; m &= m - 1) {      // lowest bit first: the same order, so the same sum
+			vec4 L = lights[bit_index(m & -m)];
+			float d = length(v_px - L.xy) / L.z;
+			float a = clamp(1.0 - d, 0.0, 1.0);
+			lit += a * a * L.w;
+		}
 	} else {
-		near = ivec2(all_bits(light_count), all_bits(window_count));
-	}
-	for (int m = near.x; m != 0; m &= m - 1) {      // lowest bit first: the same order, so the same sum
-		vec4 L = lights[bit_index(m & -m)];
-		float d = length(v_px - L.xy) / L.z;
-		float a = clamp(1.0 - d, 0.0, 1.0);
-		lit += a * a * L.w;
+		for (int i = 0; i < 32; i++) {
+			if (i >= light_count) break;
+			vec4 L = lights[i];
+			float d = length(v_px - L.xy) / L.z;
+			float a = clamp(1.0 - d, 0.0, 1.0);
+			lit += a * a * L.w;
+		}
 	}
 	lit = clamp(lit, 0.0, 1.0);
 	float emis = 0.0;
 	float halo = 0.0;
 	bool glow = dark >= 0.006;
 	bool boxed = false;                 // inside a box or its halo reach (which box does not matter)
-	if (glow) {
+	if (glow && window_count > 0) {
+		if (tiles_on == 0) near.y = all_bits(window_count);
 		float reach = 4.0 * win_px;
 		for (int m = near.y; m != 0; m &= m - 1) {
 			vec4 W = windows[bit_index(m & -m)];

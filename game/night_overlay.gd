@@ -52,6 +52,7 @@ const FLASH_ALPHA := 0.45           # lightning: white over the whole screen at 
 const MAX_WINDOWS := 24
 const TILES_X := 16                 # grade.gdshader's night tiles (the same numbers there, tests/test_night_tiles.gd)
 const TILES_Y := 9
+const PLAIN_LIGHTS := 8             # up to this many lights and no lit window (by day): no tiles, a plain loop is faster
 ## Past MAX_WINDOWS (a dense district) a box further out joins the kept box it grows least, if that adds at most
 ## WINDOW_JOIN times its own area (row and column neighbours; a far or diagonal one stays dark). See _join.
 const WINDOW_JOIN := 4.0
@@ -88,6 +89,7 @@ var _ship_found: Array[Vector4] = []   # pooled: the ships' lamps in view (LK7: 
 var _port_centre := Vector2.ZERO       # the screen centre _nearer_centre sorts by
 var _flash: ColorRect
 var _spans := PackedInt32Array()       # the tiles each light and box reaches, as last sent (_send_tiles)
+var _tiles_on := -1                    # tiles_on as last sent
 var tile_sends := 0                    # times the night tiles were sent (debug/tests)
 
 func setup(_world_root: Node2D, _mode: String = "") -> void:
@@ -240,13 +242,18 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 ## Tells the shader which lights and boxes reach which tile, only when that changed: a flickering light nearly always
 ## reaches the same tiles, so a still camera sends nothing.
 func _send_tiles(lights: Array, wins: Array, reach: float, vs: Vector2) -> void:
+	var on := 1 if not wins.is_empty() or lights.size() > PLAIN_LIGHTS else 0
+	if on != _tiles_on:
+		_tiles_on = on
+		mat.set_shader_parameter("tiles_on", on)
+	if on == 0:
+		return
 	var sp := tile_spans(lights, wins, reach, vs)
 	if sp == _spans and tile_sends > 0:
 		return
 	_spans = sp
 	tile_sends += 1
 	mat.set_shader_parameter("tile_mask", tile_masks(sp))
-	mat.set_shader_parameter("tiles_on", 1)
 
 ## The first and last tile column and row each light, then each box, can reach (x0, y0, x1, y1; x1 < x0 = none),
 ## and last how many of them are lights.
