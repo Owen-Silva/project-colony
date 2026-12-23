@@ -134,6 +134,7 @@ func _run() -> void:
 func _village() -> void:
 	var town: String = s.civs.sets[sid].name
 	check(_card().is_open() and _card().paper and _card().title.text == "You took %s" % town, "the paper comes by itself: %s" % _card().title.text)
+	check(_say("LootText").contains("Once loot reaches home, you have chosen to leave.") == (int(s.held_towns.asks[sid].loot) != 0), _say("LootText"))
 	await _shots("paper")
 	await _push("TownLater")
 	await _wait(0.6)
