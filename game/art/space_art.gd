@@ -44,13 +44,13 @@ const PIECES := {
 	"rocket": [Vector2i(3, 2), 0, ROCKET_O], "rocket.down": [Vector2i(3, 2), 0, ROCKET_O],
 	"flame.up": [Vector2i(0, 0), 4, Vector2i(68, 14)], "flame.down": [Vector2i(0, 0), 4, Vector2i(68, 14)],
 	"trail": [Vector2i(0, 0), 4, Vector2i(32, 32)],
-	"lander": [Vector2i(2, 2), 0, Vector2i(52, 98)], "lander.open": [Vector2i(2, 2), 0, Vector2i(52, 98)],
-	"lander.unload": [Vector2i(2, 2), 3, Vector2i(52, 98)],
+	"lander": [Vector2i(2, 2), 0, Vector2i(52, 102)], "lander.open": [Vector2i(2, 2), 0, Vector2i(52, 102)],
+	"lander.unload": [Vector2i(2, 2), 3, Vector2i(52, 102)],
 	"lander.flame": [Vector2i(0, 0), 4, Vector2i(32, 8)],
 	"kit": [Vector2i(2, 2), 0, Vector2i(38, 58)], "landpad": [Vector2i(3, 3), 0, Vector2i(56, 100)],
 	"home.a": [Vector2i(2, 2), 0, Vector2i(42, 88)], "home.b": [Vector2i(2, 2), 0, Vector2i(42, 88)],
 	"greenhouse": [Vector2i(3, 3), 0, Vector2i(56, 106)],
-	"drill.ice": [Vector2i(3, 3), 4, Vector2i(56, 134)], "drill.ore": [Vector2i(3, 3), 4, Vector2i(56, 134)],
+	"drill.ice": [Vector2i(3, 3), 4, Vector2i(62, 140)], "drill.ore": [Vector2i(3, 3), 4, Vector2i(62, 140)],
 	"store": [Vector2i(3, 3), 0, Vector2i(56, 100)],
 	"suit.settler.e": [Vector2i(0, 0), 6, People.ORIGIN], "suit.settler.w": [Vector2i(0, 0), 6, People.ORIGIN],
 	"suit.settler.s": [Vector2i(0, 0), 6, People.ORIGIN], "suit.settler.n": [Vector2i(0, 0), 6, People.ORIGIN],
@@ -292,15 +292,15 @@ static func make_shadow(b: String) -> Dictionary:
 			_sh_dome(sh, x, f + 1.0, 49.0, 24.0, 14, 84)
 			_sh_box(sh, 43, 69, o.y + 2, 10, 0, 28)
 		"drill.ice", "drill.ore":
-			_sh_disc(sh, 60.0, f - 20.0, 35.0, 16.0, 0)
-			_sh_disc(sh, 60.0, f - 20.0, 35.0, 16.0, 3)
+			_sh_disc(sh, 66.0, f - 20.0, 35.0, 16.0, 0)
+			_sh_disc(sh, 66.0, f - 20.0, 35.0, 16.0, 3)
 			for q: Array in [[-32, -11], [32, -11], [-20, -32], [20, -32]]:
-				_sh_rod(sh, Vector2(60.0 + q[0], f + q[1]), 0, Vector2(60.0, f - 20.0), 114, 4)
+				_sh_rod(sh, Vector2(66.0 + q[0], f + q[1]), 0, Vector2(66.0, f - 20.0), 114, 4)
 			for z in range(66, 90):
-				_sh_disc(sh, 60.0, f - 20.0, 11.0, 5.0, z)
-			_sh_box(sh, 2, 38, o.y + 1, 22, 0, 34)
+				_sh_disc(sh, 66.0, f - 20.0, 11.0, 5.0, z)
+			_sh_box(sh, 8, 44, o.y + 1, 22, 0, 34)
 			for z in 18:
-				_sh_disc(sh, 93.0, f - 6.0, 18.0 - z * 0.8, 7.0 - z * 0.3, z)
+				_sh_disc(sh, 99.0, f - 6.0, 18.0 - z * 0.8, 7.0 - z * 0.3, z)
 		"store":
 			var u := image(b).get_used_rect() if _images.has(b) else make(b).get_used_rect()
 			_sh_box(sh, u.position.x + 6, u.end.x - 2, o.y + 1, 40, 0, 40)
@@ -767,11 +767,14 @@ static func _pad(stage: int) -> Image:
 	B._stamp(im, tb)
 	# the flame trench runs to the front edge
 	var tr := B._lay(im)
-	Px.rect(tr, c.x - 15, c.y + 27, 30, 63 - 9, P.CONCRETE[4])
-	Px.rect(tr, c.x - 13, c.y + 27, 26, 63 - 9, P.INK_SOFT)
-	for y in range(c.y + 29, c.y + 80, 5):
+	Px.rect(tr, c.x - 15, c.y + 27, 30, 38, P.CONCRETE[4])
+	Px.rect(tr, c.x - 13, c.y + 27, 26, 27, P.INK_SOFT)
+	for y in range(c.y + 29, c.y + 52, 5):
 		Px.rect(tr, c.x - 13, y, 26, 2, STEEL[1])
 		Px.rect(tr, c.x - 13, y, 26, 1, STEEL[2])
+	Px.rect(tr, c.x - 15, c.y + 56, 30, 9, P.CONCRETE[2])     # its mouth in the front face
+	Px.rect(tr, c.x - 11, c.y + 57, 22, 7, P.INK)
+	Px.rect(tr, c.x - 11, c.y + 57, 22, 1, P.INK_SOFT)
 	B._stamp(im, tr)
 	# rests for the three fins
 	for q in [Vector2i(c.x - 54, c.y + 7), Vector2i(c.x + 54, c.y + 7), Vector2i(c.x, c.y + 12)]:
@@ -1047,7 +1050,7 @@ static func _fuel(i: int) -> Image:
 
 ## unload: -1 door shut, 0 ramp down, 1..3 crates coming off.
 static func _lander(unload: int) -> Image:
-	var im := Px.img(104, 106)
+	var im := Px.img(104, 110)
 	var o := origin("lander")
 	var cx := o.x
 	var fy := o.y
@@ -1363,7 +1366,7 @@ static func _dome() -> Image:
 
 ## The drill: a brass derrick over the hole, the motor head riding up and down, a cabin and a belt to the pile.
 static func _drill(i: int, ice: bool) -> Image:
-	var im := Px.img(112, 140)
+	var im := Px.img(112, 146)
 	var f := origin("drill.ice").y
 	var ore: Array = P.ICE if ice else P.STONE
 	var cx := 60
@@ -1447,7 +1450,9 @@ static func _drill(i: int, ice: bool) -> Image:
 	Px.rect(im, 23, f - 20, 8, 7, P.LIT)
 	Px.rect(im, 23, f - 20, 8, 2, P.LIT_HI)
 	B._outline(im, P.INK)
-	return im
+	var out := Px.img(120, 146)                       # the roof's eave and its outline need room on the left
+	Px.paste(out, im, 6, 0)
+	return out
 
 ## The store: a red ribbed half-round hall, its shutter half up, warm inside, crates in and out.
 static func _store() -> Image:
