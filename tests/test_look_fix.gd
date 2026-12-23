@@ -328,3 +328,21 @@ func scene_test_g5_advice_is_never_cut(t) -> void:
 	t.check(said.replace("\n", " ").contains("build shelters"), "and says what to do: '%s'" % said)
 	m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+# --- 6. Small ones -------------------------------------------------------------------------------------------------
+
+func test_g6_names_words_and_chart(t) -> void:
+	var Gov = load("res://ui/gov_screen.gd")
+	var rows := [{"id": 63, "name": "Research hut"}, {"id": 7, "name": "Farm"}, {"id": 9, "name": "Farm"}]
+	t.check(Gov.pub_name(rows, 63) == "Research hut" and Gov.pub_name(rows, 9) == "Farm #9", "a number only for two of a kind")
+	t.check(Gov.pub_staff_line("Research hut", 0, 1, 2) == "Research hut: staff set to 1 of 2", "the status line too")
+	var BC = load("res://ui/bldg_crew.gd")
+	t.check(BC.staff_words("Learning 0 Novice\n6 meals/day") == "new to Learning\n6 meals/day", BC.staff_words("Learning 0 Novice\n6 meals/day"))
+	t.check(BC.staff_words("Learning 10 Novice") == "Learning 10 Novice" and BC.staff_words("") == "", "others unchanged")
+	t.check(EUI.citizens_note().contains("about 5 per person"), EUI.citizens_note())
+	var ch = load("res://ui/econ/econ_chart.gd").new()
+	ch.set_data([[50000, 80000, 97000]], [Color.RED], {"zero": true})
+	t.check(ch._lo_v == 0, "a treasury never below 0 has a scale from 0, not %d" % ch._lo_v)
+	ch.set_data([[-500, 800]], [Color.RED], {"zero": true})
+	t.check(ch._lo_v < -500, "one that was still shows it (%d)" % ch._lo_v)
+	ch.free()

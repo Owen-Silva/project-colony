@@ -213,7 +213,7 @@ func show_building(sim, b: Dictionary) -> void:
 func _show_tails(sim, kind: String) -> void:
 	for aid in _tails:
 		var t: Label = _tails[aid]
-		var s := "   " + UiApi.staff_tail(sim, int(aid), kind).replace("\n", "\n   ")
+		var s := "   " + staff_words(UiApi.staff_tail(sim, int(aid), kind)).replace("\n", "\n   ")
 		if t.text != s:
 			t.text = s
 
@@ -493,3 +493,9 @@ func add_crew() -> void:
 	if bool(p.get("join", false)):
 		var cit = _cit_col(_sim).cit
 		toast.emit(JOINS + (JOINS_NO_PAY if int(cit.gov.crew_pay) <= 0 else ""))
+
+## look-fix: "Learning 0 Novice" says nothing: someone with no skill in the job yet is "new to Learning".
+static func staff_words(tail: String) -> String:
+	var first := tail.get_slice("\n", 0)
+	var at := first.find(" 0 ")
+	return tail if at < 0 else "new to " + first.substr(0, at) + tail.substr(first.length())

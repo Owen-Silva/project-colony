@@ -137,7 +137,7 @@ func _redraw() -> void:
 	if hi <= lo:
 		hi = lo + 1
 	var pad := maxi(1, (hi - lo) / 12)
-	if not opts.has("lo"):
+	if not opts.has("lo") and not (lo == 0 and bool(opts.get("zero", false))):   # look-fix: never below 0 when no figure is
 		lo -= pad
 	if not opts.has("hi"):
 		hi += pad

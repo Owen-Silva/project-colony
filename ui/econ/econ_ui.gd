@@ -236,7 +236,7 @@ static func style_text(style: String) -> String:
 
 ## One short line on what "citizens" are (how the economy counts your people); citizens_tip says more.
 static func citizens_note() -> String:
-	return "Citizens are how the economy counts your people: %d per person at the charter." % Colony.ECON_SCALE
+	return "Citizens are how the economy counts your people: about %d per person." % Colony.ECON_SCALE
 
 static func citizens_tip() -> String:
 	return ("The economy counts your people as citizens: %d for each person at the charter. Since then they move in and"
