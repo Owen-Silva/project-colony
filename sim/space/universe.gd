@@ -11,26 +11,34 @@ extends RefCounted
 ## Commands: the optional key `body` says whose command it is. No key = home, and nothing ever writes the key for home.
 ## "pause" and "speed" are always home's. The key is taken off when the command reaches its body.
 ##
-## NOT built yet: what a player has once, not once per planet. When a second colony can land (W3):
-## - research: the away Colony.tech becomes the home colony's own Tech object. Bodies step in id order, so both add to it
-##   in one fixed order. Only home's dictionary holds it; it is handed over again after every load.
-## - relations: Sim.relations likewise (each Sim keeps its own _rel_key and army tables, which follow from it).
-## - names, civs, colours, who is here: every Sim keeps its own Player list, in the same pid order, because commands name
-##   their player by pid. The roster commands (player_join, player_online, player_offline, player_names) reach home only
-##   today; an away body needs Sim.add_visitor / set_present / the names on the same turn.
+## What a player has once, not once per planet:
+## - his name, number, colour, online or not, difficulty and PvP: home's Sim holds them and every awake planet has a copy
+##   (the same numbers everywhere, because commands name their player by number). A sleeping planet gets them on waking.
+## - his hero: on ONE planet, or aboard a ship, or (offline) nowhere. `away` says where; home is the rule, so it only
+##   lists players who are not there.
+## - research: what one of his towns knows, all know (_share_research). Points, stores and prices stay with each town.
+## Orders from afar: his towns take the town's orders wherever his hero is; his hero's own need him there
+## (sim/space/order_table.gd, Sim.afar).
 
 const Sim = preload("res://sim/sim.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
+const OrderTable = preload("res://sim/space/order_table.gd")
+const Commands = preload("res://sim/commands.gd")
 
 const HOME := 0
 const HOME_ONLY := ["pause", "speed"]
+const EVERYWHERE := ["player_online", "player_offline", "player_names", "difficulty", "pvp"]   # each awake planet takes these
+const AWAY_PER_PLAYER := 1   # awake towns away from home one player may have
+const AWAY_PER_WORLD := 4    # and the whole game
 
 var home                 # body 0's Sim; bodies[HOME] is the same object
 var bodies := {}         # body id -> Sim
 var ids: Array = [HOME]  # the body ids, rising: every walk over the bodies uses this order
 var fleet = Ships.new()  # every ship of the game (sim/space/ship.gd); its ticks are this object's, never a planet's
+var away := {}           # pid -> [planet id, or minus the ship's id; online 1/0]: only players whose hero is not at home
+var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
 var _gal = null          # the galaxy, made from home's seed when first asked for: derived, never saved or hashed
 
 func _init(p_home = null) -> void:
@@ -48,6 +56,13 @@ static func home_of(w):
 func has_away() -> bool:
 	return ids.size() > 1
 
+## Something of this game is not in any planet's own state: a hero away, a ship.
+func has_state() -> bool:
+	return not away.is_empty() or not fleet.rows.is_empty() or fleet.next_id > 1
+
+func has_space() -> bool:
+	return ids.size() > 1 or has_state()
+
 ## The body this Sim is, -1 = none of them.
 func id_of(sim) -> int:
 	for id: int in ids:
@@ -64,6 +79,119 @@ func add_body(id: int, sim) -> void:
 	sim.day_time = home.day_time
 	_hook(id)
 	_follow()
+
+## Planet id as the galaxy describes it, on home's day and rules, with nobody on it: no hero, no town, no ship. It is
+## not in the game yet. The same id gives the same planet on every machine; null = nowhere to land.
+func make_body(id: int):
+	var b: Dictionary = gal().body(id)
+	if id == HOME or b.is_empty() or not bool(b.get("landable", false)):
+		return null
+	var c = home.rules_colony()
+	var lr: Dictionary = home.land_rules
+	var s = Sim.new()
+	s.new_planet(int(b.seed), (b.params as Dictionary).duplicate(true), {"difficulty": home.difficulty, "sun": home.sun_on,
+		"weather": home.weather_on, "day": home.day, "day_time": home.day_time,
+		"cit": c.cit_host != null if c != null else bool(lr.get("cit", false)),
+		"sandbox": c.sandbox if c != null else bool(lr.get("sandbox", false)),
+		"instant": c.instant_build if c != null else bool(lr.get("instant", false))})
+	return s
+
+## make_body(id) joins the game (or the planet that is there already). null = nowhere to land.
+func open_body(id: int):
+	if not bodies.has(id):
+		var s = make_body(id)
+		if s == null:
+			return null
+		add_body(id, s)
+		_catch_up_rules(s)
+		_roster()
+	return bodies[id]
+
+# --- Who is where --------------------------------------------------------------------------
+
+## The planet his hero is on, or minus the ship's id while he is aboard. An offline player's is where he comes back.
+func where(pid: int) -> int:
+	return int(away[pid][0]) if away.has(pid) else HOME
+
+func online(pid: int) -> bool:
+	if away.has(pid):
+		return int(away[pid][1]) != 0
+	var p = home.player(pid)
+	return p != null and p.present
+
+## His hero goes to `place` (a planet, or minus a ship's id). Taking him off one Sim and putting him on another is
+## Manifest's job; this only writes down where he is.
+func set_where(pid: int, place: int) -> void:
+	var on := online(pid)
+	if place == HOME:
+		away.erase(pid)
+	else:
+		away[pid] = [place, 1 if on else 0]
+
+## Every awake planet lists the same players under the same numbers. A planet that lacks one gets him: absent, his map
+## black. Home is the list.
+func _roster() -> void:
+	for id: int in ids:
+		var s = bodies[id]
+		if id == HOME or s.players.size() >= home.players.size():
+			continue
+		while s.players.size() < home.players.size():
+			var q = home.players[s.players.size()]
+			if s.add_absent(q.name, q.civ, q.color) == null:
+				break
+
+## A planet that has just been made or has slept: names, difficulty and PvP as home has them, and who is online.
+func _catch_up_rules(s) -> void:
+	for pid in mini(s.players.size(), home.players.size()):
+		var q = home.players[pid]
+		var p = s.players[pid]
+		p.name = q.name
+		p.civ = q.civ
+		p.color = q.color
+		if p.colony != null:
+			s.relations.set_presence(pid, online(pid), s.tick)
+			s.raids.set_presence(pid, online(pid), s.tick)
+	if s.difficulty != home.difficulty:
+		s.difficulty = home.difficulty
+		s._set_difficulty(home.difficulty)
+	if s.relations != null and home.relations != null and s.relations.pvp_setting != home.relations.pvp_setting:
+		s.relations.set_pvp(home.relations.pvp_setting, 0, s.tick)
+
+## Each planet knows which players are in the game but not on it: their towns there take orders (Sim.afar).
+func _sync_afar() -> void:
+	for id: int in ids:
+		var m := {}
+		for pid in home.players.size():
+			if where(pid) != id and online(pid):
+				m[pid] = true
+		bodies[id].afar = m
+
+## What one of a player's awake towns has researched, all of them know, on the same tick.
+func _share_research() -> void:
+	for pid in home.players.size():
+		var towns: Array = []
+		var seen: Array = []
+		for id: int in ids:
+			var p = bodies[id].player(pid)
+			if p != null and p.colony != null:
+				towns.append(p.colony.tech)
+				seen.append([p.colony.tech.get_instance_id(), p.colony.tech.done.size()])
+		if towns.size() < 2:
+			_known.erase(pid)
+			continue
+		if _known.get(pid) == seen:
+			continue
+		var all := {}
+		for t in towns:
+			for k: String in t.done:
+				all[k] = true
+		var names: Array = all.keys()
+		names.sort()
+		for t in towns:
+			for k: String in names:
+				if not t.done.has(k):
+					t.unlock(k)
+		_known[pid] = towns.map(func(t): return [t.get_instance_id(), t.done.size()])
 
 # --- Pause, speed, calendar ------------------------------------------------------------
 
@@ -98,23 +226,34 @@ func awake(_id: int) -> bool:
 
 ## One tick everywhere, in id order.
 func step() -> void:
-	home.step()
-	if ids.size() == 1:
+	if not has_space():
+		home.step()
 		return
-	_follow()
+	_sync_afar()
+	home.step()
+	_settle()
 	for id: int in ids:
 		if id != HOME and awake(id):
 			bodies[id].step()
+	_share_research()
 
 ## Commands that are due, with the tick standing still (paused, or a turn's start).
 func apply_due() -> void:
-	home.apply_due()
-	if ids.size() == 1:
+	if not has_space():
+		home.apply_due()
 		return
-	_follow()
+	_sync_afar()
+	home.apply_due()
+	_settle()
 	for id: int in ids:
 		if id != HOME:
 			bodies[id].apply_due()
+
+## Home has moved: the other planets take over its pause and speed, its new players and who is where.
+func _settle() -> void:
+	_follow()
+	_roster()
+	_sync_afar()
 
 # --- Commands ----------------------------------------------------------------------------
 
@@ -137,18 +276,38 @@ func send(id: int, cmd: Dictionary) -> void:
 	if home.net_out != null:
 		home.net_out.call(cmd)
 		return
+	if String(cmd.get("type", "")) in EVERYWHERE and has_space():
+		_tell_all(cmd)
+		return
 	var to := body_of(cmd)
 	if to >= 0:
 		bodies[to].enqueue_net(_bare(cmd))
 
 ## net/lockstep.gd: a command every machine agreed on. It lands on the next tick of the body it is for.
 func enqueue_net(cmd: Dictionary) -> void:
+	if String(cmd.get("type", "")) in EVERYWHERE and has_space():
+		_tell_all(cmd)
+		return
 	var to := body_of(cmd)
 	if to < 0:
 		return
 	cmd = _bare(cmd)
 	cmd["tick"] = bodies[to].tick
 	bodies[to].enqueue_net(cmd)
+
+## The host's word about a player or a rule goes to every awake planet. Coming online, a hero stands up on the one planet
+## he is on ("hero" false on the others): never on two, and on none while he is aboard.
+func _tell_all(cmd: Dictionary) -> void:
+	var ty := String(cmd.type)
+	var pid := int(cmd.get("pid", -1))
+	if away.has(pid) and ty != "player_names" and ty.begins_with("player_"):
+		away[pid][1] = 1 if ty == "player_online" else 0
+	for id: int in ids:
+		var c := _bare(cmd).duplicate()
+		if ty == "player_online" and where(pid) != id:
+			c["hero"] = false
+		c["tick"] = bodies[id].tick
+		bodies[id].enqueue_net(c)
 
 static func _bare(cmd: Dictionary) -> Dictionary:
 	if cmd.has("body"):
@@ -172,27 +331,60 @@ func _from_away(cmd: Dictionary, id: int) -> void:
 
 # --- Saves ---------------------------------------------------------------------------------
 
-## Home's own dictionary, plus "space" once there is an away planet: {"bodies": [[id, Sim.to_dict()], ...]} by id.
+## Home's own dictionary, plus "space" once the game has left home:
+##   bodies  [[id, Sim.to_dict()], ...] by id, the awake planets besides home
+##   away    [[pid, planet or minus ship, online 1/0], ...] by pid, optional
+##   fleet   Ships.to_dict(), optional
 func to_dict() -> Dictionary:
 	var d: Dictionary = home.to_dict()
-	if ids.size() > 1:
-		var away: Array = []
-		for id: int in ids:
-			if id != HOME:
-				away.append([id, bodies[id].to_dict()])
-		d["space"] = {"bodies": away}
+	if not has_space():
+		return d
+	var others: Array = []
+	for id: int in ids:
+		if id != HOME:
+			others.append([id, bodies[id].to_dict()])
+	var sp := {"bodies": others}
+	if not away.is_empty():
+		sp["away"] = _away_rows()
+	var f: Dictionary = fleet.to_dict()
+	if not f.is_empty():
+		sp["fleet"] = f
+	d["space"] = sp
 	return d
+
+func _away_rows() -> Array:
+	var out: Array = []
+	var pids: Array = away.keys()
+	pids.sort()
+	for pid: int in pids:
+		out.append([pid, int(away[pid][0]), int(away[pid][1])])
+	return out
+
+## What no planet's own hash covers, for net/lockstep.gd (its slice "w:space", only while has_state()).
+func canonical() -> Array:
+	return [_away_rows(), fleet.canonical()]
+
+func space_hash() -> int:
+	return hash(canonical())
 
 ## Fills home in place and makes the away planets new. SaveSystem.from_json has checked the shape first.
 func from_dict(d: Dictionary) -> void:
 	var out = home.net_out
 	bodies = {HOME: home}
 	ids = [HOME]
+	away = {}
+	fleet = Ships.new()
+	_known = {}
+	home.afar = {}
 	home.from_dict(d)
-	for e: Array in d.get("space", {}).get("bodies", []):
+	var sp: Dictionary = d.get("space", {})
+	for e: Array in sp.get("bodies", []):
 		var s = Sim.new()
 		s.from_dict(e[1])
 		bodies[int(e[0])] = s
+	for e: Array in sp.get("away", []):
+		away[int(e[0])] = [int(e[1]), int(e[2])]
+	fleet.from_dict(sp.get("fleet", {}))
 	ids = bodies.keys()
 	ids.sort()
 	set_net_out(out)
@@ -235,10 +427,6 @@ func _ship_row(r: Dictionary) -> Dictionary:
 		"pad": int(r.get("pad", 0)), "at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
 		"soldiers": Manifest.soldiers_in(l), "goods": goods, "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
 
-## The planet his hero is on, minus the ship's id while he is aboard. Stub: home.
-func where(_pid: int) -> int:
-	return HOME
-
 ## Stub: awake planets only.
 func planets_of(pid: int) -> Array:
 	return ids.filter(func(id): return bodies[id].player(pid) != null and bodies[id].player(pid).colony != null)
@@ -266,6 +454,18 @@ func good_spots(_to: int, _pid: int) -> Array:
 func news(_pid: int) -> Array:
 	return []
 
-## Stub.
-func can_order(_pid: int, _body: int, _type: String) -> String:
+## May he give this order to that planet now? "" = yes.
+func can_order(pid: int, body: int, type: String) -> String:
+	var kind := OrderTable.of(type)
+	if kind == "":
+		return "That is not an order you can give from another planet." if where(pid) != body else ""
+	var s = bodies.get(body)
+	if s == null and not asleep(body):
+		return "You have not been to %s yet." % body_name(body)
+	if kind == OrderTable.HERO:
+		if where(pid) < 0:
+			return "Your hero is on a ship."
+		return "" if where(pid) == body else "Your hero has to be on %s for that." % body_name(body)
+	if where(pid) != body and not planets_of(pid).has(body):
+		return "You have no town on %s." % body_name(body)
 	return ""
