@@ -84,17 +84,18 @@ static func planet(b: Dictionary, r: int) -> Texture2D:
 	return _keep(key, _planet_image(b, r))
 
 ## planet(b, r) will be asked for soon: a worker paints it (a big one takes a slow machine a tenth of a second). Asking
-## again is free, and puts a finished one away for planet().
-static func ahead(b: Dictionary, r: int) -> void:
+## again is free, and puts a finished one away for planet(). true = it is ready.
+static func ahead(b: Dictionary, r: int) -> bool:
 	var key := _planet_key(b, r)
 	if _cache.has(key):
-		return
+		return true
 	if _works.has(key):
 		if WorkerThreadPool.is_task_completed(_works[key].task):
 			_take(key)
-		return
+		return _cache.has(key)
 	var out := [null]
 	_works[key] = {"task": WorkerThreadPool.add_task(func(): out[0] = _planet_image(b, r)), "out": out}
+	return false
 
 static func _take(key: String) -> Texture2D:
 	var w: Dictionary = _works[key]

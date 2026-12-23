@@ -215,10 +215,10 @@ func show_flight(uni, r: Dictionary, free: bool, wait_s: float, landing := false
 	pick_btn.visible = there
 	card_pick.visible = there
 	var starts := not there and int(uni.tick) - int(r.start) < int(wait_s * 30.0)
-	if starts:                           # both planets are painted before the sky opens
-		for id: int in [int(r["from"]), int(r.to)]:
-			Art.ahead(_gal.body(id), BIG_R)
-			Art.ahead(_gal.body(id), SMALL_R)
+	if starts:                           # both planets are painted before the sky opens, one worker at a time: another
+		for i in 4:                      # one makes the new planet now
+			if not Art.ahead(_gal.body(int(r["from"] if i < 2 else r.to)), BIG_R if i % 2 == 0 else SMALL_R):
+				break
 	if int(r.id) != _shown and free and not landing and not starts:
 		_shown = int(r.id)
 		open()

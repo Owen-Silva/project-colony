@@ -139,11 +139,14 @@ func scene_test_space_flight_planets_ahead(t) -> void:
 	var r := {"id": 1, "name": "Ship", "phase": 1, "from": 0, "to": 1, "start": 0, "end": 3000}
 	Art._cache.clear()
 	var tries := 0
+	var most := 0
 	while tries < 400 and Art._cache.size() < 4:
 		f.show_flight(uni, r, true, 3.0)
+		most = maxi(most, Art._works.size())
 		OS.delay_msec(10)
 		tries += 1
 	t.check(not f.is_open() and Art._cache.size() == 4, "painted before the sky opens: %d of 4" % Art._cache.size())
+	t.check(most == 1, "one worker at a time: %d" % most)
 	uni.tick = 91
 	f.show_flight(uni, r, true, 3.0)
 	t.check(f.is_open() and Art._works.is_empty(), "then it opens, and nobody paints any more")
