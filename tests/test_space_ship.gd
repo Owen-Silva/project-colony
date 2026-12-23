@@ -16,6 +16,7 @@ const Galaxy = preload("res://sim/space/galaxy.gd")
 const Ship = preload("res://sim/space/ship.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Census = preload("res://sim/space/census.gd")
+const Families = preload("res://sim/families.gd")
 
 const TRIPS := 1000
 const RUN_ON := 3000
@@ -171,7 +172,12 @@ func test_refusals_and_founding(t) -> void:
 		t.check(Manifest.put(b, 0, load_, spot) == Manifest.E_FOUND and _hash(b) == hb, nm + ": goods must not found a town")
 		t.check(Manifest.put(b, 0, load_) == Manifest.E_PICK, nm + ": no pad yet")
 		t.check(Manifest.put(b, 3, load_, spot) == Manifest.E_FULL, nm + ": a gap in the players")
+		a.pack = {}
+		t.check(a.pack_add(5, 3) == 3 and a.pack_add(2, 4) == 4, nm + ": flour and food for the bag")
+		a._flush_hero()
+		before = Census.add(Census.add(Census.of_sim(a), Census.of_sim(b)), Census.of_load(load_))
 		t.check(Manifest.lift(a, 0, {"hero": true, "people": ids.slice(0, 5)}, load_) == "", nm + ": hero and people")
+		t.check(a.pack_count_for(5, 0) == 0 and a.pack_count_for(2, 0) == 0, nm + ": the bag went along")
 		t.check(not a.player(0).present, nm + ": the hero left")
 		t.check(Manifest.lift(a, 0, {"hero": true}, load_) == Manifest.E_HERO_ABOARD, nm + ": twice aboard")
 		t.check(Census.diff(before, Census.add(Census.add(Census.of_sim(a), Census.of_sim(b)), Census.of_load(load_))).is_empty(),
@@ -180,6 +186,7 @@ func test_refusals_and_founding(t) -> void:
 		t.check(why2 == "" and load_.is_empty(), "%s: landing: '%s', left %s" % [nm, why2, str(load_).left(80)])
 		var d := Census.diff(before, Census.add(Census.of_sim(a), Census.of_sim(b)))
 		t.check(d.is_empty(), "%s: the first landing: %s" % [nm, str(d)])
+		t.check(b.pack_count_for(5, 0) == 3 and b.pack_count_for(2, 0) == 4, "%s: the bag on the other side: %s" % [nm, str(b.pack)])
 		var cb = b.player(0).colony
 		t.check(cb != null and cb.agents.size() == 5 and b.player(0).present, nm + ": the second town")
 		_step(b, 400)
@@ -462,7 +469,7 @@ static func _supply(s, i: int, rng: RandomNumberGenerator) -> void:
 	for p in s.players:
 		var c = p.colony
 		if p.present and rng.randi_range(0, 7) == 0:
-			p.hero.pack[rng.randi_range(0, 6)] = rng.randi_range(1, 9)
+			p.hero.pack[Defs.RES_IDS[rng.randi_range(0, 6)]] = rng.randi_range(1, 9)
 			_sync_pack(s, p)
 		if c == null:
 			continue
@@ -554,9 +561,15 @@ func test_full_ship_late_game(t) -> void:
 	# and home again into the big town
 	var cb = b.player(0).colony
 	var l2 := {}
-	var back: Array = cb.agents.map(func(x): return int(x.id)).slice(1)
+	var stays := -1                          # one grown colonist keeps the new town
+	for x in cb.agents:
+		if stays < 0 and Families.can_work(x):
+			stays = int(x.id)
+	var back: Array = cb.agents.map(func(x): return int(x.id)).filter(func(i): return i != stays)
 	var sq2: Array = [] if cb.mil == null else [int(b.army.squad[cb.mil.sol.keys()[0]])]
-	t.check(Manifest.lift(b, 0, {"hero": true, "people": back, "squads": sq2}, l2) == "", "back aboard")
+	t.check(back.size() > 0, "nobody to take home")
+	why = Manifest.lift(b, 0, {"hero": true, "people": back, "squads": sq2}, l2)
+	t.check(why == "", "back aboard: '%s' %s" % [why, str(back)])
 	var at := _place(a, 0, l2, rng)
 	var t4 := Time.get_ticks_usec()
 	why = Manifest.put(a, 0, l2, at)

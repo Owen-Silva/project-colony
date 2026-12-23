@@ -101,7 +101,10 @@ static func of_sim(sim) -> Dictionary:
 			_n(d, "heroes", 1)
 			_n(d, "hero hp", int(p.hero.hp))
 		for r in p.hero.pack:                     # an absent hero's bag too: lift empties it
-			_good(d, int(r), int(p.hero.pack[r]))
+			if r is String and Defs.RES_IDS.has(r):
+				_good(d, Defs.RES_IDS.find(r), int(p.hero.pack[r]))
+			else:
+				_n(d, "unknown in a bag: %s" % str(r), int(p.hero.pack[r]))
 		if p.colony != null:
 			_town(d, sim, p.colony, int(p.pid))
 	return d

@@ -241,7 +241,10 @@ static func _lift_hero(sim, p) -> Dictionary:
 	var out := {"name": p.name, "civ": p.civ, "color": int(p.color)}
 	var was: int = sim._acting
 	sim._enter_player(p)
-	out.merge({"hp": sim.hero_hp, "cold": sim.hero_cold, "air": sim.hero_air, "pack": _pairs(sim.pack)})
+	var bag := {}                           # the bag names its goods ("flour"), a load numbers them
+	for k in sim.pack:
+		bag[Defs.RES_IDS.find(String(k))] = int(sim.pack[k])
+	out.merge({"hp": sim.hero_hp, "cold": sim.hero_cold, "air": sim.hero_air, "pack": _pairs(bag)})
 	sim.pack = {}
 	sim._enter_player(sim.players[was])
 	sim.set_present(p.pid, false)
@@ -470,7 +473,8 @@ static func _put_hero(sim, p, h: Dictionary, spot: Vector2i) -> void:
 	sim.hero_air = int(h.air)
 	var pack: Dictionary = sim.pack.duplicate()
 	for g in h.pack:
-		pack[int(g[0])] = int(pack.get(int(g[0]), 0)) + int(g[1])
+		var k: String = Defs.RES_IDS[int(g[0])]
+		pack[k] = int(pack.get(k, 0)) + int(g[1])
 	sim.pack = pack
 	sim._enter_player(sim.players[was])
 	sim._flush_hero()
