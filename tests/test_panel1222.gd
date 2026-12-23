@@ -213,7 +213,7 @@ static func _kinds() -> Array:
 	for d: Dictionary in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_ARMY, Defs.BUILDINGS_MODERN,
 			Defs.BUILDINGS_OUTPOST, Defs.BUILDINGS_JOBS, Defs.transport_rows()]:
 		for k in d:
-			if not out.has(k):
+			if not out.has(k) and not Defs.is_army_piece(k):   # walls and guns are not colony buildings
 				out.append(k)
 	return out
 
@@ -264,6 +264,7 @@ func _one_panel(t, hud, m, vp: Vector2i, kind: String, lv: int) -> Dictionary:
 	for i in 3:
 		m._process(0.3)
 		b["unreach"] = c.tick + 100000                # the red "can't reach" lines too: the tallest panel
+		c.tech.chartered = true                       # stage 4 open: the big steps can start, with their power warning
 		hc.show_building(s, int(b.id))
 		hud._settle(m)
 	var who := "%s %s level %d" % [vp, kind, lv]
