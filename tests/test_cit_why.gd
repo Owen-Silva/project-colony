@@ -28,7 +28,7 @@ func test_cit_why_plain_words(t) -> void:
 		return
 	# newest first; a "Day N" row before each day's lines
 	t.check(texts[0] == "Day 2" and texts[3] == "Day 1", "day rows: %s" % [texts])
-	t.check(texts[1] == "Elder #5 joins the works crew: the crew pays in food, and without that the family goes short of food. No other work paid.", "crew: %s" % texts[1])
+	t.check(texts[1] == "Elder #5 works for the town now: the town pays them, and without that the family goes short of food. No other work paid.", "crew: %s" % texts[1])
 	t.check(texts[2] == "Adult #2 works their forager: without them the family has 70% of its food. Worth much more than gathering food.", "work: %s" % texts[2])
 	t.check(texts[4] == "Finished its forager", "finished: %s" % texts[4])
 	t.check(texts[5] == "Adult #3 builds their forager: short of food. Worth far more than gathering logs.", "build: %s" % texts[5])

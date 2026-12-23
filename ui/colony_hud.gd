@@ -1533,9 +1533,9 @@ func show_building(sim, id: int) -> void:
 		and not charter.busy() and _hand == ""   # lane ui-words: not under "Sign it"; with a building in hand a click places
 	_upgrade_sim = sim
 	_show_upgrade(c, b)
-	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
+	_hint.text = "Hold left click to remove it. The goods go back into storage." if b.done else "Or hold left click on it to cancel."
 	if b.done and int(b.get("eo", 0)) > 0:
-		_hint.text = "Hold left click to remove (no refund: a company built it)"   # lane fix-1222: a closed company's
+		_hint.text = "Hold left click to remove it. A company built it, so only the goods inside come back."   # lane fix-1222: a closed company's
 	if b.done and Charter.locked_in(c, b):
 		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()

@@ -82,6 +82,8 @@ static func line(reasons: Array, i: int, card: Dictionary) -> Array:
 
 ## "work their forager" -> "works their forager" (kind ids -> lower-case display names).
 static func _does(act: String) -> String:
+	if act == "join the works crew":
+		return "works for the town now"   # panel-1222: plain words for the works crew
 	var a := _named(act)
 	for v in ["work", "gather", "build", "join", "keep"]:   # lane v021-J4: "keep their hired job at the sawmill"
 		if a.begins_with(v + " "):
@@ -90,6 +92,8 @@ static func _does(act: String) -> String:
 
 ## "gather food by hand" -> "gathering food" (the option it lost to; "by hand" is implied); "rest" -> "resting".
 static func _doing(act: String) -> String:
+	if act == "join the works crew":
+		return "working for the town"
 	var a := _named(act).trim_suffix(" by hand")
 	if a == "rest":
 		return "resting"
@@ -116,7 +120,7 @@ static func _compare(bv: int, sv: int, alt: String) -> String:
 static func _need(act: String, food: int, reasons: Array, i: int, card: Dictionary) -> String:
 	var a := _rx("act", "^(work their|build their|gather) (.+?)( by hand)?$").search(act)
 	if act == "join the works crew":
-		return "the crew pays in food" + (", and " + _food_need(food, "that") if food < 100 else "")   # paid in public meals
+		return "the town pays them" + (", and " + _food_need(food, "that") if food < 100 else "")   # paid in public meals
 	if a == null:
 		return _food_need(food)
 	var verb := a.get_string(1)
