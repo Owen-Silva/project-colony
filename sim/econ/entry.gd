@@ -118,6 +118,21 @@ func reset() -> void:
 	expanded = 0
 	no_site = 0
 	booked = 0
+	_st = 0
+	_clear_run()
+	_capx_d = -1
+	_cg = DE.good("constr")
+	if _sec_of.is_empty():
+		_sec_of = F.filled(DE.G, -1)
+		for si in ns:
+			var g := DE.good(String(DE.SECTORS[si].out))
+			if g >= 0 and _sec_of[g] < 0:
+				_sec_of[g] = si
+
+## The working numbers of a quarter (what to_dict saves under "run") back to nothing. They are not saved while no work
+## runs, so a new quarter must not start with the last one's: a game joined or loaded in between does not have them, and
+## the players' checksums would differ until the scan has replaced them (_cand, _ci, _done: until the expansion scan).
+func _clear_run() -> void:
 	_crew_px = 0
 	_in_units = PackedInt64Array()
 	_wtp = PackedInt64Array()
@@ -128,7 +143,6 @@ func reset() -> void:
 	_others = 0
 	_bk = 0
 	_bsi = -1
-	_st = 0
 	_left = PackedInt64Array()
 	_prod_n = PackedInt64Array()
 	_build_n = PackedInt64Array()
@@ -142,14 +156,6 @@ func reset() -> void:
 	_cand = PackedInt64Array()
 	_ci = 0
 	_done = 0
-	_capx_d = -1
-	_cg = DE.good("constr")
-	if _sec_of.is_empty():
-		_sec_of = F.filled(DE.G, -1)
-		for si in ns:
-			var g := DE.good(String(DE.SECTORS[si].out))
-			if g >= 0 and _sec_of[g] < 0:
-				_sec_of[g] = si
 
 ## Slot 5 at quarter end: starts the quarter's entry pipeline (its stages run in the next hours, hour()).
 func quarter(q: int) -> void:
@@ -162,6 +168,7 @@ func quarter(q: int) -> void:
 	while _st != 0:        # last quarter's pipeline still running (it ends hours after it starts): finish it first
 		_step(e)
 	last_q = q
+	_clear_run()
 	_st = 1
 
 ## Lane fs-econ-4 #3 (Owen: firms "open on charter day"): a citizens town's charter runs its first entry scan at once,
@@ -175,6 +182,7 @@ func quarter(q: int) -> void:
 func charter_round(e) -> void:
 	while _st != 0:
 		_step(e)
+	_clear_run()
 	_at_charter = true
 	_est = charter_unmet(e)
 	_scan(e)
@@ -939,7 +947,9 @@ func _site_building(e, fid: int):
 func to_dict() -> Dictionary:
 	var d := {"last_q": last_q, "gap": F.unpack(gap), "roi": F.unpack(roi), "blocked": F.unpack(blocked),
 		"hurdle": hurdle, "born": born, "bought": bought, "expanded": expanded, "no_site": no_site, "booked": booked}
-	if _st != 0:
+	if _st == 1:
+		d["run"] = {"st": 1}      # the scan is due: no numbers yet (_clear_run)
+	elif _st != 0:
 		d["run"] = {"st": _st, "left": F.unpack(_left), "prod_n": F.unpack(_prod_n), "build_n": F.unpack(_build_n),
 			"drv": F.unpack(_drv), "wmx": F.unpack(_wmx), "chosen": F.unpack(_chosen), "pool": _pool, "tax": _tax,
 			"ent": _ent, "guard": _guard, "in_units": F.unpack(_in_units), "crew_px": _crew_px, "cand": F.unpack(_cand),
@@ -963,6 +973,7 @@ func from_dict(d: Dictionary) -> void:
 	var r: Dictionary = d.get("run", {})
 	if not r.is_empty():
 		_st = int(r.get("st", 0))
+	if _st > 1:                       # (a save from before _clear_run has the last quarter's numbers at 1: dropped)
 		_left = F.pack(r.get("left", []), ns)
 		_prod_n = F.pack(r.get("prod_n", []), ns)
 		_build_n = F.pack(r.get("build_n", []), ns)
