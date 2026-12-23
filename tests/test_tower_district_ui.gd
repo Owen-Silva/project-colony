@@ -71,7 +71,8 @@ func test_district_panel_button_rule(t) -> void:
 		t.check(not LevelsPanel.state(c, b).paint, "%s: level 5 is not held back by it" % own)
 	var pub: Dictionary = LevelsPanel.state(c, _mill(c))         # the town's own factory: the same rule, the same button
 	t.check(pub.paint and String(pub.why) == "Can't upgrade: " + Levels.NO_DISTRICT, "a public mill is refused with a way out (%s)" % pub)
-	t.check("\n".join(pub.lines).contains(LevelsPanel.CROSS + " Inside a tower district"), "and it is on the list of needs: %s" % str(pub.lines))
+	var said := "\n".join(pub.lines)
+	t.check(not said.contains("tower district") and not said.contains("all ready"), "said once, in red, and never all ready: %s" % str(pub.lines))
 	var plant := _mill(c)
 	plant.kind = "coal_generator"
 	pub = LevelsPanel.state(c, plant)

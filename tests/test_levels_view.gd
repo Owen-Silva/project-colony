@@ -202,6 +202,9 @@ func test_levels_view_stats_match_sim(t) -> void:
 		for at in range(Levels.min_level(kind), Levels.max_level(kind)):
 			var lines: Array = LevelsPanel.stat_lines(kind, at, at + 1)
 			var fam := Levels.family(kind)
+			for l in lines:
+				var two: PackedStringArray = String(l).get_slice(" -> ", 0).split(" ")
+				t.check(two[two.size() - 1] != String(l).get_slice(" -> ", 1), "%s L%d: only what changes: %s" % [kind, at, l])
 			if fam == "homes":
 				t.check(lines.has("Beds %d -> %d" % [Levels.beds(kind, at), Levels.beds(kind, at + 1)]), "%s L%d beds" % [kind, at])
 			elif fam == "storage":
@@ -209,10 +212,10 @@ func test_levels_view_stats_match_sim(t) -> void:
 			elif fam != "power" and fam != "wind":
 				t.check(lines.has("Output x%d -> x%d" % [Levels.out_mult(kind, at), Levels.out_mult(kind, at + 1)]), "%s L%d output: %s" % [kind, at, str(lines)])
 			var g := Levels.power_gen(kind, at + 1)
-			if g > 0:
+			if g > 0 and g != Levels.power_gen(kind, at):
 				t.check(lines.has("Makes power %d -> %d" % [Levels.power_gen(kind, at), g]), "%s L%d power made: %s" % [kind, at, str(lines)])
 			var u := Levels.power_use(kind, at + 1)
-			if u > 0:
+			if u > 0 and u != Levels.power_use(kind, at):
 				t.check(lines.has("Uses power %d -> %d" % [Levels.power_use(kind, at), u]), "%s L%d power use: %s" % [kind, at, str(lines)])
 
 ## v024-carry play gate 49885789185: with the levels research live, describe() of a levels card named its kinds through

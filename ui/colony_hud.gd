@@ -2053,7 +2053,7 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		# ("no deposit" already has its own line above with the step)
 		if st == "target reached":
 			lines.append_array(target_lines(c, b))    # fs-int (d): say it stopped on purpose and when crew come back
-		else:
+		elif st != "no power" and st != "low power":     # the power line above says it already
 			lines.append("Status: " + st + (" - " + String(DEPOSIT_NEXT[st]) if st == "deposit used up" else ""))
 	return lines
 
