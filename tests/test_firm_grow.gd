@@ -342,14 +342,14 @@ func test_firm_grow_no_second_upgrade_by_the_state(t) -> void:
 ## The state's upgrade began after the company was picked to grow: the company waits.
 func test_firm_grow_no_second_upgrade_by_the_company(t) -> void:
 	for busy in [false, true]:
-		var r := _state_firm(43)
+		var r := _growing_firm(43)
 		var e = r[0].colony.econ
 		var fid: int = r[1]
 		t.check(r[2] != null, "a company's building")
 		if r[2] == null:
 			return
-		r[0].colony.instant_build = false
-		EL.new()._fund(e, fid, e.construction.expansion_cost(String(r[2].kind), 1, 2) * 3 + e.firms.reserve(fid))
+		r[2].own = 0
+		r[2].eo = DE.ACC_FIRM + fid
 		e.entry._left = PackedInt64Array()
 		e.entry._left.resize(DE.SECTORS.size())
 		e.entry._cand = PackedInt64Array([fid, e.firms.serial_of(fid)])
@@ -385,9 +385,10 @@ func test_firm_grow_a_level_already_built_is_free(t) -> void:
 		e.entry._ci = 0
 		e.entry._done = 0
 		e.sim = r[0]          # as in a step: the economy reaches the town's buildings
+		var open: bool = e.entry._grow_gate(e, fid, e.firms.kind[fid], int(e.firms.level[fid])) == 0
 		e.entry._exp_run(e)
 		e.sim = null
-		t.check(int(e.firms.level[fid]) == 2 and (int(e.firms.proj[fid]) >= 0) == (to == 3), "step to %d: level %d, project %d" % [to, int(e.firms.level[fid]), int(e.firms.proj[fid])])
+		t.check(int(e.firms.level[fid]) == 2 and (int(e.firms.proj[fid]) >= 0) == (to == 3 and open), "step to %d: level %d, project %d" % [to, int(e.firms.level[fid]), int(e.firms.proj[fid])])
 		if to == 2:
 			t.check(e.ledger.bal(acct) == cash and not r[2].has("eup"), "nothing paid, nothing built")
 
@@ -554,3 +555,31 @@ func test_firm_grow_room_lost_half_way(t) -> void:
 		t.check(LG.Levels.lv(b) == lv and int(fm.level[fid]) == lv, "room %s: building level %d, company level %d" % [room, LG.Levels.lv(b), int(fm.level[fid])])
 		t.check(int(fm.proj[fid]) < 0 and not b.has("eup") and fm.status[fid] == DE.FS_ACTIVE, "and it is free to try again")
 		t.check(String(p.state) == ("done" if room else "cancelled"), "the job: %s" % p.state)
+
+## The scan picked the company, then the town changed before its start hour: any rule of the gate that refuses now stops
+## it before it borrows or pays, and the news says why when there is a story for it.
+func test_firm_grow_the_gate_is_asked_again(t) -> void:
+	for how in ["land", "burning"]:
+		var r := _growing_firm(43)
+		t.check(r[2] != null, "a company that may grow")
+		if r[2] == null:
+			return
+		var s = r[0]
+		var b: Dictionary = r[2]
+		var e = s.colony.econ
+		var fid: int = r[1]
+		if how == "land":
+			e.market.short_bp.fill(0)
+			_staffed(e.firms, fid, 0)
+			var d: Dictionary = LG.desirability(s.colony, b)
+			t.check(int(d.score) < int(d.need), "its land value fell: %d of %d" % [int(d.score), int(d.need)])
+		else:
+			b.fire = 5
+		var cash: int = e.ledger.bal(DE.ACC_FIRM + fid)
+		var jobs: int = e.construction.projects.size()
+		var s0: int = e.news.seq()
+		_start_hour(s, fid)
+		t.check(int(e.firms.proj[fid]) < 0 and not b.has("eup") and e.construction.projects.size() == jobs, "%s: nothing starts" % how)
+		t.check(e.ledger.bal(DE.ACC_FIRM + fid) == cash, "%s: nothing is paid or borrowed" % how)
+		var got: Array = e.news.since(s0)
+		t.check(got.size() == (1 if how == "land" else 0) and (got.is_empty() or String(got[0].text).contains("its land value is too low")), "%s: the news: %s" % [how, str(got)])

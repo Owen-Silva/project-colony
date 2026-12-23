@@ -714,7 +714,8 @@ func _held_news(e, fid: int, si: int, cause: int, lv: int) -> void:
 	e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cause, mag, a, lv)
 
 ## The candidates start over the hours after the scan, and each start takes some of the grid's spare power: true (and
-## the news says so) when none is left for this one, so it waits for the next quarter.
+## the news says so) when none is left for this one, so it waits for the next quarter. (_exp_run asks only this of a
+## company whose building is at the next level already; a real upgrade must pass the whole gate.)
 func _power_gone(e, fid: int, si: int, lv: int) -> bool:
 	if _grow_gate(e, fid, si, lv) != DE.Cause.NO_POWER:
 		return false
@@ -872,11 +873,20 @@ func _exp_run(e) -> void:
 		var b = _site_building(e, fid)
 		# firm-grow: somebody else's upgrade of its building began after the scan (the scan itself passes those over:
 		# LevelsGrowth._block): the company does not start a second one.
-		if _power_gone(e, fid, si, lv) or (b != null and b.has("up")):
+		if b != null and b.has("up"):
 			continue
 		if b != null and Levels.lv(b) > lv:     # its building is that big already: nothing to build, nothing to pay
+			if _power_gone(e, fid, si, lv):
+				continue
 			fm.raise_level(fid, lv + 1)
 			_left[si] -= fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
+			continue
+		# firm-grow-2: the town went on since the scan (a road or a district erased, a service closed, the ground built
+		# up): every rule of the gate is asked again before the company borrows or pays, and the news says which refused.
+		var gz: int = _grow_gate(e, fid, si, lv)
+		if gz != 0:
+			if gz > 0:
+				_held_news(e, fid, si, gz, lv)
 			continue
 		var kind_s := String(DE.SECTORS[si].kind)
 		var capex: int = maxi(1, e.construction.expansion_cost(kind_s, lv, lv + 1))
