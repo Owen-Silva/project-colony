@@ -318,3 +318,42 @@ func test_planet_rules_toxic_save_and_ship(t) -> void:
 	t.check(u.bodies[id].players[1].hero.air == 0, "back to a full breath at his ship (%d)" % u.bodies[id].players[1].hero.air)
 	t.check(v.state_hash() == u.state_hash(), "the loaded game plays on the same")
 	print("PLANETRULES toxic digest=%d" % s.state_hash())
+
+# --- Weather ---------------------------------------------------------------------------------------------------------
+
+const Weather = preload("res://sim/weather.gd")
+const WD = preload("res://sim/weather_defs.gd")
+
+## Every weather system born in 40 epochs, by its birth (epoch, cell): the numbers Weather keeps for it.
+static func _storms(s) -> Dictionary:
+	var out := {}
+	for e in range(10, 50):
+		for c in WD.GEN_COLS * WD.GEN_ROWS:
+			var row := PackedInt32Array()
+			Weather._spawn(s, s.seed, e, c, 0, row)
+			if not row.is_empty():
+				out[Vector2i(e, c)] = row
+	return out
+
+func test_planet_rules_weather(t) -> void:
+	var plain := _storms(_planet(_mods(), 4242, {"weather": true}))
+	var calm := _storms(_planet(_mods(0, 0, PlanetRules.CALM), 4242, {"weather": true}))
+	var stormy := _storms(_planet(_mods(0, 0, PlanetRules.STORMY), 4242, {"weather": true}))
+	print("PLANETRULES storms plain=%d calm=%d stormy=%d" % [plain.size(), calm.size(), stormy.size()])
+	t.check(plain.size() > 300, "enough storms to count (%d)" % plain.size())
+	t.check(absi(calm.size() * 100 / plain.size() - 33) <= 5, "calm: about a third of the storms (%d of %d)" % [calm.size(), plain.size()])
+	t.check(absi(stormy.size() * 100 / plain.size() - 200) <= 15, "stormy: about double (%d of %d)" % [stormy.size(), plain.size()])
+	var other := calm.keys().filter(func(k): return calm[k] != plain.get(k)) + plain.keys().filter(func(k): return plain[k] != stormy.get(k))
+	t.check(other.is_empty(), "the same storm is as long, as big and as strong everywhere (%d differ)" % other.size())
+
+## Off (every new world today): the weather setting changes nothing at all.
+func test_planet_rules_weather_off(t) -> void:
+	var h := []
+	for w in 3:
+		var s := _planet(_mods(0, 0, w))
+		t.check(not s.weather_on, "weather is off for new worlds")
+		s.set_present(0, true)
+		for i in 300:
+			s.step()
+		h.append([s.storm_t, s.storm_next, s.rng.state if "state" in s.rng else 0])
+	t.check(h[0] == h[1] and h[0] == h[2], "with weather off all three are the same (%s)" % [h])
