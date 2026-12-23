@@ -1099,7 +1099,19 @@ func first_card(stage: String) -> void:
 		return
 	var bad: Array = []
 	var marks := ""
+	# words-1222: one step left (or none) = one small line: only the open step's own text, or "... done"
+	var open := range(rows.size()).filter(func(i): return not (bool(rows[i][1]) or gu._first_done.has(i)))
+	var line: bool = pan.name == "FirstSteps" and open.size() <= 1
+	if line and open.is_empty():
+		var ft = pan.find_child("FirstTitle", true, false)
+		if ft == null or not String(ft.text).ends_with("done"):
+			bad.append("no 'done' line")
 	for i in rows.size():
+		if line:
+			var ol = pan.find_child("First%d" % i, true, false)
+			if (ol != null) != open.has(i) or ol != null and not String(ol.text).replace("\n", " ").contains(String(rows[i][0]).get_slice(", ", 0)):
+				bad.append("%d one line '%s'" % [i, _short(String(ol.text)) if ol != null else "none"])
+			continue
 		var l = pan.find_child("First%d" % i, true, false)
 		var t: String = String(l.text).replace("\n", " ") if l != null else ""
 		var ticked: bool = bool(rows[i][1]) or gu._first_done.has(i)

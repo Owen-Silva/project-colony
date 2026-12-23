@@ -34,6 +34,7 @@ class FakeColony:
 	var tech := FakeTech.new()
 	var buildings: Array = []
 	var produced := Defs.zeros()
+	var stock := Defs.zeros()
 	var beds := 0
 	func housing_capacity() -> int:
 		return beds
@@ -47,6 +48,7 @@ static func _fake(t: int) -> FakeColony:
 		c.beds = 4
 	if t >= 3:
 		c.tech.done["surveying"] = true
+		c.stock[Defs.Res.IRON] = 5   # words-1222: the iron goals wait for the first iron
 	return c
 
 # ---- real sims ----
