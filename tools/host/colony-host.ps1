@@ -214,7 +214,9 @@ function Start-Host {
                     if ($n % 10 -eq 0) { Limit-Log $log; Limit-Log $err }
                     if (-not $told) {
                         $ready = Last-Line $log 'COLONY SERVER READY'
-                        if ($ready -match 'code=(\S+)') { $told = $true; Say "The server is up. Invite code: $($Matches[1])" }
+                        if ($ready -match 'code=(\S+)') { $told = $true; Say "The server is up. Invite code: $($Matches[1])"
+                            # (the game shares this window's console, so Windows ends it together with the window)
+                            if (-not $Unattended) { Write-Host 'Leave this window open: closing it stops the server without saving. To stop, use Stop Server.cmd.' } }
                     }
                 }
                 $p.WaitForExit()

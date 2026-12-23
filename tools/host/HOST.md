@@ -19,14 +19,11 @@ It takes about 10 minutes to set up.
 2. Double-click **Start Server.cmd**. The first time it asks for the game file (drag `ProjectColony.exe` onto the
    window), which world to run, and the address friends join through: the public hostname of your tunnel, like
    `play.example.org`. No tunnel yet? Press Enter, and set it later with **Change Game Or World.cmd**.
-3. Wait for `The server is up. Invite code: XXXX-XXXX`. That is it. Leave the window open.
+3. Wait for `The server is up. Invite code: XXXX-XXXX`. That is it. Leave the window open: closing it stops the server.
 4. Optional: double-click **Start With Windows.cmd** and say yes. From the next restart the server starts by itself about
    half a minute after the PC turns on, even before anyone signs in. No window shows then: use **Status.cmd**.
 
 If the game crashes, the server starts again by itself in a few seconds.
-
-Closed the window by mistake? The server keeps running, but nothing starts it again after
-a crash and the PC may go to sleep. Double-click **Start Server.cmd** again: it finds the running server and looks after it.
 
 ## Let friends reach it
 
@@ -62,8 +59,9 @@ are the admin and need no code.
 | See if it runs, the code, the backups | Status.cmd |
 | Run another world | Stop Server.cmd, then Change Game Or World.cmd |
 
-Always stop it with Stop Server.cmd, or **Stop server & Leave** in the game's pause menu. Pulling the plug can lose
-up to 3 minutes.
+Always stop it with Stop Server.cmd, or **Stop server & Leave** in the game's pause menu. Closing its window
+or pulling the plug also ends it, but without saving: up to 3 minutes are lost. Double-click **Start Server.cmd** and it
+goes on from the last save.
 
 ## Go back to a backup
 

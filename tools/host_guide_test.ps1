@@ -142,10 +142,11 @@ $x = if ($in) { Close-Window $in.ProcessId } else { 'no cmd.exe in the window' }
 $kept = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'colony-host\.ps1' }).Count
 $left = @(Servers).Count; $slog = Get-ChildItem (Join-Path $Kit 'logs') -Filter 'server-*.log' | Where-Object Name -notlike '*.err.log' | Sort-Object LastWriteTime | Select-Object -Last 1
 Step 'the X closes the window' ($up -and $in -and $p.HasExited -and $kept -eq 0) "server up before=$up window gone=$($p.HasExited) $x kit scripts left=$kept"
-Step 'and the server keeps running without it' ($left -eq 1)
+Step 'and that ends the server too, as the guide says' ($left -eq 0)
 Note "servers left=$left; server log ends: $((Get-Content $slog.FullName -Tail 2) -join ' / ')"
 $s = Click 'Status.cmd'; Note "Status then says: $(($s -split "`n")[0..2] -join ' / ')"
-$w = Open-Cmd 'Start Server.cmd' @(); Step 'Start Server after that finds it and looks after it' ((Wait-Screen $w 'The server is already running \(process \d+\)\. Watching it' 120) -and @(Servers).Count -eq 1) (Screen $w)
+$w = Open-Cmd 'Start Server.cmd' @(); Step 'Start Server goes on from the last save' ((Wait-Screen $w 'The server is up' 120) -and @(Servers).Count -eq 1) (Screen $w)
+$r = Friend $Repo 1 '' @('--ver=0.2.11'); Step 'the first friend is in their colony after the X' (Same $r $ana) $r
 $s = Click 'Stop Server.cmd' @() 90; Step 'and Stop Server' ($s -match 'The world is saved' -and @(Servers).Count -eq 0) $s
 Stop-Any
 
