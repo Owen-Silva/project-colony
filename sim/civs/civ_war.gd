@@ -452,6 +452,8 @@ func _step_muster(sim, r: Dictionary, c, over: bool, t: int) -> void:
 		return
 	if _raided(sim, pid):
 		_put_off(sim, r, sim.raids.colony_field(pid, Raids.K_LAST_RAID) + DAY, t)
+	if int(r.paper) == 0 and t < int(r.launch_tick):   # another paper lay on the desk: ask as soon as it is off it
+		_demand(sim, r, t)
 	if t < int(r.launch_tick) or _anger(sim, int(r.cid), pid) < 2:
 		return
 	if _hungry(c) or not _open(sim, pid):

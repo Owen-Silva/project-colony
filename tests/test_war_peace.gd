@@ -753,3 +753,26 @@ func test_peace_two_wars_own_count(t) -> void:
 	s.tick = (s.tick / 300 + 1) * 300
 	war._scan(s, s.tick)
 	t.check(war.tolls.is_empty(), "a war that is over leaves nothing: %s" % war.tolls)
+
+## A civ that arms while a paper lies on the desk writes its demand as soon as the desk is clear, once.
+func test_peace_demand_after_another_paper(t) -> void:
+	var w := TW._world(t)
+	var s = w[0]
+	var cid: int = w[1]
+	if s == null:
+		return
+	TW._anger(s, cid)
+	var d: Dictionary = s.diplo._write(cid, 0, 1, "offered", s.tick, s.tick + 6 * DAY, [[Diplo.TRADE, 0, 10, -1]], 10, 0, "", {})
+	s.diplo._after(s, s.tick)
+	t.check(TW._go(t, s, s.tick + 3 * DAY, cid, St.MUSTER), "arms")
+	TW._go(t, s, s.tick + 600)
+	t.check(s.civ_war.demand_of(s, cid, 0).is_empty() and String(d.state) == "offered", "one paper at a time")
+	s.diplo.apply(s, 0, Commands.diplo_decline(s.tick, int(d.id)))
+	TW._go(t, s, s.tick + 60)
+	var n: Dictionary = s.civ_war.demand_of(s, cid, 0)
+	t.check(not n.is_empty() and int(n.get("at", 0)) == int(s.civ_war.rows[cid].launch_tick) and TW._news(s, " demands: ") == 1, "the demand is there: %s" % n)
+	if n.is_empty():
+		return
+	s.diplo.apply(s, 0, Commands.diplo_decline(s.tick, int(n.id)))
+	TW._go(t, s, s.tick + 600)
+	t.check(s.diplo.open_paper(cid, 0).is_empty() and TW._news(s, " demands: ") == 1, "turned down: not asked again")
