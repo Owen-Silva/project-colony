@@ -73,6 +73,10 @@ const CMD_BURST := 4096
 # So one bundle holds at most BYTES_BURST per player, and always fits the send buffer (Session.WS_BUNDLES).
 const BYTES_PER_TURN := 8192
 const BYTES_BURST := 524288
+# Lane fix-1222: lists inside lists in one command. Godot reads JSON to a fixed depth, and a bundle holds a command two
+# levels deeper than the message it came in: one at the limit parsed here and then made the whole turn unreadable, for
+# the host and every client. A real command goes 3 deep (a letter's route: command, list, point).
+const CMD_DEPTH_MAX := 16
 const HASH_EVERY := 90            # turns (3 s) between state-hash checkpoints
 const MAX_TURNS_PER_FRAME := 12
 const CATCH_UP := 1               # a client more than this many bundles behind runs them without waiting for the clock
@@ -344,9 +348,13 @@ func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
 		return []
 	var out: Array = []
 	var over := 0
+	var deep := 0
 	for c in cmds:
 		if typeof(c) != TYPE_DICTIONARY or not (c.get("type") is String):
 			continue                             # (a type that is no text would stop _build_bundle half way)
+		if _too_deep(c):
+			deep += 1
+			continue
 		if credit > 0:
 			credit -= 1
 			out.append(c)
@@ -355,7 +363,23 @@ func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
 	_cmd_credit[slot] = [credit, turn, room - bytes]
 	if over > 0:
 		input_refused.emit(slot, "%d commands over the limit" % over)
+	if deep > 0:
+		input_refused.emit(slot, "%d commands nested too deep" % deep)
 	return out
+
+## A command with more than CMD_DEPTH_MAX dictionaries and lists inside each other (itself the first). Level by level, no recursion.
+static func _too_deep(cmd: Dictionary) -> bool:
+	var level: Array = [cmd]
+	for i in CMD_DEPTH_MAX:
+		var below: Array = []
+		for e in level:
+			for v in (e.values() if e is Dictionary else e):
+				if v is Dictionary or v is Array:
+					below.append(v)
+		if below.is_empty():
+			return false
+		level = below
+	return true
 
 ## A joiner (validated by the session) playing colony `pid`. It is listed in the next bundle ("j") with its SYS
 ## command: player_join for a new colony (pid -1 = the next free one; tests pass no civ name), player_online for a
