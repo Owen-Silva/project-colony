@@ -25,6 +25,7 @@ $Worlds = Join-Path $env:APPDATA 'Godot\app_userdata\Project Colony\worlds'
 $TaskName = 'Project Colony Server'
 $KeepLogs = 20
 $MaxLog = 64MB       # disk space one log may take while the server runs (Limit-Log)
+$LowDisk = 200       # MB left on the world's disk: under that the host is warned
 
 function Say([string]$text) {
     $line = '{0}  {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $text
@@ -180,6 +181,13 @@ function Not-Saved($c) {
     return "Stopped, but the world was NOT saved. $when Is the disk full? Make room on it before you start the server again."
 }
 
+# '' or what to do about a disk with hardly any room left: on a full one the world can not be saved.
+function Low-Disk {
+    try { $d = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Worlds)); $mb = [int][Math]::Floor($d.AvailableFreeSpace / 1MB) } catch { return '' }
+    if ($mb -ge $LowDisk) { return '' }
+    return "The disk $($d.Name) is almost full: $mb MB left. Delete something big, or the world can not be saved."
+}
+
 function Newest-Log {
     $f = Get-ChildItem $LogDir -Filter 'server-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.err.log' } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -221,9 +229,11 @@ function Start-Host {
                 [void]$p.Handle     # (without this Windows PowerShell forgets the exit code)
                 $told = $false
                 $n = 0
+                $low = $false
                 while (-not $p.WaitForExit(1000)) {
                     $n++
                     if ($n % 10 -eq 0) { Limit-Log $log; Limit-Log $err }
+                    if ($n % 10 -eq 1) { $full = Low-Disk; if ($full -and -not $low) { Say $full }; $low = [bool]$full }
                     if (-not $told) {
                         $ready = Last-Line $log 'COLONY SERVER READY'
                         if ($ready -match 'code=(\S+)') { $told = $true; Say "The server is up. Invite code: $($Matches[1])"
@@ -291,6 +301,10 @@ function Show-Status {
     $b = Get-Backups $c
     Write-Host "World: $($c.world)"
     Write-Host "Address: $(if ($c.address) { $c.address } else { 'none set' })"
+    $f = Get-Item -LiteralPath (Join-Path (Join-Path $Worlds $c.world) 'world.json') -ErrorAction SilentlyContinue
+    if ($f) { Write-Host ('Last saved: {0:yyyy-MM-dd HH:mm}' -f $f.LastWriteTime) }
+    $full = Low-Disk
+    if ($full) { Write-Host $full }
     $old = Last-Line (Newest-Log) 'still on an old player key'
     if ($old) { Write-Host ('At the last start, ' + ($old -replace '^Project Colony server: ', '')) }
     Write-Host "Backups: $($b.Count)"
