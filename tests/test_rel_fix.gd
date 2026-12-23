@@ -20,6 +20,9 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const Siege = preload("res://sim/civs/civ_siege.gd")
 const Growth = preload("res://sim/levels_growth.gd")
 const BuildDock = preload("res://ui/build_dock.gd")
+const CivMoneyTest = preload("res://tests/test_civ_money.gd")
+const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const Exchange = preload("res://sim/econ/exchange.gd")
 const R = Defs.Res
 
 const FIRM := 48 + 1            # a company's account (DE.ACC_FIRM + its number)
@@ -368,3 +371,54 @@ func _dock_is_true(t, dock, c, what: String) -> void:
 			t.check(shown.to_lower() == why.to_lower(), "%s, %s level %d: '%s', the sim says '%s'" % [what, pr[0], int(pr[1]), shown, why])
 			seen += 1
 	t.check(seen > 0, "%s: levels to look at" % what)
+
+# --- 7, 8: the exchange page, companies and money of others -----------------------------------------------------------
+
+## The page over an economy that has met two civilizations. Returns [screen, page, econ, world, the money test's helpers].
+func _abroad(t) -> Array:
+	var m = CivMoneyTest.new()
+	var r: Array = m._world()
+	r[1].trade.ids = [0, 1]
+	m._days(r[0], r[1], 0, 8)
+	var live = CivMoneyTest.LiveSim.new()
+	live.colony.econ = r[0]
+	var scr = EconScreen.new()
+	t.root.add_child(scr)
+	scr.open(live)
+	scr.show_page("exchange")
+	scr._poll()
+	return [scr, scr.pages.exchange, r[0], r[1], m]
+
+## 50 shares are left to buy, then 50 are left to sell: less than one press of the stepper, and both can be traded.
+func scene_test_rel_fix_last_part_lot_abroad(t) -> void:
+	var a := _abroad(t)
+	var scr = a[0]
+	var pg = a[1]
+	var e = a[2]
+	var row: Dictionary = a[4]._row(e, 1)
+	(pg.tab_btns.abroad as Button).pressed.emit()
+	(pg.abroad_rows[int(row.fid)].btn as Button).pressed.emit()
+	for buy in [true, false]:
+		row["gov_shares"] = (Exchange.foreign_left(row) + int(row.gov_shares) - 50) if buy else 50
+		e._snap_dirty = true
+		scr._poll()
+		pg.share_step.set_value(100)
+		pg._trade_state()
+		var btn: Button = pg.buy_btn if buy else pg.sell_btn
+		var what := "buy" if buy else "sell"
+		var money: String = pg.money(50 * int(row.ask if buy else row.bid))
+		t.check(not btn.disabled, "%s: the last 50 can go" % what)
+		t.check(btn.tooltip_text.contains(" 50 shares") and btn.tooltip_text.contains(money), "%s: it names 50 shares for %s: %s" % [what, money, btn.tooltip_text])
+		t.check(pg.d_hint.text.contains("%s 50 for " % what) or pg.d_hint.text.contains("%s 50 for " % what.capitalize()), "%s: the line says 50: %s" % [what, pg.d_hint.text])
+		scr.sent.clear()
+		var had: int = e.ledger.bal(DE.ACC_GOV)
+		btn.pressed.emit()
+		t.check(scr.sent.size() == 1 and int(scr.sent[0].n) == 50, "%s: one command for 50: %s" % [what, scr.sent])
+		if scr.sent.size() == 1:
+			t.check(e.apply_command(scr.sent[0], a[3]) == "", "%s: the sim takes it" % what)
+		t.check(absi(e.ledger.bal(DE.ACC_GOV) - had) == 50 * int(row.ask if buy else row.bid), "%s: for that money" % what)
+		scr._poll()
+		pg._trade_state()
+		t.check((Exchange.foreign_left(row) if buy else int(row.gov_shares)) == 0 and btn.disabled, "%s: none left, the button rests" % what)
+	t.root.remove_child(scr)
+	scr.free()
