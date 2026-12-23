@@ -261,7 +261,7 @@ func over_the_cap() -> void:
 	await qa.cmd_set(false)
 
 ## A works raised to L6 whose next level is held back by the district rule.
-func _works():
+func _works() -> Dictionary:
 	c.tech.sandbox = true
 	for b in c.buildings.duplicate():
 		if Growth._homes_like(String(b.kind)) or not Levels.valid_level(String(b.kind), 7) or not b.done:
@@ -279,13 +279,13 @@ func _works():
 		b["own"] = own
 		if Levels.lv(b) == 6 and String(Growth.desirability(c, b).block) == "no_district":
 			return b
-	return null
+	return {}
 
 func panel() -> void:
 	s.paused = true
-	var b = _works()
-	check(b != null, "a works at L6", "held back by no_district", str(b.kind) if b != null else "none")
-	if b == null:
+	var b: Dictionary = _works()
+	check(not b.is_empty(), "a works at L6", "held back by no_district", str(b.get("kind", "none")))
+	if b.is_empty():
 		return
 	var mid := Vector2i(int(b.x) + int(b.w) / 2, int(b.y) + int(b.h) / 2)
 	var firm: bool = int(b.get("own", 0)) == 0

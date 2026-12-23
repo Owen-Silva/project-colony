@@ -11,12 +11,19 @@ const AreaStyle = preload("res://game/area_style.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")
 const MeView = preload("res://game/me_view.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
+const Sim = preload("res://sim/sim.gd")
 const DT := 1.0 / 60.0
 
 var h := CM.new()
 
 func _paint(c, r: Rect2i, on := true) -> String:
 	return c.econ.zoning.paint_district(r.position.x, r.position.y, r.end.x - 1, r.end.y - 1, on)
+
+## Every technology with every stage open, as in a sandbox world: level 6 and 7 belong to stages 6 and 8, which a normal
+## world does not open yet (Tech.STAGE_OPEN_MAX).
+func _all_tech(c) -> void:
+	c.tech.sandbox = true
+	c.tech.unlock_all(true)
 
 # --- Show / hide ------------------------------------------------------------------------------------------
 
@@ -33,11 +40,18 @@ func test_district_tool_open_rule(t) -> void:
 	t.check(not DistrictLayer.open_for(null), "no colony: no tool")
 	t.check(DistrictLayer.tiles_of(c).is_empty() and DistrictLayer.tiles_of(null).is_empty(), "and nothing painted")
 
+func _mill(c) -> Dictionary:
+	return {"id": 99999, "kind": "mill", "lv": 6, "x": c.home.x, "y": c.home.y, "w": 3, "h": 3, "done": true}
+
 func test_district_panel_button_rule(t) -> void:
-	var town = Town.new()
-	var c = town._town()
+	var s = Sim.new()                 # a real colony: a company building's panel also reads the stock and the ground
+	s.new_game(4242)
+	var c = s.colony
+	_all_tech(c)
+	var why := Sandbox.charter(s)
+	t.check(why == "", "chartered (%s)" % why)
 	for own: String in ["own", "eo"]:
-		var b: Dictionary = town._building("mill", 6)
+		var b := _mill(c)
 		b[own] = 1
 		var st := LevelsPanel.state(c, b)
 		t.check(st.paint and "\n".join(st.lines).contains("Held back: factories and farms reach level 7 only in a tower district"),
@@ -48,12 +62,12 @@ func test_district_panel_button_rule(t) -> void:
 		c.econ._chartered = false
 		t.check(not LevelsPanel.state(c, b).paint, "%s: no charter: no button" % own)
 		c.econ._chartered = true
-		_paint(c, Rect2i(11, 11, 1, 1))
+		_paint(c, Rect2i(c.home + Vector2i(1, 1), Vector2i(1, 1)))
 		t.check(not LevelsPanel.state(c, b).paint, "%s: inside a district: no button" % own)
-		_paint(c, Rect2i(11, 11, 1, 1), false)
+		_paint(c, Rect2i(c.home + Vector2i(1, 1), Vector2i(1, 1)), false)
 		b.lv = 5
 		t.check(not LevelsPanel.state(c, b).paint, "%s: level 5 is not held back by it" % own)
-	t.check(not LevelsPanel.state(c, town._building("mill", 6)).paint, "a public building has no held back line, so no button")
+	t.check(not LevelsPanel.state(c, _mill(c)).paint, "a public building has no held back line, so no button")
 
 # --- The tint's shape -------------------------------------------------------------------------------------
 
@@ -107,7 +121,7 @@ func test_district_shape_covers_the_tiles_once(t) -> void:
 ## A real main whose colony has the charter and every technology.
 func _open_main(t):
 	var m = h._new_main(t)
-	m.sim.colony.tech.unlock_all(true)
+	_all_tech(m.sim.colony)
 	var why := Sandbox.charter(m.sim)
 	t.check(why == "", "chartered (%s)" % why)
 	return m
@@ -132,10 +146,11 @@ func scene_test_district_tool_shows_only_when_open(t) -> void:
 	t.check(not b.visible and not m.command._district_bar.visible, "a new town: no button")
 	h._tap(m, KEY_J)
 	t.check(m.command.tool == "", "and J does nothing")
-	m.sim.colony.tech.unlock_all(true)
+	_all_tech(m.sim.colony)
 	h._frames(m, 40)
 	t.check(not b.visible, "level 6 without a charter: still no button")
-	Sandbox.charter(m.sim)
+	var why := Sandbox.charter(m.sim)
+	t.check(why == "", "chartered (%s)" % why)
 	h._frames(m, 40)
 	t.check(b.visible and m.command._district_bar.visible, "charter + level 6: the button shows while the mode is on")
 	t.check(not m.command.district.is_processing(), "the tint does nothing until the tool is held")
@@ -226,8 +241,9 @@ func scene_test_district_is_my_own(t) -> void:
 	var s = duo[0]
 	m._attach(s)
 	for c in [s.players[0].colony, s.players[1].colony]:
-		c.tech.unlock_all(true)
+		_all_tech(c)
 	Sandbox.charter(s)
+	t.check(DistrictLayer.open_for(s.players[0].colony), "my charter opens my tool")
 	_paint(s.players[0].colony, Rect2i(100, 100, 3, 3))
 	m.command.me = 1
 	t.check(DistrictLayer.tiles_of(m.command.district.colony_of.call()).is_empty(), "the friend's tint does not show my tiles")
