@@ -155,7 +155,8 @@ func test_refusals_and_founding(t) -> void:
 		var load_ := {}
 		var h := _hash(a)
 		for want in [{}, {"people": [999999]}, {"people": ids}, {"people": "x"}, {"goods": [[2, 1, 1]]}, {"goods": [[2, 401]]},
-				{"goods": [[5, 399]]}, {"squads": [3]}, {"hero": true, "people": ids.slice(0, 9)}, {"goods": [[-1, 1]]}]:
+				{"goods": [[5, 399]]}, {"squads": [3]}, {"hero": true, "people": ids.slice(0, 9)}, {"goods": [[-1, 1]]},
+				{"goods": [[[], 1]]}, {"goods": [[2, "x"]]}, {"people": [null, []]}, {"squads": [{}]}, {"hero": "x"}]:
 			var why := Manifest.lift(a, 0, want, load_)
 			t.check(why != "" and why.ends_with(".") and not why.contains("-"), "%s: %s gives '%s'" % [nm, str(want).left(60), why])
 			t.check(load_.is_empty() and _hash(a) == h, "%s: a refused lift changed something: %s" % [nm, str(want).left(60)])

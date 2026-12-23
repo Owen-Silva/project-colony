@@ -133,10 +133,10 @@ static func sorted(v):
 		return v.map(func(e): return sorted(e))
 	return v
 
-## JSON gives whole numbers back as floats and nothing in a row is a real float.
+## Every number in a row is a whole one: a save read back from JSON must hold ints again, or it hashes differently.
 static func ints(v):
-	if v is float:
-		return int(v)
+	if v == null or v is String or v is StringName or v is bool:
+		return v
 	if v is Dictionary:
 		var out := {}
 		for k in v:
@@ -144,7 +144,7 @@ static func ints(v):
 		return out
 	if v is Array:
 		return v.map(func(e): return ints(e))
-	return v
+	return int(v)
 
 func to_dict() -> Dictionary:
 	if rows.is_empty() and next_id == 1:
