@@ -21,6 +21,17 @@ static func _settle(m) -> int:
 			return i
 	return -1
 
+## A headless run keeps the picture a texture was made with and drops every update() of it: nothing drawn again could be
+## read back. There the drawn chunks lose their textures, so each one made again gets a new one ("no picture" = it was not).
+static func _drop_pictures(r) -> void:
+	var img := Image.create_empty(1, 1, false, Image.FORMAT_R8)
+	var tex := ImageTexture.create_from_image(img)
+	img.fill(Color.WHITE)
+	tex.update(img)
+	if tex.get_image().get_data() != img.get_data():
+		for spr: Sprite2D in r._live.values():
+			spr.texture = null
+
 static func _screen(r) -> Array:
 	var out: Array = r._live.keys()
 	out.sort()
@@ -31,7 +42,7 @@ static func _wrong(r) -> Array:
 	var bad: Array = []
 	for k: Vector2i in r._live:
 		var spr: Sprite2D = r._live[k]
-		var img: Image = (spr.texture as ImageTexture).get_image()
+		var img: Image = (spr.texture as ImageTexture).get_image() if spr.texture != null else null
 		var want: PackedByteArray = r.id_map(k)
 		var what := ""
 		if img == null:
@@ -53,6 +64,7 @@ static func _wrong(r) -> Array:
 func scene_test_reattach_keeps_the_ground_up(t) -> void:
 	var m = View.new()._new_main(t)
 	var s = View._mp_sim(2)
+	s.paused = true                # (nothing may change a tile between the drawing and the look at it)
 	m._attach(s, true)
 	t.check(_settle(m) >= 0, "first world drawn")
 	var r = m.chunks
@@ -70,6 +82,7 @@ func scene_test_reattach_keeps_the_ground_up(t) -> void:
 	t.check(s2.world.cached_count() == made, "the attach itself made %d chunks" % (s2.world.cached_count() - made))
 	t.check(_screen(r) == before and r._stale.size() == before.size(), "the ground stays up: %d of %d, %d to make again" % [r._live.size(), before.size(), r._stale.size()])
 	t.check(r._live.values().all(func(x): return x.visible), "nothing hidden")
+	_drop_pictures(r)
 	var n := _settle(m)
 	t.check(n >= 0, "every kept chunk was made again")
 	t.check(r.world == s2.world and _wrong(r).is_empty(), "the re-loaded world, wrong: %s" % [_wrong(r)])
@@ -78,6 +91,7 @@ func scene_test_reattach_keeps_the_ground_up(t) -> void:
 	m._process(DT)
 	var s4 = _reload(s2)
 	m._net_attached(s4, false)
+	_drop_pictures(r)
 	t.check(_settle(m) >= 0 and r.world == s4.world and _wrong(r).is_empty(), "two in a row, wrong: %s" % [_wrong(r)])
 	m.queue_free()
 
