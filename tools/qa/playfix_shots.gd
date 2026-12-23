@@ -59,11 +59,11 @@ func _steps(sz: Vector2i) -> void:
 	_q.append([0.2, func(): root.get_window().size = sz; Input.warp_mouse(Vector2(sz) - Vector2(4, 4))])
 	_q.append([1.0, func(): main.prefs.goals_open = []; main.sim.day = 2; main.sim.hero_air = Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS / 2])
 	_q.append([1.0, func(): _breath(h)])
-	_q.append([0.1, func(): main.sim.hero_air = 0; main.sim.players[0].hero.cold = 90; _hurt(true)])
+	_q.append([0.1, func(): main.sim.hero_air = 0; main.sim.hero_cold = 90; _hurt(true)])
 	_q.append([0.8, func(): _shot("health_" + h)])
-	_q.append([0.1, func(): _hurt(false); main.sim.players[0].hero.cold = 0; main.sim.day_time = Defs.NIGHT_START + 20])
+	_q.append([0.1, func(): _hurt(false); main.sim.hero_cold = 0; _asleep(true); main.sim.day_time = Defs.NIGHT_START + 20])
 	_q.append([1.0, func(): _shot("night_" + h)])
-	_q.append([0.1, func(): main.sim.day_time = Defs.DAY_TICKS / 4; main.sim.day = 3])
+	_q.append([0.1, func(): _asleep(false); main.sim.day_time = Defs.DAY_TICKS / 4; main.sim.day = 3])
 	_q.append([0.8, func(): _shot("folded_" + h); _ok(_goals_btn() != null and _goals_btn().is_visible_in_tree(), "%s day 3: folded (%s)" % [h, _ui().shown])])
 	_q.append([0.1, func(): _click(_goals_btn())])
 	_q.append([0.8, func(): _shot("opened_" + h); _ok(_ui().shown in ["strip", "panel"] and _ui().offered.size() == 3, "%s: a click on Goals opens the cards (%s)" % [h, _ui().shown])])
@@ -80,6 +80,19 @@ func _breath(h: String) -> void:
 func _hurt(on: bool) -> void:
 	for i in mini(3, main.sim.colony.agents.size()):
 		main.sim.colony.agents[i].down = on
+
+var _was: Array = []                # what everybody was doing before the night picture
+
+func _asleep(on: bool) -> void:
+	var ags: Array = main.sim.colony.agents
+	for i in ags.size():
+		if on:
+			_was.append(ags[i].task)
+			ags[i].task = {"k": "shelter"}
+		else:
+			ags[i].task = _was[i]
+	if not on:
+		_was = []
 
 func _rules() -> void:
 	var s = main.sim

@@ -285,6 +285,9 @@ func test_people_line_says_who_sleeps_and_who_is_a_child(t) -> void:
 	line = H.colonists_text(c, H.idle_parts(c))
 	t.check(line == "People 3 (2 in shelter, 1 hurt)", "a storm by day: '%s'" % line)
 	c.storm_now = false
+	c.agents = _folk(3, {}) + _folk(2, {"age": 1}) + _folk(1, {"age": 1, "down": 1})
+	line = H.colonists_text(c, H.idle_parts(c))
+	t.check(line == "People 6 (1 hurt, 2 children)", "a hurt child is hurt, as the red line counts it: '%s'" % line)
 	c.agents = _folk(12, bed) + _folk(14, {"age": 1}) + _folk(11, {"b": 0, "job": 0}) + _folk(12, {"b": 0, "gov": 1})
 	line = H.colonists_text(c, H.idle_parts(c))
 	t.check(line == "People 49 (12 unassigned, 11 resting, 12 asleep,\n14 children)", "too wide: two lines: '%s'" % line)
@@ -302,9 +305,9 @@ func scene_test_health_words_keep_off_the_heart(t) -> void:
 		var main = _main_at(t, sz)
 		await t.process_frame
 		var hs = main.hud_survival
-		main.sim.players[0].hero.hp = Defs.HERO_HP
+		main.sim.hero_hp = Defs.HERO_HP
 		for cold in [0, 90]:
-			main.sim.players[0].hero.cold = cold
+			main.sim.hero_cold = cold
 			hs.refresh(main.sim)
 			await t.process_frame
 			var l: Label = hs.hp_label

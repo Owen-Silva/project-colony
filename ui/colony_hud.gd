@@ -1069,11 +1069,11 @@ static func day_parts(c) -> PackedInt32Array:
 	var hurt := 0
 	var kids := 0
 	for a in c.agents:
+		if a.get("down", 0):
+			hurt += 1                            # a hurt child too: the same number as "3 colonists are hurt"
+			continue
 		if not Orders.can_work(a, c):
 			kids += 1                            # children (as idle_count)
-			continue
-		if a.get("down", 0):
-			hurt += 1
 			continue
 		var tk := String(a.task.get("k", ""))
 		if tk == "shelter":                      # night or a storm: gone inside (Colony._tick_agent)
