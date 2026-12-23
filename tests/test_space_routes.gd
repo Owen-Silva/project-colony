@@ -50,6 +50,17 @@ static func _look(u, id: int, k := 1) -> void:
 	for i in k:
 		_jump(u, Routes.STEP - (u.tick + id) % Routes.STEP)
 
+## On to the next tick any ship looks at its route.
+static func _hop(u) -> int:
+	return u.fleet.rows.reduce(func(n, r): return mini(n, Routes.STEP - (u.tick + int(r.id)) % Routes.STEP), Routes.STEP)
+
+## Everything there is, with the clock taken out: people get a tick older every tick, so what is counted is when they
+## were born.
+static func _count(u) -> Dictionary:
+	var d: Dictionary = F._count(u)
+	d["people age"] = int(d.get("people age", 0)) - int(d.get("people", 0)) * u.tick
+	return d
+
 static func _land(u, id: int) -> void:
 	_jump(u, maxi(1, int(u.fleet.ship(id).t1) - u.tick))
 	_look(u, id)
@@ -82,7 +93,7 @@ func test_routes_there_and_back(t) -> void:
 	if u.fleet.rows.is_empty():
 		return
 	var id: int = u.fleet.rows[0].id
-	var was := F._count(u)
+	var was := _count(u)
 	t.check(_line(u) == "Loading", "all there: %s" % _line(u))
 	_look(u, id)
 	var r: Dictionary = u.fleet.ship(id)
@@ -94,14 +105,14 @@ func test_routes_there_and_back(t) -> void:
 	_land(u, id)
 	t.check(int(r.ph) == Ships.Ph.LOADING and int(r.from) == to, "down: %s" % [r])
 	t.check(_stock(u, to)[R.LOGS] == logs + 40 and _stock(u, to)[R.IRON] == 30, "in the stores there")
-	t.check(Census.diff(was, F._count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, F._count(u))])
+	t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
 	_look(u, id)
 	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == 0 and r.load.goods == [[R.STONE, 9]], "home with the stone: %s" % [r])
 	var stone: int = _stock(u, 0)[R.STONE]
 	_land(u, id)
 	t.check(int(r.from) == 0 and int(r.pad) == g[1] and _stock(u, 0)[R.STONE] == stone + 9, "on its own pad: %s" % [r])
 	t.check(u.home.player(0).colony.building(g[1]).has("rk"), "the rocket stands there")
-	t.check(Census.diff(was, F._count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, F._count(u))])
+	t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
 	t.check(_said(u, "on its way") + _said(u, "landed") <= RestTest_news(u), "no news for a trip")
 	_full(u, 0)
 	_look(u, id)
@@ -130,6 +141,8 @@ func test_routes_with_the_clock_running(t) -> void:
 	var seen := {}
 	var trips := 0
 	var ph := Ships.Ph.LOADING
+	u.home.player(0).colony.set_workers(g[1], 4)
+	t.check(int(u.home.player(0).colony.building(g[1]).workers) > 0, "somebody works on the pad")
 	for i in 26000:
 		if i % 600 == 0:
 			PadTest._give(u.home, 3)
@@ -197,6 +210,8 @@ func test_routes_says_why_it_waits(t) -> void:
 	var r: Dictionary = u.fleet.ship(id)
 	b.rk = {"s": Pad.FUEL_STEP, "n": 0}
 	b["pw"] = 1
+	c.set_workers(g[1], 2)
+	t.check(int(b.workers) > 0, "somebody works on the pad")
 	for w in PadTest.WHOLE:
 		c.stock[w[0]] = 0
 		b.inp[w[0]] = 0
@@ -380,10 +395,10 @@ func test_routes_the_ship_is_lost(t) -> void:
 	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
 	var id: int = u.fleet.rows[0].id
 	_look(u, id)
-	var was := F._count(u)
+	var was := _count(u)
 	Flights.lose(u, id)
 	t.check(u.fleet.rows.is_empty(), "no ship, no route")
-	t.check(Census.diff(was, Census.add(F._count(u), Census.of_load({"goods": [[R.LOGS, 40]]}))).is_empty(), "its load and nothing else is gone: %s" % [Census.diff(was, F._count(u))])
+	t.check(Census.diff(was, Census.add(_count(u), Census.of_load({"goods": [[R.LOGS, 40]]}))).is_empty(), "its load and nothing else is gone: %s" % [Census.diff(was, _count(u))])
 	_look(u, id, 5)
 	t.check(u.fleet.rows.is_empty(), "nothing comes back")
 
@@ -400,7 +415,7 @@ func test_routes_the_pad_is_lost(t) -> void:
 			_land(u, id)
 			_look(u, id)
 		c._remove_building(c.building(g[1]))
-		var was := F._count(u)
+		var was := _count(u)
 		if when == "on it":
 			_look(u, id)
 			t.check(u.fleet.rows.is_empty() and _said(u, "so its route is over") == 1, "%s: over, and he is told: %s" % [when, u.fleet.rows])
@@ -414,7 +429,7 @@ func test_routes_the_pad_is_lost(t) -> void:
 		F._do(u, Commands.space_land(0, id, at.x, at.y))
 		_jump(u, 1)
 		t.check(u.fleet.ship(id).is_empty(), "down by hand: %s" % [u.fleet.ship(id)])
-		t.check(Census.diff(was, F._count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, F._count(u))])
+		t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
 
 func test_routes_the_town_is_lost(t) -> void:
 	var g := _two()
@@ -450,12 +465,12 @@ func test_routes_two_ships_for_one_pad(t) -> void:
 	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
 	t.check(u.fleet.rows.size() == 2, "two routes from one pad")
 	var two: int = u.fleet.rows[1].id
-	var was := F._count(u)
+	var was := _count(u)
 	_look(u, two)
 	var landed := {one: 0, two: 0}
 	var ph := {}
 	for i in 1200:
-		_jump(u, 30)
+		_jump(u, _hop(u))
 		_full(u, 0)
 		for id: int in landed:
 			var r: Dictionary = u.fleet.ship(id)
@@ -467,7 +482,7 @@ func test_routes_two_ships_for_one_pad(t) -> void:
 			t.check(false, "two ships on one pad")
 			return
 	t.check(landed[one] >= 3 and landed[two] >= 3, "both keep flying: %s" % [landed])
-	t.check(Census.diff(was, F._count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, F._count(u))])
+	t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
 
 func test_routes_changed_in_flight(t) -> void:
 	var g := _two()
@@ -535,13 +550,13 @@ func test_routes_a_planet_asleep(t) -> void:
 	t.check(u.bodies.has(to), "awake just before it lands")
 	var logs: int = _stock(u, to)[R.LOGS]
 	RestTest._steps(u, Routes.LEAD - 3)
-	var was := F._count(u)
+	var was := _count(u)
 	for i in Routes.STEP + 2:
 		if int(r.ph) == Ships.Ph.WAY:
-			was = F._count(u)
+			was = _count(u)
 			_jump(u, 1)
 	t.check(int(r.ph) == Ships.Ph.LOADING and _stock(u, to)[R.LOGS] >= logs + 40, "the real town unloads: %s" % [r])
-	t.check(Census.diff(was, F._count(u)).is_empty(), "to the unit: %s" % [Census.diff(was, F._count(u))])
+	t.check(Census.diff(was, _count(u)).is_empty(), "to the unit: %s" % [Census.diff(was, _count(u))])
 	# It waits for stone there. The planet goes to sleep under it, and what the books find brings it back.
 	_stock(u, to)[R.STONE] = 0
 	var steps := 0
@@ -687,18 +702,16 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 		if edit.is_valid():
 			for m in ms:
 				edit.call(m)
-		var was := F._count(ms[0])
+		var was := _count(ms[0])
 		if not cmd.is_empty() and not edit.is_valid():
 			for m in ms:
 				F._do(m, cmd.duplicate(true), pid)
 		# On to the next tick a ship looks at its route.
 		h = ms[0]
-		var hop := Routes.STEP
-		for r: Dictionary in h.fleet.rows:
-			hop = mini(hop, Routes.STEP - (h.tick + int(r.id)) % Routes.STEP)
+		var hop := _hop(h)
 		for m in ms:
 			_jump(m, hop)
-		var d := Census.diff(was, F._count(h))
+		var d := Census.diff(was, _count(h))
 		if not d.is_empty():
 			bad += 1
 			t.check(false, "round %d, tick %d: %s; ships %s" % [rounds, h.tick, d.slice(0, 6), h.fleet.rows])
