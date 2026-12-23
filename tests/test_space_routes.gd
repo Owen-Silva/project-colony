@@ -20,7 +20,7 @@ const TripsTest = preload("res://tests/test_space_trips.gd")
 const F = preload("res://tests/test_space_flights.gd")
 
 const R = Defs.Res
-const DIGEST := 0                    # of the 200 trips: the same on every machine (0 = not taken yet)
+const DIGEST := 9644269555355483     # of the 200 trips: the same on every machine (0 = not taken yet)
 const PLAYERS := 3
 const TRIPS := 200
 

@@ -24,8 +24,8 @@ chmod +x "$G" 2>/dev/null
 echo "os=$OSN arch=$(uname -m)"
 git log --oneline -1 2>/dev/null
 "$G" --headless --path . --import >space_out/import.log 2>&1
-COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_space timeout 600 "$G" --headless --path . -s tests/run_tests.gd >space_out/suite.log 2>&1
-grep -aE "^FAIL|SPACESTAT|SCRIPT ERROR|Parse Error|^  error|  FAILED|script errors|passed, " space_out/suite.log | head -60
+COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_space timeout 1200 "$G" --headless --path . -s tests/run_tests.gd >space_out/suite.log 2>&1
+grep -aE "^FAIL|SPACESTAT|SPACEROUTES|SCRIPT ERROR|Parse Error|^  error|  FAILED|script errors|passed, " space_out/suite.log | head -60
 if grep -qE "^[0-9]+ passed, 0 failed" space_out/suite.log && grep -q "^script errors: 0" space_out/suite.log; then
 	echo "SPACEX OK $OSN"
 else
