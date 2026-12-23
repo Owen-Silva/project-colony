@@ -3,7 +3,7 @@ extends "res://tools/qa/owner_panel_qa.gd"
 ## reason (sim/econ/entry.gd why_not), opened with the real level badge. Checks that the words on the screen are
 ## the ones the rule gives. Cloud: tools/qa/cloud_firm_grow_shots.sh. Judge by the OWNERQA SUMMARY line, then LOOK.
 
-const Panel = preload("res://ui/levels_panel.gd")
+const LevPanel = preload("res://ui/levels_panel.gd")
 const Growth = preload("res://sim/levels_growth.gd")
 const DAYS := 12
 const WANT := 5
@@ -78,7 +78,7 @@ func _picture(c, b: Dictionary, why: String, day: int) -> void:
 		press(lv.badge)
 		await settle()
 	var d: Dictionary = Growth.desirability(c, b)
-	var text: String = Panel.held_text(c, b, d) if String(d.block) != "" else Panel.company_wait(c, b, d)
+	var text: String = LevPanel.held_text(c, b, d) if String(d.block) != "" else LevPanel.company_wait(c, b, d)
 	var got := _words(main.hud_colony.panel)
 	await shot("d%d_%s_%s" % [day, b.kind, why])
 	check(text != "" and got.contains("Held back: " + text), "%s %s" % [b.kind, why], "Held back: " + text, got.right(500))
