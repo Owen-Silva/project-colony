@@ -703,7 +703,7 @@ static func crew_hint_text(slots: int, hired: int, sites: int, pay_need: int, fo
 			sites, "" if sites == 1 else "s", "it" if sites == 1 else "them"]
 	if slots > 0 and hired == 0:
 		if food <= 0:
-			return "Public food is empty: nobody can be paid, so nobody volunteers. Fill the public stock first (Bounties)."
+			return "Public food is empty, so nobody volunteers. Bring food in yourself or set a levy."
 		if food < pay:
 			return "Public food holds %d meal%s, less than one day's pay of %d: nobody can be paid, so nobody volunteers." % [
 				food, "" if food == 1 else "s", pay]

@@ -157,7 +157,7 @@ func build() -> void:
 		var vid: String = v[0]
 		b.pressed.connect(func(): _show_view(vid))
 		view_btns[v[0]] = b
-	view_btns.public.tooltip_text = "Government buildings: the jobs you fund from the treasury. Any of them can be sold."
+	view_btns.public.tooltip_text = "Government jobs paid from the treasury. Those that make goods can be sold."
 	view_btns.sectors.tooltip_text = "Where people work: companies and public jobs, by sector."
 	view_btns.crew.tooltip_text = "Crew jobs on your freight vessels, at each vessel's home port. A vessel leaves port only with its whole crew."
 	side_list = EUI.scroll(rc, Vector2(0, SIDE_H))

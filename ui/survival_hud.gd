@@ -89,7 +89,8 @@ const _HELP_TOP := "MOVE\n" \
 	+ "BUILD\n" \
 	+ "E pick a building  Q empty hand\n" \
 	+ "Left: place  Right: drop / open\n" \
-	+ "F / wheel: off-hand  Del: cancel\n" \
+	+ "F / wheel: off-hand\n" \
+	+ "Del in Build mode: cancel a site\n" \
 	+ "MENUS\n" \
 	+ "1 Build  2 Command mode (V)\n" \
 	+ "U cut-away (Command mode)\n" \
@@ -103,7 +104,7 @@ const _HELP_BOTTOM := "7 Trade  8 Army  9 More\n" \
 	+ "C home  H you\n" \
 	+ "P on the map: power view\n" \
 	+ "1-9 squads, right click orders\n" \
-	+ "Ctrl+wheel or F5 zoom  F2 shot"
+	+ "Ctrl+wheel or F5 zoom  F2 photo"
 ## Slot 6 per world type: survival (citizens off) = the Economy window; citizens on = Government, Y = Economy window.
 const HELP_SLOT6 := "5 Tech (R)  6 Economy (G)\n"
 const HELP_SLOT6_CIT := "5 Tech (R)  6 Government (G)\nY the Economy window\n"

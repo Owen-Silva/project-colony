@@ -33,11 +33,12 @@ const LEVER_WORDS := {"econ_set_rate": "interest rate", "econ_set_rate_auto": "a
 	"econ_set_jobs": "public jobs", "econ_zone_paint": "zoning", "econ_approve_project": "approving projects",
 	"econ_district_paint": "tower districts",
 	"econ_set_subsidy": "subsidies", "econ_set_reserve": "food reserves", "econ_buy_shares": "buying shares",
-	"econ_sell_shares": "selling shares", "econ_set_school": "building schools, study grant, skilled post bonus"}
+	"econ_sell_shares": "selling shares", "econ_set_school": "building schools, study grant, skilled post bonus",
+	"econ_set_freight_cap": "freight price limit", "econ_freight_cover": "freight cover"}
 ## The job of offices with no levers yet (DESIGN "Officials (optional)").
 const ROLE_JOB := {"trade": "deals, tariffs and exchange rates", "energy": "the power grid and generators",
 	"transport": "roads and hauling", "regulator": "exchange rules and insider trading",
-	"anticorruption": "investigating other officials", "statistics": "better data and earlier warnings",
+	"anticorruption": "investigating other officials", "statistics": "helping your other officials read the numbers faster",
 	"defence": "defence", "foreign": "foreign relations"}
 ## What no screen sets while the office is vacant (only a hired minister uses it): the short line above the shortlist and
 ## the whole sentence for the tooltips.
@@ -256,7 +257,7 @@ static func _honesty(h: String) -> Array:
 			return ["Doubts from past posts", P.BRASS[1]]
 	return ["", EUI.MUTED]
 
-## "Runs: taxes." / "No levers yet. Job: roads and hauling." / "Arrives in stage 5: defence."
+## "Runs: taxes." / "Job: investigating other officials." / "Arrives in a later update." / "Arrives in stage 5: defence."
 static func levers_text(r: int) -> String:
 	var cmds: Array = DE.ROLES[r].cmds
 	var rid: String = DE.ROLE_IDS[r]
@@ -270,7 +271,9 @@ static func levers_text(r: int) -> String:
 		return _wrap2(t, 44)
 	if _stage(r) > 4:
 		return _wrap2("%s: %s." % [later_words(r), String(ROLE_JOB.get(rid, "later systems"))], 44)
-	return _wrap2("No levers yet. Job: %s." % String(ROLE_JOB.get(rid, "advising")), 44)
+	if rid == "anticorruption" or rid == "statistics":   # v030-clicks 13: these two do their work without a lever
+		return _wrap2("Job: %s." % String(ROLE_JOB[rid]), 44)
+	return "Arrives in a later update."
 
 ## An empty office in the list's tooltip: who does its work now.
 static func vacant_words(r: int) -> String:

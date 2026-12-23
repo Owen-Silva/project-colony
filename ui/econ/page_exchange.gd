@@ -36,9 +36,9 @@ const ABROAD_COLS := [["Sym", 28, false], ["Company", 108, false], ["Price", 38,
 const MONEY_COLS := [["Sym", 24, false], ["Money", 64, false], ["Whose", 78, false], ["Worth", 38, true],
 	["Heading", 66, true]]
 const STEADY_BP := 50                  # a rate within half a percent of its target is steady
-const BADGE_TEXT := ["10% Dividends", "25% Blocking", "50% Control"]
-const BADGE_TIP := ["10% stake: the treasury gets dividends and the board's report on the company.",
-	"25% stake: a blocking minority. The state can veto a liquidation and rescue the firm with a treasury loan.",
+const BADGE_TEXT := ["10% Dividends", "25% Large", "50% Control"]
+const BADGE_TIP := ["Any stake pays the treasury its share of the dividends.",
+	"A quarter of the company: a bigger share of the dividends, no extra say.",
 	"50% stake: control. You can set the payout, a jobs floor and how it expands."]
 ## Directives (exchange.set_directive: d = {"kind": firms.DIR_IDS entry, "arg": int}).
 const DIR_WORDS := {"none": "Board's own plan", "expand": "Expand whenever it can", "full_output": "Full output",
@@ -634,7 +634,7 @@ func _show_detail() -> void:
 	var bp := _stake_bp(st)
 	var gov := _gov_shares(st)
 	d_stake.text = ("Treasury holds %s (%s shares)" % [EUI.pct(bp), EUI.num(gov)]) if bp > 0 else "The treasury holds no shares."
-	var lvl := "Control" if bp >= 5000 else ("Blocking stake" if bp >= 2500 else ("Board report" if bp >= 1000 else ""))
+	var lvl := "Control" if bp >= 5000 else ("Large stake" if bp >= 2500 else "")
 	d_ctrl.text = lvl
 	d_ctrl.add_theme_color_override(&"font_color", EUI.GOOD if bp >= 5000 else EUI.MUTED)
 	d_stake_bar.texture = Art.stake_bar(bp, INNER_W)
