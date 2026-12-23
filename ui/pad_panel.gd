@@ -4,6 +4,7 @@ extends VBoxContainer
 ## show_building(sim, id) four times a second while the panel is open; a text is written only when it changes.
 
 signal command(cmd: Dictionary)
+signal flight_pressed(what: String, pad: int)   # "load" | "where" | "launch": game/space_ui.gd answers
 
 const GT = preload("res://ui/game_theme.gd")
 const C = preload("res://ui/contract.gd")
@@ -22,7 +23,13 @@ var stop_btn: Button
 var sure: Label
 var yes_btn: Button
 var no_btn: Button
-var flight: HBoxContainer        # empty: the Load and Launch buttons go here (space flight lanes)
+var flight: HBoxContainer        # Load, Where to, Launch: only for a rocket that is ready
+var flight_info: Label           # who and what is aboard, and where it goes
+var flight_why: Label            # why Launch can't be pressed
+var load_btn: Button
+var where_btn: Button
+var launch_btn: Button
+var flight_view := Callable()    # (sim, pad id) -> {"info", "why"}: set by game/space_ui.gd, asked while a rocket is ready
 var building_id := -1
 var asking := false              # Stop building was pressed once
 var _sim = null
@@ -65,8 +72,18 @@ func _init() -> void:
 	flight.name = "FlightButtons"
 	GT.set_sep(flight, 3)
 	flight.visible = false
+	flight_info = _label("FlightInfo")
 	add_child(flight)
+	load_btn = _flight("Load", "FlightLoad", "load")
+	where_btn = _flight("Where to", "FlightWhere", "where")
+	launch_btn = _flight("Launch", "FlightLaunch", "launch")
+	flight_why = _label("FlightWhy")
 	visible = false
+
+func _flight(text: String, nm: String, what: String) -> Button:
+	var b := _button(flight, text, nm)
+	b.pressed.connect(func(): flight_pressed.emit(what, building_id))
+	return b
 
 func _label(nm: String) -> Label:
 	var l := Label.new()
@@ -125,7 +142,18 @@ func show_building(sim, id: int) -> void:
 	_show(stop_btn, st == Pad.BUILDING and not asking)
 	_show(yes_btn, asking)
 	_show(no_btn, asking)
+	_show_flight(sim, id, st == Pad.READY and flight_view.is_valid())
 	_show(self, true)
+
+func _show_flight(sim, id: int, on: bool) -> void:
+	var f: Dictionary = flight_view.call(sim, id) if on else {}
+	_text(flight_info, String(f.get("info", "")))
+	_text(flight_why, String(f.get("why", "")))
+	_show(flight, on)
+	if on and launch_btn.disabled != (f.why != ""):
+		launch_btn.disabled = f.why != ""
+	if on and launch_btn.tooltip_text != f.why:
+		launch_btn.tooltip_text = f.why
 
 static func info_line(b: Dictionary) -> String:
 	match Pad.state(b):
