@@ -273,6 +273,15 @@ func scene_test_command_card_keeps_its_size_when_moved(t) -> void:
 	for compact in [false, true]:
 		cm._set_compact(compact)
 		var want: Vector2 = cm.card.get_combined_minimum_size()
+		# map-1222: the letters-only card says one short word under each letter
+		for kind in cm.buttons:
+			var b: Button = cm.buttons[kind]
+			var l: Label = b.get_node("Word")
+			t.check(l.visible == compact, "compact %s: the word under '%s' is %s" % [compact, b.text, "shown" if compact else "hidden"])
+			if compact:
+				var say := String(cm._full_text[kind]).get_slice(" ", 0).get_slice("-", 0)
+				t.check(l.text == say and l.text.length() >= 3 and l.text != b.text, "'%s' under '%s'" % [l.text, b.text])
+				t.check(b.get_combined_minimum_size().x >= l.get_combined_minimum_size().x, "'%s' fits its button (%s in %s)" % [l.text, l.get_combined_minimum_size(), b.get_combined_minimum_size()])
 		cm._put_card(Vector2(300, 400))
 		cm._put_card(Vector2(100, 60))      # up and to the left of where it was
 		var got: Vector2 = cm.card.size

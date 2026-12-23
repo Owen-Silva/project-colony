@@ -301,7 +301,7 @@ func survival_pass() -> void:
 	var last := ""
 	if mv.visible and mv._key_labels.size() >= 2:
 		last = "%s | %s" % [mv._key_labels[-2].text, mv._key_labels[-1].text]
-	check(mv.visible and last == "G F E B H X | squads: map only", W + ": map key card ends with the squad-letters note", last)
+	check(mv.visible and last == "Chip 3 | Family 3's site", W + ": map key card ends with what the family chips are", last)
 	if kp != null:
 		var kb := layout_bad(kp, kp)
 		check(kb == "" and root.get_visible_rect().encloses(srect(kp)), W + ": map key card fits", kb + " " + str(srect(kp)))
