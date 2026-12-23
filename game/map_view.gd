@@ -85,7 +85,7 @@ const CivMarks = preload("res://game/civ_marks.gd")
 const CivHosts = preload("res://game/civ_hosts.gd")
 const MeView = preload("res://game/me_view.gd")
 const Levels = preload("res://sim/levels.gd")       # v024-simp 6a: the placement ghost at the held level's size
-const MapSun = preload("res://game/map_sun.gd")   # lane sun-l5: the terminator + weather washes over the map
+const MapSun = preload("res://game/map_sun.gd")   # lane sun-l5: the terminator + weather washes on the map
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): land borders on the map
 const CourierLayer = preload("res://game/courier_layer.gd")   # letters: CourierLayer.letters_of(sim) (sim.letters, or a test override)
 var _bm_script: GDScript = null           # game/build_mode.gd, cached on first outpost ghost (claim_centre / outpost_r)
@@ -130,7 +130,7 @@ var _terrain: Control
 var _overlay: Control
 var _fogbg: Control
 var _fog: Control
-var _sun: Control             # lane sun-l5 (game/map_sun.gd)
+var _sun: MapSun              # lane sun-l5 (game/map_sun.gd): feeds the sun and the weather to the map's materials
 var _fog_mat: ShaderMaterial
 var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _hint: Label                    # first label of the key list (MapKeys)
@@ -203,6 +203,7 @@ func _ready() -> void:
 	_fog.draw.connect(_draw_fog)
 	add_child(_fog)
 	_sun = MapSun.new()
+	_sun.setup([mat, _fog_mat])
 	add_child(_sun)
 	_overlay = Control.new()
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -710,7 +711,7 @@ func update_frame(_delta: float) -> void:
 	set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, float(maxi(1, GameTheme.scale_for(size) - 1)))
 	_fogbg.queue_redraw()
 	_fog.queue_redraw()
-	_sun.update(sim, mcx, mcy, ppt, size, _delta)
+	_sun.update(sim, mcx, mcy, ppt, size, _delta, _terrain.get_global_transform())
 	if power_overlay and _power_legend != null and sim != null and "power" in (MeView.colony(sim, me) if is_mp(sim) else sim.colony):
 		var src := PowerOverlay.summary(sim, me)
 		if src != _legend_src:
