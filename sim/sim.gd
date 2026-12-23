@@ -3296,6 +3296,8 @@ func player_state(pid: int, with_colony := true) -> Array:
 		JSON.stringify(h.pack, "", true), p.explore.canonical()]
 	if h.air != 0:
 		a.append(["air", h.air])   # swimming breath: only while short of it (dry hashes unchanged)
+	if h.dig >= 0:
+		a.append(["dig", h.dig])   # net-small: only once a dig was asked (older hashes unchanged)
 	if not p.orders.is_empty():
 		a.append(p.orders.canonical())
 	if c == null:   # no colony on this world
@@ -3329,7 +3331,8 @@ func _state_p0() -> Array:
 		+ _army_state() + _war_state() \
 		+ ([colony.cit_host.canonical()] if colony != null and colony.cit_host != null else []) \
 		+ ([players[0].goals.canonical()] if players[0].goals.has_state() else []) \
-		+ ([["air", hero_air]] if hero_air != 0 else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens, goal cards
+		+ ([["air", hero_air]] if hero_air != 0 else []) \
+		+ ([["dig", hero_dig]] if hero_dig >= 0 else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens, goal cards
 
 ## Stage 5: the army's canonical rows, only when it has any (hashes of army-free games stay unchanged).
 ## wire-c H7: the army's Supply rides in this one entry (army.get: test stubs carry no supply).
@@ -3545,7 +3548,8 @@ func from_dict(d: Dictionary) -> void:
 	var hh: Array = d.get("hero_health", [Defs.HERO_HP, 0, 0, 0, 0, 0])
 	hero_hp = int(hh[0]); hero_down = int(hh[1]); hero_calm = int(hh[2])
 	hero_cold = int(hh[3]); hero_cd = int(hh[4]); hero_swing = int(hh[5])
-	hero_guard = int(hh[6]) if hh.size() > 6 else 0     # QA-1 fields (older v4 saves: 0)
+	var old_guard := _old_guard(d)
+	hero_guard = _load_guard(hh, old_guard)     # QA-1 fields (older v4 saves: 0)
 	hero_stuck = int(hh[7]) if hh.size() > 7 else 0
 	hero_air = int(hh[8]) if hh.size() > 8 else 0      # swimming breath (only saved while short of it)
 	var at: Array = d.get("attack", [false, 0])
@@ -3602,7 +3606,7 @@ func from_dict(d: Dictionary) -> void:
 		trade = null
 	players[0].goals.load_save(d.get("goals"))   # lane goal-cards: no key = no goal
 	if typeof(d.get("players")) == TYPE_ARRAY:   # MP-CORE (net/MP_CONTRACT.md 5): no key = one player
-		_load_players(d["players"])
+		_load_players(d["players"], old_guard)
 	else:   # SPACE
 		players[0].founded = int(d.get("founded", -1))
 		if bool(d.get("absent", false)):
@@ -3621,7 +3625,7 @@ func from_dict(d: Dictionary) -> void:
 		letters.from_dict(self, d["letters"])
 	if typeof(d.get("deals")) == TYPE_DICTIONARY:   # civs-b1
 		deals = Deals.new()
-		deals.from_dict(d["deals"])
+		deals.from_dict(d["deals"], self)
 	if typeof(d.get("held_towns")) == TYPE_DICTIONARY:   # war-l6 (after civs and players, before the wars and fights)
 		held_towns.from_dict(self, d["held_towns"])
 	if typeof(d.get("diplo")) == TYPE_DICTIONARY:   # civs-c1 (after players, civs and relations)
@@ -4934,9 +4938,22 @@ class WallsView:
 				v += p.colony.walls.nav_version + 1
 		return v
 
+## A save from v0.2.9 or older: any respawn guard above 0 protected, for HERO_RESPAWN_GUARD ticks. Now it counts down from
+## HERO_RESPAWN_CALM and protects only in its first HERO_RESPAWN_GUARD ticks. Every save since v0.3.0 has "colony_weather"
+## and no released older one does, so that key tells them apart without a new field.
+static func _old_guard(d: Dictionary) -> bool:
+	return not d.has("colony_weather")
+
+## "hero_health" row 6. An old countdown keeps the protection it had left; the guard of a hero aboard stays as it is.
+static func _load_guard(hh: Array, old_guard: bool) -> int:
+	var g := int(hh[6]) if hh.size() > 6 else 0
+	if old_guard and g > 0 and g <= Defs.HERO_RESPAWN_GUARD:
+		g += Defs.HERO_RESPAWN_CALM - Defs.HERO_RESPAWN_GUARD
+	return g
+
 ## MP-CORE: the "players" save key. Entry pid 0 = player 0's identity; every pid >= 1 entry (in pid order) is a
 ## whole player, loaded with the per-player loaders player 0 uses, then every colony's `others` is wired.
-func _load_players(list: Array) -> void:
+func _load_players(list: Array, old_guard: bool) -> void:
 	for e in list:
 		if typeof(e) != TYPE_DICTIONARY:
 			continue
@@ -4950,7 +4967,7 @@ func _load_players(list: Array) -> void:
 		_load_identity(p, e)
 		players.append(p)
 		_enter_player(p)
-		_load_player(e)
+		_load_player(e, old_guard)
 		explore.hero_on = p.present          # (sim/explore.gd, lane mp-core-b: the hero's vision source)
 		_leave_player()
 	if not players[0].present:
@@ -4966,7 +4983,7 @@ static func _load_identity(p, e: Dictionary) -> void:
 	p.present = bool(e.get("present", true))
 
 ## One pid >= 1 player from its "players" entry (same keys as the top level), as the acting player.
-func _load_player(e: Dictionary) -> void:
+func _load_player(e: Dictionary, old_guard: bool) -> void:
 	var hp: Array = e.get("hero", [0, 0])
 	hero_x = int(hp[0]); hero_y = int(hp[1])
 	var pv: Array = e.get("prev", hp)
@@ -5004,7 +5021,7 @@ func _load_player(e: Dictionary) -> void:
 	var hh: Array = e.get("hero_health", [Defs.HERO_HP, 0, 0, 0, 0, 0])
 	hero_hp = int(hh[0]); hero_down = int(hh[1]); hero_calm = int(hh[2])
 	hero_cold = int(hh[3]); hero_cd = int(hh[4]); hero_swing = int(hh[5])
-	hero_guard = int(hh[6]) if hh.size() > 6 else 0
+	hero_guard = _load_guard(hh, old_guard)
 	hero_stuck = int(hh[7]) if hh.size() > 7 else 0
 	hero_air = int(hh[8]) if hh.size() > 8 else 0      # swimming breath (only saved while short of it)
 	var at: Array = e.get("attack", [false, 0])

@@ -783,6 +783,97 @@ func test_deals_map_copy_over_ticks(t) -> void:
 		r.deals.on_restart(r, 0)
 		t.check(r.deals.copies.is_empty() and _short(r.players[0].explore, r.players[1].explore) == 0, "a restart: Sam has the whole map first")
 
+## The giver explores on while the map is being copied: the other side gets the map as it was when the deal was made,
+## also on a machine that loads in between, and on a restart.
+func test_deals_map_as_it_was(t) -> void:
+	var s = _stocked(t, 723)
+	if s == null:
+		return
+	s.step()
+	var a = s.players[0].explore
+	var b = s.players[1].explore
+	for i in 2500:
+		a.masks[i] = -1
+	var row: int = Defs.WORLD_WIDTH_CHUNKS
+	var half: int = 100 * row + 50            # last in key order: its turn comes two ticks after the deal
+	a.masks[half] = 0x0F0F0F0F
+	b.masks.erase(half)
+	b.masks.erase(half + 1)
+	a.masks.erase(half + 1)
+	var id := _offer(s, 0, 1, "", 0, "", 0, 1, 0)
+	_walk_all(s)
+	_do(s, 1, Commands.deal_accept(s.tick, id))
+	t.check(_st(s, id) == "done" and s.deals.copies.size() == 1, "done, one map on its way")
+	if s.deals.copies.is_empty():
+		return
+	var early = TL._copy(s)
+	var bytes: int = JSON.stringify(s.deals.to_dict()).length()
+	for q in [s, early]:                      # Owen's scout looks round there, on both machines
+		q.players[0].explore.reveal_disc(q.world, 50 * Defs.CHUNK_SIZE + 16, 100 * Defs.CHUNK_SIZE + 16, 30)
+	t.check(Explore._mask(a.masks[half]) == -1 and a.masks.has(half + 1), "the giver knows more of it now")
+	t.check(s.deals.copies[0].was == {half: 0x0F0F0F0F}, "the copy keeps the one old chunk (%s)" % s.deals.copies[0].was)
+	t.check(early.state_hash() == s.state_hash(), "loaded before it: the same hash")
+	var more: int = JSON.stringify(s.deals.to_dict()).length() - bytes
+	t.check(more > 0 and more < 80, "one chunk adds %d bytes to the save" % more)
+	var late = TL._copy(s)
+	t.check(late != null and late.state_hash() == s.state_hash(), "loaded after it: the same hash")
+	var bad = TL._copy(s)
+	bad.deals.copies[0].was.clear()
+	t.check(bad.state_hash() != s.state_hash(), "a machine that lost the old bits shows in the hash")
+	var r = TL._copy(s)
+	r.deals.on_restart(r, 0)
+	var n := 0
+	while not s.deals.copies.is_empty() and n < 20:
+		for q in [s, early, late]:
+			q.step()
+		t.check(early.state_hash() == s.state_hash() and late.state_hash() == s.state_hash(), "tick %d: all the same" % n)
+		n += 1
+	t.check(n >= 2, "over %d ticks" % n)
+	for q in [s, early, late, r]:
+		var got = q.players[1].explore
+		t.check(Explore._mask(got.masks.get(half, 0)) == 0x0F0F0F0F, "the old half only (%x)" % Explore._mask(got.masks.get(half, 0)))
+		t.check(not got.masks.has(half + 1), "nothing of the chunk found later")
+		t.check(got.masks.get(2499, 0) == -1, "the rest came over")
+		t.check(q.players[0].explore.get("giving") == [], "nothing is kept once the copy is over")
+
+## What the old bits cost, six players with maps of 40000 chunks each: one deal by each to the next one, all at once, the
+## worst case (every map also grows by the copy written into it). A full snapshot is printed next to it.
+func test_deals_map_as_it_was_cost(t) -> void:
+	var w = World.new(4242)
+	var ex := []
+	for k in 3:
+		ex.append_array(_maps(40000))
+	var m := _two(w, ex)
+	var d := Deals.new()
+	var t0 := Time.get_ticks_usec()
+	for k in 6:
+		d._share(m, k, (k + 1) % 6)
+	var accept := (Time.get_ticks_usec() - t0) / 1000.0
+	var base: int = JSON.stringify(d.to_dict()).length()
+	t0 = Time.get_ticks_usec()
+	var snap := 0
+	for k in 6:
+		snap += JSON.stringify(ex[k].to_dict()).length()
+	var snap_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	var worst := 0.0
+	var top := 0
+	var rows := 0
+	var n := 0
+	while not d.copies.is_empty():
+		t0 = Time.get_ticks_usec()
+		d._copy(m, Deals.COPY_CHUNKS)
+		worst = maxf(worst, (Time.get_ticks_usec() - t0) / 1000.0)
+		n += 1
+		if n % 10 == 0:
+			var r := 0
+			for c in d.copies:
+				r += c.was.size()
+			rows = maxi(rows, r)
+			top = maxi(top, JSON.stringify(d.to_dict()).length())
+	print("DEALS MAPWAS players=6 chunks=40000 accept_ms=%.2f save_bytes=%d worst_save_bytes=%d worst_rows=%d worst_tick_ms=%.2f ticks=%d snapshot_bytes=%d snapshot_ms=%.1f" % [
+		accept, base, top, rows, worst, n, snap, snap_ms])
+	t.check(top < base * 21 / 20, "the old bits add little: %d bytes at most, %d at the deal" % [top, base])
+
 ## Chunks of `from` with a cell `to` has not explored.
 static func _short(from, to) -> int:
 	var n := 0
