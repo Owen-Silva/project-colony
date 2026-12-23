@@ -50,6 +50,7 @@ var landing_swap_ms := 0.0     # the swap frame alone: install bake + material t
 var landing_wait_ms := 0.0     # landing -> swap wall time (lane bio-flash: under the landing cover, never seen)
 var cover = null               # lane bio-flash: game/landing_cover.gd while a landing bake is pending (+ its fade)
 const HOLD_USEC := 8000        # build budget per frame while the cover waits for the screen (at least; see update_view)
+const HOLD_USEC_MAX := 33000    # ... and at most, however long the last frame was
 const HOLD_MS := 4000          # ... and it waits no longer than this
 var _hold_t0 := 0              # ticks msec since when the cover waits for the screen to be complete (0: it does not)
 var _view_t := 0               # ticks usec of the last update_view
@@ -257,8 +258,13 @@ func _cover_up() -> void:
 
 ## Lane join-hitch: the planet's art is in, but the trees on the screen are still the plains ones (or none): the cover
 ## stays until every chunk on the screen has its ground and its own objects (_hold_step), then fades.
+## A cover that is gone or fading already (its own time cap) is not held: nothing hides the work, so no big budgets.
 func _cover_hold() -> void:
-	if cover != null:
+	if cover == null:
+		return
+	if not is_instance_valid(cover) or cover.fading:
+		_cover_down()
+	else:
 		_hold_t0 = maxi(Time.get_ticks_msec(), 1)
 
 ## A landing whose planet is baked already (a friend who joins again): cover its bare ground too, until the trees stand.
@@ -298,7 +304,7 @@ func bake_progress() -> float:
 func drain_bake() -> void:
 	if _bake != null:
 		_swap_bake()
-		_cover_down()
+	_cover_down()
 
 ## The swap frame: install the baked planet (shared art set + species), new material table, every chunk
 ## material and refill, and the object layer's species, all in this one call.
@@ -493,8 +499,9 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 	_check_ground()
 	var half := view * 0.5
 	# Under the waiting cover: 8 ms a frame, and half of a slow machine's longer frame, so the wait stays short there too.
+	# The ground and the objects share it (each half of the last frame would make every frame longer than the one before).
 	var now := Time.get_ticks_usec()
-	var hold := clampi((now - _view_t) / 2, HOLD_USEC, 60000) if _hold_t0 > 0 else 0
+	var hold := clampi((now - _view_t) / 2, HOLD_USEC, HOLD_USEC_MAX) if _hold_t0 > 0 else 0
 	_view_t = now
 	if async_gen:
 		_pump_async(center_x, center_y, half)
@@ -518,6 +525,7 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 			var k := Vector2i(cx, cy)
 			if not _live.has(k) or _stale.has(k):
 				missing.append(k)
+	var spent := 0
 	if not missing.is_empty():
 		missing.sort_custom(func(a, b):
 			var sa := _stale.has(a)
@@ -539,10 +547,11 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 				_refill(k)
 			else:
 				_build(k)
-			if Time.get_ticks_usec() - start >= maxi(budget_usec, hold):
+			spent = Time.get_ticks_usec() - start
+			if spent >= maxi(budget_usec, hold):
 				break
 	if objects != null:
-		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y), hold)
+		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y), maxi(hold - spent, HOLD_USEC / 4) if hold > 0 else 0)
 	if _hold_t0 > 0:
 		_hold_step(center_x, center_y, half)
 	if planet != null and not planet.gen1:          # the weather follows the biome under the camera (ambient.gd)

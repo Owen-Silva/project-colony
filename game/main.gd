@@ -1849,7 +1849,7 @@ func _attach(s, mp := false, keep := false) -> void:
 	close_map()
 	map_view.reset(s)
 	_setup_minimap()
-	if mp:
+	if mp and s.players.size() > 1:   # (a host who opens his world alone: no friend waits, no cover)
 		chunks.cover_landing()   # lane join-hitch: a friend who joins again sees no bare ground
 	# A save keeps the intents that were held when it was written (move, attack, gather): drop every
 	# held input and stop them at the loaded tick, or the hero walks and swings on with no key down.
