@@ -152,8 +152,8 @@ class TFirmsD extends TFirms:
 		var t := Time.get_ticks_usec(); super(e, fid, si, g, acct); P.add("f._review", Time.get_ticks_usec() - t)
 	func _crew_day(e, fid: int) -> void:
 		var t := Time.get_ticks_usec(); super(e, fid); P.add("f._crew_day", Time.get_ticks_usec() - t)
-	func _bankrupt(e, fid: int, cause: int) -> void:
-		var t := Time.get_ticks_usec(); super(e, fid, cause); P.add("f._bankrupt", Time.get_ticks_usec() - t)
+	func _bankrupt(e, fid: int, cause: int, gone := false) -> void:
+		var t := Time.get_ticks_usec(); super(e, fid, cause, gone); P.add("f._bankrupt", Time.get_ticks_usec() - t)
 class TEntryD extends TEntry:
 	func _scan(e) -> void:
 		var t := Time.get_ticks_usec(); super(e); P.add("n._scan", Time.get_ticks_usec() - t)

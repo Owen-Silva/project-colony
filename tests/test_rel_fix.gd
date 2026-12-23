@@ -299,7 +299,7 @@ func test_rel_fix_a_panel_never_decides_what_the_sim_sees(t) -> void:
 	var g = LevelsSim._built(c, h, "coal_generator", 11, 12)
 	var px: int = 11 + 2 + Power.reach_range(c)
 	var pole = LevelsSim._built(c, h, "power_pole", px, 12)
-	var home = LevelsSim._built(c, h, "stone_house", px, 14)
+	var home = LevelsSim._built(c, h, "stone_house", px - 2, 14)   # west of the arena's river
 	if g == null or pole == null or home == null:
 		t.check(false, "setup: generator %s, pole %s, home %s" % [g != null, pole != null, home != null])
 		return
@@ -400,6 +400,7 @@ func scene_test_rel_fix_last_part_lot_abroad(t) -> void:
 	(pg.abroad_rows[int(row.fid)].btn as Button).pressed.emit()
 	for buy in [true, false]:
 		row["gov_shares"] = (Exchange.foreign_left(row) + int(row.gov_shares) - 50) if buy else 50
+		e.exchange._snap_ok = false        # as a trade does: the exchange lists the shares anew
 		e._snap_dirty = true
 		scr._poll()
 		pg.share_step.set_value(100)
@@ -458,6 +459,6 @@ func test_rel_fix_stage_four_names_the_charter(t) -> void:
 	var said := "needs the town charter (Town Hall)"
 	t.check(Levels.level_unlocked(c, "woodcutter", 4) == said, "a level 4 building: '%s'" % Levels.level_unlocked(c, "woodcutter", 4))
 	t.check(c.tech.set_current("cement") == said, "research: '%s'" % c.tech.set_current("cement"))
-	t.check(Levels.level_unlocked(c, "woodcutter", 6).begins_with("needs "), "later stages: '%s'" % Levels.level_unlocked(c, "woodcutter", 6))
+	t.check(Levels.level_unlocked(c, "house", 6) == "needs stage 6", "later stages: '%s'" % Levels.level_unlocked(c, "house", 6))
 	c.tech.chartered = true
 	t.check(Levels.level_unlocked(c, "woodcutter", 4) != said and c.tech.set_current("cement") == "", "signed: no longer the reason")
