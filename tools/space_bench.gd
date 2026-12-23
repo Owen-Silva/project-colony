@@ -36,11 +36,13 @@ func _init() -> void:
 			quit(1)
 			return
 		all.append(w)
+	print("SPB loaded s=%d text_kb=%d" % [Time.get_ticks_msec() / 1000, text.length() / 1024])
 	all[0] = Universe.around(all[0].home)
 	all[1].awake_rows[to].stay = 1 << 40
 	Rest.put_to_sleep(all[2], to)
 	for w in all:
 		_run(w, _env("SP_WARM", 900))
+	print("SPB warm s=%d" % (Time.get_ticks_msec() / 1000))
 	var us := [0, 0, 0]
 	var n := 0
 	while n < _env("SP_TICKS", 6000):

@@ -29,7 +29,9 @@ timeout 3200 $RUN --role=a >$O/a.log 2>&1 & A=$!
 sleep 2
 timeout 3200 $RUN --role=b --code="$CODE" --profile=2 >$O/b.log 2>&1 & B=$!
 timeout 3200 $RUN --role=c --code="$CODE" --profile=3 >$O/c.log 2>&1 & C=$!
-wait $A; wait $B; wait $C
+wait $C
+grep -aq "^SG fail: no cue" $O/c.log && kill $A $B 2>/dev/null      # no ship ever left: the rest proves nothing
+wait $A; wait $B
 for _ in $(seq 1 60); do kill -0 $SRV 2>/dev/null || break; sleep 1; done
 kill $SRV 2>/dev/null
 grep -ahE "^SG (pads|in|step|fail|desync|end|proof)" $O/a.log $O/b.log $O/c.log | cut -c1-400
