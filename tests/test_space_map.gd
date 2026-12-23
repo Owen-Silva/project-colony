@@ -112,3 +112,13 @@ func scene_test_space_map_levels(t) -> void:
 	m.back()
 	t.check(not m.is_open() and shut[0] == 1, "back again closes it, once")
 	m.free()
+
+## A ship over a full town says why it waits; it can only be sent back when the sim lets it go.
+func test_space_map_full_town(t) -> void:
+	var r := {"name": "Ship 1", "phase": 2, "pad": -1, "start": 0, "end": 10, "full": false}
+	t.check(SpaceMap.ship_do(r) == "Pick a place" and SpaceMap.ship_line(r, "Vela", 20).contains("Pick a place"), SpaceMap.ship_line(r, "Vela", 20))
+	r.full = true
+	t.check(SpaceMap.ship_line(r, "Vela", 20).contains("Vela because the town there is full"), SpaceMap.ship_line(r, "Vela", 20))
+	t.check(SpaceMap.ship_do(r) == "", "no button while it cannot go")
+	r["can_go"] = true
+	t.check(SpaceMap.ship_do(r) == "Send it back", SpaceMap.ship_do(r))

@@ -173,7 +173,7 @@ func _sp_host() -> void:
 	await _until_tick(end - 270, 420.0)
 	rec_off("flight there")
 	rec_on()
-	for at in [-60, -10, 25, 90]:
+	for at in [-75, 60, 120]:            # no picture near the landing itself: its frames are what is measured
 		await _until_tick(end + at, 30.0)
 		await shot("sp_down_%s%d" % ["m" if at < 0 else "p", absi(at)])
 	check("my hero landed", "planet %d" % to, str(main.uni.where(0)), await until(func(): return main.uni.where(0) == to, 420.0))
@@ -285,7 +285,7 @@ func _sp_late() -> void:
 		return
 	await _until_tick(end - 270, 420.0)
 	rec_on()
-	for at in [-90, -45, -12, 20, 120]:
+	for at in [-90, -50, 40, 120]:       # no picture near the landing itself: its frames are measured
 		await until(func(): return main.uni.tick - end >= at, 420.0)
 		await shot("sp_land_%s%d" % ["m" if at < 0 else "p", absi(at)])
 	check("he is home", "0", str(main.uni.where(0)), await until(func(): return main.uni.where(0) == 0, 20.0))

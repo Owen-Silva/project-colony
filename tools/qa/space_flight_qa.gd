@@ -367,8 +367,8 @@ func _land(when: String, first: bool) -> void:
 	var waits := maxi(0, LoadScreen._count(main.space_ui._cargo(_ship())) - LoadScreen.base_takes(main.space_ui._cargo(_ship())))
 	_rec_on()
 	if first:
-		await qa.until(func(): return uni.where(main.me) == to, 14.0)
-		await qa.frames(3)
+		await qa.until(func(): return uni.where(main.me) == to and main.space_ui.here() == to, 14.0)
+		await qa.frames(4)               # the turn to the new planet is behind us, so the picture hides no long frame
 		await _rec_shot("18-land-%s-veil" % when)
 	else:
 		for at in [-3.4, -2.2, -1.1, -0.3]:
