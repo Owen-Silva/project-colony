@@ -590,6 +590,8 @@ func step(sim) -> void:
 			r.foe = 0
 		if int(r.rise) != 0 or not CivWar._open(sim, int(r.pid)):
 			continue
+		if not r.due.is_empty():   # there may be room by now
+			_deliver(sim, r)
 		if owed(r):
 			if men == null:
 				men = guards(sim)

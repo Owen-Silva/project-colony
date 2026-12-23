@@ -813,3 +813,31 @@ func test_they_take_it_back(t) -> void:
 	t.check(TW._news(s, "belongs to %s again" % Trade.civ_name(s, cid)) == 1, "he is told once")
 	TF._steps(s, 60)
 	t.check(TW._state(s, cid) == CivWar.St.LEAVE, "and they go home (state %d)" % TW._state(s, cid))
+
+## rev-held 4: tax that waits comes in as soon as there is room, not with the next day's tax.
+func test_waiting_tax_comes_when_there_is_room(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	_do(s, "keep", sid)
+	_do(s, "tax", sid, Held.Tax.NONE)
+	var r: Dictionary = s.held_towns.rows[sid]
+	var col = s.colony
+	col.stock[Defs.Res.STONE] = 0
+	col.stock[Defs.Res.STONE] = col.room_for(Defs.Res.LOGS) + 1000
+	r.due = [Defs.Res.LOGS, 12]
+	var said: int = TW._news(s, "Your storage is full. ")
+	TF._steps(s, 120)
+	t.check(r.due == [Defs.Res.LOGS, 12] and int(r.told) == 1 and TW._news(s, "Your storage is full. ") == said + 1, "no room: it waits and he is told once: %s" % r)
+	col.stock[Defs.Res.STONE] -= 1100
+	t.check(col.room_for(Defs.Res.LOGS) >= 100, "room for %d" % col.room_for(Defs.Res.LOGS))
+	var days := int(r.days)
+	var b = TF._copy(s)   # the same without any tax that waits
+	b.held_towns.rows[sid].due = []
+	TF._steps(s, 60)
+	TF._steps(b, 60)
+	t.check(int(col.stock[Defs.Res.LOGS]) == int(b.colony.stock[Defs.Res.LOGS]) + 12, "12 logs came in: %d, without them %d" % [col.stock[Defs.Res.LOGS], b.colony.stock[Defs.Res.LOGS]])
+	t.check(r.due.is_empty() and int(r.told) == 0 and int(r.days) == days, "nothing waits any more, and no day went by: %s" % r)
+	_same(t, s, "the tax came in")
