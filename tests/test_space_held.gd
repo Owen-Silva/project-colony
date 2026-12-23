@@ -198,9 +198,12 @@ func test_held_a_rising_while_he_is_elsewhere(t) -> void:
 		return
 	var town: String = s.civs.sets[sid].name
 	var mid := TownFight._plaza_mid(s.civs.layout(sid))
-	TF._troops(s, 24, mid[0], mid[1])
-	s.held_towns._rise(s, s.held_towns.rows[sid], 5, s.tick)
+	TF._troops(s, 2, mid[0], mid[1])   # (two against nine: nobody puts it down, and he has not lost it for a minute yet)
+	s.held_towns.rows[sid].ad = 60000
+	s.held_towns._rise(s, s.held_towns.rows[sid], 2, s.tick)
 	t.check(int(s.held_towns.rows[sid].rise) != 0 and s.town_fight.fighting(sid), "they rise")
+	t.check(int(s.town_fight.rows.get(sid, {}).get("men", 0)) == 9, "nine of them: %s" % [s.town_fight.rows.get(sid)])
+	t.check(not s.players[0].present and TW.CivWar._open(s, 0), "his hero is at home, and he is not away for that")
 	var two := Z._reload(u)
 	var v = two[1]
 	t.check(two[0] == "" and F._hash(v) == F._hash(u), "loaded in the middle (%s)%s" % [two[0], TF._unlike(s, v.bodies[to])])
@@ -208,7 +211,7 @@ func test_held_a_rising_while_he_is_elsewhere(t) -> void:
 		Z._steps(u, n)
 		Z._steps(v, n)
 		t.check(F._hash(v) == F._hash(u), "it goes on the same after %d more%s" % [n, TF._unlike(s, v.bodies[to])])
-	t.check(u.awake(to) and int(s.held_towns.rows[sid].rise) != 0, "it goes on while his hero is at home: '%s'" % _why(u, to))
+	t.check(u.awake(to) and int(s.held_towns.rows[sid].rise) != 0, "it goes on while his hero is at home: '%s', %s" % [_why(u, to), s.held_towns.rows.get(sid)])
 	if int(s.held_towns.rows[sid].rise) == 0:
 		return
 	u.enqueue_net(Commands.player_offline(0, 0))
