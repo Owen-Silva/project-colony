@@ -495,6 +495,31 @@ func test_firm_grow_no_second_upgrade_by_the_company(t) -> void:
 		t.check((int(e.firms.proj[fid]) < 0) == busy and r[2].has("eup") != busy,
 			"%s: project %d" % ["the state builds, the company waits" if busy else "else it starts", int(e.firms.proj[fid])])
 
+## A company in a building that is already bigger (its family's upgrade ended after the charter) takes that level for
+## free: nothing is built and nothing is paid. The level after it is a real upgrade again.
+func test_firm_grow_a_level_already_built_is_free(t) -> void:
+	var r := _state_firm(43)
+	t.check(r[2] != null, "a company's building")
+	if r[2] == null:
+		return
+	var e = r[0].colony.econ
+	var fid: int = r[1]
+	var acct: int = DE.ACC_FIRM + fid
+	r[0].colony.instant_build = false
+	r[2].lv = 2
+	EL.new()._fund(e, fid, e.construction.expansion_cost(String(r[2].kind), 2, 3) * 3 + e.firms.reserve(fid))
+	var cash: int = e.ledger.bal(acct)
+	for to in [2, 3]:
+		e.entry._left = PackedInt64Array()
+		e.entry._left.resize(DE.SECTORS.size())
+		e.entry._cand = PackedInt64Array([fid, e.firms.serial_of(fid)])
+		e.entry._ci = 0
+		e.entry._done = 0
+		e.entry._exp_run(e)
+		t.check(int(e.firms.level[fid]) == 2 and (int(e.firms.proj[fid]) >= 0) == (to == 3), "step to %d: level %d, project %d" % [to, int(e.firms.level[fid]), int(e.firms.proj[fid])])
+		if to == 2:
+			t.check(e.ledger.bal(acct) == cash and not r[2].has("eup"), "nothing paid, nothing built")
+
 ## An older, lower upgrade of the company that ends late (both ran in a save from before) takes nothing away.
 func test_firm_grow_late_end_never_lowers(t) -> void:
 	var r := _state_firm(43)
