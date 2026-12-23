@@ -63,11 +63,11 @@ func test_play_store_counts_upgrades_and_cycles(t) -> void:
 func test_play_store_reads_every_workshop(t) -> void:
 	var bad := []
 	var n := 0
-	for kind in Defs.BUILDINGS:
+	for kind in Defs.BUILDINGS.keys() + Defs.BUILDINGS_S3.keys() + Defs.BUILDINGS_ARMY.keys() + Defs.BUILDINGS_MODERN.keys():
 		var d: Dictionary = Defs.bdef(kind)
 		if d.has("recipe") or not Defs.crafts_of(kind).is_empty():
 			n += 1
 			var want: Array = [[int(d.recipe["in"]), int(d.recipe.in_n)]] if d.has("recipe") else Defs.crafts_of(kind)[0]["in"]
 			if PV._cycle_ins(kind, 0 if d.has("crafts") else -1, false) != want:
 				bad.append(kind)
-	t.check(n > 5 and bad.is_empty(), "%d workshops, wrong: %s" % [n, bad])
+	t.check(n > 10 and bad.is_empty(), "%d workshops, wrong: %s" % [n, bad])
