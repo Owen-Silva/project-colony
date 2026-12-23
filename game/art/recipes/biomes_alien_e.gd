@@ -93,7 +93,7 @@ static func panels() -> Array:
 # FLOATSTONE: pieces of the ground hang in the air over their own holes, a tree on top, roots trailing.
 # ==================================================================================================
 
-const FLICHEN := [Color("#5f6884"), Color("#7e88a2"), Color("#8892aa"), Color("#939db4"), Color("#b6bed0")]
+const FLICHEN := [Color("#5c6a80"), Color("#788a9c"), Color("#8396a0"), Color("#91a6a2"), Color("#bacab8")]
 const FSCAR := [Color("#30324a"), Color("#4a4f68"), Color("#555a74"), Color("#61667f"), Color("#8a8fa6")]
 const FROCK := [Color("#40364a"), Color("#5e5066"), Color("#6a5b72"), Color("#78687e"), Color("#a698a6")]
 const FSHORE := [Color("#a09a9c"), Color("#c6beb8"), Color("#d0c9c0"), Color("#dcd5ca"), Color("#f2ede2")]
@@ -108,23 +108,23 @@ const FEARTH := [Color("#2a2028"), Color("#46363a"), Color("#684e48"), Color("#8
 
 static func _float_grounds() -> Dictionary:
 	return {
-		K_OPEN: ["float_lichen", 6.0, 5.0, 4.0, FLICHEN[0]],
-		K_FOREST: ["float_scar", 7.0, 5.0, 5.0, FSCAR[0]],
-		K_ROCK: ["float_rock", 3.0, 4.0, 3.0, FROCK[0]],
-		K_SHORE: ["float_shore", 2.0, 3.0, 2.0, FSHORE[0]],
-		K_WATER: ["float_pool", 0.0, 0.0, 0.0, FPOOL[0]],
-		K_HIGH: ["float_turf", 9.0, 5.0, 4.0, FHIGH[0]],
-		K_SPARE: ["float_ash", 4.0, 3.0, 3.0, FASH[0]],
+		K_OPEN: ["floatstone_lichen", 6.0, 5.0, 4.0, FLICHEN[0]],
+		K_FOREST: ["floatstone_scar", 7.0, 5.0, 5.0, FSCAR[0]],
+		K_ROCK: ["floatstone_rock", 3.0, 4.0, 3.0, FROCK[0]],
+		K_SHORE: ["floatstone_shore", 2.0, 3.0, 2.0, FSHORE[0]],
+		K_WATER: ["floatstone_pool", 0.0, 0.0, 0.0, FPOOL[0]],
+		K_HIGH: ["floatstone_turf", 9.0, 5.0, 4.0, FHIGH[0]],
+		K_SPARE: ["floatstone_ash", 4.0, 3.0, 3.0, FASH[0]],
 	}
 
 static func _build_float(s, seed: int) -> void:
-	s.add_ground("float_lichen", _fl_lichen(seed + 20001, FLICHEN, 15.0))
-	s.add_ground("float_scar", _fl_scar(seed + 20002))
-	s.add_ground("float_rock", Kit.g_rock(seed + 20003, FROCK))
-	s.add_ground("float_shore", Kit.g_sand(seed + 20004, FSHORE, 0.4, 0.5))
-	s.add_ground("float_pool", Kit.g_water(seed + 20005, FPOOL, 0.3))
-	s.add_ground("float_turf", _fl_lichen(seed + 20006, FHIGH, 13.0))
-	s.add_ground("float_ash", Kit.g_sand(seed + 20007, FASH, 0.3, 0.7))
+	s.add_ground("floatstone_lichen", _fl_lichen(seed + 20001, FLICHEN, 15.0))
+	s.add_ground("floatstone_scar", _fl_scar(seed + 20002))
+	s.add_ground("floatstone_rock", Kit.g_rock(seed + 20003, FROCK))
+	s.add_ground("floatstone_shore", Kit.g_sand(seed + 20004, FSHORE, 0.4, 0.5))
+	s.add_ground("floatstone_pool", Kit.g_water(seed + 20005, FPOOL, 0.3))
+	s.add_ground("floatstone_turf", _fl_lichen(seed + 20006, FHIGH, 13.0))
+	s.add_ground("floatstone_ash", Kit.g_sand(seed + 20007, FASH, 0.3, 0.7))
 	s.add_ground("floatstone_cliff", Kit.g_cliff(seed + 20008, FSTONE, 7, 11))
 	var w := "bio/floatstone/"
 	for v in 3:
@@ -273,41 +273,38 @@ static func _fl_pebble(c: Image, x: int, y: int, big: bool) -> void:
 	var rows: Array = [".34..", "34321", ".2211", "..11."] if big else [".43", "321", ".1."]
 	Plants._stamp(c, x, y, rows, {"4": FSTONE[4], "3": FSTONE[3], "2": FSTONE[2], "1": FSTONE[1]})
 
-## Lead kind: a piece of ground in the air with its tree still on it.
+## Lead kind: a piece of ground high in the air with its small tree still on it. The rock is the big shape, the tree the
+## small one: in a full wood only the upper half of a sprite shows, and that half must hold turf AND rock.
 static func _fl_isle(v: int, sd: int) -> Dictionary:
 	var c := Px.img(96, 104)
 	var gy := 90.0
 	var x := 48.0
-	var top: float = gy - [31.0, 27.0, 34.0][v]                           # where the turf is
-	var hw: float = [16.0, 18.0, 13.5][v]
-	var deep: float = [22.0, 18.0, 25.0][v]
-	_fl_hole(c, x, gy, hw * 0.62, sd)
-	for q in [[[-7, 12], [6, 15]], [[-9, 9], [3, 13], [9, 10]], [[-5, 14], [5, 21]]][v]:
-		_fl_root(c, x + q[0], top + 8, int(q[1]), sd + int(q[0]))
+	var top: float = gy - [43.0, 36.0, 48.0][v]                           # where the turf is
+	var hw: float = [15.0, 17.0, 13.0][v]
+	var deep: float = [35.0, 29.0, 39.0][v]
+	_fl_hole(c, x, gy, hw * 0.6, sd)
+	for q in [[[-6, 11]], [[7, 9]], [[-4, 13]]][v]:
+		_fl_root(c, x + q[0], top + deep * 0.62, int(q[1]), sd + int(q[0]))
 	var B := Px.img(96, 104)
 	match v:
 		0:
-			Kit.bend(B, Vector2(x + 1, top + 1), Vector2(x + 4, top - 9), Vector2(x - 3, top - 18), 2.4, 1.4, FEARTH)
+			Kit.bend(B, Vector2(x - 2, top + 1), Vector2(x - 1, top - 6), Vector2(x - 4, top - 11), 2.2, 1.3, FEARTH)
 		1:
-			Kit.bend(B, Vector2(x - 7, top + 1), Vector2(x - 9, top - 8), Vector2(x - 6, top - 15), 2.0, 1.2, FEARTH)
-			Kit.bend(B, Vector2(x + 8, top + 1), Vector2(x + 7, top - 6), Vector2(x + 10, top - 10), 1.7, 1.0, FEARTH)
+			Kit.bend(B, Vector2(x + 5, top + 1), Vector2(x + 4, top - 6), Vector2(x + 6, top - 12), 2.2, 1.3, FEARTH)
 		2:
-			Kit.bend(B, Vector2(x - 2, top + 1), Vector2(x - 5, top - 10), Vector2(x + 3, top - 19), 2.4, 1.3, FEARTH)
+			Kit.bend(B, Vector2(x, top + 1), Vector2(x - 2, top - 7), Vector2(x + 1, top - 12), 2.0, 1.2, FEARTH)
 	_fl_chunk(c, x, top, hw, deep, sd + 1, [0.2, -0.2, 0.1][v])
 	Kit.on(c, B, P.INK_SOFT)
 	match v:
 		0:
-			_fl_crown(c, x + 6, top - 17, 9.5, 7.0, sd + 2)
-			_fl_crown(c, x - 6, top - 22, 13.0, 9.0, sd + 3)
+			_fl_crown(c, x - 4, top - 13, 10.5, 7.0, sd + 3)
 		1:
-			_fl_crown(c, x + 10, top - 13, 8.0, 6.5, sd + 2)
-			_fl_crown(c, x - 6, top - 21, 12.0, 9.5, sd + 3)
+			_fl_crown(c, x + 6, top - 14, 11.5, 7.5, sd + 3)
+			_fl_crown(c, x - 9, top - 3, 5.0, 3.6, sd + 2)
 		2:
-			_fl_crown(c, x - 7, top - 17, 8.5, 6.0, sd + 2)
-			_fl_crown(c, x + 4, top - 22, 12.0, 8.5, sd + 3)
-	for q in [[[-19, 10, 1], [15, 19, 0]], [[-20, 12, 0], [18, 10, 1]], [[-17, 7, 0], [13, 13, 1], [-13, 20, 0]]][v]:
-		_fl_pebble(c, int(x) + int(q[0]), int(top) + int(q[1]), q[2] == 1)
-	return Kit.fin(c, Vector2i(48, 91), Kit.SWAY, 0, [15.0, 5.5, 2.0, 0.5])
+			_fl_crown(c, x + 1, top - 13, 9.5, 6.5, sd + 3)
+	_fl_pebble(c, int(x) + [15, -21, 13][v], int(top) + [21, 17, 26][v], v != 2)
+	return Kit.fin(c, Vector2i(48, 91), Kit.SWAY, 0, [14.0, 5.0, 2.0, 0.5])
 
 ## Knee high: a sod with one sprout, just off the ground.
 static func _fl_isle_low(v: int, sd: int) -> Dictionary:
@@ -317,40 +314,65 @@ static func _fl_isle_low(v: int, sd: int) -> Dictionary:
 	_fl_hole(c, 32.0, gy, 7.0, sd)
 	_fl_root(c, 32 - 4 * s, gy - 9, 5, sd)
 	var B := Px.img(64, 50)
-	Kit.bend(B, Vector2(32, gy - 13), Vector2(32 + 2 * s, gy - 17), Vector2(32 - 1 * s, gy - 20), 1.4, 1.0, FEARTH)
+	Kit.bend(B, Vector2(32, gy - 13), Vector2(32 + 2 * s, gy - 16), Vector2(32 - 1 * s, gy - 18), 1.4, 1.0, FEARTH)
 	_fl_chunk(c, 32.0, gy - 13, 9.5, 9.0, sd + 1)
 	Kit.on(c, B, P.INK_SOFT)
-	_fl_crown(c, 32 - 1 * s, gy - 20, 7.0, 4.6, sd + 2)
+	_fl_crown(c, 32 - 1 * s, gy - 18, 6.5, 4.2, sd + 2)
 	_fl_pebble(c, 32 + int(10 * s), int(gy) - 9, false)
 	return Kit.fin(c, Vector2i(32, 41), Kit.SWAY, 0, [10.0, 4.5, 1.5, 0.5])
 
-## Second kind: a cairn that nothing holds up: stone over stone with air between them. 3 is the knee-high one.
+## A stone that hangs in the air: thickest a third of the way down, running out to a point below. Three plain faces, the
+## left one in the light; `moss` px of turf lie on its shoulders. (x, y) = its top.
+static func _fl_shard(c: Image, x: float, y: float, hw: float, h: float, sd: int, lean: float, moss: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var skin := PackedInt32Array()
+	skin.resize(c.get_width())
+	skin.fill(-1)
+	for py in range(int(y), int(y + h)):
+		var f := (py - y + 0.5) / h
+		var w := hw * (0.42 + 0.58 * sin(minf(f / 0.32, 1.0) * PI * 0.5)) if f < 0.32 else hw * pow(1.0 - (f - 0.32) / 0.68, 0.72)
+		w += (Px.rand01(py / 5, 1, sd) - 0.5) * 2.0
+		var xc := x + lean * f * hw + (Px.rand01(py / 7, 2, sd) - 0.5) * 1.4
+		for px in range(floori(xc - w), ceili(xc + w)):
+			var u := (px + 0.5 - xc) / maxf(w, 1.0)
+			var e1 := -0.3 + (Px.rand01(py / 9, 3, sd) - 0.5) * 0.34                  # the two edges between the faces
+			var e2 := 0.42 + (Px.rand01(py / 8, 4, sd) - 0.5) * 0.3
+			var t := 3 if u < e1 else (2 if u < e2 else 1)
+			if f < 0.2 and u < e2:
+				t += 1                                                          # the top looks at the light
+			if f > 0.72:
+				t -= 1
+			if absf(u - e1) < 0.09 and f > 0.2 and f < 0.72:
+				t = 4 if f < 0.45 else 3
+			Px.put(L, px, py, FSTONE[clampi(t, 1, 4)])
+			if Px.inside(c, px, py) and skin[px] < 0:
+				skin[px] = py
+	for px in skin.size():
+		if skin[px] < 0 or skin[px] > y + h * 0.26:
+			continue
+		var n := moss + Px.hash3(px / 2, 5, sd) % 3
+		for k in n:
+			Px.tint(L, px, skin[px] + k, FTURF[(4 if k == 0 else 3) if px < x + 1 else 2] if k < n - 1 else FTURF[1])
+	Kit.on(c, L, P.INK_SOFT)
+
+## Second kind: bare stones that hang over their holes, a big one and a small one that keeps it company. 3 is the
+## knee-high one.
 static func _fl_stack(v: int, sd: int) -> Dictionary:
 	var c := Px.img(80, 96)
 	var gy := 82.0
-	var rows: Array = [
-		[[0, 0, 12.0, 6.5], [2, -17, 10.0, 5.5], [-2, -32, 8.0, 4.5], [1, -44, 5.0, 3.0]],
-		[[0, 0, 10.5, 6.0], [-3, -16, 12.5, 6.0], [2, -32, 7.0, 4.5], [-1, -44, 9.0, 3.5], [1, -55, 4.0, 2.5]],
-		[[-1, 0, 13.0, 7.0], [3, -19, 9.0, 6.0], [-3, -35, 10.5, 4.5]],
-		[[0, 0, 9.0, 5.0], [2, -14, 6.0, 3.5]],
-	][v]
-	for i in rows.size():
-		var q: Array = rows[i]
-		var L := Px.img(80, 96)
-		Kit.rock(L, 40.0 + q[0], gy + q[1], q[2], q[3], sd + i * 5, FSTONE, P.INK_SOFT)
-		if i > 0:                                                            # the belly of a stone in the air is round and dark
-			for x in range(int(40 + q[0] - q[2] * 0.55), int(40 + q[0] + q[2] * 0.55)):
-				Px.put(L, x, int(gy + q[1]) + 1, FSTONE[1])
-				if absf(x - 40.0 - q[0]) < q[2] * 0.3:
-					Px.put(L, x, int(gy + q[1]) + 2, FSTONE[0])
-		if (i == rows.size() - 1 and v != 1) or (v == 1 and i == 3):          # a cap of turf on one of them
-			for x in range(int(40 + q[0] - q[2] * 0.8), int(40 + q[0] + q[2] * 0.7)):
-				var y := int(gy + q[1] - q[3] * 1.7)
-				for k in 2 + Px.hash3(x / 2, 4, sd) % 3:
-					if Px.get_a(L, x, y + k + 1) > 0.5:
-						Px.put(L, x, y + k, FTURF[4 if k == 0 and x < 40 + q[0] else (3 if k < 2 else 1)])
-		c.blend_rect(L, Rect2i(0, 0, 80, 96), Vector2i.ZERO)
-	Kit.dusk(c, int(gy) - 8, [FSTONE], 2)
+	_fl_hole(c, 40.0, gy, [8.5, 9.0, 8.0, 6.0][v], sd)
+	match v:
+		0:
+			_fl_shard(c, 38.0, gy - 58, 12.5, 48.0, sd, 0.12, 3)
+			_fl_shard(c, 53.0, gy - 29, 4.5, 15.0, sd + 9, -0.1, 0)
+		1:
+			_fl_shard(c, 47.0, gy - 62, 9.5, 38.0, sd, -0.15, 2)
+			_fl_shard(c, 32.0, gy - 43, 9.0, 33.0, sd + 9, 0.15, 2)
+		2:
+			_fl_shard(c, 42.0, gy - 50, 14.0, 41.0, sd, -0.15, 3)
+			_fl_shard(c, 27.0, gy - 58, 4.5, 14.0, sd + 9, 0.1, 0)
+		3:
+			_fl_shard(c, 40.0, gy - 25, 8.0, 18.0, sd, 0.1, 2)
 	return Kit.fin(c, Vector2i(40, 83), Kit.SWAY, 0, [13.0 if v < 3 else 9.0, 5.0, 2.0, 0.5])
 
 ## The rare one: a great piece with a spring on top, its water falling off the edge and blowing away before the ground.
@@ -482,14 +504,14 @@ static func _float_ramps() -> Dictionary:
 # ==================================================================================================
 
 const GSINTER := [Color("#4e7680"), Color("#7098a0"), Color("#7aa2aa"), Color("#86acb2"), Color("#b4ced0")]
-const GWET := [Color("#1c323c"), Color("#2c4852"), Color("#34525c"), Color("#3e5e68"), Color("#74969a")]
+const GWET := [Color("#2c4450"), Color("#40606a"), Color("#486a73"), Color("#52767d"), Color("#7c9ca0")]
 const GROCK := [Color("#382e34"), Color("#584c50"), Color("#65585a"), Color("#736566"), Color("#a4968e")]
-const GMAT := [Color("#8e4a26"), Color("#be7434"), Color("#ca823c"), Color("#d6924a"), Color("#f0c07c")]
+const GMAT := [Color("#80482c"), Color("#ac7040"), Color("#b87c48"), Color("#c48a54"), Color("#e2b680")]
 const GPOOL := [Color("#0c3a68"), Color("#125c90"), Color("#1c7caa"), Color("#3caabc"), Color("#90dccc"), Color("#e8f8ee")]
 const GTERR := [Color("#a08872"), Color("#cab89c"), Color("#d6c6aa"), Color("#e2d4ba"), Color("#f6ecd8")]
 const GASH := [Color("#3e3c40"), Color("#5e5c5e"), Color("#6a6869"), Color("#787675"), Color("#a29f9a")]
 const GWALL := [Color("#5a3a32"), Color("#94664a"), Color("#b68860"), Color("#d2ac84"), Color("#eed8b2")]
-const GCRUST := [Color("#5c3228"), Color("#a05e38"), Color("#d49a60"), Color("#eccc98"), Color("#fcf2d8")]
+const GCRUST := [Color("#54342e"), Color("#906048"), Color("#bc8c62"), Color("#dab888"), Color("#f2e2c0")]
 const GLEAF := [Color("#1a3438"), Color("#2a5250"), Color("#427266"), Color("#749e84"), Color("#cfe6da")]
 const GGRASS := [Color("#5a4a22"), Color("#8c7e30"), Color("#beb04c"), Color("#e6de8a")]
 const GBELL := [Color("#8a3a4e"), Color("#d86c64"), Color("#f8b090")]
@@ -642,51 +664,69 @@ static func _ge_foot(c: Image, x: float, gy: float, hw: float, sd: int) -> void:
 			if u * u + v * v < 0.8 + 0.2 * Px.rand01(px / 2, 3, sd):
 				Px.put(c, px, y, GCRUST[2] if v < -0.2 and u < 0.2 else GCRUST[1])
 
-## Lead kind: a fountain nobody built, basin over basin.
+## A step of a terrace: a pool that fills its whole top, a pale lip round it, the plain round wall under it. Broad light
+## and shade only; a few darker flutes low down and one or two runs of water. (x, y) = middle of the pool, h the wall.
+static func _ge_step(c: Image, x: float, y: float, hw: float, h: float, sd: int, spill: Array) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var ry := hw * 0.4
+	for px in range(floori(x - hw - 1.0), ceili(x + hw + 1.0)):
+		var u := (px + 0.5 - x) / hw
+		var rim := y + sqrt(maxf(1.0 - u * u, 0.0)) * ry
+		var flute := Px.hash3(px / 3, 1, sd) % 3 == 0
+		for py in range(floori(y), ceili(rim + h)):
+			var f := (py - rim) / h
+			var w := 1.0 + 0.1 * maxf(f, 0.0)                                      # the foot is a little wider than the lip
+			if absf(u) > w:
+				continue
+			var t := 2.6 - u * 1.1 - f * 0.9 - (0.7 if flute and f > 0.25 else 0.0)
+			Px.put(L, px, py, GCRUST[clampi(roundi(t), 1, 3)])
+	Px.ellipse(L, x, y, hw, ry + 0.4, GCRUST[4])
+	Px.ellipse(L, x + 0.8, y + 0.8, hw - 0.8, ry - 0.2, GCRUST[3])
+	Px.ellipse(L, x, y, hw - 2.0, ry - 1.3, GPOOL[2])
+	Px.ellipse(L, x + 0.4, y + 0.9, hw - 2.8, ry - 2.2, GPOOL[3])
+	if hw > 9.0:
+		for i in int(hw * 0.4):
+			Px.tint(L, int(x - hw * 0.55) + i, int(y - ry * 0.15), GPOOL[4])
+	for q in spill:
+		var sx := int(x + hw * float(q[0]))
+		var y0 := y + sqrt(maxf(1.0 - q[0] * q[0], 0.0)) * ry
+		for i in int(q[1]):
+			Px.put(L, sx, int(y0) - 2 + i, GPOOL[4])
+			Px.put(L, sx + 1, int(y0) - 2 + i, GPOOL[4] if i % 5 else GPOOL[3])
+	Kit.on(c, L, GCRUST[0])
+
+## Lead kind: a terrace hot water built. A broad basin at the foot with the next one standing in its pool, so the wood
+## shows one bright pool a tile and thin rings of water round the walls, not a pile of pots.
 static func _ge_terrace(v: int, sd: int) -> Dictionary:
 	var c := Px.img(96, 100)
 	var gy := 86.0
 	var x := 48.0
-	_ge_foot(c, x, gy, 16.0, sd)
+	_ge_foot(c, x, gy, 17.0, sd)
 	match v:
 		0:
-			_ge_basin(c, x, gy - 14, 17.0, 9.0, sd, [[-0.45, 13], [0.7, 10]])
-			_ge_stem(c, x + 3, gy - 27, gy - 14, 8.0, sd)
-			_ge_basin(c, x + 3, gy - 30, 12.5, 7.5, sd + 1, [[-0.35, 13]])
-			_ge_stem(c, x - 1, gy - 42, gy - 30, 5.6, sd)
-			_ge_basin(c, x - 2, gy - 44, 8.0, 6.0, sd + 2, [[0.4, 11]])
-			_ge_jet(c, int(x) - 2, int(gy) - 45, 10)
+			_ge_step(c, x, gy - 10, 16.0, 5.0, sd, [[-0.5, 6]])
+			_ge_step(c, x + 2, gy - 32, 11.0, 20.0, sd + 1, [[-0.45, 19]])
+			_ge_jet(c, int(x) + 3, int(gy) - 33, 10)
 		1:
-			_ge_basin(c, x - 1, gy - 13, 16.0, 8.5, sd, [[0.1, 13], [-0.75, 9]])
-			_ge_stem(c, x - 9, gy - 24, gy - 13, 5.6, sd)
-			_ge_basin(c, x - 9, gy - 26, 8.5, 5.5, sd + 1, [[-0.3, 9]])
-			_ge_stem(c, x + 6, gy - 35, gy - 12, 7.0, sd + 2)
-			_ge_basin(c, x + 6, gy - 38, 11.0, 7.0, sd + 2, [[0.35, 19], [-0.6, 9]])
-			_ge_jet(c, int(x) + 6, int(gy) - 39, 9)
+			_ge_step(c, x, gy - 11, 16.5, 5.5, sd, [[0.45, 7]])
+			_ge_step(c, x - 3, gy - 23, 11.5, 10.0, sd + 1, [[0.4, 10]])
 		2:
-			_ge_basin(c, x, gy - 12, 14.5, 8.0, sd, [[0.5, 12]])
-			_ge_stem(c, x - 2, gy - 24, gy - 12, 7.4, sd)
-			_ge_basin(c, x - 4, gy - 27, 11.0, 6.5, sd + 1, [[-0.5, 11], [0.6, 10]])
-			_ge_stem(c, x + 1, gy - 38, gy - 27, 5.8, sd)
-			_ge_basin(c, x + 2, gy - 41, 8.5, 6.0, sd + 2, [[-0.1, 11]])
-			_ge_stem(c, x, gy - 52, gy - 41, 4.0, sd)
-			_ge_basin(c, x, gy - 54, 5.5, 4.0, sd + 3, [[0.3, 10]])
-			_ge_jet(c, int(x), int(gy) - 55, 8)
-	Kit.dusk(c, int(gy) - 9, [GCRUST], 2)
+			_ge_step(c, x, gy - 10, 15.5, 5.0, sd, [[0.2, 6]])
+			_ge_step(c, x - 2, gy - 28, 11.5, 16.0, sd + 1, [[-0.5, 15]])
+			_ge_step(c, x + 1, gy - 46, 7.5, 16.0, sd + 2, [[0.45, 15]])
+			_ge_jet(c, int(x) + 1, int(gy) - 47, 9)
+	Kit.dusk(c, int(gy) - 5, [GCRUST], 2)
 	return Kit.fin(c, Vector2i(48, 88), 0, 0, [17.0, 5.5, 2.0, 0.5])
 
 static func _ge_terrace_low(v: int, sd: int) -> Dictionary:
 	var c := Px.img(64, 50)
 	var gy := 40.0
-	_ge_foot(c, 32.0, gy, 12.0, sd)
-	_ge_basin(c, 32.0, gy - 9, 11.5, 6.0, sd, [[-0.3 if v == 0 else 0.4, 8]])
-	if v == 0:
-		_ge_stem(c, 34.0, gy - 17, gy - 9, 4.0, sd)
-		_ge_basin(c, 34.0, gy - 19, 5.5, 3.6, sd + 1, [[-0.4, 7]])
-	else:
-		_ge_jet(c, 32, int(gy) - 10, 11)
-	Kit.dusk(c, int(gy) - 5, [GCRUST], 2)
-	return Kit.fin(c, Vector2i(32, 42), 0, 0, [12.0, 4.5, 1.5, 0.5])
+	_ge_foot(c, 32.0, gy, 13.0, sd)
+	_ge_step(c, 32.0, gy - 8, 12.0 if v == 0 else 10.5, 5.0, sd, [[-0.3 if v == 0 else 0.4, 7]])
+	if v == 1:
+		_ge_jet(c, 32, int(gy) - 9, 11)
+	Kit.dusk(c, int(gy) - 4, [GCRUST], 2)
+	return Kit.fin(c, Vector2i(32, 42), 0, 0, [13.0, 4.5, 1.5, 0.5])
 
 ## One puff of steam, see-through, so what stands behind it stays in sight.
 static func _ge_puff(c: Image, x: float, y: float, rx: float, ry: float, a: float) -> void:
