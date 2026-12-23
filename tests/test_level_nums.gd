@@ -269,3 +269,25 @@ func test_level_nums_names_by_level(t) -> void:
 		if str(e).contains(" removed: "):
 			last = str(e)
 	t.check(last.contains("Plank factory removed"), "the news says its own name: '%s'" % last)
+
+func test_level_nums_stump_plot_by_level(t) -> void:
+	var ts = TS.new()
+	var col: Array = ts._colony(45, true)
+	var host = col[0]
+	var cit = col[1]
+	var fam := 0
+	for h in cit.hh.ids():
+		if fam == 0 and cit.hh.home[h] > 0:
+			fam = h
+	if fam == 0:
+		fam = cit.hh.ids()[0]
+		cit.hh.home[fam] = 9001
+		host._b[9001] = {"id": 9001, "kind": "house", "x": 40, "y": 40, "own": fam, "done": true, "beds": 6}
+	var b: Dictionary = host._b[cit.hh.home[fam]]
+	b["kind"] = "house"
+	b.erase("lv")
+	var r: int = 2 * int(Citizens.DC.PET_STUMPS_R)
+	_eq(t, cit.gov._stump_plot(cit, fam).size, Vector2i(2 + r, 2 + r), "a wood house's plot")
+	b["kind"] = "stone_house"
+	b["lv"] = 4
+	_eq(t, cit.gov._stump_plot(cit, fam).size, Vector2i(3 + r, 3 + r), "an apartment block's plot")

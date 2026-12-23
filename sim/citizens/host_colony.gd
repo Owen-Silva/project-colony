@@ -2128,12 +2128,14 @@ func cit_upgrades_running() -> int:
 			n += 1
 	return n
 
-## cit_building's kind, x, y and done only (lane cit-perf-2: the land value sweep and the planner's collect read no
+## cit_building's kind, x, y, done (and a grown one's "lv") only (lane cit-perf-2: the land value sweep and the planner's collect read no
 ## more; no cost / need arrays built). {} = no such building.
 func cit_building_pos(bid: int) -> Dictionary:
 	var b = c.building(bid)
 	if b == null:
 		return {}
+	if b.has("lv"):
+		return {"kind": b.kind, "x": int(b.x), "y": int(b.y), "done": bool(b.done), "lv": int(b.lv)}
 	return {"kind": b.kind, "x": int(b.x), "y": int(b.y), "done": bool(b.done)}
 
 func cit_terrain(x: int, y: int) -> int:
