@@ -195,3 +195,136 @@ func scene_test_g4_storage_box_holds_its_button(t) -> void:
 		t.check(m.overview.values["Stored"].text.contains("k / "), "Stored as the top bar: %s" % m.overview.values["Stored"].text)
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+# --- 5. Cut text ---------------------------------------------------------------------------------------------------
+
+func scene_test_g5_buildings_table_shows_its_last_column(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		var m = help._main_at(t, vp)
+		for r in m.sim.colony.stock.size():
+			m.sim.colony.stock[r] += 2000 + r
+		var ov = m.overview
+		ov.open(m.sim)
+		for i in 4:
+			ov.refresh(m.sim)
+			ov._fit()
+			help._sort(ov.root)
+		var body: Rect2 = ov.body.get_global_rect()
+		var view := Rect2(Vector2.ZERO, Vector2(vp))
+		var last := 0.0
+		for c: Control in ov._bld_grid.get_children():
+			if c.is_visible_in_tree():
+				last = maxf(last, c.get_global_rect().end.x)
+		print("SAY g5 overview %s: body %s last column ends %d, stock grid %d wide" % [vp, body, last, ov._stock_grid.columns])
+		t.check(last > 0.0 and last <= body.end.x + 0.5, "%s: the last Buildings column ends at %d, the window's inside at %d" % [vp, last, body.end.x])
+		t.check(view.encloses(ov.panel.get_global_rect()), "%s: the panel %s is on screen" % [vp, ov.panel.get_global_rect()])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+func scene_test_g5_no_half_rows(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var WR = load("res://ui/whole_rows.gd")
+	var help = load("res://tests/test_toast_screens.gd").new()
+	# the levers: at rest and at any scroll place
+	for k: int in [2, 3]:
+		GameTheme.ui_scale = k
+		var s = _screen(t, Fake.make("boom"))
+		s.show_page("levers")
+		var pg = s.pages["levers"]
+		help._sort(s)
+		var sc: ScrollContainer = pg.lever_scroll
+		var list: Container = sc.get_child(0)
+		var max_v := sc.get_v_scroll_bar().max_value - sc.size.y
+		t.check(max_v > 20.0, "scale %d: the levers scroll (%d px)" % [k, max_v])
+		for at: int in [0, 7, 19, 41]:
+			sc.scroll_vertical = at
+			t.check(WR.ok_deep(list), "scale %d, scrolled %d: no lever row is cut in half" % [k, at])
+		var shown: int = WR.rows_deep(list).filter(func(r): return (r[0] as Control).modulate.a > 0.0).size()
+		t.check(shown > 5, "scale %d: the rows are there (%d)" % [k, shown])
+		_drop(t, s)
+	# the Government lists: watched, and a list too short for its rows hides the cut one and shows it again
+	var m = help._main_at(t, Vector2i(1280, 720))
+	var gov = m.cit_ui.gov
+	gov.open()
+	for nm in ["roster_box", "pub_box", "sites_box", "prio_box", "petitions_box", "bounty_box", "stock_box"]:
+		var box: Container = gov.get(nm)
+		t.check(box != null and not box.sort_children.get_connections().is_empty(), "%s keeps its rows whole" % nm)
+	m.get_parent().queue_free()
+	var one := ScrollContainer.new()
+	one.size = Vector2(100, 95)
+	t.root.add_child(one)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override(&"separation", 0)
+	one.add_child(v)
+	WR.watch(v)
+	for i in 6:
+		var row := Control.new()
+		row.custom_minimum_size = Vector2(50, 30)
+		v.add_child(row)
+	help._sort(one)
+	t.check((v.get_child(2) as Control).modulate.a == 1.0 and (v.get_child(3) as Control).modulate.a == 0.0, "3 whole rows, the 4th waits")
+	one.scroll_vertical = 30
+	t.check((v.get_child(3) as Control).modulate.a == 1.0 and (v.get_child(4) as Control).modulate.a == 0.0, "scrolled: the 4th shows, the 5th waits")
+	one.queue_free()
+	GameTheme.ui_scale = keep
+
+func scene_test_g5_advice_is_never_cut(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	var long := "Prices rose fast: food costs 12% more than a year ago and families have less left to spend on clothes and tools this season."
+	for k: int in [2, 3]:
+		GameTheme.ui_scale = k
+		var snap: Dictionary = Fake.make("boom")
+		for it: Dictionary in snap.news.items:
+			it["text"] = long
+		var s = _screen(t, snap)
+		s.show_page("levers")
+		var pg = s.pages["levers"]
+		help._sort(s)
+		for key: String in pg.lv:
+			var d: Dictionary = pg.lv[key]
+			if not d.st.is_visible_in_tree():
+				continue
+			d.st.nudge(1)
+			help._sort(s)
+			for l: Label in [pg.fx_a, pg.fx_b, d.dl]:
+				var w: float = l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+				t.check(l.autowrap_mode != TextServer.AUTOWRAP_OFF or w <= l.size.x + 0.5, "scale %d %s: '%s' is %d wide in %d" % [k, key, l.text, w, l.size.x])
+		var page: Rect2 = pg.get_global_rect()
+		var fx: Rect2 = pg.fx_b.get_global_rect()
+		t.check(fx.end.y <= s.panel.get_global_rect().end.y, "scale %d: the Expected box %s stays in the window %s" % [k, fx, page])
+		s.show_page("overview")
+		help._sort(s)
+		help._sort(s)
+		var rows: Array = s.pages["overview"].news_rows
+		var lines := 0
+		for r: Dictionary in rows:
+			var l: Label = r.text
+			if not (r.row as Control).visible:
+				continue
+			t.check(l.autowrap_mode != TextServer.AUTOWRAP_OFF, "scale %d: the Latest line wraps" % k)
+			t.check(l.get_visible_line_count() == l.get_line_count(), "scale %d: all of its lines show" % k)
+			lines += l.get_line_count()
+		print("SAY g5 scale %d: Latest %d lines" % [k, lines])
+		t.check(lines > 0 and lines <= 3, "scale %d: Latest keeps to 3 lines (%d)" % [k, lines])
+		_drop(t, s)
+	# the shelter line on the clock card
+	GameTheme.ui_scale = keep
+	var m = help._main_at(t, Vector2i(1280, 720))
+	var hud = m.hud_survival
+	var why := "12 at a fire with no room left, 7 on a work trip far from home, 3 waiting for a bed to be built"
+	hud._shelter_raw = "Sheltered 10/32 (shelter places 10): " + why + ". build shelters or a campfire"
+	if "_shelter_forms" in hud:
+		hud._shelter_forms = hud.shelter_forms(10, 32, 10, why)
+	hud._fit_card()
+	var said: String = hud.shelter_label.text
+	print("SAY g5 shelter: ", said.replace("\n", " / "))
+	t.check(not said.contains("...") and said.count("\n") < hud.SHELTER_LINES and said.begins_with("Sheltered 10/32"), "the shelter line is whole: '%s'" % said)
+	t.check(said.replace("\n", " ").contains("build shelters"), "and says what to do: '%s'" % said)
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep

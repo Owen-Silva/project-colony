@@ -64,6 +64,7 @@ const BANNER_NARROW_W := 70       # art px: the same with a panel open beside it
 
 var _sim
 var _weather_raw := ""           # the warning text before _fit_card() wraps it
+var _shelter_forms := PackedStringArray()   # look-fix: the same line in fewer and fewer words (shelter_forms)
 var _shelter_raw := ""           # the Sheltered line before _fit_card() wraps it
 var _shelter_red := true
 var _dial_t := 0                 # lane sun-l6: the time of day and night the dial draws (refresh; local while the sun is on)
@@ -436,6 +437,23 @@ static func shelter_why(n: Dictionary) -> String:
 			parts.append("%d %s" % [int(n[e[0]]), e[1]])
 	return ", ".join(parts)
 
+## The Sheltered line, longest wording first: the count, the places, why people are out and what to build. Shorter ones
+## drop the smaller worries, then the places; what to build stays to the end.
+static func shelter_forms(inside: int, pop: int, cap: int, why: String) -> PackedStringArray:
+	var head := "Sheltered %d/%d" % [inside, pop]
+	var build := "build shelters or a campfire" if cap < pop else ""
+	var out := PackedStringArray()
+	for h in [head + " (shelter places %d)" % cap, head]:
+		var parts := why.split(", ", false)
+		while true:
+			var said := ", ".join(parts)
+			var tail := said + (". " if said != "" and build != "" else "") + build
+			out.append(h + (": " + tail if tail != "" else ""))
+			if parts.is_empty():
+				break
+			parts.resize(parts.size() - 1)
+	return out
+
 ## Red only for a real shortage: fewer places than people, or someone with nowhere to go. Walking in, working
 ## late by a lit fire and crossing on a boat are not a shortage (22/26 with 64 places at dusk is people on the way).
 static func shelter_bad(n: Dictionary, cap: int, pop: int) -> bool:
@@ -549,9 +567,15 @@ func _fit_card() -> void:
 		_top.custom_minimum_size.x = _chip_w
 	weather_label.text = _wrap(weather_label, _weather_raw, cap)
 	# look-lk5 #10: the red "Sheltered ..." line ran to 4-5 wrapped lines down the screen. It now shows at most
-	# SHELTER_LINES (the count first, then as much of the why as fits, "..." when cut); the full text is its tooltip.
+	# SHELTER_LINES: look-fix: the fullest wording that fits (shelter_forms), never "..."; the full text is its tooltip.
 	var wrapped := _wrap(shelter_label, _shelter_raw, cap)
 	shelter_label.text = clip_lines(shelter_label, wrapped, SHELTER_LINES, cap)
+	if shelter_label.text != wrapped:
+		for f in _shelter_forms:
+			var short := _wrap(shelter_label, f, cap)
+			if short.count("\n") < SHELTER_LINES:
+				shelter_label.text = short
+				break
 	var cut := shelter_label.text != wrapped
 	shelter_label.tooltip_text = _shelter_raw if cut else ""
 	shelter_label.mouse_filter = Control.MOUSE_FILTER_PASS if cut else Control.MOUSE_FILTER_IGNORE   # hover = the full line
@@ -695,17 +719,14 @@ func refresh(sim) -> void:
 	if dusk != "":
 		w += ("\n" if w != "" else "") + dusk
 	var sh := ""
+	var forms := PackedStringArray()
 	var call: bool = c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
 	if call and c.population() > 0:
 		var cap: int = c.shelter_capacity()
 		var inside: int = c.sheltered_count()
-		sh = "Sheltered %d/%d (shelter places %d)" % [inside, c.population(), cap]
 		var out := shelter_out(c.agents, c) if inside < c.population() else {}
-		var why := shelter_why(out)
-		if why != "":
-			sh += ": " + why
-		if cap < c.population():
-			sh += (". " if why != "" else ": ") + "build shelters or a campfire"
+		forms = shelter_forms(inside, c.population(), cap, shelter_why(out))
+		sh = forms[0]
 		var red := shelter_short(inside, c.population()) and shelter_bad(out, cap, c.population())
 		if red != _shelter_red:   # only on a change (a theme override re-lays the label out)
 			_shelter_red = red
@@ -727,6 +748,7 @@ func refresh(sim) -> void:
 	if _weather_raw != w or _shelter_raw != sh:
 		_weather_raw = w
 		_shelter_raw = sh
+		_shelter_forms = forms
 		_fit_card()
 	var ko := ko_text(Contract.hero_down(sim))
 	ko_label.visible = ko != "" and hp_bar.visible

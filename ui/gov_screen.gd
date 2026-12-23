@@ -31,6 +31,7 @@ const Commands = preload("res://sim/commands.gd")
 const Orders = preload("res://sim/orders.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const GameTheme = preload("res://ui/game_theme.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")   # look-fix: a scrolling list never shows half a row
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
 
@@ -841,6 +842,7 @@ func _build_pub_staff(pg: VBoxContainer) -> void:
 	pub_head = EUI.heading(hr, PUB_HEAD)
 	pub_head.name = "PubHead"
 	pub_box = EUI.scroll(pg, Vector2(0, PUB_ROW_H))
+	WholeRows.watch(pub_box)
 	pub_box.name = "PubRows"
 	pub_scroll = pub_box.get_parent() as ScrollContainer
 	pub_scroll.name = "PubScroll"
@@ -1022,6 +1024,7 @@ func _build_roster(pg: VBoxContainer) -> void:
 	roster_head = EUI.heading(pg, "Who works where")
 	roster_head.name = "RosterHead"
 	roster_box = EUI.scroll(pg, Vector2(0, 24))   # lane v021-govfix C1: was 46; it takes the rest and scrolls
+	WholeRows.watch(roster_box)
 	roster_box.name = "Roster"
 	_build_picker()
 
@@ -1273,12 +1276,14 @@ func _build_priorities(pg: VBoxContainer) -> void:
 	EUI.heading(l, "Public works waiting")
 	EUI.note(l, "Built by the works crew and the hero")
 	sites_box = EUI.scroll(l, Vector2(0, 150))
+	WholeRows.watch(sites_box)
 	sites_box.name = "Sites"
 	var r := EUI.vbox(row, 2)
 	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	EUI.heading(r, "Haul priority")
 	EUI.note(r, "Haulers serve high-priority public buildings first")
 	prio_box = EUI.scroll(r, Vector2(0, 150))
+	WholeRows.watch(prio_box)
 	prio_box.name = "Prio"
 
 func _refresh_priorities(s) -> void:
@@ -1335,6 +1340,7 @@ func _build_petitions(pg: VBoxContainer) -> void:
 	petitions_note.mouse_filter = Control.MOUSE_FILTER_PASS
 	GameTheme.set_min(petitions_note, Vector2(PAGE_ART.x - 8, 0))
 	petitions_box = EUI.scroll(pg, Vector2(0, 160))
+	WholeRows.watch(petitions_box)
 	petitions_box.name = "Petitions"
 
 func _refresh_petitions(s) -> void:
@@ -1415,6 +1421,7 @@ func _build_bounties(pg: VBoxContainer) -> void:
 	bounty_head = EUI.heading(pg, "")
 	bounty_head.name = "BountyHead"
 	bounty_box = EUI.scroll(pg, Vector2(0, 70))
+	WholeRows.watch(bounty_box)
 	bounty_box.name = "BountyList"
 	EUI.heading(pg, "Post a bounty")
 	var gr := EUI.hbox(pg, 3)
@@ -1604,6 +1611,7 @@ func _build_stock(pg: VBoxContainer) -> void:
 	EUI.cell(hd, "Families", 60, true)
 	EUI.cell(hd, "Total", 60, true)
 	stock_box = EUI.scroll(pg, Vector2(0, 140))
+	WholeRows.watch(stock_box)
 	stock_box.name = "Stock"
 	short_label = EUI.note(pg, "")
 	short_label.name = "Shortage"
