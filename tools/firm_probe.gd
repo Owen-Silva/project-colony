@@ -1,0 +1,229 @@
+extends SceneTree
+## Lane firm-grow: why companies do or do not grow, company by company, in the town of tools/subsidy_ab.gd (same world, same
+## seeds). Read only: it steps the town and prints. Days --at (default 3,9,12,18,24,30,36), space separated key=value:
+##   FIRM = one company that is not a home   TOWN = the town   and as they happen:
+##   SCAN = the quarterly upgrade check, how many companies each rule refused (homes counted apart)
+##   UP = an upgrade began / done / dropped   BANK = a bankruptcy, its cause and the company the day before
+##   godot --headless --path . -s tools/firm_probe.gd -- --seed=1 --bp=0 --days=36 [--families=60]
+## Tables from the logs: python3 tools/firm_probe_table.py <log>...   Cloud: tools/cloud_firm_probe.sh
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const Tech = preload("res://sim/tech.gd")
+const Levels = preload("res://sim/levels.gd")
+const DevCity = preload("res://sim/dev_city.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const Entry = preload("res://sim/econ/entry.gd")
+const AT := [3, 9, 12, 18, 24, 30, 36]
+
+var cfg := {"seed": 1, "bp": 0, "days": 36, "families": 60}
+var seen := {}        # serial -> {"lv0", "charter", "ups", "day"}: first seen open
+var why := {}         # serial -> the rule that refused it at the last quarterly check ("ok" = may start)
+var last := {}        # fid -> the FIRM text of the day before (a bankrupt company's last state)
+var works := {}       # serial -> [pid, level] of a running upgrade
+var news_seq := 0
+var broke := 0
+var held := {}        # cause id -> times the news said a company was held back
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		var kv := String(a).trim_prefix("--").split("=")
+		if kv.size() == 2 and cfg.has(kv[0]):
+			cfg[kv[0]] = int(kv[1])
+	var s = Sim.new()
+	Sim.citizens_new_worlds = true
+	s.new_game(int(cfg.seed))
+	Sim.citizens_new_worlds = false
+	var made: Dictionary = DevCity.setup_new(s, int(cfg.families), false)
+	var c = s.colony
+	var e = c.econ
+	if e == null or not e.chartered():
+		print("PROBE END seed=%d fail=no_charter %s" % [cfg.seed, made.get("charter", "")])
+		quit(1)
+		return
+	for n in Tech.LEVELS_NODES:
+		if int(n.stage) <= Tech.STAGE_OPEN_MAX:
+			c.tech.done[n.id] = true
+	c.tech.done["power"] = true
+	if int(cfg.bp) > 0:
+		for g in DE.G:
+			e.apply_command(CE.set_subsidy(s.tick, DE.GOOD_IDS[g], int(cfg.bp)), c)
+	print("PROBE start seed=%d bp=%d people=%d buildings=%d hash=%d" % [cfg.seed, cfg.bp, c.agents.size(), c.buildings.size(), s.state_hash()])
+	for d in range(1, int(cfg.days) + 1):
+		for i in Defs.DAY_TICKS:
+			var st0: int = e.entry._st
+			s.step()
+			if st0 == 3 and int(e.entry._st) != 3:
+				_scan(e, d)
+		_day(e, d)
+		if d in AT or d == int(cfg.days):
+			_town(c, e, d)
+			for f in int(e.firms.n):
+				if _maker(e, f):
+					print("FIRM seed=%d bp=%d day=%d %s" % [cfg.seed, cfg.bp, d, _firm(c, e, f)])
+	print("PROBE END seed=%d bp=%d days=%d bankrupt=%d held=%s inv_fail=%d hash=%d" % [cfg.seed, cfg.bp, cfg.days, broke,
+		str(held).replace(" ", ""), int(e.inv_fail), s.state_hash()])
+	quit(0)
+
+func _maker(e, f: int) -> bool:
+	var st: int = e.firms.status[f]
+	return st != DE.FS_FREE and st != DE.FS_LIQUIDATING and DE.level_kind(int(e.firms.kind[f])) != "house"
+
+## The rule that refuses company f an upgrade now, in the order sim/econ/entry.gd _exp_scan asks them ("ok" = none).
+func _refusal(e, f: int) -> String:
+	var fm = e.firms
+	var en = e.entry
+	var si: int = fm.kind[f]
+	var lv: int = fm.level[f]
+	if int(fm.proj[f]) >= 0:
+		return "building"
+	if lv >= int(fm.s_lvmax[si]):
+		return "top"
+	var over: bool = fm.overstaffed(e.h, f)
+	var forced: bool = over or (int(fm.dir_kind[f]) == fm.DIR_EXPAND and int(fm.gov_bp[f]) >= fm.CONTROL_BP)
+	if not over:
+		if int(fm.age_d[f]) < DE.QUARTER_DAYS:
+			return "young"
+		if not forced and int(fm.util_ema[f]) < Entry.EXP_UTIL_BP:
+			return "unused"
+		if not forced and int(fm.profit_ema[f]) <= 0:
+			return "no_profit"
+	var g: int = fm.s_g[si]
+	var price: int = e.market.prices[g]
+	var vc: int = maxi(1, int(fm.vc_unit[f]))
+	var margin: int = (price - vc) * DE.BP / vc
+	if not forced and int(e.market.short_bp[g]) <= Entry.EXP_SHORT_BP and margin <= Entry.EXP_MARGIN_BP:
+		return "no_demand"
+	var extra: int = fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
+	var units := 0
+	if int(en._left[si]) > 0:
+		units = mini(extra, int(en._left[si]))
+	elif margin > Entry.EXP_MARGIN_BP:
+		units = mini(extra, int(e.market.sales_ema[g]) / (int(en._prod_n[si]) + 2))
+	var capex: int = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
+	var profit: int = units * (mini(price, vc * Entry.P_EXP_CAP_BP / DE.BP) - vc) - capex * fm.dep_q_bp(si) / DE.BP / DE.QUARTER_DAYS
+	if not forced and profit * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - int(en._tax)) / DE.BP <= int(en.hurdle):
+		return "low_return"
+	if maxi(0, e.ledger.bal(DE.ACC_FIRM + f) - fm.reserve(f)) + e.bank.project_limit(capex) < capex:
+		return "no_money"
+	if si == fm._house_si() and not fm.crowded(f):
+		return "beds_free"
+	var gz: int = en._grow_gate(e, f, si, lv)
+	if gz < 0:
+		return "locked"
+	return "ok" if gz == 0 else String(DE.CAUSE_IDS[gz])
+
+func _scan(e, d: int) -> void:
+	var n := {}
+	var homes := {}
+	for f in int(e.firms.n):
+		if int(e.firms.status[f]) != DE.FS_ACTIVE:
+			continue
+		var w := _refusal(e, f)
+		if _maker(e, f):
+			why[int(e.firms.serial[f])] = w
+			n[w] = int(n.get(w, 0)) + 1
+		else:
+			homes[w] = int(homes.get(w, 0)) + 1
+	print("SCAN seed=%d bp=%d day=%d started_next=%d makers=%s homes=%s" % [cfg.seed, cfg.bp, d, e.entry._cand.size() / 2,
+		str(n).replace(" ", ""), str(homes).replace(" ", "")])
+
+## Once a day: who opened, whose upgrade began, ended or was dropped, and the day's bankruptcies and "held back" news.
+func _day(e, d: int) -> void:
+	var fm = e.firms
+	var nw = e.news
+	var recs: Array = []
+	for slot in DE.NEWS_RING:
+		var j: int = slot * DE.NEWS_FIELDS
+		if int(nw.ring[j]) >= news_seq and slot < int(nw.count):
+			recs.append([int(nw.ring[j]), int(nw.ring[j + 2]), int(nw.ring[j + 3]), int(nw.ring[j + 4]), int(nw.ring[j + 6]), int(nw.ring[j + 7])])
+	recs.sort_custom(func(a, b): return a[0] < b[0])
+	for r in recs:
+		news_seq = r[0] + 1
+		if r[1] == DE.NewsKind.FIRM_BANKRUPT and r[2] < 100000:
+			broke += 1
+			print("BANK seed=%d bp=%d day=%d cause=%s jobs=%d was: %s" % [cfg.seed, cfg.bp, d, DE.CAUSE_IDS[r[3]], r[5], last.get(r[2], "?")])
+		elif r[1] == DE.NewsKind.FIRM_EXPAND and (r[4] == r[5] or r[4] < 0):
+			held[DE.CAUSE_IDS[r[3]]] = int(held.get(DE.CAUSE_IDS[r[3]], 0)) + 1
+	last.clear()
+	for f in int(fm.n):
+		if not _maker(e, f):
+			continue
+		var ser: int = fm.serial[f]
+		var active: bool = int(fm.status[f]) != DE.FS_BUILDING
+		if active and not seen.has(ser):
+			seen[ser] = {"lv0": int(fm.level[f]), "charter": fm.grace.has(f) and int(fm.grace[f][0]) == ser, "ups": 0, "day": d}
+		if active and works.has(ser) and int(fm.proj[f]) != int(works[ser][0]):
+			var done: bool = int(fm.level[f]) > int(works[ser][1])
+			if done:
+				seen[ser].ups += 1
+			print("UP seed=%d bp=%d day=%d ser=%d kind=%s %s lv=%d began=%d" % [cfg.seed, cfg.bp, d, ser, DE.SECTORS[int(fm.kind[f])].kind,
+				"done" if done else "dropped", fm.level[f], works[ser][2]])
+			works.erase(ser)
+		if active and int(fm.proj[f]) >= 0 and not works.has(ser):
+			works[ser] = [int(fm.proj[f]), int(fm.level[f]), d]
+			print("UP seed=%d bp=%d day=%d ser=%d kind=%s began to=%d" % [cfg.seed, cfg.bp, d, ser, DE.SECTORS[int(fm.kind[f])].kind, fm.proj_lvl[f]])
+		last[f] = _firm(null, e, f)
+
+func _firm(c, e, f: int) -> String:
+	var fm = e.firms
+	var si: int = fm.kind[f]
+	var ser: int = fm.serial[f]
+	var s: Dictionary = seen.get(ser, {})
+	var p = e.construction._by_pid.get(int(fm.proj[f])) if int(fm.proj[f]) >= 0 else null
+	var proj := "-"
+	if p != null:
+		proj = "%s/%dd/%d%%/mat%d%%/crew%d" % [p.state, (e.h - int(p.h0)) / DE.HOURS_PER_DAY,
+			int(p.done_mh) / 10 / maxi(1, int(p.work_h)), int(p.materials_bp) / 100, int(p.crew)]
+	var t := "ser=%d kind=%s st=%d lv=%d open=%s ups=%d posts=%d staff=%d cash=%d loan=%d age=%d util=%d profit=%d short=%d why=%s proj=%s" % [
+		ser, DE.SECTORS[si].kind, fm.status[f], fm.level[f],
+		"?" if s.is_empty() else ("c%d" if s.charter else "n%d") % s.lv0, 0 if s.is_empty() else s.ups,
+		fm.jobs_at(si, int(fm.level[f])), fm._staff(f), e.ledger.bal(DE.ACC_FIRM + f) / 1000, e.ledger.loan(DE.ACC_FIRM + f) / 1000,
+		fm.age_d[f], fm.util_ema[f], fm.profit_ema[f] / 1000, e.market.short_bp[int(fm.s_g[si])], why.get(ser, "-"), proj]
+	if c == null:
+		return t
+	var b = c.econ_building_at(fm.site(f)) if int(fm.site(f)) >= 0 else null
+	if b == null:
+		return t + " map=none"
+	var d: Dictionary = c.econ_desirability(fm.site(f), DE.level_kind(si), int(fm.level[f]) + 1)
+	return t + " map=%s%d shown=%d/%d score=%d need=%d block=%s parts=%s" % [b.kind, int(b.get("lv", 1)), int(b.get("workers", 0)),
+		Levels.crew_max(b), d.score, d.need, "-" if d.block == "" else d.block, str(d.parts).replace(" ", "").replace("\"", "")]
+
+func _town(c, e, d: int) -> void:
+	var fm = e.firms
+	var lv := PackedInt64Array()
+	var up := PackedInt64Array()
+	lv.resize(DE.LEVEL_TOP + 1)
+	up.resize(DE.LEVEL_TOP + 1)
+	lv.fill(0)
+	up.fill(0)
+	var posts := 0
+	var staff := 0
+	for f in int(fm.n):
+		if int(fm.status[f]) != DE.FS_ACTIVE or not _maker(e, f):
+			continue
+		var l := clampi(int(fm.level[f]), 0, DE.LEVEL_TOP)
+		lv[l] += 1
+		if int(seen.get(int(fm.serial[f]), {}).get("ups", 0)) > 0:
+			up[l] += 1
+		posts += fm.jobs_at(int(fm.kind[f]), l)
+		staff += fm._staff(f)
+	var pub := 0
+	var pubw := 0
+	var lf := 0
+	var emp := 0
+	for k in DE.WORK_CLS:
+		pub += e.labor.workers_at(DE.ACC_GOV, k)
+		pubw += e.labor.wanted_at(DE.ACC_GOV, k)
+		lf += e.households.lf(k)
+		emp += e.households.emp(k)
+	var pr := {}
+	for p in e.construction.projects:
+		if e.construction._live(p):
+			var key := "%s%s%s" % ["x_" if p.has("x") else "new_", p.state, "_crew" if int(p.crew) > 0 else ""]
+			pr[key] = int(pr.get(key, 0)) + 1
+	print("TOWN seed=%d bp=%d day=%d makers=%s upgraded=%s posts=%d staff=%d builders=%d constr_queue=%d constr_cap=%d constr_short=%d projects=%s public=%d/%d unemployed=%d/%d u_bp=%d bankrupt=%d gdp_y=%d treasury=%d cpi=%d pop=%d" % [
+		cfg.seed, cfg.bp, d, str(Array(lv).slice(1)).replace(" ", ""), str(Array(up).slice(1)).replace(" ", ""), posts, staff,
+		fm.active_in(e.construction._si_builder), e.construction.queue_h(), e.construction.capacity_h(),
+		e.market.short_bp[e.construction._cg], str(pr).replace(" ", ""), pub, pubw, lf - emp, lf, e.indicator(DE.Ind.U_BP), broke,
+		e.indicator(DE.Ind.GDP_Y) / 1000, e.indicator(DE.Ind.TREASURY) / 1000, e.indicator(DE.Ind.CPI), e.indicator(DE.Ind.POP)])
