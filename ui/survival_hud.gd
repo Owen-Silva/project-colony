@@ -34,6 +34,7 @@ var _breath_red: StyleBox = null
 var _breath_dim: StyleBox = null
 var _breath_k := 0                 # the ui_scale the breath boxes were built at (rebuilt when it changes)
 var hp_label: Label
+const HEART_ART := 19              # the heart at the left end of the health bar (art px)
 var ko_label: Label        # lane fs-fix-ui: the one knock-out countdown, centred just above the Health + Pack bars
 var hp_hidden := false               # Build mode's "not as the person" (game/build_mode.gd sync_hero_bars)
 var _bcol: BoxContainer              # the banner's text + button column (a row in the map's strip)
@@ -342,6 +343,14 @@ func _bar_rect() -> Rect2:
 		return hc.top_rect()
 	return Rect2()
 
+## The words on the health bar. "Cold!" takes the place of "Health": both together ran over the heart.
+static func health_text(hp: int, cold: bool) -> String:
+	return "%s %d/%d" % ["Cold!" if cold else "Health", hp, Defs.HERO_HP]
+
+## Colonists who are down, in words.
+static func hurt_text(n: int) -> String:
+	return "1 colonist is hurt" if n == 1 else "%d colonists are hurt" % n
+
 ## Code-placed pieces, in art px (re-run when the window's ui scale changes).
 func _layout() -> void:
 	var k := GameTheme.ui_scale
@@ -354,6 +363,8 @@ func _layout() -> void:
 	hp_bar.offset_right = -6 * k
 	hp_bar.offset_bottom = -(4 + 24 + 10 + 20) * k
 	hp_bar.offset_top = hp_bar.offset_bottom - 18 * k
+	hp_label.offset_left = HEART_ART * k        # the words start right of the heart on the bar
+	hp_label.offset_right = -4 * k
 	ko_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	ko_label.offset_left = -160 * k
 	ko_label.offset_right = 160 * k
@@ -702,7 +713,7 @@ func refresh(sim) -> void:
 			else:
 				shelter_label.remove_theme_color_override("font_color")   # the clock line's ink
 	if c.downed_count() > 0:
-		w += ("\n" if w != "" else "") + "%d colonist(s) downed" % c.downed_count()
+		w += ("\n" if w != "" else "") + hurt_text(c.downed_count())
 	var chip_was := weather_chip.visible
 	weather_chip.refresh(sim, c, Contract.hero_tile(sim))
 	if _wx != sim.weather_on:
@@ -722,7 +733,7 @@ func refresh(sim) -> void:
 		ko_label.text = ko
 		hp_label.text = "Knocked out"
 	else:
-		hp_label.text = "Health %d/%d%s" % [Contract.hero_hp(sim), Defs.HERO_HP, "   Cold!" if Contract.hero_cold(sim) > 0 else ""]
+		hp_label.text = health_text(Contract.hero_hp(sim), Contract.hero_cold(sim) > 0)
 	var ride: String = BoardPanel.hero_status(sim)
 	if ride != "":
 		hp_label.text += "\n" + ride

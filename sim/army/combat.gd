@@ -1010,7 +1010,7 @@ func _hurt_hero(pid: int, dmg_hp: int, cause: String) -> void:
 		return
 	var p = sim.players[pid]
 	var h = p.hero
-	if h.down > 0 or dmg_hp <= 0 or h.guard > 0 or not p.present:
+	if h.down > 0 or dmg_hp <= 0 or Defs.hero_safe(h.guard) or not p.present:
 		return
 	h.hp -= dmg_hp
 	h.calm = 0

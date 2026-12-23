@@ -1150,7 +1150,7 @@ static func _camps_alive(rd) -> int:
 
 func _raid_text(info: Dictionary) -> String:
 	var st := int(info.state)
-	var when := "arrives in %s" % _fmt_ticks(maxi(0, int(info.arrive) - sim.tick)) if st == Raids.RS_MARCH else (
+	var when := "arrives in %s" % Contract.game_span(int(info.arrive) - sim.tick) if st == Raids.RS_MARCH else (
 		"at the edge of your colony" if st == Raids.RS_ARRIVED else "attacking now")
 	return "%d bandits from the %s   %s" % [int(info.units), _compass(info["from"], info["target"]), when]
 
@@ -1207,16 +1207,17 @@ static func kind_count(n: int, id: String) -> String:
 static func host_tiles(info: Dictionary) -> int:
 	return maxi(absi(Defs.wrap_dx(int(info["from"][0]), int(info["target"][0]))), absi(int(info["from"][1]) - int(info["target"][1])))
 
+## The same clock and words as their letter and the label on the map (CivWar._march_time).
 static func host_when(info: Dictionary, t: int) -> String:
 	match int(info.state):
 		CivWar.St.MUSTER:
 			if int(info.launch) > t:
-				return "Arming, marches in %s" % _fmt_ticks(int(info.launch) - t)
+				return "Arming, marches in %s" % CivWar._march_time(int(info.launch) - t)
 			return "Armed and ready to march"
-		CivWar.St.MARCH: return "On the march, arrives in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
+		CivWar.St.MARCH: return "On the march, arrives in %s" % CivWar._march_time(int(info.arrive) - t)
 		CivWar.St.HERE: return "Attacking now"
 		CivWar.St.LEAVE: return "Leaving your colony"
-	return "On the way home, back in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t))
+	return "On the way home, back in %s" % CivWar._march_time(int(info.arrive) - t)
 
 static func host_want(info: Dictionary) -> String:
 	var st := int(info.state)

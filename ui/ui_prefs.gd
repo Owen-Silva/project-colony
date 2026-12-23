@@ -4,12 +4,14 @@ extends RefCounted
 
 const PATH := "user://ui_prefs.cfg"
 const VERSION := 1
+const GOALS_OPEN_MAX := 40      # worlds kept in goals_open (the newest)
 
 var path := PATH
 var home_design := ""     # "" = HomeLoader.default_design()
 var minimap := true
 var citizens := true      # lane cit-bal: new worlds land with self-running citizens (/citizens on|off sets it)
 var jobs := false         # lane v021-J2: new worlds (and disk loads) get wage jobs and skills (/jobs on|off sets it)
+var goals_open: Array = []  # playfix-1222: worlds whose folded goal cards were opened again (they never fold twice)
 
 func load_cfg() -> void:
 	var cf := ConfigFile.new()
@@ -19,6 +21,8 @@ func load_cfg() -> void:
 	minimap = bool(cf.get_value("hud", "minimap", true))
 	citizens = bool(cf.get_value("game", "citizens_new_worlds", true))
 	jobs = bool(cf.get_value("game", "jobs_new_worlds", false))
+	var open: Variant = cf.get_value("hud", "goals_open", [])
+	goals_open = (open as Array).slice(-GOALS_OPEN_MAX) if open is Array else []
 
 func save_cfg() -> void:
 	var cf := ConfigFile.new()
@@ -28,4 +32,5 @@ func save_cfg() -> void:
 	cf.set_value("hud", "minimap", minimap)
 	cf.set_value("game", "citizens_new_worlds", citizens)
 	cf.set_value("game", "jobs_new_worlds", jobs)
+	cf.set_value("hud", "goals_open", goals_open.slice(-GOALS_OPEN_MAX))
 	cf.save(path)

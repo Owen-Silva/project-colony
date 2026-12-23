@@ -1706,7 +1706,7 @@ func _raid_pass(raids, army, nraid: int, ex) -> void:
 		var secs := maxi(0, (_raid[b2 + 3] - tick) / 30) if _raid[b2 + 1] == Raids.RS_MARCH else -1
 		if secs != _rsec[r]:
 			_rsec[r] = secs
-			_rlabel[r] = ("Raid  %d:%02d" % [secs / 60, secs % 60]) if secs >= 0 else "Raid!"
+			_rlabel[r] = ("Raid  %s" % Contract.game_span(_raid[b2 + 3] - tick)) if secs >= 0 else "Raid!"
 
 func _raid_cache(raids, army, nraid: int) -> void:
 	_rn = 0
@@ -1876,8 +1876,8 @@ func _host_pass(army, hsig: int, ex, replace: bool) -> void:
 		if secs != h.sec:
 			h.sec = secs
 			match st:
-				CivWar.St.MARCH: h.label = "%s  %d:%02d" % [h.name, secs / 60, secs % 60]
-				CivWar.St.HOME: h.label = "%s  home in %d:%02d" % [h.name, secs / 60, secs % 60]
+				CivWar.St.MARCH: h.label = "%s  %s" % [h.name, CivWar._march_time(int(h.arrive) - tick)]   # the letter's own words
+				CivWar.St.HOME: h.label = "%s  home in %s" % [h.name, CivWar._march_time(int(h.arrive) - tick)]
 				_: h.label = "%s attacks!" % h.name
 	_torch_end(torch)
 

@@ -231,6 +231,8 @@ func _rows(ids: Array) -> void:
 		var ln: Array = CW.row_line(sim, me, c)
 		var st := Diplo.standing_of(sim, c, me)
 		var word := CW.cap(Diplo.standing_word(st)) if CW.alive(sim, c) else ""
+		if Diplo.standing_word(st) == "hostile" and String(ln[0]).begins_with("At peace"):
+			word = ""                # a signed peace holds whatever they think of me: "Hostile" beside it read as a war
 		var o: Dictionary = CW.engine(sim).open_paper(c, me)
 		now.append([c, CW.name_of(sim, c), word, _tone(st), ln[0], ln[1], c == cid, String(o.get("state", "")) == "offered"])
 	if now == _rows_seen:
