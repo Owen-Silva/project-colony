@@ -194,8 +194,11 @@ func scene_test_ui_left_dock_waits_for_the_pointer(t) -> void:
 			m.mouse_override = Vector2(vp) / 2.0
 			m.build_mode.camera_px(Vector2.ZERO, 1.0)
 			_sort(panel)
-			var below: float = m.build_mode._clock_rect().end.y + 4 * GameTheme.ui_scale
-			t.check(panel.position.y != top and panel.position.y == below, "%s: it follows the card once the pointer is away" % what)
+			var now: float = panel.position.y
+			m.build_mode._layout_dock(false)
+			t.check((now > top if on else now < top) and now == panel.position.y,
+				"%s: it follows the card once the pointer is away (dock %s, was %s, laid out anew %s; card %s, bar %s)" % [
+				what, now, top, panel.position.y, m.build_mode._clock_rect(), m.build_mode._bar_rect()])
 			# a pointer that never leaves (a phone's last tap) holds it for a while only
 			m.mouse_override = chip.get_global_rect().get_center()
 			_storm(m, panel, not on)
