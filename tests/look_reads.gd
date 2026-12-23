@@ -87,15 +87,22 @@ func _staff(s, pid: int, n: int) -> void:
 	_r(h, "pub_staff_rows")
 	_r(h, "cit_idle_adults")
 	_r(h, "newcomer_beds")
+	# The per-tick answers themselves (sim/look.gd), whatever the shown card happens to ask: the worst looker there is.
+	for r in Defs.RES_COUNT:
+		_r(h, "_site_need", [0, r])
+	for m in ["bank_places", "pub_staff_jobs", "pub_food_short", "hand_food_room"]:
+		_r(h, m)
 	var b = _pick(c.buildings, n)
 	if b != null:
 		_r(h, "pub_stocked", [b, 4])
 		_r(h, "pub_stocked", [b, 3])
 		_r(h, "firm_rests", [b])
 		_r(h, "firm_why", [b])
+		_r(h, "_eng_at", [int(b.id)])
 	var a = _pick(c.agents, n)
 	if a != null:
 		_r(h, "pin_of", [int(a.id)])
+		_r(h, "works_late", [a])
 		_r(h, "cit_post_ok", [int(a.id), "woodcutter" if b == null else String(b.kind)])
 	var cit = c.cit
 	for m in ["crew_places", "crew_money", "crew_ids", "stats", "household_ids", "check_ledger"]:

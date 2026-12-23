@@ -49,10 +49,9 @@ func make(seed: int, families: int, run_econ: bool) -> String:
 		var q: Vector2i = s.players[pid].colony.home
 		for k in 2:
 			var c := ArmyCmd.army_spawn(s.tick, "militia", Player.faction_of(pid), q.x + 4 + k * 3, q.y + 4, 6)
-			c["by"] = pid
-			s.enqueue(c)
-	s.enqueue(_by(Commands.cheat(s.tick, "give", ["logs", 60], 1), 1))
-	s.enqueue(_by(Commands.cheat(s.tick, "give", ["stone", 60], 1), 1))
+			s.enqueue(c)                       # a WORLD command: one with a "by" is refused
+	s.enqueue(Commands.cheat(s.tick, "give", ["logs", 60], 1))
+	s.enqueue(Commands.cheat(s.tick, "give", ["stone", 60], 1))
 	for i in 5:
 		s.step()
 	var text := JSON.stringify(s.to_dict())
@@ -76,6 +75,9 @@ func run(ticks: int, every: int) -> bool:
 		var cmds := script_at(n)
 		for c in cmds:
 			var ty := String(c.type)
+			if ty == "place" or ty == "cancel":
+				_to_the_line()
+				_do_look(n)
 			sent[ty] = int(sent.get(ty, 0)) + 1
 			var was: int = looked.state_hash()
 			looked.enqueue(c.duplicate(true))
@@ -96,6 +98,18 @@ func run(ticks: int, every: int) -> bool:
 				_diff(plain.to_dict(), looked.to_dict(), "")
 				return false
 	return true
+
+## Every public store stands exactly where its public workers stop (host_colony._pub_line): the next site, placed or
+## cancelled, moves that line, so an answer from before the command decides something else. The same goods in both.
+func _to_the_line() -> void:
+	for pid in 2:
+		var c = looked.players[pid].colony
+		if c.cit == null or c.cit_host == null:
+			continue
+		for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS]:
+			var goods: int = c.cit_host.PUB_KEEP + c.cit_host._site_need(0, r)
+			c.cit.pub[r] = goods
+			plain.players[pid].colony.cit.pub[r] = goods
 
 func _do_look(n: int) -> void:
 	if old_slots and _look != null:

@@ -176,10 +176,17 @@ func _town(t, name: String, old_slots: bool, ticks: int):
 		Time.get_ticks_msec() - t0, w.step_usec / 1000.0 / ticks, w.reads.usec / 1000.0 / ticks, w.reads.calls.size(), w.bad_at])
 	return w
 
+## The check above must be able to see the bug: with the reads sharing the step's answers (as before) it finds it.
+func test_the_town_check_sees_the_old_bug(t) -> void:
+	var w = _town(t, "old slots", true, 600)
+	if w == null:
+		return
+	t.check(w.bad_at >= 0, "reads that share the step's answers changed nothing in 600 ticks")
+
 ## The grown town (chartered, officials, companies, levels, armies, two players) twice, the same commands, every panel
 ## read between every two steps in one of them. Days of it: tools/look_pure_long.gd.
 func test_a_town_with_every_panel_open(t) -> void:
-	var w = _town(t, "every panel open", false, 1500)
+	var w = _town(t, "every panel open", false, 1200)
 	if w == null:
 		return
 	t.check(w.bad_at < 0, "the looked at world differs after tick %d: %s" % [w.bad_at, "; ".join(w.bad_what)])
