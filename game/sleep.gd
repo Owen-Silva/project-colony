@@ -23,6 +23,7 @@ extends CanvasLayer
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const MeView = preload("res://game/me_view.gd")
+const Rest = preload("res://sim/space/rest.gd")
 
 const CHECK_S := 0.25            # seconds between "can sleep?" checks while awake
 const SLEEP_MAX_STEPS := 3000    # sim ticks a frame at most while asleep (a cheap early tick: ~40 ms of them)
@@ -38,6 +39,7 @@ const FADE_S := 0.5
 ## machine would leave the others behind, so in a shared world sleep is refused with this toast and never offered.
 const MP_BLOCKED := "Sleep is single player only: in a shared world the night can't be skipped."
 const MP_WOKE := "Woke up: the world is shared now."
+const FAR_TROUBLE := "Woke up: your town on %s is in danger!"   # SPACE
 
 var main
 var sleeping := false
@@ -155,6 +157,8 @@ static func can_sleep(sim) -> bool:
 		return false             # MP-VIEW: no local fast-forward in a shared world (MP_BLOCKED)
 	if sim == null or sim.game_over or sim.hero_down > 0 or not sim.is_night():
 		return false
+	if sim.player(0) != null and not sim.players[0].present:
+		return false             # SPACE: he is aboard a rocket, or on another planet than the one on the screen
 	for a in (sim.colony.agents if sim.colony != null else []):
 		if not a.inside:
 			return false
@@ -186,12 +190,27 @@ func request() -> bool:
 	sleeping = true
 	woke_reason = ""
 	_hp0 = main.sim.hero_hp
+	_far0 = _far()
 	_pct = -1
 	_asleep_label.text = "Sleeping until dawn..."
 	if main.has_method("_release_hands"):
 		main._release_hands()
 	_sync()
 	return true
+
+## SPACE: the other planets where his town is in danger right now; one that is new wakes him (the ones he went to sleep
+## with don't).
+var _far0: Array = []
+
+func _far() -> Array:
+	var uni = main.get("uni")
+	return Rest.trouble(uni, 0, uni.id_of(main.sim)) if uni != null and uni.ids.size() > 1 else []
+
+func _far_reason() -> String:
+	for id: int in _far():
+		if not _far0.has(id):
+			return FAR_TROUBLE % main.uni.body_name(id)
+	return ""
 
 ## MP-VIEW: the world became shared (another player in it, or a net session attached).
 func _shared() -> bool:
@@ -256,6 +275,8 @@ func advance(clock, delta: float) -> float:
 			if h != hero0 or (sim.tick - t0) % SHELTER_EVERY == 0:
 				hero0 = h
 				why = wake_reason(sim, _hp0)
+				if why == "":
+					why = _far_reason()
 		if why != "":
 			wake_up(why)
 	if sleeping and sim.tick != t0:

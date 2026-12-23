@@ -120,7 +120,7 @@ func test_rest_who_keeps_it_awake(t) -> void:
 	s.army.x[foe] = posmod(at.x + 20, Defs.WORLD_W) * Defs.SUB
 	t.check(Rest.why_awake(u, to) != "", "a bandit near town")
 	s.army.state[foe] = AD.St.FREE
-	var id: int = u.fleet.add(1, 0, u.tick, 0)
+	var id: int = u.fleet.add(1, 0, 0, u.tick)
 	u.fleet.launch(id, to, u.tick, Rest.SOON + 1)
 	t.check(Rest.why_awake(u, to) == "", "not a ship still far off")
 	u.fleet.ship(id).t1 = u.tick + Rest.SOON

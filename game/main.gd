@@ -1809,12 +1809,13 @@ func hand_size() -> Vector2i:
 ## keep (MP-VIEW): a re-attach after a join (the session's attached(s, false)): every machine re-loaded the same world
 ## at the same turn, so the camera (unwrapped x, laps, floating origin), the map, build mode, the open screens, the Esc
 ## menu, held keys and the selection all stay; only the views that hold the old Sim object are re-pointed.
-## SPACE: w = the game's Universe, or a lone Sim; the view opens on home.
+## SPACE: w = the game's Universe, or a lone Sim. The view opens on home; with keep it stays on the planet it showed.
 func _attach(w, mp := false, keep := false) -> void:
 	_att_steps.clear()   # v021-drop (diagnostics)
 	_att_us = Time.get_ticks_usec()
+	var on: int = uni.id_of(sim) if keep and uni != null else 0
 	uni = Universe.around(w)
-	var s = uni.home
+	var s = uni.bodies.get(on, uni.home)
 	sim = s
 	var k := _pick_me()   # MP-VIEW: before the view resets, so the camera lands on MY hero
 	if k != me:
