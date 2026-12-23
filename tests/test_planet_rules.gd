@@ -337,15 +337,18 @@ func scene_test_planet_rules_breath_bar_clear_of_goal_cards(t) -> void:
 		m.get_node("Alerts").poll()
 		var goals = m.get_node("GoalCards")
 		var s = m.sim
-		var k := float(GameTheme.ui_scale)
+		var k := float(GameTheme.scale_for(Vector2(vp)))
 		var bar: Control = m.hud_survival.breath_bar
 		for tile in [Defs.Terrain.GRASS, Defs.Terrain.WATER]:
 			var what := "%s, %s" % [vp, "swimming" if tile == Defs.Terrain.WATER else "toxic air"]
 			s.world.set_tile(s.hero_x >> 8, s.hero_y >> 8, tile)
 			s.hero_air = FULL / 2
+			ui._scaled(m)          # the window's scale, not the small test root's (every new panel guesses from the root)
 			ui._settle(m, [goals.root])
 			goals.refresh()
+			ui._scaled(m)
 			ui._settle(m, [goals.root])
+			t.check(GameTheme.ui_scale == int(k), "%s: drawn at the window's scale (%d, wanted %d)" % [what, GameTheme.ui_scale, int(k)])
 			var r := bar.get_global_rect()
 			var health: Rect2 = m.hud_survival.hp_bar.get_global_rect()
 			var pack: Rect2 = m.hud_colony.pack_box.get_global_rect()
@@ -356,6 +359,7 @@ func scene_test_planet_rules_breath_bar_clear_of_goal_cards(t) -> void:
 			t.check(not r.intersects(health) and not (m.hud_colony.pack_box.is_visible_in_tree() and r.intersects(pack)),
 				"%s: the bar %s is clear of Health %s and the pack %s" % [what, r, health, pack])
 			goals._show("")
+			ui._scaled(m)
 			ui._settle(m, [goals.root])
 			r = bar.get_global_rect()
 			t.check(r == Rect2(vp.x * 0.5 - 222 * k, health.position.y, 85 * k, health.size.y),
