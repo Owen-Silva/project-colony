@@ -253,6 +253,8 @@ static func _down(u, r: Dictionary) -> Array:
 	var there: int = u.target() if home else u.HOME
 	if there < 0 or u.population(pid, there) < 0:
 		return _stuck("no town there")
+	if _lost(u, there):
+		return _stuck("nothing can land there")
 	var g := _goods(u, s, pid, here, rt.out if home else rt.back, int(rt.days) > 0, home and rt.back.is_empty())
 	if g[0] != "":
 		return _stuck(g[0])

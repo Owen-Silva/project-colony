@@ -564,6 +564,31 @@ func test_routes_a_planet_asleep(t) -> void:
 	RestTest._steps(got[1], 1)
 	t.check(F._hash(got[1]) == F._hash(u), "the same on a machine that joined")
 
+## A planet that can't be read never wakes: no ship leaves for it, one that is on its way waits above and says so.
+func test_routes_a_planet_that_never_wakes(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 40
+	RestTest._steps(u, Rest.LOOK)
+	t.check(u.asleep(to), "it sleeps")
+	if not u.asleep(to):
+		return
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	var r: Dictionary = u.fleet.ship(id)
+	u.naps[to]["bad"] = "broken"
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.LOADING and _line(u, id) == "Waiting: nothing can land there", "it stays at home: %s" % _line(u, id))
+	u.naps[to].erase("bad")
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.WAY, "off: %s" % _line(u, id))
+	u.naps[to]["bad"] = "broken"
+	r.t1 = u.tick
+	_look(u, id, 4)
+	t.check(int(r.ph) == Ships.Ph.WAY and _line(u, id) == "Waiting: nothing can land there", "it waits above: %s" % _line(u, id))
+	t.check(r.load.goods == [[R.LOGS, 40]], "with its goods: %s" % [r.load])
+
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
 
 func test_routes_two_hundred_trips_with_three_players(t) -> void:
