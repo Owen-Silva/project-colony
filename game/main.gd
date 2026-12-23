@@ -707,7 +707,9 @@ func _process(delta: float) -> void:
 	_frame_ms = delta * 1000.0
 	_worst_frame_ms = maxf(_worst_frame_ms, _frame_ms)
 	if space_ui != null:
+		var _p_view := Time.get_ticks_usec()
 		space_ui.view.step(delta)   # SPACE: which planet I see, and where from while my hero is elsewhere
+		prof["view"] = prof.get("view", 0) + Time.get_ticks_usec() - _p_view
 	_send_move_intent()
 	_update_left(delta)
 	_send_attack_intent()
@@ -772,12 +774,14 @@ func _process(delta: float) -> void:
 		var _p_chunks := Time.get_ticks_usec()
 		chunks.update_view(px, py, vp)
 		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
+		var _p_layers := Time.get_ticks_usec()
 		civ_layer.update_view(px, py, vp, delta)   # lane civs
 		border_layer.update_view(px, py, vp, delta)   # v0.2.3 outposts: borders (rebuilt only on change / camera)
 		caravan_layer.update_view(px, py, vp, alpha)   # lane trade
 		army_view.update_view(px, py, vp, alpha)   # lane army-view
 		courier_layer.update_view(px, py, vp, alpha)   # lane letters
 		world_fog.update_view(local, chunks.origin_x, chunks.origin_y, float(zoom), vp * float(zoom))   # lane world-fog
+		prof["layers"] = prof.get("layers", 0) + Time.get_ticks_usec() - _p_layers
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px

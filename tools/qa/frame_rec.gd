@@ -2,9 +2,10 @@ extends RefCounted
 ## The time of every frame of the running game, and which part of the longest frame took it. For QA scripts:
 ##   start() ... stop(what) -> {"line", "n", "mid", "p99", "top"}; a picture between pause() and pause(5) is left out.
 ## The parts are main.prof (what main._process measures itself); a turn to another planet also has main._att_steps.
+## "draw" = the engine draws the picture (first use of a shader or a texture is in it), "rest" = everything else.
 
 const Bake = preload("res://game/art/biome_bake.gd")
-const PARTS := ["sim", "chunks", "sprites", "night", "hud"]
+const PARTS := ["view", "sim", "chunks", "layers", "sprites", "night", "hud"]
 
 var tree: SceneTree
 var main
@@ -14,6 +15,8 @@ var _last := 0
 var _skip := 0
 var _prof := {}
 var _turn := 0
+var _draw_t := 0
+var _draw := 0                        # usec in drawing since the last frame
 
 func _init(t: SceneTree, m) -> void:
 	tree = t
@@ -25,7 +28,15 @@ func start() -> void:
 	_skip = 0
 	if not on:
 		tree.process_frame.connect(_frame)
+		RenderingServer.frame_pre_draw.connect(_pre)
+		RenderingServer.frame_post_draw.connect(_post)
 	on = true
+
+func _pre() -> void:
+	_draw_t = Time.get_ticks_usec()
+
+func _post() -> void:
+	_draw += Time.get_ticks_usec() - _draw_t
 
 func pause(frames := 100000) -> void:
 	_skip = frames
@@ -45,18 +56,21 @@ func _frame() -> void:
 				var part: float = (int(prof.get(k, 0)) - int(_prof.get(k, 0))) / 1000.0
 				rest -= part
 				text += "%s %.0f, " % [k, part]
-			text += "rest %.0f" % rest
+			text += "draw %.0f, rest %.0f" % [_draw / 1000.0, rest - _draw / 1000.0]
 			if int(main._att_us) != _turn:
 				text += ", turn (%s), paint %s, swap %.0f" % [", ".join(PackedStringArray(main._att_steps)),
 					Bake.current().ms if Bake.current() != null else {}, main.chunks.landing_swap_ms]
 		rows.append([ms, int(main.uni.tick), int(main.space_ui.here()), text])
 	_last = now if _skip == 0 else 0
 	_prof = prof
+	_draw = 0
 	_turn = int(main._att_us)
 
 func stop(what: String) -> Dictionary:
 	if on:
 		tree.process_frame.disconnect(_frame)
+		RenderingServer.frame_pre_draw.disconnect(_pre)
+		RenderingServer.frame_post_draw.disconnect(_post)
 	on = false
 	if rows.is_empty():
 		return {"line": "frames of the %s: none" % what, "n": 0, "mid": 0.0, "p99": 0.0, "top": 0.0}
