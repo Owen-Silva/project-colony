@@ -25,11 +25,14 @@ const Galaxy = preload("res://sim/space/galaxy.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const OrderTable = preload("res://sim/space/order_table.gd")
+const Flights = preload("res://sim/space/flights.gd")
+const Landing = preload("res://sim/space/landing.gd")
 const Commands = preload("res://sim/commands.gd")
 
 const HOME := 0
 const HOME_ONLY := ["pause", "speed"]
 const EVERYWHERE := ["player_online", "player_offline", "player_names", "difficulty", "pvp"]   # each awake planet takes these
+const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name"]   # not one planet's: flights.gd
 const AWAY_PER_PLAYER := 1   # awake towns away from home one player may have
 const AWAY_PER_WORLD := 4    # and the whole game
 
@@ -38,6 +41,8 @@ var bodies := {}         # body id -> Sim
 var ids: Array = [HOME]  # the body ids, rising: every walk over the bodies uses this order
 var fleet = Ships.new()  # every ship of the game (sim/space/ship.gd); its ticks are this object's, never a planet's
 var away := {}           # pid -> [planet id, or minus the ship's id; online 1/0]: only players whose hero is not at home
+var _orders: Array = []  # ship orders waiting for the next step or apply_due; empty between turns, like Sim._queue
+var _looks := {}         # planet id -> this machine's own copy for the landing map: a step never reads it
 var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
 var _gal = null          # the galaxy, made from home's seed when first asked for: derived, never saved or hashed
 
@@ -226,6 +231,8 @@ func awake(_id: int) -> bool:
 
 ## One tick everywhere, in id order.
 func step() -> void:
+	if not _orders.is_empty():
+		apply_due()
 	if not has_space():
 		home.step()
 		return
@@ -235,12 +242,14 @@ func step() -> void:
 	for id: int in ids:
 		if id != HOME and awake(id):
 			bodies[id].step()
+	Flights.fly(self)
 	_share_research()
 
 ## Commands that are due, with the tick standing still (paused, or a turn's start).
 func apply_due() -> void:
 	if not has_space():
 		home.apply_due()
+		_run_orders()
 		return
 	_sync_afar()
 	home.apply_due()
@@ -248,6 +257,17 @@ func apply_due() -> void:
 	for id: int in ids:
 		if id != HOME:
 			bodies[id].apply_due()
+	_run_orders()
+
+## Ship orders come after the planets' own of the same turn, in the order they were given.
+func _run_orders() -> void:
+	if _orders.is_empty():
+		return
+	var due := _orders
+	_orders = []
+	for cmd: Dictionary in due:
+		Flights.order(self, cmd)
+	_sync_afar()
 
 ## Home has moved: the other planets take over its pause and speed, its new players and who is where.
 func _settle() -> void:
@@ -276,6 +296,9 @@ func send(id: int, cmd: Dictionary) -> void:
 	if home.net_out != null:
 		home.net_out.call(cmd)
 		return
+	if String(cmd.get("type", "")) in SHIP_ORDERS:
+		_orders.append(cmd)
+		return
 	if String(cmd.get("type", "")) in EVERYWHERE and has_space():
 		_tell_all(cmd)
 		return
@@ -285,6 +308,9 @@ func send(id: int, cmd: Dictionary) -> void:
 
 ## net/lockstep.gd: a command every machine agreed on. It lands on the next tick of the body it is for.
 func enqueue_net(cmd: Dictionary) -> void:
+	if String(cmd.get("type", "")) in SHIP_ORDERS:
+		_orders.append(cmd)
+		return
 	if String(cmd.get("type", "")) in EVERYWHERE and has_space():
 		_tell_all(cmd)
 		return
@@ -362,7 +388,7 @@ func _away_rows() -> Array:
 
 ## What no planet's own hash covers, for net/lockstep.gd (its slice "w:space", only while has_state()).
 func canonical() -> Array:
-	return [_away_rows(), fleet.canonical()]
+	return [_away_rows(), fleet.canonical(), _orders.size()]
 
 func space_hash() -> int:
 	return hash(canonical())
@@ -375,6 +401,8 @@ func from_dict(d: Dictionary) -> void:
 	away = {}
 	fleet = Ships.new()
 	_known = {}
+	_orders = []
+	_looks = {}
 	home.afar = {}
 	home.from_dict(d)
 	var sp: Dictionary = d.get("space", {})
@@ -424,7 +452,7 @@ func _ship_row(r: Dictionary) -> Dictionary:
 	var ph: int = fleet.phase(r, tick)
 	return {"id": int(r.id), "owner": int(r.pid), "from": int(r.from), "to": int(r.to), "start": int(r.t0), "end": int(r.t1),
 		"phase": ph, "phase_name": Ships.PH_NAME[ph], "name": String(r.get("name", "Ship %d" % int(r.id))),
-		"pad": int(r.get("pad", 0)), "at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
+		"pad": int(r.get("pad", 0)), "fuel": int(r.get("pad", 0)) > 0 or int(r.get("fuel", 0)) > 0, "at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
 		"soldiers": Manifest.soldiers_in(l), "goods": goods, "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
 
 ## Stub: awake planets only.
@@ -438,17 +466,59 @@ func asleep(_id: int) -> bool:
 func trip_ticks(from: int, to: int) -> int:
 	return Ships.trip_ticks(gal(), from, to)
 
-## Stub.
-func why_launch(_pid: int, _pad: int, _to: int, _body := HOME) -> String:
-	return ""
+## May the ship on `pad` of planet `body` leave for planet `to`? "" = yes, else one plain sentence.
+func why_launch(pid: int, pad: int, to: int, body := HOME) -> String:
+	return Flights.launch_error(self, pid, body, pad, to)
 
-## Stub.
-func landing(_to: int, _x: int, _y: int, _ship := 0) -> String:
-	return ""
+## People in his town on planet id, -1 = he has none there.
+func population(pid: int, id: int) -> int:
+	var s = bodies.get(id)
+	var p = s.player(pid) if s != null else null
+	return p.colony.population() if p != null and p.colony != null else -1
 
-## Stub.
-func good_spots(_to: int, _pid: int) -> Array:
-	return []
+## The planet to look at before a landing: the real one while it is awake, else this machine's own copy, as it was when
+## nobody had set foot on it.
+func _look(id: int):
+	if bodies.has(id):
+		_looks.erase(id)
+		return bodies[id]
+	if not _looks.has(id):
+		_looks[id] = make_body(id)
+	return _looks[id]
+
+## "" = a good place to land on planet `to`, else one plain sentence. With `ship`: for its owner and what is aboard.
+func landing(to: int, x: int, y: int, ship := 0) -> String:
+	if x < 0 or x >= Sim.Defs.WORLD_W or y < 0 or y >= Sim.Defs.WORLD_H:
+		return Flights.E_OFF_MAP
+	var s = _look(to)
+	if s == null:
+		return Flights.E_TOO_FAR
+	var r: Dictionary = fleet.ship(ship)
+	if not r.is_empty() and bodies.has(to):
+		return Flights.place_error(self, int(r.pid), to, r.load, x, y)
+	var rep: Dictionary = Landing.report(s, x, y, null)
+	return "" if rep.ok else String(rep.why)
+
+## Places to land on planet `to`, best first, at most 5: near his own town when he has one there.
+func good_spots(to: int, pid: int) -> Array:
+	var s = _look(to)
+	if s == null:
+		return []
+	var out: Array = []
+	var p = s.player(pid)
+	if p != null and p.colony != null:
+		var pad := Manifest.pad_at(s, pid)
+		if pad.x >= 0:
+			out.append(pad)
+		var near := Manifest.near_town(s, pid, {"goods": [[0, 1]]}, Manifest.ROOM)
+		if near.x >= 0:
+			out.append(near)
+		return out
+	for i in 5:                             # five starts round the planet
+		var at: Vector2i = Landing.find(s.world, Sim.Defs.WORLD_W * i / 5, Sim.Defs.WORLD_H / 2).spot
+		if at.x >= 0 and not out.has(at):
+			out.append(at)
+	return out
 
 ## Stub.
 func news(_pid: int) -> Array:
