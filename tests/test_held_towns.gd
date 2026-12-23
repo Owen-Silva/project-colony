@@ -502,6 +502,35 @@ func test_back_and_restart(t) -> void:
 	t.check(b.civs.civs[cid].settlements == was and not b.held_towns.has_state(), "he starts over: his towns go home")
 
 ## Tax that waited in the town: what fits comes in on every way back, and he is told what stayed behind.
+## The host banned him (net/session.gd ban sends towns_home): the towns he holds go home, and nothing else changes.
+func test_a_banned_player(t) -> void:
+	var w := _fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var sid: int = w[2]
+	var was: Array = s.civs.civs[cid].settlements.duplicate()
+	_do(s, "keep", sid)
+	s.add_player("Bob", "", 1)
+	s.held_towns.rows[sid].pid = 1
+	var bob = s.players[1].colony
+	var had := [bob.population(), bob.buildings.size(), Array(bob.stock)]
+	t.check(Commands.SCOPE.get("towns_home", "") == Commands.WORLD, "the host's command")
+	var c := {"type": "towns_home", "tick": 0, "pid": 1}
+	for e in [[1, 1], [2, 1], [-1, 0], [-1, 7], [-1, -1]]:
+		c.by = e[0]
+		c.pid = e[1]
+		s._apply(c.duplicate())
+		t.check(s.held_towns.rows.has(sid) and int(s.held_towns.rows[sid].pid) == 1, "by %d for %d changes nothing" % e)
+	s.players[1].present = false
+	c.by = -1
+	c.pid = 1
+	s._apply(JSON.parse_string(JSON.stringify(c)))
+	t.check(not s.held_towns.has_state() and s.civs.civs[cid].settlements == was, "banned: the town is theirs again")
+	t.check([bob.population(), bob.buildings.size(), Array(bob.stock)] == had, "his colony is as it was")
+	_same(t, s, "banned")
+
 func test_waiting_tax_on_the_way_back(t) -> void:
 	var w := _fallen(t, 1)
 	var s = w[0]

@@ -44,6 +44,22 @@ func test_net_admin_ban_changes_the_code(t) -> void:
 	t.check(r.inside(bob) and bob.my_pid == bob_pid, "Bob comes back, old code and all: '%s'" % r.ended(bob))
 	r.stop()
 
+## war-l6: a ban sends the towns he holds home (the sim side: test_held_towns.gd test_a_banned_player); a kick does not.
+func test_net_admin_ban_sends_towns_home(t) -> void:
+	var r = Rig.new(t, "na_towns")
+	if r.h == null:
+		return
+	var sam = r.join(SAM, "Sam")
+	var bob = r.join(BOB, "Bob")
+	t.check(r.inside(sam) and r.inside(bob) and r.turns(20), "Sam and Bob are in")
+	var home := func(): return r.h.ls._sys.filter(func(c): return String(c.get("type", "")) == "towns_home").map(func(c): return int(c.pid))
+	t.check(r.h.ban(0) != "" and r.h.ban(9) != "" and home.call().is_empty(), "nobody banned, nothing sent: %s" % [home.call()])
+	t.check(r.h.kick(bob.my_pid) == "" and home.call().is_empty(), "a kick sends nothing: %s" % [home.call()])
+	t.check(r.h.ban(sam.my_pid) == "" and home.call() == [sam.my_pid], "a ban sends Sam's towns home: %s" % [home.call()])
+	r.wait(200)   # Bob is away by now
+	t.check(r.h.ban(bob.my_pid) == "" and home.call().has(bob.my_pid), "and Bob's, banned while he is away: %s" % [home.call()])
+	r.stop()
+
 ## B5: on a server the admin plays from their own PC: the new code reaches their player list.
 func test_net_admin_ban_on_a_server(t) -> void:
 	var r = Rig.new(t, "na_server", true)

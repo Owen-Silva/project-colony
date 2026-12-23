@@ -1280,6 +1280,10 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			if letters != null: letters.apply_read(self, _acting, cmd)
 		"held_town":   # war-l6
 			held_towns.apply(self, _acting, cmd)
+		"towns_home":   # war-l6 (WORLD): a banned player
+			var ph := int(cmd.get("pid", 0))
+			if ph > 0 and ph < players.size() and held_towns != null:
+				held_towns.on_restart(self, ph)
 		"trade":                     # lane trade: {"op": "policy" | "reset", ...} (Trade.cmd_policy / cmd_reset)
 			if trade != null: trade.apply_cmd(self, cmd)
 		"set_immigration_policy":    # lane families: {"policy": "open" | "limited" | "closed"}
