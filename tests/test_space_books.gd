@@ -15,6 +15,28 @@ static func _run(s, ticks: int, diary = null) -> void:
 		if diary != null:
 			diary.note(s)
 
+## The first few places where two saved states differ.
+static func _differs(a, b, path: String) -> String:
+	if typeof(a) != typeof(b):
+		return " " + path
+	if a is Dictionary:
+		var out := ""
+		for k in a:
+			if out.length() > 300:
+				break
+			out += " %s.%s missing" % [path, k] if not b.has(k) else _differs(a[k], b[k], "%s.%s" % [path, k])
+		return out
+	if a is Array:
+		if a.size() != b.size():
+			return " %s size %d/%d" % [path, a.size(), b.size()]
+		var out := ""
+		for i in a.size():
+			if out.length() > 300:
+				break
+			out += _differs(a[i], b[i], "%s[%d]" % [path, i])
+		return out
+	return "" if a == b else " %s %s/%s" % [path, str(a), str(b)]
+
 func test_sleep_leaves_the_sim_alone_and_its_text_reads_back(t) -> void:
 	var s = Charter._town(SEED)
 	_run(s, 700)
@@ -101,9 +123,10 @@ func test_the_calendar_moves_without_anything_firing_twice(t) -> void:
 		b.day -= 3
 		Books.shift_days(b.colony.cit, -3)
 		var same: bool = a.state_hash() == b.state_hash()
+		var where := "" if same else _differs(a.to_dict(), b.to_dict(), "sim")
 		b.day = day
 		Books.shift_days(b.colony.cit, 3)
-		t.check(same, "%d ticks awake: nothing fired early, late or twice" % ((k + 1) * 500))
+		t.check(same, "%d ticks awake: nothing fired early, late or twice%s" % [(k + 1) * 500, "" if same else ": " + where])
 		if not same:
 			break
 

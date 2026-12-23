@@ -4,7 +4,8 @@ extends SceneTree
 ## books offline), the SBT row with the gaps, the SBW row with the times of waking and the SBH row with the digest
 ## (compare Linux with Windows).
 ##   Godot --headless --path . -s tools/space_books_probe.gd -- seed=1 size=first|sixty|late [warm=5] [days=10]
-## first: a citizens landing left to itself. sixty: the citizens town with 26 families. late: a plain town of 150.
+## first: a citizens landing left to itself. sixty: the citizens town of 60 people with 8 more farms. late: a plain town
+## of 150 with 26 farms. Both live off their own work: the developer town's full stores are taken away first.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -49,13 +50,31 @@ func _build():
 				c.cit_host.added(a, founder if k % 2 == 1 else 0, true)
 				founder = int(a.id)
 				k += 1
+			# The developer town's 10,000 of everything goes; farms enough to feed 60 (a farm feeds about 6).
+			_live_off(c, 8, 2, {Defs.Res.LOGS: 300, Defs.Res.STONE: 200, Defs.Res.PLANKS: 100, Defs.Res.FOOD: 700,
+				Defs.Res.WHEAT: 40, Defs.Res.WOOL: 30, Defs.Res.CLOTH: 30, Defs.Res.CUT_STONE: 40, Defs.Res.COAL: 40})
 		"late":
 			s = Sim.new()
 			s.new_game(int(opt.seed))
 			s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
 			s.step()
 			Big._build_town(s.colony, 150)
+			_live_off(s.colony, 16, 12, {Defs.Res.LOGS: 500, Defs.Res.STONE: 250, Defs.Res.FOOD: 1400})
 	return s
+
+## More farms and storage, and only `keep` of each good in store: a town that lives off its own work.
+func _live_off(c, farms: int, storages: int, keep: Dictionary) -> void:
+	for i in farms + storages:
+		var kind := "farm" if i < farms else "storage"
+		var id: int = Big._place(c, kind)
+		if id > 0 and kind == "farm":
+			c.set_workers(id, int(Defs.bdef(kind).cap))
+	for r in Defs.RES_COUNT:
+		var extra: int = int(c.stock[r]) - int(keep.get(r, 0))
+		if c.cit != null:
+			extra = mini(extra, int(c.cit.pub[r]))
+		if extra > 0:
+			c.stock_take(r, extra)
 
 func _row(s) -> void:
 	var c = s.colony
