@@ -295,7 +295,10 @@ const FOOD_ROOM_MIN := 20               # storage slots colonists never fill wit
 const FOOD_ROOM_PER_COLONIST := 10                # ... or this many per colonist if more (= GROWTH_MEALS_PER_COLONIST; at most half the capacity)
 const UNREACH_RETRY_TICKS := 30 * 60    # a building colonists can't walk to is skipped this long, then retried
 const REACH_FLOOD_TILES := 400          # placement: ground round a site closing off within this many tiles = unreachable
-const HERO_RESPAWN_GUARD := 30 * 6      # after a respawn: no damage and no stalker targets the hero for 6 s
+const HERO_RESPAWN_GUARD := 30 * 6      # after a respawn: no damage at all for 6 s ...
+const HERO_RESPAWN_CALM := 30 * 30      # ... and night stalkers walk away and leave him alone for 30 s, unless he hits one (hero_guard counts this down)
+const HERO_CALM_TILES := 24             # stalkers this close to him walk away meanwhile (over STALKER_AGGRO)
+const HERO_CALM_EDGE := 4               # ... and wait this many tiles further out, so they do not turn back and forth
 const HERO_TRAP_TILES := 48             # a pocket smaller than this, closed off by buildings, traps the hero
 const HERO_UNSTICK_TICKS := 45          # pushing in such a pocket this long: moved to the nearest free tile outside
 const LANDING_MIN_AREA := 500           # a landing needs this many reachable tiles ...
@@ -337,6 +340,11 @@ static func wrap_dx(a: int, b: int) -> int:
 	if d > WORLD_W / 2:
 		d -= WORLD_W
 	return d
+
+## No damage and no soldier's target: riding a vessel, or just back from a knock-out (hero_guard counts down from
+## HERO_RESPAWN_CALM; what is left after HERO_RESPAWN_GUARD ticks only keeps the night stalkers off).
+static func hero_safe(guard: int) -> bool:
+	return guard > HERO_RESPAWN_CALM - HERO_RESPAWN_GUARD
 
 ## Chebyshev tile distance with east-west wrap.
 static func tile_dist(a: Vector2i, b: Vector2i) -> int:

@@ -423,7 +423,8 @@ func _form_done() -> void:
 	if _open:
 		refresh()
 
-## Who to show first: the newest unread letter's sender, else the newest offer waiting for me, else the last one.
+## Who to show first: the newest unread letter's sender, else the newest offer waiting for me, else
+## who said yes or broke a pact since I last looked, else the last one.
 func _first() -> int:
 	var o := others()
 	var lt = LettersView.letters_of(sim)
@@ -434,6 +435,9 @@ func _first() -> int:
 			break
 	for p in o:
 		if waiting(p) > 0:
+			return p
+	for p in o:
+		if log_ != null and log_.unseen.has(p):
 			return p
 	if pid in o:
 		return pid
@@ -617,6 +621,7 @@ func _head() -> void:
 			b.text = "%s %s" % [String(row[0]), "alliance" if kind == Rel.PACT_ALLY else "peace"]
 		elif op == "break" and _pact_ask == pid:
 			b.text = "Break it?"
+			say.push_front(PlayersPanel.break_does())
 		b.pressed.connect(_pact_pressed.bind(op, kind))
 		if away and not gone and say.size() < 2 and not "offline" in " ".join(say):
 			say.append("%s is offline. You can offer peace or an alliance when they are back." % who)

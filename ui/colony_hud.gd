@@ -682,8 +682,9 @@ func _refresh_people(sim, c) -> bool:
 		if res_label.tooltip_text != tip:
 			res_label.tooltip_text = tip
 	else:
-		var ip := idle_parts(c)                # every refresh, as before (one walk of the agents, no allocation)
-		var t := status_text(c, ip)
+		var day := day_parts(c)                # every refresh, as before (one walk of the agents)
+		var ip := Vector2i(day[0], day[1])
+		var t := status_text(c, ip, "", day)
 		_warn(res_label, SurvivalHud.goods_room(c) <= 0)
 		if res_label.text != t:
 			fit = res_label.text.length() != t.length() or fit
@@ -1051,16 +1052,33 @@ static func cit_text(sim, compact := false) -> String:
 ## unassigned, resting) where unassigned = works crew with no job and nothing to do (the crew roster's "Idle": the
 ## only people Add crew can place) + anyone holding after your order; resting = family members on Job.NONE, or on a
 ## family job with no building, no task and no area (lane fs-fix-ui item 4: they stood idle under "all working").
-## Read-only: one walk of c.agents (as orders.idle_count), no allocation.
 static func idle_parts(c) -> Vector2i:
+	var p := day_parts(c)
+	return Vector2i(p[0], p[1])
+
+## playfix-1222: idle_parts and everybody else who is not working (they stood under "all working"), each person in one
+## group: [unassigned, resting, asleep (or in shelter from a storm), hurt, children]. Citizens off: [idle, -1, 0, 0, 0].
+## Read-only: one walk of c.agents (as orders.idle_count).
+static func day_parts(c) -> PackedInt32Array:
 	var ord = c.orders
 	if not ("cit_host" in c) or c.cit_host == null:
-		return Vector2i(ord.idle_count(c) if ord != null else c.idle_count(), -1)
+		return PackedInt32Array([ord.idle_count(c) if ord != null else c.idle_count(), -1, 0, 0, 0])
 	var unas := 0
 	var rest := 0
+	var bed := 0
+	var hurt := 0
+	var kids := 0
 	for a in c.agents:
+		if a.get("down", 0):
+			hurt += 1                            # a hurt child too: the same number as "3 colonists are hurt"
+			continue
 		if not Orders.can_work(a, c):
-			continue                             # children (as idle_count)
+			kids += 1                            # children (as idle_count)
+			continue
+		var tk := String(a.task.get("k", ""))
+		if tk == "shelter":                      # night or a storm: gone inside (Colony._tick_agent)
+			bed += 1
+			continue
 		var o = ord.by_agent.get(int(a.id)) if ord != null else null
 		if o != null:
 			if String(o.k) == "hold":
@@ -1068,26 +1086,36 @@ static func idle_parts(c) -> Vector2i:
 			continue
 		if int(a.b) != 0:
 			continue
-		var taskless: bool = String(a.task.get("k", "")) == "" and int(a.task.get("ar", 0)) == 0
+		var taskless: bool = tk == "" and int(a.task.get("ar", 0)) == 0
 		if int(a.get("gov", 0)) == 1:
 			if taskless:
 				unas += 1
 		elif int(a.get("job", 0)) == DC.Job.NONE or taskless:
 			rest += 1                            # lane fs-fix-ui (item 4): a family job with nothing to do is not work
-	return Vector2i(unas, rest)
+	return PackedInt32Array([unas, rest, bed, hurt, kids])
 
-## The status line's colonist part: "People 20 (14 idle)" (citizens off), "People 20 (2 unassigned, 8 resting)", zero parts left out, "(all working)" when both are 0.
+## The status line's colonist part: "People 20 (14 idle)" (citizens off), "People 20 (2 unassigned, 8 resting)",
+## "People 20 (16 asleep, 4 children)": zero parts left out, "(all working)" when nobody is left. `day` = day_parts(c)
+## when the caller has it.
 ## Lane simp-a (review item 6): "People", the one population word; the Economy's People plaque reads the same count
 ## (ui/econ/econ_ui.gd people_count).
-static func colonists_text(c, ip: Vector2i) -> String:
+static func colonists_text(c, ip: Vector2i, day := PackedInt32Array()) -> String:
 	if ip.y < 0:
 		return "People %d (%d idle)" % [c.population(), ip.x]
+	if day.size() < 5:
+		day = day_parts(c)
+	var words := ["%d unassigned" % ip.x, "%d resting" % ip.y,
+		("%d in shelter" if "storm_now" in c and c.storm_now else "%d asleep") % day[2], "%d hurt" % day[3],
+		"%d child%s" % [day[4], "" if day[4] == 1 else "ren"]]
+	var n := [ip.x, ip.y, day[2], day[3], day[4]]
 	var parts: Array = []
-	if ip.x > 0:
-		parts.append("%d unassigned" % ip.x)
-	if ip.y > 0:
-		parts.append("%d resting" % ip.y)
-	return "People %d (%s)" % [c.population(), "all working" if parts.is_empty() else ", ".join(parts)]
+	for i in n.size():
+		if n[i] > 0:
+			parts.append(words[i])
+	var out := "People %d (%s)" % [c.population(), "all working" if parts.is_empty() else ", ".join(parts)]
+	if out.length() > PEOPLE_LINE:               # too wide for the bar: the last group on a line of its own
+		out = out.left(out.rfind(", ") + 1) + "\n" + out.substr(out.rfind(", ") + 2)
+	return out
 
 ## Lane ui-follow: the Colonists line's hover stays off while a full screen is up (a bar menu, the overview, the map,
 ## the pause menu): it hung over People / Government when the screen opened under a still mouse. Opening one hides
@@ -1129,8 +1157,9 @@ static func idle_tip(ip: Vector2i) -> String:
 			+ " give them a job with + on a building.") % ip.x
 	return ("Unassigned: %d. Crew with no job, or waiting where you sent them. Add crew on a public building sends"
 		+ " the nearest crew member you haven't sent somewhere (or hires one more).\nResting: %d. Family members whose"
-		+ " family has no work for them right now; their family's review sets them to work (People, 4).\nEveryone"
-		+ " else is working: at a building, gathering or building for their family, or in the crew.") % [ip.x, ip.y]
+		+ " family has no work for them right now; their family's review sets them to work (People, 4).\nAt night"
+		+ " and in a storm they go inside. Children do not work.\nEveryone else is"
+		+ " working: at a building, gathering or building for their family, or in the crew.") % [ip.x, ip.y]
 
 ## Lane v021-J4 (plan F2), wage jobs on: "124 people: 61 working · 18 at school · 9 looking for work · 36 home/kids"
 ## (UiApi.people_parts; the four parts sum to the people). `compact` (lane v021-topbar: the top bar's people row):
@@ -1174,10 +1203,10 @@ func _people_text(sim, _c) -> String:
 
 ## `who` (lane v021-J4): the people chip in place of the Colonists part (wage jobs on; "" = the Colonists part).
 ## Lane v021-topbar: two lines (colonists / storage + alerts) so it fits the slim bar.
-static func status_text(c, ip := Vector2i(-1, -1), who := "") -> String:
+static func status_text(c, ip := Vector2i(-1, -1), who := "", day := PackedInt32Array()) -> String:
 	if who == "" and ip == Vector2i(-1, -1):
 		ip = idle_parts(c)
-	var t := "%s\nStorage %d/%d" % [who if who != "" else colonists_text(c, ip), c.stock_total(), c.capacity()]
+	var t := "%s\nStorage %d/%d" % [who if who != "" else colonists_text(c, ip, day), c.stock_total(), c.capacity()]
 	var room := SurvivalHud.goods_room(c)      # lane play-fix: the banner's own rule, and the count adds up
 	var word := SurvivalHud.storage_word(c, room)
 	if word == "FULL":
@@ -1413,6 +1442,10 @@ func bottom_rects() -> Array:
 	var out: Array = [_hotbar_col.get_global_rect(), pr, Rect2(Vector2(2.0 * cx - pr.end.x, pr.position.y), pr.size)]
 	if menu_bar.recent_box.is_visible_in_tree():
 		out.append(menu_bar.recent_box.get_global_rect())
+	var p := get_parent()
+	var sv = p.get("hud_survival") if p != null else null
+	if sv != null and is_instance_valid(sv) and sv.get("breath_bar") is Control and sv.breath_bar.is_visible_in_tree():
+		out.append(sv.breath_bar.get_global_rect())      # playfix-1222: it lay under the goal cards at 1280x720: drowning, unseen
 	return out
 
 func menu_bar_rect() -> Rect2:

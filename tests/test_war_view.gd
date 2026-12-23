@@ -116,10 +116,10 @@ func _check_row(t, s, scr, cid: int, what: String) -> void:
 	var when: String = row.find_child("When", true, false).text
 	var left := maxi(0, int(h.launch if int(h.state) == St.MUSTER else h.arrive) - s.tick)
 	match int(h.state):
-		St.MUSTER: t.check(when == "Arming, marches in %s" % ArmyScreen._fmt_ticks(left), "%s: when = '%s'" % [what, when])
-		St.MARCH: t.check(when == "On the march, arrives in %s" % ArmyScreen._fmt_ticks(left), "%s: when = '%s'" % [what, when])
+		St.MUSTER: t.check(when == "Arming, marches in %s" % CivWar._march_time(left), "%s: when = '%s'" % [what, when])
+		St.MARCH: t.check(when == "On the march, arrives in %s" % CivWar._march_time(left), "%s: when = '%s'" % [what, when])
 		St.HERE: t.check(when == "Attacking now", "%s: when = '%s'" % [what, when])
-		St.HOME: t.check(when == "On the way home, back in %s" % ArmyScreen._fmt_ticks(left), "%s: when = '%s'" % [what, when])
+		St.HOME: t.check(when == "On the way home, back in %s" % CivWar._march_time(left), "%s: when = '%s'" % [what, when])
 	var want: String = row.find_child("Want", true, false).text
 	if int(h.state) == St.HOME:
 		for r in h.loot:
@@ -226,6 +226,7 @@ func scene_test_war_view_whole_trip(t) -> void:
 			"%d%% of the way: at (%.1f, %.1f)" % [pct, e.hx / TPX, e.hy / TPX])
 		t.check(_figs(v) == mini(ArmyView.HOST_FIGS, int(h.soldiers)) and _tents(v) == 0, "%d%%: %d figures, no tents left" % [pct, _figs(v)])
 		t.check(e.mine and e.seen and e.label.begins_with(s.players[0].trade.civ_name(s, cid)), "%d%%: the alarm says '%s'" % [pct, e.label])
+		t.check(e.label.ends_with("  " + CivWar._march_time(int(h.arrive) - s.tick)), "%d%%: in the letter's own words: '%s'" % [pct, e.label])
 		_check_row(t, s, scr, cid, "%d%%" % pct)
 	s.tick = (int(h.launch) + int(h.arrive)) / 2
 	_sight(s, h, false)
@@ -259,7 +260,7 @@ func scene_test_war_view_whole_trip(t) -> void:
 	s.tick = (int(h.since) + int(h.arrive)) / 2
 	_look(v, _px(h["from"][0]) + dx * TPX * 0.5, _px(h["from"][1]) + dy * TPX * 0.5)
 	t.check(_figs(v) == mini(ArmyView.HOST_FIGS, int(h.soldiers)) + int(not h.loot.is_empty()), "%d figures home, a cart for the loot %s" % [_figs(v), h.loot])
-	t.check(v._hosts[0].label.contains("home in"), "'%s'" % v._hosts[0].label)
+	t.check(v._hosts[0].label.ends_with("home in " + CivWar._march_time(int(h.arrive) - s.tick)), "'%s'" % v._hosts[0].label)
 	t.check(TW._go(t, s, s.tick + 5 * Defs.DAY_TICKS, cid, St.REST), "is home")
 	_look(v, _px(h["from"][0]), _px(h["from"][1]))
 	t.check(v._hosts.is_empty() and _figs(v) == 0 and _tents(v) == 0 and v._hsig == 0, "nothing left on the map")

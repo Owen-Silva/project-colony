@@ -142,7 +142,8 @@ func scene_test_pacts_ui_press_every_button(t) -> void:
 		p.open(_session(s, me))
 		ps.append(p)
 	var offers := ["Offer peace", "Offer alliance"]
-	_same(t, s, ps, "Protected", offers, "Protected", offers, "opening protection")
+	var ally := ["Offer alliance"]      # nobody can be attacked yet: no peace to offer (playfix-1222)
+	_same(t, s, ps, "Protected", ally, "Protected", ally, "opening protection")
 	TP._open(s)
 	_look(ps)
 	_same(t, s, ps, "At war", offers, "At war", offers, "war")
@@ -163,7 +164,9 @@ func scene_test_pacts_ui_press_every_button(t) -> void:
 	_same(t, s, ps, "Allies", ["Break"], "Allies", ["Break"], "allies")
 	_press(t, s, ps, 0, "pact_break_1", "Break")
 	t.check(s.relations.pact_left(0, 1, s.tick) == 0, "the first press of Break only asks")
-	_same(t, s, ps, "Allies", ["Break it?"], "Allies", ["Break"], "break asked")
+	t.check(_line(ps[0], 1) == "In 1 day you can fight again. Everyone hears it.", "asked: what breaking does: '%s'" % _line(ps[0], 1))
+	t.check(_btns(ps[0], 1) == ["Break it?"], "break asked: %s" % [_btns(ps[0], 1)])
+	t.check(_line(ps[1], 0) == "Allies" and _btns(ps[1], 0) == ["Break"], "nothing moved for Sam: '%s'" % _line(ps[1], 0))
 	_press(t, s, ps, 0, "pact_break_1", "Break it?")
 	_same(t, s, ps, "Alliance ends in 1 day", offers, "Alliance ends in 1 day", offers, "broken")
 	s.tick += 750 * 10
