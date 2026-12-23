@@ -16,6 +16,7 @@ const SpaceArt = preload("res://game/art/space_art.gd")
 const LoadScreen = preload("res://ui/load_screen.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const FrameRec = preload("res://tools/qa/frame_rec.gd")
+const DrawProbe = preload("res://tools/qa/draw_probe.gd")
 
 var main
 var qa
@@ -197,12 +198,14 @@ func _choose(s) -> void:
 	await qa.click(sm.screen_pos(uni.target()))
 	await qa.wait(0.4)
 	check("the planet in reach can be chosen", _words("TravelGo") == "Choose a place to land", _words("TravelGo"))
+	_rec_on()
 	if not await _press("TravelGo"):
 		return
 	var pk = main.space_ui.picker
 	if not check("the landing picker opens", await qa.until(func(): return pk.is_open(), 8.0)):
 		return
 	await qa.wait(2.0)
+	_rec_off("landing picker opening")
 	_fits("landing", pk, pk.panel)
 	await qa.shot("8-landing-open")
 	var spots: Array = uni.good_spots(uni.target(), main.me)
@@ -366,6 +369,14 @@ func _land(when: String, first: bool) -> void:
 	var id := int(r.id)
 	var waits := maxi(0, LoadScreen._count(main.space_ui._cargo(_ship())) - LoadScreen.base_takes(main.space_ui._cargo(_ship())))
 	_rec_on()
+	if first and OS.get_environment("FLY_PROBE") == "1":
+		var probe := DrawProbe.new()
+		probe.main = main
+		probe.to = to
+		root.add_child(probe)
+		check("every group of the new picture was drawn on its own", await qa.until(func(): return probe.done, 240.0))
+		_end()
+		await qa.wait(1e6)
 	if first:
 		await qa.until(func(): return uni.where(main.me) == to and main.space_ui.here() == to, 14.0)
 		await qa.frames(4)               # the turn to the new planet is behind us, so the picture hides no long frame
@@ -563,6 +574,7 @@ func _switch() -> void:
 	var m0 := 0
 	var o0 := 0
 	var k0 := {}
+	var worst := ""
 	for i in 105:
 		if i > 5 and (i - 5) % 20 == 0:
 			await _still()
@@ -576,12 +588,17 @@ func _switch() -> void:
 		var want: int = to if main.space_ui.here() == 0 else 0
 		if want == to and not uni.bodies.has(to):
 			await qa.until(func(): return uni.bodies.has(to), 5.0)
+		_rec_on()
+		await qa.frames(1)
 		var t := Time.get_ticks_usec()
 		b.pressed.emit()
 		var a := (Time.get_ticks_usec() - t) / 1000.0
 		await qa.frames(1)
 		var c := (Time.get_ticks_usec() - t) / 1000.0
+		var one: Dictionary = _rec.stop("switch")
 		await qa.frames(3)
+		if i >= 5 and (slow.is_empty() or c > slow.max()):
+			worst = "switch %d to planet %d: call %.0f ms, %s" % [i - 5, want, a, one.line]
 		if i >= 5:
 			ms.append(a)
 			slow.append(c)
@@ -593,6 +610,7 @@ func _switch() -> void:
 	slow.sort()
 	if ms.size() == 100:
 		print("FLYQA note 100 switches: call ms median %.1f max %.1f; with the next frame median %.1f max %.1f" % [ms[50], ms[99], slow[50], slow[99]])
+		print("FLYQA note the longest " + worst)
 		check("one switch is under 250 ms", slow[99] < 250.0, "%.1f" % slow[99])
 		var n1 := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 		var m1 := OS.get_static_memory_usage()
