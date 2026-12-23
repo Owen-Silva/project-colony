@@ -7,6 +7,7 @@ extends "res://tools/qa/warview_qa.gd"
 
 const CW = preload("res://ui/diplo/civ_words.gd")
 const TF = preload("res://sim/civs/town_fight.gd")
+const CommandsArmy = preload("res://sim/army/commands_army.gd")
 const TT = preload("res://tests/test_town_fight.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 
@@ -240,8 +241,14 @@ func _storm() -> void:
 			hi = i
 	var h: Array = lay.buildings[hi]
 	var top := Defs.tkey(h[1], h[2])
+	for q in mine:   # (the stance button of the army screen: they go after the crossbowmen who shoot at them)
+		s.enqueue(CommandsArmy.squad_set(s.tick, q, "stance", AD.Stance.AGGRESSIVE))
+	s.apply_due()
+	check(mine.all(func(q): return int(s.army.squads.stance[q]) == AD.Stance.AGGRESSIVE), "the squads are set to go after the enemy")
 	_order("engage", h[1], h[2], mine.slice(0, 2))   # (all of them have it down in seconds: no time for a picture)
-	_hero_to(h[1], h[2], 3)
+	if mine.size() > 2:   # the others stand between the house and the plaza
+		_order("engage", posmod(h[1] + clampi(Defs.wrap_dx(mid[0], h[1]), -7, 7), Defs.WORLD_W), h[2] + clampi(mid[1] - h[2], -7, 7), mine.slice(2))
+	_hero_to(h[1], h[2] + 4, 1)   # (from below: the squad buttons cover what is south of the hero)
 	var t0: int = s.tick
 	await _ticks(6000, func(): return tf.solid.dmg.has(sid) and int(tf.solid.dmg[sid].get(top, [0, 1])[0]) * 10 > int(tf.solid.dmg[sid].get(top, [0, 1])[1]) * 6)
 	print("WARVIEW house %s after %d ticks: %s, defenders %d" % [h, s.tick - t0, tf.solid.dmg.get(sid, {}).get(top), r.men])
@@ -321,6 +328,6 @@ func _storm() -> void:
 	check(not tf.fighting(sid), "over")
 	await _wait(6.0)
 	check(_out_of_doors(tw) > 0, "people come out again")
-	_hero_to(h[1], h[2], 4)
+	_hero_to(h[1], h[2] + 4, 1)
 	await _wait(3.0)
 	await _both("after")
