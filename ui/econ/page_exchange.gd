@@ -382,7 +382,8 @@ func _update_index(ex: Dictionary, n: int) -> void:
 	elif ih.size() >= 2:
 		chg = (int(ih[ih.size() - 1]) - int(ih[ih.size() - 2])) * 10000 / maxi(1, int(ih[ih.size() - 2]))
 	idx_value.text = EUI.index_text(v)
-	idx_chg.text = EUI.pct_signed(chg) + " today"
+	chg = EUI.shown_bp(chg)
+	idx_chg.text = (EUI.pct_signed(chg) if chg != 0 else "no change") + " today"
 	idx_chg.add_theme_color_override(&"font_color", EUI.trend_color(chg))
 	idx_note.text = "%d listed" % n
 	var series: Array = ih if ih.size() >= 2 else [v, v]
@@ -412,6 +413,7 @@ func _update_list(stocks: Array) -> void:
 		(cells[0] as Label).text = String(st.get("sym", ""))
 		(cells[1] as Label).text = String(st.get("name", ""))
 		(cells[2] as Label).text = _amt(int(st.get("price", 0)))
+		chg = EUI.shown_bp(chg)
 		(cells[3] as Label).text = EUI.pct_signed(chg)
 		(cells[3] as Label).add_theme_color_override(&"font_color", EUI.trend_color(chg))
 		(cells[4] as Label).text = _amt(_cap(st))
@@ -457,7 +459,7 @@ func _update_tabs(abroad: Array, rates: Array) -> void:
 		var txt := [a.sym, a.name, _amt(a.price), EUI.pct_signed(a.chg_bp), EUI.pct((int(a.div_bp) + 50) / 100 * 100), EUI.pct(_stake_bp(a))]
 		for i in txt.size():
 			(row.cells[i] as Label).text = String(txt[i])
-		(row.cells[3] as Label).add_theme_color_override(&"font_color", EUI.trend_color(a.chg_bp))
+		(row.cells[3] as Label).add_theme_color_override(&"font_color", EUI.trend_color(EUI.shown_bp(int(a.chg_bp))))
 		(row.btn as Button).tooltip_text = "%s, a company of %s: %s a share" % [a.name, a.owner, money(a.price)]
 	var ids: Array = rates.map(func(r): return r.id)
 	if ids != money_rows.keys():
@@ -614,6 +616,7 @@ func _show_detail() -> void:
 		kind = int(st.sector)
 	d_sector.text = EUI.sector_name(kind) if kind >= 0 else ""
 	d_price.text = money(price)
+	chg = EUI.shown_bp(chg)
 	d_arrow.texture = Art.arrow(chg > 0, false) if chg != 0 else null
 	d_chg.text = EUI.pct_signed(chg)
 	d_chg.add_theme_color_override(&"font_color", EUI.trend_color(chg))
@@ -872,6 +875,7 @@ class Tape extends Control:
 		var chg := int(d.get("chg", 0))
 		(it.get_child(0) as Label).text = String(d.get("sym", ""))
 		(it.get_child(1) as Label).text = String(d.get("price", ""))
+		chg = EU.shown_bp(chg)
 		(it.get_child(2) as TextureRect).texture = ART.arrow(chg > 0, true) if chg != 0 else null
 		var l := it.get_child(3) as Label
 		l.text = EU.pct_signed(chg)

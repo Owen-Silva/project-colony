@@ -91,7 +91,7 @@ func scene_test_storage_rent_button(t) -> void:
 		fp = fp.get_parent()
 	if fp != null:
 		fp.refresh(s)
-	t.check(ov != null and ov.is_visible_in_tree() and String(ov.text) == UiApi.storage_line(s),
+	t.check(ov != null and ov.is_visible_in_tree() and String(ov.text) == preload("res://ui/families_panel.gd").storage_short(UiApi.storage_line(s)),
 		"Overview storage line = sim ('%s')" % (String(ov.text) if ov != null else "<none>"))
 	m.overview.close()
 	var cv = m.selection.cit_view

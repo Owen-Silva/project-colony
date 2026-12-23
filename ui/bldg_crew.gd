@@ -50,7 +50,7 @@ const UNFIT := "%d free crew member%s, but none qualifies: %s"   # fs-sim; unuse
 ## (besides a full building), and the toast when an idle grown-up joins the crew to go there.
 const NOBODY_IDLE := "Nobody is idle: every grown-up works, is on an order you gave, or can't work (children and the hurt)."
 const JOINS := "No free crew, so an idle grown-up joins the works crew and goes here."
-const JOINS_NO_PAY := " At 0 meals a day they may leave again: raise the Pay in Government (G)."
+const JOINS_NO_PAY := " They get no pay, so they may leave again. Raise the Pay in Government (G)."
 ## Lane v021-crewwage (Owen 12-11: "an easy way to fire the people that manage buildings"): the panel's Fire staff
 ## sets the building's staff count to 0 (cit_staff, the Works crew tab's own command): the building stops and its
 ## crew go back to the works crew (and, after the charter, the places and public jobs follow at sunrise). Stopped,
@@ -213,7 +213,7 @@ func show_building(sim, b: Dictionary) -> void:
 func _show_tails(sim, kind: String) -> void:
 	for aid in _tails:
 		var t: Label = _tails[aid]
-		var s := "   " + UiApi.staff_tail(sim, int(aid), kind).replace("\n", "\n   ")
+		var s := "   " + staff_words(UiApi.staff_tail(sim, int(aid), kind)).replace("\n", "\n   ")
 		if t.text != s:
 			t.text = s
 
@@ -433,7 +433,7 @@ const HIRE_DAWN := "No free crew, so the state hires one more at sunrise: %d pla
 ## what a press of Add crew would do right now. "" = it goes (a free crew member is sent, or the crew takes one more
 ## via hire_pick); else the one-line reason, the same text the press would toast. Read-only.
 const NO_HIRE_IDLE := "%s, and nobody is free to hire: every grown-up already works somewhere (children and the hurt can't join)."
-const NO_HIRE_PAY := "%s, and nobody joins at 0 meals a day: raise the Pay in Government (G)."
+const NO_HIRE_PAY := "%s, and nobody joins without pay. Raise the Pay in Government (G)."
 const NO_HIRE_MAX := "%s, and the crew is at its most (%d places)."
 static func add_refusal(sim, bid: int) -> String:
 	var col = _cit_col(sim)
@@ -493,3 +493,9 @@ func add_crew() -> void:
 	if bool(p.get("join", false)):
 		var cit = _cit_col(_sim).cit
 		toast.emit(JOINS + (JOINS_NO_PAY if int(cit.gov.crew_pay) <= 0 else ""))
+
+## look-fix: "Learning 0 Novice" says nothing: someone with no skill in the job yet is "new to Learning".
+static func staff_words(tail: String) -> String:
+	var first := tail.get_slice("\n", 0)
+	var at := first.find(" 0 ")
+	return tail if at < 0 else "new to " + first.substr(0, at) + tail.substr(first.length())

@@ -11,13 +11,14 @@ extends "res://ui/econ/econ_page.gd"
 ## from them add "Set by you: ..." and a "Hand back" button at the end of the heading row (v021-edminister).
 
 const SpendList = preload("res://ui/econ/spend_list.gd")
-const SCROLL_H := 196        # art px of the scrolling lever area
+const SCROLL_H := 172        # least art px of the scrolling lever area: it takes what the page leaves (look-fix: the Expected box may need a 3rd or 4th line)
 const COL_W := 290           # art px of each lever column
 const NAME_W := 64
 const MONEY_NAME_W := 74
 const PCT_PLAQUE := 44
 const MONEY_PLAQUE := 46
 
+const WholeRows = preload("res://ui/whole_rows.gd")
 const TAX_STEP := [50, 50, 50, 10]       # bp per click: income, profit, sales, land
 const RATE_STEP := 25
 const MONEY_STEP := 500                  # mills per click (0.50 coin)
@@ -79,6 +80,7 @@ func build() -> void:
 	spend_list.build(self)
 	_build_money(_col(cols))
 	_build_goods(body)
+	WholeRows.watch_deep(body)
 	_build_effect()
 
 ## v021-spendlist: scroll the lever area so the whole "Where the money goes" list shows (Spending cell click).
@@ -344,12 +346,19 @@ func _build_effect() -> void:
 	GameTheme.set_min(t, Vector2(42, 0))
 	var v := EUI.vbox(h, 1)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fx_a = EUI.cell(v, "", 60)
+	fx_a = _fx_line(v)
 	fx_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fx_b = EUI.cell(v, "", 60)
+	fx_b = _fx_line(v)
 	fx_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fx_b.add_theme_color_override(&"font_color", EUI.MUTED)
 	_idle_effect()
+
+## A line of the Expected box: it wraps, so an estimate is always read whole.
+static func _fx_line(parent: Control) -> Label:
+	var l := EUI.label(parent, "")
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_min(l, Vector2(60, 0))
+	return l
 
 func _idle_effect() -> void:
 	fx_a.text = "Change a lever with - and + (Shift-click: 10 steps) to see its effect here before you apply it."
@@ -990,7 +999,7 @@ func _fx_rate(v: int) -> Array:
 			"Raise it to cool prices; cut it to get businesses borrowing and hiring."]
 	var df := lf * float(v - old) / 10000.0
 	var dg := lg * float(v - old) / 10000.0
-	return ["firms %s/yr" % _ms(df), "Rate %s -> %s: loans %s; businesses pay %s a year on %s of loans." % [EUI.pct(old), EUI.pct(v),
+	return ["%s/year" % _ms(df), "Rate %s -> %s: loans %s; businesses pay %s a year on %s of loans." % [EUI.pct(old), EUI.pct(v),
 		"dearer" if v > old else "cheaper", _ms(df), money_short(int(lf))],
 		"The treasury pays %s a year on its debt. Borrowing and building react first; inflation follows in about 2 quarters.%s" % [
 			_ms(dg), " Auto is on: the bank may move it again at its next meeting." if auto else ""]]
@@ -999,13 +1008,13 @@ func _fx_min_wage(v: int) -> Array:
 	var w0 := _ai("labor", "wage", 0)
 	var emp := _ai("hh", "emp", 0)
 	if v == 0:
-		return ["off" if int(lv.min_wage.cur) == 0 else "off: no floor", "Minimum wage off: the market sets every wage (Labour earns %s)." % money(w0),
+		return ["off" if int(lv.min_wage.cur) == 0 else "no floor", "Minimum wage off: the market sets every wage (Labour earns %s)." % money(w0),
 			"A floor above the market wage raises Labour pay but makes hiring dearer."]
 	if v <= w0:
 		return ["below market", "Minimum wage %s: below the Labour wage (%s), no effect today." % [money(v), money(w0)],
 			"It becomes a floor if wages fall in a slump."]
 	var extra := float(emp) * float(v - w0)
-	return ["pay %s/day" % _ms(extra), "Minimum wage %s: %s above the Labour wage (%s)." % [money(v), EUI.pct((v - w0) * 10000 / maxi(1, w0)), money(w0)],
+	return ["%s/day" % _ms(extra), "Minimum wage %s: %s above the Labour wage (%s)." % [money(v), EUI.pct((v - w0) * 10000 / maxi(1, w0)), money(w0)],
 		"Labour pay rises by up to %s a day in total; businesses that can't afford it hire fewer or lay off." % _ms(extra, false)]
 
 func _fx_benefit(v: int) -> Array:
@@ -1015,7 +1024,7 @@ func _fx_benefit(v: int) -> Array:
 	if v == old:
 		return ["%s/day" % _ms(cost, false), "%s out of work: the benefit costs about %s a day." % [EUI.num(u), _ms(cost, false)],
 			"It keeps spending up in a slump; it is paid from the treasury."]
-	return ["cost %s/day" % _ms(float(u) * float(v - old)), "Benefit %s -> %s a day: %s people out of work cost %s a day (%s)." % [money(old), money(v),
+	return ["%s/day" % _ms(float(u) * float(v - old)), "Benefit %s -> %s a day: %s people out of work cost %s a day (%s)." % [money(old), money(v),
 		EUI.num(u), _ms(cost, false), _ms(float(u) * float(v - old))],
 		"A higher benefit keeps spending up when jobs are scarce; a lower one saves the treasury."]
 
@@ -1027,7 +1036,7 @@ func _fx_pub(c: int, v: int) -> Array:
 	if v == old:
 		return ["market %s" % money(mkt), "%s public jobs at %s a day (market wage %s)." % [EUI.num(n), money(old), money(mkt)],
 			"Businesses must pay close to the public wage to keep %s workers." % cname]
-	return ["payroll %s/day" % _ms(float(n) * float(v - old)), "Public %s wage %s -> %s: payroll %s a day (%s jobs)." % [cname, money(old), money(v),
+	return ["%s/day" % _ms(float(n) * float(v - old)), "Public %s wage %s -> %s: payroll %s a day (%s jobs)." % [cname, money(old), money(v),
 		_ms(float(n) * float(v - old)), EUI.num(n)],
 		"Market %s wage is %s: %s" % [cname, money(mkt), "businesses must raise pay to keep staff." if v > mkt else "public jobs pay less than businesses."]]
 
@@ -1044,7 +1053,7 @@ func _fx_subsidy(v: int) -> Array:
 		return ["%s/day" % _ms(day * float(old) / 10000.0, false) if old > 0 else "none",
 			"%s subsidy %s: costs about %s a day at today's sales." % [nm, EUI.pct(old), _ms(day * float(old) / 10000.0, false)],
 			"Producers get a share of the price back on each unit: they make more and the price eases."]
-	return ["cost %s/day" % _ms(day * float(v - old) / 10000.0), "%s subsidy %s -> %s: about %s a day at today's sales." % [nm, EUI.pct(old), EUI.pct(v),
+	return ["%s/day" % _ms(day * float(v - old) / 10000.0), "%s subsidy %s -> %s: about %s a day at today's sales." % [nm, EUI.pct(old), EUI.pct(v),
 		_ms(day * float(v) / 10000.0, false)],
 		"Producers %s; the price %s over the next days." % ["make more" if v > old else "make less", "eases" if v > old else "firms up"]]
 

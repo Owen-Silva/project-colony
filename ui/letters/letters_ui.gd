@@ -64,6 +64,7 @@ func _init() -> void:
 	add_child(sys_lines)
 	button = LettersButton.new()
 	button.pressed.connect(toggle_mailbox)
+	desk.letters_btn = button
 	set_process(false)
 
 ## Godot turns processing on at READY for any script with _process (after _init), so set it again here: off

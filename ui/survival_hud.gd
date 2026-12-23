@@ -10,6 +10,7 @@ signal place_storage_pressed      # the STORAGE FULL banner's button (storage in
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")   # clock_text: one day/night clock for the HUD and the town log
 const GameTheme = preload("res://ui/game_theme.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")   # look-fix 4: the top bar's short numbers ("215k")
 const BoardPanel = preload("res://ui/transport/board_panel.gd")   # v0.2.3 j1: "Waiting at dock" / "Aboard <vessel>"
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
 const TLines = preload("res://sim/transport/lines.gd")   # v0.2.3 polish: the board refusal text a boarding makes stale
@@ -63,6 +64,7 @@ const BANNER_NARROW_W := 70       # art px: the same with a panel open beside it
 
 var _sim
 var _weather_raw := ""           # the warning text before _fit_card() wraps it
+var _shelter_forms := PackedStringArray()   # look-fix: the same line in fewer and fewer words (shelter_forms)
 var _shelter_raw := ""           # the Sheltered line before _fit_card() wraps it
 var _shelter_red := true
 var _dial_t := 0                 # lane sun-l6: the time of day and night the dial draws (refresh; local while the sun is on)
@@ -435,6 +437,23 @@ static func shelter_why(n: Dictionary) -> String:
 			parts.append("%d %s" % [int(n[e[0]]), e[1]])
 	return ", ".join(parts)
 
+## The Sheltered line, longest wording first: the count, the places, why people are out and what to build. Shorter ones
+## drop the smaller worries, then the places; what to build stays to the end.
+static func shelter_forms(inside: int, pop: int, cap: int, why: String) -> PackedStringArray:
+	var head := "Sheltered %d/%d" % [inside, pop]
+	var build := "build shelters or a campfire" if cap < pop else ""
+	var out := PackedStringArray()
+	for h in [head + " (shelter places %d)" % cap, head]:
+		var parts := why.split(", ", false)
+		while true:
+			var said := ", ".join(parts)
+			var tail := said + (". " if said != "" and build != "" else "") + build
+			out.append(h + (": " + tail if tail != "" else ""))
+			if parts.is_empty():
+				break
+			parts.resize(parts.size() - 1)
+	return out
+
 ## Red only for a real shortage: fewer places than people, or someone with nowhere to go. Walking in, working
 ## late by a lit fire and crossing on a boat are not a shortage (22/26 with 64 places at dusk is people on the way).
 static func shelter_bad(n: Dictionary, cap: int, pop: int) -> bool:
@@ -548,9 +567,15 @@ func _fit_card() -> void:
 		_top.custom_minimum_size.x = _chip_w
 	weather_label.text = _wrap(weather_label, _weather_raw, cap)
 	# look-lk5 #10: the red "Sheltered ..." line ran to 4-5 wrapped lines down the screen. It now shows at most
-	# SHELTER_LINES (the count first, then as much of the why as fits, "..." when cut); the full text is its tooltip.
+	# SHELTER_LINES: look-fix: the fullest wording that fits (shelter_forms), never "..."; the full text is its tooltip.
 	var wrapped := _wrap(shelter_label, _shelter_raw, cap)
 	shelter_label.text = clip_lines(shelter_label, wrapped, SHELTER_LINES, cap)
+	if shelter_label.text != wrapped:
+		for f in _shelter_forms:
+			var short := _wrap(shelter_label, f, cap)
+			if short.count("\n") < SHELTER_LINES:
+				shelter_label.text = short
+				break
 	var cut := shelter_label.text != wrapped
 	shelter_label.tooltip_text = _shelter_raw if cut else ""
 	shelter_label.mouse_filter = Control.MOUSE_FILTER_PASS if cut else Control.MOUSE_FILTER_IGNORE   # hover = the full line
@@ -694,17 +719,14 @@ func refresh(sim) -> void:
 	if dusk != "":
 		w += ("\n" if w != "" else "") + dusk
 	var sh := ""
+	var forms := PackedStringArray()
 	var call: bool = c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
 	if call and c.population() > 0:
 		var cap: int = c.shelter_capacity()
 		var inside: int = c.sheltered_count()
-		sh = "Sheltered %d/%d (shelter places %d)" % [inside, c.population(), cap]
 		var out := shelter_out(c.agents, c) if inside < c.population() else {}
-		var why := shelter_why(out)
-		if why != "":
-			sh += ": " + why
-		if cap < c.population():
-			sh += (". " if why != "" else ": ") + "build shelters or a campfire"
+		forms = shelter_forms(inside, c.population(), cap, shelter_why(out))
+		sh = forms[0]
 		var red := shelter_short(inside, c.population()) and shelter_bad(out, cap, c.population())
 		if red != _shelter_red:   # only on a change (a theme override re-lays the label out)
 			_shelter_red = red
@@ -726,6 +748,7 @@ func refresh(sim) -> void:
 	if _weather_raw != w or _shelter_raw != sh:
 		_weather_raw = w
 		_shelter_raw = sh
+		_shelter_forms = forms
 		_fit_card()
 	var ko := ko_text(Contract.hero_down(sim))
 	ko_label.visible = ko != "" and hp_bar.visible
@@ -914,6 +937,10 @@ func _banner_wrap(w: float) -> void:
 	var on := w > 0.0
 	banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if on else TextServer.AUTOWRAP_OFF
 	banner_label.custom_minimum_size.x = floorf(w) if on else 0.0
+	# look-fix 4: a wrapped label counts its lines at the width it HAS, which the box sets a frame later: the red box was
+	# sized for fewer lines and "Place storage" hung out of it below. It takes its width now.
+	banner_label.size = Vector2(banner_label.custom_minimum_size.x, 0.0)
+	banner_label.update_minimum_size()
 	banner.reset_size()
 
 ## The x intervals (from, to) the rects leave free on the line [top, top + h], between the screen margins.
@@ -982,9 +1009,13 @@ func _on_place_storage() -> void:
 static func storage_full_text(c) -> String:
 	var kept := food_kept(c)
 	if kept > 0 and c.storage_free() > 0:
-		return ("STORAGE FULL (%d/%d%s, the last %d kept for food): gathering and production of everything but food"
-			+ " have stopped.\nBuild more storage (1 or E: Build, then click to place).") % [c.stock_total(), c.capacity(), _coming_text(c), kept]
-	return "STORAGE FULL (%d/%d%s): gathering and production have stopped.\nBuild more storage (1 or E: Build, then click to place)." % [c.stock_total(), c.capacity(), _coming_text(c)]
+		return ("STORAGE FULL (%s%s, the last %s kept for food): gathering and production of everything but food"
+			+ " have stopped.\nBuild more storage.") % [_stock_text(c), _coming_text(c), EUI.short(kept)]
+	return "STORAGE FULL (%s%s): gathering and production have stopped.\nBuild more storage." % [_stock_text(c), _coming_text(c)]
+
+## look-fix 4: "215k/4,140", the numbers as the top bar writes them. The banner's button says how to build storage.
+static func _stock_text(c) -> String:
+	return "%s/%s" % [EUI.short(c.stock_total()), EUI.short(c.capacity())]
 
 ## Lane v023-phonebanner: does `text` (the full banner text) fit the window on its own lines, unwrapped, inside the
 ## window margins? No (393 / 320 wide at ui scale 1): the banner takes storage_short_text. Desktop sizes always fit.
@@ -1013,8 +1044,8 @@ static func storage_short_text(c) -> String:
 static func storage_strip_text(c) -> String:
 	var kept := food_kept(c)
 	if kept > 0 and c.storage_free() > 0:
-		return "STORAGE FULL (%d/%d%s, %d kept for food)" % [c.stock_total(), c.capacity(), _coming_text(c), kept]
-	return "STORAGE FULL (%d/%d%s)" % [c.stock_total(), c.capacity(), _coming_text(c)]
+		return "STORAGE FULL (%s%s, %s kept for food)" % [_stock_text(c), _coming_text(c), EUI.short(kept)]
+	return "STORAGE FULL (%s%s)" % [_stock_text(c), _coming_text(c)]
 
 ## words-1222: a basic good stands at 0 and something waits for it: one line where STORAGE FULL shows (that one goes
 ## first), after SHORT_HOLD_TICKS at 0 so a good that only passes through 0 says nothing. Not on the map.
@@ -1119,7 +1150,7 @@ static func on_the_way(c) -> int:
 
 static func _coming_text(c) -> String:
 	var n := on_the_way(c)
-	return ", %d on the way" % n if n > 0 else ""
+	return ", %s on the way" % EUI.short(n) if n > 0 else ""
 
 ## The one storage word for the resource bar: "FULL" exactly when the banner is up, "Nearly full" from
 ## NEARLY_FULL_PCT of room left, else "". `room` = goods_room(c).

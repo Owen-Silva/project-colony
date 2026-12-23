@@ -1,8 +1,10 @@
 extends "res://ui/econ/econ_page.gd"
-## News page (lane econui): the economy's headline feed, newest first. Each row: when, a red/brass tag on big
+## News page (lane econui): the economy's headline feed, newest first. Each row: when, a red tag on big
 ## stories (EUI.is_big), the headline (EUI.news_text), the cause in words, and the size of the move, coloured.
 ## A row of carved toggle buttons filters by group (All / Prices / Jobs / Business / Money / Government).
 ## Read-only: no commands. Rows are rebuilt only in update() or on a filter change (never per frame).
+
+const WholeRows = preload("res://ui/whole_rows.gd")
 
 const FILTERS := ["All", "Prices", "Jobs", "Business", "Money", "Government"]
 const LIST_H := 196          # art px of the scrolling feed
@@ -21,8 +23,7 @@ const GROUP_OF := {
 ## Kinds where a rise is bad news for most people (prices); RATE/TAX are neutral (brass).
 const UP_BAD := [DE.NewsKind.PRICE_MOVE, DE.NewsKind.INFLATION]
 const NEUTRAL := [DE.NewsKind.RATE_CHANGE, DE.NewsKind.TAX_CHANGE]
-## Big kinds that are good news get a brass tag; every other big story a red one.
-const GOOD_BIG := [DE.NewsKind.RECOVERY, DE.NewsKind.EXCHANGE_OPEN]
+const FOOTER := "Newest first. Hover a story for the full line. Stories with the red BIG tag also pop up while this screen is closed."
 
 var filter := 0
 var filter_buttons: Array = []
@@ -55,7 +56,8 @@ func build() -> void:
 
 	list = EUI.scroll(self, Vector2(0, LIST_H))
 	GameTheme.set_sep(list, 3)
-	EUI.note(self, "Newest first. Hover a story for the full line. Big stories (red tag) also pop up while this screen is closed.")
+	WholeRows.watch(list)
+	EUI.note(self, FOOTER)
 	_mark_filters()
 
 func _head_cell(parent: Control, text: String, w: int, right := false) -> Label:
@@ -123,37 +125,37 @@ func _row(s: Dictionary, it: Dictionary) -> void:
 	var row := EUI.hbox(list, 4)
 	row.mouse_filter = Control.MOUSE_FILTER_PASS
 	var text := EUI.news_text(s, it)
-	var cause := int(it.get("cause", 0))
 	var big := EUI.is_big(it)
 	var when := time_text(int(it.get("h", 0)))
-	row.tooltip_text = "%s\n%s - cause: %s%s" % [text, EUI.day_text(int(it.get("h", 0)) / DE.HOURS_PER_DAY), EUI.cause_text(cause),
+	var why := EUI.news_why(it)
+	row.tooltip_text = "%s\n%s%s%s" % [text, EUI.day_text(int(it.get("h", 0)) / DE.HOURS_PER_DAY), (". Why: " + why) if why != "" else "",
 		("\nBig story: it popped up as a notice." if big else "")]
 	var t := EUI.cell(row, when, 92)
 	t.add_theme_color_override(&"font_color", EUI.MUTED)
 	var tag := EUI.cell(row, "", 24)
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if big:
-		_tag_style(tag, int(it.get("kind", -1)) in GOOD_BIG)
+		_tag_style(tag)
 	var head := EUI.cell(row, text, 60)
 	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var c := EUI.cell(row, EUI.cause_text(cause) if cause != DE.Cause.NONE else "-", 112)
+	var c := EUI.cell(row, why if why != "" else "-", 112)
 	c.add_theme_color_override(&"font_color", EUI.MUTED)
 	var mag := magnitude(it)
 	var m := EUI.cell(row, String(mag[0]), 44, true)
 	m.add_theme_color_override(&"font_color", mag[1])
 
-## Brass (good) or red (bad) tag: flat palette fill behind light text, no margins (keeps the 9 px row).
-func _tag_style(l: Label, good: bool) -> void:
+## The red tag the footer names: flat palette fill behind light text, no margins (keeps the 9 px row).
+func _tag_style(l: Label) -> void:
 	l.text = "BIG"
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = P.BRASS[2] if good else P.CLOTH_RED[1]
+	sb.bg_color = P.CLOTH_RED[1]
 	l.add_theme_stylebox_override(&"normal", sb)
-	l.add_theme_color_override(&"font_color", P.UI_TEXT if good else P.UI_TEXT_LIGHT)
+	l.add_theme_color_override(&"font_color", P.UI_TEXT_LIGHT)
 
 ## [text, colour] for the size column: the signed move, or jobs for hiring/layoffs.
 static func magnitude(it: Dictionary) -> Array:
 	var k := int(it.get("kind", -1))
-	var mb := int(it.get("mag_bp", 0))
+	var mb := EUI.shown_bp(int(it.get("mag_bp", 0)))
 	if mb != 0:
 		var col: Color = P.BRASS[1] if k in NEUTRAL else EUI.trend_color(mb, not k in UP_BAD)
 		return [EUI.pct_signed(mb), col]

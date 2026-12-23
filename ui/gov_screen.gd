@@ -31,6 +31,7 @@ const Commands = preload("res://sim/commands.gd")
 const Orders = preload("res://sim/orders.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const GameTheme = preload("res://ui/game_theme.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")   # look-fix: a scrolling list never shows half a row
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
 
@@ -841,6 +842,7 @@ func _build_pub_staff(pg: VBoxContainer) -> void:
 	pub_head = EUI.heading(hr, PUB_HEAD)
 	pub_head.name = "PubHead"
 	pub_box = EUI.scroll(pg, Vector2(0, PUB_ROW_H))
+	WholeRows.watch(pub_box)
 	pub_box.name = "PubRows"
 	pub_scroll = pub_box.get_parent() as ScrollContainer
 	pub_scroll.name = "PubScroll"
@@ -895,7 +897,7 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 			var bid := int(r.id)
 			var h := EUI.hbox(pub_box, 3)
 			h.name = "Pub_%d" % bid
-			var nl := EUI.cell(h, "%s #%d" % [String(r.name), bid], 120)
+			var nl := EUI.cell(h, pub_name(rows, bid), 120)
 			nl.name = "PubName_%d" % bid
 			var sl := EUI.cell(h, "", 110)
 			sl.name = "PubStaff_%d" % bid
@@ -950,14 +952,26 @@ func _pub_row(bid: int) -> Dictionary:
 
 func _send_staff(bid: int, n: int, what := "") -> void:
 	if what == "":
-		what = pub_staff_line(String(_pub_row(bid).get("name", "Building")), bid, n, int(_pub_row(bid).get("cap", n)))
+		var rows := UiApi.pub_staff(_sim())
+		var nm := pub_name(rows, bid)
+		what = pub_staff_line(nm.get_slice(" #", 0), bid if nm.contains(" #") else 0, n, int(_pub_row(bid).get("cap", n)))
 	_send({"type": "cit_staff", "id": bid, "n": n}, what)
 
-## The bottom status line after a staff press (also read by tests).
+## look-fix: a public building's name in the list; its number only when the town has two of the same kind.
+static func pub_name(rows: Array, bid: int) -> String:
+	var nm := "Building"
+	for r in rows:
+		if int(r.id) == bid:
+			nm = String(r.name)
+	var same := rows.filter(func(r): return String(r.name) == nm).size()
+	return "%s #%d" % [nm, bid] if same > 1 else nm
+
+## The bottom status line after a staff press (also read by tests). bid 0: the only one of its kind, no number.
 static func pub_staff_line(bname: String, bid: int, n: int, cap: int) -> String:
+	var who := "%s #%d" % [bname, bid] if bid > 0 else bname
 	if n <= 0:
-		return "%s #%d: staff fired, it stops until you restart it" % [bname, bid]
-	return "%s #%d: staff set to %d of %d" % [bname, bid, n, cap]
+		return "%s: staff fired, it stops until you restart it" % who
+	return "%s: staff set to %d of %d" % [who, n, cap]
 
 func _staff_step(bid: int, d: int) -> void:
 	var r := _pub_row(bid)
@@ -1022,6 +1036,7 @@ func _build_roster(pg: VBoxContainer) -> void:
 	roster_head = EUI.heading(pg, "Who works where")
 	roster_head.name = "RosterHead"
 	roster_box = EUI.scroll(pg, Vector2(0, 24))   # lane v021-govfix C1: was 46; it takes the rest and scrolls
+	WholeRows.watch(roster_box)
 	roster_box.name = "Roster"
 	_build_picker()
 
@@ -1273,12 +1288,14 @@ func _build_priorities(pg: VBoxContainer) -> void:
 	EUI.heading(l, "Public works waiting")
 	EUI.note(l, "Built by the works crew and the hero")
 	sites_box = EUI.scroll(l, Vector2(0, 150))
+	WholeRows.watch(sites_box)
 	sites_box.name = "Sites"
 	var r := EUI.vbox(row, 2)
 	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	EUI.heading(r, "Haul priority")
 	EUI.note(r, "Haulers serve high-priority public buildings first")
 	prio_box = EUI.scroll(r, Vector2(0, 150))
+	WholeRows.watch(prio_box)
 	prio_box.name = "Prio"
 
 func _refresh_priorities(s) -> void:
@@ -1335,6 +1352,7 @@ func _build_petitions(pg: VBoxContainer) -> void:
 	petitions_note.mouse_filter = Control.MOUSE_FILTER_PASS
 	GameTheme.set_min(petitions_note, Vector2(PAGE_ART.x - 8, 0))
 	petitions_box = EUI.scroll(pg, Vector2(0, 160))
+	WholeRows.watch(petitions_box)
 	petitions_box.name = "Petitions"
 
 func _refresh_petitions(s) -> void:
@@ -1415,6 +1433,7 @@ func _build_bounties(pg: VBoxContainer) -> void:
 	bounty_head = EUI.heading(pg, "")
 	bounty_head.name = "BountyHead"
 	bounty_box = EUI.scroll(pg, Vector2(0, 70))
+	WholeRows.watch(bounty_box)
 	bounty_box.name = "BountyList"
 	EUI.heading(pg, "Post a bounty")
 	var gr := EUI.hbox(pg, 3)
@@ -1604,6 +1623,7 @@ func _build_stock(pg: VBoxContainer) -> void:
 	EUI.cell(hd, "Families", 60, true)
 	EUI.cell(hd, "Total", 60, true)
 	stock_box = EUI.scroll(pg, Vector2(0, 140))
+	WholeRows.watch(stock_box)
 	stock_box.name = "Stock"
 	short_label = EUI.note(pg, "")
 	short_label.name = "Shortage"

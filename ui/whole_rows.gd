@@ -1,0 +1,105 @@
+extends RefCounted
+## Lane look-fix: a scrolling list shows whole rows only. A row its list's edge would cut is not drawn until it fits, so
+## no line of text is ever sliced in half. Works for rows of any height; a row taller than half the list is left alone.
+## Runs when the list is laid out, scrolled or resized, never per frame.
+
+const META := &"whole_row_a"      # the row's own alpha while it is hidden
+
+## Watch `list`, the direct child of a ScrollContainer.
+static func watch(list: Container) -> void:
+	var sc := list.get_parent() as ScrollContainer
+	if sc == null:
+		return
+	list.sort_children.connect(fit.bind(list))
+	sc.resized.connect(fit.bind(list))
+	sc.get_v_scroll_bar().value_changed.connect(func(_v): fit(list))
+
+static func fit(list: Container) -> void:
+	var sc := list.get_parent() as ScrollContainer
+	if sc == null or sc.size.y <= 0.0:
+		return
+	for ch in list.get_children():
+		var row := ch as Control
+		if row == null or not row.visible:
+			continue
+		_show(row, not _cut(row.position.y, row.size.y, float(sc.scroll_vertical), sc.size.y))
+
+## The same for a list whose rows sit inside boxes (cards, columns, grids): every box in `list` as it is now is walked
+## down to its rows. Call it once the boxes are built; rows that come later into those boxes are fine.
+static func watch_deep(list: Container) -> void:
+	var sc := list.get_parent() as ScrollContainer
+	if sc == null:
+		return
+	var again := fit_deep.bind(list)
+	list.sort_children.connect(again)
+	for box in _boxes(list):
+		(box as Container).sort_children.connect(again)
+	sc.resized.connect(again)
+	sc.get_v_scroll_bar().value_changed.connect(func(_v): fit_deep(list))
+
+static func fit_deep(list: Container) -> void:
+	var sc := list.get_parent() as ScrollContainer
+	if sc == null or sc.size.y <= 0.0:
+		return
+	for r in rows_deep(list):
+		_show(r[0], not _cut(float(r[1]), (r[0] as Control).size.y, float(sc.scroll_vertical), sc.size.y))
+
+static func ok_deep(list: Container) -> bool:
+	var sc := list.get_parent() as ScrollContainer
+	for r in rows_deep(list):
+		var row: Control = r[0]
+		if row.modulate.a > 0.0 and _cut(float(r[1]), row.size.y, float(sc.scroll_vertical), sc.size.y):
+			return false
+	return true
+
+## [[row, its top inside `list`]] of every shown row.
+static func rows_deep(list: Container, y := 0.0) -> Array:
+	var out: Array = []
+	for ch in list.get_children():
+		var c := ch as Control
+		if c == null or not c.visible:
+			continue
+		if _is_box(c):
+			out.append_array(rows_deep(c, y + c.position.y))
+		else:
+			out.append([c, y + c.position.y])
+	return out
+
+static func _boxes(list: Container) -> Array:
+	var out: Array = []
+	for ch in list.get_children():
+		if ch is Control and _is_box(ch):
+			out.append(ch)
+			out.append_array(_boxes(ch))
+	return out
+
+## A box holds rows; a row is a line of things side by side, or one thing. Columns side by side are a box.
+static func _is_box(c: Control) -> bool:
+	if c is VBoxContainer or c is GridContainer or c is MarginContainer:
+		return true
+	if c is PanelContainer or c is HBoxContainer:
+		return c.get_children().any(func(x): return x is VBoxContainer)
+	return false
+
+static func _cut(y0: float, h: float, top: float, shown: float) -> bool:
+	var y1 := y0 + h
+	var end := top + shown
+	return h <= shown * 0.5 and ((y0 < top - 0.5 and y1 > top + 0.5) or (y0 < end - 0.5 and y1 > end + 0.5))
+
+static func _show(row: Control, on: bool) -> void:
+	if not on and not row.has_meta(META):
+		row.set_meta(META, row.modulate.a)
+		row.modulate.a = 0.0
+	elif on and row.has_meta(META):
+		row.modulate.a = float(row.get_meta(META))
+		row.remove_meta(META)
+
+## True when every row drawn is whole (tests).
+static func ok(list: Container) -> bool:
+	var sc := list.get_parent() as ScrollContainer
+	for ch in list.get_children():
+		var row := ch as Control
+		if row != null and row.visible and row.modulate.a > 0.0 \
+				and _cut(row.position.y, row.size.y, float(sc.scroll_vertical), sc.size.y):
+			return false
+	return true

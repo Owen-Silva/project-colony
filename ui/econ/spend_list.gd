@@ -170,7 +170,8 @@ func _fill(rw: Dictionary, v: int, pv: int, mx: int, pending: bool, any_prev: bo
 	var dv := v - pv
 	if any_prev and not pending:
 		if pv > 0:
-			ctext = EUI.pct_signed(int(int(dv) * DE.BP / pv))
+			dv = EUI.shown_bp(int(int(dv) * DE.BP / pv))
+			ctext = EUI.pct_signed(dv)
 		elif v > 0:
 			ctext = "new"
 	chg.text = ctext
