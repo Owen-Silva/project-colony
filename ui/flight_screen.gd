@@ -5,7 +5,6 @@ extends CanvasLayer
 ## Looks only: "Pick a place" is the one thing to do here, and game/space_ui.gd answers it.
 
 const GT = preload("res://ui/game_theme.gd")
-const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Map = preload("res://ui/space_map.gd")
 const Art = preload("res://ui/space_map_art.gd")
 const SpaceArt = preload("res://game/art/space_art.gd")
@@ -35,6 +34,7 @@ var card_pick: Button
 var ship := {}                          # Universe.ship() of the flight, {} = my hero is not on board
 var _gal
 var _hud
+var _panel: PanelContainer
 var _shown := 0                         # the flight the big look opened for by itself
 var _t := 0.0
 var _p := 0.0                           # how far, 0 to 1
@@ -64,6 +64,7 @@ func setup(hud) -> void:
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(foot)
 	var p := PanelContainer.new()
+	_panel = p
 	p.name = "FlightPanel"
 	p.theme_type_variation = &"GamePanel"
 	p.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -151,7 +152,6 @@ func _strip(box: Control, w: int) -> Control:
 	return s
 
 func _fit() -> void:
-	root.offset_bottom = -GameMenuBar.reserve_px(root.get_viewport_rect().size)
 	scene.queue_redraw()
 
 func is_open() -> bool:
@@ -274,7 +274,8 @@ func _draw_scene() -> void:
 		var x := fposmod(_rnd(i, 1) * w - (0.0 if there else _t * [5.0, 14.0, 34.0][deep]), w)
 		var c: Color = Map.TEXT if deep == 2 else (Map.TEXT_DIM if deep == 1 else Map.ORBIT)
 		scene.draw_rect(Rect2(floorf(x), floorf(_rnd(i, 2) * h), (4 if deep == 2 and not there else 1), 1), c)
-	var mid := Vector2(roundf(w * 0.5), roundf((h - 70.0) * 0.5) + 6.0)
+	var foot_y: float = _panel.position.y / k if _panel != null and _panel.position.y > 0.0 else h - 90.0
+	var mid := Vector2(roundf(w * 0.5), roundf(foot_y * 0.5) + 4.0)   # the middle of the sky above the words
 	var a := Art.planet(_gal.body(int(ship["from"])), BIG_R)
 	var b := Art.planet(_gal.body(int(ship.to)), BIG_R)
 	var ax := lerpf(w * 0.13, -90.0, smoothstep(0.0, 0.45, _p))

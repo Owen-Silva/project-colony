@@ -161,6 +161,7 @@ var _last_place := Vector2i(-1000000000, 0)
 var _placed_tile := Vector2i(-1000000000, 0)
 var _placed_kind := ""
 var hud_hidden := false
+var _was_sky := false                  # SPACE: the flight filled the window in the last frame
 var screenshot_dir := "user://screenshots/"
 var shots_requested := 0
 var last_screenshot := ""
@@ -754,7 +755,12 @@ func _process(delta: float) -> void:
 		sleep.cover_wake_frame()
 		_hud_timer = 0.0
 		_minimap_t = 0.0
-	var world_on: bool = (not in_map or _world_under_map) and not title.visible and not dark   # lane qol: drawn under a sliding map
+	var sky: bool = space_ui != null and space_ui.flight.is_open()   # SPACE: the flight fills the window, nothing of the ground shows
+	if sky != _was_sky:
+		_was_sky = sky
+		_hud_timer = 0.0
+		_minimap_t = 0.0
+	var world_on: bool = (not in_map or _world_under_map) and not title.visible and not dark and not sky   # lane qol: drawn under a sliding map
 	world_root.visible = world_on
 	if world_on:
 		var vp := get_viewport().get_visible_rect().size / float(zoom)
@@ -790,7 +796,7 @@ func _process(delta: float) -> void:
 	_update_target()
 	if world_on:
 		colony_view.queue_redraw()
-	elif not dark:
+	elif not dark and not sky:
 		var pan := Vector2.ZERO
 		if not _modal():
 			pan.x = int(_key(KEY_D) or _key(KEY_RIGHT)) - int(_key(KEY_A) or _key(KEY_LEFT))
@@ -804,9 +810,9 @@ func _process(delta: float) -> void:
 	if world_on:
 		colony_view.levels_view.feed_mask(night.mat, camera.position, zoom, get_viewport().get_visible_rect().size)
 	prof["night"] = prof.get("night", 0) + Time.get_ticks_usec() - _p_night
-	var show_hud: bool = not title.visible and not hud_hidden and not dark
+	var show_hud: bool = not title.visible and not hud_hidden and not dark and not sky
 	hud_colony.visible = show_hud
-	hud_survival.visible = not title.visible and (not hud_hidden or my_defeated()) and not dark
+	hud_survival.visible = not title.visible and (not (hud_hidden or sky) or my_defeated()) and not dark
 	hud.status_off("f1", hud_hidden)
 	# F1 = clean screen: the economy window's big-news toast lives outside the HUD, hide it too (v0.2.0 QA).
 	if hud_hidden and econ_screen != null and econ_screen.toast != null and econ_screen.toast.visible:
