@@ -88,23 +88,22 @@ func test_net_fields_sim_refuses(t) -> void:
 	s.step()
 	var h: int = s.state_hash()
 	for c in _bad():
-		var n: int = s.events.size()
+		s.events.clear()                 # (only the newest 20 lines are kept)
+		s.event_to.clear()
 		WB._apply_now(s, [WB._by(c, 1)])
-		var heard: Array = []
-		for i in range(n, s.events.size()):
-			heard.append(int(s.event_to[i]))
+		var heard: Array = s.event_to.duplicate()
 		t.check(s.state_hash() == h, "nothing changed: %s" % str(c).left(120))
-		t.check(heard == [1], "one line, for its sender only: %s (%s)" % [str(c).left(120), s.events.slice(n)])
+		t.check(heard == [1], "one line, for its sender only: %s (%s)" % [str(c).left(120), s.events])
 
 ## The good shapes still do their work, also with the doubles JSON makes of ints.
 func test_net_fields_good_still_run(t) -> void:
-	var r := TS._arena(7711)
+	var r := TS._arena(5151)
 	var s = r[0]
 	var c = r[1]
 	var h: Vector2i = r[2]
-	var b = TS._built(c, h, "woodcutter", 12, 5)
+	var b = TS._built(c, h, "house", 12, 12)
 	if b == null:
-		t.check(false, "no woodcutter")
+		t.check(false, "no house")
 		return
 	s.enqueue({"type": "upgrade", "tick": float(s.tick), "id": float(b.id), "to": 2.0, "by": 0.0})
 	s.apply_due()
@@ -113,7 +112,7 @@ func test_net_fields_good_still_run(t) -> void:
 	s.apply_due()
 	t.check(not b.has("up"), "and stops again: %s" % [s.events])
 	var n: int = c.buildings.size()
-	s.enqueue({"type": "place", "tick": s.tick, "kind": "storage", "x": float(h.x + 12), "y": float(h.y + 12)})
+	s.enqueue({"type": "place", "tick": s.tick, "kind": "storage", "x": float(h.x + 12), "y": float(h.y - 14)})
 	s.apply_due()
 	t.check(c.buildings.size() == n + 1, "place runs: %s" % [s.events])
 	t.check(CmdCheck.refusal({"type": "move", "dx": "x"}) == "", "other commands are not judged here")
