@@ -233,6 +233,7 @@ func _at_scale(s, k: int) -> void:
 
 ## One layout, as the engine runs it: the window takes its least size, every box sorts and says so, then the frame is drawn.
 func _layout(n: Control, wr) -> void:
+	n.get_minimum_size()   # a ScrollContainer learns how far it can scroll when its parent box asks this
 	if n is PanelContainer:
 		n.size = n.get_combined_minimum_size()
 	_sort_all(n)
