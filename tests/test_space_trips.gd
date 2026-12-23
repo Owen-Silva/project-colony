@@ -410,7 +410,7 @@ func _supply() -> void:
 					_edit(func(m): _build(m.bodies[id], pid, "warehouse"))
 					_edit(func(m): _build(m.bodies[id], pid, Pad.KIND))
 				_edit(func(m): _fill(m, id, pid))
-			if id != u.HOME and not c.tech.rule_unlocked("logistics") and rng.randi_range(0, 9) == 0:
+			if id != u.HOME and not c.tech.rule_unlocked("logistics") and rng.randi_range(0, 2) == 0:
 				_edit(func(m): m.bodies[id].player(pid).colony.tech.unlock("logistics"))      # the town order of _nights needs it
 			if p.present and rng.randi_range(0, 19) == 0:
 				var good: String = Defs.RES_IDS[rng.randi_range(0, 6)]
@@ -468,7 +468,7 @@ func _nights(to: int) -> void:
 			var more := rng.randi_range(0, 2 * Defs.DAY_TICKS)
 			_edit(func(m): m.naps[to].since = maxi(0, int(m.naps[to].since) - more))
 		var pid := rng.randi_range(0, PLAYERS - 1)
-		if rng.randi_range(0, 3) == 0 and u.online(pid):
+		if rng.randi_range(0, 1) == 0 and u.online(pid):
 			_order("town order", RestTest._order(to, rng.randi_range(0, 1) == 0, pid), pid, to)
 
 # --- The trips -----------------------------------------------------------------------------------------------------------
