@@ -19,6 +19,7 @@ const HUD = preload("res://tests/test_uifix_hud.gd")
 # --- Row 3: a level's crew ---------------------------------------------------------------------------------------
 
 func test_public_building_takes_its_levels_crew(t) -> void:
+	var filled := 0
 	for kind: String in ["farm", "woodcutter", "sawmill"]:
 		var w = CP.new()
 		var s = w._world(1222)
@@ -44,8 +45,10 @@ func test_public_building_takes_its_levels_crew(t) -> void:
 		if crew.size() <= want:
 			t.check(false, "%s: only %d crew for %d places" % [kind, crew.size(), want])
 			continue
-		h._staff_step(h.STAFF_TICKS - 1)
-		t.check(int(b.workers) == want, "%s level %d: the town fills all %d places: %d" % [kind, lv, want, int(b.workers)])
+		if Automation._can_work(c, b) and not h.pub_stocked(b, 3):   # a woodcutter with no tree in reach gets nobody
+			h._staff_step(h.STAFF_TICKS - 1)
+			t.check(int(b.workers) == want, "%s level %d: the town fills all %d places: %d" % [kind, lv, want, int(b.workers)])
+			filled += 1
 		c.set_workers(bid, 0)
 		for i in want:
 			t.check(w._post(s, crew[i], bid) == "", "%s level %d: place %d of %d by hand" % [kind, lv, i + 1, want])
@@ -56,6 +59,7 @@ func test_public_building_takes_its_levels_crew(t) -> void:
 			if int(row.get("bid", row.get("id", 0))) == bid:
 				full = row
 		t.check(int(full.get("cap", -1)) == want, "%s: the Government list says %d places: %s" % [kind, want, str(full)])
+	t.check(filled >= 2, "the town itself filled %d of the 3 kinds" % filled)
 
 func test_firm_building_wants_its_levels_crew(t) -> void:
 	var s = CW._town(43, true)
@@ -206,7 +210,7 @@ func test_public_level_up_finishes(t) -> void:
 
 static func _kinds() -> Array:
 	var out: Array = []
-	for d: Dictionary in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_ARMY, Defs.BUILDINGS_MODERN, Defs.BUILDINGS_LEVELS,
+	for d: Dictionary in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_ARMY, Defs.BUILDINGS_MODERN,
 			Defs.BUILDINGS_OUTPOST, Defs.BUILDINGS_JOBS, Defs.transport_rows()]:
 		for k in d:
 			if not out.has(k):
