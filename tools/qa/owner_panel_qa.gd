@@ -182,8 +182,8 @@ func _run() -> void:
 		if ids.company != 0:
 			var fb = c.building(ids.company)
 			c.econ.firms.cell[f1] = Defs.tkey(int(fb.x), int(fb.y))
-			c.econ.firms.want_c[f1 * DE.CLS_COUNT + int(DE.WORK_CLS[0])] = 5
-			c.econ.firms.workers_c[f1 * DE.CLS_COUNT + int(DE.WORK_CLS[0])] = 3
+			c.econ.firms.want_c[f1 * DE.CLS_COUNT] = 5
+			c.econ.firms.workers_c[f1 * DE.CLS_COUNT] = 3
 	var f2 := _live_firm(int(c.building(ids.company).eo) - DE.ACC_FIRM)
 	ids["closed"] = _econ("farm", DE.ACC_FIRM + f2)
 	var cb = c.building(ids.closed)

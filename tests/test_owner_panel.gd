@@ -226,8 +226,8 @@ func scene_test_owner_panel_company_name(t) -> void:
 	for k in DE.CLS_COUNT:               # and 3 of its 5 posts are filled
 		firms.want_c[fid * DE.CLS_COUNT + k] = 0
 		firms.workers_c[fid * DE.CLS_COUNT + k] = 0
-	firms.want_c[fid * DE.CLS_COUNT + int(DE.WORK_CLS[0])] = 5
-	firms.workers_c[fid * DE.CLS_COUNT + int(DE.WORK_CLS[0])] = 3
+	firms.want_c[fid * DE.CLS_COUNT] = 5
+	firms.workers_c[fid * DE.CLS_COUNT] = 3
 	c.econ._snap_dirty = true
 	var snap: Dictionary = c.econ.snapshot()
 	var name_ := EconUi.firm_name(snap, fid)
