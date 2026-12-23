@@ -1113,6 +1113,10 @@ func scene_test_fight_seen(t) -> void:
 	t.check(_wall_drawn(v, layer, tw, walls[1], "wall/%d/%sr" % [lay.wall_kind, walls[1][2]]), "the half broken one looks broken")
 	var bars: Array = layer._bars.items
 	t.check(bars.size() == 2 and is_equal_approx(minf(bars[0][3], bars[1][3]), 0.4) and is_equal_approx(maxf(bars[0][3], bars[1][3]), 0.5), "health bars over what still stands: %s" % [bars])
+	var hb: Array = bars.filter(func(b): return b[2] > 8.0)
+	var art: Dictionary = tw.art.sprites["%s/%d" % [houses[1][0], int(lay.tech)]]
+	var foot_y: int = (layer._local(tw, houses[1][1], houses[1][2]).y + (CivLayer.CD.ROLE_SIZE[houses[1][0]] as Vector2i).y) * Defs.TILE_PX
+	t.check(hb.size() == 1 and is_equal_approx(hb[0][1], foot_y - float(art.origin.y) - 6.0), "the house's bar is just over its roof: %s, foot %d, art %s" % [hb, foot_y, art])
 	# the line, with the plaza in the middle of the screen
 	m[2].position = (view * 0.5 - (layer._anchor(tw) + layer._fight_px)).round()
 	v._go(layer, mid[0], mid[1], 2, CivLayer.REFRESH_S)

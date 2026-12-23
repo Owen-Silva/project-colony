@@ -1745,9 +1745,15 @@ func _fight_bars(tf, tw: Town, lay: Dictionary) -> Array:
 		var at := Defs.key_tile(k)
 		var l := _local(tw, at.x, at.y)
 		var wide := 1
+		var top := float(l.y * TPX)
 		if house.has(k):
-			wide = (CD.ROLE_SIZE.get(String(lay.buildings[int(house[k])][0]), Vector2i(2, 2)) as Vector2i).x
-		out.append([(l.x + wide * 0.5) * TPX, l.y * TPX - 6.0, 8.0 * wide, left])
+			var role := String(lay.buildings[int(house[k])][0])
+			var sz: Vector2i = CD.ROLE_SIZE.get(role, Vector2i(2, 2))
+			var sp: Dictionary = tw.art.sprites.get("%s/%d" % [role, int(lay.tech)], {}) if tw.art != null else {}
+			wide = sz.x
+			if not sp.is_empty():          # just over its roof (a house is lower than the ground it stands on is deep)
+				top = (l.y + sz.y) * TPX - float(sp.origin.y)
+		out.append([(l.x + wide * 0.5) * TPX, top - 6.0, 8.0 * wide, left])
 	return out
 
 ## What the line over the plaza says now ("" when hidden). Tests / tools.
