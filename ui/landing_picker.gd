@@ -305,10 +305,10 @@ func shown(x: int, y: int) -> bool:
 		var dy := y - s.y
 		if dx * dx + dy * dy <= SEEN_R * SEEN_R:
 			return true
-	return _explore != null and _explore.explored(posmod(x, Defs.WORLD_W), y)
+	return _explore != null and _explore.is_explored(posmod(x, Defs.WORLD_W), y)
 
 func _k() -> float:
-	return float(GT.ui_scale(ground))
+	return float(GT.ui_scale)
 
 ## Tile -> art px in the view, the tile's top left corner.
 func _art(t: Vector2) -> Vector2:

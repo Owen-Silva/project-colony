@@ -124,6 +124,8 @@ var chunks_built: int:         # debug/bench
 
 var power_overlay := false    # stage 3: networks / wires / short machines (toggle_power_overlay; P in main)
 var _power_btn: Button
+var space_btn: Button             # SPACE: "Space map" beside it, shown by show_space (game/space_ui.gd answers it)
+var show_space := Callable()      # () -> bool, asked when the map opens
 var _power_legend: Label
 const DEFAULT_ZI := 3            # ZOOMS[3] = 3 px per tile: the zoom every open starts at
 var _zi := DEFAULT_ZI
@@ -260,6 +262,13 @@ func _ready() -> void:
 	_power_btn.theme_type_variation = &"GameButton"
 	_power_btn.toggled.connect(set_power_overlay)
 	pui.add_child(_power_btn)
+	space_btn = Button.new()
+	space_btn.name = "SpaceMapButton"
+	space_btn.text = "Space map"
+	space_btn.focus_mode = Control.FOCUS_NONE
+	space_btn.theme_type_variation = &"GameButton"
+	space_btn.visible = false
+	pui.add_child(space_btn)
 	# Its legend (uifix-map V-9): a parchment card under the toggle, the summary in lines + a colour key, in the
 	# game's pixel font (was one long 13 px default-font line over the dimmed map).
 	_power_box = PanelContainer.new()
@@ -600,6 +609,10 @@ func open(p_sim, center_x: float, center_y: float) -> void:
 	# (main.gd) sets its own zoom right after this.
 	set_zoom_index(DEFAULT_ZI)
 	visible = true
+	var sky: bool = show_space.is_valid() and show_space.call()
+	if space_btn.visible != sky:
+		space_btn.visible = sky
+		_layout_ui()
 
 func center_on(x: float, y: float) -> void:
 	mcx = x
@@ -825,7 +838,10 @@ func _layout_ui() -> void:
 	_power_btn.theme = th
 	_power_btn.position = Vector2(x, y)
 	_power_btn.reset_size()
-	if _power_btn.visible:
+	space_btn.theme = th
+	space_btn.reset_size()
+	space_btn.position = Vector2(x + (_power_btn.size.x + 4.0 * k if _power_btn.visible else 0.0), y)
+	if _power_btn.visible or space_btn.visible:
 		y += _power_btn.size.y + 4.0 * k
 	var w := maxf(0.0, minf(WP_PANEL_W * k, vs.x * 0.5 - 131.0 * k - 8.0 - x))
 	_power_box.theme = th

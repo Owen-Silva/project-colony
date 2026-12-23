@@ -1,0 +1,242 @@
+extends Node
+## SPACE on my screen: the one owner of every space screen, so main.gd only asks this object.
+##   the pad's buttons (ui/pad_panel.gd): Load -> ui/load_screen.gd, Where to -> the travel map (ui/space_map.gd) ->
+##   ui/landing_picker.gd, Launch
+##   the big map's "Space map" button: the same travel map, to look at
+## The place to land is picked on this machine and kept in `picks` until the ship takes off: space_launch carries it.
+## Everything about ships is asked from main.uni (sim/space/universe.gd): looks only. With no rocket pad, no ship and no
+## second planet refresh() ends at its first line.
+
+const LoadScreen = preload("res://ui/load_screen.gd")
+const SpaceMap = preload("res://ui/space_map.gd")
+const LandingPicker = preload("res://ui/landing_picker.gd")
+const Commands = preload("res://sim/commands.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const Pad = preload("res://sim/space/pad.gd")
+const World = preload("res://sim/world.gd")
+const MeView = preload("res://game/me_view.gd")
+const Defs = preload("res://sim/defs.gd")
+const HOME := 0
+const PICK_FIRST := "Pick a place to land first. Press Where to."
+const NO_PLANET := "No planet near here has ground to land on."
+
+var main
+var load_screen
+var space_map
+var picker
+var picks := {}                      # "body:pad" -> {"to", "spot": Vector2i, "line"}
+var map_pad := -1                    # the pad the travel map was opened from (-1 = from the big map)
+
+var _copy = null                     # my own look at a planet nobody is awake on: sim/world.gd, read only
+var _copy_of := -1
+var _spots := {}                     # body id -> Universe.good_spots() while the travel map or the picker is open
+
+static func attach(p_main) -> Node:
+	var n: Node = load("res://game/space_ui.gd").new()
+	n.name = "SpaceUi"
+	n.main = p_main
+	p_main.add_child(n)
+	return n
+
+func _ready() -> void:
+	load_screen = LoadScreen.new()
+	add_child(load_screen)
+	load_screen.command.connect(main._enqueue_ui_command)
+	space_map = SpaceMap.new()
+	space_map.name = "SpaceMap"
+	add_child(space_map)
+	space_map.place_pressed.connect(_pick_place)
+	picker = LandingPicker.new()
+	add_child(picker)
+	picker.chosen.connect(_chosen)
+	for scr in [load_screen, space_map, picker]:
+		var r: Control = scr.root
+		r.visibility_changed.connect(func(): main.hud.status_off("space%d" % r.get_instance_id(), r.visible))
+	var row = main.hud_colony.pad_row
+	if row != null:
+		row.flight_view = flight_view
+		row.flight_pressed.connect(_flight)
+	main.map_view.space_btn.pressed.connect(open_map)
+	main.map_view.show_space = has_space
+
+# ---------------------------------------------------------------- open and closed
+
+func is_open() -> bool:
+	return load_screen.is_open() or space_map.is_open() or picker.is_open()
+
+## Esc: the top one goes. false = none was open.
+func escape() -> bool:
+	for scr in [picker, space_map, load_screen]:
+		if scr.is_open():
+			scr.close()
+			return true
+	return false
+
+func close() -> void:
+	while escape():
+		pass
+
+## Another world, or back at the title.
+func reset() -> void:
+	close()
+	picks.clear()
+	_copy = null
+	_copy_of = -1
+	_spots.clear()
+
+## Main's 4 times a second.
+func refresh() -> void:
+	if load_screen.is_open():
+		if main.my_building(load_screen.pad) == null:
+			load_screen.close()
+		else:
+			load_screen.refresh(main.uni, main.sim)
+	if space_map.is_open():
+		space_map.set_travel(_travel())
+
+# ---------------------------------------------------------------- the pad
+
+func here() -> int:
+	return main.uni.id_of(main.sim)
+
+## Where a ship from the planet on my screen goes: from home to the one planet in reach, from there back home.
+func goal() -> int:
+	return main.uni.target() if here() == HOME else HOME
+
+func _key(pad: int) -> String:
+	return "%d:%d" % [here(), pad]
+
+func _ship(pad: int) -> Dictionary:
+	return LoadScreen.ship_on(main.uni, main.sim, main.me, pad)
+
+static func _cargo(ship: Dictionary) -> Dictionary:
+	var p := {"hero": false, "people": 0, "goods": {}}
+	if not ship.is_empty():
+		p.hero = bool(ship.hero)
+		p.people = int(ship.people)
+		for g in ship.goods:
+			p.goods[int(g[0])] = int(p.goods.get(int(g[0]), 0)) + int(g[1])
+	return p
+
+## What the pad's panel says over and under its three buttons, asked 4 times a second while a ready rocket's panel is open.
+func flight_view(_sim, pad: int) -> Dictionary:
+	var ship := _ship(pad)
+	var pick: Dictionary = picks.get(_key(pad), {})
+	var words := LoadScreen.load_line(_cargo(ship))
+	if not pick.is_empty():
+		words += "\nLanding on %s: %s" % [main.uni.body_name(pick.to), pick.line]
+	return {"info": words, "why": why_not(pad, ship, pick)}
+
+## "" = the ship can take off now, else the one thing to do first.
+func why_not(pad: int, ship: Dictionary, pick: Dictionary) -> String:
+	var to := goal()
+	if to < 0:
+		return NO_PLANET
+	if ship.is_empty() or LoadScreen.empty(_cargo(ship)):
+		return Manifest.E_EMPTY
+	if pick.is_empty() or int(pick.to) != to:
+		return PICK_FIRST
+	var why: String = main.uni.why_launch(main.me, pad, to, here())
+	if why == "":
+		why = main.uni.landing(to, pick.spot.x, pick.spot.y, int(ship.id))
+	return why
+
+func _flight(what: String, pad: int) -> void:
+	match what:
+		"load":
+			main._release_hands()
+			load_screen.open(main.uni, main.sim, main.me, pad, goal())
+		"where":
+			map_pad = pad
+			_open_map()
+		"launch":
+			var pick: Dictionary = picks.get(_key(pad), {})
+			if why_not(pad, _ship(pad), pick) != "":
+				return
+			main._enqueue_ui_command(Commands.space_launch(main.sim.tick, pad, int(pick.to), pick.spot.x, pick.spot.y))
+			picks.erase(_key(pad))
+
+# ---------------------------------------------------------------- the travel map
+
+## Is there anything to look at up there: a pad of mine, a ship of mine, a second planet.
+func has_space() -> bool:
+	if main.sim == null:
+		return false
+	if main.uni.has_away() or not main.uni.ships(main.me).is_empty():
+		return true
+	var c = main.my_colony()
+	if c == null:
+		return false
+	for b in c.buildings:
+		if b.kind == Pad.KIND and b.done:
+			return true
+	return false
+
+## The big map's button.
+func open_map() -> void:
+	map_pad = -1
+	_open_map()
+
+func _open_map() -> void:
+	main._release_hands()
+	_spots.clear()
+	var uni = main.uni
+	var bodies := {}
+	for id in uni.planets_of(main.me):
+		bodies[int(id)] = true
+	if uni.target() >= 0:
+		bodies[uni.target()] = true
+	space_map.open_travel(uni.gal(), {"systems": {0: true}, "bodies": bodies}, uni.gal().body_name(HOME), _travel())
+
+func _travel() -> Dictionary:
+	var uni = main.uni
+	var to := goal() if map_pad >= 0 else int(uni.target())
+	var pick: Dictionary = picks.get(_key(map_pad), {}) if map_pad >= 0 else {}
+	return {"target": to, "pad": map_pad >= 0, "ships": uni.ships(main.me).filter(func(s): return s.phase_name in ["way", "waiting"]),
+		"mine": uni.planets_of(main.me), "here": here(), "tick": uni.tick,
+		"trip": uni.trip_ticks(here() if map_pad >= 0 else HOME, to) if to >= 0 else 0, "place": pick.get("line", "")}
+
+# ---------------------------------------------------------------- the place to land
+
+func _pick_place(to: int) -> void:
+	pick_place(to, 0)
+
+## `ship` > 0: a ship that waits above the planet and still needs a place.
+func pick_place(to: int, ship: int) -> void:
+	var uni = main.uni
+	if not _spots.has(to):
+		_spots[to] = uni.good_spots(to, main.me)
+	var ex = null
+	var towns: Array = []
+	if uni.bodies.has(to):
+		ex = MeView.explore(uni.bodies[to], main.me)
+		var c = MeView.colony(uni.bodies[to], main.me)
+		if c != null and not c.buildings.is_empty():
+			towns.append(c.center(c.buildings[0]))
+	var pick: Dictionary = picks.get(_key(map_pad), {}) if ship == 0 else {}
+	var at: Vector2i = pick.spot if int(pick.get("to", -1)) == to else Vector2i(-1, -1)
+	picker.open({"to": to, "planet": uni.body_name(to), "ship": ship, "at": at}, ground_of(to), _spots[to], ex,
+		func(x: int, y: int) -> String: return main.uni.landing(to, x, y, ship), towns)
+
+## The ground of planet `id` to look at: the real one while it is awake, else a fresh copy made from the galaxy's word.
+func ground_of(id: int):
+	if main.uni.bodies.has(id):
+		return main.uni.bodies[id].world
+	if _copy_of != id:
+		var b: Dictionary = main.uni.gal().body(id)
+		_copy = World.new.callv([b.seed, 2, PackedByteArray(), b.params])
+		_copy_of = id
+	return _copy
+
+func _chosen(to: int, spot: Vector2i, line: String, ship: int) -> void:
+	if ship > 0:
+		send_home(Commands.space_land(main.uni.tick, ship, spot.x, spot.y))
+	elif map_pad >= 0:
+		picks[_key(map_pad)] = {"to": to, "spot": spot, "line": line}
+	space_map.close()
+
+## A command about a ship: it always goes to the home planet's queue, whatever planet is on my screen.
+func send_home(cmd: Dictionary) -> void:
+	if main.me != 0 and main.uni.home.net_out == null:
+		cmd["by"] = main.me
+	main.uni.send(HOME, cmd)

@@ -236,6 +236,7 @@ var console                   # ui/console.gd
 var helper                    # ui/helper/helper_panel.gd: the "?" helper (F4), lane helper
 var inventory                 # ui/inventory.gd
 var storage_screen            # ui/storage_screen.gd
+var space_ui                  # SPACE: game/space_ui.gd, the owner of every space screen
 var overview                  # ui/overview.gd
 var econ_screen               # ui/econ/econ_screen.gd (lane econui)
 var cit_ui                    # ui/cit_ui.gd (lane cit-ui)
@@ -414,6 +415,8 @@ func _ready() -> void:
 	ambience.main = self
 	add_child(ambience)
 	load("res://ui/world_requests.gd").attach(self)   # lane sm2-net: players' WORLD requests (Allow / Deny)
+
+	space_ui = load("res://game/space_ui.gd").attach(self)   # SPACE: every space screen
 
 	title = TitleMenu.new()
 	title.store = world_store
@@ -847,7 +850,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open()) or (army_screen != null and army_screen.is_open()) or (letters_ui != null and letters_ui.is_open()) or (civ_desk != null and civ_desk.is_open())   # mapfog, lane econui, lane trade, lane helper, army-ui, lane letters-ui
+	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open()) or (army_screen != null and army_screen.is_open()) or (letters_ui != null and letters_ui.is_open()) or (civ_desk != null and civ_desk.is_open()) or (space_ui != null and space_ui.is_open())   # mapfog, lane econui, lane trade, lane helper, army-ui, lane letters-ui
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -1128,6 +1131,8 @@ func escape() -> void:
 		menu_bar.close_more()
 	elif inventory.is_open():
 		inventory.close()
+	elif space_ui != null and space_ui.escape():
+		pass
 	elif storage_screen.is_open():
 		storage_screen.close()
 	elif tech_screen.is_open():
@@ -1281,6 +1286,7 @@ func press_menu(i: int) -> void:
 		hud_survival.close_help()               # helpfix: a menu-bar key closes the controls card (More holds its toggle)
 	if storage_screen.is_open():
 		storage_screen.close()                  # not a bar menu: a menu key replaces it
+	space_ui.close()
 	var r: String = menus.press(i)
 	if r == "locked" or r == "building":       # lane sandbox: "building" = unlocked, screen not in the game yet
 		menu_bar.show_hint(i)
@@ -1412,6 +1418,7 @@ func open_build() -> void:
 func open_picker() -> void:
 	_release_hands()
 	hud_survival.close_help()
+	space_ui.close()
 	if storage_screen.is_open():
 		storage_screen.close()
 	if not build_mode.is_active():
@@ -1867,6 +1874,8 @@ func _attach(w, mp := false, keep := false) -> void:
 	_menu_paused = false
 	if landing_laws != null:
 		landing_laws.dismiss()   # lane landing-laws: another world under the card: hide it, send nothing
+	if space_ui != null:
+		space_ui.reset()
 	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen] + ([civ_desk] if civ_desk != null else []):   # lane econui, lane trade, civs-c2
 		if scr.is_open():
 			scr.close()
@@ -1953,6 +1962,7 @@ func quit_to_title() -> void:
 	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen] + ([civ_desk] if civ_desk != null else []):   # lane econui, lane trade, civs-c2
 		if scr.is_open():
 			scr.close()
+	space_ui.reset()
 	_army_ui_attach(null, false)   # army-ui: back at the title: no squads, no tool, no screen
 	title.open()
 
@@ -2144,6 +2154,7 @@ func _update_hud() -> void:
 		overview.refresh(sim)
 	if trade_screen.is_open():   # lane trade
 		trade_screen.refresh(sim)
+	space_ui.refresh()
 	if not hud.debug_label.visible:
 		_worst_frame_ms = 0.0
 		return
