@@ -14,7 +14,6 @@ const World = preload("res://sim/world.gd")
 const Params = preload("res://sim/space/planet_params.gd")
 const Landing = preload("res://sim/space/landing.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
-const Bake = preload("res://game/art/biome_bake.gd")
 const NOON := Defs.DAY_TICKS * 3 / 10
 const NIGHT := Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2
 
@@ -73,7 +72,9 @@ func _tint(world) -> void:
 	pv.resize(slots.size())
 	pv.fill(pal)
 	var p = Bake.planet(slots, pv)
-	p.pal.fill(0)
+	var neutral := PackedByteArray()
+	neutral.resize(slots.size())
+	p.pal = neutral
 	print("ALIENWORLD colours %s: rows %s" % [pv.hex_encode(), p.row_pal.hex_encode()])
 
 func _process(d: float) -> bool:
