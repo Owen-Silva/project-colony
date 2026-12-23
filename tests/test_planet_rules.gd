@@ -283,6 +283,11 @@ static func _toxic_game() -> Array:
 				return [u, id]
 	return [u, -1]
 
+## Two games are the same: every planet, and what is between them.
+static func _alike(u, v) -> bool:
+	return u.ids == v.ids and u.space_hash() == v.space_hash() \
+		and u.ids.all(func(id): return u.bodies[id].state_hash() == v.bodies[id].state_hash())
+
 func test_planet_rules_toxic_save_and_ship(t) -> void:
 	var r := _toxic_game()
 	var u = r[0]
@@ -307,7 +312,7 @@ func test_planet_rules_toxic_save_and_ship(t) -> void:
 	t.check(back[0] == "", "it loads (%s)" % [back[0]])
 	var v = back[1]
 	t.check(v.bodies[id].players[1].hero.air == used and v.bodies[id].pl_air == PlanetRules.TOXIC, "the used breath is in the save")
-	t.check(v.state_hash() == u.state_hash(), "same hash after loading in toxic air")
+	t.check(_alike(u, v), "same hash after loading in toxic air")
 	# his ship lands next to him, in both games: the air comes back, on the same tick
 	for g in [u, v]:
 		var ship: int = g.fleet.add(1, 0, id, g.home.tick)
@@ -316,7 +321,7 @@ func test_planet_rules_toxic_save_and_ship(t) -> void:
 		u.step()
 		v.step()
 	t.check(u.bodies[id].players[1].hero.air == 0, "back to a full breath at his ship (%d)" % u.bodies[id].players[1].hero.air)
-	t.check(v.state_hash() == u.state_hash(), "the loaded game plays on the same")
+	t.check(_alike(u, v), "the loaded game plays on the same")
 	print("PLANETRULES toxic digest=%d" % s.state_hash())
 
 const GameTheme = preload("res://ui/game_theme.gd")
