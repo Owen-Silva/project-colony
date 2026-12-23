@@ -7,6 +7,7 @@ extends RefCounted
 ## papers moved; the times, costs and greyed buttons follow twice a second.
 
 const Commands = preload("res://sim/commands.gd")
+const Defs = preload("res://sim/defs.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
@@ -422,7 +423,7 @@ func _terms(card: Control, d: Dictionary, w: float, signed: bool, c: Dictionary)
 		var row := EUI.hbox(card, 3)
 		row.name = "Term_%d" % i
 		var parts: bool = signed and ts.size() > 1 and not Diplo._spent(q)
-		var l := Words.wrap(row, CW.cap(Diplo.term_text(sim, q, nm)), w - (112.0 if parts else 0.0))
+		var l := Words.wrap(row, CW.cap(Defs.one_words(Diplo.term_text(sim, q, nm))), w - (112.0 if parts else 0.0))
 		l.name = "TermText"
 		if not before.is_empty() and not q in old:
 			l.add_theme_color_override(&"font_color", EUI.GOOD)
@@ -440,7 +441,7 @@ func _terms(card: Control, d: Dictionary, w: float, signed: bool, c: Dictionary)
 			c["term_btns"] = c.get("term_btns", []) + [b]
 	for q in old:
 		if not q in ts:
-			Words.struck(card, CW.cap(Diplo.term_text(sim, q, nm))).name = "OldTerm"
+			Words.struck(card, CW.cap(Defs.one_words(Diplo.term_text(sim, q, nm)))).name = "OldTerm"
 
 func _btn(parent: Control, c: Dictionary, text: String, nm: String, f: Callable) -> void:
 	var b := EUI.button(parent, text)

@@ -1693,10 +1693,7 @@ static func _rname(r: int) -> String:
 
 ## "n name" with the singular for one ("1 part", "1 log", "2 parts"); mass nouns (stone, iron) stay as they are.
 static func _nres(n: int, r: int) -> String:
-	var nm := _rname(r)
-	return "%d %s" % [n, SINGULAR.get(nm, nm) if n == 1 else nm]
-
-const SINGULAR := {"logs": "log", "planks": "plank", "parts": "part"}
+	return Defs.amount(n, r)
 
 ## The building panel's info lines, driven by the building's data: each BUILDINGS key that a
 ## kind has adds its section (store, beds, gather, recipe, pen), so a new kind needs no UI code.

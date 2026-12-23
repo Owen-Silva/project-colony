@@ -2174,8 +2174,7 @@ static func _goods(res, n: int) -> String:
 		i = int(res)
 	elif res is String:
 		i = Defs.RES_IDS.find(res)
-	var what := String(Defs.RES_NAMES[i]) if i >= 0 and i < Defs.RES_NAMES.size() else "goods"
-	return "%d %s" % [n, what]
+	return Defs.amount(n, i)
 
 # --- Both ----------------------------------------------------------------------------------------------------------
 
