@@ -29,7 +29,7 @@ const R = Defs.Res
 const HALF := Defs.DAY_TICKS / 2
 
 var o := {"mode": "make", "world": "a", "tag": "new", "out": "/tmp/ow", "in": "/tmp/ow", "days": "6", "seed": "7",
-	"reload": "0", "families": "120", "play": "0"}
+	"reload": "0", "families": "120", "play": "0", "jobs": "0"}
 var ev := {}            # event text -> times, since the last row
 var us := PackedInt64Array()
 var news_at := {}       # pid -> econ news seq already printed
@@ -81,7 +81,7 @@ func _make() -> void:
 	print("OW MAKE OK %s day=%d tick=%d hash=%d in %.0f s" % [o.world, s.day, s.tick, s.state_hash(),
 		(Time.get_ticks_msec() - t0) / 1000.0])
 
-## A new world as the title menu makes one (game/main.gd new_sim): citizens and wage jobs on, a biome world.
+## A new world as the title menu makes one (game/main.gd new_sim): citizens on, a biome world.
 func _fresh():
 	_flags(true)
 	var s = Sim.new()
@@ -92,7 +92,7 @@ func _fresh():
 
 func _flags(on: bool) -> void:
 	Sim.citizens_new_worlds = on
-	HostColony.jobs_new_worlds = on
+	HostColony.jobs_new_worlds = on and int(o.jobs) == 1   # off by default before the charter (ui/ui_prefs.gd jobs)
 
 func _play(s, days: int) -> void:
 	for i in days * Defs.DAY_TICKS:
