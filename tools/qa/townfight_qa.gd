@@ -79,9 +79,9 @@ func _hero_to(x: int, y: int, off := 0) -> void:
 	super(x, y, off)
 	_guard()
 
-func _order(op: String, x: int, y: int) -> void:
+func _order(op: String, x: int, y: int, squads: Array = mine) -> void:
 	var was: int = s.events.size()
-	s.enqueue(Commands.army_order(s.tick, mine, op, x, y))   # (as the player's own click does it)
+	s.enqueue(Commands.army_order(s.tick, squads, op, x, y))   # (as the player's own click does it)
 	s.apply_due()
 	var no: Array = s.events.slice(was).filter(func(e): return String(e).begins_with("Can't order that"))
 	check(no.is_empty(), "order %s to %d,%d taken %s" % [op, x, y, no])
@@ -240,7 +240,7 @@ func _storm() -> void:
 			hi = i
 	var h: Array = lay.buildings[hi]
 	var top := Defs.tkey(h[1], h[2])
-	_order("engage", h[1], h[2])
+	_order("engage", h[1], h[2], mine.slice(0, 2))   # (all of them have it down in seconds: no time for a picture)
 	_hero_to(h[1], h[2], 3)
 	var t0: int = s.tick
 	await _ticks(6000, func(): return tf.solid.dmg.has(sid) and int(tf.solid.dmg[sid].get(top, [0, 1])[0]) * 10 > int(tf.solid.dmg[sid].get(top, [0, 1])[1]) * 6)
