@@ -697,3 +697,42 @@ static func g_columns(seed: int, r: Array, wide: int = 7) -> Image:
 		x += w
 		col += 1
 	return im
+
+## Rock face in flat courses (rust and salt cliffs): each course has a lit lip, a body of one tone and a dark
+## undercut; short upright joints. Wraps both ways. `rows`: [height, body tone] top to bottom, heights sum to 64.
+static func g_strata(seed: int, r: Array, rows: Array) -> Image:
+	var im := Px.img(N, N)
+	var top: Array = []
+	var y0 := 0
+	for q in rows:
+		top.append(y0)
+		y0 += q[0]
+	for x in N:
+		for i in rows.size():
+			var a: int = top[i] + roundi((Px.noise(x, i * 9 + 3, seed, 8.0, N) - 0.5) * 4.0)
+			var j := (i + 1) % rows.size()
+			var b: int = (top[j] if j > 0 else N) + roundi((Px.noise(x, j * 9 + 3, seed, 8.0, N) - 0.5) * 4.0)
+			var body: int = rows[i][1]
+			var blk := Px.hash3(posmod(x + Px.hash3(i, 2, seed), N) / 8, i, seed + 3) % 4
+			for y in range(a, b):
+				var t := body
+				if y - a < 1:
+					t = body + 2
+				elif y - a < 2 and blk != 0:
+					t = body + 1
+				elif b - y <= 1:
+					t = 0
+				elif b - y <= 2:
+					t = body - 1
+				elif blk == 0:
+					t = body - 1
+				wput(im, x, y, r[clampi(t, 0, 4)])
+	for i in rows.size():                                  # joints: broken, never through a whole course
+		for k in 3:
+			var x := Px.hash3(i, k + 5, seed) % N
+			var h: int = rows[i][0]
+			for y in range(2, h - 2):
+				if Px.hash3(y / 3, x, seed) % 4:
+					wput(im, x, top[i] + y, r[0])
+					wput(im, x + 1, top[i] + y, r[mini(int(rows[i][1]) + 1, 4)])
+	return im
