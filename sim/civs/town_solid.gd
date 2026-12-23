@@ -274,7 +274,7 @@ static func _log(sim, x: int, y: int, w: int, h: int, up: bool) -> void:
 func _push_out(sim, sid: int) -> void:
 	var army = sim.army
 	for u in army.n:
-		if not army.is_live(u) or army._aloft(u):
+		if not army.is_live(u) or army._aloft(u) or (army._ride and army.ships.riding.has(u)):   # (a rider is not on the map)
 			continue
 		var tx: int = army.x[u] / AD.SUB
 		var ty: int = army.y[u] / AD.SUB
