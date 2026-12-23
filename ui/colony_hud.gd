@@ -1413,6 +1413,10 @@ func bottom_rects() -> Array:
 	var out: Array = [_hotbar_col.get_global_rect(), pr, Rect2(Vector2(2.0 * cx - pr.end.x, pr.position.y), pr.size)]
 	if menu_bar.recent_box.is_visible_in_tree():
 		out.append(menu_bar.recent_box.get_global_rect())
+	var p := get_parent()
+	var sv = p.get("hud_survival") if p != null else null
+	if sv != null and is_instance_valid(sv) and sv.get("breath_bar") is Control and sv.breath_bar.is_visible_in_tree():
+		out.append(sv.breath_bar.get_global_rect())      # playfix-1222: it lay under the goal cards at 1280x720: drowning, unseen
 	return out
 
 func menu_bar_rect() -> Rect2:
