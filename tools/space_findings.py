@@ -54,6 +54,7 @@ OLD = [
     ("t2", "the trips test looks for a town's order on the ships' list", "tests/test_space_trips.gd", "([1, 0] if String(cmd.type) in ms[0].SHIP_ORDERS else [0, 1])", "[1, 0]", "test_space_tripcheck", "test_tripcheck_a_town_order_that_waited"),
     ("t3", "a town's order is lost when its planet wakes", R, "if _road_ok(u, got.sim, cmd):", "if _road_ok(u, got.sim, cmd) and String(cmd.type) in u.SHIP_ORDERS:", "test_space_tripcheck", "test_tripcheck_a_town_order_wakes_and_is_done"),
     ("t4", "the trips test calls every town order a change", "tests/test_space_trips.gd", '_known().hash["planet %d" % body] = _idle_hash(s)', "pass", "test_space_tripcheck", "test_tripcheck_a_town_order_that_waited"),
+    ("h1", "a town he keeps takes no orders from afar", "sim/space/order_table.gd", ' "held_town": TOWN,', "", "test_space_held", "test_held_orders_from_afar"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
