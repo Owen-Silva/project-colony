@@ -8,6 +8,10 @@ const Commands = preload("res://sim/commands.gd")
 const CmdCheck = preload("res://sim/cmd_check.gd")
 const TestLockstep = preload("res://tests/test_lockstep.gd")
 const TestOrders = preload("res://tests/test_orders.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const JobsCore = preload("res://tests/test_citizens_jobs_core.gd")
 
 # --- 7: an order whose people are no list -------------------------------------------------------------------------
 
@@ -62,3 +66,32 @@ func test_not_finite_numbers_dropped(t) -> void:
 	t.check(L.host._allowed(1, [good, {"type": "move", "x": INF}, good]).size() == 2, "its neighbours stay")
 	t.check(L.host._allowed(1, [{"type": "move", "x": 1.5, "a": [0.0, -3.25]}]).size() == 1, "an ordinary fraction is fine")
 	L.dispose()
+
+# --- 5: the skill the screens name is the skill the job asks for --------------------------------------------------
+
+## For every job with a requirement: a worker with exactly the named skill (and the credential where both are needed,
+## without it where one is enough) is taken, one level below is not. The teaching and healing posts take anybody on the
+## works crew (HostColony.OPEN_POST_KINDS); their rule still holds for a family's own hires, so it is checked too.
+func test_named_skill_is_the_one_asked_for(t) -> void:
+	var pair: Array = JobsCore.new()._colony(3, true)
+	var cit = pair[1]
+	var aid: int = JobsCore.new()._adults(pair[0], cit, 0)[0]
+	for kind: String in DC.QUAL_OF_KIND:
+		var q: Array = DC.QUAL_OF_KIND[kind]
+		var nm: String = DC.SKILL_NAMES[int(q[0])]
+		for s in DC.SK_COUNT:
+			cit.sk.set_level(aid, s, 0, 1)
+		cit.sk.cred[aid] = int(q[2]) if int(q[3]) == DC.QM_AND else 0
+		cit.sk.set_level(aid, int(q[0]), int(q[1]), 1)
+		t.check(cit.jobs_qualifies(aid, kind), "%s: %s %d is taken" % [kind, nm, int(q[1])])
+		if int(q[1]) > 0:
+			cit.sk.set_level(aid, int(q[0]), int(q[1]) - 1, 1)
+			t.check(not cit.jobs_qualifies(aid, kind), "%s: %s %d is not" % [kind, nm, int(q[1]) - 1])
+			var need := "%s %d" % [nm, int(q[1])]
+			t.check(HostColony.qual_why(kind).contains(need) and UiApi.needs_text(kind).contains(need), "%s: both texts name it" % kind)
+		else:
+			cit.sk.cred[aid] = 0
+			t.check(not cit.jobs_qualifies(aid, kind), "%s: not without the credential" % kind)
+	for kind: String in ["school", "university", "clinic"]:
+		t.check(HostColony.OPEN_POST_KINDS.has(kind), "%s: a post open to the whole crew" % kind)
+	t.check(UiApi.needs_text("mine") == "Gathering 40 or School", "the mine: '%s'" % UiApi.needs_text("mine"))

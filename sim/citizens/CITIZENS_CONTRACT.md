@@ -386,7 +386,7 @@ static var jobs_new_worlds := false      # the new-world setting (main.new_sim s
 jobs_switch_on(seed_old: bool) -> void   # cit.jobs_switch_on + colony.cit_jobs = cit.jobs_on (idempotent)
 static jobs_after_load(sim, on: bool) -> void   # the disk-load switch above
 may_staff(a, b) -> bool                  # now an instance func: crew at public buildings; jobs on: + qualifies
-static qual_why(kind) -> String          # "X needs Crafting 40 or a School credential." (cit_set_post refusal)
+static qual_why(kind) -> String          # "X needs Crafting 40 or School credentials." (cit_set_post refusal)
 work_jobs(a, t, prod) -> int             # Colony._work's hook while colony.cit_jobs: a.wk += 1; prod x a.sk / 100;
                                          # a DC.LEAD_ENG_KINDS factory (not while building it) with no CRED_ENG hand
                                          # at a.b this tick: x DC.LEAD_MISSING_PCT / 100

@@ -1475,9 +1475,10 @@ static func qual_why(kind: String) -> String:
 	for i in DC.CRED_NAMES.size():
 		if (int(q[2]) & (1 << i)) != 0:
 			cr.append(String(DC.CRED_NAMES[i]))
-	if not cr.is_empty():
-		parts.append("a " + " or ".join(cr) + " credential")
-	var joint := " or " if int(q[3]) == DC.QM_OR else " and "
+	var either := int(q[3]) == DC.QM_OR
+	if not cr.is_empty():       # (the short form where one is enough: "Gathering 40 or a School credential." is cut off in a crew row)
+		parts.append(" or ".join(cr) + " credentials" if either else "a " + " or ".join(cr) + " credential")
+	var joint := " or " if either else " and "
 	return "%s needs %s." % [nm, joint.join(parts)]
 
 ## v0.2.1 jobs: a free crew member qualifies for kind (_staff_step skips a building nobody free can take).
