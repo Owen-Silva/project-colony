@@ -297,8 +297,14 @@ func test_flights_full_town_and_no_hero(t) -> void:
 	_arrive(u, 1)
 	t.check(u.ship(1).phase_name == "waiting" and u.ship(1).people == 3, "nobody gets out: %s" % [u.ship(1)])
 	var c = u.home.colony
-	var near: Vector2i = Manifest.near_town(u.home, 0, u.fleet.ship(1).load)
-	t.check(near.x >= 0, "there is a place near the town")
+	# The places the game offers him. The last one is the ground near his town, not his own pad.
+	var spots: Array = u.good_spots(0, 0)
+	t.check(not spots.is_empty(), "a full town still has places to pick")
+	if spots.is_empty():
+		return
+	var near: Vector2i = spots.back()
+	t.check(Manifest.pad_under(u.home, 0, near) == 0, "a place near the town: %s" % [spots])
+	t.check(Manifest.put_error(u.home, 0, u.fleet.ship(1).load, near) == Manifest.E_POP, "only the full town is in the way there")
 	_do(u, Commands.space_land(0, 1, near.x, near.y))
 	t.check(u.ship(1).phase_name == "waiting" and u.ship(1).at == near, "a place he picks stays picked: %s" % [u.ship(1)])
 	t.check(Census.diff(was, _count(u)).is_empty(), "it waits: %s" % [Census.diff(was, _count(u))])
