@@ -1017,6 +1017,8 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
   with no `body`. It always has the fuel for that.
 - **Orders from afar** (`sim/space/order_table.gd`): a town's orders work on every planet where the sender has a town. Orders
   to a hero's body work only on the planet he stands on.
+- **A town whose owner is elsewhere in the game** (`Sim.online`: present here, or away and online) is played like any other:
+  civs march on it with the usual warning, bandits raid it, its herds and night animals come. Offline it is sheltered.
 - **Where a player is:** `uni.where(pid)` = a planet id, or minus a ship's id. A leave keeps it; a join puts him back there.
   `player_online` for another planet carries `hero: false`.
 - **Sleep** (`sim/space/rest.gd`): decided at the end of a tick from hashed state only. A sleeping planet is a text, its hash
@@ -1031,4 +1033,4 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
 - **Hash:** `uni.space_hash()` and every planet's; a mismatch names the planet and the part (`b<id>/<part>` for a planet away, `w:space`).
 - **Save:** `sim.space`, only once a rocket was loaded or a planet away exists; then save version 10, which older games refuse. A world
   without it saves and hashes exactly as before.
-- **Proof:** `tests/test_space_wire.gd`, `test_space_flights.gd`, `test_space_rest.gd`, `test_space_net.gd`.
+- **Proof:** `tests/test_space_wire.gd`, `test_space_flights.gd`, `test_space_rest.gd`, `test_space_net.gd`, `test_space_town.gd`.

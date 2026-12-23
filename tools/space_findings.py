@@ -7,7 +7,7 @@ One line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or
 import os, re, subprocess, sys
 
 U, S, M, R, B = "sim/space/universe.gd", "sim/sim.gd", "sim/space/manifest.gd", "sim/space/rest.gd", "sim/space/books.gd"
-W, F, Z = "test_space_wire", "test_space_flights", "test_space_rest"
+W, F, Z, T = "test_space_wire", "test_space_flights", "test_space_rest", "test_space_town"
 OLD = [
     ("1", "coming online stands the hero up wherever the word arrives", U, 'if ty == "player_online" and where(pid) != id:', "if false:", W, "test_spacewire_a_hero_is_in_one_place"),
     ("2", "a town takes orders only from a hero who is there", S, "if not players[by].present and not (afar.has(by) and OrderTable.of(ty) == OrderTable.TOWN):", "if not players[by].present:", W, "test_spacewire_orders_from_afar"),
@@ -20,6 +20,9 @@ OLD = [
     ("7 lost", "a hero with no town can't come back from a lost ship", "sim/space/flights.gd", "\tif to < 0:\n\t\tto = u.HOME\n", "\tif to < 0:\n\t\treturn Manifest.E_PLAYER\n", F, "test_flights_lost_ship"),
     ("7 waking", "newcomers without free ground are dropped", B, "while c.agents.size() - came < more:", "while false:", Z, "test_rest_nobody_is_dropped_on_waking"),
     ("8", "a ship order a waking planet hands over is not saved", U, 'sp["orders"] = _orders.duplicate(true)', "pass", Z, "test_rest_an_order_is_kept_on_the_turn_it_wakes"),
+    ("9 march", "a hero on another planet sends a march home", "sim/civs/civ_war.gd", "!= null and sim.online(pid) and", "!= null and sim.player(pid).present and", T, "test_town_a_march_arrives_while_he_is_away"),
+    ("9 offline", "a town can be marched on while its owner is offline", "sim/civs/civ_war.gd", "!= null and sim.online(pid) and", "!= null and", T, "test_town_a_march_turns_back_when_he_goes_offline"),
+    ("9 herds", "no animals come to a town whose hero is away", S, "(players[pid].present or afar.has(pid))", "players[pid].present", T, "test_town_its_animals_come_while_he_is_away"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
