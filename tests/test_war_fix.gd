@@ -332,3 +332,83 @@ func test_a_civs_offer_in_its_last_tick(t) -> void:
 		t.check(why == "That offer is no longer open." and String(d.state) == "offered", "%s: too late (%s, %s)" % [what, why, d.state])
 		s.diplo.step(s)
 		t.check(String(d.state) == "lapsed", "%s: it ends in that tick (%s)" % [what, d.state])
+
+# --- 8. Who guards a house: the army's index says the same as a walk over everybody ---------------------
+
+static func _guarded_slow(army, f: int, c: Array, reach: int) -> bool:
+	for u in army.n:
+		if army.is_live(u) and int(army.faction[u]) == f and army.state[u] != AD.St.DOWNED and army.state[u] != AD.St.ROUT and not army._wavers(u) \
+				and TownFight._dist(army.x[u] / AD.SUB, army.y[u] / AD.SUB, c[0], c[1]) <= reach:
+			return true
+	return false
+
+func test_guards_from_the_index(t) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null:
+		return
+	var a = s.army
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var yes := 0
+	var bad := 0
+	for n in 200:
+		var f: int = AD.Faction.CIV_FIRST + n % 3
+		var at := Vector2i(rng.randi_range(-12, 12) if n % 4 == 0 else rng.randi_range(0, Defs.WORLD_W - 1), rng.randi_range(40, Defs.WORLD_H - 40))
+		var reach: int = [Raids.LOOT_REACH_TILES, 1, 13, 20][n % 4 if n < 100 else rng.randi_range(0, 3)]
+		var us: Array = []
+		for i in rng.randi_range(1, 5):
+			var g := f if rng.randi_range(0, 2) > 0 else (f + 1 if rng.randi_range(0, 1) == 0 else AD.player_faction(0))
+			var x := posmod(at.x + rng.randi_range(-reach - 4, reach + 4), Defs.WORLD_W)
+			var u: int = a.spawn("guard", g, x * AD.SUB + rng.randi_range(0, AD.SUB - 1), (at.y + rng.randi_range(-reach - 4, reach + 4)) * AD.SUB + rng.randi_range(0, AD.SUB - 1), a.squads.create(g))
+			if u < 0:
+				continue
+			us.append(u)
+			match rng.randi_range(0, 7):
+				0: a.state[u] = AD.St.ROUT
+				1: a.morale[u] = 0
+				2: a.state[u] = AD.St.DOWNED
+				3:                       # aboard a craft: off the map's index
+					a._occ_dec(a.tk[u])
+					a.spatial.remove(u)
+					a.ships.riding[u] = 0
+		var c := [posmod(at.x, Defs.WORLD_W) if n % 8 != 0 else at.x, at.y]
+		var old := _guarded_slow(a, f, c, reach)
+		yes += int(old)
+		bad += int(TownFight._guarded(a, f, c, reach) != old)
+		for u in us:
+			a.ships.riding.erase(u)
+	t.check(bad == 0 and yes > 40 and yes < 160, "200 places, the same answer (%d differ, %d guarded)" % [bad, yes])
+
+## The cost of a big siege, printed (not judged: clouds differ).
+func test_say_what_a_big_siege_costs(t) -> void:
+	var w := TF._siege(t)
+	var s = w[0]
+	if s == null:
+		return
+	var sid: int = w[2]
+	TF._troops(s, 240, w[3], w[4])
+	TF._steps(s, 30 - s.tick % 30 + 1)
+	t.check(s.town_fight.fighting(sid), "a big fight")
+	var lay: Dictionary = s.civs.layout(sid)
+	var f: int = AD.Faction.CIV_FIRST + w[1]
+	var c := [lay.plaza[0], lay.plaza[1]]
+	var q0 := Time.get_ticks_usec()
+	for i in 200:
+		_guarded_slow(s.army, f, [c[0] + 40 + i % 5, c[1]], Raids.LOOT_REACH_TILES)
+	var q1 := Time.get_ticks_usec()
+	for i in 200:
+		TownFight._guarded(s.army, f, [c[0] + 40 + i % 5, c[1]], Raids.LOOT_REACH_TILES)
+	var q2 := Time.get_ticks_usec()
+	var sum := 0
+	var top := 0
+	for i in 40:
+		TF._steps(s, 30 - s.tick % 30)
+		var a := Time.get_ticks_usec()
+		s.town_fight.step(s)
+		var d := Time.get_ticks_usec() - a
+		sum += d
+		top = maxi(top, d)
+		s.step()
+	print("SAY SIEGE army rows %d live %d: one look by walking %d us, by the index %d us (x200); a pass of the town fight mean %d us, worst %d us" % [
+		s.army.n, s.army.live, q1 - q0, q2 - q1, sum / 40, top])
