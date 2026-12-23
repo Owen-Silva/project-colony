@@ -73,6 +73,7 @@ var sim                                  # main sets it at creation and on a new
 var root: Control
 var panel: PanelContainer
 var clock_label: Label
+var sub: Label                    # what trade is, beside the title (hidden while I have no colony)
 var civ_head: Label
 var civ_scroll: ScrollContainer
 var civ_box: VBoxContainer
@@ -238,7 +239,7 @@ func refresh(p_sim) -> void:
 		_for_sim = p_sim.get_instance_id()
 		_for_trade = tr.get_instance_id() if tr != null else 0
 	clock_label.text = SurvivalHud.clock_at(p_sim, Contract.clock_x(p_sim))   # lane sun-l6: local time at my home
-	if NoColony.cover(panel.get_child(0) as Container, not Contract.has_colony(p_sim), 1, panel):
+	if NoColony.cover(panel.get_child(0) as Container, not Contract.has_colony(p_sim), 1, panel, [sub]):
 		return
 	if tr == null:
 		return
@@ -621,7 +622,7 @@ func _build_title(col: Control) -> void:
 	title.theme_type_variation = &"PanelTitle"
 	GameTheme.set_font(title, 2)
 	top.add_child(title)
-	var sub := _label(top, "Civilizations you have met send caravans to swap goods. You set the rules.", DIM)
+	sub = _label(top, "Civilizations you have met send caravans to swap goods. You set the rules.", DIM)
 	sub.size_flags_vertical = Control.SIZE_SHRINK_END
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL

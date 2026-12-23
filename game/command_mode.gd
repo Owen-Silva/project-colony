@@ -942,7 +942,9 @@ func _set_work(on: bool) -> void:
 	for kind in buttons:
 		if kind != CUT:
 			(buttons[kind] as Control).visible = on
-	(buttons[AreaStyle.ERASE].get_parent().get_child(buttons[AreaStyle.ERASE].get_index() - 1) as Control).visible = on   # its divider
+	for kind in [AreaStyle.ERASE, CUT]:        # and the dividers before these two (the first one, after the title, stays)
+		var b: Control = buttons[kind]
+		(b.get_parent().get_child(b.get_index() - 1) as Control).visible = on
 	card.tooltip_text = _hint_text.replace("  ", "\n") if on else ""
 	_place_sig = []
 

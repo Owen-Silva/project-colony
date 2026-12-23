@@ -52,8 +52,14 @@ static func _spot(s, h: Vector2i) -> Vector2i:
 				return p
 	return h
 
+## The stand-in session, with the world where the real one keeps it (session.ls.sim): the players list asks it who has
+## a colony.
+class WorldSession extends LT.FakeSession:
+	var ls = null
+
 static func fake_session(s, me: int):
-	var f = LT.FakeSession.new()
+	var f = WorldSession.new()
+	f.ls = {"sim": s}
 	f.my_pid = me
 	for p in s.players:
 		f.list.append({"pid": int(p.pid), "name": String(p.name), "civ": String(p.civ), "color": int(p.color),
@@ -139,7 +145,7 @@ static func _tour(t, m, s, me: int) -> void:
 	_frames(m, 120)
 	for e in screens(m, s):
 		(e[2] as Callable).call()
-		if home or e[0] != "storage":            # no store ever opens for a visitor, so main's frame need not stand it
+		if e[0] != "storage":                    # main shuts a store the hero is not standing at
 			_frames(m, 20)
 		var up: bool = (e[1] as Control).visible
 		t.check(up, "%s: %s did not open" % [who, e[0]])
@@ -228,6 +234,12 @@ func scene_test_letters_and_players_list(t) -> void:
 		pp.open(f)
 		_frames(m, 5)
 		t.check(pp.is_open(), "player %d: the players list did not open" % me)
+		for p in s.players:                     # a courier walks from colony to colony: no Letter button without both
+			var other: int = p.pid
+			if other != me:
+				t.check(pp.buttons.has("letter_%d" % other) == (s.players[me].colony != null and p.colony != null),
+					"player %d: the Letter button for player %d is wrong" % [me, other])
+				t.check(pp.buttons.has("deals_%d" % other), "player %d: no Deals button for player %d" % [me, other])
 		pp.close()
 		pp.free()
 	_close_game(m)
@@ -244,7 +256,8 @@ func scene_test_line_goes_when_a_colony_is_there(t) -> void:
 		enter(m, s, me)
 		for e in screens(m, s):
 			(e[2] as Callable).call()
-			_frames(m, 12)
+			if e[0] != "storage":
+				_frames(m, 12)
 			t.check(line_up(e[1]) == (me == 2 and bool(e[4])), "as %d: %s: line %s" % [me, e[0], line_up(e[1])])
 			(e[3] as Callable).call()
 	_close_game(m)
