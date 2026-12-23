@@ -1979,9 +1979,8 @@ func set_tip(text: String, at: Vector2, ok: bool) -> void:
 	_tip_box.visible = text != ""
 	if text == "":
 		return
-	if tip.text != text:
-		tip.text = text
-		_tip_box.reset_size()
+	GameTheme.set_note(tip, text)             # long lines broken, words unchanged: note_text(tip)
+	GameTheme.fit_note(_tip_box)
 	var col := Color(0.2, 0.42, 0.12) if ok else WARN
 	if not tip.has_theme_color_override("font_color") or tip.get_theme_color("font_color") != col:
 		tip.add_theme_color_override("font_color", col)

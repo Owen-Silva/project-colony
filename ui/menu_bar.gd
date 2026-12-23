@@ -401,7 +401,7 @@ func show_hint(i: int) -> void:
 	if registry == null or i < 0 or i >= SLOTS:
 		return
 	var e: Dictionary = registry.entry(i)
-	hint_label.text = "%s: %s" % [String(e.get("name", "")), String(registry.hint(i))]
+	GameTheme.set_note(hint_label, "%s: %s" % [String(e.get("name", "")), String(registry.hint(i))])
 	_sync_hint_layer()
 	hint_box.reset_size()
 	_hint_slot = i

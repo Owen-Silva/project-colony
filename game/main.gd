@@ -60,6 +60,7 @@ const MeView = preload("res://game/me_view.gd")   # MP-VIEW: the view's reads of
 const Player = preload("res://sim/player.gd")
 const ServerMain = preload("res://game/server_main.gd")   # lane server-mode: --server <id> (a headless world host)
 const DiploScreen = preload("res://ui/diplo_screen.gd")   # civs-c2
+const GTheme = preload("res://ui/game_theme.gd")
 const LettersUI = preload("res://ui/letters/letters_ui.gd")   # lane letters-ui: letters by courier (multiplayer only)
 const LettersView = preload("res://ui/letters/letters_view.gd")
 
@@ -254,6 +255,7 @@ var build_mode                # lane buildmode: game/build_mode.gd (1: free came
 func _ready() -> void:
 	if _arg("print-user-dir") != "":           # lane dev-channel: test-only proof of which user dir this build uses
 		print("USER DIR: %s (%s)" % [OS.get_user_data_dir(), ProjectSettings.get_setting("application/config/version", "")])
+	get_tree().node_added.connect(GTheme.wrap_tooltip)   # lane nits: no tooltip wider than the screen
 	settings = Settings.new()
 	settings.load_cfg()
 	settings.apply()
