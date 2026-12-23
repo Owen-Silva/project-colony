@@ -571,3 +571,39 @@ func scene_test_ui_left_edge_pin_clear_of_goal_cards(t) -> void:
 		t.check(n > 0, "%s: some edge spots were behind the cards" % vp)
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+## nits-1224 (look-1223 #23): long news with the desk open in multiplayer keeps a normal wide shape, off the minimap,
+## the Letters button and the players chip.
+func scene_test_ui_left_long_news_stays_wide(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		var hud = m.hud
+		hud.set_letters_button(LettersButton.new())
+		hud.players_chip.show_roster([{"pid": 0, "name": "Owen", "online": true, "color": 0}, {"pid": 1, "name": "Mia", "online": true, "color": 1}])
+		hud.players_chip.visible = true
+		hud.letters_button.visible = true
+		m.open_diplomacy()
+		_scaled(m)
+		var desk = m.civ_desk
+		for msg in [LONG, "No road can be found from here to there. Try a point nearer to your town, or build a bridge first."]:
+			hud.toast(msg)
+			_settle(m, [desk.root])
+			desk._process(0.016)
+			_sort(desk.root)
+			hud.players_chip.visible = true
+			hud.letters_button.visible = true
+			hud._place_chip()
+			hud._place_toast()
+			var tr: Rect2 = hud.toast_box.get_global_rect()
+			print("SAY ui-left wide news %s: toast %s over %s, desk %s, letters %s, chip %s, sides %s" % [vp, tr, hud.toast_over,
+				desk.panel.get_global_rect(), hud.letters_button.get_global_rect(), hud.players_chip.get_global_rect(), m.hud_colony.side_rects()])
+			t.check(hud.toast_box.visible and _inside(tr, vp), "%s: the news is on screen %s" % [vp, tr])
+			t.check(tr.size.x >= tr.size.y * 2.0, "%s: the news is wide, not a tall strip: %s" % [vp, tr])
+			for c: Control in [hud.letters_button, hud.players_chip]:
+				t.check(c.is_visible_in_tree() and not tr.intersects(c.get_global_rect()), "%s: the news %s and %s %s" % [vp, tr, c.name, c.get_global_rect()])
+			for r: Rect2 in m.hud_colony.side_rects():
+				t.check(not tr.intersects(r), "%s: the news %s and the right column %s" % [vp, tr, r])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
