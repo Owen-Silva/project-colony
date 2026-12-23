@@ -1,5 +1,6 @@
 extends RefCounted
-## Strange biomes art (game/art/recipes/biomes_alien_a.gd: fungal, crystal; biomes_alien_b.gd: rust, salt, barren).
+## Strange biomes art (game/art/recipes/biomes_alien_a.gd: fungal, crystal; biomes_alien_b.gd: rust, salt, barren;
+## biomes_alien_c.gd: bone, coral; biomes_alien_d.gd: amber, titan).
 ## Auto-discovered by tests/run_tests.gd. Same checks as test_biomes_art_cold.gd: same pixels twice, sizes,
 ## production targets, sim names, every pixel from the biome's ramps, curated variants, the bake's contract. Then the
 ## game's side: each biome fills every object class with its own sprites, its stones hold still in the wind and shed
@@ -7,6 +8,8 @@ extends RefCounted
 ## tools/cloud_alien_proof.sh (needs both trees).
 const A = preload("res://game/art/recipes/biomes_alien_a.gd")
 const B2 = preload("res://game/art/recipes/biomes_alien_b.gd")
+const C2 = preload("res://game/art/recipes/biomes_alien_c.gd")
+const D2 = preload("res://game/art/recipes/biomes_alien_d.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
 const BreakFx = preload("res://game/break_fx.gd")
@@ -15,8 +18,9 @@ const Hub = preload("res://game/art/recipes/biomes_sample.gd")
 const ArtSet = preload("res://game/art/art_set.gd")
 const Art = preload("res://game/art/art.gd")
 const Px = preload("res://game/art/px.gd")
-const RECIPES := [A, B2]
-const PATHS := ["res://game/art/recipes/biomes_alien_a.gd", "res://game/art/recipes/biomes_alien_b.gd"]
+const RECIPES := [A, B2, C2, D2]
+const PATHS := ["res://game/art/recipes/biomes_alien_a.gd", "res://game/art/recipes/biomes_alien_b.gd",
+	"res://game/art/recipes/biomes_alien_c.gd", "res://game/art/recipes/biomes_alien_d.gd"]
 const SEED := 20261205 + 4242
 const MAX_SPRITE := 192            # px, either side
 const MIN_VARIANT_GAP := 0.05      # mean RGB distance between two variants of one channel
@@ -145,7 +149,7 @@ func test_alien_sim_names(t) -> void:
 			t.check(Bake.recipe_for(b) == W, "%s: the bake does not find its recipe" % W.IDS[b])
 			t.check(b >= EARTH, "%s has an Earth biome's id" % W.IDS[b])
 	seen.sort()
-	t.check(seen == [14, 15, 17, 18, 26], "strange biomes drawn here: %s" % [seen])
+	t.check(seen == [14, 15, 17, 18, 19, 22, 23, 25, 26], "strange biomes drawn here: %s" % [seen])
 
 func test_alien_art_palette_only(t) -> void:
 	for W in RECIPES:
@@ -378,14 +382,16 @@ func test_alien_woods_composed(t) -> void:
 ## Stone holds still in the wind and sheds no leaves; mushrooms and iron shed none either. No Earth sprite, base or
 ## biome, is on either list.
 func test_alien_stone_and_leaves(t) -> void:
-	for k: String in ["crystal/tree_spire0", "crystal/tuft1", "barren/tree_stack1", "barren/tuft2", "salt/tree_pillar0", "rust/tree_pipe1"]:
+	for k: String in ["crystal/tree_spire0", "crystal/tuft1", "barren/tree_stack1", "barren/tuft2", "salt/tree_pillar0", "rust/tree_pipe1",
+			"bone/tree_rib0", "bone/tree_shell1", "coral/tree_fan0", "coral/tree_tube1", "coral/tree_horn0", "amber/tree_lump0"]:
 		t.check(Bake.is_stone("bio/" + k), "bio/%s should hold still" % k)
-	for k: String in ["bio/fungal/tree_cap0", "bio/salt/tree_hung0", "bio/salt/tuft0", "bio/rust/tree_iron0", "tree/0", "tuft/1", "bush/berries"]:
+	for k: String in ["bio/fungal/tree_cap0", "bio/salt/tree_hung0", "bio/salt/tuft0", "bio/rust/tree_iron0", "bio/bone/tree_thorn0", "bio/amber/tree_weep0",
+			"bio/titan/tree_blade0", "bio/titan/tuft0", "tree/0", "tuft/1", "bush/berries"]:
 		t.check(not Bake.is_stone(k), "%s should sway" % k)
 	var fx = BreakFx.new()
 	fx.S_LEAF = 1
 	fx.S_NEEDLE = 2
-	for W in RECIPES:
+	for W in [A, B2]:                 # bone and coral join BARE_BIOMES in break_fx.gd; amber and titan have real leaves
 		var s = _build(W)
 		for n: String in s.images:
 			if n.contains("/tree_") and not n.ends_with(".shadow"):

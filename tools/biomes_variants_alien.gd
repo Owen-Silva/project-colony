@@ -19,7 +19,8 @@ const GameTheme = preload("res://ui/theme/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 
-const FILES := ["res://game/art/recipes/biomes_alien_a.gd", "res://game/art/recipes/biomes_alien_b.gd"]
+const FILES := ["res://game/art/recipes/biomes_alien_a.gd", "res://game/art/recipes/biomes_alien_b.gd",
+	"res://game/art/recipes/biomes_alien_c.gd", "res://game/art/recipes/biomes_alien_d.gd"]
 const GUT := 8
 const PAGE_W := 1920
 const LABEL_H := 16
