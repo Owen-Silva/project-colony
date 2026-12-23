@@ -423,6 +423,31 @@ func test_planet_rules_card_words(t) -> void:
 			"weather %d: \"%s\" is %d%%" % [v, c.Weather, r.storm_pct])
 	print("PLANETRULES card %s" % [words])
 
+## "Colours: Unusual" exactly where the art draws the ground, the plants or the water in other colours than usual.
+func test_planet_rules_card_colours(t) -> void:
+	var bake = load("res://game/art/biome_bake.gd")
+	var bad := []
+	var unusual := 0
+	for b in Biomes.COUNT:
+		var p := Params.neutral(PackedByteArray([b]))
+		var rec = bake.recipe_for(b)
+		var n: Dictionary = rec.variants(b) if rec != null else {}
+		if _card(p).Colours != ("None" if b == Biomes.B.BARREN else "Usual"):
+			bad.append([b, 0, _card(p).Colours])
+		for ch in 3:
+			for v in range(1, Params.PAL_COUNT[ch]):
+				p.pal[0] = v << (2 * ch)
+				var drawn: bool = v < int(n.get(["foliage", "ground", "water"][ch], 1))
+				var want := "None" if b == Biomes.B.BARREN else "Unusual" if drawn else "Usual"
+				unusual += int(drawn)
+				if _card(p).Colours != want:
+					bad.append([b, p.pal[0], _card(p).Colours, n])
+	print("PLANETRULES colours %d looks are unusual" % unusual)
+	t.check(bad.is_empty() and unusual > 50, "the card says Unusual where the art has another look (%s)" % [bad])
+	var two := Params.neutral(PackedByteArray([Biomes.B.TEMPERATE, Biomes.B.DESERT]))
+	two.pal[1] = 1
+	t.check(_card(two).Colours == "Unusual", "any of its grounds counts, not only the first")
+
 func test_planet_rules_card_only_true_lines(t) -> void:
 	var p := Params.neutral(PackedByteArray([Biomes.B.TEMPERATE]))
 	p.mods = 0
