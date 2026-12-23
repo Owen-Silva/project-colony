@@ -31,7 +31,7 @@ s = s.replace(a, '''\t\t\tvar pf_g: Array = []
 \t\t\t\tif pf_h.guard > 0 or pf_h.down > 0:
 \t\t\t\t\tprint("PF HERO tick=%d pid=%d hp=%d down=%d guard=%d at=%d,%d" % [s.tick, pf_q.pid, pf_h.hp, pf_h.down, pf_h.guard, pf_h.x, pf_h.y])
 \t\t\t\tif pf_h.guard < 1 << 20:
-\t\t\t\t\th.guard = maxi(0, pf_h.guard - 720)
+\t\t\t\t\tpf_h.guard = maxi(0, pf_h.guard - 720)
 \t\t\tvar pf_hg: int = s.hero_guard
 \t\t\tif s.hero_guard < 1 << 20:
 \t\t\t\ts.hero_guard = maxi(0, s.hero_guard - 720)
