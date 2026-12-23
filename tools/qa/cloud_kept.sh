@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lane late-fast: the answers sim/colony.gd keeps until a building changes are always the fresh ones. One cloud run:
-#   1. tests/test_kept_answers.gd, test_look_pure.gd and the test files round the changed functions (ALSO)
+#   1. tests/test_kept_answers.gd, test_kept_writers.gd, test_levels_b2.gd, test_look_pure.gd and the test files round the changed functions (ALSO)
 #   2. tools/kept_long.gd: DAYS game days per seed in SEEDS, every kept answer worked out twice, with building, upgrades,
 #      demolition, fire and a siege
 #   3. PARTS with "suite": the whole test suite with the check on; prints every KEPT WRONG line (a test that writes
@@ -26,7 +26,7 @@ if want long; then
 	done
 fi
 if want tests; then
-	for f in test_kept_answers test_look_pure $ALSO; do
+	for f in test_kept_answers test_kept_writers test_levels_b2 test_look_pure $ALSO; do
 		[ -f "tests/$f.gd" ] || { echo "no tests/$f.gd"; continue; }
 		"$G" --headless --path . -s tools/run_test_file.gd -- "tests/$f.gd" >"$OUT/$f.log" 2>&1
 		e=$(grep -acE "$ERR" "$OUT/$f.log")
