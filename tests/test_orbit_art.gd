@@ -190,7 +190,8 @@ func test_orbit_art_capsule(t) -> void:
 	t.check(glass >= 3, "a window of %d px" % glass)
 	t.check(door >= 6, "a door of %d px" % door)
 
-## The platform is a station, not a ship of the sea: a wing stands free of its hull on both sides.
+## The platform is a station, not a ship of the sea: a wing stands free of its hull on both sides. A row of windows, not
+## two: two look like the eyes of a face.
 func test_orbit_art_platform_wings(t) -> void:
 	for foe in 2:
 		var im: Image = _hull(2, foe, 0)
@@ -200,6 +201,11 @@ func test_orbit_art_platform_wings(t) -> void:
 		var last: int = OA.BOX[2].x - 1
 		for e: Array in [[tall.slice(0, 5).max(), tall.slice(5, 11).min(), "left"], [tall.slice(last - 4, last + 1).max(), tall.slice(last - 10, last - 4).min(), "right"]]:
 			t.check(e[0] >= 6 and e[1] <= 3, "side %d: the %s wing (%d px high) hangs on a thin arm (%d px)" % [foe, e[2], e[0], e[1]])
+		var lit := [Color(OA.P.LIT), Color(OA.P.LIT_HI)] if foe == 0 else [Color(OA.P.CLOTH_RED[1]), Color(OA.P.CLOTH_RED[2])]
+		var panes := 0
+		for x in range(9, last - 8):
+			panes += 1 if im.get_pixel(x, 13) in lit and not im.get_pixel(x - 1, 13) in lit else 0
+		t.check(panes >= 3, "side %d: %d windows in a row" % [foe, panes])
 
 ## The clear pixels that hang together with `from`.
 static func _flood(im: Image, from: Vector2i) -> Dictionary:
