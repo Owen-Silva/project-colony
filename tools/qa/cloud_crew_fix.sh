@@ -54,6 +54,7 @@ CASES = [
 ]
 out = run("whole")
 print("whole:", (re.findall(r"\d+ passed, \d+ failed", out) or ["NO SUMMARY"])[-1])
+sick = set(re.findall(r"^ *FAIL \S*?:(\S+)", out, re.M))      # red with nothing taken out: such a test proves nothing
 red = bad = 0
 for name, P, a, b, test in CASES:
     whole = WHOLE[P]
@@ -64,11 +65,11 @@ for name, P, a, b, test in CASES:
     out = run(name)
     open(P, "w", encoding="utf-8", newline="").write(whole)
     err = len(re.findall("SCRIPT ERROR|Parse Error|Error calling method", out))
-    ok = re.search(r"^ *FAIL .*:%s( |$)" % test, out, re.M) is not None and err == 0
+    ok = re.search(r"^ *FAIL .*:%s( |$)" % test, out, re.M) is not None and err == 0 and test not in sick
     red += ok
     bad += err
     fails = sorted(set(re.findall(r"^ *FAIL \S*?:(\S+)", out, re.M)))
-    said = re.findall(r"\[[^\]]*%s\] (.*)" % test, out)
+    said = ["PROVES NOTHING: red on the whole tree too"] if test in sick else re.findall(r"\[[^\]]*%s\] (.*)" % test, out)
     print("RED  " if ok else "GREEN (bad)", name, test, "errors", err, "| all that fail:", " ".join(fails), "|", (said or [""])[0][:250])
 print("CREW FIX RED PROOFS red=%d of %d, script errors %d" % (red, len(CASES), bad))
 PY

@@ -173,7 +173,7 @@ func test_crew_refill_leaves_people_at_work(t) -> void:
 ## The town adds places for its public buildings above the number the player set: the screen says so, with the numbers.
 func test_crew_refill_words_say_the_places_added(t) -> void:
 	var s = PayT._town_signed()
-	CrewSimT._staffed(s)
+	_two_farms(s)
 	_empty(s.colony.cit)
 	_places(s.colony.cit, 2, 1)
 	_food(s, 5000)
@@ -184,11 +184,16 @@ func test_crew_refill_words_say_the_places_added(t) -> void:
 	t.check(line.contains("%d places: the 2 you set, plus %d job" % [cr.places, int(cr.places) - 2]), "the crew line: '%s'" % line)
 	t.check(GovScreen.crew_stays(s) and GovScreen.PLACES_TIP_STAYS.contains("Public buildings add their own places"), "the Places tip: '%s'" % GovScreen.PLACES_TIP_STAYS)
 
+## Two public farms: 4 jobs, so the town adds places above the 2 set. One farm's 2 jobs add none (host bank_places).
+static func _two_farms(s) -> void:
+	for i in 2:
+		CrewSimT._staffed(s)
+
 ## 2 places at a pay of 20, both taken at sunrise, and public food that opens more places only at a lower pay.
 func _dear(t):
 	var s = PayT._town_signed()
 	var c = s.colony
-	CrewSimT._staffed(s)                    # a public farm: jobs that more places can be for
+	_two_farms(s)
 	_empty(c.cit)
 	_places(c.cit, 2, 20)
 	for i in Defs.FOOD_EAT_ORDER.size():    # the store and the stock both, so a load finds the same
