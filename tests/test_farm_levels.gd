@@ -55,14 +55,14 @@ static func _agent(c, task: Dictionary) -> Dictionary:
 	a.wait = 0
 	return a
 
-static func _set(list: Array) -> Dictionary:
+static func _keys(list: Array) -> Dictionary:
 	var out := {}
 	for tk in list:
 		out[int(tk)] = true
 	return out
 
 static func _shared(x: Array, y: Array) -> int:
-	var d := _set(x)
+	var d := _keys(x)
 	var n := 0
 	for tk in y:
 		n += int(d.has(int(tk)))
@@ -134,13 +134,13 @@ func test_farm_levels_keep_and_lot(t) -> void:
 	if b == null or o == null:
 		return
 	for lv in [2, 3]:
-		var had := _set(b.field)
+		var had := _keys(b.field)
 		_raise(c, b, lv)
 		var lost := 0
 		for tk in had:
 			var p := Defs.key_tile(int(tk))
-			var near := Defs.wrap_dx(p.x, b.x) >= -1 and Defs.wrap_dx(p.x, b.x) <= b.w and p.y >= b.y - 1 and p.y <= b.y + b.h
-			lost += int(not near and not _set(b.field).has(tk))
+			var near: bool = Defs.wrap_dx(p.x, b.x) >= -1 and Defs.wrap_dx(p.x, b.x) <= b.w and p.y >= b.y - 1 and p.y <= b.y + b.h
+			lost += int(not near and not _keys(b.field).has(tk))
 		t.check(lost == 0, "L%d keeps the fields it had (lost %d)" % [lv, lost])
 		var under := 0
 		for tk in b.field:
@@ -149,7 +149,7 @@ func test_farm_levels_keep_and_lot(t) -> void:
 				var dx := Defs.wrap_dx(p.x, q.x)
 				under += int(dx >= 0 and dx < q.w and p.y >= q.y and p.y < q.y + q.h)
 		t.check(under == 0, "L%d: no field under a building (%d)" % [lv, under])
-		t.check(_set(b.field).size() == b.field.size(), "no field twice")
+		t.check(_keys(b.field).size() == b.field.size(), "no field twice")
 
 func test_farm_levels_take_nothing(t) -> void:
 	var a := _open(13)
@@ -250,10 +250,12 @@ func test_farm_levels_indoors(t) -> void:
 		m.workers = 0
 
 func test_farm_levels_day(t) -> void:
-	var want := [0, 60, 90, 150, 240, 480, 960, 1920]
+	var want := [0, 48, 72, 96, 150, 295, 570, 1160]   # measured: tools/qa/farm_levels.gd
+	var best := [0, 60, 90, 150, 240, 480, 960, 1920]   # never a minute lost
 	for lv in range(1, 8):
-		t.check(Levels.farm_day(lv) == int(want[lv]), "L%d: at most %d food a day (got %d)" % [lv, want[lv], Levels.farm_day(lv)])
-		t.check(Levels.out_pct("farm", lv) == int(want[lv]) * 100 / 60, "L%d in %% of L1" % lv)
+		t.check(Levels.farm_day(lv) == int(want[lv]), "L%d: about %d food a day (got %d)" % [lv, want[lv], Levels.farm_day(lv)])
+		t.check(Levels.out_pct("farm", lv) == int(want[lv]) * 100 / 48, "L%d in %% of L1" % lv)
+		t.check(Levels.farm_day(lv) <= int(best[lv]), "L%d says no more than can be" % lv)
 	t.check(Levels.out_pct("sawmill", 3) == 400, "other works as before")
 	for lv in [1, 2, 3]:
 		t.check(Levels.power_use("farm", lv) == 0, "L%d fields need no power" % lv)
@@ -276,17 +278,17 @@ func test_farm_levels_old_save(t) -> void:
 	b.erase("fl")
 	var id := int(b.id)
 	var l1: Array = small.field.duplicate()
-	var host := _load(s.to_dict())
+	var host = _load(s.to_dict())
 	var f = host.players[0].colony.building(id)
 	t.check(b.field.size() == 12 and f.field.size() == 24, "the L3 farm gets its fields on loading (%d)" % f.field.size())
 	t.check(_ints(host.players[0].colony.building(int(small.id)).field) == _ints(l1), "the L1 farm keeps its own")
-	var again := _load(s.to_dict())
+	var again = _load(s.to_dict())
 	t.check(host.state_hash() == again.state_hash(), "every computer loading it gets the same")
-	var joiner := _load(host.to_dict())
+	var joiner = _load(host.to_dict())
 	t.check(_ints(joiner.players[0].colony.building(id).field) == _ints(f.field), "a joiner has the host's fields")
 	t.check(joiner.state_hash() == host.state_hash(), "a joiner's world is the host's")
 	f.field.pop_back()          # fields change while they play: nobody picks again on loading
-	var later := _load(host.to_dict())
+	var later = _load(host.to_dict())
 	t.check(later.players[0].colony.building(id).field.size() == 23 and later.state_hash() == host.state_hash(), "once only")
 	for i in 60:
 		host.step()
@@ -324,10 +326,10 @@ func test_farm_levels_company(t) -> void:
 			t.check(LevelsPanel.stat_lines("farm", lv, lv + 1, true).has("Output x%d -> x%d" % [1 << (lv - 1), 1 << lv]), "a company's card L%d" % lv)
 
 func test_farm_levels_words(t) -> void:
-	for row: Array in [[1, "Workers 2 -> 3|Most fields 12 -> 18|Most food a day 60 -> 90"],
-			[2, "Workers 3 -> 4|Most fields 18 -> 24|Ripe in 240 s -> 192 s|Most food a day 90 -> 150"],
-			[3, "Most fields 24 -> none, it grows indoors|Ripe in 192 s -> 20 s|Most food a day 150 -> 240|Uses power 0 -> 10"],
-			[4, "Ripe in 20 s -> 10 s|Most food a day 240 -> 480|Uses power 10 -> 20"]]:
+	for row: Array in [[1, "Workers 2 -> 3|Most fields 12 -> 18|Food a day, about 48 -> 72"],
+			[2, "Workers 3 -> 4|Most fields 18 -> 24|Ripe in 240 s -> 192 s|Food a day, about 72 -> 96"],
+			[3, "Most fields 24 -> none, it grows indoors|Ripe in 192 s -> 20 s|Food a day, about 96 -> 150|Uses power 0 -> 10"],
+			[4, "Ripe in 20 s -> 10 s|Food a day, about 150 -> 295|Uses power 10 -> 20"]]:
 		var got := "|".join(LevelsPanel.stat_lines("farm", int(row[0]), int(row[0]) + 1))
 		t.check(got == String(row[1]), "L%d card: %s" % [row[0], got])
 	var a := _open(18)

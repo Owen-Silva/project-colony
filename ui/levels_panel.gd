@@ -324,7 +324,7 @@ static func stats(kind: String, level: int, firm := false) -> Dictionary:
 			var tk: int = Levels.FARM_GROW_TICKS * 100 / int(Levels.FARM_SPEED[level]) if indoor \
 				else Defs.CROP_GROW_TICKS * int(Levels.FARM_GROW_PCT[level]) / 100
 			out["Ripe in"] = "%d s" % (tk / Defs.TICK_RATE)
-			out["Most food a day"] = str(Levels.farm_day(level))
+			out["Food a day, about"] = str(Levels.farm_day(level))
 		elif fam != "power" and fam != "wind":
 			out["Output"] = "x%d" % Levels.out_mult(kind, level)
 	var g := Levels.power_gen(kind, level)

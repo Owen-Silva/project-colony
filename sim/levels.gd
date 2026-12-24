@@ -107,6 +107,9 @@ const FARM_GROW_PCT := [100, 100, 100, 80, 100, 100, 100, 100]
 const FARM_SPEED := [0, 100, 133, 200, 100, 200, 400, 400]
 const FARM_BATCH := [0, 1, 1, 1, 1, 1, 1, 2]
 const FARM_INDOOR := 4
+## Food a day of a farm with a full crew (and full power), measured in the game: tools/qa/farm_levels.gd, days 2-10, two
+## seeds. The crew's nights and walks are in it, so it is below what the fields or beds could give at best.
+const FARM_DAY := [0, 48, 72, 96, 150, 295, 570, 1160]
 const FARM_GROW_TICKS := 600
 
 const BEDS := [4, 6, 12, 24, 48, 100, 300, 900]
@@ -466,11 +469,9 @@ static func out_pct(kind: String, level: int) -> int:
 		return farm_day(level) * 100 / farm_day(1)
 	return out_mult(kind, level) * 100
 
-## The most food a farm of a level can grow in a day (fields never waiting for a hand, or a full crew on full power).
+## About how much food a farm of a level grows in a day with a full crew (FARM_DAY).
 static func farm_day(level: int) -> int:
-	if level >= FARM_INDOOR:
-		return Defs.DAY_TICKS * int(WORKERS_FARM[level]) * Defs.CROP_YIELD * int(FARM_BATCH[level]) * int(FARM_SPEED[level]) / (FARM_GROW_TICKS * 100)
-	return Defs.DAY_TICKS * int(FARM_FIELDS[level]) * Defs.CROP_YIELD * 100 / (Defs.CROP_GROW_TICKS * int(FARM_GROW_PCT[level]))
+	return int(FARM_DAY[clampi(level, 1, MAX_LV)])
 
 ## Fields and radius of a farm of a level (a farm without "lv", or one asked about before it stands, is L1).
 static func farm_fields(level: int) -> int:
