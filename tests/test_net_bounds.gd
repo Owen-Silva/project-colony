@@ -217,3 +217,34 @@ func test_net_input_size_cap(t) -> void:
 		ls.turn += 1
 	t.check(5 * Lockstep.BYTES_BURST * 2 < preload("res://net/session.gd").WS_BUNDLES, "five friends' most fits one message")
 	L.dispose()
+
+## Lane kept-fix: a message without a command has a small price too, so a stream of them runs out of credit as any other
+## does; its turns still count. A real client sends one message a turn and never comes near it.
+func test_net_input_empty_messages(t) -> void:
+	var L = TestLockstep.Loop.new(737373)
+	var no := Refused.new()
+	L.host.input_refused.connect(no.add)
+	L.run(20)
+	L.join()
+	var ls = L.host
+	var least: int = Lockstep.BYTES_BURST
+	for i in 300:
+		L.run(1)
+		if ls._cmd_credit.has(1):
+			least = mini(least, int(ls._cmd_credit[1][2]))
+	t.check(ls._cmd_credit.has(1), "the empty messages of a normal game are counted")
+	t.check(no.got.is_empty() and least >= Lockstep.BYTES_BURST - Lockstep.BYTES_BURST / 100,
+		"300 turns of a normal game: %d of %d left at the least, refused %s" % [least, Lockstep.BYTES_BURST, no.got])
+	for i in 40:
+		for k in 200:
+			ls.host_input(1, ls.turn + 5, [])
+		ls.turn += 1
+	t.check(not no.got.is_empty(), "200 empty messages a turn are refused after a while (%d)" % no.got.size())
+	var had: int = no.got.size()
+	ls.host_input(1, ls.turn + 10, [])
+	t.check(ls._inputs[ls.turn + 10].has(1), "the turn itself still counts as answered")
+	ls.turn += 2
+	had = no.got.size()
+	ls.host_input(1, ls.turn + 10, _pile(1))
+	t.check(no.got.size() == had and ls._inputs[ls.turn + 10][1].size() == 1, "two turns later an order goes through again")
+	L.dispose()
