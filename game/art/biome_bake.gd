@@ -92,15 +92,16 @@ class SlotJob:
 		t0 = Time.get_ticks_usec()
 		rec.build_variant(part, seed, b, pal)
 		grounds = rec.grounds(b)
+		if pal != 0:
+			grounds = grounds.duplicate(true)     # the recipe's own rows may be a constant; the two steps below write into them
 		var map := pal_map(rec, meth, b, pal)
 		if not map.is_empty():                    # edge colours follow the palette pick, like the sprites
-			grounds = grounds.duplicate(true)
 			for k in grounds:
 				var e = grounds[k]
 				if e is Array and e.size() >= 5 and e[4] is Color:
 					e[4] = recol(rec, meth, map, e[4])
 		extras = looks(rec, meth, key, b, pal)
-		if not map.is_empty():                    # never home's palette (pal 0): its look is the recipe's, to the pixel
+		if pal != 0:                              # never home's palette: its look is the recipe's, to the pixel
 			water_by = PlanetWater.apply(part, grounds, extras)
 		t1 = Time.get_ticks_usec()
 		ms = (t1 - t0) / 1000.0
