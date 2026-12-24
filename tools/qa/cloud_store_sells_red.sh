@@ -41,6 +41,8 @@ for name, a, b, test in CASES:
     red += ok
     bad += err
     said = re.findall(r"\[[^\]]*%s\] (.*)" % test, out)
+    if name == "no_sale":
+        print("no_sale = the game before this lane; fails:", " ".join(sorted(set(re.findall(r"^ *FAIL (\S+)", out, re.M)))))
     print("RED  " if ok else "GREEN (bad)", name, test, "errors", err, "|", (said or [""])[0][:200])
 open(P, "w", encoding="utf-8", newline="").write(whole)
 print("STORE SELLS RED PROOFS red=%d of %d, script errors %d" % (red, len(CASES), bad))

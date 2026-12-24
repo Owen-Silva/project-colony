@@ -24,16 +24,16 @@ func _town(logs: int) -> Array:
 	for h in cit.household_ids():
 		cit.hh.granted[h] = 1
 		for r in Defs.RES_COUNT:
-			_set(host, cit, h, r, 0)
+			_put(host, cit, h, r, 0)
 		cit.ch.value_snapshot(cit, h)
-		_set(host, cit, h, FOOD, cit.ch.need_day * DC.RESERVE_FOOD_DAYS)    # fed: it neither offers nor wants food
-	_set(host, cit, 0, LOGS, logs)
+		_put(host, cit, h, FOOD, cit.ch.need_day * DC.RESERVE_FOOD_DAYS)    # fed: it neither offers nor wants food
+	_put(host, cit, 0, LOGS, logs)
 	# The first woodcutter stands: nothing is kept for it unless a test asks.
 	var p: Vector2i = host.free_spot("woodcutter", HostStub.CENTER)
 	host.place_done("woodcutter", p.x, p.y, 0)
 	return [host, cit]
 
-func _set(host, cit, owner: int, r: int, n: int) -> void:
+func _put(host, cit, owner: int, r: int, n: int) -> void:
 	var d: int = n - int(cit.held(owner, r))
 	if owner == 0:
 		cit.pub[r] += d
@@ -80,7 +80,7 @@ func test_store_sells_a_building_family_its_logs(t) -> void:
 	var h: int = cit.household_ids()[0]
 	var bid := _site(host, cit, h, "forager")
 	t.check(bid > 0, "the family's site stands")
-	_set(host, cit, h, STONE, 60)
+	_put(host, cit, h, STONE, 60)
 	var lack: int = int(Defs.bdef("forager").cost[LOGS])
 	var was := _vp(cit, h)
 	var err := _market(cit)
@@ -101,10 +101,10 @@ func test_store_gives_nothing_away(t) -> void:
 	var ids: PackedInt32Array = cit.household_ids()
 	_site(host, cit, ids[0], "forager")                 # holds nothing: buys nothing
 	_site(host, cit, ids[1], "forager")                 # 7 stone: 7 logs
-	_set(host, cit, ids[1], STONE, 7)
+	_put(host, cit, ids[1], STONE, 7)
 	_site(host, cit, ids[2], "forager")                 # 1 coal (40) pays 2 logs (20 each)
-	_set(host, cit, ids[2], COAL, 1)
-	_set(host, cit, ids[3], STONE, 50)                  # no site: never buys to hoard
+	_put(host, cit, ids[2], COAL, 1)
+	_put(host, cit, ids[3], STONE, 50)                  # no site: never buys to hoard
 	var was := _vp(cit, 0)
 	var err := _market(cit)
 	t.check(err == "", "the ledger holds: %s" % err)
@@ -145,15 +145,15 @@ func test_store_keeps_its_floor(t) -> void:
 				cit.hh.home[ids[4]] = 0
 				keep += int(Defs.bdef("shelter").cost[LOGS])
 		_site(host, cit, ids[0], "forager")
-		_set(host, cit, ids[0], STONE, 60)
-		_set(host, cit, 0, LOGS, keep)
+		_put(host, cit, ids[0], STONE, 60)
+		_put(host, cit, 0, LOGS, keep)
 		var err := _market(cit)
 		t.check(err == "" and cit.held(ids[0], LOGS) == 0, "%s: at the floor of %d nothing is sold (%d) %s" % [part, keep, cit.held(ids[0], LOGS), err])
-		_set(host, cit, 0, LOGS, keep + 5)
+		_put(host, cit, 0, LOGS, keep + 5)
 		err = _market(cit)
 		t.check(err == "" and cit.held(ids[0], LOGS) == 5, "%s: 5 logs over the floor of %d, 5 sold (%d) %s" % [part, keep, cit.held(ids[0], LOGS), err])
 	var f := _town(400)
-	_set(f[0], f[1], 0, FOOD, 5000)
+	_put(f[0], f[1], 0, FOOD, 5000)
 	t.check(int(f[1]._store_spare()[FOOD]) == 0 and int(f[1]._store_spare()[LOGS]) == 400 - base, "food is never for sale (%d)" % int(f[1]._store_spare()[FOOD]))
 
 ## The news and the town's log say what was sold, and the charter's line stays where the store sold nothing.
@@ -167,7 +167,7 @@ func test_store_sale_is_told(t) -> void:
 	_market(cit)
 	var said: String = String(host.news[-1]) if not host.news.is_empty() else ""
 	t.check(said.contains("A town charter opens the town store") and not said.contains("sold"), "nothing sold, the charter's line: %s" % said)
-	_set(host, cit, h, STONE, 60)
+	_put(host, cit, h, STONE, 60)
 	_market(cit)
 	said = String(host.news[-1]) if not host.news.is_empty() else ""
 	print("STORESELLS news: %s" % said)
@@ -186,7 +186,7 @@ func test_store_sale_is_the_same_from_a_save(t) -> void:
 		var ids: PackedInt32Array = cit.household_ids()
 		for i in 3:
 			_site(host, cit, ids[i], ["forager", "farm", "quarry"][i])
-			_set(host, cit, ids[i], [STONE, COAL, PLANKS][i], 30)
+			_put(host, cit, ids[i], [STONE, COAL, PLANKS][i], 30)
 		if mode == 2:
 			cit._mk_ids = cit.hh.ids().duplicate()
 			var n: int = cit._mk_ids.size() * Defs.RES_COUNT
