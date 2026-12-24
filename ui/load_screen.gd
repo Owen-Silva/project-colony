@@ -810,6 +810,7 @@ func _two_lines(on: bool) -> void:
 			var two := VBoxContainer.new()
 			two.name = "Two_" + String(w.n.name).trim_prefix("Goes_")
 			two.visible = w.n.visible
+			two.size_flags_horizontal = Control.SIZE_EXPAND_FILL   # else the buttons stop where "in town" stops
 			GT.set_sep(two, 2)
 			lines = [HBoxContainer.new(), HBoxContainer.new()]
 			for h: HBoxContainer in lines:
