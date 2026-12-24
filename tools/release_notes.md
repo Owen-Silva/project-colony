@@ -1,59 +1,37 @@
-**New in v0.3.0: buildings that grow, and civilizations you can deal with or fight**
+**New in v0.3.1: your town makes its own bricks, concrete and glass, and your town is safer while you're away**
 
-**Get v0.3.0**
-- **On v0.2.5 to v0.2.11: press Update in the game.** It downloads and installs v0.3.0 and keeps your saves.
-- **On v0.2.4 or older: download v0.3.0 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions often cannot finish their own update, so download it once by hand. From v0.2.5 on, the game updates itself.
-- **Your saves carry over.** Everyone needs v0.3.0 to play together, and so does the person or server hosting the world: v0.2.11 and v0.3.0 can't join each other's worlds.
-
-**Buildings that grow**
-- Click a building and press **Upgrade** in its panel. The panel says what the next level gives, what it costs and what is still missing.
-- Homes, storage, farms, ranches, mines, research, factories and coal power go up to level 5. A home goes from Shelter to Wood house, Stone house, Brick townhouse, Apartment block and High-rise. The woodcutter and quarry stop at level 4, the forager at 3 and the wind turbine at 2.
-- **Level 3** needs the Brickmaking research, and mostly bricks and iron. Bricks come from the new Kiln.
-- **Level 4** needs the town charter and the Reinforced concrete research, and concrete, steel and bricks. Concrete comes from the new Cement works.
-- **Level 5** needs the town charter and the High-rise construction research, and concrete, steel and glass. Glass comes from the new Glassworks.
-- Before the town charter, families can upgrade their own buildings. After it, companies upgrade theirs when it pays off. You upgrade the public ones.
-- **In a world you already have:** nothing to switch on. Your buildings keep the level they have, the new topics are on the Research screen (**R**), and Upgrade is in the building's panel.
-- Levels 6 and 7 are only open in Sandbox worlds for now.
+**Get v0.3.1**
+- **On v0.2.5 to v0.3.0: press Update in the game.** It downloads and installs v0.3.1 and keeps your saves.
+- **On v0.2.4 or older: download v0.3.1 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions often cannot finish their own update, so download it once by hand. From v0.2.5 on, the game updates itself.
+- **Your saves carry over.** Everyone needs v0.3.1 to play together, and so does the person or server hosting the world: v0.3.0 and v0.3.1 can't join each other's worlds.
 
 **Your town**
-- Once you have the town charter, the news warns you when the food store is down to a few days.
-- Company buildings no longer show crew buttons, because the company hires its own staff.
-- The People line says who is asleep, hurt or a child, and the People screen has a **Notable people** tab beside Families.
-- Goal cards you haven't picked fold into one **Goals** button after day 2, also in worlds you already have. Press it to see them again.
-- In command view (**V**), press **U** to cut tall buildings down and see behind them.
-- The Mine asks for the skill its workers use: Gathering 40, or School.
-
-**New buttons and clicks**
-- Click a wall, gate, tower, trap or landmine and press **Take down**. You get part of the cost back.
-- **Lock** a gate, and put soldiers in a watchtower or bunker, from the same card.
-- The storage screen has a button to the building's own panel, where you upgrade it.
-- Right click opens your own building from any distance. To move goods, your hero still has to stand near.
-- In Build mode and in command view, a click opens a building and holding left click takes it down.
-- Holding left click takes a bridge down too, but not while your hero or your soldiers are on it.
-- With the road tool, right click takes up a road in Build mode too.
-
-**Civilizations**
-- The new Diplomacy screen (**L**) is where you deal with civilizations you've met: trade deals, duties, map sharing, peace, alliances and tribute. They answer, bargain, and sometimes write to you first.
-- Break your word and they can get angry enough to march on your town. You get a day's warning. In a Peaceful world nobody marches.
-- You can declare war too. It starts a day later. Hold the middle of their town for a minute with no defender near and it falls: they offer peace and a tribute, and your soldiers carry home what they can.
-- Once your stock exchange is open, it also shows civilizations you've met: what their money is worth, and their companies, whose shares you can buy and sell.
-- The border of each civilization's land is drawn in its own colour, and the Raids tab of the Army screen has a **Make peace** button.
+- Your town can now build its own **Kiln**, **Cement works** and **Glassworks** when no company sells it bricks, concrete or glass. Before this, upgrades to level 3 usually waited forever.
+- Before the town charter you can place one as soon as it is researched. After it, you can when the town has waited a day and nobody sold it any (three days if a company already has one). One of each.
+- Your Works minister builds one when it's needed. If you take it down, he leaves it down.
+- In command view (**V**), a town with a charter can paint zones: land where new homes, shops, workshops and farms may start.
+- In **Government**, under **Laws**, you can set the study grant and the skilled post bonus yourself, even with a minister in office, and hand them back.
+- A building site says what it is waiting for and who makes it, and goals only ask for what your town can make.
+- A town with nobody left gets new settlers after a day. On Hard, if your hero is down too, the colony is lost as before. In a shared world your people then start again at a new place, a day later.
+- Families keep enough wood back for your first Woodcutter.
 
 **With friends**
-- Trade deals, map sharing, peace and alliances between players, on the same Diplomacy screen (**L**).
-- A setup kit for running your own server on a Windows PC: start, stop, status, start with Windows, and going back to a backup by its date. It isn't in the game's zip: download **Source code (zip)** below, open **tools**, then **host**, and read HOST.md.
-- A server backs up its world every 30 minutes while people play.
-- When the line drops, the game says who it is waiting for, and why you left the world.
-- On Hard, when the host loses their own colony, the game keeps saving the world their friends still play in.
-- PvP: after a knock-out, a friend's soldiers can hurt you again after 6 seconds.
+- Five minutes after you leave, nobody can attack or rob your town, and tribute rests until you're back. Two minutes after you return, that ends. Hunger and fire don't wait for you.
+- Peace and alliance offers wait for you until you're back.
+- When you come back, a card tells you what happened while you were away.
+- When a friend joins, the work is spread out, so the game no longer stands still for everybody. You may still see a small hitch.
+- Joining after a battle no longer puts you out of step.
+- A broken order from one player can't upset the world for the others.
 
 **Fixed**
-- Placing a building does something again when an animal stands under the mouse.
-- After a knock-out, night stalkers leave you alone for 30 seconds unless you hit one, so you don't go down again and again.
-- Save files of long worlds no longer keep growing with every delivery, and are about half the size.
-- Cut-off words on many screens.
+- Rare cases where computers fell out of step after somebody joined.
+- Messages said twice or lost, war news you could miss, and a goal card that covered a button.
+- Cut-off words and covered buttons in small windows. The Diplomacy screen fits a narrow window now.
+- Dock and Harbour have their own icons.
+- Big, late worlds run faster.
 
 **Earlier**
+- v0.3.0: buildings that grow to level 5, a Diplomacy screen (**L**) for deals, peace, war and tribute with civilizations, deals and alliances between players, taking down walls and locking gates, and a setup kit for your own server.
 - v0.2.11: the build menu follows your own research in a shared world, not the first player's.
 - v0.2.10: the Research screen shows Naval yards, Heavy shipbuilding and Radar and AA, so you can research the navy and air force; the coastal gun, AA gun and radar post are in the Build menu; fewer birds.
 - v0.2.9: dawn mist, gulls and campfire smoke, an Army screen Recruit tab that fits without a scroll bar, and cards that no longer cover open panels.
@@ -74,7 +52,7 @@
 - v0.1.5: sleep through the night (**Z**), an off-hand slot for the building you held before (**F**), delete waypoints plus a Home marker back to your landing site, your coordinates after researching **Surveying**, and smoother mornings with no stutter at dawn.
 - Music: calm songs play now and then while you build, with quiet gaps between them.
 
-**Project Colony v0.3.0, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, navy and air force to defend it.
+**Project Colony v0.3.1, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, navy and air force to defend it.
 
 **How to play on Windows**
 1. Download **ProjectColony-windows.zip** below and unzip it anywhere.
@@ -90,7 +68,7 @@
 
 This is an early build: expect bugs and missing features. Not meant for children under 13.
 
-Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.3.0-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.3.0-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
+Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.3.1-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.3.1-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
 
 **Music credits** (thank you!): 'Solace' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au; 'Meadow Thoughts' by écrivain (CC0, https://opengameart.org/content/meadow-thoughts); 'November Snow' by The Cynic Project (CC0, pixelsphere.org / cynicmusic.com); 'Underwater Theme' by Cleyton RX (CC0, https://opengameart.org/content/underwater-theme).
 
