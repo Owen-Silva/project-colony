@@ -1446,6 +1446,16 @@ func test_routes_crowd_cost(t) -> void:
 
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
 
+## The pad a player takes who has read "one pad, one route": his `pad`, or the first one no other route of his has chosen.
+## All of them chosen: `pad`, and he is refused.
+static func _free_pad(u, pid: int, id: int, pads: Array, pad: int) -> int:
+	var hers: Array = u.fleet.rows.filter(func(r): return int(r.pid) == pid and int(r.id) != id and Routes.on(r)).map(func(r): return int(r.route.a))
+	if pad in hers:
+		for p: int in pads:
+			if not p in hers:
+				return p
+	return pad
+
 func test_routes_two_hundred_trips_with_three_players(t) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261223
@@ -1517,6 +1527,7 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 			var pad: int = pads[rng.randi_range(0, pads.size() - 1)]
 			var mine: Array = h.fleet.rows.filter(func(r): return int(r.pid) == pid)
 			var id: int = 0 if mine.is_empty() or rng.randi_range(0, 1) == 0 else int(mine[rng.randi_range(0, mine.size() - 1)].id)
+			pad = _free_pad(h, pid, id, pads, pad)
 			var rows := []
 			for w in 2:
 				var some: Array = []
