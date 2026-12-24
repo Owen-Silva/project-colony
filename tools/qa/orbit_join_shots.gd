@@ -209,15 +209,18 @@ func _icons() -> void:
 	await qa.shot("map_kinds")
 	ui.close()
 	await qa.wait(0.4)
+	var clear := func() -> bool: return not ui.flight.veil.visible
 	for k in 3:
 		uni.set_where(0, -int(mine[k].id))
 		mine[k].t0 = uni.tick - 2700
 		mine[k].t1 = uni.tick + 2700
 		if check("the flight of the %s opens" % KINDS[k], await qa.until(func(): return ui.flight.is_open(), 15.0)):
 			await qa.wait(0.8)
+			check("the flight of the %s has faded in" % KINDS[k], await qa.until(clear, 30.0))   # slow pictures stretch the fade
 			await qa.shot("flight_%s" % KINDS[k])
 			ui.flight.close()
 			await qa.wait(0.6)
+			check("the town has faded in behind the card of the %s" % KINDS[k], await qa.until(clear, 30.0))
 			await qa.shot("flight_card_%s" % KINDS[k])
 		uni.set_where(0, uni.HOME)
 		await qa.wait(0.6)
