@@ -19,6 +19,7 @@ const Census = preload("res://sim/space/census.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
+const Screens = preload("res://tests/test_uifix_screens.gd")
 const ClicksRig = preload("res://tests/clicks_rig.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
@@ -28,6 +29,13 @@ static func _look(m) -> void:
 		m._update_hud()
 		ClicksRig.settle(m)
 	m._update_hud()
+
+## _look() for a window that changes its size. A frame also measures wrapped labels again at their new width and lets the
+## window's root shrink; a synchronous test gets neither, so the panel stood in the middle of the size before.
+static func _look_sized(m) -> void:
+	for i in 3:
+		_look(m)
+		Screens._layout(m.space_ui.load_screen.root)
 
 func _press(t, m, name: String) -> bool:
 	var b := m.space_ui.load_screen.root.find_child(name, true, false) as Button
@@ -228,19 +236,17 @@ func _phone(t, m, s, pad: int) -> void:
 	_press(t, m, "PackBase")
 	_press_squad(t, ls, four)
 	_press(t, m, "PackBase")                  # its words went with the change by hand
-	_look(m)
+	_look_sized(m)
 	var desk := _rects(ls)
 	var k0 := float(GameTheme.ui_scale)
 	print("SAY loading screen 1280x720: %s, scale %s" % [ls.panel.get_global_rect(), k0])
 	for vp in PHONES:
 		(m.get_viewport() as SubViewport).size = vp
-		_look(m)
-		_look(m)
+		_look_sized(m)
 		_on_phone(t, ls, vp)
 	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(568, 320), Vector2i(1280, 720)]:
 		(m.get_viewport() as SubViewport).size = vp
-		_look(m)
-		_look(m)
+		_look_sized(m)
 	t.check(_rects(ls) == desk, "the desktop page is back as it was: %s, then %s" % [desk.slice(0, 6), _rects(ls).slice(0, 6)])
 	ls.close()
 
