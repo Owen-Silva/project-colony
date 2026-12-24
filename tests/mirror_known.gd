@@ -36,7 +36,7 @@ const KNOWN := [
 		"deals.gd": "_rh",
 		"explore.gd": "_ahi _akey _amir view_chunks",
 		"government.gd": "_bres _g_of_r",
-		"host_colony.gd": "_aidx _bf _bf_key _commons _commons_far _fs_bid _fs_econ _fs_kind _fs_lv _fs_need _fs_owner "
+		"host_colony.gd": "_aidx _bf _bf_key _commons _commons_far _fs_bid _fs_econ _fs_kind _fs_lv _fs_need "
 			+ "_fs_set _fs_snap _fs_want",
 		"inner": "adj army at b beds blk bsig cx cy edges epoch full gen id lab lblk lm lm_gc lz n sblk ser snap "
 			+ "warm_calls warm_i",

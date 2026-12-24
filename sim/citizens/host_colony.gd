@@ -155,7 +155,6 @@ var _ok_at: Array:
 var _fs_econ = null
 var _fs_snap: Array = []
 var _fs_bid := PackedInt64Array()
-var _fs_owner := PackedInt64Array()
 var _fs_need := PackedInt64Array()
 var _fs_want := PackedInt64Array()
 var _fs_lv: Array = []           # ... and its level (-1 = a building saved before levels)
@@ -550,14 +549,13 @@ func _firm_sync() -> void:
 		if have > want:
 			_firm_shed(int(b.id), have - want)
 		elif have < want:
-			_firm_take(int(b.id), _fs_owner[i], want - have)
+			_firm_take(int(b.id), int(b.get("own", 0)), want - have)   # the owner of today: an heir's family, not the one at the charter
 
 ## Rebuilds the firm sync cache from the economy (the rows handover_firms() gives, each firm's people in visible heads).
 func _firm_rows(e) -> void:
 	_fs_econ = e
 	_fs_snap = e.handover_snap()
 	_fs_bid.clear()
-	_fs_owner.clear()
 	_fs_need.clear()
 	_fs_want.clear()
 	_fs_kind.clear()
@@ -570,7 +568,6 @@ func _firm_rows(e) -> void:
 			w += int(e.labor.workers_at(DE.ACC_FIRM + int(row[1]), k))
 		_fs_bid.append(int(row[0]))
 		_fs_set[int(row[0])] = true
-		_fs_owner.append(int(row[2]))
 		_fs_need.append((w + scale - 1) / scale)
 		_fs_want.append(0)
 		_fs_kind.append("")
