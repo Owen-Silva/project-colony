@@ -774,7 +774,9 @@ static func no_crew_reason(col) -> String:
 	return NO_CREW
 
 ## Crew kept off the public jobs for the public sites: half the crew (rounded up) while a public site is open, so
-## the site's goods are fetched or gathered and it gets built; none otherwise.
+## the site's goods are fetched or gathered and it gets built; none otherwise. After the charter a home a family paid
+## the town to enlarge keeps them free the same way (births-fix: with every crew member at a job it stood half done
+## for good); the crew goes to it after every public site and level up (Levels.think_upgrade).
 func staff_keep() -> int:
 	return (cit.crew_ids().size() + 1) / 2 if _public_site_open() else 0
 
@@ -1054,7 +1056,7 @@ func pub_staff_why(bid: int) -> String:
 			return "All crew are busy; more join at sunrise. The state hires them."
 		return "All crew are busy: add crew places above."
 	if free <= staff_keep():
-		return "Free crew build a public site first."
+		return "Free crew finish a building first."
 	return ""
 
 ## Lane v021-crewsim: idle grown-ups (cit_idle_adults) who qualify for a post at kind, ascending id. Read only.
@@ -2090,7 +2092,8 @@ func _public_site_open() -> bool:
 			return true
 	for id in c._upg:              # panel-1222: a public level up needs free hands the same way
 		var u = c.building(int(id))
-		if u != null and int(u.get("own", 0)) == 0:
+		if u != null and (int(u.get("own", 0)) == 0 or (cit.chartered and u.has("up") and int(u.get("fire", 0)) <= 0
+				and not c._skip_unreachable(u))):
 			return true
 	return false
 
@@ -2742,6 +2745,8 @@ func cit_set_owner(bid: int, owner: int) -> void:
 	var b = c.building(bid)
 	if b != null:
 		b["own"] = owner
+		if cit.chartered and int(b.get("up_by", 0)) > 0:
+			b["up_by"] = owner   # births-fix: the bigger home goes on for the heir, or as public work (the normal cancel)
 
 func cit_news(text: String) -> void:
 	c._event(text)

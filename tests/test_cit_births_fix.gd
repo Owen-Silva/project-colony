@@ -10,10 +10,12 @@ const Weddings = preload("res://sim/citizens/weddings.gd")
 const Sim = preload("res://sim/sim.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Levels = preload("res://sim/levels.gd")
+const Commands = preload("res://sim/commands.gd")
 const FamiliesPanel = preload("res://ui/families_panel.gd")
 const CW = preload("res://tests/test_crew_wage.gd")
 const GrowTest = preload("res://tests/test_cit_home_growth.gd")
 const WedTest = preload("res://tests/test_cit_weddings.gd")
+const PostTest = preload("res://tests/test_crew_post.gd")
 
 # --- 7. An inherited workshop hires from the family that owns it now --------------------------------------------------
 
@@ -244,3 +246,110 @@ func test_walk_index_answers_as_before(t) -> void:
 	h.cit_pass(false)
 	c.agents.insert(3, gone)
 	t.check(int(h.cit_ls(int(gone.id))) == int(gone.ls), "back again: found")
+
+# --- 2. The home a family paid for gets its builders ------------------------------------------------------------------
+
+## _rich, and the family's home is growing; no other site or level up is open: [sim, family, home].
+func _growing() -> Array:
+	var p := _rich()
+	var c = p[0].colony
+	HomeGrowth.day(c.cit, [c.agents.size(), PackedInt32Array([p[1]])])
+	for b in c.buildings.duplicate():
+		if not b.done:
+			c.debug_complete(int(b.id))
+	for id in c._upg.duplicate():
+		if int(id) != int(p[2]):
+			Levels.cancel_upgrade(c, c.building(int(id)))
+	return p
+
+func _free(c) -> int:
+	var n := 0
+	for aid in c.cit.crew_ids():
+		var a = c.agent(int(aid))
+		n += int(a != null and HostColony._free_crew(a))
+	return n
+
+func test_crew_for_a_paid_home(t) -> void:
+	var p := _growing()
+	var s = p[0]
+	var c = s.colony
+	var h = c.cit_host
+	var b = c.building(p[2])
+	t.check(b.has("up") and int(b.get("up_by", 0)) == int(p[1]), "the family's home is growing")
+	var w = PostTest.new()
+	w._crew(s, 4)
+	var farm: int = w._build(s, "farm")
+	t.check(farm > 0 and c.cit.crew_ids().size() >= 4, "a public farm and %d crew" % c.cit.crew_ids().size())
+	for r in [Defs.Res.FOOD, Defs.Res.LOGS]:
+		GrowTest.new()._give(c, r, 300)
+	for x in c.buildings:                        # everybody in the crew has a job
+		var was := -1
+		while x.done and int(x.get("own", 0)) == 0 and _free(c) > 0 and int(x.workers) != was and int(x.workers) < Levels.crew_max(x):
+			was = int(x.workers)
+			c.set_workers(int(x.id), was + 1)
+	var busy := _free(c)
+	t.check(h.staff_keep() == (c.cit.crew_ids().size() + 1) / 2, "half of %d crew stay free for it: %d" % [c.cit.crew_ids().size(), h.staff_keep()])
+	h._staff_step(h.STAFF_TICKS - 1)
+	t.check(_free(c) > 0, "free crew before the staffing %d, after it %d" % [busy, _free(c)])
+	for day in 3:
+		if b.has("up"):
+			CW._sunrise(s)
+	t.check(Levels.lv(b) == 1 and not b.has("up"), "the home is bigger within three days: level %d, goods %s, work %d" % [
+		Levels.lv(b), b.get("up_dl", []), int(b.get("up_prog", 0))])
+
+func test_public_work_before_a_paid_home(t) -> void:
+	var p := _growing()
+	var s = p[0]
+	var c = s.colony
+	c.tech.unlock_all()
+	var pub := 0
+	for kind: String in ["storage", "warehouse", "farm", "woodcutter"]:
+		var id: int = PostTest.new()._build(s, kind)
+		if id > int(p[2]) and Levels.apply_upgrade(c, {"id": id}) == "":
+			pub = id
+			break
+	t.check(pub > 0, "a newer public building levels up too")
+	if pub == 0:
+		return
+	var step: Array = Levels.step_cost(String(c.building(pub).kind), int(c.building(pub).up))
+	for r in step.size():
+		if int(step[r]) > 0:
+			GrowTest.new()._give(c, r, 400)
+	c.cit_host._need_tick = -1
+	PostTest.new()._crew(s, 4)
+	var a = null
+	for aid in c.cit.crew_ids():
+		var x = c.agent(int(aid))
+		if x != null and int(x.hh) != int(p[1]):
+			a = x
+	t.check(a != null, "somebody of the crew who is not of that family")
+	if a == null:
+		return
+	c._release(a)
+	a.task = {}
+	t.check(Levels.think_upgrade(c, a, true) and int(a.task.get("to", 0)) == pub, "public work first (%d, the home is %d): %s" % [pub, p[2], a.task])
+	c._release(a)
+	a.task = {}
+	Levels.cancel_upgrade(c, c.building(pub))
+	t.check(Levels.think_upgrade(c, a, true) and int(a.task.get("to", 0)) == int(p[2]), "then the family's home: %s" % [a.task])
+
+func test_paid_home_changes_hands(t) -> void:
+	var p := _growing()
+	var s = p[0]
+	var c = s.colony
+	var b = c.building(p[2])
+	var led = c.econ.ledger
+	var gov: int = led.bal(DE.ACC_GOV)
+	var heir := 0
+	for h in c.cit.hh.ids():
+		if h != int(p[1]):
+			heir = h
+	c.cit._set_owner(p[2], heir)
+	t.check(b.has("up") and int(b.up_by) == heir, "an heir's home goes on growing for him (%d, heir %d)" % [int(b.get("up_by", -1)), heir])
+	s._apply(Commands.upgrade_cancel(s.tick, p[2]))
+	t.check(b.has("up"), "the player cannot stop a family's")
+	c.cit._set_owner(p[2], 0)
+	t.check(b.has("up") and int(b.up_by) == 0, "a public home goes on growing as public work (%d)" % int(b.get("up_by", -1)))
+	s._apply(Commands.upgrade_cancel(s.tick, p[2]))
+	t.check(not b.has("up"), "and can be cancelled the normal way")
+	t.check(led.bal(DE.ACC_GOV) == gov, "no money moved: %d, before %d" % [led.bal(DE.ACC_GOV), gov])
