@@ -14,6 +14,12 @@ const Backup = preload("res://game/server_backup.gd")
 const Commands = preload("res://sim/commands.gd")
 const Limits = preload("res://tests/test_v031_limits.gd")
 const Session = preload("res://net/session.gd")
+const World = preload("res://sim/world.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const Vessel = preload("res://sim/transport/vessel.gd")
+const Lines = preload("res://sim/transport/lines.gd")
+const TR = preload("res://tests/test_transport.gd")
+const B2 = preload("res://tests/test_boats_2.gd")
 const Industry = preload("res://sim/industry.gd")
 const Levels = preload("res://sim/levels.gd")
 const R = Defs.Res
@@ -246,3 +252,42 @@ func test_small_rules_allow_too_late(t) -> void:
 			t.check(why == Session.ASK_GONE and ran.is_empty(), "%s, %s: nothing runs and it is said ('%s', %d ran)" % [how, op, why, ran.size()])
 			t.check(h.grant(cmd) == "" and ran.size() == 1, "%s, %s: the host's own command runs" % [how, op])
 			h.free()
+
+# ------------------------------------------------------------------------------------------------ a block behind a ship
+
+## A line is blocked while its ship is at sea: behind the ship it sails on and arrives, ahead of it it turns back.
+func test_small_rules_new_block_behind_a_ship(t) -> void:
+	for behind in [true, false]:
+		var what: String = "behind" if behind else "ahead"
+		var w = World.new(20261213, 2)
+		var rows: Array = B2._rows(w)
+		if rows.is_empty():
+			t.check(false, "a row of deep water")
+			return
+		var s = TR._mk(1)
+		s.world = w
+		var tr = B2._fleet(t, s, rows.slice(0, 1), 1)
+		while B2._sailing(tr).is_empty() and s.tick < 5000:
+			B2._run_ahead(s, tr, s.tick + 1)
+		var v: Dictionary = B2._sailing(tr)
+		if v.is_empty():
+			t.check(false, "a ship leaves")
+			return
+		var x0: int = rows[0][1]
+		while int(v.st) == Vessel.ST_SAILING and Vessel.tile_of(v, s.tick).x < x0 + 250 and s.tick < 20000:
+			B2._run_ahead(s, tr, s.tick + 1)
+		var l: Dictionary = tr.lines_of(0)[0]
+		var to := int(v.to)
+		var end := int(v.t1)
+		t.check(int(l.state) == Lines.ST_OK and int(v.wait) == 0, "%s: well under way on an open line" % what)
+		var x: int = x0 + (60 if behind else 900)
+		w.tile(x, rows[0][0])
+		w.set_tile(x, rows[0][0], Defs.Terrain.GRAVEL)
+		B2._run_ahead(s, tr, (s.tick / DT.RECHECK + 1) * DT.RECHECK)
+		t.check(int(l.state) == Lines.ST_BLOCKED, "%s: the block is seen" % what)
+		if not behind:
+			t.check(int(v.wait) == Lines.R_BLOCKED and int(v.to) != to, "ahead: the ship turns back")
+			continue
+		t.check(int(v.wait) == 0 and int(v.to) == to and int(v.t1) == end, "behind: the ship sails on (wait %d)" % int(v.wait))
+		B2._run_ahead(s, tr, end)
+		t.check(int(v.at) == to and int(v.st) != Vessel.ST_SAILING, "behind: and arrives (at %d, want %d)" % [int(v.at), to])

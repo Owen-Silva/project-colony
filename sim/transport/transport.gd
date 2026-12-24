@@ -1354,8 +1354,9 @@ func _block(_sim, l: Dictionary, rc: int, now: int) -> void:
 		version += 1
 	_arm_check(now)
 
-## Every RECHECK: lines with a vessel at sea or a block are validated again. A new block turns sailing vessels back
-## (finish to the next waypoint, then retrace to the port they left; cargo kept); a cleared block wakes the line.
+## Every RECHECK: lines with a vessel at sea or a block are validated again. A block turns back the sailing vessels whose
+## way ahead it closes (finish to the next waypoint, then retrace to the port they left; cargo kept), the others arrive; a
+## cleared block wakes the line.
 func _recheck(sim, now: int) -> void:
 	var busy := {}
 	for vid in vessels:
@@ -1390,7 +1391,7 @@ func _recheck(sim, now: int) -> void:
 		_block(sim, l, rc, now)
 		for vid in _sorted(vessels):
 			var v: Dictionary = vessels[vid]
-			if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0:
+			if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not _way_clear(sim, v, l, now):
 				_turn_back(v, l, rc, now)
 
 ## Is what is left of this vessel's way still open (the block lies behind it)? The leg it is on is read tile by tile as
