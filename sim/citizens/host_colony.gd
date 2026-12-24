@@ -1012,6 +1012,8 @@ func pub_staff_jobs() -> int:
 	for b in c.buildings:
 		if not _state_staffs(b) or not b.done:
 			continue
+		if b.kind == "quarry" and int(b.get("dry", 0)) != 0:   # left-fix: a worked-out quarry has no work, so nobody
+			continue                                          # is hired for it; its count stays for when it works again
 		var cap := Levels.crew_max(b)
 		if cap > 0:
 			_psj += int(held.get(int(b.id), cap))
