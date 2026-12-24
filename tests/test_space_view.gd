@@ -99,6 +99,52 @@ func test_pad_view_rocket(t) -> void:
 		"a pad taken down leaves nothing behind")
 	_drop(cv)
 
+## A fighter and a platform on the pad: their own picture and shadow, growing from the feet, and the pad shows the other one
+## at once when the kind changes.
+func test_pad_view_fighter_and_platform(t) -> void:
+	var s = Rig._town(0, false)
+	var b: Dictionary = Rig._pad(s)
+	var id := int(b.id)
+	var cv = _view(s)
+	for k in SpaceView.SHIPS.size():
+		var ship: Array = SpaceView.SHIPS[k]
+		var n: String = ship[0]
+		var size := Vector2i(SpaceView._tex[n].get_size())
+		t.check(SpaceView._made[n].o == Vector2i(size.x / 2, ship[2]), "%s: its foot is row %d" % [n, ship[2]])
+		t.check(SpaceView._tex.has(n + ".down") and SpaceView._tex.has(n + ".down.shadow"), "%s: a picture in the open too" % n)
+		if k == 0:
+			continue
+		t.check(size == Vector2i(int(ship[3]) * 2, ship[2]), "%s: the table has its size %s" % [n, size])
+		b["rk"] = {"s": 0, "n": 0, "k": k}
+		cv._update_building(b)
+		var r: Dictionary = cv.space_view._pads[id]
+		t.check(not r.rk.visible, "%s, 0%%: nothing stands yet" % n)
+		var last := 1000
+		for step in [1, 2, 3]:
+			b["rk"] = {"s": step, "n": 0, "k": k}
+			cv._update_building(b)
+			var top := int(r.rk.region_rect.position.y)
+			t.check(r.rk.visible and r.rk.get_meta("n") == n and r.rk.region_enabled and top < last,
+				"%s, %d%%: it grew (%s, top row %d)" % [n, Pad.built_pct(b), r.rk.get_meta("n"), top])
+			t.check(int(r.rk.offset.y) + int(r.rk.region_rect.size.y) == 0, "%s: its feet stay put" % n)
+			t.check(r.rs.visible and r.rs.get_meta("n") == n + ".shadow", "%s: its own shadow" % n)
+			t.check(not r.arms.visible, "%s: no arms, they are for the tall rocket" % n)
+			last = top
+		b["rk"] = {"s": 5, "n": 0, "k": k}
+		cv._update_building(b)
+		t.check(not r.rk.region_enabled and r.rk.texture == SpaceView._tex[n], "%s: whole" % n)
+		t.check(cv.space_view.mask.more[id].size() == 2, "%s: pad and ship may shine at night" % n)
+		t.check(not r.tall, "%s: too low to hide anybody" % n)
+	# The platform is ready there. Now a fighter that is just as ready, then a rocket.
+	var q: Dictionary = cv.space_view._pads[id]
+	for k in [1, 0]:
+		b["rk"] = {"s": 5, "n": 0, "k": k}
+		cv._update_building(b)
+		t.check(q.rk.get_meta("n") == SpaceView.SHIPS[k][0] and q.rs.get_meta("n") == SpaceView.SHIPS[k][0] + ".shadow",
+			"another kind, another picture: %s" % q.rk.get_meta("n"))
+	t.check(q.arms.visible and q.tall, "the rocket has its arms back")
+	_drop(cv)
+
 func test_pad_art_and_dock(t) -> void:
 	var art = Art.get_set()
 	for k in ["icon/launch_pad", "icon/rocket"]:

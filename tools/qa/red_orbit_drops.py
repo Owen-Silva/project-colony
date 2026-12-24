@@ -13,6 +13,8 @@ J = "test_orbit_joined"
 T = "test_orbit_drops"
 C = "test_orbit_craft"
 O = "test_orbit"
+VIEW, SHIP = "game/space_view.gd", "game/ship_view.gd"
+V, S = "test_space_view", "test_space_ship_view"
 # name, [(file, line, old line, how often)], test file, tests
 RULES = [
     ("a button builds its kind", [(SIM, 'cmd.get("on", true), cmd.get("kind", 0))', 'cmd.get("on", true))', 1)], J, ["joined_each_button_builds_its_kind"]),
@@ -107,6 +109,14 @@ RULES = [
     ("a refused shot costs a round", [(ORBIT, "\tvar no := refusal(u, pid, cmd)\n\tif no != \"\":\n\t\tFlights.tell(", "\tvar no := refusal(u, pid, cmd)\n\tif String(cmd.type) == \"orbit_fire\" and not u.fleet.ship(int(cmd.ship)).is_empty():\n\t\tu.fleet.ship(int(cmd.ship))[\"sh\"] = int(u.fleet.ship(int(cmd.ship)).get(\"sh\", 0)) + 1\n\tif no != \"\":\n\t\tFlights.tell(", 1)], O, ["orbit_no_shot_is_wasted"]),
     ("two shots at one place", [(ORBIT, "\treturn E_TWICE if u.orbit.marks.any(func(m): return MARKS.all(func(k): return k == \"foe\" or int(m[k]) == int(shot[k]))) else \"\"\n\nstatic func _shot(", "\treturn \"\"\n\nstatic func _shot(", 1)], O, ["orbit_no_shot_is_wasted"]),
     ("shoots first and stays safe", [(ORBIT, "elif not back and rel.protected(a, u.tick):", "elif false:", 1)], O, ["orbit_who_shoots_first_is_safe_no_more"]),
+    ("the pad does not see the kind change", [(VIEW, "\treturn 10000 * Pad.kind_of(b) + 1000 *", "\treturn 1000 *", 1)], V, ["pad_view_fighter_and_platform"]),
+    ("every kind is a rocket on the pad", [(VIEW, "\t\t\t_show(r.rk, ship[0])\n", "\t\t\t_show(r.rk, \"rocket\")\n", 1)], V, ["pad_view_fighter_and_platform"]),
+    ("a small ship grows as tall as the rocket", [(VIEW, "\treturn 0 if p >= 100 else ship[2] - (ship[2] - ship[1]) * p / 100", "\treturn 0 if p >= 100 else FOOT_ROW - (FOOT_ROW - NOSE_ROW) * p / 100", 1)], V, ["pad_view_fighter_and_platform"]),
+    ("every kind flies as a rocket", [(SHIP, "\tvar pic: String = ship_of(row)[0] + ", "\tvar pic: String = \"rocket\" + ", 1)], S, ["ship_view_each_kind_goes_up", "ship_view_each_kind_in_the_open"]),
+    ("three flames under one engine", [(SHIP, " if ship_of(r.row)[0] == \"rocket\" else ONE_FLAME", "", 1)], S, ["ship_view_each_kind_goes_up"]),
+    ("up into orbit over my planet looks like a landing", [(SHIP, " and not up.has(id):", ":", 1)], S, ["ship_view_orbit_is_not_the_ground"]),
+    ("out of orbit looks like a launch", [(SHIP, "\t\t\t_from.erase(id)              # it", "\t\t\tpass              # it", 1)], S, ["ship_view_orbit_is_not_the_ground"]),
+    ("the rocket's place to press for all", [(SHIP, "var body := Rect2(-40, -200, 80, 212) if ship[0] == \"rocket\" else Rect2(-ship[3], -ship[2], ship[3] * 2, ship[2] + 12)", "var body := Rect2(-40, -200, 80, 212)", 1)], S, ["ship_view_each_kind_in_the_open"]),
 ]
 
 

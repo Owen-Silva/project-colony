@@ -9,11 +9,14 @@ const SpaceArt = preload("res://game/art/space_art.gd")
 const KeyMask = preload("res://game/key_mask.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const Defs = preload("res://sim/defs.gd")
+const OrbitArt = preload("res://ui/orbit_art.gd")
 
 const STAGES := ["pad.b1", "pad.b2", "pad.b3", "pad"]      # the building site in three steps, then the finished pad
 const NOSE_ROW := 10                                       # the rocket picture's rows from nose to feet
 const FOOT_ROW := 214
 const SHOES := 60                                          # px right of the rocket's middle its lowest shadow reaches
+## A ship on the pad by its kind (Ships.Kind): its picture, the rows from nose to feet, how far right its shadow starts.
+const SHIPS := [["rocket", NOSE_ROW, FOOT_ROW, SHOES], ["fighter", 0, 88, 22], ["platform", 0, 80, 68]]
 
 static var _made := {}            # name -> {"im": Image, "o": origin, "st": key mask stamps}: written by the worker
 static var _task := -1            # the worker's task while it runs
@@ -82,7 +85,48 @@ static func _draw_all() -> void:
 		var sh := SpaceArt.make_shadow(n)
 		(sh.im as Image).generate_mipmaps()
 		out[n + ".shadow"] = {"im": sh.im, "o": sh.o, "st": {}}
+	for k in range(1, SHIPS.size()):
+		_draw_craft(out, SHIPS[k][0])
 	_made = out
+
+## Fighter and platform: their own pictures from the orbit screen, four times as big. "<name>" stands on a pad,
+## "<name>.down" in the open or flies: only the place their lit windows count from differs.
+static func _draw_craft(out: Dictionary, n: String) -> void:
+	var im := OrbitArt._map_image(OrbitArt._inks(), n + ".own")
+	im = im.get_region(im.get_used_rect())
+	if n == "fighter":
+		im.rotate_90(COUNTERCLOCKWISE)                       # nose up: it stands on its tail
+	im = _twice(_twice(im))
+	var o := Vector2i(im.get_width() / 2, im.get_height())
+	var sh := Image.create_empty(o.x * 2 + o.y * 3 / 10 + 12, o.y + o.y / 10 + 12, false, Image.FORMAT_RGBA8)
+	SpaceArt._sh_solid(sh, im, o, 1, 0.34, 9.0, 6)
+	var on_pad := KeyMask.stamps(im, o - SpaceArt.ROCKET_ON_PAD)
+	var alone := KeyMask.stamps(im, o)
+	im.generate_mipmaps()
+	sh.generate_mipmaps()
+	out[n] = {"im": im, "o": o, "st": on_pad}
+	out[n + ".down"] = {"im": im, "o": o, "st": alone}
+	for s: String in [n, n + ".down"]:
+		out[s + ".shadow"] = {"im": sh, "o": o, "st": {}}
+
+## A picture twice as big with its slanting edges kept clean (Scale2x): no new colours, so lit windows stay lit.
+static func _twice(im: Image) -> Image:
+	var w := im.get_width()
+	var h := im.get_height()
+	var out := Image.create_empty(w * 2, h * 2, false, Image.FORMAT_RGBA8)
+	for y in h:
+		for x in w:
+			var c := im.get_pixel(x, y)
+			var up := im.get_pixel(x, maxi(y - 1, 0))
+			var dn := im.get_pixel(x, mini(y + 1, h - 1))
+			var le := im.get_pixel(maxi(x - 1, 0), y)
+			var ri := im.get_pixel(mini(x + 1, w - 1), y)
+			var edge := up != dn and le != ri
+			out.set_pixel(x * 2, y * 2, le if edge and le == up else c)
+			out.set_pixel(x * 2 + 1, y * 2, ri if edge and ri == up else c)
+			out.set_pixel(x * 2, y * 2 + 1, le if edge and le == dn else c)
+			out.set_pixel(x * 2 + 1, y * 2 + 1, ri if edge and ri == dn else c)
+	return out
 
 static func _sprite(n: String, at := Vector2.ZERO) -> Sprite2D:
 	var s := Sprite2D.new()
@@ -113,11 +157,11 @@ func made(b: Dictionary, e: Dictionary, ysort: Node, shadows: Node) -> void:
 	shadows.add_child(e.sh)
 	_pads[int(b.id)] = {"s": e.s, "sh": e.sh, "rs": null, "rk": null, "arms": null, "fuel": null, "look": -1}
 
-## What pad b looks like, in one number: the site's step, or the rocket's state and how much of it stands.
+## What pad b looks like, in one number: the site's step, or the ship's kind, its state and how much of it stands.
 static func look_of(b: Dictionary) -> int:
 	if not b.done:
 		return clampi(int(b.progress) * 3 / maxi(1, Defs.build_of(b) * 100), 0, 2)
-	return 1000 * (1 + Pad.state(b)) + (Pad.built_pct(b) if b.has("rk") else 0)
+	return 10000 * Pad.kind_of(b) + 1000 * (1 + Pad.state(b)) + (Pad.built_pct(b) if b.has("rk") else 0)
 
 func track(b: Dictionary) -> void:
 	var r = _pads.get(int(b.id))
@@ -144,15 +188,19 @@ func track(b: Dictionary) -> void:
 		r.fuel = f
 		for k in ["rs", "rk", "arms", "fuel"]:
 			r.s.add_child(r[k])
+	var ship: Array = SHIPS[Pad.kind_of(b)]
 	if r.rk != null:
 		var top := _top_row(b)
-		r.rk.visible = st != Pad.EMPTY and top < FOOT_ROW
+		if st != Pad.EMPTY:
+			_show(r.rk, ship[0])
+			_show(r.rs, ship[0] + ".shadow")
+		r.rk.visible = st != Pad.EMPTY and top < ship[2]
 		r.rs.visible = r.rk.visible
-		r.arms.visible = st != Pad.EMPTY
+		r.arms.visible = st != Pad.EMPTY and ship[0] == "rocket"      # the tower's arms reach for a tall hull only
 		r.fuel.visible = st == Pad.FILLING
 		if r.rk.visible:
-			_cut(r, top)
-	_night(int(b.id), r, look, st, _top_row(b))
+			_cut(r, ship, top)
+	_night(int(b.id), r, look, st, ship[0], _top_row(b))
 	r.tall = r.rk != null and r.rk.visible and top_of(r) < -TALL_PX
 
 const TALL_PX := 208                 # art this high over the pad's foot (48 px over its back edge) hides people behind it
@@ -192,26 +240,29 @@ func tall_in(out: Dictionary, fade) -> void:
 static func entry(s: Sprite2D, box: Rect2) -> Dictionary:
 	return {"s": s, "key": "", "box": box, "gbox": Rect2(), "cut": null, "oy": 0, "tall": 0, "sc": null, "whole": true}
 
-## The first row of the rocket's picture that is built: it grows from its feet up.
+## The first row of the ship's picture that is built: it grows from its feet up.
 static func _top_row(b: Dictionary) -> int:
 	var p := Pad.built_pct(b) if b.has("rk") else 0
-	return 0 if p >= 100 else FOOT_ROW - (FOOT_ROW - NOSE_ROW) * p / 100
+	var ship: Array = SHIPS[Pad.kind_of(b)]
+	return 0 if p >= 100 else ship[2] - (ship[2] - ship[1]) * p / 100
 
-func _cut(r: Dictionary, top: int) -> void:
-	var o := Vector2(_made["rocket"].o)
+func _cut(r: Dictionary, ship: Array, top: int) -> void:
+	var o := Vector2(_made[ship[0]].o)
 	r.rk.region_enabled = top > 0
 	r.rk.region_rect = Rect2(0, top, r.rk.texture.get_width(), r.rk.texture.get_height() - top)
 	r.rk.offset = Vector2(-o.x, top - o.y)
 	r.rs.region_enabled = top > 0       # its shadow falls to the right: 3 px for every 10 px of height
-	r.rs.region_rect = Rect2(0, 0, minf(o.x + SHOES + (FOOT_ROW - top) * 0.3, r.rs.texture.get_width()), r.rs.texture.get_height())
+	r.rs.region_rect = Rect2(0, 0, minf(o.x + ship[3] + (ship[2] - top) * 0.3, r.rs.texture.get_width()), r.rs.texture.get_height())
 
-## The night: which pixels of pad and rocket may shine, and the lamps' pools of light. The main lamp comes first.
-func _night(id: int, r: Dictionary, look: int, st: int, top: int) -> void:
-	var foot_row := SpaceArt.ROCKET_O.y - SpaceArt.ROCKET_ON_PAD.y
+## The night: which pixels of pad and ship may shine, and the lamps' pools of light. The main lamp comes first. The two
+## small ships stand in the light of the pad's own lamp, the rocket is too tall for it and has one more.
+func _night(id: int, r: Dictionary, look: int, st: int, ship: String, top: int) -> void:
+	var foot_row: int = _made[ship].o.y - SpaceArt.ROCKET_ON_PAD.y
 	var on: Array = [_lit(r.s, STAGES[look] if look < 1000 else "pad", null)]
 	if st != Pad.EMPTY:
-		on.append(_lit(r.s, "rocket", null if top == 0 else top - foot_row))
-		on.append(_lit(r.s, "pad.arms", null))
+		on.append(_lit(r.s, ship, null if top == 0 else top - foot_row))
+		if ship == "rocket":
+			on.append(_lit(r.s, "pad.arms", null))
 	mask.more[id] = on
 	mask.dirty = true
 	var key := "space:%d" % id
@@ -219,7 +270,7 @@ func _night(id: int, r: Dictionary, look: int, st: int, top: int) -> void:
 		ports.erase(key)
 		return
 	var lamps: Array = []
-	if st != Pad.EMPTY and top == 0:
+	if st != Pad.EMPTY and top == 0 and ship == "rocket":
 		for l: Array in SpaceArt.lights("rocket"):
 			lamps.append([r.s, Vector2(l[0] + SpaceArt.ROCKET_ON_PAD), l[1], l[2]])
 	var pl := SpaceArt.lights("pad")
