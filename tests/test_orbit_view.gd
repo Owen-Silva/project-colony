@@ -11,6 +11,10 @@ const SpaceMap = preload("res://ui/space_map.gd")
 const Town = preload("res://tests/test_space_orders_ui.gd")
 const Frame = preload("res://tests/test_orbit_frame.gd")
 const Fly = preload("res://tests/test_space_flights.gd")
+const MeView = preload("res://game/me_view.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Defs = preload("res://sim/defs.gd")
 
 const NO := "The stand-in says no."
 
@@ -193,6 +197,27 @@ func scene_test_orbit_view_keeps_secrets(t) -> void:
 		t_.check(words.contains("Night Owl") and words.contains("Fighter") and words.contains("1,200 of 2,400"), "he is there: %s" % words)
 		for bad in ["77", "goods", "soldier", "people", "hero"]:
 			t_.check(not words.contains(bad), "nothing about '%s': %s" % [bad, words]))
+
+## His guns against ships: only the ones on ground I have seen.
+func scene_test_orbit_view_guns(t) -> void:
+	_with(t, "orbit_guns/", func(t_, g):
+		var s = g.m.sim
+		var c = s.player(1).colony
+		var ex = MeView.explore(s, 0)
+		var at := Vector2i(-1, -1)
+		for x in range(0, Defs.WORLD_W, 40):
+			if at.x < 0 and not ex.is_explored(x, c.home.y):
+				at = Vector2i(x, c.home.y)
+		t_.check(at.x >= 0, "setup: ground I have not seen")
+		t_.check(c.walls.place(at.x, at.y, "aa_gun", AD.player_faction(1), 1) == "", "setup: a gun of his")
+		g.o.body = g.u.HOME
+		t_.check(g.o._guns_of(1, false) == "", "not seen: '%s'" % g.o._guns_of(1, false))
+		g.o._guns.clear()                       # it looks once a second
+		t_.check(g.o._guns_of(1, true) == "1 AA gun", "his own list: '%s'" % g.o._guns_of(1, true))
+		ex.reveal_disc(s.world, at.x, at.y, 3)
+		g.o._guns.clear()
+		t_.check(g.o._guns_of(1, false) == "1 AA gun", "seen: '%s'" % g.o._guns_of(1, false))
+		t_.check(g.o._guns_of(0, true) == "", "it is not mine"))
 
 func scene_test_orbit_view_only_looks(t) -> void:
 	_with(t, "orbit_looks/", func(t_, g):

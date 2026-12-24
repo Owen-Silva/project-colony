@@ -750,21 +750,23 @@ func _fill_foe() -> void:
 		var guns := _guns_of(_foe, false)
 		_write(_ground, guns if guns != "" else "No guns against ships seen yet.")
 
-## "2 sky launchers, 1 AA gun": his guns against what is in the air, on ground I have seen (mine: all).
+## "2 sky launchers, 1 AA gun": his guns against what is in the air, on ground I have seen (mine: all). They stand in
+## the walls layer of his own town.
 func _guns_of(pid: int, all: bool) -> String:
 	var key := [body, pid, uni.tick / TICKS_S]
 	if _guns.has(pid) and _guns[pid][0] == key:
 		return _guns[pid][1]
 	var out: Array = []
 	var s = uni.bodies.get(body)
-	if s != null and s.army != null and s.army.walls != null:
-		var w = s.army.walls
+	var p = s.player(pid) if s != null else null
+	if p != null and p.colony != null and p.colony.walls != null:
+		var w = p.colony.walls
 		var ex = null if all else MeView.explore(s, me)
 		for d in [["sky_launcher", "sky launcher"], ["aa_gun", "AA gun"], ["radar_post", "radar post"]]:
 			var kind: int = Walls.kind_id(d[0])
 			var n := 0
 			for i in (w.n if kind >= 0 else 0):
-				if w.kind[i] == kind and w.pid[i] == pid and (all or (ex != null and ex.is_explored(w.key[i] % Defs.WORLD_W, w.key[i] / Defs.WORLD_W))):
+				if w.kind[i] == kind and (all or (ex != null and ex.is_explored(w.key[i] % Defs.WORLD_W, w.key[i] / Defs.WORLD_W))):
 					n += 1
 			if n > 0:
 				out.append(count(n, d[1]))
