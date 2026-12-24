@@ -166,6 +166,8 @@ func _home_from_sea() -> void:
 	var was: Array = ports.map(func(p): return p.berth)
 	var us: Array = []
 	var no := {}
+	var bound = s.army.sim
+	s.army.sim = s                   # as Sim._apply does around a ship order: the army reads the ports through it
 	for k in 24:
 		var b := _shore(far + Vector2i(120 * (k - 8), 90 * (k % 7 - 3)), 40 + 20 * (k % 5))
 		if b.x < 0:
@@ -183,6 +185,7 @@ func _home_from_sea() -> void:
 	else:
 		_say("return_to_base_planned", us)
 		print("ORDERCOST   answers: %s" % no)
+	s.army.sim = bound
 	for i in ports.size():
 		ports[i].berth = was[i]
 
