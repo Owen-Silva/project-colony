@@ -127,7 +127,7 @@ func poll() -> void:
 	if lost > 0:
 		main.hud.notice("Bandits robbed your stores!", "They took %d goods. Soldiers near home can stop the next raid." % lost)
 	if hot != "":                             # last: the fire is the one to act on now
-		main.hud.notice(hot, "Free people run to put it out. A well close by helps.")
+		main.hud.notice(hot, "Free people run to put it out. A well helps.")
 
 func _deliver(items: Array) -> void:
 	if items.is_empty():
