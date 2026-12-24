@@ -6,7 +6,7 @@ extends SceneTree
 ##   - Until Logistics and the first part he is the stage 3 player of tests/test_stage3_pacing.gd, unchanged.
 ##   - From then on he is TownPlayer here: Town Hall, charter, the late research, the works, and with Brickmaking known he
 ##     orders one public building after the other to --raise, whatever is in the store.
-## Lines: MS = a milestone, T S N Q E F = rows every --trace minutes, STUCK = nothing new for --stuck minutes, LV = the
+## Lines: MS = a milestone, T D S N Q E F = rows every --trace minutes, STUCK = nothing new for --stuck minutes, LV = the
 ## finished levels at the end. HASH = the state at the end. It also runs in a v0.3.0 tree (copy it there), to compare.
 ## The last line is judged:  TOWN3 seed=1 end=.. day=.. lv3=.. ms=[..] OK|BAD     (OK = a public level 3 or higher stands)
 ## Every run ends: at --days game days, --wall real seconds, or 2 MB of its own lines.
@@ -71,6 +71,7 @@ class TownPlayer extends S3.S3Player:
 	var broke := 0               # companies gone bankrupt since the charter
 	var broke_st := {}           # company -> true while it is being wound up
 	var trace_min := 60
+	var died_of := {}            # cause -> how many
 	var stuck_min := 40
 	var ms := {}                 # milestone -> tick
 	var ms_rows: Array = []
@@ -151,13 +152,16 @@ class TownPlayer extends S3.S3Player:
 			_foundings()
 			deaths += maxi(0, pop0 - int(s.colony.population()))
 			_note()
-			if t % 64 == 0:
-				_hear()
+			_hear()
 		return "days"
 
+	## Each step: the colony keeps its last 20 messages only. Every death is one of them, with its cause.
 	func _hear() -> void:
 		for e in s.events:
 			var line := str(e).left(110)
+			if line.begins_with("A colonist died ("):
+				var why := line.get_slice("(", 1).get_slice(")", 0)
+				died_of[why] = int(died_of.get(why, 0)) + 1
 			if not recent.has(line):
 				recent.append(line)
 		while recent.size() > 10:
@@ -262,6 +266,11 @@ class TownPlayer extends S3.S3Player:
 		say("T seed=%d %s real=%ds people=%d dead=%d crew=%s/%s hunger=%d tech=%s want[%s] %s" % [seed_v,
 			clock4(s.tick), Time.get_ticks_msec() / 1000, c.population(), deaths, cr.get("hired", "?"), cr.get("slots", "?"), c.hunger,
 			c.tech.current, wish_now, _stock_line()])
+		var told := 0
+		for why: String in died_of:
+			told += int(died_of[why])
+		say("D seed=%d %s people=%d born=%d gone=%d left=%d died=%s" % [seed_v, clock4(s.tick), c.population(),
+			c.families.births_total if c.families != null else -1, deaths, deaths - told, str(died_of)])
 		_site_row()
 		_maker_rows()
 		_town_rows()
