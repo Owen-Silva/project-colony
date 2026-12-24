@@ -300,16 +300,20 @@ func test_routes_broken_orders(t) -> void:
 	wrong.append(_rt(0, [[R.LOGS, 40, 0]]))
 	wrong.append(_rt(99999, [[R.LOGS, 40, 0]]))
 	wrong.append(_rt(pad, [[R.LOGS, 40, 0]], [], 0, 1, 99999))
-	for v in wrong:
-		F._do(u, {"type": "space_route", "ship": 0, "pad": pad, "route": v})
+	var cmds: Array = wrong.map(func(v): return {"type": "space_route", "ship": 0, "pad": pad, "route": v})
 	for v in [null, "x", -3, 0.5, 1 << 40, [], {}, 99]:
-		F._do(u, {"type": "space_route", "ship": v, "pad": 0, "route": fine})
-		F._do(u, {"type": "space_route", "ship": 0, "pad": v, "route": fine})
-	F._do(u, {"type": "space_route"})
-	F._do(u, Commands.space_route(0, 0, pad, {}))
+		cmds.append({"type": "space_route", "ship": v, "pad": 0, "route": fine})
+		cmds.append({"type": "space_route", "ship": 0, "pad": v, "route": fine})
+	cmds.append({"type": "space_route"})
+	cmds.append(Commands.space_route(0, 0, pad, {}))
+	for cmd: Dictionary in cmds:                 # looked at one by one: an order that clears would hide the ones before it
+		F._do(u, cmd)
+		t.check(u.fleet.rows.is_empty(), "taken: %s" % [cmd])
+		while not u.fleet.rows.is_empty():
+			u.fleet.drop(int(u.fleet.rows[0].id))
 	F._do(u, Commands.space_route(0, 0, pad, fine), 1)
 	F._do(u, Commands.space_route(0, 0, pad, fine), 0, g[2])
-	t.check(u.fleet.rows.is_empty(), "none was taken: %s" % [u.fleet.rows])
+	t.check(u.fleet.rows.is_empty(), "nor from Sam, nor for a pad over there: %s" % [u.fleet.rows])
 	u.home.events.clear()
 	F._do(u, {"type": "space_route", "ship": 0.0, "pad": float(pad), "route": {"a": float(pad), "b": 0.0, "out": [[0.0, 40.0, 0.0]], "back": [], "days": 0.0, "on": 1.0}})
 	t.check(u.fleet.rows.size() == 1, "whole numbers off the wire are fine")
