@@ -218,18 +218,28 @@ func scene_test_n3_site_title_breaks_between_words(t) -> void:
 			continue
 		var b: Dictionary = col.building(id)
 		m.select_building(id)
-		for done in [false, true]:
-			b.done = done
+		# A company's site has no Cancel button, which is the widest part of the card elsewhere: there the title is cut.
+		for own: String in ["site", "company site", "company site, narrowest", "done"]:
+			b.done = own == "done"
+			if own.begins_with("company"):
+				b["eo"] = 7
+			else:
+				b.erase("eo")
 			for i in 4:
 				m.hud_colony.refresh(m.sim, id)
 				Rig.settle(m)
 				_lay(m.hud_colony.root)
 			var l: Label = m.hud_colony._title
-			t.check(l.is_visible_in_tree() and l.text != "" and l.text.contains("construction site") != done, "%s: the title '%s'" % [vp, l.text])
+			if own.ends_with("narrowest"):                 # _place_panel goes down to this width beside the bottom bar
+				var pan: Control = m.hud_colony.panel
+				pan.size = Vector2(pan.get_combined_minimum_size().x, pan.size.y)
+				Rig._sort(pan)
+			t.check(m.hud_colony._cancel.visible == (own == "site"), "%s, %s: Cancel shows %s" % [vp, own, m.hud_colony._cancel.visible])
+			t.check(l.is_visible_in_tree() and l.text != "" and l.text.contains("construction site") != b.done, "%s, %s: the title '%s'" % [vp, own, l.text])
 			var f: Font = l.get_theme_font(&"font")
 			for word in l.text.split(" ", false):
 				var need := f.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
-				t.check(need <= l.size.x + 0.5, "%s: '%s' needs %d px, the title has %d" % [vp, word, need, l.size.x])
+				t.check(need <= l.size.x + 0.5, "%s, %s: '%s' needs %d px, the title has %d" % [vp, own, word, need, l.size.x])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
