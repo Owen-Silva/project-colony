@@ -757,7 +757,7 @@ func _break(sim, d: Dictionary, i: int, why: String) -> void:
 	if peace and not at_peace(cid, pid) and truce.erase(cid * 8 + pid) and int(w[WAR]) == 0:
 		w[GRUDGE] = maxi(int(w[GRUDGE]), WAR_AT)
 		w[WARN] = int(sim.tick)
-		_tell(sim, cid, pid, "The peace is over. %s warns you: make it right within a day, or it is war." % nm)
+		_tell(sim, cid, pid, "The peace is over. %s warns you: sign peace within a day, or it is war." % nm)
 	_act_on_grudge(sim, cid, pid, w)
 
 ## Duty, embargo, cancelled agreements: what a grudge makes a civ do. News only when something changes.
@@ -900,7 +900,7 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 			_tell(sim, cid, pid, "%s declared war on you. You broke your word to them." % nm)
 	elif int(w[GRUDGE]) >= WAR_AT and int(w[ST]) <= WAR_STANDING and not calm and not decl.has(cid * 8 + pid):
 		w[WARN] = t
-		_tell(sim, cid, pid, "%s warns you: make it right within a day, or it is war." % nm)
+		_tell(sim, cid, pid, "%s warns you: sign peace within a day, or it is war." % nm)
 	if int(w[WAR]) == 1 and sim.civ_war != null:
 		var tired: int = sim.civ_war.war_day(cid, pid)
 		if tired >= WEARY_ASKS and t - int(w[IDEA]) >= PEACE_AGAIN_DAYS * DAY and open_paper(cid, pid).is_empty():

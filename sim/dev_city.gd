@@ -9,8 +9,8 @@ extends RefCounted
 ## takes work again. Same seed = same city (no RNG of its own; placement scans in a fixed order).
 ##
 ## Population: the economy counts Colony.ECON_SCALE (5) citizens per colonist, so the exchange's 1,500-citizen bar
-## is met by ~300 colonists; FAMILIES builds 420 (2,100 citizens) so the econ's own migration kept it over the bar
-## (8 seeds of 8 tried).
+## is met by ~300 colonists; FAMILIES builds 420 (2,100 citizens), and the quick history makes up the citizens who leave
+## until the exchange opens (_refill), so no seed falls under the bar first.
 
 const Defs = preload("res://sim/defs.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
@@ -20,8 +20,7 @@ const Families = preload("res://sim/families.gd")
 
 const START_CITY := "city"
 const FAMILIES := 120                # x the pattern below = 420 colonists = 2,100 econ citizens (the ~2,000 reference
-                                     # town; 96 families = 1,680 opened the exchange on 3 seeds of 8: the econ's own
-                                     # migration took it under 1,500 first. 120 opened on 8 of 8, econ day 27-111)
+                                     # town, well over the exchange's 1,500)
 const FAMILY_PATTERN := [[2, 1, 0], [2, 2, 0], [3, 1, 1], [2, 0, 0], [2, 1, 1], [3, 0, 0]]   # adults, children, elders
 const STONE_HOUSE_EVERY := 6         # one family in six lives in a stone house, the rest in houses
 const SHELTERS := 2                  # spare beds (and the kind is built)
@@ -208,6 +207,7 @@ static func setup_new(sim, families: int = FAMILIES, run_econ: bool = true) -> D
 ## valid, is called with (econ, day) after every econ day. Returns {"open_day": d or -1, "days": days run}.
 static func run_to_open(sim, each_day: Callable = Callable(), max_days: int = OPEN_MAX_DAYS) -> Dictionary:
 	var e = sim.colony.econ
+	var full: int = e.households.pop_total()
 	var open_day := -1
 	var days := 0
 	while days < max_days:
@@ -220,7 +220,22 @@ static func run_to_open(sim, each_day: Callable = Callable(), max_days: int = OP
 			open_day = days
 		if open_day >= 0 and days - open_day >= AFTER_OPEN_DAYS:
 			break
+		if open_day < 0 and days % DE.QUARTER_DAYS == 0:
+			_refill(e.households, full)
 	return {"open_day": open_day, "days": days}
+
+## The quick history runs only the economy's hours, so nobody is born and nobody settles as in a town that is lived in,
+## while the economy's own leavers still go. A city whose people were out of work for a while kept shrinking: seed 4243
+## went from 2,080 citizens to under the exchange's 1,500 and never opened. So at the end of each quarter, until the
+## exchange opens, the lost ones are made up, by the same way the host's settlers arrive. `host_pop` stays the host's own
+## count, or the next day's sync would send them off again.
+static func _refill(hh, full: int) -> void:
+	var lost: int = full - hh.pop_total()
+	if lost <= 0 or hh.host_pop < 0:
+		return
+	var seen: int = hh.host_pop
+	hh.host_sync(seen + lost, hh.beds)
+	hh.host_pop = seen
 
 ## After the econ years the state office has sold the stock above its charter reserve (2 per colonist) into the
 ## market and the rest went to public services, so the city would land with no logs, stone or planks and under a

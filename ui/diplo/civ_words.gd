@@ -6,6 +6,7 @@ const Defs = preload("res://sim/defs.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const Trade = preload("res://sim/trade.gd")
 const Contract = preload("res://ui/contract.gd")
+const TownFight = preload("res://sim/civs/town_fight.gd")
 
 const TEMPER_TEXT := {
 	"easygoing": "Easygoing: they take a broken promise less hard than others.",
@@ -121,12 +122,16 @@ static func war_text(sim, me: int, cid: int) -> String:
 			int(h.soldiers), want + " " if want != "" else "", Contract.game_span(maxi(1, int(ask.at) - int(sim.tick))),
 			(" They come by sea and mean to land %s." % sim.civ_war.sea.where(cid, Vector2i(int(h.target[0]), int(h.target[1])))) if h.has("sea") else ""]
 	if bool(s.war):
-		return "%s is at war with you. It ends when you both sign peace, or once their anger has cooled." % nm
+		return "%s is at war with you. It ends when you both sign peace, or once their anger has cooled. %s" % [nm, take_text()]
 	if int(s.war_in) > 0:
 		return "%s warned you: war starts in %s. Why: you broke your word to them. Signing peace before then stops it." % [nm, Contract.game_span(int(s.war_in))]
 	if int(s.war_mine) > 0:
 		return "You declared war on %s. It starts in %s. Signing peace before then stops it." % [nm, Contract.game_span(int(s.war_mine))]
 	return ""
+
+## How a town falls (sim/civs/town_fight.gd), in real time at normal speed.
+static func take_text() -> String:
+	return "To take one of their towns, hold its plaza with your soldiers for %d seconds while no defender is near." % (TownFight.HOLD_TICKS / Defs.TICK_RATE)
 
 const COST_ROWS := 4
 

@@ -620,7 +620,7 @@ func refresh(sim) -> void:
 	if status.tooltip_text != tip:
 		status.tooltip_text = tip
 	var show := hovered if hovered != "" else cur
-	detail.text = describe(tech, show, _cit_on) if show != "" else "Pick a card to see what it unlocks. Research huts turn planks and cloth into points."
+	detail.text = describe(tech, show, _cit_on) if show != "" else "Pick a card to see what it unlocks. Research huts turn planks into points. Cloth makes it faster."
 	stop_btn.disabled = cur == ""
 	clear_btn.disabled = tech.queue.is_empty()
 	var all_done: bool = done_n == cards.size()   # polish-1210b: nothing left to research or queue: no Stop / Clear

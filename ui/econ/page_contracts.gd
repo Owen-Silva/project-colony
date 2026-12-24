@@ -459,7 +459,7 @@ func _active_block(it: Dictionary) -> void:
 		var lt := EUI.label(h1, " LATE")
 		lt.add_theme_color_override(&"font_color", EUI.BAD)
 		lt.mouse_filter = Control.MOUSE_FILTER_PASS
-		lt.tooltip_text = "Past the deadline: 1% of the price a day in fees (up to 20%); 3 days late and it is re-tendered."
+		lt.tooltip_text = "Past the deadline: 1% of the price a day in fees; 3 days late and it is re-tendered."
 	var h2 := EUI.hbox(list, 4)
 	EUI.cell(h2, "", 6)
 	var done := int(it.get("delivered", 0))

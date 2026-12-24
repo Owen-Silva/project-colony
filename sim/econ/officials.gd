@@ -275,8 +275,8 @@ func _salary_for(skill: int) -> int:
 ## polish-1210b: a role that is not in the game yet, in a player's words (never "stage N"): the army roles (stage 5)
 ## as the 8 Army slot says it (ui MenuRegistry.HINT_ARMY), anything later as "a later update". One wording for the
 ## hire refusal below and the Officials page (ui/econ/page_officials.gd). Text only: no state, no RNG.
-static func later_words(role: int) -> String:
-	return "Arrives with the army update" if int(DE.ROLES[role].get("stage", 4)) == 5 else "Arrives in a later update"
+static func later_words(_role: int) -> String:
+	return "Arrives in a later update"
 
 ## "" when the role can be filled now, else why not.
 func _hire_block(role: int) -> String:

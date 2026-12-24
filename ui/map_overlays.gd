@@ -119,6 +119,7 @@ func _init() -> void:
 	inspector = WallInspector.new()
 	add_child(inspector)
 	inspector.command.connect(func(c: Dictionary): command.emit(c))
+	inspector.squads_of = func(): return chips.selected if chips != null else PackedInt32Array()
 	panel = ArmyMapPanel.new()
 	panel.ov = self
 	add_child(panel)
@@ -274,7 +275,14 @@ func _my_wall_at(sp: Vector2) -> bool:
 	if not main.map_view.can_place():
 		return false
 	var p := _tile_of(to_tile(sp))
-	return not inspector.info(sim, me, p.x, p.y).is_empty()
+	return int(inspector.info(sim, me, p.x, p.y).get("kind", -1)) >= 0   # a trap under a soldier: the soldier wins
+
+## v030-clicks: my watchtower or bunker is under `sp`. A picked squad stays picked on that click, to go into it.
+func _my_tower_at(sp: Vector2) -> bool:
+	if _in_map() and not main.map_view.can_place():
+		return false
+	var p := _tile_of(to_tile(sp))
+	return int(inspector.info(sim, me, p.x, p.y).get("slots", 0)) > 0
 
 ## Map: the selected squad whose drawn ring (its line, not the hole) is under `sp`, or -1.
 func _ring_at(sp: Vector2) -> int:
@@ -340,6 +348,8 @@ func _mouse_input(e: InputEvent) -> bool:
 		if sq >= 0:
 			chips.pick(sq, b.shift_pressed)
 			return true
+		if chips.has_selection() and not b.shift_pressed and _my_tower_at(b.position):
+			return inspect_at(b.position)
 		_box_start(b)
 		if chips.has_selection() and not b.shift_pressed:
 			chips.clear()   # a click on anything else drops the squads (the click then does what it did before)

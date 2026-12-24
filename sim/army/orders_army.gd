@@ -277,7 +277,7 @@ func apply_order(army, cmd: Dictionary, by: int) -> String:
 			# swimmers cross rivers and narrow lakes only: no plan with more open water than SWIM_RUN_MAX tiles in a row
 			var c := _centre(army, sq)
 			if c.x >= 0 and army.los.max_water_run(c.x / SUB, c.y / SUB, x, y, Defs.SWIM_RUN_MAX) > Defs.SWIM_RUN_MAX:
-				return "too much water to swim (bridges come later)"
+				return "too much water to swim (build a bridge)"
 	var gap := 0
 	if MULTI_SPREAD and _ids.size() > 1 and x >= 0 and kind != Kind.PATROL and not one_point:
 		for sq in _ids:
