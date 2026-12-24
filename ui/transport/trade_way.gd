@@ -19,6 +19,7 @@ const Lines = preload("res://sim/transport/lines.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
 
 const STEP_US := 3000             # a step stops at the first piece of work past this (under 4 ms a frame)
+const CHECK_US := 2000            # the same for following a known way: one piece of it can take over 1 ms
 const FINDING := 0
 const OK := 1
 const BAD := 2
@@ -380,7 +381,7 @@ func step(budget: int = STEP_US) -> bool:
 		var done := true
 		if _ver_of(_check._w) != _known_ver:                # the water changed under it: whoever asks again starts anew
 			_check = null
-		elif _check.step(budget):
+		elif _check.step(mini(budget, CHECK_US)):
 			_known[_check.pts] = _check.rc
 			_check = null
 		else:

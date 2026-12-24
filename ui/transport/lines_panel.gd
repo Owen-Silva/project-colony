@@ -627,7 +627,7 @@ func _process(_dt: float) -> void:
 		_plan.step(PLAN_USEC)
 		if _plan.done:
 			_restate()
-	elif _plan != null and _check != null and _check_of == _plan and not _check_done and _check.step(PLAN_USEC):
+	elif _plan != null and _check != null and _check_of == _plan and not _check_done and _check.step(TradeWay.CHECK_US):
 		_check_done = true
 		_check_ver = TradeWay._ver_of(sim.world)      # water changed meanwhile: not followed for ever, the sim judges the command
 		_restate()
