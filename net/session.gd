@@ -79,7 +79,9 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 18                   # 18: planets and ships (lane join-6, MP_CONTRACT "Planets and ships") joined onto v0.3.1: the space_*
+const PROTO := 19                   # 19: fights in orbit (lane orbit-join): the orbit_* commands, "kind" on space_rocket, three kinds of ships, soldiers
+									#    down from orbit in the pacts and wars of a planet (saved keys "orbit", "drops", "came"): 18 has none of it
+									# 18: planets and ships (lane join-6, MP_CONTRACT "Planets and ships") joined onto v0.3.1: the space_*
 									#    commands, "body" on orders for another planet, saved key "space": 17 has none of it and would run on alone
 									# 17: v0.3.1: offers wait for who is offline, a lost or empty town gets people again after a day (lane
 									#    v031-away: "until" below 0 in deals and pacts, saved keys "relief", "lost_at", "away"), tribute rests
