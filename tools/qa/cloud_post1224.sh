@@ -30,6 +30,6 @@ trade)
 	one tradeway 480 "^TW " tools/qa/trade_way_shots.gd -- --size=$R --out=$O/tradeway
 	one lines 900 "^TRANSPORTQA (PASS|FAIL|INFO|SUMMARY)" tools/qa/transport_qa.gd --no-title -- --out=$O/lines --tag=$R
 	one guns 700 "^MC " tools/qa/map_command_shots.gd -- --no-title --seed=11 --out=$O/guns
-	one clicks 700 "^CLK " tools/qa/clicks_shots.gd --no-title --seed=424242 -- --size=$R --out=$O/clicks ;;
+	one clicks 1500 "^CLICKQA (TOTAL|SUMMARY|MISS|note|error)" tools/qa/click_qa.gd -- --out=$O/clicks --only=hold,econ ;;
 esac
 echo "POST1224 DONE part=${PART:-town}"
