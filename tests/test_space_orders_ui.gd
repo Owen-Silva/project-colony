@@ -575,6 +575,10 @@ func _hints(t, m, s, pad: int) -> void:
 	ui.refresh()
 	t.check(m.hud.notice_text == "", "a sandbox never learned it: '%s'" % m.hud.notice_text)
 	c.tech.done["rocketry"] = true
+	m.selected_id = pad
+	ui.refresh()
+	t.check(m.hud.notice_text == "", "it waits while a panel is open: '%s'" % m.hud.notice_text)
+	m.selected_id = 0
 	ui.refresh()
 	var said: String = m.hud.notice_text
 	t.check(said.contains("build a launch pad") and said.contains("needs Space flight"), "after Rocketry: '%s'" % said)
@@ -583,7 +587,10 @@ func _hints(t, m, s, pad: int) -> void:
 	ui._hinted.clear()                    # the next start of the game
 	ui.refresh()
 	t.check(m.hud.notice_text == "", "it came again: '%s'" % m.hud.notice_text)
+	t.check(m.hud._notice_until > 0, "setup: the card is still up")
 	b.kind = Pad.KIND
+	ui.refresh()
+	t.check(m.hud._notice_until == 0 and not m.hud.notice_box.visible, "a launch pad stands: the card goes")
 	c.tech.done["space_flight"] = true
 	var to: int = u.target()
 	Fly._do(u, Commands.space_load(0, pad, {"hero": true, "people": Fly._people(u, 2)}))

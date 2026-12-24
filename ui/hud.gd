@@ -1382,6 +1382,11 @@ func refresh_card() -> void:
 		notice_text = "%s: %s" % [_card.title, line]
 		_notice_line.text = SurvivalHud._wrap(_notice_line, line, GameTheme.px(230))
 
+## Take a card back whose words are no longer true.
+func drop_notice(title: String) -> void:
+	if _notice_until > 0 and _notice_title.text == title:
+		_end_card()
+
 func _end_card() -> void:
 	_card = {}
 	_notice_until = 0

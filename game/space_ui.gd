@@ -71,6 +71,7 @@ var _trips := {}                     # my ships in the air: id -> [planet they f
 var _quiet := {}                     # body id -> msec until which the red storage box waits there
 var _say := ""                       # a word about a landing, said when the ship is down and seen
 var _hinted := {}                    # hints that were said (or were found in the preferences): not looked up again
+var _hint_up := ""                  # the hint card on the screen (a key of HINTS)
 var _finds := {}                     # body id -> its good places (landing_search.gd) while the travel map or the picker is open
 
 static func attach(p_main) -> Node:
@@ -165,6 +166,7 @@ func reset() -> void:
 	_trips.clear()
 	_quiet.clear()
 	_say = ""
+	_hint_up = ""
 	main.hud_survival.box_waits = false
 	ships.reset()
 	flight.reset()
@@ -200,6 +202,7 @@ func refresh() -> void:
 	if view.turning():                    # the flight stays as it is until I see the other planet
 		ships.look()
 		return
+	_drop_hint()
 	_hints()
 	if main.uni.fleet.rows.is_empty():
 		_watched = 0                      # the ship that brought me is used up: its landing is over too
@@ -302,14 +305,15 @@ func _busy() -> bool:
 	return view.riding() or _watched == 2 or view.turning() or (view.flies() and main.uni.where(main.me) >= 0)
 
 ## The next step, each said once: a launch pad after Rocketry, and the right click on my ship when I first stand beside one.
+## Not beside the open panel of a building or a ship: it waits.
 func _hints() -> void:
-	if _hinted.size() == HINTS.size() or main._modal() or main.map_view.visible or _busy():
+	if _hinted.size() == HINTS.size() or main._modal() or main.map_view.visible or _busy() or main.selected_id != 0 or card.is_open():
 		return
 	var at := here()
 	if at == HOME:
 		var c = main.my_colony() if not _hinted.has("space_pad") else null
 		# `done`, not has(): a sandbox knows everything from the start and has nothing to be told.
-		if c != null and c.tech.done.has("rocketry") and not c.buildings.any(func(b): return b.kind == Pad.KIND):
+		if c != null and c.tech.done.has("rocketry") and not _has_pad(c):
 			_hint("space_pad", "" if c.tech.done.has("space_flight") else NEED_FLIGHT)
 		return
 	if main.uni.where(main.me) != at:
@@ -317,6 +321,19 @@ func _hints() -> void:
 	for r: Dictionary in main.uni.ships(main.me):
 		if int(r.phase) == 0 and int(r.get("pad", 0)) < 0 and int(r["from"]) == at:
 			_hint("space_load" if r.fuel else "space_unload")
+
+static func _has_pad(c) -> bool:
+	return c.buildings.any(func(b): return b.kind == Pad.KIND)
+
+## The step is done (a launch pad stands, the ship's panel is open): its card goes, it would only stand before them.
+func _drop_hint() -> void:
+	if _hint_up == "":
+		return
+	var s = main.uni.bodies.get(HOME) if _hint_up == "space_pad" else null
+	var p = s.player(main.me) if s != null else null
+	if card.is_open() or (p != null and p.colony != null and _has_pad(p.colony)):
+		main.hud.drop_notice(HINTS[_hint_up][0])
+		_hint_up = ""
 
 func _hint(key: String, more := "") -> void:
 	if _hinted.has(key):
@@ -328,6 +345,7 @@ func _hint(key: String, more := "") -> void:
 		return
 	cf.set_value("hints", key, true)
 	cf.save(main.prefs.path)
+	_hint_up = key
 	main.hud.notice(HINTS[key][0], HINTS[key][1] + more, Color(0, 0, 0, 0), HINT_MS)
 
 ## A ship takes off: the panels about it have nothing left to say, and they would stand before it.
