@@ -47,6 +47,7 @@ RULES = [
     ("no town and not in the game: it may sleep", [(DROPS, " and (u.online(int(r.pid)) or home_of(u, int(r.pid), id) >= 0))", ")", 1)], T, ["planet_stays_awake_for_them"]),
     ("it wakes when he is back", [(REST, "Drops.wake_for(s, at_war(s))", "at_war(s)", 1)], T, ["planet_stays_awake_for_them"]),
     ("a sleeping town takes them in", [(DROPS, "\t\t\t\t\tu.open_body(to)\n", "\t\t\t\t\tpass\n", 1)], T, ["home_to_a_sleeping_town"]),
+    ("a man's record is in the hash", [(DROPS, "return [u] + RECORD.map(func(k: String): return _flat(r.men[u].get(k))))]", "return [u])]", 1)], T, ["hash_holds_the_whole_record"]),
     ("a ship takes no more than it has room for", [(DROPS, "return out.slice(0, maxi(0, room))", "return out", 1)], T, ["pick_up_loses_nobody"]),
     ("the corners of the landing ground count", [(DROPS, "Defs.tile_dist(Vector2i(int(sim.army.x[u]) / AD.SUB, int(sim.army.y[u]) / AD.SUB), Vector2i(x, y)) <= LIFT_NEAR", "Vector2i(Defs.wrap_dx(int(sim.army.x[u]) / AD.SUB, x), int(sim.army.y[u]) / AD.SUB - y).length_squared() <= LIFT_NEAR * LIFT_NEAR", 1)], T, ["pick_up_loses_nobody"]),
 ]

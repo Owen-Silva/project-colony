@@ -805,6 +805,31 @@ func test_home_to_a_sleeping_town(t) -> void:
 	var there = u.bodies.get(to)
 	t.check(s.drops.is_empty() and there != null and there.player(0).colony.mil != null and there.player(0).colony.mil.sol.size() == 2, "it woke for them, and they are home")
 
+## Two machines that disagree about one man's record must notice it at once, not on the day he goes home.
+func test_hash_holds_the_whole_record(t) -> void:
+	var w := _guest()
+	var s = w[0]
+	Drops.land(s, 1, 0, _whole_people([_made(2)]), NC._land(s, w[1], 60))
+	var u: int = _row_men(s, 0)[1]
+	var m: Dictionary = s.drops.rows[0].men[u]
+	var h: int = s.state_hash()
+	for k in ["cls", "t0", "grad", "down"]:
+		m[k] = int(m[k]) + 1
+		t.check(s.state_hash() != h, "%s is in the hash" % k)
+		m[k] = int(m[k]) - 1
+	m.who["age"] = int(m.who.age) + 1
+	t.check(s.state_hash() != h, "the colonist is in the hash")
+	m.who["age"] = int(m.who.age) - 1
+	t.check(s.state_hash() == h, "as it was")
+	var turned := {}
+	var ks: Array = m.keys()
+	ks.reverse()
+	for k in ks:
+		turned[k] = m[k]
+	s.drops.rows[0].men[u] = turned
+	t.check(s.state_hash() == h, "the order of the keys says nothing")
+	_trip(t, s, "whole records")
+
 # --- 6. Out of the game ----------------------------------------------------------------------------------------------
 
 func test_away_20000_ticks(t) -> void:

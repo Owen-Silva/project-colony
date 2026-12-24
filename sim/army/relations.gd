@@ -297,6 +297,9 @@ func shelter(pid: int, t: int) -> void:
 static func _came_bit(a: int, b: int) -> int:
 	return 1 << (a * PLAYERS + b)
 
+## A player who has a town on this planet does not come through here: his soldiers join that town's army (drops.gd land),
+## and he fights by the ordinary rules, with the ordinary five minutes after he leaves the game. On purpose: his town is
+## there to be fought over all the same.
 ## Soldiers of a came down against b. here = a is in the game (his slot has kept no clock without a town).
 func came_down(a: int, b: int, here: bool, t: int) -> void:
 	if a == b or not _ok(a) or not _ok(b) or not pvp_on():

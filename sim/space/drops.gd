@@ -498,10 +498,14 @@ func from_dict(d: Dictionary) -> void:
 			r["goods"] = _ints(e.goods)
 		rows.append(r)
 
-## Who is where and what they carry. A man's record changes nothing on the planet until he goes up.
+const RECORD := ["cls", "t0", "grad", "kit", "who", "lo", "down"]
+
+## Everything a row holds, for the hash: the men ascending, each with his whole record in the order of RECORD, because all
+## of it decides something later (when they go home, how long they still train, who arrives).
 func canonical() -> Array:
 	return rows.map(func(r: Dictionary) -> Array:
-		var a := [r.pid, r.foe, r.x, r.y, _ids(r.men)]
+		var a := [r.pid, r.foe, r.x, r.y, _ids(r.men).map(func(u: int) -> Array:
+			return [u] + RECORD.map(func(k: String): return _flat(r.men[u].get(k))))]
 		if r.has("goods"):
 			a.append(r.goods)
 		return a)
@@ -510,6 +514,19 @@ static func _ids(men: Dictionary) -> Array:
 	var ids := men.keys()
 	ids.sort()
 	return ids
+
+## The same value whatever order its keys came in, and the same before and after a save.
+static func _flat(v):
+	if v is Dictionary:
+		var d := {}
+		for k in v:
+			d[str(k)] = v[k]
+		return _ids(d).map(func(k: String) -> Array: return [k, _flat(d[k])])
+	if typeof(v) >= TYPE_PACKED_BYTE_ARRAY:
+		v = Array(v)
+	if v is Array:
+		return v.map(func(e): return _flat(e))
+	return str(v) if v is StringName else _ints(v)
 
 ## A copy with the whole numbers JSON turned into floats back as ints.
 static func _ints(v):
