@@ -16,7 +16,7 @@ const TB = preload("res://tests/test_bridges.gd")
 const R = Defs.Res
 
 ## [sim, colony, a finished station at level lv, a worker without a task]
-static func _set(seed_v: int, lv: int) -> Array:
+static func _station(seed_v: int, lv: int) -> Array:
 	var r: Array = TB.arena(seed_v)
 	var c = r[1]
 	var b = LB._built(c, r[2], "coal_generator")
@@ -32,7 +32,7 @@ static func _set(seed_v: int, lv: int) -> Array:
 func test_psc_think(t) -> void:
 	for lv in [5, 6, 7]:
 		for crew in [0, 2]:
-			var x := _set(5155, lv)
+			var x := _station(5155, lv)
 			t.check(not x.is_empty(), "no room for a station")
 			if x.is_empty():
 				return
@@ -61,7 +61,7 @@ func test_psc_think(t) -> void:
 ## The station steps from 5 to 6 while a stoker walks to it, is in his cycle, or drops his cycle.
 func test_psc_step_mid_cycle(t) -> void:
 	for how in ["arrive", "finish", "release"]:
-		var x := _set(5155, 5)
+		var x := _station(5155, 5)
 		t.check(not x.is_empty(), "no room for a station")
 		if x.is_empty():
 			return
@@ -95,7 +95,7 @@ func test_psc_step_mid_cycle(t) -> void:
 ## No coal is carried to it, no coal rule, no coal, fuel or wind words in its panel.
 func test_psc_words(t) -> void:
 	for lv in [1, 5, 6, 7]:
-		var x := _set(5155, lv)
+		var x := _station(5155, lv)
 		t.check(not x.is_empty(), "no room for a station")
 		if x.is_empty():
 			return
@@ -110,6 +110,6 @@ func test_psc_words(t) -> void:
 		t.check(not words.contains("Wind"), "L%d: a station that is no turbine speaks of wind: %s" % [lv, words])
 		t.check(words.contains("Fuel ") == burns, "L%d: fuel words: %s" % [lv, words])
 		t.check((AutoPanel.keep_word(b) == String(Defs.RES_NAMES[R.COAL])) == burns, "L%d: Keep row says %s" % [lv, AutoPanel.keep_word(b)])
-	var y := _set(5155, 5)
+	var y := _station(5155, 5)
 	var tb := {"kind": "wind_turbine"}
 	t.check(not Levels.family("wind_turbine") == "power" and Automation.inputs(tb).is_empty() and not y.is_empty(), "a turbine is no station")
