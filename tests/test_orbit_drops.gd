@@ -26,6 +26,7 @@ const Supply = preload("res://sim/army/supply.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const R = preload("res://tests/test_space_rest.gd")
+const Rest = preload("res://sim/space/rest.gd")
 const OF = preload("res://tests/test_orbit_frame.gd")
 
 const SEED := 424242
@@ -714,6 +715,25 @@ func test_left_behind(t) -> void:
 	# Without a town anywhere they stay where they are.
 	Drops.land(s, 1, 0, [_made(2)], spot)
 	t.check(Drops.send_home(gal, {ids[0]: s}, ids[0], 0) != "" and _row_men(s, 0).size() == 2, "nowhere to go")
+
+## He left the game while the planet slept: when it wakes nobody may hurt his soldiers there, though he has no town on it.
+func test_waking_planet_knows_who_left(t) -> void:
+	var g := R._away()
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	_open(s, [0])
+	Drops.land(s, 1, 0, [_made(2)], NC._land(s, s.player(0).colony.home, 60), {"name": "Sam"})
+	t.check(u.online(1) and s.relations.came_pair(0, 1) and s.relations.cols[Rel.K_N + Rel.K_ONLINE] == 1, "down, in the game")
+	Rest.put_to_sleep(u, to)
+	u.enqueue_net(Core._by(Commands.player_offline(u.tick, 1), -1))
+	R._steps(u, 2)
+	t.check(u.asleep(to) and not u.online(1), "he left, it sleeps")
+	s = u.open_body(to)
+	t.check(s != null and s.relations.came_pair(0, 1) and _row_men(s, 0).size() == 2, "awake, they are there")
+	t.check(s.relations.cols[Rel.K_N + Rel.K_ONLINE] == 0 and not s.relations.pair_war(0, 1, s.tick) and not s.relations.can_damage(0, 1, s.tick), "it knows that he left")
+	var b := R._reload(u)
+	t.check(String(b[0]) == "" and F._hash(b[1]) == F._hash(u), "saved there: '%s'" % b[0])
 
 # --- 6. Out of the game ----------------------------------------------------------------------------------------------
 

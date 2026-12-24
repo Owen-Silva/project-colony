@@ -221,8 +221,9 @@ func _catch_up_rules(s) -> void:
 		p.name = q.name
 		p.civ = q.civ
 		p.color = q.color
-		if p.colony != null:
+		if s.relations != null and s._keeps_clock(pid):          # (orbit-3: also one who only has soldiers from orbit there)
 			s.relations.set_presence(pid, online(pid), s.tick)
+		if p.colony != null:
 			s.raids.set_presence(pid, online(pid), s.tick)
 	if s.difficulty != home.difficulty:
 		s.difficulty = home.difficulty
