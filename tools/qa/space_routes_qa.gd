@@ -8,6 +8,7 @@ extends "res://tools/qa/space_flight_qa.gd"
 const Routes = preload("res://sim/space/routes.gd")
 const Commands = preload("res://sim/commands.gd")
 const RouteScreen = preload("res://ui/route_screen.gd")
+const StorageScreen = preload("res://ui/storage_screen.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const SIX := ["logs", "stone", "planks", "bread", "iron", "coal"]
 
@@ -174,10 +175,14 @@ func _start(s) -> bool:
 	check("Save waits for a change", _words("RouteStart") == "Save the change" and rs.start_btn.disabled and rs.start_btn.tooltip_text == RouteScreen.E_SAME, rs.start_btn.tooltip_text)
 	check("Stop and Remove are there", qa.node("RouteStop") != null and qa.node("RouteClear") != null)
 	_fits("waiting", rs, rs.panel)
+	qa.point(QA.center_of(rs.start_btn) + Vector2(9, 0))
+	qa.point(QA.center_of(rs.start_btn))
+	await qa.until(func(): return StorageScreen.tooltip_in(rs) != null, 4.0)
+	check("a greyed button says why under the mouse", StorageScreen.tooltip_in(rs) != null)
 	await _shot("r6-waiting")
 	await qa.tap(KEY_ESCAPE)
 	await qa.wait(0.3)
-	check("Esc closes it", not rs.is_open())
+	check("Esc closes it, also with that open", not rs.is_open())
 	await _panel_open()
 	await _says("panel", "RouteInfo", "Route: ")
 	for n in ["FlightLoad", "FlightWhere", "FlightLaunch"]:

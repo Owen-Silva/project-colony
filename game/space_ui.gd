@@ -11,6 +11,7 @@ const LoadScreen = preload("res://ui/load_screen.gd")
 const SpaceMap = preload("res://ui/space_map.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
 const RouteScreen = preload("res://ui/route_screen.gd")
+const StorageScreen = preload("res://ui/storage_screen.gd")
 const Routes = preload("res://sim/space/routes.gd")
 const LandingSearch = preload("res://game/landing_search.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -124,6 +125,13 @@ func escape() -> bool:
 	for c in [card, away]:
 		if c.is_open():
 			c.close()
+			return true
+	return false
+
+## The tooltip over one of these screens goes; true = there was one. It would take the Esc that closes the screen (main.gd).
+func drop_tooltip() -> bool:
+	for scr in [picker, route_screen, space_map, load_screen, flight, card, away]:
+		if scr.is_open() and StorageScreen.free_tooltip(StorageScreen.tooltip_in(scr)):
 			return true
 	return false
 

@@ -96,6 +96,8 @@ func _fits(what: String, scr: Node, panel: Control) -> void:
 		var c := n as Control
 		if not c.is_visible_in_tree() or not (c is Label or c is Button) or c.size.x < 1.0:
 			continue
+		if c.get_window() != scr.get_window():     # the words of a tooltip: a window of its own, over the panel
+			continue
 		var in_list := false
 		var p := c.get_parent()
 		while p != null and p != scr:
