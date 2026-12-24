@@ -355,6 +355,23 @@ func scene_test_card_fits_between_the_goals_and_the_map(t) -> void:
 				t.check(not r.intersects(q), "%s: the card %s keeps off the map %s" % [vp, r, q])
 			t.check(m.hud._notice_line.text.replace("\n", " ") == words[1], "%s: every word is there: %s" % [vp, m.hud._notice_line.text])
 			side += int(r.position.y < goals.placed.end.y)
+			print("FIRSTHOUR card %s: %s, goals %s, map %s, bars %s" % [vp, r, goals.placed, m.hud.map_panel_rects(), m.hud._bars()])
+			# No room under the goals at all: a column down to the bottom bar that the centred card would meet.
+			var was: Rect2 = goals.placed
+			var bars: Vector3 = m.hud._bars()
+			var top: float = maxf(bars.x, 0.0)
+			var low: float = minf(bars.y, bars.z if bars.z >= 0.0 else float(vp.y))
+			goals.placed = Rect2(was.position.x, top, (vp.x - r.size.x) * 0.5 + 8.0 * GameTheme.ui_scale - was.position.x, low - top)
+			m.hud.notice(words[0], words[1])
+			for i in 3:
+				m.hud._place_notice()
+			r = m.hud.notice_box.get_global_rect()
+			t.check(m.hud.notice_box.visible, "%s: no room under the goals, and '%s' is still on the screen" % [vp, words[0]])
+			t.check(r.position.x >= goals.placed.end.x and r.end.x <= vp.x and r.end.y <= low, "%s: it stands beside them: %s, goals %s" % [vp, r, goals.placed])
+			for q: Rect2 in m.hud.map_panel_rects():
+				t.check(not r.intersects(q), "%s: and still off the map: %s, %s" % [vp, r, q])
+			t.check(m.hud._notice_line.text.replace("\n", " ") == words[1], "%s: with every word: %s" % [vp, m.hud._notice_line.text])
+			goals.placed = was
 		pf._drop(m, keep)
 	t.check(side > 0, "one card stood beside the goals")
 
