@@ -597,6 +597,27 @@ func test_orbit_every_end_gives_rest(t) -> void:
 		t.check(_task(u, 2, [hers], ATTACK, 0) == Orbit.E_REST and _task(u, 2, [hers], BLOCK, 0) == Orbit.E_REST, "%s: nobody else starts now" % how)
 		t.check(Frame._broken(u, func(_sp): pass) == "", "%s: the save is good" % how)
 
+## Going twice, the second time while it is quiet, does not give the attack its full 10 minutes back.
+func test_orbit_leaving_twice_keeps_the_time(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	for s in u.bodies.values():
+		Away._open(s)
+	_even(u)
+	var a := Away._ship(u, 1, to, FIGHTER)
+	Away._ship(u, 0, to, PLATFORM)
+	_task(u, 1, [a], ATTACK, 0)
+	_ticks(u, Orbit.WARN + 2 * Orbit.ROUND)
+	var left := []
+	for i in 2:
+		Away._leave(u, 1)
+		_ticks(u, 60)
+		Away._back(u, 1)
+		_ticks(u, 60)
+		left.append(int(u.orbit.rows[0].end) - int(u.orbit.rows[0].warn))
+	t.check(int(u.orbit.rows[0].warn) > 0 and left[0] < Orbit.ATTACK_MAX and left[1] == left[0], "time left after the first and the second time: %s" % [left])
+
 ## A new town is safe from a blockade as from an attack, and also while its planet sleeps. Nobody wakes the planet to ask.
 func test_orbit_a_new_town_is_not_closed_in(t) -> void:
 	for asleep in [false, true]:
