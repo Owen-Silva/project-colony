@@ -22,6 +22,7 @@ const Drops = preload("res://sim/space/drops.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const Defs = preload("res://sim/defs.gd")
+const P = preload("res://game/art/palette.gd")
 
 signal command(cmd: Dictionary)
 signal ask_wanted(title: String, body: String, yes: String, on_yes: Callable)
@@ -288,8 +289,27 @@ func _button(box: Control, n: String, text: String, on: Callable) -> Button:
 	_size(b)
 	return b
 
+const TICK := [".......##", "......###", "#....###.", "##..###..", ".#####...", "..###....", "...#....."]
+
+## The box of a ship that listens (on) or not; the engine's own never grows with the window's scale.
+static func tick_box(on: bool) -> ImageTexture:
+	var im := Image.create_empty(11, 11, false, Image.FORMAT_RGBA8)
+	im.fill(P.INK)
+	im.fill_rect(Rect2i(1, 1, 9, 9), P.PARCHMENT[3])
+	if on:
+		for y in TICK.size():
+			for x in 9:
+				if TICK[y][x] == "#":
+					im.set_pixel(x + 1, y + 2, P.INK)
+	var k := maxi(GT.ui_scale, 2)
+	im.resize(11 * k, 11 * k, Image.INTERPOLATE_NEAREST)
+	return ImageTexture.create_from_image(im)
+
 ## 17 art px high; in a phone's window big enough for a finger.
 func _size(b: BaseButton) -> void:
+	if b is CheckBox:
+		b.add_theme_icon_override(&"checked", tick_box(true))
+		b.add_theme_icon_override(&"unchecked", tick_box(false))
 	var t := Picker.thumb(root)
 	var least := 0 if b is CheckBox else 17
 	GT.set_min(b, Vector2(maxi(t, 17 if b.name == &"OrbitClose" else 0), maxi(t, least)))

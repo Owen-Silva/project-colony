@@ -186,6 +186,19 @@ func scene_test_orbit_view_spots(t) -> void:
 			if w[0] == "OrbitFire":
 				_press(t_, g.o, "OrbitTick1"))
 
+## The tick box of a ship grows with the window's scale: at 1920x1080 the engine's own was a dot.
+func scene_test_orbit_view_tick_box(t) -> void:
+	_with(t, "orbit_tick/", func(t_, g):
+		var c := g.o.find_child("OrbitTick1", true, false) as CheckBox
+		var was: int = OrbitView.GT.ui_scale
+		for k in [1, 2, 3]:
+			OrbitView.GT.ui_scale = k
+			g.o._size(c)
+			for n in [&"checked", &"unchecked"]:
+				t_.check(c.get_theme_icon(n).get_height() == 11 * maxi(k, 2), "%s at scale %d: %d px" % [n, k, c.get_theme_icon(n).get_height()])
+		OrbitView.GT.ui_scale = was
+		g.o._size(c))
+
 ## Land is grey, with the reason, when no tile there would take the ship.
 func scene_test_orbit_view_land_why(t) -> void:
 	_with(t, "orbit_land/", func(t_, g):
