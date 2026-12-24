@@ -55,6 +55,12 @@ func _fault(shot: String, what: String) -> void:
 ## A picture, and the measures of `page` (the page's own panel).
 func _shot(name: String, page: Control = null) -> void:
 	await qa.wait(0.4)
+	var was := Rect2()
+	for i in 20:                                 # until the page stands still (the first one takes longest)
+		if page == null or page.get_global_rect() == was:
+			break
+		was = page.get_global_rect()
+		await qa.wait(0.2)
 	await qa.shot(name)
 	if page == null:
 		return
@@ -65,10 +71,25 @@ func _shot(name: String, page: Control = null) -> void:
 		_fault(name, "the page is not shown")
 	if not win.grow(1.0).encloses(r):
 		_fault(name, "page %s is past the window %s" % [Rect2i(r), size])
+	var free: float = size.y - load("res://ui/menu_bar.gd").reserve_px(Vector2(size))
+	if r.end.y > free + 1.0:                     # Economy and the desk do so by design, on both trees: compare them
+		print("N3 LOW %s ends at %d, the menu bar's room starts at %d" % [name, r.end.y, free])
 	_rects.append("%s | page | %s" % [name, Rect2i(r)])
 	_read(page, win, null, name)
 
-## Every shown word and button under `n`. `clip`: what the lists above let through; `by`: the list that clips.
+## What a list lets through, one direction at a time: where it cannot scroll, only what stands in it and in the lists
+## around it; where it can, everything.
+func _inner(clip: Rect2, sc: ScrollContainer) -> Rect2:
+	var r := clip.intersection(sc.get_global_rect())
+	if sc.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
+		r.position.x = -1e6
+		r.size.x = 2e6
+	if sc.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
+		r.position.y = -1e6
+		r.size.y = 2e6
+	return r
+
+## Every shown word, button and list under `n`. `clip`: what the lists above let through; `by`: the nearest list.
 func _read(n: Node, clip: Rect2, by: ScrollContainer, shot: String) -> void:
 	for ch in n.get_children():
 		if (ch is CanvasItem and not (ch as CanvasItem).visible) or (ch is Control and (ch as Control).modulate.a < 0.05):
@@ -78,10 +99,10 @@ func _read(n: Node, clip: Rect2, by: ScrollContainer, shot: String) -> void:
 		if ch is Control:
 			var c := ch as Control
 			var r := c.get_global_rect()
-			if (c is Label or c is BaseButton) and r.has_area():
+			if (c is Label or c is BaseButton or c is ScrollContainer) and r.has_area():
 				_judge(c, r, clip, by, shot)
 			if c is ScrollContainer:
-				c2 = clip.intersection(r)
+				c2 = _inner(clip, c)
 				b2 = c
 			elif c.clip_contents:
 				continue                         # a strip that moves by itself
@@ -90,14 +111,11 @@ func _read(n: Node, clip: Rect2, by: ScrollContainer, shot: String) -> void:
 func _judge(c: Control, r: Rect2, clip: Rect2, by: ScrollContainer, shot: String) -> void:
 	var text := String(c.text) if c is Label or c is Button else ""
 	_rects.append("%s | %s | %s | %s" % [shot, c.get_class(), text.replace("\n", " / "), Rect2i(r)])
-	var what := "%s '%s'" % [c.name if c is BaseButton else &"word", text.replace("\n", " / ").left(44)]
-	# past the edge: a list may still scroll there, so only the ways it cannot scroll count
+	var what := "%s '%s'" % [&"word" if c is Label else c.name, text.replace("\n", " / ").left(44)]
+	# past the edge (`clip` has no end where a list scrolls)
 	var side := r.position.x < clip.position.x - 1.5 or r.end.x > clip.end.x + 1.5
 	var tall := r.position.y < clip.position.y - 1.5 or r.end.y > clip.end.y + 1.5
-	if by != null:
-		side = side and by.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED
-		tall = tall and by.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED
-	if (side or tall) and (text != "" or c is BaseButton):
+	if (side or tall) and (text != "" or not c is Label):
 		_fault(shot, "%s at %s is past %s" % [what, Rect2i(r), "the window" if by == null else "the list %s %s" % [by.name, Rect2i(clip)]])
 	if text == "":
 		return
@@ -151,6 +169,7 @@ func _run() -> void:
 
 func _people() -> void:
 	main.overview.open(main.sim)
+	await qa.wait(1.5)
 	await _shot("overview", main.overview.panel)
 	main.overview.close()
 	var p = main.cit_ui.people

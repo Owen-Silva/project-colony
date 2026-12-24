@@ -28,7 +28,10 @@ for t in before after; do
 	for s in $SIZES; do
 		[ -f "$S/$t/$s.log" ] || continue
 		echo "== $t $s"
-		grep -E -A2 "^N3|SCRIPT ERROR|Parse Error|Error calling method" "$S/$t/$s.log" | grep -v "^SHOT\|^--" | cut -c1-300 | head -160
+		echo "errors: $(grep -cE 'SCRIPT ERROR|Parse Error|Error calling method' "$S/$t/$s.log")"
+		grep -A2 "SCRIPT ERROR\|Parse Error\|Error calling method" "$S/$t/$s.log" | cut -c1-300 | head -12
+		# every line but the faults, the first 4 faults of each page, and how many each page has
+		awk '/^N3 FAULT/ { p = $3; n[p]++; if (n[p] <= 4) print; next } /^N3/ { print } END { for (p in n) print "N3 COUNT " p " " n[p] }' "$S/$t/$s.log" | cut -c1-260
 	done
 done
 [ -n "${BASE_SHA:-}" ] || exit 0

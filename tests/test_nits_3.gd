@@ -6,6 +6,7 @@ const Defs = preload("res://sim/defs.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
 const CD = preload("res://tests/test_civ_desk.gd")
 const TC = preload("res://tests/test_civ_diplo.gd")
@@ -26,36 +27,44 @@ func _resize(m, vp: Vector2i) -> void:
 	m.get_parent().size = vp
 	_scale(m)
 
-## Every shown word and button under `n` that reaches past the window, or past a list that cannot scroll that way.
-func _past(n: Node, clip: Rect2, by: ScrollContainer, out: Array) -> Array:
+## What a list lets through, one direction at a time: where it cannot scroll, only what stands in it and in the lists
+## around it; where it can, everything.
+func _inner(clip: Rect2, sc: ScrollContainer) -> Rect2:
+	var r := clip.intersection(sc.get_global_rect())
+	if sc.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
+		r.position.x = -1e6
+		r.size.x = 2e6
+	if sc.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
+		r.position.y = -1e6
+		r.size.y = 2e6
+	return r
+
+## Every shown word, button and list under `n` that reaches past the window, or past a list that cannot scroll that way.
+func _past(n: Node, clip: Rect2, out: Array) -> Array:
 	for ch in n.get_children():
 		if ch is CanvasItem and not (ch as CanvasItem).visible:
 			continue
 		var c2 := clip
-		var b2 := by
 		if ch is Control:
 			var c := ch as Control
 			var r := c.get_global_rect()
 			var said: bool = (c is Label or c is Button) and c.text != ""
-			if (said or c is BaseButton) and r.has_area():
+			if (said or c is BaseButton or c is ScrollContainer) and r.has_area():
 				var side := r.position.x < clip.position.x - 1.0 or r.end.x > clip.end.x + 1.0
 				var tall := r.position.y < clip.position.y - 1.0 or r.end.y > clip.end.y + 1.0
-				if by != null:
-					side = side and by.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED
-					tall = tall and by.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED
 				if side or tall:
 					out.append("%s '%s' %s" % [c.name, c.text if "text" in c else "", Rect2i(r)])
 			if c is ScrollContainer:
-				c2 = clip.intersection(r)
-				b2 = c
+				c2 = _inner(clip, c)
 			elif c.clip_contents:
 				continue
-		_past(ch, c2, b2, out)
+		_past(ch, c2, out)
 	return out
 
 ## Open the page wide, make the window small and wide again with the page open. `turn` fills the page again; `views` are
-## the tabs to walk (one callable each). Small: all of it stands in the window. Wide again: the desktop page, as it was.
-func _page(t, nm: String, screen: Callable, open: Callable, views: Array, turn: Callable) -> void:
+## the tabs to walk (one callable each), `more` more small windows. Small: all of it stands in the window, clear of the menu
+## bar. Wide again: the desktop page, as it was.
+func _page(t, nm: String, screen: Callable, open: Callable, views: Array, turn: Callable, more: Array = []) -> void:
 	var keep: int = GameTheme.ui_scale
 	var m = _main_at(t, WIDE)
 	var scr = screen.call(m)
@@ -70,7 +79,7 @@ func _page(t, nm: String, screen: Callable, open: Callable, views: Array, turn: 
 		v.call(m)
 		lay.call()
 		was.append(scr.panel.get_global_rect())
-	for vp: Vector2i in [SMALL, Vector2i(960, 540), Vector2i(1024, 600)]:
+	for vp: Vector2i in [SMALL, Vector2i(960, 540), Vector2i(1024, 600)] + more:
 		_resize(m, vp)
 		var win := Rect2(Vector2.ZERO, Vector2(vp))
 		for i in views.size():
@@ -78,7 +87,9 @@ func _page(t, nm: String, screen: Callable, open: Callable, views: Array, turn: 
 			lay.call()
 			var r: Rect2 = scr.panel.get_global_rect()
 			t.check(win.grow(1.0).encloses(r), "%s %d at %s: the page %s is past the window" % [nm, i, vp, Rect2i(r)])
-			var out := _past(scr.panel, win, null, [])
+			var room := vp.y - GameMenuBar.reserve_px(Vector2(vp))
+			t.check(r.end.y <= room + 1.0, "%s %d at %s: the page %s lies over the menu bar (its room starts at %d)" % [nm, i, vp, Rect2i(r), room])
+			var out := _past(scr.panel, win, [])
 			t.check(out.is_empty(), "%s %d at %s: past the edge: %s" % [nm, i, vp, out.slice(0, 4)])
 	_resize(m, WIDE)
 	for i in views.size():
@@ -111,6 +122,14 @@ func scene_test_n3_people_stand_in_a_small_window(t) -> void:
 
 func scene_test_n3_picker_stands_in_a_small_window(t) -> void:
 	_page(t, "Build", func(m): return m.inventory, func(m): m.inventory.open(m.sim), [func(_m): pass], func(m): m.inventory.refresh(m.sim))
+
+func scene_test_n3_storage_stands_in_a_small_window(t) -> void:
+	var open := func(m) -> void:
+		var c = m.my_colony()
+		for r in Defs.RES_COUNT:
+			c.stock[r] = 40                          # every row shows
+		m.open_storage(int(c.buildings[0].id))
+	_page(t, "Storage", func(m): return m.storage_screen, open, [func(_m): pass], func(m): m.storage_screen.refresh(m.sim), [Vector2i(393, 852)])
 
 ## Fault 2: every tab of Government.
 func scene_test_n3_government_stands_in_a_small_window(t) -> void:
