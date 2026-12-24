@@ -16,6 +16,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Ed = preload("res://tests/test_edminister.gd")
 const TownRig = preload("res://tests/test_gov_screen.gd")
 const Wire = preload("res://tests/test_army_wire.gd")
+const Rig = preload("res://tests/clicks_rig.gd")
 const EDU := 16
 
 var h = TownRig.new()
@@ -261,6 +262,41 @@ func scene_test_school_overrule_and_hand_back(t) -> void:
 	g.refresh()
 	t.check(not off.is_held(EDU, "school:study_grant") and not back.visible, "handed back")
 	m.queue_free()
+
+## The panel is 600 art px wide and runs off the right side of a small window: there "Hand back" stands first in its row,
+## whole on the screen, with what it hands back next to it. In a window with room it stays last.
+func scene_test_school_hand_back_on_small_windows(t) -> void:
+	var was := GameTheme.ui_scale
+	var s = Ed._town(43)
+	var off = s.colony.econ.officials
+	Ed._fund(s.colony.econ)
+	Ed._send(s, CE.hire_official(s.tick, "education", int(off.candidates(EDU)[0].cand)))
+	var m = Rig.main_at(t, "handback", Vector2i(1280, 720), s)
+	var g = _laws(m)
+	if not g.is_open():
+		g.open()
+		g.show_tab("laws")
+	for vp: Vector2i in [Vector2i(1024, 768), Vector2i(393, 852), Vector2i(320, 568), Vector2i(1280, 720)]:
+		m.get_parent().size = vp
+		Rig.settle(m)
+		h._press(g.root, "SchoolUp_study_grant" if GovScreen.school_value(s, "study_grant") < CE.SCHOOL_LEVER_MAX else "SchoolDown_study_grant")
+		h._steps(m, 2)
+		g.refresh()
+		Rig._sort(g.root)
+		var back := _btn(g, "HandBack_school")
+		var r := back.get_global_rect()
+		t.check(back.is_visible_in_tree() and r.has_area() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(r), "%s: Hand back is whole on the screen (%s)" % [vp, r])
+		var txt: String = (g.school_lock.label as Label).text
+		var wide := vp.x == 1280
+		t.check(txt.begins_with("Run by") == wide and txt.contains("Set by you: study grant"), "%s: the words nearest the button say what it hands back (%s)" % [vp, txt])
+		t.check(back.get_index() == (1 if wide else 0), "%s: the button's place in the row is %d" % [vp, back.get_index()])
+		Rig.press(t, m, back, "%s: Hand back" % vp)
+		t.check(_queue_of(m, "econ_hand_back").size() == 1, "%s: one click, one command" % vp)
+		h._steps(m, 2)
+		g.refresh()
+		t.check(not off.is_held(EDU, "school:study_grant") and not back.visible, "%s: handed back" % vp)
+	Rig.done(m)
+	GameTheme.ui_scale = was
 
 func scene_test_school_text_equals_the_sim_after_a_day(t) -> void:
 	var s = Ed._town(43)

@@ -753,8 +753,12 @@ func _refresh_school_lock(s, usable: bool) -> void:
 		if off.is_held(r, k):
 			lk.held.append(k)
 			mine.append(String(row[1]).to_lower())
+	# The panel is wider than a small window and runs off its right side: there the button and what it is about come first.
+	var narrow: bool = PANEL_ART.x * GameTheme.ui_scale > root.size.x
+	(lk.row as Control).move_child(lk.btn, 0 if narrow else 1)
 	if not mine.is_empty():
-		t += "   Set by you: " + ", ".join(mine)
+		var set_by := "Set by you: " + ", ".join(mine)
+		t = set_by + "   " + t if narrow else t + "   " + set_by
 	_put(lk.label, t)
 	(lk.pc as Control).tooltip_text = t + "\nThe buttons still work: a press overrules the minister, who stays on. What you set stays yours until you hand it back."
 	(lk.btn as Control).visible = not mine.is_empty()

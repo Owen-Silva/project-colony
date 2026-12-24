@@ -30,6 +30,7 @@ var s
 var qa
 var out := "shots"
 var tag := "x"
+var laws_only := false          # the Laws page alone (a 320 px window: the zone part needs more room)
 var errs := Errs.new()
 var npass := 0
 var nfail := 0
@@ -42,6 +43,8 @@ func _initialize() -> void:
 			out = a.substr(6)
 		elif a.begins_with("--tag="):
 			tag = a.substr(6)
+		elif a == "--laws":
+			laws_only = true
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	current_scene = main
@@ -81,12 +84,13 @@ func _run() -> void:
 	attach(Ed._town(43))
 	await qa.wait(1.5)
 	await laws()
-	var town = Sim.new()
-	town.new_game(7171)
-	Sandbox.setup_new(town, Sandbox.START_TOWN, true)
-	attach(town)
-	await qa.wait(1.5)
-	await zones()
+	if not laws_only:
+		var town = Sim.new()
+		town.new_game(7171)
+		Sandbox.setup_new(town, Sandbox.START_TOWN, true)
+		attach(town)
+		await qa.wait(1.5)
+		await zones()
 	print("OWNLEVERS SUMMARY res=%s pass=%d fail=%d errors=%d shots=%d" % [tag, npass, nfail, errs.count, nshot])
 	quit(0 if nfail == 0 and errs.count == 0 else 1)
 
@@ -134,6 +138,8 @@ func laws() -> void:
 	var up := v < CE.SCHOOL_LEVER_MAX
 	await gov_click("SchoolUp_study_grant" if up else "SchoolDown_study_grant")
 	check(off.is_held(EDU, "school:study_grant") and gov_button("HandBack_school").is_visible_in_tree(), "a press overrules him", (g.school_lock.label as Label).text)
+	var hb: Rect2 = QaLib.rect_of(gov_button("HandBack_school"))
+	check(Rect2(Vector2.ZERO, vp()).encloses(hb), "Hand back is whole on the screen", hb)
 	await shot("laws_overruled")
 	await gov_click("HandBack_school")
 	check(not off.is_held(EDU, "school:study_grant") and not gov_button("HandBack_school").is_visible_in_tree(), "Hand back gives it back", (g.school_lock.label as Label).text)
