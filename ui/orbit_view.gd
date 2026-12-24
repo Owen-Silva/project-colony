@@ -864,7 +864,7 @@ static func about_spot(no: String) -> bool:
 		return no != ""
 	var all := (Drops as Script).get_script_constant_map()
 	for n: String in all:
-		if n.begins_with("E_") and n != "E_LATER" and typeof(all[n]) == TYPE_STRING and String(all[n]) != Orbit.E_LATER:
+		if n.begins_with("E_") and typeof(all[n]) == TYPE_STRING:
 			var t := String(all[n])
 			if no == t or (t.contains("%") and no.begins_with(t.get_slice("%", 0))):
 				return true
@@ -922,7 +922,7 @@ func _plan(n: String) -> Dictionary:
 ## Told on the button; the ground would refuse every tile.
 func _no_landing(r: Dictionary) -> String:
 	if int(r.kind) == Ships.Kind.PLATFORM:
-		return _const(Orbit, "E_STAYS") if _const(Orbit, "E_STAYS") != "" else Orbit.E_LATER
+		return Orbit.E_STAYS
 	var s = uni.bodies.get(body)
 	if s == null or Manifest.pad_at(s, me).x >= 0:      # asleep: the ground tells; my own pad takes every ship
 		return ""

@@ -41,7 +41,6 @@ static var _one: Array = []                         # what one ship does to one,
 
 const MAX_PID := 6                                  # as in save_system.gd
 const MAX_ROWS := 4096                              # far above what play can make: a save with more is broken
-const E_LATER := "Ships can't do that yet."
 const E_BLOCKED := "Another player's ships stand in the way."
 const E_NOT_YOURS := "That ship is not yours."
 const E_NOT_UP := "That ship is not in orbit."

@@ -280,7 +280,7 @@ func test_joined_a_warning_is_no_war(t) -> void:
 	Away._ship(u, 0, g[1], FIGHTER, ATTACK, 1)
 	Away._attack(u, g[1], 0, 1)
 	R._steps(u, Orbit.ROUND)
-	t.check(not rel.came_on(0, 1), "Sam has no town there: nothing to shell")
+	t.check(not rel.came_on(0, 1), "he has a town there: he fights by the ordinary rules, not as one who came down")
 
 ## The planet sleeps when the attack over it ends: once it is awake again, no war is left on the ground.
 func test_joined_over_while_it_sleeps(t) -> void:
@@ -295,3 +295,12 @@ func test_joined_over_while_it_sleeps(t) -> void:
 	t.check(u.asleep(to) and int(u.orbit.rows[0].rest) > 0, "he is gone for good, the attack is over: %s" % [u.orbit.rows])
 	t.check(R.Rest.wake(u, to) == "", "it wakes")
 	t.check(u.bodies[to].relations.came == 0, "no war is left")
+
+# --- The words -------------------------------------------------------------------------------------------------------
+
+## Every order has its real answer now: nothing in the orbit step says any more that it can't be done yet.
+func test_joined_no_order_is_for_later(t) -> void:
+	for p in ["res://sim/space/orbit.gd", "res://sim/space/flights.gd", "res://sim/space/drops.gd", "res://sim/space/manifest.gd", "res://ui/orbit_view.gd"]:
+		var all: Dictionary = (load(p) as Script).get_script_constant_map()
+		for n: String in all:
+			t.check(not (all[n] is String and String(all[n]).contains("do that yet")), "%s: %s '%s'" % [p, n, all[n]])

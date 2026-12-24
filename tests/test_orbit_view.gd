@@ -463,7 +463,7 @@ func scene_test_orbit_view_banner_and_news(t) -> void:
 		var hud = g.m.hud
 		b._place()
 		var before: Vector2 = b.position
-		hud.toast("Ships can't do that yet.")
+		hud.toast("That ship is not in orbit.")
 		hud._place_toast()
 		hud.toast_box.size = hud.toast_box.get_combined_minimum_size()
 		var news: Rect2 = hud.toast_box.get_global_rect()
