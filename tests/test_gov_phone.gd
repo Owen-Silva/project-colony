@@ -181,6 +181,23 @@ func scene_test_gp_the_page_starts_under_the_tabs(t) -> void:
 	Rig.done(m)
 	GameTheme.ui_scale = was
 
+## The Move picker of the crew list stands alone over the page.
+func scene_test_gp_the_move_picker_fits_a_phone(t) -> void:
+	var was := GameTheme.ui_scale
+	var m = Rig.main_at(t, "gmove", PHONES[1], _world(false))
+	for vp: Vector2i in PHONES:
+		_size(m, vp)
+		var g = _gov(m, "crew")
+		t.check(not g.roster_go.is_empty(), "%s: the crew is listed" % vp)
+		if g.roster_go.is_empty():
+			continue
+		g.open_picker(int(g.roster_go.keys()[0]))
+		Rig.settle(m)
+		_looks_right(t, g.root.find_child("PickerPanel", true, false), vp, "%s Move picker" % vp)
+		g.close_picker()
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
 # --- Economy ------------------------------------------------------------------------------------------------------
 
 func scene_test_gp_every_economy_tab_fits_a_phone(t) -> void:
