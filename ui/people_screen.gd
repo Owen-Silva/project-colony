@@ -29,6 +29,7 @@ const LIST_ART := Vector2(184, 214)
 const LIST_THIN := 140              # nits-3: the list's width in a page under THIN_ART art px across (a phone)
 const THIN_ART := 440
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const POLL_S := 0.5
 const REASONS_SHOWN := 6
