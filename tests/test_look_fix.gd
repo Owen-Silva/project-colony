@@ -281,13 +281,14 @@ func scene_test_g5_phone_levers_show_whole_buttons(t) -> void:
 		var view: Rect2 = s.page_scroll.get_global_rect().grow(0.6)
 		for b: Button in picks:
 			var r := b.get_global_rect()
-			if not view.intersects(r):
+			if r.intersection(s.page_scroll.get_global_rect()).size.y <= 0.6:     # beside the edge, nothing of it in the view
 				continue
 			seen += 1
 			if view.encloses(r):
 				t.check(_drawn_alpha(b) > 0.0, "scrolled %d: %s fits and shows" % [y, b.name])
 			elif _drawn_alpha(b) > 0.0:
 				cut += 1
+				print("SAY g5 cut: scrolled %d: %s %s in %s" % [y, b.name, r, s.page_scroll.get_global_rect()])
 			else:
 				hid += 1
 	print("SAY g5 phone levers: scroll 0..%d, %d seen, %d cut, %d waiting" % [top, seen, cut, hid])

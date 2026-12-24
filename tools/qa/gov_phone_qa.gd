@@ -18,6 +18,7 @@ const PlayersPanel = preload("res://ui/players_panel.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
 const QaLib = preload("res://tools/qa/qa_lib.gd")
 const Look = preload("res://tests/phone_look.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")
 const GP = preload("res://tests/test_gov_phone.gd")
 
 var main
@@ -99,6 +100,8 @@ func one(name: String, panel: Control, list: ScrollContainer) -> void:
 		list.scroll_vertical = int(far * f)
 		await qa.frames(4)
 		say("%s at %d%% over" % [name, int(f * 100.0)], Look.over(panel))
+		if pre == "new" and not WholeRows.ok_deep(list.get_child(0)):
+			say("%s at %d%% half a row" % [name, int(f * 100.0)], [list.scroll_vertical])
 		await shot("%s_%d" % [name, int(f * 100.0)], panel)
 	list.scroll_vertical = 0
 

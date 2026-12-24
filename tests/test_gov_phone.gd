@@ -50,6 +50,9 @@ func _gov(m, tab := "laws"):
 	g.show_tab(tab)
 	g.refresh()
 	Rig.settle(m)
+	Look.lay(g.root)
+	g.fit_phone()
+	Look.lay(g.root)
 	return g
 
 func _size(m, vp: Vector2i) -> void:
@@ -191,14 +194,62 @@ func scene_test_gp_the_move_picker_fits_a_phone(t) -> void:
 		t.check(not g.roster_go.is_empty(), "%s: the crew is listed" % vp)
 		if g.roster_go.is_empty():
 			continue
-		g.open_picker(int(g.roster_go.keys()[0]))
+		var aid := int(g.roster_go.keys()[0])
+		g.open_picker(aid)
 		Rig.settle(m)
+		Look.lay(g.root)
 		_looks_right(t, g.root.find_child("PickerPanel", true, false), vp, "%s Move picker" % vp)
-		g.close_picker()
+		Rig.press(t, m, g.root.find_child("PickCancel", true, false), "%s: Cancel" % vp)
+		t.check(not g.picker_open(), "%s: a click on Cancel closes the picker" % vp)
+		g.open_picker(aid)
+		Rig.settle(m)
+		Look.lay(g.root)
+		var n: int = g.sent.size()
+		Rig.press(t, m, g.root.find_child("PickAuto", true, false), "%s: Back to auto" % vp)
+		t.check(not g.picker_open() and g.sent.size() == n + 1 and int(g.sent[-1].aid) == aid and int(g.sent[-1].bid) == 0, "%s: Back to auto sends it: %s" % [vp,
+			g.sent.slice(n)])
+		Rig.steps(m, 2)
+		t.check(m.sim.colony.cit_host.pin_of(aid) == 0, "%s: the sim keeps them nowhere" % vp)
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
+## - and + of a public building stand side by side, and a click on each moves the count the sim keeps.
+func scene_test_gp_building_staff_buttons_stand_side_by_side(t) -> void:
+	var was := GameTheme.ui_scale
+	var m = Rig.main_at(t, "gstaff", PHONES[1], _world(false))
+	for vp: Vector2i in PHONES:
+		_size(m, vp)
+		var g = _gov(m, "crew")
+		t.check(not g.pub_rows.is_empty(), "%s: public buildings are listed" % vp)
+		for bid in g.pub_rows:
+			var a: Rect2 = (g.pub_rows[bid].down as Button).get_global_rect()
+			var b: Rect2 = (g.pub_rows[bid].up as Button).get_global_rect()
+			t.check(absf(a.position.y - b.position.y) < 1.0 and b.position.x >= a.end.x and b.position.x - a.end.x < 12.0, "%s: - and + of %d side by side: %s %s" % [vp, bid, a, b])
+			t.check(not Look.is_cut(g.pub_rows[bid].staff), "%s: the count is whole: '%s'" % [vp, (g.pub_rows[bid].staff as Label).text])
+		if g.pub_rows.is_empty():
+			continue
+		var id: int = int(g.pub_rows.keys()[0])
+		for step: Array in [["down", -1], ["up", 1]]:
+			var want := int(g._pub_row(id).want)
+			var btn: Button = g.pub_rows[id][step[0]]
+			g.page_scroll.ensure_control_visible(btn)
+			Look.lay(g.root)
+			Rig.press(t, m, btn, "%s: %s" % [vp, btn.name])
+			Rig.steps(m, 2)
+			_gov(m, "crew")
+			var r: Dictionary = g._pub_row(id)
+			t.check(int(r.want) == want + int(step[1]), "%s: %s: %d places kept, was %d" % [vp, btn.name, int(r.want), want])
+			var words: String = (g.pub_rows[id].staff as Label).text
+			t.check(words == GovScreen.pub_staff_text(int(r.staff), int(r.want), int(r.cap)), "%s: the row says it: '%s'" % [vp, words])
 	Rig.done(m)
 	GameTheme.ui_scale = was
 
 # --- Economy ------------------------------------------------------------------------------------------------------
+
+static func _lay_econ(e) -> void:
+	Look.lay(e.root)
+	e.fit_phone()
+	Look.lay(e.root)
 
 func scene_test_gp_every_economy_tab_fits_a_phone(t) -> void:
 	var was := GameTheme.ui_scale
@@ -212,7 +263,7 @@ func scene_test_gp_every_economy_tab_fits_a_phone(t) -> void:
 				if not e.tab_shown(id):
 					continue
 				e.show_page(id)
-				EU._settle(e)
+				_lay_econ(e)
 				_looks_right(t, e.panel, vp, "%s economy %s/%s" % [vp, sc, id])
 			pair[0].free()
 	var wide: Array = eu._phone_screen(t, Vector2(1024, 768), "big")
@@ -236,7 +287,7 @@ func scene_test_gp_economy_in_a_real_town_fits_a_phone(t) -> void:
 				if e.tab_shown(id):
 					e.show_page(id)
 					Rig.settle(m)
-					EU._settle(e)
+					_lay_econ(e)
 					_looks_right(t, e.panel, vp, "%s town economy %s %s" % [vp, id, "ministers" if ministers else "nobody"])
 		Rig.done(m)
 	GameTheme.ui_scale = was
@@ -261,6 +312,7 @@ static func _lay(p) -> void:
 	for i in 3:
 		PE._scale(p)
 		PE._layout(p.root)
+	WholeRows.flush()
 
 func scene_test_gp_players_panel_fits_a_phone(t) -> void:
 	var was := GameTheme.ui_scale
@@ -279,6 +331,14 @@ func scene_test_gp_players_panel_fits_a_phone(t) -> void:
 			var what := "%s players %s" % [vp, kind]
 			_looks_right(t, p.panel, vp, what)
 			t.check(kind == "one" or p.list_box.get_child_count() >= f.list.size(), what + ": every player has a row")
+			var bar: VScrollBar = p.page_scroll.get_v_scroll_bar()
+			for f: float in [0.0, 0.33, 0.5, 0.77, 1.0]:
+				p.page_scroll.scroll_vertical = int(maxf(0.0, bar.max_value - bar.page) * f)
+				WholeRows.flush()
+				t.check(WholeRows.ok_deep(p._page), "%s: no row cut in half at %d%% (scrolled %d of %d)" % [what, int(f * 100.0), p.page_scroll.scroll_vertical,
+					int(bar.max_value - bar.page)])
+			if kind == "host":
+				t.check(bar.max_value - bar.page > 40.0, "%s: the list scrolls (%d)" % [what, int(bar.max_value - bar.page)])
 			var x := p.root.find_child("Close", true, false) as Button
 			t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(x.get_global_rect()), "%s: Close is whole on the screen %s" % [what, x.get_global_rect()])
 			Rig.click_at(sv, x.get_global_rect().get_center())

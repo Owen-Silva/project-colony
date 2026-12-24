@@ -4,6 +4,37 @@ extends RefCounted
 ## the same sentence told twice. Used by tests/test_gov_phone.gd and tools/qa/gov_phone_qa.gd.
 
 const GameTheme = preload("res://ui/game_theme.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")
+
+## What the frames after a change do, now: a headless test has none. Smallest sizes from the leaves up, then places from
+## the top down, a few times (a wrapped text is as tall as its width makes it), then the whole-rows look at every list.
+static func lay(root: Node) -> void:
+	for i in 6:
+		_measure(root)
+		_place(root)
+	WholeRows.flush()
+
+static func _measure(n: Node) -> void:
+	if n is CanvasItem and not (n as CanvasItem).visible:
+		return
+	for ch in n.get_children():
+		_measure(ch)
+	if n is Control:
+		(n as Control).update_minimum_size()
+		(n as Control).minimum_size_changed.emit()
+
+static func _place(n: Node) -> void:
+	if n is CanvasItem and not (n as CanvasItem).visible:
+		return
+	if n is Control and not (n.get_parent() is Container):
+		var c := n as Control
+		var b := c.offset_bottom
+		c.offset_bottom = b + 1.0
+		c.offset_bottom = b
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for ch in n.get_children():
+		_place(ch)
 
 ## Every shown label with words and every shown button under `n`.
 static func leaves(n: Node, out: Array = []) -> Array:
@@ -44,7 +75,7 @@ static func is_cut(l: Label) -> bool:
 static func cut(root: Node) -> Array:
 	return leaves(root).filter(func(c: Control): return c is Label and is_cut(c)).map(say)
 
-## A wrapped label or button narrower than one of its words.
+## A wrapped label or button narrower than one of its words (a line may end after the hyphen of "anti-corruption").
 static func broken(root: Node) -> Array:
 	return leaves(root).filter(func(c: Control):
 		if c.get("autowrap_mode") == null or int(c.get("autowrap_mode")) == TextServer.AUTOWRAP_OFF:
@@ -52,7 +83,7 @@ static func broken(root: Node) -> Array:
 		var room := c.size.x
 		if c is Button:
 			room -= c.get_theme_stylebox(&"normal").get_minimum_size().x
-		for word in String(c.get("text")).split(" ", false):
+		for word in String(c.get("text")).replace("-", "- ").replace("\n", " ").split(" ", false):
 			if text_w(c, word) > room + 1.0:
 				return true
 		return false).map(say)
