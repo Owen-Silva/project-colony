@@ -82,6 +82,19 @@ OLD = [
     ("w4 save", "a save forgets who is to be told", U, 'sp["left"] = _left_rows()', "pass", "test_space_held", "test_held_an_order_of_one_who_left"),
     ("w4 early", "it is said before he can read it", FL, "const BACK_WAIT := 90 ", "const BACK_WAIT := -1 ", "test_space_held", "test_held_an_order_of_one_who_left"),
     ("w5", "a banned player's hero stands where his ship lands", FL, "var on: bool = u.online(pid)", "var on: bool = true", "test_space_net", "test_spacenet_a_ban_in_mid_flight"),
+    # the town builds its electronics plant and alloy foundry (lane space-plants)
+    ("p1 row", "the two plants are not in the build menu", "ui/contract.gd", "\tout.append_array(Defs.catalog_town_plants())   # Industry, after the material works\n", "", "test_space_plants", "scene_test_space_plants_menu"),
+    ("p1 early", "the menu shows them before the charter", "ui/contract.gd", "\tif Defs.is_town_plant(id):\n\t\treturn is_unlocked(sim, id)\n", "", "test_space_plants", "scene_test_space_plants_menu"),
+    ("p1 gate", "an order for one is taken without the research", "sim/colony.gd", " or Defs.is_town_plant(kind)) \\", ") \\", "test_space_plants", "scene_test_space_plants_menu"),
+    ("p1 craft", "nobody works in one", "sim/defs.gd", "\telif TOWN_PLANTS.has(kind):\n\t\td = BUILDINGS_LEVELS[kind]\n", "", "test_space_plants", "test_space_plants_craft"),
+    ("p1 firm", "a company puts one on the map", "sim/colony.gd", " or TOWN_ONLY.has(base):", ":", "test_space_plants", "test_space_plants_only_the_player"),
+    ("p1 picture", "the menu row has no picture", "ui/inventory.gd", "if tex == null and Defs.is_town_plant(id) and", "if false and", "test_space_plants", "scene_test_space_plants_pictures"),
+    ("p1 map", "its place on the map has no picture", "game/art/levels_atlas.gd", "return plain if art.has(plain) or not LL.NEW_L1.has(kind) else \"site/2x2\"", "return plain", "test_space_plants", "scene_test_space_plants_pictures"),
+    ("p2 ask", "the state office does not hear what a plant needs", "sim/econ/government.gd", "ww = int(wants[r]) if not wants.is_empty() else 0", "ww = 0", "test_space_plants", "test_space_plants_town_asks"),
+    ("p2 fetch", "what the town bought for a plant never arrives", "sim/econ/government.gd", "\t\t\t\t_store(e.market, hst, r, wg, gw)", "\t\t\t\tpass", "test_space_plants", "test_space_plants_town_asks"),
+    ("p2 keep", "the town sells the electronics its rocket needs", "sim/colony.gd", "out[r] = maxi(out[r], int(made[r]))", "pass", "test_space_plants", "test_space_plants_town_asks"),
+    ("p2 home", "a plant sent home goes on asking", "sim/colony.gd", " or _sent_home(b):", ":", "test_space_plants", "test_space_plants_town_asks"),
+    ("p2 pad", "a rocket on order asks for nothing", "sim/colony.gd", "elif b.kind == Pad.KIND and Pad.busy(b):", "elif false:", "test_space_plants", "test_space_plants_pad_asks"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
