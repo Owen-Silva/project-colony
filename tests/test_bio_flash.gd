@@ -145,6 +145,8 @@ func scene_test_bio_flash_cover_waits_for_the_map_colours(t) -> void:
 	t.check(m.chunks.cover == null and _bare(m) == 0, "the cover went once the trees stood (%d frames, %d chunks missing)" % [n, _bare(m)])
 	t.check(resets > 0, "the colours were still to come under the cover")
 	t.check(MapView._pal_planet == Bake.current() and waits == 0, "the map has its colours when the cover goes (%d still waited)" % waits)
+	MapView._pal_todo.clear()        # the planet was forgotten by hand above: leave no half-done row to the next test
+	MapView._pal_work = []
 	m.queue_free()
 	Bake.reset()
 
