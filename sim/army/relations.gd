@@ -584,7 +584,7 @@ func load_rest(t: int) -> void:
 ## {"did": "offer" | "accept" | "decline" | "withdraw" | "break", "kind": 1 | 2}.
 ## withdraw only ever takes back the sender's own open offer; break only ever gives notice on a pact that stands.
 func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
-	if not _ok(from) or not _ok(to) or from == to or not _may_deal(from, to):
+	if not _ok(from) or not _ok(to) or from == to or not may_deal(from, to):
 		return {"err": "no such player"}
 	if kind != PACT_PEACE and kind != PACT_ALLY:
 		return {"err": "unknown pact"}
@@ -638,7 +638,7 @@ func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
 	return {"err": "unknown pact order"}
 
 ## Two towns; or one side has only soldiers from orbit here, and what the two agreed stands after they have gone.
-func _may_deal(a: int, b: int) -> bool:
+func may_deal(a: int, b: int) -> bool:
 	if live(a) and live(b):
 		return true
 	return came_pair(a, b) or pact_of(a, b) != 0 or offer_of(a, b) != 0 or offer_of(b, a) != 0

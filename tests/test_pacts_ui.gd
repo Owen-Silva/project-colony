@@ -14,6 +14,7 @@ const PlayersPanel = preload("res://ui/players_panel.gd")
 const Overlay = preload("res://ui/map_overlays.gd")
 const SquadChips = preload("res://ui/squad_chips.gd")
 const TP = preload("res://tests/test_pacts.gd")
+const OD = preload("res://tests/test_orbit_drops.gd")
 const MU = preload("res://tests/test_mp_ui.gd")
 const MO = preload("res://tests/test_map_overlays.gd")
 const TA = preload("res://tests/test_air.gd")
@@ -128,6 +129,38 @@ static func _same(t, s, ps: Array, a: String, ab: Array, b: String, bb: Array, w
 	for me in 2:
 		t.check(_line(ps[me], me) == "" and _btns(ps[me], me).is_empty(), "%s: nothing on my own row" % what)
 		t.check(_line(ps[me], 2) == _want(s, me, 2), "%s: the third row stays as the sim has it" % what)
+
+## A player who has only soldiers from orbit here: nothing on either list before they land, then peace is offered,
+## accepted and ended with the same buttons as between two towns.
+func scene_test_pacts_ui_soldiers_only(t) -> void:
+	for first: int in [0, 1]:
+		var w: Array = OD._guest()
+		var s = w[0]
+		OD._open(s, [0])
+		var ps: Array = []
+		for me in 2:
+			var p = PlayersPanel.new()
+			t.root.add_child(p)
+			p.open(_session(s, me))
+			ps.append(p)
+		for me in 2:
+			t.check(_line(ps[me], 1 - me) == "" and _btns(ps[me], 1 - me).is_empty(), "nobody is down: nothing to agree on %d's list" % me)
+		t.check(OD.Drops.land(s, 1, 0, [OD._made(4)], OD.NC._land(s, w[1], 60)) == "", "they land")
+		_look(ps)
+		var offers := ["Offer peace", "Offer alliance"]
+		for me in 2:
+			t.check(_line(ps[me], 1 - me) == "At war" and _btns(ps[me], 1 - me) == offers, "%d's list: '%s' %s" % [me, _line(ps[me], 1 - me), _btns(ps[me], 1 - me)])
+		var second := 1 - first
+		_press(t, s, ps, first, "pact_offer_1_%d" % second, "Offer peace")
+		t.check(_line(ps[second], first) == "At war, offers peace", _line(ps[second], first))
+		_press(t, s, ps, second, "pact_accept_%d" % first, "Accept")
+		t.check(s.relations.pact_of(0, 1) == Rel.PACT_PEACE and _line(ps[0], 1) == "Peace" and _line(ps[1], 0) == "Peace", "%d first: peace in the sim and on both lists" % first)
+		_press(t, s, ps, 1, "pact_break_0", "Break")
+		_press(t, s, ps, 1, "pact_break_0", "Break it?")
+		t.check(s.relations.pact_left(0, 1, s.tick) > 0, "and he ends it")
+		for p in ps:
+			p.close()
+			p.queue_free()
 
 func scene_test_pacts_ui_press_every_button(t) -> void:
 	var w := _world(t)

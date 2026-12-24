@@ -5,6 +5,7 @@ extends RefCounted
 
 const TL = preload("res://tests/test_letters.gd")
 const TD = preload("res://tests/test_deals.gd")
+const OD = preload("res://tests/test_orbit_drops.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Deals = preload("res://sim/deals.gd")
@@ -426,6 +427,35 @@ func scene_test_peace_from_the_desk(t) -> void:
 	_press(t, a, "Pact_break_%d" % Rel.PACT_PEACE)
 	t.check(s.relations.pact_left(0, 1, s.tick) > 0 and a.text("HeadState").begins_with("Peace ends in "), a.text("HeadState"))
 	_end(r)
+
+## The same desk when Sam has only soldiers from orbit here and no town: his row tells the truth, and both sides can press.
+func scene_test_peace_without_a_town(t) -> void:
+	Contract.unbind_net()
+	Contract.me_override = -1
+	PlayersPanel.removed_pids.clear()
+	LettersView.stand_in = null
+	var w: Array = OD._guest()
+	var s = w[0]
+	OD._open(s, [0])
+	var a := _client(t, s, 0)
+	var b := _client(t, s, 1)
+	a.ui.open_deals(1)
+	b.ui.open_deals(0)
+	a.tick()
+	b.tick()
+	t.check(a.text("Line", a.desk.rows[1]) == "No colony here yet" and a.desk.pact_box.get_child_count() == 0, "nobody is down: " + a.text("Line", a.desk.rows[1]))
+	t.check(OD.Drops.land(s, 1, 0, [OD._made(4)], OD.NC._land(s, w[1], 60)) == "", "they land")
+	a.tick()
+	b.tick()
+	t.check(a.text("Line", a.desk.rows[1]) == "At war" and a.text("HeadState") == "At war", "%s / %s" % [a.text("Line", a.desk.rows[1]), a.text("HeadState")])
+	t.check(not a.find("WriteLetter").is_visible_in_tree() and not a.find("OfferDeal").is_visible_in_tree(), "no courier finds a town of his")
+	_press(t, a, "Pact_offer_%d" % Rel.PACT_PEACE)
+	b.tick()
+	t.check(b.text("HeadState") == "At war, offers peace", b.text("HeadState"))
+	_press(t, b, "Pact_accept_%d" % Rel.PACT_PEACE)
+	a.tick()
+	t.check(s.relations.pact_of(0, 1) == Rel.PACT_PEACE and a.text("HeadState") == "Peace" and b.text("HeadState") == "Peace", "peace: %s / %s" % [a.text("HeadState"), b.text("HeadState")])
+	_end([s, a, b])
 
 func scene_test_they_leave_mid_thread(t) -> void:
 	var r := _setup(t, 756)

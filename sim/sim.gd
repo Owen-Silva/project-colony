@@ -1240,7 +1240,8 @@ const COLONY_CHEATS := ["give", "unlock_tech", "research", "start_fire", "wear",
 	"unlock_all", "charter", "gift", "law"]   # these work on the acting player's colony
 const NO_COLONY_OK := ["move", "gather", "attack", "waypoint", "letter_read", "pause", "speed", "difficulty", "cheat",
 	"army_spawn", "pvp", "player_join", "player_online", "player_offline", "player_names", "player_banned",
-	"world_opened", "towns_home"]
+	"world_opened", "towns_home",
+	"pact"]                 # (may_deal() in relations.gd says who may: also a player who has only soldiers here)
 const SOLDIER_CMDS := ["army_order", "army_focus", "squad_set"]   # ... and these while soldiers of his stand here (orbit-3)
 
 ## Has player `pid` a living squad on this planet?

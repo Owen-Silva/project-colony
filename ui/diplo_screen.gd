@@ -566,10 +566,10 @@ func _rows() -> void:
 		var tone := int(v.get("tone", 0))
 		if stop_text(p) != "":
 			line = "Banned"
-		elif not LettersView.has_colony(sim, p):
+		elif not LettersView.has_colony(sim, p) and v.is_empty():
 			line = "No colony here yet"
 			tone = 0
-		elif not LettersView.player_ok(sim, p) or bool(sim.players[p].defeated):
+		elif _fallen(p):
 			line = "Their colony has fallen"
 			tone = 0
 		else:
@@ -664,8 +664,8 @@ func _head() -> void:
 	head_state = EUI.label(head, String(v.get("text", "")))
 	head_state.name = "HeadState"
 	head_state.add_theme_color_override(&"font_color", [EUI.MUTED, EUI.GOOD, EUI.BAD][int(v.get("tone", 0))])
-	var gone := not pid in LettersView.recipients(sim, me)
-	write_btn.disabled = gone
+	var gone := _fallen(pid)
+	write_btn.disabled = not pid in LettersView.recipients(sim, me)
 	offer_btn.disabled = no != ""
 	write_btn.visible = LettersView.has_colony(sim, me) and LettersView.has_colony(sim, pid)
 	offer_btn.visible = write_btn.visible
@@ -680,7 +680,7 @@ func _head() -> void:
 		var b := EUI.button(pact_box, String(row[0]), 17)
 		b.name = "Pact_%s_%d" % [op, kind]
 		var away := PlayersPanel.pact_away(op, on)
-		b.disabled = gone or _pact_rest > 0
+		b.disabled = gone or _pact_rest > 0      # (no town needed: soldiers from orbit are enough, Relations.may_deal)
 		b.tooltip_text = PlayersPanel._pact_tip(op, kind, who, away)
 		if op == "accept" or op == "decline":
 			b.text = "%s %s" % [String(row[0]), "alliance" if kind == Rel.PACT_ALLY else "peace"]
@@ -702,6 +702,12 @@ func _pact_pressed(op: String, kind: int) -> void:
 		_pact_rest = maxi(1, Time.get_ticks_msec())
 		_send(Commands.pact(int(sim.tick), pid, op, Rel.PACT_KINDS[kind]))
 	_head.call_deferred()             # not while the pressed button is still sending its signal
+
+## Their town has fallen, and no soldiers from orbit stand between us: nobody to make a pact with.
+func _fallen(p: int) -> bool:
+	if not LettersView.player_ok(sim, p):
+		return true
+	return bool(sim.players[p].defeated) and (sim.relations == null or not sim.relations.came_pair(me, p))
 
 func _thread() -> void:
 	if pid < 0:

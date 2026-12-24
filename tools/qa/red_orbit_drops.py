@@ -118,6 +118,10 @@ RULES = [
     ("out of orbit looks like a launch", [(SHIP, "\t\t\t_from.erase(id)              # it", "\t\t\tpass              # it", 1)], S, ["ship_view_orbit_is_not_the_ground"]),
     ("the rocket's place to press for all", [(SHIP, "var body := Rect2(-40, -200, 80, 212) if ship[0] == \"rocket\" else Rect2(-ship[3], -ship[2], ship[3] * 2, ship[2] + 12)", "var body := Rect2(-40, -200, 80, 212)", 1)], S, ["ship_view_each_kind_in_the_open"]),
     ("an empty ship is gone without a launch", [(SHIP, "\t\t\t\t_left_pad(r, body)\n", "\t\t\t\tpass\n", 1)], S, ["ship_view_an_empty_one_goes_up"]),
+    ("the order asks for a town", [(SIM, '\n\t"pact"]  ', "]  ", 1)], T, ["the_pact_order_without_a_town"]),
+    ("the players list asks for a town", [("ui/players_panel.gd", "not r.may_deal(me, pid):", "not r.live(me) or not r.live(pid):", 1)], "test_pacts_ui", ["pacts_ui_soldiers_only"]),
+    ("the desk asks for a town", [("ui/diplo_screen.gd", "\tvar gone := _fallen(pid)\n", "\tvar gone := not pid in LettersView.recipients(sim, me)\n", 1)], "test_diplo_screen", ["peace_without_a_town"]),
+    ("the desk says no colony", [("ui/diplo_screen.gd", "not LettersView.has_colony(sim, p) and v.is_empty():", "not LettersView.has_colony(sim, p):", 1)], "test_diplo_screen", ["peace_without_a_town"]),
     ("any empty pad will do", [(SHIP, "\t\tif went > last:", "\t\tif went > from:", 1)], S, ["ship_view_an_empty_one_goes_up"]),
 ]
 

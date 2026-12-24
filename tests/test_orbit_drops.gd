@@ -585,6 +585,29 @@ func test_pvp_off_and_pact(t) -> void:
 			t.check(rel.pacts.is_empty() and not rel.pair_war(0, 1, s.tick), "the notice ran out, and nobody is here to fight")
 			t.check(rel.pact(1, 0, "offer", Rel.PACT_PEACE, s.tick).has("err"), "with nobody down there is nothing to offer")
 
+## The order itself, as it comes over the network (until orbit-join the sim took it from town to town only): with nobody
+## down it changes nothing; the player with only soldiers here offers or accepts, and ends it when they have gone.
+func test_the_pact_order_without_a_town(t) -> void:
+	for first: int in [0, 1]:
+		var w := _guest()
+		var s = w[0]
+		var rel = s.relations
+		_open(s, [0])
+		var order := func(by: int, op: String) -> void:
+			Core._apply_now(s, [Core._by(Commands.pact(s.tick, 1 - by, op, "peace"), by)])
+		order.call(first, "offer")
+		order.call(1 - first, "accept")
+		t.check(rel.pacts.is_empty(), "%d first: nobody is down, so there is nothing to agree" % first)
+		t.check(Drops.land(s, 1, 0, [_made(4)], NC._land(s, w[1], 60)) == "" and rel.pair_war(0, 1, s.tick), "%d first: they land, war" % first)
+		order.call(first, "offer")
+		t.check(rel.offer_of(first, 1 - first) == Rel.PACT_PEACE, "%d offers peace" % first)
+		order.call(1 - first, "accept")
+		t.check(rel.pact_of(0, 1) == Rel.PACT_PEACE and not rel.pair_war(0, 1, s.tick), "%d first: the other one accepts" % first)
+		_trip(t, s, "a peace by order, %d first" % first)
+		Drops.lift(s, 1, 0, {})
+		order.call(1, "break")
+		t.check(rel.pact_left(0, 1, s.tick) > 0, "%d first: his men are gone, and the order still ends it" % first)
+
 ## Who is down against whom follows the men alone. A peace and the PvP switch stop the fighting; when that is over the
 ## same men are at war again, can be hurt again and can be offered peace again.
 func test_war_goes_on_after_a_peace(t) -> void:

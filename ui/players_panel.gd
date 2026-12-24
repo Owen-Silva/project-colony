@@ -808,13 +808,13 @@ func _under(p: Dictionary) -> HBoxContainer:
 # --- Pacts (lane pacts) --------------------------------------------------------------------------------------------
 
 ## What the line of player `pid` says and offers to player `me` right now. Reads only.
-## {} = nothing to show (single player, PvP off, my own row, a player without a colony), else
+## {} = nothing to show (single player, PvP off, my own row, a player who has neither a colony nor soldiers here), else
 ## {"text", "tone" (1 good, -1 bad, 0 plain), "buttons": [[words, op, kind], ...]}.
 static func pact_view(s, me: int, pid: int) -> Dictionary:
 	if s == null or me < 0 or pid < 0 or me == pid or me >= s.players.size() or pid >= s.players.size():
 		return {}
 	var r = s.relations
-	if r == null or not r.pvp_on() or not r.live(me) or not r.live(pid):
+	if r == null or not r.pvp_on() or not r.may_deal(me, pid):
 		return {}
 	var k: int = r.pact_of(me, pid)
 	var left: int = r.pact_left(me, pid, s.tick)
