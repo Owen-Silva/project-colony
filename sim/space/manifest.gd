@@ -669,7 +669,8 @@ static func _put_squad(sim, c, pid: int, s: Dictionary, tiles: Array, i: int, fa
 		c.mil.sol[u] = [int(v.cls), 0, int(sim.tick) - int(v.ago),
 			-1 if int(v.left) < 0 else int(sim.tick) + int(v.left), a, (v.kit as Array).duplicate(), []]
 	packs_in(A, sq, s.food, int(sim.tick))
-	A._sup_home(sq, int(sim.tick))            # in its own town it is home at once, not a second later: it can board again
+	if Defs.tile_dist(tiles[0], c.home) <= Defs.COLONY_RADIUS:   # (a new squad has no leader yet: _sup_home would say home anywhere)
+		A._sup_home(sq, int(sim.tick))        # in its own town it is home at once, not a second later: it can board again
 	if not (s.lo as Array).is_empty():
 		c.mil.lo[sq] = (s.lo as Array).duplicate()
 	c.mil._refresh_grad()

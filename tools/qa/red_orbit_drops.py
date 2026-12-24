@@ -18,6 +18,7 @@ RULES = [
     ("rounds in the packs are the armoury's", [(CENSUS, "if src >= Supply.SRC_ARMS else", "if false else", 1)], T, ["rounds_come_from_the_armoury"]),
     ("an empty supply forgets who is gone", [(SUP, "\tif nh == 0:\n\t\t_forget_late()\n", "", 1)], "test_army_supply", ["army_supply_empty_forgets_the_rows_of_the_gone"]),
     ("home at once in its own town", [(MAN, "\tA._sup_home(sq, int(sim.tick)) ", "\tpass ", 1)], "test_space_ship", ["full_ship_late_game"]),
+    ("out of town is not home", [(MAN, "if Defs.tile_dist(tiles[0], c.home) <= Defs.COLONY_RADIUS:", "if true:", 1)], T, ["own_town_there"]),
     ("room is what they would pack", [(CENSUS, "if home and g >= 2:", "if false:", 1)], T, ["rounds_come_from_the_armoury"]),
     ("a player with no town gives orders", [(SIM, " or (ty in SOLDIER_CMDS and _has_men(who))", "", 1)], T, ["twelve_men_without_a_town"]),
     ("no town here = in the field", [(ARMY, "\t\telif p != null:\n\t\t\tinside = false\n", "", 1)], T, ["they_live_on_what_they_carry"]),
