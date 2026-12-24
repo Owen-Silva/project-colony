@@ -5,7 +5,7 @@
 # Prints per run: exit code, the leak count line, the named resources, and the bad lines the export smoke counts.
 # cloudtest --committed --timeout 20 --artifacts "leak_out/**" --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_exit_leak.sh"
 set -u
-G=./Godot_v4.7.2-stable_linux.x86_64
+G=${G:-./Godot_v4.7.2-stable_linux.x86_64}
 RUNS=${RUNS:-2}
 mkdir -p leak_out
 bash tools/godot_import.sh "$G" . leak_out/import.log || exit 1
