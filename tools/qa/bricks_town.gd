@@ -142,6 +142,7 @@ class TownPlayer extends S3.S3Player:
 				if Time.get_ticks_msec() > wall_s * 1000:
 					return "wall"
 				_stalled()
+				_rock_rows()
 				if t % (trace_min * MIN) == 0:
 					_row()
 			Pathfind.fail_log.clear()
@@ -348,6 +349,93 @@ class TownPlayer extends S3.S3Player:
 				rows += " %s%d:%d/%d(%s)" % [b.kind, int(b.id), int(b.workers), Levels.crew_max(b), c.cit_host.pub_staff_why(int(b.id)).left(48)]
 		say("Q seed=%d %s free=%d keep=%d stone=%d%s" % [seed_v, clock4(s.tick), _free4().size(), c.cit_host.staff_keep(),
 			_have(R.STONE), rows])
+
+	## Lane stone-dry, --rock=1: where the town's rock is, every ten days. Reads only.
+	## R row, in rock tiles (2 stone each, a boulder 3): home = in the home square, lone = of these in no standing quarry's
+	## range, far = outside it, to twice the way; sites = places on a grid of 3 where the game would take a quarry now, best =
+	## the most tiles one of them reaches, get = the tiles all of them reach together, new = of these the lone ones.
+	## no[..] = why it takes none where 8 or more are in range. K rows: every quarry with its tiles in reach.
+	var rock_on := false
+	var rock_next := 0
+	func _rock_rows() -> void:
+		if not rock_on or int(s.tick) < rock_next or s.colony.population() <= 0:
+			return
+		rock_next = (int(s.tick) / (10 * DAY) + 1) * 10 * DAY
+		var c = s.colony
+		var cr := Defs.COLONY_RADIUS
+		var rad := int(Defs.bdef("quarry").radius)
+		var cover := {}
+		var quarries: Array = []
+		for b in c.buildings:
+			if b.kind != "quarry":
+				continue
+			quarries.append("%d:own%d,lv%d,%s,crew%d/%d,dry%d,reach%d,range%d" % [int(b.id), int(b.get("own", 0)), Levels.lv(b),
+				"done" if b.done else "site", int(b.workers), Levels.crew_max(b), int(b.get("dry", 0)),
+				c.gather_tiles("quarry", b.x, b.y), c.gather_count("quarry", b.x, b.y, false)])
+			_rock_mark(cover, c, int(b.x), int(b.y), rad)
+		var home_n := 0
+		var stone := 0
+		var lone := 0
+		var far := 0
+		for dy in range(-2 * cr, 2 * cr + 1):
+			for dx in range(-2 * cr, 2 * cr + 1):
+				var t := Vector2i(posmod(c.home.x + dx, Defs.WORLD_W), c.home.y + dy)
+				if t.y < 0 or t.y >= Defs.WORLD_H:
+					continue
+				var tt: int = s.world.tile(t.x, t.y)
+				if tt != Defs.Terrain.ROCK and tt != Defs.Terrain.BOULDER:
+					continue
+				if maxi(absi(dx), absi(dy)) > cr:
+					far += 1
+					continue
+				home_n += 1
+				stone += int(Defs.GATHER[tt][1])
+				lone += int(not cover.has(t))
+		var no := {}
+		var sites := 0
+		var best := 0
+		var best_at := Vector2i(-1, -1)
+		var union := {}
+		for oy in range(-cr, cr, 3):
+			for ox in range(-cr, cr, 3):
+				var x := posmod(c.home.x + ox, Defs.WORLD_W)
+				var y: int = c.home.y + oy
+				if c.gather_count("quarry", x, y, false) < Defs.GATHER_MIN_TILES:
+					continue
+				var e: String = c.placement_error("quarry", x, y)
+				if e != "":
+					no[e.left(24)] = int(no.get(e.left(24), 0)) + 1
+					continue
+				sites += 1
+				_rock_mark(union, c, x, y, rad)
+				var n: int = c.gather_tiles("quarry", x, y)
+				if n > best:
+					best = n
+					best_at = Vector2i(x, y)
+		var fresh := 0
+		for t in union:
+			fresh += int(not cover.has(t))
+		var works := "none"
+		if c.econ != null and Charter.chartered(c):
+			works = str(c.econ.officials.filled(c.econ.officials.R_WORKS)) if c.econ.officials.has_method("filled") else "?"
+		say("R seed=%d %s home=%d stone=%d lone=%d far=%d sites=%d best=%d at=%s get=%d new=%d store=%d made=%d people=%d minister=%s player_spot=%s no%s" % [
+			seed_v, clock4(s.tick), home_n, stone, lone, far, sites, best, best_at, union.size(), fresh, _have(R.STONE),
+			int(c.produced[R.STONE]), c.population(), works, _gather_spot("quarry"), no])
+		for q in quarries:
+			say("K seed=%d %s %s" % [seed_v, clock4(s.tick), q])
+
+	## The rock tiles colonists can walk to from a quarry at (x, y), added to `into`.
+	func _rock_mark(into: Dictionary, c, x: int, y: int, rad: int) -> void:
+		var reach: PackedByteArray = c._gather_reach("quarry", x, y)
+		var w := 2 * rad + 1
+		for j in w:
+			for i in w:
+				if reach[j * w + i] != 1:
+					continue
+				var t := Vector2i(posmod(x + 1 - rad + i, Defs.WORLD_W), y + 1 - rad + j)
+				var tt: int = s.world.tile(t.x, t.y)
+				if tt == Defs.Terrain.ROCK or tt == Defs.Terrain.BOULDER:
+					into[t] = true
 
 	func _free4() -> Array:
 		var out := []
@@ -810,8 +898,11 @@ func _initialize() -> void:
 	p.raising = clampi(int(_arg("raise", "3")), 3, 5)
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
+	p.rock_on = _arg("rock", "0") == "1"
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
 	p._row()
+	p.rock_next = 0
+	p._rock_rows()
 	p.say("HASH seed=%d day=%.1f hash=%d" % [sd, float(p.s.tick) / DAY, p.s.state_hash()])
 	p.say("END seed=%d %s why=%s" % [sd, end, p._why4()])
 	print("TOWN3 seed=%d end=%s %s real=%ds people=%d dead=%d broke=%d stuck=%d %s ms=[%s] %s" % [sd, end, p.clock4(p.s.tick),
