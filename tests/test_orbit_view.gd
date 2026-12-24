@@ -204,6 +204,70 @@ func scene_test_orbit_view_spots(t) -> void:
 			if w[0] == "OrbitFire":
 				_press(t_, g.o, "OrbitTick1"))
 
+## Trees within 3 tiles of a place, and whether anything there is water or rock.
+func _round_it(w, at: Vector2i) -> Array:
+	var trees := 0
+	var shut := false
+	for oy in range(-3, 4):
+		for ox in range(-3, 4):
+			trees += int(int(w.tile(posmod(at.x + ox, Defs.WORLD_W), at.y + oy)) == Defs.Terrain.FOREST)
+			shut = shut or not w.passable(posmod(at.x + ox, Defs.WORLD_W), at.y + oy)
+	return [trees, shut]
+
+## The window for soldiers offers open ground, near the town of the one I attack once I have seen it, and its words say that:
+## water and wood are for founders. A town I have not seen is not told.
+func scene_test_orbit_view_drop_places(t) -> void:
+	_with(t, "orbit_places/", func(t_, g):
+		var pk = g.m.space_ui.picker
+		var s = g.u.open_body(g.to)
+		for pid in 2:
+			if s.player(pid) == null:
+				s.add_absent(["Me", "Kai"][pid], "", pid)
+		Manifest._found(s, s.player(1), g.u.good_spots(g.to, 1)[0])
+		var c = s.player(1).colony
+		t_.check(c != null and not c.buildings.is_empty(), "setup: Kai has a town there")
+		var town: Vector2i = c.center(c.buildings[0])
+		t_.check(not s.player(0).explore.is_explored(town.x, town.y), "setup: I have not seen it")
+		g.u.orbit.rows.append(Frame._row(g.to, 0, 1, 0, int(g.u.tick) + Orbit.ATTACK_MAX))
+		g.u.fleet.ship(g.ship)["load"] = {"squads": [{"men": [1, 2]}]}
+		for seen in [false, true]:
+			if seen:
+				s.player(0).explore.reveal_disc(s.world, town.x, town.y, 12)
+			g.o.refresh()
+			_press(t_, g.o, "OrbitDrop")
+			t_.check(pk.is_open(), "Drop opens the ground")
+			var tries := 0
+			while pk.is_open() and (pk.looking() or pk.lines.has("")) and tries < 1500:
+				pk._process(0.016)
+				tries += 1
+				OS.delay_msec(5)
+			t_.check(not pk.looking() and not pk.spots.is_empty() and pk.spots.size() <= 5, "seen %s: places %s" % [seen, pk.spots])
+			for i in pk.spots.size():
+				var at: Vector2i = pk.spots[i]
+				t_.check(_round_it(s.world, at) == [0, false], "place %d %s: no tree, water or rock round it, %s" % [i + 1, at, _round_it(s.world, at)])
+				t_.check(Orbit.Drops.error(s, 0, at.x, at.y) == "", "place %d: '%s'" % [i + 1, Orbit.Drops.error(s, 0, at.x, at.y)])
+				t_.check(String(pk.lines[i]).begins_with("Open ground."), "place %d says '%s'" % [i + 1, pk.lines[i]])
+				t_.check(seen or not String(pk.lines[i]).contains("Kai"), "a town I have not seen: '%s'" % pk.lines[i])
+			if seen and not pk.spots.is_empty():
+				var far: int = LandingPicker.tile_dist(pk.spots[0], town)
+				t_.check(far <= 90 and pk.lines[0] == "Open ground. Kai's town %d steps away." % far, "the first place, %d from his town: '%s'" % [far, pk.lines[0]])
+				t_.check(pk.spot == pk.spots[0] and pk.line_lbl.text == "Your soldiers can land here. " + pk.lines[0], "it is picked: '%s'" % pk.line_lbl.text)
+				_in_the_woods(t_, s, pk)
+			pk.close())
+
+## A tile I pick myself under trees is allowed, and the window says what it is.
+func _in_the_woods(t, s, pk) -> void:
+	for at: Vector2i in pk.spots:
+		for dy in range(-24, 25, 2):
+			for dx in range(-24, 25, 2):
+				var w := Vector2i(posmod(at.x + dx, Defs.WORLD_W), at.y + dy)
+				if _round_it(s.world, w)[0] >= 10 and Orbit.Drops.error(s, 0, w.x, w.y) == "":
+					pk.pick(w)
+					if pk.why == "":
+						t.check(pk.line_lbl.text.begins_with("Your soldiers can land here. In the woods."), "in the woods: '%s'" % pk.line_lbl.text)
+						return
+	print("  note: no wood near the places of this planet")
+
 ## Two soldiers of mine drop at `at`, by the real button and the picker's answer, and are on their way down.
 func _drop_to(t, g, at: Vector2i) -> void:
 	var ui = g.m.space_ui
