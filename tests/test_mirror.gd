@@ -10,6 +10,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Look = preload("res://sim/look.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
 const FT = preload("res://tests/test_first_turn.gd")
 const Walk = preload("res://tests/mirror_walk.gd")
 
@@ -161,3 +162,73 @@ func test_mirror_exchange_company_count(t) -> void:
 		t.check(same, "MIRROR exchange company count: day %d, mood and index host %s, loaded %s" % [d, a, b])
 		if not same:
 			break
+
+# --- a way that is still being looked for ---------------------------------------------------------------------
+
+## A long way is looked for over several ticks. A site goes down on the ground already looked at, then a friend joins:
+## his machine looks again from the start, on the ground of today. The host must not go on with the old ground.
+func test_mirror_way_search_over_new_site(t) -> void:
+	var base: String = FT.new()._small(t)
+	var cases := 0
+	var parted := []
+	for i in 48:
+		if cases >= 6:
+			break
+		var h = FT._load(base)
+		var c = h.colony
+		var dir: Vector2i = [Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0),
+			Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1)][i % 8]
+		var to: Vector2i = c.home + dir * (24 + 12 * (i / 8))
+		var ids := []
+		for a in c.agents:
+			ids.append(int(a.id))
+		h.enqueue({"type": "order", "tick": h.tick, "op": "target", "ids": ids, "x": to.x, "y": to.y})
+		var id := 0
+		for k in 12:
+			h.step()
+			id = _searching(c, 150)
+			if id != 0:
+				break
+		if id == 0:
+			continue
+		var site := _site_on_way(c, c.orders._probes[id])
+		if site.is_empty():
+			continue
+		h.enqueue(Commands.place(h.tick, site[0], site[1], site[2]))
+		var had: int = c.buildings.size()
+		h.step()
+		if c.buildings.size() == had or _searching(c, 1) != id:
+			continue
+		cases += 1
+		var l = FT._load(SaveSystem.to_json(h, 1))
+		Walk.seat(l)
+		var got := ""
+		for k in 8:
+			if got == "":
+				got = _on(h, l, 15)
+		print("  [mirror] way %d to %s, %s on it: %s" % [i, to, site, got])
+		if got != "":
+			parted.append(got)
+	t.check(cases >= 2, "the case is set up: %d ways" % cases)
+	t.check(parted.is_empty(), "MIRROR way search over a new site: %d of %d parted, first %s" % [parted.size(), cases,
+		parted[0] if not parted.is_empty() else ""])
+
+## Who has a search under way that has looked at `least` tiles or more (0 = nobody).
+static func _searching(c, least: int) -> int:
+	for id in c.orders._probes:
+		if int(c.orders._probes[id].n) >= least:
+			return id
+	return 0
+
+## A site that can go down on the best way found so far: [kind, x, y].
+static func _site_on_way(c, st: Dictionary) -> Array:
+	if st.heap.is_empty():
+		return []
+	var way: Array = Pathfind._unwind(st.parent, st.seq[int(st.heap[0]) & 0xffffff], int(st.n0), st.start)
+	for j in range(way.size() / 2, 2, -1):
+		var p := Defs.key_tile(int(way[way.size() - j]))
+		for kind in ["house", "woodcutter", "forager"]:
+			for off in [Vector2i.ZERO, Vector2i(-1, 0), Vector2i(0, -1), Vector2i(-1, -1)]:
+				if c.placement_error(kind, posmod(p.x + off.x, Defs.WORLD_W), p.y + off.y) == "":
+					return [kind, posmod(p.x + off.x, Defs.WORLD_W), p.y + off.y]
+	return []
