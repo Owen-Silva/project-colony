@@ -245,20 +245,20 @@ static func _watch(u, r: Dictionary, ix: Dictionary) -> bool:
 		if int(r.off) == 0:
 			_pause(u, r, foe if u.online(by) else by)
 		elif u.tick - int(r.off) > BACK_WITHIN and u.online(foe):
-			_close(u, r, false, ix)                 # the attacker is gone for good: he has to warn again
+			_close(u, r, ix)                        # the attacker is gone for good: he has to warn again
 		return false
 	if int(r.off) > 0:
 		var off := int(r.off)
 		var warn := int(r.warn)
 		var quiet: int = WARN if u.tick - off > BACK_WITHIN else maxi(warn - off, BACK_PAUSE)
 		if int(r.end) > 0:
-			r.end = u.tick + quiet + (ATTACK_MAX if warn > 0 else maxi(0, int(r.end) - off))
+			r.end = u.tick + quiet + maxi(0, int(r.end) - (warn if warn > 0 else off))
 		r.warn = u.tick + quiet
 		r.off = 0
 		_say(u, r, "%s: everybody is back. No shots for %s." % [u.body_name(id), _span(quiet)])
 		return false
 	if _peace(u, by, foe):
-		_close(u, r, false, ix)
+		_close(u, r, ix)
 		return false
 	if int(r.end) > 0 and u.asleep(id):
 		if not _can_wake(u, id) or u.open_body(id) == null:
@@ -272,7 +272,7 @@ static func _watch(u, r: Dictionary, ix: Dictionary) -> bool:
 			_say(u, r, ("The fight over %s begins." if int(r.end) > 0 else "Ships close %s now.") % u.body_name(id))
 		return false
 	if (int(r.end) > 0 and u.tick >= int(r.end)) or not _has_ship(u, r, false, ix):
-		_close(u, r, true, ix)
+		_close(u, r, ix)
 		return false
 	return true
 
@@ -291,7 +291,8 @@ static func left_game(u, pid: int) -> void:
 			_pause(u, r, pid)
 
 ## Player `pid` is out of the game for good (removed or banned; universe.gd _tell_all): whatever names him goes, soldiers on
-## their way down are aboard again, and the ships that were busy with him stand by.
+## their way down are aboard again, and the ships that were busy with him stand by. Only the rest after an attack of his stays:
+## it belongs to the player he attacked.
 static func removed(u, pid: int) -> void:
 	if pid <= 0:
 		return                                      # the host's own towns stay, as in Rest.towns_home
@@ -304,8 +305,8 @@ static func removed(u, pid: int) -> void:
 				_stand(u, s)
 	for r: Dictionary in u.orbit.rows.filter(busy):
 		if int(r.rest) == 0:
-			_close(u, r, false)
-		else:
+			_close(u, r, {}, int(r.foe) != pid)
+		if int(r.foe) == pid:
 			u.orbit.rows.erase(r)
 
 ## "10 minutes", "8:20 minutes" or "30 seconds".
@@ -333,10 +334,16 @@ static func _has_ship(u, r: Dictionary, fighter := false, ix := {}) -> bool:
 static func _does(s: Dictionary, id: int, by: int, task: int, foe: int) -> bool:
 	return int(s.ph) == Ships.Ph.ORBIT and int(s.to) == id and int(s.pid) == by and int(s.get("task", 0)) == task and int(s.get("foe", -1)) == foe
 
-## The row is over: his ships only stand by. After an attack nobody may start a new one against that player there for a while;
-## somebody else's that runs, or was told, goes on.
-static func _close(u, r: Dictionary, rest: bool, ix := {}) -> void:
+## Has this attack got past its first warning? Until then all of ATTACK_MAX lies behind the warning; a pause after that keeps
+## only the time that was left.
+static func _ran(r: Dictionary) -> bool:
+	return int(r.end) > 0 and (int(r.warn) == 0 or int(r.end) - int(r.warn) < ATTACK_MAX)
+
+## The row is over: his ships only stand by. After an attack that ran, however it ends, nobody may start a new one against that
+## player there for a while; somebody else's that runs, or was told, goes on. `rest` false: that player is gone himself.
+static func _close(u, r: Dictionary, ix := {}, rest := true) -> void:
 	var attack := int(r.end) > 0
+	rest = rest and _ran(r)
 	var ships: Array = u.fleet.rows
 	if not ix.is_empty():
 		ships = []
@@ -346,8 +353,8 @@ static func _close(u, r: Dictionary, rest: bool, ix := {}) -> void:
 		if _does(s, int(r.body), int(r.by), Task.ATTACK if attack else Task.BLOCK, int(r.foe)):
 			_stand(u, s)
 	_say(u, r, ("The attack over %s is over." if attack else "%s is open again.") % u.body_name(int(r.body)) \
-		+ (" No new attack for %s." % _span(REST) if rest and attack else ""))
-	if rest and attack:
+		+ (" No new attack for %s." % _span(REST) if rest else ""))
+	if rest:
 		r.warn = 0
 		r.end = 0
 		r.off = 0
@@ -368,7 +375,7 @@ static func _tidy(u, id: int, by: int, pulled: Array = [], ix := {}) -> void:
 			continue
 		var fighter: bool = int(r.warn) > 0 or [Task.ATTACK if int(r.end) > 0 else Task.BLOCK, int(r.foe)] in pulled
 		if not _has_ship(u, r, fighter, ix):
-			_close(u, r, int(r.warn) == 0, ix)
+			_close(u, r, ix)
 
 ## What a ship does and against whom, as _tidy asks for it.
 static func _job(s: Dictionary) -> Array:
@@ -851,6 +858,11 @@ static func _task(u, pid: int, cmd: Dictionary) -> void:
 		return
 	var id := int(ships[0].to)
 	var foe := int(cmd.foe) if task != Task.STAND else -1
+	if task == Task.BLOCK:                          # an attack that ran ends with a rest for the other one: no new blockade either
+		var old := _find(u, id, pid, foe)
+		if not old.is_empty() and _ran(old):
+			_close(u, old)
+			return
 	var pulled := []
 	for r: Dictionary in ships:
 		if int(r.kind) == Ships.Kind.FIGHTER:
