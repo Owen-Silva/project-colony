@@ -310,6 +310,37 @@ func test_mp_drop_long_load_is_not_held_against_him(t) -> void:
 	t.check(r.logged("Bob timed out") == 0 and String(r.row("Bob").get("state", "")) == "active", "he is not taken out for it: '%s'" % x.why())
 	r.stop()
 
+## join-wait: the long wait for a player who has just loaded is there once. Bob holds the world up for 29 s, sends one input
+## and holds it up again: the second time he has the ordinary 15 s, not 30 more.
+func test_mp_drop_long_wait_is_there_once(t) -> void:
+	var r = Rig.new(t, "drop_once")
+	if r.h == null:
+		return
+	var x = r.knock("drop-onc-bob-0123456789abcdef", r.h.code)
+	x.say({"t": "names", "name": "Bob", "civ": "Bobland"})
+	t.check(r.pump(func(): return String(r.row("Bob").get("state", "")) == "active", 20000), "Bob is sent the world: '%s'" % x.why())
+	x.say({"t": "loaded", "u": int(r.row("Bob").get("load_u", 0))})
+	t.check(r.pump(func(): return int(r.row("Bob").get("settle_ms", 0)) > 0 and r.h.ls.missing().size() == 1 and r.h.ls.stall_ms() > 0, 5000),
+		"he has loaded, and the world waits for him")
+	r.wait(20)
+	_hold(r, 29000)
+	t.check(r.logged("Bob timed out") == 0, "29 s: kept")
+	var u: int = r.h.ls.turn
+	x.say({"t": "in", "u": u, "c": []})
+	t.check(r.pump(func(): return r.h.ls.turn > u and r.h.ls.stall_ms() > 0, 5000), "one input: the world goes on, and waits again")
+	r.wait(20)
+	_hold(r, 14000)
+	t.check(r.logged("Bob timed out") == 0, "14 s more: kept, as any player")
+	_hold(r, 2500)
+	t.check(r.logged("Bob timed out") == 1, "16 s more: out")
+	r.stop()
+
+## The host counts `ms` more of waiting, in its own steps.
+func _hold(r, ms: int) -> void:
+	for i in ms / Session.HELD_STEP_MS:
+		if r.logged("Bob timed out") == 0:
+			r.h._watch_inputs(Time.get_ticks_msec(), Session.HELD_STEP_MS)
+
 ## The same player opens the game a second time: the first window says why it is out, in a friend's game and on a server.
 func test_mp_drop_same_player_twice(t) -> void:
 	for server in [false, true]:

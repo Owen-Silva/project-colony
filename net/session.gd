@@ -1095,6 +1095,7 @@ func _load_ended(p: Dictionary, now: int) -> void:
 	p["load_ms"] = 0
 	p["settle_ms"] = now
 	p["held"] = 0
+	p["settle_held"] = 0
 
 # Check before host_input fills the slot. A second input for this turn cannot count.
 func _note_wait(p: Dictionary, ms: int) -> void:
@@ -1144,7 +1145,12 @@ static func input_late(p: Dictionary, now: int, limit := NO_INPUT_MS) -> bool:
 	var load_ms := int(p.get("load_ms", 0))
 	if load_ms > 0 and now - load_ms <= LOAD_MS:
 		return false
-	return int(p.get("held", 0)) > (maxi(limit, SETTLE_KICK_MS) if settling(p) else limit)
+	return int(p.get("held", 0)) > _held_limit(p, limit)
+
+## How long this player may hold up one turn. The long wait after a load is there once: what it held up since then is added
+## up over the turns (settle_held), and when that is SETTLE_KICK_MS the ordinary limit is back.
+static func _held_limit(p: Dictionary, limit: int) -> int:
+	return maxi(limit, SETTLE_KICK_MS) if settling(p) and int(p.get("settle_held", 0)) <= SETTLE_KICK_MS else limit
 
 ## net-fix B2: host, each poll (every waiting packet has been read): count how long each missing player has held up the
 ## turn the world stands at, and take out one past the limit. A turn that runs starts everyone at 0 again, so a slow
@@ -1162,6 +1168,8 @@ func _watch_inputs(now: int, gap: int) -> void:
 			p["held"] = 0
 			continue
 		p["held"] = int(p.get("held", 0)) + mini(gap, HELD_STEP_MS)
+		if settling(p):
+			p["settle_held"] = int(p.get("settle_held", 0)) + mini(gap, HELD_STEP_MS)
 		if input_late(p, now, no_input_ms):
 			_log("%s: no input for turn %d, last heard %d ms ago%s" % [String(p.name), ls.turn, now - int(p.seen),
 				" (%d s: its load has just ended)" % (SETTLE_KICK_MS / 1000) if settling(p) else ""])
