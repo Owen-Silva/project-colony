@@ -66,6 +66,8 @@ const FOOD_KINDS_MAX := 4
 class TownPlayer extends S3.S3Player:
 	var late_by := 0             # --neutral: ticks the first order after the charter waits (how far chance alone moves a town)
 	var late_at := -1
+	var late_from := 0           # --late-from=DAY: from that day on he always looks `late_by` ticks later (0 = the one order above)
+	var late_said := false
 	var raising := 3             # --raise: the level he orders, without having the goods for it, as a real player can
 	var seen_ent := 0            # founding rows: the quarter's entrants, trades and money at the last step
 	var seen_st := 0
@@ -495,12 +497,16 @@ class TownPlayer extends S3.S3Player:
 		late_at = -1
 		var n: int = s.pending_count()
 		_late_player()
-		if s.pending_count() > n:
+		if late_from > 0:
+			if not late_said:
+				late_said = true
+				say("NEUTRAL seed=%d every look %d ticks late, from day %.4f" % [seed_v, late_by, float(s.tick) / DAY])
+		elif s.pending_count() > n:
 			say("NEUTRAL seed=%d first order after the charter %d ticks late, at day %.4f" % [seed_v, late_by, float(s.tick) / DAY])
 			late_by = 0
 
 	func _think() -> void:
-		if late_by > 0 and s.colony.cit != null and s.colony.cit.chartered:
+		if late_by > 0 and (int(s.tick) >= late_from if late_from > 0 else s.colony.cit != null and s.colony.cit.chartered):
 			late_at = int(s.tick) + late_by
 			return
 		_late_player()
@@ -1105,6 +1111,7 @@ func _initialize() -> void:
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
 	p.late_by = clampi(int(_arg("neutral", "0")), 0, TB.THINK_TICKS - 1)
+	p.late_from = int(clampf(float(_arg("late-from", "0")), 0.0, 200.0) * DAY)
 	p.rock_on = _arg("rock", "0") == "1"
 	p.out_on = _arg("outpost", "0") == "1"
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
