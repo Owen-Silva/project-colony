@@ -77,7 +77,7 @@ const KNOWN := [
 	}],
 	["only drawn, logged, counted for the bench or listed in a panel", {
 		"army.gd": "fx fx_head log_why",
-		"citizens.gd": "_stats pantry_eaten pantry_in",
+		"citizens.gd": "_gift_logs _gift_open _gift_tick _stats pantry_eaten pantry_in",   # _gift_*: one line of news about the first shelters
 		"civ_life.gd": "event_counts player_names player_trades",
 		"civs.gd": "work_count",
 		"colony.gd": "event_to events fx instant_build",
