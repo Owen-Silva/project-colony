@@ -8,6 +8,7 @@ DROPS, ARMY, REL = "sim/space/drops.gd", "sim/army/army.gd", "sim/army/relations
 SIM, UNI, MAN = "sim/sim.gd", "sim/space/universe.gd", "sim/space/manifest.gd"
 CENSUS, SUP, REST = "sim/space/census.gd", "sim/army/supply.gd", "sim/space/rest.gd"
 SAVE = "sim/save_system.gd"
+SCREEN = "ui/army_screen.gd"
 FLIGHTS, ORBIT = "sim/space/flights.gd", "sim/space/orbit.gd"
 J = "test_orbit_joined"
 T = "test_orbit_drops"
@@ -139,6 +140,10 @@ RULES = [
     ("the save leaves out that nobody is new", [(REST, '\t\t\te[1]["new"] = u.naps[e[0]]["new"].duplicate()', '\t\t\tif not u.naps[e[0]]["new"].is_empty():\n\t\t\t\te[1]["new"] = u.naps[e[0]]["new"].duplicate()', 1)], O, ["orbit_an_older_save_does_not_know_who_is_new"]),
     ("Land asks about an empty ship as nobody else does", [("ui/orbit_view.gd", "Flights.BARE if load_.is_empty() else load_, PROBE", "load_, PROBE", 1)], "test_orbit_view", ["orbit_view_land_empty", "orbit_view_land_why"]),
     ("Land asks a fighter for a colonist", [("ui/orbit_view.gd", "\treturn Flights.for_kind(int(r.kind), no)\n", "\treturn no\n", 1)], "test_orbit_view", ["orbit_view_land_empty"]),
+    ("no town, no Army screen", [(SCREEN, "_colony() == null and _my_squads().is_empty(), 1, panel", "_colony() == null, 1, panel", 1)], J, ["joined_army_screen_without_a_town"]),
+    ("recruiting is offered without a town", [(SCREEN, "T_RECRUIT: town, T_RAIDS: town,", "T_RECRUIT: true, T_RAIDS: true,", 1)], J, ["joined_army_screen_without_a_town"]),
+    ("men without a town can be discharged", [(SCREEN, "\t\tif c == null:\n\t\t\tpass\n\t\telif _confirm == s:", "\t\tif _confirm == s:", 1)], J, ["joined_army_screen_without_a_town"]),
+    ("a foe without a town is gone", [(SCREEN, "if not rel.live(p) and not rel.may_deal(me, p):", "if not rel.live(p):", 1)], J, ["joined_the_army_screen_names_the_foe"]),
     ("any empty pad will do", [(SHIP, "\t\tif went > last:", "\t\tif went > from:", 1)], S, ["ship_view_an_empty_one_goes_up"]),
 ]
 

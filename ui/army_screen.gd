@@ -313,8 +313,8 @@ func _refresh(force: bool) -> void:
 	if not _open or sim == null:
 		return
 	refreshes += 1
-	if NoColony.cover(panel.get_child(0) as Container, _colony() == null, 1, panel):
-		return
+	if NoColony.cover(panel.get_child(0) as Container, _colony() == null and _my_squads().is_empty(), 1, panel):
+		return                          # (soldiers who came down from orbit are his, town or no town)
 	if _rec_pressed:
 		var why := recruit_refusal()
 		if why != "":
@@ -335,15 +335,18 @@ func _refresh(force: bool) -> void:
 		_fit()                       # the arms market's own rows
 
 ## Lane v021-simp-build: Supply shows once I have a squad or a turret; Relations once another player is in the world.
-## A hidden tab that was open falls back to Recruit.
+## A hidden tab that was open falls back to Recruit. Without a town here (soldiers from orbit) there is nobody to recruit and
+## nothing to build: his squads come first.
 func _sync_tabs() -> void:
-	var show := {T_SUPPLY: _supply_has_rows(), T_RELATIONS: _relations_has_rows()}
+	var town := _colony() != null
+	var show := {T_SUPPLY: _supply_has_rows(), T_RELATIONS: _relations_has_rows(), T_RECRUIT: town, T_RAIDS: town,
+		T_DEFENCES: town, T_ARMS: town}
 	for i in show:
 		var b := tab_buttons[i] as Button
 		if b.visible != bool(show[i]):
 			b.visible = bool(show[i])
 		if not show[i] and tab == i:
-			tab = T_RECRUIT
+			tab = T_RECRUIT if town else T_SQUADS
 			for k in tab_buttons.size():
 				(tab_buttons[k] as Button).set_pressed_no_signal(k == tab)
 			_sig = -1
@@ -427,6 +430,7 @@ func _signature() -> int:
 				for u in c.mil.sol:
 					h = _mix(h, u * 1009 + CA.train_permille(c, u, t) / 10)
 		T_SQUADS, T_SUPPLY:
+			h = _mix(h, int(c != null))
 			if a != null:
 				var sq = a.squads
 				var sup = a.get("supply")
@@ -469,7 +473,7 @@ func _signature() -> int:
 				h = _mix(h, t / (AD.TPS * 10))
 				for p in sim.players.size():
 					h = _mix(h, int(rel.live(p)) + 2 * rel.shield_state(p, t))
-					h = _mix(h, rel.pact_of(me, p) + 4 * int(rel.pact_left(me, p, t) > 0))
+					h = _mix(h, rel.pact_of(me, p) + 4 * int(rel.pact_left(me, p, t) > 0) + 8 * int(rel.may_deal(me, p)))
 		T_DEFENCES:
 			for row in defence_rows():
 				h = _mix(h, int(_locked(String(row.get("tech", ""))) != ""))
@@ -1016,8 +1020,9 @@ func _build_squads() -> void:
 	all.name = "SelectAll"
 	all.pressed.connect(_on_select.bind(sqs.duplicate()))
 	_help_card(STANCE_HELP, "StanceHelp")
-	_build_pick_row()
-	var c = _colony()
+	var c = _colony()                    # null: they came down from orbit, and what needs a town is left out
+	if c != null:
+		_build_pick_row()
 	var sq = a.squads
 	for s in sqs:
 		var mem: PackedInt32Array = sq.members[s]
@@ -1056,7 +1061,9 @@ func _build_squads() -> void:
 		var sb := _small_button(pr, "Select", Vector2.ZERO)
 		sb.name = "Select_%d" % s
 		sb.pressed.connect(_on_select.bind([s]))
-		if _confirm == s:
+		if c == null:
+			pass
+		elif _confirm == s:
 			var y := _small_button(pr, "Discharge %d?" % mem.size(), Vector2.ZERO)
 			y.name = "Confirm_%d" % s
 			y.add_theme_color_override(&"font_color", WARN)
@@ -1069,7 +1076,8 @@ func _build_squads() -> void:
 			d.name = "Discharge_%d" % s
 			d.tooltip_text = "Send these soldiers back to work (they lose rank and experience)"
 			d.pressed.connect(_on_confirm.bind(s))
-		_build_kit_row(s)
+		if c != null:
+			_build_kit_row(s)
 		for i in mini(mem.size(), SOLDIER_ROWS):
 			var u: int = mem[i]
 			var bits := PackedStringArray([_unit_name(a, u, c), String(B.RANK_NAMES[clampi(int(a.rank[u]), 0, 3)]).capitalize(),
@@ -1077,7 +1085,7 @@ func _build_squads() -> void:
 			var w: int = a.wound(u)
 			if w > 0 and w < WOUND_NAMES.size():
 				bits.append(WOUND_NAMES[w])
-			if c.mil != null and c.mil.sol.has(u):
+			if c != null and c.mil != null and c.mil.sol.has(u):
 				var pm: int = CA.train_permille(c, u, sim.tick)
 				bits.append("trained" if pm >= 1000 else "training %d%%" % (pm / 10))
 			if int(a.state[u]) == AD.St.DOWNED:
@@ -1141,6 +1149,8 @@ func _build_supply() -> void:
 		bits.append("ammo %d/%d" % [am, amx] if amx > 0 else "no ranged ammo needed")
 		var l := _label(body, "   ".join(bits), WARN if out else null)
 		l.name = "Supply_%d" % s
+	if _colony() == null:
+		return
 	_head(body, "Turrets")
 	var n := 0
 	if sup != null:
@@ -1376,9 +1386,11 @@ func _build_relations() -> void:
 			continue
 		n += 1
 		var bits := PackedStringArray([MeView.label(sim, p)])
-		if not rel.live(p):
+		if not rel.live(p) and not rel.may_deal(me, p):
 			bits.append("gone")
 		else:
+			if not rel.live(p):
+				bits.append("no town here")
 			var pact: int = rel.pact_of(me, p)     # 0 none, 1 peace, 2 alliance
 			if pact > 0:
 				bits.append("Allies" if pact == 2 else "Peace")

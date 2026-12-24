@@ -458,3 +458,132 @@ func test_joined_no_order_is_for_later(t) -> void:
 		var all: Dictionary = (load(p) as Script).get_script_constant_map()
 		for n: String in all:
 			t.check(not (all[n] is String and String(all[n]).contains("do that yet")), "%s: %s '%s'" % [p, n, all[n]])
+
+# --- He commands the men he dropped --------------------------------------------------------------------------------------------------
+
+const ArmyScreen = preload("res://ui/army_screen.gd")
+const SquadChips = preload("res://ui/squad_chips.gd")
+const Overlay = preload("res://ui/map_overlays.gd")
+const Maps = preload("res://tests/test_map_overlays.gd")
+const Core = preload("res://tests/test_mp_core.gd")
+
+## Player 1 has no town here, but six men who came down against player 0's: [sim, his squad, where they stand].
+static func _dropped() -> Array:
+	var g := Fights._guest()
+	var s = g[0]
+	Fights._open(s, [0])
+	var spot := NC._land(s, g[1], 60)
+	Drops.land(s, 1, 0, [Fights._made(6)], spot)
+	TF._steps(s, 3)
+	return [s, int(s.army.squad[Fights._row_men(s, 0)[0]]), spot]
+
+## What a control sent goes into the world as player 1's, the way the net takes it.
+static func _sent(s, c: Dictionary) -> void:
+	Core._apply_now(s, [Core._by(c, 1)])
+
+## The Army screen of a player with soldiers here and no town: his squads, their supply and whom he fights; what needs a town is
+## not on it. Every button that is there does its work.
+func scene_test_joined_army_screen_without_a_town(t) -> void:
+	var w := _dropped()
+	var s = w[0]
+	var sq: int = w[1]
+	t.check(s.player(1).colony == null and s.drops.rows.size() == 1, "setup: no town, soldiers down")
+	var scr = ArmyScreen.new()
+	scr.me = 1
+	t.root.add_child(scr)
+	scr.command.connect(func(c): _sent(s, c))
+	var chosen := []
+	scr.select_squads.connect(func(ids): chosen.append(ids))
+	scr.open(s)
+	var line = scr.root.find_child("NoColonyLine", true, false)
+	t.check(line == null or not line.visible, "the screen says he has no colony and hides his soldiers")
+	t.check(scr.tab == ArmyScreen.T_SQUADS, "it opens on tab %d" % scr.tab)
+	var tabs: Array = range(scr.tab_buttons.size()).filter(func(i): return scr.tab_buttons[i].visible)
+	t.check(tabs == [ArmyScreen.T_SQUADS, ArmyScreen.T_SUPPLY, ArmyScreen.T_RELATIONS], "tabs %s" % [tabs])
+	for k in [AD.FORMS.size() - 1, 0]:
+		var b = scr.root.find_child("Form_%d_%d" % [sq, k], true, false)
+		t.check(b != null, "no button for formation %d" % k)
+		if b != null:
+			b.pressed.emit()
+			t.check(int(s.army.squads.form[sq]) == k, "formation %d pressed, he stands in %d" % [k, int(s.army.squads.form[sq])])
+	for k in ArmyScreen.STANCE_NAMES.size():
+		var b = scr.root.find_child("Stance_%d_%d" % [sq, k], true, false)
+		t.check(b != null, "no button for stance %d" % k)
+		if b != null:
+			b.pressed.emit()
+			t.check(int(s.army.squads.stance[sq]) == k, "stance %d pressed, he keeps to %d" % [k, int(s.army.squads.stance[sq])])
+	for no: String in ["Discharge_%d" % sq, "Loadout_%d" % sq, "PickRow"]:
+		t.check(scr.root.find_child(no, true, false) == null, "%s is there, and needs a town" % no)
+	for u: int in Fights._row_men(s, 0):
+		t.check(scr.root.find_child("Soldier_%d" % u, true, false) != null, "soldier %d is not listed" % u)
+	(scr.tab_buttons[ArmyScreen.T_SUPPLY] as Button).pressed.emit()
+	var food = scr.root.find_child("Supply_%d" % sq, true, false)
+	t.check(food != null and String(food.text).contains("in the field"), "supply says %s" % ["nothing" if food == null else food.text])
+	(scr.tab_buttons[ArmyScreen.T_RELATIONS] as Button).pressed.emit()
+	var foe = scr.root.find_child("Rel_0", true, false)
+	t.check(foe != null and String(foe.text).contains("HOSTILE"), "relations say %s" % ["nothing" if foe == null else foe.text])
+	(scr.tab_buttons[ArmyScreen.T_SQUADS] as Button).pressed.emit()
+	for name: String in ["Select_%d" % sq, "SelectAll"]:
+		scr.open(s)
+		var b = scr.root.find_child(name, true, false)
+		t.check(b != null, "no %s" % name)
+		if b != null:
+			b.pressed.emit()
+			t.check(chosen.size() == 1 and chosen[0] == [sq] and not scr.is_open(), "%s: %s" % [name, chosen])
+		chosen.clear()
+	# They are gone: nothing of his is here any more, and the screen says so.
+	scr.open(s)
+	TF._gone(s, [sq])
+	s.step()
+	scr._process(1.0)
+	line = scr.root.find_child("NoColonyLine", true, false)
+	t.check(line != null and line.visible, "no soldiers and no town, and the screen is not covered")
+	scr.queue_free()
+
+## The town's side of it: the player whose soldiers are at his door is a foe on the list, not somebody who is gone.
+func scene_test_joined_the_army_screen_names_the_foe(t) -> void:
+	var s = _dropped()[0]
+	var scr = ArmyScreen.new()
+	t.root.add_child(scr)
+	scr.open(s)
+	scr.show_tab(ArmyScreen.T_RELATIONS)
+	var row = scr.root.find_child("Rel_1", true, false)
+	t.check(row != null and String(row.text).contains("HOSTILE") and not String(row.text).contains("gone"),
+		"his row says %s" % ["nothing" if row == null else row.text])
+	t.check(row != null and String(row.text).contains("no town here"), "his row does not say that he has no town here")
+	scr.queue_free()
+
+## The map, by mouse: click his man, send the squad, attack a soldier of the town; and the world does it.
+func scene_test_joined_orders_on_the_map_without_a_town(t) -> void:
+	var w := _dropped()
+	var s = w[0]
+	var sq: int = w[1]
+	var chips = SquadChips.new()
+	t.root.add_child(chips)
+	chips.setup(s, 1)
+	var m := Maps.StubMain.new()
+	m.map_view = Maps.StubMap.new()
+	t.root.add_child(m)
+	var ov = Overlay.new()
+	t.root.add_child(ov)
+	ov.setup(m, chips, s, 1)
+	ov.command.connect(func(c): _sent(s, c))
+	var u: int = s.army.squads.leader[sq]
+	m.map_view.origin = Vector2(s.army.x[u] / float(Defs.SUB), s.army.y[u] / float(Defs.SUB))
+	var sp: Vector2 = ov.to_screen(s.army.x[u] / float(Defs.SUB), s.army.y[u] / float(Defs.SUB))
+	t.check(ov.map_input(Maps._btn(MOUSE_BUTTON_LEFT, true, sp)) and chips.selected == PackedInt32Array([sq]), "a click on his man selects %s" % [chips.selected])
+	var at: Vector2i = w[2]
+	var goal := Vector2i(posmod(at.x + 5, Defs.WORLD_W), at.y)
+	var dst: Vector2 = Maps._at(ov, goal.x, goal.y)
+	ov.map_input(Maps._btn(MOUSE_BUTTON_RIGHT, true, dst))
+	ov.map_input(Maps._btn(MOUSE_BUTTON_RIGHT, false, dst))
+	t.check(int(s.army.squads.op[sq]) == AD.Op.MOVE, "sent there, his squad's order is %d" % int(s.army.squads.op[sq]))
+	var e := Vector2i(posmod(at.x - 7, Defs.WORLD_W), at.y + 5)
+	var foe: int = s.army.spawn("militia", AD.player_faction(0), e.x * Defs.SUB + Defs.SUB / 2, e.y * Defs.SUB + Defs.SUB / 2)
+	var fp: Vector2 = Maps._at(ov, e.x, e.y)
+	t.check(ov.unit_at(fp, false) == foe, "the town's soldier can't be clicked")
+	ov.map_input(Maps._btn(MOUSE_BUTTON_RIGHT, true, fp))
+	ov.map_input(Maps._btn(MOUSE_BUTTON_RIGHT, false, fp))
+	t.check(int(s.army.squads.op[sq]) == AD.Op.ATTACK, "clicked a foe, his squad's order is %d" % int(s.army.squads.op[sq]))
+	for n in [ov, chips, m]:
+		n.queue_free()
