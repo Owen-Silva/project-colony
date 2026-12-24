@@ -14,6 +14,9 @@ func test_stop_words(t) -> void:
 	for row in [[{}, ""], [{"room": 28, "food": 3}, "28 couples have no room for a child. Build houses."],
 			[{"room": 1}, "1 couple has no room for a child. Build houses."], [{"home": 5, "room": 4}, "5 couples have no home. Build houses."],
 			[{"food": 9, "room": 9}, "9 couples have no room for a child. Build houses."],
+			[{"full": 28, "food": 3}, "28 couples live in a full home. A bigger home makes room for a child."],
+			[{"full": 1}, "1 couple lives in a full home. A bigger home makes room for a child."],
+			[{"food": 9, "full": 9}, "9 couples live in a full home. A bigger home makes room for a child."],
 			[{"food": 2}, "2 couples wait for more food to have a child. Make more food."],
 			[{"food": 1}, "1 couple waits for more food to have a child. Make more food."],
 			[{"max": 30, "home": 2}, "No more children: 200 people is the most a town can have."]]:
@@ -50,11 +53,11 @@ func _tries(c) -> bool:
 	return hit
 
 func test_stops_are_the_births_rule(t) -> void:
-	for k in ["room", "", "food", "hunger", "home", "expecting"]:
+	for k in ["full", "", "food", "hunger", "home", "expecting"]:
 		var p := _one_couple()
 		var c = p[0].colony
 		var b: Dictionary = c.building(p[2])
-		if k != "room" and k != "home":              # a bed for a child: one of the two children leaves home
+		if k != "full" and k != "home":              # a bed for a child: one of the two children leaves home
 			for aid in c.cit.hh.members[p[1]]:
 				var a: Dictionary = c.agent(aid)
 				if int(a.ls) == Families.CHILD:
@@ -77,6 +80,29 @@ func test_stops_are_the_births_rule(t) -> void:
 		t.check(got == want, "%s: %s" % [k, got])
 		t.check(_tries(c) == (k == ""), "%s: the births say the same" % k)
 
+## A full home in a town with free beds needs a bigger home; a town with no free bed needs houses, whether the couple's own
+## home has a bed left or not. Nobody conceives in any of the three.
+func test_a_full_home_is_not_a_full_town(t) -> void:
+	for row in [["full", true, false], ["room", true, true], ["room", false, true]]:
+		var p := _one_couple()
+		var c = p[0].colony
+		var what := "own home %s, town %s" % ["full" if row[1] else "with a bed", "full" if row[2] else "with beds"]
+		if not row[1]:
+			for aid in c.cit.hh.members[p[1]]:
+				if int(c.agent(aid).ls) == Families.CHILD:
+					c.move_bed(c.agent(aid), 0)
+					break
+		var beds: int = c.housing_capacity() - c.population()
+		t.check(beds > 0 and c.population() + beds < Defs.POP_MAX, "%s: %d beds free before (test setup)" % [what, beds])
+		if row[2]:
+			for k in beds:                          # babies on the way elsewhere take the town's last beds
+				c.families.pregnant.append([p[0].tick + 99999999, 0, -1])
+		var got: Dictionary = c.families.couples_stopped(c)
+		t.check(got == {row[0]: 1}, "%s: %s" % [what, got])
+		t.check(FamiliesPanel.stop_words(got) == ("1 couple lives in a full home. A bigger home makes room for a child." if row[0] == "full" \
+			else "1 couple has no room for a child. Build houses."), "%s: the card says '%s'" % [what, FamiliesPanel.stop_words(got)])
+		t.check(not _tries(c), "%s: the births say the same" % what)
+
 func test_card_and_beds_once_a_day(t) -> void:
 	var p := _one_couple()
 	var s = p[0]
@@ -84,7 +110,7 @@ func test_card_and_beds_once_a_day(t) -> void:
 	var card = FamiliesPanel.new()
 	card.setup(s)
 	var l: Label = card.find_child("NoChild", true, false)
-	t.check(l != null and l.visible and l.text == "1 couple has no room for a child. Build houses.", "the card says: %s" % (l.text if l else "<none>"))
+	t.check(l != null and l.visible and l.text == "1 couple lives in a full home. A bigger home makes room for a child.", "the card says: %s" % (l.text if l else "<none>"))
 	for k in 50:
 		card.refresh(s)
 	t.check(card.stop_counts == 1, "50 refreshes: counted %d times" % card.stop_counts)
@@ -110,7 +136,8 @@ func scene_test_card_fits_with_the_longest_sentence(t) -> void:
 		ov.open(s)
 		var fam = ov.panel.find_child("FamiliesPanel", true, false)
 		fam.refresh(s)
-		for words: String in ["", fam._stop.text, "128 couples have no room for a child. Build houses.", "128 couples wait for more food to have a child. Make more food."]:
+		for words: String in ["", fam._stop.text, "128 couples have no room for a child. Build houses.",
+				"128 couples live in a full home. A bigger home makes room for a child.", "128 couples wait for more food to have a child. Make more food."]:
 			fam._stop.text = words
 			fam._stop.visible = words != ""
 			P._layout(ov.root)

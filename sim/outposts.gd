@@ -120,11 +120,11 @@ static func allowed_in_claim(kind: String) -> bool:
 ## Rules 1-3 for placing the outpost itself with its top-left at (x, y); "" = ok. sim may be null (a bare colony in
 ## tests): then only the colony's own checks run (lock, home, own claims, cap). Reach is checked after the colony's
 ## terrain checks (Colony.placement_error -> site_reach_error). Order: lock, explored, home, other land / AI civ,
-## overlap with other players' land, overlap with own claims, cap.
-static func outpost_error(sim, col, x: int, y: int) -> String:
+## overlap with other players' land, overlap with own claims, cap. `locked` false: whatever the research says (stone-dry).
+static func outpost_error(sim, col, x: int, y: int, locked := true) -> String:
 	var d: Dictionary = Defs.bdef(KIND)
 	var lock := String(d.tech)
-	if not col.tech.unlocked(lock):
+	if locked and not col.tech.unlocked(lock):
 		return "locked: research %s first" % col.tech.name_of(lock)
 	var s: Vector2i = d.size
 	var ex = null
@@ -156,10 +156,17 @@ static func outpost_error(sim, col, x: int, y: int) -> String:
 	var own := _cache(col)
 	if _circle_claims(c, r, own):
 		return E_OVERLAP_OWN
-	var cap := Defs.OUTPOST_MAX + int(col.tech.era())
-	if own.size() / STRIDE >= cap:
-		return "the colony already has %d outposts (the most for now)" % cap
+	if at_cap(col):
+		return "the colony already has %d outposts (the most for now)" % (Defs.OUTPOST_MAX + int(col.tech.era()))
 	return ""
+
+## The colony has as many outposts (blueprints too) as it may have now.
+static func at_cap(col) -> bool:
+	return _cache(col).size() / STRIDE >= Defs.OUTPOST_MAX + int(col.tech.era())
+
+## An outpost with its centre at c would overlap one of the colony's own.
+static func near_own(col, c: Vector2i) -> bool:
+	return _circle_claims(c, Defs.OUTPOST_R, _cache(col))
 
 ## The outpost's store {good_id -> amount} (a copy: read only; empty when none yet). Use store_add / store_take.
 static func store_of(col, bid: int) -> Dictionary:

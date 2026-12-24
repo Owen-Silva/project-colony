@@ -159,6 +159,8 @@ static func stop_words(stops: Dictionary) -> String:
 			return "%d %s no home. Build houses." % [n, "couple has" if one else "couples have"]
 		"room":
 			return "%d %s no room for a child. Build houses." % [n, "couple has" if one else "couples have"]
+		"full":
+			return "%d %s in a full home. A bigger home makes room for a child." % [n, "couple lives" if one else "couples live"]
 		"food":
 			return "%d %s for more food to have a child. Make more food." % [n, "couple waits" if one else "couples wait"]
 		"max":

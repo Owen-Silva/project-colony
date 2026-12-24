@@ -30,8 +30,12 @@ func _run() -> void:
 		print("N3 WORDS real: '%s' | '%s' | stops %s" % [beds.text, stop.text, main.sim.families.couples_stopped(main.sim.colony)])
 		await _shot("overview_real", main.overview.panel)
 		await _to(stop)
-		stop.text = "128 couples have no room for a child. Build houses."
+		stop.text = "128 couples live in a full home. A bigger home makes room for a child."
 		stop.visible = true
+		await qa.wait(0.6)
+		print("N3 WORDS full home: '%s' (%d lines)" % [stop.text, stop.get_line_count()])
+		await _shot("overview_full_home", main.overview.panel)
+		stop.text = "128 couples have no room for a child. Build houses."
 		main.overview._new_beds = 113
 		await qa.wait(0.6)
 		print("N3 WORDS big: '%s' (%d lines) | '%s' (%d lines)" % [beds.text, beds.get_line_count(), stop.text, stop.get_line_count()])

@@ -531,6 +531,16 @@ static func _rule_node(rule: String) -> String:
 static func amount(n: int, r: int) -> String:
 	return Defs.amount(n, r)
 
+## What a building costs now: `cost`, but an outpost's own answer from the town (Colony.outpost_cost; stone-dry).
+static func price(sim, kind: String, cost):
+	var c = colony(sim) if kind == "outpost" and sim != null else null
+	return c.outpost_cost() if c != null else cost
+
+## Why that price is not the usual one ("" = it is).
+static func price_why(sim, kind: String) -> String:
+	var c = colony(sim) if kind == "outpost" and sim != null else null
+	return c.outpost_cost_why() if c != null else ""
+
 ## "15 logs, 4 stone" from a cost given as {res_id: n} (catalog) or a per-resource Array (Defs.BUILDINGS).
 static func cost_text(cost) -> String:
 	var parts: Array = []

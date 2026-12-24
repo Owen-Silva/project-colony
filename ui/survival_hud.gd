@@ -1219,6 +1219,8 @@ static func _short_advice(c, r: int) -> String:
 			works += 1
 	if works > 0 and r == Defs.Res.PLANKS and _town_has(c, Defs.Res.LOGS) <= 0:
 		return "The sawmill needs logs first."
+	if r == Defs.Res.STONE and c.rock.has("none") and idle == 0 and open == 0:   # stone-dry: no "build one on grey rock" that can't be done
+		return "No rock is left near home: %s." % c.rock_way()
 	if works > 0:
 		return "Your %s is too slow: build another one%s." % [kind, place]
 	if idle > 0:

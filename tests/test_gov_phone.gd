@@ -51,8 +51,9 @@ func _gov(m, tab := "laws"):
 	g.refresh()
 	Rig.settle(m)
 	Look.lay(g.root)
-	g.fit_phone()
-	Look.lay(g.root)
+	if g.phone:     # as the window does: in a wide one this opens the lists (EconPhone.fit), and an open list measures no row
+		g.fit_phone()
+		Look.lay(g.root)
 	return g
 
 func _size(m, vp: Vector2i) -> void:
@@ -60,17 +61,20 @@ func _size(m, vp: Vector2i) -> void:
 	Rig.settle(m)
 
 ## Scrolled to as a player finds it: `c` stands whole in the list, and its row is drawn (one the list's edge cuts is not and
-## takes no click: ui/whole_rows.gd). Twice: laying out after the first scroll can move the rows again.
+## takes no click: ui/whole_rows.gd). Twice: laying out after the first scroll can move the rows again. After a layout the
+## engine sends sort_children, which measures the rows anew; Rig.settle sorts by hand and does not, so it is sent here.
 func _reach(t, m, list: ScrollContainer, c: Control, what: String) -> void:
 	for i in 2:
 		list.ensure_control_visible(c)
 		Rig.settle(m)
+		(list.get_child(0) as Container).sort_children.emit()
 		WholeRows.flush()
 	var box := list.get_global_rect()
 	t.check(box.grow(1.0).encloses(c.get_global_rect()), "%s: %s stands in the list %s" % [what, c.get_global_rect(), box])
 	var p: Node = c
 	while p is Control:
-		t.check((p as Control).modulate.a > 0.0, "%s: drawn (%s is not)" % [what, p.name])
+		t.check((p as Control).modulate.a > 0.0, "%s: drawn (%s is not: y %.0f h %.0f, hidden as cut %s; the list scrolls %s, at %d)" % [what, p.name, p.position.y, p.size.y,
+			p.has_meta(WholeRows.META), list.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, list.scroll_vertical])
 		p = p.get_parent()
 
 ## What the last click fell on, for a failed check.
@@ -175,6 +179,26 @@ func scene_test_gp_an_overruled_law_is_told_once(t) -> void:
 		Rig.steps(m, 2)
 		g.refresh()
 		t.check(not off.is_held(EDU, "school:study_grant"), "%s: handed back" % vp)
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
+## The town's log at the foot of the People page: a line too long for a phone ends in "...", it is not sliced.
+func scene_test_gp_a_long_town_log_line_ends_in_dots(t) -> void:
+	var was := GameTheme.ui_scale
+	var m = Rig.main_at(t, "glog", PHONES[0], _world(false))
+	for vp: Vector2i in PHONES:
+		_size(m, vp)
+		m.cit_ui.sync()
+		var ps = m.cit_ui.people
+		if not ps.is_open():
+			ps.open()
+		ps.refresh()
+		Rig.settle(m)
+		var l: Label = ps.log_label
+		l.text = "Day 100 14:20 Market: a line of the town's log with many more words than a phone is wide, and then some more"
+		Look.lay(ps.root)
+		t.check(l.is_visible_in_tree() and l.size.x > 0.0 and l.size.x <= vp.x and Look.is_cut(l), "%s: the line is longer than its place, %s (test setup)" % [vp, l.size])
+		t.check(l.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS, "%s: it ends in dots (%d)" % [vp, l.text_overrun_behavior])
 	Rig.done(m)
 	GameTheme.ui_scale = was
 

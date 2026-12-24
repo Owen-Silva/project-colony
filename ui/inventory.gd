@@ -930,7 +930,7 @@ func _hover(id: String, t: Control) -> void:
 	_tip_name.text = String(e.get("name", id))
 	_tip_lock.text = String(_locked.get(id, ""))
 	_tip_lock.visible = _tip_lock.text != ""
-	_tip_cost.text = "Cost: " + cost_text(e.get("cost", []))
+	_tip_cost.text = "Cost: " + cost_text(Contract.price(_sim, id, e.get("cost", [])))
 	var sz = e.get("size", null)
 	var size_txt := ""
 	if bool(e.get("road", false)) or bool(e.get("per_tile", false)):   # v0.2.2: a bridge's price is per deck tile
