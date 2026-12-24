@@ -12,5 +12,6 @@ for s in 1280x720 393x852; do
 	grep -aE "^CW " "shots/$s/run.log" | cut -c1-700
 	grep -am 5 -A3 -E "SCRIPT ERROR|Parse Error|Error calling method" "shots/$s/run.log" && bad=1
 	grep -aqE "^CW DONE .*shots=3" "shots/$s/run.log" || bad=1
+	grep -aq "^CW TOLD true" "shots/$s/run.log" || bad=1   # the warning itself is on the picture
 done
 echo "CW SHOTS $([ $bad = 0 ] && echo OK || echo BAD)"

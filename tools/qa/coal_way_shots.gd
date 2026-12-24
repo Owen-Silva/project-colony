@@ -52,14 +52,18 @@ func _run() -> void:
 	T._show(s, c.OUT_R)
 	var gen: int = TW._site(c, "coal_generator", 6).id
 	c.debug_complete(gen)
-	await qa.wait(4.0)                               # the notes of the first day are gone
+	await qa.point(Vector2(4, size.y - 4))              # no citizen's card under the cursor
+	await qa.wait(8.0)                               # the notes of the first day are gone
+	main.hud.clear_news()
 	c._way_start(Defs.Res.COAL, {})
 	var n := 0
 	while n < 9000 and T._count(s, T.LOW) == 0 and T._note(c).has("look"):
 		s.step()
 		n += 1
 	print("CW WARN ticks=%d %s | %s" % [n, T._said(s), T._note(c)])
-	await qa.wait(0.6)
+	var told: bool = await qa.until(func(): return main.hud.toast_text().contains("running low"), 20.0)
+	print("CW TOLD %s '%s'" % [told, main.hud.toast_text()])
+	await qa.wait(0.4)
 	await qa.shot("1_warning")
 	await qa.wait(6.0)
 	TW._set_town(c, Defs.Res.COAL, 0)
