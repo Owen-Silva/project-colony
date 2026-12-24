@@ -21,6 +21,7 @@ const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const P = preload("res://game/art/palette.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Civics text in a citizens world
@@ -88,6 +89,9 @@ var stage_tabs := {}                 # stage -> Button ("StageTab<N>")
 var stage_note: Label                # v0.2.4 LV-D: whether the shown stage is open, in plain words
 var _hbar_h := 0.0                   # screen px the sideways scrollbar takes under the cards (0 when the tree fits)
 var _view_art := INF                 # nits-3: art px the tree may take across (INF: the window is wide enough)
+var _view_k := 0.0                   # nits-3: the UI scale the three rows were last wrapped at
+var _top_row: HBoxContainer          # nits-3: title, "Esc to close"
+var _bottom_row: HBoxContainer       # nits-3: the hint, Stop, Clear queue
 var _pad: Control                    # fs-tech: empty strip under the tree scroll (the rest of a part row, see _fit)
 var _cards_h := 0.0                  # fs-tech: screen px of the card rows alone (the tree's min height adds the h-bar room)
 
@@ -121,6 +125,7 @@ func _init() -> void:
 	panel.add_child(col)
 
 	var top := HBoxContainer.new()
+	_top_row = top
 	col.add_child(top)
 	title = Label.new()
 	title.text = "Research"
@@ -184,6 +189,7 @@ func _init() -> void:
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(detail, Vector2(0, 18))
 	var bottom := HBoxContainer.new()
+	_bottom_row = bottom
 	GameTheme.set_sep(bottom, 4)
 	col.add_child(bottom)
 	var hint := _label(bottom, "Click: research   Shift-click: queue / unqueue")
@@ -684,11 +690,22 @@ func _fit_width(vp: Vector2) -> void:
 	var room := floorf(vp.x / float(GameTheme.scale_for(vp)) - 2.0 * FIT_MARGIN - frame - Inventory.SCROLLBAR_W - BAR_ROOM)
 	var most := VIEW_COLS * CARD.x + (VIEW_COLS - 1) * GAP.x
 	var now := room if vp.x >= 320.0 and room < most else INF
-	if now == _view_art:
-		return
-	_view_art = now
-	stage_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if now < INF else TextServer.AUTOWRAP_OFF
-	_rescale()
+	if now != _view_art:
+		_view_art = now
+		stage_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if now < INF else TextServer.AUTOWRAP_OFF
+		_rescale()
+	_fit_rows((now + Inventory.SCROLLBAR_W + BAR_ROOM) * k if now < INF else INF, k)
+
+## nits-3: the title, stage and hint rows go on to a second line where `room` (px) is too narrow for one. A row that fits
+## stays as it is.
+func _fit_rows(room: float, k: float) -> void:
+	for row: HBoxContainer in [_top_row, stage_row, _bottom_row]:
+		if room == INF or k != _view_k:
+			if EconPhone.touched(row):
+				EconPhone.restore(row)
+		if room < INF and (EconPhone.touched(row) or row.get_combined_minimum_size().x > room):
+			EconPhone.settle(row, room)
+	_view_k = k
 
 ## A click on a card (shift from the keyboard state); tests call it with an explicit shift.
 func click_node(id: String, shift: bool) -> void:
