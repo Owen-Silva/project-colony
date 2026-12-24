@@ -144,6 +144,27 @@ func test_away_offers_to_a_banned_player_end(t) -> void:
 	t.check(_said(s, "that player is banned", 0) == 2, "its sender heard %d of 2" % _said(s, "that player is banned", 0))
 	_same_after_load(t, s, 40, "after the ban")
 
+## And one from a banned player: nobody can say yes to it any more.
+func test_away_offers_from_a_banned_player_end(t) -> void:
+	var s = TD._stocked(t, WB.SEED_B)
+	if s == null:
+		return
+	TP._open(s)
+	TP._pact(s, 0, 1, "offer", "peace")
+	TD._offer(s)
+	TD._walk_all(s)
+	_host(s, [Commands.player_offline(0, 1)])
+	_steps(s, 5)
+	t.check(Deals.is_open(s.deals.deals[-1]) and s.relations.offer_of(0, 1) != 0, "two offers wait for him")
+	_host(s, [{"type": "player_banned", "tick": 0, "pid": 0}])
+	_same_after_load(t, s, 40, "after the ban of the sender")
+	_host(s, [Commands.player_online(0, 1)])
+	t.check(not Deals.is_open(s.deals.deals[-1]), "a trade offer from a banned player still waits")
+	t.check(s.relations.offer_of(0, 1) == 0, "a peace offer from a banned player still waits")
+	t.check(_said(s, "that player is banned", 1) == 2, "he heard %d of 2" % _said(s, "that player is banned", 1))
+	TP._pact(s, 1, 0, "accept", "peace")
+	t.check(s.relations.pact_of(0, 1) == 0, "peace with somebody who can never come back")
+
 # --- 3. Tribute rests while you are away --------------------------------------------------------------------------
 
 ## Two players who know the first civilization, pid 1 with `food` food; [sim, civ id], or [] when there is no such world.

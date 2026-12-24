@@ -438,7 +438,7 @@ func _rest_offers(pid: int, online: bool, t: int) -> void:
 			pacts[o] = t - 1 - pacts[o]                     # until <-> -1 - ticks left: the same sum both ways
 	_pact_derive()
 
-## The host banned pid: the offers made to him end, and their senders hear it.
+## The host banned pid: the offers made to him and by him end, and the other side hears it.
 func banned(sim, pid: int) -> void:
 	if pacts.is_empty() or not _ok(pid):
 		return
@@ -447,6 +447,10 @@ func banned(sim, pid: int) -> void:
 		if k != 0:
 			_offer_set(a, pid, 0, 0)
 			sim.event("Your offer of %s to %s ended: that player is banned." % [_offer_word(k), _pname(sim, pid)], a)
+		k = offer_of(pid, a)
+		if k != 0:
+			_offer_set(pid, a, 0, 0)
+			sim.event("The offer of %s from %s ended: that player is banned." % [_offer_word(k), _pname(sim, pid)], a)
 	_pact_derive()
 
 ## After a load, as Deals.load_rest: a world from before v0.3.1 kept these clocks running for who was offline.
