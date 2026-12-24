@@ -401,6 +401,40 @@ func test_old_save_without_the_answer(t) -> void:
 
 # --- 1c: what the second reader found ---
 
+## "No place near home" goes as soon as any building or site is given up: its ground may take a quarry. Until the new
+## look has an answer the outpost costs its stone again.
+func test_a_site_given_up_ends_the_old_answer(t) -> void:
+	var d := _dry_town(t, 60)
+	var s = d.s
+	var c = d.c
+	TW._set_town(c, R.STONE, 0)
+	for look in [[], [1, 0, 60 << 8, 0], [2, 0, 0, 0]]:
+		var b: Dictionary = TW._site(c, "mill", 6)
+		c.rock = {"low": 1, "none": 1, "told": 1, "ops": 0}
+		if not look.is_empty():
+			c.rock["look"] = look.duplicate()
+		t.check(int(c.outpost_cost()[R.STONE]) == 0, "look %s: logs only while there is no place" % [look])
+		t.check(c.cancel(int(b.id)), "look %s: the site is given up" % [look])
+		t.check(not c.rock.has("none"), "look %s: the old answer goes: %s" % [look, c.rock])
+		t.check(int(c.outpost_cost()[R.STONE]) == 20, "look %s: and the price in stone is back: %s" % [look, c.outpost_cost()])
+		_steps(s, 120)
+		t.check(not c.rock.has("none") and c.rock.has("x"), "look %s: the look starts over and finds the place: %s" % [look, c.rock])
+		c.rock.erase("look")
+	t.check(_count(s, "No place for another quarry") == 0, "and nothing untrue is said: %s" % _said(s))
+
+func test_a_site_given_up_where_there_is_no_place(t) -> void:
+	var d := _dry_town(t, 0)
+	var s = d.s
+	var c = d.c
+	_steps(s, HOUR + LOOK)
+	var said: int = s.events.size()
+	var b: Dictionary = TW._site(c, "mill", 6)
+	t.check(c.cancel(int(b.id)), "given up")
+	_steps(s, 120)
+	t.check(int(c.rock.get("none", 0)) == 1, "still none two seconds later: %s" % [c.rock])
+	_steps(s, LOOK)
+	t.check(_count(s, "farther out") == 1 and _count(s, "No place for another quarry") == 0, "nothing said twice (%d lines before): %s" % [said, _said(s)])
+
 ## A finished outpost at p and a finished quarry in its land: [outpost, quarry].
 static func _op_town(t, s, p: Vector2i) -> Array:
 	var c = s.colony
@@ -426,6 +460,30 @@ func test_early_warning_with_an_outpost_at_work(t) -> void:
 	t.check(_count(s, "stone for an outpost") == 0 and _count(s, "Build a quarry at your outpost") == 0, "and no advice he has followed: %s" % _said(s))
 	_next_day(s)
 	t.check(_count(s, "running low") <= 1, "said once")
+
+## An outpost whose rock is used up is not "build a quarry at your outpost", with its empty quarry or without it.
+func test_outpost_without_rock_is_not_the_way(t) -> void:
+	var d := _dry_town(t, 0)
+	var s = d.s
+	var c = d.c
+	var p := _far(t, s, true)
+	var pair := _op_town(t, s, p)
+	_clear(s, p, 60)
+	_steps(s, 2 * (HOUR + LOOK))
+	t.check(int(pair[1].get("dry", 0)) == 1, "the outpost's quarry is empty")
+	t.check(c.deconstruct(int(pair[1].id)) == "", "and taken down")
+	for i in 3:
+		t.check(c.rock_way() != "build a quarry at your outpost", "%d: '%s' %s" % [i, c.rock_way(), c.rock])
+		_steps(s, LOOK)
+	var s2 = Sim.new()
+	s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+	t.check(s2.state_hash() == s.state_hash() and s2.colony.rock_way() == c.rock_way(), "the same after loading: %s" % [s2.colony.rock])
+	_paint(s, p, 60)                                   # (in play: ground a building stood on)
+	var b: Dictionary = c._new_building("mill", posmod(p.x + 4, Defs.WORLD_W), p.y)
+	c._add_building(b)
+	t.check(c.cancel(int(b.id)), "a site there is given up")
+	_steps(s, LOOK)
+	t.check(c.rock_way() == "build a quarry at your outpost", "a place again: '%s' %s" % [c.rock_way(), c.rock])
 
 # --- 2: an outpost without stone ---
 

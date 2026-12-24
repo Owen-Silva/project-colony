@@ -2158,6 +2158,7 @@ func _remove_building(b: Dictionary) -> void:
 	ground.disown(b.id)        # lane hauling: its piles stay for anyone to carry
 	if cit != null:
 		cit.on_building_removed(b.id)
+	_rock_again(b)
 
 # --- Tick ---------------------------------------------------------------------------
 
@@ -3147,7 +3148,7 @@ func _op_lock() -> String:
 	var at := String(Defs.bdef(Outp.KIND).tech)
 	return "" if op_count() > 0 or tech.unlocked(at) else " Research %s first." % tech.name_of(at)
 
-## One of the town's finished outposts has no quarry in its land yet.
+## One of the town's finished outposts has no quarry in its land yet, and none is known to have no place for one.
 func _op_free() -> bool:
 	if op_count() == 0:
 		return false
@@ -3155,9 +3156,48 @@ func _op_free() -> bool:
 	for b in _quarries():
 		has[claim_op(b)] = true
 	for e in Outp.claims_of(self):
-		if e.done and not has.has(int(e.bid)):
+		if e.done and not has.has(int(e.bid)) and not _op_bare(int(e.bid)):
 			return true
 	return false
+
+## A look found no place for a quarry in outpost op's land (rock.bare = the ids of such outposts).
+func _op_bare(op: int) -> bool:
+	for i in rock.get("bare", []):
+		if int(i) == op:
+			return true
+	return false
+
+func _op_note(op: int, place: bool) -> void:
+	var ids: Array = []
+	for i in rock.get("bare", []):
+		if int(i) != op and building(int(i)) != null:
+			ids.append(int(i))
+	if not place:
+		ids.append(op)
+	if ids.is_empty():
+		rock.erase("bare")
+	else:
+		rock["bare"] = ids
+
+## Building or site b is gone, and its ground may take a quarry now: "no place near home" holds no longer, and the look
+## for one starts (over). In the land of an outpost without a place it is that outpost that is looked at.
+func _rock_again(b: Dictionary) -> void:
+	if rock.is_empty():
+		return
+	var op := claim_op_at(center(b))
+	var l: Array = rock.get("look", [])
+	if op > 0 and _op_bare(op):
+		if l.is_empty():
+			rock["look"] = [LOOK_PLACE, op, 0, 0]
+		return
+	var at_home := not l.is_empty() and int(l[0]) != LOOK_COUNT and int(l[1]) == 0
+	if not at_home and not rock.has("none"):
+		return
+	rock.erase("none")
+	if at_home and int(l[0]) == LOOK_OUT:
+		rock.erase("ops")
+	if at_home or l.is_empty():
+		rock["look"] = [LOOK_PLACE, 0, 0, 0]
 
 ## Once a second: each of the town's quarries is looked at once an hour, on its own second (an empty one is marked and
 ## said, with or without a crew, and its crew goes free); the rock near home once a day until it runs low, and then
@@ -3242,6 +3282,8 @@ func _tick_look() -> void:
 			if _out_due():               # the town's lines wait for that answer too
 				_out_start()
 				return
+		elif not gone and not o.has("held"):
+			_op_note(int(l[1]), part[1].x >= 0)
 		_look_answer(int(l[1]), part[1].x >= 0)
 	_look_next()
 
@@ -3249,7 +3291,10 @@ func _tick_look() -> void:
 func _look_answer(op: int, found: bool) -> void:
 	if rock.has("say"):
 		var e: Array = rock.say[0]
-		if op > 0 and not found:
+		var b = building(int(e[0]))
+		if op > 0 and (b == null or claim_op(b) != op):
+			pass                         # another outpost's look (_rock_again): that quarry's own comes next
+		elif op > 0 and not found:
 			e[1] = 1
 		elif op > 0 or int(e[1]) == 1:
 			_say_dry(found)
