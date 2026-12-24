@@ -1204,6 +1204,8 @@ class Alarm extends PanelContainer:
 	var hud = null
 	var col: VBoxContainer
 	var _said: Array = []               # [[body, who, text]] as drawn
+	var _tight := false                 # it has no free place in one line: it stands between the goal cards and the map
+	var _key: Array = []                # what that was found out for
 
 	func _init() -> void:
 		name = "OrbitAlarm"
@@ -1270,11 +1272,43 @@ class Alarm extends PanelContainer:
 		row.add_child(b)
 
 	## Where the HUD keeps such cards; under the army's card when both are up. A line too long for the window is broken.
+	## The HUD lays a card that fits nowhere over the goal cards: then it goes beside them, in two lines.
 	func _place() -> void:
 		if hud == null:
 			visible = true
 			return
-		var room := get_viewport_rect().size.x - 20.0 * Theme_.ui_scale
+		var k := float(Theme_.ui_scale)
+		var win := get_viewport_rect().size
+		var goals: Rect2 = hud._goal_cards_rect()
+		var key := [goals, win, hud.map_panel_rects(), hud._clock_card_rect(), k, _said.map(func(r): return [r[0], r[1]])]
+		if key != _key:
+			_key = key
+			_tight = false
+		var strip := _strip(goals, win, k)
+		_break(strip.y - strip.x if _tight else win.x - 20.0 * k)
+		hud.place_banner(self)
+		if not visible:
+			return
+		size = get_combined_minimum_size()
+		if not _tight and goals.has_area() and goals.intersects(get_global_rect()) and strip.y - strip.x > 160.0 * k:
+			_tight = true
+			_break(strip.y - strip.x)
+			size = get_combined_minimum_size()
+		if _tight:
+			position = Vector2(roundf((strip.x + strip.y - size.x) / 2.0), maxf(hud._bars().x, 0.0) + 4.0 * k)
+		var army: Rect2 = hud.army_banner_rect()
+		if army.has_area() and army.intersects(get_global_rect()):
+			position.y += army.end.y + 3.0 * k - get_global_rect().position.y
+
+	## Left and right end of the free strip between the goal cards and what stands on the right of them.
+	func _strip(goals: Rect2, win: Vector2, k: float) -> Vector2:
+		var right := win.x
+		for r: Rect2 in hud.map_panel_rects() + [hud._clock_card_rect()]:
+			if r.has_area() and r.position.x > goals.end.x:
+				right = minf(right, r.position.x)
+		return Vector2(goals.end.x + 4.0 * k, right - 4.0 * k)
+
+	func _break(room: float) -> void:
 		for r in col.get_children():
 			var tall := Vector2(0, maxi(16, Picker_.thumb(self)))
 			if r.get_node("ShowOrbit").get_meta(&"gt_min", Vector2.ZERO) != tall:
@@ -1290,9 +1324,3 @@ class Alarm extends PanelContainer:
 				if broken:
 					l.size = Vector2(floorf(most), l.size.y)
 				l.update_minimum_size()
-		hud.place_banner(self)
-		if visible:
-			size = get_combined_minimum_size()
-			var army: Rect2 = hud.army_banner_rect()
-			if army.has_area() and army.intersects(get_global_rect()):
-				position.y += army.end.y + 3.0 * Theme_.ui_scale - get_global_rect().position.y
