@@ -168,3 +168,321 @@ func scene_test_news_history_has_them_all(t) -> void:
 		t.check("line %d" % i in all, "history has line %d" % i)
 	t.check(m.hud.news_waiting().size() <= 5, "while at most five wait")
 	_drop(m, keep)
+
+# --- 2: a war is a card ---
+
+const Diplo = preload("res://sim/civs/diplo.gd")
+const CivWar = preload("res://sim/civs/civ_war.gd")
+const CivHosts = preload("res://game/civ_hosts.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Contract = preload("res://ui/contract.gd")
+const TW = preload("res://tests/test_civ_war.gd")
+const TV = preload("res://tests/test_mp_view.gd")
+const DAY := Defs.DAY_TICKS
+
+## The game on the world `s`, its alerts polled by hand and primed.
+func _war_main(t, s, vp := Vector2i(1280, 720)):
+	var m = _main_at(t, vp)
+	m._attach(s, true)
+	_by_hand(m)
+	return m
+
+static func _by_hand(m):
+	var a = m.get_node("Alerts")
+	a.auto_poll = false
+	if a.timer != null:
+		a.timer.stop()
+	a.poll()
+	m._update_hud()
+	_no_cards(m)
+	_quiet(m)
+	return a
+
+static func _no_cards(m) -> void:
+	m.hud._cards.clear()
+	m.hud._card = {}
+	m.hud._notice_until = 1
+	m._update_hud()
+
+## The titles of the war cards: the one on screen, then the waiting ones.
+static func _cards(m) -> Array:
+	return ([m.hud._card.title] if not m.hud._card.is_empty() else []) + m.hud.cards_waiting()
+
+static func _tick_card(h, ms: int) -> void:
+	h._notice_from -= ms
+	h._notice_until -= ms
+
+static func _lay(c: Node) -> void:
+	if c is Container:
+		c.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for k in c.get_children():
+		_lay(k)
+
+## A real mouse click on the card's button.
+static func _press_go(m) -> void:
+	var box: Control = m.hud.notice_box
+	box.size = box.get_combined_minimum_size()
+	_lay(box)
+	var at: Vector2 = m.hud._notice_btn.get_global_rect().get_center()
+	var vp: Viewport = m.get_viewport()
+	var mv := InputEventMouseMotion.new()
+	mv.position = at
+	mv.global_position = at
+	vp.push_input(mv, true)
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = down
+		e.position = at
+		e.global_position = at
+		e.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		vp.push_input(e, true)
+
+## A real feud from the grudge to the march: one card each for the warning, the war and the army, although a small message
+## comes in the same tick every time. Red without _new_war in game/alerts.gd poll().
+func scene_test_news_war_each_step_is_one_card(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var w := TW._world(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	var m = _war_main(t, s)
+	var a = m.get_node("Alerts")
+	var nm: String = a._name(s, cid)
+	TW._anger(s, cid)
+	var got: Array = []
+	var lines := {}
+	var row: Array = s.diplo._row(s, cid, 0)
+	for i in 400:
+		TW._go(t, s, s.tick + 300, cid, CivWar.St.MARCH)
+		s.event("The offer from %s ran out." % nm, 0)
+		a.poll()
+		m._update_hud()
+		for c in _cards(m):
+			got.append(c)
+		if not m.hud._card.is_empty():
+			lines[m.hud._card.title] = m.hud._notice_raw
+			t.check(m.hud.toast_text() != "", "the small message is up beside the card")
+		_no_cards(m)
+		_quiet(m)
+		if TW._state(s, cid) == CivWar.St.MARCH:
+			break
+	t.check(int(row[Diplo.WAR]) == 1 and TW._state(s, cid) == CivWar.St.MARCH, "they marched: %s, state %d" % [row, TW._state(s, cid)])
+	var want := ["%s warns you!" % nm, "%s declared war on you!" % nm, "%s's army is coming!" % nm]
+	t.check(got == want, "one card each: %s" % [got])
+	t.check(String(lines.get(want[0], "")).begins_with("Sign peace within "), "the warning: %s" % lines.get(want[0], ""))
+	t.check(String(lines.get(want[2], "")).contains(" your town in "), "the arrival: %s" % lines.get(want[2], ""))
+	for i in 5:
+		a.poll()
+	t.check(_cards(m).is_empty(), "and nothing twice: %s" % [_cards(m)])
+	_drop(m, keep)
+
+## Everything in one poll (high speed): all three come up one after the other, each long enough to read; a warning that
+## has become a war is not shown. Red without the queue in ui/hud.gd card().
+func scene_test_news_war_cards_wait_for_each_other(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var m = _main_at(t)
+	var h = m.hud
+	var still := [true]
+	h.card("one", "first")
+	h.card("two", func(): return "second" if still[0] else "")
+	h.card("three", "third")
+	h.card("three", "third")
+	m._update_hud()
+	t.check(_cards(m) == ["one", "two", "three"], "in line, once each: %s" % [_cards(m)])
+	_tick_card(h, 1000)
+	m._update_hud()
+	t.check(h._card.title == "one", "it can be read first")
+	still[0] = false
+	_tick_card(h, 4000)
+	m._update_hud()
+	t.check(_cards(m) == ["three"], "what is no longer true is skipped: %s" % [_cards(m)])
+	h.notice("The house is on fire!", "Run.")
+	t.check(h.notice_text.begins_with("The house is on fire!") and h.cards_waiting() == ["three"], "a fire cuts in, the card comes back: %s" % [h.cards_waiting()])
+	_tick_card(h, 5000)
+	m._update_hud()
+	t.check(_cards(m) == ["three"] and h.notice_box.visible, "back on the screen")
+	_drop(m, keep)
+
+## Saved and loaded in the day of the warning: no second card; the war that follows has its own. Red without the war part
+## of prime() in game/alerts.gd.
+func scene_test_news_war_load_is_silent(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var w := TW._world(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	s.diplo = Diplo.new()
+	s.diplo.opened = 1
+	var row: Array = s.diplo._row(s, cid, 0)
+	var m = _war_main(t, s)
+	row[Diplo.WARN] = s.tick
+	m.get_node("Alerts").poll()
+	t.check(_cards(m).size() == 1, "warned: %s" % [_cards(m)])
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "loads")
+	m._attach(q, true)
+	t.check(_cards(m).is_empty(), "the old world's card is gone: %s" % [_cards(m)])
+	var a = m.get_node("Alerts")
+	for i in 3:
+		a.poll()
+	t.check(int(q.diplo._row(q, cid, 0)[Diplo.WARN]) > 0 and _cards(m).is_empty(), "loaded, still warned, no second card: %s" % [_cards(m)])
+	q.diplo._row(q, cid, 0)[Diplo.WAR] = 1
+	q.diplo._row(q, cid, 0)[Diplo.WARN] = 0
+	a.poll()
+	t.check(_cards(m) == ["%s declared war on you!" % a._name(q, cid)], "the war itself: %s" % [_cards(m)])
+	_drop(m, keep)
+
+## Peace, a peace they do not renew, a lost outpost; and no card for a war I declared or one that is not mine.
+func scene_test_news_war_ends_and_losses(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var w := TW._world(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	s.diplo = Diplo.new()
+	s.diplo.opened = 1
+	var row: Array = s.diplo._row(s, cid, 0)
+	row[Diplo.WAR] = 1
+	var m = _war_main(t, s)
+	var a = m.get_node("Alerts")
+	var nm: String = a._name(s, cid)
+	var p: Dictionary = s.diplo._write(cid, 0, 0, "signed", s.tick, s.tick, [[Diplo.PEACE, 0, 0, -1]], 5, 0, "", {})
+	row[Diplo.WAR] = 0
+	s.diplo.truce[cid * 8] = s.tick + 2 * DAY
+	a.poll()
+	t.check(_cards(m) == ["The war with %s is over" % nm] and m.hud._notice_raw.begins_with("You signed peace."), "over: %s '%s'" % [_cards(m), m.hud._notice_raw])
+	_no_cards(m)
+	p.state = "ended"
+	p.why = "grudge"
+	a.poll()
+	t.check(_cards(m) == ["%s ended your peace" % nm], "not renewed: %s" % [_cards(m)])
+	_no_cards(m)
+	t.check(s.colony.buildings.size() > 0, "a building")
+	if s.civ_war.siege != null and s.colony.buildings.size() > 0:
+		var key := int(s.colony.buildings[0].id) * 8
+		s.civ_war.siege.posts[key] = [cid, 0, 30]
+		a.poll()
+		t.check(_cards(m).is_empty(), "not lost yet: %s" % [_cards(m)])
+		s.civ_war.siege.posts[key] = [cid, 1, 0]
+		a.poll()
+		a.poll()
+		t.check(_cards(m) == ["%s took your outpost!" % nm], "lost: %s" % [_cards(m)])
+		_no_cards(m)
+	else:
+		t.check(false, "no siege part to test the outpost with")
+	s.diplo.decl[cid * 8] = s.tick + DAY
+	a.poll()
+	s.diplo.decl.erase(cid * 8)
+	row[Diplo.WAR] = 1
+	a.poll()
+	t.check(_cards(m).is_empty(), "a war I declared is no news to me: %s" % [_cards(m)])
+	_drop(m, keep)
+
+## Two players: the guest sees the war on him, not the host's; a civ he has not met keeps its name to itself; a broken
+## pact is a card for the one it was broken with. Red without the `key % 8 != me` test in game/alerts.gd _feuds.
+func scene_test_news_war_guest_sees_his_own(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var s = TV._mp_sim(2)
+	var m = _main_at(t)
+	m.net = TV._fake_net("client", 1)
+	m._net_attached(s, true)
+	var a = _by_hand(m)
+	t.check(m.me == 1 and a.me == 1, "I am the guest")
+	var ids: Array = s.civs.civ_ids()
+	s.players[1].trade.meet(s, ids[0], "test")
+	if s.diplo == null:
+		s.diplo = Diplo.new()
+	s.diplo._row(s, ids[0], 0)[Diplo.WARN] = maxi(s.tick, 1)
+	s.diplo._row(s, ids[1], 0)[Diplo.WAR] = 1
+	a.poll()
+	t.check(_cards(m).is_empty(), "the host's wars are not mine: %s" % [_cards(m)])
+	s.diplo._row(s, ids[0], 1)[Diplo.WAR] = 1
+	a.poll()
+	t.check(_cards(m) == ["%s declared war on you!" % a._name(s, ids[0])], "mine is: %s" % [_cards(m)])
+	_no_cards(m)
+	s.diplo._row(s, ids[1], 1)[Diplo.WAR] = 1
+	a.poll()
+	var real: String = load("res://sim/trade.gd").civ_name(s, ids[1])
+	t.check(_cards(m).size() == 1 and not String(_cards(m)[0]).contains(real), "not met: no name (%s): %s" % [real, _cards(m)])
+	_no_cards(m)
+	var r = s.relations
+	r.pvp_setting = true
+	for k in [["offer", 0, 1], ["accept", 1, 0]]:
+		r.pact_cmd(s, k[1], {"to": k[2], "op": k[0], "kind": "peace"})
+	a.poll()
+	t.check(_cards(m).is_empty(), "making peace needs no card: %s" % [_cards(m)])
+	r.pact_cmd(s, 0, {"to": 1, "op": "break", "kind": "peace"})
+	a.poll()
+	a.poll()
+	t.check(_cards(m).size() == 1 and String(_cards(m)[0]).ends_with(" broke your peace"), "the host broke it: %s" % [_cards(m)])
+	_drop(m, keep)
+
+## The card's real button, clicked: the Diplomacy desk at that civ. Red without _press_card in ui/hud.gd.
+func scene_test_news_war_button_opens_the_desk(t) -> void:
+	for vp in [Vector2i(1280, 720), Vector2i(1024, 768), Vector2i(393, 852)]:
+		var keep: int = GameTheme.ui_scale
+		var w := TW._world(t)
+		var s = w[0]
+		if s == null:
+			return
+		var cid: int = w[1]
+		s.diplo = Diplo.new()
+		s.diplo.opened = 1
+		var row: Array = s.diplo._row(s, cid, 0)
+		var m = _war_main(t, s, vp)
+		row[Diplo.WARN] = s.tick
+		m.get_node("Alerts").poll()
+		m._update_hud()
+		t.check(m.hud.notice_box.visible and m.hud._notice_btn.visible and m.hud._notice_btn.text == "Diplomacy", "%s: the card with its button" % vp)
+		_press_go(m)
+		t.check(m.civ_desk != null and m.civ_desk.is_open() and m.civ_desk.civs.cid == cid, "%s: the desk at that civ" % vp)
+		m._update_hud()
+		t.check(_cards(m).is_empty() and not m.hud.notice_box.visible, "%s: and the card is done" % vp)
+		m.hud.card("later", "waits")
+		m._update_hud()
+		t.check(not m.hud.notice_box.visible, "%s: no card over the open desk" % vp)
+		_tick_card(m.hud, 20000)
+		m.civ_desk.close()
+		m._update_hud()
+		_drop(m, keep)
+
+## "Show" on the army card: the map with the army in the middle. Red without show_on_map in game/main.gd.
+func scene_test_news_war_button_shows_the_army(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var w := TW._world(t)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	TW._anger(s, cid)
+	var m = _war_main(t, s)
+	t.check(TW._go(t, s, s.tick + 12 * DAY, cid, CivWar.St.MARCH), "they march")
+	var a = m.get_node("Alerts")
+	a.poll()
+	var h: Dictionary = s.civ_war.host_info(cid)
+	m.hud._cards = m.hud._cards.filter(func(c): return String(c.title).contains("army is coming"))
+	if not String(m.hud._card.get("title", "")).contains("army is coming"):
+		_tick_card(m.hud, 5000)
+	m._update_hud()
+	t.check(m.hud._notice_btn.visible and m.hud._notice_btn.text == "Show", "the army card is up: %s" % m.hud.notice_text)
+	_press_go(m)
+	var at := CivHosts.column_at(h, float(s.tick))
+	t.check(m.map_view.visible, "the map is open")
+	t.check(absf(m.map_view.mcx - at.x) < 2.0 and absf(m.map_view.mcy - at.y) < 2.0, "the army in the middle: %.1f %.1f, army %s" % [m.map_view.mcx, m.map_view.mcy, at])
+	_drop(m, keep)
+
+## Fire and robbery in the same moment: the fire first, then the robbery, not only the fire.
+func scene_test_news_fire_and_robbery_both(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var m = _main_at(t)
+	m.hud.notice("The hut is on fire!", "Run.")
+	m.hud.card("Bandits robbed your stores!", "They took 40 goods.")
+	t.check(m.hud.notice_text.begins_with("The hut") and _cards(m) == ["Bandits robbed your stores!"], "the fire first")
+	_tick_card(m.hud, 4500)
+	m._update_hud()
+	t.check(m.hud.notice_text.contains("They took 40 goods"), "then the robbery: '%s'" % m.hud.notice_text)
+	_drop(m, keep)

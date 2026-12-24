@@ -25,6 +25,10 @@ const Tech = preload("res://sim/tech.gd")
 const Goals = preload("res://sim/goals.gd")   # lane goal-cards
 const Levels = preload("res://sim/levels.gd")
 const Raids = preload("res://sim/army/raids.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
+const CivWar = preload("res://sim/civs/civ_war.gd")
+const CivHosts = preload("res://game/civ_hosts.gd")
+const Relations = preload("res://sim/army/relations.gd")
 
 const POLL_S := 0.25
 const SOUND_GAP_MS := 1200                    # at most one chime per 1.2 s (later news still toasts)
@@ -69,6 +73,11 @@ var goal_ui = null                            # lane goal-cards: ui/goal_cards.g
 var _goals_done := 0                          # my finished goal count at the last poll
 var _burning := {}                            # lane first-hour: building ids on fire at the last poll
 var _robbed := {}                             # raid ids whose robbery of my colony is told
+var _feud := {}                               # lane news-said: civ id -> [tick it warned me or 0, at war 0/1, I declared it]
+var _march := {}                              # civ ids whose soldiers are on the road to me
+var _taken := {}                              # outposts of mine a civ holds (civ_siege.posts keys)
+var _calm := {}                               # signed peace and alliance papers of mine: id -> is it an alliance
+var _notice := {}                             # players who broke their pact with me: it still holds for a day
 var _unl := {}                                # unlock snapshot at the last stage: "menu:id" / "kind:id" / "tech:id" -> name
 
 func _exit_tree() -> void:
@@ -122,12 +131,21 @@ func poll() -> void:
 		_stage_notice(up, sounds == s0)
 	var hot := _new_fires(c)
 	var lost := _new_robberies(s)
+	var war := _new_war(s)
 	if main.hud == null or not main.hud.has_method("notice"):
 		return
-	if lost > 0:
-		main.hud.notice("Bandits robbed your stores!", "They took %d goods. Soldiers near home can stop the next raid." % lost)
-	if hot != "":                             # last: the fire is the one to act on now
+	if hot != "":                             # first: the fire is the one to act on now
 		main.hud.notice(hot, "Free people run to put it out. A well close by helps.")
+	if lost > 0:
+		var line := "They took %d goods. Soldiers near home can stop the next raid." % lost
+		if hot != "" and main.hud.has_method("card"):
+			main.hud.card("Bandits robbed your stores!", line)      # after the fire's
+		elif hot == "":
+			main.hud.notice("Bandits robbed your stores!", line)
+	if main.hud.has_method("card"):
+		main.hud.refresh_card()
+		for w: Array in war:
+			main.hud.callv("card", w)
 
 func _deliver(items: Array) -> void:
 	if items.is_empty():
@@ -169,6 +187,12 @@ func prime() -> void:
 	_robbed.clear()
 	_new_fires(c)                             # what burns or was robbed before is not news
 	_new_robberies(s)
+	_feud.clear()
+	_march.clear()
+	_taken.clear()
+	_calm.clear()
+	_notice.clear()
+	_new_war(s)
 
 # --- Danger (lane first-hour) ----------------------------------------------------------------------------------------
 # A house on fire and a robbery each get the HUD's card: the toast alone was gone before anybody read it. Read from the
@@ -200,6 +224,151 @@ func _new_robberies(s) -> int:
 		_robbed[rid] = true
 		n += rs.raid_loot(rid)
 	return n
+
+# --- War (lane news-said) --------------------------------------------------------------------------------------------
+# What a civ or another player does to ME is a card with a button, once: the short message was gone behind "the offer ran
+# out". From the state again. A line that counts down is a Callable: a card that waited says what is true when it is up,
+# and one that is no longer true never comes.
+
+## The new cards since the last poll: [title, line, button, act] each (hud.card).
+func _new_war(s) -> Array:
+	var out: Array = []
+	_feuds(s, out)
+	_papers(s, out)
+	_marches(s, out)
+	_outposts(s, out)
+	_pacts(s, out)
+	return out
+
+func _name(s, cid: int) -> String:
+	return Contract.civ_title(s, cid, _tr(s))      # a civ I have not met keeps its name to itself
+
+func _desk(cid: int) -> Callable:
+	return func(): main.open_diplomacy(cid)
+
+func _feuds(s, out: Array) -> void:
+	var d = s.diplo
+	if d == null:
+		_feud.clear()
+		return
+	for key: int in d.rows:
+		if key % 8 != me:
+			continue
+		var cid: int = key / 8
+		var w: Array = d.rows[key]
+		var now := [int(w[Diplo.WARN]), int(w[Diplo.WAR]), d.decl.has(key)]
+		var old: Array = _feud.get(cid, [0, 0, false])
+		if now == old:
+			continue
+		_feud[cid] = now
+		var nm := _name(s, cid)
+		if now[1] == 1 and old[1] == 0:
+			if not old[2]:                    # (the war I declared myself is no news to me)
+				out.append(["%s declared war on you!" % nm, _while_war(d, key, "Their soldiers may march on your town. Get yours ready, or offer peace."),
+					"Diplomacy", _desk(cid)])
+		elif old[1] == 1 and now[1] == 0:
+			out.append(_war_over(s, d, key, nm))
+		elif now[0] > 0 and old[0] == 0:
+			out.append(["%s warns you!" % nm, _until_war(s, d, key), "Diplomacy", _desk(cid)])
+		elif old[0] > 0 and now[0] == 0:
+			out.append(["Peace with %s" % nm if d.at_peace(cid, me) else "%s took back its warning" % nm, "There will be no war."])
+
+func _until_war(s, d, key: int) -> Callable:
+	return func() -> String:
+		var from := int(d.rows[key][Diplo.WARN])
+		return "Sign peace within %s, or it is war." % Contract.game_span(from + Defs.DAY_TICKS - s.tick) if from > 0 else ""
+
+func _while_war(d, key: int, line: String) -> Callable:
+	return func() -> String: return line if int(d.rows[key][Diplo.WAR]) == 1 else ""
+
+func _war_over(s, d, key: int, nm: String) -> Array:
+	var cid: int = key / 8
+	if not s.civs.life.alive(cid):
+		return ["The war with %s is over" % nm, "Their nation has fallen."]
+	var left := int(d.truce.get(key, 0)) - int(s.tick)
+	return ["The war with %s is over" % nm, "You signed peace. Neither side can start a new war for %s." % Contract.game_span(left) if left > 0
+		else "They have calmed down. Sign peace to keep it that way.", "Diplomacy", _desk(cid)]
+
+## A peace or an alliance the other side ended: it did not renew it, or it cancelled it in anger.
+func _papers(s, out: Array) -> void:
+	var now := {}
+	if s.diplo != null:
+		for p: Dictionary in s.diplo.papers:
+			if int(p.pid) != me:
+				continue
+			var id := int(p.id)
+			var state := String(p.state)
+			if state == "signed":
+				var kinds: Array = p.terms.map(func(q): return int(q[0]))
+				if Diplo.PEACE in kinds or Diplo.ALLY in kinds:
+					now[id] = Diplo.ALLY in kinds
+			elif _calm.has(id) and (state == "ended" and not String(p.why) in ["over", "gone"] or state == "broken" and String(p.why) == "anger"):
+				out.append(["%s ended your %s" % [_name(s, int(p.civ)), "alliance" if _calm[id] else "peace"],
+					"Nothing holds them back now. You can offer a new one.", "Diplomacy", _desk(int(p.civ))])
+	_calm = now
+
+func _marches(s, out: Array) -> void:
+	var now := {}
+	var cw = s.civ_war
+	if cw != null:
+		for cid: int in cw.rows:
+			var r: Dictionary = cw.rows[cid]
+			if int(r.pid) == me and int(r.state) == CivWar.St.MARCH:
+				now[cid] = true
+				if not _march.has(cid):
+					out.append(["%s's army is coming!" % _name(s, cid), _on_the_road(s, cid), "Show", _show_army.bind(s, cid)])
+	_march = now
+
+func _on_the_road(s, cid: int) -> Callable:
+	return func() -> String:
+		var h: Dictionary = s.civ_war.host_info(cid)
+		if h.is_empty() or int(h.state) != CivWar.St.MARCH or int(h.pid) != me:
+			return ""                         # there (the army card tells it), or gone home
+		var n := CivHosts.rough(int(h.soldiers))
+		return "%s soldier%s reach%s your %s in %s.%s" % [str(n) if n <= 3 else "About %d" % n, "" if n == 1 else "s", "es" if n == 1 else "",
+			"outpost" if int(h.aim) == CivWar.Aim.OUTPOST else "town", Contract.game_span(int(h.arrive) - s.tick), " They come by sea." if h.has("sea") else ""]
+
+func _show_army(s, cid: int) -> void:
+	var h: Dictionary = s.civ_war.host_info(cid)
+	if not h.is_empty():
+		var at := CivHosts.column_at(h, float(s.tick))
+		main.show_on_map(at.x + 0.5, at.y + 0.5)
+
+func _outposts(s, out: Array) -> void:
+	var now := {}
+	if s.civ_war != null and s.civ_war.siege != null:
+		for key: int in s.civ_war.siege.posts:
+			var p: Array = s.civ_war.siege.posts[key]
+			if key % 8 == me and int(p[1]) == 1:
+				now[key] = true
+				if not _taken.has(key):
+					for b: Dictionary in _col(s).buildings:
+						if int(b.id) == key / 8:
+							out.append(["%s took your outpost!" % _name(s, int(p[0])), "Keep your soldiers there for 60 seconds to win it back.",
+								"Show", main.show_on_map.bind(b.x + b.w * 0.5, b.y + b.h * 0.5)])
+	_taken = now
+
+## Another player broke the peace or alliance with me.
+func _pacts(s, out: Array) -> void:
+	var now := {}
+	var r = s.relations
+	if r != null and not r.pacts.is_empty():
+		for pl in s.players:
+			var pid := int(pl.pid)
+			if pid != me and r.pact_left(me, pid, s.tick) > 0 and r.pact_breaker(me, pid) == pid:
+				now[pid] = true
+				if not _notice.has(pid):
+					out.append(["%s broke your %s" % [Relations._pname(s, pid), "alliance" if r.pact_of(me, pid) == Relations.PACT_ALLY else "peace"],
+						_pact_ends(s, pid), "Diplomacy", _pact_desk(pid)])
+	_notice = now
+
+func _pact_ends(s, pid: int) -> Callable:
+	return func() -> String:
+		var left: int = s.relations.pact_left(me, pid, s.tick)
+		return "It ends in %s." % Contract.game_span(left) if left > 0 else ""
+
+func _pact_desk(pid: int) -> Callable:
+	return func(): main.open_diplomacy(-1, pid)
 
 # --- Stage-up (qa-1210) ----------------------------------------------------------------------------------------------
 

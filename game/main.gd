@@ -1990,16 +1990,25 @@ func _enq(cmd: Dictionary) -> void:
 		cmd["by"] = me
 	sim.enqueue(cmd)
 
+## lane news-said: a war card's Show button: the map with this tile in the middle.
+func show_on_map(tx: float, ty: float) -> void:
+	if sim == null or not playing:
+		return
+	if not map_view.visible:
+		press_menu(menus.slot_of("map"))
+	_army_ui_look(tx, ty)
+
 ## civs-c2: the Diplomacy desk at civilization `cid` (-1 = whoever needs me most). Multiplayer: the letters' own desk.
-func open_diplomacy(cid := -1) -> void:
+func open_diplomacy(cid := -1, pid := -1) -> void:
 	if sim == null or not playing:
 		return
 	if trade_screen.is_open():
 		trade_screen.close()
 	if net != null:
 		if letters_ui != null and letters_ui.is_on():
-			letters_ui.open_deals(-1)
-			letters_ui.desk.show_civ(cid)
+			letters_ui.open_deals(pid)
+			if pid < 0:
+				letters_ui.desk.show_civ(cid)
 		return
 	if civ_desk == null:
 		civ_desk = DiploScreen.new()
