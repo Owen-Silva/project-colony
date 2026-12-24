@@ -1477,12 +1477,13 @@ func _joins(w, tx: int, ty: int) -> bool:
 
 ## v0.2.1 side atlas layout: MOD_COLS cells per row, each ART.WALL_SIZE padded to MOD_PX x MOD_PY. Cells 0-31 =
 ## concrete wall (stage * 16 + mask); 32 + d * 2 + stage = defence d (0 bunker, 1 mg_nest, 2 at_gun, 3 landmine,
-## 4 spike trap: v023-outart, kd -2; navy-n5: 5 aa_gun, 6 coastal_gun, 7 radar_post = Walls 10-12, navy-n4 art).
+## 4 spike trap: v023-outart, kd -2; navy-n5: 5 aa_gun, 6 coastal_gun, 7 radar_post = Walls 10-12, navy-n4 art;
+## orbit-6: 8 sky_launcher = Walls 13).
 const MOD_COLS := 20
 const MOD_PX := 34
 const MOD_PY := 58
-const MOD_CELLS := 48
-const MOD_DEFS := ["bunker", "mg_nest", "at_gun", "landmine", "spike_trap", "aa_gun", "coastal_gun", "radar_post"]
+const MOD_CELLS := 50
+const MOD_DEFS := ["bunker", "mg_nest", "at_gun", "landmine", "spike_trap", "aa_gun", "coastal_gun", "radar_post", "sky_launcher"]
 const KD_MINE := -1                  # mod_cell kd for a trap (no Walls kind): landmine / spike trap
 const KD_SPIKE := -2
 
