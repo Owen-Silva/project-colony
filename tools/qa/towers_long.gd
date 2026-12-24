@@ -1,0 +1,735 @@
+extends SceneTree
+## Can a city with building levels 6 and 7 feed, power and supply itself? Measures only; changes nothing in the game.
+##   godot --headless --path . -s tools/qa/towers_long.gd -- --seed=1 --side=a --days=120 --families=120 --secs=9000
+## side a: levels stop at 5. side b: 6 and 7 researched and a tower district painted round the centre.
+## side big: b with a large city in which a few buildings are RAISED to 6 and 7 at the start (raised, not grown).
+## The town is the Developed city (chartered, normal stock). Every game hour a simple player acts by the real commands.
+## Lines: P people/food/power, L levels, M money/prices, W orders waiting, G why homes and works do not grow, T time per
+## tick (every --every days); S one line per step to level 6 or 7; END at the end. --secs ends a run early, said in END.
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const Commands = preload("res://sim/commands.gd")
+const Colony = preload("res://sim/colony.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const Tech = preload("res://sim/tech.gd")
+const Levels = preload("res://sim/levels.gd")
+const LG = preload("res://sim/levels_growth.gd")
+const Power = preload("res://sim/power.gd")
+const DevCity = preload("res://sim/dev_city.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
+
+const HOUR := 750                       # ticks: a day is 18000
+const OPEN_MAX := 8                     # public sites and upgrades the player keeps open at once
+const FREE_MIN := 8                     # colonists the player leaves without a post
+const FAMS := ["homes", "works", "farm", "storage", "power", "gather", "ranch", "mine", "research"]
+const SHOW := ["glass", "concrete", "electronics", "alloy", "steel", "food", "bread"]
+const RESERVES := {"planks": 200, "cut_stone": 80, "bricks": 80, "steel": 120, "concrete": 120, "glass": 60,
+	"electronics": 60, "alloy": 40, "coal": 200, "parts": 60, "iron": 60, "stone": 100, "logs": 200}
+
+const R = Defs.Res
+
+var makers := {}                        # the town's own makers: resource -> [low mark, kind, most]
+var s
+var c
+var e
+var seed_v := 1
+var side := "a"
+var days := 10
+var fams := 120
+var secs := 0
+var every := 5
+var t0 := 0
+
+var refuse := {}                        # "kind: reason" -> times
+var did := {}                           # what the player did -> times
+var lvwas := {}                         # building id -> level last hour
+var watch := []                         # steps to look at a day later
+var steps := {5: 0, 6: 0, 7: 0}
+var first := {5: "", 6: "", 7: ""}
+var out_l7 := []                        # works, farms... at level 7 outside the district
+var after_n := 0
+var after_brown := 0
+var hours := 0
+var brown_h := 0
+var brown_all := 0
+var low_ratio := 100
+var tk_sum := 0
+var tk_n := 0
+var tk_max := 0
+var produced0 := []
+var hunger0 := 0
+var pantry0 := []
+var stuck := {}                         # order key -> first day seen waiting
+var stuck_said := {}
+var hour_n := 0
+
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		var kv := String(a).trim_prefix("--").split("=")
+		if kv.size() < 2:
+			continue
+		match kv[0]:
+			"seed": seed_v = int(kv[1])
+			"side": side = kv[1]
+			"days": days = int(kv[1])
+			"families": fams = int(kv[1])
+			"secs": secs = int(kv[1])
+			"every": every = int(kv[1])
+	quit(run())
+
+
+func say(x: String) -> void:
+	print(x)
+
+
+func tag() -> String:
+	return "seed=%d side=%s day=%d" % [seed_v, side, int(s.tick) / Defs.DAY_TICKS]
+
+
+func add(d: Dictionary, k: String, n: int = 1) -> void:
+	d[k] = int(d.get(k, 0)) + n
+
+
+func run() -> int:
+	t0 = Time.get_ticks_msec()
+	Colony.prof_on = false
+	Sim.prof_on = false
+	makers = {R.LOGS: [80, "woodcutter", 9], R.STONE: [60, "quarry", 6], R.COAL: [80, "mine", 6], R.IRON_ORE: [30, "mine", 6],
+		R.PLANKS: [120, "sawmill", 5], R.CUT_STONE: [40, "mason", 4], R.IRON: [40, "smelter", 3], R.PARTS: [20, "machine_shop", 3],
+		R.BRICKS: [40, "kiln", 1], R.STEEL: [60, "steel_mill", 3], R.CONCRETE: [60, "cement_works", 1], R.GLASS: [20, "glassworks", 1],
+		R.ELECTRONICS: [30, "electronics_plant", 2], R.ALLOY: [20, "alloy_foundry", 2]}
+	s = Sim.new()
+	Sim.citizens_new_worlds = true
+	s.new_game(seed_v)
+	Sim.citizens_new_worlds = false
+	var made: Dictionary = DevCity.setup_new(s, fams, false)
+	c = s.colony
+	e = c.econ
+	if e == null or not e.chartered():
+		say("END seed=%d side=%s FAIL no chartered city: %s" % [seed_v, side, str(made).left(300)])
+		return 1
+	for n in Tech.LEVELS_NODES:
+		c.tech.done[n.id] = true
+	if side == "a":
+		c.tech.done.erase("skyscrapers")
+		c.tech.done.erase("arcologies")
+	c.tech.done["power"] = true
+	say("START seed=%d side=%s families=%d people=%d buildings=%d missed=%s L6=%s L7=%s setup_ms=%d" % [seed_v, side, fams,
+		e.households.pop_total(), c.buildings.size(), str(made.get("missed", [])).left(120), c.tech.level_unlocked(6),
+		c.tech.level_unlocked(7), Time.get_ticks_msec() - t0])
+	if side != "a":
+		var h: Vector2i = c.home
+		var why: String = e.apply_command(CE.district_paint(s.tick, h.x - 32, h.y - 32, h.x + 31, h.y + 31, true), c)
+		say("DISTRICT seed=%d side=%s 64x64 round the centre: %s" % [seed_v, side, "painted" if why == "" else "REFUSED " + why])
+	for g in RESERVES:
+		var why2: String = e.apply_command(CE.set_reserve(s.tick, g, int(RESERVES[g])), c)
+		if why2 != "":
+			add(refuse, "reserve %s: %s" % [g, why2])
+	if side == "big":
+		_raise_big()
+	for b in c.buildings:
+		lvwas[int(b.id)] = Levels.lv(b)
+	_mark()
+	var end := "all days"
+	for d in days:
+		for h2 in Defs.DAY_TICKS / HOUR:
+			_player()
+			for i in HOUR:
+				var u := Time.get_ticks_usec()
+				s.step()
+				u = Time.get_ticks_usec() - u
+				tk_sum += u
+				tk_n += 1
+				tk_max = maxi(tk_max, u)
+			_hour()
+		Pathfind.fail_log.clear()
+		if (d + 1) % every == 0 or d + 1 == days:
+			_report()
+		if secs > 0 and Time.get_ticks_msec() - t0 > secs * 1000:
+			end = "clock limit"
+			break
+	if int(s.tick) / Defs.DAY_TICKS % every != 0 and end == "clock limit":
+		_report()
+	_final(end)
+	return 0
+
+
+# --- The started big city: a few buildings raised through the game's own end of an upgrade ----------------------------
+
+func _raise_big() -> void:
+	var want := [["homes", 7, 1], ["homes", 6, 2], ["farm", 7, 2], ["farm", 6, 1], ["works", 7, 2], ["works", 6, 2]]
+	var used := {}
+	for w in want:
+		var left: int = w[2]
+		for b in _near_first():
+			if left <= 0:
+				break
+			if used.has(int(b.id)) or not b.done or Levels.family(b.kind) != w[0] or Levels.max_level(b.kind) < int(w[1]):
+				continue
+			var r := _raise(b, int(w[1]))
+			if r == "":
+				used[int(b.id)] = true
+				left -= 1
+			else:
+				add(refuse, "raise %s to L%d: %s" % [w[0], w[1], r])
+		say("RAISED seed=%d %s to L%d: %d of %d" % [seed_v, w[0], w[1], int(w[2]) - left, w[2]])
+	var gens := 0
+	for lv in [7, 6]:                    # power stations: placed at their level near the centre
+		var p := _spot_lv("coal_generator", c.home, lv, 6)
+		if p.x < 0:
+			continue
+		var id: int = c.place_checked("coal_generator", p.x, p.y, lv)
+		if id > 0:
+			c.debug_complete(id)
+			gens += 1
+	say("RAISED seed=%d power stations: %d of 2" % [seed_v, gens])
+
+
+func _raise(b, to: int) -> String:
+	while Levels.lv(b) < to:
+		var n := Levels.lv(b) + 1
+		if Levels.needs_district(String(b.kind), n) and not Levels.in_district(c, b.x, b.y, b.w, b.h):
+			return Levels.NO_DISTRICT
+		if b.has("eo") or int(b.get("own", 0)) > 0:
+			var cell := Defs.tkey(b.x, b.y)
+			if not c.econ_lot_fits(cell, n):
+				return "no room"
+			c.econ_upgrade_begin(cell, int(b.get("eo", 0)), n)
+			if not c.econ_upgrade_end(cell, true) or Levels.lv(b) < n:
+				return "no room at the end"
+			c.company_level_up(b, n)
+		else:
+			var why: String = Levels.apply_upgrade(c, Commands.upgrade(s.tick, int(b.id), n))
+			if why != "":
+				return why
+			Levels.finish_upgrade(c, b)
+			if Levels.lv(b) < n:
+				return "did not finish"
+	return ""
+
+
+func _near_first() -> Array:
+	var a: Array = c.buildings.duplicate()
+	var h: Vector2i = c.home
+	a.sort_custom(func(p, q):
+		var dp := Defs.tile_dist(Vector2i(p.x, p.y), h)
+		var dq := Defs.tile_dist(Vector2i(q.x, q.y), h)
+		return dp < dq if dp != dq else int(p.id) < int(q.id))
+	return a
+
+
+func _spot_lv(kind: String, near: Vector2i, lv: int, r0: int) -> Vector2i:
+	for r in range(r0, 40):
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				if maxi(absi(ox), absi(oy)) != r:
+					continue
+				var x := posmod(near.x + ox, Defs.WORLD_W)
+				if s.placement_error(kind, x, near.y + oy, lv) == "":
+					return Vector2i(x, near.y + oy)
+	return Vector2i(-1, -1)
+
+
+# --- The player: once a game hour, only real commands -----------------------------------------------------------------
+
+func _public(b) -> bool:
+	return not b.has("eo") and int(b.get("own", 0)) == 0
+
+
+func _player() -> void:
+	hour_n += 1
+	if hour_n % 2 == 0:
+		return
+	var open := 0
+	for b in c.buildings:
+		if _public(b) and (not b.done or b.has("up")) and b.kind != "power_pole":
+			open += 1
+	_roads()
+	_poles()
+	_post()
+	if open >= OPEN_MAX:
+		return
+	for f in [_gens, _food, _store, _services, _goods]:
+		open += int(f.call())
+		if open >= OPEN_MAX:
+			return
+
+
+func _place(kind: String, x: int, y: int) -> bool:
+	var why: String = s.placement_error(kind, x, y)
+	if why != "":
+		add(refuse, "place %s: %s" % [kind, why])
+		return false
+	s._apply(Commands.place(s.tick, kind, x, y))
+	add(did, "place " + kind)
+	return true
+
+
+func _place_near(kind: String, near: Vector2i, r0: int = 2) -> bool:
+	var wr: String = c.works_refused(kind)
+	if wr != "":
+		add(refuse, "place %s: %s" % [kind, wr])
+		return false
+	var p: Vector3i = DevCity._spot(s, kind, near, r0, false)
+	if p.x < 0:
+		add(refuse, "place %s: no free spot" % kind)
+		return false
+	return _place(kind, p.x, p.y)
+
+
+func _up(b) -> bool:
+	var to := Levels.lv(b) + 1
+	if b.has("up") or to > Levels.max_level(b.kind):
+		return false
+	var why: String = Levels.can_upgrade(c, b, to)
+	if why != "":
+		add(refuse, "raise %s to L%d: %s" % [b.kind, to, why])
+		return false
+	s._apply(Commands.upgrade(s.tick, int(b.id), to))
+	if not b.has("up"):
+		add(refuse, "raise %s to L%d: command did nothing" % [b.kind, to])
+		return false
+	add(did, "raise %s to L%d" % [b.kind, to])
+	return true
+
+
+## The lowest public building of these kinds is raised a level, else a new one is placed (at most `most` stand).
+func _more(kind: String, most: int) -> int:
+	var low = null
+	var n := 0
+	for b in c.buildings:
+		if b.kind != kind or not _public(b):
+			continue
+		n += 1
+		if not b.done or b.has("up"):
+			return 0
+		if low == null or Levels.lv(b) < Levels.lv(low):
+			low = b
+	if low != null and n >= mini(3, most) and _up(low):
+		return 1
+	if n < most and _place_near(kind, c.home):
+		return 1
+	return 1 if low != null and _up(low) else 0
+
+
+func _roads() -> void:
+	var laid := 0
+	for b in c.buildings:
+		if laid >= 20:
+			return
+		if not b.done or not Levels.has_levels(b.kind) or LG._ring_has_road(c, b.x, b.y, b.w, b.h):
+			continue
+		for t in _ring(b):
+			var k := Defs.tkey(t.x, t.y)
+			if s.world.blocked.has(k) or not s.world.passable(t.x, t.y):
+				continue
+			s._apply(Commands.road(s.tick, t.x, t.y))
+			if c.is_road(t.x, t.y):
+				laid += 1
+				add(did, "road tile")
+				break
+			add(refuse, "road tile")
+
+
+func _ring(b) -> Array:
+	var out := []
+	for i in range(0, int(b.w)):
+		out.append(Vector2i(posmod(b.x + i, Defs.WORLD_W), b.y + b.h))
+		out.append(Vector2i(posmod(b.x + i, Defs.WORLD_W), b.y - 1))
+	for j in range(0, int(b.h)):
+		out.append(Vector2i(posmod(b.x - 1, Defs.WORLD_W), b.y + j))
+		out.append(Vector2i(posmod(b.x + b.w, Defs.WORLD_W), b.y + j))
+	return out
+
+
+## Poles step by step from the nearest pole to every building that stands off the grid and can use power.
+func _poles() -> void:
+	var poles := []
+	for b in c.buildings:
+		if b.kind == "power_pole":
+			poles.append(Vector2i(b.x, b.y))
+	if poles.is_empty():
+		return
+	var link := Power.link_range(c)
+	var reach := Power.reach_range(c)
+	var put := 0
+	for b in c.buildings:
+		if put >= 6:
+			return
+		if not b.done or b.kind == "power_pole" or c.power.net_of(int(b.id)) >= 0:
+			continue
+		if not (Power.is_generator(b) or Power.is_consumer(b) or (Levels.has_levels(b.kind) and Levels.lv(b) >= 2)):
+			continue
+		var best := Vector2i(-1, -1)
+		var bd := 1 << 30
+		for p in poles:
+			var d := Power.dist_to_foot(p, b)
+			if d < bd:
+				bd = d
+				best = p
+		if bd <= reach:
+			continue
+		var to := Vector2i(-1, -1)
+		var td := bd
+		for oy in range(-link, link + 1):
+			for ox in range(-link, link + 1):
+				var q := Vector2i(posmod(best.x + ox, Defs.WORLD_W), best.y + oy)
+				if Defs.tile_dist(q, best) > link or s.world.blocked.has(Defs.tkey(q.x, q.y)):
+					continue
+				var d2 := Power.dist_to_foot(q, b)
+				if d2 < td and s.placement_error("power_pole", q.x, q.y) == "":
+					td = d2
+					to = q
+		if to.x >= 0 and _place("power_pole", to.x, to.y):
+			poles.append(to)
+			put += 1
+
+
+func _gens() -> int:
+	var sup := 0
+	var dem := 0
+	for n in c.power.networks:
+		sup += int(n.supply)
+		dem += int(n.demand)
+	var step := 0                        # the largest step the next homes and works could take
+	for b in c.buildings:
+		if b.done and Levels.has_levels(b.kind) and Levels.lv(b) < Levels.max_level(b.kind) and c.tech.level_unlocked(Levels.lv(b) + 1):
+			step = maxi(step, Levels.power_use(b.kind, Levels.lv(b) + 1) - Levels.power_use(b.kind, Levels.lv(b)))
+	if sup - dem >= maxi(dem / 5, step):
+		return 0
+	return _more("coal_generator", 6)
+
+
+func _food() -> int:
+	var need: int = c.population() * Defs.DAY_TICKS / Defs.EAT_INTERVAL
+	if c.food_meals() >= need * 4:
+		return 0
+	return _more("farm", 24)
+
+
+func _store() -> int:
+	if c.storage_free() * 100 >= c.capacity() * 15:
+		return 0
+	return _more("warehouse", 90)
+
+
+func _services() -> int:
+	for b in c.buildings:
+		if not b.done or Levels.family(b.kind) != "homes" or Levels.lv(b) < 3:
+			continue
+		if String(LG.desirability(c, b).get("block", "")) != "few_services":
+			continue
+		for kind in LG.services_missing(c, b):
+			if kind == "town_hall":
+				continue
+			var at := Vector2i(b.x, b.y)
+			var near := false
+			for o in c.buildings:
+				if o.kind == kind and not o.done and Defs.tile_dist(Vector2i(o.x, o.y), at) <= Defs.svc_radius(kind):
+					near = true
+			if near:
+				return 0
+			var p: Vector3i = DevCity._spot(s, kind, at, 2, false)
+			if p.x < 0 or p.z >= Defs.svc_radius(kind):
+				add(refuse, "place %s: no free spot near the homes" % kind)
+				continue
+			return 1 if _place(kind, p.x, p.y) else 0
+	return 0
+
+
+func _goods() -> int:
+	var short := _short_public()
+	for r in makers:
+		var m: Array = makers[r]
+		var kind: String = m[1]
+		var n := 0
+		var busy := false
+		for b in c.buildings:
+			if b.kind == kind:
+				n += 1
+				busy = busy or not b.done or b.has("up")
+		if busy or int(c.stock[r]) >= int(m[0]):
+			continue
+		var plant: bool = kind in ["steel_mill", "electronics_plant", "alloy_foundry"]
+		if not (n == 0 and plant) and not short.has(r) and r != R.COAL:
+			continue
+		if kind == "mine":
+			if n < int(m[2]) and _mine(r):
+				return 1
+			continue
+		if _more(kind, int(m[2])) > 0:
+			return 1
+	return 0
+
+
+func _mine(r: int) -> bool:
+	var want: int = Defs.Deposit.COAL if r == R.COAL else Defs.Deposit.IRON
+	var h: Vector2i = c.home
+	for q in range(3, Defs.COLONY_RADIUS):
+		for oy in range(-q, q + 1):
+			for ox in range(-q, q + 1):
+				if maxi(absi(ox), absi(oy)) != q:
+					continue
+				var x := posmod(h.x + ox, Defs.WORLD_W)
+				var id: int = s.world.deposit_id_at(x, h.y + oy)
+				if id < 0 or int(s.world.deposit(id).get("kind", 0)) != want:
+					continue
+				if s.placement_error("mine", x, h.y + oy) == "":
+					return _place("mine", x, h.y + oy)
+	add(refuse, "place mine: no free deposit of %s" % Defs.RES_NAMES[r])
+	return false
+
+
+func _post() -> void:
+	var free := []
+	for aid in c.cit.crew_ids():
+		var a = c.agent(int(aid))
+		if a != null and HostColony._free_crew(a):
+			free.append(int(aid))
+	for b in c.buildings:
+		if free.size() <= FREE_MIN:
+			return
+		if not b.done or not _public(b) or b.has("up") or int(b.workers) >= Levels.crew_max(b):
+			continue
+		if not (Levels.family(b.kind) in ["farm", "works", "mine", "gather", "power"] or b.kind in ["school", "clinic"]):
+			continue
+		s._apply({"type": "cit_post", "tick": int(s.tick), "aid": free.pop_back(), "bid": int(b.id), "any": true})
+		add(did, "post crew")
+
+
+# --- Reading ----------------------------------------------------------------------------------------------------------
+
+## Goods the open public sites and upgrades still miss: resource -> units.
+func _short_public() -> Dictionary:
+	var out := {}
+	for b in c.buildings:
+		if not _public(b):
+			continue
+		var cost: Array
+		var got
+		if not b.done:
+			cost = Levels.cost_of(b)
+			got = b.delivered
+		elif b.has("up"):
+			cost = Levels.step_cost(b.kind, int(b.up))
+			got = b.get("up_dl", [])
+		else:
+			continue
+		for r in cost.size():
+			var miss: int = int(cost[r]) - (int(got[r]) if r < got.size() else 0)
+			if miss > 0 and int(c.stock[r]) < miss:
+				out[r] = int(out.get(r, 0)) + miss
+				_stuck("public %s %d L%d" % [b.kind, int(b.id), int(b.get("up", Levels.lv(b)))], String(Defs.RES_IDS[r]))
+	return out
+
+
+func _short_firms() -> Dictionary:
+	var out := {}
+	for p in e.construction.projects:
+		if not e.construction._live(p):
+			continue
+		for m in p.mats:
+			var miss: int = int(m[1]) - int(m[2])
+			if miss > 0:
+				var g := String(DE.GOOD_IDS[int(m[0])])
+				if not out.has(g):
+					out[g] = [0, 0]
+				out[g][0] += 1
+				out[g][1] += miss
+				_stuck("company order %d %s L%d" % [int(p.pid), str(p.kind), int(p.get("lv", 1))], g)
+	return out
+
+
+## Said once: an order that waited 10 days for the same good.
+func _stuck(who: String, good: String) -> void:
+	var k := who + " " + good
+	var d := int(s.tick) / Defs.DAY_TICKS
+	if not stuck.has(k):
+		stuck[k] = [d, d]
+	if d - int(stuck[k][1]) > every:     # it had its goods in between
+		stuck[k][0] = d
+	stuck[k][1] = d
+	if d - int(stuck[k][0]) >= 10 and not stuck_said.has(k):
+		stuck_said[k] = true
+		if stuck_said.size() <= 40:
+			say("STUCK %s %s waits since day %d for %s" % [tag(), who, int(stuck[k][0]), good])
+
+
+func _beds_free() -> int:
+	return int(e.households.beds) - int(e.households.pop_total())
+
+
+func _hour() -> void:
+	hours += 1
+	s.events.clear()
+	var short_nets := {}
+	for n in c.power.networks:
+		if int(n.demand) > 0 and int(n.ratio) < 100:
+			short_nets[int(n.id)] = int(n.ratio)
+			low_ratio = mini(low_ratio, int(n.ratio))
+	if not short_nets.is_empty():
+		brown_h += 1
+		brown_all += 1
+	for w in watch:
+		if short_nets.has(c.power.net_of(int(w.id))):
+			w.brown += 1
+		w.left -= 1
+		if int(w.left) == 0:
+			after_n += 1
+			after_brown += 1 if int(w.brown) > 0 else 0
+			say("S1 %s %s %d L%d one day later: short of power %d of 24 h (before the step %s), empty beds %d (at the step %d), people %d" % [
+				tag(), w.kind, w.id, w.lv, w.brown, "short" if w.was else "fine", _beds_free(), w.beds, e.households.pop_total()])
+	watch = watch.filter(func(w): return int(w.left) > 0)
+	for b in c.buildings:
+		if not b.done or not Levels.has_levels(b.kind):
+			continue
+		var id := int(b.id)
+		var lv := Levels.lv(b)
+		var was := int(lvwas.get(id, lv))
+		lvwas[id] = lv
+		if lv <= was or lv < 5:
+			continue
+		steps[lv] = int(steps.get(lv, 0)) + 1
+		var ind: bool = Levels.in_district(c, b.x, b.y, b.w, b.h)
+		if String(first.get(lv, "")) == "":
+			first[lv] = "day %d (%s)" % [int(s.tick) / Defs.DAY_TICKS, b.kind]
+		if lv == 7 and not ind and Levels.needs_district(b.kind, 7):
+			out_l7.append("%s %d" % [b.kind, id])
+		if lv >= 6 or int(steps[5]) <= 25:
+			var net: int = c.power.net_of(id)
+			say("S %s %s %d %s to L%d district=%s power=%d%% empty_beds=%d people=%d" % [tag(), b.kind, id,
+				"public" if _public(b) else "private", lv, "yes" if ind else "no", c.power.ratio_of(b), _beds_free(), e.households.pop_total()])
+			watch.append({"id": id, "kind": b.kind, "lv": lv, "left": 24, "brown": 0, "was": short_nets.has(net), "beds": _beds_free()})
+
+
+func _mark() -> void:
+	produced0 = Array(c.produced)
+	pantry0 = Array(c.cit.pantry_eaten)
+	hunger0 = int(c.hunger)
+	hours = 0
+	brown_h = 0
+	low_ratio = 100
+	tk_sum = 0
+	tk_n = 0
+	tk_max = 0
+
+
+func _meals(now, was: Array) -> int:
+	var n := 0
+	for r in [R.FOOD, R.BREAD, R.MEAT]:
+		n += ((int(now[r]) if r < now.size() else 0) - (int(was[r]) if r < was.size() else 0)) * int(Defs.MEAL_VALUE[r])
+	return n
+
+
+func _report() -> void:
+	var dd := maxf(0.01, float(hours) / 24.0)
+	var pop: int = c.population()
+	var ep: int = e.households.pop_total()
+	var hungry := 0
+	for a in c.agents:
+		if a != null and int(a.hun) > 0:
+			hungry += 1
+	var sup := 0
+	var dem := 0
+	for n in c.power.networks:
+		sup += int(n.supply)
+		dem += int(n.demand)
+	var fg := 0
+	var fsold := 0
+	for g in ["food", "meat", "bread"]:
+		fg += int(e.market.supply_ema[DE.good(g)])
+		fsold += int(e.market.sales_ema[DE.good(g)])
+	var beds := int(e.households.beds)
+	say("P %s people=%d colonists=%d beds=%d empty_pct=%.1f map_beds=%d meals_store=%d store_days=%.1f made_pp=%.2f missed_pp=%.2f pantry_pp=%.2f market_in_pp=%.2f market_sold_pp=%.2f hungry=%d power=%d/%d nets=%d brown_h=%d/%d low=%d%% idle=%d storage=%d/%d" % [
+		tag(), ep, pop, beds, 100.0 * (beds - ep) / maxi(1, beds), c.housing_capacity(), c.food_meals(),
+		c.food_meals() / maxf(1.0, pop * 5.0), _meals(c.produced, produced0) / dd / maxi(1, pop),
+		(int(c.hunger) - hunger0) / dd / maxi(1, pop), _meals(c.cit.pantry_eaten, pantry0) / dd / maxi(1, pop),
+		float(fg) / maxi(1, ep), float(fsold) / maxi(1, ep), hungry, sup, dem, c.power.networks.size(), brown_h, hours, low_ratio,
+		c.idle_count(), c.stock_total(), c.capacity()])
+	var lv := {}
+	for f in FAMS:
+		lv[f] = [0, 0, 0, 0, 0, 0, 0, 0]
+	var why := {"homes": {}, "works": {}, "farm": {}}
+	for b in c.buildings:
+		var f := Levels.family(b.kind)
+		if not b.done or not lv.has(f):
+			continue
+		lv[f][clampi(Levels.lv(b), 0, 7)] += 1
+		if why.has(f) and Levels.lv(b) >= 1:
+			var d: Dictionary = LG.desirability(c, b)
+			var w := String(d.get("block", ""))
+			if w == "":
+				w = "low_land_value" if int(d.get("score", 0)) < int(d.get("need", 0)) else "ready"
+			add(why[f], "L%d %s" % [Levels.lv(b), w])
+	var row := ""
+	for f in FAMS:
+		row += " %s=%s" % [f, "/".join(lv[f].map(func(x): return str(x)))]
+	var fl := [0, 0, 0, 0, 0, 0, 0, 0]
+	var st := [0, 0, 0, 0, 0, 0, 0, 0]
+	var fw := {}
+	for i in e.firms.n:
+		var fs := int(e.firms.status[i])
+		st[clampi(fs, 0, 7)] += 1
+		if fs != DE.FS_ACTIVE and fs != DE.FS_DISTRESS:
+			continue
+		if DE.level_kind(int(e.firms.kind[i])) != "house":
+			fl[clampi(int(e.firms.level[i]), 0, 7)] += 1
+		if int(e.firms.level[i]) >= 4:
+			add(fw, "L%d %s" % [int(e.firms.level[i]), e.entry.why_not(e, i, c)])
+	say("L %s (levels 0/1/../7)%s companies=%s" % [tag(), row, "/".join(fl.map(func(x): return str(x)))])
+	var pr := ""
+	for g in SHOW:
+		var gi := DE.good(g)
+		if gi >= 0:
+			pr += " %s=%.2f(short %d%%)" % [g, int(e.market.prices[gi]) / 1000.0, int(e.market.short_bp[gi]) / 100]
+	say("M %s treasury=%d jobless=%.1f%% open=%d building=%d mothball=%d distress=%d closing=%d bankrupt_y=%d prices:%s" % [tag(),
+		e.indicator(DE.Ind.TREASURY), e.indicator(DE.Ind.U_BP) / 100.0, st[DE.FS_ACTIVE], st[DE.FS_BUILDING], st[DE.FS_MOTHBALL],
+		st[DE.FS_DISTRESS], st[DE.FS_LIQUIDATING], e.indicator(DE.Ind.BANKRUPT_Y), pr])
+	var pub := {}
+	var sp := _short_public()
+	for r in sp:
+		pub[Defs.RES_IDS[r]] = sp[r]
+	say("W %s public=%s companies(orders,units)=%s stock: glass=%d concrete=%d electronics=%d alloy=%d steel=%d coal=%d" % [tag(),
+		_d(pub), _d(_short_firms()), c.stock[R.GLASS], c.stock[R.CONCRETE], c.stock[R.ELECTRONICS], c.stock[R.ALLOY], c.stock[R.STEEL], c.stock[R.COAL]])
+	say("G %s homes=%s works=%s farms=%s companies_L4up=%s" % [tag(), _d(why.homes), _d(why.works), _d(why.farm), _d(fw)])
+	say("T %s mean_us=%d worst_ms=%.1f people=%d colonists=%d buildings=%d run_s=%d" % [tag(), tk_sum / maxi(1, tk_n), tk_max / 1000.0,
+		ep, pop, c.buildings.size(), (Time.get_ticks_msec() - t0) / 1000])
+	_mark()
+
+
+func _d(d: Dictionary) -> String:
+	var ks := d.keys()
+	ks.sort()
+	var out := []
+	for k in ks:
+		out.append("%s:%s" % [k, str(d[k]).replace(" ", "")])
+	return "{" + ", ".join(out) + "}"
+
+
+func _final(end: String) -> void:
+	# Every building that needs the district for level 7 and stands at level 7: inside it or not.
+	var inside := 0
+	var outside := 0
+	for b in c.buildings:
+		if b.done and Levels.has_levels(b.kind) and Levels.lv(b) >= 7 and Levels.needs_district(b.kind, 7):
+			if Levels.in_district(c, b.x, b.y, b.w, b.h):
+				inside += 1
+			else:
+				outside += 1
+	if side == "big":                    # the rule asked of a level 6 works outside the district
+		for b in c.buildings:
+			if b.done and Levels.needs_district(b.kind, 7) and not Levels.in_district(c, b.x, b.y, b.w, b.h):
+				var r := _raise(b, 6)
+				say("RULE seed=%d %s outside the district: raised to L6 '%s', then L7 answer: %s" % [seed_v, b.kind, r, Levels.can_upgrade(c, b, 7, int(b.get("eo", 0)))])
+				if r == "":
+					break
+	say("DID seed=%d side=%s %s" % [seed_v, side, _d(did)])
+	say("REFUSED seed=%d side=%s %s" % [seed_v, side, _d(refuse).left(3000)])
+	say("END seed=%d side=%s days=%d (%s) people=%d steps5=%d steps6=%d steps7=%d first5=%s first6=%s first7=%s after_step_short=%d/%d brown_h=%d l7_inside=%d l7_outside=%d ever_outside=%s inv_fail=%s secs=%d" % [
+		seed_v, side, int(s.tick) / Defs.DAY_TICKS, end, e.households.pop_total(), steps[5], steps[6], steps[7],
+		first[5] if first[5] != "" else "never", first[6] if first[6] != "" else "never", first[7] if first[7] != "" else "never",
+		after_brown, after_n, brown_all, inside, outside, str(out_l7), str(e.inv_fail).left(120), (Time.get_ticks_msec() - t0) / 1000])
