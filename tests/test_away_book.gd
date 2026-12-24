@@ -14,6 +14,8 @@ const TL = preload("res://tests/test_letters.gd")
 const TD = preload("res://tests/test_deals.gd")
 const TP = preload("res://tests/test_pacts.gd")
 const Away = preload("res://tests/test_away.gd")
+const Hazards = preload("res://sim/hazards.gd")
+const CivSiege = preload("res://sim/civs/civ_siege.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
 const DAY := Defs.DAY_TICKS
 
@@ -87,6 +89,45 @@ func test_book_births_and_newcomers(t) -> void:
 	t.check(int(s.players[0].away.born) == 1 and int(s.players[0].away.came) == 0, "births: %s" % [s.players[0].away])
 	var got: int = c.ship_migrants(3, c.home)
 	t.check(got > 0 and int(s.players[0].away.came) == got, "%d came by ship: %s" % [got, s.players[0].away])
+
+## away-fix 8: what was lost is said; "as you left it" only when nothing was. Each loss by the call the game makes.
+func test_book_losses(t) -> void:
+	var r: Array = WB._duo(t, WB.SEED_B)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var p = s.players[1]
+	var c = p.colony
+	Away._steps(s, 3)
+	c.deposit_goods(Defs.Res.LOGS, 40)
+	_leave(s, 1)
+	var hut := func():
+		var b: Dictionary = c._new_building("stone_house", c.home.x + 12, c.home.y + 12)
+		c._add_building(b)
+		c.debug_complete(int(b.id))
+		return b
+	var n: int = c.buildings.size()
+	var a = hut.call()
+	a.fire = 100000
+	Hazards._burn(c, a, Defs.Difficulty.HARD, true)
+	t.check(c.buildings.size() == n and int(p.away.get("lost", 0)) == 1, "a fire: %s" % [p.away])
+	CivSiege._fall(s, c, 1, hut.call())
+	t.check(int(p.away.get("lost", 0)) == 2, "a civ's soldiers: %s" % [p.away])
+	s._rel_siege_fall(0, p, hut.call())
+	t.check(c.buildings.size() == n and int(p.away.get("lost", 0)) == 3, "a rival's soldiers: %s" % [p.away])
+	var key: int = Defs.tkey(c.home.x + 14, c.home.y + 14)
+	c.walls.breaches.append_array(PackedInt32Array([key, key + 1]))
+	s._walls_breached()
+	t.check(int(p.away.get("walls", 0)) == 2, "walls: %s" % [p.away])
+	var took: int = s.civ_war._rob(s, {"pid": 1, "loot": []}, 5)
+	t.check(took > 0 and int(p.away.get("goods", 0)) == took, "%d goods taken: %s" % [took, p.away])
+	var copy = WB._roundtrip(t, s, "losses")
+	t.check(copy.players[1].away == p.away, "after a load: %s" % [copy.players[1].away])
+	_gone_for(s, 1, 3 * DAY)
+	_back(s, 1)
+	p.away.merge({"born": 0, "came": 0, "built": 0, "tech": 0, "died": {}}, true)
+	var said: String = AwayCard.text(s, 1)
+	t.check(said.contains("Buildings lost: 3\nWalls broken: 2\nGoods lost: %d" % took) and not said.contains("as you left it"), "the card: " + said)
 
 func test_book_half_a_day(t) -> void:
 	var r: Array = WB._duo(t, WB.SEED_B)

@@ -740,6 +740,7 @@ func _rob(sim, r: Dictionary, carry: int) -> int:
 	r.loot = []
 	for k in ks:
 		r.loot.append_array([k, int(bag.got[k])])
+	sim.note_away(int(r.pid), "goods", n, "")
 	return n
 
 ## Where the last of them lies (the middle of the town when nothing is left of them).

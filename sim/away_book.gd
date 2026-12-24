@@ -3,6 +3,7 @@ extends RefCounted
 ## it happens (never read back from the event list). The book is a small Dictionary on the player (Player.away):
 ##   t0 = the tick he left, t1 = the tick he came back (absent: still away, and counting), died = {cause: people},
 ##   born, came (moved in), built, tech (research done when he left; from t1 on: finished meanwhile),
+##   lost (buildings burned, destroyed or pulled down), walls (pieces broken), posts (outposts taken), goods (robbed or burned),
 ##   prev = the last report, while it is still fresh: a short drop does not cost him that card.
 ## {} = he never left, or was gone half a game day at most. Integers only. Written the same way on every machine (commands and the
 ## sim), saved with the player; nothing in the sim reads it to decide anything, so it is not in the state hash.
@@ -12,6 +13,7 @@ const Defs = preload("res://sim/defs.gd")
 const SHORT := Defs.DAY_TICKS / 2      # gone this long at most: no report
 const FRESH := Defs.DAY_TICKS          # a report is shown for this long after his return
 const COUNTS := ["born", "came", "built"]
+const LOSSES := ["lost", "walls", "posts", "goods"]     # only in the book once there is one
 
 static func counting(b: Dictionary) -> bool:
 	return not b.is_empty() and not b.has("t1")
@@ -52,7 +54,7 @@ static func add(p, kind: String, n: int, cause: String) -> void:
 	if kind == "died":
 		b.died[cause] = int(b.died.get(cause, 0)) + n
 	else:
-		b[kind] = int(b[kind]) + n
+		b[kind] = int(b.get(kind, 0)) + n
 
 ## A saved book (JSON numbers are floats) as ints; {} for anything else.
 static func from_save(v) -> Dictionary:
@@ -61,6 +63,9 @@ static func from_save(v) -> Dictionary:
 	var b := {"t0": int(v.t0), "tech": int(v.get("tech", 0)), "died": {}}
 	for k in COUNTS:
 		b[k] = int(v.get(k, 0))
+	for k in LOSSES:
+		if int(v.get(k, 0)) > 0:
+			b[k] = int(v[k])
 	var died = v.get("died", {})
 	if died is Dictionary:
 		for cause in died:

@@ -126,11 +126,15 @@ static func _burn(c, b: Dictionary, d: int, safe: bool) -> void:
 		if b.kind == "ranch":
 			c._free_sheep(b, int(b.get("herd", 0)))
 		c._remove_building(b)
+		c.note_away("lost")
 	elif int(Defs.FIRE_BURNOUT[d]) > 0 and int(b.fire) >= int(Defs.FIRE_BURNOUT[d]):
 		put_out(b)
+		var burned := 0
 		for r in Defs.RES_COUNT:
+			burned += int(b.out[r]) + int(b.inp[r])
 			b.out[r] = 0
 			b.inp[r] = 0
+		c.note_away("goods", burned)
 		fx(c, "fire_burnout", b)
 		c._event("The fire in the %s burned itself out; the goods inside are lost." % Levels.name_of(b).to_lower())
 

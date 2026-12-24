@@ -172,6 +172,8 @@ func _hold(sim, war, r: Dictionary) -> bool:
 	Outp.on_change(col, b)
 	posts[key] = [cid, 1, 0]
 	done[cid] = 1
+	col.note_away("posts")
+	col.note_away("goods", lost)
 	_tell(sim, cid, pid, "%s took your outpost%s. Keep your soldiers there for 60 seconds to win it back." % [war._name(sim, r),
 		" and the %d goods in its store" % lost if lost > 0 else ""])
 	return true
@@ -234,6 +236,7 @@ static func _fall(sim, col, pid: int, b: Dictionary) -> void:
 	if b.kind == "ranch":
 		col._free_sheep(b, int(b.get("herd", 0)))
 	col._remove_building(b)
+	col.note_away("lost")
 
 ## The host turns back, or none of it is left. got = goods it took; called_off = peace, a shield, hunger: that is no
 ## failure. Returns what a siege broke, or 1 for an outpost taken.

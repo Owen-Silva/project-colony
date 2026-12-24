@@ -3650,6 +3650,7 @@ func _raids_parties() -> void:
 						alive * Raids.CARRY_PER_UNIT - got)
 					got += got_arms
 				raids.add_loot(rid, got)
+				note_away(pid, "goods", got, "")
 				raids.set_raid_state(rid, Raids.RS_LEAVING)
 				var edge: Array = info.edge
 				for sq in sqs:
@@ -4199,6 +4200,7 @@ func _rel_rob() -> void:
 			if got <= 0:
 				continue
 			_take_split(c, got, total, pa.colony)
+			note_away(pv.pid, "goods", got, "")
 			event("Raiders from %s carried off %d goods." % [pa.name, got], pv.pid)
 			event("Your soldiers carried off %d goods from %s." % [got, pv.name], att)
 
@@ -4284,6 +4286,7 @@ func _rel_siege_fall(att: int, pv, b: Dictionary) -> void:
 	if b.kind == "ranch":
 		c._free_sheep(b, int(b.get("herd", 0)))
 	c._remove_building(b)
+	note_away(vic, "lost", 1, "")
 	var pa = player(att)
 	event("Soldiers from %s destroyed your %s." % [pa.name if pa != null else "a rival", what], vic)
 	event("Your soldiers destroyed a %s of %s." % [what, pv.name], att)
@@ -4370,6 +4373,7 @@ func _walls_breached() -> void:
 		event("Your wall was breached at %d, %d!" % [b0 % Defs.WORLD_W, b0 / Defs.WORLD_W], p.pid)
 		if p.families != null:
 			p.families.note_raid(tick)   # walls.gd W6b (wire-d): a breach scares migrants off like a raid
+		note_away(p.pid, "walls", c.walls.breaches.size(), "")
 		c.walls.clear_breaches()
 	any = town_fight.breached(self) or any   # war-l4
 	if any:
