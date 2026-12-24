@@ -27,9 +27,12 @@ const DeskPhone = preload("res://ui/diplo/desk_phone.gd")
 const PANEL_ART := Vector2(516, 296)
 const TOP_ART := 56.0         # the toasts keep the strip above it
 const EDGE_ART := 8.0
+const THUMB_PX := 44.0        # A14: Close on a phone, screen px each way
+const PHONE_PX := 600.0       # a window with a side shorter than this is a phone, held upright or on its side
 const TOP_MOST := 0.35        # the desk never starts lower than this part of the screen
 const MAP_ART := 116.0        # the minimap's column on the right
 const LEFT_ART := 142.0
+const CLOSE_ART := 15.0       # EUI.button's own height
 const LIVE_S := 0.5
 const PACT_REST_MS := 2000
 const AGO_TICKS := LettersView.HOUR_TICKS       # the "N game hours ago" words move on once a game hour
@@ -97,6 +100,7 @@ var _pact_rest := 0           # msec a pact button was pressed (0 = none)
 var _read_asked := {}
 var _scroll_to := -1
 var _scroll_n := 0
+var _least := 0.0             # Close is at least this many screen px each way
 var _below := false           # letters may have come in under the part of the thread the player is reading
 var _read_at := -1            # where the page stood when they were last looked for
 
@@ -536,6 +540,11 @@ func _place() -> void:
 		w = minf(PANEL_ART.x, art.x - 2.0 * EDGE_ART)
 		x = floorf((art.x - w) / 2.0)
 		tall = art.y
+	var least := THUMB_PX if minf(root.size.x, root.size.y) < PHONE_PX and root.size.x >= 320.0 else 0.0
+	if least != _least:
+		_least = least
+		phone.anew()
+		GameTheme.set_min(close_btn, Vector2(least / k, maxf(CLOSE_ART, least / k)))
 	if _open:
 		phone.place(narrow, w * k)
 	var top := _held_top(k, x * k)

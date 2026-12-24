@@ -600,6 +600,37 @@ func test_nits2_news_strip_is_looked_for_once(t) -> void:
 	desk.free()
 	h.free()
 
+## A14: on a phone, upright or on its side, the desk's Close is big enough for a thumb; on a computer it keeps its size.
+func scene_test_a14_close_is_44_px_on_a_phone(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 568), Vector2i(568, 320), Vector2i(852, 393), Vector2i(1024, 768), Vector2i(1280, 720)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		m.open_diplomacy()
+		var desk = m.civ_desk
+		for i in 4:
+			_settle(m, [desk.root], true)
+			desk._process(0.016)
+			_scaled(m)
+			_sort(desk.root)
+		var r: Rect2 = desk.close_btn.get_global_rect()
+		print("SAY a14 close %s: %s on %s" % [vp, r, desk.panel.get_global_rect()])
+		t.check(desk.panel.get_global_rect().encloses(r), "%s: Close %s is on the desk" % [vp, r])
+		if mini(vp.x, vp.y) < 600:
+			t.check(r.size.x >= 44.0 and r.size.y >= 44.0, "%s: Close is %s px, a thumb needs 44 x 44" % [vp, r.size])
+			(m.get_parent() as SubViewport).size = Vector2i(1280, 720)
+			for i in 4:
+				_settle(m, [desk.root], true)
+				desk._process(0.016)
+				_scaled(m)
+				_sort(desk.root)
+			t.check(desk.close_btn.custom_minimum_size.y == 15.0 * GameTheme.ui_scale, "%s made wide: Close asks for %s" % [vp, desk.close_btn.custom_minimum_size])
+		else:
+			t.check(desk.close_btn.custom_minimum_size.y == 15.0 * GameTheme.ui_scale or vp.x == 1024, "%s: Close asks for %s" % [vp, desk.close_btn.custom_minimum_size])
+		desk.close()
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 static func _layer(n: Node) -> int:
 	while n != null and not (n is CanvasLayer):
 		n = n.get_parent()

@@ -63,6 +63,11 @@ func _set_on(yes: bool) -> void:
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL if yes else Control.SIZE_FILL
 	scroll.visible = yes
 
+## The sizes under the fit have changed (Close, on a phone): back to them, and fit again.
+func anew() -> void:
+	_restore()
+	due = on
+
 func _changed() -> void:
 	due = on
 
