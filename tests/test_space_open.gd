@@ -108,7 +108,10 @@ func test_space_open_no_company_founds_them(t) -> void:
 		var ev: PackedInt64Array = en._eval(e, si, en._left[si], en._prod_n[si], en._pool, en._tax, true, en._wmx[si])
 		t.check(not ev.is_empty() and ev[0] > 0, "setup: an owner would earn well with a %s: %s" % [kind, ev])
 		var n0: int = e.firms.n
+		e.sim = s                       # as in a tick: a round asks the town (econ.host()) what a company may found
+		t.check(e.host() == c, "setup: the round asks this town")
 		en._round(e)
+		e.sim = null
 		var made := 0
 		for f in range(e.firms.n):
 			made += 1 if int(e.firms.kind[f]) == si and int(e.firms.status[f]) != DE.FS_FREE else 0
