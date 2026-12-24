@@ -7,6 +7,10 @@ const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Rel = preload("res://sim/army/relations.gd")
 const WB = preload("res://tests/test_army_wire_b.gd")
+const TL = preload("res://tests/test_letters.gd")
+const TCD = preload("res://tests/test_civ_diplo.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
+const DAY := Defs.DAY_TICKS
 
 static func _host(s, cmds: Array) -> void:
 	for c in cmds:
@@ -83,3 +87,78 @@ func test_away_new_player_on_an_empty_server(t) -> void:
 	_host(s, [Commands.player_join(0, 2, "Mia", "Free Folk", 2)])
 	t.check(_safe(s, 0) == [true, true] and _safe(s, 1) == [true, true],
 		"a new player came to an empty server: %s %s" % [_safe(s, 0), _safe(s, 1)])
+
+# --- 3. Tribute rests while you are away --------------------------------------------------------------------------
+
+## Two players who know the first civilization, pid 1 with `food` food; [sim, civ id], or [] when there is no such world.
+static func _paying(t, food: int) -> Array:
+	var s = TL._duo(t, 77, false)
+	if s == null:
+		return []
+	var cid: int = s.civs.civ_ids()[0]
+	for p in s.players:
+		p.trade.meet(s, cid, "test")
+	var c = s.players[1].colony
+	c.withdraw(Defs.Res.FOOD, int(c.stock[Defs.Res.FOOD]))
+	if food > 0:
+		c.deposit_goods(Defs.Res.FOOD, food)
+	return [s, cid]
+
+func test_away_tribute_rests(t) -> void:
+	for side in 2:                            # 0 = he pays them, 1 = they pay him
+		var r := _paying(t, 60)
+		if r.is_empty():
+			return
+		var s = r[0]
+		var cid: int = r[1]
+		var c = s.players[1].colony
+		var d := TCD._signed(s, cid, [{"k": "tribute", "s": side, "n": 5, "res": "food"}, {"k": "peace"}], 20, 0, 1)
+		t.check(String(d.state) == "signed", "side %d: signed" % side)
+		var have := int(c.stock[Defs.Res.FOOD])
+		TCD._run(s, s.tick + DAY)
+		var moved := int(c.stock[Defs.Res.FOOD]) - have
+		t.check(moved == (-5 if side == 0 else 5), "side %d: a day with him here moves 5 food, got %d" % [side, moved])
+		have = int(c.stock[Defs.Res.FOOD])
+		var until := int(d.until)
+		_host(s, [Commands.player_offline(0, 1)])
+		TCD._run(s, s.tick + 3 * DAY)
+		t.check(int(c.stock[Defs.Res.FOOD]) == have, "side %d: food moved while he was away: %d, had %d" % [side, c.stock[Defs.Res.FOOD], have])
+		t.check(int(d.until) == until + 3 * DAY, "side %d: the term ran on: %d days more" % [side, (int(d.until) - until) / DAY])
+		t.check(TCD._news(s, "rests while you are away", 1) == 1, "side %d: said %d times" % [side, TCD._news(s, "rests while you are away", 1)])
+		var copy = WB._roundtrip(t, s, "tribute rests")
+		_host(s, [Commands.player_online(0, 1)])
+		_host(copy, [Commands.player_online(0, 1)])
+		TCD._run(s, s.tick + DAY)
+		TCD._run(copy, copy.tick + DAY)
+		t.check(absi(int(c.stock[Defs.Res.FOOD]) - have) == 5 and int(d.until) == until + 3 * DAY, "side %d: it goes on when he is back" % side)
+		t.check(copy.state_hash() == s.state_hash(), "side %d: diverged after a load" % side)
+
+func test_away_no_missed_day(t) -> void:
+	var r := _paying(t, 0)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var cid: int = r[1]
+	var d := TCD._signed(s, cid, [{"k": "tribute", "s": 0, "n": 20, "res": "food"}, {"k": "peace"}], 20, 0, 1)
+	_host(s, [Commands.player_offline(0, 1)])
+	TCD._run(s, s.tick + 6 * DAY)
+	t.check(String(d.state) == "signed" and s.diplo.at_peace(cid, 1), "the peace broke while he was away: " + String(d.state))
+	t.check(TCD._news(s, "could not pay", 1) == 0, "a missed day was counted")
+	_host(s, [Commands.player_online(0, 1)])
+	TCD._run(s, s.tick + 2 * DAY)
+	t.check(String(d.state) == "broken" and String(d.why) == "unpaid", "with him here two short days break it as ever: " + String(d.state))
+	# the warning that follows: his day to sign waits for him
+	var w: Array = s.diplo.rows[cid * 8 + 1]
+	w[Diplo.GRUDGE] = 100
+	w[Diplo.ST] = -90
+	w[Diplo.WARN] = s.tick
+	_host(s, [Commands.player_offline(0, 1)])
+	for i in 4:
+		TCD._run(s, s.tick + DAY)
+		w[Diplo.GRUDGE] = 100
+	t.check(int(w[Diplo.WAR]) == 0 and int(w[Diplo.WARN]) > 0, "war on a colony whose player is away: %s" % [w])
+	_host(s, [Commands.player_online(0, 1)])
+	for i in 3:
+		TCD._run(s, s.tick + DAY)
+		w[Diplo.GRUDGE] = 100
+	t.check(int(w[Diplo.WAR]) == 1, "he is back and does nothing about it: war as ever, %s" % [w])

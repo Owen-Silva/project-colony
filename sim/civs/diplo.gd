@@ -871,8 +871,12 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 		truce.erase(cid * 8 + pid)
 		decl.erase(cid * 8 + pid)
 		return
+	var away: bool = sim.away(pid)
 	for d in papers.duplicate():
 		if int(d.civ) == cid and int(d.pid) == pid and String(d.state) == "signed" and int(d.start) < t:
+			if away and (d.terms as Array).any(func(q): return int(q[0]) == TRIBUTE):
+				_rest(sim, d, t)
+				continue
 			for q in (d.terms as Array).duplicate():
 				if int(q[0]) == TRIBUTE and String(d.state) == "signed":
 					_pay(sim, d, q, w)
@@ -894,6 +898,8 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 		if int(w[GRUDGE]) < WAR_KEEP or calm:
 			w[WARN] = 0
 			_tell(sim, cid, pid, "%s took back its warning." % nm)
+		elif away and _unpaid(cid, pid):                              # he can't sign now: his day to do it waits for him
+			w[WARN] = mini(t, int(w[WARN]) + DAY)
 		elif t - int(w[WARN]) >= DAY:
 			w[WARN] = 0
 			w[WAR] = 1
@@ -913,6 +919,25 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 			w[IDEA] = t
 			_write(cid, pid, 1, "offered", t, t + OPEN_DAYS * DAY, idea[0], int(idea[1]), int(idea[2]), "", {})
 			_tell(sim, cid, pid, "%s sends you an offer: %s." % [nm, terms_text(sim, papers[-1])])
+
+## A tribute day of a player who is away (offline past the grace): nobody pays, no day counts as missed, and the agreement
+## runs a day longer, so as many days are paid in the end. Said once, on the first such day.
+func _rest(sim, d: Dictionary, t: int) -> void:
+	if int(d.until) < FAR:
+		d.until = int(d.until) + DAY
+	for q in d.terms:
+		if int(q[0]) == MAP and int(q[2]) == 1:
+			_map(sim, d, q, t)
+	if t - DAY < sim.away_from(int(d.pid)):
+		_tell(sim, int(d.civ), int(d.pid), "The tribute between you and %s rests while you are away." % Trade.civ_name(sim, int(d.civ)))
+
+## The last agreement of theirs you broke was broken because a payment never came.
+func _unpaid(cid: int, pid: int) -> bool:
+	for i in range(papers.size() - 1, -1, -1):
+		var d: Dictionary = papers[i]
+		if int(d.civ) == cid and int(d.pid) == pid and String(d.state) == "broken":
+			return String(d.why) == "unpaid"
+	return false
 
 ## A day's tribute. What they pay comes out of their surplus, what you pay out of your storage.
 func _pay(sim, d: Dictionary, q: Array, w: Array) -> void:

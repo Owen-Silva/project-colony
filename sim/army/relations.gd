@@ -319,6 +319,10 @@ func shield_state(pid: int, t: int) -> int:
 		return 2 if t >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS else 1
 	return 3 if t < cols[o + K_BACK_UNTIL] else 0
 
+## The tick the shield of an offline pid went (or goes) up.
+func away_from(pid: int) -> int:
+	return int(cols[pid * K_N + K_OFF_SINCE]) + OFFLINE_GRACE_TICKS
+
 ## walls.gd `shield_mask` at tick t (H6): bit p set = pid p's walls take no PvP damage (no war at t: every slot;
 ## else protected or shielded). Pure, O(PLAYERS), no allocation; changes only when matrix_key(t) does.
 func shield_mask(t: int) -> int:

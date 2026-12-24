@@ -1343,6 +1343,14 @@ func _wake_idle(pid: int) -> void:
 			relations.past_grace(p.pid, tick)
 			raids.past_grace(p.pid, tick)
 
+## Player pid is offline and past the grace: what needs him waits (tribute, offers, a new landing under attack).
+func away(pid: int) -> bool:
+	return relations != null and relations.shield_state(pid, tick) == 2
+
+## The tick from which he counts as away (only while away(pid)).
+func away_from(pid: int) -> int:
+	return relations.away_from(pid)
+
 ## Every colony plays at the world's difficulty.
 func _set_difficulty(v: int) -> void:
 	for p in players:
