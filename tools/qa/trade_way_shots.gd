@@ -6,6 +6,7 @@ extends SceneTree
 
 const Defs = preload("res://sim/defs.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
+const Transport = preload("res://sim/transport/transport.gd")
 const TradeWay = preload("res://ui/transport/trade_way.gd")
 const QaLib = preload("res://tools/qa/qa_lib.gd")
 const Prewarm = preload("res://game/prewarm.gd")
@@ -72,6 +73,15 @@ func _press(cid: int, m: int) -> void:
 		_fail("pressed %s, the sim still has way %d" % [b.text, main.sim.trade.mode_for(main.sim, cid)])
 	await qa.wait(0.5)
 
+## Is the search for the ship's way over? The runner draws few frames a second, so it gets many steps a frame here.
+func _found(cid: int, port: int) -> bool:
+	var ways = main.trade_screen.ways
+	for i in 60:
+		if int(ways.way(main.sim, main.sim.trade, cid, DT.M_SHIP, port).st) != TradeWay.FINDING:
+			return true
+		ways.step()
+	return false
+
 func _run() -> void:
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
@@ -104,19 +114,21 @@ func _run() -> void:
 	# the civs nearest to me, met
 	var ids: Array = s.civs.civ_ids().filter(func(c): return s.civs.life.civ[c].alive and tr.dist_of(c) >= 0)
 	ids.sort_custom(func(a, b): return tr.dist_of(a) < tr.dist_of(b) or (tr.dist_of(a) == tr.dist_of(b) and a < b))
-	ids = ids.slice(0, 6)
+	ids = ids.slice(0, 12)
 	for c in ids:
 		tr.meet(s, c, "explored")
 	main.trade_screen.open(s)
 	await qa.wait(1.0)
 	await _card("grey", ids[0])
+	if s.transport == null:   # the game makes it with the first real port
+		s.transport = Transport.new()
 	var harbour: int = s.transport.add_port(s, tr.pid, DT.P_HARBOUR, BID, berth, s.colony.home)
 	s.transport.add_port(s, tr.pid, DT.P_AIRPORT, BID + 1, s.colony.home, s.colony.home)
 	# the first of them a ship can reach
 	var cid := -1
 	var ways = main.trade_screen.ways
 	for c in ids:
-		await qa.until(func(): return int(ways.way(s, tr, c, DT.M_SHIP, harbour).st) != TradeWay.FINDING, 20.0)
+		await qa.until(_found.bind(c, harbour), 60.0)
 		var w: Dictionary = ways.way(s, tr, c, DT.M_SHIP, harbour)
 		print("TW civ %d ship st=%d rc=%d points=%d" % [c, w.st, w.rc, w.rec.pts.size()])
 		if int(w.st) == TradeWay.OK:
@@ -125,6 +137,7 @@ func _run() -> void:
 	if cid < 0:
 		_fail("no civ a ship can reach")
 	else:
+		await qa.wait(1.5)   # the cards are filled again about once a second
 		await _card("land", cid)
 		await _press(cid, DT.M_SHIP)
 		await _card("ship", cid)

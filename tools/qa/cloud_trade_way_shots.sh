@@ -8,7 +8,7 @@ S=$PWD/out/trade
 mkdir -p "$S"
 bash tools/godot_import.sh "$G" . import.log || exit 1
 for s in ${TRADE_RES:-1920x1080 1280x720 1024x768 393x852 320x568}; do
-	timeout 600 xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path . --rendering-driver opengl3 --resolution $s \
+	timeout 480 xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path . --rendering-driver opengl3 --resolution $s \
 		-s tools/qa/trade_way_shots.gd -- --size=$s --out="$S" >"$S/$s.log" 2>&1
 	echo "== trade $s exit $?"
 	grep -E -A2 "^TW|SCRIPT ERROR|Parse Error" "$S/$s.log" | cut -c1-400 | head -60
