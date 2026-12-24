@@ -297,3 +297,17 @@ func scene_test_cross_open_line_follows_the_berths(t) -> void:
 	var why := "%s." % Lines.reason_text(Lines.R_BERTHS, vk)
 	t.check(p.send_btn.disabled and p.preview.text == why, "Open line is grey and says why: '%s'" % p.preview.text)
 	p.free()
+
+func test_cross_away_card_counts_the_days_of_rest(t) -> void:
+	var Away = load("res://tests/test_away.gd")
+	var Card = load("res://ui/away_card.gd")
+	var s = Away._world(Defs.Difficulty.PEACEFUL, true)
+	var day := Defs.DAY_TICKS
+	var b := {"born": 0, "came": 0, "built": 0, "tech": 0, "died": {}, "t0": s.tick - 9 * day, "t1": s.tick}
+	for row in [[day - 1, ""], [day, "Nobody grew older for 1 day while you were away."], [3 * day + 5, "Nobody grew older for 3 days while you were away."]]:
+		s.players[0].away = b.merged({"rest": row[0]})
+		var said: String = Card.text(s, 0)
+		if row[1] == "":
+			t.check(not said.contains("grew older"), "less than a day: nothing said: %s" % said)
+		else:
+			t.check(said.contains(row[1]), "%d ticks: %s" % [row[0], said])

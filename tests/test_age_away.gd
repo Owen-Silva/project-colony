@@ -19,7 +19,7 @@ const TL = preload("res://tests/test_letters.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
 const DAY := Defs.DAY_TICKS
 const GRACE := Rel.OFFLINE_GRACE_TICKS
-const LINE := "Nobody grew older while you were away."
+const LINE := "Nobody grew older for "
 
 static func _leave(s, pid: int) -> void:
 	Away._host(s, [Commands.player_offline(0, pid)])
