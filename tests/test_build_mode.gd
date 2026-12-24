@@ -613,7 +613,11 @@ func scene_test_dock_no_half_rows(t) -> void:
 	const GameTheme = preload("res://ui/game_theme.gd")
 	var WR = load("res://ui/whole_rows.gd").new()
 	var keep: int = GameTheme.ui_scale
-	for k: int in [2, 3]:
+	# Two heights: a very short list, where most cards are taller than half of it and so left alone, and one sized from the
+	# cards themselves (two and a half of the middle one), where most of them can show whole.
+	for run: Array in [[2, false], [2, true], [3, false], [3, true]]:
+		var k: int = run[0]
+		var roomy: bool = run[1]
 		GameTheme.ui_scale = k
 		var s = Sim.new()
 		s.new_game(SCENE_SEED)
@@ -624,8 +628,19 @@ func scene_test_dock_no_half_rows(t) -> void:
 		for i in 3:
 			_sort_tree(dock)
 		var sc: ScrollContainer = dock.scroll
+		var high: Array[float] = []
+		for row: Control in dock.list.get_children():
+			if row is PanelContainer and row.visible:
+				high.append(row.size.y)
+		high.sort()
+		var mid := high[high.size() / 2]
+		if roomy:
+			dock.size.y += ceilf(mid * 2.5) - sc.size.y
+			for i in 3:
+				_sort_tree(dock)
+			t.check(sc.size.y >= mid * 2.4, "scale %d: the list is %.0f high for cards of %.0f" % [k, sc.size.y, mid])
 		t.check(sc.get_v_scroll_bar().max_value > sc.size.y, "scale %d: the list scrolls" % k)
-		# Lane nits-2: the whole list is walked (its first cards are taller than half this short list, so near the top no
+		# Lane nits-2: the whole list is walked (the first cards are taller than half the short list, so near its top no
 		# small row can show), and a framed row is whole while what its frame holds is: the frame alone may be cut.
 		var bar := sc.get_v_scroll_bar()
 		var end_v := int(bar.max_value - bar.page)
@@ -671,7 +686,9 @@ func scene_test_dock_no_half_rows(t) -> void:
 			if drawn == 0:
 				empty += 1
 			at += 5 * k + 1
-		t.check(places > 20 and whole * 2 > places, "scale %d: small rows show whole (%d in %d places)" % [k, whole, places])
+		print("SAY dock rows scale %d: list %.0f high, cards %.0f to %.0f, middle %.0f; %d places, %d whole, %d cut, %d frames, %d empty" % [k,
+			sc.size.y, high[0], high[-1], mid, places, whole, waits, framed, empty])
+		t.check(places > 20 and whole > 20 and (not roomy or whole * 2 > places), "scale %d: small rows show whole (%d in %d places)" % [k, whole, places])
 		t.check(empty * 10 <= places, "scale %d: the list is empty at %d of %d places" % [k, empty, places])
 		t.check(waits > 0 and framed > 0, "scale %d: some place cut a row (%d) and some only a frame (%d)" % [k, waits, framed])
 		dock.queue_free()
