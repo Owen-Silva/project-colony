@@ -26,6 +26,7 @@ signal kept(pid: int)               # ...and the session refused it after all
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")
 const Player = preload("res://sim/player.gd")
 const Contract = preload("res://ui/contract.gd")
 const PingBars = preload("res://ui/ping_bars.gd")
@@ -66,7 +67,7 @@ var link_box: VBoxContainer          # admin only: the working link codes (Add a
 var stop_button: Button              # admin of a server only: "Stop server" (asks once more)
 var builds := 0                      # how many times the rows were rebuilt (tests: never per frame)
 var ping_updates := 0                # in-place ping refreshes (tests: no rebuild on a ping table)
-var phone := false                   # lane gov-phone: a phone held upright (EconPhone.narrow): rows wrap, the list scrolls
+var phone := false                   # lane gov-phone: a phone held upright (EconPhone.upright): rows wrap, the list scrolls
 var page_scroll: ScrollContainer     # ...in here (only there on a phone)
 var _page: VBoxContainer
 var _open := false
@@ -277,7 +278,7 @@ func _on_backdrop_input(e: InputEvent) -> void:
 # --- Phone (lane gov-phone) ----------------------------------------------------------------------------------------
 
 func _on_view() -> void:
-	if _open and (phone or EconPhone.narrow(root)):
+	if _open and (phone or EconPhone.upright(root)):
 		rebuild()
 
 ## On a phone the list and the host's part stand in one scroll; on a wider window they are back where they were built.
@@ -293,6 +294,9 @@ func _set_phone(on: bool) -> void:
 		_page = EUI.vbox(page_scroll, 3)
 		_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_page.minimum_size_changed.connect(_size_phone)
+		WholeRows.watch_deep(_page)
+	else:
+		WholeRows.release(_page)
 	for c: Control in [host_box, list_box]:
 		c.get_parent().remove_child(c)
 		(_page as Node if on else col).add_child(c)
@@ -321,6 +325,7 @@ func _fit_phone() -> void:
 			if EconPhone.fit(c, w - (page_scroll.get_v_scroll_bar().get_combined_minimum_size().x if c == _page else 0.0)) == 0:
 				break
 	_size_phone()
+	WholeRows.note(_page)
 
 ## The scroll is as tall as what is in it, at most what the window has left.
 func _size_phone() -> void:
@@ -387,7 +392,7 @@ static func online_count(list: Array) -> int:
 
 func rebuild() -> void:
 	builds += 1
-	if EconPhone.narrow(root) != phone:
+	if EconPhone.upright(root) != phone:
 		_set_phone(not phone)
 	var list := infos()
 	EUI.clear(list_box)

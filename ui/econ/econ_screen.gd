@@ -88,7 +88,7 @@ var toast: PanelContainer
 ## page scroll (the pages move here and reflow to the width: econ_phone.gd).
 var phone := false
 var phone_fits := 0                # econ_phone fit passes run (tests)
-var _tight := false                # lane gov-phone: a phone held upright (EconPhone.narrow); 1024x768 has the phone layout too, not this
+var _tight := false                # lane gov-phone: a phone held upright (EconPhone.upright); 1024x768 has the phone layout too, not this
 var _sub: VBoxContainer
 var close_btn: Button
 var tabs_grid: GridContainer
@@ -637,7 +637,7 @@ func _relayout() -> void:
 	var art := _view_art()
 	var want: bool = art != Vector2.ZERO and art.x < PANEL_ART.x + 2.0 * PHONE_MARGIN
 	var was := _tight
-	_tight = want and EconPhone.narrow(root)
+	_tight = want and EconPhone.upright(root)
 	if want != phone:
 		_set_phone(want)
 	elif phone and _tight != was:

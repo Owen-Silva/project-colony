@@ -20,7 +20,7 @@ const META := &"econ_phone"
 const THUMB_ART := 24
 const NARROW_ART := 480.0
 
-static func narrow(c: Control) -> bool:
+static func upright(c: Control) -> bool:
 	if c == null or not c.is_inside_tree():
 		return false
 	var w := c.get_viewport().get_visible_rect().size.x
@@ -42,6 +42,12 @@ static func thumbs(c: Control) -> void:
 	for ch in c.get_children():
 		if ch is Control:
 			thumbs(ch)
+
+## `l` as `art` art px wide, not wider: what stands after it keeps its place on the first line of a flowed row.
+static func slim(l: Control, art: float) -> void:
+	if l.custom_minimum_size.x > GameTheme.px(int(art)):
+		_keep(l, "min", l.custom_minimum_size)
+		l.custom_minimum_size.x = GameTheme.px(int(art))
 
 ## Give a cut note beside buttons the whole width: fit() then flows its row, and the note stands under the buttons.
 static func own_line(l: Label, w: float) -> void:
