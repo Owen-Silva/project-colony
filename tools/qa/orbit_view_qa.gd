@@ -13,6 +13,8 @@ const Ships = preload("res://sim/space/ship.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const OrbitView = preload("res://ui/orbit_view.gd")
 const MeView = preload("res://game/me_view.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const Defs = preload("res://sim/defs.gd")
 
 const NO_FIGHTER := "You need at least one fighter for that. Other ships can only help."
 const WRONG := "This ship can't do that."       # the stand-in's word for a ship of the wrong kind
@@ -233,6 +235,9 @@ func _run() -> void:
 		for x in range(20, 140, 12):
 			for y in range(20, 60, 12):
 				ex.reveal_disc(there.world, x, y, 12)
+		for x in range(-36, 37, 12):            # where "Fire at ground" opens: the middle of the planet
+			for y in range(-24, 25, 12):
+				ex.reveal_disc(there.world, Defs.WORLD_W / 2 + x, Defs.WORLD_H / 2 + y, 12)
 	_add(0, Ships.Kind.TRANSPORT, "Blue Whale", 5000, {"squads": [{"men": [1, 2, 3, 4, 5]}]})
 	_add(0, Ships.Kind.FIGHTER, "Sparrow", 1800)
 	_add(1, Ships.Kind.FIGHTER, "Night Owl", 1200, {"goods": [[0, 77]], "squads": [{"men": [1, 2, 3]}]})
@@ -323,7 +328,7 @@ func _orders() -> void:
 	await _tip("OrbitDrop", "The soldiers of Blue Whale go down to %s. You pick the place." % planet)
 	await _tip("OrbitFire", "Sparrow shoots at one place near your soldiers. You pick the place.")
 	await _tip("OrbitLift", "Your soldiers on the ground come back aboard Blue Whale.")
-	await _tip("OrbitLand", "Blue Whale lands on %s. You pick the place." % planet)
+	await _tip("OrbitLand", Manifest.E_FOUND, true)          # only soldiers aboard, and I have no town there
 	await _tip("OrbitSend", "Blue Whale flies to %s and stays in orbit there." % home)
 	await qa.shot("b1_tip")
 	sent.clear()
@@ -419,7 +424,7 @@ func _fight() -> void:
 	check("news: shot down", _words("OrbitNews").contains("Kai's ship Wasp was shot down."), _words("OrbitNews"))
 	await qa.shot("e2_shot_down")
 	var row: Dictionary = Frame._row(to, 0, 1)
-	row.rest = 11100
+	row.rest = uni.tick + 11100
 	await _state("the rest after it", row, "You can attack again in 6:10.", "", "e3_rest")
 	check("news: it is over", _words("OrbitNews").contains("The fight is over."), _words("OrbitNews"))
 	row = Frame._row(to, 0, 1, 0, uni.tick + 900)
@@ -436,6 +441,10 @@ func _spots() -> void:
 			["OrbitFire", "Where shall the shot hit?", "Fire", ids["Sparrow"], "fire"],
 			["OrbitLand", "Pick a place to land on " + planet, "Land here", a, "land"]]:
 		sent.clear()
+		if w[4] == "land":
+			_raw("Blue Whale").load = {"people": [{"a": {}}]}
+			await qa.wait(0.5)
+			await _tip("OrbitLand", "Blue Whale lands on %s. You pick the place." % planet)
 		await _press(w[0])
 		var pk = ui.picker
 		if not check("%s opens the ground" % w[0], await qa.until(func(): return pk.is_open(), 8.0)):
@@ -457,6 +466,7 @@ func _spots() -> void:
 				if not pk.ok_btn.disabled:
 					at = pk.spot
 					break
+				print("ORBQA note %s refused at %s: %s" % [w[4], pk.spot, pk.line_lbl.text])
 		await qa.shot("f_%s" % w[4])
 		if check("a place can be picked to %s" % w[4], at.x >= 0, "'%s' '%s'" % [pk.line_lbl.text, _all(pk.panel)]):
 			await _press("LandHere")
@@ -562,7 +572,7 @@ func _blockade() -> void:
 	o.why_fn = _rules
 	o.block_fn = Callable()
 	uni.set_where(0, uni.HOME)
-	mine.merge({"ph": Ships.Ph.ORBIT, "load": {}}, true)
+	mine.merge({"ph": Ships.Ph.ORBIT, "load": {"people": [{"a": {}}]}}, true)
 	await qa.wait(0.6)
 	check("the flight screen goes with him", qa.node("FlightPanel") == null)
 
@@ -579,7 +589,9 @@ func _picker_as_before() -> void:
 	var list = qa.node("PlaceList")
 	if root.size.x / OrbitView.GT.ui_scale >= 500 and check("list and ground", ground != null and list != null):
 		check("the list is left of the ground", QA.rect_of(list).end.x <= QA.rect_of(ground).position.x + 1.0, "%s %s" % [QA.rect_of(list), QA.rect_of(ground)])
-		check("the ground is as big as before", (ground.size / OrbitView.GT.ui_scale).round() == Vector2(330, 214), str(ground.size / OrbitView.GT.ui_scale))
+		# the old one ran off the screen in windows under 536 art px (1024x768 is 512): there the ground gives way
+		if root.size.x / OrbitView.GT.ui_scale >= 536:
+			check("the ground is as big as before", (ground.size / OrbitView.GT.ui_scale).round() == Vector2(330, 214), str(ground.size / OrbitView.GT.ui_scale))
 	await qa.shot("j1_landing")
 	await _press("LandingBack")
 	check("Back closes it", not pk.is_open())
