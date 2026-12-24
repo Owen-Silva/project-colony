@@ -30,6 +30,8 @@ var approval := PackedInt32Array([0])     # 0..100
 var petition := PackedStringArray([""])   # open petition text ("" = none)
 var pet_granted := PackedInt32Array([0])  # lane gov-laws: game day Owen granted the open petition (0 = not granted)
 var pet_quiet := PackedInt32Array([0])    # lane gov-laws: declined: no new petition before this game day (0 = none)
+## Lane store-sells: the value (DC.BASE_VP) the family owes the town store for goods lent to its workshop site.
+var debt := PackedInt64Array([0])
 var rations := PackedInt32Array([0])      # public meals eaten since its last review
 var hungry := PackedInt32Array([0])       # missed meals seen at its last review
 var founded := PackedInt64Array([0])      # tick it was founded
@@ -96,6 +98,7 @@ func create(tick: int) -> int:
 	petition[hid] = ""
 	pet_granted[hid] = 0
 	pet_quiet[hid] = 0
+	debt[hid] = 0
 	rations[hid] = 0
 	hungry[hid] = 0
 	founded[hid] = tick
@@ -117,6 +120,7 @@ func dissolve(hid: int) -> void:
 	plan_state[hid] = DC.Plan.NONE
 	plan_site[hid] = 0
 	home[hid] = 0
+	debt[hid] = 0
 	_ids_dirty = true
 
 func add_member(hid: int, aid: int) -> void:
@@ -179,6 +183,7 @@ func _grow(n: int) -> void:
 	petition.resize(n)
 	pet_granted.resize(n)
 	pet_quiet.resize(n)
+	debt.resize(n)
 	rations.resize(n)
 	hungry.resize(n)
 	founded.resize(n)
@@ -204,6 +209,8 @@ func to_save() -> Dictionary:
 	if pet_answered():                      # lane gov-laws: optional keys (an old save loads them as 0)
 		d["pet_granted"] = Array(pet_granted)
 		d["pet_quiet"] = Array(pet_quiet)
+	if has_debt():                          # lane store-sells: optional key (an old save loads it as 0)
+		d["debt"] = Array(debt)
 	if housing != null and not housing.is_empty():   # lane v021-H1: optional key (jobs on only)
 		d["housing"] = housing.to_save()
 	if stores != null and not stores.is_empty():     # lane v022-storage: optional key (jobs on only)
@@ -234,6 +241,7 @@ func from_save(d: Dictionary) -> void:
 	petition = PackedStringArray(_strs(d.get("petition", []), n))
 	pet_granted = PackedInt32Array(_ints(d.get("pet_granted", []), n))
 	pet_quiet = PackedInt32Array(_ints(d.get("pet_quiet", []), n))
+	debt = PackedInt64Array(_ints(d.get("debt", []), n))
 	housing = null
 	if d.has("housing"):
 		housing = Housing.new()
@@ -286,6 +294,21 @@ func pet_canonical() -> Array:
 	for h in ids():
 		if pet_granted[h] != 0 or pet_quiet[h] != 0:
 			out.append_array([h, pet_granted[h], pet_quiet[h]])
+	return out
+
+## Lane store-sells: a family owes the town store something.
+func has_debt() -> bool:
+	for h in cap:
+		if debt[h] != 0:
+			return true
+	return false
+
+## Lane store-sells: [hid, value owed, ...] of the families that owe something (hashed only when there is one).
+func debt_canonical() -> Array:
+	var out: Array = []
+	for h in ids():
+		if debt[h] != 0:
+			out.append_array([h, debt[h]])
 	return out
 
 ## Decision state for the replay hash (ascending ids; view-only fields such as reasons are left out).
