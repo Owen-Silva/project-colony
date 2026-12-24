@@ -19,6 +19,8 @@ const Tech = preload("res://sim/tech.gd")
 const LV = preload("res://tests/test_levels_sim.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
 const WholeRows = preload("res://ui/whole_rows.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")
+const ST = preload("res://tests/test_stage2.gd")
 
 ## Where TCD._solo hangs its desk: a window of our own size.
 class At extends RefCounted:
@@ -269,3 +271,69 @@ func scene_test_r26_no_offer_is_cut_through_its_text(t) -> void:
 	t.check(cut.is_empty(), "%d lines drawn cut in half: %s" % [cut.size(), cut.keys().slice(0, 4)])
 	t.check(least > 0, "at every place something is shown (%d lines at least)" % least)
 	_shut(c, keep)
+
+# --- row 23: stone stood at a red 0 with a quarry working, and nothing said who took it ---
+
+func scene_test_r23_the_stone_count_says_who_used_it(t) -> void:
+	var st := ST.new()
+	var s = st._sim()
+	var c = s.colony
+	var stone: int = Defs.Res.STONE
+	var cut: int = Defs.Res.CUT_STONE
+	st._build(t, s, "storage")
+	var id: int = st._build(t, s, "mason")
+	st._staff(s, id, 2)
+	st._cheat(s, "give", ["stone", 40])
+	var hud = ColonyHud.new()
+	t.root.add_child(hud)
+	hud.refresh(s, 0)
+	t.check((hud._res_chips[stone] as Control).tooltip_text == "Stone", "nobody used any yet: '%s'" % (hud._res_chips[stone] as Control).tooltip_text)
+	var had: int = st._total(s, stone, id)
+	st._run_day(s, 3000)
+	var used: int = had - st._total(s, stone, id)     # nothing else is built or paved here
+	t.check(used > 0 and int(c.produced[cut]) * 2 == used, "the mason took %d stone for %d cut stone" % [used, c.produced[cut]])
+	var want := "The mason has turned %d stone into %d cut stone." % [used, c.produced[cut]]
+	hud.poll_now()
+	hud.refresh(s, 0)
+	var tip: String = (hud._res_chips[stone] as Control).tooltip_text
+	print("SAY r23: ", tip.replace("\n", " / "))
+	t.check(tip.contains(want), "the stone count: '%s', want '%s'" % [tip, want])
+	t.check(not (hud._res_chips[Defs.Res.LOGS] as Control).tooltip_text.contains("stone"), "only the stone count says it")
+	c.stock[stone] = 0                                # out of stone: the red 0 says it too
+	hud.poll_now()
+	hud.refresh(s, 0)
+	t.check(hud.pinned.has(stone), "stone is short: %s" % [hud.pinned])
+	t.check(String(hud._tick_row.tooltip_text).contains(want), "the red 0: '%s'" % hud._tick_row.tooltip_text)
+	c.produced[cut] += 5                              # and it keeps up while stone stays at 0
+	hud.poll_now()
+	hud.refresh(s, 0)
+	t.check(String(hud._tick_row.tooltip_text).contains("turned %d stone" % (used + 10)), "ten more: '%s'" % hud._tick_row.tooltip_text)
+	hud.free()
+
+## Every workshop the hover counts takes stone, no other building does, and each is the only maker of what it makes.
+func test_r23_the_list_of_stone_users_is_whole(t) -> void:
+	var makers := {}
+	var takers: Array = []
+	var kinds: Array = []
+	for tab: Dictionary in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_MODERN, Defs.BUILDINGS_JOBS, Defs.BUILDINGS_BRIDGE,
+			Defs.BUILDINGS_ARMY, Defs.BUILDINGS_OUTPOST, Defs.transport_rows()]:
+		kinds.append_array(tab.keys())
+	for kind: String in kinds:
+		var d: Dictionary = Defs.bdef(kind)
+		var jobs: Array = (d.get("crafts", []) as Array).map(func(q): return {"in": q["in"], "out": q.out, "arms": q.get("arms", false)})
+		if d.has("craft"):
+			jobs.append({"in": d.craft.get("ins", []), "out": d.craft.out, "arms": false})
+		if d.has("recipe"):
+			jobs.append({"in": [[d.recipe["in"], d.recipe.in_n]], "out": d.recipe.out, "arms": false})
+		for j in jobs:
+			if (j["in"] as Array).any(func(q): return int(q[0]) == Defs.Res.STONE) and not kind in takers:
+				takers.append(kind)
+			if j.out is int and not j.arms:
+				var m: Dictionary = makers.get_or_add(int(j.out), {})
+				m[kind] = true
+	takers.sort()
+	var said: Array = ColonyHud.STONE_USERS.duplicate()
+	said.sort()
+	t.check(takers == said, "they take stone: %s, the hover counts %s" % [takers, said])
+	for good in [Defs.Res.CUT_STONE, Defs.Res.BRICKS, Defs.Res.CONCRETE, Defs.Res.GLASS]:
+		t.check(makers.get(good, {}).size() == 1, "%s has one maker: %s" % [Defs.RES_NAMES[good], makers.get(good, {}).keys()])
