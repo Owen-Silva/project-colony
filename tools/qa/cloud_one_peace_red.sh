@@ -20,4 +20,11 @@ prove "attacks there go on" sim/space/universe.gd '/^func _stand_down(/a\	return
 prove "attacks go on after a sleep" sim/space/rest.gd '/func _calm(/a\	return' test_one_peace_made_while_it_slept
 prove "old tables are left" sim/space/universe.gd '/^func _one_table(/a\	return' test_one_peace_a_save_with_a_table_on_each_planet
 prove "the desk asks the planet" ui/diplo_screen.gd '/^func _pact_afar(/a\	return false' test_one_peace_from_the_desk_there
+prove "a new town has no masks" sim/sim.gd '/^\t_rel_key = 1 if _rel_key > 0/d' test_one_peace_a_town_founded_later
+prove "a peace over in the sleep is forgotten" sim/space/rest.gd 's/_calm(got.sim, .*/_calm(got.sim)/' test_one_peace_made_and_over_while_it_slept
+prove "a sleeping war outlives the peace" sim/space/rest.gd '/^static func pact_made(/a\	return' test_one_peace_ends_the_war_it_sleeps_with
+prove "old sleepers have no record" sim/space/universe.gd 's/^\tif old: .*/\tif false:/' test_one_peace_an_old_alliance_asleep
+prove "a day of notice of its own" sim/space/universe.gd 's/^\t\tif s.relations.notice_left(s.tick) != left:/\t\tif false:/' test_one_peace_the_notice_is_homes
+prove "shields at home count there" ui/players_panel.gd 's/^\tif here != s and .*/\tif false:/' test_one_peace_protected_at_home_only
+prove "a ban hides Break" ui/players_panel.gd 's/^\tif banned and k == Rel.PACT_NONE:/\tif banned:/' test_one_peace_a_banned_ally_can_be_left
 echo "REDPROOF $([ $bad = 0 ] && echo OK || echo BAD)"
