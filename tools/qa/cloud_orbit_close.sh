@@ -40,7 +40,7 @@ if [ -n "${BT:-}" ]; then
 				f=shots/close/bt_${c}_${way}_$n
 				extra=; [ $way = off ] && extra=MESA_SHADER_CACHE_DISABLE=true; [ $way = soft ] && extra=GALLIUM_DRIVER=softpipe
 				env $extra timeout ${CLOSE_LIMIT:-240} $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/orbit_close.gd --no-title -- --case=$c > $f.txt 2>&1
-				echo "BT case=$c caches=$way try=$n exit=$? $(grep -aoE 'Using Device.*' $f.txt | head -1)"
+				echo "BT case=$c caches=$way try=$n exit=$? $(grep -aoE 'Using Device.*' $f.txt | head -1 | cut -c1-40) $(grep -aoE 'window; .*' $f.txt | head -1)"
 				core=$(ls -S /tmp/core.Godot* 2>/dev/null | head -1)     # the game's, not the one of `timeout` round it
 				[ -n "$core" ] && [ $cores -lt 3 ] || continue
 				cores=$((cores + 1))
