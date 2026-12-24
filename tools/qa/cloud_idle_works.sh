@@ -8,6 +8,7 @@
 #   SEEDS="1 2 3 4" MODE=town DAYS=40 bash tools/qa/cloud_idle_works.sh
 # Lane rock-path: "oldj" is the released game with that same player ("oldjl30": 30 ticks late). QS lines = each public quarry.
 # Lane rock-idle-probe: IDLE=1 prints IDLE (each quarry with crew, every 6 h), IDLEV (new states) and IDLET rows to the log.
+# Lane rock-home: HOMES=1 prints HOME (each tile or daily try refused for the way back), HOMESUM and HD (a hash a day).
 # First a short pair with the probe off and on: the HASH must be the same, or the probe changes the town.
 # cloudtest --committed --fetch-depth 0 --timeout 170 --artifacts "works_out/*.log" --setup "$SH" -- "bash tools/qa/cloud_idle_works.sh"
 set -u
@@ -48,7 +49,7 @@ one() {   # side seed probe days log
 	local late=${1#old} by=0 crew=player out=0
 	case $1 in oldj*) d=/tmp/worksbase; late=${1#oldj}; out=1 ;; old*) d=/tmp/worksbase ;; no[rs]*) d=/tmp/w_$1; late=0 ;; auto*) late=${1#auto}; crew=auto ;; joined*) late=${1#joined}; out=1 ;; *) late=${1#new} ;; esac
 	case $late in l*) by=${late#l}; late=0 ;; esac
-	capped "$OUT/$5.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/idle_works.gd -- --mode="$MODE" --seed="$2" --probe="$3" --days="$4" --wall="$WALL" --neutral="${late:-0}" --late="$by" --crew="$crew" --outpost="$out" --walks="${WALKS:-0}" --idle="${IDLE:-0}"
+	capped "$OUT/$5.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/idle_works.gd -- --mode="$MODE" --seed="$2" --probe="$3" --days="$4" --wall="$WALL" --neutral="${late:-0}" --late="$by" --crew="$crew" --outpost="$out" --walks="${WALKS:-0}" --idle="${IDLE:-0}" --homes="${HOMES:-0}"
 }
 errs() { grep -aEc "SCRIPT ERROR|Parse Error|Error calling" "$1"; }
 bad=0
@@ -71,7 +72,7 @@ wait
 for s in $SEEDS; do for side in $SIDES; do
 	f=$OUT/${side}_$s.log
 	echo "$side $(grep -a "^WORKS " "$f") errors=$(errs "$f")"
-	grep -aE "^(CHARTER|IDLET|WALK|WSUM|YT|YF|YE|YC|YS|TOT|NEUTRAL|VAL|JN|CL|JM|QS|QSUM|HASH) " "$f" | sed "s/^/$side /"
+	grep -aE "^(CHARTER|HD|HOME|HOMESUM|IDLET|WALK|WSUM|YT|YF|YE|YC|YS|TOT|NEUTRAL|VAL|JN|CL|JM|QS|QSUM|HASH) " "$f" | sed "s/^/$side /"
 	[ "$(errs "$f")" = 0 ] && grep -aqE "^WORKS .* OK$" "$f" || bad=1
 done; done
 echo "WORKS GATE $([ $bad = 0 ] && echo OK || echo BAD)"

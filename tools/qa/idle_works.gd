@@ -128,7 +128,57 @@ class Probe extends RefCounted:
 				e.day = t / DAY
 				e.row += " %d:%d/%d" % [e.day, dry, int(b.workers)]
 
+	var homes := false           # --homes=1: each rock tile and daily try refused for the way back (lane rock-home), one hash a day
+	var home_was := {}           # quarry id -> [its skip list, tick of its last daily try] one step ago
+	var home_n := [0, 0, -1]     # tiles refused, tries refused, tick of the first
+
+	## Every tick, from the failed searches: a tile new on a public quarry's skip list, or a daily try, whose failed search
+	## went from beside that rock to a building and not to the rock itself. Reads only; an old tree has no such line.
+	func _homes(c, t: int) -> void:
+		var had: bool = Pathfind.diag
+		Pathfind.diag = true
+		var fl: Array = Pathfind.fail_log.duplicate() if had else []
+		if not walks:
+			Pathfind.fail_log.clear()
+		for b in c.buildings:
+			if b.kind != "quarry" or not b.done or int(b.get("own", 0)) != 0:
+				continue
+			var way: Array = b.get("noway", [])
+			var now := [b.skip.duplicate(), int(way[0]) if not way.is_empty() else -1]
+			var was: Array = home_was.get(int(b.id), [[], -1])
+			home_was[int(b.id)] = now
+			if fl.is_empty():
+				continue
+			for e in now[0]:
+				if was[0].has(e):
+					continue
+				var p := Defs.key_tile(int(e[0]))
+				if not fl.any(func(f): return Defs.tile_dist(f[1], p) == 0):
+					_home_line(c, t, b, "tile", p, fl)
+			if int(was[1]) >= 0 and now[1] != was[1] and int(b.get("dry", 0)) == 3:
+				for e in now[0]:
+					if _home_line(c, t, b, "try", Defs.key_tile(int(e[0])), fl):
+						break
+		if t % DAY == 0:
+			print("HD seed=%d day=%d hash=%d stone=%d" % [sd, t / DAY, s.state_hash(), int(c.produced[Defs.Res.STONE])])
+
+	func _home_line(c, t: int, q: Dictionary, what: String, p: Vector2i, fl: Array) -> bool:
+		for f in fl:
+			if Defs.tile_dist(f[0], p) > 1:
+				continue
+			for b in c.buildings:
+				if b.done and int(b.id) != int(q.id) and c.center(b) == f[1]:
+					home_n[int(what == "try")] += 1
+					if int(home_n[2]) < 0:
+						home_n[2] = t
+					print("HOME seed=%d tick=%d day=%.2f quarry=#%d %s=%d,%d from=%d,%d store=%s#%d budget=%d areas=%d/%d" % [sd, t, float(t) / DAY,
+						int(q.id), what, p.x, p.y, f[0].x, f[0].y, b.kind, int(b.id), f[3], f[4], f[5]])
+					return true
+		return false
+
 	func pits_end() -> void:
+		if homes:
+			print("HOMESUM seed=%d tiles=%d tries=%d first_tick=%d" % [sd, home_n[0], home_n[1], home_n[2]])
 		var ids := pit.keys()
 		ids.sort()
 		var marks := 0
@@ -154,6 +204,8 @@ class Probe extends RefCounted:
 			return
 		if t % 25 == 0:
 			_pits(c, t)
+		if homes:
+			_homes(c, t)
 		if walks:
 			_walks(c, t)
 		if idle_pits:
@@ -1318,6 +1370,7 @@ func _initialize() -> void:
 		probe.every = maxi(1, int(_arg("every", "5")))
 		probe.walks = _arg("walks", "0") == "1"
 		probe.idle_pits = _arg("idle", "0") == "1"
+		probe.homes = _arg("homes", "0") == "1"
 	var end := "days"
 	var world = null
 	if mode == "town":
