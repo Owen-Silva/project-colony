@@ -19,6 +19,7 @@ const WaterRoute = preload("res://sim/transport/water_route.gd")
 const Commands = preload("res://sim/commands.gd")
 const Sim = preload("res://sim/sim.gd")
 const Trade = preload("res://sim/trade.gd")
+const World = preload("res://sim/world.gd")
 const TR = preload("res://tests/test_transport.gd")
 const TH = preload("res://tests/test_transport_hooks.gd")
 const Sea = preload("res://tests/test_trade_sea.gd")
@@ -110,7 +111,7 @@ func _paused_order(t, what: String) -> void:
 		return
 	s.enqueue(Commands.set_paused(s.tick, true))
 	s.apply_due()
-	s.enqueue(Commands.board(s.tick, d[4], d[3]))
+	s.enqueue(Commands.board(s.tick, d[3], d[4]))
 	s.apply_due()
 	t.check(s.paused and s.hero_riding(0), "%s: paused, the hero is aboard" % what)
 	if what == "line":
@@ -225,12 +226,16 @@ func _at_the_gate(t, mode: int) -> Array:
 	if mode == DT.M_SHIP:
 		Sea._route(s, cid, Sea._port(s), true)
 	elif mode == DT.M_PLANE:
-		s.transport = Transport.new()
-		s.transport.water = Sea.WaterOk.new()
-		var land: Vector2i = tr._entry_tile(s, Sea._wrap(s.colony.home + Vector2i(4, 0)))
-		var berth := Sea._wrap(tr._capital(s, cid) + Vector2i(200, 0))
-		var ap: int = s.transport.add_port(s, tr.pid, DT.P_AIRPORT, Sea.BID, berth, land)
-		Sea._route(s, cid, ap, true, DT.M_PLANE)
+		Sea._route(s, cid, Sea._port(s, DT.P_AIRPORT), true, DT.M_PLANE)
+		# a plane carries light goods only (as test_reach3 test_trip_words): light things to sell, bread to buy
+		s.civs.life.civ[cid].tech = maxi(3, int(s.civs.life.civ[cid].tech))
+		s.colony.sandbox = true
+		for r in Defs.RES_COUNT:
+			var food: bool = s.colony.is_food(r)
+			var light: bool = DT.is_light(r) and not food
+			s.enqueue(Trade.cmd_policy(r, 3000 if food else 0, light, food))
+			s.colony.stock[r] = 300 if light else 0
+		s.apply_due()
 	if mode != DT.M_FOOT and not tr.routes.has(cid):
 		t.check(false, "mode %d: the route is taken (%d)" % [mode, tr.last_reason])
 		return []
@@ -369,7 +374,7 @@ static func _cost(tr, s) -> Array:
 	return all
 
 func test_recheck_cost(t) -> void:
-	var w = Sea._game().world
+	var w = World.new(20261213, 2)   # a gen 2 world: real oceans
 	var rows := _rows(w)
 	t.check(rows.size() == 6, "six long rows of deep water (%d)" % rows.size())
 	if rows.is_empty():
