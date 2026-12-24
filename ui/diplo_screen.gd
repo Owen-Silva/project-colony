@@ -617,6 +617,8 @@ func _head() -> void:
 	write_btn.disabled = gone
 	offer_btn.disabled = no != ""
 	var say: Array = [no] if no != "" else []
+	if bool(v.get("wait", false)):
+		say.append("Your offer waits until %s is back." % who)
 	EUI.clear(pact_box)
 	for row in v.get("buttons", []):
 		var op := String(row[1])

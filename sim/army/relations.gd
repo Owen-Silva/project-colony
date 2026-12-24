@@ -138,7 +138,8 @@ enum { K_ON, K_FOUNDED, K_PROT_UNTIL, K_ONLINE, K_OFF_SINCE, K_BACK_UNTIL, K_ELI
 # Pair fields (flat, stride P_N, row = att * PLAYERS + vic).
 enum { P_LAST_HIT, P_AS_LAST, P_AS_BASE, P_AS_TAKEN, P_N }
 # Pact fields (flat, stride S_N, row = a * PLAYERS + b). S_KIND, S_END (0 = no notice) and S_BY (who broke it) live in
-# the row with a < b; S_OFFER and S_UNTIL are a's open offer to b.
+# the row with a < b; S_OFFER and S_UNTIL are a's open offer to b. S_UNTIL below 0 = b is offline and the offer's clock
+# stands still, with -1 - S_UNTIL ticks left (_rest_offers).
 enum { S_KIND, S_END, S_BY, S_OFFER, S_UNTIL, S_N }
 
 var difficulty: int = Defs.Difficulty.CHILL
@@ -265,6 +266,7 @@ func remove_colony(pid: int) -> void:
 func set_presence(pid: int, online: bool, t: int) -> void:
 	if not _ok(pid):
 		return
+	_rest_offers(pid, online, t)
 	var o := pid * K_N
 	if online:
 		if cols[o + K_ONLINE] == 0:
@@ -417,7 +419,24 @@ func offer_of(from: int, to: int) -> int:
 	return pacts[(from * PLAYERS + to) * S_N + S_OFFER]
 
 func offer_left(from: int, to: int, t: int) -> int:
-	return maxi(0, int(pacts[(from * PLAYERS + to) * S_N + S_UNTIL]) - t) if offer_of(from, to) != 0 else 0
+	if offer_of(from, to) == 0:
+		return 0
+	var u: int = pacts[(from * PLAYERS + to) * S_N + S_UNTIL]
+	return maxi(0, u - t) if u >= 0 else -1 - u
+
+## from's offer to `to` waits until `to` is back.
+func offer_rests(from: int, to: int) -> bool:
+	return offer_of(from, to) != 0 and pacts[(from * PLAYERS + to) * S_N + S_UNTIL] < 0
+
+## Player pid comes or goes: the clocks of the offers made to him go on or stand still.
+func _rest_offers(pid: int, online: bool, t: int) -> void:
+	if pacts.is_empty():
+		return
+	for a in PLAYERS:
+		if offer_of(a, pid) != 0 and offer_rests(a, pid) == online:
+			var o := (a * PLAYERS + pid) * S_N + S_UNTIL
+			pacts[o] = t - 1 - pacts[o]                     # until <-> -1 - ticks left: the same sum both ways
+	_pact_derive()
 
 ## The "pact" command, `from` = the sender the session stamped. Returns {"err": why} and changes nothing, or
 ## {"did": "offer" | "accept" | "decline" | "withdraw" | "break", "kind": 1 | 2}.
@@ -442,7 +461,7 @@ func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
 			if pacts.is_empty():
 				pacts.resize(PAIRS * S_N)
 				pacts.fill(0)
-			_offer_set(from, to, kind, t + PACT_OFFER_TICKS)
+			_offer_set(from, to, kind, t + PACT_OFFER_TICKS if cols[to * K_N + K_ONLINE] != 0 else -1 - PACT_OFFER_TICKS)
 			_pact_derive()
 			return {"did": "offer", "kind": kind}
 		"accept":
@@ -500,9 +519,12 @@ func pact_tick(t: int) -> PackedInt32Array:
 	for a in PLAYERS:
 		for b in PLAYERS:
 			var o := (a * PLAYERS + b) * S_N
-			if pacts[o + S_OFFER] != 0 and t >= pacts[o + S_UNTIL]:
-				out.append_array(PackedInt32Array([1, a, b, int(pacts[o + S_OFFER])]))
-				_offer_set(a, b, 0, 0)
+			if pacts[o + S_OFFER] != 0 and pacts[o + S_UNTIL] >= 0 and t >= pacts[o + S_UNTIL]:
+				if cols[b * K_N + K_ONLINE] == 0:              # (a world from before v0.3.1: he was already away)
+					pacts[o + S_UNTIL] = -1 - PACT_OFFER_TICKS
+				else:
+					out.append_array(PackedInt32Array([1, a, b, int(pacts[o + S_OFFER])]))
+					_offer_set(a, b, 0, 0)
 			if pacts[o + S_END] > 0 and t >= pacts[o + S_END]:
 				out.append_array(PackedInt32Array([2, a, b, int(pacts[o + S_KIND])]))
 				pacts[o + S_KIND] = 0
@@ -638,7 +660,8 @@ func _pact_derive() -> void:
 			var o := (a * PLAYERS + b) * S_N
 			if pacts[o + S_OFFER] != 0:
 				used = true
-				_pact_due = mini(_pact_due, pacts[o + S_UNTIL])
+				if pacts[o + S_UNTIL] >= 0:
+					_pact_due = mini(_pact_due, pacts[o + S_UNTIL])
 			if a < b:
 				_pact_bits = (_pact_bits << 2) | int(pacts[o + S_KIND])
 				if pacts[o + S_KIND] != 0:

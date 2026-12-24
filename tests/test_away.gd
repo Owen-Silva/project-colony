@@ -10,6 +10,10 @@ const WB = preload("res://tests/test_army_wire_b.gd")
 const TL = preload("res://tests/test_letters.gd")
 const TCD = preload("res://tests/test_civ_diplo.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const TP = preload("res://tests/test_pacts.gd")
+const TD = preload("res://tests/test_deals.gd")
+const Deals = preload("res://sim/deals.gd")
+const PlayersPanel = preload("res://ui/players_panel.gd")
 const DAY := Defs.DAY_TICKS
 
 static func _host(s, cmds: Array) -> void:
@@ -162,3 +166,76 @@ func test_away_no_missed_day(t) -> void:
 		TCD._run(s, s.tick + DAY)
 		w[Diplo.GRUDGE] = 100
 	t.check(int(w[Diplo.WAR]) == 1, "he is back and does nothing about it: war as ever, %s" % [w])
+
+# --- 2. Offers between friends wait for the friend ----------------------------------------------------------------
+
+func test_away_pact_offer_waits(t) -> void:
+	var r: Array = WB._duo(t, WB.SEED_B)
+	if r.is_empty():
+		return
+	var s = r[0]
+	_steps(s, 5)
+	TP._open(s)
+	TP._pact(s, 0, 1, "offer", "peace")
+	t.check(not s.relations.offer_rests(0, 1) and not PlayersPanel.pact_view(s, 0, 1).has("wait"), "pid 1 is here: a day to answer")
+	s.tick += 1000
+	_host(s, [Commands.player_offline(0, 1)])
+	var left: int = Rel.PACT_OFFER_TICKS - 1000
+	t.check(s.relations.offer_rests(0, 1) and s.relations.offer_left(0, 1, s.tick) == left, "left %d" % s.relations.offer_left(0, 1, s.tick))
+	t.check(bool(PlayersPanel.pact_view(s, 0, 1).get("wait", false)), "the panel says it waits")
+	s.tick += 5 * DAY
+	s.relations.pact_step(s)
+	t.check(s.relations.offer_of(0, 1) == Rel.PACT_PEACE and s.relations.offer_left(0, 1, s.tick) == left, "five days on: it ran out without him")
+	var copy = WB._roundtrip(t, s, "an offer that waits")
+	for w in [s, copy]:
+		_host(w, [Commands.player_online(0, 1)])
+		t.check(not w.relations.offer_rests(0, 1) and w.relations.offer_left(0, 1, w.tick) == left, "back: the clock goes on")
+		w.tick += left - 1
+		w.relations.pact_step(w)
+		t.check(w.relations.offer_of(0, 1) == Rel.PACT_PEACE, "it stands to its last tick")
+		w.tick += 1
+		w.relations.pact_step(w)
+		t.check(w.relations.offer_of(0, 1) == 0 and w.relations.pacts.is_empty(), "then it runs out")
+	t.check(copy.state_hash() == s.state_hash(), "diverged after a load")
+	# made while he is away: a full day from his return; the sender can take it back meanwhile
+	_host(s, [Commands.player_offline(0, 1)])
+	TP._pact(s, 0, 1, "offer", "alliance")
+	t.check(s.relations.offer_rests(0, 1) and s.relations.offer_left(0, 1, s.tick) == Rel.PACT_OFFER_TICKS, "a full day waits for him")
+	TP._pact(s, 0, 1, "withdraw", "alliance")
+	t.check(s.relations.offer_of(0, 1) == 0 and s.relations.pacts.is_empty(), "taken back while he is away")
+	# the sender's own absence changes nothing for who is here
+	TP._pact(s, 1, 0, "offer", "peace")
+	t.check(not s.relations.offer_rests(1, 0), "pid 0 is here to answer")
+
+func test_away_trade_offer_waits(t) -> void:
+	var s = TD._stocked(t, 707)
+	if s == null:
+		return
+	var id := TD._offer(s)
+	TD._walk_all(s)
+	TD._home_all(s)
+	var d: Dictionary = s.deals.deal(id)
+	var left: int = s.deals.left(d, s.tick)
+	_host(s, [Commands.player_offline(0, 1)])
+	t.check(Deals.rests(d) and s.deals.left(d, s.tick) == left and s.deals.next_due == Deals.FAR, "it waits: %s" % [d])
+	TD._adv(s, s.tick + 8 * DAY)
+	t.check(String(d.state) == "waiting" and s.deals.left(d, s.tick) == left, "eight days on: " + String(d.state))
+	t.check(s.deals.answer_refusal(s, 0, Commands.deal_withdraw(s.tick, id)) == "", "the sender can take it back")
+	var copy = WB._roundtrip(t, s, "a trade offer that waits")
+	for w in [s, copy]:
+		_host(w, [Commands.player_online(0, 1)])
+		var q: Dictionary = w.deals.deal(id)
+		t.check(not Deals.rests(q) and w.deals.left(q, w.tick) == left, "back: the clock goes on")
+		TD._adv(w, int(q.until))
+		t.check(String(q.state) == "waiting", "it stands to its last tick")
+		TD._adv(w, int(q.until) + 1)
+		t.check(String(q.state) == "lapsed", "then it runs out")
+	t.check(copy.state_hash() == s.state_hash(), "diverged after a load")
+	# it arrives while he is away: three whole days from his return
+	_host(s, [Commands.player_offline(0, 1)])
+	id = TD._offer(s)
+	TD._walk_all(s)
+	d = s.deals.deal(id)
+	t.check(String(d.state) == "waiting" and Deals.rests(d) and s.deals.left(d, s.tick) == 3 * DAY, "arrived: %s" % [d])
+	TD._do(s, 0, Commands.deal_withdraw(s.tick, id))
+	t.check(String(d.state) == "withdrawn", "taken back while he is away")
