@@ -59,6 +59,17 @@ $hold.Stop()
 Check 'then starts by itself' (Wait-Lines $up 3 90) ''
 $r = Kit @('-Stop'); Check 'stopped again' ($r.Code -eq 0 -and $h.WaitForExit(15000)) $r.Out
 
+# Stop between two tries: the window that keeps trying ends too, and nothing comes up later.
+$hold = New-Object System.Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 41796); $hold.Start()
+$n = Lines 'Trying again in'; $u = Lines $up; $h = Start-Kit; [void]$h.Handle; [void](Wait-Lines 'Trying again in' ($n + 1) 60)
+$r = Kit @('-Restore', '-Backup', 'latest', '-Unattended'); Check 'no restore while it keeps trying' ($r.Code -eq 1 -and $r.Out -match 'Stop it first') $r.Out
+$r = Kit @('-Stop'); $ended = $h.WaitForExit(5000); $hold.Stop()
+Check 'stop while it keeps trying: that ends too' ($r.Code -eq 0 -and $r.Out -match 'not start again by itself' -and $ended -and $h.ExitCode -eq 0) $r.Out
+if (-not $ended) { Start-Sleep 35 }
+Check 'and no server comes up later' (-not (Server) -and (Lines $up) -eq $u) (Get-Content $HostLog -Tail 4 | Out-String)
+if (-not $ended) { [void](Kit @('-Stop')); [void]$h.WaitForExit(15000) }
+$r = Kit @('-Stop'); Check 'stop with nothing running says so' ($r.Code -eq 0 -and $r.Out -match 'The server is not running\.') $r.Out
+
 # Lane net-key: the server's own address and the old keys switch.
 Check 'no address set: it says so' ((Lines 'no join address is set') -ge 1 -and (Lines 'Friends can still join') -ge 1) ''
 $r = Kit @('-Setup', '-Unattended', '-Address', 'not an address'); Check 'a wrong address is refused' ($r.Code -eq 1 -and $r.Out -match 'That is not an address') $r.Out
