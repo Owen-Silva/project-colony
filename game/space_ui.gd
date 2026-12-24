@@ -342,6 +342,9 @@ func _ship_do(id: int) -> void:
 		elif _can_go_back(r):
 			_ask_stay(id, int(r.to), _back(r), func(): send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1)))
 		return
+	if int(r.phase) == 1:
+		pick_place(int(r.to), id)
+		return
 	space_map.close()
 	main.map_view.visible = false
 	if int(r["from"]) != here():
@@ -553,7 +556,7 @@ func _travel() -> Dictionary:
 func _pick_place(to: int) -> void:
 	pick_place(to, 0)
 
-## `ship` > 0: a ship that waits above the planet and still needs a place.
+## `ship` > 0: a ship on its way there (its place is shown first), or one that waits above the planet for a place.
 func pick_place(to: int, ship: int) -> void:
 	var uni = main.uni
 	if not _finds.has(to):
@@ -567,6 +570,8 @@ func pick_place(to: int, ship: int) -> void:
 			towns.append(c.center(c.buildings[0]))
 	var pick: Dictionary = picks.get(_key(map_pad), {}) if ship == 0 else {}
 	var at: Vector2i = pick.spot if int(pick.get("to", -1)) == to else Vector2i(-1, -1)
+	if ship > 0:
+		at = uni.ship(ship).get("at", at)
 	picker.open({"to": to, "planet": uni.body_name(to), "ship": ship, "at": at}, _finds[to], ex,
 		func(x: int, y: int) -> String: return main.uni.landing(to, x, y, ship), towns)
 

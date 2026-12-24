@@ -458,3 +458,47 @@ func test_space_refusals_say_what_to_do(t) -> void:
 	Fly._do(u, Commands.space_load(0, g[1], {"hero": true, "people": Fly._people(u, 2)}))
 	Fly._do(u, Commands.space_launch(0, g[1], g[2]))
 	t.check(u.where(0) < 0 and u.can_order(0, 0, "move").contains("on a ship. You can do that again"), "he flies: '%s'" % u.can_order(0, 0, "move"))
+
+## A ship on its way can still be given another place, with the travel map's own button.
+func scene_test_space_change_place(t) -> void:
+	_with_town(t, "space_place/", _change)
+
+func _change(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var ui = m.space_ui
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"people": Fly._people(u, 2)}))
+	var id: int = u.fleet.next_id - 1
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	t.check(int(u.ship(id).phase) == 1 and u.ship(id).at == spot, "setup: on its way: %s" % [u.ship(id)])
+	ui.open_map()
+	ui.refresh()
+	var b := ui.space_map.root.find_child("ShipDo1", true, false) as Button
+	t.check(b != null and b.is_visible_in_tree() and b.text == "Change place", "the button: '%s'" % ("none" if b == null else b.text))
+	if b == null:
+		return
+	b.pressed.emit()
+	var pk = ui.picker
+	t.check(pk.is_open(), "the places are shown")
+	for i in 3000:
+		if not pk.looking():
+			break
+		pk._process(0.016)
+	t.check(pk.spot == spot, "the place he has now is picked: %s and %s" % [pk.spot, spot])
+	var other := -1
+	for i in pk.spots.size():
+		if pk.spots[i] != spot:
+			other = i
+			break
+	t.check(other >= 0, "setup: a second place: %s" % [pk.spots])
+	if other < 0:
+		return
+	var want: Vector2i = pk.spots[other]
+	pk._rows[other].pressed.emit()
+	t.check(not pk.ok_btn.disabled, "it can be chosen: '%s'" % pk.line_lbl.text)
+	pk.ok_btn.pressed.emit()
+	u.step()
+	t.check(u.ship(id).at == want and int(u.ship(id).phase) == 1, "the ship lands there now: %s, not %s" % [want, u.ship(id)])
+	Fly._arrive(u, id)
+	t.check(u.bodies.has(to) and not u.bodies[to].player(0).colony.buildings.is_empty(), "and it landed")

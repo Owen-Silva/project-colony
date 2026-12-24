@@ -21,7 +21,7 @@ extends CanvasLayer
 signal closed
 signal place_pressed(body: int)      # travel, opened from a pad: "Choose a place to land"
 signal visit_pressed(body: int)      # travel: "Look at this planet" (a town of mine is there)
-signal ship_pressed(id: int)         # travel, a ship's button: "Pick a place", "Send it back" or "Show ship"
+signal ship_pressed(id: int)         # travel, a ship's button: "Pick a place", "Send it back", "Change place" or "Show ship"
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
@@ -230,6 +230,8 @@ static func ship_do(ship: Dictionary) -> String:
 		if not ship.get("full", false):
 			return "Pick a place"
 		return "Send it back" if ship.get("can_go", false) else ""
+	if int(ship.phase) == 1:
+		return "Change place"
 	return "Show ship" if int(ship.phase) == 0 and int(ship.pad) < 0 else ""
 
 ## The planet a ship's line names: where it goes, or where it stands.
