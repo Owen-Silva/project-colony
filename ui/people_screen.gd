@@ -273,7 +273,7 @@ func _fit() -> void:
 			_needs.columns = 6
 		_narrow = now
 		_tall = tall
-		_side.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if low else ScrollContainer.SCROLL_MODE_DISABLED
+		_side.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE if low else ScrollContainer.SCROLL_MODE_DISABLED     # A14: the bar coming up moves no word
 		_side.clip_contents = low
 		_body.size_flags_vertical = Control.SIZE_EXPAND_FILL if low else Control.SIZE_FILL
 		GameTheme.set_min(panel, Vector2(_page_w(), tall))

@@ -560,7 +560,13 @@ static func _refit(scr) -> void:
 	for f in ["_relayout", "_fit"]:
 		if scr.has_method(f):
 			scr.call(f)
-			return
+			break
+	# the box that centres the page grew with it, and goes back to the window's size only when it is measured again (the
+	# engine does that at the end of a frame): the offset ends as it was
+	for c in scr.root.get_children():
+		if c is Container:
+			c.offset_bottom += 1.0
+			c.offset_bottom -= 1.0
 
 ## Lane nits-2: long news on the open Diplomacy desk covered the desk's first line of words. The desk keeps an empty
 ## strip for it, and takes it back when the news ends.
