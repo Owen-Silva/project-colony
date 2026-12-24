@@ -201,10 +201,10 @@ func scene_test_card_shows_and_goes(t) -> void:
 	Contract.me_override = 0
 	hud.refresh(s)
 	t.check(hud.away_card.visible and hud.away_card.lines.text.begins_with("2 days passed.\nDied: 2\n"), "the card: " + hud.away_card.lines.text)
-	s.players[0].defeated = true
+	s.game_over = true                            # (the acting player's lost flag lives here, player 0 between ticks)
 	hud.refresh(s)
 	t.check(not hud.away_card.visible, "over the lost card")
-	s.players[0].defeated = false
+	s.game_over = false
 	hud.refresh(s)
 	t.check(hud.away_card.visible, "it comes back after the lost card")
 	s.tick += DAY
