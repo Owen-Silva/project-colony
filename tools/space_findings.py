@@ -72,6 +72,16 @@ OLD = [
     ("o4b", "Send home does not say who stays behind", "game/space_ui.gd", "_ask_stay(id, int(r.to), _back(r), func(): send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1)))", "send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1))", "test_space_orders_ui", "scene_test_space_stay_behind"),
     ("o5", "the load window does not say what is short", "ui/load_screen.gd", "\t_short = short_line(plan)\n", "", "test_space_orders_ui", "scene_test_space_pack_says_short"),
     ("o7", "no goal card for faster research", "sim/goals.gd", "\tif econ != null and econ.chartered():\n\t\treturn 4\n", "", "test_goals", "scene_test_goals_faster_research_by_the_choose_button"),
+    # the second repair round of the wiring (lane space-wire-2)
+    ("w1", "the fuel a crew pumped in is lost when the ship flies on its own", "sim/space/pad.gd", "var left := _hand_back(c, b, fuel_in(b))", "var left := _hand_back(c, b, 0)", "test_space_held", "test_held_pumped_fuel_comes_back"),
+    ("w2 one", "of two lines from another planet only the last is shown", "game/planet_view.gd", "\t\t\t\t_late.append(line)", "\t\t\t\t_late = [line]", "test_space_orders_ui", "scene_test_space_news_from_everywhere"),
+    ("w2 list", "lines from another planet are not in the list of messages", "game/planet_view.gd", "main.helper.events.feed(main.sim, main.me, s, from)", "pass", "test_space_orders_ui", "scene_test_space_news_from_everywhere"),
+    ("w2 over", "a line covered at once is never read", "game/planet_view.gd", "\t\t\t_late.push_front(_said)\n", "", "test_space_orders_ui", "scene_test_space_news_from_everywhere"),
+    ("w3", "a deal is answered for a town that sleeps", "net/lockstep.gd", 'if t == "deal" and body != 0 and on == null and', 'if false and t == "deal" and body != 0 and on == null and', "test_space_held", "test_held_a_deal_is_not_taken_asleep"),
+    ("w4", "nobody hears that his order came to nothing while he was out", FL, "\t\tu.left[pid] = 0                 # it waited", "\t\tpass                 # it waited", "test_space_held", "test_held_an_order_of_one_who_left"),
+    ("w4 save", "a save forgets who is to be told", U, 'sp["left"] = _left_rows()', "pass", "test_space_held", "test_held_an_order_of_one_who_left"),
+    ("w4 early", "it is said before he can read it", FL, "const BACK_WAIT := 90 ", "const BACK_WAIT := -1 ", "test_space_held", "test_held_an_order_of_one_who_left"),
+    ("w5", "a banned player's hero stands where his ship lands", FL, "var on: bool = u.online(pid)", "var on: bool = true", "test_space_net", "test_spacenet_a_ban_in_mid_flight"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
