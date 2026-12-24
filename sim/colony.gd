@@ -4258,6 +4258,10 @@ func _op_reset() -> void:
 	_op_n = -1
 	_opc.clear()
 
+## Lane kept-fix: b's lot moved (sim/levels.gd _grow, _shrink), so its centre may be off the claim or on it now.
+func claim_forget(b: Dictionary) -> void:
+	_opc.erase(b.id)
+
 ## bid of the outpost whose claim holds building b's centre when b stands outside the home square; else 0 (the
 ## outpost itself is 0: it is the store, not a gatherer).
 func claim_op(b: Dictionary) -> int:
