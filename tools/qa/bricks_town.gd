@@ -10,7 +10,7 @@ extends SceneTree
 ## finished levels at the end. HASH = the state at the end. It also runs in a v0.3.0 tree (copy it there), to compare.
 ## The last line is judged:  TOWN3 seed=1 end=.. day=.. lv3=.. ms=[..] OK|BAD     (OK = a public level 3 or higher stands)
 ## Every run ends: at --days game days, --wall real seconds, or 2 MB of its own lines.
-## godot --headless --path . -s tools/qa/bricks_town.gd -- --seed=1 [--days=40] [--raise=3|4|5] [--diff=chill|hard|peaceful]
+## godot --headless --path . -s tools/qa/bricks_town.gd -- --seed=1 [--days=40] [--raise=3|4|5] [--farms=2..5] [--diff=chill|hard|peaceful]
 ##   [--stuck=40] [--wall=9000] [--trace=60] [--births=5] [--beds=newcomer] [--rock=1: R rows]
 ##   [--outpost=1: he follows the stone warning, O rows]
 ##   [--crewlog=10: every 10th day a C line about the works crew and a HASH line, see _crew_day. Reads only]
@@ -158,6 +158,7 @@ class TownPlayer extends S3.S3Player:
 	var late_at := -1
 	var late_from := 0           # --late-from=DAY: from that day on he always looks `late_by` ticks later (0 = the one order above)
 	var late_said := false
+	var farm_to := 0              # --farms: he also raises the town's farms, up to this level (0 = never, as before)
 	var raising := 3             # --raise: the level he orders, without having the goods for it, as a real player can
 	var seen_ent := 0            # founding rows: the quarter's entrants, trades and money at the last step
 	var seen_st := 0
@@ -872,7 +873,7 @@ class TownPlayer extends S3.S3Player:
 
 	func _tech4() -> void:
 		var t = s.colony.tech
-		for id in (LATE_TECH + HIGH_TECH.slice(4, raising + 1) if Charter.chartered(s.colony) else EARLY_TECH):
+		for id in (LATE_TECH + HIGH_TECH.slice(4, maxi(raising, farm_to) + 1) if Charter.chartered(s.colony) else EARLY_TECH):
 			if not t.unlocked(id) and t.current != id and not t.queue.has(id) and _may("tech " + id, MIN):
 				s.enqueue(Commands.research_queue(s.tick, id, "add"))
 
@@ -1362,6 +1363,8 @@ class TownPlayer extends S3.S3Player:
 		for b in pubs:
 			if b.has("up") and not (int(b.up) >= 3):
 				return
+		if _farms4():
+			return
 		if _raise4():
 			return
 		for kind in kinds:
@@ -1378,6 +1381,22 @@ class TownPlayer extends S3.S3Player:
 				if ok and _may("up %d" % int(b.id), MIN):
 					s.enqueue(Commands.upgrade(s.tick, b.id, to_lv))
 					return
+
+	## Lane farm-levels: the town's farms go up to --farms, one at a time, with half the goods in store. True when ordered now.
+	func _farms4() -> bool:
+		for b in pubs:
+			var to_lv: int = Levels.lv(b) + 1
+			if b.kind != "farm" or not b.done or to_lv > farm_to or Levels.can_upgrade(s.colony, b, to_lv) != "":
+				continue
+			var cost: Array = Levels.upgrade_cost("farm", to_lv - 1, to_lv)
+			var ok := true
+			for r in Defs.RES_COUNT:
+				ok = ok and _have(r) >= (int(cost[r]) + 1) / 2
+			if ok and _may("up %d" % int(b.id), MIN):
+				s.enqueue(Commands.upgrade(s.tick, b.id, to_lv))
+				mark("farm%d_ordered" % to_lv, "farm%d" % int(b.id))
+				return true
+		return false
 
 	## With bricks known, a public building of level 2 is ordered to level 3 (then on, up to --raise), whatever is in the
 	## store. One at a time. True when it was ordered now.
@@ -1427,6 +1446,7 @@ func _initialize() -> void:
 	var sd := int(_arg("seed", "1"))
 	var p := TownPlayer.new(sd, names[diff])
 	p.raising = clampi(int(_arg("raise", "3")), 3, 5)
+	p.farm_to = clampi(int(_arg("farms", "0")), 0, 5)
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
 	p.late_by = clampi(int(_arg("neutral", "0")), 0, TB.THINK_TICKS - 1)
