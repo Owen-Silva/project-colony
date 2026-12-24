@@ -126,6 +126,8 @@ func _add_orbit() -> void:
 	orbit.command.connect(send_home)
 	orbit.ask_wanted.connect(func(head: String, words: String, yes: String, go: Callable):
 		main.mp_confirm.ask(head, words, yes, "Not now", go, Callable())
+		for b: Button in [main.mp_confirm.yes_btn, main.mp_confirm.no_btn]:      # 22 as ever, more for a finger
+			LandingPicker.GT.set_min(b, Vector2(110, maxi(22, LandingPicker.thumb(b))))
 		main.mp_confirm.no_btn.grab_focus())
 	orbit.spot_wanted.connect(_orbit_spot)
 	orbit.turn_pressed.connect(_turn_back)
