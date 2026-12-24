@@ -109,8 +109,11 @@ func test_book_losses(t) -> void:
 	var n: int = c.buildings.size()
 	var a = hut.call()
 	a.fire = 100000
+	a.out[Defs.Res.PLANKS] = 7      # away-fix 13: what lay in it burnt too
+	a.inp[Defs.Res.LOGS] = 4
 	Hazards._burn(c, a, Defs.Difficulty.HARD, true)
 	t.check(c.buildings.size() == n and int(p.away.get("lost", 0)) == 1, "a fire: %s" % [p.away])
+	t.check(int(p.away.get("goods", 0)) == 11, "the goods in it: %s" % [p.away])
 	CivSiege._fall(s, c, 1, hut.call())
 	t.check(int(p.away.get("lost", 0)) == 2, "a civ's soldiers: %s" % [p.away])
 	s._rel_siege_fall(0, p, hut.call())
@@ -120,14 +123,14 @@ func test_book_losses(t) -> void:
 	s._walls_breached()
 	t.check(int(p.away.get("walls", 0)) == 2, "walls: %s" % [p.away])
 	var took: int = s.civ_war._rob(s, {"pid": 1, "loot": []}, 5)
-	t.check(took > 0 and int(p.away.get("goods", 0)) == took, "%d goods taken: %s" % [took, p.away])
+	t.check(took > 0 and int(p.away.get("goods", 0)) == took + 11, "%d goods taken: %s" % [took, p.away])
 	var copy = WB._roundtrip(t, s, "losses")
 	t.check(copy.players[1].away == p.away, "after a load: %s" % [copy.players[1].away])
 	_gone_for(s, 1, 3 * DAY)
 	_back(s, 1)
 	p.away.merge({"born": 0, "came": 0, "built": 0, "tech": 0, "died": {}}, true)
 	var said: String = AwayCard.text(s, 1)
-	t.check(said.contains("Buildings lost: 3\nWalls broken: 2\nGoods lost: %d" % took) and not said.contains("as you left it"), "the card: " + said)
+	t.check(said.contains("Buildings lost: 3\nWalls broken: 2\nGoods lost: %d" % (took + 11)) and not said.contains("as you left it"), "the card: " + said)
 
 func test_book_half_a_day(t) -> void:
 	var r: Array = WB._duo(t, WB.SEED_B)
