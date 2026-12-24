@@ -66,7 +66,19 @@ func shot(name: String, panel: Control) -> void:
 	if not small and not name.begins_with("many"):
 		var img: Image = root.get_texture().get_image()
 		var r := Rect2i(panel.get_global_rect().grow(-10.0)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+		if repaired(name, panel):
+			print("GPHONE PIX %s %s too big for the window before lane phone-tables" % [tag, name])
+			return
 		print("GPHONE PIX %s %s %s %s" % [tag, name, r.size, img.get_region(r).get_data().hex_encode().md5_text()])
+
+## Lane phone-tables, the one desktop change: a Players panel that ran off the window (old) now fits, with a scroll or the
+## buttons under the rows (new). Only then both say the same; a panel that fitted before must keep its pixels.
+func repaired(name: String, panel: Control) -> bool:
+	if not name.begins_with("players_"):
+		return false
+	var fits := Rect2(Vector2.ZERO, vp()).encloses(panel.get_global_rect())
+	var new_way := panel.find_child("PageScroll", true, false) != null or panel.find_child("Buttons_*", true, false) != null
+	return fits == new_way
 
 ## Where the first drawn words of the page stand below the top of the list.
 func first_gap(list: Control, page: Control) -> float:
