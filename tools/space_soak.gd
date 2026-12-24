@@ -19,6 +19,7 @@ const Universe = preload("res://sim/space/universe.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Flights = preload("res://sim/space/flights.gd")
+const Power = preload("res://sim/power.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const Census = preload("res://sim/space/census.gd")
@@ -33,6 +34,7 @@ const R = Defs.Res
 
 const HOME := 0                    # Universe.HOME; checked at the start
 const CHECK := 600                 # ticks between two full checks
+const CREW := 24                   # places in the works crew: two pads of six, the generators, the stores
 const PLAY := 30                   # turns between two looks at one player's affairs
 const KINDS := ["pad", "plant", "ship_built", "launch", "land", "colony", "goods_out", "goods_back", "hero", "settlers",
 	"trade_colony", "trade_player", "leave_flight", "ban", "sleep", "wake", "full_pad", "no_room", "not_yours",
@@ -458,12 +460,12 @@ func _gift(s, pid: int) -> bool:
 	var pad := _put(c, "launch_pad", p.x + 4, p.y + 2)
 	_put(c, "warehouse", p.x + 10, p.y + 2)
 	_put(c, "warehouse", p.x + 10, p.y + 6)
-	for i in 3:
+	for i in 4:
 		_put(c, "house", p.x, p.y + 1 + i * 3)
 	_put(c, "power_pole", p.x + 8, p.y + 7)
 	for i in 4:
 		_put(c, "coal_generator", p.x + 4 + (i % 2) * 2, p.y + 7 + (i / 2) * 2)["fuel"] = 2000000000
-	ShipRig._grow(s, pid, 14)
+	ShipRig._grow(s, pid, 22)
 	for w in KEEP:
 		c.deposit_goods(int(w[0]), maxi(0, int(w[1]) - int(c.stock[w[0]])))   # by the books of the citizens too
 	pad["rk"] = {"s": Pad.STEPS.size(), "n": 0}
@@ -653,7 +655,16 @@ func _weigh_landing(id: int) -> void:
 		return
 	var was := F._count(c)
 	var to := int(r.to)
+	var pid := int(r.pid)
+	var hides: bool = (r.load as Dictionary).has("hero") and not u.online(pid)
 	F._arrive(c, id)
+	if hides and not (c.fleet.ship(id).get("load", {}) as Dictionary).has("hero"):
+		# The hero of a player who is away stands nowhere (universe.gd "his hero"): the game must know where he comes back.
+		was["heroes"] = int(was["heroes"]) - 1
+		was["hero hp"] = int(was["hero hp"]) - int(r.load.hero.hp)
+		if c.where(pid) != to:
+			_fail("person lost: the hero of player %d landed on planet %d while he was away, but comes back on %d" % [pid, to, c.where(pid)])
+			return
 	_weighed("landing of ship %d on planet %d" % [id, to], was, F._count(c), to == HOME)
 
 # --- What the players do -------------------------------------------------------------------------------------------------
@@ -1029,24 +1040,58 @@ func _build(u, p: Dictionary, pid: int) -> bool:
 				continue
 			_order(pid, HOME, Commands.place(0, kind, at.x, at.y))
 			return true
-	for b in _pads(pid):
-		if not p.staff.has(int(b.id)):
-			p.staff[int(b.id)] = true
-			_order(pid, HOME, Commands.set_workers(0, int(b.id), 6))
+	if not p.staff.has("crew"):
+		p.staff["crew"] = true
+		_order(pid, HOME, {"type": "cit_crew", "tick": 0, "slots": CREW, "pay": int(c.cit.gov.crew_pay)})
+		return true
+	for b in c.buildings:                # a town with citizens staffs these from its works crew: the panel's Add workers
+		if not b.done or not (b.kind == "launch_pad" or b.kind == "alloy_foundry") or u.tick < int(p.staff.get(int(b.id), 0)):
+			continue
+		p.staff[int(b.id)] = u.tick + 1800
+		var at := _pole_for(c, b)
+		if at.x >= 0:
+			_order(pid, HOME, Commands.place(0, "power_pole", at.x, at.y))
 			return true
+		if b.kind == "launch_pad" and int(b.workers) < 6:
+			_order(pid, HOME, {"type": "cit_staff", "tick": 0, "id": int(b.id), "n": 6})
+			return true
+	for b in _pads(pid):
 		if not b.has("rk") and not ordered.has("%d@%d" % [pid, int(b.id)]):
 			ordered["%d@%d" % [pid, int(b.id)]] = true
 			_order(pid, HOME, Commands.space_rocket(0, int(b.id), true))
 			return true
 	return false
 
+## The place nearest the town's first power pole, so that one more pole reaches it.
 func _free_place(c, kind: String) -> Vector2i:
-	for r in range(4, 40):
+	var poles: Array = c.buildings.filter(func(b): return b.kind == "power_pole")
+	var o: Vector2i = c.home if poles.is_empty() else Vector2i(int(poles[0].x), int(poles[0].y))
+	for r in range(1, 40):
 		for dy in range(-r, r + 1):
 			for dx in range(-r, r + 1):
-				if maxi(absi(dx), absi(dy)) == r and c.placement_error(kind, posmod(c.home.x + dx, Defs.WORLD_W), c.home.y + dy) == "":
-					return Vector2i(posmod(c.home.x + dx, Defs.WORLD_W), c.home.y + dy)
+				if maxi(absi(dx), absi(dy)) == r and c.placement_error(kind, posmod(o.x + dx, Defs.WORLD_W), o.y + dy) == "":
+					return Vector2i(posmod(o.x + dx, Defs.WORLD_W), o.y + dy)
 	return Vector2i(-1, -1)
+
+## Where the next pole goes for a building no pole reaches: linked to a standing pole, nearest the building. x -1 = none needed.
+func _pole_for(c, b: Dictionary) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var near := 1 << 20
+	var poles: Array = c.buildings.filter(func(q): return q.kind == "power_pole")
+	for q in poles:
+		near = mini(near, Power.dist_to_foot(Vector2i(int(q.x), int(q.y)), b))
+	if poles.is_empty() or near <= Power.reach_range(c):
+		return best
+	var link: int = Power.link_range(c)
+	for q in poles:
+		for dy in range(-link, link + 1):
+			for dx in range(-link, link + 1):
+				var t := Vector2i(posmod(int(q.x) + dx, Defs.WORLD_W), int(q.y) + dy)
+				var d: int = Power.dist_to_foot(t, b)
+				if d < near and c.placement_error("power_pole", t.x, t.y) == "":
+					near = d
+					best = t
+	return best
 
 # --- The end ---------------------------------------------------------------------------------------------------------
 
