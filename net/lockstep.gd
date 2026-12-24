@@ -76,11 +76,13 @@ const CMD_BURST := 4096
 # Measured on a slow cloud machine: a route 15 to 20 ms, an order for people 7 to 10 (each far one more), a move of an
 # army 23 for the first of a turn and 1 to 3 for each after it. So a full turn is about 40 to 45 ms.
 const COST_PER_TURN := 420
-const COST := {"order": 105, "army_order": 35, "line": COST_ROUTE, "ship_order": COST_ROUTE, "wall": COST_DRAG,
-	"wall_remove": COST_DRAG, "road": COST_DRAG, "road_remove": COST_DRAG, "trap": COST_DRAG, "trap_remove": COST_DRAG,
-	"bridge": COST_DRAG, "econ_district_paint": COST_DRAG}
+const COST := {"order": 105, "army_order": 35, "line": COST_ROUTE, "ship_order": COST_ROUTE, "wall": 85,
+	"wall_remove": 30, "road": COST_DRAG, "road_remove": COST_DRAG, "trap": COST_DRAG, "trap_remove": COST_DRAG,
+	"bridge": COST_DRAG, "econ_district_paint": 25, "econ_zone_paint": 10}
+# wall 85: the longest drag took 8.1 ms, each piece looks whether it closes something off. wall_remove 30: 2.8 ms.
+# econ_district_paint 25: the biggest box (64 x 64) took 2.3 ms. econ_zone_paint 10: the same box took 0.9 ms.
 const COST_ROUTE := 200           # a way over water of up to 3000 tiles, checked tile by tile
-const COST_DRAG := 15
+const COST_DRAG := 15             # the longest trap drag took 1.6 ms, a road 0.7 (a bridge was not measured)
 const COST_OTHER := 2
 # What waits is gone ten seconds after the player's last order: the rest of a longer pile is dropped, and the player reads
 # why (_hold_back). That is 300 ways the simulation plans, 600 water routes or 1200 orders for people: nobody gives so
