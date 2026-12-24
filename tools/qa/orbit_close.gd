@@ -2,7 +2,8 @@ extends SceneTree
 ## Lane orbit-join: the window of the real game is closed while the orbit screen is open. Does the game end cleanly?
 ##   Godot --path . -s tools/qa/orbit_close.gd --no-title -- --case=none|quiet|fight|flight
 ## none = the orbit screen was never opened, quiet = open with ships and nothing going on, fight = open while they shoot,
-## flight = opened, left again for the flight screen. The exit code is the answer: tools/qa/cloud_orbit_close.sh.
+## flight = opened, left again for the flight screen, shut = opened and closed again, still = open, but its clock stands,
+## nosky = open, its sky hidden. The exit code is the answer: tools/qa/cloud_orbit_close.sh.
 
 const QA = preload("res://tools/qa/qa_lib.gd")
 const Rig = preload("res://tools/qa/space_rig.gd")
@@ -58,6 +59,16 @@ func _run() -> void:
 		ui.open_orbit(to)
 		await qa.wait(3.0)
 		print("CLOSE %s: the orbit screen is %s" % [case, "open" if ui.orbit.is_open() else "NOT OPEN"])
+		match case:
+			"shut":
+				ui.orbit.close()
+				await qa.wait(1.0)
+			"still":
+				ui.orbit.set_process(false)
+				await qa.wait(1.0)
+			"nosky":
+				ui.orbit.sky.visible = false
+				await qa.wait(1.0)
 		if case == "flight":
 			ui.orbit.close()
 			ui.open_map()

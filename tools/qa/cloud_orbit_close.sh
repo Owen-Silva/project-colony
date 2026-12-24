@@ -11,7 +11,7 @@ bash tools/godot_import.sh "$G" . || exit 1
 bad=0
 mkdir -p shots/close
 for how in "--rendering-driver opengl3 --resolution 1280x720" "--headless"; do
-	for c in none quiet fight flight; do
+	for c in ${CASES:-none quiet fight flight}; do
 		f=shots/close/${how:2:3}_$c.log
 		timeout 240 $G --path . $how -s tools/qa/orbit_close.gd --no-title -- --case=$c > $f 2>&1
 		e=$?
@@ -21,5 +21,12 @@ for how in "--rendering-driver opengl3 --resolution 1280x720" "--headless"; do
 		grep -qE "NOT OPEN|SCRIPT ERROR|Parse Error|Error calling" $f && bad=1
 	done
 done
+# where it dies, when it does: BT=<case>
+if [ -n "${BT:-}" ]; then
+	command -v gdb >/dev/null || sudo apt-get install -y -qq gdb >/dev/null 2>&1
+	timeout 900 gdb -q -batch -ex "set pagination off" -ex "handle SIGPIPE nostop noprint" -ex run -ex "bt 40" -ex "info threads" --args \
+		$G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/orbit_close.gd --no-title -- --case=$BT > shots/close/bt.log 2>&1
+	grep -aE "^#|received signal|exited" shots/close/bt.log | cut -c1-220 | head -60
+fi
 echo "CLOSE GATE $([ $bad = 0 ] && echo OK || echo BAD)"
 exit $bad
