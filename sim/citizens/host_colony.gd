@@ -155,7 +155,6 @@ var _ok_at: Array:
 var _fs_econ = null
 var _fs_snap: Array = []
 var _fs_bid := PackedInt64Array()
-var _fs_owner := PackedInt64Array()
 var _fs_need := PackedInt64Array()
 var _fs_want := PackedInt64Array()
 var _fs_lv: Array = []           # ... and its level (-1 = a building saved before levels)
@@ -286,6 +285,8 @@ var _eng: Dictionary:
 	get: return _eng2[Look.on]
 	set(v): _eng2[Look.on] = v
 var _aidx := {}                    # derived (lane v021-citperf): agent id -> its last index in c.agents (never saved)
+var _away_par = null               # derived (births-fix, cit_par): parents of the people away, read once in a walk
+var _apass := 0                    # derived (births-fix, cit_pass): 1 = inside a walk, 2 = and _aidx holds everybody
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
 ## save: adopted (below), unless it is a sandbox world (an old sandbox save keeps the old colony) or
@@ -550,14 +551,13 @@ func _firm_sync() -> void:
 		if have > want:
 			_firm_shed(int(b.id), have - want)
 		elif have < want:
-			_firm_take(int(b.id), _fs_owner[i], want - have)
+			_firm_take(int(b.id), int(b.get("own", 0)), want - have)   # the owner of today: an heir's family, not the one at the charter
 
 ## Rebuilds the firm sync cache from the economy (the rows handover_firms() gives, each firm's people in visible heads).
 func _firm_rows(e) -> void:
 	_fs_econ = e
 	_fs_snap = e.handover_snap()
 	_fs_bid.clear()
-	_fs_owner.clear()
 	_fs_need.clear()
 	_fs_want.clear()
 	_fs_kind.clear()
@@ -570,7 +570,6 @@ func _firm_rows(e) -> void:
 			w += int(e.labor.workers_at(DE.ACC_FIRM + int(row[1]), k))
 		_fs_bid.append(int(row[0]))
 		_fs_set[int(row[0])] = true
-		_fs_owner.append(int(row[2]))
 		_fs_need.append((w + scale - 1) / scale)
 		_fs_want.append(0)
 		_fs_kind.append("")
@@ -776,9 +775,25 @@ static func no_crew_reason(col) -> String:
 	return NO_CREW
 
 ## Crew kept off the public jobs for the public sites: half the crew (rounded up) while a public site is open, so
-## the site's goods are fetched or gathered and it gets built; none otherwise.
+## the site's goods are fetched or gathered and it gets built; none otherwise. After the charter, with only families'
+## paid homes growing (births-fix: with every crew member at a job they stood half done for good), just the hands those
+## homes can use, never over that half: a grown town nearly always has one growing, and half the crew would never be at
+## its jobs. The crew goes to them after every public site and level up (Levels.think_upgrade).
 func staff_keep() -> int:
-	return (cit.crew_ids().size() + 1) / 2 if _public_site_open() else 0
+	var half: int = (cit.crew_ids().size() + 1) / 2
+	if _public_site_open():
+		return half
+	return mini(half, _home_hands()) if cit.chartered else 0
+
+## The builders that the families' paid homes under way can use together (Levels.max_builders of each one's step).
+func _home_hands() -> int:
+	var n := 0
+	for id in c._upg:
+		var u = c.building(int(id))
+		if u != null and int(u.get("own", 0)) != 0 and u.has("up") and int(u.get("fire", 0)) <= 0 \
+				and not c._skip_unreachable(u):
+			n += Levels.max_builders(int(u.up))
+	return n
 
 func _staff_step(tick: int) -> void:
 	if tick % STAFF_TICKS != STAFF_TICKS - 1:
@@ -1056,7 +1071,7 @@ func pub_staff_why(bid: int) -> String:
 			return "All crew are busy; more join at sunrise. The state hires them."
 		return "All crew are busy: add crew places above."
 	if free <= staff_keep():
-		return "Free crew build a public site first."
+		return "Free crew finish a building first."
 	return ""
 
 ## Lane v021-crewsim: idle grown-ups (cit_idle_adults) who qualify for a post at kind, ascending id. Read only.
@@ -2234,11 +2249,26 @@ func _agent(aid: int) -> Variant:            # Variant: an untyped return is inf
 	var i: int = int(_aidx.get(aid, -1))
 	if i >= 0 and i < ags.size() and ags[i].id == aid:
 		return ags[i]
+	if _apass == 1:                 # the walk's first miss: remember everybody once
+		_apass = 2
+		_aidx.clear()
+		for j in ags.size():
+			_aidx[int(ags[j].id)] = j
+		i = int(_aidx.get(aid, -1))
+		return ags[i] if i >= 0 else null
+	if _apass == 2:
+		return null                 # a soldier or a courier: away, not in c.agents
 	for j in ags.size():
 		if ags[j].id == aid:
 			_aidx[aid] = j
 			return ags[j]
 	return null
+
+## births-fix: around a walk over all households in which nobody is born, dies, leaves or comes back (weddings,
+## home growth). Soldiers and couriers stay members of their family, and each question about one searched the whole list.
+func cit_pass(on: bool) -> void:
+	_apass = 1 if on else 0
+	_away_par = null
 
 ## Lane births (weddings.gd): what the daily wedding walk reads, without a record per person or building.
 func cit_ls(aid: int) -> int:
@@ -2284,6 +2314,39 @@ func cit_next_grown(mem: Array, list: PackedInt32Array, i: int) -> int:
 func cit_born(aid: int) -> int:
 	var a = _agent(aid)
 	return int(a.get("born", 0)) if a != null else 0
+
+## births-fix: a person's two parents in one number (citizens._set_parents), 0 = unknown: came from outside, or an old
+## save. It is in the colonist's own record, so it is saved and hashed with it, and goes along when he is away.
+func cit_par(aid: int) -> int:
+	var a = _agent(aid)
+	if a != null:
+		return int(a.get("par", 0))
+	if _apass == 0 or _away_par == null:
+		_away_par = _read_away()
+	return int(_away_par.get(aid, 0))
+
+func cit_set_par(aid: int, n: int) -> void:
+	var a = _agent(aid)
+	if a != null:
+		a["par"] = n
+
+## {id: parents} of the soldiers, gun crews and couriers who have some.
+func _read_away() -> Dictionary:
+	var out := {}
+	if c.mil != null:
+		for u in c.mil.sol:
+			var r: Array = c.mil.sol[u]
+			_note_par(out, r[c.mil.R_AGENT])
+			for a in c.mil._crew_of(r):
+				_note_par(out, a)
+	if sim != null and sim.letters != null:
+		for k in sim.letters.couriers:
+			_note_par(out, k.agent)
+	return out
+
+static func _note_par(out: Dictionary, a: Dictionary) -> void:
+	if int(a.get("par", 0)) != 0:
+		out[int(a.id)] = int(a.par)
 
 ## Beds of a finished building at its level (0 = none, or still a site).
 func cit_home_beds(bid: int) -> int:
@@ -2385,6 +2448,10 @@ func cit_upgrades_running() -> int:
 		if b != null and int(b.get("up_by", 0)) > 0:
 			n += 1
 	return n
+
+## The town has as many people as it can have (babies on the way count): the births' own rule (Families._town_stop).
+func cit_at_cap() -> bool:
+	return bool(c.families.at_cap(c.population()))
 
 ## Lane births (home_growth.gd). The level of home `bid` when it is h's own, finished, not growing and full with n
 ## people, else -1.
@@ -2708,6 +2775,8 @@ func cit_set_home(aid: int, bid: int) -> void:
 	var a = _agent(aid)
 	if a != null:
 		c.move_bed(a, bid)          # lane kept-fix: the tick's bed count follows
+	if cit.chartered:               # births-fix: a baby on the way moves with its parent (weddings, a free or bought home)
+		c.families.moved(aid, bid)
 
 func cit_set_hh(aid: int, hid: int) -> void:
 	var a = _agent(aid)
@@ -2734,6 +2803,8 @@ func cit_set_owner(bid: int, owner: int) -> void:
 	var b = c.building(bid)
 	if b != null:
 		b["own"] = owner
+		if cit.chartered and int(b.get("up_by", 0)) > 0:
+			b["up_by"] = owner   # births-fix: the bigger home goes on for the heir, or as public work (the normal cancel)
 
 func cit_news(text: String) -> void:
 	c._event(text)

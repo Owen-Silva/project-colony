@@ -848,10 +848,17 @@ static func finish_upgrade(c, b) -> void:
 
 ## Idle colonist `a` after the colony's own sites (doc 3.5): supply an upgrade step from storage, else build one whose
 ## goods are all in (max_builders of its level). True if `a` took a task. `_upg` order (ids) keeps it deterministic.
+## The town's crew after the charter does the public steps first, then the homes families have paid for.
 static func think_upgrade(c, a: Dictionary, cit_on: bool) -> bool:
+	if cit_on and c.cit_host.crew_helps(a):
+		return _think_up(c, a, cit_on, 0) or _think_up(c, a, cit_on, 1)
+	return _think_up(c, a, cit_on, -1)
+
+## side: 0 = public buildings only, 1 = families' only, -1 = all.
+static func _think_up(c, a: Dictionary, cit_on: bool, side: int) -> bool:
 	for id in c._upg:
 		var b = c.building(int(id))
-		if not _upg_open(c, a, b, cit_on):
+		if not _upg_open(c, a, b, cit_on, side):
 			continue
 		var need := step_cost(String(b.kind), int(b.up))
 		var dl: Array = b.up_dl
@@ -871,7 +878,7 @@ static func think_upgrade(c, a: Dictionary, cit_on: bool) -> bool:
 				return true
 	for id in c._upg:
 		var b = c.building(int(id))
-		if not _upg_open(c, a, b, cit_on) or not up_supplied(b):
+		if not _upg_open(c, a, b, cit_on, side) or not up_supplied(b):
 			continue
 		if c._count_tasks("build", int(b.id)) < max_builders(int(b.up)):
 			a.task = {"k": "build", "s": "go", "b": int(b.id), "up": true}
@@ -887,8 +894,9 @@ static func up_supplied(b: Dictionary) -> bool:
 			return false
 	return true
 
-static func _upg_open(c, a: Dictionary, b, cit_on: bool) -> bool:
-	return b != null and b.has("up") and int(b.get("fire", 0)) <= 0 and not c._skip_unreachable(b) \
+static func _upg_open(c, a: Dictionary, b, cit_on: bool, side: int) -> bool:
+	return b != null and b.has("up") and (side < 0 or (side == 1) == (int(b.get("own", 0)) != 0)) \
+		and int(b.get("fire", 0)) <= 0 and not c._skip_unreachable(b) \
 		and not (cit_on and not c.cit_host.may_site(a, b) and not c.cit_host.crew_helps(a))
 
 ## Stop every haul / build task on b's upgrade; a hauler carrying for it puts the load back in storage (as

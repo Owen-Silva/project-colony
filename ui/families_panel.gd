@@ -32,6 +32,8 @@ var _migrants: Label
 var _pull: Label
 var _stop: Label                          # lane births: "28 couples have no room for a child. Build houses."
 var _stop_key := ""                       # what the count was made for (stop_key)
+const STOP_SECS := 1.0                    # the open card makes it again after this long
+var _stop_age := 0.0                      # seconds since it was made
 var stop_counts := 0                      # how often it was made (tests)
 var _buttons := {}               # policy -> Button
 var _tick := 0.0
@@ -122,8 +124,9 @@ func refresh(sim) -> void:
 	_sync_policy(String(f.policy))
 	var c = Contract.colony(sim)
 	var key := stop_key(c)
-	if key != _stop_key:
+	if key != _stop_key or _stop_age >= STOP_SECS:
 		_stop_key = key
+		_stop_age = 0.0
 		stop_counts += 1
 		_put_text(_stop, stop_words(f.couples_stopped(c)))
 		_stop.visible = _stop.text != ""
@@ -138,7 +141,8 @@ func refresh(sim) -> void:
 		_put_text(_stores, storage_short(UiApi.storage_line(sim)))
 
 ## When the couples (and the overview's beds for newcomers) are counted again: once a day, and when a home is finished,
-## grows or goes, so the line is not a day behind the house just built. Never per frame.
+## grows or goes, so the line is not a day behind the house just built. Never per frame. The open card also counts the
+## couples once a second (STOP_SECS): food, hunger, babies and moves change without any of these.
 static func stop_key(c) -> String:
 	return "%d %d %d" % [c.get_instance_id(), int(c.tick) / Families.Defs.DAY_TICKS, int(c.housing_capacity())]
 
@@ -172,7 +176,10 @@ func shown_policy() -> String:
 
 func _process(delta: float) -> void:
 	if not is_visible_in_tree():
+		_tick = 0.0                               # nothing is counted while closed; opened again, it counts at once
+		_stop_age = STOP_SECS
 		return
+	_stop_age += delta
 	_tick -= delta
 	if _tick > 0.0:
 		return

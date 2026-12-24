@@ -429,6 +429,13 @@ func cit_next_grown(mem: Array, list: PackedInt32Array, i: int) -> int:
 func cit_born(aid: int) -> int:
 	return int(agents[int(_aidx[aid])]["born"]) if _aidx.has(aid) else 0
 
+func cit_par(aid: int) -> int:
+	return int(agents[int(_aidx[aid])].get("par", 0)) if _aidx.has(aid) else 0
+
+func cit_set_par(aid: int, n: int) -> void:
+	if _aidx.has(aid):
+		agents[int(_aidx[aid])]["par"] = n
+
 func cit_home_beds(bid: int) -> int:
 	return int(_b[bid]["beds"]) if _b.has(bid) and bool(_b[bid]["done"]) else 0
 
@@ -489,12 +496,19 @@ func cit_upgrades_running() -> int:
 	return n
 
 ## Lane births (home_growth.gd): host_colony.gd's answers, from what a test sets.
+var at_cap := false             # cit_at_cap: nobody else fits in the town
 var savings := [0, 0]           # cit_savings: [money to spend, colonists it belongs to]
 var growth_steps := {}          # cit_growth_offer: {level now: [price, [[good, n] ...]]}
 var growth_spare := {}          # and {good: n}
 var grow_paid: Array = []       # [bid, hid, price] of every home that was made bigger
 var grow_no := {}               # bid -> why its lot can't grow
 var grow_asked := 0
+
+func cit_pass(_on: bool) -> void:
+	pass
+
+func cit_at_cap() -> bool:
+	return at_cap
 
 func cit_full_home(bid: int, h: int, n: int) -> int:
 	if not _b.has(bid):
