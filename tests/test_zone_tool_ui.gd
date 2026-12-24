@@ -5,6 +5,8 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const Zoning = preload("res://sim/econ/zoning.gd")
 const Sim = preload("res://sim/sim.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const CM = preload("res://tests/test_command_mode.gd")
@@ -199,6 +201,82 @@ func scene_test_zone_drag_on_a_friends_land(t) -> void:
 	t.check(h._queued(m, CMD).is_empty(), "nothing is sent")
 	t.check(m.hud.toast_text() == "That is Sam's land. You can't zone there.", "it says why: %s" % m.hud.toast_text())
 	m.queue_free()
+
+## Lane left-ui: open sea is no land to zone. A shore box: [x, y, w, h] with sea and land in it, found from the plan.
+static func shore(s) -> Array:
+	var h: Vector2i = s.colony.home
+	for d in range(8, 900, 4):
+		for q in [Vector2i(d, 0), Vector2i(-d, 0), Vector2i(0, d), Vector2i(0, -d), Vector2i(d, d), Vector2i(-d, -d)]:
+			var p: Vector2i = h + q
+			if p.y < 200 or p.y > Defs.WORLD_H - 220 or not s.world.gen.is_ocean(p.x, p.y):
+				continue
+			var n := 0
+			for i in 160:
+				n += int(s.world.gen.is_ocean(p.x - 5 + i % 16, p.y - 4 + i / 16))
+			if n > 30 and n < 130:
+				return [p.x - 5, p.y - 4, 16, 10]
+	return []
+
+func test_zone_leaves_out_the_sea(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	t.check(Sandbox.charter(s) == "", "chartered")
+	var c = s.colony
+	var r := shore(s)
+	if not t.check(not r.is_empty(), "a shore was found"):
+		return
+	var sea := {}
+	for i in 160:
+		var p := Vector2i(int(r[0]) + i % 16, int(r[1]) + i / 16)
+		if s.world.gen.is_ocean(p.x, p.y):
+			sea[Defs.tkey(p.x, p.y)] = 1
+	var pl := ZoneTool.plan(s, 0, c, r, DE.Z_FARM)
+	t.check(int(pl.change) == 160 - sea.size() and int(pl.allowed) == int(pl.change), "the box counts the land only (%d of 160, %d sea)" % [pl.change, sea.size()])
+	t.check(ZoneTool.tag(s, pl, "zone_farms").ends_with(", not on the sea"), ZoneTool.tag(s, pl, "zone_farms"))
+	var why: String = c.econ.apply_command(CE.zone_paint(s.tick, r[0], r[1], int(r[0]) + 15, int(r[1]) + 9, DE.Z_FARM), c)
+	var got := ZoneTool.painted(c)
+	t.check(why == "" and got.size() == int(pl.change) and not got.keys().any(func(k): return sea.has(k)), "and just that is painted (%d, '%s')" % [got.size(), why])
+	var k: int = sea.keys()[0]
+	var at := Vector2i(k % Defs.WORLD_W, k / Defs.WORLD_W)
+	pl = ZoneTool.plan(s, 0, c, [at.x, at.y, 1, 1], DE.Z_FARM)
+	t.check(pl.boxes.is_empty() and ZoneTool.tag(s, pl, "zone_farms") == "Open sea: you can't zone here", ZoneTool.tag(s, pl, "zone_farms"))
+	t.check(ZoneTool.after(s, pl, "zone_farms") == "That is open sea. You can't zone there.", ZoneTool.after(s, pl, "zone_farms"))
+	why = c.econ.apply_command(CE.zone_paint(s.tick, at.x, at.y, at.x, at.y, DE.Z_FARM), c)
+	t.check(why == "That is open sea. You can't zone there." and ZoneTool.painted(c).size() == got.size(), "the sim says the same: '%s'" % why)
+	c.econ.zoning._zone[k] = DE.Z_FARM                    # paint of an older save
+	pl = ZoneTool.plan(s, 0, c, [at.x, at.y, 1, 1], DE.Z_NONE)
+	why = c.econ.apply_command(CE.zone_paint(s.tick, at.x, at.y, at.x, at.y, DE.Z_NONE), c)
+	t.check(int(pl.change) == 1 and why == "" and not ZoneTool.painted(c).has(k), "old paint on the sea can be cleared")
+
+## The quick look at a box gives just the tiles WorldGen.is_ocean gives, over the seam and in every part of the world.
+func test_zone_sea_is_the_worlds_sea(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	var seen := [0, 0]
+	var worst := 0
+	for n in 60:
+		var x := n * 347 % Defs.WORLD_W - (20 if n % 7 == 0 else 0)
+		if n % 10 == 0:
+			x = Defs.WORLD_W - 9
+		var y := 170 + n * 991 % (Defs.WORLD_H - 400)
+		var t0 := Time.get_ticks_usec()
+		var got: Dictionary = Zoning.sea_in(s.world, x, y, 21, 19)
+		worst = maxi(worst, Time.get_ticks_usec() - t0)
+		var wrong := 0
+		for i in 21 * 19:
+			var p := Vector2i(x + i % 21, y + i / 21)
+			var is_sea: bool = s.world.gen.is_ocean(p.x, p.y)
+			seen[int(is_sea)] += 1
+			wrong += int(is_sea != got.has(Defs.tkey(p.x, p.y)))
+		t.check(wrong == 0, "box %d at %d, %d: %d wrong" % [n, x, y, wrong])
+	t.check(seen[0] > 1000 and seen[1] > 1000, "sea and land were both looked at (%s)" % [seen])
+	var ms := 0
+	for n in 40:                                          # the biggest box there is, all over the world
+		var t0 := Time.get_ticks_usec()
+		Zoning.sea_in(s.world, n * 511, 200 + n * 230, 64, 64)
+		ms = maxi(ms, Time.get_ticks_usec() - t0)
+	print("ZONE SEA a 64 x 64 box took %d us at most" % ms)
+	t.check(ms < 60000, "the biggest box is quick (%d us)" % ms)
 
 # --- The count label beside a drag ---
 

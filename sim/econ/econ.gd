@@ -584,7 +584,7 @@ func _dispatch(ty: String, c: Dictionary) -> String:
 		"econ_set_jobs":
 			gov.set_jobs(int(c.bldg), int(c.n), _by(c))
 		"econ_zone_paint":
-			zoning.paint(int(c.x), int(c.y), int(c.x2), int(c.y2), int(c.z))
+			return zoning.paint(int(c.x), int(c.y), int(c.x2), int(c.y2), int(c.z))
 		"econ_district_paint":
 			if bool(c.on) and Levels.level_unlocked(host(), "mill", 6) != "":
 				return "Unlock level 6 to paint a tower district."
