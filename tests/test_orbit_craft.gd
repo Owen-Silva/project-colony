@@ -630,6 +630,27 @@ func test_craft_a_ship_lost_over_his_town(t) -> void:
 	u._sync_afar()
 	t.check(u.where(0) == g[1] and F._here(u, 0) == [g[1]], "he is in the town below: %d" % u.where(0))
 
+## The same for one that comes down when it is lost, and for one that waits there for a place. One still on its way: where it left.
+func test_craft_a_ship_lost_as_it_comes_down(t) -> void:
+	for how in ["down", "waits", "on its way"]:
+		var g := R._away()
+		var u = g[0]
+		_full(u, Ships.Kind.FIGHTER)
+		F._do(u, Commands.space_load(0, int(Rig._pad(u.home).id), HERO))
+		t.check(_go(u, int(Rig._pad(u.home).id), g[1]) == "", "%s: up over his other town" % how)
+		var r: Dictionary = u.fleet.rows.back()
+		if how == "down":
+			F._arrive(u, int(r.id))
+			t.check(int(r.ph) == Ships.Ph.ORBIT and u.fleet.choose(int(r.id), Vector2i(5, 5), u.tick) == "" and r.has("down"), "it comes down: %s" % [r])
+		elif how == "waits":
+			r.erase("stay")
+			r.t1 = u.tick
+		t.check(int(r.ph) == Ships.Ph.WAY and int(r.from) == u.HOME and int(r.to) == g[1] and u.bodies.has(g[1]), "%s: %s" % [how, r])
+		t.check(Flights.lose(u, int(r.id)) == "", "%s: lost" % how)
+		u._sync_afar()
+		var there: int = u.HOME if how == "on its way" else g[1]
+		t.check(u.where(0) == there and F._here(u, 0) == [there], "%s: he is in the town it was over: %d, not %d" % [how, there, u.where(0)])
+
 ## Eight full pads and everybody's ships up there, the most there can be. Only a line in the log: the runner decides the time.
 func test_craft_what_going_up_costs(t) -> void:
 	var g := _game()

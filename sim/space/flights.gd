@@ -571,8 +571,8 @@ static func lose(u, id: int) -> String:
 		return Ships.E_NO_SHIP
 	var pid := int(r.pid)
 	var hero: bool = (r.load as Dictionary).has("hero")
-	var to := Manifest.nearest_home(u.gal(), u.bodies, pid,
-		int(r.to if int(r.ph) == Ships.Ph.ORBIT else r.from))
+	var going: bool = int(r.ph) == Ships.Ph.WAY and int(r.t1) > int(u.tick)   # else it is over `to`: in orbit, coming down, waiting for a place
+	var to := Manifest.nearest_home(u.gal(), u.bodies, pid, int(r.from if going else r.to))
 	if to < 0:
 		for body: int in u.planets_of(pid):
 			if to < 0 and u.open_body(body) != null:   # his only town is on a planet asleep

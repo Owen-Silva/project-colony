@@ -10,6 +10,7 @@ CENSUS, SUP, REST = "sim/space/census.gd", "sim/army/supply.gd", "sim/space/rest
 FLIGHTS, ORBIT = "sim/space/flights.gd", "sim/space/orbit.gd"
 J = "test_orbit_joined"
 T = "test_orbit_drops"
+C = "test_orbit_craft"
 # name, [(file, line, old line, how often)], test file, tests
 RULES = [
     ("a button builds its kind", [(SIM, 'cmd.get("on", true), cmd.get("kind", 0))', 'cmd.get("on", true))', 1)], J, ["joined_each_button_builds_its_kind"]),
@@ -89,6 +90,7 @@ RULES = [
     ("a man's record is in the hash", [(DROPS, "return [u] + RECORD.map(func(k: String): return _flat(r.men[u].get(k))))]", "return [u])]", 1)], T, ["hash_holds_the_whole_record"]),
     ("a ship takes no more than it has room for", [(DROPS, "return out.slice(0, maxi(0, room))", "return out", 1)], T, ["pick_up_loses_nobody"]),
     ("the corners of the landing ground count", [(DROPS, "Defs.tile_dist(Vector2i(int(sim.army.x[u]) / AD.SUB, int(sim.army.y[u]) / AD.SUB), Vector2i(x, y)) <= LIFT_NEAR", "Vector2i(Defs.wrap_dx(int(sim.army.x[u]) / AD.SUB, x), int(sim.army.y[u]) / AD.SUB - y).length_squared() <= LIFT_NEAR * LIFT_NEAR", 1)], T, ["pick_up_loses_nobody"]),
+    ("lost on its way down: back where it left", [(FLIGHTS, "pid, int(r.from if going else r.to))", "pid, int(r.to if int(r.ph) == Ships.Ph.ORBIT else r.from))", 1)], C, ["craft_a_ship_lost_as_it_comes_down"]),
 ]
 
 
