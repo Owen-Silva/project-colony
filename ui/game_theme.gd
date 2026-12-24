@@ -107,11 +107,12 @@ static func set_min(c: Control, art: Vector2) -> void:
 	c.set_meta(&"gt_min", art)
 	c.custom_minimum_size = art * ui_scale
 
-## Box separation in ART px (GridContainer: both h_ and v_separation).
-static func set_indent(c: MarginContainer, art: int) -> void:
+## Left margin of a MarginContainer in ART px.
+static func set_indent(c: Control, art: int) -> void:
 	c.set_meta(&"gt_indent", art)
 	c.add_theme_constant_override(&"margin_left", art * ui_scale)
 
+## Box separation in ART px (GridContainer: both h_ and v_separation).
 static func set_sep(c: Control, art: int) -> void:
 	c.set_meta(&"gt_sep", art)
 	_sep(c, art * ui_scale)
