@@ -537,7 +537,12 @@ func _pad_panel(t, m, _s, pad: int) -> void:
 	for i in 40:
 		m.uni.step()                      # the pad knows it has no power and no workers
 	var hc = m.hud_colony
-	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540)]:
+	var sizes: Array[Vector2i] = [Vector2i(960, 540)]
+	for i in 9:
+		sizes.append(Vector2i(1280, 720 + 40 * i))
+	var tight := 0                        # windows where the panel fits on the screen, but only over the pack bar
+	var seen: Array = []
+	for vp in sizes:
 		(m.get_viewport() as SubViewport).size = vp
 		_look(m)
 		var panel: Rect2 = hc.panel.get_global_rect()
@@ -551,8 +556,16 @@ func _pad_panel(t, m, _s, pad: int) -> void:
 			t.check(whole > pack.position.y and panel.end.x > pack.position.x and panel.position.x < pack.end.x, "setup: all of it would reach the pack bar %s: down to %d: '%s'" % [pack, int(whole), hc._info.text])
 		t.check(hc._mid_box.size.y >= full - 0.5 or (hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
 			and hc._mid_box.get_v_scroll_bar().max_value >= full - 0.5), "%s: the middle %s scrolls to its last line (%d)" % [vp, hc._mid_box.size, int(full)])
+		# As short as it gets with only its details scrolled, as ui/colony_hud.gd _fit_info() counts it.
+		var low: float = panel.position.y + hc.panel.get_combined_minimum_size().y - hc._mid_box.get_combined_minimum_size().y + full \
+			- hc._info_box.get_combined_minimum_size().y + minf(hc._info.get_combined_minimum_size().y, GameTheme.px(hc.INFO_MIN))
+		var gap := GameTheme.px(2)
+		seen.append([vp, int(low), int(pack.position.y)])
+		if low > pack.position.y and low <= vp.y - gap and panel.position.x < pack.end.x:
+			tight += 1
 		_look(m)
 		t.check(hc.panel.get_global_rect() == panel, "%s: it stays where it is: %s, then %s" % [vp, panel, hc.panel.get_global_rect()])
+	t.check(tight > 0, "setup: a window where only the middle part's scrolling keeps it off the pack bar: %s" % [seen])
 
 ## Main hands the panel to the strip.
 func scene_test_space_strip_knows_the_panel(t) -> void:
