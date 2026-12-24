@@ -2490,6 +2490,8 @@ func cit_home_beds(bid: int) -> int:
 	return int(Levels.row(b).get("beds", 0)) if b != null and b.done else 0
 
 ## [beds in all finished public buildings, [[id, beds] ...] of the public homes among them, lowest id first].
+## Cross-fix a2: a company's or the state economy's home is not public, no family is given it. Its beds still count:
+## people without a home sleep in them.
 func cit_public_homes() -> Array:
 	var beds := 0
 	var out: Array = []
@@ -2500,7 +2502,7 @@ func cit_public_homes() -> Array:
 			var n: int = int(Levels.row(b).get("beds", 0))
 			if n > 0:
 				beds += n
-				if DC.is_home(b.kind):
+				if DC.is_home(b.kind) and not b.has("eo"):   # cross-fix a2
 					out.append([int(b.id), n])
 					up = up and int(b.id) > last
 					last = int(b.id)

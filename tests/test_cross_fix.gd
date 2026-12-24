@@ -76,3 +76,20 @@ func test_cross_no_crew_for_a_quarry_without_rock(t) -> void:
 		t.check(c.cit_host.posts == {id: 1} and int(b.workers) == 0, "dry %d: the job waits: %s" % [v, c.cit_host.posts])
 	b["dry"] = 0
 	t.check(c.cit_host._take_post(w[1]) and int(w[1].b) == id, "rock again: the job is taken")
+
+# --- homes and idle people ---
+
+func test_cross_a_company_home_is_not_public(t) -> void:
+	var w: Array = load("res://tests/test_cit_home_growth.gd").new()._real()
+	var c = w[0].colony
+	var bid: int = w[2]
+	c.cit._set_owner(bid, 0)
+	var b = c.building(bid)
+	var ids := func(): return c.cit_host.cit_public_homes()[1].map(func(r): return int(r[0]))
+	b.erase("eo")
+	var beds: int = c.cit_host.cit_public_homes()[0]
+	t.check(ids.call().has(bid), "a plain public home is on the list: %s" % [ids.call()])
+	for eo in [5, 0]:
+		b["eo"] = eo
+		t.check(not ids.call().has(bid), "one of account %d is not: %s" % [eo, ids.call()])
+		t.check(int(c.cit_host.cit_public_homes()[0]) == beds, "its beds still count")
