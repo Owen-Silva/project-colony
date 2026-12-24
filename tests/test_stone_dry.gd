@@ -239,6 +239,75 @@ func test_outpost_price_in_a_rich_town_and_a_sandbox(t) -> void:
 	c.sandbox = true
 	t.check(c.outpost_cost() == Defs.bdef("outpost").cost, "a sandbox: the usual price")
 
+## At 0 stone nobody may get stone out of an outpost he paid in logs: a cancelled site gives the logs back, and every
+## place that asks what the site still needs (carriers, families, the town's shopping list) asks for logs only.
+func test_outpost_in_logs_cancelled_gives_the_logs_back(t) -> void:
+	for cit in [false, true]:
+		var tag := "citizens %s" % cit
+		var d := _dry_town(t, 0, cit)
+		var s = d.s
+		var c = d.c
+		TW._set_town(c, R.LOGS, 200)
+		TW._set_town(c, R.STONE, 40)
+		var p := _op_site(s)
+		t.check(p.x != -1, "%s: a site for an outpost" % tag)
+		_steps(s, HOUR + 60)
+		TW._set_town(c, R.LOGS, 90)
+		TW._set_town(c, R.STONE, 0)
+		var id: int = c.place("outpost", p.x, p.y)
+		var b = c.building(id)
+		t.check(b != null and int(Defs.cost_of(b)[R.LOGS]) == 80, "%s: started in logs" % tag)
+		b.delivered[R.LOGS] = 50                      # what carriers brought so far
+		TW._set_town(c, R.LOGS, 40)
+		if cit:
+			var nr: Array = c.cit_host.cit_building(id).need_res
+			t.check(int(nr[R.LOGS]) == 30 and int(nr[R.STONE]) == 0, "%s: the site asks for 30 logs and no stone: %d, %d" % [tag, int(nr[R.LOGS]), int(nr[R.STONE])])
+		t.check(not c._supplied(b), "%s: not all there yet" % tag)
+		var s2 = Sim.new()
+		s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+		var b2 = s2.colony.building(id)
+		t.check(Defs.cost_of(b2) == Defs.cost_of(b), "%s: loaded, the half-built site keeps its price: %s" % [tag, Defs.cost_of(b2)])
+		t.check(s2.state_hash() == s.state_hash(), "%s: the same hash after loading" % tag)
+		for w in [s, s2]:
+			var wc = w.colony
+			t.check(wc.cancel(id), "%s: cancelled" % tag)
+			t.check(wc.building(id) == null, "%s: the site is gone" % tag)
+			t.check(int(wc.stock[R.LOGS]) == 90, "%s: all 90 logs are back: %d" % [tag, int(wc.stock[R.LOGS])])
+			t.check(int(wc.stock[R.STONE]) == 0, "%s: and still no stone: %d" % [tag, int(wc.stock[R.STONE])])
+		t.check(s2.state_hash() == s.state_hash(), "%s: and the same hash after cancelling" % tag)
+
+func test_outpost_in_logs_is_finished_with_logs_alone(t) -> void:
+	var d := _dry_town(t, 0)
+	var c = d.c
+	TW._set_town(c, R.LOGS, 200)
+	TW._set_town(c, R.STONE, 40)
+	var p := _op_site(d.s)
+	_steps(d.s, HOUR + 60)
+	TW._set_town(c, R.LOGS, 200)
+	TW._set_town(c, R.STONE, 0)
+	var b = c.building(c.place("outpost", p.x, p.y))
+	b.delivered[R.LOGS] = 79
+	t.check(not c._supplied(b), "79 logs are not enough")
+	b.delivered[R.LOGS] = 80
+	t.check(c._supplied(b), "80 logs are")
+
+## The kept list of quarries is the town's quarries, whatever is built or taken down.
+func test_kept_quarries_are_the_towns_quarries(t) -> void:
+	var d := _dry_town(t, 60)
+	var c = d.c
+	var ids := func(l: Array) -> Array: return l.map(func(b): return int(b.id))
+	t.check(ids.call(c._quarries()) == [int(d.q)], "one: %s" % [ids.call(c._quarries())])
+	var p: Vector2i = c.quarry_place(c.home, Defs.COLONY_RADIUS)
+	TW._set_town(c, R.LOGS, 200)
+	TW._set_town(c, R.STONE, 200)
+	var id: int = c.place("quarry", p.x, p.y)
+	t.check(ids.call(c._quarries()) == [int(d.q), id], "two: %s" % [ids.call(c._quarries())])
+	t.check(c.deconstruct(int(d.q)) == "", "the old one comes down")
+	t.check(ids.call(c._quarries()) == [id], "one again: %s" % [ids.call(c._quarries())])
+	var s2 = Sim.new()
+	s2.from_dict(JSON.parse_string(JSON.stringify(d.s.to_dict())))
+	t.check(ids.call(s2.colony._quarries()) == [id], "and after loading: %s" % [ids.call(s2.colony._quarries())])
+
 # --- Save and load ---
 
 func test_note_is_saved_and_a_loaded_town_goes_on_the_same(t) -> void:
