@@ -218,6 +218,7 @@ static func keeps(u, r: Dictionary) -> bool:
 # --- What the ship does now --------------------------------------------------------------------------------------------
 
 ## [line for the player, GO / CALM / STUCK, goods to load]. Read only: the screen shows what the ship itself goes by.
+## A fourth entry: stuck, but its planet sleeps and the books say it could go, so it calls it.
 static func state(u, r: Dictionary) -> Array:
 	if not r.has("route"):
 		return ["", CALM, []]
@@ -301,7 +302,12 @@ static func _down(u, r: Dictionary) -> Array:
 	if _flights().cap_error(u, pid, there if home else here, false) != "":
 		return _stuck("too many planets are busy")
 	if s == null:
-		return ["Loading" if u.tick >= int(rt.nx) or int(u.naps[here].wake) >= 0 else "Looks again in a day", GO, []]
+		if int(rt.w) == 0:
+			return ["Loading" if u.tick >= int(rt.nx) or int(u.naps[here].wake) >= 0 else "Looks again in a day", GO, []]
+		# Enough by the books, but it is stuck: only the real stores can end that, so it calls its planet and counts on.
+		if u.tick >= int(rt.nx) or int(u.naps[here].wake) >= 0:
+			return _stuck("it looks at the goods there") + [true]
+		return _stuck("%s, it looks again in a day" % ("not enough goods" if int(r.get("fuel", 0)) != 0 else "goods or fuel are missing")) + [true]
 	return ["Loading", GO, g[1]]
 
 ## Why the rocket on this pad can't fly yet, [] = it can.
@@ -364,7 +370,7 @@ static func step(u, r: Dictionary) -> void:
 	var st := state(u, r)
 	_note(u, r, st)
 	if s == null:
-		if st[1] == GO or not r.load.is_empty():
+		if st[1] == GO or st.size() > 3 or not r.load.is_empty():
 			_call(u, r, here)
 		return
 	if st[1] != GO:

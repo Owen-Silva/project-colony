@@ -893,6 +893,64 @@ func test_routes_full_storage_on_a_planet_asleep(t) -> void:
 	RestTest._steps(u, Routes.STEP + Routes.CALL + 2)
 	t.check(u.bodies.has(to), "a day later it is: %s" % _line(u, id))
 
+## The books of a planet asleep count goods that are spoken for: they never end the time a ship is stuck, so its player hears
+## of it after a day, and it still looks at the real stores once a day.
+func test_routes_goods_short_on_a_planet_asleep(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]], [[R.STONE, 9, 0]])))
+	var id: int = u.fleet.rows[0].id
+	var r: Dictionary = u.fleet.ship(id)
+	_look(u, id)
+	_spoken_for(u, to)
+	_land(u, id)
+	_look(u, id)
+	var since: int = r.route.w
+	t.check(int(r.from) == to and r.load.is_empty() and since > 0 and _line(u, id) == "Waiting: not enough stone", "200 there, none free: %s, %s" % [_line(u, id), r])
+	var calls := []
+	var told := []
+	var lines := {}
+	for i in 2 * Defs.DAY_TICKS:
+		if int(r.ph) != Ships.Ph.LOADING or (calls.size() == 2 and u.bodies.has(to)):
+			break
+		_spoken_for(u, to)
+		var was := [int(r.route.nx), int(r.route.told)]
+		u.step()
+		if int(r.route.nx) != was[0]:
+			calls.append(u.tick)
+		if int(r.route.told) != was[1]:
+			told.append(u.tick)
+			t.check(_said(u, "Ship %d has been waiting for a day: not enough goods, it looks again in a day" % id) == 1, "in the news: %s" % _line(u, id))
+		var line := _line(u, id)
+		if not lines.has(line) and line.contains("again"):
+			var fuel = r.fuel
+			r.fuel = 0
+			t.check(_line(u, id) == "Waiting: goods or fuel are missing, it looks again in a day", "without fuel of its own: %s" % _line(u, id))
+			r.fuel = fuel
+		lines[line] = true
+	t.check(calls.size() == 2 and calls[1] - calls[0] >= Defs.DAY_TICKS and calls[1] - calls[0] <= Defs.DAY_TICKS + Routes.STEP, "it calls its planet once a day: %s" % [calls])
+	t.check(told.size() == 1 and told[0] - since >= Defs.DAY_TICKS and told[0] - since <= Defs.DAY_TICKS + Routes.STEP, "one line, after a day: stuck since %d, told %s" % [since, told])
+	t.check(int(r.route.w) == since, "stuck all that time: %s" % [r.route])
+	var said := lines.keys()
+	said.sort()
+	t.check(said == ["Waiting: it looks at the goods there", "Waiting: not enough goods, it looks again in a day", "Waiting: not enough stone"], "never as if all were well: %s" % [said])
+	if not u.bodies.has(to):
+		return
+	# Now they are really free.
+	_spoken_for(u, to)
+	u.bodies[to].player(0).colony.stock_reserved[R.STONE] = 0
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.WAY and r.load.goods == [[R.STONE, 9]] and int(r.route.w) == 0, "off with them: %s, %s" % [_line(u, id), r])
+
+## Planet `id` has 200 stone, and every one of them is spoken for.
+static func _spoken_for(u, id: int) -> void:
+	if u.bodies.has(id):
+		var c = u.bodies[id].player(0).colony
+		c.stock[R.STONE] = 200
+		c.stock_reserved[R.STONE] = 200
+
 static func _fill(u, id: int) -> void:
 	while u.bodies[id].player(0).colony.deposit_goods(R.STONE, 50) > 0:
 		pass
