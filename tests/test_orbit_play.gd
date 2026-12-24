@@ -91,12 +91,14 @@ func _world() -> Array:
 	var c = home.player(0).colony
 	Rig._pad(home).erase("rk")
 	SS._grow(home, 0, 30)
-	c.set_workers(int(g[1]), 6)
-	var second := _site(home, 0, 6)
+	var second := _site(home, 0, 0)
 	_parts(c, [FIGHTER, TRANSPORT], 20)
 	c.stock[Defs.Res.BREAD] = 2000
 	var sq := SS._squad(home, 0, 1, MEN, -1, [0, 1])
 	t.check(sq >= 0, "a squad of %d stands in the town" % MEN)
+	for id: int in [int(g[1]), second]:          # only now: the squad is made of the first people of the town
+		c.set_workers(id, 6)
+		t.check(int(c.building(id).workers) == 6, "six work at pad %d: %d" % [id, int(c.building(id).workers)])
 	# Sam founds a town on the other planet, by the orders too.
 	var sam = home.player(1).colony
 	SS._grow(home, 1, 6)
@@ -136,8 +138,17 @@ func _order(body: int, cmd: Dictionary, what: String) -> void:
 func _wait(what: String, ticks: int, until: Callable) -> bool:
 	var from: int = _u().tick
 	var ok: bool = n.run(ticks, func(w): return until.call(w) or w.tick >= from + ticks) and until.call(_u())
-	t.check(ok, "%s: after %d ticks" % [what, _u().tick - from])
+	t.check(ok, "%s: after %d ticks%s" % [what, _u().tick - from, "" if ok else _pads_say()])
 	return ok
+
+## What the pads of player 0 wait for, for the words of a failed check.
+func _pads_say() -> String:
+	var c = _u().home.player(0).colony
+	var said := ""
+	for b in c.buildings:
+		if b.kind == Pad.KIND:
+			said += "; pad %d: %s, %d workers, '%s'" % [int(b.id), b.get("rk"), int(b.workers), Pad.why_in(c, b)]
+	return said
 
 ## Save and load, and a friend who joins, now.
 func _phase(what: String, turns := 40) -> void:
