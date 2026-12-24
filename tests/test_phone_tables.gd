@@ -72,10 +72,12 @@ func scene_test_pt_players_panel_stays_on_the_screen(t) -> void:
 			var bar: Control = p.page_scroll.get_v_scroll_bar() if p.page_scroll != null else null
 			if bar != null and bar.is_visible_in_tree():
 				barred += 1
+				# the list puts its bar in place a frame later: measured from the list's right edge, less the bar's width
+				var edge: float = p.page_scroll.get_global_rect().end.x - bar.get_combined_minimum_size().x
 				for b: Button in p._page.find_children("*", "Button", true, false):
-					if b.is_visible_in_tree() and b.get_global_rect().end.x > bar.get_global_rect().position.x - GameTheme.px(1) + 0.5:
+					if b.is_visible_in_tree() and b.get_global_rect().end.x > edge - GameTheme.px(1) + 0.5:
 						touch.append("%s %s" % [b.text, b.get_global_rect()])
-				_none(t, touch, "%s: the buttons keep off the scroll bar %s" % [what, bar.get_global_rect()])
+				_none(t, touch, "%s: the buttons keep off the scroll bar, which begins at %.0f" % [what, edge])
 			var lost: Array = []
 			for key in p.buttons:
 				var b: Button = p.buttons[key]

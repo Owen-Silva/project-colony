@@ -378,22 +378,27 @@ func _check_no_bids_notes(t, pg, tag: String) -> void:
 func scene_test_econ_ui_stands_above_the_menu_bar(t) -> void:
 	var old := GameTheme.ui_scale
 	var Bar = load("res://ui/menu_bar.gd")
+	var n3 = load("res://tests/test_nits_3.gd").new()
 	for vp: Vector2 in [Vector2(1280, 720), Vector2(1366, 768), Vector2(1920, 1080), Vector2(2560, 1440)]:
 		var pair := _phone_screen(t, vp, "big")
 		var s = pair[1]
+		for scaler in s.find_children("ThemeScaler", "", true, false):
+			scaler._check()          # the game does this in the window's first frame: it puts the panel's top in place
 		s.open(null)
 		for sc in ["early", "boom", "crash", "big", "nobids"]:
 			s.use_fake(_no_bids_fake() if sc == "nobids" else Fake.make(sc))
 			for id in s.pages:
 				s.show_page(id)
 				_settle(s)
+				n3._lay(s.root)      # and the parts outside a container take their new size, as in a frame
 				var pg = s.pages[id]
 				var tag := "%s %s/%s" % [vp, sc, id]
 				var end: float = s.panel.get_global_rect().end.y
 				var room: float = vp.y - Bar.reserve_px(vp)
 				if pg.over() > 0 or sc == "big":
 					print("ECONLOW %s: %d art px lower, %d over" % [tag, pg.short, pg.over()])
-				t.check(end <= room + 0.5, "%s: the window ends at %.0f, the bar begins at %.0f" % [tag, end, room])
+				t.check(end <= room + 0.5, "%s: the window ends at %.0f, the bar begins at %.0f (window %s in %s, as tall as %s)" % [tag, end, room,
+					s.panel.get_global_rect(), s.center.get_global_rect(), n3._why(s.panel, 1)])
 				t.check((pg.short == 0) == (vp.x == 1366.0), "%s: %d art px short" % [tag, pg.short])
 				t.check(pg.over() == 0 or s.stack_scroll.get_v_scroll_bar().visible, "%s: %d art px too tall and no way to scroll" % [tag, pg.over()])
 		GameTheme.ui_scale = old

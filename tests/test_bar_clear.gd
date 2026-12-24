@@ -224,9 +224,10 @@ func _all_in_reach(t, m, e, what: String) -> void:
 		if not c.is_visible_in_tree() or not (c is Button or c.name.contains("Chart")) or c.size.y < 1.0:
 			continue
 		var p: Node = c.get_parent()
-		while p != e.panel and not p is ScrollContainer:
+		# in the phone layout (1024x768 has it too) the lists in a page stand still and the whole page scrolls
+		while p != e.panel and not (p is ScrollContainer and p.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED):
 			p = p.get_parent()
-		if p is ScrollContainer and p.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
+		if p is ScrollContainer:
 			last[p] = c
 		else:
 			t.check(e.panel.get_global_rect().encloses(c.get_global_rect()), "%s: %s %s leaves the window %s" % [what, c.name, c.get_global_rect(), e.panel.get_global_rect()])

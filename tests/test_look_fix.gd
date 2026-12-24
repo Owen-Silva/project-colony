@@ -273,6 +273,7 @@ func scene_test_g5_phone_levers_show_whole_buttons(t) -> void:
 	var top: int = int(s.page_scroll.get_v_scroll_bar().max_value - s.page_scroll.size.y)
 	var cut := 0
 	var hid := 0
+	var part := 0
 	var seen := 0
 	for y in range(0, maxi(top, 0) + 1, 9):
 		s.page_scroll.scroll_vertical = y
@@ -288,13 +289,15 @@ func scene_test_g5_phone_levers_show_whole_buttons(t) -> void:
 				t.check(_drawn_alpha(b) > 0.0, "scrolled %d: %s fits and shows" % [y, b.name])
 			elif r.position.y >= view.position.y:       # the bottom edge cuts it: it shows as far as it goes (lane edge-032)
 				t.check(_drawn_alpha(b) > 0.0, "scrolled %d: %s shows partly at the bottom" % [y, b.name])
+				part += 1
 			elif _drawn_alpha(b) > 0.0:
 				cut += 1
 				print("SAY g5 cut: scrolled %d: %s %s in %s" % [y, b.name, r, s.page_scroll.get_global_rect()])
 			else:
 				hid += 1
-	print("SAY g5 phone levers: scroll 0..%d, %d seen, %d cut, %d waiting" % [top, seen, cut, hid])
-	t.check(seen > 0 and hid > 0, "buttons were seen, and some had to wait (%d, %d)" % [seen, hid])
+	print("SAY g5 phone levers: scroll 0..%d, %d seen, %d cut, %d waiting, %d partly" % [top, seen, cut, hid, part])
+	# they stand at the end of the page: only its bottom edge cuts them, and there none waits any more (lane edge-032)
+	t.check(seen > 0 and part > 0, "buttons were seen, and some showed partly at the bottom (%d, %d)" % [seen, part])
 	t.check(cut == 0, "no goods button is cut at the page's edge (%d were)" % cut)
 	both[0].queue_free()
 	GameTheme.ui_scale = keep
