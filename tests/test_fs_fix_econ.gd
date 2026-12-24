@@ -110,6 +110,36 @@ func test_fsfix_public_build_buys_stone_on_offer(t) -> void:
 		int(b.delivered[stone]) if not b.done else int(cost[stone]), int(cost[stone])])
 	print("FSFIX R7 %s built=%s after %d steps" % [KIND, b.done, steps])
 
+## Lane v031-join: a day has 24 office hours and there are 27 goods. Glass, electronics and alloy (24 to 26) had no
+## hour, so a town below its reserve of them never bought any, whatever was on offer.
+func test_fsfix_state_office_buys_the_goods_above_24(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var e = c.econ
+	if e == null or not e.chartered() or e.cit_hand.is_empty():
+		t.check(false, "the citizens town signs its charter")
+		return
+	for r in Defs.RES_COUNT:                     # the sandbox store is over full: 20 of each good leave room
+		c.stock_take(r, int(c.stock[r]) - 20)
+	var late := [Defs.res_index("glass"), Defs.res_index("electronics"), Defs.res_index("alloy")]
+	t.check(late == [24, 25, 26] and Defs.RES_COUNT == 27, "setup: the goods above the hours of a day: %s of %d" % [late, Defs.RES_COUNT])
+	var m = e.market
+	var offer := {}
+	for r: int in late:
+		c.stock_take(r, int(c.stock[r]))
+		m.withdraw(DE.ACC_GOV, DE.good_of_res(r), 1000000)
+		e.gov.set_reserve(r, 8)
+		m.supply_add(DE.ACC_FOREIGN, DE.good_of_res(r), 50)
+		offer[r] = int(m.supply(DE.good_of_res(r)))
+	t.check(int(c.econ_room(late[0])) >= 24, "setup: room in the store: %d" % int(c.econ_room(late[0])))
+	for _h in DE.HOURS_PER_DAY * 2 + 1:          # one day to ask, the next to fetch
+		e.gov.arrears_on = 0                     # a state that pays its bills
+		e.hour(s)
+	for r: int in late:
+		var got: int = int(c.econ_stock(r))
+		t.check(got > 0 and int(m.supply(DE.good_of_res(r))) < int(offer[r]), "below its reserve of 8 the town bought %s that was on offer: %d (on offer %d, then %d; treasury %d)" % [
+			Defs.RES_IDS[r], got, int(offer[r]), int(m.supply(DE.good_of_res(r))), int(e.ledger.bal(DE.ACC_GOV))])
+
 ## #4 + #5: a firm's building in the signed town reads its firm's state (not "target reached"), and auto-assign leaves
 ## its head count to the firm sync.
 func test_fsfix_firm_building_status_and_autoassign(t) -> void:
