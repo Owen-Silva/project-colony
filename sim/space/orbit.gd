@@ -607,8 +607,15 @@ static func _why_ship(u, pid: int, id: int, kind := -1) -> String:
 		return E_LEAVING
 	return E_FALLING if _falling(u, id) else ""
 
-static func _why_go(u, pid: int, cmd: Dictionary) -> String:
+## Is it an order up from the ground: from a pad, or with a ship of his that stands on one?
+static func _grounded(u, pid: int, cmd: Dictionary) -> bool:
 	if cmd.has("pad"):
+		return true
+	var r: Dictionary = u.fleet.ship(int(cmd.ship))
+	return not r.is_empty() and int(r.pid) == pid and int(r.ph) == Ships.Ph.LOADING
+
+static func _why_go(u, pid: int, cmd: Dictionary) -> String:
+	if _grounded(u, pid, cmd):
 		return String(_ask(Flights, "up_error", [u, pid, cmd])) if _knows(Flights, "up_error") else E_LATER
 	var no := _why_ship(u, pid, int(cmd.ship))
 	if no != "":
@@ -813,10 +820,10 @@ static func _add(list: Array, e: Dictionary, by_keys: Array) -> void:
 	list.insert(i, e)
 
 static func _go(u, pid: int, cmd: Dictionary) -> void:
-	if cmd.has("pad"):
+	if _grounded(u, pid, cmd):
 		var left := String(_ask(Flights, "up", [u, pid, cmd]))
 		if left != "":
-			Flights.tell(u, pid, u.body_of(cmd), left)
+			Flights.tell(u, pid, u.body_of(cmd) if cmd.has("pad") else -1, left)
 		return
 	var r: Dictionary = u.fleet.ship(int(cmd.ship))
 	var pulled := [_job(r)] if int(r.kind) == Ships.Kind.FIGHTER else []
