@@ -80,6 +80,12 @@ func _run() -> void:
 			lp.press_badge()
 		await qa.wait(0.8)
 		print("FS card L%d: %s | %s" % [lv, lp.head.text, lp.info.text.replace("\n", " | ")])
+		var sc: Node = lp.info
+		while sc != null and not sc is ScrollContainer:
+			sc = sc.get_parent()
+		if sc != null:   # the level's lines at the top of the window
+			sc.scroll_vertical += int(lp.head.get_global_rect().position.y - sc.get_global_rect().position.y)
+		await qa.wait(0.4)
 		await qa.shot("card_L%d_%d" % [lv, size.x])
 		lp.press_badge()
 	print("FS DONE %dx%d shots=%d" % [size.x, size.y, qa.shots.size()])
