@@ -337,6 +337,29 @@ func test_routes_broken_orders(t) -> void:
 	F._do(u, Commands.space_route(0, id, 0, fine))
 	t.check(not u.fleet.ship(id).has("route"), "nobody may be aboard")
 
+## Each refusal says its own reason: the screen shows these words, and one check hides behind the next.
+func test_routes_a_refusal_says_why(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var pad: int = g[1]
+	var c = u.home.player(0).colony
+	var other: Dictionary = c.building(pad).duplicate(true)      # a second launch pad of his, without a rocket
+	other.id = c.next_id
+	other.erase("rk")
+	c.next_id += 1
+	c.buildings.append(other)
+	c._by_id[other.id] = other
+	var logs := [[R.LOGS, 40, 0]]
+	for row: Array in [
+			[pad, _rt(99999, logs), Routes.E_HOME_PAD],
+			[pad, _rt(pad, logs, [], 0, 1, 99999), Routes.E_AWAY_PAD],
+			[pad, _rt(int(other.id), logs), Routes.E_OTHER_PAD],
+			[int(other.id), _rt(int(other.id), logs), Routes.E_NO_ROCKET],
+			[pad, _rt(pad, logs, [], 31), Routes.E_BAD]]:
+		u.home.events.clear()
+		F._do(u, Commands.space_route(0, 0, row[0], row[1]))
+		t.check(u.fleet.rows.is_empty() and _said(u, row[2]) == 1, "\"%s\": %s, %s" % [row[2], u.fleet.rows, u.home.events])
+
 func test_routes_need_a_town_there(t) -> void:
 	var g := F._game()
 	F._do(g[0], Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
@@ -865,6 +888,35 @@ func test_routes_a_planet_that_never_wakes(t) -> void:
 	_look(u, id, 4)
 	t.check(int(r.ph) == Ships.Ph.WAY and _line(u, id) == "Waiting: nothing can land there", "it waits above: %s" % _line(u, id))
 	t.check(r.load.goods == [[R.LOGS, 40]], "with its goods: %s" % [r.load])
+
+## Only so many planets may be awake at once: a ship that would wake one more stays where it is and says so.
+func test_routes_too_many_planets(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 40
+	RestTest._steps(u, Rest.LOOK)
+	t.check(u.asleep(to), "it sleeps")
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	var r: Dictionary = u.fleet.ship(id)
+	for i in u.AWAY_PER_WORLD:
+		u.fleet.launch(u.fleet.add(1, 0, 0, u.tick), 5000 + i, u.tick, u.tick + 100 * Defs.DAY_TICKS)
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.LOADING and _line(u, id) == "Waiting: too many planets are busy", "it stays at home: %s" % _line(u, id))
+	# The same for one that stands there with goods aboard.
+	var home := [r.from, r.pad, r.load]
+	r.from = to
+	r.pad = -id
+	r.load = {"goods": [[R.LOGS, 40]]}
+	t.check(_line(u, id) == "Waiting: too many planets are busy", "it can't unload: %s" % _line(u, id))
+	u.fleet.rows = [r]
+	t.check(_line(u, id) == "Unloading", "it can now: %s" % _line(u, id))
+	r.from = home[0]
+	r.pad = home[1]
+	r.load = home[2]
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.WAY, "off: %s" % _line(u, id))
 
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
 
