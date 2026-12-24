@@ -549,6 +549,86 @@ func scene_test_desk_player_pages_fit_a_phone(t) -> void:
 		_gone(vp, keep)
 	GameTheme.ui_scale = keep
 
+## Lane kept-fix: a player's thread opens at its newest entry on a phone too, follows new ones while its end is in view,
+## and stands still while the player reads further up.
+func scene_test_desk_thread_jumps_to_its_newest_on_a_phone(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for size: Vector2i in [Vector2i(393, 852), Vector2i(320, 568), Vector2i(1280, 720)]:
+		TDS.Contract.unbind_net()
+		TDS.Contract.me_override = -1
+		var s = TD._stocked(t, 751)
+		if s == null:
+			return
+		for i in 14:
+			_mail(s, i)
+		var vp := SubViewport.new()
+		vp.size = size
+		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		t.root.add_child(vp)
+		GameTheme.ui_scale = GameTheme.scale_for(size)
+		var at := At.new()
+		at.root = vp
+		var c = TDS._client(at, s, 0)
+		_scaled(vp)
+		c.ui.open_deals(1)
+		_see(c)
+		_see(c)
+		var phone: bool = size.x < 400
+		var page: ScrollContainer = c.desk.phone.scroll if phone else c.desk.thread_sc
+		t.check(c.desk.phone.on == phone and c.desk.view.shown.size() == 14, "%s: 14 letters (%d), phone page %s" % [size, c.desk.view.shown.size(), c.desk.phone.on])
+		t.check(page.get_v_scroll_bar().max_value > page.size.y * 1.5, "%s: the thread is longer than the page (%d in %d)" % [size, page.get_v_scroll_bar().max_value, page.size.y])
+		t.check(_newest_in(c, page), "%s: opens at the newest: %s" % [size, _where(c, page)])
+		_mail(s, 14)
+		_see(c)
+		_see(c)
+		t.check(c.desk.view.shown.size() == 15 and _newest_in(c, page), "%s: a new letter is followed: %s" % [size, _where(c, page)])
+		# further up: a new letter moves nothing
+		var up := page.scroll_vertical - int(page.size.y / 2.0)
+		page.scroll_vertical = up
+		_see(c)
+		t.check(page.scroll_vertical == up and not _newest_in(c, page), "%s: scrolled up to %d (%s)" % [size, up, _where(c, page)])
+		_mail(s, 15)
+		_see(c)
+		_see(c)
+		t.check(c.desk.view.shown.size() == 16 and page.scroll_vertical == up, "%s: reading further up, the page stays at %d: %d" % [size, up, page.scroll_vertical])
+		# and another look at the player starts at the newest again
+		c.desk.select(1)
+		_see(c)
+		_see(c)
+		t.check(_newest_in(c, page), "%s: chosen again: %s" % [size, _where(c, page)])
+		if phone:
+			# below the thread (its buttons): a new letter does not pull the page up
+			page.scroll_vertical = 1 << 24
+			_see(c)
+			var low := page.scroll_vertical
+			_mail(s, 16)
+			_see(c)
+			_see(c)
+			t.check(page.scroll_vertical >= low and _newest_in(c, page), "%s: from the buttons under it: %d, was %d (%s)" % [size, page.scroll_vertical, low, _where(c, page)])
+			TDS._press(t, c, "OfferDeal")
+			_see(c)
+			_see(c)
+			var f: Rect2 = c.desk.form.box.get_global_rect()
+			t.check(c.desk.form.is_open() and (absf(f.position.y - page.global_position.y) <= 1.0 or f.end.y <= page.get_global_rect().end.y + 1.0),
+				"%s: the deal form still opens from its top (%s in %s)" % [size, f, page.get_global_rect()])
+		c.ui.detach()
+		_gone(vp, keep)
+	GameTheme.ui_scale = keep
+
+## Letter number i from player 1 to player 0, delivered.
+static func _mail(s, i: int) -> void:
+	TD._do(s, 1, TD.Commands.letter(s.tick, 0, "Letter number %d" % i, "", 0, TD.TL._route_for(s, 1, 0)))
+	TD._walk_all(s)
+
+## The last entry of the thread stands inside the page, whole.
+static func _newest_in(c, page: ScrollContainer) -> bool:
+	var r: Rect2 = c.desk.view.list.get_child(-1).get_global_rect()
+	var p := page.get_global_rect()
+	return r.size.y > 0.0 and r.position.y >= p.position.y - 1.0 and r.end.y <= p.end.y + 1.0
+
+static func _where(c, page: ScrollContainer) -> String:
+	return "entry %s, page %s, at %d" % [c.desk.view.list.get_child(-1).get_global_rect(), page.get_global_rect(), page.scroll_vertical]
+
 ## Row 20's game hours made the trip line longer than "about 4 min": the card, and with it the desk, grew over the minimap.
 func scene_test_r20_a_long_trip_keeps_the_desk_its_width(t) -> void:
 	var keep: int = GameTheme.ui_scale
