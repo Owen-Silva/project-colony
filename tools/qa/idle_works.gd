@@ -886,8 +886,8 @@ class Look extends RefCounted:
 		if not kinds.has(b.kind):
 			if b.kind == "coal_generator":
 				return "not on his list: power is not short"
-			for r in p.MARKS:
-				if p._real(p.MARKS[r][2]) == b.kind:
+			for r in BT.MARKS:
+				if p._real(BT.MARKS[r][2]) == b.kind:
 					return "not on his list: its good is not short"
 			return "never on his list"
 		if b.kind == "research_hut" and to > 3:
@@ -934,7 +934,7 @@ class Look extends RefCounted:
 		short_n += int(not kinds.is_empty())
 		kinds.append("research_hut")
 		for r in p.tight_at:
-			kinds.append(p._real(p.MARKS[r][2]))
+			kinds.append(p._real(BT.MARKS[r][2]))
 			_add(tight, Defs.RES_NAMES[r])
 		var bricks: bool = c.cit != null and c.cit.chartered and c.tech.unlocked("brickmaking")
 		var can := [0, 0, 0, 0]      # to level 3, ... goods whole; to level 2, ... goods whole
@@ -982,6 +982,28 @@ class Look extends RefCounted:
 		for r in [Defs.Res.COAL, Defs.Res.IRON, Defs.Res.LOGS, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.BRICKS, Defs.Res.PARTS, Defs.Res.STEEL]:
 			_add(sums, Defs.RES_NAMES[r], p._have(r))
 
+	## The deposits of one ore the player looks at (TownPlayer._dep_spot): what is left, and why a mine may not stand there.
+	func _deposits(c, dep: int) -> String:
+		var rad: int = Defs.COLONY_RADIUS
+		var all := 0
+		var live := 0
+		var left := 0
+		var why := {}
+		for d in p.s.world.deposits_in_rect(c.home.x - rad, c.home.y - rad, 2 * rad + 1, 2 * rad + 1):
+			if int(d.kind) != dep:
+				continue
+			all += 1
+			if c.deposit_left(int(d.id)) <= 0:
+				continue
+			live += 1
+			left += int(c.deposit_left(int(d.id)))
+			for q in d.tiles:
+				for oy in [0, -1]:
+					for ox in [0, -1]:
+						var no := String(p.s.placement_error("mine", posmod(int(q.x) + ox, Defs.WORLD_W), int(q.y) + oy))
+						_add(why, no if no != "" else "free")
+		return "deposits=%d not_empty=%d left=%d corners: %s" % [all, live, left, str(why)]
+
 	## Averages over the samples, the biggest first.
 	func _avg(d: Dictionary) -> String:
 		var ks: Array = d.keys()
@@ -1016,6 +1038,8 @@ class Look extends RefCounted:
 		print("RP %s power_short_by_his_rule=%.2f machines_power least=%d mean=%d ;; treasury=%d arrears=%s ;; %s" % [head, float(short_n) / maxi(1, n),
 			low[0] if low_n > 0 else -1, low[1] / maxi(1, low_n), c.econ.ledger.bal(DE.ACC_GOV), c.econ.gov.in_arrears(), _avg(sums)])
 		print("RX %s refused orders %s said=%s" % [head, str(refused), str(p.said)])
+		for dep in [Defs.Deposit.COAL, Defs.Deposit.IRON]:
+			print("RD %s %s %s" % [head, "coal" if dep == Defs.Deposit.COAL else "iron", _deposits(c, dep)])
 		n = 0
 		short_n = 0
 		low = [1 << 30, 0]
