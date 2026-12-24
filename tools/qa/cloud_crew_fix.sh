@@ -42,6 +42,9 @@ def run(name):
         timeout=900, env=dict(os.environ, COLONY_TEST_LOCK="0", COLONY_TEST_ONLY="test_crew_refill")).stdout.decode("utf-8", "replace")
     open(os.environ["OUT"] + "/red_" + name + ".log", "w").write(out)
     return out
+# 1_load takes out two lines: the end of a step forgets the places, and a cit_crew order counts them anew. Either one
+# alone keeps a loaded world the same for this order.
+ALSO = {"1_load": (C, "\tif t == \"cit_crew\" and chartered:\n\t\thost.recount_places()\n", "")}
 CASES = [
     ("1_load", H, "\t_short_tick = -1\n\t_bank_tick = -1\n", "\t_short_tick = -1\n", "test_crew_refill_pay_order_after_a_load"),
     ("1_order", C, "\tif t == \"cit_crew\" and chartered:\n\t\thost.recount_places()\n", "\tif t == \"cit_crew\" and chartered:\n\t\tpass\n",
@@ -57,13 +60,16 @@ print("whole:", (re.findall(r"\d+ passed, \d+ failed", out) or ["NO SUMMARY"])[-
 sick = set(re.findall(r"^ *FAIL \S*?:(\S+)", out, re.M))      # red with nothing taken out: such a test proves nothing
 red = bad = 0
 for name, P, a, b, test in CASES:
-    whole = WHOLE[P]
-    if whole.count(a) != 1:
-        print("GREEN (bad)", name, "its line stands", whole.count(a), "times")
+    edits = [(P, a, b)] + ([ALSO[name]] if name in ALSO else [])
+    n = [WHOLE[p].count(x) for p, x, y in edits]
+    if n != [1] * len(edits):
+        print("GREEN (bad)", name, "its lines stand", n, "times")
         continue
-    open(P, "w", encoding="utf-8", newline="").write(whole.replace(a, b))
+    for p, x, y in edits:
+        open(p, "w", encoding="utf-8", newline="").write(WHOLE[p].replace(x, y))
     out = run(name)
-    open(P, "w", encoding="utf-8", newline="").write(whole)
+    for p, x, y in edits:
+        open(p, "w", encoding="utf-8", newline="").write(WHOLE[p])
     err = len(re.findall("SCRIPT ERROR|Parse Error|Error calling method", out))
     ok = re.search(r"^ *FAIL .*:%s( |$)" % test, out, re.M) is not None and err == 0 and test not in sick
     red += ok
