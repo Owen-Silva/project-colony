@@ -60,3 +60,111 @@ func test_tower_mixed_order_takes_the_men_only(t) -> void:
 	D2._apply_now(s, [Commands.garrison(0, at.x, at.y, [tank, man])])
 	t.check(s.defences.garrison_tower(tank) < 0 and s.defences.garrison_tower(man) >= 0, "the archer is in, the tank is not")
 	RC._joins_alike(t, s, "a tank refused, an archer in")
+
+# --- retraining in a tower ----------------------------------------------------------------------------------------
+
+## A game with an own tower and n riflemen with soldier records beside it, all told to climb in: {s, at, men, sq}.
+static func _manned(t, n: int) -> Dictionary:
+	var s = D2._solo(RC.SEED)
+	var c = s.colony
+	var at: Vector2i = D2._free_block(s, c, 5, 1)
+	if at.x < 0:
+		t.check(false, "no free run")
+		return {}
+	D2._apply_now(s, [Commands.wall(0, at.x, at.y, at.x, at.y, "tower")])
+	c.tech.unlock_all(true)
+	if c.mil == null:
+		c.mil = CA.new()
+	if c.arms == null:
+		c.arms = ArmsScr.new()
+	for i in ArmsScr.ARMS_COUNT:
+		c.arms.add(i, 1, 9)
+	var fac: int = AD.player_faction(0)
+	var sq: int = s.army.squads.create(fac)
+	var men := PackedInt32Array()
+	for i in n:
+		var u: int = RC._put(s.army, "rifleman", fac, at.x + 1 + i % 3, at.y, sq)
+		var r: Array = [B.cls_index("rifleman"), 0, 0, -1, {"id": 9000 + i}]
+		CA._pad_rec(r)
+		c.mil.sol[u] = r
+		men.append(u)
+	D2._apply_now(s, [Commands.garrison(0, at.x, at.y, Array(men))])
+	return {"s": s, "at": at, "men": men, "sq": sq}
+
+static func _ids(s) -> Array:
+	var ks: Array = s.colony.mil.sol.keys()
+	ks.sort()
+	return ks
+
+func test_tower_retrain_keeps_his_place(t) -> void:
+	var n: int = Defences.GARRISON_SLOTS
+	var f := _manned(t, n)
+	if f.is_empty():
+		return
+	var s = f.s
+	var a = s.army
+	var key := Defs.tkey(f.at.x, f.at.y)
+	t.check(s.defences.garrison_count(f.at.x, f.at.y) == n, "fixture: the tower is full")
+	D2._apply_now(s, [Commands.retrain(0, Array(f.men), "trooper")])
+	var now := _ids(s)
+	t.check(now.size() == n, "all still soldiers (%s)" % D2._last_event(s))
+	var plain: int = RC._put(a, "trooper", AD.player_faction(0), f.at.x + 1, f.at.y, a.squads.create(AD.player_faction(0)))
+	for u in now:
+		t.check(int(s.colony.mil.sol[u][0]) == B.cls_index("trooper"), "retrained (%s)" % D2._last_event(s))
+		t.check(s.defences.garrison_tower(u) == key and int(a.tk[u]) == key, "still in the tower")
+		t.check(int(a.state[u]) == AD.St.GARRISON, "holds it (state %d)" % int(a.state[u]))
+		t.check(int(a.rng[u]) == int(a.rng[plain]) + Defences.GARRISON_RANGE, "with the tower's reach")
+		t.check(int(a.squad[u]) == int(f.sq), "in his squad")
+	t.check(s.defences.garrison_count(f.at.x, f.at.y) == n and s.defences.g_u.size() == n, "no place lost, none held by the old rows")
+	RC._joins_alike(t, s, "retrained in the tower")
+	D2._apply_now(s, [Commands.ungarrison(0, now)])
+	for u in now:
+		if a.is_live(u):
+			t.check(s.defences.garrison_tower(u) < 0 and int(a.rng[u]) == int(a.rng[plain]) and int(a.tk[u]) != key, "called down: reach back, off the tower")
+
+## Into a kind that has no place up there: refused, for the whole order, and allowed once he is down.
+func test_tower_retrain_to_a_kind_that_cannot_climb(t) -> void:
+	var f := _manned(t, 1)
+	if f.is_empty():
+		return
+	var s = f.s
+	var u: int = f.men[0]
+	var row := [s.defences.garrison_tower(u), int(s.army.state[u]), int(s.army.rng[u])]
+	t.check(int(row[0]) >= 0, "fixture: he is in")
+	D2._apply_now(s, [Commands.retrain(0, [u], "rocket_soldier")])
+	t.check(D2._last_event(s).contains("call him down first"), "told why (%s)" % D2._last_event(s))
+	t.check(s.army.is_live(u) and s.colony.mil.sol.has(u) and int(s.colony.mil.sol[u][0]) == B.cls_index("rifleman"), "still a rifleman")
+	t.check([s.defences.garrison_tower(u), int(s.army.state[u]), int(s.army.rng[u])] == row, "still in his place")
+	D2._apply_now(s, [Commands.ungarrison(0, [u]), Commands.retrain(0, [u], "rocket_soldier")])
+	var now := _ids(s)
+	t.check(now.size() == 1 and int(s.colony.mil.sol[now[0]][0]) == B.cls_index("rocket_soldier"), "called down he is retrained (%s)" % D2._last_event(s))
+
+## The Retrain button counts whom the sim takes: not a man in a tower for a kind that cannot climb, nor one on a ship.
+func scene_test_tower_retrain_button_says_the_same(t) -> void:
+	var f := _manned(t, 1)
+	if f.is_empty():
+		return
+	var s = f.s
+	var scr = AS.new()._screen(t, s)
+	var up: Array = scr._retrain_ids(f.sq, B.cls_index("trooper"))
+	t.check(up[0] == [f.men[0]], "trooper: the man in the tower counts (%s)" % [up])
+	var no: Array = scr._retrain_ids(f.sq, B.cls_index("rocket_soldier"))
+	t.check((no[0] as Array).is_empty() and String(no[1]).contains("call him down first"), "rocket soldier: not from the tower, and why (%s)" % [no])
+	D2._apply_now(s, [Commands.ungarrison(0, [f.men[0]])])
+	no = scr._retrain_ids(f.sq, B.cls_index("rocket_soldier"))
+	t.check(no[0] == [f.men[0]], "called down he counts (%s)" % [no])
+	scr.queue_free()
+	var g := RC._scene(t)
+	if g.is_empty():
+		return
+	var c = g.s.colony
+	if c.mil == null:
+		c.mil = CA.new()
+	for u in g.men:
+		var r: Array = [B.cls_index("rifleman"), 0, 0, -1, {"id": 9000 + u}]
+		CA._pad_rec(r)
+		c.mil.sol[u] = r
+	scr = AS.new()._screen(t, g.s)
+	no = scr._retrain_ids(g.sq, B.cls_index("trooper"))
+	t.check((no[0] as Array).is_empty() and String(no[1]).contains("aboard"), "men on a landing craft do not count (%s)" % [no])
+	scr.queue_free()
