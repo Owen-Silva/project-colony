@@ -623,6 +623,25 @@ func scene_test_orbit_view_banner_and_news(t) -> void:
 		b._place()
 		t_.check(b.position == before, "the news is gone: back in its place"))
 
+## A card like "Stage 3 reached" comes while the alarm is up: it lay on it and on its button.
+func scene_test_orbit_view_banner_and_card(t) -> void:
+	_with(t, "orbit_card/", func(t_, g):
+		var ui = g.m.space_ui
+		g.o.close()
+		g.u.orbit.rows.append(Frame._row(g.to, 1, 0, 5400, 18000))
+		ui.refresh()
+		var b = ui.alarm
+		var hud = g.m.hud
+		b._place()
+		var before: Rect2 = b.get_global_rect()
+		hud.notice("Stage 3 reached", "New: the launch pad and the radar.")
+		hud._tick_notice()
+		var card: Rect2 = hud.notice_box.get_global_rect()
+		t_.check(b.visible and hud.notice_box.visible and card.has_area(), "setup: both are up, %s %s" % [before, card])
+		t_.check(not card.intersects(before), "the card is off the alarm: %s %s" % [card, before])
+		b._place()
+		t_.check(b.get_global_rect() == before, "and the alarm stays where it was"))
+
 ## With no new keys the landing picker is the one it was.
 func scene_test_orbit_view_picker_as_before(t) -> void:
 	_with(t, "orbit_picker/", func(t_, g):

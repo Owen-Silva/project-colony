@@ -1491,7 +1491,9 @@ func _place_notice(box: Control = notice_box) -> void:
 	for r: Rect2 in [_command_card_rect(), _goal_cards_rect(), _area_menu_rect()]:
 		if r.has_area():
 			keep.append(r)
-	if box == notice_box:                 # the army's card stands first: the toast and the notice go round it
+	if box == notice_box:                 # the army's card and the alarm from orbit stand first: the notice goes round them
+		if is_instance_valid(orbit_card) and orbit_card.is_visible_in_tree():
+			keep.append(orbit_card.get_global_rect())
 		if toast_box.visible:
 			keep.append(Rect2(toast_box.position, toast_box.size))
 		if army_banner_rect().has_area():
@@ -1557,7 +1559,11 @@ func _notice_between(keep: Array, bars: Vector3, view: Vector2) -> void:
 ## Per frame while an enemy army stands at my town (ui/army_banner.gd): the card, hidden while a full screen, the pause
 ## menu or F1 is up.
 var army_banner: Control = null
+var orbit_card: Control = null       # the alarm from orbit (ui/orbit_view.gd), once it was placed
+
 func place_banner(box: Control) -> void:
+	if box != army_banner:
+		orbit_card = box
 	box.visible = _status_off.is_empty() and open_screen_rects().is_empty() and not (tab_list != null and tab_list.shown) \
 		and not menu_open()
 	if box.visible:
