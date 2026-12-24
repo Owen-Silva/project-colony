@@ -750,6 +750,8 @@ func _desk_room(desk: Control, h: float) -> void:
 	if strip != null:
 		if strip.custom_minimum_size.y != h:
 			strip.custom_minimum_size.y = h
+			if strip.visible and strip.has_method(&"take"):      # phone-hud: longer news over the same open page
+				strip.take()
 		strip.visible = true
 
 ## ui-left 5: the desk is drawn above this HUD, so a toast standing on it moves to a layer above the desk while it is
