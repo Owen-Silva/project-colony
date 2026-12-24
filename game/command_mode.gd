@@ -62,7 +62,7 @@ const DISTRICT_KEY_NAME := "J"
 const DISTRICT_CHECK_S := 0.5       # how often the research / charter is looked at while the mode is on
 const HINT_DISTRICT := "Drag: paint the tower district (outside it only homes grow to level 7)  C: erase parts of it  J again, right-click or Esc: put the tool away  V: leave"
 const CUT := "cut"                  # buttons key of the cut-away toggle (not an area tool)
-const HINT_IDLE := "Z X F K: area tools  C: erase areas  U: cut-away view  Drag: pan  Shift+drag: select  Right-click area: menu (Del removes it)  V/Esc: leave"
+const HINT_IDLE := "Z X F K: area tools  C: erase areas  U: cut-away view  Drag: pan  Click a building: open it  Shift+drag: select  Right-click area: menu (Del removes it)  V/Esc: leave"
 const HINT_TOOL := "Drag: mark a %s area  %s again, right-click or Esc: put the tool away  V: leave"
 const CREW_TIP := "Citizens run themselves: only the works crew can be selected and ordered.\nClick anyone else to see their family and why they do what they do."
 const HINT_ERASE := "Drag: erase every area the box touches  Click: erase the area under the cursor  C again, right-click or Esc: put the tool away  V: leave"
@@ -98,6 +98,11 @@ var _press := Vector2.INF
 var _panning := false
 var _grab_x := 0.0
 var _grab_y := 0.0
+# v030-clicks 7: a left press on a building. Let go at once = its panel, held = main's take-down ring, moved = a pan.
+const CLICK_S := 0.5             # a hold let go after this long (the ring is well up) is a change of mind: nothing opens
+var _open_id := 0                # the building under the press, 0 = none (or the press became a pan / was used up)
+var _open_t := 0.0               # how long it has been held
+var _open_holds := false         # holding takes it down (main.hold_to_remove)
 # Area tool drag.
 var _area_on := false
 var _area_from := Vector2i.ZERO
@@ -333,6 +338,7 @@ func handle_input(e: InputEvent) -> bool:
 				preview.queue_redraw()
 			elif sel == null or not sel.handle_input(e):
 				_start_pan(MOUSE_BUTTON_LEFT, e.position)
+				_press_building(e.position)       # v030-clicks 9: as in Build mode: a click opens it, a hold takes it down
 		MOUSE_BUTTON_RIGHT:
 			if tool != "":
 				_arm("")                      # right-click puts the tool away (and drops its drag)
@@ -407,6 +413,11 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 	if _drag != 0:
 		if not _panning and mp.distance_to(_press) > DRAG_PX:
 			_panning = true
+			_drop_press()
+		if _open_id != 0:
+			_open_t += delta
+			if _open_holds and main._left_mode != "decon":   # the hold ran out and took it down: the release opens nothing
+				_drop_press()
 		if _panning:
 			_cx = _grab_x - (mp.x - c.x) / z
 			_cy = _grab_y - (mp.y - c.y) / z
@@ -466,6 +477,7 @@ func _esc_here() -> bool:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_mouse_in = false
+		_drop_press()
 		if _drag != 0:
 			_drag = 0
 			_panning = false
@@ -477,12 +489,28 @@ func _release(button: int, pos: Vector2) -> void:
 		preview.queue_redraw()
 	elif button == _drag and _drag != 0:
 		var click: bool = button == MOUSE_BUTTON_LEFT and not _panning and pos.distance_to(_press) <= DRAG_PX
+		var id := _open_id if _open_t < CLICK_S or not _open_holds else 0
+		_drop_press()
 		_drag = 0
 		_panning = false
 		_press = Vector2.INF
 		if click and main.selection != null:
 			main.selection.clear()            # a plain click on open ground: nobody selected, menu shut
 			_close_menu()
+		if click and id != 0:
+			main.use_building(id)             # v030-clicks 7: its panel (a site: Cancel construction), storage: its screen
+
+## v030-clicks 7: after _start_pan(left): note the building there and start main's take-down hold on it.
+func _press_building(sp: Vector2) -> void:
+	_open_id = int(main.building_under(sp)[0])
+	_open_t = 0.0
+	_open_holds = _open_id != 0 and main.hold_to_remove(_open_id)
+
+func _drop_press() -> void:
+	if _open_id == 0:
+		return
+	_open_id = 0
+	main._left_released()
 
 func _start_pan(button: int, sp: Vector2) -> void:
 	_drag = button
@@ -493,6 +521,7 @@ func _start_pan(button: int, sp: Vector2) -> void:
 	_grab_y = _cy + (sp.y - c.y) / main.zoom
 
 func _end_drags() -> void:
+	_drop_press()
 	_drag = 0
 	_panning = false
 	_press = Vector2.INF

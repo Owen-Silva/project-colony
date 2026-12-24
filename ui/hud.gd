@@ -239,7 +239,7 @@ func _build_menu() -> void:
 ## panel). If the space between is too small it keeps clear of the menu bar first.
 ## play-fix 5: the same list as the Controls card, for the world you are in (it named slot 6 and P twice over).
 func _fill_menu_keys(citizens: bool) -> void:
-	var lines := ("Controls\n" + SurvivalHud.help_text(citizens)).split("\n")
+	var lines := ("Controls\n" + SurvivalHud.help_text(citizens, SurvivalHud.in_multi())).split("\n")
 	var half := ceili(lines.size() / 2.0)
 	_menu_keys[0].text = "\n".join(lines.slice(0, half))
 	_menu_keys[1].text = "\n".join(lines.slice(half))

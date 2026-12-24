@@ -14,8 +14,10 @@ extends "res://game/command_mode.gd"
 ##   - v0.2.3 outposts (lane out-ui): the zone outline adds my outpost claims (circles); allowed kinds light their
 ##     spots inside claims too (Outposts.in_land). An outpost in hand shows its claim ring at the ghost: green where
 ##     it fits, red where it doesn't, the reason in the ghost's tip (sim.placement_error -> Outposts.outpost_error).
-##   - Right-click or Esc drops the building in hand; Esc again leaves (the camera glides back to the hero).
-##   - With an empty hand a left click on a building or site opens its panel ("Cancel construction (refund)");
+##   - Right-click or Esc drops the building in hand (right-click with the road tool on a road takes that road up);
+##     Esc again leaves (the camera glides back to the hero).
+##   - With an empty hand a left click on a building or site opens its panel ("Cancel construction (refund)"), and
+##     holding it there takes the building down (the hero's own ring and time, main.hold_to_remove; no reach here);
 ##     Del / Backspace cancels the construction site under the cursor (the `cancel` command, refunded).
 ## main.gd hooks (each tagged "# lane buildmode:"): _ready (setup), _free_cam (camera while steering), the menu
 ## registry's "build" slot, _unhandled_input, _screen_key, escape(), _update_ghost (no reach, hidden over the dock),
@@ -144,16 +146,14 @@ func handle_input(e: InputEvent) -> bool:
 				_start_pan(MOUSE_BUTTON_LEFT, e.position)
 				_place_press = true
 			else:
-				var bid: int = main.building_at(main.screen_to_tile(e.position))
-				if bid != 0:
-					main.use_building(bid)    # its panel (a site: Cancel construction), storage: its screen
-				else:
-					_start_pan(MOUSE_BUTTON_LEFT, e.position)
+				_start_pan(MOUSE_BUTTON_LEFT, e.position)
+				_press_building(e.position)   # v030-clicks 7: click opens it, hold takes it down, drag pans
 		MOUSE_BUTTON_RIGHT:
 			if _row_on:
 				_end_drags()
 			elif kind != "":
-				main.set_hand("")             # drop the building in hand
+				if not main.take_up_road(main.screen_to_tile(e.position)):   # the road tool on a road takes it up
+					main.set_hand("")         # drop the building in hand
 			else:
 				main.deselect()
 	return true
@@ -207,9 +207,9 @@ func over_ui(sp: Vector2) -> bool:
 	return active and ui.visible and dock.visible and dock.get_global_rect().has_point(sp)
 
 ## Del: the construction site under a screen point is cancelled (refund). Finished buildings are left alone
-## (taking one down stays a deliberate hold with the hero, or its panel). True = a cancel was sent.
+## (taking one down is a deliberate hold of the left button). True = a cancel was sent.
 func cancel_site_at(sp: Vector2) -> bool:
-	var bid: int = main.building_at(main.screen_to_tile(sp))
+	var bid: int = int(main.building_under(sp)[0])   # v030-clicks 9: a tall building counts where it is drawn
 	if bid == 0:
 		return false
 	var b = my_colony().building(bid)
@@ -217,7 +217,7 @@ func cancel_site_at(sp: Vector2) -> bool:
 		main.hud.toast("That site is not yours")   # MP-VIEW: another colony's building (no cancel for others)
 		return false
 	if b == null or b.done:
-		main.hud.toast("Only construction sites cancel here (open a building's panel to take it down)")
+		main.hud.toast("Del cancels a building site. Hold left click on a finished building to take it down")
 		return false
 	var keeps := ColonyHud.keeps_toast(main.sim, b)   # lane v021-uipolish: a family's own site (jobs on) stays, a company's too
 	if keeps != "":

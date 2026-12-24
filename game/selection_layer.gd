@@ -444,7 +444,7 @@ func _left_press(sp: Vector2, shift: bool) -> bool:
 	var hold_acts := gather_here
 	if bid != 0:
 		var b = _col().building(bid)
-		hold_acts = b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and main._dist(bt) <= main.BREAK_REACH
+		hold_acts = b != null and main.can_take_down(b) and main._dist(bt) <= main.BREAK_REACH
 	var id := colonist_at(sp) if (shift or not hold_acts) else 0
 	if id != 0:
 		_toggle(id, shift)

@@ -1219,12 +1219,17 @@ func _install_mac() -> void:
 	get_tree().quit()
 
 ## Save the running world through main.gd's own save (the same conditions as its quit autosave). "" = ok or nothing
-## to save (title screen, game over, bench); otherwise the save error, and the update is cancelled.
-func save_running_game() -> String:
-	var main := get_tree().current_scene
+## to save (title screen, a lost world with nobody else in it, bench); otherwise the save error, and the update is
+## cancelled. v030-clicks: a lost host whose friends still play is saved too (main.lost_alone). `main`: tests pass theirs.
+func save_running_game(main: Node = null) -> String:
+	if main == null:
+		main = get_tree().current_scene
 	if main == null or not ("playing" in main) or not main.playing:
 		return ""
-	if ("bench_on" in main and main.bench_on) or not ("sim" in main) or main.sim == null or main.sim.game_over:
+	if ("bench_on" in main and main.bench_on) or not ("sim" in main) or main.sim == null:
+		return ""
+	var lost: bool = main.lost_alone() if main.has_method("lost_alone") else main.sim.game_over
+	if lost:
 		return ""
 	if not main.has_method("save_world"):
 		return "no save function"

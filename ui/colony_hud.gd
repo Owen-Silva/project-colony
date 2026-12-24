@@ -59,7 +59,8 @@ const MID_MIN := 24    # art px: the scrolling middle part is never shorter
 const INFO_MIN := 33   # art px: three lines of a building's details always show (they scroll in a panel too tall to fit)
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn", "firm setting up", "firm at work: sells at market", "firm resting: no buyers",
-	"firm resting: short of money", "firm closing down", "firm resting"]
+	"firm resting: short of money", "firm closing down", "firm resting",
+	"storage full", "nothing in range", "no fields", "no orders"]   # v030-clicks 13: why a crew stands idle ("waiting for X" too)
 ## Lane ui-follow: the next step after a deposit status, so the panel says what to do, not only what is wrong.
 const DEPOSIT_NEXT := {"no deposit": "build the mine on an ore or coal deposit (the marked ground)",
 	"deposit used up": "build a new mine on another ore or coal deposit"}
@@ -834,7 +835,7 @@ func _refresh_ticker(sim, c) -> bool:
 func _pin_tip(r: int) -> String:
 	var nm := String(Defs.RES_NAMES[r]).capitalize()
 	if r == Defs.Res.FOOD:
-		return "Food is short: the stores hold less than a meal for everyone. Farms, foragers and hunters bring more."
+		return "Food is short: the stores hold less than a meal for everyone. Farms and foragers bring more."
 	return "%s: none left in the public stores." % nm
 
 ## [sym, price, previous close] of the TICK_STOCKS largest listed companies (market cap), [] while the exchange is
@@ -1899,6 +1900,15 @@ static func family_saving_line(sim, b: Dictionary) -> String:
 			parts.append("%s (%d of %d)" % [_rname(r), int(b.delivered[r]), int(cost[r])])
 	return "This family is saving up for %s." % " and ".join(parts) if not parts.is_empty() else ""
 
+## v030-clicks 13: who builds a site. With citizens a public one is the works crew's (and the hero's), a family's own
+## one is the family's alone (sim/citizens/host_colony.gd may_site); without citizens anyone idle builds it.
+static func builder_line(sim, b: Dictionary) -> String:
+	if UiApi.cit(sim) == null:
+		return "Idle colonists haul and build."
+	if int(b.get("own", 0)) == 0:
+		return "The works crew or your hero builds this."
+	return "Its family brings the goods and builds this."
+
 static func building_lines(sim, b: Dictionary) -> Array:
 	var c = Contract.colony(sim)
 	var d: Dictionary = Defs.bdef(b.kind)
@@ -1911,7 +1921,7 @@ static func building_lines(sim, b: Dictionary) -> Array:
 		lines.append("Materials: " + (", ".join(parts) if not parts.is_empty() else "none needed"))
 		lines.append("Built: %d%%" % int(100.0 * b.progress / maxi(1, Defs.build_of(b) * 100)))
 		var saving := family_saving_line(sim, b)
-		lines.append(saving if saving != "" else "Idle colonists haul and build.")
+		lines.append(saving if saving != "" else builder_line(sim, b))
 		if b.has("was"):
 			lines.append("Upgrading the %s: it stays open until this is done." % String(Defs.bdef(String(b.was)).name).to_lower())
 		var cs0 := crew_sail_line(c, b)   # v0.2.3 crew boats: an island site's builders sail
@@ -2003,7 +2013,7 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 	var lines: Array = []
 	var fire := int(b.get("fire", 0))
 	if fire > 0:
-		lines.append("ON FIRE (%d s): colonists come to douse it" % fire)
+		lines.append("ON FIRE for %d s: colonists come to put it out" % fire)
 	if d.has("craft"):
 		var cr: Dictionary = d.craft
 		var ins: Array = []
@@ -2049,7 +2059,7 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		var w := int(b.get("wear", 0))
 		lines.append("Wear %d %%%s" % [w, "  (a hauler brings 1 part)" if w >= Defs.WEAR_REPAIR_AT else ""])
 	var st: String = c.building_status(b)
-	if S3_STATUS.has(st):
+	if S3_STATUS.has(st) or st.begins_with("waiting for "):
 		# ("no deposit" already has its own line above with the step)
 		if st == "target reached":
 			lines.append_array(target_lines(c, b))    # fs-int (d): say it stopped on purpose and when crew come back
