@@ -157,9 +157,10 @@ func refresh() -> void:
 		else:
 			card.show_ship(main.sim, r, main.uni.body_name(int(r["from"])))
 	_landings()
+	var own: bool = main.hud_survival.away_card.visible   # one card at a time: my own absence first
+	away.aside(own)
 	if main.uni.has_away():
-		away.look(main.uni.news(main.me), main.uni.tick, not main._modal() and not main.map_view.visible \
-			and not main.hud_survival.away_card.visible, here())   # one card at a time: my own absence first
+		away.look(main.uni.news(main.me), main.uni.tick, not own and not main._modal() and not main.map_view.visible, here())
 	if view.turning():                    # the flight stays as it is until I see the other planet
 		ships.look()
 		return

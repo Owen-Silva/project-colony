@@ -89,6 +89,11 @@ func close() -> void:
 	visible = false
 	row = {}
 
+## My own absence (ui/away_card.gd) has the screen first: this card steps aside and comes back after it.
+func aside(on: bool) -> void:
+	if not row.is_empty():
+		visible = not on
+
 ## Another world.
 func reset() -> void:
 	close()
