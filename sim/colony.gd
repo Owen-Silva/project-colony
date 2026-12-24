@@ -32,6 +32,7 @@ const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-br
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
 const WeatherDefs = preload("res://sim/weather_defs.gd")   # lane sun-l3: wx_hold
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
+const RaidWords = preload("res://sim/army/raid_words.gd")   # stone-dry: the compass word for the rock farther out
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 building levels (lane LV-B): upgrades (sites, "up" tasks)
 const Look = preload("res://sim/look.gd")   # lane look-pure: a step and a panel keep separate per-tick answers
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # LV-C: econ_desirability
@@ -3137,8 +3138,15 @@ func rock_way() -> String:
 		0:
 			return "explore to find rock farther out, then build an outpost and a quarry there"
 		1:
-			return "build an outpost at the rock seen farther out and a quarry there"
+			return "build an outpost at %s and a quarry there" % _rock_seen()
 	return "build an outpost at rock farther away and a quarry there"
+
+## Where the rock farther out is that the town may go to: "the rock 96 tiles south-east".
+func _rock_seen() -> String:
+	if not rock.has("ox"):
+		return "the rock seen farther out"
+	var p := Vector2i(int(rock.ox), int(rock.oy))
+	return "the rock %d tiles %s" % [Defs.tile_dist(p, home), RaidWords.way([p.x, p.y], [home.x, home.y])]
 
 func _rock_way_line() -> String:
 	var w := rock_way()
@@ -3247,6 +3255,7 @@ const LOOK_TRIES := 6        # full placement checks a tick
 const OUT_STONE := ROCK_LOW / 4   # stone one quarry must find farther out: less than a quarry's worth isn't worth an outpost
 const OUT_R := 176           # tiles from home the look farther out goes (a multiple of LOOK_PLACE_B)
 const OUT_WARM := 240        # ticks in which the ground on the way to a place it found is made ready, a chunk a tick
+const OUT_GROUNDS := 3       # places refused in one block before the look goes on with the next
 
 ## One tick of the look that is under way. rock.look = [LOOK_*, outpost id (0 = home), where it goes on, stone so far];
 ## rock.say = [quarry id, 1 = its outpost has no place] for each empty quarry whose line waits for the answer.
@@ -3307,7 +3316,7 @@ func _look_answer(op: int, found: bool) -> void:
 			_event(line + "Build a quarry at your outpost.")
 		elif found and op_count() == 0:
 			var way: String = ["Keep %d stone for an outpost, and explore to find rock farther out for it.%s",
-				"Keep %d stone for an outpost at the rock seen farther out, and build a quarry there.%s",
+				"Keep %d stone for an outpost at " + _rock_seen() + ", and build a quarry there.%s",
 				"Keep %d stone for an outpost at rock farther away, and build a quarry there.%s"][int(rock.get("out", 2))]
 			_event(line + way % [int(Defs.bdef(Outp.KIND).cost[R.STONE]), _op_lock()])
 		elif found:                      # an outpost's quarry works already
@@ -3366,7 +3375,9 @@ static func _out_blocks() -> PackedInt32Array:
 ## One tick of the look farther out; true = over, rock.out is the answer. It stops at the first place an outpost could
 ## stand at, the nearest blocks first: a place nobody gets to costs OUT_WARM ticks, and most of those lie far out. The
 ## third slot is the block's place in that order * 256 + the place in the block. The last slot counts down OUT_WARM ticks
-## for a place it found, and then the way there is asked for.
+## for a place it found, and then the way there is asked for, and the stone that can be worked from there. A refused place
+## stays in the list behind that slot (its place in the block, + 256 = no way there on foot) until the block is done: the
+## rest of the block is tried too, but not the same ground again. It lies next to that place, so its wait is short.
 func _out_tick(l: Array) -> bool:
 	var ex = _explore()
 	if ex == null:
@@ -3387,25 +3398,49 @@ func _out_tick(l: Array) -> bool:
 					Pathfind.warm_area(world, Defs.key_tile(g), _ring_goals({"x": p.x, "y": p.y, "w": s.x, "h": s.y}))
 					break
 			return false
-		if _out_error(p) == "" and Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == "":
-			rock["out"] = 1
-			return true
-		k += 1                               # nobody gets there: on with the next block
-		i = 0
+		if _out_error(p) == "":
+			if Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == "" and _out_stone(p, ex) >= OUT_STONE:
+				rock["out"] = 1
+				rock["ox"] = p.x
+				rock["oy"] = p.y
+				return true
+			l.append(i + (256 if _cut_off(p.x, p.y, s) else 0))
+		i += 1
+		if i > 255 or l.size() == 4 + OUT_GROUNDS:
+			k += 1
+			i = 0
+			l.resize(4)
 	while k < order.size():                  # land nobody has seen, or at home, costs next to nothing
 		var bi := order[k]
 		var q := c + Vector2i(bi % nb * b - OUT_R, bi / nb * b - OUT_R)
 		if ex.seen_block(q.x, q.y) and (Defs.tile_dist(q, home) > Defs.COLONY_RADIUS
 				or Defs.tile_dist(q + Vector2i(b, b), home) > Defs.COLONY_RADIUS):
-			var part := _place_step(c, OUT_R, null, (bi << 8) + i, ex)
+			var part := _place_step(c, OUT_R, null, (bi << 8) + i, ex, l.slice(4))
 			if part[1].x >= 0:
-				l[3] = OUT_WARM
-			l[2] = (k << 8) + (int(part[0]) & 255) if int(part[0]) >> 8 == bi else (k + 1) << 8
+				l[3] = OUT_WARM if l.size() == 4 else OUT_WARM / 4
+			if int(part[0]) >> 8 == bi:
+				l[2] = (k << 8) + (int(part[0]) & 255)
+			else:
+				l[2] = (k + 1) << 8
+				l.resize(4)
 			return false
 		k += 1
 		i = 0
+	rock.erase("ox")
+	rock.erase("oy")
 	rock["out"] = 0
 	return true
+
+## The stone in seen rock that a quarry at p could work on foot: rock across a river doesn't count.
+func _out_stone(p: Vector2i, ex) -> int:
+	var q := int(def("quarry").radius)
+	var on: PackedByteArray = _rock_part(p.x + 1 - q, p.y + 1 - q, 2 * q + 1, 2 * q + 1, null, ex)[0]
+	var reach := _gather_reach("quarry", p.x, p.y)
+	var n := 0
+	for i in on.size():
+		if reach[i] == 1:
+			n += on[i]
+	return n
 
 ## Why no outpost could stand at p, whatever it costs and whatever is researched ("" = it could, if one can get there).
 func _out_error(p: Vector2i) -> String:
@@ -3488,8 +3523,10 @@ func _count_step(c: Vector2i, r: int, from, at: int) -> Array:
 ## Tries the places within r tiles of c from `at` on (block * 256 + place in it), one block at most: [where to go on,
 ## -1 = done; the place found, (-1, -1) = none]. Only places with rock enough in range (a running sum) are checked in
 ## full, LOOK_TRIES of them at most. With `ex` it is a place for an outpost beyond home on explored land, with
-## OUT_STONE in one quarry's range (a rock tile gives 2, a boulder 3), and a place found gives where it is instead of -1.
-func _place_step(c: Vector2i, r: int, from, at: int, ex = null) -> Array:
+## OUT_STONE in one quarry's range (a rock tile gives 2, a boulder 3), and a place found gives where it is instead of -1;
+## `refused` = the block's places the look farther out has asked for in vain (_out_tick): their ground is passed over,
+## unless a place on it has more stone or, with no way there on foot, a shore.
+func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array = []) -> Array:
 	var none := Vector2i(-1, -1)
 	var nb := (2 * r + LOOK_PLACE_B - 1) / LOOK_PLACE_B
 	var bi := at >> 8
@@ -3503,16 +3540,22 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null) -> Array:
 	var f := _rock_part(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w, from, ex)
 	if int(f[1 if ex == null else 2]) < need:
 		return [next, none]
-	var on: PackedByteArray = f[0]
 	var v := w + 1
-	var sum := PackedInt32Array()       # sum[y * v + x] = rock tiles (stone with `ex`) above and left of (x, y)
-	sum.resize(v * v)
-	for y in w:
-		var row := 0
-		var to := (y + 1) * v + 1
-		for x in w:
-			row += on[y * w + x]
-			sum[to + x] = sum[to + x - v] + row
+	var sum := _sums(f[0], w)
+	var grounds: Array = []             # per refused place: [1 = joined to it, by tile; the sums of the stone worked from it; no way there]
+	for g in refused:
+		var rx := posmod(c.x - r + bx + (int(g) & 255) % LOOK_PLACE_B, Defs.WORLD_W)
+		var starts: Array = []
+		for k in _ring_goals({"x": rx, "y": c.y - r + by + (int(g) & 255) / LOOK_PLACE_B, "w": 2, "h": 2}):
+			starts.append(Defs.key_tile(k))
+		if starts.is_empty():
+			continue
+		var near := Pathfind.reach_area(world, starts, Rect2i(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w))
+		var got: PackedByteArray = f[0].duplicate()
+		for i in got.size():
+			if near[i] == 0:
+				got[i] = 0
+		grounds.append([near, _sums(got, w), int(g) > 255])
 	var tries := 0
 	for i in range(at & 255, LOOK_PLACE_B * LOOK_PLACE_B):
 		var x := i % LOOK_PLACE_B
@@ -3527,6 +3570,14 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null) -> Array:
 		if ex != null and (Defs.tile_dist(p, home) <= Defs.COLONY_RADIUS or not ex.is_explored(p.x, p.y)
 				or Outp.near_own(self, Vector2i(posmod(p.x + 1, Defs.WORLD_W), p.y + 1))):
 			continue
+		var vain := false
+		for g in grounds:
+			if g[0][(y + q - 1) * w + x + q - 1] == 1:
+				var gs: PackedInt32Array = g[1]
+				vain = vain or gs[a + d * v + d] - gs[a + d * v] - gs[a + d] + gs[a] < need \
+						or (g[2] and not Outp._coastal(world, p.x, p.y, Vector2i(2, 2)))
+		if vain:
+			continue
 		if tries == LOOK_TRIES:
 			return [(bi << 8) + i, none]
 		tries += 1
@@ -3536,6 +3587,19 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null) -> Array:
 		elif placement_error("quarry", p.x, p.y) == "":
 			return [-1, p]
 	return [next, none]
+
+## Running sums of a w x w square: out[y * (w + 1) + x] = the sum of `on` above and left of (x, y).
+static func _sums(on: PackedByteArray, w: int) -> PackedInt32Array:
+	var v := w + 1
+	var sum := PackedInt32Array()
+	sum.resize(v * v)
+	for y in w:
+		var row := 0
+		var to := (y + 1) * v + 1
+		for x in w:
+			row += on[y * w + x]
+			sum[to + x] = sum[to + x - v] + row
+	return sum
 
 ## A place (top-left tile) within r tiles of c where a quarry may be built now, (-1, -1) = none. The whole look at once
 ## (tools and tests): the town itself looks one step a tick.

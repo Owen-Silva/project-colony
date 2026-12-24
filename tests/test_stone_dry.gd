@@ -12,6 +12,7 @@ const PF = preload("res://tests/test_playfix_1222.gd")
 const F2 = preload("res://tests/test_simfix2.gd")
 const TO = preload("res://tests/test_outposts.gd")
 const TW = preload("res://tests/test_words_1222.gd")
+const RaidWords = preload("res://sim/army/raid_words.gd")
 const T := Defs.Terrain
 const R := Defs.Res
 
@@ -188,8 +189,17 @@ func test_store_line_says_the_same(t) -> void:
 
 # --- 1b: the next step that is true ---
 
-const SEEN := "build an outpost at the rock seen farther out and a quarry there"
 const GO := "explore to find rock farther out, then build an outpost and a quarry there"
+
+## The place the town noted, as the lines name it: "the rock 96 tiles south-east" ("?" = it noted none).
+static func _where(c) -> String:
+	if not c.rock.has("ox"):
+		return "?"
+	var p := Vector2i(int(c.rock.ox), int(c.rock.oy))
+	return "the rock %d tiles %s" % [Defs.tile_dist(p, c.home), RaidWords.way([p.x, p.y], [c.home.x, c.home.y])]
+
+static func _seen(c) -> String:
+	return "build an outpost at %s and a quarry there" % _where(c)
 
 ## Rock at a place beyond home an outpost can stand at; `show` = the player has explored it.
 static func _far(t, s, show: bool) -> Vector2i:
@@ -223,10 +233,10 @@ func test_way_out_says_explore_until_rock_is_seen(t) -> void:
 	s.player(0).explore.reveal_disc(s.world, p.x, p.y, 30)
 	_next_day(s)
 	t.check(int(c.rock.get("out", -1)) == 1, "explored: the answer turns within a day: %s" % [c.rock])
-	t.check(c.rock_way() == SEEN, "'%s'" % c.rock_way())
+	t.check(c.rock_way() == _seen(c), "'%s'" % c.rock_way())
 	c.stock[R.STONE] = 0
 	TW._site(c, "mill", 6)
-	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: %s." % SEEN), "the store's line too: '%s'" % SH.short_text(c, R.STONE))
+	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: %s." % _seen(c)), "the store's line too: '%s'" % SH.short_text(c, R.STONE))
 	t.check(_count(s, "farther out") == 1, "the event is said once: %s" % _said(s))
 
 ## Rock seen farther out counts from a quarry's worth on (112 stone; a rock tile gives 2, a boulder 3): less is not worth
@@ -245,7 +255,7 @@ func test_poor_rock_farther_out_is_not_told(t) -> void:
 		else:
 			_next_day(s)
 		t.check(int(c.rock.get("out", -1)) == row[2], "%s: %s" % [what, c.rock])
-		t.check(c.rock_way() == (SEEN if row[2] == 1 else GO), "%s: '%s'" % [what, c.rock_way()])
+		t.check(c.rock_way() == (_seen(c) if row[2] == 1 else GO), "%s: '%s'" % [what, c.rock_way()])
 
 ## The land beside the rock is explored, the rock itself is not.
 func test_rock_in_the_dark_is_not_told(t) -> void:
@@ -315,9 +325,10 @@ func test_nearest_rock_farther_out_is_asked_for_first(t) -> void:
 
 func test_way_out_names_the_rock_already_seen(t) -> void:
 	var d := _dry_town(t, 0)
-	_far(t, d.s, true)
+	var p := _far(t, d.s, true)
 	_steps(d.s, HOUR + LOOK)
-	t.check(_count(d.s, "Build an outpost at the rock seen farther out and a quarry there. Research Logistics first.") == 1, "%s" % _said(d.s))
+	t.check(Defs.tile_dist(Vector2i(int(d.c.rock.get("ox", 0)), int(d.c.rock.get("oy", 0))), p) <= 24, "the place is at that rock: %s, %s" % [d.c.rock, p])
+	t.check(_count(d.s, "Build an outpost at %s and a quarry there. Research Logistics first." % _where(d.c)) == 1, "%s" % _said(d.s))
 	t.check(_count(d.s, "xplore to find") == 0, "never 'explore' when rock is seen: %s" % _said(d.s))
 
 func test_early_warning_says_the_true_step(t) -> void:
@@ -326,7 +337,7 @@ func test_early_warning_says_the_true_step(t) -> void:
 		_far(t, d.s, seen)
 		d.c.produced[R.STONE] = 10
 		_next_day(d.s)
-		var want := "Keep 20 stone for an outpost at the rock seen farther out, and build a quarry there. Research Logistics first." if seen \
+		var want := "Keep 20 stone for an outpost at %s, and build a quarry there. Research Logistics first." % _where(d.c) if seen \
 			else "Keep 20 stone for an outpost, and explore to find rock farther out for it. Research Logistics first."
 		t.check(_count(d.s, want) == 1, "seen %s: %s" % [seen, _said(d.s)])
 
@@ -349,7 +360,7 @@ func test_way_out_when_no_outpost_may_be_built(t) -> void:
 	t.check(not c.rock.has("out"), "and no look for it: %s" % [c.rock])
 	t.check(c.cancel(ids[0]), "one is given up")
 	_steps(s, HOUR + LOOK)
-	t.check(c.rock_way() == SEEN, "one more may be built: '%s' %s" % [c.rock_way(), c.rock])
+	t.check(c.rock_way() == _seen(c), "one more may be built: '%s' %s" % [c.rock_way(), c.rock])
 
 func test_begun_outpost_is_looked_past(t) -> void:
 	var d := _dry_town(t, 0)
@@ -381,7 +392,7 @@ func test_saved_in_the_middle_of_the_look_farther_out(t) -> void:
 		t.check(s2.state_hash() == s.state_hash(), "seen %s: the same hash after loading" % seen)
 		_steps(s, LOOK)
 		_steps(s2, LOOK)
-		var want := SEEN if seen else GO
+		var want := _seen(s.colony) if seen else GO
 		t.check(s.colony.rock_way() == want and s2.colony.rock_way() == want, "seen %s: %s | %s" % [seen, s.colony.rock, s2.colony.rock])
 		t.check(_count(s, "run out of rock") == 1 and _count(s2, "run out of rock") == 1, "seen %s: said in both" % seen)
 		t.check(s2.state_hash() == s.state_hash(), "seen %s: and the same hash" % seen)
@@ -484,6 +495,66 @@ func test_outpost_without_rock_is_not_the_way(t) -> void:
 	t.check(c.cancel(int(b.id)), "a site there is given up")
 	_steps(s, LOOK)
 	t.check(c.rock_way() == "build a quarry at your outpost", "a place again: '%s' %s" % [c.rock_way(), c.rock])
+
+static func _fill(s, x0: int, y0: int, x1: int, y1: int, kind: int) -> void:
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			s.world.set_tile(posmod(x, Defs.WORLD_W), y, kind)
+
+## 160 stone in one quarry's range, 80 on each bank of a river: no quarry there gets 112. The same rock without the river
+## is told.
+func test_rock_split_by_a_river_is_not_told(t) -> void:
+	for river in [true, false]:
+		var d := _dry_town(t, 0)
+		var s = d.s
+		var c = d.c
+		var p := _far(t, s, true)
+		_clear(s, p, 90)
+		_fill(s, p.x - 14, p.y - 32, p.x + 36, p.y + 32, T.GRAVEL)
+		for dx in [-9, -6, 7, 10]:
+			_fill(s, p.x + dx, p.y - 9, p.x + dx, p.y + 10, T.ROCK)
+		if river:                                      # all round the east bank
+			_fill(s, p.x + 2, p.y - 30, p.x + 4, p.y + 30, T.WATER)
+			_fill(s, p.x + 32, p.y - 30, p.x + 34, p.y + 30, T.WATER)
+			_fill(s, p.x + 2, p.y - 30, p.x + 34, p.y - 28, T.WATER)
+			_fill(s, p.x + 2, p.y + 28, p.x + 34, p.y + 30, T.WATER)
+		c._reach_memo.clear()
+		var n := 0
+		while n < 8000 and not c.rock.has("out"):
+			s.step()
+			n += 1
+		t.check(int(c.rock.get("out", -1)) == (0 if river else 1), "river %s: %s after %d ticks" % [river, c.rock, n])
+		t.check(c.rock_way() == (GO if river else _seen(c)), "river %s: '%s'" % [river, c.rock_way()])
+
+## One block of land is seen. Its first places lie in a walled strip nobody gets to; the good ones are farther down.
+func test_a_refused_place_leaves_the_rest_of_its_block(t) -> void:
+	var d := _dry_town(t, 0)
+	var s = d.s
+	var c = d.c
+	var p := _far(t, s, false)
+	_clear(s, p, 90)
+	var b := Vector2i(p.x / 16 * 16, p.y / 16 * 16)
+	_fill(s, b.x - 16, b.y - 12, b.x + 72, b.y + 30, T.GRAVEL)
+	_fill(s, b.x - 4, b.y - 4, b.x + 64, b.y + 6, T.MOUNTAIN)
+	_fill(s, b.x - 2, b.y - 2, b.x + 62, b.y + 4, T.GRAVEL)
+	for dx in [1, 4, 7, 10, 13]:
+		_fill(s, b.x + dx, b.y + 8, b.x + dx, b.y + 15, T.BOULDER)
+	var ex = s.player(0).explore
+	for y in range(b.y, b.y + 16, 4):
+		for x in range(b.x, b.x + 16, 4):
+			var cx: int = posmod(x, Defs.WORLD_W) / 4
+			var ck: int = ex.chunk_of_cell(cx, y / 4)
+			ex.masks[ck] = ex.chunk_bits(ck)[0] | ex.cell_bit(cx, y / 4)
+	c._reach_memo.clear()
+	var z := Vector2i(2, 2)
+	t.check(c._out_error(b + Vector2i(2, 2)) == "" and TO.Outp.site_reach_error(c, "outpost", b.x + 2, b.y + 2, z) != "", "nobody gets to the strip")
+	t.check(c._out_error(b + Vector2i(2, 9)) == "" and TO.Outp.site_reach_error(c, "outpost", b.x + 2, b.y + 9, z) == "", "but to the rock below it: '%s'" % c._out_error(b + Vector2i(2, 9)))
+	var n := 0
+	while n < 8000 and not c.rock.has("out"):
+		s.step()
+		n += int(c.rock.has("look") and int(c.rock.look[0]) == 2)
+	t.check(int(c.rock.get("out", -1)) == 1 and int(c.rock.get("oy", 0)) > b.y + 6, "the good place is found: %s, block %s" % [c.rock, b])
+	t.check(n > 240 and n < 400, "after one wait and a short one: %d ticks" % n)
 
 # --- 2: an outpost without stone ---
 

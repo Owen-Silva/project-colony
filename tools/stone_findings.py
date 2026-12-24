@@ -33,13 +33,17 @@ OLD = [
     ("23", "looked at again when an outpost is begun", C, "int(rock.get(\"ops\", -1)) != op_count()", "not rock.has(\"ops\")", T, "test_begun_outpost_is_looked_past"),
     ("24", "the look farther out is saved", C, "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n", "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n\trock.erase(\"look\")\n", T, "test_saved_in_the_middle_of_the_look_farther_out"),
     ("25", "an old save gets the answer", C, "\telif _out_due():\n\t\t_out_start()\n", "\telif false:\n\t\t_out_start()\n", T, "test_old_save_without_the_answer"),
-    ("26", "a place nobody gets to is none", C, " and Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == \"\"", "", T, "test_rock_nobody_gets_to_is_not_told"),
-    ("27", "a poor place is none", C, "if ex == null else OUT_STONE   #", "if ex == null else 48   #", T, "test_poor_rock_farther_out_is_not_told"),
+    ("26", "a place nobody gets to is none", C, "if Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == \"\" and ", "if ", T, "test_rock_nobody_gets_to_is_not_told"),
+    ("27", "a poor place is none", C, "const OUT_STONE := ROCK_LOW / 4 ", "const OUT_STONE := 48 ", T, "test_poor_rock_farther_out_is_not_told"),
     ("28", "a boulder's stone counts", C, "\t\t\t\t\ton[i] = each\n", "\t\t\t\t\ton[i] = 2\n", T, "test_poor_rock_farther_out_is_not_told"),
     ("29", "the nearest blocks first", C, "\t\t\t\t\t_out_ring.append(i)\n", "\t\t\t\t\t_out_ring.append(_out_ring.size())\n", T, "test_nearest_rock_farther_out_is_asked_for_first"),
     ("30", "a site given up ends the old answer", C, "\t_rock_again(b)\n\n# --- Tick", "\n# --- Tick", T, "test_a_site_given_up_ends_the_old_answer"),
     ("31", "the warning beside a working outpost", C, "\t\telif found:                      # an outpost's quarry works already\n", "\t\telif false:\n", T, "test_early_warning_with_an_outpost_at_work"),
     ("32", "an outpost without rock is no way", C, " and not _op_bare(int(e.bid)):", ":", T, "test_outpost_without_rock_is_not_the_way"),
+    ("33", "rock across a river doesn't count", C, " and _out_stone(p, ex) >= OUT_STONE:", ":", T, "test_rock_split_by_a_river_is_not_told"),
+    ("34", "the rest of a refused place's block", C, "\t\tif i > 255 or l.size() == 4 + OUT_GROUNDS:", "\t\tif true:", T, "test_a_refused_place_leaves_the_rest_of_its_block"),
+    ("35", "not the same ground again", C, "\t\tif vain:\n", "\t\tif false:\n", T, "test_a_refused_place_leaves_the_rest_of_its_block"),
+    ("36", "the place is told", C, "\t\t\t\trock[\"ox\"] = p.x\n", "\t\t\t\trock[\"ox\"] = home.x\n", T, "test_way_out_names_the_rock_already_seen"),
 ]
 
 
