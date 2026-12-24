@@ -673,6 +673,7 @@ func _fill_travel() -> void:
 			card_note.text = words
 			card_note.visible = words != ""
 	var rows: Array = travel.get("ships", []) if gal != null else []
+	var shown := [selected] if orbit_btn.visible else []         # the planets with a "Show orbit": one is enough for each
 	ship_list.visible = not rows.is_empty()
 	while ship_list.get_child_count() < rows.size():
 		var at := ship_list.get_child_count()
@@ -700,6 +701,10 @@ func _fill_travel() -> void:
 			if l.text != line:
 				l.text = line
 			var act := ship_do(rows[i])
+			if act == "Show orbit":
+				if of in shown:
+					act = ""
+				shown.append(of)
 			b.visible = act != ""
 			if b.text != act:
 				b.text = act
