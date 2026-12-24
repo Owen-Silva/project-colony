@@ -382,8 +382,37 @@ static func overdue(sim) -> Array:
 			out.append(i)
 	return out
 
+## Whether soldiers from orbit keep planet `id` awake (rest.gd): there are some on the map whose player is in the game, or
+## who can go home. That always ends: they fall, a ship takes them, or day() sends them home, at the latest at the day
+## change after a day without a ship of his, or after five minutes without him. Only somebody with no town anywhere can't
+## be sent home: his soldiers sleep with the planet while he is out of the game, and it wakes when he is back.
+static func keep_awake(u, id: int) -> bool:
+	var sim = u.bodies[id]
+	return sim.drops != null and sim.drops.rows.any(func(r: Dictionary) -> bool:
+		return not _here(sim, r).is_empty() and (u.online(int(r.pid)) or home_of(u, int(r.pid), id) >= 0))
+
+## `pids` and the players whose soldiers from orbit are on this planet, ascending: whom it wakes for (rest.gd).
+static func wake_for(sim, pids: Array) -> Array:
+	var out := pids.duplicate()
+	if sim.drops != null:
+		for r: Dictionary in sim.drops.rows:
+			if not out.has(int(r.pid)) and not _here(sim, r).is_empty():
+				out.append(int(r.pid))
+	out.sort()
+	return out
+
+## The planet of player pid's town nearest to planet `from`, asleep or awake, -1 = he has none.
+static func home_of(u, pid: int, from: int) -> int:
+	var best: int = Manifest.nearest_home(u.gal(), u.bodies, pid, from)
+	for id: int in u.planets_of(pid):
+		if u.naps.has(id) and not u.naps[id].has("bad") and u.population(pid, id) > 0 \
+				and (best < 0 or (best != from and u.trip_ticks(from, id) < u.trip_ticks(from, best))):
+			best = id
+	return best
+
 ## At each day change of the galaxy (universe.gd _step, after Orbit.tick), for the planets awake: the men eat what they
-## robbed, and who is left behind goes home. One who has no town anywhere stays where he is.
+## robbed, and who is left behind goes home; the planet of his nearest town wakes for them. One who has no town anywhere
+## stays where he is.
 static func day(u) -> void:
 	if int(u.tick) % Defs.DAY_TICKS != 0:
 		return
@@ -396,6 +425,9 @@ static func day(u) -> void:
 		var late := overdue(sim)
 		for i in range(sim.drops.rows.size() - 1, -1, -1):
 			if late.has(i) or stranded(u, id, i):
+				var to := home_of(u, int(sim.drops.rows[i].pid), id)
+				if u.naps.has(to):
+					u.open_body(to)
 				send_home(u.gal(), u.bodies, id, i)
 
 ## Row `row` on planet `id` has had no way off for a game day: they came down a day ago or more, their player's attack and

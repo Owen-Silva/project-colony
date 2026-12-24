@@ -735,6 +735,76 @@ func test_waking_planet_knows_who_left(t) -> void:
 	var b := R._reload(u)
 	t.check(String(b[0]) == "" and F._hash(b[1]) == F._hash(u), "saved there: '%s'" % b[0])
 
+## A planet with soldiers from orbit stays awake until they are gone, and that ends: a day without a ship and they go home.
+func test_planet_stays_awake_for_them(t) -> void:
+	var g := R._away()
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	t.check(Rest.why_awake(u, to) == "", "nobody needs it: '%s'" % Rest.why_awake(u, to))
+	var spot := NC._land(s, s.player(0).colony.home, 60)
+	Drops.land(s, 1, 0, _whole_people([_made(2)]), spot, {"name": "Sam"})
+	t.check(Rest.why_awake(u, to) == "soldiers from orbit", "awake for them: '%s'" % Rest.why_awake(u, to))
+	R._steps(u, Rest.LOOK)
+	t.check(u.bodies.has(to), "still awake")
+	if not u.bodies.has(to):
+		return
+	for m in s.drops.rows[0].men.values():
+		m.down = int(m.down) - Defs.DAY_TICKS
+	_to_day(u, 1)
+	t.check(u.bodies.has(to) and s.drops.rows.size() == 1, "until the day change")
+	R._steps(u, 1 + Rest.LOOK)
+	t.check(s.drops.is_empty() and u.asleep(to), "they went home, and it sleeps")
+
+	# Somebody with no town anywhere: awake while he is in the game, asleep while he is not.
+	var kim = u.home.add_absent("Kim", "", 2)
+	s = u.open_body(to)
+	if kim == null or s == null:
+		t.check(false, "a third player and a planet")
+		return
+	Drops.land(s, 2, 0, [_made(2)], spot, {"name": "Kim"})
+	u.awake_rows[to].stay = 0
+	t.check(_row_men(s, 0).size() == 2 and not u.online(2) and Drops.home_of(u, 2, to) < 0, "nowhere to go, not in the game")
+	R._steps(u, Rest.LOOK)
+	t.check(u.asleep(to), "it sleeps without him")
+	if not u.asleep(to):
+		return
+	var b := R._reload(u)
+	t.check(String(b[0]) == "" and F._hash(b[1]) == F._hash(u), "saved asleep: '%s'" % b[0])
+	u.enqueue_net(Core._by(Commands.player_online(u.tick, 2), -1))
+	R._steps(u, 2 * Rest.LOOK + Rest.CALL)
+	t.check(u.online(2) and u.bodies.has(to) and Rest.why_awake(u, to) == "soldiers from orbit", "he is back, and so are they")
+
+## His only town is on a planet that sleeps: it wakes to take them in.
+func test_home_to_a_sleeping_town(t) -> void:
+	var g := R._away()
+	var u = g[0]
+	var to: int = g[1]
+	R._steps(u, Rest.LOOK)
+	t.check(u.asleep(to), "his town sleeps")
+	var far := -1
+	for sys in 60:
+		for id: int in u.gal().body_ids(sys):
+			if far < 0 and id != u.HOME and id != to and bool(u.gal().body(id).get("landable", false)):
+				far = id
+	var s = u.open_body(far) if far >= 0 else null
+	if s == null or not u.asleep(to):
+		t.check(false, "a third planet: %d" % far)
+		return
+	Drops.land(s, 0, 1, _whole_people([_made(2)]), u.good_spots(far, 0)[0])
+	_to_day(u)
+	t.check(u.asleep(to) and s.drops.rows.size() == 1 and _row_men(s, 0).size() == 2, "their first day")
+	if not u.asleep(to) or s.drops.is_empty():
+		return
+	for m in s.drops.rows[0].men.values():
+		m.down = int(m.down) - Defs.DAY_TICKS
+	u.home.player(0).defeated = true            # (nothing is left of his town at home)
+	t.check(Drops.home_of(u, 0, far) == to, "the sleeping town is all he has")
+	Drops.day(u)
+	u.home.player(0).defeated = false
+	var there = u.bodies.get(to)
+	t.check(s.drops.is_empty() and there != null and there.player(0).colony.mil != null and there.player(0).colony.mil.sol.size() == 2, "it woke for them, and they are home")
+
 # --- 6. Out of the game ----------------------------------------------------------------------------------------------
 
 func test_away_20000_ticks(t) -> void:

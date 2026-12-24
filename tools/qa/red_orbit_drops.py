@@ -43,6 +43,10 @@ RULES = [
     ("the fall kills nobody", [(DROPS, "maxi(1, int(v.unit.hp) - ", "maxi(-999999, int(v.unit.hp) - ", 1)], T, ["guns_on_the_way_down"]),
     ("the food in the packs goes up once", [(DROPS, "f[1] = int(f[1]) - _share(A, sq, int(f[1]), by[sq].size())", "pass", 1)], T, ["down_up_home"]),
     ("a waking planet knows who left", [(UNI, "if s.relations != null and s._keeps_clock(pid):", "if p.colony != null:", 1)], T, ["waking_planet_knows_who_left"]),
+    ("awake while soldiers from orbit are down", [(REST, "if Drops.keep_awake(u, id):", "if false:", 1)], T, ["planet_stays_awake_for_them"]),
+    ("no town and not in the game: it may sleep", [(DROPS, " and (u.online(int(r.pid)) or home_of(u, int(r.pid), id) >= 0))", ")", 1)], T, ["planet_stays_awake_for_them"]),
+    ("it wakes when he is back", [(REST, "Drops.wake_for(s, at_war(s))", "at_war(s)", 1)], T, ["planet_stays_awake_for_them"]),
+    ("a sleeping town takes them in", [(DROPS, "\t\t\t\t\tu.open_body(to)\n", "\t\t\t\t\tpass\n", 1)], T, ["home_to_a_sleeping_town"]),
     ("a ship takes no more than it has room for", [(DROPS, "return out.slice(0, maxi(0, room))", "return out", 1)], T, ["pick_up_loses_nobody"]),
     ("the corners of the landing ground count", [(DROPS, "Defs.tile_dist(Vector2i(int(sim.army.x[u]) / AD.SUB, int(sim.army.y[u]) / AD.SUB), Vector2i(x, y)) <= LIFT_NEAR", "Vector2i(Defs.wrap_dx(int(sim.army.x[u]) / AD.SUB, x), int(sim.army.y[u]) / AD.SUB - y).length_squared() <= LIFT_NEAR * LIFT_NEAR", 1)], T, ["pick_up_loses_nobody"]),
 ]
