@@ -182,16 +182,18 @@ func _button(parent: Control, text: String, nm: String) -> Button:
 static func thumb(c: Control) -> int:
 	return ceili(float(THUMB) / GT.ui_scale) if c.is_inside_tree() and c.get_viewport_rect().size.x < PHONE_W else 0
 
+## How much ground there is room for, art px: `room` = the window without the panel's edge.
+static func view_in(room: int, narrow: bool) -> Vector2i:
+	return Vector2i(mini(VIEW.x, room if narrow else room - LIST_W - 6), VIEW.y)      # 6 = the gap between list and ground
+
 func _fit() -> void:
 	if root == null or not root.is_inside_tree():
 		return
 	root.offset_bottom = -GameMenuBar.reserve_px(root.get_viewport().get_visible_rect().size)
 	var narrow := root.get_viewport().get_visible_rect().size.x / GT.ui_scale < NARROW
 	_mid.vertical = narrow
-	view = VIEW
 	var edge := panel.get_theme_stylebox(&"panel").get_minimum_size().x + 4.0 * GT.ui_scale
-	var room := floori((root.get_viewport().get_visible_rect().size.x - edge) / GT.ui_scale)
-	view.x = mini(VIEW.x, room if narrow else room - LIST_W - 6)     # 6 = the gap between list and ground
+	view = view_in(floori((root.get_viewport().get_visible_rect().size.x - edge) / GT.ui_scale), narrow)
 	GT.set_min(ground, Vector2(view))
 	GT.set_min(line_lbl, Vector2(view.x, 0))
 	var t := thumb(root)

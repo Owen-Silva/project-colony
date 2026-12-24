@@ -311,20 +311,21 @@ func scene_test_orbit_view_blocked(t) -> void:
 		t_.check(got == [g.ship], "Turn back"))
 
 ## A window of 512 art px (1024x768) is wide enough for list and ground side by side: the ground gives way, not the edge.
+## (Without a screen a window can't be resized: the sum is held against the real panel; the real windows are in
+## tools/qa/orbit_view_qa.gd.)
 func scene_test_orbit_view_picker_fits(t) -> void:
 	_with(t, "orbit_fits/", func(t_, g):
-		var ui = g.m.space_ui
-		var k: int = OrbitView.GT.ui_scale
-		ui.pick_place(g.to, g.ship)
-		t_.check(ui.picker.view == LandingPicker.VIEW, "1280x720: the ground is as it was: %s" % ui.picker.view)
-		var was: Vector2i = g.m.get_window().size
-		g.m.get_window().size = Vector2i(512 * k, 384 * k)
-		ui.picker._fit()
-		var wide: float = ui.picker.panel.get_combined_minimum_size().x
-		t_.check(OrbitView.GT.ui_scale == k and wide <= 512.0 * k, "%d px wide in a window of %d" % [wide, 512 * k])
-		t_.check(ui.picker.view.x >= 280, "and there is still ground to see: %s" % ui.picker.view)
-		ui.picker.close()
-		g.m.get_window().size = was)
+		var p = g.m.space_ui.picker
+		g.m.space_ui.pick_place(g.to, g.ship)
+		t_.check(p.view == LandingPicker.VIEW, "in a wide window the ground is as it was: %s" % p.view)
+		var k := float(OrbitView.GT.ui_scale)
+		var edge: float = p.panel.get_theme_stylebox(&"panel").get_minimum_size().x / k
+		var rest: float = p.panel.get_combined_minimum_size().x / k - p.view.x          # all that is not ground
+		var v: Vector2i = LandingPicker.view_in(floori(512.0 - edge - 4.0), false)
+		t_.check(rest + v.x <= 512.0, "%s px wide in a window of 512" % (rest + v.x))
+		t_.check(v.x >= 280, "and there is still ground to see: %s" % v)
+		t_.check(LandingPicker.view_in(floori(640.0 - edge - 4.0), false) == LandingPicker.VIEW, "640: as it was")
+		p.close())
 
 ## With no new keys the landing picker is the one it was.
 func scene_test_orbit_view_picker_as_before(t) -> void:
