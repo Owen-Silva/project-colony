@@ -217,16 +217,10 @@ func order(buyer_acct: int, g: int, qty: int, cat: int) -> int:
 		checkout(b, PackedInt64Array([got[0] * prices[g]]))
 	return got[0]
 
-## Queue a B2B bid (firm inputs, construction, government, export) for the next clear_b2b_hour (slot 2). build-mats-2:
-## first = served before the bids that are not (its queued category carries BID_FIRST; a save keeps plain categories and
-## lists those bids in "bqf", so a build from before this rule reads the queue as it always did).
-## build-mats-3: again = asks once more, outside its usual hour, for units already asked for today: what it does not get
-## is no new demand (day totals, so prices and the shortage). Carried as BID_AGAIN, saved in "bqa" like "bqf".
-const BID_FIRST := 8
-const BID_AGAIN := 16
-func bid(buyer_acct: int, g: int, qty: int, cat: int, first: bool = false, again: bool = false) -> void:
+## Queue a B2B bid (firm inputs, construction, government, export) for the next clear_b2b_hour (slot 2).
+func bid(buyer_acct: int, g: int, qty: int, cat: int) -> void:
 	if g >= 0 and g < DE.G and qty > 0 and g != DE.FREIGHT:
-		bq.append_array(PackedInt64Array([g, buyer_acct, qty, cat + (BID_FIRST if first else 0) + (BID_AGAIN if again else 0)]))
+		bq.append_array(PackedInt64Array([g, buyer_acct, qty, cat]))
 
 ## Units of g delivered to buyer_acct by cleared bids since the last call; clears the entry.
 func take_filled(buyer_acct: int, g: int) -> int:
@@ -267,14 +261,12 @@ func clear_b2b_hour(_h: int) -> void:
 		var buyers := PackedInt64Array()
 		var qty := PackedInt64Array()
 		var cats := PackedInt64Array()
-		var rush := false                    # some of these bids go first
 		var held := {}                       # I2: cash already promised by this buyer's earlier bids for g
 		for k in range(lo, hi):
 			var i: int = ord[k]
 			# Bidders sorted by account (ties keep queue order): proportional rationing favours the lower id.
 			var acct: int = queue[i + 1]
 			var want: int = queue[i + 2]
-			rush = rush or queue[i + 3] >= BID_FIRST
 			if acct != DE.ACC_GOV and acct != DE.ACC_FOREIGN and p > 0:      # _afford with the ledger cached
 				# Two bids of one buyer for one good (inputs + an expansion's materials) share its cash: each was
 				# capped at the whole balance, so one clear could sell it twice what it had (I2, hostile_3 s3 h462).
@@ -294,20 +286,7 @@ func clear_b2b_hour(_h: int) -> void:
 				buyers.insert(at, acct)
 				qty.insert(at, want)
 				cats.insert(at, queue[i + 3])
-		var fq := PackedInt64Array()         # what each buyer's bid asks for ahead of the others
-		var again := PackedInt64Array()      # the bids (index) that ask once more
-		if rush:
-			fq = F.zeros(buyers.size())
-			for j in buyers.size():
-				if cats[j] & BID_FIRST:
-					fq[j] = qty[j]
-				if cats[j] & BID_AGAIN:
-					again.append(j)
-				cats[j] %= BID_FIRST
-		var got := clear_batch(g, buyers, qty, -1, cats, fq)
-		for j in again:
-			ordered_d[g] -= qty[j] - got[j]
-			dcat_d[g * DE.CAT_COUNT + cats[j]] -= qty[j] - got[j]
+		var got := clear_batch(g, buyers, qty, -1, cats)
 		for j in buyers.size():
 			if got[j] > 0:
 				_fill(buyers[j], g, got[j])
@@ -328,29 +307,15 @@ func _afford(acct: int, qty: int, unit: int) -> int:
 	var bal: int = econ().ledger.bal(acct)
 	return clampi(bal / unit, 0, qty)
 
-## `sold` units shared out: the first bids fq pro rata, what they leave to the rest pro rata.
-static func _ration(sold: int, qty: PackedInt64Array, fq: PackedInt64Array) -> PackedInt64Array:
-	var f: int = F.sum(fq)
-	if sold <= f:
-		return F.alloc_largest_remainder(sold, fq)
-	var rest := qty.duplicate()
-	for i in rest.size():
-		rest[i] -= fq[i]
-	var got := F.alloc_largest_remainder(sold - f, rest)
-	for i in got.size():
-		got[i] += fq[i]
-	return got
-
 ## Clear one good for a batch of buyers (ascending accounts) in category cat (or per-buyer cats when cat < 0).
 ## Rationing: largest remainder pro rata to qty; sellers drawn pro rata to their offers. Pays goods value only
 ## (checkout adds the household margin and tax). Returns units each buyer got.
-func clear_batch(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cat: int, cats: PackedInt64Array = PackedInt64Array(),
-		fq: PackedInt64Array = PackedInt64Array()) -> PackedInt64Array:
+func clear_batch(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cat: int, cats: PackedInt64Array = PackedInt64Array()) -> PackedInt64Array:
 	var nb := buyers.size()
 	var D := F.sum(qty)
 	var S: int = sup_tot[g]
 	var sold: int = mini(S, D)
-	var got: PackedInt64Array = qty.duplicate() if sold == D else (F.alloc_largest_remainder(sold, qty) if fq.is_empty() else _ration(sold, qty, fq))
+	var got: PackedInt64Array = qty.duplicate() if sold == D else F.alloc_largest_remainder(sold, qty)
 	ordered_d[g] += D
 	sold_d[g] += sold
 	for i in nb:
@@ -688,28 +653,14 @@ func to_dict() -> Dictionary:
 	for i in fl.size():
 		if fl[i] != 0:
 			fills.append_array([i / DE.G, i % DE.G, fl[i]])
-	var bids: Array = F.unpack(bq)
-	var firsts: Array = []
-	var agains: Array = []
-	for i in range(3, bids.size(), 4):
-		if int(bids[i]) & BID_FIRST:
-			firsts.append(i / 4)
-		if int(bids[i]) & BID_AGAIN:
-			agains.append(i / 4)
-		bids[i] = int(bids[i]) % BID_FIRST
-	var d := {"price": F.unpack(prices), "ref_cost": F.unpack(ref_cost), "short_bp": F.unpack(short_bp),
+	return {"price": F.unpack(prices), "ref_cost": F.unpack(ref_cost), "short_bp": F.unpack(short_bp),
 		"sales_ema": F.unpack(sales_ema), "supply_ema": F.unpack(supply_ema), "dem_cat": F.unpack(dem_cat),
 		"sold_d": F.unpack(sold_d), "ordered_d": F.unpack(ordered_d), "added_d": F.unpack(added_d),
 		"hh_d": F.unpack(hh_d), "dcat_d": F.unpack(dcat_d), "sold_pd": F.unpack(sold_pd), "hh_pd": F.unpack(hh_pd),
 		"val_pd": F.unpack(val_pd), "val_d": F.unpack(val_d), "drift": F.unpack(drift_bp), "cause": F.unpack(cause),
 		"move": F.unpack(move_bp), "retail_bp": retail_bp, "ph": F.unpack(ph), "ph_head": ph_head, "ph_n": ph_n,
-		"off": off, "bq": bids, "fl": fills, "terms": F.unpack(terms), "a_lab": F.unpack(anchor_lab),
+		"off": off, "bq": F.unpack(bq), "fl": fills, "terms": F.unpack(terms), "a_lab": F.unpack(anchor_lab),
 		"a_mat": F.unpack(anchor_mat), "idle": F.unpack(idle_bp), "fc": freight_cost}
-	if not firsts.is_empty():
-		d["bqf"] = firsts
-	if not agains.is_empty():
-		d["bqa"] = agains
-	return d
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -747,12 +698,6 @@ func from_dict(d: Dictionary) -> void:
 		_consign(int(off[i + 1]), int(off[i]), int(off[i + 2]))
 	added_d = F.pack(d.get("added_d", []), DE.G)
 	bq = F.pack(d.get("bq", []))
-	for k in d.get("bqf", []):
-		if int(k) >= 0 and int(k) * 4 + 3 < bq.size():
-			bq[int(k) * 4 + 3] += BID_FIRST
-	for k in d.get("bqa", []):
-		if int(k) >= 0 and int(k) * 4 + 3 < bq.size():
-			bq[int(k) * 4 + 3] += BID_AGAIN
 	var fills: Array = d.get("fl", [])
 	for i in range(0, fills.size() - 2, 3):
 		_fill(int(fills[i]), int(fills[i + 1]), int(fills[i + 2]))
