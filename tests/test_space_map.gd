@@ -253,6 +253,7 @@ class Around:
 	var hud: Around
 	var hud_survival: Around
 	var map_view: Around
+	var away_card: Around
 	func where(_p): return at
 	func ship(_id): return row
 	func ships(_p): return [row] if not rows.is_empty() else []
@@ -268,6 +269,7 @@ class Around:
 	func riding(): return rides
 	func flies(): return aboard
 	func look(): pass
+	func aside(_on): pass
 	func _modal(): return false
 
 class FlightStub:
@@ -283,7 +285,7 @@ class FlightStub:
 func test_space_landing_line_when_i_see_it(t) -> void:
 	var a := Around.new()
 	a.colony = Around.new()
-	for k in ["uni", "fleet", "hud", "hud_survival", "map_view"]:
+	for k in ["uni", "fleet", "hud", "hud_survival", "map_view", "away_card"]:
 		a.set(k, a)
 	var ui = SpaceUi.new()
 	ui.main = a
@@ -315,7 +317,7 @@ func test_space_landing_line_when_i_see_it(t) -> void:
 	for i in 2:
 		ui.refresh()
 	t.check(not a.box_waits and ui._watched == 0, "the ship is gone: the red storage box may come again")
-	for k in ["uni", "fleet", "hud", "hud_survival", "map_view", "colony"]:
+	for k in ["uni", "fleet", "hud", "hud_survival", "map_view", "colony", "away_card"]:
 		a.set(k, null)                           # it holds itself
 	a.bodies = {}
 	ui.free()
