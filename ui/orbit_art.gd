@@ -663,7 +663,7 @@ static func _shot_image(k: int, a: int) -> Image:
 						c = ramp[3] if v > 1.0 else (ramp[2] if v > -1.0 else ramp[1])
 					f = _tail(u, w, -3.6, 6.4, 2.9)
 				_:   # rocket: long and slim, white, fins at its foot
-					if u > -4.6 and u < 5.6 and w < (1.6 if u < 3.4 else 0.8):
+					if u > -4.6 and u < 6.6 and w < (1.6 if u < 3.4 else 0.8):
 						var ramp: Array = P.ROOF if u > 2.0 else [P.CERAMIC[1], P.CERAMIC[2], P.CERAMIC[3], P.CERAMIC[4], P.CERAMIC[4]]
 						c = ramp[3] if v > 0.4 else (ramp[2] if v > -0.7 else ramp[1])
 					elif u > -5.0 and u < -2.0 and w < 3.2:
