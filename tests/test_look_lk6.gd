@@ -6,6 +6,7 @@ extends RefCounted
 
 const Ambient = preload("res://game/art/ambient.gd")
 const Art = preload("res://game/art/art.gd")
+const Px = preload("res://game/art/px.gd")
 const ColonyView = preload("res://game/colony_view.gd")
 
 ## A fresh ambient at the root (identity transform: the view rect is the root viewport), stepped by hand.
@@ -135,6 +136,27 @@ func test_lk6_mist_window_follows_the_clock(t) -> void:
 	t.check(m1 < 1.0 and m1 > m2 and m2 > 0.0, "thins through the morning (%.2f > %.2f)" % [m1, m2])
 	var m0 := Ambient.mist_for_time(0.93)
 	t.check(m0 > 0.0 and m0 < 1.0, "thickens over the last minute of the night (%.2f)" % m0)
+
+## A cell whose shape hash is the top one (rand01 = 1.0 exactly) still gets a bank.
+## Red before: its index was one past the last bank, so no mist was drawn while the cell was in view, with an error a frame.
+func scene_test_lk6_mist_bank_at_the_top_hash(t) -> void:
+	Ambient.reset_layers()
+	var a := _amb(t)
+	var cell := Vector2i(-1, -1)
+	for i in 4000000:
+		var p := Vector2i(i % 2048, i / 2048)
+		if Px.rand01(p.x, p.y, 5117) >= 1.0 and Px.rand01(p.x, p.y, 5113) < Ambient.MIST_DENSITY[Ambient.MistKind.SHORE_WATER]:
+			cell = p
+			break
+	t.check(cell.x >= 0, "a cell with the top hash")
+	a.mist_auto = false
+	a.mist_amount = 1.0
+	a.add_mist_cell(Vector2(48, 48), cell, Ambient.MistKind.SHORE_WATER)
+	a._mist_step()
+	t.check(a._mist_banks.size() == 1 and int(a._mist_banks[0][1]) == Ambient.MIST_SIZES.size() - 1, "cell %s takes the last bank" % cell)
+	var its = a.mist_items()
+	t.check(its is Array and its.size() == 1, "and it is drawn")
+	a.queue_free()
 
 func scene_test_lk6_mist_banks_capped_only_in_window(t) -> void:
 	Ambient.reset_layers()

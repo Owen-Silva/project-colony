@@ -1394,6 +1394,11 @@ func _on_request(_slot: int, pid: int, cmd: Dictionary) -> void:
 	if server and role == "host" and pid == 0:
 		_host_sys(cmd)
 		return
+	if String(cmd.get("type", "")) == "cheat":
+		# v030-last: a cheat acts on the colony in its "pid" (none = colony 0) and the card names only who asks, so a
+		# player's request is for his own colony, whatever his client wrote.
+		cmd = cmd.duplicate()
+		cmd["pid"] = pid
 	_ask_n += 1
 	var ask_id := str(_ask_n)
 	if not server:

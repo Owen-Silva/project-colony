@@ -11,6 +11,7 @@ extends CanvasLayer
 
 signal command(cmd: Dictionary)
 signal closed
+signal building_pressed(id: int)   # v030-clicks 1: main closes this screen and opens the building's own panel (upgrade)
 
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
@@ -41,6 +42,7 @@ var storage_id := 0
 var root: Control
 var panel: PanelContainer
 var title: Label
+var building_btn: Button          # v030-clicks 1: "Upgrade..." while a next level exists, else "Building"; never on the landing crate
 var pack_head: Label
 var store_head: Label
 var note: Label
@@ -96,6 +98,9 @@ func _init() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(gap)
+	building_btn = _button(top, "Building", 15)
+	building_btn.name = "BuildingPanel"
+	building_btn.pressed.connect(_on_building)
 	_label(top, "Esc to close", 14).modulate = Color(1, 1, 1, 0.7)
 
 	var cols := HBoxContainer.new()
@@ -164,6 +169,9 @@ func close() -> void:
 func is_open() -> bool:
 	return _open
 
+func _on_building() -> void:
+	building_pressed.emit(storage_id)
+
 ## v021-check: the tooltip showing over this screen (e.g. Deposit all's "Storage is full..." or a Family cell's), or
 ## null. Godot's viewport takes Esc for itself while a tooltip shows (it hides the tooltip and marks the key handled),
 ## so "Esc to close" needed a second press after resting the mouse on Deposit all (checklist r1/r4, storage lane).
@@ -198,6 +206,9 @@ func refresh(sim) -> void:
 	var b = c.building(storage_id)
 	var kind := String(b.kind) if b != null else "storage"
 	title.text = Levels.name_of(b) if b != null and Defs.has_kind(kind) else "Storage"
+	building_btn.visible = b != null and Levels.has_levels(kind)
+	if building_btn.visible:
+		building_btn.text = "Upgrade..." if Levels.valid_level(kind, Levels.lv(b) + 1) else "Building"
 	var has := Contract.has_pack(sim)
 	var total := Contract.pack_total(sim)
 	var limit := Contract.pack_limit(sim)

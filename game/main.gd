@@ -63,6 +63,7 @@ const DiploScreen = preload("res://ui/diplo_screen.gd")   # civs-c2
 const GTheme = preload("res://ui/game_theme.gd")
 const LettersUI = preload("res://ui/letters/letters_ui.gd")   # lane letters-ui: letters by courier (multiplayer only)
 const LettersView = preload("res://ui/letters/letters_view.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 
 ## World scale contract (art phase 2): Defs.TILE_PX = 32 art px per tile; zoom = screen px per art px.
 ## Players step through ZOOM_PRESETS (F5 cycles, Ctrl+wheel steps): >= 1x is pixel-crisp (nearest),
@@ -80,6 +81,7 @@ const QUIT_RETRY_MS := 20000      # a failed Save & Quit keeps you in the world;
 const BREAK_REACH := 5            # tiles (Chebyshev): break/gather, take down a building (capped by Defs.HERO_REACH)
 const PLACE_REACH := 8            # tiles: place, open/use a building (the map view places anywhere in the build zone)
 const DECON_HOLD_S := 1.6         # hold left on your own building this long to take it down
+const BRIDGE_BUSY := "Step off the bridge first"   # v030-clicks 2: my hero or a soldier of mine is on the deck
 const SPRINT_TAP_S := 0.3         # double-tap W within this to sprint
 const STOW_DB := -9.0                 # lane mp-ux: the Q stow click, this many dB under ui_click (soft, same ui bus)
 const RECENT_MAX := 1             # lane qol: the off-hand slot (Owen 12-06: "only one thing at a time similar to minecrafts off hand")
@@ -519,6 +521,7 @@ func _add_screens() -> void:
 	storage_screen = StorageScreen.new()
 	add_child(storage_screen)
 	storage_screen.command.connect(_enqueue_ui_command)
+	storage_screen.building_pressed.connect(_storage_to_panel)
 	overview = Overview.new()
 	add_child(overview)
 	trade_screen = TradeScreen.new()   # lane trade (menu bar slot 7: _setup_menus registers it by this member name)
@@ -706,7 +709,8 @@ func _process(delta: float) -> void:
 	_update_left(delta)
 	_send_attack_intent()
 	# Title / game-over screen; lane landing-laws: the Landing laws card (only the landing tick runs before it).
-	var frozen: bool = title.visible or my_defeated() or (landing_laws != null and landing_laws.is_open())
+	var card_up: bool = title.visible or (landing_laws != null and landing_laws.is_open())
+	var frozen: bool = card_up or my_defeated()
 	var _p_sim := Time.get_ticks_usec()
 	var alpha: float = net.alpha if net != null and net.ls.sim != null else (1.0 if frozen else sleep.advance(clock, delta))   # lane lockstep: turns run in net/session.gd; lane qol: asleep = the same ticks, faster
 	prof["sim"] = prof.get("sim", 0) + Time.get_ticks_usec() - _p_sim
@@ -833,7 +837,7 @@ func _process(delta: float) -> void:
 	hud.set_status_right(hud_colony.badge_right())   # words-1222: left of a tall panel, never over its title
 	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
 
-	if playing and not frozen and not bench_on:
+	if playing and not card_up and not bench_on and not lost_alone():   # v030-clicks 12: a lost host still autosaves his friends' world
 		_autosave_t += delta
 		if _autosave_t >= AUTOSAVE_SECONDS:
 			autosave()
@@ -958,7 +962,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_held.clear()
 		_left_released()
-	elif what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not bench_on and sim != null and not my_defeated():
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not bench_on and sim != null and not lost_alone():
 		autosave()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_leave_on_close()   # lane sm2-lock
@@ -1460,6 +1464,12 @@ func open_storage(id: int) -> void:
 	deselect()
 	storage_screen.open(sim, id)
 
+## v030-clicks 1: the storage screen's "Upgrade..." / "Building": a storage opens its goods, so this is the way to its panel.
+func _storage_to_panel(id: int) -> void:
+	storage_screen.close()
+	if my_colony().building(id) != null:
+		select_building(id)
+
 func toggle_overview() -> void:
 	if overview.is_open():
 		overview.close()
@@ -1793,6 +1803,12 @@ func my_defeated() -> bool:
 		return false
 	return sim.game_over if me == 0 else bool(MeView.player(sim, me).defeated)
 
+## v030-clicks 12: my colony is lost and nobody else lives in this world. Only then do the autosave, the save on closing
+## the window and Save & Quit skip: a lost world never overwrites the last good save, but a lost HOST must keep saving
+## the world his friends still play in (nobody else can: a guest never saves it).
+func lost_alone() -> bool:
+	return my_defeated() and sim.players.size() < 2
+
 func my_hero_tile() -> Vector2i:
 	return sim.hero_tile() if me == 0 else sim.hero_tile_for(me)
 
@@ -1927,7 +1943,7 @@ func load_latest() -> void:
 func quit_to_title() -> void:
 	if _menu_paused:
 		sim.paused = false          # the Esc menu's pause is not game state: never save it (QA-2: worlds loaded frozen)
-	if playing and not my_defeated():
+	if playing and not lost_alone():
 		_autosave_t = 0.0
 		var err := save_world()
 		if err != "" and Time.get_ticks_msec() - _quit_fail_ms > QUIT_RETRY_MS:
@@ -2131,7 +2147,7 @@ func _update_hud() -> void:
 		build_mode.sync_hero_bars()   # lane buildmode: the hero's Health / Pack bars stay hidden in Build mode
 	if storage_screen.is_open():
 		var sb = my_colony().building(storage_screen.storage_id)
-		if sb == null or _dist(Vector2i(sb.x, sb.y)) > Defs.HERO_USE_REACH + 2 or MeView.hero_down(sim, me) > 0:
+		if storage_far(sb):
 			storage_screen.close()          # knocked out, teleported or the building is gone
 		else:
 			storage_screen.refresh(sim)
@@ -2233,6 +2249,8 @@ func building_under(sp: Vector2) -> Array:
 
 ## v0.2.4 wire: a building's lot now (a leveled building's grows to 3x3 from L2).
 func _lot_of(b) -> Vector2i:
+	if Defs.is_bridge(String(b.kind)):   # v030-clicks 2: its whole span (the row's own size is one tile)
+		return Vector2i(int(b.w), int(b.h))
 	return Levels.size(b.kind, Levels.lv(b)) if Levels.has_levels(b.kind) else Defs.bdef(b.kind).size
 
 ## v0.2.4 wire: the selected colonists are fade points too (doc 6), so a tall building never hides the people
@@ -2293,10 +2311,13 @@ func _left_press(sp: Vector2) -> void:
 	var bid: int = under[0]
 	if bid != 0:
 		var b = my_colony().building(bid)
-		if b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and _dist(t) <= BREAK_REACH:
+		if b != null and can_take_down(b) and _dist(t) <= BREAK_REACH:
 			var keeps := ColonyHud.keeps_toast(sim, b)   # lane v021-uipolish: a family's own building (jobs on) stays, a company's too
 			if keeps != "":
 				hud.toast(keeps)
+				return
+			if bridge_busy(b):
+				hud.toast(BRIDGE_BUSY)
 				return
 			_left_mode = "decon"
 			_decon_id = bid
@@ -2313,12 +2334,56 @@ func _left_released() -> void:
 	_decon_id = 0
 	decon_t = 0.0
 
+## v030-clicks 7: Build mode and command mode start the hero's own hold on building `id` (no hero there, so no reach):
+## the same ring, the same 1.6 s, the same command. False = it is not mine to take down; its panel says why.
+func hold_to_remove(id: int) -> bool:
+	var b = my_colony().building(id)
+	if b == null or not can_take_down(b) or ColonyHud.keeps_toast(sim, b) != "":
+		return false
+	if bridge_busy(b):
+		hud.toast(BRIDGE_BUSY)
+		return false
+	_left_held = true
+	_left_mode = "decon"
+	_decon_id = id
+	decon_t = 0.0
+	return true
+
+## v030-clicks 2: what a hold may take down, for all three ways (hero, Build mode, Command mode): every kind the player
+## builds. Bridges too: their rows say buildable false only because they are dragged from bank to bank.
+static func can_take_down(b) -> bool:
+	return bool(Defs.bdef(b.kind).get("buildable", true)) or Defs.is_bridge(String(b.kind))
+
+## v030-clicks 2: true while my hero or a soldier of mine (a downed one too) stands on finished bridge b: its deck turns
+## to water at once and they would fall in. A site has no deck, and cancelling an upgrade keeps the old one: never busy.
+## Asked when a hold starts and just before its command goes out, never per frame.
+func bridge_busy(b) -> bool:
+	if not b.done or not Defs.is_bridge(String(b.kind)):
+		return false
+	if on_deck(b, my_hero_tile()):
+		return true
+	var army = sim.army
+	if army == null:
+		return false
+	var fac: int = AD.player_faction(me)
+	for u in army.n:
+		if army.faction[u] != fac or army.state[u] == AD.St.FREE or army.state[u] == AD.St.GARRISON or army._aloft(u):
+			continue
+		if on_deck(b, Vector2i(army.x[u] / Defs.SUB, army.y[u] / Defs.SUB)):
+			return true
+	return false
+
+## Is tile t one of bridge b's deck tiles? Every tile of the span, across the world seam too.
+static func on_deck(b, t: Vector2i) -> bool:
+	return t.y >= int(b.y) and t.y < int(b.y) + int(b.h) and posmod(t.x - int(b.x), Defs.WORLD_W) < int(b.w)
+
 ## Hold-to-deconstruct timing (and its end). Runs every frame; real seconds, stops while paused.
 func _update_left(delta: float) -> void:
 	if _left_mode != "decon" or not _left_held:
 		return
 	var b = my_colony().building(_decon_id)
-	if b == null or _modal() or map_view.visible or building_at(screen_to_tile(_mouse_pos())) != _decon_id:
+	# v030-clicks 7: building_under, the press's own rule: a hold on a tall tower's upper body counts too.
+	if b == null or _modal() or map_view.visible or int(building_under(_mouse_pos())[0]) != _decon_id:
 		decon_t = 0.0
 		if b == null:
 			_left_mode = ""
@@ -2327,6 +2392,12 @@ func _update_left(delta: float) -> void:
 		return
 	decon_t += delta
 	if decon_t >= DECON_HOLD_S:
+		if bridge_busy(b):   # v030-clicks 2: they walked on during the hold: nothing is sent
+			hud.toast(BRIDGE_BUSY)
+			_left_mode = ""
+			decon_t = 0.0
+			_decon_id = 0
+			return
 		if b.done:
 			_enq(Contract.deconstruct(sim.tick, _decon_id))
 		else:
@@ -2343,20 +2414,27 @@ func _update_left(delta: float) -> void:
 func _right_press(sp: Vector2) -> void:
 	var t := screen_to_tile(sp)
 	if build_kind != "":
-		if build_kind == Contract.ROAD and my_colony().is_road(t.x, t.y) and _dist(t) <= PLACE_REACH:
-			_enq(Commands.road_remove(sim.tick, t.x, t.y))
-			ui_sound("ui_cancel")
-		else:
+		if _dist(t) > PLACE_REACH or not take_up_road(t):
 			stow_hand()
 		return
 	var under := building_under(sp)              # v0.2.4 wire: right click on a tower's body opens it
 	var bid: int = under[0]
 	if bid != 0:
 		t = under[1]
-	if bid != 0 and _dist(t) <= PLACE_REACH:
+	# v030-clicks 8: my own building opens from any distance (its panel only reads and orders; goods need the hero near)
+	if bid != 0 and (_dist(t) <= PLACE_REACH or my_colony().building(bid) != null):
 		use_building(bid)
 		return
 	deselect()
+
+## Right click with the road tool on my road at `t` takes it up (refund). False = no road tool or no road there. The
+## hero's click checks his reach first; Build mode has none.
+func take_up_road(t: Vector2i) -> bool:
+	if build_kind != Contract.ROAD or not my_colony().is_road(t.x, t.y):
+		return false
+	_enq(Commands.road_remove(sim.tick, t.x, t.y))
+	ui_sound("ui_cancel")
+	return true
 
 ## Left press with a building in hand: place it here (in reach); holding keeps placing (_hold_place).
 func _place_press(sp: Vector2) -> void:
@@ -2368,10 +2446,17 @@ func _place_press(sp: Vector2) -> void:
 	elif build_kind == Contract.ROAD:
 		_last_place = t                 # nothing laid out of reach; a drag paves from here
 
-## Right click on a building: storage/crate opens the storage screen, anything else its panel.
+## The storage screen can't stay open on `b`: it is gone, my hero is too far from it, or he is knocked out.
+func storage_far(b) -> bool:
+	return b == null or _dist(Vector2i(b.x, b.y)) > Defs.HERO_USE_REACH + 2 or MeView.hero_down(sim, me) > 0
+
+## Right click on a building: storage/crate opens the storage screen (in reach), anything else its panel.
 func use_building(id: int) -> void:
 	if Contract.is_storage(sim, id):
-		open_storage(id)
+		if storage_far(my_colony().building(id)):
+			hud.toast("Walk closer to open it")
+		else:
+			open_storage(id)
 	else:
 		select_building(id)
 
@@ -2499,7 +2584,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		text += "\n" + err
 	hud_colony.set_tip(text, mp, ghost_ok)
 
-# --- Road tool (Build item Contract.ROAD): right press/hold paves, left on a road removes it ----------
+# --- Road tool (Build item Contract.ROAD): left press/hold paves, right on a road takes it up ----------
 
 ## Why the road tool can't pave tile t ("" = it can). A read-only mirror of sim/industry.gd road(); the
 ## sim re-checks every command, this only keeps the ghost, the tip and the queue honest.
@@ -2508,7 +2593,7 @@ func road_error(t: Vector2i) -> String:
 	if not c.tech.rule_unlocked("roads"):
 		return Contract.locked_text(sim, Contract.ROAD)
 	if c.is_road(t.x, t.y):
-		return "already a road (left click removes it)"
+		return "already a road (right click takes it up)"
 	# v0.2.3 outposts: the same land rule as sim/industry.gd road(): home square or an own outpost claim, so the UI
 	# never says OK where the sim says no (or the reverse).
 	if not Outposts.in_land(c, t):

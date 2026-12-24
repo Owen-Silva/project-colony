@@ -3200,6 +3200,7 @@ func to_dict() -> Dictionary:
 
 func from_dict(d: Dictionary) -> void:
 	clock = int(d.get("clock", 0))
+	now = maxi(0, clock - 1)   # lane first-turn: the last tick, as on the machine that played on (orders of the first turn read it)
 	rows_from_dict(d.get("rows", {}))
 	squads.from_dict(d.get("squads", {}))
 	focus = PackedInt32Array()

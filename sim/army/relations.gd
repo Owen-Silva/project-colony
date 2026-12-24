@@ -524,7 +524,7 @@ func pact_cmd(sim, who: int, cmd: Dictionary) -> void:
 	match String(r.did):
 		"offer":
 			sim.event("You offered %s %s." % [you, w], who)
-			sim.event("%s offers you %s. Answer on the Diplomacy desk (L)." % [me, w], to)
+			sim.event("%s offers you %s. Answer within a day (L)." % [me, w], to)
 		"withdraw":
 			sim.event("You took back your offer of %s to %s." % [w, you], who)
 			sim.event("%s took back the offer of %s." % [me, w], to)

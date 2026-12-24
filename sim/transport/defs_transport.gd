@@ -29,7 +29,7 @@ const BUILDINGS_TRANSPORT := {
 	"airport": {"name": "Airport", "size": Vector2i(3, 12),
 		"cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 120, 0, 0, 0, 20, 0, 80, 0, 0, 0, 0, 0], "cap": 3, "build": 1800,
 		"tech": "aviation", "wood": false, "port": P_AIRPORT, "place": "runway",
-		"cat": "Transport", "desc": "A flat runway and a tower. Cargo planes fly light goods fast between your airports. Planes burn fuel."},
+		"cat": "Transport", "desc": "Planes fly bread, wool, cloth and parts between your airports. They burn fuel."},
 }
 
 # --- Vessels ------------------------------------------------------------------------------------------------------
@@ -98,7 +98,7 @@ const TECH_TRANSPORT := [
 	{"id": "seafaring", "name": "Seafaring", "cost": 140, "req": ["boatbuilding", "smelting"], "kinds": ["harbour"], "rule": "", "effect": "",
 		"desc": "Harbours and cargo ships: big loads over the open sea, trade by sea, colonists arriving by ship.", "col": 3, "row": 4},
 	{"id": "aviation", "name": "Aviation", "cost": 300, "req": ["combustion", "machining"], "kinds": ["airport"], "rule": "", "effect": "",
-		"desc": "Airports and cargo planes: light goods fly fast between your airports. Planes burn fuel.", "col": 9, "row": 4},
+		"desc": "Planes fly bread, wool, cloth and parts between your airports. They burn fuel.", "col": 9, "row": 4},
 ]
 
 static func vdef(kind: int) -> Dictionary:

@@ -217,12 +217,13 @@ const SKILL_OF_KIND := {
 }
 ## Qualifications (4.1): kind -> [skill, level, cred mask, mode]. mode QM_NONE: open to all; QM_OR: level OR any cred
 ## bit; QM_AND: level AND any cred bit. Military rows (smithy / arsenal / arms_factory / vehicle_factory) are the
-## army-modern kinds in sim/defs.gd; they apply to private and public shops alike (6.4).
+## army-modern kinds in sim/defs.gd; they apply to private and public shops alike (6.4). The skill is only the word the
+## screens print: the gate itself reads skill_of_kind (jobs.gd qualifies), so it must be the same one here.
 const QM_NONE := 0
 const QM_OR := 1
 const QM_AND := 2
 const QUAL_OF_KIND := {
-	"mine": [SK_CRAFT, 40, CRED_SCHOOL, QM_OR], "smelter": [SK_CRAFT, 40, CRED_SCHOOL, QM_OR],
+	"mine": [SK_GATHER, 40, CRED_SCHOOL, QM_OR], "smelter": [SK_CRAFT, 40, CRED_SCHOOL, QM_OR],
 	"machine_shop": [SK_CRAFT, 40, CRED_SCHOOL, QM_OR],
 	"research_hut": [SK_LEARN, 0, CRED_SCHOOL, QM_AND],
 	"school": [SK_LEARN, 40, CRED_SCHOOL, QM_AND],

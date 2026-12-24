@@ -621,11 +621,18 @@ func _build_recruit() -> void:
 	th.name = "TrainingHead"
 	_head(th, "Training (%d)   Soldiers %d" % [training.size(), ids.size()])
 	_gap(th, TAKES_GAP)
-	_label(th, "Training takes %s. Recruits fight at half strength until trained." % _fmt_ticks(B.TRAIN_TICKS),
-		DIM).name = "TrainTakes"
+	# v030-clicks 11: what training really does (aim and nerve; a recruit is not half as strong), the long form on hover
+	var takes := _label(th, "Training takes %s. Recruits can fight now, trained ones fight better." % _fmt_ticks(B.TRAIN_TICKS), DIM)
+	takes.name = "TrainTakes"
+	takes.mouse_filter = Control.MOUSE_FILTER_PASS
+	takes.tooltip_text = "Recruits can fight at once.\nTrained soldiers hit more often and hold their nerve better."
 	if training.is_empty():
 		_label(body, "Nobody in training.", DIM)
 		return
+	for tr in training:
+		if B.is_crewed(int(c.mil.sol[int(tr[0])][0])):
+			_label(body, "Crews of guns, vehicles, ships and planes train %s." % _fmt_ticks(B.CREW_TICKS), DIM).name = "CrewTakes"
+			break
 	var tf := HFlowContainer.new()
 	tf.name = "Trainees"
 	GameTheme.set_sep(tf, BTN_GAP)
@@ -952,7 +959,7 @@ func _build_squads() -> void:
 	var sqs := _my_squads()
 	if sqs.is_empty():
 		_head(body, "No squads")
-		_wrap(body, "Recruit soldiers at a Barracks: they form squads by class.", DIM)
+		_wrap(body, "Recruit at a Barracks: squads are melee, ranged or medic.", DIM)
 		return
 	var top := _hbox(body)
 	_label(top, "%d squad%s" % [sqs.size(), "" if sqs.size() == 1 else "s"], HEADING)
@@ -1140,7 +1147,7 @@ func _build_raids() -> void:
 	if rd != null:
 		var camps := _camps_alive(rd)
 		_head(body, "Bandit camps")
-		_label(body, "%d camp%s in the world. Raids grow with your wealth; walls and soldiers deter them." %
+		_label(body, "%d camp%s in the world. Raids grow with your wealth; soldiers scare them off." %
 			[camps, "" if camps == 1 else "s"], DIM)
 
 static func _camps_alive(rd) -> int:
