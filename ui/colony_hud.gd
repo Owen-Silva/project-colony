@@ -1030,8 +1030,9 @@ func _res_pub_mark(r: int, on: bool, n: int, pub: int, used := "") -> void:
 	if chip.tooltip_text != tip:
 		chip.tooltip_text = tip
 
-## The workshops that turn stone into something else (sim/defs.gd).
-const STONE_USERS := ["mason", "kiln", "cement_works", "glassworks"]
+## The live workshops that turn stone into something else (sim/defs.gd; tests/test_qa_rows.gd holds this list to the
+## tables, so the kiln, cement works and glassworks must join it the day they go live).
+const STONE_USERS := ["mason"]
 
 ## Who used up the stone (qa-1223 row 23: it stood at a red 0 for half an hour and nothing said why). The sim counts what
 ## each good's one maker made (Colony.produced), and a recipe never changes, so the stone that went in is exact. What
@@ -1040,18 +1041,10 @@ static func stone_text(c) -> String:
 	var out := ""
 	for k: String in STONE_USERS:
 		var d: Dictionary = Defs.bdef(k)
-		var need := 0
-		var rc: Dictionary = d.get("recipe", {})
-		if not rc.is_empty():
-			need = int(rc.in_n)
-		else:
-			rc = d.craft
-			for q in rc.ins:
-				if int(q[0]) == Defs.Res.STONE:
-					need = int(q[1])
+		var rc: Dictionary = d.recipe
 		var made := int(c.produced[int(rc.out)])
 		if made > 0:
-			out += "The %s has turned %d stone into %s.\n" % [String(d.name).to_lower(), made * need / int(rc.out_n), Defs.amount(made, int(rc.out))]
+			out += "The %s has turned %d stone into %s.\n" % [String(d.name).to_lower(), made * int(rc.in_n) / int(rc.out_n), Defs.amount(made, int(rc.out))]
 	return "" if out == "" else out + "Building and roads use stone too."
 
 static func _warn(l: Label, on: bool) -> void:

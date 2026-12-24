@@ -109,7 +109,7 @@ func scene_test_r24_every_choice_of_a_term_shows_whole(t) -> void:
 			var o = row.find_child(nm, true, false) as OptionButton
 			if o == null:
 				continue
-			var room := o.size.x
+			var room: float = o.size.x
 			o.clip_text = false          # what it needs to show its words whole
 			var keep: int = o.selected
 			for i in o.item_count:
@@ -338,7 +338,8 @@ func test_r23_the_list_of_stone_users_is_whole(t) -> void:
 	var said: Array = ColonyHud.STONE_USERS.duplicate()
 	said.sort()
 	t.check(takers == said, "they take stone: %s, the hover counts %s" % [takers, said])
-	for good in [Defs.Res.CUT_STONE, Defs.Res.BRICKS, Defs.Res.CONCRETE, Defs.Res.GLASS]:
+	for k: String in ColonyHud.STONE_USERS:
+		var good := int(Defs.bdef(k).recipe.out)
 		t.check(makers.get(good, {}).size() == 1, "%s has one maker: %s" % [Defs.RES_NAMES[good], makers.get(good, {}).keys()])
 
 # --- the Diplomacy desk was wider than a 393 px screen ---
