@@ -27,6 +27,7 @@ const FIGHTER := Ships.Kind.FIGHTER
 const TRANSPORT := Ships.Kind.TRANSPORT
 const MEN := 8
 const GUARDS := 3
+const ROUNDS := 3                    # in the launcher: 1,890 health at the most, the fighter has 2,400
 const KIM := 2
 
 var t
@@ -146,6 +147,16 @@ func _wait(what: String, ticks: int, until: Callable, say := _pads_say) -> bool:
 	var ok: bool = n.run(ticks, func(w): return until.call(w) or w.tick >= from + ticks) and until.call(_u())
 	t.check(ok, "%s: after %d ticks%s" % [what, _u().tick - from, "" if ok else say.call()])
 	return ok
+
+## The health of ship `id`, 0 = it is lost.
+static func _hp(w, id: int) -> int:
+	var r: Dictionary = w.fleet.ship(id)
+	return 0 if r.is_empty() else Orbit.health(r)
+
+## Sam's guards on planet `id` who still stand.
+static func _standing(w, id: int) -> Array:
+	var s = w.bodies[id]
+	return Joined._men(s, 1).filter(func(i): return s.army.state[i] != Joined.AD.St.DOWNED)
 
 ## What the pads of player 0 wait for, for the words of a failed check.
 func _pads_say() -> String:
@@ -277,6 +288,7 @@ func test_orbit_play_whole(tt) -> void:
 		var at: Vector2i = Joined.NC._land(s, s.player(1).colony.home, 12)
 		Joined._piece(t, s, 1, Walls.RADAR, at)
 		gun = Joined._piece(t, s, 1, Walls.SKY_LAUNCHER, at + Vector2i(1, 0))
+		s.defences.set_turret_ammo(gun.x, gun.y, ROUNDS)      # with all it holds it shoots both ships down before the pickup
 		TF._troops(s, GUARDS, post.x, post.y, 1)
 	t.check(n.same() == "" and Joined._men(_u().bodies[to], 1).size() == GUARDS, "his guards stand: %s" % n.same())
 
@@ -287,10 +299,11 @@ func test_orbit_play_whole(tt) -> void:
 	var no: String = _u().orbit_why(0, Commands.orbit_drop(0, tid, spot.x, spot.y))
 	t.check(no == Orbit.E_NO_ATTACK, "nobody comes down before it ends: '%s'" % no)
 	var full: int = _u().bodies[to].defences.turret_ammo(gun.x, gun.y)
+	t.check(full == ROUNDS, "the launcher holds %d rounds" % full)
 	if not _wait("the attack begins", Orbit.WARN + 60, func(w): return not w.orbit.rows.is_empty() and int(w.orbit.rows[0].warn) <= w.tick):
 		return
 	n.order(0, 0, Commands.set_speed(0, 1))
-	var hurt := func(w) -> bool: return [fid, tid].any(func(id): return Orbit.health(w.fleet.ship(id)) < Ships.HP_MAX[int(w.fleet.ship(id).kind)])
+	var hurt := func(w) -> bool: return _hp(w, fid) < Ships.HP_MAX[FIGHTER] or _hp(w, tid) < Ships.HP_MAX[TRANSPORT]
 	if not _wait("the launcher hits back", 700, hurt):
 		return
 	t.check(_u().bodies[to].defences.turret_ammo(gun.x, gun.y) < full, "with a round of its own: %d of %d" % [_u().bodies[to].defences.turret_ammo(gun.x, gun.y), full])
@@ -314,11 +327,21 @@ func test_orbit_play_whole(tt) -> void:
 	n.order(0, to, Commands.army_order(0, [down], "engage", post.x, post.y))
 	t.check(_u().orbit.marks.size() == 1, "the shot is on its way: %s" % [_u().orbit.marks])
 	_phase("ground fight", 10)
-	_wait("the guards are beaten", 6000, func(w): return Joined._men(w.bodies[to], 1).filter(func(i): return w.bodies[to].army.state[i] != Joined.AD.St.DOWNED).is_empty(), _field_say.bind(to))
+	for k in 12:                    # an order to attack a place is done when nobody is near it any more: on to the next guard
+		var from: int = _u().tick
+		if n.run(500, func(w): return _standing(w, to).is_empty() or w.tick >= from + 500) and _standing(_u(), to).is_empty():
+			break
+		var A = _u().bodies[to].army
+		var g0: int = _standing(_u(), to)[0]
+		n.order(0, to, Commands.army_order(0, [down], "engage", A.x[g0] / Joined.AD.SUB, A.y[g0] / Joined.AD.SUB))
+	t.check(_standing(_u(), to).is_empty(), "the guards are beaten%s" % ("" if _standing(_u(), to).is_empty() else _field_say(to)))
 	var left: int = Joined._men(_u().bodies[to], 0).size()
 	t.check(left > 0, "%d of %d are left" % [left, MEN])
-	print("ORBITPLAY ships after the fight: %s; soldiers %d; rounds in the launcher %d" % [[fid, tid].map(func(id): return Orbit.health(_u().fleet.ship(id))), left,
+	print("ORBITPLAY ships after the fight: %s; soldiers %d; rounds in the launcher %d" % [[_hp(_u(), fid), _hp(_u(), tid)], left,
 		_u().bodies[to].defences.turret_ammo(gun.x, gun.y)])
+	t.check(_hp(_u(), fid) > 0 and _hp(_u(), tid) > 0, "both ships are still up there")
+	if _hp(_u(), tid) == 0:
+		return
 	_phase("after the fight", 20)
 
 	# Up again, and home.
