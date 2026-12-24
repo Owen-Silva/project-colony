@@ -1118,6 +1118,7 @@ static func _idle_adults(s) -> int:
 const PUB_HEAD := "Running public buildings"
 const PUB_STOPPED := "Stopped: no staff"
 const PUB_NO_PLACES := "No places now"      # rock-path: a quarry with no rock to cut: nobody is hired for it
+const PUB_NO_ROCK := "No rock left that the crew can reach."   # cross-fix c7: why, while its staff is still there
 const PUB_FIRE_ALL := "Fire all building staff"
 const PUB_ROWS_MAX := 3    # lane v021-govfix C1: building rows shown before the list scrolls
 const PUB_COUNT_PHONE := 92.0      # lane gov-phone: the count's width on a phone held upright (110 on the desktop)
@@ -1165,6 +1166,13 @@ static func pub_row_text(r: Dictionary) -> String:
 
 static func _pub_no_places(r: Dictionary) -> bool:
 	return int(r.want) > 0 and int(r.get("places", r.want)) <= 0
+
+## Cross-fix c7: why the row is short, "" = it is not. A quarry without places says so also while all its staff is there.
+static func pub_row_why(r: Dictionary) -> String:
+	var why := String(r.get("why", ""))
+	if _pub_no_places(r):
+		return why if why != "" else PUB_NO_ROCK
+	return why if int(r.staff) < int(r.want) else ""
 
 ## fs-fix-ui 11 (Owen saw "1 of 2" with + greyed while 14 people idled): + is off only when every place is already
 ## kept, and its tooltip says so; the short row says why (pub_staff_why: crew busy, nobody qualified, stocked...).
@@ -1226,9 +1234,9 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 		_put(e.staff, pub_row_text(r))
 		(e.down as Button).disabled = want <= 0 or none
 		(e.up as Button).disabled = want >= int(r.cap) or none
-		(e.up as Button).tooltip_text = String(r.why) if none else pub_up_tip(want, int(r.cap))
-		(e.down as Button).tooltip_text = String(r.why) if none else ""
-		var why := String(r.get("why", "")) if int(r.staff) < want else ""
+		var why := pub_row_why(r)
+		(e.up as Button).tooltip_text = why if none else pub_up_tip(want, int(r.cap))
+		(e.down as Button).tooltip_text = why if none else ""
 		_put(e.why, pub_why_face(why))
 		(e.why as Label).tooltip_text = why
 		var ft := "Restart" if want <= 0 else "Fire staff"

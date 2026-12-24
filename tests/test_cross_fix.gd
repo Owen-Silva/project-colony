@@ -212,3 +212,36 @@ func scene_test_cross_crew_page_follows_name_and_reason(t) -> void:
 		t.check(now.begins_with(ColonyHud.Levels.name_of(b)), "the row has the new name: '%s', was '%s'" % [now, first])
 	GP.Rig.done(m)
 	GameTheme.ui_scale = was
+
+func test_cross_a_full_quarry_without_rock_says_why(t) -> void:
+	var r := {"staff": 2, "want": 2, "cap": 2, "places": 0, "why": ""}
+	t.check(GovScreen.pub_row_why(r) == "No rock left that the crew can reach.", "all staff there: '%s'" % GovScreen.pub_row_why(r))
+	r.why = "The rock here is used up."
+	t.check(GovScreen.pub_row_why(r) == r.why, "the sim's own words come first: '%s'" % GovScreen.pub_row_why(r))
+	r.places = 2
+	t.check(GovScreen.pub_row_why(r) == "", "a full building with work has no reason to give")
+	r.staff = 1
+	t.check(GovScreen.pub_row_why(r) == r.why, "a short one gives it")
+
+func scene_test_cross_crew_page_shows_the_reason(t) -> void:
+	var GP = load("res://tests/test_gov_phone.gd")
+	var was := GameTheme.ui_scale
+	var s = GP._world(false)
+	var c = s.colony
+	var p: Vector2i = F2.new()._spot(s, "quarry", c.home)
+	var id: int = c.place("quarry", p.x, p.y)
+	c.debug_complete(id)
+	var m = GP.Rig.main_at(t, "crossfix2", GP.PHONES[0], s)
+	var g = GP.new()._gov(m, "crew")
+	var b = m.sim.colony.building(id)
+	t.check(b != null and g.pub_rows.has(id), "the quarry has a row")
+	if b != null and g.pub_rows.has(id):
+		b["dry"] = 1
+		b.workers = ColonyHud.Levels.crew_max(b)
+		g._refresh_pub_staff(m.sim, false)
+		var row: Dictionary = g.pub_rows[id]
+		t.check((row.staff as Label).text.begins_with(GovScreen.PUB_NO_PLACES), "the row: '%s'" % (row.staff as Label).text)
+		t.check((row.why as Label).text != "", "and why, with all its staff there: '%s'" % (row.why as Label).text)
+		t.check((row.up as Button).disabled and (row.up as Button).tooltip_text != "", "+ is grey and says why")
+	GP.Rig.done(m)
+	GameTheme.ui_scale = was
