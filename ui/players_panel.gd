@@ -816,6 +816,7 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 	var r = s.relations
 	if r == null or not r.pvp_on():
 		return {}
+	var here = s
 	if r.lead != null:                    # another planet: the same line as at home
 		s = r.lead
 		r = s.relations
@@ -824,6 +825,9 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 	var apart: bool = not r.live(me) or not r.live(pid)      # one of us has towns on other planets only: no shield at home counts
 	var safe: bool = not apart and (r.protected(me, s.tick) or r.protected(pid, s.tick))
 	var war: bool = s.tick >= r.armed_at if apart else r.pair_war(me, pid, s.tick)
+	if here != s and here.relations.live(me) and here.relations.live(pid):      # both live on this planet: its shields count, not home's
+		safe = here.relations.protected(me, here.tick) or here.relations.protected(pid, here.tick)
+		war = here.relations.pair_war(me, pid, here.tick)
 	var k: int = r.pact_of(me, pid)
 	var left: int = r.pact_left(me, pid, s.tick)
 	var text := "At war"
