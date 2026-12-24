@@ -200,9 +200,8 @@ func _orders(gone: int) -> void:
 		var what := ""
 		var spot := _spot(u, int(r.to), pid)
 		var dice := rng.randi() % 100
-		var busy: bool = u.orbit.rows.any(func(q): return int(q.by) == pid and int(q.body) == int(r.to) and int(q.warn) > 0)
-		if busy and dice < 66 and rng.randi() % 400 > 0:
-			dice = 66 + rng.randi() % 34                         # his attack is announced or on: he sees it through
+		if _held(u, pid, int(r.to)) and dice < 66 and rng.randi() % 400 > 0:
+			dice = 66 + rng.randi() % 34                         # his attack is announced, or his blockade stands: he sees it through
 			if rng.randi() % 3 == 0 and mine.any(func(q): return int(q.kind) == Ships.Kind.FIGHTER and _fights_now(u, q) and _down(u, int(q.to), pid)):
 				dice = 78                                        # his soldiers are down there: help them from above
 		if dice < 22:
@@ -214,13 +213,13 @@ func _orders(gone: int) -> void:
 				var there := int(shut[rng.randi() % shut.size()].body)
 				for q: Dictionary in mine:
 					var try := Commands.orbit_go(0, int(q.id), there)
-					if u.orbit_why(pid, try.duplicate(true)) == "":
+					if not _held(u, pid, int(q.to)) and u.orbit_why(pid, try.duplicate(true)) == "":
 						cmd = try
 						break
 		elif dice < 52:
 			what = "attack"
 			if rng.randi() % 5 > 0:                              # with a fighter, for without one it is refused
-				r = _pick(mine, r, func(q): return int(q.kind) == Ships.Kind.FIGHTER)
+				r = _pick(mine, r, func(q): return int(q.kind) == Ships.Kind.FIGHTER and not _held(u, pid, int(q.to)))
 				here = mine.filter(func(q): return int(q.to) == int(r.to)).map(func(q): return int(q.id))
 			cmd = Commands.orbit_task(0, here, Orbit.Task.ATTACK, foe, rng.randi() % 3)
 		elif dice < 58:
@@ -255,6 +254,10 @@ func _orders(gone: int) -> void:
 		elif rng.randi() % 4 > 0:
 			continue                                             # and some that are refused, for they too go everywhere
 		(n.host if pid == 0 else n.cls[pid]).uni.send(body, cmd)
+
+## Has he told somebody over planet `id` that he will attack, or does his blockade stand there?
+func _held(u, pid: int, id: int) -> bool:
+	return u.orbit.rows.any(func(q): return int(q.by) == pid and int(q.body) == id and (int(q.warn) > 0 or (int(q.end) == 0 and Orbit._live(q))))
 
 ## One of his ships that `fits`, else `r` itself (its order is then refused: that is to be tried too).
 func _pick(mine: Array, r: Dictionary, fits: Callable) -> Dictionary:
