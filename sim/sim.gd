@@ -1631,6 +1631,7 @@ func _step_multi() -> void:
 		diplo.step(self)
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
+		transport.look_ahead(self)   # remembers ship routes for the next recheck, changes nothing else
 		if not transport._sim_ev.is_empty(): _transport_events()
 	if not world.fell.is_empty(): Bridges.rescue(self)   # a deck that fell in this tick (a fire, a siege, a lost town): `fell` is not saved
 	tick += 1
@@ -1794,6 +1795,7 @@ func _step() -> void:
 		diplo.step(self)
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
+		transport.look_ahead(self)   # remembers ship routes for the next recheck, changes nothing else
 		if not transport._sim_ev.is_empty(): _transport_events()
 	tick += 1
 	if relations != null and _dip_moved(): _rel_sync()   # join-3: now, as a joiner's load does (heroes act before the next sync)

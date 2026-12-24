@@ -6,6 +6,7 @@ extends RefCounted
 ##  4. traders of a fallen civ swap nothing (by land, by ship, by plane)
 ##  5. a two-way boat does not sail for goods that belong to families
 ##  6. Trade screen: a harbour picked while the first request is out, screen closed: the pick is still sent
+##  7. a ship line's check is remembered, but only for the water it was made on; look_ahead changes no result
 ##  measure: the ticks of Transport._recheck with six long ship lines at sea in a real world (prints B2COST)
 ## The B2HASH lines are compared between Linux and Windows.
 
@@ -415,6 +416,13 @@ static func _rows(w) -> Array:
 			break
 	return out
 
+## A water tile near row `r` that no line crosses.
+static func _pond(w, r: Array) -> Vector2i:
+	for dy in range(1, 40):
+		if w.tile(r[1] + 900, r[0] + dy) == Defs.Terrain.WATER:
+			return Vector2i(r[1] + 900, r[0] + dy)
+	return Vector2i(-1, -1)
+
 static func _cost(tr, s) -> Array:
 	var all: Array = []
 	for i in 7:
@@ -423,14 +431,8 @@ static func _cost(tr, s) -> Array:
 		all.append(Time.get_ticks_usec() - u)
 	return all
 
-func test_recheck_cost(t) -> void:
-	var w = World.new(20261213, 2)   # a gen 2 world: real oceans
-	var rows := _rows(w)
-	t.check(rows.size() == 6, "six long rows of deep water (%d)" % rows.size())
-	if rows.is_empty():
-		return
-	var s = TR._mk(1)
-	s.world = w
+## Ship lines along `rows` in s.world, `n` ships each, goods for all of them.
+static func _fleet(t, s, rows: Array, n: int):
 	for r in Defs.RES_COUNT:
 		s.players[0].colony.stock[r] = 100000
 	var tr = Transport.new()
@@ -445,15 +447,48 @@ func test_recheck_cost(t) -> void:
 		var pa: int = tr.add_port(s, 0, DT.P_HARBOUR, bid, a, a, 0, false)
 		var pb: int = tr.add_port(s, 0, DT.P_HARBOUR, bid + 1, b, b, 0, false)
 		bid += 2
-		var rc: int = tr.apply_line(s, 0, {"a": pa, "b": pb, "v": DT.V_SHIP, "res": [], "dir": 0, "n": 2, "pts": pts})
+		var rc: int = tr.apply_line(s, 0, {"a": pa, "b": pb, "v": DT.V_SHIP, "res": [], "dir": 0, "n": n, "pts": pts})
 		t.check(rc == Lines.R_OK, "a ship line of %d tiles (%d)" % [b.x - a.x, rc])
 		tr.buffer_add(s, pa, R.LOGS, 800)
+	return tr
+
+## TR._run_to as Sim does it: look_ahead after the step of every tick. Returns the longest look_ahead in usec.
+static func _run_ahead(s, tr, upto: int) -> int:
+	var worst := 0
+	while s.tick < upto:
+		TR._run_to(s, tr, s.tick + 1)
+		if tr.has_method("look_ahead"):     # not in the old code this file is measured against
+			var u := Time.get_ticks_usec()
+			tr.look_ahead(s)
+			worst = maxi(worst, Time.get_ticks_usec() - u)
+	return worst
+
+func test_recheck_cost(t) -> void:
+	var w = World.new(20261213, 2)   # a gen 2 world: real oceans
+	var rows := _rows(w)
+	t.check(rows.size() == 6, "six long rows of deep water (%d)" % rows.size())
+	if rows.is_empty():
+		return
+	var s = TR._mk(1)
+	s.world = w
+	var tr = _fleet(t, s, rows, 2)
 	TR._run_to(s, tr, 5000)
 	var sea := 0
 	for v in tr.vessels_of(0):
 		sea += 1 if int(v.st) == Vessel.ST_SAILING else 0
 	t.check(sea >= rows.size(), "ships at sea on every line (%d)" % sea)
 	print("B2COST clear lines=%d ships=%d usec=%s" % [rows.size(), sea, _cost(tr, s)])
+	# any water anywhere: a pond far from every line
+	var far := _pond(w, rows[0])
+	t.check(far.x >= 0, "a pond off the lines")
+	w.set_tile(far.x, far.y, Defs.Terrain.GRAVEL)
+	print("B2COST clear-after-change usec=%s" % [_cost(tr, s)])
+	TR._run_to(s, tr, 5399)
+	w.set_tile(far.x, far.y, Defs.Terrain.WATER)
+	var worst := _run_ahead(s, tr, 5999)
+	s.tick = 6000
+	print("B2COST clear-after-change-ahead look_ahead_worst_tick=%d usec=%s" % [worst, _cost(tr, s)])
+	s.tick = 5999
 	# the block lies behind the ships: every ship's own way is still clear
 	for row in rows:
 		w.tile(row[1] + 60, row[0])
@@ -462,3 +497,133 @@ func test_recheck_cost(t) -> void:
 		tr.lines[lid].state = Lines.ST_BLOCKED
 		tr.lines[lid].reason = Lines.R_BLOCKED
 	print("B2COST blocked-behind lines=%d ships=%d usec=%s" % [rows.size(), sea, _cost(tr, s)])
+	TR._run_to(s, tr, 6001)
+	w.set_tile(far.x, far.y, Defs.Terrain.GRAVEL)
+	worst = _run_ahead(s, tr, 6599)
+	s.tick = 6600
+	print("B2COST blocked-behind-after-change-ahead look_ahead_worst_tick=%d usec=%s" % [worst, _cost(tr, s)])
+
+# ------------------------------------------------------------------------------------------------ 7. remembered checks
+
+## A tile turned to land under a line is seen at the very next recheck, and so is its return to water. Three games: one
+## without look_ahead, one with it, one with it that forgets all it remembers now and then (a peer that joined late).
+func test_new_block_is_seen_at_the_next_check(t) -> void:
+	var games: Array = []
+	for k in 3:
+		var w = World.new(20261213, 2)
+		var rows := _rows(w)
+		if rows.size() < 2:
+			t.check(false, "rows of deep water")
+			return
+		var s = TR._mk(1)
+		s.world = w
+		games.append([s, _fleet(t, s, rows.slice(0, 2), 1), rows[0]])
+	var y: int = games[0][2][0]
+	var x: int = int(games[0][2][1]) + 900
+	var far := Vector2i(-1, -1)
+	for g in games:
+		g[0].world.tile(x, y)
+		far = _pond(g[0].world, g[2])
+	t.check(far.x >= 0, "a pond off the lines")
+	# [run to this tick, then this happens]: a far tile, the block, water again, the block during the look-ahead, ...
+	var plan := [[650, 0], [1100, 1], [1700, 2], [2398, 1], [2399, 2], [2999, 1], [3599, 0], [4200, 2], [5400, 0]]
+	for step in plan:
+		var seen: Array = []
+		for k in 3:
+			var s = games[k][0]
+			var tr = games[k][1]
+			if k == 0:
+				TR._run_to(s, tr, step[0])
+			else:
+				_run_ahead(s, tr, step[0])
+			if k == 2 and "_way_ok" in tr:
+				tr._way_ok = {}
+				tr._open = {}
+			seen.append(str(tr.canonical()))
+			if step[1] == 0:
+				s.world.set_tile(far.x, far.y, Defs.Terrain.GRAVEL if s.world.tile(far.x, far.y) == Defs.Terrain.WATER else Defs.Terrain.WATER)
+			else:
+				s.world.set_tile(x, y, Defs.Terrain.GRAVEL if step[1] == 1 else Defs.Terrain.WATER)
+		t.check(seen[0] == seen[1] and seen[0] == seen[2], "tick %d: the same with, without and with half a look-ahead" % step[0])
+		print("B2HASH ocean tick=%d %d" % [step[0], hash(seen[0])])
+	# the block itself, tick by tick
+	var w = World.new(20261213, 2)
+	var s = TR._mk(1)
+	s.world = w
+	var tr = _fleet(t, s, _rows(w).slice(0, 1), 1)
+	var l: Dictionary = tr.lines_of(0)[0]
+	_run_ahead(s, tr, 700)
+	var v := _sailing(tr)
+	t.check(int(l.state) == Lines.ST_OK and not v.is_empty(), "a ship at sea on an open line, checked at 600")
+	if v.is_empty():
+		return
+	w.tile(x, y)
+	w.set_tile(x, y, Defs.Terrain.GRAVEL)
+	_run_ahead(s, tr, 1199)
+	t.check(int(l.state) == Lines.ST_OK, "not looked at before the recheck")
+	_run_ahead(s, tr, 1200)
+	t.check(int(l.state) == Lines.ST_BLOCKED and int(l.reason) == Lines.R_BLOCKED, "the block is seen at the next check (state %d, reason %d)" % [int(l.state), int(l.reason)])
+	t.check(int(v.wait) == Lines.R_BLOCKED, "and the ship turns back")
+	w.set_tile(x, y, Defs.Terrain.WATER)
+	_run_ahead(s, tr, 1800)
+	t.check(int(l.state) == Lines.ST_OK, "open again at the check after that")
+
+## An answer belongs to one world: the same line on another world is asked again.
+func test_answer_belongs_to_its_world(t) -> void:
+	var w = World.new(20261213, 2)
+	var rows := _rows(w)
+	if rows.is_empty():
+		t.check(false, "a row of deep water")
+		return
+	var s = TR._mk(1)
+	s.world = w
+	var tr = _fleet(t, s, rows.slice(0, 1), 1)
+	var lid: int = tr.lines.keys()[0]
+	t.check(tr.line_check(s, lid) == Lines.R_OK, "open here")
+	var w2 = World.new(20261213, 2)
+	var far := _pond(w, rows[0])
+	_pond(w2, rows[0])
+	w2.tile(int(rows[0][1]) + 900, int(rows[0][0]))
+	w2.set_tile(int(rows[0][1]) + 900, int(rows[0][0]), Defs.Terrain.GRAVEL)
+	w.set_tile(far.x, far.y, Defs.Terrain.GRAVEL)
+	t.check(w.water_ver == w2.water_ver and w.load_ver == w2.load_ver, "both worlds count the same")
+	t.check(tr.line_check(s, lid) == Lines.R_OK, "still open here")
+	s.world = w2
+	t.check(tr.line_check(s, lid) == Lines.R_BLOCKED, "blocked there")
+	var pa := int(tr.lines[lid].a)
+	s.world = w
+	tr.ports.erase(pa)
+	t.check(tr.line_check(s, lid) == Lines.R_NO_PORT, "a harbour gone is seen without any change of water")
+
+## The whole game steps look_ahead, and its hash is what it was without (B2HASH real_sea, compared with the old code).
+func test_real_game_looks_ahead(t) -> void:
+	var s = Sim.new()
+	s.new_game(20261213, -1, -1, 2)
+	var rows := _rows(s.world)
+	if rows.is_empty():
+		t.check(false, "a row of deep water in a new game")
+		return
+	s.transport = Transport.new()
+	var tr = s.transport
+	var y: int = rows[0][0]
+	var a := Vector2i(rows[0][1], y)
+	var b := Vector2i(int(rows[0][1]) + 1500, y)
+	var pa: int = tr.add_port(s, 0, DT.P_HARBOUR, 9001, a, a, 0, false)
+	var pb: int = tr.add_port(s, 0, DT.P_HARBOUR, 9002, b, b, 0, false)
+	var l := Lines.make(tr._new_id(), 0, pa, pb, DT.V_SHIP, [], 0, [a, Vector2i(a.x + 700, y), b])
+	l.state = Lines.ST_BLOCKED      # a blocked line is looked at in every recheck
+	l.reason = Lines.R_BLOCKED
+	tr.lines[int(l.id)] = l
+	s.world.tile(a.x + 900, y)
+	s.world.set_tile(a.x + 900, y, Defs.Terrain.GRAVEL)
+	var at: int = (s.tick / DT.RECHECK + 1) * DT.RECHECK
+	tr.chk_at = at
+	tr.next_due = at
+	while s.tick < at:                # the steps of the ticks before `at`
+		s.step()
+	if "_way_ok" in tr:
+		t.check(tr._way_ok.size() == 1, "the route is followed before the recheck (%d)" % tr._way_ok.size())
+	s.world.set_tile(a.x + 900, y, Defs.Terrain.WATER)
+	s.step()
+	t.check(int(l.state) == Lines.ST_OK, "the last change before the recheck counts")
+	_hash("real_sea", s)

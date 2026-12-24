@@ -8,6 +8,7 @@ const Defs = preload("res://sim/defs.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
 const AirRoute = preload("res://sim/transport/air_route.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
 
 # --- Reason codes (1-5 are WaterRoute's own numbers, passed through) -----------------------------------------------
 const R_OK := 0
@@ -180,6 +181,30 @@ static func check_route(world, water, vkind: int, pts: Array) -> int:
 	if water == null:
 		return R_NO_WATER
 	return int(water.validate(world, pts, bool(vd.get("deep", false)), int(vd.get("range", 0))))
+
+## The water a remembered answer belongs to: this world, every edit that turns a tile to or from water, every load.
+## [] = a world that does not count them (a test's own): nothing may be remembered.
+static func water_of(world) -> Array:
+	if world.get("water_ver") == null:
+		return []
+	return [world.get_instance_id(), int(world.water_ver), int(world.load_ver)]
+
+## check_route, remembered for a ship (following a long voyage tile by tile takes some 25 ms, and the same routes are
+## asked again and again: Trade._check_water, Transport.line_check). A ship's answer hangs on the points and on which
+## tiles are water only, so a remembered answer is always the fresh one. `ok` = points -> answer, `seen` = the water_of
+## it was made for; the caller owns both and never saves or hashes them. At most `keep` routes, then it starts afresh.
+static func check_kept(world, water, vkind: int, pts: Array, seen: Array, ok: Dictionary, keep: int) -> int:
+	if vkind != DT.V_SHIP or water != WaterRoute:         # a plane costs nothing; a test's own water is always asked
+		return check_route(world, water, vkind, pts)
+	var ver := water_of(world)
+	if ver.is_empty():
+		return check_route(world, water, vkind, pts)
+	if ver != seen or ok.size() >= keep:
+		seen.assign(ver)
+		ok.clear()
+	if not ok.has(pts):
+		ok[pts.duplicate()] = check_route(world, water, vkind, pts)
+	return int(ok[pts])
 
 ## Fallback water validator (no water_route.gd yet): every tile along every leg must be WATER (terrain_peek only, so
 ## a bridge deck, GRAVEL, blocks it); length over max_len = R_FAR. Deep water is never refused (no draught model).
