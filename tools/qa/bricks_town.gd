@@ -11,8 +11,10 @@ extends SceneTree
 ## The last line is judged:  TOWN3 seed=1 end=.. day=.. lv3=.. ms=[..] OK|BAD     (OK = a public level 3 or higher stands)
 ## Every run ends: at --days game days, --wall real seconds, or 2 MB of its own lines.
 ## godot --headless --path . -s tools/qa/bricks_town.gd -- --seed=1 [--days=40] [--raise=3|4|5] [--diff=chill|hard|peaceful]
-##   [--stuck=40] [--wall=9000] [--trace=60] [--births=5]
-## --births=N: every N days who lives here and why no child came (rows PEOPLE, HOMES, ASKED; read only: same HASH).
+##   [--stuck=40] [--wall=9000] [--trace=60] [--births=5] [--beds=newcomer]
+## --births=N: every N days who lives here and why no child came (rows PEOPLE, HOMES, ASKED, PAY; read only: same HASH).
+## --beds=newcomer: he builds a house when a newcomer finds fewer than 3 beds. Without it he counts every free bed, also
+## those in a family's own home, which no newcomer gets (as in all runs before 12-24).
 ## Cloud: tools/qa/cloud_bricks_town.sh.
 
 const Defs = preload("res://sim/defs.gd")
@@ -141,6 +143,7 @@ class NotedFamilies extends "res://sim/families.gd":
 
 class TownPlayer extends S3.S3Player:
 	var births_days := 0         # --births
+	var beds_new := false        # --beds=newcomer
 	var noted = null             # NotedFamilies
 	var last_aid := 0
 	var came: Array = []         # ages in days of the people who came since the last row (babies apart)
@@ -430,6 +433,7 @@ class TownPlayer extends S3.S3Player:
 		for k in ks:
 			line += " %s=%d" % [k, int(noted.asked[k])]
 		say("ASKED %s%s" % [pre, line])
+		_pay_row(pre, by_id)
 		noted.asked = {}
 		noted.died = {}
 		noted.died_age = []
@@ -437,6 +441,63 @@ class TownPlayer extends S3.S3Player:
 		bed_days = 0
 		born0 = noted.births_total
 		wed0 = int(c.cit._stats.get("weddings", 0))
+
+	## Could the full family homes with a couple pay for the next kind of home? Household money is kept by class, not by
+	## family, so a family's savings are its people's even share of what the three working classes hold: "can" above the
+	## six days of needs the economy keeps back, "can_all" of everything. Price = the step's goods at today's market price.
+	func _pay_row(pre: String, by_id: Dictionary) -> void:
+		var c = s.colony
+		if c.econ == null or not Charter.chartered(c):
+			return
+		var e = c.econ
+		var need: int = DE.needs_cost(e.market.prices, 2)
+		var bal := 0
+		var above := 0
+		var heads := 0
+		for k in 3:
+			var d: int = maxi(0, e.ledger.bal(DE.ACC_HH + k))
+			bal += d
+			above += maxi(0, d - need * int(e.households.pop(k)) * DE.BUFFER_DAYS)
+			heads += int(e.households.pop(k))
+		var full := 0
+		var open := 0
+		var can := 0
+		var can_all := 0
+		var goods := 0
+		var sum := 0
+		var least := 0
+		var why := {}
+		for h in c.cit.hh.ids():
+			var ad := 0
+			for aid in c.cit.hh.members[h]:
+				ad += int(int(by_id.get(int(aid), {}).get("ls", 0)) == NotedFamilies.ADULT)
+			var size: int = c.cit.hh.size_of(h)
+			var b = c.building(int(c.cit.hh.home[h])) if int(c.cit.hh.home[h]) > 0 else null
+			if ad < 2 or b == null or not b.done or size < int(Levels.row(b).get("beds", 0)):
+				continue
+			full += 1
+			var to: int = Levels.lv(b) + 1
+			var no: String = Levels.can_upgrade(c, b, to, h)
+			if no != "":
+				no = no.replace(" ", "_").left(34)
+				why[no] = int(why.get(no, 0)) + 1
+				continue
+			open += 1
+			var step: Array = Levels.step_cost(String(b.kind), to)
+			var price := 0
+			var there := true
+			for r in step.size():
+				if int(step[r]) > 0:
+					price += int(step[r]) * e.market.price(DE.good_of_res(r))
+					there = there and c.cit_host.avail_for(b, r) >= int(step[r])
+			sum += price
+			least = price if least == 0 else mini(least, price)
+			can += int(size * DE.BED_SCALE * (above / maxi(1, heads)) >= price)
+			can_all += int(size * DE.BED_SCALE * (bal / maxi(1, heads)) >= price)
+			goods += int(there)
+		say("PAY %s full=%d open=%d can=%d can_all=%d goods=%d price=%d least=%d head=%d head_above=%d need_day=%d people=%d why%s" % [
+			pre, full, open, can, can_all, goods, sum / maxi(1, open), least, bal / maxi(1, heads), above / maxi(1, heads), need, heads,
+			str(why).replace(" ", "")])
 
 	func _row() -> void:
 		var c = s.colony
@@ -844,7 +905,8 @@ class TownPlayer extends S3.S3Player:
 		if _open4() >= SITES_MAX:
 			wish_now += " sites open"
 			return
-		if c.housing_capacity() - int(c.population()) < 3 and _open4("house") == 0 and _put4("house") == "":
+		var spare: int = int(c.cit_host.newcomer_beds()) if beds_new and c.cit_host != null else c.housing_capacity() - int(c.population())
+		if spare < 3 and _open4("house") == 0 and _put4("house") == "":
 			return
 		if hungry_at >= 0 and int(s.tick) - hungry_at > TIGHT:
 			for kind in FOOD_KINDS:
@@ -997,6 +1059,7 @@ func _initialize() -> void:
 	p.raising = clampi(int(_arg("raise", "3")), 3, 5)
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
+	p.beds_new = _arg("beds", "all") == "newcomer"
 	p.births_days = clampi(int(_arg("births", "0")), 0, 100)
 	if p.births_days > 0:
 		p.noted = NotedFamilies.new()
