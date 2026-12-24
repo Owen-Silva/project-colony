@@ -179,18 +179,15 @@ func test_kept_writers_raise_the_version(t) -> void:
 	c._remove_building(b)
 	v = _rose(t, c, v, 1, "a building is lost", ["sim/colony.gd buildings.erase("])
 	# a level that is a number
-	id = c.place("woodcutter", h.x + 15, h.y + 20)
+	id = c.place("sawmill", h.x + 12, h.y + 12)
 	c.debug_complete(id)
 	b = c.building(id)
 	e = Levels.apply_upgrade(c, {"id": id, "to": 2})
 	v = c._bver
 	Levels.finish_upgrade(c, b)
-	t.check(e == "" and int(b.get("lv", -1)) == 2, "the woodcutter is level 2: '%s', %s" % [e, b.get("lv")])
+	t.check(e == "" and int(b.get("lv", -1)) == 2, "the sawmill is level 2: '%s', %s" % [e, b.get("lv")])
 	v = _rose(t, c, v, 1, "an upgrade to a level", ["sim/colony.gd b.lv="])
 	# priority
-	id = c.place("sawmill", h.x + 12, h.y + 12)
-	c.debug_complete(id)
-	v = c._bver
 	t.check(Automation.set_rule(c, id, "prio", 2) == "" and c.building(id).has("prio"), "high priority")
 	v = _rose(t, c, v, 1, "a priority", ["sim/automation.gd b[rule]="])
 	t.check(Automation.set_rule(c, id, "prio", 1) == "" and not c.building(id).has("prio"), "normal priority")

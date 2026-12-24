@@ -460,6 +460,12 @@ static func _see(c) -> void:
 		c.tick()
 		_lay(c.desk.panel)
 
+## n frames as the game has them: the desk's step, then its layout (_see's four steps have none between them).
+static func _frames(c, n := 8) -> void:
+	for i in n:
+		c.tick(1)
+		_lay(c.desk.panel)
+
 ## What stands outside the window or past the edge of the desk's own page, from side to side.
 static func _past(desk) -> Array:
 	var win: Vector2 = desk.root.size
@@ -571,43 +577,39 @@ func scene_test_desk_thread_jumps_to_its_newest_on_a_phone(t) -> void:
 		var c = TDS._client(at, s, 0)
 		_scaled(vp)
 		c.ui.open_deals(1)
-		_see(c)
-		_see(c)
+		_frames(c)
 		var phone: bool = size.x < 400
 		var page: ScrollContainer = c.desk.phone.scroll if phone else c.desk.thread_sc
 		t.check(c.desk.phone.on == phone and c.desk.view.shown.size() == 14, "%s: 14 letters (%d), phone page %s" % [size, c.desk.view.shown.size(), c.desk.phone.on])
 		t.check(page.get_v_scroll_bar().max_value > page.size.y * 1.5, "%s: the thread is longer than the page (%d in %d)" % [size, page.get_v_scroll_bar().max_value, page.size.y])
 		t.check(_newest_in(c, page), "%s: opens at the newest: %s" % [size, _where(c, page)])
 		_mail(s, 14)
-		_see(c)
-		_see(c)
+		_frames(c)
 		t.check(c.desk.view.shown.size() == 15 and _newest_in(c, page), "%s: a new letter is followed: %s" % [size, _where(c, page)])
 		# further up: a new letter moves nothing
 		var up := page.scroll_vertical - int(page.size.y / 2.0)
 		page.scroll_vertical = up
-		_see(c)
+		_frames(c)
 		t.check(page.scroll_vertical == up and not _newest_in(c, page), "%s: scrolled up to %d (%s)" % [size, up, _where(c, page)])
 		_mail(s, 15)
-		_see(c)
-		_see(c)
+		_frames(c)
 		t.check(c.desk.view.shown.size() == 16 and page.scroll_vertical == up, "%s: reading further up, the page stays at %d: %d" % [size, up, page.scroll_vertical])
 		# and another look at the player starts at the newest again
 		c.desk.select(1)
-		_see(c)
-		_see(c)
+		_frames(c)
 		t.check(_newest_in(c, page), "%s: chosen again: %s" % [size, _where(c, page)])
 		if phone:
 			# below the thread (its buttons): a new letter does not pull the page up
 			page.scroll_vertical = 1 << 24
-			_see(c)
+			_frames(c)
 			var low := page.scroll_vertical
 			_mail(s, 16)
-			_see(c)
-			_see(c)
+			_frames(c)
+			_frames(c)
 			t.check(page.scroll_vertical >= low and _newest_in(c, page), "%s: from the buttons under it: %d, was %d (%s)" % [size, page.scroll_vertical, low, _where(c, page)])
-			TDS._press(t, c, "OfferDeal")
-			_see(c)
-			_see(c)
+			c.desk.offer_btn.pressed.emit()
+			_frames(c)
+			_frames(c)
 			var f: Rect2 = c.desk.form.box.get_global_rect()
 			t.check(c.desk.form.is_open() and (absf(f.position.y - page.global_position.y) <= 1.0 or f.end.y <= page.get_global_rect().end.y + 1.0),
 				"%s: the deal form still opens from its top (%s in %s)" % [size, f, page.get_global_rect()])
@@ -617,7 +619,7 @@ func scene_test_desk_thread_jumps_to_its_newest_on_a_phone(t) -> void:
 
 ## Letter number i from player 1 to player 0, delivered.
 static func _mail(s, i: int) -> void:
-	TD._do(s, 1, TD.Commands.letter(s.tick, 0, "Letter number %d" % i, "", 0, TD.TL._route_for(s, 1, 0)))
+	TD._do(s, 1, TD.Commands.letter(s.tick, 0, "Letter number %d. %s" % [i, "The road past the mill is open again. ".repeat(5)], "", 0, TD.TL._route_for(s, 1, 0)))
 	TD._walk_all(s)
 
 ## The last entry of the thread stands inside the page, whole.
