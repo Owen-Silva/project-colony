@@ -99,10 +99,33 @@ func _run() -> void:
 func gov_button(name: String) -> Button:
 	return main.cit_ui.gov.root.find_child(name, true, false) as Button
 
+## On a phone the page is one long list: wheel it until the button's middle is inside the list. qa.scroll_into_view stops
+## once it is inside the window, which below the list is a place where nothing can be clicked.
+func gov_scroll(b: Control) -> bool:
+	var g = main.cit_ui.gov
+	if not g.phone:
+		return await qa.scroll_into_view(b)
+	var list: Rect2 = QaLib.rect_of(g.page_scroll).intersection(Rect2(Vector2.ZERO, vp()))
+	for i in 40:
+		var y := QaLib.rect_of(b).get_center().y
+		if y > list.position.y + 14.0 and y < list.end.y - 14.0:
+			return true
+		await qa.wheel(list.get_center(), y < list.get_center().y, 1)
+		await qa.frames(3)
+	return false
+
+## The labels of the Laws page that stand far taller than their words (a wrap at a width the page no longer has).
+func too_tall() -> Array:
+	var out: Array = []
+	for l: Label in main.cit_ui.gov.pages.laws.find_children("*", "Label", true, false):
+		if l.is_visible_in_tree() and l.size.y > (l.get_line_count() + 1) * l.get_line_height() + 40.0:
+			out.append("%s %s" % [l.name, l.size])
+	return out
+
 ## Scroll to a button and click it. Off the screen is a FAIL row (the panel is wider than a small window).
 func gov_click(name: String) -> void:
 	var b := gov_button(name)
-	await qa.scroll_into_view(b)
+	await gov_scroll(b)
 	await qa.wait(0.2)
 	var r: Rect2 = QaLib.rect_of(b)
 	if not Rect2(Vector2.ZERO, vp()).encloses(r):
@@ -132,17 +155,28 @@ func laws() -> void:
 	Ed._send(s, CE.hire_official(s.tick, "education", int(off.candidates(EDU)[0].cand)))
 	await qa.wait(1.2)
 	check(off.filled(EDU) and g.school_lock.row.is_visible_in_tree(), "an Education minister is named", (g.school_lock.label as Label).text)
-	await qa.scroll_into_view(gov_button("SchoolUp_post_bonus"))
+	await gov_scroll(gov_button("SchoolUp_post_bonus"))
 	await shot("laws_minister")
 	var v := GovScreen.school_value(s, "study_grant")
 	var up := v < CE.SCHOOL_LEVER_MAX
 	await gov_click("SchoolUp_study_grant" if up else "SchoolDown_study_grant")
 	check(off.is_held(EDU, "school:study_grant") and gov_button("HandBack_school").is_visible_in_tree(), "a press overrules him", (g.school_lock.label as Label).text)
+	var got: bool = await gov_scroll(gov_button("HandBack_school"))
 	var hb: Rect2 = QaLib.rect_of(gov_button("HandBack_school"))
-	check(Rect2(Vector2.ZERO, vp()).encloses(hb), "Hand back is whole on the screen", hb)
+	check(got and Rect2(Vector2.ZERO, vp()).encloses(hb), "Hand back is whole on the screen", hb)
 	await shot("laws_overruled")
 	await gov_click("HandBack_school")
 	check(not off.is_held(EDU, "school:study_grant") and not gov_button("HandBack_school").is_visible_in_tree(), "Hand back gives it back", (g.school_lock.label as Label).text)
+	if tag == "1280x720":
+		# the window is made smaller while the page is open: it folds into the phone list, no line keeps an old wrap
+		root.size = Vector2i(1024, 768)
+		await qa.wait(1.0)
+		var tall := too_tall()
+		check(vp() == Vector2(1024, 768) and g.phone and tall.is_empty(), "a smaller window folds the page well", "%s phone %s page %.0f tall %s" % [vp(),
+			g.phone, (g.pages.laws as Control).size.y, tall.slice(0, 4)])
+		await shot("laws_resized")
+		root.size = Vector2i(1280, 720)
+		await qa.wait(1.0)
 	await qa.tap(KEY_6)
 	await qa.wait(0.3)
 

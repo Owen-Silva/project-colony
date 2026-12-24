@@ -265,6 +265,8 @@ func scene_test_school_overrule_and_hand_back(t) -> void:
 
 ## The panel is 600 art px wide and runs off the right side of a small window: there "Hand back" stands first in its row,
 ## whole on the screen, with what it hands back next to it. In a window with room it stays last.
+## The phone page is one long list (nits-2): the row lies further down, so the test scrolls to it as a player does. A
+## click where the row would be without scrolling lands under the list, on nothing.
 func scene_test_school_hand_back_on_small_windows(t) -> void:
 	var was := GameTheme.ui_scale
 	var s = Ed._town(43)
@@ -284,6 +286,11 @@ func scene_test_school_hand_back_on_small_windows(t) -> void:
 		g.refresh()
 		Rig._sort(g.root)
 		var back := _btn(g, "HandBack_school")
+		if g.phone:
+			g.page_scroll.ensure_control_visible(back)
+			Rig.settle(m)
+			t.check((g.page_scroll as Control).get_global_rect().encloses(back.get_global_rect()), "%s: Hand back is whole inside the list (%s in %s)" % [vp,
+				back.get_global_rect(), (g.page_scroll as Control).get_global_rect()])
 		var r := back.get_global_rect()
 		t.check(back.is_visible_in_tree() and r.has_area() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(r), "%s: Hand back is whole on the screen (%s)" % [vp, r])
 		var txt: String = (g.school_lock.label as Label).text
