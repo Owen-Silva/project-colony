@@ -39,6 +39,10 @@ static func _apart(a: Image, b: Image) -> float:
 			differ += 1 if pa != pb else 0
 	return differ / float(maxi(either, 1))
 
+## The ship without its fire.
+static func _hull(k: int, foe: int, task: int) -> Image:
+	return OA._ship_image(OA._inks(), k, foe, task)
+
 func test_orbit_art_table(t) -> void:
 	var got := {}
 	var scr: Script = load("res://ui/orbit_art.gd")   # asked as an object: the preloaded name is a class to the compiler
@@ -55,7 +59,7 @@ func test_orbit_art_table(t) -> void:
 
 func test_orbit_art_every_picture(t) -> void:
 	var names: Array = OA.names()
-	t.check(names.size() == 119, "119 pictures (%d)" % names.size())
+	t.check(names.size() == 137, "137 pictures (%d)" % names.size())
 	for what: String in names:
 		var im: Image = OA.image(what)
 		var r := im.get_used_rect()
@@ -71,16 +75,50 @@ func test_orbit_art_ships_fit(t) -> void:
 				var room := Rect2i(Vector2i(6, 6), OA.BOX[k])
 				t.check(room.encloses(im.get_used_rect()), "ship %d %d %d: %s leaves its box %s" % [k, foe, task, im.get_used_rect(), room])
 
+## A ship is ONE draw: its number leads to a picture with hull, flag, sign and fire, and the fire moves.
+func test_orbit_art_ship_is_one_picture(t) -> void:
+	var fires := [Color(OA.P.FIRE[1]), Color(OA.P.FIRE[2]), Color(OA.P.FIRE[3]), Color(OA.P.FIRE[4])]
+	for k in 3:
+		for foe in 2:
+			for task in 3:
+				var hull := _hull(k, foe, task)
+				var o: Vector2i = Vector2i(20, 20) - OA.BOX[k] / 2
+				var was: Image = null
+				for i in OA.FLAMES:
+					var what := "ship.%d.%d.%d.%d" % [k, foe, task, i]
+					t.check(OA._names[what] == OA.N_SHIP + k * 18 + foe * 9 + task * 3 + i, "%s has number %d" % [what, OA._names[what]])
+					var im: Image = OA.image(what)
+					var lost := 0
+					var fire := 0
+					for y in 40:
+						for x in 40:
+							if _solid(hull, x - o.x, y - o.y):
+								lost += 1 if im.get_pixel(x, y) != hull.get_pixel(x - o.x, y - o.y) else 0
+							elif _solid(im, x, y):
+								fire += 1 if im.get_pixel(x, y) in fires else 0
+					t.check(lost == 0, "%s: %d px of the ship are not on top" % [what, lost])
+					t.check(fire >= 4, "%s: %d px of fire" % [what, fire])
+					t.check(was == null or was.get_data() != im.get_data(), "%s: the fire stands still" % what)
+					was = im
+
+## The numbers the drawing uses lead to the pictures they should.
+func test_orbit_art_numbers(t) -> void:
+	OA.warm()
+	for e: Array in [["shot.0.0", OA.N_SHOT], ["shot.2.15", OA.N_SHOT + 47], ["puff.0", OA.N_PUFF], ["hit.0", OA.N_HIT], ["ring.0", OA.N_RING],
+			["piece.0.0", OA.N_PIECE], ["piece.2.4", OA.N_PIECE + 14], ["launcher", OA.N_LAUNCHER], ["pod", OA.N_POD], ["pod.heat", OA.N_HEAT],
+			["pod.chute0", OA.N_CHUTE], ["pod.chute1", OA.N_CHUTE + 1]]:
+		t.check(OA._names[e[0]] == e[1], "%s is number %d, drawn as %d" % [e[0], OA._names[e[0]], e[1]])
+
 func test_orbit_art_mine_and_foe(t) -> void:
 	for k in 3:
-		var d := _apart(OA.image("ship.%d.0.0" % k), OA.image("ship.%d.1.0" % k))
+		var d := _apart(_hull(k, 0, 0), _hull(k, 1, 0))
 		print("    orbit art: kind %d, mine and foe %.2f apart" % [k, d])
 		t.check(d >= 0.25, "kind %d: outline of mine and a foe's only %.2f apart" % [k, d])
 
 func test_orbit_art_kinds(t) -> void:
 	for foe in 2:
 		for e: Array in [[0, 1], [0, 2], [1, 2]]:
-			var d := _apart(OA.image("ship.%d.%d.0" % [e[0], foe]), OA.image("ship.%d.%d.0" % [e[1], foe]))
+			var d := _apart(_hull(e[0], foe, 0), _hull(e[1], foe, 0))
 			print("    orbit art: side %d, kinds %d and %d %.2f apart" % [foe, e[0], e[1], d])
 			t.check(d >= 0.4, "side %d: outlines of kinds %d and %d only %.2f apart" % [foe, e[0], e[1], d])
 
@@ -88,8 +126,8 @@ func test_orbit_art_tasks(t) -> void:
 	for k in 3:
 		for foe in 2:
 			for e: Array in [[0, 1], [0, 2], [1, 2]]:
-				var a: Image = OA.image("ship.%d.%d.%d" % [k, foe, e[0]])
-				var b: Image = OA.image("ship.%d.%d.%d" % [k, foe, e[1]])
+				var a: Image = _hull(k, foe, e[0])
+				var b: Image = _hull(k, foe, e[1])
 				var n := 0
 				for y in a.get_height():
 					for x in a.get_width():
@@ -155,7 +193,7 @@ func test_orbit_art_capsule(t) -> void:
 ## The platform is a station, not a ship of the sea: a wing stands free of its hull on both sides.
 func test_orbit_art_platform_wings(t) -> void:
 	for foe in 2:
-		var im: Image = OA.image("ship.2.%d.0" % foe)
+		var im: Image = _hull(2, foe, 0)
 		var tall := []
 		for x in OA.BOX[2].x:
 			tall.append(range(11, OA.BOX[2].y).filter(func(y): return _solid(im, x, y)).size())

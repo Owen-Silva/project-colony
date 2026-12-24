@@ -6,7 +6,7 @@ extends RefCounted
 ##   ship(ci, kind, at, dir, t, task)   kind Ships.Kind (0 transport 20 x 24, 1 fighter 22 x 14, 2 platform 34 x 22),
 ##                                      middle on `at`; dir 1 = mine (looks right), -1 = a foe's (looks left);
 ##                                      task Orbit.Task (0 stand by, 1 attack, 2 block)
-##   glow(ci, kind, at, dir, t)         the fire of its engine, drawn before the ship
+##   glow(ci, kind, at, dir, t)         nothing: the fire of its engine is in the ship's own picture (see there)
 ##   shot(ci, from, to, kind, p)        kind 0 ship at ship, 1 ship at the ground, 2 ground launcher at a ship
 ##   hit(ci, at, p)                     a shot that lands
 ##   wreck(ci, kind, at, p)             a ship that breaks up
@@ -18,7 +18,8 @@ extends RefCounted
 ## round / steel with spikes) and the colour (teal / red). The sign on the flag is the task: two bars = stand by,
 ## crossed swords = attack, a shield = block. The transport is the rocket of the pad (game/art/space_art.gd).
 ##
-## Everything is baked once into ONE texture (_bake), so a full sky is one draw batch; warm() bakes ahead of time.
+## Everything is baked once into ONE texture (_bake), so a full sky is one draw batch; warm() bakes ahead of time. A
+## ship is one draw: each kind, side, task and step of the fire has its own picture.
 
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
@@ -383,14 +384,14 @@ const MAPS := {
 
 # ---------------------------------------------------------------- the eight pictures
 
-static func ship(ci: CanvasItem, kind: int, at: Vector2, dir: int, _t: float, task: int) -> void:
-	var k := clampi(kind, 0, 2)
-	_put(ci, "ship.%d.%d.%d" % [k, 0 if dir >= 0 else 1, clampi(task, 0, 2)], at.round() - Vector2(BOX[k] / 2))
+static func ship(ci: CanvasItem, kind: int, at: Vector2, dir: int, t: float, task: int) -> void:
+	var fire := int(absf(t) * 7.0 + absf(at.y) * 0.37) % FLAMES   # ships at other heights burn out of step
+	_put(ci, N_SHIP + clampi(kind, 0, 2) * 18 + (0 if dir >= 0 else 9) + clampi(task, 0, 2) * FLAMES + fire, at.round())
 
-static func glow(ci: CanvasItem, kind: int, at: Vector2, dir: int, t: float) -> void:
-	var k := clampi(kind, 0, 2)
-	var i := int(absf(t) * 7.0 + at.y * 0.37) % FLAMES
-	_put(ci, "glow.%d.%d.%d" % [k, 0 if dir >= 0 else 1, i], at.round() - _mid("glow.%d.0.0" % k))
+## Paints nothing since the fire became a part of ship(): two draws for each ship were the largest cost of a full sky.
+## The screen may still call it.
+static func glow(_ci: CanvasItem, _kind: int, _at: Vector2, _dir: int, _t: float) -> void:
+	pass
 
 static func shot(ci: CanvasItem, from: Vector2, to: Vector2, kind: int, p: float) -> void:
 	var k := clampi(kind, 0, 2)
@@ -401,12 +402,12 @@ static func shot(ci: CanvasItem, from: Vector2, to: Vector2, kind: int, p: float
 		for i in range(3, 0, -1):
 			var back := p - (i * 5.0 + 4.0) / l
 			if back > 0.0:
-				_put(ci, "puff.%d" % (i - 1), from.lerp(to, back).round() - _mid("puff.0"))
+				_put(ci, N_PUFF + i - 1, from.lerp(to, back).round())
 	var a := posmod(roundi(way.angle() / TAU * DIRS), DIRS) if way != Vector2.ZERO else 0
-	_put(ci, "shot.%d.%d" % [k, a], at.round() - _mid("shot.0.0"))
+	_put(ci, N_SHOT + k * DIRS + a, at.round())
 
 static func hit(ci: CanvasItem, at: Vector2, p: float) -> void:
-	_put(ci, "hit.%d" % clampi(int(p * HITS), 0, HITS - 1), at.round() - _mid("hit.0"))
+	_put(ci, N_HIT + clampi(int(p * HITS), 0, HITS - 1), at.round())
 
 static func wreck(ci: CanvasItem, kind: int, at: Vector2, p: float) -> void:
 	var k := clampi(kind, 0, 2)
@@ -415,37 +416,50 @@ static func wreck(ci: CanvasItem, kind: int, at: Vector2, p: float) -> void:
 	var fade := Color(1, 1, 1, clampf((1.0 - q) / 0.3, 0.0, 1.0))
 	for i in PIECES:
 		var d: Vector2 = _drift(k, i)
-		_put(ci, "piece.%d.%d" % [k, i], (at + d * out + Vector2(0, 7.0 * q * q)).round() - Vector2(BOX[k] / 2) - Vector2.ONE, fade)
+		_put(ci, N_PIECE + k * PIECES + i, (at + d * out + Vector2(0, 7.0 * q * q)).round(), fade)
 	for i in 3:   # three bursts, one after the other
 		var b := (q - i * 0.12) / 0.42
 		if b >= 0.0 and b < 1.0:
 			hit(ci, at + [Vector2.ZERO, Vector2(-6, 3), Vector2(6, -3)][i] * (BOX[k].x / 22.0), b)
 
 static func launcher(ci: CanvasItem, at: Vector2, _t: float) -> void:
-	_put(ci, "launcher", at.round() - Vector2(5, 11))
+	_put(ci, N_LAUNCHER, at.round())
 
 static func pod(ci: CanvasItem, at: Vector2, p: float) -> void:
 	var a := at.round()
 	if p < CHUTE_AT:
 		if p > 0.12:   # the air makes it hot
-			_put(ci, "pod.heat", a - Vector2(7, 2))
+			_put(ci, N_HEAT, a)
 	else:
 		a.x += roundf(sin((p - CHUTE_AT) * 24.0))
 		if p < CHUTE_AT + 0.08:
-			_put(ci, "pod.chute0", a - Vector2(5, 12))
+			_put(ci, N_CHUTE, a)
 		else:
-			_put(ci, "pod.chute1", a - Vector2(6, 16))
-	_put(ci, "pod", a - Vector2(6, 6))
+			_put(ci, N_CHUTE + 1, a)
+	_put(ci, N_POD, a)
 
 static func mark(ci: CanvasItem, at: Vector2, p: float) -> void:
-	_put(ci, "ring.%d" % clampi(int(p * RINGS), 0, RINGS - 1), at.round() - _mid("ring.0"))
+	_put(ci, N_RING + clampi(int(p * RINGS), 0, RINGS - 1), at.round())
 
 # ---------------------------------------------------------------- one texture for all of it
 
+# where each family starts in the lists below (numbers, because words for every draw of every frame cost time)
+const N_SHIP := 0                # + kind * 18 + side * 9 + task * 3 + step of the fire
+const N_SHOT := 54               # + kind * DIRS + direction
+const N_PUFF := 102
+const N_HIT := 105
+const N_RING := 110
+const N_PIECE := 117             # + kind * PIECES + piece
+const N_LAUNCHER := 132
+const N_POD := 133
+const N_HEAT := 134
+const N_CHUTE := 135             # half open, open
+
 static var _tex: ImageTexture
-static var _cells := {}          # name -> Rect2 in the texture, empty edges cut off (less to paint)
-static var _offs := {}           # name -> where that part stood in the whole picture
-static var _full := {}           # name -> size of the whole picture
+static var _src: Array[Rect2] = []   # number -> its place in the texture, empty edges cut off (less to paint)
+static var _dst: Array[Rect2] = []   # number -> the same part, seen from the point it is drawn at
+static var _names := {}              # words -> number, for tests and sheets: "ship.kind.side.task.fire", "ring.3", "pod"
+static var _whole: Array[Rect2i] = []   # number -> where that part stood in the whole picture, and its size
 
 ## Bakes everything now (a menu can call it before the first sky opens). Safe to call again.
 static func warm() -> void:
@@ -454,69 +468,79 @@ static func warm() -> void:
 
 static func names() -> Array:
 	warm()
-	return _cells.keys()
+	return _names.keys()
 
-## The picture of one name, for tests and sheets.
+## The whole picture of one name, for tests and sheets.
 static func image(what: String) -> Image:
 	warm()
-	var im := Px.img(_full[what].x, _full[what].y)
-	im.blit_rect(_tex.get_image(), Rect2i(_cells[what]), Vector2i(_offs[what]))
+	var n: int = _names[what]
+	var im := Px.img(_whole[n].size.x, _whole[n].size.y)
+	im.blit_rect(_tex.get_image(), Rect2i(_src[n]), _whole[n].position)
 	return im
 
-static func _put(ci: CanvasItem, what: String, corner: Vector2, tone: Color = Color.WHITE) -> void:
+static func _put(ci: CanvasItem, n: int, at: Vector2, tone: Color = Color.WHITE) -> void:
 	if _tex == null:
 		_bake()
-	var r: Rect2 = _cells[what]
-	var off: Vector2 = _offs[what]
-	ci.draw_texture_rect_region(_tex, Rect2(corner + off, r.size), r, tone)
-
-static func _mid(what: String) -> Vector2:
-	if _tex == null:
-		_bake()
-	return Vector2(_full[what] / 2)
+	var to := _dst[n]
+	to.position += at
+	ci.draw_texture_rect_region(_tex, to, _src[n], tone, false, false)
 
 static func _bake() -> void:
 	var inks := _inks()
-	var all := []
+	var all := []      # [number, picture, the point in it that is `at`]; the order is the order of the N_ numbers
+	var words := {}
+	var add := func(what: String, im: Image, point: Vector2i) -> void:
+		words[what] = all.size()
+		all.append([all.size(), im, point])
 	for k in 3:
 		for foe in 2:
-			for task in 3:
-				all.append(["ship.%d.%d.%d" % [k, foe, task], _ship_image(inks, k, foe, task)])
+			var fire := []
 			for i in FLAMES:
-				all.append(["glow.%d.%d.%d" % [k, foe, i], _glow_image(inks, k, foe, i)])
-		for i in PIECES:
-			all.append(["piece.%d.%d" % [k, i], _piece_image(inks, k, i)])
+				fire.append(_glow_image(inks, k, foe, i))
+			for task in 3:
+				var hull := _ship_image(inks, k, foe, task)
+				for i in FLAMES:
+					var im: Image = fire[i].duplicate()
+					im.blend_rect(hull, Rect2i(Vector2i.ZERO, BOX[k]), Vector2i(20, 20) - BOX[k] / 2)
+					add.call("ship.%d.%d.%d.%d" % [k, foe, task, i], im, Vector2i(20, 20))
+	for k in 3:
 		for a in DIRS:
-			all.append(["shot.%d.%d" % [k, a], _shot_image(k, a)])
-		all.append(["puff.%d" % k, _puff_image(k)])
+			add.call("shot.%d.%d" % [k, a], _shot_image(k, a), Vector2i(10, 10))
+	for i in 3:
+		var im := _puff_image(i)
+		add.call("puff.%d" % i, im, im.get_size() / 2)
 	for i in HITS:
-		all.append(["hit.%d" % i, _hit_image(i)])
+		add.call("hit.%d" % i, _hit_image(i), Vector2i(12, 12))
 	for i in RINGS:
-		all.append(["ring.%d" % i, _ring_image(i)])
-	for n in ["launcher", "pod", "pod.heat", "pod.chute0", "pod.chute1"]:
-		all.append([n, _map_image(inks, n)])
+		add.call("ring.%d" % i, _ring_image(i), Vector2i(13, 9))
+	for k in 3:
+		for i in PIECES:
+			add.call("piece.%d.%d" % [k, i], _piece_image(inks, k, i), BOX[k] / 2 + Vector2i.ONE)
+	for e: Array in [["launcher", Vector2i(5, 11)], ["pod", Vector2i(6, 6)], ["pod.heat", Vector2i(7, 2)], ["pod.chute0", Vector2i(5, 12)], ["pod.chute1", Vector2i(6, 16)]]:
+		add.call(e[0], _map_image(inks, e[0]), e[1])
+	_src.resize(all.size())
+	_dst.resize(all.size())
+	_whole.resize(all.size())
 	all.sort_custom(func(a, b): return a[1].get_used_rect().size.y > b[1].get_used_rect().size.y)   # shelves, tallest first
 	var x := 1
 	var y := 1
 	var shelf := 0
-	var cells := {}
 	for e: Array in all:
 		var u: Rect2i = e[1].get_used_rect()
-		var s := u.size
-		_full[e[0]] = e[1].get_size()
-		_offs[e[0]] = Vector2(u.position)
-		if x + s.x + 1 > ATLAS_W:
+		if x + u.size.x + 1 > ATLAS_W:
 			x = 1
 			y += shelf + 1
 			shelf = 0
-		cells[e[0]] = Rect2(x, y, s.x, s.y)
-		x += s.x + 1
-		shelf = maxi(shelf, s.y)
-	var im := Px.img(ATLAS_W, y + shelf + 1)
+		_src[e[0]] = Rect2(Vector2(x, y), u.size)
+		_dst[e[0]] = Rect2(u.position - e[2], u.size)
+		_whole[e[0]] = Rect2i(u.position, e[1].get_size())
+		x += u.size.x + 1
+		shelf = maxi(shelf, u.size.y)
+	var sheet := Px.img(ATLAS_W, y + shelf + 1)
 	for e: Array in all:
-		im.blit_rect(e[1], e[1].get_used_rect(), Vector2i(cells[e[0]].position))
-	_cells = cells
-	_tex = ImageTexture.create_from_image(im)
+		sheet.blit_rect(e[1], e[1].get_used_rect(), Vector2i(_src[e[0]].position))
+	_names = words
+	_tex = ImageTexture.create_from_image(sheet)
 
 # ---------------------------------------------------------------- how each is made
 
