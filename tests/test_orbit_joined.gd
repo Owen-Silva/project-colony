@@ -7,17 +7,42 @@ const Commands = preload("res://sim/commands.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
+const Drops = preload("res://sim/space/drops.gd")
 const Pad = preload("res://sim/space/pad.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Walls = preload("res://sim/army/walls.gd")
+const Defences = preload("res://sim/army/defences.gd")
 const PadPanel = preload("res://ui/pad_panel.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const R = preload("res://tests/test_space_rest.gd")
 const Away = preload("res://tests/test_orbit_away.gd")
 const Rig = preload("res://tests/test_space_pad.gd")
 const Craft = preload("res://tests/test_orbit_craft.gd")
+const NC = preload("res://tests/test_no_colony_player.gd")
 
 const FIGHTER := Ships.Kind.FIGHTER
 const TRANSPORT := Ships.Kind.TRANSPORT
 const PLATFORM := Ships.Kind.PLATFORM
+const ATTACK := Orbit.Task.ATTACK
+
+## Ground where soldiers may come down, well away from every building.
+static func _open_ground(s, pid: int) -> Vector2i:
+	var h: Vector2i = s.player(pid).colony.home
+	for dx in [60, 75, 90, 105, -60, -75, -90]:
+		var at := NC._land(s, h, dx)
+		if Drops.error(s, pid, at.x, at.y) == "":
+			return at
+	return Vector2i(-1, -1)
+
+## A real piece of the wall tool, its gun loaded.
+static func _piece(t, s, pid: int, kind: int, at: Vector2i) -> Vector2i:
+	at.x = posmod(at.x, Defs.WORLD_W)
+	var no: String = s.player(pid).colony.walls.place(at.x, at.y, kind, AD.player_faction(pid), pid)
+	s._walls_view()
+	if no == "" and Walls.is_gun(kind):
+		no = s.defences.add_turret(at.x, at.y, pid, s.tick)
+	t.check(no == "", "%s stands: '%s'" % [Walls.kind_name(kind), no])
+	return at
 
 # --- The pad ---------------------------------------------------------------------------------------------------------
 
@@ -82,3 +107,27 @@ func test_joined_one_count_of_eight(t) -> void:
 			r["go"] = u.HOME if how == "told to come" else to
 		t.check(u.orbit_why(0, go) == Orbit.E_FULL, "%s: no room from the other planet: '%s'" % [how, u.orbit_why(0, go)])
 		t.check(u.orbit_why(0, up) == Orbit.E_FULL, "%s: nor from the pad: '%s'" % [how, u.orbit_why(0, up)])
+
+# --- The ground against ships ------------------------------------------------------------------------------------------
+
+## A sky launcher with a radar post shoots at the ship that attacks its owner, every 10 seconds, and never at one that only flies there.
+func test_joined_launcher_shoots_at_the_attacker(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	var at := NC._land(s, s.player(0).colony.home, 12)
+	_piece(t, s, 0, Walls.RADAR, at)
+	var gun := _piece(t, s, 0, Walls.SKY_LAUNCHER, at + Vector2i(1, 0))
+	var full: int = s.defences.turret_ammo(gun.x, gun.y)
+	var r := Away._ship(u, 1, to, FIGHTER)
+	R._steps(u, Orbit.ROUND)
+	t.check(full > 2 and s.defences.turret_ammo(gun.x, gun.y) == full and Orbit.health(r) == Ships.HP_MAX[FIGHTER], "he only flies there: not a shot")
+	r.merge({"task": ATTACK, "foe": 0}, true)
+	Away._attack(u, to, 1, 0)
+	for n in [1, 2]:
+		R._steps(u, Orbit.ROUND)
+		t.check(Orbit.health(r) == Ships.HP_MAX[FIGHTER] - n * Orbit.SKY_DMG and s.defences.turret_ammo(gun.x, gun.y) == full - n,
+			"shot %d: %d health left, %d rounds of %d" % [n, Orbit.health(r), s.defences.turret_ammo(gun.x, gun.y), full])
+		R._steps(u, Defences.G_CD[Defences.GUN_SKY] - Orbit.ROUND)
+		t.check(s.defences.turret_ammo(gun.x, gun.y) == full - n, "then it loads for 10 seconds")

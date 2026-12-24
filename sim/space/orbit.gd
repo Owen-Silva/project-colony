@@ -556,13 +556,13 @@ static func _pair(a: int, b: int) -> int:
 ## Sky launchers on the ground shoot at the ships that attack their owner, at transports first: those carry soldiers.
 static func _launchers(u, id: int, against: Dictionary, hurt: Dictionary, ship: Dictionary, hits: Dictionary) -> void:
 	var s = u.bodies.get(id)
-	if s == null or s.defences == null or not s.defences.has_method("sky_shots"):
+	if s == null or s.defences == null:
 		return
 	var owners := against.keys()
 	owners.sort()
 	for pid: int in owners:                         # nobody to shoot at = not asked, no round is wasted
 		var left: Array = against[pid].duplicate()
-		for i in int(s.defences.call("sky_shots", pid, s.tick)):
+		for i in s.defences.sky_shots(pid, s.tick):
 			var to := _pick(left, 1)
 			if to.is_empty():
 				break
