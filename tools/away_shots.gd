@@ -104,8 +104,8 @@ func _process(d: float) -> bool:
 		_step = 6
 		_t = 0.0
 	elif _step == 6 and _t > 1.5:
-		var d = main.letters_ui.desk
-		_page("5_desk", d.panel, d.panel.find_child("Pact_offer_%d" % Rel.PACT_PEACE, true, false), d.pact_why.text)
+		var desk = main.letters_ui.desk
+		_page("5_desk", desk.panel, desk.panel.find_child("Pact_offer_%d" % Rel.PACT_PEACE, true, false), desk.pact_why.text)
 		print("AWAY SHOTS errors: %d" % _errs.count)
 		return true
 	return false
