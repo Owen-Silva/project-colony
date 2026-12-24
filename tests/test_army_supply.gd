@@ -291,6 +291,40 @@ func test_army_supply_save_load_round_trip(t) -> void:
 	var empty = Supply.from_dict({})
 	t.check(empty.is_empty() and empty.canonical().is_empty(), "absent key = empty supply")
 
+## The last squad is gone and a friend joins: with the next squad both have the same world. The host used to remember the
+## rows (shot, fuel) of squads long gone, and the save of an empty supply says nothing of them.
+func test_army_supply_empty_forgets_the_rows_of_the_gone(t) -> void:
+	var s = Supply.new()
+	s.add_squad(3, 0, {"food": 3000, "shot": 40})
+	s.ensure_res("fuel")
+	s.add_turret(70, 0)
+	s.remove_squad(3)
+	t.check(s.R == 4, "a turret is still tracked: %s" % str(s.res_ids))
+	s.remove_turret(70)
+	t.check(s.to_dict().is_empty() and s.R == 2, "nobody left: %s" % str(s.res_ids))
+	var friend = Supply.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+	for x in [s, friend]:
+		x.add_squad(5, 100)
+		x.set_home(5, false, 120)
+		x.tick(130)
+	t.check(s.canonical() == friend.canonical() and s.to_dict() == friend.to_dict(), "the next squad: %s | %s" % [str(s.to_dict()), str(friend.to_dict())])
+	# the friend's own supply brought the rows in with the save: he forgets them at the same moment
+	for x in [s, friend]:
+		x.ensure_res("shot")
+	var third = Supply.from_dict(s.to_dict())
+	for x in [s, friend, third]:
+		x.remove_squad(5)
+		x.add_squad(6, 200)
+	t.check(s.canonical() == friend.canonical() and s.canonical() == third.canonical(), "and the one after: %s | %s | %s" % [str(s.res_ids), str(friend.res_ids), str(third.res_ids)])
+	# what the startup defines stays
+	var f = Supply.new()
+	f.define_res("fuel", 2000, true)
+	f.add_squad(1, 0, {"food": 10, "shot": 5})
+	f.remove_squad(1)
+	t.check(Array(f.res_ids) == ["food", "ammo", "fuel"] and f.res_burn[f.res_index("fuel")] == 2000, "startup rows: %s" % str(f.res_ids))
+	f.load_dict({})
+	t.check(f.R == 3, "and after an empty save")
+
 # --- Members' ammo top-up --------------------------------------------------------------------------------
 
 func test_army_supply_top_up_units(t) -> void:
