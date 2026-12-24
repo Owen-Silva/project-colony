@@ -358,9 +358,11 @@ const SURE := 1
 const ROOM := 2
 const QUIET := 4
 
-## The player's own landing pad with room for a ship, as the tile the ship stands on; (-1, -1) = none.
-static func pad_at(sim, pid: int) -> Vector2i:
+## The player's own landing pad with room for a ship, as the tile the ship stands on; (-1, -1) = none. `skip`: not these.
+static func pad_at(sim, pid: int, skip := []) -> Vector2i:
 	for id: int in Pad.of(sim, pid):
+		if id in skip:
+			continue
 		var b: Dictionary = sim.player(pid).colony.building(id)
 		if Pad.can_put(sim, b) == "":
 			return middle(b)

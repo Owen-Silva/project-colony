@@ -39,6 +39,8 @@ const E_BUSY := "This ship flies a route. Stop the route first."
 const E_HOME_PAD := "Pick one of your launch pads at home."
 const E_AWAY_PAD := "Pick one of your launch pads there."
 const E_OTHER_PAD := "The ship stands on another pad."
+const E_PAD_TAKEN := "%s flies its route from this pad. Pick another one."
+const E_AWAY_TAKEN := "%s lands on that pad over there. Pick another one."
 const E_NO_ROCKET := "There is no rocket on this pad."
 const E_NO_TOWN := "You need a town on another planet first."
 const NEWS := "%s has been waiting for a day: %s."
@@ -195,6 +197,13 @@ static func _pads_error(u, pid: int, r: Dictionary, pad: int, rt: Dictionary) ->
 		return E_NO_TOWN
 	if int(rt.b) > 0 and u.bodies.has(there) and _pad(u.bodies[there], pid, int(rt.b)) == null:
 		return E_AWAY_PAD
+	for o: Dictionary in u.fleet.rows:       # two ships on one pad wait for each other, in the worst case for good
+		if int(o.pid) != pid or not on(o) or (not r.is_empty() and int(o.id) == int(r.id)):
+			continue
+		if int(o.route.a) == int(rt.a):
+			return E_PAD_TAKEN % ship_name(o)
+		if int(rt.b) > 0 and int(o.route.b) == int(rt.b):
+			return E_AWAY_TAKEN % ship_name(o)
 	return ""
 
 ## His finished launch pad `id` on this planet, or null.
@@ -408,7 +417,11 @@ static func _place(u, r: Dictionary, s) -> Vector2i:
 	if pad > 0:
 		var b = _pad(s, pid, pad)
 		return Manifest.middle(b) if b != null and not b.has("rk") else Vector2i(-1, -1)
-	var at := Manifest.pad_at(s, pid)
+	var taken: Array = []                    # pads there that his other routes have chosen: passed by
+	for o: Dictionary in u.fleet.rows:
+		if int(o.pid) == pid and on(o) and int(o.route.b) > 0:
+			taken.append(int(o.route.b))
+	var at := Manifest.pad_at(s, pid, taken)
 	return at if at.x >= 0 else Manifest.near_town(s, pid, BARE)
 
 ## Wake planet `id` for the ship that stands there, once a day at most: its stores may hold less than its books said.

@@ -667,6 +667,7 @@ func test_routes_the_town_is_lost(t) -> void:
 	_look(u, id, 3)
 	t.check(Routes.on(r) and _line(u, id) == "Waiting: no town there" and int(r.ph) == Ships.Ph.LOADING, "and it stays: %s" % _line(u, id))
 
+## No order makes two routes on one pad any more, but a world saved before that rule may hold them: both fly on.
 func test_routes_two_ships_for_one_pad(t) -> void:
 	var g := _two()
 	var u = g[0]
@@ -676,8 +677,9 @@ func test_routes_two_ships_for_one_pad(t) -> void:
 	var one: int = u.fleet.rows[0].id
 	_look(u, one)
 	b["rk"] = {"s": Pad.STEPS.size(), "n": 0}
-	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
 	t.check(u.fleet.rows.size() == 2, "two routes from one pad")
+	u.fleet.rows[-1].route.on = 1
 	var two: int = u.fleet.rows[1].id
 	var was := _count(u)
 	_look(u, two)
@@ -708,8 +710,9 @@ func test_routes_the_ship_on_the_pad_has_a_name(t) -> void:
 	var one: int = u.fleet.rows[0].id
 	_look(u, one)
 	b["rk"] = {"s": Pad.STEPS.size(), "n": 0}
-	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.IRON, 400, 0]])))
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.IRON, 400, 0]], [], 0, 0)))
 	var two: int = u.fleet.rows[1].id
+	u.fleet.rows[1].route.on = 1
 	_stock(u, 0)[R.IRON] = 0
 	_land(u, one)
 	_look(u, one)
@@ -1250,6 +1253,80 @@ func test_routes_an_empty_ship_on_a_built_place(t) -> void:
 			t.check(int(r.ph) != Ships.Ph.WAY and r.at != [at.x, at.y], "then it finds a free place itself: %s" % [r])
 		else:
 			t.check(int(r.ph) != Ships.Ph.WAY and r.at == [at.x, at.y], "nothing built: it lands there: %s" % [r])
+
+## One pad, one route: the second is refused and told which ship has the pad. Stopped, or somebody else's, it counts for
+## nothing; and changing a route does not run into itself.
+func test_routes_one_pad_one_route(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	for i in 2:
+		TripsTest._build(u.home, 0, Pad.KIND)
+		TripsTest._build(u.bodies[to], 0, Pad.KIND)
+	TripsTest._fill(u, 0, 0)
+	var pads: Array = Pad.of(u.home, 0)
+	var far: Array = Pad.of(u.bodies[to], 0)
+	t.check(pads.size() == 3 and far.size() == 2, "pads: %s, %s" % [pads, far])
+	if pads.size() != 3 or far.size() != 2:
+		return
+	for p: int in far:                       # free to land on
+		u.bodies[to].player(0).colony.building(p).erase("rk")
+	_stock(u, 0)[R.IRON] = 0
+	var goods := [[R.IRON, 400, 0]]
+	F._do(u, Commands.space_route(0, 0, pads[0], _rt(pads[0], goods, [], 0, 1, far[0])))
+	var one: Dictionary = u.fleet.rows[0]
+	one["name"] = "Moose"
+	F._do(u, Commands.space_route(0, one.id, 0, _rt(pads[0], goods, [], 1, 1, far[0])))
+	t.check(int(one.route.days) == 1, "its own route can be changed: %s" % [one.route])
+	# The same pad there.
+	F._do(u, Commands.space_route(0, 0, pads[1], _rt(pads[1], goods, [], 0, 1, far[0])))
+	t.check(u.fleet.rows.size() == 1 and _said(u, "Moose lands on that pad over there. Pick another one.") == 1, "refused: %s" % [u.home.events.slice(-2)])
+	F._do(u, Commands.space_route(0, 0, pads[1], _rt(pads[1], goods, [], 0, 1, far[1])))
+	t.check(u.fleet.rows.size() == 2, "the other pad there is free")
+	# The same pad at home: a ship on its way wants the pad the first one starts from.
+	var two: Dictionary = u.fleet.rows[-1]
+	two.merge({"ph": Ships.Ph.WAY, "to": to, "t1": u.tick + 900, "pad": 0}, true)
+	F._do(u, Commands.space_route(0, two.id, 0, _rt(pads[0], goods, [], 0, 1, 0)))
+	t.check(int(two.ph) == Ships.Ph.WAY and int(two.route.a) == pads[1] and _said(u, "Moose flies its route from this pad. Pick another one.") == 1, "refused: %s, %s" % [two, u.home.events.slice(-2)])
+	F._do(u, Commands.space_route(0, two.id, 0, _rt(pads[0], goods, [], 0, 0, 0)))
+	t.check(int(two.route.a) == pads[0] and int(two.route.on) == 0, "settings only: %s" % [two.route])
+	F._do(u, Commands.space_route(0, two.id, 0, _rt(pads[0], goods, [], 0, 1, 0)))
+	t.check(int(two.route.on) == 0 and _said(u, "Moose flies its route from this pad. Pick another one.") == 2, "not switched on: %s" % [two.route])
+	one.pid = 1
+	t.check(Routes._pads_error(u, 0, two, 0, _rt(pads[0], goods, [], 0, 1, far[0])) == "", "another player's route is not in the way")
+	one.pid = 0
+
+## A route that lands anywhere passes by a pad another route of his has chosen; by hand every pad is free to take.
+func test_routes_passes_by_a_chosen_pad(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	var s = u.bodies[to]
+	for i in 2:
+		TripsTest._build(s, 0, Pad.KIND)
+	var far: Array = Pad.of(s, 0)
+	t.check(far.size() == 2, "two pads there: %s" % [far])
+	if far.size() != 2:
+		return
+	var c = s.player(0).colony
+	for p: int in far:
+		c.building(p).erase("rk")
+	var rows: Array = []
+	for b: int in [far[0], 0]:
+		var r: Dictionary = u.fleet.ship(u.fleet.add(0, 0, 0, u.tick))
+		r["route"] = _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 1, b).merged({"left": -1, "w": 0, "told": 0, "nx": 0})
+		r.to = to
+		r.ph = Ships.Ph.WAY
+		r.t1 = u.tick
+		rows.append(r)
+	t.check(Manifest.pad_at(s, 0) == Manifest.middle(c.building(far[0])), "by hand: the first pad")
+	t.check(Routes._place(u, rows[0], s) == Manifest.middle(c.building(far[0])), "the one that chose it lands on it")
+	t.check(Routes._place(u, rows[1], s) == Manifest.middle(c.building(far[1])), "the other one on the second pad")
+	c.building(far[1])["rk"] = {"s": 0, "n": 0}
+	var at: Vector2i = Routes._place(u, rows[1], s)
+	t.check(at.x >= 0 and Manifest.pad_under(s, 0, at) == 0, "or on the ground: %s" % at)
+	rows[0].route.on = 0
+	t.check(Routes._place(u, rows[1], s) == Manifest.middle(c.building(far[0])), "stopped: the pad is free")
 
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
 
