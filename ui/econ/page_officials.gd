@@ -47,7 +47,7 @@ const HIRED_ONLY := {
 		"vacant. You approve projects and paint tower districts yourself. Only a minister you hire zones land for homes, farms and workshops."],
 	"education": ["Vacant. The grants need a minister. Shortlist:",
 		"vacant. You build the schools yourself. Only a minister you hire sets the study grant and the skilled post bonus."]}
-const HONESTY_TIP :="Gossip and past posts: a hint, never proof."
+const HONESTY_TIP := "Gossip and past posts: a hint, never proof."
 
 var summary: Label
 var list: VBoxContainer
