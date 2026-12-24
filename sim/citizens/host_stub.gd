@@ -394,6 +394,34 @@ func cit_agent(aid: int) -> Dictionary:
 		return {}
 	return agents[int(_aidx[aid])]
 
+## Lane births (weddings.gd), as host_colony: the daily walk's cheap reads.
+func cit_ls(aid: int) -> int:
+	return int(agents[int(_aidx[aid])]["ls"]) if _aidx.has(aid) else -1
+
+func cit_born(aid: int) -> int:
+	return int(agents[int(_aidx[aid])]["born"]) if _aidx.has(aid) else 0
+
+func cit_home_beds(bid: int) -> int:
+	return int(_b[bid]["beds"]) if _b.has(bid) and bool(_b[bid]["done"]) else 0
+
+func cit_public_homes() -> Array:
+	var out: Array = []
+	for bid in _bids:
+		var b: Dictionary = _b[bid]
+		if int(b["own"]) == 0 and bool(b["done"]) and DefsCit.is_home(str(b["kind"])):
+			out.append([bid, int(b["beds"])])
+	return out
+
+func cit_bed_balance() -> int:
+	var free := 0
+	for r in cit_public_homes():
+		free += int(r[1])
+	for hid in cit.hh.ids():
+		var home: int = cit.hh.home[hid]
+		var own_beds := cit_home_beds(home) if home > 0 and int(_b[home]["own"]) == hid else 0
+		free -= maxi(0, int(cit.hh.size_of(hid)) - own_beds)
+	return free
+
 func cit_building_ids() -> PackedInt32Array:
 	return _bids
 

@@ -621,6 +621,30 @@ func _leave_home(c, ch, h: int, day: int) -> void:
 		c._set_owner(old, 0)
 		c.log_line("Family %d's old home becomes a public home" % c.hh.crest[h])
 
+## Lane births (weddings.gd): households keep and gone are one now, they live in `stay` and left `left` (0 = none).
+## What gone let or had for sale is keep's; a house they rented and left is empty; the house they live in, or left to
+## the public, is no spare of theirs. A record whose house changed hands since the charter goes.
+func on_wedding(c, keep: int, gone: int, stay: int, left: int) -> void:
+	var j := _pfind(gone)
+	if j >= 0:
+		_premove(j)
+	for i in range(bid.size() - 1, -1, -1):
+		if owner[i] == gone:
+			owner[i] = keep
+		if tenant[i] == keep or tenant[i] == gone:
+			tenant[i] = keep if bid[i] == stay else 0
+			missed[i] = 0
+			notice[i] = 0
+			paid[i] = int(c.host.cit_day())
+		if owner[i] == keep and (bid[i] == stay or bid[i] == left or int(c.host.cit_building(bid[i]).get("own", 0)) != keep):
+			_remove(i)
+	for want_empty: bool in [true, false]:       # over the most a family may hold: empty ones first, to the public
+		for i in range(bid.size() - 1, -1, -1):
+			if owner[i] == keep and (tenant[i] == 0 or not want_empty) and spares_of(keep) > MAX_SPARE:
+				if tenant[i] == 0:
+					c._set_owner(bid[i], 0)
+				_remove(i)
+
 # === Save / canonical ===============================================================================================
 
 func to_save() -> Dictionary:

@@ -2229,6 +2229,32 @@ func _agent(aid: int) -> Variant:            # Variant: an untyped return is inf
 			return ags[j]
 	return null
 
+## Lane births (weddings.gd): what the daily wedding walk reads, without a record per person or building.
+func cit_ls(aid: int) -> int:
+	var a = _agent(aid)
+	return int(a.get("ls", 0)) if a != null else -1
+
+func cit_born(aid: int) -> int:
+	var a = _agent(aid)
+	return int(a.get("born", 0)) if a != null else 0
+
+## Beds of a finished building at its level (0 = none, or still a site).
+func cit_home_beds(bid: int) -> int:
+	var b = c.building(bid) if bid > 0 else null
+	return int(Levels.row(b).get("beds", 0)) if b != null and b.done else 0
+
+## [[id, beds] ...] of the finished public homes, lowest id first.
+func cit_public_homes() -> Array:
+	var out: Array = []
+	for b in c.buildings:
+		if b.done and int(b.get("own", 0)) == 0 and DC.is_home(b.kind):
+			out.append([int(b.id), int(Levels.row(b).get("beds", 0))])
+	out.sort_custom(func(x, y): return x[0] < y[0])
+	return out
+
+func cit_bed_balance() -> int:
+	return _bed_balance()
+
 func cit_agent_ids() -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for a in c.agents:

@@ -12,6 +12,7 @@ const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Households = preload("res://sim/citizens/households.gd")
 const Choices = preload("res://sim/citizens/choices.gd")
+const Weddings = preload("res://sim/citizens/weddings.gd")   # lane births
 const Gov = preload("res://sim/citizens/gov.gd")
 const Planner = preload("res://sim/citizens/planner.gd")
 const Land = preload("res://sim/citizens/land.gd")
@@ -274,6 +275,7 @@ func _step_chartered(tick: int) -> void:
 		_charter_crew_day()   # lane v021-crewwage: the sunrise after that day's pay (fired members were paid one last day)
 	if int(gov.pay_day) != day0:
 		host.hungry_hands()   # lane econ-food: people out of work gather food while the store is low
+		Weddings.day(self)    # lane births: no family reviews any more, so the town's weddings are held once a day
 	land.step(tick)
 	if jobs_on and schools.charter_on:   # v021-edminister: the Education minister's schools keep teaching children
 		schools.step(self, int(host.cit_day()), false)
@@ -797,6 +799,23 @@ func _pair(hid: int) -> void:
 			_queue(keep)
 			return
 
+## Lane births (weddings.gd): aid moves from one household to another. The caller sets its home and dissolves a
+## household left empty.
+func move_member(aid: int, from: int, to: int) -> void:
+	hh.remove_member(from, aid)
+	_join(aid, to)
+
+## Lane births: a grown child starts its own household (no home yet). Returns its id.
+func leave_family(aid: int) -> int:
+	var from: int = household_of(aid)
+	var hid: int = hh.create(_tick)
+	_grow_owned()
+	move_member(aid, from, hid)
+	host.cit_set_home(aid, 0)
+	note(from, "#%d is grown up and moved out" % aid)
+	count_stat("moved_out")
+	return hid
+
 func _single_adult(hid: int) -> bool:
 	var m: PackedInt32Array = hh.members[hid]
 	if m.size() != 1:
@@ -805,8 +824,8 @@ func _single_adult(hid: int) -> bool:
 	return int(a.get("ls", 0)) == 0
 
 ## A household ends: its goods and buildings pass to `heir` (-1 = find one: the household sharing its home), else
-## to the public.
-func _dissolve(hid: int, heir: int) -> void:
+## to the public. quiet: no line in the town's log (weddings.gd says one a day for all of them).
+func _dissolve(hid: int, heir: int, quiet: bool = false) -> void:
 	if heir < 0:
 		heir = 0
 		var home: int = hh.home[hid]
@@ -844,6 +863,8 @@ func _dissolve(hid: int, heir: int) -> void:
 		_evq.remove_at(ei)
 	var crest: int = hh.crest[hid]
 	hh.dissolve(hid)
+	if quiet:
+		return
 	log_line("Family %d is no more; what they had goes to %s" % [crest,
 		("Family %d" % hh.crest[heir]) if heir > 0 else "the public"])
 
