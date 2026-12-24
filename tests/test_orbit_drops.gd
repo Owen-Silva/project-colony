@@ -530,6 +530,15 @@ func test_saved_in_the_fight(t) -> void:
 	_guard(t, s, 1, us, spot)
 	_guard(t, s, 0, foes, spot)
 	var h := [_hp(s, us), _hp(s, foes)]
+	var sum: int = s.state_hash()
+	s.drops.rows[0].x += 1
+	t.check(s.state_hash() != sum, "where they came down is not in the hash")
+	s.drops.rows[0].x -= 1
+	var came: int = s.relations.came
+	s.relations.came |= Rel._came_bit(2, 0)
+	t.check(s.state_hash() != sum, "who came down against whom is not in the hash")
+	s.relations.came = came
+	t.check(s.state_hash() == sum, "put back, the hash is the old one")
 	for i in 6:
 		TF._steps(s, 20)
 		NC._round_trip(t, s, "fight, %d ticks in" % ((i + 1) * 20 + i * 60))

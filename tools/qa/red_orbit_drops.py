@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Red proofs for soldiers dropped from orbit: puts one old line back at a time and runs the tests that guard it.
+Cloud only (it edits the tree, and puts it back): python3 tools/qa/red_orbit_drops.py <godot> [name ...]
+A rule is proved when a named test fails in words, with no script error. Judge by "RED PROOFS OK|BAD"."""
+import os, re, subprocess, sys
+
+DROPS, ARMY, REL = "sim/space/drops.gd", "sim/army/army.gd", "sim/army/relations.gd"
+SIM, UNI, MAN = "sim/sim.gd", "sim/space/universe.gd", "sim/space/manifest.gd"
+T = "test_orbit_drops"
+# name, [(file, line, old line, how often)], test file, tests
+RULES = [
+    ("a dead target's place is not read", [(ARMY, "!= AD.St.FIGHT or v < 0 or state[v] == AD.St.FREE:", "!= AD.St.FIGHT or v < 0:", 2),
+        (ARMY, "if v >= 0 and state[v] != AD.St.FREE:\n\t\t\t\tvar dvx", "if v >= 0:\n\t\t\t\tvar dvx", 1)],
+        "test_army_dead_target", ["front_after_the_target_fell"]),
+    ("a player with no town gives orders", [(SIM, " or (ty in SOLDIER_CMDS and _has_men(who))", "", 1)], T, ["twelve_men_without_a_town"]),
+    ("no town here = in the field", [(ARMY, "\t\telif p != null:\n\t\t\tinside = false\n", "", 1)], T, ["they_live_on_what_they_carry"]),
+    ("they eat what they robbed", [(DROPS, "\t\t\teat(sim, r)\n", "\t\t\tpass\n", 1)], T, ["they_live_on_what_they_carry"]),
+    ("a guard order on landing", [(DROPS, "\t_stand_guard(sim, pid, fresh, spot)\n", "", 1)], T, ["first_order_and_a_new_town"]),
+    ("a new town is left alone", [(DROPS, "if foe >= 0 and sim.relations.protected(", "if false and sim.relations.protected(", 1)], T, ["first_order_and_a_new_town"]),
+    ("unit number 0", [(DROPS, "var last := -1 ", "var last := 0 ", 1)], T, ["unit_number_0"]),
+    ("the day change sends home", [(UNI, "\tDrops.day(self)\n", "\tpass\n", 1)], T, ["day_change_sends_home"]),
+    ("not before a day has gone by", [(DROPS, "< Defs.DAY_TICKS:\n\t\t\treturn false", "< 0:\n\t\t\treturn false", 1)], T, ["day_change_sends_home"]),
+    ("who is in the game is not left behind", [(DROPS, "\t\tif sim.online(int(r.pid)):\n\t\t\tcontinue\n", "", 1)], T, ["left_behind"]),
+    ("nobody is hurt while out of the game", [(REL, "return not came_pair(a, b) or (cols[a * K_N + K_ONLINE] == 1 and cols[b * K_N + K_ONLINE] == 1)", "return true", 1),
+        (REL, " or (came != 0 and cols[p * K_N + K_ONLINE] == 0 and came_any(p))", "", 1)], T, ["only_the_two", "away_20000_ticks"]),
+    ("a third town is not drawn in", [(REL, "(came & _came_bit(a, b)) != 0) or (live(a) and _ok(b) and (came & _came_bit(b, a)) != 0)", "came != 0) or (live(a) and _ok(b) and came != 0)", 1)], T, ["only_the_two"]),
+    ("PvP off ends it", [(REL, "\t\tcame = 0       ", "\t\tpass       ", 1)], T, ["pvp_off_and_pact"]),
+    ("a pact ends it", [(REL, "\tcame_gone(a, b)\n\tcame_gone(b, a)\n", "", 1)], T, ["pvp_off_and_pact"]),
+    ("the rows are in the save", [(SIM, 'd["drops"] = drops.to_dict()', "pass", 1)], T, ["saved_in_the_fight"]),
+    ("the rows are in the hash", [(SIM, "a.append(drops.canonical())", "pass", 1)], T, ["saved_in_the_fight"]),
+    ("the war is in the save", [(REL, 'd["came"] = came', "pass", 1)], T, ["saved_in_the_fight"]),
+    ("the war is in the hash", [(REL, "\tif came != 0:                                # orbit-3", "\tif false:                                # orbit-3", 1)], T, ["saved_in_the_fight"]),
+    ("the row knows who fell", [(SIM, "and drops.on_dead(u):", "and false:", 1)], T, ["knocked_out_and_dead"]),
+    ("they rob for the ship", [(SIM, "(pa.colony == null and not relations.came_any(att))", "pa.colony == null", 2)], T, ["robbed_goods"]),
+    ("guns stay silent for who is out of the game", [(DROPS, " or not sim.online(pid) or not sim.online(foe)", "", 1)], T, ["guns_on_the_way_down"]),
+    ("the fall kills nobody", [(DROPS, "maxi(1, int(v.unit.hp) - ", "maxi(-999999, int(v.unit.hp) - ", 1)], T, ["guns_on_the_way_down"]),
+    ("the food in the packs goes up once", [(DROPS, "int(f[1]) - goes, f[2]", "int(f[1]), f[2]", 1)], T, ["down_up_home"]),
+]
+
+
+def read(p):
+    with open(p, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def write(p, s):
+    with open(p, "w", encoding="utf-8", newline="") as f:
+        f.write(s)
+
+
+def check(rule):
+    """'' or why the rule cannot be put back."""
+    for p, new, old, n in rule[1]:
+        if read(p).replace("\r\n", "\n").count(new) != n:
+            return "%s has %d of: %s" % (p, read(p).replace("\r\n", "\n").count(new), new)
+    src = read("tests/%s.gd" % rule[2])
+    for t in rule[3]:
+        if "func test_%s(" % t not in src:
+            return "no test_%s" % t
+    return ""
+
+
+def prove(godot, rule):
+    name, edits, f, tests = rule
+    tf = "tests/%s.gd" % f
+    kept = {p: read(p) for p in {e[0] for e in edits} | {tf}}
+    try:
+        for p, new, old, _ in edits:
+            write(p, read(p).replace("\r\n", "\n").replace(new, old))
+        write(tf, re.sub(r"(?m)^func test_(\w+)\(", lambda m: m.group(0) if m.group(1) in tests else "func left_out_%s(" % m.group(1), kept[tf]))
+        r = subprocess.run([godot, "--headless", "--path", ".", "-s", "tests/run_tests.gd"], env=dict(os.environ, COLONY_TEST_ONLY=f),
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+        log = r.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        log = "no end after 900 s"
+    finally:
+        for p, s in kept.items():
+            write(p, s)
+    said = [l.strip()[:220] for l in log.splitlines() if l.startswith("  [")]
+    err = re.search(r"SCRIPT ERROR|Parse Error|Error calling", log)
+    m = re.search(r"(\d+) passed, (\d+) failed", log)
+    red = bool(m and int(m.group(2)) > 0 and said and not err)
+    print("== %s: %s (%s%s)" % (name, "RED" if red else "NOT RED", m.group(0) if m else "no summary", ", script error" if err else ""), flush=True)
+    for l in said[:2]:
+        print("     " + l)
+    if not red:
+        print("\n".join("     | " + l[:200] for l in log.splitlines()[-8:]))
+    return red
+
+
+def main():
+    bad = [(r[0], check(r)) for r in RULES if check(r)]
+    for n, why in bad:
+        print("CANNOT: %s: %s" % (n, why))
+    if len(sys.argv) < 2 or bad:
+        print("RED PROOFS %s" % ("BAD" if bad else "listed: %d, no godot given" % len(RULES)))
+        return 1 if bad else 0
+    todo = [r for r in RULES if len(sys.argv) == 2 or any(a in r[0] for a in sys.argv[2:])]
+    got = [prove(sys.argv[1], r) for r in todo]
+    print("RED PROOFS %s: %d of %d" % ("OK" if got and all(got) else "BAD", sum(got), len(got)))
+    return 0 if got and all(got) else 1
+
+
+sys.exit(main())
