@@ -10,7 +10,7 @@ bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 B=$(cd .. && pwd)/wood_base
 rm -rf "$B"; mkdir "$B"
 tar --exclude=./wood_out --exclude=./.git --exclude='./Godot_v*' --exclude=./g.zip -cf - . | tar -xf - -C "$B"
-sed -i 's/ - _woodcutter_keep())/)/' "$B/sim/citizens/citizens.gd"
+sed -i 's/return keep > 0 and int(pub/return false and int(pub/' "$B/sim/citizens/citizens.gd"
 echo "before side differs by: $(diff sim/citizens/citizens.gd "$B/sim/citizens/citizens.gd" | grep -c '^>') line (want 1)"
 [ "$(diff sim/citizens/citizens.gd "$B/sim/citizens/citizens.gd" | grep -c '^>')" = 1 ] || exit 1
 jobs_list() {

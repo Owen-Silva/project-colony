@@ -574,7 +574,8 @@ func _end_plan(hid: int, why: String) -> void:
 	hh.plan_site[hid] = 0
 
 ## Shelter grant (law on by default): the public pays what a homeless family's shelter still lacks, once, while
-## the public stock lasts (plan 3: "first shelters rise within 2 minutes of landing"), above _woodcutter_keep.
+## the public stock lasts (plan 3: "first shelters rise within 2 minutes of landing"). The first woodcutter's logs go
+## before it (_woodcutter_waits).
 func _grant(hid: int) -> void:
 	if not gov.grants_on() or hh.home[hid] != 0 or hh.granted[hid] == 1 or hh.plan_kind[hid] != "shelter":
 		return
@@ -582,15 +583,15 @@ func _grant(hid: int) -> void:
 	if sb.is_empty():
 		return
 	var nr: Array = sb.get("need_res", [])
+	if _woodcutter_waits(int(nr[Defs.Res.LOGS]) - hh.claim(hid, Defs.Res.LOGS) if nr.size() > Defs.Res.LOGS else 0):
+		return
 	var given := 0
 	var logs := 0
 	var what := ""
 	for r in mini(nr.size(), RES):
 		var miss: int = int(nr[r]) - hh.claim(hid, r)
 		if miss > 0:
-			if r == Defs.Res.LOGS:
-				miss = mini(miss, int(pub[r]) - _woodcutter_keep())
-			var x := transfer(0, hid, r, miss) if miss > 0 else 0
+			var x := transfer(0, hid, r, miss)
 			if x > 0:
 				given += x
 				if r == Defs.Res.LOGS:
@@ -607,9 +608,16 @@ func _grant(hid: int) -> void:
 			_gift_logs += logs
 			_gift_tick = _tick
 
-## Lane first-hour: public logs a shelter grant leaves alone. The landing's grants took every log within 36 seconds, so
-## the first woodcutter (what the goal card asks for, and what brings more logs) could not be paid. Until the town has
-## one (built, or a site with its logs in) its logs stay; a family that gets nothing asks again at its next review.
+## Lane first-hour: a shelter grant of n logs would take what the first woodcutter still needs. The landing's grants took
+## every log within 36 seconds, so the woodcutter (what the goal card asks for, and what brings more logs) could not be
+## paid. Such a family gets nothing now, not the odd log that is over (a grant comes once), and asks again at its next review.
+func _woodcutter_waits(n: int) -> bool:
+	if n <= 0 or int(pub[Defs.Res.LOGS]) >= n + int(Defs.bdef("woodcutter").cost[Defs.Res.LOGS]):
+		return false
+	var keep := _woodcutter_keep()
+	return keep > 0 and int(pub[Defs.Res.LOGS]) < n + keep
+
+## The logs the town's first woodcutter still needs: 0 once one is built, or is a site with its logs in.
 func _woodcutter_keep() -> int:
 	var keep: int = int(Defs.bdef("woodcutter").cost[Defs.Res.LOGS])
 	for bid in host.cit_building_ids():

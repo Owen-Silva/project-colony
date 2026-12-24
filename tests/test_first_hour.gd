@@ -82,6 +82,7 @@ func test_landing_logs_go_to_the_first_shelters(t) -> void:
 ## waited gets its grant.
 func test_first_woodcutter_stays_affordable(t) -> void:
 	var cost: int = int(Defs.bdef("woodcutter").cost[LOGS])
+	var served := 0
 	for seed in [1, 7]:
 		var s = _world(seed)
 		var c = s.colony
@@ -96,7 +97,7 @@ func test_first_woodcutter_stays_affordable(t) -> void:
 		var some := 0
 		for h in c.cit.household_ids():
 			some += int(c.cit.hh.granted[h])
-		t.check(some >= 3, "seed %d: families still get their shelters (%d grants)" % [seed, some])
+		t.check(some >= 3 and some < c.cit.household_ids().size(), "seed %d: most families still get their shelter, some wait (%d grants)" % [seed, some])
 		var p := Sandbox._spot(s, "woodcutter", c.home)
 		t.check(p.x >= 0, "seed %d: a spot for the woodcutter" % seed)
 		var id: int = c.next_id
@@ -128,7 +129,9 @@ func test_first_woodcutter_stays_affordable(t) -> void:
 		var end: int = s.tick + 5 * 60 * Defs.TICK_RATE
 		while s.tick < end and int(c.cit.hh.granted[wait]) == 0 and int(c.cit.hh.home[wait]) == 0:
 			s.step()
+		served += int(int(c.cit.hh.granted[wait]) == 1)
 		t.check(int(c.cit.hh.granted[wait]) == 1 or int(c.cit.hh.home[wait]) != 0, "seed %d: the family that waited is served" % seed)
+	t.check(served > 0, "a family that waited got its grant in the end (%d)" % served)
 
 ## Row 4: a family's house site lacks planks while the town store holds plenty. The site says so and what opens the
 ## store, and doing that (the real charter command at the Town Hall) really gets the house built.
