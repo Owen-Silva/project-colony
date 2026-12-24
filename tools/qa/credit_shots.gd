@@ -130,18 +130,20 @@ func _news(text: String) -> void:
 		await _shot("news", sz)
 	_quiet()
 
-## The hover card of site bid, by a real mouse at rest on it. The hero stands beside it only for the picture.
+## The hover card of site bid, by a real mouse at rest on it. The hero stands beside it only for the picture; on a phone
+## above it, so the site lies below the goal cards and the map (they fill the top half of a 393 wide window).
 func _site(name: String, bid: int, want: Array) -> void:
 	var b = s.colony.building(bid)
 	if not check(b != null, "%s: site %d is there" % [name, bid]):
 		return
 	var was := [s.hero_x, s.hero_y, s.prev_x, s.prev_y]
-	s.hero_x = posmod(int(b.x) + int(b.w) + 1, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
-	s.hero_y = (int(b.y) + int(b.h)) * Defs.SUB + Defs.SUB / 2
-	s.prev_x = s.hero_x
-	s.prev_y = s.hero_y
 	var cv = main.selection.cit_view
 	for sz: Vector2i in SIZES:
+		var phone := sz.x < 600
+		s.hero_x = posmod(int(b.x) + (int(b.w) / 2 if phone else int(b.w) + 1), Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+		s.hero_y = (int(b.y) + (-1 if phone else int(b.h))) * Defs.SUB + Defs.SUB / 2
+		s.prev_x = s.hero_x
+		s.prev_y = s.hero_y
 		await qa.set_window(sz)
 		main._set_zoom(2.0)
 		main.cit_ui.sync()
@@ -176,5 +178,9 @@ func _family(hid: int) -> void:
 		await qa.wait(0.5)
 		check(l.is_visible_in_tree() and l.text.begins_with("owes the town store"), "family card at %d: %s" % [sz.x, l.text])
 		check(root.get_visible_rect().encloses(l.get_global_rect()), "family card at %d: the line is inside the window: %s" % [sz.x, l.get_global_rect()])
+		var wide: float = l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+		check(l.autowrap_mode != TextServer.AUTOWRAP_OFF or wide <= l.size.x + 1.0, "family card at %d: the line is not cut (%d px in %d)" % [sz.x, wide, l.size.x])
+		var page: Rect2 = p.panel.get_global_rect()
+		check(root.get_visible_rect().encloses(page), "family card at %d: the whole page is inside the window: %s" % [sz.x, page])
 		await _shot("family", sz)
 		p.close()
