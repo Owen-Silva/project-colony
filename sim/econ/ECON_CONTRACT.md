@@ -147,6 +147,9 @@ nobody who had a job starts unemployed. After the normal charter steps 1-4, `_ha
 3. Records `econ.cit_hand = {claims_value, capital, goods[RES], rows: [[bid, fid, owner_hid, serial]], tick}`.
    Reads: `econ.firm_of_building(bid) -> fid or -1`, `econ.handover_firms() -> [[bid, fid, owner_hid]]`
    (rows whose firm is dead or reused, by serial, are skipped).
+   (Lane idle-works) A family workplace finished after the signing: each day end (slot 10, after the host sync) the
+   lowest finished family building with a sector and no row becomes a firm by the same step 2 (`_family_firm`), with no
+   workers, and gets its row (`_late_family_firm`). It hires in the daily match. A dead firm keeps its row: no second one.
 4. (Lane econ-balance) Trims the state to the public posts its people fill (`_trim_public`): for each working class
    the GOV `em_want` drops to what GOV still employs after step 2, and the excess comes off `gov.pub_jobs` rows from
    the last row back, the camp crew (sector < 0) first, then the rest; a row trimmed to 0 stays (its building keeps

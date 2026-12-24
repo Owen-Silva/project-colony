@@ -232,49 +232,82 @@ func _handover(x: Dictionary, t: int) -> void:
 	var hrows: Array = []
 	var capital := 0
 	for fr in x.get("firm_jobs", []):
-		var si := int(fr[1])
-		var w := 0
-		for c in W:
-			w += int(fr[2 + c])
-		var lvl := 1
-		while lvl < firms.lv_max(si) and firms.jobs_at(si, lvl) < w:
-			lvl += 1
-		# v0.2.4 merge-cd (lead decision b): never above the family's building on the map, nor above what research has
-		# unlocked. The workers it has beyond that level's posts stay (the grace, firms.in_grace) and its building may
-		# grow meanwhile (entry's expansion scan, firms.overstaffed).
-		var blv: int = int(fr[6]) if fr.size() > 6 else 0
-		if blv > 0:
-			lvl = mini(lvl, blv)
-		lvl = clampi(lvl, 1, entry._host_lv_max(self, si))
-		var fid: int = firms.create(String(DE.SECTORS[si].kind), -1, DE.ACC_HH + DE.Cls.OWN)
-		if fid < 0:
+		var row := _family_firm(fr, left)
+		if row.is_empty():
 			continue
-		var acct := DE.ACC_FIRM + fid
-		var cash: int = DE.sector_wage(si, labor.wage(0)) * maxi(w, int(DE.SECTORS[si].jobs)) * Government.PRIV_WORKING_DAYS
-		firms.activate(fid, lvl)
-		ledger.charter_grant(acct, cash, DE.Cause.CHARTER)
-		firms.note_capital(fid, cash)   # working capital is financing, not first-day profit (as privatize)
-		capital += cash
-		labor._ensure(acct)
-		for c in W:
-			var k: int = mini(int(fr[2 + c]), left[c])
-			left[c] -= k
-			var i := acct * DE.WORK_CLS + c
-			labor.em_work[i] = k
-			labor.em_want[i] = maxi(int(labor.em_want[i]), k)
-			if labor.em_wage[i] == 0:
-				labor.em_wage[i] = labor.wage(c)
-			var j: int = fid * DE.CLS_COUNT + c
-			firms.workers_c[j] = k
-			firms.want_c[j] = maxi(int(firms.want_c[j]), k)
-			if firms.wage_c[j] == 0:
-				firms.wage_c[j] = labor.wage(c)
-		hrows.append([int(fr[0]), fid, int(fr[5]), int(firms.serial_of(fid)), int(fr[7]) if fr.size() > 7 else -1])
+		capital += int(row[5])
+		hrows.append(row.slice(0, 5))
 	for c in W:
 		labor.em_work[DE.ACC_GOV * DE.WORK_CLS + c] = left[c]
 	_trim_public(left)
 	cit_hand = {"claims_value": value, "capital": capital, "goods": F.unpack(goods), "rows": hrows, "tick": t,
 		"gh": h + CHARTER_GRACE_D * DE.HOURS_PER_DAY}
+	grace_sync()
+
+## One family workplace (a "firm_jobs" row of _derive_jobs) becomes a company: its level, its working capital (minted and
+## logged) and the row's workers out of `left`, the state's people. Returns its cit_hand row plus the capital, [] = no account.
+func _family_firm(fr: Array, left: PackedInt64Array) -> Array:
+	var W := DE.WORK_CLS
+	var si := int(fr[1])
+	var w := 0
+	for c in W:
+		w += int(fr[2 + c])
+	var lvl := 1
+	while lvl < firms.lv_max(si) and firms.jobs_at(si, lvl) < w:
+		lvl += 1
+	# v0.2.4 merge-cd (lead decision b): never above the family's building on the map, nor above what research has
+	# unlocked. The workers it has beyond that level's posts stay (the grace, firms.in_grace) and its building may
+	# grow meanwhile (entry's expansion scan, firms.overstaffed).
+	var blv: int = int(fr[6]) if fr.size() > 6 else 0
+	if blv > 0:
+		lvl = mini(lvl, blv)
+	lvl = clampi(lvl, 1, entry._host_lv_max(self, si))
+	var fid: int = firms.create(String(DE.SECTORS[si].kind), -1, DE.ACC_HH + DE.Cls.OWN)
+	if fid < 0:
+		return []
+	var acct := DE.ACC_FIRM + fid
+	var cash: int = DE.sector_wage(si, labor.wage(0)) * maxi(w, int(DE.SECTORS[si].jobs)) * Government.PRIV_WORKING_DAYS
+	firms.activate(fid, lvl)
+	ledger.charter_grant(acct, cash, DE.Cause.CHARTER)
+	firms.note_capital(fid, cash)   # working capital is financing, not first-day profit (as privatize)
+	labor._ensure(acct)
+	for c in W:
+		var k: int = mini(int(fr[2 + c]), left[c])
+		left[c] -= k
+		var i := acct * DE.WORK_CLS + c
+		labor.em_work[i] = k
+		labor.em_want[i] = maxi(int(labor.em_want[i]), k)
+		if labor.em_wage[i] == 0:
+			labor.em_wage[i] = labor.wage(c)
+		var j: int = fid * DE.CLS_COUNT + c
+		firms.workers_c[j] = k
+		firms.want_c[j] = maxi(int(firms.want_c[j]), k)
+		if firms.wage_c[j] == 0:
+			firms.wage_c[j] = labor.wage(c)
+	return [int(fr[0]), fid, int(fr[5]), int(firms.serial_of(fid)), int(fr[7]) if fr.size() > 7 else -1, cash]
+
+## Lane idle-works: a family workplace finished after the signing had no company, so nobody ever worked there (families no
+## longer choose work after the charter). Each day end the lowest building id with none gets one, as at the signing but
+## with nobody in it: it hires on the labour market. A building whose company closed keeps its row and gets no second one.
+func _late_family_firm(x: Dictionary) -> void:
+	if cit_hand.is_empty():
+		return
+	var had := {}
+	for row in cit_hand.get("rows", []):
+		had[int(row[0])] = true
+	var best = null
+	for b in x.get("buildings", []):
+		if int(b.get("own", 0)) > 0 and bool(b.get("done", true)) and not had.has(int(b.id)) \
+				and DE.sector(String(b.kind)) >= 0 and (best == null or int(b.id) < int(best.id)):
+			best = b
+	if best == null:
+		return
+	var row := _family_firm([int(best.id), DE.sector(String(best.kind)), 0, 0, 0, int(best.own), int(best.get("lv", 0)),
+		int(best.get("cell", -1))], F.zeros(DE.WORK_CLS))
+	if row.is_empty():
+		return
+	cit_hand["capital"] = int(cit_hand.get("capital", 0)) + int(row[5])
+	cit_hand["rows"] = cit_hand.get("rows", []) + [row.slice(0, 5)]   # a new array: handover_same sees the change
 	grace_sync()
 
 ## v0.2.4 merge-cd: the charter firms' grace and building cells (firms.grace, grace_h) from the saved handover record.
@@ -467,6 +500,7 @@ func _host_sync() -> void:
 		return
 	var x: Dictionary = ho.econ_charter_input()
 	households.host_sync(int(x.get("pop", 0)), int(x.get("beds", 0)))
+	_late_family_firm(x)
 
 ## Trade money adapter (sim/trade.gd calls these behind has_method guards; barter until the charter). The colony's
 ## stock is the state's (public buildings fill it, the state office sells above reserve), so a caravan's coin side
