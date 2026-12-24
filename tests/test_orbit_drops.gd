@@ -570,7 +570,7 @@ func test_pvp_off_and_pact(t) -> void:
 			rel.pact(1, 0, "offer", Rel.PACT_PEACE, s.tick)
 			var r: Dictionary = rel.pact(0, 1, "offer", Rel.PACT_PEACE, s.tick)
 			t.check(not r.has("err"), "the pact: %s" % str(r))
-		t.check(rel.came == 0 and not rel.pair_war(0, 1, s.tick) and not rel.pair_war(1, 0, s.tick), "%s: the war is over" % way)
+		t.check(rel.came_pair(0, 1) and not rel.pair_war(0, 1, s.tick) and not rel.pair_war(1, 0, s.tick), "%s: nobody fights" % way)
 		t.check(_row_men(s, 0).size() == 4 and Drops.up_error(s, 1, 0) == "", "%s: they wait for the ship" % way)
 		_trip(t, s, way)
 		if way == "peace":                          # it outlasts the soldiers, and either may end it
@@ -584,6 +584,75 @@ func test_pvp_off_and_pact(t) -> void:
 			_trip(t, s, "peace, on notice")
 			t.check(rel.pacts.is_empty() and not rel.pair_war(0, 1, s.tick), "the notice ran out, and nobody is here to fight")
 			t.check(rel.pact(1, 0, "offer", Rel.PACT_PEACE, s.tick).has("err"), "with nobody down there is nothing to offer")
+
+## Who is down against whom follows the men alone. A peace and the PvP switch stop the fighting; when that is over the
+## same men are at war again, can be hurt again and can be offered peace again.
+func test_war_goes_on_after_a_peace(t) -> void:
+	for way in ["peace", "off", "off before they land"]:
+		var w := _guest()
+		var s = w[0]
+		var rel = s.relations
+		var spot := NC._land(s, w[1], 60)
+		_open(s, [0])
+		if way == "off before they land":
+			rel.set_pvp(false, 0, s.tick)
+		t.check(Drops.land(s, 1, 0, [_made(12)], spot) == "", "%s: they land" % way)
+		var us := _row_men(s, 0)
+		var foes: Array = _men(s, TF._troops(s, 12, spot.x - 2, spot.y, 0)[0])
+		_guard(t, s, 1, us, spot)
+		_guard(t, s, 0, foes, spot)
+		if way == "peace":
+			rel.pact(1, 0, "offer", Rel.PACT_PEACE, s.tick)
+			t.check(rel.pact(0, 1, "accept", Rel.PACT_PEACE, s.tick).get("did", "") == "accept", "they make peace")
+			_online(s, 0, false)
+			t.check((rel.shield_mask(s.tick) & 1) == 0, "at peace, leaving the game puts no shield over his walls")
+			_online(s, 0, true)
+		elif way == "off":
+			rel.set_pvp(false, 0, s.tick)
+		t.check(rel.came_pair(0, 1) and not rel.pair_war(0, 1, s.tick) and not rel.pair_war(1, 0, s.tick), "%s: down, and no war" % way)
+		var h := _hp(s, us)
+		var hf := _hp(s, foes)
+		TF._steps(s, 120)
+		t.check(_hp(s, us) >= h and _hp(s, foes) >= hf and _row_men(s, 0).size() == 12, "%s: somebody was hurt" % way)
+		_trip(t, s, "%s, twelve men down" % way)
+		if way == "peace":
+			t.check(rel.pact(0, 1, "break", Rel.PACT_PEACE, s.tick).get("did", "") == "break", "he breaks it")
+			rel.pacts[Rel._sr(0, 1) + Rel.S_END] = s.tick + 30      # (its day of notice, cut short)
+			rel._pact_derive()
+		else:
+			rel.set_pvp(true, 0, s.tick)
+			t.check(not rel.pair_war(0, 1, s.tick), "%s: PvP on again gives the notice first" % way)
+			rel.armed_at = s.tick + 30                              # (cut short as well)
+		TF._steps(s, 31)
+		t.check(rel.can_damage(0, 1, s.tick) and rel.can_damage(1, 0, s.tick), "%s: over, and the two are at war again" % way)
+		h = _hp(s, us)
+		hf = _hp(s, foes)
+		TF._steps(s, 120)
+		t.check(_hp(s, us) < h and _hp(s, foes) < hf, "%s: both are hurt again: %d -> %d, %d -> %d" % [way, h, _hp(s, us), hf, _hp(s, foes)])
+		t.check(not rel.pact(0, 1, "offer", Rel.PACT_PEACE, s.tick).has("err"), "%s: he can offer a new peace" % way)
+		rel.pact(0, 1, "withdraw", Rel.PACT_PEACE, s.tick)
+		_trip(t, s, "%s, at war again" % way)
+		for u: int in _row_men(s, 0):
+			t.check(rel.came_pair(0, 1), "%s: as long as one of them is here" % way)
+			s.army.kill(u)
+		t.check(rel.came == 0 and s.drops.is_empty() and not rel.pair_war(0, 1, s.tick), "%s: it ends with the last man" % way)
+
+## The town they came for falls: they are at war with nobody, and with the next town its player founds here.
+func test_the_town_they_came_for_falls(t) -> void:
+	var w := _guest()
+	var s = w[0]
+	var rel = s.relations
+	_open(s, [0])
+	Drops.land(s, 1, 0, [_made(2)], NC._land(s, w[1], 60))
+	_online(s, 0, false)
+	rel.remove_colony(0)
+	t.check(rel.came_pair(0, 1) and not rel.pair_war(1, 0, s.tick) and not rel.is_on(0), "no town, no war; he is still out of the game")
+	rel.set_presence(0, true, s.tick)
+	rel.colony_founded(0, s.tick)
+	t.check(rel.pair_war(1, 0, s.tick) and not rel.can_damage(1, 0, s.tick) and rel.can_damage(0, 1, s.tick), "his next town is new, and may drive them out")
+	for u: int in _row_men(s, 0):
+		s.army.kill(u)
+	t.check(rel.came == 0, "it ends with the last man")
 
 # --- 4. Saves --------------------------------------------------------------------------------------------------------
 

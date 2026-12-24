@@ -216,9 +216,6 @@ func _after_switch(was: bool, t: int) -> void:
 	var now_on := pvp_on()
 	if now_on and not was:
 		armed_at = t + NOTICE_TICKS
-	if came != 0 and not now_on:
-		came = 0                                 # (whoever is down stands safe until a ship fetches him)
-		_came_tidy()
 	_note_war()
 
 func _note_war() -> void:
@@ -261,13 +258,16 @@ func ensure_colony(pid: int, founded_tick: int) -> void:
 func remove_colony(pid: int) -> void:
 	if not _ok(pid) or cols[pid * K_N + K_ON] == 0:
 		return
+	var o := pid * K_N
+	var online: int = cols[o + K_ONLINE]
+	var off: int = cols[o + K_OFF_SINCE]
 	_k_clear(pid)
 	clear_bld_colony(pid)
-	clear_pacts(pid)
 	_n_on -= 1
-	for q in PLAYERS:
-		came &= ~(_came_bit(pid, q) | _came_bit(q, pid))
-	_came_tidy()
+	if came_any(pid):                            # who came down against his town is still here: his clocks go on
+		cols[o + K_ONLINE] = online
+		cols[o + K_OFF_SINCE] = off
+	clear_pacts(pid)
 
 ## Presence (host-stamped SYS command, H8). Offline: shielded from off + grace. Back online after the shield had
 ## started: still shielded for the return window. A reconnect inside the grace leaves no shield.
@@ -317,6 +317,8 @@ func shelter(pid: int, t: int) -> void:
 # A player's soldiers can stand on a planet where he has no town. `came` says who came down against whom, and only that
 # pair fights: a third town is never drawn in. When either of the two is out of the game they are at peace from that
 # very tick, without the five minutes a neighbour gets.
+# `came` follows the men and nothing else: it ends with the last of them (drops.gd tidy). A pact, the PvP switch or the
+# end of the town they came for only stop the fighting (at_odds), and it goes on when that is over.
 
 static func _came_bit(a: int, b: int) -> int:
 	return 1 << (a * PLAYERS + b)
@@ -326,7 +328,7 @@ static func _came_bit(a: int, b: int) -> int:
 ## there to be fought over all the same.
 ## Soldiers of a came down against b. here = a is in the game (his slot has kept no clock without a town).
 func came_down(a: int, b: int, here: bool, t: int) -> void:
-	if a == b or not _ok(a) or not _ok(b) or not pvp_on():
+	if a == b or not _ok(a) or not _ok(b):
 		return
 	if cols[a * K_N + K_ON] == 0 and not came_any(a):
 		_k_clear(a)
@@ -350,6 +352,13 @@ func came_any(a: int) -> bool:
 		return false
 	for q in PLAYERS:
 		if (came & (_came_bit(a, q) | _came_bit(q, a))) != 0:
+			return true
+	return false
+
+## Whether somebody who is down against player p, or against whom p's men are down, has no pact with him.
+func _came_foe(p: int) -> bool:
+	for q in PLAYERS:
+		if came_pair(p, q) and pact_of(p, q) == 0:
 			return true
 	return false
 
@@ -420,7 +429,7 @@ func shield_mask(t: int) -> int:
 		return (1 << PLAYERS) - 1
 	var m := 0
 	for p in PLAYERS:
-		if protected(p, t) or shielded(p, t) or (came != 0 and cols[p * K_N + K_ONLINE] == 0 and came_any(p)):
+		if protected(p, t) or shielded(p, t) or (came != 0 and cols[p * K_N + K_ONLINE] == 0 and _came_foe(p)):
 			m |= 1 << p
 	return m
 
@@ -631,8 +640,6 @@ func _pact_make(a: int, b: int, kind: int) -> Dictionary:
 	pacts[o + S_END] = 0
 	pacts[o + S_BY] = 0
 	_pact_derive()
-	came_gone(a, b)
-	came_gone(b, a)
 	return {"did": "accept", "kind": kind}
 
 ## Offers and notices that run out at t (one int compare on every other tick). Returns [what, a, b, kind, ...] in

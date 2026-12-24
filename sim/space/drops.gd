@@ -365,8 +365,8 @@ class Bag extends RefCounted:
 
 # --- Left behind -------------------------------------------------------------------------------------------------------
 
-## The rows whose player has been out of the game for the length of a neighbour's shield (5 minutes), or left after their
-## war was over: their soldiers go home (send_home). Highest first, so that sending one home moves no other.
+## The rows whose player has been out of the game for the length of a neighbour's shield (5 minutes): their soldiers go
+## home (send_home). Highest first, so that sending one home moves no other.
 static func overdue(sim) -> Array:
 	var out := []
 	for i in range(sim.drops.rows.size() - 1, -1, -1):
