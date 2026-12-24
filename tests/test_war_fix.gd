@@ -60,7 +60,7 @@ func test_rider_where_a_house_comes_up(t) -> void:
 	var a = s.army
 	var m: Array = Array(a.squads.members[mine[0]])
 	var u: int = m[0]
-	a._occ_dec(a.tk[u])            # as board() takes him off the map
+	a._occ_dec(a.tk[u], a.faction[u])            # as board() takes him off the map
 	a.spatial.remove(u)
 	a.ships.riding[u] = m[1]
 	a._ride = true
@@ -704,7 +704,7 @@ func test_guards_from_the_index(t) -> void:
 				1: a.morale[u] = 0
 				2: a.state[u] = AD.St.DOWNED
 				3:                       # aboard a craft: off the map's index
-					a._occ_dec(a.tk[u])
+					a._occ_dec(a.tk[u], a.faction[u])
 					a.spatial.remove(u)
 					a.ships.riding[u] = 0
 		var c := [posmod(at.x, Defs.WORLD_W) if n % 8 != 0 else at.x, at.y]
