@@ -7,6 +7,7 @@ extends RefCounted
 ##   pad    the launch pad it stands on (the building's id); minus the ship's id when it stands in the open; 0 in flight
 ##   name   what its player called it
 ##   fuel   1 = it came down away from home and can fly back once, whatever the pad under it holds
+##   stay   1 = on its way up to stay in orbit over `to`, it does not land there (see "Up into orbit" at the end)
 ##   apart  1 = its rocket is gone already (its parts were given back, or it was lost with its pad): never given twice
 ## While it stands, `at` is the tile it stands on and t0 the tick it was last loaded or unloaded.
 ## A rocket on a pad is the pad's own until somebody loads it: then there is a row too, and the rocket goes at launch.
@@ -42,6 +43,16 @@ const HERO_ONLY := "The others wait in your ship because the town is full."
 const ALL_WAIT := "Your ship waits over %s because the town there is full."
 const BACK_WAIT := 90                  # ticks (3 s) between his coming back and the line below
 const E_LEFT := "You left before your ship could do that. Give the order again."
+const BARE := {"goods": []}            # where an empty ship may land: where one with goods may
+const E_FIGHTER := "A space fighter carries only its pilot."
+const E_NO_CARGO := "A platform carries nothing."
+const E_PLATFORM := "A platform stays over one planet for good."
+const E_FALLING := "Its soldiers are on their way down."
+const E_RISING := "That ship is still on its way into orbit."
+const E_NO_UP := "Only a ship on the ground or in orbit can do that."
+const E_UP := "That ship is already in orbit there."
+const E_MOST_SHIPS := "You can have %d ships over one planet."
+const E_MOST_PLATFORMS := "You can have one platform over a planet."
 const E_OWN_CAP := "You can run one town away from home at a time. Fly home from %s first and let it rest."
 
 # --- Reading an order --------------------------------------------------------------------------------------------------
@@ -152,10 +163,10 @@ static func standing(u, pid: int, body: int, pad: int) -> Dictionary:
 			return r
 	return {}
 
-## His ship -pad when it has arrived over a planet and could not land yet, {} = none.
+## His ship -pad when it is over a planet: it could not land yet, or it stays in orbit. {} = none.
 static func waiting(u, pid: int, pad: int) -> Dictionary:
 	var r: Dictionary = u.fleet.ship(-pad) if pad < 0 and pad != NOT else {}
-	return r if not r.is_empty() and int(r.pid) == pid and u.fleet.phase(r, u.tick) == Ships.Ph.WAITING else {}
+	return r if not r.is_empty() and int(r.pid) == pid and u.fleet.phase(r, u.tick) in [Ships.Ph.WAITING, Ships.Ph.ORBIT] else {}
 
 ## Is there a ship of his on `pad` that can be loaded and can fly? "" or why not. Read only.
 static func pad_error(u, pid: int, body: int, pad: int) -> String:
@@ -185,16 +196,16 @@ static func _load(u, pid: int, body: int, pad: int, want) -> String:
 		return why
 	var s = u.bodies[body]
 	var r := standing(u, pid, body, pad)
+	why = _kind_error(_kind_on(u, pid, body, pad, r), want)
+	if why != "":
+		return why
 	if r.is_empty():
 		var l := {}
 		why = Manifest.lift(s, pid, want, l)
 		if why != "":
 			return why
-		r = u.fleet.ship(u.fleet.add(pid, 0, body, u.tick))
+		r = _on_pad(u, pid, body, pad)
 		r.load = l
-		r["pad"] = pad
-		var at := Manifest.middle(s.player(pid).colony.building(pad))
-		r.at = [at.x, at.y]
 	else:
 		why = Manifest.load_ship(u.fleet, int(r.id), s, want, pid, body)
 		if why != "":
@@ -235,7 +246,7 @@ static func _used_up(u, r: Dictionary) -> void:
 		return
 	if int(r.get("pad", 0)) < 0 and int(r.get("apart", 0)) == 0:
 		r["apart"] = 1
-		var parts := Pad.parts()
+		var parts := Pad.parts(int(r.kind))
 		r.load = {"goods": parts}
 		var names: Array = parts.map(func(g): return Defs.amount(int(g[1]), int(g[0])))
 		Manifest.unload(u.bodies[int(r.from)], int(r.pid), r.load)
@@ -264,11 +275,17 @@ static func launch_error(u, pid: int, body: int, pad: int, to: int) -> String:
 	var up := not r.is_empty()
 	if up:
 		body = int(r.to)
+		if int(r.kind) == Ships.Kind.PLATFORM:
+			return E_PLATFORM
+		if _falling(u, r):
+			return E_FALLING
 	else:
 		var why := pad_error(u, pid, body, pad)
 		if why != "":
 			return why
 		r = standing(u, pid, body, pad)
+		if _kind_on(u, pid, body, pad, r) == Ships.Kind.PLATFORM:
+			return E_PLATFORM
 		if r.is_empty() or (r.load as Dictionary).is_empty():
 			return E_LOAD_FIRST
 	if to == body:
@@ -291,7 +308,7 @@ static func launch_error(u, pid: int, body: int, pad: int, to: int) -> String:
 static func _on_the_way(u, pid: int, to: int) -> int:
 	var n := 0
 	for r: Dictionary in u.fleet.rows:
-		if int(r.pid) == pid and int(r.ph) == Ships.Ph.WAY and int(r.to) == to:
+		if int(r.pid) == pid and int(r.ph) == Ships.Ph.WAY and int(r.to) == to and not r.has("stay"):
 			n += (r.load.get("people", []) as Array).size() + Manifest.soldiers_in(r.load)
 	return n
 
@@ -340,6 +357,8 @@ static func place_on(s, pid: int, load_: Dictionary, x: int, y: int) -> String:
 	var pad := Manifest.pad_under(s, pid, Vector2i(x, y))
 	if pad > 0:
 		return Pad.can_put(s, s.player(pid).colony.building(pad))
+	if load_.is_empty():
+		load_ = BARE
 	return Manifest.put_error(s, pid, load_, Vector2i(x, y), Manifest.ROOM)
 
 static func _launch(u, pid: int, body: int, pad: int, to: int, x: int, y: int) -> String:
@@ -357,13 +376,11 @@ static func _launch(u, pid: int, body: int, pad: int, to: int, x: int, y: int) -
 		why = place_error(u, pid, to, r.load, x, y)
 		if why != "":
 			return why
-	if pad > 0:
-		var b: Dictionary = u.bodies[body].player(pid).colony.building(pad)
-		if int(r.get("fuel", 0)) > 0:
-			Pad.leave(u.bodies[body].player(pid).colony, b)   # on its own fuel, however far the pad is with filling it up
-		else:
-			Pad.take(u.bodies[body], b)
+	var fire := _under_fire(u, r, body)
+	_off_pad(u, r, body, pad)
 	u.fleet.launch(int(r.id), to, u.tick, Ships.trip_ticks(u.gal(), body, to))
+	if fire:
+		r["exit"] = u.tick + u.orbit.RUN_THROUGH   # after launch, which wipes it
 	r.at = [x, y] if x >= 0 else []
 	r["pad"] = 0
 	r.erase("fuel")
@@ -378,13 +395,20 @@ static func _land(u, pid: int, id: int, x: int, y: int) -> String:
 	if why != "":
 		return why
 	var r: Dictionary = u.fleet.ship(id)
-	if int(r.ph) != Ships.Ph.WAY:
+	if int(r.ph) == Ships.Ph.ORBIT and int(r.kind) != Ships.Kind.PLATFORM:
+		if _falling(u, r):
+			return E_FALLING
+	elif int(r.kind) == Ships.Kind.PLATFORM and int(r.ph) != Ships.Ph.LOADING:
+		return E_PLATFORM
+	elif int(r.ph) != Ships.Ph.WAY:
 		return Ships.E_NOT_LEFT
+	elif r.has("stay"):
+		return E_RISING
 	if x != -1 or y != -1:
 		why = place_error(u, pid, int(r.to), r.load, x, y)
 		if why != "":
 			return why
-	return u.fleet.choose(id, Vector2i(x, y))
+	return u.fleet.choose(id, Vector2i(x, y), u.tick)
 
 static func _name(u, pid: int, id: int, text) -> String:
 	if id == NOT or not text is String:
@@ -440,8 +464,18 @@ static func _check_pad(u, r: Dictionary) -> void:
 	_put_back(u, r)
 
 static func _arrive(u, r: Dictionary) -> void:
+	if u.orbit.blocked(u, r):
+		return
 	var pid := int(r.pid)
 	var to := int(r.to)
+	if r.has("stay"):                    # up there it stays: no planet is opened or woken for it
+		r.erase("stay")
+		r.erase("exit")
+		r.ph = Ships.Ph.ORBIT
+		r.at = []
+		if u.online(pid):
+			tell(u, pid, -1, "Your ship is in orbit over %s." % u.body_name(to))
+		return
 	var late: int = u.tick - int(r.t1)
 	var at: Vector2i = u.fleet.spot(r)
 	var s = u.bodies.get(to)
@@ -466,7 +500,7 @@ static func _arrive(u, r: Dictionary) -> void:
 		if p != null and p.colony != null:
 			at = Manifest.pad_at(s, pid)
 			if at.x < 0:
-				at = Manifest.near_town(s, pid, out)
+				at = Manifest.near_town(s, pid, BARE if out.is_empty() else out)
 		if at.x < 0:
 			_ask(u, r, late)
 			return
@@ -477,12 +511,19 @@ static func _arrive(u, r: Dictionary) -> void:
 	var why := ""
 	if full:
 		why = Manifest.put(s, pid, out, at, {}, sure | Manifest.QUIET)
+	elif out.is_empty():
+		r.at = [at.x, at.y]
+		why = Manifest.put_error(s, pid, BARE, at, sure | Manifest.ROOM)
+		if why == "":
+			r.ph = Ships.Ph.LANDED
 	else:
 		var q = u.home.player(pid)
 		r.at = [at.x, at.y]
 		why = Manifest.land_ship(u.fleet, int(r.id), s, u.tick, {"name": q.name, "civ": q.civ, "color": q.color}, to, sure)
 	if why != "":
 		r.at = []
+		if r.has("down"):
+			Ships.back_up(r)
 		tell(u, pid, -1, why + " Pick another place for your ship.")
 		return
 	if full:                             # the hero is down; the ship stays up there, a place he picked stays picked
@@ -493,10 +534,14 @@ static func _arrive(u, r: Dictionary) -> void:
 	if hero:
 		_stands(u, pid, to)
 	u.fleet.turn_round(int(r.id), u.tick)
+	r.erase("exit")                      # it is down: nobody shoots at it any more
+	r.erase("down")
 	r.at = [at.x, at.y]
 	if pad > 0:
 		var b = s.player(pid).colony.building(pad)
-		Pad.put(s, b)
+		Pad.put(s, b, int(r.kind))
+		r.erase("hp")                    # a pad mends it and fills its guns; in the open the damage stays
+		r.erase("sh")
 		if to != u.HOME:
 			b.rk["own"] = 1
 		r["pad"] = pad
@@ -520,7 +565,8 @@ static func lose(u, id: int) -> String:
 		return Ships.E_NO_SHIP
 	var pid := int(r.pid)
 	var hero: bool = (r.load as Dictionary).has("hero")
-	var to := Manifest.nearest_home(u.gal(), u.bodies, pid, int(r.from))
+	var to := Manifest.nearest_home(u.gal(), u.bodies, pid,
+		int(r.to if int(r.ph) == Ships.Ph.ORBIT else r.from))
 	if to < 0:
 		for body: int in u.planets_of(pid):
 			if to < 0 and u.open_body(body) != null:   # his only town is on a planet asleep
@@ -533,4 +579,146 @@ static func lose(u, id: int) -> String:
 	if hero:
 		_stands(u, pid, to)
 	u.fleet.drop(id)
+	return ""
+
+# --- Up into orbit (orbit_go) --------------------------------------------------------------------------------------------
+
+## What stands on this pad (Ships.Kind): `r` is its row, {} while nobody loaded it. The caller asked pad_error first.
+static func _kind_on(u, pid: int, body: int, pad: int, r: Dictionary) -> int:
+	return int(r.kind) if not r.is_empty() else Pad.kind_of(u.bodies[body].player(pid).colony.building(pad))
+
+static func _kind_error(kind: int, want: Dictionary) -> String:
+	if kind == Ships.Kind.PLATFORM:
+		return E_NO_CARGO
+	if kind == Ships.Kind.FIGHTER:
+		for k in ["people", "squads", "goods"]:
+			if not (want.get(k, []) as Array).is_empty():
+				return E_FIGHTER
+	return ""
+
+## An empty row for the ship on `pad` that nobody loaded yet.
+static func _on_pad(u, pid: int, body: int, pad: int) -> Dictionary:
+	var b: Dictionary = u.bodies[body].player(pid).colony.building(pad)
+	var r: Dictionary = u.fleet.ship(u.fleet.add(pid, Pad.kind_of(b), body, u.tick))
+	r["pad"] = pad
+	var at := Manifest.middle(b)
+	r.at = [at.x, at.y]
+	return r
+
+## Ship `r` leaves its pad, if it stands on one.
+static func _off_pad(u, r: Dictionary, body: int, pad: int) -> void:
+	if pad <= 0:
+		return
+	var c = u.bodies[body].player(int(r.pid)).colony
+	if int(r.get("fuel", 0)) > 0:
+		Pad.leave(c, c.building(pad))    # on its own fuel, however far the pad is with filling it up
+	else:
+		Pad.take(u.bodies[body], c.building(pad))
+
+## Are soldiers of ship `r` between it and the ground? They are in its load until they land.
+static func _falling(u, r: Dictionary) -> bool:
+	for f: Dictionary in u.orbit.falls:
+		if int(f.ship) == int(r.id):
+			return true
+	return false
+
+## Does ship `r` start from a blocked planet? Then it is shot at for a while (`exit`), like one that runs through. One that
+## only waits over the planet and turns back is let go.
+static func _under_fire(u, r: Dictionary, body: int) -> bool:
+	return int(r.ph) != Ships.Ph.WAY and u.orbit.blocked(u,
+		{"id": int(r.id), "pid": int(r.pid), "kind": int(r.kind), "to": body, "ph": Ships.Ph.WAY, "t1": u.tick})
+
+## His ships in orbit over planet `to`, on their way up to it, and coming down (they may go back up): his platforms, or
+## all the others.
+static func _ups(u, pid: int, to: int, platform: bool) -> int:
+	var n := 0
+	for r: Dictionary in u.fleet.rows:
+		if int(r.pid) == pid and int(r.to) == to and (int(r.kind) == Ships.Kind.PLATFORM) == platform \
+				and (int(r.ph) == Ships.Ph.ORBIT or (int(r.ph) == Ships.Ph.WAY and (r.has("stay") or r.has("down")))):
+			n += 1
+	return n
+
+## The ship an orbit_go order means: {"why": "" or why it can't, "r": its row ({} = on the pad, not loaded yet), "body",
+## "pad" (0 = in orbit), "kind"}. Read only.
+static func _going(u, pid: int, cmd: Dictionary) -> Dictionary:
+	var body: int
+	var pad: int
+	var r := {}
+	if cmd.has("ship"):
+		var id := whole(cmd.ship)
+		if id == NOT:
+			return {"why": E_BAD}
+		var why := Manifest.ship_error(u.fleet, id, pid, -1)
+		if why != "":
+			return {"why": why}
+		r = u.fleet.ship(id)
+		if int(r.ph) == Ships.Ph.ORBIT:
+			return {"why": "", "r": r, "body": int(r.to), "pad": 0, "kind": int(r.kind)}
+		if int(r.ph) != Ships.Ph.LOADING:
+			return {"why": E_NO_UP}
+		body = int(r.from)
+		pad = int(r.get("pad", 0))
+	else:
+		body = u.body_of(cmd)
+		pad = whole(cmd.get("pad"))
+	if not u.bodies.has(body):
+		return {"why": E_NOT_HERE}
+	var no := pad_error(u, pid, body, pad)
+	if no != "":
+		return {"why": no}
+	r = standing(u, pid, body, pad)
+	return {"why": "", "r": r, "body": body, "pad": pad, "kind": _kind_on(u, pid, body, pad, r)}
+
+## May this ship go up into orbit over planet `to` now (from the ground, or from over another planet)? "" or why not. Read
+## only. The landing rules of launch_error don't count here: nobody gets out.
+static func up_error(u, pid: int, cmd: Dictionary) -> String:
+	var to := whole(cmd.get("to"))
+	if to < 0:
+		return E_BAD
+	var g := _going(u, pid, cmd)
+	if g.why != "":
+		return g.why
+	var platform: bool = g.kind == Ships.Kind.PLATFORM
+	if int(g.pad) == 0:
+		if _falling(u, g.r):
+			return E_FALLING
+		if to == int(g.body):
+			return E_UP
+	if to != int(g.body):
+		if platform:
+			return E_PLATFORM
+		if to != (u.target() if int(g.body) == u.HOME else u.HOME):
+			return E_TOO_FAR
+		var why := cap_error(u, pid, to)
+		if why != "":
+			return why
+	if platform:
+		return "" if _ups(u, pid, to, true) < u.orbit.MOST_PLATFORMS else E_MOST_PLATFORMS
+	return "" if _ups(u, pid, to, false) < u.orbit.MOST_SHIPS else E_MOST_SHIPS % u.orbit.MOST_SHIPS
+
+## orbit_go: up it goes. "" or why not, and then nothing changed.
+static func up(u, pid: int, cmd: Dictionary) -> String:
+	var why := up_error(u, pid, cmd)
+	if why != "":
+		return why
+	var to := whole(cmd.to)
+	var g := _going(u, pid, cmd)
+	var body := int(g.body)
+	var pad := int(g.pad)
+	var r: Dictionary = g.r if not g.r.is_empty() else _on_pad(u, pid, body, pad)
+	var fire := _under_fire(u, r, body)
+	_off_pad(u, r, body, pad)
+	if to != body:
+		u.fleet.launch(int(r.id), to, u.tick, Ships.trip_ticks(u.gal(), body, to))
+	else:                                # Ships.launch knows no flight to where it stands
+		r.t0 = u.tick
+		r.t1 = u.tick + u.orbit.UP
+		r.ph = Ships.Ph.WAY
+	r.at = []                            # where it stood: up there no place is picked
+	r["pad"] = 0
+	r.erase("fuel")
+	r["stay"] = 1                        # after launch, which wipes what a ship in orbit carries along
+	if fire:
+		r["exit"] = u.tick + u.orbit.RUN_THROUGH
+	tell(u, pid, body, "Your ship is on its way into orbit over %s." % u.body_name(to))
 	return ""

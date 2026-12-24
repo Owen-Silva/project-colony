@@ -158,8 +158,8 @@ const LEVELS_NODES := [
 ## saved only once researched or started. unlock_all never writes them (a sandbox town's save keeps its `done` list as it
 ## was): in a sandbox they count as researched as soon as Space alloys is (_space_free).
 const SPACE_NODES := [
-	{"id": "rocketry", "name": "Rocketry", "cost": 1500, "req": ["aviation", "electronics"], "kinds": ["launch_pad"], "rule": "", "effect": "",
-		"level": 0, "stage": 8, "desc": "Launch pads: a big concrete pad with a tower, where a crew can put a rocket together.", "col": 10, "row": 7},
+	{"id": "rocketry", "name": "Rocketry", "cost": 1500, "req": ["aviation", "electronics"], "kinds": ["launch_pad", "sky_launcher"], "rule": "", "effect": "",
+		"level": 0, "stage": 8, "desc": "Launch pads: a big concrete pad with a tower, where a crew can put a rocket together. And sky launchers, which shoot at ships in orbit.", "col": 10, "row": 7},
 	{"id": "space_flight", "name": "Space flight", "cost": 2500, "req": ["rocketry", "space_alloys"], "kinds": [], "rule": "", "effect": "",
 		"level": 0, "stage": 8, "desc": "Rockets: a crew builds one on a launch pad from alloy, steel, electronics and engines, then fuels it.", "col": 11, "row": 4},
 ]
@@ -387,7 +387,7 @@ func _kind_unlocked_v021(kind: String) -> bool:
 			return done.has(n.id)
 	if Defs.BUILDINGS_ARMY.has(kind):
 		var at: String = String(Defs.BUILDINGS_ARMY[kind].get("tech", ""))
-		return at == "" or done.has(at)
+		return at == "" or unlocked(at)
 	return true
 
 func rule_unlocked(rule: String) -> bool:

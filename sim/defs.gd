@@ -660,6 +660,8 @@ const BUILDINGS_ARMY := {
 		"build": 1200, "tech": "naval_yards", "wood": false, "cat": "Defence", "desc": "A heavy gun that shoots only at ships out on the water. Colonists bring shells."},
 	"radar_post": {"name": "Radar post", "piece": "radar_post", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 60, 10, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 600, "tech": "radar_aa", "wood": false, "cat": "Defence", "desc": "AA and coastal guns within 14 tiles shoot at full range."},
+	"sky_launcher": {"name": "Sky launcher", "piece": "sky_launcher", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0],
+		"build": 1200, "tech": "rocketry", "wood": false, "cat": "Defence", "desc": "Shoots only at enemy ships in orbit. Needs a radar post close by. Colonists bring shells."},
 	"landmine":   {"name": "Landmine", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 60, "tech": "explosives", "wood": false, "cat": "Defence", "desc": "Buried; blows up under the first enemy. Uses one landmine from the armoury."},
 	# Barracks (sim/army/barracks.gd B7): a colony building (no "piece"), recruits train here; its 12 beds count in

@@ -4,6 +4,7 @@ extends RefCounted
 ##
 ## All state is ONE key in the building's own row, there only while a rocket is on the pad (being built or whole):
 ##   b.rk = {"s": step (index into STEPS), "n": bundles finished in this step}
+## and "k": what is being built (Ships.Kind) when it is no transport,
 ## and "own": 1 when it is a ship that landed here away from home: that one flies on without the pad (flights.gd).
 ## s = FUEL_STEP: built, being filled; s = STEPS.size(): ready. A world without a rocket never writes it, so saves and
 ## hashes stay as they were. A crew member at work holds one bundle of goods in its task (an ordinary "craft" task):
@@ -26,11 +27,41 @@ const STEPS := [
 	{"name": "Fuel", "in": [[R.FUEL, 5]], "n": 12, "ticks": 300},
 ]
 const FUEL_STEP := 4
+## The steps by Ships.Kind: always as many as STEPS, the fuel last (sim/power.gd counts on it).
+const KINDS := [STEPS, [
+	{"name": "Frame", "in": [[R.STEEL, 3]], "n": 10, "ticks": 900},
+	{"name": "Tanks", "in": [[R.ALLOY, 3]], "n": 8, "ticks": 900},
+	{"name": "Engines", "in": [[R.ENGINE, 1], [R.STEEL, 1]], "n": 8, "ticks": 1200},
+	{"name": "Guns", "in": [[R.ELECTRONICS, 4], [R.STEEL, 2]], "n": 8, "ticks": 900},
+	{"name": "Fuel", "in": [[R.FUEL, 5]], "n": 8, "ticks": 300},
+], [
+	{"name": "Frame", "in": [[R.STEEL, 5]], "n": 14, "ticks": 900},
+	{"name": "Tanks", "in": [[R.ALLOY, 5]], "n": 14, "ticks": 900},
+	{"name": "Engines", "in": [[R.ENGINE, 1], [R.STEEL, 1]], "n": 8, "ticks": 1200},
+	{"name": "Guns", "in": [[R.ELECTRONICS, 5], [R.STEEL, 3]], "n": 12, "ticks": 900},
+	{"name": "Fuel", "in": [[R.FUEL, 5]], "n": 12, "ticks": 300},
+]]
+const NAMES := ["Rocket", "Space fighter", "Platform"]
 const IN_CAP := 10                                # goods of one kind the pad holds for the crew
+
+const E_BAD := "That order makes no sense."
 
 enum { EMPTY, BUILDING, FILLING, READY }
 
 # --- What others ask ---------------------------------------------------------------------------------------------------
+
+## What stands on this pad or is being built there (Ships.Kind). 0 on an empty pad too.
+static func kind_of(b: Dictionary) -> int:
+	return int(b.rk.get("k", 0)) if b.has("rk") else 0
+
+static func steps_of(b: Dictionary) -> Array:
+	return KINDS[kind_of(b)]
+
+static func _rk(step: int, kind: int) -> Dictionary:
+	var rk := {"s": step, "n": 0}
+	if kind != 0:
+		rk["k"] = kind                    # a transport's row stays as it always was: old saves and hashes with it
+	return rk
 
 ## 0 no rocket, 1 being built, 2 built and being filled, 3 ready.
 static func state(b: Dictionary) -> int:
@@ -72,11 +103,11 @@ static func can_put(sim, b: Dictionary) -> String:
 		return e
 	return "There is already a rocket on this pad." if b.has("rk") else ""
 
-## A rocket comes down on this pad with an empty tank. "" = done, else the reason.
-static func put(sim, b: Dictionary) -> String:
+## A rocket (or another ship: `kind`) comes down on this pad with an empty tank. "" = done, else the reason.
+static func put(sim, b: Dictionary, kind := 0) -> String:
 	var e := can_put(sim, b)
 	if e == "":
-		b["rk"] = {"s": FUEL_STEP, "n": 0}
+		b["rk"] = _rk(FUEL_STEP, kind)
 	return e
 
 ## Ids of this player's finished launch pads, in the order they were built.
@@ -92,16 +123,20 @@ static func of(sim, pid: int) -> Array:
 # --- The order (command space_rocket) ------------------------------------------------------------------------------------
 
 ## The order as it came in. A changed client can send a list or a text here: anything but a whole number and a yes or no
-## is refused before it is read.
-static func command(c, id, on) -> String:
+## is refused before it is read. `kind` (Ships.Kind) says what to build: left out, a transport.
+static func command(c, id, on, kind = 0) -> String:
+	if typeof(kind) == TYPE_FLOAT and kind == int(kind):
+		kind = int(kind)
+	if typeof(kind) != TYPE_INT or kind < 0 or kind >= KINDS.size():
+		return E_BAD
 	if typeof(id) == TYPE_FLOAT and id == int(id):   # off the wire: JSON hands whole numbers over like this
 		id = int(id)
 	if typeof(id) != TYPE_INT or typeof(on) != TYPE_BOOL:
-		return "That order makes no sense."
-	return order(c, id, on)
+		return E_BAD
+	return order(c, id, on, kind)
 
-## Order a rocket on pad `id` of colony c, or stop the one being built. "" = done, else the reason.
-static func order(c, id: int, on: bool) -> String:
+## Order a rocket (`kind`: or another ship) on pad `id` of colony c, or stop the one being built. "" = done, else the reason.
+static func order(c, id: int, on: bool, kind := 0) -> String:
 	var b = c.building(id)
 	if b == null:
 		return "That launch pad is gone."
@@ -111,7 +146,7 @@ static func order(c, id: int, on: bool) -> String:
 		return _stop(c, b)
 	var e := order_error(c, b)
 	if e == "":
-		b["rk"] = {"s": 0, "n": 0}
+		b["rk"] = _rk(0, kind)
 	return e
 
 ## Why a rocket cannot be ordered here ("" = it can).
@@ -130,9 +165,10 @@ static func _stop(c, b: Dictionary) -> String:
 			return "There is no rocket on this pad."
 		FILLING, READY:
 			return "The rocket is already built."
+	var what: String = NAMES[kind_of(b)]
 	var left := _hand_back(c, b, 0)
-	c._event("Rocket stopped. Unused goods went back to storage%s." % ("" if left == 0
-		else ", %d wait on the pad (storage full)" % left))
+	c._event("%s stopped. Unused goods went back to storage%s." % [what, "" if left == 0
+		else ", %d wait on the pad (storage full)" % left])
 	return ""
 
 ## A ship that landed here leaves on its own fuel: what the crew has pumped so far goes back to storage.
@@ -162,7 +198,7 @@ static func think(c, a: Dictionary, b: Dictionary) -> void:
 	if st == EMPTY or st == READY or int(b.get("pw", 0)) <= 0:
 		a.wait = 60
 		return
-	var step: Dictionary = STEPS[int(b.rk.s)]
+	var step: Dictionary = steps_of(b)[int(b.rk.s)]
 	var q := _claimed(c, b)
 	var free: int = int(step.n) - int(b.rk.n) - q.x - q.y   # bundles nobody has yet
 	if free <= 0:
@@ -212,7 +248,7 @@ static func arrive(c, a: Dictionary, b: Dictionary) -> void:
 	if st == EMPTY or st == READY:
 		c._end(a)
 		return
-	var step: Dictionary = STEPS[int(b.rk.s)]
+	var step: Dictionary = steps_of(b)[int(b.rk.s)]
 	if int(b.rk.n) + _claimed(c, b).y >= int(step.n):
 		c._end(a)
 		return
@@ -230,20 +266,20 @@ static func finish(c, b: Dictionary) -> void:
 	if state(b) == EMPTY or state(b) == READY:
 		return
 	b.rk.n = int(b.rk.n) + 1
-	if int(b.rk.n) < int(STEPS[int(b.rk.s)].n):
+	if int(b.rk.n) < int(steps_of(b)[int(b.rk.s)].n):
 		return
 	b.rk.s = int(b.rk.s) + 1
 	b.rk.n = 0
 	if int(b.rk.s) == FUEL_STEP:
-		c._event("The rocket is built. The crew is filling it with fuel.")
+		c._event("The %s is built. The crew is filling it with fuel." % NAMES[kind_of(b)].to_lower())
 	elif int(b.rk.s) == STEPS.size():
-		c._event("The rocket is ready on the launch pad.")
+		c._event("The %s is ready on the launch pad." % NAMES[kind_of(b)].to_lower())
 
 ## A crew member dropped its bundle: the goods go back into the pad's buffer.
 static func release(b: Dictionary) -> void:
 	if state(b) == EMPTY or state(b) == READY:
 		return
-	for e in STEPS[int(b.rk.s)]["in"]:
+	for e in steps_of(b)[int(b.rk.s)]["in"]:
 		b.inp[e[0]] += int(e[1])
 
 # --- Taking the pad down, losing it ------------------------------------------------------------------------------------------
@@ -254,14 +290,14 @@ static func add_salvage(c, b: Dictionary, back: Array) -> void:
 		return
 	back[R.FUEL] += fuel_in(b)
 	if not b.rk.has("own"):
-		c._event("The rocket on the launch pad was scrapped with it. The goods built into it are gone.")
+		c._event("The %s on the launch pad was scrapped with it. The goods built into it are gone." % NAMES[kind_of(b)].to_lower())
 
 ## Fuel in the rocket's tank.
 static func fuel_in(b: Dictionary) -> int:
 	var st := state(b)
 	if st < FILLING:
 		return 0
-	var step: Dictionary = STEPS[FUEL_STEP]
+	var step: Dictionary = steps_of(b)[FUEL_STEP]
 	return int(step["in"][0][1]) * (int(step.n) if st == READY else int(b.rk.n))
 
 # --- For the panel, the picture and the public works ------------------------------------------------------------------------
@@ -273,22 +309,24 @@ static func built_pct(b: Dictionary) -> int:
 	var all := 0
 	var got := 0
 	for i in FUEL_STEP:
-		var n := int(STEPS[i].n)
+		var n := int(steps_of(b)[i].n)
 		all += n
 		got += n if i < int(b.rk.s) else int(b.rk.n) if i == int(b.rk.s) else 0
 	return got * 100 / all
 
 static func fuel_pct(b: Dictionary) -> int:
-	return fuel_in(b) * 100 / (int(STEPS[FUEL_STEP]["in"][0][1]) * int(STEPS[FUEL_STEP].n))
+	var step: Dictionary = steps_of(b)[FUEL_STEP]
+	return fuel_in(b) * 100 / (int(step["in"][0][1]) * int(step.n))
 
 ## Goods the rocket still has to be given: [[res, n], ...] in resource order. A bundle in a worker's hands counts as
-## still to do. With no rocket: everything a new one takes. Goods waiting on the pad are not taken off.
-static func to_go(b: Dictionary) -> Array:
+## still to do. With no rocket: everything a new one of `kind` takes. Goods waiting on the pad are not taken off.
+static func to_go(b: Dictionary, kind := 0) -> Array:
+	var steps: Array = steps_of(b) if b.has("rk") else KINDS[kind]
 	var need := Defs.zeros()
 	var s := int(b.rk.s) if b.has("rk") else 0
-	for i in range(s, STEPS.size()):
-		var left: int = int(STEPS[i].n) - (int(b.rk.n) if i == s and b.has("rk") else 0)
-		for e in STEPS[i]["in"]:
+	for i in range(s, steps.size()):
+		var left: int = int(steps[i].n) - (int(b.rk.n) if i == s and b.has("rk") else 0)
+		for e in steps[i]["in"]:
 			need[e[0]] += int(e[1]) * left
 	var out: Array = []
 	for r in Defs.RES_COUNT:
@@ -304,18 +342,18 @@ static func missing(c, b: Dictionary) -> int:
 	var q := _claimed(c, b)
 	if q.x + q.y > 0:
 		return -1
-	for e in STEPS[int(b.rk.s)]["in"]:
+	for e in steps_of(b)[int(b.rk.s)]["in"]:
 		var r := int(e[0])
 		if int(b.inp[r]) < int(e[1]) and int(b.inp_inc[r]) == 0 and _avail(c, b, r) <= 0:
 			return r
 	return -1
 
-## The goods built into a whole rocket, without the fuel: [[res, n], ...] in resource order.
-static func parts() -> Array:
+## The goods built into a whole rocket (or another ship: `kind`), without the fuel: [[res, n], ...] in resource order.
+static func parts(kind := 0) -> Array:
 	var got := Defs.zeros()
 	for i in FUEL_STEP:
-		for e in STEPS[i]["in"]:
-			got[e[0]] += int(e[1]) * int(STEPS[i].n)
+		for e in KINDS[kind][i]["in"]:
+			got[e[0]] += int(e[1]) * int(KINDS[kind][i].n)
 	var out: Array = []
 	for r in Defs.RES_COUNT:
 		if int(got[r]) > 0:

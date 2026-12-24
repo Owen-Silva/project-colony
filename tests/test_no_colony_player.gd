@@ -361,7 +361,7 @@ static func _refused(t, u, pid: int, by, orders: Array, to: int, there: bool, wh
 				if cmd.has("body"):
 					continue
 				cmd["body"] = body
-				if u.asleep(body) and Universe._from_pad(cmd):
+				if u.asleep(body) and u._needs(cmd) == body:
 					want = Rest.E_NO_TOWN % u.body_name(body)
 			for id: int in u.ids:
 				u.bodies[id].events.clear()

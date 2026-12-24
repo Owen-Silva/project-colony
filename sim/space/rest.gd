@@ -106,13 +106,13 @@ static func _gather(u) -> void:
 
 # --- Who needs a planet ------------------------------------------------------------------------------------------------
 
-## Does this ship want planet `id` awake? One that waits for an offline player to pick a place does not, nor one in orbit,
+## Does this ship want planet `id` awake? One that waits for an offline player to pick a place does not, nor one in orbit or on its way there,
 ## nor one that other ships keep from landing.
 static func needs(u, r: Dictionary, id: int) -> bool:
 	var pid := int(r.pid)
 	if int(r.ph) == Ships.Ph.LOADING:
 		return int(r.from) == id and (u.tick - int(r.t0) < SOON or (u.where(pid) == -int(r.id) and u.online(pid)))
-	if int(r.ph) != Ships.Ph.WAY or int(r.to) != id or Orbit.blocked(u, r):
+	if int(r.ph) != Ships.Ph.WAY or int(r.to) != id or r.has("stay") or Orbit.blocked(u, r):
 		return false
 	var left: int = int(r.t1) - u.tick
 	if left > SOON:

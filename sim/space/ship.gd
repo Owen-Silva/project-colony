@@ -16,7 +16,8 @@ enum Kind { TRANSPORT, FIGHTER, PLATFORM }
 const HP_MAX := [5000, 2400, 8000]                  # by kind; a row without "hp" is whole
 const SHOTS := [0, 6, 0]                            # shots at the ground, by kind; "sh" counts the used ones
 ## What an ORBIT row (over planet `to`) may carry while it stays there: gone when it leaves or comes down.
-const ORBIT_KEYS := ["stay", "task", "foe", "aim", "exit", "go"]
+## "down" (1) is on a WAY row that comes down out of orbit: it goes back up when its place is taken back or refused.
+const ORBIT_KEYS := ["stay", "task", "foe", "aim", "exit", "go", "down"]
 
 const TRIP_MIN := 2 * 60 * 30                       # 2 minutes at normal speed (Owen: trips take 2 to 4)
 const TRIP_MAX := 4 * 60 * 30
@@ -92,7 +93,7 @@ func launch(id: int, to: int, now: int, ticks: int) -> String:
 	return ""
 
 ## The landing tile, picked on the way or over the planet; again to change it. (-1, -1) takes it back.
-## A ship in orbit comes down as soon as it has a tile, when the caller says what tick it is.
+## A ship in orbit comes down as soon as it has a tile, when the caller says what tick it is; without one it stays up.
 func choose(id: int, at: Vector2i, now := -1) -> String:
 	var r := ship(id)
 	if r.is_empty():
@@ -103,10 +104,19 @@ func choose(id: int, at: Vector2i, now := -1) -> String:
 		r.ph = Ph.WAY
 		r.t1 = now
 		_leave_orbit(r)
+		r["down"] = 1
 	if int(r.ph) != Ph.WAY:
 		return E_OVER if int(r.ph) != Ph.LOADING else E_NOT_LEFT
 	r.at = [at.x, at.y] if at.x >= 0 else []
+	if at.x < 0 and r.has("down"):
+		back_up(r)
 	return ""
+
+## It was on its way down out of orbit and has no place to land: up there it stays.
+static func back_up(r: Dictionary) -> void:
+	_leave_orbit(r)
+	r.ph = Ph.ORBIT
+	r.at = []
 
 static func _leave_orbit(r: Dictionary) -> void:
 	for k: String in ORBIT_KEYS:
