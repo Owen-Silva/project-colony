@@ -209,6 +209,14 @@ func _orders(gone: int) -> void:
 			what = "go"
 			# mostly to where all his ships are going just now: a fleet of fighters and transports, not one ship on each planet
 			cmd = Commands.orbit_go(0, int(r.id), places[(pid + u.tick / 7000) % 4 if rng.randi() % 4 > 0 else rng.randi() % 4])
+			var shut: Array = u.orbit.rows.filter(func(q): return int(q.foe) == pid and int(q.end) == 0 and Orbit._live(q))
+			if not shut.is_empty() and rng.randi() % 4 > 0:      # somebody keeps him from a planet: there he wants to go
+				var there := int(shut[rng.randi() % shut.size()].body)
+				for q: Dictionary in mine:
+					var try := Commands.orbit_go(0, int(q.id), there)
+					if u.orbit_why(pid, try.duplicate(true)) == "":
+						cmd = try
+						break
 		elif dice < 52:
 			what = "attack"
 			if rng.randi() % 5 > 0:                              # with a fighter, for without one it is refused
