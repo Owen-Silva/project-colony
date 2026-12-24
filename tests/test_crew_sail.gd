@@ -11,6 +11,7 @@ const Outposts = preload("res://sim/outposts.gd")
 const CrewSail = preload("res://sim/crew_sail.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const TH = preload("res://tests/test_transport_hooks.gd")
+const TBeds = preload("res://tests/test_bed_count.gd")
 const T = Defs.Terrain
 
 const BUILD_TICKS := 40000
@@ -551,3 +552,26 @@ func test_crewsail_failed_crossing_retry_is_cheap(t) -> void:
 	t.check(not (open[0] as Dictionary).is_empty(), "once a channel opens the retry searches again and finds the crossing")
 	if not (open[0] as Dictionary).is_empty():
 		t.check(int(open[0].port) == d[0].transport.port_of_building(int(d[4])), "from the home dock")
+
+# --- Lane kept-fix ---------------------------------------------------------------------------------------------
+
+## A colonist who stays on the island for the night gives back the bed just picked at home: whoever asks next in the
+## same tick gets it.
+func test_crewsail_island_night_leaves_the_bed(t) -> void:
+	var d := island()
+	if not _ok(t, d, true):
+		return
+	var c = d[1]
+	var h: Vector2i = d[2]
+	var e: Dictionary = TBeds.one_bed_left(t, c, h, 6, 10)
+	if e.is_empty():
+		return
+	var id := int(e.b.id)
+	var a: Dictionary = e.who[0]
+	TBeds.put(a, h.x + 80, h.y + 5)
+	a["isle"] = int(d[3])
+	c._go(a)
+	t.check(int(a.sh) == 0 and bool(a.task.get("w", false)), "huddles on the island (bed in %d, %s)" % [int(a.sh), a.task])
+	TBeds.count_right(t, c, id, "after the night on the island")
+	c._go(e.who[1])
+	t.check(int(e.who[1].sh) == id, "the next one gets the bed at home (bed in %d)" % int(e.who[1].sh))

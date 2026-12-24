@@ -75,6 +75,7 @@ var _fam_chosen := {}                # family -> true once the player pressed a 
 var _chips := {}                     # kind -> [[chip Button, the kind it picks, its level], ...]: that row's level strip
 var _pick_lv := {}                   # v0.2.4 wire: group -> the level chosen (its chip pressed) of the kind shown
 var _multi := {}                     # group -> true: more than one row kind (homes, storage): only the chosen row shows
+var _fam_top := {}                   # kind -> the highest level this world opens (Contract.top_here): no chip above it
 var _chip_lock := {}                 # "kind:lv" -> why that level can't be placed yet (levels above the kind's base)
 var _lvlock := {}                    # id -> why the row's chosen level can't be placed yet (a row at its base: none)
 var _names := {}                     # id -> its name Label
@@ -288,6 +289,7 @@ func _make_level_picker() -> void:
 func reset_picks() -> void:
 	_fam_chosen.clear()
 	_chip_lock.clear()
+	_fam_top.clear()
 	_tech_n = -1
 	for fam in _fam_kinds:
 		_fam_pick[fam] = String(_fam_kinds[fam][0][0])
@@ -333,7 +335,9 @@ func _show_family(fam: String) -> void:
 			(rows[id] as Control).visible = id == want
 		for ch in _chips.get(id, []):
 			var kid := String(ch[1])
-			(ch[0] as Button).set_pressed_no_signal(kid == want and int(ch[2]) == wl)
+			var held := kid == want and int(ch[2]) == wl
+			(ch[0] as Button).set_pressed_no_signal(held)
+			(ch[0] as Button).visible = held or int(ch[2]) <= int(_fam_top.get(kid, Levels.MAX_LV))
 			(ch[0] as Button).modulate = LOCKED_TINT if _locked.has(kid) or _chip_lock.has("%s:%d" % [kid, int(ch[2])]) else Color.WHITE
 	if rows.has(want):
 		_row_level(want, wl)
@@ -556,6 +560,7 @@ func refresh(sim) -> void:
 		for fam in _fam_kinds:
 			for pr in _fam_kinds[fam]:
 				var kid := String(pr[0])
+				_fam_top[kid] = Contract.top_here(col, kid, Levels.base_level(kid))
 				if int(pr[1]) != Levels.base_level(kid):
 					var why := Levels.place_level_error(col, kid, int(pr[1]))
 					if why != "":

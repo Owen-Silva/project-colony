@@ -47,6 +47,7 @@ func _run() -> void:
 	_people()
 	_soldiers()
 	_drags()
+	_land_use()
 	print("ORDERCOST DONE")
 	quit(0)
 
@@ -292,6 +293,26 @@ func _drag(name: String, cmd: Dictionary, clear: Callable, count: Callable) -> v
 		laid = int(count.call()) - n
 	_say(name, us)
 	print("ORDERCOST   laid %d%s" % [laid, "" if s.events.is_empty() else ", says: %s" % s.events[s.events.size() - 1]])
+
+## Land use, in a second world, with citizens: the whole square around the town, boxes in it, a strip a map high.
+func _land_use() -> void:
+	Sim.citizens_new_worlds = true
+	s = Sim.new()
+	s.new_game(SEED)
+	Sim.citizens_new_worlds = false
+	s.step()
+	var h: Vector2i = s.colony.home
+	var land = s.colony.cit.land
+	var r: int = Defs.COLONY_RADIUS
+	for b in [[r, r], [32, 32], [10, 10], [5, 5], [1, 1], [r, 1], [1, r], [Defs.WORLD_W, Defs.WORLD_H]]:
+		for zone in ["homes", "open"]:
+			var c := {"type": "cit_zone", "tick": 0, "pid": 0, "zone": zone, "x0": h.x - b[0], "y0": h.y - b[1], "x1": h.x + b[0], "y1": h.y + b[1]}
+			var full := c.duplicate()
+			full.zone = "farms"
+			_drag("land_%s_%dx%d" % [zone, 2 * b[0] + 1, 2 * b[1] + 1], c, func():
+				land._zones = {}
+				if zone == "open":
+					s._apply(full.duplicate()), func(): return land._zones.size())
 
 ## A sandbox colony with a charter (every technology, stock without end) on a cleared field: nothing stops a drag early.
 func _drags() -> void:

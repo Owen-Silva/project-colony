@@ -23,7 +23,6 @@ const Contract = preload("res://ui/contract.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
-const Tech = preload("res://sim/tech.gd")
 const Growth = preload("res://sim/levels_growth.gd")
 const Commands = preload("res://sim/commands.gd")
 const DistrictLayer = preload("res://game/district_layer.gd")
@@ -449,18 +448,9 @@ static func parts_line(parts: Array) -> String:
 		out.append("%s %+d" % [String(PART_WORDS.get(String(p[0]), String(p[0]).replace("_", " "))), int(p[1])])
 	return ", ".join(out)
 
-## The highest level this building can really get here: up while no level asks for research of a stage that never opens
-## in this world (stages above Tech.STAGE_OPEN_MAX: only a sandbox has them). Never below the level it has.
+## The highest level this building can really get here (Contract.top_here).
 static func top_here(c, kind: String, at: int) -> int:
-	var top := Levels.max_level(kind)
-	var tech = c.get("tech") if c != null else null
-	if tech == null:
-		return top
-	for l in range(at + 1, top + 1):
-		for g in Levels.gate_techs(kind, l):
-			if not tech.sandbox and not tech.unlocked(g) and tech.node_stage(g) > Tech.STAGE_OPEN_MAX:
-				return l - 1
-	return top
+	return Contract.top_here(c, kind, at)
 
 ## mode: "top" | "upgrading" | "private" | "public".
 static func state(c, b: Dictionary) -> Dictionary:
