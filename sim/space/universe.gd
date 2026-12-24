@@ -235,12 +235,12 @@ func _catch_up_rules(s, since := -1) -> void:
 			# he came back, so its book may still count an absence that is over: home, always awake, knows his last one.
 			var h: Dictionary = q.away
 			var old: bool = since >= 0 and (h.is_empty() or int(h.t0) > since)
-			if online(pid) or old:
+			if old:
+				p.away = {}                 # the card tells of his last absence, never of one before it
+			elif online(pid):
 				AwayBook.finish(p, s.tick)
 			if not online(pid):
 				AwayBook.start(p, s.tick)
-			elif old:
-				p.away = {}                 # the card tells of his last absence, never of one before it
 	if s.difficulty != home.difficulty:
 		s.difficulty = home.difficulty
 		s._set_difficulty(home.difficulty)
