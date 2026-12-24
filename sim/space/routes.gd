@@ -177,6 +177,8 @@ static func order(u, pid: int, cmd: Dictionary) -> String:
 	rt["told"] = 0
 	rt["nx"] = 0
 	r["route"] = rt
+	if int(rt.on) != 0 and int(r.ph) == Ships.Ph.WAY:
+		r.at = []                        # a place picked by hand while the route was off: from now on the route decides
 	if int(rt.on) == 0:
 		_loud(u, r)
 	return ""

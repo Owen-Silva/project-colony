@@ -1125,6 +1125,35 @@ func test_routes_a_save_changes_nothing(t) -> void:
 	t.check(u.fleet.rows.all(func(r): return u.fleet.phase(r, u.tick) != Ships.Ph.WAITING), "none waits up there any more: %s" % [u.fleet.rows])
 	t.check(F._hash(u) == F._hash(v), "2000 ticks later, saved 40 times or never: one world")
 
+# --- What a second reader found ------------------------------------------------------------------------------------------
+
+## Stopped on its way home, a place on the ground picked by hand, and switched on again: it lands on its pad, where it can
+## leave from. On the ground at home it would be taken apart and its route be over.
+func test_routes_on_again_forgets_the_place(t) -> void:
+	var g := _two()
+	var u = g[0]
+	_stock(u, 0)[R.LOGS] = 40
+	var logs := [[R.LOGS, 40, 0]]
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], logs)))
+	var id: int = u.fleet.rows[0].id
+	_look(u, id)
+	_land(u, id)
+	_look(u, id)
+	var r: Dictionary = u.fleet.ship(id)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == 0 and r.load.is_empty(), "on its way home, empty: %s" % [r])
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], logs, [], 0, 0)))
+	var at := Manifest.near_town(u.home, 0, Routes.BARE)
+	F._do(u, Commands.space_land(0, id, at.x, at.y))
+	t.check(at.x >= 0 and r.at == [at.x, at.y], "a place by hand: %s" % [r.at])
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], logs, [], 0, 0)))
+	t.check(r.at == [at.x, at.y], "still by hand: the place stays")
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], logs)))
+	t.check(r.at.is_empty(), "on again: the place is gone")
+	_land(u, id)
+	r = u.fleet.ship(id)
+	t.check(int(r.get("pad", 0)) == g[1] and Routes.on(r) and u.home.player(0).colony.building(g[1]).has("rk"), "it stands on its pad, its route goes on: %s" % [r])
+	t.check(_said(u, "so its route is over") == 0, "and nothing was taken apart")
+
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
 
 func test_routes_two_hundred_trips_with_three_players(t) -> void:
