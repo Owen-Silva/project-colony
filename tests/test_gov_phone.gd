@@ -182,11 +182,13 @@ func scene_test_gp_an_overruled_law_is_told_once(t) -> void:
 	Rig.done(m)
 	GameTheme.ui_scale = was
 
-## The town's log at the foot of the People page: a line too long for a phone ends in "...", it is not sliced.
+## The town's log at the foot of the People page: a line too long for a phone is not sliced. A tall upright phone shows all of
+## it on more lines (lane phone-tables); where the page keeps one line it ends in "...", also after the tall phone.
 func scene_test_gp_a_long_town_log_line_ends_in_dots(t) -> void:
 	var was := GameTheme.ui_scale
+	var whole := {Vector2i(393, 852): true, Vector2i(320, 568): false, Vector2i(568, 320): false, Vector2i(1024, 768): false}
 	var m = Rig.main_at(t, "glog", PHONES[0], _world(false))
-	for vp: Vector2i in PHONES:
+	for vp: Vector2i in whole:
 		_size(m, vp)
 		m.cit_ui.sync()
 		var ps = m.cit_ui.people
@@ -195,10 +197,15 @@ func scene_test_gp_a_long_town_log_line_ends_in_dots(t) -> void:
 		ps.refresh()
 		Rig.settle(m)
 		var l: Label = ps.log_label
-		l.text = "Day 100 14:20 Market: a line of the town's log with many more words than a phone is wide, and then some more"
+		l.text = "Day 100 14:20 Market: a line of the town's log with many more words than a phone is wide" + ", and then some more".repeat(6)
 		Look.lay(ps.root)
-		t.check(l.is_visible_in_tree() and l.size.x > 0.0 and l.size.x <= vp.x and Look.is_cut(l), "%s: the line is longer than its place, %s (test setup)" % [vp, l.size])
-		t.check(l.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS, "%s: it ends in dots (%d)" % [vp, l.text_overrun_behavior])
+		t.check(l.is_visible_in_tree() and l.size.x > 0.0 and l.size.x <= vp.x and Look.text_w(l, l.text) > l.size.x + 1.0,
+			"%s: the line is longer than its place, %s (test setup)" % [vp, l.size])
+		if whole[vp]:
+			t.check(l.autowrap_mode != TextServer.AUTOWRAP_OFF and not l.clip_text and l.get_line_count() > 1 \
+				and l.get_visible_line_count() == l.get_line_count(), "%s: all of it shows (%d of %d lines)" % [vp, l.get_visible_line_count(), l.get_line_count()])
+		else:
+			t.check(Look.is_cut(l) and l.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS, "%s: it ends in dots (%d)" % [vp, l.text_overrun_behavior])
 	Rig.done(m)
 	GameTheme.ui_scale = was
 
