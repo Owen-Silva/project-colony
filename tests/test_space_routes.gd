@@ -434,6 +434,60 @@ func test_routes_the_pad_is_lost(t) -> void:
 		t.check(u.fleet.ship(id).is_empty(), "down by hand: %s" % [u.fleet.ship(id)])
 		t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
 
+## His route is stopped while the ship is on its way with nothing aboard, and he picks no place: with no pad free there it
+## comes down near his town, not anywhere and not never. With the route still on it is the same place.
+func test_routes_an_empty_ship_without_a_pad(t) -> void:
+	for stopped in [true, false]:
+		var g := _two()
+		var u = g[0]
+		var to: int = g[2]
+		_stock(u, 0)[R.LOGS] = 0
+		F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]], [[R.STONE, 9, 0]], 3)))
+		var id: int = u.fleet.rows[0].id
+		_look(u, id)
+		var r: Dictionary = u.fleet.ship(id)
+		t.check(int(r.ph) == Ships.Ph.WAY and r.load.is_empty() and r.at.is_empty(), "it leaves empty, no place picked: %s" % [r])
+		if stopped:
+			F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]], [[R.STONE, 9, 0]], 3, 0)))
+			t.check(_line(u, id) == "Stopped", _line(u, id))
+		var s = u.bodies[to]
+		_stock(u, to)[R.STONE] = 0
+		t.check(Manifest.pad_at(s, 0).x < 0, "no pad is free there")
+		var near := Manifest.near_town(s, 0, Routes.BARE)
+		t.check(near.x >= 0, "but there is room near the town")
+		_jump(u, int(r.t1) - u.tick)
+		if not stopped:
+			_look(u, id)
+		t.check(int(r.from) == to and int(r.ph) != Ships.Ph.WAY and int(r.fuel) == 1 and int(r.pad) == -id, "stopped %s: it is down: %s" % [stopped, r])
+		var home: Vector2i = s.player(0).colony.home
+		t.check(r.at == [near.x, near.y] and maxi(absi(Defs.wrap_dx(near.x, home.x)), absi(near.y - home.y)) <= Manifest.NEAR,
+			"stopped %s: near the town: %s, %s" % [stopped, r.at, near])
+
+## At home there is no way up again off a pad: it is taken apart. What storage has no room for waits in the ship, and its
+## route is over, told once.
+func test_routes_parts_that_have_no_room(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var c = u.home.player(0).colony
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	_look(u, id)
+	_land(u, id)
+	_look(u, id)
+	var r: Dictionary = u.fleet.ship(id)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == 0 and r.load.is_empty(), "on its way home, empty: %s" % [r])
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
+	c._remove_building(c.building(g[1]))
+	while c.deposit_goods(R.STONE, 50) > 0:
+		pass
+	var was := Census.add(_count(u), Census.of_load({"goods": Pad.parts()}))
+	_jump(u, int(r.t1) - u.tick)
+	t.check(int(r.ph) == Ships.Ph.LOADING and not r.load.is_empty() and not r.has("route"), "it waits with its parts, without a route: %s" % [r])
+	_look(u, id, 3)
+	t.check(_said(u, "so its route is over") == 1, "told once: %d" % _said(u, "so its route is over"))
+	t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
+
 func test_routes_the_town_is_lost(t) -> void:
 	var g := _two()
 	var u = g[0]
