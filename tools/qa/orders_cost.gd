@@ -1,0 +1,216 @@
+extends SceneTree
+## Lane orders-hard, item 1: what one costly player order costs the simulation, in a big natural world (seed 4242).
+## The cap in net/lockstep.gd (ROUTE_PER_TURN, ROUTE_BURST) is chosen from these lines:
+##   ORDERCOST <case> n=<runs> first=<ms> median=<ms> worst=<ms>
+## Run: godot --headless --path . -s tools/qa/orders_cost.gd   (cloud: tools/qa/cloud_orders_cost.sh)
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const Commands = preload("res://sim/commands.gd")
+const Trade = preload("res://sim/trade.gd")
+const Transport = preload("res://sim/transport/transport.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+
+const SEED := 4242
+const REPS := 15
+const STEP := 8                 # tiles between two looks of the coarse ocean scan
+const LONG := 2900              # tiles of the long route (SHIP_RANGE is 3000)
+
+var s
+var far := Vector2i.ZERO        # start of the long ocean run
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
+	s = Sim.new()
+	s.new_game(SEED)
+	for i in 60:
+		s.step()
+	var pts := _ocean()
+	if pts.is_empty():
+		print("ORDERCOST no ocean run found")
+		quit(1)
+		return
+	print("ORDERCOST ocean start=%s tiles=%d" % [far, pts[1].x - pts[0].x])
+	_validate(pts)
+	_ships(pts)
+	_line_and_trade(pts)
+	_people()
+	_soldiers()
+	_drags()
+	print("ORDERCOST DONE")
+	quit(0)
+
+## The first straight west to east ocean run of LONG tiles that a ship may sail: [start, end], [] when there is none.
+func _ocean() -> Array:
+	var w = s.world
+	var need := LONG / STEP
+	for y in range(600, Defs.WORLD_H - 600, 96):
+		var run := 0
+		for i in Defs.WORLD_W / STEP:
+			run = run + 1 if w.terrain_peek(i * STEP, y) == Defs.Terrain.WATER else 0
+			if run > need:
+				var a := Vector2i((i - need) * STEP + 4, y)
+				var b := Vector2i(a.x + LONG, y)
+				if b.x < Defs.WORLD_W and WaterRoute.validate(w, [a, b], true, WaterRoute.SHIP_RANGE) == 0:
+					far = a
+					return [a, b]
+				run = need / 2
+	return []
+
+func _say(name: String, us: Array) -> void:
+	var o := us.duplicate()
+	o.sort()
+	print("ORDERCOST %s n=%d first=%.2f median=%.2f worst=%.2f" % [name, us.size(), us[0] / 1000.0, o[o.size() / 2] / 1000.0,
+		o[o.size() - 1] / 1000.0])
+
+func _time(name: String, cmd: Dictionary, reps := REPS) -> void:
+	var us: Array = []
+	for i in reps:
+		var c := cmd.duplicate(true)
+		var t := Time.get_ticks_usec()
+		s._apply(c)
+		us.append(Time.get_ticks_usec() - t)
+	_say(name, us)
+	if not s.events.is_empty():
+		print("ORDERCOST   says: %s" % s.events[s.events.size() - 1])
+
+## `pts` with a waypoint every `every` tiles.
+func _dense(pts: Array, every: int) -> Array:
+	var out: Array = []
+	for x in range(pts[0].x, pts[1].x, every):
+		out.append(Vector2i(x, pts[0].y))
+	out.append(pts[1])
+	return out
+
+func _validate(pts: Array) -> void:
+	for d in [pts, _dense(pts, 3)]:
+		var us: Array = []
+		for i in REPS:
+			var t := Time.get_ticks_usec()
+			WaterRoute.validate(s.world, d, true, WaterRoute.SHIP_RANGE)
+			us.append(Time.get_ticks_usec() - t)
+		_say("validate_%dpts" % d.size(), us)
+
+func _ships(pts: Array) -> void:
+	var a = s.army
+	var fac: int = AD.Faction.PLAYER
+	var sq: int = a.squads.create(fac)
+	var u: int = a.spawn_ship("destroyer", fac, pts[0].x, pts[0].y, sq)
+	var lc: int = a.spawn_ship("landing_craft", fac, pts[0].x, pts[0].y + 3, sq)
+	print("ORDERCOST ships %d %d squad %d" % [u, lc, sq])
+	_time("ship_order_2pts", Commands.ship_order(0, sq, pts))
+	_time("ship_order_%dpts" % _dense(pts, 3).size(), Commands.ship_order(0, sq, _dense(pts, 3)))
+	# a landing far away with no waypoints: the simulation plans the way itself
+	var worst := 0
+	var at := Vector2i.ZERO
+	var us: Array = []
+	for k in 24:
+		var b := _shore(far + Vector2i(120 * (k - 8), 90 * (k % 7 - 3)), 40 + 20 * (k % 5))
+		if b.x < 0:
+			continue
+		var t := Time.get_ticks_usec()
+		s._apply(Commands.unload_at(0, sq, b.x, b.y, []))
+		var d := Time.get_ticks_usec() - t
+		us.append(d)
+		if d > worst:
+			worst = d
+			at = b
+	if not us.is_empty():
+		_say("unload_at_planned", us)
+		_time("unload_at_planned_worst", Commands.unload_at(0, sq, at.x, at.y, []), 5)
+	_time("return_to_base", Commands.return_to_base(0, sq, []), 5)
+
+## A land tile with water beside it near `c` (looking outward by `r`-tile steps), or (-1, -1).
+func _shore(c: Vector2i, r: int) -> Vector2i:
+	for k in range(1, 40):
+		for dir in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var p: Vector2i = c + dir * (r * k)
+			if p.y < 10 or p.y > Defs.WORLD_H - 10 or s.world.terrain_peek(p.x, p.y) == Defs.Terrain.WATER:
+				continue
+			for q in range(1, r + 1):
+				var e: Vector2i = p - dir * q
+				if s.world.terrain_peek(e.x, e.y) == Defs.Terrain.WATER:
+					return Vector2i(posmod(p.x - dir.x * (q - 1), Defs.WORLD_W), p.y - dir.y * (q - 1))
+	return Vector2i(-1, -1)
+
+func _line_and_trade(pts: Array) -> void:
+	if s.transport == null:
+		s.transport = Transport.new()
+	var pid: int = s.trade.pid
+	var a: int = s.transport.add_port(s, pid, DT.P_HARBOUR, 9001, pts[0], pts[0], 0, false)
+	var b: int = s.transport.add_port(s, pid, DT.P_HARBOUR, 9002, pts[1], pts[1], 0, false)
+	# the colony cannot pay the ship: the whole route is checked first, so the same order costs the same every time
+	_time("line_2pts", Commands.line(0, a, b, 2, [], 2, pts))
+	_time("line_%dpts" % _dense(pts, 3).size(), Commands.line(0, a, b, 2, [], 2, _dense(pts, 3)))
+	var cid := -1
+	for c in s.civs.civ_ids():
+		if s.civs.life.civ[c].alive:
+			cid = c
+			break
+	s.trade.met[cid] = true
+	var cap: Dictionary = s.civs.sets[int(s.civs.civs[cid].capital)]
+	var was := [cap.x, cap.y]
+	cap.x = pts[0].x
+	cap.y = pts[0].y
+	_time("trade_route_2pts", Trade.cmd_route(cid, DT.M_SHIP, b, pts, false))
+	_time("trade_route_%dpts" % _dense(pts, 3).size(), Trade.cmd_route(cid, DT.M_SHIP, b, _dense(pts, 3), false))
+	cap.x = was[0]
+	cap.y = was[1]
+
+## What `n` steps take in ms: [whole, worst step].
+func _steps(n: int) -> Array:
+	var all := 0
+	var worst := 0
+	for i in n:
+		var t := Time.get_ticks_usec()
+		s.step()
+		var d := Time.get_ticks_usec() - t
+		all += d
+		worst = maxi(worst, d)
+	return [all / 1000.0, worst / 1000.0]
+
+func _people() -> void:
+	s.colony.add_colonists(200)
+	_steps(60)
+	var ids: Array = []
+	for a in s.colony.agents:
+		ids.append(int(a.id))
+	var h: Vector2i = s.colony.home
+	var base := _steps(60)
+	_time("order_target_%dids" % ids.size(), Commands.order(0, "target", ids, h.x + 400, h.y + 100))
+	var after := _steps(60)
+	print("ORDERCOST order_target 60 steps: before %.1f (worst %.1f), after %.1f (worst %.1f)" % (base + after))
+	_time("order_area", Commands.order(0, "area", ids, h.x - 60, h.y - 60, h.x + 60, h.y + 60), 5)
+	after = _steps(60)
+	print("ORDERCOST order_area 60 steps: %.1f (worst %.1f)" % after)
+	_time("order_stop", Commands.order(0, "stop", ids))
+
+func _soldiers() -> void:
+	var a = s.army
+	var ki := 0
+	for i in AD.UNITS.size():
+		if int(AD.UNITS[i].get("mover", 0)) == 0:
+			ki = i
+			break
+	var h: Vector2i = s.colony.home
+	var sqs: Array = []
+	for q in 10:
+		var sq: int = a.squads.create(AD.Faction.PLAYER)
+		for j in 6:
+			a.spawn(ki, AD.Faction.PLAYER, (h.x + 6 + j) * AD.SUB + AD.SUB / 2, (h.y + 6 + q) * AD.SUB + AD.SUB / 2, sq)
+		sqs.append(sq)
+	var base := _steps(60)
+	_time("army_order_move_60", Commands.army_order(0, sqs, "move", h.x + 600, h.y + 200))
+	var after := _steps(60)
+	print("ORDERCOST army_order 60 steps: before %.1f (worst %.1f), after %.1f (worst %.1f)" % (base + after))
+	_time("army_order_queued_60", Commands.army_order(0, sqs, "move", h.x + 500, h.y + 200, true))
+
+func _drags() -> void:
+	var h: Vector2i = s.colony.home
+	for n in [40, 200, 2000]:
+		_time("wall_drag_%d" % n, Commands.wall(0, h.x + 20, h.y + 20, h.x + 20 + n, h.y + 20, 0), 3)
+		_time("road_drag_%d" % n, Commands.road(0, h.x + 20, h.y - 20, h.x + 20 + n, h.y - 20), 3)
