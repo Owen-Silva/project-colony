@@ -25,6 +25,7 @@ const CivHosts = preload("res://game/civ_hosts.gd")           # war-l2: a civ's 
 const CivWar = preload("res://sim/civs/civ_war.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const SquadChips = preload("res://ui/squad_chips.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const Arms = preload("res://sim/army/arms.gd")
 const Industry = preload("res://sim/industry.gd")
@@ -1020,7 +1021,7 @@ func _build_squads() -> void:
 			mor += int(a.morale[u])
 		mor = mor / maxi(1, mem.size()) * 100 / AD.MORALE_MAX
 		var op := int(sq.op[s])
-		var order := String(AD.OP_NAMES[op]) if op >= 0 and op < AD.OP_NAMES.size() else "order %d" % op
+		var order: String = SquadChips.op_word(op)
 		var sel := _selected.has(s)
 		var hl := _label(body, "%sSquad %d   %d men   morale %d%%   %s%s" % ["> " if sel else "", s + 1, mem.size(), mor,
 			order, "   (hungry)" if int(sq.hungry[s]) != 0 else ""], HEADING if not sel else GOOD)
