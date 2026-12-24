@@ -400,6 +400,12 @@ func test_bricks_all_the_way(t) -> void:
 	var p := _spot(s, 6, 7)
 	var b := _add(s, "kiln", p)
 	_add(s, "warehouse", p + Vector2i(0, 4))
+	for i in 2:
+		_add(s, "warehouse", _spot(s, 3, 3))
+	for r in c.stock.size():                       # the test town starts with thousands of everything: no room for a brick
+		var out: int = maxi(0, int(c.cit.pub[r]) - (100 if c.is_food(r) else 20))
+		c.stock[r] -= out
+		c.cit.pub[r] -= out
 	c.set_workers(int(b.id), 2)
 	for row in [[R.STONE, 150, 5000], [R.COAL, 75, 2000]]:     # in store, kept
 		c.stock[row[0]] = row[1]
@@ -407,7 +413,7 @@ func test_bricks_all_the_way(t) -> void:
 		c.econ.gov.reserve[row[0]] = row[2]
 	c.cit_host._need_tick = -1
 	t.check(int(c.cit_host._state_keep(R.STONE)) == 5000 and int(c.cit_host._site_need(0, R.BRICKS)) > 0, "setup: the town keeps more stone than it has, bricks are waited for")
-	t.check(c.room_for(R.BRICKS) >= 20, "setup: the store has room for bricks: %d" % c.room_for(R.BRICKS))
+	t.check(c.room_for(R.BRICKS) >= 20, "setup: the store has room for bricks: %d (%d of %d full, %d for food)" % [c.room_for(R.BRICKS), c.stock_total(), c.capacity(), c.food_room()])
 	t.check(c.cit_host.avail_for(b, R.STONE) > 0 and c.cit_host.avail_for(b, R.COAL) > 0, "its stone and coal may be carried in: %d, %d" % [c.cit_host.avail_for(b, R.STONE), c.cit_host.avail_for(b, R.COAL)])
 	var fed := _run(s, Defs.DAY_TICKS, func() -> bool: return int(b.inp[R.STONE]) > 0)
 	t.check(fed >= 0, "stone comes to the kiln")
@@ -517,6 +523,9 @@ func test_bricks_saved(t) -> void:
 	var h0: int = s.state_hash()
 	_later(c, 0)
 	t.check(s.state_hash() != h0, "the time is in the hash")
+	var saved: Array = c.to_dict().keys()
+	saved.sort()
+	t.check(c.canonical_keys().has("works_ask") and c.canonical_keys() == PackedStringArray(saved), "and in the parts two games compare: %s" % [c.canonical_keys()])
 	_later(c, Defs.DAY_TICKS)
 	var s2 = Sim.new()
 	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), s2) == "", "the save loads")
