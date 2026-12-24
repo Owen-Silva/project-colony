@@ -1490,6 +1490,12 @@ func removed(a: Dictionary) -> void:
 	pins.erase(int(a.id))
 	cit.on_agent_removed(int(a.id))
 
+## A soldier or letter carrier is a colonist again (ColonyArmy._insert_agent): his family may have joined another
+## while he was away, and cit_set_hh reaches only people in colony.agents.
+func back(a: Dictionary) -> void:
+	_fields(a)
+	a["hh"] = cit.household_of(int(a.id))
+
 static func _fields(a: Dictionary) -> void:
 	if not a.has("hh"):
 		a.merge(AGENT_FIELDS, false)
