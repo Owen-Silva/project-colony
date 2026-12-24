@@ -98,6 +98,52 @@ class Probe extends RefCounted:
 	var walk_sum := {}           # quarry id -> {answer: failed walks}
 	var yt_eat := {}             # family -> its count of public meals at the last day end
 
+	var pit := {}                # lane rock-path: public quarry -> what its mark and crew did (reads only, works on old trees)
+
+	## Every 25 ticks: does a public quarry change its mark (dry) or go from crew to no crew and back?
+	func _pits(c, t: int) -> void:
+		for b in c.buildings:
+			if b.kind != "quarry" or not b.done or int(b.get("own", 0)) != 0:
+				continue
+			var id := int(b.id)
+			var dry := int(b.get("dry", 0))
+			var on := int(b.workers) > 0
+			var way: Array = b.get("noway", [])
+			if not pit.has(id):
+				pit[id] = {"dry": 0, "on": on, "marks": 0, "crews": 0, "said": 0, "tries": 0, "way": -1, "row": "", "day": -1,
+					"idle": 0, "far": 0}
+			var e: Dictionary = pit[id]
+			e.marks += int(dry != e.dry)
+			e.crews += int(on != e.on)
+			if way.is_empty():
+				e.way = -1
+			elif int(way[0]) != e.way:
+				e.said += int(e.way < 0)     # the line is said when the note is made
+				e.tries += int(e.way >= 0)
+				e.way = int(way[0])
+			e.far += int(dry == 3)
+			e.dry = dry
+			e.on = on
+			if t / DAY != e.day:
+				e.day = t / DAY
+				e.row += " %d:%d/%d" % [e.day, dry, int(b.workers)]
+
+	func pits_end() -> void:
+		var ids := pit.keys()
+		ids.sort()
+		var marks := 0
+		var crews := 0
+		var said := 0
+		for id in ids:
+			var e: Dictionary = pit[id]
+			marks += e.marks
+			crews += e.crews
+			said += e.said
+			print("QS seed=%d #%d marks=%d crew_on_off=%d line=%d tries=%d far_days=%.1f day:dry/crew%s" % [sd, id, e.marks, e.crews, e.said,
+				e.tries, float(e.far) * 25 / DAY, e.row])
+		print("QSUM seed=%d charter_day=%.1f stone=%d quarries=%d marks=%d crew_on_off=%d lines=%d" % [sd, float(chart_at) / DAY,
+			int(s.colony.produced[Defs.Res.STONE]), ids.size(), marks, crews, said])
+
 	func _add(d: Dictionary, k: String, n: int) -> void:
 		d[k] = int(d.get(k, 0)) + n
 
@@ -106,6 +152,8 @@ class Probe extends RefCounted:
 		var c = s.colony
 		if c.cit == null:
 			return
+		if t % 25 == 0:
+			_pits(c, t)
 		if walks:
 			_walks(c, t)
 		if chart_at < 0 and c.cit.chartered:
@@ -1186,6 +1234,8 @@ func _initialize() -> void:
 			world.step()
 			if probe != null:
 				probe.step()
+	if probe != null:
+		probe.pits_end()
 	print("HASH mode=%s seed=%d day=%.1f hash=%d" % [mode, sd, float(world.tick) / DAY, world.state_hash()])
 	print("WORKS mode=%s seed=%d end=%s day=%.1f people=%d real=%ds %s" % [mode, sd, end, float(world.tick) / DAY,
 		world.colony.population(), Time.get_ticks_msec() / 1000, "OK" if end == "days" else "BAD"])
