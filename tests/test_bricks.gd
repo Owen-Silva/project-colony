@@ -156,6 +156,45 @@ func test_bricks_a_kiln_burns(t) -> void:
 	var n := _run(s, 20000, func() -> bool: return int(c.stock[R.BRICKS]) >= 6)
 	t.check(n >= 0, "six bricks reach the store: %d, '%s'" % [int(c.stock[R.BRICKS]), c.building_status(b)])
 
+## A kiln placed at level 3 takes bricks, and the town may have only this one: it would wait for itself for ever.
+func test_bricks_never_out_of_itself(t) -> void:
+	var s = _sim()
+	var c = s.colony
+	var p := _spot(s, 3, 3)
+	for kind: String in GOOD:
+		var good := int(Defs.bdef(kind).craft.out)
+		for l in range(Levels.base_level(kind), Levels.max_level(kind) + 1):
+			var own: bool = int(Levels.cost(kind, l)[good]) > 0
+			t.check((Levels.place_level_error(c, kind, l) != "") == own, "%s level %d: '%s'" % [kind, l, Levels.place_level_error(c, kind, l)])
+	t.check(int(Levels.cost("kiln", 3)[R.BRICKS]) > 0, "setup: a level 3 kiln takes bricks")
+	var why := String(c.placement_error("kiln", p.x, p.y, 3))
+	t.check(why == "it takes bricks to build. Place level 1 first, then level it up", "it says why: '%s'" % why)
+	_cmd(s, Commands.place(s.tick, "kiln", p.x, p.y, 3))
+	t.check(_count(c, "kiln") == 0, "not placed")
+	t.check(Levels.place_level_error(c, "sawmill", 3) == "", "every other building as before")
+	_cmd(s, Commands.place(s.tick, "kiln", p.x, p.y))
+	t.check(_count(c, "kiln") == 1, "level 1 is")
+
+## And it goes on burning while its own level up waits for the bricks.
+func test_bricks_burns_for_itself(t) -> void:
+	var s = _sim()
+	var c = s.colony
+	var p := _spot(s, 6, 7)
+	var b := _add(s, "kiln", p)
+	_add(s, "warehouse", p + Vector2i(0, 4))
+	b.lv = 2
+	for r in Defs.RES_COUNT:
+		c.stock[r] = 0
+	c.stock[R.BREAD] = 300
+	c.stock[R.STONE] = 20
+	c.stock[R.COAL] = 10
+	_cmd(s, Commands.upgrade(s.tick, int(b.id), 3))
+	t.check(int(b.get("up", 0)) == 3, "setup: the level up is ordered: %s" % [b.get("up", 0)])
+	c.set_workers(int(b.id), 2)
+	var bricks := func() -> int: return int(c.stock[R.BRICKS]) + (int(b.up_dl[R.BRICKS]) if b.has("up_dl") else 0)
+	var n := _run(s, 20000, func() -> bool: return bricks.call() >= 4)
+	t.check(n >= 0, "it burns bricks for itself: %d, '%s'" % [bricks.call(), c.building_status(b)])
+
 func test_bricks_a_level_up_asks(t) -> void:
 	var s = _chartered()
 	var c = s.colony
@@ -452,6 +491,7 @@ func scene_test_bricks_menus(t) -> void:
 	press.pressed = true
 	dock.rows["kiln"].gui_input.emit(press)
 	t.check(got == ["kiln"], "a click on its row takes it in hand: %s" % [got])
+	t.check(dock.level_of_pick("kiln") == -1, "and at level 1, which takes no bricks: %d" % dock.level_of_pick("kiln"))
 	var k0: int = fm.kind[0]
 	var s0: int = fm.status[0]
 	for i in DE.SECTORS.size():

@@ -364,8 +364,11 @@ func _row_level(id: String, l: int) -> void:
 	_restate(id)
 
 ## The pair of `fam` shown by default: its highest unlocked level (the lowest when none is unlocked), [kind, lv].
+## The town's kiln, cement works and glassworks start at level 1: higher ones take goods nobody makes yet.
 func _default_pick(fam: String) -> Array:
 	var ks: Array = _fam_kinds[fam]
+	if Defs.TOWN_MAKERS.has(fam):
+		return ks[0]
 	for i in range(ks.size() - 1, -1, -1):
 		if not _locked.has(String(ks[i][0])) and not _chip_lock.has("%s:%d" % [String(ks[i][0]), int(ks[i][1])]):
 			return ks[i]

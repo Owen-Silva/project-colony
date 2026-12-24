@@ -18,6 +18,8 @@ OLD = [
     ("7", "a company has one", C, "\tif econ.firms.has_works(kind):", "\tif false:", T, "test_bricks_a_company_has_one"),
     ("8", "the kiln's stone and coal are asked for", C, "out[int(row[0])] += int(row[1]) * PLANT_CRAFTS", "pass", T, "test_bricks_feeds_the_kiln"),
     ("8b", "a kiln that is waited for works past the kept stone", P, "\t\tif wanted:\n", "\t\tif false:\n", T, "test_bricks_past_the_reserve"),
+    ("8c", "a kiln is not built of its own bricks", "sim/levels.gd", 'if why == "" and needs_own_good(kind, level):', "if false:", T, "test_bricks_never_out_of_itself"),
+    ("8d", "the menu starts the three at level 1", "ui/build_dock.gd", "\tif Defs.TOWN_MAKERS.has(fam):\n", "\tif false:\n", T, "scene_test_bricks_menus"),
     ("9", "the minister waits for the same day", O, ' or col.works_refused(kind) != ""', "", T, "test_bricks_works_minister"),
     ("10", "the minister's day orders the kiln", O, "\t\t_works_own(e)\n", "", T, "test_bricks_works_minister_day"),
     ("11", "the asking is saved", C, 'out["works_ask"] = works_ask.duplicate(true)', "pass", T, "test_bricks_saved"),
