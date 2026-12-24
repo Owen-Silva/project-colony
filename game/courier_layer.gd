@@ -552,7 +552,7 @@ func _declutter() -> void:
 				if r.size.y <= lim:
 					_avoid.append(r)
 	var panels := _panels()
-	var view_w := get_viewport_rect().size.x
+	var view_w: float = get_viewport_rect().size.x if is_inside_tree() else 1e6   # no viewport (headless tests)
 	_avoid.append_array(panels)          # a label lifted off another one does not land on a panel
 	var xf: Transform2D = _plates_layer.get_final_transform()
 	var inv := xf.affine_inverse()
