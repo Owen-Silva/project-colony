@@ -49,7 +49,7 @@ const E_FALLING := "Its soldiers are on their way down."
 const E_APART := "Pick ships over the same planet."
 const E_FULL := "You already have 8 ships there."
 const E_ONE := "You already have a platform there."
-const E_NO_GUNS := "Pick at least one ship that can shoot."
+const E_NO_FIGHTER := "You need at least one fighter for that. Other ships can only help."
 const E_NO_FOE := "Pick a player first."
 const E_GONE := "That player is not in the game right now."
 const E_PEACE := "You can't fight that player now."
@@ -222,11 +222,11 @@ static func _watch(u, r: Dictionary) -> void:
 	if (int(r.end) > 0 and u.tick >= int(r.end)) or not _has_ship(u, r):
 		_close(u, r, true)
 
-## Does a ship that can shoot still do what the row says?
-static func _has_ship(u, r: Dictionary) -> bool:
+## Does a ship that can shoot still do what the row says? A platform alone may go on with it, but only a fighter starts one.
+static func _has_ship(u, r: Dictionary, fighter := false) -> bool:
 	var task: int = Task.ATTACK if int(r.end) > 0 else Task.BLOCK
 	for s: Dictionary in u.fleet.rows:
-		if _does(s, int(r.body), int(r.by), task, int(r.foe)) and DMG[int(s.kind)] > 0:
+		if _does(s, int(r.body), int(r.by), task, int(r.foe)) and (int(s.kind) == Ships.Kind.FIGHTER if fighter else DMG[int(s.kind)] > 0):
 			return true
 	return false
 
@@ -253,11 +253,19 @@ static func _stand(u, s: Dictionary) -> void:
 	if not _falling(u, int(s.id)):                  # soldiers on their way down still need to know against whom
 		s["foe"] = -1
 
-## After an order or a loss: rows of player `by` over planet `id` that have no ship left are over.
-static func _tidy(u, id: int, by: int) -> void:
+## After an order or a loss: rows of player `by` over planet `id` that have no ship left are over. In the warning, and when
+## he himself took a fighter out of it (`pulled`, see _job), there must still be a fighter; one lost in the fight is no end.
+static func _tidy(u, id: int, by: int, pulled: Array = []) -> void:
 	for r: Dictionary in u.orbit.rows.duplicate():
-		if int(r.body) == id and int(r.by) == by and int(r.rest) == 0 and not _has_ship(u, r):
+		if int(r.body) != id or int(r.by) != by or int(r.rest) > 0:
+			continue
+		var fighter: bool = int(r.warn) > 0 or [Task.ATTACK if int(r.end) > 0 else Task.BLOCK, int(r.foe)] in pulled
+		if not _has_ship(u, r, fighter):
 			_close(u, r, int(r.warn) == 0)
+
+## What a ship does and against whom, as _tidy asks for it.
+static func _job(s: Dictionary) -> Array:
+	return [int(s.get("task", 0)), int(s.get("foe", -1))]
 
 static func _name(u, pid: int) -> String:
 	var p = u.home.player(pid)
@@ -501,7 +509,7 @@ static func _why_task(u, pid: int, cmd: Dictionary) -> String:
 	if task == Task.RUN:
 		return _why_run(u, pid, cmd.ships)
 	var id := -1
-	var guns := false
+	var fighter := false
 	for ship in cmd.ships:
 		var no := _why_ship(u, pid, int(ship))
 		if no != "":
@@ -510,15 +518,15 @@ static func _why_task(u, pid: int, cmd: Dictionary) -> String:
 		if id >= 0 and int(r.to) != id:
 			return E_APART
 		id = int(r.to)
-		guns = guns or DMG[int(r.kind)] > 0
+		fighter = fighter or int(r.kind) == Ships.Kind.FIGHTER
 	if task == Task.STAND:
 		return ""
 	if foe < 0 or foe == pid or u.home.player(foe) == null:
 		return E_NO_FOE
 	var old := _find(u, id, pid, foe)
 	var joins: bool = not old.is_empty() and int(old.rest) == 0 and (int(old.end) > 0) == (task == Task.ATTACK) and _has_ship(u, old)
-	if not guns and not joins:                      # a transport may join the fighters that are there already
-		return E_NO_GUNS
+	if not fighter and not joins:                   # a transport or a platform may join what goes on already
+		return E_NO_FIGHTER
 	if not u.online(foe):
 		return E_GONE
 	if u.home.relations.protected(foe, u.tick) or _new_there(u, id, foe):
@@ -680,10 +688,11 @@ static func _go(u, pid: int, cmd: Dictionary) -> void:
 		Flights.call("up", u, pid, cmd)
 		return
 	var r: Dictionary = u.fleet.ship(int(cmd.ship))
+	var pulled := [_job(r)] if int(r.kind) == Ships.Kind.FIGHTER else []
 	_stand(u, r)
 	r["exit"] = u.tick + LEAVE
 	r["go"] = int(cmd.to)
-	_tidy(u, int(r.to), pid)
+	_tidy(u, int(r.to), pid, pulled)
 
 static func _task(u, pid: int, cmd: Dictionary) -> void:
 	var task := int(cmd.task)
@@ -696,13 +705,16 @@ static func _task(u, pid: int, cmd: Dictionary) -> void:
 		return
 	var id := int(ships[0].to)
 	var foe := int(cmd.foe) if task != Task.STAND else -1
+	var pulled := []
 	for r: Dictionary in ships:
+		if int(r.kind) == Ships.Kind.FIGHTER:
+			pulled.append(_job(r))
 		r["task"] = task
 		r["foe"] = foe
 		r["aim"] = int(cmd.aim)
 	if foe >= 0:
 		_warn(u, id, pid, foe, task == Task.ATTACK)
-	_tidy(u, id, pid)
+	_tidy(u, id, pid, pulled)
 
 ## The 3 minutes before the first shot. More ships for a fight that has been told do not start it again; a blockade that
 ## becomes an attack, or the other way round, does, with all his ships there.

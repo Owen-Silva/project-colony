@@ -198,7 +198,7 @@ func test_orbit_orders_are_refused_with_one_line(t) -> void:
 	var to: int = g[1]
 	var id := int(_up(u, 0, to).id)
 	var was := F._hash(u)
-	for e: Array in [[Commands.orbit_go(0, id, to), Ships.E_SAME], [Commands.orbit_up(0, 4, to), Orbit.E_LATER], [Commands.orbit_task(0, [id], 1, 1), Orbit.E_NO_GUNS],
+	for e: Array in [[Commands.orbit_go(0, id, to), Ships.E_SAME], [Commands.orbit_up(0, 4, to), Orbit.E_LATER], [Commands.orbit_task(0, [id], 1, 1), Orbit.E_NO_FIGHTER],
 			[Commands.orbit_drop(0, id, 5, 5), Orbit.E_NO_MEN], [Commands.orbit_fire(0, id, 5, 5), Orbit.E_WRONG], [Commands.orbit_lift(0, id, 0), Orbit.E_NONE_DOWN]]:
 		var c: Dictionary = e[0]
 		t.check(u.orbit_why(0, c) == e[1], "the screen shows why: %s '%s'" % [c.type, u.orbit_why(0, c)])

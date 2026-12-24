@@ -259,7 +259,7 @@ func test_orbit_task_refusals(t) -> void:
 	var far := Away._ship(u, 1, 0, FIGHTER)
 	var his := Away._ship(u, 0, to, FIGHTER)
 	var was := F._hash(u)
-	for e in [[[his], ATTACK, 0, Orbit.E_NOT_YOURS], [[a, far], ATTACK, 0, Orbit.E_APART], [[c], ATTACK, 0, Orbit.E_NO_GUNS], [[c], BLOCK, 0, Orbit.E_NO_GUNS],
+	for e in [[[his], ATTACK, 0, Orbit.E_NOT_YOURS], [[a, far], ATTACK, 0, Orbit.E_APART], [[c], ATTACK, 0, Orbit.E_NO_FIGHTER], [[c], BLOCK, 0, Orbit.E_NO_FIGHTER],
 			[[a], ATTACK, -1, Orbit.E_NO_FOE], [[a], ATTACK, 1, Orbit.E_NO_FOE], [[a], ATTACK, 5, Orbit.E_NO_FOE], [[a], RUN, -1, Orbit.E_FREE]]:
 		t.check(_task(u, 1, e[0], e[1], e[2]) == e[3], "refused: %s" % e[3])
 	t.check(F._hash(u) == was, "and nothing changed")
@@ -269,6 +269,33 @@ func test_orbit_task_refusals(t) -> void:
 	Away._leave(u, 0)
 	t.check(_task(u, 1, [a], ATTACK, 0) == Orbit.E_GONE and _task(u, 1, [a], BLOCK, 0) == Orbit.E_GONE, "not against somebody who is away")
 	t.check(u.orbit.rows.is_empty(), "no row came of it")
+
+## The lead's rule: a platform may help, and go on alone when the last fighter is lost, but it starts nothing.
+func test_orbit_a_fighter_must_be_there(t) -> void:
+	for task in [ATTACK, BLOCK]:
+		var g := Away._war(true)
+		var u = g[0]
+		var to: int = g[1]
+		_even(u)
+		var p := Away._ship(u, 1, to, PLATFORM)
+		var c := Away._ship(u, 1, to, TRANSPORT)
+		t.check(_task(u, 1, [p], task, 0) == Orbit.E_NO_FIGHTER and _task(u, 1, [p, c], task, 0) == Orbit.E_NO_FIGHTER, "%d: not a platform alone, nor with a transport" % task)
+		t.check(u.orbit.rows.is_empty() and int(p.get("task", 0)) == STAND, "nothing came of it")
+		var a := Away._ship(u, 1, to, FIGHTER)
+		t.check(_task(u, 1, [a, p], task, 0) == "" and int(p.task) == task, "with a fighter it may")
+		_task(u, 1, [a], STAND)
+		t.check(u.orbit.rows.is_empty() and int(p.task) == STAND, "the fighter called off in the warning: over, the platform does not go on: %s" % [u.orbit.rows])
+		t.check(_task(u, 1, [a], task, 0) == "" and _task(u, 1, [p], task, 0) == "", "it may join a fighter")
+		_ticks(u, Orbit.WARN)
+		var foe := Away._ship(u, 0, to, FIGHTER)
+		Orbit._take(u, a, 9999, to)
+		_ticks(u, 2 * Orbit.ROUND)
+		t.check(u.fleet.ship(int(a.id)).is_empty() and u.orbit.rows.size() == 1 and int(u.orbit.rows[0].rest) == 0 and int(p.task) == task, "the last fighter lost: the platform stays at it: %s" % [u.orbit.rows])
+		t.check((_hp(u, foe) < 2400) == (task == ATTACK), "and shoots in an attack: %d" % _hp(u, foe))
+		var b := Away._ship(u, 1, to, FIGHTER)
+		t.check(_task(u, 1, [b], task, 0) == "" and int(u.orbit.rows[0].warn) == 0, "another fighter may join it")
+		F._do(u, Commands.orbit_go(0, int(b.id), 0), 1)
+		t.check(not u.orbit.rows.any(func(r): return int(r.rest) == 0) and int(p.task) == STAND, "he takes his last fighter out himself: over: %s" % [u.orbit.rows])
 
 func test_orbit_soldiers_on_their_way_down(t) -> void:
 	var g := Away._war(true)
