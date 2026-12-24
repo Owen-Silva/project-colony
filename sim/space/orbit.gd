@@ -13,6 +13,7 @@ const Drops = preload("res://sim/space/drops.gd")
 const Defs = preload("res://sim/defs.gd")
 const Combat = preload("res://sim/army/combat.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const Relations = preload("res://sim/army/relations.gd")
 
 enum Task { STAND, ATTACK, BLOCK, RUN }             # RUN (run through) is an order only, never a ship's standing task
 
@@ -54,6 +55,8 @@ const E_NO_FIGHTER := "You need at least one fighter for that. Other ships can o
 const E_NO_FOE := "Pick a player first."
 const E_GONE := "That player is not in the game right now."
 const E_PEACE := "You can't fight that player now."
+const E_NO_TOWN := "You need a town of your own before you can do that."
+const E_HOMELESS := "That player has no town right now."
 const E_NEW := "That player's town is still new. Nobody can attack it yet."
 const E_REST := "There was just a fight here. No new attack for 10 minutes after it."
 const E_BUSY := "Too many planets are busy. Try again soon."
@@ -517,19 +520,17 @@ static func _shoot(u, id: int, fights: Array, ix: Dictionary) -> void:
 	var attacks := {}                               # _pair(by, foe) of each attack that runs and may do harm
 	var blocks := {}
 	var hunted := {}                                # _pair(by, foe) of each attack whose foe may shoot back
-	var rel = u.home.relations
-	var now: int = u.tick
 	if _one.is_empty():
 		_one = DMG.map(func(n: int) -> Array: return Ships.HP_MAX.map(func(hp: int) -> int: return Combat.damage_q(n * 1000, HIT_BP, 100, 0, 1000, hp * 1000) if n > 0 else 0))
 	for r: Dictionary in fights:                    # may_hurt, but that both are in the game _watch has just seen
 		var by := int(r.by)
 		var foe := int(r.foe)
 		if int(r.end) > 0:
-			if rel.can_damage(by, foe, now) and not _new_there(u, id, foe):
+			if _at_war(u, by, foe) and not _new_there(u, id, foe):
 				attacks[_pair(by, foe)] = true
-			if rel.can_damage(foe, by, now) and not _new_there(u, id, by):
+			if _at_war(u, foe, by) and not _new_there(u, id, by):
 				hunted[_pair(by, foe)] = true
-		elif rel.can_damage(by, foe, now) and not _new_there(u, id, foe):
+		elif _at_war(u, by, foe) and not _new_there(u, id, foe):
 			blocks[_pair(by, foe)] = true
 	var fleets := {}                                # player -> his ships there
 	var against := {}                               # player -> the ships that attack him and may be shot at for it
@@ -575,7 +576,7 @@ static func _shoot(u, id: int, fights: Array, ix: Dictionary) -> void:
 	var pairs := hits.keys()
 	pairs.sort()
 	for p: int in pairs:
-		u.home.relations.pvp_hit(p / 8, p % 8, u.tick)
+		_hit(u, p / 8, p % 8, hunted.has(_pair(p % 8, p / 8)))
 	var ids := hurt.keys()
 	ids.sort()
 	for i: int in ids:
@@ -583,6 +584,16 @@ static func _shoot(u, id: int, fights: Array, ix: Dictionary) -> void:
 
 static func _pair(a: int, b: int) -> int:
 	return a * 8 + b
+
+## Ships of `a` hit one of `b`. The home world writes it down; with no town there of the one or the other it can't, and all
+## that is left to do is what it does to `a`: who shoots first gives up the protection of his own new town.
+static func _hit(u, a: int, b: int, back: bool) -> void:
+	var rel = u.home.relations
+	if rel.live(a) and rel.live(b):
+		rel.pvp_hit(a, b, u.tick)
+	elif not back and rel.protected(a, u.tick):
+		rel.pvp_seen = true                         # (from here on the save and the hash hold it)
+		rel.cols[a * Relations.K_N + Relations.K_PROT_UNTIL] = u.tick
 
 ## Sky launchers on the ground shoot at the ships that attack their owner, at transports first: those carry soldiers.
 static func _launchers(u, id: int, against: Dictionary, hurt: Dictionary, ship: Dictionary, hits: Dictionary) -> void:
@@ -673,7 +684,26 @@ static func blocked(u, r: Dictionary) -> bool:
 
 ## May player `a` shoot at player `b` from orbit now?
 static func may_fight(u, a: int, b: int) -> bool:
-	return a != b and u.online(a) and u.online(b) and u.home.relations.can_damage(a, b, u.tick)
+	return a != b and u.online(a) and u.online(b) and _at_war(u, a, b)
+
+## The same, but that both are in the game. The rules are those of the home world, which knows only who has a town there:
+## for anybody else they are asked one by one, and a town on any other planet will do.
+static func _at_war(u, a: int, b: int) -> bool:
+	var rel = u.home.relations
+	if rel.live(a) and rel.live(b):
+		return rel.can_damage(a, b, u.tick)
+	return a != b and u.tick >= rel.armed_at and not _peace(u, a, b) and not rel.protected(b, u.tick) \
+		and not _shield(u, a) and not _shield(u, b) and _settled(u, a) and _settled(u, b)
+
+## Is he sheltered because he was away? Without a town at home his clock there goes on only while the home world needs it:
+## one that stands still at "out of the game" says nothing.
+static func _shield(u, pid: int) -> bool:
+	var rel = u.home.relations
+	return rel.shielded(pid, u.tick) and (rel.is_on(pid) or rel.keeps_clock(pid))
+
+## Has he a town, on any planet?
+static func _settled(u, pid: int) -> bool:
+	return u.home.relations.live(pid) or u.planets_of(pid).any(func(id: int) -> bool: return id != u.HOME)
 
 ## And over planet `id`: a town there may still be new, although his first one is not.
 static func may_hurt(u, id: int, a: int, b: int) -> bool:
@@ -784,6 +814,10 @@ static func _why_task(u, pid: int, cmd: Dictionary) -> String:
 		return E_GONE
 	if u.home.relations.protected(foe, u.tick) or _new_there(u, id, foe):
 		return E_NEW
+	if not _settled(u, pid):
+		return E_NO_TOWN
+	if not _settled(u, foe):
+		return E_HOMELESS
 	if not may_fight(u, pid, foe):
 		return E_PEACE
 	for r: Dictionary in u.orbit.rows:              # rest stops what is new; his own fight that runs still takes ships in

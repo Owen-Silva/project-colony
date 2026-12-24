@@ -12,6 +12,7 @@ FLIGHTS, ORBIT = "sim/space/flights.gd", "sim/space/orbit.gd"
 J = "test_orbit_joined"
 T = "test_orbit_drops"
 C = "test_orbit_craft"
+O = "test_orbit"
 # name, [(file, line, old line, how often)], test file, tests
 RULES = [
     ("a button builds its kind", [(SIM, 'cmd.get("on", true), cmd.get("kind", 0))', 'cmd.get("on", true))', 1)], J, ["joined_each_button_builds_its_kind"]),
@@ -95,6 +96,12 @@ RULES = [
     ("a fighter on its pad is an old save", [(SAVE, 'and _craft_on_pads(p.colony.buildings)))', 'and false))', 1)], C, ["craft_on_a_pad_is_a_save_of_its_own", "craft_of_its_own_wherever_it_is"]),
     ("a fighter on its pad can't be loaded", [(SAVE, ' or _craft_in(d["sim"]))', ")", 1)], C, ["craft_on_a_pad_is_a_save_of_its_own", "craft_of_its_own_wherever_it_is"]),
     ("a fighter in the list is an old save", [(SAVE, "int(r.kind) != Ships.Kind.TRANSPORT or int(r.ph)", "int(r.ph)", 1)], C, ["craft_of_its_own_wherever_it_is"]),
+    ("only a town at home counts", [(ORBIT, "u.online(b) and _at_war(u, a, b)", "u.online(b) and u.home.relations.can_damage(a, b, u.tick)", 1)], O, ["orbit_a_town_on_any_planet_will_do", "orbit_no_home_town_same_rules"]),
+    ("the ships of who has no town at home don't shoot", [(ORBIT, "if _at_war(u, by, foe)", "if u.home.relations.can_damage(by, foe, u.tick)", 2)], O, ["orbit_a_town_on_any_planet_will_do"]),
+    ("no town anywhere, no true sentence", [(ORBIT, "\tif not _settled(u, pid):\n\t\treturn E_NO_TOWN\n\tif not _settled(u, foe):\n\t\treturn E_HOMELESS\n", "", 1)], O, ["orbit_a_town_on_any_planet_will_do"]),
+    ("war without any town", [(ORBIT, " and _settled(u, a) and _settled(u, b)", "", 1)], O, ["orbit_a_town_on_any_planet_will_do"]),
+    ("a clock that nobody keeps shelters", [(ORBIT, " and (rel.is_on(pid) or rel.keeps_clock(pid))", "", 1)], O, ["orbit_no_home_town_same_rules"]),
+    ("shoots first and stays safe", [(ORBIT, "elif not back and rel.protected(a, u.tick):", "elif false:", 1)], O, ["orbit_who_shoots_first_is_safe_no_more"]),
 ]
 
 

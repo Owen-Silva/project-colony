@@ -15,6 +15,8 @@ const Frame = preload("res://tests/test_orbit_frame.gd")
 const Away = preload("res://tests/test_orbit_away.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const NC = preload("res://tests/test_no_colony_player.gd")
+const Landing = preload("res://sim/space/landing.gd")
+const Player = preload("res://sim/player.gd")
 
 const FIGHTER := Ships.Kind.FIGHTER
 const TRANSPORT := Ships.Kind.TRANSPORT
@@ -379,6 +381,102 @@ func test_orbit_task_refusals(t) -> void:
 	Away._leave(u, 0)
 	t.check(_task(u, 1, [a], ATTACK, 0) == Orbit.E_GONE and _task(u, 1, [a], BLOCK, 0) == Orbit.E_GONE, "not against somebody who is away")
 	t.check(u.orbit.rows.is_empty(), "no row came of it")
+
+## The war rules are those of the home world, but it knows only the towns that stand on it. Kim has none there: with a town on
+## another planet he may attack and be attacked like anybody else, with none at all neither.
+static func _with_kim(town: bool) -> Array:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	u.home.add_visitor("Kim", "", 2, u.home.colony.home)
+	u._roster()
+	if town:
+		_town_for_kim(u, to)
+	_even(u)
+	return [u, to, Away._ship(u, 2, to, FIGHTER), Away._ship(u, 1, to, FIGHTER)]
+
+static func _town_for_kim(u, to: int) -> void:
+	var s = u.bodies[to]
+	var from: Vector2i = Player.land_point(s.seed, 2, s.world.gen)
+	Manifest._found(s, s.players[2], Landing.find(s.world, from.x, from.y).spot)
+
+func test_orbit_a_town_on_any_planet_will_do(t) -> void:
+	for who in [2, 1]:                              # Kim attacks Sam, then Sam attacks Kim
+		var g := _with_kim(false)
+		var u = g[0]
+		var to: int = g[1]
+		var foe: int = 3 - who
+		var mine: Dictionary = g[2] if who == 2 else g[3]
+		var his: Dictionary = g[3] if who == 2 else g[2]
+		var was := F._hash(u)
+		for task in [ATTACK, BLOCK]:
+			var no := _task(u, who, [mine], task, foe)
+			t.check(no == (Orbit.E_NO_TOWN if who == 2 else Orbit.E_HOMELESS), "%d, no town at all: '%s'" % [who, no])
+		t.check(F._hash(u) == was and not Orbit.may_fight(u, who, foe), "%d: and nothing came of it" % who)
+		_town_for_kim(u, to)
+		t.check(u.home.players[2].colony == null and u.planets_of(2) == [to], "his only town is over there")
+		if who == 1:
+			t.check(_task(u, 1, [mine], ATTACK, 2) == Orbit.E_NEW, "it is still new")
+		Away._open(u.bodies[to])
+		var ok := _task(u, who, [mine], ATTACK, foe)
+		t.check(ok == "" and u.orbit.rows.size() == 1, "%d attacks: '%s'" % [who, ok])
+		_ticks(u, Orbit.WARN)
+		var v = F._copy(u)
+		for w in [u, v]:
+			_ticks(w, Orbit.ROUND)
+			t.check([_hp(w, mine), _hp(w, his)] == [2371, 2371], "%d: both shoot: %d, %d" % [who, _hp(w, mine), _hp(w, his)])
+		t.check(F._hash(v) == F._hash(u), "%d: loaded, it goes on the same" % who)
+		_clear(u)
+		mine = Away._ship(u, who, to, FIGHTER)
+		ok = _task(u, who, [mine], BLOCK, foe)
+		_ticks(u, Orbit.WARN + Orbit.ROUND)
+		t.check(ok == "" and Orbit.blocked(u, Away._ship(u, foe, to, TRANSPORT).merged({"ph": Ships.Ph.WAY, "t1": u.tick}, true)), "%d closes the planet: '%s'" % [who, ok])
+
+## Everything else that keeps the peace holds for him too.
+func test_orbit_no_home_town_same_rules(t) -> void:
+	var g := _with_kim(true)
+	var u = g[0]
+	var rel = u.home.relations
+	var K: int = 2 * Away.Relations.K_N
+	Away._open(u.bodies[g[1]])
+	var both := func() -> Array: return [Orbit.may_fight(u, 2, 1), Orbit.may_fight(u, 1, 2)]
+	t.check(both.call() == [true, true], "they may: %s" % [both.call()])
+	rel.pvp_setting = false
+	t.check(both.call() == [false, false] and _task(u, 2, [g[2]], ATTACK, 1) == Orbit.E_PEACE, "not without PvP")
+	rel.pvp_setting = true
+	rel.armed_at = u.tick + 1
+	t.check(both.call() == [false, false], "not before the notice is over")
+	rel.armed_at = 0
+	rel.pacts.resize(Away.Relations.PAIRS * Away.Relations.S_N)
+	rel._pact_make(1, 2, Away.Relations.PACT_PEACE)
+	t.check(both.call() == [false, false] and _task(u, 1, [g[3]], ATTACK, 2) == Orbit.E_PEACE, "not with a pact")
+	rel.clear_pacts(2)
+	rel.cols[K + Away.Relations.K_BACK_UNTIL] = u.tick + 100
+	t.check(both.call() == [false, false], "not while he is sheltered")
+	rel.cols[K + Away.Relations.K_BACK_UNTIL] = 0
+	rel.cols[K + Away.Relations.K_ONLINE] = 0       # a clock that nobody keeps: it stopped while he was away
+	rel.cols[K + Away.Relations.K_OFF_SINCE] = u.tick - 10 * Orbit.BACK_WITHIN
+	t.check(rel.shielded(2, u.tick) and both.call() == [true, true], "an old clock shelters nobody: %s" % [both.call()])
+	Away._leave(u, 2)
+	t.check(both.call() == [false, false] and _task(u, 1, [g[3]], ATTACK, 2) == Orbit.E_GONE, "not while he is out of the game")
+
+## Sam's town at home is new. Kim can't attack him, and he can attack Kim, but with his first shot that is over.
+func test_orbit_who_shoots_first_is_safe_no_more(t) -> void:
+	var g := _with_kim(true)
+	var u = g[0]
+	var rel = u.home.relations
+	Away._open(u.bodies[g[1]])
+	rel.cols[Away.Relations.K_N + Away.Relations.K_PROT_UNTIL] = u.tick + 1000000
+	t.check(_task(u, 2, [g[2]], ATTACK, 1) == Orbit.E_NEW, "Kim can't")
+	t.check(_task(u, 1, [g[3]], ATTACK, 2) == "", "Sam can")
+	_ticks(u, Orbit.WARN)
+	t.check(rel.protected(1, u.tick), "a warning is no shot")
+	_ticks(u, Orbit.ROUND)
+	t.check(_hp(u, g[2]) < 2400 and _hp(u, g[3]) == 2400 and not rel.protected(1, u.tick), "one round: Kim %d, Sam %d" % [_hp(u, g[2]), _hp(u, g[3])])
+	var v = F._copy(u)
+	t.check(F._hash(v) == F._hash(u) and not v.home.relations.protected(1, v.tick), "the save knows it")
+	_ticks(u, Orbit.ROUND)
+	t.check(_hp(u, g[3]) < 2400, "and Kim shoots back")
 
 ## The lead's rule: a platform may help, and go on alone when the last fighter is lost, but it starts nothing.
 func test_orbit_a_fighter_must_be_there(t) -> void:
