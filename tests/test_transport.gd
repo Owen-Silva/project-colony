@@ -64,6 +64,9 @@ class FakeColony:
 		if got > 0:
 			stock[r] = int(stock[r]) + got
 		return got
+	func hand_out(r: int, n: int) -> int:
+		return withdraw(r, n)
+
 	func withdraw(r: int, n: int) -> int:
 		var got := mini(n, maxi(0, int(stock[r]) - int(stock_reserved[r])))
 		if got > 0:
