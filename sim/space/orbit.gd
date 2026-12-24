@@ -36,6 +36,7 @@ const SKY_DMG := 630                                # one shot of a sky launcher
 const SHELL_DMG := 45                               # one shot at the ground
 const SEE := 20                                     # tiles from one of his soldiers where a player may shoot
 const FAIR := 1024 * 1000                           # Combat.damage_q counts in these
+static var _one: Array = []                         # what one ship does to one, by kind and kind: from the numbers above, filled once
 
 const MAX_PID := 6                                  # as in save_system.gd
 const MAX_ROWS := 4096                              # far above what play can make: a save with more is broken
@@ -411,15 +412,19 @@ static func _shoot(u, id: int, fights: Array, ix: Dictionary) -> void:
 	var attacks := {}                               # _pair(by, foe) of each attack that runs and may do harm
 	var blocks := {}
 	var hunted := {}                                # _pair(by, foe) of each attack whose foe may shoot back
-	for r: Dictionary in fights:
+	var rel = u.home.relations
+	var now: int = u.tick
+	if _one.is_empty():
+		_one = DMG.map(func(n: int) -> Array: return Ships.HP_MAX.map(func(hp: int) -> int: return Combat.damage_q(n * 1000, HIT_BP, 100, 0, 1000, hp * 1000) if n > 0 else 0))
+	for r: Dictionary in fights:                    # may_hurt, but that both are in the game _watch has just seen
 		var by := int(r.by)
 		var foe := int(r.foe)
 		if int(r.end) > 0:
-			if may_hurt(u, id, by, foe):
+			if rel.can_damage(by, foe, now) and not _new_there(u, id, foe):
 				attacks[_pair(by, foe)] = true
-			if may_hurt(u, id, foe, by):
+			if rel.can_damage(foe, by, now) and not _new_there(u, id, by):
 				hunted[_pair(by, foe)] = true
-		elif may_hurt(u, id, by, foe):
+		elif rel.can_damage(by, foe, now) and not _new_there(u, id, foe):
 			blocks[_pair(by, foe)] = true
 	var fleets := {}                                # player -> his ships there
 	var against := {}                               # player -> the ships that attack him and may be shot at for it
@@ -450,9 +455,8 @@ static func _shoot(u, id: int, fights: Array, ix: Dictionary) -> void:
 		if to.is_empty():
 			continue
 		var sum: int = hurt.get(int(to.id), 0)
-		for kind in DMG.size():
-			if g[4][kind] > 0:
-				sum += g[4][kind] * Combat.damage_q(DMG[kind] * 1000, HIT_BP, 100, 0, 1000, Ships.HP_MAX[int(to.kind)] * 1000)
+		var at: int = to.kind
+		sum += g[4][1] * _one[1][at] + g[4][2] * _one[2][at]     # transports have no guns
 		hurt[int(to.id)] = sum
 		ship[int(to.id)] = to
 		hits[_pair(pid, int(to.pid))] = true
