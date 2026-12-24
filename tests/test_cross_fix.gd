@@ -187,3 +187,28 @@ func test_cross_a_company_farm_shows_no_worker_pace(t) -> void:
 	for eo in [5, 0]:
 		b["eo"] = eo
 		t.check(not said.call().contains("Each worker: "), "one of account %d does not: %s" % [eo, said.call()])
+
+func scene_test_cross_crew_page_follows_name_and_reason(t) -> void:
+	var GP = load("res://tests/test_gov_phone.gd")
+	var was := GameTheme.ui_scale
+	var m = GP.Rig.main_at(t, "crossfix", GP.PHONES[0], GP._world(false))
+	var g = GP.new()._gov(m, "crew")
+	t.check(not g.pub_rows.is_empty(), "public buildings are listed")
+	if not g.pub_rows.is_empty():
+		var id: int = int(g.pub_rows.keys()[0])
+		var row: Dictionary = g.pub_rows[id]
+		var first: String = (row.get("name", null) as Label).text if row.has("name") else ""
+		var b = m.sim.colony.building(id)
+		var up := false
+		for lv in range(ColonyHud.Levels.lv(b) + 1, ColonyHud.Levels.max_level(b.kind) + 1):
+			var old: String = ColonyHud.Levels.name_of(b)
+			b["lv"] = lv
+			up = ColonyHud.Levels.name_of(b) != old
+			if up:
+				break
+		t.check(up, "a level of %s brings another name" % b.kind)
+		g._refresh_pub_staff(m.sim, false)
+		var now: String = (g.pub_box.find_child("PubName_%d" % id, true, false) as Label).text
+		t.check(now.begins_with(ColonyHud.Levels.name_of(b)), "the row has the new name: '%s', was '%s'" % [now, first])
+	GP.Rig.done(m)
+	GameTheme.ui_scale = was

@@ -1214,7 +1214,7 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 			wl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			wl.mouse_filter = Control.MOUSE_FILTER_PASS
 			wl.add_theme_color_override(&"font_color", EUI.MUTED)
-			pub_rows[bid] = {"staff": sl, "down": dn, "up": up, "fire": fb, "why": wl}
+			pub_rows[bid] = {"name": nl, "staff": sl, "down": dn, "up": up, "fire": fb, "why": wl}
 	var any := false
 	for r in rows:
 		var e: Dictionary = pub_rows.get(int(r.id), {})
@@ -1222,6 +1222,7 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 			continue
 		var want := int(r.want)
 		var none := _pub_no_places(r)
+		_put(e.name, pub_name(rows, int(r.id)))   # cross-fix c6: a new level can bring a new name
 		_put(e.staff, pub_row_text(r))
 		(e.down as Button).disabled = want <= 0 or none
 		(e.up as Button).disabled = want >= int(r.cap) or none
