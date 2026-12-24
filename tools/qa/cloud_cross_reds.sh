@@ -53,7 +53,7 @@ def case(row):
     o = run(d, name)
     shutil.rmtree(d, ignore_errors=True)
     err = len(re.findall(BAD, o))
-    fails = re.findall(r"^ *FAIL .*?(\w*test_cross\w*)", o, re.M)
+    fails = re.findall(r"^ *FAIL \S+\.gd:(\w+)", o, re.M)
     ok = any(test in f for f in fails)
     said = re.findall(r"\[[^\]]*%s[^\]]*\] (.*)" % test, o)
     return ok, err, "%s %s errors %d fails %s | %s" % ("RED  " if ok else "GREEN (bad)", name, err, fails, (said or [""])[0][:200])
