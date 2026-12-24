@@ -12,7 +12,8 @@ extends CanvasLayer
 ##                  ("%s." % Lines.reason_text(code, v), the very event the sim posts), checked in the sim's order
 ##   Open line      Commands.line(tick, a, b, v, res, dir, pts) with the planned waypoints
 ##   Your lines     each line: ports, vessels (sailing / docked), the last shipment (freight log) or why it stopped,
-##                  and [Delete] (Commands.line_del)
+##                  and [Add boat] / [Add plane] (Commands.vessel: one more on this line, its cost and why not under
+##                  it) and [Delete] (Commands.line_del)
 ## Fits a 320 px wide screen (scale 1) and 393 x 852 (scale 2, 196 art px): the width is min(WIDE, room).
 
 signal command(cmd: Dictionary)
@@ -66,6 +67,7 @@ var _plan = null
 var _plan_key := ""
 var _sent_until := -1
 var _sent_lines := 0
+var _add_sent := {}                  # line id -> [tick the wait ends, vessels it had]: "Add boat" pressed, not yet done
 var _list_key := ""
 var _list_cap := 150                 # art px: the list scrolls past this
 var _list_h := -1
@@ -487,6 +489,71 @@ func delete_line(id: int) -> void:
 		return
 	command.emit(Commands.line_del(int(sim.tick), id))
 
+# --- one more vessel on a line -------------------------------------------------------------------------------------
+
+func _line(id: int) -> Dictionary:
+	if sim != null and sim.transport != null:
+		for l in sim.transport.lines_of(pid):
+			if int(l.id) == id:
+				return l
+	return {}
+
+func vessels_on(id: int) -> int:
+	var n := 0
+	for v in sim.transport.vessels_of(pid):
+		if int(v.line) == id:
+			n += 1
+	return n
+
+## Why the sim would refuse one more vessel on `l` now: the checks of transport._apply_vessel in its order (the sim has
+## no limit per line and asks for no fuel: a berth at the line's home port and the vessel's price are all it needs).
+func add_code(l: Dictionary) -> int:
+	if l.is_empty():
+		return Lines.R_NO_LINE
+	var home: Dictionary = sim.transport.port(int(sim.transport._home_of(l)))
+	if home.is_empty():
+		return Lines.R_NO_PORT
+	if int(sim.transport.berths_taken(sim, int(home.id))) + 1 > int(home.berths):
+		return Lines.R_BERTHS
+	return Lines.R_OK if _affords(DT.vdef(int(l.v))) else Lines.R_COST
+
+static func add_word(vk: int) -> String:
+	return "plane" if bool(DT.vdef(vk).get("air", false)) else "boat"
+
+static func cost_words(vk: int) -> String:
+	var parts: Array = []
+	for e in DT.vdef(vk).get("cost", []):
+		parts.append(Contract.amount(int(e[1]), int(e[0])))
+	return ", ".join(parts)
+
+func _add_pending(id: int) -> bool:
+	if not _add_sent.has(id):
+		return false
+	if int(sim.tick) < int(_add_sent[id][0]) and vessels_on(id) == int(_add_sent[id][1]):
+		return true
+	_add_sent.erase(id)
+	return false
+
+func add_vessel(id: int) -> void:
+	if sim == null or _add_pending(id) or add_code(_line(id)) != Lines.R_OK:
+		return
+	_add_sent[id] = [int(sim.tick) + PENDING_TICKS, vessels_on(id)]
+	command.emit(Commands.vessel(int(sim.tick), id))
+	_list_key = ""                       # the row says "Adding..." at once
+
+func _state_add(row: Control, l: Dictionary) -> void:
+	var vk := int(l.v)
+	var rc := add_code(l)
+	var wait := _add_pending(int(l.id))
+	var b: Button = row.get_node("Buttons/Add")
+	b.text = "Adding..." if wait else "Add %s" % add_word(vk)
+	b.disabled = wait or rc != Lines.R_OK
+	var note: Label = row.get_node("AddNote")
+	note.text = "One more %s costs %s." % [vessel_name(vk).to_lower(), cost_words(vk)]
+	if rc != Lines.R_OK and not wait:
+		note.text += "\n" + refusal(rc, vk)
+	GameTheme.set_min(note, Vector2(_w - 8, 0))
+
 # --- the list -----------------------------------------------------------------------------------------------------
 
 func _process(_dt: float) -> void:
@@ -570,10 +637,20 @@ func _refresh_list() -> void:
 		var l := _label(row, "", 1)
 		l.name = "Text"
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		var del := _button(row, "Delete line")
+		var bs := HFlowContainer.new()       # the two buttons wrap on a narrow phone
+		bs.name = "Buttons"
+		GameTheme.set_sep(bs, 3)
+		row.add_child(bs)
+		var add := _button(bs, "Add boat")
+		add.name = "Add"
+		var del := _button(bs, "Delete line")
 		del.name = "Delete"
-		del.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		var note := _label(row, "", 1)
+		note.name = "AddNote"
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		note.modulate = Color(1, 1, 1, 0.8)
 		var r := row
+		add.pressed.connect(func(): add_vessel(int(r.get_meta(&"line", 0))))
 		del.pressed.connect(func(): delete_line(int(r.get_meta(&"line", 0))))
 		list_box.add_child(row)
 	for i in want:
@@ -588,6 +665,7 @@ func _refresh_list() -> void:
 			lab.add_theme_color_override("font_color", RED)
 		else:
 			lab.remove_theme_color_override("font_color")
+		_state_add(row, l)
 	list_scroll.visible = want > 0
 	_retitle()
 
