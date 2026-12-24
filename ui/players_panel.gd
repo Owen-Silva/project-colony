@@ -810,7 +810,8 @@ func _under(p: Dictionary) -> HBoxContainer:
 ## What the line of player `pid` says and offers to player `me` right now. Reads only.
 ## {} = nothing to show (single player, PvP off, my own row, a player without a colony), else
 ## {"text", "tone" (1 good, -1 bad, 0 plain), "buttons": [[words, op, kind], ...]}.
-static func pact_view(s, me: int, pid: int) -> Dictionary:
+## `banned` = he may not come back: a pact that stands can still be broken, nothing new is offered.
+static func pact_view(s, me: int, pid: int, banned := false) -> Dictionary:
 	if s == null or me < 0 or pid < 0 or me == pid or me >= s.players.size() or pid >= s.players.size():
 		return {}
 	var r = s.relations
@@ -830,6 +831,8 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 		war = here.relations.pair_war(me, pid, here.tick)
 	var k: int = r.pact_of(me, pid)
 	var left: int = r.pact_left(me, pid, s.tick)
+	if banned and k == Rel.PACT_NONE:
+		return {}
 	var text := "At war"
 	var tone := -1
 	if k != Rel.PACT_NONE:
@@ -841,8 +844,8 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 	elif not war or safe:
 		text = "Protected"
 		tone = 0
-	var theirs: int = r.offer_of(pid, me)
-	var mine: int = r.offer_of(me, pid)
+	var theirs: int = Rel.PACT_NONE if banned else r.offer_of(pid, me)
+	var mine: int = Rel.PACT_NONE if banned else r.offer_of(me, pid)
 	var btn: Array = []
 	if theirs != Rel.PACT_NONE:
 		text += ", offers %s" % ("an alliance" if theirs == Rel.PACT_ALLY else "peace")
@@ -850,7 +853,7 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 	elif mine != Rel.PACT_NONE:
 		text += ", you offered %s" % ("an alliance" if mine == Rel.PACT_ALLY else "peace")
 		btn = [["Take back", "withdraw", mine]]
-	else:
+	elif not banned:
 		# Peace is offered where there is a fight to end (at war, or a pact running out), never to somebody who cannot
 		# be attacked now: "Protected" with "Offer peace" beside it said nothing (playfix-1222).
 		if left > 0 or (k == Rel.PACT_NONE and war and not safe):
@@ -877,9 +880,7 @@ func _fill_pact(p: Dictionary, me: int = -2) -> void:
 	var h = list_box.get_node_or_null("Line_%d" % pid)
 	if h == null:
 		return
-	var v := pact_view(_sim(), _me() if me == -2 else me, pid)
-	if bool(p.get("banned", false)):
-		v = {}
+	var v := pact_view(_sim(), _me() if me == -2 else me, pid, bool(p.get("banned", false)))
 	v["on"] = bool(p.get("online", false))
 	v["ask"] = _pact_ask == pid
 	v["rest"] = _pact_wait.has(pid)

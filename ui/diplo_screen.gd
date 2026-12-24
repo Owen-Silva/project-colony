@@ -357,7 +357,7 @@ func waiting(p: int) -> int:
 
 ## The players panel's own view of what stands between us ({} = nothing to say).
 func pact(p: int) -> Dictionary:
-	return {} if stop_text(p) != "" or sim.get("relations") == null else PlayersPanel.pact_view(sim, me, p)
+	return {} if sim.get("relations") == null else PlayersPanel.pact_view(sim, me, p, stop_text(p) != "")
 
 ## Is the pact with p about towns on other planets too? Then what stands between us is said and pressed here all the same,
 ## whoever has a colony on the planet on this screen. `v` = pact(p).
