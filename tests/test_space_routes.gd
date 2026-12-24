@@ -640,19 +640,28 @@ func test_routes_the_town_is_lost(t) -> void:
 	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
 	var id: int = u.fleet.rows[0].id
 	_look(u, id)
+	var town = u.bodies[to].player(0).colony
 	u.bodies[to].player(0).colony = null
 	_land(u, id)
 	_look(u, id, 3)
 	var r: Dictionary = u.fleet.ship(id)
 	t.check(_line(u, id) == "Waiting: no town there" and r.load.goods == [[R.LOGS, 40]], "%s, %s" % [_line(u, id), r])
-	# Home again by hand: the goods are still aboard.
+	# He stops the route and sends it home by hand: the goods are still aboard.
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
 	F._do(u, Commands.space_launch(0, -id, 0), 0, to)
 	t.check(int(r.to) == 0 and int(r.ph) == Ships.Ph.WAY, "sent home: %s" % [r])
 	_land(u, id)
 	t.check(_stock(u, 0)[R.LOGS] == 90, "the goods are back: %d" % _stock(u, 0)[R.LOGS])
+	# No route to a town that is gone; and lost while the ship stands at home, the ship stays there.
+	var on := Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]]))
+	F._do(u, on.duplicate(true))
+	t.check(not Routes.on(r) and _said(u, Routes.E_NO_TOWN) == 1, "not switched on: %s" % [r])
+	u.bodies[to].player(0).colony = town
+	F._do(u, on.duplicate(true))
+	u.bodies[to].player(0).colony = null
 	_full(u, 0)
 	_look(u, id, 3)
-	t.check(_line(u, id) == "Waiting: no town there" and int(r.ph) == Ships.Ph.LOADING, "and it stays: %s" % _line(u, id))
+	t.check(Routes.on(r) and _line(u, id) == "Waiting: no town there" and int(r.ph) == Ships.Ph.LOADING, "and it stays: %s" % _line(u, id))
 
 func test_routes_two_ships_for_one_pad(t) -> void:
 	var g := _two()
@@ -908,7 +917,7 @@ func test_routes_goods_short_on_a_planet_asleep(t) -> void:
 	_land(u, id)
 	_look(u, id)
 	var since: int = r.route.w
-	t.check(int(r.from) == to and r.load.is_empty() and since > 0 and _line(u, id) == "Waiting: not enough stone", "200 there, none free: %s, %s" % [_line(u, id), r])
+	t.check(int(r.from) == to and r.load.is_empty() and since > 0 and _line(u, id) == "Waiting: not enough stone", "9 there, none free: %s, %s" % [_line(u, id), r])
 	var calls := []
 	var told := []
 	var lines := {}
@@ -944,12 +953,12 @@ func test_routes_goods_short_on_a_planet_asleep(t) -> void:
 	_look(u, id)
 	t.check(int(r.ph) == Ships.Ph.WAY and r.load.goods == [[R.STONE, 9]] and int(r.route.w) == 0, "off with them: %s, %s" % [_line(u, id), r])
 
-## Planet `id` has 200 stone, and every one of them is spoken for.
+## Planet `id` has the 9 stone the route wants, and every one of them is spoken for.
 static func _spoken_for(u, id: int) -> void:
 	if u.bodies.has(id):
 		var c = u.bodies[id].player(0).colony
-		c.stock[R.STONE] = 200
-		c.stock_reserved[R.STONE] = 200
+		c.stock[R.STONE] = 9
+		c.stock_reserved[R.STONE] = 9
 
 static func _fill(u, id: int) -> void:
 	while u.bodies[id].player(0).colony.deposit_goods(R.STONE, 50) > 0:
