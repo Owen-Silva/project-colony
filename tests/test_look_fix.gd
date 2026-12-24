@@ -308,6 +308,13 @@ func _past_sides(n: Node, w: float, out: Array) -> Array:
 		_past_sides(ch, w, out)
 	return out
 
+## A left click on a menu's button in the bar.
+func _press_slot(m, id: String) -> void:
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	m.menu_bar.slots[m.menus.slot_of(id)].gui_input.emit(click)
+
 func scene_test_g5_phone_overview_and_government_fit_across(t) -> void:
 	const GameTheme = preload("res://ui/game_theme.gd")
 	const EconPhone = preload("res://ui/econ/econ_phone.gd")
@@ -319,7 +326,10 @@ func scene_test_g5_phone_overview_and_government_fit_across(t) -> void:
 		for r in m.sim.colony.stock.size():
 			m.sim.colony.stock[r] += 2000 + r
 		var ov = m.overview
-		ov.open(m.sim)
+		_press_slot(m, "more")           # as a player opens it: More, then Overview
+		t.check(m.menu_bar.more_open(), "%s: the More button opens its list" % vp)
+		m.menu_bar.more_buttons["overview"].pressed.emit()
+		t.check(ov.is_open(), "%s: More, Overview opens the Overview" % vp)
 		for i in 5:
 			ov.refresh(m.sim)
 			help._sort(ov.root)
@@ -345,7 +355,8 @@ func scene_test_g5_phone_overview_and_government_fit_across(t) -> void:
 		t.check(out.is_empty(), "%s Overview, long name: nothing past the sides: %s" % [vp, out.slice(0, 5)])
 		ov.close()
 		var gov = m.cit_ui.gov
-		gov.open()
+		_press_slot(m, "economy")
+		t.check(gov.is_open(), "%s: its button in the bar opens Government" % vp)
 		for id: String in gov.pages:
 			gov.show_tab(id)
 			for i in 5:

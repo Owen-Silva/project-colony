@@ -125,6 +125,30 @@ func test_lock_reasons_use_the_research_name(t) -> void:
 	var goals = load("res://sim/goals.gd")
 	for id: String in names:
 		t.check(Contract.tech_name(id) == names[id] and goals.tech_name(id) == names[id], "%s: '%s' and '%s'" % [id, Contract.tech_name(id), goals.tech_name(id)])
+	# lane nits-2b: the same names on the level buttons and in the army's refusals
+	const Levels = preload("res://sim/levels.gd")
+	seen = 0
+	for kind: String in Levels.FAMILY:
+		for lv in range(Levels.min_level(kind), Levels.max_level(kind) + 1):
+			var gates: Array = Levels.gate_techs(kind, lv)
+			if gates.is_empty():
+				continue
+			seen += 1
+			var bare: String = Levels.level_unlocked(null, kind, lv)
+			t.check(bare == "research %s first" % names.get(gates[0], "?"), "%s level %d: '%s'" % [kind, lv, bare])
+			var said: String = Levels.level_unlocked(s.colony, kind, lv)
+			t.check(not said.contains("_"), "%s level %d in a colony: '%s'" % [kind, lv, said])
+	t.check(seen > 10, "locked levels were checked (%d)" % seen)
+	const Barracks = preload("res://sim/army/barracks.gd")
+	var army = load("res://sim/colony_army.gd")
+	seen = 0
+	for row: Dictionary in Barracks.CLASSES:
+		if row.tech == "" or s.colony.tech.unlocked(row.tech):
+			continue
+		seen += 1
+		var no: String = army.retrain(s.colony, null, [1], row.id, 0)
+		t.check(no == Barracks.E_TECH % names.get(row.tech, "?"), "%s: '%s'" % [row.id, no])
+	t.check(seen > 0, "locked soldiers were checked (%d)" % seen)
 
 func scene_test_locked_items_unlock_after_research(t) -> void:
 	var s = _sim()
