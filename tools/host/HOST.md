@@ -112,7 +112,8 @@ So do it the day a new version comes out, when nobody is playing.
 ## Move the server to another PC
 
 1. Stop the server on the old PC. If it starts with Windows there, run **Do Not Start With Windows.cmd**.
-2. Open and close the game once on the new PC. Copy the world's folder (see above) into the same place on the new PC, then follow "Set up" there from step 2.
+2. Open and close the game once on the new PC. Copy the world's folder (see above) into the same place on the new PC, then
+   follow "Set up" there from step 2.
 3. Move the tunnel: install it on the new PC and remove it from the old one (`cloudflared.exe service uninstall`).
 4. The new PC is now the admin. To keep playing your own colony from your old PC, use a link code. On the new PC:
    **Join the Server**, Players, **Add another PC** at your old colony. On the old PC: Multiplayer, type the invite code,
@@ -135,11 +136,14 @@ A friend who comes back after that needs a claim code from you (Players, Move to
 ## Something is wrong
 
 - **"The world is open in the game"**: close the game. The server tries again every 30 seconds.
-- **Friends read "Could not reach the host"**: check Status.cmd says RUNNING, then check the tunnel says Healthy.
+  **Stop Server.cmd** ends that too.
+- **Friends read "Could not reach the host"**: check Status.cmd says RUNNING, then check the tunnel says Healthy. After
+  a restart of the PC, start the server again unless it starts with Windows.
 - **Friends read "Wrong invite code"**: send the code again. Status.cmd shows the right one. Another world has another code.
 - **Friends read "This server does not know the address you joined through"**: run Change Game Or World.cmd and type the
   address they use, or add it after a comma.
 - **A friend reads "Your player key on this PC was damaged"**: make a claim code for their colony and send it to them.
+- **A new friend can not get in, but the others can**: a world has room for 6 colonies.
 - **Friends read something about versions**: someone has to update.
 - **"The world was NOT saved"**: the disk is most likely full. Delete something big, then start the server again.
 - **Anything else**: the newest file in the `logs` folder says what happened. Do not post it: it has the invite code.
