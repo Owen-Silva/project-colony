@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # play-1224: the ready scenes behind the lines of the v0.3.2 post, one after the other at one window size.
-# PART=town (farm, births, credit, coal) | trade (ship/plane trade, boat lines, guns on the map, list clicks).
+# PART=town (farm, births, credit, coal) | trade (ship/plane trade, boat lines, guns on the map, list clicks)
+# | windows (the four full pages at three window sizes, news beside a page).
 # Every scene ends with one "P24 <scene> ..." line; look at the pictures in post_out/<scene>/.
 set -u
 . tools/qa/cloud_capped.sh
@@ -31,5 +32,12 @@ trade)
 	one lines 900 "^TRANSPORTQA (PASS|FAIL|INFO|SUMMARY)" tools/qa/transport_qa.gd --no-title -- --out=$O/lines --tag=$R
 	one guns 700 "^MC " tools/qa/map_command_shots.gd -- --no-title --seed=11 --out=$O/guns
 	one clicks 1500 "^CLICKQA (TOTAL|SUMMARY|MISS|note|error)" tools/qa/click_qa.gd -- --out=$O/clicks --only=hold,econ ;;
+windows)
+	for R in 1280x720 1024x768 393x852; do
+		one gov$R 600 "^GPHONE (STRIP|CLOSE|note|SAY|SUMMARY)" tools/qa/gov_phone_qa.gd --no-title -- --out=$O/gov$R --tag=$R --pre=new
+		one econ$R 600 "^ECONPHONE (FAIL|SUMMARY)" tools/qa/econphone_qa.gd -- --out=$O/econ$R --tag=$R
+	done
+	R=1280x720
+	one news 600 "^NSS " tools/qa/news_said_shots.gd -- --no-title --seed=11 --out=$O/news ;;
 esac
 echo "POST1224 DONE part=${PART:-town}"
