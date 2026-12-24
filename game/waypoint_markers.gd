@@ -374,11 +374,12 @@ func _draw_markers() -> void:
 				spots.append_array([mid - off, mid + off])
 			for sp in spots:
 				var box := _label_box(sp, float(dl[2]), fs)
-				if _k_panels.is_empty() or (box.position.y >= top_y and not _on_panel(box) and not box.intersects(Rect2(c - pin_r, pin_r * 2.0))):
+				# phone-hud: nor over another pin's words (several pins at one end printed their distances on each other)
+				if _k_panels.is_empty() or (box.position.y >= top_y and not _on_panel(box) and not _overlaps(box) and not box.intersects(Rect2(c - pin_r, pin_r * 2.0))):
 					at = box
 					break
 		_marks.append(Rect2(c - pin_r, pin_r * 2.0))
-		if not at.has_area():             # only a panel leaves no room at all: the pin says the way alone
+		if not at.has_area():             # only beside a panel is there no room at all: the pin says the way alone
 			continue
 		_taken.append(at)
 		_marks.append(at)
