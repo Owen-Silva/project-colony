@@ -11,6 +11,8 @@ const Citizens = preload("res://sim/citizens/citizens.gd")
 const HostStub = preload("res://sim/citizens/host_stub.gd")
 const Housing = preload("res://sim/citizens/housing.gd")
 const Weddings = preload("res://sim/citizens/weddings.gd")
+const HomeGrowth = preload("res://sim/citizens/home_growth.gd")
+const Levels = preload("res://sim/levels.gd")
 const Sim = preload("res://sim/sim.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 
@@ -294,8 +296,14 @@ func _cost(t, name: String, sizes: Array, pub: int) -> void:
 		var q := Vector2i(posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
 		var kind: String = "shelter" if made % 3 == 0 else "house"
 		var id: int = c.place(kind, q.x, q.y)
-		if id == 0:
-			continue
+		if id == 0:                              # (a lot nobody can walk to does for this one)
+			var free := true
+			for at in 9:
+				var tx: int = posmod(q.x + at % 3, Defs.WORLD_W)
+				free = free and Defs.is_passable(c.world.tile(tx, q.y + at / 3)) and not c.world.blocked.has(Defs.tkey(tx, q.y + at / 3))
+			if not free:
+				continue
+			id = c.place_checked(kind, q.x, q.y)
 		c.debug_complete(id)
 		made += 1
 		if made % pub != 0:                      # the others are families' homes
@@ -307,15 +315,25 @@ func _cost(t, name: String, sizes: Array, pub: int) -> void:
 				for aid in cit.hh.members[hs[next]]:
 					c.cit_host.cit_set_home(aid, id)
 				next += 2 if pub == 5 else 1
+	for r in Defs.RES_COUNT:                     # goods for bigger homes, and a charter, so the homes are looked at too
+		c.stock[r] += 3000
+		c.cit.pub[r] += 3000
+	for g in Levels.gate_techs("shelter", 1) + Levels.gate_techs("house", 2):
+		c.tech.unlock(g)
+	Sandbox.charter(s)
 	var us: Array = []
+	var grow: Array = []
 	var weds: Array = []
 	for d in 12:
 		var w0: int = int(cit.stats().get("weddings", 0))
 		var t0 := Time.get_ticks_usec()
-		Weddings.day(cit)
-		us.append(Time.get_ticks_usec() - t0)
+		var fams: Array = Weddings.day(cit)
+		var t1 := Time.get_ticks_usec()
+		HomeGrowth.day(cit, fams)
+		us.append(t1 - t0)
+		grow.append(Time.get_ticks_usec() - t1)
 		weds.append(int(cit.stats().get("weddings", 0)) - w0)
-	print("WEDCOST %s people=%d households=%d buildings=%d homes=%d us=%s weddings=%s free_homes=%d" % [name, c.agents.size(), hs.size(), c.buildings.size(), made, us, weds, int(cit.stats().get("free_homes", 0))])
+	print("WEDCOST %s people=%d households=%d buildings=%d homes=%d us=%s grow_us=%s weddings=%s free_homes=%d homes_grown=%d" % [name, c.agents.size(), hs.size(), c.buildings.size(), made, us, grow, weds, int(cit.stats().get("free_homes", 0)), int(cit.stats().get("homes_grown", 0))])
 	t.check(c.agents.size() >= 1000 and made >= 100, "a town of %d people and %d homes" % [c.agents.size(), made])
-	t.check(int(us[11]) <= 1000, "a day with nothing left to do costs %d us" % us[11])
+	t.check(int(us[11]) + int(grow[11]) <= 1000, "a day with nothing left to do costs %d + %d us" % [us[11], grow[11]])
 	t.check(cit.check_ledger() == "", "ledger: %s" % cit.check_ledger())

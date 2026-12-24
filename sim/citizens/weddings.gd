@@ -17,7 +17,8 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const PER := 20               # one wedding a day for every PER people begun
 const CHILD_ROOM := 3         # a pair's new home should have a bed for a child
 
-static func day(c) -> void:
+## Returns [people, homes with three or more in them], for home_growth.gd: one walk over the households for both.
+static func day(c) -> Array:
 	var hh = c.hh
 	var sorts: Array = _sort_out(hh)
 	var with_home: PackedInt32Array = sorts[0]
@@ -118,6 +119,7 @@ static func day(c) -> void:
 		c.log_line("Wedding: %s are one family now" % said[0])
 	elif said.size() > 1:
 		c.log_line("%d weddings today, the first: %s" % [said.size(), said[0]])
+	return [int(sorts[4]), big]
 
 ## One walk over the households, reading nobody's record: [people alone with a home, alone without one, three or more
 ## in a home, two or more without one, people, people without a home].
@@ -149,9 +151,7 @@ static func _sort_out(hh) -> Array:
 
 ## The next one-person household from i on whose person can marry (life stage 0); list.size() = none.
 static func _next(c, list: PackedInt32Array, i: int) -> int:
-	while i < list.size() and int(c.host.cit_ls(c.hh.members[list[i]][0])) != 0:
-		i += 1
-	return i
+	return i if i >= list.size() else int(c.host.cit_next_able(c.hh.members, list, i))
 
 static func _two_able(c, h: int) -> bool:
 	var able := 0

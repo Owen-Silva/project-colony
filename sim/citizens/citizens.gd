@@ -13,6 +13,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const Households = preload("res://sim/citizens/households.gd")
 const Choices = preload("res://sim/citizens/choices.gd")
 const Weddings = preload("res://sim/citizens/weddings.gd")   # lane births
+const HomeGrowth = preload("res://sim/citizens/home_growth.gd")   # lane births
 const Gov = preload("res://sim/citizens/gov.gd")
 const Planner = preload("res://sim/citizens/planner.gd")
 const Land = preload("res://sim/citizens/land.gd")
@@ -275,7 +276,8 @@ func _step_chartered(tick: int) -> void:
 		_charter_crew_day()   # lane v021-crewwage: the sunrise after that day's pay (fired members were paid one last day)
 	if int(gov.pay_day) != day0:
 		host.hungry_hands()   # lane econ-food: people out of work gather food while the store is low
-		Weddings.day(self)    # lane births: no family reviews any more, so the town's weddings are held once a day
+		var fams: Array = Weddings.day(self)   # lane births: no family reviews any more: the town's weddings, once a day
+		HomeGrowth.day(self, fams)             # and a full family home can grow, paid by the family
 	land.step(tick)
 	if jobs_on and schools.charter_on:   # v021-edminister: the Education minister's schools keep teaching children
 		schools.step(self, int(host.cit_day()), false)
