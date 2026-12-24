@@ -1378,7 +1378,7 @@ func part_name(nm: String) -> String:
 		"w:deals": return "the world (deals between players)"
 		"w:diplo": return "the world (agreements with other civilizations)"
 		"w:relations": return "the world (pacts and fights between players)"
-		"w:space": return "the ships and who is where"
+		"w:space": return "the ships, what goes on in orbit and who is where"
 	var parts := nm.substr(1).split(":")
 	if nm.begins_with("p"):
 		return "%s hero and map" % _owner(int(parts[0]))

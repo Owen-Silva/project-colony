@@ -221,6 +221,7 @@ const SCOPE := {
 	"space_rocket": PLAYER,   # SPACE pad (sim/space/pad.gd)
 	"space_load": PLAYER, "space_unload": PLAYER, "space_launch": PLAYER,   # SPACE ships (sim/space/universe.gd)
 	"space_land": PLAYER, "space_name": PLAYER,
+	"orbit_go": PLAYER, "orbit_task": PLAYER, "orbit_drop": PLAYER, "orbit_fire": PLAYER, "orbit_lift": PLAYER,   # ships in orbit (sim/space/orbit.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"towns_home": SYS,   # war-l6: the host banned a player (net/session.gd ban); a client can't even ask for it
 	"deal": PLAYER,   # civs-b1 (PROTO 10, sim/deals.gd)
@@ -485,3 +486,25 @@ static func space_land(tick: int, ship: int, x: int, y: int) -> Dictionary:
 
 static func space_name(tick: int, ship: int, name: String) -> Dictionary:
 	return {"type": "space_name", "tick": tick, "ship": ship, "name": name}
+
+## A ship that is up goes to stand over planet `to`.
+static func orbit_go(tick: int, ship: int, to: int) -> Dictionary:
+	return {"type": "orbit_go", "tick": tick, "ship": ship, "to": to}
+
+## The loaded ship on `pad` does (pad < 0: ship -pad, in the open).
+static func orbit_up(tick: int, pad: int, to: int) -> Dictionary:
+	return {"type": "orbit_go", "tick": tick, "pad": pad, "to": to}
+
+## task = Orbit.Task; foe = a player, -1 = nobody; aim 0 = ships that can shoot first, 1 = transports first.
+static func orbit_task(tick: int, ships: Array, task: int, foe := -1, aim := 0) -> Dictionary:
+	return {"type": "orbit_task", "tick": tick, "ships": ships, "task": task, "foe": foe, "aim": aim}
+
+static func orbit_drop(tick: int, ship: int, x: int, y: int) -> Dictionary:
+	return {"type": "orbit_drop", "tick": tick, "ship": ship, "x": x, "y": y}
+
+static func orbit_fire(tick: int, ship: int, x: int, y: int) -> Dictionary:
+	return {"type": "orbit_fire", "tick": tick, "ship": ship, "x": x, "y": y}
+
+## row = which landing, as sim.drops lists them.
+static func orbit_lift(tick: int, ship: int, row: int) -> Dictionary:
+	return {"type": "orbit_lift", "tick": tick, "ship": ship, "row": row}
