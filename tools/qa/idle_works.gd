@@ -131,10 +131,20 @@ class Probe extends RefCounted:
 	var homes := false           # --homes=1: each rock tile and daily try refused for the way back (lane rock-home), one hash a day
 	var home_was := {}           # quarry id -> [its skip list, tick of its last daily try] one step ago
 	var home_n := [0, 0, -1]     # tiles refused, tries refused, tick of the first
+	var home_x := [-1, 0, 0, 0, 0]   # search nodes and time so far; most nodes in one tick, that tick; longest search time in one tick (us)
 
 	## Every tick, from the failed searches: a tile new on a public quarry's skip list, or a daily try, whose failed search
 	## went from beside that rock to a building and not to the rock itself. Reads only; an old tree has no such line.
 	func _homes(c, t: int) -> void:
+		var nodes: int = Pathfind.expanded_total
+		var us: int = Pathfind.usec_total
+		if int(home_x[0]) >= 0:
+			if nodes - int(home_x[0]) > int(home_x[2]):
+				home_x[2] = nodes - int(home_x[0])
+				home_x[3] = t
+			home_x[4] = maxi(int(home_x[4]), us - int(home_x[1]))
+		home_x[0] = nodes
+		home_x[1] = us
 		var had: bool = Pathfind.diag
 		Pathfind.diag = true
 		var fl: Array = Pathfind.fail_log.duplicate() if had else []
@@ -178,7 +188,8 @@ class Probe extends RefCounted:
 
 	func pits_end() -> void:
 		if homes:
-			print("HOMESUM seed=%d tiles=%d tries=%d first_tick=%d" % [sd, home_n[0], home_n[1], home_n[2]])
+			print("HOMESUM seed=%d tiles=%d tries=%d first_tick=%d searches=%d nodes=%d most_nodes_in_a_tick=%d at=%d longest_us_in_a_tick=%d" % [sd,
+				home_n[0], home_n[1], home_n[2], Pathfind.calls, Pathfind.expanded_total, home_x[2], home_x[3], home_x[4]])
 		var ids := pit.keys()
 		ids.sort()
 		var marks := 0
