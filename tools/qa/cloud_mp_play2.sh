@@ -11,6 +11,9 @@ if [ ! -x "$G" ]; then
 	wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q -o g.zip
 fi
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
+timeout 120 "$G" --headless --path . --check-only -s "${SCRIPT:-tools/qa/mp_play2.gd}" >"$OUT/parse.log" 2>&1
+if grep -q "Parse Error" "$OUT/parse.log"; then grep -A1 "Parse Error" "$OUT/parse.log"; echo "PARSE BAD, nothing played"; exit 1; fi
+echo "PARSE OK"
 URL=ws://127.0.0.1:41730
 run() {   # run <role> <profile>
 	xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path . --rendering-driver opengl3 --resolution 1280x720 \

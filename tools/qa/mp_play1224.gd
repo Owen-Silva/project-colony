@@ -105,8 +105,8 @@ func _host_away(pid: int) -> void:
 func _ages(pid: int, p0: Dictionary, t0: int) -> void:
 	var now: int = main.sim.tick
 	var p1 := _people(pid)
-	var hi := -1 << 30
-	var lo := 1 << 30
+	var hi: int = -1000000000
+	var lo: int = 1000000000
 	for id in p0:
 		if p1.has(id):
 			var grew: int = (now - int(p1[id])) - (now - (now - t0) - int(p0[id]))
