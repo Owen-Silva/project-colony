@@ -286,7 +286,7 @@ func set_selected(ids: Array) -> void:
 		return
 	_selected = p
 	if _open:
-		_refresh(true)
+		_refresh(false)      # part of the signature; a squad lost meanwhile must not take a held button
 
 func show_tab(i: int) -> void:
 	tab = clampi(i, 0, TABS.size() - 1)
