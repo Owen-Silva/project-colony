@@ -510,6 +510,33 @@ func test_firm_grow_state_paid_level_is_the_companys(t) -> void:
 		s2.step()
 	t.check(s2.state_hash() == a[0].state_hash(), "and 200 ticks on")
 
+## A family's own step, begun before the charter, ends when its workplace is a company's: the company goes to that level
+## too, at once and not only at the next quarter.
+func test_firm_grow_family_paid_level_is_the_companys(t) -> void:
+	var r := _ready_firm(43)
+	var c = r[0].colony
+	var fm = c.econ.firms
+	var fid: int = r[1]
+	var b = null
+	for row in _works(c):
+		if int(row[1]) == fid:
+			b = row[0]
+	t.check(b != null and int(b.get("own", 0)) > 0 and not b.has("eo"), "a family's workplace that is a company's now")
+	if b == null:
+		return
+	c.instant_build = false
+	b.up = 2                          # as Levels.apply_upgrade leaves it when the family pays
+	b.up_by = int(b.own)
+	b.up_dl = LG.Defs.zeros()
+	b.up_inc = LG.Defs.zeros()
+	b.up_prog = 0
+	if not c._upg.has(int(b.id)):
+		c._upg.append(int(b.id))
+	t.check(LG.Levels.lv(b) == 1 and int(fm.level[fid]) == 1, "level 1 while it is built")
+	LG.Levels.finish_upgrade(c, b)
+	t.check(not b.has("up") and LG.Levels.lv(b) == 2, "the building is level %d" % LG.Levels.lv(b))
+	t.check(int(fm.level[fid]) == 2, "and so is its company: %d" % int(fm.level[fid]))
+
 # --- firm-grow-2: the lot, the start hour, the panel's answer ----------------------------------------------------------
 
 const FOREIGN := 987654              # a building id nobody has

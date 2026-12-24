@@ -3,3 +3,4 @@ game/world_store.gd,game/world_lock.gd 04be0acac test_savefix test_savefix_crash
 net/world_mp.gd 04be0acac test_server_backup test_server_mp_json_whole_or_old
 sim/sim.gd 04be0acac test_pacts test_pacts_join_on_the_tick_it_changes
 sim/colony.gd 04be0acac test_stone_dry test_outpost_begun_in_stone_goes_on_in_logs
+sim/levels.gd 04be0acac test_firm_grow test_firm_grow_family_paid_level_is_the_companys
