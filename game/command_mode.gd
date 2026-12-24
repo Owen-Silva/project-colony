@@ -112,6 +112,7 @@ var _area_from := Vector2i.ZERO
 var _area_to := Vector2i.ZERO
 var _area_sp := Vector2.INF        # lane qol-zones: screen point of the area press
 var _drew_zoom := 0.0
+var tag_rect := Rect2()         # where the box's tag was drawn last, on the screen (tests and shots read it)
 var crew_chip: Label               # lane cit-view: "CREW n" on the card while citizens are on (who takes orders)
 var _crew_n := -1
 # QA 12-10 (crowded top right): the card is placed in the free span of its line (clear of the clock card, the
@@ -738,7 +739,7 @@ func _draw_preview() -> void:
 		if gone > 0:
 			var tiles := "%s district %s" % [EconUi.num(gone), "tile" if gone == 1 else "tiles"]
 			what = tiles if ids.is_empty() else what + ", " + tiles
-		_tag(preview, _tag_at(rect.position), "%s: %s" % [AreaStyle.ERASE_NAME, what], tk)
+		_put_tag(rect, "%s: %s" % [AreaStyle.ERASE_NAME, what], tk)
 		return
 	if tool == AreaStyle.DISTRICT:               # lane tower2: a red box = the sim will say no
 		var tag := district_tag(r)
@@ -746,7 +747,7 @@ func _draw_preview() -> void:
 			col = AreaStyle.ERASE_COLOR
 		preview.draw_rect(rect, Color(col, 0.24))
 		_dashed(preview, rect, k, col)
-		_tag(preview, _tag_at(rect.position), tag, tk)
+		_put_tag(rect, tag, tk)
 		return
 	if AreaStyle.is_zone(tool):                  # lane own-levers: another player's tiles are washed red
 		var pl := _zone_plan(r)
@@ -759,19 +760,77 @@ func _draw_preview() -> void:
 			for b: Rect2 in sh.rects:
 				preview.draw_rect(Rect2(at + b.position * TPX, b.size * TPX), Color(AreaStyle.ERASE_COLOR, 0.6))
 		_dashed(preview, rect, k, col)
-		_tag(preview, _tag_at(rect.position), ZoneTool.tag(main.sim, pl, tool), tk)
+		_put_tag(rect, ZoneTool.tag(main.sim, pl, tool), tk)
 		return
 	preview.draw_rect(rect, Color(col, 0.16))
 	_dashed(preview, rect, k, col)
 	var maxed: bool = w == Orders.AREA_MAX or h == Orders.AREA_MAX
-	_tag(preview, _tag_at(rect.position), "%s %d x %d%s" % [AreaStyle.name_of(tool), w, h, " (max)" if maxed else ""], tk)
+	_put_tag(rect, "%s %d x %d%s" % [AreaStyle.name_of(tool), w, h, " (max)" if maxed else ""], tk)
 
-## Lane tower2: where the box's tag goes: its top left corner, or just under the tool card when that corner is above it.
-func _tag_at(p: Vector2) -> Vector2:
+## The box's tag, drawn where it can be read.
+func _put_tag(rect: Rect2, text: String, tk: float) -> void:
+	tag_rect = _tag_screen(rect, text, tk)
+	var g := ceilf(tk)                           # the ink edge _tag draws round its box
+	_tag(preview, _to_world(Vector2(tag_rect.position.x, tag_rect.end.y)) + Vector2(g, g), text, tk)
+
+func _to_world(p: Vector2) -> Vector2:
+	return main.camera.position + (p - main.screen_center()) / maxf(main.zoom, 0.01)
+
+## The tag's screen rect, ink edge and all: over the box's top left corner (lane tower2: under the tool card when that
+## corner is above it). Lane own-levers: the cards lie over the map, so where one would cover it ("Set a tax rate" at
+## 1280x720) the tag goes to the nearest place clear of them all.
+func _tag_screen(rect: Rect2, text: String, tk: float) -> Rect2:
 	var z := maxf(main.zoom, 0.01)
-	var top: float = main.camera.position.y + (tools_rect().end.y - main.screen_center().y) / z
-	var tag_h := float((PixelFont.SIZE + 8) * GameTheme.ui_scale) / z
-	return Vector2(maxf(p.x, main.camera.position.x + (8.0 - main.screen_center().x) / z), maxf(p.y, top + tag_h))
+	var g := ceilf(tk) * z
+	var k := float(GameTheme.ui_scale)
+	var view: Vector2 = main.screen_center() * 2.0
+	var sz := Vector2(PixelFont.text_width(text) + 8.0, PixelFont.SIZE + 5.0) * g
+	var corner: Vector2 = (rect.position - main.camera.position) * z + main.screen_center()
+	var top := tools_rect().end.y + 3.0 * k
+	var room := Rect2(5.0 * k, top, view.x - 10.0 * k, view.y - 5.0 * k - top)
+	return Rect2(tag_spot(corner - Vector2(g, sz.y + g), sz, room, _tag_blocks(), 2.0 * k), sz)
+
+## What lies over the map while a box is drawn, screen rects.
+func _tag_blocks() -> Array:
+	var out := _keep_outs()
+	out.append(tools_rect())
+	var hud = main.get("hud")
+	if hud != null and hud.has_method("_goal_cards_rect"):
+		out.append(hud._goal_cards_rect())
+	var hc = main.get("hud_colony")
+	if hc != null and hc.has_method("bottom_rects"):
+		out.append_array(hc.bottom_rects())
+		out.append(hc.menu_bar_rect())
+	return out.filter(func(r: Rect2): return r.has_area())
+
+## Top left for a tag of `sz` that wants to be at `want`: there when it is free, else the nearest place inside `room`
+## beside, over or under a block, `gap` clear of all of them. No such place: as near `want` as `room` lets it.
+static func tag_spot(want: Vector2, sz: Vector2, room: Rect2, blocks: Array, gap: float) -> Vector2:
+	var last := (room.end - sz).max(room.position)
+	var first := want.clamp(room.position, last)
+	if _tag_free(Rect2(first, sz), blocks):
+		return first
+	var xs: Array[float] = [first.x]
+	var ys: Array[float] = [first.y]
+	for r: Rect2 in blocks:
+		xs.append_array([r.position.x - gap - sz.x, r.end.x + gap])
+		ys.append_array([r.position.y - gap - sz.y, r.end.y + gap])
+	var best := first
+	var best_d := INF
+	for y in ys:
+		for x in xs:
+			var at := Vector2(x, y)
+			var d := first.distance_squared_to(at)
+			if d < best_d and at == at.clamp(room.position, last) and _tag_free(Rect2(at, sz), blocks):
+				best = at
+				best_d = d
+	return best
+
+static func _tag_free(box: Rect2, blocks: Array) -> bool:
+	for r: Rect2 in blocks:
+		if r.intersects(box):
+			return false
+	return true
 
 ## Dashed outline with an ink edge (as the selection layer's work areas).
 static func _dashed(ci: CanvasItem, r: Rect2, k: float, col: Color) -> void:
