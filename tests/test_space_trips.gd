@@ -155,6 +155,7 @@ func _act(op: String, what: Callable, gone := {}) -> bool:
 	var u = ms[0]
 	var was := _known()
 	var rows := JSON.stringify(u.fleet.to_dict())
+	var tanks := _tanks(u)
 	var slept := {}
 	for id: int in Rest.nap_ids(u):
 		slept[id] = u.tick - int(u.naps[id].since)
@@ -172,6 +173,11 @@ func _act(op: String, what: Callable, gone := {}) -> bool:
 			if line.begins_with(Flights.APART.get_slice("%", 0)):
 				before = Census.add(before, Census.of_load({"goods": Pad.parts()}))
 				_did("taken apart")
+	for id: int in tanks:               # it left on its own fuel: what its crew had pumped in for it goes back to storage
+		var gone_up: Dictionary = u.fleet.ship(id)
+		if not gone_up.is_empty() and int(gone_up.ph) != Ships.Ph.LOADING:
+			before = Census.add(before, Census.of_load({"goods": [[Defs.Res.FUEL, tanks[id]]]}))
+			_did("tank given back")
 	var woke: Array = slept.keys().filter(u.awake)
 	for id: int in woke:                # his hero stands on it, or a ship is there: what its towns did asleep is booked with it
 		before = Census.add(before, _news_of(id, slept[id]))
@@ -195,6 +201,19 @@ func _act(op: String, what: Callable, gone := {}) -> bool:
 	dig = ShipTest._mix(ShipTest._mix(dig, op.hash()), int(now.count.get("people", 0)) * 1000 + u.fleet.rows.size())
 	_step_done(op)
 	return was.hash != now.hash
+
+## Ship id -> fuel in the tank of its pad, for ships that stand on a pad with fuel of their own (no census counts a tank).
+static func _tanks(u) -> Dictionary:
+	var out := {}
+	for r: Dictionary in u.fleet.rows:
+		var body := int(r.from)
+		if int(r.ph) != Ships.Ph.LOADING or int(r.get("pad", 0)) <= 0 or int(r.get("fuel", 0)) <= 0 or not u.bodies.has(body):
+			continue
+		var p = u.bodies[body].player(int(r.pid))
+		var b = p.colony.building(int(r.pad)) if p != null and p.colony != null else null
+		if b != null and not b.is_empty() and Pad.fuel_in(b) > 0:
+			out[int(r.id)] = Pad.fuel_in(b)
+	return out
 
 ## An order as a player gives it. For a planet asleep it waits there, and the planet wakes for it.
 func _order(op: String, cmd: Dictionary, pid: int, body: int) -> bool:
