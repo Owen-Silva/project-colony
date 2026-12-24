@@ -808,7 +808,7 @@ func canonical() -> PackedInt32Array:
 func to_dict() -> Dictionary:
 	var rows := []
 	for sq in cap:
-		if ql[sq] > 0 or sn[sq] >= 0:
+		if ql[sq] > 0 or sn[sq] >= 0 or qfac[sq] >= 0:     # (through with its orders: whose it was is hashed again with its next slots)
 			rows.append(_row(sq))
 	return {} if rows.is_empty() else {"v": 1, "rows": rows}
 
