@@ -9,6 +9,9 @@ const Rig = preload("res://tests/clicks_rig.gd")
 const PE = preload("res://tests/test_polish_1210e.gd")
 const SP = preload("res://tests/test_server_panel.gd")
 const Look = preload("res://tests/phone_look.gd")
+const EU = preload("res://tests/test_econ_ui.gd")
+const GP = preload("res://tests/test_gov_phone.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const WINDOWS := [Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(640, 360), Vector2i(393, 852), Vector2i(360, 740)]
 
 func _none(t, bad: Array, what: String) -> void:
@@ -114,3 +117,160 @@ func _press(t, sv: SubViewport, p, key: String, what: String) -> void:
 	t.check(_seen(p, b, Rect2(Vector2.ZERO, Vector2(sv.size))), "%s: %s is whole on the screen: %s" % [what, key, b.get_global_rect()])
 	Rig.click_at(sv, b.get_global_rect().get_center())
 	_lay(p)
+
+# --- The economy window's tables ----------------------------------------------------------------------------------
+
+const UPRIGHT := [Vector2i(393, 852), Vector2i(360, 740)]
+## The figures' names each table must say in every row that has the figure (the header they stood in is gone).
+const NAMES := {
+	"prices": ["Now", "Trend", "Sold/day", "Today"],
+	"exchange": ["Price", "Day"],
+	"officials": [],                      # an empty office has no figures; checked by _named below
+	"business": ["Sector", "Level", "Staff", "Wage", "Profit", "Cash", "Debt", "Owner"],
+	"news": []}
+
+## An open economy window showing page `id`, laid out.
+func _econ(t, vp: Vector2i, id: String, scenario := "big") -> Array:
+	var pair: Array = EU.new()._phone_screen(t, Vector2(vp), scenario)
+	pair[1].open(null)
+	pair[1].show_page(id)
+	_lay_econ(pair[1])
+	return pair
+
+static func _lay_econ(e) -> void:
+	Look.lay(e.root)
+	e.fit_phone()
+	Look.lay(e.root)
+
+## The page's table rows on show: list buttons, or the News page's plain rows.
+static func _rows_of(page: Control) -> Array:
+	var out: Array = []
+	if page.page_id == "news":
+		return page.list.get_children().filter(func(c): return c is HBoxContainer)
+	for b: Button in page.find_children("*", "Button", true, false):
+		if b.is_visible_in_tree() and ["Price_", "Stock_", "Money_", "Role_", "Firm_"].any(func(p): return String(b.name).begins_with(p)):
+			out.append(b)
+	return out
+
+static func _words(row: Control) -> Array:
+	return Look.leaves(row).filter(func(c): return c is Label).map(func(c): return (c as Label).text)
+
+func scene_test_pt_economy_rows_are_cards_on_a_phone(t) -> void:
+	var was := GameTheme.ui_scale
+	for id: String in NAMES:
+		var desk: Array = _econ(t, Vector2i(1280, 720), id)
+		var said := {}
+		for row: Control in _rows_of(desk[1].pages[id]):
+			said[_key_of(row)] = _words(row)
+		desk[0].free()
+		for vp: Vector2i in UPRIGHT:
+			var pair: Array = _econ(t, vp, id)
+			var e = pair[1]
+			var what := "%s economy %s" % [vp, id]
+			var rows := _rows_of(e.pages[id])
+			t.check(e.tab_shown(id) and rows.size() >= 3 and rows.size() == said.size(), "%s: %d rows (%d on a desktop)" % [what, rows.size(), said.size()])
+			var lost: Array = []
+			var nameless: Array = []
+			var tall: Array = []
+			var at := {}
+			for row: Control in rows:
+				var words := _words(row)
+				for w in said.get(_key_of(row), ["(no such row)"]):
+					if w != "-" and not w in words:
+						lost.append("%s: '%s'" % [row.name, w])
+				for n in NAMES[id]:
+					if not n in words:
+						nameless.append("%s: %s" % [row.name, n])
+				for l: Label in Look.leaves(row):
+					if l.get_line_count() > 1 and Look.text_w(l, l.text) < vp.x * 0.35:
+						tall.append(Look.say(l))
+					if l.text in NAMES[id]:
+						at[l.text] = (at.get(l.text, {}) as Dictionary).merged({snappedf(l.get_global_rect().position.x, 1.0): true})
+			_none(t, lost, what + ": every figure of the desktop row is there")
+			_none(t, nameless, what + ": every figure has its name")
+			_none(t, tall, what + ": a short text stands on one line")
+			for n in at:
+				t.check((at[n] as Dictionary).size() == 1, "%s: '%s' stands at one place in every row: %s" % [what, n, at[n].keys()])
+			GP.new()._looks_right(t, e.panel, vp, what)
+			pair[0].free()
+	GameTheme.ui_scale = was
+
+## A row's name; a News row has none, its place in the list tells it.
+static func _key_of(row: Control) -> String:
+	return String(row.name) if row is Button else "%d" % row.get_index()
+
+func scene_test_pt_economy_last_row_and_close_can_be_pressed(t) -> void:
+	var was := GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(640, 360)]:
+		for id: String in NAMES:
+			var pair: Array = _econ(t, vp, id)
+			var e = pair[1]
+			var what := "%s economy %s" % [vp, id]
+			var rows := _rows_of(e.pages[id])
+			var b: Control = e.pages[id].filter_buttons[1] if id == "news" else rows[-1]
+			_press_in(t, pair[0], e, b, what + ", last row")
+			t.check((b as Button).button_pressed, "%s: %s is picked" % [what, b.name])
+			if id == "business":
+				_press_in(t, pair[0], e, e.pages[id].head_btns["cash"], what + ", sort by cash")
+				rows = _rows_of(e.pages[id])
+				t.check(rows.size() >= 3 and e.pages[id].get_combined_minimum_size().x <= e.phone_page_w() + 0.5, what + ": sorted rows fit at once")
+			if id == "news":
+				t.check(e.pages[id].filter == 1 and e.pages[id].get_combined_minimum_size().x <= e.phone_page_w() + 0.5, what + ": the filtered rows fit at once")
+			if e.close_btn.visible:
+				_press_in(t, pair[0], e, e.close_btn, what + ", Close")
+				t.check(not e.is_open(), what + ": Close closes it")
+			pair[0].free()
+	GameTheme.ui_scale = was
+
+func _press_in(t, sv: SubViewport, e, b: Control, what: String) -> void:
+	if e.page_scroll.is_ancestor_of(b):
+		e.page_scroll.ensure_control_visible(b)
+		Look.lay(e.root)
+	var sees := Rect2(Vector2.ZERO, Vector2(sv.size))
+	if e.page_scroll.is_ancestor_of(b):
+		sees = sees.intersection(e.page_scroll.get_global_rect())
+	var r := b.get_global_rect().intersection(sees)
+	t.check(r.size.y >= minf(b.size.y, sees.size.y) - 1.0 and r.size.x >= b.size.x - 1.0, "%s: whole on the screen: %s of %s" % [what, r, b.get_global_rect()])
+	Rig.click_at(sv, r.get_center())
+	Look.lay(e.root)
+
+## New figures (one set an hour) leave the page where the player scrolled it; another tab starts at its top.
+func scene_test_pt_economy_new_figures_keep_the_scroll(t) -> void:
+	var was := GameTheme.ui_scale
+	var pair: Array = _econ(t, UPRIGHT[0], "prices")
+	var e = pair[1]
+	e.page_scroll.scroll_vertical = 200
+	var at: int = e.page_scroll.scroll_vertical
+	t.check(at > 100, "the page scrolls (%d)" % at)
+	e.use_fake(EU.Fake.make("big"))
+	_lay_econ(e)
+	t.check(e.page_scroll.scroll_vertical == at, "new figures: still at %d, was %d" % [e.page_scroll.scroll_vertical, at])
+	e.show_page("news")
+	t.check(e.page_scroll.scroll_vertical == 0, "another tab starts at the top")
+	pair[0].free()
+	GameTheme.ui_scale = was
+
+## Cards on a phone, then a wide window: every word and button where a window that was never narrow has it.
+func scene_test_pt_economy_wide_again_is_the_desktop_page(t) -> void:
+	var was := GameTheme.ui_scale
+	for id: String in NAMES:
+		var got: Array = []
+		for first: Vector2i in [Vector2i(1280, 720), UPRIGHT[0]]:
+			var pair: Array = _econ(t, first, id)
+			var e = pair[1]
+			GameTheme.ui_scale = 2
+			e.root.theme = GameTheme.get_theme(2)
+			GameTheme.rescale_tree(e.root)
+			pair[0].size = Vector2i(1280, 720)
+			e._relayout()
+			e.show_page(id)
+			Look.lay(e.root)
+			t.check(not e.phone and not EconPhone.touched(e.pages[id]), "%s from %s: no phone change left" % [id, first])
+			got.append(Look.leaves(e.pages[id]).map(func(c): return [String(c.get("text")), c.get_global_rect()]))
+			pair[0].free()
+		var off: Array = []
+		for i in mini(got[0].size(), got[1].size()):
+			if got[0][i] != got[1][i]:
+				off.append("%s was %s" % [got[1][i], got[0][i]])
+		t.check(got[0].size() == got[1].size() and off.is_empty(), "%s: as on a desktop (%d and %d): %s" % [id, got[0].size(), got[1].size(), off.slice(0, 4)])
+	GameTheme.ui_scale = was

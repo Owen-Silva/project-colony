@@ -42,6 +42,15 @@ func refresh(s: Dictionary) -> void:
 	updates += 1
 	update(s)
 
+## Lane phone-tables: the page's tables, for a window held upright (EconPhone.cards: rows, caps, head, line).
+func phone_tables() -> Array:
+	return []
+
+## The page made rows anew on a press: a phone lays them out now, not at the next look.
+func refit() -> void:
+	if screen is Object and "phone" in screen and screen.phone:
+		screen.fit_phone()
+
 ## Tick to stamp on a new command.
 func tick() -> int:
 	return screen.source.tick() if screen != null else 0

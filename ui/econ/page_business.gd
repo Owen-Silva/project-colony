@@ -280,6 +280,11 @@ static func _col(f: Dictionary, col: String, i: int) -> int:
 
 # --- Company table ----------------------------------------------------------------------------------------------
 
+## The header stays on a phone: its buttons sort the companies.
+func phone_tables() -> Array:
+	return [{"rows": row_btns.values().map(func(b): return b.get_child(0)), "line": true,
+		"caps": ["**", "Sector", "*", "Level", "Staff", "Wage", "Profit", "Cash", "Debt", "", "Owner"]}]
+
 func _sort_by(key: String) -> void:
 	if key == sort_key:
 		sort_desc = not sort_desc
@@ -289,6 +294,7 @@ func _sort_by(key: String) -> void:
 	_mark_sort()
 	_rows()
 	var dir := ("high to low" if sort_desc else "low to high") if key in DESC_FIRST else ("Z to A" if sort_desc else "A to Z")
+	refit()
 	status("Companies sorted by %s, %s." % [_head_text(key).to_lower(), dir])
 
 func _head_text(key: String) -> String:
@@ -614,6 +620,7 @@ func _show_view(id: String) -> void:
 	for k in view_btns:
 		(view_btns[k] as Button).set_pressed_no_signal(k == id)
 	_side()
+	refit()
 
 func _pub_jobs() -> Array:
 	var gov: Dictionary = snap.get("gov", {})

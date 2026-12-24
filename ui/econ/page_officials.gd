@@ -57,6 +57,7 @@ var off_box: VBoxContainer
 var o_portrait: TextureRect
 var o_name: Label
 var o_bar: ProgressBar
+var hdr: HBoxContainer
 var o_skill: Label
 var o_style: Label
 var o_pay: Label
@@ -83,11 +84,14 @@ func build() -> void:
 	_build_list(body)
 	_build_detail(body)
 
+func phone_tables() -> Array:
+	return [{"rows": rows.map(func(r): return r.box), "head": hdr, "caps": ["", "*", "**", "*", "Skill", "Style", "Pay"]}]
+
 func _build_list(body: HBoxContainer) -> void:
 	var col := EUI.vbox(body, 3)
 	GameTheme.set_min(col, Vector2(LIST_W, 0))
 	summary = EUI.label(col, "")
-	var hdr := EUI.hbox(col, 2)
+	hdr = EUI.hbox(col, 2)
 	_pad(hdr, 8 + 12)
 	for c in COLS:
 		var l := EUI.cell(hdr, String(c[0]), int(c[1]), bool(c[2]))

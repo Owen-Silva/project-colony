@@ -29,6 +29,7 @@ var filter := 0
 var filter_buttons: Array = []
 var count_label: Label
 var list: VBoxContainer
+var head: HBoxContainer
 var shown := 0               # rows in the list after the last rebuild (tests / screenshots)
 
 func build() -> void:
@@ -46,7 +47,7 @@ func build() -> void:
 	EUI.spacer(top)
 	count_label = EUI.note(top, "")
 
-	var head := EUI.hbox(self, 4)
+	head = EUI.hbox(self, 4)
 	_head_cell(head, "When", 92)
 	_head_cell(head, "", 24)
 	var story := _head_cell(head, "Story", 60)
@@ -73,6 +74,11 @@ func set_filter(i: int) -> void:
 	filter = clampi(i, 0, FILTERS.size() - 1)
 	_mark_filters()
 	_rebuild(snap)
+	refit()
+
+func phone_tables() -> Array:
+	return [{"rows": list.get_children().filter(func(c): return c is HBoxContainer), "head": head, "line": true,
+		"caps": ["**", "*", "=", "=Why", "*"]}]
 
 func _mark_filters() -> void:
 	for i in filter_buttons.size():
@@ -136,8 +142,8 @@ func _row(s: Dictionary, it: Dictionary) -> void:
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if big:
 		_tag_style(tag)
-	var head := EUI.cell(row, text, 60)
-	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var story := EUI.cell(row, text, 60)
+	story.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var c := EUI.cell(row, why if why != "" else "-", 112)
 	c.add_theme_color_override(&"font_color", EUI.MUTED)
 	var mag := magnitude(it)

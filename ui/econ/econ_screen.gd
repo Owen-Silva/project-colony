@@ -88,6 +88,7 @@ var toast: PanelContainer
 ## page scroll (the pages move here and reflow to the width: econ_phone.gd).
 var phone := false
 var phone_fits := 0                # econ_phone fit passes run (tests)
+var _top_page := ""               # the page the phone scroll last went to the top for
 var _tight := false                # lane gov-phone: a phone held upright (EconPhone.upright); 1024x768 has the phone layout too, not this
 var _sub: VBoxContainer
 var close_btn: Button
@@ -267,6 +268,7 @@ func close() -> void:
 	if not _open:
 		return
 	_open = false
+	_top_page = ""
 	root.visible = false
 	set_process(false)
 	_place_toast()
@@ -387,7 +389,9 @@ func show_page(id: String) -> void:
 			pages[pid].refresh(_snap)
 	if phone:
 		fit_phone()
-		page_scroll.scroll_vertical = 0
+		if current != _top_page:       # new figures come every hour: they leave the page where the player scrolled it
+			page_scroll.scroll_vertical = 0
+		_top_page = current
 
 ## Force a rewrite of the open page (after a command, so the "sent" state shows at once).
 func refresh_current() -> void:
@@ -737,6 +741,9 @@ func fit_phone() -> void:
 			continue
 		if _tight:
 			EconPhone.thumbs(c)
+			if c.has_method("phone_tables"):
+				for table: Dictionary in c.phone_tables():
+					EconPhone.cards(table, w)
 		for i in 4:
 			phone_fits += 1
 			if EconPhone.fit(c, w) == 0:

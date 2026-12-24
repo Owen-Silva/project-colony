@@ -66,6 +66,7 @@ var abroad_box: VBoxContainer
 var money_box: VBoxContainer
 var abroad_list: VBoxContainer
 var money_list: VBoxContainer
+var heads := {}                 # list -> its header row
 var abroad_rows := {}           # fid -> {"btn", "cells"}
 var money_rows := {}            # currency id -> {"btn", "cells"}
 var badge_row: HBoxContainer
@@ -163,6 +164,15 @@ func _build_market(body: HBoxContainer) -> void:
 	money_list.name = "Currencies"
 	_show_tab("home")
 
+func phone_tables() -> Array:
+	var out: Array = []
+	for row in [[list, rows, COLS], [abroad_list, abroad_rows, ABROAD_COLS], [money_list, money_rows, MONEY_COLS]]:
+		var caps: Array = ["", "*", "**"]
+		for c in (row[2] as Array).slice(2):
+			caps.append(("=" if String(c[0]) == "Whose" else "") + String(c[0]))
+		out.append({"rows": (row[1] as Dictionary).values().map(func(r): return r.btn.get_child(0)), "head": heads[row[0]], "caps": caps})
+	return out
+
 ## A column header and the scrolling list under it; returns the list.
 func _table(box: VBoxContainer, cols: Array, art_h: int) -> VBoxContainer:
 	var hdr := EUI.hbox(box, 2)
@@ -170,7 +180,9 @@ func _table(box: VBoxContainer, cols: Array, art_h: int) -> VBoxContainer:
 	for c in cols:
 		var l := EUI.cell(hdr, String(c[0]), int(c[1]), bool(c[2]))
 		l.add_theme_color_override(&"font_color", EUI.MUTED)
-	return EUI.scroll(box, Vector2(LIST_W, art_h))
+	var into := EUI.scroll(box, Vector2(LIST_W, art_h))
+	heads[into] = hdr
+	return into
 
 func _show_tab(id: String) -> void:
 	tab = id
