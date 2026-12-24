@@ -657,6 +657,28 @@ func t_laws() -> void:
 		var want := clampi(l0 + d * GovScreen.LEVY_STEP, 0, DC.LEVY_MAX)
 		check(why == "" and l1 == want and lt.contains(EUI.pct(l1)), "laws", bn, "levy %d -> %d, label shows %s" % [l0,
 			want, EUI.pct(want)], "%s levy %d, label '%s'" % [why, l1, lt])
+	# lane own-levers: study grant and skilled post bonus, one step up and back down
+	for sr in GovScreen.SCHOOL_ROWS:
+		var lever := String(sr[0])
+		var no: String = main.cit_ui.gov.school_why(s)
+		for d in [1, -1]:
+			var bn := ("SchoolUp_" if d > 0 else "SchoolDown_") + lever
+			var b = fnd(pg, bn)
+			if no != "":
+				check(b != null and b.disabled and String(b.tooltip_text) == no and txt(pg, "SchoolNote_" + lever) == no, "laws", bn,
+					"off, hover and row say '%s'" % no, "missing" if b == null else "off=%s hover '%s'" % [str(b.disabled), _short(b.tooltip_text)])
+				continue
+			var v0: int = GovScreen.school_value(s, lever)
+			var want := clampi(v0 + d, 0, CE.SCHOOL_LEVER_MAX)
+			if want == v0:            # at the end of the range (a minister may have set it there): the button is off
+				check(b != null and b.disabled, "laws", bn, "off at %d" % v0, "still on" if b != null else "missing")
+				continue
+			var why := press(b)
+			await ff(4)
+			var v1: int = GovScreen.school_value(s, lever)
+			var vt := txt(pg, "SchoolValue_" + lever)
+			check(why == "" and v1 == want and vt == GovScreen.school_meals(want), "laws", bn, "%s %d -> %d, row shows it" % [lever, v0, want],
+				"%s %s %d, row '%s'" % [why, lever, v1, vt])
 	# Immigration
 	for p in GovScreen.IMMIGRATION:
 		var v := String(p[0])

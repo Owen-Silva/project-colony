@@ -13,6 +13,7 @@ const WV = preload("res://tests/test_worldview.gd")
 const BorderLayer = preload("res://game/border_layer.gd")
 const LettersButton = preload("res://ui/letters/letters_button.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
+const Rig = preload("res://tests/clicks_rig.gd")
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080)]
 const SHORT := "3 buildings finished"
@@ -758,3 +759,42 @@ func scene_test_ui_left_long_news_stays_wide(t) -> void:
 		desk.close()
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+# --- Lane own-levers: the Home pin lay over "Your land" ---------------------------------------------------------------
+
+func test_land_note_keeps_off_the_pins(t) -> void:
+	var was := GameTheme.ui_scale
+	GameTheme.ui_scale = 2
+	var view := Vector2(1280, 720)
+	var sz := Vector2(120, 30)
+	var pin := Rect2(560, 300, 60, 40)
+	var name := Rect2(550, 270, 80, 28)
+	t.check(BorderLayer._off_marks(Vector2(20, 20), sz, view, [pin, name]) == Vector2(20, 20), "no pin there: the note stays")
+	var p: Vector2 = BorderLayer._off_marks(Vector2(540, 310), sz, view, [pin, name])
+	t.check(p.y < 270.0 - sz.y and p.x == 540.0, "above the pin and its name (%s)" % p)
+	var top := Rect2(560, 10, 60, 40)
+	p = BorderLayer._off_marks(Vector2(540, 20), sz, view, [top])
+	t.check(p.y > top.end.y, "no room above: under it (%s)" % p)
+	GameTheme.ui_scale = was
+
+## In Build mode over my own land, with a pin just where the note would go. Red without _off_marks in _update_hover.
+func scene_test_your_land_is_not_under_the_home_pin(t) -> void:
+	var was := GameTheme.ui_scale
+	var s = Sim.new()
+	s.new_game(6161)
+	s.step()
+	var m = Rig.main_at(t, "landnote", Vector2i(1280, 720), s)
+	Rig.build_mode(t, m)
+	var bl = m.border_layer
+	bl.mouse_local = Vector2(640, 380)
+	Rig.frames(m, 20)
+	t.check(bl.hover_text() == "Your land", "the note shows (%s)" % bl.hover_text())
+	var free: Rect2 = bl.hover_rect()
+	var pin := Rect2(free.get_center() - Vector2(20, 5), Vector2(40, 40))
+	m.wp_markers.canvas.visible = true
+	m.wp_markers._marks.assign([pin])           # headless draws nothing: the pin is put where the note stands
+	Rig.frames(m, 20)
+	t.check(bl.hover_shown() and not bl.hover_rect().intersects(pin), "the note went clear of the pin (%s, %s)" % [bl.hover_rect(), pin])
+	t.check(bl.hover_rect().get_center().distance_to(free.get_center()) < 160.0, "and stayed near the mouse (%s, was %s)" % [bl.hover_rect(), free])
+	Rig.done(m)
+	GameTheme.ui_scale = was

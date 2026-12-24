@@ -21,6 +21,9 @@ const INK_A := 0.7
 var colony_of := Callable()      # -> my colony (or null)
 var place_of := Callable()       # anchor tile -> [node position, local px per tile, screen px per local px]
 var line_px := 3.0               # the edge line's width on screen, whatever the zoom
+var tiles := Callable()          # lane own-levers: colony -> {tile key: 1}; not set = the tower district
+var tint: Color = AreaStyle.DISTRICT_COLOR
+var edge: Color = AreaStyle.DISTRICT_EDGE
 var rebuilds := 0                # tests / bench: how many times the shape was built
 
 var _shape := {}
@@ -122,7 +125,7 @@ func _process(delta: float) -> void:
 	_wait -= delta
 	if _wait <= 0.0:
 		_wait = CHECK_S
-		var d := tiles_of(colony_of.call())
+		var d: Dictionary = tiles.call(colony_of.call()) if tiles.is_valid() else tiles_of(colony_of.call())
 		var sig := 0 if d.is_empty() else d.hash()
 		if sig != _sig:
 			_sig = sig
@@ -145,8 +148,8 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	if _shape.is_empty():
 		return
-	var fill := Color(AreaStyle.DISTRICT_COLOR, FILL_A)
+	var fill := Color(tint, FILL_A)
 	for r: Rect2 in _shape.rects:
 		draw_rect(r, fill)
 	draw_multiline(_shape.edges, Color(P.INK, INK_A), _line * 2.0)
-	draw_multiline(_shape.edges, AreaStyle.DISTRICT_EDGE, _line)
+	draw_multiline(_shape.edges, edge, _line)

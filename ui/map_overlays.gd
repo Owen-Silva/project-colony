@@ -120,6 +120,7 @@ func _init() -> void:
 	add_child(inspector)
 	inspector.command.connect(func(c: Dictionary): command.emit(c))
 	inspector.squads_of = func(): return chips.selected if chips != null else PackedInt32Array()
+	inspector.clear_of = _card_blocks
 	panel = ArmyMapPanel.new()
 	panel.ov = self
 	add_child(panel)
@@ -138,6 +139,20 @@ func setup(p_main, p_chips, p_sim, p_me: int) -> void:
 	_dragging = false
 	_lpress = false
 	_boxing = false
+
+## Lane own-levers: what the wall card (bottom left) must not lie under: the squad strip, the hero's bars, the menu bar.
+func _card_blocks() -> Array:
+	var out: Array = []
+	if chips != null:
+		out.append_array(chips.strip_rects())
+		for a in chips.above:
+			if is_instance_valid(a) and a.is_visible_in_tree():
+				out.append(a.get_global_rect())
+	var hc = main.get("hud_colony") if main != null else null
+	var mb = hc.get("menu_bar") if hc != null else null
+	if mb != null and mb.bar.is_visible_in_tree():
+		out.append(mb.bar_rect())
+	return out
 
 func _process(_delta: float) -> void:
 	_sync_district()

@@ -36,6 +36,9 @@ const EconPhone = preload("res://ui/econ/econ_phone.gd")   # nits-2: reflows a p
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
+const CE = preload("res://sim/econ/commands_econ.gd")   # lane own-levers: set_school, hand_back
+const DE = preload("res://sim/econ/defs_econ.gd")
+const OF = preload("res://sim/econ/officials.gd")
 
 const TABS := [["laws", "Laws"], ["crew", "Works crew"], ["priorities", "Priorities"], ["petitions", "Petitions"],
 	["bounties", "Bounties"], ["stock", "Stockpile"], ["economy", "Economy"]]
@@ -43,8 +46,8 @@ const TABS := [["laws", "Laws"], ["crew", "Works crew"], ["priorities", "Priorit
 ## shown tab before them ends with "<Tab> opens <when>." (a LaterTabs note). The rest always show.
 const LATER_TABS := {"priorities": "once you place a public building", "bounties": "once families live in the colony",
 	"stock": "once families live in the colony"}
-const PANEL_ART := Vector2(600, 284)
-const PAGE_ART := Vector2(584, 214)
+const PANEL_ART := Vector2(600, 338)
+const PAGE_ART := Vector2(584, 268)
 const PHONE_MARGIN := 4.0          # nits-2: art px kept free each side; a window too narrow for PANEL_ART gets the phone layout
 const PHONE_TALL := 0.72           # share of the height over the menu bar it takes: messages need a free row above it
 const NAME_W := 70                 # art px of a law's name column
@@ -78,6 +81,20 @@ const BOUNTY_UNITS_MAX := 500
 const BOUNTY_REWARD_MAX := 50
 const IMMIGRATION := [["open", "Open"], ["limited", "Limited"], ["closed", "Closed"]]
 const LEVY_STEP := 500
+## Lane own-levers: the two school levers the sim takes from the player (econ_set_school), as steppers on the Laws page.
+## [lever, name, what one step pays, [one person, several people], hover text]
+const SCHOOL_ROWS := [
+	["study_grant", "Study grant", "Meals a day for each student.", ["student", "students"],
+		"Families with someone studying get these meals each morning, from public food.\nIf public food runs out, some of them go without."],
+	["post_bonus", "Skilled post bonus", "Meals a day for each skilled worker.", ["person", "people"],
+		"Works crew in a job that needs school get these meals each morning, from public food.\nIf public food runs out, some of them go without."],
+]
+const SCHOOL_NAME_W := 92          # art px: "Skilled post bonus" does not fit NAME_W
+const SCHOOL_COUNT_MS := 1000      # the people are counted at most this often while the page just stays open
+const SCHOOL_NO_JOBS := "Wage jobs are off in this world"
+const SCHOOL_NO_CHARTER := "Needs the town charter first"
+const NO_TOWN := "You have no town yet"
+const NO_CITIZENS := "Citizens are off in this world"
 const HIRE_FIRST := 3
 
 var sim_getter: Callable           # () -> the Sim (cit_ui: main.sim)
@@ -108,6 +125,10 @@ var preset_buttons := {}           # preset id -> Button
 var levy_label: Label
 var levy_note: Label
 var levy_buttons: Array = []       # lane v021-govfix G1: [-5%, +5%] (locked after the charter)
+var school_ctl := {}               # lane own-levers: lever -> {"down": Button, "value": Label, "up": Button, "note": Label}
+var school_lock: Dictionary = {}   # {"row", "label", "btn", "held"}: who runs them, and Hand back (as page_levers' lock row)
+var _school_n := Vector2i.ZERO     # [students, skilled crew] at the last count
+var _school_ms := -SCHOOL_COUNT_MS
 # Crew
 var hire_button: Button
 var crew_slots_label: Label
@@ -339,6 +360,7 @@ func show_tab(id: String) -> void:
 	if id != current:
 		clear_stale_status()
 	current = id
+	_school_ms = -SCHOOL_COUNT_MS      # lane own-levers: count the people afresh when the page is opened
 	for tid in pages:
 		pages[tid].visible = tid == id
 		(tab_buttons[tid] as Button).set_pressed_no_signal(tid == id)
@@ -365,7 +387,8 @@ func refresh() -> void:
 	polls += 1
 	var s = _sim()
 	if not UiApi.on(s):
-		_put(info, "Citizens are off in this world")
+		_put(info, off_why(s))
+		_refresh_school(s)
 		return
 	_put(info, info_text(s))
 	update_tabs(s)
@@ -383,6 +406,13 @@ func refresh() -> void:
 		"economy": _refresh_economy(s)
 	if phone and (_sig.hash() != _phone_sig or (pages[current] as Control).get_combined_minimum_size().x > phone_page_w() + 0.5):
 		fit_phone()           # a list was rebuilt, or a text grew
+
+## Why this player has no numbers yet ("" = he has them): no town, or a world where the citizens are off. The one place
+## that says so: while it answers, nothing on this screen may read cit(s), which is null.
+static func off_why(s) -> String:
+	if UiApi.on(s):
+		return ""
+	return NO_TOWN if UiApi.my_colony(s) == null else NO_CITIZENS
 
 ## Lane simp-a: does tab `id` have something to show (LATER_TABS only; every other tab always does)?
 static func tab_has_content(s, id: String) -> bool:
@@ -452,6 +482,7 @@ func update_tabs(s) -> void:
 # --- Laws --------------------------------------------------------------------------------------------------------
 
 func _build_laws(pg: VBoxContainer) -> void:
+	GameTheme.set_sep(pg, 2)   # the fullest page: with a minister's "Run by" row it ran into the footer line at 3
 	var pr := EUI.hbox(pg, 3)
 	EUI.cell(pr, "Quick set", NAME_W)
 	for p in PRESETS:
@@ -506,6 +537,7 @@ func _build_laws(pg: VBoxContainer) -> void:
 	levy_note = EUI.note(lv, "")
 	levy_note.name = "LevyNote"
 	levy_note.mouse_filter = Control.MOUSE_FILTER_PASS
+	_build_school(pg)
 	var im := EUI.hbox(pg, 3)
 	EUI.cell(im, "Immigration", NAME_W)
 	law_buttons["immigration"] = {}
@@ -586,6 +618,7 @@ func _refresh_laws(s) -> void:
 		_put(levy_note, "of every family deposit goes public" + ("; over 30% lowers approval" if levy > DC.LEVY_UNPOPULAR
 			else ""))
 		levy_note.tooltip_text = ""
+	_refresh_school(s)
 
 ## What a law's current value does, in one plain line ("" = unknown value). Numbers come from the sim's tables
 ## (DC.WORK_DAY_PCT) and gov.update_approval (long -10, short +5).
@@ -681,6 +714,159 @@ func _step_levy(d: int) -> void:
 		return
 	var v := clampi(int(UiApi.laws(s).get("levy", 0)) + d, 0, DC.LEVY_MAX)
 	_send_law("levy", v)
+
+# --- Study grant + skilled post bonus (lane own-levers) ------------------------------------------------------------
+
+## A stepper each, under one brass "Run by ..." line with Hand back while an Education minister runs them (the same
+## control as the overruled levers of Economy, Taxes & levers: ui/econ/page_levers.gd _lock_row).
+func _build_school(pg: VBoxContainer) -> void:
+	var lr := EUI.hbox(pg, 3)
+	var pc := PanelContainer.new()
+	pc.name = "Lock_school"
+	pc.theme_type_variation = &"SlotSelected"
+	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pc.mouse_filter = Control.MOUSE_FILTER_PASS
+	lr.add_child(pc)
+	var hb := EUI.button(lr, "Hand back", 15)
+	hb.name = "HandBack_school"
+	hb.pressed.connect(_hand_back_school)
+	school_lock = {"row": lr, "pc": pc, "label": EUI.cell(pc, "", 40), "btn": hb, "held": []}
+	lr.visible = false
+	hb.visible = false
+	for row in SCHOOL_ROWS:
+		var lever: String = row[0]
+		var h := EUI.hbox(pg, 3)
+		var nm := EUI.cell(h, String(row[1]), SCHOOL_NAME_W)
+		nm.mouse_filter = Control.MOUSE_FILTER_PASS
+		nm.tooltip_text = String(row[4])
+		var dn := EUI.button(h, " - ")
+		dn.name = "SchoolDown_" + lever
+		dn.pressed.connect(func(): _step_school(lever, -1))
+		var v := EUI.cell(h, "", 40, true)
+		v.name = "SchoolValue_" + lever
+		var up := EUI.button(h, " + ")
+		up.name = "SchoolUp_" + lever
+		up.pressed.connect(func(): _step_school(lever, 1))
+		var n := EUI.note(h, "")
+		n.name = "SchoolNote_" + lever
+		n.clip_text = true
+		n.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		n.mouse_filter = Control.MOUSE_FILTER_PASS
+		school_ctl[lever] = {"down": dn, "value": v, "up": up, "note": n}
+
+## Why the two levers cannot be used now ("" = they can): no numbers yet (off_why), or one of the two reasons for which
+## the sim refuses econ_set_school.
+func school_why(s) -> String:
+	var off := off_why(s)
+	if off != "":
+		return off
+	if not bool(UiApi.cit(s).jobs_on):
+		return SCHOOL_NO_JOBS
+	return "" if _is_chartered() and _officials(s) != null else SCHOOL_NO_CHARTER
+
+static func _officials(s):
+	var c = Contract.colony(s)
+	var e = c.econ if c != null else null
+	return e.officials if e != null else null
+
+static func school_value(s, lever: String) -> int:
+	return 0 if off_why(s) != "" else int(UiApi.cit(s).gov.get(lever))
+
+## [students, skilled crew] the two levers would pay today: the same people, by the same rule, as gov._pay_jobs_laws.
+static func school_people(cit) -> Vector2i:
+	var n := Vector2i.ZERO
+	for aid in cit.host.cit_agent_ids():
+		if int(cit.host.cit_agent(int(aid)).get("job", 0)) == DC.Job.STUDY and cit.household_of(int(aid)) > 0:
+			n.x += 1
+	for aid in cit.crew_ids():
+		var bid := int(cit.host.cit_agent(int(aid)).get("b", 0))
+		if bid > 0 and int(DC.qual_of_kind(cit.jobs.kind_of(cit, bid))[3]) != DC.QM_NONE and cit.household_of(int(aid)) > 0:
+			n.y += 1
+	return n
+
+static func school_meals(n: int) -> String:
+	return "%d %s" % [n, "meal" if n == 1 else "meals"]
+
+## "Meals a day for each student. Today: 14 students x 2 = 28 meals"
+static func school_line(row: Array, meals: int, people: int) -> String:
+	return "%s Today: %s %s x %d = %s %s" % [row[2], EUI.num(people), row[3][0 if people == 1 else 1], meals,
+		EUI.num(people * meals), "meal" if people * meals == 1 else "meals"]
+
+func _refresh_school(s) -> void:
+	var why := school_why(s)
+	var now := Time.get_ticks_msec()
+	if why == "" and now - _school_ms >= SCHOOL_COUNT_MS:
+		_school_ms = now
+		_school_n = school_people(UiApi.cit(s))
+	for i in SCHOOL_ROWS.size():
+		var row: Array = SCHOOL_ROWS[i]
+		var ctl: Dictionary = school_ctl[String(row[0])]
+		var v := school_value(s, String(row[0]))
+		_put(ctl.value, school_meals(v))
+		(ctl.down as Button).disabled = why != "" or v <= 0
+		(ctl.up as Button).disabled = why != "" or v >= CE.SCHOOL_LEVER_MAX
+		(ctl.down as Button).tooltip_text = why
+		(ctl.up as Button).tooltip_text = why
+		_put(ctl.note, why if why != "" else school_line(row, v, _school_n[i]))
+		(ctl.note as Label).tooltip_text = String(row[4]) if why == "" else why
+	_refresh_school_lock(s, why == "")
+
+func _refresh_school_lock(s, usable: bool) -> void:
+	var lk := school_lock
+	var off = _officials(s) if usable else null
+	var r := DE.ROLE_IDS.find("education")
+	var run: bool = off != null and off.filled(r)
+	(lk.row as Control).visible = run
+	lk.held = []
+	if not run:
+		(lk.btn as Control).visible = false
+		return
+	var style := EUI.style_text(String(off.style_name(r, off._style(r))))
+	var t := "Run by %s, %s%s" % [off.official_name(r), EUI.role_name(r), (" (%s)" % style) if style != "" else ""]
+	var mine: Array = []
+	for row in SCHOOL_ROWS:
+		var k := "school:" + String(row[0])
+		if off.is_held(r, k):
+			lk.held.append(k)
+			mine.append(String(row[1]).to_lower())
+	# In a small window the row wraps (or runs off the right side): there the button and what it is about come first.
+	var narrow: bool = PANEL_ART.x * GameTheme.ui_scale > root.size.x
+	EconPhone.parts(lk.row).move_child(lk.btn, 0 if narrow else 1)     # a phone page may have wrapped the row
+	if not mine.is_empty():
+		var set_by := "Set by you: " + ", ".join(mine)
+		t = set_by + "   " + t if narrow else t + "   " + set_by
+	_put(lk.label, t)
+	(lk.pc as Control).tooltip_text = t + "\nThe buttons still work: a press overrules the minister, who stays on. What you set stays yours until you hand it back."
+	(lk.btn as Control).visible = not mine.is_empty()
+	(lk.btn as Button).tooltip_text = "Give %s back to the %s." % [", ".join(mine), EUI.role_name(r).to_lower()]
+
+## One press = one command with the value the row shows next.
+func _step_school(lever: String, d: int) -> void:
+	var s = _sim()
+	if not UiApi.on(s) or school_why(s) != "":
+		return
+	var cur := school_value(s, lever)
+	var v := clampi(cur + d, 0, CE.SCHOOL_LEVER_MAX)
+	if v == cur:
+		return
+	var what := ""
+	for row in SCHOOL_ROWS:
+		if String(row[0]) == lever:
+			what = "%s: %s a day" % [row[1], school_meals(v)]
+	var off = _officials(s)
+	var r := DE.ROLE_IDS.find("education")
+	if off.filled(r) and not off.is_held(r, "school:" + lever):
+		var who: String = off.official_name(r)
+		what = "You overruled %s (%s). %s stays on." % [who, EUI.role_name(r).to_lower(), OF.pronoun_of(who)]
+	_send(CE.set_school(int(s.tick), lever, v), what)
+
+func _hand_back_school() -> void:
+	var s = _sim()
+	if not UiApi.on(s):
+		return
+	for k in school_lock.held:
+		_send(CE.hand_back(int(s.tick), "education", String(k)), "Handed back to the %s." % EUI.role_name(DE.ROLE_IDS.find("education")).to_lower())
 
 # --- Works crew --------------------------------------------------------------------------------------------------
 

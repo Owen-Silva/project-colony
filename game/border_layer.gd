@@ -22,6 +22,7 @@ const MeView = preload("res://game/me_view.gd")
 const Contract = preload("res://ui/contract.gd")
 const CitizenView = preload("res://game/citizen_view.gd")   # tip_spot
 const GameTheme = preload("res://ui/game_theme.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const TPX := Defs.TILE_PX
 const CHECK_S := 0.5             # signature re-check (claims, players, explored)
@@ -308,6 +309,10 @@ func _update_hover(sim, me: int, delta: float) -> void:
 	var tip: Rect2 = main.hud_colony.tip_rect()
 	if tip.has_area():                        # nits-1224: a building in hand: off its tip and the map's labels
 		p = CitizenView.tip_spot(p, scr, _hover_box.size, view, main.map_labels() + [tip]).round()
+	else:                                     # own-levers: nothing in hand: above the Home pin and its name
+		var wm = main.get("wp_markers")
+		if wm != null:
+			p = _off_marks(p, _hover_box.size, view, wm.mark_rects())
 	if _hover_box.position != p:
 		_hover_box.position = p
 
@@ -333,6 +338,20 @@ static func _hover_pos(at: Vector2, sz: Vector2, view: Vector2, civ_box) -> Vect
 	p.x = clampf(p.x, m, maxf(m, view.x - sz.x - m))
 	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
 	return p.round()
+
+## Lane own-levers: the Home pin and its name lay over "Your land". A note that would sit on a marker goes above it,
+## or below when there is no room above.
+static func _off_marks(p: Vector2, sz: Vector2, view: Vector2, marks: Array) -> Vector2:
+	var m := GameTheme.px(2)
+	var up := GameMenuBar.lift_over(p, sz, marks, m)
+	if up >= m or up == p.y:
+		return Vector2(p.x, up).round()
+	var down := p.y
+	for _pass in marks.size():
+		for r: Rect2 in marks:
+			if Rect2(Vector2(p.x, down), sz).intersects(r):
+				down = r.end.y + m
+	return Vector2(p.x, down).round() if down + sz.y <= view.y - m else p
 
 func _hover_off() -> void:
 	if _hover_layer != null and _hover_layer.visible:
