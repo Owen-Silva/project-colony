@@ -456,7 +456,7 @@ static func _whole_people(squads: Array) -> Array:
 	var sq := SS._squad(a, 0, 1, 3, -1, [0, 1])
 	var load_ := {}
 	Manifest.lift(a, 0, {"squads": [sq]}, load_)
-	for i in 3:
+	for i in mini(squads[0].men.size(), 3):
 		squads[0].men[i].who = load_.squads[0].men[i].who
 	return squads
 
@@ -722,9 +722,14 @@ func test_waking_planet_knows_who_left(t) -> void:
 	var u = g[0]
 	var to: int = g[1]
 	var s = u.bodies[to]
+	for w in [u.home, s]:                       # (the space tests' world is Peaceful: no player hurts another there)
+		w.difficulty = Defs.Difficulty.NORMAL
+		w._set_difficulty(Defs.Difficulty.NORMAL)
+		w.relations.armed_at = 0
 	_open(s, [0])
-	Drops.land(s, 1, 0, [_made(2)], NC._land(s, s.player(0).colony.home, 60), {"name": "Sam"})
+	t.check(Drops.land(s, 1, 0, [_made(2)], NC._land(s, s.player(0).colony.home, 60), {"name": "Sam"}) == "", "they land")
 	t.check(u.online(1) and s.relations.came_pair(0, 1) and s.relations.cols[Rel.K_N + Rel.K_ONLINE] == 1, "down, in the game")
+	t.check(s.relations.pair_war(0, 1, s.tick), "while he is there they fight")
 	Rest.put_to_sleep(u, to)
 	u.enqueue_net(Core._by(Commands.player_offline(u.tick, 1), -1))
 	R._steps(u, 2)
