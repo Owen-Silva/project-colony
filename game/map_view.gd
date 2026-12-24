@@ -136,6 +136,9 @@ var _fog_mat: ShaderMaterial
 var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _hint: Label                    # first label of the key list (MapKeys)
 var _keys_panel: PanelContainer     # the map's key list card, bottom right (V-9)
+var _keys_btn: Button               # reach-3: in a narrow window the card is folded to this
+var _keys_fold: Control             # the card's holder: hidden = folded
+var _keys_open := false             # ... until it is pressed
 var _key_labels: Array[Label] = []  # key | action labels, row by row
 var army_keys := false              # main, every frame: squads are picked on the map, so the card lists ARMY_KEYS
 var _keys_army := false             # what the labels show now
@@ -229,7 +232,22 @@ func _ready() -> void:
 	kui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	kui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(kui)
-	kui.add_child(_keys_panel)
+	# reach-3: its own holder folds the card (the card's own `visible` is the AIR panel's, see ui/air_panel.gd _dodge_keys)
+	_keys_fold = Control.new()
+	_keys_fold.name = "KeysFold"
+	_keys_fold.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_keys_fold.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	kui.add_child(_keys_fold)
+	_keys_fold.add_child(_keys_panel)
+	_keys_btn = Button.new()
+	_keys_btn.name = "MapKeysBtn"
+	_keys_btn.text = "Keys"
+	_keys_btn.toggle_mode = true
+	_keys_btn.focus_mode = Control.FOCUS_NONE
+	_keys_btn.theme_type_variation = &"GameButton"
+	_keys_btn.visible = false
+	_keys_btn.toggled.connect(func(on: bool): _keys_open = on; _layout_ui())
+	kui.add_child(_keys_btn)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -736,7 +754,8 @@ func update_frame(_delta: float) -> void:
 	# with the new theme before the labels' new font size reaches the card's minimum, and a Control never shrinks
 	# on its own: at 1080 -> 720 the card kept its 1080 size and slid left under the Pack bar.
 	if get_viewport_rect().size != _laid_for or _power_legend.visible != _laid_legend or _left_top() != _laid_top \
-			or _keys_panel.size != _keys_panel.get_combined_minimum_size() or _keys_panel.get_rect().end != _keys_end():
+			or (_keys_fold.visible and (_keys_panel.size != _keys_panel.get_combined_minimum_size() or _keys_panel.get_rect().end != _keys_end())) \
+			or (_keys_btn.visible and (_keys_btn.position != _keys_btn_at() or _keys_btn.size != _keys_btn.get_combined_minimum_size())):
 		_layout_ui()
 	_update_wp_list()
 	_update_civ_tip()
@@ -759,9 +778,15 @@ func _left_top() -> float:
 		var card = hud.get(&"_card") if hud != null else null
 		if card is Control:
 			_hud_card = card
+	var top := 80.0 * k
 	if _hud_card != null:
-		return floorf(_hud_card.get_global_rect().end.y + 4.0 * k)
-	return 80.0 * k
+		top = floorf(_hud_card.get_global_rect().end.y + 4.0 * k)
+	if GameTheme.narrow(get_viewport_rect().size):   # reach-3: the goods bar lies across the whole window, under the clock
+		var hc = _colony_hud()
+		var bar: Rect2 = hc.top_rect() if hc != null else Rect2()
+		if bar.has_area():
+			top = maxf(top, floorf(bar.end.y + 4.0 * k))
+	return top
 
 ## v024-simp 6a: the placement ghost's lot in tiles: the held level's size (Levels.size; the Build dock's level strip,
 ## main.build_lv) when the ghost is main's building in hand, else the kind's own. `ghost[3]`, when given, is the level.
@@ -823,6 +848,12 @@ func _layout_ui() -> void:
 
 ## The key list card: bottom right, 4 art px from the edges (right of the pack box at every size).
 func _layout_keys(vs: Vector2, th: Theme, k: float) -> void:
+	_keys_btn.theme = th
+	_keys_btn.visible = GameTheme.narrow(vs)
+	_keys_fold.visible = _keys_open or not _keys_btn.visible
+	if _keys_btn.visible:
+		_keys_btn.reset_size()
+		_keys_btn.position = _keys_btn_at()
 	_keys_panel.theme = th
 	var grid := _keys_panel.get_child(0) as GridContainer
 	grid.add_theme_constant_override("h_separation", int(6.0 * k))
@@ -838,20 +869,37 @@ func _layout_keys(vs: Vector2, th: Theme, k: float) -> void:
 
 ## Where the key card's bottom-right corner belongs: 4 art px in from its full-screen holder's corner (in the
 ## holder's coordinates, like get_rect()), above the menu bar where that reaches under it.
+## (In a narrow window: above the "Keys" button, which has that corner.)
 func _keys_end() -> Vector2:
 	var holder := _keys_panel.get_parent() as Control
 	var m := floorf(4.0 * float(GameTheme.scale_for(get_viewport_rect().size)))
 	return holder.size - Vector2(m, m + keys_lift(_keys_panel.get_combined_minimum_size(), m))
 
+## Where the "Keys" button of a narrow window stands: the key card's corner.
+func _keys_btn_at() -> Vector2:
+	var m := floorf(4.0 * float(GameTheme.scale_for(get_viewport_rect().size)))
+	var ms := _keys_btn.get_combined_minimum_size()
+	return get_viewport_rect().size - ms - Vector2(m, m + keys_lift(ms, m, false))
+
+## Lane reach-3: the key card and its button where they are on screen now (the tool's hint keeps off them).
+func key_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for c: Control in [_keys_panel, _keys_btn]:
+		if c.is_visible_in_tree():
+			out.append(c.get_global_rect())
+	return out
+
 ## nits-3: how far (px) the key card of size `ms` goes up from its corner so nothing of the bottom cluster lies over it
 ## (the menu bar, the pack, the recent buildings: in a narrow window they reach the right edge). 0 where it stands clear.
-func keys_lift(ms: Vector2, m: float) -> float:
+func keys_lift(ms: Vector2, m: float, over_btn := true) -> float:
 	var hc = _colony_hud()
-	if hc == null:
-		return 0.0
 	var vs := get_viewport_rect().size
-	var rects: Array = [hc.menu_bar_rect()]
-	rects.append_array(hc.bottom_rects())
+	var rects: Array = []
+	if hc != null:
+		rects.append(hc.menu_bar_rect())
+		rects.append_array(hc.bottom_rects())
+	if over_btn and _keys_btn.visible:
+		rects.append(Rect2(_keys_btn_at(), _keys_btn.get_combined_minimum_size()))
 	var at := Rect2(vs - Vector2(m, m) - ms, ms)
 	for _pass in rects.size():
 		var y := at.end.y

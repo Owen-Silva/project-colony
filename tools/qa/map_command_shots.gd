@@ -17,6 +17,7 @@ extends SceneTree
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080)]
 const SMALL := [Vector2i(393, 852), Vector2i(320, 568)]     # the Shell tool only (reach-2)
+const MID := [Vector2i(1024, 768), Vector2i(1280, 720)]    # ... and the pointer beside the key card (reach-3)
 const Defs = preload("res://sim/defs.gd")
 const CmdArmy = preload("res://sim/army/commands_army.gd")
 const OA = preload("res://sim/army/orders_army.gd")
@@ -70,9 +71,10 @@ func _initialize() -> void:
 		_q.append([0.6, func(): _shot("mc_patrol_%s" % tag)])
 		_shell_shots(tag)
 		_q.append([0.1, func(): main.squad_chips.clear()])
-	for sz in SMALL:
+	for sz in SMALL + MID:
 		_size(sz)
 		_shell_shots("%dx%d" % [sz.x, sz.y])
+		_keys_shots("%dx%d" % [sz.x, sz.y])
 	_q.append([0.3, func(): print("MC SHOTS total %d orders sent %d" % [_shots, _sent]); print("MC DONE")])
 
 ## reach-2: the Shell tool armed with every squad picked (K), then the barrage of the mortar squad on the map.
@@ -83,6 +85,25 @@ func _shell_shots(tag: String) -> void:
 	_q.append([0.2, func(): var a := _scr(_home() + Vector2(3, 6)); _click_drag(a, a, false)])
 	_q.append([0.3, func(): _step(20); _select(3)])
 	_q.append([0.6, func(): _shot("mc_shell_%s" % tag)])
+
+## reach-3: the pointer beside the key card with a tool armed; in a narrow window the "Keys" button pressed open too.
+func _keys_shots(tag: String) -> void:
+	_q.append([0.2, func(): _ctrl_a(); _tap(KEY_K)])
+	_q.append([0.2, func(): main.army_overlay.map_input(_mm(_by_keys(), 0))])
+	_q.append([0.6, func(): _shot("mc_keys_hint_%s" % tag)])
+	_q.append([0.1, func(): main.army_overlay.escape()])
+	_q.append([0.2, func(): _fold(true)])
+	_q.append([0.6, func(): _shot("mc_keys_open_%s" % tag)])
+	_q.append([0.1, func(): _fold(false)])
+
+func _by_keys() -> Vector2:
+	var c = main.map_view.find_child("MapKeys", true, false)
+	return c.get_global_rect().position + Vector2(-30, 24) if c is Control and c.is_visible_in_tree() else Vector2(root.get_window().size) * 0.6
+
+func _fold(open: bool) -> void:
+	var b = main.map_view.find_child("MapKeysBtn", true, false)
+	if b is Button and b.is_visible_in_tree():
+		b.button_pressed = open
 
 ## A mortar squad of mine beside home, once (it is squad 3 of _sqs).
 func _mortar() -> void:
@@ -373,6 +394,15 @@ func _shot(name: String) -> void:
 func _check_banner_and_hint(name: String) -> void:
 	if not main.map_view.visible:
 		return
+	var hint: Rect2 = main.army_overlay.hint_rect if main.army_overlay.get("hint_rect") != null and main.army_overlay._tool != "" else Rect2()
+	print("MC HINT %s %s" % [name, hint])
+	var goods: Rect2 = main.hud_colony.top_rect()
+	var keys = main.map_view.find_child("MapKeys", true, false)
+	var pr: Rect2 = main.army_overlay.panel.get_global_rect() if main.army_overlay.panel.is_visible_in_tree() else Rect2()
+	if keys is Control and keys.is_visible_in_tree() and hint.intersects(keys.get_global_rect()):
+		print("MC OVERLAP %s hint on the map key card" % name)
+	if pr.intersects(goods) or hint.intersects(goods):
+		print("MC OVERLAP %s goods bar %s on panel or hint" % [name, goods])
 	var br: Rect2 = main.hud_survival.banner_rect() if main.hud_survival != null else Rect2()
 	print("MC BANNER %s %s" % [name, br])
 	if br.has_area():
