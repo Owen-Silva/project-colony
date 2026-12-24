@@ -873,3 +873,99 @@ func test_pacts_two_peers(t) -> void:
 			t.check(false, "peers differ at step %d" % i)
 			return
 	t.check(kinds == [0, 1, 2, 0], "war, peace, ally, war: %s" % [kinds])
+
+# --- 12 somebody joins on the very tick it changes ------------------------------------------------------------------
+
+## Alex's hero in a yard with one open side (west) and Sam's gate (east). Closing the west side is refused exactly while
+## Sam's gate is shut to Alex, so what the war tables say at the start of a tick decides whether a wall stands.
+## Returns the open side, (-1, -1) = no room (checked).
+static func _yard(t, s) -> Vector2i:
+	var h: Vector2i = s.players[0].colony.home
+	for dy in range(6, 40):
+		for dx in range(-30, 30):
+			var m := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+			var ok := true
+			for oy in range(-2, 3):
+				for ox in range(-3, 4):
+					var x := posmod(m.x + ox, Defs.WORLD_W)
+					ok = ok and s.world.passable(x, m.y + oy) and s.players[0].colony.walls.piece_at(x, m.y + oy) < 0
+			if not ok:
+				continue
+			s.hero_x = m.x * Defs.SUB + Defs.SUB / 2
+			s.hero_y = m.y * Defs.SUB + Defs.SUB / 2
+			s._flush_hero()
+			for oy in range(-1, 2):
+				for ox in range(-1, 2):
+					if oy != 0:
+						t.check(s.players[0].colony.walls.place(posmod(m.x + ox, Defs.WORLD_W), m.y + oy, "stone_wall", AD.player_faction(0), 0) == "", "wall")
+			t.check(s.players[1].colony.walls.place(posmod(m.x + 1, Defs.WORLD_W), m.y, Walls.GATE, AD.player_faction(1), 1) == "", "gate")
+			s._walls_view()
+			WB._rich(s.players[0].colony)
+			return Vector2i(posmod(m.x - 1, Defs.WORLD_W), m.y)
+	t.check(false, "no room for the yard")
+	return Vector2i(-1, -1)
+
+## A joiner loads s as it is now. The same tables, and after a wall order for this tick 40 ticks with the same hash.
+static func _join_here(t, s, at: Vector2i, what: String) -> bool:
+	var q = WB._roundtrip(t, s, what)
+	var why := "%s, tick %d" % [what, s.tick]
+	t.check(q.army.HOS == s.army.HOS and q.army.HOSM == s.army.HOSM and q.army.ally_mask == s.army.ally_mask, "%s: the same tables" % why)
+	for i in 2:
+		for k in ["shield_mask", "friend_mask", "shut_mask"]:
+			t.check(q.players[i].colony.walls.get(k) == s.players[i].colony.walls.get(k), "%s: the same %s" % [why, k])
+	var h = Sim.new()   # (the order must not reach s: it goes on to the next tick)
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), h) == "", "loads")
+	h._rel_key = s._rel_key          # the host as it stands: a copy with the host's tables
+	h._dip_key = s._dip_key
+	h.army.set_hostility(s.army.HOS, s.army.HOSM)
+	h.army.ally_mask = s.army.ally_mask
+	h.defences.set_hostility(s.defences.hos)
+	for i in 2:
+		for k in ["shield_mask", "friend_mask", "shut_mask"]:
+			h.players[i].colony.walls.set(k, s.players[i].colony.walls.get(k))
+	for w in [h, q]:
+		w.paused = false
+		w.enqueue(WB._by(Commands.wall(w.tick, at.x, at.y, at.x, at.y, "stone_wall"), 0))
+	var same := true
+	for i in 40:
+		h.step()
+		q.step()
+		same = same and h.state_hash() == q.state_hash()
+	t.check(same, "%s: 40 ticks with the same hash" % why)
+	return h.players[0].colony.walls.piece_at(at.x, at.y) >= 0
+
+func test_pacts_join_on_the_tick_it_changes(t) -> void:
+	for what in ["shield ends", "alliance ends", "alliance made in the pause"]:
+		var w := WB._duo(t, WB.SEED_B)
+		if w.is_empty():
+			return
+		var s = w[0]
+		s.step()
+		_open(s)
+		var at := _yard(t, s)
+		if at.x < 0:
+			return
+		var stood: Array = []
+		match what:
+			"shield ends":
+				s.relations.cols[Rel.K_N + Rel.K_BACK_UNTIL] = s.tick + 3
+				s._rel_sync()
+			"alliance ends":
+				_make(s, "ally")
+				_pact(s, 1, 0, "break", "ally")
+				s.relations.pacts[Rel._sr(0, 1) + Rel.S_END] = s.tick + 3
+				s.relations._pact_derive()
+				s._rel_sync()
+			_:
+				s.step()
+				s.paused = true
+				_pact(s, 0, 1, "offer", "ally")
+				stood.append(_join_here(t, s, at, what + ", offered"))
+				_pact(s, 1, 0, "accept", "ally")
+				stood.append(_join_here(t, s, at, what))
+				t.check(stood == [false, true], "%s: the gate opens at once: %s" % [what, stood])
+				continue
+		for i in 5:
+			stood.append(_join_here(t, s, at, what))
+			s.step()
+		t.check(stood[0] and not stood[4], "%s: a way out, then none: %s" % [what, stood])
