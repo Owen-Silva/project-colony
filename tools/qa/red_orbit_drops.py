@@ -137,6 +137,8 @@ RULES = [
     ("the button does not say what stays", [("ui/orbit_view.gd", "\t\tif n > 0:\n\t\t\tp.tip +=", "\t\tif false:\n\t\t\tp.tip +=", 1)], "test_orbit_view", ["orbit_view_lift_says_what_stays"]),
     ("an older save says nobody is new", [(REST, 'e[1].get("new", books.towns.map(func(t): return int(t.pid)))', 'e[1].get("new", [])', 1)], O, ["orbit_an_older_save_does_not_know_who_is_new"]),
     ("the save leaves out that nobody is new", [(REST, '\t\t\te[1]["new"] = u.naps[e[0]]["new"].duplicate()', '\t\t\tif not u.naps[e[0]]["new"].is_empty():\n\t\t\t\te[1]["new"] = u.naps[e[0]]["new"].duplicate()', 1)], O, ["orbit_an_older_save_does_not_know_who_is_new"]),
+    ("Land asks about an empty ship as nobody else does", [("ui/orbit_view.gd", "Flights.BARE if load_.is_empty() else load_, PROBE", "load_, PROBE", 1)], "test_orbit_view", ["orbit_view_land_empty", "orbit_view_land_why"]),
+    ("Land asks a fighter for a colonist", [("ui/orbit_view.gd", "\treturn Flights.for_kind(int(r.kind), no)\n", "\treturn no\n", 1)], "test_orbit_view", ["orbit_view_land_empty"]),
     ("any empty pad will do", [(SHIP, "\t\tif went > last:", "\t\tif went > from:", 1)], S, ["ship_view_an_empty_one_goes_up"]),
 ]
 

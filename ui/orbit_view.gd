@@ -19,6 +19,7 @@ const Commands = preload("res://sim/commands.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const Drops = preload("res://sim/space/drops.gd")
+const Flights = preload("res://sim/space/flights.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -921,14 +922,16 @@ func _plan(n: String) -> Dictionary:
 	return _one(func(id): return Commands.orbit_go(now, id, to), "%s flies to " + String(uni.body_name(to)) + " and stays in orbit there.")
 
 ## Why this ship can't land here wherever I point: a platform stays up, and a load that can't start or join a town there.
-## Told on the button; the ground would refuse every tile.
+## Told on the button; the ground would refuse every tile. An empty ship is asked about as its order is (Flights.place_on).
 func _no_landing(r: Dictionary) -> String:
 	if int(r.kind) == Ships.Kind.PLATFORM:
 		return Orbit.E_STAYS
 	var s = uni.bodies.get(body)
 	if s == null or Manifest.pad_at(s, me).x >= 0:      # asleep: the ground tells; my own pad takes every ship
 		return ""
-	return Manifest.put_error(s, me, uni.fleet.ship(int(r.id)).get("load", {}), PROBE, Manifest.SURE | Manifest.ROOM)
+	var load_: Dictionary = uni.fleet.ship(int(r.id)).get("load", {})
+	var no: String = Manifest.put_error(s, me, Flights.BARE if load_.is_empty() else load_, PROBE, Manifest.SURE | Manifest.ROOM)
+	return Flights.for_kind(int(r.kind), no)
 
 ## The pick-up `p`, with how much of what they robbed the ship has no room for.
 func _with_lost(p: Dictionary) -> Dictionary:

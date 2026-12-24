@@ -14,6 +14,7 @@ const Fly = preload("res://tests/test_space_flights.gd")
 const Away = preload("res://tests/test_orbit_away.gd")
 const MeView = preload("res://game/me_view.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
+const Flights = preload("res://sim/space/flights.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
 
@@ -232,7 +233,7 @@ func scene_test_orbit_view_land_why(t) -> void:
 	_with(t, "orbit_land/", func(t_, g):
 		t_.check(g.u.open_body(g.to) != null, "setup: the planet is awake")
 		_press(t_, g.o, "OrbitTick2")
-		for w in [[{}, Manifest.E_EMPTY], [{"squads": [{"men": [1, 2]}]}, Manifest.E_FOUND], [{"people": [{"a": {}}]}, ""]]:
+		for w in [[{}, Manifest.E_FOUND], [{"squads": [{"men": [1, 2]}]}, Manifest.E_FOUND], [{"people": [{"a": {}}]}, ""]]:
 			g.u.fleet.ship(g.ship)["load"] = w[0]
 			g.o.refresh()
 			var b := _btn(t_, g.o, "OrbitLand")
@@ -240,6 +241,32 @@ func scene_test_orbit_view_land_why(t) -> void:
 			t_.check(b.disabled == (w[1] != ""), "with %s aboard Land is %s" % [w[0], "grey" if b.disabled else "not grey"])
 			t_.check(w[1] == "" or g.o.hint.text == w[1], "it says '%s'" % g.o.hint.text)
 			b.mouse_exited.emit())
+
+## Land is grey exactly when the order would be refused, and says the same: an empty ship may come down where its owner
+## has a town, and nowhere else.
+func scene_test_orbit_view_land_empty(t) -> void:
+	_with(t, "orbit_bare/", func(t_, g):
+		var s = g.u.open_body(g.to)
+		_press(t_, g.o, "OrbitTick2")                  # the fighter waits: only the transport is asked
+		for town in [false, true]:
+			if town:
+				if s.player(0) == null:
+					s.add_absent("Me", "", 0)
+				Manifest._found(s, s.player(0), g.u.good_spots(g.to, 0)[0])
+			t_.check((g.u.population(0, g.to) >= 0) == town, "setup: a town of mine there: %s" % town)
+			for w in [[g.ship, Manifest.E_FOUND], [g.fighter, Flights.E_FIGHTER_TOWN]]:
+				g.u.fleet.ship(w[0])["load"] = {}
+				g.o.refresh()
+				var at: Vector2i = g.u.good_spots(g.to, 0)[0]
+				var order: String = g.u.landing(g.to, at.x, at.y, w[0])
+				t_.check(order == ("" if town else w[1]), "the order at a good place, ship %d: '%s'" % [w[0], order])
+				var b := _btn(t_, g.o, "OrbitLand")
+				b.mouse_entered.emit()
+				t_.check(b.disabled == (order != ""), "Land is %s" % ("grey" if b.disabled else "not grey"))
+				t_.check(order == "" or g.o.hint.text == order, "it says '%s'" % g.o.hint.text)
+				b.mouse_exited.emit()
+				for n in ["OrbitTick2", "OrbitTick1"] if w[0] == g.ship else ["OrbitTick1", "OrbitTick2"]:
+					_press(t_, g.o, n))               # the other one of the two; one always keeps its tick
 
 ## Pick up says what the ship has no room for before he presses.
 func scene_test_orbit_view_lift_says_what_stays(t) -> void:
