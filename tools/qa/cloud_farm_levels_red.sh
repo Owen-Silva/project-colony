@@ -12,10 +12,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 C, L, I, S, H, P = "sim/colony.gd", "sim/levels.gd", "sim/industry.gd", "sim/sim.gd", "ui/colony_hud.gd", "ui/levels_panel.gd"
 F = "test_farm_levels_"
 CASES = [
+    ("table", L, "const FARM_DAY := [0, 48, 72, 96,", "const FARM_DAY := [0, 48, 72, 150,", "test_farm_day_card_is_measured"),
+    ("farm_drifts", L, "const FARM_FIELDS := [0, 12, 18,", "const FARM_FIELDS := [0, 12, 12,", "test_farm_day_card_is_measured"),
     ("fields_flat", L, "const FARM_FIELDS := [0, 12, 18, 24,", "const FARM_FIELDS := [0, 12, 12, 12,", F + "fields"),
     ("radius_flat", L, "const FARM_RADIUS := [0, 3, 4, 5,", "const FARM_RADIUS := [0, 3, 3, 3,", F + "fields"),
-    ("ripe_flat", L, "const FARM_GROW_PCT := [100, 100, 100, 80,", "const FARM_GROW_PCT := [100, 100, 100, 100,", F + "ripening"),
-    ("ripe_not_read", C, "var grow := _crop_ticks(building(int(t.get(\"b\", 0))))", "var grow := Defs.CROP_GROW_TICKS", F + "ripening"),
     ("fields_indoors", C, "\tif most <= 0:\n\t\treturn []\n", "\tif most <= 0:\n\t\tmost = 12\n", F + "fields"),
     ("no_cycle", C, "\t\tif Levels.lv(b) >= Levels.FARM_INDOOR:   # lane", "\t\tif Levels.lv(b) >= 99:   # lane", F + "indoors"),
     ("no_wheat", I, "var wheat: bool = c.grows_wheat()", "var wheat: bool = false", F + "indoors"),
@@ -31,18 +31,19 @@ CASES = [
     ("window", H, "\"Grows indoors: no fields, no drought\" if indoor else ", "", F + "words"),
     ("window_pace", H, "\t\t\t\"crop\":", "\t\t\t\"cropp\":", F + "words"),
 ]
-def run(d, name):
+def run(d, name, only="test_farm_levels"):
     try:
         out = subprocess.run([os.environ["G"], "--headless", "--path", d, "-s", "tests/run_tests.gd"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            timeout=900, env=dict(os.environ, COLONY_TEST_LOCK="0", COLONY_TEST_ONLY="test_farm_levels")).stdout.decode("utf-8", "replace")
+            timeout=900, env=dict(os.environ, COLONY_TEST_LOCK="0", COLONY_TEST_ONLY=only)).stdout.decode("utf-8", "replace")
     except subprocess.TimeoutExpired as e:
         out = (e.stdout or b"").decode("utf-8", "replace") + "\nTIMEOUT"
     open(os.environ["OUT"] + "/" + name + ".log", "w").write(out[-3000000:])
     return out
-out = run(".", "whole")
-print("whole:", (re.findall(r"\d+ passed, \d+ failed", out) or ["NO SUMMARY"])[-1], flush=True)
-print("\n".join(re.findall(r"^FARMLV .*", out, re.M)))
-print("\n".join(re.findall(r"^ *FAIL .*|^  \[.*|.*(?:SCRIPT ERROR|Parse Error).*", out, re.M)[:30]), flush=True)
+for only in ("test_farm_levels", "test_farm_day"):
+  out = run(".", "whole_" + only, only)
+  print("whole:", only, (re.findall(r"\d+ passed, \d+ failed", out) or ["NO SUMMARY"])[-1], flush=True)
+  print("\n".join(re.findall(r"^FARM(?:LV|DAY) .*", out, re.M)))
+  print("\n".join(re.findall(r"^ *FAIL .*|^  \[.*|.*(?:SCRIPT ERROR|Parse Error).*", out, re.M)[:30]), flush=True)
 def case(row):
     name, p, a, b, test = row
     d = "/tmp/red_" + name
@@ -51,7 +52,7 @@ def case(row):
     if whole.count(a) != 1:
         return False, 1, "BAD CASE %s: %d places" % (name, whole.count(a))
     open(d + "/" + p, "w", encoding="utf-8", newline="").write(whole.replace(a, b))
-    o = run(d, name)
+    o = run(d, name, "test_farm_day" if "farm_day" in test else "test_farm_levels")
     shutil.rmtree(d, ignore_errors=True)
     err = len(re.findall("SCRIPT ERROR|Parse Error|Error calling method", o))
     ok = re.search(r"^ *FAIL .*%s( |$)" % test, o, re.M) is not None

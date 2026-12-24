@@ -1,6 +1,6 @@
 extends RefCounted
 ## Lane farm-levels: an upgraded farm grows more food (research/building-levels.md 2.4). L1-L3 work 12 / 18 / 24 fields
-## within 3 / 4 / 5 tiles, L3's crops ripen in 80 % of the time; from L4 a farm grows indoors, on power, with no fields.
+## within 3 / 4 / 5 tiles; from L4 a farm grows indoors, on power, with no fields.
 ## A step up never takes another farm's field, a road, foreign land or ground under a building, and never loses a good
 ## field it had. A world saved before this gets the fields once. A company's farm counts its level in the books alone.
 
@@ -193,25 +193,6 @@ func test_farm_levels_take_nothing(t) -> void:
 
 # --- Growing -------------------------------------------------------------------------------------------------------
 
-func test_farm_levels_ripening(t) -> void:
-	var a := _open(14)
-	var c = a[1]
-	var b = _put(c, "farm", a[2].x + 20, a[2].y)
-	if b == null:
-		t.check(false, "farm placed")
-		return
-	for row: Array in [[1, 100, 7200], [2, 100, 7200], [3, 100, 5760], [3, 50, 11520]]:
-		_raise(c, b, int(row[0]))
-		var tk: int = int(b.field[0])
-		var p := Defs.key_tile(tk)
-		c.world.set_tile(p.x, p.y, T.FARMLAND)
-		c.regrow.erase(tk)
-		c.crop_pct = int(row[1])
-		c._work(_agent(c, {"k": "farm", "s": "work", "w": true, "b": int(b.id), "t": tk, "op": "plant"}))
-		c.crop_pct = 100
-		var n: int = int(c.regrow[tk][0]) - int(c.tick) if c.regrow.has(tk) else -1
-		t.check(n == int(row[2]), "L%d, weather %d %%: ripe after %d ticks (got %d)" % [row[0], row[1], row[2], n])
-
 func test_farm_levels_indoors(t) -> void:
 	var a := _open(15)
 	var c = a[1]
@@ -327,9 +308,9 @@ func test_farm_levels_company(t) -> void:
 
 func test_farm_levels_words(t) -> void:
 	for row: Array in [[1, "Workers 2 -> 3|Most fields 12 -> 18|Food a day, about 48 -> 72"],
-			[2, "Workers 3 -> 4|Most fields 18 -> 24|Ripe in 240 s -> 192 s|Food a day, about 72 -> 96"],
-			[3, "Most fields 24 -> none, it grows indoors|Ripe in 192 s -> 20 s|Food a day, about 96 -> 150|Uses power 0 -> 10"],
-			[4, "Ripe in 20 s -> 10 s|Food a day, about 150 -> 295|Uses power 10 -> 20"]]:
+			[2, "Workers 3 -> 4|Most fields 18 -> 24|Food a day, about 72 -> 96"],
+			[3, "Most fields 24 -> none, it grows indoors|Food a day, about 96 -> 150|Uses power 0 -> 10"],
+			[4, "Food a day, about 150 -> 295|Uses power 10 -> 20"]]:
 		var got := "|".join(LevelsPanel.stat_lines("farm", int(row[0]), int(row[0]) + 1))
 		t.check(got == String(row[1]), "L%d card: %s" % [row[0], got])
 	var a := _open(18)

@@ -240,6 +240,8 @@ class TownPlayer extends S3.S3Player:
 					return "wall"
 				_stalled()
 				_rock_rows()
+				if t % (10 * MIN) == 0:
+					_food_day()
 				if t % (trace_min * MIN) == 0:
 					_row()
 			Pathfind.fail_log.clear()
@@ -552,6 +554,20 @@ class TownPlayer extends S3.S3Player:
 		_maker_rows()
 		_town_rows()
 
+	## Lane farm-levels, once a day after the charter: is what people eat near the lowest price the market allows?
+	var food_days := 0
+	var food_low := {"food": 0, "wheat": 0, "bread": 0}
+	func _food_floor(e, g: int) -> int:
+		return maxi(DE.PRICE_MIN, e.market.ref_cost[g] * DE.GUARD_LO_BP / DE.BP)
+	func _food_day() -> void:
+		var c = s.colony
+		if c.econ == null or not Charter.chartered(c):
+			return
+		food_days += 1
+		for k: String in food_low:
+			var g: int = DE.good(k)
+			food_low[k] += int(c.econ.market.prices[g] * 10 <= _food_floor(c.econ, g) * 11)
+
 	## Lane farm-levels: finished farms by owner and level, and what one can eat in store. Reads only.
 	func _farm_row() -> void:
 		var c = s.colony
@@ -563,13 +579,27 @@ class TownPlayer extends S3.S3Player:
 					who = "company"
 				var k := "%s_L%d" % [who, Levels.lv(b)]
 				n[k] = int(n.get(k, 0)) + 1
+		var town := 0
+		for b in c.buildings:
+			town += int(b.workers) if b.kind == "farm" and b.done and not (c.cit_host != null and c.cit_host.firm_rests(b)) else 0
+		var staff := 0
+		var px := ""
+		if c.econ != null and Charter.chartered(c):
+			var fm = c.econ.firms
+			for f in fm.n:
+				if fm.status[f] in [DE.FS_ACTIVE, DE.FS_DISTRESS] and String(DE.SECTORS[fm.kind[f]].kind) == "farm":
+					for k in 4:
+						staff += int(fm.workers_c[f * 4 + k])
+			for k: String in food_low:
+				px += " %s:%d/floor%d/lowdays%d" % [k, c.econ.market.prices[DE.good(k)], _food_floor(c.econ, DE.good(k)), food_low[k]]
 		var line := ""
 		var keys: Array = n.keys()
 		keys.sort()
 		for k: String in keys:
 			line += " %s:%d" % [k, n[k]]
-		say("FARMS seed=%d %s [%s] food=%d wheat=%d flour=%d bread=%d grown=%d" % [seed_v, clock4(s.tick), line.strip_edges(), _have(R.FOOD),
-			_have(R.WHEAT), _have(R.FLOUR), _have(R.BREAD), int(c.produced[R.FOOD]) + int(c.produced[R.WHEAT])])
+		say("FARMS seed=%d %s [%s] food=%d wheat=%d flour=%d bread=%d grown=%d farmers[town=%d company=%d] price[%s] days=%d starved=%s" % [seed_v, clock4(s.tick), line.strip_edges(), _have(R.FOOD),
+			_have(R.WHEAT), _have(R.FLOUR), _have(R.BREAD), int(c.produced[R.FOOD]) + int(c.produced[R.WHEAT]),
+			town, staff, px.strip_edges(), food_days, str(died_of).replace(" ", "")])
 
 	## The open public sites with what each still lacks (+ what is on its way), the free crew against the hold, and the
 	## beds and bankruptcies. Reads only.

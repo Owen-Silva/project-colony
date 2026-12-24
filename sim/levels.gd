@@ -98,17 +98,17 @@ const BATCH := [0, 1, 1, 1, 1, 2, 4, 8]
 const OUT_MULT := [0, 1, 2, 4, 8, 16, 32, 64]
 const EXTRA_POWER := [0, 0, 0, 5, 10, 20, 60, 120]
 const LOAD := [0, 1, 1, 2, 4, 8, 16, 32]
-## Farms (doc 2.4, lane farm-levels): L1-L3 work fields (at most FARM_FIELDS within FARM_RADIUS; a crop is ripe after
-## FARM_GROW_PCT % of the usual time); from FARM_INDOOR a farm grows indoors, on power, with no fields: per worker one
+## Farms (doc 2.4, lane farm-levels): L1-L3 work fields (at most FARM_FIELDS within FARM_RADIUS); from FARM_INDOOR a farm
+## grows indoors, on power, with no fields: per worker one
 ## field's harvest every FARM_GROW_TICKS, at FARM_SPEED x FARM_BATCH. L1 is Colony.FARM_FIELDS and the Defs row's radius.
 const FARM_FIELDS := [0, 12, 18, 24, 0, 0, 0, 0]
 const FARM_RADIUS := [0, 3, 4, 5, 0, 0, 0, 0]
-const FARM_GROW_PCT := [100, 100, 100, 80, 100, 100, 100, 100]
 const FARM_SPEED := [0, 100, 133, 200, 100, 200, 400, 400]
 const FARM_BATCH := [0, 1, 1, 1, 1, 1, 1, 2]
 const FARM_INDOOR := 4
-## Food a day of a farm with a full crew (and full power), measured in the game: tools/qa/farm_levels.gd, days 2-10, two
-## seeds. The crew's nights and walks are in it, so it is below what the fields or beds could give at best.
+## Food a day of a farm with a full crew (and full power), measured in the game (tools/qa/farm_levels.gd, days 2-10, two
+## seeds) and held to it by tests/test_farm_day.gd: the only table the card, the guide and
+## the families read. The crew's nights and walks are in it, so it is below what the fields or beds could give at best.
 const FARM_DAY := [0, 48, 72, 96, 150, 295, 570, 1160]
 const FARM_GROW_TICKS := 600
 

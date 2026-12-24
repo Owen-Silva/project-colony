@@ -4033,12 +4033,6 @@ func refield_old() -> void:
 		if b.kind == "farm" and b.done and Levels.lv(b) > 1 and not b.has("fl"):
 			refield(b)
 
-## How long a crop planted by farm b's workers takes to ripen, before the weather.
-static func _crop_ticks(b) -> int:
-	if b == null or not b.has("lv"):
-		return Defs.CROP_GROW_TICKS
-	return Defs.CROP_GROW_TICKS * int(Levels.FARM_GROW_PCT[clampi(int(b.lv), 0, Levels.MAX_LV)]) / 100
-
 # --- Doing it -----------------------------------------------------------------------
 
 ## Plan the walk for the current stage; arrive at once if already there.
@@ -4538,8 +4532,7 @@ func _work(a: Dictionary) -> void:
 				"plant":
 					if cur == T.FARMLAND:
 						world.set_tile(p.x, p.y, T.CROP)
-						var grow := _crop_ticks(building(int(t.get("b", 0))))
-						regrow[t.t] = [tick + (grow if crop_pct == 100 else grow * 100 / crop_pct), T.CROP, T.RIPE]   # lane sun-l3
+						regrow[t.t] = [tick + (Defs.CROP_GROW_TICKS if crop_pct == 100 else Defs.CROP_GROW_TICKS * 100 / crop_pct), T.CROP, T.RIPE]   # lane sun-l3
 					_end(a)
 				"harvest":
 					if cur != T.RIPE:
