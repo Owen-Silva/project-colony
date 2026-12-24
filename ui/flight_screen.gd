@@ -180,6 +180,7 @@ func _fit() -> void:
 func _shape(phone: bool) -> void:
 	_panel.size_flags_horizontal = Control.SIZE_FILL if phone else Control.SIZE_SHRINK_CENTER
 	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if phone else TextServer.AUTOWRAP_OFF
+	line.update_minimum_size()           # the engine keeps the old width when only the wrapping changes
 
 func is_open() -> bool:
 	return root.visible
