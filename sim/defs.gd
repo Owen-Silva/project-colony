@@ -542,6 +542,8 @@ static func bdef(kind: String) -> Dictionary:
 		d = BUILDINGS_JOBS[kind]
 	elif BUILDINGS_BRIDGE.has(kind):
 		d = BUILDINGS_BRIDGE[kind]
+	elif TOWN_PLANTS.has(kind):
+		d = BUILDINGS_LEVELS[kind]
 	elif BUILDINGS_ARMY.has(kind):
 		d = BUILDINGS_ARMY[kind]
 	elif BUILDINGS_OUTPOST.has(kind):
@@ -553,7 +555,7 @@ static func bdef(kind: String) -> Dictionary:
 
 static func has_kind(kind: String) -> bool:
 	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind) or BUILDINGS_MODERN.has(kind) \
-		or BUILDINGS_JOBS.has(kind) or BUILDINGS_BRIDGE.has(kind) or transport_rows().has(kind) or BUILDINGS_OUTPOST.has(kind)
+		or BUILDINGS_JOBS.has(kind) or BUILDINGS_BRIDGE.has(kind) or transport_rows().has(kind) or BUILDINGS_OUTPOST.has(kind) or TOWN_PLANTS.has(kind)
 
 ## v0.2.3 transport (sim/transport/API.md 8): DT.BUILDINGS_TRANSPORT, loaded on first use (defs_transport.gd preloads
 ## this file, so a const preload here would be a cycle). The rows never change, like the other tables.
@@ -844,8 +846,8 @@ const BUILD_ORDER_MODERN := ["smithy", "saltpeter_works", "nitre_bed", "powder_m
 	"refinery", "engine_works", "arms_factory", "vehicle_factory", "vehicle_depot"]
 
 ## v0.2.4 LV-A (building-levels 2.5): the five new recipe kinds that make the level materials (steel_mill, v0.2.1,
-## makes steel). NOT live yet: kept out of BUILDINGS / bdef / has_kind / every BUILD_ORDER and catalog, so nothing can
-## place one; their cost arrays are RES_COUNT_LV long. sim/levels.gd reads them (Levels.def_at); lane LV-B wires them
+## makes steel). Only TOWN_PLANTS are live (bdef, has_kind, the build menu); the others are kept out of BUILDINGS /
+## bdef / has_kind / every BUILD_ORDER and catalog, so nothing can place one; their cost arrays are RES_COUNT_LV long. sim/levels.gd reads them (Levels.def_at); lane LV-B wires them
 ## into bdef and the build menu when RES_COUNT becomes RES_COUNT_LV. Rows use the stage 3 `craft` format. "nuisance" =
 ## industry the land value marks down next door (citizens land.gd); "svc" (well 12, school and clinic 16, town hall 24) = the radius a service covers.
 const BUILDINGS_LEVELS := {
@@ -870,6 +872,26 @@ const BUILDINGS_LEVELS := {
 		"craft": {"ins": [[Res.STEEL, 2], [Res.PARTS, 1]], "out": Res.ALLOY, "out_n": 1, "ticks": 360},
 		"cat": "Industry", "desc": "Forges space alloy from steel and parts. Needs a lot of power."},
 }
+
+## BUILDINGS_LEVELS kinds the town itself may place (v0.3.1): each makes one of the three goods that levels 3-5 are
+## built from. They are a company's business first; Colony.works_refused says when the town may.
+const TOWN_PLANTS := ["kiln", "cement_works", "glassworks"]
+const TOWN_MAKERS := ["glassworks", "cement_works", "kiln"]
+
+static func is_town_plant(kind: String) -> bool:
+	return TOWN_PLANTS.has(kind)
+
+## Build menu entries of the town plants, same shape as catalog_s3().
+static func catalog_town_plants() -> Array:
+	var out: Array = []
+	for kind in TOWN_PLANTS:
+		var d: Dictionary = BUILDINGS_LEVELS[kind]
+		var cost := {}
+		for r in RES_COUNT:
+			if int(d.cost[r]) > 0:
+				cost[RES_IDS[r]] = int(d.cost[r])
+		out.append({"id": kind, "name": d.name, "category": d.cat, "cost": cost, "size": d.size, "desc": d.desc, "tech": d.tech})
+	return out
 
 static func is_level_kind(kind: String) -> bool:
 	return BUILDINGS_LEVELS.has(kind)

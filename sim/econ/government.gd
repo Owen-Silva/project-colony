@@ -1134,7 +1134,8 @@ func _state_office(e, hst, r: int) -> void:
 				short -= now
 				if short <= 0:
 					return
-		if pending == 0 and short >= TENDER_MIN_UNITS and short * DE.BP >= tgt * TENDER_SHARE_BP and ct.has_method("post_state"):
+		var own: bool = _bres.has(r)           # false: only the town's level ups and works ask for it (Colony.econ_works_want)
+		if pending == 0 and (want <= 0 or own or _makers(e, g)) and short >= TENDER_MIN_UNITS and short * DE.BP >= tgt * TENDER_SHARE_BP and ct.has_method("post_state"):
 			if int(ct.post_state(g, short, TENDER_DAYS, F.mulbp(short * m.price(g), TENDER_BUDGET_BP))) >= 0:
 				return
 		m.bid(DE.ACC_GOV, g, maxi(div, F.mulbp(short, STATE_BUY_BP)), DE.CAT_GOV)
@@ -1173,18 +1174,39 @@ func host_div(e, g: int) -> int:
 ## building's worth plus the open public sites' need), in a chartered citizens town only; 0 for a good that is not a
 ## building material (_build_res: meals and cloth stay on the reserve rule) or with a host that has no such call.
 func _build_want(e, hst, r: int) -> int:
+	var ww := 0
+	if hst.has_method("econ_works_want") and int(DE.Defs.MEAL_VALUE[r]) <= 0:   # bricks, concrete and glass for level ups
+		var wants: PackedInt64Array = hst.econ_works_want()
+		ww = int(wants[r]) if not wants.is_empty() else 0
 	if e.cit_hand.is_empty() or not hst.has_method("econ_build_want"):
-		return 0
+		return ww
 	if _bres.is_empty():
 		for q in _build_res():
 			_bres[int(q)] = true
 	if not _bres.has(r):
-		return 0
-	return maxi(0, int(hst.econ_build_want(r)))
+		return ww
+	return maxi(ww, int(hst.econ_build_want(r)))
+
+## Does a company make good g today? (A tender nobody can answer would only hold the order up.)
+func _makers(e, g: int) -> bool:
+	var fm = e.firms
+	for si in fm.s_g.size():
+		if int(fm.s_g[si]) == g and fm.producers(si) > 0:
+			return true
+	return false
 
 ## Lane fs-fix-econ #1 (R7): the state's market purchases of building materials land in colony storage at the hour
 ## they clear (before: at the good's next office slice, up to a day later), in a chartered citizens town.
 func _deliver_hour(e, hst) -> void:
+	if hst.has_method("econ_works_want"):          # the same for what the level ups and the town's own works wait for
+		var wants: PackedInt64Array = hst.econ_works_want()
+		for r in wants.size():
+			var wg: int = DE.good_of_res(r) if wants[r] > 0 and int(DE.Defs.MEAL_VALUE[r]) <= 0 else -1
+			var gw: int = e.market.take_filled(DE.ACC_GOV, wg) if wg >= 0 else 0
+			if gw > 0:
+				_store(e.market, hst, r, wg, gw)
+		if hst.has_method("econ_works_asked"):
+			hst.econ_works_asked(wants)
 	if e.cit_hand.is_empty() or not hst.has_method("econ_build_want"):
 		return
 	if _bres.is_empty():
