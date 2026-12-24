@@ -227,6 +227,55 @@ func scene_test_clicks_card_clear_of_the_squad_strip(t) -> void:
 	Rig.done(m)
 	GameTheme.ui_scale = was
 
+## Lane own-levers: on a phone (393x852) the goal cards lie over the ground up and left of the hero. A tower there: the x
+## puts the cards away, and then a tap opens the tower's card, whole on the screen.
+func scene_test_clicks_tower_on_a_phone(t) -> void:
+	var was := GameTheme.ui_scale
+	var vp := Vector2i(393, 852)
+	var m = _main(t, "phonetower")
+	m.get_parent().size = vp
+	m.hud_survival.close_help()
+	var g = m.get_node_or_null("GoalCards")
+	if g == null:
+		g = load("res://ui/goal_cards.gd").attach(m)
+	g.auto_refresh = false
+	for i in 2:
+		Rig.settle(m)
+		g.refresh()
+		Rig._sort(g.root)
+	g.refresh()
+	t.check(g.shown == "strip" and g.placed.has_area(), "the goal cards show (%s, %s)" % [g.shown, g.placed])
+	var under: Rect2 = g.placed.grow_individual(-8, -50, -8, -8)      # clear of the "Goals" button that stays
+	var hero: Vector2i = m.my_hero_tile()
+	var p := Vector2i(-1, -1)
+	for dy in range(-8, 9):
+		for dx in range(-8, 9):
+			var q := Vector2i(posmod(hero.x + dx, Defs.WORLD_W), hero.y + dy)
+			if p.x < 0 and under.has_point(m.tile_to_screen(q)) and m.building_at(q) == 0 and m.sim._wall_tile_why(m.sim.colony, q.x, q.y) == "":
+				p = q
+	t.check(p.x >= 0, "a free tile under the goal cards (%s)" % under)
+	if p.x >= 0:
+		_apply(m.sim, [Commands.wall(0, p.x, p.y, p.x, p.y, "tower")])
+		t.check(m.sim.colony.walls.kind_at(p.x, p.y) == Walls.kind_id("tower"), "a tower stands there (%s)" % p)
+		var ins = m.army_overlay.inspector
+		Rig.click_tile(m, p)
+		t.check(not ins.is_open(), "the cards take the tap while they lie over it")
+		var x: Array = g.col.find_children("*", "Button", true, false).filter(func(b): return b.text == "x" and b.tooltip_text.begins_with("Hide goals"))
+		t.check(x.size() == 1, "the cards have an x")
+		if x.size() == 1 and Rig.press(t, m, x[0], "the x of the goal cards"):
+			Rig.steps(m, 2)
+			g.refresh()
+			Rig._sort(g.root)
+			g.refresh()
+			t.check(not g.placed.has_point(m.tile_to_screen(p)), "the x uncovers the tower (%s, %s)" % [g.shown, g.placed])
+			_open(t, m, p, "a tower on a phone")
+			_see(ins)
+			Rig._sort(m)
+			var card: Rect2 = ins.card.get_global_rect()
+			t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(card), "the whole card is on the screen (%s)" % card)
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
 func test_card_words_and_lines(t) -> void:
 	var f := {"name": "Tower", "kind": 0, "back": "12 stone, 9 planks, 4 iron, 3 cloth", "cost": "40 stone, 20 planks, 12 iron, 6 cloth"}
 	var back: String = WallInspector._back_line(f)

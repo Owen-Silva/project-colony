@@ -91,7 +91,8 @@ func _initialize() -> void:
 	_q.append([0.3, func(): print("CLK shots total %d" % _shots); print("CLK DONE")])
 
 func _tower(tag: String) -> void:
-	_q.append([0.3, func(): _open_piece("tower")])
+	_q.append([0.3, func(): _uncover("tower")])
+	_q.append([1.0, func(): _open_piece("tower")])
 	_q.append([0.6, func(): _shot("tower_%s" % tag); _clean()])
 	_q.append([0.3, func(): main.squad_chips.set_selection([_sq])])
 	_q.append([0.3, func(): _open_piece("tower")])
@@ -198,9 +199,34 @@ func _open_storage() -> void:
 	main.mouse_override = null
 	_t.check(main.storage_screen.is_open(), "a right click did not open the storage")
 
+## The control that would take a click on the piece (null: the ground gets it).
+func _cover(kind: String) -> Control:
+	var sp: Vector2 = main.tile_to_screen(_at[kind])
+	for c: Control in root.find_children("*", "Control", true, false):
+		if c.mouse_filter == Control.MOUSE_FILTER_STOP and c.is_visible_in_tree() and c.get_global_rect().has_point(sp):
+			return c
+	return null
+
+## Lane own-levers: at 393x852 the goal cards lie over the tower. Put them away with their x, as a player does.
+func _uncover(kind: String) -> void:
+	if not _at.has(kind):
+		return
+	var c := _cover(kind)
+	print("CLK over the %s at %s: %s" % [kind, main.tile_to_screen(_at[kind]), c.get_path() if c != null else "nothing"])
+	var g = main.get_node_or_null("GoalCards")
+	if c == null or g == null or not g.is_ancestor_of(c):
+		return
+	for b: Button in g.col.find_children("*", "Button", true, false):
+		if b.text == "x" and b.tooltip_text.begins_with("Hide goals"):
+			Rig.click_at(root, b.get_global_rect().get_center())
+			print("CLK the goal cards put away with their x")
+			return
+
 func _open_piece(kind: String) -> void:
 	if not _at.has(kind):
 		return
+	var over := _cover(kind)
+	_t.check(over == null, "%s lies over the %s" % [over.get_path() if over != null else "", kind])
 	Rig.click_tile(main, _at[kind])
 	main.mouse_override = null
 	var ins = main.army_overlay.inspector
