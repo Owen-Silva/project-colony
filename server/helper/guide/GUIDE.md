@@ -568,6 +568,25 @@ With no goal chosen, the game offers up to 3 goal cards on the left of the scree
 - Two planets: once you have two, a button with the planet's name stands by the minimap and changes which one you see. Your hero is on one planet at a time, so things only the hero can do say where the hero is.
 - A town on a planet nobody is on or looks at goes to sleep. When it wakes, what it made and used up in that time is worked out at once. After 1 game day or more a card called "While you were away" lists it.
 
+## Ships in orbit (worlds with other players)
+
+- A launch pad builds three kinds of ship; its panel has a button for each.
+- Transport ("Build a rocket"): Carries people, goods, soldiers and vehicles to other planets. It is put together in this order: frame (40 steel), tanks (40 space alloy), engines (8 engine, 8 steel), controls (24 electronics), fuel (60 fuel).
+- Fighter ("Build a fighter"): Fights ships in orbit and can shoot at the ground. Carries only its pilot. It is put together in this order: frame (30 steel), tanks (24 space alloy), engines (8 engine, 8 steel), guns (32 electronics, 16 steel), fuel (40 fuel).
+- Platform ("Build a platform"): The strongest guns. It goes up over this planet and stays there for good. It is put together in this order: frame (70 steel), tanks (70 space alloy), engines (8 engine, 8 steel), guns (60 electronics, 36 steel), fuel (60 fuel).
+- One player can have at most 8 ships over one planet, and at most 1 platform.
+- The orbit screen shows a planet with the ships over it: "Show orbit" on the space map opens it. What its buttons do:
+- Attack: the other player gets a 3-minute warning. Then the ships shoot at each other, for 10 minutes at most.
+- Block: his ships can't land here while yours are in the way. He gets the same warning first.
+- Attack or Block: You need at least one fighter for that. Other ships can only help.
+- Drop soldiers: once the shooting has started, a transport can send its soldiers down. You can order them on the ground like at home.
+- Fire at ground: a fighter shoots at one place near your soldiers. It has 6 shots.
+- Pick up: call your soldiers back to the place where they landed, then take them aboard again.
+- If you lose a ship, its soldiers and goods are gone. Your hero always comes home.
+- Nobody can attack a player who is not in the game. If he leaves during a fight, all shooting stops.
+- After a fight nobody can start a new one against that player over that planet for 10 minutes.
+- To defend a town: sky launcher (Rocketry research). Shoots only at enemy ships in orbit. Needs a radar post close by. Colonists bring shells.
+
 ## Common causes (why did this happen)
 
 - Everyone stopped working: it is dusk or night (the dusk call), or a storm is coming or under way.
