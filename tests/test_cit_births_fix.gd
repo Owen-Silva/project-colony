@@ -276,26 +276,49 @@ func test_crew_for_a_paid_home(t) -> void:
 	var h = c.cit_host
 	var b = c.building(p[2])
 	t.check(b.has("up") and int(b.get("up_by", 0)) == int(p[1]), "the family's home is growing")
+	c.cit.gov.crew_set = true                    # (the size of the crew stays as the test makes it)
+	c.cit.idle_mode &= ~16                       # (and a full store sends nobody home from a job)
+	var mate := 0
+	for k in 24:                                 # twelve more couples, enough for a crew of 20
+		var a: Dictionary = c._new_agent(c.home)
+		c.agents.append(a)
+		c.cit_host.added(a, mate, true)
+		mate = int(a.id) if mate == 0 else 0
 	var w = PostTest.new()
-	w._crew(s, 4)
-	var farm: int = w._build(s, "farm")
-	t.check(farm > 0 and c.cit.crew_ids().size() >= 4, "a public farm and %d crew" % c.cit.crew_ids().size())
+	w._crew(s, 20)
+	var jobs := 0
+	for k in 12:
+		jobs += int(w._build(s, "woodcutter") > 0)
+	var crew: int = c.cit.crew_ids().size()
+	t.check(jobs == 12 and crew >= 20, "%d public woodcutters and %d crew" % [jobs, crew])
 	for r in [Defs.Res.FOOD, Defs.Res.LOGS]:
-		GrowTest.new()._give(c, r, 300)
+		GrowTest.new()._give(c, r, 2000)
 	for x in c.buildings:                        # everybody in the crew has a job
 		var was := -1
 		while x.done and int(x.get("own", 0)) == 0 and _free(c) > 0 and int(x.workers) != was and int(x.workers) < Levels.crew_max(x):
 			was = int(x.workers)
 			c.set_workers(int(x.id), was + 1)
-	var busy := _free(c)
-	t.check(h.staff_keep() == (c.cit.crew_ids().size() + 1) / 2, "half of %d crew stay free for it: %d" % [c.cit.crew_ids().size(), h.staff_keep()])
+	t.check(_free(c) == 0, "all %d crew are at jobs (%d free)" % [crew, _free(c)])
+	var hands: int = Levels.max_builders(int(b.up))
+	t.check(hands < (crew + 1) / 2 and h.staff_keep() == hands, "the %d hands the home can use stay free for it, not half of %d crew: %d" % [hands, crew, h.staff_keep()])
+	var site: int = w._build(s, "storage", true)
+	t.check(site > 0 and h.staff_keep() == (crew + 1) / 2, "with a public site open too, half: %d" % h.staff_keep())
+	c.debug_complete(site)
 	h._staff_step(h.STAFF_TICKS - 1)
-	t.check(_free(c) > 0, "free crew before the staffing %d, after it %d" % [busy, _free(c)])
-	for day in 3:
-		if b.has("up"):
-			CW._sunrise(s)
+	t.check(_free(c) > 0, "free crew after the staffing: %d" % _free(c))
+	var most := 0
+	for k in 3 * Defs.DAY_TICKS:
+		if not b.has("up"):
+			break
+		s.step()
+		if b.has("up") and c._upg.size() == 1 and s.tick % h.STAFF_TICKS == 0:
+			most = maxi(most, _free(c))
 	t.check(Levels.lv(b) == 1 and not b.has("up"), "the home is bigger within three days: level %d, goods %s, work %d" % [
 		Levels.lv(b), b.get("up_dl", []), int(b.get("up_prog", 0))])
+	t.check(most > 0 and most <= hands, "never more than %d of the crew were kept free for it: %d" % [hands, most])
+	for id in c._upg.duplicate():
+		Levels.cancel_upgrade(c, c.building(int(id)))
+	t.check(h.staff_keep() == 0, "nothing under way: nobody is kept free (%d)" % h.staff_keep())
 
 func test_public_work_before_a_paid_home(t) -> void:
 	var p := _growing()

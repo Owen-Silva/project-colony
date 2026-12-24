@@ -775,11 +775,25 @@ static func no_crew_reason(col) -> String:
 	return NO_CREW
 
 ## Crew kept off the public jobs for the public sites: half the crew (rounded up) while a public site is open, so
-## the site's goods are fetched or gathered and it gets built; none otherwise. After the charter a home a family paid
-## the town to enlarge keeps them free the same way (births-fix: with every crew member at a job it stood half done
-## for good); the crew goes to it after every public site and level up (Levels.think_upgrade).
+## the site's goods are fetched or gathered and it gets built; none otherwise. After the charter, with only families'
+## paid homes growing (births-fix: with every crew member at a job they stood half done for good), just the hands those
+## homes can use, never over that half: a grown town nearly always has one growing, and half the crew would never be at
+## its jobs. The crew goes to them after every public site and level up (Levels.think_upgrade).
 func staff_keep() -> int:
-	return (cit.crew_ids().size() + 1) / 2 if _public_site_open() else 0
+	var half: int = (cit.crew_ids().size() + 1) / 2
+	if _public_site_open():
+		return half
+	return mini(half, _home_hands()) if cit.chartered else 0
+
+## The builders that the families' paid homes under way can use together (Levels.max_builders of each one's step).
+func _home_hands() -> int:
+	var n := 0
+	for id in c._upg:
+		var u = c.building(int(id))
+		if u != null and int(u.get("own", 0)) != 0 and u.has("up") and int(u.get("fire", 0)) <= 0 \
+				and not c._skip_unreachable(u):
+			n += Levels.max_builders(int(u.up))
+	return n
 
 func _staff_step(tick: int) -> void:
 	if tick % STAFF_TICKS != STAFF_TICKS - 1:
@@ -2093,8 +2107,7 @@ func _public_site_open() -> bool:
 			return true
 	for id in c._upg:              # panel-1222: a public level up needs free hands the same way
 		var u = c.building(int(id))
-		if u != null and (int(u.get("own", 0)) == 0 or (cit.chartered and u.has("up") and int(u.get("fire", 0)) <= 0
-				and not c._skip_unreachable(u))):
+		if u != null and int(u.get("own", 0)) == 0:
 			return true
 	return false
 
