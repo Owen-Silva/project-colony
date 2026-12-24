@@ -15,7 +15,6 @@ const EVERY := 30                      # ticks between two looks at what waits
 static var _closed := {}               # the reports he closed: "seed:pid:t1"
 
 var lines: Label
-var scroll: ScrollContainer            # the lines scroll where the window is too low for them all
 var close_btn: Button
 var _key := ""
 var _next := -1
@@ -34,12 +33,7 @@ func _init() -> void:
 	var t := _label(v, 2)
 	t.text = "While you were away"
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	scroll = ScrollContainer.new()
-	scroll.name = "Lines"
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	v.add_child(scroll)
-	lines = _label(scroll, 1)
-	lines.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lines = _label(v, 1)
 	close_btn = Button.new()
 	close_btn.name = "Close"
 	close_btn.text = "Close"
@@ -75,23 +69,10 @@ func refresh(sim, blocked: bool) -> void:
 		var said := text(sim, me)
 		if lines.text != said or not visible:
 			lines.text = said
-			scroll.custom_minimum_size = Vector2.ZERO     # measured and put in the middle again
-	_fit()
+			set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+			grow_horizontal = Control.GROW_DIRECTION_BOTH
+			grow_vertical = Control.GROW_DIRECTION_BOTH
 	visible = true
-
-## As tall as its lines, or as the window lets it be: then they scroll, and Close stays on the screen.
-func _fit() -> void:
-	var want := lines.get_combined_minimum_size()
-	var around := get_combined_minimum_size().y - scroll.get_combined_minimum_size().y
-	var tall := clampf(floorf(get_parent_area_size().y - around - GameTheme.px(4)), GameTheme.px(20), want.y)
-	var bar := scroll.get_v_scroll_bar().get_combined_minimum_size().x + GameTheme.px(2) if tall < want.y else 0.0
-	var fit := Vector2(want.x + bar, tall)
-	if fit == scroll.custom_minimum_size:
-		return
-	scroll.custom_minimum_size = fit
-	set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	grow_horizontal = Control.GROW_DIRECTION_BOTH
-	grow_vertical = Control.GROW_DIRECTION_BOTH
 
 ## True if it was up (so Esc stops there).
 func close() -> bool:

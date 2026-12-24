@@ -305,7 +305,8 @@ func test_age_away_card_line(t) -> void:
 	var saved := Book.from_save(JSON.parse_string(JSON.stringify(s.players[0].away)))
 	t.check(int(saved.get("rest", 0)) == 200 * DAY, "the save keeps it: %s" % [saved])
 
-## The longest report there is, in every window: the card and Close are on the screen, and every line can be read.
+## The longest report there is, in every window: the card and Close are on the screen, and every line can be read. Every line
+## the card has, and every cause of death the sim gives (colony.gd, creatures.gd, families.gd, army.gd, morale.gd, letters.gd).
 func scene_test_age_away_card_fits(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160), Vector2i(568, 320)]:
@@ -313,25 +314,29 @@ func scene_test_age_away_card_fits(t) -> void:
 		var m = load("res://tests/test_toast_screens.gd").new()._main_at(t, vp)
 		m.hud_survival.close_help()
 		m.sim.players[0].away = {"born": 12, "came": 14, "built": 23, "tech": 5,
-			"died": {"battle": 4, "cold": 2, "hunger": 31, "night stalker": 3, "old age": 11, "storm": 1},
-			"lost": 7, "walls": 12, "posts": 1, "goods": 640, "rest": 282 * DAY,
+			"died": {"a night stalker": 13, "battle": 14, "drowned": 12, "killed": 21, "left behind": 13, "old age": 11, "the cold": 12, "the storm": 11},
+			"lost": 17, "walls": 112, "posts": 11, "goods": 6400, "rest": 282 * DAY,
 			"t1": m.sim.tick, "t0": m.sim.tick - 283 * DAY}
+		m.sim.letters = Sim.Letters.new()
+		m.sim.letters.letters.append({"id": 1, "from": 0, "to": 0, "text": "Hello", "res": -1, "n": 0, "got": -1, "sent": 0,
+			"state": "delivered", "at": 0, "read": false})
+		m.sim.deals = Sim.Deals.new()
+		var side := {"pid": 0, "res": 0, "n": 1, "map": false, "goods": "none", "letter": 0, "got": -1}
+		m.sim.deals.deals.append({"id": 1, "state": "waiting", "made": 0, "at": 0, "until": m.sim.tick + 100 * DAY, "letter": 0,
+			"prev": 0, "next": 0, "mode": 0, "parties": [side, side.duplicate()], "route": "", "pts": []})
 		for i in 4:
 			m.hud_survival.refresh(m.sim)
 			Rig.settle(m)
 		var card = m.hud_survival.away_card
 		var win: Rect2 = card.get_viewport_rect()
-		t.check(card.is_visible_in_tree() and card.lines.text.contains(LINE), "%s: the card is up with the line" % vp)
+		var said: String = card.lines.text
+		t.check(card.is_visible_in_tree() and said.contains(LINE), "%s: the card is up with the line" % vp)
+		t.check(said.split("\n").size() == 18 and said.contains("Offers") and said.contains("Letters") and said.contains("town log"),
+			"%s: all 18 lines are there: %s" % [vp, said])
+		print("AGE CARD %s: card %s, lines %s, %d of them" % [vp, card.get_global_rect(), card.lines.size, said.split("\n").size()])
 		t.check(win.encloses(card.get_global_rect()), "%s: the card %s is not on the screen" % [vp, card.get_global_rect()])
-		var see: Rect2 = card.scroll.get_global_rect()
-		var whole: bool = see.grow(0.5).encloses(card.lines.get_global_rect())
-		print("AGE CARD %s: card %s, lines %s, whole %s" % [vp, card.get_global_rect(), card.lines.size, whole])
-		if not whole:
-			card.scroll.scroll_vertical = 100000
-			Rig.settle(m)
-			var r: Rect2 = card.lines.get_global_rect()
-			t.check(r.end.y <= see.end.y + 0.5 and r.position.x >= see.position.x - 0.5 and r.end.x <= see.end.x + 0.5,
-				"%s: scrolled down, the lines %s are not in %s" % [vp, r, see])
+		t.check(card.lines.size.y >= card.lines.get_combined_minimum_size().y and card.get_global_rect().encloses(card.lines.get_global_rect()),
+			"%s: the lines %s are not in the card" % [vp, card.lines.get_global_rect()])
 		Rig.press(t, m, card.close_btn, "Close")
 		t.check(not card.visible, "%s: Close closes it" % vp)
 		m.get_parent().queue_free()
