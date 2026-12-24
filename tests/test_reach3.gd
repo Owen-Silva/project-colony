@@ -583,6 +583,78 @@ func scene_test_known_way_followed_in_pieces(t) -> void:
 	t.check(tr._water_ok.is_empty(), "no frame followed it in one go")
 	_close(t, g)
 
+## Lane reach-fix: the lines window too: the planned way is followed over some frames, with the sim's answer, and land put
+## in it since is seen the next time the window judges it.
+func scene_test_lines_window_follows_in_pieces(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242, -1, -1, Sim.GEN_GAME)
+	var tr = s.trade
+	s.transport = Transport.new()
+	s.transport.water = WaterRoute
+	var home := _berth(s.world, s.colony.home)
+	var a: int = s.transport.add_port(s, tr.pid, DT.P_HARBOUR, Sea.BID, home, s.colony.home)
+	var tw := TradeWay.new()
+	var far := []                                    # the longest of a few ways: its other end gets a harbour of mine
+	var n := 0
+	for id in s.civs.civ_ids():
+		if n >= 6 or not s.civs.life.civ[id].alive:
+			continue
+		n += 1
+		tr.meet(s, id, "explored")
+		var w: Dictionary = tw.way(s, tr, id, DT.M_SHIP, a)
+		while int(w.st) == TradeWay.FINDING:
+			tw.step()
+			w = tw.way(s, tr, id, DT.M_SHIP, a)
+		if int(w.st) == TradeWay.OK and (far.is_empty() or WaterRoute.length_of(s.world, w.rec.pts) > WaterRoute.length_of(s.world, far)):
+			far = w.rec.pts
+	t.check(not far.is_empty(), "a way over the sea")
+	if far.is_empty():
+		return
+	s.transport.add_port(s, tr.pid, DT.P_HARBOUR, BID2, far[0], far[0])
+	for e in DT.vdef(DT.V_SHIP).cost:
+		s.colony.stock[int(e[0])] = int(e[1]) + int(s.colony.stock_reserved[int(e[0])])
+	var p = LinesPanel.new()
+	t.root.add_child(p)
+	p.open(s, a)
+	p.v_pick.select(p.vkinds.find(DT.V_SHIP))
+	p._vessel_changed()
+	var run := func() -> Array:                      # [frames it was followed over, the longest of them in us]
+		var out := [0, 0]
+		for i in 20000:
+			if p.code != -1:
+				break
+			var follows: bool = p._plan != null and p._plan.done
+			var t0 := Time.get_ticks_usec()
+			p._process(0.0)
+			if follows:
+				out = [out[0] + 1, maxi(out[1], Time.get_ticks_usec() - t0)]
+		return out
+	var got: Array = run.call()
+	var pts: Array = p.route_pts.duplicate()
+	t.check(p.code == Lines.R_OK and not p.send_btn.disabled and pts.size() > 1, "the way is found and good (%d, '%s')" % [p.code, p.preview.text])
+	t.check(got[0] > 0, "it is not followed in the frame that ends the search")
+	if pts.size() > 1:
+		var t1 := Time.get_ticks_usec()
+		var whole: int = Lines.check_route(s.world, WaterRoute, DT.V_SHIP, pts)
+		print("reach3 lines window: %d tiles, in one go %d us, now %d frames, the longest %d us" % [
+			WaterRoute.length_of(s.world, pts), Time.get_ticks_usec() - t1, got[0], got[1]])
+		t.check(whole == p.code, "as the sim says (%d)" % whole)
+		p._restate()
+		t.check(p.code == Lines.R_OK, "another good picked: known at once")
+		var tiles := WaterRoute.tiles_of(pts)
+		var v := Defs.key_tile(tiles[tiles.size() / 2])
+		var was: int = s.world.terrain_peek(v.x, v.y)
+		s.world.set_tile(v.x, v.y, Defs.Terrain.GRASS)
+		p._restate()
+		run.call()
+		t.check(p.code == Lines.R_BLOCKED and p.send_btn.disabled and p.preview.text == LinesPanel.refusal(Lines.R_BLOCKED, DT.V_SHIP),
+			"land in the way shuts it (%d, '%s')" % [p.code, p.preview.text])
+		s.world.set_tile(v.x, v.y, was)
+		p._restate()
+		run.call()
+		t.check(p.code == Lines.R_OK and not p.send_btn.disabled, "water again opens it (%d)" % p.code)
+	p.free()
+
 ## A route's check is remembered, never past a change of the water: land on the way shuts it at once, water again opens it.
 func _water_edit(t, s, tr, cid: int) -> void:
 	var r: Dictionary = tr.routes[cid]

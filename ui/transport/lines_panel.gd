@@ -6,8 +6,9 @@ extends CanvasLayer
 ##   Vessel         the vessel kinds the From port can base (DT.VESSELS "ports")
 ##   Goods          all goods (or all light goods for planes) or one resource
 ##   Way            both ways, there only, back only (dir 2 / 0 / 1)
-##   preview        water: the real WaterRoute planner, a.berth -> b.berth, run a slice a frame, then the same
-##                  Lines.check_route the sim runs; air: AirRoute.route. "Route N tiles, about half an hour each way" (the
+##   preview        water: the real WaterRoute planner, a.berth -> b.berth, run a slice a frame, then the check of
+##                  Lines.check_route the sim runs, a slice a frame too; air: AirRoute.route.
+##                  "Route N tiles, about half an hour each way" (the
 ##                  sim's line len and Vessel.leg_ticks = len x tpt), or the sim's own refusal text
 ##                  ("%s." % Lines.reason_text(code, v), the very event the sim posts), checked in the sim's order
 ##   Open line      Commands.line(tick, a, b, v, res, dir, pts) with the planned waypoints
@@ -28,6 +29,7 @@ const Lines = preload("res://sim/transport/lines.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
 const AirRoute = preload("res://sim/transport/air_route.gd")
 const Cargo = preload("res://sim/transport/cargo.gd")
+const TradeWay = preload("res://ui/transport/trade_way.gd")
 const WATER_ROUTE := "res://sim/transport/water_route.gd"
 
 const WIDE := 230                    # art px on a wide screen
@@ -65,6 +67,10 @@ var route_len := 0
 var eta := 0
 var _plan = null
 var _plan_key := ""
+var _check = null                    # TradeWay.CheckJob: the planned way being followed, a piece a frame
+var _check_of = null                 # the plan it belongs to
+var _check_ver: Array = []           # ... and the water (TradeWay._ver_of) its answer is for
+var _check_done := false
 var _sent_until := -1
 var _sent_lines := 0
 var _add_sent := {}                  # line id -> [tick the wait ends, vessels it had, word]: "Add/Remove boat" pressed, not yet done
@@ -247,6 +253,8 @@ func close() -> void:
 	visible = false
 	_plan = null
 	_plan_key = ""
+	_check = null
+	_check_of = null
 	closed.emit()
 
 func _input(ev: InputEvent) -> void:
@@ -434,7 +442,13 @@ func _restate() -> void:
 				rc = int(_plan.reason)           # water_route R_* 1..5 are the same numbers as Lines.R_*
 			else:
 				route_pts = (_plan.result as Array).duplicate()
-				rc = Lines.check_route(sim.world, sim.transport.water, vk, route_pts)
+				rc = _followed(vk)
+				if rc == TradeWay.UNKNOWN:
+					route_pts = []
+					preview.text = "Planning the water route..."
+					preview.remove_theme_color_override("font_color")
+					_send_state()
+					return
 		if rc == Lines.R_OK and not _affords(vd):
 			rc = Lines.R_COST
 	else:
@@ -450,6 +464,18 @@ func _restate() -> void:
 		preview.text = refusal(rc, vk)
 		preview.add_theme_color_override("font_color", RED)
 	_send_state()
+
+## Lines.check_route for the planned way without following all of it in one frame: UNKNOWN until _process is through.
+## The answer is kept for this plan while the water stays as it is.
+func _followed(vk: int) -> int:
+	if sim.transport.water != load(WATER_ROUTE):
+		return Lines.check_route(sim.world, sim.transport.water, vk, route_pts)
+	if _check == null or _check_of != _plan or _check_ver != TradeWay._ver_of(sim.world):
+		_check = TradeWay.CheckJob.new(sim.world, route_pts, vk)
+		_check_of = _plan
+		_check_ver = TradeWay._ver_of(sim.world)
+		_check_done = false
+	return int(_check.rc) if _check_done else TradeWay.UNKNOWN
 
 func _precheck(pa: Dictionary, pb: Dictionary, vk: int, vd: Dictionary) -> int:
 	if pa.is_empty() or pb.is_empty():
@@ -601,6 +627,10 @@ func _process(_dt: float) -> void:
 		_plan.step(PLAN_USEC)
 		if _plan.done:
 			_restate()
+	elif _plan != null and _check != null and _check_of == _plan and not _check_done and _check.step(PLAN_USEC):
+		_check_done = true
+		_check_ver = TradeWay._ver_of(sim.world)      # water changed meanwhile: not followed for ever, the sim judges the command
+		_restate()
 	if _sent_until >= 0 and (int(sim.tick) >= _sent_until or sim.transport.lines_of(pid).size() != _sent_lines):
 		_sent_until = -1
 		_restate()                        # berths, line count and stock moved

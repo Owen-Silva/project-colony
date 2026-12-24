@@ -185,7 +185,7 @@ class SeaJob:
 				return true
 		return false
 
-## WaterRoute.validate for a ship, a piece at a time: the same answer. rc once `step` said true.
+## WaterRoute.validate for a vessel kind, a piece at a time: the same answer. rc once `step` said true.
 class CheckJob:
 	extends RefCounted
 	var pts: Array
@@ -197,8 +197,8 @@ class CheckJob:
 	var _tight := 0              # a tile too shallow or narrow was met; land further on still goes before it
 	var _over := false
 
-	func _init(world, route: Array) -> void:
-		var vd := DT.vdef(DT.V_SHIP)
+	func _init(world, route: Array, vkind: int = DT.V_SHIP) -> void:
+		var vd := DT.vdef(vkind)
 		pts = route.duplicate()
 		_w = world
 		_deep = bool(vd.get("deep", false))
