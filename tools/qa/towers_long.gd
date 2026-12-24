@@ -749,8 +749,8 @@ func _hour() -> void:
 
 
 func _mark() -> void:
-	produced0 = Array(c.produced)
-	pantry0 = Array(c.cit.pantry_eaten)
+	produced0 = c.produced.duplicate()   # Array(x) of an Array is the same array, no copy: made was always 0
+	pantry0 = Array(c.cit.pantry_eaten)  # (a packed array: this one is a copy)
 	hunger0 = int(c.hunger)
 	hours = 0
 	brown_h = 0
