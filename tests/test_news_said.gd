@@ -324,6 +324,7 @@ func scene_test_news_war_load_is_silent(t) -> void:
 	var q = Sim.new()
 	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "loads")
 	m._attach(q, true)
+	m._update_hud()
 	t.check(_cards(m).is_empty(), "the old world's card is gone: %s" % [_cards(m)])
 	var a = m.get_node("Alerts")
 	for i in 3:
