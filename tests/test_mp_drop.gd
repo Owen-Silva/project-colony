@@ -250,7 +250,7 @@ func test_mp_drop_line_dead_after_a_join(t) -> void:
 	sam.seen = int(sam.seen) - 18000
 	r.wait(200)
 	t.check(r.logged("Sam timed out") > 0, "31 s: Sam is out, long before 120")
-	t.check(r.logged("silence timer (30 s: its load has just ended)") == 1, "the log says which limit it was")
+	t.check(r.logged("silence timer (30 s: the silence limit after a load)") == 1, "the log says which limit it was")
 	var b: Dictionary = r.row("Bob")
 	var now := Time.get_ticks_msec()
 	t.check(String(b.get("state", "")) == "active" and int(b.get("load_ms", 0)) > 0, "Bob is still loading")
@@ -333,6 +333,7 @@ func test_mp_drop_long_wait_is_there_once(t) -> void:
 	t.check(r.logged("Bob timed out") == 0, "14 s more: kept, as any player")
 	_hold(r, 2500)
 	t.check(r.logged("Bob timed out") == 1, "16 s more: out")
+	t.check(r.logged("(15 s: the limit for holding the world up)") == 1, "and the log names that limit")
 	r.stop()
 
 ## The host counts `ms` more of waiting, in its own steps.

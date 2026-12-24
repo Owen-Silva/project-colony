@@ -1058,7 +1058,7 @@ static func _limit_words(p: Dictionary) -> String:
 		return " (%d s: loading the world)" % (LOAD_MS / 1000)
 	if state != "active":
 		return ""
-	return (" (%d s: its load has just ended)" % (SETTLE_KICK_MS / 1000)) if settling(p) else " (%d s)" % (KICK_AFTER_MS / 1000)
+	return (" (%d s: the silence limit after a load)" % (SETTLE_KICK_MS / 1000)) if settling(p) else " (%d s)" % (KICK_AFTER_MS / 1000)
 
 ## v021-drop: does this message show the peer is past the world load that began at turn `load_u`? Only its "loaded"
 ## (lane join-hitch: the first frame after its view was built) or a checkpoint hash (up to 6 s later; an older game says
@@ -1171,8 +1171,10 @@ func _watch_inputs(now: int, gap: int) -> void:
 		if settling(p):
 			p["settle_held"] = int(p.get("settle_held", 0)) + mini(gap, HELD_STEP_MS)
 		if input_late(p, now, no_input_ms):
+			var most := _held_limit(p, no_input_ms)
 			_log("%s: no input for turn %d, last heard %d ms ago%s" % [String(p.name), ls.turn, now - int(p.seen),
-				" (%d s: its load has just ended)" % (SETTLE_KICK_MS / 1000) if settling(p) else ""])
+				_limit_words(p) if int(p.get("load_ms", 0)) > 0 else " (%d s: the limit for holding the world up%s)" % [
+				most / 1000, " after a load" if most > no_input_ms else ""]])
 			_time_out(id, int(p.held), T_NO_INPUT_GUEST, T_NO_INPUT_HOST)
 
 ## v021-drop: words for a player the host stopped hearing from (peer_late). The guest's line rides on a 4001 close
