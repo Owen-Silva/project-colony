@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the tests of lane stone-dry fail without its repairs? Takes one repair out at a time, runs test_stone_dry and expects
+"""Do the tests of lanes stone-dry (1-37) and coal-way (C1-C22) fail without their repairs? Takes one repair out at a time, runs its test file and expects
 a FAIL of the test named with it, then puts it back. A test that is red to begin with proves nothing and counts as MISSED.
 Run after an import, in a throwaway checkout: python3 tools/stone_findings.py <godot binary>
 CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
@@ -45,6 +45,28 @@ OLD = [
     ("35", "not the same ground again", C, "\t\tif vain:\n", "\t\tif false:\n", T, "test_a_refused_place_leaves_the_rest_of_its_block"),
     ("36", "the place is told", C, "\t\t\t\trock[\"ox\"] = p.x\n", "\t\t\t\trock[\"ox\"] = 0\n", T, "test_way_out_names_the_rock_already_seen"),
     ("37", "one town a tick", C, "\t\tif port_host.look_tick == tick:\n", "\t\tif false:\n", T, "test_two_towns_look_in_turns"),
+    ("C1", "the one warning", C, "\t\tn[\"told\"] = 1\n\tif n.has(\"say\"):", "\t\tpass\n\tif n.has(\"say\"):", "test_coal_way", "test_warned_once_with_the_other_deposit_at_home"),
+    ("C2", "the free deposit at home is told", C, "\t\t\t\t\t\t\tif l.size() == 6:\n\t\t\t\t\t\t\t\tl.append_array", "\t\t\t\t\t\t\tif false:\n\t\t\t\t\t\t\t\tl.append_array", "test_coal_way", "test_warned_once_with_the_other_deposit_at_home"),
+    ("C3", "warned below 600", C, "\"low\": 600}", "\"low\": 601}", "test_coal_way", "test_warned_below_600"),
+    ("C4", "coal enough: no note", C, "\tif not n.has(\"low\"):\n\t\tways.erase(what)", "\tif false:\n\t\tways.erase(what)", "test_coal_way", "test_town_with_coal_enough_keeps_no_trace"),
+    ("C5", "explore first, then what is seen", C, "if ex.seen_block(q.x * c, q.y * c):", "if false:", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
+    ("C6", "only coal he has seen", C, "if not d.tiles.any(func(t): return ex.is_explored(t.x, t.y)) or Outp", "if Outp", "test_coal_way", "test_coal_beside_seen_ground_is_not_told"),
+    ("C7", "the outpost's coal is told", C, "\t\tif next > 0:\n\t\t\tl[1] = next", "\t\tif false:\n\t\t\tl[1] = next", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
+    ("C8", "an outpost's mine still digs", C, "\tif int(l[5]) > 0 and not n.has(\"say\"):", "\tif false:", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
+    ("C9", "coal nobody gets to is not counted", C, "if placement_error(k, p.x, p.y) == \"\" and Industry", "if Industry", "test_coal_way", "test_coal_nobody_gets_to_is_not_counted"),
+    ("C10", "no mine researched: no warning", C, "n.has(\"look\") or not tech.kind_unlocked(k):", "n.has(\"look\"):", "test_coal_way", "test_no_warning_without_mines_or_in_a_sandbox"),
+    ("C11", "a sandbox: no warning", C, "\tif sandbox or tick / 30 % 25 != (pid + 12) % 25:", "\tif tick / 30 % 25 != (pid + 12) % 25:", "test_coal_way", "test_no_warning_without_mines_or_in_a_sandbox"),
+    ("C12", "no outpost told at the most", C, "\tif Outp.at_cap(self):\n\t\treturn \"your", "\tif false:\n\t\treturn \"your", "test_coal_way", "test_no_outpost_is_told_when_none_may_be_built"),
+    ("C13", "a place that is taken is not told for long", C, "or placement_error(k, int(n.x), int(n.y)) != \"\")))", "))) ", "test_coal_way", "test_a_place_that_is_taken_is_not_told_for_long"),
+    ("C14", "a used-up deposit names the way", C, "\t\t_event(line if warn or way == \"\" else line + \" \" + way)", "\t\t_event(line)", "test_coal_way", "test_the_last_deposit_at_home_ends"),
+    ("C15", "iron keeps its words", C, "\tif sandbox or not WAYS.has(ore):", "\tif not WAYS.has(ore):", "test_coal_way", "test_iron_keeps_its_words"),
+    ("C18", "the note is loaded", C, "\tways = d.ways if typeof", "\tways = {} if typeof", "test_coal_way", "test_the_note_is_saved_and_compared"),
+    ("C19", "the note is compared", C, "\t\tk.append(\"ways\")", "\t\tpass", "test_coal_way", "test_the_note_is_saved_and_compared"),
+    ("C20", "one town a tick", C, "\t\telif _my_turn():", "\t\telif _my_turn() or true:", "test_coal_way", "test_two_towns_look_for_stone_and_coal_in_turns"),
+    ("C16", "a mine's last coal goes to the shared line", "sim/industry.gd", "\t\t\t\t\t\tc.deposit_ended(r)", "\t\t\t\t\t\tc._event(\"A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit.\")", "test_coal_way", "test_a_mine_digs_the_last_coal_of_its_deposit"),
+    ("C17", "the generator says no coal in the store", "ui/colony_hud.gd", "\t\tst += \": no coal in the store\"", "\t\tpass", "test_coal_way", "test_words_of_a_generator_without_coal"),
+    ("C21", "the used-up mine says the town's way", "ui/colony_hud.gd", "var way: String = \"\" if c._way_note(good).is_empty() else c.way_out(good)", "var way := \"\"", "test_coal_way", "test_words_of_a_used_up_mine"),
+    ("C22", "not to be built twice", C, "\t\tif _dug(k).has(int(n.dep)):", "\t\tif false:", "test_coal_way", "test_warned_once_with_the_other_deposit_at_home"),
 ]
 
 
@@ -71,6 +93,8 @@ def summary(log):
     return re.findall(r"\d+ passed, \d+ failed", log)
 
 
+if len(sys.argv) > 2:                    # only the rows of this test file
+    OLD = [o for o in OLD if o[5] == sys.argv[2]]
 bad = 0
 clean = {}
 for test in sorted({o[5] for o in OLD}):
