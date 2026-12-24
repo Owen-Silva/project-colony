@@ -418,7 +418,9 @@ func _run_orders() -> void:
 	var due := _orders
 	_orders = []
 	for cmd: Dictionary in due:
-		if _from_pad(cmd) and _held(cmd):
+		var at := _needs(cmd)
+		if naps.has(at):
+			Rest.hold(self, at, cmd)
 			continue
 		if String(cmd.type).begins_with("orbit_"):
 			Orbit.order(self, cmd)
@@ -426,9 +428,16 @@ func _run_orders() -> void:
 			Flights.order(self, cmd)
 	_sync_afar()
 
-## Does this ship order need the planet awake it was given on? A ship that is up already flies on without it.
-static func _from_pad(cmd: Dictionary) -> bool:
-	return String(cmd.type) in PAD_ORDERS and (String(cmd.type) != "orbit_go" or cmd.has("pad"))
+## The planet that has to be awake for this ship order, NOT = none: a ship that is up already flies on without one.
+## orbit_go may name his ship instead of a pad: then it is the planet that ship stands on.
+func _needs(cmd: Dictionary) -> int:
+	if naps.is_empty() or not String(cmd.type) in PAD_ORDERS:
+		return Flights.NOT
+	if String(cmd.type) == "orbit_go" and cmd.has("ship"):
+		var r: Dictionary = fleet.ship(Flights.whole(cmd.ship))
+		var by := Flights.whole(cmd.by) if cmd.get("by") != null else 0
+		return int(r.from) if not r.is_empty() and int(r.pid) == by and int(r.ph) == Ships.Ph.LOADING else Flights.NOT
+	return Flights.whole(cmd.get("body")) if String(cmd.type) != "orbit_go" or cmd.has("pad") else Flights.NOT
 
 ## Home has moved: the other planets take over its pause and speed, its new players and who is where.
 func _settle() -> void:

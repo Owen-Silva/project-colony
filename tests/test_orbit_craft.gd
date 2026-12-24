@@ -387,6 +387,53 @@ func test_craft_over_a_sleeping_town(t) -> void:
 	R._steps(u, 5)
 	t.check(u.bodies.has(to) and u.where(0) == to and F._here(u, 0) == [to], "awake for the landing, and he stands there: %s" % [r])
 
+## A ship that stands by his sleeping town, told to go up by its own number: the town wakes for it, as for its pad.
+func test_craft_up_from_a_sleeping_town(t) -> void:
+	for by_ship in [true, false]:
+		var g := R._away()
+		var u = g[0]
+		var to: int = g[1]
+		var n := "by its number" if by_ship else "by its pad"
+		var pad := F._rocket(u)
+		F._do(u, Commands.space_load(0, pad, {"people": F._people(u, 1), "goods": [[Defs.Res.BREAD, 40]]}))
+		F._do(u, Commands.space_launch(0, pad, to))
+		var id: int = u.fleet.rows[0].id
+		F._arrive(u, id)
+		for i in 3 * Rest.SOON:
+			if not u.asleep(to):
+				u.step()
+		var r: Dictionary = u.fleet.ship(id)
+		t.check(u.asleep(to) and int(r.ph) == Ships.Ph.LOADING and int(r.from) == to and int(r.fuel) > 0, "%s: it stands there and the town sleeps: %s" % [n, r])
+		var cmd := Commands.orbit_go(0, id, to) if by_ship else Commands.orbit_up(0, -id, to)
+		F._do(u, cmd.duplicate(), 1, 0 if by_ship else to)
+		t.check((u.naps[to].held as Array).is_empty() and int(u.naps[to].wake) < 0, "%s: another player wakes nobody" % n)
+		F._do(u, cmd.duplicate(), 0, 0 if by_ship else to)
+		t.check((u.naps[to].held as Array).size() == 1 and int(u.naps[to].wake) >= 0, "%s: his order waits for the town" % n)
+		var back := R._reload(u)
+		t.check(back[0] == "" and F._hash(back[1]) == F._hash(u), "%s: the save has it '%s'" % [n, back[0]])
+		for w in [u, back[1]]:
+			R._steps(w, Rest.CALL + 2)
+			t.check(w.bodies.has(to), "%s: awake" % n)
+			var full := cmd.duplicate()
+			if not by_ship:
+				full["body"] = to
+			if Orbit.why(w, 0, full) == Orbit.E_LATER:           # orbit.gd is only the frame: see _order_up
+				t.check(Flights.up(w, 0, full) == "", "%s: it can go" % n)
+			r = w.fleet.ship(id)
+			t.check(int(r.ph) == Ships.Ph.WAY and r.has("stay") and int(r.to) == to, "%s: up it goes: %s" % [n, r])
+		t.check(F._hash(back[1]) == F._hash(u), "%s: the same on the machine that had loaded" % n)
+
+## One that is up already needs nobody on the ground.
+func test_craft_no_town_wakes_for_one_that_is_up(t) -> void:
+	var g := R._away()
+	var u = g[0]
+	R._steps(u, Rest.LOOK)
+	t.check(u.asleep(g[1]), "it sleeps")
+	var r := _over(u, 0, u.HOME)
+	r.from = g[1]
+	F._do(u, Commands.orbit_go(0, int(r.id), g[1]))
+	t.check((u.naps[g[1]].held as Array).is_empty() and int(u.naps[g[1]].wake) < 0, "nobody was called")
+
 # --- A place picked and taken back -----------------------------------------------------------------------------------
 
 ## The ship is up there with all aboard, `n` ticks on still: "" or what is wrong.
