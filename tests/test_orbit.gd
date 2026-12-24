@@ -609,6 +609,31 @@ func test_orbit_launchers_shoot_at_who_leaves(t) -> void:
 		_ticks(u, Orbit.ROUND)
 	t.check(int(cargo.task) == STAND and _hp(u, cargo) == 5000 - 2 * Orbit.SKY_DMG, "both shots at the transport that leaves: %d" % _hp(u, cargo))
 
+## Stood by for a moment and at it again, it is one target and not two: a launcher does not waste its shot on a ship that is lost.
+func test_orbit_back_at_it_is_one_target(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	_even(u)
+	var sky := Guns.new()
+	sky.n = 2
+	u.bodies[to].defences = sky
+	while u.tick % 300 != 0:
+		u.home.tick += 1
+	u.bodies[to].tick = u.tick + Orbit.ROUND        # they have just shot
+	Away._ship(u, 1, to, FIGHTER, ATTACK, 0)
+	var weak := Away._ship(u, 1, to, TRANSPORT, ATTACK, 0)
+	weak["hp"] = Orbit.SKY_DMG - 1
+	var other := Away._ship(u, 1, to, TRANSPORT, ATTACK, 0)
+	Away._attack(u, to, 1, 0)
+	_ticks(u, Orbit.ROUND)
+	t.check(_task(u, 1, [weak], STAND) == "" and _task(u, 1, [weak], ATTACK, 0) == "" and weak.has("fled"), "stand by, and attack again: %s" % [weak])
+	for i in 9:
+		u.bodies[to].tick += Orbit.ROUND
+		_ticks(u, Orbit.ROUND)
+	t.check(u.fleet.ship(int(weak.id)).is_empty(), "the first shot is the end of the weak one")
+	t.check(_hp(u, other) == 5000 - Orbit.SKY_DMG, "the second hits the other one: %d" % _hp(u, other))
+
 ## Called off before the first shot = never in a fight, also when the others start a moment later.
 func test_orbit_pulled_out_in_the_warning_is_safe(t) -> void:
 	var g := Away._war(true)
