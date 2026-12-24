@@ -162,12 +162,63 @@ func test_mp_drop_loaded_before_the_host(t) -> void:
 		r.h._poll_host()
 		OS.delay_msec(1)
 	t.check(int(sam.settle_ms) > 1 and int(sam.load_ms) == 0, "Sam has loaded first, and his 30 s have begun")
-	r.wait(0)
 	sam.seen = int(sam.seen) - 13000
 	r.h._poll_host()
 	t.check(r.h.ls.loading() and r.logged("Sam timed out") == 0 and String(r.row("Sam").get("state", "")) == "active",
 		"13 s of silence while the host still loads: kept")
 	r.stop()
+
+## Sam's line dies in the moment Bob's join goes out: his game never says that it loads. He keeps the 10 s he had, and the
+## join gives him no 120. Ann's game says it, and may be silent for as long as a slow PC loads.
+func test_mp_drop_join_gives_a_dead_line_no_time(t) -> void:
+	var r = Rig.new(t, "drop_dead_join")
+	if r.h == null:
+		return
+	var c = r.join("drop-ded-sam-0123456789abcdef", "Sam")
+	var ann = r.join("drop-ded-ann-0123456789abcdef", "Ann")
+	t.check(r.inside(c) and r.inside(ann) and r.turns(10), "Sam and Ann are in: '%s' '%s'" % [r.ended(c), r.ended(ann)])
+	var sam: Dictionary = r.row("Sam")
+	t.check(r.pump(func(): return int(sam.get("load_ms", 1)) == 0 and int(r.row("Ann").get("load_ms", 1)) == 0, 5000), "their own loads are over")
+	sam.settle_ms = 1   # ... long ago
+	var a: Dictionary = r.row("Ann")
+	a.settle_ms = 1
+	var began := [0]
+	r.h.ls.snapshot_out.connect(func(_s, _u, _x):
+		r.clients.erase(c)   # Sam's game gets no word of it
+		r.clients.erase(ann))   # (Ann's is asked below, one step at a time)
+	ann.attached.connect(func(_s, _first): began[0] = int(ann._loading_u))
+	var x = r.knock("drop-ded-bob-0123456789abcdef", r.h.code)
+	x.say({"t": "names", "name": "Bob", "civ": "Bobland"})
+	t.check(r.pump(func(): return String(r.row("Bob").get("state", "")) == "active", 20000), "Bob is sent the world: '%s'" % x.why())
+	t.check(int(a.get("load_ms", 0)) == 0, "nobody has said yet that he loads")
+	var u := int(a.get("load_u", 0))
+	var t0 := Time.get_ticks_msec()
+	while began[0] == 0 and Time.get_ticks_msec() - t0 < 5000:
+		ann.tick(0.0)
+		OS.delay_msec(1)
+	t.check(u > 0 and began[0] == u, "Ann's game says it loads before the slow part begins: %d of %d" % [began[0], u])
+	r.h._host_msg(_id_of(r, "Ann"), {"t": "loading", "u": u})   # (her "loaded" may be on its way too: its word alone here)
+	var at := int(a.get("load_ms", 0))
+	t.check(at > 0 and not Session.peer_late(a, at + 110000), "she may load for 110 s")
+	a.load_ms = 777
+	r.h._host_msg(_id_of(r, "Ann"), {"t": "loading", "u": u})
+	r.h._host_msg(_id_of(r, "Ann"), {"t": "loading", "u": u + 1})
+	t.check(int(a.load_ms) == 777, "the word counts once for a load, and only for one the host told of")
+	a.load_ms = at
+	sam.seen = int(sam.seen) - 11000
+	r.wait(100)
+	t.check(r.logged("Sam timed out") > 0, "Sam is out after 10 s, as without the join")
+	t.check(r.logged("Ann timed out") == 0, "Ann is not")
+	for e in [c, ann]:
+		e.close()
+		e.free()
+	r.stop()
+
+static func _id_of(r, who: String) -> int:
+	for id in r.h._peers:
+		if String(r.h._peers[id].get("name", "")) == who:
+			return id
+	return -1
 
 ## Bob joins, and Sam's line goes dead right after Sam's world stands again, before his next checkpoint (his hashes are
 ## held back here): the world waits 30 s for him, never 120. Bob's game (a bare connection) really loads: he is kept.
