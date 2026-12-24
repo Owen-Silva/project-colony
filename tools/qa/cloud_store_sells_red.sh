@@ -37,7 +37,7 @@ CASES = [
         "test_store_lends_only_its_spare_and_only_before_the_charter"),
     ("never_paid", "\t\tn -= _debt_paid(owner, r, n)\n", "\t\tpass\n", "test_a_load_pays_the_debt"),
     ("pay_with_food", "free = clampi(over, 0, n * meal) / meal", "pass", "test_a_load_pays_the_debt"),
-    ("pay_before_site", "free = mini(free, n - int(e[1]))", "pass", "test_a_load_pays_the_debt"),
+    ("pay_before_site", "free = mini(free, n - miss)", "pass", "test_a_load_pays_the_debt"),
     ("pay_too_much", "mini(free, (hh.debt[hid] + vp - 1) / vp)", "free", "test_a_load_pays_the_debt"),
     ("wedding", "\t\t\thh.debt[heir] += hh.debt[hid]\n", "\t\t\tpass\n", "test_debts_when_a_family_ends"),
     ("death", "\t_debt_less(hid, _store_paid(hid, purse, hh.debt[hid]))\n", "", "test_debts_when_a_family_ends"),

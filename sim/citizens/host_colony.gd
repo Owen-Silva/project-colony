@@ -2883,10 +2883,20 @@ func cit_set_owner(bid: int, owner: int) -> void:
 ## heir's (0 = the town's); else the number of a family that is no more took the load, and nobody was credited.
 func cit_heir(hid: int, heir: int) -> void:
 	for a in c.agents:
-		if int(a.get("co", 0)) == hid:
+		var co: int = int(a.get("co", 0))
+		if co == hid:
 			a["co"] = heir
+		elif co < 0:
+			a["co"] = _bounty_heir(co, hid, heir)
 		if a.task.has("co") and int(a.task.co) == hid:
 			a.task["co"] = heir
+		elif int(a.task.get("co", 0)) < 0:
+			a.task["co"] = _bounty_heir(int(a.task.co), hid, heir)
+
+## Lane estate-fix: a bounty's load names the family it is paid to (gov.bounty_delivered). Family hid's become heir's; with
+## heir 0 the load still counts for the bounty and nobody is paid, so newcomers with the number are not either.
+static func _bounty_heir(co: int, hid: int, heir: int) -> int:
+	return co - heir + hid if (-co) % DC.BOUNTY_CO == hid else co
 
 func cit_news(text: String) -> void:
 	c._event(text)

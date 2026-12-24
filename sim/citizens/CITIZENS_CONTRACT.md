@@ -300,7 +300,7 @@ spare, and the family owes its base value: one integer, `hh.debt[hid]`. No new l
   site still lacks (a load somebody is only walking to storage for counts once, as held), whole units, rounded up by
   less than one. `redeposit`, `transfer`, wages, rent and swaps never pay.
 - A wedding adds the two debts. A family that ends pays with its goods as far as they go and the rest is written off
-  (goods it had on the market table that morning are public already and pay nothing). A site given up keeps the debt.
+  (goods it had in the market pay once they are back, `_mk_debt` below). A site given up keeps the debt.
 - A family's site that is cancelled (`Colony.cancel`, only possible with wage jobs off): the delivered goods go back into
   the family's claim (`redeposit`), never to the town. What storage has no room for is lost, but pays the debt first
   (`site_lost`), at base value like a load.
@@ -342,6 +342,16 @@ filter (`site.own == a.hh`, or `site.own == 0 and a.gov == 1`); landing party fr
   basket or a ground pile: its building's `own`; a b-0 gather: the task's `co`), credited by `deposit` in storage. When a
   household ends, `a.co` and the task's `co` go to its heir (`cit_heir`; 0 = the public, never a dead number), and so do its
   goods in a running market (`_mk_to`: [family, heir] pairs, saved and hashed only when there are any).
+- A family that ends (lane estate-fix, `_dissolve`): a bounty's load (`co` < 0) names the heir too (0 = it counts, nobody is
+  paid). Its rental houses, leases and storages change hands before its number is free (`on_family_end` in housing.gd and
+  storage.gd): an heir lets the houses on, tenant and price as they were, up to `MAX_SPARE`. An heir without a building plan takes the unfinished one over (`_plan_over`); with one of its own it keeps
+  that, and what the inherited site needs never pays a debt (`_sites_need`). A debt goes along at a wedding; else the family's
+  goods pay it before the heir gets them, also those in the market once they are back (`_mk_debt`: [family, value owed, places
+  in `_mk_ids` ...] rows, saved and hashed only when there are any).
+- A dead carrier's load that came out of the family's goods (`cl` 1) goes back to them, or to the ground when storage is full
+  (`Colony._load_left`). What it had only just gathered is lost, as before.
+- Goods lying in the market are out of a raid's reach: `Colony.stock_take` takes at most the stock less `in_market(r)`.
+- The town store asks again when it charges what a family can spend: never its food for `DC.RESERVE_FOOD_DAYS`.
 - Levy once (lane cit1b): a load also holds `a.cl` (1 = it came out of its owner's claim at a stock pickup, 0 = new
   goods). Storage credits it through `colony._credit_load`: `cl` 1 -> `redeposit(owner, r, n)` (no levy), else
   `deposit`. A delivery released when its building goes (`_release_all_for`) is credited to the owner the same way.

@@ -240,6 +240,16 @@ func plan_started(h: int, old_home: int, is_spec: bool) -> void:
 	p_old[j] = old_home
 	p_spec[j] = 1 if is_spec else 0
 
+## Lane estate-fix: heir takes over the home family hid was building, and has a home itself. Meant to sell, or not better than
+## that home: it is built to sell or let. False = the heir holds all the spare houses it may.
+func plan_over(hid: int, heir: int, home: int, better: bool) -> bool:
+	var j := _pfind(hid)
+	var sell: bool = (j >= 0 and p_spec[j] == 1) or not better
+	if sell and spares_of(heir) >= MAX_SPARE:
+		return false
+	plan_started(heir, home, sell)
+	return true
+
 ## Hook 2 (citizens.on_building_done, jobs on, home kinds): true when house `b` just finished by family `h` is a
 ## housebuilder's house; it goes on the registry (listed at the family's next review) and the caller then skips the
 ## home switch, so the family keeps its old home. False = not a spec build, or the family is at MAX_SPARE (the
@@ -643,6 +653,26 @@ func on_wedding(c, keep: int, gone: int, stay: int, left: int) -> void:
 			if owner[i] == keep and (tenant[i] == 0 or not want_empty) and spares_of(keep) > MAX_SPARE:
 				if tenant[i] == 0:
 					c._set_owner(bid[i], 0)
+				_remove(i)
+
+## Lane estate-fix: family hid is no more (no wedding: on_wedding does those), and its number may go to newcomers today.
+## What it let is its heir's, tenant, price and
+## all (with no heir, or one that holds enough spares, it is off the list); a house it rented is empty, and its home plan
+## is forgotten.
+func on_family_end(c, hid: int, heir: int) -> void:
+	var j := _pfind(hid)
+	if j >= 0:
+		_premove(j)
+	for i in range(bid.size() - 1, -1, -1):
+		if tenant[i] == hid:
+			tenant[i] = 0
+			missed[i] = 0
+			notice[i] = 0
+		if owner[i] == hid:
+			if heir > 0 and spares_of(heir) < MAX_SPARE and c.hh.home[heir] != bid[i] \
+					and int(c.host.cit_building(bid[i]).get("own", 0)) == heir:
+				owner[i] = heir
+			else:
 				_remove(i)
 
 # === Save / canonical ===============================================================================================
