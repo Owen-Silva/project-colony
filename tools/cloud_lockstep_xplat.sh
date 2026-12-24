@@ -189,7 +189,14 @@
 #   (4210000067). Moved between 986feb97a and 5e460aafb, by nothing after it. The old files replayed there with the same
 #   hashes on Linux and Windows (20261224-092849-daa797, 20261224-092911-6a1477). Command streams identical, only hashes
 #   moved; recorder_match diff=0, script errors 0; survival and pvp on/off replayed ok unchanged.
-# Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
+#   Re-recorded 12-24 on lane/v032-join 6aa16787d (v0.3.2's rules; run 20261224-202547-bf3683): town seed 3 200 min (end hash
+#   725013865), army (4208995627 at tick 9000), cit_town seed 11 60 min (3341920785), transport town seed 14 (1136640489).
+#   The old files played back at each merge (run 20261224-210025-ae2926) moved at: bffbabac2 stone-dry (army, transport,
+#   town), d4f6adfcb rock-path (town again), and between ecbbfd27b and 06d2ed4c1 (births, reach-3, births-fix: cit_town).
+#   No later merge moves them. The town's recorder also gives other commands now, so its new end hash is not the old
+#   file's played back (1020726622). recorder_match diff=0, script errors 0; survival, letters, navy, ship and air
+#   replayed ok unchanged.
+# Army:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
 # macOS (no cloudtest): .github/workflows/lockstep-xplat.yml, push a ci/lockstep-xplat* branch (all three OSes).
