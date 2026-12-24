@@ -69,6 +69,8 @@ class FakeColony:
 		if got > 0:
 			stock[r] = int(stock[r]) - got
 		return got
+	func hand_out(r: int, n: int) -> int:
+		return withdraw(r, n)
 
 class FakePlayer:
 	extends RefCounted

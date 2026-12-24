@@ -1071,7 +1071,7 @@ func _swap(sim, cv: Dictionary, t: int) -> void:
 			var r: int = e2[1]
 			var p: int = pr[r]
 			var n := mini(int(e2[2]), mini(left, (wealth - sold) / maxi(1, p * 10)))
-			n = colony.withdraw(r, n) if n > 0 else 0
+			n = colony.hand_out(r, n) if n > 0 else 0
 			if n <= 0:
 				continue
 			gave[r] = n
@@ -1116,7 +1116,7 @@ func _swap(sim, cv: Dictionary, t: int) -> void:
 			var r: int = e2[1]
 			var p: int = pr[r]
 			var n := mini(mini(int(e2[2]), left), (owed - paid + p - 1) / p)
-			n = colony.withdraw(r, n) if n > 0 else 0
+			n = colony.hand_out(r, n) if n > 0 else 0
 			if n <= 0:
 				continue
 			gave[r] = n

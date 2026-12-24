@@ -134,7 +134,7 @@ static func lift(sim, pid: int, want: Dictionary, load_: Dictionary) -> String:
 		_leave(sim, c, a)
 		_list(load_, "people").append(row)
 	for g in goods:
-		_add_goods(load_, int(g[0]), int(c.withdraw(int(g[0]), int(g[1]))))
+		_add_goods(load_, int(g[0]), int(c.hand_out(int(g[0]), int(g[1]))))
 	return ""
 
 static func _list(load_: Dictionary, key: String) -> Array:

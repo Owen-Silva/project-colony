@@ -97,6 +97,12 @@ static func _note(u, id: int) -> void:
 	if w.diary._day != d:
 		w.sum = w.diary.canonical()
 
+## What was carried in and out of the towns since the last look belongs to the diaries: before every hash and save.
+static func _gather(u) -> void:
+	for id: int in u.awake_rows:
+		if u.bodies.has(id) and u.awake_rows[id].diary.gather(u.bodies[id]):
+			u.awake_rows[id].sum = u.awake_rows[id].diary.canonical()
+
 # --- Who needs a planet ------------------------------------------------------------------------------------------------
 
 ## Does this ship want planet `id` awake? One that waits for an offline player to pick a place does not.
@@ -388,6 +394,7 @@ static func copy(u, id: int):
 # --- Saved and hashed --------------------------------------------------------------------------------------------------
 
 static func canonical(u) -> Array:
+	_gather(u)
 	var out: Array = []
 	for id: int in nap_ids(u):
 		var n: Dictionary = u.naps[id]
@@ -400,6 +407,7 @@ static func canonical(u) -> Array:
 	return out
 
 static func to_save(u, sp: Dictionary) -> void:
+	_gather(u)
 	if not u.naps.is_empty():
 		sp["naps"] = nap_ids(u).map(func(id): return [id, {"text": u.naps[id].text, "hash": u.naps[id].hash,
 			"books": u.naps[id].books.duplicate(true), "since": u.naps[id].since, "wake": u.naps[id].wake,
@@ -500,7 +508,9 @@ static func problem(sp: Dictionary, most: int) -> String:
 		var dy = e[1].get("diary")
 		if not _whole(e[1].get("stay")) or not _books(e[1].get("last"), true) or typeof(dy) != TYPE_DICTIONARY \
 				or not _whole(dy.get("day", -1)) or typeof(dy.get("rows", {})) != TYPE_DICTIONARY \
-				or not dy.get("rows", {}).values().all(func(l): return typeof(l) == TYPE_ARRAY and l.all(_wholes)):
+				or not dy.get("rows", {}).values().all(func(l): return typeof(l) == TYPE_ARRAY and l.all(_wholes)) \
+				or typeof(dy.get("out", {})) != TYPE_DICTIONARY \
+				or not dy.get("out", {}).values().all(func(l): return _wholes(l) and l.size() == Defs.RES_COUNT + 1):
 			return BAD
 	for e in sp.get("news", []):
 		if typeof(e) != TYPE_ARRAY or e.size() != 8 or typeof(e[4]) != TYPE_ARRAY \

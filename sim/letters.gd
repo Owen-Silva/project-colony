@@ -409,7 +409,7 @@ func dispatch(sim, p: int, to: int, text: String, r: int, n: int, mode: int, rou
 	col.couriers += 1
 	var got := 0
 	if r >= 0:
-		got = col.withdraw(r, n)
+		got = col.hand_out(r, n)
 	var now: int = sim.tick
 	var id := next_id
 	next_id += 1

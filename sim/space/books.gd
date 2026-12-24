@@ -170,7 +170,7 @@ static func _rates(t: Dictionary, rows: Array) -> void:
 	for r in Defs.RES_COUNT:
 		var k := 1 if int(Defs.MEAL_VALUE[r]) > 0 else 0
 		var m: int = maxi(0, int(b[made + r]) - int(a[made + r]))
-		t.use[r] = maxi(0, m - int(b[2 + r]) + int(a[2 + r])) * K / days
+		t.use[r] = maxi(0, m - _moved(b, a, r) - int(b[2 + r]) + int(a[2 + r])) * K / days
 		t.make[r] = m * K / days
 		if m > 0 and (food_full if k == 1 else goods_full):
 			t.make[r] = maxi(int(t.make[r]), m * int(best[k]) * K / int(sum[k]))
@@ -184,6 +184,11 @@ static func _rates(t: Dictionary, rows: Array) -> void:
 	var kids := maxi(0, int(b[made + Defs.RES_COUNT]) - int(a[made + Defs.RES_COUNT]))
 	t.born = kids * K / days
 	t.grow = maxi(0, (int(b[1]) - int(a[1]) - kids) * K / days)
+
+## Carried out of the town between two rows of the diary, less what was carried in (rows of an older save: nothing).
+static func _moved(b: Array, a: Array, r: int) -> int:
+	var i: int = 3 + 2 * Defs.RES_COUNT + r
+	return (int(b[i]) if b.size() > i else 0) - (int(a[i]) if a.size() > i else 0)
 
 static func _zeros() -> Array:
 	var out: Array = []
@@ -518,12 +523,15 @@ static func books_hash(books: Dictionary) -> int:
 ## one. It is not part of the Sim's save or hash. Whoever holds it saves and hashes it (a joiner needs the same rows).
 class Diary extends RefCounted:
 	var _day := -1
-	var _rows := {}      # pid -> [[day, people, stock of each good..., made so far of each good..., born so far], ...], oldest first
+	var _rows := {}      # pid -> [[day, people, stock of each good..., made so far of each good..., born so far,
+	                     # carried out so far of each good..., people who left by ship so far], ...], oldest first
+	var _out := {}       # pid -> carried out so far less carried in, each good and people: the end of the next row
 
 	## Call after each step. One compare on every tick that is not a sunrise.
 	func note(sim) -> void:
 		if sim.day == _day:
 			return
+		gather(sim)
 		var first := _day < 0
 		_day = sim.day
 		if first and int(sim.day_time) != 0:
@@ -538,11 +546,32 @@ class Diary extends RefCounted:
 			for r in Defs.RES_COUNT:
 				row.append(int(c.produced[r]))
 			row.append(int(c.families.births_total) if c.families != null else 0)
+			row.append_array(_out[int(c.pid)] if _out.has(int(c.pid)) else _none())
 			var list: Array = _rows.get(int(c.pid), [])
 			list.append(row)
 			if list.size() > KEEP:
 				list.pop_front()
 			_rows[int(c.pid)] = list
+
+	## Takes over what the towns noted since the last look (Colony.moved). -> whether that was anything. The first row
+	## starts from nothing, so what was carried before it does not count.
+	func gather(sim) -> bool:
+		var any := false
+		for p in sim.players:
+			var c = p.colony
+			if c == null or c.moved.is_empty():
+				continue
+			if _day >= 0:
+				if not _out.has(int(c.pid)):
+					_out[int(c.pid)] = _none()
+				for r: int in c.moved:
+					_out[int(c.pid)][r] += int(c.moved[r])
+				any = true
+			c.moved.clear()
+		return any
+
+	static func _none() -> Array:
+		return Defs.zeros() + [0]
 
 	func rows(pid: int) -> Array:
 		return _rows.get(pid, [])
@@ -551,7 +580,12 @@ class Diary extends RefCounted:
 		var out := {}
 		for pid in _rows:
 			out[str(pid)] = _rows[pid].duplicate(true)
-		return {"day": _day, "rows": out}
+		var d := {"day": _day, "rows": out}
+		if not _out.is_empty():
+			d["out"] = {}
+			for pid in _out:
+				d["out"][str(pid)] = _out[pid].duplicate()
+		return d
 
 	func from_save(d: Dictionary) -> void:
 		_day = int(d.get("day", -1))
@@ -565,6 +599,10 @@ class Diary extends RefCounted:
 					o.append(int(x))
 				list.append(o)
 			_rows[int(k)] = list
+		_out = {}
+		var out_in: Dictionary = d.get("out", {})
+		for k in out_in:
+			_out[int(k)] = (out_in[k] as Array).map(func(x): return int(x))
 
 	func canonical() -> int:
 		return hash(JSON.stringify(to_save()))

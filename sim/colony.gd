@@ -915,6 +915,22 @@ func deposit_goods(r: int, n: int) -> int:
 		stock[r] += got
 		if cit != null:
 			cit.deposit(0, r, got)
+		note_moved(r, -got)
+	return got
+
+## SPACE: what was carried out of this town less what was carried in, by resource (people: key RES_COUNT), since the
+## diary of its planet last looked (sim/space/books.gd): a town that sleeps does not use or make it every day. Never
+## noted at home, where nobody keeps a diary. Not saved: the diary takes it over before every save and hash.
+var moved := {}
+
+func note_moved(r: int, n: int) -> void:
+	if n != 0 and not world.is_home():
+		moved[r] = int(moved.get(r, 0)) + n
+
+## withdraw() for whoever carries it out of the town: a ship, a trader, a letter, the hero's pack.
+func hand_out(r: int, n: int) -> int:
+	var got := withdraw(r, n)
+	note_moved(r, got)
 	return got
 
 ## Take up to n of resource r out of storage (unreserved goods only). Returns what came out.
@@ -940,6 +956,7 @@ func stock_take(r: int, want: int) -> int:
 	stock[r] -= got
 	if cit != null:
 		cit.lose(r, got)
+	note_moved(r, got)
 	return got
 
 ## A finished storage building (crate, storage, warehouse) by id, else null.

@@ -55,7 +55,7 @@ static func take(sim, p: Dictionary, l: Dictionary, room: int, hold: Array) -> i
 				r = int(r)
 				if not Lines.carries(l, r) or stock_free(c, r) <= 0:
 					continue
-				var got: int = c.withdraw(r, room - moved)
+				var got: int = c.hand_out(r, room - moved)
 				hold[r] = int(hold[r]) + got
 				moved += got
 	return moved
@@ -126,7 +126,7 @@ static func pay(sim, pid: int, cost: Array, times: int) -> bool:
 	var got := []
 	for e in cost:
 		var want: int = int(e[1]) * times
-		var g: int = c.withdraw(int(e[0]), want)
+		var g: int = c.hand_out(int(e[0]), want)
 		got.append([int(e[0]), g])
 		if g < want:                    # citizens: only the public share may leave; undo everything
 			for b in got:

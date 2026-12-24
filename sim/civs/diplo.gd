@@ -979,7 +979,7 @@ func _pay(sim, d: Dictionary, q: Array, w: Array) -> void:
 		p.trade._civ_add(sim, cid, com, -Trade.pm_of(r, n))
 		return
 	if int(p.colony.stock[r]) - int(p.colony.stock_reserved[r]) >= n:
-		var got: int = p.colony.withdraw(r, n)
+		var got: int = p.colony.hand_out(r, n)
 		p.trade._civ_add(sim, cid, com, Trade.pm_of(r, got))
 		w[MISS] = 0
 		return

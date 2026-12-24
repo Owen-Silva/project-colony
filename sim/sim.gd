@@ -3153,7 +3153,7 @@ func _pack_withdraw(storage_id: int, res: String, n: int) -> void:
 		if room <= 0:
 			_pack_full_msg()
 		return
-	var got: int = colony.withdraw(r, want)
+	var got: int = colony.hand_out(r, want)
 	pack_add(r, got)
 
 # --- Stage 2: console cheats (deterministic commands) -------------------------------------
@@ -3224,7 +3224,7 @@ func _cheat(name: String, args: Array) -> void:
 				var got: int = colony.deposit_goods(r, n)   # QA-2: keeps the food room free
 				event("Gave %d %s%s." % [got, Defs.RES_NAMES[r], "" if got == n else " (storage full)"])
 			else:
-				var took: int = colony.withdraw(r, -n)
+				var took: int = colony.hand_out(r, -n)
 				event("Took %d %s." % [took, Defs.RES_NAMES[r]])
 		"tp", "teleport":
 			if a0 == null or a1 == null or not _is_num(a0) or not _is_num(a1):

@@ -1152,7 +1152,7 @@ func _fr_found(sim, e, v: Dictionary) -> void:
 		var r := int(it[0])
 		var got := 0
 		if col != null:
-			got = int(col.withdraw(r, mini(int(it[1]), Cargo.stock_free(col, r))))
+			got = int(col.hand_out(r, mini(int(it[1]), Cargo.stock_free(col, r))))
 		town_m += got * int(e.freight.goods_price(r))
 	e.freight.pay_vessel(c, town_m, price - town_m)
 	var nv := _spawn(sim, l, port)
