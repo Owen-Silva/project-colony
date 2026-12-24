@@ -287,16 +287,20 @@ func scene_test_g5_phone_levers_show_whole_buttons(t) -> void:
 			seen += 1
 			if view.encloses(r):
 				t.check(_drawn_alpha(b) > 0.0, "scrolled %d: %s fits and shows" % [y, b.name])
-			elif r.position.y >= view.position.y:       # the bottom edge cuts it: it shows as far as it goes (lane edge-032)
-				t.check(_drawn_alpha(b) > 0.0, "scrolled %d: %s shows partly at the bottom" % [y, b.name])
-				part += 1
+			elif r.position.y >= view.position.y:       # the bottom edge cuts it: it shows once 40 % of it does (lane edge-032)
+				var share := (view.end.y - 0.6 - r.position.y) / r.size.y
+				if share >= 0.42:
+					t.check(_drawn_alpha(b) > 0.0, "scrolled %d: %s shows partly at the bottom" % [y, b.name])
+					part += 1
+				elif share <= 0.38:
+					t.check(_drawn_alpha(b) == 0.0, "scrolled %d: %s waits, only %.2f of it would show" % [y, b.name, share])
 			elif _drawn_alpha(b) > 0.0:
 				cut += 1
 				print("SAY g5 cut: scrolled %d: %s %s in %s" % [y, b.name, r, s.page_scroll.get_global_rect()])
 			else:
 				hid += 1
 	print("SAY g5 phone levers: scroll 0..%d, %d seen, %d cut, %d waiting, %d partly" % [top, seen, cut, hid, part])
-	# they stand at the end of the page: only its bottom edge cuts them, and there none waits any more (lane edge-032)
+	# they stand at the end of the page: only its bottom edge cuts them (lane edge-032)
 	t.check(seen > 0 and part > 0, "buttons were seen, and some showed partly at the bottom (%d, %d)" % [seen, part])
 	t.check(cut == 0, "no goods button is cut at the page's edge (%d were)" % cut)
 	both[0].queue_free()
@@ -502,8 +506,15 @@ func scene_test_g5_no_half_rows(t) -> void:
 		row.custom_minimum_size = Vector2(50, 30)
 		v.add_child(row)
 	_layout(one, WR)
-	# Lane edge-032: the row the bottom edge cuts shows as far as it goes (the list goes on); the one the top edge cuts waits.
-	t.check(_shown(v.get_child(2)) and _shown(v.get_child(3)), "3 whole rows, and the 4th shows partly at the bottom")
+	# Lane edge-032: the row the bottom edge cuts shows as far as it goes (the list goes on) once 40 % of it does; less than
+	# that looks like dirt and waits, as the one the top edge cuts does. The 4th row starts at 90 and the list is 95 high.
+	t.check(_shown(v.get_child(2)) and not _shown(v.get_child(3)), "3 whole rows, and the 4th waits: 5 of its 30 px")
+	for c: Array in [[6, false], [8, true]]:            # 11 of 30 px (37 %), 13 of 30 (43 %)
+		one.scroll_vertical = c[0]
+		_drawn(WR)
+		t.check(one.scroll_vertical == c[0] and _shown(v.get_child(3)) == c[1], "scrolled to %d (%d): %d of the 4th row's 30 px at the bottom, it shows: %s" % [
+			c[0], one.scroll_vertical, 5 + int(c[0]), _shown(v.get_child(3))])
+		t.check(WR.ok(v), "scrolled to %d: no row is drawn that has to wait" % c[0])
 	var second: Control = v.get_child(1)
 	one.scroll_vertical = 45
 	_drawn(WR)
@@ -513,7 +524,7 @@ func scene_test_g5_no_half_rows(t) -> void:
 	_drawn(WR)
 	t.check(one.scroll_vertical == 30, "the list scrolled to 30 (%d, bar %.0f of %.0f)" % [one.scroll_vertical, one.get_v_scroll_bar().page, one.get_v_scroll_bar().max_value])
 	t.check(second.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_INHERITED, "shown again, it does")
-	t.check(_shown(second) and _shown(v.get_child(4)), "scrolled: the 2nd shows whole, the 5th partly")
+	t.check(_shown(second) and not _shown(v.get_child(4)), "scrolled: the 2nd shows whole, the 5th waits (5 of its 30 px)")
 	# one layout tells it many times (sort, resize, scroll): nothing is measured until the frame is drawn, then once
 	one.scroll_vertical = 45
 	for i in 5:
@@ -527,7 +538,8 @@ func scene_test_g5_no_half_rows(t) -> void:
 	GameTheme.ui_scale = keep
 
 ## Lane nits-2: a framed row whose words are all inside the list stays when only its frame's empty edge is cut ("Run by" on
-## the levers page left a gap); once the top edge cuts the words it waits. The sixth, at the bottom, always shows (edge-032).
+## the levers page left a gap); once the top edge cuts the words it waits. The sixth, at the bottom, waits while less than 40 % of its
+## 40 px shows: 6 and 9 px do not, 15 px (just under) neither, 17 px (just over) and 34 px do (edge-032).
 func scene_test_g5_a_framed_row_stays_while_its_words_fit(t) -> void:
 	const WR = preload("res://ui/whole_rows.gd")
 	for deep in [false, true]:
@@ -551,7 +563,7 @@ func scene_test_g5_a_framed_row_stays_while_its_words_fit(t) -> void:
 		else:
 			WR.watch(v)
 		_layout(sc, WR)
-		for c: Array in [[0, true, true], [6, true, true], [9, false, true], [34, false, true]]:   # scrolled, first row shown, sixth shown
+		for c: Array in [[0, true, true], [6, true, false], [9, false, false], [15, false, false], [17, false, true], [34, false, true]]:   # scrolled, first row shown, sixth shown
 			sc.scroll_vertical = c[0]
 			t.check(sc.scroll_vertical == c[0], "deep %s: the list scrolled to %d (%d)" % [deep, c[0], sc.scroll_vertical])
 			_drawn(WR)

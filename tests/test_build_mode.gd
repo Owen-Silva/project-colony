@@ -609,7 +609,8 @@ func _sort_tree(n: Node) -> void:
 		_sort_tree(c)
 
 ## Lane nits-1224 (look-1223 #14): the BUILD list cut a row in half at its top and bottom edge. Lane edge-032: the one at the
-## bottom shows partly again, for a hidden one left a blank strip and a list that looked finished; at the top it still waits.
+## bottom shows partly again, for a hidden one left a blank strip and a list that looked finished; at the top it still waits,
+## and at the bottom too while less than 40 % of it would show (the tops of a few letters look like dirt).
 func scene_test_dock_no_half_rows(t) -> void:
 	const GameTheme = preload("res://ui/game_theme.gd")
 	var WR = load("res://ui/whole_rows.gd").new()
@@ -649,6 +650,7 @@ func scene_test_dock_no_half_rows(t) -> void:
 		var whole := 0
 		var framed := 0
 		var parts := 0
+		var slivers := 0
 		var places := 0
 		var empty := 0
 		var at := 0
@@ -680,6 +682,10 @@ func scene_test_dock_no_half_rows(t) -> void:
 						framed += 1
 					t.check(row.modulate.a == 1.0, "scale %d, scrolled %d: a whole row shows (%s, y %.0f h %.0f of %.0f)" % [k, at,
 						row.name, y, row.size.y, sc.size.y])
+				elif top >= -0.5 and sc.size.y - y < row.size.y * 0.4:
+					slivers += 1
+					t.check(row.modulate.a == 0.0, "scale %d, scrolled %d: too little of the row at the bottom, it waits (%s, y %.0f h %.0f of %.0f)" % [k, at,
+						row.name, y, row.size.y, sc.size.y])
 				elif top >= -0.5:
 					parts += 1
 					t.check(row.modulate.a == 1.0, "scale %d, scrolled %d: the row at the bottom shows partly (%s, y %.0f h %.0f of %.0f)" % [k, at,
@@ -696,7 +702,8 @@ func scene_test_dock_no_half_rows(t) -> void:
 			sc.size.y, high[0], high[-1], mid, places, whole, waits, framed, empty])
 		t.check(places > 20 and whole > 20 and (not roomy or whole * 2 > places), "scale %d: small rows show whole (%d in %d places)" % [k, whole, places])
 		t.check(empty * 10 <= places, "scale %d: the list is empty at %d of %d places" % [k, empty, places])
-		t.check(waits > 0 and framed > 0 and parts > 0, "scale %d: some place cut a row at the top (%d), some at the bottom (%d), some only a frame (%d)" % [k, waits, parts, framed])
+		t.check(waits > 0 and framed > 0 and parts > 0 and slivers > 0, "scale %d: some place cut a row at the top (%d), some at the bottom (%d, too little of it %d), some only a frame (%d)" % [
+			k, waits, parts, slivers, framed])
 		dock.queue_free()
 	GameTheme.ui_scale = keep
 

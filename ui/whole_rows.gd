@@ -1,8 +1,9 @@
 extends RefCounted
 ## Lane look-fix: a scrolling list starts with a whole row. A row its list's top edge would cut is not drawn until it fits,
 ## so no list begins with half a line. The row the bottom edge cuts does show, as far as it goes: it is the sign that the
-## list goes on (lane edge-032; hidden, it left a blank strip and a list that looked finished). Rows of any height; a row
-## taller than half the list is left alone.
+## list goes on (lane edge-032; hidden, it left a blank strip and a list that looked finished). It waits too while less than
+## LEAST of it would show: the tops of a few letters look like dirt. Rows of any height; a row taller than half the list is
+## left alone.
 ## Runs when the list is laid out, scrolled or resized, never per frame: those only note the list down, and each noted
 ## list is measured once, just before the frame is drawn (one layout sorts a dozen boxes; the picture is never late).
 ## A framed row is as tall as what stands in its frame: with only the empty edge of the frame cut, the row stays (lane nits-2).
@@ -11,6 +12,7 @@ extends RefCounted
 ## A row that waits takes no mouse either, so it cannot be clicked and shows no tooltip.
 
 const META := &"whole_row_a"      # the row's own alpha while it is hidden
+const LEAST := 0.4                # this much of a row must show at the list's bottom edge
 
 static var _todo := {}            # instance id of a list -> true: its rows sit in boxes (fit_deep)
 
@@ -132,11 +134,18 @@ static func _is_box(c: Control) -> bool:
 		return c.get_children().any(func(x): return x is VBoxContainer or x.name == &"PhoneWrap")
 	return false
 
-## True when the top edge of `sc` cuts `row`, which stands `y` down in the list. A frame may be cut while all it holds shows.
+## True when `row`, which stands `y` down in the list, has to wait: the top edge of `sc` cuts it (a frame may be cut while
+## all it holds shows), or the bottom edge leaves less than LEAST of it.
 static func _row_cut(row: Control, y: float, sc: ScrollContainer) -> bool:
 	var top := float(sc.scroll_vertical)
+	var foot := top + sc.size.y
+	var end := y + row.size.y
+	if row.size.y > sc.size.y * 0.5:
+		return false
+	if y < foot - 0.5 and end > foot + 0.5 and foot - y < row.size.y * LEAST:
+		return true
 	var words := y + (row.get_theme_stylebox(&"panel").get_margin(SIDE_TOP) if row is PanelContainer else 0.0)
-	return row.size.y <= sc.size.y * 0.5 and words < top - 0.5 and y + row.size.y > top + 0.5
+	return words < top - 0.5 and end > top + 0.5
 
 static func _show(row: Control, on: bool) -> void:
 	if not on and not row.has_meta(META):
@@ -148,7 +157,7 @@ static func _show(row: Control, on: bool) -> void:
 		row.remove_meta(META)
 		row.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_INHERITED
 
-## True when no row drawn is cut by the list's top edge (tests).
+## True when no row is drawn that has to wait (tests).
 static func ok(list: Container) -> bool:
 	var sc := _scroller(list)
 	for ch in list.get_children():

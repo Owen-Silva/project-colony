@@ -123,7 +123,8 @@ func scene_test_bar_clear_laws_can_all_be_reached(t) -> void:
 	GameTheme.ui_scale = was
 
 ## Lane edge-032: the list as it opens says that it goes on. At 1280x720 the row that did not fit was hidden: a blank strip
-## under Study grant's place, and only a thin scroll bar told of three more laws. The row the bottom edge cuts shows now.
+## under Study grant's place, and only a thin scroll bar told of three more laws. The row the bottom edge cuts shows now,
+## unless less than 40 % of it would (the tops of a few letters look like dirt): then it waits and leaves that strip blank.
 func scene_test_bar_clear_laws_show_that_there_is_more(t) -> void:
 	var was: int = GameTheme.ui_scale
 	var m = Rig.main_at(t, "barclear_more", SIZES[0], _full_town(t))
@@ -144,6 +145,7 @@ func scene_test_bar_clear_laws_show_that_there_is_more(t) -> void:
 		WholeRows.flush()
 		var foot := list.get_global_rect().end.y
 		var end := 0.0
+		var waits := 0.0
 		var after := 0
 		for row: Control in rows.get_children():
 			var r := row.get_global_rect()
@@ -152,17 +154,24 @@ func scene_test_bar_clear_laws_show_that_there_is_more(t) -> void:
 			if r.position.y >= foot - 0.5:
 				after += 1
 				continue
+			# on a phone a law is a box of lines, and each line waits or shows by itself
+			if not (g.phone and WholeRows._is_box(row)) and r.size.y <= list.size.y * 0.5 \
+					and r.end.y > foot + 0.5 and foot - r.position.y < r.size.y * 0.4:
+				t.check(row.modulate.a == 0.0, "%s: %s waits, too little of it would show above %.0f" % [vp, r, foot])
+				waits = foot - r.position.y
+				continue
 			t.check(row.modulate.a > 0.0, "%s: %s at the foot of the list is drawn" % [vp, r])
 			if row.modulate.a > 0.0:
 				end = maxf(end, r.end.y)
 			cut += int(r.end.y > foot + 0.5)
 		if after > 0:
-			t.check(foot - end <= GameTheme.px(4), "%s: %d rows are below, and the list ends in a blank strip of %.0f px" % [vp, after, foot - end])
+			t.check(foot - end <= GameTheme.px(4) + waits, "%s: %d rows are below, and the list ends in a blank strip of %.0f px (%.0f of a row that waits)" % [
+				vp, after, foot - end, waits])
 	t.check(cut > 0, "some window cuts a row at the foot (%d)" % cut)
 	Rig.done(m)
 	GameTheme.ui_scale = was
 
-## Scrolled to, `c` stands whole in the list and is drawn (a row the list's top edge cuts is not: ui/whole_rows.gd).
+## Scrolled to, `c` stands whole in the list and is drawn (a row the list's edge cuts may wait: ui/whole_rows.gd).
 func _reach(t, m, list: ScrollContainer, c: Control, what: String) -> void:
 	list.ensure_control_visible(c)
 	Rig.settle(m)
