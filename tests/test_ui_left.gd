@@ -48,9 +48,12 @@ static func _sort(n: Node) -> void:
 		_sort(c)
 
 ## Frames as the running game has them, with the containers sorted in between (headless tests get no idle frame).
+## A panel first made in a frame guesses the shared scale from the root window. In the game that is the screen; here it
+## is the small headless window, so the scalers set it back after every frame (nits-2d).
 func _settle(m, more: Array = []) -> void:
 	for i in 5:
 		m._process(0.3)
+		_scaled(m)
 		for r in [m.hud_colony.root, m.hud_survival.root, m.hud.root] + more:
 			_sort(r)
 		var card: Control = m.hud_survival._card
@@ -743,6 +746,7 @@ func scene_test_ui_left_long_news_stays_wide(t) -> void:
 			print("SAY ui-left wide news %s: toast %s shown %s view %s scale %d label %s over %s, desk %s, letters %s, chip %s, sides %s" % [vp, tr, hud.toast_box.visible,
 				hud._view(), GameTheme.ui_scale, hud._toast_label.get_combined_minimum_size(), hud.toast_over,
 				desk.panel.get_global_rect(), hud.letters_button.get_global_rect(), hud.players_chip.get_global_rect(), m.hud_colony.side_rects()])
+			t.check(GameTheme.ui_scale == GameTheme.scale_for(Vector2(vp)), "%s: placed at the scale of this screen, not %d" % [vp, GameTheme.ui_scale])
 			t.check(hud.toast_box.visible and _inside(tr, vp), "%s: the news is on screen %s" % [vp, tr])
 			t.check(tr.size.x >= tr.size.y * 2.0, "%s: the news is wide, not a tall strip: %s" % [vp, tr])
 			for c: Control in [hud.letters_button, hud.players_chip]:

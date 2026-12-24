@@ -6,4 +6,5 @@ for f in "$@"; do
 	echo "FILE $f"
 	COLONY_TEST_ONLY=$f bash tools/cloud_suite.sh
 	grep -hE '^  \[|SCRIPT ERROR|Parse Error|Error calling method' suite_out/suite_all.log | cut -c1-420 | head -40
+	grep -hE '^SAY (ui-left wide news|dock rows)' suite_out/suite_all.log | cut -c1-600 | head -20
 done
