@@ -16,7 +16,7 @@ const NODES := [
 	{"id": "work_orders", "name": "Work orders", "cost": 30, "req": [], "kinds": [], "rule": "work_orders", "effect": "",
 		"desc": "Set production targets and priorities for buildings.", "col": 0, "row": 3},
 	{"id": "carts", "name": "Hand carts", "cost": 20, "req": [], "kinds": [], "rule": "", "effect": "carts",
-		"desc": "Haulers push hand carts: three times the load per trip off the ground, and it feels lighter.", "col": 0, "row": 4},
+		"desc": "Haulers push hand carts and carry three times as much from the ground.", "col": 0, "row": 4},
 	{"id": "smelting", "name": "Smelting", "cost": 40, "req": ["mining"], "kinds": ["smelter"], "rule": "", "effect": "",
 		"desc": "Smelt iron ore with coal into iron.", "col": 1, "row": 0},
 	{"id": "better_tools", "name": "Better tools", "cost": 40, "req": ["mining"], "kinds": [], "rule": "", "effect": "tools",
@@ -26,13 +26,13 @@ const NODES := [
 	{"id": "power", "name": "Power", "cost": 60, "req": ["smelting"], "kinds": ["coal_generator", "power_pole"], "rule": "", "effect": "",
 		"desc": "Burn coal for power and carry it with poles.", "col": 2, "row": 0},
 	{"id": "logistics", "name": "Logistics", "cost": 50, "req": ["work_orders"], "kinds": [], "rule": "logistics", "effect": "",
-		"desc": "Haulers restock buildings and idle workers are assigned automatically.", "col": 1, "row": 3},
+		"desc": "Haulers restock buildings. Unlocks a switch that gives free workers a job.", "col": 1, "row": 3},
 	{"id": "civics", "name": "Civics", "cost": 100, "req": ["logistics"], "kinds": ["town_hall"], "rule": "", "effect": "",
 		"desc": "Plan a Town Hall, where the camp can sign its town charter: money, taxes, wages and businesses.", "col": 2, "row": 4},
 	{"id": "machining", "name": "Machining", "cost": 80, "req": ["power"], "kinds": ["machine_shop"], "rule": "", "effect": "",
 		"desc": "Machine shops turn iron into parts.", "col": 3, "row": 0},
 	{"id": "wind_power", "name": "Wind power", "cost": 70, "req": ["power"], "kinds": ["wind_turbine"], "rule": "", "effect": "",
-		"desc": "Wind turbines make free power that follows the wind.", "col": 3, "row": 1},
+		"desc": "Wind turbines make power without fuel. It follows the wind.", "col": 3, "row": 1},
 	{"id": "deep_mining", "name": "Deep mining", "cost": 60, "req": ["better_tools", "smelting"], "kinds": [], "rule": "", "effect": "deep_mining",
 		"desc": "Mines dig 25% faster.", "col": 2, "row": 1},
 	{"id": "blast_furnace", "name": "Blast furnace", "cost": 70, "req": ["smelting"], "kinds": [], "rule": "", "effect": "blast_furnace",
@@ -56,7 +56,7 @@ const NODES := [
 	{"id": "gunpowder", "name": "Gunpowder", "cost": 80, "req": ["saltpeter", "smelting"], "kinds": ["powder_mill"], "rule": "", "effect": "",
 		"desc": "A powder mill grinds saltpeter and coal into gunpowder.", "col": 6, "row": 1},
 	{"id": "firearms", "name": "Firearms", "cost": 100, "req": ["gunpowder", "machining"], "kinds": ["arsenal"], "rule": "", "effect": "",
-		"desc": "An arsenal makes muskets, pistols and grenades. Musketeers, dragoons and grenadiers can be trained. The gunpowder era begins.", "col": 7, "row": 1},
+		"desc": "An arsenal makes muskets, pistols and grenades. Riflemen, dragoons and grenadiers can be trained. The gunpowder era begins.", "col": 7, "row": 1},
 	{"id": "rifling", "name": "Rifling", "cost": 160, "req": ["firearms"], "kinds": [], "rule": "", "effect": "",
 		"desc": "The arsenal makes rifles, and riflers can be trained.", "col": 8, "row": 1},
 	{"id": "cannon", "name": "Cannon", "cost": 160, "req": ["firearms", "blast_furnace"], "kinds": [], "rule": "", "effect": "",
@@ -72,7 +72,7 @@ const NODES := [
 	{"id": "automatic_weapons", "name": "Automatic weapons", "cost": 260, "req": ["rifling", "steelmaking"], "kinds": ["arms_factory"], "rule": "", "effect": "",
 		"desc": "An arms factory makes assault rifles, machine guns and sniper rifles. Troopers, machine gunners and snipers can be trained. The modern era begins.", "col": 9, "row": 1},
 	{"id": "explosives", "name": "Explosives", "cost": 210, "req": ["cannon", "steelmaking"], "kinds": ["landmine"], "rule": "", "effect": "",
-		"desc": "Explosives, rocket launchers, artillery guns and landmines. Engineers can be trained.", "col": 9, "row": 2},
+		"desc": "Explosives for arms factory weapons and landmines.", "col": 9, "row": 2},
 	{"id": "motor_vehicles", "name": "Motor vehicles", "cost": 290, "req": ["combustion", "steelmaking"], "kinds": ["vehicle_factory", "vehicle_depot"], "rule": "", "effect": "",
 		"desc": "A vehicle factory builds armored cars and APCs, and a vehicle depot crews, fuels and repairs them. The modern era begins.", "col": 9, "row": 4},
 	{"id": "armour", "name": "Armour", "cost": 260, "req": ["motor_vehicles", "explosives"], "kinds": [], "rule": "", "effect": "",
@@ -108,7 +108,7 @@ const TRANSPORT_NODES := [
 	{"id": "seafaring", "name": "Seafaring", "cost": 140, "req": ["boatbuilding", "smelting"], "kinds": ["harbour"], "rule": "", "effect": "",
 		"desc": "Harbours and cargo ships: big loads over the open sea, trade by sea, colonists arriving by ship.", "col": 3, "row": 5},
 	{"id": "aviation", "name": "Aviation", "cost": 300, "req": ["combustion", "machining"], "kinds": ["airport"], "rule": "", "effect": "",
-		"desc": "Airports and cargo planes: light goods fly fast between your airports. Planes burn fuel.", "col": 9, "row": 5},
+		"desc": "Planes fly bread, wool, cloth and parts between your airports. They burn fuel.", "col": 9, "row": 5},
 ]
 
 ## Navy/air N1 (navy-air-plan-1216 s3): warships and warplanes. Another SEPARATE appended block, like TRANSPORT_NODES:
@@ -121,13 +121,13 @@ const TRANSPORT_NODES := [
 const NAVY_NODES := [
 	{"id": "naval_yards", "name": "Naval yards", "cost": 240, "req": ["boatbuilding", "steelmaking", "combustion"], "kinds": ["coastal_gun"],
 		"rule": "naval_yards", "effect": "",
-		"desc": "Warships: patrol boats and landing craft, built and refuelled at your docks.", "col": 10, "row": 5},
+		"desc": "Warships: patrol boats and landing craft, built and refuelled at your docks. Also the coastal gun.", "col": 10, "row": 5},
 	{"id": "shipbuilding_heavy", "name": "Heavy shipbuilding", "cost": 300, "req": ["naval_yards", "seafaring", "explosives"], "kinds": [],
 		"rule": "destroyer", "effect": "",
 		"desc": "Destroyers: big guns that shell the shore and shoot down planes. Built at harbours.", "col": 11, "row": 5},
 	{"id": "radar_aa", "name": "Radar and AA", "cost": 280, "req": ["aviation", "power"], "kinds": ["aa_gun", "radar_post"],
 		"rule": "air_combat", "effect": "",
-		"desc": "Warplanes: scouts, fighters, bombers and air transports, flown from your airports.", "col": 10, "row": 6},
+		"desc": "Warplanes: scouts, fighters, bombers and air transports, flown from your airports. Also AA guns and radar.", "col": 10, "row": 6},
 ]
 ## v0.2.4 LV-A (building-levels 2.9): the building-level research. A SEPARATE appended block like JOBS_NODES: NODES
 ## stays exactly as it was. Live only while `levels_on` (lane LV-B switches it on with the Upgrade flow); while off

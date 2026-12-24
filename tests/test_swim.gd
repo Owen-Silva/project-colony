@@ -165,7 +165,7 @@ func test_swim_order_refuses_9_accepts_8(t) -> void:
 	var o9 = OA.new()
 	var m9: int = Core._squad_of(a9, 0, "militia", 4, BX - 6, BY, 2)
 	var r9: String = o9.apply_order(a9, OA.order(0, [m9], "move", BX + 14, BY), 0)
-	t.check(r9 == "too much water to swim (bridges come later)", "a 9-tile swim was not refused: '%s'" % r9)
+	t.check(r9 == "too much water to swim (build a bridge)", "a 9-tile swim was not refused: '%s'" % r9)
 	# the 8-tile crossing really gets across and ends dry
 	_run(a8, o8, 900)
 	for u in a8.squads.members[m8]:

@@ -5,6 +5,8 @@ extends CanvasLayer
 ## (walls.upgrade_to / upgrade_cost / upgrade_pending_at): an Upgrade button with the cost, or "waiting for the
 ## crew" with a Cancel. Every action is a command (ui/army_cmds.gd), never a write to the sim.
 ## info() is static and reads only, so tests check the card's facts without a scene.
+## v030-clicks: "Take down" (walls, gates, towers, guns, and my spike traps and landmines, which open the card too),
+## "Lock" / "Unlock" on a gate, "Put soldiers in" / "Bring them out" on a watchtower or bunker.
 
 signal command(cmd: Dictionary)
 
@@ -16,10 +18,15 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Cmd = preload("res://ui/army_cmds.gd")
 const Defences = preload("res://sim/army/defences.gd")
 const Contract = preload("res://ui/contract.gd")
+const Commands = preload("res://sim/commands.gd")
+const CommandsArmy = preload("res://sim/army/commands_army.gd")
 
 const REFRESH_S := 0.2
 const WARN := Color(1.0, 0.62, 0.5)
 const DIM := Color(1, 1, 1, 0.75)
+const SURE_MS := 3000   # "Take down" asks for a second press within this time
+const FAR := 1 << 24     # men_for's sort key
+const FOOT := [AD.Cls.SPEAR, AD.Cls.BLADE, AD.Cls.ARCHER, AD.Cls.RIFLE, AD.Cls.MEDIC]   # who climbs into a tower
 const NICE := {"mg_nest": "MG nest", "at_gun": "AT gun", "gun_turret": "Gun turret",
 	"aa_gun": "AA gun", "coastal_gun": "Coastal gun", "radar_post": "Radar post"}   # navy-n8: the N1 defences
 
@@ -34,6 +41,14 @@ var why: Label
 var up_button: Button
 var cancel_button: Button
 var close_button: Button
+var men_why: Label          # why no soldier can go in now
+var men_row: HBoxContainer
+var in_button: Button
+var out_button: Button
+var lock_button: Button
+var down_button: Button
+var squads_of := Callable()   # () -> the picked squads' ids (ui/map_overlays.gd)
+var _sure_until := 0          # Time.get_ticks_msec() up to which the next press takes it down
 var _next := 0.0
 var _last := ""
 
@@ -69,6 +84,22 @@ func _init() -> void:
 	cancel_button.pressed.connect(_on_cancel)
 	close_button = _button(row, "Close", "WallClose")
 	close_button.pressed.connect(close)
+	men_why = _label(col, "WallMenWhy")
+	men_why.modulate = WARN
+	men_row = HBoxContainer.new()
+	GameTheme.set_sep(men_row, 3)
+	col.add_child(men_row)
+	in_button = _button(men_row, "Put soldiers in", "WallMenIn")
+	in_button.pressed.connect(_on_men_in)
+	out_button = _button(men_row, "Bring them out", "WallMenOut")
+	out_button.pressed.connect(_on_men_out)
+	var last := HBoxContainer.new()
+	GameTheme.set_sep(last, 3)
+	col.add_child(last)
+	lock_button = _button(last, "Lock", "WallLock")
+	lock_button.pressed.connect(_on_lock)
+	down_button = _button(last, "Take down", "WallDown")
+	down_button.pressed.connect(_on_down)
 	card.visible = false
 
 func _label(parent: Node, nm: String) -> Label:
@@ -104,6 +135,7 @@ func open(p_sim, p_me: int, tx: int, ty: int) -> bool:
 	me = p_me
 	tile = Vector2i(posmod(tx, Defs.WORLD_W), ty)
 	_last = ""
+	_sure_until = 0
 	if not _refresh():
 		close()
 		return false
@@ -114,6 +146,7 @@ func open(p_sim, p_me: int, tx: int, ty: int) -> bool:
 func close() -> void:
 	tile = Vector2i(-1, -1)
 	_last = ""
+	_sure_until = 0
 	if card != null:
 		card.visible = false
 
@@ -136,7 +169,11 @@ func _refresh() -> bool:
 	if f.is_empty():
 		return false
 	var txt := card_text(f)
-	var key := "%s|%s|%d|%d" % [txt, f.why, int(f.up_to), int(f.pending)]
+	var men := {"ids": [], "why": ""}
+	if int(f.slots) > 0:
+		men = men_for(sim, me, tile.x, tile.y, _picked())
+	var sure := Time.get_ticks_msec() < _sure_until
+	var key := "%s|%s|%d|%d|%s|%s" % [txt, f.why, int(f.up_to), int(f.pending), men.why, sure]
 	if key == _last:
 		return true
 	_last = key
@@ -150,6 +187,16 @@ func _refresh() -> bool:
 	up_button.tooltip_text = String(f.why) if String(f.why) != "" else "Pay now; your builders rebuild it in place."
 	cancel_button.visible = int(f.pending) >= 0
 	cancel_button.tooltip_text = "Stop the upgrade; the paid difference comes back in full."
+	men_row.visible = int(f.slots) > 0
+	men_why.text = String(men.why)
+	men_why.visible = String(men.why) != ""
+	in_button.disabled = String(men.why) != ""
+	in_button.tooltip_text = String(men.why) if String(men.why) != "" else "Your nearest soldiers climb in. They shoot farther from up there."
+	out_button.disabled = int(f.garrison) <= 0
+	out_button.tooltip_text = "Nobody is in it." if int(f.garrison) <= 0 else "Everyone in it climbs down."
+	lock_button.visible = bool(f.gate)
+	lock_button.text = "Unlock" if bool(f.locked) else "Lock"
+	down_button.text = "Press again to take down" if sure else "Take down"
 	card.reset_size()
 	_layout()
 	return true
@@ -157,6 +204,10 @@ func _refresh() -> bool:
 ## The card's body lines from info().
 static func card_text(f: Dictionary) -> String:
 	var out := PackedStringArray()
+	if int(f.get("trap", -1)) >= 0:
+		out.append("Armed" if bool(f.armed) else "It went off. Your people need\n1 %s to set it again." % ("landmine" if int(f.trap) == Defences.TRAP_MINE else "iron"))
+		out.append(_back_line(f))
+		return "\n".join(out)
 	out.append("Health %d/%d" % [int(f.hp), int(f.hp_max)])
 	if int(f.slots) > 0:
 		out.append("Garrison %d/%d slots" % [int(f.garrison), int(f.slots)])
@@ -169,10 +220,22 @@ static func card_text(f: Dictionary) -> String:
 		out.append("Cost: %s" % String(f.get("cost", "")))
 	else:
 		out.append("No upgrade for this piece")
+	if bool(f.get("gate", false)):
+		out.append("Locked: nobody gets through,\nnot even your own people." if bool(f.locked)
+			else "Your people walk through it.\nLock it and nobody can.")
+	out.append(_back_line(f))
 	return "\n".join(out)
 
+## "If taken down: 2 logs back", on two lines when the list is long.
+static func _back_line(f: Dictionary) -> String:
+	var b := String(f.get("back", ""))
+	if b == "":
+		return "If taken down: nothing back"
+	return "If taken down:%s%s back" % ["\n" if b.length() > 14 else " ", b]
+
 ## Facts of MY piece at (tx, ty); {} = no piece of mine there. Keys: kind, name, hp, hp_max (whole hp), slots,
-## garrison, gun_cap, ammo, up_to (kind id, -1 none), cost (text), pending (kind id, -1 none), why ("" = can upgrade).
+## garrison, gun_cap, ammo, up_to (kind id, -1 none), cost (text), pending (kind id, -1 none), why ("" = can upgrade),
+## trap (Defences.TRAP_*, -1 a walls piece; a trap has kind -1), armed, gate, locked, back (what taking it down gives, "" = nothing).
 static func info(s, pid: int, tx: int, ty: int) -> Dictionary:
 	if s == null or tx < 0 or ty < 0 or ty >= Defs.WORLD_H:
 		return {}
@@ -181,12 +244,16 @@ static func info(s, pid: int, tx: int, ty: int) -> Dictionary:
 		return {}
 	var w = col.walls
 	var kd: int = w.kind_at(tx, ty)
-	if kd < 0 or int(w.pid_at(tx, ty)) != pid:
-		return {}
 	var d = s.get("defences")
+	if kd < 0:
+		return _trap_info(d, pid, tx, ty)
+	if int(w.pid_at(tx, ty)) != pid:
+		return {}
 	var f := {"kind": kd, "name": pretty(Walls.kind_name(kd)), "hp": int(w.hp_at(tx, ty)) / AD.MILLI,
 		"hp_max": int(w.hpmax_at(tx, ty)) / AD.MILLI, "slots": 0, "garrison": 0, "gun_cap": 0, "ammo": 0,
-		"up_to": Walls.upgrade_to(kd), "cost": "", "pending": int(w.upgrade_pending_at(tx, ty)), "why": ""}
+		"up_to": Walls.upgrade_to(kd), "cost": "", "pending": int(w.upgrade_pending_at(tx, ty)), "why": "",
+		"trap": -1, "armed": false, "gate": Walls.kind_name(kd) in Walls.GATES, "locked": bool(w.is_locked(tx, ty)),
+		"back": _list_text(w.refund_of(tx, ty))}
 	# Slots and gun cap from the piece kind (the Defences rules): the Sim binds defences.walls only when a walls
 	# command rebuilds its view, so a piece placed any other way (a load, QA, tests) would read 0 slots / a turret cap.
 	f.slots = Defences.BUNKER_SLOTS if kd == Walls.BUNKER else (Defences.GARRISON_SLOTS if kd == Walls.TOWER else 0)
@@ -212,13 +279,70 @@ static func info(s, pid: int, tx: int, ty: int) -> Dictionary:
 					f.why = "needs its research first"
 	return f
 
+static func _trap_info(d, pid: int, tx: int, ty: int) -> Dictionary:
+	if d == null or not d.has_trap(tx, ty) or int(d.trap_pid(tx, ty)) != pid:
+		return {}
+	var tk: int = d.trap_kind(tx, ty)
+	return {"kind": -1, "name": "Landmine" if tk == Defences.TRAP_MINE else "Spike trap", "hp": 0, "hp_max": 0, "slots": 0,
+		"garrison": 0, "gun_cap": 0, "ammo": 0, "up_to": -1, "cost": "", "pending": -1, "why": "", "trap": tk,
+		"armed": bool(d.trap_armed(tx, ty)), "gate": false, "locked": false, "back": _list_text(d.trap_refund(tx, ty))}
+
+## The soldiers "Put soldiers in" sends into MY tower at (tx, ty): {ids, why}, why = "" when it can. `picked` = the
+## squads the player picked; none picked = the squad of the nearest free soldier. The sim's rules are
+## CommandsArmy.garrison_in: mine, on foot here, not down or running, not swimming, in no tower yet, within
+## GARRISON_REACH tiles, and a free place. Nearest first, then the lower id.
+static func men_for(s, pid: int, tx: int, ty: int, picked) -> Dictionary:
+	var army = s.get("army")
+	var d = s.get("defences")
+	var col = MeView.colony(s, pid)
+	if army == null or d == null or col == null:
+		return {"ids": [], "why": "You have no free soldiers."}
+	var kd: int = col.walls.kind_at(tx, ty)
+	var room: int = (Defences.BUNKER_SLOTS if kd == Walls.BUNKER else Defences.GARRISON_SLOTS) - int(d.garrison_count(tx, ty))
+	if room <= 0:
+		return {"ids": [], "why": "No free place left."}
+	var fac := AD.player_faction(pid)
+	var rows := PackedInt64Array()   # distance * FAR + id, so a sort gives the nearest first, then the lower id
+	for u in int(army.n):
+		if int(army.faction[u]) != fac or not (int(army.cls[u]) in FOOT) or int(army.wet[u]) != 0:
+			continue
+		var st: int = army.state[u]
+		if (st != AD.St.IDLE and st != AD.St.MOVE and st != AD.St.FIGHT) or int(d.garrison_tower(u)) >= 0:
+			continue
+		if not picked.is_empty() and not picked.has(int(army.squad[u])):
+			continue
+		var dx: int = posmod(int(army.x[u]) / Defs.SUB - tx + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
+		rows.append(maxi(absi(dx), absi(int(army.y[u]) / Defs.SUB - ty)) * FAR + u)
+	if rows.is_empty():
+		return {"ids": [], "why": "You have no free soldiers." if picked.is_empty() else "Nobody in the picked squad\ncan climb in."}
+	rows.sort()
+	if rows[0] / FAR > CommandsArmy.GARRISON_REACH:
+		return {"ids": [], "why": "Your soldiers are too far away.\nBring them within %d tiles." % CommandsArmy.GARRISON_REACH}
+	var sq: int = army.squad[rows[0] % FAR]
+	var ids: Array = []
+	for r in rows:
+		if ids.size() >= room or r / FAR > CommandsArmy.GARRISON_REACH:
+			break
+		if picked.is_empty() and int(army.squad[r % FAR]) != sq:
+			continue
+		ids.append(r % FAR)
+	return {"ids": ids, "why": ""}
+
+func _picked():
+	return squads_of.call() if squads_of.is_valid() else PackedInt32Array()
+
 static func _cost_text(cost) -> String:
+	var t := _list_text(cost)
+	return t if t != "" else "free"
+
+## "2 logs, 1 cut stone" from a per resource Array, "" when all are 0.
+static func _list_text(cost) -> String:
 	var parts := PackedStringArray()
 	if cost is Array:
 		for i in mini((cost as Array).size(), Defs.RES_NAMES.size()):
 			if int(cost[i]) > 0:
 				parts.append(Contract.amount(int(cost[i]), i))
-	return ", ".join(parts) if not parts.is_empty() else "free"
+	return ", ".join(parts)
 
 ## "concrete_wall" -> "Concrete wall"; "mg_nest" -> "MG nest".
 static func pretty(kn: String) -> String:
@@ -242,4 +366,43 @@ func _on_cancel() -> void:
 	if f.is_empty() or int(f.pending) < 0:
 		return
 	command.emit(Cmd.wall_upgrade_cancel(_tick(), tile.x, tile.y))
+	_last = ""
+
+func _on_men_in() -> void:
+	var f := info(sim, me, tile.x, tile.y)
+	if f.is_empty() or int(f.slots) <= 0:
+		return
+	var men := men_for(sim, me, tile.x, tile.y, _picked())
+	if String(men.why) == "":
+		command.emit(Commands.garrison(_tick(), tile.x, tile.y, men.ids))
+	_last = ""
+
+func _on_men_out() -> void:
+	var f := info(sim, me, tile.x, tile.y)
+	if f.is_empty() or int(f.garrison) <= 0:
+		return
+	command.emit(Commands.ungarrison(_tick(), Array(sim.defences.garrison_units(tile.x, tile.y))))
+	_last = ""
+
+func _on_lock() -> void:
+	var f := info(sim, me, tile.x, tile.y)
+	if f.is_empty() or not bool(f.gate):
+		return
+	command.emit(Commands.gate_lock(_tick(), tile.x, tile.y, not bool(f.locked)))
+	_last = ""
+
+## The first press only asks; the second within SURE_MS sends it.
+func _on_down() -> void:
+	var f := info(sim, me, tile.x, tile.y)
+	if f.is_empty():
+		return
+	if Time.get_ticks_msec() >= _sure_until:
+		_sure_until = Time.get_ticks_msec() + SURE_MS
+		_refresh()
+		return
+	_sure_until = 0
+	if int(f.trap) >= 0:
+		command.emit(Commands.trap_remove(_tick(), tile.x, tile.y))
+	else:
+		command.emit(Commands.wall_remove(_tick(), tile.x, tile.y))
 	_last = ""

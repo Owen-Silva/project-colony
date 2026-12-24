@@ -166,7 +166,8 @@ func apply(sim, cmd: Dictionary) -> void:
 	_ex = sim.get("explore")
 	_prune(c)
 	var ids: Array = []
-	for v in cmd.get("ids", []):
+	var raw = cmd.get("ids", [])
+	for v in (raw if raw is Array else []):      # (CmdCheck refuses anything else first; `for` over a number would count)
 		var a = c.agent(int(v))
 		if a != null and can_order(a, c) and not ids.has(int(a.id)):
 			ids.append(int(a.id))

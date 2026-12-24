@@ -248,7 +248,7 @@ func test_crew_row_reasons_fit(t) -> void:
 	for why: String in all:
 		var f: String = GovScreen.pub_why_face(why)
 		t.check(f != "" and f.ends_with(".") and PixelFont.text_width(f) <= WHY_W, "fits: %d '%s'" % [PixelFont.text_width(f), f])
-	t.check(GovScreen.pub_why_face(HostColony.qual_why("mine")) == "Needs Crafting 40 or a School credential.",
+	t.check(GovScreen.pub_why_face(HostColony.qual_why("mine")) == "Needs Gathering 40 or School credentials.",
 		"the need without the name: '%s'" % GovScreen.pub_why_face(HostColony.qual_why("mine")))
 	t.check(GovScreen.pub_why_face("") == "", "no reason, no words")
 
