@@ -67,7 +67,7 @@ var _plan = null
 var _plan_key := ""
 var _sent_until := -1
 var _sent_lines := 0
-var _add_sent := {}                  # line id -> [tick the wait ends, vessels it had]: "Add boat" pressed, not yet done
+var _add_sent := {}                  # line id -> [tick the wait ends, vessels it had, word]: "Add/Remove boat" pressed, not yet done
 var _list_key := ""
 var _list_cap := 150                 # art px: the list scrolls past this
 var _list_h := -1
@@ -537,17 +537,34 @@ func _add_pending(id: int) -> bool:
 func add_vessel(id: int) -> void:
 	if sim == null or _add_pending(id) or add_code(_line(id)) != Lines.R_OK:
 		return
-	_add_sent[id] = [int(sim.tick) + PENDING_TICKS, vessels_on(id)]
+	_add_sent[id] = [int(sim.tick) + PENDING_TICKS, vessels_on(id), "Adding..."]
 	command.emit(Commands.vessel(int(sim.tick), id))
 	_list_key = ""                       # the row says "Adding..." at once
+
+## reach-3: one vessel off the line (the sim picks which). Same wait as Add: one press at a time on a line.
+func remove_vessel(id: int) -> void:
+	if sim == null or _add_pending(id) or int(sim.transport.vessel_del_code(pid, id)) != Lines.R_OK:
+		return
+	_add_sent[id] = [int(sim.tick) + PENDING_TICKS, vessels_on(id), "Removing..."]
+	command.emit(Commands.vessel_del(int(sim.tick), id))
+	_list_key = ""
 
 func _state_add(row: Control, l: Dictionary) -> void:
 	var vk := int(l.v)
 	var rc := add_code(l)
 	var wait := _add_pending(int(l.id))
 	var b: Button = row.get_node("Buttons/Add")
-	b.text = "Adding..." if wait else "Add %s" % add_word(vk)
+	var doing := String(_add_sent[int(l.id)][2]) if wait else ""
+	b.text = doing if doing == "Adding..." else "Add %s" % add_word(vk)
 	b.disabled = wait or rc != Lines.R_OK
+	var rm: Button = row.get_node("Buttons/Remove")
+	var rmc: int = sim.transport.vessel_del_code(pid, int(l.id))
+	rm.text = doing if doing == "Removing..." else "Remove %s" % add_word(vk)
+	rm.disabled = wait or rmc != Lines.R_OK
+	var rn: Label = row.get_node("RemoveNote")
+	rn.visible = rmc != Lines.R_OK and not wait
+	rn.text = refusal(rmc, vk) if rn.visible else ""
+	GameTheme.set_min(rn, Vector2(_w - 8, 0))
 	var note: Label = row.get_node("AddNote")
 	note.text = "One more %s costs %s." % [vessel_name(vk).to_lower(), cost_words(vk)]
 	if rc != Lines.R_OK and not wait:
@@ -637,19 +654,26 @@ func _refresh_list() -> void:
 		var l := _label(row, "", 1)
 		l.name = "Text"
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		var bs := HFlowContainer.new()       # the two buttons wrap on a narrow phone
+		var bs := HFlowContainer.new()       # the buttons wrap on a narrow phone
 		bs.name = "Buttons"
 		GameTheme.set_sep(bs, 3)
 		row.add_child(bs)
 		var add := _button(bs, "Add boat")
 		add.name = "Add"
+		var rem := _button(bs, "Remove boat")
+		rem.name = "Remove"
 		var del := _button(bs, "Delete line")
 		del.name = "Delete"
 		var note := _label(row, "", 1)
 		note.name = "AddNote"
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		note.modulate = Color(1, 1, 1, 0.8)
+		var rnote := _label(row, "", 1)
+		rnote.name = "RemoveNote"
+		rnote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rnote.modulate = Color(1, 1, 1, 0.8)
 		var r := row
+		rem.pressed.connect(func(): remove_vessel(int(r.get_meta(&"line", 0))))
 		add.pressed.connect(func(): add_vessel(int(r.get_meta(&"line", 0))))
 		del.pressed.connect(func(): delete_line(int(r.get_meta(&"line", 0))))
 		list_box.add_child(row)

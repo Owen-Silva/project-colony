@@ -512,6 +512,7 @@ func case_lines() -> void:
 		fits("lines_window_listed", lp.panel)
 		await shot("lines_list")
 		await case_add(lp, int(l.id))
+		await case_remove(lp, int(l.id))
 	await click(lp.close_btn)
 	await settle()
 	ok("lines_closed", not lp.visible, "x did not close")
@@ -559,6 +560,43 @@ func case_add(lp, lid: int) -> void:
 	lp.list_scroll.ensure_control_visible(note)
 	fits("lines_window_added", lp.panel)
 	await shot("lines_add_full")
+
+## Lane reach-3: "Remove boat" in the line's row, a real click: one barge off, its goods back, grey at the last one.
+func case_remove(lp, lid: int) -> void:
+	var entry = lp.list_box.get_node_or_null("Line_%d" % lid)
+	if not ok("remove_row", entry != null and entry.has_node("Buttons/Remove"), "no Remove in Line_%d" % lid):
+		return
+	var rem: Button = entry.get_node("Buttons/Remove")
+	var note: Label = entry.get_node("RemoveNote")
+	lp.list_scroll.ensure_control_visible(rem)
+	await settle()
+	var room: Rect2 = lp.list_scroll.get_global_rect().grow(0.5)
+	ok("remove_in_view", room.encloses(rem.get_global_rect()), "%s in %s" % [rem.get_global_rect(), room])
+	ok("remove_lit", not rem.disabled and rem.text == "Remove boat" and not note.visible, "'%s' '%s'" % [rem.text, note.text])
+	var n0: int = lp.vessels_on(lid)
+	var pl0 := int(c.stock[R.PLANKS]) + planks_aboard() + planks_at_ports()
+	await click(rem)
+	run_ticks(2)
+	await settle()
+	ok("remove_done", lp.vessels_on(lid) == n0 - 1, "on the line %d -> %d event '%s'" % [n0, lp.vessels_on(lid), last_event()])
+	var pl1 := int(c.stock[R.PLANKS]) + planks_aboard() + planks_at_ports()
+	ok("remove_goods_kept", pl0 == pl1, "planks %d -> %d" % [pl0, pl1])
+	run_ticks(Defs.TICK_RATE)
+	await settle()
+	ok("remove_last_grey", rem.disabled and note.visible and note.text == sim_words_last(), "'%s' '%s'" % [rem.text, note.text])
+	lp.list_scroll.ensure_control_visible(note)
+	await settle()
+	fits("lines_window_removed", lp.panel)
+	await shot("lines_remove_last")
+
+func sim_words_last() -> String:
+	return LinesPanel.refusal(Lines.R_LAST, DT.V_BARGE)
+
+func planks_at_ports() -> int:
+	var n := 0
+	for p in s.transport.ports_of(0):
+		n += int(s.transport.buffer_of(int(p.id))[R.PLANKS])
+	return n
 
 func planks_aboard() -> int:
 	var n := 0

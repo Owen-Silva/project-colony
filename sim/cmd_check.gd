@@ -45,7 +45,7 @@ const FIELDS := {
 	"wall": "x:X y:X x2:X y2:X kind:A", "wall_remove": "x:X y:X x2:X y2:X",
 	"wall_upgrade": "x:X y:X to:A", "wall_upgrade_cancel": "x:X y:X", "gate_lock": "x:X y:X on:F",
 	"bridge": "x:X y:X x2:X y2:X kind:W", "bridge_upgrade": "id:N to:W",
-	"line": "a:N b:N v:N res:L dir:N pts:P n:N op:N", "line_del": "line:N", "vessel": "line:N", "board": "port:N to:N",
+	"line": "a:N b:N v:N res:L dir:N pts:P n:N op:N", "line_del": "line:N", "vessel": "line:N", "vessel_del": "line:N", "board": "port:N to:N",
 	"waypoint": "op:W id:N x:X y:X name:T color:N on:F hidden:F",
 	"order": "op:W x:X y:X x2:X y2:X kind:A open:F prio:N area:N v:A",     # (ids: above)
 	"letter": "to:N text:T res:W n:N route:T mode:A pts:P", "letter_read": "ids:L",
