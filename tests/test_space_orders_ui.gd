@@ -395,3 +395,53 @@ func _squads(t, m, s, pad: int) -> void:
 	t.check(u.bodies.has(to) and u.bodies[to].army != null and _men(u.bodies[to], 0) == 4, "4 soldiers stand on the other planet")
 	var now: Dictionary = Fly._count(u)
 	t.check(now.get("people", 0) == was.get("people", -1) and now.get("units", 0) == was.get("units", -1), "nobody lost or doubled: %s, then %s" % [was, now])
+
+## Each next step is said once ever: a launch pad after Rocketry, then the right click on the ship I stand beside.
+func scene_test_space_hints_once(t) -> void:
+	_with_town(t, "space_hints/", _hints)
+
+func _hints(t, m, s, pad: int) -> void:
+	var u = m.uni
+	var ui = m.space_ui
+	var c = s.player(0).colony
+	var file: String = ProjectSettings.globalize_path(m.prefs.path)
+	DirAccess.remove_absolute(file)
+	ui._hinted.clear()
+	m.hud.notice_text = ""
+	ui.refresh()
+	t.check(m.hud.notice_text == "", "a launch pad stands: nothing to say: '%s'" % m.hud.notice_text)
+	var b: Dictionary = c.building(pad)
+	b.kind = "house"
+	c.tech.done.erase("space_flight")
+	c.tech.done.erase("rocketry")
+	t.check(c.tech.has("rocketry"), "setup: a sandbox")
+	ui.refresh()
+	t.check(m.hud.notice_text == "", "a sandbox never learned it: '%s'" % m.hud.notice_text)
+	c.tech.done["rocketry"] = true
+	ui.refresh()
+	var said: String = m.hud.notice_text
+	t.check(said.contains("build a launch pad") and said.contains("needs Space flight"), "after Rocketry: '%s'" % said)
+	m.hud.notice_text = ""
+	ui.refresh()
+	ui._hinted.clear()                    # the next start of the game
+	ui.refresh()
+	t.check(m.hud.notice_text == "", "it came again: '%s'" % m.hud.notice_text)
+	b.kind = Pad.KIND
+	c.tech.done["space_flight"] = true
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"hero": true, "people": Fly._people(u, 2)}))
+	var id: int = u.fleet.next_id - 1
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, id)
+	m.show_body(to)
+	for i in 100:
+		m._process(0.1)
+		if m.hud.notice_text != "":
+			break
+	t.check(m.hud.notice_text.ends_with(SpaceUi.HINTS["space_load"][1]), "beside my ship: '%s'" % m.hud.notice_text)
+	m.hud.notice_text = ""
+	ui._hinted.clear()
+	ui.refresh()
+	t.check(m.hud.notice_text == "", "it came again: '%s'" % m.hud.notice_text)
+	DirAccess.remove_absolute(file)

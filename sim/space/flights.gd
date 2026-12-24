@@ -39,7 +39,7 @@ const APART_WAIT := " Storage has no room for %d of these. They wait in the ship
 const PAD_LOST := "The launch pad is gone. Your ship still has fuel for the flight home."
 const E_WORLD_CAP := "Too many planets are busy right now. Wait until everybody has left one of them."
 const HERO_ONLY := "The others wait in your ship because the town is full."
-const ALL_WAIT := "Your ship waits over %s because the town there is full."
+const ALL_WAIT := "Your ship waits over %s because the town there is full. Open the map, then Space map."
 const E_LEFT := "You left before your ship could do that. Give the order again."
 const E_OWN_CAP := "You can run one town away from home at a time. Fly home from %s first and let it rest."
 
@@ -468,7 +468,7 @@ static func _arrive(u, r: Dictionary) -> void:
 		why = Manifest.land_ship(u.fleet, int(r.id), s, u.tick, {"name": q.name, "civ": q.civ, "color": q.color}, to, sure)
 	if why != "":
 		r.at = []
-		tell(u, pid, -1, why + " Pick another place for your ship.")
+		tell(u, pid, -1, why + " Pick another place for your ship: open the map, then Space map.")
 		return
 	if full:                             # the hero is down; the ship stays up there, a place he picked stays picked
 		r.load.erase("hero")
@@ -493,7 +493,7 @@ static func _arrive(u, r: Dictionary) -> void:
 
 static func _ask(u, r: Dictionary, late: int) -> void:
 	if late % REMIND == 0 and u.online(int(r.pid)):
-		tell(u, int(r.pid), -1, "Your ship is over %s. Pick a place to land." % u.body_name(int(r.to)))
+		tell(u, int(r.pid), -1, "Your ship is over %s. Pick a place to land: open the map, then Space map." % u.body_name(int(r.to)))
 
 # --- Lost --------------------------------------------------------------------------------------------------------------
 

@@ -37,6 +37,14 @@ const FULL_QUIET_MS := 180000         # a new town that starts full was told so 
 const SAY_MS := 7000
 const NEW_FULL := "Your new town on %s is full. %d goods wait on the ship: build Storage, then take them off."
 const NEW_FULL_ALL := "Your new town on %s is full. Build Storage first, then gather more."
+const HINT_MS := 14000
+# Said once ever, like the tall tower hint in game/levels_view.gd: key in the [hints] part of the UI preferences -> title, line.
+const HINTS := {
+	"space_pad": ["Rocketry is learned", "Next, build a launch pad."],
+	"space_load": ["Your ship is here", "Right-click your ship to load it."],
+	"space_unload": ["Your ship is here", "Right-click your ship to unload it."],
+}
+const NEED_FLIGHT := " The rocket on it needs Space flight too, so research that as well."
 const WAITING_GOODS := "%d goods wait on the ship: your town on %s has no room for them."
 
 var main
@@ -57,6 +65,7 @@ var _copy_of := -1
 var _trips := {}                     # my ships in the air: id -> [planet they fly to, I had a town there]
 var _quiet := {}                     # body id -> msec until which the red storage box waits there
 var _say := ""                       # a word about a landing, said when the ship is down and seen
+var _hinted := {}                    # hints that were said (or were found in the preferences): not looked up again
 var _finds := {}                     # body id -> its good places (landing_search.gd) while the travel map or the picker is open
 
 static func attach(p_main) -> Node:
@@ -166,6 +175,7 @@ func refresh() -> void:
 	if view.turning():                    # the flight stays as it is until I see the other planet
 		ships.look()
 		return
+	_hints()
 	if main.uni.fleet.rows.is_empty():
 		_watched = 0                      # the ship that brought me is used up: its landing is over too
 		if not flight.ship.is_empty():
@@ -229,7 +239,7 @@ func _landings() -> void:
 	_trips = up
 	# Until my eyes are on the ground there: said over the dark before it, the line was gone at once, because the town's own
 	# "Your ship has landed." came after it.
-	var busy: bool = view.riding() or _watched == 2 or view.turning() or (view.flies() and uni.where(main.me) >= 0)
+	var busy := _busy()
 	if _say != "" and not busy:
 		main.hud.toast(_say, [], SAY_MS)
 		_say = ""
@@ -254,6 +264,39 @@ func _is_down(body: int, old: bool, left: int) -> void:
 	if left > 0 or SurvivalHud.goods_room(p.colony) <= 0:
 		_say = NEW_FULL % [nm, left] if left > 0 else NEW_FULL_ALL % nm
 		_quiet[body] = Time.get_ticks_msec() + FULL_QUIET_MS
+
+## A landing or a flight is on my screen: other words wait.
+func _busy() -> bool:
+	return view.riding() or _watched == 2 or view.turning() or (view.flies() and main.uni.where(main.me) >= 0)
+
+## The next step, each said once: a launch pad after Rocketry, and the right click on my ship when I first stand beside one.
+func _hints() -> void:
+	if _hinted.size() == HINTS.size() or main._modal() or main.map_view.visible or _busy():
+		return
+	var at := here()
+	if at == HOME:
+		var c = main.my_colony() if not _hinted.has("space_pad") else null
+		# `done`, not has(): a sandbox knows everything from the start and has nothing to be told.
+		if c != null and c.tech.done.has("rocketry") and not c.buildings.any(func(b): return b.kind == Pad.KIND):
+			_hint("space_pad", "" if c.tech.done.has("space_flight") else NEED_FLIGHT)
+		return
+	if main.uni.where(main.me) != at:
+		return
+	for r: Dictionary in main.uni.ships(main.me):
+		if int(r.phase) == 0 and int(r.get("pad", 0)) < 0 and int(r["from"]) == at:
+			_hint("space_load" if r.fuel else "space_unload")
+
+func _hint(key: String, more := "") -> void:
+	if _hinted.has(key):
+		return
+	_hinted[key] = true
+	var cf := ConfigFile.new()
+	cf.load(main.prefs.path)
+	if bool(cf.get_value("hints", key, false)):
+		return
+	cf.set_value("hints", key, true)
+	cf.save(main.prefs.path)
+	main.hud.notice(HINTS[key][0], HINTS[key][1] + more, Color(0, 0, 0, 0), HINT_MS)
 
 ## A ship takes off: the panels about it have nothing left to say, and they would stand before it.
 func _pad_away() -> void:
