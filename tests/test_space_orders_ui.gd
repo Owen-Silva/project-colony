@@ -16,6 +16,8 @@ const PadTest = preload("res://tests/test_space_pad.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Census = preload("res://sim/space/census.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const Flights = preload("res://sim/space/flights.gd")
 
 func _press(t, m, name: String) -> bool:
 	var b := m.space_ui.load_screen.root.find_child(name, true, false) as Button
@@ -445,3 +447,14 @@ func _hints(t, m, s, pad: int) -> void:
 	ui.refresh()
 	t.check(m.hud.notice_text == "", "it came again: '%s'" % m.hud.notice_text)
 	DirAccess.remove_absolute(file)
+
+## A refusal says what is wrong and then what to do about it.
+func test_space_refusals_say_what_to_do(t) -> void:
+	for why: String in [Flights.E_STORE, Manifest.E_EMPTY, Manifest.E_POP, Manifest.E_HERO]:
+		t.check(why.count(". ") >= 1 and why.ends_with("."), "it says what to do: '%s'" % why)
+	var g := Fly._game()
+	var u = g[0]
+	t.check(u.can_order(0, g[2], "set_difficulty").ends_with("Go there to do it."), "an order nobody gives from afar: '%s'" % u.can_order(0, g[2], "set_difficulty"))
+	Fly._do(u, Commands.space_load(0, g[1], {"hero": true, "people": Fly._people(u, 2)}))
+	Fly._do(u, Commands.space_launch(0, g[1], g[2]))
+	t.check(u.where(0) < 0 and u.can_order(0, 0, "move").contains("on a ship. You can do that again"), "he flies: '%s'" % u.can_order(0, 0, "move"))
