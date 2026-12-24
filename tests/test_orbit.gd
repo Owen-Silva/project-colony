@@ -193,11 +193,11 @@ func test_orbit_lost_ship(t) -> void:
 		s.event_to.clear()
 	_ticks(u, Orbit.ROUND)
 	t.check(u.fleet.ship(int(c.id)).is_empty() and Away._up_there(u, 1)[0] == 2 and _hp(u, theirs[0]) == 0, "both shots count when two ships fall at once: %s" % [u.fleet.rows])
-	var told := []
-	for s in u.bodies.values():
-		told.append_array(s.events.filter(func(e): return String(e).contains("lost a ship over")))
-	var sams := told.map(func(e): return String(e).contains("%s lost a ship" % Orbit._name(u, 1)))
-	t.check(sams == [true, true, false, false], "told in the order of the ships' numbers, Sam's first: %s" % [told])
+	t.check(u.where(0) != u.where(1), "the two are on different planets, so each planet has the list of one of them")
+	for pid in 2:
+		var told: Array = u.bodies[u.where(pid)].events.filter(func(e): return String(e).contains("lost a ship over"))
+		var sams := told.map(func(e): return String(e).contains("%s lost a ship" % Orbit._name(u, 1)))
+		t.check(sams == [true, false], "player %d is told in the order of the ships' numbers, Sam's first: %s" % [pid, told])
 
 func test_orbit_who_is_shot_at(t) -> void:
 	var g := Away._war(true)

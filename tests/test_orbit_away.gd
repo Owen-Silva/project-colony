@@ -64,6 +64,8 @@ static func _squad(n: int) -> Dictionary:
 
 ## Soldiers of player `pid` who came down from orbit on planet `to`.
 static func _down(u, to: int, pid: int) -> int:
+	if not u.bodies.has(to):
+		return 0                                    # it fell asleep, and it would not with soldiers of a player in the game on it
 	var drops = u.bodies[to].get("drops")
 	var n := 0
 	for row: Dictionary in (drops.rows if drops != null else []):
