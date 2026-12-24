@@ -209,6 +209,32 @@ func players() -> void:
 		p.queue_free()
 		await qa.frames(2)
 
+## The People page with two long lines of the family market at its foot.
+func people() -> void:
+	var p = main.cit_ui.people
+	p.open()
+	await qa.wait(0.6)
+	p.log_label.text = "%s\n%s" % [PT.MARKET, PT.MARKET]
+	p._fit()
+	await qa.frames(6)
+	if small:
+		say("people foot cut", Look.cut(p.log_label.get_parent()).filter(func(x): return String(x).contains("market")))
+	await one("people", p.panel, null)
+	p.close()
+
+## The map with a building's panel open and places right at its edge.
+func map_names() -> void:
+	var id: int = PT.shelter(main)
+	main.select_building(id)
+	await qa.wait(0.8)
+	PT.names_at_the_edge(main)
+	await qa.wait(0.4)
+	await qa.shot("%s_map_names_%s" % [tag, pre])
+	for r: Rect2 in main.wp_markers.mark_rects():
+		for side: Rect2 in main.hud_colony.side_rects():
+			if small and r.intersects(side):
+				print("GPHONE note: %s %s map words %s under a panel %s" % [tag, pre, Rect2i(r), Rect2i(side)])
+
 func _run() -> void:
 	await qa.frames(30)
 	small = vp().x < 480.0 or vp().y < 480.0
@@ -219,5 +245,7 @@ func _run() -> void:
 		await econ(who)
 	await exchange()
 	await players()
+	await people()
+	await map_names()
 	print("GPHONE SUMMARY res=%s pre=%s vp=%s pages=%d said=%d errors=%d shots=%d" % [tag, pre, vp(), pages, said, errs.count, nshot])
 	quit(0)

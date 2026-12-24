@@ -23,7 +23,7 @@ go() {
 }
 go new
 if [ -n "${BASE_SHA:-}" ]; then
-	git fetch -q --depth 1 origin "$BASE_SHA" && rm -rf ui && git checkout -q FETCH_HEAD -- ui && echo "BEFORE: ui of $BASE_SHA" || { echo "no base"; bad=1; }
+	git fetch -q --depth 1 origin "$BASE_SHA" && rm -rf ui && git checkout -q FETCH_HEAD -- ui game/waypoint_markers.gd game/courier_layer.gd && echo "BEFORE: ui and map names of $BASE_SHA" || { echo "no base"; bad=1; }
 	go old
 	for R in 1024x768 1280x720 1920x1080; do
 		grep -h "GPHONE PIX" gp_new_$R.log > n.txt; grep -h "GPHONE PIX" gp_old_$R.log > o.txt

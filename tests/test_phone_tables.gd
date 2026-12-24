@@ -12,6 +12,9 @@ const Look = preload("res://tests/phone_look.gd")
 const EU = preload("res://tests/test_econ_ui.gd")
 const GP = preload("res://tests/test_gov_phone.gd")
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const N3 = preload("res://tests/test_nits_3.gd")
+const CV = preload("res://tests/test_courier_view.gd")
+const Defs = preload("res://sim/defs.gd")
 const WINDOWS := [Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(640, 360), Vector2i(393, 852), Vector2i(360, 740)]
 
 func _none(t, bad: Array, what: String) -> void:
@@ -329,3 +332,177 @@ func scene_test_pt_no_tab_alone_and_no_broken_word(t) -> void:
 			_none(t, Look.broken(e.panel), "%s economy %s: no word broken" % [vp, id])
 		pair[0].free()
 	GameTheme.ui_scale = was
+
+# --- Names on the map beside an open panel ------------------------------------------------------------------------
+
+## A shelter on any free ground near the hero: its id, 0 when there is none.
+static func shelter(m) -> int:
+	var col = m.my_colony()
+	col.stock[0] = maxi(int(col.stock[0]), 5000)
+	var h: Vector2i = m.my_hero_tile()
+	for i in 1600:
+		var at := Vector2i(posmod(h.x - 20 + i % 40, Defs.WORLD_W), h.y - 20 + i / 40)
+		if col.placement_error("shelter", at.x, at.y) == "":
+			return col.place("shelter", at.x, at.y)
+	return 0
+
+## Only these places on the map: [[tile, name], ...].
+static func _places(m, list: Array) -> void:
+	var ex = m.wp_markers._ex(m.sim)
+	ex.waypoints.clear()
+	for i in list.size():
+		var at: Vector2i = list[i][0]
+		ex.waypoints.append({"id": 900 + i, "x": posmod(at.x, Defs.WORLD_W), "y": at.y, "name": list[i][1], "color": 2, "hidden": false, "auto": ""})
+	ex.version += 1
+
+## The tile drawn at `p` (screen px); the hero stands in the middle of the window.
+static func _tile_at(m, p: Vector2) -> Vector2i:
+	var ppt: float = Defs.TILE_PX * m.zoom
+	return m.sim.hero_tile() + Vector2i(((p - m.get_viewport().get_visible_rect().size * 0.5) / ppt).round())
+
+## Three places whose names reach over the open panel's near edge (for the pictures).
+static func names_at_the_edge(m) -> void:
+	var r: Rect2 = m.hud_colony.panel.get_global_rect()
+	var list := []
+	for i in 3:
+		var p := Vector2(r.position.x - 6.0, r.position.y + r.size.y * (0.2 + 0.3 * i))
+		if r.position.x < r.size.x * 0.4:             # an upright phone: the panel goes right across
+			p = Vector2(r.position.x + r.size.x * (0.2 + 0.3 * i), r.position.y - 8.0)
+		list.append([_tile_at(m, p), ["Capital", "Iron hills", "Old harbour"][i]])
+	_places(m, list)
+
+func _with_panel(t, vp: Vector2i):
+	var n3 = N3.new()
+	var m = n3._main_at(t, vp)
+	var id := shelter(m)
+	t.check(id > 0, "%s: a shelter near the hero" % vp)
+	m.select_building(id)
+	for i in 4:
+		m.hud_colony.refresh(m.sim, id)
+		Rig.settle(m)
+		n3._lay(m.hud_colony.root)
+	t.check(m.hud_colony.panel.is_visible_in_tree() and m.hud_colony.panel.get_global_rect().has_area(), "%s: the building's panel is open" % vp)
+	return m
+
+## A place is put on every tile round and under the panel in turn: no name or distance is cut by the panel or the small map.
+func scene_test_pt_map_names_keep_off_the_side_panels(t) -> void:
+	var was := GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(640, 360), Vector2i(960, 540), Vector2i(393, 852)]:
+		var m = _with_panel(t, vp)
+		var mk = m.wp_markers
+		var sides: Array = m.hud_colony.side_rects()
+		var r: Rect2 = sides[0]
+		var a := _tile_at(m, r.position) - Vector2i(4, 3)
+		var b := _tile_at(m, r.end) + Vector2i(4, 3)
+		var pin: Vector2 = Vector2(mk.PIN_W, mk.PIN_H) * mk.pin_scale()
+		var words := 0
+		var bad := []
+		for y in range(a.y, b.y + 1):
+			for x in range(a.x, b.x + 1):
+				_places(m, [[Vector2i(x, y), "Capital"]])
+				mk._process(0.016)
+				mk.dry = true
+				mk._draw_markers()
+				for w: Rect2 in mk.mark_rects():
+					if w.size.is_equal_approx(pin):
+						continue
+					words += 1
+					for s: Rect2 in sides:
+						if w.intersects(s):
+							bad.append("%s cut by %s" % [Rect2i(w), Rect2i(s)])
+		_none(t, bad, "%s: %d of %d names and distances under a panel" % [vp, bad.size(), words])
+		t.check(words >= 20, "%s: names were drawn (%d)" % [vp, words])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = was
+
+## Nothing changed = nothing drawn again; the panel closing draws the names once more.
+func scene_test_pt_map_names_cost_nothing_while_nothing_changes(t) -> void:
+	var was := GameTheme.ui_scale
+	var m = _with_panel(t, Vector2i(640, 360))
+	var mk = m.wp_markers
+	names_at_the_edge(m)
+	mk._process(0.016)
+	var n: int = mk.requests
+	for i in 5:
+		mk._process(0.016)
+	t.check(mk.requests == n, "the panel stays open: %d more drawings" % (mk.requests - n))
+	m.hud_colony.panel.visible = false
+	for i in 5:
+		mk._process(0.016)
+	t.check(mk.requests == n + 1, "the panel closed: %d more drawings, 1 wanted" % (mk.requests - n))
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = was
+
+func scene_test_pt_map_names_on_a_desktop_stay_as_they_were(t) -> void:
+	var was := GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(1024, 768), Vector2i(1280, 720)]:
+		var m = _with_panel(t, vp)
+		t.check(not m.hud_colony.side_rects().is_empty() and m.wp_markers.panel_rects().is_empty(), "%s: no panel counts" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = was
+
+func test_pt_courier_label_slides_beside_a_panel(t) -> void:
+	var CL = load("res://game/courier_layer.gd")      # not preload: the red proof runs this file on the old one
+	var box := Rect2(300, 100, 200, 20)
+	var gap: float = CL.LABEL_GAP
+	t.check(CL.label_slide(box, [], 900.0) == 0.0 and CL.label_slide(box, [Rect2(600, 0, 200, 400)], 900.0) == 0.0, "clear of the panel: not moved")
+	t.check(is_equal_approx(CL.label_slide(box, [Rect2(450, 0, 200, 400)], 900.0), -50.0 - gap), "cut at its right end: goes left")
+	t.check(is_equal_approx(CL.label_slide(box, [Rect2(0, 0, 340, 400)], 900.0), 40.0 + gap), "cut at its left end: goes right")
+	t.check(is_nan(CL.label_slide(box, [Rect2(350, 0, 200, 400)], 900.0)), "more than half under it: left out")
+	t.check(is_nan(CL.label_slide(Rect2(10, 100, 200, 20), [Rect2(160, 0, 200, 400)], 900.0)), "no room beside the window's edge: left out")
+
+class Host extends RefCounted:
+	var root
+
+class Spot extends RefCounted:
+	var origin_x := 0.0
+	var origin_y := 0.0
+
+class SidePanels extends RefCounted:
+	var list: Array = []
+	func panel_rects() -> Array:
+		return list
+
+class FakeMain extends RefCounted:
+	var sim
+	var ysort
+	var chunks := Spot.new()
+	var zoom := 1.0
+	var net = null
+	var mouse_override = null
+	var wp_markers := SidePanels.new()
+
+func scene_test_pt_courier_label_is_not_cut_by_a_panel(t) -> void:
+	var CL = load("res://game/courier_layer.gd")
+	var cv = CV.new()
+	var host := Host.new()
+	var sv := SubViewport.new()
+	sv.size = Vector2i(900, 540)
+	t.root.add_child(sv)
+	host.root = sv
+	var s = CV._sim()
+	CL.letters_override = CV._letters(s, [CV._courier(s, 1, 0, 1, 14, 20)])
+	var made: Array = cv._make(host, s, 2)
+	var layer = made[0]
+	var cam := Vector2(20, 20) * float(Defs.TILE_PX)
+	var m := FakeMain.new()
+	m.sim = s
+	m.ysort = made[1]
+	m.chunks.origin_x = cam.x - 450.0
+	m.chunks.origin_y = cam.y - 270.0
+	layer.main = m
+	layer.avoid_override = []
+	layer.update_view(cam.x, cam.y, CV.VP, 1.0)
+	t.check(layer.label_count() == 1, "the courier has its label (%d)" % layer.label_count())
+	var spot: Rect2 = layer.label_rect(0)
+	t.check(Rect2(0, 0, 900, 540).encloses(spot), "it stands in the window: %s" % spot)
+	var side := Rect2(spot.end.x - spot.size.x * 0.3, spot.position.y - 100.0, 300.0, 300.0)
+	m.wp_markers.list = [side]
+	layer.update_view(cam.x, cam.y, CV.VP, 1.0)
+	t.check(layer.label_count() == 1 and not layer.label_rect(0).intersects(side), "the panel's edge does not cut it: %s, panel %s" % [layer.label_rect(0), side])
+	m.wp_markers.list = [Rect2(spot.position.x + spot.size.x * 0.3, side.position.y, 300.0, 300.0)]
+	layer.update_view(cam.x, cam.y, CV.VP, 1.0)
+	t.check(layer.label_count() == 0 and layer.shown(1), "most of it under the panel: no words, the courier walks on (%d)" % layer.label_count())
+	layer.avoid_override = null
+	CL.letters_override = null
+	sv.queue_free()
