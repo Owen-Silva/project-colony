@@ -1,12 +1,14 @@
 extends RefCounted
 ## SPACE: the ships in the world I see: one that stands in the open, one that goes up from its pad, one that comes down.
-## A rocket on its pad is the pad's own picture (game/space_view.gd). Everybody near sees the same show: it is worked out
+## Rocket, fighter and platform each with its own picture (SpaceView.SHIPS). A ship on its pad is the pad's own picture
+## (game/space_view.gd), one in orbit is not here. Everybody near sees the same show: it is worked out
 ## from the ship's row alone (start and end tick), so nothing here is sent or saved.
 ## game/space_ui.gd owns it, game/main.gd steps it each frame while any ship exists. No ship in the game = no work.
 
 const SpaceView = preload("res://game/space_view.gd")
 const SpaceArt = preload("res://game/art/space_art.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
+const Ships = preload("res://sim/space/ship.gd")
 const Defs = preload("res://sim/defs.gd")
 const MeView = preload("res://game/me_view.gd")
 const TPX := Defs.TILE_PX
@@ -26,6 +28,7 @@ const TURN_S := 4.5                    # so long before a landing my eyes turn t
 const FLY_Z := 3                       # in the air: over the fog and the selection (= game/army_view.gd's planes)
 const ENGINE := Vector2(0, -8)
 const TO_PAD := Vector2(0, 55)         # from the rocket's foot to the foot of the pad under it: smoke counts from there
+const ONE_FLAME := 32                  # px wide: the middle one of the rocket's three flames, for the two small ships
 
 var main
 var _v := {}                           # ship id -> its record
@@ -79,16 +82,22 @@ func look() -> void:
 	var uni = main.uni
 	var body: int = main.space_ui.here()
 	var there := {}
+	var up := {}                         # on their way into orbit: they do not come down here
+	for r: Dictionary in uni.fleet.rows:
+		if r.has("stay"):
+			up[int(r.id)] = true
 	for r: Dictionary in uni.ships():
 		var id := int(r.id)
 		there[id] = true
+		if int(r.phase) == Ships.Ph.ORBIT:
+			_from.erase(id)              # it comes down from there: no launch from where it stood long ago
 		if int(r.phase) == 0:
 			_loading(r, body)
 		elif int(r.phase) == 1:
 			var left := (int(r.end) - int(uni.tick)) / float(Defs.TICK_RATE)
 			if int(r["from"]) == body and _from.has(id) and int(_from[id].body) == body and _secs(int(r.start)) < UP_S:
 				_make(id, UP, _from[id], r)
-			elif int(r.to) == body and left <= DOWN_S:
+			elif int(r.to) == body and left <= DOWN_S and not up.has(id):
 				var p := _landing(r)
 				if not p.is_empty():
 					_make(id, DOWN, p, r)
@@ -174,6 +183,15 @@ func _seen(p: Dictionary, owner: int) -> bool:
 	var ex = main.colony_view.get("_fog_ex")
 	return ex == null or MeView.sees_built(ex, t.x, t.y)
 
+## The ship of this row as SpaceView.SHIPS has it: [picture, first row, foot row, half its width].
+static func ship_of(row: Dictionary) -> Array:
+	return SpaceView.SHIPS[clampi(int(row.get("kind", 0)), 0, SpaceView.SHIPS.size() - 1)]
+
+## The middle of the standing ship, px over its foot.
+static func middle(row: Dictionary) -> float:
+	var ship := ship_of(row)
+	return (SpaceArt.ROCKET_H if ship[0] == "rocket" else int(ship[2])) * 0.5
+
 func _make(id: int, mode: int, p: Dictionary, row: Dictionary) -> void:
 	if _v.has(id):
 		if _v[id].mode == mode and _v[id].p == p:
@@ -189,7 +207,8 @@ func _make(id: int, mode: int, p: Dictionary, row: Dictionary) -> void:
 	r.n.name = "Ship%d" % id
 	r.m = Node2D.new()                  # stands where the rocket's foot is: the night's lamps and lit windows count from it
 	r.n.add_child(r.m)
-	r.shadow = SpaceView._sprite("rocket.down.shadow" if mode != UP or not on_pad else "rocket.shadow")
+	var pic: String = ship_of(row)[0] + ("" if mode == UP and on_pad else ".down")
+	r.shadow = SpaceView._sprite(pic + ".shadow")
 	if on_pad:
 		r.n.add_child(r.shadow)         # it falls on the pad
 	else:
@@ -203,7 +222,7 @@ func _make(id: int, mode: int, p: Dictionary, row: Dictionary) -> void:
 	r.flame.visible = false
 	r.flame.region_enabled = true
 	r.n.add_child(r.flame)
-	r.rocket = SpaceView._sprite("rocket" if mode == UP and on_pad else "rocket.down")
+	r.rocket = SpaceView._sprite(pic)
 	r.n.add_child(r.rocket)
 	r.host = Node2D.new()               # the lit windows are counted in the y-sorted world's own px
 	cv.ysort.add_child(r.host)
@@ -242,7 +261,7 @@ func ride_spot(id: int) -> Dictionary:
 	var foot := Vector2(p.at.x + 0.5, p.at.y + 1) * TPX if p.pad.is_empty() \
 		else Vector2(p.pad.x + p.pad.w * 0.5, p.pad.y + p.pad.h) * TPX + Vector2(0, -56)
 	var t := _secs(r.t0)
-	return {"up": r.mode == UP, "t": t, "at": foot - Vector2(0, SpaceArt.ROCKET_H * 0.5), "rise": _rise(r.mode, t)}
+	return {"up": r.mode == UP, "t": t, "at": foot - Vector2(0, middle(r.row)), "rise": _rise(r.mode, t)}
 
 func _foot(p: Dictionary) -> Vector2:
 	var cv = main.colony_view
@@ -318,7 +337,9 @@ func _move(id: int) -> void:
 	r.flame.visible = fire and alpha > 0.0
 	if r.flame.visible:
 		SpaceView._show(r.flame, ("flame.up" if r.mode == UP else "flame.down") + str(frame))
-		r.flame.region_rect = Rect2(0, 0, r.flame.texture.get_width(), SpaceArt.flame_rows(int(rise)))
+		var w: int = r.flame.texture.get_width() if ship_of(r.row)[0] == "rocket" else ONE_FLAME
+		r.flame.region_rect = Rect2((r.flame.texture.get_width() - w) / 2, 0, w, SpaceArt.flame_rows(int(rise)))
+		r.flame.offset.x = -w / 2
 		r.flame.position = at + ENGINE
 		r.flame.modulate.a = alpha
 	_night(id, r, foot + at, smoke, haze, rise, alpha)
@@ -359,7 +380,7 @@ func _night(id: int, r: Dictionary, at: Vector2, smoke: String, haze: float, ris
 	if r.get("lit_at", Vector2.INF) != at:
 		r.lit_at = at
 		r.host.position = at
-		sv.mask.more[key] = [SpaceView._lit(r.host, "rocket.down", null)] if alpha > 0.5 and r.rocket.visible else []
+		sv.mask.more[key] = [SpaceView._lit(r.host, ship_of(r.row)[0] + ".down", null)] if alpha > 0.5 and r.rocket.visible else []
 		sv.mask.dirty = true
 	var lamps: Array = []
 	if r.flame.visible:
@@ -371,7 +392,8 @@ func _night(id: int, r: Dictionary, at: Vector2, smoke: String, haze: float, ris
 			lamps.append([r.n, r.smoke.position + Vector2(l[0]), l[1], float(l[2]) * haze])
 	if r.rocket.visible and alpha > 0.0:
 		var k: Array = SpaceArt.lights("rocket")[0]
-		lamps.append([r.m, Vector2(k[0]), k[1], float(k[2]) * alpha])
+		var spot := Vector2(k[0]) if ship_of(r.row)[0] == "rocket" else Vector2(0, -middle(r.row))
+		lamps.append([r.m, spot, k[1], float(k[2]) * alpha])
 	main.colony_view.port_views["space:" + key] = {"glows": [], "lamps": lamps, "space": true}
 
 ## My ship in the open under this point of the screen, 0 = none: its body or the ground it stands on.
@@ -379,6 +401,8 @@ func at_screen(sp: Vector2) -> int:
 	var p: Vector2 = main.camera.position + (sp - main.screen_center()) / float(main.zoom)
 	for id: int in _v:
 		var r: Dictionary = _v[id]
-		if r.mode == STAND and int(r.row.owner) == int(main.me) and Rect2(-40, -200, 80, 212).has_point(p - r.n.position):
+		var ship := ship_of(r.row)
+		var body := Rect2(-40, -200, 80, 212) if ship[0] == "rocket" else Rect2(-ship[3], -ship[2], ship[3] * 2, ship[2] + 12)
+		if r.mode == STAND and int(r.row.owner) == int(main.me) and body.has_point(p - r.n.position):
 			return id
 	return 0

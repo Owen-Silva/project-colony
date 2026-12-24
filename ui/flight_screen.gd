@@ -10,6 +10,7 @@ const Picker = preload("res://ui/landing_picker.gd")
 const Art = preload("res://ui/space_map_art.gd")
 const SpaceArt = preload("res://game/art/space_art.gd")
 const SpaceView = preload("res://game/space_view.gd")
+const ShipView = preload("res://game/ship_view.gd")
 
 signal pick_pressed(ship: int)
 signal run_pressed(ship: int)           # past the ships that block its way
@@ -334,7 +335,7 @@ func _draw_strip(s: Control) -> void:
 	s.draw_texture(t, -Vector2(t.get_size() / 2).floor())
 	s.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-## The rocket flies to the right; stars go by, the old planet falls behind, the new one comes up ahead.
+## The ship flies to the right, each kind with its own picture; stars go by, the old planet falls behind, the new one comes up ahead.
 func _draw_scene() -> void:
 	var k := float(GT.ui_scale)
 	scene.draw_rect(Rect2(Vector2.ZERO, scene.size), Map.SPACE)
@@ -360,10 +361,14 @@ func _draw_scene() -> void:
 	if SpaceView.ready():
 		var bob := roundf(sin(_t * 1.3) * 2.0)
 		scene.draw_set_transform(Vector2(mid.x, mid.y + bob) * k, PI * 0.5, Vector2(k, k))   # nose to the right
-		var foot := Vector2(0, SpaceArt.ROCKET_H * 0.5)
+		var foot := Vector2(0, ShipView.middle(ship))
+		var pic: String = ShipView.ship_of(ship)[0]
 		if not there:
 			var f: Texture2D = SpaceView._tex["flame.up%d" % (int(_t * SpaceArt.FPS) % 4)]
 			var at: Vector2 = foot + Vector2(0, -8) - Vector2(SpaceView._made["flame.up0"].o)
-			scene.draw_texture(f, at)
-		scene.draw_texture(SpaceView._tex["rocket"], foot - Vector2(SpaceArt.ROCKET_O))
+			var part := Rect2(Vector2.ZERO, f.get_size())
+			if pic != "rocket":               # one engine: the middle one of the three flames
+				part = Rect2((f.get_width() - ShipView.ONE_FLAME) / 2, 0, ShipView.ONE_FLAME, f.get_height())
+			scene.draw_texture_rect_region(f, Rect2(at + part.position, part.size), part)
+		scene.draw_texture(SpaceView._tex[pic], foot - Vector2(SpaceView._made[pic].o))
 	scene.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
