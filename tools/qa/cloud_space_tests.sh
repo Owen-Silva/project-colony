@@ -10,8 +10,8 @@ for T in ${1//,/ }; do
 	COLONY_TEST_ONLY=$T capped t_$T.log 900 "$G" --headless --path . -s tests/run_tests.gd
 	echo "== $T: $(grep -aE '[0-9]+ passed' t_$T.log | tail -1)"
 	grep -aE "^FAIL" t_$T.log | cut -c1-200               # every name first: one test with many lines must not hide the others
-	grep -aE "SCRIPT ERROR|Parse Error|^  \[" t_$T.log | cut -c1-300 | awk '{ k = $1; if (k ~ /^\[/) { if (++n[k] > 6) next } print }' | head -60
-	grep -aE "^ORBITPLAY" t_$T.log | cut -c1-300          # the fingerprints of the game played whole: the same on every machine
+	grep -aE "SCRIPT ERROR|Parse Error|^  \[" t_$T.log | cut -c1-1400 | awk '{ k = $1; if (k ~ /^\[/) { if (++n[k] > 6) next } print }' | head -60
+	grep -aE "^ORBITPLAY" t_$T.log | cut -c1-900          # the fingerprints of the game played whole: the same on every machine
 	mkdir -p shots/tests && tail -c 200000 t_$T.log > shots/tests/$T.log
 	grep -aqE "[1-9][0-9]* passed, 0 failed" t_$T.log || bad=1
 	grep -aqE "SCRIPT ERROR|Parse Error" t_$T.log && bad=1

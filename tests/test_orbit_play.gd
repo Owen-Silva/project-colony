@@ -314,21 +314,30 @@ func test_orbit_play_whole(tt) -> void:
 	n.order(0, to, Commands.army_order(0, [down], "engage", post.x, post.y))
 	t.check(_u().orbit.marks.size() == 1, "the shot is on its way: %s" % [_u().orbit.marks])
 	_phase("ground fight", 10)
-	_order(0, Commands.orbit_task(0, [fid], Orbit.Task.STAND), "the fighter stops")
 	_wait("the guards are beaten", 6000, func(w): return Joined._men(w.bodies[to], 1).filter(func(i): return w.bodies[to].army.state[i] != Joined.AD.St.DOWNED).is_empty(), _field_say.bind(to))
 	var left: int = Joined._men(_u().bodies[to], 0).size()
 	t.check(left > 0, "%d of %d are left" % [left, MEN])
+	print("ORBITPLAY ships after the fight: %s; soldiers %d; rounds in the launcher %d" % [[fid, tid].map(func(id): return Orbit.health(_u().fleet.ship(id))), left,
+		_u().bodies[to].defences.turret_ammo(gun.x, gun.y)])
 	_phase("after the fight", 20)
 
 	# Up again, and home.
 	n.order(0, to, Commands.army_order(0, [down], "move", spot.x, spot.y))
 	var lift := Commands.orbit_lift(0, tid, 0)
-	if not _wait("they are back at the place", 3000, func(w): return w.orbit_why(0, lift.duplicate(true)) == ""):
+	var near := func(w) -> Array:                      # whom the ship can take
+		var r: Dictionary = w.bodies[to].drops.rows[0]
+		return Drops.pick(w.bodies[to], 0, int(r.x), int(r.y), 99)
+	var back := func(w) -> bool:                       # all who can walk are there (the knocked out lie where they fell)
+		var s = w.bodies[to]
+		return w.orbit_why(0, lift.duplicate(true)) == "" and Joined._men(s, 0).all(func(i): return s.army.state[i] == Joined.AD.St.DOWNED or near.call(w).has(i))
+	if not _wait("they are back at the place", 3000, back, _field_say.bind(to)):
 		t.check(false, "pickup: '%s'" % _u().orbit_why(0, lift.duplicate(true)))
 		return
-	left = Joined._men(_u().bodies[to], 0).size()      # a knocked out man may have died since
+	left = near.call(_u()).size()
+	var lie: int = Joined._men(_u().bodies[to], 0).size() - left
 	_order(0, lift, "pickup")
-	t.check(Flights.Manifest.soldiers_in(_u().fleet.ship(tid).load) == left and Joined._men(_u().bodies[to], 0).is_empty(), "all %d are aboard: %d" % [left, Flights.Manifest.soldiers_in(_u().fleet.ship(tid).load)])
+	t.check(Flights.Manifest.soldiers_in(_u().fleet.ship(tid).load) == left and Joined._men(_u().bodies[to], 0).size() <= lie, "all %d are aboard: %d; %d of %d stay" % [left,
+		Flights.Manifest.soldiers_in(_u().fleet.ship(tid).load), Joined._men(_u().bodies[to], 0).size(), lie])
 	_phase("picked up", 20)
 	n.order(0, 0, Commands.set_speed(0, 3))
 	_order(0, Commands.orbit_go(0, tid, 0), "the transport goes home")
@@ -340,7 +349,7 @@ func test_orbit_play_whole(tt) -> void:
 		var mid: Vector2i = Flights.Manifest.middle(pads.call(_u())[k])
 		n.order(0, 0, Commands.space_land(0, [fid, tid][k], mid.x, mid.y))
 	_phase("down")
-	_wait("both stand on their pads", 2000, func(w): return pads.call(w)[0].has("rk") and int(w.fleet.ship(tid).get("ph", -1)) == Ships.Ph.LOADING)
+	_wait("both stand on their pads", 2000, func(w): return pads.call(w).all(func(b): return b.has("rk")) and int(w.fleet.ship(tid).get("ph", Ships.Ph.LOADING)) == Ships.Ph.LOADING)     # empty at once when the store has room: then its row is gone
 	if not _ship(TRANSPORT).is_empty():
 		t.check(_u().home.player(0).colony.storage_free() > 100, "there is room in the store: %d" % _u().home.player(0).colony.storage_free())
 		n.order(0, 0, Commands.space_unload(0, g[2]))
