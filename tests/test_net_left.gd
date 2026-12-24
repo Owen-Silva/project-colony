@@ -83,7 +83,17 @@ func test_net_left_while_joining(t) -> void:
 	var bob = r.join(BOB, "Bob")
 	t.check(r.turns(10) and r.inside(bob), "Bob plays")
 	var sam = r.client(SAM, "Sam")
-	t.check(r.pump(func(): return String(r.row("Sam").get("state", "")) == "joining", 8000), "Sam is joining")
+	# (The world goes out in the turn after the welcome, within one tick of the host: here only its connections run.)
+	var t0 := Time.get_ticks_msec()
+	while String(r.row("Sam").get("state", "")) != "joining" and Time.get_ticks_msec() - t0 < 8000:
+		r.h._poll_host()
+		r.h._flush_all()
+		sam.tick(0.0)
+		OS.delay_usec(500)
+	t.check(String(r.row("Sam").get("state", "")) == "joining", "Sam is joining")
+	if r.row("Sam").is_empty():
+		r.stop()
+		return
 	t.check(_gone_under_a_send(r, sam), "the connection breaks under a message")
 	t.check(r.pump(func(): return r.row("Sam").is_empty(), 4000), "the host lets the connection go")
 	t.check(r.turns(30) and r.inside(bob), "Bob and the host play on")
@@ -99,11 +109,17 @@ func test_net_left_silence_once(t) -> void:
 		return
 	var sam = r.join(SAM, "Sam")
 	t.check(r.turns(10) and r.inside(sam), "Sam plays")
-	r.clients.erase(sam)   # (frozen: its socket stays open, nobody reads it)
 	var p: Dictionary = r.row("Sam")
+	t.check(r.pump(func(): return int(p.load_ms) == 0, 8000), "Sam's game has loaded the world (until then it may be silent)")
+	r.clients.erase(sam)   # (frozen: its socket stays open, nobody reads it)
+	r.wait(200)   # (what it sent before that is read)
 	p.seen = int(p.seen) - 10 * Session.KICK_AFTER_MS
 	r.pump(func(): return String(p.state) == "closing", 2000)
 	t.check(String(p.state) == "closing" and r.logged("silence timer") == 1, "let go for its silence: %s" % String(p.state))
+	if String(p.state) != "closing":
+		r.clients.append(sam)
+		r.stop()
+		return
 	p.closing_ms = int(p.closing_ms) - 2 * Session.KICK_AFTER_MS
 	p.seen = int(p.seen) - 10 * Session.KICK_AFTER_MS
 	t.check(r.pump(func(): return r.row("Sam").is_empty(), 2000), "the connection ends")
