@@ -30,6 +30,7 @@ const SHOW := ["glass", "concrete", "electronics", "alloy", "steel", "food", "br
 const RESERVES := {"planks": 200, "cut_stone": 80, "bricks": 80, "steel": 120, "concrete": 120, "glass": 60,
 	"electronics": 60, "alloy": 40, "coal": 200, "parts": 60, "iron": 60, "stone": 100, "logs": 200}
 
+const FOOD_GOODS := ["food", "wheat", "flour", "bread", "meat"]
 const R = Defs.Res
 
 var makers := {}                        # the town's own makers: resource -> [low mark, kind, most]
@@ -65,9 +66,10 @@ var hunger0 := 0
 var pantry0 := []
 var stuck := {}                         # order key -> first day seen waiting
 var stuck_said := {}
+var firm_was := {}                      # firm -> its units made since its day began, an hour ago
+var firm_made := {}                     # good -> units the companies made since the last report
 var hour_n := 0
 var road_wait := {}                     # building id -> game hour before which no road is tried again
-var unstaffed := 0
 
 
 func _initialize() -> void:
@@ -188,8 +190,6 @@ func _stand(kind: String, lv: int) -> void:
 	var id: int = c.place_checked(kind, p.x, p.y, lv) if p.x >= 0 else 0
 	if id > 0:
 		c.debug_complete(id)
-		if Levels.family(kind) == "power" and lv >= 6:
-			_no_crew(c.building(id))
 	say("RAISED %s new public %s L%d: %s" % [tag(), kind, lv, "stands" if id > 0 else "no free spot"])
 
 
@@ -315,8 +315,6 @@ func _up(b) -> bool:
 	if not b.has("up"):
 		add(refuse, "raise %s to L%d: command did nothing" % [b.kind, to])
 		return false
-	if to >= 6 and Levels.family(b.kind) == "power":
-		_no_crew(b)
 	add(did, "raise %s to L%d" % [b.kind, to])
 	return true
 
@@ -528,19 +526,7 @@ func _mine(r: int) -> bool:
 	return false
 
 
-## The - button of the building's window: nobody works there.
-func _no_crew(b) -> void:
-	var had := int(b.workers)
-	s._apply({"type": "cit_staff", "tick": int(s.tick), "id": int(b.id), "n": 0})
-	unstaffed += 1
-	if unstaffed <= 6:
-		say("CREW %s %s %d L%d had %d workers, set to 0, has %d" % [tag(), b.kind, int(b.id), Levels.lv(b), had, int(b.workers)])
-
-
 func _post() -> void:
-	for b in c.buildings:                # a worker at a power station of level 6 or 7 raises an error every time he thinks
-		if Levels.family(b.kind) == "power" and (Levels.lv(b) >= 6 or int(b.get("up", 0)) >= 6) and int(b.workers) > 0:
-			_no_crew(b)
 	var free := []
 	for aid in c.cit.crew_ids():
 		var a = c.agent(int(aid))
@@ -550,8 +536,6 @@ func _post() -> void:
 		if free.size() <= FREE_MIN:
 			return
 		if not b.done or not _public(b) or b.has("up") or int(b.workers) >= Levels.crew_max(b):
-			continue
-		if Levels.family(b.kind) == "power" and Levels.lv(b) >= 6:
 			continue
 		if not (Levels.family(b.kind) in ["farm", "works", "mine", "gather", "power"] or b.kind in ["school", "clinic"]):
 			continue
@@ -621,8 +605,21 @@ func _beds_free() -> int:
 	return int(e.households.beds) - int(e.households.pop_total())
 
 
+## What the food companies made in the last hour (prod_d starts again at 0 every firm day).
+func _firm_food() -> void:
+	for i in e.firms.n:
+		var out := String(DE.SECTORS[int(e.firms.kind[i])].out)
+		if not (out in FOOD_GOODS):
+			continue
+		var now := int(e.firms.prod_d[i])
+		var was := int(firm_was.get(i, 0))
+		firm_was[i] = now
+		add(firm_made, out, now - was if now >= was else now)
+
+
 func _hour() -> void:
 	hours += 1
+	_firm_food()
 	s.events.clear()
 	var short_nets := {}
 	for n in c.power.networks:
@@ -716,8 +713,34 @@ func _report() -> void:
 				pf[fk] = [0, 0]
 			pf[fk][0] += 1
 			pf[fk][1] += int(b.workers)
-	say("F %s town_farms(farms,crew)=%s town_made_meals_per_day=%d eaten_per_day=%d" % [tag(), _d(pf),
-		int(_meals(c.produced, produced0) / dd), pop * 5])
+	var co := {}                         # the companies' farms: level -> [farms, workers, farms without a worker]
+	var lie := {}                        # food and wheat not in the store yet: in the buildings, on the ground
+	for b in c.buildings:
+		if b.done and b.has("out"):
+			for g in FOOD_GOODS:
+				var r: int = Defs.RES_IDS.find(g)
+				if int(b.out[r]) > 0:
+					add(lie, g, int(b.out[r]))
+		if not b.done or _public(b) or Levels.family(b.kind) != "farm":
+			continue
+		var ck := "L%d" % Levels.lv(b)
+		if not co.has(ck):
+			co[ck] = [0, 0, 0]
+		co[ck][0] += 1
+		co[ck][1] += int(b.workers)
+		co[ck][2] += 1 if int(b.workers) == 0 else 0
+	var ground := {}
+	var made := {}                       # the town's own harvests and kitchens, a day
+	var firms := {}                      # the companies' (market units: 3 are one meal unit of the store), a day
+	for g in FOOD_GOODS:
+		var r: int = Defs.RES_IDS.find(g)
+		if c.ground.count_res(r) > 0:
+			ground[g] = c.ground.count_res(r)
+		made[g] = int((int(c.produced[r]) - int(produced0[r])) / dd)
+		firms[g] = int(int(firm_made.get(g, 0)) / dd)
+	firm_made.clear()
+	say("F %s town_farms(farms,crew)=%s town_made_meals_per_day=%d eaten_per_day=%d company_farms(farms,workers,empty)=%s town_makes=%s companies_make=%s eaten_units=%d in_buildings=%s on_ground=%s" % [tag(), _d(pf),
+		int(_meals(c.produced, produced0) / dd), pop * 5, _d(co), _d(made), _d(firms), ep * 3, _d(lie), _d(ground)])
 	var free := 0                       # town crew without work
 	for aid in c.cit.crew_ids():
 		var a2 = c.agent(int(aid))
