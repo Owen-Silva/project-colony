@@ -401,6 +401,10 @@ func scene_test_econ_ui_stands_above_the_menu_bar(t) -> void:
 					s.panel.get_global_rect(), s.center.get_global_rect(), n3._why(s.panel, 1)])
 				t.check((pg.short == 0) == (vp.x == 1366.0), "%s: %d art px short" % [tag, pg.short])
 				t.check(pg.over() == 0 or s.stack_scroll.get_v_scroll_bar().visible, "%s: %d art px too tall and no way to scroll" % [tag, pg.over()])
+				for ch in pg.find_children("*", "Control", true, false):    # a chart that gave up height keeps its two numbers apart
+					if is_instance_of(ch, EconChart) and ch.is_visible_in_tree() and ch._hi.visible:
+						var two: float = ch._hi.get_combined_minimum_size().y + ch._lo.get_combined_minimum_size().y + 4.0 * GameTheme.ui_scale
+						t.check(ch.art_size.y * GameTheme.ui_scale >= two, "%s: %s is %d art px high, its two numbers need %.0f px" % [tag, ch.name, ch.art_size.y, two])
 		GameTheme.ui_scale = old
 		pair[0].free()
 

@@ -23,7 +23,7 @@ const IDX_H := 40
 const LIST_H := 175
 const ROW_H := 14
 const CHART_H := 36
-const CHART_LEAST := 20
+const CHART_LEAST := 26            # its two price labels stand one above the other
 const SHARE_STEP := 100
 const PAYOUT_DEFAULT := 4000
 const JOBS_DEFAULT := 20
@@ -177,9 +177,10 @@ func phone_tables() -> Array:
 func short_lists() -> Array:
 	return [[list, LIST_W, LIST_H - (TABS_H if tab_row.visible else 0)], [abroad_list, LIST_W, LIST_H - TABS_H], [money_list, LIST_W, LIST_H - TABS_H]]
 
-## The lists first; a company card that is still too tall gives up chart height.
+## The lists first; then the company card closes up its rows, and one that is still too tall gives up chart height.
 func fit_short() -> void:
 	super()
+	GameTheme.set_sep(d_chart.get_parent(), 1 if short > 0 else 2)
 	d_chart.art_size = Vector2i(INNER_W, CHART_H)
 	d_chart.art_size = Vector2i(INNER_W, maxi(CHART_H - over(), CHART_LEAST))
 
