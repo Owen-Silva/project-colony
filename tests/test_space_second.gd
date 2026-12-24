@@ -182,6 +182,28 @@ func test_second_carried_goods_are_saved(t) -> void:
 	d.from_save({"day": 3, "rows": {"0": [[3, 2] + Defs.zeros() + Defs.zeros() + [0]]}})
 	t.check(d.rows(0).size() == 1 and not d.to_save().has("out"), "a diary from before this rule is read as it was")
 
+## His town on a planet is gone and he founds a new one: the days of the old town are not the new one's.
+func test_second_the_diary_forgets_a_town_that_is_gone(t) -> void:
+	var g := Z._away(true)
+	var s = g[0].bodies[g[1]]
+	var c = s.players[0].colony
+	var d = Books.Diary.new()
+	s.day_time = 0
+	d.note(s)
+	c.deposit_goods(WOOD, 5)
+	d.note(s)
+	s.day += 1
+	d.note(s)
+	t.check(d.rows(0).size() == 2, "setup: two sunrises of the old town: %d" % d.rows(0).size())
+	s.players[0].colony = null
+	s.day += 1
+	d.note(s)
+	t.check(d.rows(0).is_empty() and not d.to_save().has("out"), "no town, no rows: %d" % d.rows(0).size())
+	s.players[0].colony = c
+	s.day += 1
+	d.note(s)
+	t.check(d.rows(0).size() == 1, "the next town starts its own: %d" % d.rows(0).size())
+
 # --- 4: the number of a save ------------------------------------------------------------------------------------------------------
 
 func _numbered(t, u, what: String) -> void:
