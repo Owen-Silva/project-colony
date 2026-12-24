@@ -1169,6 +1169,22 @@ func outpost_cost() -> Array:
 	out[R.STONE] = 0
 	return out
 
+## Once an hour while no place for a quarry is left near home: an outpost site begun in stone pays the stone still missing
+## in logs too, by the same rule as outpost_cost. What lies there or is on its way stays paid in stone.
+func _sites_in_logs() -> void:
+	for b in buildings:
+		if b.done or b.kind != Outp.KIND:
+			continue
+		var cost: Array = Defs.cost_of(b)
+		var miss: int = int(cost[R.STONE]) - int(b.delivered[R.STONE]) - int(b.incoming[R.STONE])
+		if miss <= 0 or _town_held(R.STONE) >= miss:
+			continue
+		cost = cost.duplicate()
+		cost[R.STONE] = int(cost[R.STONE]) - miss
+		cost[R.LOGS] = int(cost[R.LOGS]) + LOGS_PER_STONE * miss
+		b.cost = cost
+		_event("Outpost: no rock left near home, so logs replace the %d stone still missing." % miss)
+
 ## Why that price is not the usual one ("" = it is).
 func outpost_cost_why() -> String:
 	var n := int(Defs.bdef(Outp.KIND).cost[R.STONE])
@@ -3244,7 +3260,11 @@ func _tick_rock() -> void:
 				_check_exhausted(b)
 				if int(b.workers) > 0:
 					set_workers(int(b.id), 0)
-	if sandbox or sec % 25 != pid % 25 or rock.has("look"):
+	if sandbox or sec % 25 != pid % 25:
+		return
+	if rock.has("none"):
+		_sites_in_logs()
+	if rock.has("look"):
 		return
 	var daily := tick / 750 % 24 == pid % 24
 	if daily:
