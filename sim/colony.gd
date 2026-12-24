@@ -4561,7 +4561,8 @@ func econ_build_want(r: int) -> int:
 	return int(cit_host.build_want(r)) if cit_host != null else 0
 
 ## space-plants: what the town's own electronics plant, alloy foundry and launch pad need from the market, per resource;
-## empty when none stands or is being built (every other world). Glass and concrete only companies make, and steel and
+## empty when none stands or is being built and no level up takes bricks, concrete or glass (every other world: those
+## come from _ups_want). Glass and concrete are a company's business first, and steel and
 ## parts may run out, so without this nobody ever asked for them. It is: what the open public sites still wait for, the
 ## rest of the rocket being built, and PLANT_CRAFTS bundles of goods for each plant that has not made enough for one pad
 ## and one rocket yet (a plant the player sent everyone away from asks for nothing). Of what the plants make the town
@@ -4572,7 +4573,7 @@ func econ_works_want() -> PackedInt64Array:
 	var out := PackedInt64Array()
 	var made := {}                                   # good a town plant here makes -> how much to keep
 	var works := false
-	var makers: Array = []                           # the town's own glassworks and cement works, done
+	var makers: Array = []                           # the town's own glassworks, cement works and kiln, done
 	for b in buildings:
 		if int(b.get("own", 0)) != 0 or b.has("eo"):
 			continue
@@ -4581,9 +4582,12 @@ func econ_works_want() -> PackedInt64Array:
 			made[int(def(b.kind).craft.out)] = 0
 		elif b.kind == Pad.KIND:
 			works = true
-	if not works:
+	var ups := _ups_want()
+	if not works and ups.is_empty():
 		return out
 	out.resize(Defs.RES_COUNT)
+	for r in ups:
+		out[r] = int(ups[r])
 	for k: String in [Pad.KIND] + Defs.TOWN_PLANTS:
 		var kc: Array = def(k).cost
 		for r in made:
@@ -4611,14 +4615,30 @@ func econ_works_want() -> PackedInt64Array:
 				out[int(row[0])] += int(row[1]) * PLANT_CRAFTS
 	for r in made:
 		out[r] = maxi(out[r], int(made[r]))
-	for b in makers:                                 # last: they work for all the glass and concrete asked for above
+	for b in makers:                                 # last: they work for all the glass, concrete and bricks asked for above
 		var mc: Dictionary = def(b.kind).craft
 		if econ_stock(int(mc.out)) < int(out[int(mc.out)]) and not _sent_home(b):
 			for row in mc["ins"]:
 				out[int(row[0])] += int(row[1]) * PLANT_CRAFTS
 	return out
 
-## Every economy hour, after the state's purchases came in: since when the town asks for glass or concrete and got none.
+## Lane space-kiln: what the town's own open level ups still take of the goods TOWN_MAKERS make (good -> pieces). Level 3
+## takes bricks, 4 concrete, 5 glass; no other need of the town names those goods, so nobody heard of it.
+func _ups_want() -> Dictionary:
+	var out := {}
+	for id in _upg:
+		var b = building(int(id))
+		if b == null or not b.has("up") or int(b.get("own", 0)) != 0 or b.has("eo") or _skip_unreachable(b):
+			continue
+		var step: Array = Levels.step_cost(String(b.kind), int(b.up))
+		for kind: String in Defs.TOWN_MAKERS:
+			var r := int(Defs.BUILDINGS_LEVELS[kind].craft.out)
+			var left: int = (int(step[r]) if r < step.size() else 0) - int(b.up_dl[r])
+			if left > 0:
+				out[r] = int(out.get(r, 0)) + left
+	return out
+
+## Every economy hour, after the state's purchases came in: since when the town asks for glass, concrete or bricks and got none.
 ## Any of it reaching the store, or the need ending, starts the day again.
 func econ_works_asked(want: PackedInt64Array) -> void:
 	for kind: String in Defs.TOWN_MAKERS:
@@ -4637,7 +4657,7 @@ func econ_works_asked(want: PackedInt64Array) -> void:
 			_event("Nobody sells the town any %s. It may build its own %s now." % [
 				String(Defs.RES_NAMES[r]).to_lower(), String(Defs.BUILDINGS_LEVELS[kind].name).to_lower()])
 
-## Why the town may not build its own glassworks or cement works now ("" = it may, and for every other kind).
+## Why the town may not build its own glassworks, cement works or kiln now ("" = it may, and for every other kind).
 func works_refused(kind: String) -> String:
 	if not Defs.TOWN_MAKERS.has(kind):
 		return ""

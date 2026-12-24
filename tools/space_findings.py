@@ -109,6 +109,12 @@ OLD = [
     ("h1 hold", "an open site holds half the crew whatever it waits for", "sim/citizens/host_colony.gd", "if _public_site_work() else 0", "if _public_site_open() else 0", "test_space_hold", "test_crew_works_while_a_site_waits_for_glass"),
     ("h1 store", "goods in the store hold nobody for the site", "sim/citizens/host_colony.gd", "avail_up(b, r) if up else avail_for(b, r)) > 0:", "0) > 0:", "test_space_hold", "test_crew_works_while_a_site_waits_for_glass"),
     ("h1 build", "nobody is held to build a site that has it all", "sim/citizens/host_colony.gd", "\treturn not waits", "\treturn false", "test_space_hold", "test_a_site_hands_can_serve_still_holds_half"),
+    # bricks: the town's own kiln, by the same rule (lane space-kiln)
+    ("b1 row", "no kiln for a town that asked for a day", "sim/defs.gd", '"glassworks", "cement_works", "kiln"]\n## Of those', '"glassworks", "cement_works"]\n## Of those', "test_space_works", "test_space_works_after_a_day"),
+    ("b1 menu", "the kiln is not in the build menu", "sim/defs.gd", '"glassworks", "cement_works", "kiln"]\n## Of those', '"glassworks", "cement_works"]\n## Of those', "test_space_works", "scene_test_space_works_menu"),
+    ("b1 first", "the town may build one from the start", "sim/defs.gd", 'const TOWN_MAKERS := ["glassworks", "cement_works", "kiln"]', 'const TOWN_MAKERS := ["glassworks", "cement_works"]', "test_space_plants", "test_space_plants_real_cost"),
+    ("b1 ups", "a level up asks nobody for its bricks", "sim/colony.gd", "\tvar ups := _ups_want()", "\tvar ups := {}", "test_space_works", "test_space_works_a_level_up_asks"),
+    ("b1 brought", "bricks already brought are asked for again", "sim/colony.gd", "if r < step.size() else 0) - int(b.up_dl[r])", "if r < step.size() else 0)", "test_space_works", "test_space_works_a_level_up_asks"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]

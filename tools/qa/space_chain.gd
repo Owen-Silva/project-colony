@@ -381,7 +381,7 @@ class ChainPlayer extends S3.S3Player:
 			e.ledger.bal(DE.ACC_GOV), e.ledger.bal(DE.ACC_HH + DE.Cls.OWN), e.entry.born, all, rows.strip_edges(), px.strip_edges()])
 		rows = ""
 		for b in pubs:
-			if b.done and b.kind in ["quarry", "mine", "glassworks", "cement_works"]:
+			if b.done and b.kind in ["quarry", "mine", "glassworks", "cement_works", "kiln"]:
 				rows += " %s%d:%d/%d(%s)" % [b.kind, int(b.id), int(b.workers), Levels.crew_max(b), c.cit_host.pub_staff_why(int(b.id)).left(48)]
 		say("Q seed=%d %s free=%d keep=%d posted=%d stone=%d%s" % [seed_v, clock4(s.tick), _free4().size(), c.cit_host.staff_keep(),
 			posted, _have(R.STONE), rows])
