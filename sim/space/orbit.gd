@@ -549,7 +549,7 @@ static func blocked(u, r: Dictionary) -> bool:
 		return false
 	for o: Dictionary in u.orbit.rows:
 		if int(o.body) == int(r.to) and int(o.foe) == int(r.pid) and int(o.end) == 0 and _live(o) and _has_ship(u, o) \
-				and may_fight(u, int(o.by), int(r.pid)):
+				and may_hurt(u, int(o.body), int(o.by), int(r.pid)):
 			return true
 	return false
 
@@ -561,8 +561,12 @@ static func may_fight(u, a: int, b: int) -> bool:
 static func may_hurt(u, id: int, a: int, b: int) -> bool:
 	return may_fight(u, a, b) and not _new_there(u, id, b)
 
+## A planet that sleeps is not woken for it: its row says whose town was still new, and its clock, which this time goes by,
+## stands still until it wakes (rest.gd put_to_sleep).
 static func _new_there(u, id: int, b: int) -> bool:
 	var s = u.bodies.get(id)
+	if s == null and u.asleep(id):
+		return b in u.naps[id]["new"]
 	return s != null and id != u.HOME and s.relations.protected(b, s.tick) and u.population(b, id) >= 0
 
 # --- Orders (lanes O1, O3, O4) -----------------------------------------------------------------------------------------
