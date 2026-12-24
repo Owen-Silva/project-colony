@@ -47,7 +47,8 @@ const LOG_MAX := 2000000                # bytes of own lines
 const LATE_WAIT := 30 * MIN             # no part this long after Logistics: the late player takes over anyway
 const RETRY := 5 * MIN                  # a kind with no free place is looked at again this much later
 const TIGHT := 6 * MIN                  # a good this long under its low mark: one more place that makes it
-const SITES_MAX := 2                    # public sites open at once (poles not counted)
+const SITES_MAX := 2                    # public sites open at once (no poles, and see _busy4)
+const WORKS_GOODS := [R.BRICKS, R.CONCRETE, R.GLASS, R.ELECTRONICS, R.ALLOY]
 const ROOM_MIN := 150                   # another storage under this much free room
 const ALIVE := 3 * DAY
 const UNTIL := {"charter": "charter", "pad": "pad", "launch": "launch", "town": "alive"}
@@ -740,6 +741,26 @@ class ChainPlayer extends S3.S3Player:
 			n += int(not b.done and b.kind != "power_pole" and (kind == "" or b.kind == kind))
 		return n
 
+	## Public sites that hold a place under SITES_MAX: not those that wait only for goods of the town's works while the
+	## store has none. No crew can help such a site, and the kiln or cement works that would is itself a new site.
+	func _busy4() -> int:
+		var n := 0
+		for b in pubs:
+			if b.done or b.kind == "power_pole":
+				continue
+			var cost: Array = Defs.cost_of(b)
+			var waits := false
+			var busy := false
+			for r in Defs.RES_COUNT:
+				if int(b.delivered[r]) >= int(cost[r]):
+					continue
+				if r in WORKS_GOODS and int(b.incoming[r]) == 0 and _have(r) == 0:
+					waits = true
+				else:
+					busy = true
+			n += int(busy or not waits)
+		return n
+
 	func _build4() -> void:
 		var c = s.colony
 		wish_now = ""
@@ -748,7 +769,7 @@ class ChainPlayer extends S3.S3Player:
 			if _put4("warehouse") == "" or _put4("storage") == "":
 				return
 			wish_now = "storage"
-		if _open4() >= SITES_MAX:
+		if _busy4() >= SITES_MAX:
 			wish_now += " sites open"
 			return
 		if c.housing_capacity() - int(c.population()) < 3 and _open4("house") == 0 and _put4("house") == "":
@@ -781,6 +802,8 @@ class ChainPlayer extends S3.S3Player:
 		for r in MARKS:
 			if tight_at.has(r) and int(s.tick) - int(tight_at[r]) > TIGHT:
 				var maker: String = MARKS[r][2]
+				if Defs.is_town_plant(maker) and _open4(maker) > 0:      # the first one still waits: a second would too
+					continue
 				if _count4(maker) < int(MARKS[r][3]) and _put4(maker) == "":
 					tight_at.clear()
 					return
