@@ -36,6 +36,7 @@ func _run() -> void:
 	qa = QaLib.new(self, out)
 	qa.main = main
 	await qa.set_window(size)
+	Input.warp_mouse(Vector2(size) - Vector2(4, 4))   # no card about a passer-by over the farm's window
 	await qa.wait(4.0)
 	var s = main.sim
 	var c = s.colony
