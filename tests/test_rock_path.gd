@@ -436,7 +436,7 @@ func test_rock_home_one_search_more_and_only_for_the_towns_quarry(t) -> void:
 			t.check(n <= 2, "citizens %s: at most one search more (%d)" % [cit, n])
 			if not a.task.is_empty():
 				went += 1
-				t.check(n == 2 and c._paths_left == c.PATHS_PER_TICK - 2, "citizens %s: two searches, both paid (%d, %d left)" % [cit, n, c._paths_left])
+				t.check(n == 2 and c._paths_left == c.PATHS_PER_TICK - 1, "citizens %s: two searches, only the walk is paid (%d, %d left)" % [cit, n, c._paths_left])
 		t.check(went > 0, "citizens %s: somebody sets out (%d)" % [cit, went])
 		c._release(a)
 		if cit:

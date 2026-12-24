@@ -3251,8 +3251,8 @@ func _rock_home(a: Dictionary, path: Array) -> bool:
 		return true
 	return _way_home(_agent_tile(a) if path.is_empty() else Defs.key_tile(int(path[0])))   # (paths are kept goal first)
 
-## One search from tile `at` to the store a hauler would pick now for stone lying there (Hauling.start_haul, _go), paid from
-## the tick's searches. True without a store, or when a crew boat carries this haul.
+## One search from tile `at` to the store a hauler would pick now for stone lying there (Hauling.start_haul, _go).
+## True without a store, or when a crew boat carries this haul. Reads only.
 func _way_home(at: Vector2i) -> bool:
 	var ops := op_count() > 0
 	var b = building(claim_op_at(at)) if ops else null
@@ -3264,7 +3264,7 @@ func _way_home(at: Vector2i) -> bool:
 	if b == null or (ops and CrewSail.isle_of_b(self, b) != CrewSail._isle_at(self, at)):
 		return true
 	var fw := _far_weight(at, center(b)) if ops else 1
-	_paths_left -= fw                        # may go below 0: the tick's other walks wait for the next one
+	# Not taken from _paths_left: that would delay other walks in towns where nothing is refused. At most one per paid walk.
 	return Pathfind.find(world, at, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw) != null
 
 # --- coal-way: goods that run out near home -------------------------------------------------------------------------
