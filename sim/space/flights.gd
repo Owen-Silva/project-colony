@@ -522,6 +522,8 @@ static func _arrive(u, r: Dictionary) -> void:
 		why = Manifest.land_ship(u.fleet, int(r.id), s, u.tick, {"name": q.name, "civ": q.civ, "color": q.color}, to, sure)
 	if why != "":
 		r.at = []
+		if r.has("down"):
+			Ships.back_up(r)
 		tell(u, pid, -1, why + " Pick another place for your ship.")
 		return
 	if full:                             # the hero is down; the ship stays up there, a place he picked stays picked
@@ -533,6 +535,7 @@ static func _arrive(u, r: Dictionary) -> void:
 		_stands(u, pid, to)
 	u.fleet.turn_round(int(r.id), u.tick)
 	r.erase("exit")                      # it is down: nobody shoots at it any more
+	r.erase("down")
 	r.at = [at.x, at.y]
 	if pad > 0:
 		var b = s.player(pid).colony.building(pad)
@@ -625,12 +628,13 @@ static func _under_fire(u, r: Dictionary, body: int) -> bool:
 	return int(r.ph) != Ships.Ph.WAY and u.orbit.blocked(u,
 		{"id": int(r.id), "pid": int(r.pid), "kind": int(r.kind), "to": body, "ph": Ships.Ph.WAY, "t1": u.tick})
 
-## His ships in orbit over planet `to` and on their way up to it: his platforms, or all the others.
+## His ships in orbit over planet `to`, on their way up to it, and coming down (they may go back up): his platforms, or
+## all the others.
 static func _ups(u, pid: int, to: int, platform: bool) -> int:
 	var n := 0
 	for r: Dictionary in u.fleet.rows:
 		if int(r.pid) == pid and int(r.to) == to and (int(r.kind) == Ships.Kind.PLATFORM) == platform \
-				and (int(r.ph) == Ships.Ph.ORBIT or (int(r.ph) == Ships.Ph.WAY and r.has("stay"))):
+				and (int(r.ph) == Ships.Ph.ORBIT or (int(r.ph) == Ships.Ph.WAY and (r.has("stay") or r.has("down")))):
 			n += 1
 	return n
 

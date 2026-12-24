@@ -8,6 +8,7 @@ const Commands = preload("res://sim/commands.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Pad = preload("res://sim/space/pad.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
 const PadPanel = preload("res://ui/pad_panel.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const R = preload("res://tests/test_space_rest.gd")
@@ -384,6 +385,69 @@ func test_craft_over_a_sleeping_town(t) -> void:
 	t.check(int(r.t1) == u.tick, "down at once, by the Universe's clock")
 	R._steps(u, 5)
 	t.check(u.bodies.has(to) and u.where(0) == to and F._here(u, 0) == [to], "awake for the landing, and he stands there: %s" % [r])
+
+# --- A place picked and taken back -----------------------------------------------------------------------------------
+
+## The ship is up there with all aboard, `n` ticks on still: "" or what is wrong.
+static func _still_up(u, id: int, to: int, n: int) -> String:
+	R._steps(u, n)
+	var r: Dictionary = u.fleet.ship(id)
+	return "" if int(r.ph) == Ships.Ph.ORBIT and int(r.to) == to and r.at == [] and r.load.has("hero") and u.where(0) == -1 else str(r)
+
+func test_craft_a_place_taken_back(t) -> void:
+	for saved in [false, true]:
+		for away in [false, true]:
+			var g := _game()
+			var u = g[0]
+			var to: int = g[2] if away else u.HOME
+			var n := "%s, %s" % ["another planet" if away else "home", "saved in between" if saved else "same turn"]
+			F._do(u, Commands.space_load(0, g[1], HERO))
+			_order_up(u, g[1], to)
+			R._steps(u, int(u.fleet.ship(1).t1) - u.tick + 2)
+			t.check(int(u.fleet.ship(1).ph) == Ships.Ph.ORBIT, "%s: up there" % n)
+			var at: Vector2i = u.good_spots(to, 0).back()
+			F._do(u, Commands.space_land(0, 1, at.x, at.y))
+			t.check(int(u.fleet.ship(1).ph) == Ships.Ph.WAY and u.fleet.ship(1).at == [at.x, at.y], "%s: told to come down" % n)
+			if saved:
+				var back := R._reload(u)
+				t.check(back[0] == "" and F._hash(back[1]) == F._hash(u), "%s: the save keeps it '%s'" % [n, back[0]])
+				u = back[1]
+			F._do(u, Commands.space_land(0, 1, -1, -1))
+			t.check(_still_up(u, 1, to, 700) == "", "%s: it stays in orbit: %s" % [n, u.fleet.ship(1)])
+			t.check(Ships.ORBIT_KEYS.all(func(k): return not u.fleet.ship(1).has(k)), "%s: nothing is left of it: %s" % [n, u.fleet.ship(1)])
+			F._do(u, Commands.space_land(0, 1, at.x, at.y))
+			R._steps(u, 3)
+			t.check(u.where(0) == to and not u.fleet.ship(1).has("down"), "%s: down when he says so" % n)
+
+## It can wait long over a shut planet with a place picked: taken back there, it does not come down when the way is free.
+func test_craft_a_place_taken_back_while_it_waits(t) -> void:
+	var g := _game()
+	var u = g[0]
+	_order_up(u, g[1], u.HOME)
+	R._steps(u, int(u.fleet.ship(1).t1) - u.tick + 2)
+	u.orbit = Shut.new()
+	var at := _home_spot(u)
+	F._do(u, Commands.space_land(0, 1, at.x, at.y))
+	R._steps(u, 50)
+	t.check(u.fleet.phase(u.fleet.ship(1), u.tick) == Ships.Ph.WAITING, "it waits for the way down")
+	for i in 7:
+		_over(u, 0, u.HOME)
+	_full(u, 0)
+	t.check(_go(u, Rig._pad(u.home).id, 0) == Flights.E_MOST_SHIPS % 8, "its place up there is kept for it")
+	F._do(u, Commands.space_land(0, 1, -1, -1))
+	u.orbit = Orbit.new()
+	t.check(_still_up(u, 1, u.HOME, 200) == "", "taken back: up there it stays: %s" % [u.fleet.ship(1)])
+
+func test_craft_a_place_that_is_gone(t) -> void:
+	var g := _game()
+	var u = g[0]
+	_order_up(u, g[1], u.HOME)
+	R._steps(u, int(u.fleet.ship(1).t1) - u.tick + 2)
+	var at := _home_spot(u)
+	F._do(u, Commands.space_land(0, 1, at.x, at.y))
+	u.fleet.ship(1).at = [0, 0]                # what was picked is no place any more
+	t.check(Manifest.put_error(u.home, 0, HERO, Vector2i.ZERO) != "", "nobody can land in the corner")
+	t.check(_still_up(u, 1, u.HOME, 200) == "", "back in orbit, and it stays there: %s" % [u.fleet.ship(1)])
 
 # --- Down ------------------------------------------------------------------------------------------------------------
 
