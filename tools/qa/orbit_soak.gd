@@ -24,6 +24,7 @@ const NetTest = preload("res://tests/test_space_net.gd")
 
 const FRIENDS := 5
 const LEAST := {"go": 40, "attack": 20, "block": 5, "stand": 5, "run": 5, "drop": 8, "fire": 10, "lift": 2}     # that much must have happened
+const MUST := {"fights": 6, "hits": 50, "falls": 1, "marks": 1, "landed": 1, "joins": 3, "loads": 10}       # and that must have been seen
 
 var rng := RandomNumberGenerator.new()
 var n                              # NetTest.Net
@@ -135,6 +136,11 @@ func _main() -> bool:
 	for k in LEAST:
 		if ticks >= 60000 and int(did.get(k, 0)) < LEAST[k]:
 			_bad("too little of '%s' happened: %d" % [k, int(did.get(k, 0))])
+	for k in MUST:
+		if ticks >= 60000 and int(seen[k]) < MUST[k]:
+			_bad("too few %s: %d" % [k, int(seen[k])])
+	if ticks >= 60000 and lost < 3:
+		_bad("only %d ships were lost" % lost)
 	return _end(t0)
 
 func _end(t0: int) -> bool:
@@ -183,6 +189,9 @@ func _orders(gone: int) -> void:
 		var what := ""
 		var spot := _spot(u, int(r.to), pid)
 		var dice := rng.randi() % 100
+		var busy: bool = u.orbit.rows.any(func(q): return int(q.by) == pid and int(q.body) == int(r.to) and int(q.warn) > 0)
+		if busy and dice < 66 and rng.randi() % 60 > 0:
+			dice = 66 + rng.randi() % 34                         # his attack is announced or on: he sees it through
 		if dice < 22:
 			what = "go"
 			cmd = Commands.orbit_go(0, int(r.id), places[rng.randi() % 4])
