@@ -866,7 +866,7 @@ func _build_title(col: Control) -> void:
 	title.theme_type_variation = &"PanelTitle"
 	GameTheme.set_font(title, 2)
 	top.add_child(title)
-	var sub := _label(top, "Civilizations you have met send caravans to swap goods. You set the rules.", DIM)
+	var sub := _label(top, "Civilizations you have met trade by land, ship or plane. You set the rules.", DIM)
 	sub.size_flags_vertical = Control.SIZE_SHRINK_END
 	_sub = sub
 	_title_gap = Control.new()
