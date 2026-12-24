@@ -29,6 +29,7 @@ const OrderTable = preload("res://sim/space/order_table.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Landing = preload("res://sim/space/landing.gd")
 const Rest = preload("res://sim/space/rest.gd")
+const Orbit = preload("res://sim/space/orbit.gd")
 const PlanetRules = preload("res://sim/space/planet_rules.gd")
 const Commands = preload("res://sim/commands.gd")
 const Look = preload("res://sim/look.gd")
@@ -37,8 +38,9 @@ const HOME := 0
 const STARTS := 5           # round a planet: from each good_spots() looks for one place
 const HOME_ONLY := ["pause", "speed"]
 const EVERYWHERE := ["player_online", "player_offline", "player_names", "difficulty", "pvp", "towns_home"]   # each awake planet takes these
-const PAD_ORDERS := ["space_load", "space_unload", "space_launch"]   # those of them that need their planet awake
-const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name"]   # not one planet's: flights.gd
+const PAD_ORDERS := ["space_load", "space_unload", "space_launch", "orbit_go"]   # those of them that need their planet awake
+const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name",   # not one planet's: flights.gd
+	"orbit_go", "orbit_task", "orbit_drop", "orbit_fire", "orbit_lift"]                      # orbit.gd
 const AWAY_PER_PLAYER := 1   # awake towns away from home one player may have
 const AWAY_PER_WORLD := 4    # and the whole game
 
@@ -46,6 +48,7 @@ var home                 # body 0's Sim; bodies[HOME] is the same object
 var bodies := {}         # body id -> Sim
 var ids: Array = [HOME]  # the body ids, rising: every walk over the bodies uses this order
 var fleet = Ships.new()  # every ship of the game (sim/space/ship.gd); its ticks are this object's, never a planet's
+var orbit := Orbit.new() # the fights over the planets, the soldiers and shots on their way down (sim/space/orbit.gd)
 var away := {}           # pid -> [planet id, or minus the ship's id; online 1/0]: only players whose hero is not at home
 var naps := {}           # planet id -> a planet asleep (sim/space/rest.gd): its text, its books, the orders waiting for it
 var awake_rows := {}     # planet id -> beside a planet awake: how long it stays so, its last sunrises (rest.gd)
@@ -80,7 +83,7 @@ func has_away() -> bool:
 
 ## Something of this game is not in any planet's own state: a hero away, a ship.
 func has_state() -> bool:
-	return not away.is_empty() or not fleet.rows.is_empty() or fleet.next_id > 1 or not naps.is_empty()
+	return not away.is_empty() or not fleet.rows.is_empty() or fleet.next_id > 1 or not naps.is_empty() or not orbit.is_empty()
 
 func has_space() -> bool:
 	return ids.size() > 1 or has_state()
@@ -379,6 +382,7 @@ func _step() -> void:
 	_bring_back()
 	Rest.tick(self)
 	Flights.fly(self)
+	Orbit.tick(self)
 	if not left.is_empty():
 		Flights.remind(self)
 	_share_research()
@@ -414,9 +418,17 @@ func _run_orders() -> void:
 	var due := _orders
 	_orders = []
 	for cmd: Dictionary in due:
-		if not (String(cmd.type) in PAD_ORDERS and _held(cmd)):
+		if _from_pad(cmd) and _held(cmd):
+			continue
+		if String(cmd.type).begins_with("orbit_"):
+			Orbit.order(self, cmd)
+		else:
 			Flights.order(self, cmd)
 	_sync_afar()
+
+## Does this ship order need the planet awake it was given on? A ship that is up already flies on without it.
+static func _from_pad(cmd: Dictionary) -> bool:
+	return String(cmd.type) in PAD_ORDERS and (String(cmd.type) != "orbit_go" or cmd.has("pad"))
 
 ## Home has moved: the other planets take over its pause and speed, its new players and who is where.
 func _settle() -> void:
@@ -533,6 +545,7 @@ func _from_away(cmd: Dictionary, id: int) -> void:
 ##   naps, beside, news   the planets asleep and what is kept beside those awake (rest.gd), optional
 ##   orders  ship orders that run on the next tick, optional (also before the game has left home: the first one of all)
 ##   left    [[pid, 0 or a tick], ...] by pid: who is told, back in the game, that his order came to nothing, optional
+##   orbit   Orbit.to_dict(), optional
 func to_dict(lend := false) -> Dictionary:
 	var d: Dictionary = home.to_dict(lend)
 	if not has_space() and _orders.is_empty():
@@ -552,6 +565,8 @@ func to_dict(lend := false) -> Dictionary:
 		sp["orders"] = _orders.duplicate(true)
 	if not left.is_empty():
 		sp["left"] = _left_rows()
+	if not orbit.is_empty():
+		sp["orbit"] = orbit.to_dict()
 	d["space"] = sp
 	return d
 
@@ -566,7 +581,11 @@ func _away_rows() -> Array:
 ## What no planet's own hash covers, for net/lockstep.gd (its slice "w:space", only while has_state()).
 func canonical() -> Array:
 	var out := [_away_rows(), fleet.canonical(), Rest.texts(_orders), Rest.canonical(self)]
-	return out if left.is_empty() else out + [_left_rows()]
+	if not left.is_empty():
+		out.append(_left_rows())
+	if not orbit.is_empty():
+		out.append(["orbit", orbit.canonical()])   # by name: never the same list as _left_rows()
+	return out
 
 func _left_rows() -> Array:
 	var pids: Array = left.keys()
@@ -609,6 +628,7 @@ func _load_reset() -> void:
 	ids = [HOME]
 	away = {}
 	fleet = Ships.new()
+	orbit = Orbit.new()
 	_known = {}
 	_known_of = PackedInt64Array()
 	_afar_of = PackedInt64Array()
@@ -626,6 +646,7 @@ func _load_space(sp: Dictionary) -> void:
 	for e: Array in sp.get("away", []):
 		away[int(e[0])] = [int(e[1]), int(e[2])]
 	fleet.from_dict(sp.get("fleet", {}))
+	orbit.from_dict(sp.get("orbit", {}))
 	Rest.from_save(self, sp)
 	_orders = Rest._ints(sp.get("orders", []))
 	for e: Array in sp.get("left", []):
@@ -666,13 +687,16 @@ func _ship_row(r: Dictionary) -> Dictionary:
 	var l: Dictionary = r.load
 	var goods: Array = (l.get("goods", []) as Array).duplicate(true)
 	var ph: int = fleet.phase(r, tick)
+	var kind := clampi(int(r.kind), 0, Ships.HP_MAX.size() - 1)
 	var over: bool = ph == Ships.Ph.WAITING
 	var full: bool = over and bodies.has(int(r.to)) and Manifest.crowded(bodies[int(r.to)], int(r.pid), l)
 	return {"id": int(r.id), "owner": int(r.pid), "from": int(r.from), "to": int(r.to), "start": int(r.t0), "end": int(r.t1),
 		"phase": ph, "phase_name": Ships.PH_NAME[ph], "name": String(r.get("name", "Ship %d" % int(r.id))),
 		"pad": int(r.get("pad", 0)), "fuel": over or int(r.get("pad", 0)) > 0 or int(r.get("fuel", 0)) > 0, "full": full,
 		"at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
-		"soldiers": Manifest.soldiers_in(l), "goods": goods, "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
+		"soldiers": Manifest.soldiers_in(l), "goods": goods,
+		"kind": kind, "hp": int(r.get("hp", Ships.HP_MAX[kind])), "hp_max": int(Ships.HP_MAX[kind]),
+		"task": int(r.get("task", 0)) if ph == Ships.Ph.ORBIT else -1, "shots": int(Ships.SHOTS[kind]) - int(r.get("sh", 0)), "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
 
 func planets_of(pid: int) -> Array:
 	var all: Array = ids + naps.keys()
@@ -804,6 +828,26 @@ func news(pid: int) -> Array:
 			out.append({"body": r[1], "name": body_name(r[1]), "tick": r[2], "days": r[3] / Sim.Defs.DAY_TICKS, "goods": r[4],
 				"came": r[5], "born": r[6], "hungry_days": r[7]})
 	return out
+
+## What player `pid` sees over planet `body`: his ships in orbit there, everybody else's, the warnings and fights he is part
+## of, the soldiers and shots on their way down, and why no ship of his can come down there now ("" = it can).
+func orbit_view(pid: int, body: int) -> Dictionary:
+	var over := func(r: Dictionary) -> bool: return int(r.ph) == Ships.Ph.ORBIT and int(r.to) == body
+	var mine: Array = fleet.rows.filter(func(r): return over.call(r) and int(r.pid) == pid)
+	var foes: Array = fleet.rows.filter(func(r): return over.call(r) and int(r.pid) != pid)
+	var here := func(r: Dictionary) -> bool: return int(r.body) == body
+	return {"ships": mine.map(_ship_row), "foes": foes.map(_ship_row),
+		"rows": orbit.rows.filter(func(r): return here.call(r) and pid in [int(r.by), int(r.foe)]).duplicate(true),
+		"ground": orbit.falls.filter(here).duplicate(true) + orbit.marks.filter(here).duplicate(true),
+		"why": Orbit.E_BLOCKED if mine.any(func(r): return Orbit.blocked(self, r)) else ""}
+
+## Why he can't give the orbit order `cmd` now, "" = he can.
+func orbit_why(pid: int, cmd: Dictionary) -> String:
+	return Orbit.refusal(self, pid, cmd)
+
+## The warnings and fights that are aimed at him, on every planet, by (planet, who).
+func orbit_alarms(pid: int) -> Array:
+	return orbit.rows.filter(func(r): return int(r.foe) == pid).duplicate(true)
 
 ## May he give this order to that planet now? "" = yes.
 func can_order(pid: int, body: int, type: String) -> String:

@@ -5,6 +5,8 @@ extends RefCounted
 ## Rows are plain whole numbers in a fixed order, no dice, and no cache may steer a step. Nothing going on = {}.
 
 const Ships = preload("res://sim/space/ship.gd")
+const Flights = preload("res://sim/space/flights.gd")
+const CmdCheck = preload("res://sim/cmd_check.gd")
 
 enum Task { STAND, ATTACK, BLOCK, RUN }             # RUN (run through) is an order only, never a ship's standing task
 
@@ -25,6 +27,7 @@ const MOST_PLATFORMS := 1
 const MAX_PID := 6                                  # as in save_system.gd
 const MAX_ROWS := 4096                              # far above what play can make: a save with more is broken
 const E_LATER := "Ships can't do that yet."
+const E_BLOCKED := "Another player's ships stand in the way."
 
 var rows: Array = []                                # {body, by, foe, warn, end, off, rest}, by (body, by, foe)
 var falls: Array = []                               # {ship, body, x, y, t}, by ship
@@ -70,6 +73,27 @@ static func may_fight(_u, _a: int, _b: int) -> bool:
 ## Why player `pid` can't give the order `cmd` now, "" = he can. Only looks: the screen shows the same sentence.
 static func why(_u, _pid: int, _cmd: Dictionary) -> String:
 	return E_LATER
+
+## The whole answer to an order, its shape first: a broken one never reaches why().
+static func refusal(u, pid: int, cmd: Dictionary) -> String:
+	var bad := CmdCheck.refusal(cmd)
+	return bad if bad != "" else why(u, pid, cmd)
+
+## One order every machine agreed on, as Flights.order. Refused = nothing changes and its player is told why.
+static func order(u, cmd: Dictionary) -> void:
+	var pid := 0
+	if cmd.get("by") != null:
+		pid = Flights.whole(cmd.by)
+	if pid < 0 or pid >= u.home.players.size():
+		return
+	if not u.online(pid):
+		u.left[pid] = 0                 # it waited for a planet to wake, and he is gone
+		return
+	var no := refusal(u, pid, cmd)
+	if no != "":
+		Flights.tell(u, pid, u.body_of(cmd) if cmd.has("body") or cmd.has("pad") else -1, no)
+		return
+	# Round 1 does the orders here, one line each.
 
 # --- Save / hash -------------------------------------------------------------------------------------------------------
 

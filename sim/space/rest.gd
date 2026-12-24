@@ -17,6 +17,7 @@ extends RefCounted
 
 const Books = preload("res://sim/space/books.gd")
 const Flights = preload("res://sim/space/flights.gd")
+const Orbit = preload("res://sim/space/orbit.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const OrderTable = preload("res://sim/space/order_table.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
@@ -99,12 +100,13 @@ static func _note(u, id: int) -> void:
 
 # --- Who needs a planet ------------------------------------------------------------------------------------------------
 
-## Does this ship want planet `id` awake? One that waits for an offline player to pick a place does not.
+## Does this ship want planet `id` awake? One that waits for an offline player to pick a place does not, nor one in orbit,
+## nor one that other ships keep from landing.
 static func needs(u, r: Dictionary, id: int) -> bool:
 	var pid := int(r.pid)
 	if int(r.ph) == Ships.Ph.LOADING:
 		return int(r.from) == id and (u.tick - int(r.t0) < SOON or (u.where(pid) == -int(r.id) and u.online(pid)))
-	if int(r.ph) != Ships.Ph.WAY or int(r.to) != id:
+	if int(r.ph) != Ships.Ph.WAY or int(r.to) != id or Orbit.blocked(u, r):
 		return false
 	var left: int = int(r.t1) - u.tick
 	if left > SOON:
@@ -148,6 +150,8 @@ static func _must(u, id: int) -> String:
 		return "a hero is there"
 	if called(u, id):
 		return "a ship"
+	if Orbit.needs(u, id):
+		return "a fight above it"
 	var why := _fight(s)
 	return why if why != "" else Books.refusal(s)
 
