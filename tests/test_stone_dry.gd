@@ -16,7 +16,8 @@ const T := Defs.Terrain
 const R := Defs.Res
 
 const HOUR := 750
-const LOOK := 200                       # ticks a look at the rock near home may take (one block a tick)
+const LOOK := 600                       # ticks the looks near home and farther out may take (one block a tick, and the
+                                        # way to a place farther out is made ready over 240 ticks before it is asked)
 const NEAR := Defs.COLONY_RADIUS + 14    # past the last tile a quarry on home land reaches
 
 # --- Helpers ---
@@ -107,11 +108,11 @@ func test_empty_quarry_with_no_rock_near_home(t) -> void:
 	var s = d.s
 	_steps(s, HOUR + LOOK)
 	t.check(_count(s, "run out of rock in range, and no rock is left near home for another one") == 1, "no rock left: %s" % _said(s))
-	t.check(_count(s, "Build an outpost at rock farther away and a quarry there.") == 1, "and the way out: %s" % _said(s))
+	t.check(_count(s, "Explore to find rock farther out, then build an outpost and a quarry there. Research Logistics first.") == 1, "and the way out: %s" % _said(s))
 	t.check(_count(s, "near rock.") == 0, "never 'another one near rock' when there is no place")
 	_next_day(s)
 	_steps(s, HOUR)
-	t.check(_count(s, "farther away") <= 1, "the way out is said once: %s" % _said(s))
+	t.check(_count(s, "farther out") <= 1, "the way out is said once: %s" % _said(s))
 
 func test_empty_quarry_lets_its_crew_go(t) -> void:
 	for cit in [false, true]:
@@ -183,7 +184,136 @@ func test_store_line_says_the_same(t) -> void:
 	_steps(d.s, HOUR + LOOK)
 	c.stock[R.STONE] = 0
 	TW._site(c, "mill", 6)
-	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: build an outpost at rock farther away and a quarry there."), "'%s'" % SH.short_text(c, R.STONE))
+	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: explore to find rock farther out, then build an outpost and a quarry there."), "'%s'" % SH.short_text(c, R.STONE))
+
+# --- 1b: the next step that is true ---
+
+const SEEN := "build an outpost at the rock seen farther out and a quarry there"
+const GO := "explore to find rock farther out, then build an outpost and a quarry there"
+
+## Rock at a place beyond home an outpost can stand at; `show` = the player has explored it.
+static func _far(t, s, show: bool) -> Vector2i:
+	var c = s.colony
+	var y: int = TO._row(c)
+	var p := Vector2i(-1, -1)
+	for off: Vector2i in c._rings(20):
+		var q := Vector2i(posmod(c.home.x + off.x, Defs.WORLD_W), y + off.y)
+		var free := true
+		for oy in range(-1, 3):
+			for ox in range(-1, 3):
+				free = free and s.world.passable(q.x + ox, q.y + oy)
+		if free and not c._enclosed(q.x, q.y, Vector2i(2, 2)) and not c._cut_off(q.x, q.y, Vector2i(2, 2)):
+			p = q
+			break
+	t.check(p.x != -1, "a place beyond home")
+	var n := _paint(s, p, 60)
+	t.check(n >= 40, "rock painted there: %d" % n)
+	if show:
+		s.player(0).explore.reveal_disc(s.world, p.x, p.y, 30)
+	return p
+
+func test_way_out_says_explore_until_rock_is_seen(t) -> void:
+	var d := _dry_town(t, 0)
+	var s = d.s
+	var c = d.c
+	var p := _far(t, s, false)
+	_steps(s, HOUR + LOOK)
+	t.check(int(c.rock.get("out", -1)) == 0, "rock nobody has seen is not told: %s" % [c.rock])
+	t.check(c.rock_way() == GO, "'%s'" % c.rock_way())
+	s.player(0).explore.reveal_disc(s.world, p.x, p.y, 30)
+	_next_day(s)
+	t.check(int(c.rock.get("out", -1)) == 1, "explored: the answer turns within a day: %s" % [c.rock])
+	t.check(c.rock_way() == SEEN, "'%s'" % c.rock_way())
+	c.stock[R.STONE] = 0
+	TW._site(c, "mill", 6)
+	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: %s." % SEEN), "the store's line too: '%s'" % SH.short_text(c, R.STONE))
+	t.check(_count(s, "farther out") == 1, "the event is said once: %s" % _said(s))
+
+func test_way_out_names_the_rock_already_seen(t) -> void:
+	var d := _dry_town(t, 0)
+	_far(t, d.s, true)
+	_steps(d.s, HOUR + LOOK)
+	t.check(_count(d.s, "Build an outpost at the rock seen farther out and a quarry there. Research Logistics first.") == 1, "%s" % _said(d.s))
+	t.check(_count(d.s, "xplore to find") == 0, "never 'explore' when rock is seen: %s" % _said(d.s))
+
+func test_early_warning_says_the_true_step(t) -> void:
+	for seen in [false, true]:
+		var d := _dry_town(t, 100)
+		_far(t, d.s, seen)
+		d.c.produced[R.STONE] = 10
+		_next_day(d.s)
+		var want := "Keep 20 stone for an outpost at the rock seen farther out, and build a quarry there. Research Logistics first." if seen \
+			else "Keep 20 stone for an outpost, and explore to find rock farther out for it. Research Logistics first."
+		t.check(_count(d.s, want) == 1, "seen %s: %s" % [seen, _said(d.s)])
+
+## As many outposts begun as the town may have: no "explore" and no "build an outpost". One lost: looked at again.
+func test_way_out_when_no_outpost_may_be_built(t) -> void:
+	var d := _dry_town(t, 0)
+	var s = d.s
+	var c = d.c
+	_far(t, s, true)
+	var cap: int = Defs.OUTPOST_MAX + int(c.tech.era())
+	var ids: Array = []
+	for i in cap:
+		var b: Dictionary = c._new_building("outpost", posmod(c.home.x + 400 + 100 * i, Defs.WORLD_W), c.home.y)
+		c._add_building(b)
+		ids.append(int(b.id))
+	_steps(s, HOUR + LOOK)
+	t.check(c.rock_way() == "your %d outposts are the most for now" % cap, "'%s'" % c.rock_way())
+	t.check(_count(s, "Your %d outposts are the most for now." % cap) == 1, "%s" % _said(s))
+	t.check(_count(s, "xplore to find") == 0 and _count(s, "uild an outpost") == 0, "nothing he can't do: %s" % _said(s))
+	t.check(not c.rock.has("out"), "and no look for it: %s" % [c.rock])
+	t.check(c.cancel(ids[0]), "one is given up")
+	_steps(s, HOUR + LOOK)
+	t.check(c.rock_way() == SEEN, "one more may be built: '%s' %s" % [c.rock_way(), c.rock])
+
+func test_begun_outpost_is_looked_past(t) -> void:
+	var d := _dry_town(t, 0)
+	var s = d.s
+	var c = d.c
+	var p := _far(t, s, true)
+	_steps(s, HOUR + LOOK)
+	t.check(int(c.rock.get("out", -1)) == 1, "seen: %s" % [c.rock])
+	_clear(s, p, 60)
+	_paint(s, p, 60)                                   # the only rock out there
+	c._add_building(c._new_building("outpost", p.x, p.y))
+	_steps(s, HOUR + LOOK)
+	t.check(int(c.rock.get("out", -1)) == 0, "that rock is taken: %s" % [c.rock])
+
+func test_saved_in_the_middle_of_the_look_farther_out(t) -> void:
+	for seen in [false, true]:
+		var s = _dry_town(t, 0).s
+		_far(t, s, seen)
+		if not seen:                                    # explored land without rock: the look goes over it block by block
+			_clear(s, Vector2i(s.colony.home.x, TO._row(s.colony)), 70)
+			s.player(0).explore.reveal_disc(s.world, s.colony.home.x, TO._row(s.colony), 30)
+		var n := 0
+		while n < HOUR + LOOK and not (s.colony.rock.has("look") and int(s.colony.rock.look[0]) == 2 and int(s.colony.rock.look[2 if not seen else 3]) > 0):
+			s.step()
+			n += 1
+		t.check(n < HOUR + LOOK and _count(s, "run out of rock") == 0, "seen %s: the line waits: %s" % [seen, s.colony.rock])
+		var s2 = Sim.new()
+		s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+		t.check(s2.state_hash() == s.state_hash(), "seen %s: the same hash after loading" % seen)
+		_steps(s, LOOK)
+		_steps(s2, LOOK)
+		var want := SEEN if seen else GO
+		t.check(s.colony.rock_way() == want and s2.colony.rock_way() == want, "seen %s: %s | %s" % [seen, s.colony.rock, s2.colony.rock])
+		t.check(_count(s, "run out of rock") == 1 and _count(s2, "run out of rock") == 1, "seen %s: said in both" % seen)
+		t.check(s2.state_hash() == s.state_hash(), "seen %s: and the same hash" % seen)
+
+## A save from before the look farther out: words that claim nothing, and the answer within an hour.
+func test_old_save_without_the_answer(t) -> void:
+	var d := _dry_town(t, 0)
+	_steps(d.s, HOUR + LOOK)
+	var o: Dictionary = JSON.parse_string(JSON.stringify(d.s.to_dict()))
+	var s2 = Sim.new()
+	s2.from_dict(o)
+	s2.colony.rock.erase("out")
+	s2.colony.rock.erase("ops")
+	t.check(s2.colony.rock_way() == "build an outpost at rock farther away and a quarry there", "'%s'" % s2.colony.rock_way())
+	_steps(s2, HOUR + LOOK)
+	t.check(s2.colony.rock_way() == GO, "'%s'" % s2.colony.rock_way())
 
 # --- 2: an outpost without stone ---
 
