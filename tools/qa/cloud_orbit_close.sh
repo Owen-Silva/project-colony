@@ -22,21 +22,29 @@ for how in "--rendering-driver opengl3 --resolution 1280x720" "--headless"; do
 		grep -qE "NOT OPEN|SCRIPT ERROR|Parse Error|Error calling" $f && bad=1
 	done
 done
-# where it dies, when it does: BT=<case>
+# Where it dies, when it does: BT=<case>. Only the first starts on a new machine ever did, so every try here begins with
+# emptied caches: "mesa" = the picture driver's own cache of shaders, "game" = Godot's in the user folder, "off" = the
+# driver's cache is emptied and switched off.
 if [ -n "${BT:-}" ]; then
 	command -v gdb >/dev/null || sudo apt-get install -y -qq gdb >/dev/null 2>&1
 	sudo sysctl -q -w kernel.core_pattern=/tmp/core.%p       # under gdb itself it ends well: read what a real end leaves
 	ulimit -c unlimited
-	for n in $(seq 1 ${BTS:-16}); do
-		rm -f /tmp/core.*
-		timeout 240 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/orbit_close.gd --no-title -- --case=$BT > shots/close/bt_$n.txt 2>&1
-		echo "BT $n exit=$?"
-		tail -4 shots/close/bt_$n.txt | cut -c1-220
-		core=$(ls /tmp/core.* 2>/dev/null | head -1)
-		[ -n "$core" ] || continue
-		gdb -q -batch -ex "set pagination off" -ex "bt 40" -ex "info registers rip" -ex "info sharedlibrary" -ex "info threads" -ex "thread apply all bt 12" $G "$core" > shots/close/bt_$n.log 2>&1
-		grep -aE "^#|^Thread|^\\*|terminated" shots/close/bt_$n.log | cut -c1-200 | head -90
-		break
+	echo "CACHES $(find "$HOME" -type d \( -name 'mesa_shader_cache*' -o -name shader_cache \) 2>/dev/null | tr '\n' ' ')"
+	cores=0
+	for way in ${WAYS:-keep mesa game both off}; do
+		for n in $(seq 1 ${BTS:-4}); do
+			case $way in mesa|both|off) rm -rf "$HOME"/.cache/mesa_shader_cache* ;; esac
+			case $way in game|both) find "$HOME/.local/share" -type d -name shader_cache -prune -exec rm -rf {} + 2>/dev/null ;; esac
+			rm -f /tmp/core.*
+			f=shots/close/bt_${way}_$n
+			env $([ $way = off ] && echo MESA_SHADER_CACHE_DISABLE=true) timeout 240 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/orbit_close.gd --no-title -- --case=$BT > $f.txt 2>&1
+			echo "BT caches=$way try=$n exit=$?"
+			core=$(ls /tmp/core.* 2>/dev/null | head -1)
+			[ -n "$core" ] && [ $cores -lt 2 ] || continue
+			cores=$((cores + 1))
+			gdb -q -batch -ex "set pagination off" -ex "bt 40" -ex "info threads" -ex "thread apply all bt 12" -ex "info sharedlibrary" $G "$core" > $f.log 2>&1
+			grep -aE "^#|^Thread|^\\*|terminated" $f.log | cut -c1-200 | head -90
+		done
 	done
 fi
 echo "CLOSE GATE $([ $bad = 0 ] && echo OK || echo BAD)"
