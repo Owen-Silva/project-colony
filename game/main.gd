@@ -63,6 +63,7 @@ const DiploScreen = preload("res://ui/diplo_screen.gd")   # civs-c2
 const GTheme = preload("res://ui/game_theme.gd")
 const LettersUI = preload("res://ui/letters/letters_ui.gd")   # lane letters-ui: letters by courier (multiplayer only)
 const LettersView = preload("res://ui/letters/letters_view.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 
 ## World scale contract (art phase 2): Defs.TILE_PX = 32 art px per tile; zoom = screen px per art px.
 ## Players step through ZOOM_PRESETS (F5 cycles, Ctrl+wheel steps): >= 1x is pixel-crisp (nearest),
@@ -80,6 +81,7 @@ const QUIT_RETRY_MS := 20000      # a failed Save & Quit keeps you in the world;
 const BREAK_REACH := 5            # tiles (Chebyshev): break/gather, take down a building (capped by Defs.HERO_REACH)
 const PLACE_REACH := 8            # tiles: place, open/use a building (the map view places anywhere in the build zone)
 const DECON_HOLD_S := 1.6         # hold left on your own building this long to take it down
+const BRIDGE_BUSY := "Step off the bridge first"   # v030-clicks 2: my hero or a soldier of mine is on the deck
 const SPRINT_TAP_S := 0.3         # double-tap W within this to sprint
 const STOW_DB := -9.0                 # lane mp-ux: the Q stow click, this many dB under ui_click (soft, same ui bus)
 const RECENT_MAX := 1             # lane qol: the off-hand slot (Owen 12-06: "only one thing at a time similar to minecrafts off hand")
@@ -2247,6 +2249,8 @@ func building_under(sp: Vector2) -> Array:
 
 ## v0.2.4 wire: a building's lot now (a leveled building's grows to 3x3 from L2).
 func _lot_of(b) -> Vector2i:
+	if Defs.is_bridge(String(b.kind)):   # v030-clicks 2: its whole span (the row's own size is one tile)
+		return Vector2i(int(b.w), int(b.h))
 	return Levels.size(b.kind, Levels.lv(b)) if Levels.has_levels(b.kind) else Defs.bdef(b.kind).size
 
 ## v0.2.4 wire: the selected colonists are fade points too (doc 6), so a tall building never hides the people
@@ -2307,10 +2311,13 @@ func _left_press(sp: Vector2) -> void:
 	var bid: int = under[0]
 	if bid != 0:
 		var b = my_colony().building(bid)
-		if b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and _dist(t) <= BREAK_REACH:
+		if b != null and can_take_down(b) and _dist(t) <= BREAK_REACH:
 			var keeps := ColonyHud.keeps_toast(sim, b)   # lane v021-uipolish: a family's own building (jobs on) stays, a company's too
 			if keeps != "":
 				hud.toast(keeps)
+				return
+			if bridge_busy(b):
+				hud.toast(BRIDGE_BUSY)
 				return
 			_left_mode = "decon"
 			_decon_id = bid
@@ -2331,13 +2338,44 @@ func _left_released() -> void:
 ## the same ring, the same 1.6 s, the same command. False = it is not mine to take down; its panel says why.
 func hold_to_remove(id: int) -> bool:
 	var b = my_colony().building(id)
-	if b == null or not bool(Defs.bdef(b.kind).get("buildable", true)) or ColonyHud.keeps_toast(sim, b) != "":
+	if b == null or not can_take_down(b) or ColonyHud.keeps_toast(sim, b) != "":
+		return false
+	if bridge_busy(b):
+		hud.toast(BRIDGE_BUSY)
 		return false
 	_left_held = true
 	_left_mode = "decon"
 	_decon_id = id
 	decon_t = 0.0
 	return true
+
+## v030-clicks 2: what a hold may take down, for all three ways (hero, Build mode, Command mode): every kind the player
+## builds. Bridges too: their rows say buildable false only because they are dragged from bank to bank.
+static func can_take_down(b) -> bool:
+	return bool(Defs.bdef(b.kind).get("buildable", true)) or Defs.is_bridge(String(b.kind))
+
+## v030-clicks 2: true while my hero or a soldier of mine (a downed one too) stands on finished bridge b: its deck turns
+## to water at once and they would fall in. A site has no deck, and cancelling an upgrade keeps the old one: never busy.
+## Asked when a hold starts and just before its command goes out, never per frame.
+func bridge_busy(b) -> bool:
+	if not b.done or not Defs.is_bridge(String(b.kind)):
+		return false
+	if on_deck(b, my_hero_tile()):
+		return true
+	var army = sim.army
+	if army == null:
+		return false
+	var fac: int = AD.player_faction(me)
+	for u in army.n:
+		if army.faction[u] != fac or army.state[u] == AD.St.FREE or army.state[u] == AD.St.GARRISON or army._aloft(u):
+			continue
+		if on_deck(b, Vector2i(army.x[u] / Defs.SUB, army.y[u] / Defs.SUB)):
+			return true
+	return false
+
+## Is tile t one of bridge b's deck tiles? Every tile of the span, across the world seam too.
+static func on_deck(b, t: Vector2i) -> bool:
+	return t.y >= int(b.y) and t.y < int(b.y) + int(b.h) and posmod(t.x - int(b.x), Defs.WORLD_W) < int(b.w)
 
 ## Hold-to-deconstruct timing (and its end). Runs every frame; real seconds, stops while paused.
 func _update_left(delta: float) -> void:
@@ -2354,6 +2392,12 @@ func _update_left(delta: float) -> void:
 		return
 	decon_t += delta
 	if decon_t >= DECON_HOLD_S:
+		if bridge_busy(b):   # v030-clicks 2: they walked on during the hold: nothing is sent
+			hud.toast(BRIDGE_BUSY)
+			_left_mode = ""
+			decon_t = 0.0
+			_decon_id = 0
+			return
 		if b.done:
 			_enq(Contract.deconstruct(sim.tick, _decon_id))
 		else:

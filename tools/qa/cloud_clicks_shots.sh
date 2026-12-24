@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The new buttons of lane v030-clicks in the real game: tools/qa/clicks_shots.gd under xvfb at 1280x720, 1920x1080 and
-# 2560x1440 (the biggest text). Judge by "CLK SHOT lines: 30", "CLK DONE", "CLK BAD lines: 0", "SCRIPT ERROR lines: 0".
+# 2560x1440 (the biggest text). Judge by "CLK SHOT lines: 33", "CLK DONE", "CLK BAD lines: 0", "SCRIPT ERROR lines: 0".
 # cloudtest --committed --display --timeout 25 --setup "<SGL>" --artifacts "shots/*.png" -- "bash tools/qa/cloud_clicks_shots.sh"
 # (<SGL>: the --setup line written out in tools/qa/cloud_army_screen_shots.sh)
 set -u

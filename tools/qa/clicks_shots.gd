@@ -10,17 +10,19 @@ extends SceneTree
 ##   tower        the card of a tower: soldiers in and out
 ##   tower_squad  the same with squad 1 selected (does the card touch the squads panel, bottom left?)
 ##   ring         Build mode: the ring while a shelter is held to take it down (let go before it ends)
+##   bridge       as the hero: a bridge's panel, and the ring round the whole bridge about half full
 ##   recruit      the Army screen's Recruit tab: the training line
 ##   starter      the world-start controls card
 ##   controls     the full controls list
-## Judge by "CLK SHOT lines: 30", "CLK DONE", no "CLK BAD", no SCRIPT ERROR, and by eye.
+## Judge by "CLK SHOT lines: 33", "CLK DONE", no "CLK BAD", no SCRIPT ERROR, and by eye.
 ## Run: see tools/qa/cloud_clicks_shots.sh.
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const Defs = preload("res://sim/defs.gd")
 const Colony = preload("res://sim/colony.gd")
 const Commands = preload("res://sim/commands.gd")
-const Barracks = preload("res://sim/army/barracks.gd")
+const Bridges = preload("res://sim/bridges.gd")
+const Barracks =preload("res://sim/army/barracks.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
 
@@ -39,6 +41,8 @@ var _shots := 0
 var _sq := -1
 var _storage := 0
 var _shelter := 0
+var _bridge := 0
+var _deck := Vector2i(-1, -1)   # the middle of its deck
 var _at := {}          # "stone_wall" / "gate" / "tower" -> its tile
 
 func _initialize() -> void:
@@ -70,6 +74,8 @@ func _initialize() -> void:
 		_q.append([1.2, func(): _hold()])
 		_q.append([0.7, func(): _shot("ring_%s" % tag); _let_go()])
 		_q.append([0.3, func(): main.build_mode.leave(true)])
+		_q.append([1.0, func(): _hold_bridge()])
+		_q.append([0.7, func(): _shot("bridge_%s" % tag); _let_go_bridge()])
 		_q.append([0.6, func(): Rig.key(main, KEY_8); main.army_screen.show_tab(ArmyScreen.T_RECRUIT)])
 		_q.append([0.6, func(): _shot("recruit_%s" % tag); main.army_screen.close()])
 		_q.append([0.3, func(): main.hud_survival.show_help()])
@@ -114,6 +120,7 @@ func _world() -> void:
 		s.apply_due()
 		_t.check(c.walls.kind_at(p.x, p.y) >= 0, "the %s was not built at %s" % [kind, p])
 		_at[kind] = p
+	_river(c)
 	var b := _spot(c, Barracks.KIND)
 	var bid: int = c.place(Barracks.KIND, b.x, b.y) if b.x >= 0 else 0
 	_t.check(bid > 0, "no room for a barracks")
@@ -176,6 +183,46 @@ func _let_go() -> void:
 	print("CLK ring %.2f of %.2f s" % [main.decon_t, main.DECON_HOLD_S])
 	_t.check(main.decon_t > 0.0, "no ring in the picture")
 	Rig.button(main, main.tile_to_screen(_tile_of(_shelter)), false)
+	main.mouse_override = null
+	main.deselect()
+
+## Three tiles of water carved beside the hero and a finished wooden bridge over them, within his reach.
+func _river(c) -> void:
+	var w = main.sim.world
+	var h: Vector2i = main.my_hero_tile()
+	var free := func(x: int, y: int) -> bool:
+		if y == h.y or Defs.tile_dist(h, Vector2i(Defs.wrap_x(x + 2), y)) > 3:
+			return false
+		for i in 5:
+			var q := Vector2i(Defs.wrap_x(x + i), y)
+			if main.building_at(q) != 0 or q in _at.values():
+				return false
+		return true
+	var p := Rig.spot_near(main, free, 1)
+	_t.check(p.x >= 0, "no room for a bridge")
+	if p.x < 0:
+		return
+	for i in 5:
+		var x := Defs.wrap_x(p.x + i)
+		w.tile(x, p.y)
+		w.set_tile(x, p.y, Defs.Terrain.WATER if i > 0 and i < 4 else Defs.Terrain.GRASS)
+	_bridge = Bridges.place(c, "bridge_wood", p.x, p.y, Defs.wrap_x(p.x + 4), p.y)
+	_t.check(_bridge > 0, "the bridge was not placed")
+	if _bridge > 0:
+		c.debug_complete(_bridge)
+	_deck = Vector2i(Defs.wrap_x(p.x + 2), p.y)
+
+func _hold_bridge() -> void:
+	if _bridge > 0:
+		main.select_building(_bridge)
+		Rig.button(main, main.tile_to_screen(_deck), true)
+
+func _let_go_bridge() -> void:
+	print("CLK bridge ring %.2f of %.2f s" % [main.decon_t, main.DECON_HOLD_S])
+	_t.check(main.decon_t > 0.0, "no ring on the bridge")
+	_t.check(main.hud_colony.panel.visible, "the bridge's panel is not open")
+	if _bridge > 0:
+		Rig.button(main, main.tile_to_screen(_deck), false)
 	main.mouse_override = null
 	main.deselect()
 
