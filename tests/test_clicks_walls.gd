@@ -215,6 +215,9 @@ func _pump(sessions: Array, done: Callable, ms: int) -> void:
 			x.tick(0.0)
 		OS.delay_usec(500)
 
+## Turns enough for a command sent now to have run on both machines (lockstep plays it INPUT_DELAY turns later).
+const CMD_TURNS := Lockstep.INPUT_DELAY * 2 + 10
+
 func _run(h, c, n: int) -> void:
 	var goal: int = h.ls.turn + n
 	_pump([h, c], func(): return h.ls.turn >= goal, 8000)
@@ -236,7 +239,7 @@ static func _free_tile(s, pid: int) -> Vector2i:
 func _guest_press(t, h, c, ins, btn: Button, what: String) -> void:
 	_see(ins)
 	Rig.press(t, ins, btn, what)
-	_run(h, c, 6)
+	_run(h, c, CMD_TURNS)
 
 ## The guest empties and takes down his own tower with the card's buttons; the host's pieces open no card for him, and a
 ## made-up command on them changes nothing. Both machines agree after each step.
@@ -284,7 +287,7 @@ func _guest_walls(t, h, c) -> void:
 			_soldiers(sim, pid, at[pid], 2)
 	h.ls.local_command(Commands.wall(h.ls.sim.tick, at[0].x, at[0].y, at[0].x, at[0].y, "tower"))
 	c.ls.local_command(Commands.wall(c.ls.sim.tick, at[1].x, at[1].y, at[1].x, at[1].y, "tower"))
-	_run(h, c, 6)
+	_run(h, c, CMD_TURNS)
 	for pid in 2:
 		t.check(h.ls.sim.players[pid].colony.walls.kind_at(at[pid].x, at[pid].y) == Walls.TOWER, "player %d has a tower" % pid)
 	_equal(t, h, c, "two towers")
@@ -307,12 +310,12 @@ func _guest_walls(t, h, c) -> void:
 	# The host fills his own tower; the guest's made-up commands on it do nothing.
 	var men: Dictionary = WallInspector.men_for(h.ls.sim, 0, at[0].x, at[0].y, PackedInt32Array())
 	h.ls.local_command(Commands.garrison(h.ls.sim.tick, at[0].x, at[0].y, men.ids))
-	_run(h, c, 6)
+	_run(h, c, CMD_TURNS)
 	var inside: Array = Array(d.garrison_units(at[0].x, at[0].y))
 	t.check(inside.size() == 2, "the host's tower is manned (%s)" % [men])
 	c.ls.local_command(Commands.wall_remove(c.ls.sim.tick, at[0].x, at[0].y))
 	c.ls.local_command(Commands.ungarrison(c.ls.sim.tick, inside))
-	_run(h, c, 6)
+	_run(h, c, CMD_TURNS)
 	t.check(h.ls.sim.players[0].colony.walls.kind_at(at[0].x, at[0].y) == Walls.TOWER and int(d.garrison_count(at[0].x, at[0].y)) == 2,
 		"the guest cannot touch the host's tower")
 	_equal(t, h, c, "guest refused")

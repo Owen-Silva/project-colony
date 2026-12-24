@@ -77,7 +77,7 @@ func test_book_counts_while_away(t) -> void:
 	t.check(p.away == was, "it counts on after his return")
 
 func test_book_births_and_newcomers(t) -> void:
-	var s = Away._world(Defs.Difficulty.EASY, true)
+	var s = Away._world(Defs.Difficulty.PEACEFUL, true)
 	var c = s.colony
 	_leave(s, 0)
 	var n: int = c.agents.size()
@@ -131,7 +131,7 @@ func test_book_saves(t) -> void:
 	t.check(mid.state_hash() == s.state_hash(), "diverged after a load")
 
 func test_book_town_log_names_the_dead(t) -> void:
-	var s = Away._world(Defs.Difficulty.EASY, true)
+	var s = Away._world(Defs.Difficulty.PEACEFUL, true)
 	var c = s.colony
 	var cit = c.cit_host.cit
 	t.check(c.agents.size() >= 3, "three people")

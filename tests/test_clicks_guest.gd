@@ -33,7 +33,7 @@ func scene_test_clicks_guest_lost_card(t) -> void:
 	var fake = MV._fake_net("client", 0)
 	Contract.bind_net(fake)          # what joining a friend's world does; main.net stays null (no lockstep here)
 	m.sim.game_over = true
-	Rig.settle(m)
+	_hud_pass(m)
 	var h = m.hud_survival
 	t.check(h.game_over_panel.visible, "the lost card is up")
 	t.check(not h.game_over_load.is_visible_in_tree(), "a guest is not offered a save he does not have")
@@ -46,20 +46,25 @@ func scene_test_clicks_guest_lost_card(t) -> void:
 	fake.free()
 	Rig.done(m)
 
+## Frames enough for the HUD to look at the colony again (main.gd refreshes it 4 times a second).
+static func _hud_pass(m) -> void:
+	Rig.frames(m, 20)
+	Rig.settle(m)
+
 func scene_test_clicks_own_lost_card(t) -> void:
 	MV._reset()
 	var m = _lost_world(t, "ownlost")
 	m.sim.game_over = true
-	Rig.settle(m)
+	_hud_pass(m)
 	var h = m.hud_survival
 	t.check(h.game_over_load.is_visible_in_tree() and not h.game_over_guest.is_visible_in_tree(), "single player: Load last save as before")
 	m.sim.game_over = false
-	Rig.settle(m)
+	_hud_pass(m)
 	t.check(not h.game_over_panel.visible, "the card goes when the colony stands again")
 	var fake = MV._fake_net("host", 0)
 	Contract.bind_net(fake)
 	m.sim.game_over = true
-	Rig.settle(m)
+	_hud_pass(m)
 	t.check(h.game_over_load.is_visible_in_tree() and not h.game_over_guest.is_visible_in_tree(), "the host: Load last save as before")
 	MV._reset()
 	fake.free()
