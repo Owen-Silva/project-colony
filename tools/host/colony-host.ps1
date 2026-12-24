@@ -237,7 +237,7 @@ function Start-Host {
                 Say "Starting the server (world $($c.world))..."
                 $opts = @('--headless', '--', '--server', ('"{0}"' -f $c.world), "--port=$($c.port)")
                 if ($c.address) { $opts += "--address=$($c.address)" }
-                else { Say 'No address is set, so the server can not tell a join made for another server. Change Game Or World.cmd sets it.' }
+                else { Say 'Tip: no join address is set, so the server can not check that a join was meant for this server. Friends can still join. To set it, run Change Game Or World.cmd.' }
                 if ($c.oldKeys) { $opts += "--old-keys=$($c.oldKeys)" }
                 $p = Start-Process -FilePath $c.exe -ArgumentList $opts `
                     -WorkingDirectory (Split-Path -Parent $c.exe) -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden -PassThru
@@ -269,8 +269,11 @@ function Start-Host {
                 $why = Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -Last 1
                 Say "The server can not start: $why"
                 $wait = 30
-            } elseif (((Get-Date) - $began).TotalSeconds -gt 120) { $wait = 5 } else { $wait = [Math]::Min(60, $wait * 2) }
-            Say "Trying again in $wait seconds (exit code $code). To give up, close this window."
+                Say "Trying again in $wait seconds. To give up, close this window."
+            } else {
+                if (((Get-Date) - $began).TotalSeconds -gt 120) { $wait = 5 } else { $wait = [Math]::Min(60, $wait * 2) }
+                Say "The server stopped unexpectedly (code $code). Starting it again in $wait seconds; up to about 3 minutes of play may be lost. To stop for good, close this window."
+            }
             Start-Sleep -Seconds $wait
         }
     } finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
