@@ -18,6 +18,8 @@ const TradeScreen = preload("res://ui/trade_screen.gd")
 const Sea = preload("res://tests/test_trade_sea.gd")
 const WR = preload("res://tests/test_water_route.gd")
 const World = preload("res://sim/world.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const BID2 := 9002
 
@@ -491,7 +493,6 @@ static func _shore_job(w, cap: Vector2i, berth: Vector2i, longest: int):
 			break
 	return j
 
-## A route's check is remembered, never past a change of the water: land on the way shuts it at once, water again opens it.
 ## Lane reach-fix: the screen never follows a whole way in one go, and gets the sim's answer: for the way as it is, with
 ## land in it, with a tight spot in it, and with both (land counts first, also when it comes later).
 func _pieces(t, s, tr, cid: int, bench: Dictionary) -> void:
@@ -582,6 +583,7 @@ func scene_test_known_way_followed_in_pieces(t) -> void:
 	t.check(tr._water_ok.is_empty(), "no frame followed it in one go")
 	_close(t, g)
 
+## A route's check is remembered, never past a change of the water: land on the way shuts it at once, water again opens it.
 func _water_edit(t, s, tr, cid: int) -> void:
 	var r: Dictionary = tr.routes[cid]
 	var tiles := WaterRoute.tiles_of(r.pts)
@@ -618,3 +620,87 @@ func test_sliced_water_ids(t) -> void:
 		waters[want] = true
 		t.check(got == want, "%s: water %d, in slices %d (%d calls)" % [v, want, got, calls])
 	t.check(n >= 10 and waters.size() >= 2, "enough waters looked at (%d tiles, %d waters)" % [n, waters.size()])
+
+## How many lines of text stand whole in the civ list, scrolled to its top.
+static func _lines_seen(scr) -> int:
+	var list: Rect2 = scr.civ_scroll.get_global_rect()
+	var tops := []
+	for l: Label in scr.civ_box.find_children("*", "Label", true, false):
+		if not l.is_visible_in_tree() or l.text == "":
+			continue
+		var r := l.get_global_rect()
+		var n := maxi(1, l.get_line_count())
+		var h := r.size.y / n
+		for i in n:
+			var y := r.position.y + i * h
+			if y < list.position.y - 1.0 or y + h > list.end.y + 1.0:
+				continue
+			if not tops.any(func(o): return absf(o - y) < h * 0.6):
+				tops.append(y)
+	return tops.size()
+
+## The panel and every shown button in it: what the desktop page must keep.
+static func _sizes(scr) -> Array:
+	var out := [Rect2i(scr.panel.get_global_rect())]
+	for b: BaseButton in scr.panel.find_children("*", "BaseButton", true, false):
+		if b.is_visible_in_tree():
+			out.append(Rect2i(b.get_global_rect()))
+	return out
+
+## Lane reach-fix, item 9: the Trade page on a phone held upright shows at least 6 lines of the civs, every button is big
+## enough for a thumb, and nothing reaches out of the page. The wide page is the same before and after it was a phone.
+func scene_test_phone_shows_the_civs(t) -> void:
+	var nits = load("res://tests/test_nits_3.gd").new()
+	var keep: int = GameTheme.ui_scale
+	var m = nits._main_at(t, Vector2i(1920, 1080))
+	var s = m.sim
+	var met := 0
+	for id in s.civs.civ_ids():
+		if met < 5 and s.civs.life.civ[id].alive:
+			s.trade.meet(s, id, "explored")
+			met += 1
+	t.check(met >= 3, "%d civs met" % met)
+	s.enqueue(Trade.cmd_policy(0, 50))                   # its "auto" button shows
+	s.apply_due()
+	var scr = m.trade_screen
+	scr.open(s)
+	var lay := func(vp: Vector2i) -> void:
+		nits._resize(m, vp)
+		for i in 10:
+			scr.refresh(s)
+			nits._lay(scr.root)
+	var wide := {}
+	for vp: Vector2i in [Vector2i(1920, 1080), Vector2i(1280, 720)]:
+		lay.call(vp)
+		wide[vp] = _sizes(scr)
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 640)]:
+		lay.call(vp)
+		t.check((scr.levers[0].auto as Button).is_visible_in_tree(), "%s: a level of your own has its auto button" % vp)
+		var seen := _lines_seen(scr)
+		t.check(seen >= 6, "%s: %d lines of the civs in sight (list %d high)" % [vp, seen, scr.civ_scroll.size.y])
+		print("reach3 phone %s: %d lines of the civs, list %d px, goods %d px, deals %d px" % [vp, seen,
+			scr.civ_scroll.size.y, scr.lever_scroll.size.y, scr.deals_scroll.size.y])
+		var least := 24.0 * GameTheme.ui_scale
+		var small := []
+		for b: BaseButton in scr.panel.find_children("*", "BaseButton", true, false):
+			if b.is_visible_in_tree() and (b.size.x < least or b.size.y < least):
+				small.append("%s %s" % [b.get("text"), b.size])
+		t.check(small.is_empty(), "%s: too small for a thumb: %d, %s" % [vp, small.size(), small.slice(0, 4)])
+		var page := Rect2(0, 0, vp.x, vp.y - GameMenuBar.reserve_px(Vector2(vp)))
+		t.check(page.grow(1.0).encloses(scr.panel.get_global_rect()), "%s: the page %s stands in %s (%s)" % [vp,
+			scr.panel.get_global_rect(), page, nits._why(scr.panel, 0)])
+		var past: Array = nits._past(scr.panel, page, [])
+		t.check(past.is_empty(), "%s: reaches out: %s" % [vp, past.slice(0, 4)])
+		for word: String in ["Sell", "Buy"]:
+			var b: Button = scr.levers[0][word.to_lower()]
+			for l: Label in scr.panel.find_children("*", "Label", true, false):
+				if l.text == word and l.is_visible_in_tree():
+					var off := l.get_global_rect().get_center().x - b.get_global_rect().get_center().x
+					t.check(absf(off) <= 2.0, "%s: '%s' stands %d px off its buttons" % [vp, word, off])
+	for vp: Vector2i in wide:
+		lay.call(vp)
+		t.check(_sizes(scr) == wide[vp], "%s: the wide page is as it was before the phone" % vp)
+		var esc: Array = scr.panel.find_children("*", "Label", true, false).filter(func(l): return l.text == "Esc to close")
+		t.check(esc.size() == 1 and esc[0].is_visible_in_tree() and scr._sub.is_visible_in_tree(), "%s: with all its lines" % vp)
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep

@@ -63,7 +63,8 @@ const DEAL_ROWS := 5
 const FIT_MARGIN := 4                    # art px kept clear above and below the panel (and above the menu bar)
 const PANEL_W := 620                     # art px (the canvas is 640 wide)
 const STACK_ART := 420                   # nits-3: a page narrower than this puts the civ cards above the goods
-const CIV_STACK_H := 70                  # art px of the civ cards' list there (it scrolls)
+const CIV_ROWS := 6                      # ... text rows its civ cards' list never goes under (it scrolls)
+const LEVER_ROWS := 4                    # goods rows the page keeps in sight when it cannot show them all
 const ICON := 11                         # icon size in art px (as the inventory's stock rows)
 const ROW_H := 11                        # one text line with an icon
 const CIV_REFRESH_TICKS := 30            # caravan times in the civ cards move this often (1 s at 1x)
@@ -126,6 +127,10 @@ var _lever_sep: VSeparator
 var _lever_pad: MarginContainer          # round the goods tables: holds the scroll bar's room in the narrow layout
 var _sub: Label
 var _title_gap: Control
+var _esc: Label
+var _tabs: Control                       # the row with Recent deals / News
+var _keep_heads: Array = []              # the goods tables' heads that stand over buttons, as wide as those
+var _tog_heads: Array = []
 var _civ_ids: Array = []
 var ways := TradeWay.new()               # reach-3: the search for ship routes (one at a time, a little each frame)
 var _asked := {}                         # civ id -> {mode, rec, had, seq, until}: pressed, not answered yet
@@ -186,7 +191,7 @@ func _init() -> void:
 	_build_civ_column(mid)
 	_build_levers(mid)
 	_build_deals(col)
-	_label(col, "Esc to close", DIM)
+	_esc = _label(col, "Esc to close", DIM)
 	_reset_caches()
 	root.visible = false
 	_restyle(GameTheme.ui_scale)
@@ -212,8 +217,11 @@ func _fit() -> void:
 	var chrome := _lever_card.get_combined_minimum_size().y - lever_cmin   # the card without its rows
 	var other := panel.get_combined_minimum_size().y - deals_scroll.custom_minimum_size.y - mid_min
 	var civ_min := _civ_col.get_combined_minimum_size().y
-	var above := civ_min + _mid.get_theme_constant(&"separation") if _mid.vertical else 0.0   # the civ cards over the levers
-	var key := "%s|%d|%d|%d|%d|%d" % [vp, int(want), int(lever_want), int(other), int(chrome), int(civ_min)]
+	var civ_want := 0.0
+	if _mid.vertical and civ_scroll.visible:
+		civ_want = civ_box.get_combined_minimum_size().y
+		civ_min -= civ_scroll.custom_minimum_size.y      # the column without its list, whose height is set below
+	var key := "%s|%d|%d|%d|%d|%d|%d" % [vp, int(want), int(lever_want), int(other), int(chrome), int(civ_min), int(civ_want)]
 	if key == _fit_key:
 		return
 	_fit_key = key
@@ -223,9 +231,24 @@ func _fit() -> void:
 	# (every row when it fits, else at least 4 and they scroll), then the deals take the rest
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
 	var deals_min := minf(want, 2 * ROW_H * k)
-	var lev := floorf(clampf(avail - deals_min - chrome - above, minf(lever_want, 4 * ROW_H * k), lever_want))
+	var room := avail - deals_min - chrome
+	var lev_min := minf(lever_want, LEVER_ROWS * ROW_H * k)
+	var above := 0.0                                     # the civ cards over the levers
+	if _mid.vertical:
+		# a phone: the levers keep LEVER_ROWS rows of their taller buttons, the civ cards take what is left, never under
+		# CIV_ROWS lines; what the cards do not need goes to the levers
+		room -= civ_min + _mid.get_theme_constant(&"separation")
+		var civ_least := minf(civ_want, CIV_ROWS * ROW_H * k)
+		var row: float = (levers[0].minus as Control).get_combined_minimum_size().y + 2 * k
+		lev_min = clampf(room - civ_least, lev_min, maxf(lev_min, minf(lever_want, ROW_H * k + LEVER_ROWS * row)))
+		var civ_h := floorf(clampf(room - lev_min, civ_least, civ_want))
+		if civ_scroll.visible:
+			civ_scroll.custom_minimum_size = Vector2(0, civ_h)
+		room -= civ_h
+		above = civ_min + _mid.get_theme_constant(&"separation") + civ_h
+	var lev := floorf(clampf(room, lev_min, lever_want))
 	lever_scroll.custom_minimum_size = Vector2(0, lev)
-	var mid_h := maxf(civ_min, chrome + lev) if above == 0.0 else above + chrome + lev
+	var mid_h := above + chrome + lev if _mid.vertical else maxf(civ_min, chrome + lev)
 	deals_scroll.custom_minimum_size = Vector2(0, floorf(clampf(avail - mid_h, deals_min, want)))
 
 ## nits-3: a window narrower than the page (1024x768 is 512 art px across): the two goods tables go one under the other
@@ -238,11 +261,12 @@ func _fit_width(vp: Vector2) -> void:
 		if _narrow.x > 0.0:
 			EconPhone.restore(deals_box)
 			EconPhone.restore(news_box)
+			for c: Control in [civ_box, _lever_card, _tabs]:
+				EconPhone.restore(c)
 		_narrow = now
 		GameTheme.set_min(panel, Vector2(w if thin else float(PANEL_W), 0))
 		_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if thin else TextServer.AUTOWRAP_OFF
 		_sub.size_flags_horizontal = Control.SIZE_EXPAND_FILL if thin else Control.SIZE_FILL
-		_title_gap.visible = not thin
 		_lever_cols.vertical = thin
 		_lever_sep.visible = not thin
 		# the engine keeps room only for the theme's thin bar: the margin holds the whole one, as in the build dock
@@ -250,7 +274,9 @@ func _fit_width(vp: Vector2) -> void:
 		lever_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if thin else ScrollContainer.SCROLL_MODE_SHOW_NEVER
 		lever_scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * GameTheme.ui_scale if thin else 0
 		_mid.vertical = thin and w < STACK_ART
-		GameTheme.set_min(civ_scroll, Vector2(0, CIV_STACK_H if _mid.vertical else 0))
+		GameTheme.set_min(civ_scroll, Vector2.ZERO)      # stacked: _fit gives it its height
+		_phone_parts(_mid.vertical)
+		_title_gap.visible = not thin or _mid.vertical
 		_fit_key = ""
 	if not thin:
 		return
@@ -260,6 +286,21 @@ func _fit_width(vp: Vector2) -> void:
 		room -= sb.get_minimum_size().x if sb != null else 0.0
 	EconPhone.settle(deals_box, room)
 	EconPhone.settle(news_box, room)
+
+## reach-3: a phone held upright: buttons a thumb can hit, the column heads as wide as those, and neither the line by the
+## title nor the one about the Esc key: their room is the civ cards'.
+func _phone_parts(on: bool) -> void:
+	_sub.visible = not on
+	_esc.visible = not on
+	var pm := maxi(int(_w.pm), EconPhone.THUMB_ART) if on else int(_w.pm)
+	var tog := maxi(int(_w.tog), EconPhone.THUMB_ART) if on else int(_w.tog)
+	for h: Control in _keep_heads:
+		GameTheme.set_min(h, Vector2(pm * 2 + int(_w.keep) + 4, 0))
+	for h: Control in _tog_heads:
+		GameTheme.set_min(h, Vector2(tog, 0))
+	if on:
+		for c: Control in [civ_box, _lever_card, _tabs]:
+			EconPhone.thumbs(c)
 
 # --- Public API --------------------------------------------------------------------------------
 
@@ -307,6 +348,8 @@ func refresh(p_sim) -> void:
 		if ids != _civ_ids:
 			_build_civ_cards(ids)
 			_restyle(GameTheme.ui_scale)       # the new "Agreements" buttons
+			if _mid.vertical:
+				EconPhone.thumbs(civ_box)
 		_fill_civ_cards(p_sim)
 		_ver = int(tr.version)
 		_dip_ver = dv
@@ -1050,6 +1093,7 @@ func _lever_table(parent: Control) -> VBoxContainer:
 	keep.tooltip_text = "Traders bring a good only while you have less than this,\nand take only what is above it. Shift-click -/+ for steps of %d." % STEP_BIG
 	var sell := _label(h, "Sell", DIM)
 	sell.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_keep_heads.append(keep)
 	GameTheme.set_min(sell, Vector2(_w.tog, 0))
 	sell.mouse_filter = Control.MOUSE_FILTER_PASS
 	sell.tooltip_text = "May traders take this good when you have more than you keep?"
@@ -1058,6 +1102,7 @@ func _lever_table(parent: Control) -> VBoxContainer:
 	GameTheme.set_min(buy, Vector2(_w.tog, 0))
 	buy.mouse_filter = Control.MOUSE_FILTER_PASS
 	buy.tooltip_text = "May traders bring this good when you have less than you keep?"
+	_tog_heads.append_array([sell, buy])
 	return t
 
 ## Which lever column good `r` sits in: 0..SPLIT-1 left, SPLIT..14 right, then the modern goods 3 left / 4 right.
@@ -1121,6 +1166,7 @@ func _build_deals(col: Control) -> void:
 	var tabs := HBoxContainer.new()
 	GameTheme.set_sep(tabs, 2)
 	v.add_child(tabs)
+	_tabs = tabs
 	deals_tab = _small_button(tabs, "Recent deals", Vector2.ZERO)
 	news_tab = _small_button(tabs, "News", Vector2.ZERO)
 	var grp := ButtonGroup.new()
