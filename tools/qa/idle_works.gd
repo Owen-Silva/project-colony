@@ -9,6 +9,8 @@ extends SceneTree
 ##   TOT  people and work of the town                WP   one workplace: places, workers (mean, min, max), first reason
 ##   RS   empty places per kind, owner and reason    JL   people without work per reason       GD  goods made and held
 ##   DY   every day: the works crew and its places, the empty places split by who should fill them
+##   CR   (with ST) what the free crew does while a public site is open, and what the open sites wait for
+##   ST   one public site or level up finished: its days from placing to done
 ##   JX   some people without work, one by one       EC   the economy's people and posts (after the charter)
 ## Runs in a v0.3.0 tree too (copy it there together with bricks_town.gd).
 
@@ -27,6 +29,7 @@ const MIN := 1800
 const DAY := 18000
 const SNAPS := [3000, 9000, 15000]       # ticks of the day at which the reasons are asked
 const JX_MAX := 6
+const SITE_ORDER := ["build", "carry", "coming", "hand", "made", "cut_off"]
 const GOODS := [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.FOOD]
 
 
@@ -51,6 +54,10 @@ class Probe extends RefCounted:
 	var jx: Array = []
 	var chart_at := -1
 	var split := [0, 0, 0, 0]    # empty places: public, crew short of its places | public, else | family | company
+	var cr := {}                 # crew work while a public site is open: name -> summed over the samples
+	var open_at := {}            # open public site ("id" or "id^level") -> [tick first seen, samples, samples short of a good]
+	var st_n := 0
+	var st_ticks := 0
 	var day0 := [0, 0, 0, 0, 0, 0]   # split, people without work and snapshots at the last DY line
 
 	func _add(d: Dictionary, k: String, n: int) -> void:
@@ -63,13 +70,15 @@ class Probe extends RefCounted:
 			return
 		if chart_at < 0 and c.cit.chartered:
 			chart_at = t
-			print("CHARTER seed=%d day=%.1f" % [sd, float(t) / DAY])
+			print("CHARTER seed=%d day=%.1f hash=%d" % [sd, float(t) / DAY, s.state_hash()])
 		if made0.is_empty():
 			made0 = Array(c.produced).duplicate()
 		var m := t / MIN
 		if m != seen:
 			seen = m
 			_sample(c)
+		if t % 300 == 0:
+			_crew(c, t)
 		if SNAPS.has(t % DAY):
 			_snap(c)
 		if t > 0 and t % DAY == 0:
@@ -89,6 +98,83 @@ class Probe extends RefCounted:
 				sd, day, "charter" if c.cit.chartered else "before", c.population(), o[4], c.cit.crew_ids().size(),
 				c.cit.crew_places(), o[0], o[1], o[2], o[3]])
 		day0 = now
+
+	## What an open public site can use now: "build" (all its goods are there), "carry" (the public holds some of them),
+	## "coming" (the rest is on its way), "hand" (short of a good people can gather), "made" (short of a made one).
+	func _site(c, cost: Array, got: Array, inc: Array) -> String:
+		var full := true
+		var r0 := ""
+		for r in cost.size():
+			if int(got[r]) < int(cost[r]):
+				full = false
+			if int(cost[r]) - int(got[r]) - int(inc[r]) <= 0:
+				continue
+			if mini(int(c.stock[r]) - int(c.stock_reserved[r]), int(c.cit.held(0, r))) > 0:
+				return "carry"
+			if r0 != "hand":
+				r0 = "hand" if HostColony.COMMONS_KIND.has(r) else "made"
+		return "build" if full else ("coming" if r0 == "" else r0)
+
+	func _crew(c, t: int) -> void:
+		var live := {}
+		var ids := {}
+		var best := ""
+		for b in c.buildings:
+			if int(b.get("own", 0)) != 0 or b.has("eo"):
+				continue
+			var up: bool = b.done and b.has("up")
+			if b.done and not up:
+				continue
+			var cost: Array = Levels.step_cost(String(b.kind), int(b.up)) if up else Defs.cost_of(b)
+			var got: Array = b.up_dl if up else b.delivered
+			var w: String = "cut_off" if c._skip_unreachable(b) else _site(c, cost, got, b.up_inc if up else b.incoming)
+			var key := "%s#%d%s" % [b.kind, int(b.id), "^%d" % int(b.up) if up else ""]
+			live[key] = true
+			ids[int(b.id)] = 0
+			var row: Array = open_at.get(key, [t, 0, 0])
+			row[1] += 1
+			row[2] += 1 if w == "hand" or w == "made" or w == "cut_off" else 0
+			open_at[key] = row
+			_add(cr, "site_" + w, 1)
+			if best == "" or SITE_ORDER.find(w) < SITE_ORDER.find(best):
+				best = w
+		for key: String in open_at.keys():
+			if live.has(key):
+				continue
+			var row: Array = open_at[key]
+			var gone: bool = c.building(int(key.get_slice("#", 1).get_slice("^", 0))) == null
+			if not gone:
+				st_n += 1
+				st_ticks += t - int(row[0])
+			print("ST seed=%d day=%.2f era=%s site=%s %s days=%.2f short_share=%d%%" % [sd, float(t) / DAY,
+				"charter" if c.cit.chartered else "before", key, "gone" if gone else "done", float(t - int(row[0])) / DAY,
+				int(row[2]) * 100 / int(row[1])])
+			open_at.erase(key)
+		if live.is_empty():
+			return
+		_add(cr, "samples", 1)
+		_add(cr, "best_" + best, 1)
+		_add(cr, "sites", live.size())
+		var busy := 0
+		var stand := 0
+		for aid in c.cit.crew_ids():
+			var a = c.agent(int(aid))
+			if a == null or not HostColony._free_crew(a):
+				continue
+			_add(cr, "free", 1)
+			var k := String(a.task.get("k", ""))
+			var w := "other_" + k
+			if (k == "haul" and ids.has(int(a.task.get("to", 0)))) or (k == "build" and ids.has(int(a.task.get("b", 0)))):
+				w = "site_haul" if k == "haul" else "site_build"
+				busy += 1
+			elif k == "gather":
+				w = "gather"
+			elif k == "" or k == "wander":
+				w = "stand"
+				stand += 1
+			_add(cr, "do_" + w, 1)
+		_add(cr, "at_once_%s" % ("0" if busy == 0 else ("1-3" if busy <= 3 else ("4-6" if busy <= 6 else ("7-12" if busy <= 12 else "13+")))), 1)
+		cr["max_busy"] = maxi(int(cr.get("max_busy", 0)), busy)
 
 	func _sample(c) -> void:
 		for b in c.buildings:
@@ -411,8 +497,23 @@ class Probe extends RefCounted:
 				held += int(cit.hh.claim(h, r))
 			print("GD %s %s made=%d store=%d public=%d families=%d short_days=%d" % [head, Defs.RES_NAMES[r],
 				int(c.produced[r]) - int(made0[r]), int(c.stock[r]), int(cit.pub[r]), held, int(cit.short_days[r])])
+		var o := ""
+		var ck: Array = cr.keys()
+		ck.sort()
+		for k: String in ck:
+			o += " %s=%d" % [k, int(cr[k])]
+		print("CR %s%s" % [head, o])
+		var last := "deaths=%d sites_done=%d site_days=%.2f" % [int(cit._stats.get("deaths", 0)), st_n, float(st_ticks) / DAY]
+		cr.clear()
 		if c.econ != null and c.econ.chartered():
 			_econ(c, head)
+			var f = c.econ.firms
+			var open := 0
+			for fid in f.n:
+				open += 0 if int(f.status[fid]) == DE.FS_FREE else 1
+			last += " companies=%d ever=%d family_rows=%d family_open=%d" % [open, int(f.next_serial),
+				c.econ.cit_hand.get("rows", []).size(), c.econ.handover_firms().size()]
+		print("SUM %s %s" % [head, last])
 		made0 = Array(c.produced).duplicate()
 		at.clear()
 		why.clear()
