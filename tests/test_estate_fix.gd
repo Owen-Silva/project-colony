@@ -361,3 +361,25 @@ func test_the_charter_lets_that_debt_off(t) -> void:
 	cit.handover()
 	t.check(cit._mk_debt.is_empty() and int(cit._stats.get("store_let_off", 0)) == 20 * int(VP[STONE]), "the charter lets it off (%d)" % int(cit._stats.get("store_let_off", 0)))
 	_ledger(t, cit, "after the charter")
+
+# === 7: the hash while offers are being made ======================================================================
+
+func test_the_hash_sees_half_made_offers(t) -> void:
+	var w: Array = ss._town(400)
+	var host = w[0]
+	var cit = w[1]
+	t.check(not str(cit.canonical()).contains("mkp"), "no market: nothing extra in the hash")
+	host._day = DC.MARKET_FROM_DAY
+	host._day_time = DC.MARKET_TIME
+	cit._mk_day = 0
+	for i in 3:                        # it opens, then one family a tick
+		cit._market_step(DC.MARKET_FROM_DAY, false)
+	t.check(cit._mk_state == 1 and cit._mk_i == 2, "two families' offers are made (%d)" % cit._mk_state)
+	for a in ["_mk_want", "_mk_value"]:
+		var was := str(cit.canonical())
+		var v: PackedInt64Array = cit.get(a).duplicate()
+		v[RES + STONE] += 1
+		cit.set(a, v)
+		t.check(str(cit.canonical()) != was, "a different %s gives a different hash" % a)
+	sf._end_market(cit)
+	t.check(not str(cit.canonical()).contains("mkp"), "the market is over: nothing extra in the hash")

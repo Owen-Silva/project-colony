@@ -2418,6 +2418,8 @@ func canonical() -> Array:
 		out.append(["mkd", _mk_debt.duplicate(true)])
 	if not _mk_sale.is_empty():                # lane store-fix: only while the store's sale takes more than one tick
 		out.append(["sale", _sale_save()["mk_sale"]])
+	if _mk_state == 1:                         # lane estate-fix: while offers are being made, what is made so far (the offer is the escrow)
+		out.append(["mkp", Array(_mk_want.slice(0, _mk_i * RES)), Array(_mk_value.slice(0, _mk_i * RES))])
 	if jobs_on:                                # v0.2.1 jobs: only when on (hashes with jobs off unchanged)
 		# lane v021-citperf: the phased review's place gets its own row, just before the jobs row,
 		# so the jobs row keeps its shape (4 entries) and stays last (tests pin both).
