@@ -80,6 +80,8 @@ func test_planet_shore_water_stands_off_the_land(t) -> void:
 							var v := PlanetWater.lab(c)
 							if v.y < 0.0 or v.z < 0.05:
 								cold.append("%s %s" % [what, c.to_html(false)])
+						if water.x > PlanetWater.lab(looks["shallow"]).x - 0.05:      # lighter than its own fire: a flat yellow sheet
+							cold.append("%s is no darker than its glow" % what)
 					elif Bake._moved_looks.has(b | pal << 8):
 						var sh := PlanetWater.lab(looks["shallow"])
 						var fm := PlanetWater.lab(looks["foam"])
@@ -130,6 +132,7 @@ func test_planet_shore_the_move(t) -> void:
 					if absf(w.x - PlanetWater.lab(land).x) < PlanetWater.GAP_L - 0.02 or dark.x < NIGHT.x or dark.y < NIGHT.y:
 						bad.append("%s %s, at night %s" % [c.to_html(false), w, dark])
 				if PlanetWater.night(c).distance_to(Look.lab(Look.on_screen(c, Look.MIDNIGHT, 2))) > 0.005 \
+						or PlanetWater.haze(c).distance_to(Look.lab(Look.on_screen(c, Look.MIDNIGHT, 3))) > 0.005 \
 						or PlanetWater.day(c).distance_to(Look.lab(Look.on_screen(c, Look.NOON, 1, 2))) > 0.005:
 					off.append(c.to_html(false))
 	t.check(bad.is_empty(), "every water ends up off its land (%d do not, e.g. %s)" % [bad.size(), "" if bad.is_empty() else bad[0]])
@@ -153,6 +156,13 @@ func test_planet_shore_the_move(t) -> void:
 	var ash := Color("#8f8687")
 	var hot := PlanetWater.lab(PlanetWater.moved(pool, PlanetWater.shift(pool, rock, ash, fire)))
 	t.check(hot.x > PlanetWater.lab(pool).x and hot.y > 0.05 and hot.z > 0.05, "lava too near its rock glows brighter: %s" % hot)
+	for land: Array in [[rock, ash], [Color("#41262a"), Color("#9d8071")], [Color("#4c4747"), Color("#afa997")]]:      # volcanic's three grounds
+		var c := PlanetWater.moved(pool, PlanetWater.shift(pool, land[0], land[1], fire))
+		var least := 9.0
+		for l: Color in land:
+			for sky in 4:
+				least = minf(least, Look.apart(c, l, Look.MIDNIGHT, sky).x)
+		t.check(least >= NIGHT.x and PlanetWater.lab(c).x < PlanetWater.lab(fire).x - 0.05, "lava stands off rock and ash under every night sky and stays redder than its fire: %s, %.3f" % [c.to_html(false), least])
 	t.check(PlanetWater.lab(PlanetWater.moved(pool, PlanetWater.shift(pool, rock, ash))).z < 0.0, "the same red without a fire is a lake: water")
 	t.check(PlanetWater.shift(pool, Color("#e0d8c8"), Color("#141018"), fire) == Vector3.ZERO, "lava far from its land stays as it is")
 	t.check(not PlanetWater.molten(Color("#225b5d"), fire) and not PlanetWater.molten(Color("#4c6b20"), fire), "a teal or a green spring with a fiery rim is no lava")

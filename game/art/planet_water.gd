@@ -16,7 +16,7 @@ const GAP_L := 0.14            # OKLab lightness the water keeps from the land b
 const GAP := 0.15              # OKLab distance (lightness and hue together)
 const DAY_L := 0.095           # the same two on the screen of the hardest day (day()): a red sun takes a third of the step
 const DAY_GAP := 0.125
-const NIGHT_L := 0.027         # and of the hardest night (night()), where every step is about a quarter of the day's
+const NIGHT_L := 0.027         # and of the hardest nights (night(), haze()), where every step is about a quarter of the day's
 const NIGHT_GAP := 0.041
 const FOAM_GAP := 0.10         # the foam line's lightness over the shore and over the shallows, on a moved water
 const DARKEST := 0.30          # the water's mean lightness stays in here: no black pit, no white sheet
@@ -35,7 +35,6 @@ const EARTH := 0.03            # OKLab b (yellow) from 0 to here: from not at al
 const GREY := Vector2(0.035, 0.025)   # OKLab colourfulness, the same
 const NO_NIGHT := 10.0         # a move that only stands off by day: taken when there is no other
 const GLOW := 0.105            # OKLab b of shallows that are fire (volcanic 0.132; the next warmest, a clay lake's, 0.08)
-const LAVA_NIGHT_L := 0.033    # NIGHT_L for lava: the bluest night is not the worst one for a red
 const DIM_COST := 1.6          # lava glows before it sinks
 const RIM := 0.03              # OKLab a or b over this is a warm colour: no edge for a water that is not warm itself
 const SHALLOW_STEP := 0.12     # new shallows over their water, in lightness (what the recipes' own ramps step)
@@ -61,26 +60,32 @@ static func from_lab(v: Vector3, alpha := 1.0) -> Color:
 	return Color(c.r, c.g, c.b, alpha)
 
 ## A ground colour on the screen (grade.gdshader), in OKLab. day: under the reddest sky and sun a planet has, night: full
-## darkness under the bluest sky. There land and water are hardest to tell apart; every other sky shows them further.
+## darkness under the bluest sky, haze: under the warmest. There land and water are hardest to tell apart; every other sky
+## shows them further. (Lava darker than its land is nearest to it in the haze, lava lighter than its land in the blue.)
 static func day(c: Color) -> Vector3:
-	return _screen(c, DAY_TINT, 0.0)
+	return _screen(c, DAY_TINT, NIGHT_CAST, 0.0)
 
 static func night(c: Color) -> Vector3:
-	return _screen(c, NIGHT_TINT, 0.65)
+	return _screen(c, NIGHT_TINT, NIGHT_CAST, 0.65)
+
+static func haze(c: Color) -> Vector3:
+	return _screen(c, HAZE_TINT, HAZE_CAST, 0.65)
 
 const LUM := Vector3(0.299, 0.587, 0.114)
 const DAY_TINT := Vector3(1.0, 0.8547, 0.7486)         # night_overlay.gd's tint at noon * SKY_TINT[1] * SUN_TINT[2]
 const NIGHT_TINT := Vector3(0.3070, 0.3937, 0.6945)    # and at midnight * SKY_TINT[2]
 const NIGHT_CAST := Vector3(0.27, 0.36, 0.66)          # SKY_NIGHT[2]
+const HAZE_TINT := Vector3(0.3337, 0.3998, 0.6250)     # the same two for sky 3
+const HAZE_CAST := Vector3(0.33, 0.35, 0.54)
 
-static func _screen(c: Color, tint: Vector3, dark: float) -> Vector3:
+static func _screen(c: Color, tint: Vector3, cast: Vector3, dark: float) -> Vector3:
 	var g := Vector3(c.r, c.g, c.b)
 	var l := g.dot(LUM)
 	g = g * Vector3(1.03, 1.0, 0.96) + Vector3(0.008, 0.004, 0.0) + (1.0 - smoothstep(0.0, 0.42, l)) * Vector3(0.028, 0.0, 0.04)
 	g = Vector3(l, l, l).lerp(g, 1.08)
 	g = (g + 0.12 * g * (Vector3.ONE - g) * (1.0 - dark)) * tint
 	l = g.dot(LUM)
-	g = g.lerp(Vector3(l, l, l).lerp(g, 0.5) * NIGHT_CAST * 1.25, dark)
+	g = g.lerp(Vector3(l, l, l).lerp(g, 0.5) * cast * 1.25, dark)
 	return lab(Color(clampf(g.x, 0.0, 1.0), clampf(g.y, 0.0, 1.0), clampf(g.z, 0.0, 1.0)))
 
 static func stands_off(w: Vector3, land: Vector3, light := GAP_L, gap := GAP) -> bool:
@@ -93,11 +98,10 @@ static func shift(water: Color, shore: Color, open: Color, glow := Color.BLACK) 
 	var w := lab(water)
 	var s := lab(shore)
 	var o := lab(open)
-	var lands: Array[Vector3] = [day(shore), day(open), night(shore), night(open)]
+	var lands: Array[Vector3] = [day(shore), day(open), night(shore), night(open), haze(shore), haze(open)]
 	var lava := molten(water, glow)
 	var fire := lab(glow)
-	var night_l := LAVA_NIGHT_L if lava else NIGHT_L
-	if stands_off(w, s) and stands_off(w, o) and _day_off(water, lands) and _night_off(water, lands, night_l):
+	if stands_off(w, s) and stands_off(w, o) and _day_off(water, lands) and _night_off(water, lands):
 		return Vector3.ZERO
 	var best := Vector3.ZERO
 	var cost := INF
@@ -123,7 +127,7 @@ static func shift(water: Color, shore: Color, open: Color, glow := Color.BLACK) 
 				to = lab(c)
 				if not (stands_off(to, s) and stands_off(to, o) and _day_off(c, lands)):
 					continue
-				var dark := _night_off(c, lands, night_l)
+				var dark := _night_off(c, lands)
 				var k := base + d * step + (0.0 if dark else NO_NIGHT)
 				if k < cost:
 					cost = k
@@ -148,14 +152,17 @@ static func _ember(w: Vector3, fire: Vector3, x: float) -> Vector3:
 static func earthy(ab: Vector2) -> float:
 	return clampf(maxf(ab.y / EARTH, (GREY.x - ab.length()) / (GREY.x - GREY.y)), 0.0, 1.0)
 
-## lands = the shore and the open ground on the day screen, then on the night screen.
+## lands = the shore and the open ground on the day screen, then on the two night screens.
 static func _day_off(c: Color, lands: Array[Vector3]) -> bool:
 	var n := day(c)
 	return stands_off(n, lands[0], DAY_L, DAY_GAP) and stands_off(n, lands[1], DAY_L, DAY_GAP)
 
-static func _night_off(c: Color, lands: Array[Vector3], light: float) -> bool:
+static func _night_off(c: Color, lands: Array[Vector3]) -> bool:
 	var n := night(c)
-	return stands_off(n, lands[2], light, NIGHT_GAP) and stands_off(n, lands[3], light, NIGHT_GAP)
+	if not (stands_off(n, lands[2], NIGHT_L, NIGHT_GAP) and stands_off(n, lands[3], NIGHT_L, NIGHT_GAP)):
+		return false
+	n = haze(c)
+	return stands_off(n, lands[4], NIGHT_L, NIGHT_GAP) and stands_off(n, lands[5], NIGHT_L, NIGHT_GAP)
 
 ## Colour c of a moved water (`by` = shift()): the ramp keeps its steps in proportion.
 static func moved(c: Color, by: Vector3) -> Color:
