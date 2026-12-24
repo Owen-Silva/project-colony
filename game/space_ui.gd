@@ -27,6 +27,8 @@ const Bake = preload("res://game/art/biome_bake.gd")
 const HOME := 0
 const PICK_FIRST := "Pick a place to land first. Press Where to."
 const NO_PLANET := "No planet near here has ground to land on."
+const STAY := "You stay on %s."        # the question before a ship flies home without my hero
+const STAY_WHY := "Another rocket has to come and get you."
 const FULL_QUIET_MS := 180000         # a new town that starts full was told so in its own words: the red box waits
 const SAY_MS := 7000
 const NEW_FULL := "Your new town on %s is full. %d goods wait on the ship: build Storage, then take them off."
@@ -291,7 +293,7 @@ func _ship_do(id: int) -> void:
 		if not r.full:
 			pick_place(int(r.to), id)
 		elif _can_go_back(r):
-			send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1))
+			_ask_stay(id, int(r.to), _back(r), func(): send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1)))
 		return
 	space_map.close()
 	main.map_view.visible = false
@@ -308,6 +310,24 @@ func _back(r: Dictionary) -> int:
 
 func _can_go_back(r: Dictionary) -> bool:
 	return main.uni.why_launch(main.me, -int(r.id), _back(r)) == ""
+
+## Would ship `id` leave my hero behind on planet `body`: it flies home, he stands there, and no other ship of mine with
+## fuel does.
+func _left_behind(id: int, body: int, to: int) -> bool:
+	if to != HOME or body == HOME or main.uni.where(main.me) != body:
+		return false
+	for r: Dictionary in main.uni.ships(main.me):
+		if int(r.id) != id and int(r.phase) == 0 and int(r["from"]) == body and r.fuel:
+			return false
+	return true
+
+## Runs `go`, after a question when my hero stays behind. Enter is "Not now".
+func _ask_stay(id: int, body: int, to: int, go: Callable) -> void:
+	if not _left_behind(id, body, to):
+		go.call()
+		return
+	main.mp_confirm.ask(STAY % main.uni.body_name(body), STAY_WHY, "Launch anyway", "Not now", go, Callable())
+	main.mp_confirm.no_btn.grab_focus()
 
 # ---------------------------------------------------------------- the pad
 
@@ -379,13 +399,18 @@ func _flight(what: String, pad: int) -> void:
 			map_pad = pad
 			_open_map()
 		"launch":
-			var pick := _pick(pad)
-			if why_not(pad, _ship(pad), pick) != "":
-				return
-			main._enqueue_ui_command(Commands.space_launch(main.sim.tick, pad, int(pick.to), pick.spot.x, pick.spot.y))
-			picks.erase(_key(pad))
-			view.sent(int(_ship(pad).id))
-			_pad_away()
+			if why_not(pad, _ship(pad), _pick(pad)) == "":
+				_ask_stay(int(_ship(pad).id), here(), goal(), _launch.bind(pad, here()))
+
+## `body`: the planet it was asked on. A question can stand for a while: everything is looked at again.
+func _launch(pad: int, body: int) -> void:
+	var pick := _pick(pad)
+	if here() != body or why_not(pad, _ship(pad), pick) != "":
+		return
+	main._enqueue_ui_command(Commands.space_launch(main.sim.tick, pad, int(pick.to), pick.spot.x, pick.spot.y))
+	picks.erase(_key(pad))
+	view.sent(int(_ship(pad).id))
+	_pad_away()
 
 # ---------------------------------------------------------------- the travel map
 
