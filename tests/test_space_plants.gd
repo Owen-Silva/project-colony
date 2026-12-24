@@ -94,7 +94,7 @@ func scene_test_space_plants_menu(t) -> void:
 func test_space_plants_real_cost(t) -> void:
 	for kind: String in PLANTS:
 		var e := {}
-		for x in Contract.catalog_modern():
+		for x in Contract.picker_catalog():
 			if String(x.id) == kind:
 				e = x
 		t.check(not e.is_empty() and String(e.category) == "Industry", "%s stands under Industry" % kind)

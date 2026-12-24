@@ -213,7 +213,7 @@ class ChainPlayer extends S3.S3Player:
 			mark("cloth")
 		if first.has("parts"):
 			mark("part")
-		for id in ["logistics", "civics", "brickmaking", "steelmaking"] + LATE_FIVE:
+		for id in ["logistics", "civics", "brickmaking", "steelmaking", "glassmaking", "cement"] + LATE_FIVE:
 			if c.tech.unlocked(id):
 				mark(id)
 		if Charter.hall_done(c):
@@ -223,12 +223,29 @@ class ChainPlayer extends S3.S3Player:
 		for e in [[R.STEEL, "first_steel"], [R.ELECTRONICS, "first_electro"], [R.ALLOY, "first_alloy"], [R.ENGINE, "first_engine"]]:
 			if int(c.produced[e[0]]) > 0:
 				mark(e[1])
-		for b in Pad.of(s, 0):
+		for b in pubs:
+			if Defs.is_town_plant(b.kind):
+				mark("%s_%s" % [b.kind, "built" if b.done else "placed"])
+				if b.done:
+					mark("%s_placed" % b.kind)
+			elif b.kind == Pad.KIND:
+				mark("pad_placed")
+		var want: PackedInt64Array = c.econ_works_want()
+		for e in [[R.GLASS, "glass"], [R.CONCRETE, "concrete"]]:
+			if not want.is_empty() and want[e[0]] > 0:
+				mark(e[1] + "_asked", "the town wants %d" % want[e[0]])
+			if _have(e[0]) > 0:
+				mark(e[1] + "_here")
+		for b in _pads():
 			mark("pad")
 			if b.has("rk"):
 				mark("rocket_begun")
 			if Pad.state(b) == Pad.READY:
 				mark("rocket")
+
+	## His finished launch pads (Pad.of gives their ids).
+	func _pads() -> Array:
+		return Pad.of(s, 0).map(func(id): return s.colony.building(int(id)))
 
 	## True once nothing new has happened for give_min. Every stuck_min of it prints one STUCK line with why.
 	func _stalled() -> bool:
@@ -508,7 +525,11 @@ class ChainPlayer extends S3.S3Player:
 		if int(s.tick) < int(wait_till.get("spot " + name, 0)):
 			return "no place"
 		var cost: Array = Defs.bdef(kind).cost
+		# Only companies make these two, and they start when the town asks: the site is what asks.
+		var asks: bool = Defs.is_town_plant(kind) or kind == Pad.KIND
 		for r in Defs.RES_COUNT:
+			if asks and r in [R.GLASS, R.CONCRETE]:
+				continue
 			if int(cost[r]) > 0 and _have(r) - int(owed4[r]) < mini(int(cost[r]), 20):
 				return "short of %s" % Defs.RES_NAMES[r]
 		var p := _place_for(name, kind)
@@ -712,7 +733,7 @@ class ChainPlayer extends S3.S3Player:
 		if u.where(0) != Universe.HOME:
 			_steer4()
 			return
-		var pads: Array = Pad.of(s, 0)
+		var pads: Array = _pads()
 		if pads.is_empty() or ms.has("landing"):
 			return
 		var c = s.colony
