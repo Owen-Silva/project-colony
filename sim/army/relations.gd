@@ -330,7 +330,7 @@ static func _came_bit(a: int, b: int) -> int:
 func came_down(a: int, b: int, here: bool, t: int) -> void:
 	if a == b or not _ok(a) or not _ok(b):
 		return
-	if cols[a * K_N + K_ON] == 0 and not came_any(a):
+	if cols[a * K_N + K_ON] == 0 and not keeps_clock(a):
 		_k_clear(a)
 		if not here:
 			shelter(a, t)
@@ -362,11 +362,22 @@ func _came_foe(p: int) -> bool:
 			return true
 	return false
 
-## A slot without a town keeps its clocks only while its player's soldiers are down.
+## A slot without a town keeps its clocks only while its player's soldiers are down, or while a pact or an offer of his
+## stands: an offer made to somebody who is out of the game waits until set_presence says that he is back.
 func _came_tidy() -> void:
 	for p in PLAYERS:
-		if cols[p * K_N + K_ON] == 0 and not came_any(p):
+		if cols[p * K_N + K_ON] == 0 and not keeps_clock(p):
 			_k_clear(p)
+
+func keeps_clock(p: int) -> bool:
+	if came_any(p):
+		return true
+	if pacts.is_empty() or not _ok(p):
+		return false
+	for q in PLAYERS:
+		if pact_of(p, q) != 0 or offer_of(p, q) != 0 or offer_of(q, p) != 0:
+			return true
+	return false
 
 ## What of `came` the army's tables follow and matrix_key has no room for: the pairs, who is out of the game, whom a
 ## shield covers. 0 = no such war at t. 48 bits.
@@ -802,6 +813,7 @@ func _pact_derive() -> void:
 						_pact_due = mini(_pact_due, pacts[o + S_END])
 	if not used:
 		pacts = PackedInt64Array()
+	_came_tidy()                                 # (whose last agreement ended, and he has no town here)
 
 ## Bit f set = faction f is a player whose pact with pid is `kind` (walls.gd friend_mask / shut_mask).
 func pact_mask(pid: int, kind: int) -> int:
@@ -1105,8 +1117,8 @@ func from_dict(d: Dictionary) -> void:
 			if pf[i] >= 0 and pf[i] < PAIRS:
 				for f in S_N:
 					pacts[pf[i] * S_N + f] = pf[i + 1 + f]
-	_pact_derive()
 	came = int(d.get("came", 0)) & ((1 << PAIRS) - 1)
+	_pact_derive()
 	_n_on = 0
 	for p in PLAYERS:
 		_n_on += int(cols[p * K_N + K_ON])

@@ -36,6 +36,7 @@ RULES = [
     ("landed while PvP is off", [(REL, "\tif a == b or not _ok(a) or not _ok(b):\n\t\treturn\n\tif cols", "\tif a == b or not _ok(a) or not _ok(b) or not pvp_on():\n\t\treturn\n\tif cols", 1)], T, ["war_goes_on_after_a_peace"]),
     ("a pact only stops it", [(REL, "\treturn {\"did\": \"accept\", \"kind\": kind}", "\tcame_gone(a, b)\n\tcame_gone(b, a)\n\treturn {\"did\": \"accept\", \"kind\": kind}", 1)], T, ["war_goes_on_after_a_peace"]),
     ("no shield over walls at peace", [(REL, "== 0 and _came_foe(p))", "== 0 and came_any(p))", 1)], T, ["war_goes_on_after_a_peace"]),
+    ("an offer waits for who has nobody down", [(REL, "\tif came_any(p):\n\t\treturn true\n\tif pacts.is_empty()", "\tif came_any(p) or true:\n\t\treturn came_any(p)\n\tif pacts.is_empty()", 1)], T, ["an_offer_waits_when_nobody_is_down"]),
     ("the town they came for falls", [(REL, "\tclear_bld_colony(pid)\n\t_n_on -= 1\n", "\tclear_bld_colony(pid)\n\t_n_on -= 1\n\tfor q in PLAYERS:\n\t\tcame &= ~(_came_bit(pid, q) | _came_bit(q, pid))\n", 1)], T, ["the_town_they_came_for_falls"]),
     ("the rows are in the save", [(SIM, 'd["drops"] = drops.to_dict()', "pass", 1)], T, ["saved_in_the_fight"]),
     ("the rows are in the hash", [(SIM, "a.append(drops.canonical())", "pass", 1)], T, ["saved_in_the_fight"]),

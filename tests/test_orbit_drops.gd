@@ -637,6 +637,35 @@ func test_war_goes_on_after_a_peace(t) -> void:
 			s.army.kill(u)
 		t.check(rel.came == 0 and s.drops.is_empty() and not rel.pair_war(0, 1, s.tick), "%s: it ends with the last man" % way)
 
+## A peace offered to a player who is out of the game waits for him, also when his last man here dies meanwhile.
+func test_an_offer_waits_when_nobody_is_down(t) -> void:
+	var w := _guest()
+	var s = w[0]
+	var rel = s.relations
+	_open(s, [0])
+	Drops.land(s, 1, 0, [_made(2)], NC._land(s, w[1], 60))
+	_online(s, 1, false)
+	t.check(not rel.pact(0, 1, "offer", Rel.PACT_PEACE, s.tick).has("err") and rel.offer_rests(0, 1), "the offer waits for him")
+	for u: int in _row_men(s, 0):
+		s.army.kill(u)
+	t.check(rel.came == 0 and rel.offer_rests(0, 1) and not rel.is_on(1), "his men are gone: it waits, and he is still out of the game")
+	_trip(t, s, "an offer waits, nobody down")
+	TF._steps(s, 60)
+	_online(s, 1, true)
+	t.check(rel.is_on(1) and not rel.offer_rests(0, 1) and rel.offer_left(0, 1, s.tick) == Rel.PACT_OFFER_TICKS, "he is back: its time runs: %d" % rel.offer_left(0, 1, s.tick))
+	t.check(rel.pact(1, 0, "accept", Rel.PACT_PEACE, s.tick).get("did", "") == "accept", "he takes it")
+	_online(s, 1, false)
+	t.check(not rel.pact(0, 1, "offer", Rel.PACT_ALLY, s.tick).has("err") and rel.offer_rests(0, 1), "one made under a peace waits as well")
+	_trip(t, s, "at peace, a second offer waits")
+	_online(s, 1, true)
+	rel.pact(0, 1, "break", Rel.PACT_PEACE, s.tick)
+	rel.pacts[Rel._sr(0, 1) + Rel.S_END] = s.tick + 30          # (its day of notice, cut short)
+	rel._pact_derive()
+	_online(s, 1, false)
+	TF._steps(s, 31)
+	t.check(rel.pacts.is_empty() and rel.is_on(1), "nothing of his is left here: his place is as if he had never come")
+	_trip(t, s, "nothing agreed any more")
+
 ## The town they came for falls: they are at war with nobody, and with the next town its player founds here.
 func test_the_town_they_came_for_falls(t) -> void:
 	var w := _guest()

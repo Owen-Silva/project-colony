@@ -537,10 +537,11 @@ func _wire_others() -> void:
 		if p.colony != null:
 			p.colony.sync_chg()
 
-## orbit-3: whose shield clocks run here: he has a town, or soldiers of his came down from orbit.
+## orbit-3: whose shield clocks run here: he has a town, or soldiers of his came down from orbit, or what he agreed or was
+## offered then still stands.
 func _keeps_clock(pid: int) -> bool:
 	var p = player(pid)
-	return p != null and (p.colony != null or relations.came_any(pid))
+	return p != null and (p.colony != null or relations.keeps_clock(pid))
 
 ## Online: the hero stands at home (_safe_spot rules) and sees again; with `stay` (he was gone less than the grace) he
 ## stands where he left the world, so a dropped line in a fight takes nobody home with a full pack. Offline: the hero leaves the world (not
