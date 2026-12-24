@@ -438,6 +438,9 @@ func test_orbit_shots_at_the_ground(t) -> void:
 	var fire := Commands.orbit_fire(0, int(r.id), 41, 20)
 	t.check(u.orbit_why(1, fire) == Orbit.E_NO_ATTACK, "not without an attack")
 	Away._attack(u, to, 1, 0)
+	var ground := Shelled.new()
+	ground.x = [90 * Defs.SUB]
+	u.bodies[to].army = ground
 	t.check(u.orbit_why(1, fire) == Orbit.E_TOO_FAR, "nor without a soldier of his near it")
 	r["sh"] = Ships.SHOTS[FIGHTER]
 	t.check(u.orbit_why(1, fire) == Orbit.E_NO_SHOTS, "nor with none left")

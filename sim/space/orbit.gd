@@ -74,11 +74,11 @@ const E_LIFT_ROOM := "There is not enough room in this ship for them."
 ## a blockade), somebody left at `off`, the time of rest is over at `rest`.
 var rows: Array = []                                # {body, by, foe, warn, end, off, rest}, by (body, by, foe)
 var falls: Array = []                               # {ship, body, x, y, t}, by ship
-var marks: Array = []                               # {body, by, x, y, t}, by (body, t, by, x, y)
+var marks: Array = []                               # {body, by, foe, x, y, t}, by (body, t, by, x, y)
 
 const ROW := ["body", "by", "foe", "warn", "end", "off", "rest"]
 const FALLS := ["ship", "body", "x", "y", "t"]
-const MARKS := ["body", "by", "x", "y", "t"]
+const MARKS := ["body", "by", "foe", "x", "y", "t"]
 
 func is_empty() -> bool:
 	return rows.is_empty() and falls.is_empty() and marks.is_empty()
@@ -145,27 +145,27 @@ static func _falls_due(u) -> void:
 		if int(r.get("task", 0)) != Task.ATTACK:
 			r["foe"] = -1
 
-## Shots from orbit land, but only in a fight that still runs with everybody in the game.
+## Shots from orbit land, but only while the attack they were fired in still runs with both in the game. One that starts anew
+## is never taken for it: its warning is far longer than MARK.
 static func _marks_due(u) -> void:
 	for m: Dictionary in u.orbit.marks.duplicate():
 		var by := int(m.by)
-		var row := {}
-		var here := false
-		for r: Dictionary in u.orbit.rows:
-			if int(r.body) == int(m.body) and int(r.by) == by and int(r.end) > 0:
-				here = here or not u.online(int(r.foe))
-				if _live(r):
-					row = r
-		if not u.online(by) or here or row.is_empty():
+		var foe := int(m.foe)
+		var row := _find(u, int(m.body), by, foe)
+		if row.is_empty() or int(row.end) <= u.tick or not _live(row) or not u.online(by) or not u.online(foe):
 			u.orbit.marks.erase(m)
 			continue
 		if int(m.t) > u.tick:
 			continue
 		u.orbit.marks.erase(m)
 		var s = u.bodies.get(int(m.body))
-		if s != null and s.army != null and s.army.has_method("shell_from_above"):
+		if s != null and _hits_ground(s.army) and may_hurt(u, int(m.body), by, foe):
 			s.army.call("shell_from_above", AD.player_faction(by), int(m.x) * Defs.SUB + Defs.SUB / 2,
 				int(m.y) * Defs.SUB + Defs.SUB / 2, s.tick, SHELL_DMG * 1000)
+
+## Can this army take a shot from orbit yet (lane O4)?
+static func _hits_ground(A) -> bool:
+	return A != null and A.has_method("shell_from_above")
 
 # --- Rows: warning, fight, rest ----------------------------------------------------------------------------------------
 
@@ -612,16 +612,18 @@ static func _why_fire(u, pid: int, cmd: Dictionary) -> String:
 	if row.is_empty():
 		return E_NO_ATTACK
 	var s = u.bodies[int(r.to)]
+	if not _hits_ground(s.army):
+		return E_LATER                              # a shot that can't land is not taken from him
 	var x := posmod(int(cmd.x), Defs.WORLD_W)
 	if not _seen(s.army, pid, x, int(cmd.y)):
 		return E_TOO_FAR
 	if not s.army._era_ok(AD.player_faction(pid), int(row.foe), Combat.ERA_GATED):
 		return E_ERA
 	var shot := _shot(u, r, cmd)
-	return E_TWICE if u.orbit.marks.any(func(m): return MARKS.all(func(k): return int(m[k]) == int(shot[k]))) else ""
+	return E_TWICE if u.orbit.marks.any(func(m): return MARKS.all(func(k): return k == "foe" or int(m[k]) == int(shot[k]))) else ""
 
 static func _shot(u, r: Dictionary, cmd: Dictionary) -> Dictionary:
-	return {"body": int(r.to), "by": int(r.pid), "x": posmod(int(cmd.x), Defs.WORLD_W), "y": int(cmd.y), "t": u.tick + MARK}
+	return {"body": int(r.to), "by": int(r.pid), "foe": int(r.foe), "x": posmod(int(cmd.x), Defs.WORLD_W), "y": int(cmd.y), "t": u.tick + MARK}
 
 ## Is a soldier of his on his feet within SEE tiles?
 static func _seen(A, pid: int, x: int, y: int) -> bool:
@@ -829,6 +831,9 @@ static func problem(sp: Dictionary) -> String:
 		return BAD
 	for r: Dictionary in d.get("rows", []):
 		if int(r.by) == int(r.foe) or (r.warn > 0 and r.end > 0 and (r.end < r.warn or r.end - r.warn > ATTACK_MAX)):
+			return BAD
+	for m: Dictionary in d.get("marks", []):
+		if int(m.by) == int(m.foe):
 			return BAD
 	for f: Dictionary in d.get("falls", []):
 		if over.get(int(f.ship), -1) != int(f.body):
