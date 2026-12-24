@@ -170,7 +170,7 @@ func test_brick_first_words(t) -> void:
 	t.check(Contract.left_for(c, w[2]) == "" and lines.contains("the town saves its stone"), "the town keeps that stone anyway: the old words: %s" % lines)
 
 func scene_test_brick_first_card(t) -> void:
-	for vp: Vector2i in [Vector2i(393, 852), Vector2i(1280, 720)]:
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(1280, 720), Vector2i(320, 568), Vector2i(568, 320), Vector2i(1024, 768)]:
 		var w := _waiting(BrickT._asking())
 		var c = w[0].colony
 		_hold(c, R.STONE, w[3])
@@ -191,6 +191,6 @@ func scene_test_brick_first_card(t) -> void:
 		print("BRICKFIRST card %d: '%s' refusal '%s' box %s longest word %d" % [vp.x, cr.add_why.text, why, box, int(word)])
 		t.check(why == "", "%d: setup: someone could be sent there: '%s'" % [vp.x, why])
 		t.check(cr.add_why.text == SAYS and cr.add_why.visible, "%d: the card says '%s'" % [vp.x, cr.add_why.text])
-		t.check(box.position.x >= 0.0 and box.end.x <= m.get_viewport().get_visible_rect().size.x + 0.5, "%d: inside the window: %s" % [vp.x, box])
+		t.check(m.get_viewport().get_visible_rect().grow(0.5).encloses(box), "%d: inside the window: %s" % [vp.x, box])
 		t.check(cr.add_why.autowrap_mode != TextServer.AUTOWRAP_OFF and word <= box.size.x and cr.add_why.get_visible_line_count() == cr.add_why.get_line_count(), "%d: every line shows: %d of %d" % [vp.x, cr.add_why.get_visible_line_count(), cr.add_why.get_line_count()])
 		m.get_viewport().queue_free()
