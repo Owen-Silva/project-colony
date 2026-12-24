@@ -10,8 +10,8 @@ const QA = preload("res://tools/qa/qa_lib.gd")
 const Rig = preload("res://tools/qa/space_rig.gd")
 const Frame = preload("res://tests/test_orbit_frame.gd")
 const Away = preload("res://tests/test_orbit_away.gd")
-const TF = preload("res://tests/test_town_fight.gd")
 const NC = preload("res://tests/test_no_colony_player.gd")
+const SS = preload("res://tests/test_space_ship.gd")
 const Commands = preload("res://sim/commands.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
@@ -225,7 +225,9 @@ func _drop() -> void:
 			at = p
 	check("there is open ground", at.x >= 0, str(at))
 	MeView.explore(there, 0).reveal_disc(there.world, at.x, at.y, 30)
-	var sq: Array = TF._troops(s, 8, spot.x + 7, spot.y + 11, 0)
+	SS._grow(s, 0, 30)
+	var sq: int = SS._squad(s, 0, 1, 8, -1, [0, 1])
+	check("a squad of eight", sq >= 0, str(sq))
 	var t: Dictionary = Frame._up(uni, 0, to, Ships.Kind.TRANSPORT)
 	var f: Dictionary = Frame._up(uni, 0, to, Ships.Kind.FIGHTER)
 	Frame._up(uni, 1, to, Ships.Kind.FIGHTER)["name"] = "Night Owl"
@@ -235,7 +237,7 @@ func _drop() -> void:
 	pad["rk"] = {"s": Pad.STEPS.size(), "n": 0}
 	uni.fleet.rows.erase(t)
 	s.paused = false
-	ui.send_home(Commands.space_load(0, int(pad.id), {"squads": [sq[0]]}))
+	ui.send_home(Commands.space_load(0, int(pad.id), {"squads": [sq]}))
 	var full := func() -> bool: return uni.fleet.rows.any(func(r): return int(r.pid) == 0 and Manifest.soldiers_in(r.load) == 8)
 	if not check("eight soldiers are aboard", await qa.until(full, 6.0), str(uni.fleet.rows)):
 		return

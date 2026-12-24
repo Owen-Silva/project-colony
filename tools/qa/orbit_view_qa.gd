@@ -399,6 +399,11 @@ func _grey() -> void:
 		"OrbitSend": Commands.orbit_go(uni.tick, a, uni.HOME)}
 	for n: String in own:
 		var why: String = uni.orbit_why(0, own[n])
+		if n == "OrbitSend" and why != "":     # one ship goes: the first ticked one that may
+			var second: String = uni.orbit_why(0, Commands.orbit_go(uni.tick, ids["Sparrow"], uni.HOME))
+			if second == "":
+				await _tip(n, "Sparrow flies to %s and stays in orbit there." % uni.body_name(uni.HOME))
+				continue
 		if why != "":
 			await _tip(n, why, true)
 		else:
