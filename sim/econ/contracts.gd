@@ -39,6 +39,8 @@ const DAY_WEIGHT_BP := 100
 const KEEP_FINISHED := 16            # finished contracts kept for the UI after the quarter prune
 const NOBID_COOLDOWN_D := 3          # the state office does not re-tender a good for 3 days after no bids
 const NS_BID := 211                  # hash namespace of the per-firm bid spread
+const ACTIVE_MAX := 64               # open or signed contracts one colony may have (orders-hard N6); older saves keep more
+const FULL := "You have %d contracts running. Wait for one to finish or cancel one first."
 const WORK_SPREAD_H := 23            # an awarded contract does its day's work in hour cid % 23 (0..22), not at day end
 
 ## Why nobody bid (CONTRACT_FAILED with a = -1 carries it in b): nobody in the colony makes it, no maker can deliver
@@ -76,7 +78,18 @@ func reset() -> void:
 
 ## Post a contract (spec keys in KINDS' comment below). Returns cid, or -1 with the reason in last_error().
 func post(spec: Dictionary, cause: int = DE.Cause.PLAYER) -> int:
-	return _post(spec, cause, false, -1)
+	return _refuse(FULL % active_count()) if active_count() >= ACTIVE_MAX else _post(spec, cause, false, -1)
+
+## Open and signed contracts. A failed one's rest is tendered again whatever the count is (_fail: it takes its place).
+func active_count() -> int:
+	return count_active(items)
+
+static func count_active(list: Array) -> int:
+	var n := 0
+	for it in list:
+		if String(it.state) == "open" or String(it.state) == "awarded":
+			n += 1
+	return n
 
 ## The state office's supply tender for a reserve shortfall (procurement rule: auto-award to the cheapest).
 func post_state(g: int, qty: int, days: int, budget: int) -> int:
@@ -84,6 +97,8 @@ func post_state(g: int, qty: int, days: int, budget: int) -> int:
 		return _refuse("Unknown good.")
 	if _today() - nobid_d[g] < NOBID_COOLDOWN_D:
 		return _refuse("No firm bid on the last tender for %s." % DE.GOOD_NAMES[g])
+	if active_count() >= ACTIVE_MAX:
+		return _refuse(FULL % active_count())
 	return _post({"kind": "supply", "budget": budget, "good": DE.GOOD_IDS[g], "qty": qty, "days": days},
 		DE.Cause.SHORTAGE, true, -1)
 

@@ -492,5 +492,5 @@ func _works_day(e, host, d: int, pop: int) -> void:
 	e.apply_command(CE.post_contract(0, {"kind": "supply", "budget": 200 * e.market.price(g) * 3 / 2, "good": "planks",
 		"qty": 200, "days": 3}), host)
 	if d % 5 == 0:
-		e.apply_command(CE.post_contract(0, {"kind": "build", "budget": int(e.construction.cost_estimate("storage", 1)) * 2,
-			"bkind": "storage", "cell": -1, "days": 20}), host)
+		e.contracts.post({"kind": "build", "budget": int(e.construction.cost_estimate("storage", 1)) * 2,   # (a player may
+			"bkind": "storage", "cell": -1, "days": 20})                                                # order sectors only)

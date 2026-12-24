@@ -1,6 +1,6 @@
 extends RefCounted
 ## Lane orders-hard (v0.3.1): what one player may ask for in one order.
-## Contracts: a sane quantity and deadline, money that never wraps.
+## Contracts: a sane quantity and deadline, money that never wraps, sector buildings only, at most 64 running.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
 const F = preload("res://sim/econ/fixed.gd")
@@ -8,6 +8,9 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const Contracts = preload("res://sim/econ/contracts.gd")
 const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
+const Officials = preload("res://sim/econ/officials.gd")
+const Fake = preload("res://tools/econ_ui_fake.gd")
+const TestEconUI = preload("res://tests/test_econ_ui.gd")
 
 # --- Contracts ----------------------------------------------------------------------------------------------------
 
@@ -91,3 +94,69 @@ func test_contract_no_bid_for_nothing(t) -> void:
 				t.check(int(b.price) > 0 and int(b.price) < DE.MONEY_LIMIT, "price %d at %d a unit" % [int(b.price), unit])
 	print("  [v031-orders] bids at the corners: %d" % bids)
 	t.check(bids > 0, "somebody bids at the low prices")
+
+## A state building is a sector's (or the house public works build) and never on a cell the player names.
+func test_contract_builds_sectors_only(t) -> void:
+	for s in DE.SECTORS:
+		t.check(_why(_build({"bkind": String(s.kind)})) == "", "the page's own: %s" % s.kind)
+	t.check(_why(_build({"bkind": Officials.WORKS_KIND})) == "", "what the works minister builds")
+	for k in ["storage", "wall", "town_hall", "castle_of_dreams", "", 5, null, []]:
+		t.check(_why(_build({"bkind": k})) != "", "refused: %s" % [k])
+	for c in [0, 5, -2, 1 << 62, "5", []]:
+		t.check(_why(_build({"cell": c})) != "", "a named cell is refused: %s" % [c])
+	var p := _econ()
+	t.check(p[0].apply_command(CE.post_contract(0, _build({"cell": 5})), null) != "" and p[0].contracts.items.is_empty(), "nothing posted")
+
+## The 65th running contract is refused in words, a finished one makes room, an older save keeps what it has, and the
+## rest of a failed contract is tendered again whatever the count is.
+func test_contract_most_running(t) -> void:
+	var p := _econ()
+	var ct = p[0].contracts
+	var most: int = Contracts.ACTIVE_MAX
+	for i in most:
+		if ct.post(_supply({"budget": 1, "qty": 1})) < 0:
+			t.check(false, "contract %d refused: %s" % [i + 1, ct.last_error()])
+			return
+	t.check(ct.active_count() == most, "%d running" % ct.active_count())
+	t.check(ct.post(_supply({"budget": 1})) == -1 and ct.last_error() == Contracts.FULL % most, "the next one: %s" % ct.last_error())
+	t.check(p[0].apply_command(CE.post_contract(0, _supply({"budget": 1})), null) == Contracts.FULL % most, "the player reads why")
+	t.check(ct.post_state(DE.good("planks"), 5, 3, 1) == -1 and ct.items.size() == most, "nor does the state office post one")
+	ct.items[0].state = "awarded"
+	t.check(ct.active_count() == most, "a signed one counts")
+	ct.items[0].state = "done"
+	t.check(ct.post(_supply({"budget": 1})) >= 0 and ct.active_count() == most, "a finished one makes room")
+	for i in 5:
+		ct._post(_supply({"budget": 1}), DE.Cause.PLAYER, false, -1)     # (as an older save may hold)
+	var e2 = Econ.new()
+	e2.from_dict(JSON.parse_string(JSON.stringify(p[0].to_dict())))
+	t.check(e2.contracts.active_count() == most + 5, "a save keeps all of its %d" % e2.contracts.active_count())
+	var it: Dictionary = ct.items[3]
+	it.state = "awarded"
+	it.spec.budget = 1000
+	it.fid = _firm(p[0], "sawmill", 1, 0)
+	ct._fail(p[0], it, 0, DE.Cause.CONTRACT)
+	t.check(String(it.state) == "failed" and ct.active_count() == most + 5, "a failed one's rest is tendered again")
+
+## The Contracts page says the same words and sends nothing.
+func scene_test_contract_page_says_full(t) -> void:
+	var ui = TestEconUI.new()
+	var s = ui._screen(t, "boom")
+	s.open(null)
+	for n in [Contracts.ACTIVE_MAX, Contracts.ACTIVE_MAX - 1]:
+		var fk: Dictionary = Fake.make("boom")
+		var one: Dictionary = (fk.contracts.items[0] as Dictionary).duplicate(true)
+		one.state = "open"
+		fk.contracts.items = []
+		for i in n:
+			var c: Dictionary = one.duplicate(true)
+			c.cid = i
+			fk.contracts.items.append(c)
+		s.use_fake(fk)
+		s.show_page("contracts")
+		for hook in ["_t_post_build", "_t_post_supply"]:
+			s.sent.clear()
+			s.pages["contracts"].call(hook)
+			var full: bool = n >= Contracts.ACTIVE_MAX
+			t.check(s.sent.size() == (0 if full else 1), "%s with %d running: sent %s" % [hook, n, s.sent])
+			t.check((s.status_label.text == Contracts.FULL % n) == full, "it reads: %s" % s.status_label.text)
+	ui._free(s)

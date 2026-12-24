@@ -175,7 +175,9 @@ static func _bool(c: Dictionary, k: String) -> bool:
 static func _range(c: Dictionary, k: String, lo: int, hi: int) -> bool:
 	return _int(c, k) and int(c[k]) >= lo and int(c[k]) <= hi
 
-## The rest of a posted contract (orders-hard N4): known words, a sane quantity and deadline.
+## The rest of a posted contract (orders-hard N4, N5): known words, a sane quantity and deadline, and a building only by
+## its sector or that sector's map kind ("house", what public works build), with no map cell (the state office picks the
+## site, as the Contracts page sends it).
 static func contract_why(sp: Dictionary) -> String:
 	if not _str(sp, "kind") or not String(sp.kind) in ["supply", "build"]:
 		return "A contract is either \"supply\" or \"build\"."
@@ -187,6 +189,10 @@ static func contract_why(sp: Dictionary) -> String:
 		if not _range(sp, "qty", 1, CONTRACT_QTY_MAX):
 			return "A contract can ask for 1 to %d units." % CONTRACT_QTY_MAX
 		return ""
+	if not _str(sp, "bkind") or not (DE.sector(String(sp.bkind)) >= 0 or DE.LEVEL_KIND.values().has(String(sp.bkind))):
+		return "The state cannot order that building."
+	if sp.has("cell") and not _range(sp, "cell", -1, -1):
+		return "The state office picks the site of a building."
 	return ""
 
 ## "" if the command is well formed, else a reason the sim can show. Shape and ranges only; state checks

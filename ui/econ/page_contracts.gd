@@ -597,6 +597,10 @@ func _spec() -> Dictionary:
 	return {"kind": "supply", "budget": int(budget_step.value), "good": String(DE.GOOD_IDS[g]), "qty": int(per_step.value) * d, "days": d}
 
 func _post() -> void:
+	var n := Contracts.count_active(_items())
+	if n >= Contracts.ACTIVE_MAX:
+		status(Contracts.FULL % n)     # the sim would refuse it with the same words
+		return
 	var sp := _spec()
 	var what := _title({"cid": 0, "spec": sp}).substr(3)
 	_act(CE.post_contract(tick(), sp), "Posted: %s, budget %s. Bids come in by the end of the day." % [what, money(int(sp.budget))])
