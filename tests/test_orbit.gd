@@ -107,6 +107,7 @@ func test_orbit_warning_fight_and_rest(t) -> void:
 	_ticks(u, Orbit.ROUND)
 	t.check([_hp(u, a), _hp(u, b)] == [2371, 2371], "both shoot in the same round: %d, %d" % [_hp(u, a), _hp(u, b)])
 	t.check(_task(u, 1, [a], STAND) == "" and int(a.task) == STAND, "he stops")
+	_ticks(u, Orbit.LEAVE)
 	t.check(u.orbit.rows.size() == 1 and int(u.orbit.rows[0].rest) == u.tick + Orbit.REST, "10 minutes of rest: %s" % [u.orbit.rows])
 	t.check(_said(u, "No new attack for 10 minutes") >= 2, "both are told")
 	t.check(_task(u, 1, [a], ATTACK, 0) == Orbit.E_REST, "no new attack in that time")
@@ -403,6 +404,8 @@ func test_orbit_a_fighter_must_be_there(t) -> void:
 		var b := Away._ship(u, 1, to, FIGHTER)
 		t.check(_task(u, 1, [b], task, 0) == "" and int(u.orbit.rows[0].warn) == 0, "another fighter may join it")
 		F._do(u, Commands.orbit_go(0, int(b.id), 0), 1)
+		t.check(int(p.task) == STAND, "the platform stops with it")
+		_ticks(u, Orbit.LEAVE)
 		t.check(not u.orbit.rows.any(func(r): return int(r.rest) == 0) and int(p.task) == STAND, "he takes his last fighter out himself: over: %s" % [u.orbit.rows])
 
 func test_orbit_a_lost_ship_leaves_no_fall(t) -> void:
@@ -496,6 +499,194 @@ func test_orbit_a_shot_belongs_to_its_fight(t) -> void:
 		t.check(u.orbit.marks.is_empty() and u.orbit.rows.any(func(o): return int(o.foe) == 2 and int(o.end) > 0), "it is gone, his other fight runs")
 		t.check(ground.shells == ([] if ends else [[AD.player_faction(1), 41, 20]]), "his fight is %s: %s" % ["over" if ends else "on", ground.shells])
 
+# --- Pulled out ----------------------------------------------------------------------------------------------------------
+
+## Sam's fighters `a` (the weakest: it is shot at first) and `b` attack player 0, who has a platform there. Mia is in the game.
+## [u, planet, a, b, platform, what the platform takes from `a` in a round]
+static func _pulled(both := true) -> Array:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	u.home.add_player("Mia", "", 2)
+	for s in u.bodies.values():
+		Away._open(s)
+	_even(u)
+	var a := Away._ship(u, 1, to, FIGHTER, ATTACK, 0)
+	a["hp"] = 2000
+	var b := Away._ship(u, 1, to, FIGHTER, ATTACK, 0) if both else {}
+	var c := Away._ship(u, 0, to, PLATFORM)
+	Away._attack(u, to, 1, 0)
+	_ticks(u, Orbit.ROUND)
+	return [u, to, a, b, c, 2000 - _hp(u, a)]
+
+## The plan: a ship you send away can be shot at while it leaves. The same for every order that takes it out of an attack.
+func test_orbit_pulled_out_is_still_a_target(t) -> void:
+	for how in ["home", "stand by", "block somebody else", "attack somebody else"]:
+		for both in [true, false]:
+			var g := _pulled(both)
+			var u = g[0]
+			var a: Dictionary = g[2]
+			var c: Dictionary = g[4]
+			var d: int = g[5]
+			var idle := Away._ship(u, 1, g[1], TRANSPORT)
+			idle["hp"] = 1
+			var what := "%s, %s" % [how, "another goes on" if both else "the last one"]
+			var was := [_hp(u, a), _hp(u, c)]
+			t.check(d > 0, "it was hit before: %d" % d)
+			match how:
+				"home":
+					F._do(u, Commands.orbit_go(0, int(a.id), 0), 1)
+				"stand by":
+					_task(u, 1, [a], STAND)
+				"block somebody else":
+					_task(u, 1, [a], BLOCK, 2)
+				"attack somebody else":
+					_task(u, 1, [a], ATTACK, 2)
+			t.check(a.has("exit") if how == "home" else int(a.task) == [STAND, BLOCK, ATTACK][["stand by", "block somebody else", "attack somebody else"].find(how)], "%s: he does as he is told" % what)
+			_ticks(u, Orbit.ROUND)
+			t.check(_hp(u, a) == was[0] - d, "%s: hit in the next round: %d after %d" % [what, _hp(u, a), was[0]])
+			var one: int = Orbit._one[1][PLATFORM] / Orbit.FAIR
+			t.check(absi(was[1] - _hp(u, c) - (one if both else 0)) <= 1, "%s: and does not shoot itself: %d less" % [what, was[1] - _hp(u, c)])
+			_ticks(u, Orbit.LEAVE - 2 * Orbit.ROUND)
+			t.check(_hp(u, a) == was[0] - 9 * d, "%s: in every round of its 10 seconds: %d after %d" % [what, _hp(u, a), was[0]])
+			var row := Orbit._find(u, g[1], 1, 0)
+			t.check(int(row.rest) == 0, "%s: the attack still counts as one" % what)
+			_ticks(u, Orbit.ROUND)
+			t.check(int(row.rest) == (0 if both else u.tick + Orbit.REST), "%s: %s: %s" % [what, "the other one goes on" if both else "now the rest begins", row])
+			_ticks(u, 5 * Orbit.ROUND)
+			t.check(_hp(u, a) == was[0] - 9 * d and _hp(u, idle) == 1, "%s: then it is safe, and who never attacked always was: %d, %d" % [what, _hp(u, a), _hp(u, idle)])
+			t.check(not a.has("fled"), "%s: nothing of it is left on the ship: %s" % [what, a])
+
+## Standing by for a moment is no way out of the fire: the attack runs on without a new warning, so the others shoot on as well.
+func test_orbit_stand_by_and_attack_again(t) -> void:
+	var g := _pulled(false)
+	var u = g[0]
+	var a: Dictionary = g[2]
+	var was := [_hp(u, a), _hp(u, g[4])]
+	for i in 3:
+		t.check(_task(u, 1, [a], STAND) == "", "stand by")
+		_ticks(u, Orbit.ROUND)
+		t.check(_task(u, 1, [a], ATTACK, 0) == "" and int(u.orbit.rows[0].warn) == 0, "and attack again, no new warning")
+		_ticks(u, Orbit.ROUND)
+	t.check(_hp(u, a) == was[0] - 6 * g[5], "hit in all 6 rounds: %d after %d" % [_hp(u, a), was[0]])
+	t.check(_hp(u, g[4]) < was[1], "and it shoots in those in which it attacks")
+
+## His last fighter goes: the ships that only helped stop too, and are targets just as long.
+func test_orbit_the_helpers_are_targets_too(t) -> void:
+	for how in ["home", "a blockade instead"]:
+		var g := _pulled(false)
+		var u = g[0]
+		var p := Away._ship(u, 1, g[1], PLATFORM, ATTACK, 0)
+		p["hp"] = 1000
+		if how == "home":
+			F._do(u, Commands.orbit_go(0, int(g[2].id), 0), 1)
+		else:
+			_task(u, 1, [g[2]], BLOCK, 0)
+		t.check(int(p.task) == STAND and int(g[2].task) == STAND, "%s: both stop" % how)
+		var c := _hp(u, g[4])
+		_ticks(u, Orbit.LEAVE)
+		t.check(_hp(u, p) < 1000 and _hp(u, g[4]) == c, "%s: the platform is hit and hits nobody: %d" % [how, _hp(u, p)])
+		t.check(int(u.orbit.rows[0].rest) == u.tick + Orbit.REST, "%s: then the rest: %s" % [how, u.orbit.rows])
+
+## Sky launchers shoot at them as well.
+func test_orbit_launchers_shoot_at_who_leaves(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	var sky := Guns.new()
+	sky.n = 2
+	u.bodies[to].defences = sky
+	while u.tick % 300 != 0:
+		u.home.tick += 1
+	u.bodies[to].tick = u.tick + Orbit.ROUND        # they have just shot
+	Away._ship(u, 1, to, FIGHTER, ATTACK, 0)
+	var cargo := Away._ship(u, 1, to, TRANSPORT, ATTACK, 0)
+	Away._attack(u, to, 1, 0)
+	_ticks(u, Orbit.ROUND)
+	F._do(u, Commands.orbit_go(0, int(cargo.id), 0), 1)
+	for i in 9:
+		u.bodies[to].tick += Orbit.ROUND
+		_ticks(u, Orbit.ROUND)
+	t.check(int(cargo.task) == STAND and _hp(u, cargo) == 5000 - 2 * Orbit.SKY_DMG, "both shots at the transport that leaves: %d" % _hp(u, cargo))
+
+## Called off before the first shot = never in a fight, also when the others start a moment later.
+func test_orbit_pulled_out_in_the_warning_is_safe(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	_even(u)
+	var a := Away._ship(u, 1, g[1], FIGHTER)
+	var b := Away._ship(u, 1, g[1], FIGHTER)
+	Away._ship(u, 0, g[1], PLATFORM)
+	a["hp"] = 2000
+	_task(u, 1, [a, b], ATTACK, 0)
+	_ticks(u, Orbit.WARN - 2 * Orbit.ROUND)
+	_task(u, 1, [a], STAND)
+	_ticks(u, 5 * Orbit.ROUND)
+	t.check(_hp(u, a) == 2000 and _hp(u, b) < 2400, "only the one that attacks is hit: %d, %d" % [_hp(u, a), _hp(u, b)])
+
+## Out of one attack into another and out of that: both may shoot at it.
+func test_orbit_pulled_out_of_two_attacks(t) -> void:
+	var g := _pulled(false)
+	var u = g[0]
+	Away._ship(u, 1, g[1], FIGHTER, ATTACK, 2)
+	Away._ship(u, 2, g[1], PLATFORM)
+	Away._attack(u, g[1], 1, 2)
+	var was := _hp(u, g[2])
+	_task(u, 1, [g[2]], ATTACK, 2)
+	_task(u, 1, [g[2]], STAND)
+	_ticks(u, Orbit.ROUND)
+	t.check(absi(was - 2 * g[5] - _hp(u, g[2])) <= 1, "two platforms hit it: %d after %d" % [_hp(u, g[2]), was])
+
+## It ends at once when the ship comes down, is lost, or one of the two leaves the game.
+func test_orbit_pulled_out_then_gone(t) -> void:
+	for how in ["down", "lost", "attacker leaves", "defender leaves"]:
+		var g := _pulled(false)
+		var u = g[0]
+		var a: Dictionary = g[2]
+		_task(u, 1, [a], STAND)
+		_ticks(u, Orbit.ROUND)
+		var pid := 1 if how == "attacker leaves" else 0
+		match how:
+			"down":
+				u.fleet.choose(int(a.id), Vector2i(5, 5), u.tick)
+			"lost":
+				a["hp"] = 1
+			_:
+				Away._leave(u, pid)
+				t.check(int(u.orbit.rows[0].rest) == u.tick + Orbit.REST, "%s: no ship is left in it, the rest begins: %s" % [how, u.orbit.rows])
+		t.check(how == "lost" or not a.has("fled"), "%s: no target any more: %s" % [how, a])
+		var was := _hp(u, a)
+		_ticks(u, 2 * Orbit.ROUND)
+		if pid == 1 or how == "defender leaves":
+			Away._back(u, pid)
+		_ticks(u, 2 * Orbit.ROUND)
+		t.check(_hp(u, a) == (0 if how == "lost" else was), "%s: not hit again: %d" % [how, _hp(u, a)])
+		t.check(u.orbit.rows.size() == 1 and int(u.orbit.rows[0].rest) > 0, "%s: the rest runs: %s" % [how, u.orbit.rows])
+	for pid in 2:                                   # and when another ship is still at it
+		var g := _pulled()
+		var u = g[0]
+		_task(u, 1, [g[2]], STAND)
+		Away._leave(u, pid)
+		t.check(not g[2].has("fled") and int(u.orbit.rows[0].off) > 0, "%d leaves: the attack waits for him, the ship is out of it" % pid)
+
+## Saved while it leaves: the loaded game goes on just the same.
+func test_orbit_pulled_out_and_saved(t) -> void:
+	var g := _pulled(false)
+	var u = g[0]
+	_task(u, 1, [g[2]], STAND)
+	_ticks(u, 2 * Orbit.ROUND)
+	var v = F._copy(u)
+	t.check(v.space_hash() == u.space_hash(), "the save keeps it")
+	var was := _hp(v, g[2])
+	for w in [u, v]:
+		_ticks(w, Orbit.ROUND)
+	t.check(_hp(v, g[2]) == was - g[5] and v.space_hash() == u.space_hash(), "hit in the loaded game too: %d after %d" % [_hp(v, g[2]), was])
+	for w in [u, v]:
+		_ticks(w, Orbit.LEAVE)
+	t.check(v.space_hash() == u.space_hash() and int(v.orbit.rows[0].rest) > 0, "and over at the same time")
+	for wrong in [5, -64, 640]:
+		t.check(Frame._broken(u, func(sp): sp.fleet.rows[0]["fled"] = wrong) != "", "a save with %d there is refused" % wrong)
+
 # --- Three players ------------------------------------------------------------------------------------------------------
 
 ## Sam and Mia both attack player 0, and Sam blocks Mia. [u, planet, Sam's fighter, Mia's fighter, player 0's platform]
@@ -520,6 +711,7 @@ func test_orbit_rest_stops_only_what_is_new(t) -> void:
 	var u = g[0]
 	var to: int = g[1]
 	_task(u, 1, [g[2]], STAND)
+	_ticks(u, Orbit.LEAVE)
 	t.check(u.orbit.rows.map(func(r): return int(r.rest) > 0) == [true, false], "Sam's attack is over, Mia's is not: %s" % [u.orbit.rows])
 	var was := _hp(u, g[4])
 	_ticks(u, 2 * Orbit.ROUND)
@@ -529,6 +721,7 @@ func test_orbit_rest_stops_only_what_is_new(t) -> void:
 	t.check(_task(u, 1, [g[2]], ATTACK, 0) == Orbit.E_REST and _task(u, 1, [g[2]], BLOCK, 0) == Orbit.E_REST, "Sam may start nothing")
 	t.check(_task(u, 2, [more], BLOCK, 0) == Orbit.E_REST, "nor she anything new")
 	_task(u, 2, [g[3], more], STAND)
+	_ticks(u, Orbit.LEAVE)
 	t.check(_task(u, 2, [more], ATTACK, 0) == Orbit.E_REST, "and once hers is over, not again")
 	t.check(Orbit.E_REST.contains("No new attack for 10 minutes"), "the words: %s" % Orbit.E_REST)
 
@@ -573,10 +766,15 @@ func test_orbit_every_end_gives_rest(t) -> void:
 		match how:
 			"a blockade instead", "a blockade instead, in the warning":
 				_task(u, 1, [a], BLOCK, 0)
+				if not early:
+					_ticks(u, Orbit.LEAVE)
+					t0 = u.tick
 			"the attacker is removed":
 				F._do(u, Commands.towns_home(0, 1), -1)
 			"removed while it rests":
 				_task(u, 1, [a, b], STAND)
+				_ticks(u, Orbit.LEAVE)
+				t0 = u.tick
 				F._do(u, Commands.towns_home(0, 1), -1)
 			"pulled out after he was back":
 				Away._leave(u, 1)
