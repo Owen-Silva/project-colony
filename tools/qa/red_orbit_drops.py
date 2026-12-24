@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Red proofs for soldiers dropped from orbit: puts one old line back at a time and runs the tests that guard it.
-Cloud only (it edits the tree, and puts it back): python3 tools/qa/red_orbit_drops.py <godot> [name ...]
+Cloud only (it edits the tree, and puts it back): [PART=1/3] python3 tools/qa/red_orbit_drops.py <godot> [name ...]
 A rule is proved when a named test fails in words, with no script error. Judge by "RED PROOFS OK|BAD"."""
 import os, re, subprocess, sys
 
@@ -153,6 +153,19 @@ RULES = [
     ("my eyes leave my hero in flight", [("game/space_ui.gd", "or hero < 0 or hero == to", "or hero == to", 1)], "test_orbit_view", ["orbit_view_drop_leaves_my_eyes"]),
     ("a landing counts as a drop", [("game/space_ui.gd", " and not what.get(\"land\", false)", "", 1)], "test_orbit_view", ["orbit_view_drop_leaves_my_eyes"]),
     ("any empty pad will do", [(SHIP, "\t\tif went > last:", "\t\tif went > from:", 1)], S, ["ship_view_an_empty_one_goes_up"]),
+    ("a squad through with its orders is left out of the save", [("sim/army/orders_army.gd", "or sn[sq] >= 0 or qfac[sq] >= 0:", "or sn[sq] >= 0:", 1)], "test_army_orders", ["orders_save_after_the_last_one"]),
+    ("a ship out of orbit is not seen coming down", [(SHIP, "\t\tif fell and int(p.body) == body:\n", "\t\tif false:\n", 1)], S, ["ship_view_out_of_orbit_it_comes_down"]),
+    ("an empty ship out of orbit is not seen coming down", [(SHIP, "\t\t\t\t_given_back(id, _high[id])\n", "\t\t\t\tpass\n", 1)], S, ["ship_view_out_of_orbit_it_comes_down"]),
+    ("nobody looks for the empty ship once more", [(SHIP, "\treturn busy() or not _high.is_empty()\n", "\treturn busy()\n", 1)], S, ["ship_view_out_of_orbit_it_comes_down"]),
+    ("the pad shows the ship that is still in the air", [(SHIP, "\t\tmain.colony_view.space_view.coming(b, true)\n", "", 1)], S, ["ship_view_out_of_orbit_it_comes_down"]),
+    ("a lost ship comes down", [(SHIP, "if not _full.has(pad) and Pad.state(b)", "if Pad.state(b)", 1)], S, ["ship_view_a_lost_ship_does_not_come_down"]),
+    ("the pad stays empty when I look away", [(SHIP, "\tif r.has(\"b\"):\n\t\t_show_on_pad(r)\n", "", 1)], S, ["ship_view_a_landing_cut_short"]),
+    ("a card lies on the alarm", [("ui/hud.gd", "\t\tif is_instance_valid(orbit_card) and orbit_card.is_visible_in_tree():\n", "\t\tif false:\n", 1)], "test_orbit_view", ["orbit_view_banner_and_card"]),
+    ("answers are 22 high", [("ui/mp_confirm.gd", "const LEAST := 24", "const LEAST := 22", 1)], "test_orbit_view", ["orbit_view_question_buttons"]),
+    ("answers on a phone are no higher", [("ui/mp_confirm.gd", "maxi(LEAST, LandingPicker.thumb(b))", "LEAST", 1)], "test_orbit_view", ["orbit_view_question_buttons"]),
+    ("the map draws a rocket for every kind", [("ui/space_map.gd", "Art.craft(int(s.get(\"kind\", 0)))", "Art.craft(0)", 1)], "test_orbit_view", ["orbit_view_each_kind_its_icon"]),
+    ("one icon for every kind", [("ui/space_map_art.gd", "\tvar k := clampi(kind, 0, CRAFT.size() - 1)\n", "\tvar k := 0\n", 1)], "test_orbit_view", ["orbit_view_each_kind_its_icon"]),
+    ("the hoses end beside the fighter", [("game/art/space_art.gd", "\"pad.fuel.fighter\": [Vector2i(-8, -44), Vector2i(8, -30)", "\"pad.fuel.fighter\": [Vector2i(-16, -60), Vector2i(30, -40)", 1)], V, ["pad_hoses_end_on_the_ship"]),
 ]
 
 
@@ -218,6 +231,8 @@ def main():
         print("RED PROOFS %s" % ("BAD" if bad else "listed: %d, no godot given" % len(RULES)))
         return 1 if bad else 0
     todo = [r for r in RULES if len(sys.argv) == 2 or any(a in r[0] for a in sys.argv[2:])]
+    part, of = (int(x) for x in os.environ.get("PART", "1/1").split("/"))      # PART=2/3: the second third, for the runner's hour
+    todo = todo[part - 1::of]
     got = [prove(sys.argv[1], r) for r in todo]
     print("RED PROOFS %s: %d of %d" % ("OK" if got and all(got) else "BAD", sum(got), len(got)))
     return 0 if got and all(got) else 1
