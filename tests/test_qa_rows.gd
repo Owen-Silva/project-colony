@@ -568,7 +568,7 @@ func scene_test_desk_thread_jumps_to_its_newest_on_a_phone(t) -> void:
 		var s = TD._stocked(t, 751)
 		if s == null:
 			return
-		for i in 14:
+		for i in 24:
 			_mail(s, i)
 		var vp := SubViewport.new()
 		vp.size = size
@@ -583,20 +583,20 @@ func scene_test_desk_thread_jumps_to_its_newest_on_a_phone(t) -> void:
 		_frames(c)
 		var phone: bool = size.x < 400
 		var page: ScrollContainer = c.desk.phone.scroll if phone else c.desk.thread_sc
-		t.check(c.desk.phone.on == phone and c.desk.view.shown.size() == 14, "%s: 14 letters (%d), phone page %s" % [size, c.desk.view.shown.size(), c.desk.phone.on])
+		t.check(c.desk.phone.on == phone and c.desk.view.shown.size() == 24, "%s: 24 letters (%d), phone page %s" % [size, c.desk.view.shown.size(), c.desk.phone.on])
 		t.check(page.get_v_scroll_bar().max_value > page.size.y * 1.5, "%s: the thread is longer than the page (%d in %d)" % [size, page.get_v_scroll_bar().max_value, page.size.y])
 		t.check(_newest_in(c, page), "%s: opens at the newest: %s" % [size, _where(c, page)])
-		_mail(s, 14)
+		_mail(s, 24)
 		_frames(c)
-		t.check(c.desk.view.shown.size() == 15 and _newest_in(c, page), "%s: a new letter is followed: %s" % [size, _where(c, page)])
+		t.check(c.desk.view.shown.size() == 25 and _newest_in(c, page), "%s: a new letter is followed: %s" % [size, _where(c, page)])
 		# further up: a new letter moves nothing
 		var up := page.scroll_vertical - int(page.size.y / 2.0)
 		page.scroll_vertical = up
 		_frames(c)
 		t.check(page.scroll_vertical == up and not _newest_in(c, page), "%s: scrolled up to %d (%s)" % [size, up, _where(c, page)])
-		_mail(s, 15)
+		_mail(s, 25)
 		_frames(c)
-		t.check(c.desk.view.shown.size() == 16 and page.scroll_vertical == up, "%s: reading further up, the page stays at %d: %d" % [size, up, page.scroll_vertical])
+		t.check(c.desk.view.shown.size() == 26 and page.scroll_vertical == up, "%s: reading further up, the page stays at %d: %d" % [size, up, page.scroll_vertical])
 		# and another look at the player starts at the newest again
 		c.desk.select(1)
 		_frames(c)
@@ -606,7 +606,7 @@ func scene_test_desk_thread_jumps_to_its_newest_on_a_phone(t) -> void:
 			page.scroll_vertical = 1 << 24
 			_frames(c)
 			var low := page.scroll_vertical
-			_mail(s, 16)
+			_mail(s, 26)
 			_frames(c)
 			_frames(c)
 			t.check(page.scroll_vertical >= low and _newest_in(c, page), "%s: from the buttons under it: %d, was %d (%s)" % [size, page.scroll_vertical, low, _where(c, page)])
