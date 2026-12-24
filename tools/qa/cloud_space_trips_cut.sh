@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Why did the number of the 200 trips (tests/test_space_routes.gd, DIGEST) change? The trips as they are, and with the
 # rules in CUTS taken out again: with them out it must be the old number. Linux and Windows (Git Bash), cloud only.
-#   cloud_space_trips_cut.sh <old number> <new number>
+#   cloud_space_trips_cut.sh <old number> [new number]
 # Judge by "TRIPS CUT OK|BAD".
 set -u
-OLD=$1 NEW=$2
+OLD=$1 NEW=${2:-[0-9]+}
 mkdir -p ../dl ../w
 REL=https://github.com/godotengine/godot/releases/download/4.7.2-stable
 case "$(uname -s)" in
@@ -17,9 +17,20 @@ G=$(cd ../dl && pwd)/$B; chmod +x "$G"
 W=$(cd ../w && pwd)
 cat > ../w/cut.py <<'P'
 import io, sys
+FL, RT = "sim/space/flights.gd", "sim/space/routes.gd"
 CUTS = [
-	# 608067f25 (v0.3.1): who comes back within the grace stands where he left, not at home
-	("sim/sim.gd", "\t\tif not (stay and (hero_riding() or hero_swim_free(hero_x, hero_y))):\n", "\t\tif true:\n"),
+	# lane line2-fix. A planet asleep is called when the books are short.
+	(RT, " + ([true] if s == null else [])", ""),
+	# One pad, one route; a route without a chosen pad passes by those of the others.
+	(RT, "if int(o.route.a) == int(rt.a):", "if false:"),
+	(RT, "if int(rt.b) > 0 and int(o.route.b) == int(rt.b):", "if false:"),
+	(RT, "Manifest.pad_at(s, pid, taken)", "Manifest.pad_at(s, pid)"),
+	# A route switched on again forgets the place picked by hand.
+	(RT, "\t\tr.at = []                        # a place picked", "\t\tpass                             # a place picked"),
+	# An empty ship does not land on a building.
+	(FL, "\t\t\twhy = Manifest.put_error(s, pid, Routes.BARE, at, Manifest.ROOM)", "\t\t\tpass"),
+	# A ship over a town without ground asks again later and later.
+	(RT, "\tvar g: Array = r.get(\"gnd\", [0, 0])\n", "\tif true:\n\t\treturn Manifest.near_town(s, int(r.pid), load_)\n\tvar g: Array = r.get(\"gnd\", [0, 0])\n"),
 ]
 for path, a, b in CUTS:
 	p = sys.argv[1] + "/" + path
