@@ -95,8 +95,8 @@ Stop-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue; Start-Schedule
 Step 'the server is back by itself' (Wait-Log $Up ($u + 1) 200) (Get-Content (Join-Path $Kit 'logs\host.log') -Tail 5 | Out-String)
 $ok = Wait-Friend $ana '^FRIEND in' 90 ($n0 + 1); $in = Last $ana '^FRIEND in'; $lost = $tick - (Num $in 'tick')
 Step 'the friend is back in the same colony, at most 3 minutes lost' ($ok -and (Num $in 'pid') -eq $anaPid -and $rate -gt 0 -and $lost / $rate -le 190) ("lost {0} ticks = {1:n0} s of play`n{2}" -f $lost, ($lost / [Math]::Max($rate, 0.1)), $in)
-$mark = (Lines-Of $ana '^FRIEND cp').Count; Start-Sleep 40
-$c = Same-World $own $ana; Step 'both see the same world after it' ($c.Ok -and (Lines-Of $ana '^FRIEND cp').Count -gt $mark) $c.Text
+Start-Sleep 40; $from = [Math]::Max((Num (Last $own '^FRIEND in') 'tick'), (Num (Last $ana '^FRIEND in') 'tick'))
+$c = Same-World $own $ana $from; Step 'both see the same world after it' $c.Ok $c.Text
 [void](Leave $own); [void](Leave $ana)
 $s = Click 'Stop Server.cmd' @() 90; Step 'Stop Server stops the one with no window too' ($s -match 'The world is saved' -and @(Servers).Count -eq 0) $s
 $u = Host-Log $Up; Start-ScheduledTask -TaskName $Task; [void](Wait-Log $Up ($u + 1) 120); Pull-Plug
