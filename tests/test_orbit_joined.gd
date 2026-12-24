@@ -364,6 +364,35 @@ func test_joined_over_while_it_sleeps(t) -> void:
 	t.check(R.Rest.wake(u, to) == "", "it wakes")
 	t.check(u.bodies[to].relations.came == 0, "no war is left")
 
+## Peace made on the planet they fight over ends it there, awake or asleep, saved or not, although the home world knows nothing of it.
+func test_joined_a_peace_made_there_counts(t) -> void:
+	for asleep in [false, true]:
+		for peace in [false, true]:
+			var what := "%s, planet %s" % ["peace" if peace else "no peace", "asleep" if asleep else "awake"]
+			var g := _over(not asleep)
+			var u = g[0]
+			var to: int = g[1]
+			var s = g[2]
+			if peace:
+				t.check(not s.relations.pact(0, 1, "offer", 1, s.tick).has("err") and not s.relations.pact(1, 0, "accept", 1, s.tick).has("err"), "%s: they agree" % what)
+				t.check(s.relations.pact_of(0, 1) == 1 and u.home.relations.pact_of(0, 1) == 0, "%s: there, not at home" % what)
+			if asleep:
+				R.Rest.put_to_sleep(u, to)
+				u.orbit.rows[0].end = 0                 # a blockade: it lets the planet sleep
+				g[3].task = Orbit.Task.BLOCK
+			t.check(u.asleep(to) == asleep, what)
+			for v in [F._copy(u), u]:
+				t.check(v.space_hash() == u.space_hash() and Orbit.may_hurt(v, to, 1, 0) == not peace and Orbit.may_hurt(v, to, 0, 1) == not peace, "%s: may they hurt each other?" % what)
+			R._steps(u, Orbit.ROUND)
+			t.check(u.asleep(to) == asleep and u.orbit.rows.any(func(r): return int(r.rest) == 0) == not peace, "%s: it goes on only without: %s" % [what, u.orbit.rows])
+			u.orbit.rows.clear()
+			var no: String = u.orbit_why(1, Commands.orbit_task(0, [int(g[3].id)], Orbit.Task.BLOCK, 0))
+			t.check(no == (Orbit.E_PEACE if peace else ""), "%s: a new order: '%s'" % [what, no])
+	var g := _over(false)
+	R.Rest.put_to_sleep(g[0], g[1])
+	for bad in [["x"], [8], [0 * 8 + 6], [-1], "x", [1.5]]:
+		t.check(Away.Frame._broken(g[0], func(sp): sp.naps[0][1]["pact"] = bad) != "", "a save with the pacts %s is refused" % [bad])
+
 # --- A blockade ------------------------------------------------------------------------------------------------------
 
 ## The view of the orbit, the flight and the ship on its way down ask one question: do his ships stand in my way?

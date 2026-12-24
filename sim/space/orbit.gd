@@ -283,6 +283,14 @@ static func _peace(u, a: int, b: int) -> bool:
 	var rel = u.home.relations
 	return not rel.pvp_setting or rel.difficulty == Defs.Difficulty.PEACEFUL or rel.pact_of(a, b) != 0
 
+## A pact those two made on planet `id` itself: over it nothing goes on either. Nobody can make or break one there while it
+## sleeps, so its row says who had one (rest.gd put_to_sleep).
+static func _peace_there(u, id: int, a: int, b: int) -> bool:
+	var s = u.bodies.get(id)
+	if s == null:
+		return u.asleep(id) and _pair(mini(a, b), maxi(a, b)) in u.naps[id]["pact"]
+	return s.relations != null and s.relations.pact_of(a, b) != 0
+
 ## One row, once a second. True = its ships shoot in this round; never in the one that ends the warning.
 static func _watch(u, r: Dictionary, ix: Dictionary) -> bool:
 	var by := int(r.by)
@@ -308,7 +316,7 @@ static func _watch(u, r: Dictionary, ix: Dictionary) -> bool:
 		r.off = 0
 		_say(u, r, "%s: everybody is back. No shots for %s." % [u.body_name(id), _span(quiet)])
 		return false
-	if _peace(u, by, foe):
+	if _peace(u, by, foe) or _peace_there(u, id, by, foe):
 		_close(u, r, ix)
 		return false
 	if int(r.end) > 0 and u.asleep(id):
@@ -707,7 +715,7 @@ static func _settled(u, pid: int) -> bool:
 
 ## And over planet `id`: a town there may still be new, although his first one is not.
 static func may_hurt(u, id: int, a: int, b: int) -> bool:
-	return may_fight(u, a, b) and not _new_there(u, id, b)
+	return may_fight(u, a, b) and not _new_there(u, id, b) and not _peace_there(u, id, a, b)
 
 ## A planet that sleeps is not woken for it: its row says whose town was still new, and its clock, which this time goes by,
 ## stands still until it wakes (rest.gd put_to_sleep).
@@ -818,7 +826,7 @@ static func _why_task(u, pid: int, cmd: Dictionary) -> String:
 		return E_NO_TOWN
 	if not _settled(u, foe):
 		return E_HOMELESS
-	if not may_fight(u, pid, foe):
+	if not may_fight(u, pid, foe) or _peace_there(u, id, pid, foe):
 		return E_PEACE
 	for r: Dictionary in u.orbit.rows:              # rest stops what is new; his own fight that runs still takes ships in
 		if not joins and int(r.body) == id and int(r.foe) == foe and int(r.rest) > u.tick:

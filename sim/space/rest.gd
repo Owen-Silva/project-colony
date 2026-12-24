@@ -275,7 +275,8 @@ static func put_to_sleep(u, id: int) -> void:
 	s.net_out = null
 	var got: Dictionary = Books.sleep(s, w.diary, w.last)
 	u.naps[id] = {"text": got.text, "hash": int(got.hash), "books": got.books, "sum": Books.books_hash(got.books),
-		"since": u.tick, "wake": -1, "held": [], "war": Drops.wake_for(s, at_war(s)), "home": [], "new": _new_towns(u, s)}
+		"since": u.tick, "wake": -1, "held": [], "war": Drops.wake_for(s, at_war(s)), "home": [], "new": _new_towns(u, s),
+		"pact": _pacts(u, s)}
 	u.awake_rows.erase(id)
 	u.take_body(id)
 
@@ -285,6 +286,16 @@ static func _new_towns(u, s) -> Array:
 	if s.relations == null:
 		return []
 	return range(u.home.players.size()).filter(func(pid: int) -> bool: return _town(s, pid) != null and s.relations.protected(pid, s.tick))
+
+## Who has a pact with whom here, each pair once: the lower number * 8 + the higher one.
+static func _pacts(u, s) -> Array:
+	var out: Array = []
+	if s.relations != null:
+		for a in u.home.players.size():
+			for b in range(a + 1, u.home.players.size()):
+				if s.relations.pact_of(a, b) != 0:
+					out.append(a * 8 + b)
+	return out
 
 ## Planet `id` is back, `now - since` ticks older, with home's rules and players. "" or why it can't be read (its save was
 ## checked when it was loaded, so that never happens to a sound game).
@@ -419,7 +430,8 @@ static func canonical(u) -> Array:
 	for id: int in nap_ids(u):
 		var n: Dictionary = u.naps[id]
 		out.append([id, n.hash, n.sum, n.since, n.wake, texts(n.held), n.war] + ([n.home] if not n.home.is_empty() else []) \
-				+ ([["new", n["new"]]] if not n["new"].is_empty() else []))
+				+ ([["new", n["new"]]] if not n["new"].is_empty() else []) \
+				+ ([["pact", n["pact"]]] if not n["pact"].is_empty() else []))
 	var ids: Array = u.awake_rows.keys()
 	ids.sort()
 	for id: int in ids:
@@ -438,6 +450,8 @@ static func to_save(u, sp: Dictionary) -> void:
 				e[1]["home"] = u.naps[e[0]].home.duplicate()
 			if not u.naps[e[0]]["new"].is_empty():
 				e[1]["new"] = u.naps[e[0]]["new"].duplicate()
+			if not u.naps[e[0]]["pact"].is_empty():
+				e[1]["pact"] = u.naps[e[0]]["pact"].duplicate()
 	if not u.awake_rows.is_empty():
 		var ids: Array = u.awake_rows.keys()
 		ids.sort()
@@ -464,7 +478,7 @@ static func from_save(u, sp: Dictionary) -> void:
 		u.naps[int(e[0])] = {"text": String(e[1].text), "hash": int(e[1].hash), "books": books, "sum": Books.books_hash(books),
 			"since": int(e[1].since), "wake": int(e[1].wake), "held": _ints(e[1].held),
 			"war": _ints(e[1].get("war", [])), "home": _ints(e[1].get("home", [])),
-			"new": _ints(e[1].get("new", []))}
+			"new": _ints(e[1].get("new", [])), "pact": _ints(e[1].get("pact", []))}
 	for e: Array in sp.get("beside", []):
 		var w := _row(u, int(e[0]))
 		w.stay = int(e[1].stay)
@@ -519,7 +533,8 @@ static func problem(sp: Dictionary, most: int) -> String:
 		var n: Dictionary = e[1]
 		if typeof(n.get("text")) != TYPE_STRING or not ["hash", "since", "wake"].all(func(k): return _whole(n.get(k))) \
 				or not _orders_ok(n.get("held"), HELD_MAX) or not _books(n.get("books"), false) or not _pids_ok(n.get("war", [])) \
-				or not _pids_ok(n.get("home", [])) or not _pids_ok(n.get("new", [])):
+				or not _pids_ok(n.get("home", [])) or not _pids_ok(n.get("new", [])) \
+				or not _pairs_ok(n.get("pact", [])):
 			return BAD
 		var why := String(Books.read(n.text).why)
 		if why != "":
@@ -543,6 +558,9 @@ static func problem(sp: Dictionary, most: int) -> String:
 	return ""
 
 ## Player numbers, each once, rising.
+static func _pairs_ok(l) -> bool:
+	return _wholes(l) and l.all(func(v): return v >= 0 and int(v) / 8 < int(v) % 8 and int(v) % 8 < Flights.Player.MAX)
+
 static func _pids_ok(l) -> bool:
 	if not _wholes(l):
 		return false

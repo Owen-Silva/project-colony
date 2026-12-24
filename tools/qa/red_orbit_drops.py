@@ -122,6 +122,11 @@ RULES = [
     ("the players list asks for a town", [("ui/players_panel.gd", "not r.may_deal(me, pid):", "not r.live(me) or not r.live(pid):", 1)], "test_pacts_ui", ["pacts_ui_soldiers_only"]),
     ("the desk asks for a town", [("ui/diplo_screen.gd", "\tvar gone := _fallen(pid)\n", "\tvar gone := not pid in LettersView.recipients(sim, me)\n", 1)], "test_diplo_screen", ["peace_without_a_town"]),
     ("the desk says no colony", [("ui/diplo_screen.gd", "not LettersView.has_colony(sim, p) and v.is_empty():", "not LettersView.has_colony(sim, p):", 1)], "test_diplo_screen", ["peace_without_a_town"]),
+    ("a peace made there is not seen", [(ORBIT, " or _peace_there(u, id, by, foe):", ":", 1)], J, ["joined_a_peace_made_there_counts"]),
+    ("a peace made there does not stop harm", [(ORBIT, " and not _peace_there(u, id, a, b)", "", 1)], J, ["joined_a_peace_made_there_counts"]),
+    ("a peace made there does not stop orders", [(ORBIT, " or _peace_there(u, id, pid, foe):", ":", 1)], J, ["joined_a_peace_made_there_counts"]),
+    ("a planet falls asleep and forgets its peace", [(REST, '"pact": _pacts(u, s)}', '"pact": []}', 1)], J, ["joined_a_peace_made_there_counts"]),
+    ("a save forgets a sleeping planet's peace", [(REST, '"pact": _ints(e[1].get("pact", []))}', '"pact": []}', 1)], J, ["joined_a_peace_made_there_counts"]),
     ("any empty pad will do", [(SHIP, "\t\tif went > last:", "\t\tif went > from:", 1)], S, ["ship_view_an_empty_one_goes_up"]),
 ]
 
