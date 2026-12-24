@@ -248,6 +248,47 @@ func test_fsfix_crew_places_after_charter_jobs_off(t) -> void:
 	print("FSFIX crew jobs off: idle %d crew %d -> %d places %d why '%s'" % [idle, n0, n1, int(c.cit.crew_places()), why])
 	t.check(why == "" and n1 > n0 and n1 == want, "two more places are filled that step (crew %d -> %d, want %d, '%s')" % [n0, n1, want, why])
 
+## Lane space-crew: the same town, and nobody presses anything. Crew members die of old age, and after the charter with
+## wage jobs off nobody took their places: in a 100 day town the crew went from 50 to 7 with 58 people idle. Each day,
+## after the pay, idle grown-ups take the open places; only as many as the public food can pay for two days.
+func test_fsfix_crew_places_refill_each_day_jobs_off(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var cit = c.cit
+	var idle: int = c.cit_host.cit_idle_adults().size()
+	var n0: int = cit.crew_ids().size()
+	t.check(not cit.jobs_on and cit.chartered and idle >= 2, "a signed town with wage jobs off and %d idle" % idle)
+	cit.gov.crew_set = true
+	cit.gov.crew_slots = n0 + 2
+	cit.gov.crew_pay = 3
+	s.step()
+	t.check(cit.crew_ids().size() == n0, "nobody is hired in the middle of a day (crew %d, was %d)" % [cit.crew_ids().size(), n0])
+	_crew_food(c, 0)
+	_crew_sunrise(s)
+	t.check(cit.crew_ids().size() == n0, "no public food: nobody new is hired (crew %d, was %d)" % [cit.crew_ids().size(), n0])
+	_crew_food(c, n0 * 3 + (n0 + 1) * 3 * 2)       # that day's pay, then two days of pay for one more
+	_crew_sunrise(s)
+	t.check(cit.crew_ids().size() == n0 + 1, "food for one more: one is hired (crew %d, was %d)" % [cit.crew_ids().size(), n0])
+	_crew_food(c, 5000)
+	_crew_sunrise(s)
+	var want: int = mini(int(cit.crew_places()), n0 + idle)
+	t.check(cit.crew_ids().size() == want and want >= n0 + 2, "food enough: every open place is taken (crew %d, want %d)" % [cit.crew_ids().size(), want])
+	cit.gov.crew_pay = 0
+	cit.gov.crew_slots = want + 1
+	_crew_sunrise(s)
+	t.check(cit.crew_ids().size() == want, "no pay: nobody new is hired (crew %d, was %d)" % [cit.crew_ids().size(), want])
+
+## The public store holds n meals of the first good people eat, and no other food.
+static func _crew_food(c, n: int) -> void:
+	for r in Defs.FOOD_EAT_ORDER:
+		c.cit.pub[int(r)] = 0
+	c.cit.pub[int(Defs.FOOD_EAT_ORDER[0])] = n
+
+## The next step is the first of a day for the crew: pay, then hiring.
+static func _crew_sunrise(s) -> void:
+	s.colony.cit.gov.pay_day -= 1
+	s.step()
+
 ## 3. A household meal purchase that moves money moves food: in the signed town every meal good the households buy in
 ## the market lands in storage as the families' own food (lane econ-owed; before, in the public store),
 ## div market units per host unit, the rest carried.
