@@ -92,6 +92,7 @@ func test_ship_view_an_empty_one_goes_up(t) -> void:
 		var b: Dictionary = Rig._pad(u.home)
 		cv._update_building(b)
 		t.check(u.fleet.rows.is_empty(), "%s: nobody loaded it" % n)
+		R._steps(u, 100)                 # a world old enough for a pad that emptied before the order (below)
 		C._order_up(u, g[1], u.HOME)
 		R._steps(u, 3)
 		cv._update_building(b)

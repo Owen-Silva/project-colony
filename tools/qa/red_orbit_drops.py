@@ -141,7 +141,7 @@ RULES = [
     ("Land asks about an empty ship as nobody else does", [("ui/orbit_view.gd", "Flights.BARE if load_.is_empty() else load_, PROBE", "load_, PROBE", 1)], "test_orbit_view", ["orbit_view_land_empty", "orbit_view_land_why"]),
     ("Land asks a fighter for a colonist", [("ui/orbit_view.gd", "\treturn Flights.for_kind(int(r.kind), no)\n", "\treturn no\n", 1)], "test_orbit_view", ["orbit_view_land_empty"]),
     ("no town, no Army screen", [(SCREEN, "_colony() == null and _my_squads().is_empty(), 1, panel", "_colony() == null, 1, panel", 1)], J, ["joined_army_screen_without_a_town"]),
-    ("recruiting is offered without a town", [(SCREEN, "T_RECRUIT: town, T_RAIDS: town,", "T_RECRUIT: true, T_RAIDS: true,", 1)], J, ["joined_army_screen_without_a_town"]),
+    ("raids are offered without a town", [(SCREEN, "T_RECRUIT: town, T_RAIDS: town,", "T_RECRUIT: town, T_RAIDS: true,", 1)], J, ["joined_army_screen_without_a_town"]),
     ("men without a town can be discharged", [(SCREEN, "\t\tif c == null:\n\t\t\tpass\n\t\telif _confirm == s:", "\t\tif _confirm == s:", 1)], J, ["joined_army_screen_without_a_town"]),
     ("a foe without a town is gone", [(SCREEN, "if not rel.live(p) and not rel.may_deal(me, p):", "if not rel.live(p):", 1)], J, ["joined_the_army_screen_names_the_foe"]),
     ("after Drop my eyes stay in the sky", [("game/space_ui.gd", "\talarm.tell(all)\n\t_follow_drop()\n", "\talarm.tell(all)\n", 1)], "test_orbit_view", ["orbit_view_drop_takes_my_eyes"]),
