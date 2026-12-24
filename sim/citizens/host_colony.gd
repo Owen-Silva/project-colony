@@ -935,6 +935,12 @@ func forget_tick() -> void:
 		if not _ok_at2[i].is_empty():
 			_ok_at2[i] = []
 
+## Lane crew-fix: after the charter the crew's places are counted anew right before a decision that hires or sends home
+## (citizens: cit_crew, _crew_refill, _charter_crew_day), so an earlier order's pay in the same tick never decides.
+func recount_places() -> void:
+	_bank_tick = -1
+	_psj_tick = -1
+
 ## Lane cit-idle4 (idle_mode bit 1024; round 3 player s1: the crew sat 32/32 full, ~14 adults rested with nothing to
 ## pay them, while the public food stood at 1212): the crew places the public food can carry. The public food (every
 ## edible good, in units as pay_crew pays them) over BANK_DAYS days of the pay, capped by the public jobs there are (the

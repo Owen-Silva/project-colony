@@ -1202,6 +1202,7 @@ func crew_money() -> bool:
 ## idle grown-ups (no job, not on the crew), lowest id first; families no longer review after the charter, so this is
 ## how anyone joins (the public wage is at least the market wage). (3) The state's public posts follow the crew.
 func _charter_crew_day() -> void:
+	host.recount_places()
 	var places := crew_places()
 	var over: int = _crew.size() - places
 	if over > 0:
@@ -1235,6 +1236,7 @@ func _charter_crew_day() -> void:
 ## who died (100 days: a crew of 50 went to 7, the launch pad stood at 0 of 6, 58 people idle). Never more crew than the
 ## public food can pay for CREW_REFILL_DAYS days; no pay, nobody.
 func _crew_refill() -> void:
+	host.recount_places()
 	var need: int = crew_places() - _crew.size()
 	var pay: int = int(gov.crew_pay)
 	if need <= 0 or pay <= 0:
@@ -1785,6 +1787,8 @@ func apply_command(cmd: Dictionary) -> String:
 	var why: String = gov.apply(cmd, self)
 	if why == "" and t == "cit_law":       # lane gov-laws: the colony reads work_day / night_work off plain fields
 		host.cit_laws_changed()
+	if t == "cit_crew" and chartered:
+		host.recount_places()
 	if why == "" and t == "cit_crew" and crew_open():
 		if crew_money():
 			# Lane fs-fix-econ #2: after the charter Add crew (one more place) hired at the next sunrise, so the panel

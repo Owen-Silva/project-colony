@@ -9,6 +9,8 @@ const Levels = preload("res://sim/levels.gd")
 const PayT = preload("res://tests/test_econ_pay.gd")
 const CrewSimT = preload("res://tests/test_crew_sim.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
+const FT = preload("res://tests/test_first_turn.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
 
 const PAY := 3
 
@@ -90,6 +92,57 @@ func test_crew_refill_keeps_fired_building_empty(t) -> void:
 		s.step()
 	t.check(_at_work(s) > 0, "without his 0 the staffing pass sends people (%d; farm: '%s')" % [_at_work(s),
 		s.colony.cit_host.pub_staff_why(farm)])
+
+## 2 places at a pay of 20, both taken at sunrise, and public food that opens more places only at a lower pay.
+func _dear(t):
+	var s = PayT._town_signed()
+	var c = s.colony
+	CrewSimT._staffed(s)                    # a public farm: jobs that more places can be for
+	_empty(c.cit)
+	_places(c.cit, 2, 20)
+	for i in Defs.FOOD_EAT_ORDER.size():    # the store and the stock both, so a load finds the same
+		var r := int(Defs.FOOD_EAT_ORDER[i])
+		var d: int = (239 if i == 0 else 0) - int(c.cit.pub[r])
+		c.cit.pub[r] += d
+		c.stock[r] += d
+	_sunrise(s)
+	t.check(c.cit.crew_ids().size() == 2, "set-up: 2 places at 20 meals, 2 on the crew (%d)" % c.cit.crew_ids().size())
+	return s
+
+static func _order(s, cmds: Array) -> void:
+	for cmd: Dictionary in cmds:
+		var cc := cmd.duplicate()
+		cc["tick"] = s.tick
+		s.enqueue(cc)
+	s.apply_due()
+
+const DEAR := {"type": "cit_crew", "slots": 2, "pay": 20}
+const CHEAP := {"type": "cit_crew", "slots": 2, "pay": 1}
+
+## Lower pay right after sunrise: the same people are hired in the world played on and in the one saved and loaded.
+func test_crew_refill_pay_order_after_a_load(t) -> void:
+	var h = _dear(t)
+	var l = FT._load(SaveSystem.to_json(h, 1))
+	t.check(l != null and FT._apart(h, l) == "", "the same before the order: %s" % FT._apart(h, l))
+	for s in [h, l]:
+		_order(s, [CHEAP])
+	t.check(h.colony.cit.crew_ids().size() > 2, "the lower pay hires more at once (crew %d)" % h.colony.cit.crew_ids().size())
+	t.check(FT._apart(h, l) == "", "the same after the order: %s" % FT._apart(h, l))
+	for i in 40:
+		h.step()
+		l.step()
+	t.check(FT._apart(h, l) == "", "the same 40 steps later: %s" % FT._apart(h, l))
+
+## Two pay orders on one tick: the last one's pay decides, not the places counted for the first.
+func test_crew_refill_two_pay_orders_on_one_tick(t) -> void:
+	var a = _dear(t)
+	var b = FT._load(SaveSystem.to_json(a, 1))
+	_order(a, [DEAR, CHEAP])
+	_order(b, [CHEAP])
+	var na: PackedInt32Array = a.colony.cit.crew_ids()
+	var nb: PackedInt32Array = b.colony.cit.crew_ids()
+	t.check(nb.size() > 2, "the lower pay alone hires more (crew %d)" % nb.size())
+	t.check(na == nb, "after the dear order on the same tick it hires the same people (crew %d, alone %d)" % [na.size(), nb.size()])
 
 ## The finished public buildings that take staff.
 static func _staffed(s) -> Array:

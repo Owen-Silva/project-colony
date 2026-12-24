@@ -347,6 +347,10 @@ func bank_places() -> int:
 func pub_staff_jobs() -> int:
 	return 0
 
+## Lane crew-fix: nothing is remembered here.
+func recount_places() -> void:
+	pass
+
 func pub_staff_rows() -> Array:
 	return []
 
