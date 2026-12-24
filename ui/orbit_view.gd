@@ -716,6 +716,8 @@ func _fill_extras() -> void:
 			list.append(["up%d" % id, "%s is going up: %s." % [r.name, mmss(int(r.end) - uni.tick)], []])
 		elif int(r.phase) == Ships.Ph.LOADING and int(r["from"]) == body:
 			var up := Commands.orbit_up(uni.tick, int(r.pad) if int(r.pad) > 0 else -id, body)
+			if body != HOME:
+				up["body"] = body            # its pad stands here, not in my home town
 			list.append(["down%d" % id, "%s stands on the ground." % r.name, [["OrbitUp%d" % id, "Send up", _why(up),
 				"%s goes up into orbit over %s. That takes 10 seconds." % [r.name, uni.body_name(body)], order.bind(up)]]])
 		elif int(r.phase) == Ships.Ph.WAITING and int(r.to) == body and blocks(raw):

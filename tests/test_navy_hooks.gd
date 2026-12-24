@@ -159,9 +159,9 @@ func test_hooks_mod_cells_navy(t) -> void:
 			t.check(c != mine, "wall kind %d stage %d still draws the landmine cell" % [kd, st])
 			t.check(c >= 32 and c < AV.MOD_CELLS, "cell %d inside the atlas" % c)
 			seen[c] = true
-		for kd in [Walls.BUNKER, Walls.MG_NEST, Walls.AT_GUN, AV.KD_MINE, AV.KD_SPIKE]:
+		for kd in [Walls.BUNKER, Walls.MG_NEST, Walls.AT_GUN, AV.KD_MINE, AV.KD_SPIKE, Walls.SKY_LAUNCHER]:
 			seen[AV.mod_cell(kd, 0, st)] = true
-	t.check(seen.size() == 16, "16 distinct defence cells: 8 defences x 2 stages (%d)" % seen.size())
+	t.check(seen.size() == 18 and AV.mod_cell(Walls.SKY_LAUNCHER, 0, 1) == 49, "18 distinct defence cells: 9 defences x 2 stages (%d)" % seen.size())
 	t.check(AV.MOD_DEFS[5] == "aa_gun" and AV.MOD_DEFS[6] == "coastal_gun" and AV.MOD_DEFS[7] == "radar_post", "MOD_DEFS ids")
 	# the atlas really draws them: each cell has ink and differs from the landmine cell
 	var im: Image = AV.mod_image()

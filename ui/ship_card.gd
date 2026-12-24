@@ -1,6 +1,6 @@
 extends PanelContainer
 ## SPACE: the panel of a ship of mine that stands in the open (it landed where no launch pad was). It takes the building
-## panel's place and shows the same three buttons as a pad with a ready rocket: Load, Where to, Launch.
+## panel's place and shows the same four buttons as a pad with a ready rocket: Load, Where to, Launch, Go up.
 ## game/space_ui.gd owns it, opens it (right click on the ship, or "Show ship" on the travel map) and refreshes it.
 
 const GT = preload("res://ui/game_theme.gd")

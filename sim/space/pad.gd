@@ -54,6 +54,10 @@ enum { EMPTY, BUILDING, FILLING, READY }
 static func kind_of(b: Dictionary) -> int:
 	return int(b.rk.get("k", 0)) if b.has("rk") else 0
 
+## Its name inside a sentence.
+static func what(b: Dictionary) -> String:
+	return String(NAMES[kind_of(b)]).to_lower()
+
 static func steps_of(b: Dictionary) -> Array:
 	return KINDS[kind_of(b)]
 
@@ -91,9 +95,9 @@ static func ready(sim, b: Dictionary) -> String:
 		EMPTY:
 			return "There is no rocket on this pad."
 		BUILDING:
-			return "The rocket is not built yet."
+			return "The %s is not built yet." % what(b)
 		FILLING:
-			return "The rocket is not full of fuel yet."
+			return "The %s is not full of fuel yet." % what(b)
 	return ""
 
 ## May a rocket come down on this pad? "" = yes, else the reason.
@@ -101,7 +105,7 @@ static func can_put(sim, b: Dictionary) -> String:
 	var e := _pad_error(sim, b)
 	if e != "":
 		return e
-	return "There is already a rocket on this pad." if b.has("rk") else ""
+	return "There is already a %s on this pad." % what(b) if b.has("rk") else ""
 
 ## A rocket (or another ship: `kind`) comes down on this pad with an empty tank. "" = done, else the reason.
 static func put(sim, b: Dictionary, kind := 0) -> String:
@@ -154,7 +158,7 @@ static func order_error(c, b: Dictionary) -> String:
 	if not b.done:
 		return "The launch pad is not finished yet."
 	if b.has("rk"):
-		return "There is already a rocket on this pad."
+		return "There is already a %s on this pad." % what(b)
 	if not c.tech.unlocked(TECH):
 		return "Research %s first." % c.tech.name_of(TECH)
 	return ""
@@ -164,10 +168,10 @@ static func _stop(c, b: Dictionary) -> String:
 		EMPTY:
 			return "There is no rocket on this pad."
 		FILLING, READY:
-			return "The rocket is already built."
-	var what: String = NAMES[kind_of(b)]
+			return "The %s is already built." % what(b)
+	var nm: String = NAMES[kind_of(b)]
 	var left := _hand_back(c, b, 0)
-	c._event("%s stopped. Unused goods went back to storage%s." % [what, "" if left == 0
+	c._event("%s stopped. Unused goods went back to storage%s." % [nm, "" if left == 0
 		else ", %d wait on the pad (storage full)" % left])
 	return ""
 

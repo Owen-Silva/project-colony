@@ -1506,6 +1506,8 @@ static func mod_cell(kd: int, mask: int, stage: int) -> int:
 		d = 6
 	elif kd == Walls.RADAR:
 		d = 7
+	elif kd == Walls.SKY_LAUNCHER:
+		d = 8
 	return 32 + d * 2 + st
 
 static func mod_rect(kd: int, mask: int, stage: int) -> Rect2:

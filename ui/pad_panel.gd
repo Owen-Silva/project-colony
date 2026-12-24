@@ -4,7 +4,7 @@ extends VBoxContainer
 ## show_building(sim, id) four times a second while the panel is open; a text is written only when it changes.
 
 signal command(cmd: Dictionary)
-signal flight_pressed(what: String, pad: int)   # "load" | "where" | "launch": game/space_ui.gd answers
+signal flight_pressed(what: String, pad: int)   # "load" | "where" | "launch" | "up": game/space_ui.gd answers
 
 const GT = preload("res://ui/game_theme.gd")
 const C = preload("res://ui/contract.gd")
@@ -15,7 +15,7 @@ const WRAP := 150                              # like the level section: the pan
 const KINDS := [["Transport", "Build a rocket", "Carries people, goods, soldiers and vehicles to other planets."],
 	["Fighter", "Build a fighter", "Fights ships in orbit and can shoot at the ground. Carries only its pilot."],
 	["Platform", "Build a platform", "The strongest guns. It goes up over this planet and stays there for good."]]   # by Ships.Kind
-const STOP_TIP := "Goods already built into the rocket are lost. Unused goods go back to storage."
+const STOP_TIP := "Goods already built in are lost. Unused goods go back to storage."
 
 var info: Label
 var bar: ProgressBar
@@ -29,13 +29,14 @@ var stop_btn: Button
 var sure: Label
 var yes_btn: Button
 var no_btn: Button
-var flight: HBoxContainer        # Load, Where to, Launch: only for a rocket that is ready
+var flight: HFlowContainer       # Load, Where to, Launch, Go up: only for a rocket that is ready
 var flight_info: Label           # who and what is aboard, and where it goes
 var flight_why: Label            # why Launch can't be pressed
 var load_btn: Button
 var where_btn: Button
 var launch_btn: Button
-var flight_view := Callable()    # (sim, pad id) -> {"info", "why", "load", "fly"}: set by game/space_ui.gd, asked while a rocket is ready
+var up_btn: Button               # into orbit over this planet: the only one a platform has
+var flight_view := Callable()    # (sim, pad id) -> {"info", "why", "load", "fly", "up", "up_why", "up_tip"}: set by game/space_ui.gd, asked while a rocket is ready
 var building_id := -1
 var asking := false              # Stop building was pressed once
 var _sim = null
@@ -86,7 +87,7 @@ func _init() -> void:
 		k.pressed.connect(_pick.bind(i))
 	move_child(kind_row, h.get_index())      # above Build: first what, then the button
 	move_child(kind_for, h.get_index())
-	flight = HBoxContainer.new()
+	flight = HFlowContainer.new()
 	flight.name = "FlightButtons"
 	GT.set_sep(flight, 3)
 	flight.visible = false
@@ -95,6 +96,7 @@ func _init() -> void:
 	load_btn = _flight("Load", "FlightLoad", "load")
 	where_btn = _flight("Where to", "FlightWhere", "where")
 	launch_btn = _flight("Launch", "FlightLaunch", "launch")
+	up_btn = _flight("Go up", "FlightUp", "up")
 	flight_why = _label("FlightWhy")
 	visible = false
 
@@ -200,6 +202,13 @@ func _show_flight(sim, id: int, on: bool) -> void:
 		launch_btn.disabled = f.why != ""
 	if on and launch_btn.tooltip_text != f.why:
 		launch_btn.tooltip_text = f.why
+	_show(up_btn, bool(f.get("up", false)))
+	var no := String(f.get("up_why", ""))
+	var tip := no if no != "" else String(f.get("up_tip", ""))
+	if up_btn.disabled != (no != ""):
+		up_btn.disabled = no != ""
+	if up_btn.tooltip_text != tip:
+		up_btn.tooltip_text = tip
 
 static func info_line(b: Dictionary) -> String:
 	match Pad.state(b):

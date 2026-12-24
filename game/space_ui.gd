@@ -463,11 +463,11 @@ static func _cargo(ship: Dictionary) -> Dictionary:
 			p.goods[int(g[0])] = int(p.goods.get(int(g[0]), 0)) + int(g[1])
 	return p
 
-## What the pad's panel says over and under its three buttons, asked 4 times a second while a ready rocket's panel is open.
+## What the pad's panel says over and under its four buttons, asked 4 times a second while a ready rocket's panel is open.
 func flight_view(_sim, pad: int) -> Dictionary:
 	var kind := _kind(pad)
 	if kind == Ships.Kind.PLATFORM:
-		return {"info": Flights.E_NO_CARGO, "why": Flights.E_PLATFORM, "load": false, "fly": false}
+		return _with_up(pad, {"info": Flights.E_NO_CARGO, "why": Flights.E_PLATFORM, "load": false, "fly": false})
 	var ship := _ship(pad)
 	var pick := _pick(pad)
 	var cargo := _cargo(ship)
@@ -480,7 +480,29 @@ func flight_view(_sim, pad: int) -> Dictionary:
 			words += "\n" + over
 	if not pick.is_empty():
 		words += "\nLanding on %s: %s" % [main.uni.body_name(pick.to), pick.line]
-	return {"info": words, "why": why_not(pad, ship, pick), "load": true, "fly": true}
+	return _with_up(pad, {"info": words, "why": why_not(pad, ship, pick), "load": true, "fly": true})
+
+## ORBIT: the Go up button beside them. The rules answer for it, as they do in the view of the orbit (ui/orbit_view.gd).
+func _with_up(pad: int, f: Dictionary) -> Dictionary:
+	f["up"] = true
+	f["up_why"] = main.uni.orbit_why(main.me, _up(pad))
+	f["up_tip"] = "It goes up into orbit over %s. That takes 10 seconds." % main.uni.body_name(here())
+	return f
+
+## The order that sends the ship of this pad into orbit over the planet on the screen.
+func _up(pad: int) -> Dictionary:
+	var cmd := Commands.orbit_up(main.uni.tick, pad, here())
+	if here() != HOME:
+		cmd["body"] = here()
+	return cmd
+
+func _go_up(pad: int) -> void:
+	var cmd := _up(pad)
+	if main.uni.orbit_why(main.me, cmd) != "":
+		return
+	main._enqueue_ui_command(cmd)
+	view.sent(int(_ship(pad).get("id", 0)))
+	_pad_away()
 
 ## What stands on this pad: Ships.Kind.
 func _kind(pad: int) -> int:
@@ -516,6 +538,8 @@ func _flight(what: String, pad: int) -> void:
 		"launch":
 			if why_not(pad, _ship(pad), _pick(pad)) == "":
 				_ask_stay(int(_ship(pad).id), here(), goal(), _launch.bind(pad, here()))
+		"up":
+			_go_up(pad)
 
 ## `body`: the planet it was asked on. A question can stand for a while: everything is looked at again.
 func _launch(pad: int, body: int) -> void:

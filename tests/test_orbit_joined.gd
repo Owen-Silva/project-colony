@@ -66,6 +66,65 @@ func scene_test_joined_each_button_builds_its_kind(t) -> void:
 		t.check(p.info.text.begins_with(Pad.NAMES[k]), "%s: and the panel says so: %s" % [PadPanel.KINDS[k][1], p.info.text])
 		p.queue_free()
 
+const Orders = preload("res://tests/test_space_orders_ui.gd")
+
+## The pad's own Go up button, pressed in the real game: a ship of each kind leaves the pad for orbit over the planet it is on.
+func scene_test_joined_go_up_button(t) -> void:
+	for k in 3:
+		Orders.new()._with_town(t, "orbit_up%d/" % k, _go_up.bind(k))
+
+func _go_up(t, m, s, pad: int, k: int) -> void:
+	var row = m.hud_colony.pad_row
+	var b: Dictionary = s.colony.building(pad)
+	b.rk["k"] = k
+	var n: String = Pad.NAMES[k]
+	for i in (Orbit.MOST_PLATFORMS if k == PLATFORM else Orbit.MOST_SHIPS):
+		Away.Frame._up(m.uni, 0, m.uni.HOME, k)
+	row.show_building(s, pad)
+	t.check(row.flight.visible and row.up_btn.visible and row.load_btn.visible == (k != PLATFORM) and row.launch_btn.visible == (k != PLATFORM), "%s: Go up is there, and for a platform nothing else" % n)
+	t.check(row.up_btn.disabled and row.up_btn.tooltip_text == (Orbit.E_ONE if k == PLATFORM else Orbit.E_FULL), "%s: no room up there: '%s'" % [n, row.up_btn.tooltip_text])
+	m.uni.fleet.rows.clear()
+	row.show_building(s, pad)
+	t.check(not row.up_btn.disabled and row.up_btn.tooltip_text.contains(m.uni.body_name(0)), "%s: now it can: '%s'" % [n, row.up_btn.tooltip_text])
+	row.up_btn.pressed.emit()
+	m.uni.step()
+	var rows: Array = m.uni.fleet.rows
+	t.check(rows.size() == 1 and int(rows[0].kind) == k and int(rows[0].ph) == Ships.Ph.WAY and int(rows[0].to) == m.uni.HOME and rows[0].has("stay"), "%s: on its way up: %s" % [n, rows])
+	t.check(not b.has("rk"), "%s: and off the pad" % n)
+
+## "Send up" in the view of the orbit, over the planet away: the order names that planet, and the rules there take it.
+func scene_test_joined_send_up_away_from_home(t) -> void:
+	Orders.new()._with_town(t, "orbit_send/", _send_up)
+
+func _send_up(t, m, _s, _pad: int) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	m._attach(u)
+	m._process(0.016)
+	t.check(m.uni == u and m.me == 0 and int(u.fleet.ship(1).ph) == Ships.Ph.LOADING, "setup: my ship stands on the planet away")
+	m.space_ui.open_orbit(to)
+	var up := m.space_ui.orbit.root.find_child("OrbitUp1", true, false) as Button
+	t.check(up != null and up.is_visible_in_tree() and not up.disabled, "Send up can be pressed: '%s'" % (String(m.space_ui.orbit._tips.get("OrbitUp1", "")) if up != null else "no button"))
+	if up == null:
+		return
+	up.pressed.emit()
+	u.step()
+	var r: Dictionary = u.fleet.ship(1)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == to and int(r.from) == to and r.has("stay"), "on its way up there: %s" % [r])
+
+## The words on a pad say what stands on it.
+func test_joined_pad_words_by_kind(t) -> void:
+	for k in 3:
+		var s = Rig._town(0, true)
+		var b := Rig._pad(s)
+		var n := ["rocket", "space fighter", "platform"][k] as String
+		t.check(Pad.command(s.colony, int(b.id), true, k) == "", "%s: ordered" % n)
+		t.check(Pad.command(s.colony, int(b.id), true, k) == "There is already a %s on this pad." % n, "%s: one at a time: '%s'" % [n, Pad.command(s.colony, int(b.id), true, k)])
+		t.check(Pad.ready(s, b) == "The %s is not built yet." % n, "%s: '%s'" % [n, Pad.ready(s, b)])
+		b.rk = {"s": Pad.STEPS.size(), "n": 0, "k": k}
+		t.check(Pad.command(s.colony, int(b.id), false) == "The %s is already built." % n, "%s: '%s'" % [n, Pad.command(s.colony, int(b.id), false)])
+
 # --- Up from the ground ------------------------------------------------------------------------------------------------
 
 ## By the game's own order: with the pad named (nothing is loaded yet) or with the ship that loads there.
