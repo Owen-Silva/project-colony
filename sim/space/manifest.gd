@@ -212,6 +212,11 @@ static func _notable(c, aid: int) -> bool:
 static func _squads_error(sim, c, pid: int, sqs: Array, load_: Dictionary) -> String:
 	var heads := soldiers_in(load_)
 	var A = sim.army
+	var laden := {}                             # soldiers with goods of a town in hand: they bring them home first
+	if sim.town_fight != null:
+		for b in sim.town_fight.bags:
+			for u in b.us:
+				laden[int(u)] = true
 	for s in sqs:
 		if A == null or c.mil == null or not A.squads.is_live(s) \
 				or int(A.squads.faction[s]) != AD.player_faction(pid) or A.squads.size(s) == 0:
@@ -227,7 +232,7 @@ static func _squads_error(sim, c, pid: int, sqs: Array, load_: Dictionary) -> St
 				return E_VEHICLE
 			if int(A.state[u]) != AD.St.IDLE and int(A.state[u]) != AD.St.MOVE:
 				return E_SQUAD_BUSY
-			if A.discharge_block(u) != "":
+			if laden.has(int(u)) or A.discharge_block(u) != "":
 				return E_SQUAD_BUSY
 			if _notable(c, int(c.mil.sol[u][ColonyArmy.R_AGENT].id)):
 				return E_NOTABLE
