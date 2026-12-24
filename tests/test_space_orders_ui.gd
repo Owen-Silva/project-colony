@@ -296,6 +296,8 @@ func _on_phone(t, ls, vp: Vector2i) -> void:
 				if absf(b.get_global_rect().get_center().y - w.n.get_global_rect().get_center().y) > 1.5:
 					torn.append("%s" % b.name)
 	t.check(torn.is_empty(), "%s: each good stands on one line: %s" % [vp, torn.slice(0, 6)])
+	var broken: Array = ls.rows.filter(func(w): return w.have.is_visible_in_tree() and w.have.get_line_count() != 1)
+	t.check(broken.is_empty(), "%s: 'in town' stays on one line: %s" % [vp, broken.slice(0, 4).map(func(w): return "%s %s" % [w.have.text, w.have.size])])
 
 ## Launch on the planet away, with settlers aboard and the hero beside the ship: it asks before it leaves him there.
 func scene_test_space_stay_behind(t) -> void:

@@ -86,6 +86,7 @@ var _short := ""                     # its words, until the plan is changed by h
 var _col: VBoxContainer
 var _cols: BoxContainer              # who goes | soldiers and goods; in `page` on a phone, one under the other when it is narrow
 var _grid: GridContainer
+var _side: HBoxContainer             # the grid and the room for the scroll bar
 var _bar_room: Control
 var page: ScrollContainer            # the phone's one scroll: title, note and "Load the ship" stay in sight
 var _page_pad: MarginContainer
@@ -260,6 +261,7 @@ func _right(v: VBoxContainer) -> void:
 	grid.columns = 8
 	GT.set_sep(grid, 3)
 	var side := HBoxContainer.new()      # the scroll bar stands beside the last buttons, not on them
+	_side = side
 	GT.set_sep(side, 0)
 	side.add_child(grid)
 	_bar_room = Control.new()
@@ -813,6 +815,7 @@ func _lay_out(now: Vector3) -> void:
 		men_scroll.custom_minimum_size = Vector2.ZERO
 	_bar_room.visible = not thin
 	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL if thin else Control.SIZE_FILL
+	_side.size_flags_horizontal = _grid.size_flags_horizontal   # else the goods take no more than they need
 	for w: Dictionary in rows:               # "1200 in town" takes a second line where the row has no room for it
 		w.have.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if thin else TextServer.AUTOWRAP_OFF
 		w.have.size_flags_horizontal = Control.SIZE_EXPAND_FILL if thin else Control.SIZE_FILL
