@@ -290,7 +290,7 @@ static func add_salvage(c, b: Dictionary, back: Array) -> void:
 		return
 	back[R.FUEL] += fuel_in(b)
 	if not b.rk.has("own"):
-		c._event("The rocket on the launch pad was scrapped with it. The goods built into it are gone.")
+		c._event("The %s on the launch pad was scrapped with it. The goods built into it are gone." % NAMES[kind_of(b)].to_lower())
 
 ## Fuel in the rocket's tank.
 static func fuel_in(b: Dictionary) -> int:
