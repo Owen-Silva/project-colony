@@ -14,6 +14,7 @@ const R = preload("res://tests/test_space_rest.gd")
 const Frame = preload("res://tests/test_orbit_frame.gd")
 const Away = preload("res://tests/test_orbit_away.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const NC = preload("res://tests/test_no_colony_player.gd")
 
 const FIGHTER := Ships.Kind.FIGHTER
 const TRANSPORT := Ships.Kind.TRANSPORT
@@ -672,39 +673,32 @@ func test_orbit_falls_do_not_search_the_fleet(t) -> void:
 	_ticks(u, 20)
 	t.check(u.orbit.falls.is_empty(), "the others are down")
 
-## Stands in for lane O3's landed soldiers: who is near is Drops' own answer, not ours.
-class Down extends RefCounted:
-	var rows := [{"pid": 1, "x": 10, "y": 10, "men": {3: {}, 5: {}, 9: {}}}]
-	var near := [3, 5, 9]
-	var rooms := []
-	func pick(_pid: int, _x: int, _y: int, room: int) -> Array:
-		rooms.append(room)
-		return near.slice(0, maxi(0, room))
-class Men extends RefCounted:
-	var state := {3: AD.St.IDLE, 5: AD.St.IDLE}      # number 9 was deleted
-	func is_live(i: int) -> bool:
-		return state.has(i)
-class Place extends RefCounted:
-	var drops := Down.new()
-	var army := Men.new()
-
-## Who comes up is asked of the same place that takes them up, with the room there really is.
-func test_orbit_pickup_asks_who_is_near(t) -> void:
-	if not Orbit._knows(Orbit, "lift_error"):
-		t.check(false, "the pickup asks Drops.pick()")
+## The two halves together, once lane O3 is in: Sam's two soldiers stand on the ground, and his ship has room for one. Exactly
+## one comes aboard, the other stays; nobody is lost and nobody is there twice.
+func test_orbit_join_pickup(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	var ship := Away._ship(u, 1, to, TRANSPORT)
+	var lift := Commands.orbit_lift(0, int(ship.id), 0)
+	if not Orbit._knows(Drops, "up_error"):
+		t.check(u.orbit_why(1, lift) == Orbit.E_NONE_DOWN, "lane O3 is not in yet: this test waits for it")
 		return
-	var s := Place.new()
-	var load_ := func(n: int) -> Dictionary: return {"squads": [{"men": range(n).map(func(_i): return {})}]}
-	var ask := func(n: int) -> String: return Orbit._ask(Orbit, "lift_error", [s, 1, 0, load_.call(n)])
-	t.check(ask.call(0) == "" and s.drops.rooms == [Manifest.MAX_SOLDIERS], "an empty ship has room for all: %s" % [s.drops.rooms])
-	t.check(ask.call(Manifest.MAX_SOLDIERS - 1) == "" and s.drops.rooms[-1] == 1, "room for one: one comes, the others stay: %s" % [s.drops.rooms])
-	t.check(ask.call(Manifest.MAX_SOLDIERS) == Orbit.E_LIFT_ROOM, "a full one takes nobody")
-	s.army.state[5] = AD.St.FIGHT
-	t.check(ask.call(0) == Orbit.E_LIFT_FIGHT, "not out of a fight")
-	t.check(ask.call(Manifest.MAX_SOLDIERS - 1) == "", "who would stay down anyway does not matter")
-	s.drops.near = []
-	t.check(ask.call(0) == Orbit.E_LIFT_FAR, "nobody near")
-	t.check(Orbit._ask(Orbit, "lift_error", [s, 0, 0, {}]) == Orbit.E_NONE_DOWN and Orbit._ask(Orbit, "lift_error", [s, 1, 1, {}]) == Orbit.E_NONE_DOWN, "not his, or no such row")
+	var made: GDScript = load("res://tests/test_orbit_drops.gd")        # its soldiers are real ones
+	var spot := NC._land(s, u.home.colony.home, 60)
+	var no := String(Drops.callv("land", [s, 1, 0, [made.call("_made", 2)], spot, {"name": "Sam", "civ": "", "color": 1}]))
+	t.check(no == "" and s.drops.rows.size() == 1 and s.drops.rows[0].men.size() == 2, "two are down: '%s'" % no)
+	ship.load = {"squads": [made.call("_made", Manifest.MAX_SOLDIERS)]}
+	t.check(_direct(u, 1, lift.duplicate()) != "" and Manifest.soldiers_in(ship.load) == Manifest.MAX_SOLDIERS and s.drops.rows[0].men.size() == 2, "a full ship takes nobody")
+	t.check(_direct(u, 0, lift.duplicate()) == Orbit.E_NOT_YOURS, "not with somebody else's ship")
+	ship.load = {"squads": [made.call("_made", Manifest.MAX_SOLDIERS - 1)]}
+	no = _direct(u, 1, lift.duplicate())
+	t.check(no == "" and Manifest.soldiers_in(ship.load) == Manifest.MAX_SOLDIERS and s.drops.rows[0].men.size() == 1, "room for one: one comes, one stays: '%s', %d aboard" % [no, Manifest.soldiers_in(ship.load)])
+	var next := Away._ship(u, 1, to, TRANSPORT)
+	no = _direct(u, 1, Commands.orbit_lift(0, int(next.id), 0))
+	t.check(no == "" and Manifest.soldiers_in(next.load) == 1 and s.drops.is_empty(), "the next ship takes the other: '%s'" % no)
+	t.check(_direct(u, 1, Commands.orbit_lift(0, int(next.id), 0)) == Orbit.E_NONE_DOWN, "then nobody is down there")
 
 func test_orbit_lists_stay_in_order(t) -> void:
 	var list: Array = []

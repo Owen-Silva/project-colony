@@ -66,9 +66,6 @@ const E_TOO_FAR := "You can only shoot near your own soldiers."
 const E_ERA := "That player's town is still too young for this weapon."
 const E_TWICE := "A shot is already on its way there."
 const E_NONE_DOWN := "None of your soldiers are there."
-const E_LIFT_FAR := "Your soldiers are too far from the place where they landed."
-const E_LIFT_FIGHT := "Your soldiers are still fighting."
-const E_LIFT_ROOM := "There is not enough room in this ship for them."
 
 ## warn, end, off and rest are ticks of the Universe, 0 = none: the warning is over at `warn`, an attack at `end` (0 = it is
 ## a blockade), somebody left at `off`, the time of rest is over at `rest`.
@@ -755,29 +752,9 @@ static func _why_lift(u, pid: int, cmd: Dictionary) -> String:
 	var drops = s.get("drops") if s != null else null
 	if drops == null or int(cmd.row) >= drops.rows.size() or int(drops.rows[int(cmd.row)].pid) != pid:
 		return E_NONE_DOWN
-	if not _knows(Manifest, "take_up"):
-		return E_LATER                              # nobody leaves the ground before there is a place for him aboard
-	return lift_error(s, pid, int(cmd.row), r.load)
-
-## Why nobody of this row can come aboard now, "" = somebody can. Drops says who (lane O3: Drops.pick, at most `room` of
-## them), the same it takes up then: who has no room or stands too far off stays down and stops nobody.
-static func lift_error(s, pid: int, row: int, load_: Dictionary) -> String:
-	if row < 0 or row >= s.drops.rows.size() or int(s.drops.rows[row].pid) != pid:
-		return E_NONE_DOWN
-	if not s.drops.has_method("pick"):
+	if not _knows(Drops, "up_error"):
 		return E_LATER
-	var room := _lift_room(load_)
-	if room <= 0:
-		return E_LIFT_ROOM
-	var at: Dictionary = s.drops.rows[row]
-	var men: Array = s.drops.call("pick", pid, int(at.x), int(at.y), room)
-	men = men.filter(func(i): return s.army.is_live(int(i)))
-	if men.is_empty():
-		return E_LIFT_FAR
-	return E_LIFT_FIGHT if men.any(func(i): return int(s.army.state[int(i)]) in [AD.St.FIGHT, AD.St.ROUT]) else ""
-
-static func _lift_room(load_: Dictionary) -> int:
-	return Manifest.MAX_SOLDIERS - Manifest.soldiers_in(load_)
+	return String(_ask(Drops, "up_error", [s, pid, int(cmd.row), r.load]))      # whom it would take, by the room there is
 
 ## Has a script of another lane this function yet?
 static func _knows(script: GDScript, what: String) -> bool:
@@ -819,8 +796,7 @@ static func order(u, cmd: Dictionary) -> void:
 			_add(u.orbit.marks, _shot(u, r, cmd), ["body", "t", "by", "x", "y"])
 		"orbit_lift":
 			var r: Dictionary = u.fleet.ship(int(cmd.ship))
-			var men := _ask(Drops, "lift", [u.bodies[int(r.to)], pid, int(cmd.row), _lift_room(r.load)]) as Array
-			var left := String(_ask(Manifest, "take_up", [r.load, men])) if not men.is_empty() else E_LIFT_FAR
+			var left := String(_ask(Drops, "lift", [u.bodies[int(r.to)], pid, int(cmd.row), r.load]))       # all or nothing
 			if left != "":
 				Flights.tell(u, pid, int(r.to), left)
 
