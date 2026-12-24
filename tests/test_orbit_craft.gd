@@ -14,6 +14,7 @@ const PadPanel = preload("res://ui/pad_panel.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const R = preload("res://tests/test_space_rest.gd")
 const Rest = preload("res://sim/space/rest.gd")
+const Books = preload("res://sim/space/books.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const Rig = preload("res://tests/test_space_pad.gd")
 const HERO := {"hero": true}
@@ -63,6 +64,46 @@ static func _home_spot(u) -> Vector2i:
 	return u.good_spots(u.HOME, 0)[0]
 
 # --- On the pad ------------------------------------------------------------------------------------------------------
+
+## A build from before orbit reads a fighter on its pad as a rocket: it has to refuse the save, whatever else there is.
+func test_craft_on_a_pad_is_a_save_of_its_own(t) -> void:
+	for kind in [0, Ships.Kind.FIGHTER, Ships.Kind.PLATFORM]:
+		var u = _game()[0]
+		var old: int = SaveSystem.save_version_for(u)
+		t.check(old < SaveSystem.SPACE_SAVE_VERSION and SaveSystem.save_version_for(u.home) == old, "a rocket on its pad, home alone: %d" % old)
+		Rig._pad(u.home).rk = {"s": 0, "n": 0}
+		if kind != 0:
+			Rig._pad(u.home).rk["k"] = kind
+		var want: int = SaveSystem.ORBIT_SAVE_VERSION if kind != 0 else old
+		t.check(SaveSystem.save_version_for(u) == want and SaveSystem.save_version_for(u.home) == want, "kind %d has just been begun: %d, not %d" % [kind, want, SaveSystem.save_version_for(u)])
+		t.check(not u.to_dict().has("space"), "nothing of space beside it")
+		var two := R._reload(u)
+		t.check(two[0] == "" and F._hash(two[1]) == F._hash(u) and Pad.kind_of(Rig._pad(two[1].home)) == kind, "kind %d: it comes back the same: '%s'" % [kind, two[0]])
+
+## Loaded, on its way to land, and on the pad of a planet that falls asleep: the number stays 11 and it all loads.
+func test_craft_of_its_own_wherever_it_is(t) -> void:
+	var g := _game(Ships.Kind.FIGHTER)
+	var u = g[0]
+	F._do(u, Commands.space_load(0, g[1], HERO))
+	t.check(u.fleet.rows.size() == 1 and int(u.fleet.rows[0].kind) == Ships.Kind.FIGHTER, "loaded: %s" % [u.fleet.rows])
+	Rig._pad(u.home).erase("rk")
+	t.check(SaveSystem.save_version_for(u) == SaveSystem.ORBIT_SAVE_VERSION, "a fighter in the list alone: 11")
+	u.fleet.rows[0].kind = 0
+	t.check(SaveSystem.save_version_for(u) == SaveSystem.SPACE_SAVE_VERSION, "a rocket there: 10")
+	g = R._away()
+	u = g[0]
+	var s = u.bodies[g[1]]
+	t.check(SaveSystem.save_version_for(u) == SaveSystem.SPACE_SAVE_VERSION, "a town on another planet: 10")
+	var b: Dictionary = Rig._pad(u.home).duplicate(true)
+	b.merge({"id": s.colony.next_id, "rk": {"s": 0, "n": 0, "k": Ships.Kind.PLATFORM}}, true)
+	s.colony.next_id += 1
+	s.colony.buildings.append(b)
+	s.colony._by_id[int(b.id)] = b
+	t.check(SaveSystem.save_version_for(u) == SaveSystem.ORBIT_SAVE_VERSION, "a platform is being built there: 11")
+	var d: Dictionary = JSON.parse_string(SaveSystem.to_json(u, 1))
+	t.check(SaveSystem.unpack(d)[0] == "", "and it is read: '%s'" % SaveSystem.unpack(d)[0])
+	var n: Dictionary = Books.sleep(s)
+	t.check(int(JSON.parse_string(n.text).version) == SaveSystem.ORBIT_SAVE_VERSION and String(Books.read(n.text).why) == "", "asleep: 11 in its own text, and it wakes: '%s'" % Books.read(n.text).why)
 
 func test_craft_each_kind_is_built(t) -> void:
 	for kind in 3:

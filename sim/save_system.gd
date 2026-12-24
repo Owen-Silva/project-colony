@@ -30,8 +30,9 @@ extends RefCounted
 ## v10 (SPACE): written ONLY when the game has an away planet: the "sim" then carries "space" (sim/space/universe.gd),
 ## so older builds refuse it (they would lose the planets). With home alone the text is what it always was.
 ## v11 (ships in orbit): written ONLY while a ship stands in orbit, a warning, a fight, a fall or a mark is over a planet
-## (sim/space/orbit.gd), or soldiers from orbit are on the ground (drops.gd). Older builds refuse it. When all that is over
-## the next save is a v7 to v10 one again.
+## (sim/space/orbit.gd), soldiers from orbit are on the ground (drops.gd), or there is a fighter or a platform: on its way,
+## or on a pad, finished or not (an older build would make a rocket of it). Older builds refuse it. When all that is over
+## the next save is a v7 to v10 one again. A planet asleep has a number of its own in its text (books.gd), by the same rule.
 ## Every function here takes a Universe or a lone Sim; a lone Sim cannot load a v10 save.
 
 const Defs = preload("res://sim/defs.gd")
@@ -89,10 +90,19 @@ static func save_version_for(w) -> int:
 static func _orbits(w) -> bool:
 	var sims := [w]
 	if w.has_method("add_body"):
-		if not w.orbit.is_empty() or w.fleet.rows.any(func(r): return int(r.ph) == Ships.Ph.ORBIT or r.has("stay") or r.has("down")):
+		if not w.orbit.is_empty() or w.fleet.rows.any(func(r): return int(r.kind) != Ships.Kind.TRANSPORT or int(r.ph) == Ships.Ph.ORBIT or r.has("stay") or r.has("down")):
 			return true
 		sims = w.bodies.values()
-	return sims.any(func(s): return s.get("drops") != null and not s.drops.is_empty())   # (no Sim has drops before lane O3)
+	return sims.any(func(s): return (s.get("drops") != null and not s.drops.is_empty()) \
+		or s.players.any(func(p): return p.colony != null and _craft_on_pads(p.colony.buildings)))
+
+## Does a fighter or a platform stand on one of these launch pads, or is one being built there? Live buildings or saved ones.
+static func _craft_on_pads(list) -> bool:
+	return typeof(list) == TYPE_ARRAY and list.any(func(b): return b is Dictionary and b.get("rk") is Dictionary and typeof(b.rk.get("k")) in [TYPE_INT, TYPE_FLOAT] and int(b.rk.k) != Ships.Kind.TRANSPORT)
+
+## The same of a saved Sim: player 0's colony is at the top, the others' are in "players".
+static func _craft_in(ds: Dictionary) -> bool:
+	return ([ds] + _list(ds, "players")).any(func(p): return p is Dictionary and p.get("colony") is Dictionary and _craft_on_pads(p.colony.get("buildings")))
 
 ## Returns "" on success, else an error message. sim (a Universe or a lone Sim) is filled in place.
 static func from_json(text: String, sim) -> String:
@@ -115,7 +125,7 @@ static func unpack(parsed) -> Array:
 	var sun_save: bool = v == SUN_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("sun")
 	var wx_save: bool = v == WEATHER_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("wx")   # lane sun-l3
 	var space_save: bool = v == SPACE_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("space")
-	var orbit_save: bool = v == ORBIT_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and (d["sim"].has("space") or d["sim"].has("drops"))
+	var orbit_save: bool = v == ORBIT_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and (d["sim"].has("space") or d["sim"].has("drops") or _craft_in(d["sim"]))
 	if (v < 1 or v > SAVE_VERSION) and not sun_save and not wx_save and not space_save and not orbit_save:
 		return ["unsupported save version %d (this build reads 1..%d)" % [v, SAVE_VERSION], {}]
 	if typeof(d.get("sim")) != TYPE_DICTIONARY:

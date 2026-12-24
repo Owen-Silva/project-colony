@@ -7,6 +7,7 @@ import os, re, subprocess, sys
 DROPS, ARMY, REL = "sim/space/drops.gd", "sim/army/army.gd", "sim/army/relations.gd"
 SIM, UNI, MAN = "sim/sim.gd", "sim/space/universe.gd", "sim/space/manifest.gd"
 CENSUS, SUP, REST = "sim/space/census.gd", "sim/army/supply.gd", "sim/space/rest.gd"
+SAVE = "sim/save_system.gd"
 FLIGHTS, ORBIT = "sim/space/flights.gd", "sim/space/orbit.gd"
 J = "test_orbit_joined"
 T = "test_orbit_drops"
@@ -91,6 +92,9 @@ RULES = [
     ("a ship takes no more than it has room for", [(DROPS, "return out.slice(0, maxi(0, room))", "return out", 1)], T, ["pick_up_loses_nobody"]),
     ("the corners of the landing ground count", [(DROPS, "Defs.tile_dist(Vector2i(int(sim.army.x[u]) / AD.SUB, int(sim.army.y[u]) / AD.SUB), Vector2i(x, y)) <= LIFT_NEAR", "Vector2i(Defs.wrap_dx(int(sim.army.x[u]) / AD.SUB, x), int(sim.army.y[u]) / AD.SUB - y).length_squared() <= LIFT_NEAR * LIFT_NEAR", 1)], T, ["pick_up_loses_nobody"]),
     ("lost on its way down: back where it left", [(FLIGHTS, "pid, int(r.from if going else r.to))", "pid, int(r.to if int(r.ph) == Ships.Ph.ORBIT else r.from))", 1)], C, ["craft_a_ship_lost_as_it_comes_down"]),
+    ("a fighter on its pad is an old save", [(SAVE, 'and _craft_on_pads(p.colony.buildings)))', 'and false))', 1)], C, ["craft_on_a_pad_is_a_save_of_its_own", "craft_of_its_own_wherever_it_is"]),
+    ("a fighter on its pad can't be loaded", [(SAVE, ' or _craft_in(d["sim"]))', ")", 1)], C, ["craft_on_a_pad_is_a_save_of_its_own", "craft_of_its_own_wherever_it_is"]),
+    ("a fighter in the list is an old save", [(SAVE, "int(r.kind) != Ships.Kind.TRANSPORT or int(r.ph)", "int(r.ph)", 1)], C, ["craft_of_its_own_wherever_it_is"]),
 ]
 
 
