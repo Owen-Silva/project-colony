@@ -183,9 +183,9 @@ func _raise_big(day: int) -> void:
 	elif day == 10:
 		for w in [["homes", 7, 1], ["farm", 7, 2], ["works", 7, 2]]:
 			var left := _raise_some(w[0], w[1], w[2])
-			if left > 0 and w[0] == "farm":  # none could be raised: the town's own stand at level 7
+			if left > 0 and w[0] != "homes":  # none stands in the district: the town's own are placed there at level 7
 				for i in left:
-					_stand("farm", 7)
+					_stand("farm" if w[0] == "farm" else "sawmill", 7)
 
 
 func _stand(kind: String, lv: int) -> void:
@@ -959,7 +959,7 @@ func _final(end: String) -> void:
 				outside += 1
 	if side == "big":                    # the rule asked of a level 6 works outside the district
 		for b in c.buildings:
-			if b.done and Levels.needs_district(b.kind, 7) and not Levels.in_district(c, b.x, b.y, b.w, b.h):
+			if b.done and int(b.get("own", 0)) == 0 and Levels.needs_district(b.kind, 7) and not Levels.in_district(c, b.x, b.y, b.w, b.h):
 				var r := _raise(b, 6)
 				say("RULE seed=%d %s outside the district: raised to L6 '%s', then L7 answer: %s" % [seed_v, b.kind, r, Levels.can_upgrade(c, b, 7, int(b.get("eo", 0)))])
 				if r == "":
