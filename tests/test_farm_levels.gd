@@ -108,6 +108,7 @@ func test_farm_levels_fields(t) -> void:
 		return
 	t.check(b.field == _old_pick(c, b), "L1 works the very same fields as before")
 	t.check(not b.has("fl"), "a farm at L1 has nothing new in it")
+	var first: Array = b.field.duplicate()
 	var want := {1: [12, 3], 2: [18, 4], 3: [24, 5]}
 	for lv: int in want:
 		_raise(c, b, lv)
@@ -121,6 +122,10 @@ func test_farm_levels_fields(t) -> void:
 	if near == null:
 		return
 	var old: Array = b.field.duplicate()
+	var inner: Array = first.filter(func(k) -> bool: return not old.has(k) and not c.world.blocked.has(int(k)))
+	for k in inner:                                # the crops it left standing beside the house when its lot grew
+		c.world.set_tile(Defs.key_tile(int(k)).x, Defs.key_tile(int(k)).y, T.RIPE)
+	t.check(not inner.is_empty(), "the bigger lot left some of the first fields (%d)" % inner.size())
 	for i in old.size():
 		var q := Defs.key_tile(int(old[i]))
 		c.world.set_tile(q.x, q.y, [T.FARMLAND, T.CROP, T.RIPE][i % 3])
@@ -151,6 +156,10 @@ func test_farm_levels_fields(t) -> void:
 		var made: int = c.world.base_tile(q.x, q.y)
 		left += int(now != (made if Colony.TILLABLE.has(made) else T.DIRT) or c.regrow.has(int(k)))
 	print("FARMLV indoors: %d fields, %d kept, %d not cleared" % [old.size(), stay.size(), left])
+	var wild := 0
+	for k in inner:
+		wild += int(c.world.tile(Defs.key_tile(int(k)).x, Defs.key_tile(int(k)).y) in [T.FARMLAND, T.CROP, T.RIPE])
+	t.check(wild == 0, "nor is one of the first fields still a crop (%d of %d are)" % [wild, inner.size()])
 	t.check(left == 0, "the other old fields are plain ground again (%d are not)" % left)
 	t.check(farmer.task.is_empty() and not c.reserved.has(int(old[6])), "nobody goes on to till one")
 	t.check(c.building_status(b) != "no fields", "a greenhouse does not ask for fields")

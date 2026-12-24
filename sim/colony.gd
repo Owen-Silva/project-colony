@@ -4028,7 +4028,17 @@ func refield(b: Dictionary, guard := true) -> void:
 	if Levels.lv(b) > 1:
 		b.fl = Levels.lv(b)
 	if Levels.lv(b) >= Levels.FARM_INDOOR:
-		_plough_under(b, was)
+		_plough_under(b, was + _left_fields(b))
+
+## Crops in farm b's old reach that it does not hold: it left its inner fields when its lot grew (L2). Only farms make
+## crops, and _plough_under spares the fields of the others.
+func _left_fields(b: Dictionary) -> Array:
+	var out: Array = []
+	var c := center(b)
+	for off: Vector2i in _rings(Levels.farm_radius(Levels.FARM_INDOOR - 1)):
+		if world.tile(c.x + off.x, c.y + off.y) in [T.FARMLAND, T.CROP, T.RIPE]:
+			out.append(Defs.tkey(c.x + off.x, c.y + off.y))
+	return out
 
 ## Farm b went indoors: the fields it leaves (`was`) go back to the ground the world was made with there, or to cleared
 ## ground (DIRT, as place() leaves it) where that was trees, bushes or rock. The crops on them are lost. Another farm's
