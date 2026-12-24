@@ -14,6 +14,8 @@ extends SceneTree
 ##   [--cost=100|60|40: what Space alloys, Rocketry and Space flight cost, in percent. Only in this tool]
 ##   [--planet=lava|barren|...: the first planet of that kind near home] [--diff=chill|hard|peaceful]
 ##   [--stuck=40] [--give_up=200] [--wall=9000] [--trace=60]
+##   [--space=0: a town that never goes for space] [--raise=1: he orders level 3 without having the bricks]
+##   HASH = the state at the end: two runs that played the same game give the same number.
 ##   --list=20 = no game: the kinds of planets near home for seeds 1 to 20, to choose a seed for --planet
 ## Cloud: tools/qa/cloud_space_chain.sh.
 
@@ -96,6 +98,7 @@ class ChainPlayer extends S3.S3Player:
 	var want_kind := ""
 	var posting := false         # --post=1: he presses Add crew at a short good's empty building (the panel's button)
 	var no_space := false        # --space=0: a town that never goes for space
+	var raising := false         # --raise=1: he orders a level 3 without having the bricks for it, as a real player can
 	var posted := 0
 	var seen_ent := 0            # founding rows: the quarter's entrants, trades and money at the last step
 	var seen_st := 0
@@ -233,10 +236,13 @@ class ChainPlayer extends S3.S3Player:
 			mark("town_hall")
 		if Charter.chartered(c):
 			mark("charter")
-		for e in [[R.STEEL, "first_steel"], [R.ELECTRONICS, "first_electro"], [R.ALLOY, "first_alloy"], [R.ENGINE, "first_engine"]]:
+		for e in [[R.BRICKS, "first_brick"], [R.CONCRETE, "first_concrete"], [R.GLASS, "first_glass"],
+				[R.STEEL, "first_steel"], [R.ELECTRONICS, "first_electro"], [R.ALLOY, "first_alloy"], [R.ENGINE, "first_engine"]]:
 			if int(c.produced[e[0]]) > 0:
 				mark(e[1])
 		for b in pubs:
+			if b.done and Levels.lv(b) >= 3:
+				mark("level3")
 			if Defs.is_town_plant(b.kind):
 				mark("%s_%s" % [b.kind, "built" if b.done else "placed"])
 				if b.done:
@@ -244,7 +250,7 @@ class ChainPlayer extends S3.S3Player:
 			elif b.kind == Pad.KIND:
 				mark("pad_placed")
 		var want: PackedInt64Array = c.econ_works_want()
-		for e in [[R.GLASS, "glass"], [R.CONCRETE, "concrete"]]:
+		for e in [[R.GLASS, "glass"], [R.CONCRETE, "concrete"], [R.BRICKS, "bricks"]]:
 			if not want.is_empty() and want[e[0]] > 0:
 				mark(e[1] + "_asked", "the town wants %d" % want[e[0]])
 			if _have(e[0]) > 0:
@@ -348,7 +354,8 @@ class ChainPlayer extends S3.S3Player:
 				if int(got[r]) < int(cost[r]):
 					rows += " %d+%d %s" % [int(cost[r]) - int(got[r]), int(inc[r]), Defs.RES_NAMES[r]]
 			rows += ")"
-		say("S seed=%d %s beds=%d broke=%d crew=%d free=%d keep=%d sites[%s]" % [seed_v, clock4(s.tick), c.housing_capacity(), broke,
+		var no_job: int = c.econ.indicator(DE.Ind.U_BP) if c.econ != null else -1   # people without a job, of 10000
+		say("S seed=%d %s beds=%d broke=%d no_job=%d crew=%d free=%d keep=%d sites[%s]" % [seed_v, clock4(s.tick), c.housing_capacity(), broke, no_job,
 			c.cit.crew_ids().size(), _free4().size(), c.cit_host.staff_keep(), rows.strip_edges()])
 
 	## One B line per company founded (trade, the owners' share it took, what is left), and when the quarter's foundings
@@ -832,8 +839,10 @@ class ChainPlayer extends S3.S3Player:
 			if tight_at.has(r):
 				kinds.append(_real(MARKS[r][2]))
 		for b in pubs:
-			if b.has("up"):
+			if b.has("up") and not (raising and int(b.up) == 3):
 				return
+		if raising and _raise4():
+			return
 		for kind in kinds:
 			for b in pubs:
 				if b.kind != kind or not b.done or (kind == "research_hut" and Levels.lv(b) >= 3):
@@ -848,6 +857,23 @@ class ChainPlayer extends S3.S3Player:
 				if ok and _may("up %d" % int(b.id), MIN):
 					s.enqueue(Commands.upgrade(s.tick, b.id, to_lv))
 					return
+
+	## --raise=1: with bricks known, a public building of level 2 is ordered to level 3, whatever is in the store. One
+	## at a time. True when it was ordered now.
+	func _raise4() -> bool:
+		var c = s.colony
+		if not Charter.chartered(c) or not c.tech.unlocked("brickmaking"):
+			return false
+		for b in pubs:
+			if b.has("up"):
+				return false
+		for kind in ["research_hut", "sawmill", "mason", "quarry"]:
+			for b in pubs:
+				if b.kind == kind and b.done and Levels.lv(b) == 2 and Levels.can_upgrade(c, b, 3) == "" and _may("raise %d" % int(b.id), MIN):
+					s.enqueue(Commands.upgrade(s.tick, b.id, 3))
+					mark("raise_ordered", "%s%d" % [kind, int(b.id)])
+					return true
+		return false
 
 	# --- The flight ---
 
@@ -1008,11 +1034,14 @@ func _initialize() -> void:
 	p.until = UNTIL[goal]
 	p.posting = _arg("post", "0") == "1"
 	p.no_space = _arg("space", "1") == "0"
+	p.raising = _arg("raise", "0") == "1"
 	p.want_kind = _arg("planet", "").to_upper()
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.give_min = maxi(p.stuck_min, int(_arg("give_up", "200")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
+	p._row()
+	p.say("HASH seed=%d day=%.1f hash=%d" % [sd, float(p.s.tick) / DAY, p.s.state_hash()])
 	if end != "done":
 		p.say("END seed=%d cost=%d %s why=%s" % [sd, pct, end, p._why4()])
 	var kind := "none"
