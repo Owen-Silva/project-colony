@@ -116,13 +116,18 @@ func _guest(t, m, s, pad: int) -> void:
 	ls.open(m.uni, s, 1, pad, -1)
 	t.check(ls._my_squads() == [my_sq] and _squad_rows(ls) == [my_sq], "my squad %d and not the host's %d: %s" % [my_sq, host_sq, _squad_rows(ls)])
 	ls.close()
+	# "Pack for a new base" took my hero aboard, so he can't step on a second ship; let off, he can
+	t.check(m.uni.ships(1).size() == 1 and bool(m.uni.ships(1)[0].hero), "my hero is on my ship: %s" % [m.uni.ships(1)])
+	Fly._do(m.uni, Commands.space_unload(0, pad), 1)
+	t.check(m.uni.where(1) == m.uni.id_of(s) and s.player(1).present, "and off again: on planet %d" % m.uni.where(1))
 	# no colony of mine in this world: plain words, no goods, nobody to pick, my hero may still go
 	var p = s.player(1)
 	p.colony = null
 	ls.open(m.uni, s, 1, -7, -1)
 	t.check(ls.is_open() and ls._can.is_empty() and ls._have(Defs.Res.LOGS, ls.aboard()) == 0, "no colony: nothing of the host's to pick")
 	t.check(ls.none_lbl.visible and ls.none_lbl.text == ls.NO_TOWN and ls.crew_note.text == ls.NO_TOWN, "it says why: %s / %s" % [ls.none_lbl.text, ls.crew_note.text])
-	t.check(ls.crew_plus.disabled and ls.crew_plus.tooltip_text == ls.NO_TOWN and not ls.hero_btn.disabled, "nobody to add, but my hero can go")
+	t.check(ls.crew_plus.disabled and ls.crew_plus.tooltip_text == ls.NO_TOWN, "nobody to add: '%s'" % ls.crew_plus.tooltip_text)
+	t.check(not ls.hero_btn.disabled, "but my hero can go: '%s' on planet %d, here %s, down %s" % [ls.hero_btn.tooltip_text, m.uni.where(1), p.present, p.hero.down])
 	ls.close()
 	p.colony = mine
 
