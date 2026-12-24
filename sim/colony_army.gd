@@ -33,6 +33,7 @@ extends RefCounted
 
 const B = preload("res://sim/army/barracks.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const CommandsArmy = preload("res://sim/army/commands_army.gd")   # retrain in a tower: the new row climbs back in
 const Families = preload("res://sim/families.gd")
 const ArmsScr = preload("res://sim/army/arms.gd")
 const MarketScr = preload("res://sim/army/arms_market.gd")
@@ -711,7 +712,8 @@ static func bail_out(c, army, recs: PackedInt32Array, pid: int, now: int) -> voi
 ## Retrain soldiers to class cls (army-modern 3.5): old kit returned, new kit taken (best grade first), training
 ## 1 day, rank and xp kept. Allowed within the same arm (melee / ranged / medic) or to a later era; never for guns
 ## and vehicles. All or nothing; "" or the refusal reason. The soldier gets a new army row (same place, squad,
-## xp, rank); its record moves to the new id.
+## xp, rank); its record moves to the new id. In a tower he keeps his place there (retrain_block: not into a kind that
+## cannot climb).
 static func retrain(c, army, ids_: Array, cls: String, now: int) -> String:
 	var ci := B.cls_index(cls)
 	if ci < 0:
@@ -737,7 +739,7 @@ static func retrain(c, army, ids_: Array, cls: String, now: int) -> String:
 			return B.E_RETRAIN
 		if B.group_of(oc) != B.group_of(ci) and B.era_of_cls(ci) <= B.era_of_cls(oc):
 			return B.E_RETRAIN
-		var why: String = army.discharge_block(u) if army != null else ""   # aboard: his new row would stand on the water
+		var why := retrain_block(army, u, ci)
 		if why != "":
 			return why
 		var kr: Array = _kit_of(m.sol[u])
@@ -762,7 +764,12 @@ static func retrain(c, army, ids_: Array, cls: String, now: int) -> String:
 				army.xp[nu] = army.xp[u]
 				army.rank[nu] = army.rank[u]
 				m.sol.erase(u)         # before army.kill: the death hook finds no record
+				var tw: int = army.defences.garrison_tower(u) if army.defences != null else -1
+				if tw >= 0:
+					army.defences.garrison_remove(u)   # frees his place for the new row
 				army.kill(u)
+				if tw >= 0 and CommandsArmy.garrison_in(army, army.defences, nu, tw % Defs.WORLD_W, tw / Defs.WORLD_W, int(army.faction[nu])) != "":
+					CommandsArmy.garrison_out(army, nu, 0)   # the tower is no longer his: he steps off its tile
 		r[R_CLS] = ci
 		r[R_T0] = now
 		r[R_GRAD] = now + B.RETRAIN_TICKS
@@ -772,6 +779,17 @@ static func retrain(c, army, ids_: Array, cls: String, now: int) -> String:
 		_set_qual(army, nu, kr)
 	m._refresh_grad()
 	return ""
+
+## "" when soldier u can be retrained into class ci where he is, else why not (the sim and the Retrain button ask this):
+## aboard a ship his new row would stand on the water; in a tower only a kind that may stand there.
+static func retrain_block(army, u: int, ci: int) -> String:
+	if army == null:
+		return ""
+	var why: String = army.discharge_block(u)
+	if why == "" and army.defences != null and army.defences.garrison_tower(u) >= 0 \
+			and not (int(AD.UNITS[AD.kind_index(String(B.CLASSES[ci].unit))].cls) in AD.CLIMBERS):
+		why = "that soldier is in a tower: call him down first"
+	return why
 
 ## Set squad s's loadout (army-modern 3.5 squad_set "loadout"): up to LOADOUT_MAX foot class ids, slot order; [] clears.
 static func set_loadout(c, s: int, classes: Array) -> String:

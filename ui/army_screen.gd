@@ -1705,6 +1705,8 @@ func _retrain_ids(s: int, ci: int) -> Array:
 			continue
 		var w := retrain_why(int(c.mil.sol[u][0]), ci)
 		if w == "":
+			w = CA.retrain_block(a, u, ci)   # on a ship, or in a tower for a kind that cannot climb
+		if w == "":
 			ids.append(u)
 		elif why == "":
 			why = w

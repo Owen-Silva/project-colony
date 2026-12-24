@@ -193,6 +193,8 @@ static func garrison_in(army, defences, u: int, tx: int, ty: int, fac: int) -> S
 		return "no such soldier"
 	if int(army.faction[u]) != fac:
 		return "not your soldier"
+	if not (int(army.cls[u]) in AD.CLIMBERS):   # the card never offers a tank, a gun, a horse or a ship; a hand-made order could
+		return "that kind of unit cannot climb in"
 	var st: int = army.state[u]
 	if st == AD.St.DOWNED or st == AD.St.ROUT:
 		return "that soldier cannot climb in now"
