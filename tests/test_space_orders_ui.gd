@@ -612,6 +612,7 @@ func _hint_line(t, m, s, _pad: int) -> void:
 	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540)]:
 		(m.get_viewport() as SubViewport).size = vp
 		c.stock[Defs.Res.LOGS] = had
+		c.sandbox = true
 		_shown(m)
 		m.hud.notice(SpaceUi.HINTS["space_load"][0], SpaceUi.HINTS["space_load"][1], Color(0, 0, 0, 0), 60000)
 		_look(m)
@@ -619,6 +620,7 @@ func _hint_line(t, m, s, _pad: int) -> void:
 		t.check(box.visible and not m.hud_survival.banner.visible, "%s: setup: the card is up and no red line" % vp)
 		var was: Rect2 = box.get_global_rect()
 		c.stock[Defs.Res.LOGS] = had + 215000
+		c.sandbox = false                 # a sandbox's storage never fills
 		m._update_hud()
 		var line: Rect2 = m.hud_survival.banner_rect()
 		var now: Rect2 = box.get_global_rect()
