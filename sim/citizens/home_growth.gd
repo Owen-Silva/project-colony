@@ -8,7 +8,7 @@
 ## class, not by family, so a family's savings are its people's even share of what the working classes hold above the
 ## days of needs they keep back (the owners' money is left out). Nothing is made or lost: one transfer in the ledger.
 ## Goods: only what the store can spare (host.cit_growth_offer).
-## At most one home growing at a time for every 40 people begun.
+## At most one home growing at a time for every 40 people begun, and none while the town has as many people as it can.
 ##
 ## Integers only, no dice, no state of its own: the running steps are in the buildings already.
 extends RefCounted
@@ -23,7 +23,7 @@ const TRIES := 8              # homes asked for their lot in one day (the costly
 static func day(c, fams: Array) -> void:
 	var people: int = fams[0]
 	var big: PackedInt32Array = fams[1]
-	if big.is_empty():
+	if big.is_empty() or bool(c.host.cit_at_cap()):      # (a town that can't have another child needs no more beds)
 		return
 	var mem: Array = c.hh.members
 	var home: PackedInt32Array = c.hh.home

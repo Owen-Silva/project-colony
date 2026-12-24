@@ -2373,6 +2373,10 @@ func cit_upgrades_running() -> int:
 			n += 1
 	return n
 
+## The town has as many people as it can have (babies on the way count): the births' own rule (Families._town_stop).
+func cit_at_cap() -> bool:
+	return bool(c.families.at_cap(c.population()))
+
 ## Lane births (home_growth.gd). The level of home `bid` when it is h's own, finished, not growing and full with n
 ## people, else -1.
 func cit_full_home(bid: int, h: int, n: int) -> int:

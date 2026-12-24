@@ -482,13 +482,19 @@ func _try_conceive(c, a: Dictionary) -> void:
 ## too little food per head?].
 func _town_stop(c, pop: int, meals: int) -> Array:
 	var n: int = pop + pregnant.size()
-	var full := "max" if n >= Defs.POP_MAX else ("room" if n >= int(c.housing_capacity()) else "")
+	var full := "max" if at_cap(pop) else ("room" if n >= int(c.housing_capacity()) else "")
 	return [full, meals < n * BIRTH_MEALS_PER_HEAD]
+
+## The most people a town can have, and every baby on the way will be one of them.
+func at_cap(pop: int) -> bool:
+	return pop + pregnant.size() >= Defs.POP_MAX
 
 ## Why no child can come in home `hid`: "" = one can, "home" = no finished home, "food", "room" or "max". The births ask
 ## this, and so does the Families card (couples_stopped): one rule. pend = babies on the way there, used = people who
 ## sleep there (-1 = ask the colony), town = _town_stop.
 func birth_stop(c, hid: int, pend: int, used: int, town: Array) -> String:
+	if town[0] == "max":
+		return "max"                              # first: no food and no house helps against it
 	if c.hunger != 0:
 		return "food"
 	var home = c.building(hid) if hid > 0 else null
