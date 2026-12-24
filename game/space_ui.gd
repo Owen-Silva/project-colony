@@ -98,6 +98,7 @@ func _ready() -> void:
 	picker = LandingPicker.new()
 	add_child(picker)
 	picker.chosen.connect(_chosen)
+	picker.found_world.connect(_paint_picked)
 	space_map.ship_pressed.connect(_ship_do)
 	ships = ShipView.new(main)
 	flight = FlightScreen.new()
@@ -243,6 +244,12 @@ func _paint_ahead(to: int) -> void:
 			or (main.chunks.bake_pending() and not flight.is_open()):
 		return
 	Bake.begin_for(ground_of(to))
+
+## The planet in the landing window is painted while I look at it: its ground there gets its real colours, and the trip needs
+## the pictures anyway. Once per opening; my own flight and the planet on the screen go first.
+func _paint_picked(world) -> void:
+	if main.uni.where(main.me) >= 0 and main.chunks.async_bake and Bake.recipes_ready() and not main.chunks.bake_pending():
+		Bake.begin_for(world)
 
 ## What is left on a ship of mine that came down, in one line, once its landing is over. A new town that starts full gets
 ## this line and not the red box at once.

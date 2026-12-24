@@ -18,6 +18,8 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Census = preload("res://sim/space/census.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Flights = preload("res://sim/space/flights.gd")
+const Bake = preload("res://game/art/biome_bake.gd")
+const ClicksRig = preload("res://tests/clicks_rig.gd")
 
 func _press(t, m, name: String) -> bool:
 	var b := m.space_ui.load_screen.root.find_child(name, true, false) as Button
@@ -475,6 +477,37 @@ func _squads(t, m, s, pad: int) -> void:
 	var now: Dictionary = Fly._count(u)
 	t.check(now.get("people", 0) == was.get("people", -1) and now.get("units", 0) == was.get("units", -1), "nobody lost or doubled: %s, then %s" % [was, now])
 
+## The panel of a pad with a loaded ship reaches down to the row of my squads: no squad button lies over it.
+func scene_test_space_squads_beside_the_pad(t) -> void:
+	_with_town(t, "space_squad_strip/", _strip)
+
+func _strip_over(m) -> Array:
+	m.squad_chips.refresh()
+	ClicksRig._sort(m)
+	var card: Rect2 = m.hud_colony.panel.get_global_rect()
+	return m.squad_chips.strip_rects().filter(func(r: Rect2): return r.intersects(card))
+
+func _strip(t, m, s, pad: int) -> void:
+	var u = m.uni
+	ShipTest._grow(s, 0, 30)
+	for i in 4:
+		t.check(ShipTest._squad(s, 0, 1, 4, 700, [0, 1]) >= 0, "setup: squad %d" % (i + 1))
+	Fly._do(u, Commands.space_load(0, pad, {"hero": true, "people": Fly._people(u, 2)}))
+	m.select_building(pad)
+	ClicksRig.settle(m)
+	var chips = m.squad_chips
+	var panel: Control = m.hud_colony.panel
+	t.check(panel.is_visible_in_tree() and m.hud_colony.pad_row.unload_btn.is_visible_in_tree(), "setup: the loaded pad's panel is open")
+	chips.beside.erase(panel)
+	t.check(not _strip_over(m).is_empty(), "setup: they would meet: %s and %s" % [panel.get_global_rect(), chips.strip_rects()])
+	chips.beside.append(panel)
+	var over := _strip_over(m)
+	t.check(over.is_empty() and chips.strip_rects().size() >= 4, "all squads show and none is over the panel: %s over %s" % [over, panel.get_global_rect()])
+
+## Main hands the panel to the strip.
+func scene_test_space_strip_knows_the_panel(t) -> void:
+	_with_town(t, "space_strip_main/", func(t2, m, _s, _pad): t2.check(m.squad_chips.beside.has(m.hud_colony.panel), "the strip keeps clear of the building panel"))
+
 ## Each next step is said once ever: a launch pad after Rocketry, then the right click on the ship I stand beside.
 func scene_test_space_hints_once(t) -> void:
 	_with_town(t, "space_hints/", _hints)
@@ -549,6 +582,15 @@ func _change(t, m, _s, pad: int) -> void:
 	var spot: Vector2i = u.good_spots(to, 0)[0]
 	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
 	t.check(int(u.ship(id).phase) == 1 and u.ship(id).at == spot, "setup: on its way: %s" % [u.ship(id)])
+	Bake.recipes()
+	for i in 200:
+		if not m.chunks.bake_pending():
+			break
+		Bake.wait_tasks()
+		m._process(0.016)
+	t.check(m.chunks.async_bake and not m.chunks.bake_pending(), "setup: the planet on the screen is painted")
+	t.check(Bake.painted(Bake.plan_for(ui.ground_of(to))) == null, "setup: the other planet is not painted yet")
+	var home = Bake.current()
 	ui.open_map()
 	ui.refresh()
 	var b := ui.space_map.root.find_child("ShipDo1", true, false) as Button
@@ -563,6 +605,8 @@ func _change(t, m, _s, pad: int) -> void:
 			break
 		pk._process(0.016)
 	t.check(pk.spot == spot, "the place he has now is picked: %s and %s" % [pk.spot, spot])
+	Bake.wait_tasks()
+	t.check(Bake.painted(pk._look) != null and is_same(Bake.current(), home), "the planet in the window is painted ahead, the screen keeps its own")
 	var other := -1
 	for i in pk.spots.size():
 		if pk.spots[i] != spot:

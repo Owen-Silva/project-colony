@@ -40,7 +40,7 @@ var root: Control
 var shown := true: set = set_shown     # main: false while the HUD is hidden
 ## What the strip keeps clear of (main fills these): `above` = bars it sits above while any is shown (the hero's
 ## health and pack, which leave too little room under them); `beside` = cards at the right edge it stays left of
-## while one reaches into its row (the map's key card).
+## while one reaches into its row (the map's key card, the building panel).
 var above: Array[Control] = []
 var beside: Array[Control] = []
 ## Lane fs-int (c): the menu bar's hand-name line ("Dock   (20 stone, ...)"). Its line is always kept free above the
