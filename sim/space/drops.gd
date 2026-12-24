@@ -561,7 +561,7 @@ static func _ints(v):
 		return d
 	if v is Array:
 		return v.map(func(e): return _ints(e))
-	return int(v) if v is float and _whole(v) else v
+	return int(v) if typeof(v) == TYPE_FLOAT and _whole(v) else v
 
 ## What is wrong with the "drops" part of a planet's save, "" = fine.
 static func problem(d) -> String:
@@ -598,4 +598,4 @@ static func _goods_ok(v) -> bool:
 	return sum <= Manifest.MAX_GOODS
 
 static func _whole(v) -> bool:
-	return typeof(v) == TYPE_INT or (typeof(v) == TYPE_FLOAT and v == floor(v) and absf(v) < 9.0e15)
+	return typeof(v) == TYPE_INT or (typeof(v) == TYPE_FLOAT and absf(v) < 9000000000000000 and v == int(v))

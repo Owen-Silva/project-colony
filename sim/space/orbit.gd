@@ -1127,4 +1127,4 @@ static func _rows_ok(list, keys: Array, by_keys: Array, known: Dictionary) -> bo
 	return true
 
 static func _whole(v) -> bool:
-	return typeof(v) == TYPE_INT or (typeof(v) == TYPE_FLOAT and v == floor(v) and absf(v) < 9.0e15)
+	return typeof(v) == TYPE_INT or (typeof(v) == TYPE_FLOAT and absf(v) < 9000000000000000 and v == int(v))
