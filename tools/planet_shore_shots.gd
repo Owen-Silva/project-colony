@@ -13,7 +13,7 @@ const Look = preload("res://tests/planet_shore_look.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
 const T = Defs.Terrain
 
-const WORST := "savanna:0:1,savanna:1:1,savanna:2:3,highlands:1:3,badlands:1:2,swamp:0:1,steppe:0:1,autumn:1:3"
+const WORST := "highlands:1:3,badlands:1:2,caustic:0:3,bamboo:1:2,barren:2:2,steppe:1:2,swamp:1:2,savanna:2:3"
 
 ## The landing window's search, already finished: the places are there.
 class Found:
