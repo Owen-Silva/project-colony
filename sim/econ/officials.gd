@@ -816,7 +816,7 @@ func _works_day(e, d: int) -> void:
 
 ## Works (daily, v0.3.1): the town's own kiln, cement works or glassworks, where the player may place one and something
 ## waits for its good. The kiln first: the other two are built of bricks. The crew builds it from the town's goods, as if
-## the player had placed it. At most one a day.
+## the player had placed it. At most one a day. One the player took down stays down until nothing waits for its good any more.
 func _works_own(e) -> void:
 	var col = e.host()
 	if col == null or not ("works_ask" in col) or col.works_ask.is_empty() or col.cit == null:
@@ -824,6 +824,8 @@ func _works_own(e) -> void:
 	for i in range(Defs.TOWN_MAKERS.size() - 1, -1, -1):   # the kiln is the last one there
 		var kind: String = Defs.TOWN_MAKERS[i]
 		if not col.works_ask.has(kind) or not col.tech.kind_unlocked(kind) or col.works_refused(kind) != "":
+			continue
+		if (int(col.works_ask[kind][2]) & col.ASK_LEFT) != 0:
 			continue
 		var cit = col.cit
 		var spot: Vector2i = cit.gov._free_spot(cit, kind, cit.host.cit_center())

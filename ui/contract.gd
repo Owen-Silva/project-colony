@@ -326,10 +326,12 @@ static func maker_line(c, kind: String) -> String:
 		2:
 			return "Your %s is being built." % nm
 		3:
-			return "A company makes %s. The town buys from it." % good
+			return "A company has %s. If it sells the town no %s for %d days, you can build your own." % [a, good, c.WORKS_FIRM_DAYS]
 	if not c.tech.kind_unlocked(kind):
 		return "Nobody makes %s yet. Research %s first." % [good, tech_name(String(row.tech))]
 	if String(c.works_refused(kind)) == "":
+		if c.econ != null and c.econ.chartered() and c.econ.firms.has_works(kind):
+			return "The company that has %s sells the town no %s. Build your own (Industry)." % [a, good]
 		return "Nobody makes %s yet. Build %s (Industry)." % [good, a]
 	return "Nobody makes %s yet. If none is for sale by tomorrow, you can build %s." % [good, a]
 

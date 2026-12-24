@@ -264,6 +264,14 @@ func test_bricks_some_came(t) -> void:
 	t.check(c.works_refused("kiln") != "", "one brick came, the day starts again")
 	_later(c, Defs.DAY_TICKS)
 	t.check(c.works_refused("kiln") == "", "and none for a day after it: '%s'" % c.works_refused("kiln"))
+	var told := func() -> int: return str(s.events).count("Nobody sells the town any bricks")
+	t.check(told.call() == 1, "setup: the player heard it: %d" % told.call())
+	for n in [2, 3]:
+		c.stock[R.BRICKS] = n
+		c.cit.pub[R.BRICKS] = n
+		_later(c, 0)
+		_later(c, Defs.DAY_TICKS)
+	t.check(c.works_refused("kiln") == "" and told.call() == 1, "a few bricks now and then: he hears it once, not every day: %d" % told.call())
 	c.stock[R.BRICKS] = 500
 	c.cit.pub[R.BRICKS] = 500
 	_later(c, 1)
@@ -286,7 +294,16 @@ func test_bricks_a_company_has_one(t) -> void:
 	fm.kind[0] = si
 	for st: int in [DE.FS_BUILDING, DE.FS_ACTIVE, DE.FS_MOTHBALL, DE.FS_DISTRESS]:
 		fm.status[0] = st
-		t.check(c.works_refused("kiln") == "a company makes bricks already, the town buys from it", "state %d: '%s'" % [st, c.works_refused("kiln")])
+		t.check(c.works_refused("kiln") == "a company has one already. If it sells the town no bricks for 3 days, you can build your own", "state %d: '%s'" % [st, c.works_refused("kiln")])
+	_later(c, Defs.DAY_TICKS * 2 - 1)
+	t.check(c.works_state("kiln") == c.WORKS_FIRM, "one tick before the three days are over")
+	_later(c, 1)
+	t.check(c.works_refused("kiln") == "", "three days in vain: a company that only stands there stops nobody: '%s'" % c.works_refused("kiln"))
+	c.stock[R.BRICKS] = 1
+	c.cit.pub[R.BRICKS] = 1
+	_later(c, 0)
+	t.check(c.works_state("kiln") == c.WORKS_FIRM, "it sold one: the three days start again")
+	_later(c, Defs.DAY_TICKS)
 	fm.status[0] = DE.FS_LIQUIDATING
 	t.check(c.works_refused("kiln") == "", "one being wound up does not count")
 	var p := _spot(s, 2, 2)
@@ -369,6 +386,79 @@ func test_bricks_works_minister(t) -> void:
 	t.check(e.officials._why_line(e.officials.record[WORKS][-1]).contains("ordered a kiln: nobody sold the town any bricks"), "and it is in his record: %s" % e.officials._why_line(e.officials.record[WORKS][-1]))
 	day.call()
 	t.check(_count(c, "kiln") == 1, "one stays one")
+
+## The whole way in a town below the stone it keeps: stone and coal are carried in, bricks are burnt and brought to the
+## building that waits.
+func test_bricks_all_the_way(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	var up: Dictionary = c.buildings.filter(func(q): return q.has("up"))[0]
+	var b := _add(s, "kiln", _spot(s, 2, 2))
+	c.set_workers(int(b.id), 2)
+	for row in [[R.STONE, 150, 5000], [R.COAL, 75, 2000]]:     # in store, kept
+		c.stock[row[0]] = row[1]
+		c.cit.pub[row[0]] = row[1]
+		c.econ.gov.reserve[row[0]] = row[2]
+	c.cit_host._need_tick = -1
+	t.check(int(c.cit_host._state_keep(R.STONE)) == 5000 and int(c.cit_host._site_need(0, R.BRICKS)) > 0, "setup: the town keeps more stone than it has, bricks are waited for")
+	t.check(c.cit_host.avail_for(b, R.STONE) > 0 and c.cit_host.avail_for(b, R.COAL) > 0, "its stone and coal may be carried in: %d, %d" % [c.cit_host.avail_for(b, R.STONE), c.cit_host.avail_for(b, R.COAL)])
+	var fed := _run(s, Defs.DAY_TICKS, func() -> bool: return int(b.inp[R.STONE]) > 0)
+	t.check(fed >= 0, "stone comes to the kiln")
+	var got := _run(s, Defs.DAY_TICKS * 2, func() -> bool: return not up.has("up") or int(up.up_dl[R.BRICKS]) > 0)
+	t.check(got >= 0, "and its bricks to the sawmill: %s, in store %d, the kiln %s" % [up.get("up_dl", []), c.stock[R.BRICKS], c.building_status(b)])
+	b["own"] = 5
+	t.check(not c.cit_host.good_waited_for(b), "a family's kiln keeps to the line")
+
+## The player took the town's kiln down, as a site or finished: the minister does not put it back while the same need
+## lasts; the player may.
+func test_bricks_minister_leaves_it(t) -> void:
+	for done: bool in [false, true]:
+		var what := "finished" if done else "a site"
+		var s = _asking()
+		var c = s.colony
+		var e = c.econ
+		var day := func() -> void:
+			e.sim = s
+			e.officials._works_own(e)
+			e.sim = null
+		_later(c, 0)
+		_later(c, Defs.DAY_TICKS)
+		day.call()
+		t.check(_count(c, "kiln") == 1, "%s, setup: he ordered one" % what)
+		if _count(c, "kiln") != 1:
+			return
+		var id := int(c.buildings.filter(func(q): return q.kind == "kiln")[0].id)
+		if done:
+			c.debug_complete(id)
+			_cmd(s, Contract.deconstruct(s.tick, id))
+		else:
+			_cmd(s, Commands.cancel(s.tick, id))
+		t.check(_count(c, "kiln") == 0, "%s, setup: the player took it down" % what)
+		_none(s)
+		for i in 3:
+			_later(c, Defs.DAY_TICKS)
+			day.call()
+		t.check(_count(c, "kiln") == 0, "%s: it stays down: %s" % [what, c.works_ask])
+		c.stock[R.BRICKS] = 1                         # one comes in: the day starts again, the mark stays
+		c.cit.pub[R.BRICKS] = 1
+		_later(c, 0)
+		_later(c, Defs.DAY_TICKS)
+		day.call()
+		t.check(_count(c, "kiln") == 0 and int(c.works_ask["kiln"][2]) == c.ASK_TOLD + c.ASK_LEFT, "%s: after a brick too: %s" % [what, c.works_ask])
+		var s2 = Sim.new()
+		t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), s2) == "" and s2.colony.works_ask == c.works_ask and s2.state_hash() == s.state_hash(), "%s: and after loading: %s" % [what, s2.colony.works_ask])
+		t.check(typeof(s2.colony.works_ask["kiln"][2]) == TYPE_INT, "%s: a whole number" % what)
+		var p := _spot(s, 2, 2)
+		t.check(c.placement_error("kiln", p.x, p.y) == "", "%s: the player may: '%s'" % [what, c.placement_error("kiln", p.x, p.y)])
+		c.stock[R.BRICKS] = 500                       # the need ends, and a new one begins
+		c.cit.pub[R.BRICKS] = 500
+		_later(c, 0)
+		t.check(not c.works_ask.has("kiln"), "%s: enough in store ends it" % what)
+		_none(s)
+		_later(c, 0)
+		_later(c, Defs.DAY_TICKS)
+		day.call()
+		t.check(_count(c, "kiln") == 1, "%s: the next need is his again: %s" % [what, c.works_ask])
 
 ## The minister's own day comes by itself.
 func test_bricks_works_minister_day(t) -> void:
@@ -500,7 +590,7 @@ func scene_test_bricks_menus(t) -> void:
 	fm.status[0] = DE.FS_ACTIVE
 	look.call()
 	t.check(dock.is_locked("kiln") and inv.is_locked("kiln"), "a company opened one: grey again in both")
-	t.check(Contract.locked_text(s, "kiln") == "A company makes bricks already, the town buys from it.", "'%s'" % Contract.locked_text(s, "kiln"))
+	t.check(Contract.locked_text(s, "kiln") == "A company has one already. If it sells the town no bricks for 3 days, you can build your own.", "'%s'" % Contract.locked_text(s, "kiln"))
 	fm.kind[0] = k0
 	fm.status[0] = s0
 	look.call()
