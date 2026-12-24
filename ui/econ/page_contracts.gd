@@ -8,6 +8,7 @@ extends "res://ui/econ/econ_page.gd"
 ## they stay on). Auto-award set by the player shows "set by you" and a "Hand back" button (v021-edminister). Reads snap.contracts / gov.cash / market.price / labor.wage / officials only.
 ## Rows are rebuilt in update() (once per econ hour or after a command), never per frame.
 
+const Contracts = preload("res://sim/econ/contracts.gd")
 const LIST_H := 228        # art px of the board list (page body is 235 tall)
 const RIGHT_W := 196       # the form column
 const ROW_W := 402         # widest board row (list column 404 minus the 2 px scrollbar)
@@ -568,8 +569,8 @@ func _pick(bs: Array, mode: String) -> int:
 		var b: Dictionary = bs[i]
 		var sc := int(b.get("price", 0))
 		if mode == "best_value":
-			sc = sc * (10000 + (5000 - int(b.get("rep", 5000))) * 2000 / 5000) / 10000
-			sc = sc * (10000 + int(b.get("days", 0)) * 100) / 10000
+			sc = Contracts._scaled(sc, 10000 + (5000 - int(b.get("rep", 5000))) * 2000 / 5000)
+			sc = Contracts._scaled(sc, 10000 + int(b.get("days", 0)) * 100)
 		if best < 0 or sc < best_s or (sc == best_s and int(b.get("days", 0)) < best_d):
 			best = i
 			best_s = sc

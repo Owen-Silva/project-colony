@@ -254,17 +254,19 @@ func _bids(it: Dictionary) -> Array:
 				dd = (qty - stock + backlog(fid) + cap - 1) / maxi(1, cap)
 			if cap > 0:
 				idle = clampi(F.ratio_bp(free - qty, cap * days), 0, DE.BP)
-			price = qty * unit
+			price = _times(unit, qty)
 		else:
 			var busy: int = busy_h.get(fid, 0)
 			if cap <= 0 or (busy + wh + cap - 1) / cap > days:
 				continue
 			dd = maxi(1, (busy + wh + cap - 1) / cap)
 			idle = clampi(F.ratio_bp(cap * days - busy - wh, cap * days), 0, DE.BP)
-			price = wh * unit + cost
+			price = _times(unit, wh) + cost
 		var margin: int = MARGIN_MAX_BP - (MARGIN_MAX_BP - MARGIN_MIN_BP) * idle / DE.BP \
 			+ F.hash_range(int(e.world_seed), _serial(fid), NS_BID, 0, MARGIN_SPREAD_BP)
-		price = price * (DE.BP + margin) / DE.BP
+		price = _scaled(price, DE.BP + margin)
+		if price <= 0:
+			continue                             # nobody works for nothing
 		if price > int(s.budget):
 			if over < 0 or price < over_p:
 				over = fid
@@ -292,8 +294,8 @@ func _pick(bs: Array, mode: String) -> int:
 		var b: Dictionary = bs[i]
 		var sc := int(b.price)
 		if mode == "best_value":
-			sc = sc * (DE.BP + (REP_START - int(b.rep)) * REP_WEIGHT_BP / REP_START) / DE.BP
-			sc = sc * (DE.BP + int(b.days) * DAY_WEIGHT_BP) / DE.BP
+			sc = _scaled(sc, DE.BP + (REP_START - int(b.rep)) * REP_WEIGHT_BP / REP_START)
+			sc = _scaled(sc, DE.BP + int(b.days) * DAY_WEIGHT_BP)
 		if best < 0 or sc < best_s or (sc == best_s and int(b.days) < best_d):
 			best = i
 			best_s = sc
@@ -405,7 +407,7 @@ func _work(e, it: Dictionary, today: int) -> void:
 		it.late = true
 		_rep_add(it, -REP_LATE)
 		e.news.log(DE.NewsKind.CONTRACT_FAILED, int(it.cid), _why_firm(e, fid), LATE_FEE_BP, fid, 0)
-	var fee := mini(F.mulbp(int(it.price), LATE_FEE_BP), F.mulbp(int(it.price), LATE_CAP_BP) - int(it.penalty))
+	var fee := mini(F.mulbp(int(it.price), LATE_FEE_BP), _bp(int(it.price), LATE_CAP_BP) - int(it.penalty))
 	if fee > 0:
 		it.penalty = int(it.penalty) + int(e.ledger.pay_upto(DE.ACC_FIRM + fid, DE.ACC_GOV, fee, DE.Tag.CONTRACT_PENALTY, DE.Cause.CONTRACT))
 	if today - int(it.due_d) >= FAIL_AFTER_DAYS:
@@ -461,10 +463,29 @@ func _earned(it: Dictionary) -> int:
 func _earned_final(it: Dictionary) -> int:
 	var price := int(it.price)
 	if int(it.kind) == 0:
-		return F.muldiv(price, mini(int(it.delivered), int(it.spec.qty)), maxi(1, int(it.spec.qty)))
-	var adv := F.mulbp(price, ADVANCE_BP)
+		return _share(price, mini(int(it.delivered), int(it.spec.qty)), maxi(1, int(it.spec.qty)))
+	var adv := _bp(price, ADVANCE_BP)
 	var wh := maxi(1, int(it.get("work_h", 1)))
-	return adv + F.muldiv(price - adv, mini(int(it.delivered), wh), wh)
+	return adv + _share(price - adv, mini(int(it.delivered), wh), wh)
+
+# Money x a number without running past 64 bits (orders-hard N4). For a >= 0 each gives exactly what the plain formula
+# in its comment gives wherever that one fits.
+
+## a * n, at most DE.MONEY_LIMIT (more than any budget).
+static func _times(a: int, n: int) -> int:
+	return a * n if n <= 0 or a <= DE.MONEY_LIMIT / n else DE.MONEY_LIMIT
+
+## a * bp / DE.BP, rounded down.
+static func _scaled(a: int, bp: int) -> int:
+	return a / DE.BP * bp + a % DE.BP * bp / DE.BP
+
+## F.mulbp(a, bp).
+static func _bp(a: int, bp: int) -> int:
+	return a / DE.BP * bp + F.mulbp(a % DE.BP, bp)
+
+## F.muldiv(a, part, whole) (part <= whole).
+static func _share(a: int, part: int, whole: int) -> int:
+	return a / whole * part + F.muldiv(a % whole, part, whole)
 
 func _complete(it: Dictionary) -> bool:
 	if int(it.kind) == 0:
