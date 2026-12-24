@@ -14,20 +14,21 @@ run whole
 echo "whole tree: $(grep -cE '^PASS ' red_whole.log) green, $(grep -cE '^FAIL ' red_whole.log) red, errors $(grep -cE 'SCRIPT ERROR|Parse Error|Error calling method' red_whole.log)"
 grep -E '^  \[|SCRIPT ERROR|Parse Error|Error calling method' red_whole.log | cut -c1-420 | head -60
 red=0; n=0
-while read -r f x; do
+while read -r f x b; do              # b: another commit than the base, for a fault the lane made itself
 	n=$((n + 1)); c=$(basename "$f" .gd)
-	git show "$BASE:$f" > "$f"
+	git show "${b:-$BASE}:$f" > "$f"
 	run "$c"
 	git checkout -q -- game ui
 	e=$(grep -cE 'SCRIPT ERROR|Parse Error|Error calling method' "red_$c.log")
 	if grep -qE "^PASS [a-z0-9_.]*:$x( |\$)" red_whole.log && grep -qE "^FAIL [a-z0-9_.]*:$x( |\$)" "red_$c.log" && [ "$e" = 0 ]; then
-		red=$((red + 1)); echo "RED   $f -> $x: $(grep -m1 -F ":$x]" "red_$c.log" | sed -E 's/^ *\[[^]]*\] *//' | cut -c1-220)"
+		red=$((red + 1)); echo "RED   $f${b:+ at $b} -> $x: $(grep -m1 -F ":$x]" "red_$c.log" | sed -E 's/^ *\[[^]]*\] *//' | cut -c1-220)"
 	else
 		echo "GREEN $f -> $x"
 	fi
 	echo "      all red: $(grep -oE "^FAIL [a-z0-9_.]*:[a-z0-9_]*" "red_$c.log" | sed 's/.*://' | tr '\n' ' ') errors=$e"
 done <<'LIST'
 ui/trade_screen.gd scene_test_n3_trade_stands_in_a_small_window
+ui/trade_screen.gd scene_test_n3_trade_bar_covers_no_button 0d140877b
 ui/army_screen.gd scene_test_n3_army_stands_in_a_small_window
 ui/tech_screen.gd scene_test_n3_research_stands_in_a_small_window
 ui/people_screen.gd scene_test_n3_people_stand_in_a_small_window

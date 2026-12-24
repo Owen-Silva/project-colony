@@ -140,6 +140,28 @@ func scene_test_n3_trade_stands_in_a_small_window(t) -> void:
 	_page(t, "Trade", func(m): return m.trade_screen, func(m): m.trade_screen.open(m.sim), [func(_m): pass],
 		func(m): m.trade_screen.refresh(m.sim))
 
+## The goods list keeps the room of its bar at any height. It was measured while tall (no bar yet), then made lower: the bar
+## came and lay on the Buy column.
+func scene_test_n3_trade_bar_covers_no_button(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var m = _main_at(t, WIDE)
+	var s = m.trade_screen
+	s.open(m.sim)
+	for vp: Vector2i in [SMALL, Vector2i(393, 852)]:
+		_resize(m, vp)
+		for i in 6:
+			s.refresh(m.sim)
+			_lay(s.root)
+		var list: ScrollContainer = s.lever_scroll
+		var rows: float = s._lever_cols.get_combined_minimum_size().x
+		var bar: float = list.get_v_scroll_bar().get_combined_minimum_size().x
+		t.check(bar >= 8.0 * GameTheme.ui_scale, "%s: the bar is %d wide" % [vp, bar])
+		list.size.y = 4000.0
+		var need := list.get_minimum_size().x
+		t.check(need >= rows + bar, "%s: the goods list asks for %d, its rows need %d and the bar %d" % [vp, need, rows, bar])
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 func scene_test_n3_army_stands_in_a_small_window(t) -> void:
 	var views := []
 	for i in load("res://ui/army_screen.gd").TABS.size():

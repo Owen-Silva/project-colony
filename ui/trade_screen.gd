@@ -229,13 +229,16 @@ func _fit_width(vp: Vector2) -> void:
 		_title_gap.visible = not thin
 		_lever_cols.vertical = thin
 		_lever_sep.visible = not thin
-		lever_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if thin else ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		if thin:
+			lever_scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * GameTheme.ui_scale
+		# the bar's room is kept at any height: with AUTO the list was measured before it had a bar, which then lay on Buy
+		lever_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE if thin else ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		lever_scroll.update_minimum_size()
 		_mid.vertical = thin and w < STACK_ART
 		GameTheme.set_min(civ_scroll, Vector2(0, CIV_STACK_H if _mid.vertical else 0))
 		_fit_key = ""
 	if not thin:
 		return
-	lever_scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * GameTheme.ui_scale
 	var room := w * GameTheme.ui_scale - (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale
 	for c: Control in [panel, deals_scroll.get_parent().get_parent()]:
 		var sb := c.get_theme_stylebox(&"panel")

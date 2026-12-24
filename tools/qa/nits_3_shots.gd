@@ -108,6 +108,13 @@ func _read(n: Node, clip: Rect2, by: ScrollContainer, shot: String) -> void:
 				continue                         # a strip that moves by itself
 		_read(ch, c2, b2, shot)
 
+## A list that cannot scroll sideways must keep its up-and-down bar beside what stands in it.
+func _covered(r: Rect2, by: ScrollContainer) -> bool:
+	if by == null or by.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED or not by.get_v_scroll_bar().is_visible_in_tree():
+		return false
+	var bar := by.get_v_scroll_bar().get_global_rect()
+	return r.end.x > bar.position.x + 1.5 and r.position.x < bar.end.x
+
 func _judge(c: Control, r: Rect2, clip: Rect2, by: ScrollContainer, shot: String) -> void:
 	var text := String(c.text) if c is Label or c is Button else ""
 	_rects.append("%s | %s | %s | %s" % [shot, c.get_class(), text.replace("\n", " / "), Rect2i(r)])
@@ -117,6 +124,8 @@ func _judge(c: Control, r: Rect2, clip: Rect2, by: ScrollContainer, shot: String
 	var tall := r.position.y < clip.position.y - 1.5 or r.end.y > clip.end.y + 1.5
 	if (side or tall) and (text != "" or not c is Label):
 		_fault(shot, "%s at %s is past %s" % [what, Rect2i(r), "the window" if by == null else "the list %s %s" % [by.name, Rect2i(clip)]])
+	if _covered(r, by):
+		_fault(shot, "%s at %s lies under the bar of the list %s" % [what, Rect2i(r), by.name])
 	if text == "":
 		return
 	var f: Font = c.get_theme_font(&"font")
