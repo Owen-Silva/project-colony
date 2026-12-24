@@ -259,7 +259,7 @@ static func put(army, u: int, tx: int, ty: int) -> void:
 	var ok: int = army.tk[u]
 	if ok != nk:
 		if not army._aloft(u) and army.state[u] != AD.St.DOWNED:   # navy-n10: a based plane in the air holds no ground tile (air.gd _take_off / _land), nor does a man who is down
-			army._occ_dec(ok)
+			army._occ_dec(ok, int(army.faction[u]))
 			army._occ_inc(nk, int(army.faction[u]))
 		army.tk[u] = nk
 		army.elev[u] = army.los.elev(tx, ty)
