@@ -104,9 +104,10 @@ func add_body(id: int, sim) -> void:
 	_hook(id)
 	_follow()
 
-## Planet id has just come to the others (new, or awake again): home's rules, players and who is where.
-func join_in(id: int) -> void:
-	_catch_up_rules(bodies[id])
+## Planet id has just come to the others (new, or awake again): home's rules, players and who is where. `since` = the
+## tick it fell asleep (-1 = it is new).
+func join_in(id: int, since := -1) -> void:
+	_catch_up_rules(bodies[id], since)
 	_roster()
 	_sync_afar()
 
@@ -211,7 +212,7 @@ func _roster() -> void:
 				break
 
 ## A planet that has just been made or has slept: names, difficulty and PvP as home has them, and who is online.
-func _catch_up_rules(s) -> void:
+func _catch_up_rules(s, since := -1) -> void:
 	for pid in mini(s.players.size(), home.players.size()):
 		var q = home.players[pid]
 		var p = s.players[pid]
@@ -223,10 +224,16 @@ func _catch_up_rules(s) -> void:
 			s.raids.set_presence(pid, online(pid), s.tick)
 			if s.deals != null:
 				s.deals.presence(pid, online(pid), s.tick)
-			if online(pid):                 # his own absence (v0.3.1): counted on every planet his town is awake on
+			# His own absence (v0.3.1) is counted on every planet his town is awake on. Nobody tells a sleeping planet that
+			# he came back, so its book may still count an absence that is over: home, always awake, knows his last one.
+			var h: Dictionary = q.away
+			var old: bool = since >= 0 and (h.is_empty() or int(h.t0) > since)
+			if online(pid) or old:
 				AwayBook.finish(p, s.tick)
-			else:
+			if not online(pid):
 				AwayBook.start(p, s.tick)
+			elif old:
+				p.away = {}                 # the card tells of his last absence, never of one before it
 	if s.difficulty != home.difficulty:
 		s.difficulty = home.difficulty
 		s._set_difficulty(home.difficulty)

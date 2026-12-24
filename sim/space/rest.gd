@@ -284,7 +284,7 @@ static func wake(u, id: int) -> String:
 		return n.bad
 	u.naps.erase(id)
 	u.add_body(id, got.sim)
-	u.join_in(id)
+	u.join_in(id, int(n.since))
 	for pid: int in n.home:
 		got.sim.held_towns.on_restart(got.sim, pid)
 	var w := _row(u, id)
