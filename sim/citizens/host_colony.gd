@@ -2297,9 +2297,36 @@ func cit_public_need(r: int) -> int:
 	return _site_need(0, r) + int(_need_far.get(r, 0))
 
 ## Lane first-hour: units of good r on the way to site bid (citizens.site_lacks: the view, and the store's sale).
+## Lane store-fix: a family's site: a load somebody is only walking to storage for still lies in the family's claim
+## (Colony._pickup takes it out), so it is not on the way yet: the caller counts it as held. The family's own people
+## fetch (may_site) and whoever the player ordered to build there (orders.gd _build).
 func cit_incoming(bid: int, r: int) -> int:
 	var b = c.building(bid)
-	return 0 if b == null else int(b.incoming[r])
+	if b == null:
+		return 0
+	var n: int = int(b.incoming[r])
+	var own: int = int(b.get("own", 0))
+	if n <= 0 or own <= 0 or c.cit == null or not c.cit.hh.is_alive(own):
+		return n
+	for aid in c.cit.hh.members[own]:
+		n -= _still_held(_agent(aid), bid, r)
+	if c.orders != null:
+		for aid in c.orders.by_agent:         # a sum: the order they come in does not matter
+			var o: Dictionary = c.orders.by_agent[aid]
+			if String(o.k) == "build" and int(o.b) == bid:
+				var w = _agent(int(aid))
+				if w != null and int(w.get("hh", 0)) != own:
+					n -= _still_held(w, bid, r)
+	return maxi(0, n)
+
+## Units of good r that colonist `a` is on the way to storage for, to bring them to site bid.
+static func _still_held(a, bid: int, r: int) -> int:
+	if a == null or a.task.is_empty():
+		return 0
+	var t: Dictionary = a.task
+	if String(t.k) != "haul" or String(t.s) != "src" or int(t.from) != 0 or int(t.to) != bid or int(t.r) != r or t.has("up"):
+		return 0
+	return int(t.n)
 
 ## v0.2.4 LV-CIT (building-levels 4.3, the upgrade trigger before the charter): LevelsGrowth.desirability of a building
 ## ({score, need, block, parts}; {} = no such building). Read at a household review only, never per tick.

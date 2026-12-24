@@ -111,6 +111,20 @@ func _place(s, own: int, kinds: Array) -> int:
 				return id
 	return 0
 
+## The lowest `n` families there are.
+func _families(s, n: int) -> Array:
+	return Array(s.colony.cit.household_ids()).slice(0, n)
+
+## Owner (0 = the town) holds exactly n of good r; storage follows.
+func _holds(s, owner: int, r: int, n: int) -> void:
+	var cit = s.colony.cit
+	var d: int = n - int(cit.held(owner, r))
+	if owner == 0:
+		cit.pub[r] += d
+	else:
+		cit.hh.add_claim(owner, r, d)
+	s.colony.stock[r] += d
+
 const WORKSHOPS := ["farm", "woodcutter", "forager", "quarry"]
 
 # === The store's floor ==========================================================================================
@@ -151,3 +165,46 @@ func test_the_store_keeps_goods_for_a_public_site_out_of_reach(t) -> void:
 	b.unreach = int(c.tick) + 1000
 	host._need_tick = -1
 	t.check(near >= int(step[r]) and host.cit_public_need(r) == near, "level up: %d kept in reach, %d out of reach" % [near, host.cit_public_need(r)])
+
+# === A load counts once =========================================================================================
+
+func test_a_picked_out_load_counts_once(t) -> void:
+	for who in ["family", "ordered"]:
+		var s = _world()
+		var c = s.colony
+		var cit = c.cit
+		var two := _families(s, 2)
+		var h: int = two[0]
+		var id := _place(s, h, ["forager", "woodcutter"])
+		t.check(id > 0, "%s: the family's site (%d)" % [who, id])
+		if id <= 0:
+			return
+		var b = c.building(id)
+		cit.hh.plan_site[h] = id
+		var cost: int = int(Defs.cost_of(b)[LOGS])
+		_holds(s, h, LOGS, cost - 5)
+		var a = c.agent(int(cit.hh.members[h if who == "family" else two[1]][0]))
+		c._release(a)
+		if who == "ordered":
+			c.orders.by_agent[int(a.id)] = {"k": "build", "b": id, "spot": -1}
+		t.check(_lack(cit, id) == 5, "%s: it lacks 5 logs (%d)" % [who, _lack(cit, id)])
+		# Somebody goes to storage for 4 of the logs the family holds.
+		a.task = {"k": "haul", "s": "src", "from": 0, "to": id, "r": LOGS, "n": 4}
+		b.incoming[LOGS] += 4
+		c.stock_reserved[LOGS] += 4
+		t.check(_lack(cit, id) == 5, "%s: on the way to storage, still 5 (%d)" % [who, _lack(cit, id)])
+		cit.hh.debt[h] = 100000
+		cit.deposit(h, LOGS, 20)              # a load comes home and pays the debt, but never with what the site lacks
+		c.stock[LOGS] += 20
+		t.check(cit.held(h, LOGS) == cost, "%s: the 5 it lacks stay (%d held of %d)" % [who, cit.held(h, LOGS), cost])
+		cit.hh.debt[h] = 0
+		c._pickup(a)
+		t.check(int(a.amt) == 4 and cit.held(h, LOGS) == cost - 4 and int(b.incoming[LOGS]) == 4, "%s: 4 picked up (%d)" % [who, int(a.amt)])
+		t.check(_lack(cit, id) == 0, "%s: in hand they are on the way: nothing lacks (%d)" % [who, _lack(cit, id)])
+		t.check(cit.check_ledger() == "", "%s: the ledger holds: %s" % [who, cit.check_ledger()])
+
+func _lack(cit, bid: int) -> int:
+	for e in cit.site_lacks(bid):
+		if int(e[0]) == LOGS:
+			return int(e[1])
+	return 0

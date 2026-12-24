@@ -14,6 +14,8 @@ OLD = [
     ("1d", "whose goods they are is in the hash", C, "\t\tout.append([\"mk\", Array(_mk_ids)])\n", "\t\tpass\n", T, "test_whose_goods_lie_in_the_market_is_in_the_hash"),
     ("2a", "a public site out of reach keeps its goods", P, "\t\t\t\tif rem > 0 and far:\n\t\t\t\t\t_need_far[q] = int(_need_far.get(q, 0)) + rem\n", "\t\t\t\tif rem > 0 and far:\n\t\t\t\t\tpass\n", T, "test_the_store_keeps_goods_for_a_public_site_out_of_reach"),
     ("2b", "a level up out of reach too", P, "\t\t\t\t\t_need_far[q] = int(_need_far.get(q, 0)) + left\n", "\t\t\t\t\tpass\n", T, "test_the_store_keeps_goods_for_a_public_site_out_of_reach"),
+    ("3a", "a load not yet picked up is not on the way", P, "\t\tn -= _still_held(_agent(aid), bid, r)\n", "\t\tpass\n", T, "test_a_picked_out_load_counts_once"),
+    ("3b", "nor one an ordered builder goes for", P, "\t\t\t\t\tn -= _still_held(w, bid, r)\n", "\t\t\t\t\tpass\n", T, "test_a_picked_out_load_counts_once"),
 ]
 
 

@@ -282,7 +282,8 @@ hashed for the sale; `stats.store_sold` counts the units. Order: household id, t
 only): what a workshop or shop site (`DC.is_business`, never a home) still lacks goes to its family out of the same
 spare, and the family owes its base value: one integer, `hh.debt[hid]`. No new loan while it is above 0.
 - Paid by loads brought home only (`deposit`, after the levy): never the family's food for the day, never what its own
-  site still lacks, whole units, rounded up by less than one. `redeposit`, `transfer`, wages, rent and swaps never pay.
+  site still lacks (a load somebody is only walking to storage for counts once, as held), whole units, rounded up by
+  less than one. `redeposit`, `transfer`, wages, rent and swaps never pay.
 - A wedding adds the two debts. A family that ends pays with its goods as far as they go and the rest is written off
   (goods it had on the market table that morning are public already and pay nothing). A site given up keeps the debt.
 - The charter lets off what is left, with one news line when there was any.
