@@ -14,6 +14,8 @@ const Orbit = preload("res://sim/space/orbit.gd")
 const Drops = preload("res://sim/space/drops.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const F = preload("res://tests/test_space_flights.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Play = preload("res://tests/test_orbit_play.gd")
 const Frame = preload("res://tests/test_orbit_frame.gd")
 const Away = preload("res://tests/test_orbit_away.gd")
 const Joined = preload("res://tests/test_orbit_joined.gd")
@@ -273,6 +275,7 @@ func _look() -> void:
 
 ## Saved and loaded: the same, and the same 60 turns later.
 func _reload() -> void:
+	n.run(n.host.delay + 2)          # orders still on their way are in no save
 	var u = n.host.uni
 	var h := F._hash(u)
 	var v = F._copy(u)
@@ -280,8 +283,12 @@ func _reload() -> void:
 	if F._hash(v) != h:
 		_bad("saved and loaded: another hash")
 		return
-	n.run(60)
-	while v.tick < u.tick:
-		v.step()
-	if F._hash(v) != F._hash(u):
-		_bad("a loaded game goes on differently")
+	for i in 60:
+		n.run(1)
+		while v.tick < u.tick:
+			v.step()
+		if F._hash(v) != F._hash(u):
+			var said: Array = []
+			Play._diff(JSON.parse_string(SaveSystem.to_json(u, 1)), JSON.parse_string(SaveSystem.to_json(v, 1)), "", said)
+			_bad("a loaded game goes on differently: tick %d, %d turns after the load, the game / the loaded one: %s" % [u.tick, i + 1, "; ".join(said)])
+			return
