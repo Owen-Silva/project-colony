@@ -1132,7 +1132,7 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 			if all > n:
 				return "only %d reachable %s in range (needs %d)" % [n, what, Defs.GATHER_MIN_TILES]
 			return "only %d %s in range (needs %d)" % [n, what, Defs.GATHER_MIN_TILES]
-	if kind == "farm" and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind}).is_empty():
+	if kind == "farm" and lv < Levels.FARM_INDOOR and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind, "lv": maxi(lv, 1)}).is_empty():
 		return "no soil for fields here"
 	if remote:
 		var re: String = Outp.site_reach_error(self, kind, x, y, s)   # v0.2.3 outposts: reach rule for a site in a claim
@@ -2111,7 +2111,7 @@ func complete(b: Dictionary) -> void:
 	if b.has("ax"):
 		Bridges.on_complete(self, b)   # v0.2.2: the deck opens
 	if b.kind == "farm":
-		b.field = _pick_field(b)
+		refield(b, false)
 	if b.kind == Outp.KIND:
 		Outp.on_change(self, b)   # v0.2.3 outposts: the claim is now a finished one
 		_op_reset()               # v0.2.3 outposts (lane out-colony)
@@ -2585,6 +2585,9 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 	elif b.kind == "ranch":
 		_think_rancher(a, b)
 	elif b.kind == "farm":
+		if Levels.lv(b) >= Levels.FARM_INDOOR:   # lane farm-levels: a greenhouse and up grows indoors
+			Industry.think_craft(self, a, b)
+			return
 		var job := _farm_job(b)
 		if job.is_empty():
 			a.wait = 60
@@ -3943,11 +3946,25 @@ func _farm_job(b: Dictionary) -> Array:
 			till = [tk, "till"]
 	return plant if not plant.is_empty() else till
 
-func _pick_field(b: Dictionary) -> Array:
+## The fields a farm would take at its level: the nearest soil tiles, at most Levels.farm_fields, none indoors.
+## `guard` (an upgrade, and every farm above L1): never a road, another farm's field, foreign land or ground too far from
+## the town; the fields it already has come first, so a step up never costs it one that is still good.
+func _pick_field(b: Dictionary, guard := false) -> Array:
+	var lv := Levels.lv(b)
+	var most := Levels.farm_fields(lv)
+	if most <= 0:
+		return []
+	guard = guard or lv > 1
+	var taken := _farm_taken(b) if guard else {}
+	var own := {}
+	if guard:
+		for tk in b.get("field", []):
+			own[int(tk)] = true
 	var out: Array = []
+	var had := 0
 	var c := center(b)
-	for off: Vector2i in _rings(int(def(b.kind).radius)):
-		if out.size() >= FARM_FIELDS:
+	for off: Vector2i in _rings(Levels.farm_radius(lv)):
+		if not guard and out.size() >= most:
 			break
 		var x := c.x + off.x
 		var y := c.y + off.y
@@ -3961,8 +3978,66 @@ func _pick_field(b: Dictionary) -> Array:
 		var t: int = world.tile(x, y)
 		if (TILLABLE.has(t) or t == T.FARMLAND or t == T.CROP or t == T.RIPE) \
 				and (_dk.is_empty() or not _dk.has(tk)):   # v0.2.2: a bridge deck is no field
+			if guard and not _field_free(tk, x, y, own.has(tk), taken):
+				continue
 			out.append(tk)
+			had += int(own.has(tk))
+	if not guard or out.size() <= most:
+		return out
+	var room := most - mini(had, most)   # new tiles that fit beside the ones it had
+	var kept: Array = []
+	for tk in out:                       # nearest first, as the workers take them
+		if kept.size() >= most:
+			break
+		if own.has(tk):
+			kept.append(tk)
+		elif room > 0:
+			room -= 1
+			kept.append(tk)
+	return kept
+
+## May a farm above L1 (or one going up) take soil tile tk? `mine`: it is its field already.
+func _field_free(tk: int, x: int, y: int, mine: bool, taken: Dictionary) -> bool:
+	if roads.has(tk):
+		return false
+	for o in others:
+		if o.roads.has(tk):
+			return false
+	if civs != null and civs.owner_at(posmod(x, Defs.WORLD_W), y) >= 0:
+		return false
+	if mine:
+		return true
+	return not taken.has(tk) and (Defs.tile_dist(Vector2i(posmod(x, Defs.WORLD_W), y), home) <= Defs.COLONY_RADIUS \
+		or Outp.claim_tile_error(self, "farm", x, y) == "")
+
+## The fields of every other farm, ours and other colonies': {tile key: true}.
+func _farm_taken(b: Dictionary) -> Dictionary:
+	var out := {}
+	for c in [self] + others:
+		for o in c.buildings:
+			if o.kind == "farm" and not (c == self and int(o.id) == int(b.get("id", 0))):
+				for tk in o.field:
+					out[int(tk)] = true
 	return out
+
+## Lane farm-levels: farm b takes the fields of its level. "fl" = the level they were taken at (kept and saved), so an old
+## save's farm above L1 is seen once by refield_old and a joiner never picks again what the host has.
+func refield(b: Dictionary, guard := true) -> void:
+	b.field = _pick_field(b, guard)
+	if Levels.lv(b) > 1:
+		b.fl = Levels.lv(b)
+
+## A world saved before farms grew by level: every farm above L1 takes its level's fields, once (Sim, everything loaded).
+func refield_old() -> void:
+	for b in buildings:
+		if b.kind == "farm" and b.done and Levels.lv(b) > 1 and not b.has("fl"):
+			refield(b)
+
+## How long a crop planted by farm b's workers takes to ripen, before the weather.
+static func _crop_ticks(b) -> int:
+	if b == null or not b.has("lv"):
+		return Defs.CROP_GROW_TICKS
+	return Defs.CROP_GROW_TICKS * int(Levels.FARM_GROW_PCT[clampi(int(b.lv), 0, Levels.MAX_LV)]) / 100
 
 # --- Doing it -----------------------------------------------------------------------
 
@@ -4180,7 +4255,7 @@ func building_status(b: Dictionary) -> String:
 			return "storage full"
 	if d.has("gather") and gather_tiles(b.kind, b.x, b.y) == 0:
 		return "unreachable" if gather_count(b.kind, b.x, b.y, false) > 0 else "nothing in range"   # simfix4
-	if b.kind == "farm" and b.field.is_empty():
+	if b.kind == "farm" and b.field.is_empty() and Levels.lv(b) < Levels.FARM_INDOOR:
 		return "no fields"
 	return ""
 
@@ -4463,7 +4538,8 @@ func _work(a: Dictionary) -> void:
 				"plant":
 					if cur == T.FARMLAND:
 						world.set_tile(p.x, p.y, T.CROP)
-						regrow[t.t] = [tick + (Defs.CROP_GROW_TICKS if crop_pct == 100 else Defs.CROP_GROW_TICKS * 100 / crop_pct), T.CROP, T.RIPE]   # lane sun-l3
+						var grow := _crop_ticks(building(int(t.get("b", 0))))
+						regrow[t.t] = [tick + (grow if crop_pct == 100 else grow * 100 / crop_pct), T.CROP, T.RIPE]   # lane sun-l3
 					_end(a)
 				"harvest":
 					if cur != T.RIPE:
@@ -5559,6 +5635,8 @@ func _econ_level(b: Dictionary, to: int, at: Vector2i = Vector2i(-1, -1)) -> boo
 		set_lv(b, -1)
 	else:
 		set_lv(b, to)
+	if b.kind == "farm":
+		refield(b)
 	b.progress = Defs.build_of(b) * 100
 	_beds_tick = -1
 	_bld_epoch += 1   # v024-carry: fs-perf-2's _refuge housing list rebuilds (beds / lot change with the level)

@@ -429,6 +429,7 @@ static func _controls() -> String:
 # --- Sections with hand-written framing (each sentence checked against the code; numbers from data) ---------
 
 const Families = preload("res://sim/families.gd")
+const Levels = preload("res://sim/levels.gd")
 const LC = preload("res://sim/civs/life_constants.gd")
 const Explore = preload("res://sim/explore.gd")
 const CivDefs = preload("res://sim/civs/civ_defs.gd")
@@ -547,6 +548,9 @@ static func _food() -> String:
 		int(Defs.GATHER[Defs.Terrain.BUSH][1]), t(int(Defs.GATHER[Defs.Terrain.BUSH][3])), t(Defs.BUSH_REGROW_TICKS)])
 	out.append("- Farm: workers till, plant and harvest %d fields round it. A crop ripens %s after planting and gives %d food, or %d wheat when the farm grows wheat. A farm grows wheat while a staffed Mill exists and the colony holds less than %d wheat; otherwise food (decided at each harvest; the in-game description also mentions the bakery, but only the mill is checked)." % [
 		Colony.FARM_FIELDS, t(Defs.CROP_GROW_TICKS), Defs.CROP_YIELD, Defs.WHEAT_YIELD, Defs.WHEAT_TARGET])
+	out.append("- Farm levels: level 2 works up to %d fields within %d tiles; level 3 up to %d within %d, and its crops ripen in %d%% of the time. From level 4 a farm grows indoors: it has no fields and needs power, and each worker grows %d food (or %d wheat) every %s at level 4 and every %s at level 5. A company's farm has no fields to work: it sells twice as much with each level." % [
+		Levels.farm_fields(2), Levels.farm_radius(2), Levels.farm_fields(3), Levels.farm_radius(3), int(Levels.FARM_GROW_PCT[3]), Defs.CROP_YIELD, Defs.WHEAT_YIELD,
+		t(Levels.FARM_GROW_TICKS * 100 / int(Levels.FARM_SPEED[4])), t(Levels.FARM_GROW_TICKS * 100 / int(Levels.FARM_SPEED[5]))])
 	out.append("- Ranch: workers lead wild grazers into the pen while it holds fewer than %d sheep (they must reach within %d tiles of one). Each pair of sheep makes a lamb every %s (up to the pen size of %d). Each sheep grows a fleece every %s (up to %d waiting); shearing gives %d wool. At %d sheep a worker butchers one for %d meat." % [
 		Defs.RANCH_CAPTURE_UNTIL, Defs.RANCH_CAPTURE_REACH, s(Defs.BREED_SECONDS), int(Defs.bdef("ranch").pen), s(Defs.WOOL_GROW_SECONDS),
 		Defs.FLEECE_CAP, Defs.WOOL_PER_SHEAR, Defs.RANCH_BUTCHER_AT, Defs.MEAT_PER_SHEEP])

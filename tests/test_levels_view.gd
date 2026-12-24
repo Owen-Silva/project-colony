@@ -209,6 +209,9 @@ func test_levels_view_stats_match_sim(t) -> void:
 				t.check(lines.has("Beds %d -> %d" % [Levels.beds(kind, at), Levels.beds(kind, at + 1)]), "%s L%d beds" % [kind, at])
 			elif fam == "storage":
 				t.check(lines.has("Storage %d -> %d" % [Levels.store(kind, at), Levels.store(kind, at + 1)]), "%s L%d store" % [kind, at])
+			elif fam == "farm":   # lane farm-levels: "Output x2" was never true of a farm that works its fields; a company's keeps it
+				t.check(lines.has("Most food a day %d -> %d" % [Levels.farm_day(at), Levels.farm_day(at + 1)]), "farm L%d food: %s" % [at, str(lines)])
+				t.check(LevelsPanel.stat_lines(kind, at, at + 1, true).has("Output x%d -> x%d" % [Levels.out_mult(kind, at), Levels.out_mult(kind, at + 1)]), "a company's farm L%d" % at)
 			elif fam != "power" and fam != "wind":
 				t.check(lines.has("Output x%d -> x%d" % [Levels.out_mult(kind, at), Levels.out_mult(kind, at + 1)]), "%s L%d output: %s" % [kind, at, str(lines)])
 			var g := Levels.power_gen(kind, at + 1)
