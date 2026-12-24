@@ -362,6 +362,7 @@ func test_pad_lost_worker(t) -> void:
 ## rocket is not in it: that is counted here by hand.
 func test_pad_census_sees_a_bundle_in_work(t) -> void:
 	var s = _town(2)
+	var pad: Dictionary = Census.of_sim(s)        # what the buildings themselves were built from is counted too
 	_give(s)
 	var b := _pad(s)
 	var working := func() -> bool:
@@ -372,7 +373,8 @@ func test_pad_census_sees_a_bundle_in_work(t) -> void:
 	var all := func(built: Callable, when: String) -> void:
 		var d: Dictionary = Census.of_sim(s)
 		for w in WHOLE:
-			var n := int(d.get("good " + Defs.RES_IDS[w[0]], 0)) + int(built.call(w[0]))
+			var k := "good " + String(Defs.RES_IDS[w[0]])
+			var n := int(d.get(k, 0)) - int(pad.get(k, 0)) + int(built.call(w[0]))
 			t.check(n == int(w[1]) + int(w[2]), "%s, %s: %d of %d" % [when, Defs.RES_NAMES[w[0]], n, int(w[1]) + int(w[2])])
 	var now := func(r: int) -> int: return _inside(b, r)
 	all.call(now, "before the order")
