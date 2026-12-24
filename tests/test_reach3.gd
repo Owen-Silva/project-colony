@@ -375,6 +375,7 @@ func test_real_water_routes(t) -> void:
 	t.check(worst < 16000, "no step holds a frame up (%d us)" % worst)
 	t.check(slow_steps * 100 <= all_steps, "a step stays under 4 ms (%d of %d did not)" % [slow_steps, all_steps])
 	t.check(worst_ask < 16000, "asking with the way known holds no frame up (%d us)" % worst_ask)
+	t.check(worst_sim < 4000, "the sim does not follow the way again each time it is asked (%d us)" % worst_sim)
 
 ## A route's check is remembered, never past a change of the water: land on the way shuts it at once, water again opens it.
 func _water_edit(t, s, tr, cid: int) -> void:
