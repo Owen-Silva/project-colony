@@ -20,6 +20,7 @@ const Away = preload("res://tests/test_orbit_away.gd")
 const Rig = preload("res://tests/test_space_pad.gd")
 const Craft = preload("res://tests/test_orbit_craft.gd")
 const NC = preload("res://tests/test_no_colony_player.gd")
+const Fights = preload("res://tests/test_orbit_drops.gd")
 
 const FIGHTER := Ships.Kind.FIGHTER
 const TRANSPORT := Ships.Kind.TRANSPORT
@@ -162,3 +163,28 @@ func test_joined_guns_shoot_at_who_comes_down(t) -> void:
 		t.check(men.map(func(m: int): return int(s.army.hp[m])) == was.map(func(h: int): return h - full * Drops.GUN_PCT * guns / 100),
 			"%d guns: health %s of %s" % [guns, men.map(func(m: int): return int(s.army.hp[m])), was])
 		t.check(at.map(func(q): return s.defences.turret_ammo(q.x, q.y)) == rounds.map(func(n: int): return n - 1), "one round each")
+
+# --- Up again and home -------------------------------------------------------------------------------------------------
+
+## A town that can't take them in: they are still where they were, every man and all they robbed, and none is in that town.
+func test_joined_a_town_that_refuses_them(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	var spot := _open_ground(s, 0)
+	var no := Drops.land(s, 1, 0, [Away._squad(3)], spot)
+	t.check(no == "" and s.drops.rows.size() == 1, "three are down: '%s'" % no)
+	s.drops.rows[0]["goods"] = [[Defs.Res.BREAD, 50]]
+	var c = u.home.player(1).colony
+	var home: Vector2i = c.home
+	var had: int = c.population()
+	var was: Array = s.drops.canonical().duplicate(true)
+	c.home = Vector2i(-1, home.y)                   # a town with no place to step out
+	no = Drops.send_home(u.gal(), u.bodies, to, 0)
+	t.check(no == Manifest.E_PICK, "it says why: '%s'" % no)
+	t.check(s.drops.canonical() == was and Away._down(u, to, 1) == 3 and Fights._alive(s, 1) == 3 and c.population() == had, "all three stay, with what they robbed: %s" % [s.drops.rows.size()])
+	t.check(s.relations.came_pair(0, 1), "and they are still there to fight")
+	c.home = home
+	no = Drops.send_home(u.gal(), u.bodies, to, 0)
+	t.check(no == "" and s.drops.is_empty() and c.population() == had + 3 and not s.relations.came_pair(0, 1), "a town that can: home, all three: '%s'" % no)

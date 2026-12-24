@@ -15,6 +15,7 @@ const Rest = preload("res://sim/space/rest.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const R = preload("res://tests/test_space_rest.gd")
 const Frame = preload("res://tests/test_orbit_frame.gd")
+const TF = preload("res://tests/test_town_fight.gd")
 
 const LONG := 20000                                 # ticks a player is away in the long rows: over 11 minutes
 
@@ -46,18 +47,16 @@ static func _laden(r: Dictionary) -> Dictionary:
 
 static var _real := {}                              # a full squad out of a small game of its own, made once
 
-## A squad of n in a load. While nobody can land (lane O3 is not in yet) its men are only counted; then they are real ones.
+## A squad of n in a load.
 static func _squad(n: int) -> Dictionary:
-	if not Orbit._knows(Manifest, "squad_out"):
-		return {"men": range(n).map(func(_i): return {}), "food": [], "lo": 0, "form": 0, "stance": 0}
 	if _real.is_empty():
 		var s = load("res://sim/sim.gd").new()
 		s.new_game(4712)
 		var h: Vector2i = s.colony.home
-		var sq: int = Orbit._ask(load("res://tests/test_town_fight.gd"), "_troops", [s, Manifest.MAX_SOLDIERS, h.x + 8, h.y])[0]
-		_real = Orbit._ask(Manifest, "squad_out", [s, sq, []])
+		var sq: int = TF._troops(s, Manifest.MAX_SOLDIERS, h.x + 8, h.y)[0]
+		_real = Manifest.squad_out(s, sq, [])
 		for u: int in s.army.squads.members[sq]:
-			_real.men.append({"cls": 1, "ago": 100, "left": -1, "kit": [0, 1], "unit": Orbit._ask(Manifest, "unit_out", [s.army, u]), "who": {"a": {"id": 1}, "age": 9000}})
+			_real.men.append({"cls": 1, "ago": 100, "left": -1, "kit": [0, 1], "unit": Manifest.unit_out(s.army, u), "who": {"a": {"id": 1}, "age": 9000}})
 	var out := _real.duplicate(true)
 	out.men = out.men.slice(0, n)
 	return out
@@ -288,8 +287,7 @@ static func _nothing_in_the_air(t, u, to: int) -> void:
 	t.check(u.orbit.falls.is_empty() and u.orbit.marks.is_empty(), "nothing is in the air any more")
 	var his := _up_there(u, 1)
 	t.check([his[0], his[1], his[3]] == [1, Ships.HP_MAX[Ships.Kind.TRANSPORT], 40], "the attacker's ship is whole: %s" % [his])
-	var lands: bool = Orbit._knows(Drops, "up_error")
-	t.check([his[2], _down(u, to, 1)] == ([0, 2] if lands else [2, 0]), "his two soldiers are there once: %d aboard, %d down" % [his[2], _down(u, to, 1)])
+	t.check([his[2], _down(u, to, 1)] == [0, 2], "his two soldiers are there once: %d aboard, %d down" % [his[2], _down(u, to, 1)])
 
 static func _not_stopped(t, u, to: int) -> void:
 	var r: Dictionary = u.fleet.rows[-1]

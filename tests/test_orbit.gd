@@ -440,7 +440,7 @@ func test_orbit_soldiers_on_their_way_down(t) -> void:
 	t.check(u.orbit.falls.size() == 1 and Manifest.soldiers_in(r.load) == 2, "aboard until they are down")
 	_ticks(u, 1)
 	var there := [Manifest.soldiers_in(r.load), Away._down(u, to, 1)]
-	t.check(u.orbit.falls.is_empty() and there == ([0, 2] if Orbit._knows(Drops, "up_error") else [2, 0]), "all down, or all aboard again while nobody can land (lane O3 is not in yet): %s" % [there])
+	t.check(u.orbit.falls.is_empty() and there == [0, 2], "all down: %s" % [there])
 
 func test_orbit_shots_at_the_ground(t) -> void:
 	var g := Away._war(true)
@@ -995,7 +995,7 @@ func test_orbit_join_up_from_somebody_elses_planet(t) -> void:
 	var no := _direct(u, 1, up.duplicate())
 	t.check(no == "" and int(r.ph) == Ships.Ph.WAY and int(r.to) == to and r.has("stay"), "up it goes, over that planet: '%s' %s" % [no, r])
 
-## The two halves together, once lane O3 is in: Sam's two soldiers stand on the ground, and his ship has room for one. Exactly
+## The two halves together: Sam's two soldiers stand on the ground, and his ship has room for one. Exactly
 ## one comes aboard, the other stays; nobody is lost and nobody is there twice.
 func test_orbit_join_pickup(t) -> void:
 	var g := Away._war(true)
@@ -1004,11 +1004,9 @@ func test_orbit_join_pickup(t) -> void:
 	var s = u.bodies[to]
 	var ship := Away._ship(u, 1, to, TRANSPORT)
 	var lift := Commands.orbit_lift(0, int(ship.id), 0)
-	if not Orbit._knows(Drops, "up_error"):
-		t.check(u.orbit_why(1, lift) == Orbit.E_NONE_DOWN, "lane O3 is not in yet: this test waits for it")
-		return
+	t.check(u.orbit_why(1, lift) == Orbit.E_NONE_DOWN, "nobody is down yet")
 	var spot := NC._land(s, u.home.colony.home, 60)
-	var no := String(Orbit._ask(Drops, "land", [s, 1, 0, [Away._squad(2)], spot, {"name": "Sam", "civ": "", "color": 1}]))
+	var no := Drops.land(s, 1, 0, [Away._squad(2)], spot, {"name": "Sam", "civ": "", "color": 1})
 	t.check(no == "" and s.drops.rows.size() == 1 and s.drops.rows[0].men.size() == 2, "two are down: '%s'" % no)
 	ship.load = {"squads": [Away._squad(Manifest.MAX_SOLDIERS)]}
 	t.check(_direct(u, 1, lift.duplicate()) != "" and Manifest.soldiers_in(ship.load) == Manifest.MAX_SOLDIERS and s.drops.rows[0].men.size() == 2, "a full ship takes nobody")

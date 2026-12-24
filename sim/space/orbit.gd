@@ -842,20 +842,9 @@ static func _why_lift(u, pid: int, cmd: Dictionary) -> String:
 		return no
 	var r: Dictionary = u.fleet.ship(int(cmd.ship))
 	var s = u.bodies.get(int(r.to))
-	var drops = s.get("drops") if s != null else null
-	if drops == null or int(cmd.row) >= drops.rows.size() or int(drops.rows[int(cmd.row)].pid) != pid:
+	if s == null or s.drops == null or int(cmd.row) >= s.drops.rows.size() or int(s.drops.rows[int(cmd.row)].pid) != pid:
 		return E_NONE_DOWN
-	if not _knows(Drops, "up_error"):
-		return E_LATER
-	return String(_ask(Drops, "up_error", [s, pid, int(cmd.row), r.load]))      # whom it would take, by the room there is
-
-## Has a script of another lane this function yet?
-static func _knows(script: GDScript, what: String) -> bool:
-	return script.get_script_method_list().any(func(m): return m.name == what)
-
-## A function that lane brings: called by its name, or this file would not load without it.
-static func _ask(script: GDScript, what: String, args: Array):
-	return script.callv(what, args)
+	return Drops.up_error(s, pid, int(cmd.row), r.load)      # whom it would take, by the room there is
 
 ## The whole answer to an order, its shape first: a broken one never reaches why().
 static func refusal(u, pid: int, cmd: Dictionary) -> String:
@@ -889,7 +878,7 @@ static func order(u, cmd: Dictionary) -> void:
 			_add(u.orbit.marks, _shot(u, r, cmd), ["body", "t", "by", "x", "y"])
 		"orbit_lift":
 			var r: Dictionary = u.fleet.ship(int(cmd.ship))
-			var left := String(_ask(Drops, "lift", [u.bodies[int(r.to)], pid, int(cmd.row), r.load]))       # all or nothing
+			var left := Drops.lift(u.bodies[int(r.to)], pid, int(cmd.row), r.load)       # all or nothing
 			if left != "":
 				Flights.tell(u, pid, int(r.to), left)
 
