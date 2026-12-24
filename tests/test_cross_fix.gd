@@ -267,3 +267,33 @@ func test_cross_beds_for_newcomers_follow_arrivals(t) -> void:
 	t.check(ov._beds_text(c, 302) == "302 / 386,\n9 for newcomers", "four moved in: %s" % ov._beds_text(c, 302))
 	t.check(c.cit_host.counts == 2, "counted once for each number of people, not every time: %d" % c.cit_host.counts)
 	ov.free()
+
+func scene_test_cross_open_line_follows_the_berths(t) -> void:
+	var R2 = load("res://tests/test_reach2.gd")
+	var vk := DT.V_CARGO_PLANE
+	var w: Array = R2._with_line(t, DT.P_AIRPORT, vk)
+	var s = w[0]
+	var lid: int = w[1]
+	if lid == 0:
+		return
+	var p = LinesPanel.new()
+	t.root.add_child(p)
+	p.command.connect(func(c): s.enqueue(c))
+	R2._stock(s, vk, 9)
+	p.open(s)
+	p.v_pick.select(p.vkinds.find(vk))
+	p._vessel_changed()
+	p._process(0.0)
+	t.check(not p.send_btn.disabled, "a berth is free: Open line is lit ('%s')" % p.preview.text)
+	var berths := int(s.transport.port(int(s.transport.line(lid).a)).berths)
+	for n in range(2, berths + 1):
+		R2._stock(s, vk, 9)
+		s.enqueue(Commands.vessel(int(s.tick), lid))
+		s.step()
+	t.check(R2._on_line(s, lid) == berths, "every berth is taken (%d of %d)" % [R2._on_line(s, lid), berths])
+	for i in 80:                              # the list is drawn anew once a second at the latest
+		s.step()
+	p._process(0.0)
+	var why := "%s." % Lines.reason_text(Lines.R_BERTHS, vk)
+	t.check(p.send_btn.disabled and p.preview.text == why, "Open line is grey and says why: '%s'" % p.preview.text)
+	p.free()
