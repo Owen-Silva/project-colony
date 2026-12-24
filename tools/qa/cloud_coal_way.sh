@@ -45,6 +45,10 @@ cmp -s /tmp/econ_head.hash /tmp/econ_head2.hash || ok=0
 echo "ECON GATE $([ $ok = 1 ] && echo OK || echo BAD), hashes $(cmp -s /tmp/econ_head.hash /tmp/econ_base.hash && echo as on || echo DIFFER from) BASE"
 
 bash tools/qa/cloud_coal_bench.sh
+for i in 1 2 3; do         # BASE's own bench on this same runner: is a slow row the machine or this lane?
+	(cd /tmp/base && capped /tmp/cb_base_$i.log 900 "$G" --headless --path . -s tools/qa/coal_bench.gd)
+	grep -aE "^CB |SCRIPT ERROR|Parse Error" /tmp/cb_base_$i.log | sed 's/^/BASE /'
+done
 bash tools/qa/cloud_rock_bench.sh | tail -4
 fi
 bash tools/qa/cloud_coal_way_shots.sh
