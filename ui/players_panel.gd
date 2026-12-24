@@ -82,6 +82,7 @@ var _pact_seen := {}                 # lane pacts: pid -> the pact_view its line
 var _pact_wait := {}                 # pid -> seconds its buttons still rest after a press
 var _pact_ask := -1                  # pid whose Break button asks "Break it?" (second press breaks)
 var _pact_t := 0.0
+var _late := false                   # the roster changed while a button here was held down: drawn after it is let go
 var _ban_code := ""                  # the invite code before the last ban (a ban can change it: _ban_line)
 var _asked := {}                     # op -> pid the admin client last asked for (names the admin_note line)
 
@@ -250,7 +251,8 @@ func bind(s) -> void:
 		session.admin_note.connect(_on_admin_note)
 
 func _on_roster() -> void:
-	if _open:
+	_late = _open and EUI.held(root)      # a held button keeps its row: _process rebuilds once it is let go
+	if _open and not _late:
 		rebuild()
 
 ## A new ping table (~2 s) while open: the online rows' bars + ms update in place (buttons and hover stay put).
@@ -448,6 +450,7 @@ static func online_count(list: Array) -> int:
 # --- Build -------------------------------------------------------------------------------------------------------
 
 func rebuild() -> void:
+	_late = false
 	builds += 1
 	var was := page_scroll
 	var place := _place_now()
@@ -1019,7 +1022,7 @@ func _fill_pact(p: Dictionary, me: int = -2) -> void:
 	v["ask"] = _pact_ask == pid
 	v["rest"] = _pact_wait.has(pid)
 	var was: Dictionary = _pact_seen.get(pid, {})
-	if was == v:
+	if was == v or (was.get("buttons") != v.get("buttons") and EUI.held(_part(h, "PactButtons"))):
 		return
 	if was.get("buttons") != v.get("buttons"):
 		_pact_wait.erase(pid)
@@ -1105,6 +1108,8 @@ func refresh_pacts() -> void:
 func _process(d: float) -> void:
 	if not _open:
 		return
+	if _late:
+		_on_roster()
 	_pact_t += d
 	if _pact_t < PACT_S:
 		return

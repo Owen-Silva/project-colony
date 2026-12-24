@@ -1188,7 +1188,7 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 	var sig := ""
 	for r in rows:
 		sig += "%d," % int(r.id)
-	if _sig.get("pub", "-") != sig:
+	if _sig.get("pub", "-") != sig and not EUI.held(pub_box):
 		_sig["pub"] = sig
 		EUI.clear(pub_box)
 		pub_rows.clear()
@@ -1344,7 +1344,7 @@ func _refresh_roster(s) -> void:
 	var sig := ""
 	for r in rows:
 		sig += "%d:%d," % [int(r.aid), int(r.crest)]
-	if _sig.get("roster", "") != sig:
+	if _sig.get("roster", "") != sig and not EUI.held(roster_box):
 		_sig["roster"] = sig
 		EUI.clear(roster_box)
 		roster_rows.clear()
@@ -1480,7 +1480,7 @@ func _refresh_picker(s) -> void:
 		sig += "s%d:%d," % [int(st.id), int(st.progress) / maxi(1, int(st.build))]
 	for ar in op.areas:
 		sig += "a%d:%d:%d," % [int(ar.id), int(ar.left), int(ar.paused)]
-	if _sig.get("picker", "") == sig:
+	if _sig.get("picker", "") == sig or EUI.held(picker_box):
 		return
 	_sig["picker"] = sig
 	EUI.clear(picker_box)
@@ -1622,7 +1622,7 @@ func _refresh_priorities(s) -> void:
 	var tech = Contract.colony(s).tech
 	var unlocked: bool = tech.rule_unlocked("work_orders")
 	sig = str(bl) + str(unlocked)
-	if _sig.get("prio", "") != sig:
+	if _sig.get("prio", "") != sig and not EUI.held(prio_box):
 		_sig["prio"] = sig
 		EUI.clear(prio_box)
 		if not unlocked:
@@ -1677,7 +1677,7 @@ func _refresh_petitions(s) -> void:
 			if answer else "Families ask for public works only you can build. Place what they ask for to meet it: their approval rises.")
 	petitions_note.tooltip_text = petitions_note.text
 	var sig := "%s|%s|%d" % [str(ps), str(answer), int(s.day)]
-	if _sig.get("pet", "") == sig:
+	if _sig.get("pet", "") == sig or EUI.held(petitions_box):
 		return
 	_sig["pet"] = sig
 	EUI.clear(petitions_box)
@@ -1835,7 +1835,7 @@ func _refresh_bounties(s) -> void:
 	var most: int = int(UiApi.dc("BOUNTY_MAX", 3))
 	_put(bounty_head, "Open bounties: %d of %d" % [rows.size(), most])
 	var sig := str(on) + str(rows)
-	if _sig.get("bounty", "") != sig:
+	if _sig.get("bounty", "") != sig and not EUI.held(bounty_box):
 		_sig["bounty"] = sig
 		EUI.clear(bounty_box)
 		if not on:

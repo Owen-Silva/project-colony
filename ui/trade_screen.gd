@@ -350,13 +350,14 @@ func refresh(p_sim) -> void:
 	var dv := int(p_sim.diplo.version) if p_sim.get("diplo") != null else -1      # agreements move the prices
 	if int(tr.version) != _ver or dv != _dip_ver or t - _civ_tick >= CIV_REFRESH_TICKS or t < _civ_tick:
 		var ids: Array = tr.met_ids()
-		if ids != _civ_ids:
+		var wait: bool = ids != _civ_ids and _civ_ids != [null] and EUI.held(civ_box)   # a held button keeps its card
+		if ids != _civ_ids and not wait:
 			_build_civ_cards(ids)
 			_restyle(GameTheme.ui_scale)       # the new "Agreements" buttons
 			if _mid.vertical:
 				EconPhone.thumbs(civ_box)
 		_fill_civ_cards(p_sim)
-		_ver = int(tr.version)
+		_ver = int(tr.version) if not wait else -1      # not forgotten: the next look asks again
 		_dip_ver = dv
 		_civ_tick = t
 	var found: bool = ways.step()

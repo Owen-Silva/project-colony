@@ -107,7 +107,7 @@ func refresh(sim) -> void:
 		sig += "%d:%s:%s|" % [int(r.id), n.name_of(r), n.title_of(r)]
 	if not by.has(selected):
 		selected = int((now + old)[0].id) if not by.is_empty() else 0
-	if sig != _sig or rows.size() != by.size():
+	if (sig != _sig or rows.size() != by.size()) and (_sig == "" or not EUI.held(list_box)):
 		_sig = sig
 		EUI.clear(list_box)
 		rows.clear()

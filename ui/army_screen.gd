@@ -288,7 +288,7 @@ func set_selected(ids: Array) -> void:
 		return
 	_selected = p
 	if _open:
-		_refresh(true)
+		_refresh(false)      # part of the signature; a squad lost meanwhile must not take a held button
 
 func show_tab(i: int) -> void:
 	tab = clampi(i, 0, TABS.size() - 1)
@@ -320,7 +320,7 @@ func _refresh(force: bool) -> void:
 			_rec_why = why
 	_sync_tabs()
 	var sig := _signature()
-	if not force and sig == _sig:
+	if not force and (sig == _sig or EUI.held(body)):      # a held button keeps its list; the next look asks again
 		if tab == T_RAIDS:
 			_tick_raids()
 		_sync_market(false)

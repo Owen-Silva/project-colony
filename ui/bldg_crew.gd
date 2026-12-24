@@ -30,6 +30,7 @@ const OwnMarks = preload("res://game/art/own_marks.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const CitUi = preload("res://ui/cit_ui.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire staff asks once, fires on the 2nd press
 
@@ -169,7 +170,7 @@ func show_building(sim, b: Dictionary) -> void:
 	var sig := "%d|%s|%s|" % [building_id, _pub, _jobs]
 	for r in people:
 		sig += "%d:%d:%d:%d:%d," % [int(r.aid), int(r.crest), int(r.pinned), int(r.crew), int(r.get("off", false))]
-	if sig == _sig:
+	if sig == _sig or (_sig.begins_with("%d|" % building_id) and EUI.held(_box)):   # (another building never waits)
 		_show_tails(sim, String(b.kind))
 		return
 	_sig = sig

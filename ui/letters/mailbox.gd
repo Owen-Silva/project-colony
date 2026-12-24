@@ -45,6 +45,7 @@ var read_sent := 0            # tests: letter_read commands sent
 var embedded := false         # civs-b2: the content stands in the Diplomacy desk's Letters tab
 var _new := {}                # letter id -> true: unread when this opening showed it (keeps "New" until close)
 var _open := false
+var _late := false            # letters came while a button in the list was held down: drawn after it is let go
 
 func _init() -> void:
 	layer = 12
@@ -139,6 +140,16 @@ func close() -> void:
 func is_open() -> bool:
 	return _open
 
+## sim.letters moved (letters_ui): the open tab is drawn again, once a button held in it is let go.
+func changed() -> void:
+	_late = EUI.held(list)
+	if not _late:
+		refresh()
+
+func _process(_dt: float) -> void:
+	if _late:
+		changed()
+
 func show_tab(t: String) -> void:
 	tab = t if t == "sent" else "inbox"
 	inbox_btn.button_pressed = tab == "inbox"
@@ -148,6 +159,7 @@ func show_tab(t: String) -> void:
 ## Rebuild the open tab (on open, a tab switch, or sim.letters.version changing). Showing the Inbox sends one
 ## letter_read for every unread letter in it.
 func refresh() -> void:
+	_late = false
 	if not _open:
 		return
 	builds += 1

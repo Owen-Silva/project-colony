@@ -318,6 +318,8 @@ func show_civ(c := -1) -> void:
 func select(p: int) -> void:
 	if not p in others():
 		return
+	if p != pid:
+		_rows_seen = []                 # the player's own click: drawn now, held or not
 	pid = p
 	if rows.has(p):
 		rows[p].set_pressed_no_signal(true)      # a click on the chosen row switched its mark off
@@ -625,7 +627,7 @@ func _rows() -> void:
 		else:
 			line = line.get_slice(", ", 0)       # an offer shows as the number beside the name
 		now.append([p, _name(p), LettersView.color_of(sim, p, roster_fn.call()), "Online" if bool(info.get("online", false)) else "Offline", line, tone, waiting(p), p == pid])
-	if now == _rows_seen:
+	if now == _rows_seen or (not _rows_seen.is_empty() and EUI.held(rows_box)):
 		return
 	_rows_seen = now
 	row_builds += 1
@@ -698,7 +700,7 @@ func _head() -> void:
 		_pact_rest = 0
 	var no := offer_stop(pid)
 	var now := [pid, who, on, v, no, _pact_ask, _pact_rest]
-	if now == _head_seen:
+	if now == _head_seen or (not _head_seen.is_empty() and int(_head_seen[0]) == pid and EUI.held(pact_box)):
 		return
 	if not _head_seen.is_empty() and int(_head_seen[0]) == pid and _head_seen[3].get("buttons") != v.get("buttons"):
 		_pact_ask = -1                # what stands between us moved: the press is done

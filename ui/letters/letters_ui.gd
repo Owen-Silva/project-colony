@@ -261,7 +261,7 @@ func _recount(lt, fresh: bool) -> void:
 	unread = now_known.size()
 	_badge()
 	if mailbox.is_open():
-		mailbox.refresh()
+		mailbox.changed()
 	if not news.is_empty():
 		_arrived(news)
 

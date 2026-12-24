@@ -516,3 +516,15 @@ static func clear(c: Node) -> void:
 	for ch in c.get_children():
 		c.remove_child(ch)
 		ch.queue_free()
+
+## Is a button under `root` held down right now (pressed, not let go yet)? A button acts when it is let go, so a list that
+## makes new ones in between loses the click: a timed redraw asks this once it has something new to show, and waits for
+## its next look. A toggle's is_pressed() is its on / off state; held down, it draws the other one.
+static func held(root: Node) -> bool:
+	for b in root.find_children("*", "BaseButton", true, false):
+		if not b.toggle_mode:
+			if b.is_pressed():
+				return true
+		elif b.get_draw_mode() == (BaseButton.DRAW_NORMAL if b.button_pressed else BaseButton.DRAW_PRESSED):
+			return true
+	return false
