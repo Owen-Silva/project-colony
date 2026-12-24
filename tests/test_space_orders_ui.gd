@@ -144,3 +144,66 @@ func _stay(t, m, _s, pad: int) -> void:
 	ask.yes_btn.pressed.emit()
 	u.step()
 	t.check(int(u.ship(id).phase) == 1 and int(u.ship(id).to) == 0, "and goes: %s" % [u.ship(id)])
+
+## My news from two planets on one line of screen: each is read once, with its planet's name when I look elsewhere.
+func scene_test_space_news_from_everywhere(t) -> void:
+	_with_town(t, "space_news/", _news)
+
+## Every line shown from now on, each as soon as the one before it is off the screen.
+static func _shown(m) -> Array:
+	var out: Array = []
+	for i in 10:
+		m.hud._toast_until = 0
+		m._update_hud()
+		if m.hud.toast_text() != "":
+			out.append(m.hud.toast_text())
+	m.hud._toast_until = 0
+	return out
+
+func _news(t, m, s, _pad: int) -> void:
+	var to: int = m.uni.target()
+	m.uni.add_body(to, Det._town(777))
+	m._process(0.016)
+	_shown(m)
+	var land := func(): Fly._do(m.uni, Commands.space_land(0, 77, 1, 1))          # no such ship: refused with a word
+	var named := func(): Fly._do(m.uni, {"type": "space_name", "tick": 0, "ship": 77, "name": 5})
+	land.call()
+	named.call()
+	var said: Array = s.events.duplicate()
+	t.check(said.size() == 2 and said[0] != said[1], "two answers where my hero stands: %s" % [said])
+	if said.size() != 2:
+		return
+	s.events.clear()
+	s.event_to.clear()
+	named.call()
+	var got := _shown(m)
+	t.check(got == [said[1]], "I look at home: no name in front: %s" % [got])
+	m.show_body(to)
+	m._process(0.016)
+	t.check(m.sim == m.uni.bodies[to], "now I look at the other planet")
+	_shown(m)
+	var home: String = m.uni.body_name(0) + ": "
+	m.helper.events.clear()
+	land.call()
+	named.call()
+	got = _shown(m)
+	t.check(got == [home + said[0], home + said[1]], "both answers, in turn, with the planet's name: %s" % [got])
+	var kept: Array = m.helper.events.items().map(func(e): return e[2])
+	t.check(kept == got, "and both once in the list of messages: %s" % [kept])
+	s.event("from home", 0)
+	s.event("for a friend", 1)
+	m.sim.event("from here", 0)
+	m._update_hud()
+	t.check(m.hud.toast_text() == "from here", "the planet I look at speaks first: '%s'" % m.hud.toast_text())
+	got = _shown(m)
+	t.check(got == [home + "from home"], "then the other one, and nothing of a friend's: %s" % [got])
+	s.event("covered", 0)
+	m._update_hud()
+	t.check(m.hud.toast_text() == home + "covered", "on the screen: '%s'" % m.hud.toast_text())
+	m.sim.event("over it", 0)
+	m._update_hud()
+	t.check(m.hud.toast_text() == "over it", "covered at once: '%s'" % m.hud.toast_text())
+	m._update_hud()
+	got = _shown(m)
+	t.check(got == [home + "covered"], "so it comes again: %s" % [got])
+	t.check(s.events.is_empty() and m.sim.events.is_empty(), "nothing is left over")

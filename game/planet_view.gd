@@ -30,6 +30,9 @@ const TURN_WAIT_MS := 8000            # so long a turn waits for the ground's pi
 const RIDE_DOWN_S := 1.8              # the camera stays with a ship that has landed so long
 const BUTTON_H := 14                  # art px, right under the minimap
 const ICON_R := 4
+const LATE_MAX := 6                   # lines from other planets that wait for their turn on the screen: the oldest go first
+const LATE_MS := 2500                 # so long a line has the screen to itself (hud.toast), and the next one waits
+const READ_MS := 1200                 # covered sooner than this by another line, it is shown again
 
 var main
 var afar := false                     # my hero is not on the planet I look at
@@ -60,6 +63,10 @@ var _turn_ms := 0
 var _shown := -1                      # what the button says: body, next body, ui scale
 var _next := -1
 var _scale := 0
+var _late: Array = []                 # my news from planets I am not looking at, oldest first, not shown yet
+var _late_ms := 0                     # since when the first of them waits
+var _said := ""                       # the last of them that was shown, and when
+var _said_ms := 0
 
 func setup(p_main) -> void:
 	name = "PlanetView"
@@ -81,6 +88,8 @@ func reset() -> void:
 	_seen = 0
 	_called = -1
 	_eyes.clear()
+	_late.clear()
+	_said = ""
 	_vx = 0.0
 	_vy = 0.0
 	_aboard = 0
@@ -343,18 +352,44 @@ func _town(s) -> Vector2:
 func hero_line() -> String:
 	return "Your hero is on %s." % main.uni.body_name(_where) if _where >= 0 else "Your hero is on a ship."
 
-## My news from the planets I am not looking at: the newest line, with the planet's name in front.
+## My news from the planets I am not looking at, with the planet's name in front. The answer to an order without a planet
+## (land, a ship's name) is said where my hero is, so it comes this way when I look elsewhere: only this machine knows
+## which planet I look at. The screen has room for one line: they take turns, after what the planet I look at has to say.
 func other_news() -> void:
+	var now := Time.get_ticks_msec()
+	if _late.is_empty():
+		_late_ms = now
 	for id: int in main.uni.ids:
 		var s = main.uni.bodies[id]
 		if s == main.sim or s.events.is_empty():
 			continue
-		for i in range(s.events.size() - 1, -1, -1):
-			if MeView.event_is_mine(s, i, main.me):
-				main.hud.toast("%s: %s" % [main.uni.body_name(id), Contract.hide_unmet(s, String(s.events[i]))])
-				break
+		var from := "%s: " % main.uni.body_name(id)
+		if main.helper != null:
+			main.helper.events.feed(main.sim, main.me, s, from)
+		for i in s.events.size():
+			var line := from + Contract.hide_unmet(s, String(s.events[i]))
+			if MeView.event_is_mine(s, i, main.me) and not _late.has(line):
+				_late.append(line)
 		s.events.clear()
 		s.event_to.clear()
+	var up: String = main.hud.toast_text()
+	if _said != "" and up != _said:
+		if now - _said_ms < READ_MS and up != "":
+			_late.push_front(_said)
+			_late_ms = now
+		_said = ""
+	if _late.size() > LATE_MAX:
+		_late = _late.slice(-LATE_MAX)
+	if _late.is_empty() or not main.sim.events.is_empty() or (up != "" and now - _late_ms < LATE_MS):
+		return
+	_said = _late.pop_front()
+	_said_ms = now
+	_late_ms = now
+	main.hud.toast(_said)
+
+## A line still waits: main asks other_news also when no planet besides home is awake any more.
+func has_late() -> bool:
+	return not _late.is_empty()
 
 # ---------------------------------------------------------------- the planet button
 

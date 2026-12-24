@@ -2253,7 +2253,7 @@ func badge_zoom() -> float:
 	return zoom
 
 func _update_hud() -> void:
-	if space_ui != null and uni.has_away():
+	if space_ui != null and (uni.has_away() or space_ui.view.has_late()):
 		space_ui.view.other_news()
 	if not sim.events.is_empty():
 		if helper != null:
