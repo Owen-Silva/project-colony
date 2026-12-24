@@ -493,10 +493,14 @@ static func _tell(u, cmd: Dictionary) -> void:
 	u.enqueue_net(cmd)
 	u.apply_due()
 
+var hands := {}               # player -> the setting his town on the other planet had when it was last awake
+
 ## The other planet falls asleep as soon as nobody needs it, sleeps for days, and wakes for an order.
 func _nights(to: int) -> void:
 	var u = ms[0]
 	if u.awake(to):
+		for q in PLAYERS:
+			hands[q] = _auto(u, q, to)
 		if int(Rest._row(u, to).stay) > u.tick and rng.randi_range(0, 1) == 0:
 			_edit(func(m): Rest._row(m, to).stay = m.tick)         # as if its minute were over
 		if rng.randi_range(0, 1) == 0 and Rest.why_awake(u, to) == "":
@@ -507,7 +511,8 @@ func _nights(to: int) -> void:
 			_edit(func(m): m.naps[to].since = maxi(0, int(m.naps[to].since) - more))
 		var pid := rng.randi_range(0, PLAYERS - 1)
 		if rng.randi_range(0, 1) == 0 and u.online(pid):
-			_order("town order", RestTest._order(to, rng.randi_range(0, 1) == 0, pid), pid, to)
+			var on: bool = (not hands.get(pid, false)) if rng.randi_range(0, 4) > 0 else rng.randi_range(0, 1) == 0      # mostly the setting the town has not
+			_order("town order", RestTest._order(to, on, pid), pid, to)
 
 # --- The trips -----------------------------------------------------------------------------------------------------------
 
