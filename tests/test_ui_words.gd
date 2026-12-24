@@ -48,7 +48,7 @@ static func _all_text(n: Node) -> String:
 ## tech id -> the name on its card, from the Research window's own list.
 static func _cards() -> Dictionary:
 	var out := {}
-	for d in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:
+	for d in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.SPACE_NODES:
 		out[String(d.id)] = String(d.name)
 	return out
 
@@ -101,18 +101,18 @@ func scene_test_ui_words_army_lists_all_defences(t) -> void:
 		if not open:
 			t.check(words.contains("Research %s first" % cards[tech]) and Contract.locked_text(s, id) == "Research %s first" % cards[tech],
 				"%s says what to research: %s" % [id, words.replace("\n", " | ")])
-	# The research done: the four open, and Place sends that very kind.
-	for n in ["fortification", "naval_yards", "radar_aa"]:
+	# The research done: the five open, and Place sends that very kind.
+	for n in ["fortification", "naval_yards", "radar_aa", "rocketry"]:
 		s.colony.tech.unlock(n)
 	scr._refresh(true)
 	var got := []
 	scr.place.connect(func(k): got.append(k))
-	for id in ["at_gun", "coastal_gun", "aa_gun", "radar_post"]:
+	for id in ["at_gun", "coastal_gun", "aa_gun", "radar_post", "sky_launcher"]:
 		if not scr.root.visible:
 			scr.open(s)
 			_press(scr, "Tab_%s" % ArmyScreen.TABS[ArmyScreen.T_DEFENCES])
 		t.check(_press(scr, "Place_" + id), "%s: Place works once researched" % id)
-	t.check(got == ["at_gun", "coastal_gun", "aa_gun", "radar_post"], "Place sends them: %s" % [got])
+	t.check(got == ["at_gun", "coastal_gun", "aa_gun", "radar_post", "sky_launcher"], "Place sends them: %s" % [got])
 	scr.queue_free()
 
 ## Four more rows make the Defences list scroll: every Place button still ends left of the scroll bar.

@@ -31,6 +31,10 @@ class Guns extends RefCounted:
 	var n := 0
 	func set_army(_army) -> void:                   # the planet lets go of it at the end
 		pass
+	func set_walls(_walls) -> void:
+		pass
+	func set_hostility(_table) -> void:
+		pass
 	func sky_shots(_pid: int, now: int) -> int:
 		return n if now % 300 == 0 else 0
 
@@ -500,10 +504,10 @@ func test_orbit_a_shot_belongs_to_its_fight(t) -> void:
 
 ## Sam's fighters `a` (the weakest: it is shot at first) and `b` attack player 0, who has a platform there. Mia is in the game.
 ## [u, planet, a, b, platform, what the platform takes from `a` in a round]
-static func _pulled(both := true) -> Array:
+static func _pulled(both := true, over := -1) -> Array:
 	var g := Away._war(true)
 	var u = g[0]
-	var to: int = g[1]
+	var to: int = g[1] if over < 0 else over
 	u.home.add_player("Mia", "", 2)
 	for s in u.bodies.values():
 		Away._open(s)
@@ -566,11 +570,11 @@ static func _down(u, r: Dictionary, at: Vector2i) -> void:
 	F._do(u, Commands.space_land(0, int(r.id), at.x, at.y), 1)
 
 ## An order to land, or to fly off in the same moment, takes it out of the attack as every other order does: it is shot at for
-## its 10 seconds, wherever it was sent, unless it has really landed.
+## its 10 seconds, wherever it was sent, unless it has really landed. Over home: an empty ship lands only where he has a town.
 func test_orbit_landing_is_no_way_out(t) -> void:
 	for how in ["taken back at once", "no place there any more", "held up", "held up and taken back", "flown off", "flown off on its way down"]:
 		for both in [true, false]:
-			var g := _pulled(both)
+			var g := _pulled(both, 0)
 			var u = g[0]
 			var a: Dictionary = g[2]
 			var d: int = g[5]
@@ -589,7 +593,7 @@ func test_orbit_landing_is_no_way_out(t) -> void:
 					a.at = [5, 0]
 					Orbit.Flights.fly(u)
 				"flown off", "flown off on its way down":
-					F._do(u, Commands.space_launch(0, -int(a.id), 0), 1)
+					F._do(u, Commands.space_launch(0, -int(a.id), u.target()), 1)
 			t.check(int(a.ph) == (Ships.Ph.ORBIT if how in ["taken back at once", "no place there any more"] else Ships.Ph.WAY) \
 				and a.has("down") == how.begins_with("held up"), "%s: where it is now: %s" % [what, a])
 			_flown(u, Orbit.LEAVE - Orbit.ROUND)
@@ -609,11 +613,11 @@ func test_orbit_landing_in_the_warning(t) -> void:
 	var g := Away._war(true)
 	var u = g[0]
 	_even(u)
-	var a := Away._ship(u, 1, g[1], FIGHTER)
-	Away._ship(u, 0, g[1], PLATFORM)
-	_task(u, 1, [a], ATTACK, 0)
+	var a := Away._ship(u, 1, 0, FIGHTER)
+	Away._ship(u, 0, 0, PLATFORM)
+	t.check(_task(u, 1, [a], ATTACK, 0) == "", "he attacks")
 	_ticks(u, Orbit.WARN - 2 * Orbit.ROUND)
-	_down(u, a, u.good_spots(g[1], 1).back())
+	_down(u, a, u.good_spots(0, 1).back())
 	t.check(int(a.ph) == Ships.Ph.WAY and not a.has("fled") and u.orbit.rows.is_empty(), "nothing is left of it: %s, %s" % [a, u.orbit.rows])
 
 ## Standing by for a moment is no way out of the fire: the attack runs on without a new warning, so the others shoot on as well.
