@@ -165,6 +165,36 @@ func test_farm_levels_fields(t) -> void:
 	t.check(c.building_status(b) != "no fields", "a greenhouse does not ask for fields")
 	t.check(c.placement_error("farm", h.x + 30, h.y, 4) != "no soil for fields here", "nor does its place")
 
+## The bigger lot of L2 takes the farm's nearest fields from it: no crop is left standing there that nobody cuts.
+func test_farm_levels_left(t) -> void:
+	var a := _open(12)
+	var c = a[1]
+	var h: Vector2i = a[2]
+	var b = _put(c, "farm", h.x + 20, h.y)
+	t.check(b != null, "farm placed")
+	if b == null:
+		return
+	var first: Array = b.field.duplicate()
+	for k in first:
+		c.world.set_tile(Defs.key_tile(int(k)).x, Defs.key_tile(int(k)).y, T.RIPE)
+	var z: Vector2i = Levels.size("farm", 2)
+	Levels._grow(c, b, Levels.grow_anchor(c, b, 2), z)
+	var ripe := func(k) -> bool: return c.world.tile(Defs.key_tile(int(k)).x, Defs.key_tile(int(k)).y) == T.RIPE
+	var gone: Array = first.filter(func(k) -> bool: return not b.field.has(k) and not c.world.blocked.has(int(k)))
+	t.check(gone.size() >= 2 and gone.all(ripe), "the lot took %d fields; until the step is done their crops stand" % gone.size())
+	if gone.size() < 2:
+		return
+	c.reserved[int(gone[0])] = c.agents[0].id      # somebody is at work on this one
+	_raise(c, b, 2)
+	print("FARMLV left: %d of %d first fields given up" % [gone.size(), first.size()])
+	t.check(Levels.lv(b) == 2 and b.field.size() == 18, "L2 with its 18 fields (%d)" % b.field.size())
+	t.check(not gone.slice(1).any(ripe), "L2: the fields it gave up are plain ground (%d still ripe)" % gone.slice(1).filter(ripe).size())
+	t.check(ripe.call(gone[0]), "but for the one somebody is at work on")
+	t.check(first.all(func(k) -> bool: return not b.field.has(k) or ripe.call(k)), "the crops on the fields it kept stand")
+	c.reserved.erase(int(gone[0]))
+	_raise(c, b, 3)
+	t.check(not ripe.call(gone[0]), "L3 clears that one too")
+
 ## On open ground the ring at 3 tiles alone holds 24 fields; where water leaves only a strip, a bigger farm reaches further.
 func test_farm_levels_reach(t) -> void:
 	var a := _open(17)

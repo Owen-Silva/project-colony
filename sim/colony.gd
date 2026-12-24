@@ -4027,7 +4027,6 @@ func refield(b: Dictionary, guard := true) -> void:
 	b.field = _pick_field(b, guard)
 	if Levels.lv(b) > 1:
 		b.fl = Levels.lv(b)
-	if Levels.lv(b) >= Levels.FARM_INDOOR:
 		_plough_under(b, was + _left_fields(b))
 
 ## Crops in farm b's old reach that it does not hold: it left its inner fields when its lot grew (L2). Only farms make
@@ -4040,15 +4039,19 @@ func _left_fields(b: Dictionary) -> Array:
 			out.append(Defs.tkey(c.x + off.x, c.y + off.y))
 	return out
 
-## Farm b went indoors: the fields it leaves (`was`) go back to the ground the world was made with there, or to cleared
-## ground (DIRT, as place() leaves it) where that was trees, bushes or rock. The crops on them are lost. Another farm's
-## field stays with it, and a tile with something built, laid or piled on it, or that is no field any more, is left alone.
+## Farm b went up a level: the fields it leaves (`was`: some as its lot grows, all of them indoors) go back to the ground
+## the world was made with there, or to cleared ground (DIRT, as place() leaves it) where that was trees, bushes or rock.
+## The crops on them are lost. Another farm's field stays with it, and a tile with something built, laid or piled on it,
+## or that is no field any more, is left alone.
+## Below FARM_INDOOR so is one somebody is at work on: the next step clears it.
 func _plough_under(b: Dictionary, was: Array) -> void:
 	var taken := _farm_taken(b)
 	var all: Array = [self] + others
 	for k in was:
 		var tk := int(k)
 		var p := Defs.key_tile(tk)
+		if b.field.has(tk) or Levels.lv(b) < Levels.FARM_INDOOR and (reserved.has(tk) or reserved_by_other(tk)):
+			continue
 		if taken.has(tk) or world.blocked.has(tk) or _dk.has(tk) or not world.tile(p.x, p.y) in [T.FARMLAND, T.CROP, T.RIPE]:
 			continue
 		if all.any(func(o) -> bool: return o.roads.has(tk) or o.ground.has_pile(tk)):

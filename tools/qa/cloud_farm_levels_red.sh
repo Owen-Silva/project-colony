@@ -31,6 +31,8 @@ CASES = [
     ("window", H, "\"Grows indoors: no fields, no drought\" if indoor else ", "", F + "words"),
     ("wheat_ring", C, "\t\t_plough_under(b, was + _left_fields(b))", "\t\tpass", F + "fields"),
     ("inner_ring", C, "_plough_under(b, was + _left_fields(b))", "_plough_under(b, was)", F + "fields"),
+    ("left_at_l2", C, "\t\t_plough_under(b, was + _left_fields(b))", "\t\tif Levels.lv(b) >= Levels.FARM_INDOOR:\n\t\t\t_plough_under(b, was + _left_fields(b))", F + "left"),
+    ("eats_its_own", C, "\t\tif b.field.has(tk) or Levels", "\t\tif Levels", F + "left"),
     ("takes_shared", C, "\t\tif taken.has(tk) or world.blocked", "\t\tif world.blocked", F + "fields"),
     ("still_ripens", C, "\t\t\to.regrow.erase(tk) ", "\t\t\tpass ", F + "fields"),
     ("stage_twice", P, "if not out.has(shut):", "if true:", F + "words"),
