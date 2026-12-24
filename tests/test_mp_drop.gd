@@ -140,6 +140,7 @@ func test_mp_drop_line_dead_after_a_join(t) -> void:
 	sam.seen = int(sam.seen) - 18000
 	r.wait(200)
 	t.check(r.logged("Sam timed out") > 0, "31 s: Sam is out, long before 120")
+	t.check(r.logged("silence timer (30 s: its load has just ended)") == 1, "the log says which limit it was")
 	var b: Dictionary = r.row("Bob")
 	var now := Time.get_ticks_msec()
 	t.check(String(b.get("state", "")) == "active" and int(b.get("load_ms", 0)) > 0, "Bob is still loading")
