@@ -235,7 +235,7 @@ class ChainPlayer extends S3.S3Player:
 			if int(c.produced[e[0]]) > 0:
 				mark(e[1])
 		for b in pubs:
-			if Defs.is_town_plant(b.kind):
+			if Defs.SPACE_PLANTS.has(b.kind):
 				mark("%s_%s" % [b.kind, "built" if b.done else "placed"])
 				if b.done:
 					mark("%s_placed" % b.kind)
@@ -651,7 +651,7 @@ class ChainPlayer extends S3.S3Player:
 			return "no place"
 		var cost: Array = Defs.bdef(kind).cost
 		# Only companies make these two, and they start when the town asks: the site is what asks.
-		var asks: bool = Defs.is_town_plant(kind) or kind == Pad.KIND
+		var asks: bool = Defs.SPACE_PLANTS.has(kind) or kind == Pad.KIND
 		for r in Defs.RES_COUNT:
 			if asks and r in [R.GLASS, R.CONCRETE]:
 				continue

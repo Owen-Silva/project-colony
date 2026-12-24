@@ -1026,6 +1026,8 @@ static func _first_trip() -> String:
 	out.append("- What you need: the %s research and a %s (%dx%d, costs %s). The way there: sign the town charter, then research Electronics, Space alloys, Aviation, Rocketry and Space flight. It is a lot of research, so build more Research huts and raise their level. Companies do not build Electronics plants or Alloy foundries: your town does, from the Industry group of the build menu once they are researched. While one of them or a launch pad stands, the town buys the goods it is short of (glass, concrete, steel, parts) from companies by itself, and the treasury pays. A sandbox has it all." % [
 		_tech_name(Pad.TECH), String(pad.name), pad.size.x, pad.size.y, _amounts(cost)])
 	for e in Defs.catalog_town_plants():
+		if not Defs.SPACE_PLANTS.has(String(e.id)):   # the kiln, cement works and glassworks are nothing of the space age
+			continue
 		var ins: Array = []
 		var cr: Dictionary = Defs.bdef(String(e.id)).craft
 		for g in cr.ins:
