@@ -33,6 +33,8 @@ const E_ROW := "Those soldiers are not yours or are gone."
 const E_AWAY := "Your soldiers are too far away. Send them back to where they came down."
 const E_FIGHT := "Your soldiers are fighting. Call them back first."
 const E_SAFE := "That town is still new. Nobody can attack it yet."
+const LEFT := "The ship was full: %d of the goods they took stayed behind."
+const LEAVES := "The ship gets full: %d of the goods they took stay behind."
 
 var rows: Array = []                                # {pid, foe, x, y, men: unit id -> record, goods: [[res, n]] if any}, in landing order
 # record: {cls, t0, grad, kit, who, lo, down}: the first three as in colony.mil.sol, on this planet's ticks; lo = his
@@ -196,14 +198,33 @@ static func up_error(sim, pid: int, row: int, load_ := {}) -> String:
 		return E_AWAY
 	return "" if us.all(func(u: int) -> bool: return _calm(sim.army, u)) else E_FIGHT
 
+## How much of what they robbed is lost when a ship that holds `load_` takes them from where row `row` came down: what the
+## last of a row can't carry aboard goes with the row. 0 when they can't go up. Only looks.
+static func left_behind(sim, pid: int, row: int, load_: Dictionary) -> int:
+	return _lost(sim, _picked(sim, pid, row, load_), load_) if up_error(sim, pid, row, load_) == "" else 0
+
+static func _lost(sim, us: Array, load_: Dictionary) -> int:
+	var room := maxi(0, Manifest.MAX_GOODS - Manifest.goods_in(load_))
+	var out := 0
+	for r: Dictionary in sim.drops.rows:
+		if us.any(func(u: int) -> bool: return r.men.has(u)):
+			var n := Manifest.goods_in(r)
+			var on := mini(n, room)
+			room -= on
+			if r.men.keys().all(func(u: int) -> bool: return us.has(u)):
+				out += n - on
+	return out
+
 ## The soldiers who stand where row `row` came down go up into the ship's load `load_`, as many as have room: exactly
 ## whom pick() names. "" or why not, and then nothing has changed: a man leaves the planet only once he is aboard. The
-## others stay in their rows. The knocked out are carried. What their rows robbed goes along as far as there is room.
+## others stay in their rows. The knocked out are carried. What their rows robbed goes along as far as there is room; he
+## is told how much is lost.
 static func lift(sim, pid: int, row: int, load_: Dictionary) -> String:
 	var why := up_error(sim, pid, row, load_)
 	if why != "":
 		return why
 	var us := _picked(sim, pid, row, load_)
+	var lost := _lost(sim, us, load_)
 	why = Manifest.take_up(load_, _pack(sim, us))
 	if why != "":
 		return why
@@ -218,6 +239,8 @@ static func lift(sim, pid: int, row: int, load_: Dictionary) -> String:
 			if r.goods.is_empty():
 				r.erase("goods")
 	_leave(sim, us)
+	if lost > 0:
+		sim.event(LEFT % lost, pid)
 	return ""
 
 static func _calm(A, u: int) -> bool:

@@ -241,6 +241,28 @@ func scene_test_orbit_view_land_why(t) -> void:
 			t_.check(w[1] == "" or g.o.hint.text == w[1], "it says '%s'" % g.o.hint.text)
 			b.mouse_exited.emit())
 
+## Pick up says what the ship has no room for before he presses.
+func scene_test_orbit_view_lift_says_what_stays(t) -> void:
+	_with(t, "orbit_lift/", func(t_, g):
+		var s = g.u.open_body(g.to)
+		for who in ["Me", "Kai"]:
+			if s.players.size() < 2:
+				s.add_absent(who, "", s.players.size())
+		var no: String = OrbitView.Drops.land(s, 0, 1, [Away._squad(2)], g.u.good_spots(g.to, 0)[0])
+		t_.check(no == "" and s.drops.rows.size() == 1, "setup: two of mine are down: '%s'" % no)
+		if s.drops.rows.is_empty():
+			return
+		s.drops.rows[0]["goods"] = [[0, 50]]
+		for w in [[{}, ""], [{"goods": [[0, 390]]}, OrbitView.Drops.LEAVES % 40]]:
+			g.u.fleet.ship(g.ship)["load"] = w[0]
+			g.o.refresh()
+			var b := _btn(t_, g.o, "OrbitLift")
+			b.mouse_entered.emit()
+			var says: String = g.o.hint.text
+			t_.check(not b.disabled and says.begins_with("Your soldiers on the ground come back aboard"), "Pick up: '%s'" % says)
+			t_.check(says.ends_with(w[1]) and says.contains("stay behind") == (w[1] != ""), "with %s aboard: '%s'" % [w[0], says])
+			b.mouse_exited.emit())
+
 func scene_test_orbit_view_says_why(t) -> void:
 	_with(t, "orbit_why/", func(t_, g):
 		g.o.why_fn = func(_cmd): return NO

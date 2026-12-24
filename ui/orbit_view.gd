@@ -914,7 +914,7 @@ func _plan(n: String) -> Dictionary:
 			return _one(func(id): return Commands.orbit_fire(now, id, PROBE.x, PROBE.y),
 				"%s shoots at one place near your soldiers. You pick the place.", true)
 		"OrbitLift":
-			return _one(func(id): return Commands.orbit_lift(now, id, _drop_row()), "Your soldiers on the ground come back aboard %s.")
+			return _with_lost(_one(func(id): return Commands.orbit_lift(now, id, _drop_row()), "Your soldiers on the ground come back aboard %s."))
 		"OrbitLand":
 			return _one(func(id): return Commands.orbit_task(now, [id], Orbit.Task.STAND), "%s lands on " + planet + ". You pick the place.", false, _no_landing)
 	var to: int = uni.target() if body == HOME else HOME
@@ -929,6 +929,15 @@ func _no_landing(r: Dictionary) -> String:
 	if s == null or Manifest.pad_at(s, me).x >= 0:      # asleep: the ground tells; my own pad takes every ship
 		return ""
 	return Manifest.put_error(s, me, uni.fleet.ship(int(r.id)).get("load", {}), PROBE, Manifest.SURE | Manifest.ROOM)
+
+## The pick-up `p`, with how much of what they robbed the ship has no room for.
+func _with_lost(p: Dictionary) -> Dictionary:
+	var s = uni.bodies.get(body)
+	if p.get("why", "-") == "" and s != null and s.get("drops") != null:
+		var n := Drops.left_behind(s, me, _drop_row(), uni.fleet.ship(int(p.ship.id)).get("load", {}))
+		if n > 0:
+			p.tip += " " + Drops.LEAVES % n
+	return p
 
 ## Which landing of soldiers on this planet is mine.
 func _drop_row() -> int:

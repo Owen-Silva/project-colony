@@ -132,6 +132,9 @@ RULES = [
     ("the ship does not say whom it shoots at", [(ORBIT, "s.tick, SHELL_DMG * 1000, foe)", "s.tick, SHELL_DMG * 1000)", 1)], O, ["orbit_a_shot_belongs_to_its_fight"]),
     ("the network does not compare the launchers", [("net/lockstep.gd", "hash(s.defences.canonical()) if", "0 if", 1)], J, ["joined_the_network_sees_all_of_it"]),
     ("the network does not compare who came down", [("net/lockstep.gd", "hash(s.drops.canonical()) if", "0 if", 1)], J, ["joined_the_network_sees_all_of_it"]),
+    ("goods are lost without a word", [(DROPS, "\tif lost > 0:\n", "\tif false:\n", 1)], T, ["robbed_goods_a_full_ship_leaves"]),
+    ("goods that stay with the others count as lost", [(DROPS, "\t\t\tif r.men.keys().all(func(u: int) -> bool: return us.has(u)):\n", "\t\t\tif true:\n", 1)], T, ["robbed_goods_a_full_ship_leaves"]),
+    ("the button does not say what stays", [("ui/orbit_view.gd", "\t\tif n > 0:\n\t\t\tp.tip +=", "\t\tif false:\n\t\t\tp.tip +=", 1)], "test_orbit_view", ["orbit_view_lift_says_what_stays"]),
     ("any empty pad will do", [(SHIP, "\t\tif went > last:", "\t\tif went > from:", 1)], S, ["ship_view_an_empty_one_goes_up"]),
 ]
 

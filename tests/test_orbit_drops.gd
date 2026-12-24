@@ -748,6 +748,31 @@ func test_saved_in_the_fight(t) -> void:
 
 # --- 5. Robbing, guns, left behind -----------------------------------------------------------------------------------
 
+## What the last of them can't carry aboard is lost, and he is told how much; while some of them stay, it stays with them.
+func test_robbed_goods_a_full_ship_leaves(t) -> void:
+	for q in [["there is room", {}, 0, 0], ["room for ten", {"goods": [[0, 390]]}, 40, 0], ["no room at all", {"goods": [[1, 400]]}, 50, 0],
+			["four stay down", {"goods": [[0, 390]], "squads": [_made(4)]}, 0, 40]]:
+		var w := _guest()
+		var s = w[0]
+		var no := Drops.land(s, 1, 0, [_made(12)], NC._land(s, w[1], 60))
+		t.check(no == "" and s.drops.rows.size() == 1, "%s: they land: '%s'" % [q[0], no])
+		if s.drops.rows.is_empty():
+			return
+		s.drops.rows[0]["goods"] = [[0, 30], [1, 20]]
+		var load_: Dictionary = q[1]
+		var had := Manifest.goods_in(load_)
+		s.events.clear()
+		s.event_to.clear()
+		var h: int = s.state_hash()
+		t.check(Drops.left_behind(s, 1, 0, load_) == q[2] and s.state_hash() == h, "%s: he can know before: %d" % [q[0], Drops.left_behind(s, 1, 0, load_)])
+		t.check(Drops.lift(s, 1, 0, load_) == "", "%s: up they go" % q[0])
+		var down := 0 if s.drops.is_empty() else Manifest.goods_in(s.drops.rows[0])
+		t.check(down == q[3] and Manifest.goods_in(load_) - had == 50 - q[2] - q[3], "%s: %d aboard, %d with those who stay" % [q[0], Manifest.goods_in(load_) - had, down])
+		var told: Array = s.events.filter(func(e): return String(e).contains("stayed behind"))
+		t.check(told == ([Drops.LEFT % q[2]] if q[2] > 0 else []), "%s: he is told %s" % [q[0], told])
+		if not told.is_empty():
+			t.check(int(s.event_to[s.events.find(told[0])]) == 1, "%s: he alone" % q[0])
+
 func test_robbed_goods(t) -> void:
 	var w := _guest()
 	var s = w[0]
