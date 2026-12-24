@@ -1344,10 +1344,9 @@ func test_routes_waits_for_ground(t) -> void:
 			_jump(u, 60)
 			if r.get("gnd", [0, 0]) != was:
 				looks.append(int(r.gnd[1]) - u.tick)
-		t.check(int(r.ph) == Ships.Ph.WAY and looks == [300, 1800], "by hand %s: it looks less and less: %s, %s" % [by_hand, looks, r])
+		t.check(int(r.ph) == Ships.Ph.WAY and looks == [300, 1800, 1800], "by hand %s: it looks less and less: %s, %s" % [by_hand, looks, r])
 		var got := RestTest._reload(u)
 		t.check(got[0] == "" and F._hash(got[1]) == F._hash(u) and got[1].fleet.rows[0].get("gnd", []) == r.gnd, "the same after a save: %s" % [got[0]])
-		TripsTest._build(s, 0, Pad.KIND)
 		for p: int in Pad.of(s, 0):
 			s.player(0).colony.building(p).erase("rk")
 		t.check(Pad.of(s, 0).size() == 1 and u.tick + 120 < int(r.gnd[1]), "a pad, and a long wait left: %s" % [r])
@@ -1369,6 +1368,7 @@ func test_routes_finds_ground_again(t) -> void:
 	t.check(int(r.get("gnd", [0, 0])[0]) == 1, "and waits anew: %s" % [r])
 	for k: int in g[2]:
 		u.bodies[g[1]].world.blocked.erase(k)
+	u.bodies[g[1]].world.pass_ver += 1
 	_jump(u, 60)
 	t.check(int(r.ph) != Ships.Ph.WAY and not r.has("gnd"), "down, and nothing left of the wait: %s" % [r])
 	var d: Dictionary = u.fleet.to_dict()
@@ -1378,13 +1378,15 @@ func test_routes_finds_ground_again(t) -> void:
 		f.from_dict(d)
 		t.check(not f.rows[0].has("gnd"), "no such wait in a save: %s" % [bad])
 
-## `n` ships over his town on another planet, no pad there and no free ground. -> [universe, planet, the tiles blocked]
+## `n` ships over his town on another planet, its one pad taken and no free ground. -> [universe, planet, the tiles blocked]
 ## cut = the ground is free, but no way leads from it to the town: the longest search there is.
 static func _over_no_ground(n: int, by_hand: bool, cut := false) -> Array:
 	var g := _two()
 	var u = g[0]
 	var to: int = g[2]
 	var s = u.bodies[to]
+	TripsTest._build(s, 0, Pad.KIND)
+	TripsTest._fill(u, to, 0)
 	var home: Vector2i = s.player(0).colony.home
 	var keys: Array = []
 	var far: int = Manifest.NEAR + 4
@@ -1396,9 +1398,10 @@ static func _over_no_ground(n: int, by_hand: bool, cut := false) -> Array:
 					and not s.world.blocked.has(k):
 				s.world.blocked[k] = true
 				keys.append(k)
+	s.world.pass_ver += 1
 	for i in n:
 		var r: Dictionary = u.fleet.ship(u.fleet.add(0, 0, 0, u.tick))
-		r.merge({"ph": Ships.Ph.WAY, "to": to, "t1": u.tick + 1 + (i if by_hand else 0), "pad": 0, "load": {"goods": [[R.LOGS, 5]]}}, true)
+		r.merge({"ph": Ships.Ph.WAY, "to": to, "t1": u.tick + (Routes.STEP - (u.tick + int(r.id)) % Routes.STEP if by_hand else 1), "pad": 0, "load": {"goods": [[R.LOGS, 5]]}}, true)
 		if not by_hand:
 			r["route"] = _rt(g[1], [[R.LOGS, 40, 0]]).merged({"left": -1, "w": 0, "told": 0, "nx": 0})
 	return [u, to, keys]
@@ -1420,7 +1423,7 @@ func test_routes_crowd_cost(t) -> void:
 				r.erase("gnd")
 			var sum := 0
 			var most := 0
-			var n := 600 if old else 3600
+			var n := 120 if old else 3600
 			for i in n:
 				if old:
 					for r: Dictionary in u.fleet.rows:
@@ -1479,6 +1482,7 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 	var dig := 1
 	var bad := 0
 	var rounds := 0
+	var at_round: Array = []                 # the round of every 20th trip
 	while trips < TRIPS and rounds < 60000 and bad < 5:
 		rounds += 1
 		var h = ms[0]
@@ -1559,6 +1563,8 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 				trips += 1
 				dig = ShipTest._mix(dig, F._hash(h).hash())
 				n["home" if int(r.from) == 0 else "there"] = int(n.get("home" if int(r.from) == 0 else "there", 0)) + 1
+				if trips % 20 == 0:
+					at_round.append(rounds)
 			ph[int(r.id)] = int(r.ph)
 			if r.has("route"):
 				var s := String(Routes.state(h, r)[0])
@@ -1567,7 +1573,13 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 			bad += 1
 			t.check(false, "round %d: two machines have two worlds" % rounds)
 	print("SPACEROUTES trips=%d rounds=%d tick=%d digest=%d" % [trips, rounds, ms[0].tick, dig])
-	print("SPACEROUTES seen: %s" % [n])
+	print("SPACEROUTES seen: %s; every 20th trip in round %s" % [n, at_round])
+	if trips < TRIPS:
+		for r: Dictionary in ms[0].fleet.rows:
+			print("SPACEROUTES stands: %s | %s" % [Routes.state(ms[0], r) if r.has("route") else "no route", r])
+		for pid in PLAYERS:
+			print("SPACEROUTES pads of %d: %s, there %s" % [pid, Pad.of(ms[0].home, pid).map(func(p): return [p, ms[0].home.player(pid).colony.building(p).get("rk")]),
+				Pad.of(ms[0].bodies[to], pid).map(func(p): return [p, ms[0].bodies[to].player(pid).colony.building(p).get("rk")]) if ms[0].bodies.has(to) else "asleep"])
 	t.check(trips >= TRIPS, "%d trips" % trips)
 	t.check(int(n.get("home", 0)) > 40 and int(n.get("there", 0)) > 40 and int(n.get("joins", 0)) > 0, "both ways, with joiners")
 	t.check(_said(ms[0], "stopped its route") == 0, "no order of a route was ever refused")

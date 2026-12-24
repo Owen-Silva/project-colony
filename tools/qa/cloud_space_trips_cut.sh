@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Why did the number of the 200 trips (tests/test_space_routes.gd, DIGEST) change? The trips as they are, and with the
 # rules in CUTS taken out again: with them out it must be the old number. Linux and Windows (Git Bash), cloud only.
-#   cloud_space_trips_cut.sh <old number> [new number]
+#   cloud_space_trips_cut.sh <old number> [new number] [each]     (each: every rule taken out alone, too, to see which one moves it)
 # Judge by "TRIPS CUT OK|BAD".
 set -u
 OLD=$1 NEW=${2:-[0-9]+}
@@ -32,7 +32,7 @@ CUTS = [
 	# A ship over a town without ground asks again later and later.
 	(RT, "\tvar g: Array = r.get(\"gnd\", [0, 0])\n", "\tif true:\n\t\treturn Manifest.near_town(s, int(r.pid), load_)\n\tvar g: Array = r.get(\"gnd\", [0, 0])\n"),
 ]
-for path, a, b in CUTS:
+for path, a, b in CUTS if sys.argv[2] == "all" else [CUTS[int(sys.argv[2])]]:
 	p = sys.argv[1] + "/" + path
 	s = io.open(p, encoding="utf-8").read()
 	if s.count(a) != 1:
@@ -41,12 +41,20 @@ for path, a, b in CUTS:
 P
 bash tools/godot_import.sh "$G" . > ../w/import.log 2>&1 || { tail -5 ../w/import.log; echo "TRIPS CUT BAD $O (import)"; exit 1; }
 cp -r . ../w/now && cp -r . ../w/cut || exit 1
-$PY ../w/cut.py ../w/cut || { echo "TRIPS CUT BAD $O (not cut)"; exit 1; }
+$PY ../w/cut.py ../w/cut all || { echo "TRIPS CUT BAD $O (not cut)"; exit 1; }
 one() {
 	(cd "$W/$1" && COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_space_routes timeout 1500 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 20000000 > "$W/$1.log")
 	echo "== $O $1: $(grep -a 'SPACEROUTES trips' "$W/$1.log" | tr -d '\r') | $(grep -aE '^[0-9]+ passed' "$W/$1.log" | tail -1 | tr -d '\r') | script errors $(grep -acE 'SCRIPT ERROR|Parse Error' "$W/$1.log")"
 }
 one now & one cut & wait
+if [ "${3:-}" = each ]; then
+	for i in 0 1 2 3 4 5 6; do
+		cp -r . "$W/c$i" && $PY ../w/cut.py "$W/c$i" $i && one c$i &
+		[ $((i % 4)) = 3 ] && wait
+	done
+	wait
+	grep -aE 'SPACEROUTES (trips|seen|stands|pads)' "$W"/*.log | tr -d '\r' | sed 's|^.*/w/||' | cut -c1-1500
+fi
 if grep -aqE "SPACEROUTES trips.*digest=$NEW([^0-9]|$)" "$W/now.log" && grep -aqE "SPACEROUTES trips.*digest=$OLD([^0-9]|$)" "$W/cut.log"; then
 	echo "TRIPS CUT OK $O"
 else

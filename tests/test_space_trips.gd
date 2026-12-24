@@ -360,6 +360,7 @@ func _edit(what: Callable) -> void:
 	_clocks()
 	for m in ms:
 		what.call(m)
+		Rest.gather(m)                  # (not in a tick and not an order, so the diaries have to hear of it here)
 	known = {}
 	_step_done("edit in line %d" % int(get_stack()[1].line) if get_stack().size() > 1 else "edit")
 
