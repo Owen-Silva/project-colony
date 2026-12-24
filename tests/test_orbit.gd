@@ -854,6 +854,10 @@ func test_orbit_bench(t) -> void:
 		hit = hit or u.fleet.rows.any(func(r): return r.has("hp"))
 		for r: Dictionary in u.fleet.rows:
 			r.erase("hp")
+	t0 = Time.get_ticks_usec()
+	for i in 300:
+		Orbit._index(u)
+	print("orbit bench: of a round, looking through the fleet %.1f us" % ((Time.get_ticks_usec() - t0) / 300.0))
 	print("orbit bench: no ship up %.2f us a tick; a round of 48 ships and 6 platforms %.1f us (goal 150)" % [idle, spent / 300.0])
 	t.check(hit and u.fleet.rows.size() == 54, "they all fought, none was lost")
 	t.check(spent / 300.0 < 1500.0, "nowhere near a frame: %.1f us" % (spent / 300.0))

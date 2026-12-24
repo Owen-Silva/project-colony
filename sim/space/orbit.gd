@@ -111,18 +111,17 @@ static func tick(u) -> void:
 		for id: int in fights:                      # the rows are in planet order
 			_shoot(u, id, fights[id], ix)
 
-## The fleet as one round needs it, looked through once: {"ship": id -> row, "over": planet -> groups in orbit, "groups":
-## _group_key -> group, "through": planet -> ships that run past a blockade or left under fire}. A group is the ships of one
-## player over one planet with one task, foe and aim: [player, task, foe, aim, how many of each kind, ships]. Made anew each
-## round and never kept. A row closed in this round leaves its groups as they are: without their row they only stand by.
+## The fleet as one round needs it, looked through once: {"over": planet -> groups in orbit, "groups": _group_key -> group,
+## "through": planet -> ships that run past a blockade or left under fire}. A group is the ships of one player over one planet
+## with one task, foe and aim: [player, task, foe, aim, how many of each kind, ships]. Made anew each round and never kept. A
+## row closed in this round leaves its groups as they are: without their row they only stand by.
 static func _index(u) -> Dictionary:
-	var ship := {}
 	var over := {}
 	var groups := {}
 	var through := {}
+	var now: int = u.tick
 	for s: Dictionary in u.fleet.rows:
 		var ph: int = s.ph
-		ship[int(s.id)] = s
 		if ph == Ships.Ph.ORBIT:
 			var to: int = s.to
 			var pid: int = s.pid
@@ -130,7 +129,7 @@ static func _index(u) -> Dictionary:
 			var task: int = s.get("task", 0)
 			var foe: int = s.get("foe", -1)
 			var aim: int = s.get("aim", 0)
-			var key := _group_key(to, pid, task, foe, aim)
+			var key := (((to * 8 + pid) * 4 + task) * 8 + foe + 1) * 2 + aim      # _group_key, a call less for every ship
 			var g = groups.get(key)
 			if g == null:
 				g = [pid, task, foe, aim, [0, 0, 0], []]
@@ -140,12 +139,12 @@ static func _index(u) -> Dictionary:
 				over[to].append(g)
 			g[4][kind] += 1
 			g[5].append(s)
-		elif ph == Ships.Ph.WAY and int(s.get("exit", 0)) > u.tick:
-			var id := int(s.to if int(s.t1) <= u.tick else s.from)
+		elif ph == Ships.Ph.WAY and int(s.get("exit", 0)) > now:
+			var id := int(s.to if int(s.t1) <= now else s.from)
 			if not through.has(id):
 				through[id] = []
 			through[id].append(s)
-	return {"ship": ship, "over": over, "groups": groups, "through": through}
+	return {"over": over, "groups": groups, "through": through}
 
 ## All of it as one number: players are 0 to 5, a foe may be -1, the aim is 0 or 1.
 static func _group_key(id: int, by: int, task: int, foe: int, aim: int) -> int:
@@ -436,6 +435,7 @@ static func _shoot(u, id: int, fights: Array, ix: Dictionary) -> void:
 				against[g[2]] = []
 			against[g[2]].append_array(g[5])
 	var hurt := {}                                  # ship id -> damage, in 1/FAIR of a point
+	var ship := {}                                  # ship id -> its row, of those that are hit
 	var hits := {}                                  # _pair(who, whom)
 	for g: Array in over:                           # ships of one group shoot at the same one
 		if g[4][Ships.Kind.FIGHTER] == 0 and g[4][Ships.Kind.PLATFORM] == 0:
@@ -457,22 +457,23 @@ static func _shoot(u, id: int, fights: Array, ix: Dictionary) -> void:
 			if g[4][kind] > 0:
 				sum += g[4][kind] * Combat.damage_q(DMG[kind] * 1000, HIT_BP, 100, 0, 1000, Ships.HP_MAX[int(to.kind)] * 1000)
 		hurt[int(to.id)] = sum
+		ship[int(to.id)] = to
 		hits[_pair(pid, int(to.pid))] = true
-	_launchers(u, id, against, hurt, hits)
+	_launchers(u, id, against, hurt, ship, hits)
 	var pairs := hits.keys()
 	pairs.sort()
 	for p: int in pairs:
 		u.home.relations.pvp_hit(p / 8, p % 8, u.tick)
 	var ids := hurt.keys()
 	ids.sort()
-	for ship: int in ids:
-		_take(u, ix.ship[ship], hurt[ship] / FAIR, id, ix)
+	for i: int in ids:
+		_take(u, ship[i], hurt[i] / FAIR, id, ix)
 
 static func _pair(a: int, b: int) -> int:
 	return a * 8 + b
 
 ## Sky launchers on the ground shoot at the ships that attack their owner, at transports first: those carry soldiers.
-static func _launchers(u, id: int, against: Dictionary, hurt: Dictionary, hits: Dictionary) -> void:
+static func _launchers(u, id: int, against: Dictionary, hurt: Dictionary, ship: Dictionary, hits: Dictionary) -> void:
 	var s = u.bodies.get(id)
 	if s == null or s.defences == null or not s.defences.has_method("sky_shots"):
 		return
@@ -485,6 +486,7 @@ static func _launchers(u, id: int, against: Dictionary, hurt: Dictionary, hits: 
 			if to.is_empty():
 				break
 			hurt[int(to.id)] = hurt.get(int(to.id), 0) + SKY_DMG * FAIR
+			ship[int(to.id)] = to
 			hits[_pair(pid, int(to.pid))] = true
 			if hurt[int(to.id)] >= health(to) * FAIR:
 				left.erase(to)
@@ -492,18 +494,15 @@ static func _launchers(u, id: int, against: Dictionary, hurt: Dictionary, hits: 
 ## The one to shoot at: the wanted kind first, then the weakest, then the oldest. {} = nobody.
 static func _pick(list: Array, aim: int) -> Dictionary:
 	var best := {}
-	var other := true                               # is the best so far of the kind that is not wanted, its health and id
-	var hp := 0
-	var ship := 0
-	for s: Dictionary in list:
+	var low := 1 << 62
+	for s: Dictionary in list:                      # all three as one number: kind, health (below 2^20), id (below 2^40)
 		var kind: int = s.kind
-		var o: bool = (DMG[kind] > 0) == (aim == 1)
-		var h: int = s.get("hp", Ships.HP_MAX[kind])
-		if best.is_empty() or (h < hp or (h == hp and int(s.id) < ship) if o == other else other):
+		var at: int = (int(s.get("hp", Ships.HP_MAX[kind])) << 40) + int(s.id)
+		if (DMG[kind] > 0) == (aim == 1):
+			at += 1 << 60
+		if at < low:
+			low = at
 			best = s
-			other = o
-			hp = h
-			ship = int(s.id)
 	return best
 
 static func health(s: Dictionary) -> int:
@@ -525,7 +524,6 @@ static func _take(u, s: Dictionary, n: int, id: int, ix := {}) -> void:
 	for f: Dictionary in fall:
 		u.orbit.falls.erase(f)
 	if not ix.is_empty():
-		ix.ship.erase(ship)
 		for g: Array in ix.over.get(id, []):
 			if g[5].has(s):
 				g[5].erase(s)
