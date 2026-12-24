@@ -43,7 +43,8 @@ OLD = [
     ("33", "rock across a river doesn't count", C, " and _out_stone(p, ex) >= OUT_STONE:", ":", T, "test_rock_split_by_a_river_is_not_told"),
     ("34", "the rest of a refused place's block", C, "\t\tif i > 255 or l.size() == 4 + OUT_GROUNDS:", "\t\tif true:", T, "test_a_refused_place_leaves_the_rest_of_its_block"),
     ("35", "not the same ground again", C, "\t\tif vain:\n", "\t\tif false:\n", T, "test_a_refused_place_leaves_the_rest_of_its_block"),
-    ("36", "the place is told", C, "\t\t\t\trock[\"ox\"] = p.x\n", "\t\t\t\trock[\"ox\"] = home.x\n", T, "test_way_out_names_the_rock_already_seen"),
+    ("36", "the place is told", C, "\t\t\t\trock[\"ox\"] = p.x\n", "\t\t\t\trock[\"ox\"] = 0\n", T, "test_way_out_names_the_rock_already_seen"),
+    ("37", "one town a tick", C, "\t\tif port_host.look_tick == tick:\n", "\t\tif false:\n", T, "test_two_towns_look_in_turns"),
 ]
 
 

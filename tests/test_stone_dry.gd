@@ -329,7 +329,9 @@ func test_way_out_names_the_rock_already_seen(t) -> void:
 	var d := _dry_town(t, 0)
 	var p := _far(t, d.s, true)
 	_steps(d.s, HOUR + LOOK)
-	t.check(Defs.tile_dist(Vector2i(int(d.c.rock.get("ox", 0)), int(d.c.rock.get("oy", 0))), p) <= 24, "the place is at that rock: %s, %s" % [d.c.rock, p])
+	var o := Vector2i(int(d.c.rock.get("ox", 0)), int(d.c.rock.get("oy", 0)))
+	t.check(d.c._out_stone(o, d.c._explore()) >= d.c.OUT_STONE, "a quarry's worth of seen rock is worked from the place told: %s, painted %s" % [d.c.rock, p])
+	t.check(TO.Outp.site_reach_error(d.c, "outpost", o.x, o.y, Vector2i(2, 2)) == "", "and one gets there: %s" % o)
 	t.check(_count(d.s, "Build an outpost at %s and a quarry there. Research Logistics first." % _where(d.c)) == 1, "%s" % _said(d.s))
 	t.check(_count(d.s, "xplore to find") == 0, "never 'explore' when rock is seen: %s" % _said(d.s))
 
@@ -729,6 +731,46 @@ func test_saved_in_the_middle_of_a_look(t) -> void:
 		t.check(_count(s, "run out of rock") == 1 and _count(s2, "run out of rock") == 1, "%d: said in both: %s | %s" % [left, _said(s), _said(s2)])
 		t.check(not s.colony.rock.has("look") and not s.colony.rock.has("say"), "%d: the look is over: %s" % [left, s.colony.rock])
 		t.check(s2.state_hash() == s.state_hash(), "%d: and the same hash" % left)
+
+## Two towns that look on the same ticks: one of them a tick does the dear part, the other waits, and both get their
+## answer. A game saved while one waits goes on the same.
+func test_two_towns_look_in_turns(t) -> void:
+	var s = _dry_town(t, 0).s
+	var h: Vector2i = s.colony.home
+	t.check(s.add_player("Sam", "Free Folk", 1, s.find_landing(posmod(h.x + 400, Defs.WORLD_W), h.y)) != null, "a second town")
+	while s.tick % 30 != 0:
+		s.step()
+	var towns: Array = s.players.map(func(p): return p.colony)
+	for c in towns:
+		c.rock = {"low": 1, "look": [c.LOOK_PLACE, 0, 0, 0]}
+	var place: Vector2i = towns[1].quarry_place(towns[1].home, Defs.COLONY_RADIUS)
+	var s2 = null
+	var both := 0                                   # ticks on which more than one town did the dear part
+	var waited := 0
+	for i in 8000:
+		var was: Array = []
+		for c in towns:
+			var l: Array = c.rock.get("look", [])
+			was.append("" if l.is_empty() or (int(l[0]) == c.LOOK_OUT and int(l[3]) > 1) else str(l))
+		if not towns[0].rock.has("look") and not towns[1].rock.has("look"):
+			break
+		s.step()
+		if s2 != null:
+			s2.step()
+		var went := 0
+		for j in 2:
+			went += int(was[j] != "" and was[j] != str(towns[j].rock.get("look", [])))
+		both += int(went > 1)
+		waited += int(went == 1 and was[0] != "" and was[1] != "")
+		if waited == 10 and s2 == null:
+			s2 = Sim.new()
+			s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+			t.check(s2.state_hash() == s.state_hash(), "the same hash after loading")
+	t.check(both == 0, "one town a tick: %d ticks with two" % both)
+	t.check(waited >= 10, "they did look at the same time: %d ticks" % waited)
+	t.check(towns[0].rock.has("none") and not towns[0].rock.has("look"), "the dry town's answer: %s" % [towns[0].rock])
+	t.check(not towns[1].rock.has("look") and towns[1].rock.has("none") == (place.x < 0), "the other town's answer, %s: %s" % [place, towns[1].rock])
+	t.check(s2 != null and s2.state_hash() == s.state_hash(), "loaded while one waited: the same hash at the end")
 
 # --- What it costs ---
 

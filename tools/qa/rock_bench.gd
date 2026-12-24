@@ -78,6 +78,7 @@ func _row(s, state: String) -> void:
 		c._tick_rock()
 		var dt := Time.get_ticks_usec() - t0
 		while c.rock.has("look"):
+			c.port_host.look_tick = -1             # (by hand: the clock stands still)
 			var t2 := Time.get_ticks_usec()
 			c._tick_look()
 			look_top = maxi(look_top, Time.get_ticks_usec() - t2)
@@ -111,6 +112,7 @@ func _out(s, state: String) -> void:
 		var top := 0
 		var top_at := 0
 		while c.rock.has("look"):
+			s.look_tick = -1
 			var t0 := Time.get_ticks_usec()
 			c._tick_look()
 			var dt := Time.get_ticks_usec() - t0
@@ -183,8 +185,9 @@ func _six() -> void:
 			var top := 0
 			var over := 0
 			var going := true
-			while going:
+			while going and n < 20000:
 				going = false
+				s.look_tick = -1             # a new tick
 				var t0 := Time.get_ticks_usec()
 				for c in towns:
 					if c.rock.has("look"):
@@ -198,18 +201,18 @@ func _six() -> void:
 				over += int(dt > 6000)
 				n += 1
 			print("RB six %s %s ticks=%d max_ms=%.2f over_6ms=%d" % [turn, what, n, top / 1000.0, over])
-	var most := 0
+	var most := 0                              # the dearest step one town can ask for: a block with six full checks
 	var past := 0
 	for bi in 64:
-		var t0 := Time.get_ticks_usec()
 		for c in towns:
+			var t0 := Time.get_ticks_usec()
 			c._place_step(c.home, Defs.COLONY_RADIUS, null, bi << 8)
 			for j in 6:
 				c.placement_error("quarry", posmod(c.home.x - 64 + bi % 8 * 16 + 2 * j, Defs.WORLD_W), c.home.y - 64 + bi / 8 * 16 + 2 * j)
-		var dt := Time.get_ticks_usec() - t0
-		most = maxi(most, dt)
-		past += int(dt > 6000)
-	print("RB six bound max_ms=%.2f over_6ms=%d of 64" % [most / 1000.0, past])
+			var dt := Time.get_ticks_usec() - t0
+			most = maxi(most, dt)
+			past += int(dt > 6000)
+	print("RB six bound one_town max_ms=%.2f over_6ms=%d of %d" % [most / 1000.0, past, 64 * towns.size()])
 
 func _initialize() -> void:
 	Sim.citizens_new_worlds = true

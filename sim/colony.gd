@@ -3259,8 +3259,14 @@ const OUT_GROUNDS := 3       # places refused in one block before the look goes 
 
 ## One tick of the look that is under way. rock.look = [LOOK_*, outpost id (0 = home), where it goes on, stone so far];
 ## rock.say = [quarry id, 1 = its outpost has no place] for each empty quarry whose line waits for the answer.
+## One town a tick, in the players' order: the others' looks wait where they are. Only making the way ready (LOOK_OUT's
+## countdown, a chunk a tick) goes on beside it.
 func _tick_look() -> void:
 	var l: Array = rock.look
+	if port_host != null and (int(l[0]) != LOOK_OUT or int(l[3]) <= 1):
+		if port_host.look_tick == tick:
+			return
+		port_host.look_tick = tick
 	var o = building(int(l[1])) if int(l[1]) > 0 else null
 	if int(l[0]) == LOOK_COUNT:
 		var part := _count_step(home, Defs.COLONY_RADIUS, null, int(l[2]))

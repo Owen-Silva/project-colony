@@ -198,6 +198,7 @@ var view_rev := 0                         # mapfog: +1 per applied command; view
 # (Compat: the acting player's hero.pack; _flush_hero stores this Dictionary object there.)
 var pack := {}
 
+var look_tick := -1       # stone-dry: the tick a town's look for rock did its dear step on (Colony._tick_look); not saved or hashed
 var _queue: Array = []   # pending command dictionaries, in arrival order
 var net_out = null        # lane lockstep: a Callable while a multiplayer world runs (net/lockstep.gd); not saved or hashed
 static var prof_on := false   # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step): [commands,
