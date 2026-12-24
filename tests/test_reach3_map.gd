@@ -137,9 +137,10 @@ func scene_test_a15_hint_lies_on_no_card(t) -> void:
 			m.squad_chips.selected = PackedInt32Array(MC._mine(rig))
 			for i in 3:
 				_frames(rig)
-				if m.goal_cards != null:
-					m.goal_cards.refresh()
-					m.goal_cards._place()
+				var goals = m.get_node_or_null(^"GoalCards")
+				if goals != null:
+					goals.refresh()
+					goals._place()
 			var ov = m.army_overlay
 			var over := _cards(m)
 			over["goods bar"] = m.hud_colony.top_rect()
