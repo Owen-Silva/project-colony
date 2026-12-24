@@ -1,10 +1,11 @@
 extends RefCounted
 ## planet-shore: a planet rolls the colours of its water and of its ground apart from each other, so some lakes came
 ## out in the colour of their own shore (a red clay lake in red clay). A biome row in another palette than home's
-## (biome_bake.gd SlotJob.run, pal != 0) has its water moved just far enough off the shore and the open ground: darker
-## where there is room (a lake is a hollow), else lighter, a little toward teal when the hue is the ground's too, and
-## its foam stays the lightest line on the shore. Decided once at bake time, in the colours themselves: nothing per
-## frame, no draw call. A pair that already stands apart keeps the recipe's own pixels.
+## (biome_bake.gd SlotJob.run, pal != 0) has its water moved just far enough off the shore and the open ground, for the
+## eye by day and for the eye by night: darker where there is room (a lake is a hollow), else lighter (a dark lake in a
+## dark land is a black pit at night), toward teal when the hue is the ground's too, and its foam stays the lightest
+## line. Decided once at bake time, in the colours themselves: nothing per frame, no draw call. A pair that already
+## stands apart keeps the recipe's own pixels.
 ## Pure functions of their arguments (the row bakes call them on worker threads).
 
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
@@ -12,13 +13,21 @@ const Kind = Biomes.Kind
 
 const GAP_L := 0.14            # OKLab lightness the water keeps from the land beside it: also what a colour-blind eye gets
 const GAP := 0.15              # OKLab distance (lightness and hue together)
-const FOAM_GAP := 0.10         # the foam line's lightness over the shore, on a moved water
-const DARKEST := 0.22          # the water's mean lightness stays in here
+const NIGHT_L := 0.035         # the same two on the night screen, where every step is about a quarter of the day's
+const NIGHT_GAP := 0.045
+const FOAM_GAP := 0.10         # the foam line's lightness over the shore and over the shallows, on a moved water
+const DARKEST := 0.30          # the water's mean lightness stays in here: no black pit, no white sheet
 const LIGHTEST := 0.88
-const LIGHT_COST := 1.6        # a lake sinks before it glows
 const TEAL := Vector2(-0.045, -0.050)   # OKLab a, b the hue is pulled toward
-const COOL := [0.0, 0.2, 0.4]           # how far, smallest first
-const COOL_COST := 0.15
+const COOL := [0.0, 0.85]      # how far: not at all, or nearly all the way
+# What a move costs, per step of lightness (1 = sinking). The cheapest one that stands off the land wins.
+const LIGHT_COST := 1.3        # a lake sinks before it glows
+const WARM_LIGHT_COST := 2.8   # a light lake in a warm hue (b over WARM) is sand
+const WARM := 0.02
+const COOL_COST := 0.12        # the recipe's own hue is kept where it can be ...
+const HUE_COST := 0.3          # ... and is not where it is the land's (less than HUE from it)
+const HUE := 0.09
+const NO_NIGHT := 10.0         # a move that only stands off by day: taken when there is no other
 
 ## OKLab (x = lightness 0..1, y = green..red, z = blue..yellow) of a screen colour.
 static func lab(c: Color) -> Vector3:
@@ -39,8 +48,16 @@ static func from_lab(v: Vector3, alpha := 1.0) -> Color:
 		clampf(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * n, 0.0, 1.0)).linear_to_srgb()
 	return Color(c.r, c.g, c.b, alpha)
 
-static func stands_off(w: Vector3, land: Vector3) -> bool:
-	return absf(w.x - land.x) >= GAP_L and w.distance_to(land) >= GAP
+## A ground colour as the night screen shows it (grade.gdshader at full darkness, plain sky and sun), in OKLab.
+static func night(c: Color) -> Vector3:
+	var r := (c.r + 0.042 * c.r * (1.0 - c.r) + 0.015) * 0.3337
+	var g := (c.g + 0.042 * c.g * (1.0 - c.g) + 0.002) * 0.4059
+	var b := (c.b + 0.042 * c.b * (1.0 - c.b) + 0.015) * 0.6945
+	var l := r * 0.299 + g * 0.587 + b * 0.114
+	return lab(Color(0.468 * r + 0.118 * l, 0.492 * g + 0.142 * l, 0.594 * b + 0.244 * l))
+
+static func stands_off(w: Vector3, land: Vector3, light := GAP_L, gap := GAP) -> bool:
+	return absf(w.x - land.x) >= light and w.distance_to(land) >= gap
 
 ## The move that takes a water of mean colour `water` off its shore and its open ground (moved() applies it):
 ## x = lightness, a part of the way to black (< 0) or to white (> 0); y, z = OKLab a, b added. ZERO = it already
@@ -49,25 +66,41 @@ static func shift(water: Color, shore: Color, open: Color) -> Vector3:
 	var w := lab(water)
 	var s := lab(shore)
 	var o := lab(open)
-	if stands_off(w, s) and stands_off(w, o):
+	var ns := night(shore)
+	var no := night(open)
+	if stands_off(w, s) and stands_off(w, o) and _night_off(water, ns, no):
 		return Vector3.ZERO
 	var best := Vector3.ZERO
 	var cost := INF
 	for cool: float in COOL:
 		var ab := Vector2(w.y, w.z).lerp(TEAL, cool)
+		var near := minf(ab.distance_to(Vector2(s.y, s.z)), ab.distance_to(Vector2(o.y, o.z)))
+		var base := cool * COOL_COST + HUE_COST * maxf(0.0, 1.0 - near / HUE)
 		for up in 2:
+			var step := (WARM_LIGHT_COST if ab.y > WARM else LIGHT_COST) if up == 1 else 1.0
 			for i in 60:
 				var d := i * 0.01
 				var to := Vector3(w.x + d if up == 1 else w.x - d, ab.x, ab.y)
-				if to.x < DARKEST or to.x > LIGHTEST:
+				if (to.x > LIGHTEST if up == 1 else to.x < DARKEST) or base + d * step >= cost:
 					break
-				if stands_off(to, s) and stands_off(to, o):
-					var c := d * (LIGHT_COST if up == 1 else 1.0) + cool * COOL_COST
-					if c < cost:
-						cost = c
-						best = Vector3(d / (1.0 - w.x) if up == 1 else -d / w.x, ab.x - w.y, ab.y - w.z)
+				if not (stands_off(to, s) and stands_off(to, o)):
+					continue
+				var c := from_lab(to)              # as the screen can show it
+				to = lab(c)
+				if not (stands_off(to, s) and stands_off(to, o)):
+					continue
+				var dark := _night_off(c, ns, no)
+				var k := base + d * step + (0.0 if dark else NO_NIGHT)
+				if k < cost:
+					cost = k
+					best = Vector3(d / (1.0 - w.x) if up == 1 else -d / w.x, ab.x - w.y, ab.y - w.z)
+				if dark:
 					break
 	return best
+
+static func _night_off(c: Color, shore: Vector3, open: Vector3) -> bool:
+	var n := night(c)
+	return stands_off(n, shore, NIGHT_L, NIGHT_GAP) and stands_off(n, open, NIGHT_L, NIGHT_GAP)
 
 ## Colour c of a moved water (`by` = shift()): the ramp keeps its steps in proportion.
 static func moved(c: Color, by: Vector3) -> Color:
@@ -77,12 +110,13 @@ static func moved(c: Color, by: Vector3) -> Color:
 	v.x = v.x * (1.0 + by.x) if by.x < 0.0 else v.x + (1.0 - v.x) * by.x
 	return from_lab(Vector3(v.x, v.y + by.y, v.z + by.z), c.a)
 
-## The foam of a moved water: never darker than it was, and FOAM_GAP lighter than the shore it breaks on.
-static func foam(c: Color, by: Vector3, shore: Color) -> Color:
+## The foam of a moved water: never darker than it was, and FOAM_GAP lighter than the shore it breaks on and than the
+## (moved) shallows it floats on.
+static func foam(c: Color, by: Vector3, shore: Color, shallow: Color) -> Color:
 	if by == Vector3.ZERO:
 		return c
 	var v := lab(c)
-	return from_lab(Vector3(clampf(maxf(v.x, lab(shore).x + FOAM_GAP), 0.0, 0.97), v.y, v.z), c.a)
+	return from_lab(Vector3(clampf(maxf(v.x, maxf(lab(shore).x, lab(shallow).x) + FOAM_GAP), 0.0, 0.97), v.y, v.z), c.a)
 
 ## One biome row's bake: `part` = its ArtSet, `grounds` / `extras` = its own ground rows and water looks (changed in
 ## place). Returns the move (ZERO = nothing changed).
@@ -105,7 +139,7 @@ static func apply(part, grounds: Dictionary, extras: Dictionary) -> Vector3:
 	if extras.has("shallow"):
 		extras["shallow"] = moved(extras["shallow"], by)
 	if extras.has("foam"):
-		extras["foam"] = foam(extras["foam"], by, shore)
+		extras["foam"] = foam(extras["foam"], by, shore, extras.get("shallow", shore))
 	return by
 
 static func _layer(part, grounds: Dictionary, kind: int) -> int:

@@ -15,8 +15,10 @@ const PlanetWater = preload("res://game/art/planet_water.gd")
 const T = Defs.Terrain
 
 ## The least water must stand off its shore and its open ground, as [OKLab lightness apart, OKLab distance].
-const DAY := Vector2(0.10, 0.12)
-const NIGHT := Vector2(0.05, 0.06)
+## Set by eye on the sheets of tools/planet_shore_sheet.gd: under these a lake is lost in its land. The night screen is
+## about a quarter of the day's contrast (home's own lake: 0.02 to 0.12 there), so its numbers are smaller.
+const DAY := Vector2(0.09, 0.12)
+const NIGHT := Vector2(0.025, 0.038)
 
 func _pairs(what: String, seen: Dictionary, water: Color, land: Dictionary) -> void:
 	for l: String in land:
@@ -94,6 +96,7 @@ func test_planet_shore_the_move(t) -> void:
 	var grass := Color("#7f8a4a")
 	t.check(PlanetWater.shift(Color("#1c2e35"), sand, grass) == Vector3.ZERO, "a dark lake in a light land stays as it is")
 	var bad := []
+	var off := []
 	for r in range(1, 10, 2):
 		for g in range(1, 10, 2):
 			for b in range(1, 10, 2):
@@ -101,9 +104,13 @@ func test_planet_shore_the_move(t) -> void:
 				var by := PlanetWater.shift(c, sand, grass)
 				var w := PlanetWater.lab(PlanetWater.moved(c, by))
 				for land in [sand, grass]:
-					if absf(w.x - PlanetWater.lab(land).x) < PlanetWater.GAP_L - 0.02:
-						bad.append("%s %s" % [c.to_html(false), w])
+					var dark := Look.apart(PlanetWater.moved(c, by), land, Look.MIDNIGHT)
+					if absf(w.x - PlanetWater.lab(land).x) < PlanetWater.GAP_L - 0.02 or dark.x < NIGHT.x or dark.y < NIGHT.y:
+						bad.append("%s %s, at night %s" % [c.to_html(false), w, dark])
+				if PlanetWater.night(c).distance_to(Look.lab(Look.on_screen(c, Look.MIDNIGHT))) > 0.03:
+					off.append(c.to_html(false))
 	t.check(bad.is_empty(), "every water ends up off its land (%d do not, e.g. %s)" % [bad.size(), "" if bad.is_empty() else bad[0]])
+	t.check(off.is_empty(), "the rule's night is the screen's night (grade.gdshader; not for %d colours: %s)" % [off.size(), ", ".join(off.slice(0, 5))])
 	var by := PlanetWater.shift(sand, sand, grass)
 	var ramp := ["#382a2e", "#553a3a", "#744f45", "#946b56"]
 	var last := -1.0
@@ -111,7 +118,9 @@ func test_planet_shore_the_move(t) -> void:
 		var l := PlanetWater.lab(PlanetWater.moved(Color(h), by)).x
 		t.check(l > last, "the ramp keeps its order at %s" % h)
 		last = l
-	t.check(PlanetWater.lab(PlanetWater.foam(sand, by, sand)).x > PlanetWater.lab(sand).x + 0.08, "the foam is lighter than the shore")
+	var shallow := PlanetWater.moved(Color("#946b56"), by)
+	var foam := PlanetWater.lab(PlanetWater.foam(sand, by, sand, shallow)).x
+	t.check(foam > PlanetWater.lab(sand).x + 0.08 and foam > PlanetWater.lab(shallow).x + 0.08, "the foam is lighter than the shore and the shallows")
 	t.check(PlanetWater.moved(sand, Vector3.ZERO) == sand, "no move: the very same colour")
 	var im := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
 	im.fill(sand)
