@@ -841,10 +841,9 @@ func _debt_paid(hid: int, r: int, n: int) -> int:
 	if meal > 0:
 		var over: int = _meals_held(hid) + n * meal - _eat_half(hid) * DC.MEALS_PER_DAY / 2
 		free = clampi(over, 0, n * meal) / meal
-	if hh.plan_site[hid] > 0:
-		for e in site_lacks(hh.plan_site[hid]):
-			if int(e[0]) == r:
-				free = mini(free, n - int(e[1]))
+	var miss: int = _sites_need(hid, r) - held(hid, r)
+	if miss > 0:
+		free = mini(free, n - miss)
 	var vp: int = int(DC.BASE_VP[r])
 	var x: int = mini(free, (hh.debt[hid] + vp - 1) / vp)
 	if x <= 0:
@@ -854,6 +853,23 @@ func _debt_paid(hid: int, r: int, n: int) -> int:
 		gov.food_in[0] += x
 	_debt_less(hid, x * vp)
 	return x
+
+## Lane estate-fix: units of r that every unfinished site of household hid still needs brought from storage: its plan's,
+## and one it inherited while it was building something else.
+func _sites_need(hid: int, r: int) -> int:
+	var n := 0
+	var sites: PackedInt32Array = owned(hid)
+	if hh.plan_site[hid] > 0 and not sites.has(hh.plan_site[hid]):
+		sites = sites.duplicate()
+		sites.append(hh.plan_site[hid])
+	for bid in sites:
+		var b: Dictionary = host.cit_building(bid)
+		if b.is_empty() or bool(b.get("done", false)):
+			continue
+		var nr: Array = b.get("need_res", [])
+		if r < nr.size() and int(nr[r]) > 0:
+			n += maxi(0, int(nr[r]) - int(host.cit_incoming(bid, r)))
+	return n
 
 ## Lane store-fix: n units of r out of household hid's cancelled site found no room in storage. They pay what it owes the
 ## town store, at the same price as a load brought home, before the rest is lost.
@@ -1179,7 +1195,6 @@ func _single_adult(hid: int) -> bool:
 ## A household ends: its goods and buildings pass to `heir` (-1 = find one: the household sharing its home), else
 ## to the public. quiet: no line in the town's log (weddings.gd says one a day for all of them).
 func _dissolve(hid: int, heir: int, quiet: bool = false) -> void:
-	var wed := heir > 0
 	if hh.debt[hid] > 0:           # lane store-sells: a wedding takes the debt along; else the goods pay it
 		if heir > 0:
 			hh.debt[heir] += hh.debt[hid]
@@ -1216,7 +1231,9 @@ func _dissolve(hid: int, heir: int, quiet: bool = false) -> void:
 			hh.home[heir] = bid
 			for aid in hh.members[heir]:
 				host.cit_set_home(aid, bid)
-	if hh.housing != null and not wed:      # lane estate-fix: before the number is free (a wedding: on_wedding)
+	if heir > 0:                   # lane estate-fix: and the site it was building
+		_plan_over(hid, heir)
+	if hh.housing != null and not quiet:    # before the number is free (weddings.gd: on_wedding does it)
 		hh.housing.on_family_end(hid)
 	if hh.stores != null:
 		hh.stores.on_family_end(self, hid)
@@ -1233,6 +1250,30 @@ func _dissolve(hid: int, heir: int, quiet: bool = false) -> void:
 		return
 	log_line("Family %d is no more; what they had goes to %s" % [crest,
 		("Family %d" % hh.crest[heir]) if heir > 0 else "the public"])
+
+## Lane estate-fix: household hid ends with an unfinished site, which is heir's now. An heir without a plan of its own
+## goes on with it. A home for an heir that has one: a house to sell or let when it was meant so or has no more beds than
+## the heir's home, else the family moves in when it is done.
+func _plan_over(hid: int, heir: int) -> void:
+	var site: int = hh.plan_site[hid]
+	if site <= 0 or hh.plan_state[heir] != DC.Plan.NONE or hh.plan_site[heir] != 0:
+		return
+	var b: Dictionary = host.cit_building(site)
+	if b.is_empty() or bool(b.get("done", false)) or int(b.get("own", 0)) != heir:
+		return
+	var kind: String = hh.plan_kind[hid]
+	var home: int = hh.home[heir]
+	if DC.is_home(kind) and home > 0:
+		var better: bool = int(Defs.bdef(kind).get("beds", 0)) > int(host.cit_home_beds(home))
+		if jobs_on:
+			if not hh.hs().plan_over(hid, heir, home, better):
+				return
+		elif not better:
+			return
+	hh.plan_kind[heir] = kind
+	hh.plan_state[heir] = hh.plan_state[hid]
+	hh.plan_site[heir] = site
+	hh.plan_reason[heir] = hh.plan_reason[hid]
 
 func _set_owner(bid: int, owner: int) -> void:
 	host.cit_set_owner(bid, owner)

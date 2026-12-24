@@ -15,6 +15,9 @@ OLD = [
     ("2c", "a dead family's home plan", U, "\tvar j := _pfind(hid)\n\tif j >= 0:\n\t\t_premove(j)\n", "", T, "test_newcomers_do_not_get_a_dead_tenants_house"),
     ("2d", "a dead family's storage", C, "\t\thh.stores.on_family_end(self, hid)\n", "\t\tpass\n", T, "test_newcomers_do_not_get_a_dead_familys_storage"),
     ("3", "a dead carrier's load", K, "\t_release(a)\n\t_load_left(a)\n", "\t_release(a)\n", T, "test_a_dead_carriers_load_is_not_lost"),
+    ("4a", "an heir takes the plan over", C, "\t\t_plan_over(hid, heir)\n", "\t\tpass\n", T, "test_an_heir_goes_on_with_the_building_plan"),
+    ("4b", "a home that is no better is built to sell", U, "(j >= 0 and p_spec[j] == 1) or not better", "j >= 0 and p_spec[j] == 1", T, "test_an_heir_with_a_home_goes_on_with_a_home"),
+    ("4c", "an inherited site's goods", C, "\tfor bid in sites:\n", "\tfor bid in PackedInt32Array([hh.plan_site[hid]]):\n", T, "test_an_inherited_sites_goods_do_not_pay_the_debt"),
 ]
 
 

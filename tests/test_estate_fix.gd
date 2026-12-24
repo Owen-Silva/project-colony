@@ -161,3 +161,72 @@ func test_a_dead_carriers_load_is_not_lost(t) -> void:
 		t.check(int(c.ground.units) == lying + 4 - back, "full %s: %d lie on the ground (%d, was %d)" % [full, 4 - back, int(c.ground.units), lying])
 		t.check(int(b.incoming[LOGS]) == inc, "full %s: nothing is on its way any more (%d)" % [full, int(b.incoming[LOGS])])
 		_ledger(t, cit, "full %s" % full)
+
+# === 4: an heir and an unfinished building =======================================================================
+
+func test_an_heir_goes_on_with_the_building_plan(t) -> void:
+	for busy in [false, true]:
+		var w: Array = ss._town(400)
+		var host = w[0]
+		var cit = w[1]
+		var ids: PackedInt32Array = cit.household_ids().duplicate()
+		var heir: int = ids[0]
+		var gone: int = ids[1]
+		var site: int = ss._site(host, cit, gone, "woodcutter")
+		cit._index(site)
+		var own := 0
+		if busy:
+			own = ss._site(host, cit, heir, "forager")
+			cit._index(own)
+		cit._dissolve(gone, heir, true)
+		t.check(int(host.cit_building(site).own) == heir, "busy %s: the site is the heir's" % busy)
+		if busy:
+			t.check(cit.hh.plan_site[heir] == own and cit.hh.plan_kind[heir] == "forager", "an heir that builds keeps its own plan")
+		else:
+			t.check(cit.hh.plan_site[heir] == site and cit.hh.plan_kind[heir] == "woodcutter" and cit.hh.plan_state[heir] == DC.Plan.SUPPLYING,
+				"the heir goes on with it (site %d of %d, state %d)" % [cit.hh.plan_site[heir], site, cit.hh.plan_state[heir]])
+
+func test_an_heir_with_a_home_goes_on_with_a_home(t) -> void:
+	for kind in ["shelter", "house"]:
+		var w: Array = ss._town(400)
+		var host = w[0]
+		var cit = w[1]
+		var ids: PackedInt32Array = cit.household_ids().duplicate()
+		var heir: int = ids[0]
+		var gone: int = ids[1]
+		var home := _spot(host, "shelter", heir)
+		cit._index(home)
+		cit.hh.home[heir] = home
+		var site: int = ss._site(host, cit, gone, kind)
+		t.check(home > 0 and site > 0, "%s: a home and a site (%d, %d)" % [kind, home, site])
+		cit._index(site)
+		cit.jobs_on = true
+		cit._dissolve(gone, heir, true)
+		var hs = cit.hh.hs()
+		var j: int = hs._pfind(heir)
+		t.check(cit.hh.plan_site[heir] == site and j >= 0, "%s: the heir goes on with it" % kind)
+		if j >= 0:
+			t.check(hs.p_old[j] == home, "%s: its old home is on record" % kind)
+			t.check(int(hs.p_spec[j]) == (1 if kind == "shelter" else 0), "%s: no better than its home = to sell or let (%d)" % [kind, int(hs.p_spec[j])])
+
+func test_an_inherited_sites_goods_do_not_pay_the_debt(t) -> void:
+	var w: Array = ss._town(400)
+	var host = w[0]
+	var cit = w[1]
+	var ids: PackedInt32Array = cit.household_ids().duplicate()
+	var heir: int = ids[0]
+	var gone: int = ids[1]
+	var a: int = ss._site(host, cit, heir, "forager")
+	var b: int = ss._site(host, cit, gone, "woodcutter")
+	cit._index(a)
+	cit._index(b)
+	cit._dissolve(gone, heir, true)
+	var need: int = int(host.cit_building(a).need_res[LOGS]) + int(host.cit_building(b).need_res[LOGS])
+	t.check(int(host.cit_building(b).need_res[LOGS]) > 5, "the inherited site needs logs (%d)" % int(host.cit_building(b).need_res[LOGS]))
+	ss._put(host, cit, heir, LOGS, need - 5)
+	cit.hh.debt[heir] = 100000
+	cit.deposit(heir, LOGS, 20)
+	host.stock[LOGS] += 20
+	t.check(cit.held(heir, LOGS) == need, "what both sites need stays (%d held of %d)" % [cit.held(heir, LOGS), need])
+	t.check(cit.hh.debt[heir] < 100000, "the rest pays the debt (%d)" % cit.hh.debt[heir])
+	_ledger(t, cit, "after the load")

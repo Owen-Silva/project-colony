@@ -240,6 +240,16 @@ func plan_started(h: int, old_home: int, is_spec: bool) -> void:
 	p_old[j] = old_home
 	p_spec[j] = 1 if is_spec else 0
 
+## Lane estate-fix: heir takes over the home family hid was building, and has a home itself. Meant to sell, or not better than
+## that home: it is built to sell or let. False = the heir holds all the spare houses it may.
+func plan_over(hid: int, heir: int, home: int, better: bool) -> bool:
+	var j := _pfind(hid)
+	var sell: bool = (j >= 0 and p_spec[j] == 1) or not better
+	if sell and spares_of(heir) >= MAX_SPARE:
+		return false
+	plan_started(heir, home, sell)
+	return true
+
 ## Hook 2 (citizens.on_building_done, jobs on, home kinds): true when house `b` just finished by family `h` is a
 ## housebuilder's house; it goes on the registry (listed at the family's next review) and the caller then skips the
 ## home switch, so the family keeps its old home. False = not a spec build, or the family is at MAX_SPARE (the
