@@ -383,6 +383,20 @@ func scene_test_orbit_view_map_on_a_phone(t) -> void:
 		t_.check(not sm.halves.vertical and sm.ship_list.get_parent() == sm.side_col and sm.back_btn.custom_minimum_size.y == 17.0 * k, "a wide window: as it was")
 		sm.close())
 
+## On a phone of 320 the flight's card was 322 wide: its large line did not wrap.
+func scene_test_orbit_view_flight_on_a_phone(t) -> void:
+	_with(t, "orbit_flight/", func(t_, g):
+		var f = g.m.space_ui.flight
+		g.o.close()
+		var k := float(OrbitView.GT.ui_scale)
+		f.line.text = "The Blue Whale is above Skamern I"
+		var wide: float = f._panel.get_combined_minimum_size().x / k
+		t_.check(wide > 320.0, "setup: a long line, %s" % wide)
+		f._shape(true)
+		t_.check(f._panel.get_combined_minimum_size().x / k <= 312.0, "%s px wide in a window of 320" % (f._panel.get_combined_minimum_size().x / k))
+		f._shape(false)
+		t_.check(f._panel.get_combined_minimum_size().x / k == wide and f._panel.size_flags_horizontal == Control.SIZE_SHRINK_CENTER, "a wide window: as it was"))
+
 ## With no new keys the landing picker is the one it was.
 func scene_test_orbit_view_picker_as_before(t) -> void:
 	_with(t, "orbit_picker/", func(t_, g):

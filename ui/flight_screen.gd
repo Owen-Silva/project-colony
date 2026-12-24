@@ -173,7 +173,13 @@ func _strip(box: Control, w: int) -> Control:
 func _fit() -> void:
 	for b: Button in [pick_btn, towns_btn, turn_btn, wait_btn, run_btn, card_pick, see_btn]:
 		GT.set_min(b, Vector2(0, Picker.thumb(root)))
+	_shape(Picker.thumb(root) > 0)
 	scene.queue_redraw()
+
+## On a phone the card is as wide as the window and its large line wraps, or a long name pushes it off the edge.
+func _shape(phone: bool) -> void:
+	_panel.size_flags_horizontal = Control.SIZE_FILL if phone else Control.SIZE_SHRINK_CENTER
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if phone else TextServer.AUTOWRAP_OFF
 
 func is_open() -> bool:
 	return root.visible
