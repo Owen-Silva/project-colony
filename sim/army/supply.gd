@@ -100,6 +100,7 @@ const SAVE_V := 1
 enum Kind { SQUAD, TURRET }
 
 # --- Resource registry (data; append-only at runtime) ---
+var res_late := PackedByteArray()       # 1 = a row a holder brought in (_forget_late), 0 = defined at startup
 var res_ids := PackedStringArray()
 var res_burn := PackedInt32Array()       # units per game day while away (squads only)
 var res_vital := PackedInt32Array()      # 1 = reaching 0 while away means out of supply
@@ -194,7 +195,7 @@ func define_res(id: String, burn: int, vital: bool, pct: int = REQ_PCT) -> int:
 	var old := R
 	R += 1
 	res_ids.append(id); res_burn.append(maxi(0, burn)); res_vital.append(1 if vital else 0)
-	res_pct.append(clampi(pct, 0, 100))
+	res_pct.append(clampi(pct, 0, 100)); res_late.append(0)
 	var g := reg_index(id)   # L8 columns from the id (unknown ids: free, field priority)
 	res_src.append(int(REG[g][1]) if g >= 0 else SRC_NONE)
 	res_prio.append(int(REG[g][5]) if g >= 0 else PRIO_FIELD)
@@ -229,7 +230,31 @@ func ensure_res(id: String) -> int:
 	var g := reg_index(id)
 	if g < 0:
 		return -1
-	return define_res(id, int(REG[g][2]), bool(REG[g][3]), int(REG[g][4]))
+	return _define_late(id, int(REG[g][2]), bool(REG[g][3]), int(REG[g][4]))
+
+## A row a holder brings in while the game runs (or a save does), not one of the startup.
+func _define_late(id: String, burn: int, vital: bool, pct: int) -> int:
+	var fresh := not _res_idx.has(id)
+	var r := define_res(id, burn, vital, pct)
+	if fresh:
+		res_late[r] = 1
+	return r
+
+## Nothing is tracked any more, so nothing is saved: the rows holders brought in go too. Kept, they were in the hash again
+## with the next squad, and a friend who joined in between did not have them (orbit-3).
+func _forget_late() -> void:
+	if not res_late.has(1):
+		return
+	var keep: Array = []
+	for r in R:
+		if res_late[r] == 0:
+			keep.append([res_ids[r], res_burn[r], res_vital[r] != 0, res_pct[r]])
+	R = 0
+	res_ids.clear(); res_burn.clear(); res_vital.clear(); res_pct.clear(); res_late.clear()
+	res_src.clear(); res_prio.clear(); res_per.clear()
+	_res_idx.clear()
+	for k in keep:
+		define_res(k[0], k[1], k[2], k[3])
 
 ## L8: the src of row `id` (SRC_NONE = free / unknown), from REG even before the row is defined.
 static func src_of(id: String) -> int:
@@ -339,12 +364,14 @@ func _drop_holder(h: int) -> void:
 		var a: PackedInt32Array = get(f)
 		a.resize(nh * R)
 		set(f, a)
+	if nh == 0:
+		_forget_late()
 
 func _set_caps(h: int, caps: Dictionary, full: bool) -> void:
 	for id in caps:                      # caps come from the caller; unknown ids are defined (REG defaults, else no burn, not vital)
 		var r := res_index(String(id))
 		if r < 0 and ensure_res(String(id)) < 0:
-			r = define_res(String(id), 0, false, REQ_PCT)
+			r = _define_late(String(id), 0, false, REQ_PCT)
 	for id in caps:
 		var i := h * R + res_index(String(id))
 		cap[i] = maxi(0, int(caps[id]))
@@ -979,10 +1006,11 @@ func load_dict(d: Dictionary) -> void:
 		set(f, a)   # wire-c: write back (see _drop_holder)
 	_sq.clear()
 	_tu.clear()
+	_forget_late()
 	if d.is_empty():
 		return
 	for row in d.get("res", []):
-		define_res(String(row[0]), int(row[1]), int(row[2]) != 0, int(row[3]))
+		_define_late(String(row[0]), int(row[1]), int(row[2]) != 0, int(row[3]))
 	for row in d.get("sq", []):
 		var sq := int(row[0])
 		var h := _new_holder(Kind.SQUAD, sq)

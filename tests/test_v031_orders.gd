@@ -433,3 +433,54 @@ func test_costly_orders_price(t) -> void:
 			t.check(c > 0 and c <= Lockstep.COST_PER_TURN, "%s %s costs %d" % [ty, v, c])
 	for ty in Lockstep.COST:
 		t.check(Commands.scope_of(ty) == Commands.PLAYER, "%s is an order players give" % ty)
+
+func _zone(x0, y0, x1, y1) -> Dictionary:
+	return {"type": "cit_zone", "zone": "homes", "x0": x0, "y0": y0, "x1": x1, "y1": y1}
+
+## Land use is priced by the size of its box: the whole colony took 4.5 ms (tools/qa/orders_cost.gd), a small box 0.1.
+func test_land_use_price_follows_the_box(t) -> void:
+	var whole := Lockstep.cost_of(_zone(0, 0, 128, 128))
+	t.check(whole >= 45 and whole <= 60, "the whole colony costs %d" % whole)
+	t.check(Lockstep.cost_of(_zone(-20000, -9000, 20000, 9000)) == whole, "a box beyond the colony costs no more")
+	for b in [[1, 1, 1], [3, 3, 1], [11, 11, 2], [21, 21, 3], [65, 65, 13], [129, 3, 2], [3, 129, 8]]:   # wide, high, measured
+		var c := Lockstep.cost_of(_zone(100, 900, 99 + b[0], 899 + b[1]))
+		t.check(c >= b[2] and c < whole, "%d x %d costs %d, it took %d" % [b[0], b[1], c, b[2]])
+		t.check(Lockstep.cost_of(_zone(99 + b[0], 899 + b[1], 100, 900)) == c, "%d x %d from the other corner" % [b[0], b[1]])
+	t.check(Lockstep.cost_of(_zone(100, 900, 110, 910)) <= 3, "a small box is cheap")
+	for v in ["", "7", [], {}, -1, 1 << 62, -(1 << 63), 1e308, -1e308, null, true]:
+		for f in ["x0", "y0", "x1", "y1"]:
+			var cmd := _zone(100, 900, 110, 910)
+			cmd[f] = v
+			var c := Lockstep.cost_of(cmd)
+			t.check(c > 0 and c <= whole, "%s = %s costs %d" % [f, v, c])
+	t.check(Lockstep.cost_of({"type": "cit_zone"}) > 0, "a box without corners has a price")
+
+## Painting a district by hand never waits: small boxes as fast as a mouse makes them, and the whole colony each turn.
+func test_land_use_by_hand_never_waits(t) -> void:
+	var b := Bundles.new()
+	var L = _guest(b)
+	for i in 30:
+		var cmds: Array = [_zone(0, 0, 128, 128)] if i % 3 == 0 else []
+		for k in 8:
+			cmds.append(_zone(100 + i, 890 + k, 110 + i, 900 + k))
+		L.host.host_input(1, L.host.turn, JSON.parse_string(JSON.stringify(cmds)))
+		L.run(1)
+		t.check(L.host._wait.is_empty(), "turn %d: nothing waits" % i)
+	t.check(b.dropped.is_empty() and L.desyncs.is_empty(), "none dropped, both worlds the same: %s %s" % [b.dropped, L.desyncs])
+	L.dispose()
+
+## A flood of whole-colony boxes is spread out: no turn holds more than COST_PER_TURN pays for.
+func test_land_use_flood_is_spread(t) -> void:
+	var b := Bundles.new()
+	var L = _guest(b)
+	var cmds: Array = []
+	for i in 40:
+		cmds.append(_zone(0, 0, 128, 128))
+	L.host.host_input(1, L.host.turn + 1, JSON.parse_string(JSON.stringify(cmds)))
+	L.run(30)
+	var came := 0
+	for e in b.got:
+		came += e[1].size()
+		t.check(e[1].size() <= 9, "turn %d holds %d" % [e[0], e[1].size()])
+	t.check(came == 40, "all came: %d" % came)
+	L.dispose()

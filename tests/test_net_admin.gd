@@ -4,6 +4,7 @@ extends RefCounted
 
 const Rig = preload("res://tests/net_rig.gd")
 const Session = preload("res://net/session.gd")
+const Commands = preload("res://sim/commands.gd")
 
 const SAM := "admin-sam-key-0123456789abcdef"
 const SAM2 := "admin-sam-new-key-0123456789ab"
@@ -42,6 +43,37 @@ func test_net_admin_ban_changes_the_code(t) -> void:
 	r.wait(200)
 	bob = r.join(BOB, "Bob", old)
 	t.check(r.inside(bob) and bob.my_pid == bob_pid, "Bob comes back, old code and all: '%s'" % r.ended(bob))
+	r.stop()
+
+## v0.3.1 away: an offer to a banned player would wait for ever: the open one ends, a new one is refused with the
+## reason. An offer to a friend who is only away goes on waiting.
+func test_net_admin_ban_ends_the_offers(t) -> void:
+	var r = Rig.new(t, "na_offers")
+	if r.h == null:
+		return
+	var sam = r.join(SAM, "Sam")
+	var bob = r.join(BOB, "Bob")
+	var ann = r.join(ANN, "Ann")
+	t.check(r.inside(sam) and r.inside(bob) and r.inside(ann) and r.turns(20), "all three are in")
+	var pid: int = sam.my_pid
+	var ann_pid: int = ann.my_pid
+	for p in [pid, ann_pid]:
+		bob.ls.local_command(Commands.pact(0, p, "offer", "ally"))
+	t.check(r.turns(40), "the offers go out")
+	var rel = r.h.ls.sim.relations
+	t.check(rel.offer_of(bob.my_pid, pid) != 0 and rel.offer_of(bob.my_pid, ann_pid) != 0, "both offers wait")
+	r.leave(ann)
+	t.check(r.h.ban(pid) == "", "ban Sam")
+	t.check(r.turns(60), "the world runs on")
+	t.check(rel.offer_of(bob.my_pid, pid) == 0, "Bob's offer to banned Sam still waits")
+	t.check(rel.offer_of(bob.my_pid, ann_pid) != 0, "his offer to Ann, who is only away, is gone")
+	bob.ls.local_command(Commands.pact(0, pid, "offer", "ally"))
+	t.check(r.turns(40), "a new offer goes out")
+	r.wait(200)
+	t.check(rel.offer_of(bob.my_pid, pid) == 0, "a new offer to banned Sam waits")
+	t.check(bob.sys_lines.any(func(l): return String(l.text) == Session.T_DEAL_BANNED), "Bob hears why: %s" % [bob.sys_lines])
+	t.check(bob.ls.sim.relations.offer_of(bob.my_pid, pid) == 0 and r.inside(bob), "Bob's PC agrees")
+	r.leave(sam)
 	r.stop()
 
 ## B5: on a server the admin plays from their own PC: the new code reaches their player list.

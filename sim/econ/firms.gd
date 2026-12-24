@@ -353,6 +353,13 @@ func reserve_acct() -> int:
 func workers(fid: int, c: int) -> int:
 	return workers_c[fid * DE.CLS_COUNT + c] if fid >= 0 and fid < n else 0
 
+## Does a company here (founding, running or mothballed; not one being wound up) own a works of building kind `kind`?
+func has_works(kind: String) -> bool:
+	for f in n:
+		if status[f] != DE.FS_FREE and status[f] != DE.FS_LIQUIDATING and String(DE.SECTORS[self.kind[f]].kind) == kind:
+			return true
+	return false
+
 func status_of(fid: int) -> int:
 	return status[fid] if fid >= 0 and fid < n else DE.FS_FREE
 

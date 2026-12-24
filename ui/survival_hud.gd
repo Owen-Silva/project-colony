@@ -539,8 +539,8 @@ func _build_game_over() -> void:
 const LOST_TEXT := "Every colonist died and you are down (Hard)."
 
 ## Alone he loads a save. In a shared world his people land again by themselves (sim._lost_pass): the card says when.
-func _lost_text(sim) -> String:
-	if not Contract.is_mp(sim):
+static func _lost_text(sim) -> String:
+	if not sim.mp_world():
 		return LOST_TEXT
 	var at: int = sim.players[Contract.me(sim)].lost_at
 	var left: int = Defs.DAY_TICKS - (sim.tick - at if at > 0 else 0)
@@ -551,7 +551,7 @@ func _lost_text(sim) -> String:
 ## other world of his own: he gets the line about the host instead.
 func _open_game_over(sim) -> void:
 	var guest: bool = not Contract.is_host()
-	var alone: bool = not Contract.is_mp(sim)
+	var alone: bool = not sim.mp_world()
 	var text := _lost_text(sim)
 	if game_over_load.visible != (alone and not guest) or game_over_guest.visible != (alone and guest) or game_over_text.text != text:
 		game_over_load.visible = alone and not guest

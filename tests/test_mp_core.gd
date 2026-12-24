@@ -288,7 +288,7 @@ func test_scope_coverage(t) -> void:
 	t.check(handled.size() >= 25, "the sim.gd parser found only %d command types (%s): did _apply's shape change?" % [handled.size(), handled.keys()])
 	for must in ["move", "place", "waypoint", "cheat", "army_order", "pause"]:
 		t.check(handled.has(must), "the parser did not find \"%s\" in Sim._apply (parser out of date?)" % must)
-	for sys_t in ["player_join", "player_online", "player_offline", "player_names"]:
+	for sys_t in ["player_join", "player_online", "player_offline", "player_names", "player_banned", "world_opened"]:
 		t.check(handled.has(sys_t), "SYS command \"%s\" is not handled by Sim._apply or its helpers" % sys_t)
 	for ty in handled:
 		t.check(Commands.scope_of(ty) != "", "Sim handles \"%s\" (in %s) but Commands.scope_of gives no scope" % [ty, handled[ty]])

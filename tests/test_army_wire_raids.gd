@@ -143,3 +143,119 @@ func test_wr_party_lifecycle(t) -> void:
 	for u in wipe:
 		w.army.kill(u)
 	t.check(w.raids.raid_info(rid).is_empty() and w.raids.party_squads(rid).is_empty(), "wiped party resolved")
+
+## away-fix 2: a shield that goes up while the bandits are already in the field: they turn back with nothing and say so
+## once. The same party in a twin world without the shield robs. ("How" the shield came: he left, or a new landing.)
+func test_wr_shield_goes_up_during_the_raid(t) -> void:
+	var s = Sim.new()
+	s.new_game(9001)
+	s.enqueue({"type": "difficulty", "value": 2, "tick": 0})
+	var cap: int = Defs.DAY_TICKS * 5
+	while s.raids.parties.is_empty() and s.tick < cap:
+		s.step()
+	if s.raids.parties.is_empty():
+		t.check(false, "a party materialized within 5 days")
+		return
+	var rid: int = s.raids.party_raids()[0]
+	var text: String = SaveSystem.to_json(s, 1)
+	for how: String in ["none", "away", "new"]:
+		var w = Sim.new()
+		SaveSystem.from_json(text, w)
+		if how == "new":
+			w.raids.reprotect(0, w.tick)
+		elif how == "away":
+			w.raids.set_presence(0, false, w.tick)
+			w.raids.past_grace(0, w.tick)
+		t.check(w.raids.colony_shielded(0, w.tick) == (how != "none"), how + ": the shield")
+		t.check(w.raids.raid_state(rid) == Raids.RS_ASSAULT, how + ": they are here")
+		var end: int = w.tick + Defs.DAY_TICKS * 2
+		while w.tick < end and w.raids.raid_state(rid) == Raids.RS_ASSAULT:
+			w.step()
+		t.check(w.raids.raid_state(rid) == Raids.RS_LEAVING, how + ": they turned back")
+		var back := 0
+		var carried := 0
+		for e in w.events:
+			back += int(String(e).ends_with("turned back. They took nothing."))
+			carried += int(String(e).contains("carried off"))
+		if how == "none":
+			t.check(w.raids.raid_loot(rid) > 0 and carried > 0 and back == 0, "no shield: loot %d, %d and %d lines" % [w.raids.raid_loot(rid), carried, back])
+		else:
+			t.check(w.raids.raid_loot(rid) == 0, "%s: they carried off %d" % [how, w.raids.raid_loot(rid)])
+			t.check(back == 1 and carried == 0, "%s: %d lines say they took nothing, %d that they did" % [how, back, carried])
+
+## away-fix 9: the same shield while they are still on their way: they turn round within a second, and from the first tick
+## on nothing of his is hurt by them (soldier, hero, wall, a shell in the air). The twin without the shield is hurt.
+func test_wr_shield_spares_what_is_his(t) -> void:
+	var s = Sim.new()
+	s.new_game(9001)
+	s.enqueue({"type": "difficulty", "value": 2, "tick": 0})
+	var cap: int = Defs.DAY_TICKS * 5
+	while s.raids.parties.is_empty() and s.tick < cap:
+		s.step()
+	if s.raids.parties.is_empty():
+		t.check(false, "a party materialized within 5 days")
+		return
+	var rid: int = s.raids.party_raids()[0]
+	var text: String = SaveSystem.to_json(s, 1)
+	for how: String in ["none", "away", "new"]:
+		var w = Sim.new()
+		SaveSystem.from_json(text, w)
+		if how == "new":
+			w.raids.reprotect(0, w.tick)
+		elif how == "away":
+			w.raids.set_presence(0, false, w.tick)
+			w.raids.past_grace(0, w.tick)
+		var from: int = w.tick
+		w.step()
+		var hurt := harm(t, w, w.army.squads.members[w.raids.party_squads(rid)[0]][0], AD.Faction.BANDIT)
+		t.check(hurt == ([true, true, true, true] if how == "none" else [false, false, false, false]),
+			"%s: hurt [soldier, hero, wall, shell] = %s" % [how, hurt])
+		while w.tick < from + 31:
+			w.step()
+		var info: Dictionary = w.raids.raid_info(rid)      # {} = gone from the map already: they turned round at its edge
+		if how != "none":
+			t.check(info.is_empty() or int(info.state) == Raids.RS_LEAVING, "%s: they come on: %s" % [how, info])
+			continue
+		var lead: int = w.army.squads.members[w.raids.party_squads(rid)[0]][0]
+		t.check(int(info.state) != Raids.RS_LEAVING, "nobody is shielded and they turn round")
+		t.check(maxi(absi(Defs.wrap_dx(w.army.x[lead] / AD.SUB, int(info.target[0]))), absi(w.army.y[lead] / AD.SUB - int(info.target[1]))) > Raids.LOOT_REACH_TILES, "still on their way")
+
+## What soldier u of faction fac can do to player 0 on this tick: [his soldier, his hero, his wall, a shell on his soldier].
+static func harm(t, w, u: int, fac: int) -> Array:
+	var army = w.army
+	army.sim = w                     # (as in a tick: Army.tick binds the sim, Sim._walls_sync the walls)
+	army.set_walls(w.colony.walls)
+	var x: int = army.x[u] / AD.SUB
+	var y: int = army.y[u] / AD.SUB
+	var out := []
+	var v: int = army.spawn("militia", AD.player_faction(0), x * AD.SUB, y * AD.SUB)
+	var hp: int = army.hp[v]
+	army.strike(u, v, AD.SUB * AD.SUB, false)
+	out.append(army.hp[v] < hp)
+	w.hero_guard = 0
+	w.hero_down = 0
+	w.hero_hp = Defs.HERO_HP
+	for i in 10:
+		army.strike_hero(u, 0)
+	out.append(w.hero_hp < Defs.HERO_HP)
+	var at := Vector2i(-1, -1)
+	for d in range(1, 12):
+		if w.colony.walls.place(x + d, y, "stone_wall", AD.player_faction(0), 0) == "":
+			at = Vector2i(x + d, y)
+			break
+	t.check(at.x >= 0, "room for a wall")
+	hp = w.colony.walls.hp_at(at.x, at.y)
+	for i in 40:
+		if w.colony.walls.hp_at(at.x, at.y) == hp:
+			army.strike_wall(u, at.x, at.y)
+	out.append(w.colony.walls.hp_at(at.x, at.y) < hp)
+	var g: int = army.spawn("mortar", fac, x * AD.SUB, y * AD.SUB)
+	hp = army.hp[v]
+	army.shell_push(g, army.x[v], army.y[v], w.tick, 10000, 60 * AD.MILLI, 1000, 0)
+	army._impact(army.shells_n - 1)
+	army.shells_n -= 1
+	out.append(army.hp[v] < hp)
+	army.kill(g)
+	army.kill(v)
+	army.sim = null
+	return out

@@ -61,6 +61,7 @@ const KIND_COLORS := {
 	"research_hut": P.CLOTH_TEAL[3], "mine": P.LEAF_AUTUMN[2], "smelter": P.FIRE[2], "machine_shop": P.METAL[2],
 	"coal_generator": P.STONE[1], "wind_turbine": P.WOOL[3], "power_pole": P.WOOD[2], "well": P.WATER[3],
 	"town_hall": P.BRASS[2],   # lane charter
+	"glassworks": P.WATER[4], "cement_works": P.CONCRETE[2], "kiln": P.BRICK[2],
 }
 ## Ore deposits: each region has a second R8 layer drawn over the terrain with the same palette (so the
 ## map, the minimap and every zoom get them for free): id = dep_tile_id(kind, used): iron/coal DEP_ID + kind - 1,
@@ -829,16 +830,45 @@ func _layout_keys(vs: Vector2, th: Theme, k: float) -> void:
 	var ms := _keys_panel.get_combined_minimum_size()
 	var m := floorf(4.0 * k)
 	# offsets from the bottom-right anchors (lane fix-map-opts): the card ends 4 art px from both edges whatever its size
+	var b := m + keys_lift(ms, m)
 	_keys_panel.offset_right = -m
-	_keys_panel.offset_bottom = -m
+	_keys_panel.offset_bottom = -b
 	_keys_panel.offset_left = -m - ms.x
-	_keys_panel.offset_top = -m - ms.y
+	_keys_panel.offset_top = -b - ms.y
 
 ## Where the key card's bottom-right corner belongs: 4 art px in from its full-screen holder's corner (in the
-## holder's coordinates, like get_rect()).
+## holder's coordinates, like get_rect()), above the menu bar where that reaches under it.
 func _keys_end() -> Vector2:
 	var holder := _keys_panel.get_parent() as Control
-	return holder.size - Vector2.ONE * floorf(4.0 * float(GameTheme.scale_for(get_viewport_rect().size)))
+	var m := floorf(4.0 * float(GameTheme.scale_for(get_viewport_rect().size)))
+	return holder.size - Vector2(m, m + keys_lift(_keys_panel.get_combined_minimum_size(), m))
+
+## nits-3: how far (px) the key card of size `ms` goes up from its corner so nothing of the bottom cluster lies over it
+## (the menu bar, the pack, the recent buildings: in a narrow window they reach the right edge). 0 where it stands clear.
+func keys_lift(ms: Vector2, m: float) -> float:
+	var hc = _colony_hud()
+	if hc == null:
+		return 0.0
+	var vs := get_viewport_rect().size
+	var rects: Array = [hc.menu_bar_rect()]
+	rects.append_array(hc.bottom_rects())
+	var at := Rect2(vs - Vector2(m, m) - ms, ms)
+	for _pass in rects.size():
+		var y := at.end.y
+		for r: Rect2 in rects:
+			if r.has_area() and r.intersects(at):
+				y = minf(y, r.position.y - m)
+		if y >= at.end.y:
+			break
+		at.position.y = y - ms.y
+	return floorf(vs.y - m - at.end.y)
+
+## main's colony HUD (map_view -> map_layer -> main, like _left_top); null in a bare test.
+func _colony_hud():
+	var layer := get_parent()
+	var m = layer.get_parent() if layer != null else null
+	var hc = m.get(&"hud_colony") if m != null else null
+	return hc if hc != null and is_instance_valid(hc) and hc.has_method(&"bottom_rects") else null
 
 ## The power legend's lines from PowerOverlay.summary ("POWER  1 network   supply 9 / demand 6   1 machine
 ## short   (green enough, ...)"): one fact per line; the colour key is drawn under them (swatches), so the

@@ -42,6 +42,37 @@ static func _old_run(x: int, y: int, x2: int, y2: int) -> Array:
 		out.append(Vector2i(posmod(x2, Defs.WORLD_W), y + signi(y2 - y) * i))
 	return out.slice(0, Industry.ROAD_RUN_MAX)
 
+## Lane kept-fix: the loops stop at ROAD_RUN_MAX. The same tiles as the cut of the whole run, in every direction, on both
+## sides of the most a run may hold and across the seam.
+func test_road_run_stops_like_the_cut(t) -> void:
+	var n: int = Industry.ROAD_RUN_MAX
+	var bad: Array = []
+	var seen := 0
+	for x: int in [0, 700, Defs.WORLD_W - 2]:
+		for dx: int in [0, 1, 7, n - 2, n - 1, n, n + 1, 1000, Defs.WORLD_W / 2]:
+			for dy: int in [0, 1, 7, n - 8, n - 7, n - 1, n, n + 1, 1000]:
+				for s: Vector2i in [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+					var a := [x, 2000, x + dx * s.x, 2000 + dy * s.y]
+					var was := _old_run(a[0], a[1], a[2], a[3])
+					seen += 1
+					if Industry.road_run(a[0], a[1], a[2], a[3]) != was or was.size() != mini(dx + dy + 1, n):
+						bad.append(a)
+	t.check(seen == 972 and bad.is_empty(), "%d of %d drags differ: %s" % [bad.size(), seen, bad.slice(0, 4)])
+
+## The longest drag there is costs what the longest run that is kept costs.
+func test_road_run_builds_only_what_it_keeps(t) -> void:
+	var n: int = Industry.ROAD_RUN_MAX
+	var us := [0, 0]
+	for i in 100:
+		for k in 2:
+			var a: Array = [[5, 10, 5 + n - 1, 10], [5, 0, 5 + Defs.WORLD_W / 2 - 1, Defs.WORLD_H - 1]][k]
+			var t0 := Time.get_ticks_usec()
+			var run := Industry.road_run(a[0], a[1], a[2], a[3])
+			us[k] += Time.get_ticks_usec() - t0
+			if run.size() != n:
+				t.check(false, "%s: %d tiles" % [a, run.size()])
+	t.check(us[1] < 10 * maxi(us[0], 1), "100 of the longest drags %d us, 100 of %d tiles %d us" % [us[1], n, us[0]])
+
 func test_road_run_on_map_unchanged(t) -> void:
 	t.check(Industry.road_run(5, 10, 5, 10) == [Vector2i(5, 10)], "one tile")
 	t.check(Industry.road_run(5, 10, 7, 12) == [Vector2i(5, 10), Vector2i(6, 10), Vector2i(7, 10), Vector2i(7, 11),
@@ -185,4 +216,72 @@ func test_net_input_size_cap(t) -> void:
 				t.check(false, "a player at work was refused at turn %d" % i)
 		ls.turn += 1
 	t.check(5 * Lockstep.BYTES_BURST * 2 < preload("res://net/session.gd").WS_BUNDLES, "five friends' most fits one message")
+	L.dispose()
+
+## Lane kept-fix: a message without a command has a small price too, so a stream of them runs out of credit as any other
+## does; its turns still count. A real client sends one message a turn and never comes near it.
+func test_net_input_empty_messages(t) -> void:
+	var L = TestLockstep.Loop.new(737373)
+	var no := Refused.new()
+	L.host.input_refused.connect(no.add)
+	L.run(20)
+	L.join()
+	var ls = L.host
+	var least: int = Lockstep.BYTES_BURST
+	for i in 300:
+		L.run(1)
+		if ls._cmd_credit.has(1):
+			least = mini(least, int(ls._cmd_credit[1][2]))
+	t.check(ls._cmd_credit.has(1), "the empty messages of a normal game are counted")
+	t.check(no.got.is_empty() and least >= Lockstep.BYTES_BURST - Lockstep.BYTES_BURST / 100,
+		"300 turns of a normal game: %d of %d left at the least, refused %s" % [least, Lockstep.BYTES_BURST, no.got])
+	for i in 40:
+		for k in 200:
+			ls.host_input(1, ls.turn + 5, [])
+		ls.turn += 1
+	t.check(not no.got.is_empty(), "200 empty messages a turn are refused after a while (%d)" % no.got.size())
+	var had: int = no.got.size()
+	ls.host_input(1, ls.turn + 10, [])
+	t.check(ls._inputs[ls.turn + 10].has(1), "the turn itself still counts as answered")
+	ls.turn += 2
+	had = no.got.size()
+	ls.host_input(1, ls.turn + 10, _pile(1))
+	t.check(no.got.size() == had and ls._inputs[ls.turn + 10][1].size() == 1, "two turns later an order goes through again")
+	L.dispose()
+
+## Lane kept-fix: an empty message for a turn that is already answered is worth nothing: no round trip is measured by it
+## and no list is made again. The first one of a turn counts, also when it comes late.
+func test_net_input_empty_again_does_nothing(t) -> void:
+	var L = TestLockstep.Loop.new(737373)
+	L.run(20)
+	L.join()
+	L.run(Lockstep.RT_SKIP_JOIN + 60)
+	var ls = L.host
+	ls.adaptive = true
+	ls.pace = true
+	ls._rt_quiet_until = 0
+	ls._resync_at.erase(1)
+	for late in [false, true]:
+		var what := "late" if late else "in time"
+		var u: int = ls.turn - 3 if late else ls.turn + 9
+		ls._sent_at[u] = Time.get_ticks_msec()
+		ls._rt.erase(1)
+		ls.host_input(1, u, [])
+		t.check((ls._rt.get(1, []) as Array).size() == 1, "%s: the first one is a round trip (%s)" % [what, ls._rt.get(1)])
+		var had = ls._inputs.get(u, {}).get(1)
+		t.check((had != null) == not late, "%s: the turn is answered: %s" % [what, had])
+		var carried: int = ls.late_carried
+		for i in 5:
+			ls.host_input(1, u, [])
+		t.check((ls._rt.get(1, []) as Array).size() == 1, "%s: five more are none (%d measured)" % [what, (ls._rt.get(1, []) as Array).size()])
+		if not late:
+			t.check(is_same(had, ls._inputs[u][1]), "in time: the answer is left alone")
+			ls.host_input(1, u, _pile(1))
+			t.check(ls._inputs[u][1].size() == 1, "a command that comes after an empty one still goes on")
+			ls.host_input(1, u, [])
+			t.check(ls._inputs[u][1].size() == 1, "and stays")
+		else:
+			t.check(ls.late_carried == carried, "late: nothing to carry")
+			ls.host_input(1, u, _pile(1))
+			t.check(ls.late_carried == carried + 1, "a late command is still carried on")
 	L.dispose()

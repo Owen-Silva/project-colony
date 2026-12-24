@@ -515,7 +515,8 @@ func _birth(c, p: Array) -> void:
 	kid.born = int(c.tick)
 	kid.ls = CHILD
 	var room: bool = home != null and c._slots_used(home.id) < int(Levels.row(home).get("beds", 0))
-	kid.sh = int(home.id) if room else 0
+	if room:
+		c.move_bed(kid, int(home.id))   # lane kept-fix: a second baby this tick sees this bed taken
 	c.agents.append(kid)
 	if c.cit_host != null:
 		c.cit_host.added(kid, int(parent.id))   # citizens (lane cit1): the baby joins the parent's household

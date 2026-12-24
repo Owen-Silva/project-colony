@@ -268,7 +268,8 @@ func test_shield_while_they_are_at_the_hero(t) -> void:
 	_still(t, s, [them], 10, "shielded, %d were at him (%s)" % [at_him, place])
 	t.check(s.players[1].present and h.down == 0 and Array(a.hero_frac_mp) == hurt, "not a blow at him (%s, before %s)" % [a.hero_frac_mp, hurt])
 
-## Raiders who are on the map already turn round when he leaves, long before a shield is up, and take nothing.
+## Raiders who are on the map already turn round when his shield comes up, and take nothing. (Not when he drops out:
+## away-fix 10, test_civ_war.gd test_war_quick_leave_stops_nothing.)
 func test_away_with_raiders_at_the_stores(t) -> void:
 	var w := TW._here(t)
 	var s = w[0]
@@ -282,6 +283,7 @@ func test_away_with_raiders_at_the_stores(t) -> void:
 	r.ty = s.army.y[u] / AD.SUB
 	WB._apply_now(s, [WB._by(Commands.player_offline(0, 0), -1)])
 	t.check(not s.raids.colony_shielded(0, s.tick), "no shield yet: he has only just left")
+	s.raids.past_grace(0, s.tick)
 	_turned(t, s, w[1])
 	t.check(r.loot.is_empty() and TW._news(s, "are leaving with nothing") == 1, "with nothing (%s)" % [r.loot])
 	TF._steps(s, 60)     # (they stand where they came in: the next pass takes them off the map)
@@ -308,6 +310,13 @@ func test_away_with_a_fleet_coming_in(t) -> void:
 	var r: Dictionary = s.civ_war.rows[w[1]]
 	WB._apply_now(s, [WB._by(Commands.player_offline(0, 0), -1)])
 	t.check(not s.raids.colony_shielded(0, s.tick), "no shield yet: he has only just left")
+	var b = TF._copy(s)
+	b.raids._next_event = s.raids._next_event
+	b.players[0].present = false     # (a world that was never hosted does not save it)
+	TF._steps(b, 31)
+	t.check(not b.players[0].present and not b.raids.colony_shielded(0, b.tick), "the copy: he is away, no shield")
+	t.check(TW._state(b, w[1]) == TW.St.HERE and TSea._ph(b, w[1]) != Landing.Ph.OUT, "away-fix 10: a dropped line turns no fleet (state %d, phase %d)" % [TW._state(b, w[1]), TSea._ph(b, w[1])])
+	s.raids.past_grace(0, s.tick)
 	_turned(t, s, w[1])
 	t.check(TSea._ph(s, w[1]) == Landing.Ph.OUT and TW._news(s, "have turned round.") == 1, "it turns round and says so (phase %d)" % TSea._ph(s, w[1]))
 	for i in 600:

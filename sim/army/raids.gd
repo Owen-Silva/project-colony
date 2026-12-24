@@ -312,6 +312,8 @@ func set_presence(pid: int, online: bool, t: int) -> void:
 	if online:
 		if cols[o + K_ONLINE] == 0 and t >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS:
 			cols[o + K_BACK_UNTIL] = t + RETURN_WINDOW_TICKS
+		elif cols[o + K_ONLINE] == 0 and cols[o + K_BACK_UNTIL] >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS:
+			cols[o + K_BACK_UNTIL] -= OFFLINE_GRACE_TICKS   # past_grace
 		if lazy and cols[o + K_ONLINE] == 0:
 			cols[o + K_OFF_SINCE] = -1   # dead once online: canonical, so a rebuilt slot hashes the same
 		cols[o + K_ONLINE] = 1
@@ -319,11 +321,13 @@ func set_presence(pid: int, online: bool, t: int) -> void:
 		cols[o + K_ONLINE] = 0
 		cols[o + K_OFF_SINCE] = t
 
-## Nobody was on and somebody comes in now: pid, still away, has been gone past the grace however few ticks ran since
-## (a frozen world counts none). Same line in relations.gd; Sim._wake_idle calls both.
+## The world stood still while pid was away: his shield is up now, however few ticks ran since he left. The same mark as
+## in relations.gd (words there); Sim._rest_away calls both.
 func past_grace(pid: int, t: int) -> void:
-	if pid >= 0 and pid < PLAYERS and cols[pid * K_N + K_ON] == 1 and cols[pid * K_N + K_ONLINE] == 0:
-		cols[pid * K_N + K_OFF_SINCE] = mini(cols[pid * K_N + K_OFF_SINCE], t - OFFLINE_GRACE_TICKS)
+	if pid >= 0 and pid < PLAYERS and cols[pid * K_N + K_ON] == 1 and cols[pid * K_N + K_ONLINE] == 0 \
+			and not colony_offline_reduced(pid, t):
+		var o := pid * K_N
+		cols[o + K_BACK_UNTIL] = maxi(cols[o + K_BACK_UNTIL], cols[o + K_OFF_SINCE]) + OFFLINE_GRACE_TICKS
 
 func set_difficulty(diff: int, t: int) -> void:
 	if lazy and not awake and _ran and diff != difficulty:
@@ -358,7 +362,7 @@ func colony_count() -> int:
 func colony_offline_reduced(pid: int, t: int) -> bool:
 	var o := pid * K_N
 	if cols[o + K_ONLINE] == 0:
-		return t >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS
+		return maxi(t, cols[o + K_BACK_UNTIL]) >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS
 	return t < cols[o + K_BACK_UNTIL]
 
 func colony_protected(pid: int, t: int) -> bool:
@@ -404,7 +408,7 @@ func _process(t: int) -> void:
 	_ran = true
 	if lazy:
 		for p in PLAYERS:   # a return window that ended is dead state: canonical (-1), as a rebuild has it
-			if cols[p * K_N + K_ONLINE] == 1 and cols[p * K_N + K_BACK_UNTIL] != -1 and cols[p * K_N + K_BACK_UNTIL] <= t:
+			if cols[p * K_N + K_ON] == 1 and cols[p * K_N + K_BACK_UNTIL] != -1 and cols[p * K_N + K_BACK_UNTIL] <= t:
 				cols[p * K_N + K_BACK_UNTIL] = -1
 	if difficulty <= Defs.Difficulty.PEACEFUL:
 		_next_event = NEVER

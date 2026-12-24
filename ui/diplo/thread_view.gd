@@ -130,6 +130,16 @@ func build(p_sim, p_me: int, p_pid: int, p_roster: Dictionary, pacts: Array, p_s
 		Words.wrap(list, "Nothing between you and %s yet. Write a letter or offer a deal." % _name(), TEXT_ART).name = "Empty"
 	live()
 
+## What letter `id` is drawn as: its own card, or the card of the offer it brought (one that answers another stands in a
+## box of its own, further in). null = it is not shown.
+func card_of(id: int) -> Control:
+	var card := list.get_node_or_null("Letter_%d" % id) as Control
+	if card == null:
+		var deal := int(LettersView.letters_of(sim).letter(id).get("deal", 0))
+		if deal != 0:
+			card = list.find_child("Deal_%d" % deal, true, false) as Control
+	return card
+
 func _name() -> String:
 	return LettersView.name_of(sim, pid, roster)
 

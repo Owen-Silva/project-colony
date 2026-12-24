@@ -41,6 +41,7 @@ const TILE := Vector2(96, 82)    # catalog tile (screen px at ui_scale 2; min wi
 const HEADING := Color("#5e3424")
 const SEP := "  |  "             # ASCII separator: the pixel font has no middle dot (it drew as tofu)
 const MARGIN := Vector2(8, 10)   # art px kept clear around the panel (8 at the sides: room for 7 category blocks)
+const HEAD_ART := 600.0          # nits-3: a window narrower than this (art px) wraps the header's hint lines
 const MAX_ART := Vector2(720, 400)   # panel cap in art px (ultra-wide screens)
 const SCROLLBAR_W := 8           # catalog scrollbar width in art px (the theme art is 8 px wide)
 const BLOCK_GAP := 8             # art px between category blocks side by side (tiles in a block: 4)
@@ -94,7 +95,7 @@ var _locked := {}                # id -> "Research X first" for every locked cat
 var _lock_marks := {}            # id -> its tile's lock mark (TextureRect, shown when locked)
 var _lock_whys := {}             # id -> its tile's two tags, "LockNeeds" + "LockWhy" ("Needs" / the tech's name; shown when locked)
 var _tile_bodies := {}           # id -> its tile's icon + name box (dimmed when locked)
-var _tech_n := -1                # _tech_key the lock states were computed for (-1 = never)
+var _tech_n := -1                # _menu_key the lock states were computed for (-1 = never)
 var _tip_lock: Label
 var _side: Control               # the stock/pack column (its width is taken off the catalog's)
 var more_note: Label             # lane fs-int (f): header line 2: what lives in Build mode only (ports, outposts)
@@ -110,6 +111,7 @@ var _hint: Label                 # header line 1 with citizens off: how to place
 var _cit_note: Label             # the header's citizens note (hidden with citizens off: the header keeps its size)
 var _cit_key: Control            # lane pub-priv: the Public / Family chip key beside the title (made on first citizens on)
 var _cit_tags := {}              # id -> its tile's crest chip (family-built kinds; made on first citizens on)
+var _head_gap: Control           # nits-3: hidden in a narrow window, where the hint lines take its room and wrap
 var _head: HBoxContainer         # the header row (title, key, hint column)
 var _tip_cit: Label              # tooltip: who builds the kind (citizens on only)
 
@@ -156,6 +158,7 @@ func _init() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(gap)
+	_head_gap = gap
 	var hint_col := VBoxContainer.new()        # the hint, and under it the citizens note (two 1x lines = the title's height)
 	GameTheme.set_sep(hint_col, 0)
 	top.add_child(hint_col)
@@ -281,6 +284,11 @@ func fit_to(vp: Vector2) -> void:
 	root.offset_bottom = -reserve_art * k        # the menu bar stays visible + clickable below the picker
 	var art := (vp / float(k) - Vector2(0, reserve_art) - MARGIN * 2.0).min(MAX_ART).max(Vector2.ZERO)
 	panel.custom_minimum_size = (art * k).floor()
+	var thin := vp.x >= 320.0 and vp.x / float(k) < HEAD_ART
+	_head_gap.visible = not thin
+	(_hint.get_parent() as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL if thin else Control.SIZE_FILL
+	for l: Label in [_hint, more_note, _cit_note]:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if thin else TextServer.AUTOWRAP_OFF
 	scroll.get_v_scroll_bar().custom_minimum_size.x = SCROLLBAR_W * k
 	catalog_box.add_theme_constant_override("h_separation", BLOCK_GAP * k)
 	catalog_box.add_theme_constant_override("v_separation", 6 * k)
@@ -337,7 +345,7 @@ func refresh(sim) -> void:
 	_apply_cit(sim)
 	if sim == null:
 		return
-	if _tech_key(sim) != _tech_n or Contract.mines_in_armoury(sim) != _mines_n:   # research done / mines made while open
+	if _menu_key(sim) != _tech_n or Contract.mines_in_armoury(sim) != _mines_n:   # research done / mines made while open
 		_apply_locks(sim)
 		_restate_chips()
 	var c = Contract.colony(sim)          # MY colony, read once per refresh
@@ -456,17 +464,22 @@ static func _tech_count(sim) -> int:
 
 ## What the lock states depend on: MY colony's tech tree itself and how many nodes are done. The count alone kept the
 ## last world's locks when another world (or a rejoin) had as many researched nodes, but different ones.
-## Signing the town charter opens a stage without a new node, so it counts too (rel-fix).
+## Signing the town charter opens a stage without a new node, so it counts too (rel-fix), and so does the sandbox.
 static func _tech_key(sim) -> int:
 	var c = Contract.colony(sim) if sim != null and sim.colony != null else null
 	if c == null or not ("tech" in c) or c.tech == null:
 		return 0
-	return (int(c.tech.get_instance_id()) * 1021 + _tech_count(sim)) * 2 + int(c.tech.chartered)
+	return (int(c.tech.get_instance_id()) * 1021 + _tech_count(sim)) * 4 + int(c.tech.chartered) * 2 + int(c.tech.sandbox)
+
+## What the two build menus show depends on _tech_key and on whether the town may build its own kiln, cement works or
+## glassworks today: that opens and closes, and its reason changes, without any research.
+static func _menu_key(sim) -> int:
+	return _tech_key(sim) * 512 + Contract.works_key(sim)
 
 ## Recompute which catalog items are locked and restyle the tiles whose state changed. Runs on open()
 ## and when the researched count changes (refresh), never per frame.
 func _apply_locks(sim) -> void:
-	_tech_n = _tech_key(sim) if sim != null else -1
+	_tech_n = _menu_key(sim) if sim != null else -1
 	_mines_n = Contract.mines_in_armoury(sim)
 	_apply_modern(sim)
 	for id in tiles:
@@ -485,6 +498,9 @@ func _apply_locks(sim) -> void:
 		if _lock_whys.has(id):
 			for tag: Control in _lock_whys[id]:
 				tag.visible = txt != ""
+			if Defs.is_town_plant(id):           # researched when it shows: no "Needs Cement", but how it stands
+				(_lock_whys[id][0] as Control).visible = false
+				(_lock_whys[id][1] as Label).text = Contract.works_tag(sim, id)
 		t.mouse_default_cursor_shape = Control.CURSOR_ARROW if txt != "" else Control.CURSOR_POINTING_HAND
 	if _hover_id != "" and tiles.has(_hover_id):
 		_hover(_hover_id, tiles[_hover_id])
@@ -608,7 +624,7 @@ func _build_catalog() -> void:
 			var id := String(e.id)
 			ids.append(id)
 			names[id] = String(e.get("name", id))
-			if Defs.is_modern_kind(id):
+			if Defs.is_modern_kind(id) or Defs.is_town_plant(id):
 				_modern[id] = true           # hidden until its era (_apply_modern): not in the packing widths either
 			else:
 				ws.append(tile_width(names[id], id))
@@ -653,6 +669,11 @@ func _pack_blocks(cw: float, k: int) -> void:
 			seen[w] = true
 			o.append([w, _flow_rows(ws, w)])
 		if o.is_empty():                       # tiny screen: the narrowest shape (it may still overflow)
+			# nits-3: Defence alone was 778 px across at 1024x768 and pushed the stock column off the window
+			for cap in range(mini(mini(n, 5), maxi(2, ceili(n / 2.0))) - 1, 0, -1):
+				if narrow <= cw:
+					break
+				narrow = minf(narrow, _tight_width(ws, _cap_width(ws, cap)))
 			o.append([narrow, _flow_rows(ws, narrow)])
 		opts.append(o)
 	var pick: Array = []
@@ -1031,8 +1052,10 @@ func show_levels(id: String) -> void:
 	_restate_chips()
 
 func _restate_chips() -> void:
+	var c = Contract.colony(_sim) if _sim != null else null
 	for ch in lv_chips:
 		var b := ch[0] as Button
+		b.visible = int(ch[2]) <= Contract.top_here(c, String(ch[1]), Levels.base_level(String(ch[1])))
 		var why := level_lock(String(ch[1]), int(ch[2]))
 		var nm := Levels.level_name(String(ch[1]), int(ch[2]))
 		if nm == "":
@@ -1198,6 +1221,10 @@ static func icon(id: String) -> Texture2D:
 						s.levels.request(want)
 					return tex
 				tex = s.tex(want)
+	if tex == null and Defs.is_town_plant(id) and Art.get_set() != null:   # its only picture is its level 1 art: drawn once, here
+		var im: Image = LevelsLadder.image_for(LevelsLadder.sprite_name(Levels.look({"kind": id, "lv": 1}), id))
+		if im != null:
+			tex = ImageTexture.create_from_image(im)
 	if tex == null:
 		var w := 2
 		var h := 2
