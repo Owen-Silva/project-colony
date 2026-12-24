@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lane first-hour, cloud only: every main new test of the lane must FAIL when its repair is taken out. Breaks this
 # checkout (never commit the result), runs the six test files and lists each expected test as RED (good) or GREEN (bad).
-# Judge by "FIRST HOUR RED PROOFS red=20 of 20".
+# Judge by "FIRST HOUR RED PROOFS red=21 of 21".
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only: this breaks the tree it runs in"; exit 1; }
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -29,6 +29,7 @@ cut("ui/diplo_screen.gd", ("\tpact_why.text = say\n\tpact_why.visible = say != \
 cut("ui/survival_hud.gd", ('"Cold! Health %d" % hp if cold', '"Cold! %d/%d" % [hp, Defs.HERO_HP] if cold'),
     off("func _bar_follow() -> void:"), ("\tclock_label.tooltip_text = DAY_TIP", "\tpass"))
 cut("game/citizen_view.gd", ("\tif sl != null:", "\tif false:"), ("out.append_array(wm.mark_rects())", "pass"))
+cut("ui/hud.gd", ("\t\t\t_notice_between(keep, bars, view)", "\t\t\tbox.visible = false"))
 cut("ui/title_menu.gd", ("\tWholeRows.watch(mo)", "\tpass"))
 cut("game/landing_cover.gd", ("\tbg.add_child(note(sz))", "\tpass"))
 s = open("ui/inventory.gd", encoding="utf-8", newline="").read()
@@ -68,6 +69,7 @@ scene_test_couriers_line_only_by_its_buttons
 scene_test_health_words_keep_off_the_heart
 scene_test_goods_bar_follows_a_wider_clock_card
 scene_test_site_words_keep_off_the_sleep_card_and_markers
+scene_test_card_fits_between_the_goals_and_the_map
 scene_test_more_options_shows_whole_rows
 scene_test_loading_cover_says_what_goes_on
 scene_test_clock_tells_when_a_day_starts

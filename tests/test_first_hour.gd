@@ -322,6 +322,42 @@ func scene_test_site_words_keep_off_the_sleep_card_and_markers(t) -> void:
 	t.check(cv._keep_now() != sig, "a marker that moves places the words again")
 	pf._drop(m, keep)
 
+## A card told at 1024x768 with the goal cards and the map open stands between them. Red without _notice_between in
+## ui/hud.gd: the fire and robbery cards never came up there.
+func scene_test_card_fits_between_the_goals_and_the_map(t) -> void:
+	var pf = Playfix.new()
+	var keep: int = GameTheme.ui_scale
+	var side := 0
+	for vp: Vector2i in [Vector2i(1920, 1080), Vector2i(1280, 720), Vector2i(1024, 768)]:
+		var m = pf._main_at(t, vp)
+		m.hud_survival.close_help()
+		m.get_node("Alerts").poll()
+		var goals = m.get_node("GoalCards")
+		m.minimap.visible = true
+		m.minimap._layout()
+		for i in 3:
+			Playfix._sort(m.hud_survival.root)
+			Playfix._sort(m.hud_colony.root)
+			Playfix._sort(goals.root)
+			goals.refresh()
+		t.check(goals.shown in ["strip", "panel"] and goals.placed.has_area(), "%s: the goal cards are up (%s)" % [vp, goals.shown])
+		for words: Array in [["The shelter is on fire!", "Soldiers and people near it put it out. A well close by helps."],
+				["Bandits robbed your stores!", "They took 40 goods. Soldiers near home can stop the next raid."]]:
+			m.hud.notice(words[0], words[1])
+			for i in 3:
+				m.hud._place_notice()
+			var r: Rect2 = m.hud.notice_box.get_global_rect()
+			t.check(m.hud.notice_box.visible, "%s: '%s' is on the screen" % [vp, words[0]])
+			t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(r), "%s: the whole card is on the screen: %s" % [vp, r])
+			t.check(not r.intersects(goals.placed), "%s: the card %s keeps off the goals %s" % [vp, r, goals.placed])
+			t.check(not r.intersects(m.hud_survival.card_rect()), "%s: the card %s keeps off the clock" % [vp, r])
+			for q: Rect2 in m.hud.map_panel_rects():
+				t.check(not r.intersects(q), "%s: the card %s keeps off the map %s" % [vp, r, q])
+			t.check(m.hud._notice_line.text.replace("\n", " ") == words[1], "%s: every word is there: %s" % [vp, m.hud._notice_line.text])
+			side += int(r.position.y < goals.placed.end.y)
+		pf._drop(m, keep)
+	t.check(side > 0, "one card stood beside the goals")
+
 ## Row 11: More options on the Create page never shows half a row. Red without WholeRows.watch(mo) in ui/title_menu.gd.
 func scene_test_more_options_shows_whole_rows(t) -> void:
 	var sv := SubViewport.new()
