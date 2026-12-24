@@ -791,10 +791,10 @@ static func no_crew_reason(col) -> String:
 			return ""
 	return NO_CREW
 
-## Crew kept off the public jobs for the public sites: half the crew (rounded up) while a public site is open, so
-## the site's goods are fetched or gathered and it gets built; none otherwise.
+## Crew kept off the public jobs for the public sites: half the crew (rounded up) while hands can do something for an
+## open public site, so its goods are fetched or gathered and it gets built; none otherwise.
 func staff_keep() -> int:
-	return (cit.crew_ids().size() + 1) / 2 if _public_site_open() else 0
+	return (cit.crew_ids().size() + 1) / 2 if _public_site_work() else 0
 
 func _staff_step(tick: int) -> void:
 	if tick % STAFF_TICKS != STAFF_TICKS - 1:
@@ -2042,6 +2042,33 @@ func _public_site_open() -> bool:
 		if u != null and int(u.get("own", 0)) == 0:
 			return true
 	return false
+
+## Lane space-open: an open public site (or level up) free hands can serve now: its goods are all there or on their way,
+## or the public store has one of them, or hands gather it. A site that only waits for goods somebody must make first held
+## half the crew free for ever, and the empty quarries and mines never made them.
+func _public_site_work() -> bool:
+	for b in c.buildings:
+		if not b.done and int(b.get("own", 0)) == 0 and not c._skip_unreachable(b) \
+				and _hands_serve(b, Defs.cost_of(b), b.delivered, b.incoming, false):
+			return true
+	for id in c._upg:              # panel-1222: a public level up needs free hands the same way
+		var u = c.building(int(id))
+		if u != null and u.has("up") and int(u.get("own", 0)) == 0 and not c._skip_unreachable(u) \
+				and _hands_serve(u, Levels.step_cost(String(u.kind), int(u.up)), u.up_dl, u.up_inc, true):
+			return true
+	return false
+
+func _hands_serve(b: Dictionary, cost: Array, got: Array, inc: Array, up: bool) -> bool:
+	var waits := false
+	for r in cost.size():
+		if int(got[r]) >= int(cost[r]):
+			continue
+		waits = true
+		if int(inc[r]) > 0 or (not up and COMMONS_KIND.has(r) and not cit.commons_dry(0, r)):
+			return true                    # _crew_gather gathers for sites, never for a level up
+		if mini(int(c.stock[r]) - int(c.stock_reserved[r]), avail_up(b, r) if up else avail_for(b, r)) > 0:
+			return true
+	return not waits
 
 func skip_commons(tk: int, until: int) -> void:
 	if _commons_skip.size() >= COMMONS_SKIP_MAX:
