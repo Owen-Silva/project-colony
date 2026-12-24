@@ -70,6 +70,8 @@ var firm_was := {}                      # firm -> its units made since its day b
 var firm_made := {}                     # good -> units the companies made since the last report
 var hour_n := 0
 var road_wait := {}                     # building id -> game hour before which no road is tried again
+var pole_wait := {}                     # building id -> game hour before which no pole is tried again
+var farm_ring := 3                      # the ring the last farm with room for a field was found on
 
 
 func _initialize() -> void:
@@ -380,64 +382,93 @@ func _ring(b) -> Array:
 	return out
 
 
-## Poles step by step from the nearest pole to every building that stands off the grid and can use power.
+## The network with the most power (the first of equals), else null.
+func _main_net():
+	var best = null
+	for n in c.power.networks:
+		if int(n.supply) > 0 and (best == null or int(n.supply) > int(best.supply)):
+			best = n
+	return best
+
+
+## Poles step by step from the main network (its poles and the pole sites joined to them) to every building that stands
+## off it and makes or can use power; power stations first. Power.net_of is 0 for a building on no network.
 func _poles() -> void:
-	var poles := []
+	var main = _main_net()
+	var mid: int = int(main.id) if main != null else 0
+	var on := []
+	var off := []
 	for b in c.buildings:
 		if b.kind == "power_pole":
-			poles.append(Vector2i(b.x, b.y))
-	if poles.is_empty():
+			(on if main == null or c.power.net_of(int(b.id)) == mid else off).append(Vector2i(b.x, b.y))
+	if on.is_empty():
 		return
 	var link := Power.link_range(c)
 	var reach := Power.reach_range(c)
+	var i := 0
+	while i < on.size():                 # pole sites and other networks within a link of a joined pole
+		for q in off.duplicate():
+			if Defs.tile_dist(q, on[i]) <= link:
+				on.append(q)
+				off.erase(q)
+		i += 1
 	var put := 0
-	for b in c.buildings:
-		if put >= 6:
-			return
-		if not b.done or b.kind == "power_pole" or c.power.net_of(int(b.id)) >= 0:
-			continue
-		if not (Power.is_generator(b) or Power.is_consumer(b) or (Levels.has_levels(b.kind) and Levels.lv(b) >= 2)):
-			continue
-		var best := Vector2i(-1, -1)
-		var bd := 1 << 30
-		for p in poles:
-			var d := Power.dist_to_foot(p, b)
-			if d < bd:
-				bd = d
-				best = p
-		if bd <= reach:
-			continue
-		var to := Vector2i(-1, -1)
-		var td := bd
-		for oy in range(-link, link + 1):
-			for ox in range(-link, link + 1):
-				var q := Vector2i(posmod(best.x + ox, Defs.WORLD_W), best.y + oy)
-				if Defs.tile_dist(q, best) > link or s.world.blocked.has(Defs.tkey(q.x, q.y)):
-					continue
-				var d2 := Power.dist_to_foot(q, b)
-				if d2 < td and s.placement_error("power_pole", q.x, q.y) == "":
-					td = d2
-					to = q
-		if to.x >= 0 and _place("power_pole", to.x, to.y):
-			poles.append(to)
-			put += 1
+	for first_gens in [true, false]:
+		for b in c.buildings:
+			if put >= 6:
+				return
+			if not b.done or b.kind == "power_pole" or Power.is_generator(b) != first_gens or (mid > 0 and c.power.net_of(int(b.id)) == mid):
+				continue
+			if not (first_gens or Power.is_consumer(b) or (Levels.has_levels(b.kind) and Levels.lv(b) >= 2)) or int(pole_wait.get(int(b.id), 0)) > hour_n:
+				continue
+			var best := Vector2i(-1, -1)
+			var bd := 1 << 30
+			for p in on:
+				var d := Power.dist_to_foot(p, b)
+				if d < bd:
+					bd = d
+					best = p
+			while bd > reach and put < 6:
+				var to := Vector2i(-1, -1)
+				var td := bd
+				for oy in range(-link, link + 1):
+					for ox in range(-link, link + 1):
+						var q := Vector2i(posmod(best.x + ox, Defs.WORLD_W), best.y + oy)
+						if s.world.blocked.has(Defs.tkey(q.x, q.y)):
+							continue
+						var d2 := Power.dist_to_foot(q, b)
+						if d2 < td and s.placement_error("power_pole", q.x, q.y) == "":
+							td = d2
+							to = q
+				if to.x < 0 or not _place("power_pole", to.x, to.y):
+					pole_wait[int(b.id)] = hour_n + 48
+					add(refuse, "pole: no free spot nearer to a %s" % b.kind)
+					break
+				on.append(to)
+				put += 1
+				best = to
+				bd = td
 
 
+## Power for everything that stands (joined yet or not) and the largest next step, on the main network.
 func _gens() -> int:
-	var sup := 0
+	var main = _main_net()
+	var sup: int = int(main.supply) if main != null else 0
 	var dem := 0
-	for n in c.power.networks:
-		sup += int(n.supply)
-		dem += int(n.demand)
 	var step := 0                        # the largest step the next homes and works could take
 	for b in c.buildings:
-		if b.done and Levels.has_levels(b.kind) and Levels.lv(b) < Levels.max_level(b.kind) and c.tech.level_unlocked(Levels.lv(b) + 1):
+		if not b.done:
+			continue
+		dem += int(Levels.row(b).get("power_use", 0))
+		if Levels.has_levels(b.kind) and Levels.lv(b) < Levels.max_level(b.kind) and c.tech.level_unlocked(Levels.lv(b) + 1):
 			step = maxi(step, Levels.power_use(b.kind, Levels.lv(b) + 1) - Levels.power_use(b.kind, Levels.lv(b)))
 	if sup - dem >= maxi(dem / 5, step):
 		return 0
 	return _more("coal_generator", 6)
 
 
+## Town farms where a whole field fits, with a mill and a bakery to every farm and a half (12 field tiles give about 90
+## wheat a day: 270 meals as bread, 60 as plain food). A farm for every 200 meals eaten a day; then the farms are raised.
 func _food() -> int:
 	var need: int = c.population() * Defs.DAY_TICKS / Defs.EAT_INTERVAL
 	var bad := false                     # the shops run short of food or bread, or the store holds under 10 days
@@ -445,7 +476,60 @@ func _food() -> int:
 		bad = bad or int(e.market.short_bp[DE.good(g)]) >= 2000
 	if not bad and c.food_meals() >= need * 10:
 		return 0
-	return _more("farm", 24, 3)
+	var farms := need / 200 + 1
+	var n := 0
+	var open := 0
+	for b in c.buildings:
+		if b.kind == "farm" and _public(b):
+			n += 1
+			open += 0 if b.done and not b.has("up") else 1
+	var put := 0
+	while n < farms and open < 3:
+		if not _new_farm():
+			break
+		n += 1
+		open += 1
+		put += 1
+	for kind in ["mill", "bakery"]:
+		put += _new_kitchen(kind, n * 2 / 3)
+	if put > 0 or n < farms or open > 0:
+		return put
+	return _more("farm", n)
+
+
+func _new_kitchen(kind: String, most: int) -> int:
+	var n := 0
+	for b in c.buildings:
+		if b.kind == kind and _public(b):
+			n += 1
+			if not b.done:
+				return 0
+	return 1 if n < most and _place_near(kind, c.home) else 0
+
+
+## The nearest free spot whose field has 10 tiles or more that no other farm works.
+func _new_farm() -> bool:
+	var taken := {}
+	for b in c.buildings:
+		if b.kind == "farm":
+			for tk in (b.field if b.done and b.has("field") else c._pick_field(b)):
+				taken[tk] = true
+	var r0 := farm_ring
+	while r0 < Defs.COLONY_RADIUS:
+		var p: Vector3i = DevCity._spot(s, "farm", c.home, r0, false)
+		if p.x < 0:
+			break
+		var sz: Vector2i = Defs.bdef("farm").size
+		var free := 0
+		for tk in c._pick_field({"kind": "farm", "x": p.x, "y": p.y, "w": sz.x, "h": sz.y}):
+			free += 0 if taken.has(tk) else 1
+		if free >= 10:
+			farm_ring = p.z
+			return _place("farm", p.x, p.y)
+		r0 = p.z + 1
+	farm_ring = 3
+	add(refuse, "place farm: no spot with room for a field")
+	return false
 
 
 func _store() -> int:
@@ -622,22 +706,25 @@ func _hour() -> void:
 	_firm_food()
 	s.events.clear()
 	var short_nets := {}
-	for n in c.power.networks:
-		if int(n.demand) > 0 and int(n.ratio) < 100:
-			short_nets[int(n.id)] = int(n.ratio)
-			low_ratio = mini(low_ratio, int(n.ratio))
-	if not short_nets.is_empty():
+	var main = _main_net()
+	var mid: int = int(main.id) if main != null else 0
+	if main != null and int(main.demand) > 0 and int(main.ratio) < 100:
+		short_nets[mid] = int(main.ratio)
+		low_ratio = mini(low_ratio, int(main.ratio))
 		brown_h += 1
 		brown_all += 1
 	for w in watch:
-		if short_nets.has(c.power.net_of(int(w.id))):
+		var wn: int = c.power.net_of(int(w.id))
+		if short_nets.has(wn):
 			w.brown += 1
+		elif wn == 0 or wn != mid:           # not joined yet: the wires are missing, not the power
+			w.off += 1
 		w.left -= 1
 		if int(w.left) == 0:
 			after_n += 1
 			after_brown += 1 if int(w.brown) > 0 else 0
-			say("S1 %s %s %d L%d one day later: short of power %d of 24 h (before the step %s), empty beds %d (at the step %d), people %d" % [
-				tag(), w.kind, w.id, w.lv, w.brown, "short" if w.was else "fine", _beds_free(), w.beds, e.households.pop_total()])
+			say("S1 %s %s %d L%d one day later: short of power %d of 24 h (before the step %s), without a wire %d h, empty beds %d (at the step %d), people %d" % [
+				tag(), w.kind, w.id, w.lv, w.brown, "short" if w.was else "fine", w.off, _beds_free(), w.beds, e.households.pop_total()])
 	watch = watch.filter(func(w): return int(w.left) > 0)
 	for b in c.buildings:
 		if not b.done or not Levels.has_levels(b.kind):
@@ -658,7 +745,7 @@ func _hour() -> void:
 			var net: int = c.power.net_of(id)
 			say("S %s %s %d %s to L%d district=%s power=%d%% empty_beds=%d people=%d" % [tag(), b.kind, id,
 				"public" if _public(b) else "private", lv, "yes" if ind else "no", c.power.ratio_of(b), _beds_free(), e.households.pop_total()])
-			watch.append({"id": id, "kind": b.kind, "lv": lv, "left": 24, "brown": 0, "was": short_nets.has(net), "beds": _beds_free()})
+			watch.append({"id": id, "kind": b.kind, "lv": lv, "left": 24, "brown": 0, "off": 0, "was": short_nets.has(net), "beds": _beds_free()})
 
 
 func _mark() -> void:
@@ -705,6 +792,28 @@ func _report() -> void:
 		(int(c.hunger) - hunger0) / dd / maxi(1, pop), _meals(c.cit.pantry_eaten, pantry0) / dd / maxi(1, pop),
 		float(fg) / maxi(1, ep), float(fsold) / maxi(1, ep), hungry, sup, dem, c.power.networks.size(), brown_h, hours, low_ratio,
 		c.idle_count(), c.stock_total(), c.capacity()])
+	var main = _main_net()
+	var unwired := {}
+	var tiles := {}                      # the fields of the town's farms
+	var doing := {}                      # what the crew of the town's farms does now
+	var fids := {}
+	for b in c.buildings:
+		if b.done and Power.is_consumer(b) and (main == null or c.power.net_of(int(b.id)) != int(main.id)):
+			add(unwired, "L%d" % Levels.lv(b))
+		if not b.done or b.kind != "farm" or not _public(b):
+			continue
+		fids[int(b.id)] = true
+		add(tiles, "farms_in_upgrade", 1 if b.has("up") else 0)
+		add(tiles, "farms_under_6_tiles", 1 if b.field.size() < 6 else 0)
+		for tk in b.field:
+			var tp := Defs.key_tile(tk)
+			var tt: int = s.world.tile(tp.x, tp.y)
+			add(tiles, "blocked" if s.world.blocked.has(tk) else ("ripe" if tt == Defs.Terrain.RIPE else ("growing" if tt == Defs.Terrain.CROP else ("empty" if tt == Defs.Terrain.FARMLAND else "untilled"))))
+	for a in c.agents:
+		if a != null and fids.has(int(a.b)):
+			add(doing, str(a.task.get("k", "none")))
+	say("N %s main_net=%s unwired_users=%s town_fields=%s farm_crew_does=%s" % [tag(),
+		"none" if main == null else "%d/%d %d%%" % [int(main.supply), int(main.demand), int(main.ratio)], _d(unwired), _d(tiles), _d(doing)])
 	var pf := {}                         # the town's own farms: level -> [farms, crew]
 	for b in c.buildings:
 		if b.done and _public(b) and Levels.family(b.kind) == "farm":
@@ -773,6 +882,8 @@ func _report() -> void:
 	var fl := [0, 0, 0, 0, 0, 0, 0, 0]
 	var st := [0, 0, 0, 0, 0, 0, 0, 0]
 	var fw := {}
+	var food_why := {}                   # why the food companies do not grow
+	var food_use := {}                   # kind -> [companies, sum of use in %, with a profit]
 	for i in e.firms.n:
 		var fs := int(e.firms.status[i])
 		st[clampi(fs, 0, 7)] += 1
@@ -780,6 +891,14 @@ func _report() -> void:
 			continue
 		if DE.level_kind(int(e.firms.kind[i])) != "house":
 			fl[clampi(int(e.firms.level[i]), 0, 7)] += 1
+		var fo := DE.level_kind(int(e.firms.kind[i]))
+		if String(DE.SECTORS[int(e.firms.kind[i])].out) in FOOD_GOODS:
+			add(food_why, "%s L%d %s" % [fo, int(e.firms.level[i]), e.entry.why_not(e, i, c)])
+			if not food_use.has(fo):
+				food_use[fo] = [0, 0, 0]
+			food_use[fo][0] += 1
+			food_use[fo][1] += int(e.firms.util_ema[i]) / 100
+			food_use[fo][2] += 1 if int(e.firms.profit_ema[i]) > 0 else 0
 		if int(e.firms.level[i]) >= 4:
 			add(fw, "L%d %s" % [int(e.firms.level[i]), e.entry.why_not(e, i, c)])
 	say("L %s (levels 0/1/../7)%s companies=%s" % [tag(), row, "/".join(fl.map(func(x): return str(x)))])
@@ -797,6 +916,7 @@ func _report() -> void:
 		pub[Defs.RES_IDS[r]] = sp[r]
 	say("W %s public=%s companies(orders,units)=%s stock: glass=%d concrete=%d electronics=%d alloy=%d steel=%d coal=%d" % [tag(),
 		_d(pub), _d(_short_firms()), c.stock[R.GLASS], c.stock[R.CONCRETE], c.stock[R.ELECTRONICS], c.stock[R.ALLOY], c.stock[R.STEEL], c.stock[R.COAL]])
+	say("C %s food_companies(n,use%%_sum,with_profit)=%s why_not=%s" % [tag(), _d(food_use), _d(food_why)])
 	say("G %s homes=%s works=%s farms=%s companies_L4up=%s" % [tag(), _d(why.homes), _d(why.works), _d(why.farm), _d(fw)])
 	say("T %s mean_us=%d worst_ms=%.1f people=%d colonists=%d buildings=%d run_s=%d" % [tag(), tk_sum / maxi(1, tk_n), tk_max / 1000.0,
 		ep, pop, c.buildings.size(), (Time.get_ticks_msec() - t0) / 1000])

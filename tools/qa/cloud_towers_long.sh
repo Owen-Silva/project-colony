@@ -22,7 +22,7 @@ while read -r x side _; do
 	log=$OUT/${x}_$side.log
 	n=$((n + 1))
 	echo "== seed $x side $side"
-	grep -aE "^(START|DISTRICT|RAISED|CREW|P|F|Q|L|M|W|G|T|S|S1|STUCK|RULE|DID|REFUSED|END) " "$log" | cut -c1-1800
+	grep -aE "^(START|DISTRICT|RAISED|CREW|P|N|F|Q|C|L|M|W|G|T|S|S1|STUCK|RULE|DID|REFUSED|END) " "$log" | cut -c1-1800
 	bad=$(grep -acE "SCRIPT ERROR|Parse Error|Error calling method" "$log")
 	errs=$((errs + bad))
 	[ "$bad" = 0 ] || grep -am 6 -A 3 -E "SCRIPT ERROR|Parse Error|Error calling method" "$log" | cut -c1-300
