@@ -25,7 +25,7 @@ const RUN := Orbit.Task.RUN
 # --- Helpers ---------------------------------------------------------------------------------------------------------
 
 ## Stands in for the ground's defences until lane O4's sky launchers are in: `n` of them, one shot each in ten seconds.
-class Sky extends RefCounted:
+class Guns extends RefCounted:
 	var n := 0
 	func sky_shots(_pid: int, now: int) -> int:
 		return n if now % 300 == 0 else 0
@@ -147,7 +147,7 @@ func test_orbit_launchers_shoot_at_attackers(t) -> void:
 	var g := Away._war(true)
 	var u = g[0]
 	var to: int = g[1]
-	var sky := Sky.new()
+	var sky := Guns.new()
 	sky.n = 2
 	u.bodies[to].defences = sky
 	while u.tick % 300 != 0:
@@ -443,7 +443,7 @@ func test_orbit_who_wins(t) -> void:
 	var g := Away._war(true)
 	var u = g[0]
 	var to: int = g[1]
-	u.bodies[to].defences = Sky.new()
+	u.bodies[to].defences = Guns.new()
 	print("orbit who wins: attackers left - defenders left (seconds)")
 	for n in range(1, 9):
 		var line := "%d fighters |" % n

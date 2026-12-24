@@ -477,7 +477,7 @@ static func _why_ship(u, pid: int, id: int, kind := -1) -> String:
 
 static func _why_go(u, pid: int, cmd: Dictionary) -> String:
 	if cmd.has("pad"):
-		return String(Flights.call("up_error", u, pid, cmd)) if _knows(Flights, "up_error") else E_LATER
+		return String(_ask(Flights, "up_error", [u, pid, cmd])) if _knows(Flights, "up_error") else E_LATER
 	var no := _why_ship(u, pid, int(cmd.ship))
 	if no != "":
 		return no
@@ -639,6 +639,10 @@ static func _why_lift(u, pid: int, cmd: Dictionary) -> String:
 static func _knows(script: GDScript, what: String) -> bool:
 	return script.get_script_method_list().any(func(m): return m.name == what)
 
+## A function that lane brings: called by its name, or this file would not load without it.
+static func _ask(script: GDScript, what: String, args: Array):
+	return script.callv(what, args)
+
 ## The whole answer to an order, its shape first: a broken one never reaches why().
 static func refusal(u, pid: int, cmd: Dictionary) -> String:
 	var bad := CmdCheck.refusal(cmd)
@@ -672,7 +676,7 @@ static func order(u, cmd: Dictionary) -> void:
 		"orbit_lift":
 			var r: Dictionary = u.fleet.ship(int(cmd.ship))
 			var men := Drops.lift(u.bodies[int(r.to)], pid, int(cmd.row))
-			var left := String(Manifest.call("take_up", r.load, men)) if not men.is_empty() else E_LIFT_FAR
+			var left := String(_ask(Manifest, "take_up", [r.load, men])) if not men.is_empty() else E_LIFT_FAR
 			if left != "":
 				Flights.tell(u, pid, int(r.to), left)
 
@@ -686,7 +690,7 @@ static func _add(list: Array, e: Dictionary, by_keys: Array) -> void:
 
 static func _go(u, pid: int, cmd: Dictionary) -> void:
 	if cmd.has("pad"):
-		var left := String(Flights.call("up", u, pid, cmd))
+		var left := String(_ask(Flights, "up", [u, pid, cmd]))
 		if left != "":
 			Flights.tell(u, pid, u.body_of(cmd), left)
 		return
