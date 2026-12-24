@@ -67,8 +67,11 @@ var pins := {}                    # lane crew-work: crew member id -> the public
 
 ## Lane cit-crew2: free crew staff open public jobs on their own every STAFF_TICKS (the old game's auto-assign, which
 ## citizens worlds have on from the start). Owen's + / - (cit_staff) sets a building's count and the auto fill keeps to
-## it. While a public site is open, half the crew stays free (staff_keep) to supply and build it.
+## it. While a public site is open, as many of the crew stay free as it can use, half of them at most (staff_keep).
 const STAFF_TICKS := 150
+## Lane idle-works: hands kept free for an open public site with nothing to carry, gather or build now (it waits for a
+## good nobody holds): enough to start the moment the good comes.
+const SITE_KEEP := 2
 ## Lane cit-food: the public jobs that put meals in the public stock (berries, crops, mutton), filled first while the
 ## public food is under FOOD_DAYS days of the crew's pay (food_low).
 const FOOD_KINDS := {"forager": true, "farm": true, "ranch": true}
@@ -775,10 +778,54 @@ static func no_crew_reason(col) -> String:
 			return ""
 	return NO_CREW
 
-## Crew kept off the public jobs for the public sites: half the crew (rounded up) while a public site is open, so
-## the site's goods are fetched or gathered and it gets built; none otherwise.
+## Crew kept off the public jobs for the public sites, so a site's goods are fetched or gathered and it gets built: what
+## the open public sites can use now (site_hands), half the crew (rounded up) at most; none with no public site open.
+## Lane idle-works (measured, seeds 1-4 after the charter): it was always half the crew, 22 people free of whom under 2
+## carried or built for a site, and half the time the only open site waited for a good nobody held.
 func staff_keep() -> int:
-	return (cit.crew_ids().size() + 1) / 2 if _public_site_open() else 0
+	var half: int = (cit.crew_ids().size() + 1) / 2
+	return mini(half, site_hands(half)) if half > 0 else 0
+
+## Lane idle-works: the hands the open public sites and level ups can use now, counted up to `most`: one a load on its
+## way, one a load the public can send, one a load hands can gather; all goods in: its builders. SITE_KEEP at least.
+## Building list order; a good is counted for the first site that can have it. Read only.
+func site_hands(most: int) -> int:
+	var col = c
+	var used := {}                     # good -> units counted for an earlier site
+	var n := 0
+	for b in col.buildings:
+		if int(b.get("own", 0)) != 0 or (b.done and not b.has("up")):
+			continue
+		var up: bool = b.done
+		var use := 0
+		if not col._skip_unreachable(b):
+			var cost: Array = Levels.step_cost(String(b.kind), int(b.up)) if up else Defs.cost_of(b)
+			var got: Array = b.up_dl if up else b.delivered
+			var coming: Array = b.up_inc if up else b.incoming
+			var need := false
+			for r in mini(cost.size(), Defs.RES_COUNT):
+				if int(got[r]) >= int(cost[r]):
+					continue
+				need = true
+				use += _loads(int(coming[r]))
+				var rem: int = int(cost[r]) - int(got[r]) - int(coming[r])
+				if rem <= 0:
+					continue
+				var have: int = mini(int(col.stock[r]) - int(col.stock_reserved[r]), avail_up(b, r) if up else avail_for(b, r))
+				var send: int = clampi(have - int(used.get(r, 0)), 0, rem)
+				used[r] = int(used.get(r, 0)) + send
+				use += _loads(send)
+				if not up and COMMONS_KIND.has(r):
+					use += _loads(rem - send)
+			if not need:
+				use = Levels.max_builders(int(b.up) if up else int(b.get("lv", 1)))
+		n += maxi(use, SITE_KEEP)
+		if n >= most:
+			return n
+	return n
+
+static func _loads(units: int) -> int:
+	return (maxi(units, 0) + Defs.CARRY_MAX - 1) / Defs.CARRY_MAX
 
 func _staff_step(tick: int) -> void:
 	if tick % STAFF_TICKS != STAFF_TICKS - 1:
