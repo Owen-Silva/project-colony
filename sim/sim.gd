@@ -520,6 +520,7 @@ func _found_colony(p, spot: Vector2i) -> void:
 	colony.tick = maxi(0, tick - 1)   # lane first-turn: a step's clock between two steps (founded while paused: orders come first). After the landing: its people keep their "born"
 	_enter_player(players[was])
 	_wire_others()
+	_rel_key = 1 if _rel_key > 0 else -1   # the new town's walls have no masks yet: the next _rel_sync sets them, whatever its key (1 is no real key; > 0 = tables are up)
 
 ## Every colony's `others`: the other colonies, pid order.
 func _wire_others() -> void:
