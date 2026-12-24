@@ -539,6 +539,8 @@ class Diary extends RefCounted:
 		for p in sim.players:
 			var c = p.colony
 			if c == null:
+				_rows.erase(int(p.pid))      # his town here is gone: the next one starts its own rows
+				_out.erase(int(p.pid))
 				continue
 			var row: Array = [_day, int(c.population())]
 			for r in Defs.RES_COUNT:
