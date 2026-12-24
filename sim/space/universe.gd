@@ -249,6 +249,10 @@ func _catch_up_rules(s, since := -1) -> void:
 		s._set_difficulty(home.difficulty)
 	if s.relations != null and home.relations != null and s.relations.pvp_setting != home.relations.pvp_setting:
 		s.relations.set_pvp(home.relations.pvp_setting, 0, s.tick)
+	if s.relations != null and home.relations != null:        # one day of notice for everybody: what is left of home's
+		var left: int = home.relations.notice_left(home.tick)
+		if s.relations.notice_left(s.tick) != left:
+			s.relations.armed_at = s.tick + left
 
 ## How long he has really been away: this planet's clock stood still while it slept, home's never does. Without this his
 ## grace of OFFLINE_GRACE_TICKS would start again at every waking. Home may have let him off the grace (relations.gd
