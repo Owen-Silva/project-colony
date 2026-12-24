@@ -10,6 +10,7 @@ extends CanvasLayer
 const GT = preload("res://ui/game_theme.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Map = preload("res://ui/space_map.gd")
+const Picker = preload("res://ui/landing_picker.gd")
 const Art = preload("res://ui/space_map_art.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const DealWords = preload("res://ui/diplo/deal_words.gd")
@@ -281,10 +282,16 @@ func _button(box: Control, n: String, text: String, on: Callable) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.theme_type_variation = &"GameButton"
 	GT.set_font(b, 1)
-	GT.set_min(b, Vector2(0, 17))
 	b.pressed.connect(on)
 	box.add_child(b)
+	_size(b)
 	return b
+
+## 17 art px high; in a phone's window big enough for a finger.
+func _size(b: BaseButton) -> void:
+	var t := Picker.thumb(root)
+	var least := 0 if b is CheckBox else 17
+	GT.set_min(b, Vector2(maxi(t, 17 if b.name == &"OrbitClose" else 0), maxi(t, least)))
 
 ## This button's sentence shows in the lowest line while the mouse is on it.
 func _tells(b: Button) -> void:
@@ -312,8 +319,7 @@ func _make_head() -> void:
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	sub.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_button(h, "OrbitHelp", "Help", func(): _show_help(not _help.visible))
-	var x := _button(h, "OrbitClose", "X", func(): close_pressed.emit())
-	GT.set_min(x, Vector2(17, 17))
+	_button(h, "OrbitClose", "X", func(): close_pressed.emit())
 
 func _scroll(box: Control) -> VBoxContainer:
 	var s := ScrollContainer.new()
@@ -416,6 +422,8 @@ func _fit() -> void:
 	for p in [_left, _right]:
 		GT.set_min(p, Vector2(CARD_W, 0))
 		p.size_flags_horizontal = Control.SIZE_FILL if wide else Control.SIZE_EXPAND_FILL
+	for b in root.find_children("*", "BaseButton", true, false):
+		_size(b)
 	sky.queue_redraw()
 
 func _show_help(on: bool) -> void:
@@ -640,6 +648,7 @@ func _fill_mine() -> void:
 		GT.set_font(c, 1)
 		c.pressed.connect(_tick_ship.bind(int(list[i].id)))
 		v.add_child(c)
+		_size(c)
 		_tells(c)
 		var bar := Bar.new()
 		v.add_child(bar)
@@ -1177,6 +1186,7 @@ class Alarm extends PanelContainer:
 	signal rang
 
 	const Theme_ = preload("res://ui/game_theme.gd")
+	const Picker_ = preload("res://ui/landing_picker.gd")
 	const MOST := 3
 	var hud = null
 	var col: VBoxContainer
@@ -1243,7 +1253,6 @@ class Alarm extends PanelContainer:
 		b.theme_type_variation = &"GameButton"
 		b.focus_mode = Control.FOCUS_NONE
 		Theme_.set_font(b, 1)
-		Theme_.set_min(b, Vector2(0, 16))
 		b.pressed.connect(show_orbit.emit.bind(int(_said[i][0])))
 		row.add_child(b)
 
@@ -1254,6 +1263,9 @@ class Alarm extends PanelContainer:
 			return
 		var room := get_viewport_rect().size.x - 20.0 * Theme_.ui_scale
 		for r in col.get_children():
+			var tall := Vector2(0, maxi(16, Picker_.thumb(self)))
+			if r.get_node("ShowOrbit").get_meta(&"gt_min", Vector2.ZERO) != tall:
+				Theme_.set_min(r.get_node("ShowOrbit"), tall)
 			var l: Label = r.get_node("Words")
 			var full := l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
 			var most := room - (r.get_node("ShowOrbit") as Control).get_combined_minimum_size().x - 24.0 * Theme_.ui_scale

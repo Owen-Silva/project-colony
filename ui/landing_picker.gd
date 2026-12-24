@@ -36,6 +36,8 @@ const GREEN := Color(0.12, 0.36, 0.14)
 const HAND := Vector2i(-1, -1)
 const GOOD := "A ship can land here."
 const NARROW := 500                   # art px: below this the list stands over the ground
+const PHONE_W := 480                   # screen px: a narrower window is a phone's
+const THUMB := 28                     # and a button in it at least this big
 const LOOKING := "Looking for good places..."
 const NONE := "No good place was found from here. Click on the ground to pick one yourself."
 
@@ -53,6 +55,7 @@ var spot := HAND                      # the picked tile
 var why := ""                         # "" = a ship may land on `spot`
 var spots: Array = []
 var lines: Array = []                 # one plain line per spot ("" = not looked at yet)
+var view := VIEW                      # the ground's size here: smaller where VIEW has no room
 var centre := Vector2.ZERO            # the tile in the middle of the view
 
 var _to := -1
@@ -175,12 +178,25 @@ func _button(parent: Control, text: String, nm: String) -> Button:
 	parent.add_child(b)
 	return b
 
+## The least size of a button for a finger, art px; 0 where a mouse does it.
+static func thumb(c: Control) -> int:
+	return ceili(float(THUMB) / GT.ui_scale) if c.is_inside_tree() and c.get_viewport_rect().size.x < PHONE_W else 0
+
 func _fit() -> void:
 	if root == null or not root.is_inside_tree():
 		return
 	root.offset_bottom = -GameMenuBar.reserve_px(root.get_viewport().get_visible_rect().size)
 	var narrow := root.get_viewport().get_visible_rect().size.x / GT.ui_scale < NARROW
 	_mid.vertical = narrow
+	view = VIEW
+	if narrow:
+		var edge := panel.get_theme_stylebox(&"panel").get_minimum_size().x + 4.0 * GT.ui_scale
+		view.x = mini(VIEW.x, floori((root.get_viewport().get_visible_rect().size.x - edge) / GT.ui_scale))
+	GT.set_min(ground, Vector2(view))
+	GT.set_min(line_lbl, Vector2(view.x, 0))
+	var t := thumb(root)
+	GT.set_min(ok_btn, Vector2(150, maxi(22, t)))
+	GT.set_min(close_btn, Vector2(0, t))
 	_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow else TextServer.AUTOWRAP_OFF
 	_tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow else Control.SIZE_FILL
 	ground.queue_redraw()
@@ -374,20 +390,20 @@ func _k() -> float:
 
 ## Tile -> art px in the view, the tile's top left corner.
 func _art(t: Vector2) -> Vector2:
-	return ((t - centre) * TILE + Vector2(VIEW) * 0.5).floor()
+	return ((t - centre) * TILE + Vector2(view) * 0.5).floor()
 
 ## Screen px in the view -> the tile there.
 func tile_at(p: Vector2) -> Vector2i:
-	return Vector2i(((p / _k() - Vector2(VIEW) * 0.5) / TILE + centre).floor())
+	return Vector2i(((p / _k() - Vector2(view) * 0.5) / TILE + centre).floor())
 
 ## Where a tile's middle is on the screen (the qa clicks there).
 func screen_pos(t: Vector2i) -> Vector2:
 	var d := Vector2(t) - centre
 	d.x = fposmod(d.x + Defs.WORLD_W * 0.5, Defs.WORLD_W) - Defs.WORLD_W * 0.5
-	return ground.global_position + ((d + Vector2(0.5, 0.5)) * TILE + Vector2(VIEW) * 0.5) * _k()
+	return ground.global_position + ((d + Vector2(0.5, 0.5)) * TILE + Vector2(view) * 0.5) * _k()
 
 func _chunks_in_view() -> Array:
-	var half := Vector2(VIEW) * 0.5 / TILE
+	var half := Vector2(view) * 0.5 / TILE
 	var a := Vector2i(((centre - half) / N).floor())
 	var b := Vector2i(((centre + half) / N).floor())
 	var out: Array = []

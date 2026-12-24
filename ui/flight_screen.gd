@@ -6,6 +6,7 @@ extends CanvasLayer
 
 const GT = preload("res://ui/game_theme.gd")
 const Map = preload("res://ui/space_map.gd")
+const Picker = preload("res://ui/landing_picker.gd")
 const Art = preload("res://ui/space_map_art.gd")
 const SpaceArt = preload("res://game/art/space_art.gd")
 const SpaceView = preload("res://game/space_view.gd")
@@ -136,6 +137,7 @@ func setup(hud) -> void:
 	card_pick.pressed.connect(func(): pick_pressed.emit(int(ship.get("id", 0))))
 	see_btn = _button(h, "FlightSee", "See the flight")
 	see_btn.pressed.connect(open)
+	root.resized.connect(_fit)
 	_fit()
 
 func _label(box: Control, n: String, font: int) -> Label:
@@ -169,6 +171,8 @@ func _strip(box: Control, w: int) -> Control:
 	return s
 
 func _fit() -> void:
+	for b: Button in [pick_btn, towns_btn, turn_btn, wait_btn, run_btn, card_pick, see_btn]:
+		GT.set_min(b, Vector2(0, Picker.thumb(root)))
 	scene.queue_redraw()
 
 func is_open() -> bool:
