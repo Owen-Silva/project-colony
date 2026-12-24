@@ -467,7 +467,7 @@ func _gift(s, pid: int) -> bool:
 	for w in KEEP:
 		c.deposit_goods(int(w[0]), maxi(0, int(w[1]) - int(c.stock[w[0]])))   # by the books of the citizens too
 	pad["rk"] = {"s": Pad.STEPS.size(), "n": 0}
-	c.set_workers(int(pad.id), 4)
+	c.set_workers(int(pad.id), 6)
 	return true
 
 static func _put(c, kind: String, x: int, y: int) -> Dictionary:
@@ -526,10 +526,21 @@ func _play_all() -> void:
 
 func _day_line(day: int) -> void:
 	var u = host.uni
-	print("DAY %d tick=%d people=%s trips=%d ships=%d colonies=%d asleep=%d weighed=%d orders=%d machines=%d s=%d zero=%s" % [day, u.tick,
+	print("DAY %d tick=%d people=%s trips=%d ships=%d colonies=%d asleep=%d weighed=%d orders=%d machines=%d s=%d pads=%s zero=%s" % [day, u.tick,
 		"/".join(u.home.players.map(func(p): return str(0 if p.colony == null else p.colony.agents.size()))), trips,
 		u.fleet.rows.size(), towns.size(), u.naps.size(), weighed, orders, 2 + cls.size() - (0 if here.has(2) else 1),
-		(Time.get_ticks_msec() - t_start) / 1000, _zero()])
+		(Time.get_ticks_msec() - t_start) / 1000, _pad_words(), _zero()])
+
+## Every home pad: which step its rocket is at and why it does not go on.
+func _pad_words() -> String:
+	var out: Array = []
+	for pid in 3:
+		if host.uni.home.player(pid).colony == null:
+			continue
+		for b in _pads(pid):
+			out.append("%d:%s%s" % [pid, "-" if not b.has("rk") else "%d.%d" % [int(b.rk.s), int(b.rk.n)],
+				"" if Pad.why(host.uni.home, b) == "" else "(%s)" % Pad.why(host.uni.home, b)])
+	return "[%s]" % " ".join(out)
 
 func _zero() -> String:
 	var z := KINDS.filter(func(k): return int(kinds.get(k, 0)) == 0)
@@ -946,15 +957,19 @@ func _launch(u, pid: int, body: int, pad: int, to: int) -> void:
 	if rng.randi_range(0, 1) == 0:
 		var spots: Array = u.good_spots(to, pid)
 		if not spots.is_empty():
-			at = spots[rng.randi_range(0, spots.size() - 1)]
+			at = _one_of(spots)
 	_order(pid, body, Commands.space_launch(0, pad, to, at.x, at.y))
+
+## Mostly the first place, a player's own free pad if he has one: a ship in the open at home is taken apart.
+func _one_of(spots: Array) -> Vector2i:
+	return spots[0] if rng.randi_range(0, 3) > 0 else spots[rng.randi_range(0, spots.size() - 1)]
 
 func _pick(u, pid: int, id: int, to: int, slow: bool) -> bool:
 	var spots: Array = u.good_spots(to, pid)
 	if spots.is_empty():
 		_note("no good place on planet %d for player %d" % [to, pid])
 		return false
-	var at: Vector2i = spots[rng.randi_range(0, spots.size() - 1)]
+	var at := _one_of(spots)
 	var c := Commands.space_land(0, id, at.x, at.y)
 	if slow:
 		_weigh(pid, to, c, "land")
@@ -1017,7 +1032,7 @@ func _build(u, p: Dictionary, pid: int) -> bool:
 	for b in _pads(pid):
 		if not p.staff.has(int(b.id)):
 			p.staff[int(b.id)] = true
-			_order(pid, HOME, Commands.set_workers(0, int(b.id), 4))
+			_order(pid, HOME, Commands.set_workers(0, int(b.id), 6))
 			return true
 		if not b.has("rk") and not ordered.has("%d@%d" % [pid, int(b.id)]):
 			ordered["%d@%d" % [pid, int(b.id)]] = true

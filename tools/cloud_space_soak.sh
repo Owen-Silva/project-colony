@@ -21,7 +21,11 @@ one() {
 export -f one capped
 export G OUT WALL
 bad=0
-errors() { grep -am 6 -A3 -E "SCRIPT ERROR|Parse Error|Error calling method" "$1" | cut -c1-300 && bad=1; }
+errors() {
+	grep -aqE "SCRIPT ERROR|Parse Error|Error calling method" "$1" || return 0
+	bad=1
+	grep -am 6 -A3 -E "SCRIPT ERROR|Parse Error|Error calling method" "$1" | cut -c1-300
+}
 
 if [ "$SEEDS" = breaks ]; then
 	declare -A want=([cargo]="goods lost on the way" [late]="machine B differs" [forget]="is missing")
