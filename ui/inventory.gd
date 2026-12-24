@@ -661,6 +661,11 @@ func _pack_blocks(cw: float, k: int) -> void:
 			seen[w] = true
 			o.append([w, _flow_rows(ws, w)])
 		if o.is_empty():                       # tiny screen: the narrowest shape (it may still overflow)
+			# nits-3: Defence alone was 778 px across at 1024x768 and pushed the stock column off the window
+			for cap in range(mini(mini(n, 5), maxi(2, ceili(n / 2.0))) - 1, 0, -1):
+				if narrow <= cw:
+					break
+				narrow = minf(narrow, _tight_width(ws, _cap_width(ws, cap)))
 			o.append([narrow, _flow_rows(ws, narrow)])
 		opts.append(o)
 	var pick: Array = []
