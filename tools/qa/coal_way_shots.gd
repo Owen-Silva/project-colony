@@ -1,5 +1,5 @@
 extends SceneTree
-## Lane coal-way: the warning, the generator without coal and the used-up mine in the real game (main.tscn, a town with
+## Lanes coal-way and ore-way: the warnings, the generator without coal, the smelter without iron ore and the used-up mines in the real game (main.tscn, a town with
 ## citizens), at one window size. Ends with "CW DONE <WxH> shots=N". Run: tools/qa/cloud_coal_way_shots.sh
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -70,19 +70,59 @@ func _run() -> void:
 	main.select_building(gen)
 	print("CW CARD %s" % [T.CH.s3_lines(s, c.building(gen), Defs.bdef("coal_generator"))])
 	await qa.wait(0.6)
-	var info: Label = main.hud_colony._info              # its first line, read without scrolling
+	_first(main, "No coal in the store.")
+	await qa.shot("2_generator")
+	T._leave(c, rows[0], 0)
+	await _mine_card(main, qa, mine, "3_mine")
+	main.deselect()
+	# iron ore: the same warning, the smelter that stands still, the empty mine
+	rows = T._coal(c, Defs.COLONY_RADIUS, Defs.Deposit.IRON).filter(func(d): return T._spot(c, d) != T.NONE)
+	p = T._spot(c, rows[0])
+	mine = c.place("mine", p.x, p.y)
+	c.debug_complete(mine)
+	for d in rows:
+		T._leave(c, d, 0)
+	T._leave(c, rows[0], 150)
+	var smelter: int = TW._site(c, "smelter", 10).id
+	c.debug_complete(smelter)
+	await qa.wait(8.0)
+	main.hud.clear_news()
+	c._way_start(Defs.Res.IRON_ORE, {})
+	n = 0
+	while n < 9000 and T._count(s, "Iron ore near home is running low") == 0 and c.ways["iron ore"].has("look"):
+		s.step()
+		n += 1
+	told = await qa.until(func(): return main.hud.toast_text().contains("Iron ore near home"), 20.0)
+	print("CW TOLD %s '%s'" % [told, main.hud.toast_text()])
+	await qa.wait(0.4)
+	await qa.shot("4_iron_warning")
+	await qa.wait(6.0)
+	TW._set_town(c, Defs.Res.IRON_ORE, 0)
+	TW._set_town(c, Defs.Res.COAL, 9)
+	main.select_building(smelter)
+	print("CW CARD %s" % [T.CH.s3_lines(s, c.building(smelter), Defs.bdef("smelter"))])
+	await qa.wait(0.6)
+	_first(main, "No iron ore in the store.")
+	await qa.shot("5_smelter")
+	T._leave(c, rows[0], 0)
+	await _mine_card(main, qa, mine, "6_iron_mine")
+	print("CW DONE %dx%d shots=%d" % [size.x, size.y, qa.shots.size()])
+	quit()
+
+func _mine_card(main, qa, mine: int, shot: String) -> void:
+	main.select_building(mine)
+	print("CW MINE %s" % [T.CH.s3_lines(main.sim, main.sim.colony.building(mine), Defs.bdef("mine"))])
+	await qa.wait(0.6)
+	_first(main, "Status: deposit used up")
+	await qa.shot(shot)
+
+## The card's first line, read without scrolling.
+func _first(main, want: String) -> void:
+	var info: Label = main.hud_colony._info
 	var first := info.text.get_slice("\n", 0)
 	var end := info.get_character_bounds(first.length() - 1)
 	end.position += info.global_position
-	var whole: bool = info.is_visible_in_tree() and first.begins_with("No coal in the store.") and end.has_area() \
+	var whole: bool = info.is_visible_in_tree() and first.begins_with(want) and end.has_area() \
 			and [main.hud_colony._info_box, main.hud_colony._mid_box, main.hud_colony.panel].all(func(b): return b.get_global_rect().grow(1).encloses(end)) \
 			and root.get_visible_rect().encloses(end)
 	print("CW FIRST %s rows=%d '%s'" % [whole, roundi((end.end.y - info.global_position.y) / info.get_line_height()), first])
-	await qa.shot("2_generator")
-	T._leave(c, rows[0], 0)
-	main.select_building(mine)
-	print("CW MINE %s" % [T.CH.s3_lines(s, c.building(mine), Defs.bdef("mine"))])
-	await qa.wait(0.6)
-	await qa.shot("3_mine")
-	print("CW DONE %dx%d shots=%d" % [size.x, size.y, qa.shots.size()])
-	quit()

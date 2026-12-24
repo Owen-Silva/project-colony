@@ -16,7 +16,7 @@ const NONE := Vector2i(-1, -1)
 const GO := "explore to find coal farther out, then build an outpost and a mine there"
 const LOW := "Coal near home is running low: about "
 const END := "A deposit of coal is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund)."
-const IRON_END := "A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit."
+const OLD_END := "A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit."
 
 # --- Helpers ---
 
@@ -35,9 +35,9 @@ static func _loaded(s):
 	s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
 	return s2
 
-static func _coal(c, r: int) -> Array:
+static func _coal(c, r: int, dep := Defs.Deposit.COAL) -> Array:
 	return c.world.deposits_in_rect(c.home.x - r, c.home.y - r, 2 * r + 1, 2 * r + 1).filter(
-		func(d): return int(d.kind) == Defs.Deposit.COAL and c.deposit_left(int(d.id)) > 0)
+		func(d): return int(d.kind) == dep and c.deposit_left(int(d.id)) > 0)
 
 ## The test's own look: where a mine can be built on deposit d, by the question the build menu asks.
 static func _spot(c, d: Dictionary) -> Vector2i:
@@ -45,7 +45,7 @@ static func _spot(c, d: Dictionary) -> Vector2i:
 		for oy in [0, -1]:
 			for ox in [0, -1]:
 				var p := Vector2i(posmod(q.x + ox, Defs.WORLD_W), q.y + oy)
-				if c.placement_error("mine", p.x, p.y) == "" and Industry.mine_deposit(c, p.x, p.y, Vector2i(2, 2), 1 << Defs.Deposit.COAL) == int(d.id):
+				if c.placement_error("mine", p.x, p.y) == "" and Industry.mine_deposit(c, p.x, p.y, Vector2i(2, 2), 1 << int(d.kind)) == int(d.id):
 					return p
 	return NONE
 
@@ -61,13 +61,13 @@ static func _mine(t, c, d: Dictionary) -> Dictionary:
 	t.check(int(b.get("dep", -1)) == int(d.id), "on deposit %d: %s" % [int(d.id), b.get("dep")])
 	return b
 
-## A town that may build mines, with `left` coal under its one mine and `free` in a second deposit (-1: it has none).
-static func _town(t, left: int, free := -1, seed_n := 1) -> Dictionary:
+## A town that may build mines, with `left` coal (or ore) under its one mine and `free` in a second deposit (-1: none).
+static func _town(t, left: int, free := -1, seed_n := 1, dep := Defs.Deposit.COAL) -> Dictionary:
 	var s = Sim.new()
 	s.new_game(seed_n)
 	var c = s.colony
 	c.tech.done["mining"] = true
-	var rows: Array = _coal(c, Defs.COLONY_RADIUS).filter(func(d): return _spot(c, d) != NONE)
+	var rows: Array = _coal(c, Defs.COLONY_RADIUS, dep).filter(func(d): return _spot(c, d) != NONE)
 	t.check(rows.size() >= (1 if free < 0 else 2), "seed %d: deposits a mine can stand on: %d" % [seed_n, rows.size()])
 	var b := _mine(t, c, rows[0])
 	for d in rows:
@@ -88,10 +88,10 @@ static func _day(t, s) -> int:
 
 static func _end(t, s) -> int:
 	var n := 0
-	while n < 9000 and s.players.any(func(p): return _note(p.colony).has("look")):
+	while n < 9000 and s.players.any(func(p): return p.colony.ways.values().any(func(w): return w.has("look"))):
 		s.step()
 		n += 1
-	t.check(n < 9000, "the look ends: %s" % [_note(s.colony)])
+	t.check(n < 9000, "every look ends: %s" % [s.colony.ways])
 	return n
 
 static func _dir(c, x: int, y: int) -> String:
@@ -290,12 +290,12 @@ func test_the_last_deposit_at_home_ends(t) -> void:
 	_day(t, w.s)
 	t.check(w.s.events.filter(func(e): return String(e).contains("xplore to find coal")).size() == 1, "said once: %s" % _said(w.s))
 
-func test_iron_keeps_its_words(t) -> void:
-	for sand in [false, true]:
-		var w := _town(t, 900)
-		w.c.sandbox = sand
-		w.c.deposit_ended(R.COAL if sand else R.IRON)
-		t.check(_count(w.s, IRON_END) == 1 and w.c.ways.is_empty(), "sandbox %s: %s" % [sand, _said(w.s)])
+## (ore-way: iron ore has the town's words too now, tests/test_ore_way.gd; only a sandbox keeps the old ones.)
+func test_a_sandbox_keeps_the_old_words(t) -> void:
+	var w := _town(t, 900)
+	w.c.sandbox = true
+	w.c.deposit_ended(R.COAL)
+	t.check(_count(w.s, OLD_END) == 1 and w.c.ways.is_empty(), "%s" % _said(w.s))
 
 # --- 3: the panel ---
 
@@ -324,12 +324,10 @@ func test_words_of_a_generator_without_coal(t) -> void:
 func test_words_of_a_used_up_mine(t) -> void:
 	var w := _town(t, 0, 250)
 	var c = w.c
-	t.check(CH.status_words(c, w.b, "deposit used up") == "deposit used up - remove it (refund)", "'%s'" % CH.status_words(c, w.b, "deposit used up"))
+	t.check(CH.status_words(c, w.b, "deposit used up") == "deposit used up. Build a mine at the coal near home.", "not looked yet: '%s'" % CH.status_words(c, w.b, "deposit used up"))
 	_day(t, w.s)
 	var lines: Array = CH.s3_lines(w.s, w.b, Defs.bdef("mine"))
-	t.check(lines.has("Status: deposit used up - " + c.way_out(R.COAL)) and c.way_out(R.COAL).begins_with("build a mine on the coal "), "%s" % [lines])
-	w.b.ore = R.IRON
-	t.check(CH.status_words(c, w.b, "deposit used up") == "deposit used up - build a new mine on another ore or coal deposit", "iron: '%s'" % CH.status_words(c, w.b, "deposit used up"))
+	t.check(lines[0] == "Status: deposit used up. " + _cap(c.way_out(R.COAL)) + "." and c.way_out(R.COAL).begins_with("build a mine on the coal "), "first, with the way: %s" % [lines])
 
 # --- Saves, players, turns ---
 

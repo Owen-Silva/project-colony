@@ -13,7 +13,7 @@ class WayPlayer extends BT.TownPlayer:
 		var c = s.colony
 		for e in s.events:
 			var t := String(e)
-			if t.contains("Coal near home") or t.contains("no coal to dig") or t.contains("deposit"):
+			if t.contains("Coal near home") or t.contains("no coal to dig") or t.contains("Iron ore near home") or t.contains("no iron ore to dig") or t.contains("deposit"):
 				say("SAID day=%.2f %s" % [float(s.tick) / DAY, t])
 		if int(s.tick) % (DAY / 2) != 0:
 			return
