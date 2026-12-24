@@ -6,6 +6,8 @@ extends SceneTree
 ##   "RB out state=S first|again ticks=N all_ms=A max_ms=M at_tick=T out=1|0": the look farther out, everything explored
 ##   "RB place seed=S block=B dist=D chunks=C ok=1|0 why=W": the first place in each block of that look, from the north-west
 ##       (chunks = the ground its way check reads), "RB order seed=S ...": places tried until one is good, by order (block = the old one)
+##   "RB six cold|kept place|out ticks=N max_ms=M": six towns of one world in the same look on the same ticks, all of them
+##       together in one tick; "RB six bound max_ms=M": no tick can cost more: every block and six full checks for each town
 ##   "RB tick state=S max_ms=M": the dearest single call over one whole day, looks and lines included
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -155,6 +157,60 @@ func _places(s, seed_n: int) -> void:
 				break
 		print("RB order seed=%d by=%s places=%d tried=%d good=%d" % [seed_n, how, rows.size(), n, rows.filter(func(r): return r[2]).size()])
 
+func _six() -> void:
+	var s = Sim.new()
+	s.new_game(1)
+	var h: Vector2i = s.colony.home
+	for i in range(1, 6):
+		var at: Vector2i = s.find_landing(posmod(h.x + 400 * i, Defs.WORLD_W), h.y)
+		s.add_player("Town %d" % i, "", i, at)
+	for i in 60:
+		s.step()
+	var towns: Array = []
+	for p in s.players:
+		p.explore.reveal_disc(s.world, p.colony.home.x, p.colony.home.y, p.colony.OUT_R + 90)
+		towns.append(p.colony)
+	print("RB six towns=%d homes=%s" % [towns.size(), towns.map(func(c): return c.home)])
+	for what in ["place", "out"]:
+		for turn in ["cold", "kept"]:
+			for c in towns:
+				c.rock = {"low": 1, "none": 1, "told": 1, "ops": 0, "look": [c.LOOK_PLACE if what == "place" else c.LOOK_OUT, 0, 0, 0]}
+				if turn == "cold":
+					c._reach_memo.clear()
+			if turn == "cold":
+				s.world.path_cache = null
+			var n := 0
+			var top := 0
+			var over := 0
+			var going := true
+			while going:
+				going = false
+				var t0 := Time.get_ticks_usec()
+				for c in towns:
+					if c.rock.has("look"):
+						if what == "place" and int(c.rock.look[0]) == c.LOOK_OUT:
+							c.rock.erase("look")
+							continue
+						c._tick_look()
+						going = true
+				var dt := Time.get_ticks_usec() - t0
+				top = maxi(top, dt)
+				over += int(dt > 6000)
+				n += 1
+			print("RB six %s %s ticks=%d max_ms=%.2f over_6ms=%d" % [turn, what, n, top / 1000.0, over])
+	var most := 0
+	var past := 0
+	for bi in 64:
+		var t0 := Time.get_ticks_usec()
+		for c in towns:
+			c._place_step(c.home, Defs.COLONY_RADIUS, null, bi << 8)
+			for j in 6:
+				c.placement_error("quarry", posmod(c.home.x - 64 + bi % 8 * 16 + 2 * j, Defs.WORLD_W), c.home.y - 64 + bi / 8 * 16 + 2 * j)
+		var dt := Time.get_ticks_usec() - t0
+		most = maxi(most, dt)
+		past += int(dt > 6000)
+	print("RB six bound max_ms=%.2f over_6ms=%d of 64" % [most / 1000.0, past])
+
 func _initialize() -> void:
 	Sim.citizens_new_worlds = true
 	var s = Sim.new()
@@ -190,5 +246,6 @@ func _initialize() -> void:
 		w.player(0).explore.reveal_disc(w.world, k.home.x, k.home.y, k.OUT_R + 90)
 		_out(w, "town%d" % n)
 		_places(w, n)
+	_six()
 	print("RB DONE")
 	quit(0)
