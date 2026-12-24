@@ -456,12 +456,12 @@ static func _tech_count(sim) -> int:
 
 ## What the lock states depend on: MY colony's tech tree itself and how many nodes are done. The count alone kept the
 ## last world's locks when another world (or a rejoin) had as many researched nodes, but different ones.
-## Signing the town charter opens a stage without a new node, so it counts too (rel-fix).
+## Signing the town charter opens a stage without a new node, so it counts too (rel-fix), and so does the sandbox.
 static func _tech_key(sim) -> int:
 	var c = Contract.colony(sim) if sim != null and sim.colony != null else null
 	if c == null or not ("tech" in c) or c.tech == null:
 		return 0
-	return (int(c.tech.get_instance_id()) * 1021 + _tech_count(sim)) * 2 + int(c.tech.chartered)
+	return (int(c.tech.get_instance_id()) * 1021 + _tech_count(sim)) * 4 + int(c.tech.chartered) * 2 + int(c.tech.sandbox)
 
 ## Recompute which catalog items are locked and restyle the tiles whose state changed. Runs on open()
 ## and when the researched count changes (refresh), never per frame.
@@ -1031,8 +1031,10 @@ func show_levels(id: String) -> void:
 	_restate_chips()
 
 func _restate_chips() -> void:
+	var c = Contract.colony(_sim) if _sim != null else null
 	for ch in lv_chips:
 		var b := ch[0] as Button
+		b.visible = int(ch[2]) <= Contract.top_here(c, String(ch[1]), Levels.base_level(String(ch[1])))
 		var why := level_lock(String(ch[1]), int(ch[2]))
 		var nm := Levels.level_name(String(ch[1]), int(ch[2]))
 		if nm == "":
