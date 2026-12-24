@@ -42,17 +42,7 @@ func _init() -> void:
 	var v := VBoxContainer.new()
 	GameTheme.set_sep(v, 2)
 	add_child(v)
-	# lane births: the pull line stands beside the title, so the couples' line below takes its row and the card is no taller
-	var head_row := HBoxContainer.new()
-	head_row.name = "FamiliesHead"
-	GameTheme.set_sep(head_row, 6)
-	v.add_child(head_row)
-	var head := _label(head_row, "Families", 20)
-	head.add_theme_color_override("font_color", TITLE)
-	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_pull = _label(head_row, "", 17)
-	_pull.name = "Pull"
-	_pull.visible = false
+	_label(v, "Families", 20).add_theme_color_override("font_color", TITLE)
 	_none = _label(v, "No family data", 17)
 	_none.modulate = Color(1, 1, 1, 0.8)
 	_body = VBoxContainer.new()
@@ -88,6 +78,8 @@ func _init() -> void:
 		b.pressed.connect(_on_policy.bind(String(p)))
 		row.add_child(b)
 		_buttons[String(p)] = b
+	_pull = _label(_body, "", 17)
+	_pull.name = "Pull"
 	_stop = _label(_body, "", 17)
 	_stop.name = "NoChild"
 	_stop.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART      # two short lines, never a wider card
@@ -118,7 +110,6 @@ func refresh(sim) -> void:
 		_none.visible = not has
 	if _body.visible != has:
 		_body.visible = has
-		_pull.visible = has
 	if not has:
 		return
 	var b: Dictionary = f.bands(Contract.colony(sim))
