@@ -21,12 +21,14 @@ echo "ORBIT ART GATE $([ $bad = 0 ] && echo OK || echo BAD)"
 bash tools/qa/cloud_space_tests.sh "$1"
 [ "${2:-}" = red ] || exit $bad
 red=0
-while read -r CASE WANT; do   # an old piece back: exactly that test must fail
+grep -aqE "[1-9][0-9]* passed, 0 failed" t_test_orbit_art.log || { echo "RED: the test is not green to begin with"; red=1; }
+while read -r CASE WANT; do   # an old piece back: exactly one test must fail, the one named for it
 	python3 tools/qa/orbit_art_red.py "$CASE" || red=1
 	COLONY_TEST_ONLY=test_orbit_art capped "red_$CASE.log" 900 "$G" --headless --path . -s tests/run_tests.gd </dev/null
 	echo "== red $CASE: $(grep -aE '[0-9]+ passed' "red_$CASE.log" | tail -1)"
 	grep -aE "^FAIL|SCRIPT ERROR|Parse Error|^  \[" "red_$CASE.log" | cut -c1-220 | head -6
-	grep -aE "FAIL" "red_$CASE.log" | grep -aq "$WANT" || red=1
+	grep -aE "FAIL" "red_$CASE.log" | grep -aq "$WANT" || { echo "  $WANT is not red"; red=1; }
+	grep -aqE "[1-9][0-9]* passed, 1 failed" "red_$CASE.log" || { echo "  not exactly one red test"; red=1; }
 	grep -aqE "SCRIPT ERROR|Parse Error" "red_$CASE.log" && red=1
 done < <(python3 tools/qa/orbit_art_red.py)
 cp ui/orbit_art.gd.new ui/orbit_art.gd

@@ -61,10 +61,10 @@ func _run() -> void:
 	await _page("sky_2x", Vector2i(1280, 720), func(b): _sky(b, Vector2(640, 360), 2.0))
 	await _page("sky_phone", Vector2i(393, 620), func(b): _sky(b, Vector2(393, 620), 1.0))
 	_ground()
-	await _page("navy", Vector2i(1240, 560), _navy)
-	await _page("marks", Vector2i(1240, 640), _marks)
+	await _page("navy", Vector2i(1240, 460), _navy)
+	await _page("marks", Vector2i(1460, 640), _marks)
 	_piece = ImageTexture.create_from_image(_tint(Walls.defence("sky_launcher", 0), TINTS[0]))
-	await _page("owner", Vector2i(1600, 1640), _owner)
+	await _page("owner", Vector2i(1600, 1730), _owner)
 	await _bench()
 	print("summary: orbit art shots=%d errors=%d" % [_shots, _errors])
 	quit(0 if _errors == 0 else 1)
@@ -203,7 +203,7 @@ func _sheet(b: CanvasItem, ground: Array, ink: Color) -> void:
 	_say(b, Vector2(20, 830), "wreck", ink)
 	for k in 3:
 		for i in 6:
-			_big(b, Vector2(100 + i * 160 + (960 if k == 1 else 0) * 0.86, 910 + (170 if k == 2 else 0)), 3.0)
+			_big(b, Vector2((960 if k == 1 else 100) + i * (160 if k == 2 else 130), 910 + (170 if k == 2 else 0)), 3.0)
 			OA.wreck(b, k, Vector2.ZERO, i * 0.17 + 0.04)
 	_say(b, Vector2(1020, 1010), "launcher, pod", ink)
 	for z: Array in [[1070.0, 6.0], [1140.0, 3.0], [1180.0, 1.0]]:
@@ -239,7 +239,7 @@ func _sky(b: CanvasItem, size: Vector2, z: float, corner := Vector2.ZERO) -> voi
 	var w := size.x
 	var h := size.y * 0.7
 	var ships := [[0, 0.14, 0.24, 1, 0], [1, 0.30, 0.16, 1, 1], [1, 0.32, 0.40, 1, 1], [2, 0.18, 0.56, 1, 2], [1, 0.36, 0.66, 1, 0],
-		[2, 0.80, 0.24, -1, 1], [1, 0.64, 0.14, -1, 1], [1, 0.62, 0.46, -1, 2], [0, 0.86, 0.54, -1, 0], [0, 0.66, 0.74, -1, 1]]
+		[2, 0.80, 0.24, -1, 1], [1, 0.64, 0.14, -1, 1], [1, 0.62, 0.46, -1, 2], [0, 0.86, 0.54, -1, 0], [0, 0.82, 0.80, -1, 1]]
 	for s: Array in ships:
 		var at := Vector2(w * s[1], h * s[2] + 20.0)
 		OA.ship(b, s[0], at, s[3], s[1] * 3.0, s[4])
@@ -298,10 +298,11 @@ func _under(b: CanvasItem, at: Vector2, text: String, ink: Color = Color("#c3cbe
 	_say(b, at - Vector2(_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x / 2, 0), text, ink, px)
 
 func _owner(b: CanvasItem) -> void:
-	_bands(b, Rect2(0, 0, 1600, 1640), MAP)
+	var soft := Color("#c3cbe4")
+	_bands(b, Rect2(0, 0, 1600, 1730), MAP)
 	_say(b, Vector2(40, 60), "Ships in the sky over a planet", P.WHITE, 36)
-	_say(b, Vector2(40, 96), "Blue-green with a square flag is yours. Red with a flag cut into two tails is the enemy.", Color("#c3cbe4"), 20)
-	var does := [["Carries soldiers and drops them on the planet.", "It cannot shoot."],
+	_say(b, Vector2(40, 96), "Blue-green with a square flag is yours. Red with a flag cut into two tails is the enemy.", soft, 20)
+	var does := [["Carries people, goods and soldiers.", "It cannot shoot."],
 		["Shoots at enemy ships. Can also shoot at", "one place on the ground near your soldiers."],
 		["A big gun station with solar wings.", "It stays in the sky and never lands."]]
 	for k in 3:
@@ -312,45 +313,46 @@ func _owner(b: CanvasItem) -> void:
 			_big(b, at, 6.0)
 			OA.ship(b, k, Vector2.ZERO, 1 - foe * 2, 0.1, 0)
 			_under(b, at + Vector2(0, 108), ["yours", "enemy"][foe])
-	_card(b, Rect2(40, 450, 490, 260), "The sign on the flag", ["It shows what a ship was told to do."])
+	_card(b, Rect2(40, 450, 490, 310), "The sign on the flag", ["It shows what a ship was told to do."])
 	for i in 3:
-		_big(b, Vector2(130 + i * 155, 570), 5.0)
+		_big(b, Vector2(135 + i * 150, 590), 5.0)
 		OA.ship(b, 1, Vector2.ZERO, 1, 0.1, i)
-		_under(b, Vector2(130 + i * 155, 640), TASK_NAMES[i])
-	_card(b, Rect2(555, 450, 490, 260), "Sky launcher", ["Stands on the ground and shoots rockets", "at enemy ships in the sky."])
-	b.draw_set_transform(Vector2(610, 480), 0.0, Vector2(4, 4))
-	b.draw_texture(_piece, Vector2(0, -2))
-	_under(b, Vector2(680, 660) + Vector2(0, -8), "in your town")
-	_big(b, Vector2(900, 610), 6.0)
+		_under(b, Vector2(135 + i * 150, 672), TASK_NAMES[i])
+	_card(b, Rect2(555, 450, 490, 310), "Sky launcher", ["Stands on the ground and shoots rockets", "at enemy ships in the sky."])
+	b.draw_set_transform(Vector2(640, 498), 0.0, Vector2(3, 3))
+	b.draw_texture(_piece, Vector2.ZERO)
+	_under(b, Vector2(688, 684), "in your town")
+	_big(b, Vector2(900, 640), 6.0)
 	OA.launcher(b, Vector2.ZERO, 0.0)
-	_under(b, Vector2(900, 652), "seen from the sky")
-	_card(b, Rect2(1070, 450, 490, 260), "Shots", ["A shot flies slowly enough to see where it goes."])
+	_under(b, Vector2(900, 684), "seen from the sky")
+	_card(b, Rect2(1070, 450, 490, 310), "Shots", ["Each kind of shot has its own shape."])
 	for i in 3:
-		_big(b, Vector2(1160 + i * 155, 570), 6.0)
+		_big(b, Vector2(1160 + i * 155, 590), 6.0)
 		OA.shot(b, Vector2(-8, 0), Vector2(8, 0), i, 0.5)
-		_under(b, Vector2(1160 + i * 155, 640), ["ship at ship", "ship at ground", "launcher rocket"][i])
-	_card(b, Rect2(40, 730, 490, 310), "Landing capsule", ["Your soldiers come down in it. It gets hot first,", "then a parachute opens."])
+		_under(b, Vector2(1160 + i * 155, 672), ["ship at ship", "ship at ground", "launcher rocket"][i])
+	_card(b, Rect2(40, 780, 490, 310), "Landing capsule", ["Your soldiers come down in it. It gets hot first,", "then a parachute opens."])
 	_big(b, Vector2.ZERO, 1.0)
-	b.draw_rect(Rect2(60, 785, 450, 180), P.GRASS[2])
+	b.draw_rect(Rect2(60, 835, 450, 180), P.GRASS[2])
 	for i in 3:
-		_big(b, Vector2(135 + i * 150, 895), 5.0)
+		_big(b, Vector2(135 + i * 150, 945), 5.0)
 		OA.pod(b, Vector2.ZERO, [0.4, 0.63, 0.8][i])
-	_card(b, Rect2(555, 730, 490, 310), "Red ring on the ground", ["A shot from the sky will land here. The ring", "gets smaller. When it is gone, the shot hits."])
+	_card(b, Rect2(555, 780, 490, 310), "Red ring on the ground", ["A shot from the sky will land here. The ring", "gets smaller for 3 seconds. Then the shot hits."])
 	_big(b, Vector2.ZERO, 1.0)
-	b.draw_rect(Rect2(575, 785, 450, 180), P.GRASS[2])
+	b.draw_rect(Rect2(575, 835, 450, 180), P.GRASS[2])
 	for i in 3:
-		_big(b, Vector2(660 + i * 145, 875), 5.0)
+		_big(b, Vector2(660 + i * 145, 925), 5.0)
 		OA.mark(b, Vector2.ZERO, [0.01, 0.45, 0.9][i])
-	_card(b, Rect2(1070, 730, 490, 310), "Hit, and a ship that breaks up", ["When a ship has no health left it falls apart.", "What it carried is lost with it."])
+	_card(b, Rect2(1070, 780, 490, 310), "Hit, and a ship that breaks up", ["When a ship has no health left it falls apart.", "What it carried is lost with it."])
 	for i in 3:
-		_big(b, Vector2(1140 + i * 90, 870), 4.0)
+		_big(b, Vector2(1140 + i * 90, 920), 4.0)
 		OA.hit(b, Vector2.ZERO, [0.01, 0.25, 0.45][i])
-	_big(b, Vector2(1440, 870), 4.0)
+	_big(b, Vector2(1440, 920), 4.0)
 	OA.wreck(b, 2, Vector2.ZERO, 0.35)
-	_say(b, Vector2(40, 1090), "A fight, as big as in the game", P.BRASS[3], 26)
-	_sky(b, Vector2(760, 270), 2.0, Vector2(40, 1110))
-	_say(b, Vector2(64, 1146), "your ships", P.CLOTH_TEAL[3], 20)
-	_say(b, Vector2(1430, 1146), "enemy ships", P.CLOTH_RED[3], 20)
+	_say(b, Vector2(40, 1134), "A fight, as big as in the game", P.BRASS[3], 26)
+	_sky(b, Vector2(760, 270), 2.0, Vector2(40, 1150))
+	_say(b, Vector2(64, 1186), "your ships", P.CLOTH_TEAL[3], 20)
+	_say(b, Vector2(1430, 1186), "enemy ships", P.CLOTH_RED[3], 20)
+	_under(b, Vector2(800, 1650), "sky launchers on your planet", P.WHITE, 18)
 
 ## The platform beside the warships of our navy, on the water both could be seen on.
 func _navy(b: CanvasItem) -> void:
@@ -360,34 +362,33 @@ func _navy(b: CanvasItem) -> void:
 	if _seas.is_empty():
 		for kind: String in Navy.KINDS:
 			var lk: Dictionary = Navy.look(kind, 0)
-			for ramp: Array in TINTS:
-				var im: Image = lk.img.duplicate()
-				var flag := _tint(lk.flag, ramp)
-				im.blend_rect(flag, Rect2i(Vector2i.ZERO, flag.get_size()), Vector2i.ZERO)
-				_seas.append(ImageTexture.create_from_image(im))
-	b.draw_rect(Rect2(0, 0, 1240, 560), P.WATER[2])
-	for z: Array in [[3.0, 150.0], [2.0, 330.0], [1.0, 440.0]]:
-		var x := 20.0
+			var im: Image = lk.img.duplicate()
+			var flag := _tint(lk.flag, TINTS[0])
+			im.blend_rect(flag, Rect2i(Vector2i.ZERO, flag.get_size()), Vector2i.ZERO)
+			_seas.append(ImageTexture.create_from_image(im))
+	b.draw_rect(Rect2(0, 0, 1240, 460), P.WATER[2])
+	for z: Array in [[3.0, 20.0, 130.0], [2.0, 20.0, 330.0], [1.0, 840.0, 330.0]]:
+		var x: float = z[1]
 		for tex: ImageTexture in _seas:
-			_big(b, Vector2(x, z[1]), z[0])
+			_big(b, Vector2(x, z[2]), z[0])
 			b.draw_texture(tex, Vector2(0, -tex.get_height() / 2))
-			x += (tex.get_width() + 6) * z[0] * 0.8
+			x += (tex.get_width() + 4) * z[0]
 		for art in arts:
 			for d: int in [1, -1]:
-				_big(b, Vector2(x + 20 * z[0], z[1]), z[0])
+				_big(b, Vector2(x + 20 * z[0], z[2]), z[0])
 				art.glow(b, 2, Vector2.ZERO, d, 0.1)
 				art.ship(b, 2, Vector2.ZERO, d, 0.1, 0)
-				x += 42 * z[0]
-	_say(b, Vector2(20, 530), "three warships, blue and red  |  platform now, mine and a foe's  |  platform before", P.WHITE)
+				x += 40 * z[0]
+	_say(b, Vector2(20, 440), "our three warships  |  platform now, mine and a foe's  |  platform before, mine and a foe's", P.WHITE)
 
 func _marks(b: CanvasItem) -> void:
 	var grounds := [P.GRASS[2], P.SAND[2], P.ICE[3], Color("#3a2b30")]
 	for g in 4:
 		b.draw_set_transform(Vector2.ZERO)
-		b.draw_rect(Rect2(0, g * 160, 1240, 160), grounds[g])
+		b.draw_rect(Rect2(0, g * 160, 1460, 160), grounds[g])
 		if g == 3:   # lava between black rock
 			for i in 60:
-				b.draw_rect(Rect2((i * 173) % 1240, 480 + (i * 61) % 150, 34, 8), P.FIRE[2 + i % 2])
+				b.draw_rect(Rect2((i * 173) % 1460, 480 + (i * 61) % 150, 34, 8), P.FIRE[2 + i % 2])
 		var x := 20.0
 		for z: float in [4.0, 2.0, 1.0]:
 			_big(b, Vector2(x + 14 * z, g * 160 + 80), z)
@@ -397,6 +398,7 @@ func _marks(b: CanvasItem) -> void:
 				_big(b, Vector2(x + 14 * z, g * 160 + 80), z)
 				OA.mark(b, Vector2.ZERO, i / 7.0 + 0.01)
 				x += (28 - i * 1.6) * z
+			x += 24.0
 
 # ---------------------------------------------------------------- the cost
 

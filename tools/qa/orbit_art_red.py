@@ -7,7 +7,9 @@ import sys
 
 NEW, OLD, KEEP = "ui/orbit_art.gd", "ui/orbit_art_base.gd", "ui/orbit_art.gd.new"
 CASES = {"mark": "test_orbit_art_mark", "capsule": "test_orbit_art_capsule", "wings": "test_orbit_art_platform_wings",
-         "fire": "test_orbit_art_ship_is_one_picture", "number": "test_orbit_art_numbers"}
+         "fire": "test_orbit_art_ship_is_one_picture", "number": "test_orbit_art_numbers",
+         "still": "test_orbit_art_ship_is_one_picture", "windows": "test_orbit_art_platform_wings",
+         "cords": "test_orbit_art_capsule", "rocket": "test_orbit_art_shots", "sliver": "test_orbit_art_every_picture"}
 
 
 def block(text, name):
@@ -33,6 +35,19 @@ def main(case):
         text = swap(text, "var im: Image = fire[i].duplicate()", "var im := Px.img(40, 40)")
     elif case == "number":
         text = swap(text, "const N_HIT := 105", "const N_HIT := 104")
+    elif case == "still":
+        text = swap(text, block(text, "flame.side.1"), block(old, "flame.side.1"))
+    elif case == "windows":   # two again, as wide as the row
+        for a, b in (("#b#HL#b#HL#b#HL#a#", "#bb#HL#bbb#HL#bba#"), ("#b#LL#b#LL#b#LL#a#", "#bb#LL#bbb#LL#baa#"),
+                     ("#2#ff#2#ff#2#ff#1#", "#22#ff#2222#ff#22#"), ("#1#fe#2#fe#2#fe#1#", "#12#fe#2221#fe#11#")):
+            text = swap(text, a, b)
+    elif case == "cords":
+        for name in ("pod.chute0", "pod.chute1"):
+            text = swap(text, block(text, name), block(old, name))
+    elif case == "rocket":
+        text = swap(text, "u < 6.6 and", "u < 5.6 and")
+    elif case == "sliver":
+        text = swap(text, "if k == 1 and i == 0:", "if k > 9:")
     open(NEW, "w", encoding="utf-8").write(text)
 
 
