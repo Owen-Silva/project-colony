@@ -27,7 +27,8 @@ static func _leave(s, pid: int) -> void:
 static func _back(s, pid: int) -> void:
 	Away._host(s, [Commands.player_online(0, pid)])
 
-## n ticks (a multiple of 30) of nothing but the families of every town.
+## n ticks (a multiple of 30) of nothing but the families of every town. Player 0 acts again at the end, as between two real
+## steps (the state hash puts the acting player's town first).
 static func _run(s, n: int) -> void:
 	for i in n / 30:
 		s.tick += 30
@@ -35,6 +36,7 @@ static func _run(s, n: int) -> void:
 			s._enter_player(p)
 			s.colony.tick = s.tick
 			s._families_step()
+	s._leave_player()
 
 static func _days(s, n: int) -> void:
 	_run(s, n * DAY)
@@ -74,6 +76,7 @@ static func _towns(t) -> Array:
 		a.sh = hid if i >= 2 and i <= 5 else 0
 	c._beds_tick = -1
 	c.families.pregnant.clear()
+	s._leave_player()
 	return [s, c, hid]
 
 static func _ages(s, c) -> Dictionary:
@@ -99,6 +102,7 @@ func test_age_away_200_days(t) -> void:
 	var c = r[1]
 	var f = c.families
 	var pop: int = c.agents.size()
+	var kids := [c.agents[0], c.agents[1]]         # kept: without the rule they are dead after 200 days
 	var b0: int = f.births_total
 	var d0: int = f.deaths_old_total
 	var was := _ages(s, c)
@@ -119,22 +123,22 @@ func test_age_away_200_days(t) -> void:
 	var off := _off(was, _ages(s, c), GRACE)
 	t.check(off < DAY, "somebody's age is %d ticks off (a day is %d)" % [off, DAY])
 	for i in 2:
-		t.check(int(c.agents[i].ls) == Families.CHILD, "child %d is no child any more" % i)
+		t.check(int(kids[i].ls) == Families.CHILD and c.agents.has(kids[i]), "child %d is no child any more" % i)
 	t.check(f.pregnant.has(first) and first[0] - s.tick == 3 * DAY, "three days to the birth, now %d ticks" % (first[0] - s.tick))
 	print("AGEHASH %s %s" % [s.state_hash(), JSON.stringify(f.to_save()).sha256_text().left(16)])
 	# He is back: the clock runs for all of them from where it stood.
 	_back(s, 1)
 	t.check(not s.away(1), "he is back")
 	t.check(AwayCard.text(s, 1).contains(LINE), "the card says it: %s" % AwayCard.text(s, 1))
-	t.check(int(s.players[1].away.rest) >= 200 * DAY - 60, "the book counts it: %s" % [s.players[1].away])
+	t.check(int(s.players[1].away.get("rest", 0)) >= 200 * DAY - 60, "the book counts it: %s" % [s.players[1].away])
 	_days(s, 2)
 	t.check(c.agent(old_id) == null and f.deaths_old_total == d0 + 1,
 		"two days later the oldest is dead and nobody else (old age: %d)" % (f.deaths_old_total - d0))
 	_run(s, DAY + 60)
 	t.check(f.births_total >= b0 + 1, "three days after his return the child is born")
 	_days(s, 3)
-	t.check(int(c.agents[1].ls) == Families.ADULT, "the older child has grown up")
-	t.check(int(c.agents[0].ls) == Families.CHILD, "the younger one has not")
+	t.check(int(kids[1].ls) == Families.ADULT, "the older child has grown up")
+	t.check(int(kids[0].ls) == Families.CHILD, "the younger one has not")
 
 ## The same town with its player on: people are born and die, so the test above can tell. And town 0 never notices.
 func test_age_away_the_other_town(t) -> void:
@@ -169,7 +173,7 @@ func test_age_away_not_before(t) -> void:
 	t.check(c.families.births_total == b0 + 1, "a child due in the grace is born")
 	t.check(_off(was, _ages(s, c), GRACE - 300) == 0, "in the grace they grow older")
 	_back(s, 1)
-	t.check(not AwayCard.text(s, 1).contains(LINE) and not s.players[1].away.has("rest"), "nothing rested: %s" % [s.players[1].away])
+	t.check(not Book.fresh(s.players[1].away, s.tick) and not s.players[1].away.has("rest"), "no card and nothing rested: %s" % [s.players[1].away])
 	var one = Sim.new()
 	one.new_game(WB.SEED_B)
 	var alone := _ages(one, one.colony)
@@ -254,12 +258,13 @@ func test_age_away_save_in_the_middle(t) -> void:
 	var f = r[1].families
 	_leave(s, 1)
 	_run(s, GRACE)
-	f.pregnant.push_front([s.tick + 600, r[2], int(r[1].agents[2].id)])
+	var baby: Array = [s.tick + 600, r[2], int(r[1].agents[2].id)]
+	f.pregnant.push_front(baby)
 	_run(s, 7 * DAY + 4500)
-	var due: int = f.pregnant[0][0] - s.tick
+	var due: int = baby[0] - s.tick
 	t.check(s.away(1) and due == 600, "600 ticks to the birth, now %d" % due)
 	Away._same_after_load(t, s, 900, "in the middle")
-	t.check(absi(f.pregnant[0][0] - s.tick - due) <= 30, "real ticks: still 600 to the birth, now %d" % (f.pregnant[0][0] - s.tick))
+	t.check(absi(baby[0] - s.tick - due) <= 30, "real ticks: still 600 to the birth, now %d" % (baby[0] - s.tick))
 	s.players[1].away.erase("rest")
 	var copy = WB._roundtrip(t, s, "a save from before")
 	t.check(not copy.players[1].away.has("rest"), "no rest in the old book")
