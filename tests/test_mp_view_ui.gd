@@ -273,12 +273,14 @@ func scene_test_mp_view_ui_toast_mine_in_session(t) -> void:
 	s.event_to.append(1)
 	s.events.append("for zero")
 	s.event_to.append(0)
+	m.hud._toast_until = 0
 	m._update_hud()
+	t.check(m.hud.news_waiting().is_empty(), "nor does player 0's wait: %s" % [m.hud.news_waiting()])
 	t.check(m.hud._toast == "for one", "client pid 1 toasts its own newest, not player 0's: '%s'" % m.hud._toast)
 	m.net = null
 	fake.free()
 	_reset()
-	# Single player: the newest event, whatever event_to says (one player).
+	# Single player: every event, whatever event_to says (one player), one after the other (lane news-said).
 	var sp = Sim.new()
 	sp.new_game(SCENE_SEED)
 	m._attach(sp)
@@ -286,8 +288,12 @@ func scene_test_mp_view_ui_toast_mine_in_session(t) -> void:
 	sp.event_to.clear()
 	sp.events.append("older")
 	sp.events.append("newest")
+	m.hud._toast_until = 0
 	m._update_hud()
-	t.check(m.hud._toast == "newest", "single player toasts the newest event: '%s'" % m.hud._toast)
+	t.check(m.hud._toast == "older", "single player: the older event first: '%s'" % m.hud._toast)
+	m.hud._toast_from -= 1200
+	m._update_hud()
+	t.check(m.hud._toast == "newest", "then the newest: '%s'" % m.hud._toast)
 	m.queue_free()
 	_reset()
 

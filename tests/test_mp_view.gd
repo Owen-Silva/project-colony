@@ -238,6 +238,11 @@ func scene_test_mp_view_pending_mirror(t) -> void:
 
 # --- my toasts; a guest never "Autosaved" ----------------------------------------------------------------------------
 
+## Nothing on screen and nothing waiting (lane news-said: messages wait their turn).
+static func _quiet(m) -> void:
+	m.hud.clear_news()
+	m.hud._toast_until = 0
+
 func scene_test_mp_view_toasts_mine_and_guest_autosave(t) -> void:
 	var m = _new_main(t)
 	var s = _mp_sim(2)
@@ -249,16 +254,21 @@ func scene_test_mp_view_toasts_mine_and_guest_autosave(t) -> void:
 	s.events.append("for one")
 	s.event_to.append(1)
 	m.me = 0
+	_quiet(m)
 	m._update_hud()
+	t.check(m.hud.news_waiting().is_empty(), "me 0 is not told player 1's: %s" % [m.hud.news_waiting()])
 	t.check(m.hud._toast == "for zero", "me 0 sees its own newest toast: '%s'" % m.hud._toast)
 	s.events.append("for zero")
 	s.event_to.append(0)
 	s.events.append("for one")
 	s.event_to.append(1)
 	m.me = 1
+	_quiet(m)
 	m._update_hud()
+	t.check(m.hud.news_waiting().is_empty(), "me 1 is not told player 0's: %s" % [m.hud.news_waiting()])
 	t.check(m.hud._toast == "for one", "me 1 sees its own: '%s'" % m.hud._toast)
 	m.hud._toast = "-"
+	_quiet(m)
 	s.events.append("for zero only")
 	s.event_to.append(0)
 	m._update_hud()

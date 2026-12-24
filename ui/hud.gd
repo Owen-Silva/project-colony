@@ -48,6 +48,16 @@ var toast_over := false           # lane v021-govfix G11: the toast sits on an o
 var toast_box: PanelContainer    # the toast ("Saved", "Loaded"...): a parchment bubble under the resource bar
 var _toast_label: Label
 var _toast_row: HBoxContainer    # _toast_label, then (roster news only) the coloured word labels
+## lane news-said: messages wait their turn (news()); an answer to a press never does (toast()). Each has SAY_MS on
+## screen; with more waiting than fit, less (never under SAY_LOW_MS), so the newest is up within SAY_LATE_MS.
+const SAY_MS := 1200
+const SAY_LOW_MS := 800
+const SAY_LATE_MS := 4000
+const SAY_MAX := 5               # more than this waiting: the oldest that is not important goes
+const SAY_CAP := 8               # all of them important: the oldest goes at last (the message list still has it)
+var _say: Array = []             # waiting, oldest first: [msg, parts, ms, important, ticks_msec it came]
+var _toast_news: Array = []      # the entry on screen when it came through news() ([] = an answer, or nothing)
+var _toast_from := 0             # since when the one on screen can be read
 ## qa-1210: a short card under the toast ("Stage 3 reached" + what it unlocked; "You are Ana, blue" on joining a
 ## shared world). Its own box so it never replaces a toast; hidden while a screen / F1 hides the badge.
 const NOTICE_MS := 7000
@@ -856,7 +866,7 @@ func _place_toast() -> void:
 			var gap := _toast_in_window(view, k)
 			if gap.z < 0.0:
 				toast_box.visible = false       # the window's own message is up: this one waits for it
-				_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
+				_hold_toast()
 				return
 			sz = toast_box.get_combined_minimum_size()
 			pos = Vector2(gap.x, gap.y) if gap.x >= 0.0 else toast_over_screens(screens, sz, view, k, open_screen_heads(view))
@@ -864,7 +874,7 @@ func _place_toast() -> void:
 	_lift_toast(desk != null and toast_over)
 	if menu.has_area() and Rect2(pos, sz).intersects(menu.grow(2 * k)):
 		toast_box.visible = false
-		_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
+		_hold_toast()
 		return
 	toast_box.position = pos
 	toast_box.size = sz
@@ -1155,9 +1165,81 @@ func _clock_card_rect() -> Rect2:
 					break
 	return _clock_hud.card_rect() if _clock_hud != null else Rect2()
 
+## A message that must be read now: the answer to a press, "Saved". It takes the place of the one on screen; a news()
+## message it cuts short comes back after it.
 func toast(msg: String, parts: Array = [], ms := 2500) -> void:
+	var now := Time.get_ticks_msec()
+	if not _toast_news.is_empty() and _toast_news[0] == _toast and _toast != msg and now < _toast_until \
+			and now - _toast_from < _say_slot():
+		_say.push_front(_toast_news)
+	_toast_news = []
+	_unsay(msg)
+	_show_toast(msg, parts, ms)
+
+## lane news-said: a message nobody asked for (the world's news, done alerts, letters): shown at once when nothing is
+## up, else it waits its turn. The same words twice are one message. `important` ones are not dropped in a crowd.
+func news(msg: String, parts: Array = [], ms := 2500, important := false) -> void:
+	var now := Time.get_ticks_msec()
+	if msg == "":
+		return
+	if _toast == msg and now < _toast_until:
+		_toast_until = maxi(_toast_until, now + ms)
+		return
+	for w: Array in _say:
+		if w[0] == msg:
+			w[3] = w[3] or important
+			return
+	_say.append([msg, parts, ms, important, now])
+	if now >= _toast_until and _say.size() == 1:
+		_next_news()
+		return
+	while _say.size() > SAY_MAX:
+		var i := 0
+		while i < _say.size() and _say[i][3]:
+			i += 1
+		if i == _say.size():
+			if i <= SAY_CAP:
+				break
+			i = 0
+		_say.remove_at(i)
+
+## Messages still waiting (tests, tools).
+func news_waiting() -> Array:
+	return _say.map(func(w): return w[0])
+
+## Another world is on screen: what the last one still had to say is over.
+func clear_news() -> void:
+	_say.clear()
+	_toast_news = []
+
+## Take back waiting messages that begin with `head`, but not `cur` (navy_panel.drop_stale: a refusal that is out of date).
+func drop_waiting(head: String, cur := "") -> void:
+	_say = _say.filter(func(w): return w[0] == cur or not String(w[0]).begins_with(head))
+
+func _unsay(msg: String) -> void:
+	if not _say.is_empty():
+		_say = _say.filter(func(w): return w[0] != msg)
+
+## How long the message on screen stays while others wait: the newest of them is up SAY_LATE_MS after it came.
+func _say_slot() -> int:
+	if _say.is_empty():
+		return SAY_MS
+	return clampi((int(_say[-1][4]) + SAY_LATE_MS - _toast_from) / _say.size(), SAY_LOW_MS, SAY_MS)
+
+func _next_news() -> void:
+	_toast_news = _say.pop_front()
+	# Beside an open window the gap is narrow, and only a plain toast wraps to it.
+	_show_toast(_toast_news[0], _toast_news[1] if open_screen_rects().is_empty() else [], _toast_news[2])
+
+## A window hides the toast: its time starts when it can be read.
+func _hold_toast() -> void:
+	_toast_from = Time.get_ticks_msec()
+	_toast_until = maxi(_toast_until, _toast_from + TOAST_WAIT_MS)
+
+func _show_toast(msg: String, parts: Array, ms: int) -> void:
 	_toast = msg
-	_toast_until = Time.get_ticks_msec() + ms
+	_toast_from = Time.get_ticks_msec()
+	_toast_until = _toast_from + ms
 	_toast_label.text = msg
 	_toast_drop = 0.0
 	_set_toast_parts(parts)
@@ -1182,6 +1264,7 @@ func map_panel_rects() -> Array:
 
 ## v0.2.3 polish: hide the toast now if it still says msg (a refusal the world has since moved past).
 func drop_toast(msg: String) -> void:
+	_unsay(msg)
 	if _toast == msg and Time.get_ticks_msec() < _toast_until:
 		_toast_until = 0
 		toast_box.visible = false
@@ -1189,6 +1272,8 @@ func drop_toast(msg: String) -> void:
 func set_status(speed_text: String) -> void:
 	_watch_session()
 	status_label.text = speed_text
+	if not _say.is_empty() and (Time.get_ticks_msec() >= _toast_until or Time.get_ticks_msec() - _toast_from >= _say_slot()):
+		_next_news()
 	var on := Time.get_ticks_msec() < _toast_until and not _status_off.has("f1")
 	if toast_box.visible != on:
 		toast_box.visible = on

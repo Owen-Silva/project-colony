@@ -414,7 +414,10 @@ func _raise(items: Array) -> void:
 	last_toast = text
 	fired += 1
 	if main.hud != null:
-		main.hud.toast(text)
+		if main.hud.has_method("news"):
+			main.hud.news(text)                    # lane news-said: it waits its turn behind what is being said
+		else:
+			main.hud.toast(text)
 	var kind := ""
 	for k: String in PRIORITY:
 		for it: Array in items:
