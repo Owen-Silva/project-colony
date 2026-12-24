@@ -211,7 +211,7 @@ const SKILL_OF_KIND := {
 	"sawmill": SK_CRAFT, "weaver": SK_CRAFT, "mason": SK_CRAFT, "smelter": SK_CRAFT, "machine_shop": SK_CRAFT,
 	"smithy": SK_CRAFT, "arsenal": SK_CRAFT, "arms_factory": SK_CRAFT, "vehicle_factory": SK_CRAFT,
 	"saltpeter_works": SK_CRAFT, "powder_mill": SK_CRAFT, "steel_mill": SK_CRAFT, "refinery": SK_CRAFT,
-	"engine_works": SK_CRAFT,
+	"engine_works": SK_CRAFT, "electronics_plant": SK_CRAFT, "alloy_foundry": SK_CRAFT,
 	"research_hut": SK_LEARN, "school": SK_LEARN, "university": SK_LEARN,
 	"clinic": SK_HEAL,
 }

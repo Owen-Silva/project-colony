@@ -180,7 +180,7 @@ func _build_rows() -> void:
 			cats.append(c)
 		by_cat[c].append(e)
 		w = maxi(w, PixelFont.text_width(String(e.get("name", e.id))) + 2)
-		if Defs.is_modern_kind(String(e.id)):
+		if Defs.is_modern_kind(String(e.id)) or Defs.is_town_plant(String(e.id)):
 			_modern[String(e.id)] = true
 		if bool(e.get("transport", false)):
 			_ports[String(e.id)] = true

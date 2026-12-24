@@ -892,7 +892,8 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 		var at: String = String(def(kind).get("tech", ""))
 		if at != "" and not tech.unlocked(at):
 			return "locked: research %s first" % tech.name_of(at)
-	if (Defs.is_transport_kind(kind) or Defs.BUILDINGS_SPACE.has(kind)) and not tech.kind_unlocked(kind):   # v0.2.3 transport: dock / harbour / airport; SPACE: launch pad
+	if (Defs.is_transport_kind(kind) or Defs.BUILDINGS_SPACE.has(kind) or Defs.is_town_plant(kind)) \
+			and not tech.kind_unlocked(kind):   # v0.2.3 transport: dock / harbour / airport; SPACE: launch pad, town plants
 		return "locked: research %s first" % tech.name_of(String(def(kind).get("tech", "")))
 	var e3 := Industry.placement_error(self, kind, x, y)   # stage 3: tech locks, mines on deposits
 	if e3 != "":
@@ -4570,7 +4571,7 @@ func econ_level_max(kind: String) -> int:
 
 ## space-open: plants only the town itself builds. Their research opens for the player's rocket, not for companies: the
 ## first launch pad site makes the town ask for electronics, and a company would answer with a plant of its own.
-const TOWN_ONLY := ["electronics_plant", "alloy_foundry"]
+const TOWN_ONLY := Defs.TOWN_PLANTS
 
 ## May companies found a business of this kind here? A sandbox keeps the whole economy.
 func econ_may_found(kind: String) -> bool:
@@ -4615,7 +4616,7 @@ func econ_place(kind: String, cell: int, owner_acct: int, lvl: int = 1) -> int:
 	var fk := Levels._family_kind(fam, mini(top, 1))
 	if fk != "":
 		base = fk
-	if not Defs.has_kind(base):          # a company's kiln, cement works or glassworks: no building on the map for it yet
+	if not Defs.has_kind(base) or TOWN_ONLY.has(base):   # a company's kiln, cement works or glassworks: no building on the map for it (nor for a sandbox company's plant)
 		return 0
 	var p := Defs.key_tile(cell)
 	var s: Vector2i = def(base).size

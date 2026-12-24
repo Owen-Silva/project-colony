@@ -195,7 +195,7 @@ static func entry(id: String) -> Dictionary:
 			var k := String(e.get("id", ""))
 			if not _entries.has(k):
 				_entries[k] = e
-		for e in catalog_defence() + catalog_modern() + catalog_bridges() + catalog_transport():   # lane v021-simp-build: the picker's Defence group + workshops
+		for e in catalog_defence() + catalog_modern() + Defs.catalog_town_plants() + catalog_bridges() + catalog_transport():   # lane v021-simp-build: the picker's Defence group + workshops
 			var k := String(e.get("id", ""))
 			if not _entries.has(k):
 				_entries[k] = e
@@ -205,7 +205,7 @@ static func entry(id: String) -> Dictionary:
 static func is_buildable(id: String) -> bool:
 	return id != "" and (Defs.BUILD_ORDER.has(id) or Defs.BUILD_ORDER_S3.has(id) or Defs.BUILD_ORDER_JOBS.has(id)
 		or Defs.BUILD_ORDER_MODERN.has(id) or id == ROAD or Defs.is_transport_kind(id)   # v0.2.3: dock, harbour, airport
-		or Defs.BUILDINGS_OUTPOST.has(id) or Defs.BUILDINGS_SPACE.has(id))   # v0.2.3 outposts UI; SPACE pad
+		or Defs.BUILDINGS_OUTPOST.has(id) or Defs.BUILDINGS_SPACE.has(id) or Defs.is_town_plant(id))   # v0.2.3 outposts UI; SPACE pad, town plants
 
 # --- Stage 3 (lane s3b): stage 3 kinds + the road tool in the build menu ----------------------
 const Tech = preload("res://sim/tech.gd")
@@ -228,7 +228,7 @@ static func unlock_node(sim, id: String) -> String:
 		return "" if tech != null and tech.rule_unlocked("roads") else _rule_node("roads")
 	if not Defs.is_s3_kind(id) and not Defs.is_modern_kind(id) and not Defs.BUILDINGS_ARMY.has(id) \
 			and not Defs.is_bridge(id) and not Defs.BUILDINGS_OUTPOST.has(id) \
-			and not Defs.BUILDINGS_SPACE.has(id):   # v0.2.3: the outpost locks too; SPACE: the launch pad
+			and not Defs.BUILDINGS_SPACE.has(id) and not Defs.is_town_plant(id):   # v0.2.3: the outpost locks too; SPACE: the launch pad, the town plants
 		return ""
 	if tech != null and tech.kind_unlocked(id):
 		return ""
@@ -252,7 +252,7 @@ static func lock_line(node: String, nm: String) -> String:
 ## The name on tech card `node` in the Research window, whichever list the card is in (lane ui-words: a list that was
 ## not searched showed the raw id, "Research Radar Aa first").
 static func tech_name(node: String) -> String:
-	for d in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.SPACE_NODES:
+	for d in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.SPACE_NODES + Tech.LEVELS_NODES:
 		if String(d.id) == node:
 			return String(d.name)
 	return node.capitalize()
@@ -267,7 +267,7 @@ static func locked_text(sim, id: String) -> String:
 	for d in Tech.TRANSPORT_NODES:   # v0.2.3: a row whose tech is a transport node
 		if d.id == n:
 			return lock_line(n, d.name)
-	for d in Tech.NODES + Tech.NAVY_NODES + Tech.SPACE_NODES:   # v0.2.10: the coastal gun, AA gun and radar post wait for a navy node
+	for d in Tech.NODES + Tech.NAVY_NODES + Tech.SPACE_NODES + Tech.LEVELS_NODES:   # v0.2.10: the coastal gun, AA gun and radar post wait for a navy node
 		if d.id == n:
 			return lock_line(n, d.name)
 	return lock_line(n, n)
@@ -334,6 +334,7 @@ static func picker_catalog() -> Array:
 			at += 1
 		else:
 			out.append(e)
+	out.append_array(Defs.catalog_town_plants())   # Industry, after the material works
 	out.append_array(catalog_bridges())
 	out.append_array(defence)
 	return out
@@ -422,8 +423,10 @@ static func is_defence(id: String) -> bool:
 	return id == LANDMINE or Defs.BUILDINGS_ARMY.has(id) or Defs.is_bridge(id)   # v0.2.2: bridges use the same tool
 
 ## True if workshop `id` (a Defs.BUILDINGS_MODERN kind) belongs in the picker now: its tech node is researched or
-## researchable (every prerequisite done). Other kinds: always true.
+## researchable (every prerequisite done). A town plant shows once the town may build it. Other kinds: always true.
 static func modern_shown(sim, id: String) -> bool:
+	if Defs.is_town_plant(id):
+		return is_unlocked(sim, id)
 	if not Defs.is_modern_kind(id):
 		return true
 	var col = colony(sim) if sim != null else null

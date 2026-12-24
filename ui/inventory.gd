@@ -634,7 +634,7 @@ func _build_catalog() -> void:
 			var id := String(e.id)
 			ids.append(id)
 			names[id] = String(e.get("name", id))
-			if Defs.is_modern_kind(id):
+			if Defs.is_modern_kind(id) or Defs.is_town_plant(id):
 				_modern[id] = true           # hidden until its era (_apply_modern): not in the packing widths either
 			else:
 				ws.append(tile_width(names[id], id))
@@ -1210,6 +1210,10 @@ static func icon(id: String) -> Texture2D:
 						s.levels.request(want)
 					return tex
 				tex = s.tex(want)
+	if tex == null and Defs.is_town_plant(id) and Art.get_set() != null:   # its only picture is its level 1 art: drawn once, here
+		var im: Image = LevelsLadder.image_for(LevelsLadder.sprite_name(Levels.look({"kind": id, "lv": 1}), id))
+		if im != null:
+			tex = ImageTexture.create_from_image(im)
 	if tex == null:
 		var w := 2
 		var h := 2

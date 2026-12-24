@@ -380,7 +380,7 @@ func test_levels_commands_and_defs(t) -> void:
 	t.check(Defs.RES_IDS_LV[R.BRICKS] == "bricks" and Defs.RES_IDS_LV[R.ALLOY] == "alloy" and R.ALLOY == 26, "level goods 22-26")
 	for kind in Defs.BUILDINGS_LEVELS:
 		var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
-		t.check(not Defs.has_kind(kind) and not Defs.BUILD_ORDER.has(kind) and not Defs.BUILD_ORDER_S3.has(kind) and not Defs.BUILD_ORDER_MODERN.has(kind), "%s cannot be placed yet" % kind)
+		t.check(Defs.has_kind(kind) == Defs.TOWN_PLANTS.has(kind) and not Defs.BUILD_ORDER.has(kind) and not Defs.BUILD_ORDER_S3.has(kind) and not Defs.BUILD_ORDER_MODERN.has(kind), "%s: only the two town plants can be placed" % kind)
 		t.check(row.cost.size() == Defs.RES_COUNT_LV and row.size == Vector2i(2, 2) and int(row.cap) == 2 and row.has("craft"), "%s row shape" % kind)
 		t.check(Levels.family(kind) == "works", "%s is a works kind" % kind)
 	t.check(Defs.is_nuisance("steel_mill") and Defs.is_nuisance("kiln") and not Defs.is_nuisance("glassworks"), "nuisance flags")

@@ -1161,6 +1161,8 @@ func collapse(b: Dictionary) -> void:
 			name = "site/2x2"
 	if not art.regions.has(name) and String(b.kind) == "launch_pad":   # SPACE: its picture is not in the atlas
 		name = "site/3x3"
+	if not art.regions.has(name) and Defs.is_town_plant(String(b.kind)):
+		name = "site/2x2"
 	if not art.regions.has(name):
 		return
 	var r := Rect2(art.regions[name])
