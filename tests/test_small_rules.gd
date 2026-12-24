@@ -22,6 +22,7 @@ const TR = preload("res://tests/test_transport.gd")
 const B2 = preload("res://tests/test_boats_2.gd")
 const Industry = preload("res://sim/industry.gd")
 const Levels = preload("res://sim/levels.gd")
+const Fix13 = preload("res://tests/test_freight_fix13.gd")
 const Orders = preload("res://tests/test_v031_orders.gd")
 const Contracts = preload("res://sim/econ/contracts.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
@@ -157,7 +158,7 @@ func test_small_rules_first_save_cut_off(t) -> void:
 		t.check(st.has_save(id) == c[4], "%s: has_save" % c[0])
 		var err: String = st.load_sim(id, got)
 		t.check((err == "") == c[4], "%s: load says '%s'" % [c[0], err])
-		if c[4]:
+		if c[4] and err == "":
 			t.check(got.state_hash() == s.state_hash() and st.load_note.contains("cut off"), "%s: the same world, and it is said ('%s')" % [c[0], st.load_note])
 			t.check(_text(dir + "world.json") == text and not FileAccess.file_exists(dir + "world.tmp.json"), "%s: it is the save now" % c[0])
 			t.check(st.save_sim(id, got, 1) == "" and st.load_sim(id, Sim.new()) == "" and st.load_note == "", "%s: and play goes on" % c[0])
@@ -181,7 +182,9 @@ func test_small_rules_restore_cut_off(t) -> void:
 	_put(dir + "mp.json", "{\"code\":\"NEW\",\"banned\":[\"bad\"],\"players\":{}}")
 	# The world's own file can not be written (a folder stands in the way): the restore stops there, the world is as it was.
 	DirAccess.make_dir_absolute(dir + "world.json.new")
+	var errs: int = t._errs.count
 	var r := Backup.restore(dir, String(made.name), now + 60)
+	Fix13.new()._expect_errors(t, errs, 1, "world.json.new")   # (the engine's own line about the folder in the way)
 	t.check(r.error != "", "stopped")
 	t.check(_text(dir + "world.json") == newer, "the world is as it was")
 	DirAccess.remove_absolute(dir + "world.json.new")
