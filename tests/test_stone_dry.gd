@@ -399,6 +399,34 @@ func test_old_save_without_the_answer(t) -> void:
 	_steps(s2, HOUR + LOOK)
 	t.check(s2.colony.rock_way() == GO, "'%s'" % s2.colony.rock_way())
 
+# --- 1c: what the second reader found ---
+
+## A finished outpost at p and a finished quarry in its land: [outpost, quarry].
+static func _op_town(t, s, p: Vector2i) -> Array:
+	var c = s.colony
+	c.tech.done["logistics"] = true
+	var o: Dictionary = c._new_building("outpost", p.x, p.y)
+	c._add_building(o)
+	c.debug_complete(int(o.id))
+	var w: Vector2i = c.quarry_place(c.center(o), Defs.OUTPOST_R, o)
+	t.check(w.x != -1, "a place for a quarry at the outpost")
+	var q: Dictionary = c._new_building("quarry", w.x, w.y)
+	c._add_building(q)
+	c.debug_complete(int(q.id))
+	t.check(c.claim_op(q) == int(o.id), "the quarry is the outpost's")
+	return [o, q]
+
+func test_early_warning_with_an_outpost_at_work(t) -> void:
+	var d := _dry_town(t, 100)
+	var s = d.s
+	_op_town(t, s, _far(t, s, true))
+	d.c.produced[R.STONE] = 10
+	_next_day(s)
+	t.check(_count(s, "Rock near home is running low: about ") == 1, "warned: %s" % _said(s))
+	t.check(_count(s, "stone for an outpost") == 0 and _count(s, "Build a quarry at your outpost") == 0, "and no advice he has followed: %s" % _said(s))
+	_next_day(s)
+	t.check(_count(s, "running low") <= 1, "said once")
+
 # --- 2: an outpost without stone ---
 
 static func _op_site(s) -> Vector2i:

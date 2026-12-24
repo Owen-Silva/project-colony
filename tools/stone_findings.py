@@ -37,6 +37,7 @@ OLD = [
     ("27", "a poor place is none", C, "if ex == null else OUT_STONE   #", "if ex == null else 48   #", T, "test_poor_rock_farther_out_is_not_told"),
     ("28", "a boulder's stone counts", C, "\t\t\t\t\ton[i] = each\n", "\t\t\t\t\ton[i] = 2\n", T, "test_poor_rock_farther_out_is_not_told"),
     ("29", "the nearest blocks first", C, "\t\t\t\t\t_out_ring.append(i)\n", "\t\t\t\t\t_out_ring.append(_out_ring.size())\n", T, "test_nearest_rock_farther_out_is_asked_for_first"),
+    ("31", "the warning beside a working outpost", C, "\t\telif found:                      # an outpost's quarry works already\n", "\t\telif false:\n", T, "test_early_warning_with_an_outpost_at_work"),
 ]
 
 

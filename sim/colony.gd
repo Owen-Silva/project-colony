@@ -3265,6 +3265,8 @@ func _look_answer(op: int, found: bool) -> void:
 				"Keep %d stone for an outpost at the rock seen farther out, and build a quarry there.%s",
 				"Keep %d stone for an outpost at rock farther away, and build a quarry there.%s"][int(rock.get("out", 2))]
 			_event(line + way % [int(Defs.bdef(Outp.KIND).cost[R.STONE]), _op_lock()])
+		elif found:                      # an outpost's quarry works already
+			_event(line.strip_edges())
 	if rock.has("none") and not rock.has("told"):
 		rock["told"] = 1
 		_event("No place for another quarry is left near home. " + _rock_way_line())
