@@ -501,7 +501,7 @@ func _line(id: int) -> Dictionary:
 func vessels_on(id: int) -> int:
 	var n := 0
 	for v in sim.transport.vessels_of(pid):
-		if int(v.line) == id:
+		if sim.transport.works_on(v, id):
 			n += 1
 	return n
 
@@ -604,7 +604,7 @@ func line_text(l: Dictionary) -> String:
 	var sail := 0
 	var dock := 0
 	for v in sim.transport.vessels_of(pid):
-		if int(v.line) != int(l.id):
+		if not sim.transport.works_on(v, int(l.id)):
 			continue
 		if int(v.st) == Vessel.ST_SAILING:
 			sail += 1
@@ -623,7 +623,7 @@ func line_text(l: Dictionary) -> String:
 		t += "\nStopped: " + refusal(int(l.reason), vk)
 	else:
 		for v in sim.transport.vessels_of(pid):   # v023-freight4: a vessel short of crew says so ("Waiting for crew: 1 of 3")
-			if int(v.line) == int(l.id) and sim.transport.has_method("wait_text"):
+			if sim.transport.works_on(v, int(l.id)) and sim.transport.has_method("wait_text"):
 				var wt: String = sim.transport.wait_text(sim, v)
 				if wt != "":
 					t += "\n%s at %s: %s." % [vessel_name(vk), port_label(sim, int(v.at)), wt]

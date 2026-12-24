@@ -49,7 +49,7 @@ static func _redraw(p) -> void:
 static func _on_line(s, lid: int) -> int:
 	var n := 0
 	for v in s.transport.vessels_of(0):
-		n += 1 if int(v.line) == lid else 0
+		n += 1 if s.transport.works_on(v, lid) else 0
 	return n
 
 ## What the sim posts when the same command reaches it now.
