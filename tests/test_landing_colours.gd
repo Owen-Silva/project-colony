@@ -71,6 +71,8 @@ func _own_map(w) -> Image:
 
 func scene_test_landing_colours_are_the_planets_own(t) -> void:
 	Bake.reset()
+	for b in [0, 1, 11]:
+		t.check(MapView.planet_row(null, b) == MapView.palette_row_fallback(b), "no planet yet: landscape %d has its first colours" % b)
 	Bake.recipes()
 	var pals := [Params.pal_pack(1, 1, 1), Params.pal_pack(2, 2, 2), Params.pal_pack(0, 1, 3), 0]
 	for turn in 2:
@@ -100,6 +102,7 @@ func scene_test_landing_colours_are_the_planets_own(t) -> void:
 			var d := _differs(pk, w, first)
 			t.check(d == "", "%s: before it is painted: %s" % [who, d])
 			t.check(not pk._known and not pk._tex.is_empty(), "%s: the ground is there, its colours are not final" % who)
+			var drawn: Dictionary = pk._tex.duplicate()
 			# Painted ahead, not on the screen: its real colours, and the screen keeps its own planet.
 			Bake.begin_for(w)
 			Bake.wait_tasks()
@@ -111,7 +114,7 @@ func scene_test_landing_colours_are_the_planets_own(t) -> void:
 			t.check(is_same(Bake.current(), home), "%s: the planet on the screen stays" % who)
 			for i in 20:
 				pk._process(0.016)
-			var late: Array = pk._chunks_in_view().filter(func(c): return pk._stale.has(c) or not pk._tex.has(c))
+			var late: Array = pk._chunks_in_view().filter(func(c): return is_same(pk._tex.get(c), drawn.get(c)))
 			t.check(late.is_empty(), "%s: %d chunks in view still have the first colours" % [who, late.size()])
 			var own := _own_map(w)
 			d = _differs(pk, w, own)

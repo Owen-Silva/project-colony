@@ -481,7 +481,9 @@ static func planet_row(p, b: int) -> Array:
 	return _pal_known[b | pv << 8] if _pal_known.has(b | pv << 8) else palette_row_fallback(b, pv)
 
 static func _row_in(p, b: int) -> int:
-	var row: int = p.row_of[b] if p != null and not p.gen1 and b < 256 else 0
+	if p == null or p.gen1 or b >= 256:
+		return 0
+	var row: int = p.row_of[b]
 	return row if row < p.row_pal.size() else 0
 
 ## The palette of a planet that is not on the screen, as palette_texture's picture (the picker of a landing place).
