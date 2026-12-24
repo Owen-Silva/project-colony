@@ -3153,10 +3153,12 @@ func _check_exhausted(b: Dictionary) -> void:
 
 ## Goods whose rock or deposits never come back: what digs them, the word for them, and, for goods in deposits, the kind of
 ## deposit and the units left near home at which the town is warned. Stone's rock lies in single tiles and is looked for
-## by _tick_rock; every good with a "dep" goes through _tick_ways (iron ore: one more row here). The words are shared.
+## by _tick_rock; every good with a "dep" goes through _tick_ways, one look at a time. The words are shared.
+## Iron ore's 200 = ten days at 20 a day: what the mines of three 100-day towns dug a day while they worked (14 to 20).
 const WAYS := {
 	R.STONE: {"kind": "quarry", "what": "rock"},
 	R.COAL: {"kind": "mine", "what": "coal", "dep": Defs.Deposit.COAL, "low": 600},
+	R.IRON_ORE: {"kind": "mine", "what": "iron ore", "dep": Defs.Deposit.IRON, "low": 200},
 }
 const WAY_NEAR := 0          # a look at the deposits at home, then in the land of the town's outposts
 const WAY_OUT := 1           # a look for a seen deposit farther out that an outpost could take in
@@ -3205,6 +3207,48 @@ func _way_line(r: int) -> String:
 	if w == "":
 		return ""
 	return w[0].to_upper() + w.substr(1) + "." + ("" if _way_note(r).has("dep") else _op_lock())
+
+## The next step for the card of a building that good r is missing from: _way_line, or, where home has enough of it and so
+## no note, the mine nobody has built yet ("" = nothing to add). Reads only; the HUD asks while such a card is open.
+func way_card(r: int) -> String:
+	var w := "" if _way_note(r).is_empty() else _way_line(r)
+	if w != "" or not WAYS[r].has("dep"):
+		return w
+	var k: String = WAYS[r].kind
+	if not tech.kind_unlocked(k):
+		return "Research %s first." % tech.name_of(String(def(k).get("tech", "")))
+	return "Build a %s at the %s near home." % [k, WAYS[r].what] if _way_undug(r) else ""
+
+## Good r lies near home where a mine can be built, and no mine of the town (a site counts) has any of it left to dig.
+func _way_undug(r: int) -> bool:
+	var k: String = WAYS[r].kind
+	var on := _dug(k)
+	for id: int in on:
+		if id >= 0 and int(world.deposit(id).kind) == int(WAYS[r].dep) and deposit_left(id) > 0:
+			return false
+	var size: Vector2i = def(k).size
+	var rad := Defs.COLONY_RADIUS
+	for d in world.deposits_in_rect(home.x - rad, home.y - rad, 2 * rad + 1, 2 * rad + 1):
+		if int(d.kind) != int(WAYS[r].dep) or deposit_left(int(d.id)) <= 0:
+			continue
+		var tries := 2                           # full checks a deposit: cut off at two places = cut off
+		for i in d.tiles.size() * 4:
+			var p := _way_foot(d, i)
+			if tries == 0 or not _way_clear(p, size):
+				continue
+			tries -= 1
+			if placement_error(k, p.x, p.y) == "" and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):
+				return true
+	return false
+
+## Nothing but open ground near home under a building of this size at p (the cheap half of placement_error).
+func _way_clear(p: Vector2i, size: Vector2i) -> bool:
+	for oy in size.y:
+		for ox in size.x:
+			var x := posmod(p.x + ox, Defs.WORLD_W)
+			if not world.passable(x, p.y + oy) or Defs.tile_dist(Vector2i(x, p.y + oy), home) > Defs.COLONY_RADIUS:
+				return false
+	return true
 
 ## The deposits the town's mines (sites too) stand on, each with its mine.
 func _dug(kind: String) -> Dictionary:
