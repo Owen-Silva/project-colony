@@ -15,7 +15,7 @@ OLD = [
     ("5", "rock enough: nothing noted", C, "\t\tif int(l[3]) >= ROCK_LOW:", "\t\tif false:", T, "test_rich_town_keeps_no_trace"),
     ("6", "rock again: the note goes", C, "\t\trock.erase(\"none\")\n", "\t\tpass\n", T, "test_place_comes_back"),
     ("7", "the store's line", S, "c.rock.has(\"none\") and idle == 0", "false and idle == 0", T, "test_store_line_says_the_same"),
-    ("8", "the way out at 0 stone", C, "\tout[R.STONE] = 0\n\treturn out\n\n## Why that price", "\treturn base\n\n## Why that price", T, "test_outpost_in_logs_only_when_there_is_no_other_way"),
+    ("8", "the way out at 0 stone", C, "\tout[R.STONE] = 0\n\treturn out\n", "\treturn base\n", T, "test_outpost_in_logs_only_when_there_is_no_other_way"),
     ("9", "only when the store lacks the stone", C, "or not rock.has(\"none\") or _town_held(R.STONE) >= int(base[R.STONE]):", "or not rock.has(\"none\"):", T, "test_outpost_in_logs_only_when_there_is_no_other_way"),
     ("10", "the site keeps its price", C, "\t\tb.cost = outpost_cost() ", "\t\tpass # ", T, "test_outpost_in_logs_is_finished_with_logs_alone"),
     ("11", "the citizens' side reads the site's own price", P, "\tvar cost: Array = Levels.cost_of(b)   # its own", "\tvar cost: Array = d.cost   # its own", T, "test_outpost_in_logs_cancelled_gives_the_logs_back"),
