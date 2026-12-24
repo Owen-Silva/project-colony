@@ -275,6 +275,30 @@ func scene_test_r26_no_offer_is_cut_through_its_text(t) -> void:
 	t.check(least > 0, "at every place something is shown (%d lines at least)" % least)
 	_shut(c, keep)
 
+# --- row 25, seen in its pictures: the army's card was 330 px wide in a 320 px window ---
+
+func scene_test_army_card_stays_inside_a_narrow_window(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for size: Vector2i in [Vector2i(320, 568), Vector2i(393, 852), Vector2i(1280, 720)]:
+		var m = Help.new()._main_at(t, size)
+		var box = m.hud.army_banner
+		for x in box.col.get_children():
+			box.col.remove_child(x)
+			x.queue_free()
+		box._row(m.sim, 1, "Kaekhe's army has landed 217 tiles away: 11 soldiers")
+		for i in 3:
+			m.hud.place_banner(box)
+			_lay(box)
+		t.check(box.visible, "%s: the card is up" % size)
+		var words: Label = box.col.get_child(0).get_node("Words")
+		var r: Rect2 = box.get_global_rect()
+		t.check(r.position.x >= 0.0 and r.end.x <= size.x, "%s: the card %s is inside the window" % [size, r])
+		t.check(r.encloses(words.get_global_rect()) and r.encloses((box.col.get_child(0).get_node("Show") as Control).get_global_rect()),
+			"%s: words %s and button inside the card %s" % [size, words.get_global_rect(), r])
+		t.check((words.get_line_count() > 1) == (size.x == 320), "%s: %d lines" % [size, words.get_line_count()])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 # --- row 23: stone stood at a red 0 with a quarry working, and nothing said who took it ---
 
 func scene_test_r23_the_stone_count_says_who_used_it(t) -> void:

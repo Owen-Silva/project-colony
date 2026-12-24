@@ -18,6 +18,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 
 const MAX_ROWS := 3
 const CHECK_S := 0.25
+const EDGE_ART := 4                  # kept free on both sides of the window
 const TOWN_TILES := Defs.SAFE_RADIUS + 8     # this near Home is "here" (the town as game/waypoint_markers.gd draws it)
 
 var sim_fn: Callable                 # () -> the sim, or null
@@ -133,6 +134,24 @@ func _row(s, cid: int, text: String) -> void:
 	GameTheme.set_min(b, Vector2(36, 16))
 	b.pressed.connect(_show.bind(cid))
 	row.add_child(b)
+
+## A narrow window: words too long for one line beside the button go on as many as they need, inside `w` px. Every frame
+## (hud.place_banner), so it writes only what changes.
+func fit(w: float) -> void:
+	var room := w - 2.0 * GameTheme.px(EDGE_ART) - get_theme_stylebox(&"panel").get_minimum_size().x
+	for row in col.get_children():
+		var l: Label = row.get_node("Words")
+		var mine := floorf(room - (row.get_combined_minimum_size().x - l.get_combined_minimum_size().x))
+		var line := l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+		var wrap := mine > 0.0 and ceilf(line) > mine
+		var mode: TextServer.AutowrapMode = TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
+		if l.autowrap_mode != mode:
+			l.autowrap_mode = mode
+		var least := mine if wrap else 0.0
+		if l.custom_minimum_size.x != least:
+			l.custom_minimum_size.x = least
+			if wrap:
+				l.size.x = least                 # its height is counted at the width it has now
 
 func _show(cid: int) -> void:
 	var s = sim_fn.call()

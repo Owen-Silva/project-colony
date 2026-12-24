@@ -1313,6 +1313,8 @@ func place_banner(box: Control) -> void:
 	box.visible = _status_off.is_empty() and open_screen_rects().is_empty() and not (tab_list != null and tab_list.shown) \
 		and not menu_open()
 	if box.visible:
+		if box.has_method("fit"):
+			box.fit(_view().x)
 		_place_notice(box)
 
 func army_banner_rect() -> Rect2:
