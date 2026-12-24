@@ -1003,6 +1003,7 @@ func apply_due() -> void:
 	_queue = keep
 	if paused:
 		_forget_tick()   # no step comes before the next orders, and a save (someone joins) may
+		if not world.fell.is_empty(): Bridges.rescue(self)   # a bridge pulled down in the pause: `fell` is not saved
 	Look.on = was
 
 ## MP-CORE (net/MP_CONTRACT.md 3): route by `by` and the type's scope, then run the command as its player.

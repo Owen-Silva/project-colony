@@ -133,6 +133,45 @@ func test_fresh_bridge_falls_under_a_friend(t) -> void:
 	Away._steps(copy, 30)
 	t.check(copy.state_hash() == s.state_hash(), "a loaded world went another way")
 
+## A bridge pulled down while the game is paused: whoever stood on it steps off with the order itself. The rescue waited
+## for the next step, and the world a friend loads in the pause had lost it: he stood in the water there.
+func test_fresh_bridge_pulled_down_in_a_pause(t) -> void:
+	var s = _hard(t)
+	if s == null:
+		return
+	var c = s.players[1].colony
+	var h: Vector2i = c.home
+	TB.paint(s.world, h.x + 16, h.y - 6, h.x + 31, h.y + 6, Defs.Terrain.GRASS)
+	TB.paint(s.world, h.x + 22, h.y - 6, h.x + 25, h.y + 6, Defs.Terrain.WATER)
+	var id: int = Bridges.place(c, "bridge_wood", h.x + 19, h.y, h.x + 28, h.y)
+	t.check(id > 0, "no bridge: " + Bridges.error(c, "bridge_wood", h.x + 19, h.y, h.x + 28, h.y))
+	if id <= 0:
+		return
+	c.debug_complete(id)
+	var ag = s.players[0].colony.agents[0]
+	ag.x = Defs.wrap_x(h.x + 23) * Defs.SUB + Defs.SUB / 2
+	ag.y = h.y * Defs.SUB + Defs.SUB / 2
+	ag.path.clear()
+	s.paused = true
+	var cmd: Dictionary = Commands.deconstruct(s.tick, id)
+	cmd["by"] = 1
+	s.enqueue_net(cmd)
+	s.apply_due()
+	t.check(s.paused and not s.world.is_deck(h.x + 23, h.y), "the bridge is still there")
+	var copy = WR._copy(s)                                # a friend joins in the pause
+	for w in [s, copy]:
+		w.paused = false
+	Away._steps(s, 1)
+	Away._steps(copy, 1)
+	for w in [s, copy]:
+		var a = w.players[0].colony.agents[0]
+		var dx: int = Defs.wrap_dx(int(a.x) / Defs.SUB, h.x)
+		t.check(dx <= 21 or dx >= 26, "%s: he stands in the water, %d tiles east" % ["here" if w == s else "the friend's world", dx])
+	t.check(copy.state_hash() == s.state_hash(), "the friend's world is another one")
+	Away._steps(s, 30)
+	Away._steps(copy, 30)
+	t.check(copy.state_hash() == s.state_hash(), "it went another way")
+
 func test_fresh_nothing_follows_him(t) -> void:
 	var s = _hard(t)
 	if s == null:
