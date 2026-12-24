@@ -23,13 +23,13 @@ var stop_btn: Button
 var sure: Label
 var yes_btn: Button
 var no_btn: Button
-var flight: HBoxContainer        # Load, Where to, Launch: only for a rocket that is ready
+var flight: HBoxContainer        # Load, Where to, Launch: a rocket that is ready, or a ship of mine that stands on this pad
 var flight_info: Label           # who and what is aboard, and where it goes
 var flight_why: Label            # why Launch can't be pressed
 var load_btn: Button
 var where_btn: Button
 var launch_btn: Button
-var flight_view := Callable()    # (sim, pad id) -> {"info", "why"}: set by game/space_ui.gd, asked while a rocket is ready
+var flight_view := Callable()    # (sim, pad id) -> {"on", "info", "load_why", "why"}: set by game/space_ui.gd
 var building_id := -1
 var asking := false              # Stop building was pressed once
 var _sim = null
@@ -142,7 +142,7 @@ func show_building(sim, id: int) -> void:
 	_show(stop_btn, st == Pad.BUILDING and not asking)
 	_show(yes_btn, asking)
 	_show(no_btn, asking)
-	_show_flight(sim, id, st == Pad.READY and flight_view.is_valid())
+	_show_flight(sim, id, st == Pad.READY)
 	_show(self, true)
 
 ## A ship of mine that stands in the open (ui/ship_card.gd): only the flight part. `pad` = minus its ship id.
@@ -152,18 +152,28 @@ func show_ship(sim, pad: int) -> void:
 	asking = false
 	for n in [info, bar, needs, why, sure, build_btn, stop_btn, yes_btn, no_btn]:
 		_show(n, false)
-	_show_flight(sim, pad, flight_view.is_valid())
+	_show_flight(sim, pad, true)
 	_show(self, true)
 
-func _show_flight(sim, id: int, on: bool) -> void:
-	var f: Dictionary = flight_view.call(sim, id) if on else {}
+## `always`: with a ready rocket and for a ship in the open. Else only when a ship that landed here can fly or holds
+## something: the pad may still be filling the rocket.
+func _show_flight(sim, id: int, always: bool) -> void:
+	var f: Dictionary = flight_view.call(sim, id) if flight_view.is_valid() else {}
+	if not f.is_empty() and not always and not bool(f.on):
+		f = {}
 	_text(flight_info, String(f.get("info", "")))
 	_text(flight_why, String(f.get("why", "")))
-	_show(flight, on)
-	if on and launch_btn.disabled != (f.why != ""):
-		launch_btn.disabled = f.why != ""
-	if on and launch_btn.tooltip_text != f.why:
-		launch_btn.tooltip_text = f.why
+	_show(flight, not f.is_empty())
+	if not f.is_empty():
+		_off(load_btn, f.load_why)
+		_off(where_btn, f.load_why)
+		_off(launch_btn, f.why)
+
+static func _off(b: Button, why_not: String) -> void:
+	if b.disabled != (why_not != ""):
+		b.disabled = why_not != ""
+	if b.tooltip_text != why_not:
+		b.tooltip_text = why_not
 
 static func info_line(b: Dictionary) -> String:
 	match Pad.state(b):

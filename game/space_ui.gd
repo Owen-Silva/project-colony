@@ -14,6 +14,7 @@ const LandingSearch = preload("res://game/landing_search.gd")
 const Commands = preload("res://sim/commands.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
+const Flights = preload("res://sim/space/flights.gd")
 const World = preload("res://sim/world.gd")
 const MeView = preload("res://game/me_view.gd")
 const PlanetView = preload("res://game/planet_view.gd")
@@ -27,6 +28,7 @@ const Bake = preload("res://game/art/biome_bake.gd")
 const HOME := 0
 const PICK_FIRST := "Pick a place to land first. Press Where to."
 const NO_PLANET := "No planet near here has ground to land on."
+const OWN_FUEL := "This ship still has fuel for one flight."
 const STAY := "You stay on %s."        # the question before a ship flies home without my hero
 const STAY_WHY := "Another rocket has to come and get you."
 const FULL_QUIET_MS := 180000         # a new town that starts full was told so in its own words: the red box waits
@@ -362,26 +364,50 @@ static func _cargo(ship: Dictionary) -> Dictionary:
 			p.goods[int(g[0])] = int(p.goods.get(int(g[0]), 0)) + int(g[1])
 	return p
 
-## What the pad's panel says over and under its three buttons, asked 4 times a second while a ready rocket's panel is open.
+## Is anybody or anything on this ship.
+static func _carries(ship: Dictionary) -> bool:
+	return not ship.is_empty() and (int(ship.soldiers) > 0 or not LoadScreen.empty(_cargo(ship)))
+
+## "" = the ship on this pad can be loaded and can fly (a full rocket, or one that landed here with fuel), else the sim's
+## own reason.
+func _can_fly(pad: int) -> String:
+	return Flights.pad_error(main.uni, main.me, here(), pad)
+
+## What the pad's panel says over and under its buttons, asked 4 times a second while the panel is open. "on" = there is a
+## ship to load, to launch or to unload.
 func flight_view(_sim, pad: int) -> Dictionary:
 	var ship := _ship(pad)
+	var shut := _can_fly(pad)
+	if shut != "" and not _carries(ship):
+		return {"on": false, "info": LoadScreen.load_line(_cargo(ship)), "load_why": shut, "why": shut}
 	var pick := _pick(pad)
 	var cargo := _cargo(ship)
 	var words := LoadScreen.load_line(cargo)
+	if pad > 0 and shut == "" and _filling(pad):
+		words = OWN_FUEL + "\n" + words
 	if goal() >= 0 and not main.uni.planets_of(main.me).has(goal()):
 		var over := LoadScreen.over_line(cargo)
 		if over != "":
 			words += "\n" + over
 	if not pick.is_empty():
 		words += "\nLanding on %s: %s" % [main.uni.body_name(pick.to), pick.line]
-	return {"info": words, "why": why_not(pad, ship, pick)}
+	return {"on": true, "info": words, "load_why": shut, "why": why_not(pad, ship, pick)}
+
+## A ship stands on my pad while the next rocket's fuel goes in.
+func _filling(pad: int) -> bool:
+	var p = main.sim.player(main.me)
+	var b = p.colony.building(pad) if p != null and p.colony != null else null
+	return b != null and Pad.state(b) != Pad.READY
 
 ## "" = the ship can take off now, else the one thing to do first.
 func why_not(pad: int, ship: Dictionary, pick: Dictionary) -> String:
 	var to := goal()
 	if to < 0:
 		return NO_PLANET
-	if ship.is_empty() or LoadScreen.empty(_cargo(ship)):
+	var shut := _can_fly(pad)
+	if shut != "":
+		return shut
+	if not _carries(ship):
 		return Manifest.E_EMPTY
 	if pick.is_empty() or int(pick.to) != to:
 		return PICK_FIRST

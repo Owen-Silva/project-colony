@@ -12,6 +12,8 @@ const Commands = preload("res://sim/commands.gd")
 const SpaceUi = preload("res://game/space_ui.gd")
 const Fly = preload("res://tests/test_space_flights.gd")
 const ShipTest = preload("res://tests/test_space_ship.gd")
+const PadTest = preload("res://tests/test_space_pad.gd")
+const Pad = preload("res://sim/space/pad.gd")
 
 func _press(t, m, name: String) -> bool:
 	var b := m.space_ui.load_screen.root.find_child(name, true, false) as Button
@@ -207,3 +209,56 @@ func _stay(t, m, _s, pad: int) -> void:
 	ask.yes_btn.pressed.emit()
 	u.step()
 	t.check(int(u.ship(id).phase) == 1 and int(u.ship(id).to) == 0, "and goes: %s" % [u.ship(id)])
+
+## A ship that lands on a launch pad away still has fuel for the way back. The pad's own rocket is not full, and still
+## the panel must offer Load and Launch, or nobody gets home from there.
+func scene_test_space_home_from_a_pad(t) -> void:
+	_with_town(t, "space_pad_home/", _pad_home)
+
+## Two settlers live on the other planet and have a launch pad, and my hero came down on it with one more. I look at it.
+## -> [the pad there, the ship's id]
+func _on_a_pad(t, m, pad: int, more := {}) -> Array:
+	var u = m.uni
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"people": Fly._people(u, 2)}))
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, u.fleet.next_id - 1)
+	var s = u.bodies[to]
+	var at := PadTest._spot(s, 9, 9)
+	var there := int(PadTest._add(s, "launch_pad", at.x, at.y).id)
+	var want := {"hero": true, "people": Fly._people(u, 1)}
+	want.merge(more)
+	Fly._do(u, Commands.space_load(0, Fly._rocket(u), want))
+	Fly._do(u, Commands.space_launch(0, pad, to))
+	var id: int = u.fleet.next_id - 1
+	Fly._arrive(u, id)
+	t.check(int(u.fleet.ship(id).get("pad", 0)) == there and u.where(0) == to, "setup: he landed on the pad there: %s" % [u.fleet.ship(id)])
+	m.show_body(to)
+	m._process(0.016)
+	m.select_building(there)
+	return [there, id]
+
+func _pad_home(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var g := _on_a_pad(t, m, pad)
+	var id: int = g[1]
+	var row = m.hud_colony.pad_row
+	t.check(Pad.state(m.sim.player(0).colony.building(g[0])) != Pad.READY, "setup: the pad's own rocket is not ready")
+	t.check(row.load_btn.is_visible_in_tree() and not row.load_btn.disabled, "Load can be pressed: '%s'" % row.flight_why.text)
+	t.check(row.launch_btn.disabled and row.launch_btn.tooltip_text == row.flight_why.text and row.flight_why.text != "", "Launch waits and says why: '%s'" % row.flight_why.text)
+	t.check(row.flight_info.text.begins_with(m.space_ui.OWN_FUEL), "it says there is fuel: '%s'" % row.flight_info.text)
+	row.load_btn.pressed.emit()
+	t.check(m.space_ui.load_screen.is_open(), "the loading screen opens")
+	if not _press(t, m, "HeroGoes") or not _press(t, m, "LoadShip"):
+		return
+	u.step()
+	t.check(bool(u.ship(id).hero), "my hero is aboard: %s" % [u.ship(id)])
+	m.hud_colony.show_building(m.sim, g[0])
+	t.check(row.launch_btn.is_visible_in_tree() and not row.launch_btn.disabled, "Launch can be pressed: '%s'" % row.flight_why.text)
+	row.launch_btn.pressed.emit()
+	u.step()
+	t.check(int(u.ship(id).phase) == 1 and int(u.ship(id).to) == 0, "it flies home: %s" % [u.ship(id)])
+	if int(u.ship(id).phase) == 1:
+		Fly._arrive(u, id)
+		t.check(u.where(0) == 0, "my hero is home: %d" % u.where(0))
