@@ -7,6 +7,7 @@ extends "res://tools/qa/space_flight_qa.gd"
 const Commands = preload("res://sim/commands.gd")
 const Fly = preload("res://tests/test_space_flights.gd")
 const PadTest = preload("res://tests/test_space_pad.gd")
+const ShipTest = preload("res://tests/test_space_ship.gd")
 const SpaceUi = preload("res://game/space_ui.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const NEWS := "Population 50: the colony is growing"
@@ -40,12 +41,19 @@ func _pad_side(s) -> void:
 	s.colony.stock[Defs.Res.LOGS] = 10
 	await _press("PackBase")
 	check("it says what is short", ls.short_lbl.is_visible_in_tree() and ls.short_lbl.text.contains("Food: 40 of 100"), "'%s'" % ls.short_lbl.text)
-	if root.size.x >= 560:
-		_fits("short", ls, ls.panel)
-	else:                                    # a phone: the loading screen is wider than the window, only these words are looked at
-		print("FLYQA note the loading screen on a phone: %s in %s" % [QA.rect_of(ls.panel), root.size])
-		_on_screen("what is short", ls.short_lbl)
+	print("FLYQA note the loading screen: %s in %s" % [QA.rect_of(ls.panel), root.size])
+	_on_screen("the loading screen", ls.panel)
+	await qa.shot("3a-load-top")
+	var page = ls.get("page")                # a phone's; the game before the repair has none
+	if page != null and page.visible:
+		page.ensure_control_visible(ls.short_lbl)
+		await qa.wait(0.3)
+	_fits("short", ls, ls.panel)
 	await qa.shot("3-pack-short")
+	if page != null and page.visible:
+		page.scroll_vertical = 100000
+		await qa.wait(0.3)
+		await qa.shot("3b-load-end")
 	await qa.esc_clear()
 	# The panel at its tallest: a loaded ship with a place to land.
 	var home := int(pad.id)
@@ -58,6 +66,50 @@ func _pad_side(s) -> void:
 	_apart("the pad's panel with a loaded ship is not over the pack bar", hc.panel, hc.pack_box)
 	await qa.shot("4-pad-panel-loaded")
 	main.deselect()
+
+## Only the loading screen, with the same numbers every time: its panel is saved alone too (panel-*.png), so two builds can
+## be compared byte for byte.
+func _load_only(s) -> void:
+	s.paused = true
+	ShipTest._grow(s, 0, 30)
+	var four: int = ShipTest._squad(s, 0, 1, 4, 700, [0, 1])
+	var nine: int = ShipTest._squad(s, 0, 1, 9, 700, [0, 1])
+	check("setup: two squads", four >= 0 and nine >= 0)
+	for r in s.colony.stock.size():
+		s.colony.stock[r] = 0 if r in LoadScreen.FOODS else 1200 + 37 * r
+	s.colony.stock[Defs.Res.BREAD] = 40
+	var ls = main.space_ui.load_screen
+	ls.open(uni, s, main.me, int(pad.id), uni.target())
+	await qa.wait(1.5)
+	await _alone(ls, "1-open")
+	await _press("PackBase")
+	for w in ls.men_rows:
+		if int(w.id) == four:
+			w.btn.pressed.emit()
+	ls.pack_base()
+	root.warp_mouse(Vector2(2, 2))
+	await qa.wait(1.5)
+	print("FLYQA note the loading screen: %s in %s" % [QA.rect_of(ls.panel), root.size])
+	await _alone(ls, "2-packed")
+	var page = ls.get("page")                # the game before the repair has none
+	if page != null and page.visible:
+		page.scroll_vertical = int(page.get_v_scroll_bar().max_value / 2.0 - page.size.y / 2.0)
+		await qa.wait(0.5)
+		await _alone(ls, "3-middle")
+		page.scroll_vertical = 100000
+		await qa.wait(0.5)
+		await _alone(ls, "4-end")
+		page.scroll_vertical = 0
+	_fits("loading", ls, ls.panel)
+
+func _alone(ls, name: String) -> void:
+	await qa.shot("load-" + name)
+	await RenderingServer.frame_post_draw
+	var im := root.get_texture().get_image()
+	var r := Rect2i(QA.rect_of(ls.panel)).intersection(Rect2i(Vector2i.ZERO, im.get_size()))
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--out="):
+			im.get_region(r).save_png(a.substr(6) + "/panel-%s.png" % name)
 
 func _away_side() -> void:
 	var to: int = uni.target()
@@ -146,6 +198,9 @@ func _run() -> void:
 		_light(s, false)
 		main._set_zoom(1.0)
 		s.paused = false
-		await _pad_side(s)
-		await _away_side()
+		if OS.get_cmdline_user_args().has("--load-only"):
+			await _load_only(s)
+		else:
+			await _pad_side(s)
+			await _away_side()
 	_end()
