@@ -36,6 +36,7 @@ const OwnView = preload("res://game/ownership_view.gd")     # lane owner-panel: 
 const BusinessPage = preload("res://ui/econ/page_business.gd")   # lane owner-panel: its staff words
 const AutomationPanel = preload("res://ui/automation_panel.gd")
 const Automation = preload("res://sim/automation.gd")       # read-only (in_cap)
+const Industry = preload("res://sim/industry.gd")
 const Levels = preload("res://sim/levels.gd")
 const CitizenView = preload("res://game/citizen_view.gd")   # nits-1224: tip_spot (the build tip steps off labels)
 const LevelsPanel = preload("res://ui/levels_panel.gd")     # v0.2.4 LV-D: level, next level, Upgrade / Cancel
