@@ -671,7 +671,7 @@ func scene_test_dock_no_half_rows(t) -> void:
 			if drawn == 0:
 				empty += 1
 			at += 5 * k + 1
-		t.check(places > 20 and whole > places / 2, "scale %d: small rows show whole (%d in %d places)" % [k, whole, places])
+		t.check(places > 20 and whole * 2 > places, "scale %d: small rows show whole (%d in %d places)" % [k, whole, places])
 		t.check(empty * 10 <= places, "scale %d: the list is empty at %d of %d places" % [k, empty, places])
 		t.check(waits > 0 and framed > 0, "scale %d: some place cut a row (%d) and some only a frame (%d)" % [k, waits, framed])
 		dock.queue_free()
@@ -709,14 +709,14 @@ func scene_test_nits2_tall_card_never_rests_cut(t) -> void:
 		var n := 0
 		while sc.scroll_vertical != last and n < 400:
 			last = sc.scroll_vertical
-			dock._on_scroll_input(_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2.ZERO))
+			sc.gui_input.emit(_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2.ZERO))
 			cut.call("wheel down")
 			n += 1
 		t.check(sc.scroll_vertical >= end_v - 1, "scale %d: the wheel reaches the end (%d of %d)" % [k, sc.scroll_vertical, end_v])
 		n = 0
 		while sc.scroll_vertical > 0 and n < 400:
 			last = sc.scroll_vertical
-			dock._on_scroll_input(_mouse(MOUSE_BUTTON_WHEEL_UP, true, Vector2.ZERO))
+			sc.gui_input.emit(_mouse(MOUSE_BUTTON_WHEEL_UP, true, Vector2.ZERO))
 			t.check(sc.scroll_vertical < last, "scale %d: a notch up moves up from %d" % [k, last])
 			if sc.scroll_vertical >= last:
 				break
@@ -727,6 +727,9 @@ func scene_test_nits2_tall_card_never_rests_cut(t) -> void:
 				sc.scroll_vertical = int(dock.list.position.y + row.position.y + row.size.y * part)
 				sc.get_v_scroll_bar().gui_input.emit(_mouse(MOUSE_BUTTON_LEFT, false, Vector2.ZERO))
 				cut.call("bar let go")
+				sc.scroll_vertical = int(dock.list.position.y + row.position.y + row.size.y * part)
+				sc.scroll_ended.emit()
+				cut.call("finger let go")
 		# the picked card grows after the list scrolled to it: the next frame shows it whole
 		for id: String in dock.rows:
 			var row: Control = dock.rows[id]
@@ -736,7 +739,11 @@ func scene_test_nits2_tall_card_never_rests_cut(t) -> void:
 			dock.hand = id
 			dock.show_row(id)
 			sc.scroll_vertical = int(dock.list.position.y + row.position.y + row.size.y * 0.5)
-			dock._show_again()
+			var frame: Signal = sc.get_tree().process_frame
+			t.check(frame.is_connected(dock._show_again), "scale %d: picking %s asks for a second look on the next frame" % [k, id])
+			dock._show_again()                    # that frame (no real one passes inside a test)
+			if frame.is_connected(dock._show_again):
+				frame.disconnect(dock._show_again)
 			cut.call("picked " + id)
 			var y: float = dock.list.position.y + row.position.y - sc.scroll_vertical
 			t.check(y >= -1.0 and y + row.size.y <= sc.size.y + 1.0, "scale %d: the picked %s is whole (y %.0f, %.0f of %.0f)" % [k, id, y, row.size.y, sc.size.y])
