@@ -8,6 +8,7 @@ const EconChart = preload("res://ui/econ/econ_chart.gd")
 const PT = preload("res://tests/test_phone_tables.gd")
 const PE = preload("res://tests/test_polish_1210e.gd")
 const N3 = preload("res://tests/test_nits_3.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
 
 static func _line_at_top(p) -> int:
@@ -57,7 +58,7 @@ func scene_test_phone_hud2_chart_hover_names_the_point_under_it(t) -> void:
 			var bad := []
 			for i: int in [0, n / 2, n - 1]:
 				var x: int = 2 + ch._left + i * (150 - 5 - ch._left) / (n - 1)      # where _redraw puts it
-				var said: String = ch._get_tooltip(Vector2((x + 0.5) * 2.0, 60))
+				var said: String = ch._get_tooltip(Vector2((x + 0.5) * ch.size.x / 150.0, 60))
 				if absi(int(said.get_slice(":", 0).trim_prefix("point ")) - i) > (0 if i in [0, n - 1] else 1):
 					bad.append("point %d at %d: '%s'" % [i, x, said])
 			t.check(bad.is_empty(), "%d points, labels %s: %s" % [n, labels, bad])
@@ -71,7 +72,7 @@ func scene_test_phone_hud2_price_cards_explain_their_names(t) -> void:
 		var pair: Array = pt._econ(t, vp, "prices")
 		var page = pair[1].pages["prices"]
 		var want := {}
-		for l in page.head.get_children():
+		for l in EconPhone.parts(page.head).get_children():
 			if l is Label:
 				want[l.text] = l.tooltip_text
 		var seen := {}
@@ -80,8 +81,9 @@ func scene_test_phone_hud2_price_cards_explain_their_names(t) -> void:
 			for l: Label in row.find_children("*", "Label", true, false):
 				if l.is_visible_in_tree() and l.text in ["Now", "Trend", "Sold/day", "Today"]:
 					seen[l.text] = true
-					if l.tooltip_text != want[l.text] or want[l.text] == "" or l.mouse_filter == Control.MOUSE_FILTER_IGNORE:
+					if l.tooltip_text != want.get(l.text, "") or l.tooltip_text == "" or l.mouse_filter == Control.MOUSE_FILTER_IGNORE:
 						bad.append("%s '%s': '%s'" % [row.name, l.text, l.tooltip_text])
+		t.check(want.has("Now") and want.has("Sold/day"), "%s: the head's names: %s" % [vp, want.keys()])
 		t.check(seen.has("Now") and seen.has("Sold/day"), "%s: cards with names: %s" % [vp, seen.keys()])
 		t.check(bad.is_empty(), "%s: %d names without their explanation: %s" % [vp, bad.size(), bad.slice(0, 3)])
 		pair[0].free()

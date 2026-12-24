@@ -133,7 +133,7 @@ static func cards(table: Dictionary, w: float) -> void:
 
 static func _explained(head: Control, column: String) -> String:
 	if head != null and column != "":
-		for c in head.get_children():
+		for c in parts(head).get_children():      # fit() wraps the hidden head too
 			if c is Label and (c as Label).text == column:
 				return (c as Label).tooltip_text
 	return ""
