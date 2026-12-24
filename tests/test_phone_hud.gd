@@ -108,9 +108,10 @@ func scene_test_phone_hud_first_steps_stay_on_the_screen_beside_build(t) -> void
 	for vp: Vector2i in SMALL + WIDE:
 		var m = _game(t, vp)
 		var goals = m.get_node("GoalCards")
-		_calm(m)
-		goals.refresh()
-		_calm(m)
+		for i in 3:                          # settled the same way as at the end
+			_calm(m)
+			goals.refresh()
+			goals._place()
 		var was: String = goals.shown
 		var was_at: Rect2 = goals.placed
 		m.build_mode.enter()
@@ -147,8 +148,13 @@ func scene_test_phone_hud_paused_line_clear_of_the_squad_buttons(t) -> void:
 		var m = _game(t, vp)
 		_calm(m)
 		ul._squads(t, m)
-		for step in ["squads", "one picked", "none"]:
-			m.squad_chips.set_selection([m.squad_chips._ids[0]] if step == "one picked" else [])
+		# Three squads and Hold / Stop / Retreat end just where the line begins at 568x320; with a fourth they lay on it.
+		for step in ["squads", "one picked", "four", "four, one picked", "none"]:
+			if step == "four":
+				var c = m.sim.colony
+				UL.MC.AS._apply_now(m.sim, [UL.MC.CmdArmy.army_spawn(m.sim.tick, "militia", UL.MC.AD.player_faction(0), posmod(c.home.x + 12, UL.Defs.WORLD_W), c.home.y, 5)])
+				m.squad_chips.refresh()
+			m.squad_chips.set_selection([m.squad_chips._ids[0]] if step.ends_with("one picked") else [])
 			m.squad_chips.refresh()
 			_calm(m)
 			m.squad_chips.refresh()
@@ -156,6 +162,7 @@ func scene_test_phone_hud_paused_line_clear_of_the_squad_buttons(t) -> void:
 			var line: Label = m.hud.status_label
 			var r: Rect2 = line.get_global_rect()
 			var strips: Array = m.squad_chips.strip_rects()
+			t.check(strips.size() == {"squads": 3, "one picked": 6, "four, one picked": 7}.get(step, 4), "%s %s: %d squad buttons" % [vp, step, strips.size()])
 			print("SAY phone-hud paused %s %s: '%s' %s (%s), strip %s, map %s" % [vp, step, line.text, r, line.is_visible_in_tree(), strips, m.minimap.get_global_rect()])
 			t.check(line.is_visible_in_tree() and line.text.contains("PAUSED"), "%s %s: the line says PAUSED: '%s'" % [vp, step, line.text])
 			t.check(_view_of(vp).encloses(r), "%s %s: the line %s is on the screen" % [vp, step, r])

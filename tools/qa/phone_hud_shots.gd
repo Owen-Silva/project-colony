@@ -153,8 +153,13 @@ func step_bars() -> void:
 
 func step_squads() -> void:
 	s.paused = true
+	# A fourth squad: with three the row of buttons ends just where the line begins at 568x320.
+	AS._apply_now(s, [CmdArmy.army_spawn(s.tick, "militia", AD.player_faction(0), posmod(c.home.x + 12, Defs.WORLD_W), c.home.y, 5)])
+	await settle()
 	await qa.tap(KEY_A, false, true)
 	await settle()
+	info("squad buttons", main.squad_chips.strip_rects())
+	row("four squads and Hold / Stop / Retreat", main.squad_chips.strip_rects().size() >= 7, main.squad_chips.strip_rects().size())
 	for r: Rect2 in main.squad_chips.strip_rects():
 		apart("PAUSED line and a squad button", rect(main.hud.status_label), r)
 	info("PAUSED line", "%s %s" % [main.hud.status_label.text, rect(main.hud.status_label)])
