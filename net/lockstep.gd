@@ -82,11 +82,16 @@ const COST := {"order": 105, "army_order": 35, "line": COST_ROUTE, "ship_order":
 const COST_ROUTE := 200           # a way over water of up to 3000 tiles, checked tile by tile
 const COST_DRAG := 15
 const COST_OTHER := 2
-const WAIT_MAX := CMD_BURST       # orders of one player that may wait; more are dropped, and the player reads why
+# What waits is gone ten seconds after the player's last order: the rest of a longer pile is dropped, and the player reads
+# why (_hold_back). That is 300 ways the simulation plans, 600 water routes or 1200 orders for people: nobody gives so
+# many by hand. Cheap orders alone never reach it: a whole CMD_BURST of them is out in 20 turns.
+const WAIT_TURNS := 10 * TURN_HZ
 # net-fix B7: the same for the size of its messages with commands (as text). A box order for 2000 units is about 12 KB.
-# So one bundle holds at most BYTES_BURST per player, and always fits the send buffer (Session.WS_BUNDLES).
+# So one turn takes in at most BYTES_BURST per player. Orders that waited go out by size too, as the bundle writes them:
+# at most BYTES_BURST a turn (or one single order), so every bundle fits the send buffer (Session.WS_BUNDLES).
 const BYTES_PER_TURN := 8192
 const BYTES_BURST := 524288
+const BYTES_WAIT := 2 * BYTES_BURST   # what may wait of one player: a whole burst, numbers written longer ("5" is "5.0")
 # Lane fix-1222: lists inside lists in one command. Godot reads JSON to a fixed depth, and a bundle holds a command two
 # levels deeper than the message it came in: one at the limit parsed here and then made the whole turn unreadable, for
 # the host and every client. A real command goes 3 deep (a letter's route: command, list, point).
@@ -155,7 +160,7 @@ var _want_delay := -1             # host: a delay set by host_set_delay (tests, 
 var _rt_quiet_until := 0          # host: no samples for input turns before this (a round trip stalled everyone)
 var _cmd_credit := {}             # host: slot -> [commands it may still send, turn of that count, bytes] (_allowed)
 var _late := {}                   # host: slot -> late commands for the next bundle built
-var _wait := {}                   # host: slot -> commands that did not fit into the last turn (COST_PER_TURN)
+var _wait := {}                   # host: slot -> [command, cost, bytes] each, what did not fit into the last turn
 var _emit_ms := 0                 # host: when the last bundle left
 var _adv_ms := 0                  # host: the last advance() (a long gap = my own hitch, not the link)
 static var _active: WeakRef = null   # the running engine (the view's own-hero prediction reads it)
@@ -483,20 +488,24 @@ func _build_bundle() -> String:
 		var cmds_in: Array = got.get(s, [])
 		if _late.has(s):
 			cmds_in = (_late[s] as Array) + cmds_in      # carried late commands first (they were meant earlier)
-		if _wait.has(s):
-			cmds_in = (_wait[s] as Array) + cmds_in
+		var weighed := _wait.has(s)          # only behind orders that wait: an ordinary turn measures nothing
+		if weighed:
+			cmds_in = (_wait[s] as Array) + _weigh(cmds_in)
 			_wait.erase(s)
 		var spent := 0
+		var written := 0
 		for i in cmds_in.size():
-			var cmd = cmds_in[i]
+			var cmd = cmds_in[i][0] if weighed else cmds_in[i]
 			if typeof(cmd) != TYPE_DICTIONARY:
 				continue
 			if s != me:
-				var cost := cost_of(cmd)
-				if spent > 0 and spent + cost > COST_PER_TURN:
-					_hold_back(s, cmds_in.slice(i))
+				var cost: int = cmds_in[i][1] if weighed else cost_of(cmd)
+				var size: int = cmds_in[i][2] if weighed else 0
+				if _turn_full(spent, written, cost, size):
+					_hold_back(s, cmds_in.slice(i) if weighed else _weigh(cmds_in.slice(i)))
 					break
 				spent += cost
+				written += size
 			var scope := Commands.scope_of(String(cmd.get("type", "")))
 			if scope == Commands.PLAYER:
 				var t := String(cmd.get("type", ""))
@@ -572,13 +581,43 @@ static func cost_of(cmd: Dictionary) -> int:
 			return COST_ROUTE if cmd.get("op") is String and cmd["op"] == "route" else COST_OTHER
 	return int(COST.get(ty, COST_OTHER))
 
-## These orders of a player wait for the next turn, in their order.
-func _hold_back(slot: int, cmds: Array) -> void:
-	if cmds.size() > WAIT_MAX:
-		input_refused.emit(slot, "%d commands more than may wait" % (cmds.size() - WAIT_MAX))
+## Whether an order must wait for the next turn. The first one of a turn always goes.
+static func _turn_full(spent: int, written: int, cost: int, size: int) -> bool:
+	return spent > 0 and (spent + cost > COST_PER_TURN or written + size > BYTES_BURST)
+
+## Orders with their price and their size as the bundle writes them: [command, cost, bytes] each.
+static func _weigh(cmds: Array) -> Array:
+	var out: Array = []
+	for cmd in cmds:
+		if typeof(cmd) == TYPE_DICTIONARY:
+			out.append([cmd, cost_of(cmd), JSON.stringify(cmd).to_utf8_buffer().size()])
+	return out
+
+## These orders of a player (_weigh) wait for the next turn, in their order: as many as are out within WAIT_TURNS, and
+## at most BYTES_WAIT and CMD_BURST of them. The rest is dropped, and the player is told.
+func _hold_back(slot: int, pile: Array) -> void:
+	var turns := 1
+	var spent := 0
+	var written := 0
+	var bytes := 0
+	var n := 0
+	for e in pile:
+		if _turn_full(spent, written, e[1], e[2]):
+			turns += 1
+			spent = 0
+			written = 0
+		spent += e[1]
+		written += e[2]
+		bytes += e[2]
+		if turns > WAIT_TURNS or bytes > BYTES_WAIT or n >= CMD_BURST:
+			break
+		n += 1
+	if n < pile.size():
+		input_refused.emit(slot, "%d commands more than may wait" % (pile.size() - n))
 		letter_dropped.emit(pid_of_slot(slot), "many")
-		cmds.resize(WAIT_MAX)
-	_wait[slot] = cmds
+		pile.resize(n)
+	if n > 0:
+		_wait[slot] = pile
 
 # --- Letters gate (lane letters-net, net/MP_CONTRACT.md "Letters and couriers") ------------------------------------
 ## The host checks every "letter" / "letter_read" command BEFORE it enters a bundle, so every machine runs the same

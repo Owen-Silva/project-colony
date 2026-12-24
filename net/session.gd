@@ -2116,7 +2116,7 @@ const T_STOPPED := "Your soldiers stopped a courier from %s's colony."
 const T_SLOW := "Slow down: one letter every 10 seconds."   # == Lockstep.LETTER_EVERY (tests check)
 const T_ROUTE := "That road crosses water or a building."   # the host's land check dropped my letter
 const T_BAD_CMD := "The host could not read your order, so nothing happened."   # Lockstep._malformed dropped it
-const T_MANY := "Too many orders at once. The last ones were not carried out."   # Lockstep.WAIT_MAX
+const T_MANY := "Too many orders at once. The last ones were not carried out."   # Lockstep.WAIT_TURNS
 const T_DEAL_BANNED := "That player is banned, so you can't make a deal with them."   # civs-b1
 const T_JOINED := "%s joined"
 const T_YOU_JOINED := "You joined"

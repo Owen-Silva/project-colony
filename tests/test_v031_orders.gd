@@ -266,21 +266,163 @@ func test_costly_orders_by_hand_never_wait(t) -> void:
 	t.check(L.desyncs.is_empty(), "both worlds the same: %s" % [L.desyncs])
 	L.dispose()
 
-## A flood of them: the pile that waits has an end, and the sender is told.
+## A flood of them, with cheap orders between: what waits is gone WAIT_TURNS after the last order, and the sender is told.
 func test_costly_orders_flood_is_told(t) -> void:
 	var b := Bundles.new()
 	var L = _guest(b)
-	L.host.host_input(1, L.host.turn, _lines(1, Lockstep.CMD_BURST))
+	var flood: Array = []
+	for i in 2000:
+		flood.append(Commands.unload_at(0, 1, 5, 900))
+		flood.append(Commands.set_target(0, 7, i))
+	_send(L, flood)
 	L.run(1)
-	t.check(b.dropped.is_empty(), "a full pile waits: %s" % [b.dropped])
+	t.check(b.dropped == ["many"], "the sender is told: %s" % [b.dropped])
 	for i in 12:
-		L.host.host_input(1, L.host.turn, _lines(1, Lockstep.CMD_PER_TURN))
+		_send(L, _lines(1, Lockstep.CMD_PER_TURN))
 		L.run(1)
-	t.check(L.host._wait[1].size() <= Lockstep.WAIT_MAX, "%d wait" % L.host._wait[1].size())
-	t.check(b.dropped.size() > 0 and b.dropped.count("many") == b.dropped.size(), "the sender is told: %s" % [b.dropped])
+		t.check(L.host._wait[1].size() <= 2 * Lockstep.WAIT_TURNS + 2, "%d wait" % L.host._wait[1].size())
+	t.check(b.dropped.count("many") == b.dropped.size(), "for no other reason: %s" % [b.dropped])
+	var last: int = L.host.turn
+	L.run(Lockstep.WAIT_TURNS + 2)
+	t.check(L.host.turn > last + Lockstep.WAIT_TURNS, "the host went on: %d turns" % (L.host.turn - last))
+	t.check(L.host._wait.is_empty() and int(b.got[-1][0]) <= last + Lockstep.WAIT_TURNS, "the last one %d turns later" % (int(b.got[-1][0]) - last))
+	t.check(L.desyncs.is_empty(), "both worlds the same: %s" % [L.desyncs])
+	_send(L, _lines(1, 60))
+	L.run(1)
+	t.check(L.host._wait.has(1), "some wait again")
 	L.host.host_remove_player(1)
 	t.check(not L.host._wait.has(1), "a player who left leaves none behind")
 	L.dispose()
+
+## The pile a client sends after the world stood still for a load: cheap orders, as many as one burst. None is dropped.
+func test_costly_orders_after_a_load(t) -> void:
+	var b := Bundles.new()
+	var L = _guest(b)
+	var pile: Array = _lines(0, 3)
+	for i in Lockstep.CMD_BURST - 3:
+		pile.append(Commands.set_target(0, 7, i))
+	_send(L, pile)
+	L.run(30)
+	var n := 0
+	for e in b.got:
+		n += e[1].size()
+	t.check(n == Lockstep.CMD_BURST and b.dropped.is_empty() and L.host._wait.is_empty(), "%d came: %s" % [n, b.dropped])
+	L.dispose()
+
+## From the guest, for the next turn, as the wire brings it: read from text, with its real size.
+func _send(L, cmds: Array) -> int:
+	var text := JSON.stringify(cmds)
+	var bytes := text.to_utf8_buffer().size()
+	L.host.host_input(1, L.host.turn, JSON.parse_string(text), bytes)
+	return bytes
+
+## A cheap order of about 7 KB as sent, 9 KB as the bundle writes it.
+func _big(tag: int) -> Dictionary:
+	return Commands.garrison(0, tag, 900, range(100000, 101000))
+
+func _written(cmds: Array) -> int:
+	var n := 0
+	for c in cmds:
+		n += JSON.stringify(c).to_utf8_buffer().size()
+	return n
+
+## Big cheap orders behind costly ones pile up while the costly ones leave one a turn. They must not leave all at once:
+## by price alone 210 fit in a turn, whatever their size, and the bundle would outgrow the send buffer.
+func test_waiting_orders_leave_by_size(t) -> void:
+	var b := Bundles.new()
+	var L = _guest(b)
+	var refused: Array = []
+	L.host.input_refused.connect(func(_s, why): refused.append(why))
+	var pile: Array = []
+	for i in 35:
+		pile.append(Commands.unload_at(0, 1, 5, 900))
+	for i in 70:
+		pile.append(_big(i))
+	var first := _send(L, pile)
+	t.check(first > Lockstep.BYTES_BURST * 9 / 10 and first <= Lockstep.BYTES_BURST, "nearly a whole burst: %d" % first)
+	L.run(1)
+	for i in 30:
+		var more := _send(L, [_big(70 + i)])
+		t.check(more <= Lockstep.BYTES_PER_TURN, "within what a turn may bring: %d" % more)
+		L.run(1)
+	L.run(20)
+	var tags: Array = []
+	var most := 0
+	for e in b.got:
+		most = maxi(most, _written(e[1]))
+		for c in e[1]:
+			if c.type == "garrison":
+				tags.append(int(c.x))
+	print("  [v031-orders] most bytes of one player in a bundle: %d" % most)
+	t.check(most <= Lockstep.BYTES_BURST, "one bundle holds %d bytes of one player" % most)
+	t.check(tags == range(100), "every order came once, in order: %s" % [tags])
+	t.check(refused.is_empty() and b.dropped.is_empty() and L.host._wait.is_empty(), "none refused, none left: %s %s" % [refused, b.dropped])
+	t.check(L.desyncs.is_empty(), "both worlds the same: %s" % [L.desyncs])
+	L.dispose()
+
+## The bytes that wait have an end too, and the sender is told.
+func test_waiting_orders_have_a_size_limit(t) -> void:
+	var b := Bundles.new()
+	var L = _guest(b)
+	var pile: Array = []
+	for i in 250:
+		pile.append(Commands.unload_at(0, 1, 5, 900))
+	for i in 68:
+		pile.append(_big(i))
+	t.check(_send(L, pile) <= Lockstep.BYTES_BURST, "one burst")
+	var most := 0
+	for i in 70:
+		L.run(1)
+		var n := 0
+		for e in L.host._wait.get(1, []):
+			n += JSON.stringify(e[0]).to_utf8_buffer().size()
+		most = maxi(most, n)
+		_send(L, [_big(i)])
+	t.check(most <= Lockstep.BYTES_WAIT and most > Lockstep.BYTES_WAIT * 9 / 10, "%d bytes waited" % most)
+	t.check(b.dropped.size() > 0 and b.dropped.count("many") == b.dropped.size(), "the sender is told: %s" % [b.dropped])
+	L.dispose()
+
+## What a quick hand really does: every order comes, none is refused, and none waits longer than half a second.
+func test_quick_hands_wait_half_a_second_at_most(t) -> void:
+	var all: Array = range(1, 201)
+	var ways: Array = []
+	for i in 3:
+		ways.append({"type": "trade", "tick": 0, "op": "route", "cid": 1, "mode": 1, "port": i, "pts": [[5, 900], [40, 900]], "force": false})
+	var army: Array = [Commands.wall(0, 5, 900, 205, 900, 0)]
+	for i in 5:
+		army.append(Commands.army_order(0, [0, 1, 2, 3], "move", 20 + i, 900))
+	var clicks: Array = []
+	for i in 10:
+		clicks.append(Commands.order(0, "move", all, 20 + i, 900))
+	for c in [["200 people, ten clicks in a second", clicks, 3], ["200 people, ten clicks at once", clicks, 0],
+			["a long wall and five army orders", army, 3], ["the same at once", army, 0],
+			["three trade routes right after each other", ways, 3], ["the same at once", ways, 0],
+			["all of it at once", clicks + army + ways, 0]]:
+		var b := Bundles.new()
+		var L = _guest(b)
+		var refused: Array = []
+		L.host.input_refused.connect(func(_s, why): refused.append(why))
+		var sent: Array = []
+		for cmd in c[1]:
+			sent.append(L.host.turn)
+			_send(L, [cmd])
+			if c[2] > 0:
+				L.run(c[2])
+		L.run(30)
+		var came: Array = []
+		for e in b.got:
+			for cmd in e[1]:
+				came.append([int(e[0]), JSON.stringify(cmd)])
+		t.check(came.size() == sent.size(), "%s: %d of %d came" % [c[0], came.size(), sent.size()])
+		var worst := 0
+		for i in mini(came.size(), sent.size()):
+			t.check(came[i][1] == JSON.stringify(JSON.parse_string(JSON.stringify(c[1][i]))), "%s: number %d in its place" % [c[0], i])
+			worst = maxi(worst, came[i][0] - sent[i])
+		print("  [v031-orders] %s: longest wait %d turns" % [c[0], worst])
+		t.check(worst <= Lockstep.TURN_HZ / 2, "%s: %d turns" % [c[0], worst])
+		t.check(refused.is_empty() and b.dropped.is_empty(), "%s: nothing refused: %s %s" % [c[0], refused, b.dropped])
+		t.check(L.desyncs.is_empty(), "%s: both worlds the same" % c[0])
+		L.dispose()
 
 ## The price of an order reads fields of any type.
 func test_costly_orders_price(t) -> void:
