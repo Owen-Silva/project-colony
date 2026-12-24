@@ -55,16 +55,30 @@ func _run() -> void:
 			var p := Defs.key_tile(int(b.field[i]))
 			s.world.set_tile(p.x, p.y, [T.RIPE, T.CROP, T.FARMLAND][i % 3])
 		print("FS level %d lot=%dx%d fields=%d" % [Levels.lv(b), b.w, b.h, b.field.size()])
-		s.hero_x = int(b.x) * Defs.SUB + Defs.SUB
-		s.hero_y = (int(b.y) + int(b.h) + 1) * Defs.SUB + Defs.SUB / 2
+		s.hero_x = (int(b.x) - 1) * Defs.SUB + Defs.SUB / 2   # beside it, so that every field is in the picture
+		s.hero_y = (int(b.y) + 1) * Defs.SUB + Defs.SUB / 2
 		s.prev_x = s.hero_x
 		s.prev_y = s.hero_y
 		main.deselect()
 		await qa.wait(1.5)
+		var off: Array = []
+		for n in root.find_children("*", "CanvasLayer", true, false):   # the map alone
+			if n.visible:
+				off.append(n)
+				n.visible = false
 		await qa.shot("map_L%d_%d" % [lv, size.x])
+		for n in off:
+			n.visible = true
 		main.select_building(int(b.id))
 		await qa.wait(0.8)
 		print("FS window L%d: %s" % [lv, " | ".join(ColonyHud.building_lines(s, b))])
+		await qa.shot("window_L%d_%d" % [lv, size.x])
+		var lp = main.hud_colony.levels
+		if not lp.is_open("farm"):
+			lp.press_badge()
+		await qa.wait(0.8)
+		print("FS card L%d: %s | %s" % [lv, lp.head.text, lp.info.text.replace("\n", " | ")])
 		await qa.shot("card_L%d_%d" % [lv, size.x])
+		lp.press_badge()
 	print("FS DONE %dx%d shots=%d" % [size.x, size.y, qa.shots.size()])
 	quit()

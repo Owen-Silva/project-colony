@@ -123,6 +123,23 @@ func test_farm_levels_fields(t) -> void:
 	t.check(c.building_status(b) != "no fields", "a greenhouse does not ask for fields")
 	t.check(c.placement_error("farm", h.x + 30, h.y, 4) != "no soil for fields here", "nor does its place")
 
+## On open ground the ring at 3 tiles alone holds 24 fields; where water leaves only a strip, a bigger farm reaches further.
+func test_farm_levels_reach(t) -> void:
+	var a := _open(17)
+	var c = a[1]
+	var h: Vector2i = a[2]
+	var b = _put(c, "farm", h.x + 20, h.y)
+	t.check(b != null, "farm placed")
+	if b == null:
+		return
+	for dy in range(-8, 10):
+		if dy < 0 or dy > 2:
+			for dx in range(-9, 12):
+				a[0].world.set_tile(posmod(int(b.x) + dx, Defs.WORLD_W), int(b.y) + dy, T.WATER)
+	for lv in [2, 3]:
+		_raise(c, b, lv)
+		t.check(_far(b, b.field) == lv + 2, "L%d reaches %d tiles (got %d, %d fields)" % [lv, lv + 2, _far(b, b.field), b.field.size()])
+
 func test_farm_levels_keep_and_lot(t) -> void:
 	var a := _open(12)
 	var c = a[1]
@@ -140,7 +157,8 @@ func test_farm_levels_keep_and_lot(t) -> void:
 		for tk in had:
 			var p := Defs.key_tile(int(tk))
 			var near: bool = Defs.wrap_dx(p.x, b.x) >= -1 and Defs.wrap_dx(p.x, b.x) <= b.w and p.y >= b.y - 1 and p.y <= b.y + b.h
-			lost += int(not near and not _keys(b.field).has(tk))
+			var built: bool = c.world.blocked.has(tk)   # the storage came to stand on a field: that one goes
+			lost += int(not near and not built and not _keys(b.field).has(tk))
 		t.check(lost == 0, "L%d keeps the fields it had (lost %d)" % [lv, lost])
 		var under := 0
 		for tk in b.field:
@@ -327,4 +345,4 @@ func test_farm_levels_words(t) -> void:
 	said = "\n".join(ColonyHud.building_lines(s, b))
 	print("FARMLV window L4: %s" % said.replace("\n", " | "))
 	t.check(said.contains("Grows indoors: no fields") and not said.contains("Fields 0"), "window L4: " + said)
-	t.check(said.contains("Each worker grows 2 food every 20 s"), "window L4 says the pace: " + said)
+	t.check(said.contains("Each worker: 2 food every 20 s"), "window L4 says the pace: " + said)
