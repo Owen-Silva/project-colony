@@ -16,7 +16,7 @@ enum Kind { TRANSPORT, FIGHTER, PLATFORM }
 const HP_MAX := [5000, 2400, 8000]                  # by kind; a row without "hp" is whole
 const SHOTS := [0, 6, 0]                            # shots at the ground, by kind; "sh" counts the used ones
 ## What an ORBIT row (over planet `to`) may carry while it stays there: gone when it leaves or comes down.
-const ORBIT_KEYS := ["stay", "task", "foe", "aim", "exit", "go"]
+const ORBIT_KEYS := ["stay", "task", "foe", "aim", "exit", "go", "fled"]
 
 const TRIP_MIN := 2 * 60 * 30                       # 2 minutes at normal speed (Owen: trips take 2 to 4)
 const TRIP_MAX := 4 * 60 * 30

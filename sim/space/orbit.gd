@@ -26,6 +26,7 @@ const BACK_WITHIN := 9000                           # a player who left the game
 const BACK_PAUSE := 900
 const FALL := 150                                   # soldiers on their way down
 const MARK := 90                                    # the mark on the ground before a shot from orbit lands
+const FLED := 64                                    # a ship's "fled" is a tick times this, and a bit for each player it attacked
 const ROUND := 30                                   # ships shoot once a second
 const MOST_SHIPS := 8                               # one player's, over one planet
 const MOST_PLATFORMS := 1
@@ -110,13 +111,15 @@ static func tick(u) -> void:
 			_shoot(u, id, fights[id], ix)
 
 ## The fleet as one round needs it, looked through once: {"over": planet -> groups in orbit, "groups": _group_key -> group,
-## "through": planet -> ships that run past a blockade or left under fire}. A group is the ships of one player over one planet
+## "through": planet -> ships that run past a blockade or left under fire, "late": planet -> ships pulled out of an attack less
+## than LEAVE ago (_pull)}. A group is the ships of one player over one planet
 ## with one task, foe and aim: [player, task, foe, aim, how many of each kind, ships]. Made anew each round and never kept. A
 ## row closed in this round leaves its groups as they are: without their row they only stand by.
 static func _index(u) -> Dictionary:
 	var over := {}
 	var groups := {}
 	var through := {}
+	var late := {}
 	var now: int = u.tick
 	for s: Dictionary in u.fleet.rows:
 		var ph: int = s.ph
@@ -137,12 +140,19 @@ static func _index(u) -> Dictionary:
 				over[to].append(g)
 			g[4][kind] += 1
 			g[5].append(s)
+			if s.has("fled"):
+				if int(s.fled) / FLED <= now:
+					s.erase("fled")
+				else:
+					if not late.has(to):
+						late[to] = []
+					late[to].append(s)
 		elif ph == Ships.Ph.WAY and int(s.get("exit", 0)) > now:
 			var id := int(s.to if int(s.t1) <= now else s.from)
 			if not through.has(id):
 				through[id] = []
 			through[id].append(s)
-	return {"over": over, "groups": groups, "through": through}
+	return {"over": over, "groups": groups, "through": through, "late": late}
 
 ## All of it as one number: players are 0 to 5, a foe may be -1, the aim is 0 or 1.
 static func _group_key(id: int, by: int, task: int, foe: int, aim: int) -> int:
@@ -191,14 +201,14 @@ static func _falls_due(u) -> void:
 		if int(r.get("task", 0)) != Task.ATTACK:
 			r["foe"] = -1
 
-## Shots from orbit land, but only while the attack they were fired in still runs with both in the game. One that starts anew
+## Shots from orbit land, but only while the attack they were fired in still runs, with a ship at it and both in the game. One that starts anew
 ## is never taken for it: its warning is far longer than MARK.
 static func _marks_due(u) -> void:
 	for m: Dictionary in u.orbit.marks.duplicate():
 		var by := int(m.by)
 		var foe := int(m.foe)
 		var row := _find(u, int(m.body), by, foe)
-		if row.is_empty() or int(row.end) <= u.tick or not _live(row) or not u.online(by) or not u.online(foe):
+		if row.is_empty() or int(row.end) <= u.tick or not _live(row) or not u.online(by) or not u.online(foe) or not _has_ship(u, row):
 			u.orbit.marks.erase(m)
 			continue
 		if int(m.t) > u.tick:
@@ -268,7 +278,7 @@ static func _watch(u, r: Dictionary, ix: Dictionary) -> bool:
 			r.warn = 0
 			_say(u, r, ("The fight over %s begins." if int(r.end) > 0 else "Ships close %s now.") % u.body_name(id))
 		return false
-	if (int(r.end) > 0 and u.tick >= int(r.end)) or not _has_ship(u, r, false, ix):
+	if (int(r.end) > 0 and u.tick >= int(r.end)) or not (_has_ship(u, r, false, ix) or _has_late(u, r, ix)):
 		_close(u, r, ix)
 		return false
 	return true
@@ -281,11 +291,25 @@ static func _pause(u, r: Dictionary, gone: int) -> void:
 			Flights.tell(u, pid, int(r.body), "%s left the game. You two don't shoot over %s now." % [_name(u, gone), u.body_name(int(r.body))])
 
 ## The host says a player left (universe.gd _tell_all). Noted here and not only once a second, or somebody who is back before
-## the next round would get no quiet time.
+## the next round would get no quiet time. An attack that only had ships on their way out of it is over.
 static func left_game(u, pid: int) -> void:
-	for r: Dictionary in u.orbit.rows:
+	_forget(u, pid)
+	for r: Dictionary in u.orbit.rows.duplicate():
 		if pid in [int(r.by), int(r.foe)] and int(r.off) == 0 and int(r.rest) == 0:
-			_pause(u, r, pid)
+			if int(r.end) > 0 and _live(r) and not _has_ship(u, r):
+				_close(u, r)
+			else:
+				_pause(u, r, pid)
+
+## Nobody shoots any more at a ship of player `pid`, nor for him at one of the others, because it was in an attack.
+static func _forget(u, pid: int) -> void:
+	for s: Dictionary in u.fleet.rows:
+		if s.has("fled"):
+			var left := int(s.fled) & ~(1 << pid)
+			if int(s.pid) == pid or left % FLED == 0:
+				s.erase("fled")
+			else:
+				s["fled"] = left
 
 ## Player `pid` is out of the game for good (removed or banned; universe.gd _tell_all): whatever names him goes, soldiers on
 ## their way down are aboard again, and the ships that were busy with him stand by. Only the rest after an attack of his stays:
@@ -295,6 +319,7 @@ static func removed(u, pid: int) -> void:
 		return                                      # the host's own towns stay, as in Rest.towns_home
 	var busy := func(e: Dictionary) -> bool: return pid in [int(e.by), int(e.foe)]
 	u.orbit.marks = u.orbit.marks.filter(func(m): return not busy.call(m))
+	_forget(u, pid)
 	for s: Dictionary in u.fleet.rows:
 		if int(s.pid) == pid or int(s.get("foe", -1)) == pid:
 			u.orbit.falls = u.orbit.falls.filter(func(f): return int(f.ship) != int(s.id))
@@ -359,6 +384,38 @@ static func _close(u, r: Dictionary, ix := {}, rest := true) -> void:
 	else:
 		u.orbit.rows.erase(r)
 
+## Before ship `s` gets an order that takes it out of an attack that runs: those it attacked may shoot at it for LEAVE more, on
+## the ground too, and the attack is not over before that. It shoots at them no more.
+static func _pull(u, s: Dictionary, task := Task.STAND, foe := -1) -> void:
+	var was := int(s.get("foe", -1))
+	if int(s.get("task", 0)) != Task.ATTACK or (task == Task.ATTACK and foe == was):
+		return
+	var r := _find(u, int(s.to), int(s.pid), was)
+	if r.is_empty() or int(r.end) == 0 or not _live(r):
+		return                                      # nobody has shot yet, or nobody may now
+	var old := int(s.get("fled", 0))
+	s["fled"] = (u.tick + LEAVE) * FLED + ((old % FLED if old / FLED > u.tick else 0) | 1 << was)
+
+## Is a ship that was pulled out of this attack still a target for it?
+static func _has_late(u, r: Dictionary, ix := {}) -> bool:
+	if int(r.end) == 0 or not _live(r):
+		return false
+	for s: Dictionary in (u.fleet.rows if ix.is_empty() else ix.late.get(int(r.body), [])):
+		if s.has("fled") and int(s.pid) == int(r.by) and int(s.ph) == Ships.Ph.ORBIT and int(s.to) == int(r.body) \
+				and int(s.fled) / FLED > u.tick and int(s.fled) >> int(r.foe) & 1 == 1:
+			return true
+	return false
+
+## He gives this one up himself: all his ships in it stop, and it is over as soon as none of them is a target any more.
+static func _break_off(u, r: Dictionary) -> void:
+	if int(r.end) > 0:
+		for s: Dictionary in u.fleet.rows:
+			if _does(s, int(r.body), int(r.by), Task.ATTACK, int(r.foe)):
+				_pull(u, s)
+				_stand(u, s)
+	if not _has_late(u, r):
+		_close(u, r)
+
 static func _stand(u, s: Dictionary) -> void:
 	s["task"] = Task.STAND
 	if not _falling(u, int(s.id)):                  # soldiers on their way down still need to know against whom
@@ -370,8 +427,12 @@ static func _tidy(u, id: int, by: int, pulled: Array = [], ix := {}) -> void:
 	for r: Dictionary in u.orbit.rows.duplicate():
 		if int(r.body) != id or int(r.by) != by or int(r.rest) > 0:
 			continue
-		var fighter: bool = int(r.warn) > 0 or [Task.ATTACK if int(r.end) > 0 else Task.BLOCK, int(r.foe)] in pulled
-		if not _has_ship(u, r, fighter, ix):
+		var his: bool = [Task.ATTACK if int(r.end) > 0 else Task.BLOCK, int(r.foe)] in pulled
+		if _has_ship(u, r, int(r.warn) > 0 or his, ix):
+			continue
+		if his:
+			_break_off(u, r)
+		elif not _has_late(u, r, ix):
 			_close(u, r, ix)
 
 ## What a ship does and against whom, as _tidy asks for it.
@@ -436,6 +497,12 @@ static func _shoot(u, id: int, fights: Array, ix: Dictionary) -> void:
 			if not against.has(g[2]):
 				against[g[2]] = []
 			against[g[2]].append_array(g[5])
+	for s: Dictionary in ix.late.get(id, []):       # and those that just stopped, but each only once
+		for foe in MAX_PID:
+			if int(s.fled) >> foe & 1 == 1 and hunted.has(_pair(int(s.pid), foe)) and _job(s) != [Task.ATTACK, foe]:
+				if not against.has(foe):
+					against[foe] = []
+				against[foe].append(s)
 	var hurt := {}                                  # ship id -> damage, in 1/FAIR of a point
 	var ship := {}                                  # ship id -> its row, of those that are hit
 	var hits := {}                                  # _pair(who, whom)
@@ -525,6 +592,7 @@ static func _take(u, s: Dictionary, n: int, id: int, ix := {}) -> void:
 	for f: Dictionary in fall:
 		u.orbit.falls.erase(f)
 	if not ix.is_empty():
+		ix.late.get(id, []).erase(s)
 		for g: Array in ix.over.get(id, []):
 			if g[5].has(s):
 				g[5].erase(s)
@@ -827,6 +895,7 @@ static func _go(u, pid: int, cmd: Dictionary) -> void:
 		return
 	var r: Dictionary = u.fleet.ship(int(cmd.ship))
 	var pulled := [_job(r)] if int(r.kind) == Ships.Kind.FIGHTER else []
+	_pull(u, r)
 	_stand(u, r)
 	r["exit"] = u.tick + LEAVE
 	r["go"] = int(cmd.to)
@@ -846,12 +915,13 @@ static func _task(u, pid: int, cmd: Dictionary) -> void:
 	if task == Task.BLOCK:                          # an attack that ran ends with a rest for the other one: no new blockade either
 		var old := _find(u, id, pid, foe)
 		if not old.is_empty() and _ran(old):
-			_close(u, old)
+			_break_off(u, old)
 			return
 	var pulled := []
 	for r: Dictionary in ships:
 		if int(r.kind) == Ships.Kind.FIGHTER:
 			pulled.append(_job(r))
+		_pull(u, r, task, foe)
 		r["task"] = task
 		r["foe"] = foe
 		r["aim"] = int(cmd.aim)
@@ -954,7 +1024,7 @@ static func _ship_ok(r: Dictionary) -> bool:
 		if r.kind < 0 or r.kind >= Ships.HP_MAX.size() or r.get("hp", 1) < 1 or r.get("hp", 1) > Ships.HP_MAX[int(r.kind)] or r.get("sh", 0) < 0:
 			return false
 	return r.get("task", 0) >= 0 and r.get("task", 0) < Task.RUN and r.get("foe", -1) >= -1 and r.get("foe", -1) < MAX_PID \
-			and r.get("aim", 0) >= 0 and r.get("aim", 0) <= 1
+			and r.get("aim", 0) >= 0 and r.get("aim", 0) <= 1 and (not r.has("fled") or (r.fled >= FLED and int(r.fled) % FLED != 0))
 
 ## A list of rows with exactly these keys, whole numbers from 0, real players and planets, rising by `by_keys`.
 static func _rows_ok(list, keys: Array, by_keys: Array, known: Dictionary) -> bool:
