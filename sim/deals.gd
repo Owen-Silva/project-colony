@@ -81,7 +81,20 @@ func deal(id: int) -> Dictionary:
 
 ## Ticks until a waiting offer lapses (0 = not waiting).
 func left(d: Dictionary, tick: int) -> int:
+	if rests(d):
+		return -1 - int(d.until)
 	return maxi(0, int(d.until) - tick) if String(d.get("state", "")) == "waiting" else 0
+
+## A waiting offer whose receiver is offline: its clock stands still, with -1 - until ticks left.
+static func rests(d: Dictionary) -> bool:
+	return String(d.get("state", "")) == "waiting" and int(d.until) < 0
+
+## Player pid comes or goes (Sim, "player_online" / "player_offline"): the clocks of the offers he got go on or stand still.
+func presence(pid: int, online: bool, now: int) -> void:
+	for d in deals:
+		if String(d.state) == "waiting" and int(d.parties[1].pid) == pid and rests(d) == online:
+			d.until = now - 1 - int(d.until)                 # until <-> -1 - ticks left: the same sum both ways
+	_reschedule()
 
 static func mine(d: Dictionary, pid: int) -> Dictionary:
 	for q in d.get("parties", []):
@@ -269,9 +282,12 @@ func step(sim) -> void:
 		_due()
 		return
 	for d in deals.duplicate():
-		if String(d.state) == "waiting" and now >= int(d.until):
+		if String(d.state) == "waiting" and not rests(d) and now >= int(d.until):
 			var a := int(d.parties[0].pid)
 			var b := int(d.parties[1].pid)
+			if _absent(sim, b):                              # (a world from before v0.3.1: he was already away)
+				d.until = -1 - WAIT
+				continue
 			_close(d, "lapsed")
 			sim.event("Your offer to " + _who(sim, b) + " ran out.", a)
 			sim.event("The offer from " + _who(sim, a) + " ran out.", b)
@@ -294,7 +310,7 @@ func on_letter(sim, l: Dictionary, now: int) -> String:
 			if String(d.state) != "sent":
 				return _who_start(sim, a) + " sent you an offer, then took it back"
 			d.state = "waiting"
-			d.until = now + WAIT
+			d.until = -1 - WAIT if _absent(sim, b) else now + WAIT
 			_reschedule()
 			return _who_start(sim, a) + " sent you an offer"
 		if String(d.state) == "sent":
@@ -430,7 +446,7 @@ func _plan_answer(sim, pid: int, c: Dictionary) -> Dictionary:
 	if not is_open(d):
 		out.why = _closed_text(sim, d, pid)
 		return out
-	if String(d.state) == "waiting" and int(sim.tick) >= int(d.until):    # (its last tick: step() ends it later in this one)
+	if String(d.state) == "waiting" and not rests(d) and int(sim.tick) >= int(d.until):    # (its last tick: step() ends it later in this one)
 		out.why = "That offer has run out."
 		return out
 	out.d = d
@@ -655,9 +671,13 @@ func _due() -> void:
 func _lapse_due() -> int:
 	var due := FAR
 	for d in deals:
-		if String(d.state) == "waiting":
+		if String(d.state) == "waiting" and not rests(d):
 			due = mini(due, int(d.until))
 	return due
+
+static func _absent(sim, pid: int) -> bool:
+	var p = sim.player(pid)
+	return p != null and not p.present
 
 static func _sees(d: Dictionary, pid: int) -> bool:
 	return int(d.parties[0].pid) == pid or (int(d.parties[1].pid) == pid and int(d.at) >= 0)

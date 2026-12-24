@@ -633,7 +633,7 @@ func _head() -> void:
 	offer_btn.disabled = no != ""
 	why.text = no
 	why.visible = no != ""
-	var say := ""
+	var say := "Your offer waits until %s is back." % who if bool(v.get("wait", false)) else ""
 	pact_part.visible = not v.get("buttons", []).is_empty()      # no pact to speak of: the reason has the whole width
 	EUI.clear(pact_box)
 	for row in v.get("buttons", []):

@@ -711,7 +711,7 @@ func _process(delta: float) -> void:
 	_send_attack_intent()
 	# Title / game-over screen; lane landing-laws: the Landing laws card (only the landing tick runs before it).
 	var card_up: bool = title.visible or (landing_laws != null and landing_laws.is_open())
-	var frozen: bool = card_up or my_defeated()
+	var frozen: bool = card_up or lost_alone()   # (in a shared world the day until his people land again runs on)
 	var _p_sim := Time.get_ticks_usec()
 	var alpha: float = net.alpha if net != null and net.ls.sim != null else (1.0 if frozen else sleep.advance(clock, delta))   # lane lockstep: turns run in net/session.gd; lane qol: asleep = the same ticks, faster
 	prof["sim"] = prof.get("sim", 0) + Time.get_ticks_usec() - _p_sim
@@ -1163,6 +1163,8 @@ func escape() -> void:
 	elif build_kind != "":   # simp-a one place rule: Esc drops the building in hand (to the off-hand), as right-click does
 		stow_hand()
 	elif selection != null and selection.escape():   # lane orders: Stop the selected + clear
+		pass
+	elif hud_survival.away_card.close():   # v0.3.1 away: "While you were away" closes before the pause menu opens
 		pass
 	elif hud_survival.close_help():   # helpfix: the controls card closes before the pause menu opens
 		pass

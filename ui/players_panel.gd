@@ -813,7 +813,10 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 			btn.append(["Offer alliance", "offer", Rel.PACT_ALLY])
 	if k != Rel.PACT_NONE and left == 0:
 		btn.append(["Break", "break", k])
-	return {"text": text, "tone": tone, "buttons": btn}
+	var out := {"text": text, "tone": tone, "buttons": btn}
+	if mine != Rel.PACT_NONE and theirs == Rel.PACT_NONE and r.offer_rests(me, pid):
+		out["wait"] = true                # they are offline: my offer's clock stands still
+	return out
 
 
 func _me() -> int:
@@ -845,7 +848,7 @@ func _fill_pact(p: Dictionary, me: int = -2) -> void:
 			v["ask"] = false
 	_pact_seen[pid] = v
 	var st: Label = h.get_node("Pact")
-	st.text = break_does() if v["ask"] else String(v.get("text", ""))
+	st.text = break_does() if v["ask"] else "Your offer waits until %s is back" % name_of(p) if v.has("wait") else String(v.get("text", ""))
 	st.visible = st.text != ""
 	st.add_theme_color_override(&"font_color", EUI.BAD if v["ask"] else [EUI.MUTED, EUI.GOOD, EUI.BAD][int(v.get("tone", 0))])
 	var bx: Control = h.get_node("PactButtons")

@@ -276,6 +276,30 @@ func scene_test_decline_withdraw_lapse(t) -> void:
 	t.check(TD._st(s, 3) == "lapsed" and _waiting_badge(b, 0) == 0, "it ran out")
 	_end(r)
 
+## Sam leaves with a deal and a peace offer open: Owen's screen says both wait for him, not a time (v0.3.1).
+func scene_test_offers_wait_for_who_is_offline(t) -> void:
+	var r := _setup(t, 752)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var a: Client = r[1]
+	TL._war(s, Defs.Difficulty.HARD)
+	TD._offer(s)
+	_road(s)
+	a.ui.open_deals(1)
+	a.tick()
+	_press(t, a, "Pact_offer_%d" % Rel.PACT_PEACE)
+	t.check(a.text("Left", a.card(1)).begins_with("The offer ends in ") and not a.text("PactWhy").contains("waits"), a.text("Left", a.card(1)))
+	TD._do(s, -1, Commands.player_offline(s.tick, 1))
+	a.tick()
+	t.check(a.text("Left", a.card(1)) == "The offer waits until Sam is back.", a.text("Left", a.card(1)))
+	t.check(a.text("PactWhy").contains("Your offer waits until Sam is back."), "the pact offer: '%s'" % a.text("PactWhy"))
+	t.check(not a.find("TakeBack", a.card(1)).disabled and not a.find("Pact_withdraw_%d" % Rel.PACT_PEACE).disabled, "both can be taken back")
+	TD._do(s, -1, Commands.player_online(s.tick, 1))
+	a.tick()
+	t.check(a.text("Left", a.card(1)).begins_with("The offer ends in ") and not a.text("PactWhy").contains("waits"), "back: a time again")
+	_end(r)
+
 func scene_test_refusals_shown(t) -> void:
 	var r := _setup(t, 753)
 	if r.is_empty():

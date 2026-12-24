@@ -84,6 +84,7 @@ var home := Vector2i.ZERO:       # the landing crate tile: colony centre
 var regrow := {}                 # tile key -> [ready tick, from terrain, to terrain]
 var reserved := {}               # tile key -> agent id (resource/field tiles being worked)
 var eat_timer := 0
+var relief := 0                   # v0.3.1 away: nobody is left; the tick a new landing party is due (0 = someone lives here). Saved and hashed only while > 0
 var hunger := 0                  # missed meals, colony-wide
 var produced := Defs.zeros()     # lifetime production (stats, tests)
 var growth := 0                  # stage 2: seconds banked toward the next settler
@@ -379,6 +380,20 @@ func land(hero: Vector2i) -> void:
 		st.append(Defs.key_tile(k))
 	if not st.is_empty():
 		Pathfind.area_sig(world, st, Rect2i(home.x - 40, home.y - 40, 81, 81))
+
+## v0.3.1 away (Sim._relief): a new landing party for a town with nobody left. Everything that stands stays; they are
+## not hungry. True when somebody found a place to stand.
+func land_again() -> bool:
+	if cit_host != null:
+		cit_host.land_again()
+	else:
+		add_colonists(Defs.START_COLONISTS)
+	if agents.is_empty():
+		return false
+	relief = 0
+	hunger = 0
+	eat_timer = Defs.EAT_INTERVAL / agents.size()
+	return true
 
 ## Adds n colonists on free tiles around the crate (landing; bench).
 ## v0.2.1 Bug 14: tiles joined to the crate first (crate_reach), the old rule only for any still short.
@@ -979,6 +994,19 @@ func hurt(a: Dictionary, dmg: int, cause: String, defer: bool = false) -> bool:
 		_event("A colonist is down (%s). They recover in a shelter." % cause)
 	return false
 
+## v0.3.1 away: people or buildings that came or went, for the "While you were away" book of this town's player
+## (sim/away_book.gd; it counts only while he is offline).
+func note_away(kind: String, n: int = 1, cause: String = "") -> void:
+	var ph = port_host
+	if ph != null and ph.has_method("note_away"):
+		ph.note_away(pid, kind, n, cause)
+
+## Somebody died: the town log's line (before the household forgets them) and the book.
+func note_death(a: Dictionary, cause: String) -> void:
+	note_away("died", 1, cause)
+	if cit_host != null and cit_host.has_method("died"):
+		cit_host.died(a, cause)
+
 func _kill(a: Dictionary, cause: String) -> void:
 	_release(a)
 	if a.b != 0:
@@ -986,6 +1014,7 @@ func _kill(a: Dictionary, cause: String) -> void:
 		if b != null:
 			b.workers -= 1
 	agents.erase(a)
+	note_death(a, cause)
 	if cit_host != null:
 		cit_host.removed(a)              # citizens: the household loses a member
 	if families != null: families.on_death(self, a, cause)   # lane families: yearly counts, migrant pull
@@ -1215,6 +1244,7 @@ func ship_migrants(n: int, tile: Vector2i, nc: int = 0, ne: int = 0) -> int:
 		if placed == 0:
 			first = int(a.id)
 		placed += 1
+	note_away("came", placed)
 	if placed > 0:
 		_event("%s arrived by ship." % ("1 person" if placed == 1 else "%d people" % placed))
 	return placed
@@ -1996,6 +2026,7 @@ func set_workers(id: int, n: int) -> void:
 
 func complete(b: Dictionary) -> void:
 	b.done = true
+	if not Defs.is_army_piece(b.kind): note_away("built")
 	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
 	_bld_changed()
 	b.progress = Defs.build_of(b) * 100
@@ -2157,6 +2188,7 @@ func _tick_growth() -> void:
 	var before := agents.size()
 	add_colonists(1)
 	if agents.size() > before:
+		note_away("came", agents.size() - before)
 		_event("A new settler has arrived. Population %d." % population())
 
 ## Once a second per finished ranch: breeding (a lamb per BREED_SECONDS per pair, up to the pen
@@ -4433,6 +4465,8 @@ func to_dict(lend := false) -> Dictionary:
 		out["arms"] = arms.to_save()                  # v0.2.1 L5 (optional key: absent = empty armoury)
 	if arms_market != null and not arms_market.is_empty():
 		out["arms_market"] = arms_market.to_save()    # v0.2.1 L5 (optional key: absent = empty market)
+	if relief > 0:
+		out["relief"] = relief                        # v0.3.1 away (optional key: absent = someone lives here)
 	if sandbox:
 		out["sandbox"] = {"instant": instant_build}   # lane sandbox (optional key)
 	if econ != null and econ.chartered():
@@ -4477,6 +4511,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	hunger = d.hunger
 	produced = _pad(d.produced)
 	growth = int(d.get("growth", 0))
+	relief = int(d.get("relief", 0))
 	meal_credit = int(d.get("meal_credit", 0))
 	# v5 (stage 3): older saves start with nothing researched, no roads, nothing mined.
 	tech = Tech.new()
@@ -4894,6 +4929,8 @@ func canonical_keys() -> PackedStringArray:
 	var k := PackedStringArray(["agents", "auto_assign", "buildings", "eat_timer", "growth", "home", "hunger",
 		"meal_credit", "mined", "next_id", "produced", "regrow", "reserved", "roads", "stock", "stock_reserved",
 		"storage_incoming", "tech"])
+	if relief > 0:
+		k.append("relief")
 	if sandbox:
 		k.append("sandbox")
 	if econ != null and econ.chartered():
@@ -4945,6 +4982,9 @@ func canonical_part(key: String, lo := 0, hi := -1) -> String:
 			v = produced
 		"growth":
 			v = growth
+		"relief":
+			if relief > 0:
+				v = relief
 		"meal_credit":
 			v = meal_credit
 		"tech":

@@ -319,6 +319,12 @@ func set_presence(pid: int, online: bool, t: int) -> void:
 		cols[o + K_ONLINE] = 0
 		cols[o + K_OFF_SINCE] = t
 
+## Nobody was on and somebody comes in now: pid, still away, has been gone past the grace however few ticks ran since
+## (a frozen world counts none). Same line in relations.gd; Sim._wake_idle calls both.
+func past_grace(pid: int, t: int) -> void:
+	if pid >= 0 and pid < PLAYERS and cols[pid * K_N + K_ON] == 1 and cols[pid * K_N + K_ONLINE] == 0:
+		cols[pid * K_N + K_OFF_SINCE] = mini(cols[pid * K_N + K_OFF_SINCE], t - OFFLINE_GRACE_TICKS)
+
 func set_difficulty(diff: int, t: int) -> void:
 	if lazy and not awake and _ran and diff != difficulty:
 		pinned = true   # events already ran at the old difficulty: a rebuild at the new one would differ
@@ -1141,13 +1147,14 @@ func rebuild(regs: Array, t_last: int) -> void:
 	run_until(t_last)
 	replay = false
 
-## Presence after rebuild(), copied from relations' saved slot (its -NEVER "unset" maps to -1 here).
+## Presence after rebuild(), copied from relations' saved slot (its -NEVER "unset" maps to -1 here;
+## past_grace in the first five minutes of a world leaves -OFFLINE_GRACE_TICKS or more).
 func restore_presence(pid: int, online: bool, off_since: int, back_until: int, t: int) -> void:
 	if pid < 0 or pid >= PLAYERS or cols[pid * K_N + K_ON] == 0:
 		return
 	var o := pid * K_N
 	cols[o + K_ONLINE] = 1 if online else 0
-	cols[o + K_OFF_SINCE] = -1 if online or off_since < 0 else off_since
+	cols[o + K_OFF_SINCE] = -1 if online or off_since < -OFFLINE_GRACE_TICKS else off_since
 	cols[o + K_BACK_UNTIL] = back_until if back_until > t else -1
 
 static func _ints(a, stride: int) -> PackedInt64Array:

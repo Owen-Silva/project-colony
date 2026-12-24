@@ -331,7 +331,8 @@ func live() -> void:
 			continue
 		var rest: bool = pending.has(id) and Time.get_ticks_msec() - int(pending[id]) < 2000
 		if c.has("left"):
-			c.left.text = "The offer ends in %s." % Contract.game_span(dl.left(d, int(sim.tick)))
+			c.left.text = "The offer waits until %s is back." % _name() if bool(c.own) and Deals.rests(d) \
+				else "The offer ends in %s." % Contract.game_span(dl.left(d, int(sim.tick)))
 		if bool(c.own):
 			var no: String = dl.answer_refusal(sim, me, Commands.deal_withdraw(int(sim.tick), id))
 			c.back.disabled = rest or no != ""
