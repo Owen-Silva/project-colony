@@ -18,7 +18,7 @@ enum Task { STAND, ATTACK, BLOCK, RUN }             # RUN (run through) is an or
 
 const WARN := 18000                                 # at least 10 minutes from the order to the first shot (30 ticks = 1 second)
 const ATTACK_MAX := 18000                           # the longest attack: 10 minutes
-const REST := 18000                                 # then nobody may attack the same player there for 10 minutes
+const REST := 18000                                 # then nobody may start anything against that player there for 10 minutes
 const UP := 300                                     # from his own planet up into orbit
 const LEAVE := 300
 const RUN_THROUGH := 600
@@ -54,7 +54,7 @@ const E_NO_FOE := "Pick a player first."
 const E_GONE := "That player is not in the game right now."
 const E_PEACE := "You can't fight that player now."
 const E_NEW := "That player's town is still new. Nobody can attack it yet."
-const E_REST := "There was just a fight here. Wait 10 minutes for the next one."
+const E_REST := "There was just a fight here. No new attack for 10 minutes after it."
 const E_BUSY := "Too many planets are busy. Try again soon."
 const E_EMPTY := "Nobody lives on that planet yet."
 const E_FREE := "Nobody stops that ship."
@@ -259,13 +259,15 @@ static func _has_ship(u, r: Dictionary, fighter := false) -> bool:
 static func _does(s: Dictionary, id: int, by: int, task: int, foe: int) -> bool:
 	return int(s.ph) == Ships.Ph.ORBIT and int(s.to) == id and int(s.pid) == by and int(s.get("task", 0)) == task and int(s.get("foe", -1)) == foe
 
-## The row is over: his ships only stand by. After an attack nobody may attack the same player there for a while.
+## The row is over: his ships only stand by. After an attack nobody may start a new one against that player there for a while;
+## somebody else's that runs, or was told, goes on.
 static func _close(u, r: Dictionary, rest: bool) -> void:
 	var attack := int(r.end) > 0
 	for s: Dictionary in u.fleet.rows:
 		if _does(s, int(r.body), int(r.by), Task.ATTACK if attack else Task.BLOCK, int(r.foe)):
 			_stand(u, s)
-	_say(u, r, ("The attack over %s is over." if attack else "%s is open again.") % u.body_name(int(r.body)))
+	_say(u, r, ("The attack over %s is over." if attack else "%s is open again.") % u.body_name(int(r.body)) \
+		+ (" No new attack for %s." % _span(REST) if rest and attack else ""))
 	if rest and attack:
 		r.warn = 0
 		r.end = 0
@@ -558,8 +560,8 @@ static func _why_task(u, pid: int, cmd: Dictionary) -> String:
 		return E_NEW
 	if not may_fight(u, pid, foe):
 		return E_PEACE
-	for r: Dictionary in u.orbit.rows:
-		if int(r.body) == id and int(r.foe) == foe and int(r.rest) > u.tick:
+	for r: Dictionary in u.orbit.rows:              # rest stops what is new; his own fight that runs still takes ships in
+		if not joins and int(r.body) == id and int(r.foe) == foe and int(r.rest) > u.tick:
 			return E_REST
 	if not u.awake(id) and not u.asleep(id):
 		return E_EMPTY                              # nobody has ever set foot on it: there is nothing to fight for
