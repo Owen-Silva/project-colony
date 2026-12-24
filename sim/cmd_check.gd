@@ -122,6 +122,9 @@ static func refusal(cmd: Dictionary) -> String:
 		"squad_set":
 			if not squad_value(cmd):
 				return T_BROKEN
+		"cit_law":              # (int(null) stops the law half way; a wrong value keeps the law's own sentence)
+			if cmd.get("value") == null:
+				return T_BROKEN
 		"econ_set_directive":   # (the exchange reads its two words with String() and int())
 			var d = cmd.get("d")
 			if d is Dictionary and not (text(d.get("kind", ""), MAX_SHORT) and num(d.get("arg", 0))):
