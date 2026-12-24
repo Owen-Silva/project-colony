@@ -162,3 +162,12 @@ func test_cross_store_leaves_an_inherited_site_its_stone(t) -> void:
 	t.check(err == "", "the ledger holds: %s" % err)
 	t.check(cit.held(h, STONE) >= 55, "the 55 stone stay with the family (%d)" % cit.held(h, STONE))
 	t.check(cit.held(h, STONE) < 60, "what is over still pays (%d)" % cit.held(h, STONE))
+
+# --- a player who loads twice (net/session.gd) ---
+
+func test_cross_an_old_answer_does_not_end_the_new_load(t) -> void:
+	var p := {"loads": [300, 420], "load_at": 420}
+	t.check(not Session._load_answered(p, {"t": "loaded", "u": 300}, 430), "the answer to 300 does not end the load of 420")
+	t.check(p.loads == [420], "it is used up all the same: %s" % [p.loads])
+	t.check(Session._load_answered(p, {"t": "loaded", "u": 420}, 430), "the answer to 420 does")
+	t.check(p.loads == [], "nothing left open: %s" % [p.loads])

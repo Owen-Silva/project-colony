@@ -1082,13 +1082,14 @@ func _load_told(p: Dictionary, u: int) -> void:
 
 ## Host: does `m` answer a load this player was told of? It is used up then (and any before it). Nothing answers a load
 ## nobody told it of, nor speaks for a turn this host has not reached. (A joiner whose colony was still on its way names
-## a later turn than the load's: so not only the very same turn counts.)
+## a later turn than the load's: so not only the very same turn counts.) Cross-fix b3: false while the load this player is
+## at now is still open (the answer was to an older one): its time goes on.
 static func _load_answered(p: Dictionary, m: Dictionary, turn: int) -> bool:
 	var loads: Array = p.get("loads", [])
 	if loads.is_empty() or not load_done(int(loads[0]), m) or _num(m.u) > turn:
 		return false
 	p["loads"] = loads.filter(func(u): return not load_done(u, m))
-	return true
+	return not p.loads.has(int(p.get("load_at", 0)))
 
 ## Host: this player loads a world from now on: peer_late gives it LOAD_MS until its answer. A joiner's begins at its
 ## welcome, and again when its world goes out; every load of a player in the world when its game says "loading".
