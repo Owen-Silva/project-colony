@@ -360,7 +360,7 @@ static func unit_in(A, unit: Dictionary, fac: int, px: int, py: int, sq: int) ->
 	return u
 
 ## The packs of squad sq hold what they held in the load, not a free refill, and the squad is in the field from tick
-## `now` on: in its own town it is home, and full again, within a second (army.gd _sup_home).
+## `now` on: in its own town army.gd _sup_home makes it home and full again.
 static func packs_in(A, sq: int, food: Array, now: int) -> void:
 	var P = A.supply
 	var h: int = P._sq[sq]
@@ -676,6 +676,7 @@ static func _put_squad(sim, c, pid: int, s: Dictionary, tiles: Array, i: int, fa
 		c.mil.sol[u] = [int(v.cls), 0, int(sim.tick) - int(v.ago),
 			-1 if int(v.left) < 0 else int(sim.tick) + int(v.left), a, (v.kit as Array).duplicate(), []]
 	packs_in(A, sq, s.food, int(sim.tick))
+	A._sup_home(sq, int(sim.tick))            # in its own town it is home at once, not a second later: it can board again
 	if not (s.lo as Array).is_empty():
 		c.mil.lo[sq] = (s.lo as Array).duplicate()
 	c.mil._refresh_grad()
