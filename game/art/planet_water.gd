@@ -3,8 +3,8 @@ extends RefCounted
 ## out in the colour of their own shore (a red clay lake in red clay). A biome row in another palette than home's
 ## (biome_bake.gd SlotJob.run, pal != 0) has its water moved just far enough off the shore and the open ground, for the
 ## eye by day and for the eye by night: darker where there is room (a lake is a hollow), else lighter (a dark lake in a
-## dark land is a black pit at night), toward teal when the hue is the ground's too, and its foam stays the lightest
-## line. Decided once at bake time, in the colours themselves: nothing per frame, no draw call. A pair that already
+## dark land is a black pit at night), toward teal when the hue is the ground's too or an earth's own, and its foam stays
+## the lightest line. Decided once at bake time, in the colours themselves: nothing per frame, no draw call. A pair that already
 ## stands apart keeps the recipe's own pixels.
 ## Pure functions of their arguments (the row bakes call them on worker threads).
 
@@ -29,6 +29,9 @@ const WARM := 0.02
 const COOL_COST := 0.12        # the recipe's own hue is kept where it can be ...
 const HUE_COST := 0.3          # ... and is not where it is the land's (less than HUE from it)
 const HUE := 0.09
+const EARTH_COST := 0.45       # nor where it is no water's: a dark brown or olive lake is a wood from afar, a grey one is stone
+const EARTH := 0.03            # OKLab b (yellow) from 0 to here: from not at all to all the way
+const GREY := Vector2(0.035, 0.025)   # OKLab colourfulness, the same
 const NO_NIGHT := 10.0         # a move that only stands off by day: taken when there is no other
 
 ## OKLab (x = lightness 0..1, y = green..red, z = blue..yellow) of a screen colour.
@@ -91,7 +94,7 @@ static func shift(water: Color, shore: Color, open: Color) -> Vector3:
 	for cool: float in COOL:
 		var ab := Vector2(w.y, w.z).lerp(TEAL, cool)
 		var near := minf(ab.distance_to(Vector2(s.y, s.z)), ab.distance_to(Vector2(o.y, o.z)))
-		var base := cool * COOL_COST + HUE_COST * maxf(0.0, 1.0 - near / HUE)
+		var base := cool * COOL_COST + HUE_COST * maxf(0.0, 1.0 - near / HUE) + EARTH_COST * earthy(ab)
 		for up in 2:
 			var step := (WARM_LIGHT_COST if ab.y > WARM else LIGHT_COST) if up == 1 else 1.0
 			for i in 60:
@@ -113,6 +116,10 @@ static func shift(water: Color, shore: Color, open: Color) -> Vector3:
 				if dark:
 					break
 	return best
+
+## 0 = a hue water can have, 1 = brown, olive or grey (`ab` = OKLab a, b).
+static func earthy(ab: Vector2) -> float:
+	return clampf(maxf(ab.y / EARTH, (GREY.x - ab.length()) / (GREY.x - GREY.y)), 0.0, 1.0)
 
 ## lands = the shore and the open ground on the day screen, then on the night screen.
 static func _day_off(c: Color, lands: Array[Vector3]) -> bool:

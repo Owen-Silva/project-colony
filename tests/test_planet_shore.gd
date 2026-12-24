@@ -112,6 +112,9 @@ func test_planet_shore_the_move(t) -> void:
 					off.append(c.to_html(false))
 	t.check(bad.is_empty(), "every water ends up off its land (%d do not, e.g. %s)" % [bad.size(), "" if bad.is_empty() else bad[0]])
 	t.check(off.is_empty(), "the rule's day and night are the screen's (grade.gdshader; not for %d colours: %s)" % [off.size(), ", ".join(off.slice(0, 5))])
+	for earth: Color in [Color("#466240"), Color("#5f3200"), Color("#8f8f92")]:       # olive, brown and grey, each in its own land
+		var to := PlanetWater.lab(PlanetWater.moved(earth, PlanetWater.shift(earth, earth, grass)))
+		t.check(to.z < 0.0 and Vector2(to.y, to.z).length() > 0.025, "a lake in the colour of its land comes out blue or teal, not %s" % to)
 	var by := PlanetWater.shift(sand, sand, grass)
 	var ramp := ["#382a2e", "#553a3a", "#744f45", "#946b56"]
 	var last := -1.0
