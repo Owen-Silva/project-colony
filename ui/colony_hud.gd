@@ -64,8 +64,7 @@ const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "depos
 	"firm resting: short of money", "firm closing down", "firm resting",
 	"storage full", "nothing in range", "no fields", "no orders"]   # v030-clicks 13: why a crew stands idle ("waiting for X" too)
 ## Lane ui-follow: the next step after a deposit status, so the panel says what to do, not only what is wrong.
-const DEPOSIT_NEXT := {"no deposit": "build the mine on an ore or coal deposit (the marked ground)",
-	"deposit used up": "build a new mine on another ore or coal deposit"}
+const DEPOSIT_NEXT := {"no deposit": "build the mine on an ore or coal deposit (the marked ground)"}
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
@@ -2127,9 +2126,11 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		var w := int(b.get("wear", 0))
 		lines.append("Wear %d %%%s" % [w, "  (a hauler brings 1 part)" if w >= Defs.WEAR_REPAIR_AT else ""])
 	var st: String = c.building_status(b)
-	var dry := no_coal_line(c, st)
+	var dry := "Status: " + status_words(c, b, st) if st == "deposit used up" else no_ore_line(c, b, d, st)
 	if dry != "":
 		lines.insert(int(fire > 0), dry)              # why it stands still: read without scrolling
+		if st == "worn":
+			lines.append("Status: worn")
 	elif S3_STATUS.has(st) or st.begins_with("waiting for "):
 		# ("no deposit" already has its own line above with the step)
 		if st == "target reached":
@@ -2138,23 +2139,33 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 			lines.append("Status: " + status_words(c, b, st))
 	return lines
 
-## coal-way: a generator that stands still because the town has no coal ("" = it doesn't), and the next step in the words
-## of the town's own warning, with what must be researched first (Colony._way_line).
-static func no_coal_line(c, st: String) -> String:
-	if st != "no fuel" or c._town_held(Defs.Res.COAL) > 0:
+## coal-way, ore-way: a building that stands still because the town has no coal, iron ore or stone for it ("" = it doesn't),
+## and the next step in the words of the town's own warning, with what must be researched first (Colony.way_card). A
+## family's own shop buys its goods: the town's store says nothing about it.
+static func no_ore_line(c, b: Dictionary, d: Dictionary, st: String) -> String:
+	if int(b.get("own", 0)) != 0 or not d.has("craft"):
 		return ""
-	var way: String = "" if c._way_note(Defs.Res.COAL).is_empty() else c._way_line(Defs.Res.COAL)
-	return ("No coal in the store. " + way).strip_edges()
+	var ins: Array = d.craft.ins
+	var bt := Levels.batch_of(d)
+	if Industry.uses_crafts(d):                      # it makes several things: what it waits for is its own answer
+		ins = [[Industry.waiting_for(b), 1]] if st.begins_with("waiting for ") else []
+		bt = 1
+	elif st != "no fuel" and (str(d.craft.out) == "fuel" or not st in ["", "worn", "low power"]):
+		return ""                                    # it runs, or something else stops it
+	for p in ins:
+		var r := int(p[0])
+		if c.WAYS.has(r) and c._town_held(r) <= 0 and int(b.inp[r]) + int(b.inp_inc[r]) < int(p[1]) * bt \
+				and not c.agents.any(func(a): return a.task.get("k", "") == "craft" and int(a.task.get("b", 0)) == int(b.id)):
+			return ("No %s in the store. %s" % [_rname(r), c.way_card(r)]).strip_edges()
+	return ""
 
-## coal-way: a status and the next step where there is one. For coal it is the town's own (Colony.way_out).
+## coal-way: a status and the next step where there is one: for a used-up mine the town's own (Colony.way_card).
 static func status_words(c, b: Dictionary, st: String) -> String:
 	var good := int(b.get("ore", -1))
 	if st != "deposit used up":
 		return st
-	if not c.WAYS.has(good):
-		return st + " - " + String(DEPOSIT_NEXT[st])
-	var way: String = "" if c._way_note(good).is_empty() else c.way_out(good)
-	return st + " - " + ("remove it (refund)" if way == "" else way)
+	var way: String = c.way_card(good) if c.WAYS.has(good) else ""
+	return st + (" - remove it (refund)" if way == "" else ". " + way)
 
 ## Lane fs-int (d): the panel's words for the sim's "target reached" (sim/automation.gd target_reached): the building
 ## stopped on purpose at its Stop at line (or, Stop at 0 in a citizens world, the public store's own line), and its
