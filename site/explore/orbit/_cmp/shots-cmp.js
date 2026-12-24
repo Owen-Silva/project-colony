@@ -1,5 +1,6 @@
 // Before/after shots of the public Colony page (lanes site-v024, site-030). Run on cloudtest from the repo root:
 //   node site/explore/orbit/_cmp/shots-cmp.js
+// First: bash site/explore/orbit/_cmp/shots-setup.sh (live clone + a browser that starts).
 // Needs ./_live = a clone of the public project-colony-site repo (the deployed build = BEFORE).
 // AFTER = the same tree with every file in ./after (next to this file) swapped in or added: the new build's index.html, orbit.css and new pictures.
 // Not part of the site build (build.mjs copies only files the page references).
@@ -29,11 +30,14 @@ const PARTS = [
   ['also', '.also'],
   ['download', '.launch__panel'],
 ];
-const fails = [];
+const fails = []; const boxes = {};
+// Parts this refresh must not move: same x, width and height before and after.
+const SAME = { night: '.row:has(video[poster*="play-night"])', build: '.row:has(video[poster*="play-build"])', explore: '.row:has(video[poster*="play-map"])', chains: '.chains', head: '.surface__head', panel: '.launch__panel h2' };
 (async () => {
   const servers = {}; const bases = {};
   for (const v of ['before', 'after']) { servers[v] = serve(v); await new Promise((r) => servers[v].listen(0, '127.0.0.1', r)); bases[v] = 'http://127.0.0.1:' + servers[v].address().port; }
-  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const exe = fs.existsSync('.shots-browser') ? fs.readFileSync('.shots-browser', 'utf8').trim() : '';
+  const browser = await chromium.launch({ ...(exe ? { executablePath: exe } : {}), args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   for (const v of ['before', 'after']) for (const s of SIZES) {
     const base = bases[v]; const tag = v + '-' + s.n;
     const ctx = await browser.newContext({ viewport: { width: s.w, height: s.h }, deviceScaleFactor: 1, isMobile: !!s.m, hasTouch: !!s.m });
@@ -67,6 +71,8 @@ const fails = [];
     if (info.broken.length) fails.push(tag + ' pictures not loaded ' + info.broken.join(' '));
     if (info.clipped.length) fails.push(tag + ' clipped ' + info.clipped.join(' | '));
     if (v === 'after' && info.labels.some((l) => +l.split(':')[1].split('/')[1] > 0)) fails.push(tag + ' stage label past card border ' + info.labels.join(','));
+    boxes[tag] = await page.evaluate((same) => { const o = {}; for (const k in same) { const e = document.querySelector(same[k]); const b = e && e.getBoundingClientRect(); o[k] = b ? [b.left, b.width, b.height].map((n) => Math.round(n * 10) / 10).join('/') : 'missing'; } return o; }, SAME);
+    if (v === 'after') for (const k in SAME) { const was = boxes['before-' + s.n][k]; const now = boxes[tag][k]; console.log('SAME ' + s.n + ' ' + k + ' ' + was + ' -> ' + now); if (was !== now) fails.push(tag + ' moved ' + k + ' ' + was + ' -> ' + now); }
     await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', path: path.join(OUT, tag + '-full.png') });
     const hid = await page.evaluate(() => { if (document.activeElement) document.activeElement.blur(); let n = 0; for (const e of document.querySelectorAll('body *')) { const p = getComputedStyle(e).position; if (p === 'fixed' || p === 'sticky') { e.style.visibility = 'hidden'; n++; } } return n; });
     for (const [name, sel] of PARTS) { const l = page.locator(sel).first(); if (await l.count()) { await l.scrollIntoViewIfNeeded(); await page.waitForTimeout(250); await l.screenshot({ animations: 'disabled', path: path.join(OUT, tag + '-' + name + '.png') }); } }
