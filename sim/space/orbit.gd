@@ -126,12 +126,13 @@ static func _exits(u) -> void:
 ## for them they are aboard again in the same tick: never in both, never in neither.
 static func _falls_due(u) -> void:
 	for f: Dictionary in u.orbit.falls.duplicate():
-		if int(f.t) > u.tick:
-			continue
-		u.orbit.falls.erase(f)
 		var r: Dictionary = u.fleet.ship(int(f.ship))
+		var gone := r.is_empty() or int(r.ph) != Ships.Ph.ORBIT or int(r.to) != int(f.body)
+		if int(f.t) > u.tick and not gone:
+			continue
+		u.orbit.falls.erase(f)                      # the ship is lost, however that came: its soldiers with it
 		var s = u.bodies.get(int(f.body))
-		if r.is_empty() or s == null or int(r.get("foe", -1)) < 0 or not r.load.has("squads"):
+		if gone or s == null or int(r.get("foe", -1)) < 0 or not r.load.has("squads"):
 			continue
 		var men: Array = r.load.squads
 		r.load.erase("squads")
@@ -685,7 +686,9 @@ static func _add(list: Array, e: Dictionary, by_keys: Array) -> void:
 
 static func _go(u, pid: int, cmd: Dictionary) -> void:
 	if cmd.has("pad"):
-		Flights.call("up", u, pid, cmd)
+		var left := String(Flights.call("up", u, pid, cmd))
+		if left != "":
+			Flights.tell(u, pid, u.body_of(cmd), left)
 		return
 	var r: Dictionary = u.fleet.ship(int(cmd.ship))
 	var pulled := [_job(r)] if int(r.kind) == Ships.Kind.FIGHTER else []

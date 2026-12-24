@@ -297,6 +297,18 @@ func test_orbit_a_fighter_must_be_there(t) -> void:
 		F._do(u, Commands.orbit_go(0, int(b.id), 0), 1)
 		t.check(not u.orbit.rows.any(func(r): return int(r.rest) == 0) and int(p.task) == STAND, "he takes his last fighter out himself: over: %s" % [u.orbit.rows])
 
+func test_orbit_a_lost_ship_leaves_no_fall(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	var r := Away._laden(Away._ship(u, 1, to, TRANSPORT))
+	u.orbit.falls.append({"ship": int(r.id), "body": to, "x": 5, "y": 5, "t": u.tick + 9000})
+	_ticks(u, 1)
+	t.check(u.orbit.falls.size() == 1, "it runs")
+	t.check(Orbit.Flights.lose(u, int(r.id)) == "", "the ship is lost some other way")
+	_ticks(u, 1)
+	t.check(u.orbit.falls.is_empty() and Frame._broken(u, func(_sp): pass) == "", "the fall goes in the same tick, and the save is good")
+
 func test_orbit_soldiers_on_their_way_down(t) -> void:
 	var g := Away._war(true)
 	var u = g[0]
