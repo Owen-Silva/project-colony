@@ -1870,6 +1870,8 @@ func _poll_client() -> void:
 					_sys_add("route", T_DEAL_BANNED)
 				elif why_no == "bad":   # rel-fix-net 2
 					_sys_add("bad", T_BAD_CMD)
+				elif why_no == "many":   # orders-hard F3
+					_sys_add("bad", T_MANY)
 			"admin_result":
 				admin_note.emit(String(m.get("op", "")), String(m.get("why", "")))
 				roster_changed.emit()
@@ -2042,6 +2044,7 @@ const T_STOPPED := "Your soldiers stopped a courier from %s's colony."
 const T_SLOW := "Slow down: one letter every 10 seconds."   # == Lockstep.LETTER_EVERY (tests check)
 const T_ROUTE := "That road crosses water or a building."   # the host's land check dropped my letter
 const T_BAD_CMD := "The host could not read your order, so nothing happened."   # Lockstep._malformed dropped it
+const T_MANY := "Too many orders at once. The last ones were not carried out."   # Lockstep.WAIT_MAX
 const T_DEAL_BANNED := "That player is banned, so you can't make a deal with them."   # civs-b1
 const T_JOINED := "%s joined"
 const T_YOU_JOINED := "You joined"
@@ -2101,9 +2104,9 @@ func _sys_who(pid: int, kind: String, why: String, name: String, color: int) -> 
 ## connection). "slow" notes are throttled (SLOW_NOTE_MS); "route" drops already spent a letter credit, so the rate
 ## limit bounds them.
 func _on_letter_dropped(pid: int, why: String) -> void:
-	if not (why in ["slow", "route", "banned", "bad"]) or pid < 0:
+	if not (why in ["slow", "route", "banned", "bad", "many"]) or pid < 0:
 		return
-	if why == "slow" or why == "bad":   # (each its own clock: a slow note never hides a bad one)
+	if why in ["slow", "bad", "many"]:   # (each its own clock: a slow note never hides a bad one)
 		var now := _ms()
 		var at: Dictionary = _slow_at if why == "slow" else _bad_at
 		if at.has(pid) and now - int(at[pid]) < SLOW_NOTE_MS:
@@ -2114,6 +2117,8 @@ func _on_letter_dropped(pid: int, why: String) -> void:
 			_sys_add("slow", T_SLOW)
 		elif why == "bad":
 			_sys_add("bad", T_BAD_CMD)
+		elif why == "many":
+			_sys_add("bad", T_MANY)
 		else:
 			_sys_add("route", T_DEAL_BANNED if why == "banned" else T_ROUTE)
 		return

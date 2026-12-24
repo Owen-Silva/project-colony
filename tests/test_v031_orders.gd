@@ -1,5 +1,5 @@
 extends RefCounted
-## Lane orders-hard (v0.3.1): what one player may ask for in one order.
+## Lane orders-hard (v0.3.1): what one player may ask for in one order, and how many costly orders the host takes.
 ## Contracts: a sane quantity and deadline, money that never wraps, sector buildings only, at most 64 running.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
@@ -8,6 +8,9 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const Contracts = preload("res://sim/econ/contracts.gd")
 const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
+const Lockstep = preload("res://net/lockstep.gd")
+const Commands = preload("res://sim/commands.gd")
+const TestLockstep = preload("res://tests/test_lockstep.gd")
 const Officials = preload("res://sim/econ/officials.gd")
 const Fake = preload("res://tools/econ_ui_fake.gd")
 const TestEconUI = preload("res://tests/test_econ_ui.gd")
@@ -160,3 +163,100 @@ func scene_test_contract_page_says_full(t) -> void:
 			t.check(s.sent.size() == (0 if full else 1), "%s with %d running: sent %s" % [hook, n, s.sent])
 			t.check((s.status_label.text == Contracts.FULL % n) == full, "it reads: %s" % s.status_label.text)
 	ui._free(s)
+
+# --- Costly orders (F3) --------------------------------------------------------------------------------------------
+
+## What the guest's part of each bundle holds: [turn, commands].
+class Bundles extends RefCounted:
+	var got: Array = []
+	var dropped: Array = []
+	func add(text: String) -> void:
+		var b: Dictionary = JSON.parse_string(text)
+		for e in b.get("c", []):
+			if int(e[0]) == 1:
+				got.append([int(b.u), e[1]])
+	func drop(_pid: int, why: String) -> void:
+		dropped.append(why)
+
+func _guest(b: Bundles):
+	var L = TestLockstep.Loop.new(4242)
+	L.run(20)
+	L.join()
+	L.run(60)
+	L.host.bundle_out.connect(b.add)
+	L.host.letter_dropped.connect(b.drop)
+	return L
+
+func _lines(from: int, n: int) -> Array:
+	var out: Array = []
+	for i in n:
+		out.append(Commands.line(0, 1, 2, 2, [], 2, [[5, 900], [40, 900]], from + i))
+	return out
+
+## 60 water routes at once: at most a turn's worth goes into each bundle, the rest follows in order, with what was
+## ordered after them; both worlds stay the same.
+func test_costly_orders_wait_their_turn(t) -> void:
+	var b := Bundles.new()
+	var L = _guest(b)
+	var fit: int = Lockstep.COST_PER_TURN / Lockstep.COST_ROUTE
+	t.check(fit >= 3, "three routes fit in one turn: %d" % fit)
+	var cmds := _lines(1, 30) + [Commands.set_target(0, 7, 5)] + _lines(31, 30)
+	L.host.host_input(1, L.host.turn + 1, JSON.parse_string(JSON.stringify(cmds)))
+	L.run(60)
+	var seen: Array = []
+	for e in b.got:
+		var here := 0
+		for c in e[1]:
+			here += 1 if c.type == "line" else 0
+			seen.append(int(c.n))
+		t.check(here <= fit, "turn %d holds %d routes" % [e[0], here])
+	var want: Array = range(1, 31) + [5] + range(31, 61)
+	t.check(seen == want, "every order came once, in order: %s" % [seen])
+	t.check(b.dropped.is_empty() and L.host._wait.is_empty(), "none dropped, none left: %s" % [b.dropped])
+	t.check(L.desyncs.is_empty(), "both worlds the same: %s" % [L.desyncs])
+	L.dispose()
+
+## A way the simulation has to plan takes a whole turn; the quickest hand (three routes in one turn) never waits.
+func test_costly_orders_by_hand_never_wait(t) -> void:
+	var b := Bundles.new()
+	var L = _guest(b)
+	for i in 20:
+		L.host.host_input(1, L.host.turn, JSON.parse_string(JSON.stringify(_lines(1, 3) if i % 2 == 0 else [])))
+		L.run(1)
+		t.check(L.host._wait.is_empty(), "turn %d: nothing waits" % i)
+	b.got.clear()
+	L.host.host_input(1, L.host.turn + 1, JSON.parse_string(JSON.stringify([Commands.unload_at(0, 1, 5, 900),
+		Commands.unload_at(0, 1, 6, 900), Commands.return_to_base(0, 1)])))
+	L.run(12)
+	var turns: Array = []
+	for e in b.got:
+		t.check(e[1].size() == 1, "one planned way a turn: %s" % [e])
+		turns.append(e[0])
+	t.check(turns.size() == 3, "all three came: %s" % [turns])
+	t.check(L.desyncs.is_empty(), "both worlds the same: %s" % [L.desyncs])
+	L.dispose()
+
+## A flood of them: the pile that waits has an end, and the sender is told.
+func test_costly_orders_flood_is_told(t) -> void:
+	var b := Bundles.new()
+	var L = _guest(b)
+	L.host.host_input(1, L.host.turn, _lines(1, Lockstep.CMD_BURST))
+	L.run(1)
+	t.check(b.dropped.is_empty(), "a full pile waits: %s" % [b.dropped])
+	for i in 12:
+		L.host.host_input(1, L.host.turn, _lines(1, Lockstep.CMD_PER_TURN))
+		L.run(1)
+	t.check(L.host._wait[1].size() <= Lockstep.WAIT_MAX, "%d wait" % L.host._wait[1].size())
+	t.check(b.dropped.size() > 0 and b.dropped.count("many") == b.dropped.size(), "the sender is told: %s" % [b.dropped])
+	L.host.host_remove_player(1)
+	t.check(not L.host._wait.has(1), "a player who left leaves none behind")
+	L.dispose()
+
+## The price of an order reads fields of any type.
+func test_costly_orders_price(t) -> void:
+	for ty in ["unload_at", "return_to_base", "trade", "line", "order", "attack", "", "nonsense"]:
+		for v in ["", [], {}, -1, 1 << 62, 1e308, null, [5], "route"]:
+			var c := Lockstep.cost_of({"type": ty, "pts": v, "op": v})
+			t.check(c > 0 and c <= Lockstep.COST_PER_TURN, "%s %s costs %d" % [ty, v, c])
+	for ty in Lockstep.COST:
+		t.check(Commands.scope_of(ty) == Commands.PLAYER, "%s is an order players give" % ty)

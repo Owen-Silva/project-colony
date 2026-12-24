@@ -1,6 +1,6 @@
 extends SceneTree
 ## Lane orders-hard, item 1: what one costly player order costs the simulation, in a big natural world (seed 4242).
-## The cap in net/lockstep.gd (ROUTE_PER_TURN, ROUTE_BURST) is chosen from these lines:
+## The cap in net/lockstep.gd (COST, COST_PER_TURN) is chosen from these lines:
 ##   ORDERCOST <case> n=<runs> first=<ms> median=<ms> worst=<ms>
 ## Run: godot --headless --path . -s tools/qa/orders_cost.gd   (cloud: tools/qa/cloud_orders_cost.sh)
 
@@ -11,6 +11,8 @@ const Trade = preload("res://sim/trade.gd")
 const Transport = preload("res://sim/transport/transport.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
+const CA = preload("res://sim/army/commands_army.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 
 const SEED := 4242
@@ -94,6 +96,18 @@ func _time(name: String, cmd: Dictionary, reps := REPS) -> void:
 	if not s.events.is_empty():
 		print("ORDERCOST   says: %s" % s.events[s.events.size() - 1])
 
+## The same kind of order to a new far target every time, `make` = its order for (x, y); then what the next steps take.
+func _spread(name: String, make: Callable) -> void:
+	var h: Vector2i = s.colony.home
+	var us: Array = []
+	for i in 24:
+		var c: Dictionary = make.call(h.x + (300 + 25 * i) * (1 if i % 2 == 0 else -1), h.y + 37 * (i % 9 - 4))
+		var t := Time.get_ticks_usec()
+		s._apply(c)
+		us.append(Time.get_ticks_usec() - t)
+	_say(name, us)
+	print("ORDERCOST %s 60 steps after: %.1f (worst %.1f)" % ([name] + _steps(60)))
+
 ## `pts` with a waypoint every `every` tiles.
 func _dense(pts: Array, every: int) -> Array:
 	var out: Array = []
@@ -162,8 +176,8 @@ func _line_and_trade(pts: Array) -> void:
 	var a: int = s.transport.add_port(s, pid, DT.P_HARBOUR, 9001, pts[0], pts[0], 0, false)
 	var b: int = s.transport.add_port(s, pid, DT.P_HARBOUR, 9002, pts[pts.size() - 1], pts[pts.size() - 1], 0, false)
 	# the colony cannot pay the ship: the whole route is checked first, so the same order costs the same every time
-	_time("line_few_pts", Commands.line(0, a, b, 2, [], 2, pts))
-	_time("line_%dpts" % _dense(pts, 3).size(), Commands.line(0, a, b, 2, [], 2, _dense(pts, 3)))
+	_time("line_few_pts", Commands.line(0, a, b, 2, [], 2, CA.pts_json(pts)))
+	_time("line_%dpts" % _dense(pts, 3).size(), Commands.line(0, a, b, 2, [], 2, CA.pts_json(_dense(pts, 3))))
 	var cid := -1
 	for c in s.civs.civ_ids():
 		if s.civs.life.civ[c].alive:
@@ -205,6 +219,7 @@ func _people() -> void:
 	_time("order_area", Commands.order(0, "area", ids, h.x - 60, h.y - 60, h.x + 60, h.y + 60), 5)
 	after = _steps(60)
 	print("ORDERCOST order_area 60 steps: %.1f (worst %.1f)" % after)
+	_spread("order_far_targets", func(x, y): return Commands.order(0, "target", ids, x, y))
 	_time("order_stop", Commands.order(0, "stop", ids))
 
 func _soldiers() -> void:
@@ -226,9 +241,14 @@ func _soldiers() -> void:
 	var after := _steps(60)
 	print("ORDERCOST army_order 60 steps: before %.1f (worst %.1f), after %.1f (worst %.1f)" % (base + after))
 	_time("army_order_queued_60", Commands.army_order(0, sqs, "move", h.x + 500, h.y + 200, true))
+	_spread("army_order_far_targets", func(x, y): return Commands.army_order(0, sqs, "move", x, y))
+	_spread("army_order_far_queued", func(x, y): return Commands.army_order(0, sqs, "move", x, y, true))
 
 func _drags() -> void:
 	var h: Vector2i = s.colony.home
 	for n in [40, 200, 2000]:
 		_time("wall_drag_%d" % n, Commands.wall(0, h.x + 20, h.y + 20, h.x + 20 + n, h.y + 20, 0), 3)
 		_time("road_drag_%d" % n, Commands.road(0, h.x + 20, h.y - 20, h.x + 20 + n, h.y - 20), 3)
+		_time("wall_remove_%d" % n, Commands.wall_remove(0, h.x + 20, h.y + 20, h.x + 20 + n, h.y + 20), 3)
+		_time("trap_drag_%d" % n, Commands.trap(0, h.x + 20, h.y + 30, h.x + 20 + n, h.y + 30), 3)
+		_time("district_%d" % n, CE.district_paint(0, h.x + 20, h.y - 20, h.x + 20 + mini(n, 60), h.y + 40, n != 200), 3)
