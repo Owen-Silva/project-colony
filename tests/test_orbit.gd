@@ -557,6 +557,68 @@ func test_orbit_pulled_out_is_still_a_target(t) -> void:
 			t.check(_hp(u, a) == was[0] - 9 * d and _hp(u, idle) == 1, "%s: then it is safe, and who never attacked always was: %d, %d" % [what, _hp(u, a), _hp(u, idle)])
 			t.check(not a.has("fled"), "%s: nothing of it is left on the ship: %s" % [what, a])
 
+## `n` ticks of the fights and of the flights, in the order of universe.gd.
+static func _flown(u, n: int) -> void:
+	for i in n:
+		u.home.tick += 1
+		Orbit.Flights.fly(u)
+		Orbit.tick(u)
+
+## Sam's ship is told to come down there; (-1, -1) = to stay up after all.
+static func _down(u, r: Dictionary, at: Vector2i) -> void:
+	F._do(u, Commands.space_land(0, int(r.id), at.x, at.y), 1)
+
+## An order to land, or to fly off in the same moment, takes it out of the attack as every other order does: it is shot at for
+## its 10 seconds, wherever it was sent, unless it has really landed.
+func test_orbit_landing_is_no_way_out(t) -> void:
+	for how in ["taken back at once", "no place there any more", "held up", "held up and taken back", "flown off", "flown off on its way down"]:
+		for both in [true, false]:
+			var g := _pulled(both)
+			var u = g[0]
+			var a: Dictionary = g[2]
+			var d: int = g[5]
+			var was := _hp(u, a)
+			var what := "%s, %s" % [how, "another goes on" if both else "the last one"]
+			if how.begins_with("held up"):              # Mia lets nobody of his through
+				Away._ship(u, 2, g[1], FIGHTER, BLOCK, 1)
+				u.orbit.rows.append(Frame._row(g[1], 2, 1))
+			if how != "flown off":
+				_down(u, a, u.good_spots(g[1], 1).back())
+				t.check(int(a.ph) == Ships.Ph.WAY and a.has("down"), "%s: told to come down: %s" % [what, a])
+			match how:
+				"taken back at once":
+					_down(u, a, Vector2i(-1, -1))
+				"no place there any more":
+					a.at = [5, 0]
+					Orbit.Flights.fly(u)
+				"flown off", "flown off on its way down":
+					F._do(u, Commands.space_launch(0, -int(a.id), 0), 1)
+			t.check(int(a.ph) == (Ships.Ph.ORBIT if how in ["taken back at once", "no place there any more"] else Ships.Ph.WAY) \
+				and a.has("down") == how.begins_with("held up"), "%s: where it is now: %s" % [what, a])
+			_flown(u, Orbit.LEAVE - Orbit.ROUND)
+			t.check(_hp(u, a) == was - 9 * d, "%s: hit in every round of its 10 seconds: %d after %d, %d each" % [what, _hp(u, a), was, d])
+			var row := Orbit._find(u, g[1], 1, 0)
+			t.check(int(row.rest) == 0, "%s: the attack still counts as one" % what)
+			_flown(u, Orbit.ROUND)
+			t.check(int(row.rest) == (0 if both else u.tick + Orbit.REST), "%s: %s: %s" % [what, "the other one goes on" if both else "now the rest begins", row])
+			if how == "held up and taken back":
+				_down(u, a, Vector2i(-1, -1))
+				t.check(int(a.ph) == Ships.Ph.ORBIT, "%s: up there again: %s" % [what, a])
+			_flown(u, 5 * Orbit.ROUND)
+			t.check(_hp(u, a) == was - 9 * d and not a.has("fled"), "%s: then it is safe: %s" % [what, a])
+
+## Told to land before the first shot = never in a fight, and with his only fighter the attack is called off.
+func test_orbit_landing_in_the_warning(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	_even(u)
+	var a := Away._ship(u, 1, g[1], FIGHTER)
+	Away._ship(u, 0, g[1], PLATFORM)
+	_task(u, 1, [a], ATTACK, 0)
+	_ticks(u, Orbit.WARN - 2 * Orbit.ROUND)
+	_down(u, a, u.good_spots(g[1], 1).back())
+	t.check(int(a.ph) == Ships.Ph.WAY and not a.has("fled") and u.orbit.rows.is_empty(), "nothing is left of it: %s, %s" % [a, u.orbit.rows])
+
 ## Standing by for a moment is no way out of the fire: the attack runs on without a new warning, so the others shoot on as well.
 func test_orbit_stand_by_and_attack_again(t) -> void:
 	var g := _pulled(false)
@@ -673,7 +735,9 @@ func test_orbit_pulled_out_then_gone(t) -> void:
 		var pid := 1 if how == "attacker leaves" else 0
 		match how:
 			"down":
-				u.fleet.choose(int(a.id), Vector2i(5, 5), u.tick)
+				_down(u, a, u.good_spots(g[1], 1).back())
+				Orbit.Flights.fly(u)
+				t.check(int(a.ph) == Ships.Ph.LOADING and int(a.from) == g[1], "it stands on the ground: %s" % [a])
 			"lost":
 				a["hp"] = 1
 			_:

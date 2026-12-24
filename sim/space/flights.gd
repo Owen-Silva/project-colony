@@ -378,9 +378,14 @@ static func _launch(u, pid: int, body: int, pad: int, to: int, x: int, y: int) -
 			return why
 	var fire := _under_fire(u, r, body)
 	_off_pad(u, r, body, pad)
+	if int(r.ph) == Ships.Ph.ORBIT:
+		u.orbit.leaves(u, r)
+	var fled := int(r.get("fled", 0))
 	u.fleet.launch(int(r.id), to, u.tick, Ships.trip_ticks(u.gal(), body, to))
 	if fire:
 		r["exit"] = u.tick + u.orbit.RUN_THROUGH   # after launch, which wipes it
+	if fled / u.orbit.FLED > u.tick:
+		r["fled"] = fled                 # flying off is no way out of an attack either
 	r.at = [x, y] if x >= 0 else []
 	r["pad"] = 0
 	r.erase("fuel")
@@ -408,6 +413,8 @@ static func _land(u, pid: int, id: int, x: int, y: int) -> String:
 		why = place_error(u, pid, int(r.to), r.load, x, y)
 		if why != "":
 			return why
+		if int(r.ph) == Ships.Ph.ORBIT:
+			u.orbit.leaves(u, r)
 	return u.fleet.choose(id, Vector2i(x, y), u.tick)
 
 static func _name(u, pid: int, id: int, text) -> String:
@@ -536,6 +543,7 @@ static func _arrive(u, r: Dictionary) -> void:
 	u.fleet.turn_round(int(r.id), u.tick)
 	r.erase("exit")                      # it is down: nobody shoots at it any more
 	r.erase("down")
+	r.erase("fled")
 	r.at = [at.x, at.y]
 	if pad > 0:
 		var b = s.player(pid).colony.building(pad)

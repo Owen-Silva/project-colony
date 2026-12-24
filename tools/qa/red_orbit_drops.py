@@ -7,9 +7,20 @@ import os, re, subprocess, sys
 DROPS, ARMY, REL = "sim/space/drops.gd", "sim/army/army.gd", "sim/army/relations.gd"
 SIM, UNI, MAN = "sim/sim.gd", "sim/space/universe.gd", "sim/space/manifest.gd"
 CENSUS, SUP, REST = "sim/space/census.gd", "sim/army/supply.gd", "sim/space/rest.gd"
+FLIGHTS = "sim/space/flights.gd"
 T = "test_orbit_drops"
 # name, [(file, line, old line, how often)], test file, tests
 RULES = [
+    ("a landing order is a way out of the attack", [(FLIGHTS, "\t\tif int(r.ph) == Ships.Ph.ORBIT:\n\t\t\tu.orbit.leaves(u, r)\n", "", 1)],
+        "test_orbit", ["orbit_landing_is_no_way_out"]),
+    ("the way down and back up wipes who was attacked", [("sim/space/ship.gd", 'if not (hunted and k == "fled"):', "if true:", 1)],
+        "test_orbit", ["orbit_landing_is_no_way_out"]),
+    ("flying off at once is a way out of the attack", [(FLIGHTS, "\tif int(r.ph) == Ships.Ph.ORBIT:\n\t\tu.orbit.leaves(u, r)\n\tvar fled", "\tvar fled", 1)],
+        "test_orbit", ["orbit_landing_is_no_way_out"]),
+    ("flying off on the way down wipes who was attacked", [(FLIGHTS, 'r["fled"] = fled ', "pass ", 1)], "test_orbit", ["orbit_landing_is_no_way_out"]),
+    ("nobody shoots at a ship that waits to come down", [("sim/space/orbit.gd", "\t\t\t\t_late_in(late, s, _over(s, now), now)\n", "\t\t\t\tpass\n", 1)],
+        "test_orbit", ["orbit_landing_is_no_way_out"]),
+    ("on the ground and still a target", [(FLIGHTS, '\tr.erase("fled")\n', "", 1)], "test_orbit", ["orbit_pulled_out_then_gone"]),
     ("a dead target's place is not read", [(ARMY, "!= AD.St.FIGHT or v < 0 or state[v] == AD.St.FREE:", "!= AD.St.FIGHT or v < 0:", 2),
         (ARMY, "if v >= 0 and state[v] != AD.St.FREE:\n\t\t\t\tvar dvx", "if v >= 0:\n\t\t\t\tvar dvx", 1)],
         "test_army_dead_target", ["front_after_the_target_fell"]),

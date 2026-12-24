@@ -112,7 +112,7 @@ static func tick(u) -> void:
 
 ## The fleet as one round needs it, looked through once: {"over": planet -> groups in orbit, "groups": _group_key -> group,
 ## "through": planet -> ships that run past a blockade or left under fire, "late": planet -> ships pulled out of an attack less
-## than LEAVE ago (_pull)}. A group is the ships of one player over one planet
+## than LEAVE ago (_pull), wherever they were sent}. A group is the ships of one player over one planet
 ## with one task, foe and aim: [player, task, foe, aim, how many of each kind, ships]. Made anew each round and never kept. A
 ## row closed in this round leaves its groups as they are: without their row they only stand by.
 static func _index(u) -> Dictionary:
@@ -141,18 +141,30 @@ static func _index(u) -> Dictionary:
 			g[4][kind] += 1
 			g[5].append(s)
 			if s.has("fled"):
-				if int(s.fled) / FLED <= now:
-					s.erase("fled")
-				else:
-					if not late.has(to):
-						late[to] = []
-					late[to].append(s)
-		elif ph == Ships.Ph.WAY and int(s.get("exit", 0)) > now:
-			var id := int(s.to if int(s.t1) <= now else s.from)
-			if not through.has(id):
-				through[id] = []
-			through[id].append(s)
+				_late_in(late, s, to, now)
+		elif ph == Ships.Ph.WAY:
+			if int(s.get("exit", 0)) > now:
+				var id := _over(s, now)
+				if not through.has(id):
+					through[id] = []
+				through[id].append(s)
+			if s.has("fled"):
+				_late_in(late, s, _over(s, now), now)
 	return {"over": over, "groups": groups, "through": through, "late": late}
+
+static func _late_in(late: Dictionary, s: Dictionary, id: int, now: int) -> void:
+	if int(s.fled) / FLED <= now:
+		s.erase("fled")
+		return
+	if not late.has(id):
+		late[id] = []
+	late[id].append(s)
+
+## The planet a ship that flies is over: where it waits to come down, and until it is there the one it left. -1 = on the ground.
+static func _over(s: Dictionary, now: int) -> int:
+	if int(s.ph) == Ships.Ph.ORBIT:
+		return int(s.to)
+	return int(s.to if int(s.t1) <= now else s.from) if int(s.ph) == Ships.Ph.WAY else -1
 
 ## All of it as one number: players are 0 to 5, a foe may be -1, the aim is 0 or 1.
 static func _group_key(id: int, by: int, task: int, foe: int, aim: int) -> int:
@@ -385,7 +397,8 @@ static func _close(u, r: Dictionary, ix := {}, rest := true) -> void:
 		u.orbit.rows.erase(r)
 
 ## Before ship `s` gets an order that takes it out of an attack that runs: those it attacked may shoot at it for LEAVE more, on
-## the ground too, and the attack is not over before that. It shoots at them no more.
+## the ground too, and the attack is not over before that. It shoots at them no more. The mark stays on the ship on its way down
+## and back up again; it goes when its time is over or the ship stands on the ground.
 static func _pull(u, s: Dictionary, task := Task.STAND, foe := -1) -> void:
 	var was := int(s.get("foe", -1))
 	if int(s.get("task", 0)) != Task.ATTACK or (task == Task.ATTACK and foe == was):
@@ -401,7 +414,7 @@ static func _has_late(u, r: Dictionary, ix := {}) -> bool:
 	if int(r.end) == 0 or not _live(r):
 		return false
 	for s: Dictionary in (u.fleet.rows if ix.is_empty() else ix.late.get(int(r.body), [])):
-		if s.has("fled") and int(s.pid) == int(r.by) and int(s.ph) == Ships.Ph.ORBIT and int(s.to) == int(r.body) \
+		if s.has("fled") and int(s.pid) == int(r.by) and _over(s, u.tick) == int(r.body) \
 				and int(s.fled) / FLED > u.tick and int(s.fled) >> int(r.foe) & 1 == 1:
 			return true
 	return false
@@ -894,12 +907,17 @@ static func _go(u, pid: int, cmd: Dictionary) -> void:
 			Flights.tell(u, pid, u.body_of(cmd) if cmd.has("pad") else -1, left)
 		return
 	var r: Dictionary = u.fleet.ship(int(cmd.ship))
+	leaves(u, r)
+	r["exit"] = u.tick + LEAVE
+	r["go"] = int(cmd.to)
+
+## Ship `r` stops what it does up there, because it was told to fly off or to come down (flights.gd calls it too, before the
+## ship moves). Whom it attacked may shoot at it for LEAVE more: no order is a way out of the fire.
+static func leaves(u, r: Dictionary) -> void:
 	var pulled := [_job(r)] if int(r.kind) == Ships.Kind.FIGHTER else []
 	_pull(u, r)
 	_stand(u, r)
-	r["exit"] = u.tick + LEAVE
-	r["go"] = int(cmd.to)
-	_tidy(u, int(r.to), pid, pulled)
+	_tidy(u, int(r.to), int(r.pid), pulled)
 
 static func _task(u, pid: int, cmd: Dictionary) -> void:
 	var task := int(cmd.task)

@@ -103,7 +103,7 @@ func choose(id: int, at: Vector2i, now := -1) -> String:
 			return ""
 		r.ph = Ph.WAY
 		r.t1 = now
-		_leave_orbit(r)
+		_leave_orbit(r, true)
 		r["down"] = 1
 	if int(r.ph) != Ph.WAY:
 		return E_OVER if int(r.ph) != Ph.LOADING else E_NOT_LEFT
@@ -114,13 +114,15 @@ func choose(id: int, at: Vector2i, now := -1) -> String:
 
 ## It was on its way down out of orbit and has no place to land: up there it stays.
 static func back_up(r: Dictionary) -> void:
-	_leave_orbit(r)
+	_leave_orbit(r, true)
 	r.ph = Ph.ORBIT
 	r.at = []
 
-static func _leave_orbit(r: Dictionary) -> void:
+## `hunted`: whom it attacked a moment ago may still shoot at it (orbit.gd _pull).
+static func _leave_orbit(r: Dictionary, hunted := false) -> void:
 	for k: String in ORBIT_KEYS:
-		r.erase(k)
+		if not (hunted and k == "fled"):
+			r.erase(k)
 
 func spot(r: Dictionary) -> Vector2i:
 	return Vector2i(int(r.at[0]), int(r.at[1])) if (r.at as Array).size() == 2 else Vector2i(-1, -1)
