@@ -1380,6 +1380,8 @@ static func slice_hash(s, nm: String) -> int:
 				ck.append(["sun", s.sun_on, s.sun_pending, s.sun_since])   # lane sun-a: same rule as Sim.state_array() (sun-off hashes unchanged)
 			if s.weather_on or s.wx_pending:
 				ck.append(s.wx_state())   # lane sun-l3: same rule (weather-off hashes unchanged)
+			if s.ids_kept() > 0:
+				ck.append(["ids", s.ids_kept()])   # SPACE: same rule (a planet with a town, or never one: unchanged)
 			return hash(ck)
 		"w:terrain":
 			return hash(s.world.diffs_to_array())

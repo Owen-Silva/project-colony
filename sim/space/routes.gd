@@ -199,6 +199,8 @@ static func _pads_error(u, pid: int, r: Dictionary, pad: int, rt: Dictionary) ->
 		return E_NO_TOWN
 	if int(rt.b) > 0 and u.bodies.has(there) and _pad(u.bodies[there], pid, int(rt.b)) == null:
 		return E_AWAY_PAD
+	# The pad there the ship stands on now, whatever pad its own route names.
+	var stands: int = int(r.get("pad", 0)) if not r.is_empty() and int(r.ph) == Ships.Ph.LOADING and int(r.from) == there else 0
 	for o: Dictionary in u.fleet.rows:       # two ships on one pad wait for each other, in the worst case for good
 		if int(o.pid) != pid or not on(o) or (not r.is_empty() and int(o.id) == int(r.id)):
 			continue
@@ -206,6 +208,10 @@ static func _pads_error(u, pid: int, r: Dictionary, pad: int, rt: Dictionary) ->
 			return E_PAD_TAKEN % ship_name(o)
 		if int(rt.b) > 0 and int(o.route.b) == int(rt.b):
 			return E_AWAY_TAKEN % ship_name(o)
+		if int(rt.b) > 0 and int(o.ph) == Ships.Ph.LOADING and int(o.from) == there and int(o.get("pad", 0)) == int(rt.b):
+			return E_AWAY_TAKEN % ship_name(o)   # it chose any free place and waits there for its goods
+		if stands > 0 and int(o.route.b) == stands:
+			return E_AWAY_TAKEN % ship_name(o)   # the other way round: this one would wait on the pad that one has chosen
 	return ""
 
 ## His finished launch pad `id` on this planet, or null.
@@ -285,6 +291,8 @@ static func _down(u, r: Dictionary) -> Array:
 		return _stuck("nothing can start there")
 	var s = u.bodies.get(here)
 	var rt: Dictionary = r.route
+	if not l.is_empty() and u.population(pid, here) < 0:
+		return _stuck("no town there")
 	if not l.is_empty() and s == null:
 		if _flights().cap_error(u, pid, here, false) != "":
 			return _stuck("too many planets are busy")
@@ -311,6 +319,8 @@ static func _down(u, r: Dictionary) -> Array:
 		return _stuck("nothing can land there")
 	var g := _goods(u, s, pid, here, rt.out if home else rt.back, int(rt.days) > 0, home and rt.back.is_empty())
 	if g[0] != "":                       # books make nothing new: only a look at the real town can end this
+		if u.population(pid, here) < 0:
+			return _stuck("no town there")
 		return _stuck(g[0]) + ([true] if s == null else [])
 	if _flights().cap_error(u, pid, there if home else here, false) != "":
 		return _stuck("too many planets are busy")
@@ -383,7 +393,7 @@ static func step(u, r: Dictionary) -> void:
 	var st := state(u, r)
 	_note(u, r, st)
 	if s == null:
-		if st[1] == GO or st.size() > 3 or not r.load.is_empty():
+		if st[1] == GO or st.size() > 3 or not (r.load.is_empty() or u.population(pid, here) < 0):   # no town: no storage to call it for
 			_call(u, r, here)
 		return
 	if st[1] != GO:

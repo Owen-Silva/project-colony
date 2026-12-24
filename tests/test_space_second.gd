@@ -219,6 +219,7 @@ func test_second_carried_goods_are_saved(t) -> void:
 	var s = u.bodies[to]
 	Z._steps(u, 3)
 	s.players[0].colony.deposit_goods(PLANKS, 7)
+	u.apply_due()                         # in the game goods only move in a tick or a turn's orders: both end in the diary's look
 	var v = Apart._again(t, u, "goods came in since sunrise")
 	for w in [u, v]:
 		w.bodies[to].players[0].colony.stock_take(PLANKS, 5)

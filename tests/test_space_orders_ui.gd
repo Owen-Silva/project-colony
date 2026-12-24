@@ -729,7 +729,7 @@ func test_space_refusals_say_what_to_do(t) -> void:
 
 ## A ship on its way can still be given another place, with the travel map's own button.
 func scene_test_space_change_place(t) -> void:
-	Bake.reset()                          # the planets an earlier test painted
+	Bake.reset()                          # the test before this one may still be painting the other planet
 	_with_town(t, "space_place/", _change)
 
 func _change(t, m, _s, pad: int) -> void:

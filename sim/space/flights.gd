@@ -451,15 +451,16 @@ static func _check_pad(u, r: Dictionary) -> void:
 	if s == null:
 		return
 	var p = s.player(int(r.pid))
-	if p == null or p.colony == null:
-		lose(u, int(r.id))
-		return
-	var b = p.colony.building(int(r.pad))
+	var c = p.colony if p != null else null
+	var b = c.building(int(r.pad)) if c != null else null
 	if b != null and b.has("rk"):
 		return
-	if b == null and int(r.get("fuel", 0)) > 0:
+	if b == null and int(r.get("fuel", 0)) > 0:      # also when the whole town is gone
 		r["pad"] = -int(r.id)
 		tell(u, int(r.pid), int(r.from), PAD_LOST)
+		return
+	if c == null:
+		lose(u, int(r.id))
 		return
 	r["pad"] = -int(r.id)
 	r["apart"] = 1                       # nothing is left of it to take apart
@@ -511,6 +512,9 @@ static func _arrive(u, r: Dictionary) -> void:
 	elif out.is_empty():                 # a ship on a route came empty: nothing to put down, but the ship needs its ground
 		if pad == 0 and p != null and p.colony != null:
 			why = Manifest.put_error(s, pid, Routes.BARE, at, Manifest.ROOM)
+		elif pad == 0:                   # no town: put_error would ask for people to found one, only the ground counts
+			var rep: Dictionary = Manifest.Landing.report(s, at.x, at.y, p)
+			why = "" if rep.ok else String(rep.why)
 		if why == "":
 			r.ph = Ships.Ph.LANDED
 	else:

@@ -3435,7 +3435,14 @@ func state_array() -> Array:
 		a.append(["land_rules", JSON.stringify(land_rules, "", true)])   # only in a world begun by new_world
 	if not joining.is_empty():
 		a.append(_joining_state())   # fix13: only while a colony is on its way (older hashes unchanged)
+	if ids_kept() > 0:
+		a.append(["ids", ids_kept()])   # SPACE: only on a planet whose last town is gone (all others unchanged)
 	return a
+
+## SPACE: the world's id counter while no colony is there to carry it into the save and the hash: the last town here is
+## gone, and the next one goes on counting where that one stopped. 0 = a colony carries it, or nothing was ever counted.
+func ids_kept() -> int:
+	return world.next_id if world.next_id > 1 and rules_colony() == null else 0
 
 ## fix13 (rc-review-player #2): the hashed part of the join queue: each colony on its way and how far its landing
 ## search has got (the counters every machine reaches on the same tick: steps, units, memo / flood memo / seen
@@ -3573,6 +3580,8 @@ func to_dict(lend := false) -> Dictionary:
 		d["goals"] = pd["goals"]   # lane goal-cards: player 0's goals at the top level (optional; from_dict reads it)
 	if not land_rules.is_empty():
 		d["land_rules"] = land_rules.duplicate()   # optional: only in a world begun by new_world
+	if ids_kept() > 0:
+		d["ids"] = ids_kept()   # SPACE: optional, only on a planet whose last town is gone
 	if mp_world():   # MP-CORE (net/MP_CONTRACT.md 5): optional; a single-player save never has it
 		var pl: Array = [_player_id(players[0])]
 		for i in range(1, players.size()):
@@ -3721,6 +3730,7 @@ func _load_world(d: Dictionary) -> void:
 		colony.from_dict(d["colony"])
 	elif typeof(d.get("land_rules")) == TYPE_DICTIONARY:
 		colony = null   # begun by new_world: player 0 has no colony here
+		world.next_id = maxi(1, int(d.get("ids", 1)))   # (a colony of another player brings its own: from_dict)
 	else:
 		colony.land(hero_tile())   # v1 save (no colony yet): a fresh landing where the hero stood
 	if typeof(d.get("land_rules")) == TYPE_DICTIONARY:
