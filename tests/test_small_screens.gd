@@ -322,7 +322,7 @@ func scene_test_farm_card_keeps_off_the_bars(t) -> void:
 		ul._settle(m, [], true)
 		var h = m.hud_colony
 		var card: Rect2 = h.panel.get_global_rect()
-		t.check(h.panel.is_visible_in_tree() and Rect2(Vector2.ZERO, vp).encloses(card), "%s: the card %s is on the screen" % [vp, card])
+		t.check(h.panel.is_visible_in_tree() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(card), "%s: the card %s is on the screen" % [vp, card])
 		t.check(not card.intersects(h._hotbar_rect()) and not card.intersects(h.menu_bar_rect()),
 			"%s: the card %s is clear of the hotbar %s and the menu bar %s" % [vp, card, h._hotbar_rect(), h.menu_bar_rect()])
 		var scrolls: bool = h._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
