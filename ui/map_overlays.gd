@@ -64,7 +64,7 @@ const TOOL_HINT := {"move": "Click a spot, or drag a line to stand on.",
 	"scout": "Click the area to sweep; drag to size it.",
 	"blockade": "Drag a line across the road; a click blocks across the way.",
 	"patrol": "Click points; right-click to start the loop.",
-	"shell": "Click a spot: the big guns fire at it until a new order. A ship must be close to it."}
+	"shell": "Click a spot to fire at. Ships must be close to it."}
 ## reach-2: what the Shell button says with no big gun picked (combat.gd AREA_FIRE_FLAGS: the units that take the order).
 const NO_GUNS := "Only mortars, artillery and destroyers can shell a spot."
 const TOOL_KEYS := {KEY_G: "move", KEY_F: "attack", KEY_E: "scout", KEY_B: "blockade", KEY_R: "patrol", KEY_H: "hold",
