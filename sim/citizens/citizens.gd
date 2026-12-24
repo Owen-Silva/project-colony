@@ -574,7 +574,7 @@ func _end_plan(hid: int, why: String) -> void:
 	hh.plan_site[hid] = 0
 
 ## Shelter grant (law on by default): the public pays what a homeless family's shelter still lacks, once, while
-## the public stock lasts (plan 3: "first shelters rise within 2 minutes of landing").
+## the public stock lasts (plan 3: "first shelters rise within 2 minutes of landing"), above _woodcutter_keep.
 func _grant(hid: int) -> void:
 	if not gov.grants_on() or hh.home[hid] != 0 or hh.granted[hid] == 1 or hh.plan_kind[hid] != "shelter":
 		return
@@ -588,7 +588,9 @@ func _grant(hid: int) -> void:
 	for r in mini(nr.size(), RES):
 		var miss: int = int(nr[r]) - hh.claim(hid, r)
 		if miss > 0:
-			var x := transfer(0, hid, r, miss)
+			if r == Defs.Res.LOGS:
+				miss = mini(miss, int(pub[r]) - _woodcutter_keep())
+			var x := transfer(0, hid, r, miss) if miss > 0 else 0
 			if x > 0:
 				given += x
 				if r == Defs.Res.LOGS:
@@ -604,6 +606,22 @@ func _grant(hid: int) -> void:
 		if _gift_open:
 			_gift_logs += logs
 			_gift_tick = _tick
+
+## Lane first-hour: public logs a shelter grant leaves alone. The landing's grants took every log within 36 seconds, so
+## the first woodcutter (what the goal card asks for, and what brings more logs) could not be paid. Until the town has
+## one (built, or a site with its logs in) its logs stay; a family that gets nothing asks again at its next review.
+func _woodcutter_keep() -> int:
+	var keep: int = int(Defs.bdef("woodcutter").cost[Defs.Res.LOGS])
+	for bid in host.cit_building_ids():
+		var at: Dictionary = host.cit_building_pos(bid)
+		if str(at.get("kind", "")) != "woodcutter":
+			continue
+		if bool(at.get("done", false)):
+			return 0
+		var nr: Array = host.cit_building(bid).get("need_res", [])
+		if nr.size() > Defs.Res.LOGS:
+			keep = mini(keep, int(nr[Defs.Res.LOGS]))
+	return keep
 
 const GIFT_QUIET := 30 * Defs.TICK_RATE    # no grant for this long: the landing's shelters are paid
 

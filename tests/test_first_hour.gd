@@ -77,6 +77,59 @@ func test_landing_logs_go_to_the_first_shelters(t) -> void:
 		if news.size() == 1:
 			t.check(String(news[0]).contains("took %d logs" % took), "the news tells the true sum %d: %s" % [took, news[0]])
 
+## The first woodcutter can always be paid: while the player does nothing a shelter grant leaves its logs in the public
+## store (some families wait), a woodcutter placed after a minute gets its logs and stands, and then a family that
+## waited gets its grant.
+func test_first_woodcutter_stays_affordable(t) -> void:
+	var cost: int = int(Defs.bdef("woodcutter").cost[LOGS])
+	for seed in [1, 7]:
+		var s = _world(seed)
+		var c = s.colony
+		while c.cit.household_ids().size() == 0 and s.tick < 1800:
+			s.step()
+		var low: int = int(c.cit.pub[LOGS])
+		while s.tick < 60 * Defs.TICK_RATE:
+			s.step()
+			low = mini(low, int(c.cit.pub[LOGS]))
+		t.check(low >= cost, "seed %d: the grants leave a woodcutter's %d logs (lowest %d)" % [seed, cost, low])
+		t.check(BuildDock.can_afford(s, Defs.bdef("woodcutter").cost), "seed %d: the woodcutter card is affordable after a minute" % seed)
+		var some := 0
+		for h in c.cit.household_ids():
+			some += int(c.cit.hh.granted[h])
+		t.check(some >= 3, "seed %d: families still get their shelters (%d grants)" % [seed, some])
+		var p := Sandbox._spot(s, "woodcutter", c.home)
+		t.check(p.x >= 0, "seed %d: a spot for the woodcutter" % seed)
+		var id: int = c.next_id
+		s.enqueue(Commands.place(s.tick, "woodcutter", p.x, p.y))
+		s.step()
+		var b = c.building(id)
+		t.check(b != null and String(b.kind) == "woodcutter", "seed %d: the woodcutter site is placed" % seed)
+		if b == null:
+			continue
+		var paid := -1
+		while s.tick < 8 * 60 * Defs.TICK_RATE and paid < 0:
+			s.step()
+			if int(b.delivered[LOGS]) >= cost or b.done:
+				paid = s.tick
+		t.check(paid > 0, "seed %d: the site gets its %d logs (tick %d, has %d)" % [seed, cost, paid, int(b.delivered[LOGS])])
+		# Its logs are in: nothing is kept back any more. The store gets logs, a family that waited gets its grant.
+		var wait := -1
+		for h in c.cit.household_ids():
+			if int(c.cit.hh.granted[h]) == 0 and int(c.cit.hh.home[h]) == 0:
+				wait = int(h)
+				break
+		print("FIRSTWOOD seed %d: lowest %d, %d grants in the first minute, logs in at tick %d, waiting family %d" % [seed, low, some, paid, wait])
+		t.check(c.cit._woodcutter_keep() == 0, "seed %d: nothing is kept back once the logs are in" % seed)
+		if wait < 0:
+			continue
+		var add: int = mini(cost - 1, int(c.storage_free()))
+		c.cit.deposit(0, LOGS, add)
+		c.stock[LOGS] += add
+		var end: int = s.tick + 5 * 60 * Defs.TICK_RATE
+		while s.tick < end and int(c.cit.hh.granted[wait]) == 0 and int(c.cit.hh.home[wait]) == 0:
+			s.step()
+		t.check(int(c.cit.hh.granted[wait]) == 1 or int(c.cit.hh.home[wait]) != 0, "seed %d: the family that waited is served" % seed)
+
 ## Row 4: a family's house site lacks planks while the town store holds plenty. The site says so and what opens the
 ## store, and doing that (the real charter command at the Town Hall) really gets the house built.
 func test_waiting_family_site_says_what_helps(t) -> void:
