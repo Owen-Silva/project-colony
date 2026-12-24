@@ -40,6 +40,7 @@ const PAD_LOST := "The launch pad is gone. Your ship still has fuel for the flig
 const E_WORLD_CAP := "Too many planets are busy right now. Wait until everybody has left one of them."
 const HERO_ONLY := "The others wait in your ship because the town is full."
 const ALL_WAIT := "Your ship waits over %s because the town there is full."
+const BACK_WAIT := 90                  # ticks (3 s) between his coming back and the line below
 const E_LEFT := "You left before your ship could do that. Give the order again."
 const E_OWN_CAP := "You can run one town away from home at a time. Fly home from %s first and let it rest."
 
@@ -102,7 +103,7 @@ static func order(u, cmd: Dictionary) -> void:
 	if pid < 0 or pid >= u.home.players.size():
 		return
 	if not u.online(pid):
-		tell(u, pid, -1, E_LEFT)        # it waited for a planet to wake, and he is gone
+		u.left[pid] = 0                 # it waited for a planet to wake, and he is gone: he hears it when he is back
 		return
 	var ty := String(cmd.type)
 	var body: int = u.body_of(cmd) if ty in ["space_load", "space_unload", "space_launch"] else -1
@@ -120,6 +121,20 @@ static func order(u, cmd: Dictionary) -> void:
 			why = _name(u, pid, whole(cmd.get("ship")), cmd.get("name"))
 	if why != "":
 		tell(u, pid, body, why)
+
+## Universe.left: players whose orders came to nothing while they were out of the game. Back in it each hears it once,
+## BACK_WAIT ticks later: the world he gets as he joins holds no lines, so one said at once would be gone.
+static func remind(u) -> void:
+	var pids: Array = u.left.keys()
+	pids.sort()
+	for pid: int in pids:
+		if not u.online(pid):
+			u.left[pid] = 0
+		elif int(u.left[pid]) == 0:
+			u.left[pid] = u.tick + BACK_WAIT
+		elif u.tick >= int(u.left[pid]):
+			u.left.erase(pid)
+			tell(u, pid, -1, E_LEFT)
 
 ## A line for one player: on planet `body` when it is awake, else where his hero is, else at home.
 static func tell(u, pid: int, body: int, text: String) -> void:

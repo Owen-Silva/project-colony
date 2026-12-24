@@ -359,7 +359,11 @@ func test_held_a_deal_is_not_taken_asleep(t) -> void:
 	var ok: Dictionary = ls._gate("deal", 0, no, 100)
 	t.check(ok.get("op") == "decline" and int(ok.get("body", -1)) == to and dropped.size() == 1, "a no goes through: %s" % [ok])
 
-## A ship order waits for a sleeping planet and he leaves the game before it wakes: the ship stays as it is, with one line.
+static func _said(u) -> int:
+	return u.ids.reduce(func(k, id): return k + u.bodies[id].events.count(F.Flights.E_LEFT), 0)
+
+## Ship orders wait for a sleeping planet and he leaves the game before it wakes: the ship stays as it is. Nobody reads a
+## line said while he is gone, and the world he joins with holds none: he hears it once, a moment after he is back.
 func test_held_an_order_of_one_who_left(t) -> void:
 	var g := Z._away()
 	var u = g[0]
@@ -370,16 +374,40 @@ func test_held_an_order_of_one_who_left(t) -> void:
 	var id: int = u.fleet.rows[0].id
 	F._arrive(u, id)
 	t.check(_until(u, to, false, 3 * Rest.SOON), "it sleeps: '%s'" % _why(u, to))
+	var plain := F._hash(u)
+	u.left[0] = 0
+	t.check(F._hash(u) != plain, "the note is part of the hash")
+	u.left = {}
+	t.check(F._hash(u) == plain and not u.to_dict().space.has("left"), "and nothing without one")
 	F._do(u, Commands.space_load(0, -id, {"goods": [[Defs.Res.BREAD, 7]]}), 0, to)
+	F._do(u, Commands.space_load(0, -id, {"goods": [[Defs.Res.BREAD, 3]]}), 0, to)
 	F._do(u, Commands.player_offline(0, 0), -1)
 	t.check(not u.online(0), "he left")
-	t.check(_until(u, to, true, Rest.CALL + 2), "it wakes for his order")
-	u.step()
-	u.step()
-	var said := 0
-	for b: int in u.ids:
-		said += u.bodies[b].events.count(F.Flights.E_LEFT)
-	t.check(u._orders.is_empty() and u.ship(id).goods.is_empty() and said == 1, "nothing aboard, told once: %s %d" % [u.ship(id).goods, said])
+	t.check(_until(u, to, true, Rest.CALL + 2), "it wakes for his orders")
+	Z._steps(u, F.Flights.BACK_WAIT + 5)
+	t.check(u._orders.is_empty() and u.ship(id).goods.is_empty(), "nothing aboard: %s" % [u.ship(id).goods])
+	t.check(_said(u) == 0, "nothing is said to an empty chair (%d)" % _said(u))
+	var two := Z._reload(u)
+	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "the save knows it %s" % two[0])
+	F._do(two[1], Commands.player_online(0, 0), -1)
+	two[1].step()
+	var three := Z._reload(two[1])           # as every machine does for one who joins, right after he is online
+	t.check(three[0] == "" and F._hash(three[1]) == F._hash(two[1]) and _said(three[1]) == 0, "not said before he can read it %s" % three[0])
+	Z._steps(three[1], F.Flights.BACK_WAIT + 5)
+	t.check(_said(three[1]) == 1 and three[1].left.is_empty(), "back in the game he hears it once for both: %d" % _said(three[1]))
+	Z._steps(two[1], F.Flights.BACK_WAIT + 5)
+	t.check(F._hash(two[1]) == F._hash(three[1]), "every machine alike")
+	F._do(three[1], Commands.player_offline(0, 0), -1)
+	F._do(three[1], Commands.player_online(0, 0), -1)
+	for b: int in three[1].ids:
+		three[1].bodies[b].events.clear()
+		three[1].bodies[b].event_to.clear()
+	Z._steps(three[1], F.Flights.BACK_WAIT + 5)
+	t.check(_said(three[1]) == 0, "and never again")
+	var d: Dictionary = u.to_dict()
+	for bad in [7, [[0]], [[0, -1]], [[1, 0], [0, 0]], [["x", 0]]]:
+		d.space["left"] = bad
+		t.check(Rest.problem(d.space, 1 << 40) != "", "refused in a save: %s" % [bad])
 
 ## Sam is banned while his ship is on its way: it flies on, nobody and nothing aboard is lost, also after a load.
 func test_held_ban_while_a_ship_flies(t) -> void:

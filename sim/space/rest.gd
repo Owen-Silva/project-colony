@@ -474,6 +474,10 @@ static func problem(sp: Dictionary, most: int) -> String:
 			return BAD
 	if not _orders_ok(sp.get("orders", []), ORDERS_MAX):
 		return "bad ship orders in the save"
+	var gone = sp.get("left", [])
+	if typeof(gone) != TYPE_ARRAY or not gone.all(func(e): return _wholes(e) and e.size() == 2 and e[1] >= 0) \
+			or not _pids_ok(gone.map(func(e): return e[0])):
+		return "bad ship orders in the save"
 	var last := 0
 	var awake: Array = sp["bodies"].map(func(e): return int(e[0]))
 	for e in sp.get("naps", []):

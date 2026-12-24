@@ -50,6 +50,7 @@ var away := {}           # pid -> [planet id, or minus the ship's id; online 1/0
 var naps := {}           # planet id -> a planet asleep (sim/space/rest.gd): its text, its books, the orders waiting for it
 var awake_rows := {}     # planet id -> beside a planet awake: how long it stays so, its last sunrises (rest.gd)
 var told := {}           # pid -> {planet id: what his town there did in its last sleep}
+var left := {}           # pid -> 0, or the tick he hears that an order of his came to nothing (Flights.remind)
 var _readers := {}       # planet id -> a worker reading a sleeping planet, or making a new one (ground_ahead), ahead: this
                          # machine's, a step only ever waits for it
 var _orders: Array = []  # ship orders waiting for the next step or apply_due. A planet that wakes at the end of a step hands
@@ -378,6 +379,8 @@ func _step() -> void:
 	_bring_back()
 	Rest.tick(self)
 	Flights.fly(self)
+	if not left.is_empty():
+		Flights.remind(self)
 	_share_research()
 
 ## Commands that are due, with the tick standing still (paused, or a turn's start).
@@ -529,6 +532,7 @@ func _from_away(cmd: Dictionary, id: int) -> void:
 ##   fleet   Ships.to_dict(), optional
 ##   naps, beside, news   the planets asleep and what is kept beside those awake (rest.gd), optional
 ##   orders  ship orders that run on the next tick, optional (also before the game has left home: the first one of all)
+##   left    [[pid, 0 or a tick], ...] by pid: who is told, back in the game, that his order came to nothing, optional
 func to_dict(lend := false) -> Dictionary:
 	var d: Dictionary = home.to_dict(lend)
 	if not has_space() and _orders.is_empty():
@@ -546,6 +550,8 @@ func to_dict(lend := false) -> Dictionary:
 	Rest.to_save(self, sp)
 	if not _orders.is_empty():
 		sp["orders"] = _orders.duplicate(true)
+	if not left.is_empty():
+		sp["left"] = _left_rows()
 	d["space"] = sp
 	return d
 
@@ -559,7 +565,13 @@ func _away_rows() -> Array:
 
 ## What no planet's own hash covers, for net/lockstep.gd (its slice "w:space", only while has_state()).
 func canonical() -> Array:
-	return [_away_rows(), fleet.canonical(), Rest.texts(_orders), Rest.canonical(self)]
+	var out := [_away_rows(), fleet.canonical(), Rest.texts(_orders), Rest.canonical(self)]
+	return out if left.is_empty() else out + [_left_rows()]
+
+func _left_rows() -> Array:
+	var pids: Array = left.keys()
+	pids.sort()
+	return pids.map(func(p): return [p, int(left[p])])
 
 func space_hash() -> int:
 	return hash(canonical())
@@ -606,6 +618,7 @@ func _load_reset() -> void:
 	naps = {}
 	awake_rows = {}
 	told = {}
+	left = {}
 	_readers = {}
 	home.afar = {}
 
@@ -615,6 +628,8 @@ func _load_space(sp: Dictionary) -> void:
 	fleet.from_dict(sp.get("fleet", {}))
 	Rest.from_save(self, sp)
 	_orders = Rest._ints(sp.get("orders", []))
+	for e: Array in sp.get("left", []):
+		left[int(e[0])] = int(e[1])
 	ids = bodies.keys()
 	ids.sort()
 
