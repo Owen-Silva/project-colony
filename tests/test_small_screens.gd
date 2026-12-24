@@ -14,6 +14,8 @@ const AM = preload("res://tests/test_arms_market_ui.gd")
 const MT = preload("res://tests/test_mp_title.gd")
 const MU = preload("res://tests/test_mp_ui.gd")
 const UL = preload("res://tests/test_ui_left.gd")
+const DS = preload("res://tests/test_diplo_screen.gd")
+const WayFinder = preload("res://ui/diplo/way_finder.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 
 # --- Rows that fold on a narrow window ----------------------------------------------------------------------------
@@ -226,3 +228,28 @@ func scene_test_hover_box_goes_when_a_button_is_under_the_mouse(t) -> void:
 	t.check(not cv.tip_layer.visible, "the hover box goes")
 	m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+# --- The Diplomacy desk's search for a way -------------------------------------------------------------------------
+
+class Endless extends RefCounted:
+	func step(_us: int) -> bool:
+		return false
+
+## The line of a search that takes long counts its seconds, so the player sees that it moves.
+func scene_test_desk_search_counts_its_seconds(t) -> void:
+	for seed: int in [751, 752, 753, 754, 755, 756]:
+		var r: Array = DS._setup(t, seed)
+		if r.is_empty():
+			continue
+		var s = r[0]
+		var f = WayFinder.new()
+		f.job_fn = func(_w, _a, _b): return Endless.new()
+		var no: String = WayFinder.Letters.no_land_text("Bo")
+		var line := func(from: int, to: int) -> String: return String(WayFinder.words(f.ask(s, from, to, 0), no, "Bo")[0])
+		t.check(line.call(1, 0) == "Finding the way to Bo's colony...", "at first: '%s'" % line.call(1, 0))
+		f._run_from -= 7000
+		t.check(line.call(1, 0).ends_with(" 7 s so far"), "seven seconds on: '%s'" % line.call(1, 0))
+		t.check(line.call(0, 1).ends_with(" Another search goes first."), "a second one waits: '%s'" % line.call(0, 1))
+		DS._end(r)
+		return
+	t.check(false, "no seed gave two players")
