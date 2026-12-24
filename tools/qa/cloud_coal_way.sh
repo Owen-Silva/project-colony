@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Lane coal-way, one cloud run: do the scripts parse at all, the helper's guide from its texts, the unit tests that read these
 # words, the hands-off economy against BASE, the benches, the red proofs of stone and of coal (each in its own copy), the
-# pictures. Judge by each part's last line. $1 = tests, $2 = red | coal (only the red proofs of coal) | nored. Needs --fetch-depth 0 for BASE.
+# pictures. Judge by each part's last line. $1 = tests, $2 = red | coal (only the red proofs of coal) | nored |
+# card (coal, without the economy and the benches: a change of words). Needs --fetch-depth 0 for BASE.
 set -u
 . tools/qa/cloud_capped.sh
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -20,6 +21,7 @@ cp server/helper/guide/GUIDE.md server/helper/src/guide.js shots/tests/
 echo "guide lines that differ from the commit: $(git diff --numstat -- server/helper | wc -l)"
 bash tools/qa/cloud_space_tests.sh "$1"
 
+if [ "${2:-red}" != card ]; then
 git worktree add -q /tmp/base "$BASE" && bash tools/godot_import.sh "$G" /tmp/base /tmp/imp_base.log || echo "BASE BAD"
 for run in head head2 base; do
 	D=.
@@ -38,6 +40,7 @@ echo "ECON GATE $([ $ok = 1 ] && echo OK || echo BAD), hashes $(cmp -s /tmp/econ
 
 bash tools/qa/cloud_coal_bench.sh
 bash tools/qa/cloud_rock_bench.sh | tail -4
+fi
 bash tools/qa/cloud_coal_way_shots.sh
 if [ "${2:-red}" != nored ]; then
 	rm -rf /tmp/two
