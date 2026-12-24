@@ -4,6 +4,7 @@ extends RefCounted
 ## field can be missing, a text, 1.5, NaN, huge or a list; int() of a list stops the script half way and int(1.5) quietly
 ## means another building. The host's _build_bundle asks first and drops a bad one (net/lockstep.gd), Sim._run asks
 ## again, so every machine refuses the same command the same way.
+## orders-hard S1 (v0.3.1): and the kind of every field of every other command (FIELDS).
 ## Pure: reads only the command. Deals and diplomacy have their own readers (Deals.read, Diplo.read).
 
 const Defs = preload("res://sim/defs.gd")
@@ -18,6 +19,61 @@ const MAX_X := 1 << 20         # columns: x may run past the seam, but not by la
 const IDS_MAX := 4096
 const MAX_WORD := 32           # letters in a cheat's name and in each of its words
 const CHEAT_ARGS := 2          # the longest cheats take two words: "give logs 50", "tp 10 20", "law levy 10"
+
+# orders-hard S1: the kind of every field of every other command. The handlers turn a field into what they need with
+# int(), String() or bool(), and those stop the script half way on a list or a null: a text where a number belongs would
+# leave an order half done. Only the kind is judged here; what the number means stays with the handler and its own words.
+# A field that is missing keeps its handler's default, a field nobody reads is left alone.
+#   N number   X a column or row   F yes / no (or a number)   W a short text   T a long text   A any of the four
+#   L a list of numbers   P a list of points [x, y]   D a dictionary (econ checks its insides itself)
+# A new command type needs a row here: tests/test_v031_fuzz.gd fails without it.
+const MAX_NUM := 1 << 53       # whole numbers a JSON double carries exactly
+const MAX_SHORT := 64          # letters: a name of a thing (a soldier class, a good, a research node)
+const MAX_LONG := 8192         # letters: a letter's text, a waypoint's name, a courier's route (each cut by its handler)
+const T_BROKEN := "Can't do that: the order is broken."
+const FIELDS := {
+	"move": "dx:N dy:N gait:W", "pause": "on:F", "speed": "value:N", "difficulty": "value:N", "pvp": "on:F",
+	"army_spawn": "kind:W faction:N x:X y:X n:N squad:N",
+	"place": "", "cancel": "id:N", "deconstruct": "id:N", "upgrade": "", "upgrade_cancel": "", "cheat": "", "pact": "",
+	"deal": "", "diplo": "",     # Deals.read, Diplo.read
+	"workers": "id:N n:N", "set_target": "id:N n:N", "set_restock": "id:N n:N", "set_priority": "id:N value:N",
+	"auto_assign": "on:F", "gather": "x:X y:X dig:N", "attack": "on:F id:N",
+	"pack_deposit": "storage_id:N res:W n:N", "pack_withdraw": "storage_id:N res:W n:N",
+	"research_set": "node:W", "research_queue": "node:W op:W", "goal": "op:W goal:W",
+	"road": "x:X y:X x2:X y2:X", "road_remove": "x:X y:X x2:X y2:X",
+	"trap": "x:X y:X x2:X y2:X", "trap_remove": "x:X y:X x2:X y2:X", "mine": "x:X y:X",
+	"wall": "x:X y:X x2:X y2:X kind:A", "wall_remove": "x:X y:X x2:X y2:X",
+	"wall_upgrade": "x:X y:X to:A", "wall_upgrade_cancel": "x:X y:X", "gate_lock": "x:X y:X on:F",
+	"bridge": "x:X y:X x2:X y2:X kind:W", "bridge_upgrade": "id:N to:W",
+	"line": "a:N b:N v:N res:L dir:N pts:P n:N op:N", "line_del": "line:N", "vessel": "line:N", "board": "port:N to:N",
+	"waypoint": "op:W id:N x:X y:X name:T color:N on:F hidden:F",
+	"order": "op:W x:X y:X x2:X y2:X kind:A open:F prio:N area:N v:A",     # (ids: above)
+	"letter": "to:N text:T res:W n:N route:T mode:N pts:P", "letter_read": "ids:L",
+	"trade": "op:W res:N keep:N sell:F buy:F civ:N mode:N port:N pts:P force:F", "set_immigration_policy": "policy:W",
+	"garrison": "x:X y:X ids:L", "ungarrison": "ids:L", "retrain": "ids:L cls:W",
+	"recruit": "barracks:N cls:W n:N", "discharge": "ids:L squad:N",
+	"arms_order": "op:W item:A n:N keep:N row:N to:N", "arms_offer": "id:N op:W", "arms_deal": "op:W id:N",
+	"arms_request": "op:W item:A count:N due_day:N max_price:N auto:F id:N row:N on:F",
+	"army_order": "squads:L op:W x:X y:X x2:X y2:X target:N q:F arg:N", "army_focus": "points:P",
+	"squad_set": "sq:N key:W",     # (value: below)
+	"ship_order": "sq:N pts:P", "unload_at": "sq:N x:X y:X pts:P", "ship_board": "sq:N", "return_to_base": "sq:N pts:P",
+	"air_order": "sq:N op:W x:X y:X",
+	"cit_law": "name:W value:A", "cit_crew": "slots:N pay:N", "cit_zone": "zone:W x0:X y0:X x1:X y1:X",
+	"cit_petition": "hid:N answer:W", "cit_bounty": "op:W id:N res:A units:N reward:N", "cit_staff": "id:N n:N",
+	"cit_post": "aid:N bid:N any:F", "cit_store": "id:N on:F",
+	"econ_charter": "", "econ_set_tax": "which:W cls:N bp:N", "econ_set_rate": "bp:N", "econ_set_rate_auto": "on:F",
+	"econ_set_benefit": "n:N", "econ_set_min_wage": "n:N", "econ_set_pub_wage": "cls:N n:N",
+	"econ_set_jobs": "bldg:N n:N", "econ_zone_paint": "x:X y:X x2:X y2:X z:N", "econ_district_paint": "",
+	"econ_approve_project": "pid:N yes:F", "econ_post_contract": "spec:D", "econ_award": "cid:N fid:N",
+	"econ_auto_award": "on:F mode:W", "econ_cancel_contract": "cid:N", "econ_privatize": "bldg:N fid:N",
+	"econ_nationalize": "fid:N", "econ_set_state_firm": "fid:N what:W n:N", "econ_buy_shares": "fid:N n:N",
+	"econ_sell_shares": "fid:N n:N", "econ_set_directive": "fid:N d:D", "econ_set_reserve": "good:W n:N",
+	"econ_set_subsidy": "good:W bp:N", "econ_hire_official": "role:W cand:N", "econ_fire_official": "role:W",
+	"econ_investigate": "role:W", "econ_set_school": "name:W n:N", "econ_hand_back": "role:W key:W",
+	"econ_gov_borrow": "n:N", "econ_gov_repay": "n:N", "econ_set_freight_cap": "n:N", "econ_freight_cover": "on:F",
+	"econ_freight_nationalize": "co:N", "econ_freight_privatize": "line:N",
+}
+static var _rows := {}         # type -> {field: its letter}, read out of FIELDS once
 
 ## Does every field `cmd` needs exist, with the right type and range? "" = yes (or not a command judged here), else the
 ## whole line its sender reads.
@@ -60,7 +116,112 @@ static func refusal(cmd: Dictionary) -> String:
 				return "Can't run that command: its words are wrong."
 			if not whole(cmd.get("pid", 0), 0, MAX_ID):
 				return "Can't run that command: no such player."
-	return ""
+		"squad_set":
+			if not squad_value(cmd):
+				return T_BROKEN
+		"econ_set_directive":   # (the exchange reads its two words with String() and int())
+			var d = cmd.get("d")
+			if d is Dictionary and not (text(d.get("kind", ""), MAX_SHORT) and num(d.get("arg", 0))):
+				return "Bad directive."
+	return "" if _kinds_ok(cmd) else T_BROKEN
+
+## Is every field that is there of its kind (FIELDS)? Also the tick every command carries.
+static func _kinds_ok(cmd: Dictionary) -> bool:
+	if cmd.has("tick") and not num(cmd["tick"]):
+		return false
+	var row: Dictionary = fields(String(cmd.get("type", "")))
+	for f in row:
+		if cmd.has(f) and not is_kind(cmd[f], row[f]):
+			return false
+	return true
+
+## The fields of a command type and their letters ({} = none, or a type FIELDS does not know).
+static func fields(type: String) -> Dictionary:
+	if _rows.is_empty():
+		var all := {}
+		for ty: String in FIELDS:
+			var r := {}
+			for part in String(FIELDS[ty]).split(" ", false):
+				r[part.get_slice(":", 0)] = part.get_slice(":", 1)
+			all[ty] = r
+		_rows = all
+	return _rows.get(type, {})
+
+static func is_kind(v, k: String) -> bool:
+	match k:
+		"N":
+			return num(v)
+		"X":
+			return num(v) and v >= -MAX_X and v <= MAX_X
+		"F":
+			return v is bool or num(v)
+		"W":
+			return text(v, MAX_SHORT)
+		"T":
+			return text(v, MAX_LONG)
+		"A":
+			return v is bool or num(v) or text(v, MAX_SHORT)
+		"L":
+			return num_list(v)
+		"P":
+			return points(v)
+		"D":
+			return dict(v)
+	return false
+
+static func num(v) -> bool:
+	return (v is int or (v is float and is_finite(v))) and v >= -MAX_NUM and v <= MAX_NUM
+
+static func text(v, most: int) -> bool:
+	return (v is String or v is StringName) and String(v).length() <= most
+
+static func num_list(v) -> bool:
+	if v is PackedInt32Array or v is PackedInt64Array:
+		return v.size() <= IDS_MAX
+	if not (v is Array) or (v as Array).size() > IDS_MAX:
+		return false
+	for e in v:
+		if not num(e):
+			return false
+	return true
+
+## A dictionary of at most MAX_SHORT entries whose numbers all fit (econ makes them ints before it judges them).
+static func dict(v) -> bool:
+	if not (v is Dictionary) or (v as Dictionary).size() > MAX_SHORT:
+		return false
+	for k in v:
+		if (v[k] is int or v[k] is float) and not num(v[k]):
+			return false
+	return true
+
+## Points as the screen makes them (Vector2i) or as JSON carries them ([x, y]).
+static func points(v) -> bool:
+	if not (v is Array) or (v as Array).size() > IDS_MAX:
+		return false
+	for e in v:
+		if e is Vector2i:
+			continue
+		if not (e is Array) or (e as Array).size() < 2 or (e as Array).size() > 4 or not num_list(e):
+			return false
+	return true
+
+## A squad's setting: which one (key) says what its value is. The rally point is [x, y] ([-1, -1] clears it), a loadout
+## (which the army does not know yet and says so) a list of soldier classes.
+static func squad_value(cmd: Dictionary) -> bool:
+	if not num(cmd.get("sq")) or not text(cmd.get("key"), MAX_SHORT):
+		return false
+	var v = cmd.get("value")
+	match String(cmd["key"]):
+		"rally":
+			return points([v]) and is_kind(v[0], "X") and num(v[1]) and v[1] >= -1 and v[1] < Defs.WORLD_H
+		"loadout":
+			if not (v is Array) or (v as Array).size() > MAX_SHORT:
+				return false
+			for e in v:
+				if not text(e, MAX_SHORT):
+					return false
+			return true
+	return is_kind(v, "A")
 
 ## A text of at most MAX_WORD letters.
 static func word(v) -> bool:
