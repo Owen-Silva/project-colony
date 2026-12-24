@@ -19,6 +19,9 @@ func sample(sim, me: int, name_fn: Callable) -> void:
 	var r = sim.get("relations") if sim != null else null
 	if r == null or me < 0:
 		return
+	if r.lead != null:                         # on another planet: home's pacts and clock, so a trip is no new world
+		sim = r.lead
+		r = sim.relations
 	if sim.get_instance_id() != _sim_id or me != _me:
 		_sim_id = sim.get_instance_id()
 		_me = me

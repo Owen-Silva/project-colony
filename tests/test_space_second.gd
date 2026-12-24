@@ -476,11 +476,12 @@ static func _offers(s, from: int, to: int) -> Dictionary:
 	s.deals.next_id += 1
 	s.deals.deals.append(d)
 	s.deals._reschedule()
-	var r = s.relations
+	var h = s if s.relations.lead == null else s.relations.lead   # (peace is between two players: home keeps every pact)
+	var r = h.relations
 	if r.pacts.is_empty():
 		r.pacts.resize(Relations.PAIRS * Relations.S_N)
 		r.pacts.fill(0)
-	r._offer_set(from, to, Relations.PACT_PEACE, s.tick + 5000)
+	r._offer_set(from, to, Relations.PACT_PEACE, h.tick + 5000)
 	r._pact_derive()
 	return d
 

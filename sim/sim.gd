@@ -520,6 +520,7 @@ func _found_colony(p, spot: Vector2i) -> void:
 	colony.tick = maxi(0, tick - 1)   # lane first-turn: a step's clock between two steps (founded while paused: orders come first). After the landing: its people keep their "born"
 	_enter_player(players[was])
 	_wire_others()
+	_rel_key = 1 if _rel_key > 0 else -1   # the new town's walls have no masks yet: the next _rel_sync sets them, whatever its key (1 is no real key; > 0 = tables are up)
 
 ## Every colony's `others`: the other colonies, pid order.
 func _wire_others() -> void:
@@ -1217,6 +1218,8 @@ func _apply(cmd: Dictionary) -> void:
 	_enter_player(players[who])
 	if colony != null or ty in NO_COLONY_OK:   # SPACE: a player with no colony here only walks, looks and fights
 		_run(ty, cmd)
+	elif ty == "pact" and relations != null and relations.towns_away != 0:   # SPACE: his town may be on another planet
+		_run(ty, cmd)
 	_leave_player()
 
 ## SPACE: the commands that run for an acting player with no colony in this world (the world's own ones run as player 0,
@@ -1747,7 +1750,7 @@ func _step_multi() -> void:
 	if tick >= ne:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
 	_flush_hero()       # creatures may have hurt player 0's hero
-	if relations != null and (relations.active() or _rel_key > 0 or _dip_moved()):
+	if relations != null and (relations.active() or _rel_key > 0 or _dip_moved() or relations.has_pacts()):
 		if not relations.pacts.is_empty(): relations.pact_step(self)   # pacts-a1: offers and notices that end now
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	var live: int = army.live

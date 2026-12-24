@@ -70,9 +70,9 @@ class Client extends RefCounted:
 	func card(id: int) -> Node:
 		return desk.view.list.find_child("Deal_%d" % id, true, false)
 
-static func _client(t, s, me: int, names := ["Owen", "Sam"]) -> Client:
+static func _client(t, s, me: int, names := ["Owen", "Sam"], host = null) -> Client:
 	var c := Client.new()
-	c.host = Host.new()
+	c.host = host if host != null else Host.new()
 	c.host.sim = s
 	c.host.me = me
 	t.root.add_child(c.host)

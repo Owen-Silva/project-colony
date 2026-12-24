@@ -52,6 +52,7 @@ static func tick(u) -> void:
 	for id: int in nap_ids(u):
 		var n: Dictionary = u.naps[id]
 		if look:
+			_pacts_over(u, n)
 			var had := int(n.books.ticks)
 			Books.catch_up(n.books, u.tick - int(n.since))
 			if int(n.books.ticks) != had:
@@ -276,6 +277,76 @@ static func _across(a: int, b: int) -> int:
 	var d := posmod(a - b, Defs.WORLD_W)
 	return mini(d, Defs.WORLD_W - d)
 
+## The pairs [a, b, ...] who would fight here but for their pact: a planet that falls asleep in peace keeps them, for home
+## goes on with the pact and may see it end.
+static func _kept_apart(s) -> Array:
+	var out: Array = []
+	if s.relations == null or not s.relations.has_pacts():
+		return out
+	for a in s.players.size():
+		for b in range(a + 1, s.players.size()):
+			if s.relations.pact_of(a, b) != 0 and s.relations.feud(a, b, s.tick):
+				out.append_array([a, b])
+	return out
+
+## The pact of such a pair is over: their war here goes on, and wakes the planet like any other. The pair stays written
+## down: whoever had a pact while the planet slept has no attack left from before it (_calm).
+static func _pacts_over(u, n: Dictionary) -> void:
+	if not n.has("pact"):
+		return
+	for i in range(0, n.pact.size(), 2):
+		var pair: Array = [n.pact[i], n.pact[i + 1]]
+		if u.home.relations.pact_of(pair[0], pair[1]) != 0:
+			continue
+		for pid: int in pair:
+			if not n.war.has(pid):
+				n.war.append(pid)
+		n.war.sort()
+
+## A pact between a and b while this planet sleeps: the pair is written down, and their war wakes nobody any more. `old` =
+## a save from before pairs were written down: they may have fallen asleep in peace, so the list of wars says nothing.
+static func pact_made(u, n: Dictionary, a: int, b: int, old := false) -> void:
+	if n.has("bad") or not _nap_town(n, a) or not _nap_town(n, b) or not (old or (n.war.has(a) and n.war.has(b))):
+		return
+	var pairs: Array = []
+	var l: Array = n.get("pact", [])
+	for i in range(0, l.size(), 2):
+		pairs.append([l[i], l[i + 1]])
+	var pair: Array = [mini(a, b), maxi(a, b)]
+	if not pairs.has(pair):
+		pairs.append(pair)
+		pairs.sort()
+	n["pact"] = []
+	for p: Array in pairs:
+		n.pact.append_array(p)
+	for pid: int in pair:
+		if n.war.has(pid) and not n.war.any(func(q): return q != pid and _nap_town(n, q) and u.home.relations.pact_of(pid, q) == 0) \
+				and not _civ_war(n, pid):
+			n.war.erase(pid)
+
+static func _nap_town(n: Dictionary, pid: int) -> bool:
+	return n.books.towns.any(func(t): return int(t.pid) == pid)
+
+## Did this planet fall asleep with a civ at war with him, or about to be? (at_war, from its text.)
+static func _civ_war(n: Dictionary, pid: int) -> bool:
+	if not String(n.text).contains("\"diplo\""):
+		return false
+	var d = Books.read(n.text).get("sim")
+	if not d is Dictionary or not d.get("diplo") is Dictionary:
+		return false
+	return d.diplo.get("decl", []).any(func(r): return int(r[0]) % 8 == pid) or d.diplo.get("rows", []).any(func(r):
+		return int(r[0]) % 8 == pid and (int(r[1 + Diplo.WAR]) == 1 or int(r[1 + Diplo.WARN]) > 0))
+
+## The pacts in the text of a planet that fell asleep with a table of its own: {rows, tick}, {} = none.
+static func old_pacts(n: Dictionary) -> Dictionary:
+	if n.has("bad") or not String(n.text).contains("pacts"):
+		return {}
+	var d = Books.read(n.text).get("sim")
+	if not d is Dictionary or not d.get("relations") is Dictionary:
+		return {}
+	var rows = d.relations.get("pacts", [])
+	return {"rows": rows, "tick": int(d.get("tick", 0))} if rows is Array and not rows.is_empty() else {}
+
 # --- Asleep and awake --------------------------------------------------------------------------------------------------
 
 static func put_to_sleep(u, id: int) -> void:
@@ -285,6 +356,9 @@ static func put_to_sleep(u, id: int) -> void:
 	var got: Dictionary = Books.sleep(s, w.diary, w.last)
 	u.naps[id] = {"text": got.text, "hash": int(got.hash), "books": got.books, "sum": Books.books_hash(got.books),
 		"since": u.tick, "wake": -1, "held": [], "war": at_war(s), "home": []}
+	var kept := _kept_apart(s)
+	if not kept.is_empty():
+		u.naps[id]["pact"] = kept
 	u.awake_rows.erase(id)
 	u.take_body(id)
 
@@ -307,6 +381,7 @@ static func wake(u, id: int) -> String:
 	u.naps.erase(id)
 	u.add_body(id, got.sim)
 	u.join_in(id, int(n.since))
+	_calm(got.sim, n.get("pact", []))
 	for pid: int in n.home:
 		got.sim.held_towns.on_restart(got.sim, pid)
 		if got.sim.relations != null:
@@ -321,6 +396,21 @@ static func wake(u, id: int) -> String:
 		if _road_ok(u, got.sim, cmd):
 			u.enqueue_net(cmd)
 	return ""
+
+## A pact made while the planet slept, over again or not (`had`: the pairs written down): the squads here that were at each
+## other stop before the first tick.
+static func _calm(s, had: Array = []) -> void:
+	if s.relations == null or s.army == null:
+		return
+	for i in range(0, had.size(), 2):
+		s.relations._stand_down(s, int(had[i]), int(had[i + 1]))
+		s.relations._stand_down(s, int(had[i + 1]), int(had[i]))
+	if not s.relations.has_pacts():
+		return
+	for a in s.players.size():
+		for b in s.players.size():
+			if s.relations.pact_of(a, b) != 0:
+				s.relations._stand_down(s, a, b)
 
 ## The host banned `pid`: his held towns on the planets that sleep go home when those wake, and the offers to and from him
 ## there end. Nobody wakes for it.
@@ -410,7 +500,10 @@ static func population(u, pid: int, id: int) -> int:
 
 ## A sleeping planet as it was when it fell asleep, for this machine's landing map. null = it can't be read.
 static func copy(u, id: int):
-	return Books.land(Books.read(u.naps[id].text), u.naps[id].books.duplicate(true), 0).sim
+	var s = Books.land(Books.read(u.naps[id].text), u.naps[id].books.duplicate(true), 0).sim
+	if s != null and s.relations != null:
+		s.relations.follow(u.home)
+	return s
 
 # --- Saved and hashed --------------------------------------------------------------------------------------------------
 
@@ -418,7 +511,8 @@ static func canonical(u) -> Array:
 	var out: Array = []
 	for id: int in nap_ids(u):
 		var n: Dictionary = u.naps[id]
-		out.append([id, n.hash, n.sum, n.since, n.wake, texts(n.held), n.war] + ([n.home] if not n.home.is_empty() else []))
+		out.append([id, n.hash, n.sum, n.since, n.wake, texts(n.held), n.war] + ([n.home] if not n.home.is_empty() else [])
+			+ (["pact", n.pact] if n.has("pact") else []))
 	var ids: Array = u.awake_rows.keys()
 	ids.sort()
 	for id: int in ids:
@@ -434,6 +528,10 @@ static func to_save(u, sp: Dictionary) -> void:
 		for e: Array in sp["naps"]:
 			if not u.naps[e[0]].home.is_empty():
 				e[1]["home"] = u.naps[e[0]].home.duplicate()
+			if u.naps[e[0]].has("pact"):
+				e[1]["pact"] = u.naps[e[0]].pact.duplicate()
+			if u.naps[e[0]].has("led"):
+				e[1]["led"] = 1
 	if not u.awake_rows.is_empty():
 		var ids: Array = u.awake_rows.keys()
 		ids.sort()
@@ -460,6 +558,10 @@ static func from_save(u, sp: Dictionary) -> void:
 		u.naps[int(e[0])] = {"text": String(e[1].text), "hash": int(e[1].hash), "books": books, "sum": Books.books_hash(books),
 			"since": int(e[1].since), "wake": int(e[1].wake), "held": _ints(e[1].held),
 			"war": _ints(e[1].get("war", [])), "home": _ints(e[1].get("home", []))}
+		if e[1].has("pact"):
+			u.naps[int(e[0])]["pact"] = _ints(e[1].pact)
+		if e[1].has("led"):
+			u.naps[int(e[0])]["led"] = true
 	for e: Array in sp.get("beside", []):
 		var w := _row(u, int(e[0]))
 		w.stay = int(e[1].stay)
@@ -514,7 +616,7 @@ static func problem(sp: Dictionary, most: int) -> String:
 		var n: Dictionary = e[1]
 		if typeof(n.get("text")) != TYPE_STRING or not ["hash", "since", "wake"].all(func(k): return _whole(n.get(k))) \
 				or not _orders_ok(n.get("held"), HELD_MAX) or not _books(n.get("books"), false) or not _pids_ok(n.get("war", [])) \
-				or not _pids_ok(n.get("home", [])):
+				or not _pids_ok(n.get("home", [])) or not _pairs_ok(n.get("pact", [])):
 			return BAD
 		var why := String(Books.read(n.text).why)
 		if why != "":
@@ -538,6 +640,14 @@ static func problem(sp: Dictionary, most: int) -> String:
 	return ""
 
 ## Player numbers, each once, rising.
+static func _pairs_ok(l) -> bool:
+	if not _wholes(l) or l.size() % 2 != 0:
+		return false
+	for i in range(0, l.size(), 2):
+		if l[i] < 0 or l[i] >= l[i + 1] or l[i + 1] >= Flights.Player.MAX:
+			return false
+	return true
+
 static func _pids_ok(l) -> bool:
 	if not _wholes(l):
 		return false

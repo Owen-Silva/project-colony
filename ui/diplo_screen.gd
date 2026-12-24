@@ -357,7 +357,15 @@ func waiting(p: int) -> int:
 
 ## The players panel's own view of what stands between us ({} = nothing to say).
 func pact(p: int) -> Dictionary:
-	return {} if stop_text(p) != "" or sim.get("relations") == null else PlayersPanel.pact_view(sim, me, p)
+	return {} if sim.get("relations") == null else PlayersPanel.pact_view(sim, me, p, stop_text(p) != "")
+
+## Is the pact with p about towns on other planets too? Then what stands between us is said and pressed here all the same,
+## whoever has a colony on the planet on this screen. `v` = pact(p).
+func _pact_afar(p: int, v: Dictionary) -> bool:
+	if v.is_empty():
+		return false
+	var r = sim.relations
+	return r.lead != null or (r.towns_away & (1 << me | 1 << p)) != 0
 
 ## Why a new offer to p can't be started now ("" = the form opens). The sim is asked about an offer of a map with no
 ## road: what it says about the road is left out, the form finds that.
@@ -566,6 +574,8 @@ func _rows() -> void:
 		var tone := int(v.get("tone", 0))
 		if stop_text(p) != "":
 			line = "Banned"
+		elif _pact_afar(p, v):
+			line = line.get_slice(", ", 0)
 		elif not LettersView.has_colony(sim, p):
 			line = "No colony here yet"
 			tone = 0
@@ -665,6 +675,7 @@ func _head() -> void:
 	head_state.name = "HeadState"
 	head_state.add_theme_color_override(&"font_color", [EUI.MUTED, EUI.GOOD, EUI.BAD][int(v.get("tone", 0))])
 	var gone := not pid in LettersView.recipients(sim, me)
+	var no_pact := gone and not _pact_afar(pid, v)
 	write_btn.disabled = gone
 	offer_btn.disabled = no != ""
 	write_btn.visible = LettersView.has_colony(sim, me) and LettersView.has_colony(sim, pid)
@@ -680,7 +691,7 @@ func _head() -> void:
 		var b := EUI.button(pact_box, String(row[0]), 17)
 		b.name = "Pact_%s_%d" % [op, kind]
 		var away := PlayersPanel.pact_away(op, on)
-		b.disabled = gone or _pact_rest > 0
+		b.disabled = no_pact or _pact_rest > 0
 		b.tooltip_text = PlayersPanel._pact_tip(op, kind, who, away)
 		if op == "accept" or op == "decline":
 			b.text = "%s %s" % [String(row[0]), "alliance" if kind == Rel.PACT_ALLY else "peace"]
@@ -688,7 +699,7 @@ func _head() -> void:
 			b.text = "Break it?"
 			say = PlayersPanel.break_does()
 		b.pressed.connect(_pact_pressed.bind(op, kind))
-		if away and not gone and say == "":
+		if away and not no_pact and say == "":
 			say = PlayersPanel.AWAY_WAITS
 	pact_why.text = say
 	pact_why.visible = say != ""

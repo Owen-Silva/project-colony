@@ -37,7 +37,7 @@ const Relations = preload("res://sim/army/relations.gd")
 
 const HOME := 0
 const STARTS := 5           # round a planet: from each good_spots() looks for one place
-const HOME_ONLY := ["pause", "speed"]
+const HOME_ONLY := ["pause", "speed", "pact"]   # (a pact is between two players: home's table, wherever they stand)
 const EVERYWHERE := ["player_online", "player_offline", "player_names", "player_banned", "world_opened", "difficulty", "pvp",
 	"towns_home"]          # each awake planet takes these
 const PAD_ORDERS := ["space_load", "space_unload", "space_launch"]   # those of them that need their planet awake
@@ -251,6 +251,10 @@ func _catch_up_rules(s, since := -1) -> void:
 		s._set_difficulty(home.difficulty)
 	if s.relations != null and home.relations != null and s.relations.pvp_setting != home.relations.pvp_setting:
 		s.relations.set_pvp(home.relations.pvp_setting, 0, s.tick)
+	if s.relations != null and home.relations != null:        # one day of notice for everybody: what is left of home's
+		var left: int = home.relations.notice_left(home.tick)
+		if s.relations.notice_left(s.tick) != left:
+			s.relations.armed_at = s.tick + left
 
 ## How long he has really been away: this planet's clock stood still while it slept, home's never does. Without this his
 ## grace of OFFLINE_GRACE_TICKS would start again at every waking. Home may have let him off the grace (relations.gd
@@ -419,6 +423,72 @@ func _follow() -> void:
 		if id != HOME:
 			bodies[id].paused = home.paused
 			bodies[id].speed = home.speed
+	_lead()
+
+## Pacts: every other planet asks home's table (relations.gd `lead`), and its soldiers and turrets know of a pact made or
+## over at once, as they do after a load.
+func _lead() -> void:
+	if home.relations == null:
+		return
+	var bits: int = home.relations.pact_bits()
+	for id: int in ids:
+		var s = bodies[id]
+		if id == HOME or s.relations == null:
+			continue
+		if s.relations.lead != home:
+			s.relations.follow(home)
+		if s.relations.told != bits:
+			s.relations.told = bits
+			if s.army != null:
+				s._rel_sync()
+
+## Home learns who has a town on another planet, awake or asleep: he may deal, and his pacts live on without a town at
+## home. Of him who has none anywhere they end. Read anew each time, so a machine that has just joined knows the same.
+func _know_towns(act := true) -> void:
+	var r = home.relations
+	if r == null:
+		return
+	var there := 0
+	for id: int in ids:
+		if id != HOME:
+			for p in bodies[id].players:
+				if p.colony != null:
+					there |= 1 << p.pid
+	for id: int in naps:
+		for town: Dictionary in naps[id].books.get("towns", []):
+			there |= 1 << int(town.pid)
+	r.towns_away = there
+	r.made.clear()
+	r.away_off = 0
+	for pid in home.players.size():
+		if (there >> pid) & 1 == 1 and not r.live(pid) and not online(pid):
+			r.away_off |= 1 << pid
+	if not act or r.pacts.is_empty():
+		return
+	var bits: int = r.pact_bits()
+	for pid in home.players.size():
+		if not r.live(pid):
+			if (there >> pid) & 1 == 0:
+				r.clear_pacts(pid)
+			else:
+				r._rest_offers(pid, online(pid), home.tick)
+	if r.pact_bits() != bits and home.army != null:
+		home._rel_sync()
+
+## A pact made at home just now: squads on the other planets stop attacking too.
+func _stand_down() -> void:
+	var r = home.relations
+	if r == null or r.made.is_empty():
+		return
+	for e: Array in r.made:
+		for id: int in ids:
+			var s = bodies[id]
+			if id != HOME and s.relations != null and s.army != null:
+				s.relations._stand_down(s, e[0], e[1])
+				s.relations._stand_down(s, e[1], e[0])
+		for id: int in Rest.nap_ids(self):
+			Rest.pact_made(self, naps[id], e[0], e[1])
+	r.made.clear()
 
 # --- The step ----------------------------------------------------------------------------
 
@@ -439,6 +509,7 @@ func _step() -> void:
 		home.step()
 		return
 	_sync_afar()
+	_know_towns()
 	home.step()
 	_settle()
 	for id: int in ids:
@@ -451,6 +522,7 @@ func _step() -> void:
 		Flights.remind(self)
 	_share_research()
 	Rest.gather(self)
+	_know_towns()
 
 ## Commands that are due, with the tick standing still (paused, or a turn's start).
 func apply_due() -> void:
@@ -465,6 +537,7 @@ func _apply_due() -> void:
 		_run_orders()
 		return
 	_sync_afar()
+	_know_towns()
 	home.apply_due()
 	_settle()
 	for id: int in ids:
@@ -476,6 +549,7 @@ func _apply_due() -> void:
 			if int(naps[id].wake) >= 0:
 				Rest.wake(self, id)
 	Rest.gather(self)
+	_know_towns()
 
 ## Ship orders come after the planets' own of the same turn, in the order they were given.
 func _run_orders() -> void:
@@ -491,6 +565,7 @@ func _run_orders() -> void:
 ## Home has moved: the other planets take over its pause and speed, its new players and who is where.
 func _settle() -> void:
 	_follow()
+	_stand_down()
 	_roster()
 	_sync_afar()
 
@@ -703,6 +778,35 @@ func _load_space(sp: Dictionary) -> void:
 		left[int(e[0])] = int(e[1])
 	ids = bodies.keys()
 	ids.sort()
+	_one_table()
+	_lead()
+	_know_towns(false)
+
+## A save from when every planet had pacts of its own: home's table takes them over, awake planets first (relations.gd
+## take_over). A sleeping one still has them in its text, so it is marked and read once.
+func _one_table() -> void:
+	if home.relations == null:
+		return
+	var old := false
+	for id: int in ids:
+		var s = bodies[id]
+		if id != HOME and s.relations != null and not s.relations.pacts.is_empty():
+			home.relations.take_over(s.relations._pact_flat(), s.tick, home.tick)
+			old = true
+	for id: int in Rest.nap_ids(self):
+		var n: Dictionary = naps[id]
+		if not n.has("led"):
+			var rel: Dictionary = Rest.old_pacts(n)
+			if not rel.is_empty():
+				home.relations.take_over(rel.rows, rel.tick, home.tick)
+				n["led"] = true
+				old = true
+	if old:                          # that build wrote down nothing for the planets that sleep in such a peace
+		for a in home.players.size():
+			for b in range(a + 1, home.players.size()):
+				if home.relations.pact_of(a, b) != 0:
+					for id: int in Rest.nap_ids(self):
+						Rest.pact_made(self, naps[id], a, b, true)
 
 # --- What the screens ask (handoffs/space-wire-api.md, frozen) ----------------------------------------------------------
 # Every call here is a look: it changes nothing a step reads.

@@ -70,10 +70,12 @@ static func entries(s, me_: int, other: int, pacts: Array = []) -> Array:
 		for l in lt.sent(me_):
 			if int(l.to) == other and not by_id.has(int(l.get("deal", 0))):
 				groups.append({"tick": int(l.sent), "ord": int(l.id), "items": [{"kind": "letter", "tick": int(l.sent), "under": false, "l": l}]})
+	var rl = s.get("relations") if s != null and not pacts.is_empty() else null
+	var off: int = int(s.tick) - int(rl.lead.tick) if rl != null and rl.lead != null else 0   # (pacts run on home's clock, letters on this planet's)
 	for i in pacts.size():
 		var p: Dictionary = pacts[i]
 		if int(p.pid) == other:
-			groups.append({"tick": int(p.tick), "ord": (1 << 30) + i, "items": [{"kind": "pact", "tick": int(p.tick), "under": false, "text": String(p.text)}]})
+			groups.append({"tick": int(p.tick) + off, "ord": (1 << 30) + i, "items": [{"kind": "pact", "tick": int(p.tick) + off, "under": false, "text": String(p.text)}]})
 	groups.sort_custom(func(a, b): return int(a.tick) < int(b.tick) if int(a.tick) != int(b.tick) else int(a.ord) < int(b.ord))
 	var out: Array = []
 	for g in groups:

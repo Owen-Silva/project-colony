@@ -355,7 +355,7 @@ func _outposts(s, out: Array) -> void:
 func _pacts(s, out: Array) -> void:
 	var now := {}
 	var r = s.relations
-	if r != null and not r.pacts.is_empty():
+	if r != null and r.has_pacts():
 		for pl in s.players:
 			var pid := int(pl.pid)
 			if pid != me and r.pact_left(me, pid, s.tick) > 0 and r.pact_breaker(me, pid) == pid:
