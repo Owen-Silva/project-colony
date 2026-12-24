@@ -87,40 +87,40 @@ func scene_test_r19_sheltered_counts_who_needs_a_bed(t) -> void:
 # --- row 24: "You share" was cut to "You shar" in the agreement form ---
 
 func scene_test_r24_every_choice_of_a_term_shows_whole(t) -> void:
-	var s = TC._world()
 	var keep_k: int = GameTheme.ui_scale
-	var c = _desk_at(t, s, Vector2i(1280, 720))
-	var cid: int = TC._easy(s)
-	TCD._calm(s, c, cid)
-	TCD._show(t, c, cid)
-	TCD._press(t, c, "OfferAgreement")
-	var f = c.desk.civs.form
-	var seen := 0
-	for k in Diplo.KINDS.size():
-		var q: Dictionary = f._fresh(k, 0)
-		if q.is_empty():
-			continue
-		f.terms = [q]
-		f._build()
-		c.tick()
-		_lay(c.desk.panel)
-		var row = c.find("Row_0")
-		for nm in ["Kind", "Side", "Often"]:
-			var o = row.find_child(nm, true, false) as OptionButton
-			if o == null:
+	for size: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(640, 360), Vector2i(393, 852), Vector2i(320, 568)]:
+		var s = TC._world()
+		var c = _desk_at(t, s, size)
+		var cid: int = TC._easy(s)
+		TCD._calm(s, c, cid)
+		TCD._show(t, c, cid)
+		TCD._press(t, c, "OfferAgreement")
+		var f = c.desk.civs.form
+		var seen := 0
+		for k in Diplo.KINDS.size():
+			var q: Dictionary = f._fresh(k, 0)
+			if q.is_empty():
 				continue
-			var room: float = o.size.x
-			o.clip_text = false          # what it needs to show its words whole
-			var keep: int = o.selected
-			for i in o.item_count:
-				o.select(i)
-				seen += 1
-				t.check(o.get_minimum_size().x <= room, "%s, %s: '%s' needs %d px and has %d" % [Diplo.KINDS[k], nm, o.text, o.get_minimum_size().x, room])
-			o.select(keep)
-			o.clip_text = true
-		t.check(row.get_combined_minimum_size().x <= f.scroll.size.x, "%s: the row fits its list (%d of %d)" % [Diplo.KINDS[k], row.get_combined_minimum_size().x, f.scroll.size.x])
-	t.check(seen > 20, "%d choices looked at" % seen)
-	_shut(c, keep_k)
+			f.terms = [q]
+			f._build()
+			_see(c)
+			var row = c.find("Row_0")
+			for nm in ["Kind", "Side", "Often"]:
+				var o = row.find_child(nm, true, false) as OptionButton
+				if o == null:
+					continue
+				var room: float = o.size.x
+				o.clip_text = false          # what it needs to show its words whole
+				var keep: int = o.selected
+				for i in o.item_count:
+					o.select(i)
+					seen += 1
+					t.check(o.get_minimum_size().x <= room, "%s, %s, %s: '%s' needs %d px and has %d" % [size, Diplo.KINDS[k], nm, o.text, o.get_minimum_size().x, room])
+				o.select(keep)
+				o.clip_text = true
+			t.check(row.get_combined_minimum_size().x <= f.scroll.size.x, "%s, %s: the row fits its list (%d of %d)" % [size, Diplo.KINDS[k], row.get_combined_minimum_size().x, f.scroll.size.x])
+		t.check(seen > 20, "%s: %d choices looked at" % [size, seen])
+		_shut(c, keep_k)
 
 # --- row 20: one letter card said "10 min ago", "It runs for 5 days" and "13 game hours" ---
 
@@ -444,7 +444,7 @@ func scene_test_desk_player_pages_fit_a_phone(t) -> void:
 		TDS._press(t, c, "SendOffer")
 		_fits(t, c, "%s, a deal on the page" % size)
 		TD._walk_all(s)
-		TD._do(s, 1, TD.Commands.deal_counter(s.tick, 1, 0, "stone", 8, "logs", 12, 0, 0, TD.TL._route_for(s, 1, 0)))
+		TD._do(s, 1, TD.Commands.deal_counter(s.tick, 1, "stone", 8, "logs", 12, 0, 0, TD.TL._route_for(s, 1, 0)))
 		TD._walk_all(s)
 		_fits(t, c, "%s, their answer under it" % size)
 		var first = c.card(1)
