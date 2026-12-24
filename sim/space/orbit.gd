@@ -168,8 +168,16 @@ static func _exits(u) -> void:
 ## Soldiers whose fall is over step out. Somebody left meanwhile = they land all the same, unhurt. When there is no place
 ## for them they are aboard again in the same tick: never in both, never in neither.
 static func _falls_due(u) -> void:
+	if u.orbit.falls.is_empty():
+		return
+	var ship := {}                                  # looked up in one pass over the fleet, not one for every fall
+	for f: Dictionary in u.orbit.falls:
+		ship[int(f.ship)] = {}
+	for r: Dictionary in u.fleet.rows:
+		if ship.has(int(r.id)):
+			ship[int(r.id)] = r
 	for f: Dictionary in u.orbit.falls.duplicate():
-		var r: Dictionary = u.fleet.ship(int(f.ship))
+		var r: Dictionary = ship[int(f.ship)]
 		var gone := r.is_empty() or int(r.ph) != Ships.Ph.ORBIT or int(r.to) != int(f.body)
 		if int(f.t) > u.tick and not gone:
 			continue
