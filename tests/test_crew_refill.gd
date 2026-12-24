@@ -10,6 +10,8 @@ const PayT = preload("res://tests/test_econ_pay.gd")
 const CrewSimT = preload("res://tests/test_crew_sim.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
 const FT = preload("res://tests/test_first_turn.gd")
+const GovScreen = preload("res://ui/gov_screen.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 
 const PAY := 3
@@ -167,6 +169,20 @@ func test_crew_refill_leaves_people_at_work(t) -> void:
 	cit._crew_refill()
 	t.check(cit.crew_ids().has(ids[6]), "a gatherer who finds nothing is hired")
 	t.check(not cit.crew_ids().has(ids[0]) and not cit.crew_ids().has(ids[1]), "the builder and the student stay")
+
+## The town adds places for its public buildings above the number the player set: the screen says so, with the numbers.
+func test_crew_refill_words_say_the_places_added(t) -> void:
+	var s = PayT._town_signed()
+	CrewSimT._staffed(s)
+	_empty(s.colony.cit)
+	_places(s.colony.cit, 2, 1)
+	_food(s, 5000)
+	_sunrise(s)
+	var cr: Dictionary = UiApi.crew(s)
+	t.check(int(cr.places) > 2 and int(cr.hired) > 2 and int(cr.hired) <= int(cr.places), "2 set, %d places, %d hired" % [cr.places, cr.hired])
+	var line: String = GovScreen.crew_status_text(int(cr.slots), int(cr.places), int(cr.hired), bool(cr.money), GovScreen.crew_stays(s))
+	t.check(line.contains("%d places: the 2 you set, plus %d job" % [cr.places, int(cr.places) - 2]), "the crew line: '%s'" % line)
+	t.check(GovScreen.crew_stays(s) and GovScreen.PLACES_TIP_STAYS.contains("Public buildings add their own places"), "the Places tip: '%s'" % GovScreen.PLACES_TIP_STAYS)
 
 ## 2 places at a pay of 20, both taken at sunrise, and public food that opens more places only at a lower pay.
 func _dear(t):
