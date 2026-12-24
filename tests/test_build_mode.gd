@@ -625,26 +625,55 @@ func scene_test_dock_no_half_rows(t) -> void:
 			_sort_tree(dock)
 		var sc: ScrollContainer = dock.scroll
 		t.check(sc.get_v_scroll_bar().max_value > sc.size.y, "scale %d: the list scrolls" % k)
+		# Lane nits-2: the whole list is walked (its first cards are taller than half this short list, so near the top no
+		# small row can show), and a framed row is whole while what its frame holds is: the frame alone may be cut.
+		var bar := sc.get_v_scroll_bar()
+		var end_v := int(bar.max_value - bar.page)
 		var waits := 0
-		for at: int in [0, 7, 19, 41, 90, 133]:
+		var whole := 0
+		var framed := 0
+		var places := 0
+		var empty := 0
+		var at := 0
+		while at <= end_v:
 			sc.scroll_vertical = at
 			WR.flush()
-			var shown := 0
+			var drawn := 0
 			for row: Control in dock.list.get_children():
-				if not row.visible or row.size.y > sc.size.y * 0.5:   # taller than half the list: left alone
+				if not row.visible:
 					continue
 				var y: float = dock.list.position.y + row.position.y - sc.scroll_vertical
-				var inside: bool = y >= -1.0 and y + row.size.y <= sc.size.y + 1.0
-				var touches: bool = y < sc.size.y and y + row.size.y > 0.0
-				if inside:
-					t.check(row.modulate.a == 1.0, "scale %d, scrolled %d: a whole row shows (%s)" % [k, at, row.name])
-					shown += 1
-				elif touches:
+				var y1: float = y + row.size.y
+				if y >= sc.size.y - 0.5 or y1 <= 0.5:                # out of sight
+					continue
+				if row.modulate.a == 1.0:
+					drawn += 1
+				if row.size.y > sc.size.y * 0.5:                    # taller than half the list: left alone
+					t.check(row.modulate.a == 1.0, "scale %d, scrolled %d: the tall card %s stays" % [k, at, row.name])
+					continue
+				var top := y
+				var end := y1
+				if row is PanelContainer:
+					var sb := row.get_theme_stylebox(&"panel")
+					top += sb.get_margin(SIDE_TOP)
+					end -= sb.get_margin(SIDE_BOTTOM)
+				if top >= -0.5 and end <= sc.size.y + 0.5:
+					whole += 1
+					if y < -0.5 or y1 > sc.size.y + 0.5:
+						framed += 1
+					t.check(row.modulate.a == 1.0, "scale %d, scrolled %d: a whole row shows (%s, y %.0f h %.0f of %.0f)" % [k, at,
+						row.name, y, row.size.y, sc.size.y])
+				else:
 					waits += 1
 					t.check(row.modulate.a == 0.0, "scale %d, scrolled %d: the cut row waits (%s, y %.0f h %.0f of %.0f)" % [k, at,
 						row.name, y, row.size.y, sc.size.y])
-			t.check(shown >= 2, "scale %d, scrolled %d: rows are there (%d)" % [k, at, shown])
-		t.check(waits > 0, "scale %d: some place cut a row" % k)
+			places += 1
+			if drawn == 0:
+				empty += 1
+			at += 5 * k + 1
+		t.check(places > 20 and whole > places / 2, "scale %d: small rows show whole (%d in %d places)" % [k, whole, places])
+		t.check(empty * 10 <= places, "scale %d: the list is empty at %d of %d places" % [k, empty, places])
+		t.check(waits > 0 and framed > 0, "scale %d: some place cut a row (%d) and some only a frame (%d)" % [k, waits, framed])
 		dock.queue_free()
 	GameTheme.ui_scale = keep
 
