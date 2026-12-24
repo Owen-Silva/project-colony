@@ -64,6 +64,8 @@ const FOOD_KINDS := ["farm", "forager"]
 const FOOD_KINDS_MAX := 4
 
 class TownPlayer extends S3.S3Player:
+	var late_by := 0             # --neutral: ticks the first order after the charter waits (how far chance alone moves a town)
+	var late_at := -1
 	var raising := 3             # --raise: the level he orders, without having the goods for it, as a real player can
 	var seen_ent := 0            # founding rows: the quarter's entrants, trades and money at the last step
 	var seen_st := 0
@@ -155,6 +157,8 @@ class TownPlayer extends S3.S3Player:
 			deaths += maxi(0, pop0 - int(s.colony.population()))
 			_note()
 			_hear()
+			if late_at >= 0 and int(s.tick) >= late_at:
+				_late_order()
 		return "days"
 
 	## Each step: the colony keeps its last 20 messages only. Every death is one of them, with its cause.
@@ -486,7 +490,22 @@ class TownPlayer extends S3.S3Player:
 
 	# --- The late player ---
 
+	## --neutral: the first order after the charter is given `late_by` ticks late, once; all else is played the same.
+	func _late_order() -> void:
+		late_at = -1
+		var n: int = s.pending_count()
+		_late_player()
+		if s.pending_count() > n:
+			say("NEUTRAL seed=%d first order after the charter %d ticks late, at day %.4f" % [seed_v, late_by, float(s.tick) / DAY])
+			late_by = 0
+
 	func _think() -> void:
+		if late_by > 0 and s.colony.cit != null and s.colony.cit.chartered:
+			late_at = int(s.tick) + late_by
+			return
+		_late_player()
+
+	func _late_player() -> void:
 		var c = s.colony
 		if late < 0:
 			if c.tech.unlocked("logistics") and logi_at < 0:
@@ -1085,6 +1104,7 @@ func _initialize() -> void:
 	p.raising = clampi(int(_arg("raise", "3")), 3, 5)
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
+	p.late_by = clampi(int(_arg("neutral", "0")), 0, TB.THINK_TICKS - 1)
 	p.rock_on = _arg("rock", "0") == "1"
 	p.out_on = _arg("outpost", "0") == "1"
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
