@@ -695,6 +695,24 @@ func test_orbit_join_up_by_its_number(t) -> void:
 		t.check(u.orbit_why(0, up) == String(Orbit._ask(Orbit.Flights, "up_error", [u, 0, up])), "lane O2 decides: '%s'" % u.orbit_why(0, up))
 	t.check(u.orbit_why(1, up) == Orbit.E_NOT_YOURS, "not with somebody else's ship")
 
+## The same for a ship that landed on ANOTHER player's planet: Sam's stands in the open there, on its own fuel, and he has no town.
+func test_orbit_join_up_from_somebody_elses_planet(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	var p = u.bodies[to].player(1)
+	t.check(p == null or p.colony == null, "Sam has no town there")
+	var id: int = u.fleet.add(1, TRANSPORT, to, u.tick)
+	var r: Dictionary = u.fleet.ship(id)
+	r.merge({"pad": -id, "fuel": 1}, true)
+	var up := Commands.orbit_go(0, id, to)
+	t.check(u.orbit_why(0, up) == Orbit.E_NOT_YOURS, "the one who lives there can't order it: '%s'" % u.orbit_why(0, up))
+	if not Orbit._knows(Orbit.Flights, "up_error"):
+		t.check(u.orbit_why(1, up) == Orbit.E_LATER, "lane O2 is not in yet, and that is what it says: '%s'" % u.orbit_why(1, up))
+		return
+	var no := _direct(u, 1, up.duplicate())
+	t.check(no == "" and int(r.ph) == Ships.Ph.WAY and int(r.to) == to and r.has("stay"), "up it goes, over that planet: '%s' %s" % [no, r])
+
 ## The two halves together, once lane O3 is in: Sam's two soldiers stand on the ground, and his ship has room for one. Exactly
 ## one comes aboard, the other stays; nobody is lost and nobody is there twice.
 func test_orbit_join_pickup(t) -> void:
