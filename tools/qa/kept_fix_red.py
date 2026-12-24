@@ -11,11 +11,19 @@ G = [  # name, test file, [(file, function or None for the whole file, old, new,
  ("the version goes up", "test_kept_writers", [(C, f, B, "pass", n) for f, n in
 	(("_add_building", 1), ("set_lv", 1), ("complete", 1), ("_remove_building", 1), ("from_dict", 2), ("econ_place", 2))]
 	+ [("sim/bridges.gd", None, "c." + B, "pass", 2), ("sim/levels.gd", None, "c." + B, "pass", 2), ("sim/automation.gd", None, "c." + B, "pass", 1)]),
+ ("price of a land use box", "test_v031_orders", [("net/lockstep.gd", "cost_of", "return _zone_cost(cmd)", "return COST_OTHER", 1)]),
+ ("road drag stops at its limit", "test_net_bounds", [("sim/industry.gd", "road_run", "mini(absi(dx) + 1, ROAD_RUN_MAX)", "absi(dx) + 1", 1),
+	("sim/industry.gd", "road_run", "mini(absi(y2 - y), ROAD_RUN_MAX - out.size()) + 1", "absi(y2 - y) + 1", 1)]),
+ ("an empty message costs", "test_net_bounds", [("net/lockstep.gd", None, "bytes + BYTES_MSG > room", "bytes > room", 1),
+	("net/lockstep.gd", None, "room - bytes - BYTES_MSG", "room - bytes", 1)]),
+ ("levels this world opens", "test_qa_rows", [("ui/build_dock.gd", None, ".visible = held or int(ch[2]) <= int(_fam_top.get(kid, Levels.MAX_LV))", ".visible = true", 1),
+	("ui/inventory.gd", None, "b.visible = int(ch[2]) <= Contract.top_here(", "b.visible = true or int(ch[2]) <= Contract.top_here(", 1)]),
+ ("phone thread at its newest", "test_qa_rows", [("ui/diplo_screen.gd", None, "phone.follow(view.list, fresh)", "pass", 1)]),
 ]
 def body(s, fn):
 	if fn is None:
 		return 0, len(s)
-	i = s.index("\nfunc %s(" % fn) + 1
+	i = s.index("func %s(" % fn)
 	ends = [e for e in (s.find("\nfunc ", i), s.find("\nstatic func ", i), s.find("\n## ", i)) if e >= 0]
 	return i, min(ends + [len(s)])
 bad = 0
