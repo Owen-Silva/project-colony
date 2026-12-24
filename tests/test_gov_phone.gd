@@ -1,0 +1,358 @@
+extends RefCounted
+## Lane gov-phone: Government, Economy and the Players panel in a window as wide as a phone held upright (393 and 320 px),
+## measured on the real built screens and pressed with real clicks; and the stone hover naming the sites that wait.
+
+const Defs = preload("res://sim/defs.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")
+const GovScreen = preload("res://ui/gov_screen.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")
+const PlayersPanel = preload("res://ui/players_panel.gd")
+const Ed = preload("res://tests/test_edminister.gd")
+const TownRig = preload("res://tests/test_gov_screen.gd")
+const Rig = preload("res://tests/clicks_rig.gd")
+const EU = preload("res://tests/test_econ_ui.gd")
+const PE = preload("res://tests/test_polish_1210e.gd")
+const PU = preload("res://tests/test_pacts_ui.gd")
+const SP = preload("res://tests/test_server_panel.gd")
+const WD = preload("res://tests/test_words_1222.gd")
+const Look = preload("res://tests/phone_look.gd")
+const EDU := 16
+const PHONES := [Vector2i(393, 852), Vector2i(320, 568)]
+const LONG_CIV := "Wolverhampton-on-Sea Settlement"
+
+var h = TownRig.new()
+
+## A chartered town with a long name; ministers = every post the town may fill gets its first candidate.
+static func _world(ministers: bool):
+	var s = Ed._town(43)
+	s.players[0].civ = LONG_CIV
+	if ministers:
+		Ed._fund(s.colony.econ)
+		var off = s.colony.econ.officials
+		for r in DE.ROLE_IDS.size():
+			var cands: Array = off.candidates(r)
+			if not cands.is_empty():
+				Ed._send(s, CE.hire_official(s.tick, String(DE.ROLE_IDS[r]), int(cands[0].cand)))
+	return s
+
+func _gov(m, tab := "laws"):
+	m.cit_ui.sync()
+	var g = m.cit_ui.gov
+	if not g.is_open():
+		h._tap(m, KEY_6)
+	if not g.is_open():
+		g.open()
+	g.show_tab(tab)
+	g.refresh()
+	Rig.settle(m)
+	return g
+
+func _size(m, vp: Vector2i) -> void:
+	m.get_parent().size = vp
+	Rig.settle(m)
+
+func _none(t, bad: Array, what: String) -> void:
+	t.check(bad.is_empty(), "%s: %s" % [what, bad.slice(0, 5)])
+
+func _looks_right(t, root: Control, vp: Vector2i, what: String) -> void:
+	var r := root.get_global_rect()
+	t.check(Rect2(Vector2.ZERO, Vector2(vp)).grow(0.5).encloses(r), "%s: the window's panel is inside the screen (%s)" % [what, r])
+	_none(t, Look.past(root, vp.x), what + ": nothing past the sides")
+	_none(t, Look.small(root, 24.0), what + ": every button 24 px or more each way")
+	_none(t, Look.cut(root), what + ": no words cut short")
+	_none(t, Look.broken(root), what + ": no word broken in two")
+	_none(t, Look.over(root), what + ": nothing over anything else")
+
+# --- Government ---------------------------------------------------------------------------------------------------
+
+func scene_test_gp_every_government_tab_fits_a_phone(t) -> void:
+	var was := GameTheme.ui_scale
+	for ministers: bool in [false, true]:
+		var s = _world(ministers)
+		var n := 0
+		for r in DE.ROLE_IDS.size():
+			n += 1 if s.colony.econ.officials.filled(r) else 0
+		t.check((n >= 5) == ministers, "%d ministers in office" % n)
+		var m = Rig.main_at(t, "gphone%d" % int(ministers), PHONES[0], s)
+		for vp: Vector2i in PHONES:
+			_size(m, vp)
+			for row in GovScreen.TABS:
+				var g = _gov(m, String(row[0]))
+				var what := "%s %s %s" % [vp, row[0], "ministers" if ministers else "nobody"]
+				t.check(g.phone and g.current == String(row[0]), what + ": the phone page")
+				_looks_right(t, g.panel, vp, what)
+		Rig.done(m)
+	GameTheme.ui_scale = was
+
+func scene_test_gp_school_buttons_are_square_and_their_notes_whole(t) -> void:
+	var was := GameTheme.ui_scale
+	var s = _world(false)
+	var m = Rig.main_at(t, "gsquare", Vector2i(1280, 720), s)
+	for vp: Vector2i in PHONES:
+		_size(m, vp)
+		var g = _gov(m)
+		for lever in g.school_ctl:
+			var ctl: Dictionary = g.school_ctl[lever]
+			for b: Button in [ctl.down, ctl.up]:
+				t.check(b.size.x >= 24.0 and b.size.y >= 24.0 and absf(b.size.x - b.size.y) <= 6.0, "%s: %s is square, 24 px or more: %s" % [vp, b.name, b.size])
+			var note: Label = ctl.note
+			t.check(note.text != "" and not Look.is_cut(note) and note.size.x >= g.phone_page_w() * 0.6, "%s: '%s' is whole on a line of its own: %s of %.0f" % [vp,
+				note.text, note.size, g.phone_page_w()])
+			var up: Button = ctl.up
+			g.page_scroll.ensure_control_visible(up)
+			var v := GovScreen.school_value(s, lever)
+			if not up.disabled and Rig.press(t, m, up, "%s: + of %s" % [vp, lever]):
+				Rig.steps(m, 2)
+				g.refresh()
+				t.check(GovScreen.school_value(s, lever) == v + 1 and (ctl.value as Label).text.contains(str(v + 1)), "%s: one click on +, one more: %d, '%s'" % [vp,
+					GovScreen.school_value(s, lever), (ctl.value as Label).text])
+	_size(m, Vector2i(1024, 768))
+	var g2 = _gov(m)
+	t.check(g2.phone and not g2._tight, "1024x768 has the folded page, not the thumb sizes")
+	t.check((g2.school_ctl.study_grant.up as Button).custom_minimum_size.y < 24.0 * GameTheme.ui_scale, "1024x768: + keeps its size")
+	_size(m, Vector2i(1280, 720))
+	t.check(not g2.phone and not EconPhone.touched(g2.panel), "1280x720: nothing carries a phone change")
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
+func scene_test_gp_an_overruled_law_is_told_once(t) -> void:
+	var was := GameTheme.ui_scale
+	var s = _world(true)
+	var off = s.colony.econ.officials
+	t.check(off.filled(EDU), "an Education minister sits")
+	var m = Rig.main_at(t, "gonce", Vector2i(320, 568), s)
+	for vp: Vector2i in [Vector2i(320, 568), Vector2i(393, 852), Vector2i(1280, 720)]:
+		_size(m, vp)
+		var g = _gov(m)
+		var up := GovScreen.school_value(s, "study_grant") < CE.SCHOOL_LEVER_MAX
+		var b: Button = g.school_ctl.study_grant["up" if up else "down"]
+		if g.phone:
+			g.page_scroll.ensure_control_visible(b)
+		Rig.press(t, m, b, "%s: the grant's button" % vp)
+		Rig.steps(m, 2)
+		g.refresh()
+		t.check(off.is_held(EDU, "school:study_grant"), "%s: overruled" % vp)
+		var row: String = (g.school_lock.label as Label).text
+		var line: String = g.status_label.text
+		t.check(row.contains("Set by you: study grant") and row.contains(off.official_name(EDU)), "%s: the row says it: '%s'" % [vp, row])
+		if vp.x < 480:
+			t.check(line.begins_with("Study grant: ") and not line.to_lower().contains("overruled"), "%s: the line below says the new number only: '%s'" % [vp, line])
+		else:
+			t.check(line.begins_with("You overruled "), "%s: as it was: '%s'" % [vp, line])
+		var back := g.root.find_child("HandBack_school", true, false) as Button
+		if g.phone:
+			g.page_scroll.ensure_control_visible(back)
+		Rig.press(t, m, back, "%s: Hand back" % vp)
+		Rig.steps(m, 2)
+		g.refresh()
+		t.check(not off.is_held(EDU, "school:study_grant"), "%s: handed back" % vp)
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
+## The page starts right under the tabs the moment it opens: no empty strip until it is scrolled.
+func scene_test_gp_the_page_starts_under_the_tabs(t) -> void:
+	var was := GameTheme.ui_scale
+	var s = _world(false)
+	var m = Rig.main_at(t, "gstrip", Vector2i(1280, 720), s)
+	for vp: Vector2i in PHONES:
+		_size(m, vp)
+		for row in GovScreen.TABS:
+			var g = _gov(m, String(row[0]))
+			WholeRows.flush()
+			Rig.settle(m)
+			var list: Rect2 = g.page_scroll.get_global_rect()
+			var under: float = list.position.y - g.tabs.get_global_rect().end.y
+			var top := INF
+			for c: Control in Look.leaves(g.pages[g.current]):
+				var on := true
+				var p: Node = c
+				while p is Control and p != g.page_scroll:
+					on = on and (p as Control).modulate.a > 0.0
+					p = p.get_parent()
+				if on and c.size.y > 0.0:
+					top = minf(top, c.get_global_rect().position.y)
+			t.check(under <= 10.0 and top - list.position.y <= 12.0 and top >= list.position.y - 0.5, "%s %s: list %.0f px under the tabs, first words %.0f px into it" % [vp,
+				row[0], under, top - list.position.y])
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
+# --- Economy ------------------------------------------------------------------------------------------------------
+
+func scene_test_gp_every_economy_tab_fits_a_phone(t) -> void:
+	var was := GameTheme.ui_scale
+	var eu = EU.new()
+	for vp: Vector2i in PHONES:
+		for sc in ["early", "big"]:
+			var pair: Array = eu._phone_screen(t, Vector2(vp), sc)
+			var e = pair[1]
+			e.open(null)
+			for id in e.pages:
+				if not e.tab_shown(id):
+					continue
+				e.show_page(id)
+				EU._settle(e)
+				_looks_right(t, e.panel, vp, "%s economy %s/%s" % [vp, sc, id])
+			pair[0].free()
+	var wide: Array = eu._phone_screen(t, Vector2(1024, 768), "big")
+	wide[1].open(null)
+	t.check(wide[1].phone and not wide[1]._tight, "1024x768: the folded page, not the thumb sizes")
+	wide[0].free()
+	GameTheme.ui_scale = was
+
+## The same in a real town, every post filled and none.
+func scene_test_gp_economy_in_a_real_town_fits_a_phone(t) -> void:
+	var was := GameTheme.ui_scale
+	for ministers: bool in [false, true]:
+		var m = Rig.main_at(t, "gecon%d" % int(ministers), PHONES[1], _world(ministers))
+		for vp: Vector2i in [PHONES[1], PHONES[0]]:
+			_size(m, vp)
+			var e = m.econ_screen
+			if not e.is_open():
+				m.open_econ()
+			t.check(e.is_open(), "%s: Economy is open" % vp)
+			for id in e.pages:
+				if e.tab_shown(id):
+					e.show_page(id)
+					Rig.settle(m)
+					EU._settle(e)
+					_looks_right(t, e.panel, vp, "%s town economy %s %s" % [vp, id, "ministers" if ministers else "nobody"])
+		Rig.done(m)
+	GameTheme.ui_scale = was
+
+# --- Players panel ------------------------------------------------------------------------------------------------
+
+static func crowd(admin: bool):
+	var f = SP.AdminSession.new()
+	f.role = "host"
+	f.my_pid = 0
+	f.admin = admin
+	f.server = admin
+	f.list = [PE._p(0, "Maximiliana Oak", 0, true, true), PE._p(1, "Bartholomew Finch", 123), PE._p(2, "Wilhelmina Stone", 999),
+		PE._p(3, "Christopherson", 40, false, false, false), PE._p(4, "Banished Baldwin", 0, false, false, false, true), PE._p(5, "Al", 7)]
+	if admin:
+		f.list[1]["claim"] = "ABCD-1234"
+		f.links[2] = {"code": "LINK-0002", "expires": int(Time.get_unix_time_from_system()) + 80000}
+		f.pcs[2] = [{"id": "1a2b3c4d", "added": 0, "linked": 1765000000, "online": true}, {"id": "5e6f7a8b", "added": 0, "linked": 1765000000, "online": false}]
+	return f
+
+static func _lay(p) -> void:
+	for i in 3:
+		PE._scale(p)
+		PE._layout(p.root)
+
+func scene_test_gp_players_panel_fits_a_phone(t) -> void:
+	var was := GameTheme.ui_scale
+	var world: Array = PU._world(t)
+	for vp: Vector2i in PHONES:
+		for kind in ["host", "guest", "game", "one"]:
+			var sv: SubViewport = PE._viewport(t, vp)
+			var p = PlayersPanel.new()
+			sv.add_child(p)
+			PE._scale(p)
+			var f = crowd(kind == "host") if kind != "game" else (PU._session(world[0], 1) if not world.is_empty() else crowd(false))
+			if kind == "one":
+				f.list = [f.list[0]]
+			p.open(f)
+			_lay(p)
+			var what := "%s players %s" % [vp, kind]
+			_looks_right(t, p.panel, vp, what)
+			t.check(kind == "one" or p.list_box.get_child_count() >= f.list.size(), what + ": every player has a row")
+			var x := p.root.find_child("Close", true, false) as Button
+			t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(x.get_global_rect()), "%s: Close is whole on the screen %s" % [what, x.get_global_rect()])
+			Rig.click_at(sv, x.get_global_rect().get_center())
+			t.check(not p.is_open(), what + ": a click on Close closes it")
+			PE._done(sv, was)
+
+func scene_test_gp_players_panel_buttons_work_on_a_phone(t) -> void:
+	var was := GameTheme.ui_scale
+	var vp := Vector2i(320, 568)
+	var sv: SubViewport = PE._viewport(t, vp)
+	var p = PlayersPanel.new()
+	sv.add_child(p)
+	PE._scale(p)
+	var f = crowd(true)
+	p.open(f)
+	_lay(p)
+	var press := func(key: String) -> void:
+		var b: Button = p.buttons[key]
+		p.page_scroll.ensure_control_visible(b)
+		_lay(p)
+		var r := b.get_global_rect()
+		t.check(p.page_scroll.get_global_rect().grow(0.5).encloses(r), "%s is whole in the list: %s in %s" % [key, r, p.page_scroll.get_global_rect()])
+		Rig.click_at(sv, r.get_center())
+		_lay(p)
+	press.call("ban_2")
+	t.check((p.buttons["ban_2"] as Button).text == "Ban for good?" and f.calls.is_empty(), "Ban asks first: '%s' %s" % [(p.buttons["ban_2"] as Button).text, f.calls])
+	_looks_right(t, p.panel, vp, "asking")
+	press.call("ban_2")
+	t.check(f.calls == [["ban", 2]], "the second click bans: %s" % [f.calls])
+	_looks_right(t, p.panel, vp, "after a ban")
+	press.call("kick_1")
+	t.check(f.calls.back() == ["kick", 1], "Kick: %s" % [f.calls])
+	press.call("stop")
+	t.check(f.calls.back() == ["kick", 1], "Stop asks first")
+	_looks_right(t, p.panel, vp, "asking to stop")
+	PE._done(sv, was)
+
+## A window made wide again shows what a fresh one shows.
+func scene_test_gp_players_panel_wide_again_is_the_old_one(t) -> void:
+	var was := GameTheme.ui_scale
+	var got: Array = []
+	for first: Vector2i in [Vector2i(1280, 720), Vector2i(320, 568)]:
+		var sv: SubViewport = PE._viewport(t, first)
+		var p = PlayersPanel.new()
+		sv.add_child(p)
+		PE._scale(p)
+		p.open(crowd(true))
+		_lay(p)
+		t.check(p.phone == (first.x == 320), "%s: phone %s" % [first, p.phone])
+		sv.size = Vector2i(1280, 720)
+		_lay(p)
+		p.rebuild()
+		_lay(p)
+		t.check(not p.phone and p.page_scroll == null and not EconPhone.touched(p.panel), "%s then 1280x720: no phone part is left" % first)
+		var rects: Array = []
+		for c: Control in Look.leaves(p.panel):
+			rects.append([String(c.get("text")), c.get_global_rect()])
+		got.append(rects)
+		PE._done(sv, was)
+	t.check(got[0] == got[1], "every word and button at the same place (%d and %d)" % [got[0].size(), got[1].size()])
+	var mid: SubViewport = PE._viewport(t, Vector2i(1024, 768))
+	var q = PlayersPanel.new()
+	mid.add_child(q)
+	PE._scale(q)
+	q.open(crowd(true))
+	t.check(not q.phone and not EconPhone.touched(q.panel), "1024x768 is not a phone")
+	PE._done(mid, was)
+
+# --- The stone hover ----------------------------------------------------------------------------------------------
+
+func scene_test_gp_stone_hover_names_the_waiting_sites(t) -> void:
+	var s = WD._town(false)
+	var c = s.colony
+	var stone: int = Defs.Res.STONE
+	var kinds: Array = Defs.BUILDINGS.keys().filter(func(k): return Defs.cost_of({"kind": k})[stone] > 0).slice(0, 2)
+	t.check(kinds.size() == 2, "two kinds take stone: %s" % [kinds])
+	var hud = ColonyHud.new()
+	t.root.add_child(hud)
+	var tip := func() -> String:
+		hud.poll_now()
+		hud.refresh(s, 0)
+		return (hud._res_chips[stone] as Control).tooltip_text
+	WD._set_town(c, stone, 0)
+	t.check(not String(tip.call()).contains("wait"), "no site, no line: '%s'" % tip.call())
+	var a: Dictionary = WD._site(c, kinds[0], 6)
+	var na := String(Defs.bdef(kinds[0]).name).to_lower()
+	t.check(String(tip.call()).contains("1 site waits for it: %s." % na), "one site: '%s'" % tip.call())
+	WD._site(c, kinds[1], 14)
+	var both: String = tip.call()
+	t.check(both.contains("2 sites wait for it: ") and both.contains(na) and both.contains(String(Defs.bdef(kinds[1]).name).to_lower()), "two sites: '%s'" % both)
+	t.check(SurvivalHud.sites_waiting(c, stone) == 2, "as the sim counts them: %d" % SurvivalHud.sites_waiting(c, stone))
+	a.delivered[stone] = Defs.cost_of(a)[stone]
+	t.check(String(tip.call()).contains("1 site waits for it: ") and not String(tip.call()).contains(na + "."), "the first has its stone: '%s'" % tip.call())
+	hud.free()
