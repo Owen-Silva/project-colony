@@ -11,6 +11,10 @@ const WorldStore = preload("res://game/world_store.gd")
 const WorldLock = preload("res://game/world_lock.gd")
 const WorldMp = preload("res://net/world_mp.gd")
 const Backup = preload("res://game/server_backup.gd")
+const Commands = preload("res://sim/commands.gd")
+const Industry = preload("res://sim/industry.gd")
+const Levels = preload("res://sim/levels.gd")
+const R = Defs.Res
 
 var ROOT := "user://test_tmp/%d/worlds_small_rules/" % OS.get_process_id()
 
@@ -173,3 +177,47 @@ func test_small_rules_restore_cut_off(t) -> void:
 	var got = Sim.new()
 	t.check(st.has_save(id) and st.load_sim(id, got) == "" and got.state_hash() == s.state_hash(), "cut between the two renames: the world of before the restore")
 	WorldStore._remove_tree(ROOT)
+
+# ------------------------------------------------------------------------------------------------ power, level 6 and 7
+
+## A power station of level 6 or 7 (solar tower, fusion plant) burns nothing, so it has no recipe: its workers' next step
+## was a script error, every time one looked for work.
+func test_small_rules_power_station_without_fuel(t) -> void:
+	for lv in [6, 7]:
+		var s = Sim.new()
+		s.new_game(4242)
+		var c = s.colony
+		c.tech.done["power"] = true
+		var id := 0
+		for d in range(3, 40):
+			for e in [Vector2i(d, 0), Vector2i(-d, 0), Vector2i(0, d), Vector2i(0, -d)]:
+				if id == 0:
+					id = c.place("coal_generator", c.home.x + e.x, c.home.y + e.y)
+		var b = c.building(id)
+		if b == null:
+			t.check(false, "a power station stands")
+			return
+		c.debug_complete(id)
+		var a: Dictionary = c.agents[0]
+		# A cycle begun while it still burned coal: dropped, the coal comes back; finished, it is fuel.
+		c.set_lv(b, 5)
+		b.inp[R.COAL] = 50
+		a.task = {"k": "craft", "s": "go", "b": id}
+		Industry.arrive_craft(c, a)
+		var took: int = 50 - b.inp[R.COAL]
+		t.check(took > 0 and a.task.get("w", false), "level 5 burns coal (%d)" % took)
+		c.set_lv(b, lv)
+		Industry.release_craft(c, a)
+		t.check(b.inp[R.COAL] == 50, "level %d: a dropped cycle gives its coal back (%d of 50)" % [lv, b.inp[R.COAL]])
+		b.fuel = 0
+		Industry.finish_craft(c, a)
+		t.check(int(b.fuel) > 0 and a.task.get("k", "") != "craft", "level %d: a cycle begun before ends (fuel %d)" % [lv, int(b.fuel)])
+		# And the station itself.
+		t.check(not Levels.row(b).has("craft"), "level %d has no recipe" % lv)
+		a.task = {}
+		a.wait = 0
+		Industry.think_craft(c, a, b)
+		t.check(int(a.wait) == 60 and a.task.get("k", "") != "craft", "level %d: nothing to make, he looks again later (wait %d)" % [lv, int(a.wait)])
+		a.task = {"k": "craft", "s": "go", "b": id}
+		Industry.arrive_craft(c, a)
+		t.check(a.task.get("k", "") != "craft", "level %d: on his way there as it got the level: he turns to something else" % lv)
