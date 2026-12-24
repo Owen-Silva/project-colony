@@ -338,7 +338,7 @@ func scene_test_orbit_view_blocked(t) -> void:
 		t_.check(g.o.blockade(g.ship).is_empty(), "no blockade yet")
 		Away._open(g.u.home)                                      # the real rules: Kai may shoot at me, and his blockade stands
 		g.u.home.relations.pvp_setting = true
-		g.u.home.relations.difficulty = Defs.Difficulty.NORMAL
+		g.u.home.relations.difficulty = Defs.Difficulty.CHILL
 		g.u.orbit.rows.append(Frame._row(g.to, 1, 0))
 		t_.check(not g.o.blockade(g.ship).is_empty(), "his blockade, by the real rules: %s" % [g.u.orbit.rows])
 		ui.flight.show_flight(g.u, g.u.ship(g.ship), true, 0.0)

@@ -152,7 +152,7 @@ def prove(godot, rule):
         for p, new, old, _ in edits:
             write(p, read(p).replace("\r\n", "\n").replace(new, old))
         write(tf, re.sub(r"(?m)^func (?:scene_)?test_(\w+)\(", lambda m: m.group(0) if m.group(1) in tests else "func left_out_%s(" % m.group(1), kept[tf]))
-        r = subprocess.run([godot, "--headless", "--path", ".", "-s", "tests/run_tests.gd"], env=dict(os.environ, COLONY_TEST_ONLY=f),
+        r = subprocess.run([godot, "--headless", "--path", ".", "-s", "tests/run_tests.gd"], env=dict(os.environ, COLONY_TEST_ONLY=f + ".gd"),
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
         log = r.stdout.decode("utf-8", "replace")
     except subprocess.TimeoutExpired:

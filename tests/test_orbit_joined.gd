@@ -28,6 +28,16 @@ const TRANSPORT := Ships.Kind.TRANSPORT
 const PLATFORM := Ships.Kind.PLATFORM
 const ATTACK := Orbit.Task.ATTACK
 
+## Away._war in a world where players may fight: the game these tests start from is Peaceful, and the other planet knows it.
+## One difficulty for every planet, as in the game.
+static func _war(stay := true) -> Array:
+	var g := Away._war(stay)
+	for s in g[0].bodies.values():
+		s.difficulty = Defs.Difficulty.CHILL
+		s._set_difficulty(Defs.Difficulty.CHILL)
+		Away._open(s)                               # leaving Peaceful gives the notice once more
+	return g
+
 ## Ground where soldiers may come down, well away from every building.
 static func _open_ground(s, pid: int) -> Vector2i:
 	var h: Vector2i = s.player(pid).colony.home
@@ -140,6 +150,8 @@ func test_joined_up_from_the_ground(t) -> void:
 			t.check(u.orbit_why(0, cmd) == "" and u.orbit_why(1, cmd) != "", "%s: his to send up, nobody else's: '%s'" % [n, u.orbit_why(0, cmd)])
 			F._do(u, cmd.duplicate())
 			t.check(u.fleet.rows.size() == 1 and int(u.fleet.rows[0].ph) == Ships.Ph.WAY and int(u.fleet.rows[0].kind) == kind, "%s: on its way: %s" % [n, u.fleet.rows])
+			if u.fleet.rows.is_empty():
+				continue
 			R._steps(u, Orbit.UP + 1)
 			t.check(int(u.fleet.rows[0].ph) == Ships.Ph.ORBIT and int(u.fleet.rows[0].to) == u.HOME, "%s: up there: %s" % [n, u.fleet.rows[0]])
 
@@ -198,7 +210,7 @@ func test_joined_launcher_shoots_at_the_attacker(t) -> void:
 ## on the way down and spends one round. Without guns they land unhurt, on the very tile.
 func test_joined_guns_shoot_at_who_comes_down(t) -> void:
 	for guns in [0, 2]:
-		var g := Away._war(true)
+		var g := _war()
 		var u = g[0]
 		var to: int = g[1]
 		var s = u.bodies[to]
@@ -228,7 +240,7 @@ func test_joined_guns_shoot_at_who_comes_down(t) -> void:
 
 ## A town that can't take them in: they are still where they were, every man and all they robbed, and none is in that town.
 func test_joined_a_town_that_refuses_them(t) -> void:
-	var g := Away._war(true)
+	var g := _war()
 	var u = g[0]
 	var to: int = g[1]
 	var s = u.bodies[to]
@@ -243,7 +255,7 @@ func test_joined_a_town_that_refuses_them(t) -> void:
 	c.home = Vector2i(-1, home.y)                   # a town with no place to step out
 	no = Drops.send_home(u.gal(), u.bodies, to, 0)
 	t.check(no == Manifest.E_PICK, "it says why: '%s'" % no)
-	t.check(s.drops.canonical() == was and Away._down(u, to, 1) == 3 and Fights._alive(s, 1) == 3 and c.population() == had, "all three stay, with what they robbed: %s" % [s.drops.rows.size()])
+	t.check(s.drops.canonical() == was and Away._down(u, to, 1) == 3 and _men(s, 1).size() == 3 and c.population() == had, "all three stay, with what they robbed: %s" % [s.drops.rows.size()])
 	t.check(s.relations.came_pair(0, 1), "and they are still there to fight")
 	c.home = home
 	no = Drops.send_home(u.gal(), u.bodies, to, 0)
@@ -254,12 +266,9 @@ func test_joined_a_town_that_refuses_them(t) -> void:
 ## Sam attacks player 0's town from orbit, past the warning, and has nobody on the ground yet: [u, planet, its Sim, his fighter].
 ## Without `stay` player 0's hero is at home, so the planet may fall asleep.
 static func _over(stay := true) -> Array:
-	var g := Away._war(stay)
+	var g := _war(stay)
 	var u = g[0]
 	var to: int = g[1]
-	for s in u.bodies.values():                     # (as in test_orbit_frame.gd: or a load would find a Peaceful world)
-		s.difficulty = s.relations.difficulty
-		s.colony.difficulty = s.difficulty
 	var r := Away._ship(u, 1, to, FIGHTER, ATTACK, 0)
 	Away._attack(u, to, 1, 0)
 	R._steps(u, Orbit.ROUND)
@@ -325,7 +334,7 @@ func test_joined_the_war_ends_with_the_later(t) -> void:
 
 ## A warning is no war yet, and neither is an attack on somebody who has no town there.
 func test_joined_a_warning_is_no_war(t) -> void:
-	var g := Away._war(true)
+	var g := _war()
 	var u = g[0]
 	var rel = u.bodies[g[1]].relations
 	while u.tick % Orbit.ROUND != 0:
