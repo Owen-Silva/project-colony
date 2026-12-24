@@ -24,8 +24,8 @@ const TF = preload("res://tests/test_town_fight.gd")
 const NetTest = preload("res://tests/test_space_net.gd")
 
 const FRIENDS := 5
-const LEAST := {"go": 40, "attack": 20, "block": 5, "stand": 5, "run": 5, "drop": 8, "fire": 10, "lift": 2}     # that much must have happened
-const MUST := {"fights": 6, "hits": 50, "falls": 1, "marks": 1, "landed": 1, "joins": 3, "loads": 10}       # and that must have been seen
+const LEAST := {"go": 40, "attack": 20, "block": 5, "stand": 5, "run": 5, "drop": 8, "fire": 5, "lift": 2}      # that much must have happened
+const MUST := {"fights": 30, "hits": 10000, "falls": 1, "marks": 1, "landed": 1, "joins": 3, "loads": 10}       # and that must have been seen
 
 var rng := RandomNumberGenerator.new()
 var n                              # NetTest.Net
@@ -34,6 +34,8 @@ var places: Array = []             # the four planets
 var wrong: Array = []
 var did := {}                      # order -> how often it was allowed
 var nos := {}                      # "order: why not" -> how often
+const EACH := 3                    # so many new fights in every quarter of the war: it must not die down
+var quarters := [0, 0, 0, 0]       # new fights in each
 var given := 0                     # ships given
 var lost := 0
 var seen := {"warnings": 0, "fights": 0, "falls": 0, "marks": 0, "landed": 0, "asleep": 0, "joins": 0, "loads": 0, "hits": 0}
@@ -103,13 +105,16 @@ func _main() -> bool:
 	print("SOAK planets %s, %d players, %d worlds" % [places, n.host.uni.home.players.size(), n.all().size()])
 	var gone := -1                                               # the friend who is away
 	var round_ := 0
+	var from: int = n.host.uni.tick
 	while n.host.uni.tick < ticks and wrong.is_empty():
 		round_ += 1
 		if round_ % 6 == 1:
 			n.poke(_give)
 		_orders(gone)
 		n.run(6)
+		var had: int = seen.fights
 		_look()
+		quarters[clampi((n.host.uni.tick - from) * 4 / maxi(1, ticks - from), 0, 3)] += int(seen.fights) - had
 		if round_ % 40 == 0:
 			var no: String = n.same()
 			if no != "":
@@ -141,6 +146,8 @@ func _main() -> bool:
 	for k in MUST:
 		if ticks >= 60000 and int(seen[k]) < MUST[k]:
 			_bad("too few %s: %d" % [k, int(seen[k])])
+	if ticks >= 60000 and quarters.min() < EACH:
+		_bad("the war dies down, new fights in each quarter: %s" % [quarters])
 	if ticks >= 60000 and lost < 3:
 		_bad("only %d ships were lost" % lost)
 	return _end(t0)
@@ -150,8 +157,8 @@ func _end(t0: int) -> bool:
 	if w != null:
 		if n.host.resyncs != 0:
 			_bad("%d resyncs" % n.host.resyncs)
-		print("SOAK END ticks=%d players=%d planets=%d did=%s seen=%s given=%d lost=%d hash=%s sec=%d" % [w.tick, w.home.players.size(), places.size(),
-			did, seen, given, lost, F._hash(w).md5_text().left(16), (Time.get_ticks_msec() - t0) / 1000])
+		print("SOAK END ticks=%d players=%d planets=%d did=%s seen=%s quarters=%s given=%d lost=%d hash=%s sec=%d" % [w.tick, w.home.players.size(), places.size(),
+			did, seen, quarters, given, lost, F._hash(w).md5_text().left(16), (Time.get_ticks_msec() - t0) / 1000])
 		n.dispose()
 	for k in nos:
 		print("SOAK NO %d x %s" % [nos[k], k])
@@ -202,8 +209,9 @@ func _orders(gone: int) -> void:
 		var dice := rng.randi() % 100
 		if _held(u, pid, int(r.to)) and dice < 66 and rng.randi() % 400 > 0:
 			dice = 66 + rng.randi() % 34                         # his attack is announced, or his blockade stands: he sees it through
-			if rng.randi() % 3 == 0 and mine.any(func(q): return int(q.kind) == Ships.Kind.FIGHTER and _fights_now(u, q) and _down(u, int(q.to), pid)):
-				dice = 78                                        # his soldiers are down there: help them from above
+		# His soldiers are down there: help them from above. (Not only while _held: soldiers are down only once the warning is over.)
+		if rng.randi() % 3 == 0 and mine.any(func(q): return int(q.kind) == Ships.Kind.FIGHTER and _fights_now(u, q) and _down(u, int(q.to), pid)):
+			dice = 78
 		if dice < 22:
 			what = "go"
 			# mostly to where all his ships are going just now: a fleet of fighters and transports, not one ship on each planet
