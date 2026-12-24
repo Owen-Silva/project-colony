@@ -317,9 +317,6 @@ func test_orbit_join_up_stopped_and_through(t) -> void:
 	var to: int = g[1]
 	var pad := F._rocket(u)
 	var up := Commands.orbit_up(0, pad, to)
-	if not Orbit._knows(Orbit.Flights, "up_error"):
-		t.check(u.orbit_why(0, up) == Orbit.E_LATER, "lane O2 is not in yet: this test waits for it")
-		return
 	Away._ship(u, 1, to, FIGHTER, BLOCK, 0)
 	u.orbit.rows.append(Frame._row(to, 1, 0))
 	var n: int = u.fleet.rows.size()
@@ -976,10 +973,7 @@ func test_orbit_join_up_by_its_number(t) -> void:
 	F._rocket(u)
 	var id: int = u.fleet.add(0, TRANSPORT, u.HOME, u.tick)
 	var up := Commands.orbit_go(0, id, to)
-	if not Orbit._knows(Orbit.Flights, "up_error"):
-		t.check(u.orbit_why(0, up) == Orbit.E_LATER, "lane O2 is not in yet, and that is what it says: '%s'" % u.orbit_why(0, up))
-	else:
-		t.check(u.orbit_why(0, up) == String(Orbit._ask(Orbit.Flights, "up_error", [u, 0, up])), "lane O2 decides: '%s'" % u.orbit_why(0, up))
+	t.check(u.orbit_why(0, up) == Orbit.Flights.up_error(u, 0, up), "flights.gd decides: '%s'" % u.orbit_why(0, up))
 	t.check(u.orbit_why(1, up) == Orbit.E_NOT_YOURS, "not with somebody else's ship")
 
 ## The same for a ship that landed on ANOTHER player's planet: Sam's stands in the open there, on its own fuel, and he has no town.
@@ -994,9 +988,6 @@ func test_orbit_join_up_from_somebody_elses_planet(t) -> void:
 	r.merge({"pad": -id, "fuel": 1}, true)
 	var up := Commands.orbit_go(0, id, to)
 	t.check(u.orbit_why(0, up) == Orbit.E_NOT_YOURS, "the one who lives there can't order it: '%s'" % u.orbit_why(0, up))
-	if not Orbit._knows(Orbit.Flights, "up_error"):
-		t.check(u.orbit_why(1, up) == Orbit.E_LATER, "lane O2 is not in yet, and that is what it says: '%s'" % u.orbit_why(1, up))
-		return
 	var no := _direct(u, 1, up.duplicate())
 	t.check(no == "" and int(r.ph) == Ships.Ph.WAY and int(r.to) == to and r.has("stay"), "up it goes, over that planet: '%s' %s" % [no, r])
 

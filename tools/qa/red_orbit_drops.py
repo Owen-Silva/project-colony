@@ -7,10 +7,15 @@ import os, re, subprocess, sys
 DROPS, ARMY, REL = "sim/space/drops.gd", "sim/army/army.gd", "sim/army/relations.gd"
 SIM, UNI, MAN = "sim/sim.gd", "sim/space/universe.gd", "sim/space/manifest.gd"
 CENSUS, SUP, REST = "sim/space/census.gd", "sim/army/supply.gd", "sim/space/rest.gd"
-FLIGHTS = "sim/space/flights.gd"
+FLIGHTS, ORBIT = "sim/space/flights.gd", "sim/space/orbit.gd"
+J = "test_orbit_joined"
 T = "test_orbit_drops"
 # name, [(file, line, old line, how often)], test file, tests
 RULES = [
+    ("a button builds its kind", [(SIM, 'cmd.get("on", true), cmd.get("kind", 0))', 'cmd.get("on", true))', 1)], J, ["joined_each_button_builds_its_kind"]),
+    ("up from the ground", [(ORBIT, "\t\treturn Flights.up_error(u, pid, cmd)\n", "\t\treturn E_BUSY\n", 1)], J, ["joined_up_from_the_ground"]),
+    ("one on its way down may come back up", [(ORBIT, '(r.has("stay") or r.has("down"))', 'r.has("stay")', 1)], J, ["joined_one_count_of_eight"]),
+    ("one told to come has its place", [(ORBIT, "int(r.ph) == Ships.Ph.ORBIT and int(r.get(\"go\", r.to)) == to", "int(r.ph) == Ships.Ph.ORBIT and int(r.to) == to", 1)], J, ["joined_one_count_of_eight"]),
     ("a landing order is a way out of the attack", [(FLIGHTS, "\t\tif int(r.ph) == Ships.Ph.ORBIT:\n\t\t\tu.orbit.leaves(u, r)\n", "", 1)],
         "test_orbit", ["orbit_landing_is_no_way_out"]),
     ("the way down and back up wipes who was attacked", [("sim/space/ship.gd", 'if not (hunted and k == "fled"):', "if true:", 1)],
@@ -86,7 +91,7 @@ def check(rule):
             return "%s has %d of: %s" % (p, read(p).replace("\r\n", "\n").count(new), new)
     src = read("tests/%s.gd" % rule[2])
     for t in rule[3]:
-        if "func test_%s(" % t not in src:
+        if not re.search(r"(?m)^func (scene_)?test_%s\(" % t, src):
             return "no test_%s" % t
     return ""
 
@@ -98,7 +103,7 @@ def prove(godot, rule):
     try:
         for p, new, old, _ in edits:
             write(p, read(p).replace("\r\n", "\n").replace(new, old))
-        write(tf, re.sub(r"(?m)^func test_(\w+)\(", lambda m: m.group(0) if m.group(1) in tests else "func left_out_%s(" % m.group(1), kept[tf]))
+        write(tf, re.sub(r"(?m)^func (?:scene_)?test_(\w+)\(", lambda m: m.group(0) if m.group(1) in tests else "func left_out_%s(" % m.group(1), kept[tf]))
         r = subprocess.run([godot, "--headless", "--path", ".", "-s", "tests/run_tests.gd"], env=dict(os.environ, COLONY_TEST_ONLY=f),
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
         log = r.stdout.decode("utf-8", "replace")

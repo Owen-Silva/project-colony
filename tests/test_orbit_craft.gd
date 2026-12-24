@@ -48,14 +48,9 @@ static func _go(u, pad: int, to: int, body := 0) -> String:
 		cmd["body"] = body
 	return Flights.up(u, 0, cmd)
 
-## The player's own order up, through the queue as it comes off the wire. While orbit.gd is only the frame it answers "later":
-## then what it will call is called here.
+## The player's own order up, through the queue as it comes off the wire.
 static func _order_up(u, pad: int, to: int) -> void:
-	var cmd := Commands.orbit_up(0, pad, to)
-	F._do(u, cmd)
-	if u.fleet.rows.is_empty() or not u.fleet.rows.back().has("stay"):
-		if Orbit.why(u, 0, cmd) == Orbit.E_LATER:
-			Flights.up(u, 0, cmd)
+	F._do(u, Commands.orbit_up(0, pad, to))
 
 static func _over(u, kind: int, to: int, pid := 0) -> Dictionary:
 	var r: Dictionary = u.fleet.ship(u.fleet.add(pid, kind, u.HOME, u.tick))
@@ -225,7 +220,7 @@ func test_craft_a_platform_stays(t) -> void:
 	t.check(Flights._land(u, 0, 1, at.x, at.y) == Flights.E_PLATFORM, "nor down")
 	t.check(int(u.fleet.ship(1).ph) == Ships.Ph.ORBIT, "it is still there")
 	_full(u, Ships.Kind.PLATFORM)
-	t.check(_go(u, g[1], 0) == Flights.E_MOST_PLATFORMS, "one platform a planet")
+	t.check(_go(u, g[1], 0) == Orbit.E_ONE, "one platform a planet")
 	_full(u, 0)
 	t.check(_go(u, g[1], 0) == "", "it takes no ship's place")
 
@@ -238,11 +233,11 @@ func test_craft_eight_ships_with_those_on_their_way(t) -> void:
 	_over(u, 0, g[2])
 	t.check(_go(u, g[1], 0) == "", "the eighth goes: another player's and another planet's don't count")
 	_full(u, Ships.Kind.FIGHTER)
-	t.check(int(u.fleet.rows.back().ph) == Ships.Ph.WAY and _go(u, g[1], 0) == Flights.E_MOST_SHIPS % 8, "the ninth waits, the eighth is still on its way")
+	t.check(int(u.fleet.rows.back().ph) == Ships.Ph.WAY and _go(u, g[1], 0) == Orbit.E_FULL, "the ninth waits, the eighth is still on its way")
 	_full(u, Ships.Kind.PLATFORM)
 	t.check(_go(u, g[1], 0) == "", "a platform is no ship")
 	_full(u, Ships.Kind.PLATFORM)
-	t.check(_go(u, g[1], 0) == Flights.E_MOST_PLATFORMS, "but there is one on its way already")
+	t.check(_go(u, g[1], 0) == Orbit.E_ONE, "but there is one on its way already")
 
 func test_craft_the_way_is_shut(t) -> void:
 	var g := _game()
@@ -419,11 +414,6 @@ func test_craft_up_from_a_sleeping_town(t) -> void:
 		for w in [u, back[1]]:
 			R._steps(w, Rest.CALL + 2)
 			t.check(w.bodies.has(to), "%s: awake" % n)
-			var full := cmd.duplicate()
-			if not by_ship:
-				full["body"] = to
-			if Orbit.why(w, 0, full) == Orbit.E_LATER:           # orbit.gd is only the frame: see _order_up
-				t.check(Flights.up(w, 0, full) == "", "%s: it can go" % n)
 			r = w.fleet.ship(id)
 			t.check(int(r.ph) == Ships.Ph.WAY and r.has("stay") and int(r.to) == to and r.at == [], "%s: up it goes, no place picked: %s" % [n, r])
 		t.check(F._hash(back[1]) == F._hash(u), "%s: the same on the machine that had loaded" % n)
@@ -488,7 +478,7 @@ func test_craft_a_place_taken_back_while_it_waits(t) -> void:
 	for i in 7:
 		_over(u, 0, u.HOME)
 	_full(u, 0)
-	t.check(_go(u, Rig._pad(u.home).id, 0) == Flights.E_MOST_SHIPS % 8, "its place up there is kept for it")
+	t.check(_go(u, Rig._pad(u.home).id, 0) == Orbit.E_FULL, "its place up there is kept for it")
 	F._do(u, Commands.space_land(0, 1, -1, -1))
 	u.orbit = Orbit.new()
 	t.check(_still_up(u, 1, u.HOME, 200, {}) == "", "taken back: up there it stays: %s" % [u.fleet.ship(1)])

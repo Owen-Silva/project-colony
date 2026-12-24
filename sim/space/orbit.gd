@@ -697,7 +697,7 @@ static func _grounded(u, pid: int, cmd: Dictionary) -> bool:
 
 static func _why_go(u, pid: int, cmd: Dictionary) -> String:
 	if _grounded(u, pid, cmd):
-		return String(_ask(Flights, "up_error", [u, pid, cmd])) if _knows(Flights, "up_error") else E_LATER
+		return Flights.up_error(u, pid, cmd)
 	var no := _why_ship(u, pid, int(cmd.ship))
 	if no != "":
 		return no
@@ -711,13 +711,14 @@ static func _why_go(u, pid: int, cmd: Dictionary) -> String:
 		return Flights.E_TOO_FAR
 	return room_error(u, pid, to, int(r.kind))
 
-## May one more ship of his go up over planet `to`? Those on their way count.
+## May one more ship of his go up over planet `to`? Those on their way there count, and those told to go there or to leave it.
+## One on its way down counts too: when its pad is taken it goes back up.
 static func room_error(u, pid: int, to: int, kind: int) -> String:
 	var platform := kind == Ships.Kind.PLATFORM
 	var n := 0
 	for r: Dictionary in u.fleet.rows:
 		if int(r.pid) == pid and (int(r.kind) == Ships.Kind.PLATFORM) == platform:
-			if (int(r.ph) == Ships.Ph.ORBIT and int(r.get("go", r.to)) == to) or (int(r.ph) == Ships.Ph.WAY and int(r.to) == to and r.has("stay")) \
+			if (int(r.ph) == Ships.Ph.ORBIT and int(r.get("go", r.to)) == to) or (int(r.ph) == Ships.Ph.WAY and int(r.to) == to and (r.has("stay") or r.has("down"))) \
 					or (int(r.ph) == Ships.Ph.ORBIT and int(r.to) == to and r.has("go")):
 				n += 1
 	if platform:
@@ -902,7 +903,7 @@ static func _add(list: Array, e: Dictionary, by_keys: Array) -> void:
 
 static func _go(u, pid: int, cmd: Dictionary) -> void:
 	if _grounded(u, pid, cmd):
-		var left := String(_ask(Flights, "up", [u, pid, cmd]))
+		var left := Flights.up(u, pid, cmd)
 		if left != "":
 			Flights.tell(u, pid, u.body_of(cmd) if cmd.has("pad") else -1, left)
 		return

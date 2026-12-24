@@ -51,8 +51,6 @@ const E_FALLING := "Its soldiers are on their way down."
 const E_RISING := "That ship is still on its way into orbit."
 const E_NO_UP := "Only a ship on the ground or in orbit can do that."
 const E_UP := "That ship is already in orbit there."
-const E_MOST_SHIPS := "You can have %d ships over one planet."
-const E_MOST_PLATFORMS := "You can have one platform over a planet."
 const E_OWN_CAP := "You can run one town away from home at a time. Fly home from %s first and let it rest."
 
 # --- Reading an order --------------------------------------------------------------------------------------------------
@@ -636,16 +634,6 @@ static func _under_fire(u, r: Dictionary, body: int) -> bool:
 	return int(r.ph) != Ships.Ph.WAY and u.orbit.blocked(u,
 		{"id": int(r.id), "pid": int(r.pid), "kind": int(r.kind), "to": body, "ph": Ships.Ph.WAY, "t1": u.tick})
 
-## His ships in orbit over planet `to`, on their way up to it, and coming down (they may go back up): his platforms, or
-## all the others.
-static func _ups(u, pid: int, to: int, platform: bool) -> int:
-	var n := 0
-	for r: Dictionary in u.fleet.rows:
-		if int(r.pid) == pid and int(r.to) == to and (int(r.kind) == Ships.Kind.PLATFORM) == platform \
-				and (int(r.ph) == Ships.Ph.ORBIT or (int(r.ph) == Ships.Ph.WAY and (r.has("stay") or r.has("down")))):
-			n += 1
-	return n
-
 ## The ship an orbit_go order means: {"why": "" or why it can't, "r": its row ({} = on the pad, not loaded yet), "body",
 ## "pad" (0 = in orbit), "kind"}. Read only.
 static func _going(u, pid: int, cmd: Dictionary) -> Dictionary:
@@ -700,9 +688,7 @@ static func up_error(u, pid: int, cmd: Dictionary) -> String:
 		var why := cap_error(u, pid, to)
 		if why != "":
 			return why
-	if platform:
-		return "" if _ups(u, pid, to, true) < u.orbit.MOST_PLATFORMS else E_MOST_PLATFORMS
-	return "" if _ups(u, pid, to, false) < u.orbit.MOST_SHIPS else E_MOST_SHIPS % u.orbit.MOST_SHIPS
+	return u.orbit.room_error(u, pid, to, int(g.kind))
 
 ## orbit_go: up it goes. "" or why not, and then nothing changed.
 static func up(u, pid: int, cmd: Dictionary) -> String:
