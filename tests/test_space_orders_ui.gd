@@ -524,6 +524,35 @@ func _strip(t, m, s, pad: int) -> void:
 func scene_test_space_strip_knows_the_panel(t) -> void:
 	_with_town(t, "space_strip_main/", func(t2, m, _s, _pad): t2.check(m.squad_chips.beside.has(m.hud_colony.panel), "the strip keeps clear of the building panel"))
 
+const TOWN_NEWS := "Population 50: the colony is growing"
+
+## News never lies over an open space screen: it is read once the screen is closed. The answer to a press shows at once.
+func scene_test_space_news_waits_for_the_screen(t) -> void:
+	_with_town(t, "space_news_waits/", _news_waits)
+
+func _news_waits(t, m, s, pad: int) -> void:
+	var hud = m.hud
+	var ls = m.space_ui.load_screen
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540)]:
+		(m.get_viewport() as SubViewport).size = vp
+		_shown(m)
+		ls.open(m.uni, s, m.me, pad, m.uni.target())
+		hud.news(TOWN_NEWS)
+		ClicksRig.settle(m)
+		var panel: Rect2 = ls.panel.get_global_rect()
+		var box: Control = hud.toast_box
+		t.check(ls.is_open() and hud.open_screen_rects().has(panel), "%s: the news knows the open screen %s: %s" % [vp, panel, hud.open_screen_rects()])
+		t.check(hud.toast_text() == TOWN_NEWS or hud.news_waiting().has(TOWN_NEWS), "%s: it waits: '%s', %s" % [vp, hud.toast_text(), hud.news_waiting()])
+		t.check(not box.visible or not box.get_global_rect().intersects(panel), "%s: '%s' %s lies over the screen %s" % [vp, hud.toast_text(), box.get_global_rect(), panel])
+		hud.toast("Not enough food.")
+		ClicksRig.settle(m)
+		t.check(box.visible and hud.toast_text() == "Not enough food.", "%s: an answer shows at once: '%s'" % [vp, hud.toast_text()])
+		ls.close()
+		t.check(_shown(m).has(TOWN_NEWS), "%s: the news comes after it" % vp)
+		hud.news(TOWN_NEWS)
+		ClicksRig.settle(m)
+		t.check(box.visible, "%s: and is seen" % vp)
+
 ## Each next step is said once ever: a launch pad after Rocketry, then the right click on the ship I stand beside.
 func scene_test_space_hints_once(t) -> void:
 	_with_town(t, "space_hints/", _hints)

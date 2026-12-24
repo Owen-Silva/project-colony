@@ -25,6 +25,7 @@ CUTS = {
 	"ahead": ("scene_test_space_change_place", "game/space_ui.gd", "Bake.begin_for(world)", "pass"),
 	"own": COL + ("_look = BiomeBake.plan_for(_world)", "_look = BiomeBake.current()", "test_landing_colours"),
 	"deep": COL + ("if deep[y * N + x] != 0:", "if false:", "test_landing_colours"),
+	"news": ("scene_test_space_news_waits_for_the_screen", "game/space_ui.gd", "main.hud.more_screens = [load_screen, space_map, picker, route_screen]", "pass"),
 	"stale": COL + ("_stale[c] = true", "pass", "test_landing_colours"),
 }
 what = sys.argv[1]
