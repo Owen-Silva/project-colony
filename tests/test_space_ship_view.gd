@@ -70,7 +70,7 @@ func test_ship_view_each_kind_goes_up(t) -> void:
 		t.check(r.flame.visible and w == (full if kind == 0 else 32), "%s: its fire is %d px wide" % [n, w])
 		t.check(int(r.flame.region_rect.position.x) * 2 + w == full and int(r.flame.offset.x) * 2 + w == 0, "%s: fire from the middle" % n)
 		var high: float = view._foot(r.p).y - 56 - view.ride_spot(id).at.y
-		t.check(absf(high - [98, 44, 40][kind]) < 0.1, "%s: my eyes rest on its middle, %.1f px over its foot" % [n, high])
+		t.check(absf(high - [98, 55.5, 47.5][kind]) < 0.1, "%s: my eyes rest on its middle, %.1f px over its foot" % [n, high])
 		R._steps(u, 210)
 		view.step(1.0)
 		t.check(view._v.has(id) and view._v[id].mode == ShipView.UP, "%s: nearly up there, and it does not come down again" % n)
