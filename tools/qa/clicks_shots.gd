@@ -23,6 +23,7 @@ const Colony = preload("res://sim/colony.gd")
 const Commands = preload("res://sim/commands.gd")
 const Bridges = preload("res://sim/bridges.gd")
 const Barracks =preload("res://sim/army/barracks.gd")
+const CommandsArmy = preload("res://sim/army/commands_army.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
 const AD = preload("res://sim/army/army_defs.gd")
@@ -43,7 +44,7 @@ var _sq := -1
 var _storage := 0
 var _shelter := 0
 var _bridge := 0
-var _deck := Vector2i(-1, -1)   # the middle of its deck
+var _deck := Vector2i(-1, -1)   # the deck tile that is pressed
 var _at := {}          # "stone_wall" / "gate" / "tower" -> its tile
 
 func _initialize() -> void:
@@ -123,9 +124,17 @@ func _world() -> void:
 		s.enqueue(Commands.recruit(s.tick, bid, "militia", 6))
 		s.apply_due()
 		Rig.steps(main, 40)
+		# Off to the north-west: they gather around the hero, and a small window has no free tile clear of them there.
+		var h: Vector2i = main.my_hero_tile()
+		s.enqueue(Commands.army_order(s.tick, main.army_screen._my_squads(), "move", Defs.wrap_x(h.x - 3), h.y - 7))
+		s.apply_due()
+		Rig.steps(main, 600)
 	# The pieces after the soldiers and clear of them: a click on a soldier picks his squad, before a wall or a gate.
-	for kind in ["stone_wall", "gate", "tower"]:
-		var p := Rig.spot_near(main, func(x: int, y: int): return s._wall_tile_why(c, x, y) == "" and _apart(Vector2i(x, y)) and not _men_near(x, y, 3), 3)
+	# The tower comes first and within their reach, so its card can take them in.
+	for kind in ["tower", "stone_wall", "gate"]:
+		var near: int = CommandsArmy.GARRISON_REACH if kind == "tower" else Defs.WORLD_W
+		var ok := func(x: int, y: int): return s._wall_tile_why(c, x, y) == "" and _apart(Vector2i(x, y)) and not _men_near(x, y, 1) and _men_near(x, y, near)
+		var p := Rig.spot_near(main, ok, 2)
 		_t.check(p.x >= 0, "no room for a %s" % kind)
 		if p.x < 0:
 			continue
@@ -227,7 +236,7 @@ func _river(c) -> void:
 	_t.check(_bridge > 0, "the bridge was not placed")
 	if _bridge > 0:
 		c.debug_complete(_bridge)
-	_deck = Vector2i(Defs.wrap_x(p.x + 2), p.y)
+	_deck = Vector2i(Defs.wrap_x(p.x + 1), p.y)   # the west end of the water: the bridge's own panel covers the middle at 720
 
 func _hold_bridge() -> void:
 	if _bridge > 0:
