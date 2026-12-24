@@ -1,0 +1,34 @@
+extends RefCounted
+## Lane qa-rows (play test 2026-12-23, research qa-1223-play.md): small screen faults, each with its own check.
+
+const Defs = preload("res://sim/defs.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const Help = preload("res://tests/test_play_fix.gd")
+const Hooks = preload("res://tests/test_army_colony_hooks.gd")
+
+# --- row 19: "Sheltered 81/86" with 5 soldiers, while the Sleep card says everyone is sheltered ---
+
+func scene_test_r19_sheltered_counts_who_needs_a_bed(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var m = Help.new()._main_at(t, Vector2i(1280, 720))
+	var c = m.sim.colony
+	var people: int = c.agents.size()
+	c.mil = Hooks._mil(5)
+	t.check(people > 0 and c.population() == people + 5, "%d colonists and 5 soldiers: %d people" % [people, c.population()])
+	m.sim.day_time = Defs.NIGHT_START + 10
+	c.night_call = true
+	for a in c.agents:
+		a.inside = true
+	var hud = m.hud_survival
+	hud.refresh(m.sim)
+	var said: String = hud._shelter_raw
+	print("SAY r19 all in: ", said)
+	t.check(said.begins_with("Sheltered %d/%d" % [c.sheltered_count(), people]), "the clock card counts who needs a bed: '%s'" % said)
+	t.check(c.sheltered_count() == people and not hud._shelter_red, "all in: not red (%d of %d)" % [c.sheltered_count(), people])
+	# one still out: both cards must say so
+	c.agents[0].inside = false
+	hud.refresh(m.sim)
+	print("SAY r19 one out: ", hud._shelter_raw)
+	t.check(String(hud._shelter_raw).begins_with("Sheltered %d/%d" % [people - 1, people]), "one out: '%s'" % hud._shelter_raw)
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep

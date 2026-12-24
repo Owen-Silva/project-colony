@@ -410,6 +410,11 @@ func _layout() -> void:
 
 const WEATHER_RED := Color(0.66, 0.12, 0.08)
 
+## qa-1223 row 19: who needs a bed at night: the colonists, as the Sleep card counts them (game/sleep.gd). Soldiers stand
+## at their posts and couriers are on the road: no shelter is ever given to them, so they were missing for ever.
+static func night_people(c) -> int:
+	return c.agents.size()
+
 ## simp-a 13: the Sheltered line is red only when fewer are sheltered than need it (the colonists); at full
 ## ("Sheltered 20/20") it takes the clock line's ink. Storm and downed lines stay red.
 static func shelter_short(sheltered: int, pop: int) -> bool:
@@ -754,13 +759,14 @@ func refresh(sim) -> void:
 	var sh := ""
 	var forms := PackedStringArray()
 	var call: bool = c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
-	if call and c.population() > 0:
+	var need := night_people(c)
+	if call and need > 0:
 		var cap: int = c.shelter_capacity()
 		var inside: int = c.sheltered_count()
-		var out := shelter_out(c.agents, c) if inside < c.population() else {}
-		forms = shelter_forms(inside, c.population(), cap, shelter_why(out))
+		var out := shelter_out(c.agents, c) if inside < need else {}
+		forms = shelter_forms(inside, need, cap, shelter_why(out))
 		sh = forms[0]
-		var red := shelter_short(inside, c.population()) and shelter_bad(out, cap, c.population())
+		var red := shelter_short(inside, need) and shelter_bad(out, cap, need)
 		if red != _shelter_red:   # only on a change (a theme override re-lays the label out)
 			_shelter_red = red
 			if red:
