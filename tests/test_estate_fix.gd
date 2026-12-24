@@ -352,6 +352,7 @@ func _ends_owing(t, stage: String, owes: int) -> Array:
 			cit._market_step(DC.MARKET_FROM_DAY, false)
 		t.check(cit._mk_state == 1, "%s: the offers are still being made (%d)" % [stage, cit._mk_state])
 	t.check(cit.held(dead, STONE) == (50 if stage == "early" else 0), "%s: %d stone at home" % [stage, cit.held(dead, STONE)])
+	ss._put(host, cit, dead, FOOD, 0)     # the food it was fed with would pay the store too
 	cit._dissolve(dead, -1)
 	return [host, cit, dead, heir]
 
