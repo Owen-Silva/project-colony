@@ -22,7 +22,7 @@ const TOP_ART := 26                # below the HUD's speed / zoom badge
 ## [tool id, label, hotkey]; "hold" / "retreat" act at once, "all" selects every squad of mine, the rest arm a tool.
 const TOOLS := [["move", "Move", "G"], ["attack", "Attack", "F"], ["scout", "Scout", "E"],
 	["blockade", "Block", "B"], ["patrol", "Patrol", "R"], ["hold", "Hold", "H"],
-	["retreat", "Home", "X"], ["all", "All", "^A"]]
+	["retreat", "Home", "X"], ["shell", "Shell", "K"], ["all", "All", "^A"]]
 
 const INK := Color(0.07, 0.05, 0.07)
 const WOOD := Color(0.47, 0.30, 0.17)
@@ -296,11 +296,12 @@ func _draw() -> void:
 		draw_string(_font, Vector2(PAD * k + 14 * k, y0 + shown * ROW * k + 10 * k), "+%d more" % more,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIM)
 	var has_sel: bool = not sel.is_empty() and not ov.planes_picked()   # navy-n9: planes get the air panel's orders
+	var guns: bool = has_sel and not ov.gun_squads().is_empty()        # reach-2: Shell needs a big gun in the selection
 	var armed: String = ov.active_tool()
 	for t in TOOLS:
 		var id := String(t[0])
 		var br := hit_rect("tool:" + id)
-		var on := id == "all" or has_sel
+		var on := id == "all" or (guns if id == "shell" else has_sel)
 		_button(br, id == armed, on)
 		var col := PAPER if on else DIM
 		var kw := _font.get_string_size(String(t[2]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x

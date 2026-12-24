@@ -11,11 +11,12 @@ extends SceneTree
 ##   mc_blockade    squad 2 holding a blockade across the road (the wooden barrier)
 ##   mc_patrol_set  the Patrol tool (R) with 4 points clicked (route preview, not sent yet)
 ##   mc_patrol      squad 3 on that patrol route (sent by right-click), selected
-## Judge by the "MC SHOT" lines (10), "MC DONE", no SCRIPT ERROR, no "MC OVERLAP" (panel on the map's key card or the
+## Judge by the "MC SHOT" lines (18), "MC DONE", no SCRIPT ERROR, no "MC OVERLAP" (panel on the map's key card or the
 ## chip strip), "MC scout explored" growing, "MC blockade manned true", the "MC CMD" lines' ops.
 ## Run: tools/qa/cloud_map_command.sh.
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080)]
+const SMALL := [Vector2i(393, 852), Vector2i(320, 568)]     # the Shell tool only (reach-2)
 const Defs = preload("res://sim/defs.gd")
 const CmdArmy = preload("res://sim/army/commands_army.gd")
 const OA = preload("res://sim/army/orders_army.gd")
@@ -67,8 +68,38 @@ func _initialize() -> void:
 		_q.append([0.1, func(): _patrol_send()])
 		_q.append([0.3, func(): _step(40)])
 		_q.append([0.6, func(): _shot("mc_patrol_%s" % tag)])
+		_shell_shots(tag)
 		_q.append([0.1, func(): main.squad_chips.clear()])
+	for sz in SMALL:
+		_size(sz)
+		_shell_shots("%dx%d" % [sz.x, sz.y])
 	_q.append([0.3, func(): print("MC SHOTS total %d orders sent %d" % [_shots, _sent]); print("MC DONE")])
+
+## reach-2: the Shell tool armed with every squad picked (K), then the barrage of the mortar squad on the map.
+func _shell_shots(tag: String) -> void:
+	_q.append([0.2, func(): _mortar(); main.squad_chips.clear(); main.map_view.set_zoom_index(5); _look(_home()); _ctrl_a(); _tap(KEY_K)])
+	_q.append([0.2, func(): main.army_overlay.map_input(_mm(_scr(_home() + Vector2(3, 6)), 0))])
+	_q.append([0.6, func(): _shot("mc_shell_set_%s" % tag)])
+	_q.append([0.2, func(): var a := _scr(_home() + Vector2(3, 6)); _click_drag(a, a, false)])
+	_q.append([0.3, func(): _step(20); _select(3)])
+	_q.append([0.6, func(): _shot("mc_shell_%s" % tag)])
+
+## A mortar squad of mine beside home, once (it is squad 3 of _sqs).
+func _mortar() -> void:
+	if _sqs.size() != 3:
+		return
+	var s = main.sim
+	var h: Vector2i = s.players[int(main.me)].colony.home
+	s.enqueue(CmdArmy.army_spawn(s.tick, "mortar", AD.player_faction(int(main.me)), posmod(h.x + 3, Defs.WORLD_W), h.y - 4, 2))
+	s.apply_due()
+	_step(5)
+	main.squad_chips.refresh()
+	var mine := PackedInt32Array()
+	main.squad_chips._mine(s.army, mine)
+	for sq in mine:
+		if not _sqs.has(sq):
+			_sqs.append(sq)
+	print("MC mortar squads %s" % [_sqs])
 
 func _size(sz: Vector2i) -> void:
 	_q.append([0.2, func(): root.get_window().size = sz; Input.warp_mouse(Vector2(sz) - Vector2(4, 4))])

@@ -335,6 +335,12 @@ static func order_name(army, sq: int) -> String:
 		if k >= 0 and k < OA.KIND_NAMES.size():
 			return String(OA.KIND_NAMES[k])
 	var op: int = army.squads.op[sq]
+	return op_word(op)
+
+## A plain op as a word for the screen (the sim's own name for a barrage is "fire_area").
+static func op_word(op: int) -> String:
+	if op == AD.Op.FIRE_AREA:
+		return "shell"
 	return String(AD.OP_NAMES[op]) if op >= 0 and op < AD.OP_NAMES.size() else "idle"
 
 ## What order_name reads, as one int for the chips' rebuild signature: the queued head kind (>= 0), else -1 - op.

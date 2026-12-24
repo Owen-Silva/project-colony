@@ -57,14 +57,18 @@ const LOG := Color(0.72, 0.48, 0.27)
 const LOG_HI := Color(0.88, 0.66, 0.40)
 const BOX_FILL := Color(0.98, 0.82, 0.42, 0.12)
 ## map-command tools (the army panel's buttons / hotkeys): what the cursor label says.
-const TOOL_TITLE := {"move": "Move", "attack": "Attack", "scout": "Scout area", "blockade": "Blockade", "patrol": "Patrol"}
+const TOOL_TITLE := {"move": "Move", "attack": "Attack", "scout": "Scout area", "blockade": "Blockade", "patrol": "Patrol",
+	"shell": "Shell a spot"}
 const TOOL_HINT := {"move": "Click a spot, or drag a line to stand on.",
 	"attack": "Click an enemy, or a spot / a dragged line to fight at.",
 	"scout": "Click the area to sweep; drag to size it.",
 	"blockade": "Drag a line across the road; a click blocks across the way.",
-	"patrol": "Click points; right-click to start the loop."}
+	"patrol": "Click points; right-click to start the loop.",
+	"shell": "Click a spot: the big guns fire at it until a new order. A ship must be close to it."}
+## reach-2: what the Shell button says with no big gun picked (combat.gd AREA_FIRE_FLAGS: the units that take the order).
+const NO_GUNS := "Only mortars, artillery and destroyers can shell a spot."
 const TOOL_KEYS := {KEY_G: "move", KEY_F: "attack", KEY_E: "scout", KEY_B: "blockade", KEY_R: "patrol", KEY_H: "hold",
-	KEY_X: "retreat"}
+	KEY_X: "retreat", KEY_K: "shell"}
 ## Single-tile pieces (one click places one); the rest lay a run (drag).
 const ONE_TILE := ["gate", "stone_gate", "tower", "gun_turret"]
 const RUN_KINDS := ["palisade", "stone_wall", "concrete_wall", "spike_trap"]
@@ -481,6 +485,11 @@ func start_tool(t: String) -> void:
 		return
 	if not TOOL_TITLE.has(t):
 		return
+	if t == "shell" and gun_squads().is_empty():
+		var hud = main.get("hud") if main != null else null
+		if hud != null:
+			hud.toast(NO_GUNS)
+		return
 	if _tool == t:
 		cancel_tool()
 		return
@@ -497,6 +506,21 @@ func start_tool(t: String) -> void:
 func planes_picked() -> bool:
 	return chips != null and AirPanel.has_planes(_army(), Array(chips.selected))
 
+## reach-2: the selected squads that can shell a spot (a living mortar, artillery piece or destroyer in them).
+func gun_squads() -> Array:
+	var out: Array = []
+	var army = _army()
+	if army == null or chips == null:
+		return out
+	for sq in chips.selected:
+		if sq >= army.squads.n or army.squads.alive[sq] == 0:
+			continue
+		for u in army.squads.members[sq]:
+			if (army.flags[u] & (AD.F_INDIRECT | AD.F_SHORE_FIRE)) != 0 and army.state[u] != AD.St.FREE and army.state[u] != AD.St.DOWNED:
+				out.append(sq)
+				break
+	return out
+
 func cancel_tool() -> void:
 	_tool = ""
 	_pts.clear()
@@ -512,7 +536,7 @@ func select_all() -> void:
 	chips.set_selection(Array(ids))
 
 ## M map keys while the army panel is up (main._screen_key, before its own letters). Ctrl+A = all my squads; with
-## squads selected: G move, F attack, E scout, B blockade, R patrol, H hold, X home. True = used.
+## squads selected: G move, F attack, E scout, B blockade, R patrol, H hold, X home, K shell. True = used.
 func map_key(e: InputEventKey) -> bool:
 	if not e.pressed or e.echo or not panel_on():
 		return false
@@ -572,7 +596,7 @@ static func scout_radius(a: Vector2, b: Vector2) -> int:
 
 ## Left release with a tool armed: the order for every selected squad. Shift = queue it and keep the tool.
 func _apply_tool(sp: Vector2, drag: bool, queue: bool) -> void:
-	var ids: Array = Array(chips.selected)
+	var ids: Array = gun_squads() if _tool == "shell" else Array(chips.selected)
 	if ids.is_empty():
 		cancel_tool()
 		return
@@ -599,6 +623,9 @@ func _apply_tool(sp: Vector2, drag: bool, queue: bool) -> void:
 			cmd = scout_cmd(t, ids, a, scout_radius(_lt0, te) if drag else 0, queue)
 		"blockade":
 			cmd = blockade_cmd(t, ids, a, c if drag else Vector2i(-1, -1), queue)
+		"shell":
+			queue = false   # (the sim starts a barrage at once, it never waits in the queue)
+			cmd = Commands.army_order(t, ids, "fire_area", c.x, c.y)
 		"patrol":
 			if (_pts.is_empty() or _pts[_pts.size() - 1] != c) and _pts.size() < OrdersArmy.QMAX - 1:
 				_pts.append(c)   # (a fresh patrol takes one extra slot for the squad's start point)
@@ -933,6 +960,26 @@ func _draw_inspected(t: Vector2i) -> void:
 	root.draw_rect(r.grow(1.0), SHADOW, false, 3.0)
 	root.draw_rect(r, RING, false, 2.0)
 
+## reach-2: the spot a squad's big guns shell (it is not in the order queue): a line from the squad and a crosshair.
+func _draw_shelling(army, sq: int) -> void:
+	if army.squads.op[sq] != AD.Op.FIRE_AREA or army.fire_area_tx(sq) < 0:
+		return
+	var c := SquadChips.squad_centre(army, sq)
+	if c.x < 0:
+		return
+	var col: Color = KIND_COL[OrdersArmy.Kind.ATTACK]
+	var p := to_screen(army.squads.ox[sq] / float(Defs.SUB), army.squads.oy[sq] / float(Defs.SUB))
+	_dashed(to_screen(c.x / float(Defs.SUB), c.y / float(Defs.SUB)), p, col)
+	_crosshair(p, col)
+
+func _crosshair(p: Vector2, col: Color) -> void:
+	for pass_i in 2:
+		var ink := SHADOW if pass_i == 0 else col
+		var w := 4.0 if pass_i == 0 else 2.0
+		root.draw_arc(p, 8.0, 0.0, TAU, 20, ink, w)
+		for d: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+			root.draw_line(p + d * 4.0, p + d * 13.0, ink, w)
+
 ## Squad centre -> each queued order point (attack: the target's position).
 func _draw_path(army, sq: int) -> void:
 	var O = army.orders
@@ -940,6 +987,7 @@ func _draw_path(army, sq: int) -> void:
 		return
 	var n: int = O.queue_len(sq)
 	if n <= 0:
+		_draw_shelling(army, sq)
 		return
 	var c := SquadChips.squad_centre(army, sq)
 	if c.x < 0:
@@ -1076,6 +1124,9 @@ func _draw_tool() -> void:
 			else:
 				root.draw_arc(_mouse, 6.0, 0.0, TAU, 16, SHADOW, 4.0)
 				root.draw_arc(_mouse, 6.0, 0.0, TAU, 16, col, 2.0)
+		"shell":
+			col = KIND_COL[OrdersArmy.Kind.ATTACK]
+			_crosshair(_mouse, col)
 		"scout":
 			col = SCOUT_COL
 			var c := _l0 if _ldown else _mouse
@@ -1111,9 +1162,9 @@ func _draw_tool() -> void:
 		label += "  r %d" % scout_radius(_lt0, to_tile(_l1))
 	elif _tool == "patrol" and not _pts.is_empty():
 		label += "  %d point%s" % [_pts.size(), "" if _pts.size() == 1 else "s"]
-	var n: int = chips.selected.size() if chips != null else 0
+	var n: int = 0 if chips == null else (gun_squads().size() if _tool == "shell" else chips.selected.size())
 	label += "  (%d squad%s)" % [n, "" if n == 1 else "s"]
-	var hint := String(TOOL_HINT.get(_tool, "")) + " Shift = queue. Esc stops."
+	var hint := String(TOOL_HINT.get(_tool, "")) + (" Esc stops." if _tool == "shell" else " Shift = queue. Esc stops.")
 	_cursor_label(label, hint, col.lerp(TEXT, 0.5))
 
 func _cursor_label(label: String, hint: String, col: Color) -> void:

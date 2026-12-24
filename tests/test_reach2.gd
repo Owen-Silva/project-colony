@@ -144,3 +144,108 @@ func scene_test_reach2_add_wait_ends(t) -> void:
 	_redraw(p)
 	t.check(not add.disabled and add.text == "Add boat", "lit again after the wait ('%s')" % add.text)
 	p.free()
+
+# --- Shell a spot (army_order "fire_area"): the Shell button of the M map's ARMY panel ----------------------------
+
+const MO = preload("res://tests/test_map_overlays.gd")
+const MC = preload("res://tests/test_map_command_ui.gd")
+const AS = preload("res://tests/test_army_screen.gd")
+const CA = preload("res://sim/army/commands_army.gd")
+const OA = preload("res://sim/army/orders_army.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Chips = preload("res://ui/squad_chips.gd")
+const Overlay = preload("res://ui/map_overlays.gd")
+
+class ToastHud:
+	extends RefCounted
+	var said: Array = []
+	func toast(m) -> void:
+		said.append(String(m))
+
+class ToastMain:
+	extends Node
+	var map_view = null
+	var camera = null
+	var chunks = null
+	var zoom := 1.0
+	var hud = null
+
+## Two militia squads and a mortar squad of mine: the button and the K key arm the tool, a click on the map sends one
+## order to the mortar squad only, the sim shells that tile, the rows say "shell", and another order ends it.
+func scene_test_reach2_shell_a_spot(t) -> void:
+	var r: Array = MC.new()._rig2(t)
+	var rig: Array = r[0]
+	var foot: Array = r[1]
+	if foot.size() < 2:
+		t.check(false, "rig: two squads of mine (%s)" % [foot])
+		MO._free(rig)
+		return
+	var s = rig[0]
+	var ov = rig[2]
+	var chips = rig[3]
+	var got: Array = rig[5]
+	var hud := ToastHud.new()
+	var m := ToastMain.new()
+	m.map_view = rig[4].map_view
+	m.hud = hud
+	t.root.add_child(m)
+	ov.main = m
+	var ux: int = s.army.x[int(rig[6])] / Defs.SUB
+	var uy: int = s.army.y[int(rig[6])] / Defs.SUB
+	AS._apply_now(s, [CA.army_spawn(0, "mortar", AD.Faction.PLAYER, posmod(ux + 3, Defs.WORLD_W), uy, 2)])
+	s.step()
+	var guns := -1
+	for q in s.army.squads.n:
+		if s.army.squads.is_live(q) and int(s.army.squads.faction[q]) == AD.player_faction(0) and not foot.has(q):
+			guns = q
+	t.check(guns >= 0, "a mortar squad of mine stands beside them")
+	chips.refresh()
+	var P = ov.panel
+	P.refresh()
+
+	# no big gun picked: the button says why and arms nothing
+	chips.set_selection(foot)
+	got.clear()
+	P.click("tool:shell", false)
+	t.check(ov.active_tool() == "" and hud.said == [Overlay.NO_GUNS] and got.is_empty(), "foot soldiers only: refused with a reason (%s, '%s')" % [
+		hud.said, ov.active_tool()])
+
+	# everyone picked: the button arms it, pressed again it stops, K arms it too
+	P.click("tool:all", false)
+	P.click("tool:shell", false)
+	t.check(ov.active_tool() == "shell" and ov.gun_squads() == [guns], "Shell arms for the mortar squad (%s, %s)" % [ov.active_tool(), ov.gun_squads()])
+	P.click("tool:shell", false)
+	t.check(ov.active_tool() == "", "pressed again it stops")
+	t.check(ov.map_key(MO._key(KEY_K)) and ov.active_tool() == "shell", "K arms it")
+	var want := Vector2i(posmod(ux + 8, Defs.WORLD_W), uy - 4)
+	var at := MO._at(ov, want.x, want.y)
+	ov.map_input(MO._btn(MOUSE_BUTTON_LEFT, true, at, true))
+	ov.map_input(MO._btn(MOUSE_BUTTON_LEFT, false, at, true))
+	t.check(got.size() == 1, "one click sends one order (%d)" % got.size())
+	t.check(ov.active_tool() == "", "the tool closes after the click, Shift or not")
+	if got.size() == 1:
+		var c: Dictionary = got[0]
+		t.check(c.op == "fire_area" and c.squads == [guns] and Vector2i(int(c.x), int(c.y)) == want and not bool(c.get("q", false)),
+			"the mortar squad only, at the clicked tile, not queued (%s)" % [c])
+		t.check(CA.validate(c) == "" and OA.validate(c) == "", "the sim takes it (%s / %s)" % [CA.validate(c), OA.validate(c)])
+		c["by"] = 0
+		AS._apply_now(s, [c])
+		s.step()
+	t.check(s.army.fire_area_tx(guns) == want.x and s.army.squads.op[guns] == AD.Op.FIRE_AREA, "the sim shells that tile (%d)" % s.army.fire_area_tx(guns))
+	t.check(Chips.order_name(s.army, guns) == "shell", "the chip and the ARMY panel say shell ('%s')" % Chips.order_name(s.army, guns))
+	for q in foot:
+		t.check(Chips.order_name(s.army, q) != "shell", "squad %d keeps its own order" % q)
+
+	# any other order ends it, as the hint says
+	chips.set_selection([guns])
+	got.clear()
+	P.click("tool:hold", false)
+	t.check(got.size() == 1, "Hold sends one order (%d)" % got.size())
+	if got.size() == 1:
+		got[0]["by"] = 0
+		AS._apply_now(s, [got[0]])
+		s.step()
+	t.check(s.army.fire_area_tx(guns) < 0, "Hold ends the barrage")
+	ov.main = rig[4]
+	m.queue_free()
+	MO._free(rig)

@@ -1945,7 +1945,7 @@ const FAMILY_NOTE := ["Chip 3", "Family 3's site"]
 ## v0.2.1 fix: the same card while squads are picked (map_overlays.map_key: B / H / ... are then the army's tools, not
 ## new waypoint / hero). Same row count as MAP_KEYS, so the labels only change text.
 const ARMY_KEYS := [["WASD, drag", "pan; wheel zoom"], ["Right-click", "order the squads"], ["Shift-click", "add a squad"],
-	["G / F / E", "move / attack / scout"], ["B / R", "blockade / patrol"], ["H / X", "hold / retreat"],
+	["G / F / E", "move / attack / scout"], ["B / R", "blockade / patrol"], ["H / X / K", "hold / home / shell"],
 	["Ctrl+A", "all my squads"], ["Planes", "AIR panel orders"], ["M, Esc", "close the map"], FAMILY_NOTE]
 const KEY_COL: Color = P.WOOD[1]        # the key column: warm wood brown on parchment (actions = UI_TEXT)
 const HERO_MIN_PX := 9.0    # half-size floor of the hero diamond (px)
