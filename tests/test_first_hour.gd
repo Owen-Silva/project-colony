@@ -194,3 +194,166 @@ func scene_test_too_far_says_the_rule_and_the_way_home(t) -> void:
 	t.check(not m.try_place() and m.hud._toast == rule + " Home is 200 tiles to the west.", "200 tiles east: '%s'" % m.hud._toast)
 	t.check(m.refusal_words("blocked", "Can't lay road: ") == "Can't lay road: blocked", "other refusals as they were")
 	m.queue_free()
+
+# --- Rows 9 to 15: the small ones ---
+
+const GameTheme = preload("res://ui/game_theme.gd")
+const LandingCover = preload("res://game/landing_cover.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")
+const TitleMenu = preload("res://ui/title_menu.gd")
+const WorldStore = preload("res://game/world_store.gd")
+const UiPrefs = preload("res://ui/ui_prefs.gd")
+const Playfix = preload("res://tests/test_playfix_1222.gd")      # _main_at, _sort, _drop
+
+static func _tap(m, k: Key) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = k
+		e.physical_keycode = k
+		e.pressed = down
+		m._input(e)
+		if down:
+			m._unhandled_input(e)
+
+## Row 9: the clock card grows after the goods bar was laid out (main refreshes the bar first): the bar moves at once.
+## Red without _bar_follow() in ui/survival_hud.gd _fit_card.
+func scene_test_goods_bar_follows_a_wider_clock_card(t) -> void:
+	var pf = Playfix.new()
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in Playfix.SIZES:
+		var m = pf._main_at(t, vp)
+		m.hud_survival.refresh(m.sim)
+		for i in 2:
+			Playfix._sort(m.hud_survival.root)
+			Playfix._sort(m.hud_colony.root)
+			m.hud_colony.refresh(m.sim, -1)
+		var was: float = m.hud_survival.card_rect().size.x
+		t.check(m.hud_colony.top_rect().size.x > 0.0, "%s: the goods bar shows" % vp)
+		t.check(not m.hud_survival.card_rect().intersects(m.hud_colony.top_rect()), "%s: the bar starts clear of the card" % vp)
+		m.hud_survival.show_coords(true)
+		m.hud_survival.set_coords("A line that makes the clock card a lot wider")
+		var card: Rect2 = m.hud_survival.card_rect()
+		t.check(card.size.x > was, "%s: the card grew (%d to %d)" % [vp, was, card.size.x])
+		t.check(not card.intersects(m.hud_colony.top_rect()), "%s: the card %s lies over the goods bar %s" % [vp, card, m.hud_colony.top_rect()])
+		pf._drop(m, keep)
+
+## Rows 10 and 14: a building site's words stay off the Sleep card and off a waypoint's marker where it is drawn (a
+## pinned one stands at the screen's edge). Red without the `sl` part of _tag_keep_outs / the mark_rects() line.
+func scene_test_site_words_keep_off_the_sleep_card_and_markers(t) -> void:
+	var pf = Playfix.new()
+	var keep: int = GameTheme.ui_scale
+	var m = pf._main_at(t, Vector2i(1280, 720))
+	var cv = m.selection.cit_view
+	m.sleep.sleeping = false
+	m.sleep.offer_visible = true
+	m.sleep._sync()
+	var offer: Rect2 = m.sleep._offer.get_global_rect()
+	t.check(offer.size.x > 0.0 and offer.size.y > 0.0, "the Sleep card shows")
+	t.check(cv._tag_keep_outs().has(offer), "site words keep off the Sleep card %s" % offer)
+	m.sleep.offer_visible = false
+	m.sleep._sync()
+	t.check(not cv._tag_keep_outs().has(offer), "no Sleep card, no empty place kept")
+	var wm = m.wp_markers
+	wm.set_process(false)
+	wm.canvas.visible = true
+	wm._ex(m.sim).waypoints.append({"id": 4321, "name": "Home", "color": 0, "x": m.sim.colony.home.x, "y": m.sim.colony.home.y,
+		"hidden": false, "auto": ""})
+	var drawn := Rect2(600, 10, 40, 48)
+	wm._marks.assign([drawn])
+	t.check(cv._tag_wp_boxes(Vector2(1280, 720)).has(drawn), "site words keep off the marker where it is drawn")
+	var sig = cv._keep_now()
+	wm._marks.assign([Rect2(700, 10, 40, 48)])
+	t.check(cv._keep_now() != sig, "a marker that moves places the words again")
+	pf._drop(m, keep)
+
+## Row 11: More options on the Create page never shows half a row. Red without WholeRows.watch(mo) in ui/title_menu.gd.
+func scene_test_more_options_shows_whole_rows(t) -> void:
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	var m = TitleMenu.new()
+	m.store = WorldStore.new(t.tmp_dir + "first_hour_title/")
+	var p = UiPrefs.new()
+	p.path = t.tmp_dir + "first_hour_prefs.cfg"
+	m.prefs = p
+	m.version_text = "test build"
+	sv.add_child(m)
+	m.open()
+	m.show_page("create")
+	m.find_child("MoreOptions", true, false).button_pressed = true
+	t.check(m.more_options_shown(), "the button opens More options")
+	for i in 3:
+		Playfix._sort(m)
+	WholeRows.flush()
+	var sc: ScrollContainer = m._more_scroll
+	var row: Control = null
+	for ch in m._more_list.get_children():
+		if ch is Control and ch.visible and ch.modulate.a > 0.0 and ch.size.y > 0.0 and ch.position.y >= ch.size.y * 1.5:
+			row = ch
+			break
+	t.check(row != null, "a row to cut")
+	if row != null:
+		sc.custom_minimum_size.y = 0.0
+		sc.size.y = row.position.y + row.size.y * 0.5
+		t.check(not WholeRows.ok(m._more_list), "the edge cuts a row before the frame is drawn")
+		WholeRows.flush()
+		t.check(WholeRows.ok(m._more_list), "half a row shows at the end of More options")
+	sv.remove_child(m)
+	m.free()
+	sv.queue_free()
+
+## Row 12: the loading cover says what goes on, whole at every size. Red without `bg.add_child(note(sz))` in
+## game/landing_cover.gd _ready.
+func scene_test_loading_cover_says_what_goes_on(t) -> void:
+	for sz: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080), Vector2(1024, 600), Vector2(393, 852), Vector2(320, 568)]:
+		var box := Control.new()
+		box.size = sz
+		t.root.add_child(box)
+		var l: Label = LandingCover.note(sz)
+		box.add_child(l)
+		var s: int = GameTheme.scale_for(sz)
+		var font: Font = l.get_theme_font("font")
+		var fs: int = l.get_theme_font_size("font_size")
+		var r := l.get_global_rect()
+		var need := font.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, fs)
+		t.check(l.text == LandingCover.NOTE_TEXT, "%s: the note's words" % sz)
+		t.check(need.x <= r.size.x and need.y <= 24.0 * s, "%s: the words need %s in %s" % [sz, need, r.size])
+		t.check(r.position.y >= sz.y * 0.5 + (LandingCover.BAR_DROP + LandingCover.BAR.y) * s, "%s: under the bar" % sz)
+		t.check(r.end.y <= sz.y and r.position.x >= 0.0 and r.end.x <= sz.x, "%s: on the screen (%s)" % [sz, r])
+		box.queue_free()
+	var view := Node2D.new()
+	t.root.add_child(view)
+	var cover = LandingCover.new(view)
+	t.root.add_child(cover)
+	t.check(cover.bg.get_node_or_null("Note") != null, "the real cover has the note")
+	cover.queue_free()
+	view.queue_free()
+
+## Row 13: hovering the clock tells when the day number goes up. Red without the two clock_label lines in
+## ui/survival_hud.gd _ready.
+func scene_test_clock_tells_when_a_day_starts(t) -> void:
+	var pf = Playfix.new()
+	var keep: int = GameTheme.ui_scale
+	var m = pf._main_at(t, Vector2i(1280, 720))
+	var l: Label = m.hud_survival.clock_label
+	t.check(l.tooltip_text.contains("06:00") and l.mouse_filter == Control.MOUSE_FILTER_PASS, "the clock's hover words: %s" % l.tooltip_text)
+	t.check(m.hud_survival.clock_text(2, 0) == "Day 2  06:00", "and they are true: %s" % m.hud_survival.clock_text(2, 0))
+	pf._drop(m, keep)
+
+## Row 15: the picker's note says how to get to Build mode, and the real keys do just that. Red with the old words
+## ("Build mode (key 1)") in ui/inventory.gd MORE_NOTE and MORE_NOTE_CIT.
+func scene_test_picker_note_is_what_the_keys_do(t) -> void:
+	var pf = Playfix.new()
+	var keep: int = GameTheme.ui_scale
+	var m = pf._main_at(t, Vector2i(1280, 720))
+	m.hud_survival.close_help()
+	_tap(m, KEY_E)
+	t.check(m.inventory.is_open(), "E opens the picker")
+	t.check(m.inventory.more_note.text.contains("press 1 twice"), "the note: %s" % m.inventory.more_note.text)
+	for words: String in [m.inventory.MORE_NOTE, m.inventory.MORE_NOTE_CIT]:
+		t.check(words.contains("press 1 twice"), "both notes say it: %s" % words)
+	_tap(m, KEY_1)
+	t.check(not m.inventory.is_open() and not m.build_mode.is_active(), "the first 1 only closes the picker")
+	_tap(m, KEY_1)
+	t.check(m.build_mode.is_active(), "the second 1 opens Build mode")
+	pf._drop(m, keep)

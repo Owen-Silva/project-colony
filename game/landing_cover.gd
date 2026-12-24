@@ -20,6 +20,7 @@ const FADE_S := 0.25
 const CAP_MS := 20000
 const COLOR := Color(0.07, 0.08, 0.1)          # main._busy_card's dark, opaque
 const LABEL_TEXT := "Loading world..."    # ASCII dots: the pixel font has no U+2026 (shots drew a 2026 box)
+const NOTE_TEXT := "Getting the land ready. This takes a few seconds."   # lane first-hour: a friend who joins knows what goes on
 const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const BAR := Vector2(160, 8)              # art px
@@ -75,11 +76,35 @@ static func dress(l: Label, sz: Vector2) -> void:
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)     # offsets too: in the tree, anchors alone keep the old rect
 
+## The small line under the words (and the bar): what goes on. For a full-rect parent `sz` px; prewarm.gd shows it too.
+static func note(sz: Vector2) -> Label:
+	var s: int = GameTheme.scale_for(sz)
+	var l := Label.new()
+	l.name = "Note"
+	l.text = NOTE_TEXT
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.theme = GameTheme.get_theme(s)
+	l.add_theme_font_size_override("font_size", PixelFont.size_for(s, 1))
+	l.add_theme_color_override("font_color", GameTheme.PAPER)
+	l.add_theme_color_override("font_outline_color", GameTheme.INK)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART     # a phone's width: two lines
+	l.anchor_left = 0.0
+	l.anchor_right = 1.0
+	l.anchor_top = 0.5
+	l.anchor_bottom = 0.5
+	l.offset_left = 4 * s
+	l.offset_right = -4 * s
+	l.offset_top = (BAR_DROP + BAR.y + 8) * s
+	l.offset_bottom = l.offset_top + 24 * s
+	return l
+
 func _ready() -> void:
 	var vp := get_viewport()
 	var sz: Vector2 = vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
 	var s: int = GameTheme.scale_for(sz)
 	dress(label, sz)
+	bg.add_child(note(sz))
 	bar.theme = label.theme
 	bar.offset_left = -BAR.x * s / 2.0
 	bar.offset_right = BAR.x * s / 2.0

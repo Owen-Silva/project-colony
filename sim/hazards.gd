@@ -67,7 +67,7 @@ static func tick_second(c, running: Dictionary, gens: Dictionary) -> void:
 		if not wooden.is_empty() and not (safe and burning):   # lightning rods: one fire at a time
 			var b: Dictionary = wooden[roll(c, 2) * wooden.size() / 1000]
 			fx(c, "lightning", b)
-			ignite(c, b)
+			ignite(c, b, true)
 	for b in c.buildings.duplicate():
 		if int(b.get("fire", 0)) > 0:
 			if b.has("lv") and not can_burn(b):   # level-nums: grown to stone or concrete while alight, the fire dies
@@ -97,12 +97,13 @@ static func put_out(b: Dictionary) -> void:
 	b.erase("fire")
 	b.erase("caught")
 
-static func ignite(c, b: Dictionary) -> bool:
+## `bolt`: lightning did it, and the news says so (words only: never saved, never hashed).
+static func ignite(c, b: Dictionary, bolt := false) -> bool:
 	if int(b.get("fire", 0)) > 0 or not can_burn(b):
 		return false
 	b.fire = 1
 	fx(c, "fire_start", b)
-	c._event("Fire! The %s is burning." % Levels.name_of(b).to_lower())
+	c._event(("Lightning set the %s on fire." if bolt else "Fire! The %s is burning.") % Levels.name_of(b).to_lower())
 	return true
 
 static func _burn(c, b: Dictionary, d: int, safe: bool) -> void:

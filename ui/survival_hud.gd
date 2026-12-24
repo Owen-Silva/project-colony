@@ -152,6 +152,8 @@ func _ready() -> void:
 	clock_bar.draw.connect(_draw_clock)
 	top.add_child(clock_bar)
 	clock_label = _label(top, 14)
+	clock_label.tooltip_text = DAY_TIP      # lane first-hour: the day number goes up at dawn, not at midnight
+	clock_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	_top = top
 	weather_chip = WeatherChip.new()
 	GameTheme.set_font(weather_chip.label)
@@ -345,9 +347,10 @@ func _bar_rect() -> Rect2:
 		return hc.top_rect()
 	return Rect2()
 
-## The words on the health bar. "Cold!" takes the place of "Health": both together ran over the heart.
+## The words on the health bar. Cold: "Cold! 100/100" read as how cold it is, so the number keeps its name and the
+## "/100" goes instead (all of it together ran over the heart).
 static func health_text(hp: int, cold: bool) -> String:
-	return "%s %d/%d" % ["Cold!" if cold else "Health", hp, Defs.HERO_HP]
+	return "Cold! Health %d" % hp if cold else "Health %d/%d" % [hp, Defs.HERO_HP]
 
 ## Colonists who are down, in words.
 static func hurt_text(n: int) -> String:
@@ -580,7 +583,16 @@ func _fit_card() -> void:
 	shelter_label.tooltip_text = _shelter_raw if cut else ""
 	shelter_label.mouse_filter = Control.MOUSE_FILTER_PASS if cut else Control.MOUSE_FILTER_IGNORE   # hover = the full line
 	_card.reset_size()
+	_bar_follow()
 
+## Lane first-hour: main refreshes the goods bar before this card, so a card that grew (storm, night) lay over the bar's
+## left end until the bar's next refresh. The bar moves over with the card at once.
+func _bar_follow() -> void:
+	var hc = get_parent().get("hud_colony") if get_parent() != null else null
+	if hc != null and is_instance_valid(hc) and hc.has_method("follow_card"):
+		hc.follow_card()
+
+const DAY_TIP := "A new day starts at 06:00 in the morning."
 const SHELTER_LINES := 2
 
 ## `wrapped` (already broken into lines no wider than `width`) kept to `n` lines; a cut ends its last line with
@@ -743,6 +755,7 @@ func refresh(sim) -> void:
 		_fit_card()
 	elif chip_was != weather_chip.visible:
 		_card.reset_size()
+		_bar_follow()
 	weather_label.visible = w != ""
 	shelter_label.visible = sh != ""
 	if _weather_raw != w or _shelter_raw != sh:

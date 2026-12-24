@@ -333,7 +333,7 @@ func scene_test_health_words_keep_off_the_heart(t) -> void:
 			hs.refresh(main.sim)
 			_sort(hs.root)
 			var l: Label = hs.hp_label
-			t.check(l.text == ("Cold! %d/%d" if cold > 0 else "Health %d/%d") % [Defs.HERO_HP, Defs.HERO_HP], "%s: '%s'" % [sz, l.text])
+			t.check(l.text == ("Cold! Health %d" % Defs.HERO_HP if cold > 0 else "Health %d/%d" % [Defs.HERO_HP, Defs.HERO_HP]), "%s: '%s'" % [sz, l.text])
 			var f := l.get_theme_font(&"font")
 			var w := f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
 			var box := l.get_global_rect()

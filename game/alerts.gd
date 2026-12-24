@@ -23,6 +23,8 @@ const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")   # _stage():
 const EconDefs = preload("res://sim/econ/defs_econ.gd")
 const Tech = preload("res://sim/tech.gd")
 const Goals = preload("res://sim/goals.gd")   # lane goal-cards
+const Levels = preload("res://sim/levels.gd")
+const Raids = preload("res://sim/army/raids.gd")
 
 const POLL_S := 0.25
 const SOUND_GAP_MS := 1200                    # at most one chime per 1.2 s (later news still toasts)
@@ -65,6 +67,8 @@ var last_stage_text := ""                     # "Stage N reached: <what's new>"
 var last_stage_line := ""                     # the what's-new line alone
 var goal_ui = null                            # lane goal-cards: ui/goal_cards.gd, attached on the first real poll
 var _goals_done := 0                          # my finished goal count at the last poll
+var _burning := {}                            # lane first-hour: building ids on fire at the last poll
+var _robbed := {}                             # raid ids whose robbery of my colony is told
 var _unl := {}                                # unlock snapshot at the last stage: "menu:id" / "kind:id" / "tech:id" -> name
 
 func _exit_tree() -> void:
@@ -116,6 +120,14 @@ func poll() -> void:
 	_deliver(items)
 	if up > 0:
 		_stage_notice(up, sounds == s0)
+	var hot := _new_fires(c)
+	var lost := _new_robberies(s)
+	if main.hud == null or not main.hud.has_method("notice"):
+		return
+	if lost > 0:
+		main.hud.notice("Bandits robbed your stores!", "They took %d goods. Soldiers near home can stop the next raid." % lost)
+	if hot != "":                             # last: the fire is the one to act on now
+		main.hud.notice(hot, "Free people run to put it out. A well close by helps.")
 
 func _deliver(items: Array) -> void:
 	if items.is_empty():
@@ -153,6 +165,41 @@ func prime() -> void:
 	_goals_done = MeView.player(s, me).goals.done.size()
 	stage = WorldSnapshot._stage(c)
 	_unl = _unlocks(c)
+	_burning.clear()
+	_robbed.clear()
+	_new_fires(c)                             # what burns or was robbed before is not news
+	_new_robberies(s)
+
+# --- Danger (lane first-hour) ----------------------------------------------------------------------------------------
+# A house on fire and a robbery each get the HUD's card: the toast alone was gone before anybody read it. Read from the
+# state, as the rest here: the sim's news list is emptied before a poll sees it.
+
+## "" or the card's title for buildings of mine that caught fire since the last poll.
+func _new_fires(c) -> String:
+	var now := {}
+	var fresh: Dictionary = {}
+	for b: Dictionary in c.buildings:
+		if int(b.get("fire", 0)) > 0:
+			now[int(b.id)] = true
+			if not _burning.has(int(b.id)):
+				fresh = b
+	_burning = now
+	if fresh.is_empty():
+		return ""
+	return "The %s is on fire!" % Levels.name_of(fresh).to_lower() if now.size() == 1 else "%d buildings are on fire!" % now.size()
+
+## Goods and arms bandits carried off from my colony since the last poll (a party walks home with them for a while).
+func _new_robberies(s) -> int:
+	var rs = s.get("raids")
+	if rs == null:
+		return 0
+	var n := 0
+	for rid: int in rs.party_raids():
+		if _robbed.has(rid) or rs.raid_state(rid) != Raids.RS_LEAVING or int(rs.raid_info(rid).get("pid", -1)) != me:
+			continue
+		_robbed[rid] = true
+		n += rs.raid_loot(rid)
+	return n
 
 # --- Stage-up (qa-1210) ----------------------------------------------------------------------------------------------
 

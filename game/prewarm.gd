@@ -170,6 +170,7 @@ func _put_label() -> void:
 	dark.set_anchors_preset(Control.PRESET_FULL_RECT)
 	cover.add_child(dark)
 	cover.add_child(label)
+	cover.add_child(LandingCover.note(sz))
 
 ## While the cover is up every key press stops here (this node is main's last child: it sees input before main and
 ## its other children). Releases go on (main's held keys, a Tab list's hold). Clicks / wheel: the still eats them.

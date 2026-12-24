@@ -49,9 +49,9 @@ const K_FROM_BIG := 1000         # polish-1210: short_num's k style starts here 
 const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.5)   # a locked tile's icon + name (the lock mark stays full)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" in the tooltip (palette CLOTH_RED[1], dark on the cream)
 const COST_TEXT := Color("#4a3b2c")  # the build dock's cost colour: the citizens "who builds this" tooltip line
-const MORE_NOTE := "Bridges, docks, harbours and outposts are in Build mode (key 1), same buttons."
+const MORE_NOTE := "Bridges, docks, harbours, outposts: press 1 twice for Build mode."   # twice: the first 1 closes this
 ## With citizens on the second line is CIT_NOTE, so the first says both how to place and where docks are (play-fix 3).
-const MORE_NOTE_CIT := "Click a building, click to place it" + SEP + "Bridges, docks, outposts: Build mode (key 1)"
+const MORE_NOTE_CIT := "Click one, then place it" + SEP + "Bridges, docks, outposts: press 1 twice (Build mode)"
 const CIT_NOTE := "Everything you place is public. Families build the crest-marked kinds for themselves."
 const CIT_TIP := {
 	"private": "Families build these for themselves: theirs are private, the government can't use them.\nYours would be public: built by the works crew or the hero from public stock.",

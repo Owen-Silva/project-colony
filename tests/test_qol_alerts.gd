@@ -324,3 +324,52 @@ static func _two_polls(a) -> void:
 	a._last_sound_ms = -1000000
 	a.poll()
 	a.poll()
+
+# --- Lane first-hour, row 16: a fire and a robbery each get the card, once ---
+
+const Hazards = preload("res://sim/hazards.gd")
+const Raids = preload("res://sim/army/raids.gd")
+
+## Red without the _new_fires(c) call in game/alerts.gd poll; the cause is red without `bolt` in sim/hazards.gd ignite.
+func scene_test_fire_card_comes_once_and_names_the_cause(t) -> void:
+	var m = _new_main(t)
+	var a = _alerts(m)
+	var b := _site(m)
+	b.done = true
+	a.poll()
+	a.poll()
+	m.hud.notice_text = ""
+	m.sim.events.clear()
+	t.check(Hazards.ignite(m.sim.colony, b, true), "the house burns")
+	t.check(not m.sim.events.is_empty() and str(m.sim.events[-1]).contains("Lightning set the"), "the news names the cause: %s" % [m.sim.events])
+	a.poll()
+	t.check(m.hud.notice_text.begins_with("The ") and m.hud.notice_text.contains("is on fire!"), "the fire card: %s" % m.hud.notice_text)
+	m.hud.notice_text = ""
+	a.poll()
+	t.check(m.hud.notice_text == "", "told once: %s" % m.hud.notice_text)
+	m.queue_free()
+
+## Red without the _new_robberies(s) call in game/alerts.gd poll.
+func scene_test_robbery_card_tells_the_loss_once(t) -> void:
+	var m = _new_main(t)
+	var a = _alerts(m)
+	var s = m.sim
+	var home = s.colony.home
+	s.raids.set_colony(0, home.x, home.y, 1000, 0, 0, false)
+	var cid: int = s.raids.add_camp(home.x + 300, home.y, 0, s.tick)
+	var rid: int = s.raids.next_raid_id
+	s.raids._launch(cid, 0, 4, s.tick, 0, 0, 0, 0, 0, 10000)
+	s.raids.party_add(rid, 0)
+	a.poll()
+	a.poll()
+	m.hud.notice_text = ""
+	s.raids.add_loot(rid, 40)
+	a.poll()
+	t.check(m.hud.notice_text == "", "no card while they still rob: %s" % m.hud.notice_text)
+	s.raids.set_raid_state(rid, Raids.RS_LEAVING)
+	a.poll()
+	t.check(m.hud.notice_text.contains("They took 40 goods"), "the robbery card: %s" % m.hud.notice_text)
+	m.hud.notice_text = ""
+	a.poll()
+	t.check(m.hud.notice_text == "", "told once: %s" % m.hud.notice_text)
+	m.queue_free()
