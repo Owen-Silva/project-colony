@@ -77,7 +77,7 @@ func _steps(sz: Vector2i) -> void:
 	_q.append([0.8, func(): _card("fire_" + h, "is on fire!")])
 	_q.append([0.1, _rob])
 	_q.append([0.8, func(): _card("robbed_" + h, "Bandits robbed your stores!")])
-	_q.append([0.1, func(): main.hud._notice_until = 1; main.sim.day = 3])
+	_q.append([0.1, func(): main.hud.clear_news(); main.hud._notice_until = 1; main.sim.day = 3])
 	_q.append([0.8, func(): _shot("folded_" + h); _ok(_alerts().goal_ui.shown == "wait" and _alerts().goal_ui.wait_btn.text.begins_with("Next: "), "%s folded: '%s'" % [h, _alerts().goal_ui.wait_btn.text])])
 	_q.append([0.1, _cover_up])
 	_q.append([0.4, func(): _shot("cover_" + h); _ok(_cover.visible, "%s the cover shows" % h); _cover.queue_free()])
@@ -90,6 +90,7 @@ func _fresh() -> void:
 	main.prefs.goals_open = []
 	_alerts().stage = 1
 	_alerts()._unl = _unl.duplicate()
+	main.hud.clear_news()                   # also the unread card that came back after the fire (news-said)
 	main.hud.notice_text = ""
 
 func _rob() -> void:
