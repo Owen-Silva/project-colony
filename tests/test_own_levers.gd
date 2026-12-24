@@ -12,6 +12,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Contract = preload("res://ui/contract.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const Ed = preload("res://tests/test_edminister.gd")
 const TownRig = preload("res://tests/test_gov_screen.gd")
 const Wire = preload("res://tests/test_army_wire.gd")
@@ -91,13 +92,28 @@ func _paid(t, s, grant: int, bonus: int) -> int:
 
 func test_school_words(t) -> void:
 	var g := _row("study_grant")
-	t.check(GovScreen.school_line(g, 2, 14) == "Public meals a day for each student. Today: 14 students x 2 = 28 meals", "%s" % GovScreen.school_line(g, 2, 14))
-	t.check(GovScreen.school_line(g, 1, 1) == "Public meals a day for each student. Today: 1 student x 1 = 1 meal", "one of each: %s" % GovScreen.school_line(g, 1, 1))
+	t.check(GovScreen.school_line(g, 2, 14) == "Meals a day for each student. Today: 14 students x 2 = 28 meals", "%s" % GovScreen.school_line(g, 2, 14))
+	t.check(GovScreen.school_line(g, 1, 1) == "Meals a day for each student. Today: 1 student x 1 = 1 meal", "one of each: %s" % GovScreen.school_line(g, 1, 1))
 	t.check(GovScreen.school_meals(0) == "0 meals" and GovScreen.school_meals(1) == "1 meal", "meal and meals")
 	for row in GovScreen.SCHOOL_ROWS:
 		t.check(String(row[0]) in ["study_grant", "post_bonus"], "a lever the sim takes: %s" % row[0])
 		for part in [row[1], row[2], row[4]]:
 			t.check(not String(part).contains(" - ") and not String(part).contains(";"), "plain words: %s" % part)
+
+## A row's whole line can be read on the page, also in a big town at the most meals.
+func scene_test_school_line_fits_its_row(t) -> void:
+	var m = _open(t, Ed._town(43))
+	var g = _laws(m)
+	for row in GovScreen.SCHOOL_ROWS:
+		var note: Label = g.school_ctl[String(row[0])].note
+		var room: float = GovScreen.PAGE_ART.x * GameTheme.ui_scale
+		for c in note.get_parent().get_children():
+			if c != note:
+				room -= (c as Control).get_combined_minimum_size().x + note.get_parent().get_theme_constant("separation")
+		var line := GovScreen.school_line(row, CE.SCHOOL_LEVER_MAX, 999)
+		var w: float = note.get_theme_font("font").get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, note.get_theme_font_size("font_size")).x
+		t.check(w > 0 and w <= room, "'%s' is %.0f px wide, the row has %.0f" % [line, w, room])
+	m.queue_free()
 
 func scene_test_school_steppers(t) -> void:
 	var s = Ed._town(43)
@@ -166,6 +182,8 @@ func scene_test_school_overrule_and_hand_back(t) -> void:
 	var back := _btn(g, "HandBack_school")
 	t.check(lock.visible and (g.school_lock.label as Label).text.contains(off.official_name(EDU)), "the row names the minister: %s" % (g.school_lock.label as Label).text)
 	t.check(not back.visible, "nothing to hand back yet")
+	var tall: float = (g.pages.laws as Control).get_combined_minimum_size().y / GameTheme.ui_scale
+	t.check(tall <= GovScreen.PAGE_ART.y, "with the minister's row the page still ends above the footer line: %.0f of %.0f" % [tall, GovScreen.PAGE_ART.y])
 	var v := GovScreen.school_value(s, "study_grant")
 	var name := "SchoolUp_study_grant" if v < CE.SCHOOL_LEVER_MAX else "SchoolDown_study_grant"
 	var want := v + (1 if v < CE.SCHOOL_LEVER_MAX else -1)

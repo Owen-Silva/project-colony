@@ -80,9 +80,9 @@ const LEVY_STEP := 500
 ## Lane own-levers: the two school levers the sim takes from the player (econ_set_school), as steppers on the Laws page.
 ## [lever, name, what one step pays, [one person, several people], hover text]
 const SCHOOL_ROWS := [
-	["study_grant", "Study grant", "Public meals a day for each student.", ["student", "students"],
+	["study_grant", "Study grant", "Meals a day for each student.", ["student", "students"],
 		"Families with someone studying get these meals each morning, from public food.\nIf public food runs out, some of them go without."],
-	["post_bonus", "Skilled post bonus", "Public meals a day for each skilled crew member.", ["person", "people"],
+	["post_bonus", "Skilled post bonus", "Meals a day for each skilled worker.", ["person", "people"],
 		"Works crew in a job that needs school get these meals each morning, from public food.\nIf public food runs out, some of them go without."],
 ]
 const SCHOOL_NAME_W := 92          # art px: "Skilled post bonus" does not fit NAME_W
@@ -395,6 +395,7 @@ func update_tabs(s) -> void:
 # --- Laws --------------------------------------------------------------------------------------------------------
 
 func _build_laws(pg: VBoxContainer) -> void:
+	GameTheme.set_sep(pg, 2)   # the fullest page: with a minister's "Run by" row it ran into the footer line at 3
 	var pr := EUI.hbox(pg, 3)
 	EUI.cell(pr, "Quick set", NAME_W)
 	for p in PRESETS:
@@ -696,7 +697,7 @@ static func school_people(cit) -> Vector2i:
 static func school_meals(n: int) -> String:
 	return "%d %s" % [n, "meal" if n == 1 else "meals"]
 
-## "Public meals a day for each student. Today: 14 students x 2 = 28 meals"
+## "Meals a day for each student. Today: 14 students x 2 = 28 meals"
 static func school_line(row: Array, meals: int, people: int) -> String:
 	return "%s Today: %s %s x %d = %s %s" % [row[2], EUI.num(people), row[3][0 if people == 1 else 1], meals,
 		EUI.num(people * meals), "meal" if people * meals == 1 else "meals"]
