@@ -436,11 +436,13 @@ func test_craft_no_town_wakes_for_one_that_is_up(t) -> void:
 
 # --- A place picked and taken back -----------------------------------------------------------------------------------
 
-## The ship is up there with all aboard, `n` ticks on still: "" or what is wrong.
-static func _still_up(u, id: int, to: int, n: int) -> String:
+## The ship is up there with `aboard` (no hero in it: he is on the ground at home), `n` ticks on still: "" or what is wrong.
+static func _still_up(u, id: int, to: int, n: int, aboard := HERO) -> String:
 	R._steps(u, n)
 	var r: Dictionary = u.fleet.ship(id)
-	return "" if int(r.ph) == Ships.Ph.ORBIT and int(r.to) == to and r.at == [] and r.load.has("hero") and u.where(0) == -1 else str(r)
+	var hero: bool = aboard.has("hero")
+	return "" if int(r.ph) == Ships.Ph.ORBIT and int(r.to) == to and r.at == [] and r.load.has("hero") == hero \
+		and u.where(0) == (-1 if hero else u.HOME) else "%s, hero on %d" % [r, u.where(0)]
 
 func test_craft_a_place_taken_back(t) -> void:
 	for saved in [false, true]:
@@ -484,7 +486,7 @@ func test_craft_a_place_taken_back_while_it_waits(t) -> void:
 	t.check(_go(u, Rig._pad(u.home).id, 0) == Flights.E_MOST_SHIPS % 8, "its place up there is kept for it")
 	F._do(u, Commands.space_land(0, 1, -1, -1))
 	u.orbit = Orbit.new()
-	t.check(_still_up(u, 1, u.HOME, 200) == "", "taken back: up there it stays: %s" % [u.fleet.ship(1)])
+	t.check(_still_up(u, 1, u.HOME, 200, {}) == "", "taken back: up there it stays: %s" % [u.fleet.ship(1)])
 
 ## An older game would land both of them: it must refuse the save.
 func test_craft_the_save_of_one_on_its_way(t) -> void:
@@ -499,15 +501,18 @@ func test_craft_the_save_of_one_on_its_way(t) -> void:
 	t.check(int(r.ph) == Ships.Ph.WAY and SaveSystem.save_version_for(u) == SaveSystem.ORBIT_SAVE_VERSION, "on its way down")
 
 func test_craft_a_place_that_is_gone(t) -> void:
-	var g := _game()
-	var u = g[0]
-	_order_up(u, g[1], u.HOME)
-	R._steps(u, int(u.fleet.ship(1).t1) - u.tick + 2)
-	var at := _home_spot(u)
-	F._do(u, Commands.space_land(0, 1, at.x, at.y))
-	u.fleet.ship(1).at = [0, 0]                # what was picked is no place any more
-	t.check(Manifest.put_error(u.home, 0, HERO, Vector2i.ZERO) != "", "nobody can land in the corner")
-	t.check(_still_up(u, 1, u.HOME, 200) == "", "back in orbit, and it stays there: %s" % [u.fleet.ship(1)])
+	for aboard: Dictionary in [HERO, {}]:
+		var g := _game()
+		var u = g[0]
+		if not aboard.is_empty():
+			F._do(u, Commands.space_load(0, g[1], aboard))
+		_order_up(u, g[1], u.HOME)
+		R._steps(u, int(u.fleet.ship(1).t1) - u.tick + 2)
+		var at := _home_spot(u)
+		F._do(u, Commands.space_land(0, 1, at.x, at.y))
+		u.fleet.ship(1).at = [0, 0]                # what was picked is no place any more
+		t.check(Manifest.put_error(u.home, 0, HERO, Vector2i.ZERO) != "", "nobody can land in the corner")
+		t.check(_still_up(u, 1, u.HOME, 200, aboard) == "", "%s: back in orbit, and it stays there: %s" % [aboard, u.fleet.ship(1)])
 
 # --- Down ------------------------------------------------------------------------------------------------------------
 
@@ -716,6 +721,7 @@ func _load_kinds(t, m, s, pad: int) -> void:
 	_all_there(t, ls, false)
 	t.check(not ls.base_line.visible and ls.crew_note.text == Flights.E_FIGHTER, "the words: '%s'" % ls.crew_note.text)
 	t.check(ls.load_btn.disabled and ls.note.text == ls.NO_PILOT, "nobody picked: '%s'" % ls.note.text)
+	s.colony.stock[Defs.Res.LOGS] = 10   # a pack for a base would say what is short
 	ls.pack_base()                       # not even by the ways behind the hidden buttons
 	ls._crew(1)
 	ls._good(Defs.Res.LOGS, 10)
