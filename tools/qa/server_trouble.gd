@@ -8,9 +8,13 @@ extends SceneTree
 ##   TR end  who= t= <why the session ended>          back on the join page with this text
 ##   TR gap  who= t= ms=                              the world stood still this long (250 ms or more)
 ##   TR beat who= t= tick= online=                    every 10 s
+##   TR froze who= t= load= after_ms= ms= pid=        --freeze: stood still for ms, after_ms after it said "loaded"
+##   TR bye  who= t= pid=                             --until came: it leaves
 ## godot --headless --path . -s tools/qa/server_trouble.gd -- --name=Ann --port=P --t0=<unix s> --until=<s>
 ##   [--host=ADDR] [--code=C] [--profile=N] [--rejoin=S: press Join again S seconds after an end] [--bot] [--speed=N]
 ##   [--fast_until=<s>: speed 3 until then (the owner), then --speed] [--stop: ask the server to stop at --until]
+##   [--freeze=<s> --freeze_load=<n>: one frame of s seconds right after "loaded" for its n-th load (1 = its own join,
+##   2 = the next join of somebody else), as a slow PC's first pictures of a world do]
 
 const Session = preload("res://net/session.gd")
 const Bot = preload("res://tests/lockstep_bot.gd")
@@ -30,6 +34,9 @@ var acted := -1
 var beat := 0.0
 var fast := false
 var over := false
+var telling := -1      # the session's _loaded_u a frame ago: 0 or more = it is about to say "loaded"
+var loads := 0
+var told := 0          # when the last frame ran: "loaded" went out after it
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -109,6 +116,22 @@ func _ended(why: String) -> void:
 	else:
 		quit(0)
 
+## --freeze: the main thread stands still, so nothing is read or sent, just as in a long frame.
+func _freeze() -> void:
+	var u = net.get("_loaded_u")   # (null = the old release's session, which never says "loaded")
+	var was := telling
+	telling = int(u) if u != null else -1
+	var before := told
+	told = Time.get_ticks_msec()
+	if was < 0 or telling >= 0:
+		return
+	loads += 1
+	if not o.has("freeze") or loads != int(o.get("freeze_load", "1")):
+		return
+	var at := Time.get_ticks_msec()
+	OS.delay_msec(int(String(o.freeze).to_float() * 1000.0))
+	_out("froze", "load=%d after_ms=%d ms=%d pid=%d" % [loads, at - before, Time.get_ticks_msec() - at, int(net.my_pid)])
+
 func _process(_d: float) -> bool:
 	var ms := Time.get_ticks_msec()
 	if again_at > 0 and ms >= again_at:
@@ -121,10 +144,11 @@ func _process(_d: float) -> bool:
 		if o.has("stop") and net.is_admin():
 			_out("stop", str(net.stop_server()))
 		else:
-			_out("bye", "")
+			_out("bye", "pid=%d" % int(net.my_pid))
 			net.close()
 			quit(0)
 		return false
+	_freeze()
 	var s = net.ls.sim
 	if not inside or s == null:
 		return false
