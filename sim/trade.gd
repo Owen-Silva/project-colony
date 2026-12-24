@@ -58,6 +58,8 @@ const Player = preload("res://sim/player.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 const Lines = preload("res://sim/transport/lines.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
+const WATER_KEEP := 64       # ship routes whose check is remembered (_check_water)
 
 # --- Tunables ------------------------------------------------------------------------------------
 const CONTACT_TICKS := 60            # contact checks on ticks that are multiples of this (2 s)
@@ -116,6 +118,8 @@ var work := 0                # checks + swaps + contact scans run (tests, bench)
 var _sim: WeakRef
 var pid := 0                 # MP-WORLD: the player this trade belongs to (sim.acting at setup; never saved)
 var _dist := {}              # civ id -> road tiles capital -> crate
+var _water_ok := {}          # derived, never saved or hashed: a ship route's points -> its check (_check_water)
+var _water_seen: Array = []  # ... and the water it was made for
 var _check_at := {}          # civ id -> tick of its next daily check (in reach only)
 var _next_contact := 0
 var _ver := -1               # explore.version at the last exploration scan
@@ -509,7 +513,21 @@ func route_check(sim, cid: int, r: Dictionary) -> int:
 		return Lines.R_TAMPERED
 	if road_tiles(_capital(sim, cid), pts[0]) > COAST_R:
 		return R_NOT_COASTAL
-	return Lines.check_route(sim.world, tr.water, int(DT.MODE_VESSEL[mode]), pts)
+	return _check_water(sim.world, tr.water, int(DT.MODE_VESSEL[mode]), pts)
+
+## Lines.check_route, remembered for a ship (following a long voyage tile by tile takes some 25 ms, and mode_for, eta_of
+## and the Trade screen ask again and again). The answer hangs on the points and on which tiles are water only:
+## World.water_ver counts every edit of those, load_ver every load. So a remembered answer is always the fresh one.
+func _check_water(world, water, vkind: int, pts: Array) -> int:
+	if vkind != DT.V_SHIP or water != WaterRoute:         # a plane costs nothing; a test's own water is always asked
+		return Lines.check_route(world, water, vkind, pts)
+	var ver := [world.get_instance_id(), int(world.water_ver), int(world.load_ver)]
+	if ver != _water_seen or _water_ok.size() >= WATER_KEEP:
+		_water_seen = ver
+		_water_ok = {}
+	if not _water_ok.has(pts):
+		_water_ok[pts.duplicate()] = Lines.check_route(world, water, vkind, pts)
+	return int(_water_ok[pts])
 
 ## Player-facing text of a route reason (mode = DT.M_SHIP / M_PLANE).
 static func route_reason_text(code: int, mode: int) -> String:
