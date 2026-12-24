@@ -833,7 +833,199 @@ class Probe extends RefCounted:
 				int(e.market.prices[g]), int(f.vc_unit[fid]), int(f.profit_ema[fid]), int(e.ledger.bal(DE.ACC_FIRM + fid))])
 
 
+## Lane brick-4: from day LOOK_FROM on, once a minute, what the scripted player's rules and the game say about making each
+## public building one level bigger. Reads only; a line set every --every days, numbers are averages over the samples:
+## RU stands   kind=buildings at level 1/2/3/4, and who may be raised
+## RW kind>to  what holds it: "GAME: ..." = Levels.can_upgrade's own words, "HE: ..." = the player's own rule
+## RI          samples with no public upgrade open, with no site either, and what the game would have allowed then
+## RP          want list, goods under their mark, makers told to stand down, power, crew, coal, treasury
+## RO / RF     an upgrade seen begun / ended;  RX = an order the game refused, in its own words
+class Look extends RefCounted:
+	const LOOK_FROM := 50
+	const RAISE := ["research_hut", "sawmill", "mason", "quarry"]    # TownPlayer._raise4
+	var p = null
+	var sd := 0
+	var every := 5
+	var n := 0
+	var hold := {}               # "kind>to" -> {reason: building samples}
+	var idle := {}
+	var want := {}
+	var tight := {}
+	var stood := {}
+	var up_at := {}              # id -> [to, first tick, kind]
+	var refused := {}
+	var low := [1 << 30, 0]      # least and summed power per cent of the public machines
+	var low_n := 0
+	var short_n := 0
+	var sums := {}
+
+	func _add(d: Dictionary, k: String, v := 1) -> void:
+		d[k] = int(d.get(k, 0)) + v
+
+	## Before the player clears the messages.
+	func hear() -> void:
+		for e in p.s.events:
+			var line := str(e)
+			if line.begins_with("Can't "):
+				_add(refused, line.left(120))
+
+	func step() -> void:
+		var t: int = p.s.tick
+		if t < LOOK_FROM * DAY or t % MIN != 0:
+			return
+		_look(t)
+		if t % (every * DAY) == 0 and t > LOOK_FROM * DAY:
+			_report(t)
+
+	## The player's own rule for a building the game would let him raise ("" = he orders it at his next look).
+	func _rule(b: Dictionary, to: int, bricks: bool, any_up: bool, low_up: bool, kinds: Array) -> String:
+		if low_up:
+			return "one upgrade is open"
+		if bricks and to == 3 and RAISE.has(b.kind):
+			return "one upgrade is open" if any_up else ""
+		if not kinds.has(b.kind):
+			if b.kind == "coal_generator":
+				return "not on his list: power is not short"
+			for r in p.MARKS:
+				if p._real(p.MARKS[r][2]) == b.kind:
+					return "not on his list: its good is not short"
+			return "never on his list"
+		if b.kind == "research_hut" and to > 3:
+			return "never on his list"
+		var cost: Array = Levels.upgrade_cost(b.kind, to - 1, to)
+		for r in Defs.RES_COUNT:
+			if p._have(r) - int(p.owed4[r]) < (int(cost[r]) + 1) / 2:
+				return "on his list, under half the %s in store" % Defs.RES_NAMES[r]
+		return ""
+
+	func _whole(kind: String, to: int) -> bool:
+		var cost: Array = Levels.upgrade_cost(kind, to - 1, to)
+		for r in Defs.RES_COUNT:
+			if p._have(r) - int(p.owed4[r]) < int(cost[r]):
+				return false
+		return true
+
+	func _look(t: int) -> void:
+		var c = p.s.colony
+		n += 1
+		var pubs: Array = []
+		var any_up := false
+		var low_up := false
+		var sites := 0
+		var now := {}
+		for b in c.buildings:
+			if int(b.get("own", 0)) != 0 or b.has("eo"):
+				continue
+			pubs.append(b)
+			sites += int(not b.done and b.kind != "power_pole")
+			if b.has("up"):
+				any_up = true
+				low_up = low_up or int(b.up) < 3
+				now[int(b.id)] = true
+				if not up_at.has(int(b.id)):
+					up_at[int(b.id)] = [int(b.up), t, b.kind]
+					print("RO seed=%d day=%.1f %s#%d to %d begun" % [sd, float(t) / DAY, b.kind, int(b.id), int(b.up)])
+		for id in up_at.keys():
+			if not now.has(id):
+				print("RF seed=%d day=%.1f %s#%d to %d ended after %.1f days" % [sd, float(t) / DAY, up_at[id][2], id, up_at[id][0], float(t - int(up_at[id][1])) / DAY])
+				up_at.erase(id)
+		var q: Vector2i = p._power4()
+		var kinds: Array = ["coal_generator"] if q.y < q.x + 20 else []
+		short_n += int(not kinds.is_empty())
+		kinds.append("research_hut")
+		for r in p.tight_at:
+			kinds.append(p._real(p.MARKS[r][2]))
+			_add(tight, Defs.RES_NAMES[r])
+		var bricks: bool = c.cit != null and c.cit.chartered and c.tech.unlocked("brickmaking")
+		var can := [0, 0, 0, 0]      # to level 3, ... goods whole; to level 2, ... goods whole
+		var none_open: bool = not any_up
+		for b in pubs:
+			if b.done and p.busy4.get(int(b.id), true) == false:
+				_add(stood, b.kind)
+			if b.done and int(Levels.row(b).get("power_use", 0)) > 0:
+				low[0] = mini(low[0], int(b.get("pw", 0)))
+				low[1] += int(b.get("pw", 0))
+				low_n += 1
+			if not Levels.has_levels(b.kind) or not b.done:
+				continue
+			var lv: int = Levels.lv(b)
+			var no := String(Levels.can_upgrade(c, b, lv + 1))
+			if lv < 3 and no == "":
+				var i := 0 if lv == 2 else 2
+				can[i] += 1
+				can[i + 1] += int(_whole(b.kind, lv + 1))
+			if lv >= 3:
+				continue
+			var k := "%s>%d" % [b.kind, lv + 1]
+			if not hold.has(k):
+				hold[k] = {}
+			var why := "GAME: " + no
+			if no == "":
+				var he := _rule(b, lv + 1, bricks, any_up, low_up, kinds)
+				why = "HE: " + (he if he != "" else "orders it next")
+			_add(hold[k], why)
+		_add(idle, "no_upgrade_open", int(none_open))
+		_add(idle, "nor_a_site", int(none_open and sites == 0))
+		if none_open:
+			_add(idle, "level3_allowed", int(can[0] > 0))
+			_add(idle, "level3_allowed_goods_whole", int(can[1] > 0))
+			_add(idle, "level2_allowed", int(can[2] > 0))
+			_add(idle, "level2_allowed_goods_whole", int(can[3] > 0))
+		for w in p.wish_now.split(";", false):
+			_add(want, w.strip_edges())
+		_add(sums, "people", c.population())
+		_add(sums, "crew", c.cit.crew_ids().size())
+		_add(sums, "free_crew", p._free4().size())
+		_add(sums, "sites", sites)
+		_add(sums, "power_want", q.x)
+		_add(sums, "power_give", q.y)
+		for r in [Defs.Res.COAL, Defs.Res.IRON, Defs.Res.LOGS, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.BRICKS, Defs.Res.PARTS, Defs.Res.STEEL]:
+			_add(sums, Defs.RES_NAMES[r], p._have(r))
+
+	## Averages over the samples, the biggest first.
+	func _avg(d: Dictionary) -> String:
+		var ks: Array = d.keys()
+		ks.sort_custom(func(a, b): return int(d[a]) > int(d[b]) or (int(d[a]) == int(d[b]) and str(a) < str(b)))
+		var o := PackedStringArray()
+		for k in ks:
+			o.append("%s=%.2f" % [k, float(d[k]) / maxi(1, n)])
+		return " | ".join(o)
+
+	func _report(t: int) -> void:
+		var head := "seed=%d day=%d" % [sd, t / DAY]
+		var c = p.s.colony
+		var lvs := {}
+		for b in c.buildings:
+			if int(b.get("own", 0)) != 0 or b.has("eo") or not Levels.has_levels(b.kind):
+				continue
+			if not lvs.has(b.kind):
+				lvs[b.kind] = [0, 0, 0, 0, 0]
+			lvs[b.kind][clampi(Levels.lv(b), 1, 4) if b.done else 0] += 1
+		var o := PackedStringArray()
+		var ks: Array = lvs.keys()
+		ks.sort()
+		for k in ks:
+			o.append("%s=%d/%d/%d/%d+%d" % [k, lvs[k][1], lvs[k][2], lvs[k][3], lvs[k][4], lvs[k][0]])
+		print("RU %s (level 1/2/3/4 + sites) %s" % [head, " ".join(o)])
+		ks = hold.keys()
+		ks.sort()
+		for k in ks:
+			print("RW %s %s %s" % [head, k, _avg(hold[k])])
+		print("RI %s samples=%d %s" % [head, n, _avg(idle)])
+		print("RP %s want: %s ;; short: %s ;; stood down: %s" % [head, _avg(want), _avg(tight), _avg(stood)])
+		print("RP %s power_short_by_his_rule=%.2f machines_power least=%d mean=%d ;; treasury=%d arrears=%s ;; %s" % [head, float(short_n) / maxi(1, n),
+			low[0] if low_n > 0 else -1, low[1] / maxi(1, low_n), c.econ.ledger.bal(DE.ACC_GOV), c.econ.gov.in_arrears(), _avg(sums)])
+		print("RX %s refused orders %s said=%s" % [head, str(refused), str(p.said)])
+		n = 0
+		short_n = 0
+		low = [1 << 30, 0]
+		low_n = 0
+		for d in [hold, idle, want, tight, stood, sums, refused]:
+			d.clear()
+
+
 class ProbedTown extends BT.TownPlayer:
+	var look: Look = null
 	var probe: Probe = null
 	var shift := 0               # --neutral: ticks each order after the charter waits (the first one alone ended in the same HASH in 11 of 14 towns)
 	var due := -1
@@ -849,6 +1041,8 @@ class ProbedTown extends BT.TownPlayer:
 		super()
 
 	func _hear() -> void:         # once after each step
+		if look != null:
+			look.hear()
 		super()
 		if due >= 0 and int(s.tick) >= due:
 			due = -1
@@ -859,6 +1053,8 @@ class ProbedTown extends BT.TownPlayer:
 				print("NEUTRAL orders after the charter %d ticks late, the first at day %.4f" % [shift, float(s.tick) / DAY])
 		if probe != null:
 			probe.step()
+		if look != null:
+			look.step()
 
 
 func _arg(name: String, def: String) -> String:
@@ -886,6 +1082,10 @@ func _initialize() -> void:
 		if probe != null:
 			probe.s = world
 			p.probe = probe
+			p.look = Look.new()
+			p.look.p = p
+			p.look.sd = sd
+			p.look.every = probe.every
 		end = p.play_chain(float(days), wall)
 		print("JM seed=%d broke=%d deaths=%d %s ms=[%s]" % [sd, p.broke, p.deaths, p.levels(), ",".join(p.ms_rows)])
 	else:
