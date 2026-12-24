@@ -14,6 +14,8 @@ const WaterRoute = preload("res://sim/transport/water_route.gd")
 const CA = preload("res://sim/army/commands_army.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
 
 const SEED := 4242
 const REPS := 15
@@ -22,6 +24,7 @@ const LONG := 2900              # tiles of the long route (SHIP_RANGE is 3000)
 
 var s
 var far := Vector2i.ZERO        # start of the long ocean run
+var fleet := -1                 # the squad of _ships
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -40,6 +43,7 @@ func _run() -> void:
 	_validate(pts)
 	_ships(pts)
 	_line_and_trade(pts)
+	_home_from_sea()
 	_people()
 	_soldiers()
 	_drags()
@@ -154,7 +158,33 @@ func _ships(pts: Array) -> void:
 	if not us.is_empty():
 		_say("unload_at_planned", us)
 		_time("unload_at_planned_worst", Commands.unload_at(0, sq, at.x, at.y, []), 5)
-	_time("return_to_base", Commands.return_to_base(0, sq, []), 5)
+	fleet = sq
+
+## The fleet goes home without clicked waypoints, with its harbour on 24 different coasts: the simulation plans the way.
+func _home_from_sea() -> void:
+	var ports: Array = s.transport.ports_of(int(s.trade.pid))
+	var was: Array = ports.map(func(p): return p.berth)
+	var us: Array = []
+	var no := {}
+	for k in 24:
+		var b := _shore(far + Vector2i(120 * (k - 8), 90 * (k % 7 - 3)), 40 + 20 * (k % 5))
+		if b.x < 0:
+			continue
+		for p in ports:
+			p.berth = b
+		var c := Commands.return_to_base(0, fleet, [])
+		var t := Time.get_ticks_usec()
+		var why: String = s.army.return_to_base(fleet, [])
+		us.append(Time.get_ticks_usec() - t)
+		no[why] = int(no.get(why, 0)) + 1
+		s._apply(c)
+	if us.is_empty():
+		print("ORDERCOST return_to_base: no coast found")
+	else:
+		_say("return_to_base_planned", us)
+		print("ORDERCOST   answers: %s" % no)
+	for i in ports.size():
+		ports[i].berth = was[i]
 
 ## A land tile with water beside it near `c` (looking outward by `r`-tile steps), or (-1, -1).
 func _shore(c: Vector2i, r: int) -> Vector2i:
@@ -244,11 +274,54 @@ func _soldiers() -> void:
 	_spread("army_order_far_targets", func(x, y): return Commands.army_order(0, sqs, "move", x, y))
 	_spread("army_order_far_queued", func(x, y): return Commands.army_order(0, sqs, "move", x, y, true))
 
+## A drag that lays everything it can: `clear` takes it up again before each run and is not timed; `count` = what lies.
+func _drag(name: String, cmd: Dictionary, clear: Callable, count: Callable) -> void:
+	var us: Array = []
+	var laid := 0
+	for i in 5:
+		clear.call()
+		s.events.clear()
+		var n: int = count.call()
+		var c := cmd.duplicate(true)
+		var t := Time.get_ticks_usec()
+		s._apply(c)
+		us.append(Time.get_ticks_usec() - t)
+		laid = int(count.call()) - n
+	_say(name, us)
+	print("ORDERCOST   laid %d%s" % [laid, "" if s.events.is_empty() else ", says: %s" % s.events[s.events.size() - 1]])
+
+## A sandbox colony with a charter (every technology, stock without end) on a cleared field: nothing stops a drag early.
 func _drags() -> void:
+	Sandbox.enable(s, true)
+	print("ORDERCOST charter: '%s'" % Sandbox.charter(s))
+	s.step()
 	var h: Vector2i = s.colony.home
-	for n in [40, 200, 2000]:
-		_time("wall_drag_%d" % n, Commands.wall(0, h.x + 20, h.y + 20, h.x + 20 + n, h.y + 20, 0), 3)
-		_time("road_drag_%d" % n, Commands.road(0, h.x + 20, h.y - 20, h.x + 20 + n, h.y - 20), 3)
-		_time("wall_remove_%d" % n, Commands.wall_remove(0, h.x + 20, h.y + 20, h.x + 20 + n, h.y + 20), 3)
-		_time("trap_drag_%d" % n, Commands.trap(0, h.x + 20, h.y + 30, h.x + 20 + n, h.y + 30), 3)
-		_time("district_%d" % n, CE.district_paint(0, h.x + 20, h.y - 20, h.x + 20 + mini(n, 60), h.y + 40, n != 200), 3)
+	var x: int = h.x - 64
+	for dy in range(18, 34):
+		for dx in 161:
+			s.world.set_tile(posmod(x + dx, Defs.WORLD_W), h.y + dy, Defs.Terrain.GRASS)
+	var roads := func(): return s.colony.roads.size()
+	var traps := func(): return s.defences.r_key.size()
+	for n in [40, 160, 2000]:
+		var y: int = h.y + 20
+		_time("wall_drag_%d" % n, Commands.wall(0, x, y, x + n, y, 0), 3)
+		_time("wall_remove_%d" % n, Commands.wall_remove(0, x, y, x + n, y), 3)
+		y = h.y + 24
+		var off := Commands.road_remove(0, x, y, x + n, y)
+		_drag("road_drag_%d" % n, Commands.road(0, x, y, x + n, y), func(): s._apply(off.duplicate()), roads)
+		_time("road_remove_%d" % n, off, 3)
+		y = h.y + 28
+		var up := Commands.trap_remove(0, x, y, x + n, y)
+		_drag("trap_drag_%d" % n, Commands.trap(0, x, y, x + n, y), func(): s._apply(up.duplicate()), traps)
+		_time("trap_remove_%d" % n, up, 3)
+	if s.colony.econ == null:
+		print("ORDERCOST district: no charter, not measured")
+		return
+	var z = s.colony.econ.zoning
+	var side := 63                 # 64 x 64 tiles = the most one box may hold (ZONE_PAINT_MAX, DISTRICT_MAX)
+	_drag("district_64x64", CE.district_paint(0, h.x, h.y, h.x + side, h.y + side, true), func(): z._district = {},
+		func(): return z._district.size())
+	_time("district_off_64x64", CE.district_paint(0, h.x, h.y, h.x + side, h.y + side, false), 3)
+	_drag("zone_64x64", CE.zone_paint(0, h.x, h.y, h.x + side, h.y + side, DE.Z_RES), func(): z._zone = {},
+		func(): return z._zone.size())
+	print("ORDERCOST 60 steps after the drags: %.1f (worst %.1f)" % _steps(60))
