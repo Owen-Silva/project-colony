@@ -227,3 +227,18 @@ func _nap_esc(t, m, _s, _pad: int) -> void:
 	t.check(card.is_open(), "the card is up")
 	Rig.key(m, KEY_ESCAPE)
 	t.check(not card.is_open() and not m.hud.menu_open(), "Esc: card %s, pause menu %s" % [card.is_open(), m.hud.menu_open()])
+
+## Two cards say "While you were away": his own absence (the middle) and a planet that slept. Only one is up at a time.
+func scene_test_empty_one_away_card_at_a_time(t) -> void:
+	OrdersUi.new()._with_town(t, "one_card/", _one_card)
+
+func _one_card(t, m, _s, _pad: int) -> void:
+	var card = m.space_ui.away
+	var own = m.hud_survival.away_card
+	card._show({"body": 0, "name": "Home", "tick": 1, "days": 2, "goods": [], "came": 0, "born": 0, "hungry_days": 0}, 0)
+	own.visible = true
+	m.space_ui.refresh()
+	t.check(own.visible and not card.is_open(), "both cards are up")
+	own.visible = false
+	m.space_ui.refresh()
+	t.check(card.is_open() and card.line.text.contains("2 days"), "the planet's card does not come back after his own")
