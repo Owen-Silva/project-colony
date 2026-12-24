@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the tests of lanes stone-dry (1-37) and coal-way (C1-C25) fail without their repairs? Takes one repair out at a time, runs its test file and expects
+"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13) fail without their repairs? Takes one repair out at a time, runs its test file and expects
 a FAIL of the test named with it, then puts it back. A test that is red to begin with proves nothing and counts as MISSED.
 Run after an import, in a throwaway checkout: python3 tools/stone_findings.py <godot binary>
 CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
@@ -53,23 +53,36 @@ OLD = [
     ("C6", "only coal he has seen", C, "if not d.tiles.any(func(t): return ex.is_explored(t.x, t.y)) or Outp", "if Outp", "test_coal_way", "test_coal_beside_seen_ground_is_not_told"),
     ("C7", "the outpost's coal is told", C, "\t\tif next > 0:\n\t\t\tl[1] = next", "\t\tif false:\n\t\t\tl[1] = next", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
     ("C8", "an outpost's mine still digs", C, "\tif int(l[5]) > 0 and not n.has(\"say\"):", "\tif false:", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
-    ("C9", "coal nobody gets to is not counted", C, "if placement_error(k, p.x, p.y) == \"\" and Industry", "if Industry", "test_coal_way", "test_coal_nobody_gets_to_is_not_counted"),
+    ("C9", "coal nobody gets to is not counted", C, "\t\t\t\t\t\tif placement_error(k, p.x, p.y) == \"\" and Industry", "\t\t\t\t\t\tif Industry", "test_coal_way", "test_coal_nobody_gets_to_is_not_counted"),
     ("C10", "no mine researched: no warning", C, "n.has(\"look\") or not tech.kind_unlocked(k):", "n.has(\"look\"):", "test_coal_way", "test_no_warning_without_mines_or_in_a_sandbox"),
     ("C11", "a sandbox: no warning", C, "\tif sandbox or tick / 30 % 25 != (pid + 12) % 25:", "\tif tick / 30 % 25 != (pid + 12) % 25:", "test_coal_way", "test_no_warning_without_mines_or_in_a_sandbox"),
     ("C12", "no outpost told at the most", C, "\tif Outp.at_cap(self):\n\t\treturn \"your", "\tif false:\n\t\treturn \"your", "test_coal_way", "test_no_outpost_is_told_when_none_may_be_built"),
     ("C13", "a place that is taken is not told for long", C, "or placement_error(k, int(n.x), int(n.y)) != \"\")))", "))) ", "test_coal_way", "test_a_place_that_is_taken_is_not_told_for_long"),
     ("C14", "a used-up deposit names the way", C, "\t\t_event(line if warn or way == \"\" else line + \" \" + way)", "\t\t_event(line)", "test_coal_way", "test_the_last_deposit_at_home_ends"),
-    ("C15", "iron keeps its words", C, "\tif sandbox or not WAYS.has(ore):", "\tif not WAYS.has(ore):", "test_coal_way", "test_iron_keeps_its_words"),
+    ("C15", "a sandbox keeps the old words", C, "\tif sandbox or not WAYS.has(ore):", "\tif not WAYS.has(ore):", "test_coal_way", "test_a_sandbox_keeps_the_old_words"),
     ("C18", "the note is loaded", C, "\tways = d.ways if typeof", "\tways = {} if typeof", "test_coal_way", "test_the_note_is_saved_and_compared"),
     ("C19", "the note is compared", C, "\t\tk.append(\"ways\")", "\t\tpass", "test_coal_way", "test_the_note_is_saved_and_compared"),
     ("C20", "one town a tick", C, "\t\telif _my_turn():", "\t\telif _my_turn() or true:", "test_coal_way", "test_two_towns_look_for_stone_and_coal_in_turns"),
     ("C16", "a mine's last coal goes to the shared line", "sim/industry.gd", "\t\t\t\t\t\tc.deposit_ended(r)", "\t\t\t\t\t\tc._event(\"A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit.\")", "test_coal_way", "test_a_mine_digs_the_last_coal_of_its_deposit"),
-    ("C17", "the generator says no coal in the store", "ui/colony_hud.gd", "if st != \"no fuel\" or c._town_held(Defs.Res.COAL) > 0:", "if true:", "test_coal_way", "test_words_of_a_generator_without_coal"),
+    ("C17", "the generator says no coal in the store", "ui/colony_hud.gd", "if int(b.get(\"own\", 0)) != 0 or not d.has(\"craft\"):", "if true:", "test_coal_way", "test_words_of_a_generator_without_coal"),
     ("C24", "why it stands still comes first", "ui/colony_hud.gd", "lines.insert(int(fire > 0), dry)", "lines.append(dry)", "test_coal_way", "test_words_of_a_generator_without_coal"),
-    ("C25", "the card names the research", "ui/colony_hud.gd", "else c._way_line(Defs.Res.COAL)", "else c.way_out(Defs.Res.COAL)", "test_coal_way", "test_words_of_a_generator_without_coal"),
-    ("C21", "the used-up mine says the town's way", "ui/colony_hud.gd", "var way: String = \"\" if c._way_note(good).is_empty() else c.way_out(good)", "var way := \"\"", "test_coal_way", "test_words_of_a_used_up_mine"),
+    ("C25", "the card names the research", C, "\tvar w := \"\" if _way_note(r).is_empty() else _way_line(r)", "\tvar w := \"\" if _way_note(r).is_empty() else way_out(r)", "test_coal_way", "test_words_of_a_generator_without_coal"),
+    ("C21", "the used-up mine says the town's way", "ui/colony_hud.gd", "\tvar way: String = c.way_card(good) if c.WAYS.has(good) else \"\"", "\tvar way := \"\"", "test_coal_way", "test_words_of_a_used_up_mine"),
     ("C23", "a mine at home is no outpost's mine", C, "\t\t\t\t\telif Defs.tile_dist(Vector2i(int(b.x), int(b.y)), home) > Defs.COLONY_RADIUS:", "\t\t\t\t\telse:", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
     ("C22", "not to be built twice", C, "\t\tif _dug(k).has(int(n.dep)):", "\t\tif false:", "test_coal_way", "test_warned_once_with_the_other_deposit_at_home"),
+    ("O1", "iron ore has the warning", C, "\tR.IRON_ORE: {\"kind\": \"mine\", \"what\": \"iron ore\", \"dep\": Defs.Deposit.IRON, \"low\": 200},\n", "", "test_ore_way", "test_warned_below_200"),
+    ("O2", "warned below 200", C, "\"low\": 200}", "\"low\": 201}", "test_ore_way", "test_warned_below_200"),
+    ("O3", "the smelter's ore counts too", "ui/colony_hud.gd", "\t\tins = [[Industry.waiting_for(b), 1]] if", "\t\tins = [] if", "test_ore_way", "test_a_steel_mill_waits_for_coal"),
+    ("O4", "a family's shop buys its goods", "ui/colony_hud.gd", "if int(b.get(\"own\", 0)) != 0 or not d.has(\"craft\"):", "if not d.has(\"craft\"):", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
+    ("O5", "ore on hand: it runs", "ui/colony_hud.gd", "c._town_held(r) <= 0 and int(b.inp[r]) + int(b.inp_inc[r]) < int(p[1]) * bt", "c._town_held(r) <= 0", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
+    ("O6", "another reason stands alone", "ui/colony_hud.gd", "or not st in [\"\", \"worn\", \"low power\"]", "or false", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
+    ("O7", "the last batch is still in the fire", "ui/colony_hud.gd", "a.task.get(\"k\", \"\") == \"craft\" and int(a.task.get(\"b\", 0)) == int(b.id)", "false", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
+    ("O8", "the mine nobody has built", C, "if _way_undug(r) else \"\"", "if false else \"\"", "test_ore_way", "test_a_mine_nobody_has_built"),
+    ("O9", "the research a mine needs", C, "\tif not tech.kind_unlocked(k):\n\t\treturn \"Research %s first.\"", "\tif false:\n\t\treturn \"Research %s first.\"", "test_ore_way", "test_a_mine_nobody_has_built"),
+    ("O10", "a mine that still digs", C, "\t\tif id >= 0 and int(world.deposit(id).kind) == int(WAYS[r].dep) and deposit_left(id) > 0:\n", "\t\tif false:\n", "test_ore_way", "test_a_mine_nobody_has_built"),
+    ("O11", "a place nobody can build on is not told", C, "\t\t\tif placement_error(k, p.x, p.y) == \"\" and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):\n\t\t\t\treturn true", "\t\t\treturn true", "test_ore_way", "test_a_mine_nobody_can_build_is_not_told"),
+    ("O12", "the empty mine's line comes first", "ui/colony_hud.gd", "\"Status: \" + status_words(c, b, st) if st == \"deposit used up\" else no_ore_line(c, b, d, st)", "no_ore_line(c, b, d, st)", "test_ore_way", "test_the_card_of_an_empty_mine"),
+    ("O13", "worn is still said", "ui/colony_hud.gd", "\t\tif st == \"worn\":", "\t\tif false:", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
 ]
 
 

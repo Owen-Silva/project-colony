@@ -11,9 +11,9 @@ for s in ${SIZES:-1280x720 1024x768 393x852 568x320}; do
 		-s tools/qa/coal_way_shots.gd --no-title --seed=1 -- "--size=$s" "--out=shots/$s"
 	grep -aE "^CW " "shots/$s/run.log" | cut -c1-700
 	grep -am 5 -A3 -E "SCRIPT ERROR|Parse Error|Error calling method" "shots/$s/run.log" && bad=1
-	grep -aqE "^CW DONE .*shots=3" "shots/$s/run.log" || bad=1
-	grep -aq "^CW TOLD true" "shots/$s/run.log" || bad=1   # the warning itself is on the picture
-	case $s in 1280x720|393x852)                           # the generator's card says why it stands still, in sight
-		grep -aq "^CW FIRST true" "shots/$s/run.log" || bad=1 ;; esac
+	grep -aqE "^CW DONE .*shots=6" "shots/$s/run.log" || bad=1
+	[ "$(grep -ac "^CW TOLD true" "shots/$s/run.log")" = 2 ] || bad=1   # both warnings are on their pictures
+	case $s in 1280x720|393x852)                           # all four cards say why they stand still, in sight
+		[ "$(grep -ac "^CW FIRST true" "shots/$s/run.log")" = 4 ] || bad=1 ;; esac
 done
 echo "CW SHOTS $([ $bad = 0 ] && echo OK || echo BAD)"
