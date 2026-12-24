@@ -25,8 +25,6 @@ static func day(c, fams: Array) -> void:
 	var big: PackedInt32Array = fams[1]
 	if big.is_empty() or bool(c.host.cit_at_cap()):      # (a town that can't have another child needs no more beds)
 		return
-	var mem: Array = c.hh.members
-	var home: PackedInt32Array = c.hh.home
 	var room: int = (people + PER - 1) / PER - int(c.host.cit_upgrades_running())
 	if room <= 0:
 		return
@@ -38,6 +36,13 @@ static func day(c, fams: Array) -> void:
 	var spare: Dictionary = offer[1]
 	if steps.is_empty():
 		return
+	c.host.cit_pass(true)
+	_ask(c, big, money, steps, spare, room)
+	c.host.cit_pass(false)
+
+static func _ask(c, big: PackedInt32Array, money: Array, steps: Dictionary, spare: Dictionary, room: int) -> void:
+	var mem: Array = c.hh.members
+	var home: PackedInt32Array = c.hh.home
 	var start: int = posmod(int(c.host.cit_day()) * STRIDE, big.size())
 	var tries := 0
 	for i in mini(LOOK, big.size()):

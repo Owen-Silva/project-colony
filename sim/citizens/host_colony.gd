@@ -285,6 +285,7 @@ var _eng: Dictionary:
 	get: return _eng2[Look.on]
 	set(v): _eng2[Look.on] = v
 var _aidx := {}                    # derived (lane v021-citperf): agent id -> its last index in c.agents (never saved)
+var _apass := 0                    # derived (births-fix, cit_pass): 1 = inside a walk, 2 = and _aidx holds everybody
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
 ## save: adopted (below), unless it is a sandbox world (an old sandbox save keeps the old colony) or
@@ -2225,11 +2226,25 @@ func _agent(aid: int) -> Variant:            # Variant: an untyped return is inf
 	var i: int = int(_aidx.get(aid, -1))
 	if i >= 0 and i < ags.size() and ags[i].id == aid:
 		return ags[i]
+	if _apass == 1:                 # the walk's first miss: remember everybody once
+		_apass = 2
+		_aidx.clear()
+		for j in ags.size():
+			_aidx[int(ags[j].id)] = j
+		i = int(_aidx.get(aid, -1))
+		return ags[i] if i >= 0 else null
+	if _apass == 2:
+		return null                 # a soldier or a courier: away, not in c.agents
 	for j in ags.size():
 		if ags[j].id == aid:
 			_aidx[aid] = j
 			return ags[j]
 	return null
+
+## births-fix: around a walk over all households in which nobody is born, dies, leaves or comes back (weddings,
+## home growth). Soldiers and couriers stay members of their family, and each question about one searched the whole list.
+func cit_pass(on: bool) -> void:
+	_apass = 1 if on else 0
 
 ## Lane births (weddings.gd): what the daily wedding walk reads, without a record per person or building.
 func cit_ls(aid: int) -> int:

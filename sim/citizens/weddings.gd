@@ -20,6 +20,12 @@ const LOOK := 60              # homes looked at for a grown child in one day; a 
 
 ## Returns [people, homes with three or more in them], for home_growth.gd: one walk over the households for both.
 static func day(c) -> Array:
+	c.host.cit_pass(true)
+	var out: Array = _day(c)
+	c.host.cit_pass(false)
+	return out
+
+static func _day(c) -> Array:
 	var hh = c.hh
 	var sorts: Array = _sort_out(hh)
 	var with_home: PackedInt32Array = sorts[0]

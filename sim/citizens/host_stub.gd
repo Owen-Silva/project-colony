@@ -484,6 +484,9 @@ var grow_paid: Array = []       # [bid, hid, price] of every home that was made 
 var grow_no := {}               # bid -> why its lot can't grow
 var grow_asked := 0
 
+func cit_pass(_on: bool) -> void:
+	pass
+
 func cit_at_cap() -> bool:
 	return at_cap
 

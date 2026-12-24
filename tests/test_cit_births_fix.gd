@@ -7,6 +7,8 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const HomeGrowth = preload("res://sim/citizens/home_growth.gd")
 const Weddings = preload("res://sim/citizens/weddings.gd")
+const Sim = preload("res://sim/sim.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
 const Levels = preload("res://sim/levels.gd")
 const FamiliesPanel = preload("res://ui/families_panel.gd")
 const CW = preload("res://tests/test_crew_wage.gd")
@@ -150,3 +152,95 @@ func test_baby_moves_with_its_parent(t) -> void:
 	c.families.pregnant.append([int(c.tick) + 99999999, p[2], int(cit.hh.members[fam][0])])
 	cit.leave_family(aid)
 	t.check(int(c.families.pregnant[-2][1]) == 0 and int(c.families.pregnant[-1][1]) == p[2], "moved out again: %s" % [c.families.pregnant])
+
+# --- 8. The wedding and home growth walk with half the town away ------------------------------------------------------
+
+## A real town of 1,000 in families of two to four, one in five alone, `away` of them soldiers (out of colony.agents,
+## still in their families), chartered, with 200 homes.
+func _thousand(away: int):
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(31)
+	Sim.citizens_new_worlds = false
+	Sandbox.setup_new(s, Sandbox.START_TOWN)
+	s.step()
+	var c = s.colony
+	var sizes := [3, 4, 2, 4, 1]
+	var n := 0
+	while c.agents.size() < 1000:
+		var first := 0
+		for k in sizes[n % 5]:
+			var a: Dictionary = c._new_agent(c.home)
+			c.agents.append(a)
+			if k >= 3:
+				a["ls"] = 1
+			c.cit_host.added(a, first, true)
+			if k == 0:
+				first = int(a.id)
+		n += 1
+	var hs: PackedInt32Array = c.cit.hh.ids()
+	var made := 0
+	for r in range(3, 75):
+		for k in range(-r, r + 1, 3):
+			for off: Vector2i in [Vector2i(k, -r), Vector2i(k, r), Vector2i(-r, k), Vector2i(r, k)]:
+				var id: int = 0
+				if made < 200:
+					id = c.place("shelter", posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
+				if id > 0:
+					c.debug_complete(id)
+					while c.cit.hh.size_of(hs[made]) == 0:
+						made += 1
+					c.cit._set_owner(id, hs[made])
+					c.cit.hh.home[hs[made]] = id
+					for aid in c.cit.hh.members[hs[made]]:
+						c.cit_host.cit_set_home(aid, id)
+					made += 1
+	Sandbox.charter(s)
+	var gone := 0
+	var i: int = c.agents.size() - 1
+	while gone < away and i >= 0:                    # every other one, as a draft leaves gaps everywhere
+		c.agents.remove_at(i)
+		gone += 1
+		i -= 2 if i >= 2 else 1
+	return s
+
+func test_walk_cost_with_500_away(t) -> void:
+	for away in [0, 500]:
+		var s = _thousand(away)
+		var cit = s.colony.cit
+		var us: Array = []
+		for d in 15:
+			var t0 := Time.get_ticks_usec()
+			var fams: Array = Weddings.day(cit)
+			HomeGrowth.day(cit, fams)
+			us.append(Time.get_ticks_usec() - t0)
+		var homes := 0
+		for h in cit.hh.ids():
+			homes += int(cit.hh.home[h] > 0)
+		print("AWAYCOST %d here, %d away, %d families, %d with a home, us a day: %s" % [s.colony.agents.size(), away, cit.hh.ids().size(), homes, us])
+		var last: Array = us.slice(10)
+		last.sort()
+		t.check(s.colony.agents.size() == 1000 - away and homes >= 100, "%d here, %d homes" % [s.colony.agents.size(), homes])
+		t.check(away == 0 or int(last[2]) <= 300, "%d away: a day with nothing left to do costs %d us" % [away, last[2]])
+
+func test_walk_index_answers_as_before(t) -> void:
+	var s = GrowTest.new()._real()[0]
+	var c = s.colony
+	var h = c.cit_host
+	var gone: Dictionary = c.agents[3]
+	c.agents.remove_at(3)
+	var want: Array = []
+	for a in c.agents:
+		want.append(int(a.ls))
+	if not h.has_method("cit_pass"):
+		t.check(false, "one lookup for the walk")
+		return
+	h.cit_pass(true)
+	t.check(int(h.cit_ls(int(gone.id))) == -1, "somebody away has no life stage here")
+	var got: Array = []
+	for a in c.agents:
+		got.append(int(h.cit_ls(int(a.id))))
+	t.check(got == want, "everybody else as before")
+	h.cit_pass(false)
+	c.agents.insert(3, gone)
+	t.check(int(h.cit_ls(int(gone.id))) == int(gone.ls), "back again: found")
