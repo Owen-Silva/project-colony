@@ -769,7 +769,7 @@ func _draw_preview() -> void:
 ## Lane tower2: where the box's tag goes: its top left corner, or just under the tool card when that corner is above it.
 func _tag_at(p: Vector2) -> Vector2:
 	var z := maxf(main.zoom, 0.01)
-	var top: float = main.camera.position.y + (card_rect().end.y - main.screen_center().y) / z
+	var top: float = main.camera.position.y + (tools_rect().end.y - main.screen_center().y) / z
 	var tag_h := float((PixelFont.SIZE + 8) * GameTheme.ui_scale) / z
 	return Vector2(maxf(p.x, main.camera.position.x + (8.0 - main.screen_center().x) / z), maxf(p.y, top + tag_h))
 
@@ -1257,7 +1257,8 @@ func _place_zone_row() -> void:
 	zone_card.offset_bottom = o.y + sz.y
 
 ## Lane own-levers: the card and, while it shows, the row of kinds: what everything else keeps clear of.
-func card_rect() -> Rect2:
+## Not named card_rect: ui/hud.gd finds the clock card (ui/survival_hud.gd) among its siblings by that name.
+func tools_rect() -> Rect2:
 	var r := card.get_global_rect()
 	return r.merge(zone_card.get_global_rect()) if zone_card != null and zone_card.visible else r
 

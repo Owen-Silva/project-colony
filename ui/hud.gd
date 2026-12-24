@@ -1011,7 +1011,7 @@ func _command_card_rect() -> Rect2:
 	var c = cm.get("card")
 	if c == null or not is_instance_valid(c) or not (c is Control) or not (c as Control).is_visible_in_tree():
 		return Rect2()
-	return cm.card_rect() if cm.has_method("card_rect") else (c as Control).get_global_rect()   # own-levers: with the zone row
+	return cm.tools_rect() if cm.has_method("tools_rect") else (c as Control).get_global_rect()   # own-levers: with the zone row
 
 ## lane cit-ui2: a full-screen window (Government, People, Economy, Trade, Tech, Build, Storage, Overview...) is open:
 ## the toast never covers it (it sat on Government's tab row). ONE rule for all of them: the toast goes into the

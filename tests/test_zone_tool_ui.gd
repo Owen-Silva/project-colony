@@ -102,7 +102,10 @@ func scene_test_zone_button_needs_a_charter(t) -> void:
 	t.check(m.command.zone_layers.all(func(l): return not l.is_processing() and not l.visible), "and the tints with it")
 	b.pressed.emit()
 	t.check(m.command.tool == "zone_farms", "the next press holds the kind used last")
-	t.check(m.command.card_rect().encloses(m.command.zone_card.get_global_rect()), "the card's space counts the kinds")
+	t.check(m.command.tools_rect().encloses(m.command.zone_card.get_global_rect()), "the card's space counts the kinds")
+	m.hud._clock_hud = null
+	m.hud._clock_card_rect()
+	t.check(m.hud._clock_hud == m.hud_survival, "the HUD still finds the clock card, not Command mode")
 	m.sim.colony.econ._chartered = false
 	h._frames(m, 40)
 	t.check(m.command.tool == "" and not b.visible, "no charter any more: put away and gone")
