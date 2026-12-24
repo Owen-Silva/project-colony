@@ -2122,13 +2122,16 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 ## Lane fs-int (d): the panel's words for the sim's "target reached" (sim/automation.gd target_reached): the building
 ## stopped on purpose at its Stop at line (or, Stop at 0 in a citizens world, the public store's own line), and its
 ## crew come back by themselves once the stock drops below it. Read-only.
-static func target_lines(_c, b: Dictionary) -> Array:
+static func target_lines(c, b: Dictionary) -> Array:
 	var t := int(b.get("target", 0))
 	if t > 0:
 		# ONE short line, as "target reached" was: under the minimap the column is ~33 characters wide and every
 		# extra line pushed the panel up over the speed/zoom badge at 1280x720 and 1920x1080 (test_uifix_hud
 		# panel_keeps_minimap). The Stop at row right under it shows the number and the resource icon.
 		return ["Status: paused till below %d" % t]
+	var kept := Contract.saved_input(c, b)       # v0.3.1: it rests for want of stone it may use, not for want of need
+	if kept != "":
+		return ["Status: the town saves its %s" % kept]
 	return ["Status: paused, town has enough"]
 
 ## Called every frame while building: only real changes touch the controls (re-adding the colour

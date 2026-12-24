@@ -299,6 +299,13 @@ static func wait_lines(c, cost: Array, got: Array, who := "Waits") -> Array:
 		out.append(maker_line(c, maker))
 	return out
 
+## The input the town keeps for its sites, so public workshop b rests ("stone"), "" = that is not why it rests.
+static func saved_input(c, b: Dictionary) -> String:
+	if int(b.get("target", 0)) > 0 or c.cit == null or c.cit_host == null or c.cit_host.firm_rests(b):
+		return ""
+	var r: int = c.cit_host.input_kept(b)
+	return String(Defs.RES_NAMES[r]).to_lower() if r >= 0 else ""
+
 ## Who makes the good of `kind` (kiln, cement works, glassworks) here, and what the player can do.
 static func maker_line(c, kind: String) -> String:
 	var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
@@ -310,6 +317,9 @@ static func maker_line(c, kind: String) -> String:
 			for b in c.buildings:
 				if b.kind == kind and int(b.get("own", 0)) == 0 and not b.has("eo"):
 					var st := String(c.building_status(b))
+					if st == "target reached":
+						var kept := saved_input(c, b)
+						return "Your %s stands still: the town %s." % [nm, "saves its %s for building" % kept if kept != "" else "has enough %s" % good]
 					if st != "":
 						return "Your %s stands still: %s." % [nm, st]
 					return "Your %s has no workers." % nm if int(b.workers) <= 0 else "Your %s makes %s." % [nm, good]

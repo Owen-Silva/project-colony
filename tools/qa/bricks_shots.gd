@@ -76,6 +76,7 @@ func _menus(name: String) -> void:
 	main.inventory.scroll.ensure_control_visible(main.inventory.tiles["kiln"])
 	await _shot(name + "_picker")
 	main.inventory.close()
+	Contract._works_memo[0] = 0          # the clock stands still here: look again now
 	main.build_mode.enter()
 	await qa.wait(0.5)
 	var dock = main.build_mode.dock
