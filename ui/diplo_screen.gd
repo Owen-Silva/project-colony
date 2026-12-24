@@ -22,6 +22,7 @@ const ThreadView = preload("res://ui/diplo/thread_view.gd")
 const DealForm = preload("res://ui/diplo/deal_form.gd")
 const CivView = preload("res://ui/diplo/civ_view.gd")
 const CivWords = preload("res://ui/diplo/civ_words.gd")
+const DeskPhone = preload("res://ui/diplo/desk_phone.gd")
 
 const PANEL_ART := Vector2(516, 296)
 const TOP_ART := 56.0         # the toasts keep the strip above it
@@ -62,6 +63,7 @@ var finder := WayFinder.new()
 var view := ThreadView.new()
 var form: DealForm
 var civs: CivView
+var phone: DeskPhone          # the desk in a window narrower than itself
 var solo := false             # single player: no players, no letters
 var mailbox = null
 var log_ = null               # ui/diplo/pact_log.gd (letters_ui's)
@@ -168,6 +170,8 @@ func _init() -> void:
 	civs = CivView.new(col)
 	civs.send = _send
 	civs.badge = _badge
+	phone = DeskPhone.new(panel, top, [players_box, letters_box, civs.box], [rows_box.get_parent(), civs.rows_box.get_parent()],
+			[form.box, civs.form.box])
 	root.visible = false
 	set_process(false)
 
@@ -239,6 +243,8 @@ func escape() -> void:
 		close()
 
 func show_tab(t: String) -> void:
+	if t != tab:
+		phone.top()
 	tab = "civs" if solo else (t if t in ["letters", "civs"] else "players")
 	for b in [tab_players, tab_letters, tab_civs]:
 		b.visible = not solo
@@ -344,6 +350,7 @@ static func _version(s) -> int:
 func refresh() -> void:
 	if not _open:
 		return
+	phone.due = true
 	_vd = _version(sim)
 	var lt = LettersView.letters_of(sim)
 	_vl = int(lt.version) if lt != null else -1
@@ -398,6 +405,8 @@ func _process(dt: float) -> void:
 			form.refresh()
 		else:
 			view.live()
+	if phone.step():
+		_place()
 
 func _forget() -> void:
 	_rows_seen = []
@@ -478,9 +487,17 @@ func _place() -> void:
 	var art := root.size / k
 	var w := minf(PANEL_ART.x, art.x - EDGE_ART - MAP_ART)
 	var x := maxf(EDGE_ART, floorf((art.x - MAP_ART - w) / 2.0))
+	var tall := PANEL_ART.y
+	var narrow := w < PANEL_ART.x
+	if narrow:                        # no room beside the minimap: the desk stands over it, as tall as the window lets it
+		w = minf(PANEL_ART.x, art.x - 2.0 * EDGE_ART)
+		x = floorf((art.x - w) / 2.0)
+		tall = art.y
+	if _open:
+		phone.place(narrow, w * k)
 	var top := _top_px(k, x * k)
 	var at := Vector2(x * k, top)
-	var sz := Vector2(w * k, minf(PANEL_ART.y * k, root.size.y - top - EDGE_ART * k))
+	var sz := Vector2(w * k, minf(tall * k, root.size.y - top - EDGE_ART * k))
 	if panel.position != at or panel.size != sz:
 		panel.position = at
 		panel.size = sz

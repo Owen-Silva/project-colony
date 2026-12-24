@@ -21,6 +21,9 @@ const LettersView = preload("res://ui/letters/letters_view.gd")
 const WholeRows = preload("res://ui/whole_rows.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const ST = preload("res://tests/test_stage2.gd")
+const TDS = preload("res://tests/test_diplo_screen.gd")
+const TD = preload("res://tests/test_deals.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 
 ## Where TCD._solo hangs its desk: a window of our own size.
 class At extends RefCounted:
@@ -337,3 +340,118 @@ func test_r23_the_list_of_stone_users_is_whole(t) -> void:
 	t.check(takers == said, "they take stone: %s, the hover counts %s" % [takers, said])
 	for good in [Defs.Res.CUT_STONE, Defs.Res.BRICKS, Defs.Res.CONCRETE, Defs.Res.GLASS]:
 		t.check(makers.get(good, {}).size() == 1, "%s has one maker: %s" % [Defs.RES_NAMES[good], makers.get(good, {}).keys()])
+
+# --- the Diplomacy desk was wider than a 393 px screen ---
+
+## Let the desk see the window it is in, change what it must and take its new places.
+static func _see(c) -> void:
+	for i in 3:
+		c.tick()
+		_lay(c.desk.panel)
+
+## What stands outside the window or past the edge of the desk's own page, from side to side.
+static func _past(desk) -> Array:
+	var win: Vector2 = desk.root.size
+	var pr := Rect2(desk.panel.position, desk.panel.size)
+	var bad: Array = []
+	if pr.position.x < -0.5 or pr.end.x > win.x + 0.5 or pr.position.y < -0.5 or pr.end.y > win.y + 0.5:
+		bad.append("the desk %s in a window of %s" % [pr, win])
+	for n: Control in desk.panel.find_children("*", "Control", true, false):
+		if not (n is Label or n is BaseButton or n is LineEdit or n is TextEdit) or not n.is_visible_in_tree():
+			continue
+		var r: Rect2 = n.get_global_rect()
+		if r.position.x < desk.panel.global_position.x - 0.5 or r.end.x > desk.panel.global_position.x + pr.size.x + 0.5:
+			bad.append("%s '%s' from %d to %d" % [n.name, n.get("text"), r.position.x, r.end.x])
+	return bad
+
+static func _places(desk) -> Dictionary:
+	var out := {}
+	for n: Control in desk.panel.find_children("*", "Control", true, false):
+		if n.is_visible_in_tree():
+			out[n] = n.get_global_rect()
+	return out
+
+func _fits(t, c, what: String) -> void:
+	_see(c)
+	var bad := _past(c.desk)
+	t.check(bad.is_empty(), "%s: %d past the edge: %s" % [what, bad.size(), "; ".join(bad.slice(0, 5))])
+
+func scene_test_desk_civ_page_fits_a_phone(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for size: Vector2i in [Vector2i(393, 852), Vector2i(320, 568)]:
+		var s = TC._world()
+		var c = _desk_at(t, s, size)
+		var cid: int = TC._easy(s)
+		TCD._calm(s, c, cid)
+		TCD._show(t, c, cid)
+		var other: int = s.civs.civ_ids().filter(func(x): return x != cid)[0]
+		TCD._theirs(s, c, cid, Diplo.TRADE, other)
+		_fits(t, c, "%s, an offer of theirs" % size)
+		TCD._press(t, c, "OfferAgreement")
+		TCD._press(t, c, "AddTerm")
+		_fits(t, c, "%s, the agreement form" % size)
+		TCD._press(t, c, "SendAgreement")
+		_fits(t, c, "%s, sent" % size)
+		_shut(c, keep)
+
+func scene_test_desk_player_pages_fit_a_phone(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for size: Vector2i in [Vector2i(393, 852), Vector2i(320, 568)]:
+		TDS.Contract.unbind_net()
+		TDS.Contract.me_override = -1
+		var s = TD._stocked(t, 751)
+		if s == null:
+			return
+		var vp := SubViewport.new()
+		vp.size = size
+		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		t.root.add_child(vp)
+		GameTheme.ui_scale = GameTheme.scale_for(size)
+		var at := At.new()
+		at.root = vp
+		var c = TDS._client(at, s, 0)
+		c.ui.open_deals(1)
+		_fits(t, c, "%s, players" % size)
+		TDS._press(t, c, "OfferDeal")
+		TDS._pick(t, c, "GivePick", "logs")
+		TDS._pick(t, c, "WantPick", "stone")
+		_fits(t, c, "%s, the deal form" % size)
+		TDS._press(t, c, "SendOffer")
+		_fits(t, c, "%s, a deal on the page" % size)
+		for tab in ["letters", "civs"]:
+			c.desk.show_tab(tab)
+			_fits(t, c, "%s, %s" % [size, tab])
+		c.ui.detach()
+		vp.queue_free()
+	GameTheme.ui_scale = keep
+
+## A computer's window has the desk as it always was, also after a turn as a narrow one.
+func scene_test_desk_is_the_same_on_a_computer(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for size: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(640, 360)]:
+		var s = TC._world()
+		var c = _desk_at(t, s, size)
+		var k: int = GameTheme.ui_scale
+		var cid: int = TC._easy(s)
+		TCD._calm(s, c, cid)
+		TCD._show(t, c, cid)
+		TCD._press(t, c, "OfferAgreement")
+		_see(c)
+		t.check(c.desk.panel.size.x == 516.0 * k, "%s: the desk is %d wide" % [size, c.desk.panel.size.x])
+		t.check(not c.desk.phone.on and c.desk.phone.scroll == null and not EconPhone.touched(c.desk.panel), "%s: no phone part was made" % size)
+		if k == 1:
+			var was := _places(c.desk)
+			var vp: SubViewport = c.host.get_parent()
+			vp.size = Vector2i(393, 852)
+			_fits(t, c, "made narrow")
+			t.check(c.desk.phone.on, "narrow: the phone page is on")
+			vp.size = size
+			_see(c)
+			_see(c)
+			var now := _places(c.desk)
+			var moved: Array = []
+			for n in was:
+				if not now.has(n) or not (now[n] as Rect2).is_equal_approx(was[n]):
+					moved.append("%s %s, now %s" % [n.name, was[n], now.get(n, "gone")])
+			t.check(moved.is_empty() and now.size() == was.size(), "wide again: %d of %d parts moved: %s" % [moved.size(), was.size(), moved.slice(0, 5)])
+		_shut(c, keep)
