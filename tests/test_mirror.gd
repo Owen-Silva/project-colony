@@ -13,6 +13,7 @@ const Look = preload("res://sim/look.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 const FT = preload("res://tests/test_first_turn.gd")
 const Walk = preload("res://tests/mirror_walk.gd")
+const Known = preload("res://tests/mirror_known.gd")
 
 static func _both(h, l, cmds: Array) -> void:
 	for s in [h, l]:
@@ -232,3 +233,110 @@ static func _site_on_way(c, st: Dictionary) -> Array:
 				if c.placement_error(kind, posmod(p.x + off.x, Defs.WORLD_W), p.y + off.y) == "":
 					return [kind, posmod(p.x + off.x, Defs.WORLD_W), p.y + off.y]
 	return []
+
+# --- nothing new that a load leaves out ------------------------------------------------------------------------
+
+## Stamped with a tick on the host and not on the loaded one, and that is safe: they are stamped with sim.tick, which
+## has moved on before the first order of a turn asks.
+const STAMPS := ["host_colony.gd:_lit_tick", "host_colony.gd:_need_tick", "host_colony.gd:_need_tick2",
+	"host_colony.gd:_fr_tick", "host_colony.gd:_fr_tick2"]
+
+## {"file.gd:name": true} of tests/mirror_known.gd.
+static func _known() -> Dictionary:
+	var out := {}
+	for g in Known.KNOWN:
+		for f in g[1]:
+			for n in String(g[1][f]).split(" ", false):
+				out[f + ":" + n] = true
+	return out
+
+## "army.gd:rows[*].x (order)" -> "army.gd:rows".
+static func _name(key: String) -> String:
+	var at := key.rfind(":")
+	var n := key.substr(at + 1)
+	for stop in ["[", " ", "."]:
+		n = n.get_slice(stop, 0)
+	return key.get_slice(":", 0) + ":" + n
+
+## What the loaded one holds otherwise than the host: [names nobody has looked at yet, ticks remembered on the host only].
+static func _news(h, l, known: Dictionary) -> Array:
+	var names := {}
+	var stamps := {}
+	var clocks := [str(h.tick), str(h.tick - 1), str(h.army.now)]
+	var rows: Dictionary = Walk.diff(h, l)
+	for key in rows:
+		var r: Dictionary = rows[key]
+		var n := _name(key)
+		var row := "%s (%s: host %s, loaded %s)" % [n, r.at, r.host, r.load]
+		if not known.has(n) and not names.has(n):
+			names[n] = row
+		if h.tick > 1000 and String(r.host) in clocks and not STAMPS.has(n):
+			stamps[n] = row
+	return [names, stamps]
+
+func _mirror_world(t, what: String, h) -> void:
+	t.check(h != null, "%s: the world is there" % what)
+	if h == null:
+		return
+	var known := _known()
+	var l = FT._load(SaveSystem.to_json(h, 1))
+	t.check(l != null, "%s: the save loads" % what)
+	if l == null:
+		return
+	var parted := ""
+	for part in ["at the load", "60 steps on"]:
+		var got := _news(h, l, known)
+		for n in got[0]:
+			print("  [mirror] NEW %s %s: %s" % [what, part, got[0][n]])
+		t.check(got[0].is_empty(), "MIRROR %s, %s: not in the save and not in tests/mirror_known.gd: %s" % [what, part,
+			", ".join(PackedStringArray(got[0].keys()))])
+		t.check(got[1].is_empty(), "MIRROR %s, %s: a tick only the host remembers (Sim._forget_tick has to drop it): %s" % [
+			what, part, ", ".join(PackedStringArray(got[1].values()))])
+		if part == "at the load":
+			parted = _on(h, l, 60)
+	t.check(parted == "", "MIRROR %s: the two games part: %s" % [what, parted])
+
+static func _friend(s) -> void:
+	var o: Vector2i = s.players[0].colony.home
+	if s.add_player("Friend", "Folk", 1) == null:
+		s.add_player("Friend", "Folk", 1, s.find_landing(posmod(o.x + 300, Defs.WORLD_W), o.y))
+
+static func _played(s, steps: int):
+	for i in steps:
+		s.step()
+	return s
+
+func test_mirror_nothing_new_families(t) -> void:
+	var h = FT._load(FT._families(""))
+	_friend(h)
+	_mirror_world(t, "families and a friend", _played(h, 1500))
+
+func test_mirror_nothing_new_charter(t) -> void:
+	_mirror_world(t, "a town with its charter", _played(FT._load(FT._families(Sandbox.START_TOWN)), 1500))
+
+func test_mirror_nothing_new_army_at_the_town(t) -> void:
+	var h = load("res://tests/test_civ_war.gd")._here(t)[0]
+	h._raids_rebuild()
+	_mirror_world(t, "an army at the town", _played(h, 200))
+
+func test_mirror_nothing_new_siege(t) -> void:
+	var tt = load("res://tests/test_town_fight.gd")
+	var w: Array = tt._siege(t)
+	tt._troops(w[0], 48, w[3], w[4])
+	w[0]._raids_rebuild()
+	_mirror_world(t, "a siege", _played(w[0], 200))
+
+## The two checks above can go red: a name taken off the list, and a count stamped with the host's tick.
+func test_mirror_check_can_go_red(t) -> void:
+	var h = _played(FT._load(FT._families("")), 1500)
+	var l = FT._load(SaveSystem.to_json(h, 1))
+	var known := _known()
+	var name := ""
+	for key in Walk.diff(h, l):
+		if known.has(_name(key)):
+			name = _name(key)
+			break
+	known.erase(name)
+	t.check(name != "" and _news(h, l, known)[0].has(name), "a name that is not on the list is told: '%s'" % name)
+	h.colony.cit_host._bank_tick = h.colony.tick
+	t.check(_news(h, l, known)[1].has("host_colony.gd:_bank_tick"), "a tick only the host remembers is told")
