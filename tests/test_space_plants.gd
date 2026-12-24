@@ -107,8 +107,9 @@ func test_space_plants_real_cost(t) -> void:
 			t.check(int(e.get("cost", {}).get(Defs.RES_IDS[r], 0)) == int(cost[r]), "%s: the menu shows its real %s" % [kind, Defs.RES_NAMES[r]])
 			n += int(cost[r])
 		t.check(n > 0, "%s is not free" % kind)
-	for kind in ["kiln", "cement_works", "glassworks"]:
-		t.check(not Defs.has_kind(kind) and not Contract.is_buildable(kind), "%s stays a company's" % kind)
+	t.check(PLANTS.keys() == Defs.SPACE_PLANTS, "these two are the town's alone: %s" % [Defs.SPACE_PLANTS])
+	for kind in ["kiln", "cement_works", "glassworks"]:       # v0.3.1: the town's too, when no company sells their goods
+		t.check(Defs.TOWN_MAKERS.has(kind) and Contract.is_buildable(kind) and not Defs.SPACE_PLANTS.has(kind), "%s stays open to companies" % kind)
 
 ## A site takes its goods and builders like any other, then works, and gives goods back when it is pulled down.
 func test_space_plants_life(t) -> void:
