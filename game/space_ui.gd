@@ -227,6 +227,8 @@ func open_orbit(body: int) -> void:
 	orbit.open(main.uni, main.me, body)
 
 func _orbits() -> void:
+	if orbit == null:                     # a SpaceUi without its screens (tests/test_space_map.gd)
+		return
 	orbit.refresh()
 	var all: Array = []
 	for r: Dictionary in main.uni.orbit_alarms(main.me):
