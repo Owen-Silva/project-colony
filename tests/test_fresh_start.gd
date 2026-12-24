@@ -10,6 +10,8 @@ const Transport = preload("res://sim/transport/transport.gd")
 const Rel = preload("res://sim/army/relations.gd")
 const WR = preload("res://tests/test_army_wire_restart.gd")
 const Away = preload("res://tests/test_away.gd")
+const TB = preload("res://tests/test_bridges.gd")
+const Bridges = preload("res://sim/bridges.gd")
 const DAY := Defs.DAY_TICKS
 const LOST := "The colony is lost: every colonist is dead."
 
@@ -91,6 +93,43 @@ func test_fresh_old_town_is_cleared(t) -> void:
 	t.check(WR._fac_rows(s, 1) == 0 and WR._fac_squads(s, 1) == 0, "its soldiers are still there")
 	t.check(Away._said(s, "from the fallen colony", 0) == 0, "player 0 took goods")
 	t.check(s.players[0].colony.stock_total() <= his + 10, "player 0 has %d goods, had %d" % [s.players[0].colony.stock_total(), his])
+
+## away-fix 1: the lost town's bridge goes while a man of the other colony stands on it. He is on dry land in that same
+## tick: the list of fallen decks is in no save and no hash, so a save (or a joiner) between two ticks must not need it.
+func test_fresh_bridge_falls_under_a_friend(t) -> void:
+	var s = _hard(t)
+	if s == null:
+		return
+	var p = s.players[1]
+	var old = p.colony
+	var h: Vector2i = old.home
+	TB.paint(s.world, h.x + 16, h.y - 6, h.x + 31, h.y + 6, Defs.Terrain.GRASS)
+	TB.paint(s.world, h.x + 22, h.y - 6, h.x + 25, h.y + 6, Defs.Terrain.WATER)
+	var id: int = Bridges.place(old, "bridge_wood", h.x + 19, h.y, h.x + 28, h.y)
+	t.check(id > 0, "no bridge: " + Bridges.error(old, "bridge_wood", h.x + 19, h.y, h.x + 28, h.y))
+	if id <= 0:
+		return
+	old.debug_complete(id)
+	t.check(s.world.is_deck(h.x + 23, h.y), "the deck lies")
+	_lose(s, 1)
+	_soon(s, 1, 0)
+	var ag = s.players[0].colony.agents[0]
+	for i in 62:
+		if p.colony != old:
+			break
+		ag.x = Defs.wrap_x(h.x + 23) * Defs.SUB + Defs.SUB / 2
+		ag.y = h.y * Defs.SUB + Defs.SUB / 2
+		ag.path.clear()
+		s.step()
+	t.check(p.colony != old and not s.world.is_deck(h.x + 23, h.y), "the old town and its bridge are gone")
+	var dx: int = Defs.wrap_dx(int(ag.x) / Defs.SUB, h.x)
+	t.check(dx <= 21 or dx >= 26, "he stands in the water, %d tiles east" % dx)
+	t.check(s.world.fell.is_empty(), "a fallen deck waits for the next tick, a save would lose it")
+	var copy = WR._copy(s)
+	t.check(copy.state_hash() == s.state_hash(), "a loaded world is another one")
+	Away._steps(s, 30)
+	Away._steps(copy, 30)
+	t.check(copy.state_hash() == s.state_hash(), "a loaded world went another way")
 
 func test_fresh_nothing_follows_him(t) -> void:
 	var s = _hard(t)
