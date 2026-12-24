@@ -115,14 +115,26 @@ static func to_stock(sim, pid: int, goods: Array, lost: Array) -> void:
 		if n > g:
 			lost[r] = int(lost[r]) + n - g
 
-## Pay [[res, n], ...] x times from stock: all or nothing. True when paid.
-static func pay(sim, pid: int, cost: Array, times: int) -> bool:
+## Can the town pay [[res, n], ...] x times? With citizens only the public share may leave (colony.withdraw), however
+## much lies in the stores. The buttons that spend it ask this too, so they never offer what `pay` refuses.
+static func can_pay(sim, pid: int, cost: Array, times: int) -> bool:
 	var c = col(sim, pid)
 	if c == null:
 		return false
 	for e in cost:
-		if stock_free(c, int(e[0])) < int(e[1]) * times:
+		var r := int(e[0])
+		var have := stock_free(c, r)
+		if c.get("cit") != null:
+			have = mini(have, int(c.cit.public_stock(r)))
+		if have < int(e[1]) * times:
 			return false
+	return true
+
+## Pay [[res, n], ...] x times from stock: all or nothing. True when paid.
+static func pay(sim, pid: int, cost: Array, times: int) -> bool:
+	if not can_pay(sim, pid, cost, times):
+		return false
+	var c = col(sim, pid)
 	var got := []
 	for e in cost:
 		var want: int = int(e[1]) * times

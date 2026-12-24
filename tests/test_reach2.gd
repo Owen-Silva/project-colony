@@ -128,6 +128,70 @@ func scene_test_reach2_add_boat(t) -> void:
 func scene_test_reach2_add_plane(t) -> void:
 	_add_on(t, DT.P_AIRPORT, DT.V_CARGO_PLANE, "plane")
 
+## Lane reach-fix: goods the families own are in the stores but not the town's to spend. `short` units of every material
+## of `vk` are missing from the town's own share, and the families hold plenty.
+static func _share(s, vk: int, short: int) -> void:
+	var c = s.colony
+	var hid := int(c.cit.hh.ids()[0])
+	for e in DT.vdef(vk).cost:
+		var r := int(e[0])
+		c.cit.pub[r] = int(e[1]) - short
+		c.cit.hh.add_claim(hid, r, 500 - int(c.cit.hh.claim(hid, r)))
+		var all: int = c.cit.pub[r]
+		for h in c.cit.hh.ids():
+			all += int(c.cit.hh.claim(h, r))
+		c.stock[r] = all
+		c.stock_reserved[r] = 0
+
+func scene_test_only_the_towns_share_pays(t) -> void:
+	var vk := DT.V_CARGO_PLANE
+	var s = Sim.new()
+	Sim.citizens_new_worlds = true
+	s.new_game(SEED)
+	Sim.citizens_new_worlds = false
+	t.check(s.colony.cit != null and s.colony.cit.hh.ids().size() > 0, "a town with families")
+	if s.colony.cit == null or s.colony.cit.hh.ids().size() == 0:
+		return
+	s.transport = Transport.new()
+	var a: int = s.transport.add_port(s, 0, DT.P_AIRPORT, 0, A, A + Vector2i(0, 1), 0, false)
+	var b: int = s.transport.add_port(s, 0, DT.P_AIRPORT, 0, B, B + Vector2i(0, 1), 0, false)
+	var p = LinesPanel.new()
+	t.root.add_child(p)
+	p.command.connect(func(c): s.enqueue(c))
+	var cost := "%s." % Lines.reason_text(Lines.R_COST, vk)
+	# Open line
+	_share(s, vk, 1)
+	t.check(s.colony.cit.check_ledger() == "", "the ledger adds up")
+	p.open(s, a)
+	p.v_pick.select(p.vkinds.find(vk))
+	p._vessel_changed()
+	t.check(p.send_btn.disabled and p.preview.text == cost, "one short in the town's share: Open line is grey ('%s')" % p.preview.text)
+	_share(s, vk, 0)
+	p._restate()
+	t.check(not p.send_btn.disabled, "just enough: Open line is lit ('%s')" % p.preview.text)
+	p.send()
+	s.step()
+	var ls: Array = s.transport.lines_of(0)
+	t.check(ls.size() == 1 and int(ls[0].b) == b, "and the sim opens it")
+	if ls.is_empty():
+		p.free()
+		return
+	# Add plane
+	var lid := int(ls[0].id)
+	_share(s, vk, 1)
+	_redraw(p)
+	var add: Button = p.list_box.get_node("Line_%d/Buttons/Add" % lid)
+	var note: Label = p.list_box.get_node("Line_%d/AddNote" % lid)
+	t.check(add.disabled and note.text.ends_with(cost), "one short in the town's share: Add plane is grey ('%s')" % note.text)
+	t.check(_sim_says(s, lid, cost) and _on_line(s, lid) == 1, "the sim refuses with the same words")
+	_share(s, vk, 0)
+	_redraw(p)
+	t.check(not add.disabled, "just enough: Add plane is lit ('%s')" % note.text)
+	add.pressed.emit()
+	s.step()
+	t.check(_on_line(s, lid) == 2, "and the sim adds it (%d)" % _on_line(s, lid))
+	p.free()
+
 ## A press the sim never answers (the other machine refused it) does not leave the button waiting for ever.
 func scene_test_reach2_add_wait_ends(t) -> void:
 	var w := _with_line(t, DT.P_DOCK, DT.V_BARGE)

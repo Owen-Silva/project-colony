@@ -449,12 +449,9 @@ func _precheck(pa: Dictionary, pb: Dictionary, vk: int, vd: Dictionary) -> int:
 		return Lines.R_BERTHS
 	return Lines.R_OK
 
+## The payment's own check: goods the families own are not the town's to spend.
 func _affords(vd: Dictionary) -> bool:
-	var c = Cargo.col(sim, pid)
-	for e in vd.get("cost", []):
-		if Cargo.stock_free(c, int(e[0])) < int(e[1]):
-			return false
-	return true
+	return Cargo.can_pay(sim, pid, vd.get("cost", []), 1)
 
 func _send_state() -> void:
 	var pending: bool = sim != null and _sent_until >= 0 and int(sim.tick) < _sent_until
