@@ -12,6 +12,7 @@ extends SceneTree
 ## Every run ends: at --days game days, --wall real seconds, or 2 MB of its own lines.
 ## godot --headless --path . -s tools/qa/bricks_town.gd -- --seed=1 [--days=40] [--raise=3|4|5] [--diff=chill|hard|peaceful]
 ##   [--stuck=40] [--wall=9000] [--trace=60] [--births=5] [--beds=newcomer]
+## --save=FILE: the world as a save file at the end (tools/qa/births_oldsave.gd loads it in a newer build).
 ## --births=N: every N days who lives here and why no child came (rows PEOPLE, HOMES, ASKED, PAY; read only: same HASH).
 ## --beds=newcomer: he builds a house when a newcomer finds fewer than 3 beds. Without it he counts every free bed, also
 ## those in a family's own home, which no newcomer gets (as in all runs before 12-24).
@@ -1069,6 +1070,10 @@ func _initialize() -> void:
 	if p.births_days > 0:
 		p._births_row(p.s.tick)
 	p.say("HASH seed=%d day=%.1f hash=%d" % [sd, float(p.s.tick) / DAY, p.s.state_hash()])
+	if _arg("save", "") != "":
+		var f := FileAccess.open(_arg("save", ""), FileAccess.WRITE)
+		f.store_string(load("res://sim/save_system.gd").to_json(p.s, 1))
+		f.close()
 	p.say("END seed=%d %s why=%s" % [sd, end, p._why4()])
 	print("TOWN3 seed=%d end=%s %s real=%ds people=%d dead=%d broke=%d stuck=%d %s ms=[%s] %s" % [sd, end, p.clock4(p.s.tick),
 		Time.get_ticks_msec() / 1000, p.s.colony.population(), p.deaths, p.broke, p.stuck_n, p.levels(),
