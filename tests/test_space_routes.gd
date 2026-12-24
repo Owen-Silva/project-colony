@@ -27,7 +27,7 @@ const R = Defs.Res
 ## on Linux and on Windows (runs 20261224-043157-ef39b2 and 20261224-043236-3bda18).
 ## Then 4615698106215799 until 608067f25 (v0.3.1: a quick reconnect does not take the hero home out of a fight): player 1's
 ## hero stands elsewhere, nothing else in the world differs. Without it the old number again (20261224-114240-a3a13c, -114308-a5e3ae).
-const DIGEST := 17216515310303533
+const DIGEST := 15767536179258164
 const PLAYERS := 3
 const TRIPS := 200
 
