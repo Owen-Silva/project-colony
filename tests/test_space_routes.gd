@@ -27,7 +27,11 @@ const R = Defs.Res
 ## on Linux and on Windows (runs 20261224-043157-ef39b2 and 20261224-043236-3bda18).
 ## Then 4615698106215799 until 608067f25 (v0.3.1: a quick reconnect does not take the hero home out of a fight): player 1's
 ## hero stands elsewhere, nothing else in the world differs. Without it the old number again (20261224-114240-a3a13c, -114308-a5e3ae).
-const DIGEST := 15767536179258164
+## Then 15767536179258164 (ea00be5e3, the rules of lane line2-fix) until the merge of line3-fix (f5b908e81): the same 200 trips
+## in the same rounds and ticks, only the hashed world differs. On line3's own branch 3d8ef3437 (no route to a pad another
+## ship on its route stands on) moves the number, no simulation commit after it does (run 20261224-225113-29c944).
+## Linux and Windows agree on the new one (20261224-221140-ed993e, 20261224-221158-d177b0).
+const DIGEST := 15767535470521677
 const PLAYERS := 3
 const TRIPS := 200
 
