@@ -52,7 +52,7 @@ for s in $SEEDS; do
 	log=$OUT/seed_$s.log
 	echo "== seed $s"
 	errors "$log"
-	grep -aE "^(START|routes|DAY|LEAVE|BACK|LOAD|JOIN|BAN|RAID|FAIL|NOTE|NOTES|SAID|KINDS|COST) ?" "$log" | cut -c1-420 | head -150
+	grep -aE "^(START|routes|DAY|LEAVE|BACK|LOAD|UNSAVED|JOIN|BAN|RAID|FAIL|NOTE|NOTES|SAID|KINDS|COST) ?" "$log" | cut -c1-420 | head -400
 	last=$(grep -aE "^SPACE SOAK " "$log" | tail -1)
 	echo "${last:-SPACE SOAK BAD seed=$s no last line}" | cut -c1-1200
 	[[ $last == "SPACE SOAK OK "* ]] || bad=1

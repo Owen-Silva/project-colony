@@ -6,6 +6,8 @@ const Soak = preload("res://tools/space_soak.gd")
 const Commands = preload("res://sim/commands.gd")
 const Defs = preload("res://sim/defs.gd")
 const F = preload("res://tests/test_space_flights.gd")
+const Charter = preload("res://tests/test_citizens_charter.gd")
+const Universe = preload("res://sim/space/universe.gd")
 
 ## A ship with the hero, one settler and 12 bread on its way.
 static func _under_way() -> Array:
@@ -73,3 +75,17 @@ func test_space_soak_two_worlds(t) -> void:
 	w = F._copy(u)
 	w.home.player(1).colony.stock[Defs.Res.STONE] += 1
 	t.check(Soak.glance(u) != Soak.glance(w) and Soak.what_differs(u, w).contains("stock"), "a stone more: " + Soak.what_differs(u, w).left(120))
+
+func test_space_soak_family_index(t) -> void:
+	var u = Universe.around(Charter._town(7))
+	t.check(Soak.family_index_bad(u).is_empty(), "every family index as its row: %s" % [Soak.family_index_bad(u).slice(0, 2)])
+	var c = u.home.player(0).colony
+	var id := 0
+	for a in c.agents:
+		if int(a.get("hh", 0)) > 0:
+			id = int(a.id)
+	t.check(id > 0, "somebody has a family")
+	c.cit._hh_of[id] = 0
+	t.check(str(Soak.family_index_bad(u)).contains("person %d " % id), "an index that forgot one: %s" % [Soak.family_index_bad(u)])
+	var w = F._copy(u)
+	t.check(str(Soak.not_carried(u, w)).contains("_hh_of"), "a load builds another index: named")

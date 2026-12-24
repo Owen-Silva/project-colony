@@ -225,6 +225,67 @@ static func what_differs(a, b) -> String:
 	var t := Books._differs(JSON.parse_string(SaveSystem.to_json(a, 1)), JSON.parse_string(SaveSystem.to_json(b, 1)), "")
 	return t.strip_edges().left(400) if t != "" else "nothing that a save holds"
 
+## A person's family as the running town looks it up (cit.household_of, an index no save holds) and as his own row says
+## (what a machine that loads the world builds that index from), where the two differ. Reads only.
+static func family_index_bad(u) -> Array:
+	var out: Array = []
+	for id in u.ids:
+		for p in u.bodies[id].players:
+			var c = p.colony
+			if c == null or c.cit_host == null or c.cit == null:
+				continue
+			for a in c.agents:
+				var idx := int(c.cit.household_of(int(a.id)))
+				var row := int(a.get("hh", 0))
+				if idx != row:
+					var is_in: Array = []
+					for h in c.cit.hh.ids():
+						if c.cit.hh.members[h].has(int(a.id)):
+							is_in.append(int(h))
+					out.append("person %d of player %d on planet %d: family %d by the index, %d by the row, member of %s" % [int(a.id), int(p.pid), int(id), idx, row, is_in])
+	return out
+
+## The values of the towns' own objects that are not the same right after a load: what the save does not carry.
+## Most are harmless (caches); a list to read when a loaded machine differs later. Reads only.
+static func not_carried(a, b) -> Array:
+	var out: Array = []
+	for id in a.ids:
+		for i in a.bodies[id].players.size():
+			var ca = a.bodies[id].players[i].colony
+			var cb = b.bodies[id].players[i].colony
+			if ca == null or cb == null:
+				continue
+			_vars_differ(ca, cb, "%d.%d.colony" % [id, i], out)
+			for k in ["cit_host", "cit", "families"]:
+				_vars_differ(ca.get(k), cb.get(k), "%d.%d.%s" % [id, i, k], out)
+			if ca.get("cit") != null and cb.get("cit") != null:
+				for k in ["hh", "ch", "gov", "land", "planner", "barter", "jobs", "schools", "sk"]:
+					_vars_differ(ca.cit.get(k), cb.cit.get(k), "%d.%d.cit.%s" % [id, i, k], out)
+	return out
+
+static func _vars_differ(x, y, path: String, out: Array) -> void:
+	if x == null or y == null:
+		if (x == null) != (y == null):
+			out.append(path + " missing")
+		return
+	for q in x.get_property_list():
+		if (int(q.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE) == 0:
+			continue
+		var v = x.get(q.name)
+		var w = y.get(q.name)
+		if v is Object or v is Callable or w is Object or w is Callable:
+			continue
+		if typeof(v) == typeof(w) and v == w:
+			continue
+		var sv := str(v)
+		var sw := str(w)
+		if sv == sw:
+			continue
+		var at := 0
+		while at < mini(sv.length(), sw.length()) and sv[at] == sw[at]:
+			at += 1
+		out.append("%s.%s ..%s / ..%s" % [path, q.name, sv.substr(maxi(0, at - 12), 40), sw.substr(maxi(0, at - 12), 40)])
+
 # --- The machines ----------------------------------------------------------------------------------------------------
 
 func _bundle(text: String) -> void:
@@ -557,6 +618,8 @@ func _check() -> void:
 	for why in [ships_bad(host.uni), towns_bad(host.uni)]:
 		if why != "":
 			_fail(why)
+	for why in family_index_bad(host.uni):
+		_note(why)
 	for r in host.uni.fleet.rows:
 		if int(r.ph) == Ships.Ph.WAY and (r.at as Array).is_empty() and host.uni.tick > int(r.t1) + 7200 and host.uni.online(int(r.pid)) and here.has(int(r.pid)):
 			_note("ship %d of player %d waits over planet %d for more than 7200 ticks" % [int(r.id), int(r.pid), int(r.to)])
@@ -774,6 +837,9 @@ func _load_machine(air: bool) -> void:
 	if air:
 		_did("load_air")
 	print("LOAD tick=%d %s from a save, ships in the air: %s" % [u.tick, _name(slot), air])
+	if cls[slot] != null:
+		for w in not_carried(u, cls[slot].uni).slice(0, 60):
+			print("UNSAVED tick=%d %s" % [u.tick, String(w).replace("\n", " ").left(260)])
 	if broken == "forget" and not broke and cls[slot] != null and not cls[slot].uni.fleet.rows.is_empty():
 		broke = true
 		print("BREAK forget tick=%d: %s forgets one ship" % [u.tick, _name(slot)])
