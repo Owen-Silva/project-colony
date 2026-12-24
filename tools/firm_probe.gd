@@ -4,6 +4,7 @@ extends SceneTree
 ##   FIRM = one company that is not a home   TOWN = the town   and as they happen:
 ##   FOOD = what the people need, buy and have to eat, and per meal good what is made, bought, on offer and its price
 ##   MATS = homes open and being built, sites by what they wait for, and what is made, bought and asked of building materials
+##   LIFE = every day: homes open, homes finished since the start, beds, families with a home of their own, the dead
 ##   SCAN = the quarterly upgrade check, how many companies each rule refused (homes counted apart)
 ##   UP = an upgrade began / done / dropped   BANK = a bankruptcy, its cause and the company the day before
 ##   godot --headless --path . -s tools/firm_probe.gd -- --seed=1 --bp=0 --days=36 [--families=60]
@@ -26,6 +27,8 @@ var works := {}       # serial -> [pid, level] of a running upgrade
 var news_seq := 0
 var broke := 0
 var missed := 0       # missed meals since day 1 (rises of colony.hunger, which a meal eaten lowers again)
+var opened := {}      # serial of every home company seen open
+var opened0 := 0      # of them on day 0
 var held := {}        # cause id -> times the news said a company was held back
 
 func _initialize() -> void:
@@ -52,6 +55,8 @@ func _initialize() -> void:
 		for g in DE.G:
 			e.apply_command(CE.set_subsidy(s.tick, DE.GOOD_IDS[g], int(cfg.bp)), c)
 	print("PROBE start seed=%d bp=%d people=%d buildings=%d hash=%d" % [cfg.seed, cfg.bp, c.agents.size(), c.buildings.size(), s.state_hash()])
+	_life(c, e)
+	opened0 = opened.size()
 	for d in range(1, int(cfg.days) + 1):
 		for i in Defs.DAY_TICKS:
 			var st0: int = e.entry._st
@@ -61,6 +66,7 @@ func _initialize() -> void:
 			if st0 == 3 and int(e.entry._st) != 3:
 				_scan(e, d)
 		_day(e, d)
+		print("LIFE seed=%d bp=%d day=%d %s" % [cfg.seed, cfg.bp, d, _life(c, e)])
 		if d in AT or d == int(cfg.days):
 			_town(c, e, d)
 			print("FOOD seed=%d bp=%d day=%d %s" % [cfg.seed, cfg.bp, d, _food(c, e)])
@@ -71,6 +77,33 @@ func _initialize() -> void:
 	print("PROBE END seed=%d bp=%d days=%d bankrupt=%d held=%s inv_fail=%d hash=%d" % [cfg.seed, cfg.bp, cfg.days, broke,
 		str(held).replace(" ", ""), int(e.inv_fail), s.state_hash()])
 	quit(0)
+
+## Homes and beds are the town's housing companies; families, roofless and dead are the citizens who walk the map.
+func _life(c, e) -> String:
+	var fm = e.firms
+	var hs: int = fm._house_si()
+	var homes := 0
+	var beds := 0
+	for f in int(fm.n):
+		if int(fm.kind[f]) == hs and int(fm.status[f]) == DE.FS_ACTIVE:
+			homes += 1
+			beds += fm.beds_at(int(fm.level[f]))
+			opened[int(fm.serial[f])] = true
+	var fams := 0
+	var housed := 0
+	var dead := -1
+	if c.cit_host != null:
+		var cit = c.cit_host.cit
+		dead = int(cit._stats.get("deaths", 0))
+		for h in range(1, int(cit.hh.cap)):
+			if int(cit.hh.alive[h]) != 0:
+				fams += 1
+				housed += int(int(cit.hh.home[h]) != 0)
+	var roofless := 0
+	for a in c.agents:
+		roofless += int(int(a.get("sh", 0)) == 0)
+	return "homes=%d finished=%d beds=%d pop=%d families=%d housed=%d people=%d roofless=%d dead=%d bankrupt=%d missed=%d" % [homes,
+		opened.size() - opened0, beds, e.households.pop_total(), fams, housed, c.agents.size(), roofless, dead, broke, missed]
 
 func _maker(e, f: int) -> bool:
 	var st: int = e.firms.status[f]
