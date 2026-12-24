@@ -60,9 +60,17 @@ func _far(t, m, at: int, cid: int) -> void:
 	box._process(1.0)
 	var h: Dictionary = s.civ_war.host_info(cid)
 	var n := int(h.soldiers)
-	var want := "%s's army is near your town on %s: %d soldier%s" % [s.players[0].trade.civ_name(s, cid), m.uni.body_name(at), n, "" if n == 1 else "s"]
+	var off := Defs.tile_dist(Banner.spot(s, h), s.colony.home)
+	var how := "is near your town" if off <= Banner.TOWN_TILES else "is %d tiles away" % off
+	var want := "%s's army %s on %s: %d soldier%s" % [s.players[0].trade.civ_name(s, cid), how, m.uni.body_name(at), n, "" if n == 1 else "s"]
 	t.check(m.sim != s, "I look at another planet")
 	t.check(box.visible and _line(box) == want, "'%s', want '%s'" % [_line(box), want])
+	var home: Vector2i = s.colony.home            # the same army at the town, then one tile too far to be there
+	for far: int in [Banner.TOWN_TILES, Banner.TOWN_TILES + 1]:
+		s.colony.home = Banner.spot(s, h) + Vector2i(far, 0)
+		var said := Banner.words_far(s, 0, h, "Mars")
+		t.check(said.contains("'s army is near your town on Mars: " if far == Banner.TOWN_TILES else "'s army is %d tiles away on Mars: " % far), "Home %d tiles off: '%s'" % [far, said])
+	s.colony.home = home
 	t.check(Rect2(0, 0, 1280, 720).encloses(box.get_global_rect()), "on the screen: %s" % box.get_global_rect())
 	t.check(TU._text(m.uni) == was, "the card changes no world")
 	var goals := Control.new()                # the goal cards' column, as tall as the window leaves it
@@ -88,10 +96,10 @@ func _far(t, m, at: int, cid: int) -> void:
 	b.pressed.emit()
 	t.check(m.sim == s, "Show turns the screen to %s" % m.uni.body_name(at))
 	var spot := Banner.spot(s, s.civ_war.host_info(cid))
-	var off: float = absf(fposmod(m.command._cx - spot.x * Defs.TILE_PX + Defs.WORLD_W * Defs.TILE_PX * 0.5, Defs.WORLD_W * Defs.TILE_PX) - Defs.WORLD_W * Defs.TILE_PX * 0.5)
-	t.check(m.command.active and off <= Defs.TILE_PX and absf(m.command._cy - spot.y * Defs.TILE_PX) <= Defs.TILE_PX, "the view goes to the army at %s (%d, %d)" % [spot, m.command._cx / Defs.TILE_PX, m.command._cy / Defs.TILE_PX])
+	var miss: float = absf(fposmod(m.command._cx - spot.x * Defs.TILE_PX + Defs.WORLD_W * Defs.TILE_PX * 0.5, Defs.WORLD_W * Defs.TILE_PX) - Defs.WORLD_W * Defs.TILE_PX * 0.5)
+	t.check(m.command.active and miss <= Defs.TILE_PX and absf(m.command._cy - spot.y * Defs.TILE_PX) <= Defs.TILE_PX, "the view goes to the army at %s (%d, %d)" % [spot, m.command._cx / Defs.TILE_PX, m.command._cy / Defs.TILE_PX])
 	box._process(1.0)
-	t.check(_line(box) == Banner.words(s, 0, s.civ_war.host_info(cid)) and _line(box).contains(" is here: "), "there now: '%s'" % _line(box))
+	t.check(_line(box) == Banner.words(s, 0, s.civ_war.host_info(cid)) and not _line(box).contains(" on "), "there now, no planet in it: '%s'" % _line(box))
 
 ## My town at home is in danger while I look at a planet where I have no town.
 func scene_test_banner_home_in_danger(t) -> void:
