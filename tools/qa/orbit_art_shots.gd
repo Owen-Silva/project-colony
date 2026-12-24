@@ -5,7 +5,10 @@ extends SceneTree
 ##   sheet_day / sheet_night / sheet_map   every function at 6x, 3x and 1x on each ground
 ##   sky_2x / sky_phone                    a small fight over a planet, as the game would show it (1280x720, 393x620)
 ##   ground                                the sky launcher on the ground beside the other emplacements
+##   navy                                  the platform beside our warships, now and before (if the old file is there)
+##   marks                                 the closing ring on four grounds beside a selection ring
 ##   owner                                 the labelled sheet for the owner
+## tools/qa/cloud_orbit_art.sh puts the art file as it was at the start of the lane at ui/orbit_art_base.gd.
 ## Prints "ORBITART box ..." (each picture drawn alone: pixels and box), "ORBITART bench ..." and
 ## "summary: orbit art shots=N errors=E".
 
@@ -13,6 +16,8 @@ const OA = preload("res://ui/orbit_art.gd")
 const Walls = preload("res://game/art/recipes/army_walls.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
+const Navy = preload("res://game/art/ship_art.gd")
+const BASE := "res://ui/orbit_art_base.gd"
 
 const DAY := [Color("#6fb4d6"), Color("#86c3de"), Color("#a3d3e5"), Color("#c2e3ea")]
 const NIGHT := [Color("#19203f"), Color("#1f2a4d"), Color("#27365d"), Color("#31436c")]
@@ -30,6 +35,8 @@ var _out := "shots/orbit"
 var _shots := 0
 var _errors := 0
 var _font: Font
+var _piece: ImageTexture
+var _seas := []
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -54,7 +61,10 @@ func _run() -> void:
 	await _page("sky_2x", Vector2i(1280, 720), func(b): _sky(b, Vector2(640, 360), 2.0))
 	await _page("sky_phone", Vector2i(393, 620), func(b): _sky(b, Vector2(393, 620), 1.0))
 	_ground()
-	await _page("owner", Vector2i(1600, 1720), _owner)
+	await _page("navy", Vector2i(1240, 560), _navy)
+	await _page("marks", Vector2i(1240, 640), _marks)
+	_piece = ImageTexture.create_from_image(_tint(Walls.defence("sky_launcher", 0), TINTS[0]))
+	await _page("owner", Vector2i(1600, 1640), _owner)
 	await _bench()
 	print("summary: orbit art shots=%d errors=%d" % [_shots, _errors])
 	quit(0 if _errors == 0 else 1)
@@ -98,9 +108,8 @@ func _boxes() -> void:
 	for k in 3:
 		for d: int in [1, -1]:
 			for task in 3:
-				calls.append(["ship %d %d %d" % [k, d, task], OA.BOX[k], func(ci, at): OA.ship(ci, k, at, d, 0.4, task)])
-			for i in 3:
-				calls.append(["glow %d %d %d" % [k, d, i], Vector2i(40, 40), func(ci, at): OA.glow(ci, k, at, d, i / 7.0 + 0.01)])
+				for i in 3:   # with its fire
+					calls.append(["ship %d %d %d %d" % [k, d, task, i], Vector2i(40, 40), func(ci, at): OA.ship(ci, k, at, d, i / 7.0 + 0.01, task)])
 		for i in 6:
 			calls.append(["wreck %d %.1f" % [k, i * 0.18], Vector2i(72, 72), func(ci, at): OA.wreck(ci, k, at, i * 0.18)])
 		for i in 8:
@@ -161,18 +170,16 @@ func _sheet(b: CanvasItem, ground: Array, ink: Color) -> void:
 		for k in 3:
 			var w: float = OA.BOX[k].x * 6.0 + 60.0
 			_big(b, Vector2(x + w / 2, 110), 6.0)
-			OA.glow(b, k, Vector2.ZERO, d, 0.1)
-			OA.ship(b, k, Vector2.ZERO, d, 0.0, 0)
+			OA.ship(b, k, Vector2.ZERO, d, 0.1, 0)
 			x += w
 	for z: Array in [[3.0, 290.0, 28.0], [1.0, 380.0, 22.0]]:
-		x = 30.0
+		x = 18.0
 		for d: int in [1, -1]:
 			for k in 3:
 				for task in 3:
-					var w: float = OA.BOX[k].x * z[0] + z[2] * (0.5 if z[0] > 2.0 else 1.0)
+					var w: float = (OA.BOX[k].x + (6 if k == 1 else 0)) * z[0] + z[2] * (0.4 if z[0] > 2.0 else 1.0)
 					_big(b, Vector2(x + w / 2, z[1]), z[0])
-					OA.glow(b, k, Vector2.ZERO, d, task / 7.0 + 0.01)
-					OA.ship(b, k, Vector2.ZERO, d, 0.0, task)
+					OA.ship(b, k, Vector2.ZERO, d, task / 7.0 + 0.01, task)
 					x += w
 	_say(b, Vector2(20, 440), "shots", ink)
 	for k in 3:
@@ -220,8 +227,8 @@ func _sheet(b: CanvasItem, ground: Array, ink: Color) -> void:
 		OA.mark(b, Vector2.ZERO, i / 7.0 + 0.01)
 
 ## A small fight, `size` art px wide and high (the screen's size / z).
-func _sky(b: CanvasItem, size: Vector2, z: float) -> void:
-	_big(b, Vector2.ZERO, z)
+func _sky(b: CanvasItem, size: Vector2, z: float, corner := Vector2.ZERO) -> void:
+	_big(b, corner, z)
 	b.draw_rect(Rect2(Vector2.ZERO, size), MAP[0])
 	var c := Vector2(size.x * 0.5, size.y + 150.0)
 	var r := 150.0 + size.y * 0.24
@@ -235,8 +242,7 @@ func _sky(b: CanvasItem, size: Vector2, z: float) -> void:
 		[2, 0.80, 0.24, -1, 1], [1, 0.64, 0.14, -1, 1], [1, 0.62, 0.46, -1, 2], [0, 0.86, 0.54, -1, 0], [0, 0.66, 0.74, -1, 1]]
 	for s: Array in ships:
 		var at := Vector2(w * s[1], h * s[2] + 20.0)
-		OA.glow(b, s[0], at, s[3], s[1] * 3.0)
-		OA.ship(b, s[0], at, s[3], 0.0, s[4])
+		OA.ship(b, s[0], at, s[3], s[1] * 3.0, s[4])
 	OA.shot(b, Vector2(w * 0.38, h * 0.20), Vector2(w * 0.62, h * 0.22), 0, 0.45)
 	OA.shot(b, Vector2(w * 0.72, h * 0.30), Vector2(w * 0.38, h * 0.42), 0, 0.6)
 	OA.shot(b, c + Vector2.from_angle(-PI / 2 + 0.28) * r, Vector2(w * 0.80, h * 0.34), 2, 0.4)
@@ -280,61 +286,179 @@ func _ground() -> void:
 
 # ---------------------------------------------------------------- the sheet for the owner
 
+func _card(b: CanvasItem, r: Rect2, title: String, lines: Array) -> void:
+	b.draw_set_transform(Vector2.ZERO)
+	b.draw_rect(r, Color("#303a5e"))
+	_say(b, r.position + Vector2(20, 36), title, P.BRASS[3], 26)
+	for i in lines.size():
+		_say(b, Vector2(r.position.x + 20, r.end.y - 18 - (lines.size() - 1 - i) * 25), lines[i], P.WHITE, 18)
+
+## A word with its middle on `at`.
+func _under(b: CanvasItem, at: Vector2, text: String, ink: Color = Color("#c3cbe4"), px := 16) -> void:
+	_say(b, at - Vector2(_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x / 2, 0), text, ink, px)
+
 func _owner(b: CanvasItem) -> void:
-	_bands(b, Rect2(0, 0, 1600, 1720), MAP)
-	_say(b, Vector2(40, 56), "Ships and shots in the sky over a planet", P.WHITE, 34)
+	_bands(b, Rect2(0, 0, 1600, 1640), MAP)
+	_say(b, Vector2(40, 60), "Ships in the sky over a planet", P.WHITE, 36)
+	_say(b, Vector2(40, 96), "Blue-green with a square flag is yours. Red with a flag cut into two tails is the enemy.", Color("#c3cbe4"), 20)
+	var does := [["Carries soldiers and drops them on the planet.", "It cannot shoot."],
+		["Shoots at enemy ships. Can also shoot at", "one place on the ground near your soldiers."],
+		["A big gun station with solar wings.", "It stays in the sky and never lands."]]
+	for k in 3:
+		var x := 40.0 + k * 515.0
+		_card(b, Rect2(x, 120, 490, 310), KIND_NAMES[k], does[k])
+		for foe in 2:
+			var at := Vector2(x + 130 + foe * 230, 250)
+			_big(b, at, 6.0)
+			OA.ship(b, k, Vector2.ZERO, 1 - foe * 2, 0.1, 0)
+			_under(b, at + Vector2(0, 108), ["yours", "enemy"][foe])
+	_card(b, Rect2(40, 450, 490, 260), "The sign on the flag", ["It shows what a ship was told to do."])
+	for i in 3:
+		_big(b, Vector2(130 + i * 155, 570), 5.0)
+		OA.ship(b, 1, Vector2.ZERO, 1, 0.1, i)
+		_under(b, Vector2(130 + i * 155, 640), TASK_NAMES[i])
+	_card(b, Rect2(555, 450, 490, 260), "Sky launcher", ["Stands on the ground and shoots rockets", "at enemy ships in the sky."])
+	b.draw_set_transform(Vector2(610, 480), 0.0, Vector2(4, 4))
+	b.draw_texture(_piece, Vector2(0, -2))
+	_under(b, Vector2(680, 660) + Vector2(0, -8), "in your town")
+	_big(b, Vector2(900, 610), 6.0)
+	OA.launcher(b, Vector2.ZERO, 0.0)
+	_under(b, Vector2(900, 652), "seen from the sky")
+	_card(b, Rect2(1070, 450, 490, 260), "Shots", ["A shot flies slowly enough to see where it goes."])
+	for i in 3:
+		_big(b, Vector2(1160 + i * 155, 570), 6.0)
+		OA.shot(b, Vector2(-8, 0), Vector2(8, 0), i, 0.5)
+		_under(b, Vector2(1160 + i * 155, 640), ["ship at ship", "ship at ground", "launcher rocket"][i])
+	_card(b, Rect2(40, 730, 490, 310), "Landing capsule", ["Your soldiers come down in it. It gets hot first,", "then a parachute opens."])
+	_big(b, Vector2.ZERO, 1.0)
+	b.draw_rect(Rect2(60, 785, 450, 180), P.GRASS[2])
+	for i in 3:
+		_big(b, Vector2(135 + i * 150, 895), 5.0)
+		OA.pod(b, Vector2.ZERO, [0.4, 0.63, 0.8][i])
+	_card(b, Rect2(555, 730, 490, 310), "Red ring on the ground", ["A shot from the sky will land here. The ring", "gets smaller. When it is gone, the shot hits."])
+	_big(b, Vector2.ZERO, 1.0)
+	b.draw_rect(Rect2(575, 785, 450, 180), P.GRASS[2])
+	for i in 3:
+		_big(b, Vector2(660 + i * 145, 875), 5.0)
+		OA.mark(b, Vector2.ZERO, [0.01, 0.45, 0.9][i])
+	_card(b, Rect2(1070, 730, 490, 310), "Hit, and a ship that breaks up", ["When a ship has no health left it falls apart.", "What it carried is lost with it."])
+	for i in 3:
+		_big(b, Vector2(1140 + i * 90, 870), 4.0)
+		OA.hit(b, Vector2.ZERO, [0.01, 0.25, 0.45][i])
+	_big(b, Vector2(1440, 870), 4.0)
+	OA.wreck(b, 2, Vector2.ZERO, 0.35)
+	_say(b, Vector2(40, 1090), "A fight, as big as in the game", P.BRASS[3], 26)
+	_sky(b, Vector2(760, 270), 2.0, Vector2(40, 1110))
+	_say(b, Vector2(64, 1146), "your ships", P.CLOTH_TEAL[3], 20)
+	_say(b, Vector2(1430, 1146), "enemy ships", P.CLOTH_RED[3], 20)
+
+## The platform beside the warships of our navy, on the water both could be seen on.
+func _navy(b: CanvasItem) -> void:
+	var arts := [OA]
+	if ResourceLoader.exists(BASE):
+		arts.append(load(BASE))
+	if _seas.is_empty():
+		for kind: String in Navy.KINDS:
+			var lk: Dictionary = Navy.look(kind, 0)
+			for ramp: Array in TINTS:
+				var im: Image = lk.img.duplicate()
+				var flag := _tint(lk.flag, ramp)
+				im.blend_rect(flag, Rect2i(Vector2i.ZERO, flag.get_size()), Vector2i.ZERO)
+				_seas.append(ImageTexture.create_from_image(im))
+	b.draw_rect(Rect2(0, 0, 1240, 560), P.WATER[2])
+	for z: Array in [[3.0, 150.0], [2.0, 330.0], [1.0, 440.0]]:
+		var x := 20.0
+		for tex: ImageTexture in _seas:
+			_big(b, Vector2(x, z[1]), z[0])
+			b.draw_texture(tex, Vector2(0, -tex.get_height() / 2))
+			x += (tex.get_width() + 6) * z[0] * 0.8
+		for art in arts:
+			for d: int in [1, -1]:
+				_big(b, Vector2(x + 20 * z[0], z[1]), z[0])
+				art.glow(b, 2, Vector2.ZERO, d, 0.1)
+				art.ship(b, 2, Vector2.ZERO, d, 0.1, 0)
+				x += 42 * z[0]
+	_say(b, Vector2(20, 530), "three warships, blue and red  |  platform now, mine and a foe's  |  platform before", P.WHITE)
+
+func _marks(b: CanvasItem) -> void:
+	var grounds := [P.GRASS[2], P.SAND[2], P.ICE[3], Color("#3a2b30")]
+	for g in 4:
+		b.draw_set_transform(Vector2.ZERO)
+		b.draw_rect(Rect2(0, g * 160, 1240, 160), grounds[g])
+		if g == 3:   # lava between black rock
+			for i in 60:
+				b.draw_rect(Rect2((i * 173) % 1240, 480 + (i * 61) % 150, 34, 8), P.FIRE[2 + i % 2])
+		var x := 20.0
+		for z: float in [4.0, 2.0, 1.0]:
+			_big(b, Vector2(x + 14 * z, g * 160 + 80), z)
+			b.draw_arc(Vector2.ZERO, 12.0, 0.0, TAU, 32, P.BRASS[3], 1.0)   # the selection ring, for comparison
+			x += 30 * z
+			for i in 7:
+				_big(b, Vector2(x + 14 * z, g * 160 + 80), z)
+				OA.mark(b, Vector2.ZERO, i / 7.0 + 0.01)
+				x += (28 - i * 1.6) * z
 
 # ---------------------------------------------------------------- the cost
 
-## Blocks of frames with the empty sky and with the full sky in turn, so a slow minute of the machine hits both.
+## Blocks of frames with the empty sky, the full sky and the full sky as it was before the change, by turns, so a slow
+## minute of the machine hits all three. The screen calls glow before every ship, so the load does too.
 func _bench() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0
+	var arts := [null, OA]
+	if ResourceLoader.exists(BASE):
+		arts.append(load(BASE))
+		arts[2].warm()
+	else:
+		_err("BASE MISSING: no cost before")
 	var b := Board.new()
 	b.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	root.add_child(b)
-	var full := [false, 1.0]
-	var tick := [0.0]
+	var now := [null, 1.0, 0.0]      # art, scale, clock
 	b.todo = func(ci: CanvasItem):
 		ci.draw_rect(Rect2(0, 0, 4000, 4000), MAP[0])
-		if full[0]:
-			_big(ci, Vector2.ZERO, full[1])
-			_load(ci, tick[0])
+		if now[0] != null:
+			_big(ci, Vector2.ZERO, now[1])
+			_load(ci, now[2], now[0])
 	for z: float in [1.0, 2.0]:
-		full[1] = z
-		var ms := [[], []]
-		for block in 24:
-			full[0] = block % 2 == 1
+		now[1] = z
+		var ms := []
+		for art in arts:
+			ms.append([])
+		for block in arts.size() * 14:
+			now[0] = arts[block % arts.size()]
 			for i in 60:
-				tick[0] += 0.016
+				now[2] += 0.016
 				b.queue_redraw()
 				var t0 := Time.get_ticks_usec()
 				await process_frame
 				if i >= 10:
-					ms[block % 2].append((Time.get_ticks_usec() - t0) / 1000.0)
+					ms[block % arts.size()].append((Time.get_ticks_usec() - t0) / 1000.0)
 		var mid := []
-		for half: Array in ms:
-			half.sort()
-			mid.append(half[half.size() / 2])
-		print("ORBITART bench %dx window %s: empty %.3f ms, 24 ships + 12 shots %.3f ms, more %.3f ms (middle of %d frames each)" % [int(z), root.size, mid[0], mid[1], mid[1] - mid[0], ms[0].size()])
+		for some: Array in ms:
+			some.sort()
+			mid.append(some[some.size() / 2])
+		for i in range(1, arts.size()):
+			print("ORBITART bench %dx %s: empty %.3f ms, 24 ships + 12 shots %.3f ms, more %.3f ms (middle of %d frames each)" % [int(z), ["", "NOW", "BEFORE"][i], mid[0], mid[i], mid[i] - mid[0], ms[0].size()])
 		if mid[1] - mid[0] > 0.5:
 			_err("cost %.3f ms > 0.5" % (mid[1] - mid[0]))
-	var t1 := Time.get_ticks_usec()
-	full[0] = false
 	b.todo = func(ci: CanvasItem):
-		t1 = Time.get_ticks_usec()
-		for i in 100:
-			_load(ci, i * 0.016)
-		print("ORBITART bench script alone %.4f ms for 24 ships + 12 shots" % ((Time.get_ticks_usec() - t1) / 100000.0))
+		for turn in 4:
+			for i in range(1, arts.size()):
+				var t1 := Time.get_ticks_usec()
+				for n in 50:
+					_load(ci, n * 0.016, arts[i])
+				if turn > 0:
+					print("ORBITART bench script alone %s %.4f ms for 24 ships + 12 shots" % [["", "NOW", "BEFORE"][i], (Time.get_ticks_usec() - t1) / 50000.0])
 	b.queue_redraw()
 	await process_frame
 	await process_frame
 	b.queue_free()
 
-func _load(ci: CanvasItem, t: float) -> void:
+func _load(ci: CanvasItem, t: float, art) -> void:   # art: the script, now or before
 	for i in 24:
 		var at := Vector2(40 + (i % 6) * 95, 40 + (i / 6) * 70 + 1.5 * sin(t + i))
-		OA.glow(ci, i % 3, at, 1 if i < 12 else -1, t)
-		OA.ship(ci, i % 3, at, 1 if i < 12 else -1, t, i % 3)
+		art.glow(ci, i % 3, at, 1 if i < 12 else -1, t)
+		art.ship(ci, i % 3, at, 1 if i < 12 else -1, t, i % 3)
 	for i in 12:
-		OA.shot(ci, Vector2(60 + i * 40, 60), Vector2(500 - i * 30, 260), i % 3, fposmod(t * 0.8 + i * 0.08, 1.0))
+		art.shot(ci, Vector2(60 + i * 40, 60), Vector2(500 - i * 30, 260), i % 3, fposmod(t * 0.8 + i * 0.08, 1.0))
