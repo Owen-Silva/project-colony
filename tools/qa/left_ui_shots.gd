@@ -338,7 +338,8 @@ func step_stone() -> void:
 		await shot("a7_line_" + ("low" if l.begins_with("Rock") else "none"))
 	main.hud.clear_news()
 	c.rock = {"low": 1, "none": 1}
-	c.stock[Defs.Res.LOGS] = 100
+	if c.cit_host != null:                            # the town's own store: none of its stone is left
+		c.cit_host.cit.pub[Defs.Res.STONE] = 0
 	c.tech.done["logistics"] = true
 	main.mouse_override = Vector2(4, 4)
 	await qa.tap(KEY_1)
@@ -355,6 +356,9 @@ func step_stone() -> void:
 		info("outpost row", "%s cost '%s' tip '%s'" % [rect(r), dock._cost_text.get("outpost"), r.tooltip_text])
 	else:
 		row("the dock lists the outpost", false, dock.rows.keys())
+	row("the outpost row says logs, with the reason", int(c.outpost_cost()[Defs.Res.STONE]) == 0, c.outpost_cost_why())
+	for b: Rect2 in main.squad_chips.strip_rects():
+		apart("build list and squad button", rect(dock), b)
 	await shot("a7_dock_outpost")
 	await qa.tap(KEY_ESCAPE)
 	await settle()
