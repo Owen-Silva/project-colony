@@ -11,6 +11,7 @@ bash tools/godot_import.sh "$G" . || exit 1
 bad=0
 mkdir -p shots/close
 for how in "--rendering-driver opengl3 --resolution 1280x720" "--headless"; do
+	[ -n "${NOHEAD:-}" ] && [ "$how" = --headless ] && continue
 	for c in ${CASES:-none quiet fight flight}; do
 		f=shots/close/${how:2:3}_$c.log
 		timeout 240 $G --path . $how -s tools/qa/orbit_close.gd --no-title -- --case=$c > $f 2>&1
@@ -26,14 +27,14 @@ if [ -n "${BT:-}" ]; then
 	command -v gdb >/dev/null || sudo apt-get install -y -qq gdb >/dev/null 2>&1
 	sudo sysctl -q -w kernel.core_pattern=/tmp/core.%p       # under gdb itself it ends well: read what a real end leaves
 	ulimit -c unlimited
-	for n in 1 2 3 4; do
+	for n in $(seq 1 ${BTS:-16}); do
 		rm -f /tmp/core.*
-		timeout 240 $G --path . --verbose --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/orbit_close.gd --no-title -- --case=$BT > shots/close/bt_$n.txt 2>&1
+		timeout 240 $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/orbit_close.gd --no-title -- --case=$BT > shots/close/bt_$n.txt 2>&1
 		echo "BT $n exit=$?"
-		tail -25 shots/close/bt_$n.txt | cut -c1-220
+		tail -4 shots/close/bt_$n.txt | cut -c1-220
 		core=$(ls /tmp/core.* 2>/dev/null | head -1)
 		[ -n "$core" ] || continue
-		gdb -q -batch -ex "set pagination off" -ex "bt 40" -ex "info threads" -ex "thread apply all bt 12" $G "$core" > shots/close/bt_$n.log 2>&1
+		gdb -q -batch -ex "set pagination off" -ex "bt 40" -ex "info registers rip" -ex "info sharedlibrary" -ex "info threads" -ex "thread apply all bt 12" $G "$core" > shots/close/bt_$n.log 2>&1
 		grep -aE "^#|^Thread|^\\*|terminated" shots/close/bt_$n.log | cut -c1-200 | head -90
 		break
 	done
