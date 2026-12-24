@@ -366,9 +366,11 @@ func test_second_a_visitor_cannot_sleep(t) -> void:
 
 # --- 10: who is where, every tick ------------------------------------------------------------------------------------------------------
 
-## The rule of Universe._sync_afar, asked the long way: does a town of his live on another planet than `id`?
+## The rule of Universe._sync_afar, asked the long way: does a town of his live on another planet than `id`? Only Hard asks.
 static func _kept_on(u, id: int) -> Dictionary:
 	var out := {}
+	if u.home.difficulty != Defs.Difficulty.HARD:
+		return out
 	for pid in u.home.players.size():
 		var towns: Array = u.planets_of(pid).filter(func(i): return u.population(pid, i) > 0)
 		if towns.any(func(i): return i != id):
@@ -439,7 +441,7 @@ func test_second_who_lives_where_on_hard(t) -> void:
 	_knows(t, u, "Hard is over")
 	t.check(u.home.kept.is_empty(), "and nobody asks any more")
 
-## Six players, five planets asleep. Printed for whoever reads the log; how long it takes is no check.
+## Six players, five planets asleep. Printed for whoever reads the log (one call; a tick makes two); how long it takes is no check.
 func test_second_who_is_where_costs(t) -> void:
 	var g := Z._away()
 	var u = g[0]
@@ -456,5 +458,5 @@ func test_second_who_is_where_costs(t) -> void:
 		var t0 := Time.get_ticks_usec()
 		for i in 5000:
 			u._sync_afar()
-		print("AFAR players=%d asleep=%d awake=%d hard=%s ns_per_tick=%d" % [u.home.players.size(), u.naps.size(), u.ids.size(), hard, (Time.get_ticks_usec() - t0) / 5])
+		print("AFAR players=%d asleep=%d awake=%d hard=%s ns_per_call=%d" % [u.home.players.size(), u.naps.size(), u.ids.size(), hard, (Time.get_ticks_usec() - t0) / 5])
 	t.check(u.home.players.size() == 6 and u.naps.size() == 5 and u.home.kept.get(0, false), "six players, five planets asleep, and he has a town there")
