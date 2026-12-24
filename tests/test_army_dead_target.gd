@@ -85,8 +85,10 @@ func test_front_after_the_target_fell(t) -> void:
 func test_two_sides_on_one_tile(t) -> void:
 	var w := _new()
 	var s = w[0]
-	var spot := _land(s, w[1], 60)
-	var man: int = _men(s, TF._troops(s, 1, spot.x, spot.y)[0])[0]
+	# a man of the second player: the tile counts as the lower faction number's, so the bandits' while they stand on it
+	t.check(s.add_player("Sam", "Free Folk", 1, _land(s, w[1], 60)) != null, "a second player lands")
+	var spot := _land(s, w[1], 120)
+	var man: int = _men(s, TF._troops(s, 1, spot.x, spot.y, 1)[0])[0]
 	var them: Array = _men(s, _bandits(s, 3, spot))
 	var a = s.army
 	var k := Defs.tkey(spot.x, spot.y)
