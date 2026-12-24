@@ -821,6 +821,30 @@ func _fit_view() -> void:
 			var l := rows[pid].get_node(String(col[0])) as Label
 			var now := l.custom_minimum_size.x / k
 			GameTheme.set_min(l, Vector2(minf(now, maxf(float(col[1]), now - over)), 0))
+	if panel.get_combined_minimum_size().x / k > room and _split_actions():
+		_even_names()                     # the names get their width back
+		_fit_view()
+
+## Lane phone-tables: at 1024x768 a host's four buttons made every row wider than the window even with the names cut, and
+## Close was off the screen. Then the buttons of every row stand on a line of their own under it. False: they already do.
+func _split_actions() -> bool:
+	var moved := false
+	for pid in rows:
+		var h := rows[pid] as Node
+		if not h.has_node("Actions"):
+			continue
+		var a := h.get_node("Actions") as Control
+		moved = true
+		h.remove_child(a)
+		if a.get_child_count() == 0:
+			a.queue_free()
+			continue
+		var line := EUI.hbox(list_box, 4)
+		line.name = "Buttons_%d" % int(pid)
+		list_box.move_child(line, h.get_index() + 1)
+		line.add_child(a)
+		a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return moved
 
 ## The width a label's words need, in art px (+1).
 static func text_art(l: Label) -> float:
