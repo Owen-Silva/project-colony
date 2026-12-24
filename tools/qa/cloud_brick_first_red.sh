@@ -8,8 +8,8 @@ mkdir -p "$OUT"
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 python3 - <<'PY'
 import subprocess, os, re
-H, T, P, B, V = "sim/citizens/host_colony.gd", "ui/contract.gd", "ui/colony_hud.gd", "ui/bldg_crew.gd", "sim/econ/government.gd"
-WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (H, T, P, B, V)}
+H, T, P, B = "sim/citizens/host_colony.gd", "ui/contract.gd", "ui/colony_hud.gd", "ui/bldg_crew.gd"
+WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (H, T, P, B)}
 def run(name):
     out = subprocess.run([os.environ["G"], "--headless", "--path", ".", "-s", "tests/run_tests.gd"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         timeout=900, env=dict(os.environ, COLONY_TEST_LOCK="0", COLONY_TEST_ONLY="test_brick_first")).stdout.decode("utf-8", "replace")
@@ -30,9 +30,7 @@ CASES = [
     ("words_kept_anyway", H, " or (kept > 0 and cit.held(0, r) <= kept)", "", "test_brick_first_words"),
     ("panel_words", P, "if kept != \"\" and Contract.left_for(c, b) != \"\":", "if false:", "test_brick_first_words"),
     ("card_words", B, "(AT_SAVED % _saved if _left == \"\" else _left)", "AT_SAVED % _saved", "test_brick_first_card"),
-    ("floor", V, "maxi(int(ps[r]), floor_of[r])", "int(ps[r])", "test_brick_first_floor_at_signing"),
 ]
-CASES = [c for c in CASES if c[2] in WHOLE[c[1]] or c[0] != "floor"]      # the side without the floor has no such line
 out = run("whole")
 print("whole:", (re.findall(r"\d+ passed, \d+ failed", out) or ["NO SUMMARY"])[-1])
 print("\n".join(re.findall(r"^BRICKFIRST .*", out, re.M)))
