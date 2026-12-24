@@ -148,6 +148,23 @@ function Get-Server($c) {
     return $null
 }
 
+# Is a Start Server window (or the start with Windows) keeping this world running, also between two tries of the server?
+function Is-Kept($c) {
+    $m = $null
+    try { if (-not [Threading.Mutex]::TryOpenExisting("Global\ProjectColonyHost-$($c.world)", [ref]$m)) { return $false } } catch { return $true }   # (it is there, but another user's)
+    $m.Dispose()
+    return $true
+}
+# Ask the server, and whatever keeps it running, to stop: both look for this file.
+function Stop-File($c) { return Join-Path (Join-Path $Worlds $c.world) 'server.stop' }
+
+# Wait for a process to end. Without administrator rights Windows may not let us wait for one started with them: look then.
+function Has-Ended($p, [int]$sec) {
+    try { return $p.WaitForExit($sec * 1000) } catch { }
+    for ($i = 0; $i -lt $sec; $i++) { if (-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) { return $true }; Start-Sleep 1 }
+    return $false
+}
+
 function Last-Line([string]$file, [string]$pattern) {
     if (-not $file -or -not (Test-Path -LiteralPath $file)) { return '' }
     $m = Select-String -LiteralPath $file -Pattern $pattern | Select-Object -Last 1
@@ -213,7 +230,8 @@ function Newest-Log {
 function Start-Host {
     $c = Get-Setup $false
     $made = $false
-    $mutex = New-Object System.Threading.Mutex($true, "Global\ProjectColonyHost-$($c.world)", [ref]$made)
+    # (refused = it is there, started with administrator rights this window does not have)
+    try { $mutex = New-Object System.Threading.Mutex($true, "Global\ProjectColonyHost-$($c.world)", [ref]$made) } catch { $made = $false }
     if (-not $made) { Say 'The server is already being kept running (another window, or the start with Windows). Use Status.cmd to see it.'; return 0 }
     try {
         # Keep the PC awake while this runs (the screen may still turn off).
@@ -274,7 +292,10 @@ function Start-Host {
                 if (((Get-Date) - $began).TotalSeconds -gt 120) { $wait = 5 } else { $wait = [Math]::Min(60, $wait * 2) }
                 Say "The server stopped unexpectedly (code $code). Starting it again in $wait seconds; up to about 3 minutes of play may be lost. To stop for good, close this window."
             }
-            Start-Sleep -Seconds $wait
+            for ($until = (Get-Date).AddSeconds($wait); (Get-Date) -lt $until; Start-Sleep -Milliseconds 500) {
+                $f = Get-Item -LiteralPath (Stop-File $c) -ErrorAction SilentlyContinue
+                if ($f -and $f.LastWriteTime -ge $began) { Remove-Item -LiteralPath $f.FullName; Say 'Stopped, as asked. The server is not started again.'; return 0 }
+            }
         }
     } finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
 }
@@ -283,11 +304,21 @@ function Stop-Host {
     $c = Read-Config
     if ($null -eq $c) { Write-Host 'No server was ever set up here.'; return 0 }
     $p = Get-Server $c
-    if (-not $p) { Write-Host 'The server is not running.'; return 0 }
+    if (-not $p) {
+        if (-not (Is-Kept $c)) { Write-Host 'The server is not running.'; return 0 }
+        Write-Host 'The server is not up, but it keeps trying to start. Stopping that...'
+        for ($i = 0; $i -lt 60 -and -not $p; $i++) {
+            Set-Content -LiteralPath (Stop-File $c) '' -Encoding ASCII     # (again each time: a server that just starts removes it)
+            Start-Sleep 1
+            if (-not (Is-Kept $c)) { Write-Host 'Stopped. It will not start again by itself now.'; return 0 }
+            $p = Get-Server $c
+        }
+        if (-not $p) { Write-Host 'It still keeps trying after a minute. Close its window, or restart the PC.'; return 1 }
+    }
     $asked = Get-Date
-    Set-Content -LiteralPath (Join-Path (Join-Path $Worlds $c.world) 'server.stop') '' -Encoding ASCII
+    Set-Content -LiteralPath (Stop-File $c) '' -Encoding ASCII
     Write-Host 'Asking the server to save and stop...'
-    if ($p.WaitForExit(60000)) {
+    if (Has-Ended $p 60) {
         if (Saved-Since $c $asked) { Write-Host 'Stopped. The world is saved.'; return 0 }
         Write-Host (Not-Saved $c)
         return 1
@@ -309,7 +340,9 @@ function Show-Status {
     if ($null -eq $c) { Write-Host 'No server was ever set up here. Run Start Server.cmd.'; return 1 }
     $p = Get-Server $c
     if ($p) {
-        Write-Host ("RUNNING since {0:yyyy-MM-dd HH:mm}, {1} MB of memory" -f $p.StartTime, [int]($p.WorkingSet64 / 1MB))
+        $since = $p.StartTime       # (empty without administrator rights, when Windows started the server: its log knows)
+        if (-not $since) { $since = (Get-Item -LiteralPath (Newest-Log)).CreationTime }
+        Write-Host ("RUNNING since {0:yyyy-MM-dd HH:mm}, {1} MB of memory" -f $since, [int]($p.WorkingSet64 / 1MB))
         # The world's own file has the code of now: a ban, or the admin's New code, changes it while the server runs.
         $code = ''
         try { $code = [string](Get-Content -LiteralPath (Join-Path (Join-Path $Worlds $c.world) 'mp.json') -Raw -Encoding UTF8 | ConvertFrom-Json).code } catch { }
@@ -333,7 +366,7 @@ function Show-Status {
 
 function Restore-Backup {
     $c = Get-Setup $false
-    if (Get-Server $c) { Write-Host 'The server is running. Stop it first (Stop Server.cmd), then try again.'; return 1 }
+    if ((Get-Server $c) -or (Is-Kept $c)) { Write-Host 'The server is running. Stop it first (Stop Server.cmd), then try again.'; return 1 }
     $name = $Backup
     if (-not $name) {
         $all = Get-Backups $c
