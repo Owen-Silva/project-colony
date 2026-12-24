@@ -423,12 +423,14 @@ func scene_test_nits2_news_covers_no_words_of_the_desk(t) -> void:
 		t.check(m.hud.toast_box.visible, "%s: the news is up" % vp)
 		t.check(strip.visible == m.hud.toast_over, "%s: the strip is open while the news stands on the desk" % vp)
 		var words := _words(desk.panel)
-		t.check(words.size() >= 5, "%s: the desk shows words (%d)" % [vp, words.size()])
+		for want: String in ["Diplomacy", desk.civs.none.text]:      # alone and nobody met: a title, a hint, Close, one line
+			t.check(words.any(func(w): return w[0] == want), "%s: the desk shows '%s' (%d words)" % [vp, want, words.size()])
 		for w: Array in words:
 			t.check(not tr.intersects(w[1]), "%s: the news %s covers '%s' %s" % [vp, tr, w[0], w[1]])
 		stood += int(m.hud.toast_over)
 		m.hud.drop_toast(LONG)
 		t.check(not strip.visible, "%s: the news ended: the strip is gone" % vp)
+		desk.close()                     # freed later than the next game starts: an open desk would hold its news and goals
 		m.get_parent().queue_free()
 	t.check(stood > 0, "the news stood on the desk at some size")
 	GameTheme.ui_scale = keep
@@ -689,5 +691,6 @@ func scene_test_ui_left_long_news_stays_wide(t) -> void:
 				t.check(c.is_visible_in_tree() and not tr.intersects(c.get_global_rect()), "%s: the news %s and %s %s" % [vp, tr, c.name, c.get_global_rect()])
 			for r: Rect2 in m.hud_colony.side_rects():
 				t.check(not tr.intersects(r), "%s: the news %s and the right column %s" % [vp, tr, r])
+		desk.close()
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
