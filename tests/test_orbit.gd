@@ -152,7 +152,7 @@ func test_orbit_the_warning_waits_for_him(t) -> void:
 				continue                            # that attack is over: test_orbit_away.gd
 			_ticks(u, e[1])
 			Away._back(u, pid)
-			_ticks(u, Orbit.ROUND)
+			_ticks(u, Orbit.ROUND - u.tick % Orbit.ROUND)      # to the look that sees him
 			var left: int = int(u.orbit.rows[0].warn) - u.tick
 			var want: int = e[2] if e[2] > 0 else 18000 - e[0]
 			t.check(left == want, "%d left after %d ticks for %d: %d ticks more, not %d" % [pid, e[0], e[1], left, want])
