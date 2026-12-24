@@ -662,6 +662,10 @@ func cit_set_owner(bid: int, owner: int) -> void:
 		b["own"] = owner
 		_refresh_pub_site()
 
+## host_colony.gd cit_heir: the stub's people carry nothing.
+func cit_heir(_hid: int, _heir: int) -> void:
+	pass
+
 ## Lane cit-crew2: the stub has no + / - staffing of public buildings (the colony's set_workers); refused with why.
 func cit_set_staff(_bid: int, _n: int) -> String:
 	return "The stub host does not staff public buildings"

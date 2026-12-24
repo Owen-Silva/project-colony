@@ -279,21 +279,31 @@ to_save() -> Dictionary; from_save(d) -> void; canonical() -> Array
 Guarantees (tested): per good, the deltas sum to 0; nobody gives more than it offered or gets more than it wanted;
 per participant |value received - value given| <= the largest market_vp of a good it traded (one unit).
 
-**The town store's sale** (lane store-sells; `citizens._store_sale`, the last step of a market day, before the charter
+**The town store's sale** (lane store-sells; `citizens._store_sale`, the end of a market day, before the charter
 only): a family with an unfinished site of its own buys what the site still lacks (held and on the way counted) from the
-public stock and pays with goods it offered that morning and no family took. Base values (`BASE_VP`) both ways, rounded
+public stock and pays with goods it offered that morning and no family took, never with what the site itself needs. Base values (`BASE_VP`) both ways, rounded
 up for the store by less than one unit of the last good paid. The store never sells food, and never goes below
-`DC.store_base(r)` + what open public sites and level ups need (`host.cit_public_need`) + the first woodcutter's logs +
-the shelter grants still owed. The families' own prices and the shortage list do not see the sale. Nothing is saved or
-hashed for the sale; `stats.store_sold` counts the units. Order: household id, then good.
+`DC.store_base(r)` + what open public sites and level ups need, within reach or not (`host.cit_public_need`) + the first woodcutter's logs +
+the shelter grants still owed. The families' own prices and the shortage list do not see the sale. `stats.store_sold`
+counts the units. Order: household id, then good.
+At most `DC.STORE_SALES_PER_TICK` sites and loans a tick (lane store-fix): with fewer, the sale is over in the tick that
+clears the market; else `_mk_state` stays 3 and the next ticks go on. Goods are back with the families by then and the
+market is no longer in escrow, but its news, its stats and the numbers of families that ended wait for the sale's end. In
+a later tick a family pays only with what it still holds, the spare is never more than the store has over its floor then,
+and a loan needs a family that still builds and owes nothing. The running sale is saved (`mk_sale`) and hashed (`sale`)
+only while it waits for a next tick.
 
 **The town store's credit** (lane store-sells; `citizens._store_loan`, after every buyer was served, before the charter
 only): what a workshop or shop site (`DC.is_business`, never a home) still lacks goes to its family out of the same
 spare, and the family owes its base value: one integer, `hh.debt[hid]`. No new loan while it is above 0.
 - Paid by loads brought home only (`deposit`, after the levy): never the family's food for the day, never what its own
-  site still lacks, whole units, rounded up by less than one. `redeposit`, `transfer`, wages, rent and swaps never pay.
+  site still lacks (a load somebody is only walking to storage for counts once, as held), whole units, rounded up by
+  less than one. `redeposit`, `transfer`, wages, rent and swaps never pay.
 - A wedding adds the two debts. A family that ends pays with its goods as far as they go and the rest is written off
   (goods it had on the market table that morning are public already and pay nothing). A site given up keeps the debt.
+- A family's site that is cancelled (`Colony.cancel`, only possible with wage jobs off): the delivered goods go back into
+  the family's claim (`redeposit`), never to the town. What storage has no room for is lost, but pays the debt first
+  (`site_lost`), at base value like a load.
 - The charter lets off what is left, with one news line when there was any.
 - Saved (`hh.debt`) and hashed (row `debt`) only while somebody owes; an old save loads with none. `stats.store_lent`,
   `store_repaid`, `store_written_off`, `store_let_off` count value, not units.
@@ -329,7 +339,9 @@ filter (`site.own == a.hh`, or `site.own == 0 and a.gov == 1`); landing party fr
 - The landing party arrives on the first step (the difficulty command is in by then). Player placement stays allowed
   for every kind and is public (Owen: "state-owned"). `sim/defs.gd` is unchanged (party and supplies in defs_cit.gd).
 - Carried goods hold an owner (`a.co`): set at every pickup (stock: the destination's owner pays via `take`; a building
-  basket or a ground pile: its building's `own`; a b-0 gather: the task's `co`), credited by `deposit` in storage.
+  basket or a ground pile: its building's `own`; a b-0 gather: the task's `co`), credited by `deposit` in storage. When a
+  household ends, `a.co` and the task's `co` go to its heir (`cit_heir`; 0 = the public, never a dead number), and so do its
+  goods in a running market (`_mk_to`: [family, heir] pairs, saved and hashed only when there are any).
 - Levy once (lane cit1b): a load also holds `a.cl` (1 = it came out of its owner's claim at a stock pickup, 0 = new
   goods). Storage credits it through `colony._credit_load`: `cl` 1 -> `redeposit(owner, r, n)` (no levy), else
   `deposit`. A delivery released when its building goes (`_release_all_for`) is credited to the owner the same way.

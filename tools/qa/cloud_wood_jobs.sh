@@ -8,7 +8,8 @@
 # = as built ("on on2" = the same town twice: "SAME" at the end compares every day's hash). WHATS=play: a player places
 # a building every day (CITPLAY = when each stood). WDAYS = game days a town runs (10). CITDEBT = every loan, payment,
 # write-off and wedding of a family that owes the town store, every building done, and every morning a site gets no loan
-# only because of the open debt (tick, family, value; tools/qa/store_debts.py reads them). GODOT_BIN = the engine (Windows: the console exe).
+# only because of the open debt (tick, family, value; tools/qa/store_debts.py reads them). SALES=n: the store serves at most
+# n sites a tick (Citizens.store_sales), CITSPAN = a tick that left some for the next one. GODOT_BIN = the engine (Windows: the console exe).
 set -u
 G=${GODOT_BIN:-$PWD/Godot_v4.7.2-stable_linux.x86_64}
 OUT=$PWD/woodjobs_out
@@ -26,6 +27,11 @@ cut("sim/citizens/citizens.gd", "func _store_sale(d: PackedInt64Array) -> String
 cut("sim/citizens/citizens.gd", "\t\tfor e in lacks:\n\t\t\tvar r: int = int(e[0])\n\t\t\tvar n: int = mini(int(e[1]), mini(int(spare[r])",
     "\t\tprint(\"CITSALE day %d f%d lacks %s worth %d spare logs %d store logs %d\" % [_tick / 18000, hid, str(lacks), worth, int(spare[0]), int(pub[0])])\n"
     "\t\tfor e in lacks:\n\t\t\tvar r: int = int(e[0])\n\t\t\tvar n: int = mini(int(e[1]), mini(int(spare[r])")
+import os
+if os.environ.get("SALES"):
+    cut("sim/citizens/citizens.gd", "var store_sales := DC.STORE_SALES_PER_TICK", "var store_sales := %d" % int(os.environ["SALES"]))
+    cut("sim/citizens/citizens.gd", "\t\t_mk_sale = [d, spare, sold, lent, asks, lend]\n",
+        "\t\t_mk_sale = [d, spare, sold, lent, asks, lend]\n\t\tprint(\"CITSPAN day %d tick %d\" % [_tick / 18000, _tick])\n")
 p = "tests/test_citizens_jobs_balance.gd"
 cut("sim/citizens/citizens.gd", "\t\thh.debt[hid] += v\n", "\t\thh.debt[hid] += v\n\t\tprint(\"CITDEBT %d f%d lent %d %s site %d left %s\" % [_tick, hid, v, hh.plan_kind[hid], hh.plan_site[hid], str(site_lacks(hh.plan_site[hid])).replace(\" \", \"\")])\n")
 cut("sim/citizens/citizens.gd", "\thh.debt[hid] -= paid\n", "\thh.debt[hid] -= paid\n\tprint(\"CITDEBT %d f%d paid %d\" % [_tick, hid, paid])\n")
@@ -112,13 +118,13 @@ one() {
 	[ "$3" = grow ] && only=test_cit_grow
 	WSEED="$1" WMODE="$2" WPLACE="$(case "$3" in hire1) echo 1 ;; play) echo 2 ;; *) echo 0 ;; esac)" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$only XDG_DATA_HOME="$OUT/home_$1_$2_$3" \
 		timeout 2400 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 1000000 >"$OUT/$3_$1_$2.log"
-	sed -nE "s/^(CITJOBSBAL seed|CITGROW|CITDAY|CITSALE|CITPLAY|CITDEBT)/WOODJOBS $3 seed=$1 mode=$2 | \1/p" "$OUT/$3_$1_$2.log" | cut -c1-900
+	sed -nE "s/^(CITJOBSBAL seed|CITGROW|CITDAY|CITSALE|CITPLAY|CITDEBT|CITSPAN)/WOODJOBS $3 seed=$1 mode=$2 | \1/p" "$OUT/$3_$1_$2.log" | cut -c1-900
 }
 export -f one
 N=$(jobs_list | wc -l)
 jobs_list | xargs -P "$(nproc)" -L 1 bash -c 'one "$@"' _ >"$OUT/rows_raw.txt"
 sort "$OUT/rows_raw.txt" >"$OUT/rows.txt"
-grep -vE 'CITDAY|CITSALE|CITPLAY|CITDEBT' "$OUT/rows.txt" | cut -c1-300
+grep -vE 'CITDAY|CITSALE|CITPLAY|CITDEBT|CITSPAN' "$OUT/rows.txt" | cut -c1-300
 grep -h -A3 -E "SCRIPT ERROR|Parse Error|Error calling" "$OUT"/*_*_*.log | head -20
 rm -rf "$OUT"/home_*
 for f in "$OUT"/*_on2.log; do
@@ -126,4 +132,5 @@ for f in "$OUT"/*_on2.log; do
 	a=$(grep -oE '^CITDAY [0-9]+ |hash [0-9]+' "$f"); b=$(grep -oE '^CITDAY [0-9]+ |hash [0-9]+' "${f%2.log}.log")
 	[ -n "$a" ] && [ "$a" = "$b" ] && echo "SAME yes $(basename "$f") days $(grep -c hash <<<"$a") sum $(tr -d '\r' <<<"$a" | cksum | cut -d' ' -f1)" || echo "SAME NO $(basename "$f")"
 done
+[ -z "${SALES:-}" ] || echo "SPAN SALES=$SALES ticks that left some for the next: $(cat "$OUT"/*_*_*.log | grep -c '^CITSPAN')"
 echo "WOOD JOBS runs=$(cat "$OUT"/*_*_*.log | grep -cE '[0-9]+ passed') of $N script errors: $(cat "$OUT"/*_*_*.log | grep -cE 'SCRIPT ERROR|Parse Error|Error calling')"

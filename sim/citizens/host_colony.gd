@@ -105,6 +105,11 @@ var _need_up2 := [{}, {}]
 var _need_up: Dictionary:
 	get: return _need_up2[Look.on]
 	set(v): _need_up2[Look.on] = v
+## derived with _need (lane store-fix): res -> what public sites and level ups nobody can walk to just now still need
+var _need_far2 := [{}, {}]
+var _need_far: Dictionary:
+	get: return _need_far2[Look.on]
+	set(v): _need_far2[Look.on] = v
 ## derived (lane cit-idle2): the sim tick _short was judged for (never saved)
 var _short_tick2 := PackedInt64Array([-1, -1])
 var _short_tick: int:
@@ -1641,26 +1646,35 @@ func _site_need(own: int, r: int) -> int:
 		_need_tick = t
 		_need.clear()
 		_need_up.clear()
+		_need_far.clear()
 		var col = c
 		for s in col.buildings:
-			if s.done or col._skip_unreachable(s):
+			if s.done:
+				continue
+			var far: bool = col._skip_unreachable(s)
+			var so := int(s.get("own", 0)) * Defs.RES_COUNT
+			if far and so != 0:
 				continue
 			var cost: Array = Defs.cost_of(s)
-			var so := int(s.get("own", 0)) * Defs.RES_COUNT
 			for q in mini(cost.size(), Defs.RES_COUNT):   # cost lists can be shorter than RES_COUNT
 				var rem: int = int(cost[q]) - int(s.delivered[q])
-				if rem > 0:
+				if rem > 0 and far:
+					_need_far[q] = int(_need_far.get(q, 0)) + rem
+				elif rem > 0:
 					_need[so + q] = int(_need.get(so + q, 0)) + rem
 		# panel-1222: a public level up's goods count too, or the state office sells them as surplus (concrete and
 		# steel put in for a level 4 storage went on the market) and the workshops use them up.
 		for id in col._upg:
 			var u = col.building(int(id))
-			if u == null or not u.has("up") or (int(u.get("own", 0)) != 0 and not cit.chartered) or col._skip_unreachable(u):
+			if u == null or not u.has("up") or (int(u.get("own", 0)) != 0 and not cit.chartered):
 				continue
+			var away: bool = col._skip_unreachable(u)
 			var step: Array = Levels.step_cost(String(u.kind), int(u.up))
 			for q in mini(step.size(), Defs.RES_COUNT):
 				var left: int = int(step[q]) - int(u.up_dl[q])
-				if left > 0:
+				if left > 0 and away:
+					_need_far[q] = int(_need_far.get(q, 0)) + left
+				elif left > 0:
 					_need[q] = int(_need.get(q, 0)) + left
 					_need_up[q] = int(_need_up.get(q, 0)) + left
 	if _need.is_empty():
@@ -2418,13 +2432,41 @@ func cit_building(bid: int) -> Dictionary:
 		"cap": int(d.get("cap", 0)), "lv": Levels.lv(b), "up": int(b.get("up", 0))}
 
 ## Lane store-sells: what the open public sites and level ups still need of good r (counted once a tick, _site_need).
+## Lane store-fix: those nobody can walk to just now count too (they are tried again after Defs.UNREACH_RETRY_TICKS).
 func cit_public_need(r: int) -> int:
-	return _site_need(0, r)
+	return _site_need(0, r) + int(_need_far.get(r, 0))
 
 ## Lane first-hour: units of good r on the way to site bid (citizens.site_lacks: the view, and the store's sale).
+## Lane store-fix: a family's site: a load somebody is only walking to storage for still lies in the family's claim
+## (Colony._pickup takes it out), so it is not on the way yet: the caller counts it as held. The family's own people
+## fetch (may_site) and whoever the player ordered to build there (orders.gd _build).
 func cit_incoming(bid: int, r: int) -> int:
 	var b = c.building(bid)
-	return 0 if b == null else int(b.incoming[r])
+	if b == null:
+		return 0
+	var n: int = int(b.incoming[r])
+	var own: int = int(b.get("own", 0))
+	if n <= 0 or own <= 0 or c.cit == null or not c.cit.hh.is_alive(own):
+		return n
+	for aid in c.cit.hh.members[own]:
+		n -= _still_held(_agent(aid), bid, r)
+	if c.orders != null:
+		for aid in c.orders.by_agent:         # a sum: the order they come in does not matter
+			var o: Dictionary = c.orders.by_agent[aid]
+			if String(o.k) == "build" and int(o.b) == bid:
+				var w = _agent(int(aid))
+				if w != null and int(w.get("hh", 0)) != own:
+					n -= _still_held(w, bid, r)
+	return maxi(0, n)
+
+## Units of good r that colonist `a` is on the way to storage for, to bring them to site bid.
+static func _still_held(a, bid: int, r: int) -> int:
+	if a == null or a.task.is_empty():
+		return 0
+	var t: Dictionary = a.task
+	if String(t.k) != "haul" or String(t.s) != "src" or int(t.from) != 0 or int(t.to) != bid or int(t.r) != r or t.has("up"):
+		return 0
+	return int(t.n)
 
 ## v0.2.4 LV-CIT (building-levels 4.3, the upgrade trigger before the charter): LevelsGrowth.desirability of a building
 ## ({score, need, block, parts}; {} = no such building). Read at a household review only, never per tick.
@@ -2805,6 +2847,15 @@ func cit_set_owner(bid: int, owner: int) -> void:
 		b["own"] = owner
 		if cit.chartered and int(b.get("up_by", 0)) > 0:
 			b["up_by"] = owner   # births-fix: the bigger home goes on for the heir, or as public work (the normal cancel)
+
+## Lane store-fix: household hid ended. What its people carry, and what they are still out to fetch for it, is its
+## heir's (0 = the town's); else the number of a family that is no more took the load, and nobody was credited.
+func cit_heir(hid: int, heir: int) -> void:
+	for a in c.agents:
+		if int(a.get("co", 0)) == hid:
+			a["co"] = heir
+		if a.task.has("co") and int(a.task.co) == hid:
+			a.task["co"] = heir
 
 func cit_news(text: String) -> void:
 	c._event(text)

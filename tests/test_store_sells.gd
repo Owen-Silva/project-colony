@@ -442,5 +442,5 @@ func test_the_player_reads_the_debt(t) -> void:
 	cit.hh.debt[ids[0]] = 30
 	said = ViewApi.site_wait(s, bid)
 	print("STORESELLS site owing: %s" % said)
-	t.check(said.contains("Waits for 20 logs") and said.contains("still owes") and said.contains("goods worth 2 logs") and not said.contains("lends"),
+	t.check(said.contains("Waits for 20 logs") and said.contains("still owes") and said.contains("goods worth about 2 logs") and not said.contains("lends"),
 		"it waits again and owes: no new loan is promised: %s" % said)
