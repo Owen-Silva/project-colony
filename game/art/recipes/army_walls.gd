@@ -44,6 +44,7 @@ static func defence(kind: String, stage: int) -> Image:
 		"aa_gun": b.aa_gun(stage)
 		"coastal_gun": b.coastal_gun(stage)
 		"radar_post": b.radar_post(stage)
+		"sky_launcher": b.sky_launcher(stage)   # orbit-6: Walls.SKY_LAUNCHER (id 13), army_view's mod atlas cells 48/49
 		"spike_trap": b.spike_trap(stage)   # v023-outart: not in DEFENCE_KINDS (pinned); army_view's mod atlas cells 40/41
 		_: b.landmine(stage)
 	return b.finish()
@@ -428,7 +429,7 @@ class _B extends RefCounted:
 			_banner(-9, 10, 38, 12)
 			_banner(5, 10, 38, 12)
 			_pennant()
-		elif _kind in ["concrete", "bunker", "mg_nest", "at_gun", "landmine", "aa_gun", "coastal_gun", "radar_post"]:
+		elif _kind in ["concrete", "bunker", "mg_nest", "at_gun", "landmine", "aa_gun", "coastal_gun", "radar_post", "sky_launcher"]:
 			_decals_modern()
 		elif _kind == "spike_trap":
 			_decals_spike()
@@ -836,6 +837,26 @@ class _B extends RefCounted:
 						setp(u, v, maxi(2, hat(u, v) - 9 + int(d * 1.2)), CRUB)
 			setp(-5, 6, 6, REBAR)
 
+	## Sky launcher (orbit-6): a square paved pad, two low concrete blocks at its front corners (KEY band), a steel
+	## foot, and two fat white rockets with red noses side by side in a rack, leaning a little to the west. Stage 1:
+	## one rocket gone and one broken off, its nose on the pad, the right block blown to rubble.
+	func sky_launcher(st: int) -> void:
+		stage = st; _kind = "sky_launcher"
+		for v in range(-11, 13):
+			for u in range(-14, 14):
+				if absf(u + 0.5) + absf(v) < 23.0:
+					setp(u, v, 0, SLAB)
+		box(-14, 5, -6, 11, 6, RING)
+		if st == 0:
+			box(5, 5, 13, 11, 6, RING)
+		else:
+			for v in range(3, 13):
+				for u in range(3, 14):
+					if Px.hash3(u, v, 53) % 5 != 0:
+						setp(u, v, 1 + Px.hash3(u, v, 59) % 4, CRUB)
+			setp(9, 8, 8, REBAR)
+		box(-9, -4, 8, 3, 4, STEEL)
+
 	## Southmost column of u that is not rubble (the face the viewer sees), or NONE.
 	func _front(u: int) -> int:
 		for v in range(15, -17, -1):
@@ -894,6 +915,8 @@ class _B extends RefCounted:
 			_cg(x, y)
 		elif _kind == "radar_post":
 			_radar(x, y)
+		elif _kind == "sky_launcher":
+			_sky(x, y)
 		elif _kind == "landmine" and stage == 0:
 			dec(-1, 0, 2, TK[2])
 			dec(0, 0, 2, TK[3])
@@ -1085,6 +1108,52 @@ class _B extends RefCounted:
 					if i == 4 and j == 1: c = P.INK
 					_sp(x + 1 + i, y + 3 + j + i / 6, 9, c)
 		_flag(-11, -1, 18 if stage == 0 else 13, 6)
+
+	## The two rockets and the rack of the sky launcher (screen space, ground point x, y), owner row 4 so they stand
+	## in front of the steel foot.
+	func _sky(x: int, y: int) -> void:
+		var vo := 4
+		for n in 2:
+			var tall := 27
+			if stage == 1:
+				tall = 13 if n == 0 else 4
+			for j in tall:
+				var l := x - 7 + n * 9 - j / 6
+				var a := 0          # columns a..b of the 6 px body
+				var b := 5
+				if j >= 26: a = 2; b = 3
+				elif j >= 24: a = 1; b = 4
+				if j < 6:           # fins at the foot
+					a = -1 if j > 1 else -2
+					b = 6 if j > 1 else 7
+					if n == 0: b = mini(b, 6)
+					else: a = maxi(a, -1)
+				for i in range(a, b + 1):
+					if stage == 1 and j >= tall - 3 and Px.hash3(i, j, 61 + n) % 3 != 0:
+						continue
+					var c: Color = [P.CERAMIC[4], P.CERAMIC[4], P.CERAMIC[3], P.CERAMIC[3], P.CERAMIC[2], P.CERAMIC[1]][clampi(i, 0, 5)]
+					if i < 0 or i > 5: c = P.ROOF[3] if i < 0 else P.ROOF[1]
+					elif j < 2: c = P.METAL[2] if i < 3 else P.METAL[1]
+					elif j >= 20: c = P.ROOF[3] if i < 2 else (P.ROOF[2] if i < 4 else P.ROOF[1])
+					elif j == 19: c = P.INK_SOFT
+					elif j == 14 or j == 15: c = TK[3] if i < 2 else (TK[2] if i < 4 else TK[1])
+					if stage == 1 and j >= tall - 4 and c != P.INK_SOFT: c = P.INK_SOFT if i % 2 == 0 else c
+					_sp(l + i, y - 5 - j, vo, c)
+		if stage == 0:
+			for j in range(0, 22):       # the post between them
+				var l := x - j / 6
+				_sp(l, y - 5 - j, vo - 3, P.METAL[2]); _sp(l + 1, y - 5 - j, vo - 3, P.METAL[1])
+			for j: int in [8, 17]:       # two clamps hold both
+				for i in range(-8, 10):
+					_sp(x - j / 6 + i, y - 5 - j, vo + 1, P.METAL[4] if i < 0 else P.METAL[3])
+					_sp(x - j / 6 + i, y - 4 - j, vo + 1, P.METAL[1])
+		else:
+			for i in range(-8, 3):
+				_sp(x - 1 + i, y - 13, vo + 1, P.METAL[3])
+				_sp(x - 1 + i, y - 12, vo + 1, P.METAL[1])
+			for j in 5:                  # the nose of the broken one lies on the pad
+				for i in range(0, 8 - absi(j - 2) * 2):
+					_sp(x - 5 + i, y + 5 + j, 12, P.CERAMIC[3] if i < 2 else (P.ROOF[3] if j < 2 else (P.ROOF[2] if j < 4 else P.ROOF[1])))
 
 	## Rubber-tyred wheel: dark tyre ring round a pale steel hub.
 	func _disc(cx: int, cy: int, r: int, vo: int) -> void:
