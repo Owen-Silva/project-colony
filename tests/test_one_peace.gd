@@ -63,8 +63,12 @@ static func _make(u, kind: String) -> void:
 	_pact(u, 0, 1, "offer", kind)
 	_pact(u, 1, 0, "accept", kind)
 
-## Neither of them has a town at home any more.
+## Neither of them has a town at home any more. A home town never goes without a new one (sim.gd _rel_restart), so this is
+## only met in a world begun by new_world, where the first player is a visitor too. Such a world has land_rules, and a load
+## without them gives player 0 a fresh colony (sim.gd _load_world, for the first saves of all).
 static func _only_there(u) -> void:
+	var c = u.home.players[0].colony
+	u.home.land_rules = {"x": c.home.x, "y": c.home.y, "cit": c.cit_host != null, "sandbox": false, "instant": false}
 	for pid in 2:
 		u.home._town_gone(u.home.players[pid], u.home.players[pid].colony)
 
