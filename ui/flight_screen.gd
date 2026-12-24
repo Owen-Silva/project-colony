@@ -11,6 +11,7 @@ const Art = preload("res://ui/space_map_art.gd")
 const SpaceArt = preload("res://game/art/space_art.gd")
 const SpaceView = preload("res://game/space_view.gd")
 const ShipView = preload("res://game/ship_view.gd")
+const Ships = preload("res://sim/space/ship.gd")
 
 signal pick_pressed(ship: int)
 signal run_pressed(ship: int)           # past the ships that block its way
