@@ -21,7 +21,8 @@ const REFRESH_S := 0.2
 const WARN := Color(1.0, 0.62, 0.5)
 const DIM := Color(1, 1, 1, 0.75)
 const NICE := {"mg_nest": "MG nest", "at_gun": "AT gun", "gun_turret": "Gun turret",
-	"aa_gun": "AA gun", "coastal_gun": "Coastal gun", "radar_post": "Radar post"}   # navy-n8: the N1 defences
+	"aa_gun": "AA gun", "coastal_gun": "Coastal gun", "radar_post": "Radar post",
+	"sky_launcher": "Sky launcher"}   # navy-n8: the N1 defences
 
 var sim = null
 var me := 0
@@ -162,6 +163,8 @@ static func card_text(f: Dictionary) -> String:
 		out.append("Garrison %d/%d slots" % [int(f.garrison), int(f.slots)])
 	if int(f.gun_cap) > 0:
 		out.append("Rounds %d/%d" % [int(f.ammo), int(f.gun_cap)])
+	if String(f.get("note", "")) != "":
+		out.append(String(f.note))
 	if int(f.pending) >= 0:
 		out.append("Upgrading to %s" % pretty(Walls.kind_name(int(f.pending))))
 		out.append("waiting for the crew")
@@ -172,7 +175,8 @@ static func card_text(f: Dictionary) -> String:
 	return "\n".join(out)
 
 ## Facts of MY piece at (tx, ty); {} = no piece of mine there. Keys: kind, name, hp, hp_max (whole hp), slots,
-## garrison, gun_cap, ammo, up_to (kind id, -1 none), cost (text), pending (kind id, -1 none), why ("" = can upgrade).
+## garrison, gun_cap, ammo, up_to (kind id, -1 none), cost (text), pending (kind id, -1 none), why ("" = can upgrade),
+## note (only when there is one: what the piece still needs to work).
 static func info(s, pid: int, tx: int, ty: int) -> Dictionary:
 	if s == null or tx < 0 or ty < 0 or ty >= Defs.WORLD_H:
 		return {}
@@ -202,6 +206,8 @@ static func info(s, pid: int, tx: int, ty: int) -> Dictionary:
 			f.garrison = int(d.garrison_count(tx, ty))
 		if Walls.is_gun(kd):
 			f.ammo = maxi(0, int(d.turret_ammo(tx, ty)))   # -1 = no gun row yet
+		if kd == Walls.SKY_LAUNCHER and d.get("walls") != null and not d.radar_near(ty * Defs.WORLD_W + tx, pid):
+			f["note"] = "Needs a radar post close by"
 	if int(f.up_to) >= 0:
 		f.cost = _cost_text(w.upgrade_cost(tx, ty))
 		if int(f.pending) < 0:

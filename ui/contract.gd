@@ -287,11 +287,14 @@ const LANDMINE := "landmine"     # == ui/map_overlays.gd MINE: placed from the a
 ## them, so no menu offered them and a player could never build one. Lane ui-words: the AT gun had the same gap. Lane
 ## ui-left: so had the concrete wall, the bunker and the MG nest (upgrades of a stone wall, a tower and a gun turret
 ## until now; the sim always took them as new pieces too, once Fortification is researched).
-const NAVY_DEFENCES := ["concrete_wall", "bunker", "mg_nest", "at_gun", "coastal_gun", "aa_gun", "radar_post"]
+const NAVY_DEFENCES := ["concrete_wall", "bunker", "mg_nest", "at_gun", "coastal_gun", "aa_gun", "radar_post",
+	"sky_launcher"]     # orbit: the last one shoots at ships overhead
 
 static func catalog_navy_defences() -> Array:
 	var out: Array = []
 	for kind in NAVY_DEFENCES:
+		if not Defs.BUILDINGS_ARMY.has(kind):
+			continue
 		var d: Dictionary = Defs.BUILDINGS_ARMY[kind]
 		var cost := {}
 		for r in mini(Defs.RES_COUNT, (d.cost as Array).size()):
