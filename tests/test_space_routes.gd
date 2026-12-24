@@ -1222,6 +1222,35 @@ func test_routes_plans_at_the_gate(t) -> void:
 			_rt(7, [[R.LOGS, 1, Routes.KEEP_MAX + 1]]), _rt(7, [[Defs.RES_COUNT, 1, 0]]), _rt(7, [[R.LOGS, 1, 0], [R.LOGS, 1, 0]])]:
 		t.check(CmdCheck.refusal(Commands.space_route(0, 0, 7, rt)) == CmdCheck.T_BROKEN, "no such plan: %s" % [rt])
 
+## An empty ship on its way to a place picked by hand, and somebody built there meanwhile: it stays up and says so, as one
+## with goods does. Before, it came down on top of the building.
+func test_routes_an_empty_ship_on_a_built_place(t) -> void:
+	for built in [false, true]:
+		var g := _two()
+		var u = g[0]
+		var to: int = g[2]
+		_stock(u, 0)[R.LOGS] = 0
+		var plan := [[[R.LOGS, 40, 0]], [[R.STONE, 9, 0]], 3]
+		F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], plan[0], plan[1], plan[2])))
+		var id: int = u.fleet.rows[0].id
+		_look(u, id)
+		var r: Dictionary = u.fleet.ship(id)
+		F._do(u, Commands.space_route(0, id, 0, _rt(g[1], plan[0], plan[1], plan[2], 0)))
+		var s = u.bodies[to]
+		var at := Manifest.near_town(s, 0, Routes.BARE)
+		F._do(u, Commands.space_land(0, id, at.x, at.y))
+		t.check(int(r.ph) == Ships.Ph.WAY and r.load.is_empty() and r.at == [at.x, at.y], "empty, a place by hand: %s" % [r])
+		if built:
+			s.world.blocked[Defs.tkey(at.x, at.y)] = 1
+		_jump(u, int(r.t1) - u.tick)
+		if built:
+			t.check(int(r.ph) == Ships.Ph.WAY and r.at.is_empty(), "it stays up there: %s" % [r])
+			t.check(_said(u, "Pick another place for your ship") == 1, "and says so once: %s" % [u.home.events.slice(-2)])
+			_jump(u, Flights.RETRY)
+			t.check(int(r.ph) != Ships.Ph.WAY and r.at != [at.x, at.y], "then it finds a free place itself: %s" % [r])
+		else:
+			t.check(int(r.ph) != Ships.Ph.WAY and r.at == [at.x, at.y], "nothing built: it lands there: %s" % [r])
+
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
 
 func test_routes_two_hundred_trips_with_three_players(t) -> void:

@@ -508,8 +508,11 @@ static func _arrive(u, r: Dictionary) -> void:
 	var why := ""
 	if full:
 		why = Manifest.put(s, pid, out, at, {}, sure | Manifest.QUIET)
-	elif out.is_empty():                 # a ship on a route came empty: nothing to put down
-		r.ph = Ships.Ph.LANDED
+	elif out.is_empty():                 # a ship on a route came empty: nothing to put down, but the ship needs its ground
+		if pad == 0 and p != null and p.colony != null:
+			why = Manifest.put_error(s, pid, Routes.BARE, at, Manifest.ROOM)
+		if why == "":
+			r.ph = Ships.Ph.LANDED
 	else:
 		var q = u.home.player(pid)
 		r.at = [at.x, at.y]
