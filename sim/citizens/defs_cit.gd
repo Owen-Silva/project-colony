@@ -12,18 +12,21 @@ const RES := Defs.RES_COUNT
 const MARKET_RES := Defs.RES_COUNT_V023
 
 ## v0.2.4 LV-B: a flat rows * RES save array written before the level goods (rows * 22) moved onto the 27 stride, each
-## row padded with zeros for the new goods. Arrays of any other size come back unchanged.
+## row padded with zeros for the new goods. Lane left-fix: and one from v0.1.x or v0.2.0 (rows * 15), which kept its
+## place before, so each family's goods went to other families. Arrays of any other size come back unchanged.
+const RES_OLD := [15, Defs.RES_COUNT_V023]
 static func restride(a: Array, rows: int) -> Array:
-	var old: int = Defs.RES_COUNT_V023
-	if rows <= 0 or RES == old or a.size() != rows * old:
-		return a
-	var out: Array = []
-	out.resize(rows * RES)
-	out.fill(0)
-	for i in rows:
-		for r in old:
-			out[i * RES + r] = a[i * old + r]
-	return out
+	for old: int in RES_OLD:
+		if rows <= 0 or RES == old or a.size() != rows * old:
+			continue
+		var out: Array = []
+		out.resize(rows * RES)
+		out.fill(0)
+		for i in rows:
+			for r in old:
+				out[i * RES + r] = a[i * old + r]
+		return out
+	return a
 
 # --- Needs (plan 1.3) ---------------------------------------------------------------------------------------
 enum Tier { FOOD, SHELTER, WARMTH, TOOLS, COMFORT, WANTS }

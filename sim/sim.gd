@@ -1004,6 +1004,7 @@ func apply_due() -> void:
 	_queue = keep
 	if paused:
 		_forget_tick()   # no step comes before the next orders, and a save (someone joins) may
+		if relations != null and (relations.active() or _rel_key > 0 or _dip_moved()): _rel_sync()   # as his load does
 		if not world.fell.is_empty(): Bridges.rescue(self)   # a bridge pulled down in the pause: `fell` is not saved
 	Look.on = was
 
@@ -1632,7 +1633,7 @@ func _step_multi() -> void:
 		if not transport._sim_ev.is_empty(): _transport_events()
 	if not world.fell.is_empty(): Bridges.rescue(self)   # a deck that fell in this tick (a fire, a siege, a lost town): `fell` is not saved
 	tick += 1
-	if relations != null and _dip_moved(): _rel_sync()   # join-3: now, as a joiner's load does (heroes act before the next sync)
+	if relations != null and (relations.active() or _rel_key > 0 or _dip_moved()): _rel_sync()   # join-3, left-fix (a shield or a pact too): now, as a joiner's load does (heroes act before the next sync)
 
 ## One tick. Everything it runs uses a step's own cached answers, never one a panel left behind (sim/look.gd).
 func step() -> void:

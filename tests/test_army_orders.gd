@@ -173,6 +173,25 @@ func test_orders_save_load_roundtrip(t) -> void:
 	t.check(b.canonical() == a.canonical() and ob.canonical() == o.canonical(), "resumed game differs from the uninterrupted one")
 	t.check(o.queue_len(s[0]) > 0, "the militia ran out of orders")
 
+## A squad that is through with its orders, saved right then: once its men look for their places again, the loaded game
+## and the one played on are the same. (Its hash was another one, so everybody who joined just then got the game twice.)
+func test_orders_save_after_the_last_one(t) -> void:
+	var a = Core._arena()
+	var o = OA.new()
+	var m: int = Core._squad_of(a, 0, "militia", 6, BX - 10, BY, 3)
+	t.check(o.apply_order(a, OA.order(0, [m], "move", BX - 4, BY), 0) == "", "the order")
+	for i in 3000:
+		if o.queue_len(m) == 0:
+			break
+		_run(a, o, 1)
+	t.check(o.queue_len(m) == 0 and o.canonical().is_empty(), "it is through with it: %d left" % o.queue_len(m))
+	var ob = OA.new()
+	ob.from_dict(Core._json_roundtrip(o.to_dict()))
+	t.check(ob.canonical() == o.canonical(), "right after the load")
+	var u: int = a.squads.members[m][0]
+	t.check(ob.slot_goal(a, m, u) == o.slot_goal(a, m, u), "the same place for a man")
+	t.check(not o.canonical().is_empty() and ob.canonical() == o.canonical(), "and then: %s / %s" % [o.canonical().slice(0, 9), ob.canonical().slice(0, 9)])
+
 func test_orders_empty_costs_nothing(t) -> void:
 	var a = Core._arena()
 	var o = OA.new()

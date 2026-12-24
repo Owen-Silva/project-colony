@@ -76,13 +76,9 @@ func list_worlds() -> Array:
 func world_meta(id: String) -> Dictionary:
 	if not _valid_id(id):
 		return {}
-	var path := world_dir(id) + META_FILE
-	if not FileAccess.file_exists(path):
+	var m := read_atomic(world_dir(id) + META_FILE)
+	if m.is_empty():
 		return {}
-	var j := JSON.new()
-	if j.parse(FileAccess.get_file_as_string(path)) != OK or typeof(j.data) != TYPE_DICTIONARY:
-		return {}
-	var m: Dictionary = j.data
 	m["id"] = id                       # the folder is the truth
 	for k in INT_KEYS:
 		m[k] = int(m.get(k, 0))
@@ -115,9 +111,17 @@ static func _write_atomic(path: String, text: String) -> bool:
 		return false
 	f.store_string(text)
 	f.close()
-	if FileAccess.file_exists(path):
-		DirAccess.remove_absolute(path)
-	return DirAccess.rename_absolute(tmp, path) == OK
+	return DirAccess.rename_absolute(tmp, path) == OK   # (over the old file: on Windows the engine removes that one first)
+
+## The JSON object _write_atomic wrote ({} = none, or unreadable). With no file there, a crash came between the old one's
+## end and the rename: the new one, written to its end, still waits as .tmp. A .tmp never wins over a file that is there.
+static func read_atomic(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		path += ".tmp"
+		if not FileAccess.file_exists(path):
+			return {}
+	var j := JSON.new()
+	return j.data if j.parse(FileAccess.get_file_as_string(path)) == OK and j.data is Dictionary else {}
 
 static func slug(name: String) -> String:
 	var s := ""
