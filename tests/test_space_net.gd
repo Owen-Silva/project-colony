@@ -249,6 +249,45 @@ func test_spacenet_the_traveller_drops_out(t) -> void:
 	t.check(n.same() == "", "he walks there: %s" % n.same())
 	n.dispose()
 
+## The host bans the traveller in mid flight (Session.ban: his taken towns go home, then he is out). His ship flies on.
+## With a place picked it lands there and his people live on, he himself stands nowhere; without one it waits over the
+## planet with everybody and everything aboard. The host and a friend go on with the same world.
+func test_spacenet_a_ban_in_mid_flight(t) -> void:
+	for picked in [true, false]:
+		var how := "a place picked" if picked else "no place"
+		var g := F._game()
+		var to: int = g[2]
+		var n := Net.new(g[0], 1)
+		n.run(1)
+		n.join(1, "Owner", 0)
+		n.join(2, "Kim")
+		n.run(20, func(w): return w.home.players.size() == 3 and w.home.players[2].present)
+		n.run(6)
+		t.check(n.same() == "" and n.host.uni.online(0), "%s: all in: %s" % [how, n.same()])
+		n.order(1, 0, Commands.space_load(0, g[1], {"hero": true, "people": F._people(n.host.uni, 2), "goods": [[Defs.Res.BREAD, 60]]}))
+		n.order(1, 0, Commands.space_launch(0, g[1], to))
+		if picked:
+			var at: Vector2i = n.host.uni.good_spots(to, 0)[0]
+			n.order(1, 0, Commands.space_land(0, 1, at.x, at.y))
+		var aboard := JSON.stringify(n.host.uni.fleet.ship(1).load)
+		t.check(int(n.host.uni.fleet.ship(1).ph) == Ships.Ph.WAY and n.host.uni.where(0) == -1, "%s: he is in the air" % how)
+		n.host.host_sys(Commands.towns_home(0, 0))
+		n.leave(1)
+		n.run(4)
+		t.check(not n.host.uni.online(0) and JSON.stringify(n.host.uni.fleet.ship(1).load) == aboard, "%s: banned, all still aboard" % how)
+		n.poke(func(w): w.fleet.ship(1).t1 = w.tick + 2)
+		n.run(40)
+		var machines := n.all()
+		t.check(machines.size() == 2 and n.same() == "", "%s: two machines, one world: %s" % [how, n.same()])
+		for w in machines:
+			t.check(F._here(w, 0) == [], "%s: he stands nowhere: %s" % [how, F._here(w, 0)])
+			if picked:
+				t.check(w.where(0) == to and w.population(0, to) == 2, "%s: down at %d, %d people there" % [how, w.where(0), w.population(0, to)])
+			else:
+				t.check(w.where(0) == -1 and JSON.stringify(w.fleet.ship(1).load) == aboard, "%s: it waits with all of it" % how)
+		_back(t, n, how + ", the friend comes again", 2, 2)
+		n.dispose()
+
 # --- Pause and speed ---------------------------------------------------------------------------------------------------
 
 func test_spacenet_pause_and_speed_are_for_every_planet(t) -> void:
