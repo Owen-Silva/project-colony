@@ -32,6 +32,7 @@ var turn_btn: Button
 var wait_btn: Button
 var run_btn: Button
 var blocked_fn := Callable()            # (ship id) -> ui/orbit_view.gd blockade(), {} = the way is free
+var goals_fn := Callable()              # () -> where the goal cards stand (the colony HUD does not know it)
 var held := false                      # dark, and it stays dark: the view turns to the other planet under it
 var veil: ColorRect                    # the sky goes away: my hero is down on a planet I did not see yet
 var card: PanelContainer
@@ -289,7 +290,7 @@ func _place() -> void:
 	card.size = sz
 	var gap := 4.0 * GT.ui_scale
 	var at := Vector2(roundf((_hud.root.size.x - sz.x) * 0.5), foot - sz.y - gap)
-	var goals: Rect2 = _hud._goal_cards_rect()
+	var goals: Rect2 = goals_fn.call() if goals_fn.is_valid() else Rect2()
 	if goals.has_area() and goals.intersects(Rect2(at, sz)) and goals.end.x + sz.x + gap * 2.0 <= _hud.root.size.x:
 		at.x = goals.end.x + gap         # they lie over it: beside them, or its left end is hidden
 	card.position = at

@@ -416,7 +416,7 @@ func scene_test_orbit_view_flight_card_beside_the_goals(t) -> void:
 		if cards == null:
 			return
 		var k := float(OrbitView.GT.ui_scale)
-		var win: Vector2 = g.m.hud.root.size
+		var win: Vector2 = f._hud.root.size
 		f.card_line.text = "The Blue Whale is above Brash Drikhor III."
 		cards.placed = Rect2()
 		f._place()

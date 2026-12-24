@@ -98,6 +98,7 @@ func _ready() -> void:
 	flight = FlightScreen.new()
 	add_child(flight)
 	flight.setup(main.hud_colony)
+	flight.goals_fn = func() -> Rect2: return main.hud._goal_cards_rect()
 	flight.pick_pressed.connect(_ship_do)
 	_add_orbit()
 	for scr in [load_screen, space_map, picker, flight, orbit]:
