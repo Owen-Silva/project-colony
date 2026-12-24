@@ -8,6 +8,10 @@ const Hooks = preload("res://tests/test_army_colony_hooks.gd")
 const TCD = preload("res://tests/test_civ_desk.gd")
 const TC = preload("res://tests/test_diplo_civ.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const LevelsPanel = preload("res://ui/levels_panel.gd")
+const Levels = preload("res://sim/levels.gd")
+const Tech = preload("res://sim/tech.gd")
+const LV = preload("res://tests/test_levels_sim.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
 
 # --- row 19: "Sheltered 81/86" with 5 soldiers, while the Sleep card says everyone is sheltered ---
@@ -110,3 +114,40 @@ func scene_test_r20_a_deal_card_keeps_one_clock(t) -> void:
 		t.check(not String(l.text).contains(" min ago") and not String(l.text).contains(" h ago"), "real time on the page: '%s'" % l.text)
 	t.check(seen > 0, "the card says when it was sent")
 	c.host.queue_free()
+
+# --- row 21: a finished top building said "Level 5 of 7" and named a level nobody can reach ---
+
+func test_r21_the_top_level_is_one_you_can_reach(t) -> void:
+	var w: Array = LV.new()._arena(4242)
+	var c = w[1]
+	var b: Dictionary = LV.new()._built(c, w[2], "house", 8, 0)
+	c.tech.sandbox = false
+	# what the research rule itself lets through: everything researched that a stage can open here
+	c.tech.chartered = true
+	var reach := 0
+	for l in range(1, Levels.max_level("house") + 1):
+		var ok := true
+		for g in Levels.gate_techs("house", l):
+			ok = ok and (c.tech.unlocked(g) or c.tech.stage_open(c.tech.node_stage(g)))
+		if not ok:
+			break
+		reach = l
+	t.check(reach >= 1 and reach < Levels.max_level("house"), "outside a sandbox the levels stop at %d of %d" % [reach, Levels.max_level("house")])
+	c.tech.chartered = false
+	b.lv = 1
+	var st: Dictionary = LevelsPanel.state(c, b)
+	t.check(String(st.head) == "Level 1 of %d" % reach, "a new house, no charter yet: '%s'" % st.head)
+	b.lv = reach
+	st = LevelsPanel.state(c, b)
+	print("SAY r21: ", st.head, " / ", st.lines)
+	t.check(String(st.head) == "Level %d of %d" % [reach, reach] and String(st.mode) == "top" and String(st.button) == "", "finished: '%s' mode %s button '%s'" % [st.head, st.mode, st.button])
+	t.check("Top level: it can't go higher." in st.lines and not "L%d" % (reach + 1) in " ".join(st.lines), "no promise of L%d: %s" % [reach + 1, st.lines])
+	# a sandbox opens them all
+	c.tech.sandbox = true
+	st = LevelsPanel.state(c, b)
+	t.check(String(st.head) == "Level %d of %d" % [reach, Levels.max_level("house")] and String(st.mode) != "top", "sandbox: '%s' mode %s" % [st.head, st.mode])
+	c.tech.sandbox = false
+	# a building that already stands higher is never "Level 7 of 5"
+	b.lv = Levels.max_level("house")
+	st = LevelsPanel.state(c, b)
+	t.check(String(st.head) == "Level %d of %d" % [b.lv, b.lv], "'%s'" % st.head)
