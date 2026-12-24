@@ -40,22 +40,20 @@ func _new_main(t, citizens: bool):
 
 func test_polish_1210b_officials_later_words(t) -> void:
 	var o = Officials.new()
-	var seen5 := false
-	var seen6 := false
+	var closed := []
 	for r in DE.ROLE_COUNT:
 		var st := int(DE.ROLES[r].get("stage", 4))
 		var why: String = o._hire_block(r)
 		t.check(not why.to_lower().contains("stage"), "role %d: no stage talk in the hire refusal: %s" % [r, why])
 		t.check(PageOfficials.later_words(r) == Officials.later_words(r), "role %d: page and sim say the same" % r)
-		if st == 5:
-			seen5 = true
-			t.check(why == "The %s arrives with the army update." % String(DE.ROLES[r].name).to_lower(), "stage 5: %s" % why)
-		elif st > 5:
-			seen6 = true
-			t.check(why == "The %s arrives in a later update." % String(DE.ROLES[r].name).to_lower(), "stage 6: %s" % why)
+		if st > 4:
+			closed.append("%s %d" % [String(DE.ROLES[r].id), st])
+			t.check(DE.ROLES[r].cmds.is_empty(), "%s: blocked, and it has no commands to run" % closed[-1])
+			t.check(why == "The %s arrives in a later update." % String(DE.ROLES[r].name).to_lower(), "stage %d: %s" % [st, why])
 		if why != "":
 			t.check(o.candidates(r).is_empty(), "role %d: blocked role has no shortlist" % r)   # open roles need a live sim; not this test
-	t.check(seen5 and seen6, "both later kinds checked (5: %s, 6+: %s)" % [seen5, seen6])
+	# The offices closed on purpose, with their stages. Opening one means giving it commands and changing this list.
+	t.check(closed == ["trade 6", "defence 5", "foreign 6"], "the offices of a later update: %s" % [closed])
 
 # --- 2: Research, every card done ---------------------------------------------------------------------------
 
