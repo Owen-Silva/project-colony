@@ -6,7 +6,7 @@ import os, re, subprocess, sys
 
 DROPS, ARMY, REL = "sim/space/drops.gd", "sim/army/army.gd", "sim/army/relations.gd"
 SIM, UNI, MAN = "sim/sim.gd", "sim/space/universe.gd", "sim/space/manifest.gd"
-CENSUS = "sim/space/census.gd"
+CENSUS, SUP = "sim/space/census.gd", "sim/army/supply.gd"
 T = "test_orbit_drops"
 # name, [(file, line, old line, how often)], test file, tests
 RULES = [
@@ -16,10 +16,12 @@ RULES = [
     ("a tile of two sides", [(ARMY, "if o != 0 and ((o >> 16) != fac + 1 or _mix.has(k)):", "if false:", 1)],
         "test_army_dead_target", ["two_sides_on_one_tile", "the_first_one_there_falls"]),
     ("rounds in the packs are the armoury's", [(CENSUS, "if src >= Supply.SRC_ARMS else", "if false else", 1)], T, ["rounds_come_from_the_armoury"]),
+    ("an empty supply forgets who is gone", [(SUP, "\tif nh == 0:\n\t\t_forget_late()\n", "", 1)], "test_army_supply", ["army_supply_empty_forgets_the_rows_of_the_gone"]),
+    ("home at once in its own town", [(MAN, "\tA._sup_home(sq, int(sim.tick)) ", "\tpass ", 1)], "test_space_ship", ["full_ship_late_game"]),
     ("room is what they would pack", [(CENSUS, "if home and g >= 2:", "if false:", 1)], T, ["rounds_come_from_the_armoury"]),
     ("a player with no town gives orders", [(SIM, " or (ty in SOLDIER_CMDS and _has_men(who))", "", 1)], T, ["twelve_men_without_a_town"]),
     ("no town here = in the field", [(ARMY, "\t\telif p != null:\n\t\t\tinside = false\n", "", 1)], T, ["they_live_on_what_they_carry"]),
-    ("they eat what they robbed", [(DROPS, "\t\t\teat(sim, r)\n", "\t\t\tpass\n", 1)], T, ["they_live_on_what_they_carry"]),
+    ("they eat what they robbed", [(DROPS, "\t\t\teat(sim, r)\n", "\t\t\tpass\n", 1)], T, ["day_change_sends_home"]),
     ("a guard order on landing", [(DROPS, "\t_stand_guard(sim, pid, fresh, spot)\n", "", 1)], T, ["first_order_and_a_new_town"]),
     ("a new town is left alone", [(DROPS, "if foe >= 0 and sim.relations.protected(", "if false and sim.relations.protected(", 1)], T, ["first_order_and_a_new_town"]),
     ("unit number 0", [(DROPS, "var last := -1 ", "var last := 0 ", 1)], T, ["unit_number_0"]),

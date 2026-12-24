@@ -665,6 +665,9 @@ func test_left_behind(t) -> void:
 	t.check(Drops.overdue(s).is_empty(), "not after 5 minutes less a tick")
 	s.step()
 	t.check(Drops.overdue(s) == [0], "after 5 minutes: %s" % str(Drops.overdue(s)))
+	_online(s, 1, true)
+	t.check(Drops.overdue(s).is_empty(), "back in the game: they are his again")
+	_online(s, 1, false)
 	var n := _row_men(s, 0).size()
 	var gal := Galaxy.new(4242, 40)
 	var ids: Array = Array(gal.body_ids(0))
@@ -822,6 +825,8 @@ func test_day_change_sends_home(t) -> void:
 	t.check(Manifest.goods_in(s.drops.rows[0]) == 11, "not before the day change")
 	u.step()
 	t.check(s.drops.rows.size() == 1 and Manifest.goods_in(s.drops.rows[0]) == 9, "the day change: they ate, and stay for their first day")
+	if s.drops.rows.size() != 1 or Manifest.goods_in(s.drops.rows[0]) != 9:
+		return                              # (what follows reads that row)
 
 	# A day later: what still holds them there, one by one.
 	for m in s.drops.rows[0].men.values():
@@ -850,6 +855,8 @@ func test_day_change_sends_home(t) -> void:
 	u.step()
 	print("  day change: %d men on the planet, %d soldiers at home before, %d after" % [n, had, 0 if c.mil == null else c.mil.sol.size()])
 	t.check(n == 3 and s.drops.is_empty() and s.relations.came == 0 and c.mil != null and c.mil.sol.size() == had + n, "the day change sends them home")
+	if c.mil == null or not s.drops.is_empty():
+		return
 	var b := R._reload(u)
 	t.check(String(b[0]) == "" and F._hash(b[1]) == F._hash(u), "saved there: '%s'" % b[0])
 
