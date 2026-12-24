@@ -123,7 +123,11 @@ func _host_letter(to_pid: int) -> void:
 	if lab is Control and (lab as Control).is_visible_in_tree():
 		var lr: Rect2 = (lab as Control).get_global_rect()
 		var pr: Rect2 = wd.panel.get_global_rect()
-		check("the Hosting line is off the write dialog", "no overlap with %s" % pr, str(lr), not lr.intersects(pr))
+		# With no free row under a tall dialog the HUD draws the line see-through till it closes (hud.gd, play-fix 2),
+		# so its place counts only while it is drawn.
+		var seen := (lab as Control).modulate.a > 0.0
+		check("the Hosting line is off the write dialog", "not drawn, or no overlap with %s" % pr,
+			"%s alpha %.2f" % [lr, (lab as Control).modulate.a], not seen or not lr.intersects(pr))
 	var n0 := _letters_n()
 	await qa.click(wd.send_btn)
 	var t0 := Time.get_ticks_msec()
