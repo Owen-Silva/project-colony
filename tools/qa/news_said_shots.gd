@@ -59,7 +59,7 @@ func _boot() -> void:
 	check(TW._go(self, s, s.tick + 12 * Defs.DAY_TICKS, _cid, CivWar.St.MARCH), "an army is on the road")
 	for i in 20:                          # deep night over this town (its own sun time)
 		s.day_time = (Defs.DAY_TICKS * 85 / 100 + i * Defs.DAY_TICKS / 20) % Defs.DAY_TICKS
-		if s.is_night_at(s.colony.home.x) and s.is_night_at(posmod(s.colony.home.x, Defs.WORLD_W)):
+		if s.is_night_at(s.colony.home.x):
 			break
 	main._attach(s, true)
 	s.paused = true

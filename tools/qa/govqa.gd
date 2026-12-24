@@ -545,6 +545,7 @@ func toast_now() -> String:
 
 func toast_clear() -> void:
 	if main.hud != null and ("_toast" in main.hud):
+		main.hud.clear_news()             # nor may an older message that waits come up in its place
 		main.hud._toast = ""
 		main.hud._toast_until = 0
 
