@@ -84,6 +84,46 @@ func test_craft_each_kind_is_built(t) -> void:
 		for e in need:
 			t.check(Rig._held(s, int(e[0])) == 0, "%s: all %s went in" % [Pad.NAMES[kind], Defs.RES_IDS[int(e[0])]])
 
+## Stopped with a bundle in hand, waiting for a good, full, taken down: the pad counts with the goods of what stands on it.
+func test_craft_the_pad_counts_by_kind(t) -> void:
+	for kind in 3:
+		var n: String = Pad.NAMES[kind]
+		var s = Rig._town(4, true)
+		var c = s.colony
+		var b := Rig._pad(s)
+		var guns: Dictionary = Pad.KINDS[kind][3]
+		Pad.command(c, int(b.id), true, kind)
+		b.rk.s = 3
+		var empty := Defs.zeros()
+		c.stock = empty.duplicate()
+		c.stock[Defs.Res.ELECTRONICS] = 10
+		t.check(Pad.missing(c, b) == (Defs.Res.STEEL if kind > 0 else -1), "%s: waits for steel only if it has guns: %d" % [n, Pad.missing(c, b)])
+		for e in guns["in"]:
+			c.stock[int(e[0])] = int(e[1]) * int(guns.n)
+		var hand := func(): return c.agents.any(func(a): return a.task.get("k", "") == "craft" and a.task.get("w", false) and int(a.task.b) == int(b.id))
+		t.check(Rig._run(s, 6000, hand) >= 0, "%s: a bundle is being worked on" % n)
+		t.check(Pad.command(c, int(b.id), false) == "" and Rig._said(s, "%s stopped." % n), "%s: stopped" % n)
+		for e in guns["in"]:
+			t.check(Rig._held(s, int(e[0])) == int(e[1]) * int(guns.n), "%s: all %s is back" % [n, Defs.RES_IDS[int(e[0])]])
+		b["rk"] = {"s": 1, "n": 0, "k": kind}
+		var all := 0
+		for i in Pad.FUEL_STEP:
+			all += int(Pad.KINDS[kind][i].n)
+		t.check(Pad.built_pct(b) == int(Pad.KINDS[kind][0].n) * 100 / all, "%s: %d%% built" % [n, Pad.built_pct(b)])
+		b.rk.s = 3
+		b.rk.n = int(guns.n) - 1
+		Pad.finish(c, b)
+		t.check(Pad.state(b) == Pad.FILLING and Rig._said(s, "The %s is built." % n.to_lower()), "%s: said when it is built" % n)
+		var fuel: Dictionary = Pad.KINDS[kind][Pad.FUEL_STEP]
+		b.rk.n = int(fuel.n) - 1
+		t.check(Pad.fuel_pct(b) == (int(fuel.n) - 1) * 100 / int(fuel.n), "%s: %d%% fuel" % [n, Pad.fuel_pct(b)])
+		Pad.finish(c, b)
+		t.check(Pad.state(b) == Pad.READY and Rig._said(s, "The %s is ready on the launch pad." % n.to_lower()), "%s: and when it is ready" % n)
+		var back := Defs.zeros()
+		Pad.add_salvage(c, b, back)
+		t.check(int(back[Defs.Res.FUEL]) == int(fuel["in"][0][1]) * int(fuel.n), "%s: its fuel comes back: %d" % [n, int(back[Defs.Res.FUEL])])
+		t.check(Rig._said(s, "The %s on the launch pad was scrapped" % n.to_lower()), "%s: said by its name" % n)
+
 func test_craft_odd_kinds_are_refused(t) -> void:
 	var s = Rig._town(0, true)
 	var b := Rig._pad(s)
@@ -137,6 +177,24 @@ func test_craft_up_over_another_planet(t) -> void:
 	t.check(Flights.up(u, 0, Commands.orbit_go(0, 1, g[2])) == Flights.E_NO_UP, "not while it flies")
 	F._do(u, Commands.space_land(0, 1, 5, 5))
 	t.check(Rig._said(u.home, Flights.E_RISING) and r.at == [], "nor down before it is up")
+
+## Nobody aboard gets out up there: they are no people on the way to that town. His one awake planet still counts.
+func test_craft_what_the_town_below_counts(t) -> void:
+	var g := _game()
+	var u = g[0]
+	F._do(u, Commands.space_load(0, g[1], {"hero": true, "people": F._people(u, 2)}))
+	t.check(_go(u, g[1], g[2]) == "" and Flights._on_the_way(u, 0, g[2]) == 0, "going up: %d on their way to the town" % Flights._on_the_way(u, 0, g[2]))
+	u.fleet.ship(1).erase("stay")
+	t.check(Flights._on_the_way(u, 0, g[2]) == 2, "going to land: two")
+	g = _game()
+	u = g[0]
+	var b := R._other(u, g[2])
+	u.open_body(b)
+	u.home.set_present(0, false)
+	u.away[0] = [b, 1]
+	u._sync_afar()
+	t.check(_go(u, g[1], g[2]) == Flights.E_OWN_CAP % u.body_name(b), "one planet away from home at a time")
+	t.check(_go(u, g[1], 0) == "", "over home always")
 
 func test_craft_up_error_only_looks(t) -> void:
 	var g := _game()
@@ -347,6 +405,7 @@ func test_craft_down_with_a_load(t) -> void:
 	t.check(int(r.hp) == 100, "in the open the damage stays")
 	t.check(F.Census.diff(was, F._count(u)).is_empty(), "nothing lost, nothing made")
 	t.check(_go(u, -1, g[2], g[2]) == "" and int(r.t1) - u.tick == 300 and int(r.hp) == 100, "up again from the open, still damaged")
+	t.check(not r.has("fuel") and int(r.pad) == 0, "its fuel is burnt, it stands on nothing: %s" % [r])
 
 func test_craft_a_pad_mends_it(t) -> void:
 	for kind in 2:
@@ -410,6 +469,20 @@ func test_craft_a_lost_ship_frees_its_hero(t) -> void:
 	t.check(Flights.lose(u, 1) == "" and u.fleet.rows.is_empty(), "the ship is gone")
 	u._sync_afar()
 	t.check(u.where(0) == u.HOME and F._here(u, 0) == [0], "he is home and well")
+
+## His hero goes to the town he was over, not to the one he came from.
+func test_craft_a_ship_lost_over_his_town(t) -> void:
+	var g := R._away()
+	var u = g[0]
+	_full(u, Ships.Kind.FIGHTER)
+	F._do(u, Commands.space_load(0, int(Rig._pad(u.home).id), HERO))
+	t.check(_go(u, int(Rig._pad(u.home).id), g[1]) == "", "up over his other town")
+	var r: Dictionary = u.fleet.rows.back()
+	F._arrive(u, int(r.id))
+	t.check(int(r.ph) == Ships.Ph.ORBIT and int(r.from) == u.HOME and u.bodies.has(g[1]), "over it, and it is awake: %s" % [r])
+	t.check(Flights.lose(u, int(r.id)) == "", "lost")
+	u._sync_afar()
+	t.check(u.where(0) == g[1] and F._here(u, 0) == [g[1]], "he is in the town below: %d" % u.where(0))
 
 ## Eight full pads and everybody's ships up there, the most there can be. Only a line in the log: the runner decides the time.
 func test_craft_what_going_up_costs(t) -> void:
