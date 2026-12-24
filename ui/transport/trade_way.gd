@@ -23,6 +23,7 @@ const CHECK_US := 2000            # the same for following a known way: its last
 const FINDING := 0
 const OK := 1
 const BAD := 2
+const OFF := 3                   # lane left-ui: the player stopped this search (`stop`); `resume` lets it start again
 const TRIES := 4                 # shores tried when the way from the nearest one is too narrow or on other water
 const UNKNOWN := -2              # `check` / `mode_now`: a way is being followed, ask again later
 const PIECE := 24                # tiles followed in one go, about: a longer piece alone took 2.9 ms on a slow machine
@@ -61,7 +62,7 @@ class SeaJob:
 	## Works for about `budget` microseconds. True = done.
 	func step(budget: int) -> bool:
 		var end := Time.get_ticks_usec() + budget
-		if _body == -2:
+		if _body == -2 and not _end:
 			_body = _body_of(_berth, end)
 			if _body == -2:
 				return false
@@ -117,6 +118,14 @@ class SeaJob:
 			else:
 				_look()
 		return false
+
+	## No answer is wanted any more: what is left to do is to clear up, a little at a time as always.
+	func stop() -> void:
+		_end = true
+		_fl = null
+		if _plan != null:
+			_old = _plan
+			_plan = null
 
 	## One tile of ring _r round the capital.
 	func _look() -> void:
@@ -259,6 +268,9 @@ var _done := {}                  # key -> {pts, rc, map}
 var _run = null
 var _run_key := ""
 var _run_map: Array = []
+var _run_for: Array = []         # [civ id, port id] it was asked for ([] = stopped), and since when (msec)
+var _run_t0 := 0
+var _off := {}                   # [civ id, port id] of the searches the player stopped
 var checked := false             # a followed way is over since the screen last looked
 var _known := {}                 # a ship way's points -> its check, for the water of _known_ver
 var _known_ver: Array = []
@@ -268,11 +280,32 @@ func clear() -> void:
 	_done = {}
 	_run = null
 	_run_key = ""
+	_run_for = []
+	_off = {}
 	_known = {}
 	_check = null
 
 func busy() -> bool:
 	return _run != null
+
+## Seconds the search for civ cid's ships to my port has been going on, or -1 = another one is on now, it waits its turn.
+func secs(cid: int, port_id: int) -> int:
+	return (Time.get_ticks_msec() - _run_t0) / 1000 if _run != null and _run_for == [cid, port_id] else -1
+
+## The player does not want to wait for this way: `way` says OFF until `resume` (or until the screen is made anew).
+func stop(cid: int, port_id: int) -> void:
+	_off[[cid, port_id]] = true
+	if _run == null or _run_for != [cid, port_id]:
+		return
+	_run_key = ""
+	_run_for = []
+	if _run.has_method("stop"):
+		_run.stop()
+	else:
+		_run = null
+
+func resume(cid: int, port_id: int) -> void:
+	_off.erase([cid, port_id])
 
 ## My ports a trader's ship (plane) can use, nearest to my colony first.
 static func ports(sim, tr, mode: int) -> Array:
@@ -332,7 +365,7 @@ func mode_now(sim, tr, cid: int) -> int:
 	return DT.M_SHIP if tr.route_eta(sim, cid, r) * 100 < tr.eta_of(sim, cid, DT.M_FOOT) * Trade.SEA_PICK_PCT else DT.M_FOOT
 
 ## How civ cid's traders can come by `mode` (ship or plane) to my port `port_id`:
-## {st: FINDING / OK / BAD, rec (a routes[] record), rc (Trade.route_reason_text)}; again: the last answer, asked anew;
+## {st: FINDING / OK / BAD / OFF, rec (a routes[] record), rc (Trade.route_reason_text)}; again: the last answer, asked anew;
 ## check: FINDING because a way that is known already is being followed again.
 func way(sim, tr, cid: int, mode: int, port_id: int) -> Dictionary:
 	var rec := {"mode": mode, "port": port_id, "pts": [], "force": true, "bad": 0}
@@ -363,7 +396,11 @@ func way(sim, tr, cid: int, mode: int, port_id: int) -> Dictionary:
 				return {"st": FINDING, "rec": rec, "rc": 0, "check": true}
 		if rc == 0 or got.map == map:                      # a way that still passes stays good after a change elsewhere
 			return {"st": OK if rc == 0 else BAD, "rec": rec, "rc": rc}
+	if _off.has([cid, port_id]):
+		return {"st": OFF, "rec": rec, "rc": 0}
 	if _run == null:
+		_run_for = [cid, port_id]
+		_run_t0 = Time.get_ticks_msec()
 		_run = job_fn.call(sim.world, a, b) if job_fn.is_valid() else SeaJob.new(sim.world, a, b)
 		_run_key = key
 		_run_map = map
@@ -392,7 +429,9 @@ func step(budget: int = STEP_US) -> bool:
 	var fin: bool = _run.step(budget)
 	worst_us = maxi(worst_us, Time.get_ticks_usec() - t0)
 	if fin:
-		_done[_run_key] = {"pts": _run.pts, "rc": _run.reason, "map": _run_map}
+		if _run_key != "":                                  # else it was stopped: no answer
+			_done[_run_key] = {"pts": _run.pts, "rc": _run.reason, "map": _run_map}
 		_run = null
+		_run_for = []
 		_run_key = ""
 	return fin

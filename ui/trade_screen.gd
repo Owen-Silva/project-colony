@@ -134,6 +134,7 @@ var _tog_heads: Array = []
 var _civ_ids: Array = []
 var ways := TradeWay.new()               # reach-3: the search for ship routes (one at a time, a little each frame)
 var _asked := {}                         # civ id -> {mode, rec, had, seq, until}: pressed, not answered yet
+var _way_secs := -1                      # the seconds the cards say the search on now has taken
 var _want := {}                          # civ id -> [mode, port]: another harbour picked for the way in use, its way not known yet
 var _said := {}                          # civ id -> [text, until]: why the sim refused the last press
 var _port_of := {}                       # [civ id, mode] -> the port picked in the list
@@ -365,6 +366,7 @@ func refresh(p_sim) -> void:
 	if hit or found:
 		for p in _parts:
 			_fill_way(p_sim, p)
+	_count_secs()
 	var ds: Array = tr.deals
 	if ds.size() != _deal_n or tr.met.size() != _news_met or (not ds.is_empty() and not is_same(ds.back(), _deal_last)):
 		_build_deal_rows(p_sim)
@@ -465,10 +467,37 @@ func _ask(tr, cid: int, rec: Dictionary, cmd: Dictionary) -> void:
 	_asked[cid] = {"mode": int(rec.mode), "rec": rec, "had": tr.routes.get(cid), "seq": int(tr.route_seq) + _asked.size(), "until": Time.get_ticks_msec() + ASK_MS}
 	command.emit(cmd)
 
+## Lane left-ui: a search can take most of a minute. Its card counts the seconds, so one sees that it goes on ...
+func _count_secs() -> void:
+	var at: Array = ways._run_for
+	var n: int = ways.secs(at[0], at[1]) if not at.is_empty() else -1
+	if n == _way_secs:
+		return
+	_way_secs = n
+	if n > 0:
+		_fill_way_of(int(at[0]))
+
+## ... and has a button that stops it, or starts a stopped one again.
+func _on_way_stop(cid: int) -> void:
+	var tr = Contract.trade(sim) if sim != null else null
+	if tr == null:
+		return
+	var port := _way_port(tr, cid, DT.M_SHIP)
+	if int(ways.way(sim, tr, cid, DT.M_SHIP, port).st) == TradeWay.OFF:
+		ways.resume(cid, port)
+	else:
+		ways.stop(cid, port)
+		if _want.has(cid) and int(_want[cid][0]) == DT.M_SHIP:      # the list goes back to the one in use
+			_want.erase(cid)
+			_port_of.erase([cid, DT.M_SHIP])
+	for p in _parts:                         # another card's search may be the next one
+		_fill_way(sim, p)
+
 ## A harbour (airport) picked in the list: used when that way is in use (or asked for), as soon as the way to it is
 ## known; else kept for the next press.
 func _on_way_port(i: int, cid: int, mode: int, o: OptionButton) -> void:
 	_port_of[[cid, mode]] = o.get_item_id(i)
+	ways.resume(cid, o.get_item_id(i))
 	_want.erase(cid)
 	var tr = Contract.trade(sim) if sim != null else null
 	if tr != null and (int(_asked[cid].mode) if _asked.has(cid) else int(tr.routes.get(cid, {}).get("mode", DT.M_FOOT))) == mode:
@@ -654,6 +683,7 @@ func _build_civ_cards(ids: Array) -> void:
 		_small.erase(p.deal)
 		for m in WAYS:
 			_small.erase(p.ways[m])
+		_small.erase(p.stop)
 	_parts.clear()
 	_civ_ids = ids.duplicate()
 	for cid in ids:
@@ -756,7 +786,12 @@ func _build_way(v: Control, cid: int) -> Dictionary:
 	times.name = "WayTimes"
 	var note := _wrap(v, "", DIM)
 	note.name = "WayNote"
-	return {"ways": bs, "wrow_ways": f, "ports": picks, "port_ids": {}, "times": times, "note": note}
+	var stop := _small_button(v, "Stop looking", Vector2.ZERO)
+	stop.name = "WayStop"
+	stop.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	stop.visible = false
+	stop.pressed.connect(_on_way_stop.bind(cid))
+	return {"ways": bs, "wrow_ways": f, "ports": picks, "port_ids": {}, "times": times, "note": note, "stop": stop}
 
 ## The port a way uses: the one picked, else the one the route in use has, else the nearest. 0 = I have none.
 func _way_port(tr, cid: int, mode: int) -> int:
@@ -815,6 +850,7 @@ func _fill_way(s, p: Dictionary) -> void:
 	for k in ["wrow_ways", "times", "note"]:
 		(p[k] as Control).visible = alive
 	if not alive:
+		(p.stop as Button).visible = false
 		for m in p.ports:
 			(p.ports[m] as Control).visible = false
 		return
@@ -825,6 +861,7 @@ func _fill_way(s, p: Dictionary) -> void:
 				(p.ways[m] as Button).disabled = true
 				_set_toggle(p.ways[m], false)
 			(p.times as Label).visible = false
+			(p.stop as Button).visible = false
 			(p.note as Label).text = "Checking the ways here..."
 		return
 	p.full = true
@@ -832,6 +869,7 @@ func _fill_way(s, p: Dictionary) -> void:
 	var times: Array = []
 	var notes: Array = []
 	var why := {}                        # mode -> why it cannot be used
+	var stop := ""                       # what the button under the lines does
 	for m in WAYS:
 		var eta := 1 << 30
 		var finding := false
@@ -846,6 +884,9 @@ func _fill_way(s, p: Dictionary) -> void:
 			finding = int(w.st) == TradeWay.FINDING
 			if int(w.st) == TradeWay.OK:
 				eta = tr.route_eta(s, cid, w.rec)
+			elif int(w.st) == TradeWay.OFF:
+				why[m] = "you stopped the search"
+				stop = "Look again"
 			elif not finding:
 				why[m] = Trade.route_reason_text(int(w.rc), m)
 		var b: Button = p.ways[m]
@@ -855,8 +896,11 @@ func _fill_way(s, p: Dictionary) -> void:
 		if eta != 1 << 30:
 			times.append("%s %s" % [String(WAY_NAMES[m]).to_lower(), LinesPanel.eta_text(eta)])
 		if finding:
-			notes.append("Looking for a way by ship..." if not _want.has(cid) else
+			stop = "Stop looking"
+			var n: int = ways.secs(cid, _way_port(tr, cid, m))
+			notes.append(("Looking for a way by ship..." if not _want.has(cid) else
 				"Looking for a way to %s..." % LinesPanel.port_label(s, int(_want[cid][1])))
+				+ (" %d s so far" % n if n > 0 else (" Another search goes first." if n < 0 else "")))
 	var cur: Dictionary = tr.routes.get(cid, {})
 	if not cur.is_empty():
 		var rc := ways.check(s, tr, cid, cur)
@@ -877,6 +921,9 @@ func _fill_way(s, p: Dictionary) -> void:
 	(p.times as Label).visible = not times.is_empty()
 	(p.note as Label).text = "\n".join(notes)
 	(p.note as Label).visible = not notes.is_empty()
+	(p.stop as Button).visible = stop != ""
+	if stop != "":
+		(p.stop as Button).text = stop
 
 ## The list of my harbours (airports), nearest first; only shown when there is a choice.
 func _fill_ports(s, tr, p: Dictionary, mode: int) -> void:

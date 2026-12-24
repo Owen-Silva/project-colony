@@ -253,6 +253,84 @@ func scene_test_two_harbours(t) -> void:
 	t.check(not (_part(g).ways[DT.M_SHIP] as Button).disabled, "my other harbour can still be used")
 	_close(t, g)
 
+## Lane left-ui: a search that takes long counts its seconds on the card, can be stopped there and started again. A stopped
+## one costs nothing more, and the next card's search takes its place.
+func scene_test_long_search_shows_and_stops(t) -> void:
+	var g := _open(t, 1)
+	var scr = g.scr
+	scr.ways.clear()
+	var jobs: Array = []
+	scr.ways.job_fn = func(_w, a, b):
+		var j := FakeJob.new(a, b)
+		j._left = 1 << 30
+		jobs.append(j)
+		return j
+	g.tr.version += 1
+	_frames(g, 2)
+	var stop := g.scr.find_child("WayStop", true, false) as Button
+	t.check(stop != null and stop.is_visible_in_tree() and stop.text == "Stop looking", "a search can be stopped on its card")
+	if stop == null:
+		return
+	t.check(_note(g).contains("Looking for a way by ship...") and not _note(g).contains(" so far"), "it has just begun (%s)" % _note(g))
+	scr.ways._run_t0 -= 12000
+	_frames(g, 1)
+	t.check(_note(g).contains("Looking for a way by ship... 12 s so far"), "it counts (%s)" % _note(g))
+	scr.ways._run_t0 -= 3000
+	_frames(g, 1)
+	t.check(_note(g).contains("15 s so far"), "... and goes on counting (%s)" % _note(g))
+	stop.pressed.emit()
+	_frames(g, 5)
+	t.check(not scr.ways.busy() and jobs.size() == 1, "stopped: nothing searches any more (%d searches)" % jobs.size())
+	t.check(_note(g).contains("By ship: you stopped the search.") and (_part(g).ways[DT.M_SHIP] as Button).disabled, "the card says so (%s)" % _note(g))
+	t.check(stop.is_visible_in_tree() and stop.text == "Look again", "it can be started again (%s)" % stop.text)
+	t.check(g.sent.is_empty(), "no command is sent for any of it")
+	scr.ways.job_fn = func(_w, a, b): return FakeJob.new(a, b)
+	stop.pressed.emit()
+	_frames(g, 6)
+	t.check(not (_part(g).ways[DT.M_SHIP] as Button).disabled and not stop.visible, "looked again: the way is found, the button goes (%s)" % _note(g))
+	_close(t, g)
+
+## The real search, stopped in the middle: its memory is cleared in small steps, it leaves no answer, the next one runs.
+func test_real_search_stopped(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242, -1, -1, Sim.GEN_GAME)
+	var tr = s.trade
+	var berth := _berth(s.world, s.colony.home)
+	t.check(berth.x >= 0, "big water near home")
+	if berth.x < 0:
+		return
+	s.transport = Transport.new()
+	var port: int = s.transport.add_port(s, tr.pid, DT.P_HARBOUR, Sea.BID, berth, s.colony.home)
+	var tw := TradeWay.new()
+	var stopped := 0
+	for cid in s.civs.civ_ids():
+		if stopped >= 3 or not s.civs.life.civ[cid].alive:
+			continue
+		tr.meet(s, cid, "explored")
+		if int(tw.way(s, tr, cid, DT.M_SHIP, port).st) != TradeWay.FINDING:
+			continue
+		for i in 5 + 40 * stopped:
+			if tw.busy():
+				tw.step()
+		if not tw.busy():
+			continue
+		t.check(tw.secs(cid, port) >= 0 and tw.secs(cid + 1, port) == -1, "it knows whose search is on")
+		tw.stop(cid, port)
+		stopped += 1
+		var n := 0
+		while tw.busy() and n < 3000:
+			tw.step()
+			n += 1
+		t.check(not tw.busy(), "civ %d: cleared up in %d steps" % [cid, n])
+		t.check(int(tw.way(s, tr, cid, DT.M_SHIP, port).st) == TradeWay.OFF and not tw.busy(), "asked again: still off, no search")
+		tw.resume(cid, port)
+		t.check(int(tw.way(s, tr, cid, DT.M_SHIP, port).st) == TradeWay.FINDING and tw.busy(), "resumed: it looks again")
+		tw.stop(cid, port)
+		while tw.busy() and n < 6000:
+			tw.step()
+			n += 1
+	t.check(stopped > 0, "%d searches stopped" % stopped)
+
 ## Lane reach-fix: a pick is sent once its way is known, unless the player changed his mind before that.
 func scene_test_picked_away_again(t) -> void:
 	for k in 4:
