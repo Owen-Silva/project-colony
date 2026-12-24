@@ -12,7 +12,7 @@ RED = {
 	"try_not_searched": (C, "goals, spots[day % spots.size()]) == null:", "goals, spots[day % spots.size()]) == null and false:", "test_rock_path_river_opens"),
 	"note_never_ends": (C, 'pit.erase("noway")', "pass", "test_rock_path_river_opens"),
 	"every_gatherer": (C, 'return b.kind == "quarry" and b.done', "return b.done", "test_rock_path_only_the_towns_quarries"),
-	"family_quarry": (C, 'and (cit_host == null or int(b.get("own", 0)) == 0)\n\n## The tiles', "\n\n## The tiles", "test_rock_path_only_the_towns_quarries"),
+	"family_quarry": (C, 'and (cit_host == null or int(b.get("own", 0)) == 0)\n\n## The tiles', "and true\n\n## The tiles", "test_rock_path_only_the_towns_quarries"),
 	"places_not_told": (H, '"places": 0 if b.kind == "quarry" and int(b.get("dry", 0)) != 0 else ', '"places": ', "test_rock_rows_add_up_to_the_places"),
 	"row_says_count": (U, "if _pub_no_places(r):\n\t\treturn PUB_NO_PLACES", "if false:\n\t\treturn PUB_NO_PLACES", "test_rock_rows_add_up_to_the_places"),
 }

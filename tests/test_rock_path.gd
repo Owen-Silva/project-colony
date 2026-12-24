@@ -61,6 +61,10 @@ static func _open_town(t, cit := false) -> Dictionary:
 	t.check(_spots(c, b).size() >= 8, "it counts rock (%d)" % _spots(c, b).size())
 	return {"s": s, "c": c, "q": id, "b": b}
 
+## 24 hours after the quarry's last try, so the next hourly look makes the next one (the hours between are jumped over).
+static func _day_later(s, b) -> void:
+	s.tick = maxi(s.tick, (int(b.noway[0]) if b.has("noway") else int(s.tick)) + Defs.DAY_TICKS)
+
 static func _crew(c, b) -> void:
 	c.set_workers(int(b.id), 2)
 	if int(b.workers) == 0:              # citizens, just landed: no family works for the town yet, so by hand
@@ -187,8 +191,8 @@ func test_rock_path_one_try_a_day_and_one_line(t) -> void:
 	var at: int = s.tick
 	var opened := 0
 	for i in 3:
-		Dry._next_day(s)
-		Dry._steps(s, 2 * HOUR)            # the ground is open, so this day's try finds the way
+		_day_later(s, d.b)
+		Dry._steps(s, HOUR)                # the ground is open, so this day's try finds the way
 		opened += 1 if _dry(d.b) == 0 else 0
 		t.check(d.b.skip.is_empty() or _dry(d.b) != 0, "the list is empty with it")
 		_fail_all(c, d.b)                  # ... and the crew's own walks fail again
@@ -199,7 +203,7 @@ func test_rock_path_one_try_a_day_and_one_line(t) -> void:
 			Dry._steps(s, HOUR)
 			back += 1 if _dry(d.b) != FAR else 0
 		t.check(back == 0, "day %d: no second try that day (%d)" % [i, back])
-	t.check(s.tick - at > 2 * Defs.DAY_TICKS and opened >= 2, "one try a day found it (%d of 3)" % opened)
+	t.check(s.tick - at > 2 * Defs.DAY_TICKS and opened == 3, "one try a day found it (%d of 3)" % opened)
 	t.check(Dry._count(s, LINE) == 0, "no second line while no stone was cut: %s" % Dry._said(s))
 
 func test_rock_path_river_opens(t) -> void:
@@ -211,7 +215,7 @@ func test_rock_path_river_opens(t) -> void:
 	Dry._steps(s, HOUR)
 	t.check(_dry(b) == FAR and Dry._count(s, LINE) == 1, "marked and said: %s" % Dry._said(s))
 	var first: int = b.get("noway", [-1, 0])[0]
-	Dry._next_day(s)
+	_day_later(s, b)
 	Dry._steps(s, HOUR)
 	t.check(_dry(b) == FAR and int(b.workers) == 0, "the day's try fails: it stays marked")
 	t.check(int(b.get("noway", [-1, 0])[0]) > first, "and the try is noted")
@@ -281,8 +285,8 @@ func test_rock_path_save_and_joiner(t) -> void:
 	t.check(_dry(b2) == FAR and b2.noway == d.b.noway, "mark and try: %s %s" % [b2.noway, d.b.noway])
 	var bad := -1
 	for x in [s, s2]:                      # both go through the next day's try, which finds the way
-		x.tick = (x.tick / Defs.DAY_TICKS + 1) * Defs.DAY_TICKS + HOUR
-	for i in 3 * HOUR:
+		_day_later(x, x.colony.building(d.q))
+	for i in 2 * HOUR:
 		s.step()
 		s2.step()
 		if i % 50 == 0 and bad < 0 and s.state_hash() != s2.state_hash():
