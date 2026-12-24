@@ -290,6 +290,29 @@ func test_rock_nobody_gets_to_is_not_told(t) -> void:
 	t.check(tried, "the way there was asked for")
 	t.check(int(d.c.rock.get("out", -1)) == 0, "no way there, not told: %s" % [d.c.rock])
 
+## Two seen places, the farther one north (first in the old order) and walled in: the nearer one is asked for first, so
+## the town's line doesn't wait 240 ticks for every place nobody gets to.
+func test_nearest_rock_farther_out_is_asked_for_first(t) -> void:
+	var d := _dry_town(t, 0)
+	var s = d.s
+	var c = d.c
+	var p := _far(t, s, true)
+	var w := Vector2i(c.home.x, c.home.y - 150)
+	t.check(p.y > c.home.y and Defs.tile_dist(p, c.home) < 140, "the good place is nearer, and south: %s of %s" % [p, c.home])
+	for y in range(-26, 27):
+		for x in range(-26, 27):
+			s.world.set_tile(posmod(w.x + x, Defs.WORLD_W), w.y + y, T.MOUNTAIN if maxi(absi(x), absi(y)) >= 25 else T.GRAVEL)
+	t.check(_paint(s, w, 60) == 60, "rock painted behind the wall")
+	s.player(0).explore.reveal_disc(s.world, w.x, w.y, 30)
+	c._reach_memo.clear()
+	t.check(c._out_error(w) == "" and TO.Outp.site_reach_error(c, "outpost", w.x, w.y, Vector2i(2, 2)) != "", "only the way there is missing")
+	var n := 0
+	while n < 8000 and not c.rock.has("out"):
+		s.step()
+		n += int(c.rock.has("look") and int(c.rock.look[0]) == 2)
+	t.check(int(c.rock.get("out", -1)) == 1, "the good place is found: %s" % [c.rock])
+	t.check(n > 240 and n < 480, "after one wait, not two: %d ticks" % n)
+
 func test_way_out_names_the_rock_already_seen(t) -> void:
 	var d := _dry_town(t, 0)
 	_far(t, d.s, true)

@@ -36,6 +36,7 @@ OLD = [
     ("26", "a place nobody gets to is none", C, " and Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == \"\"", "", T, "test_rock_nobody_gets_to_is_not_told"),
     ("27", "a poor place is none", C, "if ex == null else OUT_STONE   #", "if ex == null else 48   #", T, "test_poor_rock_farther_out_is_not_told"),
     ("28", "a boulder's stone counts", C, "\t\t\t\t\ton[i] = each\n", "\t\t\t\t\ton[i] = 2\n", T, "test_poor_rock_farther_out_is_not_told"),
+    ("29", "the nearest blocks first", C, "\t\t\t\t\t_out_ring.append(i)\n", "\t\t\t\t\t_out_ring.append(_out_ring.size())\n", T, "test_nearest_rock_farther_out_is_asked_for_first"),
 ]
 
 

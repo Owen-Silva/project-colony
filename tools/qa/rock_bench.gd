@@ -4,8 +4,8 @@ extends SceneTree
 ##   "RB second state=S avg_us=A max_us=M old_walk_us=W": one call each on 200 seconds without a look
 ##   "RB look state=S count|place first|again ticks=N all_ms=A max_ms=M": a whole look, and its dearest tick
 ##   "RB out state=S first|again ticks=N all_ms=A max_ms=M at_tick=T out=1|0": the look farther out, everything explored
-##   "RB place seed=S block=B dist=D chunks=C ok=1|0 why=W": the first place in each block of that look, in the look's order
-##       (chunks = the ground its way check reads), "RB order seed=S ...": places tried until one is good, by order
+##   "RB place seed=S block=B dist=D chunks=C ok=1|0 why=W": the first place in each block of that look, from the north-west
+##       (chunks = the ground its way check reads), "RB order seed=S ...": places tried until one is good, by order (block = the old one)
 ##   "RB tick state=S max_ms=M": the dearest single call over one whole day, looks and lines included
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")

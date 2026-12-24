@@ -3305,8 +3305,21 @@ func _explore():
 	var me = port_host.player(pid) if port_host != null else null
 	return me.explore if me != null else null
 
+## The blocks of the square the look farther out goes over, nearest to home first (whole rings, each in rows).
+static var _out_ring := PackedInt32Array()
+static func _out_blocks() -> PackedInt32Array:
+	if _out_ring.is_empty():
+		var nb := 2 * OUT_R / LOOK_PLACE_B
+		for d in range(1, nb, 2):
+			for i in nb * nb:
+				if maxi(absi(2 * (i % nb) + 1 - nb), absi(2 * (i / nb) + 1 - nb)) == d:
+					_out_ring.append(i)
+	return _out_ring
+
 ## One tick of the look farther out; true = over, rock.out is the answer. It stops at the first place an outpost could
-## stand at. Its last slot counts down OUT_WARM ticks for a place it found, and then the way there is asked for.
+## stand at, the nearest blocks first: a place nobody gets to costs OUT_WARM ticks, and most of those lie far out. The
+## third slot is the block's place in that order * 256 + the place in the block. The last slot counts down OUT_WARM ticks
+## for a place it found, and then the way there is asked for.
 func _out_tick(l: Array) -> bool:
 	var ex = _explore()
 	if ex == null:
@@ -3314,10 +3327,11 @@ func _out_tick(l: Array) -> bool:
 	var b := LOOK_PLACE_B
 	var nb := 2 * OUT_R / b
 	var c := Vector2i(home.x / b * b, home.y / b * b)
-	var at := int(l[2])
-	var bi := at >> 8
+	var order := _out_blocks()
+	var k := int(l[2]) >> 8
+	var i := int(l[2]) & 255
 	if int(l[3]) > 0:
-		var p := Vector2i(posmod(c.x - OUT_R + bi % nb * b + (at & 255) % b, Defs.WORLD_W), c.y - OUT_R + bi / nb * b + (at & 255) / b)
+		var p := Vector2i(posmod(c.x - OUT_R + order[k] % nb * b + i % b, Defs.WORLD_W), c.y - OUT_R + order[k] / nb * b + i / b)
 		var s: Vector2i = Defs.bdef(Outp.KIND).size
 		l[3] = int(l[3]) - 1
 		if int(l[3]) > 0:
@@ -3329,22 +3343,20 @@ func _out_tick(l: Array) -> bool:
 		if _out_error(p) == "" and Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == "":
 			rock["out"] = 1
 			return true
-		bi += 1                              # nobody gets there: on with the next block
-		at = bi << 8
-	while bi < nb * nb:                      # land nobody has seen, or at home, costs next to nothing
+		k += 1                               # nobody gets there: on with the next block
+		i = 0
+	while k < order.size():                  # land nobody has seen, or at home, costs next to nothing
+		var bi := order[k]
 		var q := c + Vector2i(bi % nb * b - OUT_R, bi / nb * b - OUT_R)
 		if ex.seen_block(q.x, q.y) and (Defs.tile_dist(q, home) > Defs.COLONY_RADIUS
 				or Defs.tile_dist(q + Vector2i(b, b), home) > Defs.COLONY_RADIUS):
-			break
-		bi += 1
-		at = bi << 8
-	if bi < nb * nb:
-		var part := _place_step(c, OUT_R, null, at, ex)
-		l[2] = part[0]
-		if part[1].x >= 0:
-			l[3] = OUT_WARM
-		if int(l[2]) >= 0:
+			var part := _place_step(c, OUT_R, null, (bi << 8) + i, ex)
+			if part[1].x >= 0:
+				l[3] = OUT_WARM
+			l[2] = (k << 8) + (int(part[0]) & 255) if int(part[0]) >> 8 == bi else (k + 1) << 8
 			return false
+		k += 1
+		i = 0
 	rock["out"] = 0
 	return true
 
