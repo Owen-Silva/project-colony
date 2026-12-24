@@ -1,0 +1,264 @@
+extends RefCounted
+## Lane own-levers: the study grant and the skilled post bonus on the Government screen's Laws page, by the real buttons.
+## Each press is one econ_set_school with the number the row shows next; a minister in office can be overruled and gets
+## the lever back from "Hand back"; a guest changes his own town only; the words show the numbers the sim pays with.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const Econ = preload("res://sim/econ/econ.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const Contract = preload("res://ui/contract.gd")
+const GovScreen = preload("res://ui/gov_screen.gd")
+const Ed = preload("res://tests/test_edminister.gd")
+const TownRig = preload("res://tests/test_gov_screen.gd")
+const Wire = preload("res://tests/test_army_wire.gd")
+const EDU := 16
+
+var h = TownRig.new()
+
+## A main on the world s with the Laws page open.
+func _open(t, s):
+	var m = h._new_main(t, false)
+	m._attach(s)
+	m._push_me()
+	return m
+
+func _laws(m):
+	m.cit_ui.sync()
+	var g = m.cit_ui.gov
+	if not g.is_open():
+		h._tap(m, KEY_6)
+	g.show_tab("laws")
+	g.refresh()
+	return g
+
+func _btn(g, name: String) -> Button:
+	return g.root.find_child(name, true, false) as Button
+
+func _queue_of(m, type: String) -> Array:
+	return m.sim._queue.filter(func(c): return String(c.get("type")) == type)
+
+func _row(lever: String) -> Array:
+	return GovScreen.SCHOOL_ROWS.filter(func(r): return String(r[0]) == lever)[0]
+
+## A scholar and a crew member in a smithy, so both rows have someone to pay.
+func _people(t, s) -> void:
+	var c = s.colony
+	var cit = c.cit
+	c.tech.unlock("armoury")
+	var at: Vector2i = Sandbox._spot(s, "smithy", c.home)
+	var was: bool = c.instant_build
+	c.instant_build = true
+	var bid: int = c.place("smithy", at.x, at.y)
+	c.instant_build = was
+	if bid > 0:
+		c.debug_complete(bid)
+	t.check(bid > 0, "a smithy stands")
+	var got := 0
+	for a in c.agents:
+		if cit.household_of(int(a.id)) <= 0 or int(a.get("ls", 0)) != 0 or got >= 3:
+			continue
+		if got < 2:
+			cit.set_job(int(a.id), DC.Job.STUDY, 0)
+		else:
+			cit.set_job(int(a.id), DC.Job.CREW, 0)
+			a.b = bid
+		got += 1
+	t.check(got == 3, "two scholars and a smith")
+
+## The meals the sim itself pays out for the two levers now: on a copy without the charter, where the paid meals leave
+## the public store and stay with the families.
+func _paid(t, s, grant: int, bonus: int) -> int:
+	var copy = Sim.new()
+	copy.from_dict(s.to_dict())
+	var cit = copy.colony.cit
+	cit.chartered = false
+	cit.gov.study_grant = grant
+	cit.gov.post_bonus = bonus
+	for r in Defs.FOOD_EAT_ORDER:
+		cit.pub[r] = 100000
+	var before := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		before += int(cit.pub[r])
+	t.check(int(cit.gov._pay_jobs_laws(cit)) == 0, "nobody goes short")
+	var after := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		after += int(cit.pub[r])
+	return before - after
+
+func test_school_words(t) -> void:
+	var g := _row("study_grant")
+	t.check(GovScreen.school_line(g, 2, 14) == "Public meals a day for each student. Today: 14 students x 2 = 28 meals", "%s" % GovScreen.school_line(g, 2, 14))
+	t.check(GovScreen.school_line(g, 1, 1) == "Public meals a day for each student. Today: 1 student x 1 = 1 meal", "one of each: %s" % GovScreen.school_line(g, 1, 1))
+	t.check(GovScreen.school_meals(0) == "0 meals" and GovScreen.school_meals(1) == "1 meal", "meal and meals")
+	for row in GovScreen.SCHOOL_ROWS:
+		t.check(String(row[0]) in ["study_grant", "post_bonus"], "a lever the sim takes: %s" % row[0])
+		for part in [row[1], row[2], row[4]]:
+			t.check(not String(part).contains(" - ") and not String(part).contains(";"), "plain words: %s" % part)
+
+func scene_test_school_steppers(t) -> void:
+	var s = Ed._town(43)
+	var m = _open(t, s)
+	var g = _laws(m)
+	t.check(g.is_open(), "Government is open")
+	for row in GovScreen.SCHOOL_ROWS:
+		var lever := String(row[0])
+		var up := _btn(g, "SchoolUp_" + lever)
+		var dn := _btn(g, "SchoolDown_" + lever)
+		t.check(up != null and dn != null, lever + ": both buttons are there")
+		if up == null or dn == null:
+			continue
+		t.check(GovScreen.school_value(s, lever) == 0 and dn.disabled and not up.disabled, lever + ": at 0 only + works")
+		for v in range(1, CE.SCHOOL_LEVER_MAX + 1):
+			var n0: int = _queue_of(m, "econ_set_school").size()
+			up.pressed.emit()
+			var q := _queue_of(m, "econ_set_school")
+			t.check(q.size() == n0 + 1 and String(q[-1].name) == lever and int(q[-1].n) == v, "%s: + sends one command for %d" % [lever, v])
+			h._steps(m, 2)
+			g.refresh()
+			t.check(GovScreen.school_value(s, lever) == v, "%s: the sim has %d" % [lever, v])
+			t.check((g.school_ctl[lever].value as Label).text == GovScreen.school_meals(v), "%s: the row shows %d" % [lever, v])
+		t.check(up.disabled and not dn.disabled, lever + ": at 10 only - works")
+		g._step_school(lever, 1)
+		t.check(_queue_of(m, "econ_set_school").is_empty(), lever + ": nothing is sent past 10")
+		dn.pressed.emit()
+		var qd := _queue_of(m, "econ_set_school")
+		t.check(qd.size() == 1 and int(qd[-1].n) == CE.SCHOOL_LEVER_MAX - 1, lever + ": - sends one command for 9")
+		h._steps(m, 2)
+	# save and load keeps both
+	var copy = Sim.new()
+	copy.from_dict(s.to_dict())
+	t.check(copy.state_hash() == s.state_hash(), "the loaded world is the same world")
+	m._attach(copy)
+	g = _laws(m)
+	for row in GovScreen.SCHOOL_ROWS:
+		t.check((g.school_ctl[String(row[0])].value as Label).text == "9 meals", "%s after a load: %s" % [row[0], (g.school_ctl[String(row[0])].value as Label).text])
+	m.queue_free()
+
+func scene_test_school_steppers_say_why_not(t) -> void:
+	var m = h._new_main(t, true)
+	h._steps(m, 3)
+	var g = _laws(m)
+	var why: String = g.school_why(m.sim)
+	t.check(why in [GovScreen.SCHOOL_NO_JOBS, GovScreen.SCHOOL_NO_CHARTER], "a new town has a reason: '%s'" % why)
+	for row in GovScreen.SCHOOL_ROWS:
+		var lever := String(row[0])
+		for name in ["SchoolUp_", "SchoolDown_"]:
+			var b := _btn(g, name + lever)
+			t.check(b.disabled and b.tooltip_text == why, "%s%s is off and says why" % [name, lever])
+		t.check((g.school_ctl[lever].note as Label).text == why, "the row says why too")
+		g._step_school(lever, 1)
+	t.check(_queue_of(m, "econ_set_school").is_empty(), "nothing is sent")
+	m.queue_free()
+
+func scene_test_school_overrule_and_hand_back(t) -> void:
+	var s = Ed._town(43)
+	var off = s.colony.econ.officials
+	Ed._fund(s.colony.econ)
+	Ed._send(s, CE.hire_official(s.tick, "education", int(off.candidates(EDU)[0].cand)))
+	t.check(off.filled(EDU), "an Education minister sits")
+	var m = _open(t, s)
+	var g = _laws(m)
+	var lock: Control = g.school_lock.row
+	var back := _btn(g, "HandBack_school")
+	t.check(lock.visible and (g.school_lock.label as Label).text.contains(off.official_name(EDU)), "the row names the minister: %s" % (g.school_lock.label as Label).text)
+	t.check(not back.visible, "nothing to hand back yet")
+	var v := GovScreen.school_value(s, "study_grant")
+	var name := "SchoolUp_study_grant" if v < CE.SCHOOL_LEVER_MAX else "SchoolDown_study_grant"
+	var want := v + (1 if v < CE.SCHOOL_LEVER_MAX else -1)
+	h._press(g.root, name)
+	t.check(_queue_of(m, "econ_set_school").size() == 1, "one press, one command")
+	h._steps(m, 2)
+	g.refresh()
+	t.check(GovScreen.school_value(s, "study_grant") == want and off.is_held(EDU, "school:study_grant"), "overruled: %d, held" % want)
+	t.check(off.filled(EDU), "the minister stays on")
+	t.check(back.visible and (g.school_lock.label as Label).text.contains("Set by you: study grant"), "the row says what I set: %s" % (g.school_lock.label as Label).text)
+	h._press(g.root, "HandBack_school")
+	var q := _queue_of(m, "econ_hand_back")
+	t.check(q.size() == 1 and String(q[0].key) == "school:study_grant", "Hand back sends one command for the one lever")
+	h._steps(m, 2)
+	g.refresh()
+	t.check(not off.is_held(EDU, "school:study_grant") and not back.visible, "handed back")
+	m.queue_free()
+
+func scene_test_school_text_equals_the_sim_after_a_day(t) -> void:
+	var s = Ed._town(43)
+	var m = _open(t, s)
+	var g = _laws(m)
+	h._press(g.root, "SchoolUp_study_grant")
+	h._steps(m, 2)
+	g.refresh()
+	h._press(g.root, "SchoolUp_study_grant")
+	h._press(g.root, "SchoolUp_post_bonus")
+	var day: int = s.tick / Defs.DAY_TICKS
+	while s.tick / Defs.DAY_TICKS == day:
+		s.step()
+	h._steps(m, 5)
+	_people(t, s)
+	var n := GovScreen.school_people(s.colony.cit)
+	t.check(n.x >= 2 and n.y >= 1, "someone to pay in both rows: %s" % n)
+	g._school_ms = -GovScreen.SCHOOL_COUNT_MS
+	g.refresh()
+	var a := GovScreen.school_value(s, "study_grant")
+	var b := GovScreen.school_value(s, "post_bonus")
+	t.check(a == 2 and b == 1, "still what I set a day ago: %d and %d" % [a, b])
+	var paid_a := _paid(t, s, a, 0)
+	var paid_b := _paid(t, s, 0, b)
+	t.check(paid_a == n.x * a and paid_b == n.y * b, "the sim pays %d and %d meals, the screen counts %s" % [paid_a, paid_b, n])
+	t.check((g.school_ctl.study_grant.note as Label).text.ends_with("= %d meals" % paid_a), (g.school_ctl.study_grant.note as Label).text)
+	t.check((g.school_ctl.post_bonus.note as Label).text.ends_with("= %d %s" % [paid_b, "meal" if paid_b == 1 else "meals"]), (g.school_ctl.post_bonus.note as Label).text)
+	m.queue_free()
+
+func scene_test_school_guest_changes_his_own_town(t) -> void:
+	var was_c: bool = Sim.citizens_new_worlds
+	var was_j: bool = HostColony.jobs_new_worlds
+	Sim.citizens_new_worlds = true
+	HostColony.jobs_new_worlds = true
+	var duo: Array = Wire._duo(t, 4242)
+	Sim.citizens_new_worlds = was_c
+	HostColony.jobs_new_worlds = was_j
+	if duo.is_empty():
+		return
+	var s = duo[0]
+	for i in 3:
+		s.step()
+	for p in s.players:
+		var c = p.colony
+		var e = Econ.new()
+		var why: String = e.charter(c.econ_charter_input(), int(s.tick))
+		t.check(why == "", "player %d has a charter %s" % [p.pid, why])
+		c.econ = e
+		c.cit_host.cit.handover()
+	var m = _open(t, s)
+	Contract.me_override = 1
+	m.me = 1
+	m._push_me()
+	var g = _laws(m)
+	t.check(not _btn(g, "SchoolUp_study_grant").disabled, "the guest's + works: '%s'" % g.school_why(s))
+	h._press(g.root, "SchoolUp_study_grant")
+	h._steps(m, 2)
+	g.refresh()
+	t.check(int(s.players[1].colony.cit.gov.study_grant) == 1, "the guest's own town has 1 meal")
+	t.check(int(s.players[0].colony.cit.gov.study_grant) == 0, "the host's town is untouched")
+	t.check((g.school_ctl.study_grant.value as Label).text == "1 meal", "and the guest reads his own")
+	Contract.me_override = -1
+	m.queue_free()
+
+## The count runs once a second while the page is open: what it costs in a town of 200 (the number is printed).
+func test_school_count_is_cheap(t) -> void:
+	var s = Ed._town(43)
+	var c = s.colony
+	while c.agents.size() < 200:
+		var a: Dictionary = c._new_agent(c.home)
+		c.agents.append(a)
+		c.cit_host.added(a, 0, true)
+	GovScreen.school_people(c.cit)
+	var t0 := Time.get_ticks_usec()
+	for i in 20:
+		GovScreen.school_people(c.cit)
+	var us := (Time.get_ticks_usec() - t0) / 20
+	print("own-levers: school_people with %d people takes %d us" % [c.agents.size(), us])
+	t.check(us < 100000, "counting %d people took %d us" % [c.agents.size(), us])
