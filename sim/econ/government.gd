@@ -987,8 +987,16 @@ func hour(h: int) -> void:
 	_land_to(e, d, k)
 	var hst = e.host()
 	if hst != null:
+		_ww_hour = hst.econ_works_want() if hst.has_method("econ_works_want") else null
 		_deliver_hour(e, hst)
 		_office_to(e, hst, d, k)
+		_ww_hour = null
+
+## What the town's level ups and works want from the market (Colony.econ_works_want walks every building), asked once
+## for the whole hour. Only set inside hour(): never kept, saved or hashed.
+var _ww_hour = null
+func _works_want(hst) -> PackedInt64Array:
+	return _ww_hour if _ww_hour != null else hst.econ_works_want()
 
 ## Land-tax slices of day d not billed yet, up to hour k.
 func _land_to(e, d: int, k: int) -> void:
@@ -1176,7 +1184,7 @@ func host_div(e, g: int) -> int:
 func _build_want(e, hst, r: int) -> int:
 	var ww := 0
 	if hst.has_method("econ_works_want") and int(DE.Defs.MEAL_VALUE[r]) <= 0:   # bricks, concrete and glass for level ups
-		var wants: PackedInt64Array = hst.econ_works_want()
+		var wants: PackedInt64Array = _works_want(hst)
 		ww = int(wants[r]) if not wants.is_empty() else 0
 	if e.cit_hand.is_empty() or not hst.has_method("econ_build_want"):
 		return ww
@@ -1199,7 +1207,7 @@ func _makers(e, g: int) -> bool:
 ## they clear (before: at the good's next office slice, up to a day later), in a chartered citizens town.
 func _deliver_hour(e, hst) -> void:
 	if hst.has_method("econ_works_want"):          # the same for what the level ups and the town's own works wait for
-		var wants: PackedInt64Array = hst.econ_works_want()
+		var wants: PackedInt64Array = _works_want(hst)
 		for r in wants.size():
 			var wg: int = DE.good_of_res(r) if wants[r] > 0 and int(DE.Defs.MEAL_VALUE[r]) <= 0 else -1
 			var gw: int = e.market.take_filled(DE.ACC_GOV, wg) if wg >= 0 else 0

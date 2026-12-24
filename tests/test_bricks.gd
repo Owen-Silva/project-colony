@@ -189,7 +189,7 @@ func test_bricks_the_hour_asks(t) -> void:
 	e.gov._deliver_hour(e, c)
 	e.sim = null
 	t.check(c.works_ask.keys() == ["kiln"], "the hour starts the time for bricks: %s" % [c.works_ask])
-	t.check(e.gov._build_want(e, DE.good_of_res(R.BRICKS)) > 0, "and bricks are on the state's list")
+	t.check(e.gov._build_want(e, c, R.BRICKS) > 0, "and bricks are on the state's list")
 
 func test_bricks_after_a_day(t) -> void:
 	var s = _asking()
@@ -312,6 +312,35 @@ func test_bricks_works_minister_day(t) -> void:
 	var n := _run(s, Defs.DAY_TICKS * 5 / 2, func() -> bool: return _count(c, "kiln") > 0 or c.works_state("kiln") == c.WORKS_FIRM)
 	t.check(n >= Defs.DAY_TICKS - 1000, "within two days and a half, not before the day of asking: %d, %s" % [n, c.works_ask])
 
+## A town of 600 buildings: the look at all of them is short, and an hour of the state office takes one.
+func test_bricks_big_town(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	var some: Array = c.buildings.filter(func(q): return q.done and not q.has("up"))
+	var i := 0
+	while c.buildings.size() < 600:
+		c.buildings.append(some[i % some.size()])
+		i += 1
+	var t0 := Time.get_ticks_usec()
+	for j in 50:
+		c.econ_works_want()
+	var want := (Time.get_ticks_usec() - t0) / 50
+	t0 = Time.get_ticks_usec()
+	for j in 50:
+		c.works_state("kiln")
+	var state := (Time.get_ticks_usec() - t0) / 50
+	print("BRICKS 600 buildings: econ_works_want %d us (once an hour), works_state %d us" % [want, state])
+	t.check(want < 5000 and state < 5000, "a third of a frame at most: %d us, %d us" % [want, state])
+	var g = c.econ.gov
+	g._ww_hour = PackedInt64Array()
+	t.check(g._works_want(c).is_empty(), "inside the hour the first answer counts")
+	g._ww_hour = null
+	t.check(g._works_want(c)[R.BRICKS] > 0, "outside it is asked afresh")
+	c.econ.sim = s
+	g.hour(0)
+	c.econ.sim = null
+	t.check(g._ww_hour == null, "nothing is kept after the hour")
+
 # --- Saves -----------------------------------------------------------------------------------------------------------
 
 func test_bricks_saved(t) -> void:
@@ -326,6 +355,10 @@ func test_bricks_saved(t) -> void:
 	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), s2) == "", "the save loads")
 	var c2 = s2.colony
 	t.check(c2.works_ask == c.works_ask and s2.state_hash() == s.state_hash(), "the same after loading: %s, %s" % [c.works_ask, c2.works_ask])
+	t.check(int(c.works_ask["kiln"][2]) == 1, "setup: the player was told")
+	for x in c2.works_ask["kiln"]:
+		t.check(typeof(x) == TYPE_INT, "a whole number after loading too: %s" % [c2.works_ask])
+	t.check(c2.canonical_part("works_ask") == c.canonical_part("works_ask"), "written the same: %s" % c2.canonical_part("works_ask"))
 	t.check(c2.works_refused("kiln") == "", "and the same is allowed")
 	for i in 600:
 		s.step()
