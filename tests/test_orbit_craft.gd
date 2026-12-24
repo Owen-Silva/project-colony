@@ -219,6 +219,7 @@ func test_craft_a_platform_stays(t) -> void:
 	t.check(_go(u, g[1], 0) == "", "up")
 	F._arrive(u, 1)
 	t.check(Flights.up(u, 0, Commands.orbit_go(0, 1, g[2])) == Flights.E_PLATFORM, "never to another planet")
+	t.check(Flights.up(u, 0, Commands.orbit_go(0, 1, 0)) == Flights.E_UP, "and over its own it is already")
 	t.check(Flights.launch_error(u, 0, 0, -1, g[2]) == Flights.E_PLATFORM, "nor on a trip")
 	var at := _home_spot(u)
 	t.check(Flights._land(u, 0, 1, at.x, at.y) == Flights.E_PLATFORM, "nor down")
@@ -403,10 +404,14 @@ func test_craft_up_from_a_sleeping_town(t) -> void:
 			if not u.asleep(to):
 				u.step()
 		var r: Dictionary = u.fleet.ship(id)
-		t.check(u.asleep(to) and int(r.ph) == Ships.Ph.LOADING and int(r.from) == to and int(r.fuel) > 0, "%s: it stands there and the town sleeps: %s" % [n, r])
+		t.check(u.asleep(to) and int(r.ph) == Ships.Ph.LOADING and int(r.from) == to and int(r.fuel) > 0 and r.at.size() == 2, "%s: it stands there and the town sleeps: %s" % [n, r])
 		var cmd := Commands.orbit_go(0, id, to) if by_ship else Commands.orbit_up(0, -id, to)
 		F._do(u, cmd.duplicate(), 1, 0 if by_ship else to)
 		t.check((u.naps[to].held as Array).is_empty() and int(u.naps[to].wake) < 0, "%s: another player wakes nobody" % n)
+		if by_ship:
+			var other := cmd.duplicate()
+			other["by"] = 1
+			t.check(u._needs(other) == Flights.NOT, "another player's order needs no planet for this ship")
 		F._do(u, cmd.duplicate(), 0, 0 if by_ship else to)
 		t.check((u.naps[to].held as Array).size() == 1 and int(u.naps[to].wake) >= 0, "%s: his order waits for the town" % n)
 		var back := R._reload(u)
@@ -420,7 +425,7 @@ func test_craft_up_from_a_sleeping_town(t) -> void:
 			if Orbit.why(w, 0, full) == Orbit.E_LATER:           # orbit.gd is only the frame: see _order_up
 				t.check(Flights.up(w, 0, full) == "", "%s: it can go" % n)
 			r = w.fleet.ship(id)
-			t.check(int(r.ph) == Ships.Ph.WAY and r.has("stay") and int(r.to) == to, "%s: up it goes: %s" % [n, r])
+			t.check(int(r.ph) == Ships.Ph.WAY and r.has("stay") and int(r.to) == to and r.at == [], "%s: up it goes, no place picked: %s" % [n, r])
 		t.check(F._hash(back[1]) == F._hash(u), "%s: the same on the machine that had loaded" % n)
 
 ## One that is up already needs nobody on the ground.
@@ -441,7 +446,7 @@ static func _still_up(u, id: int, to: int, n: int, aboard := HERO) -> String:
 	R._steps(u, n)
 	var r: Dictionary = u.fleet.ship(id)
 	var hero: bool = aboard.has("hero")
-	return "" if int(r.ph) == Ships.Ph.ORBIT and int(r.to) == to and r.at == [] and r.load.has("hero") == hero \
+	return "" if int(r.ph) == Ships.Ph.ORBIT and int(r.to) == to and r.at == [] and not r.has("down") and r.load.has("hero") == hero \
 		and u.where(0) == (-1 if hero else u.HOME) else "%s, hero on %d" % [r, u.where(0)]
 
 func test_craft_a_place_taken_back(t) -> void:
@@ -572,6 +577,28 @@ func test_craft_an_empty_one_in_the_open_at_home(t) -> void:
 			want = int(e[1])
 	t.check(want > 0 and int(u.home.colony.stock[Defs.Res.STEEL]) - steel == want, "taken apart: a fighter's goods come back, not a transport's")
 
+## What a ship is worth, in plain numbers: what comes back when it is taken apart.
+func test_craft_what_each_kind_is_made_of(t) -> void:
+	var want := [[48, 40, 8, 24], [54, 24, 8, 32], [114, 70, 8, 60]]
+	for kind in 3:
+		var got := {}
+		for e in Pad.parts(kind):
+			got[int(e[0])] = int(e[1])
+		var w: Array = want[kind]
+		t.check(got == {Defs.Res.STEEL: w[0], Defs.Res.ALLOY: w[1], Defs.Res.ENGINE: w[2], Defs.Res.ELECTRONICS: w[3]}, "%s: %s" % [Pad.NAMES[kind], got])
+
+## Sent home empty with no place picked, and the pad is taken: it finds one near the town by itself, like a full one.
+func test_craft_an_empty_one_finds_its_own_place(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var id := int(_over(u, Ships.Kind.TRANSPORT, g[2]).id)
+	F._do(u, Commands.space_launch(0, -id, u.HOME))
+	var r: Dictionary = u.fleet.ship(id)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == u.HOME and r.at == [] and r.load.is_empty(), "on its way home, empty: %s" % [r])
+	t.check(Manifest.pad_at(u.home, 0).x < 0, "no free pad")
+	F._arrive(u, id)
+	t.check(u.fleet.rows.is_empty(), "it is down: %s" % [u.fleet.rows])
+
 func test_craft_a_trip_out_of_orbit(t) -> void:
 	var g := _game()
 	var u = g[0]
@@ -648,6 +675,7 @@ func test_craft_sky_launcher_row(t) -> void:
 	var s = Rig._town(0, true)
 	var tc = s.colony.tech
 	t.check(tc.kind_unlocked("sky_launcher"), "Rocketry opens it")
+	t.check(tc.node("rocketry").kinds.has("sky_launcher"), "and its card in the tree says so")
 	tc.done.erase("rocketry")
 	t.check(not tc.kind_unlocked("sky_launcher"), "nothing else does")
 	t.check(Defs.is_army_piece("sky_launcher") and String(Defs.BUILDINGS_ARMY.sky_launcher.tech) == "rocketry", "a piece for the wall tool")
@@ -723,6 +751,7 @@ func _load_kinds(t, m, s, pad: int) -> void:
 	t.check(ls.load_btn.disabled and ls.note.text == ls.NO_PILOT, "nobody picked: '%s'" % ls.note.text)
 	s.colony.stock[Defs.Res.LOGS] = 10   # a pack for a base would say what is short
 	ls.pack_base()                       # not even by the ways behind the hidden buttons
+	t.check(not ls.short_lbl.visible, "no word on a base pack: '%s'" % ls.short_lbl.text)
 	ls._crew(1)
 	ls._good(Defs.Res.LOGS, 10)
 	t.check(int(ls.plan.people) == 0 and ls.plan.goods.is_empty() and not ls.short_lbl.visible, "nobody else and no goods: %s" % [ls.plan])

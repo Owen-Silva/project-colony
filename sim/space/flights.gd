@@ -680,8 +680,6 @@ static func up_error(u, pid: int, cmd: Dictionary) -> String:
 		return g.why
 	var platform: bool = g.kind == Ships.Kind.PLATFORM
 	if int(g.pad) == 0:
-		if platform:
-			return E_PLATFORM
 		if _falling(u, g.r):
 			return E_FALLING
 		if to == int(g.body):
@@ -716,7 +714,7 @@ static func up(u, pid: int, cmd: Dictionary) -> String:
 		r.t0 = u.tick
 		r.t1 = u.tick + u.orbit.UP
 		r.ph = Ships.Ph.WAY
-	r.at = []
+	r.at = []                            # where it stood: up there no place is picked
 	r["pad"] = 0
 	r.erase("fuel")
 	r["stay"] = 1                        # after launch, which wipes what a ship in orbit carries along
