@@ -975,9 +975,9 @@ func day_close(d: int) -> void:
 		bal_y0 = e.ledger.bal(DE.ACC_GOV)
 
 ## Every hour (INTERIM: news.scan_hour calls it until the facade does, frozen line F11): in hours 0..22 today's
-## land-tax slice (the firms of today's third with fid % 24 == the hour) and state-office slice (resource index == the
-## hour), so the day end carries little; day_close runs the slices not run today (all of them when nothing calls
-## hour(), as before: the same bills and purchases, in the same resource order).
+## land-tax slice (the firms of today's third with fid % 24 == the hour) and state-office slice (resource index % 24 ==
+## the hour), so the day end carries little; day_close runs the slices not run today (all of them when nothing calls
+## hour(), as before: the same bills and purchases).
 func hour(h: int) -> void:
 	var k := h % DE.HOURS_PER_DAY
 	if k >= SLICE_H:
@@ -1000,14 +1000,14 @@ func _land_to(e, d: int, k: int) -> void:
 		if sk % LAND_STAGGER == d % LAND_STAGGER:
 			_land_tax(e, d, sk)
 
-## State-office slices of day d not run yet, up to hour k (slice r = resource r).
+## State-office slices of day d not run yet, up to hour k. Slice r = resource r, and the one 24 above it: there are more
+## goods than hours (glass, electronics and alloy, 24 to 26, had no slice, so the town never asked for them).
 func _office_to(e, hst, d: int, k: int) -> void:
 	var a := maxi(office_next, d * DE.HOURS_PER_DAY)
 	var b := d * DE.HOURS_PER_DAY + k
 	office_next = maxi(office_next, b + 1)
 	for sl in range(a, b + 1):
-		var r := sl % DE.HOURS_PER_DAY
-		if r < Defs.RES_COUNT:
+		for r in range(sl % DE.HOURS_PER_DAY, Defs.RES_COUNT, DE.HOURS_PER_DAY):
 			_state_office(e, hst, r)
 
 ## Land tax: each site's value (LAND_VALUE_DAYS of the labour wage x the level multiple) x the land rate, a year's

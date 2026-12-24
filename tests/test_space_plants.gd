@@ -201,6 +201,36 @@ func scene_test_space_plants_pictures(t) -> void:
 
 # --- 2. The market is asked ----------------------------------------------------------------------------------------
 
+## The sandbox town starts with 9999 of everything and its storage is full: two warehouses and 20 of each good.
+static func _roomy(s) -> void:
+	var c = s.colony
+	for i in 2:
+		var p := PadT._spot(s, 3, 3)
+		PadT._add(s, "warehouse", p.x, p.y)
+	for r in Defs.RES_COUNT:
+		c.stock[r] = 20
+		c.cit.pub[r] = 20
+
+## The state office by its own clock: every good gets its hour of the day, also the ones numbered above 23.
+func test_space_plants_office_hours(t) -> void:
+	t.check(R.GLASS >= DE.HOURS_PER_DAY, "setup: glass is numbered above the hours of a day: %d" % R.GLASS)
+	var s = PayT._town_signed()
+	var c = s.colony
+	var e = c.econ
+	_roomy(s)
+	var p := PadT._spot(s, 2, 2)
+	PadT._add(s, "electronics_plant", p.x, p.y)
+	for r: int in [R.GLASS, R.ELECTRONICS]:
+		c.stock[r] = 0
+		c.cit.pub[r] = 0
+		e.market.withdraw(DE.ACC_GOV, DE.good_of_res(r), 1000000)
+	e.market.supply_add(DE.ACC_FOREIGN, DE.good_of_res(R.GLASS), 200)
+	t.check(c.econ_room(R.GLASS) >= c.PLANT_CRAFTS and c.econ_works_want()[R.GLASS] == c.PLANT_CRAFTS, "setup: a plant that wants glass and room for it: %d" % c.econ_room(R.GLASS))
+	for h in DE.HOURS_PER_DAY + 1:
+		e.gov.arrears_on = 0                         # a state that pays its bills
+		e.hour(s)
+	t.check(c.econ_stock(R.GLASS) == c.PLANT_CRAFTS, "a day later the glass on sale is in the store: %d (room %d, treasury %d)" % [c.econ_stock(R.GLASS), c.econ_room(R.GLASS), e.ledger.bal(DE.ACC_GOV)])
+
 func test_space_plants_town_asks(t) -> void:
 	var s = PayT._town_signed()
 	var c = s.colony

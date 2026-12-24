@@ -90,6 +90,7 @@ OLD = [
     ("p1 firm", "a company puts one on the map", "sim/colony.gd", " or TOWN_ONLY.has(base):", ":", "test_space_plants", "test_space_plants_only_the_player"),
     ("p1 picture", "the menu row has no picture", "ui/inventory.gd", "if tex == null and Defs.is_town_plant(id) and", "if false and", "test_space_plants", "scene_test_space_plants_pictures"),
     ("p1 map", "its place on the map has no picture", "game/art/levels_atlas.gd", "return plain if art.has(plain) or not LL.NEW_L1.has(kind) else \"site/2x2\"", "return plain", "test_space_plants", "scene_test_space_plants_pictures"),
+    ("p2 hours", "glass, electronics and alloy have no hour at the state office", "sim/econ/government.gd", "for r in range(sl % DE.HOURS_PER_DAY, Defs.RES_COUNT, DE.HOURS_PER_DAY):", "for r in [sl % DE.HOURS_PER_DAY]:", "test_space_plants", "test_space_plants_office_hours"),
     ("p2 ask", "the state office does not hear what a plant needs", "sim/econ/government.gd", "ww = int(wants[r]) if not wants.is_empty() else 0", "ww = 0", "test_space_plants", "test_space_plants_town_asks"),
     ("p2 fetch", "what the town bought for a plant never arrives", "sim/econ/government.gd", "\t\t\t\t_store(e.market, hst, r, wg, gw)", "\t\t\t\tpass", "test_space_plants", "test_space_plants_town_asks"),
     ("p2 keep", "the town sells the electronics its rocket needs", "sim/colony.gd", "out[r] = maxi(out[r], int(made[r]))", "pass", "test_space_plants", "test_space_plants_town_asks"),
