@@ -29,6 +29,8 @@ const HOME := 0
 const PICK_FIRST := "Pick a place to land first. Press Where to."
 const NO_PLANET := "No planet near here has ground to land on."
 const OWN_FUEL := "This ship still has fuel for one flight."
+const UNLOAD_TIP := "Everyone and everything gets off the ship here. Goods storage has no room for stay on the ship."
+const APART_TIP := " The empty ship has no fuel, so it is then taken apart and its parts go to storage."
 const STAY := "You stay on %s."        # the question before a ship flies home without my hero
 const STAY_WHY := "Another rocket has to come and get you."
 const FULL_QUIET_MS := 180000         # a new town that starts full was told so in its own words: the red box waits
@@ -379,7 +381,7 @@ func flight_view(_sim, pad: int) -> Dictionary:
 	var ship := _ship(pad)
 	var shut := _can_fly(pad)
 	if shut != "" and not _carries(ship):
-		return {"on": false, "info": LoadScreen.load_line(_cargo(ship)), "load_why": shut, "why": shut}
+		return {"on": false, "info": LoadScreen.load_line(_cargo(ship)), "load_why": shut, "why": shut, "unload": ""}
 	var pick := _pick(pad)
 	var cargo := _cargo(ship)
 	var words := LoadScreen.load_line(cargo)
@@ -391,7 +393,14 @@ func flight_view(_sim, pad: int) -> Dictionary:
 			words += "\n" + over
 	if not pick.is_empty():
 		words += "\nLanding on %s: %s" % [main.uni.body_name(pick.to), pick.line]
-	return {"on": true, "info": words, "load_why": shut, "why": why_not(pad, ship, pick)}
+	return {"on": true, "info": words, "load_why": shut, "why": why_not(pad, ship, pick), "unload": _unload_tip(pad, ship)}
+
+## "" = nothing to take off, else what Unload all does.
+func _unload_tip(pad: int, ship: Dictionary) -> String:
+	if not _carries(ship):
+		return ""
+	var r: Dictionary = main.uni.fleet.ship(int(ship.id))
+	return UNLOAD_TIP + (APART_TIP if pad < 0 and int(r.get("fuel", 0)) == 0 and int(r.get("apart", 0)) == 0 else "")
 
 ## A ship stands on my pad while the next rocket's fuel goes in.
 func _filling(pad: int) -> bool:
@@ -424,6 +433,8 @@ func _flight(what: String, pad: int) -> void:
 		"where":
 			map_pad = pad
 			_open_map()
+		"unload":
+			main._enqueue_ui_command(Commands.space_unload(main.sim.tick, pad))
 		"launch":
 			if why_not(pad, _ship(pad), _pick(pad)) == "":
 				_ask_stay(int(_ship(pad).id), here(), goal(), _launch.bind(pad, here()))

@@ -262,3 +262,56 @@ func _pad_home(t, m, _s, pad: int) -> void:
 	if int(u.ship(id).phase) == 1:
 		Fly._arrive(u, id)
 		t.check(u.where(0) == 0, "my hero is home: %d" % u.where(0))
+
+## Home storage is full when my ship lands on its pad: the goods stay aboard. The pad is filling the next rocket, and
+## still the panel has the button that takes them off, once there is room.
+func scene_test_space_unload_on_the_pad(t) -> void:
+	_with_town(t, "space_unload/", _unload)
+
+func _unload(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var bread: int = Defs.Res.BREAD
+	var g := _on_a_pad(t, m, pad, {"goods": [[bread, 20]]})
+	var id: int = g[1]
+	var row = m.hud_colony.pad_row
+	t.check(not row.unload_btn.visible, "an empty ship has nothing to unload")
+	Fly._do(u, Commands.space_load(0, g[0], {"hero": true, "goods": [[bread, 20]]}), 0, int(u.target()))
+	t.check(u.ship(id).goods == [[bread, 20]], "setup: 20 bread aboard: %s" % [u.ship(id)])
+	var c = u.home.player(0).colony
+	c.stock[Defs.Res.STONE] += c.storage_free()
+	Fly._do(u, Commands.space_launch(0, g[0], 0), 0, int(u.target()))
+	Fly._arrive(u, id)
+	t.check(int(u.fleet.ship(id).get("pad", 0)) == pad and u.ship(id).goods == [[bread, 20]] and u.where(0) == 0, "setup: home, and the bread has no room: %s" % [u.ship(id)])
+	m.show_body(0)
+	m._process(0.016)
+	m.select_building(pad)
+	t.check(Pad.state(c.building(pad)) == Pad.FILLING and row.load_btn.disabled and row.launch_btn.disabled, "the next rocket is not full: '%s'" % row.flight_why.text)
+	t.check(row.unload_btn.is_visible_in_tree() and not row.unload_btn.disabled and row.unload_btn.tooltip_text == m.space_ui.UNLOAD_TIP, "Unload all can be pressed: '%s'" % row.unload_btn.tooltip_text)
+	c.stock[Defs.Res.STONE] += c.storage_free()
+	row.unload_btn.pressed.emit()
+	u.step()
+	t.check(u.ship(id).get("goods", []) == [[bread, 20]], "no room: they stay aboard: %s" % [u.ship(id)])
+	c.stock[Defs.Res.STONE] = 0
+	var had: int = c.stock[bread]
+	row.unload_btn.pressed.emit()
+	u.step()
+	t.check((u.ship(id).get("goods", []) as Array).is_empty() and c.stock[bread] > had, "room: the bread is in town, %d and %d: %s" % [had, c.stock[bread], u.ship(id)])
+	m.hud_colony.show_building(m.sim, pad)
+	t.check(not row.unload_btn.visible, "and the button is gone")
+	# In the open, where only the ship's own card shows it: my hero steps off too, as the button says.
+	Fly._do(u, Commands.space_load(0, Fly._rocket(u), {"hero": true, "people": Fly._people(u, 1)}))
+	id = u.fleet.next_id - 1
+	var to: int = u.target()
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, id)
+	Fly._do(u, Commands.space_load(0, -id, {"hero": true}), 0, to)
+	t.check(bool(u.ship(id).hero) and int(u.ship(id).pad) < 0, "setup: aboard, in the open: %s" % [u.ship(id)])
+	m.show_body(to)
+	m._process(0.016)
+	m.space_ui.open_ship(id)
+	var b: Button = m.space_ui.card.row.unload_btn
+	t.check(b.is_visible_in_tree() and not b.disabled, "the ship's card has the button")
+	b.pressed.emit()
+	u.step()
+	t.check(not bool(u.ship(id).hero) and u.where(0) == to, "my hero is off the ship: %s" % [u.ship(id)])

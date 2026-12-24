@@ -4,7 +4,7 @@ extends VBoxContainer
 ## show_building(sim, id) four times a second while the panel is open; a text is written only when it changes.
 
 signal command(cmd: Dictionary)
-signal flight_pressed(what: String, pad: int)   # "load" | "where" | "launch": game/space_ui.gd answers
+signal flight_pressed(what: String, pad: int)   # "load" | "where" | "launch" | "unload": game/space_ui.gd answers
 
 const GT = preload("res://ui/game_theme.gd")
 const C = preload("res://ui/contract.gd")
@@ -29,7 +29,8 @@ var flight_why: Label            # why Launch can't be pressed
 var load_btn: Button
 var where_btn: Button
 var launch_btn: Button
-var flight_view := Callable()    # (sim, pad id) -> {"on", "info", "load_why", "why"}: set by game/space_ui.gd
+var unload_btn: Button           # only while somebody or something is aboard
+var flight_view := Callable()    # (sim, pad id) -> {"on", "info", "load_why", "why", "unload"}: set by game/space_ui.gd
 var building_id := -1
 var asking := false              # Stop building was pressed once
 var _sim = null
@@ -77,6 +78,8 @@ func _init() -> void:
 	load_btn = _flight("Load", "FlightLoad", "load")
 	where_btn = _flight("Where to", "FlightWhere", "where")
 	launch_btn = _flight("Launch", "FlightLaunch", "launch")
+	unload_btn = _button(self, "Unload all", "FlightUnload")
+	unload_btn.pressed.connect(func(): flight_pressed.emit("unload", building_id))
 	flight_why = _label("FlightWhy")
 	visible = false
 
@@ -164,6 +167,10 @@ func _show_flight(sim, id: int, always: bool) -> void:
 	_text(flight_info, String(f.get("info", "")))
 	_text(flight_why, String(f.get("why", "")))
 	_show(flight, not f.is_empty())
+	var off := String(f.get("unload", ""))
+	_show(unload_btn, off != "")
+	if unload_btn.tooltip_text != off:
+		unload_btn.tooltip_text = off
 	if not f.is_empty():
 		_off(load_btn, f.load_why)
 		_off(where_btn, f.load_why)
