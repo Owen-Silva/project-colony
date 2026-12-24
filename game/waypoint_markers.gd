@@ -368,9 +368,13 @@ func _draw_markers() -> void:
 		if not at.has_area():
 			var dl := _dist_label(id, roundi(float(lay.dist)), font, fs)
 			txt = String(dl[1])
+			if not _k_panels.is_empty():      # beside the pin too, before a panel or the bar across the top would cut it
+				var off := Vector2(pin_r.x + 2.0 * sc + float(dl[2]) * 0.5, 0.0)
+				var mid := c + Vector2(0, fs * 0.5)
+				spots.append_array([mid - off, mid + off])
 			for sp in spots:
 				var box := _label_box(sp, float(dl[2]), fs)
-				if not _on_panel(box):
+				if _k_panels.is_empty() or (box.position.y >= top_y and not _on_panel(box) and not box.intersects(Rect2(c - pin_r, pin_r * 2.0))):
 					at = box
 					break
 		_marks.append(Rect2(c - pin_r, pin_r * 2.0))
@@ -412,7 +416,7 @@ func _label_box(base: Vector2, w: float, fs: int) -> Rect2:
 
 ## Lane polish (10c): the first of `spots` (label baselines, centred) whose box is clear of the labels drawn so far,
 ## else (all taken, lane nits-2) the first that is not under the bar across the top; the box is taken either way.
-## phone-tables: never one that a side panel would cut; no such spot = an empty box, no words.
+## phone-tables: beside a side panel never one that it or the bar would cut; no such spot = an empty box, no words.
 func _free_box(spots: Array, w: float, fs: int) -> Rect2:
 	var top := bar_end(_k_safe)
 	var box := Rect2()
@@ -425,7 +429,7 @@ func _free_box(spots: Array, w: float, fs: int) -> Rect2:
 			box = b
 	if not box.has_area():
 		box = _label_box(spots[0], w, fs)
-		if _on_panel(box):
+		if not _k_panels.is_empty() and (_on_panel(box) or box.position.y < top):
 			return Rect2()
 	_taken.append(box)
 	return box
