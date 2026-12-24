@@ -125,10 +125,7 @@ func _button(parent: Node, text: String, nm: String) -> Button:
 
 func _send(on: bool) -> void:
 	if _sim != null and building_id >= 0:
-		var cmd := Commands.space_rocket(_sim.tick, building_id, on)
-		if on and kind != 0:
-			cmd["kind"] = kind
-		command.emit(cmd)
+		command.emit(Commands.space_rocket(_sim.tick, building_id, on, 0, kind if on else 0))
 	_ask(false)
 
 func _pick(k: int) -> void:

@@ -36,9 +36,13 @@ static func upgrade(tick: int, id: int, to: int, by: int = 0) -> Dictionary:
 static func upgrade_cancel(tick: int, id: int, by: int = 0) -> Dictionary:
 	return {"type": "upgrade_cancel", "tick": tick, "id": id, "by": by}
 
-## SPACE pad (sim/space/pad.gd): order a rocket on launch pad `pad`, or stop the one being built (on = false).
-static func space_rocket(tick: int, pad: int, on: bool, by: int = 0) -> Dictionary:
-	return {"type": "space_rocket", "tick": tick, "pad": pad, "on": on, "by": by}
+## SPACE pad (sim/space/pad.gd): order a ship of `kind` (Ships.Kind) on launch pad `pad`, or stop the one being built
+## (on = false). A transport's order has no "kind": it stays as it always was.
+static func space_rocket(tick: int, pad: int, on: bool, by: int = 0, kind: int = 0) -> Dictionary:
+	var cmd := {"type": "space_rocket", "tick": tick, "pad": pad, "on": on, "by": by}
+	if kind != 0:
+		cmd["kind"] = kind
+	return cmd
 
 ## Cancel a construction site (refunds everything delivered or on its way).
 static func cancel(tick: int, id: int) -> Dictionary:
