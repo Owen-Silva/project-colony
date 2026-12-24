@@ -64,6 +64,8 @@ func _step_to(until: int, clear_slot := false) -> void:
 				break
 			s.step()
 		_log_new()
+		if clear_slot and s.tick >= until and s.tick % 750 == 5:
+			return                      # no frame here: the game steps on by itself in it and the slot is gone again
 		await process_frame
 
 func _log_new() -> void:
