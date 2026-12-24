@@ -192,6 +192,39 @@ func scene_test_only_the_towns_share_pays(t) -> void:
 	t.check(_on_line(s, lid) == 2, "and the sim adds it (%d)" % _on_line(s, lid))
 	p.free()
 
+## Lane reach-fix: a port taken down while the window is open leaves the pickers, one built joins them.
+func scene_test_port_gone_while_open(t) -> void:
+	var s = Sim.new()
+	s.new_game(SEED)
+	s.transport = Transport.new()
+	var ids: Array = []
+	for i in 3:
+		var at := A + Vector2i(200 * i, 0)
+		ids.append(s.transport.add_port(s, 0, DT.P_AIRPORT, 9101 + i, at, at + Vector2i(0, 1), 0, false))
+	_stock(s, DT.V_CARGO_PLANE, 1)
+	var p = LinesPanel.new()
+	t.root.add_child(p)
+	p.open(s, ids[2])
+	p.to_pick.select(1)
+	p._ports_changed(false)
+	p._process(0.0)
+	t.check(int(p._port_at(p.from_pick).id) == ids[2] and int(p._port_at(p.to_pick).id) == ids[1], "third to second is picked")
+	s.transport.remove_port(s, 9102)
+	p._process(0.0)
+	t.check(p.from_pick.item_count == 2 and p.to_pick.item_count == 2, "the port that is gone is no longer offered (%d, %d)" % [p.from_pick.item_count, p.to_pick.item_count])
+	t.check(int(p._port_at(p.from_pick).get("id", 0)) == ids[2], "From stays")
+	t.check(int(p._port_at(p.to_pick).get("id", 0)) == ids[0], "To is a port that stands")
+	var cmd: Dictionary = p.build_cmd()
+	t.check(int(cmd.a) == ids[2] and int(cmd.b) == ids[0], "and so is the line it would open (%s)" % cmd)
+	s.transport.remove_port(s, 9103)
+	p._process(0.0)
+	t.check(p.from_pick.item_count == 1 and p.send_btn.disabled and p.preview.text == "Build a second port to open a line.", "one left: '%s'" % p.preview.text)
+	var c := A + Vector2i(700, 0)
+	var fresh: int = s.transport.add_port(s, 0, DT.P_AIRPORT, 9110, c, c + Vector2i(0, 1), 0, false)
+	p._process(0.0)
+	t.check(p.from_pick.item_count == 2 and int(p._port_at(p.to_pick).get("id", 0)) == fresh, "a new one joins")
+	p.free()
+
 ## A press the sim never answers (the other machine refused it) does not leave the button waiting for ever.
 func scene_test_reach2_add_wait_ends(t) -> void:
 	var w := _with_line(t, DT.P_DOCK, DT.V_BARGE)

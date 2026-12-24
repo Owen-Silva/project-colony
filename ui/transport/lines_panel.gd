@@ -68,6 +68,7 @@ var _plan_key := ""
 var _sent_until := -1
 var _sent_lines := 0
 var _add_sent := {}                  # line id -> [tick the wait ends, vessels it had, word]: "Add/Remove boat" pressed, not yet done
+var _ports_ver := -1        # transport.version when the pickers were last compared with my ports
 var _list_key := ""
 var _list_cap := 150                 # art px: the list scrolls past this
 var _list_h := -1
@@ -265,22 +266,44 @@ func _fit() -> void:
 	_list_h = -1
 	_list_key = ""
 
-func _load_ports(from_port: int) -> void:
+## A port built, taken down or taken over while the window is open: the pickers follow, and what was picked stays
+## picked where it can.
+func _ports_moved() -> void:
+	var ver = sim.transport.get("version") if sim.transport != null else null
+	if ver == null or int(ver) == _ports_ver:
+		return
+	_ports_ver = int(ver)
+	var ids := func(a: Array) -> Array: return a.map(func(q): return int(q.id))
+	if ids.call(sim.transport.ports_of(pid)) == ids.call(ports):
+		return
+	_plan = null
+	_plan_key = ""
+	_load_ports(int(_port_at(from_pick).get("id", 0)), int(_port_at(to_pick).get("id", 0)))
+	_list_key = ""
+
+func _load_ports(from_port: int, to_port: int = 0) -> void:
 	ports = []
 	if sim != null and sim.transport != null:
 		ports = (sim.transport.ports_of(pid) as Array).duplicate()
 	from_pick.clear()
 	to_pick.clear()
-	var at := 0
+	var at := -1
+	var to := -1
 	for i in ports.size():
 		var nm := port_label(sim, int(ports[i].id))
 		from_pick.add_item(nm, i)
 		to_pick.add_item(nm, i)
 		if int(ports[i].id) == from_port:
 			at = i
+		elif int(ports[i].id) == to_port:
+			to = i
 	if ports.size() > 0:
+		if at < 0:
+			at = 1 if to == 0 and ports.size() > 1 else 0
+		if to < 0:
+			to = 1 if at == 0 and ports.size() > 1 else 0
 		from_pick.select(at)
-		to_pick.select(1 if at == 0 and ports.size() > 1 else 0)
+		to_pick.select(to)
 	_ports_changed(true)
 
 func _port_at(o: OptionButton) -> Dictionary:
@@ -573,6 +596,7 @@ func _state_add(row: Control, l: Dictionary) -> void:
 func _process(_dt: float) -> void:
 	if not visible or sim == null:
 		return
+	_ports_moved()
 	if _plan != null and not _plan.done:
 		_plan.step(PLAN_USEC)
 		if _plan.done:
