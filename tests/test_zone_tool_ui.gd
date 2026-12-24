@@ -219,7 +219,7 @@ static func shore(s) -> Array:
 
 func test_zone_leaves_out_the_sea(t) -> void:
 	var s = Sim.new()
-	s.new_game(4242)
+	s.new_game(4242, -1, -1, Sim.GEN_GAME)      # the plain new_game has no oceans
 	t.check(Sandbox.charter(s) == "", "chartered")
 	var c = s.colony
 	var r := shore(s)
@@ -252,7 +252,7 @@ func test_zone_leaves_out_the_sea(t) -> void:
 ## The quick look at a box gives just the tiles WorldGen.is_ocean gives, over the seam and in every part of the world.
 func test_zone_sea_is_the_worlds_sea(t) -> void:
 	var s = Sim.new()
-	s.new_game(4242)
+	s.new_game(4242, -1, -1, Sim.GEN_GAME)
 	var seen := [0, 0]
 	var worst := 0
 	for n in 60:

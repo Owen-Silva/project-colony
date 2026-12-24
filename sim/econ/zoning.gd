@@ -76,7 +76,7 @@ static func sea_in(world, x: int, y: int, w: int, h: int) -> Dictionary:
 			var all := maxi(maxi(a, b), maxi(c, d)) + EK < SEA
 			for ty in range(ya, yb + 1):
 				for tx in range(xa, xb + 1):
-					if all or g.cont_c(tx, ty) + (clampi(int(g.elevation_at(tx, ty) * 65536.0), -WorldGen.OC_EB, WorldGen.OC_EB) >> 2) < SEA:
+					if all or g.is_ocean(tx, ty):
 						out[Defs.tkey(tx, ty)] = 1
 	return out
 
