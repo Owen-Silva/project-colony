@@ -274,8 +274,12 @@ func scene_test_ui_left_goals_below_command_in_a_narrow_window(t) -> void:
 		goals.refresh()
 		print("SAY ui-left narrow %s: Goals %s %s, COMMAND %s" % [vp, goals.shown, goals.placed, cmd])
 		t.check(goals.shown == "wait" and goals.placed.has_area(), "%s: Goals button visible" % vp)
-		t.check(goals._cols_meet(cmd, goals.placed), "%s: the columns meet: Goals %s, COMMAND %s" % [vp, goals.placed, cmd])
-		t.check(goals.placed.position.y >= cmd.end.y + 3 * GameTheme.ui_scale, "%s: Goals %s below COMMAND %s" % [vp, goals.placed, cmd])
+		# phone-hud: on a phone the bar no longer dodges the small map (the map gives way), so at 393 it stands in the
+		# middle and leaves the Goals button its own column. Where the columns meet the button goes below, as before.
+		var meet: bool = goals._cols_meet(cmd, goals.placed)
+		t.check(meet or vp.x >= 393, "%s: the columns meet: Goals %s, COMMAND %s" % [vp, goals.placed, cmd])
+		t.check(not goals.placed.grow(3 * GameTheme.ui_scale - 0.5).intersects(cmd), "%s: Goals %s clear of COMMAND %s" % [vp, goals.placed, cmd])
+		t.check(not meet or goals.placed.position.y >= cmd.end.y + 3 * GameTheme.ui_scale, "%s: Goals %s below COMMAND %s" % [vp, goals.placed, cmd])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
