@@ -686,6 +686,47 @@ func scene_test_desk_letter_below_the_page_stays_unread(t) -> void:
 		_gone(r[2], keep)
 	GameTheme.ui_scale = keep
 
+## Lane kept-fix: the letter that brings an offer is drawn as the offer's card. It stays unread below the page too, also
+## when the offer answers one of mine and its card stands further in.
+func scene_test_desk_offer_below_the_page_stays_unread(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for size: Vector2i in [Vector2i(393, 852), Vector2i(320, 568), Vector2i(1280, 720)]:
+		var r := _thread_at(t, size, 14)
+		if r.is_empty():
+			return
+		var s = r[0]
+		var c = r[1]
+		var page: ScrollContainer = c.desk.phone.scroll if size.x < 400 else c.desk.thread_sc
+		t.check(s.letters.unread(0) == 0, "%s: opened: all read (%d unread)" % [size, s.letters.unread(0)])
+		for what in ["an offer", "an answer to mine"]:
+			page.scroll_vertical = 0
+			_frames(c)
+			var id: int = s.deals.next_id if s.deals != null else 1
+			if what == "an offer":
+				TD._offer(s, 1, 0, "stone", 8, "logs", 10)
+			else:
+				var mine: int = TD._offer(s, 0, 1, "logs", 10, "stone", 8)
+				TD._walk_all(s)
+				id = s.deals.next_id
+				TD._do(s, 1, TD.Commands.deal_counter(s.tick, mine, "stone", 8, "logs", 12, 0, 0, TD.TL._route_for(s, 1, 0)))
+			TD._walk_all(s)
+			_frames(c, 40)
+			var card: Control = c.card(id)
+			t.check(card != null, "%s, %s: offer %d has a card" % [size, what, id])
+			if card == null:
+				continue
+			t.check((card.get_parent() == c.desk.view.list) == (what == "an offer"), "%s, %s: the card stands in %s" % [size, what, card.get_parent()])
+			t.check(card.get_global_rect().end.y > page.get_global_rect().end.y + 40.0, "%s, %s: it lies below the page (%s in %s)" % [size, what, card.get_global_rect(), page.get_global_rect()])
+			t.check(s.letters.unread(0) == 1 and page.scroll_vertical == 0, "%s, %s: below the page it is not read (%d unread, at %d)" % [size, what, s.letters.unread(0), page.scroll_vertical])
+			var n0: int = c.host.sent.size()
+			page.scroll_vertical += ceili(card.get_global_rect().end.y - page.get_global_rect().end.y)
+			_frames(c, 40)
+			var reads: Array = c.host.sent.slice(n0).filter(func(q): return String(q.type) == "letter_read")
+			t.check(s.letters.unread(0) == 0 and reads.size() == 1, "%s, %s: reached: %d unread, %d messages" % [size, what, s.letters.unread(0), reads.size()])
+		c.ui.detach()
+		_gone(r[2], keep)
+	GameTheme.ui_scale = keep
+
 ## A desk in a window of `size` at player 1's thread with n letters: [sim, client, window], [] = no world.
 static func _thread_at(t, size: Vector2i, n: int) -> Array:
 	TDS.Contract.unbind_net()

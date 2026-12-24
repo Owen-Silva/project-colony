@@ -730,7 +730,7 @@ func _read(all: bool) -> void:
 	for id in ThreadView.unread_from(sim, me, pid):
 		if _read_asked.has(id):
 			continue
-		var card := view.list.get_node_or_null("Letter_%d" % id) as Control
+		var card: Control = view.card_of(id)
 		if not all and card != null and card.get_global_rect().end.y - top > end:
 			_below = true
 			continue
