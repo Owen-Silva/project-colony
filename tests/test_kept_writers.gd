@@ -3,6 +3,12 @@ extends RefCounted
 ## called. A new line of code that writes a building's done / kind / lv / prio / x / y or the building list and forgets
 ## the call would split multiplayer worlds, so every such write in the game's code is listed here and a new one fails.
 
+const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
+const Bridges = preload("res://sim/bridges.gd")
+const Automation = preload("res://sim/automation.gd")
+const TB = preload("res://tests/test_bridges.gd")
+
 const DIRS := ["res://sim", "res://game", "res://net", "res://ui"]
 
 ## Writes to a colony's own buildings, how many per file. Each is followed by _bld_changed() (or comes before
@@ -92,6 +98,129 @@ func test_kept_writers_all_known(t) -> void:
 			k, hits[k], hits[k].size(), int(BUILDING.get(k, 0))])
 	for k in BUILDING:
 		t.check(hits.has(k), "%s is gone: take it off the list" % k)
+
+## Each of those writes has the call after it, in the same function: a call before the last write, or one that only
+## another writer makes, is not enough.
+func test_kept_writers_call_after(t) -> void:
+	var rx := _rx()
+	var n := 0
+	for f in ["sim/colony.gd", "sim/levels.gd", "sim/bridges.gd", "sim/automation.gd"]:
+		var text := FileAccess.get_file_as_string("res://" + f)
+		var hits := {}
+		_scan(rx, f, text, hits)
+		for k in hits:
+			if BUILDING.has(k):
+				for line in hits[k]:
+					n += 1
+					t.check(_called_after(text, line), "%s line %d: no _bld_changed() after it in its function" % [k, line])
+	var known := 0
+	for k in BUILDING:
+		known += int(BUILDING[k])
+	t.check(n == known, "%d writes looked at, %d known" % [n, known])
+	var bad := "func a():\n\t_bld_changed()\n\tb.done = true   # _bld_changed()\n\nfunc b():\n\t_bld_changed()\n"
+	t.check(not _called_after(bad, 3), "a call before it, in a comment or in the next function does not count")
+	t.check(_called_after("func a():\n\tb.done = true\n\tc._bld_changed()\n", 2), "a call after it counts")
+
+static func _called_after(text: String, line: int) -> bool:
+	var rows := text.split("\n")
+	for i in range(line, rows.size()):       # rows[line] is the row after it
+		var row := rows[i]
+		if row.begins_with("func ") or row.begins_with("static func "):
+			return false
+		row = row.get_slice("#", 0)
+		if row.contains("_bld_changed(") or row.contains("set_lv(") or row.contains("_add_building("):
+			return true
+	return false
+
+var _keep: Array = []
+var _seen := {}
+
+func _town() -> Array:
+	var a := TB.arena()
+	_keep.append(a[0])
+	a[1].tech.unlock_all()
+	return a
+
+## _bver went up by `least` or more since `from`: the answer alone can be right because the size of the list moved, or
+## because nobody had asked before.
+func _rose(t, c, from: int, least: int, what: String, keys: Array) -> int:
+	t.check(c._bver - from >= least, "%s: _bver %d -> %d, should go up by %d" % [what, from, c._bver, least])
+	for k in keys:
+		t.check(BUILDING.has(k), "%s is not a known write" % k)
+		_seen[k] = true
+	return c._bver
+
+## Every write of BUILDING is done once here and raises the version.
+func test_kept_writers_raise_the_version(t) -> void:
+	_seen.clear()
+	var a := _town()
+	var c = a[1]
+	var h: Vector2i = a[2]
+	_rose(t, c, 0, 1, "the landing", ["sim/colony.gd b[\"done\"]="])
+	var v: int = c._bver
+	var id: int = c.place("house", h.x + 12, h.y + 12)
+	t.check(id > 0, "a house site")
+	v = _rose(t, c, v, 1, "a site is placed", ["sim/colony.gd buildings.append("])
+	c.debug_complete(id)
+	v = _rose(t, c, v, 1, "a site is finished", ["sim/colony.gd b.done="])
+	var b: Dictionary = c.building(id)
+	# up a level: the lot grows, shrinks back, grows again, and the house becomes another kind
+	var e: String = Levels.apply_upgrade(c, {"id": id, "to": 2})
+	t.check(e == "" and int(b.w) == 3, "the house grows: '%s', %d wide" % [e, int(b.w)])
+	v = _rose(t, c, v, 1, "a lot grows", ["sim/levels.gd b.x=", "sim/levels.gd b.y="])
+	Levels.cancel_upgrade(c, b)
+	t.check(int(b.w) == 2, "it shrinks back (%d wide)" % int(b.w))
+	v = _rose(t, c, v, 1, "a lot shrinks", [])
+	Levels.apply_upgrade(c, {"id": id, "to": 2})
+	v = c._bver
+	Levels.finish_upgrade(c, b)
+	t.check(String(b.kind) == "stone_house", "it is a %s now" % b.kind)
+	v = _rose(t, c, v, 1, "an upgrade to another kind", ["sim/levels.gd b.kind=", "sim/colony.gd b.erase(\"lv\")"])
+	c._remove_building(b)
+	v = _rose(t, c, v, 1, "a building is lost", ["sim/colony.gd buildings.erase("])
+	# a level that is a number
+	id = c.place("storage", h.x + 15, h.y + 20)
+	c.debug_complete(id)
+	b = c.building(id)
+	e = Levels.apply_upgrade(c, {"id": id, "to": 2})
+	v = c._bver
+	Levels.finish_upgrade(c, b)
+	t.check(e == "" and int(b.get("lv", -1)) == 2, "the storage is level 2: '%s', %s" % [e, b.get("lv")])
+	v = _rose(t, c, v, 1, "an upgrade to a level", ["sim/colony.gd b.lv="])
+	# priority
+	id = c.place("sawmill", h.x + 12, h.y + 12)
+	c.debug_complete(id)
+	v = c._bver
+	t.check(Automation.set_rule(c, id, "prio", 2) == "" and c.building(id).has("prio"), "high priority")
+	v = _rose(t, c, v, 1, "a priority", ["sim/automation.gd b[rule]="])
+	t.check(Automation.set_rule(c, id, "prio", 1) == "" and not c.building(id).has("prio"), "normal priority")
+	v = _rose(t, c, v, 1, "the normal priority again", ["sim/automation.gd b.erase(rule)"])
+	# a bridge
+	id = Bridges.place(c, "bridge_wood", h.x + 19, h.y, h.x + 28, h.y)
+	c.debug_complete(id)
+	v = c._bver
+	e = Bridges.upgrade(c, id, "bridge_stone")
+	t.check(e == "", "a stone bridge: '%s'" % e)
+	v = _rose(t, c, v, 1, "a bridge upgrade", ["sim/bridges.gd b.kind=", "sim/bridges.gd b.done="])
+	t.check(c.cancel(id), "the bridge upgrade is cancelled")
+	v = _rose(t, c, v, 1, "a bridge upgrade cancelled", [])
+	# the economy: placed is one, finished another; then a level with another kind
+	var o := _town()
+	var c2 = o[1]
+	h = o[2]
+	v = c2._bver
+	id = c2.econ_place("house", Defs.tkey(posmod(h.x + 13, Defs.WORLD_W), h.y - 14), 1)
+	t.check(id > 0, "the economy puts up a house")
+	v = _rose(t, c2, v, 2, "an instant building", [])
+	b = c2.building(id) if id > 0 else {}
+	t.check(id > 0 and c2._econ_level(b, 2) and String(b.kind) == "stone_house", "the economy makes it a stone house (%s)" % b.get("kind"))
+	v = _rose(t, c2, v, 2, "an economy level", ["sim/colony.gd b.kind="])
+	# a load over it
+	v = c._bver
+	c.from_dict(JSON.parse_string(JSON.stringify(c2.to_dict())))
+	_rose(t, c, v, 1, "a load", ["sim/colony.gd buildings="])
+	for k in BUILDING:
+		t.check(_seen.has(k), "%s: no step here does it, add one" % k)
 
 ## The scan itself: it sees each kind of write and leaves reads, comments and new dictionaries alone.
 func test_kept_writers_scan_sees_them(t) -> void:
