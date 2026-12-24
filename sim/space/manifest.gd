@@ -87,6 +87,16 @@ static func goods_in(load_: Dictionary) -> int:
 		n += int(g[1])
 	return n
 
+## Squads that go up from a planet (Drops.lift, `records` as a load holds them) go into `load_`. All or nothing: "" or why not.
+static func take_up(load_: Dictionary, records: Array) -> String:
+	if records.is_empty():
+		return E_NOTHING
+	if soldiers_in(load_) + soldiers_in({"squads": records}) > MAX_SOLDIERS:
+		return E_SOLDIERS % MAX_SOLDIERS
+	for r: Dictionary in records:
+		_list(load_, "squads").append(r.duplicate(true))
+	return ""
+
 # --- Off the planet ----------------------------------------------------------------------------------------------------
 
 ## Take what `want` lists out of player pid's hands and town and into `load_` (added to what is aboard already).
@@ -320,27 +330,66 @@ static func _leave(sim, c, a: Dictionary) -> void:
 		c.cit_host.removed(a)
 		c.cit._stats["deaths"] = maxi(0, int(c.cit._stats.get("deaths", 0)) - 1)   # it moved, it did not die
 
-## A whole squad: each soldier's row, training, kit and colonist, and what the squad's packs hold.
-static func _lift_squad(sim, c, s: int) -> Dictionary:
+## A squad as a load holds it, without its men yet: what is in its packs, how it stands.
+static func squad_out(sim, s: int, lo: Array) -> Dictionary:
 	var A = sim.army
-	var m = c.mil
-	var out := {"men": [], "food": [], "lo": (m.lo.get(s, []) as Array).duplicate(), "form": int(A.squads.form[s]),
-		"stance": int(A.squads.stance[s])}
-	var ids: Array = Array(A.supply.res_ids)
-	for id in ids:
+	var out := {"men": [], "food": [], "lo": lo.duplicate(), "form": int(A.squads.form[s]), "stance": int(A.squads.stance[s])}
+	for id in Array(A.supply.res_ids):
 		var cap: int = A.supply.cap_of(s, String(id))
 		if cap > 0:
 			out.food.append([String(id), int(A.supply.amount(s, String(id), int(sim.tick))), cap])
+	return out
+
+static func unit_out(A, u: int) -> Dictionary:
+	var unit := {"kind": int(A.kind[u])}
+	for f in UNIT_ROWS:
+		unit[f] = int(A.get(f)[u])
+	return unit
+
+## A soldier of a load stands on the map again, at SUB (px, py). His unit id.
+static func unit_in(A, unit: Dictionary, fac: int, px: int, py: int, sq: int) -> int:
+	var u: int = A.spawn(int(unit.kind), fac, px, py, sq)
+	for f in UNIT_ROWS:
+		var col: PackedInt32Array = A.get(f)
+		col[u] = int(unit[f])
+		A.set(f, col)
+	return u
+
+## The packs of squad sq hold what they held in the load, not a free refill, and the squad is in the field from tick
+## `now` on: in its own town army.gd _sup_home makes it home and full again.
+static func packs_in(A, sq: int, food: Array, now: int) -> void:
+	var P = A.supply
+	var h: int = P._sq[sq]
+	P._settle(h, now)
+	for row in food:
+		var id := String(row[0])
+		if P.ensure_res(id) >= 0:
+			var k: int = h * P.R + P.res_index(id)
+			P.cap[k] = int(row[2])
+			P.amt[k] = int(row[1])
+	if P.away_t[h] < 0:
+		P.away_t[h] = now
+		P._ins(P._away, sq)
+	P.stamp[h] = now
+	P.out[h] = 0
+	P.out_t[h] = -1
+	P._mark_out(h, now)
+	P._write_squad(h)
+
+## A whole squad: each soldier's row, training, kit and colonist, and what the squad's packs hold. It packs as for a march
+## (supply.set_home): the rounds its guns need come out of the town's store.
+static func _lift_squad(sim, c, s: int) -> Dictionary:
+	var A = sim.army
+	var m = c.mil
+	A.supply.set_home(s, false, int(sim.tick))
+	var out := squad_out(sim, s, m.lo.get(s, []))
 	for u in (A.squads.members[s] as PackedInt32Array).duplicate():
 		var r: Array = m.sol[u]
 		var a: Dictionary = r[ColonyArmy.R_AGENT]
 		var grad := int(r[ColonyArmy.R_GRAD])
-		var unit := {"kind": int(A.kind[u])}
-		for f in UNIT_ROWS:
-			unit[f] = int(A.get(f)[u])
 		out.men.append({"cls": int(r[ColonyArmy.R_CLS]), "ago": int(sim.tick) - int(r[ColonyArmy.R_T0]),
 			"left": -1 if grad < 0 else maxi(0, grad - int(sim.tick)), "kit": ColonyArmy._kit_of(r).duplicate(),
-			"unit": unit, "who": _person(sim, c, a)})
+			"unit": unit_out(A, u), "who": _person(sim, c, a)})
 		m.sol.erase(u)                          # before army.kill: the death hook then finds no record
 		A.kill(u)
 		_leave(sim, c, a)
@@ -622,20 +671,12 @@ static func _put_squad(sim, c, pid: int, s: Dictionary, tiles: Array, i: int, fa
 		i += 1
 		c.agents.erase(a)                      # a soldier keeps its household but is no worker
 		c._beds_tick = -1
-		var u: int = A.spawn(int(v.unit.kind), AD.player_faction(pid), int(a.x), int(a.y), sq)
-		for f in UNIT_ROWS:
-			var col: PackedInt32Array = A.get(f)
-			col[u] = int(v.unit[f])
-			A.set(f, col)
+		var u := unit_in(A, v.unit, AD.player_faction(pid), int(a.x), int(a.y), sq)
 		c.mil.sol[u] = [int(v.cls), 0, int(sim.tick) - int(v.ago),
 			-1 if int(v.left) < 0 else int(sim.tick) + int(v.left), a, (v.kit as Array).duplicate(), []]
-	for row in s.food:                         # the packs hold what they held, not a free refill
-		var id := String(row[0])
-		if A.supply.ensure_res(id) >= 0:
-			var k: int = A.supply._sq[sq] * A.supply.R + A.supply.res_index(id)
-			A.supply.cap[k] = int(row[2])
-			A.supply.amt[k] = int(row[1])
-	A.supply._write_squad(A.supply._sq[sq])
+	packs_in(A, sq, s.food, int(sim.tick))
+	if Defs.tile_dist(tiles[0], c.home) <= Defs.COLONY_RADIUS:   # (a new squad has no leader yet: _sup_home would say home anywhere)
+		A._sup_home(sq, int(sim.tick))        # in its own town it is home at once, not a second later: it can board again
 	if not (s.lo as Array).is_empty():
 		c.mil.lo[sq] = (s.lo as Array).duplicate()
 	c.mil._refresh_grad()

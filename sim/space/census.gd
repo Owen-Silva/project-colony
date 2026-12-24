@@ -15,6 +15,7 @@ const ColonyArmy = preload("res://sim/colony_army.gd")
 const Arms = preload("res://sim/army/arms.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
+const Supply = preload("res://sim/army/supply.gd")
 
 static func _n(d: Dictionary, k: String, n: int) -> void:
 	if n != 0:
@@ -72,6 +73,14 @@ static func _soldier(d: Dictionary, kind: int, cls: int, kit: Array, unit: Dicti
 	for f in Manifest.UNIT_ROWS:
 		_n(d, "unit " + f, int(unit[f]))
 
+## What a squad carries of one supply row. Rounds are the same things as the rounds in the armoury (a squad that leaves
+## home takes them from there, one for one), so both count under one name.
+static func _pack(d: Dictionary, id: String, n: int, room: int) -> void:
+	var g := Supply.reg_index(id)
+	var src: int = Supply.REG[g][1] if g >= 0 else Supply.SRC_NONE
+	_n(d, "arms %d grade 0" % (src - Supply.SRC_ARMS) if src >= Supply.SRC_ARMS else "supply " + id, n)
+	_n(d, "supply room " + id, room)
+
 static func of_load(load_: Dictionary) -> Dictionary:
 	var d := {}
 	if load_.has("hero"):
@@ -88,8 +97,7 @@ static func of_load(load_: Dictionary) -> Dictionary:
 			_soldier(d, int(v.unit.kind), int(v.cls), v.kit, v.unit)
 			_n(d, "training", int(v.left) if int(v.left) > 0 else 0)
 		for row in s.food:
-			_n(d, "supply " + String(row[0]), int(row[1]))
-			_n(d, "supply room " + String(row[0]), int(row[2]))
+			_pack(d, String(row[0]), int(row[1]), int(row[2]))
 	for g in load_.get("goods", []):
 		_good(d, int(g[0]), int(g[1]))
 	return d
@@ -141,11 +149,15 @@ static func _town(d: Dictionary, sim, c, pid: int) -> void:
 		for s in A.squads.faction.size():
 			if A.squads.is_live(s) and int(A.squads.faction[s]) == AD.player_faction(pid) and A.squads.size(s) > 0:
 				_n(d, "squads", 1)
-				for id in A.supply.res_ids:
-					var cap: int = A.supply.cap_of(s, String(id))
-					if cap > 0:
-						_n(d, "supply " + String(id), int(A.supply.amount(s, String(id), int(sim.tick))))
-						_n(d, "supply room " + String(id), cap)
+				# a squad at home fills its packs only when it leaves: its room is what it would pack then
+				var home: bool = not A.supply.is_away(s)
+				var fit: PackedInt32Array = Supply.fit_caps(A, s) if home else PackedInt32Array()
+				for g in Supply.REG.size():
+					var id := String(Supply.REG[g][0])
+					var room: int = A.supply.cap_of(s, id)
+					if home and g >= 2:
+						room = fit[g] if not fit.is_empty() else 0
+					_pack(d, id, int(A.supply.amount(s, id, int(sim.tick))), room)
 
 ## Goods a worker has taken out of a building and not yet turned into something (colony._release gives them back).
 static func _in_task(d: Dictionary, c, a: Dictionary) -> void:

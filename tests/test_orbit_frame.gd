@@ -154,11 +154,23 @@ func test_orbit_save_holds_the_caps(t) -> void:
 func test_orbit_landed_soldiers_are_checked(t) -> void:
 	var g := R._away(true)
 	var u = g[0]
-	var good := {"rows": [{"pid": 0, "foe": 1, "x": 5, "y": 6, "men": [[3, {}], [8, {}]]}]}
-	t.check(Drops.problem({}) == "" and Drops.problem(good) == "", "none, or two men")
+	var man := {"cls": 1, "t0": -100, "grad": -1, "kit": [0, 1], "who": {"age": 9000, "a": {"id": 4}}, "lo": [2, 1], "down": 60}
+	var good := {"rows": [{"pid": 0, "foe": 1, "x": 5, "y": 6, "men": [[3, {}], [8, {}], [9, man]]}]}
+	t.check(Drops.problem({}) == "" and Drops.problem(good) == "", "none, or three men")
 	var d := Drops.new()
 	d.from_dict(JSON.parse_string(JSON.stringify(good)))
-	t.check(d.to_dict() == good and d.canonical() == [[0, 1, 5, 6, [3, 8]]] and not d.is_empty() and Drops.new().to_dict().is_empty(), "read back the same")
+	t.check(d.to_dict() == good and not d.is_empty() and Drops.new().to_dict().is_empty(), "read back the same")
+	# The hash holds each man's whole record (his health and rounds are the army's, and in its hash).
+	var none := [null, null, null, null, null, null, null]
+	var whole := [9, 1, -100, -1, [0, 1], [["a", [["id", 4]]], ["age", 9000]], [2, 1], 60]
+	var was := d.canonical()
+	t.check(was == [[0, 1, 5, 6, [[3] + none, [8] + none, whole]]], "every man's whole row: %s" % [was])
+	var other := {"cls": 2, "t0": -101, "grad": 5, "kit": [0, 2], "who": {"age": 9000, "a": {"id": 5}}, "lo": [2, 2], "down": 61}
+	for k: String in man:
+		d.rows[0].men[9][k] = other[k]
+		t.check(d.canonical() != was, "another %s is another hash" % k)
+		d.rows[0].men[9][k] = man[k]
+	t.check(d.canonical() == was, "and back")
 	for e in [["pid", 6], ["foe", 0], ["x", 1.5], ["men", {}], ["men", [[8, {}], [3, {}]]], ["men", [[3, 1]]], ["men", [[3, {}], [3, {}]]]]:
 		var bad: Dictionary = good.duplicate(true)
 		bad.rows[0][e[0]] = e[1]

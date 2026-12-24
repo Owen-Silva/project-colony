@@ -18,6 +18,7 @@ extends RefCounted
 const Books = preload("res://sim/space/books.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
+const Drops = preload("res://sim/space/drops.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const OrderTable = preload("res://sim/space/order_table.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
@@ -158,6 +159,8 @@ static func _must(u, id: int) -> String:
 		return "a ship"
 	if Orbit.needs(u, id):
 		return "a fight above it"
+	if Drops.keep_awake(u, id):
+		return "soldiers from orbit"
 	var why := _fight(s)
 	return why if why != "" else Books.refusal(s)
 
@@ -272,7 +275,7 @@ static func put_to_sleep(u, id: int) -> void:
 	s.net_out = null
 	var got: Dictionary = Books.sleep(s, w.diary, w.last)
 	u.naps[id] = {"text": got.text, "hash": int(got.hash), "books": got.books, "sum": Books.books_hash(got.books),
-		"since": u.tick, "wake": -1, "held": [], "war": at_war(s), "home": []}
+		"since": u.tick, "wake": -1, "held": [], "war": Drops.wake_for(s, at_war(s)), "home": []}
 	u.awake_rows.erase(id)
 	u.take_body(id)
 

@@ -43,6 +43,7 @@ const Diplo = preload("res://sim/civs/diplo.gd")   # civs-c1
 const CivWar = preload("res://sim/civs/civ_war.gd")   # war-l1
 const TownFight = preload("res://sim/civs/town_fight.gd")   # war-l4
 const HeldTowns = preload("res://sim/civs/held_towns.gd")   # war-l6
+const Drops = preload("res://sim/space/drops.gd")   # orbit-3
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
 const Pad = preload("res://sim/space/pad.gd")   # SPACE pad: the launch pad and the rocket on it
 const OrderTable = preload("res://sim/space/order_table.gd")   # SPACE: orders from another planet
@@ -200,6 +201,7 @@ var army                                  # stage 5: sim/army/army.gd (unit rows
 var raids                                 # army wave 1: sim/army/raids.gd; no camps or raids = unsaved, unhashed
 var relations                             # army wave 1: sim/army/relations.gd; unhashed until relations.hashed()
 var defences                              # army wave 1: sim/army/defences.gd; none placed = unsaved, unhashed, never ticked
+var _rel_came := 0           # orbit-3: relations.came_key the tables were built for (derived, with _rel_key)
 var _rel_key := -1                        # relations.gd H3: matrix_key the army's tables were built for (derived; -1 = never synced)
 var _walls_on := false                    # army wave 1: some colony has a wall piece (derived: the army sees walls)
 var _def_gate: Array = [1]                # army-perf-n1: defences.gate (shared Array; [0] == 0 = no piece ever: step skips is_empty())
@@ -240,6 +242,7 @@ var diplo = null            # civs-c1 (sim/civs/diplo.gd): agreements with civs;
 var civ_war = null          # war-l1 (sim/civs/civ_war.gd): civs that march on a player; always there, saved and hashed only with rows
 var town_fight = null       # war-l4 (sim/civs/town_fight.gd): player soldiers in a civ's town; the same rule
 var held_towns = null       # war-l6 (sim/civs/held_towns.gd): towns players keep; the same rule
+var drops = null            # orbit-3 (sim/space/drops.gd): soldiers who came down from orbit; the same rule
 var _dip_key := 0           # _wars_on() the army tables were built for (derived, with _rel_key)
 var trade:                  # lane trade (sim/trade.gd): met civs, caravans, deals; optional "trade" key, hashed when it has state
 	set(v):
@@ -534,6 +537,11 @@ func _wire_others() -> void:
 		if p.colony != null:
 			p.colony.sync_chg()
 
+## orbit-3: whose shield clocks run here: he has a town, or soldiers of his came down from orbit.
+func _keeps_clock(pid: int) -> bool:
+	var p = player(pid)
+	return p != null and (p.colony != null or relations.came_any(pid))
+
 ## Online: the hero stands at home (_safe_spot rules) and sees again; with `stay` (he was gone less than the grace) he
 ## stands where he left the world, so a dropped line in a fight takes nobody home with a full pack. Offline: the hero leaves the world (not
 ## moved, no health tick, no damage, not a vision source; intents cleared, pack kept).
@@ -755,6 +763,7 @@ func _reset_survival() -> void:
 	civ_war = CivWar.new()
 	town_fight = TownFight.new()
 	held_towns = HeldTowns.new()
+	drops = Drops.new()
 	transport = null   # v0.2.3 transport (API.md 1)
 	day_time = Defs.START_DAY_TIME
 	day = 1
@@ -818,6 +827,7 @@ func _reset_survival() -> void:
 		if p.colony != null:
 			p.colony.defences = defences
 			p.colony.supply = army.supply   # wire-c H1b
+	_rel_came = 0
 	_rel_key = -1   # (the fresh army has the default tables; the first sync also sets every walls.shield_mask)
 	_walls_on = false
 	events.clear()
@@ -1215,7 +1225,7 @@ func _apply(cmd: Dictionary) -> void:
 		if who < 0 or who >= players.size():
 			return
 	_enter_player(players[who])
-	if colony != null or ty in NO_COLONY_OK:   # SPACE: a player with no colony here only walks, looks and fights
+	if colony != null or ty in NO_COLONY_OK or (ty in SOLDIER_CMDS and _has_men(who)):   # SPACE: a player with no colony here only walks, looks and fights
 		_run(ty, cmd)
 	_leave_player()
 
@@ -1226,6 +1236,17 @@ const COLONY_CHEATS := ["give", "unlock_tech", "research", "start_fire", "wear",
 const NO_COLONY_OK := ["move", "gather", "attack", "waypoint", "letter_read", "pause", "speed", "difficulty", "cheat",
 	"army_spawn", "pvp", "player_join", "player_online", "player_offline", "player_names", "player_banned",
 	"world_opened", "towns_home"]
+const SOLDIER_CMDS := ["army_order", "army_focus", "squad_set"]   # ... and these while soldiers of his stand here (orbit-3)
+
+## Has player `pid` a living squad on this planet?
+func _has_men(pid: int) -> bool:
+	if army == null or army.live == 0:
+		return false
+	var f := Player.faction_of(pid)
+	for sq in army.squads.n:
+		if army.squads.faction[sq] == f and army.squads.is_live(sq):
+			return true
+	return false
 
 ## navy-n5: one-squad ("sq") ship commands from a player keep only that player's own squad (as squad_set).
 const NAVY_SQ := ["ship_order", "unload_at", "return_to_base", "air_order", "ship_board"]
@@ -1526,9 +1547,10 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			if player(pid_on) != null and players[pid_on].colony != null:      # v0.3.1 away: "While you were away" (SPACE: no town here, no book)
 				if ty == "player_offline": AwayBook.start(player(pid_on), tick)
 				else: AwayBook.finish(player(pid_on), tick)
-			if relations != null and player(pid_on) != null and players[pid_on].colony != null:   # (SPACE: no colony, no shield clocks)
-				if ty == "player_online" and diplo != null and away(pid_on): diplo.warnings_wait(self, pid_on)
+				if ty == "player_online" and relations != null and diplo != null and away(pid_on): diplo.warnings_wait(self, pid_on)
+			if relations != null and _keeps_clock(pid_on):   # (SPACE: no colony and no soldiers from orbit, no shield clocks)
 				relations.set_presence(pid_on, ty == "player_online", tick)   # relations.gd H8 (host-stamped)
+			if relations != null and player(pid_on) != null and players[pid_on].colony != null:
 				raids.set_presence(pid_on, ty == "player_online", tick)       # raids.gd H4 (same command, same tick)
 			if deals != null:
 				deals.presence(pid_on, ty == "player_online", tick)
@@ -1747,7 +1769,7 @@ func _step_multi() -> void:
 	if tick >= ne:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
 	_flush_hero()       # creatures may have hurt player 0's hero
-	if relations != null and (relations.active() or _rel_key > 0 or _dip_moved()):
+	if relations != null and (relations.active() or _rel_key > 0 or _rel_came != 0 or _dip_moved()):
 		if not relations.pacts.is_empty(): relations.pact_step(self)   # pacts-a1: offers and notices that end now
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	var live: int = army.live
@@ -3425,6 +3447,8 @@ func state_array() -> Array:
 		a.append(town_fight.canonical())   # war-l4: only once soldiers fought in a town
 	if held_towns != null and held_towns.has_state():
 		a.append(held_towns.canonical())   # war-l6: only once a town was taken
+	if drops != null and not drops.is_empty():
+		a.append(drops.canonical())   # orbit-3: only while soldiers from orbit are down
 	if transport != null and transport.has_state():
 		a.append(transport.canonical())   # v0.2.3 transport: only once a port exists (older hashes unchanged)
 	if sun_on or sun_pending:
@@ -3599,6 +3623,8 @@ func to_dict(lend := false) -> Dictionary:
 		d["town_fight"] = town_fight.to_dict()   # war-l4 (optional key)
 	if held_towns != null and held_towns.has_state():
 		d["held_towns"] = held_towns.to_dict()   # war-l6 (optional key)
+	if drops != null and not drops.is_empty():
+		d["drops"] = drops.to_dict()   # orbit-3 (optional key)
 	if transport != null and transport.has_state():
 		d["transport"] = transport.to_dict()   # v0.2.3 transport (optional key: absent = no port ever)
 	if sun_on or sun_pending:
@@ -3847,6 +3873,8 @@ func _load_end(d: Dictionary) -> void:
 		civ_war.from_dict(d["civ_war"])
 	if typeof(d.get("town_fight")) == TYPE_DICTIONARY:   # war-l4 (after civs)
 		town_fight.from_dict(d["town_fight"], self)
+	if typeof(d.get("drops")) == TYPE_DICTIONARY:   # orbit-3
+		drops.from_dict(d["drops"])
 	if typeof(d.get("transport")) == TYPE_DICTIONARY:   # v0.2.3 transport (API.md 1): after every colony
 		transport = Transport.new()
 		transport.from_dict(self, d["transport"])
@@ -4118,8 +4146,10 @@ static func _walls_used(w) -> bool:
 func _rel_sync() -> void:
 	var k: int = relations.matrix_key(tick)
 	var dk: int = _wars_on()   # civs-c1: wars with civs lie over the same tables
-	if k == _rel_key and dk == _dip_key:
+	var ck: int = relations.came_key(tick)   # orbit-3: soldiers from orbit, whose player may have no town here
+	if k == _rel_key and dk == _dip_key and ck == _rel_came:
 		return
+	_rel_came = ck
 	_rel_key = k
 	_dip_key = dk
 	if k == 0 and dk == 0:
@@ -4287,6 +4317,8 @@ func _on_army_dead(u: int, fac: int, cause: String) -> void:
 		defences.garrison_remove(u)   # wire-b8 (H3): at once, before the row frees, so a reused id is never garrisoned
 	if town_fight != null and not town_fight.bags.is_empty():
 		town_fight.on_dead(u)   # war-l4: the same for who carries loot
+	if drops != null and not drops.is_empty() and drops.on_dead(u):   # orbit-3: his player may have no town here
+		drops.tidy(relations)
 	if fac == AD.Faction.BANDIT:
 		var sq: int = army.squad[u]
 		if not raids.garr.is_empty() and sq >= 0:
@@ -4603,7 +4635,7 @@ func _rel_rob() -> void:
 			continue
 		var att: int = AD.faction_pid(f)
 		var pa = player(att)
-		if pa == null or pa.colony == null:
+		if pa == null or (pa.colony == null and not relations.came_any(att)):   # orbit-3: or soldiers from orbit
 			continue
 		var alive := 0
 		for u in army.squads.members[sq]:
@@ -4624,11 +4656,19 @@ func _rel_rob() -> void:
 			if not _rel_at_store(c, at, reach) or _rel_guarded(AD.player_faction(pv.pid), at, reach):
 				continue
 			var total: int = c.stock_total()
-			var got: int = relations.rob(att, pv.pid, total, alive * Raids.CARRY_PER_UNIT, tick)
+			var bag = pa.colony if pa.colony != null else drops.bag(army.squads.members[sq])   # orbit-3: he carries it to the ship
+			if bag == null:
+				continue
+			var want: int = alive * Raids.CARRY_PER_UNIT
+			if pa.colony == null:
+				want = mini(want, bag.room())
+			var got: int = relations.rob(att, pv.pid, total, want, tick)
 			if got <= 0:
 				continue
-			_take_split(c, got, total, pa.colony)
+			_take_split(c, got, total, bag)
 			note_away(pv.pid, "goods", got, "")
+			if pa.colony == null:
+				Drops.eat(self, bag.r)
 			event("Raiders from %s carried off %d goods." % [pa.name, got], pv.pid)
 			event("Your soldiers carried off %d goods from %s." % [got, pv.name], att)
 
@@ -4655,7 +4695,7 @@ func _rel_siege() -> void:
 			continue
 		var att: int = AD.faction_pid(f)
 		var pa = player(att)
-		if pa == null or pa.colony == null:
+		if pa == null or (pa.colony == null and not relations.came_any(att)):   # orbit-3: or soldiers from orbit
 			continue
 		var alive := 0
 		for u in army.squads.members[sq]:

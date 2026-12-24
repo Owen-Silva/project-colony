@@ -1273,14 +1273,17 @@ func _act_garrison(u: int, dt: int) -> void:
 	_strikes(u, v, d2, false, dt)
 
 ## wire-c H3 (once a second per live player squad): home = its leader within Defs.COLONY_RADIUS tiles of its
-## colony's home (wrap-aware); no Sim or no colony = home (no burn). Leaving starts the burn; coming back refills the
+## colony's home (wrap-aware); no Sim = home (no burn); a player with no colony on this planet (soldiers from orbit) has
+## no home here, so his squads are in the field. Leaving starts the burn; coming back refills the
 ## squad (supply.set_home) and tops the members' own rounds up for free (top_up_units). A live squad supply does not
 ## track yet (an older save) is tracked here, at home and full. navy-n5b: a ship squad in an own port is home too and
 ## takes its FUEL where that port is fed from: an outpost port's store, else the colony stock; and while it stays in
 ## port it is topped up every pass (a part tank from recruit, or a store that was short, fills as fuel comes in).
-func _sup_home(sq: int) -> void:
+## `at` = the tick, for a call from outside Army.tick (a squad put down from a ship).
+func _sup_home(sq: int, at := -1) -> void:
+	var t: int = now if at < 0 else at
 	if not supply.has_squad(sq):
-		supply.add_squad(sq, now)
+		supply.add_squad(sq, t)
 	var inside := true
 	var ob := -1     # ship squads: the own port it lies in (_navy_port_ob: -1 none, 0 home port, > 0 outpost bid)
 	var l: int = squads.leader[sq]
@@ -1295,13 +1298,15 @@ func _sup_home(sq: int) -> void:
 			elif mover[l] == AD.Mover.FLY and base[l] != 0:   # navy-n3: planes parked on an own airport are home
 				ob = Air.parked_ob(self, sq)
 				inside = ob >= 0     # (flying over the colony is not home: no refuel in the air)
+		elif p != null:
+			inside = false
 	var away: bool = supply.is_away(sq)
 	if inside == away:
-		supply.set_home(sq, inside, now, maxi(ob, 0))   # navy-n6: an outpost port refills from its own store
+		supply.set_home(sq, inside, t, maxi(ob, 0))   # navy-n6: an outpost port refills from its own store
 		if inside:
-			supply.top_up_units(self, sq, now, maxi(ob, 0))
+			supply.top_up_units(self, sq, t, maxi(ob, 0))
 	elif ob >= 0:
-		supply.top_up_units(self, sq, now, ob)     # navy-n5b: a ship squad in port tops up on every pass
+		supply.top_up_units(self, sq, t, ob)     # navy-n5b: a ship squad in port tops up on every pass
 
 ## wire-c H4: _sup_tu (army turret rows tracked by supply) from the loaded supply (keys SUP_ROW + u sort last).
 func sup_sync() -> void:

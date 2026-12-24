@@ -129,6 +129,7 @@ const PACT_OPS := ["offer", "accept", "decline", "withdraw", "break"]
 const PACT_OFFER_TICKS := DAY              # an open offer runs out after this long
 const PACT_NOTICE_TICKS := DAY             # a broken pact still holds this long
 const PACT_MARK := 0x50414354              # first hash word of the pact block
+const CAME_MARK := 0x43414d45              # first hash word of the block for soldiers from orbit
 
 const NEVER := 1 << 50                     # "no event": a power of two, exact after a JSON round trip
 const VERSION := 1
@@ -155,6 +156,7 @@ var pacts := PackedInt64Array()            # [] = no pact and no offer anywhere 
 var _pact_bits := 0                        # derived from pacts: 2 bits per pair, the pact part of matrix_key
 var _pact_due := NEVER                     # derived from pacts: the next tick an offer or a notice runs out
 var bdmg := {}                             # H6b: (pid << BLD_SHIFT) | building id -> damage taken; standing buildings only
+var came := 0                              # orbit-3: bit a * PLAYERS + b = soldiers of a came down from orbit against b
 
 func _init() -> void:
 	cols.resize(PLAYERS * K_N)
@@ -214,10 +216,13 @@ func _after_switch(was: bool, t: int) -> void:
 	var now_on := pvp_on()
 	if now_on and not was:
 		armed_at = t + NOTICE_TICKS
+	if came != 0 and not now_on:
+		came = 0                                 # (whoever is down stands safe until a ship fetches him)
+		_came_tidy()
 	_note_war()
 
 func _note_war() -> void:
-	if not ever_war and _n_on >= 2 and pvp_on():
+	if not ever_war and active() and pvp_on():
 		ever_war = true
 
 ## A colony is founded (join, or a restart after elimination): fresh slot, 2-day protection from t.
@@ -260,6 +265,9 @@ func remove_colony(pid: int) -> void:
 	clear_bld_colony(pid)
 	clear_pacts(pid)
 	_n_on -= 1
+	for q in PLAYERS:
+		came &= ~(_came_bit(pid, q) | _came_bit(q, pid))
+	_came_tidy()
 
 ## Presence (host-stamped SYS command, H8). Offline: shielded from off + grace. Back online after the shield had
 ## started: still shielded for the return window. A reconnect inside the grace leaves no shield.
@@ -305,14 +313,70 @@ func shelter(pid: int, t: int) -> void:
 		cols[pid * K_N + K_ONLINE] = 0
 		cols[pid * K_N + K_OFF_SINCE] = t - OFFLINE_GRACE_TICKS
 
+# --- Down from orbit (orbit-3) ----------------------------------------------------------------------------------
+# A player's soldiers can stand on a planet where he has no town. `came` says who came down against whom, and only that
+# pair fights: a third town is never drawn in. When either of the two is out of the game they are at peace from that
+# very tick, without the five minutes a neighbour gets.
+
+static func _came_bit(a: int, b: int) -> int:
+	return 1 << (a * PLAYERS + b)
+
+## A player who has a town on this planet does not come through here: his soldiers join that town's army (drops.gd land),
+## and he fights by the ordinary rules, with the ordinary five minutes after he leaves the game. On purpose: his town is
+## there to be fought over all the same.
+## Soldiers of a came down against b. here = a is in the game (his slot has kept no clock without a town).
+func came_down(a: int, b: int, here: bool, t: int) -> void:
+	if a == b or not _ok(a) or not _ok(b) or not pvp_on():
+		return
+	if cols[a * K_N + K_ON] == 0 and not came_any(a):
+		_k_clear(a)
+		if not here:
+			shelter(a, t)
+	came |= _came_bit(a, b)
+	_note_war()
+
+## The last soldier of a who came down against b is dead or gone.
+func came_gone(a: int, b: int) -> void:
+	if came != 0 and _ok(a) and _ok(b):
+		came &= ~_came_bit(a, b)
+		_came_tidy()
+
+func came_pair(a: int, b: int) -> bool:
+	return came != 0 and _ok(a) and _ok(b) and (came & (_came_bit(a, b) | _came_bit(b, a))) != 0
+
+## Whether player a is one of any such pair.
+func came_any(a: int) -> bool:
+	if came == 0 or not _ok(a):
+		return false
+	for q in PLAYERS:
+		if (came & (_came_bit(a, q) | _came_bit(q, a))) != 0:
+			return true
+	return false
+
+## A slot without a town keeps its clocks only while its player's soldiers are down.
+func _came_tidy() -> void:
+	for p in PLAYERS:
+		if cols[p * K_N + K_ON] == 0 and not came_any(p):
+			_k_clear(p)
+
+## What of `came` the army's tables follow and matrix_key has no room for: the pairs, who is out of the game, whom a
+## shield covers. 0 = no such war at t. 48 bits.
+func came_key(t: int) -> int:
+	if came == 0 or not war(t):
+		return 0
+	var k := came
+	for p in PLAYERS:
+		k |= ((1 if cols[p * K_N + K_ONLINE] == 0 else 0) | (64 if shielded(p, t) else 0)) << (PAIRS + p)
+	return k
+
 # --- Queries (O(1), no allocation) ------------------------------------------------------------------------------
 
 func active() -> bool:
-	return _n_on >= 2
+	return _n_on >= 2 or came != 0 or not pacts.is_empty()   # (a pact with a player who has no town here: orbit-3)
 
-## PvP damage is possible somewhere at tick t (effective, notice over, two colonies).
+## PvP damage is possible somewhere at tick t (effective, notice over, two colonies or soldiers from orbit).
 func war(t: int) -> bool:
-	return _n_on >= 2 and pvp_setting and difficulty != Defs.Difficulty.PEACEFUL and t >= armed_at
+	return (_n_on >= 2 or came != 0) and pvp_setting and difficulty != Defs.Difficulty.PEACEFUL and t >= armed_at
 
 func notice_left(t: int) -> int:
 	return maxi(0, armed_at - t) if pvp_on() else 0
@@ -356,7 +420,7 @@ func shield_mask(t: int) -> int:
 		return (1 << PLAYERS) - 1
 	var m := 0
 	for p in PLAYERS:
-		if protected(p, t) or shielded(p, t):
+		if protected(p, t) or shielded(p, t) or (came != 0 and cols[p * K_N + K_ONLINE] == 0 and came_any(p)):
 			m |= 1 << p
 	return m
 
@@ -372,16 +436,20 @@ func hostile(fa: int, fb: int, t: int) -> bool:
 ## Players a and b fight at t: at odds and neither shielded. (Protection is one-way and is checked at damage time: a
 ## protected colony's soldiers may still fight, which ends its protection.)
 func pair_war(a: int, b: int, t: int) -> bool:
-	return at_odds(a, b, t) and not shielded(a, t) and not shielded(b, t)
+	if not at_odds(a, b, t) or shielded(a, t) or shielded(b, t):
+		return false
+	return not came_pair(a, b) or (cols[a * K_N + K_ONLINE] == 1 and cols[b * K_N + K_ONLINE] == 1)
 
 ## Is there a war between a and b at t, whether or not a shield holds it back at this moment: war on, no pact, different
-## live colonies.
+## live colonies; or soldiers of one came down from orbit against the other's live colony.
 func at_odds(a: int, b: int, t: int) -> bool:
 	if a == b or not war(t):
 		return false
 	if _pact_bits != 0 and pact_of(a, b) != 0:
 		return false
-	return live(a) and live(b)
+	if came == 0 or (live(a) and live(b)):
+		return live(a) and live(b)
+	return (live(b) and _ok(a) and (came & _came_bit(a, b)) != 0) or (live(a) and _ok(b) and (came & _came_bit(b, a)) != 0)
 
 ## Can player a's units damage player b's units/buildings at tick t? Pure: no state change. Use pvp_hit() at
 ## damage application (it also ends a's protection).
@@ -491,7 +559,7 @@ func load_rest(t: int) -> void:
 ## {"did": "offer" | "accept" | "decline" | "withdraw" | "break", "kind": 1 | 2}.
 ## withdraw only ever takes back the sender's own open offer; break only ever gives notice on a pact that stands.
 func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
-	if not _ok(from) or not _ok(to) or from == to or not live(from) or not live(to):
+	if not _ok(from) or not _ok(to) or from == to or not _may_deal(from, to):
 		return {"err": "no such player"}
 	if kind != PACT_PEACE and kind != PACT_ALLY:
 		return {"err": "unknown pact"}
@@ -544,6 +612,12 @@ func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
 			return {"did": "break", "kind": kind}
 	return {"err": "unknown pact order"}
 
+## Two towns; or one side has only soldiers from orbit here, and what the two agreed stands after they have gone.
+func _may_deal(a: int, b: int) -> bool:
+	if live(a) and live(b):
+		return true
+	return came_pair(a, b) or pact_of(a, b) != 0 or offer_of(a, b) != 0 or offer_of(b, a) != 0
+
 func _offer_set(from: int, to: int, kind: int, until: int) -> void:
 	var o := (from * PLAYERS + to) * S_N
 	pacts[o + S_OFFER] = kind
@@ -557,6 +631,8 @@ func _pact_make(a: int, b: int, kind: int) -> Dictionary:
 	pacts[o + S_END] = 0
 	pacts[o + S_BY] = 0
 	_pact_derive()
+	came_gone(a, b)
+	came_gone(b, a)
 	return {"did": "accept", "kind": kind}
 
 ## Offers and notices that run out at t (one int compare on every other tick). Returns [what, a, b, kind, ...] in
@@ -904,7 +980,7 @@ func hashed() -> bool:
 ## Save gate: nothing worth keeping (single colony or none, setting and notice at their defaults, never at war).
 ## Multiplayer worlds with PvP off still save their timers, so switching it on later starts from the truth.
 func is_empty() -> bool:
-	return pacts.is_empty() and not hashed() and not ever_war and _n_on < 2 and pvp_setting == PVP_DEFAULT and armed_at == 0 \
+	return pacts.is_empty() and not hashed() and not ever_war and not active() and pvp_setting == PVP_DEFAULT and armed_at == 0 \
 		and bdmg.is_empty() and not _was_away()
 
 ## Somebody is or was offline: a server's only colony too. His shield (raids.gd restore_presence) must survive a load.
@@ -919,7 +995,8 @@ func _was_away() -> bool:
 ## timers (an offline spell long over), a notice already served and ever_war only differ in values no query reads
 ## after t. Anything a PvP event, a toggle or a live presence timer wrote is kept (saved).
 func rebuildable(t: int) -> bool:
-	if hashed() or not pacts.is_empty() or pvp_setting != PVP_DEFAULT or armed_at > t or not bdmg.is_empty():
+	if hashed() or not pacts.is_empty() or pvp_setting != PVP_DEFAULT or armed_at > t or not bdmg.is_empty() \
+			or came != 0:
 		return false
 	for p in PLAYERS:
 		var o := p * K_N
@@ -944,6 +1021,12 @@ func canonical() -> PackedInt32Array:
 		for v in _pact_flat():
 			out.append(int(v) & 0xffffffff)
 			out.append((int(v) >> 32) & 0xffffffff)
+	if came != 0:                                # orbit-3: the same rule: its own block, without the old timers
+		var away := 0
+		for p in PLAYERS:
+			if cols[p * K_N + K_ONLINE] == 0 and came_any(p):
+				away |= 1 << p
+		out.append_array(PackedInt32Array([CAME_MARK, came & 0xffffffff, (came >> 32) & 0xffffffff, away]))
 	return out
 
 func _canonical_war() -> PackedInt32Array:
@@ -979,6 +1062,8 @@ func to_dict() -> Dictionary:
 		d["bdmg"] = _bld_flat()                  # H6b (optional key: absent = no building damaged)
 	if not pacts.is_empty():
 		d["pacts"] = _pact_flat()                # pacts-a1 (optional key: absent = no pact, no offer)
+	if came != 0:
+		d["came"] = came                         # orbit-3 (optional key: absent = nobody came down)
 	return d
 
 ## Accepts a to_dict() result after a JSON round trip (numbers as floats). {} = keep the fresh state; the sim
@@ -1014,6 +1099,7 @@ func from_dict(d: Dictionary) -> void:
 				for f in S_N:
 					pacts[pf[i] * S_N + f] = pf[i + 1 + f]
 	_pact_derive()
+	came = int(d.get("came", 0)) & ((1 << PAIRS) - 1)
 	_n_on = 0
 	for p in PLAYERS:
 		_n_on += int(cols[p * K_N + K_ON])

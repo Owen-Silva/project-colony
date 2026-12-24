@@ -28,6 +28,7 @@ const Manifest = preload("res://sim/space/manifest.gd")
 const OrderTable = preload("res://sim/space/order_table.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Landing = preload("res://sim/space/landing.gd")
+const Drops = preload("res://sim/space/drops.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const PlanetRules = preload("res://sim/space/planet_rules.gd")
@@ -230,8 +231,9 @@ func _catch_up_rules(s, since := -1) -> void:
 		p.name = q.name
 		p.civ = q.civ
 		p.color = q.color
-		if p.colony != null:
+		if s.relations != null and s._keeps_clock(pid):          # (orbit-3: also one who only has soldiers from orbit there)
 			s.relations.set_presence(pid, online(pid), s.tick)
+		if p.colony != null:
 			s.raids.set_presence(pid, online(pid), s.tick)
 			if since >= 0 and not online(pid):
 				_true_absence(s, pid)
@@ -449,6 +451,7 @@ func _step() -> void:
 	Rest.tick(self)
 	Flights.fly(self)
 	Orbit.tick(self)
+	Drops.day(self)
 	if not left.is_empty():
 		Flights.remind(self)
 	_share_research()
