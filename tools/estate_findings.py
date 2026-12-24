@@ -14,6 +14,7 @@ OLD = [
     ("2b", "a dead tenant's lease", U, "\t\tif tenant[i] == hid:\n\t\t\ttenant[i] = 0\n", "\t\tif tenant[i] == hid:\n", T, "test_newcomers_do_not_get_a_dead_tenants_house"),
     ("2c", "a dead family's home plan", U, "\tvar j := _pfind(hid)\n\tif j >= 0:\n\t\t_premove(j)\n", "", T, "test_newcomers_do_not_get_a_dead_tenants_house"),
     ("2d", "a dead family's storage", C, "\t\thh.stores.on_family_end(self, hid)\n", "\t\tpass\n", T, "test_newcomers_do_not_get_a_dead_familys_storage"),
+    ("3", "a dead carrier's load", K, "\t_release(a)\n\t_load_left(a)\n", "\t_release(a)\n", T, "test_a_dead_carriers_load_is_not_lost"),
 ]
 
 

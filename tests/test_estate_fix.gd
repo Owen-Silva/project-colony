@@ -124,3 +124,40 @@ func test_newcomers_do_not_get_a_dead_familys_storage(t) -> void:
 	t.check(st._lfind(other, dead) < 0, "they rent nothing")
 	t.check(not st.has_store(own) and st._lfind(own, ids[2]) < 0, "the dead family's store and the lease in it are off the list")
 	t.check(st.has_store(other) and st._lfind(other, ids[2]) >= 0, "the other store and its lease stay")
+
+# === 3: a carrier dies with a family's materials =================================================================
+
+func test_a_dead_carriers_load_is_not_lost(t) -> void:
+	for full in [false, true]:
+		var s = sf._world()
+		var c = s.colony
+		var cit = c.cit
+		var two: PackedInt32Array = sf._families(s, 2)
+		var h: int = two[0]
+		var id: int = sf._place(s, h, ["forager", "woodcutter"])
+		t.check(id > 0, "full %s: the family's site (%d)" % [full, id])
+		if id <= 0:
+			return
+		var b = c.building(id)
+		cit.hh.plan_site[h] = id
+		sf._holds(s, h, LOGS, 10)
+		var a = c.agent(int(cit.hh.members[two[1]][0]))      # another family's member carries it: this one lives on
+		c._release(a)
+		c.orders.by_agent[int(a.id)] = {"k": "build", "b": id, "spot": -1}
+		a.task = {"k": "haul", "s": "src", "from": 0, "to": id, "r": LOGS, "n": 4}
+		var inc: int = int(b.incoming[LOGS])
+		b.incoming[LOGS] += 4
+		c.stock_reserved[LOGS] += 4
+		c._pickup(a)
+		t.check(int(a.amt) == 4 and int(a.get("cl", 0)) == 1 and cit.held(h, LOGS) == 6, "full %s: 4 of its 10 logs in hand (%d)" % [full, int(a.amt)])
+		if full:
+			sf._holds(s, 0, STONE, int(cit.pub[STONE]) + maxi(0, c.storage_free()))
+		var stock: int = int(c.stock[LOGS])
+		var lying: int = int(c.ground.units)
+		c._kill(a, "test")
+		var back: int = 0 if full else 4
+		t.check(cit.held(h, LOGS) == 6 + back, "full %s: %d come back to the family (%d held)" % [full, back, cit.held(h, LOGS)])
+		t.check(int(c.stock[LOGS]) == stock + back, "full %s: and to storage (%d, was %d)" % [full, int(c.stock[LOGS]), stock])
+		t.check(int(c.ground.units) == lying + 4 - back, "full %s: %d lie on the ground (%d, was %d)" % [full, 4 - back, int(c.ground.units), lying])
+		t.check(int(b.incoming[LOGS]) == inc, "full %s: nothing is on its way any more (%d)" % [full, int(b.incoming[LOGS])])
+		_ledger(t, cit, "full %s" % full)

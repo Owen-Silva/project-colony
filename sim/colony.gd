@@ -1031,6 +1031,7 @@ func note_death(a: Dictionary, cause: String) -> void:
 
 func _kill(a: Dictionary, cause: String) -> void:
 	_release(a)
+	_load_left(a)
 	if a.b != 0:
 		var b = building(a.b)
 		if b != null:
@@ -1041,6 +1042,17 @@ func _kill(a: Dictionary, cause: String) -> void:
 		cit_host.removed(a)              # citizens: the household loses a member
 	if families != null: families.on_death(self, a, cause)   # lane families: yearly counts, migrant pull
 	_event("A colonist died (%s). %d left." % [cause, agents.size()])
+
+## Lane estate-fix: goods out of a claim (a.cl 1: a family's materials on the way to its site) are not lost with who
+## carried them: they go back to storage in the owner's name, and what does not fit lies where the carrier fell.
+func _load_left(a: Dictionary) -> void:
+	if cit == null or a.carry < 0 or a.amt <= 0 or int(a.get("cl", 0)) != 1:
+		return
+	a.amt -= deposit(a.carry, a.amt, a)
+	if a.amt > 0 and Hauling.is_ground_res(a.carry):
+		ground.drop(self, a.carry, a.amt, _agent_tile(a))
+	a.carry = -1
+	a.amt = 0
 
 ## "" if a building of this kind can go at (x, y) (top-left tile), else why not.
 ## v0.2.4 wire: `lv` >= 0 = a level placed directly (Levels.place_as already ran: the kind is the one built): the
