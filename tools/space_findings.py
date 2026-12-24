@@ -41,7 +41,7 @@ OLD = [
     ("r8", "waiting ships are put in order every turn", SH, "if _seen != rows:", "if true:", A, "test_apart_waiting_ships_are_put_in_order_once"),
     ("r9", "places on another player's land are shown", U, "and Landing.report(s, at.x, at.y, p).ok:", "and true:", A, "test_apart_the_places_shown_are_free"),
     ("r8 stale", "a change deep in a ship is not in the hash", SH, "if _seen != rows:", "if _seen.size() != rows.size():", A, "test_apart_waiting_ships_are_put_in_order_once"),
-    ("r10", "the worker makes another planet than the landing turn does", U, "var from := int(b.seed)", "var from := int(b.seed) + 1", H, "test_ahead_the_same_with_and_without_the_worker"),
+    ("r10", "the worker makes another planet than the landing turn does", U, "Sim.ground_near(Sim.planet_ground(from, params), at)", "Sim.ground_near(Sim.planet_ground(from + 1, params), at)", H, "test_ahead_the_same_with_and_without_the_worker"),
     ("r11", "a planet does not hear that a player left the game", U, "now.append(where(pid) * 2 + int(online(pid)))", "now.append(where(pid) * 2)", A, "test_apart_a_town_founded_for_a_player_who_left"),
     ("t1", "the trips test calls every refused order that waited a change", "tests/test_space_trips.gd", '_known().hash["orders that wait"] = hash(Rest.texts([]))', "pass", "test_space_tripcheck", "test_tripcheck_a_refused_order_that_waited"),
     ("j1", "a new planet's town fights know no towns", S, "\ttown_fight.bind(civs)   # war-l4, SPACE\n", "", J, "test_join_a_town_fight_on_a_new_planet"),
@@ -64,6 +64,14 @@ OLD = [
     ("n1", "a player without a town names and steers other players' ships", M, "if pid >= 0 and int(r.pid) != pid:", "if false:", N, "test_space_orders_without_a_colony_beside_ships"),
     ("n2", "a player without a town unloads other players' ships", FL, "if int(r.pid) == pid and int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and", "if int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and", N, "test_space_orders_without_a_colony_beside_ships"),
     ("n3", "a refused ship order says nothing", FL, 'if why != "":\n\t\ttell(u, pid, body, why)', "if false:\n\t\ttell(u, pid, body, why)", N, "test_space_orders_without_a_colony"),
+    # the space opening (lane space-open, items 2 to 5 and 7)
+    ("o2a", "a rocket with no pad stays whole for ever", "sim/space/flights.gd", 'if int(r.get("pad", 0)) < 0 and int(r.get("apart", 0)) == 0:', 'if false:', "test_space_flights", "test_flights_a_ship_off_a_pad_is_taken_apart"),
+    ("o2b", "its last parts are lost when the town has no room", "sim/space/flights.gd", "\t\tif left > 0:\n\t\t\treturn\n", "", "test_space_flights", "test_flights_parts_wait_for_room"),
+    ("o3", "a lost pad takes the way home with it", "sim/space/flights.gd", 'if b == null and int(r.get("fuel", 0)) > 0:', 'if false:', "test_space_flights", "test_flights_a_lost_pad_leaves_the_way_home"),
+    ("o4a", "Launch does not say who stays behind", "game/space_ui.gd", "_ask_stay(int(_ship(pad).id), here(), goal(), _launch.bind(pad, here()))", "_launch(pad, here())", "test_space_orders_ui", "scene_test_space_stay_behind"),
+    ("o4b", "Send home does not say who stays behind", "game/space_ui.gd", "_ask_stay(id, int(r.to), _back(r), func(): send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1)))", "send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1))", "test_space_orders_ui", "scene_test_space_stay_behind"),
+    ("o5", "the load window does not say what is short", "ui/load_screen.gd", "\t_short = short_line(plan)\n", "", "test_space_orders_ui", "scene_test_space_pack_says_short"),
+    ("o7", "no goal card for faster research", "sim/goals.gd", "\tif econ != null and econ.chartered():\n\t\treturn 4\n", "", "test_goals", "scene_test_goals_faster_research_by_the_choose_button"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
