@@ -899,7 +899,7 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 			w[WARN] = 0
 			_tell(sim, cid, pid, "%s took back its warning." % nm)
 		elif away and _unpaid(cid, pid):                              # he can't sign now: his day to do it waits for him
-			w[WARN] = mini(t, int(w[WARN]) + DAY)
+			pass                                                          # (warnings_wait moves it when he is back)
 		elif t - int(w[WARN]) >= DAY:
 			w[WARN] = 0
 			w[WAR] = 1
@@ -930,6 +930,15 @@ func _rest(sim, d: Dictionary, t: int) -> void:
 			_map(sim, d, q, t)
 	if t - DAY < sim.away_from(int(d.pid)):
 		_tell(sim, int(d.civ), int(d.pid), "The tribute between you and %s rests while you are away." % Trade.civ_name(sim, int(d.civ)))
+
+## He is back (the player_online command, before his presence is stored; only while sim.away(pid)): a warning for a missed
+## tribute stood still from the tick the shield went up (or from its own start, when that was later), so he has as long
+## to sign as he had then.
+func warnings_wait(sim, pid: int) -> void:
+	for key: int in rows:
+		var w: Array = rows[key]
+		if key % 8 == pid and int(w[WARN]) > 0 and _unpaid(key / 8, pid):
+			w[WARN] = int(w[WARN]) + sim.tick - maxi(sim.away_from(pid), int(w[WARN]))
 
 ## The last agreement of theirs you broke was broken because a payment never came.
 func _unpaid(cid: int, pid: int) -> bool:

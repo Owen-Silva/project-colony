@@ -172,6 +172,47 @@ func test_away_no_missed_day(t) -> void:
 		w[Diplo.GRUDGE] = 100
 	t.check(int(w[Diplo.WAR]) == 1, "he is back and does nothing about it: war as ever, %s" % [w])
 
+## away-fix 3: a warning with half a day left when the shield went up has half a day left on the return, also when he is
+## back just before the next civ day (it was war on that very tick).
+func test_away_warning_keeps_its_time(t) -> void:
+	var r := _paying(t, 0)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var cid: int = r[1]
+	var d := TCD._signed(s, cid, [{"k": "tribute", "s": 0, "n": 20, "res": "food"}, {"k": "peace"}], 20, 0, 1)
+	TCD._run(s, s.tick + 3 * DAY)
+	t.check(String(d.state) == "broken" and String(d.why) == "unpaid", "nothing to pay with: " + String(d.state))
+	TCD._run(s, int(s.tick / DAY + 1) * DAY)              # a civ day is on a full day
+	var from: int = s.tick
+	var w: Array = s.diplo.rows[cid * 8 + 1]
+	w[Diplo.WAR] = 0
+	w[Diplo.WARN] = from
+	s.tick = from + DAY / 2 - Rel.OFFLINE_GRACE_TICKS     # the shield goes up half a day into the warning
+	_host(s, [Commands.player_offline(0, 1)])
+	for i in 4:
+		_angry(w)
+		TCD._run(s, from + (i + 1) * DAY)
+	TCD._run(s, from + 5 * DAY - 10)
+	t.check(int(w[Diplo.WAR]) == 0 and int(w[Diplo.WARN]) > 0, "away: %s" % [w])
+	_host(s, [Commands.player_online(0, 1)])
+	var left: int = int(w[Diplo.WARN]) + DAY - s.tick
+	t.check(absi(left - DAY / 2) <= 1, "%d ticks left to sign, it was half a day (%d)" % [left, DAY / 2])
+	_angry(w)
+	var copy = WB._roundtrip(t, s, "a warning")
+	for x in [s, copy]:
+		var y: Array = x.diplo.rows[cid * 8 + 1]
+		TCD._run(x, from + 5 * DAY)
+		t.check(int(y[Diplo.WAR]) == 0, "war 10 ticks after he came back: %s" % [y])
+		_angry(y)
+		TCD._run(x, from + 6 * DAY)
+		t.check(int(y[Diplo.WAR]) == 1, "and he did nothing about it: war as ever, %s" % [y])
+	t.check(copy.state_hash() == s.state_hash(), "a loaded world went another way")
+
+static func _angry(w: Array) -> void:
+	w[Diplo.GRUDGE] = 100
+	w[Diplo.ST] = -90
+
 # --- 2. Offers between friends wait for the friend ----------------------------------------------------------------
 
 func test_away_pact_offer_waits(t) -> void:

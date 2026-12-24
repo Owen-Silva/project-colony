@@ -1324,6 +1324,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				if ty == "player_offline": AwayBook.start(player(pid_on), tick)
 				else: AwayBook.finish(player(pid_on), tick)
 			if relations != null and player(pid_on) != null:
+				if ty == "player_online" and diplo != null and away(pid_on): diplo.warnings_wait(self, pid_on)
 				relations.set_presence(pid_on, ty == "player_online", tick)   # relations.gd H8 (host-stamped)
 				raids.set_presence(pid_on, ty == "player_online", tick)       # raids.gd H4 (same command, same tick)
 			if deals != null:
