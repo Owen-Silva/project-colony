@@ -299,6 +299,8 @@ func scene_test_army_card_stays_inside_a_narrow_window(t) -> void:
 		var gc = load("res://ui/goal_cards.gd").attach(m)
 		gc.auto_refresh = false
 		gc.placed = Rect2()                 # not shown
+		_scaled(m.get_parent())             # the goal cards guessed the scale of the main window (64 x 64)
+		t.check(GameTheme.ui_scale == GameTheme.scale_for(size), "%s is looked at with its own scale (%d)" % [size, GameTheme.ui_scale])
 		var box = m.hud.army_banner
 		for x in box.col.get_children():
 			box.col.remove_child(x)
@@ -328,8 +330,7 @@ func scene_test_army_card_stays_inside_a_narrow_window(t) -> void:
 				m.hud.place_banner(box)
 				_lay(box)
 			t.check(words.get_line_count() == 1, "no goal cards: one line again (%d)" % words.get_line_count())
-		m.get_parent().queue_free()
-	GameTheme.ui_scale = keep
+		_gone(m.get_parent(), keep)
 
 # --- row 23: stone stood at a red 0 with a quarry working, and nothing said who took it ---
 
