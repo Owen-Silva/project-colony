@@ -20,6 +20,7 @@ const CAND_W := 144     # a shortlist card's "style, pay a day" line, up to its 
 const ROW_H := 13
 const LIST_H := 234
 const WHY_H := 96
+const WHY_LEAST := 24
 ## List columns after the cameo: [header, art width, right-aligned].
 const COLS := [["Office", 126, false], ["Holder", 76, false], ["Skill", 26, false], ["Style", 50, false], ["Pay", 36, true]]
 ## Short office names for the list (the card shows the full name).
@@ -78,6 +79,8 @@ var _cands: Array = []          # candidates shown for the selected office
 var later_box: HBoxContainer
 var later_note: Label
 
+var _why_h := WHY_H
+
 func build() -> void:
 	var body := EUI.hbox(self, 4)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -86,6 +89,16 @@ func build() -> void:
 
 func phone_tables() -> Array:
 	return [{"rows": rows.map(func(r): return r.box), "head": hdr, "caps": ["", "*", "**", "*", "Skill", "Style", "Pay"]}]
+
+func short_lists() -> Array:
+	return [[list, LIST_W, LIST_H]]
+
+## The list of offices first; a holder's card that is still too tall gives up lines of the Why list.
+func fit_short() -> void:
+	super()
+	var box := why_list.get_parent() as Control
+	GameTheme.set_min(box, Vector2(INNER_W, _why_h))
+	GameTheme.set_min(box, Vector2(INNER_W, maxi(_why_h - over(), mini(_why_h, WHY_LEAST))))
 
 func _build_list(body: HBoxContainer) -> void:
 	var col := EUI.vbox(body, 3)
@@ -411,7 +424,8 @@ func _show_holder(off: Dictionary) -> void:
 func _show_held(held: Array) -> void:
 	held_box.visible = not held.is_empty()
 	var n := mini(held.size(), 3)
-	GameTheme.set_min(why_list.get_parent() as Control, Vector2(INNER_W, WHY_H - (ROW_H + 1) * n - (12 if o_annoy.visible else 0)))
+	_why_h = WHY_H - (ROW_H + 1) * n - (12 if o_annoy.visible else 0)
+	GameTheme.set_min(why_list.get_parent() as Control, Vector2(INNER_W, _why_h))
 	if held == _held_last:
 		return
 	_held_last = held.duplicate(true)

@@ -26,6 +26,7 @@ const EconSource = preload("res://ui/econ/econ_source.gd")
 const EconPage = preload("res://ui/econ/econ_page.gd")
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const WholeRows = preload("res://ui/whole_rows.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const PAGES := [
 	["overview", "Overview", "res://ui/econ/page_overview.gd"],
@@ -50,6 +51,7 @@ const POLL_S := 0.25
 ## (393x852 and 320x568 run at ui_scale 1: 393 / 320 art px across). Every desktop size (1280x720, 1366x768,
 ## 1920x1080, 1024x600 ...) is at least 640 art px across and keeps the fixed PANEL_ART panel exactly as before.
 const PHONE_MARGIN := 4.0
+const ABOVE_BAR_W := 1024.0        # screen px: from this width the window ends above the menu bar (lane edge-032)
 ## "Not running yet" text per page (EconSource.LAYERS: the layer is not in this build yet).
 const IDLE_TEXT := {
 	"business": "Businesses are not part of this build's economy yet.
@@ -74,6 +76,7 @@ var _hint: Label
 var tabs: HBoxContainer
 var tab_buttons := {}              # page id -> Button
 var pages := {}                    # page id -> page node
+var stack_scroll: ScrollContainer   # lane edge-032: round `stack`; scrolls only when a page is taller than a low window
 var stack: Control                 # holds the pages
 var center: CenterContainer
 var charter_box: VBoxContainer     # shown before the charter
@@ -174,7 +177,14 @@ func _init() -> void:
 	stack.name = "Pages"
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	GameTheme.set_min(stack, EconPage.PAGE_SIZE)
-	col.add_child(stack)
+	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stack_scroll = ScrollContainer.new()
+	stack_scroll.name = "StackScroll"
+	stack_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	stack_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	stack_scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(stack_scroll)
+	stack_scroll.add_child(stack)
 	for p in PAGES:
 		var pg = _make_page(String(p[0]), String(p[1]), String(p[2]))
 		pg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -391,7 +401,11 @@ func show_page(id: String) -> void:
 		fit_phone()
 		if current != _top_page:       # new figures come every hour: they leave the page where the player scrolled it
 			page_scroll.scroll_vertical = 0
-		_top_page = current
+	else:
+		_fit_short()
+		if current != _top_page:
+			stack_scroll.scroll_vertical = 0
+	_top_page = current
 
 ## Force a rewrite of the open page (after a command, so the "sent" state shows at once).
 func refresh_current() -> void:
@@ -399,6 +413,8 @@ func refresh_current() -> void:
 		pages[current].refresh(_snap)
 		if phone:
 			fit_phone()
+		else:
+			_fit_short()
 
 # --- Commands --------------------------------------------------------------------------------------------------
 
@@ -566,7 +582,7 @@ func toast_up() -> bool:
 func open_header_rect(view: Vector2) -> Rect2:
 	var top := float(GameTheme.px(TOP_ART))
 	var pm := panel.get_combined_minimum_size()
-	var pos := Vector2((view.x - pm.x) * 0.5, top + (view.y - top - pm.y) * 0.5)
+	var pos := Vector2((view.x - pm.x) * 0.5, top + (view.y + root.offset_bottom - top - pm.y) * 0.5)
 	var sb := panel.get_theme_stylebox(&"panel")
 	var ml := sb.get_margin(SIDE_LEFT) if sb != null else 0.0
 	var mt := sb.get_margin(SIDE_TOP) if sb != null else 0.0
@@ -636,21 +652,58 @@ func _view_art() -> Vector2:
 		return Vector2.ZERO     # below the smallest supported window (320, colony_hud.gd's rule): a test window, desktop
 	return v / float(maxi(GameTheme.ui_scale, 1))
 
-## Desktop or phone layout for the window's width now; the phone panel fills the window less PHONE_MARGIN.
+## Desktop or phone layout for the window's width now; the phone panel fills the window less PHONE_MARGIN. Lane
+## edge-032: from ABOVE_BAR_W px wide the window stands above the menu bar; a phone keeps the whole height (it has Close).
 func _relayout() -> void:
 	var art := _view_art()
 	var want: bool = art != Vector2.ZERO and art.x < PANEL_ART.x + 2.0 * PHONE_MARGIN
 	var was := _tight
 	_tight = want and EconPhone.upright(root)
+	var bar := 0.0
+	if art != Vector2.ZERO and root.get_viewport().get_visible_rect().size.x >= ABOVE_BAR_W:
+		bar = GameMenuBar.RESERVE_ART
+	root.offset_bottom = -bar * GameTheme.ui_scale
+	if want:
+		for id in pages:
+			pages[id].set_short(0)
 	if want != phone:
 		_set_phone(want)
 	elif phone and _tight != was:
 		_set_phone(false)         # the thumb sizes go with the narrow window
 		_set_phone(true)
 	if phone:
-		GameTheme.set_min(panel, Vector2(art.x - 2.0 * PHONE_MARGIN, maxf(art.y - TOP_ART - 2.0 * PHONE_MARGIN, 120.0)))
+		GameTheme.set_min(panel, Vector2(art.x - 2.0 * PHONE_MARGIN, maxf(art.y - bar - TOP_ART - 2.0 * PHONE_MARGIN, 120.0)))
 		fit_phone()
+	else:
+		var high := PANEL_ART.y if art == Vector2.ZERO else minf(PANEL_ART.y, art.y - bar - TOP_ART)
+		GameTheme.set_min(panel, Vector2(PANEL_ART.x, high))
+		_fit_short()
 	_place_toast()
+
+## Lane edge-032: a window lower than PANEL_ART gives its pages less height. Their lists take that up; a page that is
+## still too tall scrolls.
+func _fit_short() -> void:
+	var full := int(EconPage.PAGE_SIZE.y)
+	var room := full
+	if panel.custom_minimum_size.y < GameTheme.px(int(PANEL_ART.y)) - 0.5:
+		room = mini(full, _page_room())
+	for id in pages:
+		pages[id].set_short(full - room)
+	var need := room
+	if room < full and (pages[current] as Control).visible:
+		need += pages[current].over()
+	GameTheme.set_min(stack, Vector2(EconPage.PAGE_SIZE.x, need))
+	stack_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if need > room else ScrollContainer.SCROLL_MODE_DISABLED
+	GameTheme.set_min(stack_scroll, Vector2(0, room))
+
+## Art px the panel leaves for a page: its height less the frame, the title row, the tabs and the status line.
+func _page_room() -> int:
+	var y := panel.custom_minimum_size.y - 3.0 * GameTheme.px(3) - maxf(tabs.get_combined_minimum_size().y, GameTheme.px(16))
+	y -= _header.get_combined_minimum_size().y + status_label.get_combined_minimum_size().y
+	var sb := panel.get_theme_stylebox(&"panel")
+	if sb != null:
+		y -= sb.get_margin(SIDE_TOP) + sb.get_margin(SIDE_BOTTOM)
+	return floori(y / float(maxi(GameTheme.ui_scale, 1)))
 
 func _set_phone(on: bool) -> void:
 	phone = on
@@ -697,6 +750,7 @@ func _set_phone(on: bool) -> void:
 			stack.add_child(c)
 			c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	stack.visible = not on
+	stack_scroll.visible = not on
 	page_scroll.visible = on
 	if not on:
 		GameTheme.set_min(panel, PANEL_ART)

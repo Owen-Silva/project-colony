@@ -164,6 +164,9 @@ func build() -> void:
 	_mark_sort()
 	_show_view("public")
 
+func short_lists() -> Array:
+	return [[rows_box, 0, ROWS_H]]
+
 ## A jobs / pay stepper on the detail card.
 func _stepper(parent: Control, plaque_w: int, nm: String):
 	var st = EconStepper.new()

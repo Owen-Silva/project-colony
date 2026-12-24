@@ -32,6 +32,9 @@ var list: VBoxContainer
 var head: HBoxContainer
 var shown := 0               # rows in the list after the last rebuild (tests / screenshots)
 
+func short_lists() -> Array:
+	return [[list, 0, LIST_H]]
+
 func build() -> void:
 	var top := EUI.hbox(self, 3)
 	EUI.heading(top, "News")

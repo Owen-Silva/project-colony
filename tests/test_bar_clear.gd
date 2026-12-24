@@ -3,7 +3,8 @@ extends RefCounted
 ## 1280x720 and 1920x1080 a click on any button of the bar landed on the page, so no other menu could be opened by mouse.
 ## Every page of the bar, in the common window sizes and three small ones, opened by a real click on its button, and then a
 ## real click on another menu's button while it is open.
-## Not in here: the Economy window, opened from inside Government. It has lain over the bar at every size since before v0.3.0.
+## Lane edge-032: the Economy window too, opened from inside Government. In a phone window it keeps the whole height and its
+## own Close button is the way back.
 
 const CE = preload("res://sim/econ/commands_econ.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -140,6 +141,60 @@ func _one_click(t, m, list: ScrollContainer, b: Button, type: String, what: Stri
 	var n: int = Rig.queued(m, type).size()
 	Rig.press(t, m, b, what)
 	t.check(Rig.queued(m, type).size() == n + 1, "%s: one click, one command" % what)
+
+func _open_economy(t, m, what: String) -> void:
+	if not m.cit_ui.gov.is_open():
+		_open(t, m, "economy", what)
+	_still(m, m.cit_ui.gov)
+	Rig.press(t, m, m.cit_ui.gov.econ_header_button, what + ": Government's Economy button")
+	t.check(m.econ_screen.is_open(), what + ": the Economy window opens")
+
+func scene_test_bar_is_clear_of_the_economy_window(t) -> void:
+	var was: int = GameTheme.ui_scale
+	var m = Rig.main_at(t, "barclear_econ", SIZES[0], _full_town(t))
+	m.cit_ui.sync()
+	var e = m.econ_screen
+	for vp: Vector2i in SIZES:
+		m.get_parent().size = vp
+		Rig.settle(m)
+		m.menus.close_all()
+		_open_economy(t, m, str(vp))
+		var ids: Array = e.pages.keys().filter(func(id): return e.tab_shown(id))
+		t.check(ids.size() >= 5, "%s: tabs %s" % [vp, ids])
+		for id: String in ids:
+			var what := "%s Economy %s" % [vp, id]
+			if not e.is_open():
+				_open_economy(t, m, what)
+			Rig.press(t, m, e.tab_buttons[id], what + ": its tab")
+			t.check(e.current == id, what + ": the tab opens")
+			_still(m, e)
+			_all_in_reach(t, m, e, what)
+			if vp.x >= 1024:
+				_clear(t, m, e, what, "army")
+		if vp.x < 1024:
+			Rig.press(t, m, e.close_btn, "%s: the Close button" % vp)
+			t.check(not e.is_open(), "%s: Close closes the Economy window" % vp)
+	m.menus.close_all()
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
+## Every button and chart of the open Economy page stands whole in the window, or in a list that scrolls to it (the last one
+## of each list is scrolled to).
+func _all_in_reach(t, m, e, what: String) -> void:
+	var last := {}
+	for c: Control in e.pages[e.current].find_children("*", "Control", true, false):
+		if not c.is_visible_in_tree() or not (c is Button or c.name.contains("Chart")) or c.size.y < 1.0:
+			continue
+		var p: Node = c.get_parent()
+		while p != e.panel and not p is ScrollContainer:
+			p = p.get_parent()
+		if p is ScrollContainer and p.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
+			last[p] = c
+		else:
+			t.check(e.panel.get_global_rect().encloses(c.get_global_rect()), "%s: %s %s leaves the window %s" % [what, c.name, c.get_global_rect(), e.panel.get_global_rect()])
+	for list: ScrollContainer in last:
+		t.check(e.panel.get_global_rect().grow(1.0).encloses(list.get_global_rect()) or e.phone, "%s: the list %s leaves the window" % [what, list.get_global_rect()])
+		_reach(t, m, list, last[list], "%s: %s" % [what, last[list].name])
 
 func scene_test_bar_is_clear_of_the_other_pages(t) -> void:
 	var was: int = GameTheme.ui_scale

@@ -23,6 +23,7 @@ const IDX_H := 40
 const LIST_H := 175
 const ROW_H := 14
 const CHART_H := 36
+const CHART_LEAST := 20
 const SHARE_STEP := 100
 const PAYOUT_DEFAULT := 4000
 const JOBS_DEFAULT := 20
@@ -172,6 +173,15 @@ func phone_tables() -> Array:
 			caps.append(("=" if String(c[0]) == "Whose" else "") + String(c[0]))
 		out.append({"rows": (row[1] as Dictionary).values().map(func(r): return r.btn.get_child(0)), "head": heads[row[0]], "caps": caps})
 	return out
+
+func short_lists() -> Array:
+	return [[list, LIST_W, LIST_H - (TABS_H if tab_row.visible else 0)], [abroad_list, LIST_W, LIST_H - TABS_H], [money_list, LIST_W, LIST_H - TABS_H]]
+
+## The lists first; a company card that is still too tall gives up chart height.
+func fit_short() -> void:
+	super()
+	d_chart.art_size = Vector2i(INNER_W, CHART_H)
+	d_chart.art_size = Vector2i(INNER_W, maxi(CHART_H - over(), CHART_LEAST))
 
 ## A column header and the scrolling list under it; returns the list.
 func _table(box: VBoxContainer, cols: Array, art_h: int) -> VBoxContainer:

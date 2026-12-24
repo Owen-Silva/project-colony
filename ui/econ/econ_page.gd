@@ -21,6 +21,7 @@ var page_id := ""
 var title := ""
 var updates := 0           # how many times update() ran (tests: closed screens never update)
 var snap: Dictionary = {}
+var short := 0              # lane edge-032: art px the window is too low for PAGE_SIZE (0 = the whole box); lists give them up
 
 func _init() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -41,6 +42,26 @@ func refresh(s: Dictionary) -> void:
 	snap = s
 	updates += 1
 	update(s)
+	if short > 0:
+		fit_short()
+
+## Lane edge-032: the box is `art` px lower than PAGE_SIZE (the window stands above the menu bar).
+func set_short(art: int) -> void:
+	if art != short:
+		short = art
+		fit_short()
+
+## The page's lists that give up the missing height: [list in its scroll area, width, full height] in art px.
+func short_lists() -> Array:
+	return []
+
+func fit_short() -> void:
+	for row in short_lists():
+		GameTheme.set_min((row[0] as Control).get_parent() as Control, Vector2(row[1], int(row[2]) - short))
+
+## Art px the page still needs over its box (0 = it fits).
+func over() -> int:
+	return maxi(0, ceili(get_combined_minimum_size().y / float(maxi(GameTheme.ui_scale, 1))) - (int(PAGE_SIZE.y) - short))
 
 ## Lane phone-tables: the page's tables, for a window held upright (EconPhone.cards: rows, caps, head, line).
 func phone_tables() -> Array:

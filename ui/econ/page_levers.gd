@@ -65,9 +65,15 @@ var bud_bal := 0
 var bud_ok := false
 var bud_cash := 0                  # lane fs-econ-4 #1: the treasury now (the warning says how long it covers the gap)
 
+var _body: VBoxContainer
+
+func short_lists() -> Array:
+	return [[_body, 0, SCROLL_H]]
+
 func build() -> void:
 	_build_budget()
 	var body := EUI.scroll(self, Vector2(0, SCROLL_H))
+	_body = body
 	body.name = "Levers"
 	GameTheme.set_sep(body, 4)
 	lever_scroll = body.get_parent() as ScrollContainer
