@@ -11,6 +11,8 @@ const SpaceArt = preload("res://game/art/space_art.gd")
 const SpaceView = preload("res://game/space_view.gd")
 
 signal pick_pressed(ship: int)
+signal run_pressed(ship: int)           # past the ships that block its way
+signal back_pressed(ship: int)          # back to where it came from
 
 const CARD_W := 170
 const BIG_R := 44                       # the planets of the big look, art px
@@ -24,6 +26,11 @@ var time: Label
 var strip: Control
 var towns_btn: Button
 var pick_btn: Button
+var block_lbl: Label                    # another player's ships block the way: what running through costs
+var turn_btn: Button
+var wait_btn: Button
+var run_btn: Button
+var blocked_fn := Callable()            # (ship id) -> ui/orbit_view.gd blockade(), {} = the way is free
 var held := false                      # dark, and it stays dark: the view turns to the other planet under it
 var veil: ColorRect                    # the sky goes away: my hero is down on a planet I did not see yet
 var card: PanelContainer
@@ -78,6 +85,9 @@ func setup(hud) -> void:
 	p.add_child(v)
 	line = _label(v, "FlightLine", 2)
 	time = _label(v, "FlightTime", 1)
+	block_lbl = _label(v, "FlightBlocked", 1)
+	block_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	block_lbl.visible = false
 	strip = _strip(v, 260)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -88,6 +98,12 @@ func setup(hud) -> void:
 	towns_btn = _button(row, "FlightTowns", "Look after my towns")
 	towns_btn.tooltip_text = "The flight goes on. (Esc)"
 	towns_btn.pressed.connect(close)
+	turn_btn = _button(row, "FlightTurn", "Turn back")
+	turn_btn.pressed.connect(func(): back_pressed.emit(int(ship.get("id", 0))))
+	wait_btn = _button(row, "FlightWait", "Wait")
+	wait_btn.pressed.connect(close)
+	run_btn = _button(row, "FlightRun", "Run through")
+	run_btn.pressed.connect(func(): run_pressed.emit(int(ship.get("id", 0))))
 
 	veil = ColorRect.new()
 	veil.name = "FlightVeil"
@@ -212,8 +228,10 @@ func show_flight(uni, r: Dictionary, free: bool, wait_s: float, landing := false
 	var t := "Pick a place to land." if there else "%s left" % Map.time_text(left)
 	_write(time, t)
 	_write(card_time, "" if there else t)
-	pick_btn.visible = there
-	card_pick.visible = there
+	var stop: Dictionary = blocked_fn.call(int(r.id)) if there and blocked_fn.is_valid() else {}
+	_blocked(stop)
+	pick_btn.visible = there and stop.is_empty()
+	card_pick.visible = pick_btn.visible
 	var starts := not there and int(uni.tick) - int(r.start) < int(wait_s * 30.0)
 	if starts:                           # both planets are painted before the sky opens, one worker at a time: another
 		for i in 4:                      # one makes the new planet now
@@ -227,6 +245,24 @@ func show_flight(uni, r: Dictionary, free: bool, wait_s: float, landing := false
 	if card.visible:
 		_place()
 		card_strip.queue_redraw()
+
+## Other ships stand in the way ({} = none): turn back, wait or run through, and what that costs. A grey button says why.
+func _blocked(stop: Dictionary) -> void:
+	var on := not stop.is_empty()
+	for c: Control in [block_lbl, turn_btn, wait_btn, run_btn]:
+		c.visible = on
+	towns_btn.visible = not on
+	if not on:
+		return
+	_write(time, stop.line)
+	_write(card_line, "%s. %s" % [line.text, stop.line])
+	_write(card_time, "")
+	turn_btn.disabled = stop.turn_why != ""
+	run_btn.disabled = stop.run_why != ""
+	var words: String = stop.run_why if run_btn.disabled else stop.cost
+	if turn_btn.disabled and stop.turn_why != words:
+		words += "\n" + String(stop.turn_why)
+	_write(block_lbl, words)
 
 func landed() -> void:
 	_shown = 0

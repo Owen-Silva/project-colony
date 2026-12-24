@@ -34,6 +34,8 @@ const FOG := Color("#8d7a62")
 const RED := Color(0.62, 0.12, 0.08)
 const GREEN := Color(0.12, 0.36, 0.14)
 const HAND := Vector2i(-1, -1)
+const GOOD := "A ship can land here."
+const NARROW := 500                   # art px: below this the list stands over the ground
 const LOOKING := "Looking for good places..."
 const NONE := "No good place was found from here. Click on the ground to pick one yourself."
 
@@ -63,6 +65,11 @@ var _explore = null
 var _check := Callable()
 var _mine: Array = []
 var _open := false
+var done := Callable()                # an order from orbit (ui/orbit_view.gd): it takes the tile, `chosen` stays quiet
+var _good := GOOD                     # the line for a tile that will do
+var _mid: BoxContainer
+var _side: VBoxContainer
+var _tip: Label
 var _tex := {}                        # Vector2i chunk (x unwrapped) -> ImageTexture
 var _press := Vector2.INF
 var _dragged := false
@@ -102,10 +109,12 @@ func _init() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	close_btn = _button(top, "Back", "LandingBack")
 	close_btn.pressed.connect(close)
-	var mid := HBoxContainer.new()
+	var mid := BoxContainer.new()
+	_mid = mid
 	GT.set_sep(mid, 6)
 	col.add_child(mid)
 	var side := VBoxContainer.new()
+	_side = side
 	GT.set_min(side, Vector2(LIST_W, 0))
 	GT.set_sep(side, 4)
 	mid.add_child(side)
@@ -140,6 +149,7 @@ func _init() -> void:
 	var tip := _label(foot, "LandingHint")
 	tip.text = "Click: pick a tile   Drag: move the view   Esc: back"
 	tip.modulate = Color(1, 1, 1, 0.75)
+	_tip = tip
 	root.visible = false
 	set_process(false)
 
@@ -169,6 +179,10 @@ func _fit() -> void:
 	if root == null or not root.is_inside_tree():
 		return
 	root.offset_bottom = -GameMenuBar.reserve_px(root.get_viewport().get_visible_rect().size)
+	var narrow := root.get_viewport().get_visible_rect().size.x / GT.ui_scale < NARROW
+	_mid.vertical = narrow
+	_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow else TextServer.AUTOWRAP_OFF
+	_tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow else Control.SIZE_FILL
 	ground.queue_redraw()
 
 func _ready() -> void:
@@ -180,6 +194,8 @@ func _ready() -> void:
 func is_open() -> bool:
 	return _open
 
+## `what`: to, planet, ship, at; for an order from orbit also title, ok and good (its words), centre (the tile to look at
+## first), no_list (no good places to offer) and done (takes the tile).
 func open(what: Dictionary, search, explore, check: Callable, mine: Array) -> void:
 	_to = int(what.to)
 	_ship = int(what.get("ship", 0))
@@ -195,10 +211,14 @@ func open(what: Dictionary, search, explore, check: Callable, mine: Array) -> vo
 	_tex = {}
 	_press = Vector2.INF
 	_open = true
-	title.text = "Pick a place to land on %s" % String(what.planet)
-	ok_btn.text = "Land here" if _ship > 0 else "Choose this place"
+	done = what.get("done", Callable())
+	_good = String(what.get("good", GOOD))
+	_side.visible = not what.get("no_list", false)
+	title.text = String(what.get("title", "Pick a place to land on %s" % String(what.planet)))
+	ok_btn.text = String(what.get("ok", "Land here" if _ship > 0 else "Choose this place"))
 	_make_rows()
 	centre = Vector2(_want if _want != HAND else (_mine[0] if not _mine.is_empty() else Vector2i(Defs.WORLD_W / 2, Defs.WORLD_H / 2)))
+	centre = Vector2(what.get("centre", centre))
 	root.visible = true
 	_fit()
 	pick(HAND)
@@ -247,6 +267,7 @@ func close() -> void:
 	_world = null
 	_explore = null
 	_check = Callable()
+	done = Callable()
 	_tex = {}
 	closed.emit()
 
@@ -282,7 +303,7 @@ func _say() -> void:
 	var i := spots.find(spot)
 	var t := why
 	if why == "":
-		t = "A ship can land here." + ("" if i < 0 or lines[i] == "" else " " + String(lines[i]))
+		t = _good + ("" if i < 0 or lines[i] == "" else " " + String(lines[i]))
 	if line_lbl.text != t:
 		line_lbl.text = t
 	line_lbl.add_theme_color_override("font_color", GREEN if why == "" else RED)
@@ -297,6 +318,12 @@ func _choose() -> void:
 	why = String(_check.call(spot.x, spot.y))     # somebody may have built there meanwhile
 	if why != "":
 		_say()
+		return
+	if done.is_valid():
+		var take := done
+		var at := spot
+		close()
+		take.call(at)
 		return
 	var i := spots.find(spot)
 	var words: String = "place %d. %s" % [i + 1, lines[i]] if i >= 0 else "a place you picked yourself."

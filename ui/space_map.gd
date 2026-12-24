@@ -21,6 +21,7 @@ extends CanvasLayer
 signal closed
 signal place_pressed(body: int)      # travel, opened from a pad: "Choose a place to land"
 signal visit_pressed(body: int)      # travel: "Look at this planet" (a town of mine is there)
+signal orbit_pressed(body: int)      # travel: "Show orbit", the ships over the picked planet
 signal ship_pressed(id: int)         # travel, a ship's button: "Pick a place", "Send it back" or "Show ship"
 
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -79,6 +80,7 @@ var card_grid: GridContainer
 var card_note: Label
 var open_btn: Button
 var hint: Label
+var orbit_btn: Button                # travel: the ships in orbit over the picked planet
 var go_btn: Button                   # travel: the one thing to do with the picked planet
 var ship_list: VBoxContainer         # travel: my ships and how long they still need
 
@@ -216,9 +218,13 @@ static func progress(ship: Dictionary, tick: int) -> float:
 ## One line for the list: "Star Hopper to Oru: 3 min 20 s left".
 static func ship_line(ship: Dictionary, to_name: String, tick: int) -> String:
 	match int(ship.phase):
+		5:
+			return "%s is in orbit over %s." % [ship.name, to_name]
 		1:   # on the way (Ships.PH_NAME)
 			return "%s to %s: %s left" % [ship.name, to_name, time_text(int(ship.end) - tick)]
 		2:   # waiting for a place
+			if ship.get("blocked", "") != "":
+				return "%s waits over %s. %s" % [ship.name, to_name, ship.blocked]
 			if ship.get("full", false):
 				return "%s waits over %s because the town there is full. It lands as soon as there is room." % [ship.name, to_name]
 			return "%s is above %s. Pick a place to land." % [ship.name, to_name]
@@ -226,6 +232,8 @@ static func ship_line(ship: Dictionary, to_name: String, tick: int) -> String:
 
 ## What I can do about a ship from here ("" = nothing).
 static func ship_do(ship: Dictionary) -> String:
+	if int(ship.phase) == 5 or ship.get("blocked", "") != "":
+		return "Show orbit"
 	if int(ship.phase) == 2:
 		if not ship.get("full", false):
 			return "Pick a place"
@@ -234,7 +242,7 @@ static func ship_do(ship: Dictionary) -> String:
 
 ## The planet a ship's line names: where it goes, or where it stands.
 static func ship_body(ship: Dictionary) -> int:
-	return int(ship.to) if int(ship.phase) in [1, 2] else int(ship["from"])
+	return int(ship.to) if int(ship.phase) in [1, 2, 5] else int(ship["from"])
 
 # ---------------------------------------------------------------- where things sit (art px from the map's middle)
 
@@ -399,6 +407,10 @@ func _init() -> void:
 	go_btn.name = "TravelGo"
 	go_btn.visible = false
 	go_btn.pressed.connect(_go)
+	orbit_btn = _button(side, "Show orbit")
+	orbit_btn.name = "TravelOrbit"
+	orbit_btn.visible = false
+	orbit_btn.pressed.connect(func(): orbit_pressed.emit(selected))
 	ship_list = VBoxContainer.new()
 	ship_list.name = "ShipList"
 	ship_list.visible = false
@@ -611,6 +623,13 @@ func travel_offer() -> Array:
 		return ["No town here yet", false, "", "A rocket can fly here in %s." % trip_text(int(travel.get("trip", 0)))]
 	return [NO_WAY, false, "", ""]
 
+## Can ships of mine be over the picked planet: the one in reach, one with a town of mine, or one where a ship of mine is.
+func _has_orbit() -> bool:
+	if travel.is_empty() or level_system < 0 or selected < 0:
+		return false
+	return selected == int(travel.get("target", -1)) or selected in travel.get("mine", []) \
+		or travel.get("ships", []).any(func(s): return int(s.phase) == 5 and int(s.to) == selected)
+
 func _go() -> void:
 	match String(travel_offer()[2]):
 		"place":
@@ -624,6 +643,7 @@ func _fill_travel() -> void:
 	if go_btn.text != o[0]:
 		go_btn.text = o[0]
 	go_btn.disabled = not o[1]
+	orbit_btn.visible = _has_orbit()
 	if not travel.is_empty() and level_system >= 0 and selected >= 0:
 		var note: String = card_now().note
 		var words := (note + " " + String(o[3])).strip_edges() if o[1] or o[3] != "" else note
@@ -881,12 +901,14 @@ func _draw_ship(s: Dictionary, marks: Array) -> void:
 		return
 	var t := progress(s, int(travel.tick))
 	var n := maxi(1, int(a.distance_to(b) / 5.0))
-	for i in range(1, n):
+	for i in range(1, n if int(s.phase) != 5 else 0):
 		var f := i / float(n)
 		map.draw_rect(Rect2(a.lerp(b, f).floor(), Vector2(2, 1)), TEXT if f <= t else ORBIT)
 	var at := a.lerp(b, clampf(t, 0.06, 1.0)).floor()
 	if int(s.phase) == 2:
 		at = b + Vector2(0, -20)
+	elif int(s.phase) == 5:              # in orbit: a few side by side
+		at = b + Vector2((int(s.id) % 3 - 1) * 9, -20)
 	var tex := Art.rocket()
 	map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
 	if int(s.phase) == 1:

@@ -474,7 +474,7 @@ func blocks(raw: Dictionary) -> bool:
 		return false
 	return bool(block_fn.call(raw)) if block_fn.is_valid() else Orbit.blocked(uni, raw)
 
-## The ships that stand in the way of ship `id`: {} = none, else {who, line, cost}.
+## The ships that stand in the way of ship `id`: {} = none, else {who, line, cost, run_why, turn_why}.
 func blockade(id: int) -> Dictionary:
 	if uni == null:
 		return {}
@@ -488,7 +488,9 @@ func blockade(id: int) -> Dictionary:
 			n[int(r.kind)] += 1
 			who = _name(int(r.owner)) if who == "" else who
 	var hp := int(uni.ship(id).hp)
-	return {"who": who, "line": "%s's ships block the way." % (who if who != "" else "Another player"), "cost": run_text(n[1], n[2], hp)}
+	return {"who": who, "line": "%s's ships block the way." % (who if who != "" else "Another player"), "cost": run_text(n[1], n[2], hp),
+		"run_why": _why(Commands.orbit_task(uni.tick, [id], Orbit.Task.RUN)),
+		"turn_why": String(uni.why_launch(me, -id, uni.target() if int(raw.to) == HOME else HOME))}
 
 ## Everybody I could have to do with here: he has ships up here, a fight with me, or a town below.
 func _foes() -> Array:
@@ -666,9 +668,9 @@ func _fill_extras() -> void:
 			var b := blockade(id)
 			var back: int = uni.target() if body == HOME else HOME
 			list.append(["wait%d" % id, "%s waits. %s" % [r.name, b.line], [
-				["OrbitTurn%d" % id, "Turn back", String(uni.why_launch(me, -id, back)),
+				["OrbitTurn%d" % id, "Turn back", b.turn_why,
 					"%s flies back to %s." % [r.name, uni.body_name(back)], func(): turn_pressed.emit(id)],
-				["OrbitRun%d" % id, "Run through", _why(Commands.orbit_task(uni.tick, [id], Orbit.Task.RUN)), b.cost, run.bind(id)]]])
+				["OrbitRun%d" % id, "Run through", b.run_why, b.cost, run.bind(id)]]])
 	var rows := _rows_of(_extra_list, list.map(func(e): return e[0]), func(i: int) -> Dictionary:
 		var v := _list(_extra_list, "OrbitExtra%d" % (i + 1), 2)
 		var l := _label(v, "Line", "", true)
@@ -946,7 +948,7 @@ func _do(n: String) -> void:
 			_spot({"title": "Where shall the soldiers land?", "ok": "Drop soldiers", "good": "Your soldiers can land here."},
 				int(p.ship.id), Commands.orbit_drop)
 		"OrbitFire":
-			_spot({"title": "Where shall the shot hit?", "ok": "Fire", "good": "The shot hits here 3 seconds after you press Fire."},
+			_spot({"fire": true, "title": "Where shall the shot hit?", "ok": "Fire", "good": "The shot hits here 3 seconds after you press Fire."},
 				int(p.ship.id), Commands.orbit_fire)
 		"OrbitLand":
 			var ship := int(p.ship.id)
