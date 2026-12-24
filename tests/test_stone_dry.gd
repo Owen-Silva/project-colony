@@ -328,6 +328,8 @@ func test_note_is_saved_and_a_loaded_town_goes_on_the_same(t) -> void:
 		var s2 = Sim.new()
 		s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
 		t.check(s2.colony.rock == d.c.rock, "%d: loaded %s, was %s" % [left, s2.colony.rock, d.c.rock])
+		t.check(d.c.canonical_keys().has("rock") and d.c.canonical_part("rock") == JSON.stringify(d.c.to_dict().rock, "", true),
+			"%d: the players' games compare it: %s" % [left, d.c.canonical_part("rock")])
 		t.check(s2.state_hash() == s.state_hash(), "%d: the same hash after loading" % left)
 		_steps(s, HOUR + LOOK)
 		_steps(s2, HOUR + LOOK)
