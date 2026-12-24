@@ -24,7 +24,10 @@ const NO := "The stand-in says no."
 # --- Helpers ---------------------------------------------------------------------------------------------------------
 
 ## The real main, a second player "Kai", two ships of mine and one of his over the next planet, the screen open there.
+## The painters of the ground are there first, as the title screen has them in the game: Drop would load them on other threads,
+## and Godot can hang when it quits a few seconds after that (one test run alone).
 func _with(t, dir: String, run: Callable) -> void:
+	Bake.recipes()
 	Town.new()._with_town(t, dir, func(t_, m, s, pad):
 		s.add_player("Kai", "", 1)
 		var u = m.uni
@@ -37,14 +40,7 @@ func _with(t, dir: String, run: Callable) -> void:
 		o.why_fn = func(_cmd): return ""
 		o.command.connect(func(cmd): sent.append(cmd))
 		m.space_ui.open_orbit(to)
-		run.call(t_, {"m": m, "u": u, "o": o, "to": to, "ship": int(a.id), "fighter": int(b.id), "foe": int(c.id), "sent": sent, "pad": pad})
-		_painters())
-
-## Drop begins to load the painters of the ground on other threads: they are waited for, a run that ends in the middle of
-## it hangs.
-func _painters() -> void:
-	if not Bake._preloading.is_empty():
-		Bake.recipes()
+		run.call(t_, {"m": m, "u": u, "o": o, "to": to, "ship": int(a.id), "fighter": int(b.id), "foe": int(c.id), "sent": sent, "pad": pad}))
 
 func _btn(t, o, name: String) -> Button:
 	var b := o.root.find_child(name, true, false) as Button
