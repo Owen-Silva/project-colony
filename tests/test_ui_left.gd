@@ -738,6 +738,54 @@ func scene_test_card_lies_over_the_hero_bars(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+const ALL_SIZES := [Vector2i(568, 320), Vector2i(320, 568), Vector2i(393, 852), Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1920, 1080)]
+
+## Three squads of mine near home; the strip shows a button for each.
+func _squads(t, m) -> void:
+	var c = m.sim.colony
+	for i in 3:
+		MC.AS._apply_now(m.sim, [MC.CmdArmy.army_spawn(m.sim.tick, "militia", MC.AD.player_faction(0), posmod(c.home.x + 8 + i, Defs.WORLD_W), c.home.y, 5)])
+	m.squad_chips.refresh()
+	t.check(m.squad_chips.strip_rects().size() >= 3, "three squads, their buttons show: %s" % [m.squad_chips.strip_rects()])
+
+## A16: on a phone the squad buttons lay on the last lines of Build mode's list ("Right-click / Esc: drop"). The list
+## ends above them, also when a picked squad adds Hold / Stop / Retreat, and is as long as before without squads.
+func scene_test_a16_build_list_ends_above_the_squad_buttons(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in ALL_SIZES:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_settle(m, [], true)
+		m.build_mode.enter()
+		var dock: Control = m.build_mode.dock
+		var chips = m.squad_chips
+		var full := 0.0
+		for step in ["no squads", "squads", "one picked", "hidden"]:
+			if step == "squads":
+				_squads(t, m)
+			elif step == "one picked":
+				chips.set_selection([int(chips._ids[0])])
+			chips.shown = step != "hidden"
+			_settle(m, [dock], true)
+			for i in 2:                      # the strip and the list as the next half seconds have them
+				chips.refresh()
+				_sort(chips.root)
+				m.build_mode.camera_px(Vector2.ZERO, 1.0)
+				_sort(dock)
+			var d: Rect2 = dock.get_global_rect()
+			var strip: Array[Rect2] = chips.strip_rects()
+			print("SAY a16 list and squad buttons %s %s: list %s window %s buttons %s" % [vp, step, d, dock.scroll.size, strip])
+			t.check(_inside(d, vp), "%s %s: the list %s is on screen" % [vp, step, d])
+			for r in strip:
+				t.check(not d.intersects(r), "%s %s: the list %s and a squad button %s" % [vp, step, d, r])
+			if step == "no squads":
+				full = d.end.y
+			elif step == "hidden":
+				t.check(d.end.y == full, "%s: no buttons: the list is as long as before: %s, was %s" % [vp, d.end.y, full])
+			t.check(dock.scroll.size.y >= 26.0 * GameTheme.ui_scale, "%s %s: a row fits in the list's window %s" % [vp, step, dock.scroll.size])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 ## The M map with a squad and a building panel open: the ARMY panel stands under the building panel when it fits there,
 ## else beside it, and never on the resource box, the STORAGE FULL banner or the map's key card.
 func scene_test_ui_left_army_panel_beside_building_panel(t) -> void:
