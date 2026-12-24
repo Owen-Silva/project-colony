@@ -704,8 +704,12 @@ func _store_sale(d: PackedInt64Array) -> String:
 		var purse := PackedInt64Array()
 		purse.resize(RES)
 		var worth := 0
+		var nr: Array = host.cit_building(hh.plan_site[hid]).get("need_res", [])
 		for r in RES:
 			purse[r] = maxi(0, _mk_escrow[i * RES + r] + mini(0, d[i * RES + r]))
+			if purse[r] > 0 and r < nr.size() and int(nr[r]) > 0:      # never what its own site needs (lane store-fix)
+				var keep: int = maxi(0, int(nr[r]) - int(host.cit_incoming(hh.plan_site[hid], r)))
+				purse[r] = clampi(held(hid, r) - keep, 0, purse[r])
 			worth += purse[r] * int(DC.BASE_VP[r])
 		for e in lacks:
 			var r: int = int(e[0])

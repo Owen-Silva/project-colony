@@ -18,6 +18,7 @@ OLD = [
     ("3b", "nor one an ordered builder goes for", P, "\t\t\t\t\tn -= _still_held(w, bid, r)\n", "\t\t\t\t\tpass\n", T, "test_a_picked_out_load_counts_once"),
     ("4a", "the goods go back to the family", K, "deposit(r, b.delivered[r], back)", "deposit(r, b.delivered[r])", T, "test_a_cancelled_site_gives_the_family_its_goods_back"),
     ("4b", "what does not fit pays the debt", K, "\t\t\tcit.site_lost(own, r, b.delivered[r] - put)\n", "\t\t\tpass\n", T, "test_a_cancelled_site_gives_the_family_its_goods_back"),
+    ("5", "a family does not pay with what its site needs", C, "\t\t\t\tpurse[r] = clampi(held(hid, r) - keep, 0, purse[r])\n", "\t\t\t\tpass\n", T, "test_a_family_never_buys_its_own_offer_back"),
 ]
 
 

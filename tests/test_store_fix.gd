@@ -244,3 +244,24 @@ func test_a_cancelled_site_gives_the_family_its_goods_back(t) -> void:
 	p.colony.building(pid).delivered[LOGS] = 10
 	var was: int = p.colony.cit.pub[LOGS]
 	t.check(p.colony.cancel(pid) and int(p.colony.cit.pub[LOGS]) == was + 10, "a public site: 10 logs to the town (%d)" % (int(p.colony.cit.pub[LOGS]) - was))
+
+# === What a family pays with ====================================================================================
+
+## A site begun after the morning's offers: the logs the family offered are the logs its site needs.
+func test_a_family_never_buys_its_own_offer_back(t) -> void:
+	for stone in [0, 3]:
+		var w: Array = ss._town(400)
+		var host = w[0]
+		var cit = w[1]
+		var h: int = cit.household_ids()[0]
+		ss._put(host, cit, h, LOGS, 4)
+		ss._put(host, cit, h, STONE, stone)
+		_open_market(t, host, cit)
+		t.check(cit.held(h, LOGS) == 0 and cit.held(h, STONE) == 0, "stone %d: all of it is on offer" % stone)
+		ss._site(host, cit, h, "shelter")
+		var cost: int = int(Defs.bdef("shelter").cost[LOGS])
+		t.check(cost >= 8, "the home needs more logs than that (%d)" % cost)
+		_end_market(cit)
+		t.check(int(cit.stats().get("store_sold", 0)) == stone, "stone %d: the store sold %d logs for it" % [stone, int(cit.stats().get("store_sold", 0))])
+		t.check(cit.held(h, LOGS) == 4 + stone and cit.held(h, STONE) == 0, "stone %d: its own 4 logs and what the stone bought (%d)" % [stone, cit.held(h, LOGS)])
+		t.check(cit.check_ledger() == "", "stone %d: the ledger holds: %s" % [stone, cit.check_ledger()])
