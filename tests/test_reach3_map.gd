@@ -168,6 +168,59 @@ func scene_test_a15_hint_lies_on_no_card(t) -> void:
 			t.check(bad.is_empty(), "%s keys %s: the hint is covered %d times in %d: %s" % [vp, open, bad.size(), tried, bad.slice(0, 3)])
 			mc._done(rig)
 
+## A15: the same on a flat phone in a town as a player has it (the picture that showed the fault): "Your first steps",
+## the Approval line, STORAGE FULL and Hold / Stop / Retreat leave the hint less room than the bare test town above.
+func scene_test_a15_hint_on_a_full_flat_phone(t) -> void:
+	var vp := Vector2i(568, 320)
+	var keep: int = GameTheme.ui_scale
+	var left = Left.new()
+	var m = left._main_at(t, vp)
+	left._squads(t, m)
+	left._fill(m.sim.colony)
+	m.open_map()
+	m.map_view.center_on(m.sim.colony.home.x, m.sim.colony.home.y)
+	m.squad_chips.set_selection(Array(m.squad_chips._ids))
+	# The game makes the goal cards at its first alert poll, which a test never reaches: put up here, where they stood.
+	var goals = load("res://ui/goal_cards.gd").attach(m)
+	goals.auto_refresh = false
+	goals.placed = Rect2(6, 144, 171, 97)
+	for i in 3:
+		_frames([m])
+	var over := _cards(m)
+	over["goods bar"] = m.hud_colony.top_rect()
+	over["goal cards"] = m.hud._goal_cards_rect()
+	over["clock"] = m.hud._clock_card_rect()
+	over["banner"] = m.hud_survival.banner_rect()
+	for n in ["ArmyPanel", "MapKeys", "goal cards", "banner"]:
+		t.check(over.has(n) and over[n].has_area(), "%s is up: %s" % [n, over.get(n)])
+	t.check(m.squad_chips.strip_rects().size() > 3, "Hold, Stop and Retreat are up: %s" % [m.squad_chips.strip_rects()])
+	for r: Rect2 in m.squad_chips.strip_rects():
+		over["squad %d" % over.size()] = r
+	print("SAY a15 full %s: %s" % [vp, over])
+	var ov = m.army_overlay
+	var at: Array[Vector2] = [Vector2(350, 115)]    # the pointer in that picture: just off the key card's corner
+	for x in range(10, vp.x, 20):
+		for y in range(10, vp.y, 20):
+			at.append(Vector2(x, y))
+	var bad := []
+	var tight := 0        # places where only the shortest lines find room: none = this town proves nothing
+	for p in at:
+		ov._mouse = p
+		var b: Dictionary = ov.label_layout("Patrol  (3 squads)", "Click points; right-click to start the loop. Shift = queue. Esc stops.")
+		if not [1.0, 0.6, 0.42].any(func(share: float) -> bool: return ov._off_cards(ov._label_try("Patrol  (3 squads)",
+				"Click points; right-click to start the loop. Shift = queue. Esc stops.", share).rect)):
+			tight += 1
+		if not Rect2(Vector2.ZERO, Vector2(vp)).encloses(b.rect):
+			bad.append("%s off screen %s" % [p, b.rect])
+		for n in over:
+			if over[n].has_area() and over[n].grow(-0.5).intersects(b.rect):
+				bad.append("%s: %s on %s %s" % [p, b.rect, n, over[n]])
+	print("SAY a15 full %s: %d places, %d need the shortest lines, %d bad; cards %s" % [vp, at.size(), tight, bad.size(), ov.map_cards()])
+	t.check(tight > 0, "the town is as full as in the picture: some place needs the shortest lines")
+	t.check(bad.is_empty(), "%s full town: the hint is covered %d times in %d: %s" % [vp, bad.size(), at.size(), bad.slice(0, 4)])
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 func scene_test_wide_only_the_hint_moves(t) -> void:
 	for vp: Vector2i in WIDE:
 		var mc = MC.new()

@@ -791,8 +791,8 @@ func scene_test_a16_build_list_ends_above_the_squad_buttons(t) -> void:
 				_squads(t, m)
 			elif step == "one picked":
 				chips.set_selection([int(chips._ids[0])])
-			chips.shown = step != "hidden"
 			_settle(m, [dock], true)
+			chips.shown = step != "hidden"   # after the frames: main shows the strip again in every frame
 			for i in 2:                      # the strip and the list as the next half seconds have them
 				chips.refresh()
 				_sort(chips.root)
@@ -804,6 +804,7 @@ func scene_test_a16_build_list_ends_above_the_squad_buttons(t) -> void:
 			t.check(_inside(d, vp), "%s %s: the list %s is on screen" % [vp, step, d])
 			for r in strip:
 				t.check(not d.intersects(r), "%s %s: the list %s and a squad button %s" % [vp, step, d, r])
+			t.check(strip.is_empty() == (step in ["no squads", "hidden"]), "%s %s: the squad buttons are up only with squads: %s" % [vp, step, strip])
 			if step == "no squads":
 				full = d.end.y
 			elif step == "hidden":
