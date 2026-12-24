@@ -411,8 +411,11 @@ class ChainPlayer extends S3.S3Player:
 		for b in pubs:
 			if b.done and b.kind in ["quarry", "mine", "glassworks", "cement_works"]:
 				rows += " %s%d:%d/%d(%s)" % [b.kind, int(b.id), int(b.workers), Levels.crew_max(b), c.cit_host.pub_staff_why(int(b.id)).left(48)]
-		say("Q seed=%d %s free=%d keep=%d posted=%d stone=%d%s" % [seed_v, clock4(s.tick), _free4().size(), c.cit_host.staff_keep(),
-			posted, _have(R.STONE), rows])
+		var works := ""
+		if c.econ != null and c.econ.get("officials") != null:
+			works = str(c.econ.officials.filled(c.econ.officials.R_WORKS))
+		say("Q seed=%d %s free=%d keep=%d posted=%d stone=%d works_minister=%s asked=%s%s" % [seed_v, clock4(s.tick), _free4().size(),
+			c.cit_host.staff_keep(), posted, _have(R.STONE), works, str(c.works_ask), rows])
 
 	func _free4() -> Array:
 		var out := []
@@ -677,11 +680,16 @@ class ChainPlayer extends S3.S3Player:
 			return "not in the build menu"
 		if int(s.tick) < int(wait_till.get("spot " + name, 0)):
 			return "no place"
+		if c.works_refused(kind) != "":      # the game says why (v0.3.2: a kiln, cement works or glassworks only once asked for)
+			return "not allowed: " + c.works_refused(kind).left(60)
 		var cost: Array = Defs.bdef(kind).cost
 		# Only companies make these two, and they start when the town asks: the site is what asks.
 		var asks: bool = Defs.SPACE_PLANTS.has(kind) or kind == Pad.KIND
 		for r in Defs.RES_COUNT:
 			if asks and r in [R.GLASS, R.CONCRETE]:
+				continue
+			# The same for the bricks of a cement works or glassworks: the kiln may be built only when a site asks for bricks.
+			if r == R.BRICKS and Defs.TOWN_MAKERS.has(kind):
 				continue
 			if int(cost[r]) > 0 and _have(r) - int(owed4[r]) < mini(int(cost[r]), 20):
 				return "short of %s" % Defs.RES_NAMES[r]
