@@ -70,6 +70,8 @@ var ping_updates := 0                # in-place ping refreshes (tests: no rebuil
 var phone := false                   # lane gov-phone: a phone held upright (EconPhone.upright): rows wrap, the list scrolls
 var page_scroll: ScrollContainer     # ...in here (only there on a phone, and in a wide window the panel is too tall for)
 var _page: VBoxContainer
+var _pad: MarginContainer            # round _page: BAR_GAP between the rows' buttons and the scroll bar
+const BAR_GAP := 1                   # art px, as in the Build and army lists
 var _open := false
 var _letters_on := false             # lane letters-ui: I play in this world (a row is mine): other rows get "Write letter"
 var _acts_art := 0.0                 # polish-1210e: the button column's width in art px (every row's Actions box)
@@ -304,7 +306,12 @@ func _set_scroll(on: bool) -> void:
 			page_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS     # there only when needed: the width counts the bar
 		col.add_child(page_scroll)
 		col.move_child(page_scroll, 1)
-		_page = EUI.vbox(page_scroll, 3)
+		_pad = MarginContainer.new()
+		_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pad.add_theme_constant_override(&"margin_right", int(GameTheme.px(BAR_GAP)))
+		page_scroll.add_child(_pad)
+		_page = EUI.vbox(_pad, 3)
 		_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_page.minimum_size_changed.connect(_size_phone)
 		WholeRows.watch_deep(_page)
@@ -321,6 +328,7 @@ func _set_scroll(on: bool) -> void:
 	col.remove_child(page_scroll)
 	page_scroll.queue_free()
 	page_scroll = null
+	_pad = null
 	_page = null
 
 ## Lane phone-tables: a wide window lower than the panel (many players, linked PCs, codes) scrolls what is under the
@@ -350,7 +358,7 @@ func _fit_phone() -> void:
 	for c: Control in [panel.get_child(0).get_child(0), _page, msg_label]:
 		EconPhone.thumbs(c)
 		for i in 4:
-			if EconPhone.fit(c, w - (page_scroll.get_v_scroll_bar().get_combined_minimum_size().x if c == _page else 0.0)) == 0:
+			if EconPhone.fit(c, w - (page_scroll.get_v_scroll_bar().get_combined_minimum_size().x + GameTheme.px(BAR_GAP) if c == _page else 0.0)) == 0:
 				break
 	_size_phone()
 	WholeRows.note(_page)
@@ -359,6 +367,7 @@ func _fit_phone() -> void:
 func _size_phone() -> void:
 	if page_scroll == null:
 		return
+	_pad.add_theme_constant_override(&"margin_right", int(GameTheme.px(BAR_GAP)))     # the ui scale may have changed
 	var col := panel.get_child(0) as VBoxContainer
 	var sep := float(col.get_theme_constant(&"separation"))
 	var room := root.get_viewport().get_visible_rect().size.y - 2.0 * GameTheme.px(PHONE_MARGIN) \

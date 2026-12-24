@@ -47,6 +47,7 @@ static func _lay(p) -> void:
 
 func scene_test_pt_players_panel_stays_on_the_screen(t) -> void:
 	var was := GameTheme.ui_scale
+	var barred := 0
 	for vp: Vector2i in WINDOWS:
 		for n: int in [1, 6, 12]:
 			var sv: SubViewport = PE._viewport(t, vp)
@@ -66,6 +67,15 @@ func scene_test_pt_players_panel_stays_on_the_screen(t) -> void:
 					t.check(screen.encloses(c.get_global_rect()), "%s: '%s' of the title row is on the screen: %s" % [what, c.get("text"), c.get_global_rect()])
 			_none(t, Look.past(p.root, vp.x), what + ": nothing past the sides")
 			_none(t, Look.over(p.panel), what + ": nothing over anything else")
+			# lane edge-032: the scroll bar stood against the rows' buttons
+			var touch: Array = []
+			var bar: Control = p.page_scroll.get_v_scroll_bar() if p.page_scroll != null else null
+			if bar != null and bar.is_visible_in_tree():
+				barred += 1
+				for b: Button in p._page.find_children("*", "Button", true, false):
+					if b.is_visible_in_tree() and b.get_global_rect().end.x > bar.get_global_rect().position.x - GameTheme.px(1) + 0.5:
+						touch.append("%s %s" % [b.text, b.get_global_rect()])
+				_none(t, touch, "%s: the buttons keep off the scroll bar %s" % [what, bar.get_global_rect()])
 			var lost: Array = []
 			for key in p.buttons:
 				var b: Button = p.buttons[key]
@@ -84,6 +94,7 @@ func scene_test_pt_players_panel_stays_on_the_screen(t) -> void:
 			Rig.click_at(sv, x.get_global_rect().get_center())
 			t.check(not p.is_open(), what + ": a click on Close closes it")
 			PE._done(sv, was)
+	t.check(barred > 0, "some of them scroll (%d)" % barred)
 
 ## The same window made lower, then high again: the scroll comes and goes, and the panel is what a fresh one is.
 func scene_test_pt_players_panel_scrolls_only_when_too_tall(t) -> void:
