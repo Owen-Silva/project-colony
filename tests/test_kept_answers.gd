@@ -222,6 +222,68 @@ func test_kept_load_in_place(t) -> void:
 		t.check(n > 0, "slot %d: some buildings in the lists" % slot)
 	Look.on = Look.LOOK
 
+## The order counts: an idle colonist takes the first site in the list, so a list kept in another order would send
+## people elsewhere. The orders are written out here, not taken from the walk that makes the lists.
+func test_kept_order(t) -> void:
+	var a := _town()
+	var c = a[1]
+	var h: Vector2i = a[2]
+	var first: int = c.place("storage", h.x + 15, h.y + 24)
+	var second: int = c.place("storage", h.x + 12, h.y + 12)
+	t.check(first > 0 and second > first, "two sites (%d, %d)" % [first, second])
+	if first <= 0 or second <= 0:
+		return
+	var mine := [first, second]
+	_order(t, c, Colony.IB_OPEN, mine, "sites")
+	# supplied one after the other, not in turns and not the second one first
+	c.stock[Defs.Res.LOGS] = 500
+	c.stock_reserved[Defs.Res.LOGS] = 0
+	var who: Dictionary = c.agents[0]
+	var went: Array = []
+	for i in 60:
+		who.task = {}
+		c._think_idle(who)
+		if String(who.task.get("k", "")) != "haul" or not mine.has(int(who.task.get("to", 0))):
+			break
+		went.append(int(who.task.to))
+	var want := went.duplicate()
+	want.sort()                          # the first site has the lower id
+	t.check(went.has(first) and went.has(second), "both sites are supplied: %s" % [went])
+	t.check(went == want, "the first site first: %s" % [went])
+	who.task = {}
+	# finished ones: every other list, and the campfires
+	var a2 := _town()
+	c = a2[1]
+	h = a2[2]
+	var m1 = _built(c, h, "sawmill", 12, 12)
+	var m2 = _built(c, h, "sawmill", 12, -14)
+	var f1 = _built(c, h, "campfire", 17, 24)
+	var f2 = _built(c, h, "campfire", 15, 20)
+	t.check(m1 != null and m2 != null and f1 != null and f2 != null, "two sawmills and two campfires")
+	if m1 == null or m2 == null or f1 == null or f2 == null:
+		return
+	mine = [int(m1.id), int(m2.id)]
+	_order(t, c, Colony.IB_OUT, mine, "sawmills with an output")
+	_order(t, c, Colony.IB_FEED, mine, "sawmills with a recipe")
+	_order(t, c, Colony.IB_NORMAL, mine, "sawmills that take logs")
+	for v in [[2, Colony.IB_HIGH, "high priority"], [0, Colony.IB_LOW, "low priority"]]:
+		for id in [mine[1], mine[0]]:      # set the other way round: the list still goes by building
+			t.check(Automation.set_rule(c, id, "prio", v[0]) == "", "%s is taken" % v[2])
+		_order(t, c, v[1], mine, v[2])
+	for slot in [Look.STEP, Look.LOOK]:
+		Look.on = slot
+		t.check(c.campfire_tiles() == [Vector2i(f1.x, f1.y), Vector2i(f2.x, f2.y)], "slot %d: campfires in building order: %s" % [slot, c.campfire_tiles()])
+	Look.on = Look.LOOK
+
+## Both slots' list `which` is exactly `want`, asked twice (made, then kept).
+static func _order(t, c, which: int, want: Array, what: String) -> void:
+	for slot in [Look.STEP, Look.LOOK]:
+		Look.on = slot
+		for go in 2:
+			var got: Array = Colony._ids_of(c.idle_blds())[which]
+			t.check(got == want, "slot %d, %s: %s, should be %s" % [slot, what, got, want])
+	Look.on = Look.LOOK
+
 ## A panel's read fills only the panel's slot; the next step works its own out.
 func test_kept_look_and_step_apart(t) -> void:
 	var a := _town()
