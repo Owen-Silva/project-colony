@@ -1428,6 +1428,9 @@ func _tick_notice() -> void:
 	# v021-fixup: the pause menu (and its Options) too: the "You are ..." card drew over it; it waits under it now.
 	var hold: bool = not _status_off.is_empty() or not open_screen_rects().is_empty() \
 		or (tab_list != null and tab_list.shown) or menu_open()
+	# lane news-said: a card that waits its turn also waits for the open Diplomacy desk, which open_screen_rects does not
+	# count (clicks pass beside it). A fire or a robber alarm (notice) still finds a free spot beside the desk.
+	hold = hold or (not _card.is_empty() and _desk_panel() != null)
 	if hold:
 		_hold_notice(now)
 	elif not _card.is_empty() and not notice_box.visible:
