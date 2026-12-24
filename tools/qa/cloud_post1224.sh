@@ -16,7 +16,7 @@ one() {   # one <scene> <seconds> <line regex> <script> <args...>
 	mkdir -p "$O/$n"; log=$O/$n/run.log; t0=$(date +%s)
 	capped "$log" "$secs" xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path . --rendering-driver opengl3 --resolution "$R" -s "$s" "$@"
 	echo "##### $n"
-	grep -aE "$re" "$log" | cut -c1-420 | head -70
+	grep -aE "$re" "$log" | cut -c1-420 | head -${LINES_KEPT:-70}
 	grep -am 4 -A3 -E "SCRIPT ERROR|Parse Error|Error calling method" "$log" | cut -c1-300
 	echo "P24 $n wall=$(( $(date +%s) - t0 ))s errors=$(grep -acE 'SCRIPT ERROR|Parse Error|Error calling method' "$log") pictures=$(find "$O/$n" shots -name '*.png' 2>/dev/null | wc -l)"
 	[ -d shots ] && { cp -r shots/. "$O/$n/"; rm -rf shots; }
@@ -32,6 +32,9 @@ trade)
 	one lines 900 "^TRANSPORTQA (PASS|FAIL|INFO|SUMMARY)" tools/qa/transport_qa.gd --no-title -- --out=$O/lines --tag=$R
 	one guns 700 "^MC " tools/qa/map_command_shots.gd -- --no-title --seed=11 --out=$O/guns
 	one clicks 1500 "^CLICKQA (TOTAL|SUMMARY|MISS|note|error)" tools/qa/click_qa.gd -- --out=$O/clicks --only=hold,econ ;;
+life)
+	"$G" --headless --path . --check-only -s tools/qa/charter_life.gd 2>&1 | grep -aE "Parse Error|SCRIPT ERROR" -A3 && { echo "PARSE BAD, nothing played"; exit 1; }
+	one life 1700 "^CL (DAY|EMPTY|NEW|LOG|SIGNED|SUMMARY|error)" tools/qa/charter_life.gd --no-title --seed=424242 -- --out=$O/life --days=${DAYS:-16} ;;
 windows)
 	for R in 1280x720 1024x768 393x852; do
 		one gov$R 600 "^GPHONE (STRIP|CLOSE|note|SAY|SUMMARY)" tools/qa/gov_phone_qa.gd --no-title -- --out=$O/gov$R --tag=$R --pre=new
