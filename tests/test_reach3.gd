@@ -301,6 +301,17 @@ static func _berth(w, home: Vector2i) -> Vector2i:
 				return v
 	return Vector2i(-1, -1)
 
+## What the search is at (for the slow steps' print).
+static func _doing(tw) -> String:
+	var j = tw._run
+	if j == null:
+		return "over"
+	if j._old != null:
+		return "clearing"
+	if j._plan != null:
+		return "plan phase %d stage %d" % [j._plan._phase, j._plan._fs]
+	return "body" if j._body == -2 or j._fl != null else "shore"
+
 func test_real_water_routes(t) -> void:
 	var found := 0
 	var worst := 0
@@ -333,7 +344,10 @@ func test_real_water_routes(t) -> void:
 			while int(w.st) == TradeWay.FINDING and steps < 20000:
 				steps += 1
 				tw.worst_us = 0
+				var doing := _doing(tw)
 				tw.step()
+				if tw.worst_us > 4000:
+					print("reach3 slow step %d us: %s, then %s" % [tw.worst_us, doing, _doing(tw)])
 				longest = maxi(longest, tw.worst_us)
 				slow_steps += 1 if tw.worst_us > 4000 else 0
 				var t1 := Time.get_ticks_usec()
@@ -354,12 +368,27 @@ func test_real_water_routes(t) -> void:
 				tr.mode_for(s, cid)
 				worst_sim = maxi(worst_sim, Time.get_ticks_usec() - t2)
 				t.check(int(tr.last_reason) == 0 and tr.routes.has(cid), "seed %d civ %d: the sim takes the route (%d)" % [seed, cid, tr.last_reason])
+				_water_edit(t, s, tr, cid)
 	print("reach3 found %d routes, longest step %d us, %d of %d steps over 4 ms, longest search %d us, asking again %d us, mode_for %d us" % [
 		found, worst, slow_steps, all_steps, worst_all, worst_ask, worst_sim])
 	t.check(found > 0, "some civs can come by ship (%d)" % found)
 	t.check(worst < 16000, "no step holds a frame up (%d us)" % worst)
 	t.check(slow_steps * 100 <= all_steps, "a step stays under 4 ms (%d of %d did not)" % [slow_steps, all_steps])
 	t.check(worst_ask < 16000, "asking with the way known holds no frame up (%d us)" % worst_ask)
+
+## A route's check is remembered, never past a change of the water: land on the way shuts it at once, water again opens it.
+func _water_edit(t, s, tr, cid: int) -> void:
+	var r: Dictionary = tr.routes[cid]
+	var tiles := WaterRoute.tiles_of(r.pts)
+	var v := Defs.key_tile(tiles[tiles.size() / 2])
+	var fresh := func() -> int: return Lines.check_route(s.world, WaterRoute, DT.V_SHIP, r.pts)
+	var was: int = s.world.terrain_peek(v.x, v.y)
+	t.check(tr.route_check(s, cid, r) == 0, "civ %d: the way is good" % cid)
+	s.world.set_tile(v.x, v.y, Defs.Terrain.GRASS)
+	var shut: int = tr.route_check(s, cid, r)
+	t.check(shut == Lines.R_BLOCKED and shut == fresh.call(), "civ %d: land at %s shuts it (%d, fresh %d)" % [cid, v, shut, fresh.call()])
+	s.world.set_tile(v.x, v.y, was)
+	t.check(tr.route_check(s, cid, r) == 0 and fresh.call() == 0, "civ %d: water again opens it" % cid)
 
 ## The sliced walk through a water body gives the same id as the planner's own, however small the slices.
 func test_sliced_water_ids(t) -> void:

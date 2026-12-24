@@ -40,6 +40,8 @@ class SeaJob:
 	var _look_d := 0
 	var _fl = null               # the running walk through one water (WaterRoute.Flood)
 	var _plan = null
+	var _old = null              # a plan that is over, being thrown away a little at a time
+	var _end := false            # the answer is known: only _old is left to clear
 
 	func _init(world, capital: Vector2i, berth: Vector2i) -> void:
 		_w = world
@@ -57,19 +59,28 @@ class SeaJob:
 				reason = Lines.R_NO_WATER
 				return true
 		while Time.get_ticks_usec() < end:
-			if _plan != null:
+			if _old != null:
+				if not bool(_old.scrap(end - Time.get_ticks_usec())):
+					return false
+				_old = null
+			elif _end:
+				return true
+			elif _plan != null:
 				if not bool(_plan.step(maxi(200, end - Time.get_ticks_usec()))):
 					return false
 				reason = int(_plan.reason)
-				if reason == Lines.R_OK and (_plan.result as Array).size() >= 2:
-					pts = (_plan.result as Array).duplicate()
-					return true
+				_old = _plan
+				_plan = null
+				if reason == Lines.R_OK and (_old.result as Array).size() >= 2:
+					pts = (_old.result as Array).duplicate()
+					_end = true
+					continue
 				if reason == Lines.R_OK:
 					reason = Lines.R_NO_WATER
 				_failed.append(_best)
-				_plan = null
 				if tries >= TRIES or reason == Lines.R_FAR:
-					return true
+					_end = true
+					continue
 				_r = 0
 				_i = 0
 				_best = Vector2i(-1, -1)
@@ -212,7 +223,9 @@ func way(sim, tr, cid: int, mode: int, port_id: int) -> Dictionary:
 	var got: Dictionary = _done.get(key, {})
 	if not got.is_empty():
 		rec.pts = (got.pts as Array).duplicate()
-		rc = int(got.rc) if int(got.rc) != 0 else tr.route_check(sim, cid, rec)
+		rc = int(got.rc)
+		if rc == 0 and got.map != map:                     # the planner found it on this very water: nothing to follow again
+			rc = tr.route_check(sim, cid, rec)
 		if rc == 0 or got.map == map:                      # a way that still passes stays good after a change elsewhere
 			return {"st": OK if rc == 0 else BAD, "rec": rec, "rc": rc}
 	if _run == null:

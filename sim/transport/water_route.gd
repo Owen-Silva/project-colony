@@ -1114,6 +1114,24 @@ func _drop_search() -> bool:
 	_h = PackedInt64Array()
 	return false
 
+## For a finished plan nobody needs any more: throws its working sets away within `budget` microseconds (a long search
+## leaves tens of thousands of blocks, and freeing them in one go takes over 10 ms). True when nothing is left.
+func scrap(budget: int) -> bool:
+	_dl = Time.get_ticks_usec() + budget
+	var fin := not _drop_search()
+	for d: Dictionary in [_sl, _E]:
+		while fin and not d.is_empty():
+			var ks := []
+			for k in d:
+				ks.append(k)
+				if ks.size() >= 256:
+					break
+			for k in ks:
+				d.erase(k)
+			fin = not _over() or (_sl.is_empty() and _E.is_empty())
+	_dl = 0
+	return fin
+
 # coarse A* (mode 0 vessel, 1 any water) ------------------------------------------------------------------------
 
 const KEY_MASK := (1 << 28) - 1
