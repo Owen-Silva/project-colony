@@ -234,7 +234,11 @@ static func family_index_bad(u) -> Array:
 			var c = p.colony
 			if c == null or c.cit_host == null or c.cit == null:
 				continue
-			for a in c.agents:
+			var men: Array = c.agents.duplicate()
+			var lt = u.bodies[id].letters
+			var away: Array = [] if lt == null else lt.couriers.filter(func(k): return int(k.pid) == int(p.pid)).map(func(k): return k.agent)
+			men.append_array(away)                 # a courier on the road is not in colony.agents
+			for a in men:
 				var idx := int(c.cit.household_of(int(a.id)))
 				var row := int(a.get("hh", 0))
 				if idx != row:
@@ -242,7 +246,7 @@ static func family_index_bad(u) -> Array:
 					for h in c.cit.hh.ids():
 						if c.cit.hh.members[h].has(int(a.id)):
 							is_in.append(int(h))
-					out.append("person %d of player %d on planet %d: family %d by the index, %d by the row, member of %s" % [int(a.id), int(p.pid), int(id), idx, row, is_in])
+					out.append("person %d of player %d on planet %d: family %d by the index, %d by the row, member of %s%s" % [int(a.id), int(p.pid), int(id), idx, row, is_in, ", away as a courier" if away.has(a) else ""])
 	return out
 
 ## The values of the towns' own objects that are not the same right after a load: what the save does not carry.
