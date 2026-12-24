@@ -206,8 +206,9 @@ func test_brick_first_floor_at_signing(t) -> void:
 	pub[R.PLANKS] = 250
 	pub[R.IRON] = 7
 	gov.charter_init({"public_stock": pub})
+	# (iron: Defs.BUILDINGS, the first buildings, cost none, and the office never kept any)
 	for row in [[R.LOGS, DC.store_base(R.LOGS)], [R.STONE, DC.store_base(R.STONE)], [R.CUT_STONE, DC.store_base(R.CUT_STONE)], [R.PLANKS, 250],
-			[R.IRON, 7], [R.BRICKS, 0], [R.STEEL, 0], [R.FOOD, 0], [R.BREAD, 0], [R.CLOTH, 0]]:
+			[R.IRON, 0], [R.BRICKS, 0], [R.STEEL, 0], [R.FOOD, 0], [R.BREAD, 0], [R.CLOTH, 0]]:
 		t.check(int(gov.reserve[row[0]]) == int(row[1]), "%s: keeps %d, wanted %d" % [Defs.RES_NAMES[row[0]], gov.reserve[row[0]], row[1]])
 	gov.charter_init({})
 	t.check(int(gov.reserve[R.LOGS]) == 0, "a town without citizens keeps what it kept: %d" % gov.reserve[R.LOGS])

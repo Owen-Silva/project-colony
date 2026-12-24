@@ -126,7 +126,7 @@ class Probe extends RefCounted:
 		for r: int in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.BRICKS]:
 			o += " %s=%d/%d/%d" % [Defs.RES_NAMES[r], int(c.econ.gov.reserve[r]), int(c.cit.pub[r]), int(c.cit_host._site_need(0, r))]
 		c.cit_host._need_tick = -1        # the sum was taken between two steps: the next step counts its own
-		print("RS seed=%d (reserve/public store/open public sites)%s" % [sd, o])
+		print("SG seed=%d (reserve/public store/open public sites)%s" % [sd, o])
 
 	## One day: the works crew and its places, and the empty places split by who should fill them.
 	func _day(c, day: int) -> void:
