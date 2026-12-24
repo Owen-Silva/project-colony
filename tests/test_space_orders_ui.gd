@@ -492,7 +492,7 @@ func _strip(t, m, s, pad: int) -> void:
 	ShipTest._grow(s, 0, 30)
 	for i in 4:
 		t.check(ShipTest._squad(s, 0, 1, 4, 700, [0, 1]) >= 0, "setup: squad %d" % (i + 1))
-	Fly._do(u, Commands.space_load(0, pad, {"hero": true, "people": Fly._people(u, 2)}))
+	Fly._do(u, Commands.space_load(0, pad, {"people": Fly._people(u, 2)}))   # my hero stays: the strip sits over his bars
 	m.select_building(pad)
 	ClicksRig.settle(m)
 	var chips = m.squad_chips
