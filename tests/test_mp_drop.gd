@@ -2,8 +2,8 @@ extends RefCounted
 ## Lane v021-drop (net/MP_CONTRACT.md "Silence and time-outs"): the host's silence rule, Session.peer_late /
 ## Session.load_done. A player loading a world (a joiner from its welcome until its view is built; every player at a
 ## join's or resync's round trip until a checkpoint hash past it) is never dropped by the 10 s KICK_AFTER_MS rule, only
-## after LOAD_MS; a player in the world (load done) still goes after KICK_AFTER_MS; a time-out reaches the guest as a
-## line (4001 close, close_why), never a bare "Lost connection".
+## after LOAD_MS; one whose load has just ended gets 30 s (v031-settle); a player in the world still goes after
+## KICK_AFTER_MS; a time-out reaches the guest as a line (4001 close, close_why), never a bare "Lost connection".
 
 const Session = preload("res://net/session.gd")
 const World = preload("res://sim/world.gd")
@@ -47,7 +47,7 @@ func test_mp_drop_in_world_silence_still_drops(t) -> void:
 	var a := _peer("active", 50000)
 	t.check(not Session.peer_late(a, 50000 + Session.KICK_AFTER_MS), "active: on time at KICK_AFTER_MS")
 	t.check(Session.peer_late(a, 50001 + Session.KICK_AFTER_MS), "active: late past KICK_AFTER_MS")
-	a["load_ms"] = 0   # a finished load (load_done cleared it) is the 10 s rule again
+	a["load_ms"] = 0   # a load that ended long ago is the 10 s rule again
 	t.check(Session.peer_late(a, 50001 + Session.KICK_AFTER_MS), "active, load done: 10 s rule")
 	var c := _peer("closing", 1000, {"closing_ms": 80000})
 	t.check(not Session.peer_late(c, 80000 + Session.KICK_AFTER_MS), "closing: time to take the close")
@@ -66,21 +66,52 @@ func test_mp_drop_load_done_needs_a_hash_past_the_load(t) -> void:
 	t.check(Session.load_done(300, {"t": "loaded", "u": 300.0}), "'loaded' for this turn does")
 	t.check(not Session.load_done(300, {"t": "loaded", "u": "300"}), "a malformed 'loaded' does not")
 
-## A player who is done before the host is (its word comes first) gets no long wait at all; the next load is a new one.
+## v031-settle: a slow PC's first pictures after a load can hold its game up for 11 to 14 s (two release checks saw it):
+## while its last word came within 30 s of the load's end, a player may be silent for 30 s, and hold the world up for 30.
+func test_mp_drop_settling_silence(t) -> void:
+	var p := _peer("active", 205000, {"load_ms": 0, "settle_ms": 200000})   # last word 5 s after its load ended
+	t.check(not Session.peer_late(p, 205000 + 13000), "5 s after its load, 13 s of silence: kept")
+	t.check(not Session.peer_late(p, 205000 + 30000), "... 30 s: kept")
+	t.check(Session.peer_late(p, 205000 + 31000), "... 31 s: late")
+	p["seen"] = 230000
+	t.check(not Session.peer_late(p, 230000 + 13000), "last word 30 s after its load: still the long wait")
+	p["seen"] = 231000
+	t.check(Session.peer_late(p, 231000 + 11000), "last word 31 s after its load, 11 s of silence: late")
+	t.check(not Session.peer_late(p, 231000 + 10000), "... 10 s: on time")
+	p["seen"] = 199000   # its load was over before the host's, which opened the window: no word since
+	t.check(not Session.peer_late(p, 199000 + 13000), "no word since its load ended, 13 s: kept")
+
+func test_mp_drop_settling_input(t) -> void:
+	var p := _peer("active", 205000, {"load_ms": 0, "settle_ms": 200000, "held": 16000})
+	t.check(not Session.input_late(p, 205000), "5 s after its load, 16 s without input: kept")
+	p["held"] = 30000
+	t.check(not Session.input_late(p, 205000), "... 30 s: kept")
+	p["held"] = 31000
+	t.check(Session.input_late(p, 205000), "... 31 s: late")
+	p["seen"] = 231000
+	p["held"] = 16000
+	t.check(Session.input_late(p, 231000), "31 s after its load, 16 s without input: late")
+	p["held"] = 15000
+	t.check(not Session.input_late(p, 231000), "... 15 s: on time")
+
+## A player who is done before the host is (its word comes first) has no load to wait for, but its game has only just
+## loaded: the 30 s window opens. The next load is a new one and closes it.
 func test_mp_drop_loaded_before_the_host(t) -> void:
 	var s = Session.new()
 	var p := _peer("active", 5000, {"loaded_u": 300})
 	s._loading(p, 300)
-	t.check(int(p.get("load_ms", 0)) == 0, "loaded before the host was: the 10 s rule")
+	t.check(int(p.get("load_ms", 0)) == 0, "loaded before the host was: no load to wait for")
+	t.check(int(p.get("settle_ms", 0)) > 0, "... but its load has just ended")
 	s._loading(p, 420)
 	t.check(int(p.get("load_ms", 0)) > 0 and int(p.load_u) == 420, "the next join is a new load")
+	t.check(int(p.get("settle_ms", 0)) == 0, "... and starts clean")
 	var j := _peer("joining", 5000)
 	s._loading(j, 0)
 	t.check(int(j.get("load_ms", 0)) > 0, "a joiner from its welcome on")
 	s.free()
 
 ## Bob joins, and Sam's line goes dead right after Sam's world stands again, before his next checkpoint (his hashes are
-## held back here): the world waits 10 s for him, not 120. Bob's game (a bare connection) really loads: he is kept.
+## held back here): the world waits 30 s for him, never 120. Bob's game (a bare connection) really loads: he is kept.
 func test_mp_drop_line_dead_after_a_join(t) -> void:
 	var r = Rig.new(t, "drop_after_join")
 	if r.h == null:
@@ -99,12 +130,16 @@ func test_mp_drop_line_dead_after_a_join(t) -> void:
 		"Bob is sent the world, Sam's is loaded again: '%s'" % x.why())
 	r.wait(300)                 # Sam's next frames: his word is with the host
 	r.clients.erase(c)          # and now his game says nothing more
-	# As if 11 s had passed: his last word is moved back. Never load_ms: the test is seconds old, so that would reach 0,
+	# As if 13 s had passed, then 31: his last word is moved back. Never load_ms: the test is seconds old, so that would reach 0,
 	# which means "not loading". Bob's row is asked about a later time instead.
 	var sam: Dictionary = r.row("Sam")
-	sam.seen = int(sam.seen) - Session.KICK_AFTER_MS - 1000
+	t.check(int(sam.get("load_ms", 1)) == 0, "the host knows Sam's load is over")
+	sam.seen = int(sam.seen) - 13000
 	r.wait(200)
-	t.check(r.logged("Sam timed out") > 0, "11 s of silence after his load: Sam is out")
+	t.check(r.logged("Sam timed out") == 0, "13 s of silence right after his load: kept")
+	sam.seen = int(sam.seen) - 18000
+	r.wait(200)
+	t.check(r.logged("Sam timed out") > 0, "31 s: Sam is out, long before 120")
 	var b: Dictionary = r.row("Bob")
 	var now := Time.get_ticks_msec()
 	t.check(String(b.get("state", "")) == "active" and int(b.get("load_ms", 0)) > 0, "Bob is still loading")
@@ -112,6 +147,56 @@ func test_mp_drop_line_dead_after_a_join(t) -> void:
 	t.check(not b.is_empty() and not Session.peer_late(b, now + 60000), "... and after 60 s")
 	c.close()
 	c.free()
+	r.stop()
+
+## v031-settle: Sam's game says "loaded" and then freezes for 13 s: once just joined, once as the older player while Ann
+## joins. Each time everybody reads who is waited for, and he plays on in his colony without a new copy of the world.
+func test_mp_drop_freeze_after_loaded(t) -> void:
+	var r = Rig.new(t, "drop_freeze")
+	if r.h == null:
+		return
+	var c = r.join("drop-frz-sam-0123456789abcdef", "Sam")
+	_freeze(t, r, c, null, "just joined")
+	var ann = r.join("drop-frz-ann-0123456789abcdef", "Ann")
+	t.check(r.inside(ann), "Ann is in: '%s'" % r.ended(ann))
+	_freeze(t, r, c, ann, "Ann joins")
+	t.check(r.logged("again (desync)") == 0, "nobody needed a new copy of the world")
+	r.stop()
+
+func _freeze(t, r, c, other, when: String) -> void:
+	r.pump(func(): return int(r.row("Sam").get("load_ms", 1)) == 0, 20000)
+	t.check(r.inside(c) and int(r.row("Sam").get("load_ms", 1)) == 0, "%s: Sam's load is over: '%s'" % [when, r.ended(c)])
+	var pid: int = c.my_pid
+	r.clients.erase(c)   # his game stands still
+	r.wait(100)          # what it had sent is read
+	var sam: Dictionary = r.row("Sam")
+	if not sam.is_empty():
+		sam.seen = int(sam.seen) - 13000
+	r.pump(func(): return r.h.line_now == "Waiting for Sam..." and (other == null or other.line_now == "Waiting for Sam..."), 4000)
+	t.check(r.h.line_now == "Waiting for Sam...", "%s: the host reads who is waited for: '%s'" % [when, r.h.line_now])
+	if other != null:
+		t.check(other.line_now == "Waiting for Sam...", "%s: so does the other player: '%s'" % [when, other.line_now])
+	t.check(r.logged("Sam timed out") == 0, "%s: 13 s frozen right after his load: not timed out" % when)
+	r.clients.append(c)
+	t.check(r.turns(40) and r.inside(c), "%s: he plays on: '%s'" % [when, r.ended(c)])
+	t.check(int(r.row("Sam").get("pid", -9)) == pid and c.my_pid == pid, "%s: in the same colony" % when)
+	t.check(other == null or r.inside(other), "%s: the other player is still in" % when)
+
+## While a player loads, the turn the world stands at waits for it: that wait is the load's, and is not held against it
+## when the load ends a moment before its first input is here.
+func test_mp_drop_long_load_is_not_held_against_him(t) -> void:
+	var r = Rig.new(t, "drop_held")
+	if r.h == null:
+		return
+	var x = r.knock("drop-held-bob-0123456789abcdef", r.h.code)
+	x.say({"t": "names", "name": "Bob", "civ": "Bobland"})
+	t.check(r.pump(func(): return int(r.row("Bob").get("held", 0)) > 0, 10000), "the world waits for Bob, who loads: '%s'" % x.why())
+	var b: Dictionary = r.row("Bob")
+	b["held"] = 40000   # a slow PC: 40 s of it
+	x.say({"t": "loaded", "u": int(b.get("load_u", 0))})
+	r.wait(500)
+	t.check(r.logged("has loaded the world") > 0, "the host has his word")
+	t.check(r.logged("Bob timed out") == 0 and String(r.row("Bob").get("state", "")) == "active", "he is not taken out for it: '%s'" % x.why())
 	r.stop()
 
 ## The same player opens the game a second time: the first window says why it is out, in a friend's game and on a server.
