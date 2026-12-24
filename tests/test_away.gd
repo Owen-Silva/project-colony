@@ -115,7 +115,7 @@ func test_away_old_save_offers_keep_their_time(t) -> void:
 	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "it loads")
 	for i in 2:
 		var e: Dictionary = q.deals.deals[-1]
-		t.check(Deals.rests(e) and Deals.left(e, q.tick) == 700, "load %d: the deal has %d of 700 ticks left" % [i, Deals.left(e, q.tick)])
+		t.check(Deals.rests(e) and q.deals.left(e, q.tick) == 700, "load %d: the deal has %d of 700 ticks left" % [i, q.deals.left(e, q.tick)])
 		t.check(q.relations.offer_rests(0, 1) and q.relations.offer_left(0, 1, q.tick) == 900, "load %d: the peace offer has %d of 900" % [i, q.relations.offer_left(0, 1, q.tick)])
 		if i == 0:
 			_steps(q, 40)

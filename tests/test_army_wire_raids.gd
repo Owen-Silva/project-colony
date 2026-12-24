@@ -165,7 +165,7 @@ func test_wr_shield_goes_up_during_the_raid(t) -> void:
 			w.raids.reprotect(0, w.tick)
 		elif how == "away":
 			w.raids.set_presence(0, false, w.tick)
-			w.raids.past_grace(w.tick)
+			w.raids.past_grace(0, w.tick)
 		t.check(w.raids.colony_shielded(0, w.tick) == (how != "none"), how + ": the shield")
 		t.check(w.raids.raid_state(rid) == Raids.RS_ASSAULT, how + ": they are here")
 		var end: int = w.tick + Defs.DAY_TICKS * 2
