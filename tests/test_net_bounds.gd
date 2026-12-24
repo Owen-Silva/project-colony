@@ -42,6 +42,37 @@ static func _old_run(x: int, y: int, x2: int, y2: int) -> Array:
 		out.append(Vector2i(posmod(x2, Defs.WORLD_W), y + signi(y2 - y) * i))
 	return out.slice(0, Industry.ROAD_RUN_MAX)
 
+## Lane kept-fix: the loops stop at ROAD_RUN_MAX. The same tiles as the cut of the whole run, in every direction, on both
+## sides of the most a run may hold and across the seam.
+func test_road_run_stops_like_the_cut(t) -> void:
+	var n: int = Industry.ROAD_RUN_MAX
+	var bad: Array = []
+	var seen := 0
+	for x: int in [0, 700, Defs.WORLD_W - 2]:
+		for dx: int in [0, 1, 7, n - 2, n - 1, n, n + 1, 1000, Defs.WORLD_W / 2]:
+			for dy: int in [0, 1, 7, n - 8, n - 7, n - 1, n, n + 1, 1000]:
+				for s: Vector2i in [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+					var a := [x, 2000, x + dx * s.x, 2000 + dy * s.y]
+					var was := _old_run(a[0], a[1], a[2], a[3])
+					seen += 1
+					if Industry.road_run(a[0], a[1], a[2], a[3]) != was or was.size() != mini(dx + dy + 1, n):
+						bad.append(a)
+	t.check(seen == 972 and bad.is_empty(), "%d of %d drags differ: %s" % [bad.size(), seen, bad.slice(0, 4)])
+
+## The longest drag there is costs what the longest run that is kept costs.
+func test_road_run_builds_only_what_it_keeps(t) -> void:
+	var n: int = Industry.ROAD_RUN_MAX
+	var us := [0, 0]
+	for i in 100:
+		for k in 2:
+			var a: Array = [[5, 10, 5 + n - 1, 10], [5, 0, 5 + Defs.WORLD_W / 2 - 1, Defs.WORLD_H - 1]][k]
+			var t0 := Time.get_ticks_usec()
+			var run := Industry.road_run(a[0], a[1], a[2], a[3])
+			us[k] += Time.get_ticks_usec() - t0
+			if run.size() != n:
+				t.check(false, "%s: %d tiles" % [a, run.size()])
+	t.check(us[1] < 10 * maxi(us[0], 1), "100 of the longest drags %d us, 100 of %d tiles %d us" % [us[1], n, us[0]])
+
 func test_road_run_on_map_unchanged(t) -> void:
 	t.check(Industry.road_run(5, 10, 5, 10) == [Vector2i(5, 10)], "one tile")
 	t.check(Industry.road_run(5, 10, 7, 12) == [Vector2i(5, 10), Vector2i(6, 10), Vector2i(7, 10), Vector2i(7, 11),
