@@ -241,7 +241,8 @@ func test_trip_words(t) -> void:
 		var port := Sea._port(s, DT.P_HARBOUR if mode == DT.M_SHIP else DT.P_AIRPORT)
 		Sea._route(s, cid, port, true, mode)
 		tr.far_ticks = 1
-		# a plane carries light goods only: light things to sell, and food to buy
+		# a plane carries light goods only: light things to sell, and bread to buy (they must know how to bake it)
+		s.civs.life.civ[cid].tech = maxi(3, int(s.civs.life.civ[cid].tech))
 		s.colony.sandbox = true
 		for r in Defs.RES_COUNT:
 			var food: bool = s.colony.is_food(r)
@@ -304,6 +305,10 @@ func test_real_water_routes(t) -> void:
 	var found := 0
 	var worst := 0
 	var worst_all := 0
+	var worst_ask := 0
+	var worst_sim := 0
+	var all_steps := 0
+	var slow_steps := 0                              # over 4 ms
 	for seed in [4242, 6330, 77]:
 		var s = Sim.new()
 		s.new_game(seed, -1, -1, Sim.GEN_GAME)       # the kind of world the game makes: continents and seas
@@ -324,22 +329,58 @@ func test_real_water_routes(t) -> void:
 			var t0 := Time.get_ticks_usec()
 			var steps := 0
 			var w: Dictionary = tw.way(s, tr, cid, DT.M_SHIP, port)
-			tw.worst_us = 0
+			var longest := 0
 			while int(w.st) == TradeWay.FINDING and steps < 20000:
 				steps += 1
+				tw.worst_us = 0
 				tw.step()
+				longest = maxi(longest, tw.worst_us)
+				slow_steps += 1 if tw.worst_us > 4000 else 0
+				var t1 := Time.get_ticks_usec()
 				w = tw.way(s, tr, cid, DT.M_SHIP, port)
+				worst_ask = maxi(worst_ask, Time.get_ticks_usec() - t1)
+			all_steps += steps
 			var us := Time.get_ticks_usec() - t0
-			worst = maxi(worst, tw.worst_us)
+			worst = maxi(worst, longest)
 			worst_all = maxi(worst_all, us)
 			t.check(int(w.st) != TradeWay.FINDING, "seed %d civ %d: the search ends (%d steps)" % [seed, cid, steps])
 			print("reach3 seed %d civ %d: %s, %d points, %d steps, longest %d us, all %d us" % [seed, cid,
-				"ok" if int(w.st) == TradeWay.OK else Trade.route_reason_text(int(w.rc), DT.M_SHIP), w.rec.pts.size(), steps, tw.worst_us, us])
+				"ok" if int(w.st) == TradeWay.OK else Trade.route_reason_text(int(w.rc), DT.M_SHIP), w.rec.pts.size(), steps, longest, us])
 			if int(w.st) == TradeWay.OK:
 				found += 1
 				s.enqueue(Trade.cmd_route(cid, DT.M_SHIP, port, w.rec.pts, true))
 				s.apply_due()
+				var t2 := Time.get_ticks_usec()
+				tr.mode_for(s, cid)
+				worst_sim = maxi(worst_sim, Time.get_ticks_usec() - t2)
 				t.check(int(tr.last_reason) == 0 and tr.routes.has(cid), "seed %d civ %d: the sim takes the route (%d)" % [seed, cid, tr.last_reason])
-	print("reach3 found %d routes, longest step %d us, longest search %d us" % [found, worst, worst_all])
+	print("reach3 found %d routes, longest step %d us, %d of %d steps over 4 ms, longest search %d us, asking again %d us, mode_for %d us" % [
+		found, worst, slow_steps, all_steps, worst_all, worst_ask, worst_sim])
 	t.check(found > 0, "some civs can come by ship (%d)" % found)
-	t.check(worst < 40000, "no step holds a frame up (%d us)" % worst)
+	t.check(worst < 16000, "no step holds a frame up (%d us)" % worst)
+	t.check(slow_steps * 100 <= all_steps, "a step stays under 4 ms (%d of %d did not)" % [slow_steps, all_steps])
+	t.check(worst_ask < 16000, "asking with the way known holds no frame up (%d us)" % worst_ask)
+
+## The sliced walk through a water body gives the same id as the planner's own, however small the slices.
+func test_sliced_water_ids(t) -> void:
+	var a = Sim.new()
+	a.new_game(4242, -1, -1, Sim.GEN_GAME)
+	var b = Sim.new()
+	b.new_game(4242, -1, -1, Sim.GEN_GAME)
+	var n := 0
+	var waters := {}
+	for i in 4000:
+		var v := Vector2i(posmod(i * 7919, Defs.WORLD_W), 2 + (i * 104729) % (Defs.WORLD_H - 4))
+		if n >= 25 or int(a.world.terrain_peek(v.x, v.y)) != Defs.Terrain.WATER:
+			continue
+		n += 1
+		var want: int = WaterRoute.component_of(a.world, v)
+		var job := TradeWay.SeaJob.new(b.world, v, v)
+		var got := -2
+		var calls := 0
+		while got == -2 and calls < 200000:
+			calls += 1
+			got = job._body_of(v, 0)                       # no time at all: one piece of work a call
+		waters[want] = true
+		t.check(got == want, "%s: water %d, in slices %d (%d calls)" % [v, want, got, calls])
+	t.check(n >= 10 and waters.size() >= 2, "enough waters looked at (%d tiles, %d waters)" % [n, waters.size()])

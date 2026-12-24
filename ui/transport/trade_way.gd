@@ -14,7 +14,7 @@ const DT = preload("res://sim/transport/defs_transport.gd")
 const Lines = preload("res://sim/transport/lines.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
 
-const STEP_US := 2000
+const STEP_US := 3000             # a step stops at the first piece of work past this (under 4 ms a frame)
 const FINDING := 0
 const OK := 1
 const BAD := 2
@@ -36,6 +36,9 @@ class SeaJob:
 	var _best := Vector2i(-1, -1)
 	var _bd := 1 << 30
 	var _failed: Array = []
+	var _look_t := Vector2i(-1, -1)   # a shore tile found, its water not known yet, and its distance
+	var _look_d := 0
+	var _fl = null               # the running walk through one water (WaterRoute.Flood)
 	var _plan = null
 
 	func _init(world, capital: Vector2i, berth: Vector2i) -> void:
@@ -47,7 +50,9 @@ class SeaJob:
 	func step(budget: int) -> bool:
 		var end := Time.get_ticks_usec() + budget
 		if _body == -2:
-			_body = WaterRoute.component_of(_w, _berth)
+			_body = _body_of(_berth, end)
+			if _body == -2:
+				return false
 			if _body == -1:
 				reason = Lines.R_NO_WATER
 				return true
@@ -69,6 +74,14 @@ class SeaJob:
 				_i = 0
 				_best = Vector2i(-1, -1)
 				_bd = 1 << 30
+			elif _look_t.x >= 0:
+				var id := _body_of(_look_t, end)
+				if id == -2:
+					return false
+				if id == _body:
+					_bd = _look_d
+					_best = _look_t
+				_look_t = Vector2i(-1, -1)
 			elif _r > Trade.COAST_R or _bd <= _r:
 				if _bd == 1 << 30:
 					if tries == 0:
@@ -105,10 +118,37 @@ class SeaJob:
 		for f: Vector2i in _failed:
 			if Trade.road_tiles(f, t) < TRY_GAP:
 				return
-		if WaterRoute.component_of(_w, t) != _body:
-			return
-		_bd = d
-		_best = t
+		_look_t = t
+		_look_d = d
+
+	## WaterRoute.component_of a little at a time (a sea nobody looked at yet takes most of a second): the same id, or
+	## -2 = not known yet, ask again next step.
+	func _body_of(t: Vector2i, end: int) -> int:
+		var c = WaterRoute._cache_of(_w)
+		if _fl == null:
+			var x := Defs.wrap_x(t.x)
+			var bk: int = (t.y >> 3) * WaterRoute.BW + (x >> 3)
+			var l: int = c.block(_w, bk)[1][(t.y & 7) * WaterRoute.B + (x & 7)]
+			if l == 0:
+				return -1
+			var r: int = c.lookup(_w, bk * 64 + l)
+			if r != -1:
+				return r
+			_fl = WaterRoute.Flood.new(c, _w, bk * 64 + l)
+		while true:
+			for nb: int in _fl.next_blocks():
+				if not c.fresh(_w, nb):
+					c.block(_w, nb)
+					if Time.get_ticks_usec() >= end:
+						return -2
+			_fl.dl = end
+			if bool(_fl.unit()):
+				break
+			if Time.get_ticks_usec() >= end:
+				return -2
+		var id: int = _fl.id
+		_fl = null
+		return id
 
 	func _wet(x: int, y: int) -> bool:
 		return int(_w.terrain_peek(x, y)) == Defs.Terrain.WATER
