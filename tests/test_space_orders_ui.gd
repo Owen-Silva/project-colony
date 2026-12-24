@@ -502,3 +502,39 @@ func _change(t, m, _s, pad: int) -> void:
 	t.check(u.ship(id).at == want and int(u.ship(id).phase) == 1, "the ship lands there now: %s, not %s" % [want, u.ship(id)])
 	Fly._arrive(u, id)
 	t.check(u.bodies.has(to) and not u.bodies[to].player(0).colony.buildings.is_empty(), "and it landed")
+
+## A click on the title of the ship's card opens the name window, and Save gives the ship its name.
+func scene_test_space_rename_ship(t) -> void:
+	_with_town(t, "space_name/", _rename)
+
+func _rename(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"hero": true, "people": Fly._people(u, 2)}))
+	var id: int = u.fleet.next_id - 1
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, id)
+	m.show_body(to)
+	m._process(0.016)
+	m.space_ui.open_ship(id)
+	var card = m.space_ui.card
+	var was: String = u.ship(id).name
+	t.check(card.title.is_visible_in_tree() and card.title.text == was and card.title.mouse_filter == Control.MOUSE_FILTER_STOP, "the title: '%s'" % card.title.text)
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = true
+	card.title.gui_input.emit(e)
+	var w = m.wp_dialog
+	t.check(w.is_open() and w.edit.text == was and w.edit.max_length == Flights.NAME_MAX, "the window has its name: '%s'" % w.edit.text)
+	t.check(not w.info.is_visible_in_tree() and not w.swatches[0].is_visible_in_tree() and not w.xy_row.is_visible_in_tree() and not w.delete_btn.is_visible_in_tree(), "and nothing of a waypoint")
+	var marks: int = m.sim.explore.waypoints.size()
+	w.edit.text = "Star Hopper"
+	w.save_btn.pressed.emit()
+	u.step()
+	t.check(not w.is_open() and u.ship(id).name == "Star Hopper" and m.sim.explore.waypoints.size() == marks, "named: '%s'" % u.ship(id).name)
+	m.space_ui.refresh()
+	t.check(card.title.text == "Star Hopper", "the card says so: '%s'" % card.title.text)
+	w.open_new(m.sim, 5, 5)
+	t.check(w.swatches[0].is_visible_in_tree() and w.info.is_visible_in_tree() and w.edit.max_length == w.Explore.WP_NAME_MAX, "a waypoint still has its colours")
+	w.close()

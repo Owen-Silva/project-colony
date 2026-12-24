@@ -108,6 +108,7 @@ func _ready() -> void:
 	card.setup(main.hud_colony)
 	card.row.flight_view = flight_view
 	card.row.flight_pressed.connect(_flight)
+	card.rename_pressed.connect(_rename)
 	away = AwayCard.new()
 	main.hud_colony.root.add_child(away)
 	away.setup(main.hud_colony)
@@ -330,6 +331,16 @@ func open_ship(id: int) -> void:
 		return
 	main.deselect()
 	card.show_ship(main.sim, r, main.uni.body_name(int(r["from"])))
+
+## The ship card's title: the name window, and the sim says no when it was left empty.
+func _rename() -> void:
+	var id: int = card.ship
+	var r: Dictionary = main.uni.ship(id)
+	if r.is_empty():
+		return
+	main._release_hands()
+	main.wp_dialog.open_name(main.sim, "Name of the ship", String(r.name), Flights.NAME_MAX,
+		func(nm: String): send_home(Commands.space_name(main.uni.tick, id, nm)))
 
 ## The travel map's button behind a ship.
 func _ship_do(id: int) -> void:
