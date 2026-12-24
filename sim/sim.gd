@@ -3633,11 +3633,13 @@ func _raids_parties() -> void:
 			var home: Array = info.target
 			var near := maxi(absi(Defs.wrap_dx(lx, int(home[0]))), absi(ly - int(home[1]))) <= Raids.LOOT_REACH_TILES
 			if pl == null or pl.colony == null or near or tick >= arrive + Raids.STAY_TICKS:
+				# (away-fix 2: the shield went up, or the player landed again, after they came)
+				var safe: bool = near and raids.colony_shielded(pid, tick)
 				var got := 0
-				if near and pl != null and pl.colony != null:
+				if near and not safe and pl != null and pl.colony != null:
 					got = _raid_rob(pl.colony, int(info.loot_cap_pct), alive * Raids.CARRY_PER_UNIT)
 				var got_arms := 0
-				if near and pl != null and pl.colony != null:   # v0.2.1 L11 (L9 item 3): arms stock and private shops
+				if near and not safe and pl != null and pl.colony != null:   # v0.2.1 L11 (L9 item 3): arms stock and private shops
 					got_arms = Raids.loot_arms(pl.colony.get("arms"), pl.colony.get("arms_market"), int(info.loot_cap_pct),
 						alive * Raids.CARRY_PER_UNIT - got)
 					got += got_arms
@@ -3647,6 +3649,8 @@ func _raids_parties() -> void:
 				for sq in sqs:
 					if army.squads.is_live(sq):
 						army.set_order(sq, AD.Op.RETREAT, int(edge[0]), int(edge[1]))
+				if safe:
+					event(RaidWords.turned_back(info), pid)
 				if got - got_arms > 0:
 					event(RaidWords.carried(info, got - got_arms, "goods"), pid)
 				if got_arms > 0:

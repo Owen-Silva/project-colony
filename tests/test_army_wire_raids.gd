@@ -143,3 +143,42 @@ func test_wr_party_lifecycle(t) -> void:
 	for u in wipe:
 		w.army.kill(u)
 	t.check(w.raids.raid_info(rid).is_empty() and w.raids.party_squads(rid).is_empty(), "wiped party resolved")
+
+## away-fix 2: a shield that goes up while the bandits are already in the field: they turn back with nothing and say so
+## once. The same party in a twin world without the shield robs. ("How" the shield came: he left, or a new landing.)
+func test_wr_shield_goes_up_during_the_raid(t) -> void:
+	var s = Sim.new()
+	s.new_game(9001)
+	s.enqueue({"type": "difficulty", "value": 2, "tick": 0})
+	var cap: int = Defs.DAY_TICKS * 5
+	while s.raids.parties.is_empty() and s.tick < cap:
+		s.step()
+	if s.raids.parties.is_empty():
+		t.check(false, "a party materialized within 5 days")
+		return
+	var rid: int = s.raids.party_raids()[0]
+	var text: String = SaveSystem.to_json(s, 1)
+	for how: String in ["none", "away", "new"]:
+		var w = Sim.new()
+		SaveSystem.from_json(text, w)
+		if how == "new":
+			w.raids.reprotect(0, w.tick)
+		elif how == "away":
+			w.raids.set_presence(0, false, w.tick)
+			w.raids.past_grace(w.tick)
+		t.check(w.raids.colony_shielded(0, w.tick) == (how != "none"), how + ": the shield")
+		t.check(w.raids.raid_state(rid) == Raids.RS_ASSAULT, how + ": they are here")
+		var end: int = w.tick + Defs.DAY_TICKS * 2
+		while w.tick < end and w.raids.raid_state(rid) == Raids.RS_ASSAULT:
+			w.step()
+		t.check(w.raids.raid_state(rid) == Raids.RS_LEAVING, how + ": they turned back")
+		var back := 0
+		var carried := 0
+		for e in w.events:
+			back += int(String(e).ends_with("turned back. They took nothing."))
+			carried += int(String(e).contains("carried off"))
+		if how == "none":
+			t.check(w.raids.raid_loot(rid) > 0 and carried > 0 and back == 0, "no shield: loot %d, %d and %d lines" % [w.raids.raid_loot(rid), carried, back])
+		else:
+			t.check(w.raids.raid_loot(rid) == 0, "%s: they carried off %d" % [how, w.raids.raid_loot(rid)])
+			t.check(back == 1 and carried == 0, "%s: %d lines say they took nothing, %d that they did" % [how, back, carried])
