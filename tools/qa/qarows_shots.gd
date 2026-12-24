@@ -36,6 +36,15 @@ func hover(c: Control) -> void:
 		await process_frame
 	await create_timer(1.2).timeout
 
+## Take the mouse off again: its note would stand in every later picture.
+func unhover() -> void:
+	var mv := InputEventMouseMotion.new()
+	mv.position = Vector2(4, 4)
+	mv.global_position = Vector2(4, 4)
+	root.push_input(mv, true)
+	main.mouse_override = Vector2(4, 4)
+	await create_timer(0.5).timeout
+
 func _hud() -> void:
 	var c = s.players[0].colony
 	c.produced[R.CUT_STONE] = 70
@@ -45,12 +54,23 @@ func _hud() -> void:
 	var chip: Control = hc._res_chips[R.STONE]
 	info("stone tip '%s' chip shown %s" % [chip.tooltip_text, chip.is_visible_in_tree()])
 	ok("stone_tip", chip.tooltip_text.contains("The mason has turned 140 stone into 70 cut stone."), chip.tooltip_text)
-	if chip.is_visible_in_tree():
+	if hc._tick_row.is_visible_in_tree():       # a click on the bar opens the list of every good: the stone count is in it
+		hc.toggle_grid(true)
+		await settle()
+	if ok("stone_count_shown", chip.is_visible_in_tree(), "hidden"):
 		await hover(chip)
-	elif hc._tick_row.is_visible_in_tree():
+		await shot("stone_hover")
+		await unhover()
+	hc.toggle_grid(false)
+	if hc._tick_row.is_visible_in_tree():       # out of stone: the red 0 on the bar says it too
+		var had := int(c.stock[R.STONE])
+		c.stock[R.STONE] = 0
+		await settle()
+		ok("red_zero_tip", String(hc._tick_row.tooltip_text).contains("The mason has turned 140 stone"), hc._tick_row.tooltip_text)
 		await hover(hc._tick_row)
-	await shot("stone_hover")
-	main.mouse_override = Vector2(4, 4)
+		await shot("stone_out")
+		await unhover()
+		c.stock[R.STONE] = had
 	s.day_time = Defs.NIGHT_START + 10
 	c.night_call = true
 	for a in c.agents:
@@ -142,7 +162,12 @@ func _run() -> void:
 	for at in [40, 90]:
 		sc.scroll_vertical = at * int(GameThemeQ.ui_scale)
 		await page("civ_list_%d" % at)
+	await reveal(desk.civs.rows.get(ids[1]))
+	await hit("row_b", desk.civs.rows.get(ids[1]))      # `a` has an offer open: no second one goes to it
+	await create_timer(0.7).timeout
+	await reveal(n("OfferAgreement"))
 	await hit("offer", n("OfferAgreement"))
+	ok("form_open", n("SendAgreement") != null and n("SendAgreement").is_visible_in_tree(), "the agreement form is not open")
 	await hit("add", n("AddTerm"))
 	await pick(n("Kind", _row_i(1)), Diplo.MAP)
 	await page("civ_form")

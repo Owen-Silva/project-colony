@@ -15,6 +15,7 @@ for R in ${QAROWS_RES:-1280x720 1920x1080 393x852 320x568}; do
 	timeout 600 $G --path . --resolution $R --rendering-driver opengl3 -s tools/qa/qarows_shots.gd --no-title \
 		-- --out=shots --tag=$R > qarows_$R.log 2>&1
 	echo "exit $?"
+	grep -E "LETTERSQA (FAIL|SUMMARY)" qarows_$R.log | cut -c1-600   # first, whole: a flood of errors hid them once
 	grep -E "LETTERSQA|SCRIPT ERROR|Parse Error|Error calling method|ERROR:" qarows_$R.log | grep -vE "^LETTERSQA (SHOT|PASS)" | cut -c1-900 | head -80
 	grep -A3 -E "SCRIPT ERROR|Parse Error" qarows_$R.log | head -40
 	grep -q "LETTERSQA SUMMARY pass=[0-9]* fail=0 shots=[0-9]* errors=0 res=$R" qarows_$R.log || bad="$bad $R"
