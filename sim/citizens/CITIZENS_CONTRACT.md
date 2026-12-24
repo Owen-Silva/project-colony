@@ -115,6 +115,12 @@ cit_desirability(bid: int) -> Dictionary # v0.2.4 LV-CIT: LevelsGrowth.desirabil
 cit_upgrade(bid: int, hid: int, tick: int) -> String   # household hid starts bid's step one level up from its
                                          # claims (Levels.apply_upgrade, by = hid); "" = started, else why not
 cit_upgrades_running() -> int            # households' upgrades under way (up_by > 0): the colony-wide cap
+cit_next_able(mem, list, i) -> int       # first household from list[i] on whose first person has life stage 0
+cit_next_grown(mem, list, i) -> int      # first household from list[i] on with three or more grown-ups (Weddings: at most 60 a day)
+cit_full_home(bid, h, n) -> int          # level of bid when it is h's own, finished, not growing, full with n; else -1
+cit_savings() -> [money, colonists]      # after the charter: what the working classes hold above their kept days
+cit_growth_offer() -> [steps, spare]     # {level: [price, [[good, n]]]} a home can take today, {good: n to spare}
+cit_grow_home(bid, hid, price, tick) -> String   # the step starts and the family pays the treasury ("" = done)
 cit_terrain(x: int, y: int) -> int       # Defs.Terrain
 cit_road(x: int, y: int) -> int          # 0 none, 1 path, 2 road
 cit_building_pos(bid: int) -> Dictionary   # cit_building's kind, x, y, done only ({} = none)

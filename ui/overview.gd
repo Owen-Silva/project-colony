@@ -10,6 +10,7 @@ extends CanvasLayer
 ## first, the public food only as rations: all of it feeds people). Made the first time citizens are on; with citizens
 ## off the screen is as before (no extra nodes).
 
+const FamiliesPanel = preload("res://ui/families_panel.gd")
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")   # lane panel-1222: crew_max, a building's places at its level
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -130,10 +131,20 @@ func _init() -> void:
 	# simp-b 5a: "People", the top bar's word and number (EUI.people_count: people_parts[0] with jobs on, else population)
 	for k in ["People", "Working"] + JOBS_ROWS + ["Idle", "Resting", "Asleep", "Children", "Beds", "Sheltered", "Downed"]:
 		values[k] = _kv(people, k)
+	# lane births: the card's title and its first row were the same word; now the row is the title, which gives its height to
+	# the second line of Beds (the left column is as tall as a 720p screen can show)
+	(people.get_child(0) as Control).visible = false
+	var people_k := (values["People"] as Label).get_parent().get_child(0) as Label
+	people_k.add_theme_color_override("font_color", AMBER)
+	people_k.modulate = Color.WHITE
 	for k in ["Resting", "Asleep", "Children"]:                 # shown with citizens on (refresh)
 		(values[k] as Label).get_parent().visible = false
 	for k in JOBS_ROWS:                                         # lane v021-uipolish: shown with wage jobs on (refresh)
 		(values[k] as Label).get_parent().visible = false
+	var beds_l := values["Beds"] as Label
+	GameTheme.set_min(beds_l.get_parent().get_child(0) as Control, Vector2.ZERO)     # lane births: room for "113 for newcomers"
+	beds_l.mouse_filter = Control.MOUSE_FILTER_PASS
+	beds_l.tooltip_text = "People and beds. A family's own home sleeps only that family, so a newcomer needs a bed in a public home."
 	var food := _card(left, "Food & work")
 	for k in ["Food", "Productivity", "Drought"]:
 		values[k] = _kv(food, k)
@@ -187,7 +198,7 @@ func _init() -> void:
 	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	values["Stored"] = _kv(head_row, "Stored")
 	values["Stored"].get_parent().size_flags_vertical = Control.SIZE_SHRINK_END   # sits on the head's baseline side
-	mid.add_child(preload("res://ui/families_panel.gd").new())   # lane families: the Families card (refreshes itself)
+	mid.add_child(FamiliesPanel.new())   # lane families: the Families card (refreshes itself)
 
 	var bcard := _card(cards, "Buildings")
 	bld_scroll = ScrollContainer.new()
@@ -287,7 +298,7 @@ func refresh(sim) -> void:
 		_put("Resting", str(ip.y))
 		_put("Asleep", str(day[2]))
 		_put("Children", str(day[4]))
-	_put("Beds", "%d / %d" % [pop, int(c.housing_capacity())] if c.has_method("housing_capacity") else "-")
+	_put("Beds", _beds_text(c, pop) if c.has_method("housing_capacity") else "-")
 	_put("Sheltered", "%d / %d" % [int(c.sheltered_count()), int(c.shelter_capacity())])
 	var down := int(c.downed_count())
 	_put("Downed", str(down), WARN if down > 0 else Color.WHITE)
@@ -567,6 +578,20 @@ func _card(parent: Control, head: String) -> VBoxContainer:
 	box.add_child(v)
 	_label(v, head, 20).add_theme_color_override("font_color", AMBER)
 	return v
+
+## "298 / 386, 13 for newcomers" (lane births): in a town with families most free beds are in somebody's own home. The
+## newcomers' part is counted when FamiliesPanel.stop_key says so (once a day, or the beds changed).
+var _new_key := ""
+var _new_beds := 0
+func _beds_text(c, pop: int) -> String:
+	var t := "%d / %d" % [pop, int(c.housing_capacity())]
+	if c.get("cit_host") == null:
+		return t
+	var key: String = FamiliesPanel.stop_key(c)
+	if key != _new_key:
+		_new_key = key
+		_new_beds = int(c.cit_host.newcomer_beds())
+	return "%s,\n%d for newcomers" % [t, _new_beds]
 
 func _kv(parent: Control, key: String) -> Label:
 	var h := HBoxContainer.new()

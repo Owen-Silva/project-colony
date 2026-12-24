@@ -1493,6 +1493,11 @@ static func may_site(a: Dictionary, b: Dictionary) -> bool:
 		return int(a.get("gov", 0)) == 1
 	return own == int(a.get("hh", 0))
 
+## Lane births: after the charter a family pays the town for its bigger home, so the town's crew works on it too (most
+## families have everybody in a job by then, and their homes would stand half done).
+func crew_helps(a: Dictionary) -> bool:
+	return cit.chartered and int(a.get("gov", 0)) == 1
+
 ## Who may take a job at a building through set_workers (the +/- and auto-assign): crew at public buildings only;
 ## families staff their own buildings through their reviews. v0.2.1 jobs (lane v021-J2): with jobs on, only a crew
 ## member who qualifies for the kind (DefsCit.QUAL_OF_KIND: skill level and / or credential).
@@ -1563,8 +1568,8 @@ func avail_for(b: Dictionary, r: int) -> int:
 ## sites still need, and never leaves the state's reserve lying: that stock is kept for the town's own building, and a
 ## new site draws it too (panel-1222: a level 4 storage waited on its last steel and concrete for good).
 func avail_up(b: Dictionary, r: int) -> int:
-	if int(b.get("own", 0)) != 0:
-		return avail_for(b, r)
+	if int(b.get("own", 0)) != 0 and not cit.chartered:
+		return avail_for(b, r)              # (after the charter a family has paid for its goods: they lie in the public store)
 	var have: int = cit.held(0, r)
 	return have if have <= 0 else have - (_site_need(0, r) - int(_need_up.get(r, 0)))
 
@@ -1635,7 +1640,7 @@ func _site_need(own: int, r: int) -> int:
 		# steel put in for a level 4 storage went on the market) and the workshops use them up.
 		for id in col._upg:
 			var u = col.building(int(id))
-			if u == null or not u.has("up") or int(u.get("own", 0)) != 0 or col._skip_unreachable(u):
+			if u == null or not u.has("up") or (int(u.get("own", 0)) != 0 and not cit.chartered) or col._skip_unreachable(u):
 				continue
 			var step: Array = Levels.step_cost(String(u.kind), int(u.up))
 			for q in mini(step.size(), Defs.RES_COUNT):
@@ -2235,6 +2240,78 @@ func _agent(aid: int) -> Variant:            # Variant: an untyped return is inf
 			return ags[j]
 	return null
 
+## Lane births (weddings.gd): what the daily wedding walk reads, without a record per person or building.
+func cit_ls(aid: int) -> int:
+	var a = _agent(aid)
+	return int(a.get("ls", 0)) if a != null else -1
+
+## Lane births: the first household from list[i] on whose first person is a grown-up under 84 (list.size() = none). One
+## call for the whole search: a big town has hundreds of old people who live alone.
+func cit_next_able(mem: Array, list: PackedInt32Array, i: int) -> int:
+	var ags: Array = c.agents
+	var n: int = ags.size()
+	while i < list.size():
+		var aid: int = mem[list[i]][0]
+		var j: int = _aidx.get(aid, -1)
+		var a = ags[j] if j >= 0 and j < n and ags[j].id == aid else _agent(aid)
+		if a != null and int(a.get("ls", 0)) == 0:
+			break
+		i += 1
+	return i
+
+## Lane births: the first household from list[i] on with three or more grown-ups (list.size() = none), in one call.
+## Children come last in a household, so most are answered after a few of them.
+func cit_next_grown(mem: Array, list: PackedInt32Array, i: int) -> int:
+	var ags: Array = c.agents
+	var n: int = ags.size()
+	while i < list.size():
+		var m: PackedInt32Array = mem[list[i]]
+		var left: int = m.size()             # people who may be grown-ups
+		var k: int = left - 1
+		while k >= 0 and left >= 3:
+			var j: int = _aidx.get(m[k], -1)
+			var a = ags[j] if j >= 0 and j < n and ags[j].id == m[k] else _agent(m[k])
+			if a != null and int(a.get("ls", 0)) == 1:
+				left -= 1
+			elif k < 3:
+				break                        # (a grown-up this far down: _grown_child has the last word)
+			k -= 1
+		if left >= 3:
+			break
+		i += 1
+	return i
+
+func cit_born(aid: int) -> int:
+	var a = _agent(aid)
+	return int(a.get("born", 0)) if a != null else 0
+
+## Beds of a finished building at its level (0 = none, or still a site).
+func cit_home_beds(bid: int) -> int:
+	var b = c.building(bid) if bid > 0 else null
+	return int(Levels.row(b).get("beds", 0)) if b != null and b.done else 0
+
+## [beds in all finished public buildings, [[id, beds] ...] of the public homes among them, lowest id first].
+func cit_public_homes() -> Array:
+	var beds := 0
+	var out: Array = []
+	var up := true                           # ids ascending already (they nearly always are)
+	var last := 0
+	for b in c.buildings:
+		if b.get("own", 0) == 0 and b.done:
+			var n: int = int(Levels.row(b).get("beds", 0))
+			if n > 0:
+				beds += n
+				if DC.is_home(b.kind):
+					out.append([int(b.id), n])
+					up = up and int(b.id) > last
+					last = int(b.id)
+	if not up:
+		out.sort_custom(func(x, y): return x[0] < y[0])
+	return [beds, out]
+
+func cit_bed_balance() -> int:
+	return _bed_balance()
+
 func cit_agent_ids() -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for a in c.agents:
@@ -2308,6 +2385,125 @@ func cit_upgrades_running() -> int:
 		if b != null and int(b.get("up_by", 0)) > 0:
 			n += 1
 	return n
+
+## Lane births (home_growth.gd). The level of home `bid` when it is h's own, finished, not growing and full with n
+## people, else -1.
+func cit_full_home(bid: int, h: int, n: int) -> int:
+	var b = c.building(bid)
+	if b == null or not b.done or int(b.get("own", 0)) != h or b.has("up") or n < int(Levels.row(b).get("beds", 0)):
+		return -1
+	return Levels.lv(b)
+
+## [money the working classes hold above the days of needs they keep back, the colonists it belongs to].
+func cit_savings() -> Array:
+	var e = c.econ
+	if e == null or not e.chartered():
+		return [0, 0]
+	var sum := 0
+	var heads := 0
+	for v in _surplus(e):
+		sum += int(v)
+	for k in DE.WORK_CLS:
+		heads += int(e.households.pop(k))
+	return [sum, heads / DE.BED_SCALE]
+
+static func _surplus(e) -> Array:
+	var keep: int = DE.needs_cost(e.market.prices, 2) * DE.BUFFER_DAYS
+	var out: Array = []
+	for k in DE.WORK_CLS:
+		out.append(maxi(0, int(e.ledger.bal(DE.ACC_HH + k)) - keep * int(e.households.pop(k))))
+	return out
+
+## The steps up a family's home can take today, and what the store can spare for them:
+## [{level now: [price at the town's store, [[good, n] ...]]}, {good: n}]. Spare = the public store past what open public
+## sites and level ups still wait for, what company sites still wait for, the state's own reserve, and OWN_USE_DAYS of
+## what the town's own workshops use.
+const OWN_USE_DAYS := 2
+
+func cit_growth_offer() -> Array:
+	var e = c.econ
+	var steps := {}
+	var spare := {}
+	if e == null or not e.chartered():
+		return [steps, spare]
+	for at in Levels.max_level("shelter"):
+		var to: int = at + 1
+		var kind: String = Levels.place_as("shelter", at)[0]
+		var fk: String = Levels.place_as("shelter", to)[0]
+		if Levels.level_unlocked(c, kind, to) != "" or (fk != kind and not c.tech.kind_unlocked(fk)):
+			continue
+		var goods: Array = []
+		var price := 0
+		var step: Array = Levels.step_cost(kind, to)
+		for r in step.size():
+			var n: int = int(step[r])
+			if n <= 0:
+				continue
+			if not spare.has(r):
+				spare[r] = int(cit.held(0, r)) - _site_need(0, r) - _state_keep(r)
+			var g: int = DE.good_of_res(r)
+			if g < 0 or int(spare[r]) < n:
+				goods = []
+				break
+			goods.append([r, n])
+			price += n * int(e.market.price(g))
+		if not goods.is_empty():
+			steps[at] = [price, goods]
+	if steps.is_empty():
+		return [steps, spare]
+	_less_company_sites(e, spare)
+	_less_own_use(spare)
+	for at in steps.keys():
+		for g in steps[at][1]:
+			if int(spare[g[0]]) < int(g[1]):
+				steps.erase(at)
+				break
+	return [steps, spare]
+
+func _less_company_sites(e, spare: Dictionary) -> void:
+	for p in e.construction.projects:
+		if String(p.state) != "queued" and String(p.state) != "active":
+			continue
+		for m in p.mats:
+			var r: int = DE.res_of(int(m[0]))
+			if spare.has(r):
+				spare[r] = int(spare[r]) - maxi(0, int(m[1]) - int(m[2]))
+
+func _less_own_use(spare: Dictionary) -> void:
+	for b in c.buildings:
+		if int(b.workers) <= 0 or not b.done or int(b.get("own", 0)) != 0:
+			continue
+		var ins: Array = Automation.inputs(b)
+		if ins.is_empty() or firm_rests(b):
+			continue
+		var d: Dictionary = Levels.row(b)
+		var rc: Dictionary = d.get("recipe", d.get("craft", {}))
+		for row in ins + Array(rc.get("opt", [])):
+			var r: int = int(row[0])
+			if spare.has(r):
+				spare[r] = int(spare[r]) - OWN_USE_DAYS * int(b.workers) * int(row[1]) * Levels.batch_of(d) \
+					* DC.DAY_WORK_TICKS * Levels.speed_of(d) / (100 * maxi(1, int(rc.get("ticks", 1))))
+
+## Household hid starts home bid's step up and pays `price` into the treasury, each working class by what it has over.
+## "" = started and paid, else why not (nothing changed).
+func cit_grow_home(bid: int, hid: int, price: int, tick: int) -> String:
+	var e = c.econ
+	var over: Array = _surplus(e)
+	var sum := 0
+	for v in over:
+		sum += int(v)
+	if price <= 0 or sum < price:
+		return "they can't pay for it"
+	var why: String = cit_upgrade(bid, hid, tick)
+	if why != "":
+		return why
+	var left := price
+	for k in over.size():
+		left -= int(e.ledger.pay_upto(DE.ACC_HH + k, DE.ACC_GOV, price * int(over[k]) / sum, DE.Tag.STATE_SALE, DE.Cause.POP_GROWTH))
+	for k in over.size():       # the few mills the shares round off
+		var had: int = int(over[k]) - price * int(over[k]) / sum
+		left -= int(e.ledger.pay_upto(DE.ACC_HH + k, DE.ACC_GOV, mini(left, had), DE.Tag.STATE_SALE, DE.Cause.POP_GROWTH))
+	return ""
 
 ## cit_building's kind, x, y, done (and a grown one's "lv") only (lane cit-perf-2: the land value sweep and the planner's collect read no
 ## more; no cost / need arrays built). {} = no such building.

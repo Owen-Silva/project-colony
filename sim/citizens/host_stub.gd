@@ -407,6 +407,49 @@ func cit_agent(aid: int) -> Dictionary:
 		return {}
 	return agents[int(_aidx[aid])]
 
+## Lane births (weddings.gd), as host_colony: the daily walk's cheap reads.
+func cit_ls(aid: int) -> int:
+	return int(agents[int(_aidx[aid])]["ls"]) if _aidx.has(aid) else -1
+
+func cit_next_able(mem: Array, list: PackedInt32Array, i: int) -> int:
+	while i < list.size() and cit_ls(mem[list[i]][0]) != 0:
+		i += 1
+	return i
+
+func cit_next_grown(mem: Array, list: PackedInt32Array, i: int) -> int:
+	while i < list.size():
+		var grown := 0
+		for aid in mem[list[i]]:
+			grown += 1 if cit_ls(aid) != 1 else 0
+		if grown >= 3:
+			break
+		i += 1
+	return i
+
+func cit_born(aid: int) -> int:
+	return int(agents[int(_aidx[aid])]["born"]) if _aidx.has(aid) else 0
+
+func cit_home_beds(bid: int) -> int:
+	return int(_b[bid]["beds"]) if _b.has(bid) and bool(_b[bid]["done"]) else 0
+
+func cit_public_homes() -> Array:
+	var beds := 0
+	var out: Array = []
+	for bid in _bids:
+		var b: Dictionary = _b[bid]
+		if int(b["own"]) == 0 and bool(b["done"]) and DefsCit.is_home(str(b["kind"])):
+			out.append([bid, int(b["beds"])])
+			beds += int(b["beds"])
+	return [beds, out]
+
+func cit_bed_balance() -> int:
+	var free: int = cit_public_homes()[0]
+	for hid in cit.hh.ids():
+		var home: int = cit.hh.home[hid]
+		var own_beds := cit_home_beds(home) if home > 0 and int(_b[home]["own"]) == hid else 0
+		free -= maxi(0, int(cit.hh.size_of(hid)) - own_beds)
+	return free
+
 func cit_building_ids() -> PackedInt32Array:
 	return _bids
 
@@ -444,6 +487,38 @@ func cit_upgrades_running() -> int:
 		if int(_b[bid].get("up_by", 0)) > 0 and int(_b[bid].get("up", 0)) > 0:
 			n += 1
 	return n
+
+## Lane births (home_growth.gd): host_colony.gd's answers, from what a test sets.
+var savings := [0, 0]           # cit_savings: [money to spend, colonists it belongs to]
+var growth_steps := {}          # cit_growth_offer: {level now: [price, [[good, n] ...]]}
+var growth_spare := {}          # and {good: n}
+var grow_paid: Array = []       # [bid, hid, price] of every home that was made bigger
+var grow_no := {}               # bid -> why its lot can't grow
+var grow_asked := 0
+
+func cit_full_home(bid: int, h: int, n: int) -> int:
+	if not _b.has(bid):
+		return -1
+	var b: Dictionary = _b[bid]
+	if not bool(b["done"]) or int(b["own"]) != h or int(b.get("up", 0)) > 0 or n < int(b["beds"]):
+		return -1
+	return Levels.lv(b)
+
+func cit_savings() -> Array:
+	return savings.duplicate()
+
+func cit_growth_offer() -> Array:
+	return [growth_steps.duplicate(true), growth_spare.duplicate()]
+
+func cit_grow_home(bid: int, hid: int, price: int, t: int) -> String:
+	grow_asked += 1
+	var why: String = String(grow_no.get(bid, ""))
+	if why == "":
+		why = cit_upgrade(bid, hid, t)
+	if why == "":
+		savings[0] = int(savings[0]) - price
+		grow_paid.append([bid, hid, price])
+	return why
 
 ## host_colony.gd cit_building_pos: kind, x, y, done (here the whole record: the callers read only those).
 func cit_building_pos(bid: int) -> Dictionary:

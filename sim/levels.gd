@@ -889,7 +889,7 @@ static func up_supplied(b: Dictionary) -> bool:
 
 static func _upg_open(c, a: Dictionary, b, cit_on: bool) -> bool:
 	return b != null and b.has("up") and int(b.get("fire", 0)) <= 0 and not c._skip_unreachable(b) \
-		and not (cit_on and not c.cit_host.may_site(a, b))
+		and not (cit_on and not c.cit_host.may_site(a, b) and not c.cit_host.crew_helps(a))
 
 ## Stop every haul / build task on b's upgrade; a hauler carrying for it puts the load back in storage (as
 ## Colony._release_all_for; what doesn't fit stays in hand and is hauled later).
