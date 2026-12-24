@@ -59,12 +59,15 @@ static func _gone(vp: Node, keep: int) -> void:
 	vp.queue_free()
 	GameTheme.ui_scale = keep
 
-## Lay a tree out now, the way the engine does before a frame (a test never gets that frame).
+## Lay a tree out now, the way the engine does before a frame (a test never gets that frame). A label breaks its lines
+## again for a new width only when it is drawn or asked for them: without the question a new letter kept the height of one line.
 static func _lay(n: Node, times := 4) -> void:
 	for i in times:
 		_sort(n)
 
 static func _sort(n: Node) -> void:
+	if n is Label:
+		(n as Label).get_line_count()
 	if n is Container:
 		(n as Control).get_minimum_size()      # a ScrollContainer learns its length here
 		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
