@@ -49,7 +49,10 @@ OLD = [
 
 def run(test):
     env = dict(os.environ, COLONY_TEST_ONLY=test, COLONY_TEST_LOCK="0")
-    r = subprocess.run([sys.argv[1], "--headless", "--path", ".", "-s", "tests/run_tests.gd"], env=env, capture_output=True, text=True, errors="replace", timeout=1500)
+    try:
+        r = subprocess.run([sys.argv[1], "--headless", "--path", ".", "-s", "tests/run_tests.gd"], env=env, capture_output=True, text=True, errors="replace", timeout=600)
+    except subprocess.TimeoutExpired:
+        return "TIMEOUT: no end after 600 s"
     return r.stdout + r.stderr
 
 

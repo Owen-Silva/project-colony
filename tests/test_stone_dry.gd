@@ -317,7 +317,9 @@ func test_nearest_rock_farther_out_is_asked_for_first(t) -> void:
 	c._reach_memo.clear()
 	t.check(c._out_error(w) == "" and TO.Outp.site_reach_error(c, "outpost", w.x, w.y, Vector2i(2, 2)) != "", "only the way there is missing")
 	var n := 0
-	while n < 8000 and not c.rock.has("out"):
+	for i in 8000:
+		if c.rock.has("out"):
+			break
 		s.step()
 		n += int(c.rock.has("look") and int(c.rock.look[0]) == 2)
 	t.check(int(c.rock.get("out", -1)) == 1, "the good place is found: %s" % [c.rock])
@@ -550,7 +552,9 @@ func test_a_refused_place_leaves_the_rest_of_its_block(t) -> void:
 	t.check(c._out_error(b + Vector2i(2, 2)) == "" and TO.Outp.site_reach_error(c, "outpost", b.x + 2, b.y + 2, z) != "", "nobody gets to the strip")
 	t.check(c._out_error(b + Vector2i(2, 9)) == "" and TO.Outp.site_reach_error(c, "outpost", b.x + 2, b.y + 9, z) == "", "but to the rock below it: '%s'" % c._out_error(b + Vector2i(2, 9)))
 	var n := 0
-	while n < 8000 and not c.rock.has("out"):
+	for i in 8000:
+		if c.rock.has("out"):
+			break
 		s.step()
 		n += int(c.rock.has("look") and int(c.rock.look[0]) == 2)
 	t.check(int(c.rock.get("out", -1)) == 1 and int(c.rock.get("oy", 0)) > b.y + 6, "the good place is found: %s, block %s" % [c.rock, b])
