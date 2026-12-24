@@ -14,8 +14,11 @@ static func _tmp(t) -> String:
 	var d = t.get("tmp_dir")
 	return String(d) if d != null else "user://test_tmp/%d/" % OS.get_process_id()
 
-## A port nobody listens on (never the game's own 41730: a real game on the runner must not matter).
-static func free_port(from := 41790) -> int:
+## A port nobody listens on (never the game's own 41730: a real game on the runner must not matter). From 29790 up: the
+## first test closes its host and hosts again on the same port, and Linux hands any port from 32768 up to whatever socket
+## asks for one (tests/net_ports.gd). On 41790 another socket got it in between once (full suite 20261224-055108: the
+## port was free when the game asked, "Already in use" when it listened a moment later).
+static func free_port(from := 29790) -> int:
 	for p in range(from, from + 200):
 		if Session.port_problem(p) == "":
 			return p
