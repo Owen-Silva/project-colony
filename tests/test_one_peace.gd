@@ -279,6 +279,7 @@ func test_one_peace_the_same_after_a_load(t) -> void:
 		Z._steps(v, 5)
 		Z._steps(u, 5)
 		t.check(F._hash(v) == F._hash(u), "%s: and goes on the same" % phase)
+		print("SPACESTAT one_peace %s %d" % [phase, F._hash(u)])      # the same on Windows and Linux (cloud_space_xplat.sh)
 	t.check(_says(u.home)[0] == Rel.PACT_ALLY, "the last ones are allies: %s" % [_says(u.home)])
 
 ## A planet's own table, as a build before this one kept it.
