@@ -544,12 +544,14 @@ func case_add(lp, lid: int) -> void:
 	ok("add_price", note.text == "One more river barge costs 40 planks, 5 parts.", "'%s'" % note.text)
 	await shot("lines_add")
 	var n0: int = s.transport.vessels_of(0).size()
-	var pl0 := int(c.stock[R.PLANKS])
+	var pl0 := int(c.stock[R.PLANKS]) + planks_aboard()
 	await click(add)
 	run_ticks(2)
 	await settle()
 	ok("add_built", s.transport.vessels_of(0).size() == n0 + 1, "vessels %d -> %d event '%s'" % [n0, s.transport.vessels_of(0).size(), last_event()])
-	ok("add_paid", pl0 - int(c.stock[R.PLANKS]) == 40, "planks %d -> %d" % [pl0, int(c.stock[R.PLANKS])])
+	# The line carries planks, so the docked boats load some in the same ticks: count those too, the rest is the price.
+	var pl1 := int(c.stock[R.PLANKS]) + planks_aboard()
+	ok("add_paid", pl0 - pl1 == 40, "planks %d -> %d (aboard %d)" % [pl0, pl1, planks_aboard()])
 	run_ticks(Defs.TICK_RATE)
 	await settle()
 	ok("add_counted", String(entry.get_node("Text").text).contains("%d river barges (" % (n0 + 1)), "'%s'" % entry.get_node("Text").text)
@@ -557,6 +559,12 @@ func case_add(lp, lid: int) -> void:
 	lp.list_scroll.ensure_control_visible(note)
 	fits("lines_window_added", lp.panel)
 	await shot("lines_add_full")
+
+func planks_aboard() -> int:
+	var n := 0
+	for v in s.transport.vessels_of(0):
+		n += int(v.hold[R.PLANKS])
+	return n
 
 ## The Board window: far (= the sim's refusal), at the dock (Board -> aboard; hero status), sailing.
 func case_board() -> void:
