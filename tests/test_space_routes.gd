@@ -1154,6 +1154,61 @@ func test_routes_on_again_forgets_the_place(t) -> void:
 	t.check(int(r.get("pad", 0)) == g[1] and Routes.on(r) and u.home.player(0).colony.building(g[1]).has("rk"), "it stands on its pad, its route goes on: %s" % [r])
 	t.check(_said(u, "so its route is over") == 0, "and nothing was taken apart")
 
+## Its planet sleeps and by the books the goods are not there: it looks at the real town once a day, as when they are, and
+## leaves with what it finds. Before, nothing ever woke that town and the ship stood there for good.
+func test_routes_short_by_the_books(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]], [[R.STONE, 9, 0]])))
+	var id: int = u.fleet.rows[0].id
+	var r: Dictionary = u.fleet.ship(id)
+	_look(u, id)
+	_stock(u, to)[R.STONE] = 0
+	_land(u, id)
+	_look(u, id)
+	_sleep_bare(u, to)
+	t.check(u.asleep(to) and int(r.from) == to and r.load.is_empty() and _line(u, id) == "Waiting: not enough stone", "asleep, no stone: %s, %s" % [_line(u, id), r])
+	if not u.asleep(to):
+		return
+	var from: int = u.tick
+	for i in Routes.STEP + Routes.CALL + 2:
+		if not u.bodies.has(to):
+			u.step()
+	t.check(u.bodies.has(to), "it calls the planet: %s" % [r.route])
+	if not u.bodies.has(to):
+		return
+	var nx: int = r.route.nx
+	t.check(nx > from + Defs.DAY_TICKS and nx <= u.tick + Defs.DAY_TICKS, "the next time in a day: %d" % (nx - u.tick))
+	_sleep_bare(u, to)
+	t.check(u.asleep(to) and _line(u, id) == "Waiting: not enough stone", "nothing there: it sleeps again: %s" % _line(u, id))
+	if not u.asleep(to):
+		return
+	for i in 600:
+		u.step()
+		if u.bodies.has(to):
+			break
+	t.check(u.asleep(to) and int(r.route.nx) == nx, "and is left alone until then: %s" % [r.route])
+	r.route.nx = u.tick
+	for i in Routes.STEP + Routes.CALL + 2:
+		if not u.bodies.has(to):
+			u.step()
+	t.check(u.bodies.has(to), "a day later it is called again")
+	if not u.bodies.has(to):
+		return
+	_stock(u, to)[R.STONE] = 9
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == 0 and r.load.get("goods", []) == [[R.STONE, 9]], "the real town has it: off home: %s" % [r])
+
+## The real clock until planet `id` sleeps, never any stone there.
+static func _sleep_bare(u, id: int) -> void:
+	for i in Rest.SOON + Rest.STAY + 600:
+		if u.asleep(id):
+			return
+		_stock(u, id)[R.STONE] = 0
+		u.step()
+
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
 
 func test_routes_two_hundred_trips_with_three_players(t) -> void:

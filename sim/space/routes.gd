@@ -220,7 +220,7 @@ static func keeps(u, r: Dictionary) -> bool:
 # --- What the ship does now --------------------------------------------------------------------------------------------
 
 ## [line for the player, GO / CALM / STUCK, goods to load]. Read only: the screen shows what the ship itself goes by.
-## A fourth entry: stuck, but its planet sleeps and the books say it could go, so it calls it.
+## A fourth entry: stuck on a planet asleep, where only the real stores can end that, so it calls it (once a day).
 static func state(u, r: Dictionary) -> Array:
 	if not r.has("route"):
 		return ["", CALM, []]
@@ -299,8 +299,8 @@ static func _down(u, r: Dictionary) -> Array:
 	if _lost(u, there):
 		return _stuck("nothing can land there")
 	var g := _goods(u, s, pid, here, rt.out if home else rt.back, int(rt.days) > 0, home and rt.back.is_empty())
-	if g[0] != "":
-		return _stuck(g[0])
+	if g[0] != "":                       # books make nothing new: only a look at the real town can end this
+		return _stuck(g[0]) + ([true] if s == null else [])
 	if _flights().cap_error(u, pid, there if home else here, false) != "":
 		return _stuck("too many planets are busy")
 	if s == null:
