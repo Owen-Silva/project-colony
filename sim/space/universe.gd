@@ -33,6 +33,7 @@ const PlanetRules = preload("res://sim/space/planet_rules.gd")
 const Commands = preload("res://sim/commands.gd")
 const Look = preload("res://sim/look.gd")
 const AwayBook = preload("res://sim/away_book.gd")
+const Relations = preload("res://sim/army/relations.gd")
 
 const HOME := 0
 const STARTS := 5           # round a planet: from each good_spots() looks for one place
@@ -222,6 +223,8 @@ func _catch_up_rules(s, since := -1) -> void:
 		if p.colony != null:
 			s.relations.set_presence(pid, online(pid), s.tick)
 			s.raids.set_presence(pid, online(pid), s.tick)
+			if since >= 0 and not online(pid):
+				_true_absence(s, pid)
 			if s.deals != null:
 				s.deals.presence(pid, online(pid), s.tick)
 			# His own absence (v0.3.1) is counted on every planet his town is awake on. Nobody tells a sleeping planet that
@@ -239,6 +242,16 @@ func _catch_up_rules(s, since := -1) -> void:
 		s._set_difficulty(home.difficulty)
 	if s.relations != null and home.relations != null and s.relations.pvp_setting != home.relations.pvp_setting:
 		s.relations.set_pvp(home.relations.pvp_setting, 0, s.tick)
+
+## How long he has really been away: this planet's clock stood still while it slept, home's never does. Without this his
+## grace of OFFLINE_GRACE_TICKS would start again at every waking.
+func _true_absence(s, pid: int) -> void:
+	var o: int = pid * Relations.K_N
+	if home.relations.cols[o + Relations.K_ONLINE] != 0:
+		return
+	var gone: int = home.tick - int(home.relations.cols[o + Relations.K_OFF_SINCE])
+	s.relations.shelter(pid, maxi(0, s.tick - gone + Relations.OFFLINE_GRACE_TICKS))
+	s.raids.restore_presence(pid, false, s.relations.cols[o + Relations.K_OFF_SINCE], s.relations.cols[o + Relations.K_BACK_UNTIL], s.tick)
 
 ## Each planet knows which players are in the game but not on it: their towns there take orders (Sim.afar).
 func _sync_afar() -> void:
