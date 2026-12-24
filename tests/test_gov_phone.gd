@@ -59,6 +59,25 @@ func _size(m, vp: Vector2i) -> void:
 	m.get_parent().size = vp
 	Rig.settle(m)
 
+## Scrolled to as a player finds it: `c` stands whole in the list, and its row is drawn (one the list's edge cuts is not and
+## takes no click: ui/whole_rows.gd). Twice: laying out after the first scroll can move the rows again.
+func _reach(t, m, list: ScrollContainer, c: Control, what: String) -> void:
+	for i in 2:
+		list.ensure_control_visible(c)
+		Rig.settle(m)
+		WholeRows.flush()
+	var box := list.get_global_rect()
+	t.check(box.grow(1.0).encloses(c.get_global_rect()), "%s: %s stands in the list %s" % [what, c.get_global_rect(), box])
+	var p: Node = c
+	while p is Control:
+		t.check((p as Control).modulate.a > 0.0, "%s: drawn (%s is not)" % [what, p.name])
+		p = p.get_parent()
+
+## What the last click fell on, for a failed check.
+func _under(m) -> String:
+	var c: Control = m.get_viewport().gui_get_hovered_control()
+	return "nothing" if c == null else "%s %s" % [c.get_path(), c.get_global_rect()]
+
 func _none(t, bad: Array, what: String) -> void:
 	t.check(bad.is_empty(), "%s: %s" % [what, bad.slice(0, 5)])
 
@@ -136,11 +155,12 @@ func scene_test_gp_an_overruled_law_is_told_once(t) -> void:
 		# a wide window has these rows in a list that scrolls too: rows past its edge take no click
 		var list: ScrollContainer = g.page_scroll if g.phone else g.pages.laws.find_child("LawRows", true, false).get_parent()
 		var b: Button = g.school_ctl.study_grant["up" if up else "down"]
-		list.ensure_control_visible(b)
+		_reach(t, m, list, b, "%s: the grant's button" % vp)
 		Rig.press(t, m, b, "%s: the grant's button" % vp)
+		var under := _under(m)
 		Rig.steps(m, 2)
 		g.refresh()
-		t.check(off.is_held(EDU, "school:study_grant"), "%s: overruled" % vp)
+		t.check(off.is_held(EDU, "school:study_grant"), "%s: overruled (%s at %s, off %s, the click fell on %s)" % [vp, b.name, b.get_global_rect(), b.disabled, under])
 		var row: String = (g.school_lock.label as Label).text
 		var line: String = g.status_label.text
 		t.check(row.contains("Set by you: study grant") and row.contains(off.official_name(EDU)), "%s: the row says it: '%s'" % [vp, row])
@@ -149,8 +169,8 @@ func scene_test_gp_an_overruled_law_is_told_once(t) -> void:
 		else:
 			t.check(line.begins_with("You overruled "), "%s: as it was: '%s'" % [vp, line])
 		var back := g.root.find_child("HandBack_school", true, false) as Button
-		Rig._sort(g.root)
-		list.ensure_control_visible(back)
+		Rig.settle(m)
+		_reach(t, m, list, back, "%s: Hand back" % vp)
 		Rig.press(t, m, back, "%s: Hand back" % vp)
 		Rig.steps(m, 2)
 		g.refresh()
