@@ -30,6 +30,7 @@ const Automation = preload("res://sim/automation.gd")
 const Charter = preload("res://sim/charter.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
+const Entry = preload("res://sim/econ/entry.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 const Universe = preload("res://sim/space/universe.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
@@ -74,6 +75,8 @@ const MARKS := {R.LOGS: [80, 200, "woodcutter", 5], R.STONE: [60, 180, "quarry",
 	R.ALLOY: [20, 50, "alloy_foundry", 2]}
 const FOOD_KINDS := ["farm", "forager"]
 const FOOD_KINDS_MAX := 4
+const NO_SPACE := ["electronics_plant", "oil_pump", "refinery", "engine_works", "alloy_foundry", "launch_pad"]
+const FREE_MIN := 8                     # --post=1: this many of the crew stay free for the sites
 const PACK := [[R.LOGS, 80], [R.STONE, 20], [R.PLANKS, 30], [R.FOOD, 100]]
 const SETTLERS := 4
 const AWAY_PLAN := ["shelter", "forager", "campfire", "shelter", "farm", "woodcutter"]
@@ -92,6 +95,13 @@ class ChainPlayer extends S3.S3Player:
 	var u = null
 	var cost_pct := 100
 	var want_kind := ""
+	var posting := false         # --post=1: he presses Add crew at a short good's empty building (the panel's button)
+	var no_space := false        # --space=0: a town that never goes for space
+	var posted := 0
+	var seen_ent := 0            # founding rows: the quarter's entrants, trades and money at the last step
+	var seen_st := 0
+	var seen_pool := 0
+	var seen_ch := PackedInt64Array()
 	var until := "alive"
 	var trace_min := 60
 	var stuck_min := 40
@@ -191,6 +201,7 @@ class ChainPlayer extends S3.S3Player:
 				_hero()
 			var pop0: int = s.colony.population()
 			u.step()
+			_foundings()
 			deaths += maxi(0, pop0 - int(s.colony.population()))
 			_note()
 			if t % 64 == 0:
@@ -317,6 +328,86 @@ class ChainPlayer extends S3.S3Player:
 			clock4(s.tick), Time.get_ticks_msec() / 1000, c.population(), deaths, cr.get("hired", "?"), cr.get("slots", "?"), c.hunger,
 			c.tech.current, wish_now, _stock_line()])
 		_maker_rows()
+		_town_rows()
+
+	## One B line per company founded (trade, the owners' share it took, what is left), and when the quarter's foundings
+	## end one W line: every trade that scored above 0 and got none, with the share it would take. Reads only.
+	func _foundings() -> void:
+		var e = s.colony.econ
+		if e == null:
+			return
+		var en = e.entry
+		if en._ent > seen_ent and seen_ch.size() == en._chosen.size():
+			for si in seen_ch.size():
+				if en._chosen[si] > seen_ch[si]:
+					say("B seed=%d %s %s share=%d left=%d" % [seed_v, clock4(s.tick), DE.SECTORS[si].kind, seen_pool - int(en._pool), en._pool])
+		if seen_st == 2 and en._st == 3:
+			var rows := ""
+			for si in DE.SECTORS.size():
+				var kind := String(DE.SECTORS[si].kind)
+				if en._chosen[si] > 0 or en.blocked[si] != 0 or not s.colony.econ_may_found(kind):
+					continue
+				var ev: PackedInt64Array = en._eval(e, si, en._left[si], en._prod_n[si], 1 << 60, en._tax, en._drv[si] != 0, en._wmx[si])
+				if not ev.is_empty() and ev[0] > 0:
+					rows += " %s(score=%d share=%d capex=%d lv=%d)" % [kind, ev[0], ev[3] - ev[4], ev[2], ev[1]]
+			say("W seed=%d %s left=%d founded=%d owners=%d credit=%d none:%s" % [seed_v, clock4(s.tick), en._pool, en._ent,
+				e.ledger.bal(DE.ACC_HH + DE.Cls.OWN), e.bank.credit_cond, rows])
+		seen_ent = en._ent
+		seen_st = en._st
+		seen_pool = en._pool
+		seen_ch = en._chosen.duplicate()
+
+	## The town as a whole: companies by trade, prices, the state's and the owners' money; and why a public quarry or
+	## mine stands empty. Reads only.
+	func _town_rows() -> void:
+		var c = s.colony
+		if c.econ == null or not Charter.chartered(c):
+			return
+		var e = c.econ
+		var rows := ""
+		var all := 0
+		for si in DE.SECTORS.size():
+			var n: int = e.firms.producers(si)
+			all += n
+			if n > 0:
+				rows += " %s:%d" % [DE.SECTORS[si].kind, n]
+		var px := ""
+		var seen := {}
+		for si in DE.SECTORS.size():
+			var out := String(DE.SECTORS[si].out)
+			if not seen.has(out):
+				seen[out] = true
+				px += " %s:%d" % [out, e.market.prices[DE.good(out)]]
+		say("N seed=%d %s people=%d gov=%d owners=%d born=%d firms=%d [%s] prices[%s]" % [seed_v, clock4(s.tick), c.population(),
+			e.ledger.bal(DE.ACC_GOV), e.ledger.bal(DE.ACC_HH + DE.Cls.OWN), e.entry.born, all, rows.strip_edges(), px.strip_edges()])
+		rows = ""
+		for b in pubs:
+			if b.done and b.kind in ["quarry", "mine", "glassworks", "cement_works"]:
+				rows += " %s%d:%d/%d(%s)" % [b.kind, int(b.id), int(b.workers), Levels.crew_max(b), c.cit_host.pub_staff_why(int(b.id)).left(48)]
+		say("Q seed=%d %s free=%d keep=%d posted=%d stone=%d%s" % [seed_v, clock4(s.tick), _free4().size(), c.cit_host.staff_keep(),
+			posted, _have(R.STONE), rows])
+
+	func _free4() -> Array:
+		var out := []
+		for aid in s.colony.cit.crew_ids():
+			var a = s.colony.agent(int(aid))
+			if a != null and HostColony._free_crew(a):
+				out.append(int(aid))
+		return out
+
+	## --post=1: Add crew on the panel of each public building whose good is short, while more than FREE_MIN stand free.
+	func _post4() -> void:
+		var free := _free4()
+		for b in pubs:
+			if not b.done or not bool(busy4.get(int(b.id), false)):
+				continue
+			var out: int = Automation.output_res(s.colony, b)
+			if not MARKS.has(out) or _have(out) >= int(MARKS[out][0]) or int(b.workers) >= Levels.crew_max(b):
+				continue
+			if free.size() <= FREE_MIN:
+				return
+			posted += 1
+			s.enqueue({"type": "cit_post", "tick": int(s.tick), "aid": int(free.pop_back()), "bid": int(b.id), "any": true})
 
 	## After the charter, one line for each trade behind glass and concrete: what the owners who may found one see
 	## (sim/econ/entry.gd, as of the last quarter) and what the state does. Reads only.
@@ -363,6 +454,8 @@ class ChainPlayer extends S3.S3Player:
 		_tech4()
 		_clean4()
 		_staff4()
+		if posting:
+			_post4()
 		_crew4()
 		_sign4()
 		_build4()
@@ -394,6 +487,8 @@ class ChainPlayer extends S3.S3Player:
 	func _tech4() -> void:
 		var t = s.colony.tech
 		for id in (LATE_TECH if Charter.chartered(s.colony) else EARLY_TECH):
+			if no_space and id in LATE_FIVE:
+				continue
 			if not t.unlocked(id) and t.current != id and not t.queue.has(id) and _may("tech " + id, MIN):
 				s.enqueue(Commands.research_queue(s.tick, id, "add"))
 
@@ -631,6 +726,8 @@ class ChainPlayer extends S3.S3Player:
 					return
 		for w in WISH:
 			var name: String = w[0]
+			if no_space and name in NO_SPACE:
+				continue
 			if _count4(name) >= int(w[1]):
 				continue
 			if name == Pad.KIND and not c.tech.unlocked(Pad.TECH):
@@ -882,6 +979,9 @@ func _initialize() -> void:
 	var pct := clampi(int(_arg("cost", "100")), 1, 100)
 	var p := ChainPlayer.new(sd, names[diff], pct)
 	p.until = UNTIL[goal]
+	p.posting = _arg("post", "0") == "1"
+	p.no_space = _arg("space", "1") == "0"
+	Entry.KEEP = clampi(int(_arg("keep", "0")), 0, 3)
 	p.want_kind = _arg("planet", "").to_upper()
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.give_min = maxi(p.stuck_min, int(_arg("give_up", "200")))
