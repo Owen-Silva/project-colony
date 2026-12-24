@@ -1087,6 +1087,34 @@ func scene_test_ui_left_long_news_stays_wide(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## v032-join: one-line news on the desk on a phone: the narrow width tried beside the desk stayed on the label, so its
+## first words hung out of the bubble on the left ("You met Telen").
+func scene_test_ui_left_short_news_words_in_their_box(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(568, 320), Vector2i(320, 568), Vector2i(1280, 720)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		var hud = m.hud
+		var l: Label = hud._toast_label
+		m.open_diplomacy()
+		_scaled(m)
+		for msg in ["You met Telen: test.", "You met Veivre: your explorers reached their land."]:
+			hud.toast(msg)
+			hud._toast_until = Time.get_ticks_msec() + 600000     # a slow test machine must not time it out
+			_settle(m, [m.civ_desk.root, hud.toast_box], true)
+			hud._place_toast()
+			var need := l.get_combined_minimum_size().x
+			print("SAY ui-left short news %s: label %s needs %s box %s over %s" % [vp, l.get_global_rect(), need, hud.toast_box.get_global_rect(), hud.toast_over])
+			t.check(hud.toast_box.visible and need > 0.0 and l.size.x >= need, "%s: the label is as wide as its words (%s, %s): %s" % [vp, l.size.x, need, msg])
+		var k := float(GameTheme.ui_scale)
+		hud._fit_toast_width(60.0 * k, k)
+		t.check(l.custom_minimum_size.x > 0.0, "%s: the trial wraps" % vp)
+		hud._fit_toast_width(4000.0 * k, k)
+		t.check(l.size.x >= l.get_combined_minimum_size().x, "%s: back on one line the label is as wide as its words (%s, %s)" % [vp, l.size.x, l.get_combined_minimum_size().x])
+		m.civ_desk.close()
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 # --- Lane own-levers: the Home pin lay over "Your land" ---------------------------------------------------------------
 
 func test_land_note_keeps_off_the_pins(t) -> void:
