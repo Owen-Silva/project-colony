@@ -241,6 +241,14 @@ func test_trip_words(t) -> void:
 		var port := Sea._port(s, DT.P_HARBOUR if mode == DT.M_SHIP else DT.P_AIRPORT)
 		Sea._route(s, cid, port, true, mode)
 		tr.far_ticks = 1
+		# a plane carries light goods only: light things to sell, and food to buy
+		s.colony.sandbox = true
+		for r in Defs.RES_COUNT:
+			var food: bool = s.colony.is_food(r)
+			var light: bool = DT.is_light(r) and not food
+			s.enqueue(Trade.cmd_policy(r, 3000 if food else 0, light, food))
+			s.colony.stock[r] = 300 if light else 0
+		s.apply_due()
 		var word := "trading ship" if mode == DT.M_SHIP else "trading plane"
 		var idle: String = tr.summary_of(s, cid).state
 		t.check(idle == "no %s on the way" % word, "nothing on the way: %s" % idle)
@@ -276,14 +284,20 @@ func test_trip_words(t) -> void:
 			t.check(not x.begins_with("Caravan from"), "toast: %s" % x)
 		t.check(toast, "toast: a %s's deal" % word)
 
-## The nearest shore of a big water round `home` (a harbour's berth), or (-1, -1).
+## A harbour's berth in a big water round `home` (looks every 8 tiles, then walks back to the shore), or (-1, -1).
 static func _berth(w, home: Vector2i) -> Vector2i:
-	for r in range(2, 260):
-		for k in range(-r, r + 1):
+	for r in range(8, 1000, 8):
+		for k in range(-r, r + 1, 8):
 			for q: Vector2i in [Vector2i(k, -r), Vector2i(k, r), Vector2i(-r, k), Vector2i(r, k)]:
 				var v := Sea._wrap(home + q)
-				if int(w.terrain_peek(v.x, v.y)) == Defs.Terrain.WATER and WaterRoute.component_of(w, v) == WaterRoute.BIG_BODY:
-					return v
+				if int(w.terrain_peek(v.x, v.y)) != Defs.Terrain.WATER or WaterRoute.component_of(w, v) != WaterRoute.BIG_BODY:
+					continue
+				for i in 8:
+					var u := Sea._wrap(v - Vector2i(signi(q.x) if absi(q.x) >= absi(q.y) else 0, signi(q.y) if absi(q.y) > absi(q.x) else 0))
+					if int(w.terrain_peek(u.x, u.y)) != Defs.Terrain.WATER or WaterRoute.component_of(w, u) != WaterRoute.BIG_BODY:
+						break
+					v = u
+				return v
 	return Vector2i(-1, -1)
 
 func test_real_water_routes(t) -> void:
@@ -291,7 +305,8 @@ func test_real_water_routes(t) -> void:
 	var worst := 0
 	var worst_all := 0
 	for seed in [4242, 6330, 77]:
-		var s = Sea._game(seed)
+		var s = Sim.new()
+		s.new_game(seed, -1, -1, Sim.GEN_GAME)       # the kind of world the game makes: continents and seas
 		var tr = s.trade
 		var berth := _berth(s.world, s.colony.home)
 		if berth.x < 0:
